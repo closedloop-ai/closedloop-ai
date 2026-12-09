@@ -12,8 +12,6 @@ describe("Health Check", () => {
     expect(text).toBe("OK");
   });
 
-  // GAP-001: closedloop-ai returns plain text, not JSON.
-  // This block documents the contract the smoke suite validates.
   describe("compatibility contract", () => {
     it("Content-Type is not application/json", async () => {
       const response = await GET(healthRequest());

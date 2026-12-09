@@ -1,13 +1,3 @@
-/**
- * Pure helpers backing the stack-rank drag-and-drop wiring on the project
- * page (PRD-421 / PLN-755 Phase E).
- *
- * Kept in their own module — separate from `documents-view.tsx` — so the
- * algorithm can be unit-tested without spinning up a TanStack/DnDKit
- * provider tree, and so the same logic stays reachable from any future
- * page (e.g. My Tasks) that wants to grow a rank surface.
- */
-
 import type { DragEndEvent } from "@dnd-kit/core";
 import { MovePosition } from "@repo/api/src/types/project-artifact-move";
 
@@ -19,16 +9,6 @@ export type ResolvedDragMove = {
   referenceArtifactId: string;
 };
 
-/**
- * Translate a `@dnd-kit` drag end into the wire shape `POST
- * /projects/:id/artifacts/move` expects. Returns `null` when the drop is a
- * no-op (same row, dropped outside any row, or either id missing from the
- * visible list) so callers skip the mutation entirely.
- *
- * The `before`/`after` decision mirrors how Linear and the existing
- * custom-field enum reorder behave: dragging up anchors `before` the
- * reference, dragging down anchors `after`.
- */
 export function resolveDragMove(
   event: DragEndEvent,
   items: readonly IdHolder[]

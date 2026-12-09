@@ -6,8 +6,10 @@ import {
   decodeSessionEventCursor,
   encodeSessionEventCursor,
 } from "@repo/api/src/types/agent-session-event-cursor";
-import type { AgentSessionEventsPage } from "@repo/api/src/types/agent-session-events-page";
-import { SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FLAG_KEY } from "@repo/api/src/types/session-transcript-load-more-events-flag";
+import {
+  type AgentSessionEventsPage,
+  SESSION_EVENTS_PAGE_LIMIT_BOUNDS,
+} from "@repo/api/src/types/agent-session-events-page";
 import { formatTraceCostPrecise } from "@repo/lib/sessions/trace-cost-format";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -28,33 +30,31 @@ import { SessionTranscriptPanel } from "../session-transcript-panel";
 import {
   LOAD_MORE_EVENTS_ERROR,
   LOAD_MORE_EVENTS_LABEL,
+  LOADING_MORE_EVENTS_LABEL,
 } from "../transcript-load-more-copy";
 
 /**
- * ISS-9857: the transcript panel's way past the detail read's event prefix,
- * through the HTTP source and its fixture route. The desktop-local twin is
- * covered by the desktop renderer wiring test; the projection arithmetic by
+ * ISS-9857 / ISS-14591: the transcript panel's walk past the detail read's
+ * event prefix, through the HTTP source and its fixture route. The
+ * desktop-local twin is covered by the desktop renderer wiring test; the
+ * projection arithmetic by
  * `agents/lib/__tests__/session-event-union-turn-items.test.ts`. What THIS file
- * pins is the panel: when the control exists, what a click does, and when the
- * end-of-read note stops claiming the rows stop early.
+ * pins is the panel: that the walk runs without being asked, what the control
+ * shows while it does, and when the end-of-read note stops claiming the rows
+ * stop early.
  */
 
 const SESSION_ID = "session-detail-1";
 const EVENTS_PATH = `/agent-sessions/${SESSION_ID}/events`;
-const FLAGS = [SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FLAG_KEY] as const;
+const FLAGS = [] as const;
 const BUTTON_NAME = LOAD_MORE_EVENTS_LABEL;
+const LOADING_LABEL = LOADING_MORE_EVENTS_LABEL;
 const PREFIX_END_MS = Date.parse("2026-06-10T12:17:00.000Z");
 const PAGE_ONE_TOOL = "page-one-tool";
 const PAGE_TWO_TOOL = "page-two-tool";
-const COST_POINT_USD = 1.5;
+const PREFIX_BUCKET_USD = 1.5;
+const PAGE_BUCKET_USD = 0.25;
 
-/**
- * A truncated, desktop-shaped detail: no `transcripts` (a cloud detail always
- * carries a summary and never renders the projection), and `turnItems` produced
- * by the SAME projector the producers run — the fixture's hand-written rows
- * carry no `transcriptIdentity`, and the translator assertions below need the
- * producer's real identities.
- */
 function truncatedSession(
   overrides: Partial<AgentSessionDetail> = {}
 ): AgentSessionDetail {
@@ -117,11 +117,13 @@ function firstCursorOf(session: AgentSessionDetail): string {
 
 /**
  * Two pages: the first offers a continuation, the second does not. Every
- * request is recorded so a test can count calls and read the cursor sent.
+ * request is recorded so a test can count calls and read the cursor sent, and
+ * `pageTwoGate`, when given, holds the second page until it resolves.
  */
 function twoPageRoute(
   session: AgentSessionDetail,
-  requests: FixtureRequestContext[]
+  requests: FixtureRequestContext[],
+  pageTwoGate?: Promise<void>
 ): FixtureRoute {
   const first = firstCursorOf(session);
   const pageOne = pageEvents(PAGE_ONE_TOOL, 2, PREFIX_END_MS);
@@ -132,14 +134,22 @@ function twoPageRoute(
   return {
     method: "GET",
     path: EVENTS_PATH,
-    respond: (context): AgentSessionEventsPage => {
+    respond: async (context): Promise<AgentSessionEventsPage> => {
       requests.push(context);
       const cursor = context.searchParams.get("cursor");
       if (cursor === first) {
         return { events: pageOne, nextCursor: pageOneCursor ?? undefined };
       }
+      await pageTwoGate;
+      const pageTwo = pageEvents(PAGE_TWO_TOOL, 1, PREFIX_END_MS + 10 * 60_000);
       return {
-        events: pageEvents(PAGE_TWO_TOOL, 1, PREFIX_END_MS + 10 * 60_000),
+        events: pageTwo,
+        tokenEventCostBuckets: [
+          {
+            tMs: Date.parse(pageTwo[0]?.createdAt ?? "") + 1000,
+            costUsd: PAGE_BUCKET_USD,
+          },
+        ],
       };
     },
   };
@@ -167,7 +177,6 @@ function renderPanel(input: {
   );
 }
 
-/** Strips `eventsPage` off whatever source the providers supply. */
 function WithoutEventsPage({ children }: { children: React.ReactNode }) {
   const { eventsPage: _eventsPage, ...source } = useAgentSessionsDataSource();
   return (
@@ -177,71 +186,71 @@ function WithoutEventsPage({ children }: { children: React.ReactNode }) {
   );
 }
 
-describe("SessionTranscriptPanel load more (ISS-9857)", () => {
+describe("SessionTranscriptPanel event walk (ISS-9857, ISS-14591)", () => {
   afterEach(() => {
     document.body.innerHTML = "";
   });
 
-  it("walks the pages past the prefix and drops the note at exhaustion", async () => {
+  it("walks every page past the prefix without a click and drops the note at exhaustion", async () => {
     const session = truncatedSession();
     const requests: FixtureRequestContext[] = [];
     renderPanel({ session, routes: [twoPageRoute(session, requests)] });
 
+    // The prefix is on screen before any page has landed.
     expect(screen.getByText(TRACE_END_OF_READ_NOTE)).toBeInTheDocument();
-    const button = screen.getByRole("button", { name: BUTTON_NAME });
     expect(screen.queryAllByText(PAGE_ONE_TOOL)).toHaveLength(0);
 
-    fireEvent.click(button);
     await waitFor(() =>
-      expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0)
+      expect(screen.getAllByText(PAGE_TWO_TOOL).length).toBeGreaterThan(0)
     );
-    // Page one carried a continuation, so the rows still stop early and the
-    // note says so beside the control.
-    expect(screen.getByText(TRACE_END_OF_READ_NOTE)).toBeInTheDocument();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.searchParams.get("cursor")).toBe(
-      firstCursorOf(session)
-    );
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.searchParams.get("limit")).toBe(
+        String(SESSION_EVENTS_PAGE_LIMIT_BOUNDS.maxLimit)
+      );
+    }
     expect(
       decodeSessionEventCursor(requests[0]?.searchParams.get("cursor"))
     ).toEqual({
       createdAt: session.events.at(-1)?.createdAt,
       externalEventId: session.events.at(-1)?.externalEventId,
     });
-
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
-    await waitFor(() =>
-      expect(screen.getAllByText(PAGE_TWO_TOOL).length).toBeGreaterThan(0)
-    );
-    expect(requests).toHaveLength(2);
-    // The last page: the rows on screen are the whole stream, so neither the
-    // note nor the control has anything left to say.
+    // The rows on screen are the whole stream, so neither the note nor the
+    // control has anything left to say.
     expect(screen.queryByText(TRACE_END_OF_READ_NOTE)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: BUTTON_NAME })
+      screen.queryByRole("button", { name: LOADING_LABEL })
     ).not.toBeInTheDocument();
-    // The prefix rows are still there — the union replaced, not appended.
+
     expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0);
   });
 
-  it("keeps the note and offers no control with the flag off", () => {
+  it("shows the disabled loading control while a page is in flight", async () => {
     const session = truncatedSession();
-    renderPanel({
-      session,
-      routes: [twoPageRoute(session, [])],
-      enabledFlags: [],
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    renderPanel({ session, routes: [twoPageRoute(session, [], gate)] });
+
+    await waitFor(() =>
+      expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0)
+    );
+    expect(screen.getByRole("button", { name: LOADING_LABEL })).toBeDisabled();
     expect(screen.getByText(TRACE_END_OF_READ_NOTE)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: BUTTON_NAME })
-    ).not.toBeInTheDocument();
+
+    release?.();
+    await waitFor(() =>
+      expect(screen.queryByText(TRACE_END_OF_READ_NOTE)).not.toBeInTheDocument()
+    );
   });
 
-  it("offers no control when the source cannot page", () => {
+  it("offers no control and reads no page when the source cannot page", () => {
     const session = truncatedSession();
+    const requests: FixtureRequestContext[] = [];
     render(
       <AppCoreStoryProviders
-        apiRoutes={[twoPageRoute(session, [])]}
+        apiRoutes={[twoPageRoute(session, requests)]}
         enabledFlags={FLAGS}
       >
         <WithoutEventsPage>
@@ -256,74 +265,69 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
     expect(
       screen.queryByRole("button", { name: BUTTON_NAME })
     ).not.toBeInTheDocument();
+    expect(requests).toHaveLength(0);
   });
 
   it("offers no control on a sidechain tab, which paints the main projection too", () => {
     const session = truncatedSession();
+    const requests: FixtureRequestContext[] = [];
     renderPanel({
       session,
-      routes: [twoPageRoute(session, [])],
+      routes: [twoPageRoute(session, requests)],
       fileKey: "subagent:agent-review",
     });
     expect(screen.getByText(TRACE_END_OF_READ_NOTE)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: BUTTON_NAME })
     ).not.toBeInTheDocument();
+    expect(requests).toHaveLength(0);
   });
 
   it("offers no control when the prefix cannot mint a first cursor", () => {
     const session = truncatedSession({ events: [] });
-    renderPanel({ session, routes: [twoPageRoute(truncatedSession(), [])] });
+    const requests: FixtureRequestContext[] = [];
+    renderPanel({
+      session,
+      routes: [twoPageRoute(truncatedSession(), requests)],
+    });
     expect(screen.getByText(TRACE_END_OF_READ_NOTE)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: BUTTON_NAME })
     ).not.toBeInTheDocument();
+    expect(requests).toHaveLength(0);
   });
 
-  it("mounts a desktop session whose last event carries a null created_at, flag off and untruncated", () => {
-    // The desktop store's `events.created_at` is nullable at runtime though the
-    // contract types it `string`, and the detail copies it verbatim. The hook
-    // mints a first cursor from every prefix, before it reads the flag or the
-    // truncation, so this shape must render — the desktop e2e twin
-    // (`session-timeline-unrepaired-bucket-jump.spec.ts`) lost the whole detail
-    // pane to it once.
-    const { eventsTruncated: _truncated, ...base } = truncatedSession();
-    const last = base.events.at(-1);
-    if (!last?.toolName) {
-      throw new Error("fixture prefix must end on a tool event");
-    }
-    const untimedLast = { ...last, createdAt: null };
-    const session: AgentSessionDetail = {
-      ...base,
-      events: [
-        ...base.events.slice(0, -1),
-        untimedLast as unknown as SyncedAgentSessionEvent,
-      ],
-    };
-    renderPanel({ session, routes: [], enabledFlags: [] });
-    expect(screen.getAllByText(last.toolName).length).toBeGreaterThan(0);
-    expect(screen.queryByText(TRACE_END_OF_READ_NOTE)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: BUTTON_NAME })
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows the error copy and keeps the control when a page fails", async () => {
+  it("stops at a failed page, shows the error, and resumes from the control", async () => {
     const session = truncatedSession();
-    renderPanel({
-      session,
-      routes: [
-        { method: "GET", path: EVENTS_PATH, respond: () => null, status: 500 },
-      ],
-    });
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
+    const requests: FixtureRequestContext[] = [];
+    const route: FixtureRoute = {
+      method: "GET",
+      path: EVENTS_PATH,
+      status: 500,
+      respond: (context): AgentSessionEventsPage | null => {
+        requests.push(context);
+        return route.status === 500
+          ? null
+          : { events: pageEvents(PAGE_ONE_TOOL, 1, PREFIX_END_MS) };
+      },
+    };
+    renderPanel({ session, routes: [route] });
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
         LOAD_MORE_EVENTS_ERROR
       )
     );
+    const attempts = requests.length;
     expect(screen.getByRole("button", { name: BUTTON_NAME })).toBeEnabled();
     expect(screen.getByText(TRACE_END_OF_READ_NOTE)).toBeInTheDocument();
+
+    route.status = 200;
+    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
+    await waitFor(() =>
+      expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0)
+    );
+    expect(requests).toHaveLength(attempts + 1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("hides the note without an error when the first page is empty and final", async () => {
@@ -338,7 +342,6 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
         },
       ],
     });
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
     await waitFor(() =>
       expect(screen.queryByText(TRACE_END_OF_READ_NOTE)).not.toBeInTheDocument()
     );
@@ -369,10 +372,7 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
         },
       ],
     });
-    const button = screen.getByRole("button", { name: BUTTON_NAME });
-    fireEvent.click(button);
-    fireEvent.click(button);
-    await waitFor(() => expect(button).toBeDisabled());
+    const button = await screen.findByRole("button", { name: LOADING_LABEL });
     fireEvent.click(button);
     release?.();
     await waitFor(() =>
@@ -384,55 +384,66 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
   it("refuses a producer that echoes a cursor already asked for", async () => {
     const session = truncatedSession();
     const first = firstCursorOf(session);
+    const requests: FixtureRequestContext[] = [];
     renderPanel({
       session,
       routes: [
         {
           method: "GET",
           path: EVENTS_PATH,
-          respond: (): AgentSessionEventsPage => ({
-            events: pageEvents(PAGE_ONE_TOOL, 1, PREFIX_END_MS),
-            nextCursor: first,
-          }),
+          respond: (context): AgentSessionEventsPage => {
+            requests.push(context);
+            return {
+              events: pageEvents(PAGE_ONE_TOOL, 1, PREFIX_END_MS),
+              nextCursor: first,
+            };
+          },
         },
       ],
     });
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
-    await waitFor(() =>
-      expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0)
-    );
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
         LOAD_MORE_EVENTS_ERROR
       )
     );
-    // The echoed page was never painted a second time: one tool row for the
-    // one event, plus the tools-turn summary that names it.
+    // The walk asked once; the echoed cursor was refused without a request.
+    expect(requests).toHaveLength(1);
+
     expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeLessThanOrEqual(2);
   });
 
-  it("keeps a prefix row's cost badge across the click (desktop cost points)", async () => {
-    // The producer attributed this point to the prefix's tools turn, so the
-    // prefix rows already carry the badge the union must keep.
+  it("prices the turns only once the last page has landed", async () => {
     const session = truncatedSession({
-      tokenEventCostPoints: [
+      tokenEventCostBuckets: [
         {
           tMs: Date.parse("2026-06-10T12:02:30.000Z"),
-          costUsd: COST_POINT_USD,
+          costUsd: PREFIX_BUCKET_USD,
         },
       ],
     });
-    const requests: FixtureRequestContext[] = [];
-    renderPanel({ session, routes: [twoPageRoute(session, requests)] });
-    const badge = formatTraceCostPrecise(COST_POINT_USD);
-    expect(screen.getAllByText(badge).length).toBeGreaterThan(0);
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderPanel({ session, routes: [twoPageRoute(session, [], gate)] });
+    // The prefix's tool run continues through both pages, so its one tools
+    // turn is priced from the detail's bucket and the page's together.
+    const turnBadge = formatTraceCostPrecise(
+      PREFIX_BUCKET_USD + PAGE_BUCKET_USD
+    );
+    const prefixOnlyBadge = formatTraceCostPrecise(PREFIX_BUCKET_USD);
 
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
     await waitFor(() =>
       expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0)
     );
-    expect(screen.getAllByText(badge).length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(prefixOnlyBadge)).toHaveLength(0);
+    expect(screen.queryAllByText(turnBadge)).toHaveLength(0);
+
+    release?.();
+    await waitFor(() =>
+      expect(screen.getAllByText(PAGE_TWO_TOOL).length).toBeGreaterThan(0)
+    );
+    expect(screen.getAllByText(turnBadge).length).toBeGreaterThan(0);
   });
 
   it("re-keys the walk when the prefix boundary moves, and keeps it when it does not", async () => {
@@ -442,12 +453,11 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
       session,
       routes: [twoPageRoute(session, requests)],
     });
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
     await waitFor(() =>
-      expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0)
+      expect(screen.getAllByText(PAGE_TWO_TOOL).length).toBeGreaterThan(0)
     );
 
-    // A refetch that leaves the prefix where it was keeps the loaded page.
+    // A refetch that leaves the prefix where it was keeps the loaded pages.
     view.rerender(
       <AppCoreStoryProviders
         apiRoutes={[twoPageRoute(session, requests)]}
@@ -460,9 +470,8 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
       </AppCoreStoryProviders>
     );
     expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0);
+    expect(requests).toHaveLength(2);
 
-    // A refetch that moved the boundary names a different walk: the pages
-    // loaded after the OLD boundary are not served as its continuation.
     const moved = truncatedSession({
       events: [
         ...session.events,
@@ -489,9 +498,9 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
     await waitFor(() =>
       expect(screen.queryAllByText(PAGE_ONE_TOOL)).toHaveLength(0)
     );
-    expect(
-      screen.getByRole("button", { name: BUTTON_NAME })
-    ).toBeInTheDocument();
+    expect(requests.at(-1)?.searchParams.get("cursor")).toBe(
+      firstCursorOf(moved)
+    );
   });
 
   it("publishes translators over the union: event rows by strong id, message rows by nearest time", async () => {
@@ -504,7 +513,6 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
         translators = next;
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: BUTTON_NAME }));
     await waitFor(() =>
       expect(screen.getAllByText(PAGE_ONE_TOOL).length).toBeGreaterThan(0)
     );
@@ -519,12 +527,9 @@ describe("SessionTranscriptPanel load more (ISS-9857)", () => {
     expect(eventRows.length).toBeGreaterThan(0);
     expect(promptRows.length).toBeGreaterThan(0);
     for (const item of eventRows) {
-      // Event-backed rows keep their strong `eventId`, so the jump lands on the
-      // very same event in the union.
       expect(translators?.toRendered(item._row)).toBe(item._row);
     }
     for (const item of promptRows) {
-      // A metadata-message row has no event id and resolves by nearest time.
       expect(translators?.toRendered(item._row)).not.toBeNull();
     }
   });

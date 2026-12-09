@@ -6,10 +6,6 @@ import { describe, expect, it } from "vitest";
 import type { BranchListMetricInput } from "../branch-list-metrics";
 import { canonicalPenseroPointsPerDollarResult } from "../branch-list-pensero-points";
 
-/**
- * ISS-11117 — the Branches listing's points ratio, over the cohort's own cost
- * scalar.
- */
 const POINTS = {
   points: 25,
   hasFailedAcquisitionDay: false,
@@ -50,8 +46,6 @@ describe("ISS-11117 canonical Pensero points per dollar", () => {
       })
     );
 
-    // The number survives the disclosure. Withholding it is the failure this
-    // whole feature's ISS-9930 ruling removed.
     expect(result).toEqual({
       state: BranchMetricAvailability.Partial,
       value: 2.5,
@@ -60,9 +54,6 @@ describe("ISS-11117 canonical Pensero points per dollar", () => {
   });
 
   it("returns NOTHING when the producer sent no numerator", () => {
-    // `undefined`, not an Unavailable result: that absence is what a consumer
-    // reads as "render LOC/$ unchanged". An Unavailable would claim a Pensero
-    // metric exists and broke.
     expect(canonicalPenseroPointsPerDollarResult(input({}))).toBeUndefined();
   });
 
@@ -82,8 +73,6 @@ describe("ISS-11117 canonical Pensero points per dollar", () => {
   });
 
   it("is NotApplicable over a measured zero cohort cost", () => {
-    // The cohort's Sessions genuinely cost nothing, so a ratio does not apply —
-    // a different fact from "we were never told the cost".
     expect(
       canonicalPenseroPointsPerDollarResult(
         input({ penseroPoints: POINTS, canonicalEstimatedCostUsd: 0 })

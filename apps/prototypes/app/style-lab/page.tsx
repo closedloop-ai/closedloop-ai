@@ -21,7 +21,7 @@ const StyleLabPage = () => (
       <Button asChild className="w-fit" size="sm" variant="ghost">
         <Link href="/">
           <ArrowLeftIcon />
-          Prototype library
+          Closedloop UX Library
         </Link>
       </Button>
     </header>

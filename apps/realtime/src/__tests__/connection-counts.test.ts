@@ -59,7 +59,6 @@ function field(key: string, instanceId: string): string | undefined {
   return store.hashes.get(key)?.get(instanceId);
 }
 
-/** Lets the fire-and-forget releases settle. */
 async function settle(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
 }
@@ -103,7 +102,6 @@ describe("connection counts", () => {
     expect(field(orgConnectionsKey(ORG_A), "i-1")).toBe(
       String(DEFAULT_MAX_CONNECTIONS_PER_USER)
     );
-    // Another user of the same org is unaffected.
     expect((await counter.admit({ sub: "user_b", org: ORG_A })).admitted).toBe(
       true
     );
@@ -156,7 +154,6 @@ describe("connection counts", () => {
       false
     );
 
-    // i-2 stops heartbeating; i-1 keeps going past i-2's lapse.
     clock += INSTANCE_TTL_MS + 1;
     await survivor.heartbeat();
     await settle();
@@ -179,7 +176,6 @@ describe("connection counts", () => {
     await survivor.heartbeat();
     await peer.heartbeat();
     await peer.admit({ sub: "user_a", org: ORG_A });
-    // i-1 has reached Redis for a full TTL before the outage.
     clock += INSTANCE_TTL_MS;
     await survivor.heartbeat();
     await peer.heartbeat();
@@ -233,7 +229,6 @@ describe("connection counts", () => {
     );
     expect(field(userConnectionsKey("user_a"), "i-2")).toBe("2");
 
-    // The claimed sweep is finished by the next heartbeat.
     survivorClient.failSweep = undefined;
     await survivor.heartbeat();
     await settle();

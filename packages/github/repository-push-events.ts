@@ -31,7 +31,6 @@ const eventSchema = z.looseObject({
   created_at: z.iso.datetime(),
 });
 
-/** A recent exact-ref event awaiting actor-kind and new-commit verification. */
 export type RecentBranchPushEvent = {
   eventId: string;
   pushId?: string;
@@ -47,7 +46,6 @@ export type RecentBranchPushEvidence = {
   availability: BranchIdentityAvailability;
 };
 
-/** Read GitHub's bounded recent Events window without claiming lifetime coverage. */
 export async function getRecentBranchPushEvents(
   octokit: Pick<Octokit, "request">,
   input: { owner: string; repo: string; branchName: string }

@@ -1,18 +1,8 @@
-/**
- * FEA-3065 — integration proof that the serialization gate actually mutually
- * excludes two concurrent holders against a REAL Postgres, and that a holder
- * outliving the budget makes a waiter fail open (statement_timeout cancels the
- * blocking acquire). Unit tests mock the client; only a real DB proves the
- * advisory-lock semantics. Skips gracefully when DATABASE_URL is unset.
- */
-
 import { describe, expect, it } from "vitest";
 import { withMigrationSerializeLock } from "../../scripts/migration-lock";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 
-// A dedicated key for this test, distinct from the production gate key, so the
-// suite is self-contained and cannot interfere with anything else.
 const TEST_LOCK_KEY = 30_659_001;
 
 const sleep = (ms: number) =>
@@ -59,8 +49,6 @@ describe.skipIf(!DATABASE_URL)(
       const first = aFirst ? "A" : "B";
       const second = aFirst ? "B" : "A";
 
-      // The second holder cannot enter its critical section until the first has
-      // exited — that is the serialization guarantee.
       expect(stamp(events, second, "enter")).toBeGreaterThanOrEqual(
         stamp(events, first, "exit")
       );
@@ -74,7 +62,6 @@ describe.skipIf(!DATABASE_URL)(
         releaseHolder = resolve;
       });
 
-      // Holder A takes the lock and keeps it until we release it.
       const holder = withMigrationSerializeLock(
         { databaseUrl: url, lockKey: TEST_LOCK_KEY },
         async () => {
@@ -84,11 +71,8 @@ describe.skipIf(!DATABASE_URL)(
         }
       );
 
-      // Let A acquire (connect + set_config + acquire are sub-100ms on a local DB).
       await sleep(100);
 
-      // B has a tiny budget → statement_timeout cancels its blocking acquire → it
-      // fails open and runs its fn WHILE A still holds the lock.
       let ranWhileHeld = false;
       await withMigrationSerializeLock(
         { databaseUrl: url, lockKey: TEST_LOCK_KEY, budgetMs: 200 },

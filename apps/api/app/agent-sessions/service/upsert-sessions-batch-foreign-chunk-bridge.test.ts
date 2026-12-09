@@ -1,19 +1,3 @@
-/**
- * ISS-8781: the REAL foreign-chunk bridge, end to end.
- *
- * `upsert-sessions-batch-omission-report.test.ts` mocks `upsertSessionSlice` and
- * injects `SessionGateHoldReason.ForeignChunk` itself, so it proves what the
- * report does with the reason and NOT that the slice still produces it. If
- * `resolveGateRefusal` stopped naming the reason, the report would fall back to
- * `unattributed` and that whole suite would stay green — a false green on the
- * exact bridge this change added.
- *
- * So this case drives the real `upsertSessionSlice` (only the database is faked)
- * with a genuine foreign chunk: a chunked payload whose revision does not match
- * the assembly staged on the row. The fixture shape follows
- * `chunk-revision-gating.test.ts`; the DB-less slice harness follows
- * `service.degraded-metadata-persist.test.ts`.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -56,15 +40,6 @@ vi.mock("./ingest-sync-stamp", () => ({
   stampIngestWatermarkAfterFailedBatch:
     mocks.stampIngestWatermarkAfterFailedBatch,
 }));
-// Spread the originals: the slice imports `resolveProjectId` from the first and
-// `persistArtifactLinks` from the second, so replacing either module wholesale
-// would leave a real production import undefined.
-vi.mock("./project-resolution", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./project-resolution")>()),
-  resolveProjectResolution: vi.fn().mockResolvedValue({
-    artifactProjectById: new Map(),
-  }),
-}));
 vi.mock("./artifact-links/slug-links", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./artifact-links/slug-links")>()),
   resolveArtifactSlugMap: vi.fn().mockResolvedValue(new Map()),
@@ -87,11 +62,6 @@ const CONTEXT = {
 };
 const OMISSION_MESSAGE = "Desktop agent sessions withheld from the ack echo";
 
-/**
- * The staged sequence on the row: revision 4, three chunks, one received. The
- * incoming chunk below carries revision 5, so it belongs to a DIFFERENT
- * assembly and `resolveChunkGating` refuses it as foreign.
- */
 const STAGED_PENDING_REVISION = 4;
 const INCOMING_REVISION = 5;
 
@@ -125,7 +95,6 @@ function buildPayload(session: SyncedAgentSession) {
   };
 }
 
-/** The stored row the slice reads, carrying the staged pending assembly. */
 function installDb(): { detailUpsert: ReturnType<typeof vi.fn> } {
   const detailUpsert = vi
     .fn()
@@ -186,14 +155,9 @@ describe("upsertSessionsBatch — real foreign-chunk omission (ISS-8781)", () =>
       buildPayload(buildSession()) as never
     );
 
-    // The gate refused before any write, so the id is genuinely withheld rather
-    // than persisted-and-omitted.
     expect(detailUpsert).not.toHaveBeenCalled();
     expect(result.persistedSessionIds).toEqual([]);
 
-    // THE BRIDGE. Drop the reason from `resolveGateRefusal` and this reads
-    // `unattributed` instead — which is the fail-safe bucket, and would be
-    // reported as a NEW unexplained omission path rather than as the known one.
     expect(omissionBuckets()).toEqual([
       {
         cause: SessionOmissionCause.ForeignChunk,
@@ -209,11 +173,6 @@ describe("upsertSessionsBatch — real foreign-chunk omission (ISS-8781)", () =>
         count: 1,
       })
     );
-    // ISS-8603: a refused chunk never reached the tiling lane, so it must not
-    // report a tiling refusal. `buildNoWriteSliceResult` hardcodes the reason
-    // `null` for exactly this; without this assertion, flipping that constant
-    // would make every foreign chunk and every revision hold — both routine,
-    // high-volume conditions — report a tiling drop that never happened.
     expect(mocks.emitTelemetryMetric).not.toHaveBeenCalledWith(
       expect.objectContaining({
         metric: SessionSyncMetric.ActivityTilingSliceRefused,

@@ -3,15 +3,14 @@ import {
   ArtifactActivityAction,
   ArtifactActivityActorType,
 } from "@repo/api/src/types/artifact-activity";
-import { DirectCollaboratorSource } from "@repo/api/src/types/artifact-collaborators";
 import {
-  BranchIdentityAvailability,
-  BranchPersonProvider,
-  branchPersonKey,
-} from "@repo/api/src/types/branch-identity";
+  ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD,
+  DirectCollaboratorSource,
+} from "@repo/api/src/types/artifact-collaborators";
+import { BranchIdentityAvailability } from "@repo/api/src/types/branch-identity";
 import { ThreadSource } from "@repo/api/src/types/comment";
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
-import { Prisma, withDb } from "@repo/database";
+import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -19,10 +18,6 @@ import {
   createTestSessionDetail,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
-import {
-  branchCollaboratorIdentityCtesSql,
-  branchCollaboratorIdentityJoinSql,
-} from "@/app/branches/branch-list-sql/branch-list-identity-sql";
 import { directCommentCountService } from "./direct-comment-count-service";
 import { artifactCollaboratorsService } from "./service";
 
@@ -154,23 +149,6 @@ describe.skipIf(!keys().DATABASE_URL)("direct artifact participation", () => {
         ])
       );
       expect(sharedCounts).toEqual(new Map([[artifact.id, 3]]));
-      if (artifactType === ArtifactType.Branch) {
-        const editorKey = branchPersonKey({
-          provider: BranchPersonProvider.ClosedLoop,
-          id: editor.id,
-          userId: editor.id,
-        });
-        const matching = await withDb((db) =>
-          db.$queryRaw<{ id: string }[]>(Prisma.sql`
-          WITH ${branchCollaboratorIdentityCtesSql(Prisma.sql`SELECT ${artifact.id}::uuid AS id`)}
-          SELECT a.id FROM artifacts a JOIN branch_detail b ON b.artifact_id = a.id
-          ${branchCollaboratorIdentityJoinSql()}
-          WHERE a.organization_id = ${organizationId}::uuid AND a.id = ${artifact.id}::uuid
-            AND branch_collaborator_identity.collaborator_keys @> ARRAY[${editorKey}]::text[]
-        `)
-        );
-        expect(matching).toEqual([{ id: artifact.id }]);
-      }
       expect(
         entry.collaborators.people.map((person) => person.userId).sort()
       ).toEqual([creator.id, editor.id, commenter.id, inline.id].sort());
@@ -179,6 +157,135 @@ describe.skipIf(!keys().DATABASE_URL)("direct artifact participation", () => {
       ).toBe(BranchIdentityAvailability.Incomplete);
     }
   );
+
+  it.each([
+    ArtifactType.Document,
+    ArtifactType.Deployment,
+    ArtifactType.Branch,
+  ])(
+    "%s counts-only read returns the full read's count and nothing across organizations (AC-5)",
+    async (artifactType) => {
+      const organizationId = await tracker.create();
+      const foreignOrg = await tracker.create();
+      const [creator, assignee, commenter] = await Promise.all(
+        Array.from({ length: 3 }, () => createTestUser(organizationId))
+      );
+      const foreignUser = await createTestUser(foreignOrg);
+      const busy = await seedArtifact(
+        organizationId,
+        artifactType,
+        creator.id,
+        assignee.id
+      );
+      const quiet =
+        artifactType === ArtifactType.Branch
+          ? null
+          : await seedArtifact(
+              organizationId,
+              artifactType,
+              creator.id,
+              assignee.id
+            );
+      const foreign = await seedArtifact(
+        foreignOrg,
+        artifactType,
+        foreignUser.id,
+        foreignUser.id
+      );
+      const thread = await addComment(
+        organizationId,
+        busy.id,
+        commenter.id,
+        ThreadSource.Native
+      );
+      await addReply(thread, assignee.id);
+      await addComment(
+        organizationId,
+        busy.id,
+        commenter.id,
+        ThreadSource.Liveblocks
+      );
+      await addComment(
+        foreignOrg,
+        foreign.id,
+        foreignUser.id,
+        ThreadSource.Native
+      );
+      const artifactIds = [busy.id, ...(quiet ? [quiet.id] : []), foreign.id];
+
+      const full = await artifactCollaboratorsService.readBoundedBatch(
+        organizationId,
+        { artifactType, artifactIds }
+      );
+      const countsOnlyRead =
+        await artifactCollaboratorsService.readBoundedBatch(organizationId, {
+          artifactType,
+          artifactIds,
+          fields: ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD,
+        });
+
+      if (!(full.ok && countsOnlyRead.ok)) {
+        throw new Error("expected admitted batch");
+      }
+      const countsOnly = countsOnlyRead.value;
+      const peopleOf = (response: typeof countsOnly) =>
+        JSON.stringify(
+          response.results.find((entry) => entry.artifactId === busy.id)
+            ?.collaborators
+        );
+      expect(peopleOf(countsOnly)).not.toEqual(peopleOf(full.value));
+      const countOf = (
+        results: { artifactId: string; commentCount?: number }[]
+      ) =>
+        new Map(results.map((entry) => [entry.artifactId, entry.commentCount]));
+      expect(countOf(countsOnly.results)).toEqual(countOf(full.value.results));
+      expect(countOf(countsOnly.results).get(busy.id)).toBe(2);
+      if (quiet) {
+        expect(countOf(countsOnly.results).get(quiet.id)).toBe(0);
+      }
+      expect(countOf(countsOnly.results).has(foreign.id)).toBe(false);
+    }
+  );
+
+  it("a Session keeps the full read when counts only are asked for, people evidence included", async () => {
+    const organizationId = await tracker.create();
+    const [creator, assignee, commenter] = await Promise.all(
+      Array.from({ length: 3 }, () => createTestUser(organizationId))
+    );
+    const session = await seedArtifact(
+      organizationId,
+      ArtifactType.Session,
+      creator.id,
+      assignee.id
+    );
+    await addComment(
+      organizationId,
+      session.id,
+      commenter.id,
+      ThreadSource.Native
+    );
+    const query = {
+      artifactType: ArtifactType.Session,
+      artifactIds: [session.id],
+    };
+
+    const plain = await artifactCollaboratorsService.readBoundedBatch(
+      organizationId,
+      query
+    );
+    const withField = await artifactCollaboratorsService.readBoundedBatch(
+      organizationId,
+      { ...query, fields: ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD }
+    );
+
+    if (!(plain.ok && withField.ok)) {
+      throw new Error("expected admitted batch");
+    }
+    expect(withField.value).toEqual(plain.value);
+    expect(
+      Object.keys(plain.value.results[0]?.collaborators ?? {}).length
+    ).toBeGreaterThan(0);
+  });
 
   it("counts threads per artifact and survives a non-uuid actor id", async () => {
     const organizationId = await tracker.create();

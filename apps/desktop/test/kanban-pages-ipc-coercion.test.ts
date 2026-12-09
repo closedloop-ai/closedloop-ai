@@ -1,30 +1,3 @@
-/**
- * @file kanban-pages-ipc-coercion.test.ts
- * @description ISS-8143 — `desktop:db:get-kanban-pages` end to end, from the
- * renderer's untrusted arguments to the accumulator that keys the result by
- * them.
- *
- * The channel appeared in ZERO test files. Two things were unproven:
- *
- * 1. The SINK. `getKanbanPages` built its result on a plain `{}` and assigned
- *    `result[status]`, which FIRES the `__proto__` setter. A renderer asking
- *    for a `__proto__` column mutated the result's prototype, the column
- *    vanished from `Object.keys`, and every field of that page became an
- *    inherited property. The handler's only filter is `typeof s === "string"`,
- *    so the key reaches the sink untouched.
- * 2. The HANDLER's own numeric clamp. It is correct and two-sided already —
- *    and had no test, so deleting either side was silently green.
- *
- * The sink case drives the REAL `createSqliteSessionStore` accumulator with a
- * fake `getPage`, so the assertion lands on the line under test rather than on
- * a database. The handler and the accumulator are exercised separately, so a
- * third case joins them: it sends `__proto__` THROUGH the handler and asserts
- * the status still reaches the store. Without it, narrowing the handler's
- * `typeof s === "string"` filter to also drop `__proto__` would leave every
- * other case here green — the accumulator cases call the store directly, and no
- * handler case would send that status.
- */
-
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, describe, test } from "vitest";
 import type { WithDb } from "../src/main/dashboard/agent-dashboard-ipc-handler-wrappers.js";
@@ -42,17 +15,9 @@ import {
 } from "./helpers/electron-module-stub.js";
 
 const KANBAN_CHANNEL = "desktop:db:get-kanban-pages";
-/**
- * As a computed key, so the assertions below read the OWN property rather than
- * tripping Biome's deprecated-`__proto__`-syntax rule (which is about the
- * accessor, not about a map key that happens to spell the same word — and that
- * collision is the entire bug).
- */
 const PROTO_KEY = "__proto__";
 const TRUSTED_EVENT = { sender: {} };
-/** The handler's fallback when `limit` is not an integer. */
 const DEFAULT_KANBAN_LIMIT = 25;
-/** The handler's upper clamp. */
 const MAX_KANBAN_LIMIT = 100;
 
 let mock: ElectronModuleMock;
@@ -75,7 +40,6 @@ afterEach(() => {
   resetElectronModuleStub();
 });
 
-/** The `(statuses, limit)` pair one `getKanbanPages` call was handed. */
 type KanbanCall = { statuses: unknown; limit: unknown };
 
 function registerWithRecordingStore(): { calls: () => KanbanCall[] } {
@@ -97,12 +61,6 @@ function registerWithRecordingStore(): { calls: () => KanbanCall[] } {
   return { calls: () => calls };
 }
 
-/**
- * The REAL accumulator with a stand-in page reader. `getKanbanPages` reads
- * `this.getPage`, so spreading the real store and overriding that one method
- * runs the production loop — the line that used to fire the `__proto__` setter
- * — without a database behind it.
- */
 function realKanbanAccumulator(): (
   statuses: string[],
   limit: number
@@ -125,10 +83,6 @@ function realKanbanAccumulator(): (
 }
 
 describe("ISS-8143 — a prototype-polluting status keeps its own column", () => {
-  // `constructor` and `prototype` ride along because they are the other keys a
-  // plain-object accumulator treats specially; only `__proto__` actually had
-  // the setter, but a fix that special-cased one name and not the family would
-  // pass a `__proto__`-only test.
   for (const status of ["__proto__", "constructor", "prototype"]) {
     test(`"${status}" is an OWN property of the result`, async () => {
       const getKanbanPages = realKanbanAccumulator();
@@ -145,9 +99,6 @@ describe("ISS-8143 — a prototype-polluting status keeps its own column", () =>
   }
 
   test("a __proto__ column does not mutate the result's prototype", async () => {
-    // The precise old failure: `result["__proto__"] = page` on a plain object
-    // REPLACED the prototype instead of adding a key, so the caller got an
-    // empty-looking object whose page fields were all inherited.
     const getKanbanPages = realKanbanAccumulator();
 
     const result = await getKanbanPages(["__proto__"], 25);
@@ -165,14 +116,6 @@ describe("ISS-8143 — a prototype-polluting status keeps its own column", () =>
   });
 
   test("the column survives a structured clone as an OWN key", async () => {
-    // The claim the fix's comment makes, pinned. Every result crosses at least
-    // one structured-clone boundary before a renderer sees it (the db-host hop,
-    // then the IPC hop), and cloning does NOT preserve a null prototype — it
-    // builds an ordinary object. What matters is that deserialization uses
-    // DefineOwnProperty rather than assignment, so `__proto__` re-materializes
-    // as an own data property instead of firing the setter a second time. If
-    // that were false the sink fix would be undone in transit and the column
-    // would still vanish on the way to the kanban.
     const getKanbanPages = realKanbanAccumulator();
 
     const cloned = structuredClone(await getKanbanPages(["__proto__"], 25));
@@ -198,9 +141,6 @@ describe("ISS-8143 — a prototype-polluting status keeps its own column", () =>
 
 describe("ISS-8143 — get-kanban-pages coerces its renderer arguments", () => {
   test("a __proto__ status passes the filter and reaches the store", async () => {
-    // The seam between the two blocks above. The handler must NOT special-case
-    // the key away — dropping it here is the same user-visible outcome as the
-    // bug (a requested column that never comes back), just moved one layer up.
     const { calls } = registerWithRecordingStore();
 
     await registeredInvokeHandler(KANBAN_CHANNEL)(
@@ -226,9 +166,6 @@ describe("ISS-8143 — get-kanban-pages coerces its renderer arguments", () => {
     assert.deepEqual(calls()[1].statuses, []);
   });
 
-  // The clamp that was correct but unasserted. Each row fails if either side of
-  // `Math.min(Math.max(limit, 1), 100)` or the `Number.isInteger` gate is
-  // deleted.
   for (const { name, sent, expected } of [
     { name: "an oversized limit caps", sent: 1e9, expected: MAX_KANBAN_LIMIT },
     { name: "a negative limit floors at 1", sent: -1, expected: 1 },

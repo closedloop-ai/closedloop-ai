@@ -1,13 +1,5 @@
 import type { BrowserSessionActivity } from "@repo/api/src/types/browser-session";
 
-/**
- * ISS-12135: the device facts a local-trusted vibe session can substantiate
- * about itself, read from the request's own `User-Agent`, in the raw shape
- * Clerk's `latestActivity` uses (`deviceType` is the UA platform token such as
- * `Macintosh`, not a curated class). There is no provider to ask for a city or
- * country, so those stay absent. Every field the header does not carry is
- * omitted, per `BrowserSessionActivity`.
- */
 export function browserActivityFromUserAgent(
   userAgent: string | undefined
 ): BrowserSessionActivity | null {
@@ -30,14 +22,9 @@ export function browserActivityFromUserAgent(
   };
 }
 
-/** The first token of the first parenthesized group: `(Macintosh; Intel …)`. */
 const PLATFORM_TOKEN = /\(([^;)]+)/;
 const MOBILE_TOKEN = /Mobi/;
 
-/**
- * Most specific first: Edge and Opera also carry `Chrome/`, and Chrome also
- * carries `Safari/`, so the first match is the browser that sent the header.
- */
 const BROWSER_PATTERNS = [
   { name: "Edge", pattern: /Edg(?:e|A|iOS)?\/([\d.]+)/ },
   { name: "Opera", pattern: /OPR\/([\d.]+)/ },

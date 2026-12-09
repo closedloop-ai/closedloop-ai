@@ -9,9 +9,6 @@ import {
   workspaceAlias,
 } from "./vite.main.config.ts";
 
-// Desktop PRELOAD bundle — plain Vite, sharing the main build's inline list,
-// alias, and externals (vite.main.config.ts). Runs AFTER `build:main` writes
-// dist/main, so it must not empty that directory.
 export default defineConfig({
   ...electronNodeBuildBase,
   plugins: [importMetaForCommonJs()],
@@ -33,11 +30,6 @@ export default defineConfig({
       },
       external: runtimeExternals(WORKSPACE_INLINE),
       output: {
-        // CJS preload (single self-contained `.cjs`): synchronous evaluation
-        // means `window.desktopApi` is exposed before the renderer's
-        // first-render reads run — no async-ESM-preload startup race
-        // (PLN-999 Phase 3). `.cjs` so Node treats it as CommonJS under the
-        // package's `"type": "module"`.
         format: "cjs",
         entryFileNames: "[name].cjs",
         codeSplitting: false,

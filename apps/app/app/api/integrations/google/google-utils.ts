@@ -1,15 +1,10 @@
 import { env } from "@/env";
 
-// Cookie names for OAuth state and PKCE verification
 export const GOOGLE_STATE_COOKIE = "google_oauth_state";
 export const GOOGLE_VERIFIER_COOKIE = "google_oauth_verifier";
 
 export const GOOGLE_OAUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
-/**
- * Error codes for OAuth failures.
- * Using an allowlist prevents open redirect attacks via error messages.
- */
 export const GOOGLE_OAUTH_ERRORS = {
   INVALID_STATE: "invalid_state",
   OAUTH_FAILED: "oauth_failed",
@@ -19,13 +14,6 @@ export const GOOGLE_OAUTH_ERRORS = {
   MISSING_PARAMS: "missing_params",
 } as const;
 
-export type GoogleOAuthError =
-  (typeof GOOGLE_OAUTH_ERRORS)[keyof typeof GOOGLE_OAUTH_ERRORS];
-
-/**
- * Get the Google OAuth callback URL.
- * This is the URL Google will redirect to after user authorizes.
- */
 export function getGoogleCallbackUrl(): string {
   if (!env.NEXT_PUBLIC_APP_URL) {
     throw new Error(
@@ -58,8 +46,8 @@ export function buildGoogleAuthUrl(
     state,
     code_challenge: codeChallenge,
     code_challenge_method: "S256",
-    access_type: "offline", // Request refresh token
-    prompt: "consent", // Force consent screen to ensure refresh token
+    access_type: "offline",
+    prompt: "consent",
   });
 
   return `${GOOGLE_OAUTH_URL}?${params.toString()}`;

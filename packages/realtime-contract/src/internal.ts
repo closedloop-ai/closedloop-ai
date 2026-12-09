@@ -6,12 +6,6 @@ import {
 } from "./channels";
 import { MAX_SIGNAL_PAYLOAD_BYTES, SIGNAL_TYPE_PATTERN } from "./signal";
 
-/**
- * The service-to-service surface of the realtime service (PLN-2105 decisions
- * 4 and 5): `apps/api` calls the internal endpoints through
- * `@repo/realtime-server`, and the receiving instance relays the request to
- * every instance over the Redis bus.
- */
 export const RealtimeInternalPath = {
   Publish: "/internal/publish",
   Revoke: "/internal/revoke",
@@ -19,7 +13,6 @@ export const RealtimeInternalPath = {
 export type RealtimeInternalPath =
   (typeof RealtimeInternalPath)[keyof typeof RealtimeInternalPath];
 
-/** The one Redis pub/sub channel every instance subscribes to. */
 export const REALTIME_BUS_CHANNEL = "rt:bus";
 
 const channelAddressSchema = z
@@ -32,16 +25,11 @@ const publishFieldsSchema = z.object({
   data: z.json(),
 });
 
-/**
- * `data` is opaque JSON: the per-type schema is checked by the publisher, not
- * the kind-opaque service. The serialized body is held to the signal byte cap.
- */
 export const internalPublishBodySchema = publishFieldsSchema.refine(
   (body) => utf8ByteLength(JSON.stringify(body)) <= MAX_SIGNAL_PAYLOAD_BYTES
 );
 export type InternalPublishBody = z.infer<typeof internalPublishBodySchema>;
 
-/** Exactly one of a user, a channel or an organization. */
 export const revokeTargetSchema = z.union([
   z.strictObject({ userId: z.string().min(1) }),
   z.strictObject({ channel: channelAddressSchema }),
@@ -66,12 +54,6 @@ export const busMessageSchema = z.discriminatedUnion("op", [
 ]);
 export type BusMessage = z.infer<typeof busMessageSchema>;
 
-/**
- * ISS-11966 item 2: `/internal/*` takes `apps/api`'s Vercel OIDC token minted
- * for a realtime-only audience. Vercel's default audience,
- * `https://vercel.com/<team>`, is the one AWS STS trusts (ISS-11827's signer
- * role pins it), so a token realtime receives must never carry it.
- */
 export function isRealtimeOnlyOidcAudience(audience: string): boolean {
   return !audience
     .toLowerCase()
@@ -79,3 +61,5 @@ export function isRealtimeOnlyOidcAudience(audience: string): boolean {
 }
 
 const VERCEL_DEFAULT_OIDC_AUDIENCE_PREFIX = "https://vercel.com/";
+
+export const REALTIME_INTERNAL_STS_AUDIENCE = "realtime-internal";

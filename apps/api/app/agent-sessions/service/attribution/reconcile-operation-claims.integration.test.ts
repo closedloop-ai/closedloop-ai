@@ -1,10 +1,3 @@
-/**
- * ISS-12552: reconciliation against a real Postgres. A
- * session binds only its own owner's receipts in its own organization; a
- * committed timeout and a retry each bind once; a receipt written after the
- * claim synced binds when it is written; the first claim in a lineage keeps a
- * shared receipt; an unchanged snapshot is a no-op.
- */
 import { randomUUID } from "node:crypto";
 import {
   AttributionRelationshipKind,
@@ -46,11 +39,6 @@ const flag = vi.hoisted(() => ({
   linksOn: false,
 }));
 
-/**
- * Sync reconciliation is flag-independent and the link sync needs an answer:
- * off unless a case turns it on. The late binder reads the organization's
- * answer (PRD-800 "Rollout").
- */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => flag.linksOn),
   isAttributionEvidenceEnabledForOrganization: vi.fn(
@@ -60,13 +48,11 @@ vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
 }));
 
 const tracker = createCommittedTestOrganizationTracker();
-/** Cold-start headroom; the ingest transaction sets its own budget. */
 const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 20_000 };
 const organizationIds: string[] = [];
 const INVOKED = "2026-10-16T12:00:00.000Z";
 const RESULT = "2026-10-16T12:00:05.000Z";
 const REQUESTED = new Date("2026-10-16T12:00:01.000Z");
-/** Reconciliation reads the session owner, never the sync caller. */
 
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 operation claim reconciliation",
@@ -516,7 +502,6 @@ describe.skipIf(!keys().DATABASE_URL)(
     });
 
     it("treats a resync with the same digest as a no-op once every claim is resolved", async () => {
-      // With the flag off the links digest stays stale, so a resync rebuilds.
       flag.linksOn = true;
       const fixture = await seed();
       await receipt(fixture, { clientCallId: "toolu_same" });
@@ -695,7 +680,6 @@ async function sync(
   sessionId: string,
   organizationId: string,
   claims: OperationClaim[],
-  /** A Desktop resend keeps its digest; the server's parse may drop claims. */
   resend?: { digest: string; unparsedClaims: number }
 ): Promise<void> {
   const evidence: SessionOperationEvidence & { unparsedClaims?: number } = {
@@ -725,7 +709,6 @@ async function sync(
       }),
     TRANSACTION_OPTIONS
   );
-  // Ingest syncs the links after the slice commits.
   await syncSessionEvidenceLinks(organizationId, [sessionId]);
 }
 

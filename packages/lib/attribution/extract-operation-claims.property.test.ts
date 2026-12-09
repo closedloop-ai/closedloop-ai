@@ -1,9 +1,3 @@
-/**
- * ISS-12552: the claim extractor's requirements as
- * properties (AC-025): replay idempotence, order independence for calls with
- * their own ids, unrelated-reference insertion, read-after-write
- * preservation, pagination equivalence, and alias stability.
- */
 import {
   type OperationClaim,
   ToolResultState,
@@ -41,7 +35,6 @@ const call = fc.record({
   nestedSlugs: fc.uniqueArray(slug, { maxLength: 4 }),
 });
 
-/** Calls with distinct ids, as a harness assigns them. */
 const calls = fc
   .array(call, { maxLength: 12 })
   .map((drafts) =>

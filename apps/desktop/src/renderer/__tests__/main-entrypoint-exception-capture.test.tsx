@@ -8,9 +8,6 @@ describe("renderer main entrypoint exception capture", () => {
 
   it("wires global error and unhandledrejection listeners to telemetry", () => {
     const reportException = vi.fn();
-    // FEA-4111 removed the console fallback: the browser already prints an
-    // uncaught error and rejection itself, so a second copy only ever reached
-    // the user's devtools. Assert it stays gone.
     const consoleErrorSpy = vi
       .spyOn(console, "error")
       .mockImplementation(() => {});

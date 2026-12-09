@@ -16,26 +16,6 @@ import {
   seedBlocksEdge,
 } from "./__tests__/blocked-dependent-fixtures";
 
-/**
- * ISS-9632 — the unblock write re-asserts the BLOCKER RULE, not just the status
- * (whitlockk, ISS-9632 review).
- *
- * Re-asserting `status = BLOCKED` alone left a real window: between the graph
- * read and the update, a blocker can be REOPENED out of a terminal status, or a
- * brand-new live `BLOCKS` edge can be inserted. Either one used to land the
- * dependent in `TODO` with a live blocker still attached — and irrecoverably,
- * because both the forward path and the sweep only ever reconsider rows that are
- * CURRENTLY `BLOCKED`.
- *
- * These cases stage exactly that interleaving. `selectUnblockableIds` is the
- * last thing the READ half does, so wrapping it lets the test commit a change
- * after the resolver has decided and before the update runs — the read's view is
- * genuinely stale by the time the write executes. The wrapper only controls
- * TIMING; the real function still decides, the real Postgres still evaluates the
- * `where`, and the assertions are on persisted status. A query double would
- * report any `where` clause green, so this tier has to be DB-backed.
- */
-
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const beforeWrite = vi.hoisted(() => ({
@@ -59,12 +39,6 @@ vi.mock("./blocked-dependent-resolution", async (importOriginal) => {
 
 import { blockedDependentUnblockService } from "./blocked-dependent-unblock-service";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin the guarded write's predicate at write time, and the ambient transaction is what lets them interleave a competing write; the per-chunk boundary and its receipt atomicity are covered by the committed fixture in app/documents/blocked-dependent-unblock-chunk-boundary.integration.test.ts"
 );
@@ -95,8 +69,6 @@ describeIfDb("unblock write guard — the blocker rule at write time", () => {
         targetId: dependentId,
       });
 
-      // The resolver sees a terminal blocker and resolves the dependent. The
-      // blocker then goes back to IN_PROGRESS, before the update runs.
       beforeWrite.run = () => setStatus(blockerId, IssueStatus.InProgress);
 
       const outcome =
@@ -105,7 +77,6 @@ describeIfDb("unblock write guard — the blocker rule at write time", () => {
           changedArtifactIds: [blockerId],
         });
 
-      // Resolved by the stale read, DECLINED by the write.
       expect(outcome.resolvedIds).toEqual([dependentId]);
       expect(outcome.unblockedIds).toEqual([]);
       expect(await readStatus(dependentId)).toBe(IssueStatus.Blocked);
@@ -133,8 +104,6 @@ describeIfDb("unblock write guard — the blocker rule at write time", () => {
         targetId: dependentId,
       });
 
-      // Nothing about the blocker the resolver looked at changes; a SECOND,
-      // live blocker is attached after it decided.
       beforeWrite.run = () =>
         seedBlocksEdge({
           organizationId,
@@ -166,8 +135,6 @@ describeIfDb("unblock write guard — the blocker rule at write time", () => {
         organizationId,
         status: IssueStatus.Blocked,
       });
-      // Terminal in ITS OWN org. The write must still refuse: an artifact this
-      // org cannot read may not certify that this org's work is ready.
       const foreignBlockerId = await seedArtifact({
         organizationId: otherOrganizationId,
         status: IssueStatus.Done,
@@ -207,9 +174,6 @@ describeIfDb("unblock write guard — the blocker rule at write time", () => {
         organizationId,
         status: IssueStatus.Blocked,
       });
-      // A PRD in DRAFT. `DONE` is not in its vocabulary at all, so the write's
-      // predicate has to pick the DOCUMENT terminal set for it — reading it
-      // against the Issue set would classify DRAFT as resolved.
       const draftPrdId = await seedArtifact({
         organizationId,
         status: DocumentStatus.Draft,
@@ -262,7 +226,6 @@ describeIfDb("unblock write guard — the blocker rule at write time", () => {
           changedArtifactIds: [blockerId],
         });
 
-      // The guard must not be a blanket refusal — the feature still has to work.
       expect(outcome.unblockedIds).toEqual([dependentId]);
       expect(await readStatus(dependentId)).toBe(IssueStatus.Todo);
     });

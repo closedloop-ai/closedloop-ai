@@ -29,11 +29,6 @@ describe("DISPLAYED_ARTIFACT_STATUS", () => {
 });
 
 describe("ARTIFACT_STATUS_DETAIL", () => {
-  // ISS-10364 (operator ruling, 2026-09-23/24) retired `waiting`/`stale` from
-  // the displayed session-status vocabulary, so `session.waiting`/`session.stale`
-  // are gone too — the `emits exactly the declared detail set` test in
-  // `artifact-status-mapping.test.ts` proved they were genuinely orphaned once
-  // no table emitted either. Eighteen keys now, not twenty.
   it("declares exactly the eighteen namespaced detail keys", () => {
     expect(Object.values(ARTIFACT_STATUS_DETAIL)).toEqual([
       "document.drafting",

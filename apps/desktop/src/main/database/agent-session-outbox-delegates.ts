@@ -1,8 +1,3 @@
-/**
- * The agent-session lane's durable-outbox operations, as one delegate slice of
- * `AgentSessionSyncSource` — so the queue semantics read in one place and a new
- * operation does not grow the source adapter.
- */
 import type {
   AgentSessionOutboxAdoption,
   AgentSessionOutboxEntry,
@@ -17,6 +12,7 @@ import {
   requeueOwedActivityTilings,
   settleActivityTilingDebt,
 } from "./activity-tiling-repair-store.js";
+import { reconcileOperationEvidenceReplay } from "./operation-evidence-replay.js";
 import { sqliteMaintainOutboxEnvironmentPartition } from "./outbox-environment-partition.js";
 import { settlePriorityUploads } from "./priority-upload-marker.js";
 import type { DesktopPrisma } from "./prisma-client.js";
@@ -41,9 +37,6 @@ export function createAgentSessionOutboxDelegates(prisma: DesktopPrisma) {
     ): Promise<void> {
       return sqliteEnqueueOutboxEntries(prisma, sourceKey, entries);
     },
-    // ISS-7957: forwards `deleteMany`'s real count. In the FEA-2038 db-host
-    // build this return value is structured-cloned back to main, where
-    // `readClearedRowCount` re-validates it rather than trusting the cast.
     clearOutboxEntries(
       sourceKey: string,
       ids: string[]
@@ -128,8 +121,6 @@ export function createAgentSessionOutboxDelegates(prisma: DesktopPrisma) {
     ): Promise<SessionOutboxEngineState[]> {
       return sqliteLoadPendingSessionOutboxEngineState(prisma, sourceKey);
     },
-    // ISS-7265 AC3: session-scoped, not `sourceKey`-scoped — a tiling this
-    // device owes the cloud is owed whichever account is signed in.
     recordActivityTilingDebt(sessionIds: string[]): Promise<void> {
       return recordActivityTilingDebt(
         prisma,
@@ -140,9 +131,22 @@ export function createAgentSessionOutboxDelegates(prisma: DesktopPrisma) {
     settleActivityTilingDebt(sessionIds: string[]): Promise<void> {
       return settleActivityTilingDebt(prisma, sessionIds);
     },
-    // ISS-10332: rides the same accepted ack as the outbox clear.
     settlePriorityUploads(claims: PriorityUploadClaim[]): Promise<void> {
       return settlePriorityUploads(prisma, claims);
+    },
+    reconcileOperationEvidenceReplay(
+      sourceKey: string,
+      identity: SignedInUserIdentity,
+      paging: boolean,
+      unboundedPaging?: boolean
+    ): Promise<void> {
+      return reconcileOperationEvidenceReplay(
+        prisma,
+        sourceKey,
+        identity,
+        paging,
+        unboundedPaging
+      );
     },
     requeueOwedActivityTilings(): Promise<number> {
       return requeueOwedActivityTilings(prisma, (message) =>
@@ -152,5 +156,4 @@ export function createAgentSessionOutboxDelegates(prisma: DesktopPrisma) {
   };
 }
 
-/** Log scope shared with the sync lane's own writers (`agent-session-sync`). */
 const OUTBOX_TAG = "agent-session-sync";

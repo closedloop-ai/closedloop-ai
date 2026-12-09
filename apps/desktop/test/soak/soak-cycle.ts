@@ -1,12 +1,3 @@
-/**
- * @file soak-cycle.ts
- * @description One measured soak cycle, as five phases: seed the profile,
- * launch, drain (with optional crash injection), tear down, assemble the
- * record. `runCycle` is only their sequence; each phase is a helper below, so
- * the phase boundaries — and the invariant that the record is built from
- * post-teardown state — stay readable.
- */
-
 import fs from "node:fs";
 import path from "node:path";
 import { discardPartialLaunch } from "../e2e/helpers/desktop-app";
@@ -44,20 +35,11 @@ import type {
 } from "./soak-types";
 
 const OUTBOX_POLL_MS = 5000;
-/**
- * After a dbkill, a fresh db-host holder must appear within this window or the
- * cycle records `db_host_not_restarted_within_60s` — keep the constant and that
- * reason string in step.
- */
 const DB_HOST_RECOVERY_DEADLINE_MS = 60_000;
 const DB_HOST_RECOVERY_POLL_MS = 2000;
-/** Settle time between an appkill SIGKILL and the relaunch. */
 const APPKILL_RELAUNCH_SETTLE_MS = 3000;
-/** Settle time after the drain loop so in-flight acks land before final reads. */
 const FINAL_ACK_SETTLE_MS = 2000;
-/** Grace period between `app.close()` and the fallback SIGKILL. */
 const APP_CLOSE_GRACE_MS = 1000;
-/** How often the drain loop emits a progress line. */
 const DRAIN_PROGRESS_LOG_MS = 60_000;
 
 export async function runCycle(
@@ -93,8 +75,6 @@ export async function runCycle(
   try {
     launched = await phases.launch(workspace, mock, homes);
   } catch (failure) {
-    // Initial launch aborts the cycle before its normal evidence/cleanup tail.
-    // A failed relaunch stays in the drain phase and must retain this profile.
     await discardPartialLaunch(async () => {
       try {
         preserveCycleArtifacts(context);
@@ -111,7 +91,6 @@ export async function runCycle(
 
   await phases.drain(context, state);
 
-  // Let in-flight acks land, then read final state.
   await phases.settle(FINAL_ACK_SETTLE_MS);
   const endDepths = await phases.readFinalDepths(workspace.dbPath, state.notes);
   const readBack = await quiesceThenReadBack(
@@ -130,22 +109,6 @@ export async function runCycle(
   return record;
 }
 
-/**
- * Take the cycle's two post-drain cloud observations without racing them.
- *
- * The cycle is scored from a PAIR: the read-back corpus, and `mock.stats()`,
- * which `buildCycleRecord` reads afterwards. Both must describe the same
- * moment. The read-back used to be taken while the app was STILL RUNNING, so a
- * POST landing in the window between them appeared in `syncedSet` but not in
- * the corpus — and the completeness check then failed a perfectly good cycle
- * with `read_back_incomplete`. An oracle that reddens on healthy runs is as
- * useless as one that cannot fail at all.
- *
- * Quiescing the SENDER first removes the window: once the app is down, nothing
- * can POST, so the corpus and the stats cannot disagree. The mock is untouched
- * by the shutdown and the profile is deleted later, so the read-back is still
- * taken inside the cycle and a failure is still attributable to it.
- */
 export async function quiesceThenReadBack<T>(
   quiesce: () => Promise<void>,
   readBack: () => Promise<T>
@@ -154,11 +117,6 @@ export async function quiesceThenReadBack<T>(
   return await readBack();
 }
 
-/**
- * Phase 1 — seed a throwaway profile from the snapshot clone and read the
- * pre-drain baseline off it. No app is running yet, so every read here is of
- * the untouched clone.
- */
 async function prepareCycleWorkspace(
   cycleIndex: number,
   options: SoakOptions,
@@ -170,8 +128,6 @@ async function prepareCycleWorkspace(
   mock.resetStats();
   seedProfile(userDataDir, options.snapshot, mock, auth);
   const dbPath = path.join(userDataDir, "agent-dashboard.sqlite");
-  // Created before the launch so the app's output streams straight to disk from
-  // its first byte — the artifact must outlive the profile AND be complete.
   const artifactsDir = path.join(options.workRoot, "artifacts");
   fs.mkdirSync(artifactsDir, { recursive: true });
   const stdioLogPath = path.join(
@@ -180,9 +136,6 @@ async function prepareCycleWorkspace(
   );
   fs.rmSync(stdioLogPath, { force: true });
   const baseline = await baselineOutboxIds(dbPath);
-  // ISS-6098 / ISS-6099: the wider local populations the oracle reconciles
-  // against. Read here, on the untouched clone before any app runs, so they are
-  // a pre-drain fact like the baseline itself.
   const localIds = await localSessionIds(dbPath);
   const withEvents = await sessionIdsWithEvents(dbPath);
   const startDepths = await outboxDepths(dbPath);
@@ -219,12 +172,6 @@ function newCycleState(
   };
 }
 
-/**
- * Phase 2+3 — wait for the app to reach the cloud, then poll the drain to
- * completion. Anything thrown by either step is recorded as `harness_error` and
- * swallowed, so a cycle that fails to instrument still yields a measurable
- * record instead of aborting the battery.
- */
 async function runDrainPhase(
   context: CycleContext,
   state: CycleState
@@ -233,10 +180,6 @@ async function runDrainPhase(
     await waitForAuthenticated(state.launched.page);
     await waitForHello(context.mock);
     state.notes.push("auth+hello ok");
-    // ISS-6100: establish the population every later page read is graded
-    // against, from an idle read before the drain poll starts. A degenerate
-    // establishing read is recorded rather than silently grading against
-    // nothing for the rest of the cycle.
     const expectedTotal = await establishSoakPageReadPopulation(
       state.launched.page,
       state.pageReads
@@ -249,18 +192,12 @@ async function runDrainPhase(
     await pollDrainToCompletion(context, state);
   } catch (error) {
     state.failReasons.push(`harness_error: ${String(error).slice(0, 300)}`);
-    // The message alone cost a whole diagnosis pass on cycle 1; keep the frame.
     state.notes.push(
       `harness_error stack: ${(error instanceof Error ? (error.stack ?? error.message) : String(error)).slice(0, 1200)}`
     );
   }
 }
 
-/**
- * The drain poll loop. Exits on: outbox empty (`drainCompleted`), the app dying
- * when no kill was injected, or the drain budget expiring — each of which is a
- * distinct recorded outcome, never a silent stop.
- */
 async function pollDrainToCompletion(
   context: CycleContext,
   state: CycleState
@@ -311,10 +248,6 @@ async function pollDrainToCompletion(
   }
 }
 
-/**
- * Injection planning: fire once somewhere in the middle of the drain. `-1`
- * means never, which is what keeps `clean` cycles injection-free.
- */
 function planInjectionDepth(mode: Mode, startDepth: number): number {
   if (mode === "clean") {
     return -1;
@@ -322,19 +255,6 @@ function planInjectionDepth(mode: Mode, startDepth: number): number {
   return Math.floor(startDepth * (0.25 + Math.random() * 0.5));
 }
 
-/**
- * One poll sample: checks liveness, records the depth against the monotonic
- * invariant, and — while the app is alive — takes a page-read sample.
- *
- * Returns false for a dead app, in EVERY mode, which is the caller's signal to
- * stop the loop; the fail reason is already recorded by then. The intentional
- * appkill gap is never visible here: `injectAppKill` runs after this sampler
- * within the same loop iteration and awaits the replacement app's launch and
- * authentication before returning, so `state.launched` is always the live
- * handle by the next sample. A dead process observed here is therefore either a
- * pre-injection death or the RELAUNCHED app exiting — both unexpected, and
- * exempting appkill mode let the second one pass as a recovered cycle.
- */
 export async function sampleDrainState(
   context: CycleContext,
   state: CycleState,
@@ -365,11 +285,6 @@ function logDrainProgress(context: CycleContext, state: CycleState): void {
   );
 }
 
-/**
- * A failed outbox poll is transient by assumption (the db-host may be mid
- * restart), so it is noted and retried rather than ending the cycle. The caller
- * owns the budget check that turns repeated failure into an exit.
- */
 async function readDepthsOrNote(
   dbPath: string,
   notes: string[]
@@ -382,7 +297,6 @@ async function readDepthsOrNote(
   }
 }
 
-/** Mid-drain crash injection; a no-op in `clean` mode, which never calls it. */
 async function injectCrash(
   context: CycleContext,
   state: CycleState,
@@ -397,7 +311,6 @@ async function injectCrash(
   }
 }
 
-/** ISS-5715: the supervisor must bring a fresh db-host back on its own. */
 async function injectDbHostKill(
   context: CycleContext,
   state: CycleState,
@@ -417,8 +330,6 @@ async function injectDbHostKill(
   log(
     `cycle ${context.cycleIndex}: SIGKILLed db-host pid(s) ${pids.join(",")} at depth ${depthAtInjection}`
   );
-  // Set false before the wait so a throw mid-recovery records a FAILED recovery
-  // rather than an unknown one.
   state.dbHostRecovered = false;
   state.dbHostRecovered = await waitForDbHostRestart(
     context.workspace.userDataDir,
@@ -430,7 +341,6 @@ async function injectDbHostKill(
   }
 }
 
-/** True once a db-host holder that is NOT one of the killed pids appears. */
 async function waitForDbHostRestart(
   userDataDir: string,
   appPid: number | undefined,
@@ -449,12 +359,6 @@ async function waitForDbHostRestart(
   return false;
 }
 
-/**
- * SIGKILL the whole app and relaunch against the SAME profile, exercising the
- * boot-recovery path. `appRelaunched` is set false before the relaunch so a
- * throw from the relaunch or its auth wait is recorded as a failed recovery
- * rather than an unknown one.
- */
 async function injectAppKill(
   context: CycleContext,
   state: CycleState,
@@ -482,7 +386,6 @@ async function injectAppKill(
   state.notes.push("app relaunched after SIGKILL");
 }
 
-/** Sentinel depths (-1) mark a final read the harness could not take. */
 async function readFinalDepths(
   dbPath: string,
   notes: string[]
@@ -495,7 +398,6 @@ async function readFinalDepths(
   }
 }
 
-/** Phase 4 — close the app, then SIGKILL whatever ignored the close. */
 async function shutdownSoakApp(launched: LaunchedSoakApp): Promise<void> {
   try {
     const child = launched.child;
@@ -504,16 +406,9 @@ async function shutdownSoakApp(launched: LaunchedSoakApp): Promise<void> {
     if (child.exitCode === null && child.pid) {
       process.kill(child.pid, "SIGKILL");
     }
-  } catch {
-    // already dead
-  }
+  } catch {}
 }
 
-/**
- * Preserve the app's own log (failure signatures live there) before the 2 GB
- * profile is deleted. The stdio log needs no copy — it was streamed to the
- * artifacts dir in full while the cycle ran.
- */
 function preserveCycleArtifacts(context: CycleContext): void {
   const { workspace, cycleIndex, options } = context;
   const mainLog = path.join(workspace.userDataDir, "logs", "main.log");
@@ -528,21 +423,6 @@ function preserveCycleArtifacts(context: CycleContext): void {
   }
 }
 
-/**
- * The out-of-process steps {@link runCycle} sequences.
- *
- * ISS-6203: `runCycle` is the CALL SITE that has to quiesce the sender before it
- * reads the cloud back, and until this existed nothing could observe it. The
- * ordering was pinned by calling {@link quiesceThenReadBack} directly, which
- * proves the helper's own two lines and nothing about the caller — so bypassing
- * the helper, or swapping its two callbacks, restored the ISS-6099 race with the
- * suite still green. Injecting the phases lets a test drive the REAL sequencer
- * without a 2.1 GB profile clone or a built Electron app.
- *
- * Every field defaults to the real implementation in {@link REAL_CYCLE_PHASES},
- * so `soak-runner.ts` — the only caller that runs a real battery — passes
- * nothing and executes exactly what it executed before.
- */
 export type CyclePhases = {
   loadGate: (maxLoad: number) => Promise<number>;
   prepareWorkspace: (
@@ -557,10 +437,8 @@ export type CyclePhases = {
     homes: Record<string, string>
   ) => Promise<LaunchedSoakApp>;
   drain: (context: CycleContext, state: CycleState) => Promise<void>;
-  /** The ack-settle wait between the drain loop and the final reads. */
   settle: (ms: number) => Promise<void>;
   readFinalDepths: (dbPath: string, notes: string[]) => Promise<OutboxDepths>;
-  /** Quiesces the SENDER. Must resolve before `readBack` is called. */
   shutdown: (launched: LaunchedSoakApp) => Promise<void>;
   readBack: (
     mock: MockCloudServer,

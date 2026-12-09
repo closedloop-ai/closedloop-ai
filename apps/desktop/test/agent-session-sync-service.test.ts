@@ -76,10 +76,6 @@ test("agent-session sync batches source sessions and dequeues accepted backfill"
   }
   service.stop();
 
-  // ISS-5988 (byte-budgeted batching): small sessions PACK into one request
-  // instead of shipping one-per-envelope — the whole corpus fits a single
-  // batch, newest-first, and an accepted ack dequeues it so the later
-  // refreshes above re-send nothing.
   assert.deepEqual(
     sent.map((batch) =>
       batch.sessions.map((session) => session.externalSessionId)
@@ -91,8 +87,6 @@ test("agent-session sync batches source sessions and dequeues accepted backfill"
     4,
     "the batch envelope declares the packed session count"
   );
-  // Goal stage 2 production wiring: every built batch requests the per-session
-  // ack echo (an old server strips the flag and answers whole-batch).
   assert.equal(
     sent[0].wantsAcceptedSessionIds,
     true,
@@ -135,18 +129,6 @@ test("agent-session sync chunks oversized sessions and sends remaining chunks be
 });
 
 test("ISS-4578 (P1 #11): a transport throw while draining the pending chunk tail discards the tail so the session re-prepares from chunk 0", async () => {
-  // Regression for the throw-during-drain tail-discard (c319ea36d). An oversized
-  // session sends chunk 0 on the first tick and pins its remaining chunks in the
-  // pending tail. If a transport throw strikes while draining that already-open
-  // tail, the shifted chunk is gone from memory — continuing the tail on later
-  // ticks would dequeue the session with that chunk permanently missing from the
-  // cloud tiling. The fix discards the whole remaining tail so the session
-  // re-prepares from chunk 0. This test would fail if the tail were kept: the
-  // re-prepared sequence would resume mid-tail (no fresh chunk 0), not restart.
-  // A session large enough to split into 3+ chunks, so the throw can strike an
-  // INTERIOR (non-last) drain chunk — the case the discard actually protects. A
-  // 2-chunk session's last-chunk clear already nulls the tail before the send, so
-  // the discard would be a no-op there and could not distinguish the regression.
   const bigEvents = Array.from({ length: 12_000 }, (_, index) => ({
     externalEventId: `oversized-event-${index}`,
     eventType: "ToolUse",
@@ -156,16 +138,10 @@ test("ISS-4578 (P1 #11): a transport throw while draining the pending chunk tail
   const source = new FakeSyncSource([
     makeSyncedSession("oversized", "2026-06-08T12:00:00.000Z", bigEvents),
   ]);
-  // Every send ATTEMPT's chunk index, in order (including the one that throws),
-  // plus whether it threw — so we can pin the exact recovery step after the throw.
   const attempts: { index: number; threw: boolean }[] = [];
   const sent: AgentSessionSyncBatch[] = [];
   let hasThrownOnce = false;
   const service = makeService(source, async (batch) => {
-    // Throw exactly once, on the FIRST INTERIOR drain chunk (index 1) — NOT the
-    // opening chunk 0 and NOT the last chunk. This strands a shifted interior
-    // chunk in the pending tail; without the discard the next tick would resume
-    // that stale tail (skipping the shifted chunk) instead of re-preparing.
     const chunkIndex = batch.sessions[0]?.chunk?.index ?? 0;
     if (!hasThrownOnce && chunkIndex === 1) {
       hasThrownOnce = true;
@@ -178,10 +154,7 @@ test("ISS-4578 (P1 #11): a transport throw while draining the pending chunk tail
   });
 
   service.start();
-  // Tick 1: sends chunk 0, pins the tail, then drains — the first drained chunk
-  // throws, discarding the remaining tail.
   await flushAgentSessionSync();
-  // Subsequent ticks: re-prepare + re-send the whole session from chunk 0.
   for (let tick = 0; tick < 10; tick++) {
     service.refresh();
     await flushAgentSessionSync();
@@ -191,10 +164,6 @@ test("ISS-4578 (P1 #11): a transport throw while draining the pending chunk tail
   assert.ok(hasThrownOnce, "the drain throw must have fired");
   const throwAt = attempts.findIndex((attempt) => attempt.threw);
   assert.ok(throwAt >= 0, "an attempt must have thrown");
-  // MUTATION-CRITICAL: the FIRST send attempt AFTER the throw must be a fresh
-  // chunk 0 (a full re-prepare). If the discard were removed, the stranded
-  // pending tail would instead RESUME mid-sequence — the next attempt would be
-  // chunk index > 0 — permanently skipping the chunk the throw shifted off.
   const nextAfterThrow = attempts[throwAt + 1];
   assert.ok(nextAfterThrow, "the session must retry after the drain throw");
   assert.equal(
@@ -202,8 +171,6 @@ test("ISS-4578 (P1 #11): a transport throw while draining the pending chunk tail
     0,
     "the first attempt after the drain throw restarts from chunk 0 (tail discarded), not a mid-tail resume"
   );
-  // And the full event set is delivered across the successful sends of the final
-  // (re-prepared) sequence — no chunk permanently lost.
   const finalSequenceStart = sent.findLastIndex(
     (batch) => (batch.sessions[0]?.chunk?.index ?? 0) === 0
   );
@@ -222,19 +189,9 @@ test("ISS-4578 (P1 #11): a transport throw while draining the pending chunk tail
 });
 
 test("ISS-4578 (davetho P1): an activity-chunking capability downgrade between prep and send defers the batch (no partial tiling shipped)", async () => {
-  // The activity-chunking capability is captured at the top of the tick, then the
-  // service awaits hydration + payload prep. If the socket reconnected to an OLDER
-  // server (one that REPLACE-ALLs the tiling per chunk) during those awaits,
-  // sending chunk 0 of a split tiling would leave that server holding a PARTIAL
-  // tiling. The mid-tick recheck must DEFER the send (candidates stay queued for a
-  // fresh whole-tiling re-prepare), exactly like the gzip freshness guard. This
-  // test would fail without the recheck: the split chunk 0 would post.
   const session = makeSessionWithLargeTiling("chunk-tiling");
   const source = new FakeSyncSource([session]);
   const sent: AgentSessionSyncBatch[] = [];
-  // Advertise activity chunking on the FIRST read (top-of-tick capture) so the
-  // chunker paginates the tiling, then DOWNGRADE for every read after — the
-  // pre-send recheck sees the downgrade and must skip.
   let activityChunkingReads = 0;
   const service = new AgentSessionSyncService({
     isHttpReady: () => true,
@@ -296,10 +253,6 @@ test("agent-session sync dead-letters unchunkable oversized sessions locally", a
 });
 
 test("FEA-2718: does not skip a session the retired unhydratable gate would have flagged", async () => {
-  // The sync path now hydrates with `omitEventData`, so raw event `data` size no
-  // longer risks a hydration crash. A source that still exposes the old
-  // raw-event-`data` gate must never have it consulted, and a session with a slim
-  // payload must sync instead of being dead-lettered by it.
   const source = new UnhydratableFlaggingSyncSource([
     makeSyncedSession("big-events-slim-metadata", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -331,10 +284,6 @@ test("FEA-2718: does not skip a session the retired unhydratable gate would have
 });
 
 test("FEA-3287: withholds an idle (phantom) session from cloud sync without dead-lettering it", async () => {
-  // A session the desktop live-hook minted on SessionStart with no real
-  // turn/token/tool-use must NOT be uploaded — it is a phantom. It is also NOT
-  // dead-lettered (that would suppress a later, legitimate sync once it gains
-  // activity): it is simply deferred out of the queue, and the cursor advances.
   const source = new FakeSyncSource([
     makeIdleSession("phantom-1", "2026-06-08T12:01:00.000Z"),
   ]);
@@ -357,9 +306,6 @@ test("FEA-3287: withholds an idle (phantom) session from cloud sync without dead
 });
 
 test("FEA-3287: uploads only the substantive sessions from a mixed batch", async () => {
-  // A real session (tokens/turns/tool-use) rides in the same cursor pass as
-  // phantom rows. Only the substantive one is uploaded; the phantoms are
-  // withheld at the source, so nothing empty reaches the cloud.
   const source = new FakeSyncSource([
     makeIdleSession("phantom-a", "2026-06-08T12:01:00.000Z"),
     makeSyncedSession("real-session", "2026-06-08T12:02:00.000Z"),
@@ -393,9 +339,6 @@ test("FEA-3287: uploads only the substantive sessions from a mixed batch", async
 });
 
 test("FEA-3287: a deferred phantom syncs once it becomes substantive (no data loss)", async () => {
-  // The safety guarantee: deferring a phantom must never lose a real session.
-  // When the withheld session later gains a real token (its updated_at bumps),
-  // it re-enters the incremental cursor and uploads normally.
   const source = new FakeSyncSource([
     makeIdleSession("late-bloomer", "2026-06-08T12:01:00.000Z"),
   ]);
@@ -409,7 +352,6 @@ test("FEA-3287: a deferred phantom syncs once it becomes substantive (no data lo
   await flushAgentSessionSync();
   assert.equal(sent.length, 0, "the phantom is withheld while idle");
 
-  // The live hook records a real turn/token and bumps updated_at.
   source.upsert(makeSyncedSession("late-bloomer", "2026-06-08T12:05:00.000Z"));
   service.refresh();
   await flushAgentSessionSync();
@@ -458,7 +400,6 @@ test("FEA-1995: accepted batch emits one success sync.* event with latency", asy
     typeof sync[0].latencyMs === "number" && sync[0].latencyMs >= 0,
     "success event carries a non-negative latency"
   );
-  // FEA-3426: a success carries no failure reason.
   assert.equal(sync[0].reason, undefined);
   assert.deepEqual(leakedSyncTelemetryKeys(sync), []);
 });
@@ -487,32 +428,17 @@ test("FEA-1995: transient (sub-threshold) ack failure emits a failure outcome an
   await flushAgentSessionSync();
   service.stop();
 
-  // One ack timeout defers (environmental since ISS-8605), never dead-letters.
   assert.equal(sync.length, 1);
   assert.equal(sync[0].outcome, DesktopSyncBatchOutcome.Failure);
   assert.ok(
     typeof sync[0].latencyMs === "number" && sync[0].latencyMs >= 0,
     "failure event carries a measured latency"
   );
-  // FEA-3426: the server ack reason is surfaced on the transport-health event.
-  // This one line exercises the `reason: ack.reason` passthrough shared by every
-  // server-ack reason (rate_limited / ingestion_failed / validation_failed /
-  // feature_disabled all flow through the same emit).
   assert.equal(sync[0].reason, DesktopAgentSessionsAckReason.AckTimeout);
-  // The pre-existing failure-only product-analytics path is unchanged.
   assert.equal(postHogFailures, 1);
   assert.deepEqual(leakedSyncTelemetryKeys(sync), []);
 });
 
-/**
- * ISS-8605 (PRD-699 F2) — BEHAVIOUR CHANGE, replacing "repeated ack timeouts
- * escalate to a dead_letter outcome". That expectation encoded the defect: the
- * sync route was verified never to emit a 408, so every one this lane can see
- * comes from an intermediary that never read the payload, and charging it to a
- * row abandoned a healthy session for a proxy's decision. The expectation
- * changed because the classification deliberately changed in this diff; the
- * FEA-3426 reason passthrough the old test also covered survives unweakened.
- */
 test("ISS-8605: sustained ack timeouts never escalate to a dead_letter outcome", async () => {
   const source = new FakeSyncSource([
     makeSyncedSession("timeout-session", "2026-06-08T12:00:00.000Z"),
@@ -527,8 +453,6 @@ test("ISS-8605: sustained ack timeouts never escalate to a dead_letter outcome",
     { sync }
   );
 
-  /* Double the retired MAX_CONSECUTIVE_TIMEOUTS of 3, written as a literal so
-     deleting the constant cannot quietly shrink what this drives. */
   const rounds = 6;
   await runWithMockedNow(async ({ advance }) => {
     service.start();
@@ -552,7 +476,6 @@ test("ISS-8605: sustained ack timeouts never escalate to a dead_letter outcome",
     0,
     "and the row is still on the queue, not abandoned"
   );
-  // FEA-3426: the ack-reason passthrough is unchanged by the reclassification.
   assert.deepEqual(
     sync.map((event) => event.reason),
     Array.from(
@@ -605,7 +528,6 @@ test("FEA-1995: locally oversized session emits dead_letter with payload but no 
       "dead-letter still reports the offending payload size"
     );
   }
-  // The healthy session that did send produces a separate success event.
   assert.ok(
     sync.some((event) => event.outcome === DesktopSyncBatchOutcome.Success)
   );
@@ -613,14 +535,6 @@ test("FEA-1995: locally oversized session emits dead_letter with payload but no 
 });
 
 test("FEA-4014: a session whose payload prep hangs/times out is bounded and dead-lettered, not retried forever", async () => {
-  // Regression for the startup-sync stall ("hangs at 5/13, never completes"). The
-  // production preparer runs in a worker thread; a hung worker used to leave the
-  // prepare promise pending forever, pinning the service's `syncing` single-flight
-  // guard so every later tick early-returned and NO session could advance OR
-  // dead-letter. The worker runner now rejects on a bounded timeout, and the
-  // service routes that prep throw through the bounded transport-error budget
-  // (FEA-3364's pre-send twin). Prove: the un-preparable session throws a bounded
-  // number of times, then dead-letters, and the queue drains (never freezes).
   const source = new FakeSyncSource([
     makeSyncedSession("stuck-prep-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -629,9 +543,6 @@ test("FEA-4014: a session whose payload prep hangs/times out is bounded and dead
   let sendAttempts = 0;
   const preparePayloads: AgentSessionPayloadPreparer = () => {
     prepAttempts += 1;
-    // The worker-runner timeout rejection — a transient hang, NOT a local
-    // serialization bug, so it earns the bounded retry budget rather than an
-    // immediate dead-letter.
     return Promise.reject(
       new Error("agent-session payload worker timed out after 30000ms")
     );
@@ -651,13 +562,11 @@ test("FEA-4014: a session whose payload prep hangs/times out is bounded and dead
 
   service.start();
   await flushAgentSessionSync();
-  // Re-attempt until the per-session prep-error budget is exhausted.
   for (let i = 1; i < MAX_CONSECUTIVE_TRANSPORT_ERRORS; i += 1) {
     service.refresh();
     await flushAgentSessionSync();
   }
 
-  // Bounded, not infinite: prep threw exactly MAX times before the dead-letter.
   assert.equal(
     prepAttempts,
     MAX_CONSECUTIVE_TRANSPORT_ERRORS,
@@ -673,13 +582,10 @@ test("FEA-4014: a session whose payload prep hangs/times out is bounded and dead
     1,
     "the un-preparable session is dead-lettered once the budget is reached"
   );
-  // The queue drained past the stuck item — neither lane is frozen holding it
-  // (asserted before stop(), which resets source-derived state).
   assert.equal(service.getSyncProgress().pendingIncrementalSessions, 0);
   assert.equal(service.getSyncProgress().pendingBackfillSessions, 0);
   service.stop();
 
-  // Sub-threshold prep throws report failure; the threshold throw dead-letters.
   assert.deepEqual(
     sync.map((event) => event.outcome),
     [
@@ -694,21 +600,12 @@ test("FEA-4014: a session whose payload prep hangs/times out is bounded and dead
 });
 
 test("FEA-4014: one session's prep failure dead-letters only the offender, not its healthy batch siblings", async () => {
-  // Regression: preparePayloads serializes the whole candidate batch in one
-  // round-trip, so one pathological session rejects the entire batch. The old
-  // path charged that rejection against EVERY candidate id, so a single offender
-  // could dead-letter its healthy neighbors after the consecutive-error budget.
-  // Now a batch failure falls back to per-session prep so only the offender burns
-  // budget; the healthy siblings still upload this pass.
   const source = new FakeSyncSource([
     makeSyncedSession("healthy-session", "2026-06-08T12:01:00.000Z"),
     makeSyncedSession("stuck-session", "2026-06-08T12:02:00.000Z"),
   ]);
   const sentSessionIds: string[] = [];
   const preparePayloads: AgentSessionPayloadPreparer = async (sessions) => {
-    // The whole-batch attempt (both sessions) and any per-session attempt for
-    // "stuck-session" reject with a transient worker timeout; a lone
-    // "healthy-session" prepares normally.
     const stuck = sessions.some(
       (session) => session.externalSessionId === "stuck-session"
     );
@@ -735,7 +632,6 @@ test("FEA-4014: one session's prep failure dead-letters only the offender, not i
 
   service.start();
   await flushAgentSessionSync();
-  // Drive the stuck session through its bounded budget.
   for (let i = 1; i < MAX_CONSECUTIVE_TRANSPORT_ERRORS; i += 1) {
     service.refresh();
     await flushAgentSessionSync();
@@ -745,8 +641,6 @@ test("FEA-4014: one session's prep failure dead-letters only the offender, not i
     await flushAgentSessionSync();
   }
 
-  // The healthy sibling uploaded (exactly once — it is not re-charged by the
-  // offender), and only the stuck session dead-lettered.
   assert.deepEqual(
     sentSessionIds,
     ["healthy-session"],
@@ -762,10 +656,6 @@ test("FEA-4014: one session's prep failure dead-letters only the offender, not i
 });
 
 test("FEA-3364: a persistently throwing transport send is bounded and dead-lettered instead of retrying forever", async () => {
-  // Regression: before FEA-3364 a THROWN sendBatch (dropped socket /
-  // serialization failure) incremented no counter — the batch stayed queued at
-  // retry-count 0 and re-sent every 5s forever. An UNTYPED throw now earns a
-  // bounded per-session budget (ISS-10602: a typed network throw defers the lane).
   const source = new FakeSyncSource([
     makeSyncedSession("transport-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -775,8 +665,6 @@ test("FEA-3364: a persistently throwing transport send is bounded and dead-lette
     source,
     async () => {
       sendAttempts += 1;
-      // Untyped (the client types a real network failure, ISS-10602) and NOT a
-      // serialization bug — so it earns the bounded retry budget.
       throw new Error("socket hang up");
     },
     { sync }
@@ -784,13 +672,11 @@ test("FEA-3364: a persistently throwing transport send is bounded and dead-lette
 
   service.start();
   await flushAgentSessionSync();
-  // Re-attempt until the per-session transport-error budget is exhausted.
   for (let i = 1; i < MAX_CONSECUTIVE_TRANSPORT_ERRORS; i += 1) {
     service.refresh();
     await flushAgentSessionSync();
   }
 
-  // Bounded: exactly MAX attempts, then the session is dead-lettered.
   assert.equal(sendAttempts, MAX_CONSECUTIVE_TRANSPORT_ERRORS);
   assert.equal(
     service.getSyncProgress().deadLetteredSessions,
@@ -798,8 +684,6 @@ test("FEA-3364: a persistently throwing transport send is bounded and dead-lette
     "the batch is dead-lettered once the transport-error threshold is reached"
   );
 
-  // Sub-threshold throws report failure; the threshold throw dead-letters. Every
-  // attempt carries the transport_error reason.
   assert.deepEqual(
     sync.map((event) => event.outcome),
     [
@@ -818,8 +702,6 @@ test("FEA-3364: a persistently throwing transport send is bounded and dead-lette
     )
   );
 
-  // The core regression: once dead-lettered (with a finite 24h retry-after), a
-  // further tick does NOT re-send the batch — it no longer loops forever.
   service.refresh();
   await flushAgentSessionSync();
   service.stop();
@@ -832,9 +714,6 @@ test("FEA-3364: a persistently throwing transport send is bounded and dead-lette
 });
 
 test("FEA-3364: a local serialization/prep throw is dead-lettered immediately", async () => {
-  // A deterministic local encoder failure (the payload can never be serialized)
-  // is a local bug: the identical batch would re-throw on every retry, so it is
-  // dead-lettered on the FIRST throw rather than consuming the retry budget.
   const source = new FakeSyncSource([
     makeSyncedSession("serialize-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -853,13 +732,6 @@ test("FEA-3364: a local serialization/prep throw is dead-lettered immediately", 
   await flushAgentSessionSync();
   service.stop();
 
-  // Immediate dead-letter: a single throw dead-letters without consuming the
-  // MAX_CONSECUTIVE_TRANSPORT_ERRORS retry budget. (deadLetteredSessions is not
-  // asserted here: a serialization failure is deterministic, so — like
-  // validation_failed / locally_oversized — it is marked non-recoverable and may
-  // be promoted back onto the backfill lane once per idle cycle. The single
-  // dead_letter telemetry event below is the unambiguous proof it dead-lettered
-  // on the first throw.)
   assert.equal(
     sendAttempts,
     1,
@@ -874,10 +746,6 @@ test("FEA-3364: a local serialization/prep throw is dead-lettered immediately", 
 });
 
 test("FEA-3366: repeated validation_failed acks escalate to a dead_letter outcome", async () => {
-  // FEA-3366: validation_failed now carries a small retry budget with backoff
-  // (like ingestion_failed) instead of dead-lettering on the first failure. The
-  // per-session counter trips at MAX_CONSECUTIVE_VALIDATION_FAILED → the final
-  // event is dead_letter, the earlier deferred retries are failure.
   const source = new FakeSyncSource([
     makeSyncedSession("invalid-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -917,10 +785,6 @@ test("FEA-3366: repeated validation_failed acks escalate to a dead_letter outcom
 });
 
 test("FEA-3366: a transient validation_failed recovers within the retry budget", async () => {
-  // The whole point of the retry budget: a session that fails validation
-  // transiently (a schema-deploy race, or a payload the next re-fetch fixes)
-  // must reach the cloud without ever being dead-lettered, as long as it starts
-  // validating before the budget is spent.
   const source = new FakeSyncSource([
     makeSyncedSession("flaky-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -940,7 +804,6 @@ test("FEA-3366: a transient validation_failed recovers within the retry budget",
   await runWithMockedNow(async ({ advance }) => {
     service.start();
     await flushAgentSessionSync();
-    // One failure short of the budget: still deferred, never dead-lettered.
     for (let i = 1; i < MAX_CONSECUTIVE_VALIDATION_FAILED; i += 1) {
       assert.equal(
         service.getSyncProgress().deadLetteredSessions,
@@ -951,7 +814,6 @@ test("FEA-3366: a transient validation_failed recovers within the retry budget",
       service.refresh();
       await flushAgentSessionSync();
     }
-    // The validation issue clears; the next retry after backoff is accepted.
     rejecting = false;
     advance(VALIDATION_FAILED_BACKOFF_MS + 1);
     service.refresh();
@@ -975,15 +837,6 @@ test("FEA-3366: a transient validation_failed recovers within the retry budget",
   );
 });
 
-/**
- * ISS-8605 (PRD-699 F1) — BEHAVIOUR CHANGE, replacing "repeated rate_limited
- * acks escalate to a dead_letter outcome". That was the defect the ticket names:
- * the route's limiter keys on `direct|relay:<org>:<user>:<computeTarget>`, so a
- * 429 is never evidence about a session — every row on that target draws the
- * identical answer, and giving up on one is giving up on good data because of
- * someone else's traffic. The expectation changed because the classification
- * deliberately changed in this diff.
- */
 test("ISS-8605: sustained rate_limited acks never escalate to a dead_letter outcome", async () => {
   const source = new FakeSyncSource([
     makeSyncedSession("rate-limited-session", "2026-06-08T12:00:00.000Z"),
@@ -998,7 +851,7 @@ test("ISS-8605: sustained rate_limited acks never escalate to a dead_letter outc
     { sync }
   );
 
-  const rounds = 10; // double the retired MAX_CONSECUTIVE_RATE_LIMITED of 5
+  const rounds = 10;
   await runWithMockedNow(async ({ advance }) => {
     service.start();
     await flushAgentSessionSync();
@@ -1024,22 +877,6 @@ test("ISS-8605: sustained rate_limited acks never escalate to a dead_letter outc
 });
 
 test("FEA-3792: transport_unavailable acks defer forever and NEVER dead-letter (distinct from rate_limited)", async () => {
-  // PRD-536 D9: the `RateLimited` ack reason used to be overloaded across a
-  // genuine server throttle AND a local relay flap, and the service guessed
-  // which via a racy post-hoc `isHttpReady()` re-read. The two causes are now
-  // distinct ack reasons, so the classification is structural, not inferred:
-  //
-  //   - `TransportUnavailable` (relay flap) must ALWAYS defer and never
-  //     dead-letter — a run of disconnects must not burn a good session's budget.
-  //
-  /* ISS-8605 narrowed what "distinct from rate_limited" now means. Both classes
-     charge no row budget; they differ in their BOUND — a 429 opens a durable 24h
-     stall clock and eventually gives up, while this class keeps deferring with no
-     clock at all, exactly as `unauthenticated` does. */
-  //
-  // Critically, this holds even though the service's `isHttpReady()` reports
-  // healthy (the default in this harness): the reason ALONE drives the outcome
-  // now, so the old racy re-read can no longer misclassify a flap as a throttle.
   const source = new FakeSyncSource([
     makeSyncedSession("transport-flap-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -1065,8 +902,6 @@ test("FEA-3792: transport_unavailable acks defer forever and NEVER dead-letter (
   });
   service.stop();
 
-  // Every attempt — well past the rate-limit budget — is a plain `failure`; the
-  // session is never dead-lettered by a transport flap.
   assert.equal(sync.length, attempts);
   assert.deepEqual(
     sync.map((event) => event.outcome),
@@ -1083,11 +918,6 @@ test("FEA-3792: transport_unavailable acks defer forever and NEVER dead-letter (
 });
 
 test("FEA-3363: a dead-lettered session is re-enqueued after its retry-after window and reaches the cloud", async () => {
-  // Regression for permanently-stranded dead-letters: a session that trips the
-  // rate-limit dead-letter threshold used to sit in `deadLetteredIds` forever
-  // with no in-session recovery path (only a cold-restart re-backfill could
-  // retry it — which never happens on a long-running desktop). It must now
-  // re-enqueue once its retry-after window elapses and reach the cloud.
   const source = new FakeSyncSource([
     makeSyncedSession("stranded-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -1107,9 +937,6 @@ test("FEA-3363: a dead-lettered session is re-enqueued after its retry-after win
   await runWithMockedNow(async ({ advance }) => {
     service.start();
     await flushAgentSessionSync();
-    /* ISS-8605: `rate_limited` is environmental, so what dead-letters this row
-       is the 24h wall clock, not a 5-strike counter. The recovery mechanics
-       under test are unchanged — only how the row GETS dead-lettered. */
     advance(SESSION_LANE_STALL_CEILING_MS);
     service.refresh();
     await flushAgentSessionSync();
@@ -1124,8 +951,6 @@ test("FEA-3363: a dead-lettered session is re-enqueued after its retry-after win
       "no batch was ever accepted — the session is stranded"
     );
 
-    // The relay recovers, but before the retry-after window elapses the session
-    // must stay dead-lettered (no premature re-enqueue on every tick).
     rejecting = false;
     advance(RATE_LIMIT_BACKOFF_MS + 1);
     service.refresh();
@@ -1137,9 +962,6 @@ test("FEA-3363: a dead-lettered session is re-enqueued after its retry-after win
     );
     assert.equal(acceptedBatches.length, 0);
 
-    // Once the retry-after window elapses, the next tick re-enqueues the session
-    // and it finally reaches the cloud. FEA-3795: the FIRST dead-letter of an id
-    // uses the short progressive base window, not the flat 24h.
     advance(DEAD_LETTER_RETRY_BASE_MS + 1);
     service.refresh();
     await flushAgentSessionSync();
@@ -1163,10 +985,6 @@ test("FEA-3363: a dead-lettered session is re-enqueued after its retry-after win
 });
 
 test("FEA-3795: deadLetterRetryDelayMs is a capped, monotonically-growing progressive backoff schedule", () => {
-  // PRD-536 E2: the flat 24h dead-letter window is replaced by progressive
-  // backoff. The delay must (1) start at the short base, (2) strictly grow per
-  // attempt while below the cap, (3) double each step, and (4) clamp at the 24h
-  // cap and stay there forever without overflowing.
   assert.equal(
     deadLetterRetryDelayMs(1),
     DEAD_LETTER_RETRY_BASE_MS,
@@ -1183,7 +1001,6 @@ test("FEA-3795: deadLetterRetryDelayMs is a capped, monotonically-growing progre
     "each subsequent dead-letter keeps doubling"
   );
 
-  // Strictly increasing until the cap, then pinned at the cap.
   let reachedCap = false;
   let previous = 0;
   for (let count = 1; count <= 40; count += 1) {
@@ -1200,7 +1017,6 @@ test("FEA-3795: deadLetterRetryDelayMs is a capped, monotonically-growing progre
         `attempt ${count} strictly grows over attempt ${count - 1} until the cap`
       );
     }
-    // Monotonic non-decreasing across the whole schedule.
     assert.ok(delay >= previous, `attempt ${count} never regresses`);
     previous = delay;
   }
@@ -1210,18 +1026,11 @@ test("FEA-3795: deadLetterRetryDelayMs is a capped, monotonically-growing progre
     DEAD_LETTER_RETRY_MAX_MS,
     "a huge in-memory count stays clamped at the cap (no overflow to Infinity)"
   );
-  // Defensive clamp: a non-positive count behaves like the first attempt.
   assert.equal(deadLetterRetryDelayMs(0), DEAD_LETTER_RETRY_BASE_MS);
   assert.equal(deadLetterRetryDelayMs(-5), DEAD_LETTER_RETRY_BASE_MS);
 });
 
 test("FEA-3795: a persistently-failing dead-letter escalates its retry window across recoveries (holding the escalation in-memory across in-process recovery)", async () => {
-  // PRD-536 E2: a transient strand recovers fast (base window), but an id that
-  // recovers and then re-fails must NOT reset to the base — it escalates to the
-  // next (longer) window, so a persistent failure stops hammering the retry
-  // path. The escalation is proven by TIMING: the first dead-letter recovers at
-  // the base horizon; after it re-fails, the second dead-letter is still held at
-  // the base horizon and only recovers once its longer (2x base) window elapses.
   const source = new FakeSyncSource([
     makeSyncedSession("flapping-session", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -1238,10 +1047,6 @@ test("FEA-3795: a persistently-failing dead-letter escalates its retry window ac
     return { accepted: true };
   });
 
-  /* ISS-8605: `rate_limited` is environmental, so the row (re-)dead-letters when
-     its durable stall clock crosses the 24h ceiling rather than at a 5-strike
-     counter. `clearFailureStateForId` drops that clock on every dead-letter, so
-     each recovery genuinely opens a fresh run and this helper stays re-drivable. */
   const driveToDeadLetter = async (advance: (ms: number) => void) => {
     advance(SESSION_LANE_STALL_CEILING_MS);
     service.refresh();
@@ -1257,10 +1062,8 @@ test("FEA-3795: a persistently-failing dead-letter escalates its retry window ac
     service.start();
     await flushAgentSessionSync();
 
-    // First dead-letter → escalation position 1, short base window.
     await driveToDeadLetter(advance);
 
-    // Below the base window: still held (no premature recovery on every tick).
     advance(DEAD_LETTER_RETRY_BASE_MS - 1000);
     service.refresh();
     await flushAgentSessionSync();
@@ -1270,15 +1073,11 @@ test("FEA-3795: a persistently-failing dead-letter escalates its retry window ac
       "the first dead-letter is held for the short base window"
     );
 
-    // Past the base window: it recovers, re-enters the queue, is re-sent (that
-    // re-send is rate-limit failure #1), and re-dead-letters — now at position 2.
     advance(2000);
     service.refresh();
     await flushAgentSessionSync();
     await driveToDeadLetter(advance);
 
-    // Escalation proof: the position-2 window is LONGER than the base. Advancing
-    // just past the BASE horizon must NOT recover it (a flat/reset window would).
     advance(DEAD_LETTER_RETRY_BASE_MS + 1000);
     service.refresh();
     await flushAgentSessionSync();
@@ -1288,8 +1087,6 @@ test("FEA-3795: a persistently-failing dead-letter escalates its retry window ac
       "the escalated window is longer than the base — still held past the base horizon"
     );
 
-    // Now let the relay recover. Past the FULL escalated (2x base) window the
-    // session re-enqueues and reaches the cloud, which clears the escalation.
     rejecting = false;
     advance(DEAD_LETTER_RETRY_BASE_MS * 2);
     service.refresh();
@@ -1310,14 +1107,6 @@ test("FEA-3795: a persistently-failing dead-letter escalates its retry window ac
 });
 
 test("FEA-3363/FEA-3366: a validation_failed (deterministic) dead-letter is NOT recovered by the retry-after clock", async () => {
-  // Only TRANSIENT dead-letters (timeout/rate-limit/ingestion) carry a finite
-  // retry-after and are re-enqueued by recoverExpiredDeadLetters when the clock
-  // passes their deadline. A validation_failed rejection that keeps failing
-  // across its whole FEA-3366 retry budget is a deterministic schema failure and
-  // gets an INFINITE deadline, so advancing the clock — no matter how far —
-  // never recovers it via the FEA-3363 retry-after path. (It is still eventually
-  // revisited by the lowest-priority once-per-idle-cycle promotion; that path is
-  // covered separately below.)
   let sendCount = 0;
   const source = new FakeSyncSource([
     makeSyncedSession("invalid-session", "2026-06-08T12:00:00.000Z"),
@@ -1330,8 +1119,6 @@ test("FEA-3363/FEA-3366: a validation_failed (deterministic) dead-letter is NOT 
     };
   });
 
-  // Spend a full validation retry budget (backoff between each attempt) so the
-  // session escalates from deferred to dead-lettered.
   const spendValidationBudget = async (advance: (ms: number) => void) => {
     for (let i = 1; i < MAX_CONSECUTIVE_VALIDATION_FAILED; i += 1) {
       advance(VALIDATION_FAILED_BACKOFF_MS + 1);
@@ -1350,9 +1137,6 @@ test("FEA-3363/FEA-3366: a validation_failed (deterministic) dead-letter is NOT 
       "validation_failed dead-letters once its retry budget is spent"
     );
 
-    // Consume the single idle-cycle revisit AND let it re-spend a fresh budget so
-    // the session returns to the dead-lettered state with the hot-loop guard
-    // tripped — isolating the retry-after clock as the only remaining path.
     service.refresh();
     await flushAgentSessionSync();
     await spendValidationBudget(advance);
@@ -1363,9 +1147,6 @@ test("FEA-3363/FEA-3366: a validation_failed (deterministic) dead-letter is NOT 
     );
     const sendsAfterIdleRevisit = sendCount;
 
-    // Advancing well past the transient retry-after window must NOT re-enqueue a
-    // deterministic (infinite-deadline) dead-letter: the idle revisit is guarded
-    // for this cycle and the clock never touches it, so no further send attempts.
     advance(DEAD_LETTER_RETRY_MAX_MS * 3 + 1);
     service.refresh();
     await flushAgentSessionSync();
@@ -1400,9 +1181,6 @@ test("FEA-1995: repeated ingestion_failed acks escalate to a dead_letter outcome
     { sync }
   );
 
-  // ISS-7730: repetition alone no longer escalates — `ingestion_failed` is
-  // lane-wide and burns no per-row budget. Two rejections inside the stall
-  // ceiling stay plain failures; only the one past it escalates.
   await runWithMockedNow(async ({ advance }) => {
     service.start();
     await flushAgentSessionSync();
@@ -1428,8 +1206,6 @@ test("FEA-1995: repeated ingestion_failed acks escalate to a dead_letter outcome
 });
 
 test("FEA-1995: a thrown transport error emits a failure outcome", async () => {
-  // A sendBatch throw (socket drop, serialization failure) is a real transport
-  // failure the dashboard should count — it must not be swallowed silently.
   const source = new FakeSyncSource([
     makeSyncedSession("session-1", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -1456,15 +1232,11 @@ test("FEA-1995: a thrown transport error emits a failure outcome", async () => {
     typeof sync[0].latencyMs === "number" && sync[0].latencyMs >= 0,
     "a thrown-transport failure reports a measured latency"
   );
-  // FEA-3426: a thrown send is reported with the transport_error reason.
   assert.equal(sync[0].reason, "transport_error");
   assert.deepEqual(leakedSyncTelemetryKeys(sync), []);
 });
 
 test("FEA-3426: an unhydratable (locally-deleted) session emits a dead_letter with reason unhydratable", async () => {
-  // A session enqueued for backfill that is deleted before its batch hydrates
-  // (`loadSyncedSessions` returns []) used to be dropped with NO sync.* telemetry,
-  // so the SLO monitor never saw it. It now emits one dead_letter/unhydratable.
   const source = new ResettingSyncSource([
     makeSyncedSession("ghost", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -1474,8 +1246,6 @@ test("FEA-3426: an unhydratable (locally-deleted) session emits a dead_letter wi
     async () => ({ accepted: true }),
     { sync }
   );
-  // Delete the only session on the load that would hydrate its batch, so
-  // hydration returns [] and the unhydratable-drop branch runs.
   source.onLoad = () => {
     source.deleteSession("ghost");
   };
@@ -1557,12 +1327,6 @@ test("agent-session sync compacts bulky metadata before chunking", () => {
     `expected compacted metadata to avoid hundreds of chunks, got ${prepared.chunkCount}`
   );
   const chunks = [prepared.firstChunk, ...prepared.remainingChunks];
-  // ISS-8327: measure each chunk against the DERIVED content budget. This was a
-  // hand-written envelope literal carrying none of `encoding`, `dataSyncLevel`
-  // or `wantsAcceptedSessionIds`, so it sat 74 bytes narrower than what the lane
-  // posts and granted the chunker headroom the route does not. That budget plus
-  // the envelope reserve is pinned at EXACTLY the route cap, in both directions,
-  // by agent-session-sync-envelope-reserve.test.ts.
   const contentCap = maxSessionPayloadBytesForBatch(SESSION_PAYLOAD_BYTE_CAP);
   assert.ok(chunks.every((c) => estimateSessionPayloadBytes(c) <= contentCap));
 });
@@ -1595,10 +1359,6 @@ test("FEA-3366: validation_failed retries with backoff but never permanently sta
   await runWithMockedNow(async ({ advance }) => {
     service.start();
     await flushAgentSessionSync();
-    // FEA-3366: the row is deferred (not dead-lettered) on the first failure and
-    // does NOT retry within the same tick — the backoff prevents a re-send every
-    // 5s, so a persistently-invalid payload can never permanently stall the
-    // queue while it retries.
     assert.equal(attempts, 1, "no same-tick retry of a validation_failed row");
     assert.equal(
       service.getSyncProgress().deadLetteredSessions,
@@ -1606,8 +1366,6 @@ test("FEA-3366: validation_failed retries with backoff but never permanently sta
       "the row is deferred for retry, not dead-lettered, on the first failure"
     );
 
-    // Each backoff window allows exactly one more attempt; the retry budget is
-    // bounded, so it dead-letters (set aside) instead of looping forever.
     for (let i = 1; i < MAX_CONSECUTIVE_VALIDATION_FAILED; i += 1) {
       advance(VALIDATION_FAILED_BACKOFF_MS + 1);
       service.refresh();
@@ -1628,15 +1386,6 @@ test("FEA-3366: validation_failed retries with backoff but never permanently sta
   service.stop();
 });
 
-/**
- * ISS-8605 — BEHAVIOUR CHANGE, replacing "agent-session sync dead-letters
- * repeated ack timeouts" / "... repeated server rate limits". Those two pinned
- * the per-row caps this ticket deleted. The obligation they were really
- * protecting — invariant 5, "every terminal path stays reachable, nothing
- * retries forever" — is what these replacements assert, now against the wall
- * clock that replaced the counters. Written as one parameterized case so the two
- * classes cannot drift apart.
- */
 for (const environmentalReason of [
   DesktopAgentSessionsAckReason.AckTimeout,
   DesktopAgentSessionsAckReason.RateLimited,
@@ -1659,7 +1408,7 @@ for (const environmentalReason of [
         service.start();
         await flushAgentSessionSync();
 
-        const roundsInsideCeiling = 10; // ~10h staged, inside the 24h ceiling
+        const roundsInsideCeiling = 10;
         for (let i = 1; i < roundsInsideCeiling; i += 1) {
           advance(PAST_ANY_LANE_ENVIRONMENTAL_RUNG_MS);
           service.refresh();
@@ -1676,7 +1425,6 @@ for (const environmentalReason of [
           "and nothing is abandoned inside the ceiling (invariant 4)"
         );
 
-        // Cross the ceiling: the durable stall clock is now expired.
         advance(SESSION_LANE_STALL_CEILING_MS);
         service.refresh();
         await flushAgentSessionSync();
@@ -1714,10 +1462,6 @@ test("agent-session sync dead-letters repeated ingestion failures", async () => 
     await runWithMockedNow(async ({ advance }) => {
       service.start();
       await flushAgentSessionSync();
-      // ISS-7730: past the stall ceiling the row dead-letters. The trailing
-      // advance is deliberately SHORTER than DEAD_LETTER_RETRY_BASE_MS: it
-      // proves the row left the stall ladder, without crossing the progressive
-      // dead-letter window that FEA-3363 recovery legitimately re-drives it on.
       advance(SESSION_LANE_STALL_CEILING_MS + 1);
       service.refresh();
       await flushAgentSessionSync();
@@ -1785,10 +1529,6 @@ test("agent-session sync picks up new sessions added at the current top timestam
   await flushAgentSessionSync();
   service.stop();
 
-  // ISS-5988 (byte-budgeted batching): the initial backfill ships both existing
-  // tied-top sessions in ONE packed batch; the genuinely-new sibling that lands
-  // later at the same top timestamp is still selected (and ONLY it — the seen
-  // cluster is not re-emitted).
   assert.deepEqual(sent, [["existing-b", "existing-a"], ["new-at-top"]]);
 });
 
@@ -1952,12 +1692,6 @@ test("agent-session sync pauses after feature_disabled until relay reconnects", 
   assert.equal(attempts, 2);
 });
 
-// PRD-532 §7: sync-observability consent tier gates the session-metadata lane.
-// Fix-forward for the #2985 P1 — the chosen tier was a no-op. When the tier
-// (via `isCloudSyncTierAllowed`) says cloud sync is not permitted, shouldRun()
-// must return false and NO batch is sent, even though every other precondition
-// (agent monitor enabled, relay ready) is satisfied.
-
 test("agent-session sync is suppressed when the consent tier disallows cloud sync", async () => {
   const source = new FakeSyncSource([
     makeSyncedSession("consent-blocked", "2026-06-08T12:00:00.000Z"),
@@ -1965,7 +1699,6 @@ test("agent-session sync is suppressed when the consent tier disallows cloud syn
   const sent: AgentSessionSyncBatch[] = [];
   const service = new AgentSessionSyncService({
     isHttpReady: () => true,
-    // Tier says local-only / not-yet-consented → cloud sync must be suppressed.
     isCloudSyncTierAllowed: () => false,
     getSource: () => source,
     sendBatch: async (batch) => {
@@ -1994,7 +1727,6 @@ test("agent-session sync proceeds when the consent tier allows cloud sync", asyn
   const sent: AgentSessionSyncBatch[] = [];
   const service = new AgentSessionSyncService({
     isHttpReady: () => true,
-    // A cloud tier (full/metadata) leaves current behavior unchanged.
     isCloudSyncTierAllowed: () => true,
     getSource: () => source,
     sendBatch: async (batch) => {
@@ -2013,8 +1745,6 @@ test("agent-session sync proceeds when the consent tier allows cloud sync", asyn
     ["consent-allowed"]
   );
 });
-
-// FEA-1962: cursor persistence + hydration ------------------------------------
 
 test("agent-session sync resumes from a persisted cursor and skips full backfill", async () => {
   const source = new FakeSyncSource([
@@ -2069,13 +1799,7 @@ test("agent-session sync full-backfills a fresh source then persists the caught-
   await settleSelfContinuedDrain(service);
   service.stop();
 
-  // ISS-5988 (byte-budgeted batching): the three-session corpus packs into one
-  // request, newest-first.
   assert.deepEqual(sent, [["c", "b", "a"]]);
-  // FEA-3473 durability fix: the cursor is now persisted TWICE — once
-  // immediately after the initial full-corpus outbox seed commits (so a cold
-  // restart resumes from the pending outbox instead of re-walking the corpus),
-  // and again when the queues fully drain. Both carry the corpus-top watermark.
   assert.equal(source.advanceCalls.length, 2);
   assert.equal(
     source.advanceCalls[0].state.observedTopUpdatedAt,
@@ -2093,19 +1817,11 @@ test("agent-session sync full-backfills a fresh source then persists the caught-
 });
 
 test("FEA-3781: a formula-reset cursor re-walks the whole corpus through the real send path, once", async () => {
-  // T9's actual requirement is that every ALREADY-SYNCED session gets re-sent
-  // under the corrected autonomy formula. `sync-autonomy-formula-backfill.test.ts`
-  // proves the sqlite source clears the watermark when the stored formula stamp
-  // is stale; this proves what the service then does with that cursor, through
-  // the real queue and send path — otherwise both halves are tested and the seam
-  // between them is not.
   const source = new FakeSyncSource([
     makeSyncedSession("historic-1", "2026-06-08T12:01:00.000Z"),
     makeSyncedSession("historic-2", "2026-06-08T12:02:00.000Z"),
     makeSyncedSession("historic-3", "2026-06-08T12:03:00.000Z"),
   ]);
-  // Exactly the shape sqliteLoadSyncState returns for a superseded formula
-  // stamp: watermark cleared, ids empty, the cursor row itself intact.
   source.seedSyncState(buildAgentSessionSyncSourceKey("target-formula"), {
     observedTopUpdatedAt: null,
     observedIdsAtTopUpdatedAt: [],
@@ -2129,8 +1845,6 @@ test("FEA-3781: a formula-reset cursor re-walks the whole corpus through the rea
     ["historic-1", "historic-2", "historic-3"],
     "a cleared watermark re-sends the entire historical corpus"
   );
-  // And it stamps a caught-up cursor, so the re-walk is once per formula bump
-  // rather than on every boot.
   assert.equal(
     source.advanceCalls.at(-1)?.state.observedTopUpdatedAt,
     "2026-06-08T12:03:00.000Z"
@@ -2155,14 +1869,6 @@ test("FEA-3781: a formula-reset cursor re-walks the whole corpus through the rea
 });
 
 test("FEA-3473 restart-reset fix: persists the backfill cursor after the initial walk seeds the outbox, before the queue drains", async () => {
-  // Root cause of the "backfill drains then resets to ~3900 on restart" bug: the
-  // cursor was ONLY persisted when both queues drained, which a large / trickling
-  // corpus never reaches — so every cold start re-walked the whole corpus and
-  // resurrected already-synced sessions. The fix persists the cursor immediately
-  // after the initial full-corpus outbox seed commits, WITHOUT waiting to be
-  // caught up. Here the batch handler never acks (retryable failure), so the
-  // backfill queue stays non-empty forever — yet the cursor must already be
-  // persisted with the corpus-top watermark.
   const source = new FakeSyncSource([
     makeSyncedSession("a", "2026-06-08T12:01:00.000Z"),
     makeSyncedSession("b", "2026-06-08T12:02:00.000Z"),
@@ -2170,8 +1876,6 @@ test("FEA-3473 restart-reset fix: persists the backfill cursor after the initial
   ]);
   const service = makeServiceWithIdentity(
     source,
-    // Never ack — a retryable rate-limit keeps the backfill queue non-empty, so
-    // the caught-up persist path can never fire.
     async () => ({
       accepted: false,
       reason: DesktopAgentSessionsAckReason.RateLimited,
@@ -2182,9 +1886,6 @@ test("FEA-3473 restart-reset fix: persists the backfill cursor after the initial
   service.start();
   await flushAgentSessionSync();
 
-  // Read progress BEFORE stop() — stop() resets source-derived state and would
-  // clear the queues. The queue genuinely never drained (nothing was acked),
-  // proving the persist below did NOT go through the caught-up gate.
   const progress = service.getSyncProgress();
   service.stop();
 
@@ -2204,10 +1905,6 @@ test("FEA-3473 restart-reset fix: persists the backfill cursor after the initial
 });
 
 test("FEA-3473 restart-reset fix: a cold restart with a persisted cursor resumes from the pending outbox and does NOT re-walk the full corpus", async () => {
-  // The durability payoff: with a persisted cursor + a pending-outbox subset, a
-  // fresh service must resume from the outbox alone — never re-enumerate the
-  // whole corpus (which would resurrect already-synced, outbox-cleared sessions
-  // as fresh pending rows: the ~3900 reset).
   const TARGET = "target-resume";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const source = new FakeSyncSource([
@@ -2216,9 +1913,6 @@ test("FEA-3473 restart-reset fix: a cold restart with a persisted cursor resumes
     makeSyncedSession("pending-1", "2026-06-08T12:03:00.000Z"),
     makeSyncedSession("top", "2026-06-08T12:04:00.000Z"),
   ]);
-  // A prior run persisted the cursor at the corpus top and left exactly one
-  // un-acked session in the outbox; the two "synced-*" rows were acked and their
-  // outbox rows cleared.
   source.seedSyncState(key, {
     observedTopUpdatedAt: "2026-06-08T12:04:00.000Z",
     observedIdsAtTopUpdatedAt: ["top"],
@@ -2253,25 +1947,15 @@ test("FEA-3473 restart-reset fix: a cold restart with a persisted cursor resumes
 });
 
 test("PRD-536 E1: the incremental session lane reads with a (ts,id) keyset and never re-emits the seen top-timestamp cluster", async () => {
-  // The bug the keyset fixes: the incremental scan used `updated_at >= cursor`,
-  // so every tick re-read the ENTIRE top-timestamp cluster (here three sessions
-  // sharing one `updated_at`) and re-emitted it (only for the JS `previousTopIds`
-  // filter to drop it again). With the keyset `(updated_at, id) > (ts, id)` the
-  // read starts STRICTLY AFTER the last-observed top `(ts, id)` pair, so the seen
-  // cluster is not returned by the DB read at all, and a NEW row at a fresh
-  // (monotonic) `updated_at` is still caught.
   const TARGET = "target-keyset-session";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const topTs = "2026-06-08T12:04:00.000Z";
-  // Three sessions tied at the top timestamp. Sorted DESC-id, the highest id at
-  // the top is "top-c", so the keyset id boundary the next tick passes is "top-c".
   const source = new FakeSyncSource([
     makeSyncedSession("older", "2026-06-08T12:01:00.000Z"),
     makeSyncedSession("top-a", topTs),
     makeSyncedSession("top-b", topTs),
     makeSyncedSession("top-c", topTs),
   ]);
-  // A prior run already synced and persisted the cursor at the full top cluster.
   source.seedSyncState(key, {
     observedTopUpdatedAt: topTs,
     observedIdsAtTopUpdatedAt: ["top-a", "top-b", "top-c"],
@@ -2290,10 +1974,6 @@ test("PRD-536 E1: the incremental session lane reads with a (ts,id) keyset and n
   service.start();
   await flushAgentSessionSync();
 
-  // First incremental tick after resume: the read carries the FULL observed-id
-  // set at the top timestamp, so the DB read returns NOTHING (every tied-top row
-  // is excluded by `id NOT IN (...)` and no row is strictly newer) and the top
-  // cluster is never re-emitted.
   const firstIncrementalCall = source.listUpdatedCursorCalls.at(-1);
   assert.deepEqual(
     firstIncrementalCall,
@@ -2306,9 +1986,6 @@ test("PRD-536 E1: the incremental session lane reads with a (ts,id) keyset and n
     "an already-synced top-timestamp cluster must not be re-emitted across ticks"
   );
 
-  // A genuinely-new session lands at a FRESH monotonic updated_at > topTs — the
-  // keyset's `updated_at > $1` disjunct catches it even though its id ("new-hi")
-  // sorts after the prior top id.
   source.upsert(makeSyncedSession("new-hi", "2026-06-08T12:05:00.000Z"));
   service.refresh();
   await flushAgentSessionSync();
@@ -2319,9 +1996,6 @@ test("PRD-536 E1: the incremental session lane reads with a (ts,id) keyset and n
     [["new-hi"]],
     "a changed row stamped at a fresh monotonic updated_at is still selected by the keyset"
   );
-  // The cursor advanced past the new (ts, id): the last incremental read keyed
-  // off (topTs, "top-c") and, after uploading "new-hi", the durable cursor's top
-  // is the new timestamp.
   assert.equal(
     source.persistedSyncState(key)?.observedTopUpdatedAt,
     "2026-06-08T12:05:00.000Z",
@@ -2335,19 +2009,9 @@ test("PRD-536 E1: the incremental session lane reads with a (ts,id) keyset and n
 });
 
 test("PRD-536 E1 (data-loss regression): a NEW sibling at the top updated_at with a LOWER-sorting id than an already-seen id IS selected, while already-seen ids are NOT re-emitted", async () => {
-  // The exact data-loss case the observed-id-SET exclusion fixes. Under the prior
-  // `WHERE updated_at = $1 AND id > $2` (with $2 = maxId of the seen set), a
-  // genuinely-new session that lands at the SAME top `updated_at` but with an id
-  // sorting BELOW the highest already-seen id was `id > $2 == false` → skipped
-  // FOREVER (data loss). A new row can legitimately share the top timestamp:
-  // two writes landing in the same millisecond. The fix re-reads the tied-top
-  // cluster and excludes exactly the observed-id set, so a new lower-id sibling
-  // is selected (NOT IN the set) while every already-seen id stays excluded.
   const TARGET = "target-lower-id-sibling";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const topTs = "2026-06-08T12:04:00.000Z";
-  // A prior run synced and persisted a top cluster whose highest seen id is
-  // "session-m". A new sibling "session-a" (< "session-m") will arrive at topTs.
   const source = new FakeSyncSource([
     makeSyncedSession("older", "2026-06-08T12:01:00.000Z"),
     makeSyncedSession("session-h", topTs),
@@ -2371,18 +2035,12 @@ test("PRD-536 E1 (data-loss regression): a NEW sibling at the top updated_at wit
   service.start();
   await flushAgentSessionSync();
 
-  // Resume tick: the two already-seen ids are excluded (NOT IN the observed set)
-  // and no row is strictly newer, so nothing is re-emitted.
   assert.deepEqual(
     sent,
     [],
     "an already-synced top-timestamp cluster must not be re-emitted"
   );
 
-  // A genuinely-new session lands at the SAME top updated_at with an id
-  // ("session-a") that sorts BELOW the highest already-seen id ("session-m").
-  // Under the old `id > maxId` boundary this was skipped forever; the observed-id
-  // SET exclusion selects it because it is NOT IN {session-h, session-m}.
   source.upsert(makeSyncedSession("session-a", topTs));
   service.refresh();
   await flushAgentSessionSync();
@@ -2393,16 +2051,12 @@ test("PRD-536 E1 (data-loss regression): a NEW sibling at the top updated_at wit
     [["session-a"]],
     "a new lower-id sibling at the top updated_at must be selected, not skipped (data loss)"
   );
-  // The last incremental read excluded exactly the observed-id set and NOT the
-  // new id — proving the fix threads the full set, not just its max.
   const lastCall = source.listUpdatedCursorCalls.at(-1);
   assert.deepEqual(
     lastCall,
     { sinceUpdatedAt: topTs, observedTopIds: ["session-h", "session-m"] },
     "the incremental read excludes the exact observed-id set (not an id > maxId boundary)"
   );
-  // The durable cursor now carries all three tied-top ids (the new one folded in),
-  // so a subsequent tick excludes it too and never re-emits it.
   assert.deepEqual(
     source.persistedSyncState(key)?.observedIdsAtTopUpdatedAt?.slice().sort(),
     ["session-a", "session-h", "session-m"],
@@ -2411,11 +2065,6 @@ test("PRD-536 E1 (data-loss regression): a NEW sibling at the top updated_at wit
 });
 
 test("FEA-3659: FakeSyncSource.recordOutboxRetry does not resurrect a dead_lettered row (real-source parity)", () => {
-  // Fake-vs-real parity: the sqlite source's recordOutboxRetry upsert leaves
-  // `status` untouched on its `update` branch, so recording a retry on an
-  // already dead_lettered row must NOT flip it back to pending — matching the
-  // fake's own enqueueOutboxEntries guarantee ("never resurrects a
-  // dead_lettered row").
   const source = new FakeSyncSource([]);
   const key = buildAgentSessionSyncSourceKey("target-no-resurrect");
   source.markOutboxDeadLettered(key, "dead-id", "ingestion_failed", 5);
@@ -2437,7 +2086,6 @@ test("FEA-3659: FakeSyncSource.recordOutboxRetry does not resurrect a dead_lette
     "dead_lettered",
     "recordOutboxRetry must leave a dead_lettered row dead_lettered (status untouched, like the real source)"
   );
-  // An absent row is still created pending (the create branch).
   source.recordOutboxRetry(
     key,
     "fresh-id",
@@ -2457,10 +2105,6 @@ test("FEA-3659: FakeSyncSource.recordOutboxRetry does not resurrect a dead_lette
 });
 
 test("FEA-3473 restart-reset fix: a crash mid-seed leaves no cursor so the safe full re-walk still runs", async () => {
-  // The anti-stranding ordering: the cursor is persisted ONLY AFTER the
-  // full-corpus outbox seed durably commits. If the seed throws (a kill
-  // mid-write), the cursor must stay unpersisted so the next cold start runs the
-  // safe full re-walk and strands nothing behind a partially-written outbox.
   class SeedFailingSyncSource extends FakeSyncSource {
     override enqueueOutboxEntries(): void {
       throw new Error("simulated crash mid-seed");
@@ -2472,9 +2116,6 @@ test("FEA-3473 restart-reset fix: a crash mid-seed leaves no cursor so the safe 
   ]);
   const service = makeServiceWithIdentity(
     source,
-    // Never ack, so the caught-up persist path also cannot fire — the ONLY
-    // persist that could happen is the initial post-seed one, which must be
-    // gated off by the seed failure.
     async () => ({
       accepted: false,
       reason: DesktopAgentSessionsAckReason.RateLimited,
@@ -2493,33 +2134,13 @@ test("FEA-3473 restart-reset fix: a crash mid-seed leaves no cursor so the safe 
   );
 });
 
-// FEA-3473 AC-1's mid-backfill kill case is no longer expressible here. It was
-// premised on "backfill batch size is 3, so a single tick acks the 3 highest
-// ids", and ISS-5988 made batching byte-budgeted with a ceiling of 25 — the
-// whole six-session corpus now ships as ONE envelope, so there is no
-// between-batch boundary left to kill at. The guarantee did not go away, it
-// moved INSIDE the batch: see "FEA-3473 AC-1: a kill mid-batch after PARTIAL
-// acks re-uploads only the un-acked rows on restart" in
-// `agent-session-sync-atomic-ack.test.ts`, which asserts the same durability
-// property against the server `acceptedSessionIds` echo and additionally proves
-// the acked prefix is NOT re-uploaded.
 test("FEA-3473 AC-1: a kill with a PARTIALLY-written outbox still uploads the sessions missing from it", async () => {
-  // Codex P1: a fire-and-forget outbox enqueue can be killed mid-write, so on a
-  // no-cursor restart the pending outbox is NOT proof that every earlier row is
-  // acked or represented. Model that: only the newest un-acked id made it into
-  // the outbox; an OLDER session was never enqueued (its outbox write was lost to
-  // the kill). Seeding the watermark from the current top would skip enumeration
-  // AND fall above the older row's `updated_at`, stranding it forever. The restart
-  // must still upload it.
   const TARGET = "target-ac1-partial";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const source = new FakeSyncSource([
     makeSyncedSession("newest", "2026-06-08T12:06:00.000Z"),
     makeSyncedSession("orphan", "2026-06-08T12:01:00.000Z"),
   ]);
-  // Simulate a partially-written outbox that survived the kill: only `newest` was
-  // durably recorded as pending; `orphan`'s enqueue never reached SQLite. No
-  // cursor was persisted.
   source.seedOutbox(key, "newest");
 
   const restartSent: string[][] = [];
@@ -2550,19 +2171,9 @@ test("FEA-3473 AC-1: a kill with a PARTIALLY-written outbox still uploads the se
 });
 
 test("FEA-3473 AC-2: a session locally deleted after enqueue never blocks cursor persistence", async () => {
-  // A session is enqueued for backfill, then deleted from the local store before
-  // it is picked. `loadSyncedSessions` returns [] for it. The old code silently
-  // dequeued it and returned WITHOUT recording anything or persisting — if it
-  // was the last queued row the cursor never advanced, forcing a full re-walk on
-  // every restart. Now it is dead-lettered with reason `unhydratable`, marked in
-  // the outbox, and the cursor persists.
   const TARGET = "target-ac2";
   const key = buildAgentSessionSyncSourceKey(TARGET);
 
-  // A single enqueued session that is locally deleted the instant its batch is
-  // about to hydrate: `loadSyncedSessions` returns [] and it is the only queued
-  // row, so the empty-hydration branch runs and it must be recorded (not
-  // silently dropped) while the cursor still persists.
   const resettingSource = new ResettingSyncSource([
     makeSyncedSession("ghost", "2026-06-08T12:01:00.000Z"),
   ]);
@@ -2575,7 +2186,6 @@ test("FEA-3473 AC-2: a session locally deleted after enqueue never blocks cursor
     },
     TARGET
   );
-  // Delete ghost on the load so its hydration returns [] (delete-after-enqueue).
   resettingSource.onLoad = () => {
     resettingSource.deleteSession("ghost");
   };
@@ -2597,8 +2207,6 @@ test("FEA-3473 AC-2: a session locally deleted after enqueue never blocks cursor
     "unhydratable",
     "the recorded reason is `unhydratable`"
   );
-  // The cursor persisted despite the stuck item — the watermark advanced and its
-  // dead id is recorded, so a restart never re-walks the whole corpus.
   assert.ok(
     resettingSource.advanceCalls.length > 0,
     "a single stuck item must not block cursor persistence"
@@ -2611,12 +2219,6 @@ test("FEA-3473 AC-2: a session locally deleted after enqueue never blocks cursor
 });
 
 test("FEA-3473 G6: the persisted tied-top id set is bounded by MAX_OBSERVED_TOP_IDS", async () => {
-  // Same-`updated_at` siblings are ALL preserved in the persisted cursor when
-  // under the cap (so a restart re-selects them and never skips a tied sibling),
-  // and the persisted set is always bounded by MAX_OBSERVED_TOP_IDS — a
-  // pathological cluster can never bloat the `observed_ids_at_top_updated_at`
-  // JSON without bound (over the cap it serializes empty and a restart re-scans
-  // the tied group by timestamp).
   const TARGET = "target-g6";
   const top = "2026-06-08T12:00:00.000Z";
   const count = 6;
@@ -2631,7 +2233,6 @@ test("FEA-3473 G6: the persisted tied-top id set is bounded by MAX_OBSERVED_TOP_
   );
 
   service.start();
-  // Backfill batch size is 3, so a bounded handful of ticks drains all 6.
   for (let i = 0; i < 10 && source.advanceCalls.length === 0; i++) {
     await flushAgentSessionSync();
     service.refresh();
@@ -2699,14 +2300,12 @@ test("agent-session sync does not reuse another principal's persisted cursor", a
     makeSyncedSession("a", "2026-06-08T12:01:00.000Z"),
     makeSyncedSession("b", "2026-06-08T12:02:00.000Z"),
   ]);
-  // A fully-synced cursor that belongs to target-a.
   const keyA = buildAgentSessionSyncSourceKey("target-a");
   source.seedSyncState(keyA, {
     observedTopUpdatedAt: "2026-06-08T12:02:00.000Z",
     observedIdsAtTopUpdatedAt: ["b"],
   });
   const sent: string[][] = [];
-  // This client authenticates as target-b — it must NOT inherit target-a's cursor.
   const service = makeServiceWithIdentity(
     source,
     async (batch) => {
@@ -2720,9 +2319,6 @@ test("agent-session sync does not reuse another principal's persisted cursor", a
   await settleSelfContinuedDrain(service);
   service.stop();
 
-  // ISS-5988 (byte-budgeted batching): the full re-walk ships as one packed
-  // batch — the property under test is that target-b re-uploads EVERYTHING
-  // rather than inheriting target-a's cursor, not the envelope count.
   assert.deepEqual(
     sent,
     [["b", "a"]],
@@ -2731,14 +2327,6 @@ test("agent-session sync does not reuse another principal's persisted cursor", a
 });
 
 test("agent-session sync persists the cursor only once both queues drain", async () => {
-  // ISS-5988 (byte-budgeted batching): these sessions are tiny, so neither the
-  // 2 MiB hydration budget nor the 256 KiB wire cap is reached — the binding
-  // bound is the BACKFILL_SESSION_BATCH_SIZE count backstop, and each envelope
-  // carries exactly that many. Observing "no caught-up persist while rows remain
-  // queued" needs a corpus spanning several envelopes, so the corpus is DERIVED
-  // from the backstop rather than pinned to a magic count: the batch arithmetic
-  // then stays exact when the ceiling moves (it went 1 -> 100 -> 25 across this
-  // ticket alone, and a hardcoded 350/four-batches went stale on the last move).
   const expectedBatchCount = 14;
   const corpusSize = BACKFILL_SESSION_BATCH_SIZE * expectedBatchCount;
   const sessions = Array.from({ length: corpusSize }, (_, index) =>
@@ -2751,8 +2339,6 @@ test("agent-session sync persists the cursor only once both queues drain", async
     Date.UTC(2026, 5, 8, 12, 0, corpusSize - 1)
   ).toISOString();
   const source = new FakeSyncSource(sessions);
-  // Sample at each send so self-continuing drain timing cannot hide an early
-  // caught-up cursor persist while rows remain queued.
   const persistsAtSend: number[] = [];
   const service = makeServiceWithIdentity(
     source,
@@ -2777,7 +2363,6 @@ test("agent-session sync persists the cursor only once both queues drain", async
     Array.from({ length: expectedBatchCount - 1 }, () => 1),
     "the post-seed cursor persists once; the caught-up persist must not fire while rows remain queued"
   );
-  // A second advanceCall lands once both queues drain (the caught-up persist).
   assert.equal(source.advanceCalls.length, 2);
   assert.equal(
     source.advanceCalls.at(-1)?.state.observedTopUpdatedAt,
@@ -2786,12 +2371,6 @@ test("agent-session sync persists the cursor only once both queues drain", async
 });
 
 test("agent-session sync persists the cursor once dead-lettered, recording the dead id", async () => {
-  // REGRESSION (dead-letter cursor poison): a row that always times out is
-  // dead-lettered (dequeued) but was never uploaded. Previously a non-empty
-  // dead-letter set blocked persistCursorIfCaughtUp, so the cursor never
-  // advanced and every restart re-walked the whole local corpus. The fix
-  // RECORDS the dead id on the cursor so the watermark can advance past it while
-  // remembering exactly which row was abandoned.
   const source = new FakeSyncSource([
     makeSyncedSession("lost", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -2809,14 +2388,9 @@ test("agent-session sync persists the cursor once dead-lettered, recording the d
   await runWithMockedNow(async ({ advance }) => {
     service.start();
     await flushAgentSessionSync();
-    /* ISS-8605: "lost" is dead-lettered by its 24h environmental stall clock now
-       that 408 no longer burns a 3-strike row budget. What this test is about —
-       the watermark advancing PAST a recorded dead-letter — is unchanged. */
     advance(SESSION_LANE_STALL_CEILING_MS);
     service.refresh();
     await flushAgentSessionSync();
-    // A fresh, healthy row arrives and is accepted, draining the queues while
-    // "lost" sits in the dead-letter set.
     source.upsert(makeSyncedSession("ok", "2026-06-08T12:05:00.000Z"));
     advance(RATE_LIMIT_BACKOFF_MS + 1);
     service.refresh();
@@ -2837,11 +2411,6 @@ test("agent-session sync persists the cursor once dead-lettered, recording the d
 });
 
 test("agent-session sync persists a validation_failed id as a recorded dead-letter", async () => {
-  // A validation_failed id is dropped (not retried this session, to avoid a
-  // stall) and was never accepted. Under the fix the watermark still advances,
-  // but the id is RECORDED in the persisted cursor's deadLetteredIds — NOT as an
-  // accepted id — so a restart sets it aside and revisits it last rather than
-  // re-walking the whole corpus or silently skipping it forever.
   const source = new FakeSyncSource([
     makeSyncedSession("bad", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -2862,8 +2431,6 @@ test("agent-session sync persists a validation_failed id as a recorded dead-lett
   await runWithMockedNow(async ({ advance }) => {
     service.start();
     await flushAgentSessionSync();
-    // FEA-3366: "bad" now retries with backoff; spend its whole budget so it
-    // escalates to a dead-letter (the state this cursor-persistence test covers).
     for (let i = 1; i < MAX_CONSECUTIVE_VALIDATION_FAILED; i += 1) {
       advance(VALIDATION_FAILED_BACKOFF_MS + 1);
       service.refresh();
@@ -2874,8 +2441,6 @@ test("agent-session sync persists a validation_failed id as a recorded dead-lett
       1,
       "the validation_failed row is dead-lettered after its retry budget"
     );
-    // A later healthy row is accepted and drains the queues; persistence now
-    // fires and records "bad" as dead-lettered rather than blocking forever.
     source.upsert(makeSyncedSession("ok", "2026-06-08T12:05:00.000Z"));
     service.refresh();
     await flushAgentSessionSync();
@@ -2899,14 +2464,6 @@ test("agent-session sync persists a validation_failed id as a recorded dead-lett
 });
 
 test("agent-session sync persists the cursor when a locally-oversized session is the only remaining row", async () => {
-  // REGRESSION (locally-oversized dead-letter cursor poison): a locally-oversized
-  // session is dead-lettered before any batch is sent, so `syncOnce` returns an
-  // empty batch and never reaches `handleBatchAck` — the only place the accepted
-  // path persists. Without persisting inside `deadLetterOversizedLocalSession`,
-  // an install whose last/only queued row is locally oversized would advance no
-  // watermark and full-re-walk the whole corpus on every restart. The fix persists
-  // the cursor (recording the dead id) the moment this dead-letter drains both
-  // queues.
   const source = new FakeSyncSource([
     makeUnchunkableOversizedSession("oversized", "2026-06-08T12:00:00.000Z"),
   ]);
@@ -2918,12 +2475,9 @@ test("agent-session sync persists the cursor when a locally-oversized session is
 
   service.start();
   await flushAgentSessionSync();
-  // A second tick lets the cursor-hydrate / backfill-walk round-trips settle so
-  // the oversized row is selected and dead-lettered.
   service.refresh();
   await flushAgentSessionSync();
 
-  // Read progress BEFORE stop() (which clears the in-memory dead-letter set).
   assert.equal(
     service.getSyncProgress().deadLetteredSessions,
     1,
@@ -2960,14 +2514,7 @@ test("agent-session sync aborts an active tick when source state resets during h
   service.start();
   await flushAgentSessionSync();
 
-  // The reset fires during loadSyncedSessions, so the SEND aborts — nothing
-  // reaches the cloud this tick.
   assert.deepEqual(sent, []);
-  // FEA-3473 durability fix: the initial full-corpus outbox seed and its cursor
-  // persist run BEFORE the send (in initializeBackfillQueueIfNeeded), so one
-  // advanceCall has already landed by the time the mid-load reset aborts the
-  // rest of the tick. That durable seed-cursor is the whole point — it survives
-  // the reset so a restart resumes from the outbox instead of re-walking.
   assert.equal(source.advanceCalls.length, 1);
 
   source.onLoad = () => undefined;
@@ -2976,28 +2523,15 @@ test("agent-session sync aborts an active tick when source state resets during h
   service.stop();
 
   assert.deepEqual(sent, [["reset-session"]]);
-  // The first run's seed persisted the corpus-top cursor AND seeded reset-session
-  // as pending in the outbox (both survive the reset — they live on the source).
-  // So the clean re-run HYDRATES that persisted cursor (no re-walk, no second
-  // seed-persist), re-enqueues reset-session from the durable outbox, sends it,
-  // and persists the caught-up cursor once the queue drains — exactly one more
-  // advanceCall on top of the first run's seed.
   assert.equal(source.advanceCalls.length, 2);
 });
 
-// ---------------------------------------------------------------------------
-// T-10.9: component inventory lane uses its own SyncState cursor key
-// ---------------------------------------------------------------------------
-
 test("T-10.9: component inventory lane advances its own SyncState cursor independently of the session lane", async () => {
   const COMPUTE_TARGET = "target-comp-lane";
-  // A single session so the session lane also runs and we can verify the two
-  // cursor keys are distinct.
   const source = new FakeSyncSource([
     makeSyncedSession("sess-comp", "2026-07-10T00:00:00.000Z"),
   ]);
 
-  // One component row with a last_seen_at timestamp so the watermark advances.
   const componentRow = {
     id: "comp-abc",
     last_seen_at: "2026-07-10T01:00:00.000Z",
@@ -3033,14 +2567,10 @@ test("T-10.9: component inventory lane advances its own SyncState cursor indepen
   await flushAgentSessionSync();
   service.stop();
 
-  // The session lane must have synced at least once.
   assert.ok(sentBatches.length >= 1, "session batch was sent");
 
-  // The component lane must also have fired.
   assert.ok(sentComponents.length >= 1, "component batch was sent");
 
-  // Verify that the component cursor advance used the COMPONENT source key
-  // (not the session source key — the two lanes must never share a watermark).
   const componentSourceKey = buildAgentComponentSyncSourceKey(COMPUTE_TARGET);
   const sessionSourceKey = buildAgentSessionSyncSourceKey(COMPUTE_TARGET);
 
@@ -3052,7 +2582,6 @@ test("T-10.9: component inventory lane advances its own SyncState cursor indepen
     `advanceSyncState was called with the component source key (${componentSourceKey})`
   );
 
-  // The session lane must have used a DIFFERENT key.
   const sessionAdvance = source.advanceCalls.find(
     (call) => call.sourceKey === sessionSourceKey
   );
@@ -3061,20 +2590,12 @@ test("T-10.9: component inventory lane advances its own SyncState cursor indepen
     `advanceSyncState was called with the session source key (${sessionSourceKey})`
   );
 
-  // The keys must be distinct — they must not be equal.
   assert.notEqual(
     componentSourceKey,
     sessionSourceKey,
     "component lane and session lane advance independent SyncState cursors"
   );
 });
-
-// ---------------------------------------------------------------------------
-// FEA-3425 (PLN-1437 Phase 1): the HTTP transport's client-only ack reasons
-// must defer with EVERY retry budget intact — auth loss and target-ownership
-// rejections are never payload problems, so no count of them may dead-letter
-// a session or advance any failure counter.
-// ---------------------------------------------------------------------------
 
 test("FEA-3425: N consecutive unauthenticated rejections burn no budgets, never dead-letter, and recover on re-auth", async () => {
   const source = new FakeSyncSource([
@@ -3097,20 +2618,14 @@ test("FEA-3425: N consecutive unauthenticated rejections burn no budgets, never 
     await runWithMockedNow(async ({ advance }) => {
       service.start();
       await flushAgentSessionSync();
-      // ISS-8610 changed how far each round advances, not what this asserts.
       for (let i = 1; i < ROUNDS_PAST_EVERY_FAILURE_BUDGET; i += 1) {
         advance(PAST_ANY_LANE_ENVIRONMENTAL_RUNG_MS);
         service.refresh();
         await flushAgentSessionSync();
       }
-      // Every rejection deferred the batch with budgets intact: each elapsed
-      // backoff window produced exactly one more attempt, and nothing
-      // dead-lettered despite exceeding every per-reason budget.
       assert.equal(attempts, ROUNDS_PAST_EVERY_FAILURE_BUDGET);
       assert.equal(service.getSyncProgress().deadLetteredSessions, 0);
 
-      // Re-auth: the very next elapsed window drains the batch successfully —
-      // a dead-lettered id could not retry for 24h.
       authenticated = true;
       advance(PAST_ANY_LANE_ENVIRONMENTAL_RUNG_MS);
       service.refresh();
@@ -3152,7 +2667,6 @@ test("FEA-3425: target-not-owned rejections defer with budgets intact and recove
       assert.equal(attempts, ROUNDS_PAST_EVERY_FAILURE_BUDGET);
       assert.equal(service.getSyncProgress().deadLetteredSessions, 0);
 
-      // Identity re-resolved (e.g. a fresh hello ack): the batch drains.
       targetOwned = true;
       advance(PAST_ANY_LANE_ENVIRONMENTAL_RUNG_MS);
       service.refresh();

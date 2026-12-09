@@ -33,7 +33,6 @@ const LEVELS = [
   },
 ] as const;
 
-// Storybook's own feature lifecycle (ISS-12610), shown as the sidebar badge.
 const LIFECYCLE = [
   {
     name: "Stable",
@@ -52,7 +51,7 @@ const LIFECYCLE = [
   {
     name: "Deprecated",
     description:
-      'The v1.0 baseline, under the "v1.0" roots at the bottom. Frozen and on its way out; do not build from it.',
+      'The v1.0 baseline, under the "v1.0" roots: the archive. Hidden from the sidebar by default; frozen and on its way out, so do not build from it.',
   },
 ] as const;
 
@@ -102,9 +101,10 @@ const IntroductionPage = () => (
         >
           Storybook's feature lifecycle
         </a>
-        , shown as the badge beside it in the sidebar. A folder shows a badge
-        when everything inside it is at that stage. Work moves Experimental,
-        Preview, Stable; Start Here/Version History records each move.
+        , shown as the badge beside it in the sidebar: Stable green, Preview sky
+        blue, Experimental orange. A folder shows a badge when everything inside
+        it is at that stage. Work moves Experimental, Preview, Stable; Start
+        Here/Version History records each move.
       </p>
       <dl className="divide-y rounded-lg border">
         {LIFECYCLE.map((stage) => (
@@ -119,6 +119,34 @@ const IntroductionPage = () => (
           </div>
         ))}
       </dl>
+    </section>
+
+    <section className="space-y-2">
+      <h2 className="font-semibold text-xl tracking-tight">The archive</h2>
+      <p className="text-muted-foreground text-sm">
+        The v1.0 baseline (<code>Foundations v1.0</code>,{" "}
+        <code>Primitives v1.0</code>, <code>Composites v1.0</code> and{" "}
+        <code>Surfaces v1.0</code>) is kept, but left out of the sidebar so the
+        current Storybook is what you see first. To open it, click the filter
+        icon beside the sidebar search and click <strong>deprecated</strong>:
+        once to show the archive below the current Storybook, twice to show only
+        the archive. Links to v1.0 stories keep working. Many of its components
+        still ship in the app and have no current story yet, so it stays until
+        each one is moved to the current Storybook or removed.
+      </p>
+    </section>
+
+    <section className="space-y-2">
+      <h2 className="font-semibold text-xl tracking-tight">Versions</h2>
+      <p className="text-muted-foreground text-sm">
+        Every change that adds, removes or renames a story is a release, and
+        everyone bumps the version by the level it touches: a{" "}
+        <strong>major</strong> for a surface added or removed, a{" "}
+        <strong>minor</strong> for Composites, Patterns or a surface's states, a{" "}
+        <strong>patch</strong> for Primitives and small changes. The highest
+        level touched decides. Start Here/Version History records each release,
+        and the release check fails a change that bumps too little.
+      </p>
     </section>
 
     <section className="space-y-2">
@@ -154,8 +182,6 @@ const meta = {
   title: "Start Here/Introduction",
   tags: ["stable"],
   component: IntroductionPage,
-  // No autodocs: this page already IS the documentation, so an autodocs
-  // wrapper would just add a redundant "Docs" tab beside the one real page.
   parameters: {
     controls: {
       disable: true,

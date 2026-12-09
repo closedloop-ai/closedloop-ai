@@ -26,15 +26,12 @@ function okFetch(): UsageFetchLike {
     });
 }
 
-/** A service wired to a private store with fully-controlled timers/clock. */
 function makeService(
   options: {
     fetchImpl?: UsageFetchLike;
     token?: string | null;
     nowMs?: () => number;
-    /** Labs gate; the existing tests exercise the ENABLED feature. */
     isEnabled?: () => boolean;
-    /** Counts credential reads so the gate can be proven to suppress them. */
     onTokenRead?: () => void;
   } = {}
 ) {
@@ -79,7 +76,6 @@ test("a successful capture is recorded under the usage_api source", async () => 
   assert.ok(resolved);
   assert.equal(resolved?.source, SessionLimitSnapshotSource.UsageApi);
   assert.equal(resolved?.fiveHour?.utilization, 42);
-  // A genuine 0% survives as a real value, not as an absent window.
   assert.equal(resolved?.sevenDay?.utilization, 0);
   service.dispose();
 });
@@ -109,7 +105,6 @@ test("no credential: nothing recorded, feature hidden, nothing thrown", async ()
   const { service, store, outcomes } = makeService({ token: null });
   await assert.doesNotReject(() => service.refreshNow());
   assert.equal(await service.refreshNow(), false);
-  // Absence — not a zero, not an empty bar.
   assert.equal(store.resolve(T0), null);
   assert.deepEqual(outcomes.at(-1), { ok: false, reason: "no_credential" });
   service.dispose();
@@ -118,7 +113,6 @@ test("no credential: nothing recorded, feature hidden, nothing thrown", async ()
 test("start() fires an immediate capture and registers exactly one interval", async () => {
   const { service, store, timers } = makeService();
   service.start();
-  // Let the immediate refresh settle.
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(timers.length, 1);
   assert.equal(timers[0]?.ms, 1000);
@@ -141,7 +135,6 @@ test("dispose() clears the timer and stops further captures", async () => {
   service.dispose();
   assert.equal(timers[0]?.cleared, true);
   store.clear();
-  // Post-disposal refreshes are no-ops, so nothing is recorded again.
   assert.equal(await service.refreshNow(), false);
   assert.equal(store.resolve(T0), null);
 });
@@ -169,7 +162,6 @@ test("a failed refresh preserves the previous snapshot rather than erasing it", 
   assert.ok(store.resolve(T0));
   fail = true;
   assert.equal(await service.refreshNow(), false);
-  // Still present, still stamped with its original capture time.
   const kept = store.resolve(T0);
   assert.equal(kept?.fiveHour?.utilization, 42);
   assert.equal(kept?.fetchedAt, new Date(T0).toISOString());
@@ -180,12 +172,9 @@ test("a stale snapshot is distinguishable from a fresh one by its timestamp", as
   const { service, store } = makeService();
   await service.refreshNow();
 
-  // Fresh: resolvable, and its fetchedAt equals the capture time.
   const fresh = store.resolve(T0);
   assert.equal(fresh?.fetchedAt, new Date(T0).toISOString());
 
-  // Aged past the staleness window: the timestamp still says when it was
-  // captured, so it can never be presented as "current".
   const laterMs = T0 + SESSION_LIMIT_STALE_AFTER_MS + 1;
   assert.equal(store.resolve(laterMs), null);
   const stillWithinWindow = store.resolve(
@@ -212,14 +201,12 @@ test("the credential reaches no console output, no stored snapshot, and no failu
   }
 
   try {
-    // Exercise the success path AND every failure path that could carry detail.
     const scenarios: UsageFetchLike[] = [
       okFetch(),
       () =>
         Promise.resolve({
           ok: false,
           status: 401,
-          // A hostile/echoing vendor body must not become a leak vector either.
           json: () => Promise.resolve({ error: `bad token ${TOKEN}` }),
         }),
       () => Promise.reject(new Error(`ECONNREFUSED while sending ${TOKEN}`)),
@@ -235,15 +222,12 @@ test("the credential reaches no console output, no stored snapshot, and no failu
       const { service, store, outcomes } = makeService({ fetchImpl });
       await service.refreshNow();
 
-      // 1. Nothing the service stored may contain the token.
       const stored = JSON.stringify(store.resolve(T0) ?? {});
       assert.ok(
         !stored.includes(TOKEN),
         `token leaked into the stored snapshot: ${stored}`
       );
 
-      // 2. No failure reason may contain the token — the reasons are a closed
-      //    enum precisely so vendor text can never ride along.
       const reasons = JSON.stringify(outcomes);
       assert.ok(
         !reasons.includes(TOKEN),
@@ -252,7 +236,6 @@ test("the credential reaches no console output, no stored snapshot, and no failu
       service.dispose();
     }
 
-    // 3. Nothing was written to any console channel at all.
     const logged = captured.join("\n");
     assert.ok(
       !logged.includes(TOKEN),
@@ -287,7 +270,6 @@ test("Labs gate OFF: no credential read, no request, no snapshot, no timer", asy
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(await service.refreshNow(), false);
 
-  // The four things the operator required to NOT happen while the flag is off.
   assert.equal(tokenReads, 0, "credential must not be read while gated off");
   assert.equal(requests, 0, "no /usage request may be issued while gated off");
   assert.equal(store.resolve(T0), null, "no cached snapshot may be written");
@@ -299,7 +281,6 @@ test("Labs gate defaults CLOSED when the caller wires no gate at all", async () 
   let tokenReads = 0;
   const store = new SessionLimitsSnapshotStore();
   const service = new UsageApiService({
-    // `isEnabled` deliberately omitted — an unwired gate must mean disabled.
     client: {
       readAccessToken: () => {
         tokenReads++;

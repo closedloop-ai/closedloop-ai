@@ -1,13 +1,3 @@
-/**
- * @file desktop-sync-lane-deps.test.ts
- * @description ISS-8768 — pins `buildDesktopSyncLaneDeps`, the wiring lifted out
- * of `app.ts`. The property that matters is LIVENESS: the inline
- * `() => this.x.y()` arrows it replaces resolved on every tick, so a builder
- * that snapshotted a port's answer at construction would compile, pass a
- * happy-path shape check, and permanently freeze consent, identity, and
- * capability state at boot. Every case below therefore flips a port's answer
- * AFTER the deps are built and asserts the change is observed.
- */
 import assert from "node:assert/strict";
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { afterEach, test, vi } from "vitest";
@@ -16,6 +6,7 @@ import type { AgentSessionSyncSource } from "../src/main/agent-sync/agent-sessio
 import { laneDeliveryConsented } from "../src/main/agent-sync/desktop-sync-lane-composition.js";
 import type { DesktopSyncLaneDepsParams } from "../src/main/agent-sync/desktop-sync-lane-deps.js";
 import { buildDesktopSyncLaneDeps } from "../src/main/agent-sync/desktop-sync-lane-deps.js";
+import type { LocalSessionImportReport } from "../src/main/agent-sync/empty-session-store-announcement.js";
 import { SyncObservabilityTier } from "../src/shared/contracts.js";
 import { SyncLaneId } from "../src/shared/sync-burndown-contract.js";
 import type { SyncConsentRecord } from "../src/shared/sync-consent.js";
@@ -30,17 +21,13 @@ const NO_CAPABILITIES: AgentSessionSyncCapabilities = {
   humanTurnTimestamps: false,
   agentTurnTimestamps: false,
   tokenEventOwner: false,
+  operationEvidencePaging: false,
 };
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/**
- * A mutable stand-in for the app's own fields. Every port reads `state` at call
- * time, so a test mutates `state` after building to prove the deps did not
- * snapshot it.
- */
 function mutableParams() {
   const state = {
     apiOrigin: "https://api.example.test",
@@ -58,6 +45,7 @@ function mutableParams() {
     dashboardRuntime: null as {
       syncSource: AgentSessionSyncSource | null;
       isInitialSessionProjectionReady(): boolean;
+      getIngestProgress(): LocalSessionImportReport;
     } | null,
     transcriptSync: null as { isRunning(): boolean } | null,
   };
@@ -132,10 +120,6 @@ test("ISS-8768: tier-was-set is wired to key presence, not to the egress gate", 
   const { params, state } = mutableParams();
   const deps = buildDesktopSyncLaneDeps(params);
 
-  // The two axes are deliberately independent: a device may have recorded an
-  // explicit refusal (key present) while egress is correctly denied. Crossing
-  // the wires reads identically on a consenting machine and inverts the
-  // detector on the never-onboarded one ISS-8768 exists to catch.
   state.tierWasSet = true;
   state.metadataAllowed = false;
 
@@ -149,12 +133,19 @@ test("the dashboard runtime drives the sync source and initial projection readin
 
   assert.equal(deps.getSyncSource(), null, "no runtime yet");
   assert.equal(deps.isInitialSessionProjectionReady(), false);
+  assert.equal(deps.isLocalSessionImportSettled?.(), false);
 
   const syncSource = {} as AgentSessionSyncSource;
   let projectionReady = false;
+  let importReport: LocalSessionImportReport = {
+    complete: false,
+    preparing: false,
+    quarantinedCount: 0,
+  };
   state.dashboardRuntime = {
     syncSource,
     isInitialSessionProjectionReady: () => projectionReady,
+    getIngestProgress: () => importReport,
   };
 
   assert.equal(deps.getSyncSource(), syncSource);
@@ -169,6 +160,9 @@ test("the dashboard runtime drives the sync source and initial projection readin
     true,
     "the live runtime signal opens the session projection gate after maintenance settles"
   );
+  assert.equal(deps.isLocalSessionImportSettled?.(), false);
+  importReport = { ...importReport, complete: true };
+  assert.equal(deps.isLocalSessionImportSettled?.(), true);
 });
 
 test("all upload lanes wait for a live explicit choice covering the current organization", () => {

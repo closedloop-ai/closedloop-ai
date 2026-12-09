@@ -4,35 +4,9 @@ import { describe, test } from "vitest";
 import { collectTsFiles } from "./helpers/collect-ts-files.js";
 import { forEachNode, parseTypeScriptFile } from "./helpers/ts-ast.js";
 
-// PLN-999 guardrail. Vite bundles the desktop main process: rollup only
-// emits the entry points it is told about plus their STATIC import graph.
-// Several Node entry points are spawned as separate processes by runtime PATH —
-// `new URL("./<name>.js", import.meta.url)` handed to utilityProcess.fork /
-// worker_threads — and are NEVER statically imported. Unless each is declared as
-// its own rollup entry, it is silently dropped from dist/main and the fork
-// crashes at runtime with `ERR_MODULE_NOT_FOUND` (the db-host-worker boot loop).
-//
-// The old per-file `tsc` build emitted every `.ts`, so these "just existed";
-// headless tests fork-mock the workers, so they never caught the gap. This test
-// closes it: every `new URL("./<name>.js", import.meta.url)` worker reference in
-// src/main MUST have a matching `<name>` rollup input key in the main build
-// config (entry key === emitted basename, because entryFileNames is "[name].js").
-//
-// Both halves are read via the TypeScript AST rather than raw source text
-// (AGENTS.md → "Test Practices"): the references are `new URL` expressions with
-// an `import.meta.url` base, and the declared entries are the keys of the main
-// config's `build.rollupOptions.input` plus the keys of every registry const
-// that literal actually SPREADS (`...MAIN_WORKER_ENTRIES`) — reached by walking
-// that exact property path, not by matching any property named `input`, and not
-// by trusting a registry the input never references. The preload builds from its
-// own config, and its entries emit as `.cjs`, so accepting them here
-// would let a main-process `new URL("./preload-design-system.js", …)` pass
-// against an entry that never emits that file.
-
 const MAIN_DIR = "src/main";
 const CONFIG_PATH = "vite.main.config.ts";
 const WORKER_ENTRIES_CONST = "MAIN_WORKER_ENTRIES";
-/** `build.rollupOptions.input` — the ONLY inline input map in scope. */
 const MAIN_INPUT_PROPERTY_PATH = ["build", "rollupOptions", "input"] as const;
 const WORKER_SPECIFIER_PREFIX = "./";
 const WORKER_SPECIFIER_SUFFIX = ".js";
@@ -50,8 +24,6 @@ describe("desktop forked-worker entry bundling (PLN-999)", () => {
       }
     }
 
-    // Sanity: the known forked workers must be discoverable, so a regression in
-    // the scan itself can't make this test vacuously pass.
     assert.ok(
       referenced.has("db-host-worker"),
       "expected to find the db-host-worker runtime reference in src/main"
@@ -66,9 +38,6 @@ describe("desktop forked-worker entry bundling (PLN-999)", () => {
   });
 
   test("a registry the MAIN rollup input does not spread is NOT declared", () => {
-    // The mutation this guardrail must survive: `...MAIN_WORKER_ENTRIES` deleted
-    // from `main.build.rollupOptions.input`. Rollup then emits none of those
-    // workers, so they must stop counting as declared.
     const withSpread = declaredEntryNames(
       configFixture(`...${WORKER_ENTRIES_CONST},`)
     );
@@ -79,7 +48,6 @@ describe("desktop forked-worker entry bundling (PLN-999)", () => {
   });
 });
 
-/** A minimal main-build config whose input carries `inputSpread`. */
 function configFixture(inputSpread: string): ts.SourceFile {
   return ts.createSourceFile(
     CONFIG_PATH,
@@ -90,23 +58,12 @@ function configFixture(inputSpread: string): ts.SourceFile {
   );
 }
 
-/**
- * Rollup input keys declared by the main build config.
- *
- * Rooted at `build.rollupOptions.input` and NOTHING else: a registry const
- * such as `MAIN_WORKER_ENTRIES` counts only where that input literal actually
- * spreads it. Unioning the registry in unconditionally made the test pass with
- * `...MAIN_WORKER_ENTRIES` deleted from the input — every worker still appeared
- * "declared" while rollup silently dropped all of them, which is the exact
- * failure this guardrail exists to catch.
- */
 function declaredEntryNames(config: ts.SourceFile): Set<string> {
   const names = new Set<string>();
   collectEntryNames(mainRollupInputLiteral(config), config, names, new Set());
   return names;
 }
 
-/** The keys of `literal`, plus the keys of every registry it spreads. */
 function collectEntryNames(
   literal: ts.ObjectLiteralExpression | undefined,
   config: ts.SourceFile,
@@ -125,7 +82,6 @@ function collectEntryNames(
   }
 }
 
-/** `...MAIN_WORKER_ENTRIES` → the keys of that const's object literal. */
 function collectSpreadEntryNames(
   property: ts.SpreadAssignment,
   config: ts.SourceFile,
@@ -136,7 +92,6 @@ function collectSpreadEntryNames(
     return;
   }
   const spreadName = property.expression.text;
-  // `visited` only bounds the walk; a real config cannot spread a cycle.
   if (visited.has(spreadName)) {
     return;
   }
@@ -149,7 +104,6 @@ function collectSpreadEntryNames(
   );
 }
 
-/** The `const <name> = { … }` object literal declared in `config`. */
 function objectLiteralNamed(
   config: ts.SourceFile,
   name: string
@@ -170,15 +124,6 @@ function objectLiteralNamed(
   return found;
 }
 
-/**
- * Descend `build.rollupOptions.input` from the exported config object.
- *
- * Anchored to that path on purpose: a bare "any property named `input`" scan
- * would accept an input map nested anywhere, including one this build never
- * reads. The preload declares its own in `vite.preload.config.ts`, which this
- * test never parses, and its entries emit `.cjs` — so a main-process
- * `new URL("./<preload-entry>.js", …)` must find no match here.
- */
 function mainRollupInputLiteral(
   config: ts.SourceFile
 ): ts.ObjectLiteralExpression | undefined {
@@ -189,7 +134,6 @@ function mainRollupInputLiteral(
   return literal;
 }
 
-/** The object literal passed to `defineConfig({ … })` in the default export. */
 function exportedConfigLiteral(
   config: ts.SourceFile
 ): ts.ObjectLiteralExpression | undefined {
@@ -213,7 +157,6 @@ function exportedConfigLiteral(
   return found;
 }
 
-/** `{ key: { … } }` → the nested object literal, or `undefined`. */
 function propertyObjectLiteral(
   literal: ts.ObjectLiteralExpression | undefined,
   key: string
@@ -254,7 +197,6 @@ function workerEntryNamesReferencedIn(source: ts.SourceFile): string[] {
   return names;
 }
 
-/** `new URL("./<name>.js", import.meta.url)` → `<name>`. */
 function workerEntryName(node: ts.Node): string | undefined {
   if (!ts.isNewExpression(node)) {
     return undefined;

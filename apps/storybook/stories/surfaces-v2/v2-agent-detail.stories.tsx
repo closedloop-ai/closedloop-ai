@@ -1,18 +1,20 @@
+import { AGENT_OPS_COMPLETE_SURFACE_FEATURE_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import {
   type AgentComponentDetail,
   AgentComponentKind,
   ComponentResolvedState,
 } from "@repo/api/src/types/agent-component";
 import {
-  AGENT_OPS_COMPLETE_SURFACE_FEATURE_FLAG_KEY,
   AGENTS_DEFINITION_EMPTY_STATE_FEATURE_FLAG_KEY,
   AGENTS_NAV_FEATURE_FLAG_KEY,
+  AGENTS_VERSION_USAGE_FEATURE_FLAG_KEY,
 } from "@repo/app/shared/lib/feature-flags";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { AgentDetailHeader } from "@/app/(authenticated)/[orgSlug]/agents/[slug]/agent-detail-header";
-import { AgentDetailWithPromote } from "@/app/(authenticated)/[orgSlug]/agents/[slug]/agent-detail-with-promote";
+import { WebAgentDetail } from "@/app/(authenticated)/[orgSlug]/agents/[slug]/web-agent-detail";
 import { FeatureFlagRouteGate } from "@/components/feature-flag-route-gate";
 import { RouteChromeFallback } from "@/components/route-chrome-fallback";
 import {
@@ -22,17 +24,8 @@ import {
 } from "./fixtures/agents-fixtures";
 import { LivePage } from "./live-page";
 
-// ISS-11361 Target sidebar, entry 12 of 62: Agent Detail (Record detail).
-// `apps/app/.../agents/[slug]/page.tsx` is an async server component, so this
-// renders the tree it returns: the `agentsNav` route gate, `AgentDetailHeader`
-// and `AgentDetailWithPromote` for the `subagent::code-reviewer` route, in the
-// app frame. Each story is one state the live page reaches from its reads.
-
 const ORG_SLUG = "org-test";
-const LIVE_FLAGS = [
-  AGENTS_NAV_FEATURE_FLAG_KEY,
-  AGENT_OPS_COMPLETE_SURFACE_FEATURE_FLAG_KEY,
-];
+const LIVE_FLAGS = [AGENTS_NAV_FEATURE_FLAG_KEY];
 
 function detailRoutes(detail: AgentComponentDetail): FixtureRoute[] {
   return [...agentDetailRoutes(detail), ...agentsApiRoutes];
@@ -55,7 +48,11 @@ const EMPTY_STATE_FLAGS = [
   AGENTS_DEFINITION_EMPTY_STATE_FEATURE_FLAG_KEY,
 ];
 
-/** The Agents sidebar item; its accessible name also carries the count badge. */
+const VERSION_USAGE_FLAGS = [
+  ...LIVE_FLAGS,
+  AGENTS_VERSION_USAGE_FEATURE_FLAG_KEY,
+];
+
 const AGENTS_NAV_LINK = /^Agents/;
 
 const meta = {
@@ -73,10 +70,7 @@ const meta = {
       >
         <AgentDetailHeader orgSlug={ORG_SLUG} slug={agentDetailFixture.slug} />
         <div className="flex min-h-0 flex-1 flex-col overflow-auto p-6">
-          <AgentDetailWithPromote
-            orgSlug={ORG_SLUG}
-            slug={agentDetailFixture.slug}
-          />
+          <WebAgentDetail orgSlug={ORG_SLUG} slug={agentDetailFixture.slug} />
         </div>
       </FeatureFlagRouteGate>
     </LivePage>
@@ -101,7 +95,6 @@ export const Default: Story = {
     await expect(
       await canvas.findByRole("heading", { name: agentDetailFixture.name })
     ).toBeVisible();
-    // The breadcrumb also links to Agents; the sidebar item is the active one.
     const links = await canvas.findAllByRole("link", { name: AGENTS_NAV_LINK });
     await expect(
       links.some((link) => link.getAttribute("data-active") === "true")
@@ -109,7 +102,6 @@ export const Default: Story = {
   },
 };
 
-/** The detail read is still in flight. */
 export const Loading: Story = {
   parameters: {
     appCore: {
@@ -126,7 +118,6 @@ export const Loading: Story = {
   },
 };
 
-/** No component answers to this route's slug. */
 export const NotFound: Story = {
   parameters: {
     appCore: {
@@ -144,7 +135,6 @@ export const NotFound: Story = {
   },
 };
 
-/** A definition is on record but nothing readable arrived. */
 export const Unavailable: Story = {
   parameters: withDetail(
     {
@@ -156,12 +146,10 @@ export const Unavailable: Story = {
   ),
 };
 
-/** History truncated with more than one revision kept: the selector draws. */
 export const TruncatedWithSelector: Story = {
   parameters: withDetail({ versionsTruncated: true }),
 };
 
-/** History truncated to one retained revision: no selector. */
 export const TruncatedSingleRevision: Story = {
   parameters: withDetail({
     versions: agentDetailFixture.versions.slice(0, 1),
@@ -169,7 +157,6 @@ export const TruncatedSingleRevision: Story = {
   }),
 };
 
-/** A skill whose definition was never recorded. */
 export const DefinitionNeverRecorded: Story = {
   parameters: withDetail(
     {
@@ -182,7 +169,6 @@ export const DefinitionNeverRecorded: Story = {
   ),
 };
 
-/** A correctly captured, empty definition. */
 export const DefinitionCapturedEmpty: Story = {
   parameters: withDetail(
     {
@@ -196,7 +182,6 @@ export const DefinitionCapturedEmpty: Story = {
   ),
 };
 
-/** The never-recorded definition with `agents-definition-empty-state` off. */
 export const DefinitionAbsenceFlagOff: Story = {
   parameters: withDetail({
     kind: AgentComponentKind.Skill,
@@ -205,3 +190,44 @@ export const DefinitionAbsenceFlagOff: Story = {
     versions: [],
   }),
 };
+
+export const UnknownMetrics: Story = {
+  parameters: withDetail(
+    {
+      invocations: null,
+      sessions: null,
+      locPerDollar: null,
+      mergedPrs: null,
+    },
+    VERSION_USAGE_FLAGS
+  ),
+  play: expectVersionUsageSettled,
+};
+
+export const MeasuredZeroMetrics: Story = {
+  parameters: withDetail(
+    {
+      invocations: 0,
+      sessions: 0,
+      locPerDollar: null,
+      mergedPrs: 0,
+      mergedPrsTruncated: false,
+    },
+    VERSION_USAGE_FLAGS
+  ),
+  play: expectVersionUsageSettled,
+};
+
+async function expectVersionUsageSettled({
+  canvasElement,
+}: {
+  canvasElement: HTMLElement;
+}) {
+  const canvas = within(canvasElement);
+  await waitFor(() => {
+    const panel = canvas.getByRole("region", { name: VERSION_USAGE_HEADING });
+    expect(panel.querySelector("dl")).toHaveAttribute("aria-busy", "false");
+  });
+}
+
+const VERSION_USAGE_HEADING = "Version usage";

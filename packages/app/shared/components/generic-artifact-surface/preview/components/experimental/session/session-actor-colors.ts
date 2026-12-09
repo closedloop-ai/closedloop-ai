@@ -1,6 +1,8 @@
-import type { SessionDetail } from "./mock-detail";
-
-// Prototype-local session presentation pending a separate Sessions review.
+import type {
+  SessionDetail,
+  TimelineCostEvent,
+  TraceTurn,
+} from "./mock-detail";
 
 const ACTOR_COLOR_TOKENS = [
   "var(--chart-1)",
@@ -58,7 +60,7 @@ export function sessionActorId(
 }
 
 export function buildSessionActorEntries(
-  detail: SessionDetail
+  detail: SessionActorSource
 ): SessionActorEntry[] {
   const actors = new Map<
     string,
@@ -97,3 +99,13 @@ export function buildSessionActorEntries(
     colors: actorColors(index),
   }));
 }
+
+type ActorFields = Pick<
+  TimelineCostEvent,
+  "actorId" | "actorInitials" | "actorName"
+>;
+
+export type SessionActorSource = Pick<SessionDetail, "ownerName"> & {
+  costEvents: readonly ActorFields[];
+  trace: readonly (ActorFields & Pick<TraceTurn, "kind">)[];
+};

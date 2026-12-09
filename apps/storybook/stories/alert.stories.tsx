@@ -11,9 +11,6 @@ import {
   Info as InfoIcon,
 } from "lucide-react";
 
-/**
- * Displays a callout for user attention.
- */
 const meta = {
   title: "Primitives v1.0/Feedback & Status/Alert",
   component: Alert,
@@ -47,14 +44,8 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-/**
- * The default form of the alert.
- */
 export const Default: Story = {};
 
-/**
- * Use the `destructive` alert to indicate a destructive action.
- */
 export const Destructive: Story = {
   render: (args) => (
     <Alert {...args}>
@@ -70,9 +61,6 @@ export const Destructive: Story = {
   },
 };
 
-/**
- * The tinted `error` alert for surfacing failures inline.
- */
 export const ErrorAlert: Story = {
   render: (args) => (
     <Alert {...args}>
@@ -88,9 +76,6 @@ export const ErrorAlert: Story = {
   },
 };
 
-/**
- * Use the `warning` alert to flag a non-blocking caution.
- */
 export const Warning: Story = {
   render: (args) => (
     <Alert {...args}>
@@ -106,9 +91,6 @@ export const Warning: Story = {
   },
 };
 
-/**
- * Use the `info` alert to convey neutral, contextual information.
- */
 export const InfoAlert: Story = {
   render: (args) => (
     <Alert {...args}>
@@ -124,9 +106,6 @@ export const InfoAlert: Story = {
   },
 };
 
-/**
- * Use the `success` alert to confirm a completed action.
- */
 export const Success: Story = {
   render: (args) => (
     <Alert {...args}>

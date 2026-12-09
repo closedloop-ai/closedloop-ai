@@ -159,8 +159,6 @@ describe("buildProjectFilterViewModel", () => {
 });
 
 describe("buildProjectFilterViewModel date group", () => {
-  // The group holds a Created and an Updated item, so naming the group after
-  // one of them mislabels it; the popover's own default names the group.
   it("leaves the date group label to the filter popover default", () => {
     const { labels } = buildProjectFilterViewModel(ROWS);
 

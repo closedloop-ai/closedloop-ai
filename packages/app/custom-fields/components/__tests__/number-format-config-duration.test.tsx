@@ -1,14 +1,6 @@
-/**
- * ISS-7210 — the "Number format" radios are hand-listed, so Duration is not
- * offered until this flag turns it on (ISS-4779 closed-by-default UI policy).
- * Pins: off, the four pre-existing formats are untouched and Duration is
- * absent; on, Duration is offered alongside them, and selecting it swaps the
- * "Decimal precision" select for a plain-language helper line instead of
- * leaving a precision control the server ignores for durations.
- */
 import { NumberFormat } from "@repo/api/src/types/custom-field";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { CUSTOM_FIELD_DURATION_FORMAT_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { CUSTOM_FIELD_DURATION_FORMAT_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/custom-field-feature-flags";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useForm } from "react-hook-form";
 import { describe, expect, it } from "vitest";

@@ -1,17 +1,7 @@
-import { DESKTOP_API_NAMESPACE_CAPABILITY_KEY } from "@repo/api/src/desktop-api-namespace";
-import {
-  COMMAND_SIGNING_CAPABILITY_KEY,
-  COMMAND_SIGNING_REQUIRED_CAPABILITY_KEY,
-  DesktopSecurityStatus,
-  HarnessType,
-} from "@repo/api/src/types/compute-target";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { hasDesktopCommandSigningEnforcement } from "@/lib/command-signing-enforcement";
-import { DB_FANOUT_MAX_CONCURRENCY } from "@/lib/db-fanout";
+import { installDb as installDbOn } from "@/__tests__/support/compute-targets/service.test-fixtures";
 
 const mocks = vi.hoisted(() => ({
-  isDesktopManagedPopEnforcementEnabled: vi.fn(),
-  loadActiveDesktopManagedGatewayIds: vi.fn(),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   deleteTranscriptObjects: vi.fn(),
   logError: vi.fn(),
@@ -31,20 +21,6 @@ vi.mock("@repo/aws/transcript-storage", () => ({
 
 vi.mock("@repo/observability/log", () => ({
   log: { error: mocks.logError, warn: vi.fn(), info: vi.fn() },
-}));
-
-vi.mock("@/lib/auth/desktop-managed-pop", () => ({
-  isDesktopManagedPopEnforcementEnabled:
-    mocks.isDesktopManagedPopEnforcementEnabled,
-}));
-
-vi.mock("@/lib/compute-target-signing-eligibility", () => ({
-  CommandSigningEligibilityStatus: {
-    Eligible: "eligible",
-    Ineligible: "ineligible",
-    Unknown: "unknown",
-  },
-  loadActiveDesktopManagedGatewayIds: mocks.loadActiveDesktopManagedGatewayIds,
 }));
 
 import {
@@ -75,453 +51,42 @@ function buildTarget(overrides: Record<string, unknown> = {}) {
 }
 
 function installDb(db: unknown) {
-  const dbWithDefaults =
-    typeof db === "object" && db !== null
-      ? {
-          computeTargetHealthCheck: { deleteMany: vi.fn() },
-          ...db,
-        }
-      : db;
-  mocks.withDb.mockImplementation((callback: (db: unknown) => unknown) =>
-    callback(dbWithDefaults)
-  );
-  mocks.withDb.tx.mockImplementation((callback: (db: unknown) => unknown) =>
-    callback(dbWithDefaults)
-  );
+  installDbOn(mocks.withDb, db);
 }
 
-describe("computeTargetsService security status", () => {
+describe("computeTargetsService target projection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.isDesktopManagedPopEnforcementEnabled.mockResolvedValue(true);
-    mocks.loadActiveDesktopManagedGatewayIds.mockResolvedValue({
-      status: "ineligible",
-      gatewayIds: new Set<string>(),
-      reason: "feature_disabled",
-    });
   });
 
-  // FEA-3299: the record mapper fans out per DISTINCT OWNER. `listAvailableForOrg`
-  // is owner-only since ISS-12617, so it hands the mapper one owner today; this
-  // case feeds the mapper a multi-owner list through that entry point to pin the
-  // bound that keeps a multi-owner input from demanding more than the whole
-  // connection pool from a single GET (PRD-528).
-  it("bounds concurrent per-owner capability lookups as an org grows", async () => {
-    // Sized off the bound, not hardcoded: must always exceed
-    // DB_FANOUT_MAX_CONCURRENCY or the assertion has no power.
-    const OWNER_COUNT = DB_FANOUT_MAX_CONCURRENCY * 2 + 2;
-    const targets = Array.from({ length: OWNER_COUNT }, (_, i) =>
-      buildTarget({
-        id: `target-${i}`,
-        userId: `user-${i}`,
-        gatewayId: `gateway-${i}`,
-        isSharedWithOrg: true,
-        user: { firstName: "Org", lastName: `Member${i}` },
-      })
-    );
-    installDb({
-      computeTarget: { findMany: vi.fn().mockResolvedValue(targets) },
-      apiKey: { findMany: vi.fn().mockResolvedValue([]) },
-    });
-
-    let inFlight = 0;
-    let peakInFlight = 0;
-    mocks.loadActiveDesktopManagedGatewayIds.mockImplementation(async () => {
-      inFlight += 1;
-      peakInFlight = Math.max(peakInFlight, inFlight);
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      inFlight -= 1;
-      return {
-        status: "ineligible",
-        gatewayIds: new Set<string>(),
-        reason: "feature_disabled",
-      };
-    });
-
-    const result = await computeTargetsService.listAvailableForOrg(
-      "org-1",
-      "user-0",
-      "clerk-user-0"
-    );
-
-    // Every owner's capabilities are still resolved...
-    expect(result).toHaveLength(OWNER_COUNT);
-    expect(mocks.loadActiveDesktopManagedGatewayIds).toHaveBeenCalledTimes(
-      OWNER_COUNT
-    );
-    // ...but an unbounded Promise.all would have peaked at 12 — one pooled
-    // connection per owner.
-    expect(peakInFlight).toBeLessThanOrEqual(DB_FANOUT_MAX_CONCURRENCY);
-    expect(peakInFlight).toBeGreaterThan(1);
-  });
-
-  it("computes the full owned/shared Desktop security status matrix", async () => {
-    const targets = [
-      buildTarget({ id: "protected", gatewayId: "gateway-protected" }),
-      buildTarget({ id: "upgrade", gatewayId: "gateway-upgrade" }),
-      buildTarget({ id: "missing-gateway", gatewayId: null }),
-      buildTarget({
-        id: "unsupported",
-        gatewayId: "gateway-unsupported",
-        capabilities: { desktopSecurityUpgradeProtocolVersion: 99 },
-      }),
-      buildTarget({
-        id: "offline",
-        gatewayId: "gateway-offline",
-        isOnline: false,
-      }),
-      buildTarget({
-        id: "shared",
-        userId: "user-2",
-        gatewayId: "gateway-shared",
-        isSharedWithOrg: true,
-        user: { firstName: "Ada", lastName: "Lovelace" },
-      }),
-    ];
-    const db = {
-      computeTarget: {
-        findMany: vi.fn().mockResolvedValue(targets),
-      },
-      apiKey: {
-        findMany: vi
-          .fn()
-          .mockResolvedValue([{ gatewayId: "gateway-protected" }]),
-      },
-    };
-    installDb(db);
-
-    const result = await computeTargetsService.listAvailableForOrg(
-      "org-1",
-      "user-1",
-      "clerk-user-1"
-    );
-    const byId = new Map(result.map((target) => [target.id, target]));
-
-    expect(mocks.isDesktopManagedPopEnforcementEnabled).toHaveBeenCalledWith({
-      userId: "user-1",
-      clerkUserId: "clerk-user-1",
-    });
-    expect(byId.get("protected")?.security).toEqual({
-      status: DesktopSecurityStatus.Protected,
-      reason: "BOUND_DESKTOP_MANAGED_KEY",
-      upgradeSupported: false,
-    });
-    expect(byId.get("upgrade")?.security).toEqual({
-      status: DesktopSecurityStatus.UpgradeAvailable,
-      reason: "NO_BOUND_MANAGED_KEY",
-      upgradeSupported: true,
-    });
-    expect(byId.get("missing-gateway")?.security).toEqual({
-      status: DesktopSecurityStatus.UpdateRequired,
-      reason: "MISSING_GATEWAY_ID",
-      upgradeSupported: false,
-    });
-    expect(byId.get("unsupported")?.security).toEqual({
-      status: DesktopSecurityStatus.UpdateRequired,
-      reason: "UNSUPPORTED_DESKTOP_VERSION",
-      upgradeSupported: false,
-    });
-    expect(byId.get("offline")?.security).toEqual({
-      status: DesktopSecurityStatus.LegacyManual,
-      reason: "TARGET_OFFLINE",
-      upgradeSupported: false,
-    });
-    expect(byId.get("shared")?.security).toEqual({
-      status: DesktopSecurityStatus.UpdateRequired,
-      reason: "SHARED_TARGET",
-      upgradeSupported: false,
-    });
-  });
-
-  it("returns unknown when managed-key lookup fails", async () => {
-    installDb({
-      computeTarget: {
-        findMany: vi.fn().mockResolvedValue([buildTarget()]),
-      },
-      apiKey: {
-        findMany: vi.fn().mockRejectedValue(new Error("db unavailable")),
-      },
-    });
-
-    const [target] = await computeTargetsService.listAvailableForOrg(
-      "org-1",
-      "user-1",
-      "clerk-user-1"
-    );
-
-    expect(target?.security).toEqual({
-      status: DesktopSecurityStatus.Unknown,
-      reason: "LOOKUP_FAILED",
-      upgradeSupported: false,
-    });
-  });
-
-  it("maps an unknown persisted selectedHarness to claude", async () => {
-    installDb({
-      computeTarget: {
-        findMany: vi
-          .fn()
-          .mockResolvedValue([
-            buildTarget({ selectedHarness: "future-harness" }),
-          ]),
-      },
-      apiKey: {
-        findMany: vi.fn().mockResolvedValue([]),
-      },
-    });
-
-    const [target] = await computeTargetsService.listAvailableForOrg(
-      "org-1",
-      "user-1",
-      "clerk-user-1"
-    );
-
-    expect(target?.selectedHarness).toBe(HarnessType.Claude);
-  });
-
-  it("degrades to legacy manual without key lookup when the rollout flag is disabled", async () => {
-    mocks.isDesktopManagedPopEnforcementEnabled.mockResolvedValue(false);
+  it("projects only agentSessionSync as a listed target's server capability", async () => {
     const apiKeyFindMany = vi.fn();
     installDb({
       computeTarget: {
-        findMany: vi.fn().mockResolvedValue([buildTarget()]),
+        findMany: vi.fn().mockResolvedValue([
+          buildTarget({
+            id: "target-enforcing",
+            gatewayId: "gateway-enforcing",
+            capabilities: STORED_ENFORCEMENT_CAPABILITIES,
+          }),
+          buildTarget({ id: "target-a", gatewayId: "gateway-a" }),
+          buildTarget({ id: "target-b", gatewayId: null }),
+        ]),
       },
-      apiKey: {
-        findMany: apiKeyFindMany,
-      },
-    });
-
-    const [target] = await computeTargetsService.listAvailableForOrg(
-      "org-1",
-      "user-1",
-      "clerk-user-1"
-    );
-
-    expect(apiKeyFindMany).not.toHaveBeenCalled();
-    expect(target?.security).toEqual({
-      status: DesktopSecurityStatus.LegacyManual,
-      reason: "FEATURE_DISABLED",
-      upgradeSupported: false,
-    });
-  });
-
-  it("threads Clerk user ID through owned target lists for rollout targeting", async () => {
-    installDb({
-      computeTarget: {
-        findMany: vi.fn().mockResolvedValue([buildTarget()]),
-      },
-      apiKey: {
-        findMany: vi.fn().mockResolvedValue([]),
-      },
-    });
-
-    await computeTargetsService.listByOwner("org-1", "user-1", "clerk-user-1");
-
-    expect(mocks.isDesktopManagedPopEnforcementEnabled).toHaveBeenCalledWith({
-      userId: "user-1",
-      clerkUserId: "clerk-user-1",
-    });
-  });
-
-  it("computes target response signing support from each target owner", async () => {
-    const targets = [
-      buildTarget({
-        id: "viewer-target",
-        userId: "user-1",
-        gatewayId: "gateway-viewer",
-        user: { clerkId: "clerk-user-1", firstName: "Viewer", lastName: null },
-      }),
-      buildTarget({
-        id: "shared-target",
-        userId: "owner-2",
-        gatewayId: "gateway-shared",
-        isSharedWithOrg: true,
-        user: {
-          clerkId: "clerk-owner-2",
-          firstName: "Owner",
-          lastName: "Two",
-        },
-      }),
-    ];
-    mocks.loadActiveDesktopManagedGatewayIds.mockImplementation(
-      async (input) =>
-        input.userId === "owner-2"
-          ? {
-              status: "eligible",
-              gatewayIds: new Set(["gateway-shared"]),
-            }
-          : {
-              status: "eligible",
-              gatewayIds: new Set<string>(),
-            }
-    );
-    installDb({
-      computeTarget: {
-        findMany: vi.fn().mockResolvedValue(targets),
-      },
-      apiKey: {
-        findMany: vi.fn().mockResolvedValue([]),
-      },
+      apiKey: { findMany: apiKeyFindMany },
     });
 
     const result = await computeTargetsService.listAvailableForOrg(
       "org-1",
-      "user-1",
-      "clerk-user-1"
-    );
-    const byId = new Map(result.map((target) => [target.id, target]));
-
-    // ISS-8022: `agentSessionSync` is unconditional now, so an owner with no
-    // signing-eligible gateway still gets a capability blob — what this case
-    // pins is that `computeTargetSigning` is absent for that owner.
-    expect(byId.get("viewer-target")?.serverCapabilities).toEqual({
-      agentSessionSync: true,
-    });
-    expect(byId.get("shared-target")?.serverCapabilities).toEqual({
-      computeTargetSigning: true,
-      agentSessionSync: true,
-    });
-    expect(mocks.loadActiveDesktopManagedGatewayIds).toHaveBeenCalledWith({
-      organizationId: "org-1",
-      userId: "user-1",
-      clerkUserId: "clerk-user-1",
-      gatewayIds: ["gateway-viewer"],
-    });
-    expect(mocks.loadActiveDesktopManagedGatewayIds).toHaveBeenCalledWith({
-      organizationId: "org-1",
-      userId: "owner-2",
-      clerkUserId: "clerk-owner-2",
-      gatewayIds: ["gateway-shared"],
-    });
-  });
-
-  it("merges protocol-only updates into the existing capabilities blob", async () => {
-    mocks.isDesktopManagedPopEnforcementEnabled.mockResolvedValue(false);
-    const update = vi.fn().mockResolvedValue(
-      buildTarget({
-        capabilities: {
-          pluginVersion: "0.13.22",
-          socketProtocolVersion: 2,
-          desktopSecurityUpgradeProtocolVersion: 1,
-        },
-      })
-    );
-    installUpdateOwnedDb(
-      {
-        pluginVersion: "0.13.22",
-        socketProtocolVersion: 2,
-      },
-      update
+      "user-1"
     );
 
-    await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      { desktopSecurityUpgradeProtocolVersion: 1 },
-      "clerk-user-1"
-    );
-
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          capabilities: {
-            pluginVersion: "0.13.22",
-            socketProtocolVersion: 2,
-            desktopSecurityUpgradeProtocolVersion: 1,
-          },
-        }),
-      })
-    );
-    expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
-    expect(mocks.withDb).not.toHaveBeenCalled();
-  });
-
-  it("clears stale desktop API namespace when current capability payload omits it", async () => {
-    mocks.isDesktopManagedPopEnforcementEnabled.mockResolvedValue(false);
-    const update = vi.fn().mockResolvedValue(
-      buildTarget({
-        capabilities: {
-          pluginVersion: "1.11.3",
-          socketProtocolVersion: "1",
-        },
-      })
-    );
-    installUpdateOwnedDb(
-      {
-        [DESKTOP_API_NAMESPACE_CAPABILITY_KEY]: "engineer", // legacy namespace value — LEGACY_DESKTOP_API_NAMESPACE was deleted in this PR
-        pluginVersion: "1.10.0",
-      },
-      update
-    );
-
-    await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      {
-        capabilities: {
-          pluginVersion: "1.11.3",
-          socketProtocolVersion: "1",
-        },
-      },
-      "clerk-user-1"
-    );
-
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          capabilities: {
-            pluginVersion: "1.11.3",
-            socketProtocolVersion: "1",
-          },
-        }),
-      })
-    );
-    expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
-    expect(mocks.withDb).not.toHaveBeenCalled();
-  });
-
-  it("clears stale command signing enforcement opt-in when current capability payload omits it", async () => {
-    mocks.isDesktopManagedPopEnforcementEnabled.mockResolvedValue(false);
-    const update = vi.fn().mockResolvedValue(
-      buildTarget({
-        capabilities: {
-          [COMMAND_SIGNING_CAPABILITY_KEY]: true,
-        },
-      })
-    );
-    installUpdateOwnedDb(
-      {
-        [COMMAND_SIGNING_CAPABILITY_KEY]: true,
-        [COMMAND_SIGNING_REQUIRED_CAPABILITY_KEY]: true,
-        pluginVersion: "1.11.3",
-      },
-      update
-    );
-
-    await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      {
-        capabilities: {
-          [COMMAND_SIGNING_CAPABILITY_KEY]: true,
-        },
-      },
-      "clerk-user-1"
-    );
-
-    const capabilities = update.mock.calls[0][0].data.capabilities;
-    expect(capabilities).toEqual({
-      [COMMAND_SIGNING_CAPABILITY_KEY]: true,
-      pluginVersion: "1.11.3",
-    });
-    expect(hasDesktopCommandSigningEnforcement(capabilities)).toBe(false);
-    expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
-    expect(mocks.withDb).not.toHaveBeenCalled();
+    expect(result.map((target) => target.serverCapabilities)).toEqual([
+      { agentSessionSync: true },
+      { agentSessionSync: true },
+      { agentSessionSync: true },
+    ]);
+    expect(apiKeyFindMany).not.toHaveBeenCalled();
   });
 });
 
@@ -540,7 +105,6 @@ describe("computeTargetsService gateway reconciliation", () => {
     );
     const findFirst = vi
       .fn()
-      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(buildTarget({ id: "target-existing" }));
     installDb({
       computeTarget: {
@@ -609,13 +173,14 @@ describe("computeTargetsService gateway reconciliation", () => {
   });
 
   it("rejects a gateway already bound to another owner before mutating", async () => {
-    const update = vi.fn();
-    const upsert = vi.fn();
+    const writes = { update: vi.fn(), create: vi.fn() };
     installDb({
       computeTarget: {
-        findFirst: vi.fn().mockResolvedValue({ id: "conflict" }),
-        update,
-        upsert,
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({ id: "conflict" }),
+        ...writes,
       },
     });
 
@@ -628,99 +193,8 @@ describe("computeTargetsService gateway reconciliation", () => {
     });
 
     expect(isComputeTargetGatewayConflictResult(result)).toBe(true);
-    expect(update).not.toHaveBeenCalled();
-    expect(upsert).not.toHaveBeenCalled();
-  });
-
-  it("rejects a gateway already bound to another owner when updating", async () => {
-    const update = vi.fn();
-    installDb({
-      computeTarget: {
-        findFirst: vi.fn().mockResolvedValue({ id: "conflict" }),
-        update,
-      },
-    });
-
-    const result = await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      { gatewayId: "gateway-taken" },
-      null
-    );
-
-    expect(isComputeTargetGatewayConflictResult(result)).toBe(true);
-    expect(update).not.toHaveBeenCalled();
-    expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
-    expect(mocks.withDb).not.toHaveBeenCalled();
-  });
-
-  it("maps a gateway DB unique-constraint violation to a gateway conflict result", async () => {
-    installGatewayUniqueViolationDb("compute_targets_gateway_id_unique_idx");
-
-    const result = await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      { gatewayId: "gateway-contested" },
-      null
-    );
-
-    expect(isComputeTargetGatewayConflictResult(result)).toBe(true);
-  });
-
-  it("maps a gateway DB unique-constraint violation reported by field array", async () => {
-    installGatewayUniqueViolationDb(["gatewayId"]);
-
-    const result = await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      { gatewayId: "gateway-contested" },
-      null
-    );
-
-    expect(isComputeTargetGatewayConflictResult(result)).toBe(true);
-  });
-
-  it("maps a gateway DB unique-constraint violation reported by column array", async () => {
-    installGatewayUniqueViolationDb(["gateway_id"]);
-
-    const result = await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      { gatewayId: "gateway-contested" },
-      null
-    );
-
-    expect(isComputeTargetGatewayConflictResult(result)).toBe(true);
-  });
-
-  it("re-throws a machine-name unique-constraint violation without remapping", async () => {
-    const machineNameP2002 = Object.assign(
-      new Error("Unique constraint failed"),
-      {
-        code: "P2002",
-        meta: { target: ["userId", "machineName"] },
-      }
-    );
-    installDb({
-      computeTarget: {
-        findFirst: vi.fn().mockResolvedValue({ capabilities: {} }),
-        update: vi.fn().mockRejectedValue(machineNameP2002),
-      },
-    });
-
-    await expect(
-      computeTargetsService.updateOwned(
-        "target-1",
-        "org-1",
-        "user-1",
-        { machineName: "taken-name" },
-        null
-      )
-    ).rejects.toThrow("Unique constraint failed");
+    expect(writes.update).not.toHaveBeenCalled();
+    expect(writes.create).not.toHaveBeenCalled();
   });
 
   it("maps a gateway DB unique-constraint violation during register to a gateway conflict result", async () => {
@@ -731,7 +205,7 @@ describe("computeTargetsService gateway reconciliation", () => {
     installDb({
       computeTarget: {
         findFirst: vi.fn().mockResolvedValue(null),
-        upsert: vi.fn().mockRejectedValue(gatewayP2002),
+        create: vi.fn().mockRejectedValue(gatewayP2002),
       },
     });
 
@@ -754,7 +228,7 @@ describe("computeTargetsService gateway reconciliation", () => {
     installDb({
       computeTarget: {
         findFirst: vi.fn().mockResolvedValue(null),
-        upsert: vi.fn().mockRejectedValue(gatewayP2002),
+        create: vi.fn().mockRejectedValue(gatewayP2002),
       },
     });
 
@@ -777,7 +251,7 @@ describe("computeTargetsService gateway reconciliation", () => {
     installDb({
       computeTarget: {
         findFirst: vi.fn().mockResolvedValue(null),
-        upsert: vi.fn().mockRejectedValue(gatewayP2002),
+        create: vi.fn().mockRejectedValue(gatewayP2002),
       },
     });
 
@@ -797,7 +271,7 @@ describe("computeTargetsService gateway reconciliation", () => {
     installDb({
       computeTarget: {
         findFirst: vi.fn().mockResolvedValue(null),
-        upsert: vi.fn().mockRejectedValue(dbError),
+        create: vi.fn().mockRejectedValue(dbError),
       },
     });
 
@@ -813,117 +287,9 @@ describe("computeTargetsService gateway reconciliation", () => {
   });
 });
 
-describe("computeTargetsService health-check snapshots", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.isDesktopManagedPopEnforcementEnabled.mockResolvedValue(false);
-  });
-
-  it("clears a snapshot when owned target metadata changes", async () => {
-    const deleteMany = vi.fn();
-    installDb({
-      computeTarget: {
-        findFirst: vi.fn().mockResolvedValue(buildTarget()),
-        update: vi.fn().mockResolvedValue(
-          buildTarget({
-            platform: "linux",
-          })
-        ),
-      },
-      computeTargetHealthCheck: {
-        deleteMany,
-      },
-      apiKey: {
-        findMany: vi.fn(),
-      },
-    });
-
-    await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      { platform: "linux" },
-      null
-    );
-
-    expect(deleteMany).toHaveBeenCalledWith({
-      where: { computeTargetId: "target-1" },
-    });
-  });
-
-  it("does not clear a snapshot when JSON metadata only changes key order", async () => {
-    const deleteMany = vi.fn();
-    installDb({
-      computeTarget: {
-        findFirst: vi.fn().mockResolvedValue(
-          buildTarget({
-            capabilities: {
-              config: { beta: true, alpha: "enabled" },
-              tools: ["git", { version: "2.54.0", name: "cli" }],
-            },
-          })
-        ),
-        update: vi.fn().mockResolvedValue(
-          buildTarget({
-            capabilities: {
-              tools: ["git", { name: "cli", version: "2.54.0" }],
-              config: { alpha: "enabled", beta: true },
-            },
-          })
-        ),
-      },
-      computeTargetHealthCheck: {
-        deleteMany,
-      },
-      apiKey: {
-        findMany: vi.fn(),
-      },
-    });
-
-    await computeTargetsService.updateOwned(
-      "target-1",
-      "org-1",
-      "user-1",
-      {
-        capabilities: {
-          tools: ["git", { name: "cli", version: "2.54.0" }],
-          config: { alpha: "enabled", beta: true },
-        },
-      },
-      null
-    );
-
-    expect(deleteMany).not.toHaveBeenCalled();
-  });
-
-  it("does not clear a snapshot for heartbeat-only updates", async () => {
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-    const deleteMany = vi.fn();
-    installDb({
-      computeTarget: {
-        updateMany,
-      },
-      computeTargetHealthCheck: {
-        deleteMany,
-      },
-    });
-
-    await computeTargetsService.heartbeat("target-1", "org-1", "user-1");
-
-    expect(updateMany).toHaveBeenCalledOnce();
-    expect(deleteMany).not.toHaveBeenCalled();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// FEA-2923 (Gap A): device-facing listings must exclude the synthetic per-org
-// "cloud" sentinel compute target that owns backfilled cloud-authored agents.
-// ---------------------------------------------------------------------------
 describe("computeTargetsService cloud-sentinel exclusion", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.isDesktopManagedPopEnforcementEnabled.mockResolvedValue(true);
-    mocks.loadActiveDesktopManagedGatewayIds.mockResolvedValue(new Set());
   });
 
   it("listByOwner filters out the cloud sentinel (isCloudSentinel: false)", async () => {
@@ -933,7 +299,7 @@ describe("computeTargetsService cloud-sentinel exclusion", () => {
       apiKey: { findMany: vi.fn().mockResolvedValue([]) },
     });
 
-    await computeTargetsService.listByOwner("org-1", "user-1", "clerk-user-1");
+    await computeTargetsService.listByOwner("org-1", "user-1");
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -953,11 +319,7 @@ describe("computeTargetsService cloud-sentinel exclusion", () => {
       apiKey: { findMany: vi.fn().mockResolvedValue([]) },
     });
 
-    await computeTargetsService.listAvailableForOrg(
-      "org-1",
-      "user-1",
-      "clerk-user-1"
-    );
+    await computeTargetsService.listAvailableForOrg("org-1", "user-1");
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -975,9 +337,6 @@ describe("computeTargetsService cloud-sentinel exclusion", () => {
 
     await computeTargetsService.hasAnyForOwner("org-1", "user-1");
 
-    // Defense-in-depth: a "does the owner have a real device?" gate must not be
-    // satisfied by the synthetic cloud sentinel that owns cloud-authored agent
-    // components.
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -989,8 +348,6 @@ describe("computeTargetsService cloud-sentinel exclusion", () => {
     );
   });
 
-  // PRD-536 §5: the Sessions onboarding empty-state signal must be ORG-wide, so
-  // a teammate's desktop still counts as "connected" for another user.
   it("hasAnyForOrg queries the whole org (no userId filter) and excludes the sentinel", async () => {
     const findFirst = vi.fn().mockResolvedValue({ id: "target-1" });
     installDb({ computeTarget: { findFirst } });
@@ -1003,8 +360,6 @@ describe("computeTargetsService cloud-sentinel exclusion", () => {
       organizationId: "org-1",
       isCloudSentinel: false,
     });
-    // Org-wide: it must NOT scope to a single user (that's the bug the review
-    // caught — the user-scoped listing misclassifies teammates' targets).
     expect(where).not.toHaveProperty("userId");
     expect(where).not.toHaveProperty("OR");
   });
@@ -1020,46 +375,7 @@ describe("computeTargetsService cloud-sentinel exclusion", () => {
   });
 });
 
-/**
- * The `updateOwned` fixture: a stored target whose capabilities blob is
- * `storedCapabilities`, plus the `update` double the case asserts on.
- * `apiKey.findMany` is present because the read path reaches for it and no case
- * here asserts on it.
- */
-function installUpdateOwnedDb(
-  storedCapabilities: Record<string, unknown>,
-  update: ReturnType<typeof vi.fn>
-): void {
-  installDb({
-    computeTarget: {
-      findFirst: vi
-        .fn()
-        .mockResolvedValue({ capabilities: storedCapabilities }),
-      update,
-    },
-    apiKey: { findMany: vi.fn() },
-  });
-}
-
-/**
- * The gateway-conflict fixture: the pre-write read finds no holder, then the
- * write raises Prisma's P2002 carrying `target` — the three shapes Prisma
- * reports a unique violation in (index name, field array, column array) are
- * what the cases vary.
- */
-function installGatewayUniqueViolationDb(target: string | string[]): void {
-  installDb({
-    computeTarget: {
-      findFirst: vi
-        .fn()
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ capabilities: {} }),
-      update: vi.fn().mockRejectedValue(
-        Object.assign(new Error("Unique constraint failed"), {
-          code: "P2002",
-          meta: { target },
-        })
-      ),
-    },
-  });
-}
+const STORED_ENFORCEMENT_CAPABILITIES = {
+  commandSigning: true,
+  commandSigningRequired: true,
+};

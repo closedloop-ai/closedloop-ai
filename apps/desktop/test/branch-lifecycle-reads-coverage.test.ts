@@ -1,18 +1,3 @@
-/**
- * @file branch-lifecycle-reads-coverage.test.ts
- * @description ISS-8730 coverage for `database/branch-lifecycle-reads.ts`.
- *
- * `readBranchLifecycleEventRowsForBranch` / `readBranchSessionTokenRowsForBranch`
- * already have thorough end-to-end coverage against a real libSQL DB via the
- * `branch-reads.ts` facade (`branch-reads-contract.test.ts`,
- * `branch-reads-baseline-fold.test.ts`, `iss-6542-dual-evidence-eligibility.test.ts`).
- * This file does NOT re-derive that coverage. It targets what those suites don't:
- * the two exported pure mappers' own branching (target-kind dispatch, sort/tie-break,
- * token clamping) with a simple recording Prisma mock for the two raw-SQL readers'
- * parameter wiring.
- *
- * Pins CURRENT behavior; does not fix source.
- */
 import assert from "node:assert/strict";
 import { BranchLifecycleBoundaryKind } from "@repo/api/src/types/branch";
 import {
@@ -145,8 +130,6 @@ describe("mapBranchLifecycleEventRows", () => {
         relation: ArtifactRefRelation.Output,
       }),
     ]);
-    // Same kind (BranchWrite) and observedAt for both, so the tie breaks on
-    // evidenceId: "aaa" < "zzz".
     assert.deepEqual(
       rows.map((r) => r.evidenceId),
       ["desktop-artifact-link:aaa", "desktop-artifact-link:zzz"]

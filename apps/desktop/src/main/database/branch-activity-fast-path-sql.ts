@@ -1,8 +1,5 @@
 import { BranchActivityEvidenceCompleteness } from "@repo/api/src/types/branch-activity";
-import {
-  ArtifactRefTargetKind,
-  MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
-} from "@repo/api/src/types/session-artifact-link";
+import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link";
 import { MonitoredSessionActivityEventKind } from "@repo/api/src/types/session-monitored-activity";
 import {
   BRANCH_ACTIVITY_SCOPE_BATCH_SIZE,
@@ -19,11 +16,6 @@ import {
 } from "./branch-activity-timestamp-sql.js";
 import { MONITORED_ACTIVITY_ONLY_METADATA_KEY } from "./synced-monitored-session-activity.js";
 
-/**
- * Optimistic activity read for the common complete regular-Branch carrier shape.
- * Any evidence family whose degraded semantics are not represented here causes
- * the caller to fall back to the full canonical reconciliation query.
- */
 export const BRANCH_ACTIVITY_FAST_PATH_SQL = `WITH RECURSIVE requested_scope_batches AS (
     SELECT batch.value AS batch_json
     FROM json_each(?) batch
@@ -222,12 +214,6 @@ export const BRANCH_ACTIVITY_FAST_PATH_SQL = `WITH RECURSIVE requested_scope_bat
         AND simple.occurred_at = parsed_regular_events.occurred_at
     )
     LIMIT 1
-  ), carrier_cap_sessions AS (
-    SELECT 1 AS unsupported
-    FROM matching_regular_branch_carriers
-    GROUP BY session_id
-    HAVING COUNT(*) > ${MAX_SYNCED_ARTIFACT_REFS_PRODUCER}
-    LIMIT 1
   ), source_conflicts AS (
     SELECT 1 AS unsupported
     FROM simple_regular_events
@@ -271,7 +257,6 @@ export const BRANCH_ACTIVITY_FAST_PATH_SQL = `WITH RECURSIVE requested_scope_bat
       WHEN EXISTS (SELECT 1 FROM matching_private_carriers)
       OR EXISTS (SELECT 1 FROM matching_pull_request_carriers)
       OR EXISTS (SELECT 1 FROM unsupported_regular_branch_carriers)
-      OR EXISTS (SELECT 1 FROM carrier_cap_sessions)
       OR EXISTS (SELECT 1 FROM source_conflicts)
       THEN 0 ELSE 1
     END AS supported

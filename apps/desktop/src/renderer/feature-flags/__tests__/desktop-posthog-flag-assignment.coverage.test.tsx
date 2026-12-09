@@ -8,13 +8,6 @@ const SIGNED_IN_USER_ID = "user_desktop_1";
 
 let originalDesktopApiDescriptor: PropertyDescriptor | undefined;
 
-/**
- * A minimal desktopApi bridge: an authenticated, online auth state resolved
- * synchronously, plus whatever `getDesktopFeatureFlags`/`getE2eSeededFeatureFlags`
- * the case supplies. Deliberately omits every member `desktop-feature-flag-provider`
- * consumes that this hook does not — this file targets
- * `useDesktopPostHogFlagAssignment` directly, not the provider.
- */
 function installBridge(overrides: Record<string, unknown>) {
   const bridge: Record<string, unknown> = {
     getDesktopAuthState: vi.fn(async () => ({
@@ -92,8 +85,6 @@ describe("useDesktopPostHogFlagAssignment — bridge and cancellation branches",
 
     await waitFor(() => expect(result.current.subject).toBe(SIGNED_IN_USER_ID));
 
-    // Switch accounts before the first fetch answers — its effect cleanup sets
-    // `cancelled = true` for that in-flight call.
     for (const listener of [...authListeners]) {
       listener({
         status: DesktopAuthStatus.Authenticated,
@@ -102,8 +93,6 @@ describe("useDesktopPostHogFlagAssignment — bridge and cancellation branches",
       });
     }
 
-    // The stale first fetch now resolves with an answer that would open a gate
-    // if it were adopted.
     firstFetch.resolve({
       userId: SIGNED_IN_USER_ID,
       resolved: true,
@@ -117,8 +106,6 @@ describe("useDesktopPostHogFlagAssignment — bridge and cancellation branches",
     });
 
     await waitFor(() => expect(result.current.subject).toBe("user_desktop_2"));
-    // The cancelled first answer never reached state: the flag it would have
-    // opened stays closed under the new account's own (different) answer.
     expect(result.current.flags.staleGate).toBe(false);
   });
 
@@ -150,8 +137,6 @@ describe("useDesktopPostHogFlagAssignment — bridge and cancellation branches",
       });
     }
 
-    // The stale first fetch rejects after cancellation — its cleanup must not
-    // publish an EvaluationFailed frame for the account that is no longer current.
     firstFetch.reject(new Error("stale network error"));
     secondFetch.resolve({
       userId: "user_desktop_2",
@@ -160,8 +145,6 @@ describe("useDesktopPostHogFlagAssignment — bridge and cancellation branches",
     });
 
     await waitFor(() => expect(result.current.subject).toBe("user_desktop_2"));
-    // The second (current) account's own resolved answer is what's published,
-    // not an EvaluationFailed frame carried over from the cancelled first call.
     expect(result.current.resolved).toBe(true);
     expect(result.current.delivery).toBe(FeatureAssignmentDelivery.Assigned);
   });

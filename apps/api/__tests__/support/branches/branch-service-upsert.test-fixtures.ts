@@ -5,18 +5,11 @@ import {
 } from "@repo/api/src/types/artifact";
 import type { UpsertBranchArtifactInput } from "@/app/branches/branch-service";
 
-/**
- * Shared inputs for `branch-service.test.ts`, which is on the shrink-only
- * grandfather list (ISS-12901).
- */
 export const ORG_ID = "org-1";
 export const PROJECT_ID = "project-1";
 export const REPO_ID = "repo-1";
 export const REPO_FULL_NAME = "closedloop-ai/closedloop-ai";
 
-// ISS-6274: every write `branch-service.test.ts` asserts discards its row, so each asks
-// for the model's PRIMARY KEY alone — the narrowest `select` Prisma accepts —
-// instead of `RETURNING *`. Widen any of them and these assertions redden.
 export const expectedProducesLinkUpsert = {
   where: {
     sourceId_targetId_linkType: {

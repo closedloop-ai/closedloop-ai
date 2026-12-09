@@ -36,8 +36,8 @@ import { compareNullableNumber } from "@repo/lib/sort-comparators";
 import { LinkIcon, PlusIcon } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
 import {
+  genericArtifactStatusLabelRank,
   genericArtifactStatusRank,
-  genericArtifactStatusRawRank,
 } from "../../generic-artifact-status";
 import type { GenericArtifact } from "../fixtures";
 import { customFieldValues } from "./artifact-list-custom-field-model";
@@ -53,11 +53,6 @@ import {
   useResponsiveVisibleCount,
 } from "./artifact-list-responsive-chips";
 
-/**
- * PRD-722 (ISS-9349): a thin adapter over the open-list tag champion. It owns
- * the fixture state, the tag identity (the canonical `TagChip` colours) and
- * the words; the picking, creating and refusal rollback are `InlineTagCell`'s.
- */
 export function EditableTagsCell({
   initialTags,
   onChange,
@@ -117,13 +112,6 @@ export function EditableTagsCell({
   );
 }
 
-/**
- * The canonical colour of a tag label, for the `TagSummary` the shared
- * {@link TagChip} takes. A label with no definition yet falls back to the first
- * canonical colour rather than a prototype-only "no colour" state: the API's
- * own `pickDefaultColor` (`apps/api/app/tags/service.ts`) always assigns a real
- * `TagColor` on create, so an uncoloured tag is not a state production has.
- */
 function tagColorFor(
   definitions: readonly TagDefinition[],
   label: string
@@ -228,11 +216,6 @@ export function EditableMultiSelectCell({
   );
 }
 
-/**
- * PRD-722 (ISS-9349): a thin adapter over the reference champion. It owns the
- * fixture state, the query filter over slug and title, how a target renders,
- * and the words; the picking and refusal rollback are `InlineReferenceCell`'s.
- */
 export function EditableReferenceCell({
   initialValues,
   multiple,
@@ -293,7 +276,6 @@ export function EditableReferenceCell({
   );
 }
 
-/** A fixture reference, shaped for the champion's option row. */
 function referenceCellOption(option: ReferenceOption): InlineReferenceOption {
   const Icon = option.icon;
   return {
@@ -356,8 +338,6 @@ export function ResponsiveReferenceList({
             href={hrefForValue?.(value)}
             key={value}
             option={option}
-            // The fit always keeps the first badge; it truncates so the +N
-            // beside it stays inside the cell and its tooltip reachable.
             shrinkable={index === 0}
             value={value}
           />
@@ -574,12 +554,6 @@ export function genericArtifactSortValue(
       return genericArtifactStatusRank(artifact);
     case "tags":
       return artifact.tags.join(" ");
-    // ISS-6384: the version's sort value is the version AS RENDERED, not a
-    // digit-stripped number. `Number(replace(/\D/g, ""))` read `v1.10` as 110
-    // and `v1.9` as 19, so a sort put 1.10 after 1.9 — and the group label this
-    // same function feeds read "110" for a row displaying `v1.10`. Ordering is
-    // `compareMonoIds`' job (see `genericArtifactCompare`), which walks digit
-    // and text runs so `v1.9 < v1.10 < v2.0` holds against this representation.
     case "currentVersion":
       return artifact.currentVersion;
     case "comments":
@@ -593,16 +567,6 @@ export function genericArtifactSortValue(
   }
 }
 
-/**
- * ISS-6384: ordering for a `genericArtifactSortValue` pair.
- *
- * The version column's sort value is now the version string itself, so a plain
- * `localeCompare` would order `v1.10` before `v1.9` — the same wrong answer the
- * digit-stripping it replaced gave, arrived at differently. `compareMonoIds`
- * (`@repo/design-system`) walks digit and text runs, which is the ordering that
- * matches how the value is RENDERED. Every other column keeps the numeric or
- * lexical comparison it had.
- */
 export function genericArtifactCompare(
   left: string | number | null,
   right: string | number | null,
@@ -617,35 +581,20 @@ export function genericArtifactCompare(
   return String(left).localeCompare(String(right));
 }
 
-/** Status ordering keeps unknown last before applying direction. */
 export function compareGenericArtifactStatus(
   left: GenericArtifact,
   right: GenericArtifact,
   direction: SortDirection
 ): number {
-  const rootComparison = compareNullableNumber(
-    genericArtifactStatusRank(left),
-    genericArtifactStatusRank(right),
-    direction
-  );
-  if (rootComparison !== 0) {
-    return rootComparison;
-  }
   return compareNullableNumber(
-    genericArtifactStatusRawRank(left),
-    genericArtifactStatusRawRank(right),
+    genericArtifactStatusLabelRank(left),
+    genericArtifactStatusLabelRank(right),
     direction
   );
 }
 
-/** The one column whose value is a mono id rather than a number or free text. */
 const MONO_ID_COLUMN_ID = "currentVersion";
 
-/**
- * The prototype's option lists, shaped for the shared cell. The colour classes
- * stay here because they are fixture values; the champion takes them as an
- * opaque class string rather than knowing the prototype's palette.
- */
 function chipSelectOptions(
   options: string[],
   optionColors: string[]
@@ -659,7 +608,6 @@ function chipSelectOptions(
   }));
 }
 
-/** The fixture roster, shaped for the shared cell. Never a component prop. */
 const OWNER_SELECT_OPTIONS: InlineSelectOption[] = EDITABLE_OWNERS.map(
   (item) => ({
     value: item.name,

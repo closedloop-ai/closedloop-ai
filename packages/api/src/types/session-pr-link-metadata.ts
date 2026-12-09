@@ -9,29 +9,17 @@ export const SessionPrRelationType = {
 export type SessionPrRelationType =
   (typeof SessionPrRelationType)[keyof typeof SessionPrRelationType];
 
-/**
- * Persisted ArtifactLink discriminators for session-to-Branch evidence.
- *
- * `SessionPrProse` (ISS-5823) is the WEAK tier: every identity the link declares
- * was read out of assistant prose (`ArtifactRefMethod.PrMentionInProse`) rather
- * than out of a `gh`/`git` command, a URL, an MCP call, or a harness record. It
- * is a separate kind precisely so no metric- or cost-bearing population picks it
- * up by matching `SessionPr`/`SessionPrSet`. A link that carries even ONE
- * command-derived identity keeps the strong kind and marks the weak identities
- * per-ref instead — see `PersistedSessionPrRef.method`.
- */
 export const SessionArtifactLinkKind = {
   SessionPr: "session_pr",
   SessionPrSet: "session_pr_set",
   SessionPrProse: "session_pr_prose",
   SessionBranch: "session_branch",
-  /**
-   * ISS-12552: a session-to-artifact link written from
-   * operation evidence while `attribution-evidence-policy` is on, for a target
-   * the slug lane never linked (a UUID-only revision). The legacy classifier
-   * reads it as a reference.
-   */
   SessionEvidence: "session_evidence",
+  /**
+   * ISS-14805: a session-to-STORYBOOK_STORY link written by the story-ref
+   * ingest lane, which owns its replacement.
+   */
+  SessionStorybookStory: "session_storybook_story",
 } as const;
 export type SessionArtifactLinkKind =
   (typeof SessionArtifactLinkKind)[keyof typeof SessionArtifactLinkKind];
@@ -67,36 +55,15 @@ export const persistedSessionPrRelationTypesSchema = z
     })
   );
 
-/**
- * ISS-8064: every schema in this module parses the PERSISTED shape on the way
- * OUT of `artifact_links.metadata`. A length or count bound here cannot protect
- * a write — the row is already stored — so it can only fail the read closed and
- * drop the whole link's identities with no error, no log, and no truncation
- * marker. The bounds are gone deliberately; do not reintroduce one.
- */
 export const persistedSessionPrRefSchema = z.object({
   repositoryFullName: z.string().min(1),
   prNumber: z.number().int().positive(),
   relationTypes: persistedSessionPrRelationTypesSchema,
-  /**
-   * ISS-5823: the `ArtifactRefMethod` that produced this identity, carried so a
-   * reader can tell a prose mention from a command-derived ref on a link that
-   * mixes both. Optional — every row written before ISS-5823 omits it, and an
-   * absent method means "not prose-derived", which is what those rows were.
-   */
   method: z.string().min(1).optional(),
 });
 
-/**
- * Canonical persisted repository-plus-PR identity on a session link.
- * `relationTypes` belongs only to this identity and must not be borrowed from
- * another PR that happens to share its Branch.
- */
 export type PersistedSessionPrRef = z.infer<typeof persistedSessionPrRefSchema>;
 
-// A membership test built once: a `z.enum` per array value, and a `ZodError`
-// per unknown member, dominated the per-link parse cost of every session-link
-// reader (ISS-11895).
 const persistedSessionArtifactLinkKinds: ReadonlySet<unknown> = new Set(
   Object.values(SessionArtifactLinkKind)
 );
@@ -109,7 +76,6 @@ const persistedSessionArtifactLinkKindsSchema = z
     )
   );
 
-/** Identity-bearing portion extended by the broader ArtifactLink schema. */
 export const sessionPrIdentityMetadataSchema = z
   .object({
     linkKind: z
@@ -122,22 +88,6 @@ export const sessionPrIdentityMetadataSchema = z
     linkKinds: persistedSessionArtifactLinkKindsSchema.optional(),
     repositoryFullName: z.string().min(1).optional(),
     prNumber: z.number().int().positive().optional(),
-    /**
-     * ISS-8051: DELIBERATELY UNBOUNDED, and on a READ schema the reason is
-     * sharper than on the wire. This validator runs over metadata ALREADY
-     * PERSISTED, and `classifySessionPrMetadata` maps a `safeParse` failure to
-     * `invalid` — which resolves to `refs: []`. A `.max()` here therefore never
-     * truncated an over-cap row; it discarded the ENTIRE stored PR set on every
-     * read, so a session whose links the cloud accepted and wrote would read
-     * back with no PR attribution at all and no signal that anything was
-     * dropped. Once the wire cap on `prRefs` came off, rows past the old 500
-     * became reachable, and this was the only thing left refusing them.
-     * ISS-9859 removed the producer bound this used to anchor, so nothing
-     * constrains the count on either side now — which is the point: a session's
-     * PR set is delivered in full, paginated across sync parts when it is too
-     * large for one payload.
-     * Do not reintroduce a cardinality bound on a persisted-read validator.
-     */
     prRefs: z.array(persistedSessionPrRefSchema).optional(),
     relationTypes: persistedSessionPrRelationTypesSchema.optional(),
   })
@@ -157,12 +107,6 @@ export type SessionPrMetadataClassification = {
   refs: PersistedSessionPrRef[];
 };
 
-/**
- * Classifies persisted identity metadata without losing `prRefs` presence.
- * Canonical empty and invalid canonical shapes remain authoritative fail-closed
- * states; only a valid scalar-PR row with `prRefs` absent is legacy-fallback
- * eligible.
- */
 export function classifySessionPrMetadata(
   metadata: unknown
 ): SessionPrMetadataClassification {
@@ -206,14 +150,12 @@ export function classifySessionPrMetadata(
   };
 }
 
-/** Canonical or legacy identities declared by one persisted link. */
 export function sessionPrRefsFromMetadata(
   metadata: unknown
 ): PersistedSessionPrRef[] {
   return classifySessionPrMetadata(metadata).refs;
 }
 
-/** Whether unique-Branch inference is allowed for this legacy row. */
 export function allowsUniqueBranchPrFallback(metadata: unknown): boolean {
   const classification = classifySessionPrMetadata(metadata);
   return (
@@ -222,7 +164,6 @@ export function allowsUniqueBranchPrFallback(metadata: unknown): boolean {
   );
 }
 
-/** True only for a valid legacy PR row or a valid canonical PR set. */
 export function hasSessionPrLinkKind(metadata: unknown): boolean {
   const classification = classifySessionPrMetadata(metadata);
   return (
@@ -231,7 +172,6 @@ export function hasSessionPrLinkKind(metadata: unknown): boolean {
   );
 }
 
-/** Derives one declared PR reference's purpose without sibling evidence. */
 export function deriveSessionPrPurposeFromRelationTypes(
   relationTypes: readonly SessionPrRelationType[],
   confidence?: number
@@ -251,7 +191,6 @@ export function deriveSessionPrPurposeFromRelationTypes(
   return SessionPrPurpose.Unknown;
 }
 
-/** Canonical repo-scoped identity, or a repo-unknown legacy twin. */
 export function sessionPrIdentityKey(
   repositoryFullName: string | null | undefined,
   prNumber: number | string
@@ -266,21 +205,6 @@ export function sessionPrIdentityKey(
     : `legacy#${normalizedNumber}`;
 }
 
-/**
- * Whether parsed link metadata DECLARES session→branch evidence, in EITHER
- * marker.
- *
- * A link that carried both roles — the session's branch link, also used as its
- * PR link — is persisted as the composite `linkKind: session_pr` with
- * `session_branch` in `linkKinds`, so the top-level scalar alone rejects a link
- * that plainly states it is a branch link. Both readers of that fact
- * (`isNonProseSessionBranchLink` in the admission pass, `statesLegacyBranchTouch`
- * in the ISS-8427 plural derivation) call this rather than re-deriving it: a
- * second copy that checked one marker would silently disagree with the writers.
- *
- * It reports only the DECLARATION. Whether the evidence is strong enough to
- * admit — prose method, participation kind — stays with each caller.
- */
 export function declaresSessionBranchLinkKind(
   metadata: {
     linkKind?: SessionArtifactLinkKind | null;

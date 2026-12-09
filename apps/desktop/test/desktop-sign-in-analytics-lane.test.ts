@@ -77,7 +77,6 @@ it("registers only the live attempt and retains its pre-auth snapshot after rese
   const { router, requests } = setup();
   expect(router.beginSignInAnalytics()).toBeNull();
   accountEvent(router);
-  // The renderer CTA carries the account step but omits step_index.
   router.sendAnalytics({
     event: Event.CtaClicked,
     occurredAt: "2026-09-30T12:00:01Z",

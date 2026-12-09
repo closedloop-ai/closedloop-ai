@@ -22,19 +22,11 @@ vi.mock("../reconcile-projection-write", () => ({
   writeReconciledPullRequestFailures: vi.fn().mockResolvedValue(0),
 }));
 
-// ISS-12034: this has to keep the real exports now. `repo-reconciler` imports
-// `session-linked-targets` DIRECTLY for the installed tier's coverage-gap arm,
-// so that module -> `session-artifact-link` is on the import path of every test
-// here and its `BranchLifecycleBoundaryKind` schema needs the real const. The
-// `normalizeRepoFullName` override stays because the read-scoping assertions
-// below are written against this exact normalization.
 vi.mock("@repo/api/src/types/branch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/api/src/types/branch")>()),
   normalizeRepoFullName: (value: string) => value.trim().toLowerCase(),
 }));
 
-// These tests exercise the installation-tier window and by-number reads only,
-// so the tier-2 lane is stubbed to keep the assertions on this file's subject.
 vi.mock("../targeted-reconciler", () => ({
   TargetedReconcileStatus: {
     Success: "success",
@@ -51,9 +43,6 @@ vi.mock("../targeted-reconciler", () => ({
   }),
 }));
 
-// Same stub the sibling reconciler suite installs. Without it the real module
-// loads and pulls `BranchLifecycleBoundaryKind` through the branch-types mock
-// above, which deliberately returns only the one helper these tests need.
 vi.mock("../delivery-coverage-metrics", () => ({
   reportGitHubDeliveryCoverageTick: vi.fn().mockResolvedValue(undefined),
 }));
@@ -87,13 +76,6 @@ import {
 } from "../reconcile-projection-write";
 import { ReconcileRepoStatus } from "../repo-reconcile-status";
 import { reconcileRepo } from "../repo-reconciler";
-
-/**
- * ISS-7892. The sweep used to spend its whole page budget every tick and hunt
- * the self-heal batch by scanning the same window, so what it read was decided
- * by the window's size rather than by what had changed. These cover the two
- * reads that replaced it.
- */
 
 const mockWithDb = withDb as unknown as ReturnType<typeof vi.fn> & {
   tx: ReturnType<typeof vi.fn>;
@@ -172,11 +154,6 @@ function wireSuccess(
   return client;
 }
 
-/**
- * The self-heal batch is a BY-NUMBER read now, not a stop condition on the
- * window read, so a test that wants a target refreshed supplies it here rather
- * than hiding it in the paged window.
- */
 function wireSelfHealFetch(prs: ReturnType<typeof readModelPr>[]) {
   mockByNumberQuery.mockImplementation(
     (
@@ -227,10 +204,6 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
   });
 
   it("persists no continuation after a watermark-stopped read, so the next tick rescans from the newest PR", async () => {
-    // The read stopped early, so it reports truncated with a cursor. Storing it
-    // would resume BELOW the watermark forever; discarding it is also what
-    // bounds the keyset race — a PR whose updatedAt moved mid-pagination sorts
-    // above the watermark on the next tick's fresh page 1.
     wireSuccess(
       [
         readModelPr({ number: 9, updatedAt: "2026-08-02T10:00:00Z" }),
@@ -252,27 +225,22 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
 
     await reconcileRepo(INPUT, { now: NOW });
 
-    // The sweep never persists check state, and the self-heal batch is its own
-    // read now, so neither may ride the window query.
     expect(fetchOpts?.includeStatusCheckRollup).toBe(false);
     expect(fetchOpts?.targetNumbers).toBeUndefined();
     expect(mockQuery.mock.calls[0][3]).toEqual([]);
   });
 
   it("self-heals a terminal watermark-old PR that is missing LOC", async () => {
-    dbState.selfHealRows = [{ number: 3 }]; // terminal-missing-LOC target
-    wireSuccess([]); // the window read no longer carries the target
+    dbState.selfHealRows = [{ number: 3 }];
+    wireSuccess([]);
     wireSelfHealFetch([
       readModelPr({ number: 3, updatedAt: "2026-07-20T00:00:00Z" }),
     ]);
 
     await reconcileRepo(INPUT, { now: NOW });
 
-    // Written despite being below the watermark because it is a self-heal target.
     expect(byNumberRequests).toEqual([[3]]);
     expect(mockWrite).toHaveBeenCalledTimes(1);
-    // The LOC fields are what the self-heal exists to fill, so pin them here
-    // rather than only the identity the test is named for.
     expect(mockWrite.mock.calls[0][0]).toMatchObject({
       number: 3,
       additions: 10,
@@ -282,17 +250,6 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
   });
 
   it("debounces a self-heal target the by-number read returned nothing for", async () => {
-    // ISS-7892 reversed the old expectation deliberately. While the batch rode
-    // the window read, an unreturned target had genuinely not been ATTEMPTED, so
-    // stamping it would have delayed a real refresh — and leaving it unstamped
-    // let it refill the fixed batch every tick forever. A by-number read reaches
-    // a target wherever it sits, so an empty answer is a completed attempt.
-    //
-    // This pins only the reconciler half: given a successful read that did not
-    // return the target, stamp it anyway. That a GONE pull request produces such
-    // a result — GitHub answers 200 with the other aliases plus an `errors[]`,
-    // and octokit throws on it — is pinned at the provider seam, in
-    // packages/github/__tests__/pull-requests-by-number.test.ts.
     dbState.selfHealRows = [{ number: 3 }];
     wireSuccess([
       readModelPr({ number: 9, updatedAt: "2026-08-02T10:00:00Z" }),
@@ -330,10 +287,6 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
 
     const result = await reconcileRepo(INPUT, { now: NOW });
 
-    // The recency read — the sweep's actual job — succeeded, so the repo must
-    // not be backed off for a best-effort backfill. Asserted against EVERY
-    // sync-state write, not the last one: the swept path's own reset would
-    // otherwise hide a backoff bump written moments earlier.
     expect(result.status).toBe(ReconcileRepoStatus.Swept);
     expect(
       dbState.syncStateUpdates.map(
@@ -344,13 +297,10 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
     expect(mockWriteFailures).toHaveBeenCalledWith(
       expect.objectContaining({ pullRequestNumbers: [3] })
     );
-    // An unattempted target is NOT stamped: the read never reached it.
     expect(dbState.debounceCalls).toHaveLength(0);
   });
 
   it("advances the watermark from the window read only, never from a self-heal row", async () => {
-    // A self-heal row can sit anywhere in history. Letting it move the recency
-    // boundary would claim coverage of every PR between it and the window.
     dbState.selfHealRows = [{ number: 3 }];
     wireSuccess([
       readModelPr({ number: 9, updatedAt: "2026-08-02T10:00:00Z" }),
@@ -364,9 +314,6 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
     expect(lastSyncData().watermark).toEqual(new Date("2026-08-02T10:00:00Z"));
   });
 
-  // whitlockk review. The window and the self-heal both write, and the monotonic
-  // guard admits an equal `githubUpdatedAt`, so a target present in BOTH reads
-  // was written twice and counted twice with nothing to show for it.
   it("settles a self-heal target the window already returned without reading it again", async () => {
     dbState.selfHealRows = [{ number: 9 }, { number: 41 }];
     wireSuccess([
@@ -378,17 +325,12 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
 
     const result = await reconcileRepo(INPUT, { now: NOW });
 
-    // 9 came back on the window page, so the by-number read asks for 41 alone.
     expect(byNumberRequests).toEqual([[41]]);
-    // One write each, not two for 9.
     expect(mockWrite).toHaveBeenCalledTimes(2);
     expect(result.writtenCount).toBe(2);
   });
 
   it("writes a window-returned self-heal target even when it is older than the watermark", async () => {
-    // The whole point of a self-heal is that it is watermark-independent. Now
-    // that the window settles these, the window's write has to be too, or
-    // excluding it from the by-number read would silently drop it.
     dbState.selfHealRows = [{ number: 7 }];
     wireSuccess([
       readModelPr({ number: 7, updatedAt: "2026-07-01T00:00:00Z" }),
@@ -399,17 +341,11 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
     expect(byNumberRequests).toEqual([]);
     expect(mockWrite).toHaveBeenCalledTimes(1);
     expect(result.writtenCount).toBe(1);
-    // Stamped by the window's own settle, so the debounce still reflects every
-    // target attempted this tick and not just the by-number half.
     expect(dbState.debounceCalls).toContainEqual(
       expect.objectContaining({ number: { in: [7] } })
     );
   });
 
-  // whitlockk review. A Success can still carry a stop reason meaning the window
-  // gave up on purpose. Starting the by-number read on the same Octokit then
-  // spends a credential the budget just protected, or retries the request the
-  // provider just rate-limited.
   it.each([
     GitHubBundledPullRequestsStopReason.BudgetLow,
     GitHubBundledPullRequestsStopReason.ProviderRateLimit,
@@ -422,16 +358,12 @@ describe("reconcileRepo — read scoping (ISS-7892)", () => {
       const result = await reconcileRepo(INPUT, { now: NOW });
 
       expect(byNumberRequests).toEqual([]);
-      // Unstamped: nothing was attempted, so the next tick must retry rather than
-      // wait out a debounce window it never earned.
       expect(dbState.debounceCalls).toEqual([]);
       expect(result.writtenCount).toBe(0);
     }
   );
 
   it("still runs the self-heal read when the window stopped for an ordinary reason", async () => {
-    // The counterfactual for the two cases above: without it they would pass on
-    // a self-heal that never runs at all.
     dbState.selfHealRows = [{ number: 41 }];
     wireSuccess([], {
       stopReason: GitHubBundledPullRequestsStopReason.WatermarkReached,

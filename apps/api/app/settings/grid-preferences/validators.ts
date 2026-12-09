@@ -18,10 +18,6 @@ import {
 } from "@/lib/agent-sessions-text-sanitizer";
 import { jsonObjectSchema } from "@/lib/json-schema";
 
-/**
- * Raw JSON can spell one parsed character as a six-byte `\uXXXX` escape, so the
- * transport cap leaves enough room for valid values before the semantic cap runs.
- */
 export const GRID_PREFERENCE_REQUEST_MAX_BYTES =
   GRID_PREFERENCE_VALUE_MAX_BYTES * 6 + 4096;
 
@@ -66,16 +62,6 @@ function addValueByteSizeIssue(
   });
 }
 
-/**
- * ISS-10436: `value` lands in a `jsonb` column through `JSON.stringify`, which
- * spells a NUL as a six-character escape that Postgres refuses (22P05), so the
- * write answered 500 for a caller error. Strings are sanitized the way the
- * agent-session lanes sanitize theirs; two keys that collapse into one are
- * refused rather than silently merged. The sanitizer recurses and refuses a
- * value deeper than its cap, but such a value is valid input today and this
- * change must not start rejecting it: a deep value that is clean passes through
- * as-is, and only a deep value that Postgres would refuse anyway is a 400.
- */
 function storableValue(
   value: GridPreferenceUpsertRequest["value"],
   ctx: z.core.$RefinementCtx
@@ -106,10 +92,6 @@ function storableValue(
   }
 }
 
-/**
- * Iterative, so it has no depth cap of its own. Checks every string and every
- * object key against the same two classes the sanitizer strips.
- */
 function hasUnstorableText(root: unknown): boolean {
   const pending: unknown[] = [root];
   while (pending.length > 0) {

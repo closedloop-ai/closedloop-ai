@@ -1,21 +1,3 @@
-/**
- * @file git-exec-cov-iss11283-real-repos.test.ts
- * @description ISS-11283 lane F — branch coverage for `git-exec.ts` against
- * REAL local git repositories. Every existing importer (`repo-identity.ts`,
- * `historical-backfill.ts`) mocks this module in its own suite
- * (`historical-backfill-coverage.test.ts`), so none of `gitExec`'s own
- * subprocess-outcome branches, `getRemoteUrl`/`listRemotes`/`getAbsoluteGitDir`/
- * `getAbsoluteGitCommonDir`/`getDefaultBranch`'s success paths, or
- * `normalizeRepoFullName`'s no-slash-path branch were exercised against a real
- * `git` process before this file.
- *
- * Every repo here is a throwaway local temp directory; no network remote is
- * ever configured (`git remote add` points at a local sibling path only).
- * Fixture repos are BUILT through `runGitFixture`, which hands each of its
- * spawns the hermetic git env itself, and each repo gets its own
- * `user.name`/`user.email`. The code under test spawns git with
- * `process.env`, so its own calls are only as hermetic as the runner's env.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -50,22 +32,12 @@ afterEach(() => {
   }
 });
 
-/**
- * Realpath'd so a path git reports back (it resolves symlinks) compares equal
- * on hosts whose tmpdir is a symlink, e.g. macOS `/var` → `/private/var`.
- */
 function makeTempDir(prefix: string): string {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)));
   tempDirs.push(dir);
   return dir;
 }
 
-/**
- * A temp dir git must treat as outside any repository, even when the host's
- * tmpdir itself sits inside a git work tree. The code under test spawns git
- * with `process.env`, so the ceiling is set there (restored in `afterEach`):
- * git's upward discovery then stops at the dir's parent.
- */
 function makeNonRepoDir(prefix: string): string {
   const dir = makeTempDir(prefix);
   process.env[CEILING_ENV_KEY] = path.dirname(dir);
@@ -94,8 +66,6 @@ async function headSha(dir: string): Promise<string> {
 
 describe("gitExec subprocess-outcome branches", () => {
   test("rethrows a failure that carries neither a numeric exit code nor stdout (an argument containing a NUL byte)", async () => {
-    // Node refuses to spawn at all when an argument contains a NUL byte, so
-    // the error reaches gitExec's catch with a string `code` and no `stdout`.
     const argWithNul = `--version${String.fromCharCode(0)}`;
 
     await assert.rejects(
@@ -161,9 +131,6 @@ describe("getRemoteUrl and listRemotes against a real repo", () => {
     const firstUrl = makeTempDir("git-exec-cov-dup-remote-url1-");
     const secondUrl = makeTempDir("git-exec-cov-dup-remote-url2-");
     await runGitFixture(["remote", "add", "origin", firstUrl], dir);
-    // A second `url` value under the SAME remote name produces a second
-    // "origin ... (fetch)" line in `git remote -v`, exercising the
-    // de-duplication branch rather than a second, differently-named remote.
     await runGitFixture(
       ["config", "--add", "remote.origin.url", secondUrl],
       dir
@@ -202,10 +169,6 @@ describe("getDefaultBranch", () => {
     await initRepo(dir);
     await commitFile(dir, "a.txt");
     const sha = await headSha(dir);
-    // Pointed at a branch name that is NEITHER "origin/main" nor
-    // "origin/master" — the loop fallback's own candidates — so a mutation
-    // that skips the symbolic-ref shortcut cannot coincidentally land on the
-    // same "main" answer through the fallback path.
     await runGitFixture(["update-ref", "refs/remotes/origin/trunk", sha], dir);
     await runGitFixture(
       ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
@@ -222,15 +185,7 @@ describe("getDefaultBranch", () => {
     await initRepo(dir);
     await commitFile(dir, "a.txt");
     const sha = await headSha(dir);
-    // Only "origin/master" exists, so the loop must genuinely try and reject
-    // "origin/main" first — a mutation that short-circuits the loop's exit-code
-    // check would wrongly report success on that first candidate instead.
     await runGitFixture(["update-ref", "refs/remotes/origin/master", sha], dir);
-    // The LOCAL checked-out branch is deliberately renamed away from "master":
-    // hermetic `git init` defaults to a local "master" branch too, so a
-    // mutation that skips the loop and falls through to the final
-    // `rev-parse --abbrev-ref HEAD` step would coincidentally answer "master"
-    // as well. Renaming makes that fallthrough observably wrong.
     await runGitFixture(
       ["branch", "-m", "local-branch-name-is-not-the-default"],
       dir

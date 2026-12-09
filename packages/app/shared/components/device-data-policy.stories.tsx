@@ -10,16 +10,6 @@ import {
   FIXTURE_REPORTED_POLICY,
 } from "./device-data-policy-fixtures";
 
-/**
- * ISS-12531 (PRD-806): a desktop device's data policy as web shows it,
- * read-only. Design-only: no API reports another device's policy to web yet,
- * so no production host renders it.
- *
- * The new labels are placeholders named after their copy slot (operator
- * ruling, Nerys, 2026-10-15, thread th_Dc0RuSiAdyCvLQpC_X2G4). "Current level"
- * and the level names are ISS-12523's shipped copy. Devices, organization and
- * directories are fictional.
- */
 const meta = {
   title: "Composites/Shared/Data Sync/Device Data Policy",
   tags: ["experimental"],
@@ -59,7 +49,6 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/** No edit control of any kind: web shows the policy, never changes it. */
 async function expectNoEditControl(canvasElement: HTMLElement) {
   const canvas = within(canvasElement);
   for (const role of ["button", "combobox", "radio", "checkbox", "textbox"]) {
@@ -67,7 +56,6 @@ async function expectNoEditControl(canvasElement: HTMLElement) {
   }
 }
 
-/** A device that reported its level, directory count and directory list. */
 export const Reported: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -78,7 +66,6 @@ export const Reported: Story = {
     ).toHaveTextContent("2");
     await expect(canvas.getByText(FIXTURE_ORG_NAME)).toBeVisible();
     await expectNoEditControl(canvasElement);
-    // A click on an included row leaves it included.
     const code = canvas.getAllByRole("treeitem", { name: "~/code" })[0];
     await userEvent.click(code);
     await expect(code).toHaveAttribute("aria-checked", "true");
@@ -88,7 +75,6 @@ export const Reported: Story = {
 
 export const ReportedDark: Story = { ...Reported, ...DARK };
 
-/** The level alone: no directory count or list was reported. */
 export const LevelOnly: Story = {
   args: { policy: FIXTURE_LEVEL_ONLY_POLICY },
   play: async ({ canvasElement }) => {
@@ -101,7 +87,6 @@ export const LevelOnly: Story = {
   },
 };
 
-/** AC-002: the device has reported no policy. */
 export const Unreported: Story = {
   args: { policy: null },
   play: async ({ canvasElement }) => {
@@ -117,7 +102,6 @@ export const Unreported: Story = {
 
 export const UnreportedDark: Story = { ...Unreported, ...DARK };
 
-/** Every level a device can report, one under the other. */
 export const AllLevels: Story = {
   render: (args) => (
     <div className="flex flex-col gap-6">
@@ -132,7 +116,6 @@ export const AllLevels: Story = {
   ),
 };
 
-/** Several devices as a Connected Devices list would show them. */
 export const SeveralDevices: Story = {
   render: (args) => (
     <ul className="flex flex-col gap-2">

@@ -21,56 +21,28 @@ vi.mock("@/env", () => ({
   env: { NEXT_PUBLIC_MCP_SERVER_URL: "https://mcp.example.test" },
 }));
 
-// Radix's tooltip content measures its trigger with ResizeObserver, which jsdom
-// does not implement. Stubbed per test and unstubbed in afterEach so the global
-// never leaks past the case that needs it.
 class MockResizeObserver {
-  observe() {
-    // no-op
-  }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
 }
 
 const CREATED_AT = new Date("2026-01-02T03:04:05.000Z");
 
-// Shaped like a real minted key so a leak is detectable, and never asserted
-// with a containment matcher — Vitest renders the received value into the
-// reporter on failure, which would publish it to stdout and the JSON report.
 const MINTED_SECRET = "sk_live_testonlyf00dfacecafebabe0123456789abcdef";
 
-/** Column order of the API-keys table; the Scope cell is the third. */
 const SCOPE_CELL_INDEX = 2;
 
 const UNKNOWN_SCOPE_EXPLANATION =
   "We can't confirm this key's access. It may have more than shown.";
 
-/**
- * Comfortably past the design-system `TooltipProvider` open delay (700ms at the
- * time of writing). A ceiling rather than the exact value so the test drives the
- * clock past the delay without pinning a number the design system owns.
- */
 const TOOLTIP_OPEN_CEILING_MS = 2000;
 
-/**
- * The badge classes carried by each design-system variant the Scope column
- * uses, so a state that renders unstyled (or with a variant that is not the one
- * the scope map assigns) fails rather than passing on label text alone.
- */
 const VARIANT_MARKER_CLASS = {
   accent: "bg-primary/10",
   warning: "bg-warning/14",
 } as const;
 
-/**
- * `usePlatformApiKeys` casts the parsed `/api-keys` body to `ApiKey[]` without
- * validating it, so the `scopes` field is a trust boundary: these shapes are
- * unreachable through the type but reachable at runtime.
- */
 const MALFORMED_SCOPE_FIELDS: [string, unknown][] = [
   ["null", null],
   ["absent", undefined],
@@ -87,9 +59,6 @@ function makeKey(scopes: string[]): ApiKey {
     name: "Desktop",
     keyPrefix: "sk_live_abc",
     expiresAt: null,
-    // The wire can carry a scope this build does not know; the panel type is
-    // narrower than the runtime payload, which is exactly what the Unknown
-    // state exists for.
     scopes: scopes as ApiKey["scopes"],
     lastUsedAt: null,
     createdAt: CREATED_AT,
@@ -105,10 +74,6 @@ function renderWithKeyScopes(scopes: string[]) {
   return render(<ApiKeysSettingsPanel />);
 }
 
-/**
- * The Scope cell of the single rendered key row, found positionally rather than
- * by its text, so a wrong label cannot make the lookup miss and pass vacuously.
- */
 function getScopeCell(): HTMLElement {
   const dataRow = screen.getAllByRole("row").at(1);
   if (!dataRow) {
@@ -129,7 +94,6 @@ function getScopeBadge(): HTMLElement {
   return badge;
 }
 
-/** The Scope cell renders a pill only where the row is worth stopping on. */
 function hasScopePill(): boolean {
   return getScopeCell().querySelector('[data-slot="badge"]') !== null;
 }
@@ -170,8 +134,6 @@ describe("ApiKeysSettingsPanel scope badge", () => {
       ApiKeyScope.Delete,
     ]);
 
-    // Every key the API issues today carries these three scopes, so a pill here
-    // would be the identical string repeated down every row.
     expect(hasScopePill()).toBe(false);
   });
 
@@ -248,8 +210,6 @@ describe("ApiKeysSettingsPanel scope badge", () => {
   });
 
   it("explains the unknown state through a focusable tooltip, not a native title", async () => {
-    // Pin the clock rather than racing the Tooltip's open delay against the
-    // query timeout: the wait is driven, not hoped for.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       renderWithKeyScopes([]);
@@ -258,8 +218,6 @@ describe("ApiKeysSettingsPanel scope badge", () => {
       expect(cell.querySelector("[title]")).toBeNull();
 
       const trigger = within(cell).getByRole("button");
-      // The visible affordance: the pill carries an icon telling the reader
-      // there is more to read, rather than hiding it behind a hover-only title.
       expect(trigger.querySelector("svg")).not.toBeNull();
 
       trigger.focus();
@@ -299,8 +257,6 @@ describe("ApiKeysSettingsPanel scope badge", () => {
           expect(label).not.toContain(other);
         }
       }
-      // A pill is reserved for the states worth stopping on; where one is
-      // rendered it must carry a real design-system variant, never unstyled.
       if (hasScopePill()) {
         const styled = Object.values(VARIANT_MARKER_CLASS).some((marker) =>
           getScopeBadge().className.includes(marker)
@@ -319,8 +275,6 @@ describe("ApiKeysSettingsPanel scope badge", () => {
         isLoading: false,
       });
 
-      // The panel must still render: one malformed row cannot take the whole
-      // Settings surface down.
       render(<ApiKeysSettingsPanel />);
       expect(getScopeCell().textContent, description).toBe("Unknown");
       expect(getScopeBadge().className, description).toContain(
@@ -382,13 +336,8 @@ describe("ApiKeysSettingsPanel created-secret lifetime", () => {
     await user.type(screen.getByLabelText("Name"), "CI pipeline");
     await user.click(screen.getByRole("button", { name: "Create" }));
 
-    // The disclosure is up, so the panel's own state now holds the plaintext.
     await screen.findByLabelText("API key");
 
-    // The create dialog is mounted for the LIFE of this panel, so without this
-    // the mutation's cached response outlives the one-time disclosure and every
-    // later dismissal of it. Asserted on the call, not on the cache, because the
-    // hook is mocked here: this pins that the panel ASKS for the drop.
     expect(reset).toHaveBeenCalledTimes(1);
   });
 });

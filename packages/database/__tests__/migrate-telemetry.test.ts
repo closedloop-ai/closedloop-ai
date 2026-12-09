@@ -113,12 +113,9 @@ describe("buildMigrateEvent (ISS-4392)", () => {
     expect(event.outcome).toBe("p1002");
     expect(event.pghost_hash).toBe("abc123abc123");
     expect(event.pgdatabase).toBe("app");
-    // Stable dedup id (deployment:schema:started_at) so the drain + POST copies
-    // collapse to one via count_distinct downstream.
     expect(event.migrate_run_id).toBe(
       "dpl_1:preview_x:2026-07-28T00:00:00.000Z"
     );
-    // No credential can appear — the builder has no databaseUrl input.
     expect(JSON.stringify(event)).not.toContain("postgres");
   });
 });
@@ -152,7 +149,7 @@ describe("recordMigrateEvent (ISS-4392) — Vercel-gated stdout", () => {
 describe("createMigrateRunRecorder (ISS-4392)", () => {
   it("accumulates signals and emits exactly one event with a deterministic duration", () => {
     const emitted: MigrateDeployEvent[] = [];
-    const clock = [1000, 1100, 1400, 2000]; // start, migrateStart, migrateDone, finish
+    const clock = [1000, 1100, 1400, 2000];
     let i = 0;
     const recorder = createMigrateRunRecorder({
       schema: "preview_x",
@@ -173,9 +170,8 @@ describe("createMigrateRunRecorder (ISS-4392)", () => {
 
     expect(emitted).toHaveLength(1);
     const event = emitted[0];
-    expect(event.duration_ms).toBe(1000); // 2000 - 1000
-    expect(event.migrate_ms).toBe(300); // 1400 - 1100
-    // The real migrate interval start (markMigrateStart), NOT the whole-run start.
+    expect(event.duration_ms).toBe(1000);
+    expect(event.migrate_ms).toBe(300);
     expect(event.migrate_started_at).toBe(new Date(1100).toISOString());
     expect(event.gate_outcome).toBe("fail_open");
     expect(event.gate_wait_ms).toBe(42);
@@ -204,7 +200,6 @@ describe("createMigrateRunRecorder (ISS-4392)", () => {
     expect(emitted[0].reset_kind).toBe("none");
     expect(emitted[0].attempts).toBeNull();
     expect(emitted[0].at_head_skip).toBe(true);
-    // No migrate ran (at-head skip) → no migrate interval.
     expect(emitted[0].migrate_started_at).toBeNull();
     expect(emitted[0].migrate_ms).toBeNull();
   });
@@ -250,7 +245,6 @@ describe("flushMigrateTelemetry (ISS-4392) — batched, bounded, fail-safe", () 
       { level: "info", status: "info" },
     ]);
 
-    // Buffer cleared: a second flush sends nothing.
     fetchImpl.mockClear();
     await flushMigrateTelemetry({ env: VERCEL_KEYED_ENV, fetchImpl });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -261,14 +255,11 @@ describe("flushMigrateTelemetry (ISS-4392) — batched, bounded, fail-safe", () 
     const fetchImpl = vi.fn((_url: string, _init: RequestInit) =>
       Promise.resolve(new Response(null))
     );
-    // No key → no POST.
     await flushMigrateTelemetry({
       env: { VERCEL: "1" } as NodeJS.ProcessEnv,
       fetchImpl,
     });
     expect(fetchImpl).not.toHaveBeenCalled();
-    // Proves the buffer was cleared: a subsequent KEYED flush must send nothing.
-    // (If the no-key branch had left the event buffered, this would POST it.)
     await flushMigrateTelemetry({ env: VERCEL_KEYED_ENV, fetchImpl });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -297,7 +288,6 @@ describe("flushMigrateTelemetry (ISS-4392) — batched, bounded, fail-safe", () 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fetchImpl = vi.fn(
       (_url: string, _init: RequestInit): Promise<Response> => {
-        // Mirrors Undici's "invalid header value \"<value>\"" throw.
         throw new Error(
           `Headers.append: "${secret}" is an invalid header value`
         );
@@ -324,7 +314,6 @@ describe("flushMigrateTelemetry (ISS-4392) — batched, bounded, fail-safe", () 
     );
     const stdoutImpl = {
       writableLength: 5,
-      // A write that never invokes its callback → drain would hang without the deadline.
       write: (_chunk: string, _cb: () => void) => undefined,
     };
     let scheduleCalls = 0;
@@ -340,7 +329,6 @@ describe("flushMigrateTelemetry (ISS-4392) — batched, bounded, fail-safe", () 
         scheduleDeadline,
       })
     ).resolves.toBeUndefined();
-    // ONE deadline for the whole flush (not one per sink).
     expect(scheduleCalls).toBe(1);
   });
 
@@ -374,8 +362,6 @@ describe("flushMigrateTelemetry (ISS-4392) — batched, bounded, fail-safe", () 
 
   it("resolves via the deadline when the transport never settles (no hang)", async () => {
     bufferOneEvent();
-    // A fetch that never resolves would hang the build; the injected deadline
-    // fires immediately so flush returns. No wall-clock timing is asserted.
     const fetchImpl = vi.fn(
       (_url: string, _init: RequestInit) =>
         new Promise<Response>(() => undefined)
@@ -438,9 +424,6 @@ describe("flushMigrateTelemetry (ISS-4392) — batched, bounded, fail-safe", () 
   });
 });
 
-// Minimal collaborator set for applyMigrationsToSchema (the emit choke point).
-// Callbacks are typed via the REAL dep types (indexed access), so hook-signature
-// drift fails typecheck instead of being hidden behind a cast.
 function makeApplyDeps(overrides: {
   atHead?: boolean;
   gate?: MigrationPipelineDeps["withMigrationSerializeLock"];
@@ -460,8 +443,6 @@ function makeApplyDeps(overrides: {
     withMigrationSerializeLock: vi.fn(gate),
     runMigrate: vi.fn(runMigrate),
     cloneDataFromPublic: vi.fn(() => Promise.resolve()),
-    // Stubbed like every other collaborator: the real sweep would open a live
-    // connection to the fake URL these cases use.
     sweepInvalidIndexes: vi.fn(() => Promise.resolve([])),
     runPreviewSeed: vi.fn(),
     readVibeEnvironmentMarker: vi.fn(() => Promise.resolve(null)),
@@ -583,8 +564,6 @@ function mockLockClient(connectError?: Error): MigrationLockClient {
   } as MigrationLockClient;
 }
 
-// These exercise the REAL leaf modules calling the hooks (not a mock stand-in),
-// so removing a hook call in migration-lock / recovery fails a test.
 describe("real hook emission (ISS-4392)", () => {
   it("withMigrationSerializeLock reports acquired / fail_open / fail_closed", async () => {
     const outcomes: string[] = [];

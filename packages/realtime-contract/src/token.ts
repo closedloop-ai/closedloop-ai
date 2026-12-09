@@ -1,8 +1,10 @@
+import { createPrivateKey, type KeyObject as NodeKeyObject } from "node:crypto";
 import {
   base64url,
   type CryptoKey,
-  decodeProtectedHeader,
   errors,
+  type JWTPayload,
+  type JWTVerifyOptions,
   jwtVerify,
   type KeyObject,
 } from "jose";
@@ -33,10 +35,8 @@ export type RealtimeTokenInput = {
   grants: readonly Grant[];
 };
 
-/** RS256 only: the HS256 shared secret is retired (ISS-11966). */
 export type RealtimeTokenIssueOptions = { signer: RealtimeTokenSigner };
 
-/** A token verifies only as RS256, against the public key its `kid` names (ISS-11966). */
 export type RealtimeTokenVerifyOptions = {
   publicKeys: RealtimeTokenPublicKeys;
 };
@@ -77,11 +77,6 @@ export async function issueRealtimeToken(
   return { token, expiresAt: expiresAtSeconds * 1000 };
 }
 
-/**
- * Verifies signature, algorithm, audience, issuer and expiry, and rejects a
- * token whose claims are malformed rather than half-reading it. Throws
- * `RealtimeTokenError` carrying `token_expired` or `unauthorized`.
- */
 export async function verifyRealtimeToken(
   token: string,
   opts: RealtimeTokenVerifyOptions
@@ -97,26 +92,15 @@ export async function verifyRealtimeToken(
 
 const UTF8_ENCODER = new TextEncoder();
 
-/** Any algorithm but RS256, an HS256 token among them, is refused before a key is looked up. */
 async function verifiedPayload(
   token: string,
   opts: RealtimeTokenVerifyOptions
 ): Promise<unknown> {
-  const header = readProtectedHeader(token);
-  const key =
-    header.alg === REALTIME_TOKEN_KMS_ALGORITHM && header.kid !== undefined
-      ? opts.publicKeys.get(header.kid)
-      : undefined;
-  if (key === undefined) {
-    throw new RealtimeTokenError(RealtimeErrorCode.Unauthorized);
-  }
   try {
-    const { payload } = await jwtVerify(token, key, {
-      algorithms: [REALTIME_TOKEN_KMS_ALGORITHM],
+    return await verifyRs256TokenByKid(token, opts.publicKeys, {
       audience: REALTIME_TOKEN_AUDIENCE,
       issuer: REALTIME_TOKEN_ISSUER,
     });
-    return payload;
   } catch (error) {
     throw new RealtimeTokenError(
       error instanceof errors.JWTExpired
@@ -126,22 +110,15 @@ async function verifiedPayload(
   }
 }
 
-/** What KMS signs with: `RSASSA_PKCS1_V1_5_SHA_256` over the JWS signing input (ISS-11966). */
 export const REALTIME_TOKEN_KMS_ALGORITHM = "RS256";
 
-/** An RSA public key, as Node's `createPublicKey` or Web Crypto returns one. */
 export type RealtimeTokenPublicKey = KeyObject | CryptoKey;
 
-/** RS256 verification keys by `kid`, the ID of the KMS key that signs (ISS-11827). */
 export type RealtimeTokenPublicKeys = ReadonlyMap<
   string,
   RealtimeTokenPublicKey
 >;
 
-/**
- * Signs outside this package: `sign` returns the RSASSA-PKCS1-v1_5 SHA-256
- * signature of the JWS signing input, and `kid` names the key it used.
- */
 export type RealtimeTokenSigner = {
   kid: string;
   sign: (signingInput: Uint8Array) => Promise<Uint8Array>;
@@ -149,24 +126,48 @@ export type RealtimeTokenSigner = {
 
 const KMS_KEY_ID_PATTERN =
   "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mrk-[0-9a-f]{32}";
-
 export const REALTIME_TOKEN_KID = new RegExp(`^(?:${KMS_KEY_ID_PATTERN})$`);
 const KMS_KEY_ARN = new RegExp(
   String.raw`^arn:aws[\w-]*:kms:([\w-]+):\d{12}:key/(${KMS_KEY_ID_PATTERN})$`
 );
 
-/** The KMS key that signs, with the region its ARN names and the `kid` it signs as. */
 export type RealtimeTokenKmsKey = { arn: string; region: string; kid: string };
 
-/**
- * Reads a KMS key ARN. A bare key ID names no region and an alias names no
- * fixed key, so neither parses (ISS-11966 review, thread on #8400).
- */
 export function parseRealtimeTokenKmsKeyArn(
   value: string
 ): RealtimeTokenKmsKey | undefined {
   const match = KMS_KEY_ARN.exec(value);
   return match ? { arn: value, region: match[1], kid: match[2] } : undefined;
+}
+
+export type RealtimeTokenLocalKey = { kid: string; privateKey: NodeKeyObject };
+
+export function parseRealtimeTokenLocalKey(
+  value: string
+): RealtimeTokenLocalKey | undefined {
+  let json: unknown;
+  try {
+    json = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  const jwk = z
+    .looseObject({
+      kty: z.literal("RSA"),
+      kid: z.string().regex(REALTIME_TOKEN_KID),
+    })
+    .safeParse(json);
+  if (!jwk.success) {
+    return undefined;
+  }
+  try {
+    return {
+      kid: jwk.data.kid,
+      privateKey: createPrivateKey({ key: jwk.data, format: "jwk" }),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 async function signWithSigner(
@@ -183,10 +184,24 @@ function encodeSegment(value: object): string {
   return base64url.encode(JSON.stringify(value));
 }
 
-function readProtectedHeader(token: string) {
-  try {
-    return decodeProtectedHeader(token);
-  } catch {
-    throw new RealtimeTokenError(RealtimeErrorCode.Unauthorized);
-  }
+export async function verifyRs256TokenByKid(
+  token: string,
+  publicKeys: RealtimeTokenPublicKeys,
+  options: Omit<JWTVerifyOptions, "algorithms">
+): Promise<JWTPayload> {
+  const { payload } = await jwtVerify(
+    token,
+    (header) => {
+      const key =
+        header.kid === undefined ? undefined : publicKeys.get(header.kid);
+      if (key === undefined) {
+        throw new errors.JWKSNoMatchingKey();
+      }
+      return key;
+    },
+    { ...options, algorithms: [REALTIME_TOKEN_KMS_ALGORITHM] }
+  );
+  return payload;
 }
+
+export const LOCAL_INTERNAL_TOKEN_MAX_AGE_SECONDS = 60;

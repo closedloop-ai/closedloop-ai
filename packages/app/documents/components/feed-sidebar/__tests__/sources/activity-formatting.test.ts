@@ -1,12 +1,3 @@
-/**
- * The activity adapter (ISS-12117): one test per ISS-10994 catalog row, both
- * status shapes, the bulk suffix, the unknown-field fallback, every actor kind,
- * and the ISS-5007 rules (no uuid, no serialized JSON, own-property lookups).
- *
- * The rows are the story fixtures themselves (`activity-catalog.fixtures.ts`),
- * so a fixture that drifts from its wording fails here, not only in a story.
- */
-
 import { ArtifactActivityAction } from "@repo/api/src/types/artifact-activity";
 import {
   ActivityFeedActorKind,
@@ -80,7 +71,6 @@ function eventOf(row: ActivityTimelineRow): ArtifactActivityFeedItem {
   return row.item.event;
 }
 
-/** The lookups a fully wired host gives a catalog row of this kind. */
 function lookupsFor(id: ActivityCatalogId): ActivityLookups {
   const entry = ACTIVITY_CATALOG[id];
   return {
@@ -89,7 +79,6 @@ function lookupsFor(id: ActivityCatalogId): ActivityLookups {
     tags: TAGS,
     relatedArtifact: RELATED,
     versionHref: (version) => `#v${version}`,
-    reportHref: () => "#report",
     artifactKind: entry.artifactKind,
     documentType: entry.documentType,
   };
@@ -126,7 +115,6 @@ describe("describeActivity: every ISS-10994 catalog row", () => {
     ["C03", "changed status from Todo to In Progress · bulk update"],
     ["C04", "changed status from Blocked to Todo · automatically"],
     ["C05", "changed status from Active to Inactive"],
-    // R4: the reaper and ingest store identical rows; no cause is stated.
     ["C06", "changed status from Active to Inactive"],
     ["C07", "changed status from Active to Failed"],
     ["C08", "assigned Jake Morrison"],
@@ -158,13 +146,12 @@ describe("describeActivity: every ISS-10994 catalog row", () => {
     ["C31", "recorded activity on PR #123 · not linked yet"],
     ["P1", "edited the document · v2"],
     ["P2", "produced PRD-751 Activity timeline requirements"],
-    ["P4", "added a Plan evaluation report"],
   ])("%s reads “%s”", (id, expected) => {
     expect(catalogText(id)).toBe(expected);
   });
 
   it("covers every catalog id", () => {
-    expect(Object.keys(ACTIVITY_CATALOG)).toHaveLength(34);
+    expect(Object.keys(ACTIVITY_CATALOG)).toHaveLength(33);
   });
 });
 
@@ -208,13 +195,12 @@ describe("describeActivityParts: the parts each look draws", () => {
     });
   });
 
-  it("links the version, the related artifact and the report", () => {
+  it("links the version and the related artifact", () => {
     const hrefOf = (id: ActivityCatalogId) =>
       describeActivityParts(eventOf(ACTIVITY_CATALOG[id].row), lookupsFor(id))
         .href;
     expect(hrefOf("P1")).toBe("#v2");
     expect(hrefOf("P2")).toBe("#prd");
-    expect(hrefOf("P4")).toBe("#report");
   });
 
   it("draws a branch name as code", () => {
@@ -510,7 +496,6 @@ describe("describeActivity: C08, C09, C13 and C14 variants", () => {
     ).toBe(expected);
   });
 
-  // The web client revives `dueDate` into a real Date before the feed sees it.
   it("reads a due date that arrived as a revived Date, as its UTC day", () => {
     expect(
       describeActivity(
@@ -524,6 +509,33 @@ describe("describeActivity: C08, C09, C13 and C14 variants", () => {
         })
       )
     ).toBe("set due date to Feb 1, 2026");
+  });
+
+  it("reads a due date stored at local midnight as its calendar day in Chicago (ISS-15214)", () => {
+    const previous = Reflect.get(process.env, "TZ");
+    process.env.TZ = "America/Chicago";
+    try {
+      for (const value of [
+        "2026-12-09T23:00:00.000Z",
+        "2026-12-10T00:00:00.000Z",
+      ]) {
+        expect(
+          describeActivity(
+            makeEvent({
+              action: ArtifactActivityAction.FieldChange,
+              before: null,
+              after: { field: "dueDate", value },
+            })
+          )
+        ).toBe("set due date to Dec 10, 2026");
+      }
+    } finally {
+      if (previous === undefined) {
+        Reflect.deleteProperty(process.env, "TZ");
+      } else {
+        process.env.TZ = previous;
+      }
+    }
   });
 
   it("renders the same calendar day west of UTC", () => {
@@ -572,8 +584,6 @@ describe("formatSnapshotValue (ISS-5007)", () => {
     );
   });
 
-  // This join is what put `field: priority, value: MEDIUM` and a whole
-  // serialized artifact snapshot on screen as user-facing copy.
   it("never joins an unresolvable object into a key: value dump", () => {
     expect(formatSnapshotValue({ a: "x", b: 2 })).toBeNull();
     expect(
@@ -605,9 +615,6 @@ describe("describeActivity: no serialization reaches the copy (ISS-5007)", () =>
 });
 
 describe("describeActivity: inherited-key safety", () => {
-  // Field keys and values are persisted data, so a prototype key is reachable
-  // input. A bare map lookup returns Object.prototype (or a function), which
-  // reaches React as a non-element child and takes the whole feed down.
   it.each([
     ["__proto__", "updated proto"],
     ["constructor", "updated constructor"],
@@ -687,8 +694,6 @@ describe("describeActivityParts: review follow-ups (ISS-12117)", () => {
     );
   });
 
-  // ISS-5007 edge cases: each degrades to a phrase with no value, never a
-  // uuid, JSON or an epoch.
   it.each<[string, Partial<ArtifactActivityFeedItem>, string]>([
     [
       "an array of objects as a title",

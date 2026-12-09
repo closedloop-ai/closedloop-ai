@@ -46,30 +46,13 @@ vi.mock(
     ).withCompleteEligibility(await importOriginal())
 );
 
-/**
- * PLN-1389 Phase 0 (PRD-522 R6) — DESKTOP-LOCAL side of the cross-surface branch-
- * parity test. Seeds the SAME shared scenario
- * (@repo/lib/branches/cross-surface-parity-fixture) into SQLite via raw writes and
- * asserts the desktop-local branch read (getSharedBranchDetail) produces the SAME
- * surface-invariant expectation the cloud test
- * (apps/api/app/branches/cross-surface-parity.integration.test.ts) asserts. Both
- * passing proves cloud == desktop-local == expected: the two hand-written branch
- * projection adapters have not drifted.
- */
-
 const BRANCH_ARTIFACT_ID = "cross-surface-branch-artifact";
-// FEA-3826: a SECOND branch the multi-branch session also pushes to, lifting its
-// global active-write branch_count to 2 (its spend even-splits). Desktop has no
-// project dimension; the cloud parity fixture places this branch in another
-// project and asserts a project-filtered read still produces this same divisor.
 const SECOND_BRANCH_ARTIFACT_ID = "cross-surface-branch-artifact-2";
 const NOW = "2026-06-15T13:00:00.000Z";
 
 async function seedScenario(
   db: Awaited<ReturnType<typeof openTestDb>>
 ): Promise<void> {
-  // One branch artifact, linked from each session by a write-evidence git_push
-  // link (the desktop read's display gate).
   await db.run(
     `INSERT INTO artifacts
        (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
@@ -80,7 +63,6 @@ async function seedScenario(
     CROSS_SURFACE_BRANCH_NAME,
     CROSS_SURFACE_SESSIONS[0].startedAt
   );
-  // FEA-2276: the second branch the multi-branch session also touches.
   await db.run(
     `INSERT INTO artifacts
        (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
@@ -116,10 +98,6 @@ async function seedScenario(
       spec.usage.cacheWriteTokens,
       spec.usage.estimatedCostUsd
     );
-    // Canonical write-evidence shape: production push writes emit
-    // relation='created' (see apps/desktop/src/main/parsing/artifact-ref-extractor.ts).
-    // The read gates on method (git_push), not relation, but seed the production
-    // value so the row shape matches what the collectors actually write.
     await db.run(
       `INSERT INTO session_artifact_links
          (id, session_id, artifact_id, relation, method, evidence, is_primary, extractor_version, observed_at, created_at)
@@ -129,9 +107,6 @@ async function seedScenario(
       BRANCH_ARTIFACT_ID,
       spec.startedAt
     );
-    // FEA-2276: the multi-branch session also pushes to the second branch — a
-    // second active-write (git_push) link → branch_count 2, so its spend
-    // even-splits on the branch under test.
     if (spec.externalSessionId === CROSS_SURFACE_MULTI_BRANCH_SESSION_ID) {
       await db.run(
         `INSERT INTO session_artifact_links
@@ -144,9 +119,6 @@ async function seedScenario(
       );
     }
 
-    // FEA-2276: seed this session's activity tiling + per-turn spend (the local
-    // `session_activity_segments` + `token_events` stores). Sessions absent from
-    // CROSS_SURFACE_ACTIVITY (gamma) get none — exercising the no-tiling path.
     const activity = CROSS_SURFACE_ACTIVITY[spec.externalSessionId];
     if (activity) {
       for (const [index, segment] of activity.segments.entries()) {
@@ -213,11 +185,9 @@ test("PLN-1389 Phase 0: desktop-local branch read matches the shared expectation
     );
     assert.ok(detail, "expected a desktop-local branch detail");
 
-    // Distinct linked sessions.
     assert.equal(detail.sessionIds.length, expected.sessionCount);
     assert.equal(detail.sessions.length, expected.sessionCount);
 
-    // Aggregate token sums across linked sessions.
     const sum = (pick: (s: BranchSession) => number) =>
       detail.sessions.reduce((acc, s) => acc + pick(s), 0);
     assert.equal(
@@ -237,12 +207,9 @@ test("PLN-1389 Phase 0: desktop-local branch read matches the shared expectation
       expected.cacheWriteTokens
     );
 
-    // ISS-5550: preserve the raw compatibility total (all three sessions = $1)
-    // while exposing the canonical even split separately (beta ÷ 2 = $0.875).
     assert.equal(detail.estimatedCostUsd, 1);
     assert.equal(detail.attributedCostUsd, expected.estimatedCostUsd);
 
-    // Per-session usage multiset (order-independent; no cross-surface id).
     const actualPerSession: ParityPerSessionUsage[] = detail.sessions.map(
       (s) => ({
         inputTokens: s.inputTokens,
@@ -257,10 +224,6 @@ test("PLN-1389 Phase 0: desktop-local branch read matches the shared expectation
       expected.perSession.map(paritySessionUsageSortKey).sort()
     );
 
-    // Merged-trace ordering (R6.3): same session ordering + idle synthesis.
-    // Normalize to {type, tMs, gapMs} — the epoch-ms instant pins ordering
-    // (indistinguishable `sessionstart`s can't hide a mis-order) while staying
-    // robust to timestamp-string format; sessionId is excluded (not comparable).
     const trace = await getSharedBranchTrace(
       source,
       encodeBranchId({
@@ -289,9 +252,6 @@ test("PLN-1389 Phase 0: desktop-local branch read matches the shared expectation
       BranchTraceCompletenessState.Complete
     );
 
-    // FEA-2276: the per-activity cost rollup must match the shared expectation
-    // (the SAME the cloud test asserts) — proves the desktop-local projection
-    // attributes segment spend identically to the cloud read.
     assert.deepEqual(
       rollupBranchActivity(detail),
       computeExpectedActivityRollup()

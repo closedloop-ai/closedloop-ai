@@ -1,13 +1,3 @@
-/**
- * ISS-12251 (PLN-2176 T-3.4, D-6) — rename is authorized to the session's
- * assignee or an org admin, and to nobody else.
- *
- * The fixture separates the people the old rule conflated: the session was
- * uploaded and created by one user (`compute_targets.user_id` = `created_by_id`)
- * and assigned to another. So the creator is the user the retired
- * `session_detail.user_id` predicate would have admitted, and refusing them is
- * what proves the rule moved.
- */
 import { Status } from "@repo/api/src/types/result";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -19,8 +9,6 @@ import {
 } from "@/__tests__/utils/db-helpers";
 import { sessionRenameService } from "./session-rename-service";
 
-// The rename's search retitle is handed to `waitUntil`; collect it so each case
-// settles its own work before the organization is torn down.
 const scheduled = vi.hoisted((): Promise<unknown>[] => []);
 vi.mock("@vercel/functions", () => ({
   waitUntil: (work: Promise<unknown>) => {
@@ -174,11 +162,6 @@ type RaceWinner = (typeof RaceWinner)[keyof typeof RaceWinner];
 const LOCK_WAIT_POLL_ATTEMPTS = 200;
 const LOCK_WAIT_POLL_INTERVAL_MS = 25;
 
-/**
- * Resolves once a backend is waiting on a row lock inside the rename's locking
- * read, or reports `GaveUp` after a bounded poll. Never rejects, so a rename
- * that wins the race leaves nothing unhandled behind.
- */
 async function waitForRenameLockWait(settled: {
   done: boolean;
 }): Promise<RaceWinner> {

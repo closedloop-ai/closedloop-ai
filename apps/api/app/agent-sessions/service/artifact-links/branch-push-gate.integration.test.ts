@@ -23,6 +23,7 @@ import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/reposit
 import {
   autoRollbackTransaction,
   createTestOrganization,
+  createTestProject,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
 import { artifactCollaboratorsService } from "@/app/artifacts/collaborators/service";
@@ -40,7 +41,7 @@ import {
 } from "./branch-materialization-retry-policy";
 import { persistSessionPrArtifactLinks } from "./pr-links";
 import { persistSessionPullRequestDetails } from "./pull-request-details";
-import { resolveSessionRepositoryIdentity } from "./shared";
+import { resolveSessionRepositoryIdentity } from "./repository-authority";
 
 const describeIfDb = keys().DATABASE_URL ? describe : describe.skip;
 
@@ -49,15 +50,6 @@ const OBSERVED_AT = "2026-08-20T12:00:00.000Z";
 const PUSHED_AT = "2026-08-20T13:00:00.000Z";
 const GIT_PUSH_METHOD = BRANCH_PUSH_METHOD_VALUES[0];
 
-/**
- * ISS-8148 (PRD-683 Ruling 2 + D7) — the acceptance chain, end to end against
- * real Postgres: a local-only branch defers (no row, no link, a durable
- * `BranchMaterializationRetry` paper trail per ISS-8001), the SAME ref set
- * re-synced after a push materializes and links retroactively, a same-batch
- * {branch ref + PR ref} defers in the branch lane and materializes only through
- * the gated PR lanes, and a legacy no-evidence row keeps its session links and
- * heals with zero deletions.
- */
 describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
   it("defers a local-only branch, then links retroactively on the push re-sync", async () => {
     await autoRollbackTransaction(async () => {
@@ -68,12 +60,8 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
 
       expect(await branchRowCount(fx.organizationId, branchName)).toBe(0);
       expect(await sessionLinkCount(fx)).toBe(0);
-      // The deferral is DURABLE (ISS-8001 retry store), not dependent on the
-      // desktop replaying the evicted ref: one pending retry row per identity.
       expect(await retryRowCount(fx, branchName)).toBe(1);
 
-      // The desktop re-sends the FULL ref set on the next sync; after the
-      // push it now carries a push-method ref too.
       await syncBranchLane(fx, [localOnlyRef(branchName), pushRef(branchName)]);
 
       const branch = await readBranchRow(fx.organizationId, branchName);
@@ -159,13 +147,9 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
 
       await withDb(async (db) => {
         const authority = await resolveAuthority(db, fx.organizationId, refs);
-        // Production order (`session-slice-links.ts`) runs the branch lane
-        // before PR detail/link. A same-batch PR ref must not let that ungated branch
-        // lane create identity-less `branchLinked` evidence.
         await persistSessionBranchArtifactLinks(
           db,
           fx.organizationId,
-          null,
           fx.sessionArtifactId,
           refs,
           authority
@@ -177,7 +161,6 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
         const pullRequestDetails = await persistSessionPullRequestDetails(
           db,
           fx.organizationId,
-          null,
           fx.sessionArtifactId,
           refs,
           authority,
@@ -229,9 +212,6 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
           >
         ).branchLinked
       ).toBeUndefined();
-      // The branch lane's local-only deferral is cleared by the gated PR link
-      // write, so the retry drain cannot later convert it to branch-only
-      // evidence.
       expect(await retryRowCount(fx, branchName)).toBe(0);
     });
   });
@@ -250,7 +230,6 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
           },
           select: { id: true },
         });
-        // A pre-gate legacy row: materialized with NO push evidence.
         await db.branchDetail.create({
           data: {
             artifactId: artifact.id,
@@ -264,8 +243,6 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
         });
       });
 
-      // D7: the legacy row keeps RECEIVING session links (row-exists path —
-      // `createWhenAbsent: false` still resolves an existing row).
       await syncBranchLane(fx, [localOnlyRef(branchName)]);
       expect(await branchRowCount(fx.organizationId, branchName)).toBe(1);
       expect(await sessionLinkCount(fx)).toBe(1);
@@ -273,7 +250,6 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
         (await readBranchRow(fx.organizationId, branchName))?.firstPushedAt
       ).toBeNull();
 
-      // Push evidence arrives → the row heals in place; nothing was deleted.
       await syncBranchLane(fx, [pushRef(branchName)]);
       expect(await branchRowCount(fx.organizationId, branchName)).toBe(1);
       expect(await readBranchRow(fx.organizationId, branchName)).toMatchObject({
@@ -285,23 +261,6 @@ describeIfDb("session branch push gate (ISS-8148, real Postgres)", () => {
   });
 });
 
-/**
- * ISS-8186 (davetho, #6080) — the per-session materialization budget's
- * OVERFLOW path, end to end against real Postgres rather than a transaction
- * double.
- *
- * The unit coverage for this path drives a tx double and asserts on SQL shape,
- * so it can prove the lane chunks and what it intended to write, and cannot
- * prove that Postgres ACCEPTS the chunked raw enqueue or that what it stored can
- * be claimed and drained into a branch artifact plus a session link. A
- * PostgreSQL/Prisma or drain-contract regression would discard every overflow
- * ref with those unit tests still green. Everything below therefore runs against
- * the real database and the real cron drain.
- *
- * The population is deliberately more than `BranchMaterializationsPerSession`
- * PUSH-QUALIFYING identities: every ref carries push evidence, so the gate would
- * admit all of them and only the budget can be what defers the tail.
- */
 describeIfDb(
   "session branch materialization budget overflow (ISS-8186, real Postgres)",
   () => {
@@ -309,25 +268,20 @@ describeIfDb(
       await autoRollbackTransaction(
         async () => {
           const fx = await seedSessionFixture("iss8186-overflow");
+          await fileSessionIntoProject(fx);
           const branchNames = overflowBranchNames(BUDGET + OVERFLOW);
 
           await syncBranchLane(fx, branchNames.map(pushRef));
 
-          // The bound is a deferral, not a truncation, so both halves are
-          // asserted: the lane materialized exactly the budget INLINE, and every
-          // identity past it is durable in the retry store rather than gone.
           expect(await branchRowTotal(fx.organizationId)).toBe(BUDGET);
           expect(await sessionLinkCount(fx)).toBe(BUDGET);
           expect(await retryRowTotal(fx)).toBe(OVERFLOW);
 
-          // The cron drain, unmocked, past the enqueue's own initial backoff.
           const summary = await drainBranchMaterializationRetries(
             afterRetryBackoff(),
             OVERFLOW
           );
 
-          // Settles: claimed, materialized, and the retry rows deleted — not
-          // rescheduled, not dead-lettered, not left claimed.
           expect(summary).toMatchObject({
             claimed: OVERFLOW,
             succeeded: OVERFLOW,
@@ -336,13 +290,12 @@ describeIfDb(
             deadLettered: 0,
             failed: 0,
           });
-          // Drains INTO the branch artifact AND the session link, which is the
-          // pair the double could not evidence.
           expect(await branchRowTotal(fx.organizationId)).toBe(
             BUDGET + OVERFLOW
           );
           expect(await sessionLinkCount(fx)).toBe(BUDGET + OVERFLOW);
           expect(await retryRowTotal(fx)).toBe(0);
+          expect(await filedBranchTotal(fx.organizationId)).toBe(0);
         },
         { maxWait: HEAVY_CASE_TX_MS, timeout: HEAVY_CASE_TX_MS }
       );
@@ -353,10 +306,6 @@ describeIfDb(
         async () => {
           const fx = await seedSessionFixture("iss8186-prvouch");
           const vouched = "feat/iss8186-pr-vouched";
-          // The budget's worth of push-qualifying identities first, so the one
-          // that follows lands in the DEFERRED tail. Its own branch ref carries
-          // no push evidence at all: the PR ref naming it as head is owned by
-          // the gated PR-detail retry path, not this branch lane.
           const refs: SyncedArtifactRef[] = [
             ...overflowBranchNames(BUDGET).map(pushRef),
             localOnlyRef(vouched),
@@ -373,8 +322,6 @@ describeIfDb(
 
           await syncBranchLane(fx, refs);
 
-          // Deferred by the budget, not by the gate: the branch lane persisted
-          // the local-only branch aggregate without upgrading it from the PR ref.
           expect(await branchRowCount(fx.organizationId, vouched)).toBe(0);
           expect(await retryRowCount(fx, vouched)).toBe(1);
 
@@ -383,8 +330,6 @@ describeIfDb(
             1
           );
 
-          // The drain still judges it local-only. PR-head evidence that can
-          // create a Branch travels through the PR-detail aggregate instead.
           expect(summary).toMatchObject({ succeeded: 0, rescheduled: 1 });
           expect(await branchRowCount(fx.organizationId, vouched)).toBe(0);
           expect(await sessionLinkCount(fx)).toBe(BUDGET);
@@ -402,13 +347,7 @@ describeIfDb(
 
           await syncBranchLane(fx, branchNames.map(pushRef));
 
-          // The fixture is only discriminating if the deferred tail really does
-          // span more than one statement, so assert that against the real chunk
-          // width rather than assume it: as ONE `VALUES` list this row count is
-          // past the bind ceiling and Postgres refuses it outright, taking the
-          // whole transaction with it before any retry row is durable.
           expect(OVER_CEILING).toBeGreaterThan(BRANCH_RETRY_WRITE_CHUNK_SIZE);
-          // Postgres accepted every chunk and no row was lost between them.
           expect(await retryRowTotal(fx)).toBe(OVER_CEILING);
           expect(await branchRowTotal(fx.organizationId)).toBe(BUDGET);
         },
@@ -418,14 +357,6 @@ describeIfDb(
   }
 );
 
-/**
- * ISS-8229 (codex, #6140) — reviving a condition-terminal row has to restart the
- * retry HORIZON, not only the attempt counter, and only real Postgres can show
- * it. `nextRetryAt` measures `MaxHorizonMs` from the row's `created_at`, and the
- * enqueue's `ON CONFLICT DO UPDATE` is the only thing that can move that column;
- * a transaction double can prove which value the statement bound and cannot
- * prove the database applied it.
- */
 describeIfDb(
   "branch materialization retry revival (ISS-8229, real Postgres)",
   () => {
@@ -434,12 +365,9 @@ describeIfDb(
         const fx = await seedSessionFixture("iss8229-revive");
         const branchName = "feat/iss8229-revived";
 
-        // A local-only branch defers durably (ISS-8148), giving a real row.
         await syncBranchLane(fx, [localOnlyRef(branchName)]);
         expect(await retryRowCount(fx, branchName)).toBe(1);
 
-        // Age it into exactly the state the ticket is about: a condition-terminal
-        // deferral whose creation stamp is already past the horizon.
         const staleCreatedAt = new Date(
           Date.now() - BranchMaterializationRetryPolicy.MaxHorizonMs - DAY_MS
         );
@@ -460,18 +388,12 @@ describeIfDb(
           })
         );
 
-        // The later payload that revives it.
         await syncBranchLane(fx, [localOnlyRef(branchName)]);
 
         const revivedRow = await readRetryRow(fx, branchName);
         expect(revivedRow?.state).toBe(BranchMaterializationRetryState.Pending);
         expect(revivedRow?.attempts).toBe(0);
 
-        // The branch is still local-only, so the drain's own result is the
-        // ordinary retryable one. With a stale anchor this row dead-letters here
-        // after a single attempt and the revival buys nothing. Asserted BEFORE
-        // the anchor itself, so what fails first is the behaviour rather than
-        // the column that explains it.
         const summary = await drainBranchMaterializationRetries(
           afterRetryBackoff(),
           1
@@ -491,8 +413,6 @@ describeIfDb(
         expect(rescheduled?.reason).toBe(
           BranchMaterializationRetryReason.AuthorityUnavailable
         );
-        // The anchor the reschedule was computed against, read back from the
-        // column the ON CONFLICT actually wrote.
         expect(revivedRow?.createdAt.getTime()).toBeGreaterThan(
           staleCreatedAt.getTime()
         );
@@ -506,51 +426,16 @@ type SessionFixture = {
   sessionArtifactId: string;
 };
 
-/** The inline allowance the overflow cases are defined relative to. */
 const BUDGET = SessionIngestWorkBudget.BranchMaterializationsPerSession;
 
-/**
- * A deferred tail that fits one bulk-write statement, kept small because each
- * identity the drain settles is its own claim transaction.
- */
 const OVERFLOW = 7;
 
-/**
- * A deferred tail that does NOT fit one bulk-write statement, sized against the
- * ceiling REAL Postgres actually enforces on this statement rather than the one
- * the chunk width reserves against.
- *
- * The unit coverage's first-over-the-line count is the first row count past
- * `POSTGRES_MAX_BIND_PARAMETERS` — the SIGNED-i16 ceiling a Prisma-BUILT
- * statement meets — and the chunk width is deliberately conservative against
- * that. But a `$queryRaw` is passed through verbatim, so it does not fail until
- * the 65,535 wire limit, which `branch-materialization-retry.ts` already says in
- * as many words: measured here at the then-14-bind tuple, 2,341 rows as ONE
- * statement were accepted by Postgres, and it took 4,682 before the driver
- * reported `08P01 bind message has 13 parameter formats but 0 parameters` — the
- * wire protocol's u16 parameter count wrapping.
- *
- * ISS-8229 widened the tuple to 15 binds (`created_at` became an explicit
- * incoming column), which moves the wire threshold DOWN to
- * `ceil(65_535 / 15) = 4,369` and leaves this count comfortably past it at
- * 70,230 parameters. So the count below is still one the statement genuinely
- * cannot be issued whole at, which is what makes "Postgres accepts it chunked" a
- * claim rather than a restatement; the small unit-side count would have asserted
- * nothing here, staying green with the chunking removed.
- */
 const OVER_CEILING = 4682;
 
-/**
- * Prisma's 5 s transaction default is not enough for these row counts. Spent
- * TWICE per test — as `maxWait` and again as `timeout` — so 2x this has to fit
- * the tier's 30 s `testTimeout`, or Vitest reaps the test first and leaves the
- * transaction running detached (ISS-8553). Worst measured here is 6.55 s.
- */
 const HEAVY_CASE_TX_MS = 12_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Distinct push-qualifying identities, zero-padded so the order is stable. */
 function overflowBranchNames(count: number): string[] {
   return Array.from(
     { length: count },
@@ -558,7 +443,6 @@ function overflowBranchNames(count: number): string[] {
   );
 }
 
-/** A drain instant past the initial backoff the enqueue schedules rows behind. */
 function afterRetryBackoff(): Date {
   return new Date(
     Date.now() + BranchMaterializationRetryPolicy.BaseDelayMs * 2
@@ -597,8 +481,6 @@ async function seedSessionFixture(slug: string): Promise<SessionFixture> {
         type: ArtifactType.Session,
         name: `session-${slug}`,
         status: SESSION_STATUS.ACTIVE,
-        // Ingest stamps the syncing user as creator (session-slice-detail-write),
-        // and a push's person is that creator (ISS-12251).
         createdById: user.id,
       },
       select: { id: true },
@@ -614,6 +496,7 @@ async function seedSessionFixture(slug: string): Promise<SessionFixture> {
     });
     await db.sessionDetail.create({
       data: {
+        organizationId,
         artifactId: session.id,
         computeTargetId: computeTarget.id,
         externalSessionId: `ext-${slug}`,
@@ -664,7 +547,6 @@ async function syncBranchLane(
     await persistSessionBranchArtifactLinks(
       db,
       fx.organizationId,
-      null,
       fx.sessionArtifactId,
       refs,
       authority
@@ -723,7 +605,6 @@ function readSessionBranchLinkMetadata(fx: SessionFixture, branchName: string) {
   );
 }
 
-/** Every branch row this org has, not just one identity's. */
 function branchRowTotal(organizationId: string): Promise<number> {
   return withDb((db) =>
     db.branchDetail.count({
@@ -732,7 +613,6 @@ function branchRowTotal(organizationId: string): Promise<number> {
   );
 }
 
-/** Every retry row still queued for this session, whatever its identity. */
 function retryRowTotal(fx: SessionFixture): Promise<number> {
   return withDb((db) =>
     db.branchMaterializationRetry.count({
@@ -755,6 +635,41 @@ function retryRowCount(
         sourceArtifactId: fx.sessionArtifactId,
         repositoryFullName: REPO_FULL_NAME,
         branchName,
+      },
+    })
+  );
+}
+
+async function fileSessionIntoProject(fx: SessionFixture): Promise<void> {
+  const session = await withDb((db) =>
+    db.artifact.findUniqueOrThrow({
+      where: { id: fx.sessionArtifactId },
+      select: { createdById: true },
+    })
+  );
+  if (!session.createdById) {
+    throw new Error("session fixture has no creator to own the project");
+  }
+  const projectId = await createTestProject(
+    fx.organizationId,
+    session.createdById
+  );
+  await withDb((db) =>
+    db.artifact.update({
+      where: { id: fx.sessionArtifactId },
+      data: { projectId },
+      select: { id: true },
+    })
+  );
+}
+
+function filedBranchTotal(organizationId: string): Promise<number> {
+  return withDb((db) =>
+    db.artifact.count({
+      where: {
+        organizationId,
+        type: ArtifactType.Branch,
+        projectId: { not: null },
       },
     })
   );

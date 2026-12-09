@@ -1,15 +1,3 @@
-/**
- * @file harness-result-retention-sweep.test.ts
- * @description ISS-7332 — the boot-owned cleanup path for retained raw harness
- * result envelopes.
- *
- * Reviewed invariant: expiry must not depend on loop traffic. The store prunes
- * on construction and on each retain, both driven by a loop finishing, so a user
- * who stops running eligible loops keeps PLAINTEXT envelopes on disk past the
- * 90-day window they were promised. Time is pinned with fake timers throughout —
- * a wall-clock assertion here would be untestable at a 90-day window and
- * flaky at an interval.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,7 +8,6 @@ import { startHarnessResultRetentionSweep } from "../src/main/cost/harness-resul
 import { nodeTestTimers } from "./support/node-test-fake-timers.js";
 
 const tempDirs: string[] = [];
-/** 2026-08-20T00:00:00Z — a pinned epoch so every window assertion is exact. */
 const FIXED_NOW_MS = 1_787_270_400_000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 

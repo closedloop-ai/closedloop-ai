@@ -171,7 +171,6 @@ describeIfDb("related sessions batch SQL boundary (ISS-9570)", () => {
       expect(page.totalByTarget.get(targetA)).toBe(4);
       expect(page.totalByTarget.has(targetB)).toBe(false);
 
-      // ISS-12653: filtering and candidate search precede the display cap.
       const selected = await readLatestRelatedSessionContributionsForTargets({
         organizationId: orgA,
         artifactIds: [targetA, targetB],

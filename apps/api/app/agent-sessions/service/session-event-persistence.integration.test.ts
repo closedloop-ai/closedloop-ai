@@ -1,27 +1,3 @@
-/**
- * ISS-10168: a real-Postgres proof that one session's events persist past the
- * argument ceiling that used to kill this lane.
- *
- * The unit suites beside this file drive `persistSessionChildren` against a
- * mocked `$executeRawUnsafe`, so they observe the arguments the production code
- * BUILDS. They cannot observe the half that actually decided whether a large
- * session ingested: a mock accepts a spread of any width, while the real call
- * threw a synchronous `RangeError` once the flattened values crossed V8's
- * maximum argument count — at six per event, a 20,000-event session asked for
- * 120,000 arguments and died in ~50 ms before reaching the database.
- *
- * {@link EVENT_COUNT} is the reporting lane's measured failure point, not a
- * round number chosen for comfort: 10,000 events (60,000 arguments) still
- * succeeded, and 20,000 was the hard throw. A fixture below that is green
- * against the unfixed code and proves nothing.
- *
- * IDENTITY, NOT ONLY COUNT. A chunk loop can produce the right number of rows
- * and still be wrong in ways a count cannot see — a per-chunk placeholder offset
- * that does not reset writes every chunk's values against chunk 0's positions,
- * and a dropped final partial slice loses the tail. So every persisted row is
- * reconciled against the identity its own `externalEventId` implies, and the
- * rows sitting either side of each chunk boundary are named explicitly.
- */
 import { randomUUID } from "node:crypto";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -46,7 +22,6 @@ import {
 
 const describeIfDb = keys().DATABASE_URL ? describe : describe.skip;
 
-/** The measured failure point: 20,000 events is 120,000 spread arguments. */
 const EVENT_COUNT = 20_000;
 
 const EXTERNAL_SESSION_ID = "iss10168-argument-ceiling-session";
@@ -55,7 +30,6 @@ const STARTED_AT = "2026-09-14T12:00:00.000Z";
 const UPDATED_AT = "2026-09-14T12:30:00.000Z";
 const EVENT_EPOCH_MS = Date.parse(STARTED_AT);
 
-/** One event's identity, derived from its index so a round-trip is checkable. */
 function expectedEventAt(index: number): {
   agentExternalId: string;
   eventCreatedAt: Date;
@@ -66,8 +40,6 @@ function expectedEventAt(index: number): {
   const isToolUse = index % 2 === 1;
   return {
     agentExternalId: `${AGENT_EXTERNAL_ID}-${index % 3}`,
-    // Distinct per event, so a row written against another row's placeholder
-    // positions carries a timestamp that cannot be confused for its own.
     eventCreatedAt: new Date(EVENT_EPOCH_MS + index * 1000),
     eventType: isToolUse ? "tool_use" : "message",
     externalEventId: `${EXTERNAL_SESSION_ID}-event-${index}`,
@@ -117,10 +89,6 @@ function buildPayload(): DesktopAgentSessionsPayload {
     sessions: [session],
     syncMode: AgentSessionSyncMode.Incremental,
   } satisfies DesktopAgentSessionsPayload;
-  // A cardinality this large must be legal at the WIRE boundary too, not merely
-  // accepted by the service: the events array is deliberately unbounded
-  // (ISS-8051 — a Zod `.max()` rejects rather than truncates), so a re-introduced
-  // cap would fail here rather than silently shrinking the fixture.
   const parsed = desktopAgentSessionsPayloadObjectSchema.safeParse(payload);
   if (!parsed.success) {
     throw new Error(
@@ -186,8 +154,6 @@ describeIfDb("session event persistence past the argument ceiling", () => {
   });
 
   it("persists every event of a session past the ceiling, by identity", async () => {
-    // The fixture must exceed the bound, or the assertions below pass against an
-    // unchunked write too.
     expect(EVENT_COUNT).toBeGreaterThan(AGENT_SESSION_EVENT_INSERT_CHUNK_SIZE);
 
     organizationId = await createTestOrganization();
@@ -220,12 +186,8 @@ describeIfDb("session event persistence past the argument ceiling", () => {
     const byExternalId = new Map(
       persisted.events.map((event) => [event.externalEventId, event])
     );
-    // Distinct ids, so the length above cannot be met by a duplicated row.
     expect(byExternalId.size).toBe(EVENT_COUNT);
 
-    // Every row reconciled against the identity its own id implies. Collected
-    // and asserted as a whole so a failure names the offending rows instead of
-    // stopping at the first.
     const mismatched: string[] = [];
     for (let index = 0; index < EVENT_COUNT; index += 1) {
       const expected = expectedEventAt(index);
@@ -266,9 +228,6 @@ describeIfDb("session event persistence past the argument ceiling", () => {
     await agentSessionsService.upsertSessions(context, buildPayload());
 
     const persisted = await readPersistedEvents(computeTarget.id);
-    // The ON CONFLICT target is (agent_session_id, external_event_id), which a
-    // chunked write splits across several statements. A second delivery must
-    // still collapse onto the same rows rather than duplicating the tail.
     expect(persisted.events).toHaveLength(EVENT_COUNT);
 
     const boundaryIndexes = [
@@ -291,28 +250,17 @@ describeIfDb("session event persistence past the argument ceiling", () => {
   });
 });
 
-// Outside `describeIfDb` on purpose: this case is arithmetic over two exported
-// constants and touches no database, so gating it on DATABASE_URL would leave
-// the only guard on the chunk bound running nowhere in a DB-less run.
 describe("session event INSERT chunk bound", () => {
   it("keeps one statement within the verbatim bind ceiling, and at least one row wide", () => {
     const widestStatementBindParameters =
       AGENT_SESSION_EVENT_INSERT_CHUNK_SIZE *
       AGENT_SESSION_EVENT_BIND_PARAMETERS_PER_ROW;
-    // The VERBATIM member of the pair: `$executeRawUnsafe` passes the statement
-    // through uninspected, so it meets the wire's limit, not Prisma's own
-    // per-statement budget. The ACCEPTED member, because the question is how
-    // wide a statement may be — the ISS-8185 fencepost.
     expect(widestStatementBindParameters).toBeLessThanOrEqual(
       POSTGRES_MAX_ACCEPTED_VERBATIM_BIND_PARAMETERS
     );
-    // The argument count ISS-10168 overflowed is this plus the SQL string, so
-    // bounding the parameters bounds the spread with it.
     expect(widestStatementBindParameters + 1).toBeLessThanOrEqual(
       POSTGRES_MAX_ACCEPTED_VERBATIM_BIND_PARAMETERS
     );
-    // Floors at one row, so a row that somehow costs more than the whole budget
-    // still makes progress rather than emitting empty statements forever.
     expect(AGENT_SESSION_EVENT_INSERT_CHUNK_SIZE).toBeGreaterThanOrEqual(1);
   });
 });

@@ -98,8 +98,6 @@ describe("runPostConnectObservedSync", () => {
       limit: POST_CONNECT_REPO_LIMIT,
       now: NOW,
     });
-    // Order is load-bearing: newly verified observed rows are converted into
-    // repo-sync state before the org's due repos are swept.
     expect(
       markOrgRepoSyncBootstrapStaleMock.mock.invocationCallOrder[0]
     ).toBeLessThan(
@@ -138,9 +136,6 @@ describe("runPostConnectObservedSync", () => {
       now: NOW,
     });
 
-    // A connect changes the credential ladder for every repo the org has, so the
-    // reconcile runs regardless. Un-settling is earned only by a newly verified
-    // observed row.
     expect(markOrgRepoSyncBootstrapStaleMock).not.toHaveBeenCalled();
     expect(reconcileOrgRepoSyncStatesBestEffortMock).toHaveBeenCalledWith(
       ORGANIZATION_ID,
@@ -156,9 +151,6 @@ describe("runPostConnectObservedSync", () => {
       now: NOW,
     });
 
-    // A cron pass that could not draw a credential parks every pending row
-    // behind a 6h horizon. This org just replaced that credential, so clearing
-    // the horizon AFTER the verify would leave a reconnect verifying nothing.
     expect(clearPendingVerificationBackoffMock).toHaveBeenCalledWith(
       ORGANIZATION_ID
     );
@@ -179,8 +171,6 @@ describe("runPostConnectObservedSync", () => {
       now: NOW,
     });
 
-    // Clearing the horizon widens what this pass can see; losing it costs the
-    // reconnect some rows, and must not cost the org the whole pass.
     expect(verifyObservedRepositoriesMock).toHaveBeenCalledTimes(1);
     expect(runForOrganizationMock).toHaveBeenCalledTimes(1);
     expect(summary.failed).toBe(false);
@@ -206,8 +196,6 @@ describe("runPostConnectObservedSync", () => {
     expect(releaseOrganizationRunMock).not.toHaveBeenCalled();
     expect(summary.claimed).toBe(false);
     expect(summary.failed).toBe(false);
-    // No sweep ran, so the eligible population was never counted. A 0 here would
-    // report full coverage of a number nobody took.
     expect(summary.reposRemaining).toBeNull();
   });
 
@@ -219,9 +207,6 @@ describe("runPostConnectObservedSync", () => {
       now: NOW,
     });
 
-    // It runs inside `waitUntil`, where a rejection is nobody's to catch. The
-    // lane WAS taken, so the summary says so: reporting `claimed: false` here
-    // would read as gate contention and hide that a run failed partway.
     expect(summary.claimed).toBe(true);
     expect(summary.failed).toBe(true);
     expect(releaseOrganizationRunMock).toHaveBeenCalledTimes(1);
@@ -236,7 +221,6 @@ describe("runPostConnectObservedSync", () => {
       now: NOW,
     });
 
-    // Nothing was taken and nothing ran, so the zeroed counts are the truth.
     expect(summary.claimed).toBe(false);
     expect(summary.failed).toBe(false);
     expect(verifyObservedRepositoriesMock).not.toHaveBeenCalled();

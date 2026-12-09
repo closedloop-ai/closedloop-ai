@@ -10,15 +10,7 @@ import {
   type SeedDeliveryPerson,
 } from "./content";
 
-/**
- * ISS-12017: a Pensero `GET /v1/delivery` response body, in the provider's own
- * wire shape (`packages/pensero/__tests__/fixtures/pensero-delivery-hazards.fixture.json`),
- * built from the org's pull requests. The delivery backfill parses it with the
- * same extractor it runs on a live response.
- */
-
 export type DeliveryFeedPullRequest = {
-  /** Stable id the derived provider ids are hashed from. */
   readonly key: string;
   readonly repositoryFullName: string;
   readonly number: number;
@@ -27,7 +19,6 @@ export type DeliveryFeedPullRequest = {
 
 export type DeliveryFeedInput = {
   readonly pullRequests: readonly DeliveryFeedPullRequest[];
-  /** The first person authors; the next one reviews. At least two. */
   readonly people: readonly SeedDeliveryPerson[];
   readonly now: Date;
   readonly windowDays: number;
@@ -55,7 +46,6 @@ export type DeliveryFeedResponse = {
 };
 
 const MS_PER_DAY = 86_400_000;
-/** Measured values in the provider's tenths, `0` included (it is a measurement). */
 const CREATOR_POINTS = [16, 8.5, 3, 12, 0] as const;
 const REVIEW_POINTS = [2.2, 0.5, 1.1] as const;
 const MESSAGING_POINTS = 0.4;
@@ -135,7 +125,6 @@ export function buildDeliveryFeed(
   };
 }
 
-/** The same response narrowed to one backfill segment's inclusive day range. */
 export function sliceDeliveryFeed(
   feed: DeliveryFeedResponse,
   startDate: string,
@@ -153,7 +142,6 @@ export function sliceDeliveryFeed(
   };
 }
 
-/** The provider's username is email-shaped and differs in case from its email. */
 function wirePerson(person: SeedDeliveryPerson): WireUser["user"] {
   const [local, domain] = person.email.split("@");
   const username = `${local.charAt(0).toUpperCase()}${local.slice(1)}@${domain}`;
@@ -165,7 +153,6 @@ function wirePerson(person: SeedDeliveryPerson): WireUser["user"] {
   };
 }
 
-/** A stable positive provider-style integer id derived from `seed`. */
 function providerNumber(seed: string): number {
   return Number.parseInt(
     createHash("sha256").update(seed).digest("hex").slice(0, 7),

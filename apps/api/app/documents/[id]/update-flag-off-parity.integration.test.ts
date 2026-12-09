@@ -60,11 +60,6 @@ import { blockedDependentUnblockService } from "@/app/documents/blocked-dependen
 const harness = createReceiptRouteHarness();
 const customFields = createDocumentCustomFieldTracker();
 
-/**
- * ISS-12552: flag-off behavior equals main for PUT /documents/[id]. With
- * `attribution-evidence-policy` off, it commits the document and fires its
- * effects before any custom field write, outside the document's transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document update matches main with attribution evidence off",
   () => {
@@ -176,7 +171,6 @@ async function seedOff() {
   return { organizationId: world.organizationId, documentId, fieldId };
 }
 
-/** The status change's post-commit sweep stands in for the route's effects. */
 function spyOnDocumentEffects() {
   const resolve =
     blockedDependentUnblockService.resolveBlocksForChangedArtifacts.bind(

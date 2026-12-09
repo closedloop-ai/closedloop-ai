@@ -1,15 +1,5 @@
-/**
- * Integration test for GET /onboarding with a desktop managed API key.
- *
- * Verifies AC-002: the response includes `wizardCompleted: boolean` when called
- * with a desktop managed API key (authMethod: "api_key"), supporting FR6 auto-suppress
- * of the desktop onboarding popup.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
-
-// --- Mocks (must come before imports) ---
 
 let mockAuthContext: AuthContext;
 
@@ -21,8 +11,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 }));
 
 vi.mock("@/app/onboarding/service");
-
-// --- Imports (after mocks) ---
 
 import { GET } from "@/app/onboarding/route";
 import { onboardingService } from "@/app/onboarding/service";
@@ -64,8 +52,6 @@ describe("GET /onboarding with a desktop managed API key", () => {
     expect(json.success).toBe(true);
     expect(typeof json.data.wizardCompleted).toBe("boolean");
     expect(json.data.wizardCompleted).toBe(true);
-    // ISS-5490: the desktop row asks whether THIS caller installed, so the
-    // route has to hand the service the user as well as the org.
     expect(onboardingService.getStatus).toHaveBeenCalledWith(
       "test-org-id",
       "test-user-id"

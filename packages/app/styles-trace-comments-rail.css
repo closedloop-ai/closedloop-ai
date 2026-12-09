@@ -1,14 +1,3 @@
-/* Session/Branch trace-comments RAIL: the panel shell, its resize handle, the
-   comment cards, the reply thread and the composer hint.
-
-   Feature-owned file per the aggregate's header, split out of `styles.css`
-   (ISS-8597) when the manual-retry control pushed that file over its
-   shrink-only budget. Everything here is UNLAYERED on purpose, exactly as it
-   was in the aggregate: both shells import that aggregate after Tailwind, so
-   these rules outrank `@layer utilities` and a utility class cannot be used to
-   adjust one of them from a component. `.fp-retry-btn` exists for precisely
-   that reason — see its own note. */
-
 .sd3-cmts {
   position: relative;
   display: flex;
@@ -22,7 +11,6 @@
   background: var(--background);
 }
 
-/* FEA-2479: collapsed comments rail — a slim, always-reachable re-open tab. */
 .sd3-cmts-collapsed {
   display: flex;
   height: 100%;
@@ -157,13 +145,6 @@
   outline-offset: 1px;
 }
 
-/* ISS-8597: the manual-retry control on a comment whose cloud sync was
-   permanently rejected. A TEXT button, so it cannot reuse `.fp-icon-btn` — that
-   rule is a fixed 24x24 box with `padding: 0`, and this stylesheet is imported
-   UNLAYERED after Tailwind by both shells, so a `w-auto px-1.5` utility would
-   lose to it and the label would be clipped by the card's `overflow-hidden`.
-   Declared here, beside the rule it deliberately does not extend, and inheriting
-   the same hover/focus treatment below. */
 .fp-retry-btn {
   display: inline-flex;
   height: 20px;
@@ -187,9 +168,6 @@
   outline-offset: 1px;
 }
 
-/* Active sort state: the button reads as "engaged" when the rail is showing the
-   non-default (oldest-first) order, matching the pressed affordance used
-   elsewhere. */
 .fp-sort-btn[aria-pressed="true"] {
   background: var(--muted);
   color: var(--foreground);

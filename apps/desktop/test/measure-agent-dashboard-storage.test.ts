@@ -1,13 +1,3 @@
-/**
- * ISS-5303 — behaviour coverage for the Agent Dashboard storage measurement.
- *
- * Two layers, deliberately. The lib cases drive the extracted functions against
- * real temp-directory fixtures, because the recursion and the absent-path
- * branch are the logic worth pinning. The subprocess cases then run the actual
- * `measure-agent-dashboard-storage.mjs` entrypoint, which is the only way to
- * prove the shell still wires those functions to the JSON an operator reads —
- * a lib test alone stays green while the entrypoint imports the wrong helper.
- */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -32,7 +22,6 @@ import {
 } from "../scripts/measure-agent-dashboard-storage-lib.mjs";
 import { defaultSourceUserDataDir } from "../scripts/perf-prepare-dataset.mjs";
 
-/** Hoisted per Ultracite's `useTopLevelRegex` rule. */
 const MISSING_VALUE_MESSAGE = /--user-data requires a path value/;
 
 const DESKTOP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -42,11 +31,6 @@ const SCRIPT_PATH = join(
   "measure-agent-dashboard-storage.mjs"
 );
 
-/**
- * The child prints and exits; anything approaching this is a hang, not a slow
- * machine. node:test's own `timeout` cannot interrupt `spawnSync` (it blocks
- * this worker's event loop), so the child needs its own deadline.
- */
 const SPAWN_TIMEOUT_MS = 30_000;
 const CASE_TIMEOUT_MS = 60_000;
 
@@ -75,10 +59,6 @@ function withTempDir<T>(prefix: string, run: (dir: string) => T): T {
   }
 }
 
-/**
- * A store with a known shape: two files totalling 67 bytes across two
- * directories (the store root plus `base/`).
- */
 function seedStore(userDataDir: string): string {
   const store = join(userDataDir, AGENT_DASHBOARD_STORAGE_DIRNAME);
   mkdirSync(join(store, "base"), { recursive: true });
@@ -98,8 +78,6 @@ function runEntrypoint(
     timeout: SPAWN_TIMEOUT_MS,
   });
 
-  // Preconditions, not assertions: without a clean exit there is no JSON to
-  // check, and a raw parse error would hide why.
   if (result.error) {
     throw new Error(`the measure script did not run: ${result.error.message}`);
   }
@@ -122,8 +100,6 @@ describe("ISS-5303: parsing the --user-data override", () => {
       join("some", "relative", "profile"),
     ]);
 
-    // Resolved, not passed through: every downstream path is joined onto this
-    // and then printed for a human to act on.
     assert.equal(parsed, resolve(join("some", "relative", "profile")));
   });
 
@@ -132,8 +108,6 @@ describe("ISS-5303: parsing the --user-data override", () => {
   });
 
   test("throws when the flag is the last argument", () => {
-    // Silently falling back to the platform default here would answer a
-    // question the caller did not ask, about a directory they did not name.
     assert.throws(
       () => parseUserDataArg([process.execPath, SCRIPT_PATH, USER_DATA_FLAG]),
       MISSING_VALUE_MESSAGE
@@ -178,9 +152,6 @@ describe("ISS-5303: totalling a path on disk", () => {
 
   test("a nested tree sums every level, not just the top one", () => {
     withTempDir("measure-storage-tree-", (dir) => {
-      // 3 + 5 + 7 bytes across three levels, plus an empty leaf directory that
-      // contributes a directory and nothing else. A walk that stopped at the
-      // first level would report 3 bytes / 1 file / 2 directories.
       const root = join(dir, "agent-dashboard.pgdata");
       mkdirSync(join(root, "base", "deep"), { recursive: true });
       mkdirSync(join(root, "base", "pg_wal"));
@@ -213,8 +184,6 @@ describe("ISS-5303: measuring a store that may not exist", () => {
         files: 0,
         directories: 0,
       });
-      // The reason this function exists: measuring a machine that has never
-      // launched the app must not leave a store behind on it.
       assert.equal(
         existsSync(target.path),
         false,
@@ -296,12 +265,6 @@ describe("ISS-5303: the measure-agent-dashboard-storage entrypoint", () => {
     timeout: CASE_TIMEOUT_MS,
   }, () => {
     withTempDir("measure-storage-cli-default-", (dir) => {
-      // XDG_CONFIG_HOME points somewhere OTHER than `$HOME/.config` on
-      // purpose. That is the one place `defaultSourceUserDataDir` and the
-      // local copy this script used to carry disagree, so on Linux this
-      // assertion fails the moment the shared helper is swapped back out for
-      // a private reimplementation. On darwin/win32 the two agree and this
-      // degrades to a smoke check of the no-flag path.
       const env: NodeJS.ProcessEnv = {
         ...process.env,
         APPDATA: join(dir, "Roaming"),

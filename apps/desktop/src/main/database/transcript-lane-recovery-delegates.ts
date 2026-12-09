@@ -3,7 +3,8 @@
  * @description ISS-9884 (PLN-1986 §4 and §5): the transcript archive lane's
  * durable LANE-RECOVERY operations, as one delegate slice of
  * `TranscriptSyncStore` — the lane's give-up stamp (read and write) and the
- * revival of the rows that give-up paused.
+ * revival of the rows that give-up paused. ISS-14763 adds the one-shot upgrade
+ * re-arm of rows an earlier build left stuck behind their cloud archive.
  *
  * A slice beside the store rather than more methods inside it, for the reason
  * `sync-cursor-state-delegates.ts` gives for its own: `transcript-sync-store.ts`
@@ -16,28 +17,20 @@
 
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { TranscriptSyncStatus } from "../../shared/transcript-sync-status-contract.js";
+import { TranscriptArchiveOwedCause } from "../transcript-sync/transcript-archive-owed.js";
 import type { Prisma } from "./generated/client.js";
 import type { DesktopPrisma } from "./prisma-client.js";
 import { syncStateContractStamps } from "./sync-cursor-state.js";
 import { sqliteRecordLaneGiveUp } from "./sync-lane-run-state.js";
 import {
+  revivedRowData,
   scopeKeepingRevivedRowData,
   TRANSCRIPT_ROW_SELECT,
 } from "./transcript-sync-settle.js";
+import type { TranscriptRowIdentity } from "./transcript-sync-store.js";
 
 export type TranscriptLaneRecoveryStore = {
-  /**
-   * The lane's raw `sync_state.lane_gave_up_at` for `sourceKey`, or `null` when
-   * there is no row or it has not given up. Parsing is `readLaneGiveUpStamp`'s,
-   * the one reader every adopting lane shares.
-   */
   loadLaneGiveUp(sourceKey: string): Promise<string | null>;
-  /**
-   * Stamp (`gaveUpAt`) or clear (`null`) the lane's give-up, through the same
-   * single-column upsert the session and component lanes write. The first
-   * give-up mints the transcript lane's first `sync_state` row, which carries no
-   * cursor and invents none.
-   */
   recordLaneGiveUp(sourceKey: string, gaveUpAt: string | null): Promise<void>;
   /**
    * Return every row dead-lettered on `environment_unavailable` under
@@ -58,7 +51,7 @@ export type TranscriptLaneRecoveryStore = {
    *
    * That target and nothing wider. The drain uploads a revived row under the
    * target it runs under, and a pause is a statement about the cloud that
-   * acknowledged it (`terminalSkipComputeTargetId`), exactly as an `uploaded` ack
+   * answered it (`terminalSkipComputeTargetId`), exactly as an `uploaded` ack
    * is (`strandedCloudAckWhere`). Unscoped, a transcript paused while another
    * account or compute target was active would upload to this one's cloud
    * (invariant 2). A row with no recorded target, paused before migration 0093,
@@ -77,9 +70,56 @@ export type TranscriptLaneRecoveryStore = {
   ): Promise<number>;
 };
 
+type TranscriptOwedArchiveRearmStore = {
+  /**
+   * ISS-14763: the one-shot upgrade re-arm. Re-queues, once, each row the
+   * migration marked as left stuck behind its cloud archive by an earlier
+   * build, scoped to the current compute target, and clears the mark in the
+   * same atomic write: restart-safe, and a row that fails again ends on its own
+   * bounded ladder instead of being re-queued every sweep. The recorded
+   * `archiveOwedCause` stays until an upload catches up.
+   */
+  requeueOwedArchiveRearms(input: {
+    now: string;
+    computeTargetId: string;
+  }): Promise<number>;
+  /**
+   * ISS-14763: one page of the owed rows `requeueOwedArchiveRearms` leaves
+   * out, idle at offset 0 on the cloud's uploaded answer, in key order after
+   * `after` (from the start when null). Only the source file tells a line over
+   * the ceiling from an ISS-4815 missing source, so the sweep stats each one
+   * and settles the page with `settleOffsetZeroRearms`.
+   */
+  listOffsetZeroRearmCandidates(
+    computeTargetId: string,
+    after: TranscriptRowIdentity | null
+  ): Promise<OffsetZeroRearmCandidate[]>;
+  /**
+   * Re-queues the `present` rows (source file exists and is non-empty) and
+   * clears the owed flag on the `absent` ones, which otherwise stay as they
+   * were. Both are one write each, scoped like the re-arm, so a row settled
+   * here never comes back in a later page.
+   */
+  settleOffsetZeroRearms(input: {
+    now: string;
+    computeTargetId: string;
+    present: readonly TranscriptRowIdentity[];
+    absent: readonly TranscriptRowIdentity[];
+  }): Promise<{ requeued: number; cleared: number }>;
+};
+
+/** An offset-0 re-arm candidate and the source file that decides it. */
+type OffsetZeroRearmCandidate = TranscriptRowIdentity & {
+  sourcePath: string;
+};
+
+/** Every recovery operation `TranscriptSyncStore` carries. */
+export type TranscriptSyncRecoveryStore = TranscriptLaneRecoveryStore &
+  TranscriptOwedArchiveRearmStore;
+
 export function createTranscriptLaneRecoveryDelegates(
   prisma: Pick<DesktopPrisma, "client" | "write">
-): TranscriptLaneRecoveryStore {
+): TranscriptSyncRecoveryStore {
   return {
     async loadLaneGiveUp(sourceKey) {
       const row = await prisma.client.syncState.findUnique({
@@ -89,9 +129,6 @@ export function createTranscriptLaneRecoveryDelegates(
       return row?.laneGaveUpAt ?? null;
     },
     recordLaneGiveUp(sourceKey, gaveUpAt) {
-      // PLN-2028 moved this write to the lane-run module. The transcript lane
-      // records no lane-run origin, reason or producer, so it takes the
-      // stamp-only alias and the default contract stamps it wrote before.
       return sqliteRecordLaneGiveUp(
         prisma,
         sourceKey,
@@ -116,12 +153,160 @@ export function createTranscriptLaneRecoveryDelegates(
       );
       return result.count;
     },
+    requeueOwedArchiveRearms(input) {
+      return prisma.write(async (client) => {
+        const lineCap = await client.transcriptSyncState.updateMany({
+          where: legacyLineCapRearmWhere(input.computeTargetId),
+          data: {
+            ...scopeKeepingRevivedRowData(input.now),
+            archiveRearmOwed: false,
+          },
+        });
+        const existing = await client.transcriptSyncState.updateMany({
+          where: {
+            AND: [
+              owedArchiveRearmWhere(input.computeTargetId),
+              { NOT: OFFSET_ZERO_IDLE_WHERE },
+            ],
+          },
+          data: { ...revivedRowData(input.now), archiveRearmOwed: false },
+        });
+        return lineCap.count + existing.count;
+      });
+    },
+    listOffsetZeroRearmCandidates(computeTargetId, after) {
+      return prisma.client.transcriptSyncState.findMany({
+        where:
+          after === null
+            ? offsetZeroRearmWhere(computeTargetId)
+            : {
+                AND: [
+                  offsetZeroRearmWhere(computeTargetId),
+                  keysetAfter(after),
+                ],
+              },
+        select: { externalSessionId: true, fileKey: true, sourcePath: true },
+        orderBy: [{ externalSessionId: "asc" }, { fileKey: "asc" }],
+        take: OFFSET_ZERO_REARM_PAGE,
+      });
+    },
+    async settleOffsetZeroRearms(input) {
+      const where = (keys: readonly TranscriptRowIdentity[]) => ({
+        AND: [
+          offsetZeroRearmWhere(input.computeTargetId),
+          {
+            OR: keys.map((key) => ({
+              externalSessionId: key.externalSessionId,
+              fileKey: key.fileKey,
+            })),
+          },
+        ],
+      });
+      const requeued =
+        input.present.length === 0
+          ? 0
+          : (
+              await prisma.write((client) =>
+                client.transcriptSyncState.updateMany({
+                  where: where(input.present),
+                  data: {
+                    ...revivedRowData(input.now),
+                    archiveRearmOwed: false,
+                  },
+                })
+              )
+            ).count;
+      const cleared =
+        input.absent.length === 0
+          ? 0
+          : (
+              await prisma.write((client) =>
+                client.transcriptSyncState.updateMany({
+                  where: where(input.absent),
+                  data: { archiveRearmOwed: false },
+                })
+              )
+            ).count;
+      return { requeued, cleared };
+    },
   };
 }
 
 /**
- * A row the lane give-up paused for `computeTargetId`: acked `dead` because the
- * environment was, by that target's cloud.
+ * ISS-14763: rows owed the one-shot upgrade re-arm (marked by migration
+ * `20261126000520_iss14763_rearm_frozen_archives`) whose stuck state belongs
+ * to the current compute target. A row a different target's cloud answered for
+ * stays owed until that target is current again or a settle spends the flag
+ * (`CLEARED_ARCHIVE_REARM` in `transcript-sync-settle.ts`); an unattributed one re-arms
+ * under whichever target is current, erring toward re-arming the same way
+ * `strandedCloudAckWhere` does.
+ */
+function owedArchiveRearmWhere(
+  computeTargetId: string
+): Prisma.TranscriptSyncStateWhereInput {
+  return {
+    archiveRearmOwed: true,
+    OR: [
+      {
+        status: TranscriptSyncStatus.Dead,
+        terminalSkipComputeTargetId: computeTargetId,
+      },
+      { status: TranscriptSyncStatus.Dead, terminalSkipComputeTargetId: null },
+      {
+        status: TranscriptSyncStatus.Idle,
+        cloudUploadedComputeTargetId: computeTargetId,
+      },
+      { status: TranscriptSyncStatus.Idle, cloudUploadedComputeTargetId: null },
+    ],
+  };
+}
+
+function legacyLineCapRearmWhere(
+  computeTargetId: string
+): Prisma.TranscriptSyncStateWhereInput {
+  return {
+    status: TranscriptSyncStatus.Dead,
+    lastError: {
+      startsWith:
+        "skipped: redacted transcript line exceeds maximum byte length",
+    },
+    OR: [
+      { archiveOwedCause: null },
+      { archiveOwedCause: TranscriptArchiveOwedCause.LineOverCap },
+    ],
+    AND: [
+      {
+        OR: [
+          { terminalSkipComputeTargetId: computeTargetId },
+          { terminalSkipComputeTargetId: null },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Idle at offset 0: the shape clause 3 of migration
+ * `20261126000520_iss14763_rearm_frozen_archives` flags.
+ */
+const OFFSET_ZERO_IDLE_WHERE = {
+  status: TranscriptSyncStatus.Idle,
+  syncedByteOffset: 0,
+} as const satisfies Prisma.TranscriptSyncStateWhereInput;
+
+/** Owed rows of that shape, under {@link owedArchiveRearmWhere}'s scope. */
+function offsetZeroRearmWhere(
+  computeTargetId: string
+): Prisma.TranscriptSyncStateWhereInput {
+  return {
+    AND: [owedArchiveRearmWhere(computeTargetId), OFFSET_ZERO_IDLE_WHERE],
+  };
+}
+
+/**
+ * A row the lane give-up paused for `computeTargetId`: `dead` on
+ * `environment_unavailable` under that target, whose cloud answered the
+ * terminal skip (`skipped`, or `uploaded` behind this file, ISS-14763).
  */
 function pausedOnEnvironmentWhere(
   computeTargetId: string
@@ -133,17 +318,6 @@ function pausedOnEnvironmentWhere(
   };
 }
 
-/**
- * ISS-9884: the rows an upload under `computeTargetId` may take — the ready
- * read's half of a revived pause's upload scope. A row with no recorded target
- * is open to every target: a normal queued row, and a pause from before 0093,
- * which no door revives. A row carrying one is open only to that target, and a
- * queued or failed row carries one only as the scope its revival kept. `null`,
- * no live target, is open only to unscoped rows.
- *
- * Filtered in the query rather than after it, so rows owed to another target
- * can never fill a ready batch ahead of this target's own work.
- */
 export function uploadScopeWhere(
   computeTargetId: string | null
 ): Prisma.TranscriptSyncStateWhereInput {
@@ -158,7 +332,6 @@ export function uploadScopeWhere(
   };
 }
 
-/** The upload claim's half of {@link uploadScopeWhere}, over a row already read. */
 export function isOpenToComputeTarget(
   recordedComputeTargetId: string | null,
   computeTargetId: string
@@ -169,25 +342,16 @@ export function isOpenToComputeTarget(
   );
 }
 
-/** The terminal-skip pair as a row read carries it. */
 export type TerminalSkipPair = {
   terminalSkipReason: string | null;
   terminalSkipComputeTargetId: string | null;
 };
 
-/** The columns {@link isAttributedEnvironmentPause} reads, beside another select. */
 export const TERMINAL_SKIP_PAIR_SELECT = {
   terminalSkipReason: true,
   terminalSkipComputeTargetId: true,
 } as const satisfies Record<keyof TerminalSkipPair, true>;
 
-/**
- * ISS-9884: {@link pausedOnEnvironmentWhere} over a row already read, for ANY
- * recorded target: a pause only that target's recovery door may end. The observe
- * planner reads it so a compute-target switch, which rewrites the cursor but is
- * no evidence about the environment, leaves such a row dead with its pair intact
- * rather than re-queuing it unscoped under whichever target observed it.
- */
 export function isAttributedEnvironmentPause(
   status: string | undefined,
   pair: TerminalSkipPair | null
@@ -197,4 +361,21 @@ export function isAttributedEnvironmentPause(
     pair?.terminalSkipReason === TranscriptSkipReason.EnvironmentUnavailable &&
     pair.terminalSkipComputeTargetId != null
   );
+}
+/** Rows per offset-0 candidate page: one stat each, then two bounded writes. */
+const OFFSET_ZERO_REARM_PAGE = 50;
+
+/** Rows after `after` in (externalSessionId, fileKey) order. */
+function keysetAfter(
+  after: TranscriptRowIdentity
+): Prisma.TranscriptSyncStateWhereInput {
+  return {
+    OR: [
+      { externalSessionId: { gt: after.externalSessionId } },
+      {
+        externalSessionId: after.externalSessionId,
+        fileKey: { gt: after.fileKey },
+      },
+    ],
+  };
 }

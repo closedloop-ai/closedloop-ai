@@ -22,19 +22,14 @@ test("unwrapApiEnvelope returns the raw data payload for an object envelope", ()
 });
 
 test("unwrapApiEnvelope preserves an array data payload", () => {
-  // The distinguishing property from unwrapApiResultData: array/primitive data
-  // survives so a downstream `z.array(...)` schema sees the real shape. The
-  // desktop GitHub cloud-hydration client relies on this for /repositories.
   const data = [{ id: "1" }, { id: "2" }];
   assert.deepEqual(unwrapApiEnvelope({ success: true, data }), data);
-  // Contrast: the record-returning helper coerces the array to {}.
   assert.deepEqual(unwrapApiResultData({ success: true, data }), {});
 });
 
 test("unwrapApiEnvelope returns the body unchanged when it is not an envelope", () => {
   const notEnvelope = { connected: false };
   assert.equal(unwrapApiEnvelope(notEnvelope), notEnvelope);
-  // `success` present but not literal true ⇒ not an envelope, body passes through.
   const failureBody = { success: false, data: 1 };
   assert.equal(unwrapApiEnvelope(failureBody), failureBody);
 });
@@ -118,12 +113,6 @@ test("fetchSessionJson returns null without fetching when the origin is missing"
   assert.equal(calls.length, 0);
 });
 
-/**
- * ISS-8749: the shared session-fetch seam stamps the published attribution on
- * every first-party cloud read, and stamps nothing when nothing is published.
- * Both cases run through the same helper, so a client that always sent a
- * placeholder would fail the second.
- */
 test("fetchSessionJson stamps the published Desktop attribution", async () => {
   resetDesktopClientAttribution();
   setDesktopClientAttributionResolver(() => ({
@@ -203,7 +192,6 @@ test("postSessionJson stamps the published Desktop attribution", async () => {
 
   const headers = calls[0]?.init.headers as Record<string, string>;
   assert.equal(headers[DesktopClientAttributionHeader.ClientVersion], "2.0.0");
-  // Only what was published: a half-published attribution stays half-sent.
   assert.equal(
     Object.hasOwn(headers, DesktopClientAttributionHeader.InstallationId),
     false
@@ -316,18 +304,6 @@ test("sendSessionClApiRequest invalidates only the rejected access token on 401"
   assert.deepEqual(accessInvalidations, ["session-token"]);
 });
 
-/**
- * The ISS-8749 boot regression, as behavior.
- *
- * The first cut published a VALUE, calling `host.getNodeUuidForTelemetry()`
- * during composition — but `nodeUuidStore` is assigned from that composition
- * function's own return value, so it threw `Cannot read properties of
- * undefined` and desktop startup died before any window appeared (12 e2e specs,
- * `desktop-build`, `desktop`, and `a11y` all red on one cause). Deferring the
- * read fixes the boot; making the resolver TOTAL is what keeps a later failure
- * — a disposed host during shutdown, a store not yet ready — from turning a
- * telemetry header into a failed cloud request.
- */
 test("a resolver that throws degrades to no headers, not a failed request", async () => {
   resetDesktopClientAttribution();
   setDesktopClientAttributionResolver(() => {

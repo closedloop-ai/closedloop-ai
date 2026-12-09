@@ -8,20 +8,10 @@ import {
   MyTasksCardView,
 } from "../my-tasks-card-view";
 
-/** Any range readout at all — used to assert the footer stays silent. */
 const ANY_RANGE_READOUT = /^Showing /;
-/** The queue-wide total claim the page-scoped readout must NOT make. */
-/**
- * The `DocumentsEmptyState` copy that tells the reader to adjust a filter. On an
- * all-undrawable page there IS no filter, so ISS-4682 must not land here.
- */
 const ADJUST_FILTER_COPY = /adjusting your filter/i;
-/** The ISS-4682 second line, which must not appear on a fully-drawn page. */
 const ANY_ON_THIS_PAGE_NOTE = /^Only \d+ of this page/;
 
-// ISS-4683: the board and the queue-clear state are slots, so this suite stubs
-// them directly rather than mocking modules — the same seam that lets the
-// Storybook canvas render all six states.
 const BOARD_TEST_ID = "kanban";
 const EMPTY_STATE_TEST_ID = "queue-clear";
 
@@ -57,20 +47,13 @@ function renderCardView(
 }
 
 describe("MyTasksCardView pagination (ISS-4576)", () => {
-  // NOTE: the bound that actually stops the crash lives in the page's read
-  // params (`limit: MY_TASKS_PAGE_SIZE`), asserted in the page's own
-  // `utils.test.ts` — this component does no slicing, so a card-count assertion
-  // here would only restate its own prop.
-
   it("states the server's real total, not the page length", () => {
     renderCardView();
 
-    expect(screen.getByText("Showing 1-50 of 137 tasks")).toBeTruthy();
+    expect(screen.getByText("Showing 1-50 of 137 artifacts")).toBeTruthy();
   });
 
   it("anchors the range on the offset the server reports applying", () => {
-    // Page 2 of 3: a client that recomputed `page * pageSize` would agree here,
-    // but the server's offset is what actually produced these rows.
     renderCardView({
       artifacts: cardsOf(50),
       offset: 50,
@@ -78,7 +61,7 @@ describe("MyTasksCardView pagination (ISS-4576)", () => {
       pageCount: 50,
     });
 
-    expect(screen.getByText("Showing 51-100 of 137 tasks")).toBeTruthy();
+    expect(screen.getByText("Showing 51-100 of 137 artifacts")).toBeTruthy();
   });
 
   it("reports a short final page as its real span", () => {
@@ -89,7 +72,7 @@ describe("MyTasksCardView pagination (ISS-4576)", () => {
       pageCount: 37,
     });
 
-    expect(screen.getByText("Showing 101-137 of 137 tasks")).toBeTruthy();
+    expect(screen.getByText("Showing 101-137 of 137 artifacts")).toBeTruthy();
   });
 
   it("exposes page controls when more than one page exists", () => {
@@ -102,32 +85,31 @@ describe("MyTasksCardView pagination (ISS-4576)", () => {
     renderCardView();
 
     expect(screen.getByRole("status").textContent).toContain(
-      "Showing 1-50 of 137 tasks"
+      "Showing 1-50 of 137 artifacts"
     );
   });
 });
 
 describe("MyTasksCardView footer anchor (ISS-4682 item 3)", () => {
   it("keeps the range line and moves the caveat to a second line", () => {
-    // One non-navigable row used to cost the reader BOTH the queue total and
-    // their place in it, while the 1 2 3 buttons stayed beside a sentence that
-    // no longer described a page position.
     renderCardView({ artifacts: cardsOf(49), pageCount: 50 });
 
-    expect(screen.getByText("Showing 1-50 of 137 tasks")).toBeTruthy();
+    expect(screen.getByText("Showing 1-50 of 137 artifacts")).toBeTruthy();
     expect(
-      screen.getByText("Only 49 of this page's 50 tasks are shown.")
+      screen.getByText("Only 49 of this page's 50 artifacts are shown.")
     ).toBeTruthy();
-    // ISS-5280: the superseded ISS-4576 wording must not come back.
     expect(
       screen.queryByText("Showing 49 of 50 tasks on this page")
+    ).toBeNull();
+    expect(
+      screen.queryByText("Showing 49 of 50 artifacts on this page")
     ).toBeNull();
   });
 
   it("adds no caveat line to a page the board drew in full", () => {
     renderCardView({});
 
-    expect(screen.getByText("Showing 1-50 of 137 tasks")).toBeTruthy();
+    expect(screen.getByText("Showing 1-50 of 137 artifacts")).toBeTruthy();
     expect(screen.queryByText(ANY_ON_THIS_PAGE_NOTE)).toBeNull();
   });
 });
@@ -149,7 +131,6 @@ describe("MyTasksCardView empty-vs-no-match (ISS-4576)", () => {
 
     expect(screen.getByText("No items match your filters")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
-    // The queue is NOT clear — 137 tasks exist; saying so would be a lie.
     expect(screen.queryByTestId(EMPTY_STATE_TEST_ID)).toBeNull();
   });
 
@@ -162,15 +143,11 @@ describe("MyTasksCardView empty-vs-no-match (ISS-4576)", () => {
 
 describe("MyTasksCardView all-undrawable page (ISS-4682 item 4)", () => {
   it("names what is actually true instead of blaming an unset filter", () => {
-    // Every row the server sent is non-navigable, so `artifacts` is empty while
-    // `isNarrowed` is false and the queue is not empty.
     renderCardView({ artifacts: [], pageCount: 50 });
 
     expect(screen.getByText(MY_TASKS_UNDRAWABLE_PAGE_TITLE)).toBeTruthy();
     expect(screen.getByText(MY_TASKS_UNDRAWABLE_PAGE_DESCRIPTION)).toBeTruthy();
     expect(screen.queryByText(ADJUST_FILTER_COPY)).toBeNull();
-    // No "Clear filters" — there is no filter to clear, so offering one would
-    // send the reader after a control that changes nothing.
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 
@@ -186,7 +163,7 @@ describe("MyTasksCardView degraded reads (ISS-4576)", () => {
   it("surfaces a retryable error instead of an empty board when the read fails", () => {
     renderCardView({ artifacts: [], isError: true, pageCount: 0, total: 0 });
 
-    expect(screen.getByText("Couldn't load your tasks")).toBeTruthy();
+    expect(screen.getByText("Couldn't load your artifacts")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.queryByTestId(EMPTY_STATE_TEST_ID)).toBeNull();
   });
@@ -198,8 +175,6 @@ describe("MyTasksCardView degraded reads (ISS-4576)", () => {
   });
 
   it("hands the loading and signed-out states to the board", () => {
-    // The board owns both, per its own contract — the view must not invent a
-    // second spinner or a second signed-out message beside it.
     for (const overrides of [
       { isLoading: true },
       { assigneeId: null },
@@ -210,5 +185,29 @@ describe("MyTasksCardView degraded reads (ISS-4576)", () => {
       expect(screen.queryByTestId(EMPTY_STATE_TEST_ID)).toBeNull();
       unmount();
     }
+  });
+});
+
+describe("MyTasksCardView unsettled page (ISS-13467 AC-4, DT-25)", () => {
+  it("shows the readout and a live pager while the page on screen is the page named", () => {
+    renderCardView({ isPageUnsettled: false });
+
+    expect(screen.getByText("Showing 1-50 of 137 artifacts")).toBeTruthy();
+    expect(screen.getByLabelText("Go to next page")).not.toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+  });
+
+  it("locks the pager and withholds the readout while the next page loads", () => {
+    renderCardView({ isPageUnsettled: true });
+
+    const next = screen.getByLabelText("Go to next page");
+    expect(next).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByLabelText("Go to previous page")).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+    expect(screen.getByText(ANY_RANGE_READOUT)).toHaveClass("invisible");
   });
 });

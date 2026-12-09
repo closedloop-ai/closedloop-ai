@@ -34,6 +34,7 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       handler(authContext, request, context.params),
 }));
 
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { GET } from "./route";
 
 const describeIfDb = keys().DATABASE_URL ? describe : describe.skip;
@@ -109,6 +110,7 @@ describeIfDb("Branch activity from a committed tag mutation", () => {
       });
       await db.sessionDetail.create({
         data: {
+          organizationId,
           artifactId: session.id,
           computeTargetId: computeTarget.id,
           externalSessionId: "activity-feed-session",
@@ -176,6 +178,7 @@ describeIfDb("Branch activity from a committed tag mutation", () => {
       },
     ]);
 
+    await drainUntilQuiescent();
     const response = await GET(
       new NextRequest(`http://localhost/branches/${branchId}/activity`),
       { params: Promise.resolve({ id: branchId }) }
@@ -323,6 +326,7 @@ describeIfDb("Branch activity from a committed tag mutation", () => {
         select: { artifactId: true },
       })
     );
+    await drainUntilQuiescent();
     expect((await readBranchActivity(branchId)).status).toBe(404);
 
     await withDb((db) =>
@@ -336,6 +340,7 @@ describeIfDb("Branch activity from a committed tag mutation", () => {
         select: { artifactId: true },
       })
     );
+    await drainUntilQuiescent();
     expect((await readBranchActivity(branchId)).status).toBe(404);
 
     await withDb((db) =>
@@ -345,8 +350,7 @@ describeIfDb("Branch activity from a committed tag mutation", () => {
         select: { artifactId: true },
       })
     );
-    // ISS-11589 (operator ruling, Cosimo Corrigan, 2026-10-09): deletion decides
-    // only whether a branch is active, so a deleted branch is still served.
+    await drainUntilQuiescent();
     expect((await readBranchActivity(branchId)).status).toBe(200);
   });
 });

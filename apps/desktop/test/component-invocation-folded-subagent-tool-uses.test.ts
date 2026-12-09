@@ -1,12 +1,3 @@
-/**
- * ISS-12552: the Codex and OpenCode folds list every subagent tool use twice,
- * in `subagent.toolUses` and in `root.toolUses`, with no `id`. Each call must
- * yield exactly one tool invocation candidate, on the in-process path (shared
- * objects) and across the historical parse worker boundary (the response
- * clamp, which turns an input value holding `undefined` into the truncation
- * marker, then a structured clone and the response schema's re-validation,
- * which builds new objects).
- */
 import "./support/attribution-parse-policy.js";
 import type {
   NormalizedSession,
@@ -177,7 +168,6 @@ describe("folded subagent tool uses yield one candidate per call (ISS-12552)", (
   });
 });
 
-/** The fold's shape: folded calls in the root list and their subagent's list. */
 function codexShapedSession(
   rootToolUses: NormalizedToolUse[]
 ): NormalizedSession {

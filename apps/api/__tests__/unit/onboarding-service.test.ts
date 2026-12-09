@@ -1,10 +1,3 @@
-/**
- * Unit tests for onboardingService.getStatus.
- *
- * Verifies that the checklist does not include a ConnectLinear item and that
- * all six expected checklist items are returned with correct ids.
- */
-
 import {
   afterEach,
   beforeEach,
@@ -15,18 +8,9 @@ import {
   vi,
 } from "vitest";
 
-// Partial, not total: `service.ts` reads the real `GitHubInstallationStatus`
-// enum through `connectedGitHubInstallationWhere`, and a total mock omits it —
-// every case in this file then dies on the import rather than its assertion.
-// Restating the enum values here instead would reintroduce exactly the
-// copy-drift that sharing the predicate removed.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  // Minimal `Prisma.sql` tag stub (mirrors frustration-setting-service.test):
-  // records the static SQL text and the interpolated values so the atomic-write
-  // tests can assert the statement without a live database. Nested `Sql`
-  // fragments are inlined the way the real tag flattens them.
   Prisma: {
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => {
       const isFragment = (
@@ -79,12 +63,6 @@ import {
 import { GITHUB_REPO_SCOPE } from "@/lib/github/github-connection-credential";
 
 const mockWithDb = withDb as unknown as Mock;
-/**
- * ISS-7142 moved the settings write onto `withDb.tx`, so the throw its row-count
- * guard raises actually rolls the statement back instead of reporting a write
- * that already committed. Only the transport moved — every assertion below still
- * pins the same statement shape.
- */
 const mockWithDbTx = (withDb as unknown as { tx: Mock }).tx;
 
 const ORG_ID = "org-1";
@@ -95,22 +73,6 @@ const LEGACY_ORG_DISMISSED_AT = "2026-02-03T04:05:06.789Z";
 const callerFindFirst = vi.fn();
 const gitHubUserConnectionFindUnique = vi.fn();
 
-/**
- * Set up the nine sequential withDb calls that getStatus makes:
- *   1. organization.findUnique (org settings)
- *   2. team.count
- *   3. project.count
- *   4. computeTarget.findFirst (ISS-5490 — desktop install signal)
- *   5. gitHubInstallation.findFirst
- *   6. googleIntegration.findUnique
- *   7. user.count
- *   8. user.findFirst (ISS-5991 — the caller's own dismissal timestamp, org-scoped)
- *   9. onboardingAttempt.findFirst (ISS-10988 — the caller's own guided run)
- *
- * The mocks are positional, so a call added to the service's `Promise.all` has
- * to be added here at the same index or every later stub answers the wrong
- * query.
- */
 function mockGetStatusCalls({
   org = { settings: {} },
   teamCount = 0,
@@ -160,10 +122,6 @@ function mockGetStatusCalls({
         },
       })
     )
-    // `resolveGitHubDataConnectionStatus` with `hasActiveInstallation: false`
-    // reads only the caller's own grant, so this double carries just that
-    // delegate — a `gitHubInstallation` delegate here would go uncalled and
-    // hide a regression that re-added the duplicate installation query.
     .mockImplementationOnce((fn: (db: unknown) => unknown) =>
       fn({
         gitHubUserConnection: {
@@ -206,10 +164,6 @@ describe("onboardingService.getStatus", () => {
     expect(ids).not.toContain("CONNECT_LINEAR");
   });
 
-  // ISS-5490: DownloadDesktop sits between the project and GitHub rows, where
-  // the wizard used to ask for it. The client hides it unless the wizard-trim
-  // flag is on, so the service returning it unconditionally is what lets one
-  // response serve both rollout states.
   it("returns exactly the six expected checklist items in order", async () => {
     mockGetStatusCalls();
 
@@ -271,12 +225,6 @@ describe("onboardingService.getStatus", () => {
   });
 
   it("marks ConnectGitHub complete on the caller's own grant with no installation", async () => {
-    // ISS-11246. This row's only control is a Settings link to the personal
-    // sign-in methods panel, which authorizes a PERSONAL grant and never the
-    // org App install — so an installation-only answer left the row permanently
-    // unticked for a reader who had already done what it asked. It now folds
-    // through the same `isOnboardingGitHubConnected` the guided snapshot uses,
-    // which is what keeps the two surfaces answering identically.
     mockGetStatusCalls({
       githubInstallation: null,
       githubUserConnection: { revokedAt: null, scopes: [GITHUB_REPO_SCOPE] },
@@ -288,8 +236,6 @@ describe("onboardingService.getStatus", () => {
       (c) => c.id === ChecklistItemId.ConnectGitHub
     );
     expect(item?.completed).toBe(true);
-    // Scoped to the CALLER, which is what stops one member's grant finishing
-    // the row for the whole org.
     expect(gitHubUserConnectionFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -363,7 +309,6 @@ describe("onboardingService.getStatus", () => {
   });
 });
 
-// ISS-5991: dismissal is the caller's, not the organization's.
 describe("onboardingService checklist dismissal is per-user", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -423,8 +368,6 @@ describe("onboardingService checklist dismissal is per-user", () => {
     expect(status.checklistDismissed).toBe(true);
   });
 
-  // The tenant guard belongs in the query, not in the caller: a userId that does
-  // not belong to organizationId must match no row.
   it("scopes both the dismissal write and the status read to the caller's organization", async () => {
     const userUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     mockWithDb.mockImplementationOnce((fn: (db: unknown) => unknown) =>
@@ -471,23 +414,6 @@ describe("onboardingService checklist dismissal is per-user", () => {
   });
 });
 
-/**
- * ISS-7092: `completeWizard`'s organization write is a SINGLE atomic statement.
- *
- * This block supersedes the ISS-7081 one, which asserted the `select` and the
- * returned columns of a Prisma `update` that this change deletes outright. That
- * ticket's contract — the settings write must not read or return a credential
- * column — is not weakened here, it is strengthened: the write now reads no
- * columns at all and returns none, and the first two cases assert exactly that
- * against the new shape. Its third case (the merged wizard state actually
- * persists) moved to the integration suite, where a real Postgres evaluates the
- * `jsonb_set` rather than a hand-written stub of it.
- *
- * The persistence and concurrency proofs deliberately do NOT live here: a mock
- * cannot execute `jsonb_set`, so a unit test asserting it would only be checking
- * a simulation of Postgres. See
- * `__tests__/integration/onboarding-complete-wizard-settings-race.integration.test.ts`.
- */
 describe("onboardingService.completeWizard writes settings atomically", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -497,8 +423,6 @@ describe("onboardingService.completeWizard writes settings atomically", () => {
     const executeRaw = vi.fn((_statement: RenderedSqlStatement) =>
       Promise.resolve(rowsUpdated)
     );
-    // Present so a regression back to read-modify-write is observable: the
-    // atomic path must never read the settings blob first.
     const organization = createModelDouble([
       {
         id: ORG_ID,
@@ -517,11 +441,6 @@ describe("onboardingService.completeWizard writes settings atomically", () => {
 
     await onboardingService.completeWizard(ORG_ID, USER_ID);
 
-    // ISS-7142, asserted on the TRANSPORT rather than the thrown message: the
-    // shared writer's not-found string is byte-identical to the one this
-    // service threw privately before that change, so a message assertion stays
-    // green against a write that never enters a transaction — and the `> 1`
-    // branch is a refusal only because the throw rolls the statement back.
     expect(mockWithDbTx).toHaveBeenCalledOnce();
     expect(executeRaw).toHaveBeenCalledTimes(SETTINGS_WRITE_STATEMENT_COUNT);
   });
@@ -532,9 +451,6 @@ describe("onboardingService.completeWizard writes settings atomically", () => {
     await onboardingService.completeWizard(ORG_ID, USER_ID);
 
     expect(executeRaw).toHaveBeenCalledTimes(SETTINGS_WRITE_STATEMENT_COUNT);
-    // ISS-7157: the second statement is the post-lock `updated_at` re-stamp.
-    // Asserting its shape, not just the count, is what makes the count mean
-    // something — a stray extra settings write would satisfy a bare `2`.
     const { settings, stamp } = organizationSettingsWriteStatements(
       executeRaw.mock.calls
     );
@@ -544,8 +460,6 @@ describe("onboardingService.completeWizard writes settings atomically", () => {
     expect(renderedWhereClause(stamp)).toBe(
       `"id" = ${JSON.stringify(ORG_ID)}::uuid`
     );
-    // No read of the blob, so no credential column can be returned by the
-    // write path, and no read-then-write window exists for a racing writer.
     expect(organization.findUnique).not.toHaveBeenCalled();
     expect(organization.update).not.toHaveBeenCalled();
   });
@@ -559,17 +473,8 @@ describe("onboardingService.completeWizard writes settings atomically", () => {
     expect(statement.text).toContain("jsonb_set");
     expect(statement.text).toContain('UPDATE "organizations"');
     expect(statement.values).toContain(ONBOARDING_SETTINGS_KEY);
-    // ISS-7122: predicate text AND the bound id together, as the WHOLE clause.
-    // This replaces a bare `values).toContain(ORG_ID)` — which only proved the
-    // id reached the statement SOMEWHERE, and stayed green under every widening
-    // of the predicate, including one that dropped the equality outright.
     expect(renderedWhereClause(statement)).toBe('"id" = "org-1"::uuid');
     expect(statement.text).not.toContain("RETURNING");
-    // The patch target is the LIVE column, not a fresh object. Without this,
-    // rewriting the `COALESCE("settings", …)` base as a bare `'{}'::jsonb`
-    // wipes every sibling settings key and the rest of this block stays green
-    // — the integration suite catches it, but that is a slower signal, and no
-    // assertion here can observe what Postgres does with the statement.
     expect(statement.text).toContain('COALESCE("settings"');
   });
 
@@ -593,7 +498,6 @@ describe("onboardingService.completeWizard writes settings atomically", () => {
       createdTeamId: "team-9",
       createdProjectId: "project-9",
     });
-    // Merged into the existing object, not substituted for it.
     expect(statement.text).toContain("||");
   });
 

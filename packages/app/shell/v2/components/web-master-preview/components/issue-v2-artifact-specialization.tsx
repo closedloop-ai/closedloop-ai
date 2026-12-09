@@ -26,7 +26,6 @@ import { RichTextEditor, type TiptapEditor } from "@repo/rich-text";
 import { RichTextToolbar } from "@repo/rich-text/rich-text-toolbar";
 import {
   ArrowUpRightIcon,
-  CalendarRangeIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   CircleDotIcon,
@@ -150,12 +149,6 @@ export function IssueV2ArtifactCanvas({
                 meta="Source requirements"
               />
             </ActivityEvent>
-            <ActivityEvent
-              actor="Pascoe Birchall"
-              date="Aug 4 · 10:03 AM"
-              icon={CalendarRangeIcon}
-              title="added the issue to the August strategic sprint"
-            />
             <ActivityEvent
               actor="Ottilie Eastwick"
               date="Aug 5 · 2:18 PM"

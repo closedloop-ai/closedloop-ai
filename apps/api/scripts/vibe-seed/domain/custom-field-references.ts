@@ -6,21 +6,13 @@ import {
 } from "@repo/api/src/types/custom-field";
 import type { Prisma } from "@repo/database";
 import { customFieldValuesService } from "@/app/custom-fields/values-service";
+import { seedCustomFieldValueId } from "../core/seed-ids";
 import type { VibeSeedContext } from "../stage";
-
-/**
- * ISS-12017: values for the org's REFERENCE and REFERENCE_MULTI document
- * fields, written through `customFieldValuesService.setValueForEntity`, the
- * PUT custom-field value path, which validates each target and replaces the
- * `custom_field_value_references` rows. The same targets are chosen every run,
- * so a re-run rewrites identical rows.
- */
 
 const OWNER_DOCUMENT_COUNT = 8;
 const CANDIDATE_TARGET_LIMIT = 12;
 const MULTI_REFERENCE_WIDTH = 2;
 
-/** The artifact population each reference source admits, as a query filter. */
 const TARGET_FILTER: Record<ReferenceTargetSource, Prisma.ArtifactWhereInput> =
   {
     [ReferenceTargetSource.Artifact]: {
@@ -91,7 +83,8 @@ export async function seedCustomFieldReferences(
         CustomFieldEntityType.Document,
         owner.id,
         context.organizationId,
-        referenceValue(field, candidates, index)
+        referenceValue(field, candidates, index),
+        seedCustomFieldValueId(context.organizationId, field.id, owner.id)
       );
       written += 1;
     }
@@ -99,7 +92,6 @@ export async function seedCustomFieldReferences(
   context.log(`custom field references: ${written} value(s) written`);
 }
 
-/** Each source's newest targets, interleaved so a mixed field references every kind. */
 async function readCandidateTargets(
   context: VibeSeedContext,
   field: ReferenceField

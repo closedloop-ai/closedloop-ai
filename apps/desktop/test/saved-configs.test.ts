@@ -68,7 +68,6 @@ function registerProfileHandlers(
     encryptionAvailable?: boolean;
     cancelReasons?: string[];
     restarts?: { count: number };
-    seededSandboxes?: string[];
   } = {}
 ): Map<string, IpcHandler> {
   const handlers = new Map<string, IpcHandler>();
@@ -91,33 +90,25 @@ function registerProfileHandlers(
       },
       onActiveConfigDeleted: () => {},
       onConfigDeleted: () => {},
-      restartCloudSocket: () => {
+      restartCloudRegistration: () => {
         if (options.restarts) {
           options.restarts.count += 1;
         }
       },
       isEncryptionAvailable: () => options.encryptionAvailable ?? true,
-      seedReposConfig: (sandboxBaseDirectory) => {
-        options.seededSandboxes?.push(sandboxBaseDirectory);
-        return Promise.resolve();
-      },
     }
   );
   return handlers;
 }
 
-// --- saveConfig ---
-
-test("saveConfig captures current relayOrigin, apiOrigin, webAppOrigin", () => {
+test("saveConfig captures current apiOrigin, webAppOrigin", () => {
   const tmpDir = makeTempDir("saved-configs-save-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
   const config = store.saveConfig("my-config");
 
-  assert.equal(config.relayOrigin, "https://relay.test");
   assert.equal(config.apiOrigin, "https://api.test");
   assert.equal(config.webAppOrigin, "https://app.test");
   assert.equal(config.name, "my-config");
@@ -129,12 +120,10 @@ test("saveConfig can capture explicit profile connection settings", () => {
   const store = makeSettings(tmpDir);
 
   const config = store.saveConfig("custom-gateway", {
-    relayOrigin: "http://localhost:3020/socket",
     apiOrigin: "http://localhost:3002/v1",
     webAppOrigin: "http://localhost:3000/settings",
   });
 
-  assert.equal(config.relayOrigin, "http://localhost:3020");
   assert.equal(config.apiOrigin, "http://localhost:3002");
   assert.equal(config.webAppOrigin, "http://localhost:3000");
 });
@@ -142,7 +131,6 @@ test("saveConfig can capture explicit profile connection settings", () => {
 test("saveConfig two consecutive saves produce distinct IDs", () => {
   const tmpDir = makeTempDir("saved-configs-ids-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
@@ -170,7 +158,6 @@ test("saveConfig with name longer than 200 chars throws", () => {
 test("saveConfig rejects duplicate name (case-insensitive, trimmed)", () => {
   const tmpDir = makeTempDir("saved-configs-dup-name-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
@@ -185,30 +172,20 @@ test("saveConfig rejects duplicate name (case-insensitive, trimmed)", () => {
 test("findConfigByOrigins returns the matching config or null", () => {
   const tmpDir = makeTempDir("saved-configs-find-origins-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
   const prod = store.saveConfig("Production");
 
-  store.setRelayOrigin("https://relay.staging.test");
   store.setApiOrigin("https://api.staging.test");
   store.setWebAppOrigin("https://app.staging.test");
   store.saveConfig("Staging");
 
   assert.equal(
-    store.findConfigByOrigins(
-      "https://relay.test",
-      "https://api.test",
-      "https://app.test"
-    )?.id,
+    store.findConfigByOrigins("https://api.test", "https://app.test")?.id,
     prod.id
   );
   assert.equal(
-    store.findConfigByOrigins(
-      "https://relay.test",
-      "https://api.test",
-      "https://different.test"
-    ),
+    store.findConfigByOrigins("https://api.test", "https://different.test"),
     null
   );
 });
@@ -216,14 +193,12 @@ test("findConfigByOrigins returns the matching config or null", () => {
 test("ensureActiveConfigForCurrentOrigins creates and activates a default profile", () => {
   const tmpDir = makeTempDir("saved-configs-ensure-active-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.dev.test");
   store.setApiOrigin("https://api.dev.test");
   store.setWebAppOrigin("https://app.dev.test");
 
   const config = store.ensureActiveConfigForCurrentOrigins("Default");
 
   assert.equal(config.name, "Default");
-  assert.equal(config.relayOrigin, "https://relay.dev.test");
   assert.equal(config.apiOrigin, "https://api.dev.test");
   assert.equal(config.webAppOrigin, "https://app.dev.test");
   assert.equal(store.getActiveConfigId(), config.id);
@@ -233,19 +208,16 @@ test("ensureActiveConfigForCurrentOrigins creates and activates a default profil
 test("ensureActiveConfigForCurrentOrigins syncs origins onto the active profile", () => {
   const tmpDir = makeTempDir("saved-configs-ensure-active-origins-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.old.test");
   store.setApiOrigin("https://api.old.test");
   store.setWebAppOrigin("https://app.old.test");
   const existing = store.saveConfig("Development");
   store.applyConfig(existing.id);
-  store.setRelayOrigin("https://relay.new.test");
   store.setApiOrigin("https://api.new.test");
   store.setWebAppOrigin("https://app.new.test");
 
   const config = store.ensureActiveConfigForCurrentOrigins("Default");
 
   assert.equal(config.id, existing.id);
-  assert.equal(config.relayOrigin, "https://relay.new.test");
   assert.equal(config.apiOrigin, "https://api.new.test");
   assert.equal(config.webAppOrigin, "https://app.new.test");
   assert.equal(store.listConfigs().length, 1);
@@ -254,7 +226,6 @@ test("ensureActiveConfigForCurrentOrigins syncs origins onto the active profile"
 test("ensureActiveConfigForCurrentOrigins reuses a matching saved profile", () => {
   const tmpDir = makeTempDir("saved-configs-ensure-reuse-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.dev.test");
   store.setApiOrigin("https://api.dev.test");
   store.setWebAppOrigin("https://app.dev.test");
   const existing = store.saveConfig("Development");
@@ -270,11 +241,9 @@ test("ensureActiveConfigForCurrentOrigins reuses a matching saved profile", () =
 test("ensureActiveConfigForCurrentOrigins chooses an available default name", () => {
   const tmpDir = makeTempDir("saved-configs-ensure-name-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.one.test");
   store.setApiOrigin("https://api.one.test");
   store.setWebAppOrigin("https://app.one.test");
   store.saveConfig("Default");
-  store.setRelayOrigin("https://relay.two.test");
   store.setApiOrigin("https://api.two.test");
   store.setWebAppOrigin("https://app.two.test");
 
@@ -285,12 +254,9 @@ test("ensureActiveConfigForCurrentOrigins chooses an available default name", ()
   assert.equal(store.listConfigs().length, 2);
 });
 
-// --- listConfigs ---
-
 test("listConfigs returns configs in insertion order", () => {
   const tmpDir = makeTempDir("saved-configs-list-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
@@ -305,12 +271,9 @@ test("listConfigs returns configs in insertion order", () => {
   assert.equal(configs[2].name, "C");
 });
 
-// --- deleteConfig ---
-
 test("deleteConfig non-active case returns wasActive: false and removes from listConfigs", () => {
   const tmpDir = makeTempDir("saved-configs-delete-non-active-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
@@ -325,7 +288,6 @@ test("deleteConfig non-active case returns wasActive: false and removes from lis
 test("deleteConfig active case returns wasActive: true and clears activeConfigId", () => {
   const tmpDir = makeTempDir("saved-configs-delete-active-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
@@ -338,8 +300,6 @@ test("deleteConfig active case returns wasActive: true and clears activeConfigId
   assert.equal(result.wasActive, true);
   assert.equal(store.getActiveConfigId(), null);
   assert.equal(store.listConfigs().length, 0);
-  // Note: origin reset on active-config delete is done by the IPC handler (app.ts),
-  // not by the data-layer deleteConfig method.
 });
 
 test("deleteConfig with unknown id returns wasActive: false without throwing", () => {
@@ -354,7 +314,6 @@ test("deleteConfig with unknown id returns wasActive: false without throwing", (
 test("isGatewayIdReferenced preserves shared saved or active legacy gateway keys", () => {
   const tmpDir = makeTempDir("saved-configs-gateway-reference-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
   const first = store.saveConfig("first");
@@ -382,20 +341,16 @@ test("isGatewayIdReferenced preserves shared saved or active legacy gateway keys
   );
 });
 
-// --- renameConfig ---
-
 test("renameConfig persists to disk and preserves id", () => {
   const tmpDir = makeTempDir("saved-configs-rename-");
   const storeName = "rename-settings";
   const store = makeSettings(tmpDir, storeName);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
   const config = store.saveConfig("original");
   store.renameConfig(config.id, "renamed");
 
-  // Reconstruct store from same tmpDir to verify disk persistence
   const store2 = makeSettings(tmpDir, storeName);
   const configs = store2.listConfigs();
   assert.equal(configs.length, 1);
@@ -417,7 +372,6 @@ test("renameConfig with unknown id throws error containing 'Config not found'", 
 test("renameConfig rejects a name already used by another config (case-insensitive)", () => {
   const tmpDir = makeTempDir("saved-configs-rename-dup-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
@@ -428,7 +382,6 @@ test("renameConfig rejects a name already used by another config (case-insensiti
     () => store.renameConfig(b.id, "production"),
     /already exists/i
   );
-  // Renaming to its own name (even different case / whitespace) is allowed
   store.renameConfig(a.id, "  Production  ");
   assert.equal(
     store.listConfigs().find((c) => c.id === a.id)?.name,
@@ -440,44 +393,35 @@ test("updateConfigConnection persists selected profile endpoints and name", () =
   const tmpDir = makeTempDir("saved-configs-update-connection-");
   const storeName = "connection-settings";
   const store = makeSettings(tmpDir, storeName);
-  store.setRelayOrigin("https://relay.old.test");
   store.setApiOrigin("https://api.old.test");
   store.setWebAppOrigin("https://app.old.test");
   const config = store.saveConfig("Old");
 
   const updated = store.updateConfigConnection(config.id, {
     name: "Local",
-    relayOrigin: "http://localhost:3020/socket",
     apiOrigin: "http://localhost:3002/v1",
     webAppOrigin: "http://localhost:3000/settings",
   });
 
   assert.equal(updated.name, "Local");
-  assert.equal(updated.relayOrigin, "http://localhost:3020");
   assert.equal(updated.apiOrigin, "http://localhost:3002");
   assert.equal(updated.webAppOrigin, "http://localhost:3000");
   const rehydratedConfig = makeSettings(tmpDir, storeName)
     .listConfigs()
     .find((c) => c.id === config.id);
   assert.equal(rehydratedConfig?.name, "Local");
-  assert.equal(rehydratedConfig?.relayOrigin, "http://localhost:3020");
   assert.equal(rehydratedConfig?.apiOrigin, "http://localhost:3002");
   assert.equal(rehydratedConfig?.webAppOrigin, "http://localhost:3000");
 });
 
-// --- applyConfig ---
-
 test("applyConfig returns config, sets activeConfigId, and updates store origins", () => {
   const tmpDir = makeTempDir("saved-configs-apply-");
   const store = makeSettings(tmpDir);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
 
   const config = store.saveConfig("apply-test");
 
-  // Change current origins before applying
-  store.setRelayOrigin("https://other-relay.test");
   store.setApiOrigin("https://other-api.test");
   store.setWebAppOrigin("https://other-app.test");
 
@@ -485,7 +429,6 @@ test("applyConfig returns config, sets activeConfigId, and updates store origins
 
   assert.equal(applied.id, config.id);
   assert.equal(store.getActiveConfigId(), config.id);
-  assert.equal(store.getRelayOrigin(), "https://relay.test");
   assert.equal(store.getApiOrigin(), "https://api.test");
   assert.equal(store.getWebAppOrigin(), "https://app.test");
 });
@@ -500,15 +443,12 @@ test("applyConfig with unknown id throws error containing 'Config not found'", (
   );
 });
 
-// --- migration: fresh install initializes savedConfigs and activeConfigId ---
-
 test("migration: fresh install initializes savedConfigs to [] and activeConfigId to null", () => {
   const tmpDir = makeTempDir("saved-configs-migration-");
   const storeName = "migration-fresh";
-  // Seed a file with no savedConfigs/activeConfigId (simulates pre-feature install)
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
-    JSON.stringify({ relayOrigin: "https://relay.example.test" })
+    JSON.stringify({ webAppOrigin: "https://app.example.test" })
   );
 
   const store = makeSettings(tmpDir, storeName);
@@ -545,7 +485,6 @@ test("migration: malformed savedConfig entries are dropped", () => {
         {
           id: "00000000-0000-4000-8000-000000000001",
           name: "valid",
-          relayOrigin: "https://relay.test",
           apiOrigin: "https://api.test",
           webAppOrigin: "https://app.test",
         },
@@ -572,7 +511,6 @@ test("migration: saved configs without managed identity are treated as USER_CREA
         {
           id: "00000000-0000-4000-8000-000000000001",
           name: "legacy",
-          relayOrigin: "https://relay.test",
           apiOrigin: "https://api.test",
           webAppOrigin: "https://app.test",
           apiKeySource: "DESKTOP_MANAGED",
@@ -592,7 +530,6 @@ test("ensureConfigGatewayId creates isolated persisted gateway identities", () =
   const tmpDir = makeTempDir("saved-configs-gateway-id-");
   const storeName = "gateway-id-settings";
   const store = makeSettings(tmpDir, storeName);
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
   const first = store.saveConfig("first");
@@ -620,31 +557,25 @@ test("updateActiveConfigOrigins persists trusted origins on the active profile",
   const tmpDir = makeTempDir("saved-configs-active-origins-");
   const storeName = "active-origins-settings";
   const store = makeSettings(tmpDir, storeName);
-  store.setRelayOrigin("https://relay.old.test");
   store.setApiOrigin("https://api.old.test");
   store.setWebAppOrigin("https://app.old.test");
   const config = store.saveConfig("Dev");
   store.applyConfig(config.id);
 
   const updated = store.updateActiveConfigOrigins({
-    relayOrigin: "http://localhost:3020/socket",
     apiOrigin: "http://localhost:3002/v1",
     webAppOrigin: "http://localhost:3000/settings",
   });
 
-  assert.equal(updated?.relayOrigin, "http://localhost:3020");
   assert.equal(updated?.apiOrigin, "http://localhost:3002");
   assert.equal(updated?.webAppOrigin, "http://localhost:3000");
   const rehydrated = makeSettings(tmpDir, storeName);
   const rehydratedConfig = rehydrated
     .listConfigs()
     .find((c) => c.id === config.id);
-  assert.equal(rehydratedConfig?.relayOrigin, "http://localhost:3020");
   assert.equal(rehydratedConfig?.apiOrigin, "http://localhost:3002");
   assert.equal(rehydratedConfig?.webAppOrigin, "http://localhost:3000");
 });
-
-// --- ApiKeyStore profile key methods ---
 
 test("ApiKeyStore.saveProfileKey/getProfileKey/deleteProfileKey roundtrip", () => {
   const tmpDir = makeTempDir("saved-configs-apikey-");
@@ -738,7 +669,6 @@ test("ApiKeyStore.deleteProfileKey is a no-op for unknown profileId", () => {
   const tmpDir = makeTempDir("saved-configs-apikey-noop-");
   const apiKeyStore = makeApiKeyStore(tmpDir);
 
-  // Should not throw
   apiKeyStore.deleteProfileKey("nonexistent-id");
   assert.equal(apiKeyStore.getProfileKey("nonexistent-id"), null);
 });
@@ -757,8 +687,6 @@ test("ApiKeyStore profile keys are isolated per profileId", () => {
   assert.equal(apiKeyStore.getProfileKey("profile-A"), null);
   assert.equal(apiKeyStore.getProfileKey("profile-B"), "key-for-B");
 });
-
-// --- profile config IPC registrar ---
 
 test("profile config IPC registrar exposes the expected channels", () => {
   const tmpDir = makeTempDir("profile-ipc-channels-");
@@ -794,7 +722,6 @@ test("profile update IPC rejects invalid profile API keys before persisting", ()
   const tmpDir = makeTempDir("profile-ipc-invalid-update-key-");
   const settingsStore = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
-  settingsStore.setRelayOrigin("https://relay.test");
   settingsStore.setApiOrigin("https://api.test");
   settingsStore.setWebAppOrigin("https://app.test");
   const config = settingsStore.saveConfig("Existing");
@@ -841,7 +768,6 @@ test("profile update IPC rejects unavailable encryption before mutating profile"
   const settingsStore = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
   const config = settingsStore.saveConfig("Existing", {
-    relayOrigin: "https://relay.original.test",
     apiOrigin: "https://api.original.test",
     webAppOrigin: "https://app.original.test",
   });
@@ -856,7 +782,6 @@ test("profile update IPC rejects unavailable encryption before mutating profile"
       saveConfig(null, {
         id: config.id,
         name: "Renamed",
-        relayOrigin: "https://relay.changed.test",
         apiKey: "sk_live_profile_key",
       }),
     /safeStorage is not available/
@@ -870,14 +795,12 @@ test("profile update IPC leaves inactive profile runtime fields unchanged", () =
   const settingsStore = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
   const active = settingsStore.saveConfig("Active", {
-    relayOrigin: "https://relay.active.test",
     apiOrigin: "https://api.active.test",
     webAppOrigin: "https://app.active.test",
     gatewayPort: 1111,
     computeTarget: "active-target",
   });
   const inactive = settingsStore.saveConfig("Inactive", {
-    relayOrigin: "https://relay.inactive.test",
     apiOrigin: "https://api.inactive.test",
     webAppOrigin: "https://app.inactive.test",
     gatewayPort: 2222,
@@ -894,7 +817,6 @@ test("profile update IPC leaves inactive profile runtime fields unchanged", () =
   const updated = saveConfig(null, {
     id: inactive.id,
     name: "Inactive renamed",
-    relayOrigin: "https://relay.updated.test",
   }) as { computeTarget: string | null; gatewayPort: number | null };
 
   assert.equal(updated.gatewayPort, 2222);
@@ -904,7 +826,6 @@ test("profile update IPC leaves inactive profile runtime fields unchanged", () =
     {
       ...inactive,
       name: "Inactive renamed",
-      relayOrigin: "https://relay.updated.test",
     }
   );
 });
@@ -914,7 +835,6 @@ test("profile update IPC keeps active profile runtime fields in sync", () => {
   const settingsStore = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
   const active = settingsStore.saveConfig("Active", {
-    relayOrigin: "https://relay.active.test",
     apiOrigin: "https://api.active.test",
     webAppOrigin: "https://app.active.test",
     gatewayPort: 1111,
@@ -969,7 +889,6 @@ test("profile save IPC copies managed keys without activating the portable profi
   const settingsStore = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
   const restarts = { count: 0 };
-  settingsStore.setRelayOrigin("https://relay.test");
   settingsStore.setApiOrigin("https://api.test");
   settingsStore.setWebAppOrigin("https://app.test");
   apiKeyStore.setApiKey("sk_live_managed", "DESKTOP_MANAGED");
@@ -997,8 +916,6 @@ test("profile save IPC copies managed keys without activating the portable profi
   assert.equal(restarts.count, 0);
 });
 
-// --- Existing-user sync-prompt dismissal (PRD-532 §8 / M6) ---
-
 test("ApiKeyStore sync-prompt dismissal defaults false and persists once set", () => {
   const tmpDir = makeTempDir("saved-configs-syncprompt-");
   const apiKeyStore = makeApiKeyStore(tmpDir);
@@ -1008,7 +925,6 @@ test("ApiKeyStore sync-prompt dismissal defaults false and persists once set", (
   apiKeyStore.dismissSyncPrompt();
   assert.equal(apiKeyStore.hasDismissedSyncPrompt(), true);
 
-  // Persisted across a store re-open (one-time across restarts).
   const rehydrated = makeApiKeyStore(tmpDir);
   assert.equal(rehydrated.hasDismissedSyncPrompt(), true);
 });
@@ -1021,32 +937,25 @@ test("ApiKeyStore.clearApiKey resets the sync-prompt dismissal", () => {
   apiKeyStore.dismissSyncPrompt();
   assert.equal(apiKeyStore.hasDismissedSyncPrompt(), true);
 
-  // Clearing the key resets the dismissal so a later key can re-offer the prompt.
   apiKeyStore.clearApiKey();
   assert.equal(apiKeyStore.hasDismissedSyncPrompt(), false);
 });
 
-// FEA-4005: an invalid persisted per-profile sandbox must be dropped on load so
-// it cannot crash `.trim()` in the renderer or throw in applyConfig.
 test("sanitizeSavedConfig drops a non-string / blank sandbox, keeps a valid one", () => {
   const base = {
     id: "p1",
     name: "P1",
-    relayOrigin: "https://relay.test",
     apiOrigin: "https://api.test",
     webAppOrigin: "https://app.test",
   };
-  // Valid string passes through unchanged (same reference).
   const withValid = { ...base, sandboxBaseDirectory: "/workspace/x" };
   assert.equal(sanitizeSavedConfig(withValid), withValid);
 
-  // Omitted stays omitted (version-skew: absent = inherit global).
   assert.equal(
     "sandboxBaseDirectory" in sanitizeSavedConfig({ ...base }),
     false
   );
 
-  // null / number / blank are dropped.
   for (const bad of [null, 42, "", "   "]) {
     const sanitized = sanitizeSavedConfig({
       ...base,
@@ -1063,10 +972,8 @@ test("getSavedConfigs sanitizes an invalid persisted sandbox on load", () => {
     {
       id: "p1",
       name: "P1",
-      relayOrigin: "https://relay.test",
       apiOrigin: "https://api.test",
       webAppOrigin: "https://app.test",
-      // Simulate a corrupt persisted value (a number) that predates validation.
       sandboxBaseDirectory: 7,
     } as unknown as Parameters<typeof store.setSavedConfigs>[0][number],
   ]);

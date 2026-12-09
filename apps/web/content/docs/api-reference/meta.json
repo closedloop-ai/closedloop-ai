@@ -2,6 +2,11 @@
   "title": "API Reference",
   "pages": [
     "index",
+    "authentication",
+    "responses-and-errors",
+    "pagination",
+    "identifiers",
+    "batch-operations",
     "documents",
     "comment-threads",
     "artifact-links",

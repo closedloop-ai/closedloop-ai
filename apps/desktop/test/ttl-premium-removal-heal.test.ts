@@ -1,14 +1,3 @@
-/**
- * @file ttl-premium-removal-heal.test.ts
- * @description FEA-3419: `healSessionRollupAfterTtlPremiumRemoval` converges
- * session cost rollups that still embed the REMOVED FEA-3636 session-level 1h
- * TTL premium term. Those rows exist only where a rev-24..30 import persisted
- * the retired `usageExtras.cache_creation` metadata blob (1h > 0) and the raw
- * transcript is gone, so the DATA_REVISION 38 rebuild cannot re-derive them.
- * The heal recomputes the rollup from scratch (pure Σ token_usage + web
- * search), bumps the ISO sync watermark ONLY for sessions whose cost actually
- * changed, and is idempotent — a second run writes nothing.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -62,8 +51,6 @@ test("ttl-premium-removal heal corrects a stale premium-embedded rollup, bumps t
     logs.push(message);
   };
   try {
-    // A session imported under the NEW code: typed split, premium inside the
-    // token rows, rollup already correct.
     await db.importer.importSession(
       makeSession({
         sessionId: "stale-premium",
@@ -94,10 +81,6 @@ test("ttl-premium-removal heal corrects a stale premium-embedded rollup, bumps t
     const correct = await sessionRow(db, "stale-premium");
     assert.ok(correct.cost !== null && correct.cost > 0);
 
-    // Simulate a rev-24..30 unretained row: the retired blob persists in
-    // metadata (1h > 0) and the stored rollup still embeds the removed
-    // session-level premium (cost inflated by a fake extra term). Backdate
-    // updated_at so the watermark bump is observable.
     const staleCost = (correct.cost ?? 0) + 0.5;
     await db.prisma.write((client) =>
       client.$executeRawUnsafe(
@@ -117,12 +100,8 @@ test("ttl-premium-removal heal corrects a stale premium-embedded rollup, bumps t
     await healSessionRollupAfterTtlPremiumRemoval(db.prisma, log);
 
     const healed = await sessionRow(db, "stale-premium");
-    // The rollup converged back to the pure Σ(token_usage) total (which already
-    // carries the per-event premium) — the fake session-level term is gone.
     assert.ok(healed.cost !== null);
     assert.ok(Math.abs((healed.cost ?? 0) - (correct.cost ?? 0)) < 1e-9);
-    // ISO watermark advanced past the backdated cursor value and is 'T'-form
-    // (visible to the raw-string sync cursor — never datetime('now') space-form).
     assert.ok(healed.updatedAt !== null);
     assert.ok((healed.updatedAt ?? "") > "2026-01-01T00:00:00.000Z");
     assert.ok((healed.updatedAt ?? "").includes("T"));
@@ -134,8 +113,6 @@ test("ttl-premium-removal heal corrects a stale premium-embedded rollup, bumps t
       "stale-premium"
     );
 
-    // Idempotent: a second run finds the cost already conserved and bumps
-    // nothing — the watermark is untouched.
     const logsBefore = logs.length;
     await healSessionRollupAfterTtlPremiumRemoval(db.prisma, log);
     const second = await sessionRow(db, "stale-premium");
@@ -189,7 +166,6 @@ test("ttl-premium-removal heal ignores sessions without the retired blob", async
       logs.push(m)
     );
     const after = await sessionRow(db, "clean");
-    // No blob → not a candidate → nothing recomputed, watermark untouched.
     assert.equal(after.updatedAt, before.updatedAt);
     assert.equal(logs.length, 0);
   } finally {

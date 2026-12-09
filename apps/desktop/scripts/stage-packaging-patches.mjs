@@ -48,7 +48,6 @@ const stageSchema = z
   })
   .passthrough();
 
-/** Resolve applicable canonical exact-version patches from the staged production graph. */
 export function selectStagedRuntimePatches(workspace, lockfile) {
   const registrations =
     workspaceSchema.parse(workspace).patchedDependencies ?? {};
@@ -72,7 +71,6 @@ export function selectStagedRuntimePatches(workspace, lockfile) {
   return { graph, patches };
 }
 
-/** Copy selected source patch bytes and configure the independent staging workspace. */
 export async function prepareStagedRuntimePatches(repoRoot, stageAppDir) {
   const workspace = parse(
     await readFile(path.join(repoRoot, "pnpm-workspace.yaml"), "utf8")
@@ -108,7 +106,6 @@ export async function prepareStagedRuntimePatches(repoRoot, stageAppDir) {
   return { graph: selection.graph, patches };
 }
 
-/** Refuse changed resolution or unapplied/mutated patches after the ordinary install. */
 export async function verifyStagedRuntimePatches(stageAppDir, prepared) {
   const finalLock = lockSchema.parse(
     parse(await readFile(path.join(stageAppDir, "pnpm-lock.yaml"), "utf8"))
@@ -165,7 +162,6 @@ export async function verifyStagedRuntimePatches(stageAppDir, prepared) {
   }
 }
 
-/** Follow only importer-root production/optional edges, retaining peer-context identities. */
 function runtimeGraph(lock) {
   const importer = lock.importers["."];
   if (!importer) {

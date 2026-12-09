@@ -14,10 +14,8 @@ import {
   parseQueryParams,
 } from "@/lib/route-utils";
 
-/** Match the shared client's long-running ceiling for bounded GitHub evidence. */
 export const maxDuration = 300;
 
-/** Read immutable selected-PR file evidence for one organization-visible Branch. */
 export const GET = withAnyAuth<
   BranchSelectedPullRequestFilesResponse,
   "/branches/[id]/selected-pull-request/files"

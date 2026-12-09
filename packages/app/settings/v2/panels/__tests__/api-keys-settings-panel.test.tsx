@@ -19,9 +19,6 @@ vi.mock("../../../../shared/api/use-api-client", () => ({
   useApiClient: () => mockApiClient,
 }));
 
-// The third-party credential cards read their own endpoints and the Settings
-// view model; their behavior is covered in `api-keys/__tests__`. Stubbed here
-// so every `get` and toast count below is the platform-keys table's alone.
 vi.mock("../api-keys/api-keys-credential-cards", () => ({
   ApiKeysCredentialCards: () => <div data-testid="api-keys-credential-cards" />,
 }));
@@ -33,10 +30,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   },
 }));
 
-// A value shaped like a real minted key so a leak into any sink is detectable,
-// without ever being asserted with a containment matcher — Vitest renders the
-// received value into the reporter on failure, which would publish the secret
-// into stdout and the JSON report. Every check below compares booleans.
 const MINTED_SECRET = "sk_live_testonlyf00dfacecafebabe0123456789abcdef";
 
 function activeKey(overrides: Partial<ApiKey> = {}): ApiKey {
@@ -55,17 +48,6 @@ function activeKey(overrides: Partial<ApiKey> = {}): ApiKey {
   };
 }
 
-/**
- * The PRODUCTION client factory, not a bare `QueryClient` (#6392, codex P1).
- *
- * `makeQueryClient` installs the default `mutations.onError` that toasts every
- * rejected mutation, and that handler runs BEFORE `mutateAsync` rejects into
- * the panel's `catch`. A bare client omits it, so every toast-count assertion
- * below was counting only the panel's own toast and could not have caught the
- * duplicate — or, on the stale-revoke path, the CONTRADICTORY — second toast
- * production actually rendered. `gcTime: 0` so an unmounted tree drops its
- * cache between renders in the same test.
- */
 function renderPanel() {
   return render(<ApiKeysSettingsPanel />, {
     wrapper: createWrapperWithClient(makeQueryClient({ gcTime: 0 })),
@@ -162,8 +144,6 @@ describe("ApiKeysSettingsPanel secret handling", () => {
     await waitFor(() =>
       expect(screen.queryByLabelText("API key")).not.toBeInTheDocument()
     );
-    // The list read is the only remaining source, and it never carries a
-    // secret: nothing re-requests the key and nothing re-renders it.
     expect(mockApiClient.post).toHaveBeenCalledTimes(1);
     expect(document.body.innerHTML.includes(MINTED_SECRET)).toBe(false);
   });
@@ -251,7 +231,6 @@ describe("ApiKeysSettingsPanel revoke", () => {
         kind: "success",
         message: "That key was already revoked",
       });
-      // The stale row is re-read rather than left asserting the key is active.
       await waitFor(() => expect(mockApiClient.get).toHaveBeenCalledTimes(2));
     }
   );
@@ -274,18 +253,10 @@ describe("ApiKeysSettingsPanel revoke", () => {
       kind: "error",
       message: "Couldn't revoke that API key",
     });
-    // The name claims the re-read, so the name owes the assertion: the refetch
-    // sits after the if/else and must cover BOTH branches, not just the stale
-    // one the sibling case pins (review finding, unified auditor).
     await waitFor(() => expect(mockApiClient.get).toHaveBeenCalledTimes(2));
   });
 });
 
-/**
- * ISS-11410: a failure that settles after the panel closed still reports
- * itself. Closing Settings mid-request unmounts the panel, and the failure
- * toast must survive that exactly as it does while the panel is open.
- */
 describe("ApiKeysSettingsPanel failure toasts after unmount", () => {
   beforeEach(() => {
     vi.clearAllMocks();

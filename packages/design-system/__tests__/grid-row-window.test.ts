@@ -1,14 +1,3 @@
-/**
- * ISS-12288 — the row-window arithmetic a windowed grid body paints from.
- *
- * Two claims are load-bearing and each has its own cases here. First, a viewport
- * this module cannot measure yields the WHOLE population: windowing is an
- * optimisation, and a layout that could not be read must never be the reason a
- * row stops rendering. Second, the two pads plus the painted rows account for
- * every row's height, which is what keeps the scrollbar and the scroll offset
- * identical to an unwindowed body's.
- */
-
 import {
   GRID_ROW_WINDOW_MIN_OVERSCAN_ROWS,
   GRID_TABLE_ROW_HEIGHT_PX,
@@ -23,10 +12,8 @@ import { describe, expect, it } from "vitest";
 
 const ROW_COUNT = 500;
 const VIEWPORT_HEIGHT_PX = 440;
-/** Rows the fixture viewport shows, including the partial one at each edge. */
 const VISIBLE_ROWS =
   Math.ceil(VIEWPORT_HEIGHT_PX / GRID_TABLE_ROW_HEIGHT_PX) + 1;
-/** One viewport's worth, which on this fixture is above the floor. */
 const DEFAULT_OVERSCAN = Math.max(
   GRID_ROW_WINDOW_MIN_OVERSCAN_ROWS,
   VISIBLE_ROWS
@@ -44,7 +31,6 @@ function windowAt(
   });
 }
 
-/** Total content height the window claims, pads included. */
 function accountedHeightPx(rowWindow: GridRowWindow): number {
   const painted = rowWindow.endIndex - rowWindow.startIndex;
   return (
@@ -235,8 +221,6 @@ describe("resolveGridRowScrollTop", () => {
   });
 
   it("scrolls a row the sticky chrome is covering, not only one above the top", () => {
-    // Offset 0 puts row 0 flush with the scroller's top, where the header is
-    // pinned: visible to the arithmetic, invisible to the reader.
     expect(scrollTopFor(1, { scrollTop: 44, stickyInsetPx: 35 })).toBe(
       GRID_TABLE_ROW_HEIGHT_PX - 35
     );
@@ -271,15 +255,6 @@ describe("isSameGridRowWindow", () => {
   });
 });
 
-/**
- * The retention half (ISS-12288, marisolashgrove review): the row the roving tab
- * stop names is painted even when the window has left it behind.
- *
- * Every case asserts the pads still account for the WHOLE population, because
- * that is the invariant the retention can break — it inserts a row and a third
- * pad into a height the two original pads already covered, so an arithmetic
- * slip here shortens or lengthens the scroll range rather than failing loudly.
- */
 describe("resolveGridRowPaintPlan", () => {
   const SCROLLED_PAST_ROW = 300;
 
@@ -291,7 +266,6 @@ describe("resolveGridRowPaintPlan", () => {
     });
   }
 
-  /** Painted rows: the window's slice plus whichever retained row there is. */
   function paintedRowCount(
     plan: ReturnType<typeof resolveGridRowPaintPlan>
   ): number {
@@ -325,7 +299,6 @@ describe("resolveGridRowPaintPlan", () => {
 
     expect(plan.trailingRetainedIndex).toBe(ROW_COUNT - 1);
     expect(plan.leadingRetainedIndex).toBeNull();
-    // Nothing follows the population's last row.
     expect(plan.trailingPadPx).toBe(0);
   });
 
@@ -347,9 +320,6 @@ describe("resolveGridRowPaintPlan", () => {
     ["the index is outside the population", ROW_COUNT],
     ["the index is not a whole row", 2.5],
   ])("leaves the window untouched when %s", (_label, retainedIndex) => {
-    // The controls. Without them the cases above could pass against a plan that
-    // retained something unconditionally, which would paint a row twice and
-    // claim a height the body does not have.
     const plan = planFor(retainedIndex);
 
     expect(plan.leadingRetainedIndex).toBeNull();
@@ -361,8 +331,6 @@ describe("resolveGridRowPaintPlan", () => {
   });
 
   it("retains nothing against a whole-population window", () => {
-    // A window with no unpainted row either side has no pad to read a row height
-    // back off — and no row outside it to retain.
     const plan = resolveGridRowPaintPlan({
       retainedIndex: 2,
       rowCount: ROW_COUNT,

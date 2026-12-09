@@ -7,34 +7,6 @@ import { BucketJumpBlock, getBucketCost } from "./activity-bucket-rendering";
 import { buildBucketAccessibleCosts } from "./session-timeline-bar-labels";
 import { SessionTimelineBars } from "./session-timeline-bars";
 
-/**
- * The Session Timeline's BAR ROW in isolation.
- *
- * Its two rail siblings — `session-timeline-axis.stories.tsx` and
- * `session-timeline-bar-labels.stories.tsx` — each got stories when they were
- * carved out of `agent-session-detail-view.tsx`; this row was extracted in
- * ISS-5761 and is the last of the three without one (code review). It also has
- * the richest state matrix of the three, and every state below was previously
- * reachable ONLY by mounting the whole `AgentSessionDetailView` with a session
- * fixture, a jump handler, hover state and up to three feature flags — which is
- * a fine test of the wiring and a poor place to look at a bar.
- *
- * Each story isolates one decision the row makes, so a future change to one of
- * these class contracts has a focused place to be eyeballed:
- *
- * - the UNREAD tail renders `aria-hidden` divs, not buttons, because there is
- *   nothing behind them to jump to and ~47 identically-named inert controls in a
- *   screen-reader path is worse than a caption;
- * - a BLOCKED bucket keeps its cost and tooltip but withdraws the affordance
- *   (`.no-jump` + `aria-disabled`), and the two block reasons stay distinct;
- * - a SYNTHESIZED read swaps the in/out/cache stack for the 45° hatch, and only
- *   on `Stacked` bars — never on a zero-cost one, which would repaint "nothing
- *   happened here" as "something happened, unpriced";
- * - the HIT-TARGET flag changes what area is clickable and hoverable without
- *   moving the bar, which stays the encoding of magnitude.
- */
-
-/** The strip measured on the real session-detail panel at a 1440px window. */
 const STAGE_DETAIL_WIDTH_PX = 936;
 
 function makeBucket(
@@ -58,14 +30,6 @@ function makeBucket(
   };
 }
 
-/**
- * A twelve-column strip with an interior quiet slice.
- *
- * Index 5 is zero-cost with priced buckets on both sides, which is the ONLY
- * shape `isInteriorGap` recognises — a trailing zero is idle, not a gap, and the
- * two draw differently. Keeping one of each in the default fixture means the
- * `.cb-gap` / `.idle` distinction is visible without its own story.
- */
 function stageBuckets(): ActivityBucket[] {
   return [
     makeBucket(0, 4.2),
@@ -76,12 +40,9 @@ function stageBuckets(): ActivityBucket[] {
     makeBucket(5, 0),
     makeBucket(6, 18.15),
     makeBucket(7, 21.35),
-    // Costly but ANCHORLESS: nothing distinguishes it from its neighbour on
-    // geometry alone, which is the case `.no-jump` exists to tell apart.
     makeBucket(8, 12.4, { tl0: null }),
     makeBucket(9, 6.8),
     makeBucket(10, 24.55),
-    // A trailing zero — idle, not an interior gap.
     makeBucket(11, 0),
   ];
 }
@@ -93,16 +54,6 @@ function noBlocks(): (BucketJumpBlock | null)[] {
   return STAGE_BUCKETS.map(() => null);
 }
 
-/**
- * The row's own layout lives in `.sd3-bars2`, a flex-end row inside
- * `.sd3-bars2-wrap` under `.sd3-actbar`. Without those ancestors the bars have
- * no column height to be a percentage OF, so every story would render a flat
- * strip and the heights these stories exist to show could not happen.
- *
- * Width is pinned rather than stretched to the canvas: a bar is roughly 18px at
- * the producer's 40-bucket target, and a story given an arbitrary canvas width
- * would hand every bar room the real surface does not have.
- */
 function BarRowStage({
   caption,
   children,
@@ -138,12 +89,8 @@ const meta = {
     hoverIndex: null,
     jumpBlocks: noBlocks(),
     maxCost: STAGE_MAX_COST,
-    onHover: () => {
-      // Stories are static; hover state is driven by the `hoverIndex` arg.
-    },
-    onJump: () => {
-      // No transcript to scroll in isolation.
-    },
+    onHover: () => {},
+    onJump: () => {},
     unreadFromIndex: STAGE_BUCKETS.length,
   },
 } satisfies Meta<typeof SessionTimelineBars>;
@@ -151,11 +98,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * The measured, fully-jumpable strip: `sqrt(cost)/sqrt(maxCost)` heights, the
- * in/out/cache stack on every priced bar, the interior gap at index 5 drawn as
- * `.cb-gap` and the trailing zero at index 11 drawn as `.idle`.
- */
 export const Default: Story = {
   decorators: [
     (Story) => (
@@ -166,15 +108,6 @@ export const Default: Story = {
   ],
 };
 
-/**
- * ISS-5075: the tail the detail read never reached — a full-height wash rather
- * than the idle hatch, because an empty region on this strip already means
- * "nothing happened here" and without its own treatment a reader who skims past
- * the caption walks away with the wrong number of hours.
- *
- * These bars are `aria-hidden` DIVs, not buttons: the tail is many buckets wide
- * and none of them is a control.
- */
 export const UnreadTail: Story = {
   args: { unreadFromIndex: 8 },
   decorators: [
@@ -186,12 +119,6 @@ export const UnreadTail: Story = {
   ],
 };
 
-/**
- * ISS-5479: the two reasons a click cannot land, side by side. They stay
- * distinct rather than collapsing into one "cannot jump" flag because they are
- * different facts and the reader is owed the difference — nothing happened in
- * that slice, versus something happened and you are looking at a different file.
- */
 export const BlockedBuckets: Story = {
   args: {
     jumpBlocks: STAGE_BUCKETS.map((bucket, index) => {
@@ -212,17 +139,6 @@ export const BlockedBuckets: Story = {
   ],
 };
 
-/**
- * ISS-8727: the SAME blocked strip with the reach predicate narrowed to the
- * resolved jump.
- *
- * Worth its own story rather than a note on the one above, because the
- * difference is exactly the thing that was wrong and is invisible in a static
- * screenshot: indices 2 and 7 keep an anchor, so under the shipped default they
- * wear the column-tall `.reach` box while ALSO saying they are unavailable.
- * Hover the empty space above those two bars in each story — here the outline
- * stays off, above it lights a whole dead column.
- */
 export const BlockedBucketsResolvableReach: Story = {
   args: BlockedBuckets.args,
   decorators: [
@@ -239,16 +155,6 @@ export const BlockedBucketsResolvableReach: Story = {
   },
 };
 
-/**
- * ISS-5566: a strip whose per-bucket money was reconstructed rather than
- * measured. The hatch replaces the solid in/out/cache stack, because that stack
- * is the strip's way of saying "here is where the money went" and on a
- * synthesized bucket its split is three fixed ratios repeated on every bar.
- *
- * Note the zero-cost bars keep their own treatment: `.synthesized` composes ONLY
- * with `Stacked`, since it ties on specificity with `.idle`/`.cb-gap` and would
- * otherwise repaint "nothing happened here" as "something happened, unpriced".
- */
 export const SynthesizedCosts: Story = {
   args: {
     accessibleCosts: buildBucketAccessibleCosts({
@@ -266,20 +172,6 @@ export const SynthesizedCosts: Story = {
   ],
 };
 
-/**
- * ISS-5548: the whole column answers a click, without the bar moving. The bar
- * stays the encoding of magnitude; only the hit box grows.
- *
- * Keyed off `tl0`, so the anchorless bucket at index 8 is deliberately LEFT at
- * today's geometry — reach must never turn inert space into a bigger dead
- * target, which is the defect ISS-5479 fixed.
- *
- * ISS-8727 narrows that predicate to the RESOLVED jump behind a default-off
- * flag, so a bucket anchored at a turn the read transcript does not cover loses
- * the target too. This story does not opt into that flag, so it shows the
- * SHIPPED DEFAULT — every anchored bar reaches, blocked or not. Its flag-on
- * counterpart is `BlockedBucketsResolvableReach` below.
- */
 export const ColumnHitTarget: Story = {
   decorators: [
     (Story) => (
@@ -290,12 +182,6 @@ export const ColumnHitTarget: Story = {
   ],
 };
 
-/**
- * FEA-4252 passes `disabled` for the whole strip while the trace has no rendered
- * rows, and that is not merely a first-paint flash — it can sit true
- * indefinitely. A disabled bar keeps exactly today's geometry: reach changes
- * where a live click lands, never what a dead control offers.
- */
 export const DisabledStrip: Story = {
   args: { disabled: true },
   decorators: [
@@ -307,25 +193,6 @@ export const DisabledStrip: Story = {
   ],
 };
 
-/**
- * ISS-5819 (#4753 review, kerensaw-story-reviewer): the "Group by" branch, where
- * `renderBarStack` paints from `segment.colorVar` — an OPEN set of model / phase
- * / owner keys — instead of the three fixed `cb-cache` / `cb-out` / `cb-in`
- * classes.
- *
- * That is a colour CONTRACT change, not a restyle: the number of slices, their
- * order, their palette and the percentage each takes all move, and every story
- * above leaves `stacks` null, so none of them draws a single pixel of it. This
- * file's own doc calls the row "the richest state matrix of the three"
- * specifically so each rendering decision gets a focused look; this is the one
- * decision that had none.
- *
- * What to look at: adjacent segments stay distinguishable at an ~18px bar width
- * (the real surface's, pinned by {@link BarRowStage}); the slices are ordered
- * largest-first so the eye reads the dominant model at the bottom of every bar;
- * and the zero-cost columns (5 and 11) take NO segments, so a grouped strip
- * still tells an idle slice apart from a priced one.
- */
 export const GroupedByModel: Story = {
   args: { stacks: groupedByModelStacks() },
   decorators: [
@@ -337,12 +204,6 @@ export const GroupedByModel: Story = {
   ],
 };
 
-/**
- * Per-column model segments over {@link STAGE_BUCKETS}, summing to each bucket's
- * own cost so the grouped bar is exactly as tall as the ungrouped one. A fixture
- * that did not conserve would make a real regression in the stack arithmetic
- * look like a deliberate fixture choice.
- */
 function groupedByModelStacks(): TimelineStackSegment[][] {
   return STAGE_BUCKETS.map((bucket) => {
     const cost = getBucketCost(bucket);

@@ -24,23 +24,6 @@ import type {
   GitHubBackfillPullRequestMetadata,
 } from "./backfill-projection-contract";
 
-/**
- * Counts how many rows a GitHub backfill WOULD change — the read-only half an
- * operator reads before authorizing the write.
- *
- * Split out of `backfill-projection-writer.ts`, which now owns only the write
- * path and calls in here for its counts. Nothing in this module writes: every
- * function either reads persisted rows to compare them against the incoming
- * payload, or tallies the incoming payload itself.
- */
-
-/**
- * One repository's diff folded into a running total.
- *
- * Written out per field rather than iterated, so the return type is what proves
- * it exhaustive: a counter added to the diff and not summed here fails `tsc`
- * instead of silently reporting zero for every repository after the first.
- */
 export function addProjectionDiff(
   total: GitHubBackfillProjectionDiff,
   addend: GitHubBackfillProjectionDiff
@@ -514,7 +497,6 @@ function statusCheckWouldChange(
 
 export function pullRequestProjectionWouldChange(
   existing: {
-    // FEA-2732: nullable for desktop-produced PRs with no GitHub node id yet.
     githubId: string | null;
     title: string | null;
     htmlUrl: string | null;
@@ -524,8 +506,6 @@ export function pullRequestProjectionWouldChange(
     additions: number | null;
     deletions: number | null;
     changedFiles: number | null;
-    // FEA-3552: persisted GitHub PR createdAt — drift here re-projects a row that
-    // predates the column so it back-fills the rail's opened-dot anchor.
     githubCreatedAt: Date | null;
     closedAt: Date | null;
     mergedAt: Date | null;

@@ -194,7 +194,6 @@ function identitiesFor(ids: readonly string[]) {
   );
 }
 
-/** The identity pass fills `directParticipationOut` for every Branch it resolves. */
 function mockIdentities(
   identities: Awaited<ReturnType<typeof resolveBranchIdentities>>
 ) {

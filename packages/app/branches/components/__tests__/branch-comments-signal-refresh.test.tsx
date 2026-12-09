@@ -4,10 +4,16 @@ import {
   BranchPrCommentKind,
   type BranchPrCommentsResponse,
 } from "@repo/api/src/types/branch";
+import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
+import { CommentPolicyKey } from "@repo/api/src/types/comment-capabilities";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { ApproverRole, type User } from "@repo/api/src/types/user";
-import { createFakeTraceCommentsSource } from "@repo/app/agents/data-source/__tests__/fake-trace-comments-source";
-import { TraceCommentsDataSourceProvider } from "@repo/app/agents/data-source/trace-comments-provider";
+import {
+  githubThread,
+  makeComment,
+  NO_PERMISSIONS,
+} from "@repo/app/shared/components/comments/comments-pane.fixtures";
+import { createCommentsHttpFixture } from "@repo/app/shared/storybook/comments-http-fixture";
 import { applyResyncRule } from "@repo/realtime-client/port";
 import {
   ChannelKind,
@@ -18,7 +24,6 @@ import {
   CommentSignalType,
 } from "@repo/realtime-contract/signals";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeRealtimePort } from "../../../shared/realtime/__tests__/fake-realtime-port";
@@ -28,13 +33,12 @@ import { userKeys } from "../../../users/hooks/use-users";
 import type { BranchesDataSource } from "../../data-source/branches-data-source";
 import { BranchesDataSourceProvider } from "../../data-source/provider";
 import { useBranchDetail } from "../../hooks/use-branches";
-import { BranchDetailPage } from "../branch-detail-page";
+import { BranchShellView } from "../branch-shell-view";
 import { BranchDetailSignalRefresh } from "../detail/branch-detail-signal-refresh";
 import {
   baseProps,
   makeCommentsResponse,
   makeDetail,
-  makeTraceComment,
 } from "./branch-detail-page.fixtures";
 
 const ORGANIZATION_ID = "0190c6c8-0000-7000-8000-0000000000a1";
@@ -43,9 +47,7 @@ const THREAD_ID = "0190c6c8-0000-7000-8000-0000000000c1";
 const REPOSITORY = "owner/repo";
 const PR_NUMBER = 42;
 const GITHUB_COMMENT_BODY = "Reviewer note stored by the reconcile";
-const SHOW_COMMENTS_RAIL = "Show comments rail";
-// The selected pull request's files panel reads through the API; it is not
-// under test, so it gets the failure it already handles.
+const HIDE_COMMENTS_RAIL = "Hide comments rail";
 const UNAVAILABLE_SELECTED_PULL_REQUEST_READS = {
   method: "GET",
   path: `/branches/${BRANCH_ID}/selected-pull-request/*`,
@@ -93,23 +95,53 @@ describe("Branch comments refresh on realtime signals (ISS-11212)", () => {
   });
 
   it("shows the comments a reconcile stored after the first read returned UnsyncedUnknown", async () => {
-    const user = userEvent.setup();
     const comments = vi
       .fn<(id: string) => Promise<BranchPrCommentsResponse>>()
       .mockResolvedValueOnce(unsyncedResponse())
       .mockResolvedValue(populatedResponse());
     const realtime = createFakeRealtimePort();
 
-    renderPage(comments, realtime.port);
-    await user.click(
-      await screen.findByRole("button", { name: SHOW_COMMENTS_RAIL })
-    );
+    const { commentApi } = renderPage(comments, realtime.port);
+    await waitFor(() => expect(commentApi.reads).toHaveLength(1));
+    expect(
+      screen.getByRole("button", { name: HIDE_COMMENTS_RAIL })
+    ).toBeInTheDocument();
     await waitFor(() => expect(comments).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(GITHUB_COMMENT_BODY)).not.toBeInTheDocument();
 
-    act(() => commentsListener(realtime).onSignal(THREAD_SIGNAL));
+    commentApi.threadsByArtifact.set(BRANCH_ID, [
+      githubThread(THREAD_ID, {
+        artifactId: BRANCH_ID,
+        anchor: { kind: CommentAnchorKind.Artifact },
+        provider: {
+          linkOut: `https://github.com/${REPOSITORY}/pull/${PR_NUMBER}#issuecomment-11`,
+        },
+        comments: [
+          makeComment({
+            body: GITHUB_COMMENT_BODY,
+            permissions: NO_PERMISSIONS,
+            threadId: THREAD_ID,
+          }),
+        ],
+      }),
+    ]);
+    const channel = formatChannelAddress(
+      ChannelKind.Comments,
+      ORGANIZATION_ID,
+      [BRANCH_ID]
+    );
+    const subscribers = realtime.joins.filter(
+      (joined) => joined.channel === channel
+    );
+    expect(subscribers).toHaveLength(2);
+    act(() => {
+      for (const { listener } of subscribers) {
+        listener.onSignal(THREAD_SIGNAL);
+      }
+    });
 
     expect(await screen.findByText(GITHUB_COMMENT_BODY)).toBeInTheDocument();
+    expect(commentApi.reads).toHaveLength(2);
   });
 
   it("runs one reload for a burst of signals, and one more for those that arrived during it", async () => {
@@ -191,7 +223,7 @@ describe("Branch comments refresh on realtime signals (ISS-11212)", () => {
 
     await waitFor(() => expect(comments).toHaveBeenCalledTimes(1));
     expect(
-      screen.getByRole("button", { name: SHOW_COMMENTS_RAIL })
+      screen.getByRole("button", { name: HIDE_COMMENTS_RAIL })
     ).toBeInTheDocument();
   });
 });
@@ -201,6 +233,12 @@ function renderPage(
   realtimePort: ReturnType<typeof createFakeRealtimePort>["port"] | null,
   readDetail?: BranchesDataSource["detail"]
 ) {
+  const commentApi = createCommentsHttpFixture({
+    [BRANCH_ID]: {
+      artifactId: BRANCH_ID,
+      policyKey: CommentPolicyKey.NativeBranch,
+    },
+  });
   const branchesSource: BranchesDataSource = {
     scope: "test",
     list: () => Promise.reject(new Error("list unused")),
@@ -209,41 +247,38 @@ function renderPage(
     trace: () => Promise.reject(new Error("trace unused")),
     usage: () => Promise.reject(new Error("usage unused")),
     analytics: () => Promise.reject(new Error("analytics unused")),
-    pageData: () => Promise.reject(new Error("pageData unused")),
   };
-  const traceCommentsSource = createFakeTraceCommentsSource({
-    commentsByTarget: new Map(),
-    makeTraceComment,
-  });
   const withRealtime = (children: ReactNode) =>
     realtimePort === null ? (
       children
     ) : (
       <RealtimeProvider client={realtimePort}>{children}</RealtimeProvider>
     );
-  return render(
+  const view = render(
     readDetail ? (
       <QueriedBranchPage />
     ) : (
-      <BranchDetailPage
+      <BranchShellView
         {...baseProps({ branchId: BRANCH_ID, detail: detail() })}
       />
     ),
     {
       wrapper: ({ children }: { children: ReactNode }) => (
         <AppCoreStoryProviders
-          apiRoutes={[UNAVAILABLE_SELECTED_PULL_REQUEST_READS]}
+          apiRoutes={[
+            UNAVAILABLE_SELECTED_PULL_REQUEST_READS,
+            ...commentApi.routes,
+          ]}
           queryData={[[userKeys.currentUser(), currentUser()]]}
         >
-          <TraceCommentsDataSourceProvider dataSource={traceCommentsSource}>
-            <BranchesDataSourceProvider dataSource={branchesSource}>
-              {withRealtime(children)}
-            </BranchesDataSourceProvider>
-          </TraceCommentsDataSourceProvider>
+          <BranchesDataSourceProvider dataSource={branchesSource}>
+            {withRealtime(children)}
+          </BranchesDataSourceProvider>
         </AppCoreStoryProviders>
       ),
     }
   );
+  return { ...view, commentApi };
 }
 
 function detail(): BranchPageDetail {
@@ -262,6 +297,7 @@ function detail(): BranchPageDetail {
   };
   return makeDetail({
     id: BRANCH_ID,
+    artifactId: BRANCH_ID,
     selectedPullRequest: {
       ...pullRequest,
       body: "PR body",
@@ -348,7 +384,7 @@ function QueriedBranchPage() {
     <>
       <BranchDetailSignalRefresh branchId={BRANCH_ID} />
       {query.data ? (
-        <BranchDetailPage
+        <BranchShellView
           {...baseProps({ branchId: BRANCH_ID, detail: query.data })}
         />
       ) : null}

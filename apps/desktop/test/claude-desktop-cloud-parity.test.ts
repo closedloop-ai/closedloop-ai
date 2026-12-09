@@ -1,24 +1,3 @@
-/**
- * @file claude-desktop-cloud-parity.test.ts
- * @description The property the parser deduplication exists to guarantee: the
- * desktop importer and the cloud session-detail renderer interpret one
- * transcript identically.
- *
- * They reach the same core by DIFFERENT routes, and that is the whole risk. The
- * cloud calls the one-shot `parseClaudeTranscript`; the desktop shell drives the
- * pieces by hand — `scanTranscriptLines`, then the delegated-agent file merge,
- * then `buildSession`, then `enrichSidecarSubagents` — because its merge lands in
- * the middle and needs local disk. Nothing else in the suite compares the two
- * compositions, so a derivation added to one and not the other is invisible:
- * the golden corpus only exercises the desktop route, and the cloud's own tests
- * assert little beyond message roles.
- *
- * The fixture deliberately has NO `subagents/` directory, which makes the
- * desktop-only merge a no-op and leaves the two routes comparable. `parseQuality`,
- * `fileModifiedAt` and `fileCreatedAt` are the sanctioned differences: the cloud
- * never reads a file, so it has no mtime or birth time, and it is handed lines
- * rather than counting them off disk.
- */
 import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -34,12 +13,6 @@ import {
 
 afterEach(cleanupTempDirs);
 
-/**
- * A transcript exercising every lane the two routes share: session attributes, a
- * human turn, a slash command in USER text and another in ASSISTANT text, a tool
- * call, a Skill invocation on an inline sidechain, token usage across two turns,
- * usage extras, an inline plan, an API error, and a compaction marker.
- */
 const TRANSCRIPT_LINES: string[] = [
   JSON.stringify({
     type: "user",
@@ -137,13 +110,9 @@ const TRANSCRIPT_LINES: string[] = [
   }),
 ];
 
-/** Fields the two routes are ALLOWED to differ on, and why. */
 const ROUTE_SPECIFIC_KEYS = [
-  // The cloud never touches a file, so it has no mtime or birth time to stamp.
   "fileModifiedAt",
   "fileCreatedAt",
-  // The desktop counts lines off disk and folds each agent file's quality in;
-  // the cloud is handed an array it did not read.
   "parseQuality",
 ] as const;
 
@@ -171,9 +140,7 @@ describe("desktop and cloud interpret one transcript identically", () => {
   });
 
   test("the fixture actually exercises the lanes it claims to", async () => {
-    // Guards the test above from decaying into a comparison of two empty
-    // sessions: a fixture that stopped parsing would still deep-equal itself.
-    const sessionId = "32fb8a25-0011-7000-8000-0000000000ab";
+    const sessionId = "dd7aff80-0011-7000-8000-0000000000ab";
     const cloud = await parseClaudeTranscript(TRANSCRIPT_LINES, { sessionId });
     assert.ok(cloud);
 
@@ -202,8 +169,6 @@ describe("desktop and cloud interpret one transcript identically", () => {
   });
 
   test("the comparison would notice a divergence", async () => {
-    // The parity assertion is only worth its runtime if an actual difference
-    // fails it. Prove the deep-equal is load-bearing rather than trivially true.
     const dir = makeTempDir("claude-parity-neg-");
     const sessionId = "32fb8a25-0011-7000-8000-0000000000ac";
     const file = path.join(dir, `${sessionId}.jsonl`);

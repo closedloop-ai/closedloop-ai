@@ -1,25 +1,3 @@
-/**
- * @file post-boot-maintenance-skill-inventory-order.test.ts
- * @description ISS-5260 — the post-boot chain must RUN the phantom-inventory
- * repair, and must run it BEFORE the data-revision rebuild.
- *
- * The repair's own suite
- * (`component-invocations-skill-inventory-repair.test.ts`) drives
- * `repairSkillShadowedCommandInventory` directly against a real store, so
- * deleting the `skillShadowInventory.repair` invoke from the maintenance chain
- * would leave it green while shipping a repair that never runs — the failure
- * mode AGENTS.md → "Test the production wiring, not only the unit" describes.
- *
- * Order is load-bearing, not cosmetic. The repair PARKS the affected sessions at
- * `DATA_REVISION_MAINTENANCE_STALE`; the rebuild is what re-derives them onto
- * the skill. Running the repair after the rebuild would leave every parked
- * session waiting a full extra boot, with its invocations pointing at a
- * component row that no longer exists.
- *
- * Driven behaviorally through `createPostBootMaintenance` with a recording
- * double, rather than pinned structurally — the chain is a plain factory over
- * injected deps, so the real call sequence is observable here.
- */
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import ts from "typescript6";
@@ -28,7 +6,6 @@ import { createPostBootMaintenance } from "../src/main/dashboard/post-boot-maint
 import { SKILL_SHADOW_INVENTORY_REPAIR_OP } from "../src/main/database/skill-shadow-inventory-repair-boundary.js";
 import { forEachNode, parseTypeScriptFile } from "./helpers/ts-ast.js";
 
-/** The rebuild's FIRST db touch — the marker for "the rebuild has begun". */
 const REBUILD_STARTED = "listStaleRevisionSessions";
 const REPAIR = SKILL_SHADOW_INVENTORY_REPAIR_OP;
 
@@ -52,9 +29,6 @@ describe("ISS-5260 post-boot chain runs the inventory repair before the rebuild"
     );
   });
 
-  // Cancellation between the two passes must stop the chain: the repair has
-  // already parked sessions durably, and a superseded generation must not go on
-  // to drive a rebuild the runtime no longer owns.
   test("a generation cancelled during the repair does not start the rebuild", async () => {
     const { calls, maintenance } = buildMaintenance({
       cancelAfterRepair: true,
@@ -71,15 +45,6 @@ describe("ISS-5260 post-boot chain runs the inventory repair before the rebuild"
 });
 
 describe("ISS-5260 the repair store op is registered in the db host", () => {
-  // The chain invokes by KEY, and an unregistered key throws
-  // `db-host store op not found` only at runtime, on a real boot — the recording
-  // double above would stay green through a rename. The registration is pinned
-  // structurally against the resolved AST, exactly as
-  // `post-boot-maintenance-wire.test.ts` pins the runtime wire.
-  //
-  // ISS-8246 M1 moved the store-op table out of `db-host-worker.ts` and onto the
-  // store thread. The op did not change and neither did this contract — only its
-  // owning file — so the guard follows the subject rather than being retired.
   test("the store-op table registers the key the boundary invokes", () => {
     const source = parseTypeScriptFile(
       join(import.meta.dirname, "../src/main/database/db-host/db-store-ops.ts")
@@ -101,12 +66,6 @@ describe("ISS-5260 the repair store op is registered in the db host", () => {
   });
 });
 
-/**
- * The maintenance chain over a recording double. The rebuild is allowed to fail
- * against the stub (it is caught and logged by the chain, exactly as a real
- * rebuild failure would be) — this test asserts the ORDER of the two passes, not
- * the rebuild's own behavior, which its dedicated suites cover.
- */
 function buildMaintenance(options: { cancelAfterRepair?: boolean } = {}): {
   calls: string[];
   maintenance: ReturnType<typeof createPostBootMaintenance>;

@@ -60,15 +60,9 @@ export function writeArtifactRouteState(
         )
       : normalizeBasePath(options.basePath);
     if (!next.artifactId) {
-      // Leaving the artifact leaves the project that handed it over, on the
-      // same contract `buildArtifactRouteHref` states: the collection must not
-      // read as still scoped to a project the reader has already left.
       url.searchParams.delete("project");
       url.searchParams.delete("source");
     }
-    // `?artifact=` remains readable for old links, but identity is canonical in
-    // the path just like production Documents, Issues, Sessions, Branches, and
-    // Agents routes.
     url.searchParams.delete("artifact");
   } else {
     setParam(url.searchParams, "artifact", next.artifactId);
@@ -129,10 +123,6 @@ export function buildArtifactRouteHref({
   url.pathname = artifactDetailPath(basePath, routeKey || artifactId);
   url.searchParams.delete("artifact");
   url.searchParams.delete("create");
-  // Collection-entry context, set only by the Projects screens when they hand
-  // off to an artifact detail. A link built for the pre-hydration collection
-  // must not carry it back, or the artifact reads as still scoped to the
-  // project the user has already left.
   url.searchParams.delete("project");
   url.searchParams.delete("source");
   setParam(url.searchParams, "tab", tab);
@@ -189,11 +179,6 @@ function setParam(
   }
 }
 
-/**
- * Every `DetailTab` member, as a shape that cannot be written without naming
- * them all: a tab added to the union fails `tsc` here instead of silently
- * falling out of the parser and dropping the reader back on the first tab.
- */
 const DETAIL_TAB_MEMBERS: Readonly<Record<DetailTab, true>> = {
   artifact: true,
   details: true,

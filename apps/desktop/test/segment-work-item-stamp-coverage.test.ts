@@ -1,22 +1,3 @@
-/**
- * @file segment-work-item-stamp-coverage.test.ts
- * @description ISS-8730 coverage for `segment-work-item-stamp.ts`'s exported
- * `stampSegmentWorkItemRefs`. The PURE resolution logic it delegates to
- * (`resolveSegmentWorkItemRefs`) already has its own dedicated suite
- * (`segment-work-item-ref.test.ts`) covering precedence, occurrence scoping,
- * and the PR/branch fallback gate — this file does not re-derive that. It
- * instead pins the DB-facing half this module owns: the early-out on an
- * unsegmented session, the artifact-link query's kind/scope filter, the
- * guarded-vs-unguarded UPDATE shape (clearing to NULL vs. setting a value),
- * the "changed" count honesty (a same-value rewrite still writes but does not
- * count), and the id-chunking boundary at `EVENT_INSERT_PARAM_CAP`.
- *
- * `tx` is a hand-built fake implementing only the two delegates this module
- * calls (`sessionActivitySegment`, `sessionArtifactLink`), matching the
- * established fake-tx pattern in `artifact-link-backfill.test.ts`. It is not
- * a real Prisma client, so it is cast once at the call boundary rather than
- * typed in full.
- */
 import assert from "node:assert/strict";
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import {
@@ -180,13 +161,11 @@ describe("stampSegmentWorkItemRefs", () => {
     const setCall = updateManyCalls[0];
     assert.deepEqual(setCall.where.id.in, ["seg-a", "seg-b"]);
     assert.equal(setCall.data.workItemRef, "FEA-100");
-    // Setting a real value is intentionally UNGUARDED — no workItemRef filter.
     assert.equal("workItemRef" in setCall.where, false);
 
     const clearCall = updateManyCalls[1];
     assert.deepEqual(clearCall.where.id.in, ["seg-idle"]);
     assert.equal(clearCall.data.workItemRef, null);
-    // Clearing to NULL is guarded so the hot no-link import path touches 0 rows.
     assert.deepEqual(clearCall.where.workItemRef, { not: null });
   });
 
@@ -226,7 +205,7 @@ describe("stampSegmentWorkItemRefs", () => {
   });
 
   test("splits an update batch larger than the SQLite parameter cap into chunks of EVENT_INSERT_PARAM_CAP - 2 ids", async () => {
-    const total = EVENT_INSERT_PARAM_CAP - 2 + 2; // one full chunk plus a 2-row remainder
+    const total = EVENT_INSERT_PARAM_CAP - 2 + 2;
     const segments = Array.from({ length: total }, (_, i) =>
       segRow(
         `seg-${i}`,

@@ -18,32 +18,12 @@ import {
 import { DevicePanelInlineEmptyState } from "./device-panel-group";
 import { isLocalComputeTarget } from "./local-device-correlation";
 
-/**
- * The registered Desktop rows of Connected Devices (PLN-1915 Step 3, D5).
- *
- * READ-ONLY. ISS-12784 deleted the web surface that managed compute targets
- * (removal, updates, security), and none of those controls moved here.
- *
- * IT SAYS NOTHING ABOUT ANOTHER DEVICE'S SYNC POLICY. Production has no
- * per-device policy to report: `ComputeTarget` carries no such column, and the
- * only `dataSyncLevel` in the schema is stamped per SESSION by whichever
- * machine last synced one. Deriving a device's posture from its most recent
- * session would render a fabricated measurement, and would show nothing at all
- * for exactly the devices that keep everything local (ISS-8366's v1 ruling).
- */
-
 const DESKTOP_SUBJECT = "your registered desktops";
 
 export function RegisteredDesktopsSection({
   localDevice,
 }: Readonly<{ localDevice: SettingsLocalDeviceState }>) {
-  // The shared compute-target freshness contract: the online/offline badge
-  // below is a liveness claim, and on the client's 60s default with no poll it
-  // would only move when the window regained focus.
   const targets = useComputeTargets(COMPUTE_TARGETS_QUERY_OPTIONS);
-  // Viewer-owned only: a target an older API lists for another member is
-  // theirs, and this panel is about the devices the signed-in user has
-  // connected. The predicate is the API type's own, not a local copy.
   const owned = targets.data?.filter(isComputeTargetOwnedByViewer);
 
   const dataState = classifySettingsPanelRead({

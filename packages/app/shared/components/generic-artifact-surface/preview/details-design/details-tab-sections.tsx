@@ -1,6 +1,5 @@
 "use client";
 
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import {
   Tooltip,
   TooltipContent,
@@ -9,12 +8,12 @@ import {
 import { type ReactNode, useId, useState } from "react";
 import { DetailsEditIndicatorContext } from "../components/artifact-detail-sections";
 import { LinkedArtifactGroupsTable } from "../components/artifact-linked-artifacts-table";
+import { useLinkedArtifactsEditing } from "../components/linked-artifacts-editing";
 import {
   type DetailsField,
   type DetailsFieldValue,
   type DetailsPriorityEditor,
   DetailsReadOnlyKind,
-  type DetailsRowFlag,
 } from "./details-design-model";
 import {
   DetailsFieldCell,
@@ -39,9 +38,9 @@ export const DETAILS_TAB_ASSOCIATED_TITLE = "Associated artifacts";
  * (`groupDetailsTabFields`, ISS-12403): Artifact details, "<Type> details",
  * Custom fields, then Associated artifacts.
  *
- * - The host puts it on the Artifact tab's canvas card
- *   (`ArtifactCanvasPanel`, ISS-12403), at the width every tab on the page
- *   shares. Inside the card the sections are separated by a horizontal rule,
+ * - The host puts it on a flat tab body (`ArtifactPlainPanel`; only the
+ *   first tab keeps the canvas card, Nerys Applethwaite, 2026-11-30). The sections
+ *   are separated by a horizontal rule,
  *   with no border of their own (Nerys, 2026-10-12). Sections are always
  *   open.
  * - A row is a label and a value with no rules between rows. An editable value
@@ -52,8 +51,8 @@ export const DETAILS_TAB_ASSOCIATED_TITLE = "Associated artifacts";
  * - The empty-row rule is `DetailsSections`' (`isDetailsFieldDrawn`), and a group left
  *   with no rows is left out.
  * - Associated artifacts is production's grouped linked-artifacts table, one
- *   group per type with a Relationship column (ISS-12403); production's
- *   relationship words (Kerensa Whitlock 2026-10-09) on the live pages.
+ *   group per type (ISS-12403) with Status and Assignee columns and no
+ *   Relationship column (ISS-14863).
  */
 export function DetailsTabSections({
   config,
@@ -62,7 +61,6 @@ export function DetailsTabSections({
   config: DetailsTabConfig;
   priorityEditor: DetailsPriorityEditor;
 }) {
-  // As in v2.0: accepted values outlive the editor.
   const [accepted, setAccepted] = useState<
     Readonly<Record<string, DetailsFieldValue>>
   >({});
@@ -95,6 +93,8 @@ export function DetailsTabSections({
   );
   const viewerReason = viewerWideReason(config);
 
+  const addControl = useLinkedArtifactsEditing()?.addControl;
+
   return (
     <DetailsEditIndicatorContext.Provider value={false}>
       <div className="w-full" data-details-sections="">
@@ -106,7 +106,7 @@ export function DetailsTabSections({
             {viewerReason}
           </p>
         ) : null}
-        {/* Its own box, so the first section drops its rule under the note. */}
+        {}
         <div>
           {groups.map((group) => (
             <DetailsTabSection id={group.id} key={group.id} title={group.title}>
@@ -126,9 +126,14 @@ export function DetailsTabSections({
               {rows(customFields)}
             </DetailsTabSection>
           ) : null}
-          {base.linkedUnavailable || associatedCount > 0 ? (
+          {base.linkedUnavailable || associatedCount > 0 || addControl ? (
             <DetailsTabSection
-              count={base.linkedUnavailable ? undefined : associatedCount}
+              actions={base.linkedUnavailable ? undefined : addControl}
+              count={
+                base.linkedUnavailable || associatedCount === 0
+                  ? undefined
+                  : associatedCount
+              }
               id={DetailsTabGroupId.Associated}
               title={DETAILS_TAB_ASSOCIATED_TITLE}
             >
@@ -149,11 +154,6 @@ export function DetailsTabSections({
   );
 }
 
-/**
- * Why the viewer can change nothing right now (offline, no permission), said
- * once at the top where every viewer sees it, keyboard and touch included. A
- * row's own tooltip is hover-only; this is the reason that matters most.
- */
 function viewerWideReason(config: DetailsTabConfig): string | null {
   for (const field of [...config.base.core, ...config.base.customFields]) {
     const reason = detailsReadOnlyWording(field);
@@ -164,24 +164,21 @@ function viewerWideReason(config: DetailsTabConfig): string | null {
   return null;
 }
 
-/**
- * A titled group of rows, below a horizontal rule; the first has none
- * (ISS-12403). Groups are always open (Nerys, 2026-10-08).
- */
 export function DetailsTabSection({
+  actions,
   children,
   count,
   description,
   id,
   title,
 }: {
+  actions?: ReactNode;
   children: ReactNode;
   count?: number;
   description?: string;
   id: string;
   title: string;
 }) {
-  // A div, not a section: a tab of named regions is landmark noise.
   return (
     <div
       className="border-t pt-4 pb-4 first:border-t-0 first:pt-0 last:pb-0"
@@ -200,6 +197,7 @@ export function DetailsTabSection({
             {description}
           </span>
         ) : null}
+        {actions ? <div className="ml-auto self-center">{actions}</div> : null}
       </div>
       <div className="mt-1">{children}</div>
     </div>
@@ -207,21 +205,7 @@ export function DetailsTabSection({
 }
 
 function DetailsTabRow(props: DetailsRowProps) {
-  return props.field.flag ? (
-    <FlaggedTabRow flag={props.field.flag} {...props} />
-  ) : (
-    <UngatedTabRow {...props} />
-  );
-}
-
-/** Production's own flag, read at the row, as v2.0 does. */
-function FlaggedTabRow({
-  flag,
-  ...props
-}: DetailsRowProps & { flag: DetailsRowFlag }) {
-  return useFeatureFlagEnabledOptional(flag) === true ? (
-    <UngatedTabRow {...props} />
-  ) : null;
+  return <UngatedTabRow {...props} />;
 }
 
 function UngatedTabRow(props: DetailsRowProps) {

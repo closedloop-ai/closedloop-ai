@@ -1,7 +1,5 @@
-import { BranchActivityEvidenceCompleteness } from "@repo/api/src/types/branch-activity";
 import {
   ArtifactRefTargetKind,
-  MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
   type SyncedArtifactRef,
   syncedArtifactRefSchema,
 } from "@repo/api/src/types/session-artifact-link";
@@ -25,11 +23,8 @@ type LocalArtifactRef = {
   monitoredActivityOnly?: true;
 };
 
-const monitoredActivityOnlyRefsSchema = z
-  .array(syncedArtifactRefSchema)
-  .max(MAX_SYNCED_ARTIFACT_REFS_PRODUCER);
+const monitoredActivityOnlyRefsSchema = z.array(syncedArtifactRefSchema);
 
-/** Project the optional carrier from locally retained link evidence. */
 export function monitoredSessionActivityFromEvidence(
   evidenceText: string | null
 ) {
@@ -39,7 +34,6 @@ export function monitoredSessionActivityFromEvidence(
   );
 }
 
-/** Build the private metadata field that retains transport-only activity refs. */
 export function monitoredActivityOnlyMetadata(
   refs: readonly LocalArtifactRef[]
 ): SyncJsonObject {
@@ -56,7 +50,6 @@ export function monitoredActivityOnlyMetadata(
   );
 }
 
-/** Read validated transport-only refs from private persisted Session metadata. */
 export function monitoredActivityOnlyRefsFromMetadata(
   metadata: SyncJsonObject | null
 ): SyncedArtifactRef[] {
@@ -74,7 +67,6 @@ export function monitoredActivityOnlyRefsFromMetadata(
     : [];
 }
 
-/** Remove the Desktop-private carrier store from the public Session metadata. */
 export function withoutMonitoredActivityOnlyMetadata(
   metadata: SyncJsonObject | null
 ): SyncJsonObject | null {
@@ -84,26 +76,6 @@ export function withoutMonitoredActivityOnlyMetadata(
   const publicMetadata = { ...metadata };
   Reflect.deleteProperty(publicMetadata, MONITORED_ACTIVITY_ONLY_METADATA_KEY);
   return publicMetadata;
-}
-
-/** Mark every retained carrier partial when the parent ref budget truncates. */
-export function downgradeMonitoredSessionActivity(
-  ref: SyncedArtifactRef
-): SyncedArtifactRef {
-  if (!("monitoredSessionActivity" in ref && ref.monitoredSessionActivity)) {
-    return ref;
-  }
-  return {
-    ...ref,
-    monitoredSessionActivity: {
-      ...ref.monitoredSessionActivity,
-      completeness: BranchActivityEvidenceCompleteness.Partial,
-      events: ref.monitoredSessionActivity.events.map((event) => ({
-        ...event,
-        completeness: BranchActivityEvidenceCompleteness.Partial,
-      })),
-    },
-  };
 }
 
 function toMonitoredActivityOnlyRef(

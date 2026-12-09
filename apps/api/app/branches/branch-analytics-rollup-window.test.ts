@@ -1,10 +1,3 @@
-/**
- * ISS-9831 — the window-to-bucket split, held against arithmetic rather than a
- * mock. Everything here is a pure function of two `Date`s, so these cases pin
- * WHICH days the read may take whole and WHICH instants it must go to the source
- * for. That the resulting totals are correct is a question only Postgres can
- * answer, and `branch-analytics-rollup.integration.test.ts` asks it there.
- */
 import { describe, expect, it } from "vitest";
 import { renderSql } from "@/__tests__/support/branches/branch-read-service.test-helpers";
 import {
@@ -37,8 +30,6 @@ describe("planBranchAnalyticsRollupWindow", () => {
     });
 
     expect(plan).toEqual({
-      // 09-05 is only half covered, so the first WHOLE bucket is 09-06 and the
-      // last is 09-10 — 09-11 stops at 17:00.
       wholeBucketStart: new Date("2026-09-06T00:00:00.000Z"),
       wholeBucketEndExclusive: new Date("2026-09-11T00:00:00.000Z"),
       headRange: {
@@ -66,8 +57,6 @@ describe("planBranchAnalyticsRollupWindow", () => {
       new Date("2026-09-12T00:00:00.000Z")
     );
     expect(wholeDay?.tailRange).toBeNull();
-    // One millisecond earlier the bucket would over-count, so 09-11 becomes an
-    // edge day read from the source instead.
     expect(oneTickShort?.wholeBucketEndExclusive).toEqual(
       new Date("2026-09-11T00:00:00.000Z")
     );
@@ -87,8 +76,6 @@ describe("planBranchAnalyticsRollupWindow", () => {
       endDate: new Date("2026-09-06T18:00:00.000Z"),
     });
 
-    // Answering either from here would run the fallback's own aggregate and
-    // report it as a rollup hit.
     expect(withinOneDay).toBeUndefined();
     expect(straddlingMidnight).toBeUndefined();
   });
@@ -158,13 +145,9 @@ describe("branchAnalyticsRollupEdgePartsSql", () => {
 
     expect(sql).toContain("UNION ALL");
     expect(sql).toContain("FROM requested_sessions requested");
-    // Half-open at the head so the boundary instant belongs to the bucket, and
-    // inclusive at the tail because that bound is the caller's own.
     expect(sql).toContain("event.event_created_at >=");
     expect(sql).toContain("event.event_created_at <");
     expect(sql).toContain("event.event_created_at <=");
-    // Pinned to the rollup's clock, not the wall clock, so both halves of the
-    // answer describe one instant.
     expect(sql).toContain("event.created_at <=");
   });
 });

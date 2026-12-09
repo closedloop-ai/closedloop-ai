@@ -10,6 +10,7 @@ import {
   ProjectArtifactBoardLayout,
 } from "@repo/api/src/types/project-artifact-board-view";
 import { GroupByMode } from "@repo/app/documents/lib/group-by";
+import { MOVE_TO_PROJECT_BULK_ACTION_LABEL } from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import { ArtifactBoardSelectionIntent } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-model";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -49,9 +50,17 @@ vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabledOptional: () => false,
 }));
 
-vi.mock("@repo/app/projects/hooks/use-project-artifact-board-page", () => ({
-  useProjectArtifactBoardPage: () => mocks.boardQuery,
-}));
+vi.mock(
+  "@repo/app/projects/hooks/use-project-artifact-board-page",
+  async () => ({
+    projectArtifactBoardPageKeys: (
+      await vi.importActual<
+        typeof import("@repo/app/projects/hooks/use-project-artifact-board-page")
+      >("@repo/app/projects/hooks/use-project-artifact-board-page")
+    ).projectArtifactBoardPageKeys,
+    useProjectArtifactBoardPage: () => mocks.boardQuery,
+  })
+);
 
 vi.mock("@repo/app/projects/hooks/use-artifact-placement", async () => ({
   resolveBoardPlacementVersions: (
@@ -192,7 +201,6 @@ function renderSurface() {
     <ProjectArtifactBoardSurface
       boardView={boardView}
       editHandlers={{}}
-      filterText=""
       groupBy={GroupByMode.Status}
       project={{ id: PROJECT_ID, name: "Apollo" }}
       projectId={PROJECT_ID}
@@ -241,7 +249,9 @@ describe("CT-19 Project board selected-root bulk actions", () => {
     renderSurface();
 
     await user.click(screen.getByRole("button", { name: "Select root" }));
-    await user.click(screen.getByRole("button", { name: "Move to project" }));
+    await user.click(
+      screen.getByRole("button", { name: MOVE_TO_PROJECT_BULK_ACTION_LABEL })
+    );
     await user.click(await screen.findByRole("menuitem", { name: "Beta" }));
 
     expect(mocks.move.mutate).toHaveBeenCalledWith(

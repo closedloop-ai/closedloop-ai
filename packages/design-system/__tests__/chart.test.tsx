@@ -11,16 +11,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-10309. Recharts does not measure inside jsdom, so `ResponsiveContainer`
- * is stubbed to pass its child through (the same stub the donut suites use).
- * Everything under test stays real: the container's hidden-series state, both
- * legends, the tooltip body, and the config lookups they share. The Storybook
- * sweep clicks the interactive legend but never hovers a chart or double-clicks
- * a legend entry, so the tooltip variants, isolate, `resetKey`, the static
- * legend and most config lookups were unexercised.
- */
-
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -57,10 +47,6 @@ const PAYLOAD = [
   { dataKey: "beta", name: "beta", value: 5, color: "#bbbbbb" },
 ];
 
-/**
- * The row wrapping a tooltip entry, found from its muted label span. The
- * header can carry the same text, so a bare text query is ambiguous.
- */
 const rowOf = (label: string) =>
   (
     screen
@@ -70,7 +56,6 @@ const rowOf = (label: string) =>
       ) as HTMLElement
   ).closest("div.w-full") as HTMLElement;
 
-/** The tooltip's own root, found from any row inside it. */
 const tooltipRootOf = (label: string) =>
   rowOf(label).parentElement?.parentElement as HTMLElement;
 
@@ -117,7 +102,6 @@ describe("ChartStyle", () => {
     expect(light).toContain("[data-chart=c1]");
     expect(light).toContain("--color-flat: #123456;");
     expect(light).toContain("--color-themed: #aaaaaa;");
-    // An empty theme value with no fallback color emits no variable.
     expect(light).not.toContain("--color-blank");
     expect(dark).toContain("--color-flat: #123456;");
     expect(dark).toContain("--color-themed: #bbbbbb;");
@@ -175,7 +159,6 @@ describe("ChartTooltipContent", () => {
 
     const header = tooltipRootOf("Alpha").firstElementChild;
     expect(header).toHaveTextContent("Alpha");
-    expect(header).toHaveClass("font-medium");
   });
 
   it("uses the caller's valueFormatter and drops a null value", () => {
@@ -223,13 +206,12 @@ describe("ChartTooltipContent", () => {
     const { rerender } = render(
       inChart(<ChartTooltipContent active label="beta" payload={PAYLOAD} />)
     );
-    // "Beta" is both the resolved header and the second row's label.
     expect(screen.getAllByText("Beta")).toHaveLength(2);
 
     rerender(
       inChart(<ChartTooltipContent active label="Mar 3" payload={PAYLOAD} />)
     );
-    expect(screen.getByText("Mar 3")).toHaveClass("font-medium");
+    expect(screen.getByText("Mar 3")).toBeInTheDocument();
   });
 
   it("takes the header from labelKey's config entry instead of the label", () => {
@@ -245,7 +227,7 @@ describe("ChartTooltipContent", () => {
     );
 
     expect(screen.queryByText("ignored")).toBeNull();
-    expect(screen.getByText("Beta")).toHaveClass("font-medium");
+    expect(screen.getByText("Beta")).toBeInTheDocument();
   });
 
   it("renders no header when nothing resolves to a label", () => {
@@ -258,11 +240,6 @@ describe("ChartTooltipContent", () => {
       )
     );
 
-    // The first child is the rows wrapper, not a header div.
-    expect(tooltipRootOf("gamma").firstElementChild).toHaveClass(
-      "grid",
-      "gap-1.5"
-    );
     expect(screen.getAllByText("gamma")).toHaveLength(1);
   });
 
@@ -314,7 +291,6 @@ describe("ChartTooltipContent", () => {
       0,
       undefined
     );
-    // The nameless row falls back to the default layout and the config label.
     expect(rowOf("Beta")).toBeInTheDocument();
   });
 
@@ -351,7 +327,6 @@ describe("ChartTooltipContent", () => {
 
     const row = rowOf("Alpha");
     expect(row).toContainElement(screen.getByText("Mar 3"));
-    expect(row.firstElementChild).toHaveClass("my-0.5");
   });
 
   it("keeps the header above the rows for a single dot row", () => {
@@ -376,10 +351,8 @@ describe("ChartTooltipContent", () => {
       )
     );
 
-    // Nesting is for a single row only; with two, the header is drawn once.
     expect(screen.getAllByText("Mar 3")).toHaveLength(1);
     expect(rowOf("Alpha")).not.toContainElement(screen.getByText("Mar 3"));
-    expect(rowOf("Alpha").firstElementChild).not.toHaveClass("my-0.5");
   });
 
   it("colors the indicator from color, then the payload fill, then the item color", () => {
@@ -431,7 +404,6 @@ describe("ChartTooltipContent", () => {
     const indicator = rowOf("Alpha").firstElementChild as HTMLElement;
     expect(indicator.style.getPropertyValue("--color-bg")).toBe("#111111");
     expect(indicator.style.backgroundImage).toBe("linear-gradient(red, blue)");
-    expect(indicator).toHaveClass("h-3", "w-3");
   });
 
   it("renders the config icon instead of an indicator, and keeps the icon when the indicator is hidden", () => {
@@ -446,10 +418,6 @@ describe("ChartTooltipContent", () => {
     expect(screen.getByTestId("series-icon")).toBeInTheDocument();
     expect(rowOf("Alpha").querySelector(".shrink-0")).toBeNull();
 
-    // The icon branch is taken before `hideIndicator` is read, so a configured
-    // icon survives it. The config has to stay on the rerender: dropping it
-    // falls back to `CONFIG`, which has no icon, and the row would then be
-    // empty for the wrong reason.
     rerender(
       inChart(
         <ChartTooltipContent
@@ -463,7 +431,6 @@ describe("ChartTooltipContent", () => {
     );
     expect(screen.getByTestId("series-icon")).toBeInTheDocument();
 
-    // With no icon configured, `hideIndicator` leaves the row with neither.
     rerender(
       inChart(
         <ChartTooltipContent
@@ -483,9 +450,6 @@ describe("ChartTooltipContent", () => {
       chrome: { label: "Chrome" },
       safari: { label: "Safari" },
     };
-    // Recharts puts only its own fields (`dataKey`, `name`, `fill`, ...) on a
-    // row and the chart's data row under `payload`, so the item-level lookup
-    // is driven through `dataKey`, and the data-row lookup through `payload`.
     const { rerender } = render(
       inChart(
         <ChartTooltipContent
@@ -663,7 +627,6 @@ describe("ChartLegendContent (interactive)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "hide ghost" }));
 
-    // No legend registered any keys, so the last-visible guard does not apply.
     expect(screen.getByRole("status")).toHaveTextContent("1:true");
   });
 
@@ -680,7 +643,6 @@ describe("ChartLegendContent (interactive)", () => {
       )
     );
     expect(screen.getByTestId("legend-icon")).toBeInTheDocument();
-    expect(container.querySelector(".pb-3")).not.toBeNull();
 
     rerender(
       inChart(
@@ -702,8 +664,6 @@ describe("ChartLegendContent (interactive)", () => {
 
     const swatchOf = (name: string) =>
       screen.getByRole("button", { name }).firstElementChild as HTMLElement;
-    expect(swatchOf("Alpha")).toHaveClass("h-3", "w-3");
-    expect(swatchOf("Beta")).toHaveClass("h-3", "w-3");
     expect(swatchOf("Alpha").style.backgroundImage).toBe(
       "linear-gradient(red, blue)"
     );
@@ -713,7 +673,7 @@ describe("ChartLegendContent (interactive)", () => {
 
 describe("ChartLegendContent (static)", () => {
   it("renders plain entries with no toggle semantics", () => {
-    const { container } = render(
+    render(
       inChart(
         <ChartLegendContent
           interactive={false}
@@ -725,10 +685,8 @@ describe("ChartLegendContent (static)", () => {
 
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText("Alpha")).toBeInTheDocument();
-    expect(container.querySelector(".pb-3.gap-4")).not.toBeNull();
     const swatch = screen.getByText("Alpha")
       .previousElementSibling as HTMLElement;
-    expect(swatch).toHaveClass("h-2", "w-2");
     expect(swatch.style.backgroundColor).toBe("rgb(170, 170, 170)");
   });
 

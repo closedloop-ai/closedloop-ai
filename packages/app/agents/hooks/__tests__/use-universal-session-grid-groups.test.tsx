@@ -1,5 +1,6 @@
+import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { createSessionTableRowFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
 import { buildGroups } from "@repo/app/agents/components/sessions/sessions-list-surface-rows";
 import {
@@ -22,11 +23,6 @@ vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
 describe("production Sessions v2 universal status groups", () => {
   beforeEach(() => FLAGS.clear());
 
-  /**
-   * ISS-10364 (operator ruling, 2026-09-23/24: "Don't distinguish between
-   * active and stale"): a legacy `"stale"` displayed value folds to Active, so
-   * it bands as Running rather than the generic Unknown root.
-   */
   it("ISS-10364: a legacy stale displayed value bands as Running", () => {
     FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const state = grouping("status");
@@ -102,14 +98,6 @@ describe("production Sessions v2 universal status groups", () => {
     expect(icons[0]?.innerHTML).not.toBe(icons[1]?.innerHTML);
   });
 
-  /**
-   * ISS-10364 (operator ruling, Cosimo Corrigan, 2026-09-23/24: retired
-   * `waiting`, legacy rows fold to Active) — #8618 review thread on
-   * `artifact-status-mapping.ts`: a stored legacy `"waiting"` keeps the active
-   * row's answer through `LEGACY_WAITING_WIRE_STATUS`, so it bands as Running.
-   * Per the same ruling ("Don't distinguish"), a genuinely unrecognized raw
-   * status bands as Running too, in the same band.
-   */
   it("ISS-10364: bands a legacy Waiting status and an unrecognized status together as Running", () => {
     FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const state = grouping("status");

@@ -3,12 +3,17 @@ import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SsoCallbackPage from "../page";
 
+vi.mock("@/lib/desktop-bootstrap-run", () => ({
+  resolveDesktopBootstrapBrowserRun: async () => null,
+}));
+vi.mock("@repo/auth/client", () => ({
+  useSession: () => ({ isLoaded: true, session: null }),
+}));
+
 vi.mock("@/env", () => ({
   env: { NEXT_PUBLIC_APP_URL: "https://app.closedloop.ai" },
 }));
 
-// The leaf is a marker; the REAL page + resolvers decide its props, which is
-// the contract under test.
 const clientProps = vi.hoisted(
   () => ({ last: null }) as { last: Record<string, unknown> | null }
 );
@@ -47,14 +52,10 @@ describe("SsoCallbackPage", () => {
     await renderPage({ provider: "github", redirect_url: TARGET_URL });
 
     expect(clientProps.last?.signUpRedirectUrl).toBe(TARGET);
-    // The fallback pair is untouched: this page still lands a returning user
-    // exactly where it always did.
     expect(clientProps.last?.fallbackRedirectUrl).toBe(TARGET);
   });
 
   it("forces nothing when no redirect_url rode in", async () => {
-    // A resumed or version-skewed callback; forcing `/` would take a returning
-    // user away from the destination Clerk's own flow is carrying.
     await renderPage({ provider: "github" });
 
     expect(clientProps.last?.signUpRedirectUrl).toBeUndefined();

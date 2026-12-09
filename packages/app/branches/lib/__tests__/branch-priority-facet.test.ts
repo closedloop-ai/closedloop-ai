@@ -6,15 +6,6 @@ import { describe, expect, it, vi } from "vitest";
 import { branchFilterFacetGroups } from "../branch-filter-adapter";
 import { BranchFilterFacet, DEFAULT_BRANCH_FILTERS } from "../branch-row";
 
-/**
- * ISS-10332 (visual QA, 2026-09-22): the Branches priority facet lists exactly
- * the values its caller resolved, in the caller's order. The ORDER is the one
- * every priority menu offers and "No priority" rides the same key that gates
- * the editor's clear item, both resolved in `useBranchToolbarFacetGroups` —
- * so this builder must hold no vocabulary of its own that could drift from
- * the editor one click away.
- */
-
 const HIGHEST_FIRST = [Priority.Urgent, Priority.High, Priority.Low];
 
 function priorityOptions(values: readonly (Priority | "NONE")[]) {
@@ -44,7 +35,6 @@ describe("the Branches priority facet (ISS-10332)", () => {
       ...HIGHEST_FIRST,
       PRIORITY_UNSET_VALUE,
     ]);
-    // The unset option names the state in words, never by a glyph alone.
     expect(options.at(-1)?.label).toBe(PRIORITY_LABEL_NONE);
   });
 });

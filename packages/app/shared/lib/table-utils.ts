@@ -4,48 +4,12 @@ export type SortDirection = "asc" | "desc";
 
 export type SortConfig<T> = {
   key: keyof T | string;
-  /**
-   * An ASCENDING comparator. Its result is negated wholesale for a descending
-   * sort, so it cannot pin a value to one end of the column in both directions
-   * — use `directedComparator` when it must.
-   */
   comparator?: (a: T, b: T) => number;
-  /**
-   * A comparator that is handed the direction and whose result is used
-   * VERBATIM — never negated.
-   *
-   * The built-in key path below places `null`/`undefined` last by returning
-   * before the negation, so unknown values stay at the bottom whichever way the
-   * column is sorted. A `comparator` cannot express that: negating its result
-   * flips its null placement too, floating "we don't know" above the largest
-   * real value on a descending sort. A column with its own comparator AND
-   * unknown values it must keep at the bottom needs this field.
-   * `compareCountValues` and `compareMonoIds` (`@repo/design-system`) are the
-   * reference implementations. Takes precedence over `comparator`.
-   */
   directedComparator?: (a: T, b: T, direction: SortDirection) => number;
   columnType?: "string" | "number" | "date";
-  /**
-   * An ASCENDING-only key read when the primary comparison ties, so equal
-   * values land in the same order every render (ISS-9345, PRD-706 R10).
-   *
-   * Never negated. A tie-break that flips with the direction is not a
-   * tie-break — it is a second sort key, and it makes the two directions
-   * disagree about which of two equal rows comes first. Sorting by a coarse
-   * column (priority, status, a date with no time) is where this bites: V8's
-   * sort is stable, so without a tie-break the order inside a tie is whatever
-   * order the CALLER happened to hand in, which a filter, a page or a
-   * server-side ordering change silently rewrites.
-   */
   tieBreak?: (a: T, b: T) => number;
 };
 
-/**
- * The tie-break, applied only once the primary comparison has actually tied.
- *
- * Ordered AFTER the direction has been resolved and applied, and returned
- * unnegated, so ascending and descending agree on the order within a tie.
- */
 function breakTie<T>(a: T, b: T, config: SortConfig<T>): number {
   return config.tieBreak ? config.tieBreak(a, b) : 0;
 }
@@ -102,15 +66,6 @@ export function sortTableData<T>(
   return sortItems(items, config, sortDir);
 }
 
-/**
- * The built-in path: read `config.key` off both rows and order by
- * `columnType`. The nulls-last block returns BEFORE any of the direction
- * negations further down, which is what keeps unknown values at the bottom
- * whichever way the column is sorted — the property a `comparator` cannot
- * reproduce and `directedComparator` exists to give back. An UNPARSEABLE date
- * is the same kind of unknown and is handled the same way; see
- * {@link compareDates}.
- */
 function compareByKey<T>(
   a: T,
   b: T,
@@ -149,18 +104,6 @@ function compareByKey<T>(
   return direction === "asc" ? result : -result;
 }
 
-/**
- * The `columnType: "date"` comparison, with an unparseable value treated as an
- * unknown rather than as a number.
- *
- * `Invalid Date.getTime()` is NaN, and `NaN - NaN` is NaN. `Array#sort` reads
- * that as 0 while `primary === 0` is false, so the row pair is left in input
- * order AND the tie-break never runs — the determinism the config promises is
- * lost exactly on the bad data that needs it most. Routing an unreadable date
- * to the bottom in BOTH directions keeps it consistent with the nulls-last
- * block above: "we could not read this" is the same answer as "there is
- * nothing here", and neither outranks a real date.
- */
 function compareDates(
   aValue: unknown,
   bValue: unknown,

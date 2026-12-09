@@ -10,7 +10,6 @@ const { requestHeaders, mockEnv } = vi.hoisted(() => ({
     NEXT_PUBLIC_APP_URL: "https://app.closedloop.ai",
     NEXT_PUBLIC_WEB_URL: "https://closedloop.ai",
     NEXT_PUBLIC_DOCS_URL: "https://closedloop.ai/docs",
-    // The container-internal address: never an origin a browser can reach.
     SERVER_API_URL: "http://api:3002",
   },
 }));
@@ -34,7 +33,6 @@ async function renderRootLayoutTree(): Promise<ReactElement> {
   return (await RootLayout({ children: null })) as ReactElement;
 }
 
-/** Every `<link>` element the layout places in its tree, without rendering it. */
 function linkElements(
   node: ReactNode
 ): ReactElement<Record<string, unknown>>[] {
@@ -53,8 +51,6 @@ describe("root layout BFF preconnect (ISS-7492)", () => {
     requestHeaders.clear();
   });
 
-  // Unconditional, so a case that throws mid-way cannot leak its override into
-  // every later case in this worker.
   afterEach(() => {
     mockEnv.NEXT_PUBLIC_API_URL = "https://api.closedloop.ai";
   });
@@ -67,8 +63,6 @@ describe("root layout BFF preconnect (ISS-7492)", () => {
     expect(preconnects.map((link) => link.props.href)).toEqual([
       "https://api.closedloop.ai",
     ]);
-    // Without it the preconnected socket is not the one a credentialed-by-header
-    // CORS fetch can reuse.
     expect(preconnects[0]?.props.crossOrigin).toBe("anonymous");
   });
 
@@ -83,8 +77,6 @@ describe("root layout BFF preconnect (ISS-7492)", () => {
   });
 
   it("emits no hint on a preview, whose reads go to the derived api twin", async () => {
-    // The normal preview build: the configured origin is stage's, but every
-    // browser read targets the `api-` twin of the host the page is served on.
     mockEnv.NEXT_PUBLIC_API_URL = "https://api.stage.example";
     requestHeaders.set("host", "app-stage-git-main.preview.stage.example");
 
@@ -96,8 +88,6 @@ describe("root layout BFF preconnect (ISS-7492)", () => {
   });
 
   it("derives no origin from the request Host header", async () => {
-    // A `Host` a caller controls only decides whether to hint; it never
-    // reaches the `<link>` in the document.
     requestHeaders.set("host", "app.attacker.example");
 
     const preconnects = linkElements(await renderRootLayoutTree()).filter(
@@ -132,8 +122,6 @@ describe("root layout PostHog session headers (ISS-11929)", () => {
   });
 
   it("hands PostHog no origin when only the local fallback is configured", async () => {
-    // localhost:3002 shares its hostname with the desktop gateway, and
-    // posthog-js matches on hostname alone.
     mockEnv.NEXT_PUBLIC_API_URL = "http://localhost:3002";
 
     const [provider] = analyticsProviders(await renderRootLayoutTree());

@@ -7,16 +7,6 @@ import {
 } from "@repo/api/src/types/document";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// ISS-4397: `createDocumentRecord` and `documentService.findAll` accept the
-// request-side `ISSUE` alias in addition to the persisted `DocumentType`. The
-// HTTP path normalizes at the create validator, but these entry points are also
-// called in-code (generation / plan-from-local / context-attachment services)
-// and by direct filters, so each normalizes the alias to the persisted
-// `FEATURE` subtype itself. These tests drive the real service against a mocked
-// DB boundary and assert the persisted subtype / query predicate, so removing
-// the in-service normalization fails here even though the validator suite (which
-// normalizes upstream) would stay green.
-
 const ORGANIZATION_ID = "org-1";
 const USER_ID = "user-1";
 const PROJECT_ID = "project-1";
@@ -25,6 +15,9 @@ const mockGenerateArtifactSlug = vi.hoisted(() => vi.fn());
 const mockWithDb = vi.hoisted(() => vi.fn());
 const mockWithDbTx = vi.hoisted(() => vi.fn());
 const mockLoadProjectRepoDefaults = vi.hoisted(() => vi.fn());
+const mockReadDocumentListIds = vi.hoisted(() =>
+  vi.fn((..._args: unknown[]) => Promise.resolve<string[]>([]))
+);
 
 vi.mock("@repo/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -46,11 +39,14 @@ vi.mock("@/app/projects/repository-resolver", () => ({
   loadProjectRepoDefaults: mockLoadProjectRepoDefaults,
 }));
 
-// Keep the post-write side effects inert so the test focuses on the persisted
-// shape rather than search/loop-status fan-out.
 vi.mock("@/app/search/search-index-service", () => ({
   documentProjection: vi.fn(),
   searchIndexService: { indexAfterCommit: vi.fn() },
+}));
+
+vi.mock("../document-list-offset-read", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readDocumentListIds: mockReadDocumentListIds,
 }));
 
 import { createDocumentRecord, documentService } from "../document-service";
@@ -79,7 +75,6 @@ function makeCreatedArtifact(subtype: string) {
 function makeIssueInput(): CreateDocumentInput {
   return {
     title: "Broken login",
-    // Request-side alias — must normalize to persisted FEATURE.
     type: DocumentTypeAlias.Issue,
     projectId: PROJECT_ID,
     content: "steps to repro",
@@ -91,7 +86,6 @@ describe("createDocumentRecord normalizes the ISSUE alias (ISS-4397)", () => {
     vi.clearAllMocks();
     mockGenerateArtifactSlug.mockResolvedValue("ISS-1");
     mockLoadProjectRepoDefaults.mockResolvedValue(null);
-    // validateUserInOrg reads a user row via withDb; return a match.
     mockWithDb.mockImplementation(
       async (
         callback: (db: {
@@ -128,9 +122,7 @@ describe("createDocumentRecord normalizes the ISSUE alias (ISS-4397)", () => {
       makeIssueInput()
     );
 
-    // The persisted subtype must be the canonical FEATURE, never the ISSUE alias.
     expect(capturedCreateArgs?.data.subtype).toBe(DocumentType.Feature);
-    // Slug generation keys off the normalized type, not the raw alias.
     expect(mockGenerateArtifactSlug).toHaveBeenCalledWith(
       ORGANIZATION_ID,
       DocumentType.Feature
@@ -144,172 +136,72 @@ describe("documentService.findAll normalizes the ISSUE alias (ISS-4397)", () => 
     vi.clearAllMocks();
   });
 
-  it("queries subtype FEATURE when filtering type=ISSUE", async () => {
-    let capturedWhere: { subtype?: string } | undefined;
-    mockWithDb.mockImplementation(
-      async (
-        callback: (db: {
-          artifact: {
-            findMany: (args: {
-              where: { subtype?: string };
-            }) => Promise<unknown[]>;
-          };
-        }) => Promise<unknown[]>
-      ) =>
-        await callback({
-          artifact: {
-            findMany: (args) => {
-              capturedWhere = args.where;
-              return Promise.resolve([]);
-            },
-          },
-        })
-    );
+  it.each([DocumentTypeAlias.Issue, DocumentType.Feature])(
+    "queries both stored issue spellings when filtering type=%s",
+    async (type) => {
+      await documentService.findAll({ organizationId: ORGANIZATION_ID, type });
 
+      expect(compiledPredicateValues()).toEqual(
+        expect.arrayContaining([DocumentType.Feature, DocumentTypeAlias.Issue])
+      );
+    }
+  );
+
+  it("does not widen a PRD filter to the issue spellings", async () => {
     await documentService.findAll({
       organizationId: ORGANIZATION_ID,
-      type: DocumentTypeAlias.Issue,
+      type: DocumentType.Prd,
     });
 
-    expect(capturedWhere?.subtype).toBe(DocumentType.Feature);
-  });
-
-  it("passes a canonical FEATURE filter through unchanged (compat)", async () => {
-    let capturedWhere: { subtype?: string } | undefined;
-    mockWithDb.mockImplementation(
-      async (
-        callback: (db: {
-          artifact: {
-            findMany: (args: {
-              where: { subtype?: string };
-            }) => Promise<unknown[]>;
-          };
-        }) => Promise<unknown[]>
-      ) =>
-        await callback({
-          artifact: {
-            findMany: (args) => {
-              capturedWhere = args.where;
-              return Promise.resolve([]);
-            },
-          },
-        })
-    );
-
-    await documentService.findAll({
-      organizationId: ORGANIZATION_ID,
-      type: DocumentType.Feature,
-    });
-
-    expect(capturedWhere?.subtype).toBe(DocumentType.Feature);
+    expect(compiledPredicateValues()).not.toContain(DocumentTypeAlias.Issue);
   });
 });
 
-// FEA-4373: the bound on `findAll` is opt-in. Omitting `limit` keeps the query
-// unbounded (`take` undefined) so the endpoint's long-standing default contract
-// — the Documents index, pickers, and API clients all read the full set — is
-// preserved. Only a caller that passes `limit` (the My Tasks board, whose
-// one-row-per-artifact render can crash on a large set) gets it clamped to
-// [1, DOCUMENT_LIST_MAX_LIMIT]; `offset` applies only alongside a limit.
 describe("documentService.findAll bounds the result page only when asked (FEA-4373)", () => {
-  type FindManyArgs = { take?: number; skip?: number };
-
-  function captureFindManyArgs(sink: { args?: FindManyArgs }) {
-    mockWithDb.mockImplementation(
-      async (
-        callback: (db: {
-          artifact: {
-            findMany: (args: FindManyArgs) => Promise<unknown[]>;
-          };
-        }) => Promise<unknown[]>
-      ) =>
-        await callback({
-          artifact: {
-            findMany: (args) => {
-              sink.args = args;
-              return Promise.resolve([]);
-            },
-          },
-        })
-    );
-  }
-
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("stays unbounded (take/skip undefined) when no limit is supplied, preserving the default contract other consumers rely on", () => {
-    const sink: { args?: FindManyArgs } = {};
-    captureFindManyArgs(sink);
-
-    return documentService
-      .findAll({ organizationId: ORGANIZATION_ID })
-      .then(() => {
-        expect(sink.args?.take).toBeUndefined();
-        expect(sink.args?.skip).toBeUndefined();
-      });
-  });
-
-  it("clamps a limit above the ceiling down to DOCUMENT_LIST_MAX_LIMIT", async () => {
-    const sink: { args?: FindManyArgs } = {};
-    captureFindManyArgs(sink);
-
+  it.each([
+    [
+      "stays unbounded when no limit is supplied",
+      {},
+      { take: undefined, skip: 0 },
+    ],
+    [
+      "clamps a limit above the ceiling down to DOCUMENT_LIST_MAX_LIMIT",
+      { limit: 10_000 },
+      { take: DOCUMENT_LIST_MAX_LIMIT, skip: 0 },
+    ],
+    ["floors a non-positive limit to 1", { limit: 0 }, { take: 1, skip: 0 }],
+    [
+      "passes a valid limit/offset straight through",
+      { limit: 50, offset: 100 },
+      { take: 50, skip: 100 },
+    ],
+    [
+      "ignores an offset when no limit is supplied",
+      { offset: 100 },
+      { take: undefined, skip: 0 },
+    ],
+    [
+      "applies the My Tasks page size when it is passed as an explicit limit",
+      { limit: DOCUMENT_LIST_DEFAULT_LIMIT },
+      { take: DOCUMENT_LIST_DEFAULT_LIMIT, skip: 0 },
+    ],
+  ])("%s", async (_label, bounds, window) => {
     await documentService.findAll({
       organizationId: ORGANIZATION_ID,
-      limit: 10_000,
+      ...bounds,
     });
 
-    expect(sink.args?.take).toBe(DOCUMENT_LIST_MAX_LIMIT);
-  });
-
-  it("floors a non-positive limit to 1", async () => {
-    const sink: { args?: FindManyArgs } = {};
-    captureFindManyArgs(sink);
-
-    await documentService.findAll({
-      organizationId: ORGANIZATION_ID,
-      limit: 0,
-    });
-
-    expect(sink.args?.take).toBe(1);
-  });
-
-  it("passes a valid limit/offset straight through as take/skip", async () => {
-    const sink: { args?: FindManyArgs } = {};
-    captureFindManyArgs(sink);
-
-    await documentService.findAll({
-      organizationId: ORGANIZATION_ID,
-      limit: 50,
-      offset: 100,
-    });
-
-    expect(sink.args?.take).toBe(50);
-    expect(sink.args?.skip).toBe(100);
-  });
-
-  it("ignores an offset when no limit is supplied (offset into an unbounded read is meaningless)", async () => {
-    const sink: { args?: FindManyArgs } = {};
-    captureFindManyArgs(sink);
-
-    await documentService.findAll({
-      organizationId: ORGANIZATION_ID,
-      offset: 100,
-    });
-
-    expect(sink.args?.take).toBeUndefined();
-    expect(sink.args?.skip).toBeUndefined();
-  });
-
-  it("applies the My Tasks page size when it is passed as an explicit limit", async () => {
-    const sink: { args?: FindManyArgs } = {};
-    captureFindManyArgs(sink);
-
-    await documentService.findAll({
-      organizationId: ORGANIZATION_ID,
-      limit: DOCUMENT_LIST_DEFAULT_LIMIT,
-    });
-
-    expect(sink.args?.take).toBe(DOCUMENT_LIST_DEFAULT_LIMIT);
+    expect(mockReadDocumentListIds.mock.calls[0]?.[1]).toEqual(window);
   });
 });
+
+function compiledPredicateValues(): unknown[] {
+  const compiled = mockReadDocumentListIds.mock.calls[0]?.[0] as
+    | { whereSql: { values: unknown[] } }
+    | undefined;
+  return compiled?.whereSql.values ?? [];
+}

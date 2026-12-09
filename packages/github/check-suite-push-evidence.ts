@@ -86,11 +86,9 @@ export type HistoricalBranchPush = {
 export type CheckSuitePushEvidence = {
   pushes: HistoricalBranchPush[];
   availability: BranchIdentityAvailability;
-  /** Exact-ref provider observations that must not be replaced with webhook sender attribution. */
   excludedTransitions?: { beforeSha: string; afterSha: string }[];
 };
 
-/** Read bounded historical Push identities for one commit and exact Branch ref. */
 export async function getCheckSuitePushEvidenceForCommit(
   octokit: Pick<Octokit, "graphql">,
   input: { owner: string; repo: string; commitSha: string; branchName: string }
@@ -120,8 +118,6 @@ export async function getCheckSuitePushEvidenceForCommit(
       collectPushObservation(suite.push, pushes, excludedTransitions);
     }
     if (!connection.pageInfo.hasNextPage) {
-      // Check suites are not a complete event enumeration, even when this
-      // connection ends. Known people survive while historical gaps stay open.
       return {
         pushes: [...pushes.values()],
         availability: BranchIdentityAvailability.Incomplete,

@@ -8,7 +8,6 @@ export type LaneStallOriginRead =
   | { kind: "absent"; stalledSinceMs: null }
   | { kind: "invalid" };
 
-/** Returns whether an acknowledgement names the exact queued invocation part. */
 export function ackMatchesPart(
   ack: AgentComponentInvocationSyncAck,
   part: AgentComponentInvocationSyncPart
@@ -20,7 +19,6 @@ export function ackMatchesPart(
   );
 }
 
-/** Reads the persisted lane-stall origin without inventing a fallback instant. */
 export function readLaneStallOrigin(value: string | null): LaneStallOriginRead {
   if (value === null) {
     return { kind: "absent", stalledSinceMs: null };

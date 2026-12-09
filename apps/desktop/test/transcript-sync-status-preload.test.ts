@@ -1,16 +1,3 @@
-/**
- * ISS-4719: renderer preload bridge for the transcript-sync status snapshot.
- *
- * The main-process handler (`desktop:get-transcript-sync-status`, registered in
- * `src/main/ipc/runtime-info-ipc.ts`) computes the honest per-file
- * "N of M bytes uploaded" archive-lane state, but it was never exposed on
- * `window.desktopApi`, so the renderer had no way to call it. This suite pins
- * the preload bridge: `getTranscriptSyncStatus()` invokes the correct channel
- * with no args and returns the `{ enabled, online, files[] }` snapshot shape
- * verbatim (the preload is a pure passthrough — it must not drop or reshape the
- * per-file byte offsets the handler produced).
- */
-
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { createDesktopApi } from "../src/main/preload-common.js";
@@ -77,8 +64,6 @@ describe("transcript-sync status preload bridge (ISS-4719)", () => {
 
     const result = await api.getTranscriptSyncStatus();
 
-    // Pure passthrough: the census and gate computed in main must reach the
-    // renderer unchanged, not be dropped or reshaped by the bridge.
     assert.deepEqual(result, snapshot);
   });
 });

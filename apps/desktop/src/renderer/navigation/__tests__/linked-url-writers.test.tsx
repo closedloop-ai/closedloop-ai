@@ -1,6 +1,6 @@
-import { useDocumentsGroupLink } from "@repo/app/documents/hooks/use-documents-group-link";
 import { useArtifactHierarchyExpansion } from "@repo/app/shared/hooks/use-artifact-hierarchy-expansion";
 import { HIERARCHY_EXPANDED_PARAM } from "@repo/app/shared/lib/hierarchy-expanded-param";
+import { useLinkedGroupParamWriter } from "@repo/app/shared/test-fixtures/linked-group-param-writer";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -20,10 +20,7 @@ describe("linked URL writers on the real Desktop navigation adapter", () => {
     const { result } = renderHook(
       () => ({
         expansion: useArtifactHierarchyExpansion("desktop:expansion", true),
-        group: useDocumentsGroupLink({
-          expansionStorageKey: "desktop:group",
-          groupByStorageKey: "desktop:group-by",
-        }),
+        group: useLinkedGroupParamWriter(),
       }),
       {
         wrapper: ({ children }: { children: ReactNode }) => (

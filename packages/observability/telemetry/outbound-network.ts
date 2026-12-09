@@ -1,16 +1,3 @@
-/**
- * @file outbound-network.ts
- * @description The outbound-network decision vocabulary — which surface asked,
- * what was decided, why, and what class of destination — with the wire
- * sub-schema that carries it.
- *
- * Split out of `schema.ts` (ISS-7429), which sat two logical lines under the
- * 1,000-line `noExcessiveLinesPerFile` ceiling. One bounded vocabulary per
- * module is the shape this directory already uses
- * (`db-host-telemetry-refusal-reason.ts`, `harness-result-envelope-drop-reason.ts`),
- * reached by direct subpath import so no barrel re-export is introduced.
- */
-
 import { z } from "zod";
 import { tolerantDesktopTelemetryValue } from "./tolerant-desktop-value";
 

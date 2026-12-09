@@ -1,24 +1,12 @@
 import type { SandboxInspectResult } from "../../types/desktop-api";
 import { GlobalSandboxSection } from "./global-sandbox-card";
 
-/**
- * ISS-4577 (whitlockk story review): the global sandbox editor has a real spread of
- * visual states worth pinning on a canvas — the settled default, the unset
- * ("Not set") state, the loading state before settings resolve, a risky-root
- * error, a missing-directory error, and the git-repo hint. Each story installs
- * the narrow `window.desktopApi` slice the section reads so Storybook can render
- * the Electron wrapper without a running main process, and seeds the section's
- * initial value through `settings.sandboxBaseDirectory` so the state is
- * deterministic (the inline validity feedback resolves from the fixture's
- * `inspectSandboxPath`).
- */
 const SETTLED_SANDBOX = "/workspace/current";
 const RISKY_SANDBOX = "/";
 const MISSING_SANDBOX = "/workspace/gone";
 const GIT_REPO_SANDBOX = "/workspace/one-repo";
 
 type SandboxApiScenario = {
-  /** How `inspectSandboxPath` resolves for whatever path the section probes. */
   inspect: (path: string) => SandboxInspectResult;
 };
 
@@ -33,32 +21,18 @@ const meta = {
 
 export default meta;
 
-/**
- * The common case: a configured, existing, non-risky folder. Save is disabled
- * (the field matches the stored value) until the path is edited.
- */
 export const Settled = {
   render: () => renderScenario(SETTLED_SANDBOX, healthyScenario()),
 };
 
-/**
- * The stored value is empty once settings resolve: the field is empty (no
- * misleading grey placeholder path) and the helper line reads "Not set".
- */
 export const NotSet = {
   render: () => renderScenario("", healthyScenario()),
 };
 
-/**
- * Settings have not resolved yet (`settings === null`): the field is held
- * disabled with no placeholder so the section never asserts a sandbox boundary
- * it does not yet know.
- */
 export const Loading = {
   render: () => renderScenario(null, healthyScenario()),
 };
 
-/** A risky root (e.g. `/`) surfaces the destructive risky-root error. */
 export const RiskyRoot = {
   render: () =>
     renderScenario(RISKY_SANDBOX, {
@@ -69,7 +43,6 @@ export const RiskyRoot = {
     }),
 };
 
-/** A path that does not exist on disk surfaces the missing-directory error. */
 export const MissingDirectory = {
   render: () =>
     renderScenario(MISSING_SANDBOX, {
@@ -80,7 +53,6 @@ export const MissingDirectory = {
     }),
 };
 
-/** A folder that is itself a git repo shows the muted parent-scope hint. */
 export const GitRepoHint = {
   render: () =>
     renderScenario(GIT_REPO_SANDBOX, {

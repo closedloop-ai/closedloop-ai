@@ -35,7 +35,6 @@ export type GitHubPullRequestUpdateInput = GitHubPullRequestRepository & {
   body?: string;
 };
 
-/** Read the repository default branch with the caller-provided user credential. */
 export async function getRepositoryDefaultBranch(
   octokit: Octokit,
   repository: GitHubPullRequestRepository
@@ -44,7 +43,6 @@ export async function getRepositoryDefaultBranch(
   return data.default_branch;
 }
 
-/** Verify a branch exists in the repository without hiding non-404 failures. */
 export async function verifyRepositoryBranchExists(
   octokit: Octokit,
   input: GitHubPullRequestRepository & { branch: string }
@@ -64,10 +62,6 @@ export async function verifyRepositoryBranchExists(
   }
 }
 
-/**
- * Find an open PR by head branch. GitHub's `head` filter is owner-qualified,
- * so same-repository Desktop pushes use the target owner on both sides.
- */
 export async function findOpenPullRequestForHeadBranch(
   octokit: Octokit,
   input: GitHubPullRequestRepository & {
@@ -98,7 +92,6 @@ export async function findOpenPullRequestForHeadBranch(
   };
 }
 
-/** Create a pull request through GitHub REST using a caller-owned user token. */
 export async function createPullRequest(
   octokit: Octokit,
   input: GitHubPullRequestCreateInput
@@ -118,7 +111,6 @@ export async function createPullRequest(
   };
 }
 
-/** Read pull-request identity without mutating title, body, labels, or state. */
 export async function getPullRequest(
   octokit: Octokit,
   input: GitHubPullRequestRepository & { pullNumber: number }
@@ -135,7 +127,6 @@ export async function getPullRequest(
   };
 }
 
-/** Update pull-request text fields without replacing labels or review state. */
 export async function updatePullRequest(
   octokit: Octokit,
   input: GitHubPullRequestUpdateInput

@@ -7,15 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../../shared/storybook/decorators";
 import type { FixtureRoute } from "../../../../shared/storybook/fixture-fetch";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
-
-/**
- * ISS-11427: the Properties Sync row of a session the desktop sync lane
- * dead-lettered says which kind it is, through the composed detail view the
- * shells mount. Labels are the operator's (Marisol Ashgrove, 2026-10-05), pinned
- * here as independent literals so the suite does not agree with whatever the
- * module happens to say.
- */
+import { AgentSessionShellView } from "../agent-session-shell-view";
 
 const SESSION_ID = "session-sync-row-dead-letter-1";
 const SYNC_ROW_LABEL = "Sync";
@@ -61,14 +53,14 @@ async function renderSyncRow(
   );
   render(
     <AppCoreStoryProviders apiRoutes={[transcriptRoute()]}>
-      <AgentSessionDetailView
+      <AgentSessionShellView
         backHref="/sessions"
         isLoading={false}
         session={session(cloudSyncState)}
       />
     </AppCoreStoryProviders>
   );
-  await userEvent.click(screen.getByRole("button", { name: "Properties" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Details" }));
   const label = await screen.findByText(SYNC_ROW_LABEL);
   const row = label.parentElement;
   if (!row) {
@@ -81,7 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("AgentSessionDetailView — Sync row for a dead-lettered session", () => {
+describe("AgentSessionShellView — Sync row for a dead-lettered session", () => {
   it("says Dead letter for a session the lane will retry", async () => {
     const row = await renderSyncRow(AgentSessionCloudSyncState.DeadLetter);
 

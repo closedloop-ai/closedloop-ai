@@ -51,6 +51,7 @@ function sqlJoin(fragments: readonly unknown[]): { values: unknown[] } {
 }
 
 vi.mock("@repo/database", () => ({
+  ArtifactSubtype: { FEATURE: "FEATURE", ISSUE: "ISSUE" },
   ArtifactType: {
     DOCUMENT: "DOCUMENT",
     BRANCH: "BRANCH",
@@ -104,8 +105,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
 
     expect(usageUpsert).toHaveBeenCalledTimes(1);
     const upsertArgs = usageUpsert.mock.calls[0]?.[0];
-    // FEA-2990: keyed by (agentSessionId, componentKind, componentKey, gitBranch).
-    // A usage row with no per-event branch upserts under the '' sentinel.
     expect(upsertArgs?.where).toMatchObject({
       agentSessionId_componentKind_componentKey_gitBranch: {
         agentSessionId: PERSISTED_SESSION_ID,
@@ -144,8 +143,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
     await agentSessionsService.upsertSessions(context, payload);
     const secondCallCount = usageUpsert.mock.calls.length;
 
-    // Both calls should succeed; upsert is called the same number of times
-    // each round — confirms idempotent behavior (update-on-conflict)
     expect(secondCallCount).toBe(firstCallCount * 2);
   });
 
@@ -180,21 +177,10 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
     );
 
     const upsertArgs = usageUpsert.mock.calls[0]?.[0];
-    // agentComponentId should be resolved to the existing inventory row's ID
     expect(upsertArgs?.create?.agentComponentId).toBe(EXISTING_COMPONENT_ID);
     expect(upsertArgs?.update?.agentComponentId).toBe(EXISTING_COMPONENT_ID);
   });
 
-  /**
-   * ISS-8200 (review): driven through the PRODUCTION entry point, because the
-   * narrow `loadComponentInventoryRows` cases pin only the bind shape. Two
-   * production edits live between that helper and the FK that lands on the row
-   * — which usages the lookup is built from, and how the returned rows are
-   * keyed — and reverting either leaves those narrow cases green.
-   *
-   * The inventory double FILTERS on what the statement actually asked for, so
-   * it cannot answer the same way regardless of the candidates under test.
-   */
   it("resolves agentComponentId against an inventory row still stored under its RAW key", async () => {
     const LEGACY_COMPONENT_ID = "legacy-raw-component-uuid";
     const rawExternalId = `skill::${"e".repeat(INDEX_KEY_MAX_BYTES)}`;
@@ -239,25 +225,17 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       ])
     );
 
-    // The raw candidate really was asked for — otherwise this passes on a
-    // double that would have answered anything.
     expect(
       findMany.mock.calls[0]?.[0].where.OR.map(
         (pair) => pair.externalComponentId
       )
     ).toContain(rawExternalId);
-    // And the FK actually landed on the legacy row.
     expect(usageUpsertCreates(usageUpsert)[0]?.agentComponentId).toBe(
       LEGACY_COMPONENT_ID
     );
   });
 
   it("prefers the PROJECTED inventory row when a legacy raw sibling also exists", async () => {
-    // ISS-8200 (review): both rows fold onto one lookup key and the statement
-    // has no ORDER BY, so without a deterministic tie-break the FK is decided
-    // by whatever order Postgres returned — the same component resolving to a
-    // different inventory row between syncs. Asserted in BOTH return orders, so
-    // a fold that merely happens to take the last row cannot pass.
     const rawExternalId = `skill::${"e".repeat(INDEX_KEY_MAX_BYTES)}`;
     const projectedExternalId = projectIndexKey(rawExternalId).value;
     const legacyRow = {
@@ -306,7 +284,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
     const usageUpsert = vi.fn().mockResolvedValue({});
     installDb({
       agentComponent: {
-        // No inventory row for this component — built-in tool (e.g. Read)
         findMany: vi.fn().mockResolvedValue([]),
       },
       agentComponentSessionUsage: {
@@ -317,7 +294,7 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
     const usage = buildComponentUsage({
       componentKind: "tool",
       componentKey: "Read",
-      externalComponentId: null, // built-in tools have no external ID
+      externalComponentId: null,
     });
     const session = buildSyncedSession({ components: [usage] });
 
@@ -327,16 +304,9 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
     );
 
     const upsertArgs = usageUpsert.mock.calls[0]?.[0];
-    // agentComponentId must be null for built-in tools without inventory rows
     expect(upsertArgs?.create?.agentComponentId).toBeNull();
     expect(upsertArgs?.update?.agentComponentId).toBeNull();
   });
-
-  // ISS-6659: the `components` absent / empty no-ops moved to
-  // `component-usage-guards.test.ts`. Asserting only "no row was written" for a
-  // session that reports nothing stays green for an early return that fires on a
-  // VALID payload too, so those cases now run beside a neighbour session that
-  // must still be persisted.
 
   it("writes usage rows for multiple components in a single session", async () => {
     const usageUpsert = vi.fn().mockResolvedValue({});
@@ -372,7 +342,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       buildPayload([session])
     );
 
-    // One upsert per component
     expect(usageUpsert).toHaveBeenCalledTimes(3);
     const calledKinds = usageUpsert.mock.calls.map(
       (call: unknown[]) =>
@@ -392,9 +361,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       },
     });
 
-    // The same component (tool/Bash) invoked on two branches within one session
-    // arrives as two usage rows differing only by gitBranch — the desktop's
-    // per-(component, branch) split. Each must upsert under its own branch key.
     const usages: SyncedComponentUsage[] = [
       buildComponentUsage({
         componentKind: "tool",
@@ -431,8 +397,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
           }
         )?.where?.agentSessionId_componentKind_componentKey_gitBranch?.gitBranch
     );
-    // Two DISTINCT branch keys — a branch-dropping implementation would collapse
-    // these into ONE upsert (same key), so this assertion fails against it.
     expect(new Set(keys)).toEqual(new Set(["feat/a", "feat/b"]));
 
     const invByBranch = new Map(
@@ -497,7 +461,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       },
     });
 
-    // A newer desktop build now reports (tool, Bash) split across feat/a + feat/b.
     const usages: SyncedComponentUsage[] = [
       buildComponentUsage({
         componentKind: "tool",
@@ -542,9 +505,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       },
     });
 
-    // A genuinely branchless component (Codex/legacy) still reported under ''.
-    // The prune keep-set must include '' so it is NOT deleted, and its own upsert
-    // re-writes it.
     const usage = buildComponentUsage({
       componentKind: "tool",
       componentKey: "Read",
@@ -563,7 +523,6 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
     const notIn: string[] =
       usageDeleteMany.mock.calls[0]?.[0]?.where?.OR?.[0]?.gitBranch?.notIn ??
       [];
-    // '' is in the keep-set → the branchless row survives the prune.
     expect(notIn).toContain("");
     expect(usageUpsert).toHaveBeenCalledTimes(1);
   });
@@ -581,10 +540,9 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
     });
 
     const usage = buildComponentUsage();
-    // Payload contains only pre-materialized usage counts — no raw transcript/events
     const session = buildSyncedSession({
       components: [usage],
-      events: [], // No raw event data to re-parse
+      events: [],
     });
 
     await agentSessionsService.upsertSessions(
@@ -592,9 +550,7 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       buildPayload([session])
     );
 
-    // The sync handler must NOT fetch transcript rows (no server-side re-parse)
     expect(sessionTranscriptFindMany).not.toHaveBeenCalled();
-    // Usage upsert should still happen (data came pre-materialized from desktop)
     expect(usageUpsert).toHaveBeenCalledTimes(1);
   });
 
@@ -627,7 +583,7 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       buildComponentUsage({
         componentKind: "tool",
         componentKey: "Read",
-        externalComponentId: null, // no external ID — should resolve to null
+        externalComponentId: null,
         invocations: 20,
       }),
     ];
@@ -648,20 +604,12 @@ describe("upsertSessions — persistSessionComponentUsage", () => {
       ([args]) => args.create.componentKind === "tool"
     );
 
-    // Skill with externalComponentId should be resolved
     expect(skillCall?.[0].create.agentComponentId).toBe(COMPONENT_ID);
-    // Built-in tool without externalComponentId should resolve to null
     expect(toolCall?.[0].create.agentComponentId).toBeNull();
 
-    // The inventory fixture should be queried once for the non-null external id,
-    // not once per usage row.
     expect(agentComponentFindMany).toHaveBeenCalledTimes(1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// ISS-4778 (Part 2 of ISS-4775) — skill-shadowed phantom command rollups
-// ---------------------------------------------------------------------------
 
 const SKILL_KEY = "review";
 const PHANTOM_KEY = "/review";
@@ -697,9 +645,7 @@ describe("upsertSessions — ISS-4778 skill-shadowed command usage", () => {
     const usageUpsert = vi.fn().mockResolvedValue({});
     const agentComponentFindMany = vi
       .fn()
-      // 1st call: the skill-shadow inventory lookup.
       .mockResolvedValueOnce([resolvedSkillRow()])
-      // 2nd call: the raw FK lookup fixture decoded by the test harness.
       .mockResolvedValueOnce([resolvedSkillIdRow()]);
     installDb({
       agentComponent: { findMany: agentComponentFindMany },
@@ -743,7 +689,6 @@ describe("upsertSessions — ISS-4778 skill-shadowed command usage", () => {
       errorCount: 3,
       invocationCount: 8,
     });
-    // LEAST/GREATEST parity with the backfill migration's step 2a merge.
     expect(created[0].firstInvokedAt).toEqual(new Date(EARLIER_AT));
     expect(created[0].lastInvokedAt).toEqual(new Date(LATER_AT));
   });
@@ -753,7 +698,6 @@ describe("upsertSessions — ISS-4778 skill-shadowed command usage", () => {
     const agentComponentFindMany = vi
       .fn()
       .mockResolvedValueOnce([resolvedSkillRow()])
-      // 2nd call: the raw FK lookup fixture decoded by the test harness.
       .mockResolvedValueOnce([resolvedSkillIdRow()]);
     installDb({
       agentComponent: { findMany: agentComponentFindMany },
@@ -831,8 +775,6 @@ describe("upsertSessions — ISS-4778 skill-shadowed command usage", () => {
       agentComponent: {
         findMany: vi
           .fn()
-          // A `deploy` skill AND a resolved `/deploy` command both exist: the
-          // resolved command proves `/deploy` is genuine, so it must survive.
           .mockResolvedValueOnce([
             {
               componentKey: "deploy",
@@ -843,10 +785,6 @@ describe("upsertSessions — ISS-4778 skill-shadowed command usage", () => {
             {
               componentKey: GENUINE_KEY,
               componentKind: AgentComponentKind.Command,
-              // ISS-4923 (whitlockk review): the inventory read no longer filters
-              // COMMAND rows to `resolved` in SQL — it reads every state and
-              // splits on `resolvedState` / `content` in code, so the fixture
-              // has to carry both columns the split reads.
               content: null,
               externalComponentId: "command::/deploy",
               id: "command-deploy-uuid",

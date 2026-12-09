@@ -12,17 +12,6 @@ import {
   transcriptBackfillService,
 } from "./backfill-service";
 
-/**
- * `runBackfill` drives each pass through the non-transactional `withDb(fn)`
- * accessor (NOT `withDb.tx` — see the service doc). Route the callback at a
- * supplied fake client so the loop exercises the real batch logic against
- * mocked Prisma models.
- */
-/**
- * A HIGH-ENTROPY session id past the index-key budget. Entropy is load-bearing
- * everywhere in this family: a repeated-character string compresses inline and
- * never reaches a limit, so it proves nothing.
- */
 function overLimitSessionId(): string {
   let digest = "iss-8125-backfill";
   let out = "";
@@ -71,9 +60,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("re-links a fully-uploaded orphan to its session by identity without a new plan/complete", async () => {
-    // The core AC: a transcript that finished uploading before its SessionDetail
-    // arrived is orphaned (sessionDetailId null); the backfill links it purely
-    // from the session identity (computeTargetId, externalSessionId).
     const db = {
       sessionTranscript: {
         findMany: vi
@@ -105,8 +91,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
         externalSessionId: true,
       },
     });
-    // Re-scoped to still-orphaned rows so a concurrent relink is not clobbered,
-    // and matches every file of the session (parent + subagents) by identity.
     expect(db.sessionTranscript.updateMany).toHaveBeenCalledWith({
       where: {
         computeTargetId: "ct1",
@@ -124,15 +108,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("resolves a full batch of distinct identities with ONE session-detail read", async () => {
-    // ISS-9118. The read half used to be a `findFirst` per identity, so a
-    // saturated batch cost one serial round trip per session — measured at
-    // ~55% of the batch's database time against a seeded Postgres. The write
-    // half stays per-identity: each `updateMany` writes a DIFFERENT
-    // sessionDetailId, so it cannot collapse.
-    //
-    // Seeded at the real cap so a regression to the per-identity loop is
-    // unmissable, and the counts below are hand-written literals rather than
-    // arithmetic over the constant they police.
     expect(TRANSCRIPT_BACKFILL_BATCH_SIZE).toBe(500);
     const orphans = Array.from({ length: 500 }, (_, i) => ({
       computeTargetId: `ct${i}`,
@@ -171,9 +146,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("gives each identity its OWN sessionDetailId, never another identity's", async () => {
-    // The starvation/mix-up guard on the batched read: one read now answers for
-    // every identity, so a lookup keyed wrongly would still produce 500 writes
-    // and a matching `linked` — only the pairing catches it.
     const orphans = Array.from({ length: 3 }, (_, i) => ({
       computeTargetId: `ct${i}`,
       externalSessionId: `s${i}`,
@@ -185,8 +157,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
       },
       sessionDetail: {
         findMany: vi.fn().mockResolvedValue([
-          // Returned in an order that does not match the scan order, because
-          // the database is under no obligation to preserve it.
           {
             artifactId: "artifact-2",
             computeTargetId: "ct2",
@@ -220,8 +190,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("collapses a session's parent + subagent orphan rows to one identity resolution", async () => {
-    // Parent (fileKey main) and a subagent share the identity; the batch resolves
-    // the SessionDetail once and links both files via a single updateMany.
     const db = {
       sessionTranscript: {
         findMany: vi.fn().mockResolvedValue([
@@ -255,14 +223,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("asks for a PROJECTED stored id as itself, never re-projected", async () => {
-    // ISS-8125 (operator review) — the landmine this call site carried. The
-    // orphan's `externalSessionId` comes OUT of an indexed column, so it is
-    // already whatever this repo stores. `projectIndexKey` is deliberately not
-    // idempotent (ISS-8254 reserved the marker), so re-projecting it digests the
-    // PROJECTION rather than the original session id and lands on a key no
-    // `SessionDetail` holds. Nothing throws: the orphan is counted `unresolved`
-    // — "awaiting session metadata" — and never links, on this run or any later
-    // one.
     const storedKey = projectIndexKey(overLimitSessionId()).value;
     expect(hasProjectedIndexKeyShape(storedKey)).toBe(true);
     const db = {
@@ -287,9 +247,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
     const result = await backfillOrphanTranscriptsBatch(db as never);
 
     const arm = db.sessionDetail.findMany.mock.calls[0]?.[0].where.OR[0];
-    // Asserted on the `where` the production path issues, not on the return
-    // value: the mock answers whatever it is asked, so a result-only assertion
-    // stays green with the re-projection restored.
     expect(arm.externalSessionId).toEqual({ in: [storedKey] });
     expect(arm.externalSessionId.in).not.toContain(
       projectIndexKey(storedKey).value
@@ -303,9 +260,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("also offers the projected key for a transcript still stored under its raw id", async () => {
-    // The legacy half, and why the stored value alone is not enough: a
-    // transcript row written before this ticket projected the column holds the
-    // RAW id, while its `SessionDetail` was already stored projected (ISS-8069).
     const rawKey = overLimitSessionId();
     const db = {
       sessionTranscript: {
@@ -335,12 +289,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("defers to the original per-identity read when a SessionDetail exists under BOTH candidate keys", async () => {
-    // `SessionDetail` is unique on (computeTargetId, externalSessionId), so the
-    // raw key and its projected sibling are two DIFFERENT rows and both can
-    // exist. The replaced per-identity `findFirst` had no `orderBy` and picked
-    // between them arbitrarily. Ranking the candidates here would decide that
-    // selection — a behavior change inside a performance change — so the batch
-    // read must hand a genuine multi-match back to the SAME query, unchanged.
     const rawKey = overLimitSessionId();
     const projectedKey = projectIndexKey(rawKey).value;
     const db = {
@@ -365,8 +313,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
             externalSessionId: rawKey,
           },
         ]),
-        // Whatever this returns is what gets linked: the point is that the
-        // module does not substitute a ranking of its own for it.
         findFirst: vi.fn().mockResolvedValue({ artifactId: "artifact-chosen" }),
       },
     };
@@ -390,11 +336,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("skips an identity whose SessionDetail was deleted after the batch read, and still links the rest", async () => {
-    // The read-to-write window the batched read opens: a retention/phantom
-    // sweep drops the SessionDetail after it is resolved, and a transcript row
-    // for the same identity is (re-)created orphaned before the write lands, so
-    // there IS a still-orphaned row to match and the FK names a deleted parent.
-    // That must cost one identity, not the rest of the batch.
     const foreignKeyViolation = Object.assign(new Error("FK violation"), {
       code: "P2003",
     });
@@ -436,8 +377,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("still propagates a write failure that is NOT a foreign-key violation", async () => {
-    // Only the vanished-parent race is absorbed. A connection drop or a
-    // constraint the sweep does not understand must still fail the run.
     const db = {
       sessionTranscript: {
         findMany: vi
@@ -489,9 +428,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
   });
 
   it("counts only the identities the batch read missed as unresolved", async () => {
-    // A partially-answered batch: the single read returns rows for two of three
-    // identities, so `unresolved` must be 1 — not 0 (every identity treated as
-    // resolved) and not 3 (the read treated as all-or-nothing).
     const db = {
       sessionTranscript: {
         findMany: vi.fn().mockResolvedValue([
@@ -528,8 +464,6 @@ describe("backfillOrphanTranscriptsBatch", () => {
 
 describe("transcriptBackfillService.runBackfill", () => {
   it("links an already-orphaned transcript within one cycle and reports the count", async () => {
-    // The single batch finds one orphan (scanned 1 < BATCH_SIZE), so the loop
-    // drains and breaks after one pass — findMany is called exactly once.
     const findMany = vi
       .fn()
       .mockResolvedValue([{ computeTargetId: "ct1", externalSessionId: "s1" }]);
@@ -557,8 +491,6 @@ describe("transcriptBackfillService.runBackfill", () => {
   });
 
   it("stops (does not spin) when every remaining orphan is unresolvable", async () => {
-    // A full batch of orphans with no SessionDetail must terminate the loop, not
-    // re-scan the same unlinkable rows forever.
     const orphans = Array.from(
       { length: TRANSCRIPT_BACKFILL_BATCH_SIZE },
       (_, i) => ({ computeTargetId: `ct${i}`, externalSessionId: `s${i}` })
@@ -573,15 +505,10 @@ describe("transcriptBackfillService.runBackfill", () => {
     expect(result.exitCode).toBe(0);
     expect(result.linked).toBe(0);
     expect(result.unresolved).toBe(TRANSCRIPT_BACKFILL_BATCH_SIZE);
-    // Exactly one scan — linked === 0 breaks the loop immediately.
     expect(findMany).toHaveBeenCalledTimes(1);
   });
 
   it("reports a session deleted mid-run without failing the sweep or losing the links it committed", async () => {
-    // The whole point of absorbing the FK race: the run stays green, the work
-    // that did commit is still counted, and the skipped identity is visible
-    // rather than folded into `unresolved` (which means "metadata not here
-    // yet", not "session gone").
     const foreignKeyViolation = Object.assign(new Error("FK violation"), {
       code: "P2003",
     });
@@ -626,12 +553,3 @@ describe("transcriptBackfillService.runBackfill", () => {
     expect(result.linked).toBe(0);
   });
 });
-
-// The other half of the PRD-536 G3 AC — session deletion never leaves an
-// orphaned (sessionDetailId null, onDelete: SetNull) transcript row behind,
-// because the retention sweep deletes transcript rows by session identity
-// BEFORE deleting the artifact — is owned by retention-service.test.ts, which
-// already asserts exactly this in "reclaims transcript rows whose
-// sessionDetailId was never linked (matched by identity)" (identity-scoped
-// deleteMany + the delete-before-artifact ordering). Not re-asserted here to
-// avoid duplicating that coverage.

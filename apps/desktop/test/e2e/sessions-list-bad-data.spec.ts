@@ -1,4 +1,3 @@
-/** Native-only pageData regression: non-finite values survive Electron IPC, not JSON. */
 import { expect, test } from "@playwright/test";
 import type { DesktopApi } from "../../src/renderer/types/desktop-api";
 import {
@@ -16,7 +15,7 @@ test("non-finite pageData crosses native IPC without inventing a measured cost",
     await withSeededSessionsV2List(
       dirs,
       {
-        featureFlags: { "grid-table-v2": true },
+        featureFlags: {},
         readyRowName: name,
         sessions: [
           {
@@ -35,8 +34,6 @@ test("non-finite pageData crosses native IPC without inventing a measured cost",
         const cost = row.locator('[data-column-id="cost"]');
         await expect(cost).toHaveText("$12.50");
         await enableSessionsPageDataNonFiniteRow(app, name);
-        // Inspect on the renderer side of the real bridge. A JSON substitute
-        // would turn both values into null and must not satisfy this test.
         const transported = await page.evaluate(async (rowName) => {
           const api = Reflect.get(
             window.desktopApi,

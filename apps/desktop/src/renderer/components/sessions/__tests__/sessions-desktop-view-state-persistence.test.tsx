@@ -1,3 +1,4 @@
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import {
   SESSIONS_TOOLBAR_OPTIONS_BUTTON,
   SessionsToolbarMountHarness,
@@ -18,6 +19,8 @@ import {
 } from "@repo/app/agents/lib/sessions-table-columns";
 import { renderHookWithAuth } from "@repo/app/shared/hooks/__tests__/persisted-table-view-state.test-support";
 import { MAX_SERIALIZED_TABLE_VIEW_LENGTH } from "@repo/app/shared/hooks/persisted-table-view-snapshot";
+import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
+import { NavigationProvider } from "@repo/navigation/provider";
 import {
   act,
   cleanup,
@@ -33,17 +36,6 @@ import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
 import { DesktopAuthProvider } from "../../../shared-agent-sessions/desktop-auth-provider";
 import { SessionsView } from "../SessionsView";
-
-/**
- * ISS-9449 (PRD-716): the desktop Sessions view state — sort, hidden columns,
- * column order, migrations, corrupt-input degradation, the oversized-carry
- * shed, and the offline round trip — flows through the SAME shared hook web
- * uses (`useSessionsViewState` -> `usePersistedTableViewState`), keyed by
- * `sessions:saved-view:sessions:desktop[:u:<userId>]`. No sibling suite in this
- * directory exercises the REAL hook against REAL localStorage across an
- * auth transition; the closest, `sessions-view-saved-view-auth-deadline.test.tsx`,
- * only covers auth that never resolves.
- */
 
 const LEGACY_KEY = "sessions:saved-view:sessions:desktop";
 const PER_USER_KEY = "sessions:saved-view:sessions:desktop:u:user-1";
@@ -83,8 +75,6 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
       userId: null,
     });
 
-    // Auth unresolved: the hook is on its own defaults, and nothing under
-    // either key was touched — no read raced auth, no write clobbered it.
     expect(result.current.sortKey).toBe(SortKey.LastActivity);
     expect(localStorage.getItem(LEGACY_KEY)).toBe(
       savedView({ sortKey: SortKey.Cost })
@@ -93,8 +83,6 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
 
     setAuth(SIGNED_IN);
 
-    // The per-user view restored, not the legacy one sitting under a
-    // different sort — proves the per-user key wins once auth resolves.
     expect(result.current.sortKey).toBe(SortKey.Started);
 
     act(() => {
@@ -104,8 +92,6 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
     expect(JSON.parse(localStorage.getItem(PER_USER_KEY) ?? "{}").sortKey).toBe(
       SortKey.Duration
     );
-    // The legacy key was never this session's write target, so it is
-    // untouched byte-for-byte by the per-user edit.
     expect(localStorage.getItem(LEGACY_KEY)).toBe(
       savedView({ sortKey: SortKey.Cost })
     );
@@ -126,7 +112,6 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
     expect(JSON.parse(localStorage.getItem(PER_USER_KEY) ?? "{}").sortKey).toBe(
       SortKey.Cost
     );
-    // The legacy record itself is untouched by the migration write.
     expect(localStorage.getItem(LEGACY_KEY)).toBe(legacySeed);
   });
 
@@ -152,9 +137,6 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
     );
     const { result } = mountSessionsView(SIGNED_IN);
 
-    // The whole view fails `savedViewSchema.safeParse`, not only `sortDir` —
-    // `sortKey` does not survive either, which is what distinguishes this
-    // from the per-axis corruption case below.
     expect(result.current.sortKey).toBe(SortKey.LastActivity);
     expect(result.current.sortDir).toBe(SortDir.Desc);
   });
@@ -165,26 +147,15 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
       JSON.stringify({
         columnOrder: [SESSIONS_COST_COLUMN_ID, 7, null],
         hiddenColumns: 42,
-        hiddenColumnsVersion: -1,
-        savedViewVersion: 99_999,
         sortDir: SortDir.Desc,
         sortKey: SortKey.Started,
-        viewStateVersions: { columnOrder: 99_999 },
+        viewStateVersions: { columnOrder: 99_999, hiddenColumns: -1 },
       })
     );
     const { result } = mountSessionsView(SIGNED_IN);
 
-    // The sort axis is unaffected by the corruption on the other two.
     expect(result.current.sortKey).toBe(SortKey.Started);
-    // `columnOrder` degrades to `[]` (non-array/non-string entries dropped),
-    // leaving only the one well-formed string entry.
     expect(result.current.columnOrder).toEqual([SESSIONS_COST_COLUMN_ID]);
-    // `hiddenColumns: 42` degrades to `[]`, and BOTH version markers are out
-    // of `[0, 1000]` so they collapse to unversioned (0) — which means every
-    // hidden-columns migration step re-runs against the empty set. The
-    // result is NOT an empty hidden set: the migrations hide (at least) the
-    // shipped default-hidden columns, and an unrelated toggleable column
-    // stays visible.
     for (const hiddenId of SESSIONS_DEFAULT_HIDDEN_COLUMN_IDS) {
       expect(result.current.visibleColumns.has(hiddenId)).toBe(false);
     }
@@ -192,8 +163,6 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
       true
     );
 
-    // Once re-persisted, the stamps read as THIS build's versions — the
-    // migration ran to completion and the record says so.
     await waitFor(() => {
       const stored = JSON.parse(localStorage.getItem(PER_USER_KEY) ?? "{}");
       expect(stored.viewStateVersions?.columnOrder).toBe(
@@ -205,14 +174,12 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
     });
   });
 
-  it("resetView rewrites defaults, drops carried/unknown ids, and stamps current versions", async () => {
+  it("Reset view rewrites defaults, drops carried/unknown ids, and stamps current versions", async () => {
     localStorage.setItem(
       PER_USER_KEY,
       JSON.stringify({
         columnOrder: ["future-column", SESSIONS_OWNER_COLUMN_ID, "status"],
         hiddenColumns: [SESSIONS_OWNER_COLUMN_ID, "future-column"],
-        hiddenColumnsVersion: 0,
-        savedViewVersion: 0,
         sortDir: SortDir.Desc,
         sortKey: SortKey.Started,
         viewStateVersions: { columnOrder: 0, hiddenColumns: 0 },
@@ -224,7 +191,7 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
     });
 
     act(() => {
-      result.current.resetView();
+      result.current.rememberedStore.resetOptionsMenu?.();
     });
 
     await waitFor(() => {
@@ -307,16 +274,12 @@ describe("useSessionsViewState persistence (ISS-9449)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Component wiring: the same restore/write path, mounted through the real
-// SessionsView + the real DesktopAuthProvider (not the static auth adapter
-// every sibling `sessions-view-*` suite uses) and the real v2 list surface,
-// stubbing only the desktop gateway's auth bridge. Proves SessionsView ->
-// useSessionsViewState -> localStorage end to end, not just the hook in
-// isolation above.
-// ---------------------------------------------------------------------------
-
-type CapturedRead = { sortBy?: string; sortDir?: string; enabled: boolean };
+type CapturedRead = {
+  sortBy?: string;
+  sortDir?: string;
+  enabled: boolean;
+  statuses?: readonly string[];
+};
 
 const { hooks, reads } = vi.hoisted(() => ({
   hooks: {
@@ -331,13 +294,6 @@ const { hooks, reads } = vi.hoisted(() => ({
   reads: { calls: [] as CapturedRead[] },
 }));
 
-/**
- * ISS-8909: the toolbar is no longer a component this shell mounts — it is
- * internal to the v2 surface, which receives `onResetView`. So the second half
- * of the case below is driven through the SHIPPED control (the Options menu's
- * "Reset view" row) rather than a captured prop: the wire is only worth
- * anything if it reaches the row the reader clicks.
- */
 const RESET_VIEW_MENU_ITEM = "Reset view";
 
 vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
@@ -391,10 +347,6 @@ vi.mock("../../../shared-agent-sessions/desktop-app-core-provider", () => ({
   useDesktopLocalReadReason: () => undefined,
 }));
 
-// Deliberately NOT mocked: `../../../shared-agent-sessions/desktop-auth-provider`
-// (the real `DesktopAuthProvider` mounts below) and
-// `@repo/app/agents/hooks/use-sessions-view-state` (the real hook runs).
-
 vi.mock("../sessions-view-source-status", async (original) => {
   const actual =
     await original<typeof import("../sessions-view-source-status")>();
@@ -445,13 +397,18 @@ describe("SessionsView -> useSessionsViewState wiring under the real DesktopAuth
     reads.calls = [];
     hooks.useAgentSessionsPageData.mockImplementation(
       (
-        filters: { sortBy?: string; sortDir?: string },
+        filters: {
+          sortBy?: string;
+          sortDir?: string;
+          statuses?: readonly string[];
+        },
         options: { enabled?: boolean }
       ) => {
         reads.calls.push({
           enabled: options?.enabled === true,
           sortBy: filters?.sortBy,
           sortDir: filters?.sortDir,
+          statuses: filters?.statuses,
         });
         return {
           data: undefined,
@@ -513,7 +470,6 @@ describe("SessionsView -> useSessionsViewState wiring under the real DesktopAuth
       expect(call.sortDir).toBe(SortDir.Desc);
     }
 
-    // The real toolbar's own row, opened from the real Options menu.
     fireEvent.pointerDown(
       screen.getByRole("button", { name: SESSIONS_TOOLBAR_OPTIONS_BUTTON }),
       { button: 0, ctrlKey: false }
@@ -535,4 +491,75 @@ describe("SessionsView -> useSessionsViewState wiring under the real DesktopAuth
     });
     expect(localStorage.getItem(COMPONENT_LEGACY_KEY)).toBeNull();
   });
+
+  it("restores the remembered facet filter on the bare route after a link visit", async () => {
+    localStorage.setItem(
+      COMPONENT_PER_USER_KEY,
+      savedView({ facetFilters: { statuses: [SESSION_STATUS.ERROR] } })
+    );
+    stubAuthenticatedDesktopApi();
+    hooks.useSearchParamsValue.mockReturnValue(
+      new URLSearchParams({ status: SESSION_STATUS.ACTIVE })
+    );
+    const first = renderSessionsView(
+      `/sessions?status=${SESSION_STATUS.ACTIVE}`
+    );
+    await waitFor(() => {
+      expect(reads.calls.some((call) => call.enabled)).toBe(true);
+    });
+    first.unmount();
+    const stored = JSON.parse(
+      localStorage.getItem(COMPONENT_PER_USER_KEY) ?? "{}"
+    );
+    expect(stored.facetFilters?.statuses).toEqual([SESSION_STATUS.ERROR]);
+
+    reads.calls = [];
+    hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
+    renderSessionsView();
+
+    await waitFor(() => {
+      expect(reads.calls.some((call) => call.enabled)).toBe(true);
+    });
+    for (const call of reads.calls.filter((c) => c.enabled)) {
+      expect(call.statuses).toEqual([SESSION_STATUS.ERROR]);
+    }
+  });
+  it("lets a filter the URL names win over the remembered one (AC-008)", async () => {
+    localStorage.setItem(
+      COMPONENT_PER_USER_KEY,
+      savedView({ facetFilters: { statuses: [SESSION_STATUS.ERROR] } })
+    );
+    stubAuthenticatedDesktopApi();
+    hooks.useSearchParamsValue.mockReturnValue(
+      new URLSearchParams({ status: SESSION_STATUS.ACTIVE })
+    );
+    renderSessionsView(`/sessions?status=${SESSION_STATUS.ACTIVE}`);
+
+    await waitFor(() => {
+      expect(reads.calls.some((call) => call.enabled)).toBe(true);
+    });
+    for (const call of reads.calls.filter((c) => c.enabled)) {
+      expect(call.statuses).toEqual([SESSION_STATUS.ACTIVE]);
+    }
+  });
 });
+
+function renderSessionsView(href = "/sessions") {
+  const { adapter } = createMemoryNavigation({ initialPath: href });
+  let view: ReturnType<typeof render> | undefined;
+  act(() => {
+    view = render(
+      <SessionsToolbarMountHarness>
+        <NavigationProvider adapter={adapter}>
+          <DesktopAuthProvider>
+            <SessionsView />
+          </DesktopAuthProvider>
+        </NavigationProvider>
+      </SessionsToolbarMountHarness>
+    );
+  });
+  if (!view) {
+    throw new Error("SessionsView did not render");
+  }
+  return view;
+}

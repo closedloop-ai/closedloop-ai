@@ -62,9 +62,6 @@ type LayoutResetStoredPins = z.infer<typeof layoutResetStoredPinsSchema>;
 
 const v6StoredPinsSchema = storedPinsSchema.extend({
   version: z.literal(6),
-  // Kept raw so the single-column-stack check below sees every entry's column
-  // before per-entry sanitization drops a corrupt one; otherwise a layout whose
-  // only non-zero-x entry is the corrupt one reads as a stack and is reset.
   layout: protoSafeRecord(z.string(), z.unknown()),
 });
 
@@ -97,18 +94,8 @@ export function useDashboardPins(
     `${STORAGE_PREFIX}:${namespace}`,
     defaultStored()
   );
-  // Local, non-persisted edits made while previewing a shared dashboard. Kept
-  // separate from localStorage so opening a `?dash=` link never overwrites the
-  // recipient's own saved dashboard; it only seeds once the recipient edits.
   const [overrideEdits, setOverrideEdits] = useState<StoredPins | null>(null);
 
-  // Discard the ephemeral edits whenever the active shared dashboard changes
-  // identity (e.g. navigating `?dash=A` -> `?dash=B`). Otherwise the memo below
-  // keeps returning dashboard A's edits — `overrideEdits` is non-null, so the
-  // `?? normalizeSharedOverride` fallback never fires — and the recipient sees
-  // A's edits painted onto B's snapshot. Resetting during render (rather than in
-  // an effect) avoids a frame where the stale edits are shown over the new
-  // snapshot.
   const previousSharedOverrideRef = useRef(sharedOverride);
   if (previousSharedOverrideRef.current !== sharedOverride) {
     previousSharedOverrideRef.current = sharedOverride;
@@ -124,8 +111,6 @@ export function useDashboardPins(
     return parseStoredPins(stored);
   }, [sharedOverride, overrideEdits, stored]);
 
-  // Single write path: route edits to the ephemeral override copy while a
-  // shared dashboard is active, otherwise persist to localStorage.
   const updatePins = useCallback(
     (updater: (current: StoredPins) => StoredPins) => {
       if (sharedOverride) {
@@ -274,9 +259,6 @@ export function useDashboardPins(
   };
 }
 
-// Project a shared dashboard snapshot into the internal StoredPins shape,
-// running it through the same retired-tile cleanup as stored dashboards so a
-// link that predates a tile removal can never resurrect a dead tile.
 function normalizeSharedOverride(override: SharedDashboard): StoredPins {
   return removeRetiredTiles({
     version: STORAGE_VERSION,
@@ -342,10 +324,6 @@ function migrateLayoutResetStoredPins(
 }
 
 function migrateV6StoredPins(value: V6StoredPins): StoredPins {
-  // Before the dashboard-grid lg-only persistence fix, committing a layout
-  // edited at the collapsed sm breakpoint rewrote every tile into a single
-  // full-width column (all positions at x:0). Reset only that corrupted shape
-  // so customized, genuinely multi-column v6 layouts survive the upgrade.
   return removeRetiredTiles({
     ...value,
     version: STORAGE_VERSION,
@@ -355,13 +333,6 @@ function migrateV6StoredPins(value: V6StoredPins): StoredPins {
   });
 }
 
-// A single-column stack — every tile pinned to column 0 — is the signature of
-// the pre-fix corruption; a healthy multi-column dashboard places tiles at
-// varying x. An entry too corrupt to read a column from is evidence of neither
-// shape, so it is excluded from the sample rather than counted as a non-zero x;
-// counting it let one junk entry hide the stack it sat in and carry the
-// corrupted layout forward. Requires at least two READABLE tiles so a lone
-// full-width tile is not misread as corruption.
 function isSingleColumnStack(layout: Record<string, unknown>): boolean {
   const columns: number[] = [];
   for (const position of Object.values(layout)) {

@@ -43,6 +43,7 @@ import {
   buildAuthFailureRecord,
   type DesktopAuthFailureEventInput,
 } from "../cloud/auth-failure-telemetry.js";
+import type { DesktopTelemetryTransport } from "./api-otlp-telemetry-transport.js";
 import {
   DEAD_END_LOGGER_NAME,
   type DesktopDeadEndEventInput,
@@ -92,9 +93,8 @@ import {
   UPDATE_LIFECYCLE_LOGGER_NAME,
 } from "./app-otel-runtime-update.js";
 import { createDesktopOtelLogEmitChannel } from "./desktop-otel-log-emit-channel.js";
+import { exportRendererBridgeTraceRecords } from "./keyless-otlp-exporters.js";
 import { DesktopOtelLocalBuffer } from "./local-buffer-otel-exporters.js";
-import { exportRendererBridgeTraceRecordsToRelay } from "./relay-otlp-exporters.js";
-import type { DesktopTelemetryTransport } from "./relay-telemetry-transport.js";
 import { recordSyncBatchOutcome } from "./sync-batch-counter.js";
 
 export const DesktopOtelRuntimeState = {
@@ -113,16 +113,6 @@ export type DesktopOtelRuntime = {
   start: () => Promise<void>;
   emitAppLifecycleEvent: (input: DesktopAppLifecycleEventInput) => void;
   emitAppExceptionEvent: (input: DesktopAppExceptionEventInput) => void;
-  /**
-   * Emit an exception whose attributes were ALREADY sanitized, for the pre-init
-   * queue in `process-exception-telemetry-bridge` (ISS-6330). That queue scrubs
-   * at capture rather than at drain, so re-running the redaction pass here would
-   * be a second unbounded regex sweep over the same crash text for no gain.
-   *
-   * `capturedAtUnixMs` is when the crash HAPPENED, which for a queued record is
-   * not when it is emitted; omitting it would date every pre-init crash to the
-   * moment the runtime started.
-   */
   emitSanitizedAppExceptionEvent: (
     attributes: SanitizedDesktopExceptionAttributes,
     capturedAtUnixMs?: number
@@ -131,49 +121,13 @@ export type DesktopOtelRuntime = {
   emitSyncBatchEvent: (input: DesktopSyncBatchEventInput) => void;
   emitImportHealthEvent: (input: DesktopImportHealthEventInput) => void;
   emitOnboardingEvent: (input: DesktopOnboardingEventInput) => void;
-  /**
-   * ISS-12421: one onboarding analytics discard diagnostic, on this keyless
-   * runtime because an ISS-12420 queue discard either has no ready target or
-   * has only one belonging to a different identity than the queued event.
-   */
   emitOnboardingDiscardEvent: (
     input: DesktopOnboardingDiscardEventInput
   ) => void;
-  /**
-   * ISS-6334: one desktop auth/pairing failure record. Deliberately on this
-   * runtime rather than the authenticated telemetry POST — the relay leg here
-   * is keyless, so it is the only lane that still carries a signal when auth
-   * itself is what failed.
-   *
-   * Returns whether the record reached the SDK. Unlike its siblings this one
-   * reports its own drop, because the caller de-duplicates and must not spend
-   * a re-emit window on a record the runtime silently discarded.
-   */
   emitAuthFailureEvent: (input: DesktopAuthFailureEventInput) => boolean;
-  /**
-   * ISS-7249, review cid 3821326107: REPORTS whether the record reached the
-   * runtime, for the same reason `emitUpdateEvent` does. The renderer is
-   * answered `{ ok }` over IPC, and a record emitted before `start()` — or after
-   * a failed one — is silently dropped here; without this boolean that drop
-   * would be reported to the renderer as a delivery.
-   */
   emitDeadEndEvent: (input: DesktopDeadEndEventInput) => boolean;
-  /**
-   * ISS-7247. Like `emitDeadEndEvent` and unlike its other siblings this REPORTS
-   * whether the record reached the runtime: the reconciler may only consume a
-   * pending attempt once its terminal record is on the wire, so `false` means
-   * the attempt survives to the next boot rather than ending silently.
-   */
   emitUpdateEvent: (input: DesktopUpdateEventInput) => boolean;
-  /** ISS-11347: one span per completed LLM request, for the PostHog leg. */
   emitGenAiRequestEvent: (input: DesktopGenAiRequestEventInput) => void;
-  /**
-   * Push everything already emitted onto the wire without shutting the runtime
-   * down (ISS-6328). Production uses Batch processors with a ~5s delay, so a
-   * crash handler that emits and then exits loses the exception unless it
-   * awaits this first. Best-effort and never throws; the CALLER owns the time
-   * cap, since a wedged relay socket must not delay a crash exit.
-   */
   flush: () => Promise<void>;
   shutdown: () => Promise<void>;
   getBufferedRecords: () => DesktopOtelBufferedRecord[];
@@ -186,156 +140,34 @@ export type DesktopOtelRuntime = {
 export type DesktopAppLifecycleEventInput = {
   event: DesktopAppLifecycleEvent;
   operatingMode: DesktopAppOperatingMode;
-  /**
-   * Authenticated organization id (multiplayer org attribution, FEA-1996).
-   * Present only when the install is authenticated; omitted in single-player so
-   * unauthenticated lifecycle telemetry never carries org identity.
-   */
   organizationId?: string;
-  /**
-   * ISS-9082: what the Agent Monitor capture runtime reports about itself.
-   * Two same-named unions exist: this one is the CONTRACT's
-   * `AgentMonitorRuntimeStatusKind` from `@closedloop-ai/telemetry-contract/app`,
-   * NOT the desktop's own in `shared/agent-monitor-status.ts`. Typing the field
-   * with the contract's makes a desktop-side member the contract has not learned
-   * a compile error here, instead of a `.strict()` parse failure that silently
-   * drops the whole heartbeat in production.
-   *
-   * Optional and omitted when the caller cannot supply one — never defaulted to
-   * `starting`, which would report an unknown runtime as a stuck one.
-   */
   agentMonitorRuntimeStatus?: AgentMonitorRuntimeStatusKind;
-  /**
-   * ISS-11866 (R4): the relay transport's cumulative drop and sent counters.
-   * Omitted — never zeroed — when the caller has no relay transport to read.
-   */
   telemetryExportCounts?: DesktopTelemetryExportCounts;
 };
 
 export type DesktopAppExceptionEventInput = DesktopExceptionTelemetryInput;
 
-/**
- * ISS-7497: the contract's `SyncOutcome`, re-exported under the name five
- * producer modules already spell. It stopped being safe to keep a second copy
- * once the outcome gained a reader on the metrics side as well as the span
- * side — a widened contract enum against a frozen desktop twin would map the
- * new member to an ERROR span with nothing red. Follows the `SyncLane` and
- * `SyncReason` precedent, which the desktop has always imported rather than
- * re-declared.
- */
 export const DesktopSyncBatchOutcome = SyncOutcome;
 
-/**
- * Transport-health outcome of a single agent-session sync batch (FEA-1995). The
- * permanent-removal class (`dead_letter`) is the oversized-session wedge the
- * sync service drops after the >256 KiB cap or repeated ack timeouts/rate
- * limits; the dashboard surfaces it instead of waiting for a user complaint.
- */
 export type DesktopSyncBatchOutcome = SyncOutcome;
 
-/**
- * Strictly transport-health (PRD-468/FEA-1981 guardrail): counts, bytes,
- * latency, outcome, and reason only — never session ids or content. `latencyMs`
- * is omitted for dead-letters dropped before any send (no round-trip occurred).
- * `reason` (FEA-3426) names why a `failure`/`dead_letter` batch failed and is
- * omitted for `success`; it is the closed `SyncReason` enum from the contract.
- */
 export type DesktopSyncBatchEventInput = {
   outcome: DesktopSyncBatchOutcome;
-  /**
-   * ISS-6338: optional because four of the five lanes reach their outcome
-   * without a measured serialized size, and a fabricated `0` would read as a
-   * genuinely empty batch. Absent is absent — the attribute is omitted, never
-   * sent as `null`.
-   */
   payloadBytes?: number;
   latencyMs?: number;
   reason?: SyncReason;
-  /**
-   * ISS-6338: which of the five sync lanes produced this batch. Optional so a
-   * version-skewed consumer reading records from an older desktop degrades to
-   * "unattributed" rather than mis-attributing them to lane 1.
-   */
   lane?: SyncLane;
-  /** ISS-6338: items this lane has abandoned, carried when it just dead-lettered. */
   deadLetteredCount?: number;
-  /**
-   * ISS-7248: the client-generated `batchId` this attempt sent in the sync
-   * request body — the only value the desktop record and the server-side span
-   * can both name, and so the join key between the two halves of one failure.
-   *
-   * Optional because four of the five lanes have no batch id of this shape, and
-   * because a record from a desktop older than ISS-7248 simply carries none;
-   * absent is absent, and the attribute is omitted rather than sent as `null`.
-   */
   batchId?: string;
-  /** ISS-7248: sessions that rode the batch, so bytes-per-session is legible. */
   sessionCount?: number;
-  /**
-   * ISS-7248: 1-indexed consecutive-failure attempt for the hardest-hit row in
-   * this batch, so `> 1` reads as "this is a retry". Omitted — never defaulted
-   * to 1 — for the failure classes that burn no retry budget, because there is
-   * genuinely no attempt count to report and a fabricated `1` would read as a
-   * measured first failure.
-   */
   attempt?: number;
-  /** ISS-7248: how the payload was reshaped to fit the wire cap before sending. */
   payloadShaping?: SyncPayloadShaping;
-  /**
-   * ISS-7265: sessions in the batch that shipped WITHOUT their activity tiling.
-   *
-   * Carried alongside {@link payloadShaping} rather than folded into it: that
-   * attribute has one slot, so a strip co-occurring with an abandoned chunk
-   * sequence reports the sequence and this count becomes the span's only
-   * degradation signal. Omitted when nothing was stripped, so a `0` never
-   * competes with the exception it exists to surface.
-   */
   tilingStrippedSessionCount?: number;
-  /**
-   * ISS-7496: whole milliseconds between the newest `updatedAt` among the
-   * sessions the server CONFIRMED and the moment that confirmation was
-   * processed — the pipeline-freshness measure behind "what is the freshest
-   * session we have?".
-   *
-   * Set only on a confirmed delivery of a whole batch's final chunk. Omitted —
-   * never zeroed — for a failure, a partial accept, a non-final chunk, or a
-   * batch whose delivered rows carried no readable timestamp, because a `0`
-   * here reads as "the cloud is perfectly current" and absent must keep meaning
-   * unknown.
-   */
   freshestSessionLagMs?: number;
 };
 
-/**
- * ISS-6338: what the SESSION lane emits. `payloadBytes` stays REQUIRED here even
- * though the shared input relaxed it, because this lane always measures its
- * serialized size and the ISS-5387 burn-down reads that number to detect re-send
- * amplification. Relaxing it for the four lanes that genuinely cannot measure one
- * must not quietly let a session-lane producer drop it — that would flatten the
- * amplification signal with nothing failing.
- */
 export type SessionSyncBatchEvent = DesktopSyncBatchEventInput & {
   payloadBytes: number;
-  /**
-   * ISS-7401/ISS-7957: outbox rows the ack's durable delete ACTUALLY REMOVED —
-   * `deleteMany`'s own `count`, not the number of ids the clear was asked
-   * about. The two disagree whenever an ack names an id whose row is already
-   * gone, and until ISS-7957 this field carried the ack length and therefore
-   * reported progress that had not happened. `0` for a non-final chunk, which
-   * spends bytes without dequeuing its session.
-   *
-   * Triage evidence a human reads. The cursor-stall detector acts on it only
-   * together with the session lane's cursor boundary (ISS-10429). A `0` here is
-   * not a failure signal: `clearOutboxOnAck` reports success for a delete that
-   * matched zero rows. See
-   * {@link SyncLaneBurndown.queueRowsClearedSincePrevious}.
-   *
-   * Declared on the SESSION event rather than the shared input on purpose: it is
-   * read only by the ISS-5387 burn-down tee, so it never reaches
-   * `buildSyncBatchAttributes` and adds no OTel span attribute. Omitted where a
-   * producer did not measure one, which reads as unmeasured — never as "cleared
-   * nothing", which would re-raise the stall alarm it exists to silence.
-   */
   durablyClearedRows?: number;
 };
 
@@ -354,12 +186,6 @@ export type CreateDesktopOtelRuntimeOptions = {
     delayMs: number
   ) => DesktopActivityRootTimerHandle;
   clearActivityRootTimeout?: (handle: DesktopActivityRootTimerHandle) => void;
-  /**
-   * Keyless relay egress (FEA-1993). When provided, SDK signals are serialized
-   * to OTLP protobuf and shipped over the relay via Batch processors instead of
-   * the local buffer. When omitted, the local-buffer exporters are used (the
-   * FEA-1983 behavior retained for tests/dev and the renderer bridge).
-   */
   telemetryTransport?: DesktopTelemetryTransport;
 };
 
@@ -394,11 +220,6 @@ export function createDesktopOtelRuntime(
   const rendererTraceContexts = new Map<string, SpanContext>();
   let deviceIdSnapshot: string | undefined;
   let activityRoot: DesktopActivityRoot | null = null;
-  /**
-   * Drain pending SDK batches and in-flight relay sends. Null on the
-   * local-buffer path, where the exporters append synchronously and there is
-   * nothing to wait for.
-   */
   let flushPendingSignals: (() => Promise<void>) | null = null;
 
   return {
@@ -451,7 +272,6 @@ export function createDesktopOtelRuntime(
             : {}),
         });
         if (input.event === DesktopAppLifecycleEvent.Heartbeat) {
-          // Heartbeat is high-frequency liveness, not a useful trace child.
           createEmit(
             createDesktopOtelLogEmitChannel(APP_LIFECYCLE_LOGGER_NAME)
           )(TelemetrySchemaName.App, {
@@ -465,9 +285,7 @@ export function createDesktopOtelRuntime(
           name: APP_LIFECYCLE_EVENT_NAME,
           tracerName: APP_LIFECYCLE_TRACER_NAME,
         });
-      } catch {
-        // Lifecycle telemetry is best-effort and must not affect boot/shutdown.
-      }
+      } catch {}
     },
     emitAppExceptionEvent(input) {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -476,10 +294,7 @@ export function createDesktopOtelRuntime(
 
       try {
         emitExceptionSpan(sanitizeDesktopException(input));
-      } catch {
-        // Exception telemetry is best-effort. It must never affect process
-        // crash handling, renderer reporting, or Desktop shutdown paths.
-      }
+      } catch {}
     },
     emitSanitizedAppExceptionEvent(attributes, capturedAtUnixMs) {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -488,9 +303,7 @@ export function createDesktopOtelRuntime(
 
       try {
         emitExceptionSpan(attributes, capturedAtUnixMs);
-      } catch {
-        // Best-effort, exactly as emitAppExceptionEvent above.
-      }
+      } catch {}
     },
     emitIpcPerfEvent(input) {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -498,13 +311,7 @@ export function createDesktopOtelRuntime(
       }
 
       try {
-        // Validate against the closed-world ipc contract; an out-of-range value
-        // (negative count, over-cap duration) throws and is swallowed below
-        // rather than shipping a malformed wide event.
         const attributes = buildDesktopIpcPerfAttributes(input);
-        // Wide event = one span. Span duration (end - start) is the source of
-        // truth the collector tail-sampling latency policy reads; duration_ms is
-        // also carried as an explicit, flat query dimension.
         emitChildSpan({
           attributes,
           durationMs: input.durationMs,
@@ -518,36 +325,16 @@ export function createDesktopOtelRuntime(
             : undefined,
           tracerName: IPC_PERF_TRACER_NAME,
         });
-      } catch {
-        // IPC perf telemetry is best-effort and must never affect the handler
-        // result it wraps.
-      }
+      } catch {}
     },
     emitSyncBatchEvent(input) {
       if (state !== DesktopOtelRuntimeState.Started) {
         return;
       }
 
-      // ISS-7497: count the batch on the metrics pipeline BEFORE the span, and
-      // outside its try block. `tail_sampling` is trace-only, so this is the
-      // only one of the two signals a sync RATE can be computed from; the span
-      // below is per-batch forensics and may legitimately be dropped.
       recordSyncBatchOutcome({ outcome: input.outcome, lane: input.lane });
 
       try {
-        // `.strict()` closed-world validation rejects any attribute outside the
-        // sync.* transport-health keys plus `app.organization.id`, so a
-        // regression that tried to attach session content would throw here
-        // rather than leak it.
-        //
-        // ISS-7220: org attribution comes from the SAME helper the activity
-        // root uses, so the single-player guarantee has one implementation —
-        // re-deriving the multiplayer gate here is how the two would drift and
-        // an unauthenticated install would start naming a tenant.
-        //
-        // The mode is emitted BESIDE the org, and unconditionally, because it
-        // is what tells an absent org apart from an absent tenant. Read once so
-        // the attribute and the gate cannot disagree within one span.
         const operatingMode = getActivityOperatingMode();
         const attributes = SyncTelemetrySchema.parse({
           ...buildSyncBatchAttributes(input),
@@ -568,12 +355,7 @@ export function createDesktopOtelRuntime(
               : syncBatchErrorStatus(input.reason),
           tracerName: SYNC_TRACER_NAME,
         });
-      } catch {
-        // Transport-health telemetry is best-effort. A schema rejection must
-        // never propagate into the sync loop's catch (where it would log a
-        // misleading "sync failed" for a batch that actually succeeded) or
-        // otherwise affect sync semantics. Mirrors emitAppExceptionEvent.
-      }
+      } catch {}
     },
     emitImportHealthEvent(input) {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -581,18 +363,11 @@ export function createDesktopOtelRuntime(
       }
 
       try {
-        // Log records (not spans) — these are low-frequency counters, mirroring
-        // the lifecycle heartbeat's channel. The builder's `.strict()` parse is
-        // what keeps anything but the import.* counts off the wire.
         createEmit(createDesktopOtelLogEmitChannel(IMPORT_HEALTH_LOGGER_NAME))(
           TelemetrySchemaName.App,
           buildImportHealthRecord(input)
         );
-      } catch {
-        // Import-health telemetry is best-effort per the desktop exporter
-        // boundary rule: a serialization/dispatch failure must never throw
-        // through this export API or affect the import pipeline it describes.
-      }
+      } catch {}
     },
     emitAuthFailureEvent(input) {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -600,17 +375,12 @@ export function createDesktopOtelRuntime(
       }
 
       try {
-        // A log record on the same channel as the import-health counters. The
-        // builder's `.strict()` parse is what keeps anything but the two closed
-        // `auth.*` enums off a pipe that takes no credential to write to.
         createEmit(createDesktopOtelLogEmitChannel(AUTH_FAILURE_LOGGER_NAME))(
           TelemetrySchemaName.App,
           buildAuthFailureRecord(input)
         );
         return true;
       } catch {
-        // Best-effort per the desktop exporter boundary rule: reporting that
-        // auth failed must never throw into the auth path that failed.
         return false;
       }
     },
@@ -623,10 +393,7 @@ export function createDesktopOtelRuntime(
         createEmit(
           createDesktopOtelLogEmitChannel(ONBOARDING_DISCARD_LOGGER_NAME)
         )(TelemetrySchemaName.App, buildOnboardingDiscardRecord(input));
-      } catch {
-        // Best-effort per the desktop exporter boundary rule: a discard
-        // diagnostic must never throw into the analytics queue it describes.
-      }
+      } catch {}
     },
     emitOnboardingEvent(input) {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -634,21 +401,11 @@ export function createDesktopOtelRuntime(
       }
 
       try {
-        // Log records, mirroring the import-health channel: low-frequency,
-        // closed-enum counters rather than spans. No organization attribute is
-        // attached — unlike the lifecycle spans, which take one from
-        // `getActivityOrganizationAttribute` — because onboarding is the
-        // pre-auth window and the org would identify the customer behind a
-        // record whose whole point is anonymous install attribution.
         createEmit(createDesktopOtelLogEmitChannel(ONBOARDING_LOGGER_NAME))(
           TelemetrySchemaName.App,
           buildOnboardingRecord(input)
         );
-      } catch {
-        // Onboarding telemetry is best-effort per the desktop exporter boundary
-        // rule: a serialization/dispatch failure must never throw through this
-        // export API or interrupt the onboarding flow it describes.
-      }
+      } catch {}
     },
     emitUpdateEvent(input) {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -656,16 +413,11 @@ export function createDesktopOtelRuntime(
       }
 
       try {
-        // Log records, like import-health and onboarding. The builder's
-        // `.strict()` parse keeps the raw updater message — which can name a
-        // user's home directory — off this keyless lane.
         createEmit(
           createDesktopOtelLogEmitChannel(UPDATE_LIFECYCLE_LOGGER_NAME)
         )(TelemetrySchemaName.App, buildUpdateLifecycleRecord(input));
         return true;
       } catch {
-        // The FALSE is load-bearing, not a swallow: it keeps the attempt for the
-        // next boot instead of consuming it on a record that never shipped.
         return false;
       }
     },
@@ -686,8 +438,6 @@ export function createDesktopOtelRuntime(
         );
         return true;
       } catch {
-        // Same shape as `emitUpdateEvent`: never throw through this export API,
-        // and report the drop rather than let the renderer read it as delivered.
         return false;
       }
     },
@@ -697,10 +447,7 @@ export function createDesktopOtelRuntime(
       }
       try {
         emitGenAiRequestSpan(input);
-      } catch {
-        // Never thrown into the import. The bridge counts a refused request
-        // (`gen_ai_request_refused`) before it reaches this call.
-      }
+      } catch {}
     },
     async flush() {
       if (state !== DesktopOtelRuntimeState.Started) {
@@ -708,11 +455,7 @@ export function createDesktopOtelRuntime(
       }
       try {
         await flushPendingSignals?.();
-      } catch {
-        // Best-effort per the desktop exporter boundary rule: a flush failure
-        // must never throw through this API or change the caller's control
-        // flow — least of all a crash handler's.
-      }
+      } catch {}
     },
     async shutdown() {
       if (state === DesktopOtelRuntimeState.Shutdown) {
@@ -721,19 +464,10 @@ export function createDesktopOtelRuntime(
       if (startPromise) {
         try {
           await startPromise;
-        } catch {
-          // Startup failure is already reported by the boot caller. Shutdown
-          // must remain best-effort so a rejected start does not poison quit.
-        }
+        } catch {}
       }
       state = DesktopOtelRuntimeState.Shutdown;
       closeActivityRoot(Date.now());
-      // Shut the SDK down first so Batch processors hand their final batches to
-      // the relay exporters, THEN stop the transport. The exporters ack the SDK
-      // immediately and ship fire-and-forget, so transport.stop() performs a
-      // bounded drain of those in-flight sends (so the final app.lifecycle
-      // shutdown event has a chance to reach the relay) before disconnecting —
-      // time-capped so a degraded relay never blocks app quit.
       await sdk?.shutdown();
       await options.telemetryTransport?.stop();
       sdk = null;
@@ -757,9 +491,6 @@ export function createDesktopOtelRuntime(
           reason: RendererOtelExportFailureReason.Disabled,
         };
       }
-      // ISS-6329: a runtime that has not finished booting is a startup race,
-      // not a dead sink — the renderer must be free to re-offer the record.
-      // `Failed`/`Shutdown` stay `Unavailable`, which the renderer latches on.
       if (
         state === DesktopOtelRuntimeState.Idle ||
         state === DesktopOtelRuntimeState.Starting
@@ -791,7 +522,7 @@ export function createDesktopOtelRuntime(
         : null;
       const rebasedRecords = rebaseRendererRecords(records, identityContext);
       if (options.telemetryTransport) {
-        exportRendererBridgeTraceRecordsToRelay({
+        exportRendererBridgeTraceRecords({
           records: rebasedRecords,
           resourceAttributes: resourceAttributesSnapshot,
           sink: options.telemetryTransport,
@@ -806,8 +537,6 @@ export function createDesktopOtelRuntime(
       return {
         ok: true,
         acceptedRecords: records.length,
-        // Report only the evictions this call caused, not the buffer's
-        // cumulative since-reset total (which also counts main-process drops).
         droppedRecordsCount: buffer.droppedCount() - droppedBefore,
       };
     },

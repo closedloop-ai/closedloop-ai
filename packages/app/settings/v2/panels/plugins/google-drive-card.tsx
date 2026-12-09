@@ -27,10 +27,6 @@ const CARD_TITLE = "Google Drive";
 const CARD_DESCRIPTION = "Import Google Docs as PRD artifacts.";
 const GOOGLE_DRIVE_SUBJECT = "your Google Drive connection details";
 
-/**
- * The Google Drive connection (ISS-10316). Mounted on the Settings v2 Plugins
- * panel and, until ISS-10246 deletes it, on the legacy Integrations tab.
- */
 export function GoogleDriveCard() {
   const [connecting, setConnecting] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -46,13 +42,9 @@ export function GoogleDriveCard() {
       await disconnectMutation.mutateAsync();
       toast.success("Google Drive disconnected successfully");
       setDisconnectDialogOpen(false);
-    } catch {
-      // Reported by the mutation's `onError` above.
-    }
+    } catch {}
   };
 
-  // A failed status read used to render "Not connected", which offers Connect
-  // to an org that is already connected. It is its own screen instead.
   const dataState = classifySettingsPanelRead({
     error: statusQuery.error,
     hasData: status !== undefined,
@@ -100,9 +92,6 @@ export function GoogleDriveCard() {
               </Button>
             </>
           ) : (
-            // An anchor, not a fetch: this path starts the browser OAuth
-            // redirect. Once clicked it looks and acts disabled, as the legacy button
-            // did, so a second click cannot start a second redirect.
             <Button
               asChild
               className={

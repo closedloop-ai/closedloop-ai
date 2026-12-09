@@ -27,7 +27,10 @@ import {
   useOrganization,
   useUpdateOrganization,
 } from "../../../../organizations/hooks/use-organizations";
-import { ApiError } from "../../../../shared/api/api-error";
+import {
+  isOrganizationSlugConflict,
+  ORGANIZATION_SLUG_CONFLICT_MESSAGE,
+} from "../../../../organizations/lib/organization-slug-conflict";
 import { useOrganizationIdentityResync } from "../../../../shared/auth/use-organization-identity-resync";
 import { useCurrentUser } from "../../../../users/hooks/use-users";
 import { useSettingsDomainAccess } from "../../hooks/use-settings-view-model";
@@ -36,21 +39,6 @@ import {
   organizationIdentityDraftState,
 } from "./organization-identity-draft";
 
-const SLUG_CONFLICT_MESSAGE = "This organization URL is already taken";
-const HTTP_CONFLICT = 409;
-
-/**
- * The prototype's "Organization profile" card: the organization's name and its
- * URL slug, saved together (ISS-8365).
- *
- * WHAT THIS CARD REFUSES TO DO. Three reads stand between the user and this
- * form — the current user, the organization, and the actor's authorization over
- * the Organization domain — and each can be in flight or fail. A failure in any
- * of them renders as a failure. It never renders the form over empty strings
- * (which invites the user to "save" a blank name over a real one), and never
- * renders the slug field read-only off an authorization answer that never
- * arrived, which would be a denial invented out of an outage (PRD-692).
- */
 export function OrganizationProfileCard() {
   const currentUserQuery = useCurrentUser();
   const organizationId = currentUserQuery.data?.organizationId ?? "";
@@ -93,9 +81,6 @@ export function OrganizationProfileCard() {
     );
   }
 
-  // Keyed on the slug so a rename that lands from anywhere else rebuilds the
-  // draft, rather than leaving the user editing a value that is no longer
-  // what they are editing.
   return (
     <OrganizationProfileForm
       grants={domainAccess.grants}
@@ -121,10 +106,6 @@ function OrganizationProfileForm({
   const [conflictError, setConflictError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  // The slug write is admin-gated at `PUT /organizations/[id]`, while a
-  // name-only body is not (ISS-8378's policy row mirrors exactly that). Gating
-  // the field on the `admin` rung is what stops a member being offered a
-  // control whose route would answer 403.
   const canEditSlug = grants.admin;
   const canEditName = grants.edit;
   const draft = organizationIdentityDraftState({
@@ -163,11 +144,8 @@ function OrganizationProfileForm({
       },
       {
         onError: (error) => {
-          // Only the conflict gets a local message; every other rejection is
-          // owned by the shared mutation-error toast. Either way the form stays
-          // dirty and unsaved — a failed write must never read as a save.
-          if (error instanceof ApiError && error.status === HTTP_CONFLICT) {
-            setConflictError(SLUG_CONFLICT_MESSAGE);
+          if (isOrganizationSlugConflict(error)) {
+            setConflictError(ORGANIZATION_SLUG_CONFLICT_MESSAGE);
           }
         },
         onSuccess: async (updated) => {
@@ -176,20 +154,11 @@ function OrganizationProfileForm({
           setConflictError(null);
           setSaved(true);
 
-          // BOTH identity fields live in Clerk's active-organization object,
-          // which the API updated through its server SDK — the already-mounted
-          // client copy does not hear about it. Skipping this for a name-only
-          // save left the account menu rendering the OLD name while this form
-          // said "Saved". The resync also re-anchors the URL, which only
-          // actually moves when the slug is what changed.
           await resyncOrganizationIdentity(updated.slug);
 
           if (nextSlug === null) {
             return;
           }
-          // Only a slug change invalidates the whole cache: every org-scoped
-          // key was fetched under the old slug, so it refills against the new
-          // one the resync just re-anchored to.
           queryClient.clear();
         },
       }
@@ -198,13 +167,6 @@ function OrganizationProfileForm({
 
   return (
     <ProfileCardShell>
-      {/* Two-up only once the panel column is genuinely wide enough for it,
-          keyed to the shell's `settings-panel` container rather than the
-          viewport (ISS-8975). The threshold is set by the URL field: its origin
-          prefix is `shrink-0` and measures ~109px, so at `@xl` the half-column
-          leaves ~119px of editable slug — less than the prefix beside it. `@2xl`
-          buys ~167px, and the modal clips rather than scrolls horizontally, so
-          erring narrow here is not recoverable by the user. */}
       <form
         className="grid @2xl/settings-panel:grid-cols-2 gap-4"
         onSubmit={handleSubmit}

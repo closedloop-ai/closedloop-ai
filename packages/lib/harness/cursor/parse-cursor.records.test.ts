@@ -1,27 +1,14 @@
-/**
- * @file parse-cursor.records.test.ts
- * Per-handler branch coverage for parseCursorTranscript — session-meta, turn-context,
- * user-message, assistant-message, tool-call, and file-edit handlers.
- * Each section drives parseCursorTranscript with synthetic inline JSONL lines that
- * exercise one specific uncovered branch, paired with an opposite/control case so
- * falsifiability is guaranteed.
- *
- * Constraint: types: [] in tsconfig — no Buffer, process, or node:* imports.
- */
 import { describe, expect, it } from "vitest";
 import { parseCursorTranscript } from "./parse-cursor";
 
 const TS0 = "2026-07-11T08:00:00.000Z";
 const TS1 = "2026-07-11T08:00:01.000Z";
 
-// Biome useTopLevelRegex: regex must be module-level
 const CURSOR_SESSION_NAME_RE = /^Cursor Session/;
 
 function line(obj: unknown): string {
   return JSON.stringify(obj);
 }
-
-// ── handleSessionMeta: cwd alias chain ───────────────────────────────────────
 
 describe("handleSessionMeta: cwd field aliases", () => {
   it("workdir alias sets cwd when cwd field is absent (Branch 7[1])", async () => {
@@ -63,9 +50,6 @@ describe("handleSessionMeta: cwd field aliases", () => {
   });
 
   it("non-meaningful cwd '/' is rejected: cwd stays null (isMeaningfulCwd false path)", async () => {
-    // asStringOrNull("/") returns "/" (a string, not null), so the ?? chain stops there.
-    // isMeaningfulCwd("/") returns false → the if body is skipped → acc.cwd stays null.
-    // workdir is NOT a fallback here; it would only be reached if cwd were absent (null field).
     const lines = [
       line({
         type: "session_meta",
@@ -104,8 +88,6 @@ describe("handleSessionMeta: cwd field aliases", () => {
     expect(session?.cwd).toBe("/workspace/first");
   });
 });
-
-// ── handleSessionMeta: version alias chain ────────────────────────────────────
 
 describe("handleSessionMeta: version field aliases", () => {
   it("version field sets acc.version", async () => {
@@ -152,8 +134,6 @@ describe("handleSessionMeta: version field aliases", () => {
   });
 });
 
-// ── handleSessionMeta: model guard ────────────────────────────────────────────
-
 describe("handleSessionMeta: model guard", () => {
   it("model not overridden when already set (Branch 9[1])", async () => {
     const lines = [
@@ -171,12 +151,9 @@ describe("handleSessionMeta: model guard", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "model-guard",
     });
-    // turn_context would override but session_meta second call is blocked
     expect(session?.model).toBe("claude-a");
   });
 });
-
-// ── handleSessionMeta: gitBranch alias chain ─────────────────────────────────
 
 describe("handleSessionMeta: gitBranch aliases", () => {
   it("git.ref fallback when git.branch is absent (Branch 15[1])", async () => {
@@ -233,8 +210,6 @@ describe("handleSessionMeta: gitBranch aliases", () => {
   });
 
   it("non-object git field is ignored; falls through to git_branch (Branch 12[1])", async () => {
-    // git: "not-object" → typeof is "string", not "object" → skip git-object block
-    // git_branch is then checked
     const lines = [
       line({
         type: "session_meta",
@@ -275,8 +250,6 @@ describe("handleSessionMeta: gitBranch aliases", () => {
   });
 });
 
-// ── handleTurnContext: cwd guard branches ─────────────────────────────────────
-
 describe("handleTurnContext: cwd branches", () => {
   it("sets cwd from turn_context when acc.cwd is null (Branch 18[0], 20[0])", async () => {
     const lines = [
@@ -292,7 +265,6 @@ describe("handleTurnContext: cwd branches", () => {
   });
 
   it("turn_context with no cwd in payload skips cwd update (Branch 19[1])", async () => {
-    // !acc.cwd is true, but payload.cwd is absent → the && short-circuits on payload.cwd being falsy
     const lines = [
       line({
         type: "turn_context",
@@ -313,7 +285,6 @@ describe("handleTurnContext: cwd branches", () => {
   });
 
   it("turn_context cwd not used when acc.cwd already set", async () => {
-    // !acc.cwd is false → whole condition is false → skip cwd update
     const lines = [
       line({
         type: "session_meta",
@@ -333,7 +304,6 @@ describe("handleTurnContext: cwd branches", () => {
   });
 
   it("turn_context non-meaningful cwd '/' is rejected (Branch 20[1])", async () => {
-    // isMeaningfulCwd("/") → false → cwd stays null
     const lines = [
       line({
         type: "turn_context",
@@ -377,8 +347,6 @@ describe("handleTurnContext: cwd branches", () => {
     expect(s2?.model).toBe("model-b");
   });
 });
-
-// ── handleUserMessage: text fallbacks and iso guard ───────────────────────────
 
 describe("handleUserMessage: text field fallbacks", () => {
   it("uses content field when present (control)", async () => {
@@ -430,7 +398,6 @@ describe("handleUserMessage: text field fallbacks", () => {
   });
 
   it("no timestamp: pendingTurnStartedAt not set (Branch 26[1])", async () => {
-    // A user_message with no timestamp: iso is null → if(iso) body is skipped
     const lines = [
       line({ type: "session_meta", timestamp: TS0, payload: { cwd: "/p" } }),
       JSON.stringify({ type: "user_message", payload: { content: "no-ts" } }),
@@ -438,14 +405,10 @@ describe("handleUserMessage: text field fallbacks", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "um-no-ts",
     });
-    // User message was still counted
     expect(session?.userMessages).toBe(1);
-    // No turn duration should be pushed (pendingTurnStartedAt was null)
     expect(session?.turnDurations).toHaveLength(0);
   });
 });
-
-// ── handleUserMessage: isSynthetic spread ─────────────────────────────────────
 
 describe("handleUserMessage: isSynthetic spread", () => {
   it("isSynthetic is absent (not false/undefined) for real model (Branch 30[0] false)", async () => {
@@ -466,12 +429,10 @@ describe("handleUserMessage: isSynthetic spread", () => {
     });
     const msg = session?.messages[0];
     expect(msg?.model).toBe("claude-sonnet");
-    // isSynthetic must be ABSENT (not false/undefined), not just falsy
     expect("isSynthetic" in (msg ?? {})).toBe(false);
   });
 
   it("isSynthetic is true for cursor-default synthetic model (Branch 30[0] true)", async () => {
-    // No turn_context and no session_meta model → falls to "cursor-default" which ends with "-default"
     const lines = [
       line({
         type: "user_message",
@@ -486,8 +447,6 @@ describe("handleUserMessage: isSynthetic spread", () => {
     expect(msg?.isSynthetic).toBe(true);
   });
 });
-
-// ── handleAssistantMessage: text fallback and model derivation ────────────────
 
 describe("handleAssistantMessage: text and model", () => {
   it("falls back to text field when content is absent (Branch 27[1])", async () => {
@@ -506,7 +465,6 @@ describe("handleAssistantMessage: text and model", () => {
   });
 
   it("uses acc.model when currentTurnModel is null (Branch 28[1])", async () => {
-    // session_meta sets model; no turn_context → currentTurnModel stays null
     const lines = [
       line({
         type: "session_meta",
@@ -526,7 +484,6 @@ describe("handleAssistantMessage: text and model", () => {
   });
 
   it("uses 'cursor-default' when both currentTurnModel and model are null (Branch 29[1])", async () => {
-    // No session_meta model, no turn_context → both null → "cursor-default"
     const lines = [
       line({
         type: "assistant_message",
@@ -537,10 +494,8 @@ describe("handleAssistantMessage: text and model", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "am-nomodel",
     });
-    // The resolved cursorResolved is "cursor-default" (both null)
     const msg = session?.messages[0];
     expect(msg?.model).toBeNull();
-    // cursor-default ends with "-default" → isSynthetic: true
     expect(msg?.isSynthetic).toBe(true);
   });
 
@@ -559,8 +514,6 @@ describe("handleAssistantMessage: text and model", () => {
     expect(session?.messages[0]?.role).toBe("assistant");
   });
 });
-
-// ── handleToolCall: name field fallbacks ──────────────────────────────────────
 
 describe("handleToolCall: name field fallbacks", () => {
   it("uses name field directly (control)", async () => {
@@ -638,8 +591,6 @@ describe("handleToolCall: name field fallbacks", () => {
   });
 });
 
-// ── handleFileEdit: all branches (previously zero coverage) ──────────────────
-
 describe("handleFileEdit: file_edit and its aliases", () => {
   it("file_edit with file field and iso timestamp (Branch 34[0])", async () => {
     const lines = [
@@ -680,7 +631,6 @@ describe("handleFileEdit: file_edit and its aliases", () => {
   });
 
   it("file_edit with no iso uses firstTimestamp as fallback (Branch 34[1])", async () => {
-    // First put a session_meta to set firstTimestamp, then a file_edit WITHOUT timestamp
     const lines = [
       line({ type: "session_meta", timestamp: TS0, payload: { cwd: "/p" } }),
       JSON.stringify({ type: "file_edit", payload: { file: "x.ts" } }),

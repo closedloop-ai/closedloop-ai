@@ -1,10 +1,4 @@
-/**
- * The Activity tab's presentational pieces, rendered in every state
- * (ISS-12117, ISS-12330): the timeline entry, the comment box (short, long, unavailable)
- * and the timeline (rows, empty, loading, error, has more, loading more, load
- * more failed). Fixtures are the story fixtures, so the stories and these
- * tests render the same rows.
- */
+import { ActivityFeedItemSource } from "@repo/api/src/types/artifact-activity-feed";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -14,6 +8,7 @@ import {
   ACTIVITY_FIXTURE_LINKS,
   ACTIVITY_FIXTURE_NOW,
   ATLAS,
+  activity,
   BACKEND_TAG,
   COMMENT_LONG,
   COMMENT_SHORT,
@@ -37,8 +32,6 @@ const settled = <T,>(data: T[]) => ({
   fetchStatus: "idle",
 });
 
-// The fixtures read the real query keys, so each hook module is mocked
-// partially: only the read hook is replaced by a settled directory.
 vi.mock("@repo/app/users/hooks/use-users", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useOrganizationUsers: () => settled([EMILY, JAKE, RYAN]),
@@ -95,7 +88,6 @@ describe("ActivityEntry", () => {
     expect(container).toHaveTextContent(
       "Emily Carter API changed status · bulk update Oct 7, 10:32"
     );
-    // The avatar leads the row; no dot is drawn beside it.
     expect(
       screen
         .getByTestId("avatar")
@@ -105,7 +97,6 @@ describe("ActivityEntry", () => {
   });
 
   it("gives an exact 24-hour time, with the year only when it is not now's", () => {
-    // Wall-clock dates, so the labels are the same in every timezone.
     expect(formatActivityTime(new Date(2026, 8, 1, 9, 5), NOW)).toBe(
       "Sep 1, 09:05"
     );
@@ -237,6 +228,22 @@ describe("ActivityTimeline", () => {
     ).toHaveAttribute("href", "#PRD-751");
   });
 
+  it("renders a comment-source item handed over as an activity row as a plain ActivityCard row", () => {
+    const row = activity(EMILY, NOW, {
+      source: ActivityFeedItemSource.Comment,
+      action: null,
+      before: null,
+      after: null,
+      payload: { threadId: "thread-1" },
+    });
+    render(<ActivityTimeline now={NOW} rows={[row]} />);
+    const [item] = within(
+      screen.getByRole("list", { name: "Activity" })
+    ).getAllByRole("listitem");
+    expect(item).toHaveTextContent("Emily Carter updated this artifact");
+    expect(screen.queryByRole("link", { name: "View comment" })).toBeNull();
+  });
+
   it("promises edits and comments when a Document has none", () => {
     render(<ActivityTimeline rows={[]} />);
     expect(screen.getByText("No activity yet")).toBeInTheDocument();
@@ -270,7 +277,6 @@ describe("ActivityTimeline", () => {
       <ActivityTimeline hasMore now={NOW} onLoadMore={onLoadMore} rows={rows} />
     );
     const button = screen.getByRole("button", { name: "Load more" });
-    // At the END of the list: after the last row in document order.
     const list = screen.getByRole("list", { name: "Activity" });
     expect(list.compareDocumentPosition(button)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING

@@ -7,15 +7,9 @@ import {
 } from "./parser-utils";
 import type { NormalizedToolUse } from "./types";
 
-// Helper — build a minimal NormalizedToolUse with the given input.
-// Lives in module scope (not in test helpers file) so no separate fixture module.
 function makeTool(input: unknown): NormalizedToolUse {
   return { name: "Bash", timestamp: null, input };
 }
-
-// ---------------------------------------------------------------------------
-// shellCommand — lines 578-602
-// ---------------------------------------------------------------------------
 
 describe("shellCommand — no input (line 580, branch 97[0])", () => {
   it("returns empty string when input is undefined", () => {
@@ -87,11 +81,6 @@ describe("shellCommand — no command field fallthrough (line 601, all false bra
   });
 });
 
-// ---------------------------------------------------------------------------
-// shellCommandArgv — lines 620-643
-// Covers coerceArgvElement (private) via argv mapping.
-// ---------------------------------------------------------------------------
-
 describe("shellCommandArgv — no input or string input (line 624, branch 106[0])", () => {
   it("returns null when input is undefined", () => {
     expect(shellCommandArgv(makeTool(undefined))).toBeNull();
@@ -102,7 +91,6 @@ describe("shellCommandArgv — no input or string input (line 624, branch 106[0]
   });
 
   it("returns null when input is a plain string (not argv-shaped)", () => {
-    // A string command like "git status" has no argument boundaries
     expect(shellCommandArgv(makeTool("git status"))).toBeNull();
   });
 });
@@ -162,14 +150,8 @@ describe("shellCommandArgv — no command field (line 642, final null)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// coerceArgvElement — exercised through shellCommandArgv (lines 616-618)
-// null/undefined → "", everything else → String(element)
-// ---------------------------------------------------------------------------
-
 describe("coerceArgvElement (via shellCommandArgv) — null/undefined → ''", () => {
   it("coerces null argv elements to empty string (matching join(' ') behavior)", () => {
-    // join(" ") renders null as "" — coerceArgvElement mirrors that
     const argv = shellCommandArgv(makeTool({ command: [null, "foo"] }));
     expect(argv).toEqual(["", "foo"]);
   });
@@ -189,10 +171,6 @@ describe("coerceArgvElement (via shellCommandArgv) — null/undefined → ''", (
     expect(argv).toEqual(["true", "flag"]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// isShellCommandToolUse — ISS-8268 structural shell recognition
-// ---------------------------------------------------------------------------
 
 describe("isShellCommandToolUse — builtin shell tools", () => {
   it("recognizes every SHELL_TOOL_NAMES entry regardless of input shape", () => {

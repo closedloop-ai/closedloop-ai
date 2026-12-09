@@ -1,7 +1,7 @@
 import { TeamRole } from "@repo/api/src/types/teams";
+import { useTeamModal } from "@repo/app/teams/components/use-team-modal";
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useTeamModal } from "../use-team-modal";
 import {
   addMemberMutation,
   addRepoMutation,
@@ -10,7 +10,6 @@ import {
   fullUser,
   MEMBER_OWNER,
   MEMBER_PLAIN,
-  mockNavigate,
   mockUseCurrentUser,
   mockUseOrganizationUsers,
   mockUseTeamMembers,
@@ -23,14 +22,6 @@ import {
   updateRoleMutation,
   updateTeamMutation,
 } from "./support/use-team-modal-mocks";
-
-vi.mock("@repo/navigation/use-navigation", () => ({
-  useNavigation: () => ({ navigate: mockNavigate }),
-}));
-
-vi.mock("@/hooks/use-org-slug", () => ({
-  useOrgSlug: () => "acme",
-}));
 
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useCurrentUser: () => mockUseCurrentUser(),
@@ -94,12 +85,6 @@ describe("useTeamModal — edit mode hydration & permissions", () => {
     expect(result.current.memberDrafts).toBeNull();
   });
 
-  // ISS-9805. Three settled states the hook must keep apart, asserted in one
-  // case so none of them can pass by collapsing into another. The middle one is
-  // why the guard reads `isLoadingError` and not `isError`: a REFETCH failure
-  // still carries the last successful list, and refusing to hydrate there would
-  // take away membership editing the user could previously do — so this case
-  // fails if the guard is widened back to `isError`.
   it("separates a failed-with-nothing read from a refetch failure and an empty team", () => {
     mockUseTeamMembers.mockReturnValue({
       data: undefined,

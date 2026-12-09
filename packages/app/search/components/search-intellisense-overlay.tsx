@@ -8,25 +8,11 @@ import type {
 } from "../hooks/use-search-intellisense";
 import { IntellisenseMode } from "../lib/search-intellisense";
 
-/**
- * FEA-3930 Slice 5, the presentational overlay for the inline filter
- * intellisense. Renders the active surface's rows (filter keys / enum values /
- * org members) as the ARIA listbox popup attached to the search combobox input.
- * The owning input keeps `role="combobox"` + `aria-activedescendant`; this
- * listbox is reached via that, not as a tab stop, matching the existing FTS
- * typeahead dropdown wiring. Loading/error/empty states are honest so the
- * async member/project fetches never leave the overlay lying about its state.
- */
-
 type SearchIntellisenseOverlayProps = {
   view: IntellisenseView;
-  /** Index of the keyboard-highlighted row, or -1 when none. */
   activeIndex: number;
-  /** Stable id for the listbox, wired to the input via `aria-controls`. */
   listboxId: string;
-  /** Build the per-option DOM id for `aria-activedescendant`. */
   optionId: (index: number) => string;
-  /** Commit the row at `index` (mouse click). */
   onSelect: (index: number) => void;
 };
 
@@ -47,8 +33,6 @@ export function SearchIntellisenseOverlay({
 }: SearchIntellisenseOverlayProps) {
   const heading = MODE_HEADINGS[view.mode];
 
-  // Chrome only, matching the FTS dropdown it swaps with. The owning
-  // `SearchTypeahead` positions the popup layer around this (ISS-8777).
   return (
     <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-popover shadow-md">
       {view.isLoading && view.rows.length === 0 ? (
@@ -75,9 +59,6 @@ export function SearchIntellisenseOverlay({
           aria-label={heading ?? "Suggestions"}
           className="max-h-80 min-h-0 overflow-auto py-1"
           id={listboxId}
-          // The owning input carries role="combobox" + aria-controls to this id;
-          // interactivity stays on that input via aria-activedescendant, so this
-          // ARIA listbox popup is intentional.
           // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: intentional ARIA combobox listbox popup, see note above.
           role="listbox"
         >
@@ -117,8 +98,6 @@ function IntellisenseOption({
             ? "flex w-full items-center bg-muted px-3 py-2 text-left focus-visible:outline-none"
             : "flex w-full items-center px-3 py-2 text-left hover:bg-muted focus-visible:outline-none"
         }
-        // Commit on mousedown (before the input blur closes the overlay) so the
-        // click always lands on the intended row.
         onMouseDown={(event) => {
           event.preventDefault();
           onSelect();

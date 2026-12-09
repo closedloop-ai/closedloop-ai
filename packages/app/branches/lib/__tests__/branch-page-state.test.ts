@@ -4,10 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   branchListHasCompletePopulation,
   isBranchPageDataPresentationPending,
-  resolveBranchDisplayRows,
   resolveBranchPageState,
   selectPresentedBranchPageData,
-  shouldUseBranchServerControls,
   shouldWithholdBranchPageData,
 } from "../branch-page-state";
 import {
@@ -15,7 +13,6 @@ import {
   BranchRowStatus,
   DEFAULT_BRANCH_FILTERS,
 } from "../branch-row";
-import { BranchSortDir, BranchSortKey } from "../branch-sort-group";
 
 describe("branchListHasCompletePopulation", () => {
   it("requires a response whose items cover the served total without continuation", () => {
@@ -41,43 +38,6 @@ describe("branchListHasCompletePopulation", () => {
         total: 2,
       })
     ).toBe(false);
-  });
-});
-
-describe("shouldUseBranchServerControls", () => {
-  it("requires either pending, placeholder, or active server data", () => {
-    expect(shouldUseBranchServerControls(true, false, false)).toBe(true);
-    expect(shouldUseBranchServerControls(false, true, false)).toBe(true);
-    expect(shouldUseBranchServerControls(false, false, true)).toBe(true);
-    expect(shouldUseBranchServerControls(false, false, false)).toBe(false);
-  });
-});
-
-describe("resolveBranchDisplayRows", () => {
-  const old = branchRow("old", "2026-08-18T00:00:00Z");
-  const recent = branchRow("recent", "2026-08-20T00:00:00Z");
-
-  it("preserves server-owned page rows without client filtering or sorting", () => {
-    const rows = [recent, old];
-    expect(
-      resolveBranchDisplayRows(rows, {
-        serverPageActive: true,
-        startDate: "2026-08-19T00:00:00Z",
-        sortKey: BranchSortKey.Name,
-        sortDir: BranchSortDir.Asc,
-      })
-    ).toEqual({ visibleRows: rows, sortedRows: rows });
-  });
-
-  it("filters and sorts only the complete legacy corpus", () => {
-    const resolved = resolveBranchDisplayRows([recent, old], {
-      serverPageActive: false,
-      startDate: "2026-08-19T00:00:00Z",
-      sortKey: BranchSortKey.Name,
-      sortDir: BranchSortDir.Asc,
-    });
-    expect(resolved.visibleRows).toEqual([recent]);
-    expect(resolved.sortedRows).toEqual([recent]);
   });
 });
 
@@ -107,12 +67,6 @@ describe("shouldWithholdBranchPageData", () => {
     ).toBe(true);
   });
 
-  /**
-   * ISS-8127. Settled data on the complete-corpus path is the case that shipped
-   * the defect: no server-page capability is present, so the placeholder clause
-   * below can never fire, and before this clause existed nothing withheld a
-   * corpus the stale default window was about to narrow.
-   */
   it("withholds settled complete-corpus data until the view has restored", () => {
     expect(
       shouldWithholdBranchPageData({
@@ -162,11 +116,6 @@ describe("selectPresentedBranchPageData", () => {
     ).toBeUndefined();
   });
 
-  /**
-   * ISS-8127: the cohort request and the summary cards are both built from
-   * what this returns, so withholding here is what stops a cohort narrowed by
-   * the pre-restore default window from reaching the producer.
-   */
   it("removes cached data whose window the restore has not confirmed", () => {
     expect(
       selectPresentedBranchPageData(previousData, {
@@ -213,12 +162,6 @@ describe("isBranchPageDataPresentationPending", () => {
     ).toBe(true);
   });
 
-  /**
-   * ISS-8127: withholding must read as LOADING, not as an empty result. The
-   * surface briefly showing a skeleton is the accepted cost; showing "0
-   * branches" for data that is merely unconfirmed would be the same lie in a
-   * different font.
-   */
   it("reports loading while the view restores over settled data", () => {
     expect(
       isBranchPageDataPresentationPending({
@@ -243,131 +186,52 @@ describe("isBranchPageDataPresentationPending", () => {
 });
 
 describe("resolveBranchPageState", () => {
-  it("keeps server controls while placeholder rows are withheld", () => {
-    const serverSetPage = vi.fn();
-    const serverHandleFiltersChange = vi.fn();
-    const legacySetPage = vi.fn();
-    const legacyHandleFiltersChange = vi.fn();
+  it("keeps the controls' filters, handlers and page while no page is on hand", () => {
+    const server = {
+      ...controls(2),
+      filters: { ...DEFAULT_BRANCH_FILTERS, names: ["selected-key"] },
+    };
 
     const state = resolveBranchPageState({
-      serverPageActive: false,
-      serverControlsActive: true,
-      server: {
-        filters: { ...DEFAULT_BRANCH_FILTERS, names: ["selected-key"] },
-        page: 0,
-        setPage: serverSetPage,
-        handleFiltersChange: serverHandleFiltersChange,
-        replaceViewParams: vi.fn(),
-        commitCollapsedGroups: vi.fn(),
-        commitGrouping: vi.fn(),
-      },
-      legacy: {
-        filters: { ...DEFAULT_BRANCH_FILTERS, names: ["previous-key"] },
-        page: 2,
-        setPage: legacySetPage,
-        handleFiltersChange: legacyHandleFiltersChange,
-        replaceViewParams: vi.fn(),
-        filteredRows: [],
-        pagedRows: [],
-        total: 0,
-        totalPages: 1,
-      },
+      server,
       data: undefined,
       rows: [],
       pageSize: 20,
     });
 
     expect(state.filters.names).toEqual(["selected-key"]);
-    expect(state.setPage).toBe(serverSetPage);
-    expect(state.handleFiltersChange).toBe(serverHandleFiltersChange);
+    expect(state.setPage).toBe(server.setPage);
+    expect(state.handleFiltersChange).toBe(server.handleFiltersChange);
+    expect(state).toMatchObject({ page: 2, total: 0, from: 0, to: 0 });
   });
 
-  // ISS-9582: a band toggle commits through the server hook, which owns the
-  // grouping view, but writes the URL through whichever controls own the facets
-  // on screen — the legacy writer re-asserting stale server facets is the defect.
-  it.each([
-    ["legacy", false, false],
-    ["server (placeholder)", false, true],
-    ["server (served page)", true, true],
-  ] as const)(
-    "writes a grouping gesture's URL through the %s controls",
-    (owner, serverPageActive, serverControlsActive) => {
-      const server = controls(0);
-      const legacy = {
-        ...controls(0),
-        filteredRows: [],
-        pagedRows: [],
-        total: 0,
-        totalPages: 1,
-      };
-      const state = resolveBranchPageState({
-        serverPageActive,
-        serverControlsActive,
-        server,
-        legacy,
-        data: undefined,
-        rows: [],
-        pageSize: 20,
-      });
-      const collapsed = { "repo|": ["acme/web"] };
-
-      state.handleCollapsedGroupsChange(collapsed);
-      state.handleGroupingChange(EMPTY_TABLE_GROUPING);
-
-      expect(server.commitCollapsedGroups).toHaveBeenCalledWith(collapsed);
-      expect(server.commitGrouping).toHaveBeenCalledWith(EMPTY_TABLE_GROUPING);
-      const [writer, idle] =
-        owner === "legacy" ? [legacy, server] : [server, legacy];
-      expect(writer.replaceViewParams).toHaveBeenCalledTimes(2);
-      expect(idle.replaceViewParams).not.toHaveBeenCalled();
-    }
-  );
-
-  it("derives legacy range values from the selected legacy page", () => {
-    const row = branchRow("row", "2026-08-20T00:00:00Z");
+  it("writes a grouping gesture's URL through the server controls", () => {
+    const server = controls(0);
     const state = resolveBranchPageState({
-      serverPageActive: false,
-      server: controls(0),
-      legacy: {
-        ...controls(1),
-        filteredRows: [row],
-        pagedRows: [row],
-        total: 25,
-        totalPages: 2,
-      },
+      server,
       data: undefined,
       rows: [],
       pageSize: 20,
     });
-    expect(state).toMatchObject({
-      page: 1,
-      pageSize: 20,
-      total: 25,
-      totalPages: 2,
-      from: 21,
-      to: 25,
-      filteredRows: [row],
-      pagedRows: [row],
-    });
+    const collapsed = { "repo|": ["acme/web"] };
+
+    state.handleCollapsedGroupsChange(collapsed);
+    state.handleGroupingChange(EMPTY_TABLE_GROUPING);
+
+    expect(server.commitCollapsedGroups).toHaveBeenCalledWith(collapsed);
+    expect(server.commitGrouping).toHaveBeenCalledWith(EMPTY_TABLE_GROUPING);
+    expect(server.replaceViewParams).toHaveBeenCalledTimes(2);
   });
 
   it("derives server page and empty range values from response metadata", () => {
     const row = branchRow("row", "2026-08-20T00:00:00Z");
     const populated = resolveBranchPageState({
-      serverPageActive: true,
       server: controls(0),
-      legacy: {
-        ...controls(0),
-        filteredRows: [],
-        pagedRows: [],
-        total: 0,
-        totalPages: 1,
-      },
       data: {
-        rows: [],
+        items: [row],
         total: 45,
         pageInfo: { offset: 25, limit: 25 },
-      } as never,
+      },
       rows: [row],
       pageSize: 20,
     });
@@ -383,15 +247,7 @@ describe("resolveBranchPageState", () => {
     });
 
     const empty = resolveBranchPageState({
-      serverPageActive: true,
       server: controls(0),
-      legacy: {
-        ...controls(0),
-        filteredRows: [],
-        pagedRows: [],
-        total: 0,
-        totalPages: 1,
-      },
       data: undefined,
       rows: [],
       pageSize: 20,

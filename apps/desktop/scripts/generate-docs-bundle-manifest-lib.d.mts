@@ -24,12 +24,6 @@ export declare function slugify(text: string): string;
 
 export declare function extractHeadings(mdxBody: string): DocsHelpHeading[];
 
-/**
- * `JSON.parse` of the folder's `meta.json`, or `null` when it is absent or
- * unparseable. Deliberately `unknown`: the file is untrusted input, and
- * `buildGroupIndex` narrows `title` / `pages` itself rather than trusting a
- * declared shape.
- */
 export declare function readMeta(dirAbs: string): unknown;
 
 export type ResolvedNavEntry = {

@@ -17,19 +17,11 @@ import {
   setDesktopMainFeatureFlagOverrides,
 } from "../src/main/auth/desktop-feature-flag-dev-mode.js";
 
-/**
- * ISS-12048: main applies Dev Tools overrides to its own flag reads only under
- * its OWN eligibility check (its assignment's `dev-mode` plus a staff email from
- * its own identity fetch), never on the renderer's say-so, never to a
- * restriction flag, and never across an account boundary.
- */
 const STAFF_USER = "user-staff";
 const CUSTOMER_USER = "user-customer";
 const GRANT_FLAG = "agentsNav";
 const SECOND_GRANT_FLAG = "docsHelp";
-// A value this repo does not own the meaning of here: written as the literal
-// PostHog key so the refusal is proven against the key itself.
-const RESTRICTION_FLAG = "compute-target-signing";
+const RESTRICTION_FLAG = "web-guided-onboarding-required-phases";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -61,8 +53,6 @@ describe("Desktop main Dev Mode overrides", () => {
       email: "dana@acme-corp.com",
     });
 
-    // The renderer's claim of Dev Mode is not an input: nothing it sends can
-    // make main treat this account as eligible.
     setDesktopMainFeatureFlagOverrides({
       [GRANT_FLAG]: false,
       [SECOND_GRANT_FLAG]: true,
@@ -135,7 +125,6 @@ describe("Desktop main Dev Mode overrides", () => {
     subject = CUSTOMER_USER;
     currentUser = CUSTOMER_USER;
     const pending = devMode.resolveFor(CUSTOMER_USER);
-    // Synchronously cleared: no window reads the previous account's overrides.
     expect(isDesktopMainFeatureFlagEnabled(GRANT_FLAG)).toBe(true);
     await pending;
     devMode.setRendererOverrides({ [GRANT_FLAG]: false });
@@ -145,8 +134,6 @@ describe("Desktop main Dev Mode overrides", () => {
   it("drops a late identity reply that lands after sign-out", async () => {
     let resolveIdentity: (identity: DesktopIdentity | null) => void = () =>
       undefined;
-    // The fake store still names the staff account, so only the generation
-    // check can keep the stale reply from making main eligible.
     const assignment = fakeAssignmentStore(() => ({
       subject: STAFF_USER,
       flags: { [DEV_MODE_FLAG_KEY]: true, [GRANT_FLAG]: true },
@@ -279,6 +266,7 @@ function fakeAssignmentStore(
     isEnabled: (key) => read().flags[key] === true,
     read,
     subscribe: () => () => undefined,
+    refresh: () => Promise.resolve(),
   };
 }
 

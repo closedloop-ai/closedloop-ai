@@ -42,7 +42,6 @@ const CLOSED_VOCABULARY_FIELDS = [
   SessionListField.Quality,
 ] as const;
 
-/** Each closed field's expected set, named field by field so a swap fails. */
 const CANONICAL_VOCABULARY_BY_FIELD = {
   [SessionListField.Status]: SESSION_STATUS_FILTER_VALUES,
   [SessionListField.Autonomy]: SESSION_AUTONOMY_TIER_FILTER_OPTIONS.map(
@@ -60,7 +59,6 @@ const CANONICAL_VOCABULARY_BY_FIELD = {
   readonly string[]
 >;
 
-/** A v7 UUID, the shape `z.string().uuid()` reads. */
 const SAMPLE_UUID = "01a07463-31f5-773e-9fa9-bd1dbdac9f1b";
 
 const FREE_TEXT_FIELDS = [
@@ -138,34 +136,16 @@ describe("Sessions capability declarations", () => {
     ).toEqual(Object.values(SessionListField).sort());
   });
 
-  it("cloud serves stacked sort rules; desktop applies one", () => {
-    const twoRules = expressionOf(
-      [],
-      [SessionListField.Status, SessionListField.Cost]
-    );
+  it("both serve two sort rules and autonomy; desktop refuses a third rule", () => {
+    const rules = [SessionListField.Status, SessionListField.Autonomy];
+    for (const capability of [CLOUD_SESSION_LIST_QUERY_CAPABILITY, DESKTOP]) {
+      expect(
+        resolveListQueryCapability(expressionOf([], rules), capability)
+      ).toEqual({ ok: true });
+    }
     expect(
-      resolveListQueryCapability(twoRules, CLOUD_SESSION_LIST_QUERY_CAPABILITY)
-    ).toEqual({ ok: true });
-    expect(refusalOf(twoRules, DESKTOP_SESSION_LIST_QUERY_CAPABILITY)).toEqual({
-      code: ListQueryRefusal.TooManySortRules,
-      details: {},
-    });
-  });
-
-  it("cloud sorts by autonomy; desktop refuses it", () => {
-    const byAutonomy = expressionOf([], [SessionListField.Autonomy]);
-    expect(
-      resolveListQueryCapability(
-        byAutonomy,
-        CLOUD_SESSION_LIST_QUERY_CAPABILITY
-      )
-    ).toEqual({ ok: true });
-    expect(
-      refusalOf(byAutonomy, DESKTOP_SESSION_LIST_QUERY_CAPABILITY)
-    ).toEqual({
-      code: ListQueryRefusal.UnsupportedField,
-      details: { field: SessionListField.Autonomy },
-    });
+      refusalOf(expressionOf([], [...rules, SessionListField.Repo]), DESKTOP)
+    ).toEqual({ code: ListQueryRefusal.TooManySortRules, details: {} });
   });
 
   it("cloud filters by project; desktop refuses it", () => {
@@ -501,3 +481,5 @@ function qualityOf(values: readonly string[]): ListFilterClause {
     values: [...values],
   };
 }
+
+const DESKTOP = DESKTOP_SESSION_LIST_QUERY_CAPABILITY;

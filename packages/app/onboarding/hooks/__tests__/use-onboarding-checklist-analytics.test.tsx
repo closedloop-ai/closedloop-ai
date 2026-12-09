@@ -94,10 +94,6 @@ describe("useOnboardingChecklistCompletionEvents", () => {
     expect(capture).not.toHaveBeenCalled();
   });
 
-  // `items` MEMBERSHIP changes at runtime (the checklist filters ConnectGoogle
-  // on an async feature-flag read). The incomplete member simply leaving the
-  // list is not a completion anybody performed, so the collapse to a smaller
-  // all-complete set must emit nothing.
   it("emits nothing when the only incomplete item leaves the list without flipping", () => {
     const { rerender } = renderHook(
       ({ items: current }: { items: OnboardingChecklistItem[] }) =>

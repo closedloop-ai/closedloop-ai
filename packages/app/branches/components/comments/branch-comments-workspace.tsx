@@ -7,15 +7,19 @@ import {
   CommentTargetType,
   type TraceCommentTarget,
 } from "@repo/api/src/types/comment";
-// Cross-slice: the scope wording is shared with the canonical comments pane.
+import { CommentsLoadingRows } from "@repo/app/shared/components/artifact-detail-shell/artifact-detail-loading-body";
+import { COMMENTS_LOADING_LABEL } from "@repo/app/shared/components/comments/comments-pane";
 import {
   COMMENTS_COUNT_UNAVAILABLE_LABEL,
+  COMMENTS_PANE_LOAD_FAILED,
   commentsScopeAnnouncement,
   TRACE_COMMENT_SELECTION_GUIDANCE,
 } from "@repo/app/shared/components/comments/comments-pane-model";
+import type { LabeledTraceAnchor } from "@repo/app/shared/components/comments/sessions/comments-scope-model";
+import { DetailLoadingSkeleton } from "@repo/app/shared/components/detail-state-shell";
 import { CommentComposer } from "@repo/design-system/components/ui/comment-composer";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
-import { MessageSquareIcon } from "lucide-react";
+import { MessageSquareIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useId, useMemo, useRef, useState } from "react";
 import {
@@ -25,7 +29,6 @@ import {
 } from "./branch-comment-card";
 import {
   BRANCH_COMMENTS_READ_FAILED,
-  type BranchCommentAnchor,
   BranchCommentSource,
   BranchCommentsPanelState,
   BranchCommentsTab,
@@ -33,14 +36,10 @@ import {
   type BranchCommentThread,
   resolveBranchCommentsPanelState,
 } from "./branch-comments-model";
+import { RailNotice, RailNoticeTone } from "./branch-comments-notice";
 import { BranchCommentsRail } from "./branch-comments-rail";
 import { BranchProviderAvailability } from "./branch-provider-availability";
 
-/**
- * Shared Branch-owned comments workspace for web and Desktop. It owns only
- * page-lifetime presentation state; comment reads and native persistence stay
- * behind injected callbacks, and provider comments are always view-only.
- */
 export function BranchCommentsWorkspace({
   activeTab,
   branchId,
@@ -195,15 +194,24 @@ export function BranchCommentsWorkspace({
   let commentsContent: ReactNode;
   if (panelState === BranchCommentsPanelState.Loading) {
     commentsContent = (
-      <p className="p-3 text-muted-foreground text-sm" role="status">
-        Loading comments…
-      </p>
+      <DetailLoadingSkeleton
+        className="flex flex-col gap-4 p-3"
+        label={COMMENTS_LOADING_LABEL}
+      >
+        <CommentsLoadingRows />
+      </DetailLoadingSkeleton>
     );
   } else if (panelState === BranchCommentsPanelState.Error) {
     commentsContent = (
-      <p className="p-3 text-destructive text-sm" role="alert">
-        {readFailureNotice(readFailed)}
-      </p>
+      <RailNotice
+        icon={TriangleAlertIcon}
+        role="alert"
+        tone={RailNoticeTone.Warning}
+      >
+        <p className="text-muted-foreground text-sm">
+          {readFailureNotice(readFailed)}
+        </p>
+      </RailNotice>
     );
   } else if (visibleComments.length === 0) {
     commentsContent = <EmptyComments activeTab={activeTab} />;
@@ -277,7 +285,6 @@ export function BranchCommentsWorkspace({
       width={width}
     >
       <section
-        aria-busy={panelState === BranchCommentsPanelState.Loading}
         aria-label="Branch comments"
         className="flex min-h-0 flex-1 flex-col"
         id={resolvedRailId}
@@ -290,10 +297,6 @@ export function BranchCommentsWorkspace({
             </span>
           </h2>
           {panelState === BranchCommentsPanelState.Loading ? (
-            // Sized and placed to read as the missing count, not as a chip: a
-            // one- or two-digit glyph at 14px, sitting where the count lands.
-            // It cannot go INSIDE the h2 — `Skeleton` renders a `div`, which is
-            // not phrasing content.
             <Skeleton aria-hidden className="h-3.5 w-4 rounded-sm" />
           ) : null}
         </div>
@@ -355,20 +358,14 @@ function EmptyComments({
   activeTab,
 }: Readonly<{ activeTab: BranchCommentsTab }>) {
   return (
-    <div className="flex items-start gap-2 rounded-md border bg-muted/25 p-3">
-      <MessageSquareIcon
-        aria-hidden
-        className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-      />
-      <div>
-        <p className="font-medium text-sm">No comments in this view</p>
-        <p className="mt-0.5 text-muted-foreground text-xs">
-          {activeTab === BranchCommentsTab.Details
-            ? "Branch comments and selected pull request comments appear here."
-            : "Timeline comments and comments from rendered Sessions appear here."}
-        </p>
-      </div>
-    </div>
+    <RailNotice icon={MessageSquareIcon} tone={RailNoticeTone.Neutral}>
+      <p className="font-medium text-sm">No comments in this view</p>
+      <p className="mt-0.5 text-muted-foreground text-xs">
+        {activeTab === BranchCommentsTab.Details
+          ? "Branch comments and selected pull request comments appear here."
+          : "Timeline comments and comments from rendered Sessions appear here."}
+      </p>
+    </RailNotice>
   );
 }
 
@@ -441,7 +438,7 @@ function draftKey(
   tab: BranchCommentsTab,
   target: TraceCommentTarget,
   collectionQuery: BranchTraceCommentCollectionQuery | undefined,
-  anchor: BranchCommentAnchor | null | undefined,
+  anchor: LabeledTraceAnchor | null | undefined,
   purpose: string
 ): string {
   return [
@@ -480,12 +477,6 @@ function threadScopeKey(thread: BranchCommentThread): string {
   );
 }
 
-/**
- * The count slot is empty while the read is in flight — the skeleton beside the
- * heading and the body's "Loading comments…" carry that state, and a word in a
- * slot the rest of the app fills with a number changes the heading's shape
- * between renders. "Unavailable" is reserved for a read that actually failed.
- */
 function makeCommentsCountLabel({
   count,
   incomplete,
@@ -551,8 +542,6 @@ function setWithout<T>(current: ReadonlySet<T>, value: T): ReadonlySet<T> {
   return next;
 }
 
-// ISS-12597 (operator ruling): no composer or creation guidance while the
-// Branch comment read has failed outright.
 function BranchCommentsCreationFooter({
   readFailed,
   renderComposer,
@@ -560,8 +549,6 @@ function BranchCommentsCreationFooter({
   readFailed: boolean;
   renderComposer: (() => ReactNode) | null;
 }>) {
-  // Independent of the list state: cached comments stay visible after a
-  // failed refetch, and creation is still withheld.
   if (readFailed) {
     return null;
   }
@@ -579,10 +566,6 @@ function BranchCommentsCreationFooter({
   );
 }
 
-// ISS-12597: only an outright read failure is named as one (operator-chosen
-// string); a partial or GitHub-only failure keeps the existing notice.
 function readFailureNotice(readFailed: boolean): string {
-  return readFailed
-    ? BRANCH_COMMENTS_READ_FAILED
-    : "Comments are unavailable in this view.";
+  return readFailed ? BRANCH_COMMENTS_READ_FAILED : COMMENTS_PANE_LOAD_FAILED;
 }

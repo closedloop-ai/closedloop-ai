@@ -50,22 +50,6 @@ import { CreateApiKeyDialog } from "./create-api-key-dialog";
 
 const API_KEYS_SUBJECT = "your API keys";
 
-/**
- * The Settings v2 API Keys panel (ISS-8369).
- *
- * SCOPE. Closedloop programmatic keys: create, list, revoke. Below them sits
- * the credential a user SUPPLIES rather than this product mints (the org's
- * Pensero credential), which ISS-10316 moved here from the legacy Integrations
- * tab. Those live in
- * {@link ApiKeysCredentialCards}; this module owns only the platform keys.
- *
- * SECRETS. A key's plaintext exists on exactly one path: the create response,
- * into local state, into {@link ApiKeyCreatedDialog}, and gone. It is never
- * logged, never sent to analytics, never put in a thrown message, and there is
- * no read that could bring it back — the list projection carries the prefix
- * only. Dismissing the dialog also calls `createKey.reset()`, so the secret does
- * not linger in the mutation cache for the life of the mounted panel.
- */
 export function ApiKeysSettingsPanel() {
   const keys = usePlatformApiKeys();
   const createKey = useCreatePlatformApiKey();
@@ -90,8 +74,6 @@ export function ApiKeysSettingsPanel() {
 
   const dismissCreatedSecret = () => {
     setCreatedSecret(null);
-    // Drops the plaintext from the mutation cache too. Without it the secret
-    // stays on `createKey.data` until the panel unmounts.
     createKey.reset();
   };
 
@@ -103,11 +85,6 @@ export function ApiKeysSettingsPanel() {
       await revokeKey.mutateAsync(revokeTarget.id);
       toast.success("API key revoked");
     } catch (error) {
-      // Version skew: the route answers 404 for a key that is missing OR
-      // already revoked, so another admin or an older client may simply have
-      // got there first. That is the outcome the user asked for — re-read and
-      // say so rather than reporting their action as broken. Any other failure
-      // is reported by the mutation's `onError` above.
       if (isStaleResourceError(error)) {
         toast.success("That key was already revoked");
       }
@@ -199,13 +176,6 @@ export function ApiKeysSettingsPanel() {
   );
 }
 
-/**
- * This panel's treatment for each status. Low-tint variants rather than the
- * solid fills the legacy panel uses: a list of ten live keys is ten chips, and
- * ten saturated pills is texture, not signal. Exhaustive over `ApiKeyStatus`, so
- * a status added to the shared helper fails `tsc` here rather than rendering
- * unstyled.
- */
 const API_KEY_STATUS_VARIANT: Record<
   ApiKeyStatus,
   "success" | "muted" | "error"

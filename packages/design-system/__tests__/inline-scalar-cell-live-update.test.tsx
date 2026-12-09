@@ -12,14 +12,6 @@ import {
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9589. A committed value handed down while the user is typing — another
- * user's edit, a refetch — used to replace the draft mid-edit. Each case here
- * lands that value BETWEEN the typing and the commit or cancel, which is the
- * only window the defect lived in, and renders two cells so a rule that holds
- * every cell, or none, cannot pass for one that holds only the dirty one.
- */
-
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -111,9 +103,6 @@ describe("InlineScalarCell under a live update", () => {
   });
 
   it("keeps a commit the user made before the update's effects flushed", () => {
-    // whitlockk review, PR #7836: React commits the new value, then the next Enter
-    // lands before the cell's effects run. The commit resolves without an echo,
-    // so only the cell's own decision can put the typing back on screen.
     const onCommit = vi.fn();
     const { rerender } = render(
       <>
@@ -154,7 +143,6 @@ describe("InlineScalarCell under a live update", () => {
   });
 });
 
-/** Two cells in one row, so a per-cell rule is observable as one. */
 function TwoCells({
   estimate,
   onCommit,
@@ -196,11 +184,6 @@ function TwoCells({
   );
 }
 
-/**
- * Presses Enter in the Estimate cell from a passive effect that runs BEFORE the
- * cells' own, because it is an earlier sibling: the window in which a real
- * keystroke can land between React committing a value and flushing effects.
- */
 function PressEnter({ press }: Readonly<{ press: boolean }>) {
   useEffect(() => {
     if (press) {

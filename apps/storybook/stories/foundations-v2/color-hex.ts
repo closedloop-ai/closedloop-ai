@@ -1,19 +1,3 @@
-/**
- * Foundations shows every colour as hex (Nerys, 2026-10-06), but
- * globals.css writes most tokens as `oklch(...)`, and a few as `rgb(...)` or
- * hex. This turns any of those into `#rrggbb`, or `#rrggbbaa` when the colour
- * is translucent, so the page can show one notation throughout.
- *
- * The conversion is done here rather than by the browser: a computed
- * `oklch()` colour stays `oklch()` when read back, so the DOM cannot do it.
- * OKLCH is converted through OKLab and linear sRGB (Björn Ottosson's
- * published matrices), and a colour outside the sRGB gamut is clipped
- * per channel, which is what the browser draws on an sRGB display too.
- *
- * Anything else (a `calc()`, a gradient, an unset token) comes back
- * unchanged, so the readout shows the real value rather than a wrong hex.
- */
-
 const OKLCH_PATTERN =
   /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*(?:\/\s*([\d.]+)(%?))?\s*\)$/i;
 const RGB_PATTERN =

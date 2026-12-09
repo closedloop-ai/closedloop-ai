@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { ProjectArtifactPlacementPosition } from "@repo/api/src/types/project-artifact-placement";
 import { SortableSubtree } from "@repo/design-system/components/ui/sortable-subtree";
+import { SESSION_REPLAY_BLOCK_SELECTOR } from "@repo/design-system/lib/vocabulary/session-replay-block";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -41,7 +41,7 @@ describe("DocumentsPlacementBody", () => {
     ).toBeInTheDocument();
   });
 
-  it("anchors the shared chip below the active Inside row ring", async () => {
+  it("moves the shared chip freely with the pointer on both axes (ISS-13056)", async () => {
     const user = userEvent.setup();
     render(
       <DocumentsPlacementBody
@@ -49,10 +49,6 @@ describe("DocumentsPlacementBody", () => {
         itemIds={[ROOT_ID, TARGET_ID]}
         manualPlacementEnabled
         onDragEnd={vi.fn()}
-        placementPreview={{
-          position: ProjectArtifactPlacementPosition.Inside,
-          targetArtifactId: TARGET_ID,
-        }}
       >
         <SortableSubtree
           announcementLabel="Source"
@@ -62,30 +58,101 @@ describe("DocumentsPlacementBody", () => {
         />
         <SortableSubtree
           announcementLabel="Target"
-          dropPosition="inside"
           handleLabel="Reorder target"
           id={TARGET_ID}
           renderRoot={({ buttonProps }) => <button {...buttonProps} />}
         />
       </DocumentsPlacementBody>
     );
-    const target = globalThis.document.querySelector<HTMLElement>(
-      `[data-sortable-subtree-id="${TARGET_ID}"] > div`
-    );
-    if (!target) {
-      throw new Error("Missing target row");
-    }
-    vi.spyOn(target, "getBoundingClientRect").mockReturnValue({
-      bottom: 320,
-    } as DOMRect);
     const source = screen.getByRole("button", { name: "Reorder source" });
     await user.pointer([
-      { keys: "[MouseLeft>]", target: source },
-      { coords: { clientX: 8, clientY: 290 }, target: source },
+      {
+        keys: "[MouseLeft>]",
+        target: source,
+        coords: { clientX: 10, clientY: 20 },
+      },
+      { coords: { clientX: 30, clientY: 40 }, target: source },
+      { coords: { clientX: 50, clientY: 60 }, target: source },
     ]);
-    expect(screen.getByTestId("drag-preview-chip")).toHaveStyle({
-      top: "320px",
+    const chip = screen.getByTestId("drag-preview-chip");
+    const left = Number.parseFloat(chip.style.left);
+    const top = Number.parseFloat(chip.style.top);
+
+    await user.pointer({
+      coords: { clientX: 250, clientY: 160 },
+      target: source,
     });
+
+    expect(Number.parseFloat(chip.style.left) - left).toBe(200);
+    expect(Number.parseFloat(chip.style.top) - top).toBe(100);
+  });
+
+  it.each([
+    [new Set([ROOT_ID, TARGET_ID]), "2"],
+    [new Set<string>(), null],
+  ] as const)(
+    "shows the moving rows' count on the shared chip (ISS-13056)",
+    async (selectedIds, pill) => {
+      const user = userEvent.setup();
+      render(
+        <DocumentsPlacementBody
+          enabled
+          itemIds={[ROOT_ID, TARGET_ID]}
+          manualPlacementEnabled
+          onDragEnd={vi.fn()}
+          selectedIds={selectedIds}
+        >
+          <SortableSubtree
+            announcementLabel="Source"
+            handleLabel="Reorder source"
+            id={ROOT_ID}
+            renderRoot={({ buttonProps }) => <button {...buttonProps} />}
+          />
+          <SortableSubtree
+            announcementLabel="Target"
+            handleLabel="Reorder target"
+            id={TARGET_ID}
+            renderRoot={({ buttonProps }) => <button {...buttonProps} />}
+          />
+        </DocumentsPlacementBody>
+      );
+      const source = screen.getByRole("button", { name: "Reorder source" });
+      await user.pointer([
+        {
+          keys: "[MouseLeft>]",
+          target: source,
+          coords: { clientX: 10, clientY: 20 },
+        },
+        { coords: { clientX: 30, clientY: 40 }, target: source },
+      ]);
+      const count = screen
+        .getByTestId("drag-preview-chip")
+        .querySelector("[data-drag-preview-count]");
+      if (pill === null) {
+        expect(count).toBeNull();
+      } else {
+        expect(count).toHaveTextContent(pill);
+      }
+    }
+  );
+
+  it("replay-blocks the chip carrying the dragged row's title (ISS-13467 DT-29)", async () => {
+    const user = userEvent.setup();
+    renderPlacement();
+    const handle = screen.getByRole("button", { name: "Reorder row" });
+    await user.pointer([
+      {
+        keys: "[MouseLeft>]",
+        target: handle,
+        coords: { clientX: 10, clientY: 20 },
+      },
+      { coords: { clientX: 30, clientY: 40 }, target: handle },
+      { coords: { clientX: 50, clientY: 60 }, target: handle },
+    ]);
+
+    const chip = screen.getByTestId("drag-preview-chip");
+    expect(chip).toHaveTextContent("Test PRD");
+    expect(chip.closest(SESSION_REPLAY_BLOCK_SELECTOR)).not.toBeNull();
   });
 
   it("announces the row title without exposing its internal id", async () => {

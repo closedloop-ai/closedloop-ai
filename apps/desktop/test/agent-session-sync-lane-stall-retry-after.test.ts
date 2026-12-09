@@ -1,28 +1,3 @@
-/**
- * @file agent-session-sync-lane-stall-retry-after.test.ts
- * @description ISS-10014: the session lane honors a server `Retry-After`.
- *
- * PRD-699 Appendix A requires every ENVIRONMENTAL defer to honor `Retry-After`;
- * four of the five lanes did, and this one could not, because the sync route
- * emitted no such header and the ack union had no field to carry one. This suite
- * covers the consuming half — the fold reading a hint off its config and pacing
- * the row by it.
- *
- * A sibling file rather than more cases in
- * `agent-session-sync-lane-stall-fold.test.ts`: that file is already at 944
- * lines against the repo's 1,000-line ceiling.
- *
- * Every case drives the REAL fold through the shared fixtures and reads the
- * scheduled instant back off `nextRetryAfterMs`. The two "at least 600s" cases
- * are the causal ones: each reaches a different `laneStallDelayMs` call site
- * (the tracked clock and the admission-capped one), and deleting the hint from
- * that site reddens it. The absent-hint and ceiling cases are green with or
- * without the hand-off by design — they pin that the hint changes nothing where
- * it must not. Asserting the arithmetic of `laneStallDelayMs` directly would
- * leave the wiring unpinned — the defect
- * `desktop-transcripts-client-retry-after.test.ts` records for the other lane.
- */
-
 import assert from "node:assert/strict";
 import { SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
@@ -43,20 +18,10 @@ import {
 } from "./agent-session-sync-lane-stall-fixtures.js";
 import { runWithMockedNow } from "./agent-session-sync-service-fixtures.js";
 
-/** The ticket's worked example: `Retry-After: 600` on a coded 429. */
 const SERVER_HINT_MS = 600_000;
 
-/**
- * The wait the 429 class would choose on its own for a freshly-opened run:
- * `SESSION_ENVIRONMENTAL_FLOOR_SCHEDULE.floorMs`, which IS this constant.
- */
 const OWN_OPENING_CHOICE_MS = RATE_LIMIT_BACKOFF_MS;
 
-/**
- * `runWithMockedNow` defaults its ORIGIN to the real clock, so every case here
- * has to pin it to the fixtures' `NOW_MS` — the hand-written expected instants
- * below are only meaningful against that origin.
- */
 function atOrigin(body: () => Promise<void>): Promise<void> {
   return runWithMockedNow(body, NOW_MS);
 }
@@ -94,8 +59,6 @@ test("ISS-10014 AC1: a 600s hint makes the lane wait at least that long where it
 test("ISS-10014 AC1: the hint is honored on the admission-capped path too, where the fold has no clock for the row", async () => {
   await atOrigin(async () => {
     const { deps } = makeRecordingDeps();
-    // Saturate the cap directly, as the sibling suite does: the fold reads this
-    // map's SIZE, so a pre-filled map is the same input as folding that many ids.
     const stalledSinceMsById = new Map<string, number>();
     for (let index = 0; index < MAX_TRACKED_LANE_STALLS; index += 1) {
       stalledSinceMsById.set(`tracked-${index}`, NOW_MS);
@@ -122,8 +85,6 @@ test("ISS-10014 AC2: an absent hint changes nothing about the staged ladder", as
   await atOrigin(async () => {
     const { deps } = makeRecordingDeps();
 
-    // No hint argument at all — the shape an older cloud, or any cloud that
-    // simply did not send the header, actually produces.
     await foldOnce(
       deps,
       new Map<string, number>(),
@@ -143,8 +104,6 @@ test("ISS-10014 AC2: an absent hint changes nothing about the staged ladder", as
 test("ISS-10014: a hint SHORTER than the earned rung never drags the ladder back down", async () => {
   await atOrigin(async () => {
     const { deps } = makeRecordingDeps();
-    // A run opened three hours ago is far past the last rung, so the schedule
-    // has earned the per-delay cap.
     const resumedStartMs = NOW_MS - 3 * 60 * 60_000;
 
     await foldOnce(
@@ -205,7 +164,6 @@ test("ISS-10014 AC3: on the admission-capped path the hint is bounded by the run
       stalledSinceMsById.set(`tracked-${index}`, NOW_MS);
     }
 
-    // Past the ceiling but inside what the parser admits (30 days).
     await foldOnce(
       deps,
       new Map<string, number>(),
@@ -237,9 +195,6 @@ test("ISS-10014: a hinted stall-fold rejection holds the WHOLE lane, not only th
       retryAfterMs: SERVER_HINT_MS,
     });
 
-    // The fold paced s1; this is about every OTHER ready row. The 429 is keyed
-    // per compute target, so the next 5s tick would otherwise fill the next
-    // batch from rows the fold never saw and send it into the refused window.
     assert.equal(
       runners.heldEnvironmentally(),
       true,
@@ -284,8 +239,6 @@ test("ISS-10014: a Retry-After on the lane gate is honored past the gate's own f
 
     runners.deferLaneEnvironmental(["s1"], SyncReason.TargetNotOwned, hintMs);
 
-    // The gate's own opening rung is the 5-minute floor; a 403 carrying an hour
-    // must not be retried a dozen times into it.
     advance(LANE_STALL_MAX_RETRY_MS - 1);
     assert.equal(
       runners.heldEnvironmentally(),

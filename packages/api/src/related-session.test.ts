@@ -1,10 +1,3 @@
-/**
- * ISS-7235 — the non-Session exception and the shared display cap.
- *
- * The exception is enumerated over the WHOLE `ArtifactType` vocabulary rather
- * than spot-checked, so a fifth type added later fails here until someone
- * decides deliberately whether it inherits the field.
- */
 import { describe, expect, it } from "vitest";
 import { ArtifactType } from "./types/artifact.ts";
 import { BRANCH_LIST_SERVER_PAGE_SIZE_MAX } from "./types/branch-list-contract.ts";
@@ -24,6 +17,7 @@ describe("supportsRelatedSessionsField", () => {
       ArtifactType.Document,
       ArtifactType.Branch,
       ArtifactType.Deployment,
+      ArtifactType.StorybookStory,
     ]);
   });
 

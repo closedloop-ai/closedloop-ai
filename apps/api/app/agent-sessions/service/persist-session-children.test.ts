@@ -17,8 +17,6 @@ import {
 import { mocks } from "@/__tests__/support/agent-sessions/service.test-mocks";
 import { agentSessionsService } from "../service";
 
-// Legacy single-arg hashtext() advisory lock (32-bit key), still emitted
-// alongside the new 64-bit hashtextextended() lock during the deploy window.
 const LEGACY_HASHTEXT_LOCK_RE = /pg_advisory_xact_lock\(hashtext\([^,)]*\)\)/;
 
 vi.mock("@repo/database", async () => {
@@ -34,6 +32,13 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   );
   return telemetryModuleMock();
 });
+
+vi.mock("@/lib/ownership-notifications", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ownership-notifications")>()),
+  dispatchOwnershipNotification: vi.fn(),
+  dispatchOwnershipNotifications: vi.fn(),
+  dispatchInferredOwnershipNotifications: vi.fn(),
+}));
 
 describe("agentSessionsService", () => {
   beforeEach(() => {
@@ -81,8 +86,21 @@ describe("agentSessionsService", () => {
 
     expect(mocks.withDb.tx).toHaveBeenCalledTimes(3);
     expect(sessionUpsert).toHaveBeenCalledTimes(3);
-    expect(computeTargetUpdateMany).toHaveBeenCalledTimes(2);
+    expect(computeTargetUpdateMany).toHaveBeenCalledTimes(3);
+    // ISS-14953: a batch that succeeded also moves the success watermark.
     expect(computeTargetUpdateMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        id: "target-1",
+        OR: [
+          { lastAgentSessionSyncSucceededAt: null },
+          { lastAgentSessionSyncSucceededAt: { lt: expect.any(Date) } },
+        ],
+      },
+      data: {
+        lastAgentSessionSyncSucceededAt: expect.any(Date),
+      },
+    });
+    expect(computeTargetUpdateMany).toHaveBeenNthCalledWith(2, {
       where: {
         id: "target-1",
         OR: [
@@ -94,7 +112,7 @@ describe("agentSessionsService", () => {
         lastAgentSessionSyncAttemptAt: expect.any(Date),
       },
     });
-    expect(computeTargetUpdateMany).toHaveBeenNthCalledWith(2, {
+    expect(computeTargetUpdateMany).toHaveBeenNthCalledWith(3, {
       where: {
         id: "target-1",
         OR: [
@@ -187,13 +205,6 @@ describe("agentSessionsService", () => {
     const small = await countsFor(2);
     const large = await countsFor(5);
 
-    // ISS-8062 moved the FEA-2990 branch-bucket prune off
-    // `agentComponentSessionUsage.deleteMany` and onto a raw DELETE binding a
-    // fixed six parameters, because its `notIn` is intersective and so could not
-    // be sliced. The bound this case exists to hold is unchanged: each session
-    // still costs one prune plus one insert however many components it carries,
-    // and the Prisma `deleteMany` lane is now reached only by the ISS-4778
-    // shadowed-command delete, which this payload does not trigger.
     expect(small).toMatchObject({
       componentDeleteMany: 0,
       componentRawInsert: 2,
@@ -378,14 +389,6 @@ describe("agentSessionsService", () => {
     );
   });
   it("takes BOTH the legacy 32-bit and new 64-bit per-session advisory lock in separate sequential statements (PRD-536 D12)", async () => {
-    // The TOCTOU guard widens the lock key to 64 bits via
-    // hashtextextended(key, 0::bigint) so unrelated sessions no longer collide
-    // in the 32-bit hashtext space and serialize under load. During a rolling
-    // deploy we ALSO take the legacy single-arg hashtext(key) lock so the new
-    // release still mutually excludes in-flight previous-release handlers still
-    // keyed on the 32-bit value (transitional; see the DEPLOY-TRANSITION comment
-    // in service.ts). The two locks are acquired in separate statements so
-    // PostgreSQL cannot reorder them and cause deadlocks.
     const executeRaw = vi.fn().mockResolvedValue(0);
 
     installDb({
@@ -426,11 +429,9 @@ describe("agentSessionsService", () => {
     expect(lockCalls).toHaveLength(2);
     const legacySql = (lockCalls[0][0] as TemplateStringsArray).join("");
     const newSql = (lockCalls[1][0] as TemplateStringsArray).join("");
-    // First statement: legacy 32-bit hashtext lock only.
     expect(legacySql).toMatch(LEGACY_HASHTEXT_LOCK_RE);
     expect(legacySql).not.toContain("hashtextextended");
     expect(lockCalls[0].slice(1)).toContain("sess-lock-1");
-    // Second statement: new 64-bit hashtextextended lock.
     expect(newSql).toContain("hashtextextended");
     expect(newSql).toContain("0::bigint");
     expect(lockCalls[1].slice(1)).toContain("sess-lock-1");
@@ -585,9 +586,6 @@ describe("agentSessionsService", () => {
       }
     );
 
-    // An empty (or fully dropped) usage array means the payload supplied no
-    // replacement data, so previously persisted rows must survive: neither the
-    // destructive deleteMany nor the createMany should fire.
     expect(deleteMany).not.toHaveBeenCalled();
     expect(createMany).not.toHaveBeenCalled();
   });
@@ -637,9 +635,6 @@ describe("agentSessionsService", () => {
     );
   });
   it("does not write deviceTimeZone when field is omitted from payload", async () => {
-    // Older Desktop builds omit deviceTimeZone. The column must be left
-    // untouched on update (never nulled over a previously synced zone) and
-    // simply absent on create (DB default null).
     const sessionUpsert = vi
       .fn()
       .mockResolvedValue(persistedSessionDetail("persisted-session-1"));
@@ -745,14 +740,6 @@ describe("agentSessionsService", () => {
   });
   it("upserts events into child table and recomputes counts from full event set", async () => {
     const executeRawUnsafe = vi.fn().mockResolvedValue(2);
-    // ISS-4439: the two raw calls now have DISTINCT shapes, so the mock returns
-    // DISTINCT rows per call rather than one SELECT-shaped row for both. If both
-    // calls returned the same row, the assertions below could pass even if the
-    // code never forwarded the SELECT's event-max into the UPDATE's $5 or read
-    // last_activity_at from the RETURNING row.
-    //   - counts SELECT (call 0): bigint tool-use/error COUNTs + the folded-in
-    //     MAX("event_created_at") activity timestamp.
-    //   - UPDATE ... RETURNING (call 1): the persisted last_activity_at.
     const countsMaxEventAt = new Date("2026-05-20T18:30:00.000Z");
     const returnedLastActivityAt = new Date("2026-05-20T19:00:00.000Z");
     const queryRawUnsafe = vi.fn().mockImplementation((sql: string) => {
@@ -836,9 +823,6 @@ describe("agentSessionsService", () => {
     );
 
     expect(executeRawUnsafe).toHaveBeenCalledTimes(1);
-    // FEA-2718: conversation turn text left the cloud DB. Each event row now
-    // carries only the retained columnar metadata — no `summary`/`data`, even
-    // when the (desktop-local-shaped) input still includes them.
     expect(executeRawUnsafe).toHaveBeenCalledWith(
       expect.stringContaining(`INSERT INTO "agent_session_events"`),
       "persisted-session-1",
@@ -854,27 +838,12 @@ describe("agentSessionsService", () => {
       null,
       SESSION_UPDATED_AT
     );
-    // Regression: `id` PK must be supplied inline — Prisma's client-side
-    // @default(uuid(7)) does not apply to raw SQL, and the column has no
-    // DB default, so omitting it produces 23502 on every new event.
     const insertSql = String(executeRawUnsafe.mock.calls[0]?.[0] ?? "");
     expect(insertSql).toContain('"id"');
     expect(insertSql).toContain("gen_random_uuid()");
-    // The dropped columns must never appear in the write.
     expect(insertSql).not.toContain('"summary"');
     expect(insertSql).not.toContain('"data"');
 
-    // FEA-2913: both counts come from ONE conditional-aggregation scan
-    // (COUNT(*) FILTER) rather than two sequential COUNT round-trips. The
-    // tool-use FILTER mirrors `event_type = 'tool_use'` OR a non-empty
-    // `tool_name`; the error FILTER mirrors ERROR_EVENT_PATTERN (/error|fail/i)
-    // as `event_type ILIKE '%error%'`/`'%fail%'`, built from ERROR_EVENT_TERMS
-    // so it stays in sync with the aggregateByTool classifier and the desktop
-    // countErrorEvents. ISS-4439: the same scan now also folds in
-    // MAX("event_created_at") (the latest-activity timestamp), and the counts +
-    // timestamp land via a single raw UPDATE ... GREATEST ... RETURNING — so
-    // persistSessionChildren issues exactly two round-trips (this counts SELECT
-    // and that UPDATE), not four.
     expect(queryRawUnsafe).toHaveBeenCalledTimes(2);
     const [countsSql, ...countsParams] = queryRawUnsafe.mock.calls[0] ?? [];
     const countsSqlText = String(countsSql);
@@ -886,9 +855,6 @@ describe("agentSessionsService", () => {
     expect(countsSqlText).toContain(`"event_type" ILIKE $2`);
     expect(countsSqlText).toContain(`"event_type" ILIKE $3`);
     expect(countsSqlText).toContain(`MAX("event_created_at")`);
-    // ISS-4439 org-scoping: the counts scan is constrained to the session's
-    // parent artifact org via an EXISTS on "artifacts" ($4, appended after the
-    // error-term params), so a cross-org artifactId reads zero rows.
     expect(countsSqlText).toContain(`"artifacts"."organization_id" = $4::uuid`);
     expect(countsParams).toEqual([
       "persisted-session-1",
@@ -896,10 +862,6 @@ describe("agentSessionsService", () => {
       "%fail%",
       "org-1",
     ]);
-    // ISS-4439: the counts + monotonic last_activity_at are persisted through a
-    // single raw UPDATE (GREATEST over the column's own value + session start +
-    // latest event) with RETURNING, replacing the prior findUnique + Prisma
-    // update pair — so sessionDetail.update is no longer used by this lane.
     expect(sessionUpdate).not.toHaveBeenCalled();
     const [updateSql, ...updateParams] = queryRawUnsafe.mock.calls[1] ?? [];
     const updateSqlText = String(updateSql);
@@ -910,13 +872,7 @@ describe("agentSessionsService", () => {
     expect(updateParams[0]).toBe("persisted-session-1");
     expect(updateParams[1]).toBe(1);
     expect(updateParams[2]).toBe(1);
-    // $4 = session start (floor), $5 = MAX(event_created_at). Both feed GREATEST.
     expect(updateParams[3]).toEqual(SESSION_STARTED_AT);
-    // ISS-4439: $5 MUST be the non-null event-max the counts SELECT (call 0)
-    // returned — proving the collapse actually forwards MAX("event_created_at")
-    // into the UPDATE instead of running the old separate `_max` scan. With the
-    // reverted "identical SELECT rows for both calls" mock, call 0 carried no
-    // maxEventCreatedAt and $5 was null, so this assertion would fail.
     expect(updateParams[4]).toEqual(countsMaxEventAt);
   });
 });

@@ -21,21 +21,12 @@ import type { DesktopAuthState } from "../../types/desktop-api";
 import { DesktopFeatureFlagProvider } from "../desktop-feature-flag-provider";
 import type { DesktopPostHogFlagAssignment } from "../desktop-posthog-flag-assignment";
 
-/**
- * ISS-12048 — Desktop Dev Mode, driven through the real provider stack: the
- * account's PostHog assignment (pinned by a module mock), the desktop auth
- * state, and the identity main fetches for it. Dev Mode is on only for a
- * signed-in staff user with `dev-mode`; overrides then beat the assignment, Dev
- * Mode off is the customer view, and main is handed the overrides and reports
- * the keys it checked.
- */
 const ASSIGNED_ON_FLAG = "assigned-on-flag";
 const ASSIGNED_OFF_FLAG = "assigned-off-flag";
 const MAIN_CHECKED_FLAG = "main-checked-flag";
 const STAFF_USER = "user-staff";
 const STAFF_EMAIL = "ada@closedloop.ai";
 const CUSTOMER_EMAIL = "dana@acme-corp.com";
-// Not "dev-mode": that is the flag key a FlagProbe below is keyed by.
 const DEV_MODE_STATE_TEST_ID = "dev-mode-state";
 
 const mocks = vi.hoisted(() => ({
@@ -106,8 +97,7 @@ describe("Desktop Dev Mode eligibility", () => {
     storeOverrides({
       [ASSIGNED_ON_FLAG]: false,
       [ASSIGNED_OFF_FLAG]: true,
-      // A restriction never leaves the renderer, whatever storage holds.
-      "compute-target-signing": false,
+      "web-guided-onboarding-required-phases": false,
     });
 
     renderProbes();
@@ -173,10 +163,8 @@ describe("Desktop Dev Mode eligibility", () => {
         "available off"
       )
     );
-    // Suppressed to a SETTLED false, and the override does not apply either.
     expect(probeText(ASSIGNED_ON_FLAG)).toBe("disabled resolved");
     expect(probeText(ASSIGNED_OFF_FLAG)).toBe("disabled resolved");
-    // The escape hatch: the key that gates the way back stays readable.
     expect(probeText(DEV_MODE_FLAG_KEY)).toBe("enabled resolved");
   });
 });

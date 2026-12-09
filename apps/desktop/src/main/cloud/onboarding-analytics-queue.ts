@@ -1,8 +1,3 @@
-/**
- * ISS-12420: volatile readiness buffer, not a durable outbox. Remove on first
- * transport attempt: ambiguous HTTP outcomes must never be retried without
- * server idempotency. A process exit loses pending events by design.
- */
 import { randomUUID } from "node:crypto";
 import { OnboardingAnalyticsDropReason } from "@closedloop-ai/telemetry-contract/app";
 import {
@@ -61,8 +56,6 @@ type QueueOptions = {
 export function isQueuedOnboardingEvent(
   event: DesktopAnalyticsLaneEvent
 ): boolean {
-  // Generic page/button events are also in this taxonomy. Require their flow
-  // witness so this change does not buffer unrelated product analytics.
   return (
     Object.values(OnboardingAnalyticsEvent).some(
       (name) => name === event.event
@@ -84,7 +77,6 @@ export function createOnboardingAnalyticsQueue(options: QueueOptions) {
     const step = entry.event.properties?.[OnboardingAnalyticsProperty.Step];
     const flowId = entry.event.properties?.[OnboardingAnalyticsProperty.FlowId];
     const record: OnboardingAnalyticsDrop = {
-      // Keep distinct discards distinct through GatewayLogger deduplication.
       drop_id: randomUUID(),
       component: "onboarding_analytics",
       action: "event_dropped",
@@ -97,13 +89,7 @@ export function createOnboardingAnalyticsQueue(options: QueueOptions) {
       queue_age_ms: Math.max(0, Date.now() - entry.acceptedAt),
       app_version: options.getAppVersion(),
     };
-    // PRD-793 explicitly approves flow_id in these local records; ISS-12421's
-    // acceptance criteria require the keyless record below to be searchable by
-    // it. No payload, account id, node id, credentials, or content enters
-    // either sink.
     gatewayLog.info(record.component, JSON.stringify(record));
-    // ISS-12421: the keyless OTLP lane, which does not depend on the
-    // authenticated readiness this discard reports on.
     onboardingDiscardTelemetry.report({
       reason: record.reason,
       originalEvent: record.original_event,
@@ -134,8 +120,6 @@ export function createOnboardingAnalyticsQueue(options: QueueOptions) {
     ) {
       return OnboardingAnalyticsDropReason.IdentityChanged;
     }
-    // The API scopes capture to the token's active organization; it cannot
-    // safely deliver to an old org merely by naming the old target.
     if (current.organizationId !== owner.identity.organizationId) {
       return OnboardingAnalyticsDropReason.OrganizationMismatch;
     }
@@ -207,7 +191,6 @@ export function createOnboardingAnalyticsQueue(options: QueueOptions) {
         return;
       }
       refresh();
-      // Keep the newest evidence when full; FIFO eviction is deterministic.
       if (entries.length === ONBOARDING_QUEUE_LIMIT) {
         const oldest = entries.shift();
         if (oldest) {

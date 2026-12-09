@@ -5,15 +5,9 @@ export type ExistingBranchRow = {
   artifactId: string;
   repositoryFullName: string;
   branchName: string;
-  /** The branch artifact already holds an assignee (ISS-12463). */
   assigned: boolean;
 };
 
-/**
- * The D2 rows matching `identities`, tombstoned ones included, each with whether
- * its branch artifact is already assigned. One statement: a Prisma relation
- * select for the assignee issues a second query (ISS-12463, measured).
- */
 export async function readExistingBranchRows(
   tx: AgentSessionUpsertTx,
   organizationId: string,

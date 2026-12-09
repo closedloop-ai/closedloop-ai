@@ -602,9 +602,6 @@ describe("persistPullRequestHeadRepositoryAuthority", () => {
   });
 
   it("returns false instead of throwing when a non-webhook observation exhausts compare-and-swap", async () => {
-    // A REST/GraphQL refresh claims no receipt, so it has nothing for a caller's
-    // transaction to roll back. Throwing here backs its whole repo off on a
-    // fetch that actually succeeded (ISS-8140).
     findFirst.mockResolvedValue(storedAuthority());
     updateMany.mockResolvedValue({ count: 0 });
 

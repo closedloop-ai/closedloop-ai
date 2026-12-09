@@ -43,16 +43,13 @@ const pullRequestHeadSchema = z.object({
   }),
 });
 
-/** Measured receipts remain usable while missing lifetime history stays incomplete. */
 export type BranchPushBackfillResult = {
   availability: BranchIdentityAvailability;
   observedCount: number;
   recordedCount: number;
 };
 
-/** Bound historical scans per scheduled tick while preserving retry fairness. */
 export const branchPushBackfillService = {
-  /** Prefer Push.pusher and retain a validated webhook account when checks provide no identity. */
   async captureWebhookPush(
     input: WebhookPushCaptureInput
   ): Promise<BranchPushBackfillResult> {
@@ -105,7 +102,6 @@ export const branchPushBackfillService = {
   },
 };
 
-/** Backfill one org-owned Branch through its active installation credential. */
 async function backfillBranchPushContributions(
   input: {
     organizationId: string;
@@ -123,7 +119,6 @@ async function backfillBranchPushContributions(
     return emptyUnavailable();
   }
   if ("invalidLastAttemptAt" in target) {
-    // Advance a stale repository pointer so it cannot hold the cron's only slot.
     await withDb((db) =>
       db.branchDetail.updateMany({
         where: {
@@ -323,9 +318,7 @@ async function resolveAssociatedPullRequests(
       ) {
         result.push({ ...lookup, number: pullRequest.number });
       }
-    } catch {
-      // A missing or denied historical PR leaves coverage incomplete.
-    }
+    } catch {}
   }
   return result;
 }
@@ -430,7 +423,6 @@ async function captureWebhookPushContribution(
       recordedCount++;
     }
   }
-  // ISS-10992: one delivery proves its contributor, never lifetime coverage.
   return {
     availability: evidence.availability,
     observedCount: pushes.length,
@@ -438,7 +430,6 @@ async function captureWebhookPushContribution(
   };
 }
 
-/** Account and delivery originate in the verified GitHub webhook, not an application user. */
 export type WebhookPushCaptureInput = {
   organizationId: string;
   branchArtifactId: string;

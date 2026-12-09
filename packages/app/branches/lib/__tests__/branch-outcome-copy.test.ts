@@ -14,11 +14,6 @@ import {
   branchPullRequestCycleAbsence,
 } from "../branch-outcome-copy";
 
-/**
- * ISS-6957. The whole matrix, each state asserted as ITSELF — a test proving
- * only "it no longer says 'Evidence is unavailable.'" would pass while every
- * absent state still rendered identically, which is the defect, not the fix.
- */
 describe("branchPullRequestCycleAbsence", () => {
   it("defers to the caller's own availability copy when a PR is selected", () => {
     expect(branchPullRequestCycleAbsence(collection(), true)).toBeNull();
@@ -55,11 +50,6 @@ describe("branchPullRequestCycleAbsence", () => {
     });
   });
 
-  /**
-   * The guard the ticket is actually about: three different reasons must not
-   * collapse into one sentence. Without this, a future edit could route all
-   * three through a single string and every case above would still pass.
-   */
   it("gives the three absent states three distinct sentences", () => {
     const sentences = [
       branchPullRequestCycleAbsence(collection([item()]), false)?.detail,
@@ -70,26 +60,12 @@ describe("branchPullRequestCycleAbsence", () => {
     expect(new Set(sentences).size).toBe(3);
   });
 
-  /**
-   * Codex review on PR #6194. Desktop's
-   * `suppressMismatchedSelectedPullRequest` answers version skew — a newer
-   * renderer asking an older main for an explicit pull request it ignores — by
-   * nulling the PR projection and the cycle metrics while leaving the collection
-   * standing, `selectedId` included. Reading the projection alone reports that
-   * reader as one who has not selected a pull request and offers an action that
-   * changes nothing; the collection's own `selectedId` keeps it an outage.
-   */
   it("keeps a suppressed selection an outage rather than an unmade choice", () => {
     const suppressed = { ...collection([item()]), selectedId: item().id };
 
     expect(branchPullRequestCycleAbsence(suppressed, false)).toBeNull();
   });
 
-  /**
-   * The counterpart, and the reason the case above is not simply "trust the
-   * collection": a collection that holds pull requests and has selected NONE is
-   * the reader's unmade choice, which is the sentence ISS-6957 exists to add.
-   */
   it("still names the unselected pull request when nothing is selected", () => {
     expect(branchPullRequestCycleAbsence(collection([item()]), false)).toEqual({
       detail: "Select a pull request to see this.",

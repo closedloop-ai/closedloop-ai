@@ -1,11 +1,3 @@
-/**
- * Component tests for CustomFieldsSettingsTab.
- *
- * Covers the error-state gating: an initial-load failure blocks the whole tab
- * with a retry action that calls refetch, while a background refetch error over
- * already-cached rows keeps those rows visible instead of stranding the user.
- */
-
 import type { CustomFieldWithOptions } from "@repo/api/src/types/custom-field";
 import {
   CustomFieldType,
@@ -21,8 +13,6 @@ const mockRefetch = vi.fn();
 vi.mock("@repo/app/custom-fields/hooks/use-custom-fields", () => ({
   useCustomFields: () => mockUseCustomFields(),
   useDeleteCustomField: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  // The tab always mounts CreateCustomFieldDialog (even when closed), which
-  // resolves the create/update mutation hooks on render.
   useCreateCustomField: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateCustomField: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -74,7 +64,6 @@ describe("CustomFieldsSettingsTab error handling", () => {
 
     render(<CustomFieldsSettingsTab />);
 
-    // The error state is announced to screen readers via role="alert".
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toMatch(ERROR_TITLE_RE);
     fireEvent.click(screen.getByRole("button", { name: RETRY_RE }));
@@ -82,8 +71,6 @@ describe("CustomFieldsSettingsTab error handling", () => {
   });
 
   it("keeps cached rows visible when a background refetch fails", () => {
-    // TanStack retains `data` and sets isError (not isLoadingError) on a
-    // refetch failure over cached data. The tab must not blank the rows.
     mockUseCustomFields.mockReturnValue({
       data: [buildField("Priority")],
       isLoading: false,

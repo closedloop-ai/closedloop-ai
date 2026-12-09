@@ -16,7 +16,6 @@ const WHITESPACE_PATTERN = /\s+/;
 describe("shared aria-invalid treatment", () => {
   it("is composed by every primitive that carries the invalid state", () => {
     const primitives = invalidStatePrimitives();
-    // Guards a table that lost its rows and would assert nothing.
     expect(primitives).toHaveLength(8);
     const utilities = INVALID_STATE_UTILITIES.split(" ");
     expect(utilities.length).toBeGreaterThan(1);
@@ -28,18 +27,6 @@ describe("shared aria-invalid treatment", () => {
   });
 });
 
-/**
- * ISS-9063 review. `invalid-state.ts` exists so the `aria-invalid` treatment —
- * including the compound `aria-invalid:focus-visible:` ring that outranks the
- * unfocused halo — has ONE owner instead of the eight verbatim copies it had.
- *
- * The contrast sweep in `packages/app/test/a11y` measures that string's ring
- * against WCAG 1.4.11's 3:1. It can only measure the SHIPPED indicator if the
- * primitives actually compose the string, which is what this asserts: each
- * class string below comes off the production path — a `cva` map called, or the
- * component rendered and read out of the DOM — so a primitive that stops
- * composing it fails here rather than quietly keeping the old halo.
- */
 function invalidStatePrimitives(): readonly (readonly [string, string])[] {
   return [
     ["Button", buttonVariants()],

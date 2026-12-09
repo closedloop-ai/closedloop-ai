@@ -42,10 +42,6 @@ describe("buildBreadcrumbs — nav-lookup fallbacks", () => {
     expect(crumbs[0]).toEqual({ label: "Sessions", href: "/sessions" });
   });
 
-  // pins current behavior; looks odd because navEntryFor never actually returns
-  // undefined for NavId.Sessions in production (NAV_ENTRIES always has it) — the
-  // `?? "Sessions"` fallback exists defensively, so this exercises it directly by
-  // mocking nav-config rather than by reaching it through real data.
   it("falls back to the literal 'Sessions' label when the Sessions nav entry cannot be resolved", async () => {
     const { navEntryFor } = await import("../nav-config");
     vi.mocked(navEntryFor).mockReturnValue(undefined);
@@ -74,8 +70,6 @@ describe("buildBreadcrumbs — nav-lookup fallbacks", () => {
     expect(crumbs[0]).toEqual({ label: "Agents", href: "/agents" });
   });
 
-  // pins current behavior; looks odd for the same reason as the Sessions case
-  // above — NavId.Agents always resolves in real NAV_ENTRIES.
   it("falls back to the literal 'Agents' label when the Agents nav entry cannot be resolved", async () => {
     const { navEntryFor } = await import("../nav-config");
     vi.mocked(navEntryFor).mockReturnValue(undefined);

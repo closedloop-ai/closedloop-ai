@@ -32,36 +32,15 @@ import {
 } from "@/lib/github/github-user-credential";
 import { acquireInstallationClient } from "@/lib/github/installation-client";
 
-/**
- * PLN-1525 step 2: the GitHub credential resolver. One place answers "which
- * credential should this user use against this target, and what do we tell
- * them when none works." Returns a client, not a token, so target probing and
- * verdict caching stay centralized here.
- *
- * PLN-1742 M5 tail: the OAuth App token is fetched from CLERK at call time and
- * that is the ONLY user lane — there is no stored `GitHubUserConnection`
- * token left to fall through to, so a Clerk denial is the answer rather than a
- * reason to look elsewhere, and it reaches the caller in the wire vocabulary
- * (`unavailable` for a Clerk outage, not `not_connected`).
- *
- * A 401 is no longer observed here either. Revocation used to be a
- * compare-and-set on the stored cipher; Clerk's token is not ours to revoke,
- * so the marker moved to the credential lane, which retires the registry row
- * when Clerk reports the link is gone (`markClerkRegistryUnlinked`).
- */
-
 export type GetGitHubClientInput = {
   organizationId: string;
-  /** Ignored for `manage` — that lane acts as the org's installation. */
   userId: string;
   target: { owner: string; repo?: string };
   intent: GitHubAccessIntent;
 };
 
 export type GetGitHubClientOptions = {
-  /** Pin the clock in tests. */
   now?: Date;
-  /** Test seam: transport override for every octokit this resolver builds. */
   fetch?: typeof fetch;
 };
 
@@ -79,7 +58,6 @@ const RESOLVER_LOG_PREFIX = "[github/client-resolver]";
 
 const denialReasonSchema = z.enum(GitHubAccessDenialReason);
 
-/** Internal cache-read outcomes that are not denial reasons. */
 const CapabilityCacheOutcome = {
   Miss: "cache_miss",
   Positive: "cache_positive",
@@ -87,13 +65,6 @@ const CapabilityCacheOutcome = {
 type CapabilityCacheOutcome =
   (typeof CapabilityCacheOutcome)[keyof typeof CapabilityCacheOutcome];
 
-/**
- * Single-flight registry for target probes: a cold cache on a 20-row branch
- * list must not fire 20 concurrent probes (PLN-1525 pool-protection rule 4).
- * Keyed per (connection, owner, repo) so distinct repos never share a
- * probe's verdict. Process-local and therefore best-effort on serverless;
- * bounded because entries are deleted as soon as the probe settles.
- */
 const inflightTargetProbes = new Map<
   string,
   Promise<DomainResult<GitHubClient, GitHubAccessError>>
@@ -212,7 +183,6 @@ type TargetProbeContext = {
   credential: GitHubUserCredential;
   input: GetGitHubClientInput;
   normalizedOwner: string;
-  /** null for owner-only targets; verdicts persist at this granularity. */
   normalizedRepo: string | null;
   now: Date;
 };
@@ -233,19 +203,11 @@ async function probeAndCacheTargetCapability(
   return Result.ok(context.client);
 }
 
-/**
- * Verdict persistence is best-effort: the probe already produced the
- * authoritative answer, and a cache-write hiccup must not turn a usable
- * client (or a definitive denial) into a 500 — read paths fail open.
- */
 async function persistTargetVerdictBestEffort(
   context: TargetProbeContext,
   denialReason: GitHubAccessDenialReason | null,
   ttlMs: number
 ): Promise<void> {
-  // Verdict rows hang off a connection. A Clerk credential whose registry row
-  // could not be established has nothing to hang one on, so it reprobes on
-  // every resolution rather than caching against a row that is not its own.
   const connectionId = context.credential.connectionId;
   if (connectionId === null) {
     return;
@@ -278,10 +240,6 @@ async function runTargetProbe(
     });
     return;
   }
-  // Owner-only callers (no repo in hand) get a weaker liveness/visibility
-  // probe; reach denials for listing surfaces come from the list call
-  // itself. Repo-bearing targets — every step-3 call path — probe reach
-  // precisely above.
   await client.octokit.rest.users.getByUsername({ username: target.owner });
 }
 
@@ -289,16 +247,8 @@ async function mapTargetProbeFailure(
   context: TargetProbeContext,
   error: unknown
 ): Promise<DomainResult<GitHubClient, GitHubAccessError>> {
-  // Shared with the request-time read path so one provider error cannot map to
-  // two different reasons depending on where it was observed. Only the caching
-  // and logging below are probe-specific; `revoked` (already handled by the
-  // octokit error hook) and `rate_limited` are transient and never cached.
   const denial = mapGitHubReadFailureToDenial(error, context.now.getTime());
   if (denial.reason === GitHubAccessDenialReason.NoInstallation) {
-    // GitHub App user tokens are immune to OAuth App restrictions, so an
-    // unreachable target means the App is not installed there (404 is
-    // GitHub's private-repo cloak for no-access). `org_restricted` becomes
-    // distinguishable once the OAuth App (Clerk) source lands.
     await persistTargetVerdictBestEffort(
       context,
       GitHubAccessDenialReason.NoInstallation,
@@ -328,10 +278,6 @@ async function persistTargetVerdictThrowing(
       githubUserConnectionId,
       targetOwner: context.input.target.owner,
       normalizedTargetOwner: context.normalizedOwner,
-      // Verdict granularity matches probe granularity: a repos.get probe
-      // persists a repo-level row; only the owner-only liveness probe may
-      // write the owner-level row. One repo's denial must never mask a
-      // reachable sibling under the same owner (selected-repo installs).
       targetRepo: context.normalizedRepo,
       credentialKind: context.client.kind,
       denialReason,
@@ -364,20 +310,12 @@ function readCachedVerdict(
   if (!row) {
     return CapabilityCacheOutcome.Miss;
   }
-  // The query already bounds rows to the 15m positive window via checkedAt;
-  // negatives expire at the shorter TTL regardless of the row's expiresAt
-  // (the sync lane writes 6h expiries into shared repo-level rows).
   if (
     row.denialReason !== null &&
     now.getTime() - row.checkedAt.getTime() >= GitHubCapabilityTtlMs.Negative
   ) {
     return CapabilityCacheOutcome.Miss;
   }
-  // A reconnect can overwrite the stored scopes (persistGitHubUserConnection)
-  // and flip the derived credential family without touching capability rows.
-  // A verdict earned by the other family says nothing about this one — e.g.
-  // an OAuth-restriction denial does not bind an App user token — so a
-  // kind-mismatched row is a miss and the reprobe overwrites it.
   if (row.credentialKind !== resolvedKind) {
     return CapabilityCacheOutcome.Miss;
   }
@@ -385,7 +323,5 @@ function readCachedVerdict(
     return CapabilityCacheOutcome.Positive;
   }
   const parsed = denialReasonSchema.safeParse(row.denialReason);
-  // An unknown stored reason means a newer writer cached a code this build
-  // does not know — treat as a miss and reprobe rather than fail.
   return parsed.success ? parsed.data : CapabilityCacheOutcome.Miss;
 }

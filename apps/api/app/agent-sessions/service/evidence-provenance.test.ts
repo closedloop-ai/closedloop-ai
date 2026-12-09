@@ -1,9 +1,3 @@
-/**
- * ISS-12552: with the attribution flag on, Related Sessions labels a session
- * by the strongest eligible relationship it holds on an artifact (PLN-2191 UI
- * plan, "labeled by strongest class"), dated by its newest so recency still
- * orders the list.
- */
 import { ProvenanceRelationshipKind } from "@repo/api/src/types/provenance-relationship";
 import { describe, expect, it } from "vitest";
 import { strongestContributionsBySession } from "./evidence-provenance";

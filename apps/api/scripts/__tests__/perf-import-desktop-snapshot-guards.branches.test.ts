@@ -1,11 +1,3 @@
-/**
- * ISS-11280 — branch-pinning coverage for
- * `perf-import-desktop-snapshot-guards.ts` gaps the main import suite does not
- * reach: an unparseable `DATABASE_URL`, a `git check-ignore` spawn failure
- * (rather than a clean non-zero exit), and the identity-resolution branches
- * (`resolveIdentity` / `findSoleOrganizationId` / `findSoleUserId`), which need
- * a mocked `@repo/database` rather than the real perf database.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -83,10 +75,6 @@ describe("checkOutPathIsGitIgnored", () => {
     );
   });
 
-  // Isolates the `||` in `probe.error || probe.status !== 0` from a version
-  // that would only refuse when BOTH held — an explicit non-null `status: 0`
-  // alongside `error` keeps the second clause false, so only the first clause
-  // can be doing the work.
   it("refuses on a spawn error even when the probe also carries a zero status", () => {
     mocks.spawnSync.mockReturnValueOnce({
       error: new Error("spawn git ENOENT"),
@@ -151,8 +139,6 @@ describe("resolveIdentity", () => {
     const result = await resolveIdentity({ organizationId: "org-override" });
 
     expect(db.organization.findMany).not.toHaveBeenCalled();
-    // The user lookup must scope to the OVERRIDE id, not fall back to some
-    // other organization — the override has to actually reach the query.
     expect(db.user.findMany).toHaveBeenCalledWith({
       where: { organizationId: "org-override" },
       take: 2,
@@ -240,9 +226,6 @@ describe("resolveIdentity", () => {
       select: { id: true },
       orderBy: { id: "asc" },
     });
-    // The user lookup is scoped to the RESOLVED organization — asserting the
-    // full `where` shape is what would catch this collapsing to an
-    // unscoped, cross-organization lookup.
     expect(db.user.findMany).toHaveBeenCalledWith({
       where: { organizationId: "org-1" },
       take: 2,

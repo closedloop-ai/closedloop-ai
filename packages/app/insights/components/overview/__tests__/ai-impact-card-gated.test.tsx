@@ -24,13 +24,6 @@ import {
 } from "../../../lib/tile-catalog";
 import { AiImpactCard } from "../ai-impact-card";
 
-/**
- * ISS-12638: the three AI Impact metrics that divide by GitHub data take the
- * state of the tile they depend on, so a disconnected reader sees the same
- * "No data" and connect ask as that tile's own card. Top model by cost reads no
- * GitHub data and keeps its value.
- */
-
 const GITHUB_DEPENDENT_TILE_IDS: ReadonlySet<string> = new Set([
   INSIGHTS_MERGED_KPI_TILE_ID,
   INSIGHTS_KLOC_KPI_TILE_ID,
@@ -144,14 +137,6 @@ describe("AI Impact GitHub-dependent metrics (ISS-12638)", () => {
       screen.queryByText(METRIC_CARD_NO_DATA_LABEL)
     ).not.toBeInTheDocument();
   });
-  /**
-   * whitlockk, ISS-12638: the cases above hand the card a SYNTHETIC resolver, which
-   * cannot tell whether the shipped one ever answers `Gated` for the tile Top
-   * repo follows. It did not — `chart:prByRepo` was GitHub truth for a LOCAL
-   * source only — so a disconnected web workspace asked on two of these three
-   * metrics and left the third on the old caption. This drives the real
-   * resolver, over the cloud org read that case describes.
-   */
   it("asks on all three through the SHIPPED resolver, disconnected on a cloud org read", () => {
     renderCard((tile) =>
       resolveInsightsTileAvailability({
@@ -166,8 +151,6 @@ describe("AI Impact GitHub-dependent metrics (ISS-12638)", () => {
     expect(screen.getAllByRole("button", { name: CONNECT_CTA })).toHaveLength(
       GITHUB_DEPENDENT_METRIC_COUNT
     );
-    // The positive control: Top model reads no GitHub data, so it keeps its
-    // value under the same resolver and the count above is not "every metric".
     expect(screen.getByText(MODEL_NAME)).toBeInTheDocument();
   });
 

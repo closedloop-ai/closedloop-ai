@@ -4,13 +4,13 @@ import {
   type CustomFieldWithOptions,
 } from "@repo/api/src/types/custom-field";
 import { useAgentSessionsDataSource } from "@repo/app/agents/data-source/provider";
-import { useCustomFieldsForEntityType } from "@repo/app/custom-fields/hooks/use-custom-fields";
+import { useCustomFields } from "@repo/app/custom-fields/hooks/use-custom-fields";
 import { makeField } from "@repo/app/custom-fields/lib/__tests__/custom-field-details-fixtures";
 import { queryCacheScopeOf } from "@repo/app/shared/query/query-cache-scope";
 import { currentQueryCacheScope } from "@repo/app/shared/query/query-client";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { DesktopAuthStatus } from "../../../shared/contracts";
 import type { DesktopAuthState } from "../../types/desktop-api";
 import { DesktopAppCoreMode } from "../desktop-app-core-mode";
@@ -18,20 +18,12 @@ import {
   DesktopAppCoreProvider,
   useDesktopAppCoreMode,
 } from "../desktop-app-core-provider";
+import {
+  forceOnline,
+  restoreDesktopApi,
+  setupDesktopAppCoreApi,
+} from "./support/desktop-app-core-test-api";
 
-/**
- * ISS-12302 review: a direct authenticated identity change keeps the app-core
- * mode (Cloud), so it keeps the app-core `QueryClient`, and the custom-field
- * definitions both Details hosts read sit under the org-agnostic
- * `customFieldKeys.list({})`. The next organization must read its own fields,
- * never the previous organization's from cache.
- */
-
-const FIRST: DesktopAuthState = {
-  status: DesktopAuthStatus.Authenticated,
-  userId: "user-1",
-  organizationId: "org-1",
-};
 const SECOND: DesktopAuthState = {
   status: DesktopAuthStatus.Authenticated,
   userId: "user-2",
@@ -53,63 +45,10 @@ const FIELDS_BY_ORG: Record<string, CustomFieldWithOptions[]> = {
   ],
 };
 
-const originalDesktopApi = Object.getOwnPropertyDescriptor(
-  window,
-  "desktopApi"
-);
-
 function setupDesktopApi() {
-  const listeners = new Set<(state: DesktopAuthState) => void>();
-  let current = FIRST;
-  const cloudApiFetch = vi.fn(async (_request: { path: string }) => ({
-    kind: "response" as const,
-    status: 200,
-    statusText: "OK",
-    headers: [["content-type", "application/json"]] as [string, string][],
-    bodyText: JSON.stringify({
-      success: true,
-      data: FIELDS_BY_ORG[current.organizationId ?? ""] ?? [],
-    }),
-  }));
-  Object.defineProperty(window, "desktopApi", {
-    configurable: true,
-    value: {
-      cloudApiFetch,
-      getDesktopAuthState: vi.fn(() => Promise.resolve(FIRST)),
-      onDesktopAuthStateChanged: vi.fn(
-        (listener: (state: DesktopAuthState) => void) => {
-          listeners.add(listener);
-          return () => {
-            listeners.delete(listener);
-          };
-        }
-      ),
-    },
-  });
-  return {
-    cloudApiFetch,
-    push(state: DesktopAuthState) {
-      current = state;
-      for (const listener of listeners) {
-        listener(state);
-      }
-    },
-  };
-}
-
-function forceOnline(value: boolean): () => void {
-  const original = Object.getOwnPropertyDescriptor(window.navigator, "onLine");
-  Object.defineProperty(window.navigator, "onLine", {
-    configurable: true,
-    value,
-  });
-  return () => {
-    if (original) {
-      Object.defineProperty(window.navigator, "onLine", original);
-    } else {
-      Reflect.deleteProperty(window.navigator, "onLine");
-    }
-  };
+  return setupDesktopAppCoreApi(
+    (_path, current) => FIELDS_BY_ORG[current.organizationId ?? ""] ?? []
+  );
 }
 
 let restoreOnline: (() => void) | null = null;
@@ -118,11 +57,7 @@ afterEach(() => {
   onlineManager.setOnline(true);
   restoreOnline?.();
   restoreOnline = null;
-  if (originalDesktopApi) {
-    Object.defineProperty(window, "desktopApi", originalDesktopApi);
-  } else {
-    Reflect.deleteProperty(window, "desktopApi");
-  }
+  restoreDesktopApi();
 });
 
 function definitionReads(
@@ -134,7 +69,11 @@ function definitionReads(
 }
 
 function fieldNames(fields: readonly CustomFieldWithOptions[] | undefined) {
-  return (fields ?? []).map((field) => field.name);
+  return (fields ?? [])
+    .filter((field) =>
+      field.entityTypes.includes(CustomFieldEntityType.Session)
+    )
+    .map((field) => field.name);
 }
 
 describe("Desktop app-core cache across a direct identity change", () => {
@@ -144,7 +83,7 @@ describe("Desktop app-core cache across a direct identity change", () => {
     const { result } = renderHook(
       () => ({
         client: useQueryClient(),
-        fields: useCustomFieldsForEntityType(CustomFieldEntityType.Session),
+        fields: useCustomFields(),
         mode: useDesktopAppCoreMode(),
         sessionsSource: useAgentSessionsDataSource(),
       }),
@@ -160,8 +99,6 @@ describe("Desktop app-core cache across a direct identity change", () => {
 
     act(() => push(SECOND));
 
-    // Still Cloud on the same client: this is the transition the mode-keyed
-    // rebuild never sees.
     expect(result.current.mode).toBe(DesktopAppCoreMode.Cloud);
     expect(result.current.client).toBe(client);
     expect(result.current.sessionsSource).not.toBe(sessionsSource);
@@ -174,13 +111,11 @@ describe("Desktop app-core cache across a direct identity change", () => {
       ])
     );
     expect(definitionReads(cloudApiFetch).length).toBe(readsBefore + 1);
-    // The first organization's rows are gone, not merely shadowed.
     const cached = client
       .getQueryCache()
       .getAll()
       .map((query) => JSON.stringify(query.state.data ?? null));
     expect(cached.some((data) => data.includes("Org one risk"))).toBe(false);
-    // The identity a late write snapshots and compares against (ISS-7442).
     expect(currentQueryCacheScope(client)).toBe(
       queryCacheScopeOf(SECOND.userId, SECOND.organizationId)
     );

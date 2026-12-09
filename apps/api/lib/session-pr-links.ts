@@ -1,24 +1,3 @@
-// Shared building blocks for the session→link readers
-// (agent-session-attribution.ts and agent-session-delivery-metrics.ts), so the
-// link predicates — and the merged-PR classification and dedup identity built on
-// them — live here once instead of being copy-pasted per reader.
-//
-// The two readers no longer share a traversal, because they need different
-// populations. Attribution is genuinely PER-SESSION (it splits each session's
-// cost across its targets), so it reads the links and their targets as sets and
-// stitches them per session — see `agent-session-attribution-read.ts`. The
-// delivery cards need only the DISTINCT merged PRs, so ISS-6028 moved them to
-// `findMergedPrsLinkedToSessions`, which reads the PR side and semi-joins BACK
-// through the same links rather than draining the org's session history to
-// rediscover them.
-//
-// ISS-7905: they no longer share ONE predicate either, and the split is the
-// point rather than drift. `sessionPrLinkFromSessions` selects the session→PR
-// arms and backs attribution and the cost split; `deliveryPrLinkFromSessions`
-// selects the wider ISS-8153 session-linked arms and backs the delivery cards.
-// Which one a reader composes is a statement about what its number MEANS, so
-// pick it deliberately — see both docstrings.
-
 import type { DeliveryWindow } from "@repo/api/src/insights/delivery-kpis/normalized-rows";
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
@@ -39,31 +18,18 @@ import {
   sessionPrIdentityMetadataSchema,
 } from "@repo/api/src/types/session-pr-link-metadata";
 import { Prisma, withDb } from "@repo/database";
+import { DB_POOL_ACQUIRE_TIMEOUT_MS } from "@repo/database/pool-config";
 import type { LimitFunction } from "p-limit";
+import pLimit from "p-limit";
+import { z } from "zod";
+import { BRANCH_PRODUCT_READ_SNAPSHOT_BOUNDED_TIMEOUT_MS } from "@/app/branches/branch-product-read-snapshot";
 import { readInIdChunks } from "./session-pr-links-chunking";
+import type { SessionPopulation } from "./session-pr-links-sql";
+import { sessionLinkedPopulationLinkSql } from "./session-pr-links-sql";
 
-/**
- * ISS-5823 — WHY a caller is selecting session→PR links, which is the only thing
- * that decides whether prose-derived evidence belongs in its population.
- *
- * Every reader must name one. The kind predicate is a function rather than a
- * constant precisely so the choice is stated at the call site: a prose-derived
- * link is a WEAKER signal than a command-derived one, and the failure mode this
- * ticket exists to prevent is a reader silently inheriting it.
- */
 export const SessionPrLinkAudience = {
-  /**
-   * The population behind a number a user reads, or an authorization decision.
-   * Prose-derived links are EXCLUDED — a model typing "PR #4710" in a sentence
-   * must not move a merged-PR count, a median PR size, a LOC-per-dollar, a cost
-   * divisor, or a "has PR" facet, and must not vouch for a GitHub write.
-   */
   Metric: "metric",
-  /**
-   * A read ABOUT the links themselves — the ingest lanes that own these rows and
-   * the session-detail edge that carries them. Prose-derived links are INCLUDED,
-   * because a lane that cannot see a row it must manage would orphan it.
-   */
+
   Evidence: "evidence",
 } as const;
 export type SessionPrLinkAudience =
@@ -77,19 +43,6 @@ export const MergedPrBranchAdmissionKind = {
 export type MergedPrBranchAdmissionKind =
   (typeof MergedPrBranchAdmissionKind)[keyof typeof MergedPrBranchAdmissionKind];
 
-/**
- * The canonical `sourceLinks`/`ArtifactLink` WHERE predicate that selects a
- * session→PR link, narrowed to what `audience` admits. Exported so the
- * attribution and delivery-metrics readers share ONE literal instead of each
- * re-spelling it (previously duplicated four times).
- *
- * The link-level kind is only half the gate. A link whose refs are ALL prose is
- * written under `SessionPrProse` and excluded here; a link that mixes a
- * command-derived ref with a prose one keeps the strong kind and IS returned, so
- * a `Metric` reader must additionally take its identities from
- * {@link commandDerivedSessionPrRefsFromMetadata} rather than from
- * `sessionPrRefsFromMetadata`.
- */
 export function sessionPrLinkKindWhere(
   audience: SessionPrLinkAudience
 ): Prisma.ArtifactLinkWhereInput {
@@ -119,9 +72,7 @@ export function sessionPrLinkKindWhere(
           equals: SessionArtifactLinkKind.SessionPrProse,
         },
       },
-      // A link that ALSO carries independent branch evidence keeps
-      // `linkKind: session_branch` and states its weak PR tier in `linkKinds`,
-      // so the scalar test alone would miss it.
+
       {
         metadata: {
           path: ["linkKinds"],
@@ -132,7 +83,6 @@ export function sessionPrLinkKindWhere(
   };
 }
 
-/** {@link sessionPrLinkKindWhere} plus the RELATES_TO edge type. */
 export function sessionPrLinkWhere(
   audience: SessionPrLinkAudience
 ): Prisma.ArtifactLinkWhereInput {
@@ -142,22 +92,6 @@ export function sessionPrLinkWhere(
   };
 }
 
-/**
- * The desktop / installation-free lane's at-rest shape: a session→BRANCH link
- * that is not prose-derived (ISS-7721).
- *
- * ONE spelling, consumed by both halves of the ISS-8153 org-merged population —
- * `orgMergedPullRequestWhere` (Insights Delivery, profile "PRs landed") and the
- * Sessions delivery cards below. It lived in `pull-request-population.ts` and
- * moved here so the module the source gate names as the owner of the
- * session-link predicate owns all of it; keeping two copies is how the two
- * surfaces came to admit different link shapes in the first place.
- *
- * Keep in lockstep with the reconciler's `sessionBranchPushLinkSql` and with
- * `orgMergedPullRequestMembershipSql`'s third arm — this is the evidence tier
- * that authorizes a tier-2 fetch, so a row it verifies cannot then be invisible
- * to the count that verification exists to serve.
- */
 export function sessionBranchNonProseLinkArm(): Prisma.ArtifactLinkWhereInput {
   return {
     AND: [
@@ -177,19 +111,7 @@ export function sessionBranchNonProseLinkArm(): Prisma.ArtifactLinkWhereInput {
           },
         ],
       },
-      // "Not prose" must ADMIT a link that carries no `method` at all, which is
-      // the desktop lane's own at-rest shape and the majority of this arm's
-      // population. A bare `NOT` cannot say that: `metadata #> '{method}'` is
-      // SQL NULL on an absent key, so `NOT (NULL = 'branch_mention_in_prose')`
-      // is NULL and Postgres drops the row — the arm then selected ONLY links
-      // that spell a non-prose `method` out, i.e. almost nothing, while every
-      // in-memory mirror went on admitting them. The raw-SQL twin
-      // `orgMergedPullRequestMembershipSql` guards the same case explicitly
-      // (`COALESCE(al.metadata ? 'method', FALSE) AND …`); this is that guard in
-      // Prisma, and {@link isNonProseSessionBranchLink} is it in TypeScript.
-      // Verified against real Postgres in
-      // `agent-session-delivery-metrics.integration.test.ts`, because a mocked
-      // reader asserts the predicate's SHAPE and can never catch its semantics.
+
       {
         OR: [
           { metadata: { path: ["method"], equals: Prisma.AnyNull } },
@@ -217,19 +139,6 @@ export function sessionBranchNonProseLinkArm(): Prisma.ArtifactLinkWhereInput {
   };
 }
 
-/**
- * ISS-7905: every link arm the ISS-8153 D1 ruling counts as SESSION-LINKED —
- * the Metric session→PR arms PLUS {@link sessionBranchNonProseLinkArm}.
- *
- * The Sessions "PRs Shipped" card used to select the session→PR arms alone. The
- * PR-detail lane that materializes a PR row from a session's `pull_request`
- * artifact refs deliberately WRITES NO LINK (`persistSessionPullRequestDetails`
- * — "the session↔PR association stays derived via the branch link"), so on that
- * lane the only evidence at rest is the session→branch link. Selecting on the
- * PR arms alone made the card's population empty for those orgs while Insights
- * Delivery, reading the canonical population over the very same rows, rendered a
- * count — a confident `null` beside live evidence, which is the defect.
- */
 export function sessionLinkedPopulationArms(): Prisma.ArtifactLinkWhereInput[] {
   return [
     ...(sessionPrLinkKindWhere(SessionPrLinkAudience.Metric).OR ?? []),
@@ -237,22 +146,6 @@ export function sessionLinkedPopulationArms(): Prisma.ArtifactLinkWhereInput[] {
   ];
 }
 
-/**
- * The in-memory MIRROR of {@link sessionBranchNonProseLinkArm}, for the
- * admission pass that classifies link metadata already read out of the database.
- * **Keep the two in lockstep** — a predicate that disagrees with its query arm
- * selects a link and then refuses to admit anything through it, which is a
- * silent zero rather than an error.
- *
- * ONE deliberate asymmetry, and it runs in the safe direction: this also fails
- * closed on metadata whose PR-identity shape is INVALID (a `session_pr_set`
- * marker with no array, a malformed `prRefs`). A JSON-path predicate cannot
- * express that classification, so the query arm selects such a link and this
- * refuses it — a NARROWING of an already-selected candidate, never an admission
- * the query did not make. The fail-closed contract on malformed identity
- * metadata predates this arm and is not something branch-level evidence may
- * reopen.
- */
 export function isNonProseSessionBranchLink(metadata: unknown): boolean {
   if (
     classifySessionPrMetadata(metadata).kind ===
@@ -271,13 +164,6 @@ export function isNonProseSessionBranchLink(metadata: unknown): boolean {
   return !(typeof method === "string" && PROSE_MENTION_REF_METHODS.has(method));
 }
 
-/**
- * The subset of a PR detail needed to decide whether a session→PR link points at
- * a merged PR and to give that PR a stable dedup identity. A structural minimum
- * so both readers below can pass their own (wider) `GetPayload` PR-detail shape
- * — the delivery-metrics select also carries `additions`/`deletions`, which are
- * irrelevant to identity.
- */
 export type MergedPrDetail = {
   number: number | null;
   repositoryId?: string | null;
@@ -288,11 +174,6 @@ export type MergedPrDetail = {
   repository: { fullName: string } | null;
 } | null;
 
-/**
- * Is a verified current or historical detail a merged PR? A reused branch's
- * declared PR may no longer be current, so identity admission is separate from
- * lifecycle verification.
- */
 export function isMergedPrDetail(detail: MergedPrDetail): boolean {
   return Boolean(
     detail?.lastVerifiedAt &&
@@ -301,30 +182,6 @@ export function isMergedPrDetail(detail: MergedPrDetail): boolean {
   );
 }
 
-/**
- * Prisma mirror of {@link isMergedPrDetail}, for the reader that applies the
- * merged-PR predicate in the DATABASE rather than to hydrated rows (ISS-6028).
- * **Keep the two in lockstep** — a predicate that disagrees with its mirror
- * classifies the same PR as merged in one reader and not the other.
- */
-// ISS-8426: this is the lifecycle half of the sanctioned org-merged
-// population. Admission still happens against Branch link metadata so Sessions,
-// Branches, and Insights can share the same verified/session-linked boundary.
-export const MERGED_PR_DETAIL_WHERE = {
-  lastVerifiedAt: { not: null },
-  prState: GitHubPRState.Merged,
-  mergedAt: { not: null },
-} as const satisfies Prisma.PullRequestDetailWhereInput;
-
-/**
- * Stable dedup identity for a merged PR linked to a session. Keyed on
- * `repo#number` only when BOTH the repo AND the PR number are known; otherwise it
- * falls back to `branch:${targetId}` (the linked branch artifact id). Requiring a
- * non-null `number` is deliberate: keying on `repo#null` whenever the repo alone
- * is known would collapse every number-less PR from a repo into a single bucket
- * and drop all but one from the count/median (the dedup-by-nullable trap). Shared
- * so both the delivery-metrics and cohort-performance readers dedup identically.
- */
 export function mergedPrIdentity(
   detail: MergedPrDetail,
   targetId: string
@@ -336,66 +193,11 @@ export function mergedPrIdentity(
     : `branch:${targetId}`;
 }
 
-/**
- * The `ArtifactLink` predicate for a session→PR link whose SOURCE session
- * matches `where` — the session→PR arms ONLY.
- *
- * ISS-7905 moved the delivery readers off this onto
- * {@link deliveryPrLinkFromSessions}; what still composes it is the population
- * for which a session→BRANCH link is NOT evidence of a PR: the per-session
- * attribution lens and cost split (`agent-session-attribution-read.ts`, where
- * the branch lane already carries that link and admitting it here would
- * double-count a session's spend), and the reconciler's repo-scoped
- * delivery-coverage tick (`cron/reconcile-pull-requests/`, whose monitored
- * ratio is defined over session→PR links).
- */
 export function sessionPrLinkFromSessions(
   where: Prisma.SessionDetailWhereInput
 ): Prisma.ArtifactLinkWhereInput {
   return {
-    // Metric: every caller of this helper feeds an attribution lens, a cost
-    // split, or a monitored coverage ratio (ISS-5823).
     ...sessionPrLinkWhere(SessionPrLinkAudience.Metric),
-    source: {
-      type: ArtifactType.Session,
-      session: { is: where },
-    },
-  };
-}
-
-/**
- * ISS-7905: {@link sessionPrLinkFromSessions} for the DELIVERY population — the
- * same source-session filter over {@link sessionLinkedPopulationArms} instead of
- * the session→PR arms alone, so the Sessions cards select the population
- * ISS-8153 sanctioned rather than a strict subset of it.
- *
- * Deliberately a SEPARATE helper rather than a widening of
- * `sessionPrLinkFromSessions`: that one also backs the attribution lens and the
- * per-session cost split, where a session→branch link is already carried by its
- * own branch lane and admitting it here would double-count a session's spend.
- */
-export function deliveryPrLinkFromSessions(
-  where: Prisma.SessionDetailWhereInput
-): Prisma.ArtifactLinkWhereInput {
-  return {
-    linkType: LinkType.RelatesTo,
-    OR: sessionLinkedPopulationArms(),
-    source: {
-      type: ArtifactType.Session,
-      session: { is: where },
-    },
-  };
-}
-
-/**
- * The branch-evidence predicate without a source-session scope, for branch-id
- * anchored reads that resolve source sessions in a second step.
- */
-export function sessionBranchPrPopulationLinkFromSessions(
-  where: Prisma.SessionDetailWhereInput
-): Prisma.ArtifactLinkWhereInput {
-  return {
-    ...sessionBranchPrPopulationLinkWhere(),
     source: {
       type: ArtifactType.Session,
       session: { is: where },
@@ -410,29 +212,23 @@ export function sessionBranchPrPopulationLinkWhere(): Prisma.ArtifactLinkWhereIn
   };
 }
 
-/**
- * Cheap probe: is there at least one session-linked delivery link whose source
- * session matches `where`? The delivery reader calls this before reading so a
- * broad/unfiltered dashboard with no linked evidence never issues the row read
- * at all. The attribution reader needs no separate probe — its own link read is
- * the first thing it issues, and an empty result short-circuits it (ISS-7655).
- */
 export async function hasMatchingSessionPrLinks(
-  where: Prisma.SessionDetailWhereInput
+  organizationId: string,
+  population: SessionPopulation
 ): Promise<boolean> {
-  const link = await withDb((db) =>
-    db.artifactLink.findFirst({
-      where: deliveryPrLinkFromSessions(where),
-      select: { id: true },
-    })
+  const [row] = await withDb((db) =>
+    db.$queryRaw<{ found: boolean }[]>(Prisma.sql`
+      SELECT EXISTS (
+        SELECT 1 FROM artifact_links al
+        WHERE al.organization_id = ${organizationId}::uuid
+          AND ${sessionLinkedPopulationLinkSql(Prisma.sql`al`)}
+          AND ${population.containsSql(Prisma.sql`al.source_id`)}
+      ) AS found
+    `)
   );
-  return link !== null;
+  return row?.found === true;
 }
 
-/**
- * The Branch owning each current or historical PR candidate, plus its PR count
- * for unique-only legacy admission.
- */
 export type LinkedBranchArtifact = {
   branchArtifact: {
     id: string;
@@ -445,12 +241,7 @@ export type SessionPrBranchAdmission = {
   legacyUniqueFallback: boolean;
   tierTwoUniqueBranchFallback: boolean;
   pullRequestCount: number;
-  /**
-   * ISS-7905: the branch carries a non-prose session→BRANCH link
-   * ({@link isNonProseSessionBranchLink}) — evidence about the BRANCH, which
-   * names no PR of its own. Admits this branch's merged PRs only when no link on
-   * it declares a command-derived PR identity; see {@link sessionLinkedBranches}.
-   */
+
   branchEvidence: boolean;
 };
 
@@ -460,8 +251,8 @@ export type MergedPrLinkRead<Detail> = {
 };
 
 /**
- * Every DISTINCT merged PR in `organizationId` linked to the sessions matching
- * `where`, read from the PR side (ISS-6028).
+ * Every DISTINCT merged PR in `organizationId` linked to a member session of
+ * `population`, read from the PR side (ISS-6028).
  *
  * This replaces a session-side drain. The delivery scope deliberately carries no
  * session-activity date window, so paging every PR-linked session in the org —
@@ -469,7 +260,7 @@ export type MergedPrLinkRead<Detail> = {
  * relation tree — grew monotonically forever to feed a fixed-size card. Reading
  * the PR side instead semi-joins BACK through the same links and returns
  * O(merged PRs in scope) narrow rows instead of O(PR-linked sessions) hydrated
- * ones. The predicate is unchanged, just relocated: {@link MERGED_PR_DETAIL_WHERE}
+ * ones. The predicate is unchanged, just relocated: `mergedPrDetailSql`
  * mirrors `isMergedPrDetail`, while the Branch semi-join admits verified
  * current and historical rows only after the separate identity index matches
  * canonical metadata or a unique-only legacy fallback.
@@ -488,111 +279,165 @@ export type MergedPrLinkRead<Detail> = {
  * the API. Pass the SPAN of every window the caller evaluates; `null` reads
  * every merged PR.
  *
+ * ISS-7694: the three statements (merged-PR ids, the hydrate, the branch link
+ * read) run in ONE read-only `RepeatableRead` transaction, so they read one
+ * snapshot. On separate snapshots a commit between them tears the answer:
+ * `relinkPullRequestBranchInTransaction` moves a PR and its session→PR link to
+ * another Branch in one commit, and landing between the hydrate and the link
+ * read it leaves the PR on its old Branch with none of its links, so a merged,
+ * linked PR drops out of the count, the median and LOC/$ although every
+ * committed state counts it. The hydrate also trusts the id read's merged
+ * predicate rather than re-applying it, which only holds on one snapshot. The
+ * cost is one pooled connection held for the read; its statements and chunks
+ * run one at a time on it.
+ *
+ * The budget is the Branch product snapshot's
+ * (`BRANCH_PRODUCT_READ_SNAPSHOT_BOUNDED_TIMEOUT_MS`), measured on a
+ * `RepeatableRead` read of the same PR and link tables under the ISS-10295 write
+ * load, and far above this read's own production times. Datadog DBM on the
+ * prod database, 2026-11-07T04:00Z to 2026-11-21T05:00Z: the id read ran 811
+ * times at a 32 ms mean and the link read 1,288 times at 62 ms; the longest any
+ * activity sample caught one in flight was 2,233 ms and 93 ms. The hydrate's
+ * statement is not identifiable in DBM, so it is unmeasured, as are the
+ * `continueOnSnapshot` reads that share the budget. Acquisition keeps the pool's
+ * own `DB_POOL_ACQUIRE_TIMEOUT_MS`, the wait each statement had before.
+ *
+ * Neither this reader nor {@link hasMatchingSessionPrLinks} orders or pages its
+ * rows, so ISS-7694's question of an index behind the link `orderBy` is moot:
+ * there is no `orderBy` to back.
+ *
  * @param limiter The caller's request-wide fan-out budget, when it has one. Call
  *   bounds compose by ADDITION, so a caller that also fans out elsewhere in the
- *   same stage must hand its limiter down rather than let this read mint a
- *   second `DB_FANOUT_MAX_CONCURRENCY` beside it.
+ *   same stage hands its limiter down, and the whole transaction runs as ONE
+ *   call of it rather than minting a second `DB_FANOUT_MAX_CONCURRENCY`.
+ * @param continueOnSnapshot A further read that must agree with this one, run
+ *   on the same snapshot after the link read; its result comes back as
+ *   `continued`. It gets the transaction's one-at-a-time limiter, which its own
+ *   chunked reads must use. The LOC/$ coverage probe is the caller: it looks up
+ *   links by the branch ids this read returned, so on a later snapshot the same
+ *   relink leaves it no links to find (ISS-7694).
  */
 export function findMergedPrsLinkedToSessions<
   Select extends Prisma.PullRequestDetailSelect,
+  Continued = undefined,
 >(
   organizationId: string,
-  where: Prisma.SessionDetailWhereInput,
+  population: SessionPopulation,
   select: Select,
   mergedWithin: DeliveryWindow | null = null,
-  limiter?: LimitFunction
+  limiter?: LimitFunction,
+  continueOnSnapshot?: (
+    read: MergedPrLinkRead<
+      Prisma.PullRequestDetailGetPayload<{ select: Select }> &
+        LinkedBranchArtifact
+    >,
+    oneAtATime: LimitFunction
+  ) => Promise<Continued>
 ): Promise<
   MergedPrLinkRead<
     Prisma.PullRequestDetailGetPayload<{ select: Select }> &
       LinkedBranchArtifact
-  >
+  > & { continued?: Continued }
 > {
-  const matchingLink = deliveryPrLinkFromSessions(where);
-  const linkedBranchArtifact = {
-    targetLinks: { some: matchingLink },
-  } satisfies Prisma.ArtifactWhereInput;
-  return withDb(async (db) => {
-    const details = (await db.pullRequestDetail.findMany({
-      where: {
-        // The row's own denormalized org column, not just the org the caller's
-        // session `where` carries: it keeps the read tenant-scoped in the query
-        // itself, and it is the leading column of
-        // `@@index([organizationId, prState, mergedAt])` — the index shape this
-        // predicate was built for. Scoping only through the joined branch
-        // artifact cannot use it (see the index note in schema.prisma).
-        organizationId,
-        ...MERGED_PR_DETAIL_WHERE,
-        ...(mergedWithin ? { mergedAt: mergedAtWithin(mergedWithin) } : {}),
-        branchArtifact: { is: linkedBranchArtifact },
+  const readSnapshot = () =>
+    withDb.tx(
+      async (db) => {
+        await db.$executeRaw`SET TRANSACTION READ ONLY`;
+
+        const oneAtATime = pLimit(1);
+
+        const prIds = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT p.id
+        FROM pull_request_detail p
+        WHERE p.organization_id = ${organizationId}::uuid
+          AND ${mergedPrDetailSql(mergedWithin)}
+          AND EXISTS (
+            SELECT 1 FROM artifact_links al
+            WHERE al.target_id = p.branch_artifact_id
+              AND al.organization_id = ${organizationId}::uuid
+              AND ${sessionLinkedPopulationLinkSql(Prisma.sql`al`)}
+              AND ${population.containsSql(Prisma.sql`al.source_id`)}
+          )
+      `);
+        const details = (await readInIdChunks(
+          prIds.map((row) => row.id),
+          (chunk) =>
+            db.pullRequestDetail.findMany({
+              where: { organizationId, id: { in: chunk } },
+              select: {
+                ...select,
+                branchArtifact: {
+                  select: {
+                    id: true,
+                    _count: { select: { pullRequestDetails: true } },
+                  },
+                },
+              },
+            }),
+          oneAtATime
+        )) as (Prisma.PullRequestDetailGetPayload<{ select: Select }> &
+          LinkedBranchArtifact)[];
+        const branchIds = [
+          ...new Set(details.map((detail) => detail.branchArtifact.id)),
+        ];
+        const links = await readInIdChunks(
+          branchIds,
+          (chunk) =>
+            db.$queryRaw<
+              {
+                targetId: string;
+                metadata: Prisma.JsonValue;
+                branchParticipation: string | null;
+              }[]
+            >(Prisma.sql`
+          SELECT
+            al.target_id AS "targetId",
+            al.metadata,
+            al.branch_participation AS "branchParticipation"
+          FROM artifact_links al
+          WHERE al.target_id = ANY(${chunk}::uuid[])
+            AND al.organization_id = ${organizationId}::uuid
+            AND ${sessionLinkedPopulationLinkSql(Prisma.sql`al`)}
+            AND ${population.containsSql(Prisma.sql`al.source_id`)}
+        `),
+          oneAtATime
+        );
+        const pullRequestCountByBranchId = new Map(
+          details.map((detail) => [
+            detail.branchArtifact.id,
+            detail.branchArtifact._count.pullRequestDetails,
+          ])
+        );
+        const read = {
+          details,
+          admissionByBranchId: buildSessionPrAdmissionIndex(
+            links,
+            pullRequestCountByBranchId
+          ),
+        } as MergedPrLinkRead<
+          Prisma.PullRequestDetailGetPayload<{ select: Select }> &
+            LinkedBranchArtifact
+        >;
+        return continueOnSnapshot
+          ? { ...read, continued: await continueOnSnapshot(read, oneAtATime) }
+          : read;
       },
-      select: {
-        ...select,
-        branchArtifact: {
-          select: {
-            id: true,
-            _count: { select: { pullRequestDetails: true } },
-          },
-        },
-      },
-    })) as (Prisma.PullRequestDetailGetPayload<{ select: Select }> &
-      LinkedBranchArtifact)[];
-    const branchIds = [
-      ...new Set(details.map((detail) => detail.branchArtifact.id)),
-    ];
-    const links = await readInIdChunks(
-      branchIds,
-      (chunk) =>
-        db.artifactLink.findMany({
-          where: {
-            ...matchingLink,
-            targetId: { in: chunk },
-          },
-          select: { targetId: true, metadata: true, branchParticipation: true },
-        }),
-      limiter
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        maxWait: DB_POOL_ACQUIRE_TIMEOUT_MS,
+        timeout: BRANCH_PRODUCT_READ_SNAPSHOT_BOUNDED_TIMEOUT_MS,
+      }
     );
-    const pullRequestCountByBranchId = new Map(
-      details.map((detail) => [
-        detail.branchArtifact.id,
-        detail.branchArtifact._count.pullRequestDetails,
-      ])
-    );
-    return {
-      details,
-      admissionByBranchId: buildSessionPrAdmissionIndex(
-        links,
-        pullRequestCountByBranchId
-      ),
-    } as MergedPrLinkRead<
-      Prisma.PullRequestDetailGetPayload<{ select: Select }> &
-        LinkedBranchArtifact
-    >;
-  });
+  return limiter ? limiter(readSnapshot) : readSnapshot();
 }
 
-/**
- * A branch this PR was admitted against, WITH the identity that admitted it.
- *
- * ISS-7705: the identity is load-bearing downstream. A reused branch carries the
- * links of every PR that ever ran on it, so "admitted against branch X" alone
- * cannot tell a later reader WHICH of those links belongs to the admitted PR.
- */
 export type MergedPrBranchAdmission = {
   branchArtifactId: string;
   admissionKind: MergedPrBranchAdmissionKind;
-  /**
-   * The `repo#number` identity whose link metadata admitted this PR, or `null`
-   * when a unique-Branch fallback admitted it — a branch with exactly one PR,
-   * where the links cannot be ambiguous.
-   */
+
   prIdentity: string | null;
 };
 
-/**
- * The minimum PR-detail shape needed to decide whether a session-to-PR link admits
- * a PR row. Delivery coverage uses this for all known session-linked targets;
- * merged-PR metrics add lifecycle fields before delegating here.
- */
 export type SessionLinkedPrDetail = {
   number: number | null;
   repositoryId?: string | null;
@@ -600,7 +445,6 @@ export type SessionLinkedPrDetail = {
   repository: { fullName: string } | null;
 } & LinkedBranchArtifact;
 
-/** Whether the precomputed Branch admission index admits this exact PR row. */
 export function sessionLinkedBranches(
   detail: SessionLinkedPrDetail,
   admissionByBranchId: ReadonlyMap<string, SessionPrBranchAdmission>
@@ -645,16 +489,7 @@ export function sessionLinkedBranches(
       },
     ];
   }
-  // ISS-7905: branch-level evidence, the last arm on purpose. A non-prose
-  // session→branch link vouches for the BRANCH and names no PR, so it admits
-  // this branch's merged PRs only when nothing on the branch names one —
-  // `exactIdentities` empty. That is what keeps the ISS-7705 per-PR admission
-  // governing wherever a command-derived identity exists, so the reused-branch
-  // narrowing Kerensa accepted on 2026-08-27 (ISS-8265) is untouched: a branch with
-  // a session→PR link for #7 still admits #7 and not the unlinked #9. Where no
-  // identity exists at all the choice is between this branch-level arm and the
-  // confident `null` the card renders today, and the sanctioned population
-  // (`orgMergedPullRequestWhere`) already counts these rows.
+
   if (
     canAdmitTierTwoUniqueBranch(detail, admission) &&
     admission.branchEvidence &&
@@ -671,7 +506,6 @@ export function sessionLinkedBranches(
   return [];
 }
 
-/** Whether the precomputed Branch admission index admits this exact PR. */
 export function mergedPrLinkedBranches(
   detail: NonNullable<MergedPrDetail> & LinkedBranchArtifact,
   admissionByBranchId: ReadonlyMap<string, SessionPrBranchAdmission>
@@ -679,25 +513,6 @@ export function mergedPrLinkedBranches(
   return sessionLinkedBranches(detail, admissionByBranchId);
 }
 
-/**
- * Parses each session-link metadata row once into a Branch admission index.
- *
- * ISS-5823: identities come from {@link commandDerivedSessionPrRefsFromMetadata},
- * not the full set. An `exactIdentities` hit is what admits a merged PR into
- * `mergedPrCount` / `medianPrSize` / `mergedLocPerDollar`, so a prose-derived ref
- * riding on a link that also carries a command-derived one would otherwise buy
- * its PR a place in those numbers through the link-level kind's back door.
- *
- * ISS-7905: `branchEvidence` IS ONLY MEANINGFUL WHEN THE CALLER SUPPLIED THE
- * FULL {@link sessionLinkedPopulationArms} SET. This index is built from
- * whatever links its caller read, so a caller that selected on
- * {@link sessionPrLinkFromSessions} — the reconciler's delivery-coverage tick —
- * passes no session→branch link and gets `branchEvidence: false` on every
- * branch, i.e. exactly its pre-ISS-7905 behaviour. That is deliberate: its
- * monitored ratio is defined over session→PR links and widening it here would
- * move a Datadog series rather than fix one. It does mean the tick measures a
- * NARROWER population than the cards; do not read the two as one number.
- */
 export function buildSessionPrAdmissionIndex(
   links: readonly {
     targetId: string;
@@ -720,12 +535,7 @@ export function buildSessionPrAdmissionIndex(
         sessionPrIdentityKey(ref.repositoryFullName, ref.prNumber)
       );
     }
-    // ISS-9924: one `parseSessionPrLinkMetadata` pass per link, shared by both
-    // arms below, which used to run it once each — three passes of that schema
-    // per link, seconds of CPU per read over an org's delivery link population.
-    // `classifySessionPrMetadata` is a separate schema and still runs twice for
-    // a legacy session→PR row: for the refs above, and inside
-    // `allowsUniqueBranchPrFallback`.
+
     const parsed = parseSessionPrLinkMetadata(link.metadata);
     admission.legacyUniqueFallback ||= allowsLegacyUniqueBranchPrFallback(
       link.metadata,
@@ -739,48 +549,14 @@ export function buildSessionPrAdmissionIndex(
   return byBranchId;
 }
 
-/**
- * ISS-7705: the merged PRs admitted against ONE branch, as the link side needs
- * to see them — the inverse of {@link buildSessionPrAdmissionIndex}, which reads
- * links to decide which PRs a branch admits.
- */
 export type AdmittedBranchPrs = {
-  /** `repo#number` identities admitted by an exact link-metadata match. */
   identities: ReadonlySet<string>;
-  /**
-   * Whether a PR on this branch was admitted with NO identity — the
-   * unique-Branch legacy fallback, or the ISS-7905 branch-evidence arm. Both
-   * emit `prIdentity: null`, and the link side answers them the same way: a link
-   * that declares no command-derived identity of its own is the one that
-   * admitted it.
-   */
+
   legacyUniqueFallback: boolean;
-  /** Whether the tier-2 command-Branch fallback admitted a PR on this branch. */
+
   tierTwoUniqueBranchFallback: boolean;
 };
 
-/**
- * Does this link's metadata declare one of the PRs `admitted` against its
- * branch?
- *
- * The link-side MIRROR of {@link mergedPrLinkedBranches}, arm for arm: an exact
- * `repo#number` match, or the unique-Branch legacy fallback. Keep the two in
- * lockstep — a predicate that disagrees with its mirror admits a PR from the
- * branch and then denies the very link that admitted it.
- *
- * ISS-7705: without this, a read scoped only to `targetId` pulls EVERY
- * session→PR link on the branch. On a reused branch (same branch, a second PR)
- * that hands the caller sessions belonging to a PR it never admitted.
- *
- * ISS-5823: reads {@link commandDerivedSessionPrRefsFromMetadata}, NOT the full
- * ref set, because that is what {@link buildSessionPrAdmissionIndex} builds
- * `exactIdentities` from and "arm for arm" above is a real invariant rather than
- * a turn of phrase. Taking the full set here would break the mirror in the one
- * direction that is silent: the branch side would refuse to admit a PR on
- * prose-derived evidence while this side went on admitting the link that
- * declared it, so a link the metrics deliberately excluded would keep pulling
- * its session into a cost-bearing read through the weaker signal.
- */
 export function linkDeclaresAdmittedPr(
   metadata: unknown,
   admitted: AdmittedBranchPrs | undefined,
@@ -798,12 +574,7 @@ export function linkDeclaresAdmittedPr(
       return true;
     }
   }
-  // ISS-7905: the identity-less arms, mirrored. `mergedPrLinkedBranches` now
-  // admits with a null identity through EITHER the legacy unique-Branch shape or
-  // a non-prose session→branch link, so answering only the first would leave the
-  // LOC/$ coverage probe unable to find the sessions behind lines the numerator
-  // just counted — a `complete` verdict over a cohort of zero, which is the
-  // false-completeness this pair of mirrors exists to prevent.
+
   return (
     (admitted.legacyUniqueFallback &&
       allowsLegacyUniqueBranchPrFallback(metadata)) ||
@@ -870,22 +641,44 @@ function isProseDerivedLinkMethod(method: string | undefined): boolean {
   );
 }
 
-/** The largest instant a JavaScript `Date` can hold (ECMA-262 time value range). */
 const MAX_DATE_MS = 8.64e15;
 
-/**
- * The `mergedAt` filter {@link findMergedPrsLinkedToSessions} applies for a
- * window: the {@link MERGED_PR_DETAIL_WHERE} non-null test plus the window's
- * inclusive bounds, the same test the SSOT `mergedPrs` population applies. An
- * open end arrives as `Number.MAX_SAFE_INTEGER`, past the largest `Date`, so it
- * adds no upper bound.
- */
-function mergedAtWithin(
-  window: DeliveryWindow
-): Prisma.PullRequestDetailWhereInput["mergedAt"] {
-  return {
-    ...MERGED_PR_DETAIL_WHERE.mergedAt,
-    gte: new Date(window.start),
-    ...(window.end < MAX_DATE_MS ? { lte: new Date(window.end) } : {}),
-  };
+function mergedPrDetailSql(window: DeliveryWindow | null): Prisma.Sql {
+  const bounds: Prisma.Sql[] = [];
+  if (window) {
+    bounds.push(Prisma.sql`p.merged_at >= ${new Date(window.start)}`);
+    if (window.end < MAX_DATE_MS) {
+      bounds.push(Prisma.sql`p.merged_at <= ${new Date(window.end)}`);
+    }
+  }
+  return Prisma.join(
+    [
+      Prisma.sql`p.last_verified_at IS NOT NULL`,
+      Prisma.sql`p.pr_state = ${GitHubPRState.Merged}::"GitHubPRState"`,
+      Prisma.sql`p.merged_at IS NOT NULL`,
+      ...bounds,
+    ],
+    " AND "
+  );
+}
+
+const sessionPrSetLinkMetadataSchema = z.looseObject({
+  linkKind: z.unknown().optional(),
+  linkKinds: z.unknown().optional(),
+});
+
+export function isSessionLinkedPopulationLink(metadata: unknown): boolean {
+  const parsed = sessionPrSetLinkMetadataSchema.safeParse(metadata);
+  if (!parsed.success) {
+    return false;
+  }
+  const { linkKind, linkKinds } = parsed.data;
+  if (
+    linkKind === SessionArtifactLinkKind.SessionPr ||
+    (Array.isArray(linkKinds) &&
+      linkKinds.includes(SessionArtifactLinkKind.SessionPrSet))
+  ) {
+    return true;
+  }
+  return isNonProseSessionBranchLink(metadata);
 }

@@ -7,17 +7,16 @@ import {
 } from "@repo/api/src/types/document";
 import {
   DOCUMENT_METRIC_TREND_DAYS,
-  DOCUMENT_SUMMARY_ID_BATCH_SIZE,
   DOCUMENT_SUMMARY_WINDOW_DAYS,
   type DocumentListSummary,
   type DocumentSummaryTrendlines,
 } from "@repo/api/src/types/document-list-summary";
 import type { DocumentSummaryParams } from "@repo/api/src/types/document-metric-scope";
+import { DOCUMENT_SUMMARY_MAX_QUERY_LENGTH } from "@repo/api/src/types/document-metric-scope";
 import { ApiError } from "../../shared/api/api-error";
 import type { ApiClient } from "../../shared/api/create-api-client";
 import { buildDocumentListSearchParams } from "./document-list-search-params";
 
-/** Older servers may reject or ignore union filters; scalar reads remain valid. */
 export async function readDocumentsWithSubtypeUnion(
   client: ApiClient,
   options: FindDocumentsOptions
@@ -37,6 +36,24 @@ export async function readDocumentsWithSubtypeUnion(
 }
 
 export async function readDocumentPageWithSubtypeUnion(
+  client: ApiClient,
+  options: FindDocumentsOptions
+): Promise<DocumentListPage> {
+  const { sort, ...unsorted } = options;
+  if (sort === undefined) {
+    return readDocumentPage(client, options);
+  }
+  try {
+    return await readDocumentPage(client, options);
+  } catch (error) {
+    if (!isUnrecognizedSortParams(error)) {
+      throw error;
+    }
+    return readDocumentPage(client, unsorted);
+  }
+}
+
+async function readDocumentPage(
   client: ApiClient,
   options: FindDocumentsOptions
 ): Promise<DocumentListPage> {
@@ -75,42 +92,13 @@ export async function readDocumentSummaryWithSubtypeUnion(
   options: DocumentSummaryParams,
   parse: (body: unknown) => DocumentListSummary
 ): Promise<DocumentListSummary> {
-  if (
-    options.artifactIds &&
-    options.artifactIds.length > DOCUMENT_SUMMARY_ID_BATCH_SIZE
-  ) {
-    const ids = [...new Set(options.artifactIds)].sort();
-    const summaries: DocumentListSummary[] = [];
-    for (
-      let offset = 0;
-      offset < ids.length;
-      offset += DOCUMENT_SUMMARY_ID_BATCH_SIZE
-    ) {
-      summaries.push(
-        await readDocumentSummaryWithSubtypeUnion(
-          client,
-          {
-            ...options,
-            artifactIds: ids.slice(
-              offset,
-              offset + DOCUMENT_SUMMARY_ID_BATCH_SIZE
-            ),
-          },
-          parse
-        )
-      );
+  const read = async (params: DocumentSummaryParams) => {
+    const query = buildDocumentListSearchParams(params);
+    if (params.listQuery && query.length > DOCUMENT_SUMMARY_MAX_QUERY_LENGTH) {
+      return parse(await client.post<unknown>("/documents/summary", { query }));
     }
-    return {
-      ...sumSummaries(summaries, requestedTypes(options)),
-      appliedArtifactIds: ids,
-    };
-  }
-  const read = async (params: DocumentSummaryParams) =>
-    parse(
-      await client.get<unknown>(
-        `/documents/summary?${buildDocumentListSearchParams(params)}`
-      )
-    );
+    return parse(await client.get<unknown>(`/documents/summary?${query}`));
+  };
   try {
     const summary = await read(options);
     assertExactArtifactIds(summary, options.artifactIds);
@@ -170,6 +158,14 @@ function honorsTypes(
   );
 }
 
+function isUnrecognizedSortParams(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    error.status === 400 &&
+    UNRECOGNIZED_SORT_KEYS.test(error.message)
+  );
+}
+
 function isUnsupportedTypes(error: unknown, options: FindDocumentsOptions) {
   return (
     options.types !== undefined &&
@@ -190,7 +186,6 @@ async function readLegacyUnion(
     offset: _offset,
     ...scope
   } = options;
-  // This fan-out is bounded by the closed subtype vocabulary, not the row count.
   const rows = await Promise.all(
     (requestedTypes(options) ?? []).map((type) =>
       client.get<DocumentWithProject[]>(
@@ -205,7 +200,6 @@ async function readLegacyUnion(
   });
 }
 
-/** Scalar subtype cohorts are disjoint; only aligned UTC bins can be combined. */
 function mergeSummaryTrendlines(summaries: DocumentListSummary[]): {
   trendlines?: DocumentSummaryTrendlines;
 } {
@@ -289,3 +283,5 @@ function assertExactArtifactIds(
     );
   }
 }
+
+const UNRECOGNIZED_SORT_KEYS = /^Unrecognized keys?: .*"sort(?:By|Dir)"/;

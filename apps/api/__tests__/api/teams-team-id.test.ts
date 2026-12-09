@@ -116,8 +116,6 @@ describe("PUT /teams/:teamId", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 
@@ -199,8 +197,6 @@ describe("PUT /teams/:teamId", () => {
     expect(response.status).toBe(404);
     const json = await response.json();
     expect(json.error).toBe("Team not found");
-    // Ordering is the contract ISS-7533 restores: a caller who cannot see the
-    // team never reaches the role gate.
     expect(teamsService.hasRole).not.toHaveBeenCalled();
     expect(teamsService.update).not.toHaveBeenCalled();
   });
@@ -221,10 +217,6 @@ describe("PUT /teams/:teamId", () => {
     expect(teamsService.update).not.toHaveBeenCalled();
   });
 
-  // `requireTeamRole` already answers 404 for every team the caller cannot see,
-  // so this service-level NotFound is the narrower residue: a team that was
-  // visible at the gate and disappeared before the write. The gate's own
-  // ordering is pinned in `app/teams/require-team-role.test.ts`.
   it("maps a NotFound result from the service to 404", async () => {
     vi.mocked(teamsService.hasRole).mockResolvedValue(true);
     vi.mocked(teamsService.update).mockResolvedValue(
@@ -361,7 +353,6 @@ describe("DELETE /teams/:teamId", () => {
   });
 
   it("returns 403 when user is admin but not owner", async () => {
-    // Admin role is not sufficient for DELETE - requires OWNER
     vi.mocked(teamsService.hasRole).mockResolvedValue(false);
 
     const request = createMockRequest({ method: "DELETE" });
@@ -377,8 +368,6 @@ describe("DELETE /teams/:teamId", () => {
     });
   });
 
-  // Same ordering as PUT: the gate has already 404'd anything the caller cannot
-  // see, so this 404 is the delete that races another delete.
   it("maps a NotFound result from the service to 404", async () => {
     vi.mocked(teamsService.hasRole).mockResolvedValue(true);
     vi.mocked(teamsService.delete).mockResolvedValue(

@@ -22,19 +22,11 @@ import { resetObservedSignedInIdentityForTests } from "../../../shared/auth/sign
 import { createStaticAuthAdapter } from "../../../shared/auth/static-auth-adapter";
 import { ArtifactBulkActionBar } from "../../../shared/components/generic-artifact-surface/bulk-action-bar";
 import { makeQueryClient } from "../../../shared/query/query-client";
+import { createDeferred } from "../../../shared/test-fixtures/deferred";
 import { useBatchTagPerItem } from "../../hooks/use-batch-tag-per-item";
 import { BULK_TAG_ACTION_LABEL } from "../../lib/bulk-tag-labels";
 import { BulkTagMutation } from "../../lib/bulk-tag-mutation";
-import { createDeferred } from "../../test-fixtures/deferred";
 import { useBulkTagFamilyActions } from "../bulk-tag-action";
-
-/**
- * DT-R02/R04/R07-R11 through the PRODUCTION query client. The lifecycle suite
- * runs on the story providers' plain client, which has no default mutation
- * error toast, so it cannot show that a thrown late rejection stays silent:
- * here `makeQueryClient`'s default `onError` is live, and the only thing
- * between a rejected tag write and a toast is the owner's suppression.
- */
 
 const ROW_IDS = ["artifact-a", "artifact-b"];
 const TAG = { id: "tag-a", name: "backend", color: TagColor.Blue };
@@ -247,7 +239,6 @@ function Providers({
   );
 }
 
-/** The catalog answers at once; the tag write waits for the scenario. */
 function fixtureAdapter(
   write: Promise<Response>,
   onWrite: () => void = () => undefined

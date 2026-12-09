@@ -3,20 +3,6 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "vitest";
 import { collectTsFiles } from "./helpers/collect-ts-files.js";
 
-// PLN-999 guardrail. The desktop main/preload/shared graph is bundled by
-// Vite, which inlines the `WORKSPACE_INLINE` `@repo/*` packages from SOURCE.
-// The rest (`@repo/app`, `@closedloop-ai/design-system`, `@repo/navigation`) stay
-// external and cannot load in main; Biome bans them there (ISS-12135). A
-// `@repo/...` import that reaches into `/dist/` or carries a `.js` extension is
-// exactly the brittle pattern the bundling migration removed: it only "worked"
-// for type-only imports (erased at compile) and crashed at load for value
-// imports (`ERR_MODULE_NOT_FOUND` against `@repo/api/src/...js`, which ships
-// only `.ts`). Import `@repo/*` as extensionless source instead.
-//
-// `@closedloop-ai/*` packages are intentionally NOT covered: they ship a proper
-// `exports` map and are left external at runtime, so their bare subpath imports
-// resolve correctly from node_modules.
-
 const SCANNED_DIRS = ["src/main", "src/shared", "src/server"];
 const IMPORT_FROM_PATTERN = /\bfrom\s*"([^"]+)"/g;
 const BARE_IMPORT_PATTERN = /\bimport\s*"([^"]+)"/g;

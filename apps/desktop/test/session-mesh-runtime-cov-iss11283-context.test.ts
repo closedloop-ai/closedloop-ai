@@ -194,21 +194,16 @@ describe("Session Mesh runtime waiter timeouts", () => {
     await runtime.handle(sessionEvent("SessionStart"));
     await runtime.whenIdle();
     h.state.now += 60_000;
-    // The stale preview was built from an empty inbox; the next published
-    // context carries messageOne.
     h.state.inboxFor = (agentId) => deliveries(agentId, [messageOne]);
     const waiting = runtime.handle(sessionEvent("AwaitContext"));
     await runtime.handle(sessionEvent("UserPromptSubmit"));
     await runtime.whenIdle();
-    // An expired preview parks the call, so it receives the context the next
-    // hook publishes. Serving the stale preview would resolve without it.
     expect((await waiting).additionalContext).toContain(`about ${messageOne}`);
   });
 
   it("keeps a later waiter registered after an earlier one times out", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const h = createMeshHarness();
-    h.state.inboxFor = (agentId) => deliveries(agentId, [messageOne]);
     const runtime = h.runtime();
     await runtime.handle(sessionEvent("SessionStart"));
     await runtime.whenIdle();
@@ -218,11 +213,9 @@ describe("Session Mesh runtime waiter timeouts", () => {
     const later = runtime.handle(sessionEvent("AwaitContext"));
     await vi.advanceTimersByTimeAsync(4000);
     expect(await earlier).toEqual({});
+    h.state.inboxFor = (agentId) => deliveries(agentId, [messageOne]);
     await runtime.handle(sessionEvent("UserPromptSubmit"));
     await runtime.whenIdle();
-    // Run `later` past its own timeout so it settles either way. Only a waiter
-    // still registered at the publish above receives the message; a dropped
-    // one settles empty.
     await vi.advanceTimersByTimeAsync(5000);
     expect((await later).additionalContext).toContain(`about ${messageOne}`);
   });
@@ -241,9 +234,6 @@ describe("Session Mesh runtime waiter timeouts", () => {
     const fresh = runtime.handle(sessionEvent("AwaitContext", "session-new"));
     await runtime.handle(sessionEvent("SessionStart", "session-new"));
     await runtime.whenIdle();
-    // Run `fresh` past its own timeout so it settles either way. Only a
-    // registered waiter receives the published context; a waiter refused at
-    // the 500-agent cap settles empty at once.
     await vi.advanceTimersByTimeAsync(5000);
     expect((await fresh).additionalContext).toContain(
       "Your canonical Mesh ID: claude:session-new."

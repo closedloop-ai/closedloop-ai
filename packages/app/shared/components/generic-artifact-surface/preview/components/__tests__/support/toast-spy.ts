@@ -12,7 +12,6 @@ export type ToastSuccessHandler = (
 
 export type ToastSuccess = Mock<ToastSuccessHandler>;
 
-/** Fires the Undo action of the most recent success toast, as a user click would. */
 export function runLastToastUndo(toastSuccess: ToastSuccess) {
   const options = toastSuccess.mock.lastCall?.[1];
   if (!options) {

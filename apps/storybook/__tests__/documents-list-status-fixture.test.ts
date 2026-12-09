@@ -9,16 +9,16 @@ import {
   documentsListRoutes,
 } from "../stories/surfaces-v2/fixtures/documents-list-fixtures";
 import {
-  Live,
-  LiveNarrow,
+  Default,
+  Narrow,
 } from "../stories/surfaces-v2/v2-documents-list.stories";
 
 const ORIGIN = "http://localhost";
 
 describe("AC-027 Documents list story status fixtures", () => {
   it("persists a selected status in both current stories without sharing their writes", async () => {
-    const wideRoutes = storyRoutes(Live.parameters?.appCore?.apiRoutes);
-    const narrowRoutes = storyRoutes(LiveNarrow.parameters?.appCore?.apiRoutes);
+    const wideRoutes = storyRoutes(Default.parameters?.appCore?.apiRoutes);
+    const narrowRoutes = storyRoutes(Narrow.parameters?.appCore?.apiRoutes);
     const [first, second] = documentsListFixture;
     if (!(first && second)) {
       throw new Error("Documents list fixture needs two rows");

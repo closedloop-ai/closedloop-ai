@@ -1,12 +1,3 @@
-/**
- * @file agent-session-sync-ack-fold.test.ts
- * @description FEA-4375 unit coverage for the extracted bounded-retry-then-
- * dead-letter fold shared by the per-session ack-reason classes. Drives the pure
- * `applyBoundedFailureFold` over a recording fake collaborator and asserts the
- * three distinct shapes: counted-with-backoff (validation), counted-no-backoff
- * (ack_timeout), and defer-only-never-count (transport_unavailable).
- */
-
 import assert from "node:assert/strict";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { test } from "vitest";

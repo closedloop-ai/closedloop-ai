@@ -1,22 +1,3 @@
-/**
- * @file golden-sync-fixture-data-revision.test.ts
- * @description ISS-4754 / ISS-7165 — the derived golden sync fixtures must be
- * stamped with the CURRENT attribution revision.
- *
- * ISS-7165's evidence: the single committed fixture sat at `dataRevision: 81`
- * while the constant had moved to 82, then 83, and nothing went red — the only
- * suite that read it is `describeIfDb`-gated, so it simply did not run. A
- * derived artifact that silently stops tracking its source is the exact failure
- * the golden charter names as the one that actually bites.
- *
- * The fixtures are produced with the attribution parse policy on (ISS-12552,
- * PRD-800 "Rollout"), so they carry `DATA_REVISION_ATTRIBUTION`.
- *
- * This test lives in the DESKTOP node lane because that is where the revision
- * is defined; it needs no database, so it cannot be skipped into a false green
- * the way the DB-gated parity suite can. It compares against the CONSTANT, never
- * a copied literal, so bumping the revision cannot leave this assertion stale.
- */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

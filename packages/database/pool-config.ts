@@ -1,54 +1,5 @@
-/**
- * pg connection-pool ceilings (FEA-3299 / PRD-528).
- *
- * A leaf module on purpose: it imports nothing, so a consumer that only needs to
- * size work against the pool can read these numbers without pulling in Prisma,
- * `pg`, the AWS RDS signer, and the env machinery that `index.ts` loads at module
- * top level.
- *
- * These exist so the pool's size and the limits derived from it cannot drift
- * apart. Any code that fans out concurrent work is spending this budget, and on
- * 2026-07-15 a fan-out that had never been sized against it took the API down.
- *
- * **Size against ACQUISITIONS, not against ORM calls (ISS-8431).** This file
- * used to say that `withDb` does not hold a connection and every query inside it
- * borrows its own — true, but it invited the reader to assume the two units are
- * interchangeable, one connection per call. They stopped being interchangeable
- * at the Prisma 7 driver-adapter / query-compiler migration: on a
- * non-transactional read Prisma runs every included relation as a parallel child
- * query and each child takes its own connection in the same tick, so ONE
- * `findMany` with ten `include`s measures 11 concurrent acquisitions. A bound
- * counted in calls therefore admits `calls x relationEdges` connections and does
- * not describe this resource. `DB_ACQUISITION_BUDGET_MAX` below is the bound in
- * the right unit; `apps/api/lib/db-fanout.ts` bounds concurrent calls, which is
- * a different and weaker thing.
- */
-
-/**
- * Pool size on the IAM/Vercel path (`getPool`'s `else` branch in `index.ts`).
- *
- * Per Vercel instance. Raising it is not a fix for pool pressure: ~22 instances
- * times a larger pool approaches the server's connection ceiling and converts an
- * app-level failure into a database-level one (PRD-528 explicitly non-goals
- * resizing).
- */
 export const DB_POOL_MAX_IAM = 20;
 
-/**
- * Pool size on the `DATABASE_URL` path (local dev and remote ECS tasks).
- *
- * The value is pg's own default, which this branch used to inherit implicitly;
- * FEA-3315 passes it explicitly so the pool ceiling is a number somebody chose
- * rather than a driver default that could move under us. Consumers size against
- * the *smaller* of the two pools, which is the binding constraint — that is why
- * `apps/api/lib/db-fanout.ts` derives its bound from this constant and not from
- * `DB_POOL_MAX_IAM`.
- *
- * Deliberately NOT raised. The same arithmetic that forbids raising
- * `DB_POOL_MAX_IAM` applies here: more connections per task multiplied by the
- * task count marches toward the server's `max_connections` ceiling and converts
- * an app-level failure into a database-level one (the 53300 class).
- */
 export const DB_POOL_MAX_DATABASE_URL_DEFAULT = 10;
 
 /**
@@ -75,40 +26,69 @@ export const DB_POOL_MAX_DATABASE_URL_DEFAULT = 10;
  * `timeout exceeded when trying to connect`, which is the string that monitor
  * alerts on and that `pool-telemetry.ts` classifies as
  * `db_pool_acquire_timeout`.
+ *
+ * It holds while the pool is reachable. While new connections are failing, an
+ * acquisition retries past it up to `DB_POOL_UNREACHABLE_ACQUIRE_BUDGET_MS`
+ * (ISS-10819, `unreachable-retry.ts`), so a failover does not raise that literal.
  */
 export const DB_POOL_ACQUIRE_TIMEOUT_MS = 30_000;
 
-/**
- * The exact message pg rejects an expired acquisition with
- * (`pg-pool@3.13.0/index.js:45`) — the QUEUE-WAIT timeout, raised once
- * `connectionTimeoutMillis` elapses while a caller is queued. Matched on the
- * exact literal so it is never confused with pg-pool's *handshake* timeout
- * ("Connection terminated due to connection timeout"), which is a different
- * failure with a different remedy.
- *
- * Shared rather than re-typed per consumer: `pool-telemetry.ts` classifies on
- * this exact string to emit `db_pool_acquire_timeout`, and
- * `acquisition-budget.ts` fails a permit wait with it so a caller blocked by the
- * budget lands in the same monitor as a caller blocked by the pool. Two copies
- * would let one drift and silently split that signal in half.
- */
 export const DB_POOL_ACQUIRE_TIMEOUT_MESSAGE =
   "timeout exceeded when trying to connect";
 
-/**
- * Max pooled connections one logical unit of work may hold at once (ISS-8431).
- *
- * The invariant `DB_FANOUT_MAX_CONCURRENCY` was written to express — one unit of
- * work spends at most **half of the smallest pool**, leaving the rest for the
- * concurrent requests the pool exists to serve — but stated in the unit that
- * actually bounds the resource. Derived from the smaller pool for the same
- * reason that one is: it is the binding constraint, so shrinking it moves this
- * automatically rather than silently re-opening the outage.
- *
- * Enforced by `gateDbAcquisitions` in `acquisition-budget.ts`, which counts
- * `pool.connect` rather than ORM calls, so an include tree of any width is
- * bounded by it.
- */
 export const DB_ACQUISITION_BUDGET_MAX = Math.floor(
   DB_POOL_MAX_DATABASE_URL_DEFAULT / 2
 );
+
+/**
+ * How long one acquisition may keep waiting and retrying while the pool cannot
+ * open connections, counted from when it reaches the acquisition gate, so a
+ * permit wait spends the same budget (ISS-10819, `pool-reachability.ts`
+ * `acquisitionDeadline`). Separate from
+ * `DB_POOL_ACQUIRE_TIMEOUT_MS`, which still governs a reachable, saturated pool.
+ *
+ * Perrin Upcott's ruling of 2026-12-01 on the ISS-10819 remedy design (thread
+ * 01a231b2-7921). Measured outages it must outlast: 46.5s with no 200 on stage
+ * (2026-12-01), about 36s on api-stage and 57s on api-ecs (2026-11-30), and 83s
+ * from shutdown to completed on prod (2026-09-21). It stays below api-prod's
+ * 300s function limit and api-ecs's 350s ALB idle timeout.
+ */
+export const DB_POOL_UNREACHABLE_ACQUIRE_BUDGET_MS = 90_000;
+
+/**
+ * Mean pause between retries of an acquisition while the pool is unreachable
+ * (ISS-10819). The median time a failing IAM login (`28000`) took on api-stage
+ * in the 2026-12-01 stage failover (456 failures, 64ms to 13.7s, p50 1,152ms;
+ * remedy design §2). Each pause is drawn uniformly from [0, 2x) this value
+ * (`unreachable-retry.ts` `retryPauseMs`), so callers and instances do not
+ * retry on one beat, and a retrying caller adds about this much latency after
+ * recovery on average.
+ */
+export const DB_POOL_UNREACHABLE_RETRY_DELAY_MS = 1152;
+
+/**
+ * pg's client-side `query_timeout` on both runtime pool branches (ISS-14878,
+ * folded into the ISS-10819 remedy). A statement on a connection whose server
+ * vanished otherwise waits for the platform to kill the request (api-prod 300s,
+ * api-stage 600s, api-ecs ALB 350s). Perrin Upcott's ruling of 2026-12-01: above
+ * prod's longest legitimate statement and below 300s.
+ *
+ * The 2026-12-01 reading of prod's RDS log (30d, every statement of 1s or more
+ * by `vercel_iam` from the Vercel egress IPs): longest statement a completed
+ * request waited on 283.5s (the Insights activity heatmap, `GET
+ * /insights/utilization`), longest under 300s 287.0s, longest cron 222.5s. The
+ * 83 that ran 300s or longer were orphans whose callers the route limit had
+ * already killed, which Perrin Upcott ruled not legitimate (2026-12-01, choosing
+ * 295s). 295s clears 287.0s by 8s and stays 5s under api-prod's 300s.
+ */
+export const DB_QUERY_TIMEOUT_MS = 295_000;
+
+/**
+ * `withDb.tx`'s bound on waiting for its connection, passed to Prisma as
+ * `maxWait` when the caller gives none. It is Prisma 7.10.1's own default
+ * (`transactionOptions.maxWait ?? 2e3` in `runtime/client.js`), which Perrin
+ * Upcott's ruling of 2026-12-01 (ISS-10819, item 5) keeps as the interactive
+ * transaction's acquire bound. The acquisition beneath stops retrying at the
+ * same point (`pool-reachability.ts` `withAcquisitionWait`).
+ */
+export const DB_TRANSACTION_MAX_WAIT_MS = 2000;

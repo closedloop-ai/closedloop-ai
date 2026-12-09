@@ -22,29 +22,8 @@ import type { IngestProgress } from "../use-ingest-progress";
 import type { OnboardingLocalStateRead } from "../use-onboarding-local-state";
 import { useOnboardingSessionDiscovery } from "../use-onboarding-session-discovery";
 
-/**
- * ISS-10584 — the analyzed count MOVES while the boot import is running.
- *
- * The defect this file exists for is motion, not a final value: every figure the
- * step rendered was already correct once the import finished, and a test that
- * checks only a start and an end passes on the pre-fix code. So the assertions
- * below pin a SEQUENCE — the intermediate counts, in order, before completion.
- *
- * `useLocalAgentSessionUsage` is deliberately NOT mocked here. It is the module
- * the fix changed, so a fake standing in for it would leave the production poll
- * unexercised and the sequence would be the fake's, not the hook's. The seam is
- * pushed down to `window.desktopApi`, which is where the real read ends, and the
- * counts it returns are whole session counts (ISS-10582's predicate rejects any
- * value no count can take, so a fractional intermediate would withdraw the
- * analyzed read entirely rather than render smoother motion).
- */
-
 const HARNESS = OnboardingHarness.Claude;
 
-// The store's answer on successive reads: a cold first launch that gains
-// sessions as the import commits them. Literals, not values derived from the
-// hook's own output — a fixture computed from the thing under test agrees with
-// its own mistakes.
 const STORE_READS = [0, 3, 7, 10];
 const SESSIONS_FOUND = 10;
 
@@ -132,7 +111,6 @@ function installUsageStub(): void {
   };
 }
 
-/** Consecutive duplicates removed, leaving the distinct readings in order. */
 function collapseRepeats(
   values: readonly (number | null)[]
 ): (number | null)[] {
@@ -159,9 +137,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  // Unconditional, and restored to react-query's own "ask the document" default
-  // rather than to `true`: a case that blurs the window must not leave every
-  // later case in this worker believing it is focused.
   focusManager.setEventListener((handleFocus) => {
     const listener = () => handleFocus();
     window.addEventListener("visibilitychange", listener, false);
@@ -187,12 +162,6 @@ describe("useOnboardingSessionDiscovery analyzed polling", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     record();
-    // One extra poll beyond the scripted reads: a refetch resolves on a later
-    // microtask than the timer that fired it, so the last value needs a turn to
-    // reach the render. Repeated readings are collapsed below rather than
-    // asserted positionally, because WHICH tick a value lands on is react-query's
-    // business and the contract under test is only that the values arrive, in
-    // order, before the import settles.
     for (let poll = 0; poll <= STORE_READS.length; poll += 1) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(BOOT_IMPORT_STORE_POLL_MS);
@@ -200,19 +169,11 @@ describe("useOnboardingSessionDiscovery analyzed polling", () => {
       record();
     }
 
-    // The whole point: four distinct readings, in ascending order, every one of
-    // them taken while `stubs.ingest` still reports an unfinished import. A
-    // pre-fix run collapses to [0] — one reading, held for the whole pass.
     expect(collapseRepeats(observed)).toEqual(STORE_READS);
     expect(stubs.ingest?.complete).toBe(false);
   });
 
   it("keeps advancing while the window is unfocused", async () => {
-    // The boot import runs for minutes, which is exactly when a user switches
-    // away. Without `refetchIntervalInBackground` react-query suspends the
-    // interval on an unfocused window and the count freezes again — the ticket's
-    // defect arriving by a second route. jsdom reports itself focused, so the
-    // focus has to be driven explicitly or this case proves nothing.
     focusManager.setFocused(false);
     const { result } = renderHook(() => useOnboardingSessionDiscovery(true), {
       wrapper,
@@ -234,10 +195,6 @@ describe("useOnboardingSessionDiscovery analyzed polling", () => {
   });
 
   it("takes one last read on the settle edge, then stops", async () => {
-    // Clearing a refetch interval issues no fetch of its own, so without the
-    // settle-edge read the step would keep the last POLLED value forever and
-    // render it as a finished measurement. Drive a real running-to-settled
-    // transition: the store's final answer must be the one that survives.
     const { result, rerender } = renderHook(
       () => useOnboardingSessionDiscovery(true),
       { wrapper }
@@ -257,7 +214,6 @@ describe("useOnboardingSessionDiscovery analyzed polling", () => {
     });
     const { discovery } = result.current;
     expect(afterSettle).toBe(duringImport + 1);
-    // No further polling once settled: the edge read is the last one taken.
     expect(usageCalls).toBe(afterSettle);
     expect(discovery.status === "measured" && discovery.sessionsAnalyzed).toBe(
       STORE_READS[1]

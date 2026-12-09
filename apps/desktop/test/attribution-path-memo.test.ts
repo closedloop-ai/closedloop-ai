@@ -1,18 +1,3 @@
-/**
- * @file attribution-path-memo.test.ts
- * @description ISS-5272 — the shared `path → org/repo` memo that stops
- * `git remote get-url origin` being re-spawned once per session cwd per call
- * site.
- *
- * FIXTURE RULE (v4 C7): `resolveSessionAttributionAsync` consults the caller's
- * own `attributionByCwd` FIRST and short-circuits before the shared memo, so
- * every memo/TTL assertion here builds a FRESH per-call cache. A suite that
- * reuses one cache measures the per-call map and proves nothing about the memo.
- *
- * Spawns are counted end-to-end, not mocked: the git binary is overridden with a
- * shim that appends to a counter file and then execs the real git, so the count
- * is what the production code path actually executed.
- */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -54,7 +39,6 @@ const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], {
   encoding: "utf8",
 }).trim();
 
-/** A loader that records its calls and answers from a scripted queue. */
 function scriptedLoader(outcomes: RepoFullNameOutcome[]): {
   load: (repoPath: string) => Promise<RepoFullNameOutcome>;
   calls: string[];
@@ -85,16 +69,8 @@ const spawnFailed: RepoFullNameOutcome = {
   repoFullName: null,
 };
 
-/** Rejection message thrown by the poisoned-in-flight loader below. */
 const GIT_EXPLODED_PATTERN = /git exploded/;
 
-/**
- * Let every pending microtask run. The spawn gate awaits its permit acquire
- * before invoking the load, so a load launched in this turn is DISPATCHED one
- * microtask later. `setImmediate` fires after the microtask queue drains, so a
- * single flush is enough for a whole fan-out. Only counts of ALREADY-launched
- * work are read after a flush; nothing here waits on a load to settle.
- */
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);
@@ -125,8 +101,6 @@ test("ISS-5272: two separate per-call caches resolving the same path spawn git e
       worktree,
       emptyAttributionCache()
     );
-    // A SECOND, independent per-call cache — the production shape, where every
-    // call site builds its own resolver cache.
     const second = await resolveSessionAttributionAsync(
       worktree,
       emptyAttributionCache()
@@ -186,17 +160,12 @@ test("ISS-5272: overlapping resolutions of one key collapse to a single load", a
     });
   };
 
-  // Launched together, BEFORE any resolves — the sequential case passes with no
-  // single-flight code at all, so overlap is the property under test.
   const inFlight = [
     resolveAttributionRepoFullName("/repo/single-flight", 1000, load),
     resolveAttributionRepoFullName("/repo/single-flight", 1000, load),
     resolveAttributionRepoFullName("/repo/single-flight", 1000, load),
     resolveAttributionRepoFullName("/repo/single-flight", 1000, load),
   ];
-  // All four were launched before ANY load settled (the deferred below is what
-  // settles them), so this stays a genuine overlap test — the flush only lets
-  // the gate dispatch, it does not let a resolution complete.
   await flushMicrotasks();
   assert.equal(
     calls.length,
@@ -293,8 +262,6 @@ test("ISS-5272 (C2): the classifier separates git's own non-zero exit from a fai
       "git ran and exited non-zero: a definitive no-origin answer"
     );
 
-    // A directory passes the X_OK probe the override resolver runs, but execing
-    // it fails with EACCES — a spawn that never produced an answer.
     configureBinaryPathsResolver(() => ({ git: dir }));
     const unspawnable = await resolveRepoFullNameOutcomeAsync(notARepo);
     assert.equal(
@@ -402,12 +369,10 @@ test("ISS-5272 (C1): the memo evicts LRU at MAX_ENTRIES instead of full-flushing
   }
   assert.equal(calls.length, ATTRIBUTION_MEMO_MAX_ENTRIES);
 
-  // Touch a recent key so it is provably NOT the eviction victim.
   const recent = `/repo/entry-${ATTRIBUTION_MEMO_MAX_ENTRIES - 1}`;
   const touched = await resolveAttributionRepoFullName(recent, now, load);
   assert.equal(touched.source, AttributionRepoSource.Memo);
 
-  // One more miss pushes past the cap.
   await resolveAttributionRepoFullName("/repo/overflow", now, load);
   assert.equal(calls.length, ATTRIBUTION_MEMO_MAX_ENTRIES + 1);
 
@@ -478,9 +443,6 @@ test("ISS-5272 (M2): the dedicated gate caps spawns at 8 and never touches the s
       resolveAttributionRepoFullName(`/repo/gated-${i}`, 1000, load)
     );
   }
-  // The gate acquires permits synchronously, so the PEAK is observable right
-  // here — no polling, no timing. Dispatch is not: the gate awaits its acquire,
-  // so the loads themselves start a microtask later.
   assert.equal(
     readAttributionSpawnGateActive(),
     ATTRIBUTION_SPAWN_CONCURRENCY,
@@ -498,8 +460,6 @@ test("ISS-5272 (M2): the dedicated gate caps spawns at 8 and never touches the s
     "the process-wide cold-read singleton is not consumed by attribution spawns"
   );
 
-  // Settle them one at a time; each release admits exactly one queued waiter,
-  // so the cap holds for the whole drain rather than only at the peak.
   let drained = 0;
   while (drained < launched) {
     assert.ok(

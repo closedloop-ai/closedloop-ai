@@ -15,12 +15,16 @@ const HIDDEN = /(?:^|\s)sr-only(?:\s|$)/;
 
 export function transformTrustedLabels(code, filename, options = {}) {
   const file = filename.split("?")[0];
+  const root = options.root ?? ROOT;
   if (
-    !(SOURCE.test(file) && (options.includeTests || isProductLabelSource(file)))
+    !(
+      SOURCE.test(file) &&
+      (options.includeTests || isProductLabelSource(file, root))
+    )
   ) {
     return { code, dependencies: [] };
   }
-  const resolver = sourceResolver(options.root ?? ROOT);
+  const resolver = sourceResolver(root);
   const source = resolver.source(file, code);
   const insertions = [];
   function attribute(opening, name) {
@@ -50,7 +54,6 @@ export function transformTrustedLabels(code, filename, options = {}) {
       if (hiddenElement(opening, accessible)) {
         return [""];
       }
-      // A nested action owns its own provenance; a parent never authorizes it.
       if (ACTION.test(opening.tagName.getText()) && node !== current) {
         return null;
       }

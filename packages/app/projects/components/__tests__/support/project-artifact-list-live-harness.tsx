@@ -6,6 +6,8 @@ import {
 import { IssueStatus } from "@repo/api/src/types/document";
 import { ProjectStatus } from "@repo/api/src/types/project";
 import type { ProjectTreeDetailsResponse } from "@repo/api/src/types/project-tree";
+import type { User } from "@repo/api/src/types/user";
+import { ProjectNavOriginProvider } from "@repo/app/projects/hooks/use-project-nav-origin";
 import {
   createMemoryNavigation,
   type MemoryNavigation,
@@ -15,24 +17,22 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { type Mock, vi } from "vitest";
+import type { ArtifactListRememberedViewOptions } from "../../../../shared/components/generic-artifact-surface/preview/components/artifact-list-remembered-view";
 import type { GenericArtifactListView } from "../../../../shared/components/generic-artifact-surface/preview/components/artifact-shells";
-import type * as StatusBoardModule from "../../../../shared/components/generic-artifact-surface/preview/components/artifact-status-board";
 import { FeatureFlagAdapterProvider } from "../../../../shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "../../../../shared/feature-flags/static-feature-flag-adapter";
-import { PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY } from "../../../../shared/lib/feature-flags";
+import { ownRecordKey } from "../../../../shared/remembered-view/remembered-view-record-key";
+import { projectArtifactRememberedView } from "../../../lib/project-artifact-remembered-view";
 import { ProjectArtifactList } from "../../project-artifact-list";
 
 export type ListViewProps = ComponentProps<typeof GenericArtifactListView>;
-export type BoardProps = ComponentProps<
-  typeof StatusBoardModule.ArtifactStatusBoard
->;
 
 type ProjectArtifactListMocks = {
   applyTag: Mock;
-  board: Mock;
   capability: Mock;
   costs: Mock;
   create: Mock;
+  currentUser: { id: string; firstName: string; lastName: string } | undefined;
   deleteDocuments: Mock;
   customFields: {
     columns: readonly never[];
@@ -40,15 +40,14 @@ type ProjectArtifactListMocks = {
     renderDialog: () => null;
   };
   favoriteArtifactIds: string[];
-  flagEnabled: boolean;
-  hierarchyTransaction: Mock;
   matches: Mock;
   mergeDocuments: Mock;
-  portableSurfaceEnabled: boolean;
+  metadataRead: Mock;
   metadata: {
     peopleByArtifactId: Map<string, never>;
     peopleReads: {
       branches: { isLoading: boolean };
+      deployments: { isLoading: boolean };
       documents: { isLoading: boolean };
       sessions: { isLoading: boolean };
     };
@@ -61,27 +60,36 @@ type ProjectArtifactListMocks = {
   portableBoard: Mock;
   realView: boolean;
   removeTag: Mock;
+  rosterUniverses: ArtifactListRememberedViewOptions["universes"];
+  organizationUsers: Pick<
+    User,
+    "avatarUrl" | "email" | "firstName" | "id" | "lastName"
+  >[];
   update: Mock;
+  updateAsync: Mock;
+  viewStateKey: string | null;
   view: Mock<(props: ListViewProps) => void>;
 };
 
 const mocks: ProjectArtifactListMocks = vi.hoisted(() => ({
   favoriteArtifactIds: [],
-  flagEnabled: false,
-  portableSurfaceEnabled: false,
+  metadataRead: vi.fn(),
   capability: vi.fn(),
   placement: vi.fn(),
-  hierarchyTransaction: vi.fn(),
   applyTag: vi.fn(),
   removeTag: vi.fn(),
+  rosterUniverses: undefined,
+  organizationUsers: [],
   update: vi.fn(),
+  updateAsync: vi.fn(() => Promise.resolve()),
+  viewStateKey: null,
   create: vi.fn(),
+  currentUser: undefined,
   deleteDocuments: vi.fn(),
   costs: vi.fn(),
   matches: vi.fn(),
   mergeDocuments: vi.fn(),
   view: vi.fn<(props: ListViewProps) => void>(),
-  board: vi.fn(),
   portableBoard: vi.fn(),
   realView: false,
   customFields: {
@@ -93,6 +101,7 @@ const mocks: ProjectArtifactListMocks = vi.hoisted(() => ({
     peopleByArtifactId: new Map<string, never>(),
     peopleReads: {
       branches: { isLoading: false },
+      deployments: { isLoading: false },
       documents: { isLoading: false },
       sessions: { isLoading: false },
     },
@@ -105,20 +114,15 @@ export function projectArtifactListMocks(): typeof mocks {
 }
 
 vi.mock(
-  "../../../../shared/feature-flags/use-manual-artifact-ordering",
+  "../../../../artifacts/hooks/use-artifact-list-roster-universes",
   () => ({
-    useManualArtifactOrderingEnabled: () => mocks.flagEnabled,
+    useArtifactListRosterUniverses: () => mocks.rosterUniverses,
   })
 );
 vi.mock("../../../hooks/use-artifact-placement", () => ({
   useArtifactPlacement: () => ({ mutateAsync: mocks.placement }),
   useArtifactPlacementCapability: (projectId: string) =>
     mocks.capability(projectId),
-}));
-vi.mock("../../../hooks/use-project-hierarchy-transaction", () => ({
-  useProjectHierarchyTransaction: () => ({
-    mutateAsync: mocks.hierarchyTransaction,
-  }),
 }));
 vi.mock("../../../../tags/hooks/use-tags", () => ({
   useApplyTag: () => ({ mutateAsync: mocks.applyTag }),
@@ -143,19 +147,6 @@ vi.mock(
     };
   }
 );
-vi.mock(
-  "../../../../shared/components/generic-artifact-surface/preview/components/artifact-status-board",
-  async (importOriginal) => {
-    const actual = await importOriginal<typeof StatusBoardModule>();
-    return {
-      ...actual,
-      ArtifactStatusBoard: (props: BoardProps) => {
-        mocks.board(props);
-        return <actual.ArtifactStatusBoard {...props} />;
-      },
-    };
-  }
-);
 vi.mock("../../project-artifact-list-board", () => ({
   ProjectArtifactListBoard: (props: unknown) => {
     mocks.portableBoard(props);
@@ -163,6 +154,8 @@ vi.mock("../../project-artifact-list-board", () => ({
   },
 }));
 vi.mock("../../../../documents/hooks/use-documents", () => ({
+  useBatchUpdatePriority: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  useBatchUpdateStatus: () => ({ isPending: false, mutateAsync: vi.fn() }),
   useBatchDeleteDocuments: () => ({
     isPending: false,
     mutateAsync: mocks.deleteDocuments,
@@ -172,7 +165,10 @@ vi.mock("../../../../documents/hooks/use-documents", () => ({
     isPending: false,
     mutateAsync: mocks.mergeDocuments,
   }),
-  useUpdateDocument: () => ({ mutate: mocks.update }),
+  useUpdateDocument: () => ({
+    mutate: mocks.update,
+    mutateAsync: mocks.updateAsync,
+  }),
 }));
 vi.mock("../../../../documents/hooks/use-artifact-favorites", () => ({
   useFavoriteArtifacts: () => ({
@@ -184,7 +180,11 @@ vi.mock("../../../../documents/components/favorite-button", () => ({
   FavoriteButton: () => null,
 }));
 vi.mock("../../../../users/hooks/use-users", () => ({
-  useCurrentUser: () => ({ data: undefined }),
+  useCurrentUser: () => ({ data: mocks.currentUser }),
+  useOrganizationUsers: () => ({
+    data: mocks.organizationUsers,
+    isLoading: false,
+  }),
 }));
 vi.mock("../../../../teams/hooks/use-team-members", () => ({
   useTeamMembers: () => ({ members: [] }),
@@ -193,7 +193,7 @@ vi.mock("../../../hooks/use-projects", () => ({
   useProjectsByTeam: () => ({ data: [] }),
 }));
 vi.mock("../../../hooks/use-project-artifact-view-state-key", () => ({
-  useProjectArtifactViewStateKey: () => null,
+  useProjectArtifactViewStateKey: () => mocks.viewStateKey,
 }));
 vi.mock(
   "../../../../documents/components/documents-prototype-custom-fields",
@@ -209,8 +209,18 @@ vi.mock("../../../../documents/hooks/use-related-sessions", () => ({
 vi.mock("../../../../documents/hooks/use-documents-costs", () => ({
   useDocumentsCosts: mocks.costs,
 }));
+vi.mock("../../../../documents/hooks/use-documents-summary", () => ({
+  useDocumentsSummary: () => ({
+    data: undefined,
+    isError: false,
+    isLoading: false,
+  }),
+}));
 vi.mock("../../../hooks/use-project-artifact-list-metadata", () => ({
-  useProjectArtifactListMetadata: () => mocks.metadata,
+  useProjectArtifactListMetadata: (input: unknown) => {
+    mocks.metadataRead(input);
+    return mocks.metadata;
+  },
 }));
 
 export const projectId = "11111111-1111-4111-8111-111111111111";
@@ -275,12 +285,49 @@ export const tree: ProjectTreeDetailsResponse = {
   hierarchyRevision: "hierarchy-from-rendered-tree",
 };
 
+export const OWNER_ID = "019ef509-5774-7618-922c-753000d5f079";
+export const OWNER_CHIP = "Owner: Cosimo Corrigan";
+
+export const ownedTree: ProjectTreeDetailsResponse = {
+  ...tree,
+  nodes: [
+    {
+      root: {
+        ...artifact(firstId, "Owned issue"),
+        assigneeId: OWNER_ID,
+        assignee: {
+          avatarUrl: null,
+          email: "cosimo@example.com",
+          firstName: "Cosimo",
+          id: OWNER_ID,
+          lastName: "Corrigan",
+        },
+      },
+      children: [],
+    },
+    {
+      root: {
+        ...artifact(secondId, "Unowned PRD"),
+        subtype: ArtifactSubtype.Prd,
+      },
+      children: [],
+    },
+  ],
+};
+
 export function mountProjectArtifactList(
   query = "group=none",
   source: ProjectTreeDetailsResponse = tree,
   category: ComponentProps<typeof ProjectArtifactList>["category"] = "all",
   createNavigation: (initialPath: string) => MemoryNavigation = (initialPath) =>
-    createMemoryNavigation({ initialPath, orgSlug: "org" })
+    createMemoryNavigation({ initialPath, orgSlug: "org" }),
+  enabledFlags: readonly string[] = [],
+  read: Partial<
+    Pick<
+      ComponentProps<typeof ProjectArtifactList>,
+      "failed" | "onRetry" | "rootContinuation"
+    >
+  > = {}
 ) {
   const navigation = createNavigation(
     `/teams/team/projects/${projectId}?${query}`
@@ -288,34 +335,36 @@ export function mountProjectArtifactList(
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const ui = () => (
+  const ui = (currentCategory: typeof category) => (
     <FeatureFlagAdapterProvider
-      adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: mocks.portableSurfaceEnabled
-          ? [PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY]
-          : [],
-      })}
+      adapter={createStaticFeatureFlagAdapter({ enabledFlags })}
     >
       <QueryClientProvider client={queryClient}>
         <NavigationProvider adapter={navigation.adapter}>
-          <ProjectArtifactList
-            category={category}
-            failed={false}
-            loading={false}
-            onRefresh={async () => tree}
-            onRequestCreate={() => undefined}
-            onRetry={() => undefined}
-            project={project}
-            teamId="team"
-            tree={source}
-          />
+          <ProjectNavOriginProvider projectId={projectId} teamId="team">
+            <ProjectArtifactList
+              category={currentCategory}
+              failed={read.failed ?? false}
+              loading={false}
+              onRefresh={async () => tree}
+              onRequestCreate={() => undefined}
+              onRetry={read.onRetry ?? (() => undefined)}
+              project={project}
+              rootContinuation={read.rootContinuation}
+              teamId="team"
+              tree={source}
+            />
+          </ProjectNavOriginProvider>
         </NavigationProvider>
       </QueryClientProvider>
     </FeatureFlagAdapterProvider>
   );
-  const mounted = render(ui());
-  // Re-renders the same tree, for a flag that resolves after mount.
-  return Object.assign(navigation, { rerender: () => mounted.rerender(ui()) });
+  const mounted = render(ui(category));
+  return Object.assign(navigation, {
+    rerender: (nextCategory: typeof category = category) =>
+      mounted.rerender(ui(nextCategory)),
+    unmount: mounted.unmount,
+  });
 }
 
 export function currentProjectArtifactListView(): ListViewProps {
@@ -329,14 +378,17 @@ export function currentProjectArtifactListView(): ListViewProps {
 export function resetProjectArtifactListMocks() {
   vi.clearAllMocks();
   mocks.favoriteArtifactIds = [];
-  mocks.flagEnabled = false;
-  mocks.portableSurfaceEnabled = false;
+  mocks.currentUser = undefined;
   mocks.capability.mockReturnValue(true);
   mocks.realView = false;
+  mocks.rosterUniverses = undefined;
+  mocks.organizationUsers = [];
+  mocks.viewStateKey = null;
   mocks.placement.mockResolvedValue({ placed: true });
-  mocks.hierarchyTransaction.mockResolvedValue({ changedArtifactIds: [] });
   mocks.applyTag.mockResolvedValue({ applied: true });
-  mocks.deleteDocuments.mockResolvedValue({ failedIds: [] });
+  mocks.deleteDocuments.mockImplementation((ids: string[]) =>
+    Promise.resolve({ deletedIds: ids, failedIds: [] })
+  );
   mocks.mergeDocuments.mockResolvedValue({});
   mocks.removeTag.mockResolvedValue({ removed: true });
   mocks.matches.mockReturnValue({
@@ -349,4 +401,15 @@ export function resetProjectArtifactListMocks() {
     isLoading: false,
     isError: false,
   });
+}
+
+export function showCompletedProjectArtifacts(
+  viewStateKey = "test:project-artifacts"
+) {
+  mocks.viewStateKey = viewStateKey;
+  const remembered = projectArtifactRememberedView("team", projectId);
+  globalThis.localStorage.setItem(
+    ownRecordKey(`${remembered.declaration.keyPrefix}${remembered.key}`),
+    JSON.stringify({ hideCompleted: false })
+  );
 }

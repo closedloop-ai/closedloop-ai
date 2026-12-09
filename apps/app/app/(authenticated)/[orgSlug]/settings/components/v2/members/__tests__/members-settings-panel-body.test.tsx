@@ -9,9 +9,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/auth/client", () => ({
-  // Renders an `h1` because the real embed does — that is the whole reason the
-  // panel wraps it in ThirdPartyHeadingScope, and a mock without one would let
-  // the heading test pass with the scope deleted.
   OrganizationProfile: (props: Record<string, unknown>) => {
     mocks.OrganizationProfile(props);
     return (
@@ -51,11 +48,6 @@ function loadedWithOrganization() {
   });
 }
 
-/**
- * The source read is primed with the answer every deployment but a seeded vibe
- * preview gives (`clerk`), so the embed renders on the first frame. `null`
- * leaves the read to the stubbed HTTP client.
- */
 function renderBody(
   intent: SettingsPanelIntent = SettingsPanelIntent.View,
   source: OrganizationMembersSource | null = OrganizationMembersSource.Clerk
@@ -79,9 +71,6 @@ beforeEach(() => {
 
 describe("MembersSettingsPanelBody", () => {
   it("renders the loading skeleton, never an empty roster, while Clerk loads", () => {
-    // A read that has not finished has not earned the claim "nobody is in this
-    // workspace". Loading and a genuinely empty organization are different
-    // facts and must not render the same.
     mocks.useOrganization.mockReturnValue({
       isLoaded: false,
       organization: undefined,
@@ -136,17 +125,6 @@ describe("MembersSettingsPanelBody", () => {
   });
 
   it("seeds that fragment without pushing a history entry, and still signals Clerk", () => {
-    // `window.location.hash = …` pushes a session-history entry, so one Back
-    // with the panel still mounted empties the fragment, Clerk's `HashRouter`
-    // re-reads it, finds no route and falls to its index (Organization
-    // General). Nothing in `apps/app` listens for `popstate` to recover that,
-    // so the seed must not create the entry — while still delivering the
-    // `hashchange` the assignment was really being used for, which is what the
-    // embed re-reads on.
-    //
-    // The route is spelled out rather than imported: an assertion against the
-    // module's own constant holds whatever that constant says and survives its
-    // mutation.
     loadedWithOrganization();
     const heard: HashChangeEvent[] = [];
     const onHashChange = (event: Event) => {
@@ -170,11 +148,6 @@ describe("MembersSettingsPanelBody", () => {
   });
 
   it("still mounts the embed and writes that fragment for the invite intent", () => {
-    // The required fallback. Clerk 1.6.5 routes no invitations page — it is a
-    // tab inside the members page — so `intent=invite` cannot open it, and the
-    // panel must not render nothing or throw. WHICH view Clerk then opens is
-    // not observable here: the mock ignores every prop and the fragment. What
-    // is pinned is that the embed mounts and the fragment is the members route.
     loadedWithOrganization();
 
     renderBody(SettingsPanelIntent.Invite);
@@ -184,11 +157,6 @@ describe("MembersSettingsPanelBody", () => {
   });
 
   it("leaves the shell's ?panel= and intent= deep link intact", () => {
-    // MANDATORY because the resolved routing mode is `hash`. The Settings v2
-    // shell is a Dialog that owns `?panel=` and `intent=`; seeding the embed
-    // through anything that rewrites the URL rather than the fragment — a
-    // router navigation, a location.href assignment — would drop them and the
-    // shell would lose the panel it was opened on.
     loadedWithOrganization();
 
     renderBody(SettingsPanelIntent.Invite);
@@ -200,14 +168,6 @@ describe("MembersSettingsPanelBody", () => {
   });
 
   it("does not drag a user back to the roster after an inner Clerk navigation", () => {
-    // The embed writes its own fragment as the user moves through it. Re-seeding
-    // on a later render would undo that navigation under them.
-    //
-    // The rerender CHANGES `intent` deliberately. The seeding effect is keyed on
-    // `[intent, isLoaded, embedOrganization]`, and the organization mock returns one
-    // stable object, so a rerender with the same intent leaves the effect unrun
-    // — and this test would then stay green with the `#/` guard deleted, which
-    // is the exact mutation it exists to catch.
     loadedWithOrganization();
     const { rerender } = renderBody();
 
@@ -218,11 +178,6 @@ describe("MembersSettingsPanelBody", () => {
   });
 
   it("re-seeds the roster on a later open, not the last view left inside the embed", () => {
-    // The shell's overlay dismiss performs no navigation, so whatever fragment
-    // the embed last wrote is still on the URL when the panel is opened again —
-    // and the seed suppresses itself for a `#/…` fragment, which would open the
-    // Members panel on Billing. The panel clears the fragment it owns on the way
-    // out; deleting that cleanup fails both halves of this test.
     loadedWithOrganization();
     const { unmount } = renderBody();
     window.location.hash = "#/organization-billing";
@@ -248,11 +203,6 @@ describe("MembersSettingsPanelBody", () => {
   });
 
   it("demotes the h1 Clerk injects, so the page keeps one top-level heading", () => {
-    // WCAG 2.2 SC 1.3.1. The h1 elements stay in the markup by design — they
-    // belong to Clerk's React tree — so what is asserted is what assistive
-    // technology computes: an explicit role plus aria-level below the page's
-    // own h1. `pnpm check:source-gates` catches this class of regression, and
-    // caught exactly it on #6647.
     loadedWithOrganization();
 
     renderBody();
@@ -301,11 +251,6 @@ const SEEDED_ROSTER = [
 const SOURCE_READ = "/organizations/members?limit=1";
 const ROSTER_READ = "/organizations/members?limit=100&offset=0";
 
-/**
- * Answers the one-row source read with a page carrying `source` (`undefined`:
- * an API from before the field) or an error, and the roster read with the
- * seeded page.
- */
 function answerApi(source: OrganizationMembersSource | undefined | Error) {
   mocks.apiGet.mockImplementation((path: string) => {
     if (path !== SOURCE_READ) {
@@ -336,10 +281,6 @@ function rowFor(name: string): HTMLElement {
   return row;
 }
 
-// ISS-12135: a seeded Vercel vibe preview binds the person's real Clerk
-// organization, so the embed would list their real coworkers. A read that
-// lists nobody says where the roster comes from, and the panel follows it
-// without guessing; only `seeded` reads the roster.
 describe("MembersSettingsPanelBody by the roster read's source", () => {
   it("lists the seeded people read-only when the source is seeded", async () => {
     loadedWithOrganization();

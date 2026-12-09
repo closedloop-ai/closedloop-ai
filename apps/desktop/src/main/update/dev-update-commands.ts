@@ -10,17 +10,12 @@ import { gatewayLog } from "../logging/gateway-logger.js";
 
 const execFileAsync = promisify(execFile);
 
-/** The unpackaged (git checkout) update probe result. */
 export type DevUpdateCheckResult = {
   updateAvailable: boolean;
   currentHash: string;
   remoteHash: string;
 };
 
-/**
- * Dev-mode (unpackaged) update check: is `origin/main` ahead of the commit this
- * build was made from? Packaged builds use electron-updater instead.
- */
 export async function checkForDevUpdate(
   repoRoot: string
 ): Promise<DevUpdateCheckResult> {
@@ -44,10 +39,6 @@ export async function checkForDevUpdate(
   };
 }
 
-/**
- * Dev-mode apply: rebase onto origin/main, rebuild the desktop bundle, and
- * relaunch into it. Only reachable from an unpackaged checkout.
- */
 export async function applyDevUpdate(repoRoot: string): Promise<void> {
   await execFileAsync(
     await getResolvedGitPathAsync(),
@@ -61,14 +52,6 @@ export async function applyDevUpdate(repoRoot: string): Promise<void> {
   app.exit(0);
 }
 
-/**
- * The desktop `build` script deletes `dist` before it writes anything, so a
- * later step failing left the checkout with no entry for the next `electron .`
- * to resolve: the running app survived, and the user's next launch hit
- * Electron's "Error launching app" with no way back short of a successful build
- * (ISS-12479). The previous bundle is moved aside first and put back on any
- * failure, so the rebase lands and the checkout stays launchable.
- */
 async function rebuildKeepingCheckoutLaunchable(
   repoRoot: string
 ): Promise<void> {
@@ -96,11 +79,6 @@ async function runDesktopBuild(repoRoot: string, entry: string): Promise<void> {
   }
 }
 
-/**
- * Whether a previous bundle was moved aside. A `rename` failure propagates
- * rather than being absorbed: nothing has been destroyed yet, so refusing the
- * update is the outcome that keeps the checkout launchable.
- */
 async function parkPreviousDist(
   distDir: string,
   parkedDir: string
@@ -112,10 +90,6 @@ async function parkPreviousDist(
   return true;
 }
 
-/**
- * Best-effort: the caller is already rethrowing the build failure, and a
- * restore that itself fails must not replace that diagnosis with its own.
- */
 async function restorePreviousDist(
   distDir: string,
   parkedDir: string,
@@ -135,12 +109,6 @@ async function restorePreviousDist(
   }
 }
 
-/**
- * The only place the failure is recorded. `applyDevUpdate` rejects through the
- * ApplyUpdate IPC handler into `UpdateBanner.handleApply`, whose catch only
- * re-enables the button, so without this line the build stderr reaches no log
- * the next person can grep (ISS-12479).
- */
 function logDevUpdateBuildFailure(
   entry: string,
   parked: boolean,
@@ -153,11 +121,6 @@ function logDevUpdateBuildFailure(
   );
 }
 
-/**
- * `promisify(execFile)` attaches the child's captured `stderr` to the rejection
- * alongside the message, so both are read; a failure thrown by this module
- * carries only a message.
- */
 function failureDetail(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const parsed = EXEC_FILE_FAILURE.safeParse(error);
@@ -165,11 +128,6 @@ function failureDetail(error: unknown): string {
   return stderr.length > 0 ? `${message} | stderr: ${stderr}` : message;
 }
 
-/**
- * The entry the next `electron .` resolves, read from the package the rebase
- * just updated rather than copied here, so moving the entry cannot leave this
- * check watching a path nothing writes.
- */
 async function resolveBuiltEntryPath(repoRoot: string): Promise<string> {
   const manifestPath = path.join(repoRoot, DESKTOP_PACKAGE_DIR, "package.json");
   const manifest = DESKTOP_MANIFEST.parse(
@@ -189,7 +147,6 @@ async function pathExists(target: string): Promise<boolean> {
 
 const DESKTOP_PACKAGE_DIR = "apps/desktop";
 
-/** What the desktop `clean:dist` step removes before the build writes. */
 const DESKTOP_DIST_DIR = "dist";
 
 const PARKED_DIST_SUFFIX = ".pre-dev-update";
@@ -200,14 +157,6 @@ const DESKTOP_MANIFEST = z.object({ main: z.string().min(1) });
 
 const EXEC_FILE_FAILURE = z.object({ stderr: z.string() });
 
-/**
- * The renderer payload for the dev-mode update nudge. Unlike packaged builds
- * there is no download phase: an available update (origin/main ahead of the
- * built commit) is immediately applicable via {@link applyDevUpdate} (git pull
- * --rebase + rebuild + relaunch). We therefore emit the canonical
- * "downloaded"/readyToInstall status so the renderer UpdateBanner shows its
- * Relaunch action right away rather than a passive "available" message.
- */
 export const DEV_UPDATE_READY_STATUS = {
   status: "downloaded",
   updateAvailable: true,

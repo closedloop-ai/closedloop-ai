@@ -18,15 +18,8 @@ const ORGANIZATION_ID = "019ff900-1000-7000-8000-000000000001";
 const BRANCH_ONE = "019ff900-1000-7000-8000-000000000002";
 const BRANCH_TWO = "019ff900-1000-7000-8000-000000000003";
 const PULL_REQUEST_ID = "019ff900-1000-7000-8000-000000000004";
-/**
- * The bind budgets the writer sizes its statements against, derived here
- * independently: three binds per identity beside the org bind for the `OR`
- * read, and the seventeen `BranchActivityAtom` columns per inserted row —
- * thirteen, plus the four ISS-10009 push-evidence columns.
- */
 const IDENTITY_READ_CHUNK = bindParameterChunkSize(3, 1);
 const INSERT_CHUNK = bindParameterChunkSize(17, 0);
-/** Every seventh record of the wide batch is pre-stored, so replays interleave. */
 const PRESTORED_STRIDE = 7;
 
 describe("batched Branch activity persistence", () => {
@@ -61,7 +54,7 @@ describe("batched Branch activity persistence", () => {
     expect(tx.$queryRaw).toHaveBeenCalledOnce();
     expect(tx.branchActivityAtom.findMany).toHaveBeenCalledTimes(2);
     expect(tx.branchActivityAtom.createManyAndReturn).toHaveBeenCalledOnce();
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$executeRaw).toHaveBeenCalledOnce();
     expect(stored).toHaveLength(200);
   });
 
@@ -94,7 +87,6 @@ describe("batched Branch activity persistence", () => {
             : BranchActivityPersistStatus.Inserted,
       }))
     );
-    // One read before the insert and one after, each split per chunk.
     const readChunks = Math.ceil(recordCount / IDENTITY_READ_CHUNK);
     expect(readChunks).toBe(2);
     expect(tx.branchActivityAtom.findMany).toHaveBeenCalledTimes(
@@ -114,11 +106,10 @@ describe("batched Branch activity persistence", () => {
       expect(args.data.length).toBeLessThanOrEqual(INSERT_CHUNK);
     }
     expect(stored).toHaveLength(recordCount);
-    // One aggregate recompute for the one branch; no PR lock on this batch.
-    expect(tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 
-  it("rejects a conflicting identity before any insert or aggregate update", async () => {
+  it("rejects a conflicting identity before any insert", async () => {
     const stored = [
       persistedAtom(BRANCH_ONE, "event-1", {
         occurredAt: new Date("2026-08-12T13:00:00.000Z"),
@@ -134,6 +125,37 @@ describe("batched Branch activity persistence", () => {
     ).resolves.toEqual([{ status: BranchActivityPersistStatus.Conflict }]);
     expect(tx.branchActivityAtom.createManyAndReturn).not.toHaveBeenCalled();
     expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("answers a conflicting record on its own and still writes its siblings (ISS-14462)", async () => {
+    const stored = [
+      persistedAtom(BRANCH_ONE, "event-1", {
+        occurredAt: new Date("2026-08-12T13:00:00.000Z"),
+      }),
+      persistedAtom(BRANCH_TWO, "event-3"),
+    ];
+    const tx = createBatchClient(stored);
+
+    await expect(
+      persistBranchActivityAtomsInTransaction(tx as never, {
+        organizationId: ORGANIZATION_ID,
+        records: [
+          { branchArtifactId: BRANCH_ONE, atom: atom("event-1") },
+          { branchArtifactId: BRANCH_ONE, atom: atom("event-2") },
+          { branchArtifactId: BRANCH_TWO, atom: atom("event-3") },
+        ],
+      })
+    ).resolves.toEqual([
+      { status: BranchActivityPersistStatus.Conflict },
+      { status: BranchActivityPersistStatus.Inserted },
+      { status: BranchActivityPersistStatus.Replayed },
+    ]);
+    expect(stored.map((row) => row.sourceEventId)).toEqual([
+      "event-1",
+      "event-3",
+      "event-2",
+    ]);
+    expect(stored[0].occurredAt).toEqual(new Date("2026-08-12T13:00:00.000Z"));
   });
 
   it("rejects the batch when any branch is outside the organization", async () => {
@@ -239,8 +261,6 @@ function createBatchClient(stored: StoredAtom[]) {
         { id: PULL_REQUEST_ID, branchArtifactId: BRANCH_TWO },
       ]),
     branchActivityAtom: {
-      // Set-keyed rather than `OR.some` per row: the chunking case pushes
-      // ~11k identities through here four times, and a quadratic scan stalls.
       findMany: vi.fn().mockImplementation(({ where }) => {
         const wanted = new Set<string>(
           where.OR.map(

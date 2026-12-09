@@ -15,7 +15,6 @@ type SessionRow = {
   last_activity_at: string;
 };
 
-/** Every third session (by id) has been opened, as a returning user's would. */
 const VIEWED_SESSION_STRIDE = 3;
 const VIEWED_AFTER_ACTIVITY_MS = 5 * 60_000;
 
@@ -24,11 +23,6 @@ export type LocalActivityCounts = {
   readonly transcriptRows: number;
 };
 
-/**
- * The rows a person's own use of Desktop leaves behind, written through the
- * same functions the app calls: sessions opened (`recordThreadViewed`) and the
- * transcript archive lane's fingerprints (`observeTranscriptRef`).
- */
 export async function seedLocalActivity(
   db: SqliteAgentDatabase,
   homes: { claudeHome: string; codexHome: string },
@@ -69,13 +63,6 @@ async function seedViewership(
   return viewed;
 }
 
-/**
- * The archive lane records every transcript it discovers. Each session's main
- * transcript is observed at the path its harness home holds and settled idle,
- * the lane's state for a file with nothing to upload. `prepare` then writes
- * the file there (`writeSeededTranscripts`), shifted onto the store's clock,
- * and drops the row of any session the corpus has no transcript for.
- */
 async function seedTranscriptSyncRows(
   db: SqliteAgentDatabase,
   sessions: readonly SessionRow[],

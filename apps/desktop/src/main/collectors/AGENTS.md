@@ -4,7 +4,7 @@
 
 ## Mental model (the 60-second version)
 
-- A generic **`CollectorManager`** (`engine/collector-manager.ts`) drives **five thin harness collectors** — `claude`, `codex`, `cursor`, `copilot`, `opencode`. Each collector is just: a `home` (path/env resolution) + a `parser` (raw format → `NormalizedSession`) + a small descriptor. All harness-specific logic lives in those two files; the engine is harness-agnostic.
+- A generic **`CollectorManager`** (`engine/collector-manager.ts`) drives **thin harness collectors** — `claude`, `codex`, `cursor`, `copilot`, `opencode`, `grok` (the last only while its PostHog key is on). Each collector is just: a `home` (path/env resolution) + a `parser` (raw format → `NormalizedSession`) + a small descriptor. All harness-specific logic lives in those two files; the engine is harness-agnostic.
 - Every parser emits **one `NormalizedSession`** (contract in `types.ts`) → `importer.importSession` (`database/write-core.ts`) → SQLite rows. `importSession` **consumes the session read-only** — it never mutates it.
 - Ingestion runs as **boot import + a live channel**. The live channel per harness (hooks vs. file-watcher) is chosen by a single source of truth — see below.
 
@@ -16,7 +16,7 @@
 
 ## Per-harness reference
 
-The five-harness capability matrix (source/entrypoint, drop conditions, token
+The per-harness capability matrix (source/entrypoint, drop conditions, token
 strategy, per-harness fills and omissions), the Claude transcript record
 catalogue, and the full `sessions.metadata` key list live in
 [`docs/runbooks/desktop-collector-harness-reference.md`](../../../../../docs/runbooks/desktop-collector-harness-reference.md).
@@ -24,7 +24,7 @@ Read it before adding a harness or wiring a reader to a `NormalizedSession` fiel
 
 ## ⚠️ Traps
 
-- **Codex and OpenCode mutate the session AFTER parse.** `foldCodexDescendants` folds child rollouts' tool-uses/tokens/series into the root and recomputes artifacts; since ISS-4544 `foldOpencodeSubagents` does the same for `parent_id`-linked OpenCode sessions. The remaining fold gaps in both — child `diffStats`, child events/metadata, and the hardcoded `status: "completed"` on a folded child — are tracked in ISS-4649 and are at PARITY between the two, so do not "fix" one lane alone.
+- **Codex, OpenCode and Grok mutate the session AFTER parse.** `foldCodexDescendants` folds child rollouts' tool-uses/tokens/series into the root and recomputes artifacts; since ISS-4544 `foldOpencodeSubagents` does the same for `parent_id`-linked OpenCode sessions, and since ISS-13257 `foldGrokSubagents` for the children a Grok session's `subagents/*/meta.json` names. The remaining fold gaps in all three — child `diffStats`, child events/metadata, and the hardcoded `status: "completed"` on a folded child — are tracked in ISS-4649 and are at PARITY across the lanes, so do not "fix" one lane alone.
 - **A folded root's `tokenSeries` is NOT time-ordered.** Both folds APPEND the child's series after the root's own, so never read `tokenSeries.at(-1)` as "the latest record" (ISS-4649 finding 8; the null-model backfill picks by timestamp in `../database/session-model-backfill.ts`).
 - **OpenCode parent linkage: use `readSessionParentLinks`**, which reports `Linked` / `Legacy` / `Unreadable` separately — never a bare empty-array fallback. It reads on a SECOND, independent SQLite connection, so a transient lock is not a legacy schema, and flattening on one would freeze an un-nested corpus behind the unchanged-DB fingerprint gate (ISS-4649).
 - **The Claude delegation tool is named `Agent` in current transcripts and `Task` in older ones** — accept both when reconstructing the delegation kickoff (ISS-4592).

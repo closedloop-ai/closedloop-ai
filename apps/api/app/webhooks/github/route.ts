@@ -7,6 +7,8 @@ import { verifyWebhookSignature } from "@repo/github";
 import { parseError } from "@repo/observability/error";
 import { log } from "@repo/observability/log";
 import { NextResponse } from "next/server";
+import { githubPullRequestIssueReferencesService } from "@/app/integrations/github/issue-sync/pull-request-issue-references-service";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import type { GitHubWebhookObservationContext } from "@/lib/github/github-webhook-observation";
 import { withRequestCompleted } from "@/lib/observability/with-request-completed";
 import { handleCheckRun } from "./handlers/check-run-handler";
@@ -17,6 +19,8 @@ import {
   type HandledIssueCommentEvent,
   handleIssueComment,
 } from "./handlers/issue-comment-handler";
+import { handleIssues } from "./handlers/issues-handler";
+import { handleProjects } from "./handlers/projects-handler";
 import type { HandledPullRequestEvent } from "./handlers/pull-request-action-application";
 import { handlePullRequest } from "./handlers/pull-request-handler";
 import {
@@ -98,13 +102,12 @@ async function handleGitHubWebhook(request: Request): Promise<Response> {
             branch: prEvent.pull_request.head.ref,
             repoFullName: prEvent.repository.full_name,
           });
+          await enqueuePullRequestIssueReferences(parsedBody);
           return prResponse;
         });
       }
 
       case "check_run":
-        // GitHub App settings (T-7.1) filter delivery to completed events;
-        // handler-level action guard provides defense-in-depth
         return await handleCheckRun(
           parsedBody as CheckRunEvent,
           observationContext
@@ -137,6 +140,17 @@ async function handleGitHubWebhook(request: Request): Promise<Response> {
       case "pull_request_review_thread":
         return await handleGitHubRouteEvent(eventType, parsedBody, () =>
           handlePullRequestReviewThread(parsedBody, observationContext)
+        );
+
+      case "projects_v2":
+      case "projects_v2_item":
+        return await handleGitHubRouteEvent(eventType, parsedBody, () =>
+          handleProjects(parsedBody)
+        );
+
+      case "issues":
+        return await handleGitHubRouteEvent(eventType, parsedBody, () =>
+          handleIssues(parsedBody, observationContext)
         );
 
       case "issue_comment":
@@ -200,9 +214,6 @@ async function handleGitHubRouteEvent(
     outcome,
     provider: "github",
   };
-  // ISS-8450 AC2: a processed delivery is routine success and logs at debug;
-  // ignored and failed deliveries keep info. `api.webhooks.github` still counts
-  // both, because its filter does not pin a status.
   if (outcome === "processed" && !LIFECYCLE_ROUTE_EVENTS.has(eventType)) {
     log.debug("[webhook/github] Completed webhook handling", fields);
   } else {
@@ -211,12 +222,6 @@ async function handleGitHubRouteEvent(
   return response;
 }
 
-// Every handler routed through `handleGitHubRouteEvent` answers with
-// `NextResponse.json(...)`, so the body parse below cannot throw. The type
-// system cannot carry that invariant: `NextResponse`'s body parameter is
-// inferred from the expected type, so a bodyless `new NextResponse(null)`
-// satisfies any annotation a handler declares. `handler-response-json-contract`
-// enforces it instead, and a violation fails there rather than as a 500 here.
 async function readGitHubRouteOutcome(response: Response): Promise<string> {
   if (!response.ok) {
     return "failed_response";
@@ -232,20 +237,24 @@ async function readGitHubRouteOutcome(response: Response): Promise<string> {
   return IGNORED_ROUTE_MESSAGE.test(message) ? "ignored" : "processed";
 }
 
-// Every `ok: true` skip a routed handler answers with. A skip this misses is
-// labelled processed and logged at debug, which hides it (ISS-8450), so a new
-// skip wording belongs here.
 const IGNORED_ROUTE_MESSAGE =
   /\bignor(?:ed|ing)\b|not tracked|no matching|no resolvable|\bskipped\b|\brejected\b|\backnowledged\b/i;
 
-// App install, uninstall, suspend and repository-scope changes are lifecycle
-// transitions, which `apps/api/AGENTS.md` reserves info for. Their handlers
-// answer "... successfully", so they land in the processed arm above and would
-// otherwise drop to debug — leaving no info-level record anywhere that a
-// customer removed the App, because `requireNoRoutineGitHubHandlerInfoLogs`
-// forbids the handlers from carrying one. They are a handful of deliveries a
-// month, so they are not part of the volume ISS-8450 targets.
 const LIFECYCLE_ROUTE_EVENTS: ReadonlySet<string> = new Set([
   "installation",
   "installation_repositories",
 ]);
+
+async function enqueuePullRequestIssueReferences(payload: unknown) {
+  try {
+    const organizationId =
+      await githubPullRequestIssueReferencesService.enqueue(payload);
+    if (organizationId) {
+      scheduleGitHubIssueSync(organizationId);
+    }
+  } catch (error) {
+    log.error("[webhook/github] Issue sync reference enqueue failed", {
+      error: parseError(error),
+    });
+  }
+}

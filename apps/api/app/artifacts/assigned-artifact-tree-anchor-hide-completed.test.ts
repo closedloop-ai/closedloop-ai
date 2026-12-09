@@ -51,17 +51,6 @@ import { branchProductEligibilityService } from "@/app/branches/branch-product-e
 import { branchProviderFallbackService } from "@/app/branches/branch-provider-fallback-service";
 import { assignedArtifactTreeService } from "./assigned-artifact-tree-service";
 
-/**
- * ISS-10471: hide-completed, a CASE over three status vocabularies rather than a
- * value list, which is why it is filed apart from the other facets.
- *
- * The asymmetry is the whole risk: an issue hides on its terminal statuses
- * while a document hides only on EXECUTED/OBSOLETE, because an APPROVED
- * document still awaits execution. Reaching for the domain-wide
- * `TERMINAL_DOCUMENT_STATUSES` — what every blocker check uses — deletes
- * approved work from the board.
- */
-
 describe("assignedArtifactTreeService hide-completed facet", () => {
   let harness: AssignedTreeHarness;
 
@@ -93,17 +82,14 @@ describe("assignedArtifactTreeService hide-completed facet", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      { hideCompletedItems: true }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        { hideCompletedItems: true }
+      );
 
-    // `a.subtype` is nullable, so the issue arm's `a.subtype::text IN (...)`
-    // evaluates NULL rather than false and the CASE falls through to the
-    // document arm. Two reviewers split on whether that was correct or merely
-    // untested — it is correct, and nothing asserted it until now.
     expect(collectArtifactIds(result)).toEqual([ROOT_ID]);
   });
 
@@ -124,17 +110,14 @@ describe("assignedArtifactTreeService hide-completed facet", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      { hideCompletedItems: true }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        { hideCompletedItems: true }
+      );
 
-    // THE case this facet exists to get right. `APPROVED` is in the domain-wide
-    // `TERMINAL_DOCUMENT_STATUSES` that every blocker check uses, so the natural
-    // server implementation deletes approved work from the board. An approved
-    // document still awaits execution and must stay.
     expect(collectArtifactIds(result)).toEqual([ROOT_ID]);
     expect(anchorHideCompleted(harness.anchorCall())?.document).not.toContain(
       DocumentStatus.Approved
@@ -158,16 +141,14 @@ describe("assignedArtifactTreeService hide-completed facet", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      { hideCompletedItems: true }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        { hideCompletedItems: true }
+      );
 
-    // Same status, two subtypes, opposite outcomes — which is the asymmetry. A
-    // single shared status list for both arms passes every other case here and
-    // fails only this one.
     expect(collectArtifactIds(result)).toEqual([ROOT_ID]);
   });
 
@@ -183,23 +164,21 @@ describe("assignedArtifactTreeService hide-completed facet", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      { hideCompletedItems: true }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        { hideCompletedItems: true }
+      );
 
-    // `normalizeArtifactRowSubtype` folds the input-only alias to FEATURE on
-    // read, so the client would judge this row as an issue. The query must
-    // agree, or the same row is completed on one side and not the other.
     expect(collectArtifactIds(result)).toEqual([]);
   });
 
   it("binds each vocabulary to its own arm", async () => {
     harness.seedGraph([], []);
 
-    await assignedArtifactTreeService.getAssignedArtifactTree(
+    await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
       ASSIGNEE_ID,
       ORGANIZATION_ID,
       VIEWER_USER_ID,
@@ -209,15 +188,10 @@ describe("assignedArtifactTreeService hide-completed facet", () => {
     const emitted = anchorHideCompleted(harness.anchorCall());
     expect(emitted?.issue).toEqual([...HIDE_COMPLETED_ISSUE_STATUSES]);
     expect(emitted?.document).toEqual([...HIDE_COMPLETED_DOCUMENT_STATUSES]);
-    // The issue arm must route BOTH spellings, because the read normalizer
-    // folds one into the other.
     expect(emitted?.issueSubtypes).toEqual([
       ArtifactSubtype.FEATURE,
       ArtifactSubtype.ISSUE,
     ]);
-    // Negated: the facet drops completed work. Without the `NOT` it would keep
-    // only completed work, which no row-level assertion over one fixture can
-    // tell apart from a correct filter over a different fixture.
     expect(emitted?.negated).toBe(true);
   });
 
@@ -234,16 +208,14 @@ describe("assignedArtifactTreeService hide-completed facet", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      { hideCompletedItems: true }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        { hideCompletedItems: true }
+      );
 
-    // `ELSE false`. The client's row-kind switch has no arm for a deployment
-    // either, so hiding one would be the query deciding something no one did —
-    // and its status happens to read DONE, which is the tempting wrong answer.
     expect(collectArtifactIds(result)).toEqual([DEPLOYMENT_ID]);
   });
 
@@ -259,12 +231,13 @@ describe("assignedArtifactTreeService hide-completed facet", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      { hideCompletedItems: false }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        { hideCompletedItems: false }
+      );
 
     expect(anchorHideCompleted(harness.anchorCall())).toBeNull();
     expect(collectArtifactIds(result)).toEqual([ROOT_ID]);

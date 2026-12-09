@@ -1,15 +1,5 @@
-/**
- * @file page-unavailable-monitoring.test.tsx
- * @description ISS-9725: a failed web Branches list read reaching the client
- * monitoring path, driven through the REAL page rather than the hook alone.
- *
- * The sibling `page-empty-state-semantics.test.tsx` proves the page SAYS the
- * right thing about a failed read. That is not the same as anyone outside the
- * browser hearing about it: before this, `isError` went to the screen and
- * nowhere else. So each case here asserts what arrived at the installed sink,
- * and pairs every silence with the same sink in the state that does emit.
- */
 import { ListEmptyReason } from "@repo/api/src/list-empty-state";
+import type { BranchQueryFilters } from "@repo/api/src/types/branch";
 import {
   DEFAULT_BRANCH_SORT_DIR,
   DEFAULT_BRANCH_SORT_KEY,
@@ -40,33 +30,37 @@ const {
   headerMock,
   navigationReplaceMock,
   searchParamsMock,
-  useBranchCohortAnalyticsMock,
   useBranchesPageDataMock,
 } = vi.hoisted(() => ({
   apiPostMock: vi.fn(),
   headerMock: vi.fn(),
   navigationReplaceMock: vi.fn(),
   searchParamsMock: vi.fn(),
-  useBranchCohortAnalyticsMock: vi.fn(),
   useBranchesPageDataMock: vi.fn(),
 }));
-const { cohortRefetchMock, invalidateQueriesMock } = vi.hoisted(() => ({
-  cohortRefetchMock: vi.fn(),
+const { invalidateQueriesMock } = vi.hoisted(() => ({
   invalidateQueriesMock: vi.fn(),
 }));
 vi.mock("@datadog/browser-rum", () => ({
   datadogRum: { setViewContextProperty: vi.fn() },
 }));
 
+vi.mock("@repo/app/branches/hooks/use-update-branch-priority", () => ({
+  useUpdateBranchPriority: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("@repo/app/branches/hooks/use-branches", () => ({
   branchesKeys: {
     all: ["branches"],
     analyticsRoot: () => ["branches", "analytics"],
-    cohortAnalyticsRoot: () => ["branches", "cohort-analytics"],
-    pageDataRoot: () => ["branches", "page-data"],
   },
-  useBranchCohortAnalytics: useBranchCohortAnalyticsMock,
   useBranchesPageData: useBranchesPageDataMock,
+}));
+
+vi.mock("@repo/app/branches/hooks/use-branches-server-groups", () => ({
+  useBranchesServerGroups: () => ({
+    isPending: false,
+    serverGroups: undefined,
+  }),
 }));
 
 vi.mock("@repo/navigation/link", () => ({
@@ -89,6 +83,14 @@ vi.mock("@repo/navigation/use-navigation", () => ({
 
 vi.mock("@repo/navigation/use-path", () => ({
   usePath: () => "/acme/branches",
+}));
+
+vi.mock("@repo/navigation/provider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/navigation/provider")>()),
+  useNavigationAdapterOptional: () => ({
+    usePathValue: () => "/acme/branches",
+    useSearchParamsSnapshot: () => searchParamsMock(),
+  }),
 }));
 
 vi.mock("@repo/app/shared/api/use-api-client", () => {
@@ -135,11 +137,7 @@ const ROWS = [
   makeBranchRow({ branchName: "feature/a", id: "branch-a", owner: ADA }),
   makeBranchRow({ branchName: "feature/b", id: "branch-b", owner: ADA }),
 ];
-/** The key `useBranchViewState("branches:web", true)` restores from. An
- * unbounded window is what makes the empty org reachable as `true_zero` rather
- * than as a date-narrowed `filtered`. */
 const BRANCH_SAVED_VIEW_KEY = "branches:saved-view:branches:web:approved";
-/** An owner facet no row carries, so the visible page narrows to zero. */
 const UNMATCHED_OWNER_QUERY = "owner=Nobody";
 
 let captured: Array<{ event: string; properties: ClientEventProperties }>;
@@ -163,17 +161,11 @@ beforeEach(() => {
   searchParamsMock.mockReturnValue(new URLSearchParams());
   navigationReplaceMock.mockReset();
   invalidateQueriesMock.mockReset();
-  cohortRefetchMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReturnValue({
-    data: null,
-    isError: false,
-    isPending: false,
-    refetch: cohortRefetchMock,
-  });
   useBranchesPageDataMock.mockReset();
-  useBranchesPageDataMock.mockReturnValue(
-    pageDataResult({ list: makeListResponse(ROWS) })
+  useBranchesPageDataMock.mockImplementation((filters: BranchQueryFilters) =>
+    pageDataResult({
+      list: makeListResponse(filters.owners?.length ? [] : ROWS),
+    })
   );
   localStorage.clear();
 });
@@ -234,9 +226,7 @@ describe("BranchesPage failed-read monitoring (ISS-9725)", () => {
 
     render(<BranchesPage />);
 
-    // The paired positive: the page really did reach a settled zero-row state…
     expect(await screen.findByText("No matching branches")).toBeInTheDocument();
-    // …and that state is NOT reported as a broken read.
     expect(monitoredEvents()).toHaveLength(0);
   });
 
@@ -255,10 +245,7 @@ describe("BranchesPage failed-read monitoring (ISS-9725)", () => {
 
     render(<BranchesPage />);
 
-    // The paired positive: the page really reached the true-zero treatment,
-    // which is a DIFFERENT screen from the filtered one above…
     expect(await screen.findByText("No branches yet")).toBeInTheDocument();
-    // …and neither of them is reported as a failed read.
     expect(monitoredEvents()).toHaveLength(0);
   });
 

@@ -24,8 +24,6 @@ vi.mock("@vercel/functions", () => ({
   waitUntil: vi.fn(),
 }));
 
-// Records which request's PostHog session the wrapped work ran under, so the
-// wiring below is observable without a real posthog-node client.
 const { postHogContext } = vi.hoisted(() => ({
   postHogContext: { sessionHeader: undefined as string | null | undefined },
 }));
@@ -127,11 +125,6 @@ describe("withAuth", () => {
     expect(capturedContext?.authMethod).toBe("session");
   });
 
-  // ISS-9085. Every browser-session suite mocks the auth wrapper away and sets
-  // `clerkSessionId` on a fake context, so without these two cases the wiring
-  // below is the one line nothing executes: delete it and the whole feature
-  // silently degrades to `currentSessionKnown: false` on every request, with
-  // the self-revoke guard disabled, and every one of those suites stays green.
   it("carries the Clerk session id from auth() onto the AuthContext", async () => {
     let capturedContext: AuthContext | undefined;
     const handler = vi.fn((ctx: AuthContext) => {
@@ -180,13 +173,9 @@ describe("withAuth", () => {
     const wrapped = withAuth(handler as never);
     await wrapped(createRequest(), createRouteContext());
 
-    // Undefined, never null: the contract reads absence as "this transport has
-    // no browser session".
     expect(capturedContext?.clerkSessionId).toBeUndefined();
   });
 
-  // ISS-11929: server-side captures link to the browser's replay only if the
-  // route's work runs inside the PostHog context of THIS request's headers.
   it("runs the handler inside the PostHog context of the request's headers", async () => {
     let sessionHeaderSeenByHandler: string | null | undefined;
     const handler = vi.fn(() => {
@@ -307,11 +296,6 @@ describe("withAuth", () => {
     );
 
     expect(response.status).toBe(403);
-    // The BODY carries the contract, not just the status. The web boundary
-    // stopped latching on a bare 403 (ISS-5095), so this code is the only thing
-    // that still raises the recovery card for an org that could not be
-    // confirmed. Asserting the status alone would leave every consumer test
-    // green while production silently degraded to the 403 the client ignores.
     await expect(response.json()).resolves.toMatchObject({
       success: false,
       code: AuthErrorCode.OrgForbidden,
@@ -338,9 +322,6 @@ describe("withAuth", () => {
       createRouteContext()
     );
 
-    // ISS-5118: an identity-provider outage is an availability failure. It must
-    // not present as an authorization decision, and the copy must not send the
-    // user to re-authenticate for something re-authenticating cannot fix.
     expect(response.status).toBe(503);
     expect(response.status).not.toBe(403);
     await expect(response.json()).resolves.toMatchObject({

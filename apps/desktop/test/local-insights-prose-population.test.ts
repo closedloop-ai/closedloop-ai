@@ -1,12 +1,3 @@
-/**
- * @file local-insights-prose-population.test.ts
- * @description ISS-5828 — local Insights has no account-scoped default-branch
- * authority, so it withholds branch coverage instead of approximating it from
- * raw artifact names, including prose-only evidence.
- *
- * These live in their own file rather than in `local-insights-contract.test.ts`
- * because that file is in the shrink-only grandfather list in `biome.jsonc`.
- */
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import {
@@ -78,9 +69,6 @@ test("ISS-5828: local branch coverage stays unavailable for raw prose and write 
       ["prose-sess", "completed", SESSION_ENDED_AT]
     );
 
-    // A branch the session actually WORKED on — command evidence, no PR. This
-    // is the row that must survive, so the assertion cannot pass by the donut
-    // simply being empty.
     await seedBranchWithLinks(db, "feat/worked", [
       {
         linkId: "link-worked",
@@ -89,7 +77,6 @@ test("ISS-5828: local branch coverage stays unavailable for raw prose and write 
         relation: ArtifactRefRelation.Created,
       },
     ]);
-    // A branch whose ONLY evidence is a prose mention. Must not be counted.
     await seedBranchWithLinks(db, "feat/only-mentioned", [
       {
         linkId: "link-mentioned",
@@ -98,9 +85,6 @@ test("ISS-5828: local branch coverage stays unavailable for raw prose and write 
         relation: ArtifactRefRelation.Referenced,
       },
     ]);
-    // A branch carrying BOTH a command ref and a prose mention. The gate keys
-    // on "nothing but non-delivery evidence", so this one must still count —
-    // otherwise the fix would delete real branches that were also talked about.
     await seedBranchWithLinks(db, "feat/worked-and-mentioned", [
       {
         linkId: "link-both-cmd",

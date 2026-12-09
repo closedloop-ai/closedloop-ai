@@ -1,12 +1,3 @@
-/**
- * @file attribution-metrics.test.ts
- * @description FEA-2266 unit tests for the PURE metric module
- * (`src/main/telemetry/attribution-metrics.ts`). Pins the taxonomy/confidence/cohort
- * vocabularies (drift guard), the band cut-point functions, and exact Coverage —
- * including the `idle`/gap exclusion, per-cohort slicing/reconciliation, and
- * totality over empty/edge input. Coverage runs on the classifier's own output;
- * no human ground truth is involved.
- */
 import assert from "node:assert/strict";
 import {
   AutonomyBand,
@@ -98,6 +89,7 @@ describe("vocabulary pins (drift guards)", () => {
       "codex",
       "copilot",
       "cursor",
+      "grok",
       "opencode",
     ]);
   });
@@ -107,11 +99,11 @@ describe("band + confidence helpers", () => {
   test("confidenceBucketFor bins (and clamps) a 0..1 confidence", () => {
     assert.equal(confidenceBucketFor(0.2), ConfidenceBucket.Low);
     assert.equal(confidenceBucketFor(0.49), ConfidenceBucket.Low);
-    assert.equal(confidenceBucketFor(0.5), ConfidenceBucket.Medium); // boundary
+    assert.equal(confidenceBucketFor(0.5), ConfidenceBucket.Medium);
     assert.equal(confidenceBucketFor(0.84), ConfidenceBucket.Medium);
-    assert.equal(confidenceBucketFor(0.85), ConfidenceBucket.High); // boundary
-    assert.equal(confidenceBucketFor(-1), ConfidenceBucket.Low); // clamp
-    assert.equal(confidenceBucketFor(2), ConfidenceBucket.High); // clamp
+    assert.equal(confidenceBucketFor(0.85), ConfidenceBucket.High);
+    assert.equal(confidenceBucketFor(-1), ConfidenceBucket.Low);
+    assert.equal(confidenceBucketFor(2), ConfidenceBucket.High);
   });
 
   test("isConfident threshold is medium-or-higher", () => {
@@ -123,18 +115,18 @@ describe("band + confidence helpers", () => {
   test("autonomyBandFor uses the shared cut-points", () => {
     assert.equal(autonomyBandFor(0), AutonomyBand.HumanSteered);
     assert.equal(autonomyBandFor(33), AutonomyBand.HumanSteered);
-    assert.equal(autonomyBandFor(34), AutonomyBand.Mixed); // boundary
+    assert.equal(autonomyBandFor(34), AutonomyBand.Mixed);
     assert.equal(autonomyBandFor(66), AutonomyBand.Mixed);
-    assert.equal(autonomyBandFor(67), AutonomyBand.Agentic); // boundary
+    assert.equal(autonomyBandFor(67), AutonomyBand.Agentic);
     assert.equal(autonomyBandFor(100), AutonomyBand.Agentic);
   });
 
   test("sessionLengthBandFor uses the shared cut-points (ms)", () => {
     assert.equal(sessionLengthBandFor(0), LengthBand.Short);
     assert.equal(sessionLengthBandFor(5 * 60_000 - 1), LengthBand.Short);
-    assert.equal(sessionLengthBandFor(5 * 60_000), LengthBand.Medium); // boundary
+    assert.equal(sessionLengthBandFor(5 * 60_000), LengthBand.Medium);
     assert.equal(sessionLengthBandFor(30 * 60_000 - 1), LengthBand.Medium);
-    assert.equal(sessionLengthBandFor(30 * 60_000), LengthBand.Long); // boundary
+    assert.equal(sessionLengthBandFor(30 * 60_000), LengthBand.Long);
   });
 });
 
@@ -142,23 +134,23 @@ describe("Coverage", () => {
   test("covered = confident, non-other, non-idle spend / total", () => {
     const result = computeCoverage([
       coverageSession("a", [
-        seg(ActivityState.Implement, ConfidenceBucket.High, 6), // covered
-        seg(ActivityState.Other, ConfidenceBucket.High, 2), // excluded: other
-        seg(ActivityState.Explore, ConfidenceBucket.Low, 2), // excluded: not confident
+        seg(ActivityState.Implement, ConfidenceBucket.High, 6),
+        seg(ActivityState.Other, ConfidenceBucket.High, 2),
+        seg(ActivityState.Explore, ConfidenceBucket.Low, 2),
       ]),
     ]);
     assert.equal(result.overall.coveredSpendUsd, 6);
     assert.equal(result.overall.totalSpendUsd, 10);
     assert.equal(result.overall.coverage, 0.6);
     assert.equal(result.overall.sessionCount, 1);
-    assert.equal(result.overall.lowSample, true); // 1 < MIN_COHORT_CELL_SESSIONS
+    assert.equal(result.overall.lowSample, true);
   });
 
   test("a confident idle segment is excluded from covered spend", () => {
     const result = computeCoverage([
       coverageSession("a", [
-        seg(ActivityState.Implement, ConfidenceBucket.High, 5), // covered
-        seg(ActivityState.Idle, ConfidenceBucket.High, 5), // excluded despite high conf
+        seg(ActivityState.Implement, ConfidenceBucket.High, 5),
+        seg(ActivityState.Idle, ConfidenceBucket.High, 5),
       ]),
     ]);
     assert.equal(result.overall.coveredSpendUsd, 5);
@@ -177,7 +169,7 @@ describe("Coverage", () => {
         sessionId: "a",
         cohort: cohort(),
         segments: [seg(ActivityState.Implement, ConfidenceBucket.High, 6)],
-        gapSpendUsd: 4, // unlabeled-turn spend = implicit `other`
+        gapSpendUsd: 4,
       },
     ]);
     assert.equal(result.overall.coveredSpendUsd, 6);
@@ -228,7 +220,6 @@ describe("Coverage", () => {
       claude.totalSpendUsd + codex.totalSpendUsd,
       result.overall.totalSpendUsd
     );
-    // Every required axis is present in the slice.
     for (const axis of COHORT_AXIS_VALUES) {
       assert.ok(Object.keys(result.byCohort[axis]).length > 0, axis);
     }
@@ -253,10 +244,10 @@ describe("spend attribution", () => {
     { startTs: "2026-06-01T10:10:00.000Z", endTs: "2026-06-01T10:20:00.000Z" },
   ];
   const events: TokenSpendEvent[] = [
-    { createdAt: "2026-06-01T10:05:00.000Z", costUsd: 1 }, // → segment 0
-    { createdAt: "2026-06-01T10:15:00.000Z", costUsd: 2 }, // → segment 1
-    { createdAt: "2026-06-01T10:18:00.000Z", costUsd: 0.5 }, // → segment 1
-    { createdAt: "2026-06-01T10:25:00.000Z", costUsd: 4 }, // outside → gap (dropped)
+    { createdAt: "2026-06-01T10:05:00.000Z", costUsd: 1 },
+    { createdAt: "2026-06-01T10:15:00.000Z", costUsd: 2 },
+    { createdAt: "2026-06-01T10:18:00.000Z", costUsd: 0.5 },
+    { createdAt: "2026-06-01T10:25:00.000Z", costUsd: 4 },
   ];
 
   test("attributes per-segment spend by created_at interval (half-open)", () => {
@@ -267,7 +258,6 @@ describe("spend attribution", () => {
     const boundary: TokenSpendEvent[] = [
       { createdAt: "2026-06-01T10:10:00.000Z", costUsd: 7 },
     ];
-    // 10:10 is the end of segment 0 and the start of segment 1 → segment 1.
     assert.deepEqual(attributeSegmentSpendUsd(boundary, segments), [0, 7]);
   });
 

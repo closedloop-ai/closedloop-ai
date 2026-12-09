@@ -14,7 +14,7 @@ import {
 } from "../use-render-commit-instrumentation";
 
 const baseListInputs: SessionsListCauseInputs = {
-  page: 0,
+  loadedPages: 1,
   search: undefined,
   statuses: [],
   repositories: [],
@@ -77,7 +77,7 @@ describe("useRenderCommitInstrumentation", () => {
   });
 
   it.each([
-    [{ page: 1 }, "paginate"],
+    [{ loadedPages: 2 }, "paginate"],
     [{ search: "needle" }, "search"],
     [{ statuses: ["active"] }, "filter"],
     [{ repositories: ["closedloop-ai/closedloop-ai"] }, "filter"],
@@ -102,8 +102,6 @@ describe("useRenderCommitInstrumentation", () => {
     const { report, rerenderWith } = renderListHarness(baseListInputs, 25);
     report.mockClear();
 
-    // New object, identical values, different item count (a content refresh that
-    // changed no tracked interaction input).
     rerenderWith({ ...baseListInputs }, 40);
 
     expect(report).toHaveBeenCalledTimes(1);
@@ -118,38 +116,53 @@ describe("useRenderCommitInstrumentation", () => {
     const { report, rerenderWith } = renderListHarness(baseListInputs, 25);
     report.mockClear();
 
-    rerenderWith({ ...baseListInputs, page: 2, isBackgroundRefetch: true }, 25);
+    rerenderWith(
+      { ...baseListInputs, loadedPages: 2, isBackgroundRefetch: true },
+      25
+    );
 
     expect(report.mock.calls[0]?.[0]).toMatchObject({ cause: "paginate" });
   });
 
-  // SessionsView's filter/sort/date-range handlers reset the page to 0, so from
-  // a non-first page those gestures change `page` AND their own input in one
-  // commit. The cause must be the gesture, not `paginate`.
+  it("attributes the first page's arrival, and a walk dropping its pages, to a plain rerender", () => {
+    const empty = { ...baseListInputs, loadedPages: 0 };
+    const { report, rerenderWith } = renderListHarness(empty, 0);
+    report.mockClear();
+
+    rerenderWith({ ...empty, loadedPages: 1 }, 25);
+    rerenderWith({ ...empty, loadedPages: 3 }, 75);
+    rerenderWith(empty, 0);
+
+    expect(report.mock.calls.map((call) => call[0]?.cause)).toEqual([
+      "rerender",
+      "paginate",
+      "rerender",
+    ]);
+  });
+
   it.each([
     [{ statuses: ["active"] }, "filter"],
     [{ sortKey: "cost" }, "sort"],
     [{ dateRange: "30d" }, "date_range"],
   ])(
-    "attributes %o to its gesture even when the page is reset to 0 in the same commit",
+    "attributes %o to its gesture even when the walk restarts in the same commit",
     (mutation, expectedCause) => {
-      const fromPageTwo = { ...baseListInputs, page: 2 };
+      const fromPageTwo = { ...baseListInputs, loadedPages: 2 };
       const { report, rerenderWith } = renderListHarness(fromPageTwo, 25);
       report.mockClear();
 
-      // The gesture also resets page 2 → 0.
-      rerenderWith({ ...fromPageTwo, ...mutation, page: 0 }, 25);
+      rerenderWith({ ...fromPageTwo, ...mutation, loadedPages: 0 }, 25);
 
       expect(report.mock.calls[0]?.[0]).toMatchObject({ cause: expectedCause });
     }
   );
 
-  it("still attributes a genuine page change (nothing else moved) to paginate", () => {
-    const fromPageTwo = { ...baseListInputs, page: 2 };
+  it("still attributes a genuine page load (nothing else moved) to paginate", () => {
+    const fromPageTwo = { ...baseListInputs, loadedPages: 2 };
     const { report, rerenderWith } = renderListHarness(fromPageTwo, 25);
     report.mockClear();
 
-    rerenderWith({ ...fromPageTwo, page: 3 }, 25);
+    rerenderWith({ ...fromPageTwo, loadedPages: 3 }, 25);
 
     expect(report.mock.calls[0]?.[0]).toMatchObject({ cause: "paginate" });
   });
@@ -158,12 +171,10 @@ describe("useRenderCommitInstrumentation", () => {
     const { report, rerenderWith } = renderListHarness(baseListInputs, 25);
     report.mockClear();
 
-    // false → true: the refresh edge.
     rerenderWith({ ...baseListInputs, isBackgroundRefetch: true }, 25);
     expect(report.mock.calls[0]?.[0]).toMatchObject({ cause: "refresh" });
     report.mockClear();
 
-    // true → true: a later in-flight commit is a plain rerender, not refresh.
     rerenderWith({ ...baseListInputs, isBackgroundRefetch: true }, 30);
     expect(report.mock.calls[0]?.[0]).toMatchObject({ cause: "rerender" });
   });
@@ -182,14 +193,14 @@ describe("useRenderCommitInstrumentation", () => {
     utils.rerender(
       <StrictMode>
         <RenderCommitTelemetryProvider reportRenderCommit={report}>
-          <ListHarness inputs={{ ...baseListInputs, page: 1 }} itemCount={25} />
+          <ListHarness
+            inputs={{ ...baseListInputs, loadedPages: 2 }}
+            itemCount={25}
+          />
         </RenderCommitTelemetryProvider>
       </StrictMode>
     );
 
-    // StrictMode double-invokes the render phase but commits once, so exactly one
-    // update event fires and it is attributed correctly — the diff is never
-    // corrupted by the doubled render.
     const updates = report.mock.calls
       .map((call) => call[0])
       .filter((event) => event.phase === "update");

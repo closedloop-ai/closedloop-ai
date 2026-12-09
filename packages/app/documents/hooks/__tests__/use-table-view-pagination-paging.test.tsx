@@ -50,7 +50,6 @@ function baseInput(
     documents: ROWS,
     treeData: undefined,
     filterCategory: "documents",
-    filterText: "",
     isFilterActive: false,
     groupBy: GroupByMode.None,
     sortPersistenceKey: "paging",
@@ -130,7 +129,7 @@ describe("useTableViewPagination paging", () => {
     ]);
   });
 
-  it("resets to page 0 when the filter text changes", () => {
+  it("resets to page 0 when the filter category changes", () => {
     const { result, rerender } = renderHook(
       (input: UseTableViewPaginationInput) => useTableViewPagination(input),
       { initialProps: baseInput() }
@@ -138,7 +137,7 @@ describe("useTableViewPagination paging", () => {
     act(() => result.current.setPage(2));
     expect(result.current.page).toBe(2);
 
-    rerender(baseInput({ filterText: "row" }));
+    rerender(baseInput({ filterCategory: "all" }));
 
     expect(result.current.page).toBe(0);
   });

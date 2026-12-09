@@ -1,15 +1,3 @@
-/**
- * Linear integration types for API contract.
- * Used by both apps/api (backend) and apps/app (frontend).
- *
- * Note: LinearTeam is also defined in @repo/linear.
- * The duplication is intentional for proper architectural layering:
- * - This type represents our internal API contract (what we expose to frontend)
- * - @repo/linear type represents the external Linear API contract (what SDK returns)
- * - Prevents low-level packages from depending on high-level API contracts
- * - Allows types to evolve independently if Linear API changes or we add transformations
- */
-
 export type LinearTeam = {
   id: string;
   name: string;

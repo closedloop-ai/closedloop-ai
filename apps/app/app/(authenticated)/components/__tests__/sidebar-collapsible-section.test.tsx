@@ -2,10 +2,6 @@ import { SidebarCollapsibleSection } from "@repo/design-system/components/ui/sid
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 
-// Exercises the shared design-system section (previously the app-local
-// CollapsibleNavSection) through the real Radix Collapsible so the test
-// covers the actual aria-expanded wiring and content mount/unmount behavior.
-
 function getToggle(name = "Artifacts") {
   return screen.getByRole("button", { name });
 }

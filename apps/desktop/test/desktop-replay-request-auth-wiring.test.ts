@@ -1,13 +1,3 @@
-/**
- * ISS-12222: the composition root must install the replay request auth on the
- * renderer's session, reading the live API origin and an access token bound to
- * the origin that minted it, and it
- * must stay the session's only `onBeforeSendHeaders` listener: Electron keeps
- * one per session, so a second registration anywhere in main silently replaces
- * it and every signed-in replay falls back to the install's `node_uuid`.
- * It must also wait for `ready`, before which `session.defaultSession` throws.
- * `desktop-services.ts` statically imports `electron`, so this reads the AST.
- */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -69,8 +59,6 @@ test("the composition root installs the replay request auth on the default sessi
   );
 });
 
-// `session.defaultSession` throws before `ready`, and the composition root runs
-// before it, so a synchronous install fails every launch.
 test("the composition root installs it only once the app is ready", () => {
   const options = calleeArgument(INSTALLER);
   assert.ok(options, `${INSTALLER} is never called`);
@@ -81,9 +69,6 @@ test("the composition root installs it only once the app is ready", () => {
   );
 });
 
-// ISS-12257: the installer refuses replay batches through the same fence the
-// renderer's report reaches, and that fence reads main's own sign-in state and
-// the auth generation main pushes to the renderer.
 test("the installer and the renderer's recording report share one fence over main's sign-in state", () => {
   const fence = calleeCall("createDesktopReplayRecordingFence");
   assert.ok(fence, "the composition root creates no replay recording fence");
@@ -134,7 +119,6 @@ test("nothing else in the main process registers an onBeforeSendHeaders listener
   assert.deepEqual(registrations, [INSTALLER_MODULE]);
 });
 
-/** Whether `node` sits in a callback passed to `<x>.whenReady().then(...)`. */
 function insideWhenReadyThen(node: Node): boolean {
   for (let current = node.parent; current; current = current.parent) {
     if (
@@ -151,7 +135,6 @@ function insideWhenReadyThen(node: Node): boolean {
   return false;
 }
 
-/** Every TypeScript file under `src` except the renderer, which has no session. */
 function mainProcessSourceFiles(): string[] {
   return readdirSync(SOURCE_ROOT, { recursive: true, encoding: "utf8" })
     .filter((file) => TYPESCRIPT_SOURCE.test(file))

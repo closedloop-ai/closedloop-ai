@@ -50,11 +50,6 @@ const harness = createReceiptRouteHarness();
 const customFieldIds = new Set<string>();
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: flag-off behavior equals main for favorites and the project PUT.
- * With `attribution-evidence-policy` off, or for a session caller, they run
- * exactly as they do on main.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 favorite and project writes match main with attribution evidence off",
   () => {
@@ -154,11 +149,6 @@ function useSessionCaller(): void {
   });
 }
 
-/**
- * PUT a status change with two custom fields where the second is refused only
- * at write time (a value that turned invalid after the preflight), and read
- * back what stayed stored.
- */
 async function putWithRefusedSecondField(world: World) {
   const textFieldId = await seedProjectField(world, CustomFieldType.Text);
   const enumFieldId = await seedProjectField(world, CustomFieldType.Enum);

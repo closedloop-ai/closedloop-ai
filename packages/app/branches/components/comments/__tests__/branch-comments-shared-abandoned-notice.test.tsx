@@ -1,29 +1,11 @@
-/**
- * @file branch-comments-shared-abandoned-notice.test.tsx
- * @description ISS-10383 AC3: the Branch comment card and the Sessions rail must
- * reach ONE `SyncAbandonedNotice`, not two that can drift.
- *
- * Asserting that by rendering both and comparing their output cannot distinguish
- * a shared component from a faithful copy — the copy passes on the day it is
- * made, and only diverges later. So the shared module is REPLACED with a
- * sentinel: a surface that reaches the shared owner renders the sentinel, and a
- * surface carrying its own copy renders the real badge instead. Both halves are
- * asserted on each surface, because the sentinel appearing does not by itself
- * rule out a second copy rendering beside it.
- *
- * The Sessions rail is imported across the slice boundary deliberately: this is
- * the one question that is about BOTH consumers of the shared module at once, and
- * splitting it per slice would leave neither file able to ask it.
- */
-
 import {
   CommentSurface,
   CommentTargetType,
   ThreadStatus,
   TraceCommentKind,
 } from "@repo/api/src/types/comment";
-import type { TraceCommentItem } from "@repo/app/agents/components/detail/trace-comments";
 import { TraceCommentsRail } from "@repo/app/agents/components/detail/trace-comments-rail";
+import type { TraceCommentItem } from "@repo/app/shared/components/session-trace/trace-comments";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BranchCommentCard } from "../branch-comment-card";
@@ -33,16 +15,10 @@ import {
   type BranchCommentThread,
 } from "../branch-comments-model";
 
-/** Written here, never derived from the module under test. */
 const SENTINEL = "shared-sync-abandoned-notice";
 const REAL_BADGE_TEXT = "Sync failed";
 
 vi.mock("@repo/app/shared/trace-comments/sync-abandoned-notice", () => ({
-  // Echoes EVERY prop, so a host that reaches the shared module but never
-  // threads one of them in cannot pass by rendering the sentinel alone. ISS-10827
-  // added `isAuthor`: a guard that does not carry it would stay green while the
-  // two hosts told opposite audiences apart differently, which is the drift this
-  // file exists to catch.
   SyncAbandonedNotice: ({
     commentId,
     isAuthor,
@@ -111,10 +87,6 @@ function makeThread(): BranchCommentThread {
     author: { avatarUrl: null, id: "maya", name: "Maya Chen" },
     body: "Branch note",
     canDeleteThread: false,
-    // ISS-10827: the AUTHOR. `canRetrySync: true` below is only reachable for
-    // one — `canRetrySyncFor` conjoins `comment.canEdit` — so the previous
-    // `false` paired a reader with a working retry door, a combination
-    // production cannot make and the sibling suite now refuses.
     canEditRoot: true,
     canReply: false,
     createdAtLabel: "10:00 AM",

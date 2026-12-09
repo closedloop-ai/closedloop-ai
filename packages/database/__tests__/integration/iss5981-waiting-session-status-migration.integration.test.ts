@@ -1,21 +1,3 @@
-/**
- * ISS-5981 (scope item 3) — behavioural coverage for the cloud data migration
- * `20260817120000_iss5981_backfill_waiting_session_status`.
- *
- * Runs the committed migration SQL verbatim against a REAL Postgres (the same
- * migrated database the CI `database-integration-tests` job provisions), inside
- * a transaction that is always rolled back, so the suite seeds its own fixture
- * and leaves nothing behind.
- *
- * Only a real database can prove what this migration actually claims. The
- * sibling text-scan suite (`../iss5981-waiting-session-status-migration.test.ts`)
- * asserts the SQL's SHAPE; it cannot execute a join, cannot notice a syntax
- * error that leaves the expected substrings intact, and cannot observe which
- * rows the predicate actually selects. Each of those is a claim the migration's
- * own comments make, so each is exercised here against seeded rows.
- *
- * Skips when DATABASE_URL is unset (local runs without `docker compose up -d`).
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
@@ -49,48 +31,16 @@ const ORG_ID = "019f5981-0000-7000-8000-000000000001";
 const USER_ID = "019f5981-0000-7000-8000-000000000002";
 const TARGET_ID = "019f5981-0000-7000-8000-000000000003";
 
-/** `waiting`, no anchor, has a cloud activity clock. */
 const ANCHORLESS_ID = "019f5981-0000-7000-8000-000000000010";
-/** `waiting`, no anchor, and NO activity clock either — tier 3 is all it has. */
 const NO_ACTIVITY_ID = "019f5981-0000-7000-8000-000000000011";
-/** `waiting` and already anchored — the anchor must survive untouched. */
 const ANCHORED_ID = "019f5981-0000-7000-8000-000000000012";
-/**
- * `waiting` on a run that already ended, with NO recorded verdict — the
- * pre-ISS-4586 / older-desktop shape. A null flag means not-error, so this is
- * the row that proves the terminal arm does not treat "unknown" as a failure.
- */
 const ENDED_ID = "019f5981-0000-7000-8000-000000000013";
-/** A stored `active` row that is awaiting input — outside the population. */
 const CONTROL_ACTIVE_ID = "019f5981-0000-7000-8000-000000000014";
-/** A BRANCH artifact whose own free-form status is the same word. */
 const BRANCH_ARTIFACT_ID = "019f5981-0000-7000-8000-000000000015";
-/**
- * An ordinary live SESSION: `active`, not ended, no anchor. It shares the
- * anchorless-and-live shape of the two retained rows but not their status, so it
- * catches a predicate that keys off the session columns and forgets to ask what
- * the artifact actually stores.
- *
- * The row correlation itself is proved by the retained rows rather than here:
- * drop or repoint either `UPDATE ... FROM` join predicate and that statement
- * becomes a cross product in which every `waiting` SESSION matches as soon as
- * ANY `session_detail` row satisfies the column guards, which collapses exactly
- * the two rows this migration exists to leave alone.
- */
 const BYSTANDER_ID = "019f5981-0000-7000-8000-000000000016";
-/** `waiting` on a run that ended on an unrecovered error (`ends_with_error` true). */
 const ENDED_ERROR_ID = "019f5981-0000-7000-8000-000000000017";
-/** `waiting` on a run that ended cleanly (`ends_with_error` explicitly false). */
 const ENDED_CLEAN_ID = "019f5981-0000-7000-8000-000000000018";
 
-/*
- * Both columns are `timestamp WITHOUT time zone`, so every value here is read
- * back as TEXT rather than as a Date: `node-pg` resolves a naive timestamp
- * against the RUNNER's local zone, which made a correct migration look like a
- * five-hour drift on a machine that is not on UTC. Comparing the stored text is
- * what the migration actually promises — it copies a column, it does not
- * reinterpret one.
- */
 const STARTED_AT = "2026-06-01 00:00:00";
 const ACTIVITY_AT = "2026-06-02 00:00:00";
 const EXISTING_ANCHOR_AT = "2026-06-01 06:00:00";
@@ -135,19 +85,6 @@ describe.skipIf(!DATABASE_URL)(
       ]);
     });
 
-    /*
-     * The two rows the #5202 review turned on. `last_activity_at` says when the
-     * session was last ALIVE and `session_started_at` says when it BEGAN;
-     * neither says when it ASKED for input, which is what the elapsed-waiting
-     * display renders `awaiting_input_since` as. Synthesizing one from either
-     * presents a proxy as an exact measurement — and on NO_ACTIVITY_ID, whose
-     * only candidate is its own start instant, it would claim the run had been
-     * blocked for the session's entire lifetime. The root AGENTS.md rule is that
-     * a null is the valid representation of an unknown internal value and is
-     * preferred to a fabricated one; keeping the word is better still, because
-     * it preserves the one bit the row does know without asserting a second one
-     * it does not.
-     */
     it.each([
       ["with a cloud activity clock", ANCHORLESS_ID],
       ["with no activity clock at all", NO_ACTIVITY_ID],
@@ -184,16 +121,6 @@ describe.skipIf(!DATABASE_URL)(
       expect((await readRow(client, ENDED_ID)).awaitingInputSince).toBeNull();
     });
 
-    /*
-     * The #5202 review thread PRRT_kwDOQ4gDpM6ZtKbj. Writing `active` onto a run
-     * that is known to be over splits the row across three shipped readers:
-     * `projectDisplayedSessionStatus` badges it Active (or Stale),
-     * `deriveAgentSessionFallbackState` calls the same row Completed, and
-     * `resolveSessionDurationWindow` classifies `active` as Running, so it
-     * ignores the row's real end time and measures the duration to `now()`
-     * forever. The verdict comes from the row's own `ends_with_error`, matching
-     * the stale-session reaper's `endsWithError ? ERROR : INACTIVE`.
-     */
     it.each([
       ["an unrecovered error", ENDED_ERROR_ID, SESSION_STATUS.ERROR],
       ["a clean finish", ENDED_CLEAN_ID, SESSION_STATUS.INACTIVE],
@@ -264,11 +191,6 @@ const SESSION_IDS = [
   ENDED_CLEAN_ID,
 ];
 
-/**
- * Every SESSION artifact still storing the display-only spelling, restricted to
- * this fixture's own rows so a stray row elsewhere in the database cannot make
- * the retained-population assertion pass or fail for the wrong reason.
- */
 async function readStoredWaitingSessionIds(client: Client): Promise<string[]> {
   const result = await client.query<{ id: string }>(
     `SELECT "id" FROM "artifacts"
@@ -326,18 +248,9 @@ async function readRows(
 }
 
 async function seedFixture(client: Client): Promise<void> {
-  /*
-   * ISS-6463 made `last_activity_at` NOT NULL in a LATER migration than this
-   * one, so a fully-migrated schema is newer than any this migration actually
-   * ran against. NO_ACTIVITY_ID exists to be a row with no activity clock at
-   * all, which is the whole point of the retention case below — restore the
-   * historical nullability rather than inventing a clock for it. The caller
-   * wraps every test in a transaction it rolls back, so this never escapes.
-   */
   await client.query(
     `ALTER TABLE "session_detail" ALTER COLUMN "last_activity_at" DROP NOT NULL`
   );
-  // ISS-12585 dropped `user_id` later still; the fixture rows carry it.
   await client.query(`ALTER TABLE "session_detail" ADD COLUMN "user_id" uuid`);
   await client.query(
     `INSERT INTO "organizations" ("id", "clerk_id", "name", "slug", "updated_at")

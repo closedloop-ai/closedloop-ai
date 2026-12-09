@@ -21,31 +21,9 @@ import {
   withAcDb,
 } from "./branch-reads-ac-test-helpers.js";
 
-/**
- * ISS-10365: the branch DETAIL page bound one SQLite host parameter per session
- * that ever wrote the opened branch. `getSharedBranchDetail` hands the same
- * `sessionIds` list to `readBranchCommitRowsForSessions` and to
- * `readSessionBranchCounts`, and both spelled it as a `?`-per-id `IN (…)`, so a
- * long-lived branch past SQLITE_MAX_VARIABLE_NUMBER (999 on older builds, the
- * floor `EVENT_INSERT_PARAM_CAP` is set against) threw and the page would not
- * open. Sibling defect on the LISTING side: ISS-10324.
- *
- * WHAT THESE ASSERT, AND WHY IT IS THE BIND COUNT. The runtime these tests run
- * on carries the modern 32,766-variable ceiling, so the pre-fix shape ALSO
- * returns every row at 1,200 sessions — a row-count assertion here cannot fail
- * and proves nothing. What the fix guarantees is a bind count that does not
- * scale with the session set at all, so each case asserts the statement's bound
- * parameters stay at the small constant the folded `json_each` list costs, and
- * keeps the row count only as the positive control that a real, complete read
- * happened. Every session is still read: nothing is capped, chunked away, or
- * dropped.
- */
-
-// Comfortably past the 999 floor so the failure is the limit, not the edge.
 const WIDE_SESSION_COUNT = 1200;
 const BRANCH = { repoFullName: "acme/web", branchName: "main" };
 
-/** One branch written by `count` sessions, each contributing its own commit. */
 async function seedWideSessionBranch(db: AcDb, count: number): Promise<void> {
   const seed = seeder(db);
   const artifactId = await seed.branch({
@@ -84,15 +62,11 @@ test("the detail commit read binds a constant parameter count at any session wid
       BRANCH
     );
 
-    // Positive control: the whole commit set came back, one row per session's
-    // commit — the history is not shortened to fit the parameter budget.
     assert.equal(rows.length, WIDE_SESSION_COUNT);
     assert.ok(
       spy.boundParameterCounts.length > 0,
       "the spy must have observed the read"
     );
-    // The session list is ONE bound JSON array, so the statement binds exactly
-    // one parameter whether the branch has two sessions or two hundred thousand.
     assert.deepEqual(
       spy.boundParameterCounts.filter((count) => count !== 1),
       []
@@ -114,16 +88,12 @@ test("the detail even-split divisor read binds a constant parameter count at any
       [BRANCH]
     );
 
-    // Positive control: every session got a divisor, so no session's attributed
-    // cost silently divides by a count the read failed to produce.
     assert.equal(counts.size, WIDE_SESSION_COUNT);
     assert.equal(counts.get("session-wide-0"), 1);
     assert.ok(
       spy.boundParameterCounts.length > 0,
       "the spy must have observed the read"
     );
-    // Two bound parameters: the denominator key set and the session id list,
-    // each a single JSON array. Neither scales with the session count.
     assert.deepEqual(
       spy.boundParameterCounts.filter((count) => count !== 2),
       []
@@ -134,12 +104,6 @@ test("the detail even-split divisor read binds a constant parameter count at any
   });
 });
 
-/**
- * The reads above are the unit; this is the SERVING path that broke. A read
- * failure inside `getSharedBranchDetail` is not a degraded field — the whole
- * detail page fails to open. Driving the real op against the same wide corpus
- * proves the page still resolves, with its full commit rail.
- */
 test("the branch detail opens for a branch written by more sessions than the cap", async () => {
   await withAcDb(async (db) => {
     await seedWideSessionBranch(db, WIDE_SESSION_COUNT);

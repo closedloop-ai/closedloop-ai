@@ -16,18 +16,6 @@ import { userKeys } from "../../../../users/hooks/use-users";
 import type { TraceCommentsDataSource } from "../../../data-source/trace-comments-data-source";
 import { TraceCommentsDataSourceProvider } from "../../../data-source/trace-comments-provider";
 
-/**
- * Shared fixtures for the trace-comments hook suites. Extracted when the poll
- * cadence tests (ISS-5022) pushed `use-trace-comments.test.ts` past the 1000-line
- * ceiling and the suite was split by concern; both halves plus the pure cadence
- * tests build the same comment shapes, so they build them from ONE definition.
- */
-
-/**
- * Forces `document.hidden`/`visibilityState` to a fixed value WITHOUT dispatching
- * a `visibilitychange` event, modelling a desktop renderer whose visibility is
- * stuck. Descriptors are restored by the caller's `afterEach`.
- */
 export function forceDocumentHidden(hidden: boolean): void {
   Object.defineProperty(document, "hidden", {
     configurable: true,
@@ -39,12 +27,6 @@ export function forceDocumentHidden(hidden: boolean): void {
   });
 }
 
-/**
- * Restores the original `document.hidden`/`visibilityState` descriptors (or
- * deletes the mocked getter to fall back to jsdom's prototype getter when there
- * was no own descriptor), so a forced visibility state never leaks into other
- * tests sharing this jsdom environment.
- */
 export function restoreDocumentVisibility(
   hidden: PropertyDescriptor | undefined,
   visibilityState: PropertyDescriptor | undefined
@@ -63,10 +45,6 @@ export function restoreDocumentVisibility(
   }
 }
 
-/**
- * `realtime` mounts a realtime client and seeds the current user's organization,
- * which the comments channel is addressed by (ISS-12275).
- */
 export function createTraceCommentsWrapper(
   dataSource: TraceCommentsDataSource,
   realtime?: { port: RealtimeClientPort; organizationId: string }

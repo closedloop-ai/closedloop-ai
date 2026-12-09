@@ -14,6 +14,7 @@ import {
   TableRepositoryCell,
 } from "@repo/design-system/components/ui/table-cell-semantic-primitives";
 import { MessageSquareIcon } from "lucide-react";
+import { STATUS_UPDATED_TOAST } from "../../lib/status-updated-toast";
 import { CustomFieldCell } from "./custom-field-cells";
 import {
   EditableOwnerTableCell,
@@ -79,7 +80,7 @@ export function ArtifactCell({
             onArtifactChange(
               artifact.id,
               { status, statusRaw: undefined },
-              "Status updated"
+              STATUS_UPDATED_TOAST
             )
           }
         />

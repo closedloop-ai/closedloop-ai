@@ -11,7 +11,6 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/** Read one org-owned Session's V1 edits with the shared activity cursor. */
 export const GET = withAnyAuth<
   ArtifactActivityFeedResult,
   "/agent-sessions/[id]/activity"

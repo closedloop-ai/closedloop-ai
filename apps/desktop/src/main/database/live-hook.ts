@@ -1,21 +1,3 @@
-/**
- * @file live-hook.ts
- * @description The Claude live-hook lifecycle, extracted from write-core.ts
- * (ISS-4825). Everything that mutates the local store in response to a live
- * Closedloop hook event: the lifecycle wrapper (createSqliteLifecycle / its
- * processEvent closure), the per-hook dispatcher (handleHook), and the
- * per-transaction hook primitives it drives (session/agent/event upserts,
- * subagent spawn/match, native-subagent transcript resolution, and the
- * append-only token-event writes). Provider-neutral token-event persistence
- * lives in ./token-event-contract.js. The shared helpers these paths reuse are
- * imported one-directionally: persistImportedTokenCosts from
- * ./token-cost-writes.js (ISS-4936); recomputeSessionLastActivityAt from
- * ./write-core.js; sweepStaleActiveSessions from ./session-maintenance.js
- * (ISS-5182); importEventData from
- * ./import-metadata-builders.js (ISS-4853). The dependency runs one way only
- * (live-hook.ts -> those leaves), never the reverse, so there is no import cycle.
- */
-
 import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -80,12 +62,6 @@ export function createSqliteLifecycle(
   deps: {
     detectBillingMode: (harness: string, model?: string | null) => string;
     emit?: (sessionId: string) => void;
-    /**
-     * Best-effort notice fired once, after the write transaction commits, when a
-     * live SessionEnd hook transitions a previously non-terminal session to a
-     * terminal status. Used by the main process to surface a desktop completion
-     * Notification; never fires for backfill/import (those bypass this lifecycle).
-     */
     onSessionTerminal?: (notice: { sessionId: string; status: string }) => void;
     extractTranscript?: (
       path: string,
@@ -104,8 +80,6 @@ export function createSqliteLifecycle(
     async processEvent(
       hookType: string,
       data: HookData,
-      // Claude-only: the hook path never sees another harness (Codex hooks were
-      // removed, PRD-431). Kept narrow so no non-Claude value can reach handleHook.
       harness: HookHarness
     ): Promise<boolean> {
       const sessionId = data.session_id;
@@ -116,13 +90,6 @@ export function createSqliteLifecycle(
       if (data.transcript_path) {
         const transcriptPath = data.transcript_path;
         try {
-          // FEA-3132 (B1): the cold transcript extraction buffers the whole file
-          // (readFileSync + split). The size-admission gate inside the extractor
-          // bounds any single file; routing through the shared coldReadGate also
-          // caps how many cold reads run at once so concurrent extractions can't
-          // stack their peak buffers in the one db-host heap. The fork-lineage
-          // scan (ISS-12552) reads sibling transcripts, so it shares the slot,
-          // and runs only under the attribution policy (PRD-800).
           transcript = await coldReadGate.run(async () =>
             extract(transcriptPath, await forkSkipFor(transcriptPath, deps.log))
           );
@@ -139,19 +106,12 @@ export function createSqliteLifecycle(
       const now = deps.now();
       let processed = false;
       let terminalNotice: { sessionId: string; status: string } | null = null;
-      // ISS-5429: the SessionStart stale sweep's counts, reported post-commit.
-      // A mutable holder rather than a `let`, so the value the transaction
-      // callback writes is still readable as a number afterwards (a
-      // closure-assigned `let` narrows to its initializer for the reader).
       const staleSweep = { heldBack: 0 };
       const unplaceable: {
         count: number;
         agentId: string;
         transcriptPath: string;
       }[] = [];
-      // prisma.write serializes through the shared write queue and owns the
-      // $transaction; no outer queue.run — nesting a queued op inside another
-      // would deadlock the single-slot queue.
       try {
         await prisma.write((client) =>
           client.$transaction(async (tx) => {
@@ -182,23 +142,11 @@ export function createSqliteLifecycle(
         );
       }
       if (processed) {
-        // ISS-5429: a held-back row keeps showing as `active` — and, never
-        // terminal, stays outside the retention purge — and nothing else in
-        // this lane says so. Reported here, after the commit that actually left
-        // it behind. Deliberately states the CONDITION rather than promising a
-        // repair: the FEA-3743 heal converges the shapes it can re-express as
-        // an instant, but a date-prefixed value that parses to nothing is never
-        // rewritten, so this can recur indefinitely and that is the signal.
         if (staleSweep.heldBack > 0) {
           deps.log(
             `live sweep: held back ${staleSweep.heldBack} stale session(s) whose stored timestamps are not canonical UTC; they stay active until that text is repaired`
           );
         }
-        // ISS-6417: the corrupt-input signal for a stamp no `Date` could
-        // represent, in two halves. The LOCAL half is one line per sidecar, not
-        // per record — a corrupt file can hold many — and carries the detail
-        // only an operator on this machine can act on: which session, which
-        // agent row, which file to open.
         let droppedToolUses = 0;
         for (const report of unplaceable) {
           droppedToolUses += report.count;
@@ -206,38 +154,17 @@ export function createSqliteLifecycle(
             `live subagent scan: dropped ${report.count} tool-use record(s) with an unreadable timestamp; session=${sessionId} agent=${report.agentId} transcript=${report.transcriptPath}`
           );
         }
-        // The MONITORED half: a bounded reason and the total, carrying none of
-        // the above. One event per hook rather than per sidecar, so a session
-        // that fans out to many subagents cannot turn one corrupt harness write
-        // into a burst. `reportCollectorRecordsDropped` is a no-op at zero, so
-        // this never claims a drop that did not happen.
-        //
-        // ISS-7109: "monitored" is a claim about a process, not just a call.
-        // This module runs in the FEA-2038 DB-host child, where
-        // `Observability.init` never ran — so for the life of ISS-6417 the emit
-        // below reached a null transport and every one of these events was
-        // discarded. It leaves the machine now because the child installs a
-        // telemetry relay (`telemetry/telemetry-relay-sink.ts`) that posts each
-        // event to main, which emits it on this process's behalf. If that relay
-        // is ever removed, this comment becomes a lie again.
         reportCollectorRecordsDropped({
           reason: CollectorRecordsDroppedReason.UnreadableTimestamp,
           count: droppedToolUses,
         });
         try {
           deps.emit?.(sessionId);
-        } catch {
-          /* live-update push is best-effort */
-        }
-        // Fire AFTER the tx commits (never inside it — a rolled-back/retried
-        // write must not notify) and only for a genuine live terminal
-        // transition, which handleHook signals via a non-null notice.
+        } catch {}
         if (terminalNotice) {
           try {
             deps.onSessionTerminal?.(terminalNotice);
-          } catch {
-            /* completion notification is best-effort */
-          }
+          } catch {}
         }
       }
       return processed;
@@ -258,20 +185,7 @@ async function handleHook(
     transcript: TranscriptExtract | null;
     detectBillingMode: (harness: string, model?: string | null) => string;
     getUserIdentity?: SessionIdentityProvider;
-    /**
-     * ISS-5429: the `SessionStart` stale sweep's counts, handed back so the
-     * caller can report them AFTER the hook transaction commits. Logging a
-     * bad-data count from inside the still-open transaction would announce rows
-     * a later failing statement then rolls back.
-     */
     onStaleSweep: (result: StaleSessionSweepResult) => void;
-    /**
-     * ISS-6417: same post-commit contract as `onStaleSweep`. A sidecar tool-use
-     * record whose stamp no `Date` could represent is read but not insertable —
-     * an event needs a time — so it is dropped, and a drop caused by corrupt
-     * input is reported rather than silent. Handed back so the caller reports
-     * it AFTER the commit that actually left it out.
-     */
     onUnplaceableToolUses: (report: {
       count: number;
       agentId: string;
@@ -281,8 +195,6 @@ async function handleHook(
 ): Promise<{ sessionId: string; status: string } | null> {
   const { data, hookType, harness, now, sessionId } = options;
   const main = mainAgentId(sessionId);
-  // Set when this hook drives a non-terminal session to a terminal status, so
-  // the lifecycle can fire a one-shot completion notification post-commit.
   let terminalNotice: { sessionId: string; status: string } | null = null;
   await ensureSession(
     tx,
@@ -307,12 +219,6 @@ async function handleHook(
   switch (hookType) {
     case "SessionStart":
       await setMainWaiting(tx, sessionId, now);
-      // ISS-5182: the same sweep the boot reaper runs, excluding the session
-      // whose SessionStart hook is in flight — it is mid-write and must never be
-      // declared terminal by its own hook.
-      // ISS-5429: the sweep holds back a row whose timestamps it cannot compare
-      // soundly. The counts go to the caller, which logs them AFTER this
-      // transaction commits.
       options.onStaleSweep(
         await sweepStaleActiveSessions(tx, {
           excludeSessionId: sessionId,
@@ -364,18 +270,8 @@ async function handleHook(
     }
     case "Stop":
       if (data.stop_reason === "error") {
-        // Stop(error) is the authoritative point where a session first reaches
-        // the terminal ERROR status — it lands before SessionEnd, so by the time
-        // SessionEnd runs the session is already terminal and cannot detect the
-        // error transition. Capture the pre-transition status here and notify on
-        // the non-terminal -> error flip (replayed Stop events never re-notify).
         const wasTerminal = TERMINAL_STATUS_SET.has(session.status);
         await setAgentStatus(tx, main, DESKTOP_AGENT_STATUS.ERROR, now);
-        // ISS-6902: the session is terminal from here and `sweepStaleActiveSessions`
-        // selects only `active` rows, so an agent this hook leaves non-terminal is
-        // outside every later sweep — stranded at `working` locally and on the wire.
-        // The shared close puts the run's `error` on the main spine (already
-        // written, unguarded, by the line above) and `completed` on its subagents.
         await closeNonTerminalAgents(
           tx,
           sessionId,
@@ -412,11 +308,6 @@ async function handleHook(
             agentId
           ).catch(() => null);
           if (subagentResult) {
-            // ISS-6417: a record the scanner read but could not place in time.
-            // The guard below drops it — correctly, an event needs a time — but
-            // a drop caused by corrupt input is reported rather than silent.
-            // Counted, then reported once per sidecar: a corrupt file can hold
-            // many, and one line per record would be unbounded log volume.
             const { unplaceableToolUses } =
               await reconcileLiveHookSidecarEvents(tx, {
                 sessionId,
@@ -475,9 +366,6 @@ async function handleHook(
       await clearAwaitingInput(tx, sessionId, now);
       const wasTerminal = TERMINAL_STATUS_SET.has(session.status);
       const hasTrailingError = options.transcript?.hasTrailingApiError === true;
-      // ISS-4586: a run that ended without an unrecovered error is INACTIVE (the
-      // terminal-not-failed state that supersedes the former COMPLETED), else
-      // ERROR. `endsWithError` mirrors that choice for the durable flag.
       const finalStatus =
         session.status === SESSION_STATUS.ERROR ||
         (hasTrailingError && !wasTerminal)
@@ -487,10 +375,6 @@ async function handleHook(
       if (!wasTerminal) {
         terminalNotice = { sessionId, status: finalStatus };
       }
-      // ISS-7658: the run's outcome is the MAIN agent's, and only the main
-      // agent's. This arm used to hand `error` to the shared close, which
-      // applied it to the session's in-flight subagents too — the exact shape
-      // ISS-6902 removed from `Stop(error)`, left in place here.
       await closeNonTerminalAgents(
         tx,
         sessionId,
@@ -526,15 +410,6 @@ async function handleHook(
     for (const [model, counts] of options.transcript.tokensByModel) {
       await options.tokenUsage.replace(sessionId, model, counts, now, tx);
     }
-    // FEA-1459 (PR #1511 review): the hook transcript only appends — subagent
-    // merge (the one source of earlier-timestamped records) happens on the
-    // boot path only — so append records at or past the session's high-water
-    // mark instead of delete+reinserting the full set on every hook event. The
-    // equal-timestamp allowance lets distinct transport ids coexist while exact
-    // replay is a no-op. A
-    // 1000-turn session would otherwise pay 1000+ inserts per PostToolUse on
-    // the serialized write queue. An empty extract inserts nothing and never
-    // wipes rows the boot importer derived.
     let appendedTokenEvents: PersistedTokenEventRecord[] = [];
     if (options.transcript.records.length > 0) {
       appendedTokenEvents = await appendTokenEvents(
@@ -558,10 +433,6 @@ async function handleHook(
     }
   }
 
-  // Perf: every hook path above inserts at least one event (created_at = `now`,
-  // the new MAX) or sets a session floor; refresh the denormalized cursor sort
-  // key once, after all event writes, so the Sessions list orders by the indexed
-  // `last_activity_at` column without recomputing MAX(events.created_at) per page.
   await recomputeSessionLastActivityAt(tx, sessionId);
   return terminalNotice;
 }
@@ -598,12 +469,8 @@ async function ensureSession(
   if (await getSession(tx, sessionId)) {
     return;
   }
-  // ISS-5445: the hook payload carries the model, so a BYOK harness is
-  // classified from it rather than from the harness name.
   const billingMode =
     safe(() => detectBillingMode(harness, data.model ?? null)) ?? "unknown";
-  // ISS-6168: identity columns + values come from the shared binding the
-  // importer's INSERT also uses, so the two session-insert paths cannot drift.
   const identity = buildSessionIdentityInsert(getUserIdentity, 8);
   await tx.$executeRawUnsafe(
     `INSERT INTO sessions (
@@ -704,11 +571,6 @@ async function setAgentStatus(
   );
 }
 
-// ISS-4586: both callers declare the session TERMINAL (a live Stop(error) or
-// SessionEnd), so each also stamps the durable `ends_with_error` flag (1 for the
-// error terminal, 0 for the inactive terminal) — keeping the column consistent
-// with the status the live hook path writes, so a later reaper reads the same
-// signal the importer would.
 async function setSessionStatus(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -765,18 +627,9 @@ async function maybeReactivate(
   const reactivate =
     isUserActivity ||
     (!isStopLike && session.status !== SESSION_STATUS.ERROR) ||
-    // ISS-4586 / ISS-4654: a Stop/SubagentStop reactivates a terminal-not-failed
-    // session — `inactive`, the only such state now that migration 0042 has
-    // collapsed the legacy spellings. An `error` session is never revived.
     (isStopLike && session.status === SESSION_STATUS.INACTIVE);
   if (reactivate) {
     await tx.$executeRawUnsafe(
-      // ISS-4586 (@whitlockk / davetho): reset ends_with_error as the row comes
-      // back to life. This hook path has no fresh parse to re-derive from, so a
-      // prior terminal flag (e.g. `error`) must not survive to steer a later
-      // orphan sweep — an active session that has produced no error since
-      // reactivation is not-error (0). A subsequent Stop(error)/SessionEnd
-      // re-stamps the flag from the real outcome.
       `UPDATE sessions SET status = '${SESSION_STATUS.ACTIVE}', updated_at = $1, ended_at = NULL, ends_with_error = 0 WHERE id = $2`,
       now,
       session.id
@@ -808,7 +661,6 @@ async function spawnSubagent(
   let parentId = mainAgentId(sessionId);
   const main = await getAgent(tx, parentId);
   if (main?.status !== DESKTOP_AGENT_STATUS.WORKING) {
-    // RAW (named blocker: recursive CTE) — find the deepest working subagent.
     const deepest = await tx.$queryRawUnsafe<{ id: string }[]>(
       `
       WITH RECURSIVE chain(id, depth) AS (
@@ -834,7 +686,7 @@ async function spawnSubagent(
     sessionId,
     name,
     subagentType ?? null,
-    prompt ? prompt.slice(0, 500) : null,
+    prompt || null,
     now,
     parentId,
     metadata
@@ -879,15 +731,6 @@ async function matchSubagent(
       })?.id ?? null
     );
   }
-  // ISS-6902: a terminal hook closes a session's still-running subagents at
-  // `completed`, so by the time a late `SubagentStop` arrives there may be no
-  // `working` row left to match. Identify against the closed rows too — the set
-  // the native-id path above has always searched — rather than returning null
-  // and dropping both the event's attribution and its sidecar ingest.
-  // `working` rows are searched FIRST so a live subagent always outranks a
-  // finished namesake, and the blind positional last resort below stays
-  // `working`-only: picking an arbitrary CLOSED subagent is a misattribution,
-  // not a fallback.
   const working = candidates.filter(
     (candidate) => candidate.status === DESKTOP_AGENT_STATUS.WORKING
   );
@@ -1000,14 +843,6 @@ type SubagentMatchCandidate = {
   task: string | null;
 };
 
-/**
- * The first candidate `data` POSITIVELY identifies — by name prefix, then
- * subagent type, then task.
- *
- * Null means "nothing here matches", never "take the newest": the caller
- * decides whether an unidentified stop may fall back to a positional guess,
- * and that is only ever sound over still-`working` rows.
- */
 function matchSubagentByIdentifier(
   candidates: SubagentMatchCandidate[],
   data: HookData
@@ -1029,11 +864,17 @@ function matchSubagentByIdentifier(
     }
   }
   if (data.prompt) {
-    const task = String(data.prompt).slice(0, 500);
-    const byTask = candidates.find((a) => a.task === task);
+    const task = String(data.prompt);
+    // A row spawned before ISS-14597 stored its task cut at 500 characters.
+    const legacyTask = task.slice(0, LEGACY_SUBAGENT_TASK_CHARS);
+    const byTask =
+      candidates.find((a) => a.task === task) ??
+      candidates.find((a) => a.task === legacyTask);
     if (byTask) {
       return byTask.id;
     }
   }
   return null;
 }
+
+const LEGACY_SUBAGENT_TASK_CHARS = 500;

@@ -9,13 +9,6 @@ import { describe, expect, it } from "vitest";
 import { branchRow } from "../../lib/__tests__/branch-row-fixture";
 import { BranchPriorityCell } from "../branch-priority-cell";
 
-/**
- * ISS-10332: the Branches `Priority` cell over the real write path — the
- * champion editor, the data-source port, `PATCH /branches/[id]` keyed on the
- * CLOUD artifact id with the guard and the surface. Asserted from the test
- * body on what the transport received.
- */
-
 const ARTIFACT_ID = "66666666-6666-4666-8666-666666666661";
 const ROW = branchRow({
   id: "local-id",
@@ -68,7 +61,6 @@ describe("BranchPriorityCell", () => {
     );
 
     await waitFor(() => expect(received).toHaveLength(1));
-    // The artifact id, never the row's local id.
     expect(received[0].path).toBe(`/branches/${ARTIFACT_ID}`);
     expect(received[0].body).toEqual({
       priority: Priority.Urgent,

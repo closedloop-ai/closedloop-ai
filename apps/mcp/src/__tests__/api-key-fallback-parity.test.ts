@@ -1,42 +1,38 @@
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  type ApiKeyAuthorization,
+  ApiKeyAuthorizationStatus,
+} from "@repo/database/api-key-authorization";
+import { ApiKeySource } from "@repo/database/generated/enums";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VerifiedApiKeyContext } from "../api-key-contract.js";
 
-type ApiKeyRecord = {
-  id: string;
-  userId: string;
-  organizationId: string;
-  scopes: string[];
-  keyHash: string;
-  revokedAt: Date | null;
-  expiresAt: Date | null;
-  lastUsedAt: Date | null;
-};
-
-type ApiKeyFindFirstArgs = {
+type ApiKeyUpdateManyArgs = {
   where: {
-    keyHash: string;
-    revokedAt: null;
-    OR: [{ expiresAt: null }, { expiresAt: { gt: Date } }];
+    id: string;
+    OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: Date } }];
   };
-  select?: Record<string, true>;
-};
-
-type ApiKeyUpdateArgs = {
-  where: { id: string };
   data: { lastUsedAt: Date };
 };
 
-const apiKeyRecords: ApiKeyRecord[] = [];
-const findFirstCalls: ApiKeyFindFirstArgs[] = [];
-const updateCalls: ApiKeyUpdateArgs[] = [];
+const updateCalls: ApiKeyUpdateManyArgs[] = [];
 
-const logErrorMock = vi.fn();
+const { readApiKeyAuthorizationMock, logErrorMock } = vi.hoisted(() => ({
+  readApiKeyAuthorizationMock: vi.fn(),
+  logErrorMock: vi.fn(),
+}));
 
 vi.mock("@repo/observability/log", () => ({
   log: {
     error: logErrorMock,
   },
+}));
+
+vi.mock("@repo/database/api-key-authorization", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@repo/database/api-key-authorization")
+  >()),
+  readApiKeyAuthorization: readApiKeyAuthorizationMock,
 }));
 
 vi.mock("@repo/database", () => {
@@ -46,88 +42,45 @@ vi.mock("@repo/database", () => {
     ) =>
       fn({
         apiKey: {
-          findFirst: ({
-            where,
-            select,
-          }: ApiKeyFindFirstArgs): Promise<Record<string, unknown> | null> => {
-            findFirstCalls.push({ where, select });
-            const gtDate = where.OR[1].expiresAt.gt;
-            const record =
-              apiKeyRecords.find(
-                (candidate) =>
-                  candidate.keyHash === where.keyHash &&
-                  candidate.revokedAt === where.revokedAt &&
-                  (candidate.expiresAt === null || candidate.expiresAt > gtDate)
-              ) ?? null;
-            if (!record) {
-              return Promise.resolve(null);
-            }
-            if (!select) {
-              return Promise.resolve(record);
-            }
-            const projected = Object.fromEntries(
-              Object.entries(select).map(([key]) => [
-                key,
-                record[key as keyof ApiKeyRecord],
-              ])
-            );
-            return Promise.resolve(projected);
-          },
-          update: ({
-            where,
-            data,
-          }: ApiKeyUpdateArgs): Promise<ApiKeyRecord> => {
-            updateCalls.push({ where, data });
-            const record = apiKeyRecords.find(
-              (candidate) => candidate.id === where.id
-            );
-            if (!record) {
-              throw new Error(`ApiKey ${where.id} not found`);
-            }
-            record.lastUsedAt = data.lastUsedAt;
-            return Promise.resolve(record);
+          updateMany: (
+            args: ApiKeyUpdateManyArgs
+          ): Promise<{ count: number }> => {
+            updateCalls.push(args);
+            return Promise.resolve({ count: 1 });
           },
         },
       }),
     {
       tx: async <T>(
         fn: (db: { apiKey: Record<string, unknown> }) => Promise<T>
-      ): Promise<T> =>
-        fn({
-          apiKey: {
-            findFirst: () => Promise.resolve(null),
-            update: () => Promise.resolve(null),
-          },
-        }),
+      ): Promise<T> => fn({ apiKey: {} }),
     }
   );
 
   return { withDb };
 });
 
-function makeApiKeyRecord(
-  plaintextKey: string,
-  overrides: Partial<ApiKeyRecord> = {}
-): ApiKeyRecord {
+function authorized(scopes: string[]): ApiKeyAuthorization {
   return {
-    id: overrides.id ?? "key_1",
-    userId: overrides.userId ?? "user_1",
-    organizationId: overrides.organizationId ?? "org_1",
-    scopes: overrides.scopes ?? ["read", "write"],
-    keyHash:
-      overrides.keyHash ??
-      createHash("sha256").update(plaintextKey, "utf8").digest("hex"),
-    revokedAt: overrides.revokedAt ?? null,
-    expiresAt: overrides.expiresAt ?? null,
-    lastUsedAt: overrides.lastUsedAt ?? null,
+    status: ApiKeyAuthorizationStatus.Authorized,
+    key: {
+      id: "key_1",
+      userId: "user_verified",
+      organizationId: "org_verified",
+      scopes,
+      source: ApiKeySource.USER_CREATED,
+      gatewayId: null,
+      boundPublicKey: null,
+      clerkUserId: "clerk_user_verified",
+      organizationClerkId: "clerk_org_verified",
+    },
   };
 }
 
 function resetMockState(): void {
-  apiKeyRecords.length = 0;
-  findFirstCalls.length = 0;
   updateCalls.length = 0;
   logErrorMock.mockReset();
+  readApiKeyAuthorizationMock.mockReset();
 }
 
 async function loadVerifiers(): Promise<{
@@ -157,79 +110,77 @@ async function loadVerifiers(): Promise<{
 describe("API key fallback parity", { concurrent: false }, () => {
   beforeEach(() => {
     resetMockState();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-28T20:07:00.000Z"));
   });
 
-  it("returns the same verified context for a valid key", async () => {
-    const plaintextKey = "sk_live_valid";
-    apiKeyRecords.push(
-      makeApiKeyRecord(plaintextKey, {
-        userId: "user_verified",
-        organizationId: "org_verified",
-        scopes: ["read", "write", "unknown", "read"],
-      })
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("returns the same verified context for an authorized key", async () => {
+    readApiKeyAuthorizationMock.mockResolvedValue(
+      authorized(["read", "write", "unknown", "read"])
     );
 
     const { verifyFallbackLocally, verifyViaApiService } =
       await loadVerifiers();
 
-    await expect(verifyViaApiService(plaintextKey)).resolves.toEqual({
+    await expect(verifyViaApiService("sk_live_valid")).resolves.toEqual({
       userId: "user_verified",
       organizationId: "org_verified",
       scopes: ["read", "write"],
     });
-    await expect(verifyFallbackLocally(plaintextKey)).resolves.toEqual({
+    await expect(verifyFallbackLocally("sk_live_valid")).resolves.toEqual({
       userId: "user_verified",
       organizationId: "org_verified",
       scopes: ["read", "write"],
     });
     expect(updateCalls).toHaveLength(2);
-    expect(updateCalls[0]?.where.id).toBe(apiKeyRecords[0]?.id);
-    expect(updateCalls[1]?.where.id).toBe(apiKeyRecords[0]?.id);
+    expect(updateCalls[0]?.where.id).toBe("key_1");
+    expect(updateCalls[1]).toEqual(updateCalls[0]);
   });
 
-  it("returns null for revoked, expired, or unknown keys in both paths", async () => {
-    const plaintextKey = "sk_live_revoked";
-    apiKeyRecords.push(
-      makeApiKeyRecord(plaintextKey, {
-        revokedAt: new Date(),
-      }),
-      makeApiKeyRecord("sk_live_expired", {
-        id: "key_2",
-        expiresAt: new Date(Date.now() - 60_000),
-      })
+  it.each([
+    ApiKeyAuthorizationStatus.KeyUnusable,
+    ApiKeyAuthorizationStatus.UserInactive,
+    ApiKeyAuthorizationStatus.OrganizationInactive,
+  ])("refuses a %s key in both paths without touching it", async (status) => {
+    readApiKeyAuthorizationMock.mockResolvedValue(
+      status === ApiKeyAuthorizationStatus.KeyUnusable
+        ? { status }
+        : {
+            status,
+            apiKeyId: "key_1",
+            userId: "user_verified",
+            organizationId: "org_verified",
+          }
     );
 
     const { verifyFallbackLocally, verifyViaApiService } =
       await loadVerifiers();
 
-    await expect(verifyViaApiService(plaintextKey)).resolves.toBeNull();
-    await expect(verifyFallbackLocally(plaintextKey)).resolves.toBeNull();
-    await expect(verifyViaApiService("sk_live_expired")).resolves.toBeNull();
-    await expect(verifyFallbackLocally("sk_live_expired")).resolves.toBeNull();
-    await expect(verifyViaApiService("sk_live_unknown")).resolves.toBeNull();
-    await expect(verifyFallbackLocally("sk_live_unknown")).resolves.toBeNull();
+    await expect(verifyViaApiService("sk_live_refused")).resolves.toBeNull();
+    await expect(verifyFallbackLocally("sk_live_refused")).resolves.toBeNull();
     expect(updateCalls).toHaveLength(0);
   });
 
-  it("queries with the same key validity guards in both paths", async () => {
-    const plaintextKey = "sk_live_guarded";
-    apiKeyRecords.push(makeApiKeyRecord(plaintextKey));
+  it("hands the shared authorization the same hash and clock in both paths", async () => {
+    readApiKeyAuthorizationMock.mockResolvedValue(
+      authorized(["read", "write"])
+    );
 
     const { verifyFallbackLocally, verifyViaApiService } =
       await loadVerifiers();
 
-    await verifyViaApiService(plaintextKey);
-    await verifyFallbackLocally(plaintextKey);
+    await verifyViaApiService("sk_live_guarded");
+    await verifyFallbackLocally("sk_live_guarded");
 
-    expect(findFirstCalls).toHaveLength(2);
-    for (const call of findFirstCalls) {
-      expect(call.where.keyHash).toBe(
-        createHash("sha256").update(plaintextKey, "utf8").digest("hex")
-      );
-      expect(call.where.revokedAt).toBeNull();
-      expect(call.where.OR).toHaveLength(2);
-      expect(call.where.OR[0]).toEqual({ expiresAt: null });
-      expect(call.where.OR[1]?.expiresAt.gt).toBeInstanceOf(Date);
-    }
+    expect(readApiKeyAuthorizationMock).toHaveBeenCalledTimes(2);
+    const [apiCall, mcpCall] = readApiKeyAuthorizationMock.mock.calls;
+    expect(apiCall?.[1]).toBe(
+      createHash("sha256").update("sk_live_guarded", "utf8").digest("hex")
+    );
+    expect(mcpCall?.slice(1)).toEqual(apiCall?.slice(1));
   });
 });

@@ -8,26 +8,6 @@ import { projectOwner } from "./branch-owner-projection";
 import { resolveBranchIdentities } from "./identity-attribution";
 import type { SessionBranchIdentityEvidence } from "./session-usage-window";
 
-/**
- * ISS-11737 — the branch owner is the session owner of the EARLIEST PUSH
- * (operator ruling 2026-09-30), derived from the push links themselves.
- *
- * `projectOwner` used to return early whenever `branch.firstPushedAt` was
- * unset, discarding push links it had in hand. Measured in production
- * 2026-09-30: 183 of 1,045 branches in `closedloop-ai` rendered
- * "Unattributed" (`availability: incomplete`, `person: null`) against 860
- * attributed, and only 2 were the genuine no-evidence case.
- *
- * The ruling does NOT reach a branch with no push link at all — that branch
- * still names nobody, and the last two cases here pin that boundary so the fix
- * cannot drift into attributing every session-linked branch.
- *
- * ISS-12463: the branch Owner is now the branch's assignee, and `projectOwner`
- * keeps only the observed earliest-push rung, whose person the Collaborators
- * read lists as a pusher. These cases call it directly; the assignee read is
- * pinned at the end of the file.
- */
-
 const ORGANIZATION_ID = "org-1";
 const BRANCH_ID = "branch-1";
 const OWNER_ID = "user-1";
@@ -47,8 +27,6 @@ describe("branch owner from push links", () => {
       links: [pushLink({ userId: OWNER_ID, observedAt: EARLIEST })],
     });
 
-    // The defect: this was `{ incomplete, null }` with the owner sitting in the
-    // link the early return threw away.
     expect(identity?.person?.userId).toBe(OWNER_ID);
     expect(identity?.availability).toBe(BranchIdentityAvailability.Complete);
   });
@@ -99,9 +77,6 @@ describe("branch owner from push links", () => {
       ],
     });
 
-    // Without a `firstPushedAt` to pin against, the tiebreak reads the links'
-    // own earliest instant. A `getTime()` against `undefined` matched neither
-    // link and emptied the set, which is why order must be asserted here.
     expect(identity?.person?.userId).toBe(OWNER_ID);
   });
 
@@ -114,9 +89,6 @@ describe("branch owner from push links", () => {
       ],
     });
 
-    // The server-observed instant still wins over the links' own view — it can
-    // be stamped by a lane that left no session link, so the links are not
-    // authoritative about WHICH push was first when the column disagrees.
     expect(identity?.person?.userId).toBe(LATER_OWNER_ID);
   });
 
@@ -132,9 +104,6 @@ describe("branch owner from push links", () => {
       ],
     });
 
-    // "We looked, a push was never observed" is a COMPLETE corpus that names
-    // nobody. Folding this into `incomplete` would report every pushless branch
-    // as partial — the mirror of the defect being fixed.
     expect(identity?.person).toBeNull();
     expect(identity?.availability).toBe(BranchIdentityAvailability.Complete);
   });
@@ -145,8 +114,6 @@ describe("branch owner from push links", () => {
       links: [pushLink({ userId: null, observedAt: EARLIEST })],
     });
 
-    // A push happened and we cannot say who: partial evidence, not a confident
-    // "nobody owns this".
     expect(identity?.person).toBeNull();
     expect(identity?.availability).toBe(BranchIdentityAvailability.Incomplete);
   });
@@ -160,11 +127,6 @@ describe("branch owner from push links", () => {
       ],
     });
 
-    // ISS-11737 (whitlockk review): the undated push is dropped before the
-    // earliest-push decision, so with no `firstPushedAt` to pin against it may
-    // be the earlier one and its owner unseen. The dated push's owner stays the
-    // fallback candidate; claiming Complete here would be a confident answer to
-    // a question the evidence cannot settle.
     expect(identity?.person?.userId).toBe(OWNER_ID);
     expect(identity?.availability).toBe(BranchIdentityAvailability.Incomplete);
   });
@@ -178,8 +140,6 @@ describe("branch owner from push links", () => {
       ],
     });
 
-    // The stamp settles which push was first on its own, so an undated link
-    // beside it is not a gap — the case above must not widen into this one.
     expect(identity?.person?.userId).toBe(OWNER_ID);
     expect(identity?.availability).toBe(BranchIdentityAvailability.Complete);
   });
@@ -190,14 +150,11 @@ describe("branch owner from push links", () => {
       links: [pushLink({ userId: OWNER_ID, observedAt: null })],
     });
 
-    // Pre-existing behavior this change must not quietly widen: an undated push
-    // link is push EVIDENCE, but it cannot say which push was earliest.
     expect(identity?.person).toBeNull();
     expect(identity?.availability).toBe(BranchIdentityAvailability.Incomplete);
   });
 });
 
-/** ISS-11752 / ISS-11762 — a branch's PR authors are Collaborator candidates. */
 describe("PR-author Collaborator candidates", () => {
   it("names a PR-author collaborator by display name, not by bare login", async () => {
     const projections = await resolveBranchIdentities(
@@ -215,12 +172,6 @@ describe("PR-author Collaborator candidates", () => {
       []
     );
 
-    // ISS-11762 (tamsinb review): the User read used to run in the same tier
-    // as the connection read, so a PR author's `connection.userId` — known
-    // only once the connection read returns — was never in `profileUserIds`.
-    // `gitHubPersonForLogin` then found no user, left `displayName` undefined, and
-    // one human appeared under their real name in one place and under their
-    // GitHub login in another.
     expect(
       projections
         .get(BRANCH_ID)
@@ -257,10 +208,6 @@ describe("PR-author Collaborator candidates", () => {
   });
 });
 
-/**
- * ISS-12463 — the branch Owner is the branch's own assignee; the push chain
- * above only seeds it and names Collaborators.
- */
 describe("branch Owner is the branch's assignee", () => {
   it("names the assignee even when the earliest push names someone else", async () => {
     const identity = await assigneeOwnerFor(OWNER_ID, [
@@ -272,7 +219,6 @@ describe("branch Owner is the branch's assignee", () => {
   });
 });
 
-/** `projectOwner`'s chain over this file's users, connections and push links. */
 async function projectOwnerIdentity({
   firstPushedAt,
   links,
@@ -343,7 +289,6 @@ function identityClient(
   return {
     ...createMockDb(),
     $queryRaw: vi.fn().mockResolvedValue([]),
-    // ISS-12251: the pushing sessions' creators, the person each push names.
     artifact: {
       findMany: vi
         .fn()
@@ -360,11 +305,6 @@ function identityClient(
     gitHubCommentProjection: { findMany: vi.fn().mockResolvedValue([]) },
     gitHubUserConnection: { findMany: vi.fn().mockResolvedValue(connections) },
     user: {
-      // ISS-11762 (tamsinb review): the id filter is HONOURED here rather than
-      // ignored. A mock that returns the same users whatever it is asked for
-      // cannot tell a display name that was resolved from one that was not, so
-      // the display-name cases would pass against the defect they exist to
-      // catch.
       findMany: vi
         .fn()
         .mockImplementation(
@@ -379,7 +319,6 @@ function identityClient(
   } as never;
 }
 
-/** `resolveBranchIdentities`' Owner for one branch with this assignee and these links. */
 async function assigneeOwnerFor(
   assigneeId: string | null,
   links: readonly SessionBranchIdentityEvidence[]
@@ -400,7 +339,6 @@ async function assigneeOwnerFor(
   return projections.get(BRANCH_ID)?.ownerIdentity;
 }
 
-/** The user a seeded connection belongs to, keyed by its index in the list. */
 function connectedUserId(index: number): string {
   return `gh-user-${index}`;
 }
@@ -424,7 +362,6 @@ function nativeUser(
 let linkSequence = 0;
 const sessionCreators = new Map<string, string | null>();
 
-/** `userId` is the pushing session's creator, the person the push names. */
 function pushLink({
   userId,
   observedAt,

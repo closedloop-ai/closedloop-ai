@@ -1,17 +1,3 @@
-/**
- * ISS-12552: the ingest's post-commit evidence phase. After a sync batch's
- * slices commit, and outside every slice transaction: while the attribution
- * flag is on for the organization, the late bind runs again for the synced
- * sessions' claims that still wait on a receipt, then every session
- * whose evidence changed has its evidence links synced (session-evidence-
- * links.ts reads the flag for the links itself): the synced sessions, the
- * sessions the sync's binding changed (a canonical copy or fork parent that
- * took a receipt, a displaced holder), which may never sync again, and the
- * sessions the late bind changed.
- *
- * Never throws: a session whose late bind fails keeps its waiting claim, which
- * its next sync reconciles again.
- */
 import { parseError } from "@repo/observability/error";
 import { log } from "@repo/observability/log";
 import { isAttributionEvidenceEnabledForOrganization } from "@/lib/attribution-evidence-policy-feature";

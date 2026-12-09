@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   CommentSurface,
+  mentionRangeSchema,
   normalizeTraceCommentKind,
   ThreadStatus,
   type TraceComment,
@@ -14,6 +15,7 @@ const replyShape = {
   threadId: z.string(),
   body: z.string(),
   mentions: z.array(z.string()).optional(),
+  mentionRanges: z.array(mentionRangeSchema).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   editedAt: z.string().nullable(),
@@ -24,14 +26,13 @@ const replyShape = {
   canDelete: z.boolean(),
 } satisfies Record<keyof TraceCommentReply, z.ZodType>;
 
-/** ISS-12282: validate the batch transport without stripping newer optional fields. */
 export const traceCommentResponseSchema: z.ZodType<TraceComment> = z
   .object({
     ...replyShape,
     target: traceCommentTargetSchema,
     artifactId: z.string(),
     surface: z.enum(CommentSurface),
-    kind: z.unknown().transform(normalizeTraceCommentKind),
+    kind: z.unknown().optional().transform(normalizeTraceCommentKind),
     anchor: traceTextAnchorSchema,
     clientId: z.string().optional(),
     status: z.enum(ThreadStatus),

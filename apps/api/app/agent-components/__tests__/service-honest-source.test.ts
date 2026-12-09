@@ -1,8 +1,3 @@
-/**
- * ISS-5009: honestSource projection on the wired listForOrg path.
- *
- * Split from service.test.ts to keep the grandfathered file from growing.
- */
 import { SourceType } from "@repo/api/src/types/agent-component";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -116,6 +111,51 @@ describe("agentComponentsService.listForOrg — honestSource (ISS-5009)", () => 
       hasProvenance: false,
       source: null,
       sourceType: SourceType.Local,
+    });
+  });
+
+  it("strips URL userinfo from a stored sourceUrl in both source projections (ISS-14303)", async () => {
+    installDb({
+      agentComponent: {
+        findMany: vi.fn().mockResolvedValue([
+          buildInventoryRow({
+            id: "ac-credentialed",
+            componentKey: "credentialed-skill",
+            name: "Credentialed Skill",
+            externalComponentId: "skill::credentialed-skill",
+            sourceUrl: "https://alice:ghp_secret@github.com/acme/skills",
+          }),
+          buildInventoryRow({
+            id: "ac-plain",
+            componentKey: "plain-skill",
+            name: "Plain Skill",
+            externalComponentId: "skill::plain-skill",
+            sourceUrl: "https://github.com/acme/plain",
+          }),
+        ]),
+      },
+    });
+
+    const result = await agentComponentsService.listForOrg("org-1", {
+      limit: 50,
+      offset: 0,
+    });
+
+    const byId = new Map(result.items.map((item) => [item.id, item]));
+    const credentialed = byId.get("ac-credentialed");
+    const plain = byId.get("ac-plain");
+
+    expect(credentialed?.source).toBe("https://github.com/acme/skills");
+    expect(credentialed?.honestSource).toEqual({
+      hasProvenance: true,
+      source: "https://github.com/acme/skills",
+      sourceType: SourceType.Repo,
+    });
+    expect(plain?.source).toBe("https://github.com/acme/plain");
+    expect(plain?.honestSource).toEqual({
+      hasProvenance: true,
+      source: "https://github.com/acme/plain",
+      sourceType: SourceType.Repo,
     });
   });
 });

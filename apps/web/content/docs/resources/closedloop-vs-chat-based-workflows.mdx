@@ -19,9 +19,8 @@ Chat wins when the task is exploratory and single-user. It loses when coordinati
 - slower to set up initially
 - stronger for repeatable execution
 - keeps artifacts, loops, and review connected
-- durable PRDs, plans, critics, judges, learnings
-- sandbox and approval policy on every operation
-- self-learning that compounds across runs and teams
+- durable PRDs, plans, critics, learnings
+- sandbox on every operation
 
 ## Shared review trail
 
@@ -29,13 +28,8 @@ Chat wins when the task is exploratory and single-user. It loses when coordinati
 |---|---|---|
 | Durable artifact | no | yes (`plan.json`, `plan.md`) |
 | Critics | no | parallel critics with cache |
-| Judges | no | 21 LLM-as-judge agents |
-| Approvals | no | per-operation risk tier + always-allow rules |
 | Sandbox | implicit | explicit allowlist + hard-denies |
-| Learning | per-user | per-team via `org-patterns.toon` |
 | Cross-repo | manual | native discovery + peer PRDs |
-| Observability | none | PostHog + Datadog telemetry streams |
-| Reproducibility | low | every run archived |
 
 ## When to use each
 

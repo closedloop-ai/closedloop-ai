@@ -24,10 +24,6 @@ import {
 } from "./desktop-browser-bridge-projection";
 import { applyBrowserClientTranscriptApi } from "./desktop-browser-bridge-transcript";
 
-/**
- * Connect the real Electron renderer as the sole bridge host. Only the
- * explicitly selected read APIs are copied into the wire-facing object.
- */
 export function connectDesktopBrowserBridgeHost(
   desktopApi: unknown
 ): () => void {
@@ -36,14 +32,6 @@ export function connectDesktopBrowserBridgeHost(
   const remoteFunctions = new Map<string, RemoteFunctionRecord>();
 
   socket.on("connect", () => {
-    // Every record this host still holds is about to be SUPERSEDED, not merely
-    // stale: the manifest below is re-broadcast to every connected client, and a
-    // client answers it by re-opening each subscription it holds. On a
-    // reconnect — the host's socket dropped, the Electron renderer did not — the
-    // closure survives the drop while `clientDisconnected` never fires for a tab
-    // that stayed open, so without this the real API keeps the pre-drop listener
-    // registered, the client's later teardown only reaches the replacement, and
-    // the map grows by one live record per subscription per reconnect.
     releaseRemoteFunctions(remoteFunctions);
     socket.emit(
       desktopBrowserBridgeEvent.manifest,
@@ -71,7 +59,6 @@ export function connectDesktopBrowserBridgeHost(
   };
 }
 
-/** Wait for the Electron host, then return the browser-safe desktop API. */
 export async function connectDesktopBrowserBridgeClient(
   options: BridgeClientOptions = {}
 ): Promise<unknown> {
@@ -110,12 +97,6 @@ export async function connectDesktopBrowserBridgeClient(
     );
     callbacks.clear();
   });
-  // ISS-8248: every callback id the tab holds is released when EITHER side goes
-  // away, and nothing re-registered them — the tab kept rendering and silently
-  // stopped receiving pushes. A manifest is the one signal both paths raise: the
-  // broker sends it to a client that (re)joins, and re-broadcasts it when a new
-  // host announces itself. Keying the replay on it therefore covers an Electron
-  // renderer reload, which no `connect` on THIS socket would ever report.
   socket.on(desktopBrowserBridgeEvent.manifest, () => {
     for (const resubscribe of subscriptions) {
       resubscribe();
@@ -215,19 +196,6 @@ export function createDesktopApiClient(
   return value;
 }
 
-/**
- * Methods the browser mirror answers ITSELF rather than relaying.
- *
- * Two reasons, and they are different. `exportOtelTelemetry` and
- * `notifyRendererReady` describe the native renderer, so relaying them would
- * duplicate readiness and telemetry facts. The three auth mutators are a
- * capability gap: `hasDesktopAuthBridge()` probes `getDesktopAuthState` alone
- * and this mirror exposes it, so `DesktopAuthProvider` takes its bridge-PRESENT
- * branch and reaches for mutators a read-only bridge deliberately omits. Absent,
- * they would throw on `undefined`; here they return the same shapes that
- * provider's own bridge-absent fallback returns, so the sidecar's sign-in and
- * sign-out controls report "unavailable" honestly.
- */
 export function applyBrowserClientLocalApi(
   desktopApi: Record<string, unknown>
 ): void {
@@ -289,16 +257,6 @@ async function handleHostRequest(
   }
 }
 
-/**
- * Emit a host response, refusing an over-size one HERE rather than on the wire.
- *
- * The broker also refuses (ISS-8249), but it can only refuse what reaches it,
- * and an over-size frame does not: engine.io's `maxHttpBufferSize` closes the
- * host socket on the way in, which takes down the one relay host and every
- * connected tab with it, and the correlated refusal is never emitted at all. So
- * the request that could not be answered is answered with the refusal instead —
- * a small envelope on a socket that is still up.
- */
 function emitHostResponse(socket: Socket, response: HostResponse): void {
   if (isWithinBridgePayloadLimit(response)) {
     socket.emit(desktopBrowserBridgeEvent.response, response);
@@ -335,13 +293,6 @@ function sendClientRequest(
     }
   };
 
-  // ISS-8413, the mirror of `emitHostResponse`: refuse HERE rather than on the
-  // wire. The broker refuses too, but only what reaches it — a request past
-  // engine.io's cap trips the transport instead, which drops the tab's own
-  // socket and reports a disconnect, so the caller is told the bridge died
-  // rather than that its payload was too big. Refusing before the emit also
-  // arms no timer and creates no pending entry, so there is nothing to sweep
-  // back out and no id left behind in the map.
   if (!isWithinBridgePayloadLimit(payload.args)) {
     releaseCallbacks();
     return Promise.reject(
@@ -410,14 +361,6 @@ function settlePendingRequest(
   );
 }
 
-/**
- * ISS-8248: the host-ready window no longer REJECTS. The launcher hands out the
- * URL before Electron has connected, and on a cold tree the gap exceeds any
- * fixed window; rejecting tore the manifest listener down, so a host that
- * arrived a second later could never mount the tab without a manual reload. The
- * wait is now open-ended and the elapsed window only reports that the host is
- * still coming, so the page can say so instead of claiming to be connecting.
- */
 function waitForManifest(
   socket: Socket,
   onHostSlow?: () => void
@@ -471,16 +414,6 @@ function readBridgeToken(role: "client" | "host"): string {
   return token;
 }
 
-/**
- * Take this document's launch token off its own URL and keep it for the tab.
- *
- * The token is a per-launch credential the LAUNCHER printed, never a value the
- * dev server will hand out: a process that can only fetch the served assets
- * finds no token in them and therefore cannot connect. It moves into
- * `sessionStorage` (per tab, same origin, not readable over HTTP) and comes off
- * the address bar immediately, so a reload still works while the credential
- * stops riding in a copyable URL.
- */
 export function takeBridgeTokenFromUrl(role: "client" | "host"): string {
   const storageKey = `${BRIDGE_TOKEN_STORAGE_PREFIX}${role}`;
   const url = new URL(globalThis.location.href);
@@ -490,8 +423,6 @@ export function takeBridgeTokenFromUrl(role: "client" | "host"): string {
     return storage?.getItem(storageKey) ?? "";
   }
   if (!storage) {
-    // Without a place to keep it, stripping the URL would break the next
-    // reload, so the token stays where the launcher put it.
     return fromUrl;
   }
 
@@ -543,11 +474,6 @@ function decodeHostArguments(
           callbackId: value.callbackId,
           clientId,
         };
-        // Same transport cap as a response, and a push has no request to
-        // correlate a refusal to — so the choice is dropping this one push or
-        // losing the socket, and with it every tab's subscriptions. The broker
-        // already drops an over-size callback; dropping it here keeps the frame
-        // off the wire, where it would close the connection first.
         if (!isWithinBridgePayloadLimit(payload)) {
           return;
         }
@@ -666,7 +592,6 @@ function releaseClientRemoteFunctions(
   }
 }
 
-/** Run and forget every remote function this host holds, for any client. */
 function releaseRemoteFunctions(
   remoteFunctions: Map<string, RemoteFunctionRecord>
 ): void {
@@ -679,9 +604,7 @@ function releaseRemoteFunctions(
 function invokeCleanup(value: (...args: unknown[]) => unknown): void {
   try {
     value();
-  } catch {
-    // Subscription cleanup is best-effort during bridge teardown.
-  }
+  } catch {}
 }
 
 function rejectPendingRequests(
@@ -723,16 +646,9 @@ type HostResponse = {
 };
 type RegisterSubscription = (resubscribe: () => void) => () => void;
 type BridgeClientOptions = {
-  /** The host has not arrived within {@link HOST_READY_TIMEOUT_MS}. */
   onHostSlow?: () => void;
 };
 
-/**
- * A bridge failure that says WHICH failure it was. A size refusal, a dead host
- * and an elapsed request window all used to reach the caller as a bare `Error`
- * — and, before ISS-8249, the first of those arrived wearing the third's
- * message. An older peer that sends no reason lands on `UNKNOWN`.
- */
 export class DesktopBrowserBridgeError extends Error {
   readonly reason: string;
 

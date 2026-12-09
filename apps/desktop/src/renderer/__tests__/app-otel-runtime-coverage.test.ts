@@ -1,10 +1,3 @@
-/**
- * Branch-coverage tests for app-otel-runtime.ts (ISS-11284) targeting branches
- * not exercised by the existing renderer-otel-runtime.test.ts suite: shutdown
- * racing an in-flight start / a started provider, span-exporter dropped-count
- * omission vs inclusion, and the exception-attribute message/stacktrace
- * omission branches.
- */
 import { AppExceptionOrigin } from "@closedloop-ai/telemetry-contract/app-exception-origin";
 import { TelemetryAttribute } from "@closedloop-ai/telemetry-contract/attributes";
 import { trace } from "@opentelemetry/api";
@@ -50,8 +43,6 @@ describe("createRendererOtelRuntime shutdown races", () => {
     const startPromise = runtime.start();
     const shutdownPromise = runtime.shutdown();
 
-    // The probe export is still pending, so shutdown must not have resolved
-    // yet — it awaits `startPromise` (the `if (startPromise)` true branch).
     let shutdownSettled = false;
     const settledWatch = shutdownPromise.then(() => {
       shutdownSettled = true;
@@ -80,8 +71,6 @@ describe("createRendererOtelRuntime shutdown races", () => {
     const runtime = createRendererOtelRuntime({});
     const providerShutdown = vi.spyOn(WebTracerProvider.prototype, "shutdown");
 
-    // No exportTelemetry at all: `ensureStarted` latches terminal-noop
-    // synchronously and `provider` is never assigned.
     await expect(runtime.shutdown()).resolves.toBeUndefined();
     expect(providerShutdown).not.toHaveBeenCalled();
   });
@@ -93,7 +82,6 @@ describe("createRendererOtelRuntime exception attribute omission", () => {
     const runtime = createRendererOtelRuntime({ exportTelemetry });
 
     await runtime.start();
-    // A non-Error, non-string thrown value sanitizes to no message/stack.
     runtime.reportException({ error: undefined });
     await flushMicrotasks();
 
@@ -142,8 +130,6 @@ describe("createRendererOtelRuntime span dropped-count omission", () => {
     await runtime.start();
     const tracer = trace.getTracer("dropped-count-nonzero");
     const span = tracer.startSpan("has-drops");
-    // Exceed the span attribute/event/link limits so the SDK increments the
-    // dropped counters that the exporter's mapper then surfaces.
     for (let index = 0; index < 200; index++) {
       span.setAttribute(`attr-${index}`, index);
       span.addEvent(`event-${index}`);

@@ -11,7 +11,6 @@ import {
   NumberFormat,
 } from "@repo/api/src/types/custom-field";
 import { GROUP_EMPTY_VALUE } from "@repo/api/src/types/custom-field-capabilities";
-import { CUSTOM_FIELD_EDITOR_CONTRACTS_FLAG_KEY } from "@repo/api/src/types/custom-field-editor-contracts-flag";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { FIELD_TYPE_LABELS } from "@repo/app/custom-fields/components/constants";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
@@ -103,7 +102,7 @@ describe("SessionsAddFieldDialog", () => {
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [CUSTOM_FIELD_EDITOR_CONTRACTS_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <SessionsAddFieldDialog
@@ -213,11 +212,12 @@ describe("renderSessionsCustomFieldCell", () => {
       })
     );
 
+    // The champion scalar cell rests empty as a "Set ..." button.
     fireEvent.click(
-      screen.getByRole("button", { name: "Edit notes for Session One" })
+      screen.getByRole("button", { name: "Set notes for Session One" })
     );
     const input = screen.getByRole("textbox", {
-      name: "Edit notes for Session One",
+      name: "notes for Session One",
     });
     fireEvent.change(input, { target: { value: "hello" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -250,7 +250,7 @@ describe("renderSessionsCustomFieldCell", () => {
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Edit linked for Session Two" })
+      screen.getByRole("button", { name: "Set linked for Session Two" })
     );
 
     await waitFor(() =>
@@ -358,7 +358,6 @@ describe("sortSessionsByCustomField", () => {
       "asc"
     );
 
-    // Were the NaN kept, "NaN" would order after "b-good" as text.
     expect(sorted.map((entry) => entry.id)).toEqual(["bad", "good"]);
   });
 });
@@ -388,7 +387,6 @@ describe("filterSessionsByCustomFields", () => {
     row("high"),
     row("no-number"),
     row("enum-only"),
-    // Carries no custom-field values at all, so a range read must not assume one.
     row("no-value"),
   ];
 
@@ -434,8 +432,6 @@ describe("filterSessionsByCustomFields", () => {
   });
 
   it("skips an inactive filter while applying an active one beside it", () => {
-    // `enum-only` has no number value at all, so it survives only because the
-    // bound-less range filter is skipped rather than applied.
     expect(
       filterIds([
         [sessionsCustomFieldColumnId("points"), { kind: "range" }],
@@ -452,7 +448,6 @@ describe("filterSessionsByCustomFields", () => {
       filterIds([
         [
           sessionsCustomFieldColumnId("labels"),
-          // MULTI_ENUM facets are keyed by the option NAME, as the facet builder emits.
           { kind: "options", selectedValues: ["red"] },
         ],
       ])
@@ -694,7 +689,6 @@ describe("custom-field sort value and comparison", () => {
       "asc"
     );
 
-    // A text compare puts "1.5" before "1.25"; the numeric one does not.
     expect(sorted.map((entry) => entry.id)).toEqual(["smaller", "bigger"]);
   });
 
@@ -712,8 +706,6 @@ describe("custom-field sort value and comparison", () => {
       "asc"
     );
 
-    // Mixed kinds fall back to a text compare: "10" before "abc". A numeric
-    // compare would produce NaN and leave the input order untouched.
     expect(sorted.map((entry) => entry.id)).toEqual(["typed", "texty"]);
   });
 

@@ -3,8 +3,6 @@ import { createPageMetadata, locales, localize } from "@/lib/site";
 
 describe("localize", () => {
   test("maps the site root to the bare locale prefix", () => {
-    // `/${locale}/` — with a trailing slash — is a different URL to Next and to
-    // a crawler, so the root is special-cased rather than concatenated.
     expect(localize("de", "/")).toBe("/de");
   });
 
@@ -23,17 +21,6 @@ describe("createPageMetadata", () => {
   test("emits no og:url at all when the path is null", () => {
     const metadata = createPageMetadata("Docs", "The docs", null);
 
-    // Absent, not empty: `path` is nullable precisely so a render with no URL
-    // identity (a 404, or a route that redirects off-site) emits no `og:url`
-    // rather than one pointing nowhere.
-    //
-    // No test can prove the CONDITIONAL spread is what does this. `createMetadata`
-    // reads `path` in exactly one place — `if (path && metadata.openGraph)` — so
-    // passing `{ path: null }` and passing nothing produce byte-identical
-    // metadata, and `...(path === null ? {} : { path })` collapsed to `...{ path }`
-    // is an equivalent mutation today. It stops being equivalent the moment
-    // @repo/seo reads `path` anywhere that distinguishes null from absent, which
-    // is why the spread stays.
     expect(metadata.openGraph?.url).toBeUndefined();
   });
 

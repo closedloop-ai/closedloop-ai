@@ -5,7 +5,6 @@ import {
 
 export type CommentsLayoutMode = "wide" | "compact" | "mobile";
 
-// ISS-11209 chose Branch's 1024/639 over the prototype's 1100/640.
 export const COMMENTS_AUTO_COLLAPSE_WIDTH = COMMENTS_NARROW_MAX_WIDTH + 1;
 export const COMMENTS_MOBILE_WIDTH = COMMENTS_MOBILE_MAX_WIDTH + 1;
 

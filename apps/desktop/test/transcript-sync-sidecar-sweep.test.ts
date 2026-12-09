@@ -1,20 +1,3 @@
-/**
- * @file transcript-sync-sidecar-sweep.test.ts
- * @description ISS-4390 slice 2 — the Claude HOOK channel's subagent-sidecar
- * flush (`transcript-sidecar-sweep.ts`).
- *
- * A `SubagentStop` payload names the PARENT `transcript_path`, never the sidecar
- * that just finished, so this lane enumerates the session's sidecars and
- * enqueues the ones carrying new bytes instead of resolving one known file.
- * These cover the changed-detection unit (RAW size/mtime, never the redacted
- * byte cursor), the hook types that do and do not sweep, per-ref error
- * isolation, the session/path identity binding, and the consent-tier gate.
- *
- * This path is DORMANT in current production — `CLAUDE_LIVE_HOOK_ENABLED` is
- * hardcoded false (FEA-3729) — and is written and tested against the day that
- * kill switch flips. The live watcher equivalent is covered in
- * `transcript-sync-child-refs.test.ts`.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -27,9 +10,6 @@ import {
 } from "./helpers/transcript-sync-fixtures.js";
 
 test("ISS-4390: SubagentStop enqueues a sidecar that has new bytes", async () => {
-  // On a hooks-installed install Claude's watcher never runs, so this channel is
-  // the only live path — and `SubagentStop` names the PARENT transcript, never
-  // the sidecar that just finished.
   let observeCount = 0;
   const both = deferred();
   const store = fakeStore([], () => {
@@ -71,8 +51,6 @@ test("ISS-4390: SubagentStop enqueues a sidecar that has new bytes", async () =>
 });
 
 test("ISS-4390: an unreadable sidecar does not abort the sweep for later ones", async () => {
-  // Per-ref isolation. Without it, one rejected stat/store read drops every
-  // LATER sidecar onto the 30-min pass.
   const observed = deferred();
   const store = fakeStore([], (input) => {
     if (input.fileKey === "subagent:agent-good") {
@@ -114,10 +92,6 @@ test("ISS-4390: an unreadable sidecar does not abort the sweep for later ones", 
 });
 
 test("ISS-4390: the sidecar sweep rejects a mismatched session/path pair", async () => {
-  // The hook endpoint is unauthenticated localhost, so the session id and the
-  // transcript path arrive as an attacker-choosable PAIR. The trust guard proves
-  // the path is under a trusted root, not that it belongs to the claimed
-  // session — unbound, one session's sidecars land in another's namespace.
   let listCalls = 0;
   const store = fakeStore();
   const sched = fakeScheduler();
@@ -145,8 +119,6 @@ test("ISS-4390: the sidecar sweep rejects a mismatched session/path pair", async
 });
 
 test("ISS-4390: SubagentStop skips a sidecar already fully uploaded", async () => {
-  // Changed-detection is size vs the persisted byte cursor, so a sidecar whose
-  // bytes are all uploaded must not grow the queue with a no-op enqueue.
   const mainObserved = deferred();
   const store = fakeStore([], (input) => {
     if (input.fileKey === "main") {
@@ -160,8 +132,6 @@ test("ISS-4390: SubagentStop skips a sidecar already fully uploaded", async () =
       fileKey: "subagent:agent-abc",
       lastSize: 500,
       lastMtimeMs: 1,
-      // Deliberately NOT equal to lastSize: syncedByteOffset is a cursor into
-      // the REDACTED object, and the skip must not key off it.
       syncedByteOffset: 320,
     })
   );
@@ -241,11 +211,6 @@ test("ISS-4390: SubagentStop enqueues a sidecar that has grown past its cursor",
 });
 
 test("ISS-4390: a redacted cursor larger than the raw file does not suppress the enqueue", async () => {
-  // `syncedByteOffset` indexes the REDACTED archive object, and redaction is
-  // not length-preserving — `[REDACTED:<label>]` can be longer than the token it
-  // replaces. Comparing raw `stat.size` against it would skip a sidecar with
-  // genuinely unuploaded raw bytes, stranding it on the 30-min sweep while the
-  // desktop status row reads as caught up.
   const observed = deferred();
   const store = fakeStore([], (input) => {
     if (input.fileKey === "subagent:agent-abc") {
@@ -259,7 +224,7 @@ test("ISS-4390: a redacted cursor larger than the raw file does not suppress the
       fileKey: "subagent:agent-abc",
       lastSize: 400,
       lastMtimeMs: 1,
-      syncedByteOffset: 9000, // redacted object ran far longer than the raw file
+      syncedByteOffset: 9000,
     })
   );
   const sched = fakeScheduler();
@@ -348,10 +313,6 @@ test("ISS-4390: a failing sidecar enumeration does not break the main flush", as
 });
 
 test("ISS-4390: Stop does not sweep sidecars — only SubagentStop does", async () => {
-  // `Stop` fires once per TURN. Sweeping there would re-stat and re-read the
-  // whole sidecar set every turn (O(turns × sidecars)) to find work that
-  // SubagentStop — which fires exactly when a sidecar becomes final — already
-  // reports. Anything genuinely missed is still covered by the 30-min sweep.
   let listCalls = 0;
   const mainObserved = deferred();
   const store = fakeStore([], (input) => {

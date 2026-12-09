@@ -14,8 +14,6 @@ function getAppendTransaction() {
 
 const appendTransaction = getAppendTransaction();
 
-// Minimal ProseMirror schema mirroring the codeBlock + mermaid node types the
-// plugin transforms between. No DOM serialization is exercised.
 const schema = new Schema({
   nodes: {
     doc: { content: "block+" },
@@ -121,7 +119,6 @@ describe("MermaidTransformPlugin appendTransaction", () => {
       ]),
     ]);
 
-    // An empty transaction reports docChanged === false.
     const result = appendTransaction([state.tr], state, state);
 
     expect(result).toBeNull();
@@ -159,8 +156,6 @@ function createState(nodeSchema: Schema, content: ProseMirrorNode[]) {
   });
 }
 
-// Apply a document-changing transaction so the plugin's docChanged guard
-// passes, then run the plugin's appendTransaction against the new state.
 function runAppend(state: EditorState) {
   const changeTr = state.tr.insertText("x", 1);
   const changedState = state.apply(changeTr);

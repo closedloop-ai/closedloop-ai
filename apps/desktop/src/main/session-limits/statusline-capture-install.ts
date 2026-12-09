@@ -1,17 +1,3 @@
-/**
- * @file statusline-capture-install.ts
- * @description Electron shell for the statusline-capture install/compose UX
- * (FEA-3492 / PRD-539). Wires the pure transforms in
- * `statusline-capture-install-core.ts` to the real filesystem: it copies the
- * shipped capture script into userData (so the installed `statusLine.command` is
- * independent of the .app location), bakes a config file the script reads
- * (snapshot destination + the wrapped user command), sets/removes the user's
- * `statusLine` behind an explicit opt-in persisted in an `electron-store`, and
- * restores the prior config exactly on opt-out.
- *
- * SECURITY BOUNDARY: nothing here reads the user's OAuth credential; the capture
- * script only consumes the payload Claude Code passes it on stdin.
- */
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -33,13 +19,10 @@ import { resolveStatuslineScriptPath } from "./statusline-capture-path.js";
 
 const TAG = "statusline-capture-install";
 
-// Re-export the shared result type from this module's public surface so existing
-// consumers importing it from here keep working, without duplicating the shape.
 export type { StatuslineCaptureResult } from "../../shared/session-limits-channel.js";
 
 type StatuslineCaptureStore = {
   enabled: boolean;
-  /** The user's prior `statusLine`, persisted so opt-out restores it exactly. */
   backup: StatusLineEntry | null;
 };
 
@@ -51,24 +34,10 @@ function store(): Store<StatuslineCaptureStore> {
   return flagStore;
 }
 
-/**
- * FEA-3523: default the statusline-capture opt-in ON so the hook self-installs
- * on boot without a settings-UI toggle (there is no renderer caller for the
- * `set` IPC yet), lighting up the RICH session-limit source. The install is
- * fully reversible — it backs up and composes (wraps) any pre-existing
- * `statusLine`, and opt-out via `setStatuslineCaptureEnabled(false)` restores
- * the prior config exactly — and the capture script never reads credentials
- * (see the SECURITY BOUNDARY note above). An explicit stored `false` (a user who
- * opted out) is still honored.
- */
 export function isStatuslineCaptureEnabled(): boolean {
   return store().get("enabled", true) === true;
 }
 
-// Resolve CLAUDE_HOME || ~/.claude, then settings.json — inlined (not imported
-// from collectors/claude/claude-home.ts) to keep this boot-path module clear of
-// the design-system/collector runtime the `boot-no-design-system-runtime`
-// dependency-cruiser rule forbids. Same resolution as agent-monitor-hooks.ts.
 function claudeSettingsPath(): string {
   const home = process.env.CLAUDE_HOME || path.join(os.homedir(), ".claude");
   return path.join(home, "settings.json");
@@ -94,11 +63,6 @@ function snapshotPath(): string {
   return statuslineSnapshotPath();
 }
 
-/**
- * Absolute path to the statusline capture snapshot the install script writes.
- * Exported so the statusline reader (FEA-3523) can poll the same file the
- * installer bakes into the script's config.
- */
 export function statuslineSnapshotPath(): string {
   return path.join(
     app.getPath("userData"),
@@ -107,7 +71,6 @@ export function statuslineSnapshotPath(): string {
   );
 }
 
-/** Copy the shipped script into userData, refreshing a stale copy. */
 function refreshScriptCopy(): string {
   const src = resolveStatuslineScriptPath();
   if (!existsSync(src)) {
@@ -122,11 +85,6 @@ function refreshScriptCopy(): string {
   return dest;
 }
 
-/**
- * Build the shell command written to `statusLine.command`. Runs the userData
- * script copy via the Electron binary as Node (ELECTRON_RUN_AS_NODE) — no system
- * `node` required — with the config path passed in the environment.
- */
 function makeStatuslineCommand(scriptCopy: string): string {
   return `CLOSEDLOOP_STATUSLINE_CONFIG=${JSON.stringify(configPath())} ELECTRON_RUN_AS_NODE=1 "${process.execPath}" "${scriptCopy}"`;
 }
@@ -140,9 +98,6 @@ function installStatusLine(): void {
     ourCommand: makeStatuslineCommand(scriptCopy),
   });
 
-  // Write the config the script reads BEFORE the settings that make Claude start
-  // invoking it, so the first render already has a snapshot destination + the
-  // wrapped command.
   writeSettingsFile(configPath(), {
     snapshotPath: snapshotPath(),
     wrappedCommand: plan.wrappedCommand,
@@ -176,7 +131,6 @@ function uninstallStatusLine(): void {
   );
 }
 
-/** Set the explicit opt-in, installing or restoring the user's `statusLine`. */
 export function setStatuslineCaptureEnabled(
   enabled: boolean
 ): StatuslineCaptureResult {
@@ -198,10 +152,6 @@ export function setStatuslineCaptureEnabled(
   }
 }
 
-/**
- * Boot-time repair: re-copy the script and re-write the entry so a moved/updated
- * .app self-heals. No-op when disabled; never throws into boot.
- */
 export function syncStatuslineCaptureOnBoot(): void {
   if (!isStatuslineCaptureEnabled()) {
     return;

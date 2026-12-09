@@ -19,6 +19,9 @@ vi.mock("../internal-client", () => ({
 vi.mock("../../../documents/document-version-service", () => ({
   documentVersionService: { getLatest: mocks.getLatest },
 }));
+vi.mock("../../../comments/service/document-anchors/seed-reanchor", () => ({
+  scheduleFullReanchorAfterSeed: vi.fn(),
+}));
 
 const {
   DOC_SYNC_FIRST_OPEN_SEED_FAILED_EVENT,
@@ -65,9 +68,9 @@ describe("seedLatestVersionOnFirstOpen", () => {
     async (state) => {
       mocks.probeFirstOpenSeed.mockResolvedValue(probed(state));
 
-      await expect(seedLatestVersionOnFirstOpen(DOCUMENT)).resolves.toBe(
-        FirstOpenSeedOutcome.Confirmed
-      );
+      await expect(
+        seedLatestVersionOnFirstOpen(DOCUMENT, () => 0)
+      ).resolves.toBe(FirstOpenSeedOutcome.Confirmed);
 
       expect(mocks.probeFirstOpenSeed).toHaveBeenCalledWith(ROOM_ID, {
         timeoutMs: DOC_SYNC_FIRST_OPEN_SEED_TIMEOUT_MS,

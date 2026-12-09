@@ -1,10 +1,3 @@
-/**
- * The activity row containers, rendered (ISS-5007, ISS-12117). One adapter,
- * two looks: the comments rail's compact card and the Activity tab's timeline
- * line must say the same thing about the same row, and neither may print an
- * id or a serialized snapshot. These assert the rendered output, since the
- * ISS-5007 defect was only ever visible at the render.
- */
 import { ArtifactActivityAction } from "@repo/api/src/types/artifact-activity";
 import {
   ActivityFeedActorKind,
@@ -12,7 +5,6 @@ import {
   type ArtifactActivityFeedItem,
 } from "@repo/api/src/types/artifact-activity-feed";
 import type { ProjectWithDetails } from "@repo/api/src/types/project";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import type { User } from "@repo/api/src/types/user";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
@@ -35,11 +27,6 @@ vi.mock("@repo/app/tags/hooks/use-tags", () => ({
   useTags: (...args: unknown[]) => useTagsMock(...args),
 }));
 
-// The actor cell is NOT mocked: it resolves against the same org-user
-// directory as the names in the phrase, and the defect this file guards is
-// the two of them disagreeing about that one lookup.
-// Only `AvatarImage` is replaced (jsdom never loads a picture), so a photo
-// asserts as an `<img>` and the fallback glyph and initials stay real.
 vi.mock("@repo/design-system/components/ui/avatar", (importOriginal) =>
   avatarImageMockModule(importOriginal)
 );
@@ -52,7 +39,6 @@ vi.mock("@repo/navigation/link", () => ({
   ),
 }));
 
-/** A settled query with records: the only state in which a miss is a real absence. */
 function readyQuery<T>(data: T[]) {
   return { data, isPending: false, isError: false, fetchStatus: "idle" };
 }
@@ -73,12 +59,10 @@ import { FeedItemKind } from "../../feed-item";
 import {
   ActivityArtifactKind,
   ActivityCard,
-  ActivityCardLayout,
   ActivityCommentCard,
 } from "../../sources/activity-card";
 import { ACTIVITY_SOURCE_ID } from "../../sources/activity-types";
 
-/** One initial on every avatar (Nerys, 2026-10-22), and nothing else. */
 const ONLY_D = /^D$/;
 
 const ARTIFACT_TITLE = "Enhance Session Quality Signals with GitHub PR Metrics";
@@ -114,8 +98,6 @@ function makeItem(overrides: Partial<ArtifactActivityFeedItem>) {
   } as Parameters<typeof ActivityCard>[0]["item"];
 }
 
-const LAYOUTS = [ActivityCardLayout.Rail, ActivityCardLayout.Timeline];
-
 beforeEach(() => {
   vi.clearAllMocks();
   useOrganizationUsersMock.mockReturnValue(readyQuery([DANA]));
@@ -123,9 +105,9 @@ beforeEach(() => {
   useTagsMock.mockReturnValue(readyQuery([TAG]));
 });
 
-describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
+describe("ActivityCard", () => {
   function renderRow(overrides: Partial<ArtifactActivityFeedItem>) {
-    return render(<ActivityCard item={makeItem(overrides)} layout={layout} />);
+    return render(<ActivityCard item={makeItem(overrides)} />);
   }
 
   it("renders a creation row as its phrase, with no serialized snapshot", () => {
@@ -133,7 +115,6 @@ describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
       action: ArtifactActivityAction.Creation,
       after: { status: "DRAFT", title: ARTIFACT_TITLE },
     });
-    // No documentType from the host: a neutral noun, never a guessed "PRD".
     expect(container).toHaveTextContent("created this document Draft");
     expect(container.textContent).not.toContain(ARTIFACT_TITLE);
     expect(container.textContent).not.toContain("status:");
@@ -146,12 +127,12 @@ describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
       after: "IN_REVIEW",
     });
     expect(container).toHaveTextContent(
-      "changed status from Draft to In Review"
+      "changed status from Drafting to In review"
     );
     const pills = Array.from(
       container.querySelectorAll('[data-slot="badge"]')
     ).map((node) => node.textContent);
-    expect(pills).toEqual(["Draft", "In Review"]);
+    expect(pills).toEqual(["Drafting", "In review"]);
   });
 
   it("names the person on an assignment, never the id", () => {
@@ -205,8 +186,6 @@ describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
     expect(container).toHaveTextContent("assigned Unknown user");
   });
 
-  // `isPending` goes false when the read ERRORS, so a directory outage used
-  // to render a confident "Unknown user" — a fact we never looked up.
   it("claims nothing about a person when the org-user read failed", () => {
     useOrganizationUsersMock.mockReturnValue(FAILED_QUERY);
     const { container } = renderRow({
@@ -230,11 +209,10 @@ describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
           before: "active",
           after: "inactive",
         })}
-        layout={layout}
       />
     );
     expect(container).toHaveTextContent(
-      "changed status from Active to Inactive"
+      "changed status from Running to Completed"
     );
     expect(container.textContent).not.toContain("from desktop sync");
   });
@@ -243,7 +221,7 @@ describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
     const { container } = render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <ActivityCard
@@ -253,27 +231,10 @@ describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
             before: "inactive",
             after: "active",
           })}
-          layout={layout}
         />
       </FeatureFlagAdapterProvider>
     );
     expect(container.textContent).not.toContain("inactive");
-  });
-
-  it("names the API-key owner with the API badge on an agent row", () => {
-    render(
-      <ActivityCard
-        item={makeItem({
-          action: ArtifactActivityAction.StatusChange,
-          actor: { kind: ActivityFeedActorKind.Agent, id: "user_b" },
-          before: "DRAFT",
-          after: "IN_REVIEW",
-        })}
-        layout={layout}
-      />
-    );
-    expect(screen.getByText("Dana Reed")).toBeInTheDocument();
-    expect(screen.getByText("API", { exact: true })).toBeInTheDocument();
   });
 
   it("gives a System row no badge", () => {
@@ -285,7 +246,6 @@ describe.each(LAYOUTS)("ActivityCard (%s look)", (layout) => {
           before: "BLOCKED",
           after: "TODO",
         })}
-        layout={layout}
       />
     );
     expect(container).toHaveTextContent("System");
@@ -307,14 +267,9 @@ describe("ActivityCard timeline look", () => {
     });
   function renderTimelineRow(item: ReturnType<typeof makeItem>) {
     return render(
-      <ActivityCard
-        item={item}
-        layout={ActivityCardLayout.Timeline}
-        now={new Date(2026, 0, 1, 13, 0)}
-      />
+      <ActivityCard item={item} now={new Date(2026, 0, 1, 13, 0)} />
     );
   }
-  /** The avatar: the row's first cell, drawn on the line. */
   const avatarOf = (container: HTMLElement) =>
     container.querySelector<HTMLElement>("[data-slot='avatar']");
 
@@ -323,15 +278,16 @@ describe("ActivityCard timeline look", () => {
       statusChange({ kind: ActivityFeedActorKind.Human, id: "user_b" })
     );
     expect(container).toHaveTextContent(
-      "Dana Reed changed status from Draft to In Review Jan 1, 10:00"
+      "Dana Reed changed status from Drafting to In review Jan 1, 10:00"
     );
     const avatar = avatarOf(container);
     const name = screen.getByText("Dana Reed");
     const time = container.querySelector("time");
     expect(avatar).not.toBeNull();
     const action = container.querySelector("p");
-    expect(action).toHaveTextContent("changed status from Draft to In Review");
-    // Document order is the reading order: avatar, name, action, time last.
+    expect(action).toHaveTextContent(
+      "changed status from Drafting to In review"
+    );
     expect(avatar?.compareDocumentPosition(name)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
@@ -348,7 +304,6 @@ describe("ActivityCard timeline look", () => {
       statusChange({ kind: ActivityFeedActorKind.Human, id: "user_b" })
     );
     const avatar = avatarOf(container) as HTMLElement;
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(avatar).toHaveTextContent(ONLY_D);
     expect(avatar.querySelector("img")).toBeNull();
   });
@@ -361,10 +316,9 @@ describe("ActivityCard timeline look", () => {
       statusChange({ kind: ActivityFeedActorKind.Human, id: "user_b" })
     );
     const avatar = avatarOf(container) as HTMLElement;
-    expect(within(avatar).getByRole("presentation")).toHaveAttribute(
-      "src",
-      PHOTO
-    );
+    expect(
+      within(avatar).getByRole("presentation", { hidden: true })
+    ).toHaveAttribute("src", PHOTO);
   });
 
   it("draws the cog for System", () => {
@@ -386,23 +340,8 @@ describe("ActivityCard timeline look", () => {
     expect(avatar.querySelector("svg.lucide-bot")).not.toBeNull();
     expect(avatar.querySelector("img")).toBeNull();
     expect(avatar).not.toHaveTextContent("D");
-    // The name is still the key owner's, with the API badge.
     expect(screen.getByText("Dana Reed")).toBeInTheDocument();
     expect(screen.getByText("API", { exact: true })).toBeInTheDocument();
-  });
-
-  it("leaves the rail card's agent avatar on the key owner's photo", () => {
-    useOrganizationUsersMock.mockReturnValue(
-      readyQuery([{ ...DANA, avatarUrl: PHOTO }])
-    );
-    const { container } = render(
-      <ActivityCard
-        item={statusChange({ kind: ActivityFeedActorKind.Agent, id: "user_b" })}
-        layout={ActivityCardLayout.Rail}
-      />
-    );
-    const avatar = avatarOf(container) as HTMLElement;
-    expect(avatar.querySelector("img")).toHaveAttribute("src", PHOTO);
   });
 
   it("truncates a long value and keeps the whole of it in the DOM", () => {
@@ -413,12 +352,10 @@ describe("ActivityCard timeline look", () => {
           before: { field: "title", value: "Old name" },
           after: { field: "title", value: ARTIFACT_TITLE },
         })}
-        layout={ActivityCardLayout.Timeline}
       />
     );
     const truncated = screen.getByText(ARTIFACT_TITLE);
     expect(truncated).toHaveClass("truncate");
-    // Focusable, so the tooltip with the full value is reachable by keyboard.
     expect(truncated).toHaveAttribute("tabindex", "0");
   });
 
@@ -429,10 +366,8 @@ describe("ActivityCard timeline look", () => {
           action: ArtifactActivityAction.StatusChange,
           before: "DRAFT",
           after: "IN_REVIEW",
-          // Wall-clock, so the label is the same in every timezone.
           createdAt: new Date(2026, 0, 1, 10, 0),
         })}
-        layout={ActivityCardLayout.Timeline}
         now={new Date(2026, 0, 1, 13, 0)}
       />
     );
@@ -452,7 +387,6 @@ describe("ActivityCard timeline look", () => {
     const avatar = avatarOf(container) as HTMLElement;
     expect(avatar.querySelector("svg.lucide-bot")).not.toBeNull();
     expect(screen.getByText("Agent")).toBeInTheDocument();
-    // No owner, so no badge: the robot and the word already say "agent".
     expect(screen.queryByText("API", { exact: true })).toBeNull();
   });
 
@@ -477,7 +411,6 @@ describe("ActivityCard timeline look", () => {
         body="Looks good."
         createdAt={new Date(2026, 0, 1, 10, 0)}
         href="#comment-1"
-        layout={ActivityCardLayout.Timeline}
         now={new Date(2026, 0, 1, 13, 0)}
       />
     );
@@ -486,7 +419,6 @@ describe("ActivityCard timeline look", () => {
     expect(avatar.compareDocumentPosition(screen.getByText("Dana Reed"))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
-    // The card sits below the action, after the time.
     const time = container.querySelector("time") as Node;
     expect(time.compareDocumentPosition(screen.getByText("Looks good."))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
@@ -497,8 +429,6 @@ describe("ActivityCard timeline look", () => {
     const { container } = renderTimelineRow(
       statusChange({ kind: ActivityFeedActorKind.Human, id: "user_b" })
     );
-    // jsdom applies no CSS, so this pins the grid placement classes: below
-    // `sm` the row is avatar | name | time, the action spanning under both.
     const row = container.firstElementChild as HTMLElement;
     expect(row).toHaveClass("grid-cols-[24px_minmax(0,1fr)_max-content]");
     const nameCell = screen
@@ -515,7 +445,6 @@ describe("ActivityCard timeline look", () => {
       "col-span-2",
       "sm:row-start-1"
     );
-    // The avatar's column spans every line, so the line runs past them all.
     const avatarColumn = avatarOf(container)?.closest(".col-start-1");
     expect(avatarColumn).toHaveClass("row-span-3", "sm:row-span-2");
   });
@@ -569,43 +498,38 @@ describe("ActivityCard directory reads (review R6)", () => {
 });
 
 describe("ActivityCard pending state markup (review V6)", () => {
-  it.each(LAYOUTS)(
-    "puts no block element inside a paragraph while names load (%s)",
-    (layout) => {
-      useOrganizationUsersMock.mockReturnValue(PENDING_QUERY);
-      useTagsMock.mockReturnValue(PENDING_QUERY);
-      const error = vi
-        .spyOn(console, "error")
-        .mockImplementation(() => undefined);
-      const { container } = render(
-        <>
-          <ActivityCard
-            item={makeItem({
-              action: ArtifactActivityAction.Assignment,
-              before: { field: "assigneeId", value: null },
-              after: { field: "assigneeId", value: "user_b" },
-            })}
-            layout={layout}
-          />
-          <ActivityCard
-            item={makeItem({
-              id: "event:2",
-              action: ArtifactActivityAction.FieldChange,
-              before: { field: "tag", value: null },
-              after: { field: "tag", value: "tag_1" },
-            })}
-            layout={layout}
-          />
-        </>
-      );
-      expect(container.querySelectorAll("p div")).toHaveLength(0);
-      expect(
-        container.querySelectorAll('p [data-slot="skeleton"]').length
-      ).toBeGreaterThan(0);
-      expect(error).not.toHaveBeenCalled();
-      error.mockRestore();
-    }
-  );
+  it("puts no block element inside a paragraph while names load", () => {
+    useOrganizationUsersMock.mockReturnValue(PENDING_QUERY);
+    useTagsMock.mockReturnValue(PENDING_QUERY);
+    const error = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const { container } = render(
+      <>
+        <ActivityCard
+          item={makeItem({
+            action: ArtifactActivityAction.Assignment,
+            before: { field: "assigneeId", value: null },
+            after: { field: "assigneeId", value: "user_b" },
+          })}
+        />
+        <ActivityCard
+          item={makeItem({
+            id: "event:2",
+            action: ArtifactActivityAction.FieldChange,
+            before: { field: "tag", value: null },
+            after: { field: "tag", value: "tag_1" },
+          })}
+        />
+      </>
+    );
+    expect(container.querySelectorAll("p div")).toHaveLength(0);
+    expect(
+      container.querySelectorAll('p [data-slot="skeleton"]').length
+    ).toBeGreaterThan(0);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
 });
 
 describe("ActivityCard accessibility of values (review R9)", () => {
@@ -617,7 +541,6 @@ describe("ActivityCard accessibility of values (review R9)", () => {
           before: { field: "title", value: "Old name" },
           after: { field: "title", value: "New name" },
         })}
-        layout={ActivityCardLayout.Timeline}
       />
     );
     const hidden = Array.from(container.querySelectorAll(".sr-only")).map(
@@ -642,7 +565,6 @@ describe("ActivityCard accessibility of values (review R9)", () => {
           before: { field: "tag", value: null },
           after: { field: "tag", value: "tag_long" },
         })}
-        layout={ActivityCardLayout.Timeline}
       />
     );
     const name = screen.getByText("release-candidate-october");

@@ -2,7 +2,6 @@ import type { AgentHookListener } from "../agent-monitor/agent-monitor-listener.
 import type { OtlpHttpReceiver } from "../telemetry/otlp-http-receiver.js";
 import type { AgentDashboardRuntimeLifecycle } from "./agent-dashboard-runtime-lifecycle.js";
 
-/** Called only by the consent-gated collector start. Mesh owns no second gate. */
 export function startAgentCaptureReceivers(options: {
   lifecycle: Pick<
     AgentDashboardRuntimeLifecycle,
@@ -43,8 +42,6 @@ export function startAgentCaptureReceivers(options: {
           options.lifecycle.isCurrentStart(pendingStart) &&
           options.hookListener.isReady()
         ) {
-          // Hook binding may win the race and install while OTLP is unavailable.
-          // Reconcile again with the now-published Codex OTLP endpoint.
           options.reconcileSessionMeshHooks();
         }
       })

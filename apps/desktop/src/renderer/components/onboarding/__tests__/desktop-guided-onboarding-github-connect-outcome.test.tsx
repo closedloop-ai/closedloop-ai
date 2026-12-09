@@ -1,25 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-10990: the desktop onboarding Connect GitHub control must report a
- * handoff it could not open.
- *
- * The reported symptom — "the Connect GitHub link on the dashboard does nothing
- * after signing in with another method" — reaches this step and no other. A
- * GitHub sign-in satisfies the step from the account provider alone
- * (`isGitHubSignInSufficient`), so the prompt these cases render is only ever
- * shown to a Google/email-authenticated reader. The host read `connectState`
- * for `Pending` and discarded `Failed`/`SignInRequired`, so a refused handoff
- * ran the spinner and then restored the screen unchanged.
- *
- * These mount the REAL chain — the desktop host, the shared
- * `GuidedOnboardingDialogHost`, the dialog, the GitHub step, the prompt, and the
- * real `useDesktopGitHubConnect` — so only the leaf IPC and the server snapshot
- * are fixtures. The failing case drives the outcome through
- * `window.desktopApi.openGitHubConnect`, which is where the refusal actually
- * comes from.
- */
-
 import type { GitHubIntegrationStatus } from "@repo/api/src/types/github";
 import { GitHubDataConnectionSource } from "@repo/api/src/types/github";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
@@ -92,9 +72,6 @@ vi.mock(
   })
 );
 
-// The real connect hook resolves its own status only when no `connectAction` is
-// injected; the desktop host always injects one, so this read exists purely to
-// keep the disabled query off an API adapter this mount has no reason to carry.
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
   useApiClient: () => ({ get: vi.fn(), post: vi.fn() }),
 }));
@@ -153,7 +130,6 @@ const SIGN_IN_REQUIRED_MESSAGE = desktopGitHubConnectFailureMessage(
   DesktopGitHubConnectSurface.Panel
 );
 
-/** A modern payload that MEASURED the user's own grant and found none. */
 const DISCONNECTED_STATUS: GitHubIntegrationStatus = {
   connected: false,
   githubDataConnection: {
@@ -163,11 +139,6 @@ const DISCONNECTED_STATUS: GitHubIntegrationStatus = {
   },
 };
 
-/**
- * A live USER grant with no org App installation — the shape a reader who just
- * finished this step actually holds, and the reason the legacy `connected` field
- * stays `false`: it only ever reported the installation.
- */
 const CONNECTED_STATUS: GitHubIntegrationStatus = {
   connected: false,
   githubDataConnection: {
@@ -218,17 +189,10 @@ describe("desktop onboarding Connect GitHub outcome (ISS-10990)", () => {
     );
 
     await waitFor(() => expect(fixtures.openGitHubConnect).toHaveBeenCalled());
-    // The post-connect destination is the surface the reader clicked from, so a
-    // completed authorize returns them to the dashboard rather than the default.
-    // `returnToDesktop` asks main to bring Desktop forward once the connect
-    // lands, because first-time onboarding continues here, not in the browser.
     expect(fixtures.openGitHubConnect.mock.calls[0][0]).toEqual({
       returnTo: "/dashboard",
       returnToDesktop: true,
     });
-    // The authorization boundary this fix must not move: a reader who already
-    // holds a desktop session is never pushed back through sign-in to reach the
-    // connect flow. `beginSignIn` runs only when the session is absent.
     expect(fixtures.beginSignIn).not.toHaveBeenCalled();
   });
 
@@ -245,7 +209,6 @@ describe("desktop onboarding Connect GitHub outcome (ISS-10990)", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(FAILED_MESSAGE);
-    // The CTA stands as the retry rather than being replaced by the failure.
     expect(
       screen.getByRole("button", { name: CONNECT_CTA_LABEL })
     ).toBeTruthy();
@@ -273,22 +236,15 @@ describe("desktop onboarding Connect GitHub outcome (ISS-10990)", () => {
     );
 
     await waitFor(() => expect(fixtures.openGitHubConnect).toHaveBeenCalled());
-    // Paired with the negative: the step is still mounted and still offering the
-    // control, so an absent alert cannot be a component that rendered nothing.
     expect(
       screen.getByRole("button", { name: CONNECT_CTA_LABEL })
     ).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  // The host threads BOTH terminal outcomes, so both are pinned. Without this
-  // case, narrowing the host to `connectState === Failed` — the original bug's
-  // exact shape, one outcome over — leaves every other case green.
   it("renders the sign-up failure when the session leg never completes", async () => {
     fixtures.authStatus = DesktopAuthStatus.SignedOut;
     fixtures.beginSignIn = vi.fn(async () => ({ ok: false }));
-    // A signed-out reader's run is the local guest run for every settled guest
-    // since ISS-11480, so the GitHub position is seeded there.
     stubLocalStorage();
     localStorage.setItem(
       desktopGuestGuidedOnboardingStorageKey,
@@ -302,10 +258,7 @@ describe("desktop onboarding Connect GitHub outcome (ISS-10990)", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(SIGN_IN_REQUIRED_MESSAGE);
-    // Distinct from the connect-refused sentence: one wall, two different
-    // reasons, and the reader has to be able to tell which one they hit.
     expect(alert.textContent).not.toBe(FAILED_MESSAGE);
-    // A failed session leg must never reach the connect handoff.
     expect(fixtures.openGitHubConnect).not.toHaveBeenCalled();
   });
 
@@ -337,13 +290,6 @@ function renderHost() {
   );
 }
 
-/**
- * A desktop reader who signed in with Google, resuming the GitHub step from the
- * dashboard — the `DashboardAvailable → ConnectGitHub` edge the "Getting
- * started" card posts. The history is the walk that actually reaches it: a
- * fixture that skips an edge restores as an unreachable state and recovers to a
- * fresh Welcome, which would silently test a different screen.
- */
 function googleAccountSnapshot(): GuidedOnboardingSnapshot {
   const phase = OnboardingPhase.ConnectGitHub;
   return {

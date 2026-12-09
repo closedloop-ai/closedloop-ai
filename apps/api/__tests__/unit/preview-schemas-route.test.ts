@@ -49,7 +49,6 @@ import {
   FIXED_WINDOW_EMISSION_WINDOW_MS,
 } from "@/lib/observability/fixed-window-emission-throttle";
 
-/** Never asserted on — only enough shape for the route to answer 200. */
 const DROPPED = {
   schemaName: `preview_${PROBE_BRANCH}`,
   dropped: true,
@@ -57,7 +56,6 @@ const DROPPED = {
   error: null,
 };
 
-/** Never asserted on — only enough shape for the route to answer 200. */
 const SWEPT: SweepResult = {
   summary: "summary",
   counters: makeCounters(),
@@ -65,7 +63,6 @@ const SWEPT: SweepResult = {
   exitCode: 0,
 };
 
-/** Never asserted on — only enough shape for the route to answer 200. */
 const DRY_RUN: DryRunResult = {
   summary: "dry-run summary",
   wouldDropStale: [],
@@ -86,9 +83,6 @@ function cleanupRequest(body: unknown) {
 }
 
 describe("preview schema cleanup route", () => {
-  // Armed here, not per test: `vi.clearAllMocks` clears calls but NOT
-  // implementations, so a value set by one case would otherwise survive into
-  // the next and let a test that forgot to arm auth pass fully authenticated.
   beforeEach(() => {
     previewSchemaRequestBodyOverCapThrottle.clear();
     mockValidateGitHubOidcToken.mockResolvedValue(null);
@@ -118,20 +112,6 @@ describe("preview schema cleanup route", () => {
     expect(mockScheduleLogFlush).not.toHaveBeenCalled();
   });
 
-  /**
-   * ISS-8139 section A item 1, review (whitlockk). `github-oidc-auth.test.ts` pins
-   * that the DEFAULT caller accepts a feature-ref cleanup token, but it calls
-   * the validator directly; this suite drives the route but MOCKS the validator
-   * and never read its arguments. So the wiring between the two halves was
-   * unpinned, and naming a ref-pinned caller HERE — the "hardening" that makes
-   * this route match its `ensure`/`seed` siblings — would leave both suites
-   * green while operator dispatch from any branch but `main` began answering
-   * 403.
-   *
-   * The request alone is the whole expected argument list, so a caller added as
-   * a second argument fails this on arity. Which caller the DEFAULT then
-   * resolves to is the other half, and stays in `github-oidc-auth.test.ts`.
-   */
   it("authenticates through the default caller, naming none of its own", async () => {
     const request = cleanupRequest({});
 
@@ -320,12 +300,6 @@ describe("preview schema cleanup route", () => {
     ]);
   });
 
-  /**
-   * The guard exists because the two flags select mutually exclusive arms and
-   * `branch` is tested first: without the refusal a request carrying both
-   * silently takes the branch-drop path, so an operator who asked for a dry run
-   * gets a real DROP.
-   */
   it("refuses branch combined with dryRun instead of dropping the branch schema", async () => {
     const response = await POST(
       cleanupRequest({ branch: PROBE_BRANCH, dryRun: true })
@@ -341,14 +315,10 @@ describe("preview schema cleanup route", () => {
     expect(previewSchemaCleanupService.runDryRun).not.toHaveBeenCalled();
   });
 
-  // Positive control for the two dry-run cases below: without it, a mistake
-  // that made the dry-run arm unreachable would satisfy them vacuously.
   it("answers a clean dry-run with the dry-run result", async () => {
     const response = await POST(cleanupRequest({ dryRun: true }));
 
     expect(response.status).toBe(200);
-    // The dry-run RESULT, not merely a 200: this arm and the sweep arm below
-    // both answer 200, so the body is what tells them apart.
     expect(await response.json()).toMatchObject({ data: DRY_RUN });
     expect(previewSchemaCleanupService.runDryRun).toHaveBeenCalledOnce();
     expect(
@@ -373,12 +343,6 @@ describe("preview schema cleanup route", () => {
     );
   });
 
-  /**
-   * The sweep's own exitCode translation. `cleanup-preview-schemas-cron-alert`
-   * covers the cron sibling's handling of the same non-zero exitCode, but the
-   * two translate it differently (a Slack alert there, a plain 500 here), so
-   * that suite cannot stand in for this one.
-   */
   it("translates a non-zero sweep exitCode into a 500 carrying the summary", async () => {
     vi.mocked(previewSchemaCleanupService.runDailySweep).mockResolvedValue({
       ...SWEPT,

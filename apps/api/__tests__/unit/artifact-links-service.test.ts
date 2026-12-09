@@ -6,11 +6,8 @@ import {
   LinkType,
 } from "@repo/api/src/types/artifact";
 import { GitHubPRState } from "@repo/api/src/types/github";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// PRODUCES admission reads the organization graph and placement state, which
-// this suite's database fake does not model; its own coverage is the
-// produces-cycle-admission integration suite.
 vi.mock("@/app/artifact-links/produces-link-admission", () => ({
   refuseProducesLinkCycle: vi.fn(async () => null),
   refuseProducesLinkDepth: vi.fn(async () => null),
@@ -20,7 +17,8 @@ import { mockWithDbAll, mockWithDbCall } from "../utils/db-helpers";
 
 const eligibilityMocks = vi.hoisted(() => ({ findByIds: vi.fn() }));
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: Object.assign(vi.fn(), {
     tx: vi.fn(),
     inTransaction: vi.fn(() => false),
@@ -46,6 +44,7 @@ import { BranchProductEligibility } from "@repo/api/src/types/branch-product-eli
 import { FRONTIER_ID_CHUNK_SIZE } from "@/app/artifact-links/link-tree-traversal";
 import { windowForCursor } from "@/app/artifact-links/resolved-page";
 import { artifactLinksService } from "@/app/artifact-links/service";
+import { sourceVisibleArtifactLinkWhere } from "@/lib/github/source-access";
 import {
   countPredicateBindParameters,
   POSTGRES_MAX_ACCEPTED_BIND_PARAMETERS,
@@ -182,6 +181,7 @@ describe("artifactLinksService", () => {
         expect.objectContaining({
           where: {
             organizationId: ORG_ID,
+            ...sourceVisibleArtifactLinkWhere(ORG_ID),
             OR: [{ sourceId: "artifact-1" }, { targetId: "artifact-1" }],
           },
           orderBy: { createdAt: "desc" },
@@ -200,6 +200,7 @@ describe("artifactLinksService", () => {
         expect.objectContaining({
           where: {
             organizationId: ORG_ID,
+            ...sourceVisibleArtifactLinkWhere(ORG_ID),
             OR: [
               { sourceId: "artifact-1", linkType: LinkType.Produces },
               { targetId: "artifact-1", linkType: LinkType.Produces },
@@ -230,6 +231,7 @@ describe("artifactLinksService", () => {
         expect.objectContaining({
           where: {
             organizationId: ORG_ID,
+            ...sourceVisibleArtifactLinkWhere(ORG_ID),
             targetId: "artifact-1",
           },
           orderBy: { createdAt: "desc" },
@@ -244,6 +246,7 @@ describe("artifactLinksService", () => {
         expect.objectContaining({
           where: {
             organizationId: ORG_ID,
+            ...sourceVisibleArtifactLinkWhere(ORG_ID),
             sourceId: "artifact-1",
           },
           orderBy: { createdAt: "desc" },
@@ -298,13 +301,6 @@ describe("artifactLinksService", () => {
   });
 
   describe("findLinkTree (BFS traversal)", () => {
-    /**
-     * Drives the real `artifact_links` read rather than spying on a per-node
-     * finder. ISS-10041 replaced the per-NODE statement with one per DEPTH
-     * LEVEL, so a spy on `findLinksByDirection` now observes a call the
-     * traversal no longer makes: it would report zero calls and pin nothing.
-     * Each mocked resolution below is therefore one LEVEL, not one node.
-     */
     function mockLevelReads(levels: ArtifactLink[][]) {
       const findMany = vi.fn();
       for (const level of levels) {
@@ -356,8 +352,6 @@ describe("artifactLinksService", () => {
         { link: linkAB, fromArtifactId: "a" },
         { link: linkBA, fromArtifactId: "b" },
       ]);
-      // `a` is already visited, so the second level enqueues nothing and the
-      // walk stops rather than revisiting it forever.
       expect(findMany).toHaveBeenCalledTimes(2);
     });
 
@@ -377,7 +371,6 @@ describe("artifactLinksService", () => {
         { link: linkAB, fromArtifactId: "a" },
         { link: linkBC, fromArtifactId: "b" },
       ]);
-      // `c` was discovered but never expanded: two levels is the whole budget.
       expect(findMany).toHaveBeenCalledTimes(2);
     });
 
@@ -401,11 +394,10 @@ describe("artifactLinksService", () => {
         { link: fanOut[1], fromArtifactId: "a" },
         { link: fanOut[2], fromArtifactId: "a" },
       ]);
-      // The per-node walk would have issued 1 + 3 statements for this graph.
       expect(findMany).toHaveBeenCalledTimes(2);
-      // ...and the second is ONE statement naming the whole frontier.
       expect(whereOfCall(findMany, 1)).toEqual({
         organizationId: ORG_ID,
+        ...sourceVisibleArtifactLinkWhere(ORG_ID),
         OR: [
           { sourceId: { in: ["b", "c", "d"] } },
           { targetId: { in: ["b", "c", "d"] } },
@@ -424,18 +416,15 @@ describe("artifactLinksService", () => {
         LinkType.Produces
       );
 
-      // direction=target means "links this artifact is the SOURCE of".
       expect(whereOfCall(findMany, 0)).toEqual({
         organizationId: ORG_ID,
+        ...sourceVisibleArtifactLinkWhere(ORG_ID),
         sourceId: { in: ["a"] },
         linkType: LinkType.Produces,
       });
     });
 
     it("splits a frontier wider than the bind ceiling without losing order (ISS-10041)", async () => {
-      // One over the chunk size, so the level-1 read must split into exactly
-      // two statements. This is the bound the production path relies on: one
-      // statement this wide is REFUSED by Prisma, taking the request with it.
       const leaves = Array.from(
         { length: FRONTIER_ID_CHUNK_SIZE + 1 },
         (_, i) => `leaf-${i}`
@@ -443,9 +432,6 @@ describe("artifactLinksService", () => {
       const firstLeaf = "leaf-0";
       const lastLeaf = `leaf-${FRONTIER_ID_CHUNK_SIZE}`;
       const level0 = leaves.map((leaf, i) => makeLink(`l0-${i}`, "a", leaf));
-      // One edge hangs off the FIRST leaf (first chunk) and one off the LAST
-      // (second chunk), so a split that dropped either chunk's rows shows up in
-      // the RESULT rather than only in the call count.
       const firstChunkLink = makeLink("deep-first", firstLeaf, "x");
       const lastChunkLink = makeLink("deep-last", lastLeaf, "y");
       const findMany = mockLevelReads([
@@ -461,35 +447,24 @@ describe("artifactLinksService", () => {
         2
       );
 
-      // Level 0 is one statement; level 1 is two.
       expect(findMany).toHaveBeenCalledTimes(3);
       const chunkIds = [1, 2].map((index) => {
         const where = whereOfCall(findMany, index) as {
           OR: [{ sourceId: { in: string[] } }, { targetId: { in: string[] } }];
         };
-        // `Both` binds the SAME id list twice, once under `sourceId` and once
-        // under `targetId` — which is why the chunk gets a HALF share of the
-        // budget rather than the whole one.
         expect(where.OR[1].targetId.in).toEqual(where.OR[0].sourceId.in);
         return where.OR[0].sourceId.in;
       });
       expect(chunkIds[0]).toHaveLength(FRONTIER_ID_CHUNK_SIZE);
       expect(chunkIds[1]).toHaveLength(1);
-      // The two chunks partition the frontier, in frontier order: no id
-      // dropped, none read twice.
       expect([...chunkIds[0], ...chunkIds[1]]).toEqual(leaves);
 
-      // The whole point of the split — every statement it emits stays inside
-      // the width a built statement is accepted at.
       for (let index = 0; index < 3; index += 1) {
         expect(
           countPredicateBindParameters(whereOfCall(findMany, index))
         ).toBeLessThanOrEqual(POSTGRES_MAX_ACCEPTED_BIND_PARAMETERS);
       }
 
-      // Order survives the split: level 0 in discovery order, then level 1
-      // attributed to its own frontier node, the first chunk's edge ahead of
-      // the second chunk's — exactly what an unsplit read would have emitted.
       expect(result).toHaveLength(level0.length + 2);
       expect(result[0]).toEqual({ link: level0[0], fromArtifactId: "a" });
       expect(result.slice(-2)).toEqual([
@@ -501,8 +476,6 @@ describe("artifactLinksService", () => {
     it("deduplicates a link reachable from two frontier nodes", async () => {
       const linkAB = makeLink("l1", "a", "b");
       const linkAC = makeLink("l2", "a", "c");
-      // `b` and `c` share an edge, so the level-1 read returns it once and it
-      // is attributed to `b` — the earlier node — not emitted twice.
       const linkBC = makeLink("l3", "b", "c");
       const findMany = mockLevelReads([[linkAB, linkAC], [linkBC]]);
 
@@ -519,46 +492,6 @@ describe("artifactLinksService", () => {
         { link: linkBC, fromArtifactId: "b" },
       ]);
       expect(findMany).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  describe("findDownstreamArtifactIds", () => {
-    let findLinkTreeSpy: ReturnType<typeof vi.spyOn>;
-
-    beforeEach(() => {
-      findLinkTreeSpy = vi.spyOn(artifactLinksService, "findLinkTree");
-    });
-
-    afterEach(() => {
-      findLinkTreeSpy.mockRestore();
-    });
-
-    it("returns downstream artifact ids from a chain, excluding the root", async () => {
-      const linkAB = makeLink("l1", "a", "b");
-      const linkBC = makeLink("l2", "b", "c");
-
-      findLinkTreeSpy.mockResolvedValueOnce([
-        { link: linkAB, fromArtifactId: "a" },
-        { link: linkBC, fromArtifactId: "b" },
-      ]);
-
-      const result = await artifactLinksService.findDownstreamArtifactIds(
-        ORG_ID,
-        "a"
-      );
-
-      expect(result).toEqual(["b", "c"]);
-    });
-
-    it("returns empty array when no downstream artifacts exist", async () => {
-      findLinkTreeSpy.mockResolvedValueOnce([]);
-
-      const result = await artifactLinksService.findDownstreamArtifactIds(
-        ORG_ID,
-        "a"
-      );
-
-      expect(result).toEqual([]);
     });
   });
 });

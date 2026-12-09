@@ -1,14 +1,3 @@
-/**
- * Shared harness for the `persistSessionComponentUsage` ingest tests.
- *
- * Two suites drive the same production entry point (`upsertSessions`) against a
- * mocked transaction client: `desktop-components-sync.test.ts` (write shape,
- * FK resolution, FEA-2990 branch buckets, ISS-4778 skill-shadow fold) and
- * `component-usage-guards.test.ts` (ISS-6659 — which early return actually
- * fired). The `vi.mock("@repo/database")` factory itself has to stay in each
- * test file, but the db double and payload builders are shared so the two
- * suites can never disagree about the fixture they are asserting against.
- */
 import type {
   SyncedAgentSession,
   SyncedComponentUsage,
@@ -27,7 +16,6 @@ export const COMPUTE_TARGET_ID = "target-sync-1";
 export const ORG_ID = "org-sync-1";
 export const USER_ID = "user-sync-1";
 
-/** The mocked `withDb` export the calling suite installed on `@repo/database`. */
 export type WithDbMock = Mock & {
   tx: Mock;
 };
@@ -48,21 +36,11 @@ export type UsageCreateArgs = {
   invocationCount: number;
   errorCount: number;
   agentComponentId: string | null;
-  /** ISS-7259: TRUE on the session's first attributed skill, else null. */
   isFirstAttributedSkill: boolean | null;
   firstInvokedAt: Date | null;
   lastInvokedAt: Date | null;
 };
 
-/**
- * Build the `installDb(overrides)` helper bound to a suite's `withDb` mock.
- *
- * The returned installer stands up a transaction double covering every model
- * `upsertSessions` touches, and — unless the caller overrides `$executeRaw` —
- * decodes the component-usage `INSERT … ON CONFLICT` statement back into one
- * `agentComponentSessionUsage.upsert(...)` call per row, so assertions can read
- * the persisted row shape instead of raw SQL bind values.
- */
 export function createInstallDb(
   withDb: WithDbMock
 ): (overrides?: Record<string, unknown>) => UpsertSessionsDbDouble {
@@ -123,9 +101,6 @@ export function createInstallDb(
       ...overrides,
     };
 
-    // Tests that override `agentComponentSessionUsage` typically supply only
-    // `upsert`; keep the FEA-2990 prune `deleteMany` available so the flow never
-    // dies on an undefined method.
     const usageStore = dbWithDefaults.agentComponentSessionUsage as {
       deleteMany?: (input: unknown) => unknown;
       upsert?: (input: unknown) => unknown;
@@ -160,11 +135,6 @@ export function createInstallDb(
           strings: TemplateStringsArray | readonly string[],
           ...expressions: unknown[]
         ) => {
-          // ISS-8062: TWO raw statements reach this double now, so it has to
-          // route on the statement instead of assuming every one is the INSERT.
-          // Decoding the prune's DELETE with the INSERT's 13-column stride
-          // produced a garbage extra "row" and failed 18 cases in ways that
-          // named the wrong contract.
           if (isBranchBucketPrune(strings)) {
             await usageStore.deleteMany?.(decodeBranchBucketPrune(expressions));
             return;
@@ -175,10 +145,6 @@ export function createInstallDb(
               ? (expression as { values: unknown[] }).values
               : [expression]
           );
-          // ISS-7259: the stride and the destructure MIRROR the column list in
-          // `persistSessionComponentUsage`'s raw INSERT, positionally. Adding a
-          // column there without widening both here silently shifts every field
-          // by one and the suite fails in ways that look unrelated to the column.
           for (let index = 0; index < values.length; index += 13) {
             const [
               ,
@@ -248,17 +214,12 @@ export function createInstallDb(
   };
 }
 
-/** ISS-8391: the component-usage FK resolver is the only raw inventory read here. */
 export function isComponentInventoryLookup(
   strings: TemplateStringsArray | readonly string[]
 ): boolean {
   return [...strings].join(" ").includes("FROM agent_components");
 }
 
-/**
- * Translate the FK lookup's constant-bind raw SQL back into the equivalent
- * delegate read used by the component-usage unit doubles.
- */
 export function decodeComponentInventoryLookup(
   expressions: readonly unknown[]
 ): {
@@ -294,23 +255,12 @@ export function decodeComponentInventoryLookup(
   };
 }
 
-/** ISS-8062: the FEA-2990 prune is the only raw DELETE this writer issues. */
 export function isBranchBucketPrune(
   strings: TemplateStringsArray | readonly string[]
 ): boolean {
   return [...strings].join(" ").includes("DELETE FROM");
 }
 
-/**
- * ISS-8062: translate the prune's constant-bind statement back into the
- * `deleteMany` argument the equivalent per-group `notIn` would have been called
- * with, so every suite that asserts the FEA-2990 prune keeps asserting the same
- * OUTCOME rather than the SQL that happens to implement it.
- *
- * Whether that SQL is a faithful implementation of this predicate is NOT what
- * this double establishes — that is the job of the real-Postgres coverage in
- * `__tests__/integration/ingest-writer-bind-parameter-ceiling.integration.test.ts`.
- */
 export function decodeBranchBucketPrune(expressions: readonly unknown[]): {
   where: {
     agentSessionId: unknown;
@@ -417,7 +367,6 @@ export function buildPayload(sessions: SyncedAgentSession[]) {
   };
 }
 
-/** The `create` payload of every decoded component-usage upsert, in call order. */
 export function usageUpsertCreates(upsert: ReturnType<typeof vi.fn>) {
   return (upsert.mock.calls as [{ create: UsageCreateArgs }][]).map(
     ([args]) => args.create

@@ -11,36 +11,6 @@ const NAME = "session/nightly-collector-sweep";
 const LABEL = "Edit name for this row";
 const REFUSED_DRAFT = "refused in storybook";
 
-/**
- * The grid-table editor for a record's NAME, and the sibling of
- * `InlineScalarCell` rather than a mode on it — operator ruling 2026-10-02:
- * "make it a separate sibling, the LLM won't be able to figure out the gated
- * opt-in; that's an antipattern".
- *
- * It composes that cell for the whole editing core and adds the three rules a
- * name needs: a trimmed commit, a blank draft that CANCELS rather than erases,
- * and a revealed rather than always-live field — a lead cell is also the row's
- * only link into the record, so a permanent text field leaves no link to click.
- *
- * Hover the row to reveal the pencil, or Tab to it.
- *
- * Two refusal policies: with `retainRejectedDraft` (and the host's
- * `saveErrorMessage`) a refused rename keeps the draft beside its error; without
- * it the editor closes on Enter and the previous name stays. The meta defaults
- * to the retained policy; Refused Rename Rolls Back shows the other one.
- *
- * States that do not apply, and why:
- *
- * - **Hover** is a CSS reveal (`group-hover`) with no DOM change, so it has no
- *   assertion; Keyboard Focus covers the same reveal through `focus-visible`.
- * - **Loading** has no state of its own: a write in flight keeps the field open
- *   (retained policy) or the previous name showing (compatibility policy).
- * - **Empty** does not exist for a name: a blank draft is a cancel (Blank Is A
- *   Cancel), and the routes behind one refuse `""`.
- * - **Disabled, read-only and no permission** are the host's: a viewer who may
- *   not rename gets the host's own node with no cell at all (Session Inline
- *   Rename, Owner Sees The Control).
- */
 const meta = {
   title: "Composites/Shared/Artifact List/Inline Name Cell",
   component: InlineNameCell,
@@ -52,8 +22,6 @@ const meta = {
     onCommit: { control: false },
     renderValue: { control: false },
     retainRejectedDraft: { control: "boolean" },
-    // The host's shared constant. A blank one is a programmer error the cell
-    // throws on, so it is not authored from the panel.
     saveErrorMessage: { control: false },
     value: { control: "text" },
   },
@@ -69,7 +37,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The resting cell: the host's own node, with the control revealed on hover. */
 export const Default: Story = {
   render: (args) => (
     <div className="w-96">
@@ -86,10 +53,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * The editing state: the field opens over the resting name, focused and fully
- * selected, because opening a field over a name offers to replace it.
- */
 export const EditorOpen: Story = {
   render: (args) => (
     <div className="w-96">
@@ -110,11 +73,6 @@ export const EditorOpen: Story = {
   },
 };
 
-/**
- * Keyboard only, no pointer: Tab passes the row's link and lands on the edit
- * control, which `focus-visible` reveals. The play stops there so the revealed
- * control is what the frame shows.
- */
 export const KeyboardFocus: Story = {
   render: (args) => (
     <div className="w-96">
@@ -130,11 +88,6 @@ export const KeyboardFocus: Story = {
   },
 };
 
-/**
- * A REFUSED rename under the retained policy. The editor keeps the draft beside
- * its error so it can be corrected or retried without presenting the unsaved
- * text as persisted data.
- */
 export const RefusedRenameRetainsDraft: Story = {
   name: "Refused Rename Retains Draft",
   tags: ["!manifest"],
@@ -150,12 +103,6 @@ export const RefusedRenameRetainsDraft: Story = {
   play: playRetainedRefusal,
 };
 
-/**
- * A REFUSED rename under the compatibility policy (no `retainRejectedDraft`):
- * the editor closes on Enter and the previous name stays, because nothing was
- * saved. `data-refusals` counts settled refusals so the play can wait for the
- * write to fail rather than for time to pass.
- */
 export const RefusedRenameRollsBack: Story = {
   parameters: {
     controls: { exclude: ["retainRejectedDraft", "saveErrorMessage"] },
@@ -184,11 +131,6 @@ export const RefusedRenameRollsBack: Story = {
   },
 };
 
-/**
- * A blank draft is a CANCEL. This is the rule that keeps this component and
- * `InlineScalarCell` separate: clearing a SCALAR is how a user unsets an
- * estimate or a custom text field, and a name has no such reading.
- */
 export const BlankIsACancel: Story = {
   tags: ["!manifest"],
   render: (args) => (
@@ -206,7 +148,6 @@ export const BlankIsACancel: Story = {
   },
 };
 
-/** Escape discards the typing and closes the field over the unchanged name. */
 export const EscapeCancels: Story = {
   tags: ["!manifest"],
   render: (args) => (
@@ -225,11 +166,6 @@ export const EscapeCancels: Story = {
   },
 };
 
-/**
- * A committed rename, with NO host echo — the args never change. The new name
- * still appears, because the cell remembers what the write accepted; a resting
- * render keyed only on `value` would show the old name here.
- */
 export const CommittedWithoutAHostEcho: Story = {
   tags: ["!manifest"],
   render: (args) => (
@@ -253,10 +189,6 @@ export const CommittedWithoutAHostEcho: Story = {
   },
 };
 
-/**
- * Overflow in a narrow column: the host's link truncates and the edit control
- * keeps its place beside it rather than being pushed out of the cell.
- */
 export const LongNameInANarrowColumn: Story = {
   args: {
     value:
@@ -279,7 +211,6 @@ export const LongNameInANarrowColumn: Story = {
   },
 };
 
-/** The retained refusal in the dark theme: the error beside the kept draft. */
 export const Dark: Story = {
   globals: { theme: "dark" },
   tags: ["!manifest"],
@@ -295,7 +226,6 @@ export const Dark: Story = {
   play: playRetainedRefusal,
 };
 
-/** The resting render a lead cell supplies: the row's link into the record. */
 function renderLeadLink(shown: string) {
   return (
     <a className="block truncate text-foreground hover:underline" href="#lead">
@@ -322,7 +252,6 @@ async function playRetainedRefusal({
   ).toBeInTheDocument();
 }
 
-/** A compatibility-policy cell whose every write is refused, counted. */
 function RefusingCompatibilityCell({
   label,
   onCommit,

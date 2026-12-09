@@ -14,12 +14,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 import { fn } from "storybook/test";
 
-/**
- * The fixture's real shape: only the "anchored-thread" item carries a version
- * banner and an anchored code preview, so both fields are optional here rather
- * than typed from the first (non-anchored) literal in the array — that is what
- * left `item.versionLabel` / `item.anchorPreview` unrecognized below.
- */
 type FeedItemFixture = {
   id: string;
   author: string;
@@ -144,25 +138,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-/**
- * FEA-3865: the mobile bottom-sheet layout. Below the `sm` breakpoint the
- * adaptive `inline` mode resolves to this on its own; forcing `mode="sheet"`
- * shows it at any width. The pointer resize handle is gone (a sheet has no
- * draggable edge) and the panel opens from the bottom with a scrim + Escape.
- */
 export const Sheet: Story = {
   render: () => <FeedRailStory mode="sheet" />,
 };
 
-/**
- * FEA-3865: the fixed-width right-hand panel the adaptive `inline` mode
- * resolves to at `sm`..`lg` viewports — too narrow to give the rail its own
- * resizable track beside the document, too wide for the bottom sheet. Forcing
- * `mode="overlay"` shows it at any width. It floats over the content behind a
- * click-to-close scrim rather than sharing the row with it, and like the
- * sheet it drops the pointer resize handle — there is no adjacent track to
- * resize against.
- */
 export const Overlay: Story = {
   render: () => <FeedRailStory mode="overlay" />,
 };

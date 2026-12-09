@@ -11,7 +11,6 @@ type Joined = {
   leave: ReturnType<typeof vi.fn>;
 };
 
-/** A `RealtimeClientPort` the test drives: it records joins and plays status changes. */
 export function createFakeRealtimePort() {
   let status: RealtimeStatus = RealtimeStatus.Connecting;
   const statusCallbacks = new Set<(next: RealtimeStatus) => void>();
@@ -39,7 +38,6 @@ export function createFakeRealtimePort() {
         callback(next);
       }
     },
-    /** The one listener joined so far. */
     onlyListener(): RealtimeChannelListener {
       const [joined, ...rest] = joins;
       if (joined === undefined || rest.length > 0) {

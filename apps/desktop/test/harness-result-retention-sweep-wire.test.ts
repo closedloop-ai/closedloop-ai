@@ -1,20 +1,3 @@
-/**
- * @file harness-result-retention-sweep-wire.test.ts
- * @description ISS-7332 — pin the PRODUCTION wire between app startup and the
- * boot-owned retention sweep.
- *
- * The sweep's own suite drives it directly, which leaves the seam untested:
- * deleting the `startHarnessResultRetentionSweep()` call from `startup.ts` — or
- * dropping the `will-quit` teardown that clears its interval — keeps every other
- * test green while shipping an app whose 90-day window is never enforced unless
- * a loop happens to finish, or whose timer outlives the app.
- *
- * `run()` cannot be driven in a unit test (it registers Electron protocol
- * handlers, acquires the single-instance lock, and constructs the application),
- * so the invariant is pinned structurally, per AGENTS.md → "Test Practices":
- * parse the module with the TypeScript compiler API and assert on the resolved
- * AST, never on the raw source text.
- */
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import ts from "typescript6";

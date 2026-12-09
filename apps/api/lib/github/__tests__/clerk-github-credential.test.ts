@@ -22,7 +22,6 @@ const mockClerkClient = clerkClient as unknown as ReturnType<typeof vi.fn>;
 
 const ORGANIZATION_ID = "org-1";
 
-/** A distinct user per case: the single-flight map is keyed on (org, user). */
 let userSeq = 0;
 function nextInput() {
   userSeq += 1;
@@ -155,8 +154,6 @@ describe("resolveClerkGitHubCredential", () => {
   });
 
   it("denies insufficient_scope when Clerk reports no scopes at all", async () => {
-    // `scopes` is optional on Clerk's OauthAccessToken. An unproven grant must
-    // fail closed rather than be waved through as repo-capable.
     wireClerkTokens(
       vi.fn().mockResolvedValue({
         data: [{ token: "gho_unknown", externalAccountId: "eac_1" }],
@@ -198,11 +195,7 @@ describe("resolveClerkGitHubCredential", () => {
   });
 
   it("single-flights concurrent resolutions for the same user", async () => {
-    // The fan-out this exists to stop: a 20-row branch list resolving a
-    // credential per row must cost one Clerk round-trip, not twenty.
-    let release: (value: { data: unknown[] }) => void = () => {
-      // replaced synchronously by the promise executor below
-    };
+    let release: (value: { data: unknown[] }) => void = () => {};
     const pending = new Promise<{ data: unknown[] }>((resolve) => {
       release = resolve;
     });

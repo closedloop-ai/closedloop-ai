@@ -1,10 +1,12 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import {
   ARTIFACT_COLLABORATOR_BATCH_TOO_LARGE,
+  ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD,
   type ArtifactCollaboratorBatchQuery,
   type ArtifactCollaboratorBatchResponse,
   type ArtifactCollaboratorEntry,
   DirectCollaboratorSource,
+  normalizeArtifactCollaboratorBatchResponse,
   SessionCollaboratorSource,
   unavailableArtifactCollaborators,
 } from "@repo/api/src/types/artifact-collaborators";
@@ -24,13 +26,14 @@ import {
   readSessionCollaboratorEvidence,
   type SessionCollaboratorEvidence,
 } from "@/app/agent-sessions/service/session-collaborator-evidence";
-import { branchPullRequestDetailOrderBy } from "@/app/branches/branch-read-selects";
+import { branchPullRequestDetailOrderBy } from "@/app/branches/branch-pull-request-summary-select";
 import { readBatchSessionLinkEvidence } from "@/app/branches/branch-read-service/batch-session-link-evidence";
 import { resolveBranchIdentities } from "@/app/branches/branch-read-service/identity-attribution";
 import { COMMENT_EVIDENCE_LIMIT } from "@/app/branches/branch-read-service/page-comment-evidence";
 import { isGitHubShadowClerkId } from "@/app/comments/github-shadow-identity";
 import { chunksOf } from "@/lib/chunks-of";
 import { displayUserName } from "@/lib/user-display-name";
+import { directCommentCountService } from "./direct-comment-count-service";
 import {
   type DirectParticipationEntry,
   directParticipationService,
@@ -38,12 +41,11 @@ import {
 } from "./direct-participation-service";
 import {
   COLLABORATOR_READ_MAX_RESPONSE_BYTES,
+  COLLABORATOR_READ_TX_TIMEOUT_MS,
   collaboratorReadFitsBudget,
 } from "./read-budget";
 
-/** Organization-scoped, read-only Collaborators batch service. */
 export const artifactCollaboratorsService = {
-  /** Public reads reject oversized cohorts whole; shared clients retry smaller groups. */
   async readBoundedBatch(
     organizationId: string,
     query: ArtifactCollaboratorBatchQuery
@@ -53,9 +55,20 @@ export const artifactCollaboratorsService = {
       typeof ARTIFACT_COLLABORATOR_BATCH_TOO_LARGE
     >
   > {
-    // Admission and materialization must see the same history during concurrent writes.
+    if (
+      query.fields === ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD &&
+      query.artifactType !== ArtifactType.Session
+    ) {
+      return Result.ok(
+        await artifactCollaboratorsService.readCommentCounts(
+          organizationId,
+          query
+        )
+      );
+    }
     return await withDb.tx(
       async (db) => {
+        await db.$executeRaw`SET LOCAL statement_timeout = ${Prisma.raw(String(COLLABORATOR_READ_TX_TIMEOUT_MS))}`;
         if (!(await collaboratorReadFitsBudget(db, organizationId, query))) {
           return Result.err(ARTIFACT_COLLABORATOR_BATCH_TOO_LARGE);
         }
@@ -78,6 +91,38 @@ export const artifactCollaboratorsService = {
       }
     );
   },
+  async readCommentCounts(
+    organizationId: string,
+    query: ArtifactCollaboratorBatchQuery
+  ): Promise<ArtifactCollaboratorBatchResponse> {
+    const artifactIds = [...new Set(query.artifactIds)];
+    return await withDb(async (db) => {
+      const counts = await directCommentCountService.read(
+        db,
+        organizationId,
+        artifactIds,
+        query.artifactType
+      );
+      return normalizeArtifactCollaboratorBatchResponse(
+        {
+          results: artifactIds.flatMap((artifactId) => {
+            const commentCount = counts.get(artifactId);
+            return commentCount === undefined
+              ? []
+              : [
+                  {
+                    artifactId,
+                    artifactType: query.artifactType,
+                    collaborators: {},
+                    commentCount,
+                  },
+                ];
+          }),
+        },
+        query.artifactType
+      );
+    });
+  },
   async readBatch(
     organizationId: string,
     query: ArtifactCollaboratorBatchQuery
@@ -85,8 +130,6 @@ export const artifactCollaboratorsService = {
     const artifactIds = [...new Set(query.artifactIds)];
     return await withDb(async (db) => {
       if (query.artifactType === ArtifactType.Branch) {
-        // The Branch identity pass reads direct participation from the comments
-        // it already loads and merges its people, so only the count is taken here.
         const directOut = new Map<string, DirectParticipationEntry>();
         const branches = await readBranches(
           db,
@@ -323,7 +366,6 @@ async function readBranches(
         artifactType: ArtifactType.Branch,
         collaborators: {
           ...identity.collaborators,
-          // Defaults first: `identity` already carries the direct sources it merged.
           sources: {
             ...unavailableArtifactCollaborators(ArtifactType.Document).sources,
             ...identity.collaborators.sources,
@@ -334,10 +376,8 @@ async function readBranches(
   });
 }
 
-/** Maximum user IDs bound by one Session collaborator profile read. */
 export const SESSION_USER_READ_CHUNK_SIZE = 1000;
 const COLLABORATOR_READ_TX_MAX_WAIT_MS = 5000;
-const COLLABORATOR_READ_TX_TIMEOUT_MS = 30_000;
 
 function mergeParticipation(
   direct: DirectParticipationEntry,
@@ -359,7 +399,6 @@ function mergeParticipation(
   ) {
     return { ...direct, artifactType: direct.artifactType };
   }
-  // Branch never reaches here: readBatch serves it from the identity pass.
   return {
     ...direct,
     artifactType: ArtifactType.Session,

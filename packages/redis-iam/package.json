@@ -1,0 +1,30 @@
+{
+  "name": "@repo/redis-iam",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/iam-auth.ts"
+  },
+  "scripts": {
+    "clean": "git clean -xdf .cache .turbo dist *.tsbuildinfo node_modules",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.reporter=json --coverage.reporter=json-summary --coverage.reportOnFailure '--coverage.include=src/**/*.{ts,tsx}'",
+    "typecheck": "tsc --noEmit --emitDeclarationOnly false --incremental --tsBuildInfoFile ./tsconfig.tsbuildinfo"
+  },
+  "dependencies": {
+    "@aws-sdk/credential-providers": "^3.1004.0",
+    "@aws-sdk/util-format-url": "^3.972.62",
+    "@repo/http-service": "workspace:*",
+    "@repo/observability": "workspace:*",
+    "@smithy/hash-node": "^4.2.11",
+    "@smithy/signature-v4": "^5.3.11"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
+    "@repo/vitest-config": "workspace:*",
+    "@types/node": "^25.3.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}

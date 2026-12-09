@@ -7,7 +7,6 @@ import { z } from "zod";
 const helpersDir = path.dirname(fileURLToPath(import.meta.url));
 const SEED_ENV_KEY = "CLOSEDLOOP_BRIDGE_TAB_LOCAL_STORAGE_SEED";
 
-/** Installs an additive session preload before the built app creates its window. */
 export function returningInstallSeedLaunchArgs(
   keepFirstRunState: boolean | undefined
 ): string[] {
@@ -16,7 +15,6 @@ export function returningInstallSeedLaunchArgs(
     : ["-r", path.join(helpersDir, "returning-install-seed-main-preload.cjs")];
 }
 
-/** Reuses the sidecar seed contract without changing any production preload API. */
 export function returningInstallSeedEnv(
   keepFirstRunState: boolean | undefined,
   seed: Readonly<Record<string, string>>
@@ -26,7 +24,6 @@ export function returningInstallSeedEnv(
     : { [SEED_ENV_KEY]: JSON.stringify(seed) };
 }
 
-/** Read back every required key before returning the usable initial shell. */
 export async function assertReturningInstallSeed(
   page: Page,
   seed: Readonly<Record<string, string>>,

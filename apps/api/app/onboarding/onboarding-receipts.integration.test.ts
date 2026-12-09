@@ -22,6 +22,7 @@ import {
   EXPERIENCE_VARIANT,
   transitionCommand,
 } from "@/__tests__/support/onboarding-guided/guided-onboarding.test-fixtures";
+import type * as SnapshotService from "@/app/onboarding/guided/snapshot-service";
 
 vi.mock("@/lib/attribution-evidence-policy-feature", async (importOriginal) =>
   (
@@ -45,9 +46,8 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-// The snapshot read fans out to Clerk and PostHog; these cases are about the
-// write and its receipt, so the acknowledgement's snapshot is a fixed object.
-vi.mock("@/app/onboarding/guided/snapshot-service", () => ({
+vi.mock("@/app/onboarding/guided/snapshot-service", async (importOriginal) => ({
+  ...(await importOriginal<typeof SnapshotService>()),
   guidedOnboardingSnapshotService: {
     getSnapshot: async () => ({ revision: 1 }),
   },
@@ -63,10 +63,6 @@ const COMPLETE_WIZARD_ROUTE = "/onboarding/complete-wizard";
 const TRANSITION_ROUTE = "/onboarding/guided/transition";
 const NO_PARAMS = receiptRouteParams({});
 
-/**
- * ISS-12552: an API-key onboarding write records a settings
- * receipt in the write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 onboarding receipts", () => {
   afterEach(() => harness.cleanup());
 
@@ -188,11 +184,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 onboarding receipts", () => {
   });
 });
 
-/**
- * ISS-12552: flag-off behavior equals main for onboarding writes. With
- * `attribution-evidence-policy` off, or for a session caller, each write runs
- * as it does on main, with no transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 onboarding writes match main with attribution evidence off",
   () => {

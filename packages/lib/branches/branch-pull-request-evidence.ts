@@ -1,12 +1,3 @@
-/**
- * How the branches-list metric fold reads pull-request evidence against ONE
- * window: which rows count as decided in it, and whether its answer is whole.
- *
- * Split from `branch-list-metrics.ts` (ISS-11589), which was back at the
- * 1,000-line ceiling. These four are the file's only pull-request-shaped
- * predicates and the only ones `calculateMergeRate` and
- * `calculateMedianPrSize` share, so they move as a unit.
- */
 import type { BranchMetricWindow } from "@repo/api/src/types/branch-metrics";
 import type {
   BranchListMetricInput,
@@ -34,7 +25,6 @@ export function pullRequestClosedUnmergedInWindow(
   );
 }
 
-/** Distinct decided identities the cohort PRESENTED, before reconciliation. */
 export function decidedPullRequestIdentityCount(
   pullRequests: readonly BranchMetricPullRequestEvidence[],
   window: BranchMetricWindow
@@ -52,19 +42,6 @@ export function decidedPullRequestIdentityCount(
   return identities.size;
 }
 
-/**
- * Whether a window's pull-request answer is whole.
- *
- * Mirrors `locCoverageIsComplete`, which stayed module-private in
- * `branch-list-metrics.ts`: a producer that supplies gaps has said
- * everything it knows, so a window no gap reaches is complete even while the
- * cohort-wide flag is false. Supplying an EMPTY array is that same statement,
- * and is the case both producers actually rely on — a cohort whose only
- * shortfalls hide no decision emits no gap at all, and reading that as "no gaps,
- * fall back to the flag" would star every window exactly as before. Only
- * omitting the field keeps the old all-or-nothing flag, which is what every
- * pre-ISS-9959 caller and fixture gets.
- */
 export function pullRequestCoverageIsComplete(
   input: BranchListMetricInput,
   window: BranchMetricWindow

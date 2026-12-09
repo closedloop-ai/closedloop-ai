@@ -26,23 +26,11 @@ vi.mock(
     ).withCompleteEligibility(await importOriginal())
 );
 
-// A stored INTEGER token counter above Number.MAX_SAFE_INTEGER
-// (9007199254740991). Written as a raw SQL literal (never a bound JS number,
-// which would already round it) so the real libSQL store holds the exact
-// out-of-range int64.
 const OVER_SAFE_INTEGER_TOKEN_LITERAL = "9223372036854775807";
 
 test("FEA-4280: an out-of-range stored token counter degrades to 0 instead of throwing (real libSQL)", async () => {
-  // The production failure this guards: libSQL is opened with intMode:"number",
-  // so an INTEGER above Number.MAX_SAFE_INTEGER throws a RangeError while the raw
-  // ($queryRawUnsafe) row is DECODED — BEFORE any JS mapper runs. The JS clamp
-  // alone is too late; the token columns/expressions must be CAST(... AS TEXT) in
-  // the SQL so the value arrives as a string the lenient clamp can degrade. A
-  // single bad counter must not take down the whole Branches usage batch.
   await withAcDb(async (db) => {
     const s = seeder(db);
-    // Branch A: one session carrying an out-of-range input_tokens counter, plus
-    // valid values on the other columns.
     const branchA = await s.branch({ branch: "feature/overflow" });
     await s.session("sBad");
     await s.link({
@@ -75,8 +63,6 @@ test("FEA-4280: an out-of-range stored token counter degrades to 0 instead of th
         lanes: [{ basis: TokenCostBasis.ApiEstimated, subtotalUsd: 1 }],
       })
     );
-    // Branch B: an entirely valid session so we can prove the rest of the batch
-    // still renders (graceful degradation, not a whole-batch failure).
     const branchB = await s.branch({ branch: "feature/valid" });
     await s.session("sGood");
     await s.link({
@@ -87,8 +73,6 @@ test("FEA-4280: an out-of-range stored token counter degrades to 0 instead of th
     });
     await s.tokens("sGood", 300);
 
-    // Per-(session,model) usage read (raw INTEGER columns, CAST(... AS TEXT)):
-    // must NOT throw. The bad counter clamps to 0; every other value is exact.
     const usage = await readBranchUsageTokenRows(db.prisma);
     const bad = usage.find((r) => r.sessionId === "sBad");
     assert.ok(bad, "the overflow session still appears in the usage batch");
@@ -99,17 +83,12 @@ test("FEA-4280: an out-of-range stored token counter degrades to 0 instead of th
     const good = usage.find((r) => r.sessionId === "sGood");
     assert.equal(good?.inputTokens, 300, "the valid session renders in full");
 
-    // Aggregate read (CAST(SUM(...) AS INTEGER) AS TEXT): the overflow branch's
-    // SUM would overflow the intMode:number decode without the TEXT cast. It must
-    // degrade to 0, and the valid branch's total must be exact.
     const agg = await readBranchTokenAggregateRows(db.prisma);
     const aggBad = agg.find((r) => r.branchName === "feature/overflow");
     assert.equal(aggBad?.inputTokens, 0, "overflow SUM degrades to 0");
     const aggGood = agg.find((r) => r.branchName === "feature/valid");
     assert.equal(aggGood?.inputTokens, 300, "valid branch total is exact");
 
-    // Branch-scoped per-session detail read (CAST(SUM(COALESCE(...)) AS INTEGER)
-    // AS TEXT): same graceful degradation on the single-branch detail path.
     const detail = await readBranchSessionTokenRowsForBranch(db.prisma, {
       repoFullName: "acme/web",
       branchName: "feature/overflow",

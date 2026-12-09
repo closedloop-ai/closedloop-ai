@@ -30,9 +30,6 @@ afterEach(() => {
 
 describe("appliedMigrationNames — non-array rows", () => {
   it("treats a result with no rows array as no migrations applied", async () => {
-    // pins current behavior; looks odd because a real pg query result always
-    // has a `rows` array, but the parser guards a malformed/mocked result by
-    // returning an empty set rather than throwing.
     const client = makeClient((text) => {
       if (text.includes('SELECT "migration_name"')) {
         return {};
@@ -82,8 +79,6 @@ describe("appliedMigrationNames — non-string migration_name rows", () => {
     });
 
     expect(ok).toBe(true);
-    // The non-string row is not recognized as applied, so "a" is re-applied;
-    // the string row IS recognized as applied, so "b" is skipped.
     const ddlTexts = client.query.mock.calls
       .map(([text]) => String(text))
       .filter(
@@ -139,12 +134,8 @@ describe("replayPendingMigrationsViaSql — default deps", () => {
 
     const ok = await replayPendingMigrationsViaSql(URL, SCHEMA);
 
-    // The mocked createSqlClient stands in for the real default, proving the
-    // `deps.createClient ?? createSqlClient` branch actually took the default.
     expect(createSqlClientMock).toHaveBeenCalledWith(URL);
     expect(ok).toBe(true);
-    // Real migrations on disk were read and replayed against the fake client,
-    // via the real defaultReadMigrationSql / defaultListMigrationDirs.
     expect(client.connect).toHaveBeenCalledTimes(1);
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Replayed"));
     expect(warnSpy).not.toHaveBeenCalled();

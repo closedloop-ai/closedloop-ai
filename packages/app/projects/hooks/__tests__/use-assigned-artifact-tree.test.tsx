@@ -5,6 +5,10 @@ import {
   ArtifactGroupByMode,
   ArtifactSectionOrdering,
 } from "@repo/api/src/types/artifact-group-by-mode";
+import {
+  AssignedTreeSortDirection,
+  AssignedTreeSortKey,
+} from "@repo/api/src/types/assigned-tree-sort";
 import { IssueStatus } from "@repo/api/src/types/document";
 import {
   ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM,
@@ -129,9 +133,6 @@ describe("useAssignedArtifactTree", () => {
 
   it("rejects a malformed 200 instead of caching a body the board would crash on", async () => {
     const queryClient = createTestQueryClient();
-    // A 200 whose body lost its arrays — a deploy skew or a proxy that
-    // swallowed the payload. Cached unvalidated, this crashes the board on
-    // `treeData.nodes.filter`.
     mockApiClient.get.mockResolvedValue({});
 
     const { result } = renderHook(() => useAssignedArtifactTree(ASSIGNEE_ID), {
@@ -149,7 +150,6 @@ describe("useAssignedArtifactTree", () => {
 
   it("accepts a payload carrying server fields this client does not know", async () => {
     const queryClient = createTestQueryClient();
-    // Version skew in the additive direction must NOT be rejected.
     const response = {
       ...makeTree(makeNode(NODE_ID)),
       truncation: {
@@ -182,9 +182,6 @@ describe("useAssignedArtifactTree", () => {
       expect(result.current.data).not.toBeNull();
     });
 
-    // Exactly what `use-artifact-links` / `use-tags` do after a document edit or
-    // a reparent. If this key sat outside the prefix, the cached tree would
-    // still be fresh here and My Tasks would render stale rows.
     queryClient.invalidateQueries({ queryKey: projectTreeKeys.all });
 
     expect(
@@ -194,12 +191,6 @@ describe("useAssignedArtifactTree", () => {
   });
 });
 
-/**
- * FEA-1651 headline acceptance criterion: the tree read is ONE request, however
- * many projects the assignee has work in. The fan-out it replaced was deleted
- * with `my-tasks-own-work-tree` (ISS-12637), so this is the surviving half of
- * the before/after pair — the count claim itself, not a comparison.
- */
 describe("assigned-artifact tree request count", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -243,9 +234,6 @@ describe("assignedArtifactTreePath facets (ISS-10472)", () => {
     expect(params.has("dateField")).toBe(false);
   });
 
-  // REPEATED occurrences, not a comma-joined list: that is the multi-value
-  // shape the route parses, and a joined list would arrive as one element it
-  // cannot decode. Two values, because one cannot tell the two apart.
   it("repeats a multi-value facet once per value", () => {
     const params = paramsOf({
       ...PAGED,
@@ -263,8 +251,6 @@ describe("assignedArtifactTreePath facets (ISS-10472)", () => {
   });
 
   it("sends an empty facet array as no occurrence at all", () => {
-    // `?status=` is a value that failed to spell itself, and the route 400s on
-    // it rather than widening to the whole population.
     const params = paramsOf({ ...PAGED, facets: { status: [] } });
 
     expect(params.has("status")).toBe(false);
@@ -295,8 +281,6 @@ describe("assignedArtifactTreePath facets (ISS-10472)", () => {
     expect(params.get("dateTo")).toBe("2026-10-21T12:00:00.000Z");
   });
 
-  // All three or none. The route reads them independently, so a field with one
-  // bound would narrow on an end the caller never chose.
   it("sends no window at all when a bound is missing", () => {
     const params = paramsOf({
       ...PAGED,
@@ -319,12 +303,48 @@ describe("assignedArtifactTreePath facets (ISS-10472)", () => {
 
     expect(narrowed).not.toEqual(base);
   });
+
+  it("sends the resolved ordering as sortBy and sortDir", () => {
+    const params = paramsOf({
+      ...PAGED,
+      sort: {
+        direction: AssignedTreeSortDirection.Desc,
+        key: AssignedTreeSortKey.Status,
+      },
+    });
+
+    expect(params.get("sortBy")).toBe(AssignedTreeSortKey.Status);
+    expect(params.get("sortDir")).toBe(AssignedTreeSortDirection.Desc);
+  });
+
+  it("sends neither param when no ordering was resolved", () => {
+    const params = paramsOf({ ...PAGED });
+
+    expect(params.has("sortBy")).toBe(false);
+    expect(params.has("sortDir")).toBe(false);
+  });
+
+  it("keys the cache on the ordering, so one order cannot serve another", () => {
+    const ascending = assignedArtifactTreeKeys.page(ASSIGNEE_ID, {
+      ...PAGED,
+      sort: {
+        direction: AssignedTreeSortDirection.Asc,
+        key: AssignedTreeSortKey.Title,
+      },
+    });
+    const descending = assignedArtifactTreeKeys.page(ASSIGNEE_ID, {
+      ...PAGED,
+      sort: {
+        direction: AssignedTreeSortDirection.Desc,
+        key: AssignedTreeSortKey.Title,
+      },
+    });
+
+    expect(descending).not.toEqual(ascending);
+  });
 });
 
 describe("assigned-tree tag-facet cap (marisolashgrove, PR #9091)", () => {
-  // The route 400s past this bound, which on a server-paged board is the
-  // load-failed state — so a persisted selection wider than the cap is held to
-  // it rather than sent to be refused.
   const OVER_CAP = Array.from(
     { length: ASSIGNED_ARTIFACT_TREE_MAX_TAG_IDS + 7 },
     (_unused, index) =>
@@ -353,7 +373,6 @@ describe("assigned-tree tag-facet cap (marisolashgrove, PR #9091)", () => {
     const requested = mockApiClient.get.mock.calls.at(-1)?.[0] as string;
     const sent = new URLSearchParams(requested.split("?")[1]).getAll("tagId");
     expect(sent).toHaveLength(ASSIGNED_ARTIFACT_TREE_MAX_TAG_IDS);
-    // The kept values are the head of the selection, not an arbitrary subset.
     expect(sent).toEqual(OVER_CAP.slice(0, ASSIGNED_ARTIFACT_TREE_MAX_TAG_IDS));
   });
 
@@ -384,10 +403,6 @@ describe("assigned-tree paged response shapes (ISS-10472)", () => {
     vi.clearAllMocks();
   });
 
-  /**
-   * A SECTION-paged envelope, exactly as the route emits one: variable-height
-   * pages have no row offset, so `offset` is OMITTED rather than sent as 0.
-   */
   function sectionPagedTree() {
     return {
       ...makeTree(makeNode(NODE_ID)),
@@ -402,10 +417,6 @@ describe("assigned-tree paged response shapes (ISS-10472)", () => {
     };
   }
 
-  // The regression this exists for: declaring `offset` required rejected every
-  // grouped 200, so turning on Group by put the board in its error state. A
-  // parse failure surfaces as `isError`, never as a thrown test, so asserting
-  // the DATA is what catches it.
   it("accepts a grouped page whose envelope omits the row offset", async () => {
     const queryClient = createTestQueryClient();
     mockApiClient.get.mockResolvedValue(sectionPagedTree());
@@ -430,9 +441,6 @@ describe("assigned-tree paged response shapes (ISS-10472)", () => {
     expect(result.current.data?.page?.offset).toBeUndefined();
   });
 
-  // The row-paged half, so the optional `offset` above cannot be read as "this
-  // field no longer matters": an ungrouped read still sends it and the footer
-  // anchors its range on it.
   it("still accepts a row-paged page that sends the offset", async () => {
     const queryClient = createTestQueryClient();
     mockApiClient.get.mockResolvedValue({
@@ -455,9 +463,6 @@ describe("assigned-tree paged response shapes (ISS-10472)", () => {
     expect(result.current.data?.page?.offset).toBe(50);
   });
 
-  // The grouped request must carry the facets too. Every other facet case in
-  // this file takes the row-offset arm, so moving `appendFacetParams` inside
-  // that arm would drop every facet on a grouped board with nothing red.
   it("sends facets on a grouped request, not only a row-paged one", () => {
     const params = new URLSearchParams(
       assignedArtifactTreePath(ASSIGNEE_ID, {
@@ -490,9 +495,6 @@ describe("paged tree placeholder (ISS-10472)", () => {
 
   const OTHER_NODE_ID = "bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb";
 
-  // Without this, turning a page reports `isLoading`, the board's
-  // `isTotalSettled` goes false, and the footer unmounts mid-turn — taking the
-  // pagination control the user just clicked.
   it("keeps the previous page mounted across a page turn", async () => {
     const queryClient = createTestQueryClient();
     mockApiClient.get.mockResolvedValue(pagedTree(NODE_ID, 0));
@@ -519,9 +521,6 @@ describe("paged tree placeholder (ISS-10472)", () => {
     );
     rerender({ offset: 50 });
 
-    // Page 1's rows stand in while page 2 is in flight, and crucially the read
-    // does NOT report itself as loading — that flag is what unmounted the
-    // footer.
     expect(result.current.isLoading).toBe(false);
     expect(result.current.data?.page?.offset).toBe(0);
 
@@ -531,9 +530,6 @@ describe("paged tree placeholder (ISS-10472)", () => {
     });
   });
 
-  // The other half, and the reason the placeholder is scoped: a page from a
-  // different POPULATION is not an honest stand-in. Reusing it would render the
-  // old narrowing's rows under a footer about to state a different total.
   it("drops the previous page when the narrowing changes", async () => {
     const queryClient = createTestQueryClient();
     mockApiClient.get.mockResolvedValue(pagedTree(NODE_ID, 0));
@@ -557,5 +553,69 @@ describe("paged tree placeholder (ISS-10472)", () => {
     rerender({ search: "narrowed" });
 
     expect(result.current.data).toBeNull();
+  });
+});
+
+describe("assigned-tree page turn placeholder (ISS-13467 DT-25)", () => {
+  const PAGE_ONE_NODE = "bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb";
+  const PAGE_TWO_NODE = "cccccccc-cccc-7ccc-8ccc-cccccccccccc";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("reports the held previous page as placeholder data until the next page lands", async () => {
+    let releasePageTwo: (tree: ProjectTreeResponse) => void = () => undefined;
+    mockApiClient.get
+      .mockResolvedValueOnce(makeTree(makeNode(PAGE_ONE_NODE)))
+      .mockImplementationOnce(
+        () =>
+          new Promise<ProjectTreeResponse>((resolve) => {
+            releasePageTwo = resolve;
+          })
+      );
+    const queryClient = createTestQueryClient();
+    const { result, rerender } = renderHook(
+      ({ offset }: { offset: number }) =>
+        useAssignedArtifactTree(ASSIGNEE_ID, {
+          paging: { limit: 50, offset },
+        }),
+      {
+        initialProps: { offset: 0 },
+        wrapper: createWrapperWithClient(queryClient),
+      }
+    );
+
+    await waitFor(() => {
+      expect(result.current.data?.nodes[0]?.root.id).toBe(PAGE_ONE_NODE);
+    });
+    expect(result.current.isPlaceholderData).toBe(false);
+
+    rerender({ offset: 50 });
+
+    await waitFor(() => {
+      expect(result.current.isPlaceholderData).toBe(true);
+    });
+    expect(result.current.data?.nodes[0]?.root.id).toBe(PAGE_ONE_NODE);
+
+    releasePageTwo(makeTree(makeNode(PAGE_TWO_NODE)));
+
+    await waitFor(() => {
+      expect(result.current.data?.nodes[0]?.root.id).toBe(PAGE_TWO_NODE);
+    });
+    expect(result.current.isPlaceholderData).toBe(false);
+  });
+
+  it("never reports placeholder data for an unpaged read", async () => {
+    mockApiClient.get.mockResolvedValue(makeTree(makeNode(NODE_ID)));
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(() => useAssignedArtifactTree(ASSIGNEE_ID), {
+      wrapper: createWrapperWithClient(queryClient),
+    });
+
+    await waitFor(() => {
+      expect(result.current.data?.nodes[0]?.root.id).toBe(NODE_ID);
+    });
+    expect(result.current.isPlaceholderData).toBe(false);
   });
 });

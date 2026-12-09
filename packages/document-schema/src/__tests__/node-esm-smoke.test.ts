@@ -10,10 +10,6 @@ const SPAWN_TIMEOUT_MS = 30_000;
 
 type ChildResult = { code: number | null; stdout: string; stderr: string };
 
-/**
- * The loader doc-sync runs under (`node --import tsx`), resolving the package
- * by name through its `exports`. Vitest's own resolver cannot prove this path.
- */
 function runFixture(markdown: string): Promise<ChildResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(

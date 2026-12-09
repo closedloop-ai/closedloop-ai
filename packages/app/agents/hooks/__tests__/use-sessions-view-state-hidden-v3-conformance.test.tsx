@@ -2,6 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { SessionSortDir } from "../../lib/session-sort-group";
 import { SESSIONS_SAVED_VIEW_HIDDEN_VERSION } from "../../lib/sessions-saved-view-migration";
+import { SESSIONS_COMMENTS_COLUMN_ID } from "../../lib/sessions-table-columns";
 import { useSessionsViewState } from "../use-sessions-view-state";
 
 const VIEW_KEY = "sessions:hidden-v3-conformance";
@@ -11,12 +12,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("restores a v2 hidden set to v3 without re-hiding a user-enabled column", () => {
+it("restores a v2 hidden set to the current version without re-hiding a user-enabled column", () => {
   localStorage.setItem(
     STORAGE_KEY,
     JSON.stringify({
       hiddenColumns: ["pr", "merge", "updated", "started", "projects"],
-      hiddenColumnsVersion: 2,
       sortDir: SessionSortDir.Desc,
       sortKey: null,
       viewStateVersions: { hiddenColumns: 2 },
@@ -36,10 +36,8 @@ it("restores a v2 hidden set to v3 without re-hiding a user-enabled column", () 
     "started",
     "projects",
     "tags",
+    SESSIONS_COMMENTS_COLUMN_ID,
   ]);
-  expect(migrated.hiddenColumnsVersion).toBe(
-    SESSIONS_SAVED_VIEW_HIDDEN_VERSION
-  );
   expect(migrated.viewStateVersions.hiddenColumns).toBe(
     SESSIONS_SAVED_VIEW_HIDDEN_VERSION
   );

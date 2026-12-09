@@ -1,19 +1,3 @@
-/**
- * @file dead-end-telemetry-preload-hop.test.ts
- * @description ISS-7249 (whitlockk review, `preload-common.ts:516`): nothing
- * exercised `createDesktopApi().recordDeadEndTelemetry` through the PRODUCTION
- * preload hop. The suites that existed either stubbed `window.desktopApi`
- * wholesale in the renderer or called the registrar and the recorder directly,
- * so the one link between them — the preload method that names the channel and
- * shapes the reply — was the only part nothing covered. Deleting it, or aiming
- * it at the wrong channel, left every one of them green.
- *
- * So this drives the whole chain in one pass: the renderer's own reporter →
- * `createDesktopApi` → an `ipcRenderer` stand-in wired to the REAL registered
- * `ipcMain` handler → the REAL recorder → the emit sink. The only test doubles
- * are the two process edges (the IPC transport and the OTel runtime); every
- * production module between them is the shipped one.
- */
 import assert from "node:assert/strict";
 import {
   DeadEndPhase,
@@ -37,12 +21,6 @@ import {
 
 const TRUSTED_SENDER = { id: "trusted-renderer" };
 
-/**
- * Everything between the two process edges, wired the way the composition root
- * wires it in `desktop-ipc-registration.ts`. `runtimeTakesRecord` is the OTel
- * edge: `emitDeadEndEvent` no-ops (returning false) until the runtime has
- * started, which is the production case behind an honest `{ ok: false }`.
- */
 function createHop({ runtimeTakesRecord = true } = {}) {
   const emitted: DesktopDeadEndEventInput[] = [];
   const handlers = new Map<
@@ -74,8 +52,6 @@ function createHop({ runtimeTakesRecord = true } = {}) {
   );
 
   const desktopApi = createDesktopApi({
-    // The transport edge: carry the channel and the payload to the registered
-    // main handler exactly as Electron's `ipcRenderer.invoke` would.
     invoke: (channel: string, ...args: unknown[]) => {
       invokedChannels.push(channel);
       const handler = handlers.get(channel);
@@ -104,7 +80,6 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "window");
 });
 
-/** The renderer's reporter reads `window.desktopApi` and nothing else. */
 function installRendererWindow(desktopApi: unknown): void {
   Object.defineProperty(globalThis, "window", {
     configurable: true,
@@ -130,17 +105,10 @@ test("the renderer's reporter reaches the runtime through the real preload metho
   installRendererWindow(desktopApi);
 
   reportDeadEndEvent(renderedPayload());
-  // The reporter deliberately fires and forgets (a telemetry failure must not
-  // add a second message to a failing screen), so drain the invoke it started
-  // rather than assert on a promise it never hands back.
   await Promise.resolve();
   await Promise.resolve();
 
-  // The preload method must name THIS channel: aiming it at another one, or
-  // deleting it, is exactly what nothing caught before.
   assert.deepEqual(invokedChannels, [DEAD_END_TELEMETRY_CHANNEL]);
-  // Every field survives the hop, including the `httpStatus` the list read's
-  // 403 contributes — the value whitlockk's `dead-end-cause.ts` finding is about.
   assert.deepEqual(emitted, [renderedPayload()]);
 });
 
@@ -153,9 +121,6 @@ test("the preload method answers with whether the record was actually taken", as
     }
   );
 
-  // A record emitted before the runtime started is DROPPED. The reply has to
-  // say so: a flat `{ ok: true }` over a dropped record is the confident wrong
-  // value ISS-7249 exists to stop, one layer below the screen.
   const dropped = createHop({ runtimeTakesRecord: false });
   assert.deepEqual(
     await dropped.desktopApi.recordDeadEndTelemetry(renderedPayload()),
@@ -165,9 +130,6 @@ test("the preload method answers with whether the record was actually taken", as
 });
 
 test("an untrusted sender is refused before the recorder sees the payload", () => {
-  // The preload hop cannot be the only gate: `assertTrustedIpcSender` runs on
-  // the main side, so a payload arriving from anything but the renderer window
-  // must never reach the recorder.
   const { emitted, handlers } = createHop();
   const handler = handlers.get(DeadEndTelemetryIpcChannel.RecordDeadEnd);
 

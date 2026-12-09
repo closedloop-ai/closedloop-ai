@@ -8,26 +8,6 @@ import type {
   AgentSessionUsageQueryFilters,
 } from "../data-source/agent-sessions-data-source";
 
-/**
- * FEA-4177 — the summary/usage read's cache identity.
- *
- * The Sessions summary cards aggregate the whole (faceted) set, so their usage
- * read must be keyed by the summary filters ONLY — never the list's pagination or
- * sort fields, which the usage endpoint ignores. Folding usage into a list-keyed
- * combined query made it needlessly re-fetch on every page/sort change; splitting
- * it back out under a summary-scoped key keeps it cached across table navigation.
- *
- * This helper also normalizes the scope so an equivalent read hashes to the SAME
- * React Query key and dedupes automatically:
- *  - empty facet arrays are dropped (an unset facet is not part of the identity),
- *  - `quality` (optional; the web UI no longer sends one — FEA-4194) is dropped
- *    when absent or equal to the fail-open default (`all`), which the server
- *    treats identically to an absent param.
- * On the no-facet / all-quality path the result therefore deep-equals the
- * facet-option usage read's `{ startDate, endDate, userId }` scope, so the two
- * share one cache entry and issue ONE request instead of two identical no-facet
- * reads.
- */
 export function buildSessionSummaryUsageFilters(input: {
   startDate?: string;
   endDate?: string;
@@ -44,7 +24,6 @@ export function buildSessionSummaryUsageFilters(input: {
   prAssociation?: string[];
   projectIds?: string[];
   search?: string;
-  /** ISS-5809: opt into the server-computed period-over-period comparison. */
   comparison?: AgentSessionComparisonMode;
 }): AgentSessionUsageQueryFilters {
   const filters: AgentSessionUsageQueryFilters = {};

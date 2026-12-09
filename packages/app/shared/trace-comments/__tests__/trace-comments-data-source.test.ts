@@ -246,11 +246,6 @@ describe("the HTTP source's recovery door (ISS-10382)", () => {
   } as const;
 
   it("pins the producer path against the route directory that serves it", () => {
-    // `traceCommentSyncAbandonedPath` has no caller yet — the desktop producer
-    // is ISS-10827 — so nothing else would notice this string drifting away from
-    // `apps/api/app/agent-sessions/[id]/trace-comments/[commentId]/sync-abandoned/`.
-    // Spelled out rather than rebuilt from the helper, for the same reason the
-    // retry path below is.
     expect(traceCommentSyncAbandonedPath(SESSION_TARGET, "comment-1")).toBe(
       "/agent-sessions/session-1/trace-comments/comment-1/sync-abandoned"
     );
@@ -260,10 +255,6 @@ describe("the HTTP source's recovery door (ISS-10382)", () => {
   });
 
   it("POSTs the comment's retry-sync path and returns the refreshed list", async () => {
-    // The path is spelled out rather than imported from the helper that builds
-    // it: a constant shared with the source would follow the source if the route
-    // silently moved, and the API route directory is the other half of this
-    // contract.
     const post = vi.fn().mockResolvedValue([makeComment()]);
     const source = createHttpTraceCommentsDataSource({
       delete: vi.fn(),
@@ -282,8 +273,6 @@ describe("the HTTP source's recovery door (ISS-10382)", () => {
   });
 
   it("normalizes kind on the retry response exactly as list does", async () => {
-    // A caller must not get an un-normalized `kind` only on this path; an
-    // unknown/absent value degrades to Comment through the same SSOT.
     const unknownKind = makeComment();
     Reflect.set(unknownKind, "kind", "future_kind_this_client_predates");
     const source = createHttpTraceCommentsDataSource({
@@ -321,10 +310,6 @@ describe("the HTTP source's recovery door (ISS-10382)", () => {
   });
 });
 
-/**
- * ISS-11004: an Activity link names one thread, and the read asks for it by
- * name so a thread past the collection cap still reaches the rail.
- */
 describe("the HTTP source's addressed-thread read", () => {
   const THREAD_ID = "00000000-0000-7000-8000-0000000000aa";
 

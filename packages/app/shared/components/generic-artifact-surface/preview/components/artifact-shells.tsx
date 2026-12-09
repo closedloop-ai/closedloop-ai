@@ -1,5 +1,6 @@
 "use client";
 
+import { withArtifactListEmptyState } from "./artifact-list-empty-state";
 import type { GenericArtifactListShellProps } from "./artifact-list-model";
 import {
   type ArtifactListHostRendering,
@@ -29,7 +30,6 @@ export function GenericArtifactListShell(props: GenericArtifactListShellProps) {
   );
 }
 
-/** Production hosts supply data/action adapters instead of sandbox mutations. */
 export function GenericArtifactListView({
   controller,
   host,
@@ -37,5 +37,10 @@ export function GenericArtifactListView({
   controller: ArtifactListShellController;
   host: ArtifactListHostRendering;
 }) {
-  return <ArtifactListShellContent {...controller} host={host} />;
+  return (
+    <ArtifactListShellContent
+      {...controller}
+      host={withArtifactListEmptyState(host)}
+    />
+  );
 }

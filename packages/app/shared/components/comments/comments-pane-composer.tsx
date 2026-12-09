@@ -1,30 +1,24 @@
 "use client";
 
 import type { TraceCommentMentions } from "@repo/api/src/types/comment";
+import type { MentionRange } from "@repo/api/src/types/comment-mention-range";
 import { CommentComposer } from "@repo/design-system/components/ui/comment-composer";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { CommentsPaneDraft } from "./comments-pane-model";
 
-/** What a composer submits: `mentions` only when the composer collects them. */
 export type CommentsPaneComposerSubmission = {
   body: string;
   mentions?: TraceCommentMentions;
+  mentionRanges?: MentionRange[];
 };
 
-/**
- * Everything one of the pane's composers needs, handed to a host's
- * `renderComposer` (PLN-2162 decision 4): the host can render its own
- * composer, such as one with an @-mention picker, in the pane's place.
- */
 export type CommentsPaneComposerRenderProps = {
+  afterField?: ReactNode;
   ariaLabel: string;
   disabled?: boolean;
   helperText?: ReactNode;
-  /**
-   * The mentions the composer starts with: a kept draft's picks, else the
-   * edited comment's, so text that keeps their "@Name" tokens sends them.
-   */
   initialMentions?: TraceCommentMentions;
+  initialMentionRanges?: readonly MentionRange[];
   isPending: boolean;
   leadingActions?: ReactNode;
   minHeightClassName: string;
@@ -32,9 +26,13 @@ export type CommentsPaneComposerRenderProps = {
   onSubmit: (submission: {
     body: string;
     mentions: TraceCommentMentions;
+    mentionRanges?: MentionRange[];
   }) => void;
-  /** `mentions` is the picked set, from a composer that collects mentions. */
-  onValueChange: (body: string, mentions?: TraceCommentMentions) => void;
+  onValueChange: (
+    body: string,
+    mentions?: TraceCommentMentions,
+    mentionRanges?: MentionRange[]
+  ) => void;
   placeholder?: string;
   submitLabel?: string;
   value: string;
@@ -44,7 +42,6 @@ export type CommentsPaneRenderComposer = (
   props: CommentsPaneComposerRenderProps
 ) => ReactNode;
 
-/** The host's composer when it supplies one, else the plain composer, which collects no mentions. */
 export function CommentsPaneComposer({
   renderComposer,
   onSubmit,
@@ -60,6 +57,7 @@ export function CommentsPaneComposer({
   }
   return (
     <CommentComposer
+      afterField={props.afterField}
       ariaLabel={props.ariaLabel}
       disabled={props.disabled}
       helperText={props.helperText}
@@ -76,14 +74,16 @@ export function CommentsPaneComposer({
   );
 }
 
-/** A reply or edit composer: Escape is its Cancel, never the rail's dismiss. */
 export function CommentsPaneScopedComposer({
+  afterField,
   ariaLabel,
   className,
   draft,
   draftKey,
   initialMentions,
+  initialMentionRanges,
   isPending,
+  leadingActions,
   onCancel,
   onDraftChange,
   onSubmit,
@@ -92,12 +92,15 @@ export function CommentsPaneScopedComposer({
   submitLabel,
   value,
 }: Readonly<{
+  afterField?: ReactNode;
   ariaLabel: string;
   className?: string;
   draft: CommentsPaneDraft | undefined;
   draftKey: string;
   initialMentions?: TraceCommentMentions;
+  initialMentionRanges?: readonly MentionRange[];
   isPending: boolean;
+  leadingActions?: ReactNode;
   onCancel: () => void;
   onDraftChange: (key: string, draft: CommentsPaneDraft | null) => void;
   onSubmit: (submission: CommentsPaneComposerSubmission) => void;
@@ -118,18 +121,23 @@ export function CommentsPaneScopedComposer({
     // biome-ignore lint/a11y/noNoninteractiveElementInteractions: same delegation; the textarea inside is the interactive element.
     <div className={className} data-comment-control onKeyDown={onKeyDown}>
       <CommentsPaneComposer
+        afterField={afterField}
         ariaLabel={ariaLabel}
+        initialMentionRanges={
+          draft?.mentions ? draft.mentionRanges : initialMentionRanges
+        }
         initialMentions={draft?.mentions ?? initialMentions}
         isPending={isPending}
+        leadingActions={leadingActions}
         minHeightClassName="min-h-16 max-h-48"
         onCancel={onCancel}
         onSubmit={onSubmit}
-        onValueChange={(body, mentions) =>
-          // Keep the rest of the draft (an edit's base revision) as the text changes.
+        onValueChange={(body, mentions, mentionRanges) =>
           onDraftChange(draftKey, {
             ...draft,
             body,
             ...(mentions ? { mentions } : {}),
+            ...(mentionRanges ? { mentionRanges } : {}),
           })
         }
         placeholder={placeholder}

@@ -2,58 +2,58 @@ import type { OnboardingEventInput } from "@repo/api/src/types/onboarding-events
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import type { OnboardingTransitionAnalyticsOutcome } from "./onboarding-funnel-analytics";
 
+export type GuidedOnboardingSnapshotReadFailure = {
+  onRetry: () => void;
+  retrying: boolean;
+};
+
 /**
- * Where one guided onboarding run comes from, as a value the host is handed
- * rather than a source it reaches for itself.
- *
- * The default is still the server: `GuidedOnboardingDialogHost` reads
- * `/onboarding/guided/snapshot` and posts every transition back, and nothing
- * about that path changes. This type exists for the ONE reader the server
- * cannot answer for — a signed-out desktop guest.
- *
- * ISS-10195 retired the `workspace-experience-v2` gate so "even guest users on
- * desktop get onboarding experience v2", but removing the gate did not reach
- * them: `useGuidedOnboardingSnapshot` gates its query on
- * `isLoaded && userId !== null`, so a guest never fires the request, `data`
- * stays `undefined`, and the host's `open` is `false` for want of a snapshot
- * rather than because of any phase. The gate was one of TWO blockers and only
- * the first was removed.
- *
- * The shape is the server's own, deliberately. A guest run is the same machine
- * over the same `GuidedOnboardingSnapshot`, persisted somewhere else — not a
- * second flow with its own phases. Everything downstream of `snapshot` in the
- * host (phase resolution, guards, the dialog itself) is therefore untouched,
- * which is what keeps a guest and an account on one implementation.
- *
- * This is ISS-9728's ruling applied to the modal instead of the tour: for the
- * unauthenticated mode, local state governs, because there is no account to ask
- * PostHog or the API about.
+ * The failure a snapshot query reports while it holds no data, or `undefined`.
+ * `errorUpdatedAt` keeps it reported through a Retry: a refetch of a query with
+ * no data clears `isError` while it is pending, which would otherwise close the
+ * blocking dialog before the read succeeded (whitlockk, PR #10324).
  */
+export function snapshotQueryReadFailure(query: {
+  data: unknown;
+  errorUpdatedAt: number;
+  isError: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
+}): GuidedOnboardingSnapshotReadFailure | undefined {
+  if (
+    query.data !== undefined ||
+    !(query.isError || query.errorUpdatedAt > 0)
+  ) {
+    return undefined;
+  }
+  return {
+    onRetry: () => {
+      query.refetch().catch(() => undefined);
+    },
+    retrying: query.isFetching,
+  };
+}
+
 export type GuidedOnboardingRun = {
-  /** A verified bootstrap handoff has no org yet, without granting normal auth. */
   awaitingOrganization?: boolean;
-  /** The run to render, or `null` when this source has no run to offer. */
+
   snapshot: GuidedOnboardingSnapshot | null;
-  /**
-   * Whether the run is still being read. Drives the dialog's `restoring`, so a
-   * source that answers synchronously reports `false` rather than inventing a
-   * loading frame the reader would see flicker.
-   */
+
   isLoading: boolean;
   /**
-   * Apply one event to `snapshot`. Mirrors the server poster's signature so the
-   * host calls one function either way.
-   *
-   * A source owns rejection: the machine is pure and a rejected event must
-   * leave the run untouched, exactly as the server path's pre-flight
-   * `transitionOnboarding` already guarantees before it posts.
+   * The source's own read failed and it has no run to offer. A supplied run
+   * replaces the host's read, so a failure it does not carry is never shown.
+   * The host shows it only behind `onboarding-sync-improvements`; with that off
+   * the run is read through `isLoading` alone.
    */
+  readFailure?: GuidedOnboardingSnapshotReadFailure;
+
   postTransition: (
     snapshot: GuidedOnboardingSnapshot,
     event: OnboardingEventInput,
     callbacks?: {
       onSettled?: () => void;
-      /** PRD-736 step-outcome facts, captured at the source's acceptance site (ISS-10502). */
+
       analytics?: OnboardingTransitionAnalyticsOutcome;
     }
   ) => void;

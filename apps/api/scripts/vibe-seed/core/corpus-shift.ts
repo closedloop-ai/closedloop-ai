@@ -1,35 +1,16 @@
 import { isRecord } from "@/lib/type-guards";
 import { openSnapshot } from "../../perf-import-desktop-snapshot-reads";
 
-/**
- * ISS-12017: the ONE place the vibe seed moves frozen golden-corpus time to
- * "now", so date-windowed screens (last 7 or 30 days) show the corpus.
- *
- * The shift is measured on whatever Desktop store the run was handed: the
- * newest `sessions.last_activity_at` lands at `now`. The vibe Desktop profile
- * prepares its store already shifted against the same `now`, so on that store
- * this evaluates to about zero, and on an unshifted store built from the raw
- * corpus it evaluates to the real shift. Rows read from a handed store are
- * therefore never shifted twice.
- */
-
 export type CorpusShift = {
   readonly shiftMs: number;
   readonly nowMs: number;
 };
 
-/** How many timestamps the shift pulled back to `now` instead of the future. */
 export type CorpusShiftTally = { clampedToNow: number };
 
 const UTC_DAY_PREFIX = /^\d{4}-\d{2}-\d{2}/;
 const UTC_DAY_LENGTH = 10;
 
-/**
- * Wire children of a mapped session (`perf-import-desktop-snapshot-mapping.ts`)
- * and the timestamp fields each carries. ISO fields are shifted and clamped;
- * epoch fields are shifted only, because an activity segment is a half-open
- * span the wire rejects once both ends clamp to the same instant.
- */
 const CHILD_TIMESTAMP_FIELDS = [
   {
     key: "agents",
@@ -49,7 +30,6 @@ const SESSION_ISO_FIELDS = [
   "awaitingInputSince",
 ] as const;
 
-/** `Date.parse(now) - Date.parse(newest corpus instant)`; throws on an unparseable instant. */
 export function computeCorpusShiftMs(
   newestCorpusInstantIso: string,
   nowIso: string
@@ -64,7 +44,6 @@ export function computeCorpusShiftMs(
   return now - newest;
 }
 
-/** The newest `sessions.last_activity_at` in a Desktop store; throws when the store has none. */
 export function readNewestCorpusActivity(storePath: string): string {
   const db = openSnapshot(storePath);
   try {
@@ -83,13 +62,6 @@ export function readNewestCorpusActivity(storePath: string): string {
   }
 }
 
-/**
- * Return a copy of one mapped wire session with every corpus timestamp moved by
- * `shift.shiftMs`. An ISO instant that would land after `now` is clamped to
- * `now` and tallied: the store builder stamps bookkeeping columns such as
- * `updated_at` with its own fixed clock (`REHEARSAL_NOW_ISO`), which is not
- * corpus time, and shifting it verbatim would date rows months ahead.
- */
 export function shiftWireSession(
   session: Record<string, unknown>,
   shift: CorpusShift,
@@ -141,11 +113,6 @@ function shiftRecordFields(
   return shifted;
 }
 
-/**
- * `startedDay` is the stored UTC-day prefix of `startedAt` (Desktop's
- * `storedUtcDaySql`), so it is re-derived from the shifted instant rather than
- * shifted on its own.
- */
 function shiftAnalytics(
   analytics: Record<string, unknown>,
   shift: CorpusShift,
@@ -174,10 +141,6 @@ function shiftAnalytics(
   return shifted;
 }
 
-/**
- * Move one corpus ISO instant by the shift, clamping at `now`. Non-strings and
- * unparseable strings pass through untouched.
- */
 export function shiftCorpusIso(
   value: unknown,
   shift: CorpusShift,

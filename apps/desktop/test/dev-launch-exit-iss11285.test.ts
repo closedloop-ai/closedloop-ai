@@ -1,7 +1,3 @@
-/**
- * ISS-11285: the build-step exit path when a child reports neither a code nor
- * a signal.
- */
 import { describe, expect, it, vi } from "vitest";
 import { handleBuildStepExit } from "../scripts/dev-launch-exit.mjs";
 

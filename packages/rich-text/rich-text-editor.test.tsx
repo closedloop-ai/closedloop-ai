@@ -68,14 +68,6 @@ describe("RichTextEditor", () => {
       toolbarMode: "focus",
     });
   });
-
-  it("forwards the empty-room seed opt-out", async () => {
-    render(<RichTextEditor onChange={vi.fn()} skipEmptyRoomSeed value="" />);
-
-    await screen.findByTestId("editor-core");
-    expect(coreProps.calls.at(-1)).toMatchObject({ skipEmptyRoomSeed: true });
-  });
 });
 
-// React's server renderer wraps every Suspense boundary in <!--$...--> comments.
 const SUSPENSE_BOUNDARY_MARKER = "<!--$";

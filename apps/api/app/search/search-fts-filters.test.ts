@@ -1,13 +1,3 @@
-/**
- * FEA-3930 — the query-language filter application in `searchFtsService.
- * searchUnified`. Drives the service against a mocked `@repo/database` and
- * asserts the SQL predicate + bound values sent to `$queryRaw` (NOT timing):
- * `@owner`→`assignee_id IN`, `:status`/`:priority`→ the projection columns
- * (priority via the ordinal CASE), `:project`→ resolved `project_id IN`,
- * `:updated`→ an `updated_at` window, org-scoping intact, and the empty-text +
- * only-filters recency path.
- */
-
 import { Priority } from "@repo/api/src/types/common";
 import { SearchMode } from "@repo/api/src/types/search";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
@@ -48,7 +38,6 @@ import {
 const mockWithDb = withDb as unknown as Mock;
 const ORG = "11111111-1111-1111-1111-111111111111";
 
-/** A mocked Prisma.sql fragment (see the mock above). */
 type SqlNode =
   | { strings: string[]; values: unknown[] }
   | { join: unknown[]; separator: string }
@@ -58,11 +47,6 @@ type SqlNode =
   | null
   | undefined;
 
-/**
- * Recursively flatten a mocked Prisma.sql fragment tree into a single SQL string
- * (interpolating nested fragments) and the flat list of bound scalar values, so
- * a test can assert on the composed predicate + parameters.
- */
 function flattenSql(node: SqlNode): { sql: string; values: unknown[] } {
   if (node === null || node === undefined) {
     return { sql: "", values: [] };
@@ -72,7 +56,6 @@ function flattenSql(node: SqlNode): { sql: string; values: unknown[] } {
     typeof node === "number" ||
     node instanceof Date
   ) {
-    // A leaf bound value.
     return { sql: "?", values: [node] };
   }
   if ("join" in node) {
@@ -82,7 +65,6 @@ function flattenSql(node: SqlNode): { sql: string; values: unknown[] } {
       values: parts.flatMap((p) => p.values),
     };
   }
-  // A template fragment: interleave its literal strings with its flattened values.
   let sql = "";
   const values: unknown[] = [];
   node.strings.forEach((str, i) => {
@@ -96,19 +78,6 @@ function flattenSql(node: SqlNode): { sql: string; values: unknown[] } {
   return { sql, values };
 }
 
-/**
- * Install a mocked db that (1) records the candidate `$queryRaw` SQL for
- * assertion, (2) resolves `user.findMany` (owner) and `project.findMany`
- * (project) to the given ids, and (3) authorizes every candidate on re-auth so
- * the filter SQL is what the test inspects, not redaction.
- *
- * The scan honours exactly ONE predicate: a candidate that declares a
- * `priority` is withheld unless the composed SQL's `"priority" IS NULL` agrees
- * with its stored value. Without that, a filter test seeded with one row asserts
- * the fake and not the filter — the row comes back whatever predicate the query
- * carried. Every other predicate is unhonoured, which is why a test that needs
- * one asserts on the captured SQL instead.
- */
 function installDb(options: {
   candidates: Array<{
     entity_type: string;
@@ -126,7 +95,6 @@ function installDb(options: {
 
   const queryRaw = vi.fn((node: SqlNode) => {
     const flattened = flattenSql(node);
-    // The FIRST $queryRaw call is the candidate scan (the one we assert on).
     if (queryRaw.mock.calls.length === 1) {
       options.capture(flattened);
     }
@@ -241,7 +209,6 @@ describe("searchFtsService.searchUnified — query-language filters (FEA-3930)",
     );
     expect(res.results).toHaveLength(0);
     expect(res.nextCursor).toBeNull();
-    // The candidate scan never runs — the doomed filter is not silently dropped.
     expect(db.$queryRaw).not.toHaveBeenCalled();
   });
 
@@ -293,12 +260,9 @@ describe("searchFtsService.searchUnified — query-language filters (FEA-3930)",
         },
       })
     );
-    // The predicate maps priority TEXT → ordinal and compares with `>=`.
     expect(captured.sql).toContain('CASE "priority"');
     expect(captured.sql).toContain(">= ");
-    // The bound target ordinal for MEDIUM is 1 (LOW=0, MEDIUM=1, HIGH=2, URGENT=3).
     expect(captured.values).toContain(1);
-    // The CASE mapping binds each priority value → ordinal (so LOW/HIGH/URGENT present).
     expect(captured.values).toContain("MEDIUM");
     expect(captured.values).toContain("URGENT");
   });
@@ -319,7 +283,6 @@ describe("searchFtsService.searchUnified — query-language filters (FEA-3930)",
         },
       })
     );
-    // The comparison target is the HIGH ordinal, 2.
     expect(captured.values).toContain(2);
   });
 
@@ -339,28 +302,17 @@ describe("searchFtsService.searchUnified — query-language filters (FEA-3930)",
       })
     );
     expect(captured.sql).toContain('"priority" IS NULL');
-    // The negative half matters as much as the positive one: an ordinal CASE in
-    // this predicate would silently exclude every row it claims to select,
-    // because a NULL compares to nothing (ISS-9665).
     expect(captured.sql).not.toContain('"priority" IS NOT NULL');
     expect(captured.sql).not.toContain('CASE "priority"');
   });
 
   it("scopes = NONE to the kinds that can hold a priority", async () => {
-    // The comment, PR and component projections write a literal
-    // `priority: null` because the field does not APPLY to them. Without this
-    // clause `priority:none` answers with every one of those in the org — a
-    // NULL meaning "not applicable" read as a NULL meaning "unset". Sessions
-    // and branches joined the priority-bearing set with ISS-10332.
     installDb({
       candidates: [{ entity_type: SearchEntityType.Document, entity_id: "d1" }],
       capture: (c) => {
         captured = c;
       },
     });
-    // Faceted to documents so the corpus `types` predicate binds only
-    // Document; every other kind below can then come only from the priority
-    // clause.
     await searchFtsService.searchUnified({
       ...baseParams({
         priority: {
@@ -404,22 +356,7 @@ describe("searchFtsService.searchUnified — query-language filters (FEA-3930)",
     expect(captured.sql).not.toContain('CASE "priority"');
   });
 
-  /**
-   * ISS-9441: a project whose priority a user CLEARED now exists, and the two
-   * priority predicates have to answer for it in opposite directions.
-   *
-   * The `>=` half is the one that can silently break. Its ordinal `CASE` yields
-   * NULL for a cleared row, and `NULL >= 0` is NULL, so the row is not matched —
-   * which is correct and is also entirely a property of three-valued logic
-   * rather than of anything written down. A `COALESCE("priority", 'MEDIUM')`
-   * added to that CASE, the obvious way to "fix" an ordinal over a nullable
-   * column, would put every cleared project into `:priority>=low` while leaving
-   * every other case in this file green.
-   */
   it("answers a cleared project for = NONE and never folds it into an ordinal bound", async () => {
-    // A MIXED population, and both rows authorized, so the result assertion is
-    // about the PREDICATE: a scan that lost `"priority" IS NULL` returns the
-    // MEDIUM project too, and the `toEqual` below fails.
     const projectCandidates = [
       {
         entity_type: SearchEntityType.Project,
@@ -472,13 +409,8 @@ describe("searchFtsService.searchUnified — query-language filters (FEA-3930)",
       })
     );
 
-    // The CASE reads the BARE column, so a cleared row maps to NULL. A
-    // `CASE COALESCE("priority", 'MEDIUM')` fails this line.
     expect(captured.sql).toContain('CASE "priority"');
-    // LOW's ordinal, the weakest bound there is: if a cleared project can be
-    // pulled into any ordinal comparison, it is pulled into this one.
     expect(captured.values).toContain(0);
-    // And no null-rescuing disjunct beside the comparison.
     expect(captured.sql).not.toContain('"priority" IS NULL');
   });
 
@@ -556,17 +488,14 @@ describe("searchFtsService.searchUnified — query-language filters (FEA-3930)",
         captured = c;
       },
     });
-    // The query is entirely a filter (parsed text is empty).
     const res = await searchFtsService.searchUnified(
       baseParams(
         { status: { operator: SearchFilterOperator.Eq, value: "TODO" } },
         ""
       )
     );
-    // The full-text match predicate is absent; the status filter is present.
     expect(captured.sql).not.toContain('"tsv" @@');
     expect(captured.sql).toContain('"status" = ');
-    // A row still comes back (recency-ordered), so filters-only is a real query.
     expect(res.results).toHaveLength(1);
   });
 

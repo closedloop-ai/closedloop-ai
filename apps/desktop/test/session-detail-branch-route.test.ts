@@ -1,25 +1,3 @@
-/**
- * @file session-detail-branch-route.test.ts
- * @description ISS-5567: the desktop session detail resolves the branch-detail
- * route id its Branch row links to, so the shared Properties pane
- * (`packages/app/agents/components/detail/agent-session-detail-view.tsx`, which
- * gates the link on `session.branch && session.branchArtifactId &&
- * getBranchHref`) links on desktop the way it already does on web. Desktop wired
- * `getBranchHref` but never populated `branchArtifactId`, so the same session
- * rendered a navigable link on web and inert mono text on desktop.
- *
- * The load-bearing assertion is not "a string is present" but that the string is
- * a LIVE destination: the id the detail emits is fed straight back into
- * `getSharedBranchDetail` — the real `/branches/:id` resolver — and must resolve
- * to the branch the row names. That is what makes this a link rather than a
- * promise of one, and it is why the id is built from the branch ARTIFACT's repo
- * rather than the session's `attribution.repositoryFullName` (independent
- * resolution paths that can disagree; a disagreement mints an id no branch
- * answers to).
- *
- * Lives in its own file because `apps/desktop/test/shared-agent-sessions-api.test.ts`
- * is a grandfathered over-ceiling file.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -66,7 +44,6 @@ function syncedSession(
   };
 }
 
-/** The narrowest source the detail path needs, plus the ISS-5567 branch read. */
 function fakeSource(
   session: SyncedAgentSession,
   loadSessionBranchLinkKeys?: (
@@ -122,7 +99,6 @@ test("ISS-5567: the session detail emits the branch route id, and it resolves to
       AT
     );
 
-    // The production detail read, against the real store's branch link.
     const detail = await getSharedAgentSessionDetail(
       { ...db.syncSource, loadSyncedSessions: () => [syncedSession()] },
       SESSION_ID
@@ -134,8 +110,6 @@ test("ISS-5567: the session detail emits the branch route id, and it resolves to
       "the detail addresses the branch with the id the Branches list mints"
     );
 
-    // The link is only real if the route it names answers. Feed the emitted id
-    // to the SAME resolver `/branches/:id` uses.
     const resolved = await getSharedBranchDetail(
       {
         prisma: db.prisma,
@@ -157,8 +131,6 @@ test("ISS-5567: the session detail emits the branch route id, and it resolves to
 });
 
 test("ISS-5567: a source that cannot resolve a branch link leaves the row plain text", async () => {
-  // Version skew: an older/fake source predating `loadSessionBranchLinkKeys`. The
-  // key must be genuinely ABSENT (the shared pane reads presence), not null.
   const detail = await getSharedAgentSessionDetail(
     fakeSource(syncedSession()),
     SESSION_ID
@@ -217,9 +189,6 @@ test("ISS-5567: the route id is withheld unless the link names the branch on dis
     encodeBranchId({ repoFullName: REPO_FULL_NAME, branchName: BRANCH_NAME })
   );
 
-  // No branch artifact carries the displayed name (a mid-read write, an
-  // attribution that outran the artifact): pointing the user at a branch the row
-  // does not name is worse than not linking.
   assert.equal(
     await resolveSessionBranchRouteId({
       source,
@@ -230,7 +199,6 @@ test("ISS-5567: the route id is withheld unless the link names the branch on dis
     undefined
   );
 
-  // No link row at all.
   assert.equal(
     await resolveSessionBranchRouteId({
       source: { loadSessionBranchLinkKeys: () => [] },
@@ -273,14 +241,6 @@ test("ISS-6542: session branch routing withholds a Wrote-only destination", asyn
 });
 
 test("ISS-5567: an ambiguous branch identity resolves by the pane's own repository, or not at all", async () => {
-  // `computeIdentityKey` scopes a branch artifact on `repoFullName ?? gitDir`, so
-  // ONE branch name legitimately holds two artifact rows — one under `owner/repo`,
-  // one under a gitDir with a NULL `repo_full_name` (the artifact-ref resolver's
-  // cold-registry case). The Branches list groups on `(repoFullName, branchName)`,
-  // so those are two DIFFERENT rows and `encodeBranchId` mints two different ids.
-  // A recency pick would address whichever was observed last, and on an
-  // `observed_at` tie whichever the engine returned — so the same session's row
-  // could address two different branch records on two loads.
   const ambiguous = {
     loadSessionBranchLinkKeys: () => [
       branchKey({ repoFullName: null }),
@@ -288,7 +248,6 @@ test("ISS-5567: an ambiguous branch identity resolves by the pane's own reposito
     ],
   };
 
-  // The pane's Repository row singles one out: link agrees with the row above it.
   assert.equal(
     await resolveSessionBranchRouteId({
       source: ambiguous,
@@ -300,7 +259,6 @@ test("ISS-5567: an ambiguous branch identity resolves by the pane's own reposito
     "the repo-scoped artifact wins over the repo-less one when the pane names it"
   );
 
-  // Reversing the array must not reverse the answer — that is the whole point.
   assert.equal(
     await resolveSessionBranchRouteId({
       source: {
@@ -317,7 +275,6 @@ test("ISS-5567: an ambiguous branch identity resolves by the pane's own reposito
     "the pick is deterministic in the candidates' order, not a recency coin flip"
   );
 
-  // Nothing to disambiguate with: two real destinations, so say nothing.
   assert.equal(
     await resolveSessionBranchRouteId({
       source: ambiguous,
@@ -329,7 +286,6 @@ test("ISS-5567: an ambiguous branch identity resolves by the pane's own reposito
     "an undecidable pick withholds rather than guessing a destination"
   );
 
-  // The pane names a repository neither candidate carries.
   assert.equal(
     await resolveSessionBranchRouteId({
       source: {
@@ -359,10 +315,6 @@ test("ISS-5567: a repo-less branch artifact encodes through the local sentinel",
     encodeBranchId({ repoFullName: null, branchName: BRANCH_NAME }),
     "matches how the Branches list collapses a repo-less branch key"
   );
-  // A LONE repo-less artifact is not a contradiction with a named Repository row:
-  // it is the only row the Branches list shows for that branch, so
-  // `local::<branch>` addresses it exactly. Ambiguity is what withholds, and
-  // there is none here.
 });
 
 test("ISS-5567: the store read returns every distinct branch identity, de-duplicated", async () => {
@@ -374,8 +326,6 @@ test("ISS-5567: the store read returns every distinct branch identity, de-duplic
       SESSION_ID,
       AT
     );
-    // Two artifact rows for ONE branch name: repo-scoped and gitDir-scoped. Their
-    // `identity_key`s differ, so the store legitimately holds both.
     const rows = [
       { id: BRANCH_ARTIFACT_ID, key: "iss5567-branch", repo: REPO_FULL_NAME },
       {
@@ -395,10 +345,6 @@ test("ISS-5567: the store read returns every distinct branch identity, de-duplic
         BRANCH_NAME,
         AT
       );
-      // TWO write links per artifact, at the SAME `observed_at` — a commit and a
-      // push routinely name one artifact, and a duplicate identity would read as
-      // an ambiguity that does not exist. Distinct `relation`s because
-      // `(session_id, artifact_id, relation)` is unique.
       for (const link of [
         { method: "git_commit", relation: "created" },
         { method: "git_push", relation: "authored" },
@@ -481,7 +427,6 @@ test("ISS-5567: a failing branch read degrades to plain text, never a broken det
 test("ISS-5567: the link is withheld when the branch's repo contradicts the pane's Repository row", async () => {
   const source = { loadSessionBranchLinkKeys: () => [branchKey()] };
 
-  // The pane would name one repository in text and open a branch under another.
   assert.equal(
     await resolveSessionBranchRouteId({
       source,
@@ -492,8 +437,6 @@ test("ISS-5567: the link is withheld when the branch's repo contradicts the pane
     undefined
   );
 
-  // A `.git` suffix is the same repository, not a contradiction — both sides run
-  // through `normalizeRepoFullName`.
   assert.equal(
     await resolveSessionBranchRouteId({
       source,
@@ -504,8 +447,6 @@ test("ISS-5567: the link is withheld when the branch's repo contradicts the pane
     encodeBranchId({ repoFullName: REPO_FULL_NAME, branchName: BRANCH_NAME })
   );
 
-  // One side unknown is not a disagreement: a session with no resolved
-  // attribution still links to the branch it wrote.
   assert.equal(
     await resolveSessionBranchRouteId({
       source,

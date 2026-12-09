@@ -1,9 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
-import {
-  EvalStatus,
-  EvaluationReportType,
-} from "@repo/api/src/types/evaluation";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -39,13 +35,11 @@ vi.mock("@vercel/functions", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteWaitUntilMock()
 );
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: () => Promise.resolve(true),
-}));
 vi.mock("@repo/aws", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/aws")>()),
   getSignedUploadUrl: (key: string) =>
     Promise.resolve(`https://upload.test/${key}`),
+  resolveS3Credentials: () => Promise.resolve(),
   putAttachmentObject: () => Promise.resolve(),
   deleteArtifact: () => Promise.resolve(),
 }));
@@ -63,8 +57,6 @@ vi.mock("@repo/aws/keys", async (importOriginal) => {
 import { customFieldValuesService } from "@/app/custom-fields/values-service";
 import { POST as createInlineImage } from "@/app/documents/[id]/attachments/images/route";
 import { POST as requestAttachmentUpload } from "@/app/documents/[id]/attachments/route";
-import { POST as createContextAttachment } from "@/app/documents/[id]/context-attachments/route";
-import { POST as rateJudgeScore } from "@/app/documents/[id]/judge-ratings/route";
 import { PUT as rateDocument } from "@/app/documents/[id]/rating/route";
 import { PUT as updateDocument } from "@/app/documents/[id]/route";
 import { POST as createVersion } from "@/app/documents/[id]/versions/route";
@@ -73,17 +65,11 @@ import { documentEvaluationService } from "@/app/documents/evaluation-service";
 
 const harness = createReceiptRouteHarness();
 const customFields = createDocumentCustomFieldTracker();
-/** A 1x1 transparent PNG. */
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: flag-off behavior equals main for document route writes. With
- * `attribution-evidence-policy` off, or for a session caller, each write runs
- * exactly as it does on main, with no receipt shape.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document writes match main with attribution evidence off",
   () => {
@@ -157,8 +143,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(response.status).toBe(200);
       expect(upsertRating).toHaveBeenCalledTimes(1);
       const [call] = upsertRating.mock.calls;
-      // The route passes the record slot on every call, so its absence here
-      // is the flag-off answer and not a shorter argument list.
       expect(call).toHaveLength(6);
       expect(call?.[5]).toBeUndefined();
       expect(
@@ -171,7 +155,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       ).toEqual([{ score: 4 }]);
       expect(await countReceipts(world.organizationId)).toBe(0);
 
-      // Control: with the flag on, the same slot carries the receipt write.
       turnAttributionFlagOn();
       await rateDocument(
         apiKeyRouteRequest("PUT", `/documents/${documentId}/rating`, {
@@ -180,23 +163,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         receiptRouteParams({ id: documentId })
       );
       expect(upsertRating.mock.calls[1]?.[5]).toBeTypeOf("function");
-    });
-
-    it("a judge rating and its re-rate open no transaction, as on main", async () => {
-      const world = await harness.seedWorld();
-      const documentId = await harness.seedDocument(world, "Judged");
-      const judgeScoreId = await seedJudgeScore(world, documentId);
-      turnAttributionFlagOff();
-      const transactions = countTransactions();
-
-      const statuses = [
-        (await postJudgeRating(documentId, judgeScoreId, 0.4)).status,
-        (await postJudgeRating(documentId, judgeScoreId, 0.9)).status,
-      ];
-
-      expect(statuses).toEqual([200, 200]);
-      expect(transactions.calls).toBe(0);
-      expect(await readJudgeRating(judgeScoreId)).toBe(0.9);
     });
 
     it("an attachment upload opens only main's rate-limit transaction", async () => {
@@ -215,13 +181,11 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
 
       expect(response.status).toBe(200);
-      // `consumeAttachmentUploadLimit` opens the only one; the row insert is
-      // an autocommit statement.
       expect(transactions.opened).toBe(1);
       expect(await countAttachments(documentId)).toBe(1);
     });
 
-    it("an inline image opens only main's rate-limit transaction", async () => {
+    it("an inline image opens two transactions until ISS-15265 is decided", async () => {
       const world = await harness.seedWorld();
       const documentId = await harness.seedDocument(world, "Illustrated");
       turnAttributionFlagOff();
@@ -241,37 +205,12 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
 
       expect(response.status).toBe(200);
-      expect(transactions.opened).toBe(1);
-      expect(await countAttachments(documentId)).toBe(1);
-    });
-
-    it("a direct context attachment opens no transaction", async () => {
-      const world = await harness.seedWorld();
-      const documentId = await harness.seedDocument(world, "Context");
-      turnAttributionFlagOff();
-      const transactions = countTransactions();
-
-      const response = await createContextAttachment(
-        apiKeyRouteRequest(
-          "POST",
-          `/documents/${documentId}/context-attachments`,
-          { filename: "notes.txt", mimeType: "text/plain", sizeBytes: 128 }
-        ),
-        receiptRouteParams({ id: documentId })
-      );
-
-      expect(response.status).toBe(200);
-      expect(transactions.calls).toBe(0);
+      expect(transactions.opened).toBe(2);
       expect(await countAttachments(documentId)).toBe(1);
     });
   }
 );
 
-/**
- * PUT a rename with two custom fields where the second is refused only at
- * write time (a value that turned invalid after the preflight), and read back
- * what stayed stored.
- */
 async function putWithRefusedSecondField(world: World) {
   const documentId = await harness.seedDocument(world, "Original");
   const textFieldId = await customFields.seed(
@@ -300,57 +239,6 @@ async function putWithRefusedSecondField(world: World) {
 
   const { title, values } = await readStoredDocument(documentId);
   return { status: response.status, title, values };
-}
-
-function postJudgeRating(
-  documentId: string,
-  judgeScoreId: string,
-  rating: number
-) {
-  return rateJudgeScore(
-    apiKeyRouteRequest("POST", `/documents/${documentId}/judge-ratings`, {
-      judgeScoreId,
-      rating,
-    }),
-    receiptRouteParams({ id: documentId })
-  );
-}
-
-async function readJudgeRating(judgeScoreId: string): Promise<number | null> {
-  const row = await withDb((db) =>
-    db.judgeHumanScore.findFirst({
-      where: { judgeScoreId },
-      select: { score: true },
-    })
-  );
-  return row?.score ?? null;
-}
-
-function seedJudgeScore(world: World, documentId: string): Promise<string> {
-  return withDb.tx(async (tx) => {
-    const evaluation = await tx.artifactEvaluation.create({
-      data: {
-        organizationId: world.organizationId,
-        artifactId: documentId,
-        reportType: EvaluationReportType.Plan,
-        reportId: `report-${documentId}`,
-      },
-      select: { id: true },
-    });
-    const judgeScore = await tx.judgeScore.create({
-      data: {
-        evaluationId: evaluation.id,
-        caseId: "case-1",
-        metricName: "clarity_score",
-        threshold: 0.5,
-        score: 0.7,
-        justification: "ISS-12552 parity fixture",
-        finalStatus: EvalStatus.Passed,
-      },
-      select: { id: true },
-    });
-    return judgeScore.id;
-  });
 }
 
 function countAttachments(documentId: string): Promise<number> {

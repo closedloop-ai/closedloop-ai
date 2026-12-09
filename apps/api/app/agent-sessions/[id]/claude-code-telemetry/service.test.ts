@@ -24,14 +24,6 @@ type SessionRow = {
   claudeCodeTelemetry: Record<string, unknown> | null;
 };
 
-/**
- * A `findMany` that HONOURS `take`, the way the database does.
- *
- * A double that ignores it cannot distinguish a stored set of exactly the cap
- * from one that was cut there, which is the whole question the partial flags
- * answer — so the off-by-one those flags had would stay green under a double
- * that always returned the same rows.
- */
 function bounded(rows: Record<string, unknown>[] | undefined) {
   return vi.fn((args?: { take?: number }) =>
     Promise.resolve(
@@ -76,19 +68,13 @@ function rollup(overrides: Record<string, unknown> = {}) {
     permissionModeChangeCount: 0,
     mcpServerConnectionCount: 0,
     toolResultCount: 0,
-    // Omitted by the producer on every machine today: the beta table is never
-    // fed, so a `0` here would assert a measured absence.
     llmRequestCount: null,
-    // ISS-11322's three count families.
     authEventCount: 0,
     pluginEventCount: 0,
     sessionStartCount: 0,
     componentsTruncated: false,
     activeTimeTruncated: false,
     linesOfCodeTruncated: false,
-    // Default to NOT recorded, which is the truthful state for a machine that has
-    // never captured these — and the state a row written by a pre-ISS-11322 build
-    // carries, since the columns default false.
     activeTimeRecorded: false,
     linesOfCodeRecorded: false,
     identityRecorded: false,
@@ -105,7 +91,6 @@ function rollup(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** A Claude Code session row carrying `telemetry` as its synced rollup. */
 function sessionRow(telemetry: Record<string, unknown> | null): SessionRow {
   return {
     artifactId: ARTIFACT_ID,
@@ -143,9 +128,6 @@ describe("claudeCodeTelemetryReadService", () => {
 
     const result = await read();
 
-    // Nothing failed and nothing is missing: Codex emits no `claude_code_*`
-    // signals at all. The read must answer, not error, and must not report this
-    // as a capture failure.
     expect(result?.availability).toBe(
       ClaudeCodeTelemetryAvailability.AbsentByHarness
     );
@@ -210,8 +192,6 @@ describe("claudeCodeTelemetryReadService", () => {
 
     const result = await read();
 
-    // Four producers, four ledgers, none a second opinion of another. A bare
-    // number here is the defect the ISS-7352 Q2 ruling exists to prevent.
     expect(result?.costs.map((cost) => cost.source)).toEqual([
       ClaudeCodeCostSource.DesktopEstimate,
       ClaudeCodeCostSource.HarnessResultEnvelope,
@@ -261,9 +241,6 @@ describe("claudeCodeTelemetryReadService", () => {
 
     const result = await read();
 
-    // The rows returned are real; there are simply more of them than one
-    // delivery carries. Presenting the slice as the session's whole attribution
-    // is the defect.
     expect(result?.completeness.componentsPartial).toBe(true);
     expect(result?.completeness.complete).toBe(false);
   });
@@ -282,8 +259,6 @@ describe("claudeCodeTelemetryReadService", () => {
 
     await read();
 
-    // Two harnesses share one per-machine counter table, so an unscoped read
-    // would let a Codex eviction mark every Claude session incomplete.
     expect(db.claudeCodeSignalDropCounter.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { computeTargetId: TARGET_ID, harness: "claude" },
@@ -298,12 +273,6 @@ describe("claudeCodeTelemetryReadService", () => {
   });
 
   it("does not answer absent-by-harness for a session that has a synced rollup", async () => {
-    // `session_detail.harness` is nullable at the producer and defaults to
-    // "unknown" on both sides, so a real Claude Code session can carry a label
-    // that is not `Harness.Claude`. Before the row was tested first, such a
-    // session answered absent_by_harness — "this harness emits none of these
-    // signals, nothing is missing" — on the same object whose signals and
-    // components were carrying real synced counts.
     fakeDb({
       session: {
         artifactId: ARTIFACT_ID,
@@ -327,9 +296,6 @@ describe("claudeCodeTelemetryReadService", () => {
   });
 
   it("bounds the component read and reports the cut as partial", async () => {
-    // The stored set is NOT bounded by the per-request cap: a truncated
-    // delivery deliberately skips the deleteMany, so what accumulates is the
-    // union of every delivery's slice.
     const db = fakeDb({
       session: {
         artifactId: ARTIFACT_ID,
@@ -339,11 +305,6 @@ describe("claudeCodeTelemetryReadService", () => {
         authoritativeCostUsd: null,
         claudeCodeTelemetry: rollup({ componentsTruncated: false }),
       },
-      // ONE PAST the cap. Seeded at exactly 500 this case asserted
-      // `componentsPartial: true` for a set the read returned WHOLE — the
-      // off-by-one itself, written down as the expectation. The read now fetches
-      // one past the ceiling so "there is more" is observed rather than assumed,
-      // and only a row beyond the cap is a shortfall.
       components: Array.from({ length: 501 }, (_row, index) => ({
         attributionKey: `key-${index}`,
         attributionSource: "harness",
@@ -370,20 +331,12 @@ describe("claudeCodeTelemetryReadService", () => {
     expect(db.claudeCodeComponentTelemetry.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ take: 501 })
     );
-    // The producer said the breakdown was whole; the READ cut it, and the
-    // reader is told so rather than handed a slice labelled complete.
     expect(result?.completeness.componentsPartial).toBe(true);
   });
 });
 
 describe("ISS-11322: the value-bearing breakdowns keep unknown apart from zero", () => {
   it("reports null, not [], for a family the delivering machine never recorded", async () => {
-    // A rollup EXISTS — this session has cost events — and the two breakdown
-    // tables are empty. That is the ordinary state of every machine that has
-    // never captured active time or lines of code, so it is the case where
-    // reading "no rows" as a measured zero does the damage. `null` is the only
-    // honest answer, and the `*Recorded` flags are the only thing that can say so:
-    // zero rows is not evidence of either claim.
     fakeDb({ session: sessionRow(rollup()) });
 
     const result = await read();
@@ -394,9 +347,6 @@ describe("ISS-11322: the value-bearing breakdowns keep unknown apart from zero",
   });
 
   it("reports [] — a measured zero — for a recorded family with no rows this session", async () => {
-    // Same empty tables, opposite claim, and the ONLY difference is the flag the
-    // producer's omission-vs-`[]` decision persisted. If the read derived this
-    // from the rows, this case and the one above would be indistinguishable.
     fakeDb({
       session: sessionRow(
         rollup({ activeTimeRecorded: true, linesOfCodeRecorded: true })
@@ -426,8 +376,6 @@ describe("ISS-11322: the value-bearing breakdowns keep unknown apart from zero",
 
     const result = await read();
 
-    // PER DIMENSION, and never one blended total: a fold that dropped a
-    // dimension and got lucky on the other's arithmetic would pass a sum check.
     expect(result?.activeTime).toEqual([
       { activityType: "user", seconds: "90.000" },
       { activityType: "cli", seconds: "5.500" },
@@ -439,9 +387,6 @@ describe("ISS-11322: the value-bearing breakdowns keep unknown apart from zero",
   });
 
   it("keeps an all-null identity row apart from an absent one", async () => {
-    // `identityRecorded` true with every dimension NULL is "the harness stamped an
-    // identity and knew none of these". Absent is a different claim. Both would be
-    // five NULLs in the columns, so the flag is the only thing that separates them.
     fakeDb({ session: sessionRow(rollup({ identityRecorded: true })) });
 
     const result = await read();
@@ -471,16 +416,10 @@ describe("ISS-11322: the value-bearing breakdowns keep unknown apart from zero",
 
     expect(result?.completeness.activeTimePartial).toBe(true);
     expect(result?.completeness.linesOfCodePartial).toBe(false);
-    // The shortfall must reach `complete`. Reporting a session COMPLETE while one
-    // of its breakdowns is a slice is the conflation the flag exists to prevent.
     expect(result?.completeness.complete).toBe(false);
   });
 
   it("reports a stored set of exactly the read cap as whole, not as a shortfall", async () => {
-    // EXACTLY the cap, on every bounded family. Comparing `rows.length >= cap`
-    // against a `take: cap` read cannot tell "the set is this big" from "the set
-    // was cut here", so a complete 100-row active-time breakdown was published
-    // with a shortfall the reader could not act on and that did not exist.
     fakeDb({
       session: sessionRow(
         rollup({ activeTimeRecorded: true, linesOfCodeRecorded: true })
@@ -513,8 +452,6 @@ describe("ISS-11322: the value-bearing breakdowns keep unknown apart from zero",
 
     const result = await read();
 
-    // The extra row is the OBSERVATION that more exist, never part of the
-    // answer: publishing it would make the cap a lie by one row.
     expect(result?.components).toHaveLength(500);
     expect(result?.activeTime).toHaveLength(100);
     expect(result?.linesOfCode).toHaveLength(300);

@@ -2,8 +2,8 @@ import { ThreadStatus } from "@repo/api/src/types/comment";
 import type { JsonObject } from "@repo/api/src/types/common";
 import { Prisma, type TransactionClient, withDb } from "@repo/database";
 import { z } from "zod";
-import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
-import { commentThreadMetadataObject } from "./liveblocks-thread-read";
+import { emitThreadStatusChanged } from "@/app/notifications/thread-status-signal";
+import { commentThreadMetadataObject } from "./comment-thread-metadata";
 
 export const GitHubReviewThreadResolutionAttributionKind = {
   ConnectedUser: "connected_user",
@@ -26,15 +26,6 @@ export type GitHubReviewThreadResolutionAttribution = {
   recordedAt: string;
 };
 
-/**
- * ISS-5608 keys-covered guard. This schema is a plain `z.object` read back out
- * of the PERSISTED `comment_threads.metadata` JSON bag (see
- * {@link getResolutionAttribution}), and `z.ZodType<T>` is covariant in its
- * output, so the annotation alone lets the schema omit a key of the
- * independently-declared {@link GitHubReviewThreadResolutionAttribution}. Left
- * unguarded, a field added to the type but never taught here is silently
- * STRIPPED off every stored attribution record with nothing failing anywhere.
- */
 const githubReviewThreadResolutionAttributionShape = {
   kind: z.union([
     z.literal(GitHubReviewThreadResolutionAttributionKind.ConnectedUser),
@@ -54,11 +45,6 @@ const githubReviewThreadResolutionAttributionSchema: z.ZodType<GitHubReviewThrea
 export type GitHubReviewThreadResolutionInput = {
   resolvedAt: Date;
   resolvedById?: string | null;
-  /**
-   * GitHub review-thread resolution attribution. Present for GitHub webhook
-   * callers; omitted by native (document/Liveblocks) resolves, which only carry
-   * a `resolvedById`. The resolve path reads it optionally.
-   */
   attribution?: GitHubReviewThreadResolutionAttribution;
 };
 
@@ -70,15 +56,6 @@ type CommentThreadResolutionMutationKind =
 export type CommentThreadResolutionMutationResult =
   CommentThreadResolution | null;
 
-/**
- * A caller's in-transaction record of a resolve or reopen (ISS-12552). It is
- * called with `null` when the thread has no local row, since the provider
- * write it projects has already happened.
- */
-export type RecordThreadResolution =
-  RecordWriteInTransaction<CommentThreadResolution | null>;
-
-/** A resolution that found its thread; `kind` says whether anything changed. */
 export type CommentThreadResolution = {
   kind: CommentThreadResolutionMutationKind;
   thread: {
@@ -98,22 +75,13 @@ const RESOLUTION_THREAD_SELECT = {
   metadata: true,
 } as const;
 
-/**
- * Mark a thread as resolved and return whether durable state changed.
- * GitHub review-thread webhooks pass attribution metadata; Liveblocks callers
- * keep the legacy behavior by omitting it.
- */
 export function resolveThreadByExternalId(
   organizationId: string,
   threadExternalId: string,
   resolvedAt: Date,
-  options?: Omit<GitHubReviewThreadResolutionInput, "resolvedAt">,
-  recordWrite?: RecordThreadResolution
+  options?: Omit<GitHubReviewThreadResolutionInput, "resolvedAt">
 ): Promise<CommentThreadResolutionMutationResult> {
-  // Read-mutate-write in a single transaction, locking the row up front with
-  // SELECT ... FOR UPDATE so concurrent resolve calls can't lost-update each
-  // other's metadata mutation under READ COMMITTED.
-  return withRecordedResolution(recordWrite, async (tx) => {
+  return withResolution(async (tx) => {
     await lockCommentThreadRow(tx, organizationId, threadExternalId);
     const existing = await tx.commentThread.findUnique({
       where: {
@@ -180,19 +148,11 @@ export function resolveThreadByExternalId(
   });
 }
 
-/**
- * Mark a thread as unresolved, clearing resolution attribution without
- * disturbing unrelated thread metadata.
- */
 export function unresolveThreadByExternalId(
   organizationId: string,
-  threadExternalId: string,
-  recordWrite?: RecordThreadResolution
+  threadExternalId: string
 ): Promise<CommentThreadResolutionMutationResult> {
-  // Read-mutate-write in a single transaction, locking the row up front with
-  // SELECT ... FOR UPDATE so concurrent unresolve calls can't lost-update
-  // each other's metadata mutation under READ COMMITTED.
-  return withRecordedResolution(recordWrite, async (tx) => {
+  return withResolution(async (tx) => {
     await lockCommentThreadRow(tx, organizationId, threadExternalId);
     const existing = await tx.commentThread.findUnique({
       where: {
@@ -243,18 +203,6 @@ export function unresolveThreadByExternalId(
   });
 }
 
-/**
- * Acquire a row-level lock on the `comment_threads` row for this
- * organization + externalId so a read-modify-write of `metadata` inside a
- * `withDb.tx` transaction can't lost-update a concurrent mutation. Under the
- * default READ COMMITTED isolation a plain read-then-`update` does NOT prevent
- * lost updates: two concurrent resolves can both read `metadata: {}` and the
- * second `update` silently overwrites the first's attribution. `SELECT ... FOR
- * UPDATE` serializes them — the second transaction blocks until the first
- * commits, then re-reads the now-committed metadata. The lock is released when
- * the surrounding transaction commits or rolls back. A no-op when the row does
- * not exist (the subsequent `findUnique` returns null and the caller bails).
- */
 async function lockCommentThreadRow(
   tx: TransactionClient,
   organizationId: string,
@@ -287,19 +235,6 @@ function isRepairableResolutionAttribution(
   );
 }
 
-/**
- * Decide whether an already-resolved thread's row should be rewritten to repair
- * stale attribution:
- * - `shouldRepairMetadata` — a GitHub caller supplies attribution and the row's
- *   existing attribution is repairable (missing/legacy).
- * - `shouldRepairResolvedById` — a caller supplies a resolver, the row's
- *   `resolvedById` is still null, and no authoritative attribution owns the row
- *   (so a webhook-first native resolve can backfill the resolver, but an
- *   ExternalUnconnected GitHub resolve — legitimately null-resolver — is not
- *   overwritten). FEA-3950.
- * Both are false when the thread is not yet resolved (that path is a normal
- * transition, handled by the caller).
- */
 function computeResolveRepair(input: {
   isResolved: boolean;
   existingResolvedById: string | null;
@@ -347,19 +282,16 @@ function toResolutionThreadResult(thread: {
   };
 }
 
-/**
- * One resolution transaction, with the caller's record of it written on the
- * same transaction (ISS-12552).
- */
-function withRecordedResolution(
-  recordWrite: RecordThreadResolution | undefined,
+function withResolution(
   resolve: (
     tx: TransactionClient
   ) => Promise<CommentThreadResolutionMutationResult>
 ): Promise<CommentThreadResolutionMutationResult> {
   return withDb.tx(async (tx) => {
     const resolution = await resolve(tx);
-    await recordWrite?.(tx, resolution);
+    if (resolution?.kind === "transition") {
+      await emitThreadStatusChanged(tx, resolution.thread.id);
+    }
     return resolution;
   });
 }

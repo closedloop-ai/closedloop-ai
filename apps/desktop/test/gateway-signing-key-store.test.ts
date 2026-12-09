@@ -44,10 +44,6 @@ function makeSafeStorage(encryptionAvailable = true): SafeStorageLike {
   };
 }
 
-// Simulates the OS encryption context changing after a key was stored (keychain
-// reset / OS update / profile moved to another machine): the persisted
-// ciphertext can no longer be decrypted. Reuses the healthy `encryptString` so a
-// regenerated key is still written in a format a healthy context can rehydrate.
 function makeDecryptFailingSafeStorage(): SafeStorageLike {
   const healthy = makeSafeStorage();
   return {
@@ -177,8 +173,6 @@ describe("GatewaySigningKeyStore", () => {
       return;
     }
 
-    // The encryption context changes; the stored ciphertext no longer decrypts.
-    // Previously this bricked sign-in with a dead-end failure; it must self-heal.
     const healed = new GatewaySigningKeyStore({
       cwd: tmpDir,
       name: "gateway-keys",
@@ -194,7 +188,6 @@ describe("GatewaySigningKeyStore", () => {
       "a fresh keypair was generated"
     );
 
-    // The regenerated key was persisted and is decryptable by a healthy context.
     const rehydrated = new GatewaySigningKeyStore({
       cwd: tmpDir,
       name: "gateway-keys",
@@ -230,8 +223,6 @@ describe("GatewaySigningKeyStore", () => {
     }).load("gateway-1");
     assert.deepEqual(readResult, { ok: false, reason: "decrypt_failed" });
 
-    // The read path must not regenerate/overwrite: a healthy context still
-    // rehydrates the ORIGINAL key.
     const rehydrated = new GatewaySigningKeyStore({
       cwd: tmpDir,
       name: "gateway-keys",
@@ -260,8 +251,6 @@ describe("GatewaySigningKeyStore", () => {
       return;
     }
 
-    // Encryption backend temporarily unavailable — NOT corruption. Must not
-    // churn the key.
     const result = new GatewaySigningKeyStore({
       cwd: tmpDir,
       name: "gateway-keys",
@@ -269,7 +258,6 @@ describe("GatewaySigningKeyStore", () => {
     }).getOrCreate("gateway-1");
     assert.deepEqual(result, { ok: false, reason: "safe_storage_unavailable" });
 
-    // Once the backend is healthy again, the ORIGINAL key is intact.
     const rehydrated = new GatewaySigningKeyStore({
       cwd: tmpDir,
       name: "gateway-keys",

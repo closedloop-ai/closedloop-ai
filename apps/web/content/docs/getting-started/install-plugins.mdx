@@ -1,6 +1,6 @@
 ---
 title: Install the Claude Code plugins
-description: Install the six Closedloop.ai Claude Code plugins and keep them auto-updated.
+description: Install the Closedloop.ai Claude Code plugins and keep them auto-updated.
 ---
 
 The Closedloop plugins are the agent and orchestration layer that runs inside Claude Code. They are installed globally per-user and cached under `~/.claude/plugins/cache/closedloop-ai/`.
@@ -24,32 +24,20 @@ The installer will:
 
 1. Preflight the Claude CLI, Python 3.11+, and `jq`.
 2. Add the marketplace: `claude plugin marketplace add closedloop-ai/claude-plugins`.
-3. Install every plugin at user scope: `claude plugin install <plugin>@closedloop-ai --scope user`.
+3. Install `code`, `code-review`, `platform`, and `self-learning` at user scope: `claude plugin install <plugin>@closedloop-ai --scope user`.
 4. Re-enable disabled user-scoped Closedloop plugins when needed: `claude plugin enable <plugin>@closedloop-ai --scope user`.
 5. Verify `installed_plugins.json` and `claude plugin list --json` show user-scoped, enabled entries.
 6. Report `installed / updated / up-to-date / failed` counts for each plugin.
 7. Enable auto-update by default so the plugins stay current.
 
-## Interactive install
-
-You can also install from within Claude Code:
-
-```bash
-claude /plugin marketplace install closedloop
-```
-
-This gives you per-plugin prompts instead of installing all six at once.
-
 ## What gets installed
 
 | Plugin | Purpose |
 |---|---|
-| `bootstrap` | Meta-orchestrator that analyzes a codebase and generates a project-specific suite of expert agents and a `critic-gates.json` config. |
 | `code` | The hub plugin. Implements the full Closedloop autonomous SDLC: PRD → plan → critics → implementation → tests → visual QA → validation. |
 | `code-review` | Multi-agent partitioned code review with deterministic hygiene checks, risk-based routing, caching, and GitHub PR inline comments. |
-| `judges` | LLM-as-judge framework — 21 judge agents that grade plans, code, and PRDs with structured `CaseScore` reports. |
 | `platform` | Claude Code expert guide, prompt engineering, mermaid diagrams, artifact upload, and skill scaffolding. |
-| `self-learning` | Pattern capture and organizational knowledge sharing. Stores patterns in TOON format and tracks deterministic success rates. |
+| `self-learning` | Pattern capture and organizational knowledge sharing. Marked deprecated in the marketplace. |
 
 ## Install Python runtime dependencies
 
@@ -61,7 +49,7 @@ Several plugins use Python tooling. Install the runtime dependencies once per ma
 bash ~/.claude/plugins/cache/closedloop-ai/code/*/scripts/install-dependencies.sh
 ```
 
-The script detects your OS, verifies Python 3.11+, installs `jq` and `awk` if missing, and installs Python dependencies. On systems with PEP 668 ("externally managed") Python, it falls back to a local venv at `./.venv`.
+The script detects your OS, verifies Python 3.11+, installs `jq` and `awk` if missing, and installs Python dependencies. On systems with PEP 668 ("externally managed") Python, it finds or offers to create a virtual environment at `.venv`.
 
 Pass `--yes` or `-y` to skip confirmation prompts.
 
@@ -81,7 +69,7 @@ The `core.hooksPath` line enables the repo's pre-push hook, which enforces `CHAN
 claude plugin list --json
 ```
 
-You should see all six Closedloop plugins listed with `scope: "user"` and `enabled` not set to `false`: `bootstrap`, `code`, `code-review`, `judges`, `platform`, and `self-learning`.
+You should see the installed Closedloop plugins listed with `scope: "user"` and `enabled` not set to `false`: `code`, `code-review`, `platform`, and `self-learning`.
 
 ## What the plugins add to your tooling
 
@@ -91,7 +79,6 @@ After install you have new slash commands and skills available in every Claude C
 - `/code:amend-plan` – conversationally amend an existing plan.
 - `/code:plan-with-codex` – run a multi-round plan debate between Claude and Codex.
 - `/code-review:start` – run multi-agent code review on the current diff.
-- `/agent-bootstrap` – generate project-specific expert agents from your codebase.
 - `/process-learnings`, `/export-closedloop-learnings`, `/push-learnings`, `/pull-learnings`, `/prune-learnings`, `/goal-stats` – self-learning pipeline.
 
 Skills are discovered automatically by Claude Code from context and do not need to be invoked by name.
@@ -101,11 +88,11 @@ Skills are discovered automatically by Claude Code from context and do not need 
 Plugin versions live under `plugins/<name>/.claude-plugin/plugin.json` in the repository. Auto-update is on by default. To force a refresh:
 
 ```bash
-claude /plugin marketplace update closedloop-ai
+claude plugin marketplace update closedloop-ai
 ```
 
 Then `/exit` and restart your Claude Code session.
 
 ## Next step
 
-Once the plugins are installed, continue to [Install the desktop client](./install-desktop).
+Once the plugins are installed, continue to [Prepare your repo](/docs/getting-started/prepare-your-repo-and-targets).

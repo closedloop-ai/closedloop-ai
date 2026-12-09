@@ -2,14 +2,6 @@ import { vi } from "vitest";
 import { TranscriptRateLimiter } from "@/app/desktop/transcripts/transcript-rate-limit";
 import type { TranscriptS3Port } from "@/app/desktop/transcripts/transcript-s3-port";
 
-/**
- * Shared pure fixtures for the transcript sync-service test suites
- * (`service.test.ts` and `skip-service.test.ts` — split so neither file
- * carries the whole surface past the file-size ceiling). Only side-effect-free
- * builders live here; each test file keeps its OWN `vi.hoisted` mocks and
- * `vi.mock` blocks, which vitest hoists per-module and cannot share.
- */
-
 export const NOW = 1_700_000_000_000;
 export const ORG = "org-1";
 export const USER = "user-1";

@@ -14,23 +14,17 @@ import {
   GitHubUserTokenProviderResultStatus,
 } from "./provider-result";
 
-/** Producer reasons allowed at a live GitHub acquisition boundary. */
 export type GitHubRepositoryDefaultProducerFailureReason = Exclude<
   RepositoryDefaultReason,
   | typeof RepositoryDefaultReason.LegacyRecord
   | typeof RepositoryDefaultReason.Unknown
 >;
 
-/** Typed provider failure plus retry metadata kept outside persisted evidence. */
 export type GitHubRepositoryDefaultProviderFailure = {
   observation: RepositoryDefaultUnavailableObservation;
   retryAfterSeconds?: number | null;
 };
 
-/**
- * Map an existing GitHub errors-as-values result into repository-default
- * evidence without issuing another request or changing credential selection.
- */
 export function mapGitHubProviderResultToRepositoryDefaultFailure<T>(
   result: GitHubUserTokenProviderResult<T>,
   provenance: RepositoryDefaultProvenance
@@ -67,11 +61,6 @@ export function mapGitHubProviderResultToRepositoryDefaultFailure<T>(
           provenance
         ),
       };
-    // ISS-5093: a repo the credential cannot reach yields no repository-default
-    // evidence, exactly as a provider outage does. Repository-default identity
-    // has no vocabulary for "unreachable" and does not need one — this keeps
-    // the 404 mapping byte-identical to what it produced before the status was
-    // split out of ProviderUnavailable.
     case GitHubProviderResultStatus.ProviderRepoNotFound:
     case GitHubProviderResultStatus.ProviderRepoForbidden:
     case GitHubProviderResultStatus.ProviderUnavailable:
@@ -86,10 +75,6 @@ export function mapGitHubProviderResultToRepositoryDefaultFailure<T>(
   }
 }
 
-/**
- * Construct a validated explicit producer outcome such as capped,
- * permission-filtered, ambiguous, malformed, or not-reported evidence.
- */
 export function createGitHubRepositoryDefaultUnavailableObservation(
   reason: GitHubRepositoryDefaultProducerFailureReason,
   provenance: RepositoryDefaultProvenance
@@ -100,10 +85,6 @@ export function createGitHubRepositoryDefaultUnavailableObservation(
   });
 }
 
-/**
- * Build poorer evidence for a repository whose provider-qualified identity is
- * already known. A bounded page cap is partial; every other failure is absent.
- */
 export function createGitHubRepositoryDefaultUnavailableEvidence(
   reason: GitHubRepositoryDefaultProducerFailureReason
 ): RepositoryDefaultEvidence {

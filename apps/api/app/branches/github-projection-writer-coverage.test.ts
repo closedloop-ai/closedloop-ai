@@ -12,13 +12,6 @@ import {
   writeExistingBranchPullRequestProjection,
 } from "./github-projection-writer";
 
-// ISS-9713 branch coverage for the internal association/CAS machinery behind
-// `writeExistingBranchPullRequestProjection` — the stale-projection short
-// circuit, the ownership/pointer integrity throws, and the repo-less create
-// guard. github-projection-writer.test.ts already covers the primary
-// full-write and pointer-only paths; this file targets the branches that
-// suite never reaches.
-
 const {
   invalidateBranchStatusChecksForHeadChangeMock,
   lockPullRequestActivityIdentityInTransactionMock,
@@ -153,8 +146,6 @@ describe("writeExistingBranchPullRequestProjection internals", () => {
     );
 
     expect(result).toEqual({ id: "pr-existing" });
-    // The stale short-circuit skips the branch/PR write entirely — only
-    // reconcile's own provider-identity adoption call touches branchDetail.
     expect(dbMock.branchDetail.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ branchName: expect.anything() }),
@@ -214,7 +205,6 @@ describe("writeExistingBranchPullRequestProjection internals", () => {
       })
     );
 
-    // Not stale, so the update-by-id path runs and returns the same id.
     expect(result).toEqual({ id: "pr-existing" });
     expect(dbMock.branchDetail.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -268,8 +258,6 @@ describe("writeExistingBranchPullRequestProjection internals", () => {
         }),
       })
     );
-    // currentHeadSha (null) matches input.headSha ?? null (also null), so the
-    // head genuinely did not change and status checks are left alone.
     expect(
       invalidateBranchStatusChecksForHeadChangeMock
     ).not.toHaveBeenCalled();
@@ -330,10 +318,6 @@ describe("writeExistingBranchPullRequestProjection internals", () => {
   });
 
   it("throws when the final ownership check finds no row for the written PR detail", async () => {
-    // Create path (no existing identity row): pullRequestDetailId resolves to
-    // null, so the upsert create/update branch runs, and the ONLY
-    // pullRequestDetail.findFirst call left is the trailing ownership check —
-    // which returns null by the shared beforeEach default.
     await expect(
       writeExistingBranchPullRequestProjection(
         transactionClient(),
@@ -376,7 +360,6 @@ describe("writeExistingBranchPullRequestProjection internals", () => {
     dbMock.pullRequestDetail.findMany.mockResolvedValueOnce([
       canonicalIdentityRow(),
     ]);
-    // findFirst default (null) stands in for the "current" lookup here.
 
     await expect(
       writeExistingBranchPullRequestProjection(
@@ -398,8 +381,8 @@ describe("writeExistingBranchPullRequestProjection internals", () => {
       headRefName: null,
     });
     dbMock.pullRequestDetail.updateMany
-      .mockResolvedValueOnce({ count: 1 }) // reconcile's provider-identity adoption
-      .mockResolvedValueOnce({ count: 0 }); // the update-by-id write itself
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
 
     await expect(
       writeExistingBranchPullRequestProjection(

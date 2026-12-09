@@ -5,18 +5,17 @@ import {
 } from "@repo/api/src/types/artifact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// PRODUCES admission reads the organization graph and placement state, which
-// this suite's database fake does not model; its own coverage is the
-// produces-cycle-admission integration suite.
 vi.mock("@/app/artifact-links/produces-link-admission", () => ({
   refuseProducesLinkCycle: vi.fn(async () => null),
   refuseProducesLinkDepth: vi.fn(async () => null),
 }));
 
 import { basicUserSelect } from "@/lib/db-utils";
+import { sourceVisibleArtifactLinkWhere } from "@/lib/github/source-access";
 import { mockWithDbCall } from "../../../__tests__/utils/db-helpers";
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   Prisma: { DbNull: "DbNull" },
 }));
@@ -104,11 +103,9 @@ describe("artifactLinksService.findSelectedParentProjections", () => {
         organizationId: ORG_ID,
         targetId: { in: ["doc-1"] },
         linkType: LinkType.Produces,
+        ...sourceVisibleArtifactLinkWhere(ORG_ID),
       },
       include: {
-        // ISS-7732: the endpoint projection now joins the assignee, so the
-        // parent row can render who it is assigned to instead of showing the
-        // unassigned glyph for every artifact.
         source: {
           include: {
             assignee: basicUserSelect,

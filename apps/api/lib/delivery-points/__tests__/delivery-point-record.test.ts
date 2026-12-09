@@ -1,25 +1,3 @@
-/**
- * THE SEAM TEST (ISS-8399).
- *
- * The claim under test is not "the types compile" — it is that a provider which
- * is NOT Pensero can reach persistence without touching Pensero code. So this
- * file deliberately imports nothing from `@repo/pensero`: no contract, no row
- * type, no extractor, no interaction join. Everything it hands the store it
- * builds from our own stored vocabulary.
- *
- * If `DeliveryPointWrite` is ever changed back to carrying a `ResolvedDeliveryRow`
- * (or any other provider's own row), this file stops compiling — which is the
- * failure mode a rationale in a docstring cannot give you.
- *
- * WHAT THIS DOES NOT CLAIM. A genuinely new provider still needs two things
- * this test cannot fabricate: a `DeliveryPointProvider` enum member to be stored
- * as, and an entry in `DELIVERY_PROVIDER_BINDINGS`. That is by design — the
- * exhaustive `Record<NumeratorProvider, …>` makes both a compile error rather
- * than a silent gap — but it means the write below is stored under the one
- * association provider that exists today. The Pensero-shaped thing here is the
- * enum member, not the payload, and the payload is what the seam is about.
- */
-
 import { NumeratorProvider } from "@repo/api/src/types/numerator-provider";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -41,15 +19,8 @@ import { persistDeliveryPoints } from "../delivery-point-store";
 
 const ORG = "org-1";
 
-/** The refusal names the reason, so the message is part of the assertion. */
 const DERIVED_PROVIDER_RE = /derived/;
 
-/**
- * A record from a hypothetical story-point provider. Note what is absent: any
- * provider-side vocabulary. `itemType` and `role` are OUR enums, so this
- * provider never has to learn Pensero's `pull_request_review` / `creator`
- * spellings in order to say what its record is.
- */
 const STORY_POINT_RECORD: NormalizedDeliveryPoint = {
   providerItemId: "JIRA-STORY-991",
   providerInteractionId: null,

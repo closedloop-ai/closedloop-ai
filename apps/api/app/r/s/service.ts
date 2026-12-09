@@ -8,17 +8,10 @@ import { z } from "zod";
 import { resolveDesktopSessionContext } from "@/lib/auth/desktop-session-auth";
 import { FixedWindowRateLimiter } from "@/lib/fixed-window-rate-limiter";
 
-/**
- * Below Vercel's 4.5 MB function body limit, so a request near that limit is
- * refused here, where its size is logged, rather than by the platform, where it
- * is not (ISS-11944: a 413 is a finding, not a missing data point).
- */
 export const DESKTOP_REPLAY_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
 
-/** Zip-bomb ceiling for the decompressed batch. */
 export const DESKTOP_REPLAY_DECODED_MAX_BYTES = 64 * 1024 * 1024;
 
-/** posthog-js `Compression.GZipJS`, sent as the `compression` query param. */
 export const POSTHOG_GZIP_COMPRESSION = "gzip-js";
 
 export const DesktopReplayRejection = {
@@ -44,15 +37,7 @@ export type DesktopReplaySnapshotMeasurement = {
   lastEventAt: number | null;
 };
 
-// The batch is forwarded to PostHog. Its top level keeps only what posthog-js
-// 1.372.6 sends on a `$snapshot` besides `$set`/`$set_once`, so a top-level
-// token or distinct id a caller adds is dropped; `properties` and the snapshot
-// items stay loose so the recording reaches PostHog intact. A timed flush
-// replaces `timestamp` with `offset` (request-queue.js `_setFlushTimeout`); an
-// unload sends `timestamp`.
 const snapshotEventSchema = z.object({
-  // The anonymous-ingest controls (ISS-11866): snapshots only, so `$identify`
-  // and `$create_alias` are refused, under a v4-UUID distinct id.
   event: z.literal("$snapshot"),
   uuid: z.string().optional(),
   timestamp: z.string().optional(),
@@ -66,7 +51,6 @@ const snapshotEventSchema = z.object({
   }),
 });
 
-// One install per batch: its distinct id keys the per-install budget.
 const snapshotBatchSchema = z
   .array(snapshotEventSchema)
   .min(1)
@@ -116,7 +100,6 @@ export const desktopReplaySnapshotService = {
     };
   },
 
-  /** ISS-11946: the per-install request and byte budgets, in code. */
   consumeInstallBudget(
     distinctId: string,
     wireBytes: number,
@@ -128,14 +111,6 @@ export const desktopReplaySnapshotService = {
     );
   },
 
-  /**
-   * ISS-12222 (DOC-39 §2: the API stamps identity, the client never asserts
-   * it): the Clerk user id of the desktop access token the desktop main process
-   * attaches to a signed-in install's replay requests, resolved the way
-   * `withDesktopSessionAuth` resolves it for `/desktop/analytics`. Null, so the
-   * install's `node_uuid` stays the distinct id, for no token or one that does
-   * not verify or resolve: the replay is never refused for it (ISS-12222 AC4).
-   */
   async resolveSignedInDistinctId(
     bearerToken: string | null
   ): Promise<string | null> {
@@ -153,12 +128,6 @@ export const desktopReplaySnapshotService = {
     }
   },
 
-  /**
-   * ISS-11946 (ISS-11866 D5): forwards the batch to PostHog's `/s/` with the
-   * deployment's project token injected into every event, so the desktop
-   * client never holds one. A `signedInDistinctId` (ISS-12222) replaces the
-   * install's `node_uuid` on every event.
-   */
   async forward(
     batch: DesktopReplaySnapshotBatch,
     signedInDistinctId: string | null
@@ -284,33 +253,13 @@ function summarizeBatch(
   };
 }
 
-/**
- * ISS-11946 per-install byte budget per window: one capped request's worth,
- * 34x the measured peak of 122,320 wire bytes a minute. Not set lower: the
- * sample is one developer workspace, the full DOM snapshot is 78% of that peak
- * window, and a lower budget would refuse a single request the body cap
- * (under Vercel's 4.5 MB limit) admits.
- * Re-derive as p99 x headroom from R1b's 7-day prod `wireBytes`.
- */
 export const DESKTOP_REPLAY_INSTALL_MAX_BYTES_PER_WINDOW =
   DESKTOP_REPLAY_REQUEST_MAX_BYTES;
 
-/**
- * ISS-11946 per-install requests per window. The measured peak is 10 in any
- * 60 s (stage pilot, Datadog `service:cl-api env:stage
- * "desktop_replay_snapshot_measured"`, 2026-10-05 17:00Z to 10-06 00:00Z: 81
- * requests, 3 sessions, 1 install). posthog-js 1.372.6 sends at most one
- * request per batch key per 3,000 ms flush (request-queue.js
- * DEFAULT_FLUSH_INTERVAL_MS), so 20 a minute; doubled for one retry per flush,
- * since the retry queue polls every 3 s and retries status 0 and 5xx
- * (retry-queue.js).
- */
 export const DESKTOP_REPLAY_INSTALL_MAX_REQUESTS_PER_WINDOW = 40;
 
-/** posthog-node's default ingestion host, for a deployment that sets none. */
 export const POSTHOG_DEFAULT_INGEST_HOST = "https://us.i.posthog.com";
 
-/** posthog-node's default request timeout, so a stalled PostHog answers 502. */
 export const POSTHOG_FORWARD_TIMEOUT_MS = 10_000;
 
 export const DesktopReplayForwardFailure = {

@@ -1,14 +1,3 @@
-/**
- * @file live-transcript-ref-resolver.test.ts
- * @description ISS-4390 — the live child-transcript key resolver.
- *
- * The load-bearing property is PARITY: a key this resolver computes for a file
- * from a watcher event must be byte-identical to the key the 30-min discovery
- * sweep computes for that same file. If the two ever disagree, one transcript is
- * archived twice under two different object keys. Those parity tests use the
- * REAL discovery mappers against a real on-disk fixture rather than restating
- * the expected string, so a change to either derivation fails here.
- */
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -51,10 +40,6 @@ afterAll(() => {
   }
 });
 
-/**
- * A Claude projects tree: `<projects>/<proj>/<sessionId>.jsonl` plus a direct
- * sidecar and a nested workflow agent under `<sessionId>/subagents/`.
- */
 function makeClaudeFixture(): {
   projectsDir: string;
   mainPath: string;
@@ -80,7 +65,6 @@ function makeClaudeFixture(): {
   return { projectsDir, mainPath, sidecarPath, nestedPath };
 }
 
-/** A Codex root rollout plus a child whose `session_meta` names it as parent. */
 function makeCodexFixture(): {
   rootPath: string;
   childPath: string;
@@ -116,8 +100,6 @@ function makeCodexFixture(): {
   );
   return { rootPath, childPath, rootId, childId };
 }
-
-// ── Claude ──────────────────────────────────────────────────────────────────
 
 test("ISS-4390: a Claude sidecar resolves to its subagent key", () => {
   const { mainPath, sidecarPath } = makeClaudeFixture();
@@ -156,10 +138,6 @@ test("ISS-4390: a Claude change that IS the mapped source stays main", () => {
 });
 
 test("ISS-4390: an unrecognized Claude path resolves to null, never to main", () => {
-  // Returning `main` here would be actively harmful, not a safe default: the
-  // caller pairs the returned key with the CHILD's path, so a `main` key files
-  // the child's bytes into the main transcript's row and advances main's byte
-  // cursor over content that is not main's. Null makes the caller drop it.
   const { mainPath } = makeClaudeFixture();
   assert.equal(
     resolveLiveTranscriptFileKey(
@@ -172,18 +150,11 @@ test("ISS-4390: an unrecognized Claude path resolves to null, never to main", ()
 });
 
 test("ISS-4390: a sidecar still resolves when the projects tree is reached through a symlink", () => {
-  // The changed path arrives realpath-canonicalized (the caller routes it
-  // through the trust guard) while the mapped source comes straight off the
-  // collector seam un-canonicalized. Without symmetric canonicalization the
-  // containment check false-negatives on every install whose `~/.claude` is
-  // reached through a symlink — a relocated dotfile tree, a home-manager setup,
-  // a container bind-mount — stranding all their child transcripts.
   const { projectsDir, mainPath, sidecarPath } = makeClaudeFixture();
   const linkRoot = makeTempRoot();
   const linkedProjects = path.join(linkRoot, "linked-projects");
   symlinkSync(projectsDir, linkedProjects);
 
-  // The seam reports the path THROUGH the symlink; the guard reports the real one.
   const mappedThroughLink = path.join(
     linkedProjects,
     path.relative(projectsDir, mainPath)
@@ -211,10 +182,6 @@ test("ISS-4390: a sidecar still resolves when the projects tree is reached throu
 });
 
 test("ISS-4390: a non-agent .jsonl under subagents/ mints no key", () => {
-  // Claude's `watchMatch` admits EVERY `.jsonl`, but the discovery walk emits
-  // only `agent-*.jsonl`. Minting a key for a workflow journal/index file would
-  // archive an object the sweep never enumerates or reconciles — an archived
-  // file with no local counterpart.
   const { mainPath, sidecarPath } = makeClaudeFixture();
   const journal = path.join(
     path.dirname(sidecarPath),
@@ -232,8 +199,6 @@ test("ISS-4390: a non-agent .jsonl under subagents/ mints no key", () => {
 });
 
 test("ISS-4390: the live resolver admits exactly what the discovery walk enumerates", () => {
-  // Parity as a set, not just per-file: anything the resolver keys must appear
-  // in the sweep's enumeration for the same session.
   const { projectsDir, mainPath, sidecarPath, nestedPath } =
     makeClaudeFixture();
   const journal = path.join(path.dirname(sidecarPath), "notes.jsonl");
@@ -280,8 +245,6 @@ test("ISS-4390: claudeSubagentsDirForTranscript derives the dir with no filesyst
   );
 });
 
-// ── Codex ───────────────────────────────────────────────────────────────────
-
 test("ISS-4390: a Codex child rollout resolves to its meta-derived subagent key", () => {
   const { rootPath, childPath, childId } = makeCodexFixture();
   assert.equal(
@@ -305,8 +268,6 @@ test("ISS-4390: a Codex change that IS the mapped root stays main", () => {
     "main"
   );
 });
-
-// ── Parity with the discovery sweep (the reason this resolver exists) ────────
 
 test("ISS-4390: the live Claude child key equals the discovery sweep's key", () => {
   const { projectsDir, mainPath, sidecarPath, nestedPath } =
@@ -359,9 +320,6 @@ test("ISS-4390: the live Codex child key equals the discovery sweep's key", () =
 });
 
 test("ISS-4390: the Codex child key follows session_meta, not the filename", () => {
-  // `readCodexRolloutLinkage` prefers the rollout's own `session_meta.id` and
-  // only falls back to the filename uuid. Deriving the key from the path would
-  // silently disagree with discovery for any rollout whose meta id differs.
   const root = makeTempRoot();
   const sessions = path.join(root, "sessions");
   mkdirSync(sessions, { recursive: true });
@@ -389,20 +347,12 @@ test("ISS-4390: the Codex child key follows session_meta, not the filename", () 
   );
 });
 
-// ── Trust guard admits child paths (ISS-4390 T1.6) ───────────────────────────
-
 test("ISS-4390: the transcript trust guard admits a Claude subagent sidecar", () => {
-  // The guard is root-containment + `.jsonl` + regular-file, with no basename
-  // restriction — but a rejection here would silently no-op EVERY live child
-  // enqueue, so it is asserted rather than assumed.
   const { projectsDir, sidecarPath, nestedPath } = makeClaudeFixture();
   const previousClaudeHome = process.env.CLAUDE_HOME;
   process.env.CLAUDE_HOME = path.dirname(projectsDir);
   try {
     for (const childPath of [sidecarPath, nestedPath]) {
-      // The guard returns the REALPATH-canonicalized path by contract (so the
-      // caller uploads the vetted path, not a re-openable symlink), which on
-      // macOS differs from the temp path by the `/var` → `/private/var` link.
       assert.equal(
         resolveTrustedClaudeTranscriptPath(childPath),
         realpathSync(childPath),
@@ -419,8 +369,6 @@ test("ISS-4390: the transcript trust guard admits a Claude subagent sidecar", ()
 });
 
 test("ISS-4390: relIdFromSubagentPath is the one derivation both lanes call", () => {
-  // Guards the SSOT: if the resolver ever stops routing through this helper,
-  // the two lanes can drift on the escaping rules and produce two keys.
   const { mainPath, nestedPath } = makeClaudeFixture();
   const subagentsDir = claudeSubagentsDirForTranscript(mainPath);
   assert.equal(

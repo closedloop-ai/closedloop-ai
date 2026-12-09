@@ -1,11 +1,9 @@
-/**
- * ISS-8153 — the cloud-row composition of the branch-canonical resolution:
- * the shared owned-set selector supplies the fallback arm, the promotion
- * pointer the primary. Split from `branch-canonical-pull-request.ts` so the
- * pure predicates stay importable without pulling the projection/select
- * dependency chain into bundle- and mock-sensitive consumers.
- */
-import { ArtifactType, type Prisma, type PrismaClient } from "@repo/database";
+import {
+  ArtifactType,
+  type GitHubPRState,
+  type Prisma,
+  type PrismaClient,
+} from "@repo/database";
 import {
   type CloudBranchProjectionInput,
   type CloudPullRequestProjectionInput,
@@ -17,12 +15,11 @@ import {
   branchOwnsPullRequestDetail,
   resolveBranchCanonicalPullRequestId,
 } from "./branch-canonical-pull-request";
+import {
+  branchPullRequestDetailOrderBy,
+  branchPullRequestSummarySelect,
+} from "./branch-pull-request-summary-select";
 
-/**
- * Full cloud resolution: the shared owned-set selector supplies the fallback
- * arm, the pointer supplies the primary. `row` is the same shape the branch
- * projections consume, plus the pointer id.
- */
 export function resolveCloudBranchCanonicalDetail<
   Detail extends CloudPullRequestProjectionInput &
     BranchCanonicalPullRequestDetail,
@@ -48,19 +45,11 @@ export function resolveCloudBranchCanonicalDetail<
   return { detail, resolution };
 }
 
-/**
- * The PR-detail columns {@link resolveCloudBranchCanonicalDetail} decides from,
- * as a Prisma select. Shared so a caller cannot omit one of the eligibility
- * terms and have the arbitration silently rank on an absent fact.
- */
 export const cloudBranchCanonicalPullRequestSelect = {
   id: true,
   branchArtifactId: true,
   repositoryId: true,
   repositoryFullName: true,
-  // ISS-8901: `githubRepoId` is the provider identity `branchOwnsPullRequestDetail`
-  // probes before falling back to the name, so every caller that arbitrates a
-  // canonical PR must hydrate it or that probe silently degrades to the name arm.
   repository: { select: { fullName: true, githubRepoId: true } },
   number: true,
   title: true,
@@ -79,7 +68,6 @@ export const cloudBranchCanonicalPullRequestSelect = {
   changedFiles: true,
 } satisfies Prisma.PullRequestDetailSelect;
 
-/** The full org-owned PR set for a Branch page, including non-selected PRs. */
 export async function readAssociatedPullRequestAuthors(
   db: Pick<PrismaClient, "pullRequestDetail">,
   organizationId: string,
@@ -102,7 +90,6 @@ export async function readAssociatedPullRequestAuthors(
   });
 }
 
-/** Associated PR base identities for bounded historical pusher recovery. */
 export async function readAssociatedPullRequestsForPushBackfill(
   db: Pick<PrismaClient, "pullRequestDetail">,
   organizationId: string,
@@ -123,16 +110,11 @@ export async function readAssociatedPullRequestsForPushBackfill(
   });
 }
 
-/**
- * ISS-12552: each branch's canonical pull request, resolved here so a
- * consumer never reads the promotion pointer itself (ISS-8521). Branches
- * outside the organization, or with no owned pull request, are absent.
- */
 export async function readCloudBranchCanonicalPullRequests(
   db: Pick<PrismaClient, "artifact">,
   organizationId: string,
   branchIds: readonly string[]
-): Promise<Map<string, { number: number; repositoryFullName: string | null }>> {
+): Promise<Map<string, CloudBranchCanonicalPullRequest>> {
   if (branchIds.length === 0) {
     return new Map();
   }
@@ -158,10 +140,7 @@ export async function readCloudBranchCanonicalPullRequests(
       },
     },
   });
-  const canonical = new Map<
-    string,
-    { number: number; repositoryFullName: string | null }
-  >();
+  const canonical = new Map<string, CloudBranchCanonicalPullRequest>();
   for (const artifact of branches) {
     const branch = artifact.branch;
     if (!branch) {
@@ -180,8 +159,27 @@ export async function readCloudBranchCanonicalPullRequests(
         number: detail.number,
         repositoryFullName:
           detail.repository?.fullName ?? detail.repositoryFullName ?? null,
+        prState: detail.prState,
       });
     }
   }
   return canonical;
 }
+
+export async function readBranchPullRequestSummaries(
+  db: Pick<PrismaClient, "pullRequestDetail">,
+  organizationId: string,
+  branchIds: readonly string[]
+) {
+  return await db.pullRequestDetail.findMany({
+    where: { organizationId, branchArtifactId: { in: [...branchIds] } },
+    orderBy: branchPullRequestDetailOrderBy,
+    select: branchPullRequestSummarySelect,
+  });
+}
+
+export type CloudBranchCanonicalPullRequest = {
+  number: number;
+  repositoryFullName: string | null;
+  prState: GitHubPRState;
+};

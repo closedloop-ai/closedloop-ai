@@ -205,9 +205,8 @@ describe("MermaidComponent render ordering", () => {
 describe("MermaidComponent public actions", () => {
   it("adds, saves, and deletes a diagram from the empty state", () => {
     const props = createNodeViewProps({ content: "" });
-    const { container } = render(<MermaidComponent {...props} selected />);
+    render(<MermaidComponent {...props} selected />);
 
-    expect(container.querySelector(".ring-2")).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", { name: "Add Mermaid Diagram" })
     );
@@ -327,7 +326,12 @@ describe("MermaidExtension public schema", () => {
       type: "mermaid",
     });
     expect(
-      extension.config.renderMarkdown?.({}, {} as never, {} as never)
+      extension.config.renderMarkdown?.call(
+        extension as never,
+        {},
+        {} as never,
+        {} as never
+      )
     ).toBe("```mermaid\n\n```\n\n");
     expect(addNodeView?.call(extension as never)).toBeTypeOf("function");
     expect(

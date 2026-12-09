@@ -1,13 +1,3 @@
-/**
- * ISS-12034 — the shared coverage predicate's own boundaries.
- *
- * This module is the single owner of "covered" for the PRD-683 ratio, read in
- * one direction by `delivery-coverage-metrics.ts` and in the other (as SQL,
- * rendered from the same field map) by `session-linked-targets.ts`. These cases
- * pin the boundaries both sides inherit; that the SQL half actually agrees with
- * them on real rows is pinned in
- * `__tests__/integration/iss12034-delivery-coverage-gap-selector.integration.test.ts`.
- */
 import { describe, expect, it } from "vitest";
 import {
   DELIVERY_COVERAGE_LOC_FIELDS,
@@ -23,8 +13,6 @@ describe("hasCompleteDeliveryCoverageLoc", () => {
   });
 
   it("is false when ANY single field is null", () => {
-    // Driven off the field map rather than a hand-written list, so a field added
-    // to the map is covered here the moment it is added.
     for (const { field } of DELIVERY_COVERAGE_LOC_FIELDS) {
       expect(
         hasCompleteDeliveryCoverageLoc({ ...COMPLETE_LOC, [field]: null })
@@ -33,9 +21,6 @@ describe("hasCompleteDeliveryCoverageLoc", () => {
   });
 
   it("counts a real zero as present", () => {
-    // A PR that genuinely changed nothing is enriched, not unmeasured. A
-    // falsy check instead of a null check would read it as missing and send it
-    // round the provider forever.
     expect(hasCompleteDeliveryCoverageLoc({ additions: 0, deletions: 0 })).toBe(
       true
     );
@@ -50,8 +35,6 @@ describe("isDeliveryCoverageCovered", () => {
   });
 
   it("counts a promoted row even with no LOC at all", () => {
-    // This disjunct is why the self-heal arm could never reach an uncovered
-    // row: it selects on `isCurrent`, which lands here.
     expect(
       isDeliveryCoverageCovered({
         additions: null,
@@ -72,8 +55,6 @@ describe("isDeliveryCoverageCovered", () => {
   });
 
   it("does NOT count a superseded row whose LOC never landed", () => {
-    // The whole population ISS-12034 exists to heal, and the only shape for
-    // which both disjuncts are false.
     expect(
       isDeliveryCoverageCovered({
         additions: null,

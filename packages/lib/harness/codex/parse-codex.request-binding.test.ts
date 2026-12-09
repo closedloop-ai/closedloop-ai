@@ -5,12 +5,6 @@ import { requestKeyFor } from "../request-key";
 import { codexResponseIdScheme } from "./codex-request-binding";
 import { parseCodexRollout } from "./parse-codex";
 
-// ISS-12552 (PRD-800 "Proving usage"): a Codex call names the model
-// request that issued it, and each usage record names the requests it covers,
-// so a receipt on the call joins that request's usage. The order is Codex's
-// own: the call, then the request's token_usage_record, then any McpToolCall
-// the call ran, then the call output, then the token_count.
-
 const BASE_TIME = "2026-10-20T10:00:00.000Z";
 
 const SESSION_META = JSON.stringify({
@@ -225,7 +219,6 @@ describe("Codex request binding (ISS-12552)", () => {
   });
 });
 
-/** A line some seconds past the minute, past 59 too. */
 function lineAt(
   type: string,
   payload: Record<string, unknown>,

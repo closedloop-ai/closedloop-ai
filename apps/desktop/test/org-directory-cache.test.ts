@@ -1,19 +1,3 @@
-/**
- * @file org-directory-cache.test.ts
- * Unit tests for the desktop owner-identity resolution cache
- * (src/main/session/org-directory-cache.ts).
- *
- * Covers:
- *   - resolveOwner: null on missing id / miss; hit returns the BasicUser.
- *   - ownerDisplayName: full name → name part → email fallback.
- *   - buildByUserRollup: groups by userId, sums tokens, drops unresolved/null,
- *     orders by session count desc.
- *   - ensureOrgDirectory: fetches + populates snapshot from GET /users, awaits on
- *     empty cache, serves cached within TTL, refreshes past TTL, tolerates a
- *     failed fetch (keeps the last snapshot / stays empty), and applies a failure
- *     backoff so a failed/empty fetch does not re-await on the next list call.
- */
-
 import assert from "node:assert/strict";
 import type { BasicUser } from "@repo/api/src/types/user";
 import { afterEach, describe, test } from "vitest";
@@ -43,7 +27,6 @@ function user(overrides: Partial<BasicUser> & { id: string }): BasicUser {
 const ADA = user({ id: "u1", firstName: "Ada", lastName: "Lovelace" });
 const SNAPSHOT = new Map<string, BasicUser>([[ADA.id, ADA]]);
 
-/** A SHA-256 hex digest: 64 lowercase hex chars — the persisted identity key. */
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const ZERO = {
@@ -67,11 +50,6 @@ const FETCH_OPTS = {
   getApiKey: () => "sk_live_test",
 };
 
-// Epoch-scale clock. Production `nowMs` is real wall-clock (~1.78e12), where a
-// failed/empty fetch (which leaves `lastFetchedAtMs` at 0) makes `isStale`
-// unconditionally true. Toy clocks below the 300_000ms TTL kept `isStale` false
-// in-test and masked the failure-backoff regression — drive `nowMs` from a real
-// epoch so these tests exercise the same arithmetic prod does.
 const NOW = 1_780_000_000_000;
 
 afterEach(() => {
@@ -112,10 +90,6 @@ describe("ownerDisplayName", () => {
     );
   });
 
-  // FEA-3606 byte-for-byte parity guards: `ownerDisplayName` is now a thin
-  // wrapper over the desktop-main SSOT `displayUserName`, whose name-part
-  // collapse trims. These pin the exact pre-consolidation outputs so the
-  // extraction stays behavior-preserving.
   test("falls back to a single last-name part", () => {
     assert.equal(
       ownerDisplayName(user({ id: "u4", lastName: "Hopper" })),
@@ -217,17 +191,6 @@ describe("buildByUserRollup", () => {
   });
 });
 
-/**
- * ISS-10851 — a session-count TIE, on both desktop byUser producers.
- *
- * The cloud `buildUsageByUser` this facet is meant to agree with now breaks
- * ties on `userId`. The case above ties on nothing (2 vs 1), so without these
- * the desktop comparator could stay bare and the two surfaces would list tied
- * owners differently for the same facet — the FEA-3452 divergence, relocated
- * rather than closed. Owners are fed in reverse of the published order, which
- * for `buildByUserRollup` is also the accumulator's insertion order, so a
- * missing tiebreak leaves the input order standing and reddens these.
- */
 describe("ISS-10851 — tied owners order by userId on both desktop paths", () => {
   const TIE_SNAPSHOT = new Map<string, BasicUser>([
     ["u-a", user({ id: "u-a", firstName: "Test", lastName: "User" })],
@@ -248,8 +211,6 @@ describe("ISS-10851 — tied owners order by userId on both desktop paths", () =
       rollup.map((r) => r.userId),
       ["u-a", "u-b", "u-c"]
     );
-    // One display name across all three: a name-keyed tiebreak would have left
-    // the input order standing, so this assertion pins the KEY, not just order.
     assert.equal(new Set(rollup.map((r) => r.userName)).size, 1);
   });
 
@@ -324,12 +285,9 @@ describe("ensureOrgDirectory", () => {
       calls += 1;
       return Promise.reject(new Error("offline"));
     }) as unknown as typeof fetch;
-    // First cold read attempts the fetch (and fails → empty snapshot).
     await ensureOrgDirectory({ ...FETCH_OPTS, fetchImpl: failing }, NOW);
     assert.equal(calls, 1);
     assert.equal(getOrgDirectorySnapshot().size, 0);
-    // The immediately-following list call, still inside the failure backoff,
-    // must NOT re-await a fresh (up-to-10s) fetch — no second attempt is issued.
     await ensureOrgDirectory({ ...FETCH_OPTS, fetchImpl: failing }, NOW + 500);
     assert.equal(calls, 1);
     assert.equal(getOrgDirectorySnapshot().size, 0);
@@ -337,7 +295,6 @@ describe("ensureOrgDirectory", () => {
 
   test("retries the failed fetch once the failure backoff elapses", async () => {
     let calls = 0;
-    // Fail the first attempt, then succeed on the retry after the backoff.
     const flaky = (() => {
       calls += 1;
       if (calls === 1) {
@@ -351,8 +308,6 @@ describe("ensureOrgDirectory", () => {
     }) as unknown as typeof fetch;
     await ensureOrgDirectory({ ...FETCH_OPTS, fetchImpl: flaky }, NOW);
     assert.equal(calls, 1);
-    // Well past the 30s failure backoff: the cold cache re-attempts and, on this
-    // successful retry, populates the snapshot.
     await ensureOrgDirectory({ ...FETCH_OPTS, fetchImpl: flaky }, NOW + 60_000);
     assert.equal(calls, 2);
     assert.deepEqual(resolveOwner("u1", getOrgDirectorySnapshot()), ADA);
@@ -368,8 +323,6 @@ describe("ensureOrgDirectory", () => {
         })
       );
     }) as unknown as typeof fetch;
-    // A successful-but-empty directory leaves the snapshot empty; the next list
-    // call within the backoff must not re-await another fetch.
     await ensureOrgDirectory({ ...FETCH_OPTS, fetchImpl: emptyOk }, NOW);
     assert.equal(calls, 1);
     assert.equal(getOrgDirectorySnapshot().size, 0);
@@ -391,14 +344,11 @@ describe("ensureOrgDirectory", () => {
 
   test("clears the prior account's snapshot when the identity changes", async () => {
     const bob = user({ id: "u2", firstName: "Bob" });
-    // Warm the cache for org A within its TTL.
     await ensureOrgDirectory(
       { ...FETCH_OPTS, fetchImpl: okUsersResponse([ADA]) },
       NOW
     );
     assert.deepEqual(resolveOwner("u1", getOrgDirectorySnapshot()), ADA);
-    // Switch orgs (new origin) — still inside org A's TTL, but the stale
-    // snapshot must not leak, so org B is refetched immediately.
     await ensureOrgDirectory(
       {
         getApiOrigin: () => "https://api-b.test",
@@ -417,8 +367,6 @@ describe("ensureOrgDirectory", () => {
       NOW
     );
     assert.equal(getOrgDirectorySnapshot().size, 1);
-    // Sign out — no key. The previous account's directory must be forgotten
-    // even though it is still within the TTL.
     await ensureOrgDirectory(
       {
         getApiOrigin: () => "https://api.test",
@@ -431,8 +379,6 @@ describe("ensureOrgDirectory", () => {
   });
 
   test("does not commit an in-flight fetch for a since-switched identity", async () => {
-    // A single shared options object with live getters, mirroring the real
-    // caller (getApiOrigin/getApiKey read current app state).
     let origin = "https://api.test";
     let release: (() => void) | undefined;
     const gate = new Promise<void>((resolve) => {
@@ -442,31 +388,22 @@ describe("ensureOrgDirectory", () => {
       getApiOrigin: () => origin,
       getApiKey: () => "sk_live_test",
       fetchImpl: (async () => {
-        // Owner=Ada, but block until the identity has switched away.
         await gate;
         return new Response(JSON.stringify({ success: true, data: [ADA] }), {
           status: 200,
         });
       }) as unknown as typeof fetch,
     };
-    // Start the (empty-cache) fetch under org A; do not await yet.
     const pending = ensureOrgDirectory(options, NOW);
-    // Switch to org B before A's fetch resolves, then let A resolve.
     origin = "https://api-b.test";
     release?.();
     await pending;
-    // A's response must NOT populate the snapshot under identity B.
     assert.equal(getOrgDirectorySnapshot().size, 0);
     assert.equal(resolveOwner("u1", getOrgDirectorySnapshot()), null);
   });
 });
 
-// FEA-3457 — durable owner attribution: the snapshot is persisted on a
-// successful fetch and rehydrated on cold start (identity-scoped), so the
-// Branches/Sessions "Owner" column resolves immediately at boot / offline
-// instead of reading blank until a live fetch lands.
 describe("org-directory persistence (FEA-3457)", () => {
-  /** In-memory OrgDirectoryPersistence with call spies. */
   function makePersistence(seed?: {
     identityKey: string;
     users: BasicUser[];
@@ -494,10 +431,6 @@ describe("org-directory persistence (FEA-3457)", () => {
     return state;
   }
 
-  // The cache derives its persisted identity key internally (a one-way SHA-256
-  // fingerprint of origin + key), so rather than recompute that digest here,
-  // capture the real persisted record from a live fetch's save. Warms under
-  // FETCH_OPTS, then resets, returning the record.
   async function captureFetchedRecord(): Promise<{
     identityKey: string;
     users: BasicUser[];
@@ -521,10 +454,6 @@ describe("org-directory persistence (FEA-3457)", () => {
       NOW
     );
     assert.equal(store.saves.length, 1);
-    // SECURITY (FEA-3457): the persisted identity key is a one-way SHA-256
-    // fingerprint, NOT the raw credential — the on-disk store is unencrypted, so
-    // the live `sk_live` key (and the origin) must never appear in it. It still
-    // scope-checks identity by equality, and the users round-trip intact.
     const persistedKey = store.saves[0].identityKey;
     assert.ok(!persistedKey.includes("sk_live_test"));
     assert.ok(!persistedKey.includes("https://api.test"));
@@ -533,8 +462,6 @@ describe("org-directory persistence (FEA-3457)", () => {
   });
 
   test("rehydrates a persisted snapshot on a cold start WITHOUT a live fetch", async () => {
-    // A prior process's persisted record (real identity key), then a cold start:
-    // no in-memory snapshot, offline fetch — owners must resolve from disk alone.
     const record = await captureFetchedRecord();
     assert.ok(record);
     const store = makePersistence(record);
@@ -547,9 +474,7 @@ describe("org-directory persistence (FEA-3457)", () => {
 
     await ensureOrgDirectory({ ...FETCH_OPTS, fetchImpl: throwingFetch }, NOW);
 
-    // Owner resolves immediately from the rehydrated snapshot, even offline.
     assert.deepEqual(resolveOwner("u1", getOrgDirectorySnapshot()), ADA);
-    // A failed background refresh does not wipe the rehydrated snapshot.
     assert.deepEqual(resolveOwner("u1", getOrgDirectorySnapshot()), ADA);
     assert.ok(fetchCalls <= 1);
   });
@@ -596,8 +521,6 @@ describe("org-directory persistence (FEA-3457)", () => {
   });
 
   test("does NOT rehydrate a persisted snapshot from a different identity", async () => {
-    // Persisted under org A, but we sign in as org B — the stale directory must
-    // never resolve owners for the wrong account.
     const record = await captureFetchedRecord();
     assert.ok(record);
     const store = makePersistence(record);
@@ -620,14 +543,11 @@ describe("org-directory persistence (FEA-3457)", () => {
     assert.ok(record);
     const store = makePersistence(record);
     configureOrgDirectoryPersistence(store);
-    // Warm from disk first.
     await ensureOrgDirectory(
       { ...FETCH_OPTS, fetchImpl: okUsersResponse([ADA]) },
       NOW
     );
     assert.equal(getOrgDirectorySnapshot().size, 1);
-    // Sign out (no key): the durable store must be wiped so a later account on
-    // this machine cannot rehydrate this account's directory.
     await ensureOrgDirectory(
       {
         getApiOrigin: () => "https://api.test",
@@ -644,7 +564,6 @@ describe("org-directory persistence (FEA-3457)", () => {
   test("survives a full cold-start cycle: fetch -> persist -> reset -> rehydrate", async () => {
     const store = makePersistence();
     configureOrgDirectoryPersistence(store);
-    // Process 1: live fetch populates and persists.
     await ensureOrgDirectory(
       { ...FETCH_OPTS, fetchImpl: okUsersResponse([ADA]) },
       NOW
@@ -653,15 +572,10 @@ describe("org-directory persistence (FEA-3457)", () => {
     const persisted = store.record;
     assert.ok(persisted);
 
-    // Simulate a process restart: in-memory state is wiped, but the persisted
-    // record survives on disk. Re-wire a fresh store seeded with it (as the app
-    // does at boot against the same on-disk file).
     resetOrgDirectoryCacheForTest();
     assert.equal(getOrgDirectorySnapshot().size, 0);
     configureOrgDirectoryPersistence(makePersistence(persisted ?? undefined));
 
-    // Process 2 cold start, offline: owner still resolves from the rehydrated
-    // snapshot with no successful network call.
     await ensureOrgDirectory(
       {
         ...FETCH_OPTS,
@@ -686,8 +600,6 @@ describe("org-directory persistence (FEA-3457)", () => {
       },
     };
     configureOrgDirectoryPersistence(brokenStore);
-    // A load/save throw must not break the fetch path — owners still resolve
-    // from the freshly-fetched in-memory snapshot.
     await ensureOrgDirectory(
       { ...FETCH_OPTS, fetchImpl: okUsersResponse([ADA]) },
       NOW

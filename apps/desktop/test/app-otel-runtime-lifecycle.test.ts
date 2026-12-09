@@ -45,9 +45,9 @@ test("the lifecycle driver threads the resolved organization id into emitted eve
     logWarning: () => {},
   });
 
-  lifecycle.start(); // multiplayer: org present
-  organizationId = undefined; // simulate sign-out before shutdown
-  lifecycle.emitShutdown(); // single-player: org omitted
+  lifecycle.start();
+  organizationId = undefined;
+  lifecycle.emitShutdown();
 
   assert.deepEqual(inputs, [
     { event: DesktopAppLifecycleEvent.Start, org: "org_multiplayer" },
@@ -103,8 +103,6 @@ test("app lifecycle derives operating mode from DesktopApplication API-key statu
     });
 
     assert.deepEqual(identityAttributeKeys, []);
-    // Read the values untyped so the "never an explicit null" check is a real
-    // runtime assertion rather than a type-forbidden comparison.
     const attributeValues: unknown[] = Object.values(attributes);
     assert.equal(attributeValues.includes(null), false);
   }
@@ -113,9 +111,6 @@ test("app lifecycle derives operating mode from DesktopApplication API-key statu
 test("app lifecycle controller emits start once and cleans heartbeat timers", () => {
   const emittedEvents: string[] = [];
   const clearedTimers: DesktopAppLifecycleTimerHandle[] = [];
-  // Held on an object so TypeScript does not narrow the capture to `null`:
-  // the assignment happens inside the injected `setIntervalFn`, which
-  // control-flow analysis cannot see.
   const heartbeat: { callback: (() => void) | null } = { callback: null };
   let unrefCalled = false;
   const timerHandle = {
@@ -187,12 +182,6 @@ test("app lifecycle shutdown emits before runtime shutdown and stays idempotent"
 });
 
 test("shutdownDesktopOtelRuntime is bounded: a hung runtime.shutdown() cannot wedge exit (ISS-4585)", async () => {
-  // The keyless OTel / collector_unavailable path can leave runtime.shutdown()
-  // hung on a wedged exporter/keepalive socket. Because this await runs in
-  // app.ts shutdown() BEFORE runShutdownSequence, its per-phase bound does not
-  // cover it — an unbounded hang here force-killed desktop-dev with SIGKILL
-  // (137). The internal deadline must resolve it. Drive the deadline with fake
-  // timers so there is no wall-clock wait.
   nodeTestTimers.enable(["setTimeout"]);
   let shutdownStarted = false;
   const runtime = createRecordingRuntime(
@@ -205,7 +194,7 @@ test("shutdownDesktopOtelRuntime is bounded: a hung runtime.shutdown() cannot we
     ...runtime,
     shutdown() {
       shutdownStarted = true;
-      return new Promise<void>(() => {}); // never resolves
+      return new Promise<void>(() => {});
     },
   };
 
@@ -213,20 +202,15 @@ test("shutdownDesktopOtelRuntime is bounded: a hung runtime.shutdown() cannot we
     runtime: hungRuntime,
     logWarning: () => {},
   });
-  // Let the hung shutdown start and the deadline timer register, then trip it.
   await Promise.resolve();
   nodeTestTimers.tick(OBSERVABILITY_SHUTDOWN_DEADLINE_MS);
 
-  // Resolves via the deadline even though runtime.shutdown() never settled.
   await shutdownPromise;
   assert.equal(shutdownStarted, true);
 });
 
 test("app lifecycle warnings are sanitized and do not block start heartbeat or shutdown", () => {
   const warnings: Array<{ tag: string; message: string }> = [];
-  // Held on an object so TypeScript does not narrow the capture to `null`:
-  // the assignment happens inside the injected `setIntervalFn`, which
-  // control-flow analysis cannot see.
   const heartbeat: { callback: (() => void) | null } = { callback: null };
   const runtime = createRecordingRuntime(() => {
     throw new Error(

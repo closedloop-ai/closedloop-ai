@@ -4,7 +4,6 @@ import path from "node:path";
 import { AgentSessionListCapability } from "@repo/api/src/types/agent-session-list-contract";
 import { ARTIFACT_STATUS_ROOT_ORDER_FLAG_KEY } from "@repo/api/src/types/artifact-status-root-order-flag";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import type { SessionStatusOrderingName } from "@repo/api/src/types/session-status-root-order";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SHARED_AGENT_SESSIONS_IPC_CHANNELS } from "../../shared/shared-agent-sessions-contract.js";
 import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contract.js";
@@ -201,7 +200,7 @@ describe("ISS-9524 production Desktop page-data IPC", () => {
     }
   });
 
-  it("DT-20: main assignment orders the real DB-host projection by roots only while enabled", async () => {
+  it("DT-20: the real DB-host projection orders Status by visible label under either flag value (ISS-13971)", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "prd728-status-ipc-"));
     const db = await openSqliteAgentDatabase({
       dataDir: path.join(dir, "agent-dashboard.pgdata"),
@@ -239,68 +238,41 @@ describe("ISS-9524 production Desktop page-data IPC", () => {
       const handler = handlers.get(SHARED_AGENT_SESSIONS_IPC_CHANNELS.list);
       expect(handler).toBeDefined();
       const readIds = async (sortDir: "asc" | "desc") => {
-        rootFlag.read.mockClear();
         const result = await handler?.(
           { sender: {} },
           { sortBy: "status", sortDir, limit: 10 }
-        );
-        expect(rootFlag.read).toHaveBeenCalledExactlyOnceWith(
-          ARTIFACT_STATUS_ROOT_ORDER_FLAG_KEY
         );
         return (result as { items: { externalSessionId: string }[] }).items.map(
           (item) => item.externalSessionId
         );
       };
-      rootFlag.enabled = true;
-      expect(await readIds("asc")).toEqual([
-        "z-active",
-        "a-active",
-        "m-inactive",
-        "x-error",
-        "q-unknown",
-      ]);
-      expect(await readIds("desc")).toEqual([
+      const ascending = [
         "x-error",
         "m-inactive",
         "z-active",
-        "a-active",
         "q-unknown",
-      ]);
-      rootFlag.enabled = false;
-      expect(await readIds("asc")).toEqual([
         "a-active",
+      ];
+      const descending = [
         "z-active",
-        "x-error",
-        "m-inactive",
         "q-unknown",
-      ]);
-      expect(await readIds("desc")).toEqual([
-        "q-unknown",
+        "a-active",
         "m-inactive",
         "x-error",
-        "a-active",
-        "z-active",
-      ]);
-      const project = db.syncSource.projectSessionList;
-      expect(project).toBeDefined();
-      for (const statusOrdering of [
-        undefined,
-        "future_status_order" as SessionStatusOrderingName,
-      ]) {
-        const projected = await project?.({
-          request: { sortBy: "status", sortDir: "asc", limit: 10 },
-          computeTargetId: null,
-          users: [],
-          ...(statusOrdering === undefined ? {} : { statusOrdering }),
-        });
-        expect(projected?.items.map((item) => item.externalSessionId)).toEqual([
-          "a-active",
-          "z-active",
-          "x-error",
-          "m-inactive",
-          "q-unknown",
-        ]);
+      ];
+      for (const enabled of [true, false]) {
+        rootFlag.enabled = enabled;
+        expect(await readIds("asc")).toEqual(ascending);
+        expect(await readIds("desc")).toEqual(descending);
       }
+      const projected = await db.syncSource.projectSessionList?.({
+        request: { sortBy: "status", sortDir: "asc", limit: 10 },
+        computeTargetId: null,
+        users: [],
+      });
+      expect(projected?.items.map((item) => item.externalSessionId)).toEqual(
+        ascending
+      );
     } finally {
       await db.close();
       await rm(dir, { recursive: true, force: true });

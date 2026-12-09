@@ -1,22 +1,9 @@
-/**
- * ISS-12302 / PLN-2173 M4 (desktop adapter): custom fields on the Branch
- * Details tab through a LAUNCHED Electron app.
- *
- * Cloud mode reads the definitions and the branch artifact's values from the
- * cloud and writes an edit back through the renderer's IPC bridge, so the PUT
- * the stand-in records proves the bridge admits it (PLN-2173 M1). Local mode
- * has no custom-field data, so the section is not drawn.
- *
- * Build before running: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { encodeBranchId } from "@repo/api/src/types/branch.ts";
 import { CustomFieldEntityType } from "@repo/api/src/types/custom-field.ts";
-import { ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags.ts";
 import {
   BRANCH_ID,
   BRANCH_NAME,
@@ -49,7 +36,6 @@ import { waitForBranchesSchema } from "./helpers/seed-branches-db";
 const MOUNT_TIMEOUT_MS = 30_000;
 const ARM_TIMEOUT_MS = 240_000;
 const PROFILE_ID = "iss-12302-branch-details-custom-fields-profile";
-/** Not the row id: the values service resolves `artifacts.id` (ISS-12302). */
 const BRANCH_ARTIFACT_ID = "0199f1c4-12d3-7a00-8b00-000000012302";
 
 const LOCAL_SEED: BranchDetailsSeed = {
@@ -107,14 +93,11 @@ test("Cloud mode draws the branch's custom fields and saves edits through the br
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: PROFILE_ID,
               name: "ISS-12302 Branch Details custom fields E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
         });
-        seedDesktopFeatureFlags(userDataDir, {
-          [ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY]: true,
-        });
+        seedDesktopFeatureFlags(userDataDir, {});
       },
       cloudReadReadiness: drainedCloudReadReadiness(),
       env: { ...dirs.env, CL_AUTH_API_ORIGIN: server.origin },
@@ -155,9 +138,7 @@ test("Local mode draws no Custom fields section", async () => {
 
     const { page, pageErrors, cleanup } = await launchDesktopApp({
       beforeLaunch: (userDataDir) => {
-        seedDesktopFeatureFlags(userDataDir, {
-          [ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY]: true,
-        });
+        seedDesktopFeatureFlags(userDataDir, {});
       },
       env: dirs.env,
       keepUserDataDir: true,

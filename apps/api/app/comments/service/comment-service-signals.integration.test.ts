@@ -1,15 +1,14 @@
-/**
- * ISS-11212 (PLN-2121 Step 4, acceptance criterion 2): every comment command
- * signals each thread it changed exactly once on commit, and nothing on a
- * rollback or a no-op, observed through a real Postgres `LISTEN`. A sentinel
- * committed after the command arrives after anything the command delivered,
- * because Postgres delivers notifications in commit order, so absence is
- * asserted without a fixed wait.
- */
 import { randomUUID } from "node:crypto";
+import { ArtifactType } from "@repo/api/src/types/artifact";
 import { CommentAnchorState } from "@repo/api/src/types/comment-anchor";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import type { CommentThreadDto } from "@repo/api/src/types/comment-thread-dto";
+import {
+  NotificationActorKind,
+  NotificationCategory,
+  NotificationSource,
+  NotificationType,
+} from "@repo/api/src/types/notification";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import {
@@ -24,14 +23,11 @@ import {
 import {
   CommentSignalType,
   commentThreadSignalDataSchema,
+  InboxChangeKind,
 } from "@repo/realtime-contract/signals";
 import { emitSignal } from "@repo/realtime-server/emit-signal";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -117,7 +113,6 @@ describeIfDb("comment service: realtime signals", () => {
     return created.value;
   }
 
-  /** Every signal on an artifact's channel since the previous call, in order. */
   async function drainSignals(
     artifactId = org.session.artifactId
   ): Promise<Signal[]> {
@@ -287,7 +282,6 @@ describeIfDb("comment service: realtime signals", () => {
       expectedRevision: 7,
       present: presenter(org.author, org.session),
     });
-    // A native Branch thread grants no resolve.
     const resolved = await commentsService.resolveCommentThread({
       viewer: org.author,
       threadId: branchThread.value.id,
@@ -328,6 +322,58 @@ describeIfDb("comment service: realtime signals", () => {
         threadRevision,
       }))
     );
+  });
+
+  it("tells the thread's notification recipients about a resolve and a reopen, once each", async () => {
+    const thread = await createThread();
+    const notification = await withDb((db) =>
+      db.notification.create({
+        data: {
+          organizationId: org.organizationId,
+          recipientId: org.author.userId,
+          type: NotificationType.ThreadReply,
+          category: NotificationCategory.Conversation,
+          source: NotificationSource.Native,
+          artifactId: org.session.artifactId,
+          artifactType: ArtifactType.Session,
+          threadId: thread.id,
+          actorId: org.other.userId,
+          actorKind: NotificationActorKind.User,
+        },
+        select: { id: true },
+      })
+    );
+    const inbox: SignalEnvelope[] = [];
+    const onInbox = (message: { payload?: string }) => {
+      const parsed = parseSignalEnvelope(message.payload ?? "");
+      if (
+        parsed.success &&
+        parsed.envelope.c ===
+          formatChannelAddress(ChannelKind.Notifications, org.organizationId, [
+            org.author.userId,
+          ])
+      ) {
+        inbox.push(parsed.envelope);
+      }
+    };
+    listener.on("notification", onInbox);
+    const command = {
+      viewer: org.other,
+      threadId: thread.id,
+      present: presenter(org.other, org.session),
+    };
+
+    await commentsService.resolveCommentThread(command);
+    await commentsService.resolveCommentThread(command);
+    await commentsService.reopenCommentThread(command);
+    await commentsService.reopenCommentThread(command);
+    await drainSignals();
+    listener.off("notification", onInbox);
+
+    expect(inbox.map((envelope) => envelope.d)).toEqual([
+      { notificationId: notification.id, change: InboxChangeKind.State },
+      { notificationId: notification.id, change: InboxChangeKind.State },
+    ]);
   });
 
   it("signals nothing when the command's transaction rolls back after its write", async () => {

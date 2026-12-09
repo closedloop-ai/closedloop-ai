@@ -9,12 +9,6 @@ import {
   SessionVolumeBucket,
 } from "./onboarding-analytics.ts";
 
-/**
- * Contract pins. These fixtures are DELIBERATELY independent literals, not
- * derived from the consts under test — a fixture built from the const would
- * agree with the const's own mistake. The duplication is the test: PRD-736
- * names these wire values, and a reworded const member must redden here.
- */
 describe("onboarding analytics contract (PRD-736)", () => {
   it("pins the event catalog wire names", () => {
     expect(OnboardingAnalyticsEvent).toEqual({
@@ -61,8 +55,6 @@ describe("onboarding analytics contract (PRD-736)", () => {
       BranchDetail: "branch_detail",
       Agents: "agents",
       AgentDetail: "agent_detail",
-      Packs: "packs",
-      PackDetail: "pack_detail",
       Insights: "insights",
       Plans: "plans",
       Approvals: "approvals",
@@ -83,10 +75,9 @@ describe("onboarding analytics contract (PRD-736)", () => {
       ArchivedProjects: "archived_projects",
       UserDetail: "user_detail",
       Build: "build",
-      JudgesAnalytics: "judges_analytics",
-      JudgeMetric: "judge_metric",
       LostWork: "lost_work",
       TokenOpsWaste: "token_ops_waste",
+      TokenCapitalization: "token_capitalization",
       Catalog: "catalog",
       Onboarding: "onboarding",
       SignIn: "sign_in",

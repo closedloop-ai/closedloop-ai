@@ -1,17 +1,3 @@
-/**
- * FEA-4022 (PLN-1481): the desktop sync wire contract accepts the optional
- * `frustrationRaw` / `frustrationScoreVersion` fields the desktop computes, and
- * round-trips them intact so the cloud upsert can persist them. Also pins that
- * omission is preserved (older desktop builds send neither → the parsed session
- * carries neither, so the upsert never nulls a stored value) and that the raw
- * signal is bounded to the int4-safe ceiling so a pathological value can never
- * overflow the persisted column and reject the whole batch.
- *
- * DB-free: exercises only `parseDesktopAgentSessionsPayload` (the pure ingress
- * contract). The compile-time keys-covered guard in the schema module
- * (`frustrationSyncKeysCovered`) is proven by `tsc`, not here — this test proves
- * the runtime round-trip.
- */
 import { FRUSTRATION_RAW_MAX } from "@repo/api/src/frustration-score-contract";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
@@ -56,8 +42,6 @@ describe("desktop sync schema — frustration (FEA-4022)", () => {
     const parsed = parseDesktopAgentSessionsPayload(buildPayload({}));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
-      // Absent (undefined), NOT null — so the cloud upsert leaves any stored
-      // value untouched rather than clearing it.
       expect(parsed.payload.sessions[0].frustrationRaw).toBeUndefined();
       expect(
         parsed.payload.sessions[0].frustrationScoreVersion

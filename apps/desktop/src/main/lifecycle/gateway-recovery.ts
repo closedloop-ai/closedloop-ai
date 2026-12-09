@@ -2,12 +2,9 @@ export type GatewayRecoveryDeps = {
   probe: () => Promise<boolean>;
   restart: () => Promise<void>;
   getCloudStatus: () => { state: string };
-  setConnected: (connected: boolean) => void;
-  sendPresence: (state: "online" | "degraded", error?: string) => void;
   refreshTray: (detail?: string) => void;
   log: (level: "info" | "warn" | "error", msg: string) => void;
   isShuttingDown: () => boolean;
-  isPaused: () => boolean;
 };
 
 export class GatewayRecoveryManager {
@@ -27,8 +24,6 @@ export class GatewayRecoveryManager {
     }
     this.epoch++;
     this.gatewayHealthy = false;
-    this.deps.setConnected(false);
-    this.deps.sendPresence("degraded", `gateway recovering: ${reason}`);
 
     this.recoveryInFlight = this.doRecover(reason).finally(() => {
       this.recoveryInFlight = null;
@@ -42,13 +37,6 @@ export class GatewayRecoveryManager {
       await this.deps.restart();
       this.gatewayHealthy = true;
       this.deps.log("info", "Gateway recovered");
-      if (this.deps.getCloudStatus().state === "online") {
-        this.deps.setConnected(true);
-        this.deps.sendPresence(
-          this.deps.isPaused() ? "degraded" : "online",
-          this.deps.isPaused() ? "cloud commands paused by user" : undefined
-        );
-      }
       this.deps.refreshTray();
     } catch (error) {
       const msg = error instanceof Error ? error.message : "unknown error";
@@ -71,11 +59,6 @@ export class GatewayRecoveryManager {
     }
 
     this.gatewayHealthy = true;
-    this.deps.setConnected(true);
-    this.deps.sendPresence(
-      this.deps.isPaused() ? "degraded" : "online",
-      this.deps.isPaused() ? "cloud commands paused by user" : undefined
-    );
     this.deps.refreshTray();
   }
 

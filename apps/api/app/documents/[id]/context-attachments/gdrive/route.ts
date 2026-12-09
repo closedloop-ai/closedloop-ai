@@ -45,8 +45,6 @@ export const POST = withAnyAuth<
         return notFoundResponse("Document");
       }
 
-      // NOT named `parseError`: that is the `@repo/observability/error` helper the
-      // catch block below logs through, and a local of the same name shadows it.
       const { body, errorResponse: bodyParseError } = await parseBody(
         request,
         importGDriveContextValidator
@@ -100,9 +98,6 @@ export const POST = withAnyAuth<
           const truncation = truncateToUtf8Bytes(markdown, MAX_CONTENT_BYTES);
           const content = truncation.text;
           if (truncation.truncated) {
-            // Message text is a Datadog query key, not prose — the first arg
-            // becomes the `message` attribute monitors match on. Cap goes in
-            // `maxBytes`, so the value stays sourced from the constant.
             log.warn("[gdrive-context] Truncated doc to 1MB", {
               docId,
               maxBytes: MAX_CONTENT_BYTES,
@@ -128,8 +123,6 @@ export const POST = withAnyAuth<
 
           if (!created.ok) {
             if (created.error.code === ContextDocumentErrorCode.LinkRejected) {
-              // Thrown so the log and sanitized failure below stay the single
-              // path for every way this link can fail.
               throw new Error(
                 `Artifact link rejected with status ${String(created.error.cause)}`
               );
@@ -142,12 +135,8 @@ export const POST = withAnyAuth<
           }
           successResults.push({ docId, artifactId: created.value.artifactId });
         } catch (error) {
-          // Never put raw googleapis text in the response body: those messages
-          // quote the offending credential bare (`ya29.…`), so `error.message`
-          // would ship a live access token to the browser. Same sanitizer the
-          // sibling `googleService.importDocs` path uses. The raw error still
-          // goes to the log drain, same as the sibling, so an operator debugging
-          // a failed import is not left with only the canned message.
+          // goes to the log, same as the sibling, so an operator debugging
+
           log.error("[gdrive-context] Failed to import doc", {
             organizationId: user.organizationId,
             docId,

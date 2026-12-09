@@ -48,8 +48,6 @@ describe("resolveImportedSessionStatus (FEA-4187 / ISS-4586)", () => {
   });
 
   it("honors a precomputed endedOnUnrecoveredError flag even when arrays were truncated away", () => {
-    // The worker stamps the flag from the FULL session before clamping; the
-    // sliced arrays reaching import may no longer contain the trailing error.
     const truncated: StatusInput = {
       endedOnUnrecoveredError: true,
       apiErrors: [],
@@ -96,8 +94,6 @@ describe("resolveImportedEndsWithError (ISS-4586)", () => {
   });
 
   it("honors a precomputed endedOnUnrecoveredError flag over clamped arrays", () => {
-    // The worker stamps the flag from the FULL session before clamping; a `true`
-    // flag with empty on-hand arrays must still read as error.
     assert.equal(
       resolveImportedEndsWithError({
         endedOnUnrecoveredError: true,
@@ -108,8 +104,6 @@ describe("resolveImportedEndsWithError (ISS-4586)", () => {
       }),
       true
     );
-    // ...and a precomputed `false` is trusted even if a trailing error survived
-    // the clamp, so a recovered run is not re-flipped to failed.
     assert.equal(
       resolveImportedEndsWithError({
         endedOnUnrecoveredError: false,

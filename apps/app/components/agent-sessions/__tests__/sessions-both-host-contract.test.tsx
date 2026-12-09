@@ -1,14 +1,3 @@
-/**
- * ISS-9544 — the WEB half of the Sessions both-host contract.
- *
- * The states live once in
- * `@repo/app/agents/components/sessions/__tests__/sessions-both-host-contract`;
- * `apps/desktop/src/renderer/components/sessions/__tests__/sessions-both-host-contract.test.tsx`
- * runs the identical cases over the identical fixture against the Electron
- * shell. This file owns only the web adapter — the host, its providers, and the
- * favorites read the desktop shell has no artifact record for.
- */
-
 import {
   SESSIONS_BOTH_HOST_CONTRACT,
   type SessionsBothHostFixture,
@@ -38,7 +27,6 @@ vi.mock("@repo/design-system/components/ui/tooltip", async () => {
   return mockTooltipModule();
 });
 
-/** Wide enough that the toolbar mounts its expanded cluster, not the fold. */
 const WIDE_CONTAINER_PX = 1440;
 
 const HOST_VIEW: SessionsHostViewState = {

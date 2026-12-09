@@ -1,17 +1,3 @@
-/**
- * ISS-12552: write the attribution rollout gate's
- * comparison report for the named organizations. Before reading anything
- * else it evaluates `attribution-evidence-policy` for each of them; the script
- * has no request user, so no caller's Dev Mode override applies.
- *
- * Usage:
- *   tsx scripts/attribution-comparison-report.ts --out <file.json> \
- *     --org <organization id> [--org <organization id>]... \
- *     [--allocation-limit <n>] [--receipts-since <ISO time>]
- *
- * Refuses to run unless `attribution-evidence-policy` is on for every named
- * organization (PRD-800 "Rollout").
- */
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildAttributionComparisonReport } from "../app/agent-sessions/service/attribution/attribution-comparison";

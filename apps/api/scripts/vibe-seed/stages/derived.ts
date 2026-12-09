@@ -1,3 +1,4 @@
+import { seedSessionAllocations } from "../derived/allocations";
 import { registerGoldenDefinitionVersions } from "../derived/definition-registry";
 import {
   backfillSearchDocuments,
@@ -7,12 +8,17 @@ import type { VibeSeedStage } from "../stage";
 
 export const STAGES: readonly VibeSeedStage[] = [
   {
-    name: "definition-registry",
+    name: "session-allocations",
     models: [
-      "DefinitionVersion",
-      "DefinitionVersionEditor",
-      "SourceOccurrence",
+      "AgentSessionOperationEvidence",
+      "AgentSessionAllocation",
+      "AgentSessionAllocationShare",
     ],
+    run: seedSessionAllocations,
+  },
+  {
+    name: "definition-registry",
+    models: ["DefinitionVersion", "SourceOccurrence"],
     run: registerGoldenDefinitionVersions,
   },
   {

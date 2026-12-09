@@ -16,11 +16,6 @@ import {
 } from "../../../shared/desktop-realtime-contract";
 import { createIpcRealtimePort } from "../ipc-realtime-port";
 
-/**
- * ISS-12275 on the desktop adapter: the session rail's trace comments arrive
- * through the IPC realtime port (Cloud mode), and an empty session's collapsed
- * rail does not poll while that channel is live.
- */
 vi.mock("@closedloop-ai/design-system/components/ui/sonner", () => ({
   toast: { error: vi.fn() },
 }));

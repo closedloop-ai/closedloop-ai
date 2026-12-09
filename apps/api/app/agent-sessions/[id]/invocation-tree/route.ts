@@ -12,20 +12,6 @@ import {
 import { loadAgentSessionInvocationTree } from "../../service/session-invocation-tree-read";
 import { agentSessionInvocationTreeQuerySchema } from "../../validators";
 
-/**
- * `GET /agent-sessions/{id}/invocation-tree` -- one keyset page of every
- * agent-component invocation of one session, in canonical session order, for the
- * Trace tab (ISS-10737).
- *
- * Distinct from the component-scoped invocation page, which is capped at 500
- * rows: a session tree clipped at a constant loses parents, so its children
- * re-root and report a WRONG ancestry chain. This read is session-scoped and its
- * page bound is FOLLOWABLE -- `nextCursor` is omitted only at exhaustion -- so a
- * caller reaches the whole population instead of a retained prefix.
- *
- * Access mirrors the session detail route: org-scoping is the boundary, so a
- * session in another organization 404s and no invocation leaks.
- */
 export const GET = withAnyAuth<
   AgentComponentInvocationSessionTreePage,
   "/agent-sessions/[id]/invocation-tree"

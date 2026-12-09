@@ -1,7 +1,3 @@
-/**
- * @file data-revision-provenance-rebuild.test.ts
- * @description Focused compatibility rebuild coverage for token provenance revisions.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

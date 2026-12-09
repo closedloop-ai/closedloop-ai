@@ -1,21 +1,6 @@
 import { normalizePreviewSchemaName } from "@repo/database/schema-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-5984 — the lazy preview-schema bootstrap gate.
- *
- * These assert the PRODUCTION WIRING, not the unit: that the gate calls the
- * ensure service the `/preview-schemas/ensure` route calls (delete that call
- * site and the first test goes red), that `apps/api`'s Node instrumentation is
- * what installs the gate into `@repo/database`, that a concurrent second caller
- * does not spawn a second `prisma migrate deploy` against the same schema, and
- * that BOTH gate conditions default closed.
- *
- * Every case re-imports the gate through `vi.resetModules()` because the memo is
- * module-level per instance — which is the behavior under test, so it must not
- * leak between cases and there is no test-only reset hatch in production code.
- */
-
 const { mockEnsureSchemaAtHead, mockSetSchemaBootstrapHook } = vi.hoisted(
   () => ({
     mockEnsureSchemaAtHead: vi.fn(),
@@ -27,6 +12,15 @@ vi.mock("@/app/preview-schemas/ensure/service", () => ({
   ensureSchemaAtHead: mockEnsureSchemaAtHead,
 }));
 
+vi.mock(
+  "@/app/agent-sessions/service/attribution/invalidate-session-allocations",
+  () => ({ registerSessionAllocationInvalidationEnqueuer: vi.fn() })
+);
+
+vi.mock("@/app/integrations/github/issue-sync/runtime", () => ({
+  registerGitHubIssueSyncRuntime: vi.fn(),
+}));
+
 vi.mock("@repo/database", () => ({
   setSchemaBootstrapHook: mockSetSchemaBootstrapHook,
   setPoolTelemetrySink: vi.fn(),
@@ -34,8 +28,6 @@ vi.mock("@repo/database", () => ({
 
 const BRANCH = "feat/iss-5984-lazy-preview-bootstrap";
 const EXPECTED_SCHEMA = normalizePreviewSchemaName(BRANCH);
-// `NODE_ENV` is required by Next's `ProcessEnv` augmentation, so a fixture env
-// has to carry it even though nothing here reads it.
 const PREVIEW_ENV = {
   NODE_ENV: "test",
   VERCEL_ENV: "preview",
@@ -87,11 +79,6 @@ describe("preview schema bootstrap gate", () => {
   it("runs one bootstrap for two concurrent first requests", async () => {
     const { ensurePreviewSchemaBootstrap } = await loadGate();
 
-    // Both calls are issued before either can settle, so the second arrives
-    // while the first bootstrap is still in flight — the real shape of a burst
-    // of first requests hitting one cold instance. Without the shared in-flight
-    // memo this is two concurrent `prisma migrate deploy` spawns against the
-    // same schema.
     await Promise.all([
       ensurePreviewSchemaBootstrap(previewEnv()),
       ensurePreviewSchemaBootstrap(previewEnv()),
@@ -127,8 +114,6 @@ describe("preview schema bootstrap gate", () => {
   it("stays closed on a preview deployment until the toggle is set", async () => {
     const { ensurePreviewSchemaBootstrap, isPreviewSchemaBootstrapEnabled } =
       await loadGate();
-    // Everything EXCEPT the toggle is exactly what a live preview deploy has,
-    // so this fails the moment the gate starts defaulting on.
     const env = previewEnv();
     Reflect.deleteProperty(env, "PREVIEW_SCHEMA_BOOTSTRAP");
 
@@ -194,8 +179,6 @@ describe("preview schema bootstrap gate", () => {
       | undefined;
     expect(typeof hook).toBe("function");
 
-    // The registered hook must be the gate itself, not an unrelated callable:
-    // drive it with a live preview env and assert it reaches the ensure service.
     vi.stubEnv("VERCEL_ENV", PREVIEW_ENV.VERCEL_ENV);
     vi.stubEnv(
       "PREVIEW_SCHEMA_BOOTSTRAP",

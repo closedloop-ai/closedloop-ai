@@ -15,9 +15,4 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 export const Active: Story = { args: { active: true } };
 
-/**
- * A session awaiting input — the warning-toned left border
- * (`statusBorderClass`), distinct from `Default`'s success/running border and
- * unrelated to the `active` prop's selected tint above.
- */
 export const Waiting: Story = { args: { session: sessions[1] } };

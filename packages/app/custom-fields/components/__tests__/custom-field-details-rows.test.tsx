@@ -30,8 +30,6 @@ import {
 } from "../../lib/__tests__/custom-field-details-fixtures";
 import { useCustomFieldDetailsRows } from "../custom-field-details-rows";
 
-/** ISS-12302 / PLN-2173 M2: the custom-field rows a Details host draws. */
-
 const get = vi.fn();
 const put = vi.fn();
 
@@ -53,7 +51,6 @@ const PEOPLE = makeField("people", CustomFieldType.People, { name: "Owners" });
 const REFERENCE = makeField("ref", CustomFieldType.Reference, {
   name: "Spec",
 });
-/** A type a newer server knows and this build does not (`CustomFieldEditor.None`). */
 const FUTURE = makeField("future", "FUTURE" as CustomFieldType, {
   name: "Future",
 });
@@ -283,7 +280,7 @@ describe("Details custom-field editors", () => {
       "high"
     );
     expect(
-      screen.getByRole("button", { name: `Edit Severity for ${ITEM_LABEL}` })
+      screen.getByRole("button", { name: `Set Severity for ${ITEM_LABEL}` })
     ).toBeInTheDocument();
   });
 
@@ -298,7 +295,6 @@ describe("Details custom-field editors", () => {
     act(() => input.focus());
     act(() => input.blur());
 
-    // A write registers its mutation synchronously, before its PUT is sent.
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
 
@@ -331,7 +327,7 @@ describe("Details custom-field editors", () => {
     });
 
     await userEvent.click(
-      await screen.findByRole("button", { name: `Edit Spec for ${ITEM_LABEL}` })
+      await screen.findByRole("button", { name: `Set Spec for ${ITEM_LABEL}` })
     );
 
     await waitFor(() =>

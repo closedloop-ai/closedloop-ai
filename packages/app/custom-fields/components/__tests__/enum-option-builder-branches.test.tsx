@@ -1,9 +1,3 @@
-/**
- * Branch coverage for EnumOptionBuilder (ISS-10515): create-mode local state
- * (seeding, rename commit/revert, colour, disable/enable, delete, drag guards)
- * and edit-mode row actions routed to the enum-option mutations.
- */
-
 import type { DragEndEvent } from "@dnd-kit/core";
 import type {
   CreateEnumOptionInput,
@@ -51,8 +45,6 @@ vi.mock("@repo/app/custom-fields/hooks/use-custom-fields", () => ({
   }),
 }));
 
-// jsdom cannot drive dnd-kit sensors; hand the builder's own onDragEnd back to
-// the test while the real DndContext still wraps the rows.
 vi.mock("@repo/app/shared/components/dnd-provider", async () => {
   const { DndContext } = await import("@dnd-kit/core");
   return {
@@ -69,10 +61,6 @@ vi.mock("@repo/app/shared/components/dnd-provider", async () => {
   };
 });
 
-// Radix's menu moves focus on open/close, which in jsdom blurs (and so commits)
-// the rename input the moment it mounts. The row's own rename/disable/delete
-// logic is the code under test, so the menu is a flat list of buttons that
-// call each item's onSelect.
 vi.mock("@repo/design-system/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
@@ -101,7 +89,6 @@ beforeEach(() => {
   serverOptions = [];
   createOptionPending = false;
   capturedDragEnd = undefined;
-  // Create mode derives row ids from Date.now(); pin it so a drag can name them.
   vi.spyOn(Date, "now").mockReturnValue(FIXED_NOW);
 });
 
@@ -186,7 +173,6 @@ describe("EnumOptionBuilder create mode", () => {
       },
     ]);
 
-    // The swatch popover stays open after a pick.
     expect(screen.getByRole("button", { name: COLOR_RED_RE })).toBeTruthy();
     await userEvent.click(
       screen.getByRole("button", { name: CustomFieldOptionColor.None })
@@ -258,8 +244,6 @@ describe("EnumOptionBuilder create mode", () => {
   });
 
   it("gives each added option its own identity, so deleting one keeps the other", () => {
-    // Row ids carry the clock, and two rows added in the same millisecond would
-    // share one id.
     vi.spyOn(Date, "now")
       .mockReturnValueOnce(FIXED_NOW + 1)
       .mockReturnValueOnce(FIXED_NOW + 2)
@@ -358,8 +342,6 @@ describe("EnumOptionBuilder edit mode row actions", () => {
     });
 
     fireEvent.click(menuItem(0, DELETE_RE));
-    // Edit-mode delete is a soft disable, never a hard delete — and it is its
-    // own write, not the disable above.
     expect(mockUpdateOptionMutate).toHaveBeenLastCalledWith({
       optionId: "opt-a",
       enabled: false,
@@ -430,7 +412,6 @@ function renderCreate(value: CreateEnumOptionInput[]) {
   return onChange;
 }
 
-/** The row's menu item, located by the label the row renders. */
 function menuItem(rowIndex: number, name: RegExp): HTMLElement {
   const rows = screen.getAllByRole("button", { name: OPTION_ACTIONS_RE });
   const row = rows[rowIndex].parentElement;

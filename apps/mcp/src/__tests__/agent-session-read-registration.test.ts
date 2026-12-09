@@ -1,8 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// createMcpServer builds an ApiClient and resolves the org slug from the DB;
-// neither is needed to observe registration of the read tools.
 vi.mock("../api-client.js", () => ({
   verifyApiKey: vi.fn(),
   checkApiReachable: vi.fn(),
@@ -36,11 +34,6 @@ const READ_TOOLS = [
   "list-session-comments",
 ];
 
-/**
- * Run the real createMcpServer registration loop and capture every tool name it
- * registers, by spying on the SDK's registerTool. index.js reads required env
- * at module load, so set it before the dynamic import.
- */
 async function registeredToolNames(
   grantedScopes: readonly string[]
 ): Promise<string[]> {

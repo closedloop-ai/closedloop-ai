@@ -34,7 +34,7 @@ const backfillStatementRe =
 describe.skipIf(!hasDatabase)(
   "ISS-6058 Branch activity evidence (real Postgres)",
   () => {
-    it("keeps immutable evidence, ownership, replay, and scalar compatibility atomic", async () => {
+    it("keeps immutable evidence, ownership and replay atomic, and writes no Last-active scalar", async () => {
       await autoRollbackTransaction(async () => {
         const primary = await seedBranch("primary");
         const isolated = await seedBranch("isolated");
@@ -112,7 +112,7 @@ describe.skipIf(!hasDatabase)(
           })
         );
 
-        expect(persisted.lastActivityAt?.toISOString()).toBe(occurredAt);
+        expect(persisted.lastActivityAt).toBeNull();
         expect(persisted.activityAtoms).toHaveLength(3);
         expect(
           persisted.activityAtoms.filter(
@@ -239,13 +239,6 @@ describe.skipIf(!hasDatabase)(
         );
         await expect(
           withDb((db) =>
-            // ISS-10170 added `pull_request_detail_branch_artifact_tenant_fkey`,
-            // so a PR-detail row whose organization disagrees with its branch
-            // artifact's can no longer be written at all. The backfill's
-            // indifference to such a row used to be asserted here by seeding
-            // one; that scenario is now refused by the database, and the
-            // refusal itself is covered by
-            // `packages/database/__tests__/integration/iss10170-pull-request-detail-branch-tenant-fk.integration.test.ts`.
             db.branchActivityAtom.count({
               where: {
                 OR: [

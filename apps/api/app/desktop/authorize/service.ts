@@ -18,23 +18,6 @@ import {
 } from "@/lib/auth/pkce";
 import { hashToken } from "@/lib/auth/token-hash";
 
-/**
- * Desktop OAuth authorization-code + PKCE grant service (FEA-2409 / PLN-843
- * Amendment 1) — the API core of the native-app loopback sign-in flow (RFC 8252).
- *
- * `mint` runs behind the Clerk-authed authorize route: it binds the consenting
- * internal user/org to the device public key, the PKCE S256 challenge, and the
- * exact loopback redirect URI, and returns a one-time code the browser carries
- * back to the desktop's loopback listener. `redeem` runs at the token route:
- * given the code + PKCE verifier + device PoP it validates every binding, marks
- * the code consumed exactly once, and issues a first-party desktop session by
- * reusing {@link issueDesktopSessionCredentials}.
- *
- * The raw code is never stored or logged (SHA-256 hash only); a leaked code is
- * inert without the never-transmitted PKCE verifier AND the device private key.
- */
-
-/** One-time authorization code lifetime. Short: the browser redirects at once. */
 export const DESKTOP_AUTHORIZATION_CODE_TTL_MS = 60 * 1000;
 
 export type DesktopAuthorizeMintInput = {
@@ -66,11 +49,6 @@ function generateAuthorizationCode(): string {
 }
 
 export const desktopAuthorizeService = {
-  /**
-   * Mint a one-time authorization code for a consenting Clerk-authed user. The
-   * device public key, PKCE challenge, and loopback redirect URI are validated
-   * and bound to the code so only the initiating desktop can redeem it.
-   */
   async mint(
     input: DesktopAuthorizeMintInput
   ): Promise<Result<DesktopAuthorizeMintResult, DesktopAuthorizeMintError>> {
@@ -91,10 +69,6 @@ export const desktopAuthorizeService = {
     );
 
     await withDb.tx(async (tx) => {
-      // Opportunistic eviction keeps this one-time-code table bounded to the
-      // live TTL window without a dedicated cron. A redeemed code is safely reaped
-      // once expired: a later replay then finds no row and is rejected
-      // identically to an expired code.
       await tx.desktopAuthorizationCode.deleteMany({
         where: { expiresAt: { lte: now } },
       });
@@ -116,12 +90,6 @@ export const desktopAuthorizeService = {
     return Result.ok({ code, expiresAt: expiresAt.toISOString() });
   },
 
-  /**
-   * Redeem an authorization code for first-party desktop credentials. Requires
-   * the PKCE verifier (hashes to the bound challenge) and a device PoP signature
-   * (bound public key). The redeem is single-use via an atomic `redeemedAt`
-   * claim inside the issuance transaction, so a replay yields no second session.
-   */
   async redeem(
     input: DesktopAuthorizeRedeemInput
   ): Promise<Result<DesktopSessionTokens, DesktopAuthorizeRedeemError>> {
@@ -129,7 +97,6 @@ export const desktopAuthorizeService = {
     const code = await withDb((db) =>
       db.desktopAuthorizationCode.findUnique({
         where: { codeHash: hashToken(input.code) },
-        // `codeHash` is the lookup predicate, not a value redeem reads back.
         select: AUTHORIZATION_CODE_REDEEM_SELECT,
       })
     );
@@ -160,8 +127,6 @@ export const desktopAuthorizeService = {
       return Result.err("pop_failed");
     }
 
-    // Re-read live account state: a user or organization deactivated since the
-    // code was minted must not be able to mint credentials.
     const activeAccount = await withDb((db) =>
       db.user.findFirst({
         where: {
@@ -178,11 +143,6 @@ export const desktopAuthorizeService = {
     }
 
     const tokens = await withDb.tx(async (tx) => {
-      // Single-use gate joins this transaction (ambient tx via ALS): only the
-      // first redeem flips redeemedAt, so a concurrent/replayed redeem claims 0
-      // rows and issues nothing. The `expiresAt` predicate makes the atomic
-      // claim self-authoritative on TTL so a code cannot be claimed after expiry
-      // even if validation was delayed past the read-time check.
       const claimed = await tx.desktopAuthorizationCode.updateMany({
         where: { id: code.id, redeemedAt: null, expiresAt: { gt: now } },
         data: { redeemedAt: now },
@@ -208,7 +168,6 @@ export const desktopAuthorizeService = {
   },
 };
 
-/** The columns `redeem` reads off the stored authorization code. */
 type AuthorizationCodeRedeemRow = {
   id: string;
   userId: string;

@@ -7,8 +7,7 @@ import {
 } from "../internal";
 import { MAX_SIGNAL_PAYLOAD_BYTES } from "../signal";
 
-const ORG = "0190f6a1-5b2c-7d3e-8f40-6a7b8c9d0e1f";
-/** A kind and type nothing declares: the service passes both through. */
+const ORG = "68df578d-c667-7e21-8131-c2dd9071b493";
 const PROBE = `probe:${ORG}:x`;
 
 describe("internalPublishBodySchema", () => {

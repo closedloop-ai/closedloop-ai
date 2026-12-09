@@ -1,14 +1,3 @@
-/**
- * Merged-PR LOC on the Delivery insights (PLN-1535 M4).
- *
- * Split out of `service.test.ts` rather than added to it: that file is a
- * grandfathered over-size module the repo's shrink-only rule forbids growing,
- * and these three cases are one cohesive concern -- what the KLOC sum, the
- * PR-size median, and the unsized-PR coverage count do when a merged PR's
- * projection carries no diff stats. `null` there means UNKNOWN, never zero, and
- * that is the property this file exists to pin.
- */
-
 import { GitHubPRState as ApiGitHubPRState } from "@repo/api/src/types/github";
 import { InsightsPeriod, InsightsScope } from "@repo/api/src/types/insights";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +24,6 @@ beforeEach(() => {
   mockPullRequestFacts({ medianSize: null });
 });
 
-/** The shared fold's answer; the figures a test does not name read as none. */
 function mockPullRequestFacts(
   facts: Partial<Awaited<ReturnType<typeof readDeliveryPullRequestFacts>>>
 ): void {
@@ -45,15 +33,13 @@ function mockPullRequestFacts(
     closedUnmerged: 0,
     medianSize: null,
     priorMerged: 0,
+    prior: null,
     ...facts,
   });
 }
 
 describe("insightsService.getDelivery — merged-PR LOC", () => {
   it("publishes the SQL median beside the scan's lines-landed sum and unsized-PR coverage (ISS-11589)", async () => {
-    // The eligible cohort is DELIBERATELY not the scan: 2 merged, both sized,
-    // against the scan's 3 rows of which 1 is unsized. The two captions below
-    // must then differ (B2, tamsinb review on #8791).
     mockPullRequestFacts({ medianSize: 200, merged: 2, sized: 2 });
     const mergedAt = new Date("2026-06-08T00:00:00.000Z");
     const openedAt = new Date(mergedAt.getTime() - 2 * HOUR);
@@ -88,9 +74,6 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
           branchArtifact: { createdAt: openedAt },
         },
         {
-          // PLN-1535 M4: unsized — the projection carries no diff stats for it.
-          // Previously this was expressed as a branch whose file cache was not
-          // Fresh; the size now lives on the PR row itself.
           mergedAt,
           prState: ApiGitHubPRState.Merged,
           id: "pr-3",
@@ -117,8 +100,6 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
       NOW
     );
 
-    // The median is the shared SQL read's, over the window the other merged-PR
-    // reads take; its known-size semantics are pinned beside that SQL.
     const prSize = result.kpis.find((k) => k.key === "pr-size");
     expect(prSize?.value).toBe(200);
     expect(readDeliveryPullRequestFacts).toHaveBeenCalledWith(
@@ -129,9 +110,6 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
       })
     );
 
-    // KLOC sums the sized PRs: 400 / 1000. The unsized PR is EXCLUDED rather
-    // than contributing 0 — it is reported as coverage instead, so the tile
-    // never silently understates while looking complete.
     const kloc = result.kpis.find((k) => k.key === "kloc");
     expect(kloc?.value).toBe(0.4);
     const unsized = result.kpis.find((k) => k.key === "mergedPrsWithoutLoc");
@@ -140,14 +118,9 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
       3
     );
 
-    // ISS-5414: the KLOC caption quotes the scan it sums — 3 scanned, 1 unsized.
     expect(kloc?.sub).toBe(
       "thousand lines landed · sized 2 of 3 deduped merged PRs scanned"
     );
-    // B2: the median's caption quotes the median's OWN cohort. The scan admits
-    // a merged PR on a branch failing default-branch authority and the eligible
-    // set does not, so quoting "2 of 3" here would caption this value with a
-    // population it never took.
     expect(prSize?.sub).toBe(
       "lines changed · sized 2 of 2 deduped merged PRs scanned"
     );
@@ -159,9 +132,6 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
     const { db } = makeFakeDb({
       mergedPrs: [
         {
-          // Both counts present and zero: a PR that touched no lines has a
-          // KNOWN size of 0 and must count toward the median, unlike an unsized
-          // PR which is excluded entirely.
           mergedAt,
           prState: ApiGitHubPRState.Merged,
           id: "pr-0",
@@ -216,16 +186,12 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
       NOW
     );
 
-    // Dropping the known-zero PR as if its size were unknown would report 1
-    // unsized PR and a 0.4 thousand-line sum over two.
     expect(result.kpis.find((k) => k.key === "kloc")?.value).toBe(0.4);
     const unsized = result.kpis.find((k) => k.key === "mergedPrsWithoutLoc");
     expect(unsized?.value).toBe(0);
   });
 
   it("reports KLOC as unavailable, not zero, when no merged PR is sized (PLN-1535 M4)", async () => {
-    // The eligible cohort holds the same single unsized merged PR, so both
-    // captions state zero coverage over their own population of one.
     mockPullRequestFacts({ medianSize: null, merged: 1, sized: 0 });
     const mergedAt = new Date("2026-06-08T00:00:00.000Z");
     const openedAt = new Date(mergedAt.getTime() - 2 * HOUR);
@@ -258,17 +224,12 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
       NOW
     );
 
-    // "0.0 thousand lines landed" over a PR that certainly landed lines is the
-    // unavailable-as-real-zero conflation; null renders the em dash instead.
     expect(result.kpis.find((k) => k.key === "kloc")?.value).toBeNull();
     expect(result.kpis.find((k) => k.key === "mergedKloc")?.value).toBeNull();
     expect(
       result.kpis.find((k) => k.key === "mergedPrsWithoutLoc")?.value
     ).toBe(1);
 
-    // ISS-5414: the caption is what separates "—" meaning "nothing merged" from
-    // "—" meaning "we cannot size anything we merged". Zero coverage is stated,
-    // not implied by the missing value.
     expect(result.kpis.find((k) => k.key === "kloc")?.sub).toBe(
       "thousand lines landed · sized 0 of 1 deduped merged PRs scanned"
     );
@@ -289,8 +250,6 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
       NOW
     );
 
-    // An empty window has no population for the figure to be a share of, so
-    // "sized 0 of 0 merged PRs" would be noise, not a caveat.
     expect(result.kpis.find((k) => k.key === "kloc")?.sub).toBe(
       "thousand lines landed"
     );
@@ -300,5 +259,73 @@ describe("insightsService.getDelivery — merged-PR LOC", () => {
     expect(result.kpis.find((k) => k.key === "mergedPrsScanned")?.value).toBe(
       0
     );
+  });
+});
+
+describe("insightsService.getDelivery — prior-window comparisons (ISS-14528)", () => {
+  function installEmptyDb(): void {
+    const { db } = makeFakeDb({ counts: () => 0 });
+    vi.mocked(withDb).mockImplementation((cb) =>
+      Promise.resolve(cb(db as never))
+    );
+  }
+
+  function delta(
+    result: Awaited<ReturnType<typeof insightsService.getDelivery>>,
+    key: string
+  ) {
+    return result.kpis.find((k) => k.key === key)?.deltaPct;
+  }
+
+  it("compares merge rate and median PR size when both windows have values", async () => {
+    installEmptyDb();
+    mockPullRequestFacts({
+      merged: 6,
+      closedUnmerged: 2,
+      medianSize: 90,
+      prior: { merged: 4, closedUnmerged: 4, medianSize: 60 },
+    });
+
+    const result = await insightsService.getDelivery(
+      ORG_CTX,
+      InsightsPeriod.Month,
+      NOW
+    );
+
+    expect(delta(result, "merge-rate")).toBe(50);
+    expect(delta(result, "pr-size")).toBe(50);
+  });
+
+  it("withholds both when the prior window has no decided or sized pull request", async () => {
+    installEmptyDb();
+    mockPullRequestFacts({
+      merged: 6,
+      closedUnmerged: 2,
+      medianSize: 90,
+      prior: { merged: 0, closedUnmerged: 0, medianSize: null },
+    });
+
+    const result = await insightsService.getDelivery(
+      ORG_CTX,
+      InsightsPeriod.Month,
+      NOW
+    );
+
+    expect(delta(result, "merge-rate")).toBeNull();
+    expect(delta(result, "pr-size")).toBeNull();
+  });
+
+  it("withholds both when the range has no prior window", async () => {
+    installEmptyDb();
+    mockPullRequestFacts({ merged: 6, closedUnmerged: 2, medianSize: 90 });
+
+    const result = await insightsService.getDelivery(
+      ORG_CTX,
+      InsightsPeriod.Month,
+      NOW
+    );
+
+    expect(delta(result, "merge-rate")).toBeNull();
+    expect(delta(result, "pr-size")).toBeNull();
   });
 });

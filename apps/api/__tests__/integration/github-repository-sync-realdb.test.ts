@@ -1,20 +1,3 @@
-/**
- * ISS-4618 real-Postgres proof for the bulk installation-repository upsert.
- *
- * `syncRepositories`/`addRepositories` — and, as of ISS-4619, the OAuth
- * reconnect path (`completeOAuthCallback` reconnect branch) — all route through
- * the shared `bulkUpsertInstallationRepositories` helper: it replaced a per-row
- * `Promise.all(upsert)` loop with one chunked set-based `INSERT ... ON CONFLICT`
- * (so a large webhook / OAuth batch stays a bounded number of round trips
- * instead of N, and can't P2028-time-out inside the 5s interactive-tx window).
- * The mocked unit tests only prove `$executeRaw` ran; this drives it against a
- * REAL Postgres and asserts the STORED rows: insert values, conflict-update with
- * ID stability, tombstone, tombstone-clear (PLN-634), and intra-batch dedupe of a
- * repeated githubRepoId (ISS-4619 — a raw multi-row ON CONFLICT errors on a
- * duplicate conflict key, so the reconnect list MUST be deduped before upsert).
- *
- * Skipped without a DATABASE_URL; runs in CI's api-integration-tests tier.
- */
 import { randomUUID } from "node:crypto";
 import {
   GitHubFetchCredentialType,
@@ -40,7 +23,6 @@ import { REPO_UPSERT_CHUNK_SIZE } from "../../app/integrations/github/service/re
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-// Unique per run so parallel/leftover data can never collide.
 const ORG_ID = randomUUID();
 const INSTALLATION_ID = randomUUID();
 const GH_INSTALLATION_ID = `iss4618-${randomUUID()}`;
@@ -167,7 +149,6 @@ describe.skipIf(!hasDatabase)(
       );
 
     it("inserts, conflict-updates with a stable id, tombstones, and revives", async () => {
-      // 1. INSERT: two brand-new repos through the set-based upsert.
       await githubService.syncRepositories(INSTALLATION_ID, [
         repo("r-1", "acme/one", false),
         repo("r-2", "acme/two", true),
@@ -181,8 +162,6 @@ describe.skipIf(!hasDatabase)(
       )?.id;
       expect(oneIdAfterInsert).toBeTruthy();
 
-      // 2. CONFLICT-UPDATE + TOMBSTONE: re-sync with r-1 renamed and r-2 dropped.
-      //    r-1 updates in place (same row id); r-2 gets a removed_at tombstone.
       await githubService.syncRepositories(INSTALLATION_ID, [
         repo("r-1", "acme/one-renamed", false),
       ]);
@@ -195,7 +174,6 @@ describe.skipIf(!hasDatabase)(
       expect(two?.removedAt).not.toBeNull();
       const twoIdAfterTombstone = two?.id;
 
-      // 3. REVIVE: re-add r-2 — its tombstone clears and the SAME row is reused.
       await githubService.syncRepositories(INSTALLATION_ID, [
         repo("r-1", "acme/one-renamed", false),
         repo("r-2", "acme/two", true),
@@ -210,13 +188,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("dedupes a githubRepoId repeated within one batch (ISS-4619 reconnect)", async () => {
-      // A fetched page set — the exact input the OAuth reconnect passes straight
-      // to the helper — can list the same repo twice. A single multi-row
-      // INSERT ... ON CONFLICT with two rows sharing the conflict key errors:
-      // "ON CONFLICT DO UPDATE command cannot affect row a second time". The
-      // helper must collapse duplicates by githubRepoId (last wins) BEFORE the
-      // statement, so this neither throws nor writes two rows. The inline
-      // reconnect upsert this replaced lacked that dedupe.
       await expect(
         githubService.syncRepositories(INSTALLATION_ID, [
           repo("dup-1", "acme/dup-old", false),
@@ -230,15 +201,11 @@ describe.skipIf(!hasDatabase)(
         })
       );
       expect(dupRows).toHaveLength(1);
-      // Last occurrence wins the merge.
       expect(dupRows[0]?.fullName).toBe("acme/dup-new");
       expect(dupRows[0]?.private).toBe(true);
     });
 
     it("orders authority, makes exact replay a no-op, retains known values, and detects equal-time conflict", async () => {
-      // Datadog Early Flake Detection may repeat this test in the same process.
-      // Use invocation-scoped repository IDs so each repetition starts from a
-      // legacy-null row instead of inheriting the prior repetition's watermark.
       const runId = randomUUID();
       const authorityRepoId = `authority-${runId}`;
       const conflictRepoId = `authority-conflict-${runId}`;
@@ -600,9 +567,6 @@ describe.skipIf(!hasDatabase)(
         "public-older",
         "2026-08-10T17:00:00.000Z"
       ).defaultAuthority;
-      // The older writer carries DISTINCT provenance on purpose: with the
-      // helper's identical provenance, a leaked write would restamp the same
-      // values and every assertion below would still pass.
       const older: RepositoryDefaultAuthority = {
         ...olderBase,
         provenance: {
@@ -776,14 +740,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("reconciles a grant across configured chunk boundaries against real Postgres (ISS-4619 CR: davetho)", async () => {
-      // davetho CR: the mocked unit test proves the helper's chunk LOOP
-      // iterates across multiple statements, but with `$executeRaw`
-      // mocked it cannot catch a production-scale regression — a chunk that
-      // overflows Postgres's 65,535 bind-parameter ceiling, or a batch that
-      // trips Prisma's 5s interactive-tx timeout (P2028). Drive a
-      // representative large grant through REAL Postgres: REPO_UPSERT_CHUNK_SIZE
-      // + 500 unique repos forces the set-based upsert across the configured
-      // boundary in two statements; each stays under Postgres's bind ceiling.
       const repoCount = REPO_UPSERT_CHUNK_SIZE + 500;
       const largeGrant = Array.from({ length: repoCount }, (_, index) =>
         repo(`big-${index + 1}`, `acme/big-${index + 1}`, index % 2 === 0)
@@ -794,10 +750,6 @@ describe.skipIf(!hasDatabase)(
         largeGrant
       );
 
-      // syncRepositories returns the installation's non-removed rows. The
-      // prior tests' repos are absent from this incoming set, so they are
-      // tombstoned — the active set is exactly this grant, proving both
-      // chunks were written (not just the first).
       expect(synced).toHaveLength(repoCount);
       const activeCount = await withDb((db) =>
         db.gitHubInstallationRepository.count({
@@ -806,9 +758,6 @@ describe.skipIf(!hasDatabase)(
       );
       expect(activeCount).toBe(repoCount);
 
-      // Spot-check a row that falls in the SECOND chunk (index
-      // REPO_UPSERT_CHUNK_SIZE, i.e. `big-3001`) to prove the
-      // second statement stored its values, not just the first chunk.
       const secondChunkRepoId = `big-${REPO_UPSERT_CHUNK_SIZE + 1}`;
       const pastBoundary = await withDb((db) =>
         db.gitHubInstallationRepository.findFirst({

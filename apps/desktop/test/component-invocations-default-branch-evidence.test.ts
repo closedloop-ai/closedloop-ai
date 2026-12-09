@@ -1,8 +1,3 @@
-/**
- * @file component-invocations-default-branch-evidence.test.ts
- * @description Raw branch observations remain available to invocation
- * materialization even when the observed name resembles a conventional default.
- */
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { test } from "vitest";

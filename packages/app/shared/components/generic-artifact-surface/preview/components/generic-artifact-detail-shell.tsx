@@ -20,6 +20,7 @@ import {
 import {
   ARTIFACT_DETAIL_TABS,
   ArtifactDetailTab as ArtifactDetailTabKey,
+  type SharedArtifactDetailTab,
 } from "@repo/app/shared/lib/artifact-detail-tab";
 import { Button } from "@repo/design-system/components/ui/button";
 import {
@@ -68,8 +69,7 @@ const PANE_LAYOUT_FOR_MODE: Record<
   wide: CommentsPaneLayout.Wide,
 };
 
-// The prototype keeps its historical name for the shared tab union.
-export type DetailTab = ArtifactDetailTabKey;
+export type DetailTab = SharedArtifactDetailTab;
 
 export type { GenericCommentRecord } from "./artifact-comments-rail";
 export type {
@@ -88,19 +88,12 @@ export {
   MultiValueEditor,
 } from "./artifact-detail-sections";
 
-// The canvas vocabulary is the shared Artifact tab's (ISS-10791); these names
-// are kept for the prototype's existing importers.
 export type ArtifactCanvasState = ArtifactTabState;
 export type ArtifactShellAction = ArtifactTabAction;
 
 export type ArtifactShellPresentation = {
   actions?: readonly ArtifactShellAction[];
   canvas?: {
-    /**
-     * `flush` lets an artifact-native frame (for example the prototype
-     * browser) become the canvas boundary instead of nesting it inside a
-     * second padded card.
-     */
     frame?: ArtifactTabFrame;
     empty?: ArtifactTabStateContent;
     error?: ArtifactTabStateContent;
@@ -109,11 +102,6 @@ export type ArtifactShellPresentation = {
       description: string;
       title: string;
     };
-    /**
-     * Text of the prototype's stand-in canvas when no `panels.artifact` is
-     * passed. Not the region's accessible name, which is ArtifactTab's
-     * `label`.
-     */
     placeholder?: string;
     state?: ArtifactCanvasState;
   };
@@ -132,7 +120,6 @@ export type GenericArtifactDetailShellProps = {
   } | null;
   artifact: GenericArtifact;
   commentsOpen: boolean;
-  /** The page's comments toggle, which gets focus back when the rail dismisses. */
   commentsReturnFocusRef?: RefObject<HTMLElement | null>;
   details?: ArtifactDetailsPresentation;
   initialComments?: {
@@ -182,9 +169,6 @@ export function GenericArtifactDetailShell({
   const [activeTab, setActiveTab] = useState<DetailTab>(
     initialTab ?? tabs[0] ?? "artifact"
   );
-  // The tab actually on screen: the shell falls back to the first configured
-  // tab when `activeTab` names one this kind lacks, so the rail and its
-  // per-tab memory must follow the same tab, not the raw state.
   const shownTab =
     resolveArtifactDetailTab(activeTab, tabs) ?? ArtifactDetailTabKey.Artifact;
   const initialTabIsAvailable = initialTab ? tabs.includes(initialTab) : false;
@@ -260,7 +244,6 @@ export function GenericArtifactDetailShell({
     { artifact: commentsOpen },
     HIDDEN_COMMENT_TABS
   );
-  // Drafts live here, above the rail, so closing it or visiting Details keeps them.
   const artifactDrafts = useCommentsPaneDrafts(artifact.id);
   const sessionDrafts = useCommentsPaneDrafts(artifact.id);
   const commentsLayoutModeRef = useRef<CommentsLayoutMode | null>(null);
@@ -357,8 +340,6 @@ export function GenericArtifactDetailShell({
 
   return (
     <div
-      // max-md:pb-14 keeps the panel clear of the prototype's mobile rail
-      // toggle -- a host layout concern, not the shared shell's.
       className="flex min-h-0 flex-1 flex-col max-md:pb-14"
       data-comments-layout={commentsLayoutMode}
       ref={shellRef}
@@ -416,15 +397,12 @@ export function GenericArtifactDetailShell({
             <ArtifactTab
               canvas={
                 panels?.artifact ?? (
-                  // Prototype-only placeholder; real canvases come from each
-                  // type's adapter (ISS-10796/10797).
                   <span className="p-4 text-muted-foreground/60 text-xs">
                     {presentation?.canvas?.placeholder ?? "[Artifact Canvas]"}
                   </span>
                 )
               }
               frame={presentation?.canvas?.frame}
-              // A new artifact starts its canvas lifecycle from first paint.
               key={artifact.id}
               state={presentation?.canvas?.state}
               stateContent={{
@@ -449,11 +427,6 @@ export function GenericArtifactDetailShell({
           panels?.activity
             ? undefined
             : {
-                // Sandbox-only copy. ISS-10790 AC 7 allows "an explicitly
-                // labeled fixture slot" until ISS-10843/10844 ship, and
-                // PLN-2072 v3 names it a "design pending" placeholder. The
-                // shared shell ships no wording; production hosts supply
-                // their own.
                 [ArtifactDetailTabKey.Activity]: {
                   description:
                     "The Activity feed is being designed in ISS-10843.",

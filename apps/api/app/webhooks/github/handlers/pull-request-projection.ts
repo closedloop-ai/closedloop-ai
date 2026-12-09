@@ -25,7 +25,6 @@ import { mapGitHubWebhookRepositoryDefaultAuthority } from "@/lib/github/reposit
 import { githubAppWebhookFetchProvenance } from "@/lib/github-fetch-provenance";
 import { pullRequestState } from "./pull-request-lifecycle-decision";
 
-/** Identifies the existing branch/PR projection targeted by a webhook. */
 export type WebhookPullRequestProjectionTarget = {
   branchArtifactId: string;
   checksStatus: Parameters<
@@ -38,7 +37,6 @@ export type WebhookPullRequestProjectionTarget = {
   repositoryFullName: string;
 };
 
-/** Route one existing PR through its branch or legacy detail-only authority path. */
 export async function writeExistingWebhookPullRequestProjection(
   tx: TransactionClient,
   target: WebhookPullRequestProjectionTarget & { hasBranchArtifact: boolean },
@@ -69,11 +67,6 @@ export async function writeExistingWebhookPullRequestProjection(
   }
 }
 
-/**
- * Projects one provider pull-request payload onto its existing branch-owned row.
- * Repository authority is populated only when the caller supplies a validated
- * observation; legacy webhook callers preserve omission.
- */
 export async function writeWebhookPullRequestProjection(
   tx: TransactionClient,
   target: WebhookPullRequestProjectionTarget,
@@ -130,7 +123,6 @@ export async function writeWebhookPullRequestProjection(
   );
 }
 
-/** Persist authority for a PR row created by the branch service. */
 export async function persistCreatedWebhookPullRequestAuthority(
   tx: TransactionClient,
   organizationId: string,
@@ -155,7 +147,6 @@ export async function persistCreatedWebhookPullRequestAuthority(
   );
 }
 
-/** Persist authority for a reachable legacy PR that has no branch artifact. */
 export async function persistWebhookPullRequestAuthorityById(
   tx: TransactionClient,
   scope: { organizationId: string; pullRequestDetailId: string },

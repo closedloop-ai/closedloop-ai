@@ -5,15 +5,15 @@ import type {
   TurnItem,
 } from "@repo/api/src/types/agent-session";
 import { SessionTraceThrottleSourceType } from "@repo/api/src/types/agent-session";
-import { resolveSessionTimelineWindow } from "@repo/app/agents/lib/session-timeline-geometry";
 import { TraceScrollOutcome } from "@repo/app/agents/lib/trace-scroll-target";
+import { getDotJumpRow } from "@repo/app/shared/components/session-trace/activity-dot-rendering";
+import { resolveSessionTimelineWindow } from "@repo/app/shared/lib/session-trace/timeline-window-bounds";
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { getDotJumpRow } from "../activity-dot-rendering";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
+import { AgentSessionShellView } from "../agent-session-shell-view";
 import {
   buildActivityMarkers,
   buildLimitDotEvents,
@@ -22,22 +22,6 @@ import { buildDotCells } from "../session-timeline-dot-cells";
 import { SessionTimelineDotRail } from "../session-timeline-dot-rail";
 import { createDotRailStageBuckets } from "../session-trace-scenario-fixture";
 import { makeTimelineBucket } from "./session-timeline-scroll-harness";
-
-/**
- * ISS-8721: on the ORDINAL FALLBACK path the two dot sources had no common
- * scale, so the trouble lane's first member — the row the rail's click targets —
- * was decided by comparing a turn's rank against a wall-clock fraction.
- *
- * A session with no persisted `markers` builds its markers from `buildTurnMarker`,
- * whose `x` is `index / (total - 1)`, while every limit dot's `x` is that
- * instant's fraction of the timeline window. Both cases below are built so those
- * two numbers RANK THE PAIR DIFFERENTLY FROM THE CLOCK — that disagreement is
- * the whole test, and a fixture where they agree proves nothing.
- *
- * The pair also rules out the order ISS-8657 replaced. Kind priority (every
- * failure, then every limit) happens to be right in the first case and is wrong
- * in the second, so restoring it cannot pass both.
- */
 
 const SESSION_START_MS = Date.parse("2026-06-10T09:00:00.000Z");
 const MINUTE_MS = 60_000;
@@ -58,14 +42,6 @@ const HUMAN_ACTOR = {
   color: "var(--chart-2)",
 };
 
-/*
- * The failure fires at +1m and the limit at +30m, so the CLOCK says failure
- * first. The failure is turn 2 of 5, so its ordinal `x` is 50 against the
- * limit's 30% window fraction, and plotted position says limit first.
- *
- * Kind priority also says failure first here, which is why the sibling case
- * below exists.
- */
 const FAILURE_FIRST_TURNS: TurnItem[] = [
   promptTurn(0, 0, "Typecheck the affected slice."),
   promptTurn(1, 0.5, "Start with the desktop package."),
@@ -74,18 +50,9 @@ const FAILURE_FIRST_TURNS: TurnItem[] = [
   promptTurn(4, 100, "Summarise what broke."),
 ];
 const FAILURE_FIRST_LIMIT_AT_MINUTE = 30;
-/** The transcript row the +30m limit dot anchors to — the turn at that instant. */
 const FAILURE_FIRST_LIMIT_ROW = 3;
-/** The failing tool turn's own row. */
 const FAILURE_FIRST_FAIL_ROW = 2;
 
-/*
- * The mirror: the limit fires at +50m and the failure at +60m, so the CLOCK says
- * limit first. The failure is turn 3 of 6, so its ordinal `x` is 40 against the
- * limit's 50% window fraction, and plotted position says failure first.
- *
- * Kind priority says failure first too, so it is wrong here.
- */
 const LIMIT_FIRST_TURNS: TurnItem[] = [
   promptTurn(0, 0, "Typecheck the affected slice."),
   promptTurn(1, 50, "Keep going once the limit clears."),
@@ -98,12 +65,6 @@ const LIMIT_FIRST_LIMIT_AT_MINUTE = 50;
 const LIMIT_FIRST_LIMIT_ROW = 1;
 const LIMIT_FIRST_FAIL_ROW = 2;
 
-/*
- * Two buckets, and a THIRD trouble dot dated past the window so it plots at 100
- * and lands in the second one. The failure (+2m, turn 2 of 5, ordinal `x` 25)
- * and the in-window limit (+20m, window fraction 20) both land in the first,
- * where the clock and plotted position again disagree.
- */
 const POISON_BUCKET_COUNT = 2;
 const POISON_TURNS: TurnItem[] = [
   promptTurn(0, 0, "Typecheck the affected slice."),
@@ -116,11 +77,6 @@ const POISON_LIMIT_AT_MINUTE = 20;
 const POISON_OUT_OF_WINDOW_MINUTE = 500;
 const POISON_FAIL_ROW = 1;
 const POISON_LIMIT_ROW = 2;
-/**
- * The row an out-of-window limit anchors to: `resolveLimitTraceRow` takes the
- * NEAREST timed turn, which for a +500m instant is the last one. Both fixtures
- * end on a +100m turn, and both number it 4.
- */
 const OUT_OF_WINDOW_ROW = 4;
 
 describe("trouble lane order on the ordinal fallback path (ISS-8721)", () => {
@@ -148,12 +104,6 @@ describe("trouble lane order on the ordinal fallback path (ISS-8721)", () => {
     expect(getDotJumpRow(lane)).toBe(LIMIT_FIRST_LIMIT_ROW);
   });
 
-  /*
-   * The production wiring, in both directions: the rail the reader actually
-   * clicks, mounted over the cells the fallback path produces. The pure specs
-   * above pin the resolution; deleting the ordering at the call site cannot
-   * leave these green on their own.
-   */
   it.each([
     {
       expectedRow: FAILURE_FIRST_FAIL_ROW,
@@ -200,12 +150,6 @@ describe("trouble lane order on the ordinal fallback path (ISS-8721)", () => {
     }
   );
 
-  /*
-   * The ordering key is only common if EVERY limit-dot source carries it — one
-   * source without it drops the whole lane back to plotted position. The
-   * explicit-throttle source short-circuits the other three, so it is asserted
-   * separately from the trio.
-   */
   it("carries the ordering instant on a dot from every limit source", () => {
     const window = resolveSessionTimelineWindow(
       fallbackSession(LIMIT_FIRST_TURNS, LIMIT_FIRST_LIMIT_AT_MINUTE)
@@ -232,12 +176,6 @@ describe("trouble lane order on the ordinal fallback path (ISS-8721)", () => {
     ]);
   });
 
-  /*
-   * The key choice is scoped to ONE lane, not to the session. A limit dated past
-   * the window carries no instant (below), plots at 100 and so lands in the LAST
-   * bucket — it must not drag a different bucket, whose own members all carry an
-   * instant, back onto the mixed-scale comparison.
-   */
   it("keeps a bucket's instant order when a LATER bucket holds an instantless dot", () => {
     const session = poisonedSession();
     const window = resolveSessionTimelineWindow(session);
@@ -257,16 +195,6 @@ describe("trouble lane order on the ordinal fallback path (ISS-8721)", () => {
     expect(getDotJumpRow(cells[0].r)).toBe(POISON_FAIL_ROW);
   });
 
-  /*
-   * The x-fallback branch, executed on a lane that genuinely MIXES the two — a
-   * fail and an in-window limit that both carry an instant, plus one dated past
-   * the window that does not. The whole lane drops to plotted position.
-   *
-   * This is what rules out the per-comparison comparator the all-or-nothing key
-   * exists to reject: `atMs ?? x` would key the instantless dot on `100` against
-   * two epoch-millisecond keys, sorting it to the FRONT of the lane and making
-   * the rail's click target it.
-   */
   it("drops a MIXED lane to plotted position rather than comparing scales", () => {
     const session = createAgentSessionDetailFixture({
       events: [],
@@ -285,7 +213,6 @@ describe("trouble lane order on the ordinal fallback path (ISS-8721)", () => {
       BUCKET_COUNT
     )[0].r;
 
-    // Plotted position: limit 30%, fail 50%, out-of-window limit clamped to 100%.
     expect(lane).toMatchObject([
       { kind: "limit", tl: FAILURE_FIRST_LIMIT_ROW },
       { kind: "fail", label: FAIL_SUMMARY, tl: FAILURE_FIRST_FAIL_ROW },
@@ -294,11 +221,6 @@ describe("trouble lane order on the ordinal fallback path (ISS-8721)", () => {
     expect(getDotJumpRow(lane)).toBe(FAILURE_FIRST_LIMIT_ROW);
   });
 
-  /*
-   * The withheld half of `withLimitDotInstant`: a limit dated past the window
-   * has no position on this timeline, so it carries no instant and the lane
-   * keeps the plotted-position order it has today rather than losing the dot.
-   */
   it("withholds the instant for a limit dated outside the window", () => {
     const session = fallbackSession(LIMIT_FIRST_TURNS, 400);
     const dots = buildLimitDotEvents(
@@ -321,7 +243,6 @@ function troubleLane(session: AgentSessionDetail) {
   )[0].r;
 }
 
-/** A session with NO persisted markers, so `buildActivityMarkers` falls back. */
 function fallbackSession(
   turnItems: TurnItem[],
   limitAtMinute: number
@@ -334,22 +255,6 @@ function fallbackSession(
   });
 }
 
-/**
- * The same session, plus the one field that makes a MOUNT take the fallback
- * path: a persisted strip whose bucket states no `binStartMs`/`binEndMs`.
- *
- * `useSessionTimelineScale` projects only when `hasProducerBinBounds(buckets)`
- * holds, and `projectMarkers` overwrites every marker's `x` with the same
- * window-column function — so on the projected path both dot sources are
- * already on one scale and ISS-8721's defect cannot occur. Without this field
- * the fixture's timed turns route through `buildTimedActivityBuckets`, which
- * DOES emit bin bounds, and a mounted assertion would silently exercise the
- * projected path and pass against the unfixed code.
- *
- * A bounds-less strip is a real population rather than a contrivance: every
- * payload persisted before ISS-5999 added those fields omits them, and
- * `alignBucketRowsToTranscript` repairs only `tl0`, so they stay absent.
- */
 function mountedFallbackSession(
   turnItems: TurnItem[],
   limitAtMinute: number
@@ -363,7 +268,6 @@ function mountedFallbackSession(
   });
 }
 
-/** Two throttles: one inside the window, one dated far past its end. */
 function poisonedSession(): AgentSessionDetail {
   return createAgentSessionDetailFixture({
     events: [],
@@ -387,7 +291,6 @@ function throttleAt(atMinute: number): SessionThrottle {
   };
 }
 
-/** One limit dot from each source the explicit-throttle path short-circuits. */
 function derivedLimitSourcesSession(turnItems: TurnItem[]): AgentSessionDetail {
   return createAgentSessionDetailFixture({
     events: [limitEvent(20)],
@@ -458,41 +361,6 @@ function limitEvent(atMinute: number): SyncedAgentSessionEvent {
   };
 }
 
-/**
- * THE MOUNTED-ADAPTER REGRESSION (whitlockk review of PR #6422).
- *
- * The specs above stop one layer short of production: they call `buildDotCells`
- * on the raw builders' output, so they never cross `useSessionTimelineScale`,
- * which is what actually decides which marker arrays the rail is handed. This
- * suite drives the shared detail view both adapters mount — the web session
- * page and the desktop `SessionDetailView` render this same component with the
- * fetched session verbatim — clicks the real trouble dot, and reads back the
- * transcript row that got selected.
- *
- * WHY THE FIXTURE NEEDS A BOUNDS-LESS STRIP, stated because the earlier attempt
- * at this test failed without it and the reason is the finding. On the projected
- * path `projectMarkers` re-derives EVERY marker's `x` from its instant, so both
- * dot sources arrive commensurable and this PR's fix is a no-op there — a mount
- * on that path passes against the unfixed code and proves nothing. See
- * {@link mountedFallbackSession} for the one field that forces the fallback.
- *
- * The assertion is the selected row rather than `onJump`, because the row a
- * reader lands on is the defect ISS-8721 describes.
- */
-/**
- * THE RENDERED ANCHOR each lane's first member resolves to once mounted, which
- * is not always its own `tl`.
- *
- * `findTraceScrollTarget`'s contract is "greatest `[data-row]` ≤ row", and the
- * transcript does not emit an anchor per turn — consecutive prompts collapse, so
- * this fixture renders anchors 0, 2, 2, 3. The limit-first case anchors its
- * limit (`tl` 1) to rendered row 0 for that reason.
- *
- * The pair still discriminates, which is the only thing that matters: the
- * correct target and the one the pre-fix ordering would pick resolve to
- * DIFFERENT anchors in both directions, and the assertion in each case pins
- * that they differ.
- */
 const FAILURE_FIRST_MOUNTED_ANCHOR = 2;
 const FAILURE_FIRST_MOUNTED_WRONG_ANCHOR = 3;
 const LIMIT_FIRST_MOUNTED_ANCHOR = 0;
@@ -520,7 +388,7 @@ describe("trouble-dot click target in the mounted detail view (ISS-8721)", () =>
       const user = userEvent.setup();
       render(
         <AppCoreStoryProviders>
-          <AgentSessionDetailView
+          <AgentSessionShellView
             backHref="/sessions"
             isLoading={false}
             session={mountedFallbackSession(turns, limitAtMinute)}
@@ -534,8 +402,6 @@ describe("trouble-dot click target in the mounted detail view (ISS-8721)", () =>
 
       const flashed = document.querySelector(".st-flash");
       expect(flashed).toHaveAttribute("data-row", String(expectedRow));
-      // The two rows must actually differ, or the assertion above could pass
-      // under either ordering and this whole suite would be inert.
       expect(expectedRow).not.toBe(wrongRow);
     }
   );

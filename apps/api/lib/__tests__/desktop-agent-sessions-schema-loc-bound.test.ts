@@ -1,9 +1,3 @@
-/**
- * FEA-3267: the diff-stat LOC int4 bound on the desktop sync payload schema.
- * Split out of the (grandfathered, shrink-only)
- * `desktop-agent-sessions-handler.test.ts`; shares its fixtures. Pure schema
- * assertions — the handler is never invoked here.
- */
 import { PR_INT_MAX } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it } from "vitest";
 import { parseDesktopAgentSessionsPayload } from "../desktop-agent-sessions-schema";

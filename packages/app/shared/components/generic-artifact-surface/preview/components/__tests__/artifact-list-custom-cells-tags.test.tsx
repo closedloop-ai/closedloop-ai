@@ -1,15 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * PRD-722 (ISS-9349): `EditableTagsCell` is a thin adapter over the open-list
- * tag champion, `InlineTagCell`. What these cases pin is what the adapter
- * still owns (the canonical tag colours, the create-then-colour flow through
- * the tag editor context, the words) and that each capability the hand-rolled
- * popover had survives the move: filter, toggle, remove from a chip, create
- * only a new label, colour a created one. The trigger's name, the empty state
- * and the option role are now the champion's.
- */
-
 import { tagChipClassName } from "@repo/app/shared/components/tag-chip";
 import {
   pickTagColorLabel,
@@ -35,8 +25,6 @@ const SEARCH_LABEL = "Search or create tags";
 const EMPTY_HINT = "Type to find or create a tag";
 const CREATE_NOVEL = /Create tag “Novel”/;
 const CREATE_ANY = /^Create tag/;
-// The trigger is the champion's (PRD-722): named for the set it holds, or for
-// the action when it holds none.
 const EDIT_TAGS_TRIGGER = /^(Edit|Set) tags/;
 
 function renderTags({
@@ -77,7 +65,6 @@ function openEditor() {
   return screen.getByRole("combobox", { name: SEARCH_LABEL });
 }
 
-/** The champion dispatches each commit a microtask after the pick. */
 async function flushCommits() {
   await act(async () => {
     await Promise.resolve();
@@ -89,7 +76,6 @@ function popover() {
   return screen.getByRole("dialog");
 }
 
-/** Enter chooses the highlighted item: the first match, or the create action. */
 function submitQuery(input: HTMLElement) {
   fireEvent.keyDown(input, { key: "Enter" });
 }
@@ -110,7 +96,6 @@ describe("EditableTagsCell trigger", () => {
   });
 
   it("follows a changed initialTags prop", () => {
-    // Same tree shape on rerender, so the cell updates in place rather than remounting.
     const { result } = renderTags({
       initialTags: ["Design"],
       withContext: false,
@@ -134,9 +119,6 @@ describe("EditableTagsCell picker", () => {
     expect(within(popover()).queryByText(EMPTY_HINT)).toBeNull();
   });
 
-  // ISS-12938 visual QA: the applied chips sit in their own header row, so
-  // the search row keeps its prompt and takes focus ahead of their remove
-  // buttons; typed text then reaches the search box, not a highlighted option.
   it("keeps the prompt and the focus on the search box once a tag is applied", async () => {
     renderTags({ initialTags: ["Design"] });
     const search = openEditor();
@@ -253,8 +235,6 @@ describe("EditableTagsCell create flow", () => {
     expect(
       within(popover()).getByText(pickTagColorLabel("Novel"))
     ).toBeInTheDocument();
-    // The ring is the swatch grid's only selected-state signal; a label with no
-    // definition yet preselects the first canonical colour.
     expect(
       within(popover()).getByRole("button", { name: TAG_COLOR_PALETTE[0].name })
     ).toHaveClass("ring-2");

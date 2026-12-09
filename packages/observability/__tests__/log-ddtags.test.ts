@@ -19,13 +19,6 @@ const DDTAGS_RE = /env:[^,]+,version:[^,]+,git_sha:[^,]+/;
 const DDTAGS_SEGMENT_RE = /^[^:]+:[^:]+$/;
 const TWO_BATCH_ENTRY_COUNT = 101;
 
-// ---------------------------------------------------------------------------
-// log.ts — ddtags field and module-load-time warning behaviour
-//
-// Each test calls vi.resetModules() then dynamically imports log.ts so the
-// module-level DD constant is re-evaluated with the stubbed env vars.
-// ---------------------------------------------------------------------------
-
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -33,10 +26,6 @@ afterEach(() => {
   vi.doUnmock("../keys");
   vi.useRealTimers();
 });
-
-// ---------------------------------------------------------------------------
-// (a) ddtags contains env:, version:, and git_sha: segments
-// ---------------------------------------------------------------------------
 
 describe("ddtags format — all three segments present", () => {
   it("includes env:, version:, and git_sha: in the flushed payload", async () => {
@@ -57,20 +46,10 @@ describe("ddtags format — all three segments present", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// (b) version:unknown and git_sha:unknown when all version/sha env vars unset
-// ---------------------------------------------------------------------------
-
 describe("ddtags fallback values — version and git_sha unknown", () => {
   it("uses version:unknown and git_sha:unknown when all related env vars are absent", async () => {
     vi.stubEnv("DD_API_KEY", "test-key");
     vi.stubEnv("DD_ENV", "test");
-    // vi.stubEnv(key, undefined) coerces to the literal string "undefined"
-    // and would leave process.env.KEY truthy, so it does not exercise the
-    // nullish-fallback branch. deleteEnvForTest removes the keys AND registers
-    // a restore callback — vi.unstubAllEnvs() does not roll back deleted keys,
-    // so any parent-env value (CI, dev shell) would otherwise leak to later
-    // tests in the same worker.
     deleteEnvForTest(
       "RELEASE_VERSION",
       "npm_package_version",
@@ -90,9 +69,6 @@ describe("ddtags fallback values — version and git_sha unknown", () => {
     expect(body[0].ddtags).toContain("git_sha:unknown");
   });
 
-  // FEA-3565: the Vercel runtime sets neither RELEASE_VERSION nor
-  // npm_package_version, so `version` used to fall to "unknown" on every prod
-  // log (the FEA-3331 I-9 gap). It now falls back to the deployed commit SHA.
   it("uses the commit SHA as version when only VERCEL_GIT_COMMIT_SHA is set (the Vercel prod case)", async () => {
     vi.stubEnv("DD_API_KEY", "test-key");
     vi.stubEnv("DD_ENV", "prod");
@@ -109,8 +85,6 @@ describe("ddtags fallback values — version and git_sha unknown", () => {
     await log.flush();
 
     const body = parseFlushedBody<{ ddtags: string }>(fetchMock);
-    // version now equals the SHA — and matches git_sha, as Unified Service
-    // Tagging expects — instead of the old version:unknown.
     expect(body[0].ddtags).toContain(
       "version:9f8910b8a98de735cad4c2761c02af3daeb539f1"
     );
@@ -120,7 +94,6 @@ describe("ddtags fallback values — version and git_sha unknown", () => {
     expect(body[0].ddtags).not.toContain("version:unknown");
   });
 
-  // RELEASE_VERSION still wins when explicitly set — the SHA is only a fallback.
   it("prefers an explicit RELEASE_VERSION over the commit SHA", async () => {
     vi.stubEnv("DD_API_KEY", "test-key");
     deleteEnvForTest("npm_package_version", "GIT_SHA");
@@ -193,10 +166,6 @@ describe("ddtags fallback values — version and git_sha unknown", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// (b2) service fallback — DD_SERVICE unset → body[0].service === 'cl-unknown'
-// ---------------------------------------------------------------------------
-
 describe("service fallback — DD_SERVICE unset", () => {
   it("sets top-level service field to 'cl-unknown' when DD_SERVICE is not set", async () => {
     deleteEnvForTest("DD_SERVICE");
@@ -213,10 +182,6 @@ describe("service fallback — DD_SERVICE unset", () => {
     expect(body[0].service).toBe("cl-unknown");
   });
 });
-
-// ---------------------------------------------------------------------------
-// (b3) service fallback via catch branch — keys() throws AND DD_SERVICE unset
-// ---------------------------------------------------------------------------
 
 describe("service fallback via catch branch — DD_SERVICE unset", () => {
   it("falls back to 'cl-unknown' when keys() throws and DD_SERVICE is absent", async () => {
@@ -243,11 +208,6 @@ describe("service fallback via catch branch — DD_SERVICE unset", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// (b4) DD_SERVICE empty-string — warning fires, keys() normalizes to fallback
-// keys.ts has emptyStringAsUndefined: true, so "" → undefined → "cl-unknown"
-// ---------------------------------------------------------------------------
-
 describe("DD_SERVICE empty-string — warning fires, falls back to cl-unknown", () => {
   it("warns when DD_SERVICE='' and falls back to 'cl-unknown' via emptyStringAsUndefined", async () => {
     deleteEnvForTest("DD_SERVICE");
@@ -264,30 +224,16 @@ describe("DD_SERVICE empty-string — warning fires, falls back to cl-unknown", 
     log.info("empty service");
     await log.flush();
 
-    // Warning guard uses "!process.env.DD_SERVICE" (falsy) → fires for ""
     const calls = warnSpy.mock.calls.map((args) => String(args[0]));
     expect(calls.filter((m) => m.includes("dd_service_fallback"))).toHaveLength(
       1
     );
 
-    // keys.ts emptyStringAsUndefined: true converts "" → undefined, then
-    // "?? cl-unknown" fires. That normalization is `keys()`'s, so it covers THIS
-    // path only — `keys()` resolving is what makes this the non-catch branch.
-    // The catch branch reads process.env raw and is pinned separately by (b5).
     expect(fetchMock).toHaveBeenCalledOnce();
     const body = parseFlushedBody<{ service: string }>(fetchMock);
     expect(body[0].service).toBe("cl-unknown");
   });
 });
-
-// ---------------------------------------------------------------------------
-// (b5) DD_SERVICE empty-string IN THE CATCH BRANCH — the case (b4) cannot cover
-//
-// (b4) leans on `keys()`'s `emptyStringAsUndefined` to normalize "" away. That
-// protection is a property of `keys()`, and the catch branch is reached only
-// when `keys()` THROWS — so it cannot apply there. This mocks the throw, which
-// (b4) does not, and pins the raw `process.env` read.
-// ---------------------------------------------------------------------------
 
 describe("DD_SERVICE empty-string via catch branch", () => {
   it("falls back to 'cl-unknown' when keys() throws and DD_SERVICE is empty", async () => {
@@ -311,20 +257,9 @@ describe("DD_SERVICE empty-string via catch branch", () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     const body = parseFlushedBody<{ service: string }>(fetchMock);
-    // Not `""`: the startup warning tells operators these logs are tagged
-    // `cl-unknown`, and a `service:""` tag drops them out of every
-    // service-scoped Datadog query while that warning says otherwise.
     expect(body[0].service).toBe("cl-unknown");
   });
 });
-
-// ---------------------------------------------------------------------------
-// (b6) DD_SITE empty-string via catch branch — the sink stays OPEN
-//
-// An empty site is not merely a bad tag: it fails `isAllowedDatadogSite`, so
-// `resolveExportTarget` clears the api key and NOTHING is exported at all.
-// Asserting a fetch happened at the default host is what pins that.
-// ---------------------------------------------------------------------------
 
 describe("DD_SITE empty-string via catch branch", () => {
   it("falls back to the default site so the sink is not closed", async () => {
@@ -346,21 +281,12 @@ describe("DD_SITE empty-string via catch branch", () => {
     log.info("catch-branch empty site");
     await log.flush();
 
-    // The export happened at all — with "" the allowlist check clears the key
-    // and this call never occurs.
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(String(fetchMock.mock.calls[0][0])).toBe(
       `https://http-intake.logs.${DEFAULT_DD_SITE}/api/v2/logs`
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// (b7) DD_ENV empty-string via catch branch — NODE_ENV carries the tag
-//
-// NODE_ENV is pinned explicitly rather than inherited, so the fallback is
-// deterministic under any runner environment.
-// ---------------------------------------------------------------------------
 
 describe("DD_ENV empty-string via catch branch", () => {
   it("falls through to NODE_ENV rather than tagging env:''", async () => {
@@ -390,22 +316,14 @@ describe("DD_ENV empty-string via catch branch", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// (c) Fallback warnings emitted exactly once at module load, not per log call
-// ---------------------------------------------------------------------------
-
 describe("module-load warnings — emitted once regardless of log call count", () => {
   it("emits exactly one version_fallback and one git_sha_fallback warning at load, not per log.info call", async () => {
-    // deleteEnvForTest registers a restore callback so parent-env values
-    // (CI, dev shell) do not leak into later tests in the same worker —
-    // vi.unstubAllEnvs() only reverts vi.stubEnv calls, not deletions.
     deleteEnvForTest(
       "RELEASE_VERSION",
       "npm_package_version",
       "VERCEL_GIT_COMMIT_SHA",
       "GIT_SHA"
     );
-    // No DD_API_KEY — keep it absent so log.info doesn't enqueue (simplifies test)
 
     vi.resetModules();
 
@@ -413,7 +331,6 @@ describe("module-load warnings — emitted once regardless of log call count", (
 
     await import("../log");
 
-    // Warnings must have fired during module evaluation
     const warningMessages = warnSpy.mock.calls.map((args) => String(args[0]));
     const versionWarnings = warningMessages.filter((m) =>
       m.includes("telemetry.version_fallback")
@@ -425,13 +342,11 @@ describe("module-load warnings — emitted once regardless of log call count", (
     expect(versionWarnings).toHaveLength(1);
     expect(gitShaWarnings).toHaveLength(1);
 
-    // Re-import the already-loaded module (same instance) and call log.info multiple times
     const { log } = await import("../log");
     log.info("call one");
     log.info("call two");
     log.info("call three");
 
-    // Warning count must not grow — they were only from module load
     const warningMessagesAfter = warnSpy.mock.calls.map((args) =>
       String(args[0])
     );
@@ -447,15 +362,8 @@ describe("module-load warnings — emitted once regardless of log call count", (
   });
 });
 
-// ---------------------------------------------------------------------------
-// (c2) dd_service_fallback warning emitted once at module load, not per log call
-// ---------------------------------------------------------------------------
-
 describe("module-load warnings — dd_service_fallback emitted once", () => {
   it("emits exactly one dd_service_fallback warning at load, not per log.info call", async () => {
-    // deleteEnvForTest registers a restore callback so parent-env values
-    // (CI, dev shell) do not leak into later tests in the same worker —
-    // vi.unstubAllEnvs() only reverts vi.stubEnv calls, not deletions.
     deleteEnvForTest("DD_SERVICE");
 
     vi.resetModules();
@@ -464,8 +372,6 @@ describe("module-load warnings — dd_service_fallback emitted once", () => {
 
     await import("../log");
 
-    // Warnings must have fired during module evaluation.
-    // origin_fallback also fires here (DD_SERVICE absent triggers both warnings) — filter by event name, not total call count
     const calls = warnSpy.mock.calls.map((args) => String(args[0]));
     const serviceWarnings = calls.filter((m) =>
       m.includes("dd_service_fallback")
@@ -473,13 +379,11 @@ describe("module-load warnings — dd_service_fallback emitted once", () => {
 
     expect(serviceWarnings).toHaveLength(1);
 
-    // Re-import the already-loaded module (same instance) and call log.info multiple times
     const { log } = await import("../log");
     log.info("a");
     log.info("b");
     log.info("c");
 
-    // Warning count must not grow — dd_service_fallback was only from module load
     const callsAfter = warnSpy.mock.calls.map((args) => String(args[0]));
     const serviceWarningsAfter = callsAfter.filter((m) =>
       m.includes("dd_service_fallback")
@@ -488,10 +392,6 @@ describe("module-load warnings — dd_service_fallback emitted once", () => {
     expect(serviceWarningsAfter).toHaveLength(1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// (c3) dd_service_fallback warning NOT emitted when DD_SERVICE is set
-// ---------------------------------------------------------------------------
 
 describe("module-load warnings — dd_service_fallback absent when DD_SERVICE is set", () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;
@@ -516,10 +416,6 @@ describe("module-load warnings — dd_service_fallback absent when DD_SERVICE is
   });
 });
 
-// ---------------------------------------------------------------------------
-// (d) Relay fallback — keys() throws, loadConfig() catch branch produces valid ddtags
-// ---------------------------------------------------------------------------
-
 describe("loadConfig() fallback when keys() throws", () => {
   it("produces a valid ddtags string when keys() throws (relay / non-Next context)", async () => {
     vi.stubEnv("DD_API_KEY", "relay-key");
@@ -529,7 +425,6 @@ describe("loadConfig() fallback when keys() throws", () => {
     vi.stubEnv("RELEASE_VERSION", "2.0.0");
     vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "deadbeef");
 
-    // Simulate keys() throwing (e.g., outside Next.js context)
     vi.doMock("../keys", () => ({
       keys: () => {
         throw new Error("Not a Next.js context");
@@ -537,7 +432,6 @@ describe("loadConfig() fallback when keys() throws", () => {
     }));
 
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    // Must reset modules AFTER doMock so the mock is picked up
     vi.resetModules();
     vi.stubGlobal("fetch", fetchMock);
     const mod = await import("../log");
@@ -549,15 +443,10 @@ describe("loadConfig() fallback when keys() throws", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     const body = parseFlushedBody<{ ddtags: string }>(fetchMock);
     expect(body[0].ddtags).toMatch(DDTAGS_RE);
-    // version and git_sha should resolve from process.env, not "unknown"
     expect(body[0].ddtags).toContain("version:2.0.0");
     expect(body[0].ddtags).toContain("git_sha:deadbeef");
   });
 });
-
-// ---------------------------------------------------------------------------
-// (e) Cross-cutting ddtags regression guard
-// ---------------------------------------------------------------------------
 
 describe("cross-cutting ddtags regression guard", () => {
   it("(a) exact substring match for interpolation — catches template literal regression", async () => {
@@ -595,9 +484,6 @@ describe("cross-cutting ddtags regression guard", () => {
     const segments = body[0].ddtags.split(",");
     expect(segments).toHaveLength(3);
     for (const segment of segments) {
-      // Shape assertion: one colon, non-empty key, non-empty value.
-      // Fails with a clear message on format regressions instead of TypeError
-      // on `parts[1].length` when the split produces fewer than two parts.
       expect(segment).toMatch(DDTAGS_SEGMENT_RE);
     }
   });
@@ -618,7 +504,6 @@ describe("cross-cutting ddtags regression guard", () => {
     expect(firstBody[0].ddtags.includes("version:1.2.3")).toBe(true);
     expect(firstBody[0].ddtags.includes("git_sha:abc123def456")).toBe(true);
 
-    // Mutate env AFTER import — must NOT affect already-loaded module constant
     vi.stubEnv("RELEASE_VERSION", "9.9.9");
 
     log.info("second call");
@@ -629,10 +514,6 @@ describe("cross-cutting ddtags regression guard", () => {
     expect(secondBody[0].ddtags.includes("version:9.9.9")).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// (e2) loop.perf.* ddtag cardinality — exactly three segments, no extras
-// ---------------------------------------------------------------------------
 
 describe("loop.perf.* ddtag cardinality — exactly three segments", () => {
   it("flushed entry for a loop.perf.agent event carries exactly three ddtag segments (env, version, git_sha)", async () => {
@@ -651,9 +532,7 @@ describe("loop.perf.* ddtag cardinality — exactly three segments", () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     const body = parseFlushedBody<{ ddtags: string }>(fetchMock);
-    // Verify the overall pattern matches env:*, version:*, git_sha:*
     expect(body[0].ddtags).toMatch(DDTAGS_RE);
-    // Verify exactly three comma-separated segments — no extra ddtag keys added
     const segments = body[0].ddtags.split(",");
     expect(segments).toHaveLength(3);
     for (const segment of segments) {
@@ -661,10 +540,6 @@ describe("loop.perf.* ddtag cardinality — exactly three segments", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// (f) flush() behaviour — batching and empty-buffer short-circuit
-// ---------------------------------------------------------------------------
 
 describe("flush() batching and empty-buffer behaviour", () => {
   it("sends all buffered log entries to Datadog when flush() is called", async () => {
@@ -715,10 +590,6 @@ describe("flush() batching and empty-buffer behaviour", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
-
-// ---------------------------------------------------------------------------
-// (g) HTTP response handling — retryable vs non-retryable status codes
-// ---------------------------------------------------------------------------
 
 describe("HTTP response handling — retryable and non-retryable status codes", () => {
   it("treats HTTP 200 as success without retrying", async () => {
@@ -791,7 +662,6 @@ describe("HTTP response handling — retryable and non-retryable status codes", 
     log.info("rate limited");
     await log.flush();
 
-    // Should retry up to MAX_RETRY_COUNT + 1 times
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
@@ -807,15 +677,9 @@ describe("HTTP response handling — retryable and non-retryable status codes", 
     log.info("server error");
     await log.flush();
 
-    // Should retry up to MAX_RETRY_COUNT + 1 times
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  // A FULL intake batch, not one entry: `recordRejected` is passed
-  // `entries.length`, so a single-entry batch cannot tell it apart from a
-  // hardcoded `1` — the count half of the accounting would pin nothing.
-  // MAX_BATCH_SIZE comes off the module under test rather than a local literal
-  // so the batch seam has one source.
   it.each([401, 403])(
     "drops the whole batch on HTTP %i without retry and reports its accounting",
     async (status) => {
@@ -849,8 +713,6 @@ describe("HTTP response handling — retryable and non-retryable status codes", 
         cumulativeByReason: expect.objectContaining({
           [TelemetryDropReason.IntakeRejected]: MAX_BATCH_SIZE,
         }),
-        // The rejected batch left the buffer for good; the live gauge is the
-        // remainder, not the tally.
         bufferLength: 0,
       });
     }

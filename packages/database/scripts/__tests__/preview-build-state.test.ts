@@ -344,7 +344,6 @@ describe("durable protected preview build state", () => {
   });
 });
 
-/** Execute the real ensure/comment/repair adapters against a durable catalog-shaped fake. */
 function buildFixture() {
   const catalog = {
     exists: false,

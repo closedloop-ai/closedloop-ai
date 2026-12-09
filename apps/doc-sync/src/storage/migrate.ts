@@ -8,7 +8,6 @@ import { errorCode } from "./error-code";
 
 export const MIGRATION_FAILED_EVENT = "doc_sync.migration_failed";
 
-/** `apps/doc-sync/migrations/`, beside `src/` in the repo and in the image. */
 export const MIGRATIONS_DIR = fileURLToPath(
   new URL("../../migrations/", import.meta.url)
 );
@@ -23,12 +22,6 @@ export class MigrationError extends Error {
   }
 }
 
-/**
- * Applies every `*.sql` file in `dir` not yet recorded in
- * `doc_sync_migration`, in filename order, each in its own transaction with
- * its record. A session advisory lock serializes two tasks booting at once.
- * Returns the ids it applied; throws a `MigrationError` on the first failure.
- */
 export async function runMigrations(
   pool: pg.Pool,
   dir: string
@@ -45,7 +38,6 @@ export async function runMigrations(
           MIGRATION_LOCK_KEY,
         ]);
       } catch (error) {
-        // Destroying the connection releases the session lock with it.
         unlockFailure = error instanceof Error ? error : new Error("unlock");
       }
     }
@@ -59,7 +51,6 @@ export type MigrateOrExitDeps = {
   flushLogs: () => Promise<void>;
 };
 
-/** Boot entry: a failed migration logs `doc_sync.migration_failed`, flushes, and exits 1. */
 export async function runMigrationsOrExit(
   pool: pg.Pool,
   dir: string,
@@ -134,6 +125,5 @@ async function applyOne(
   }
 }
 
-/** Any constant works: the database belongs to this service alone. */
 export const MIGRATION_LOCK_KEY = 12_501;
 const SQL_EXTENSION = ".sql";

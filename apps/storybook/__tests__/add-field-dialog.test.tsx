@@ -15,12 +15,6 @@ import { describe, expect, it, vi } from "vitest";
 
 const META = { title: "Test/AddFieldDialog", component: AddFieldDialog };
 
-/**
- * The promoted `TableAddFieldDialog` takes its reference sources from the HOST
- * rather than hardcoding them the way the storybook demo did, so a dialog with
- * no sources offers no radios at all. These stand in for the ones the demo used
- * to own, so the Reference cases still exercise a real choice.
- */
 const REFERENCE_SOURCES = [
   { icon: Layers2Icon, label: "Artifacts", value: "artifact" },
   { icon: HistoryIcon, label: "Sessions", value: "session" },
@@ -34,13 +28,6 @@ const OPTIONS_HEADING_PATTERN = /Options/;
 const SOURCE_HEADING_PATTERN = /Source/;
 const MULTIPLE_RECORDS_ALLOWED_PATTERN =
   /multiple records of that type allowed/;
-
-// No manual cleanup — this project hands Storybook `@testing-library/react`'s
-// `render` through `testingLibraryRender` (see `vitest.setup.ts`), so RTL's
-// auto-cleanup unmounts each story's root. Manual DOM manipulation conflicts
-// with React's internal tree and causes "NotFoundError: node to be removed is
-// not a child" cascades. This comment used to claim portable stories did that on
-// their own; they do not, and ISS-9661 is what that cost.
 
 describe("canCreate guard", () => {
   it("disables Create field when the title is empty", async () => {
@@ -106,7 +93,6 @@ describe("field type sections", () => {
   it("shows the Options section for select types", async () => {
     const { screen } = await renderDialog();
 
-    // Default type is Single-select.
     expect(
       screen.getByRole("heading", { name: OPTIONS_HEADING_PATTERN })
     ).toBeVisible();
@@ -192,7 +178,6 @@ describe("createField payload", () => {
     const optionInputs = screen.getAllByPlaceholderText(OPTION_PLACEHOLDER);
     await userEvent.type(optionInputs[0], "Alpha");
     await userEvent.type(optionInputs[1], "Beta");
-    // A third, left-blank option must be filtered out of both arrays.
     await userEvent.click(
       screen.getByRole("button", { name: "Add an option" })
     );

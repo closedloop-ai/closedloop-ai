@@ -114,7 +114,6 @@ async function startBoot() {
     exitRequested.resolve(Number(code));
     return undefined as never;
   });
-  // Each import represents a fresh utility process, with its own dispatcher state.
   vi.resetModules();
   await import("../src/main/database/db-host/db-host-worker.js");
   let forks = 0;
@@ -129,7 +128,6 @@ async function startBoot() {
         options,
         log: vi.fn(),
         getPackScanCoordinator: () => null,
-        getCatalogCoordinator: () => null,
         fork: () => {
           forks++;
           const first = forks === 1;

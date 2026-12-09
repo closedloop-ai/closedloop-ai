@@ -1,20 +1,3 @@
-/**
- * ISS-4976 (@tamsinb review): regression cover for the invocation-outbox
- * READY-PARTS read and its quarantine.
- *
- * The module had no test at all, which is how it kept a single-scalar version
- * check (`protocolVersion !== AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION`)
- * after the producer started declaring v2 on telemetry-carrying parts. Every one
- * of those parts parsed as `null` on the way back out of the local outbox and
- * was dead-lettered as `invalid_persisted_payload` — a generation lost on the
- * machine that captured it, before the wire, with no peer and no version skew
- * involved.
- *
- * These tests pin BOTH directions, because a loader that accepts everything is
- * as wrong as one that accepts one version: a part this build can produce must
- * survive the round trip, and a version this build cannot interpret must still
- * be quarantined.
- */
 import assert from "node:assert/strict";
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,
@@ -31,7 +14,6 @@ import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 
 const SOURCE_KEY = "agent_sessions:target-1";
 const NOW = "2026-08-03T18:00:00.000Z";
-/** One past every version this build knows — the "a FUTURE build wrote it" row. */
 const UNSUPPORTED_VERSION =
   Math.max(...AGENT_COMPONENT_INVOCATION_SYNC_SUPPORTED_PROTOCOL_VERSIONS) + 1;
 
@@ -45,7 +27,6 @@ type OutboxRow = {
   permanentAttemptCount?: number | null;
   laneStalledSince?: string | null;
   deadLetterRecoveryCount?: number | null;
-  /** ISS-5973: the ordering key the fairness reservation is measured against. */
   createdAt?: string;
 };
 
@@ -57,8 +38,6 @@ type DeadLetterUpdate = {
 
 describe("invocation sync outbox ready-parts read", () => {
   it("returns a telemetry-carrying part instead of dead-lettering it", async () => {
-    // The exact row the producer writes once any item carries telemetry. Before
-    // the fix this row never left the machine.
     const harness = outboxHarness([
       outboxRow(
         0,
@@ -82,8 +61,6 @@ describe("invocation sync outbox ready-parts read", () => {
   });
 
   it("returns a telemetry-free part alongside a telemetry-carrying one", async () => {
-    // A drain mixes both versions, because the version is chosen PER PART from
-    // its own items. Neither may cost the other its place in the batch.
     const harness = outboxHarness([
       outboxRow(0, part(AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION)),
       outboxRow(
@@ -156,9 +133,6 @@ describe("invocation sync outbox ready-parts read", () => {
   });
 
   it("still quarantines a version this build cannot interpret", async () => {
-    // The quarantine exists for a reason: a row a FUTURE build wrote in a shape
-    // this one does not understand must not be shipped as if it were understood,
-    // and must not spin forever either.
     const harness = outboxHarness([outboxRow(0, part(UNSUPPORTED_VERSION))]);
 
     const entries = await loadReadyInvocationSyncOutboxParts(
@@ -217,7 +191,6 @@ describe("invocation sync outbox ready-parts read", () => {
       entries.map((entry) => entry.part.partIndex),
       [0, 2]
     );
-    // One batched write for the whole invalid set, never one per row.
     assert.equal(harness.deadLetters.length, 1);
     assert.deepEqual(harness.deadLetters[0].partIndexes, [1]);
   });
@@ -279,18 +252,12 @@ function outboxRow(partIndex: number, payload: unknown): OutboxRow {
   };
 }
 
-/**
- * A stand-in for the reader/writer split the loader depends on: `read` serves
- * the pending rows, `write` captures the batched quarantine `updateMany` so a
- * test can assert exactly which rows were dead-lettered and under what error.
- */
 function outboxHarness(rows: OutboxRow[]): {
   prisma: Pick<DesktopPrisma, "read" | "write">;
   deadLetters: DeadLetterUpdate[];
 } {
   const deadLetters: DeadLetterUpdate[] = [];
   const client = {
-    // Live-parent eligibility is exercised against SQLite in the orphan suite.
     $queryRawUnsafe: () =>
       Promise.resolve(
         rows.map(({ externalSessionId }) => ({ externalSessionId }))
@@ -319,26 +286,11 @@ function outboxHarness(rows: OutboxRow[]): {
   return { prisma, deadLetters };
 }
 
-/**
- * ISS-5973: the drain must reserve part of every tick for never-attempted rows.
- *
- * The fixture carries the STALLING condition measured on the live install, not a
- * healthy queue: more ready rows than one tick's budget, where the OLDEST rows are
- * all rows that have already been attempted many times and keep failing, and the
- * never-attempted rows are strictly younger.
- *
- * Under the plain `ORDER BY created_at ASC, part_index ASC LIMIT 10` this read
- * used before ISS-5973, every tick returned the same ten already-attempted rows
- * and the younger ones were never selected — which is exactly what the live data
- * showed: 71 rows sat at `attempt_count = 0` for days at ranks 15-85, while the
- * ten rows the drain kept picking carried attempt counts of 4 to 61.
- */
 describe("ISS-5973 ready-parts fairness", () => {
   const LIMIT = 10;
   const OLD_CREATED_AT = "2026-08-09T23:56:23.000Z";
   const NEW_CREATED_AT = "2026-08-11T01:02:39.000Z";
 
-  /** A poisoned cluster that fills the whole window, plus younger fresh work. */
   function starvedQueue(): OutboxRow[] {
     const rows: OutboxRow[] = [];
     for (let index = 0; index < LIMIT + 2; index += 1) {
@@ -382,8 +334,6 @@ describe("ISS-5973 ready-parts fairness", () => {
       fresh.length > 0,
       "a never-attempted row was never selected — the older retrying cluster holds the whole window, which is the ISS-5973 stall"
     );
-    // The retrying rows must keep their share too: starving THEM would stop them
-    // ever reaching the terminal state invariant 5 requires.
     assert.ok(
       entries.some((entry) => entry.attemptCount > 0),
       "the retrying rows lost their share of the window"
@@ -391,8 +341,6 @@ describe("ISS-5973 ready-parts fairness", () => {
   });
 
   it("returns each row at most once when the two reads overlap", async () => {
-    // Every row is never-attempted here, so the FIFO half and the fairness half
-    // select the SAME rows. Without dedupe the tick would send parts twice.
     const rows: OutboxRow[] = [];
     for (let index = 0; index < LIMIT; index += 1) {
       rows.push({
@@ -438,13 +386,6 @@ describe("ISS-5973 ready-parts fairness", () => {
   });
 
   it("fills the whole window from the FIFO head when nothing is never-attempted", async () => {
-    // The ORDINARY steady state once a backlog has been worked through once:
-    // every ready row carries `attempt_count > 0`, so the fairness half selects
-    // nothing at all. The reservation is a floor on fairness, not a ceiling on
-    // throughput — an unspent reservation has to go back to the FIFO half, or a
-    // budget of ten quietly becomes a budget of five and a handful of
-    // permanently-ready transient failures hold every later row out of the
-    // window indefinitely.
     const rows: OutboxRow[] = [];
     for (let index = 0; index < LIMIT + 5; index += 1) {
       rows.push({
@@ -473,15 +414,6 @@ describe("ISS-5973 ready-parts fairness", () => {
   });
 });
 
-/**
- * A harness whose `findMany` actually HONOURS `where.attemptCount`, `orderBy`,
- * and `take`.
- *
- * The older {@link outboxHarness} returns its rows verbatim and ignores the
- * query, which is fine for the parse/quarantine cases it was written for but
- * cannot express selection at all — under it a starved queue and a healthy one
- * are indistinguishable, so a fairness test would pass without the fix.
- */
 function queryingOutboxHarness(rows: OutboxRow[]): {
   prisma: Pick<DesktopPrisma, "read" | "write">;
   deadLetters: DeadLetterUpdate[];

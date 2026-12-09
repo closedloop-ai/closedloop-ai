@@ -54,13 +54,6 @@ export function normalizePreviewSchemaName(raw: string): string {
   return `${prefix}${trimmed}_${hash}`;
 }
 
-/**
- * Formats a schema name for use in a PostgreSQL `search_path` (e.g.
- * `options: -c search_path=<formatSearchPath(schema)>`). Quotes the identifier
- * when it contains non-identifier characters or a leading digit, escaping any
- * embedded double quotes. Canonical home for the helper shared by the runtime
- * Prisma client (`index.ts`) and the seed script.
- */
 export function formatSearchPath(schema: string): string {
   const escaped = schema.replace(/"/g, '""');
   const needsQuotes =

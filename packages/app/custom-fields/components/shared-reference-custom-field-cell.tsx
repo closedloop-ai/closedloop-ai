@@ -8,7 +8,7 @@ import type {
 } from "@repo/api/src/types/custom-field";
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
 import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import { CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/custom-field-feature-flags";
 import { InlineReferenceCell } from "@repo/design-system/components/ui/inline-reference-cell";
 import { TableReferenceListCell } from "@repo/design-system/components/ui/table-cell-list-primitives";
 import { useRef, useState } from "react";
@@ -22,12 +22,12 @@ import type { CustomFieldTableValue } from "./custom-field-table-cell";
 /**
  * PRD-722 (ISS-9349, ISS-12642): the REFERENCE and REFERENCE_MULTI
  * custom-field grid cells, rendered by the reference champion instead of the
- * hand-rolled popover in `custom-field-reference-table-cell.tsx`.
+ * hand-rolled popover it replaced (retired with `gridview-adoption`,
+ * ISS-14491 AC-8).
  *
- * Reached only through `CustomFieldTableCell`'s `gridview-adoption` gate. The
- * search (load on open, debounce, failure and retry, which targets the field
- * may hold, never the owning row) is the one `useCustomFieldReferenceSearch`
- * the legacy editor also reads. What changes is the commit: `onValueChange`
+ * Reached through `CustomFieldTableCell`'s REFERENCE branch. The search (load
+ * on open, debounce, failure and retry, which targets the field may hold,
+ * never the owning row) is `useCustomFieldReferenceSearch`. What changes is the commit: `onValueChange`
  * returns the host's mutation promise, and a refusal puts the confirmed
  * targets back on screen through the champion's ledger instead of being
  * swallowed while the picked target stays.
@@ -64,9 +64,7 @@ export function SharedReferenceCustomFieldCell({
     ownerEntityId,
     value,
   });
-  // Every target the list has offered while this cell lived, so an optimistic
-  // pick (one still queued behind an earlier write, too) is named by what the
-  // user saw before the host's refetch carries it, whatever the list shows now.
+
   const offeredRef = useRef<Map<string, CustomFieldReferenceTarget>>(new Map());
   rememberOffered(offeredRef.current, search.matchingOptions);
   const multiple = field.fieldType === CustomFieldType.ReferenceMulti;
@@ -140,7 +138,6 @@ export function SharedReferenceCustomFieldCell({
   );
 }
 
-/** Offered targets kept per cell; the oldest go first past this many. */
 const OFFERED_TARGET_LIMIT = 500;
 
 function rememberOffered(

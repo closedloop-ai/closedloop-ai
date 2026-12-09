@@ -10,9 +10,7 @@ import { assertTrustedIpcSender } from "./ipc-trusted-sender.js";
 
 export type { CliBinaryTool } from "../../shared/cli-binary-tools.js";
 
-/** The stored binary-path override map — mirrors settings-store's `BinaryPaths`. */
 type BinaryPathMap = BinaryPaths;
-/** A binary-path override patch (null clears an override). */
 export type BinaryPathPatch = Partial<Record<CliBinaryTool, string | null>>;
 
 type IpcMainLike = {
@@ -23,7 +21,6 @@ type IpcMainLike = {
 };
 
 type BinaryPathsIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
   getBinaryPaths: () => BinaryPathMap;
   applyBinaryPathPatch: (patch: BinaryPathPatch) => BinaryPathMap;
@@ -38,8 +35,6 @@ export function registerBinaryPathsIpcHandlers(
   );
   ipcMainLike.handle(BinaryPathsIpcChannel.PatchBinaryPaths, (event, patch) => {
     assertTrustedIpcSender(deps.isTrustedSender, event);
-    // `patch` is renderer-supplied; applyBinaryPathPatch canonicalizes and
-    // validates each path (realpath + executable check) before persisting.
     return stripLegacyCliBinaryPaths(
       deps.applyBinaryPathPatch(patch as BinaryPathPatch)
     );

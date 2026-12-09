@@ -10,10 +10,11 @@ const meta = {
   args: {
     label: "Test PRD",
     sourceElement: globalThis.document.body,
-    x: 16,
-    y: 16,
+    x: 40,
+    y: 40,
   },
   argTypes: {
+    count: { control: { type: "number", min: 0 } },
     label: { control: "text" },
     sourceElement: { control: false },
     x: { control: false },
@@ -33,6 +34,18 @@ export const Default: Story = {
       chip.querySelectorAll("[data-drag-preview-title]")
     ).toHaveLength(1);
     await expect(chip.style.width).toBe("max-content");
+    await expect(chip.style.maxWidth).toContain("var(--container-sm)");
+  },
+};
+
+export const Count: Story = {
+  args: { count: 3 },
+  play: async ({ canvas }) => {
+    const chip = canvas.getByTestId("drag-preview-chip");
+    await expect(chip).toHaveTextContent("Test PRD");
+    await expect(
+      chip.querySelector("[data-drag-preview-count]")
+    ).toHaveTextContent("3");
     await expect(chip.style.maxWidth).toContain("var(--container-sm)");
   },
 };

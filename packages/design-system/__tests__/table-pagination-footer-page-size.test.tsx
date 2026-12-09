@@ -2,16 +2,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { TablePaginationFooter } from "../components/ui/table-pagination-footer";
 
-/**
- * ISS-9692 — the footer renders the rows-per-page control ONLY when a caller
- * wires both halves of it.
- *
- * That contract is what a surface uses to withhold the control while a gate is
- * closed: desktop Sessions has never shown one, so its closed-by-default gate is
- * expressed by supplying no `onPageSizeChange`. Asserted here, on the component
- * that owns the rule, because the desktop host's own harness never renders a
- * footer — an absence assertion there would pass for the wrong reason.
- */
 const ROWS_PER_PAGE_LABEL = "Rows per page";
 
 function renderFooter(
@@ -39,8 +29,6 @@ describe("TablePaginationFooter rows-per-page control", () => {
     renderFooter({ pageSize: 25 });
 
     expect(screen.queryByLabelText(ROWS_PER_PAGE_LABEL)).toBeNull();
-    // The readout beside it still renders, so the absence above is the control
-    // being withheld and not the footer failing to mount at all.
     expect(screen.getByRole("status")).toBeDefined();
   });
 

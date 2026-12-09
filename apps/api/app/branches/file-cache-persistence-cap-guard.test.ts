@@ -2,14 +2,6 @@ import type * as GitHubModule from "@repo/github";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NARROWEST_BRANCH_FILE_CHANGE_READ_BOUND } from "./branch-file-change-read-bounds";
 
-/**
- * The mismatch ISS-8480 guards cannot be staged from data — the persistence
- * cap's only argument is a compile-time constant — so it is staged the one way
- * it can actually occur: a provider compare limit raised past what the bounded
- * Branch reads load. Derived from the bound so it stays a mismatch if the bound
- * moves; the bound's own value is pinned against an independent literal in
- * `branch-file-change-read-bounds.test.ts`.
- */
 const OVER_BOUND_PROVIDER_LIMIT = NARROWEST_BRANCH_FILE_CHANGE_READ_BOUND + 1;
 
 const BRANCH_ARTIFACT_ID = "branch-artifact-1";
@@ -138,13 +130,6 @@ describe("branch file-change persistence cap guard", () => {
     expect(mockTx.branchFileChange.createMany).not.toHaveBeenCalled();
   });
 
-  // The refusal must land before `startBranchSync`. Nothing in the refresh
-  // settles a branch on a throw, so a token acquired first is held for the whole
-  // BRANCH_VIEW_IN_FLIGHT_STALE_MS lease with no terminal state ever written.
-  // `branchDetail.updateMany` is the only write in that acquisition — and the
-  // only write `markCacheRefreshFailed` would use to settle it — so zero calls
-  // pins both halves: no token taken, and no `Failed` stamped over a real
-  // cache's status for a build-time misconfiguration.
   it("refuses before acquiring the sync token, leaving no branch in flight", async () => {
     mockRefreshDependencies(OVER_BOUND_PROVIDER_LIMIT);
 

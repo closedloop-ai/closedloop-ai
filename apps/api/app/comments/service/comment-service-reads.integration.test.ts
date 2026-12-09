@@ -1,9 +1,3 @@
-/**
- * ISS-11212 (PLN-2121 Step 3): the unified reads and the internal reanchor
- * command against a real database: one thread by id, the list's surface and
- * status filters, an artifact type no source serves, and stored anchors the
- * DTO cannot or need not read.
- */
 import {
   CommentSurface,
   CommentTargetType,
@@ -36,10 +30,6 @@ import {
   it,
   vi,
 } from "vitest";
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -277,7 +267,6 @@ describeIfDb("comment service: reads and reanchor", () => {
   });
 
   it("answers artifact_type_not_supported for an artifact no source serves", async () => {
-    // Documents resolve since PLN-2187 T-2.6; a Deployment carries no comments.
     const deployment = await withDb((db) =>
       db.artifact.create({
         data: {
@@ -362,7 +351,6 @@ describeIfDb("comment service: reads and reanchor", () => {
   });
 });
 
-/** PLN-2162 M1: what a client reads off the list, across two orgs. */
 describeIfDb("comment service: the list's client contract", () => {
   let orgA: CommentTestOrg;
   let orgB: CommentTestOrg;
@@ -387,7 +375,6 @@ describeIfDb("comment service: the list's client contract", () => {
     return result.value;
   }
 
-  /** The route serializes the service's value as JSON. */
   function overTheWire<T>(value: T): unknown {
     return JSON.parse(JSON.stringify(value));
   }

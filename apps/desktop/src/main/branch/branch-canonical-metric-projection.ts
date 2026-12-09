@@ -19,6 +19,7 @@ import {
 import {
   type ActivitySpendEvent,
   attributeBranchSessionActivity,
+  microCentsToUsd,
 } from "@repo/lib/branches/activity-attribution";
 import type { BranchMetricCostFacts } from "@repo/lib/branches/branch-cost-facts";
 import {
@@ -52,7 +53,6 @@ import { canonicalLastActiveEvidenceFromRows } from "./branch-last-active-projec
 import { groupBranchLifecycleEventsBySession } from "./branch-lifecycle-event-grouping.js";
 import { desktopPublicationLocEvidence } from "./branch-publication-loc-projection.js";
 
-/** Build the Desktop list bundle from persisted full-corpus rows. */
 export function projectDesktopCanonicalMetrics(
   items: readonly BranchRow[],
   linkRows: readonly BranchLinkRow[],
@@ -64,42 +64,12 @@ export function projectDesktopCanonicalMetrics(
   phaseEvidence: {
     activitySegmentRows: readonly BranchActivitySegmentRow[];
     lifecycleEventRows: readonly BranchLifecycleEventRow[];
-    coverageReasons?: readonly BranchPhaseAttributionCompletenessReason[];
   } = { activitySegmentRows: [], lifecycleEventRows: [] },
-  /**
-   * False when the caller's rows survived a NON-authoritative default-branch
-   * eligibility snapshot, so an empty cohort means "could not qualify" rather
-   * than "none qualify" — see `BranchDefaultEligibilitySnapshot.authoritative`.
-   */
   cohortCoverageComplete = true,
-  /**
-   * False when the eligibility snapshot could not decide the PR cohort — see
-   * `BranchDefaultEligibilitySnapshot.pullRequestCoverageComplete`.
-   */
   pullRequestCoverageComplete = true,
   denominatorItems: readonly BranchRow[] = items,
   denominatorLinkRows: readonly BranchLinkRow[] = linkRows,
-  denominatorCoverageComplete = true,
-  /**
-   * ISS-9956 — the cohort's TOTAL ESTIMATED COST, passed in rather than folded
-   * here.
-   *
-   * The caller already computed it as `totalSpendUsd`: `sumStoredBranchCost`
-   * over the analytics token rows, narrowed to the analytics session set and
-   * filtered to the request's event window when one is active
-   * (`branch-analytics-builder.ts`). Folding `eventRows` again here would be a
-   * second derivation of the same money that could drift from the figure the
-   * analytics card publishes.
-   *
-   * `undefined` means the caller had no total to give, never zero —
-   * `sumStoredBranchCost` returns `null` when NOTHING in the set carries a
-   * captured cost, which must withhold the ratio rather than divide by zero.
-   */
   canonicalEstimatedCostUsd?: number,
-  /**
-   * ISS-12361: the cohort's AI spend per window, folded in SQL. When present it
-   * replaces the contribution-based spend fold and the session cap that fed it.
-   */
   aiSpendFacts?: BranchMetricCostFacts
 ) {
   const cohort = filterCanonicalDesktopCohort(items, request);
@@ -185,16 +155,6 @@ export function projectDesktopCanonicalMetrics(
           metricCollection.completeness.state ===
           BranchAssociatedPullRequestCompletenessState.Complete
       ),
-    // ISS-9959, the desktop half of the same fix. This twin ANDs three terms and
-    // they do not place the same way, so each contributes its own gap rather than
-    // collapsing into one cohort-wide false.
-    //
-    // Only a shortfall that actually hides a decided pull request is a gap: an
-    // ambiguity among pull requests this twin DID read hides no merge and no
-    // unmerged close, so it contributes nothing. One that does hide a decision
-    // carries NO instant, because a branch's canonical activity cannot bound a
-    // decision nobody observed; neither does the cohort-wide eligibility
-    // shortfall, which belongs to no branch at all.
     pullRequestCoverageGaps: [
       ...(pullRequestCoverageComplete ? [] : [{ occurredAt: null }]),
       ...projections.flatMap(({ rows, metricCollection }) => {
@@ -223,7 +183,6 @@ export function projectDesktopCanonicalMetrics(
     locPerDollarCostContributions: denominatorCostContributions,
     locPerDollarQualifyingSessionIds: denominatorSessionIds,
     locPerDollarCostCoverageComplete:
-      denominatorCoverageComplete &&
       denominatorPhaseByBranch.size === denominatorItems.length &&
       [...denominatorPhaseByBranch.values()].every(
         (attribution) =>
@@ -253,27 +212,6 @@ function completeCostBranchIds(
   );
 }
 
-/** Narrow an exact analytics cohort without the List selector's fail-open default. */
-export function selectExactBranchCohort(
-  items: readonly BranchRow[],
-  branchIds: readonly string[]
-): BranchRow[] {
-  const requestedIds = new Set(
-    branchIds.filter((branchId) => branchId.length > 0)
-  );
-  return requestedIds.size === 0
-    ? []
-    : items.filter((item) => requestedIds.has(item.id));
-}
-
-/**
- * Apply the shared non-date List scope without changing metric event windows.
- *
- * The free-text arm covers branch name and repo only. The cloud's third arm
- * (`pr.title`, `apps/api/app/branches/branch-candidate-read.ts`) has no desktop
- * counterpart: ISS-12719 dropped `pull_requests.title`, so `BranchRow.prTitle`
- * is null on every desktop row.
- */
 export function filterCanonicalDesktopCohort(
   items: readonly BranchRow[],
   request: SharedBranchesQuery
@@ -309,7 +247,6 @@ function desktopPhaseAttributionByBranch(
   phaseEvidence: {
     activitySegmentRows: readonly BranchActivitySegmentRow[];
     lifecycleEventRows: readonly BranchLifecycleEventRow[];
-    coverageReasons?: readonly BranchPhaseAttributionCompletenessReason[];
   }
 ): Map<string, BranchPhaseAttributionResult> {
   const spendEvents = groupSpendEvents(eventRows);
@@ -327,7 +264,7 @@ function desktopPhaseAttributionByBranch(
     const associated = projectDesktopBranchAssociatedPullRequests(
       pullRequestsByBranch.get(key) ?? []
     );
-    const coverageReasons = new Set(phaseEvidence.coverageReasons ?? []);
+    const coverageReasons = new Set<BranchPhaseAttributionCompletenessReason>();
     if (sessionIds.some((sessionId) => !branchCountBySession.has(sessionId))) {
       coverageReasons.add(PhaseCompletenessReason.CoverageCapped);
     }
@@ -371,7 +308,12 @@ function desktopPhaseAttributionByBranch(
   return result;
 }
 
-function desktopCostSourceEventId(row: BranchUsageTokenRow): string {
+function desktopCostSourceEventId(
+  row: BranchUsageTokenRow
+): string | undefined {
+  if (row.sourceIdentityWithheld) {
+    return;
+  }
   if (row.eventFingerprint) {
     return `event:${row.eventFingerprint}`;
   }
@@ -381,7 +323,7 @@ function desktopCostSourceEventId(row: BranchUsageTokenRow): string {
   return `aggregate:${row.sessionId}:${row.model}`;
 }
 
-function groupSpendEvents(rows: readonly BranchUsageTokenRow[]): {
+export function groupSpendEvents(rows: readonly BranchUsageTokenRow[]): {
   bySession: Map<string, ActivitySpendEvent[]>;
   malformedSessionIds: Set<string>;
 } {
@@ -394,10 +336,14 @@ function groupSpendEvents(rows: readonly BranchUsageTokenRow[]): {
       continue;
     }
     const events = bySession.get(row.sessionId) ?? [];
+    const sourceId = desktopCostSourceEventId(row);
     events.push({
-      sourceId: desktopCostSourceEventId(row),
+      ...(sourceId === undefined ? {} : { sourceId }),
       tMs: occurredAtMs,
-      costUsd: row.costUsdEstimated,
+      costUsd:
+        row.costMicroCents === undefined
+          ? row.costUsdEstimated
+          : microCentsToUsd(row.costMicroCents),
       positiveCostSignal: row.positiveCostSignal,
       inputTokens: row.inputTokens,
       outputTokens: row.outputTokens,
@@ -445,7 +391,6 @@ function branchKey(repoFullName: string | null, branchName: string): string {
   return `${repoFullName ?? ""}\u0000${branchName}`;
 }
 
-/** Attach detail formulas while preserving unavailable push-anchor semantics. */
 export function attachDesktopCanonicalDetailMetrics(
   detail: Pick<
     BranchPageDetail,
@@ -486,8 +431,6 @@ export function attachDesktopCanonicalDetailMetrics(
       )
     : undefined;
   detail.canonicalMetrics = calculateBranchDetailMetrics({
-    // ISS-6949: read off the same object the metrics are written onto, so a
-    // caller cannot pair one branch's metrics with another's cost.
     attributedCostUsd: resolveAttributedBranchCost(detail),
     selectedPrAdditions: selectedLoc?.linesAdded ?? null,
     selectedPrDeletions: selectedLoc?.linesRemoved ?? null,

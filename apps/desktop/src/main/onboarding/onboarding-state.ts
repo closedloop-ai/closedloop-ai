@@ -1,11 +1,5 @@
 import type { DesktopSettings } from "../../shared/contracts.js";
 
-/**
- * Onboarding state shapes shared between the main-process `DesktopApplication`
- * (which owns the live managed-provisioning state machine) and the onboarding
- * IPC surface (`onboarding-ipc.ts`) that reports it to the renderer. Kept in a
- * dependency-free module so both can import them without a cycle.
- */
 export type ManagedOnboardingStatus =
   | "idle"
   | "awaiting-origin-confirmation"
@@ -22,7 +16,6 @@ export type ManagedOnboardingState = {
   >;
 };
 
-/** The `desktop:get-onboarding-state` / `desktop:complete-onboarding` payload. */
 export type DesktopOnboardingState = {
   completed: boolean;
   settings: DesktopSettings;

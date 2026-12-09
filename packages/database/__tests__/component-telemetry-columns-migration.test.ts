@@ -2,14 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// FEA-3981 (PLN-1488) Slice A: per-migration DDL contract guard for the
-// additive per-component telemetry columns on agent_component_invocations (the
-// per-INVOCATION grain, so a multi-model subagent is representable as distinct
-// rows — see the migration header). This is a per-migration migration.sql DDL
-// guard (allowed): it asserts the specific migration's ADD COLUMN statements are
-// additive — nullable, no default — so legacy rows stay NULL ("not computed").
-// It does NOT read the whole schema.prisma.
-
 const MIGRATION_DIR = "20260724010100_fea3981_component_telemetry_columns";
 const MIGRATION_SQL = readFileSync(
   join(
@@ -25,7 +17,6 @@ const MIGRATION_SQL = readFileSync(
 
 const INVOCATION_TABLE = "agent_component_invocations";
 
-// column name -> expected Postgres type in the ADD COLUMN statement.
 const EXPECTED_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["model", "TEXT"],
   ["input_tokens", "BIGINT"],
@@ -68,7 +59,6 @@ describe(`${MIGRATION_DIR} DDL contract`, () => {
       const column = parsed.find((entry) => entry.name === columnName);
       expect(column, `expected ADD COLUMN for ${columnName}`).toBeDefined();
       expect(column?.type).toBe(columnType);
-      // Additive contract: no NOT NULL, no DEFAULT — legacy rows stay NULL.
       expect(column?.qualifiers.toUpperCase()).not.toContain("NOT NULL");
       expect(column?.qualifiers.toUpperCase()).not.toContain("DEFAULT");
     }

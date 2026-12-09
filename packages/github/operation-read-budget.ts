@@ -1,6 +1,5 @@
 import { boundedFetch } from "./bounded-fetch";
 
-/** A content-read budget belongs to one operation, never a cached Octokit. */
 export type GitHubOperationReadBudget = {
   fetch: typeof fetch;
   exhausted: () => boolean;
@@ -10,7 +9,6 @@ export type GitHubOperationReadBudget = {
   dispose: () => void;
 };
 
-/** Share the physical fetch ceiling and cancellation deadline across REST and GraphQL. */
 export function createGitHubOperationReadBudget(input: {
   maxRequests: number;
   maxDurationMs: number;
@@ -38,7 +36,6 @@ export function createGitHubOperationReadBudget(input: {
       controller.signal.aborted || requestsUsed >= requestCeiling,
     requestsUsed: () => requestsUsed,
     requestsRemaining: () => Math.max(0, requestCeiling - requestsUsed),
-    // Phase limits are sequential: nested discovery cannot consume verification's reserve.
     withRequestLimit: async (limit, read) => {
       const previousCeiling = requestCeiling;
       requestCeiling = Math.min(previousCeiling, requestsUsed + limit);

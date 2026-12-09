@@ -4,12 +4,12 @@ import type userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { vi } from "vitest";
 import { type ArtifactStatus, genericArtifacts } from "../../../fixtures";
+import { AddArtifactDialog } from "../../add-artifact-dialog";
 import type {
   ArtifactCreationConfig,
   ArtifactCreationSubmissionOptions,
   ArtifactCreationValues,
 } from "../../artifact-creation";
-import { AddArtifactDialog } from "../../artifact-creation-dialog";
 import { FIND_TIMEOUT } from "./flow-timeouts";
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -23,10 +23,6 @@ type CreateSpy = ReturnType<
   >
 >;
 
-/**
- * Parent that owns `open` the way the list shell does, so a test can close and
- * reopen the same dialog instance and observe which state survived.
- */
 export function CreationHarness({
   config,
   customFields = [],
@@ -62,7 +58,6 @@ export function CreationHarness({
   );
 }
 
-/** Opens a creation chip picker and toggles one option; leaves it open. */
 export async function pickOption(user: User, trigger: string, option: string) {
   await user.click(screen.getByRole("button", { name: trigger }));
   const list = await screen.findByRole("listbox", {}, FIND_TIMEOUT);

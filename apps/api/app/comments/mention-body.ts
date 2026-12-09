@@ -1,37 +1,22 @@
+import type { MentionRange } from "@repo/api/src/types/comment-mention-range";
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
+import {
+  locateMentionTokens,
+  type MentionMatchUser,
+  mentionMatchDisplayName,
+} from "@repo/collaboration/shared/mention-matching";
 import type { Prisma } from "@repo/database";
+import { log } from "@repo/observability/log";
 import { z } from "zod";
 
-/**
- * Pure @-mention body helpers (FEA-3490): native comment bodies, plus the
- * stored `LIVEBLOCKS_V1` bodies read by PLN-2187 T-2.1.
- *
- * These functions carry no DB access — they only shape/read a stored body doc. They live here, apart from the full `service.ts` module, so their
- * package-local unit tests and the `trace-comments` service can import them
- * without pulling in `service.ts`'s `@repo/database`/`@repo/collaboration`
- * dependencies (root AGENTS.md: package-local pure-helper tests belong against a
- * lightweight module). `Prisma.InputJsonObject` is a type-only import.
- */
-
-/**
- * Minimal ProseMirror-style doc for a plain-text native comment body. Native
- * comment rows set `plainText` directly rather than relying on
- * `extractPlainText`, which only understands the Liveblocks CommentBody
- * format.
- *
- * `mentions` (FEA-3490) is an optional, org-scoped list of @-mentioned user IDs
- * persisted alongside the text as a sibling doc key. It is additive: callers
- * that omit it store exactly the previous shape, and readers treat a missing key
- * as no mentions. Callers are responsible for filtering the list to the caller's
- * organization before passing it here.
- */
 export function textBody(
   text: string,
-  mentions?: readonly string[]
+  mentions?: readonly string[],
+  ranges?: readonly MentionRange[]
 ): Prisma.InputJsonObject {
   const paragraph = {
     type: "paragraph",
-    content: text ? [{ type: "text", text }] : [],
+    content: paragraphContent(text, ranges ?? []),
   } satisfies Prisma.InputJsonObject;
 
   return {
@@ -41,11 +26,6 @@ export function textBody(
   } satisfies Prisma.InputJsonObject;
 }
 
-/**
- * Reads the org-scoped @-mention user-ID list persisted on a native comment
- * body doc by {@link textBody} (FEA-3490). Returns an empty array when the body
- * is not the expected shape or carries no mentions.
- */
 export function extractBodyMentions(body: unknown): string[] {
   if (!(body && typeof body === "object")) {
     return [];
@@ -59,7 +39,6 @@ export function extractBodyMentions(body: unknown): string[] {
   );
 }
 
-/** The user ids a stored comment body mentions, read per its `bodyFormat`. */
 export function extractCommentMentions(
   body: unknown,
   bodyFormat: CommentBodyFormat
@@ -69,11 +48,6 @@ export function extractCommentMentions(
     : extractBodyMentions(body);
 }
 
-/**
- * PLN-2187 T-2.1: the user ids a stored `LIVEBLOCKS_V1` body mentions, in
- * order and once each. A group mention names no user, and a body or element
- * of another shape is skipped rather than failing the read.
- */
 export function extractLiveblocksBodyMentions(body: unknown): string[] {
   const parsed = liveblocksBodyBlocksSchema.safeParse(body);
   if (!parsed.success) {
@@ -108,4 +82,230 @@ const liveblocksMentionSchema = z.object({
   type: z.literal("mention"),
   id: z.string().min(1),
   kind: z.string().optional(),
+});
+
+function plainParagraphContent(text: string): Prisma.InputJsonObject[] {
+  return text ? [{ type: "text", text }] : [];
+}
+
+function paragraphContent(
+  text: string,
+  ranges: readonly MentionRange[]
+): Prisma.InputJsonObject[] {
+  const content: Prisma.InputJsonObject[] = [];
+  let textStart = 0;
+  for (const { userId, start, end } of ranges) {
+    content.push(...plainParagraphContent(text.slice(textStart, start)), {
+      type: "mention",
+      attrs: { id: userId, label: text.slice(start + 1, end) },
+    });
+    textStart = end;
+  }
+  content.push(...plainParagraphContent(text.slice(textStart)));
+  return content;
+}
+
+export const MentionRangeDropReason = {
+  OutOfBounds: "out_of_bounds",
+  NoAt: "no_at",
+  Overlap: "overlap",
+  ForeignId: "foreign_id",
+} as const;
+export type MentionRangeDropReason =
+  (typeof MentionRangeDropReason)[keyof typeof MentionRangeDropReason];
+
+export const MENTION_RANGES_DROPPED_LOG_EVENT =
+  "comments.mention_ranges_dropped";
+
+export type MentionRangeMember = MentionMatchUser & { id: string };
+
+export function resolveMentionRanges(input: {
+  body: string;
+  mentions: readonly string[];
+  ranges: readonly MentionRange[] | undefined;
+  members: readonly MentionRangeMember[];
+  logContext?: Readonly<Record<string, string>>;
+}): MentionRange[] {
+  return input.ranges === undefined
+    ? deriveMentionRanges(input.body, input.mentions, input.members)
+    : keepClientMentionRanges(input, input.ranges);
+}
+
+function deriveMentionRanges(
+  body: string,
+  mentions: readonly string[],
+  members: readonly MentionRangeMember[]
+): MentionRange[] {
+  const mentioned = new Set(mentions);
+  const candidates = members
+    .filter((member) => mentioned.has(member.id))
+    .map((member) => ({
+      userId: member.id,
+      texts: [mentionMatchDisplayName(member), member.email],
+    }));
+  const ranges: MentionRange[] = [];
+  for (const match of locateMentionTokens(body, candidates)) {
+    const [userId, ...others] = match.userIds;
+    if (userId && others.length === 0) {
+      ranges.push({ userId, start: match.start, end: match.end });
+    }
+  }
+  return ranges;
+}
+
+function keepClientMentionRanges(
+  input: {
+    body: string;
+    mentions: readonly string[];
+    logContext?: Readonly<Record<string, string>>;
+  },
+  ranges: readonly MentionRange[]
+): MentionRange[] {
+  const allowed = new Set(input.mentions);
+  const dropped: Record<MentionRangeDropReason, number> = {
+    [MentionRangeDropReason.OutOfBounds]: 0,
+    [MentionRangeDropReason.NoAt]: 0,
+    [MentionRangeDropReason.Overlap]: 0,
+    [MentionRangeDropReason.ForeignId]: 0,
+  };
+  const kept: MentionRange[] = [];
+  const ordered = [...ranges].sort(
+    (a, b) =>
+      a.start - b.start || b.end - a.end || a.userId.localeCompare(b.userId)
+  );
+  for (const range of ordered) {
+    const reason = mentionRangeDropReason(
+      input.body,
+      range,
+      allowed,
+      kept.at(-1)
+    );
+    if (reason) {
+      dropped[reason] += 1;
+    } else {
+      kept.push({ userId: range.userId, start: range.start, end: range.end });
+    }
+  }
+  if (kept.length < ranges.length) {
+    log.warn(MENTION_RANGES_DROPPED_LOG_EVENT, {
+      level: "warn",
+      status: "warn",
+      ...input.logContext,
+      sentCount: ranges.length,
+      keptCount: kept.length,
+      droppedByReason: dropped,
+    });
+  }
+  return kept;
+}
+
+function mentionRangeDropReason(
+  body: string,
+  range: MentionRange,
+  allowed: ReadonlySet<string>,
+  previous: MentionRange | undefined
+): MentionRangeDropReason | null {
+  const inBounds =
+    Number.isInteger(range.start) &&
+    Number.isInteger(range.end) &&
+    range.start >= 0 &&
+    range.end > range.start + 1 &&
+    range.end <= body.length;
+  if (!inBounds) {
+    return MentionRangeDropReason.OutOfBounds;
+  }
+  if (body[range.start] !== "@") {
+    return MentionRangeDropReason.NoAt;
+  }
+  if (previous && range.start < previous.end) {
+    return MentionRangeDropReason.Overlap;
+  }
+  return allowed.has(range.userId) ? null : MentionRangeDropReason.ForeignId;
+}
+
+export type MentionNameSource = {
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+};
+
+export type RenderedMentionBody = {
+  text: string;
+  mentionRanges?: MentionRange[];
+};
+
+export function renderMentionBody(
+  body: unknown,
+  plainText: string | null,
+  members: ReadonlyMap<string, MentionNameSource>
+): RenderedMentionBody {
+  const stored = { text: plainText ?? "" };
+  const doc = richMentionDocSchema.safeParse(body);
+  if (!doc.success) {
+    return stored;
+  }
+  let text = "";
+  const mentionRanges: MentionRange[] = [];
+  for (const node of doc.data.content[0].content) {
+    const rendered = renderRichNode(node, members);
+    if (rendered === null) {
+      return stored;
+    }
+    if (rendered.userId) {
+      const start = text.length;
+      mentionRanges.push({
+        userId: rendered.userId,
+        start,
+        end: start + rendered.text.length,
+      });
+    }
+    text += rendered.text;
+  }
+  return mentionRanges.length > 0 ? { text, mentionRanges } : stored;
+}
+
+function renderRichNode(
+  node: unknown,
+  members: ReadonlyMap<string, MentionNameSource>
+): { text: string; userId?: string } | null {
+  const textNode = richTextNodeSchema.safeParse(node);
+  if (textNode.success) {
+    return { text: textNode.data.text };
+  }
+  const mention = richMentionNodeSchema.safeParse(node);
+  if (mention.success) {
+    const { id, label } = mention.data.attrs;
+    const member = members.get(id);
+    const name = member
+      ? mentionMatchDisplayName({ ...member, email: member.email ?? "" })
+      : "";
+    return { text: `@${name || label}`, userId: id };
+  }
+  const labelOnly = richMentionLabelSchema.safeParse(node);
+  return labelOnly.success ? { text: `@${labelOnly.data.attrs.label}` } : null;
+}
+
+const richMentionDocSchema = z.object({
+  type: z.literal("doc"),
+  content: z.tuple([
+    z.object({
+      type: z.literal("paragraph"),
+      content: z.array(z.unknown()),
+    }),
+  ]),
+});
+
+const richTextNodeSchema = z.object({
+  type: z.literal("text"),
+  text: z.string(),
+});
+
+const richMentionLabelSchema = z.object({
+  type: z.literal("mention"),
+  attrs: z.object({ label: z.string().min(1) }),
+});
+
+const richMentionNodeSchema = z.object({
+  type: z.literal("mention"),
+  attrs: z.object({ id: z.string().min(1), label: z.string().min(1) }),
 });

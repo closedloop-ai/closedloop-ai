@@ -1,18 +1,3 @@
-/**
- * The per-item priority batch behind `POST /documents/batch-update-priority/v2`
- * (ISS-9464).
- *
- * The v1 method's own suite (`__tests__/unit/artifact-bulk-priority-service.test.ts`)
- * drives a fake that evaluates the locked read's bind values, so the org and
- * type predicates are load-bearing there; this one stubs the read and pins what
- * is new: one result per requested id instead of a whole-batch refusal, and a
- * single `updateMany` over the rows that move. That the read is still the
- * canonical lock is pinned by `batch-write-preconditions.test.ts`, which reads
- * the SQL this method sends.
- *
- * Request order is the route's contract, restored by `orderBatchResults` and
- * pinned in that helper's own suite, so it is not asserted here.
- */
 import {
   BATCH_ITEM_APPLIED_STATUS,
   BatchItemFailureCode,
@@ -61,7 +46,6 @@ function makeTx() {
   };
 }
 
-/** The locked read answers in id order, which is never the request order. */
 function lockedRows(rows: Array<{ id: string; priority: Priority | null }>) {
   mocks.queryRaw.mockResolvedValue(
     [...rows].sort((left, right) => left.id.localeCompare(right.id))
@@ -158,7 +142,6 @@ describe("artifactBulkPriorityService.batchUpdatePriorityPerItem", () => {
         expectedPriority: null,
       },
     });
-    // unset -> URGENT is a real transition the feed must be able to state.
     expect(result.changedIds).toEqual([UNSET_GUARDED_ID]);
     expect(result.beforePriorities.get(UNSET_GUARDED_ID)).toBeNull();
   });

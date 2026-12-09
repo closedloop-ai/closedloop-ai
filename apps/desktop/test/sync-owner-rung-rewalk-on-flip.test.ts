@@ -1,20 +1,3 @@
-/**
- * @file sync-owner-rung-rewalk-on-flip.test.ts
- * @description ISS-12552: a running session lane spends the
- * one owner-carrying re-walk a flip to on owes.
- *
- * The lane compares its durable cursor's integrity stamp against the owner
- * rung only when it hydrates, and a running lane hydrates once per identity.
- * A session synced while the attribution policy was off went without its
- * operation evidence and token-event owners, and nothing in it changes when
- * the organization is turned on, so only that re-walk can carry them up.
- *
- * Composed the way `app.ts` composes the lanes, over the real SQLite source
- * and the real controller, with the network the only fake: every request is
- * intercepted at `fetch`. The payload preparer is the in-process one the
- * service falls back to, because the worker entry is a built artifact.
- */
-import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -23,7 +6,7 @@ import { OperationReceiptOutcome } from "@repo/api/src/types/attribution-evidenc
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { ToolResultState } from "@repo/api/src/types/operation-claims";
 import { PARENT_AGENT_EXTERNAL_ID } from "@repo/api/src/types/token-event-agent-owner";
-import { afterEach, beforeEach, test } from "vitest";
+import { afterEach, beforeEach, test, vi } from "vitest";
 import { inProcessAgentSessionPayloadPreparer } from "../src/main/agent-sync/agent-session-payload-preparation.js";
 import type {
   AgentSessionSyncBatch,
@@ -41,20 +24,27 @@ import {
   AGENT_SESSION_SYNC_INTEGRITY_VERSION,
   AGENT_SESSION_SYNC_INTEGRITY_VERSION_WITHOUT_TOKEN_EVENT_OWNER,
 } from "../src/main/database/sync-cursor-state.js";
-import { beginAttributionOwnersRebuild } from "../src/main/parse-policy/attribution-owners-derived.js";
+import { gatewayLog } from "../src/main/logging/gateway-logger.js";
+import {
+  beginAttributionOwnersRebuild,
+  noteParsePolicyFlipForOwners,
+} from "../src/main/parse-policy/attribution-owners-derived.js";
+import { PARSE_POLICY_ATTRIBUTION } from "../src/main/parse-policy/parse-policy.js";
 import { createParsePolicyController } from "../src/main/parse-policy/parse-policy-resolver.js";
 import { openTestDb } from "./agent-db-test-utils.js";
 import { pumpSyncDrainTurn } from "./agent-session-sync-service-fixtures.js";
 import { fakeDesktopSyncLaneDeps } from "./fake-desktop-sync-lane-deps.js";
 import { makePopulatedSession } from "./normalized-session-test-utils.js";
+import { withParsePolicy } from "./support/attribution-parse-policy.js";
 
 const SESSION_ID = "iss12552-owner-rung-rewalk";
+const BOOT_SESSION_ID = "iss14472-synced-before-owners-derived";
 const ORGANIZATION = "org-owner-rung";
 const COMPUTE_TARGET = "owner-rung-target";
 const SUBAGENT_ID = "agent-lane";
 const OPERATION_ID = "clop_01a14224-9b59-77ba-b518-16aaa9880991";
+const BOOT_OPERATION_ID = "clop_019a8c1e-5d2b-7c41-9f3e-2b6d4e8a1c07";
 const SYNC_PATH = "/desktop/agent-sessions/sync";
-/** How many drain turns to pump before declaring the lane wedged. */
 const DRAIN_TURNS = 400;
 
 const originalFetch = globalThis.fetch;
@@ -67,14 +57,13 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   globalThis.fetch = originalFetch;
   await db.close();
   await rm(dir, { recursive: true, force: true });
 });
 
 test("re-sends an unchanged session with its evidence and owners once a flip to on derives owners", async () => {
-  // Imported under the attribution policy, so its claims and owners are
-  // stored; nothing below re-imports or rebuilds it.
   await db.importer.importSession(sessionWithClaims(), "claude");
   const policy = startPolicyController(null);
   const lane = composeLane(db.syncSource);
@@ -155,11 +144,115 @@ test("a flip to off forces no re-hydration and no re-send", async () => {
   }
 });
 
-/**
- * The production controller over a fake verdict. A settled flip runs what the
- * post-boot maintenance rerun runs around the rebuild, with nothing for the
- * rebuild to change: the session is already derived as it would be.
- */
+test("re-sends a session synced before this boot's rebuild derived owners", async () => {
+  await withParsePolicy(PARSE_POLICY_ATTRIBUTION, async () => {
+    beginAttributionOwnersRebuild()();
+    await db.importer.importSession(sessionWithClaims(), "claude");
+    const earlier = composeLane(db.syncSource);
+    earlier.service.start();
+    try {
+      await pumpUntil(
+        () => earlier.service.getSyncProgress().caughtUp,
+        "the earlier process's sync"
+      );
+      assert.equal(
+        await storedIntegrityStamp(),
+        AGENT_SESSION_SYNC_INTEGRITY_VERSION
+      );
+    } finally {
+      earlier.service.stop();
+    }
+
+    noteParsePolicyFlipForOwners();
+    await db.importer.importSession(
+      sessionWithClaims(BOOT_SESSION_ID, BOOT_OPERATION_ID),
+      "claude"
+    );
+    const lane = composeLane(db.syncSource);
+    lane.service.start();
+    try {
+      await pumpUntil(
+        () =>
+          lane.posted().length > 0 && lane.service.getSyncProgress().caughtUp,
+        "the sync before owners are derived"
+      );
+      assert.deepEqual(
+        lane
+          .posted()
+          .map((session) => [
+            session.externalSessionId,
+            "operationEvidence" in session,
+          ]),
+        [[BOOT_SESSION_ID, false]]
+      );
+      assert.equal(
+        await storedIntegrityStamp(),
+        AGENT_SESSION_SYNC_INTEGRITY_VERSION_WITHOUT_TOKEN_EVENT_OWNER
+      );
+
+      beginAttributionOwnersRebuild()();
+      await pumpUntil(
+        () =>
+          lane
+            .posted()
+            .some(
+              (session) =>
+                session.externalSessionId === BOOT_SESSION_ID &&
+                session.operationEvidence
+            ),
+        "the re-send once owners are derived"
+      );
+      const resent = lane
+        .posted()
+        .find(
+          (session) =>
+            session.externalSessionId === BOOT_SESSION_ID &&
+            session.operationEvidence
+        );
+      assert.deepEqual(
+        resent?.operationEvidence?.claims.flatMap(
+          (claim) => claim.operationIds
+        ),
+        [BOOT_OPERATION_ID]
+      );
+      await pumpUntil(
+        () => lane.service.getSyncProgress().caughtUp,
+        "the re-walk to settle"
+      );
+      assert.equal(
+        await storedIntegrityStamp(),
+        AGENT_SESSION_SYNC_INTEGRITY_VERSION
+      );
+    } finally {
+      lane.service.stop();
+    }
+  });
+});
+
+test("ISS-14472: the composed lanes log the owner gate with the server's answer", async () => {
+  const info = vi.spyOn(gatewayLog, "info").mockImplementation(() => undefined);
+  await withParsePolicy(PARSE_POLICY_ATTRIBUTION, () => {
+    noteParsePolicyFlipForOwners();
+    composeLane(db.syncSource);
+    beginAttributionOwnersRebuild()();
+  });
+  const gateLines = info.mock.calls
+    .filter(([tag]) => tag === "agent-collectors")
+    .map(([, message]) => message);
+  assert.ok(
+    gateLines.includes(
+      "attribution owners gate: closed (boot; server accepts owners: yes, attribution policy: on, owners derived: no)"
+    ),
+    gateLines.join("\n")
+  );
+  assert.ok(
+    gateLines.includes(
+      "attribution owners gate: open (data-revision rebuild completed; server accepts owners: yes, attribution policy: on, owners derived: yes)"
+    ),
+    gateLines.join("\n")
+  );
+});
+
 function startPolicyController(initialOnFor: string | null) {
   let persisted = initialOnFor;
   let verdict = initialOnFor !== null;
@@ -234,10 +327,6 @@ function composeLane(source: AgentSessionSyncSource): {
   };
 }
 
-/**
- * The real source, counting how often the session lane loads its durable
- * cursor. The component lane loads its own through the same method.
- */
 function countingCursorLoads(source: AgentSessionSyncSource): {
   source: AgentSessionSyncSource;
   loads: () => number;
@@ -285,9 +374,12 @@ async function storedIntegrityStamp(): Promise<number | null> {
   return stamp === null || stamp === undefined ? null : Number(stamp);
 }
 
-function sessionWithClaims(): NormalizedSession {
+function sessionWithClaims(
+  sessionId = SESSION_ID,
+  operationId = OPERATION_ID
+): NormalizedSession {
   return makePopulatedSession({
-    sessionId: SESSION_ID,
+    sessionId,
     toolUses: [
       {
         name: "mcp__closedloop__create-document-version",
@@ -300,7 +392,7 @@ function sessionWithClaims(): NormalizedSession {
         closedloopResultFacts: {
           isError: false,
           operationReceipt: {
-            operationId: OPERATION_ID,
+            operationId,
             outcome: OperationReceiptOutcome.Committed,
           },
           nestedSlugs: [],

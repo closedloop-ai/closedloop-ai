@@ -18,13 +18,6 @@ import {
 } from "../activity-catalog.fixtures";
 import type { ActivityTimelineRow } from "../activity-timeline";
 
-/**
- * ISS-12579 (DI-09): how the issue's Activity brief folds its history. The
- * rules come from ISS-12570's review (Nerys, 2026-10-19): the ends always
- * show and the middle folds into one counted, named row. Since 2026-10-21
- * (Nerys, ISS-12576) comments fold with it: they live in the comments rail.
- */
-
 let minute = 0;
 const at = () => {
   minute += 1;

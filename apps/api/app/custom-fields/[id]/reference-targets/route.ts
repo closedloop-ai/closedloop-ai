@@ -18,14 +18,6 @@ import {
   referenceTargetSearchValidator,
 } from "../../reference-search-validators";
 
-/**
- * GET /custom-fields/:id/reference-targets - Typeahead over the artifacts this
- * reference field may point at.
- *
- * Scoping is the field's, not the caller's: the permitted populations are read
- * from the field row and the organization comes from the authenticated user, so
- * neither can be widened by the request.
- */
 export const GET = withAnyAuth<
   CustomFieldReferenceSearchResponse,
   "/custom-fields/[id]/reference-targets"

@@ -1,8 +1,3 @@
-/**
- * PLN-2187 T-2.6: an organization's flag read goes to PostHog for the org's
- * `company` group alone, keyed by its Clerk id, so a percentage rollout splits
- * by org and never by person (marisolashgrove, #8828).
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { isFeatureFlagEnabledForGroup } = vi.hoisted(() => ({
@@ -15,7 +10,7 @@ vi.mock("@repo/analytics/feature-flags", async (importOriginal) => ({
 }));
 
 import { evaluateServerFeatureFlagForOrganization } from "../server-feature-flag-evaluation";
-import { DOCUMENT_UNIFIED_COMMENTS_SERVER_FLAG } from "../server-feature-flags";
+import { SESSION_MESH_V1_SERVER_FLAG } from "../server-feature-flags";
 
 describe("evaluateServerFeatureFlagForOrganization", () => {
   beforeEach(() => {
@@ -27,12 +22,12 @@ describe("evaluateServerFeatureFlagForOrganization", () => {
 
     await expect(
       evaluateServerFeatureFlagForOrganization(
-        DOCUMENT_UNIFIED_COMMENTS_SERVER_FLAG,
+        SESSION_MESH_V1_SERVER_FLAG,
         "org_clerk_1"
       )
     ).resolves.toBe(true);
     expect(isFeatureFlagEnabledForGroup).toHaveBeenCalledWith(
-      DOCUMENT_UNIFIED_COMMENTS_SERVER_FLAG.key,
+      SESSION_MESH_V1_SERVER_FLAG.key,
       { type: "company", key: "org_clerk_1" }
     );
   });
@@ -40,7 +35,7 @@ describe("evaluateServerFeatureFlagForOrganization", () => {
   it("passes an unanswered lookup through as null", async () => {
     await expect(
       evaluateServerFeatureFlagForOrganization(
-        DOCUMENT_UNIFIED_COMMENTS_SERVER_FLAG,
+        SESSION_MESH_V1_SERVER_FLAG,
         "org_clerk_1"
       )
     ).resolves.toBeNull();

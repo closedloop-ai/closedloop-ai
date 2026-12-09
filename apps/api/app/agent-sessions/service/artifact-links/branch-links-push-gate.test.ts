@@ -1,14 +1,3 @@
-/**
- * ISS-8148 — the push gate on session→branch materialization.
- *
- * Every case here drives `persistSessionBranchArtifactLinks` DIRECTLY against a
- * transaction double and awaits it, so a throw anywhere in the lane fails the
- * test. An earlier revision drove the whole `upsertSessions` path and swallowed
- * the PR lane's error with `.catch()`; that was a false green, because the real
- * upsert wraps both lanes in one transaction, so the swallowed error would roll
- * back the very `artifact.create` and link the assertions then read off the mock.
- */
-
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import { BranchLifecycleBoundaryKind } from "@repo/api/src/types/branch";
 import {
@@ -35,10 +24,8 @@ const ORG = "org-1";
 const SESSION_ARTIFACT_ID = "persisted-session-1";
 const REPO = "acme/web";
 const BRANCH = "feat/x";
-/** Pinned system time for the timestamp-less-push upper-bound stamp. */
 const INGEST_AT = "2026-05-02T00:00:00.000Z";
 
-/** A branch a session only ever touched locally: no push method, no PR, no remote-implying boundary. */
 const LOCAL_ONLY_REF: SyncedArtifactRef = {
   kind: ArtifactRefTargetKind.Branch,
   repositoryFullName: REPO,
@@ -62,7 +49,6 @@ function run(
   return persistSessionBranchArtifactLinks(
     double.tx,
     ORG,
-    null,
     SESSION_ARTIFACT_ID,
     artifactRefs,
     branchAuthorityMap([REPO])
@@ -85,8 +71,6 @@ describe("ISS-8148 push-gated branch materialization", () => {
     vi.clearAllMocks();
   });
 
-  // Unconditional: a case that installs fake timers must not leak a frozen
-  // clock into its siblings when an assertion throws (AGENTS.md).
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -96,15 +80,9 @@ describe("ISS-8148 push-gated branch materialization", () => {
 
     await run(double, [LOCAL_ONLY_REF]);
 
-    // Ruling 2: the row must not materialize at all — read-side exclusion is the
-    // safety net for legacy rows, not the mechanism for new ones.
     expect(double.artifactCreateMany).not.toHaveBeenCalled();
     expect(double.linkRow).not.toHaveBeenCalled();
     expect(double.pushRow).not.toHaveBeenCalled();
-    // Deferred, not dropped: written to the DURABLE retry store, so the heal
-    // does not depend on this ref surviving the Desktop's ref cap into a later
-    // payload. The enqueue is the only raw SQL this path issues — the link
-    // path's advisory locks never run, because no link is written.
     expect(double.queryRaw).toHaveBeenCalled();
     expect(deferredRefsFrom(double)).toBeUndefined();
   });
@@ -138,16 +116,8 @@ describe("ISS-8148 push-gated branch materialization", () => {
       { ...noTimestamp, method: GIT_PUSH_METHOD } as SyncedArtifactRef,
     ]);
 
-    // `observedAt` is optional on the wire. Gating on the TIMESTAMP would read
-    // this real push as "never pushed" and drop the branch entirely.
     expect(double.artifactCreateMany).toHaveBeenCalledTimes(1);
     expect(double.linkRow).toHaveBeenCalledTimes(1);
-    // ISS-8148 (review): the push is real but timeless, so the lane stamps the
-    // ingest instant as an UPPER BOUND — leaving the row unstamped would hide
-    // a genuinely pushed branch from every publication-gated population,
-    // metric denominators included. `stampBranchFirstPush` overwrites any
-    // LATER stored value, so the first timestamped push evidence corrects this
-    // stamp downward.
     expect(double.pushRow).toHaveBeenCalledWith(
       expect.objectContaining({
         firstPushedAt: new Date(INGEST_AT),
@@ -159,8 +129,6 @@ describe("ISS-8148 push-gated branch materialization", () => {
   it("does not materialize from same-batch PR refs in the branch lane", async () => {
     const double = makeBranchLinksTx();
 
-    // The branch lane runs before the gated PR detail/link lanes. Reading PR
-    // refs here would let a stale replay create identity-less branch evidence.
     await run(double, [
       LOCAL_ONLY_REF,
       {
@@ -184,8 +152,6 @@ describe("ISS-8148 push-gated branch materialization", () => {
 
     await run(double, [LOCAL_ONLY_REF]);
 
-    // A legacy row keeps its session attachments — the read side hides it until
-    // push evidence arrives, and nothing is deleted.
     expect(double.artifactCreateMany).not.toHaveBeenCalled();
     expect(double.linkRow).toHaveBeenCalledTimes(1);
     expect(double.linkRow.mock.calls[0][0].targetId).toBe("branch-x");
@@ -214,9 +180,6 @@ describe("ISS-8148 push-gated branch materialization", () => {
 
 describe("hasBranchPushEvidence", () => {
   it("treats a local commit boundary as no evidence", () => {
-    // The counterfactual for the gate: if BRANCH_LIFECYCLE_IMPLIES_REMOTE were
-    // inverted, or the gate defaulted open, this would be true and every
-    // local-only branch would materialize again.
     expect(
       hasBranchPushEvidence({
         pushObserved: false,

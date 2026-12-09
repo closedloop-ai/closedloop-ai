@@ -1,17 +1,3 @@
-/**
- * @file parse-claude-definitions.test.ts
- * @description The definition-snapshot lane: capturing the exact prompt text a
- * skill, sub-agent, or slash command was invoked with.
- *
- * Written against mutation-testing survivors. This module had the most
- * NO-COVERAGE mutants of any in the parser — whole branches never executed, not
- * merely surviving — because the existing evidence suite covers the happy path
- * for a skill and little else. The refusals matter more than the happy path
- * here: the base-directory wrapper is the ONLY proof that a chunk of meta text
- * is definition content rather than ordinary injected context, so every branch
- * that declines to attach is protecting a snapshot from being fabricated out of
- * an unrelated reminder.
- */
 import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript } from "./parse-claude";
 
@@ -26,12 +12,10 @@ const USER_LINE = JSON.stringify({
 
 const USAGE = { input_tokens: 10, output_tokens: 5 };
 
-/** The wrapper the harness puts around real definition content. */
 function wrapped(kind: "skill" | "agent" | "command", body: string): string {
   return `Base directory for this ${kind}: /some/dir\n\n${body}`;
 }
 
-/** An assistant turn making one tool call. */
 function toolCall(block: Record<string, unknown>, timestamp = TS): string {
   return JSON.stringify({
     type: "assistant",
@@ -45,7 +29,6 @@ function toolCall(block: Record<string, unknown>, timestamp = TS): string {
   });
 }
 
-/** The `isMeta` record that carries a definition body back. */
 function metaDefinition(
   fields: Record<string, unknown>,
   text: string,
@@ -86,7 +69,6 @@ describe("a definition attaches to the tool call that triggered it", () => {
       normalizedName: "code-review",
       content: "Review the diff carefully.",
     });
-    // The skills projection carries it through.
     expect(session?.skills[0]?.definitionSnapshot).toMatchObject({
       kind: "skill",
     });
@@ -131,7 +113,6 @@ describe("a definition attaches to the tool call that triggered it", () => {
       rawName: "code-reviewer",
       content: "You are a reviewer.",
     });
-    // The agent this call spawned carries the same definition, matched on type.
     expect(session?.subagents?.[0]?.definitionSnapshot).toMatchObject({
       kind: "subagent",
       rawName: "code-reviewer",
@@ -194,9 +175,6 @@ describe("a definition attaches to the slash command that invoked it", () => {
   });
 
   it("attaches nothing when no command was recorded for that turn", async () => {
-    // The `!command` refusal. A meta record can name a promptId the session
-    // never saw a command on — inventing a snapshot for it would attribute
-    // prompt text to a command that was never invoked.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,
@@ -214,8 +192,6 @@ describe("a definition attaches to the slash command that invoked it", () => {
 
 describe("the lane refuses anything it cannot prove is a definition", () => {
   it("ignores a meta record with no base-directory wrapper", async () => {
-    // The wrapper is the ONLY proof. Ordinary `isMeta` text — a system reminder,
-    // injected context — must not become a definition.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,
@@ -263,8 +239,6 @@ describe("the lane refuses anything it cannot prove is a definition", () => {
   });
 
   it("attaches nothing when the referenced tool use does not exist", async () => {
-    // The `!toolUse` refusal: a `sourceToolUseID` pointing at a call this
-    // transcript never carried.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,
@@ -286,8 +260,6 @@ describe("the lane refuses anything it cannot prove is a definition", () => {
   });
 
   it("attaches nothing for a non-delegation tool that is not a Skill", async () => {
-    // A `Read` is neither a skill nor a delegation, so there is no component
-    // whose definition this could be.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,
@@ -309,8 +281,6 @@ describe("the lane refuses anything it cannot prove is a definition", () => {
   });
 
   it("attaches nothing to a delegation whose input names no agent type", async () => {
-    // The `!rawName` refusal — a delegation call with neither `subagent_type`
-    // nor `agent_type` has no name to record the definition under.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,
@@ -357,8 +327,6 @@ describe("the captured body is bounded and trimmed of harness scaffolding", () =
   });
 
   it("captures nothing when the body exceeds the byte ceiling", async () => {
-    // Oversized definition content is dropped rather than truncated: a partial
-    // prompt shown as the definition would misrepresent what actually ran.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,

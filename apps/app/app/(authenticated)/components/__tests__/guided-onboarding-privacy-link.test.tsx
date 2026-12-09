@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-11074 AC3. The web Welcome's Full Privacy Policy link resolved against the
- * app host and landed on Page not found, because the web host supplied no
- * privacy destination and the shared dialog's default was root-relative.
- * `packages/app` pins the dialog's own default; this pins what the web shell
- * actually renders, through the REAL web host, shared host and dialog.
- */
-
 import {
   GUIDED_ONBOARDING_SNAPSHOT_PATH,
   type GuidedOnboardingSnapshot,
@@ -76,11 +68,9 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useNavOrgSlug: () => "acme",
 }));
 
-// The welcome step renders this literal; no shared label constant exists.
 const FULL_PRIVACY_POLICY = "Full Privacy Policy";
 const CONFIGURED_WEB_ORIGIN = "https://web.test";
 
-/** The server's first-run answer for a signed-in account with no run yet. */
 const firstRunSnapshot: GuidedOnboardingSnapshot = {
   attemptId: null,
   context: {
@@ -147,10 +137,6 @@ describe("web guided Welcome privacy link (ISS-11074)", () => {
       name: FULL_PRIVACY_POLICY,
     });
 
-    // Composed rather than read from `privacyPolicyHref()`, which the dialog's
-    // default also calls, so a regression inside that helper still fails here.
-    // `getAttribute`, not `.href`: the attribute is what the host chain wrote,
-    // before jsdom resolves it against the app origin.
     expect(link.getAttribute("href")).toBe(
       `${CONFIGURED_WEB_ORIGIN}${LEGAL_PRIVACY_PATH}`
     );

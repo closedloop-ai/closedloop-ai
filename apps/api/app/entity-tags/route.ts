@@ -53,8 +53,6 @@ export const POST = withAnyAuth(
             })
           )
         );
-        // ISS-12552: re-applying an existing tag changed nothing, and its
-        // insert rolled back, so the no-op receipt gets its own transaction.
         if (!applied) {
           await receipts.recordStandalone({
             operationKind: OperationKind.Tag,
@@ -136,7 +134,6 @@ export const DELETE = withAnyAuth(
   { requiredScopes: ["delete"] }
 );
 
-/** A tag's receipt names its artifact; a project id is not an artifact. */
 function artifactTarget(
   entityType: TagEntityType,
   entityId: string

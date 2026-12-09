@@ -7,17 +7,6 @@ import { DesktopAuthProvider } from "../shared-agent-sessions/desktop-auth-provi
 import type { DesktopExistingUserResolution } from "../types/desktop-api";
 import { DesktopSyncPrompt } from "./desktop-sync-prompt";
 
-/**
- * FEA-2219 / PRD-532 §8 (M6): the non-blocking, one-time "Sign in with GitHub
- * to sync" prompt for an existing user — an `sk_live_*` API key with no
- * first-party desktop session yet.
- *
- * The main process derives `{ kind, dismissed }` from live auth status +
- * API-key presence, so the stories install the narrow `window.desktopApi`
- * slice that resolution rides on and mount the REAL `DesktopAuthProvider`
- * over it, matching `desktop-session-expired-banner.stories.tsx`'s fixture
- * pattern in this directory.
- */
 const meta = {
   title: "Composites v1.0/Desktop Shell/Desktop Sync Prompt",
   tags: ["deprecated"],
@@ -34,7 +23,6 @@ const SIGNING_IN_COPY = "Opening your browser to sign in…";
 const CONTROL_POLL_ATTEMPTS = 100;
 const CONTROL_POLL_INTERVAL_MS = 10;
 
-/** No API key with no session, or the main-process bridge is absent. Nothing renders. */
 export const Hidden = {
   render: () =>
     renderScenario({
@@ -43,11 +31,6 @@ export const Hidden = {
     }),
 };
 
-/**
- * An `sk_live_*` API key with no first-party session — the one state this
- * prompt exists for. Local access already works either way; this only offers
- * to sync the device to the account.
- */
 export const SignInPrompt = {
   render: () =>
     renderScenario({
@@ -57,11 +40,6 @@ export const SignInPrompt = {
     }),
 };
 
-/**
- * "Sign in with GitHub" pressed: the system-browser handoff is in flight.
- * `beginDesktopSignIn` never resolves in this story, which is what parks the
- * canvas on the pending copy instead of it flashing past.
- */
 export const SigningIn = {
   render: () =>
     renderScenario({
@@ -76,17 +54,10 @@ export const SigningIn = {
 };
 
 type SyncPromptScenario = {
-  /** What this story is showing, for the reader of the canvas. */
   caption: string;
   resolution: DesktopExistingUserResolution;
 };
 
-/**
- * The resolution prompt is reachable whether the desktop auth session is
- * signed out (a bare API key, no session) or authenticated (a session that
- * predates this device's key). Either way `beginSignIn` is what the prompt's
- * button calls, so a fixed signed-out state is enough to exercise it here.
- */
 const SIGNED_OUT: DesktopAuthState = {
   status: DesktopAuthStatus.SignedOut,
   userId: null,
@@ -99,16 +70,11 @@ function installDesktopApiFixture(
   Object.defineProperty(window, "desktopApi", {
     configurable: true,
     value: {
-      beginDesktopSignIn: () =>
-        // Never resolves: keeps the story parked on the "Opening your
-        // browser…" pending view instead of flashing past it.
-        new Promise(() => undefined),
+      beginDesktopSignIn: () => new Promise(() => undefined),
       cancelDesktopSignIn: () => Promise.resolve(),
       dismissExistingUserPrompt: () => Promise.resolve(),
       getDesktopAuthState: () => Promise.resolve(SIGNED_OUT),
       getExistingUserResolution: () => Promise.resolve(resolution),
-      // No live push in these stories: the resolution is fixed for the
-      // scenario's lifetime, so the store's initial pull is all it needs.
       onExistingUserResolutionChanged: () => () => undefined,
       signOutDesktop: () => Promise.resolve(),
     },

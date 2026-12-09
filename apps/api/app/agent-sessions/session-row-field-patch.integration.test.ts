@@ -1,13 +1,3 @@
-/**
- * ISS-9485 — the single-row PATCH contract for `PATCH /agent-sessions/[id]`,
- * walked against real Postgres through the REAL route handler. Per writable
- * field: the write is echoed back from the store. Per row field the type does
- * not let a user write: refused with `unsupported_field`, naming exactly that
- * key, and the row is left untouched — refused BEFORE the id is even looked
- * up, so a foreign-org id and a nonexistent id answer identically. Self-skips
- * without `DATABASE_URL`.
- */
-
 import { randomUUID } from "node:crypto";
 import {
   AGENT_SESSION_ROW_FIELD_EDIT,
@@ -25,10 +15,7 @@ import {
   createMockRouteContext,
   createTestAuthContext,
 } from "@/__tests__/utils/auth-helpers";
-import {
-  createCommittedTestOrganizationTracker,
-  createTestUser,
-} from "@/__tests__/utils/db-helpers";
+import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 import { refusedRowFields } from "@/__tests__/utils/row-field-edit";
 import {
   seedTwoOrgFixture,
@@ -45,8 +32,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
     (request: Request, context: { params: Promise<unknown> }) =>
       handler(mockAuthContext, request, context.params),
 }));
-// The rename's capability read is a Clerk round trip; the owner arm is what
-// this suite drives, so every caller resolves to not-admin.
 vi.mock("@/lib/auth/org-admin", () => ({
   getOrgAdminStatus: () => Promise.resolve({ isAdmin: false }),
 }));
@@ -79,7 +64,6 @@ type Envelope = {
   };
 };
 
-/** The body-key values {@link AGENT_SESSION_ROW_FIELD_EDIT} maps a field to. */
 const WRITABLE_FIELD_VALUES = new Set<string>(
   Object.values(AgentSessionPatchField)
 );
@@ -106,11 +90,6 @@ async function sendSession(id: string, body: unknown) {
   return { status: response.status, json: (await response.json()) as Envelope };
 }
 
-/**
- * Sends a raw JSON body verbatim. `createMockRequest` treats a falsy `body`
- * option (`null`) as "no body", which would test the empty-body path instead
- * of the non-record one — this bypasses that and puts `null`/`[]` on the wire.
- */
 async function sendSessionRawBody(id: string, rawBody: string) {
   const request = new NextRequest("http://localhost:3002/api/test", {
     method: "PATCH",
@@ -142,9 +121,6 @@ describeIfDb("PATCH /agent-sessions/[id] row fields (ISS-9485)", () => {
   it("echoes each writable field from the store", async () => {
     const { orgA } = await seed();
     const id = orgA.sessionArtifactId;
-    // Not the uploader, which ingest already made the assignee: the owner case
-    // has to move the Owner to be evidence of the write.
-    const nextOwner = await createTestUser(orgA.organizationId);
 
     const cases: [
       Record<string, unknown>,
@@ -172,11 +148,6 @@ describeIfDb("PATCH /agent-sessions/[id] row fields (ISS-9485)", () => {
         (s) => (s.project as { id: string }).id,
         orgA.projectId,
       ],
-      [
-        { [AgentSessionPatchField.OwnerUserId]: nextOwner.id },
-        (s) => (s.assignee as { id: string }).id,
-        nextOwner.id,
-      ],
     ];
     for (const [body, pick, expected] of cases) {
       const { status, json } = await sendSession(id, body);
@@ -191,8 +162,6 @@ describeIfDb("PATCH /agent-sessions/[id] row fields (ISS-9485)", () => {
       status: SESSION_STATUS.INACTIVE,
       priority: Priority.High,
       projectId: orgA.projectId,
-      // ISS-12251 D-1: `ownerUserId` writes the artifact assignee.
-      assigneeId: nextOwner.id,
       session: { nameOverride: "Ledger rewrite" },
     });
   });
@@ -218,9 +187,6 @@ describeIfDb("PATCH /agent-sessions/[id] row fields (ISS-9485)", () => {
           key as keyof typeof AGENT_SESSION_ROW_FIELD_EDIT
         ];
       if (WRITABLE_FIELD_VALUES.has(registryValue)) {
-        // `project` -> `projectId`, `assignee` -> `ownerUserId`: the two
-        // read-name aliases that name a writable field the caller should send
-        // instead.
         expect(json.details?.useFields, key).toEqual({ [key]: registryValue });
       } else {
         expect(json.details?.useFields, key).toBeUndefined();

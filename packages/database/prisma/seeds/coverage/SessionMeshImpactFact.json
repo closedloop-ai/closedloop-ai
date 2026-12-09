@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "ISS-15183: derived analytics and private intervention evidence are populated by real Mesh activity and integration fixtures, never synthetic production seed data."
+}

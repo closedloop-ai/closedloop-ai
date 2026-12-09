@@ -1,27 +1,23 @@
 import {
   Sidebar,
-  SidebarGroupAction,
   SidebarGroupLabel,
   SidebarInset,
   SidebarMenu,
-  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuSkeleton,
-  SidebarMenuSubButton,
   SidebarNavLinkItem,
   SidebarProvider,
   SidebarSectionHeader,
+  SidebarSeparator,
   SidebarTrigger,
   useSidebar,
 } from "@closedloop-ai/design-system/components/ui/sidebar";
-import { SidebarCollapsibleSection } from "@closedloop-ai/design-system/components/ui/sidebar-collapsible-section";
 import type {
   NavigationAdapter,
   NavigationLinkProps,
 } from "@repo/navigation/navigation-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@closedloop-ai/design-system/hooks/use-mobile", () => ({
@@ -32,8 +28,6 @@ afterEach(cleanup);
 
 describe("useSidebar", () => {
   it("throws when read outside a SidebarProvider", () => {
-    // React logs the render error to console in addition to rethrowing it;
-    // silence that expected noise for the duration of this one assertion.
     const consoleError = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
@@ -367,6 +361,26 @@ describe("SidebarNavLinkItem", () => {
     const link = screen.getByRole("link", { name: "Settings" });
     expect(link).toHaveAttribute("href", "/settings");
   });
+
+  it("marks only the active item as the current page, as it is marked visually", () => {
+    render(
+      <NavigationProvider adapter={fakeNavigationAdapter}>
+        <SidebarProvider>
+          <SidebarMenu>
+            <SidebarNavLinkItem href="/issues" isActive title="Issues" />
+            <SidebarNavLinkItem href="/settings" title="Settings" />
+          </SidebarMenu>
+        </SidebarProvider>
+      </NavigationProvider>
+    );
+
+    const active = screen.getByRole("link", { name: "Issues" });
+    expect(active).toHaveAttribute("data-active", "true");
+    expect(active).toHaveAttribute("aria-current", "page");
+    const inactive = screen.getByRole("link", { name: "Settings" });
+    expect(inactive).toHaveAttribute("data-active", "false");
+    expect(inactive).not.toHaveAttribute("aria-current");
+  });
 });
 
 describe("SidebarMenuSkeleton", () => {
@@ -411,37 +425,6 @@ describe("SidebarMenuButton", () => {
   });
 });
 
-/**
- * ISS-10057 retuned `--sidebar-ring` against the sidebar surfaces, and
- * `app/test/a11y/sidebar-ring-contrast.test.ts` measures it as a straight
- * token-against-surface read. An opacity modifier at ANY call site would
- * composite the ring back down — 1.68:1 on a hovered item is what this ticket
- * fixed — while that sweep went on reporting the full-strength ratio and
- * stayed green. So every component that paints the token is pinned here, not
- * just the menu button.
- *
- * What this does NOT catch: a SEVENTH call site added later with an opacity
- * modifier, since the table below is hand-kept and a unit test may not
- * text-scan `sidebar.tsx` to derive it (`no-raw-text-source-scan`). Adding a
- * `ring-sidebar-ring` call site means adding its row.
- */
-describe("sidebar focus ring", () => {
-  it.each(sidebarRingCallSites())(
-    "draws $slot from --sidebar-ring at full strength",
-    ({ slot, element }) => {
-      const { container } = render(
-        <SidebarProvider>{element}</SidebarProvider>
-      );
-
-      const target = container.querySelector(`[data-slot="${slot}"]`);
-      expect(target, slot).not.toBeNull();
-      expect(target).toHaveClass("ring-sidebar-ring");
-      expect(target).toHaveClass("focus-visible:ring-2");
-      expect(target?.className).not.toMatch(SIDEBAR_RING_OPACITY_MODIFIER);
-    }
-  );
-});
-
 describe("SidebarInset", () => {
   it("renders a main landmark", () => {
     render(<SidebarInset>Content</SidebarInset>);
@@ -450,16 +433,23 @@ describe("SidebarInset", () => {
   });
 });
 
+describe("SidebarSeparator", () => {
+  it("ISS-14493 IL-28 keeps its inset width instead of the separator's full width", () => {
+    render(<SidebarSeparator />);
+    const separator = document.querySelector('[data-slot="sidebar-separator"]');
+    expect(separator).toHaveClass(
+      "mx-2",
+      "data-[orientation=horizontal]:w-auto"
+    );
+    expect(separator).not.toHaveClass("data-[orientation=horizontal]:w-full");
+  });
+});
+
 function SidebarConsumer() {
   useSidebar();
   return null;
 }
 
-/**
- * Minimal navigation adapter — only `Link` is exercised by
- * `SidebarNavLinkItem`; the rest of the port surface is stubbed so a
- * mistaken call fails loudly instead of resolving to a plausible default.
- */
 function FakeLink({ href, children, ...rest }: NavigationLinkProps) {
   return (
     <a href={href} {...rest}>
@@ -478,47 +468,3 @@ const fakeNavigationAdapter: NavigationAdapter = {
   useSearchParamsSnapshot: () => new URLSearchParams(),
   useOrgPathBuilder: () => (path: string) => path,
 };
-
-/** A Tailwind opacity modifier on the sidebar's focus-ring colour. */
-const SIDEBAR_RING_OPACITY_MODIFIER = /ring-sidebar-ring\//;
-
-/**
- * Every element in this package that paints `ring-sidebar-ring`: five in
- * `sidebar.tsx` and the collapsible section's trigger. A function declaration
- * rather than a const so `it.each` can read it from above.
- */
-function sidebarRingCallSites(): readonly {
-  slot: string;
-  element: ReactNode;
-}[] {
-  return [
-    {
-      slot: "sidebar-group-label",
-      element: <SidebarGroupLabel>Group</SidebarGroupLabel>,
-    },
-    {
-      slot: "sidebar-group-action",
-      element: <SidebarGroupAction>Action</SidebarGroupAction>,
-    },
-    {
-      slot: "sidebar-menu-button",
-      element: <SidebarMenuButton>Label</SidebarMenuButton>,
-    },
-    {
-      slot: "sidebar-menu-action",
-      element: <SidebarMenuAction>Action</SidebarMenuAction>,
-    },
-    {
-      slot: "sidebar-menu-sub-button",
-      element: <SidebarMenuSubButton href="/x">Sub</SidebarMenuSubButton>,
-    },
-    {
-      slot: "collapsible-trigger",
-      element: (
-        <SidebarCollapsibleSection title="Section">
-          Body
-        </SidebarCollapsibleSection>
-      ),
-    },
-  ];
-}

@@ -34,11 +34,6 @@ import {
 import { mockWithDbCall, mockWithDbTx } from "../../__tests__/utils/db-helpers";
 import { branchReadService } from "./branch-read-service";
 
-/**
- * The Branch merged-trace read, split out of `branch-read-service.test.ts`
- * (ISS-9112) — the population it hydrates and the way it hydrates it are their
- * own responsibility, and the file it came from is over the size ceiling.
- */
 describe("branchReadService merged trace", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -52,8 +47,6 @@ describe("branchReadService merged trace", () => {
     mockDb.commitDetail.findMany.mockResolvedValue([]);
   });
 
-  // The frozen clock is worker-wide state, so a throwing assertion would leak it
-  // into every later file this worker runs and report them as unrelated red.
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -120,9 +113,6 @@ describe("branchReadService merged trace", () => {
         ["sessionstart", "sess-c"],
       ]);
       expect(response?.hasMore).toBe(false);
-      // FEA-3568 / ISS-7229: the merged trace renders neither the tiling nor a
-      // per-session cost, so it opts out of BOTH lookups; matched whole-object.
-      // ISS-9112: the whole population rides one read.
       expect(
         sessionDetailReadMocks.readAgentSessionDetailInputs
       ).toHaveBeenCalledWith(
@@ -194,8 +184,6 @@ describe("branchReadService merged trace", () => {
       expect(response?.items).toHaveLength(1);
       expect(response?.items[0]?.sessionId).toBe("sess-b");
       expect(response?.hasMore).toBe(true);
-      // ISS-9112: paging the ITEMS does not page the hydration, and the
-      // hydration is one read for the three linked sessions rather than three.
       expect(
         sessionDetailReadMocks.readAgentSessionDetailInputs
       ).toHaveBeenCalledTimes(1);
@@ -219,8 +207,6 @@ describe("branchReadService merged trace", () => {
     it("hands the caller's signal to the batched read, and lets an abort during it propagate", async () => {
       mockLinkedSessions(["sess-a", "sess-b"]);
       const controller = new AbortController();
-      // The reader is chunked, so an abort that lands after its first chunk
-      // surfaces from INSIDE the read — not from a check around it.
       sessionDetailReadMocks.readAgentSessionDetailInputs.mockImplementation(
         () => {
           controller.abort();
@@ -237,8 +223,6 @@ describe("branchReadService merged trace", () => {
         )
       ).rejects.toThrow();
 
-      // An abort is the caller leaving, not the population becoming
-      // unavailable, so it must not be folded into a served trace.
       expect(
         sessionDetailReadMocks.readAgentSessionDetailInputs
       ).toHaveBeenCalledWith(

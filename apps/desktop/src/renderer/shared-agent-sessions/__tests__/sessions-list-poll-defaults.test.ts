@@ -11,21 +11,6 @@ import {
   DESKTOP_SESSIONS_LIST_REFETCH_INTERVAL_MS,
 } from "../sessions-list-poll-defaults";
 
-/**
- * FEA-2187 / FEA-3481: the desktop Sessions LIST and open DETAIL queries poll as
- * a fallback because their push refresh (the shared live bridge) is
- * visibility-gated and can defer a post-import flush forever when the renderer
- * reports `document.hidden` (CI/offscreen Electron). These assertions pin the
- * load-bearing parts: both polls run in the background
- * (`refetchIntervalInBackground`) — without that, React Query pauses the poll in
- * exactly the hidden state we must cover — the LIST key uses the fast cadence and
- * the DETAIL key the slower one, and usage/analytics stay pure-push.
- */
-/**
- * The list/page-data interval is service-aware, so it is a function rather than
- * a number. Resolve it the way React Query does — call it with the query — so
- * these assertions read the value the scheduler would actually use.
- */
 function resolveInterval(interval: unknown, queryKey: QueryKey): unknown {
   return typeof interval === "function"
     ? (interval as (query: { queryKey: QueryKey }) => unknown)({ queryKey })
@@ -39,15 +24,10 @@ describe("applyDesktopSessionsListPollDefaults", () => {
 
     const listKey = agentSessionKeys.list("local", {});
     const listDefaults = client.getQueryDefaults(listKey);
-    // Service-aware: a FUNCTION, which with no observed read yet resolves to the
-    // floor — byte-identical to the fixed cadence it replaced.
     expect(resolveInterval(listDefaults.refetchInterval, listKey)).toBe(
       DESKTOP_SESSIONS_LIST_REFETCH_INTERVAL_MS
     );
-    // Load-bearing: must keep polling while the window is hidden.
     expect(listDefaults.refetchIntervalInBackground).toBe(true);
-    // ISS-4772: the refetch-on-mount guarantee is scoped to the detail key only —
-    // the list already self-heals via its background poll + keep-previous data.
     expect(listDefaults.refetchOnMount).toBeUndefined();
   });
 
@@ -55,9 +35,6 @@ describe("applyDesktopSessionsListPollDefaults", () => {
     const client = new QueryClient();
     applyDesktopSessionsListPollDefaults(client);
 
-    // The org Sessions view reads its list + summary through `pageData`, so its
-    // key must carry the same fast list-cadence fallback or a hidden renderer's
-    // table + cards would stay stuck on the initial empty fetch.
     const pageDataKey = agentSessionKeys.pageData("local", {});
     const pageDataDefaults = client.getQueryDefaults(pageDataKey);
     expect(resolveInterval(pageDataDefaults.refetchInterval, pageDataKey)).toBe(
@@ -75,12 +52,7 @@ describe("applyDesktopSessionsListPollDefaults", () => {
     expect(resolveInterval(detailDefaults.refetchInterval, detailKey)).toBe(
       DESKTOP_SESSIONS_DETAIL_REFETCH_INTERVAL_MS
     );
-    // Load-bearing: an open detail on a permanently-hidden renderer never fires
-    // `visibilitychange`, so the poll must keep running while hidden.
     expect(detailDefaults.refetchIntervalInBackground).toBe(true);
-    // ISS-4772: a freshly-mounted detail must force a read even under
-    // staleTime:Infinity, so a cache entry that predates a detached push cannot
-    // render empty forever. Only the detail key carries this.
     expect(detailDefaults.refetchOnMount).toBe("always");
   });
 
@@ -181,14 +153,11 @@ describe("applyDesktopSessionsListPollDefaults", () => {
         expect(resolveInterval(defaults.refetchInterval, key)).toBe(
           DESKTOP_SESSIONS_HIDDEN_REFETCH_INTERVAL_MS
         );
-        // Still polling while hidden, so a permanently-hidden renderer heals.
         expect(defaults.refetchIntervalInBackground).toBe(true);
-        // Re-show refetches, which re-arms the visible cadence.
         expect(defaults.refetchOnWindowFocus).toBe("always");
       }
     });
   });
 });
 
-/** Between the list floor and ceiling, so a tracked read moves the cadence. */
 const SLOW_READ_MS = 10_000;

@@ -5,7 +5,6 @@ import {
 } from "@repo/app/shared/components/header-primary-action";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { Button } from "@repo/design-system/components/ui/button";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
@@ -14,21 +13,13 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Header } from "../header";
 
-vi.mock("@repo/app/documents/components/new-document-modal", () => ({
-  NewDocumentModal: () => null,
-}));
 vi.mock(
-  "@repo/app/documents/components/new-document-modal-recoverable",
+  "@repo/app/documents/components/index/document-creation-dialog",
   () => ({
-    NewDocumentModalRecoverable: () => null,
+    DocumentCreationDialog: () => null,
   })
 );
 
-/**
- * ISS-13007: the four list pages share one page header, so its height cannot
- * jump between pages. The primary action's size lives in the shared header
- * module; Documents' action is that component, not a button of its own.
- */
 const REFERENCE_LABEL = "Reference action";
 
 afterEach(cleanup);
@@ -36,7 +27,7 @@ afterEach(cleanup);
 function mountHeader(
   label: string,
   action?: ReactNode,
-  enabledFlags: readonly string[] = [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]
+  enabledFlags: readonly string[] = []
 ) {
   const navigation = createMemoryNavigation();
   return render(
@@ -51,7 +42,7 @@ function mountHeader(
 }
 
 describe("list page header parity", () => {
-  it("renders Documents' action with the shared header action's size when gridview-adoption is on", () => {
+  it("renders Documents' action with the shared header action's size", () => {
     mountHeader(
       REFERENCE_LABEL,
       <HeaderPrimaryAction label="Ref" onClick={vi.fn()} />

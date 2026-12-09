@@ -1,8 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 Step 5): a reconcile whose lists only partly arrived
- * applies the ones that did and leaves the pull request due; the attempt is
- * stamped when the lease is claimed; and a run releases only its own lease.
- */
 import { GitHubCredentialKind } from "@repo/api/src/types/github";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";

@@ -240,8 +240,6 @@ describe("clerkService organization invitation reads", () => {
   });
 
   it("keeps a present invitation status when the provider reports one", async () => {
-    // The case above already pins the omitted-status arm; this covers the
-    // other side of the conditional spread via a single-invitation read.
     mocks.getOrganizationInvitation.mockResolvedValue(invitationRow());
 
     const invitation = await clerkService.getOrganizationInvitation({

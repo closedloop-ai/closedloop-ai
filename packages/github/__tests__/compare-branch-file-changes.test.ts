@@ -15,17 +15,6 @@ import {
   GitHubProviderResultStatus,
 } from "../index";
 
-// getBoundedFileContentAtRef / getMergeBaseSha tests moved to
-// file-content.test.ts with the PLN-1525 step-3 extraction. The compare path
-// is credential-agnostic since step 4: callers inject the Octokit, so the
-// tests do too — no App env, no auth mocking.
-//
-// ISS-6127 replaced this suite's previous case, which drove 600 files through
-// six mocked pages and asserted an internal 500-file cap. GitHub cannot produce
-// that response — "the list of changed files is only shown on the first page of
-// results, and it includes up to 300 changed files for the entire comparison" —
-// so the old test pinned a scenario that does not exist, against a guard that
-// could never fire. These cases pin the real contract instead.
 const mockCompareCommitsWithBasehead = vi.fn();
 const mockPaginate = vi.fn();
 
@@ -71,10 +60,6 @@ describe("compareBranchFileChangesWithProviderResult", () => {
   });
 
   it("reports a full 300-file response as capped, because the provider cannot say otherwise", async () => {
-    // The case the old internal 500 threshold made undetectable, and the one
-    // this ticket exists for. GitHub returns no total and no truncation flag, so
-    // "exactly 300 changed" and "more than 300, truncated" are the same bytes.
-    // Reading that as complete is what silently understated every large branch.
     mockCompareCommitsWithBasehead.mockResolvedValue(
       comparePage(GITHUB_COMPARE_FILE_LIMIT)
     );
@@ -105,9 +90,6 @@ describe("compareBranchFileChangesWithProviderResult", () => {
   });
 
   it("issues ONE request and never pages for files that cannot be there", async () => {
-    // Changed files exist only on the first response, so a paginated walk spends
-    // a round trip per page on an empty `files` array. Asserting `paginate` is
-    // untouched is what keeps the walk from creeping back in.
     mockCompareCommitsWithBasehead.mockResolvedValue(comparePage(2));
 
     await compare();
@@ -122,9 +104,6 @@ describe("compareBranchFileChangesWithProviderResult", () => {
     expect(mockPaginate).not.toHaveBeenCalled();
   });
 
-  // `main...head-sha` is a three-dot compare, so these files describe
-  // mergeBase..head — and `main` is a moving ref. A caller persisting the range
-  // the totals belong to needs the commit, not the ref it asked for (ISS-10009).
   it("surfaces the merge base the diff was actually computed from", async () => {
     mockCompareCommitsWithBasehead.mockResolvedValue({
       data: {

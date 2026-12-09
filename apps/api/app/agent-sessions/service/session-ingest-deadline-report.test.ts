@@ -1,15 +1,3 @@
-/**
- * @file session-ingest-deadline-report.test.ts
- * @description ISS-8145 — what the deadline signal actually emits.
- *
- * The condition this module reports is the one that REPEATS: a session whose
- * own slice cannot fit its transaction deadline re-sends the identical payload
- * on every tick, forever. So every property of the emission is paid on every
- * retry, which is why the log line is held to both of its bounds here — the
- * sample COUNT and each sampled identifier's SIZE (whitlockk review) — and why the
- * "nothing was a deadline" path is pinned to emit nothing at all rather than a
- * zero that would make the metric measure traffic.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SAMPLED_IDENTIFIER_BYTES,
@@ -41,10 +29,8 @@ const CONTEXT = {
   computeTargetId: "target-1",
 };
 
-/** Prisma's interactive-transaction timeout, the one failure this path reports. */
 const DEADLINE_ERROR = { code: "P2028", message: "Transaction already closed" };
 
-/** The sample cap the log line applies, restated so a change to it fails here. */
 const EXPECTED_SAMPLE = 5;
 
 describe("session ingest deadline report", () => {
@@ -72,8 +58,6 @@ describe("session ingest deadline report", () => {
   });
 
   it("passes an id that already fits through untouched", () => {
-    // The positive control on the same selector: without it, a bound that
-    // truncated or marked EVERY id would satisfy the assertion above.
     reportSessionIngestDeadlineExceeded(CONTEXT, ["session-fits-whole"]);
 
     expect(loggedSessionIds()).toEqual(["session-fits-whole"]);
@@ -98,8 +82,6 @@ describe("session ingest deadline report", () => {
   });
 
   it("emits nothing when no session hit its deadline", () => {
-    // A zero here would make the metric measure traffic rather than the
-    // condition, so absence is the contract, not an omission.
     reportSessionIngestDeadlineExceeded(CONTEXT, []);
 
     expect(mocks.logError).not.toHaveBeenCalled();
@@ -129,6 +111,33 @@ describe("session ingest deadline report", () => {
     expect(isSliceDeadlineFailure({ code: "P2002" })).toBe(false);
     expect(isSliceDeadlineFailure(new Error("boom"))).toBe(false);
   });
+
+  it("classifies a statement-timeout cancel as a deadline from the raw and model query families (ISS-14750)", () => {
+    expect(isSliceDeadlineFailure(driverError("P2010", "57014"))).toBe(true);
+    expect(isSliceDeadlineFailure(driverError("P2039", "57014"))).toBe(true);
+  });
+
+  it("keeps a known code carrying the cancel SQLSTATE, and another SQLSTATE on the query families, out of the deadline class", () => {
+    expect(isSliceDeadlineFailure(driverError("P2002", "57014"))).toBe(false);
+    expect(isSliceDeadlineFailure(driverError("P2010", "40001"))).toBe(false);
+    expect(isSliceDeadlineFailure(driverError("P2039", "40P01"))).toBe(false);
+  });
+
+  it("reports a legacy batch slice cancelled at its statement timeout as a deadline failure", () => {
+    reportLegacyBatchDeadlineFailure(
+      CONTEXT,
+      driverError("P2039", "57014"),
+      "session-cancelled"
+    );
+
+    expect(loggedSessionIds()).toEqual(["session-cancelled"]);
+    expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metric: SessionSyncMetric.IngestSessionDeadlineExceeded,
+        count: 1,
+      })
+    );
+  });
 });
 
 function loggedField(field: string): unknown {
@@ -138,4 +147,23 @@ function loggedField(field: string): unknown {
 
 function loggedSessionIds(): string[] {
   return loggedField("externalSessionIds") as string[];
+}
+
+function driverError(code: string, originalCode: string) {
+  return {
+    code,
+    message: `Database error. Code: \`${originalCode}\``,
+    meta: {
+      driverAdapterError: {
+        name: "DriverAdapterError",
+        cause: {
+          originalCode,
+          originalMessage: "canceling statement due to statement timeout",
+          kind: "postgres",
+          code: originalCode,
+          severity: "ERROR",
+        },
+      },
+    },
+  };
 }

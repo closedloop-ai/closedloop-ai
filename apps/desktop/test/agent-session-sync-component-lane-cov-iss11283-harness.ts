@@ -1,14 +1,3 @@
-/**
- * ISS-11283 lane-local harness for `AgentComponentSyncLane` coverage suites.
- *
- * The lane reads a REAL migrated store: the keyset cursor is the production
- * `listAgentComponentCursorRows`, rows load through `loadSyncedComponentRows`,
- * and the durable cursor is the production `createSyncCursorStateDelegates`
- * layered over `FakeSyncSource` (which only fills the unrelated session-lane
- * members of `AgentSessionSyncSource`). Only the transport (`sendComponents`) is
- * faked, and every hook a case needs to model a concurrent write or an account
- * switch is an explicit, per-call callback.
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import type { SyncedComponent } from "@repo/api/src/types/agent-session";
 import type { ComponentSyncSendResult } from "../src/main/agent-sync/agent-component-sync-dead-letter.js";
@@ -30,19 +19,13 @@ import type { OpenTestPrisma } from "./prisma-test-utils.js";
 export const LANE_TARGET = "target-iss11283";
 
 export type LaneHarnessHooks = {
-  /** Runs after the real cursor query returned, before the lane sees rows. */
   afterCursorRead?: (rows: AgentComponentCursorRow[]) => Promise<void>;
-  /** Runs before the real row load. */
   beforeLoad?: (ids: string[]) => Promise<void>;
-  /** The transport. Required so every case states what the cloud answered. */
   send: (
     payload: DesktopAgentComponentsPayload
   ) => Promise<ComponentSyncSendResult>;
-  /** Source availability per `getSource()` call (0-based across the lane's life). */
   sourceAvailable?: (call: number) => boolean;
-  /** The host's source-state generation. Defaults to a constant 1. */
   generation?: () => number;
-  /** Replaces the lane's `getSyncComputeTargetId`. Defaults to {@link LANE_TARGET}. */
   target?: () => string | null;
 };
 

@@ -8,10 +8,6 @@ vi.mock("./branch-detail-signal", () => ({
   emitBranchDetailChanged: vi.fn(),
 }));
 
-vi.mock("./branch-activity-aggregate", () => ({
-  recomputeBranchActivityAggregatesInTransaction: vi.fn(),
-}));
-
 vi.mock("@/app/comments/service/github/relink-pull-request-comments", () => ({
   relinkPullRequestComments: vi.fn(),
 }));
@@ -25,16 +21,12 @@ vi.mock("./pull-request-session-link-relink", () => ({
 }));
 
 import { relinkPullRequestComments } from "@/app/comments/service/github/relink-pull-request-comments";
-import { recomputeBranchActivityAggregatesInTransaction } from "./branch-activity-aggregate";
 import {
   lockPullRequestBranchAttributionsInTransaction,
   relinkPullRequestBranchInTransaction,
 } from "./pull-request-branch-relink";
 import { relinkPullRequestSessionLinksInTransaction } from "./pull-request-session-link-relink";
 
-const recomputeAggregates = vi.mocked(
-  recomputeBranchActivityAggregatesInTransaction
-);
 const moveCommentProjectionOwner = vi.mocked(relinkPullRequestComments);
 const relinkSessionLinks = vi.mocked(
   relinkPullRequestSessionLinksInTransaction
@@ -74,7 +66,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   moveCommentProjectionOwner.mockResolvedValue(undefined);
   relinkSessionLinks.mockResolvedValue(false);
-  recomputeAggregates.mockResolvedValue(undefined);
 });
 
 describe("lockPullRequestBranchAttributionsInTransaction", () => {
@@ -177,7 +168,6 @@ describe("relinkPullRequestBranchInTransaction", () => {
     expect(branchActivityAtom.deleteMany).not.toHaveBeenCalled();
     expect(branchActivityAtom.updateMany).not.toHaveBeenCalled();
     expect(branchDetail.updateMany).not.toHaveBeenCalled();
-    expect(recomputeAggregates).not.toHaveBeenCalled();
   });
 
   it("takes the Branch ownership lock as NO KEY UPDATE so a concurrent atom writer's FK KEY SHARE does not deadlock it", async () => {
@@ -213,10 +203,6 @@ describe("relinkPullRequestBranchInTransaction", () => {
     );
 
     expect(changed).toBe(true);
-    // activityChanged and associationChanged are both false here, so the
-    // aggregate recompute — gated on either of those, not on session links —
-    // must not run even though the overall result reports a change.
-    expect(recomputeAggregates).not.toHaveBeenCalled();
   });
 
   it("dedupes a duplicate source atom already mirrored on the target branch, keeping the target atom canonical", async () => {
@@ -270,12 +256,6 @@ describe("relinkPullRequestBranchInTransaction", () => {
         completeness: BranchActivityEvidenceCompleteness.Complete,
       },
     });
-    expect(recomputeAggregates).toHaveBeenCalledWith(
-      tx,
-      expect.objectContaining({
-        exactReplacementBranchArtifactIds: [branchA],
-      })
-    );
   });
 
   it("canonicalizes duplicate source-only activity onto its earliest occurrence and moves it to the target branch", async () => {
@@ -355,8 +335,6 @@ describe("relinkPullRequestBranchInTransaction", () => {
     );
 
     expect(changed).toBe(true);
-    // "atom-a" sorts before "atom-z", so it is the tie-broken canonical atom
-    // that moves; "atom-z" is the duplicate that gets deleted.
     expect(branchActivityAtom.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ["atom-z"] }, organizationId },
     });
@@ -364,8 +342,6 @@ describe("relinkPullRequestBranchInTransaction", () => {
       where: { id: { in: ["atom-a"] }, organizationId },
       data: { branchArtifactId: branchB },
     });
-    // No canonicalUpdates write: the tie-broken canonical atom's createdAt
-    // already equals the group's earliest, and neither atom is Partial.
     expect(branchActivityAtom.updateMany).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ completeness: expect.anything() }),

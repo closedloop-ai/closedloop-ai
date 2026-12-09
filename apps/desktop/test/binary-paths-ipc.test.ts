@@ -1,21 +1,3 @@
-/**
- * ISS-5302 — behavioral coverage for the binary-paths IPC registrar
- * (`src/main/ipc/binary-paths-ipc.ts`), which is the main-process consumer of
- * the shared canonical CLI tool list (`src/shared/cli-binary-tools.ts`).
- *
- * Follows the established desktop IPC-handler pattern (see
- * `test/ipc-profile-channels.test.ts`): build a fake `handle` registrar, drive
- * the registered listeners directly, and assert the trusted/untrusted sender
- * split by its side effect rather than by inspecting the source.
- *
- * Why every tool carries an override in the detection tests: with no override,
- * `resolveBinaryFromLoginShell` calls `getShellPath()`, which spawns the user's
- * real login shell (`$SHELL -ilc`) and then probes the host's real install
- * locations, so the result would depend on what happens to be installed on the
- * machine running the suite. Supplying an override for every tool takes the
- * resolver's override branch — a pure `access(X_OK)` check against paths this
- * test owns — which is deterministic and spawns no child process.
- */
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -48,25 +30,12 @@ type RegistrarResult = {
 
 const UNTRUSTED_SENDER_ERROR = /untrusted sender/;
 
-// `BinaryResolveSource` is a bare string union with no runtime const to import,
-// so these annotated constants are the closest available contract binding: a
-// renamed union member fails typecheck here instead of silently living on as a
-// stale literal inside an assertion.
 const OVERRIDE_SOURCE: BinaryResolveSource = "override";
 const OVERRIDE_INVALID_SOURCE: BinaryResolveSource = "override_invalid";
 
-/**
- * The one tool these tests point at a real executable. Read off the canonical
- * list rather than written as a literal, so the test cannot name a tool the
- * shared list no longer ships.
- */
 const EXECUTABLE_TOOL = CLI_BINARY_TOOLS[0];
 const LEGACY_TOOL = LEGACY_CLI_BINARY_TOOLS[0];
 
-/**
- * A second canonical tool, used only to keep a stored override map from being
- * deep-equal to the patch applied over it — see the PatchBinaryPaths test.
- */
 const UNPATCHED_TOOL = CLI_BINARY_TOOLS[1];
 
 const STORED_OVERRIDE_PATH = "/opt/symphony-test/bin/tool";
@@ -143,12 +112,6 @@ describe("binary paths IPC registrar", () => {
   });
 
   test("PatchBinaryPaths forwards a trusted patch and returns the new map", () => {
-    // The store deliberately holds a SECOND tool the patch does not mention, so
-    // the store's map and the patch are not deep-equal. Without that asymmetry
-    // a handler that echoed the patch straight back would satisfy the assertion
-    // below and the test would prove nothing — the real defect that shape hides
-    // is a clearing patch (`{ tool: null }`) rendering in Settings as a null
-    // override instead of the store's resolved map.
     const stored = {
       [EXECUTABLE_TOOL]: STORED_OVERRIDE_PATH,
       [LEGACY_TOOL]: LEGACY_OVERRIDE_PATH,
@@ -162,8 +125,6 @@ describe("binary paths IPC registrar", () => {
       patch
     );
 
-    // The patch must reach the store unreshaped, and the handler must answer
-    // with the store's post-write map rather than echoing the patch back.
     assert.deepEqual(applied, [patch]);
     assert.deepEqual(result, {
       [EXECUTABLE_TOOL]: STORED_OVERRIDE_PATH,
@@ -182,7 +143,6 @@ describe("binary paths IPC registrar", () => {
       () => patchHandler?.({ sender: {} }, { [EXECUTABLE_TOOL]: "/tmp/evil" }),
       UNTRUSTED_SENDER_ERROR
     );
-    // The gate is only meaningful if the write never happened.
     assert.deepEqual(applied, []);
   });
 
@@ -204,8 +164,6 @@ describe("binary paths IPC registrar", () => {
       BinaryPathsIpcChannel.DetectCliTools
     )?.(null)) as Record<string, DetectedTool>;
 
-    // The keys ARE the contract: the handler must serve the shared canonical
-    // list, in its order, with nothing added and nothing dropped.
     assert.deepEqual(Object.keys(detected), [...CLI_BINARY_TOOLS]);
     assert.deepEqual(detected[EXECUTABLE_TOOL], {
       name: EXECUTABLE_TOOL,
@@ -220,9 +178,6 @@ describe("binary paths IPC registrar", () => {
       assert.deepEqual(detected[name], {
         name,
         override: missingBinary,
-        // A non-executable override is reported back verbatim under
-        // `override_invalid` rather than silently dropped, so Settings can
-        // tell the user which path it could not use.
         resolvedPath: missingBinary,
         source: OVERRIDE_INVALID_SOURCE,
       });
@@ -246,10 +201,6 @@ describe("binary paths IPC registrar", () => {
       BinaryPathsIpcChannel.DetectCliTools
     )?.({ sender: {} })) as Record<string, DetectedTool>;
 
-    // Current, deliberate split: only the mutating channel carries the
-    // trusted-sender assertion. Detection and GetBinaryPaths are read-only
-    // and answer any sender. Pinned so widening or narrowing that split has
-    // to be a deliberate edit to this assertion.
     assert.deepEqual(Object.keys(detected), [...CLI_BINARY_TOOLS]);
     assert.equal(detected[EXECUTABLE_TOOL].source, OVERRIDE_SOURCE);
   });

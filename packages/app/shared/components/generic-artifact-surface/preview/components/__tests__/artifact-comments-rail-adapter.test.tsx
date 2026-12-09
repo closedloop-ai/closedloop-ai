@@ -27,7 +27,6 @@ function record(
   };
 }
 
-/** Owns the fixture arrays and drafts the way the detail shell does. */
 function Harness({
   initialGeneral = [],
   initialSessions = [],

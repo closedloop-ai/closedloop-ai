@@ -111,7 +111,8 @@ describe("GET /session-mesh/related", () => {
     expect(mocks.rosterPage).toHaveBeenCalledWith(
       mocks.organizationId,
       { repository: "repo", revision: undefined },
-      undefined
+      undefined,
+      mocks.userId
     );
     expect(mocks.deliveryHistoryPage).toHaveBeenCalledWith({
       organizationId: mocks.organizationId,
@@ -151,7 +152,8 @@ describe("GET /session-mesh/related", () => {
     expect(mocks.rosterPage).toHaveBeenCalledWith(
       mocks.organizationId,
       { repository: "repo", revision: "rev-2" },
-      "agent-5"
+      "agent-5",
+      mocks.userId
     );
     expect(mocks.deliveryHistoryPage).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: INBOX_CURSOR })

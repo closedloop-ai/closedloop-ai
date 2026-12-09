@@ -1,81 +1,23 @@
-/**
- * @file sync-sampling-bias.ts
- * @description Which sync measures the collector's tail sampling leaves whole,
- * and which are read off a population biased towards failure (ISS-7497).
- *
- * A `sync.batch` span is a CHILD of the desktop activity-window root, and
- * `tail_sampling` decides per TRACE: the window is kept whole when any span in
- * it trips a keep policy, and otherwise survives at
- * `CollectorTailSamplingPolicy.baselineSamplingPercentage`. A failure or
- * dead-letter batch sets span status ERROR, so it rides `keep-error-status` and
- * arrives complete. A successful batch trips nothing of its own — the sync group
- * does not carry `http.response.status_code`, the only attribute key a keep
- * policy still reads, and ISS-9254 moved `keep-slow` off attributes entirely
- * onto the trace's own wall-clock duration. So a success survives at the
- * baseline, plus whatever an unhealthy trace-mate incidentally keeps beside it,
- * plus whatever a long activity window keeps around it. A success is therefore
- * retained at no known constant rate, and no fixed reweight recovers the true
- * one.
- *
- * That is why a naive `failure / (success + failure)` is not merely noisy but
- * directionally wrong: the numerator is whole and the denominator is not.
- *
- * ISS-7497 fixed the RATE rather than only warning about it: `sync.batch.count`
- * (`SyncBatchCounterName`, in `../sync.ts`) counts every settled batch on the metrics
- * pipeline, which `tail_sampling` does not touch. Any rate — success, failure,
- * dead-letter, per lane — belongs to that counter. The span attributes below
- * stay per-batch forensics, and their retention is what this table describes.
- *
- * Note what the correlation costs the reads that are still span-side. A success
- * is retained by the baseline, OR whenever any span in the same activity window
- * errored, OR whenever that window ran long enough to trip `keep-slow` — so
- * inclusion is correlated with the health of the window and with how long it
- * lasted. That rules out percentiles and trends over the success population,
- * not just means — a sample whose inclusion probability moves with the thing
- * being measured has no unbiased statistic, only individually-real
- * observations.
- *
- * Prose with a compile guard, in the shape of `attribute-producer-mapping.ts`:
- * nothing here is read at runtime, and the `satisfies Record<...>` is what makes
- * a sync attribute added without a stated retention a compile error rather than
- * a dashboard nobody warned.
- */
 import {
   type SyncTelemetryAttributes,
   TelemetryAttribute,
 } from "./attributes.js";
 
-/**
- * How much of an attribute's population survives to the backend.
- *
- * The table errs by UNDER-claiming: {@link SyncMeasureRetention.Mixed} is the
- * value both for an attribute genuinely carried on every outcome and for one the
- * contract's prose points to one side without this repo verifying it, so a
- * `Complete` or `Sampled` here is always a claim traced to a producer.
- */
 export const SyncMeasureRetention = {
-  /** Attached only on a span the policy retains deterministically: what arrives IS the population. */
   Complete: "complete",
-  /** Attached only on a span with no deterministic keep path: what arrives is a sample. */
   Sampled: "sampled",
-  /** Carried across both, so its population is part whole and part sample — the bias itself. */
   Mixed: "mixed",
 } as const;
 
-/** Literal union of retention classifications. */
 export type SyncMeasureRetention =
   (typeof SyncMeasureRetention)[keyof typeof SyncMeasureRetention];
 
-/** One attribute's retention, with the reads it does and does not support. */
 export type SyncMeasureSamplingEntry = {
   readonly retention: SyncMeasureRetention;
-  /** Aggregations this attribute answers without correction. */
   readonly sound: string;
-  /** Aggregations it cannot answer, and what goes wrong when it is asked. */
   readonly unsound: string;
 };
 
-/** Per-attribute retention inventory for the sync group. */
 export const SyncMeasureSampling = {
   [TelemetryAttribute.SyncEvent]: {
     retention: SyncMeasureRetention.Mixed,

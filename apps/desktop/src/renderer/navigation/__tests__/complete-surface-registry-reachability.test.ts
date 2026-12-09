@@ -1,23 +1,3 @@
-/**
- * ISS-9395: the complete-surface registry checked against the two maps the
- * production shells actually navigate by, `WEB_SHELL_ROUTE_HREFS` and
- * `DESKTOP_SHELL_ROUTE_NAV_IDS`.
- *
- * This is what makes the registry's reachability half a CHECK rather than a
- * claim. A `SingleHost` entry names the host it is present on; if someone wires
- * a desktop nav id for a web-only route and forgets the registry, the shell maps
- * disagree and this suite reddens. That is the ISS-9218 lesson applied one level
- * up: an assertion verified against another entry beats a sentence a reader has
- * to grade.
- *
- * It lives in the desktop app because the desktop route table is app code:
- * `@repo/app` may not load it (`packages-never-import-apps` in
- * scripts/lint/layer-manifest.ts), and the desktop app may load both maps
- * (ISS-11433). The registry's own classification against a hand-written table
- * stays beside the registry in
- * `packages/app/shared/lib/__tests__/complete-surface-registry.test.ts`.
- */
-
 import {
   COMPLETE_SURFACE_REGISTRY,
   SurfaceMastery,
@@ -30,27 +10,14 @@ import {
 import { describe, expect, it } from "vitest";
 import { DESKTOP_SHELL_ROUTE_NAV_IDS } from "../route-table";
 
-/**
- * The single-host routes and the host each one IS reachable on, written
- * independently of both the registry and the two shell maps. Diagnostics and
- * Help left this table in ISS-10006, when web gained both routes.
- */
 const EXPECTED_SINGLE_HOST_SIDE = {
-  [ShellNavigationRouteId.Inbox]: ShellNavigationSurface.Web,
   [ShellNavigationRouteId.MyTasks]: ShellNavigationSurface.Web,
   [ShellNavigationRouteId.LostWork]: ShellNavigationSurface.Web,
   [ShellNavigationRouteId.TokenOpsWaste]: ShellNavigationSurface.Web,
-  [ShellNavigationRouteId.Judges]: ShellNavigationSurface.Web,
-  [ShellNavigationRouteId.Approvals]: ShellNavigationSurface.Desktop,
-  [ShellNavigationRouteId.Requests]: ShellNavigationSurface.Desktop,
-  [ShellNavigationRouteId.Plans]: ShellNavigationSurface.Desktop,
+  [ShellNavigationRouteId.TokenCapitalization]: ShellNavigationSurface.Web,
+  [ShellNavigationRouteId.Diagnostics]: ShellNavigationSurface.Desktop,
 } as const;
 
-/**
- * Everything here reads the two PRODUCTION maps and compares them to the
- * registry: two sources that are edited in different packages by different
- * changes.
- */
 describe("registry agrees with the shells' own reachability maps", () => {
   it("lists every single-host route the registry declares, so a new one cannot skip the host check", () => {
     const registrySingleHost = Object.values(ShellNavigationRouteId).filter(
@@ -106,10 +73,6 @@ describe("registry agrees with the shells' own reachability maps", () => {
     }
   });
 
-  /**
-   * A route excluded from the program but still reachable would be a
-   * contradiction: the product would ship a surface nobody had agreed to own.
-   */
   it("only excludes a route both shells map to null", () => {
     for (const id of Object.values(ShellNavigationRouteId)) {
       if (

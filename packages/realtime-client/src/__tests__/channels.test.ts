@@ -48,7 +48,10 @@ describe("createSocketIoRealtimeClient: channels", () => {
     expect(socket.sent(RealtimeEvent.Leave)).toHaveLength(0);
     leaveSecond();
     expect(socket.sent(RealtimeEvent.Leave)).toEqual([
-      { event: RealtimeEvent.Leave, args: [{ channel: CHANNEL_A }] },
+      {
+        event: RealtimeEvent.Leave,
+        args: [{ channel: CHANNEL_A }, expect.any(Function)],
+      },
     ]);
   });
 

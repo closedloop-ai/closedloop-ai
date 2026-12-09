@@ -1,7 +1,3 @@
-/**
- * ISS-12552 (AC-020): sessions whose token events carry source identities, for
- * the suites that check how a usage two sessions share is counted once.
- */
 import {
   TokenSourceIdentityAvailability,
   TokenSourceIdentityUnavailableReason,
@@ -26,9 +22,7 @@ export type OwnedUsageUnit = {
   uuid: string;
   input: bigint;
   scheme?: string;
-  /** The event carries no source identity, as a legacy record syncs. */
   unavailable?: boolean;
-  /** The Desktop-derived event id; copies of one session share it. */
   eventId?: string;
 };
 
@@ -40,7 +34,6 @@ export async function ownedUsageOrganization(
   return { id, userId: user.id };
 }
 
-/** A session whose token events name each unit by a Claude entry uuid. */
 export async function sessionWithUsage(
   org: OwnedUsageOrg,
   label: string,
@@ -78,12 +71,6 @@ export async function sessionWithUsage(
   return { organizationId: org.id, agentSessionId };
 }
 
-/**
- * Makes the given sessions copies of one session (PRD-800): the same
- * harness and external session id, each on its own compute target, with the
- * compute targets reassigned so the first session given is canonical (lowest
- * compute target id) and the rest follow in order.
- */
 export async function asCopiesOfOneSession(
   sessions: readonly OwnedUsageSession[],
   harness = "claude"
@@ -103,8 +90,6 @@ export async function asCopiesOfOneSession(
         }
         return isCanonicalComputeTarget(b, a) ? 1 : 0;
       });
-    // Each session still has its own external id here, so no two rows share
-    // (computeTargetId, externalSessionId) while the targets move.
     for (const [index, artifactId] of ids.entries()) {
       await db.sessionDetail.update({
         where: { artifactId },

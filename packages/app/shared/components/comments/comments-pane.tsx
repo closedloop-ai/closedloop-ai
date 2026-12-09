@@ -1,55 +1,54 @@
 "use client";
 
-import { TraceCommentKind } from "@repo/api/src/types/comment";
-import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
 import type { CollectionCapabilities } from "@repo/api/src/types/comment-capabilities";
 import { formatDateTime } from "@repo/app/shared/lib/date-utils";
 import { Button } from "@repo/design-system/components/ui/button";
-import { Checkbox } from "@repo/design-system/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@repo/design-system/components/ui/dropdown-menu";
-import { Label } from "@repo/design-system/components/ui/label";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { MessageSquareIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { CommentsPaneComposer } from "./comments-pane-composer";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { ArtifactDetailTab } from "../../lib/artifact-detail-tab";
+import { CommentsLoadingRows } from "../artifact-detail-shell/artifact-detail-loading-body";
+import { DetailLoadingSkeleton } from "../detail-state-shell";
 import type {
   CommentsPaneContentProps,
   CommentsPaneProps,
 } from "./comments-pane-contract";
 import {
+  COMMENTS_PANE_LOAD_FAILED,
+  COMMENTS_PANE_TITLE,
   type CommentsPaneFilter,
   CommentsPaneLoadStatus,
-  canCreateThread,
   commentsPaneCountLabel,
   commentsPaneFilterLabel,
   commentsPaneFilters,
   commentsScopeAnnouncement,
   isAnchorRevealable,
   isSameAnchor,
-  NEW_THREAD_DRAFT_KEY,
-  TRACE_COMMENT_SELECTION_GUIDANCE,
   threadInBranchScope,
   threadMatchesFilter,
 } from "./comments-pane-model";
+import { NewThreadComposer } from "./comments-pane-new-thread-composer";
 import { CommentsPaneThreadCard } from "./comments-pane-thread-card";
 import { CommentsRailShell } from "./comments-rail-shell";
-import {
-  type SubmitWrite,
-  usePendingSubmissions,
-} from "./use-pending-submissions";
+import { useCommentLinkProps } from "./use-comment-link-props";
+import { usePendingSubmissions } from "./use-pending-submissions";
 
-/**
- * The canonical comments pane (ISS-11209): the responsive rail shell around
- * {@link CommentsPaneContent}. Presentational only; the host owns the data,
- * the drafts and every write.
- */
 export function CommentsPane({
   availableWidth,
+  commentLinkTab,
   description,
   layout,
   onOpenChange,
@@ -60,7 +59,11 @@ export function CommentsPane({
   width,
   ...content
 }: Readonly<CommentsPaneProps>) {
-  const title = content.title ?? "Comments";
+  const title = content.title ?? COMMENTS_PANE_TITLE;
+  const close = () => {
+    onOpenChange(false);
+    returnFocusRef?.current?.focus();
+  };
   return (
     <CommentsRailShell
       availableWidth={availableWidth}
@@ -77,13 +80,15 @@ export function CommentsPane({
       returnFocusRef={returnFocusRef}
       width={width}
     >
-      <CommentsPaneContent
-        {...content}
-        onClose={() => {
-          onOpenChange(false);
-          returnFocusRef?.current?.focus();
-        }}
-      />
+      {commentLinkTab ? (
+        <LinkedCommentsPaneContent
+          {...content}
+          onClose={close}
+          railTab={commentLinkTab}
+        />
+      ) : (
+        <CommentsPaneContent {...content} onClose={close} />
+      )}
     </CommentsRailShell>
   );
 }
@@ -91,6 +96,7 @@ export function CommentsPane({
 export function CommentsPaneContent(props: Readonly<CommentsPaneContentProps>) {
   const {
     activeAnchor,
+    addressedReplyId,
     anchorStateLabels,
     branchScope,
     capabilities,
@@ -99,17 +105,16 @@ export function CommentsPaneContent(props: Readonly<CommentsPaneContentProps>) {
     loadState,
     notice,
     onClose,
+    reactorName,
     renderBody,
     revealableAnchorKinds = [],
+    scrollRequest,
     selectedThreadId,
     threads,
-    title = "Comments",
+    title = COMMENTS_PANE_TITLE,
   } = props;
   const headingId = useId();
   const [chosenFilter, setFilter] = useState<CommentsPaneFilter>("all");
-  // The pane is not remounted when the host's capabilities change (Artifact ↔
-  // Sessions in the prototype), so a pick the new capabilities no longer offer
-  // falls back to "all" instead of silently hiding every thread.
   const filter = commentsPaneFilters(capabilities).includes(chosenFilter)
     ? chosenFilter
     : "all";
@@ -120,6 +125,7 @@ export function CommentsPaneContent(props: Readonly<CommentsPaneContentProps>) {
     onWriteError: props.onWriteError,
   });
   const threadRefs = useRef(new Map<string, HTMLElement>());
+  const addressedReplyRef = useRef<HTMLDivElement>(null);
   const scopedThreads = useMemo(
     () => threads.filter((thread) => threadInBranchScope(thread, branchScope)),
     [branchScope, threads]
@@ -134,18 +140,34 @@ export function CommentsPaneContent(props: Readonly<CommentsPaneContentProps>) {
     loadState.status === CommentsPaneLoadStatus.Partial &&
     scopedThreads.length === 0;
   const coverageNote = notice ?? branchScope?.coverageNote ?? null;
-  // An empty partial read is not "no comments": only the note speaks for it.
   const showEmpty =
     !(loading || failed || partialAndEmpty) && visibleThreads.length === 0;
 
+  const addressedReplyMounted = visibleThreads.some(
+    (thread) =>
+      thread.id === selectedThreadId &&
+      thread.comments.some((comment) => comment.id === addressedReplyId)
+  );
+  const addressedReply = addressedReplyMounted ? addressedReplyId : null;
   useEffect(() => {
     if (!selectedThreadId) {
       return;
     }
-    threadRefs.current
-      .get(selectedThreadId)
-      ?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [selectedThreadId]);
+    const target =
+      (addressedReply ? addressedReplyRef.current : null) ??
+      threadRefs.current.get(selectedThreadId);
+    target?.scrollIntoView(COMMENT_SCROLL_OPTIONS);
+  }, [selectedThreadId, addressedReply]);
+  const stillSelected = useEffectEvent(
+    (threadId: string) => threadId === selectedThreadId
+  );
+  useEffect(() => {
+    if (scrollRequest && stillSelected(scrollRequest.threadId)) {
+      threadRefs.current
+        .get(scrollRequest.threadId)
+        ?.scrollIntoView(COMMENT_SCROLL_OPTIONS);
+    }
+  }, [scrollRequest]);
 
   return (
     <section
@@ -199,23 +221,38 @@ export function CommentsPaneContent(props: Readonly<CommentsPaneContentProps>) {
         </p>
       ) : null}
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
-        {failed ? <LoadFailure onRetryLoad={props.onRetryLoad} /> : null}
+        {failed ? (
+          <LoadFailure
+            message={props.loadFailureMessage}
+            onRetryLoad={props.onRetryLoad}
+          />
+        ) : null}
         {loading ? (
-          <p className="text-muted-foreground text-sm" role="status">
-            Loading comments…
-          </p>
+          <DetailLoadingSkeleton
+            className="flex flex-col gap-4"
+            label={COMMENTS_LOADING_LABEL}
+          >
+            <CommentsLoadingRows />
+          </DetailLoadingSkeleton>
         ) : null}
         {showEmpty ? <EmptyComments /> : null}
         {loading
           ? null
           : visibleThreads.map((thread) => (
               <CommentsPaneThreadCard
+                addressedReplyId={
+                  thread.id === selectedThreadId ? addressedReply : null
+                }
+                addressedReplyRef={
+                  thread.id === selectedThreadId ? addressedReplyRef : undefined
+                }
                 anchorActive={isSameAnchor(thread.anchor, activeAnchor)}
                 anchorStateLabels={anchorStateLabels}
                 callbacks={props}
                 capabilities={
                   props.threadCapabilities?.(thread) ?? capabilities
                 }
+                commentHref={props.commentHref}
                 drafts={drafts}
                 elementRef={(element) => {
                   if (element) {
@@ -227,7 +264,9 @@ export function CommentsPaneContent(props: Readonly<CommentsPaneContentProps>) {
                 formatTimestamp={formatTimestamp}
                 isPending={isPending}
                 key={thread.id}
+                reactorName={reactorName}
                 renderBody={renderBody}
+                renderCommentProvenance={props.renderCommentProvenance}
                 renderComposer={props.renderComposer}
                 revealable={isAnchorRevealable(thread, revealableAnchorKinds)}
                 selected={thread.id === selectedThreadId}
@@ -281,16 +320,16 @@ function FilterMenu({
   );
 }
 
-/** A failed read is an alert with a way back, never an empty list. */
-function LoadFailure({ onRetryLoad }: Readonly<{ onRetryLoad?: () => void }>) {
+function LoadFailure({
+  message = COMMENTS_PANE_LOAD_FAILED,
+  onRetryLoad,
+}: Readonly<{ message?: string; onRetryLoad?: () => void }>) {
   return (
     <div
       className="flex items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/5 p-3"
       role="alert"
     >
-      <p className="text-destructive text-sm">
-        Comments are unavailable in this view.
-      </p>
+      <p className="text-destructive text-sm">{message}</p>
       {onRetryLoad ? (
         <Button onClick={onRetryLoad} size="sm" type="button" variant="outline">
           Retry
@@ -312,107 +351,21 @@ function EmptyComments() {
   );
 }
 
-function NewThreadComposer({
-  capabilities,
-  composerPlaceholder,
-  composerTarget,
-  disabled,
-  drafts,
-  isPending,
-  onCreateThread,
-  onDraftChange,
-  renderComposer,
-  submit,
+const COMMENT_SCROLL_OPTIONS: ScrollIntoViewOptions = {
+  behavior: "smooth",
+  block: "center",
+};
+
+export const COMMENTS_LOADING_LABEL = "Loading comments…";
+
+function LinkedCommentsPaneContent({
+  railTab,
+  ...content
 }: Readonly<
-  CommentsPaneContentProps & {
-    disabled: boolean;
-    isPending: (key: string) => boolean;
-    submit: SubmitWrite;
+  Omit<CommentsPaneContentProps, "addressedReplyId" | "commentHref"> & {
+    railTab: ArtifactDetailTab;
   }
 >) {
-  const parsingBugId = useId();
-  if (!(capabilities.createThread && onCreateThread)) {
-    return null;
-  }
-  if (!canCreateThread(capabilities, composerTarget)) {
-    // Only a source that anchors to the trace waits for a selection.
-    return capabilities.anchorKinds.includes(CommentAnchorKind.Trace) ? (
-      <div className="flex shrink-0 items-start gap-2 border-t p-3 text-muted-foreground text-xs">
-        <MessageSquareIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-        <p>{TRACE_COMMENT_SELECTION_GUIDANCE}</p>
-      </div>
-    ) : null;
-  }
-  const draft = drafts[NEW_THREAD_DRAFT_KEY];
-  const canFlagParsingBug = capabilities.commentKinds.includes(
-    TraceCommentKind.ParsingBug
-  );
-  const flagged = draft?.kind === TraceCommentKind.ParsingBug;
-  return (
-    <div className="shrink-0 border-t p-3">
-      <CommentsPaneComposer
-        ariaLabel={
-          composerTarget.label
-            ? `Comment on ${composerTarget.label}`
-            : "Add a comment"
-        }
-        disabled={disabled}
-        helperText={
-          composerTarget.label ? (
-            <p className="truncate text-muted-foreground text-xs">
-              Commenting on {composerTarget.label}
-            </p>
-          ) : null
-        }
-        initialMentions={draft?.mentions}
-        isPending={isPending(NEW_THREAD_DRAFT_KEY)}
-        leadingActions={
-          canFlagParsingBug ? (
-            <div className="flex items-center gap-2" data-comment-control>
-              <Checkbox
-                checked={flagged}
-                id={parsingBugId}
-                onCheckedChange={(checked) =>
-                  onDraftChange(NEW_THREAD_DRAFT_KEY, {
-                    ...draft,
-                    body: draft?.body ?? "",
-                    kind:
-                      checked === true
-                        ? TraceCommentKind.ParsingBug
-                        : TraceCommentKind.Comment,
-                  })
-                }
-              />
-              <Label className="cursor-pointer text-sm" htmlFor={parsingBugId}>
-                Flag as parsing/data bug
-              </Label>
-            </div>
-          ) : null
-        }
-        minHeightClassName="min-h-20 max-h-60"
-        onSubmit={({ body, mentions }) =>
-          submit(NEW_THREAD_DRAFT_KEY, () =>
-            onCreateThread({
-              anchor: composerTarget.anchor,
-              body,
-              ...(canFlagParsingBug && flagged
-                ? { kind: TraceCommentKind.ParsingBug }
-                : {}),
-              ...(mentions ? { mentions } : {}),
-            })
-          )
-        }
-        onValueChange={(body, mentions) =>
-          onDraftChange(NEW_THREAD_DRAFT_KEY, {
-            ...draft,
-            body,
-            ...(mentions ? { mentions } : {}),
-          })
-        }
-        placeholder={composerPlaceholder}
-        renderComposer={renderComposer}
-        value={draft?.body ?? ""}
-      />
-    </div>
-  );
+  const commentLink = useCommentLinkProps(railTab);
+  return <CommentsPaneContent {...content} {...commentLink} />;
 }

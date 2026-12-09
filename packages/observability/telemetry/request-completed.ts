@@ -21,53 +21,27 @@ export type RequestCompletedSpanInput = {
   method: string;
   statusCode: number;
   durationMs: number;
-  /**
-   * Per-request attribution the caller resolved, all optional. Each field is
-   * OMITTED from the span when absent rather than defaulted (ISS-7221,
-   * ISS-8748): an unauthenticated or rejected request has neither a tenant nor
-   * an actor, and inventing either would make "which org is failing" and "who
-   * was affected" answerable and wrong.
-   */
+
   attribution?: RequestCompletedSpanAttribution;
 };
 
-/** Optional per-request span attribution resolved by the API layer. */
 export type RequestCompletedSpanAttribution = {
-  /** Internal organization id — the join key desktop telemetry already carries. */
   organizationId?: string;
-  /**
-   * Internal database user id (ISS-8748). Pseudonymous operational attribution
-   * only — never an email, a display name, or a Clerk id.
-   */
+
   userId?: string;
-  /**
-   * Desktop install that made the call (ISS-8749). CALLER-ATTESTED: read off a
-   * request header the client writes for itself, so it is telemetry and never
-   * evidence — nothing may authenticate, authorize, scope, or route on it.
-   */
+
   installationId?: string;
-  /**
-   * Desktop build that made the call (ISS-8749). Same caller-attested standing
-   * as `installationId`, and deliberately NOT `service.version`, which on this
-   * span names the API's own build.
-   */
+
   clientVersion?: string;
-  /** Which layer produced a 5xx (ISS-7217). */
+
   errorSource?: SpanErrorSource;
-  /** Identifier-shaped exception class or error code (ISS-7217). */
+
   errorType?: string;
-  /** Canonical artifact subtype the request touched (ISS-7224). */
+
   artifactType?: string;
-  /** Canonical artifact status the request touched (ISS-7224). */
+
   artifactStatus?: string;
-  /**
-   * Client-generated sync batch id the request body carried (ISS-7227). The
-   * join key between a desktop sync failure record and the server request that
-   * produced it. Read off the body under the same UUID constraint the ingest
-   * schema applies, so a body that carries no readable id — every rejection the
-   * desktop cannot name either — stays honestly unjoinable rather than
-   * carrying a guessed one.
-   */
+
   syncBatchId?: string;
 };
 
@@ -77,8 +51,9 @@ export type RequestCompletedSpanAttribution = {
  *
  * ISS-5039: this used to `emit()` a second `request_completed.contract` log
  * line carrying the same four values under their OTel names. Every deployed
- * log call is ingested twice — once via the Vercel Log Drain (`source:vercel`)
- * and once via the agentless HTTP intake in `log.ts` (`source:nodejs`) — so a
+ * log call was then ingested twice — once via the Vercel Log Drain
+ * (`source:vercel`, deleted 2026-10-21 by ISS-12796) and once via the
+ * agentless HTTP intake in `log.ts` (`source:nodejs`) — so a
  * second line cost two more billed events per request, measured at 500,580
  * events over three days on `cl-api` alone. Nothing consumed it: Datadog's
  * phrase query `"request_completed"` does not match the token sequence in
@@ -177,13 +152,6 @@ function containsControlCharacter(value: string): boolean {
   return false;
 }
 
-/**
- * Span attributes carrying per-request attribution.
- *
- * Declared as an exhaustive `Record` over the attribution fields so a new field
- * fails `tsc` here until someone writes down which span attribute it becomes —
- * which is the moment to ask whether it can carry user content.
- */
 const SpanAttributionAttribute = {
   organizationId: TelemetryAttribute.AppOrganizationId,
   userId: TelemetryAttribute.UserId,
@@ -199,17 +167,6 @@ const SpanAttributionAttribute = {
   keyof typeof SpanTelemetrySchema.shape
 >;
 
-/**
- * Project the resolved attribution onto span attributes, dropping any single
- * value the span schema rejects.
- *
- * Per-attribute validation is the point. `SpanTelemetrySchema` is `.strict()`,
- * so folding an unvalidated attribution value into the parse would let ONE bad
- * optional field — a blank org id, a status from a version-skewed producer —
- * fail the whole `safeParse` and silently drop `url.path`, `duration_ms`, and
- * the status code along with it. A bad optional value costs itself and nothing
- * else.
- */
 function attributionAttributes(
   attribution: RequestCompletedSpanAttribution | undefined
 ): Record<string, string> {
@@ -272,7 +229,5 @@ function logRequestCompletedContractFailure(
       ...(error !== undefined && { error }),
       [TelemetryEmitMetadataKey.SchemaName]: TelemetrySchemaName.Span,
     });
-  } catch {
-    // Telemetry emission must not affect request handling.
-  }
+  } catch {}
 }

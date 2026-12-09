@@ -50,6 +50,7 @@ import {
   isSelfSavingField,
 } from "./details-design-model";
 import type { DetailsPullRequest } from "./details-tab-cells";
+import { documentRowState } from "./details-tab-linked-fixtures";
 import {
   associatedTableGroups,
   type DetailsAssociatedRecord,
@@ -77,15 +78,6 @@ import {
   withId,
 } from "./details-tab-more-rows";
 
-/**
- * ISS-12252 fixtures for the Details tab design. The rows are the shipped
- * Details model's (`details-design-fixtures.ts`, ISS-12197's fields in its
- * order); what the design adds is the Associated artifacts list with a relationship per link, a
- * Parent row that can name several parents, and a Document. A Session or
- * Branch config takes the page's own values, so a Surfaces story's Details
- * tab describes the same artifact as its header. Every id is fake.
- */
-
 const F = DetailsTabFieldId;
 
 const PROJECT = "Fixture: Artifact detail pages";
@@ -94,15 +86,14 @@ const LINK_KIND_BY_PREFIX: Readonly<
   Record<string, Pick<DetailsAssociatedRecord, "icon" | "type">>
 > = {
   BR: { icon: ArtifactTypeIcons.Branch, type: "Branch" },
-  // Production draws a pull request with the branch icon, beside its branch.
+
   PR: { icon: ArtifactTypeIcons.Branch, type: "Pull request" },
   ISS: { icon: ArtifactTypeIcons.Issue, type: "Issue" },
-  // The legacy slug for an issue.
+
   FEA: { icon: ArtifactTypeIcons.Issue, type: "Issue" },
   SES: { icon: ArtifactTypeIcons.Session, type: "Session" },
 };
 
-/** Any other prefix (PRD, PLN, DOC, TPL, ...) is a document. */
 const DOCUMENT_LINK_KIND: Pick<DetailsAssociatedRecord, "icon" | "type"> = {
   icon: ArtifactTypeIcons.Document,
   type: "Document",
@@ -111,7 +102,9 @@ const DOCUMENT_LINK_KIND: Pick<DetailsAssociatedRecord, "icon" | "type"> = {
 /**
  * One link as the Associated list draws it: the linked artifact, and the
  * link's type and which end this artifact is on. A page's own fixture passes
- * `href: null` for an inert row.
+ * `href: null` for an inert row. A document or issue carries its status and
+ * assignee (`LINKED_ARTIFACT_STATES`); a pull request carries `status`, its
+ * lifecycle word.
  */
 export function detailsAssociatedRecord({
   end,
@@ -119,6 +112,7 @@ export function detailsAssociatedRecord({
   linkType,
   name,
   slug,
+  status,
   type,
 }: {
   end: DetailsLinkEnd;
@@ -126,21 +120,24 @@ export function detailsAssociatedRecord({
   linkType: DetailsLinkType;
   name: string;
   slug: string;
-  /** The kind, when the slug's prefix does not say it (a branch name). */
+  /** A pull request's lifecycle word. */
+  status?: string;
+
   type?: "BR" | "PR" | "ISS" | "SES";
 }): DetailsAssociatedRecord {
   const prefix = type ?? slug.split("-")[0] ?? "";
   const kind = LINK_KIND_BY_PREFIX[prefix] ?? DOCUMENT_LINK_KIND;
   return {
     ...kind,
+    ...documentRowState(slug, kind.type),
     href,
     name,
     relationship: detailsRelationship(linkType, end),
     slug,
+    ...(status ? { status } : {}),
   };
 }
 
-/** A fixture link, with the harness host's href. */
 function link(
   host: DetailsDesignHost,
   slug: string,
@@ -162,10 +159,6 @@ function link(
 const { Produces, Blocks, RelatesTo } = DetailsLinkType;
 const { Source, Target } = DetailsLinkEnd;
 
-/**
- * The Parent row: every artifact this one is produced by, as pills. Read-only
- * here, as the Associated list is; the list says what each link is.
- */
 function parentRow(
   records: readonly DetailsAssociatedRecord[]
 ): DetailsField<string> {
@@ -182,7 +175,6 @@ function parentRow(
   );
 }
 
-/** Puts the Parent row right after Project, replacing any it had. */
 function withParentRow(
   core: readonly DetailsField[],
   records: readonly DetailsAssociatedRecord[]
@@ -195,12 +187,6 @@ function withParentRow(
   return [...rows.slice(0, at), parentRow(records), ...rows.slice(at)];
 }
 
-/**
- * The fields a person sets on any artifact. v2.0 locks several of them
- * until ISS-10995's writes land; the Details tab shows them editable, as the meeting
- * asked (everything a person owns is assumed editable). System and derived
- * values (ids, times, git facts, usage) stay read-only.
- */
 const EDITABLE_ON_DETAILS_TAB: readonly string[] = [
   F.Name,
   F.Owner,
@@ -219,15 +205,14 @@ function editableOnDetailsTab(core: readonly DetailsField[]): DetailsField[] {
   );
 }
 
-/** The page values a Session's Details read. */
 export type SessionDetailsTabInput = {
   name: string;
   slug: string;
   sessionId: string;
-  /** The status the page header shows. */
+
   status: string;
   owner: string;
-  /** Absent: the shipped Details fixture list, partly read. */
+
   collaborators?: readonly string[];
   createdBy: string;
   createdAt: string;
@@ -244,39 +229,36 @@ export type SessionDetailsTabInput = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
-  /** Absent: production's own Cost cell, through the host. */
+
   cost?: string;
-  /** Absent: the fixture project. Null: in no project, so no custom fields. */
+
   project?: string | null;
-  /** Absent: Medium. */
+
   priority?: Priority | null;
-  /** Absent: the fixture tag. */
+
   tags?: readonly string[];
-  /** Absent: the fixture links, with two parents. */
+
   associated?: readonly DetailsAssociatedRecord[];
   branches: readonly { id: string; label: string }[];
   pullRequests: readonly number[];
   subagents: number;
   toolUses: number;
   errors: number;
-  // Kerensa's reconciliation (2026-10-07): rows the Properties panel shows today.
-  // Each is absent when the session reports nothing, and its row is left out.
-  /** The Sync row's words ("Synced · Full transcripts"). */
+
   sync?: string;
-  /** Launch attribution, behind production's flag. */
+
   launch?: SessionLaunchDetails;
   linesChanged?: { additions: number; deletions: number };
-  /** The cache-write split by TTL; Codex and older sessions report none. */
+
   cacheWriteTtl?: { fiveMinute: number; oneHour: number };
   locPerDollar?: string;
-  /** Work, one counter per row: turns and steering episodes. */
+
   turns?: number;
   steers?: number;
-  /** Codex sessions only. */
+
   codex?: SessionCodexRuntimeDetails;
 };
 
-/** the shipped Details fixture Session, with the reconciliation's rows. */
 export const SESSION_DETAILS_TAB_FIXTURE: SessionDetailsTabInput = {
   name: "Fixture: Rebuild Storybook after component tests stalled",
   slug: "SES-0001",
@@ -320,7 +302,6 @@ export const SESSION_DETAILS_TAB_FIXTURE: SessionDetailsTabInput = {
   steers: 3,
 };
 
-/** A Codex session: no cache-write split, and its runtime rows. */
 export const SESSION_DETAILS_TAB_CODEX_FIXTURE: SessionDetailsTabInput = {
   ...SESSION_DETAILS_TAB_FIXTURE,
   harness: "Codex",
@@ -337,7 +318,6 @@ export const SESSION_DETAILS_TAB_CODEX_FIXTURE: SessionDetailsTabInput = {
   },
 };
 
-/** A people list read in full, from names. */
 const peopleRow = (names: readonly string[]) =>
   readRow(
     F.Collaborators,
@@ -346,10 +326,6 @@ const peopleRow = (names: readonly string[]) =>
     DERIVED_PEOPLE
   );
 
-/**
- * A Session's links: two parents, as a session can serve several artifacts,
- * and the branch and pull requests it produced.
- */
 function sessionAssociated(host: DetailsDesignHost) {
   return [
     link(
@@ -361,14 +337,16 @@ function sessionAssociated(host: DetailsDesignHost) {
     ),
     link(host, "PRD-0001", "Fixture: Artifact detail pages", Produces, Target),
     link(host, "BR-0001", "fixture/rebuild-storybook", Produces, Source),
-    // ISS-12403: its pull requests are listed here, not as a Details row.
-    ...SESSION_DETAILS_TAB_FIXTURE.pullRequests.map((num) =>
+
+    ...SESSION_DETAILS_TAB_FIXTURE.pullRequests.map((num, index) =>
       detailsAssociatedRecord({
         end: Source,
         href: host.pullRequest(num, FIXTURE_REPOSITORY),
         linkType: Produces,
         name: `Fixture: pull request #${num}`,
         slug: `#${num}`,
+        // Production's lifecycle words (`pullRequestLifecycleLabel`).
+        status: index === 0 ? "Merged" : "Open",
         type: "PR",
       })
     ),
@@ -378,7 +356,6 @@ function sessionAssociated(host: DetailsDesignHost) {
   ];
 }
 
-/** ISS-12197's Session fields, in its order, from `input`. */
 export function sessionDetailsTabConfig(
   host: DetailsDesignHost,
   input: SessionDetailsTabInput = SESSION_DETAILS_TAB_FIXTURE
@@ -490,7 +467,6 @@ export function sessionDetailsTabConfig(
       F.Branch,
       "Branches",
       {
-        // Empty, so the empty-row rule leaves the read-only row out.
         empty: input.branches.length === 0,
         kind: "custom",
         render: () =>
@@ -582,7 +558,7 @@ export function sessionDetailsTabConfig(
     base: {
       ...v20,
       core: editableOnDetailsTab(withParentRow(core, associated)),
-      // Custom fields belong to a project; a session in none has none.
+
       customFields: project ? v20.customFields : [],
       linkRows: [],
       linked: associatedTableGroups(associated),
@@ -591,7 +567,6 @@ export function sessionDetailsTabConfig(
   };
 }
 
-/** The page values a Branch's Details read. */
 export type BranchDetailsTabInput = {
   name: string;
   status: string;
@@ -609,20 +584,15 @@ export type BranchDetailsTabInput = {
   pullRequest: DetailsPullRequest;
   checks: string;
   changes: { additions: number; deletions: number };
-  /** Absent: the page has no count, so the row is left out. */
+
   commits?: number;
   cost: string;
   locPerDollar: string;
   sessions: number;
-  /**
-   * Kerensa's reconciliation (2026-10-07): candidates already on the branch-detail
-   * payload. Each is absent when the page has no value, and its row is left
-   * out.
-   */
+
   more?: BranchDetailsTabMore;
 };
 
-/** A Branch's links: produced by an issue and by the session that pushed it. */
 function branchAssociated(host: DetailsDesignHost) {
   return [
     link(
@@ -638,7 +608,6 @@ function branchAssociated(host: DetailsDesignHost) {
   ];
 }
 
-/** ISS-12197's Branch fields, in its order: the shipped Details rows with `input`'s values. */
 export function branchDetailsTabConfig(
   host: DetailsDesignHost,
   input?: BranchDetailsTabInput
@@ -773,12 +742,11 @@ export function branchDetailsTabConfig(
       linkRows: [],
       linked: associatedTableGroups(associated),
     },
-    // Branches have no custom fields in production today.
+
     customFieldsProject: null,
   };
 }
 
-/** A PRD's links: one of each relationship, and several children. */
 function documentAssociated(host: DetailsDesignHost) {
   return [
     link(host, "PRD-0004", "Fixture: Artifact platform", Produces, Target),
@@ -791,10 +759,6 @@ function documentAssociated(host: DetailsDesignHost) {
   ];
 }
 
-/**
- * The slug and name a Details fixture shows. A page preview passes its own
- * artifact's, so the Details tab names the page it sits on.
- */
 export type DetailsFixtureIdentity = Readonly<{ slug: string; title: string }>;
 
 const DOCUMENT_IDENTITY: DetailsFixtureIdentity = {
@@ -807,11 +771,6 @@ const ISSUE_IDENTITY: DetailsFixtureIdentity = {
   title: "Fixture: Issue detail page shell",
 };
 
-/**
- * A Document (a PRD). Its own group is Current version alone (PRD-799,
- * ISS-12586): no Document type and no Approver. Version history is the
- * canvas's dropdown, not a field here.
- */
 export function documentDetailsTabConfig(
   host: DetailsDesignHost,
   identity: DetailsFixtureIdentity = DOCUMENT_IDENTITY
@@ -865,7 +824,6 @@ export function documentDetailsTabConfig(
     dateTimeRow(F.Updated, "Updated at", "2026-10-07T18:35:00.000Z", SYSTEM_ID),
     row(F.Project, "Project", text(PROJECT), editable()),
     tagsRow(["Design system", "Research"]),
-    repositoriesRow(),
     typeRow(F.CurrentVersion, "Current version", text("v5", true), SYSTEM_ID),
   ];
   const base: DetailsTabConfig["base"] = {
@@ -884,19 +842,6 @@ export function documentDetailsTabConfig(
   };
 }
 
-/**
- * A document's or issue's repositories (ISS-12572): the repository snapshot
- * the server sets from the project's defaults. Read-only (PRD-799 T-09).
- */
-const repositoriesRow = () =>
-  typeRow(
-    F.Repositories,
-    "Repositories",
-    text(FIXTURE_REPOSITORY, true),
-    notEditable("Fixture: Set from the project's repositories.")
-  );
-
-/** An Issue's links: its parent, two sub-issues, the plan and a blocker. */
 function issueAssociated(host: DetailsDesignHost) {
   return [
     link(host, "ISS-0004", "Fixture: Artifact detail pages", Produces, Target),
@@ -907,7 +852,6 @@ function issueAssociated(host: DetailsDesignHost) {
   ];
 }
 
-/** A Details row of pills, under an id the Details tab adds. */
 const pillsTypeRow = (
   id: DetailsTabFieldId,
   label: string,
@@ -923,12 +867,6 @@ const pillsTypeRow = (
     )
   );
 
-/**
- * An Issue (ISS-12586). The common group carries no Status or Parent row:
- * the Issue details group holds the issue's own status, why it closed and
- * where it sits in the issue tree, so neither is drawn twice. The rest is the
- * Associated list.
- */
 export function issueDetailsTabConfig(
   host: DetailsDesignHost,
   identity: DetailsFixtureIdentity = ISSUE_IDENTITY
@@ -939,7 +877,6 @@ export function issueDetailsTabConfig(
     row(F.Name, "Name", text(identity.title), editable()),
     copyRow(F.Slug, "Slug", identity.slug),
     row(F.Owner, "Owner", person("Taylor Morgan"), editable()),
-    row(F.Assignee, "Assignee", person("Sam Lee"), editable()),
     readRow(
       F.Collaborators,
       "Collaborators",
@@ -969,7 +906,6 @@ export function issueDetailsTabConfig(
     dateTimeRow(F.Updated, "Updated at", "2026-10-07T18:35:00.000Z", SYSTEM_ID),
     row(F.Project, "Project", text(PROJECT), editable()),
     tagsRow(["Design system", "Research"]),
-    repositoriesRow(),
     typeRow(
       F.IssueStatus,
       "Issue status",
@@ -1025,14 +961,3 @@ export function issueDetailsTabConfig(
     customFieldsProject: PROJECT,
   };
 }
-
-/** Every Details tab fixture config, by type. */
-export const DETAILS_TAB_FIXTURE_CONFIGS = {
-  session: sessionDetailsTabConfig,
-  branch: branchDetailsTabConfig,
-  document: documentDetailsTabConfig,
-  issue: issueDetailsTabConfig,
-} as const satisfies Record<
-  DetailsTabArtifactType,
-  (host: DetailsDesignHost) => DetailsTabConfig
->;

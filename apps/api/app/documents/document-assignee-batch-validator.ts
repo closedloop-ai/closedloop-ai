@@ -5,7 +5,6 @@ import {
   refineBatchSelectionArms,
 } from "./validators";
 
-/** Batch owner target; both selection arms share the existing 500-row bound. */
 export const batchUpdateAssigneeValidator = z
   .object({
     documentIds: batchDocumentIdsSchema.optional(),

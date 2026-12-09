@@ -166,6 +166,67 @@ export async function selectListRows(
   }
 }
 
+/**
+ * Whether the list painted cards rather than grid rows: below its measured
+ * card breakpoint the list renders `[data-grid-card-id]` cards.
+ */
+export async function listRendersCards(root: HTMLElement): Promise<boolean> {
+  return await waitFor(
+    () => {
+      if (root.querySelector(SELECTABLE_LIST_CARD)) {
+        return true;
+      }
+      if (root.querySelector("[data-grid-row-id]")) {
+        return false;
+      }
+      throw new Error("Neither list rows nor list cards rendered");
+    },
+    { timeout: 10_000 }
+  );
+}
+
+/**
+ * Selects `ids` in whichever layout the list painted: grid rows through
+ * {@link selectListRows}, cards through the card's own pointer selection (a
+ * click, then Ctrl-clicks), each confirmed by the card's selected state.
+ */
+export async function selectListItems(
+  root: HTMLElement,
+  ids: readonly string[]
+) {
+  if (!(await listRendersCards(root))) {
+    await selectListRows(root, ids);
+    return;
+  }
+  for (const [index, id] of ids.entries()) {
+    await fireEvent.click(await findListCard(root, id), {
+      ctrlKey: index > 0,
+    });
+    await waitFor(async () =>
+      expect(await findListCard(root, id)).toHaveAttribute(
+        "data-state",
+        "selected"
+      )
+    );
+  }
+}
+
+/** The selectable card for `id` (the card list's selection group). */
+export async function findListCard(root: HTMLElement, id: string) {
+  return await waitFor(
+    () => {
+      const card = root.querySelector<HTMLElement>(
+        `${SELECTABLE_LIST_CARD}[data-grid-card-id="${id}"]`
+      );
+      if (!card) {
+        throw new Error(`List card ${id} did not render`);
+      }
+      return card;
+    },
+    { timeout: 10_000 }
+  );
+}
+
 /** Removes one row from an established multi-selection without replacing it. */
 export async function deselectListRow(root: HTMLElement, rowId: string) {
   await fireEvent.click(await findListRow(root, rowId), { ctrlKey: true });
@@ -235,3 +296,5 @@ async function findListRow(root: HTMLElement, id: string) {
     { timeout: 10_000 }
   );
 }
+
+const SELECTABLE_LIST_CARD = '[role="group"][data-grid-card-id]';

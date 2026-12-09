@@ -1,4 +1,12 @@
+import { chunkInlineImageAttachmentIds } from "@repo/api/src/types/attachment";
 import type { CommentSurface, ThreadStatus } from "@repo/api/src/types/comment";
+import {
+  attachmentDownloadResponseSchema,
+  type CommentAttachmentUpload,
+  commentAttachmentUploadSchema,
+  type ResolvedCommentAttachmentImages,
+  resolvedCommentAttachmentImagesSchema,
+} from "@repo/api/src/types/comment-attachment-transfer";
 import {
   type ArtifactCommentsResponse,
   artifactCommentsResponseSchema,
@@ -19,14 +27,7 @@ export type CommentsListOptions = {
   signal?: AbortSignal;
 };
 
-/**
- * The unified comments API as the shared client sees it (PLN-2162 M2.1).
- * Every method is required: what the UI offers comes from the server's
- * capabilities and permissions, never from which methods a source has.
- * Realtime goes through `useSignals`, not through this port.
- */
 export type CommentsDataSource = {
-  /** One page; `targetId` is an artifact id, or a session id the server resolves. */
   list(
     targetId: string,
     options?: CommentsListOptions
@@ -51,20 +52,29 @@ export type CommentsDataSource = {
   resolve(threadId: string): Promise<CommentThreadDto>;
   reopen(threadId: string): Promise<CommentThreadDto>;
   retrySync(threadId: string): Promise<CommentThreadDto>;
+  react(commentId: string, emoji: string): Promise<CommentThreadDto>;
+  unreact(commentId: string, emoji: string): Promise<CommentThreadDto>;
+  startAttachmentUpload(
+    commentId: string,
+    file: { name: string; mimeType: string; size: number }
+  ): Promise<CommentAttachmentUpload>;
+  completeAttachmentUpload(attachmentId: string): Promise<CommentThreadDto>;
+  removeAttachment(attachmentId: string): Promise<CommentThreadDto>;
+  attachmentDownloadUrl(attachmentId: string): Promise<string>;
+  resolveAttachmentImages(
+    artifactId: string,
+    attachmentIds: readonly string[]
+  ): Promise<ResolvedCommentAttachmentImages>;
 };
 
-/** The slice of `useApiClient()` the HTTP source needs; every body is validated, so it is `unknown`. */
 export type CommentsHttpClient = {
   get(path: string, options?: ApiRequestOptions): Promise<unknown>;
   post(path: string, data: unknown): Promise<unknown>;
   patch(path: string, data: unknown): Promise<unknown>;
+  put(path: string, data: unknown): Promise<unknown>;
   delete(path: string): Promise<unknown>;
 };
 
-/**
- * A response that failed its schema: the read is a failure, never an empty
- * or partial list (PLN-2162 decision 2).
- */
 export class CommentsResponseInvalidError extends Error {
   readonly issues: z.core.$ZodIssue[];
 
@@ -75,7 +85,6 @@ export class CommentsResponseInvalidError extends Error {
   }
 }
 
-/** The one source web and desktop share, over `useApiClient()` (PLN-2162 M2.2). */
 export function createHttpCommentsDataSource(
   api: CommentsHttpClient
 ): CommentsDataSource {
@@ -115,6 +124,43 @@ export function createHttpCommentsDataSource(
       thread(api.post(commentApiPaths.threadReopen(threadId), {})),
     retrySync: (threadId) =>
       thread(api.post(commentApiPaths.threadRetrySync(threadId), {})),
+    react: (commentId, emoji) =>
+      thread(api.put(commentApiPaths.commentReaction(commentId, emoji), {})),
+    unreact: (commentId, emoji) =>
+      thread(api.delete(commentApiPaths.commentReaction(commentId, emoji))),
+    startAttachmentUpload: async (commentId, file) =>
+      validated(
+        commentAttachmentUploadSchema,
+        await api.post(commentApiPaths.commentAttachments(commentId), file)
+      ),
+    completeAttachmentUpload: (attachmentId) =>
+      thread(api.post(commentApiPaths.attachmentComplete(attachmentId), {})),
+    removeAttachment: (attachmentId) =>
+      thread(api.delete(commentApiPaths.attachment(attachmentId))),
+    attachmentDownloadUrl: async (attachmentId) =>
+      validated(
+        attachmentDownloadResponseSchema,
+        await api.get(commentApiPaths.attachment(attachmentId), {
+          cache: "no-store",
+        })
+      ).downloadUrl,
+    resolveAttachmentImages: async (artifactId, attachmentIds) => {
+      const pages = await Promise.all(
+        chunkInlineImageAttachmentIds(attachmentIds).map(async (chunk) =>
+          validated(
+            resolvedCommentAttachmentImagesSchema,
+            await api.post(
+              commentApiPaths.artifactAttachmentsResolve(artifactId),
+              { attachmentIds: chunk }
+            )
+          )
+        )
+      );
+      return {
+        images: pages.flatMap((page) => page.images),
+        skipped: pages.flatMap((page) => page.skipped),
+      };
+    },
   };
 }
 

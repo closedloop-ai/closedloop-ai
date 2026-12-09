@@ -1,20 +1,3 @@
-/**
- * ISS-9574 — the artifact-surface half of "a selection contains only rows the
- * user can still see".
- *
- * This host held NO reconciliation at all before this ticket: selection lived in
- * `useState` with no effect watching the filtered row set, so filtering a
- * selected row away left it selected and invisible, and the next bulk action
- * reached it. The Sessions grid had a hand-rolled answer and this one had none,
- * which is exactly the shape a tested-but-unwired contract takes.
- *
- * Driven through the real demo and the real Radix filter menu rather than the
- * demo's handlers: what is claimed is that a reader's filter prunes the
- * selection, and a handler call cannot tell wired from reachable apart. The
- * RULE itself is unit-tested in
- * `packages/design-system/__tests__/grid-table-v2-selection.test.ts`.
- */
-
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -41,14 +24,6 @@ const OWNER_COLUMN_LABEL = artifactColumnDefinitions.find(
 if (!OWNER_COLUMN_LABEL) {
   throw new Error("Expected the canonical artifact Owner column definition");
 }
-// ISS-10750: both cases drive three pointer clicks through the real Radix
-// filter menu, plus one or two Space toggles, and each one re-renders the
-// whole table; the first case also pays the file's cold mount. Measured under
-// `test:coverage` on a 16-core box: 1.5s and 0.8s. On a green CI runner the
-// first was 1.8s; on the 2026-09-20 one it was 5.4s — past Vitest's 5s
-// default, and the 3.6x that took is the same slope the second case sits on.
-// No step here waits on anything external, so the budget only buys headroom;
-// it cannot hide a hang.
 const RECONCILIATION_CASE_TIMEOUT_MS = 15_000;
 
 async function renderTable() {
@@ -89,13 +64,11 @@ function dataCell(rowId: string, columnId: string): HTMLElement {
   return cell;
 }
 
-/** `Space` on a focused cell — the toggle both the pointer and keyboard reach. */
 async function toggleRow(rowId: string): Promise<void> {
   dataCell(rowId, "status").focus();
   await userEvent.keyboard("[Space]");
 }
 
-/** The always-mounted live region, read through its announced sentence. */
 function announcement(): string {
   const region = document.querySelector<HTMLElement>("output[aria-live]");
   if (!region) {
@@ -150,12 +123,8 @@ describe("Grid Table V2 parity demo — selection reconciliation", () => {
       expect(selectionOf(ALL_ROWS)).toEqual([true, false, true]);
       expect(announcement()).toBe(TWO_SELECTED);
 
-      // Narrows to `artifact-2` alone — neither selected row survives.
       await filterStatusToApproved();
 
-      // The surviving row is the one the reader can see, and it was never
-      // selected. Without reconciliation the two filtered-out ids stay in the
-      // set, invisible, and the next bulk action reaches all three.
       expect(selectionOf([ROW_TWO])).toEqual([false]);
       expect(announcement()).toBe(NOTHING_SELECTED);
     },
@@ -169,9 +138,6 @@ describe("Grid Table V2 parity demo — selection reconciliation", () => {
       await toggleRow(ROW_TWO);
       expect(announcement()).toBe(ONE_SELECTED);
 
-      // The positive control for the case above: `artifact-2` IS Approved, so
-      // a rule that cleared the whole selection on any filter change — rather
-      // than pruning to what survives — would fail here and pass there.
       await filterStatusToApproved();
 
       expect(selectionOf([ROW_TWO])).toEqual([true]);

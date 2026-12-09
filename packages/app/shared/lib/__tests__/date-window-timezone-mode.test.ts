@@ -9,19 +9,9 @@ import {
   getStableUtcDateWindowForRange,
 } from "../format-utils";
 
-/**
- * ISS-9619 — the Local day boundary, pinned against the UTC one.
- *
- * Every case runs at an instant where the two boundaries genuinely DISAGREE, in
- * a fixed-offset zone (Honolulu, UTC-10, no DST) so the expected bounds are
- * arithmetic a reader can check rather than a value copied out of a failure.
- */
 describe("getStableDateWindowForRange (ISS-9619)", () => {
   const originalTimezone = process.env.TZ;
 
-  // Unconditional, and an `afterEach` rather than the last line of a case: an
-  // assertion that throws mid-case would otherwise leak a frozen clock and a
-  // rewritten timezone into every later test in this worker.
   afterEach(() => {
     vi.useRealTimers();
     if (originalTimezone === undefined) {
@@ -37,8 +27,6 @@ describe("getStableDateWindowForRange (ISS-9619)", () => {
     vi.setSystemTime(new Date(instantIso));
   }
 
-  // 16:00 on Aug 7 in Honolulu is already Aug 8 in UTC, so the two modes are
-  // reading two different calendar days at one instant.
   const ACROSS_UTC_MIDNIGHT = "2026-08-08T02:00:00.000Z";
 
   it("windows the reader's own calendar day, not the UTC one", () => {
@@ -64,15 +52,12 @@ describe("getStableDateWindowForRange (ISS-9619)", () => {
   });
 
   it("holds a Local window stable ACROSS UTC midnight", () => {
-    // Both instants are Aug 7 in Honolulu; UTC midnight falls between them.
     pin("2026-08-07T23:59:59.999Z", "Pacific/Honolulu");
     const beforeUtcMidnight = getStableLocalDateWindowForRange("7d");
     vi.setSystemTime(new Date("2026-08-08T00:00:00.001Z"));
     const afterUtcMidnight = getStableLocalDateWindowForRange("7d");
 
     expect(afterUtcMidnight).toEqual(beforeUtcMidnight);
-    // The UTC window DID move across that same boundary, which is what makes
-    // this a real distinction rather than a window that never advances.
     expect(getStableUtcDateWindowForRange("7d")).not.toEqual(
       getStableUtcDateWindowForRange("7d", new Date("2026-08-07T23:59:59.999Z"))
     );

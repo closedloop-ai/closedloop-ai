@@ -77,8 +77,6 @@ describe("UNKNOWN_ARTIFACT_STATUS_DISPLAY", () => {
     expect(UNKNOWN_ARTIFACT_STATUS_DISPLAY.accessibleName).toBe(
       `${ARTIFACT_STATUS_UNKNOWN_LABEL}, ${ARTIFACT_STATUS_UNKNOWN_TOOLTIP}`
     );
-    // The raw vocabularies' unknown word IS the normalized `unknown` root's
-    // label — one word, not two declarations that can drift.
     expect(ARTIFACT_STATUS_UNKNOWN_LABEL).toBe(
       ARTIFACT_STATUS_DISPLAY_LABELS[DISPLAYED_ARTIFACT_STATUS.Unknown]
     );
@@ -92,10 +90,6 @@ describe("lookupStatusLabel", () => {
     expect(lookupStatusLabel(labels, "DRAFT")).toBe("Draft");
     expect(lookupStatusLabel(labels, "BRANCH_MERGED")).toBeUndefined();
     expect(lookupStatusLabel(labels, null)).toBeUndefined();
-    // `Artifact.status` is freeform, so an inherited key is reachable input. A
-    // bare index would hand the caller `Object.prototype.toString` — a FUNCTION
-    // where a label belongs — and every `??` fallback downstream would take it
-    // as a resolved label.
     expect(lookupStatusLabel(labels, "toString")).toBeUndefined();
   });
 });
@@ -104,8 +98,6 @@ describe("resolveStatusLabel", () => {
   it("prefers the map, then the honest word, then the raw value", () => {
     const labels = { DRAFT: "Draft" };
 
-    // A status the map covers keeps its own words even with the gate open —
-    // inverting the first two clauses would hide it behind "Unknown".
     expect(
       resolveStatusLabel(labels, "DRAFT", UNKNOWN_ARTIFACT_STATUS_DISPLAY)
     ).toBe("Draft");
@@ -116,8 +108,6 @@ describe("resolveStatusLabel", () => {
         UNKNOWN_ARTIFACT_STATUS_DISPLAY
       )
     ).toBe(ARTIFACT_STATUS_UNKNOWN_LABEL);
-    // Gate shut: the raw value, unchanged. Dropping this arm would ship the
-    // perceivable change to every reader without the flag.
     expect(resolveStatusLabel(labels, "BRANCH_MERGED", null)).toBe(
       "BRANCH_MERGED"
     );

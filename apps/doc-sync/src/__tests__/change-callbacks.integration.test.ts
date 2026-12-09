@@ -10,11 +10,11 @@ import { OIDC_CONFIG } from "@repo/http-service/test-support/oidc-fixture";
 import {
   DOC_SYNC_CALLBACK_AUDIENCE,
   DOC_SYNC_CHANGES_PATH,
-  DocSyncCallbackHeader,
   DocSyncChangeSource,
   docSyncChangeCallbackSchema,
 } from "@repo/realtime-contract/doc-sync-internal";
 import { GrantAccess } from "@repo/realtime-contract/grants";
+import { StsCallerHeader } from "@repo/realtime-contract/sts-caller";
 import type pg from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CommandOutcome } from "../commands/document-commands";
@@ -24,14 +24,17 @@ import {
   loadDocumentState,
   saveDocumentState,
 } from "../storage/document-state";
-import { pgDocumentStorage } from "../storage/document-storage";
+import {
+  type DocumentStorage,
+  pgDocumentStorage,
+} from "../storage/document-storage";
 import { MIGRATIONS_DIR, runMigrations } from "../storage/migrate";
 import {
   DOCUMENT_NAME,
   documentToken,
   PUBLIC_KEYS,
   USER_ID,
-} from "./auth/test-tokens";
+} from "../test-support/test-tokens";
 import { integrationPg } from "./integration/integration-env";
 import {
   createTestSchema,
@@ -42,7 +45,6 @@ import { appendParagraph, documentState } from "./support/documents";
 
 const DOCUMENT_WORDS = "quartz flamingo";
 const HTTP_ACCEPTED = 202;
-/** What the fake signer adds; the receiver only records it. */
 const FAKE_STS_URL =
   "https://sts.us-east-1.amazonaws.com/?Action=GetCallerIdentity";
 
@@ -57,7 +59,6 @@ const received: Received[] = [];
 const servers: Started[] = [];
 const providers: HocuspocusProvider[] = [];
 
-/** A local stand-in for the API's POST /doc-sync/changes: records each request, answers 202. */
 function startReceiver(): Promise<void> {
   receiver = createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -81,7 +82,10 @@ function startReceiver(): Promise<void> {
   });
 }
 
-async function startServer(pool: pg.Pool): Promise<Started & { port: number }> {
+async function startServer(
+  pool: pg.Pool,
+  storage: DocumentStorage = pgDocumentStorage(pool)
+): Promise<Started & { port: number }> {
   const started = createDocSyncServer(
     {
       port: 0,
@@ -91,14 +95,14 @@ async function startServer(pool: pg.Pool): Promise<Started & { port: number }> {
       internalOidc: OIDC_CONFIG,
       callbacks: { url: receiverUrl, region: "us-east-1" },
     },
-    pgDocumentStorage(pool),
+    storage,
     {
       flushLogs: () => Promise.resolve(),
       signChangeCallback: (bodySha256) =>
         Promise.resolve({
-          [DocSyncCallbackHeader.Audience]: DOC_SYNC_CALLBACK_AUDIENCE,
-          [DocSyncCallbackHeader.BodySha256]: bodySha256,
-          [DocSyncCallbackHeader.StsUrl]: FAKE_STS_URL,
+          [StsCallerHeader.Audience]: DOC_SYNC_CALLBACK_AUDIENCE,
+          [StsCallerHeader.BodySha256]: bodySha256,
+          [StsCallerHeader.StsUrl]: FAKE_STS_URL,
         }),
     }
   );
@@ -174,12 +178,12 @@ describe.skipIf(!integrationPg)("change callbacks", () => {
     expect(received).toHaveLength(1);
     const [callback] = received;
     expect(callback?.path).toBe(DOC_SYNC_CHANGES_PATH);
-    expect(callback?.headers[DocSyncCallbackHeader.BodySha256]).toBe(
+    expect(callback?.headers[StsCallerHeader.BodySha256]).toBe(
       createHash("sha256")
         .update(callback?.body ?? "")
         .digest("hex")
     );
-    expect(callback?.headers[DocSyncCallbackHeader.StsUrl]).toBe(FAKE_STS_URL);
+    expect(callback?.headers[StsCallerHeader.StsUrl]).toBe(FAKE_STS_URL);
     expect(
       docSyncChangeCallbackSchema.parse(JSON.parse(callback?.body ?? ""))
     ).toMatchObject({
@@ -192,6 +196,39 @@ describe.skipIf(!integrationPg)("change callbacks", () => {
     for (const word of DOCUMENT_WORDS.split(" ")) {
       expect(callback?.body).not.toContain(word);
     }
+  });
+
+  it("a last editor's store whose tombstone check fails still sends its callback, before the document unloads", async () => {
+    const storage = pgDocumentStorage(testPool());
+    let failNextCheck = false;
+    const { port, server, shutdown } = await startServer(testPool(), {
+      ...storage,
+      isDeleted: (documentName) => {
+        if (failNextCheck) {
+          failNextCheck = false;
+          return Promise.reject(new Error("database unreachable"));
+        }
+        return storage.isDeleted(documentName);
+      },
+    });
+    const editor = await connectEditor(port);
+
+    failNextCheck = true;
+    await edit(editor, DOCUMENT_WORDS);
+    editor.destroy();
+
+    await waitFor(() => received.length > 0, "the retried store's callback");
+    await waitFor(
+      () => !server.hocuspocus.documents.has(DOCUMENT_NAME),
+      "the document to unload"
+    );
+    await shutdown();
+
+    expect(failNextCheck).toBe(false);
+    expect(received).toHaveLength(1);
+    expect(
+      docSyncChangeCallbackSchema.parse(JSON.parse(received[0]?.body ?? ""))
+    ).toMatchObject({ documentName: DOCUMENT_NAME, editorUserIds: [USER_ID] });
   });
 
   it("a clear command sends a callback whose source is clear", async () => {
@@ -218,7 +255,6 @@ describe.skipIf(!integrationPg)("change callbacks", () => {
     const pool = testPool();
     const { port, commands, shutdown } = await startServer(testPool());
     const editor = await connectEditor(port);
-    // Inside the 2 s store debounce: nothing is stored before the delete.
     await edit(editor, DOCUMENT_WORDS);
 
     await expect(commands.deleteDocument(DOCUMENT_NAME)).resolves.toMatchObject(

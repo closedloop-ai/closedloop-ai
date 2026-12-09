@@ -10,15 +10,6 @@ import {
   setCredentialEnv,
 } from "./google-test-fixtures";
 
-/**
- * The credential gate every OAuth call passes through.
- *
- * `getConfig` and `getRequiredCredentials` are module-private, so they are
- * exercised here through `exchangeCodeForTokens` — the shallowest exported
- * caller. What is pinned is the gate itself: when it refuses, what it refuses
- * on, and the fact that it reads the environment exactly once per process.
- */
-
 vi.mock("server-only", () => ({}));
 
 vi.mock("googleapis", () => ({
@@ -62,8 +53,6 @@ describe("credential configuration gate", () => {
     await expect(
       exchangeCodeForTokens(CODE, VERIFIER, REDIRECT_URI)
     ).rejects.toThrowError(NOT_CONFIGURED_MESSAGE);
-    // The gate must run before the network call, or a misconfigured deploy
-    // would hit Google with an empty client_id and get an opaque 400 back.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -98,8 +87,6 @@ describe("credential configuration gate", () => {
   it("treats an empty client secret as unset", async () => {
     clearCredentialEnv();
     vi.stubEnv(CLIENT_ID_ENV, CLIENT_ID);
-    // `keys()` sets emptyStringAsUndefined, so a blank var in a .env file is
-    // the same as a missing one rather than a credential of length zero.
     vi.stubEnv(CLIENT_SECRET_ENV, "");
     vi.stubGlobal("fetch", vi.fn());
 
@@ -134,10 +121,6 @@ describe("credential configuration gate", () => {
     const { exchangeCodeForTokens } = await loadGoogleModule();
     await exchangeCodeForTokens(CODE, VERIFIER, REDIRECT_URI);
 
-    // Pins current behavior: `_config` is memoized on first use, so clearing
-    // the credentials afterwards does NOT re-close the gate. Looks odd because
-    // a rotated-to-empty secret stays live until the process restarts — but
-    // this is what main does, and every caller today is a long-lived server.
     clearCredentialEnv();
 
     await expect(

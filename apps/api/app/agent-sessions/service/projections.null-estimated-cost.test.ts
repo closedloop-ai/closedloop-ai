@@ -15,6 +15,13 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
+});
+
 vi.mock("@repo/observability/telemetry/metrics", async () => {
   const { telemetryModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
@@ -25,11 +32,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
 const UNPRICED_ID = "session-unpriced";
 const ZERO_ID = "session-zero";
 
-/**
- * ISS-12260: a NULL `session_detail.estimated_cost` (never priced) is not a
- * stored `$0`. The list read used to coerce it to `0`, so the two rows below
- * came back identical.
- */
 describe("ISS-12260: NULL estimated_cost on the Sessions read", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -63,7 +65,6 @@ describe("ISS-12260: NULL estimated_cost on the Sessions read", () => {
     expect(unpriced).toHaveProperty("estimatedCost", null);
     expect(zero).toHaveProperty("estimatedCost", 0);
     expect(unpriced?.estimatedCost).not.toBe(zero?.estimatedCost);
-    // `cost` is unchanged: `formatCurrency` already serves `null` for zero.
     expect(unpriced).toHaveProperty("cost", null);
   });
 

@@ -1,10 +1,3 @@
-/**
- * @file pack-scanner-fixtures.ts
- * @description Shared on-disk fixture helpers for the pack-scanner walker and
- * catalog-detector suites. The scanners read real directories (resolved from
- * `CLAUDE_HOME` / `CODEX_HOME`), so these build those trees under a temp dir
- * and collect what a scan emits through the production `CollectingSink`.
- */
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -18,7 +11,6 @@ export function writeFixtureFile(filePath: string, content: string): void {
   fs.writeFileSync(filePath, content);
 }
 
-/** A SKILL.md body whose frontmatter carries exactly `fields`. */
 export function skillMarkdown(fields: Record<string, string>): string {
   const lines = Object.entries(fields).map(
     ([key, value]) => `${key}: ${value}`
@@ -26,10 +18,6 @@ export function skillMarkdown(fields: Record<string, string>): string {
   return `---\n${lines.join("\n")}\n---\n\nBody.\n`;
 }
 
-/**
- * Set (or, with `undefined`, remove) an env var and return a restore function
- * that puts back the exact previous state — including "was unset".
- */
 export function overrideEnv(
   key: string,
   value: string | undefined
@@ -50,7 +38,6 @@ export function overrideEnv(
   };
 }
 
-/** Run one scan phase against a fresh `CollectingSink` and return its plan. */
 export async function runWithSink<T>(
   run: (sink: CollectingSink) => Promise<T>,
   recentProjectRoots: string[] = []
@@ -60,7 +47,6 @@ export async function runWithSink<T>(
   return { result, plan: sink.toPlan() };
 }
 
-/** Skill rows in a stable order: directory walk order is not guaranteed. */
 export function sortSkills(skills: SkillUpsertRow[]): SkillUpsertRow[] {
   return [...skills].sort(
     (a, b) => a.harness.localeCompare(b.harness) || a.name.localeCompare(b.name)

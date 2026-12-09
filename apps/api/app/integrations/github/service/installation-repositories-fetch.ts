@@ -39,11 +39,6 @@ export type FetchInstallationRepositoriesResult =
       unavailable: RepositoryDefaultUnavailableObservation;
     };
 
-/**
- * Read one installation grant through its existing installation credential.
- * A single acquisition key and timestamp cover every page in this bounded
- * walk, so retries within the attempt produce one idempotency identity.
- */
 export async function fetchInstallationRepositories(
   providerInstallationId: number
 ): Promise<FetchInstallationRepositoriesResult> {

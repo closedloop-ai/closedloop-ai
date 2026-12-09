@@ -11,6 +11,10 @@ import { ZodError } from "zod";
 import type { WithDb } from "../src/main/dashboard/agent-dashboard-ipc-handler-wrappers.js";
 import type { AgentDashboardDesignSystemRuntimeOptions } from "../src/main/dashboard/agent-dashboard-runtime-options.js";
 import type { registerSharedSessionAndBranchIpcHandlers as RegisterSharedSessionAndBranchIpcHandlers } from "../src/main/dashboard/agent-dashboard-shared-read-ipc.js";
+import {
+  type BranchListSnapshotRequest,
+  readBranchListSnapshot,
+} from "../src/main/database/branch-list-snapshot-read.js";
 import type { DbHostAgentDatabase } from "../src/main/database/sqlite.js";
 import {
   LOCAL_BRANCH_READ,
@@ -32,6 +36,16 @@ const options: AgentDashboardDesignSystemRuntimeOptions = {
   isTrustedSender: () => true,
   onTerminalFailure: () => undefined,
   setAgentMonitorRuntimeStatus: () => undefined,
+};
+
+const LIST_SNAPSHOT_OP = "branches.listSnapshot";
+
+const SERVER_PAGE_REQUEST = {
+  pageMode: BranchListPageMode.Server,
+  limit: BRANCH_LIST_SERVER_PAGE_SIZE,
+  offset: 0,
+  sortKey: BranchListSortKey.LastActivity,
+  sortDir: BranchListSortDirection.Desc,
 };
 
 let electronMock: ElectronModuleMock;
@@ -65,9 +79,6 @@ test("ISS-5828: production Branch IPC answers every read without a repository-de
         method: "git_push",
       });
     }
-    // Commit-only, so a row that is decisively NOT a Branch is in the corpus.
-    // GitHub is not what decides publication, so this one stays excluded even
-    // for a guest, and it is what keeps the assertions below non-vacuous.
     const commitOnlyArtifactId = await seed.branch({
       branch: "feature/commit-only",
       repo: "acme/web",
@@ -81,8 +92,17 @@ test("ISS-5828: production Branch IPC answers every read without a repository-de
     registerSharedHandlers({
       withDb: makeWithDb(db),
       options,
-      invokeStoreOp: async () =>
-        assert.fail("store op must remain unreachable"),
+      invokeStoreOp: (name: string, args?: unknown[]) => {
+        assert.equal(
+          name,
+          LIST_SNAPSHOT_OP,
+          "store op must remain unreachable"
+        );
+        return readBranchListSnapshot(
+          db.prisma,
+          args?.[0] as BranchListSnapshotRequest
+        );
+      },
       cancelDbHostRead: () => assert.fail("cancel must remain unreachable"),
     });
 
@@ -91,15 +111,9 @@ test("ISS-5828: production Branch IPC answers every read without a repository-de
       branchName: "main",
     });
 
-    // ISS-10864: Desktop holds no repository-default authority, which removes
-    // the default-branch enrichment, not the branch corpus, so the LIST-shaped
-    // channels answer instead of blanking a screen that holds branches.
-    //
-    // Both halves are asserted over the SAME channel set, so neither can pass
-    // by naming a channel that no longer exists.
     const resolvingCalls = [
       [SHARED_BRANCHES_IPC_CHANNELS.list, {}],
-      [SHARED_BRANCHES_IPC_CHANNELS.pageData, {}],
+      [SHARED_BRANCHES_IPC_CHANNELS.list, SERVER_PAGE_REQUEST],
       [SHARED_BRANCHES_IPC_CHANNELS.analytics, {}],
       [SHARED_BRANCHES_IPC_CHANNELS.detail, defaultId],
     ] as const;
@@ -110,9 +124,6 @@ test("ISS-5828: production Branch IPC answers every read without a repository-de
       );
     }
 
-    // …and the corpus is really there, not an empty success. Both seeded
-    // branches are published, and `main` is among them precisely BECAUSE no
-    // authority exists to call it a repository default.
     const list = await invoke(SHARED_BRANCHES_IPC_CHANNELS.list, {});
     assert.deepEqual(
       readArray(list, "items")
@@ -121,19 +132,12 @@ test("ISS-5828: production Branch IPC answers every read without a repository-de
       ["feature/eligible", "main"]
     );
 
-    // The fail-closed arm that SURVIVES, and it is the one that publishes a
-    // cohort NUMBER: token and cost totals over a corpus that can still contain
-    // a repository default would be inflated by an unknown amount.
     await assert.rejects(
       invoke(SHARED_BRANCHES_IPC_CHANNELS.usage, {}),
       isBranchSourceError,
       `${SHARED_BRANCHES_IPC_CHANNELS.usage} must refuse a cohort total when eligibility authority is unavailable`
     );
 
-    // The trace follows the same corpus: `main` is a row a guest can open, so
-    // its linked session travels with it. The publication-excluded row is the
-    // negative on the SAME channel, so this pair cannot pass by returning an
-    // empty trace for everything.
     const defaultTrace = await invoke(
       SHARED_BRANCHES_IPC_CHANNELS.trace,
       defaultId
@@ -184,14 +188,6 @@ test("hinted local Branch reads admit only published rows", () =>
       cancelDbHostRead: () => assert.fail("cancel must remain unreachable"),
     });
 
-    const publishedId = encodeBranchId({
-      repoFullName: "acme/web",
-      branchName: "feature/published",
-    });
-    const commitOnlyId = encodeBranchId({
-      repoFullName: "acme/web",
-      branchName: "feature/commit-only",
-    });
     const list = await invoke(
       SHARED_BRANCHES_IPC_CHANNELS.list,
       LOCAL_BRANCH_READ
@@ -203,27 +199,6 @@ test("hinted local Branch reads admit only published rows", () =>
     await assert.rejects(
       invoke(SHARED_BRANCHES_IPC_CHANNELS.usage, LOCAL_BRANCH_READ),
       isBranchSourceError
-    );
-    const cohort = await invoke(SHARED_BRANCHES_IPC_CHANNELS.cohortAnalytics, {
-      branchIds: [publishedId, commitOnlyId],
-      ...LOCAL_BRANCH_READ,
-    });
-    assert.deepEqual(readArray(cohort, "matchedBranchIds"), [publishedId]);
-
-    await assert.rejects(
-      invoke(SHARED_BRANCHES_IPC_CHANNELS.cohortAnalytics, {
-        branchIds: [publishedId],
-        ...LOCAL_BRANCH_READ,
-        unknownFilter: true,
-      }),
-      ZodError
-    );
-    await assert.rejects(
-      invoke(SHARED_BRANCHES_IPC_CHANNELS.cohortAnalytics, {
-        branchIds: [publishedId],
-        skipCloudHydration: "yes",
-      }),
-      ZodError
     );
   }));
 
@@ -251,20 +226,13 @@ test("strict server-page schema errors cross every Branch read channel unchanged
     });
 
     const request = {
-      pageMode: BranchListPageMode.Server,
-      limit: BRANCH_LIST_SERVER_PAGE_SIZE,
-      offset: 0,
-      sortKey: BranchListSortKey.LastActivity,
-      sortDir: BranchListSortDirection.Desc,
-      // The server-page schema is intentionally strict. This is the exact
-      // version-skewed field that must remain a raw Zod refusal at the channel.
+      ...SERVER_PAGE_REQUEST,
       unknownFilter: ["x"],
     };
     for (const channel of [
       SHARED_BRANCHES_IPC_CHANNELS.list,
       SHARED_BRANCHES_IPC_CHANNELS.usage,
       SHARED_BRANCHES_IPC_CHANNELS.analytics,
-      SHARED_BRANCHES_IPC_CHANNELS.pageData,
     ]) {
       await assert.rejects(
         invoke(channel, request),
@@ -281,7 +249,7 @@ test("strict server-page schema errors cross every Branch read channel unchanged
     assert.equal(
       invokeStoreOpCalls,
       0,
-      "pageData must not dispatch branches.listSnapshot after schema refusal"
+      "the server-mode list must not dispatch branches.listSnapshot after schema refusal"
     );
   }));
 

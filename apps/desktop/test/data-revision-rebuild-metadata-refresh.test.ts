@@ -1,18 +1,3 @@
-/**
- * @file data-revision-rebuild-metadata-refresh.test.ts
- * @description FEA-1785 TEST 15b, extracted from the sibling
- * `data-revision-rebuild.test.ts` (ISS-8741) the same way ISS-5071 extracted
- * `data-revision-rollup-stamp-gate.test.ts`: that file is on the
- * `noExcessiveLinesPerFile` grandfather list, which is SHRINK-ONLY, and
- * repairing this test's fixture grew it.
- *
- * The fixture needed repairing because ISS-8741 gates the rebuild on the
- * canonical derived-record schema. The `plans` entries here used to be
- * `{ title, status }` — keys `NormalizedPlan` does not have and no parser can
- * emit, which only survived because the sibling file sits on
- * `tsconfig.tests.json`'s exclude list. Under the gate an unemittable candidate
- * is refused, so the metadata refresh this test is actually about never ran.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -31,7 +16,6 @@ describe("FEA-1785 rebuild metadata refresh (TEST 15b)", () => {
     const db = await openTestDb(dir);
     try {
       const sid = "meta-refresh";
-      // Import a session with initial metadata
       const session = makeSession({
         sessionId: sid,
         plans: [
@@ -52,13 +36,11 @@ describe("FEA-1785 rebuild metadata refresh (TEST 15b)", () => {
       assert.equal(metaBefore.userMessages, 5);
       assert.equal(metaBefore.plans.length, 1);
 
-      // Downgrade revision to make it stale
       await db.run(
         "UPDATE sessions SET data_revision = 0, status = 'inactive' WHERE id = $1",
         sid
       );
 
-      // Rebuild with updated metadata
       const updatedSession = makeSession({
         sessionId: sid,
         plans: [

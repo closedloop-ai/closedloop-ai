@@ -14,7 +14,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { Editor, JSONContent } from "@tiptap/core";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, ReactRenderer, useEditor } from "@tiptap/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Doc } from "yjs";
 import {
@@ -26,7 +26,6 @@ import { useDocSyncExtension } from "../client/doc-sync-extension";
 import type { DocSyncRoomState } from "../client/doc-sync-room";
 import { installJsdomLayoutStubs } from "./support/jsdom-layout-stubs";
 
-/** PLN-2189 T-2.7 / AC-007: typing `@` in the doc-sync body. */
 const { mockUseDocSyncRoom } = vi.hoisted(() => ({
   mockUseDocSyncRoom: vi.fn<() => DocSyncRoomState | undefined>(),
 }));
@@ -37,7 +36,6 @@ vi.mock("../client/doc-sync-room", () => ({
 
 const SUGGESTIONS_TEST_ID = "picker-suggestions";
 
-/** An element on the page outside the editor and the picker. */
 const OUTSIDE_TEST_ID = "outside";
 
 const CANDIDATES: DocSyncMentionCandidate[] = [
@@ -116,6 +114,69 @@ describe("doc-sync body mention picker", () => {
     ]);
   });
 
+  it("moves the highlight to the row under the pointer, so Enter picks that row", async () => {
+    const editor = await mountEditor();
+    await typeText(editor, "@gra");
+    await suggestionNames();
+
+    await act(async () => {
+      fireEvent.pointerMove(
+        screen.getByRole("option", { name: "Gray Matter" })
+      );
+      await Promise.resolve();
+    });
+    expect(highlighted()).toBe("Gray Matter");
+
+    await keyDown(editor, "Enter");
+    await nextAnimationFrame();
+
+    expect(paragraphContent(editor)).toEqual([
+      {
+        type: LiveblocksSchemaName.Mention,
+        attrs: { id: "user-gray", notificationId: null },
+      },
+      { type: "text", text: " " },
+    ]);
+  });
+
+  it("keeps the highlight, and sends the list no update, when the pointer moves over the row already highlighted", async () => {
+    const updateProps = vi.spyOn(ReactRenderer.prototype, "updateProps");
+    try {
+      const editor = await mountEditor();
+      await typeText(editor, "@gra");
+      await suggestionNames();
+
+      const beforeMove = updateProps.mock.calls.length;
+      await pointerMove("Gray Matter");
+      expect(highlighted()).toBe("Gray Matter");
+      const afterMove = updateProps.mock.calls.length;
+      expect(afterMove).toBeGreaterThan(beforeMove);
+
+      await pointerMove("Gray Matter");
+      expect(highlighted()).toBe("Gray Matter");
+      expect(updateProps).toHaveBeenCalledTimes(afterMove);
+    } finally {
+      updateProps.mockRestore();
+    }
+  });
+
+  it("lists no members while the query's anchor cannot be measured", async () => {
+    const measure = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(null as never);
+    try {
+      const editor = await mountEditor();
+      await typeText(editor, "@gra");
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(screen.queryByTestId(SUGGESTIONS_TEST_ID)).toBeNull();
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
   it("closes on Escape and leaves the typed text", async () => {
     const editor = await mountEditor();
     await typeText(editor, "@gr");
@@ -158,7 +219,6 @@ describe("doc-sync body mention picker", () => {
     await keyDown(editor, "ArrowDown");
     expect(highlighted()).toBe("Gray Matter");
 
-    // A remote insert above the caret: the range shifts, the query does not.
     await act(async () => {
       editor.view.dispatch(editor.state.tr.insertText("peer ", 1));
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -213,9 +273,44 @@ describe("doc-sync body mention picker", () => {
       { type: "text", text: " " },
     ]);
   });
+
+  it("lets the arrow keys and Enter through to the editor when no member matches", async () => {
+    const editor = await mountEditor();
+    await typeText(editor, "@zzz");
+
+    let arrowDownNotPrevented = false;
+    await act(async () => {
+      arrowDownNotPrevented = fireEvent.keyDown(editor.view.dom, {
+        key: "ArrowDown",
+      });
+      await Promise.resolve();
+    });
+    expect(arrowDownNotPrevented).toBe(true);
+    await keyDown(editor, "Enter");
+
+    expect(editor.getJSON().content).toEqual([
+      { type: "paragraph", content: [{ type: "text", text: "@zzz" }] },
+      { type: "paragraph" },
+    ]);
+  });
+
+  it("lets Enter through to the editor without a DocSyncConfigContext", async () => {
+    const editor = await mountEditor({}, { configured: false });
+    await typeText(editor, "@gr");
+
+    await keyDown(editor, "Enter");
+
+    expect(editor.getJSON().content).toEqual([
+      { type: "paragraph", content: [{ type: "text", text: "@gr" }] },
+      { type: "paragraph" },
+    ]);
+  });
 });
 
-async function mountEditor(overrides: Partial<DocSyncConfig> = {}) {
+async function mountEditor(
+  overrides: Partial<DocSyncConfig> = {},
+  { configured = true }: { configured?: boolean } = {}
+) {
   const ydoc = new Doc();
   const websocketProvider = new HocuspocusProviderWebsocket({
     url: "ws://127.0.0.1:1",
@@ -245,13 +340,19 @@ async function mountEditor(overrides: Partial<DocSyncConfig> = {}) {
     },
     mentionCandidates: CANDIDATES,
     maxMentionSuggestions: 6,
-    renderMentionSuggestions: ({ suggestions, activeIndex, onSelect }) => (
+    renderMentionSuggestions: ({
+      suggestions,
+      activeIndex,
+      onActiveIndexChange,
+      onSelect,
+    }) => (
       <div data-testid={SUGGESTIONS_TEST_ID} role="listbox">
         {suggestions.map((candidate, index) => (
           <button
             aria-selected={index === activeIndex}
             key={candidate.id}
             onMouseDown={() => onSelect(candidate)}
+            onPointerMove={() => onActiveIndexChange(index)}
             role="option"
             type="button"
           >
@@ -282,7 +383,7 @@ async function mountEditor(overrides: Partial<DocSyncConfig> = {}) {
     );
   }
   const view = render(
-    <DocSyncConfigContext.Provider value={config}>
+    <DocSyncConfigContext.Provider value={configured ? config : null}>
       <Harness />
     </DocSyncConfigContext.Provider>
   );
@@ -321,7 +422,6 @@ async function typeText(editor: Editor, text: string) {
   });
 }
 
-/** Async: the editor's React portals commit a microtask after the key. */
 async function keyDown(editor: Editor, key: string) {
   await act(async () => {
     fireEvent.keyDown(editor.view.dom, { key });
@@ -342,11 +442,6 @@ function highlighted() {
     .querySelector("[aria-selected='true']")?.textContent;
 }
 
-/**
- * Inserting a mention runs tiptap's `focus()`, which scrolls the selection
- * into view on the next animation frame. Awaiting that frame here makes the
- * scroll land inside the test instead of whenever the frame happens to fire.
- */
 async function nextAnimationFrame() {
   await act(
     () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
@@ -355,4 +450,11 @@ async function nextAnimationFrame() {
 
 function paragraphContent(editor: Editor): JSONContent[] | undefined {
   return editor.getJSON().content?.[0]?.content;
+}
+
+async function pointerMove(name: string) {
+  await act(async () => {
+    fireEvent.pointerMove(screen.getByRole("option", { name }));
+    await Promise.resolve();
+  });
 }

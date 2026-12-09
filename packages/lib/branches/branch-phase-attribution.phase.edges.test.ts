@@ -1,8 +1,3 @@
-/**
- * Phase-classification, materializeReopenCycles, distinctSegments, coverage, and
- * rollup edge cases for projectBranchPhaseAttribution. Extracted from
- * branch-phase-attribution.edges.test.ts to keep each file under 1,000 lines.
- */
 import {
   BranchLifecycleBoundaryKind,
   BranchParticipationKind,
@@ -541,7 +536,6 @@ describe("projectBranchPhaseAttribution edge cases — coverage and sorting", ()
       ],
       pullRequestCycles: [],
     });
-    // Union of [T..T+10k] and [T+5k..T+20k] = [T..T+20k] = 20_000ms
     const buildRollup = result.rollups.find(
       (r) => r.phase === BranchVisibleLifecyclePhase.Build
     );
@@ -574,10 +568,6 @@ describe("projectBranchPhaseAttribution edge cases — coverage and sorting", ()
 });
 
 describe("projectBranchPhaseAttribution — priced segments dropped in phaseForSegment", () => {
-  // projectSegment has already proved the segment priced before phaseForSegment
-  // runs, so a segment that matches no phase arm is lost evidence, not an
-  // absence of spend.
-
   it("records LifecycleIncomplete when a priced segment contains no phase-placing event", () => {
     const result = projectBranchPhaseAttribution({
       sessions: [
@@ -587,8 +577,6 @@ describe("projectBranchPhaseAttribution — priced segments dropped in phaseForS
           branchCount: 1,
           estimatedCostUsd: 3,
           activitySegments: [seg(T + 20_000, T + 30_000, 3)],
-          // Sits outside the segment window, so `contained` is empty and no
-          // phase arm matches.
           lifecycleEvents: [writeEvent(5000)],
         },
       ],
@@ -622,8 +610,6 @@ describe("projectBranchPhaseAttribution — priced segments dropped in phaseForS
       ],
       pullRequestCycles: [],
     });
-    // Recording a reason must never cost a segment: the first one contains the
-    // write and still projects at full cost; only the unplaceable one drops.
     expect(result.segments).toHaveLength(1);
     expect(result.segments[0].estimatedCostUsd).toBe(2);
     const coverage = expectIncompleteCoverage(result.coverage);
@@ -669,9 +655,6 @@ describe("projectBranchPhaseAttribution — priced segments dropped in phaseForS
         },
       ],
       pullRequestCycles: [],
-      // CohortIncomplete is never raised inside this projector — it arrives from
-      // the caller — so seeding it is the only way to test the rank directly
-      // above LifecycleIncomplete.
       coverageReasons: [
         BranchPhaseAttributionCompletenessReason.CohortIncomplete,
       ],
@@ -688,8 +671,6 @@ describe("projectBranchPhaseAttribution — priced segments dropped in phaseForS
         { pullRequestId: "pr-1", openedAt: iso(10_000), terminalAt: null },
       ],
     });
-    // Nothing was dropped because nothing was there. This is the legitimate zero
-    // and it must survive the fix untouched.
     expect(result.segments).toHaveLength(0);
     expect(result.coverage).toEqual({
       completeness: BranchPhaseAttributionCompleteness.Complete,

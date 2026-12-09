@@ -22,10 +22,6 @@ const HEADER_ONE_UNAVAILABLE = /1 unavailable/;
 const ANY_DIGIT = /\d/;
 const AGENT_NINE_LINK = /Subagent agent-9/;
 const HEADER_ANY = /Subagent transcripts/;
-// "Archived"/"synced"/"uploaded" all assert the bytes reached a remote
-// archive. That is false for a desktop-local session (`uploadedAt: null`), and
-// "archived" additionally reads as "moved out of view" — the one thing this
-// surface must never imply.
 const TRANSPORT_VERB = /archived|synced|uploaded/i;
 
 function file(
@@ -56,9 +52,6 @@ function renderSwitcher({
   subagentCount: number | null;
 }) {
   return render(
-    // ISS-5366 retired `sessions-subagent-transcript-disclosure`, so the
-    // disclosure is the switcher's only rendering. The providers stay for the
-    // routing adapter the chips' `Link`s need — no flag is seeded.
     <AppCoreStoryProviders>
       <TranscriptFileSwitcher
         activeFileKey={activeFileKey}
@@ -77,7 +70,6 @@ describe("TranscriptFileSwitcher — collapsed subagent disclosure (ISS-4677)", 
       subagentCount: 9,
     });
 
-    // Main stays inline; the nine sidechain pills do not.
     expect(await screen.findByRole("link", { name: "Main" })).toBeVisible();
     expect(
       screen.queryByRole("link", { name: "Subagent agent-4" })
@@ -149,7 +141,6 @@ describe("TranscriptFileSwitcher — collapsed subagent disclosure (ISS-4677)", 
     ).toEqual(["Subagent agent-1", "Subagent agent-2", "Subagent agent-10"]);
   });
 
-  // Collapsing may hide options; it may never hide WHERE YOU ARE.
   it("pins the deep-linked sidechain inline while collapsed", async () => {
     renderSwitcher({
       activeFileKey: "subagent:agent-4",
@@ -164,7 +155,6 @@ describe("TranscriptFileSwitcher — collapsed subagent disclosure (ISS-4677)", 
     expect(
       screen.getByRole("button", { name: DISCLOSURE_NAME })
     ).toHaveAttribute("aria-expanded", "false");
-    // Only the pinned one is visible while shut; the other eight stay folded.
     expect(
       screen.getAllByRole("link", { name: ANY_SUBAGENT_LINK })
     ).toHaveLength(1);
@@ -181,9 +171,6 @@ describe("TranscriptFileSwitcher — collapsed subagent disclosure (ISS-4677)", 
     await user.click(
       await screen.findByRole("button", { name: DISCLOSURE_NAME })
     );
-    // Dropping the pin on open shifted the row under the reader mid-interaction.
-    // It stays put — but the inline copy is inert, so the accessible tree still
-    // offers each sidechain exactly once and only the drawer's copy is current.
     expect(
       screen.getAllByRole("link", { name: ANY_SUBAGENT_LINK })
     ).toHaveLength(9);
@@ -221,8 +208,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
       name: DISCLOSURE_NAME,
     });
     expect(trigger).toHaveAccessibleName(HEADER_TWELVE_AND_NINE);
-    // The count is stated ONCE: the caption carries both numbers, so the
-    // parenthetical is dropped rather than printing "9" twice.
     expect(trigger).not.toHaveAccessibleName(HEADER_PAREN_NINE);
   });
 
@@ -236,12 +221,9 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
       name: DISCLOSURE_NAME,
     });
     expect(trigger).toHaveAccessibleName(HEADER_COUNT_NINE);
-    // The reconciliation clause is absent entirely — not merely reworded — so
-    // the bare "(9)" is the only number on the header.
     expect(trigger).not.toHaveAccessibleName(CAPTION_COUNT_CLAUSE);
   });
 
-  // An unknown metric must never become a fabricated shortfall.
   it("claims no shortfall when the Subagents metric is unavailable", async () => {
     renderSwitcher({
       files: [file("main"), ...sidechains(9)],
@@ -253,7 +235,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
     ).not.toHaveAccessibleName(CAPTION_COUNT_CLAUSE);
   });
 
-  // "Still uploading" is a promise. Only an in-flight upload may borrow it.
   it("words a still-uploading sidechain differently from an unavailable one", async () => {
     renderSwitcher({
       files: [
@@ -287,7 +268,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
     await user.click(
       await screen.findByRole("button", { name: DISCLOSURE_NAME })
     );
-    // The archive will never hold those bytes, so there is nothing to link to.
     expect(
       screen.queryByRole("link", { name: "Subagent agent-9" })
     ).not.toBeInTheDocument();
@@ -308,9 +288,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
     await user.click(
       await screen.findByRole("button", { name: DISCLOSURE_NAME })
     );
-    // A failed upload has no bytes to open, so it must not be a hover-lit link
-    // promising a transcript, and the reason has to be readable without a hover
-    // tooltip a keyboard or touch user never sees.
     expect(
       screen.queryByRole("link", { name: AGENT_NINE_LINK })
     ).not.toBeInTheDocument();
@@ -335,8 +312,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
     await user.click(
       await screen.findByRole("button", { name: DISCLOSURE_NAME })
     );
-    // "Coming" and "never coming" must not flatten into one warning pill: the
-    // bytes may land while the panel is open, so the link stays.
     expect(
       screen.getByRole("link", { name: AGENT_NINE_LINK })
     ).toBeInTheDocument();
@@ -348,9 +323,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
       files: [file("main"), file("subagent:agent-1")],
       subagentCount: 5,
     });
-    // One sidechain is below the fold threshold, so the disclosure never mounts
-    // — but a Subagents metric of 5 against one readable file is exactly as
-    // contradictory here as it is inside the drawer.
     expect(
       screen.queryByRole("button", { name: DISCLOSURE_NAME })
     ).not.toBeInTheDocument();
@@ -379,7 +351,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
     ).toHaveLength(9);
   });
 
-  // The two states the old SessionOverviewSection conflated.
   it("renders nothing — no confident zero — when availability was never reported", () => {
     const { container } = renderSwitcher({
       files: undefined,
@@ -401,26 +372,6 @@ describe("TranscriptFileSwitcher — reconciliation and honest states (ISS-4677)
   });
 });
 
-/**
- * ISS-5762 — the standing proof that this surface shows the WHOLE subagent
- * population, not a bounded prefix of it.
- *
- * The observed report was a session detail whose disclosure read
- * "122 archived · 72 reported", which looks exactly like a silent cap admitting
- * itself. It is not one: nothing between the `SessionTranscript` rows and these
- * chips bounds the set (the cloud read issues an uncapped
- * `sessionTranscript.findMany`, the desktop's local resolver is likewise
- * uncapped, and the disclosure COLLAPSES the chip wall rather than trimming it).
- * That caption is the ISS-4677 reconciliation between two independent lanes.
- *
- * The fixture is deliberately sized ABOVE every row cap in the tree that could
- * plausibly be reached for and applied here — `AGENT_COMPONENT_DETAIL_SESSIONS_TAB_MAX_ROWS`
- * (50), `SUBAGENT_TRANSCRIPT_INLINE_LIMIT` (1), and the 100 that a "round
- * number" cap would most likely use — so a cap introduced at ANY of those
- * values fails here instead of shipping a confident subset. A fixture that fits
- * under the cap is how ISS-5520 and ISS-5521 stayed green while their bug was
- * live.
- */
 describe("TranscriptFileSwitcher — no silent subsetting (ISS-5762)", () => {
   const OBSERVED_SIDECHAIN_COUNT = 122;
   const OBSERVED_REPORTED_SUBAGENTS = 72;
@@ -438,8 +389,6 @@ describe("TranscriptFileSwitcher — no silent subsetting (ISS-5762)", () => {
     expect(
       screen.getAllByRole("link", { name: ANY_SUBAGENT_LINK })
     ).toHaveLength(OBSERVED_SIDECHAIN_COUNT);
-    // Both ends of the population, so a prefix-shaped OR suffix-shaped cap is
-    // caught rather than only one of them.
     expect(
       screen.getByRole("link", { name: "Subagent agent-1" })
     ).toBeInTheDocument();
@@ -461,9 +410,6 @@ describe("TranscriptFileSwitcher — no silent subsetting (ISS-5762)", () => {
         `${OBSERVED_REPORTED_SUBAGENTS} subagents, ${OBSERVED_SIDECHAIN_COUNT} transcripts available`
       )
     ).toBeVisible();
-    // "archived" is this codebase's word for "uploaded to storage", but it reads
-    // as "moved out of view" — the one thing this surface must never imply —
-    // and every transport verb is a claim the desktop-local lane cannot back.
     expect(screen.queryByText(TRANSPORT_VERB)).not.toBeInTheDocument();
   });
 });

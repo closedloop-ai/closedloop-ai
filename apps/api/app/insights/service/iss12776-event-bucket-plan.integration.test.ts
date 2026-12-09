@@ -26,21 +26,6 @@ import {
 } from "@/app/insights/service/event-queries";
 import type { InsightsScopeContext } from "@/app/insights/service/scope";
 
-/**
- * ISS-12776 — the by-type (/insights/utilization) and by-tool (/insights/agents)
- * bucket reads must scan `agent_session_events` index-only.
- *
- * Both group on a column the `(agent_session_id, event_created_at)` index does
- * not carry, so without the covering index every matched event is a heap visit.
- * On production that was 724k buffers and 38.7 s for the largest org's 90-day
- * by-type read. Results are identical either way, so no value test can see the
- * difference; only the plan can.
- *
- * The statements are captured from the real reads with Prisma's bound values,
- * not transcribed. The counterfactual drops the covering index in a rolled-back
- * transaction and re-plans the same statements.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -64,9 +49,6 @@ describeIfDb("insights event bucket plans (ISS-12776)", () => {
   beforeAll(async () => {
     await purge();
     const ctx = await seed();
-    // VACUUM sets the visibility map, which is what lets the planner cost an
-    // index-only scan below a heap scan. Owner-only, so it runs on the fixture
-    // connection (ISS-5978).
     await withFixtureRawClient("the ISS-12776 fixture VACUUM", (client) =>
       client.$executeRawUnsafe(
         `VACUUM (ANALYZE) ${EVENTS_TABLE}, session_detail, artifacts`
@@ -156,6 +138,7 @@ async function seed(): Promise<InsightsScopeContext> {
     });
     await db.sessionDetail.createMany({
       data: sessionIds.map((artifactId) => ({
+        organizationId,
         artifactId,
         computeTargetId: computeTarget.id,
         externalSessionId: `iss12776-plan-${artifactId}`,

@@ -1,7 +1,3 @@
-/**
- * ISS-11105 — the preflight Node guard when no pinned version can be named:
- * `.nvmrc` absent or blank, and a process started with no entry script.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -72,10 +68,6 @@ describe("isCliInvocation with no entry script", () => {
   });
 });
 
-/**
- * `<root>/apps/desktop/{scripts,node_modules/dependency-cruiser}` with a
- * manifest accepting only `^24`, plus `<root>/.nvmrc` when `nvmrc` is a string.
- */
 function scratchTree(nvmrc: string | null) {
   const root = mkdtempSync(path.join(tmpdir(), "iss11105-node-"));
   scratchRoots.push(root);

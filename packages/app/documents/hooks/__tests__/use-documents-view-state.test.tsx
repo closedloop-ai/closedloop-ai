@@ -94,6 +94,21 @@ describe("useDocumentsViewState", () => {
     expect(result.current.state.deleteDialogOpen).toBe(false);
   });
 
+  test("a partial bulk delete narrows the selection and the pending rows to the failed ones (ISS-13808)", () => {
+    const { result } = renderHook(() => useDocumentsViewState());
+
+    act(() => {
+      result.current.actions.changeSelection("a", true);
+      result.current.actions.changeSelection("b", true);
+      result.current.actions.requestBulkDelete();
+      result.current.actions.markBulkDeletePartiallyFailed(["b"]);
+    });
+
+    expect(result.current.state.pendingBulkIds).toEqual(new Set(["b"]));
+    expect(result.current.state.selectedIds).toEqual(new Set(["b"]));
+    expect(result.current.state.deleteDialogOpen).toBe(true);
+  });
+
   test("single and bulk delete modes are mutually exclusive in state", () => {
     const { result } = renderHook(() => useDocumentsViewState());
     const item = makeItem("doc-1");
@@ -104,7 +119,6 @@ describe("useDocumentsViewState", () => {
     expect(result.current.state.deleteTarget).toBe(item);
     expect(result.current.state.pendingBulkIds.size).toBe(0);
 
-    // Switching to bulk clears the single target.
     act(() => {
       result.current.actions.changeSelection("a", true);
       result.current.actions.requestBulkDelete();
@@ -112,7 +126,6 @@ describe("useDocumentsViewState", () => {
     expect(result.current.state.deleteTarget).toBeNull();
     expect(result.current.state.pendingBulkIds).toEqual(new Set(["a"]));
 
-    // Switching back to single clears the bulk markers.
     act(() => {
       result.current.actions.requestDelete(item);
     });
@@ -131,14 +144,12 @@ describe("useDocumentsViewState", () => {
     });
     expect(result.current.state.pendingBulkIds.size).toBe(2);
 
-    // User cancels the bulk dialog: both delete markers reset.
     act(() => {
       result.current.actions.setDeleteDialogOpen(false);
     });
     expect(result.current.state.pendingBulkIds.size).toBe(0);
     expect(result.current.state.deleteTarget).toBeNull();
 
-    // A subsequent single-row delete takes the single path, not bulk.
     act(() => {
       result.current.actions.requestDelete(item);
     });

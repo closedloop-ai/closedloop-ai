@@ -1,0 +1,9 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "typecheck": {
+      "dependsOn": ["^typecheck", "@repo/api#build"],
+      "outputs": []
+    }
+  }
+}

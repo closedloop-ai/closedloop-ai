@@ -7,8 +7,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript6";
 import { afterEach, describe, expect, it } from "vitest";
 
-// Use Node's build-time module loader, as the production integrations do.
-// Vite's browser URL rewriting otherwise changes this build module's import.meta.url.
 const { transformTrustedLabels } = createRequire(
   path.join(process.cwd(), "package.json")
 )("../../scripts/analytics/trusted-label-transform.mjs") as {

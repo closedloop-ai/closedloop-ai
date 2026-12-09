@@ -1,11 +1,3 @@
-/**
- * @file skip-reason-precedence.ts
- * @description ISS-4820 item 2 — precedence between transcript skip reasons.
- *
- * Extracted from `service.ts` rather than appended to it: that file sits just
- * under the 1,000-line ceiling, and this is a self-contained pure decision with
- * its own tests.
- */
 import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
 import {
   isRecoverableTranscriptSkipReason,
@@ -57,9 +49,6 @@ export function resolveSkipReasonPrecedence(
   }
   const recordedReason = toKnownTranscriptSkipReason(existingReason);
   if (recordedReason === null) {
-    // Distinguish "no reason recorded at all" (the requested reason is strictly
-    // more information, so it wins) from "a reason recorded that this build does
-    // not recognize" (conservatively HARD — preserve it).
     return existingReason ? existingReason : requestedReason;
   }
   if (isRecoverableTranscriptSkipReason(recordedReason)) {

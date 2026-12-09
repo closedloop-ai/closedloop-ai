@@ -1,12 +1,3 @@
-/**
- * @file fallback-adapter.ts
- * @description FEA-2268: the adapter used for an unknown/unregistered harness.
- * It categorizes nothing (structural-only degradation) and reads only the
- * harness-AGNOSTIC declared conventions — the `mcp__` tool-name prefix and the
- * normalized `skillName` field — never any vendor-specific tool name. This is
- * what makes a future harness yield well-formed (if thin) evidence instead of
- * throwing.
- */
 import type { NormalizedToolUse } from "../../types.js";
 import {
   type DeclaredEvidence,
@@ -28,7 +19,6 @@ export const fallbackAdapter: HarnessAdapter = {
         kind: DeclaredKind.Skill,
         name: tool.skillName,
         timestamp: tool.timestamp,
-        // Inert placeholder — `collectDeclared` owns the classification.
         category: ToolCategory.DeclaredUtility,
       };
     }

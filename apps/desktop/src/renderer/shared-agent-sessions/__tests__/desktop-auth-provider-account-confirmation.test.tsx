@@ -12,13 +12,6 @@ import type { DesktopAuthState } from "../../types/desktop-api";
 import { DesktopAuthProvider } from "../desktop-auth-provider";
 import { DESKTOP_SIGN_IN_ACCOUNT_CONFIRM_COPY } from "../desktop-sign-in-copy";
 
-/**
- * ISS-11345: the provider owns the auth state, so it is what shows the account
- * a confirmation-gated sign-in brought back, and what carries the user's answer
- * to main. Mounted through the real provider over a stubbed bridge, so deleting
- * the mount — not just the dialog — reddens this file.
- */
-
 const ACCOUNT: DesktopIdentity = {
   userId: "user-2",
   organizationId: "org-2",
@@ -142,7 +135,6 @@ describe("DesktopAuthProvider account confirmation (ISS-11345)", () => {
     );
     expect(api.cancelDesktopSignIn).not.toHaveBeenCalled();
 
-    // Escape after confirming must not take the confirmation back.
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
     expect(api.cancelDesktopSignIn).not.toHaveBeenCalled();
   });

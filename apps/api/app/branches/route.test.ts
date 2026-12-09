@@ -48,8 +48,6 @@ const mocks = vi.hoisted(() => ({
   evaluate: vi.fn(),
 }));
 
-// ISS-9437: the EVALUATOR is mocked, not the wrapper around it, so the route
-// still runs the real registry lookup and the real fail-to-default path.
 vi.mock("@/lib/feature-flags/server-feature-flag-evaluation", () => ({
   evaluateServerFeatureFlagForDistinctId: (...args: unknown[]) => {
     mocks.callOrder.push("evaluate-flag");
@@ -86,10 +84,6 @@ import { GET } from "./route";
 describe("GET /branches", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Module-level state in `branch-status-ordering`, not a mock. Without this,
-    // a case that evaluated `true` answers a later case's unavailable or thrown
-    // read with root-first and the ordering assertion below reads the previous
-    // case's flag.
     resetHeldBranchStatusOrderings();
     mocks.withAnyAuthOptions.length = 0;
     mocks.auth.user = { id: "user-1", organizationId: "org-1" };
@@ -140,11 +134,6 @@ describe("GET /branches", () => {
 
     await GET(request("https://api.example.test/branches"), routeContext());
 
-    // `listBranches` is where `withBranchProductReadSnapshot` opens a
-    // RepeatableRead transaction with a 45s timeout (ISS-10295). A PostHog
-    // round trip inside
-    // it would spend that budget on the network, so the evaluation must be
-    // COMPLETE before the service is entered — not merely present somewhere.
     expect(mocks.callOrder).toEqual(["evaluate-flag", "list-branches"]);
     expect(mocks.listBranches).toHaveBeenCalledWith(
       "org-1",
@@ -162,7 +151,6 @@ describe("GET /branches", () => {
       routeContext()
     );
 
-    // A flag outage must not 500 the Branches list. It serves, in today's order.
     expect(response.status).toBe(200);
     expect(mocks.listBranches).toHaveBeenCalledWith(
       "org-1",
@@ -250,7 +238,6 @@ describe("GET /branches", () => {
   });
 
   it("leaves a blank LOC bound UNSET instead of coercing it to 0", async () => {
-    // `?locMax=` (empty) must forward `locMax: undefined`, not a max-0 filter.
     const response = await GET(
       request("https://api.example.test/branches?locMin=&locMax="),
       routeContext()
@@ -348,9 +335,6 @@ function branchList() {
   };
 }
 
-// PRD-721: the Branches read compiles the canonical `listQuery` expression
-// into the same legacy params a hand-written request carries, and refuses what
-// it cannot serve with a coded 400 before any service work.
 describe("GET /branches listQuery", () => {
   beforeEach(() => {
     vi.clearAllMocks();

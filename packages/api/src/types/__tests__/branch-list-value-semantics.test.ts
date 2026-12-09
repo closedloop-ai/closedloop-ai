@@ -11,15 +11,9 @@ import {
   listQueryFoldedRowDisposition,
 } from "../list-query-value-semantics";
 
-/**
- * Written out rather than derived from `BranchListFilterFacet`: a table built
- * from the very vocabulary it polices stays green when a member is deleted,
- * and what this table exists to pin is that the set is fixed.
- */
 const DECLARED_FACET_DISPOSITIONS: Readonly<Record<string, string>> = {
   name: "total",
   owner: "selectable",
-  collaborators: "exclude",
   changes: "exclude",
   status: "total",
   pullRequest: "selectable",
@@ -42,7 +36,7 @@ const DECLARED_SORT_KEYS = [
 ];
 
 describe("Branch list value semantics", () => {
-  it("declares a disposition for exactly the ten shipped filter facets", () => {
+  it("declares a disposition for exactly the nine shipped filter facets", () => {
     expect(Object.keys(BRANCH_LIST_FILTER_VALUE_SEMANTICS).sort()).toEqual(
       Object.keys(DECLARED_FACET_DISPOSITIONS).sort()
     );
@@ -56,12 +50,6 @@ describe("Branch list value semantics", () => {
     }
   });
 
-  /**
-   * Asserted through the FOLD the facet predicates actually call, not as
-   * `unavailable === missing` — that comparison holds whatever the record says
-   * and pinned a field no predicate read (tamsinb, #7893). This fails if a facet
-   * declares two answers its single nullable column cannot express.
-   */
   it("gives every facet one disposition its folded predicate can honour", () => {
     for (const [facet, semantics] of Object.entries(
       BRANCH_LIST_FILTER_VALUE_SEMANTICS
@@ -106,12 +94,6 @@ describe("Branch list value semantics", () => {
     ]);
   });
 
-  /**
-   * The list-wide record must NOT carry `blank`: it is the one case whose answer
-   * differs per parameter, and stating it once is what made the record wrong for
-   * 22 of 25 parameters. `branch-list-operand-semantics.test.ts` checks the
-   * per-parameter table against the real schema.
-   */
   it("declares blank per parameter rather than once for the list", () => {
     expect("blank" in BRANCH_LIST_OPERAND_SEMANTICS).toBe(false);
     expect(

@@ -15,24 +15,10 @@ import {
 } from "react";
 import { z } from "zod";
 
-/**
- * A stored flag record: a boolean per flag key. The shape of both the E2E
- * fixture `client.ts` reads and the Dev Tools overrides below.
- */
 export const featureFlagValueRecordSchema = z.record(z.string(), z.boolean());
 
 export type FeatureFlagOverrides = Readonly<Record<string, boolean>>;
 
-/**
- * Whether this browser's Dev Tools overrides apply (ISS-12048). The shell sets
- * it from Dev Mode: overrides win over PostHog while Dev Mode is on and have no
- * effect while it is off (operator decision, 2026-10-05). Defaults to inactive,
- * so a tree with no provider resolves every flag exactly as before.
- *
- * `onFlagRead` is told each key a read path checks, only while `active`, so the
- * overlay can list the flags the current page checked. It runs in an effect,
- * never during render, and is the shell's to supply.
- */
 export function FeatureFlagOverridesProvider({
   active,
   onFlagRead,
@@ -53,12 +39,6 @@ export function FeatureFlagOverridesProvider({
   );
 }
 
-/**
- * The override for `flag`, or `undefined` when there is none or overrides are
- * not active. Every flag read path that honors overrides calls this one hook,
- * so the precedence, the restriction refusal and the read recording cannot
- * differ between them.
- */
 export function useFeatureFlagOverride(flag: string): boolean | undefined {
   const { active, onFlagRead } = useContext(FeatureFlagOverridesContext);
   const overrides = useSyncExternalStore(
@@ -75,12 +55,6 @@ export function useFeatureFlagOverride(flag: string): boolean | undefined {
   return resolveFeatureFlagOverride(active, overrides, flag);
 }
 
-/**
- * The precedence itself, pure so it can be pinned without a React tree.
- * `Object.hasOwn` rather than `overrides[flag]`, so a key such as `constructor`
- * cannot resolve through the prototype. A restriction flag is never
- * overridden, whatever storage holds (ISS-12048).
- */
 export function resolveFeatureFlagOverride(
   active: boolean,
   overrides: FeatureFlagOverrides,
@@ -122,12 +96,6 @@ function subscribeToNothing(): () => void {
   return () => undefined;
 }
 
-/**
- * Snapshot of the stored overrides, cached on the raw string so the snapshot
- * identity is stable between writes (a `useSyncExternalStore` requirement).
- * Unreadable or malformed storage reads as "no overrides", never as a throw
- * during render.
- */
 function readOverrides(): FeatureFlagOverrides {
   const raw = readRawOverrides();
   if (raw === overridesCache.raw) {
@@ -159,12 +127,6 @@ function parseOverrides(raw: string | null): FeatureFlagOverrides {
   }
 }
 
-/**
- * Re-reads on a `storage` event for the overrides key. The browser fires that
- * event in OTHER tabs; the writer in this tab (`useLocalStorageState` in
- * `@repo/app`) dispatches the same event on its own window, so one listener
- * covers both. A `null` key is `localStorage.clear()`, which removed it too.
- */
 function subscribeToOverrides(onChange: () => void): () => void {
   if (typeof globalThis.addEventListener !== "function") {
     return () => undefined;

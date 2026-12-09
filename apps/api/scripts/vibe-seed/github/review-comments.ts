@@ -23,18 +23,8 @@ import { deliverBranchActivity, seedDeliveryId } from "./branch-activity";
 import type { SeededBranch } from "./seeded-branches";
 import type { BranchWork, GitHubPerson, WorkPullRequest } from "./store-work";
 
-/**
- * ISS-12017: a review conversation on each golden branch's latest pull
- * request, delivered as the GitHub comment webhooks deliver it: through
- * `applyExternal`, which projects the threads and comments, resolves each
- * GitHub author to an `ExternalCommentAuthor`, and through the Branch activity
- * producer for the same review-comment, issue-comment, and review events. A
- * teammate other than the branch's pusher reviews; the pusher replies.
- */
-
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
-/** Each review comment with the pusher's reply to that comment. */
 const REVIEW_THREADS = [
   {
     comment:
@@ -306,7 +296,6 @@ function externalUser(person: GitHubPerson): ExternalGitHubUser {
   };
 }
 
-/** An instant `offsetMs` after the PR opened, or null when that is not yet past. */
 function at(conversation: ReviewConversation, offsetMs: number): Date | null {
   const instant = new Date(
     conversation.pullRequest.openedAt.getTime() + offsetMs
@@ -321,7 +310,6 @@ function pullRequestUrl(
   return `https://github.com/${conversation.branch.repositoryFullName}/pull/${conversation.pullRequest.number}#${anchor}`;
 }
 
-/** A GitHub-sized numeric id, stable per pull request and comment role. */
 function commentId(conversation: ReviewConversation, role: string): number {
   const digest = createHash("sha256")
     .update(
@@ -331,7 +319,6 @@ function commentId(conversation: ReviewConversation, role: string): number {
   return 2_400_000_000 + (digest.readUInt32BE(0) % 100_000_000);
 }
 
-/** A teammate other than the pusher, chosen by the pull request number. */
 function pickReviewer(
   cast: readonly GitHubPerson[],
   author: GitHubPerson,

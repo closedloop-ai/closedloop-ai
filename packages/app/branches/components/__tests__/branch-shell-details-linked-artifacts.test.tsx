@@ -49,29 +49,38 @@ const linksRead = vi.hoisted(
     isPending: boolean;
   } => ({ calls: [], data: undefined, isError: false, isPending: true })
 );
-vi.mock("@repo/app/documents/hooks/use-artifact-links", () => ({
-  useResolvedArtifactLinks: (...args: unknown[]) => {
-    linksRead.calls.push(args);
-    return {
-      data: linksRead.data,
-      isError: linksRead.isError,
-      isPending: linksRead.isPending,
-    };
-  },
-}));
+vi.mock(
+  "@repo/app/documents/hooks/use-artifact-links",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@repo/app/documents/hooks/use-artifact-links")
+    >()),
+    useResolvedArtifactLinks: (...args: unknown[]) => {
+      linksRead.calls.push(args);
+      return {
+        data: linksRead.data,
+        isError: linksRead.isError,
+        isPending: linksRead.isPending,
+      };
+    },
+  })
+);
 
 const BRANCH_ARTIFACT_ID = "branch-artifact-1";
 const ISSUE_ROW_NAME = /ISS-12 Delivered issue/;
 const SESSION_ROW_NAME = /SES-7 Worked the branch/;
+const SESSION_ROW_TEXT_ONLY = /^SES-7 Worked the branch$/;
 
 const branchEndpoint = linkEndpoint({
   id: BRANCH_ARTIFACT_ID,
   type: ArtifactType.Branch,
 });
 const issueEndpoint = linkEndpoint({
+  assignee: null,
   id: "issue-12",
   name: "Delivered issue",
   slug: "ISS-12",
+  status: "DONE",
   subtype: ArtifactSubtype.Feature,
   type: ArtifactType.Document,
 });
@@ -153,18 +162,19 @@ describe("Branch Details linked-artifacts table (PLN-2175 M3)", () => {
     ).toEqual(["Sessions", "Issues"]);
     const issue = within(links).getByRole("link", { name: ISSUE_ROW_NAME });
     expect(issue).toHaveAttribute("href", "/issues/ISS-12");
-    expect(issue).toHaveTextContent(
+    // ISS-14863: the issue's own status and assignee, no relationship.
+    expect(issue).toHaveTextContent("Done");
+    expect(issue).toHaveTextContent("Unassigned");
+    expect(issue).not.toHaveTextContent(
       LINKED_ARTIFACT_RELATIONSHIP_LABELS[LinkType.Produces][LinkEnd.Target]
     );
     const session = within(links).getByRole("link", {
       name: SESSION_ROW_NAME,
     });
     expect(session).toHaveAttribute("href", "/sessions/session-7");
-    expect(session).toHaveTextContent(
-      LINKED_ARTIFACT_RELATIONSHIP_LABELS[LinkType.RelatesTo][LinkEnd.Target]
-    );
-    // The branch's own pull request is its field, never a row (Kerensa Whitlock
-    // 2026-10-09).
+    // A session states neither.
+    expect(session).toHaveTextContent(SESSION_ROW_TEXT_ONLY);
+
     expect(within(links).getAllByRole("link")).toHaveLength(2);
   });
 

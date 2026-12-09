@@ -9,7 +9,6 @@ import type {
   SelectedPullRequestEvidenceUnavailableReason,
 } from "./selected-pull-request-evidence.ts";
 
-/** Availability of selected-PR checks in the Branch application response. */
 export const BranchSelectedPullRequestChecksAvailability = {
   Available: "available",
   Unavailable: "unavailable",
@@ -17,7 +16,6 @@ export const BranchSelectedPullRequestChecksAvailability = {
 export type BranchSelectedPullRequestChecksAvailability =
   (typeof BranchSelectedPullRequestChecksAvailability)[keyof typeof BranchSelectedPullRequestChecksAvailability];
 
-/** Truthful aggregate state derived from normalized selected-head checks. */
 export const BranchSelectedPullRequestChecksSummary = {
   Failing: "failing",
   NotApplicable: "not_applicable",
@@ -28,7 +26,6 @@ export const BranchSelectedPullRequestChecksSummary = {
 export type BranchSelectedPullRequestChecksSummary =
   (typeof BranchSelectedPullRequestChecksSummary)[keyof typeof BranchSelectedPullRequestChecksSummary];
 
-/** Boundary that made selected-PR checks unavailable to the Branch response. */
 export const BranchSelectedPullRequestChecksUnavailableSource = {
   Access: "access",
   Evidence: "evidence",
@@ -55,7 +52,6 @@ type EvidenceUnavailable = {
   retryAfterSeconds?: number | null;
 };
 
-/** Additive selected-PR checks value or a typed read failure. */
 export type BranchSelectedPullRequestChecksResponse =
   | {
       status: typeof BranchSelectedPullRequestChecksAvailability.Available;
@@ -64,16 +60,6 @@ export type BranchSelectedPullRequestChecksResponse =
   | AccessUnavailable
   | EvidenceUnavailable;
 
-/**
- * Project normalized provider evidence without upgrading partial coverage.
- *
- * ISS-8241 Half A: this fold no longer also emits the Branch's
- * `checksStatus`/`checksPassed`/`checksTotal` scalars. Those are the SELECTED
- * pull request's own MEASURED rollup and come from the stored projection
- * (`projectSelectedPullRequestChecks`); a live acquisition overwriting them made
- * the Branch detail's measured value whatever GitHub happened to answer during
- * the request, which is a different question than the one those fields ask.
- */
 export function projectBranchSelectedPullRequestChecks(
   evidence: SelectedPullRequestChecksEvidence
 ): BranchSelectedPullRequestChecksResponse {
@@ -83,7 +69,6 @@ export function projectBranchSelectedPullRequestChecks(
   };
 }
 
-/** Preserve an access denial as its own typed unavailability. */
 export function branchSelectedPullRequestChecksAccessUnavailable(
   reason: GitHubAccessDenialReason,
   retryAfterSeconds?: number | null
@@ -96,7 +81,6 @@ export function branchSelectedPullRequestChecksAccessUnavailable(
   };
 }
 
-/** Preserve a landed provider failure as its own typed unavailability. */
 export function branchSelectedPullRequestChecksEvidenceUnavailable(
   result: Extract<
     SelectedPullRequestChecksEvidenceResult,
@@ -116,8 +100,6 @@ export function branchSelectedPullRequestChecksEvidenceUnavailable(
 function summaryFor(
   evidence: SelectedPullRequestChecksEvidence
 ): BranchSelectedPullRequestChecksSummary {
-  // Preserve observed rows/counts on partial evidence, including failures, but
-  // do not advertise them as a conclusion about the incomplete population.
   if (
     evidence.coverage.completeness !==
     SelectedPullRequestChecksCompleteness.Complete
@@ -133,7 +115,5 @@ function summaryFor(
   if (evidence.counts.successful > 0) {
     return BranchSelectedPullRequestChecksSummary.Successful;
   }
-  // A complete empty population and a neutral-only population both have no
-  // actionable checks result, so DETAIL-004 classifies both as N/A.
   return BranchSelectedPullRequestChecksSummary.NotApplicable;
 }

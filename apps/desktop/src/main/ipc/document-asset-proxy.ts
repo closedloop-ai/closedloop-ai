@@ -2,8 +2,12 @@ import { randomUUID } from "node:crypto";
 import { maxAttachmentSizeBytesForMimeType } from "@repo/api/src/types/attachment";
 import { BoundedMap } from "@repo/lib/bounded-map";
 import { resolveTranscriptAllowedOrigin } from "../renderer-dev-url.js";
+import {
+  COMMENT_ATTACHMENT_UPLOAD_ROUTE,
+  COMMENT_ATTACHMENTS_RESOLVE_ROUTE,
+  COMMENT_DRAFT_ATTACHMENT_UPLOAD_ROUTE,
+} from "./cloud-api-fetch-comment-routes.js";
 
-/** Only main can mint these capabilities from authenticated attachment responses. */
 export const DOCUMENT_ASSET_PATH_PREFIX = "/document-assets/";
 const assetLifetimeMs = 10 * 60_000;
 const assets = new BoundedMap<string, DocumentAsset>(4096);
@@ -20,7 +24,14 @@ export function rewriteDocumentAssetResponse(
   bodyText: string,
   isCurrent: () => boolean
 ): string {
-  if (!documentAttachmentResponsePattern.test(pathname)) {
+  if (
+    !(
+      documentAttachmentResponsePattern.test(pathname) ||
+      COMMENT_ATTACHMENT_UPLOAD_ROUTE.test(pathname) ||
+      COMMENT_DRAFT_ATTACHMENT_UPLOAD_ROUTE.test(pathname) ||
+      COMMENT_ATTACHMENTS_RESOLVE_ROUTE.test(pathname)
+    )
+  ) {
     return bodyText;
   }
   const body: unknown = JSON.parse(bodyText);
@@ -76,7 +87,7 @@ export async function serveDocumentAsset(
     ...(body ? { body } : {}),
     credentials: "omit",
     redirect: "error",
-    signal: AbortSignal.timeout(60_000),
+    ...(asset.method === "GET" ? { signal: AbortSignal.timeout(60_000) } : {}),
   });
   if (!asset.isCurrent()) {
     await upstream.body?.cancel();
@@ -124,7 +135,6 @@ function rewriteAssetObject(value: unknown, isCurrent: () => boolean): void {
         "Document attachment requires a signed HTTPS storage URL"
       );
     }
-    // The configured API minted this URL; callers cannot supply a remote target.
     const expiresAt =
       typeof value.expiresAt === "string"
         ? Date.parse(value.expiresAt)
@@ -151,7 +161,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 const documentAttachmentResponsePattern =
-  /^\/documents\/[^/]+\/(?:attachments(?:\/resolve|\/[^/]+(?:\/download)?)?|context-attachments)$/;
+  /^\/documents\/[^/]+\/attachments(?:\/resolve|\/[^/]+(?:\/download)?)?$/;
 const rasterImageTypePattern = /^image\/(?:png|jpeg|gif|webp|avif|bmp)(?:;|$)/i;
 
 export function corsHeadersForDevOrigin(

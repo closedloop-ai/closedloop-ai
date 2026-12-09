@@ -1,17 +1,17 @@
 /**
- * Three branches `invite-spotlight.test.tsx` does not reach:
- * - `answer()`'s own `if (organizationId === null) return;` (L224) — every
- *   case in the main suite answers with a real org id.
- * - `onOpenChange`'s `if (!next) { answer(); }` (L245) — only the `next=false`
- *   (close/dismiss) arm is exercised there; `next=true` never runs `answer()`.
+ * Branches `invite-spotlight.test.tsx` does not reach:
+ * - `answer()`'s own `if (organizationId === null) return;` — every case in
+ *   the main suite answers with a real org id.
+ * - `onDismiss` answering with no card mounted — the main suite only ever
+ *   dismisses through the card's "Maybe later".
  * - The `InviteTeamDialog`'s own `onOpenChange={(next) => setInviteOpenFor(next
- *   ? identityKey : null)}` (L272) — the main suite only ever opens the dialog
+ *   ? identityKey : null)}` — the main suite only ever opens the dialog
  *   through `spotlight.onInvite`, never through the dialog's own close/reopen
  *   callback.
  *
  * `InviteTeamDialog` is mocked to a marker that exposes its `onOpenChange`
  * directly, and a bare consumer of `useInviteSpotlight` stands in for the
- * sidebar/topbar hosts — neither is needed to observe these three branches.
+ * sidebar card — neither is needed to observe these branches.
  */
 
 import { SidebarProvider } from "@closedloop-ai/design-system/components/ui/sidebar";
@@ -84,9 +84,7 @@ function stubBridge() {
     })
   );
   bridge.getSyncConsentRecord = vi.fn(() => Promise.resolve(CONSENTED));
-  bridge.onDesktopAuthStateChanged = vi.fn(() => () => {
-    // no-op unsubscribe
-  });
+  bridge.onDesktopAuthStateChanged = vi.fn(() => () => {});
   Object.defineProperty(window, "desktopApi", {
     configurable: true,
     value: bridge,
@@ -103,11 +101,8 @@ function Consumer() {
           localStorage.getItem(inviteSpotlightDismissedStorageKey(ORG_ID))
         )}
       </span>
-      <button onClick={() => spotlight.onOpenChange(true)} type="button">
-        open-true
-      </button>
-      <button onClick={() => spotlight.onOpenChange(false)} type="button">
-        open-false
+      <button onClick={spotlight.onDismiss} type="button">
+        dismiss
       </button>
     </div>
   );
@@ -157,26 +152,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("invite spotlight — onOpenChange(true) never spends the dismissal (L245)", () => {
-  it("writes no dismissal flag when the popover reports an open, not a close", async () => {
+describe("invite spotlight — onDismiss spends the dismissal", () => {
+  it("writes the dismissal flag when the nudge is dismissed", async () => {
     renderProvider();
     await screen.findByTestId("dismissed");
 
     act(() => {
-      screen.getByRole("button", { name: "open-true" }).click();
-    });
-
-    expect(
-      localStorage.getItem(inviteSpotlightDismissedStorageKey(ORG_ID))
-    ).toBeNull();
-  });
-
-  it("writes the dismissal flag when the popover reports a close (the sibling arm)", async () => {
-    renderProvider();
-    await screen.findByTestId("dismissed");
-
-    act(() => {
-      screen.getByRole("button", { name: "open-false" }).click();
+      screen.getByRole("button", { name: "dismiss" }).click();
     });
 
     expect(
@@ -185,7 +167,7 @@ describe("invite spotlight — onOpenChange(true) never spends the dismissal (L2
   });
 });
 
-describe("invite spotlight — the invite dialog's own onOpenChange (L272)", () => {
+describe("invite spotlight — the invite dialog's own onOpenChange", () => {
   it("tracks the dialog opening under the current identity", async () => {
     renderProvider();
     await screen.findByTestId("dismissed");
@@ -213,12 +195,10 @@ describe("invite spotlight — the invite dialog's own onOpenChange (L272)", () 
   });
 });
 
-describe("invite spotlight — answer() is a no-op with no organization (L224)", () => {
-  it("writes nothing when the popover closes for a signed-out/guest standing", async () => {
-    // No org id: `answer()`'s own early return, distinct from the withhold
-    // arm in `shouldShowInviteSpotlight` — the nudge is not showing here
-    // either way, but this pins that closing it writes nothing rather than a
-    // dismissal keyed on `null`.
+describe("invite spotlight — answer() is a no-op with no organization", () => {
+  it("writes nothing when dismissed for a signed-out/guest standing", async () => {
+    // either way, but this pins that dismissing writes nothing rather than a
+
     bridge.getDesktopAuthState = vi.fn(() =>
       Promise.resolve({
         organizationId: null,
@@ -230,7 +210,7 @@ describe("invite spotlight — answer() is a no-op with no organization (L224)",
     await screen.findByTestId("dismissed");
 
     act(() => {
-      screen.getByRole("button", { name: "open-false" }).click();
+      screen.getByRole("button", { name: "dismiss" }).click();
     });
 
     expect(

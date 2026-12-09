@@ -18,15 +18,11 @@ function basePayload(overrides: Record<string, unknown> = {}) {
 }
 
 describe("FEA-4138 batch encoding field (additive + skew-safe)", () => {
-  // Skew direction: a legacy desktop that omits `encoding` still parses — the
-  // field is optional, so the batch is accepted exactly as before.
   it("accepts a batch that omits encoding (legacy uncompressed)", () => {
     const result = parseDesktopAgentSessionsPayload(basePayload());
     expect(result.ok).toBe(true);
   });
 
-  // Skew direction: a compression-aware desktop stamps `encoding: "gzip"` and
-  // the batch still parses (the body was already decompressed at the route).
   it("accepts and preserves an explicit gzip encoding", () => {
     const result = parseDesktopAgentSessionsPayload(
       basePayload({ encoding: SyncPayloadEncoding.Gzip })

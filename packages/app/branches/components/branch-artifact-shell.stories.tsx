@@ -3,32 +3,16 @@ import {
   ShellHarness,
   TallShellHarness,
 } from "@repo/app/shared/components/artifact-detail-shell/artifact-detail-shell.story-fixtures";
+import type { SharedArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, fn, within } from "storybook/test";
 import { BRANCH_ARTIFACT_ROUTE_CONFIG } from "./branch-artifact-routing";
 
-/**
- * Patterns: the Branch Detail page's layout. It is the ISS-10790
- * artifact detail shell with the Branch tab set from the same route
- * configuration both hosts use, and every slot left as an empty, named
- * region: a pattern shows where content goes, never the content. The
- * finished page, built from this layout and the Composites sections, is
- * Surfaces/Artifacts/Branches/Branch Detail.
- *
- * The page header row above the tabs holds the breadcrumbs and, beside the
- * comments rail, the comments toggle; the tab row ends with the collaborators
- * (the web-master generic artifact prototype's layout).
- *
- * Narrow keeps the shell's fixture header actions: it proves the tab strip
- * scrolls when the header is crowded (e2e/artifact-detail-shell spec).
- *
- * Controls are disabled: every story is a fixed layout state.
- */
 const meta = {
   title: "Patterns/Artifacts/Branches/Branch Detail",
   tags: ["stable"],
-  component: ArtifactDetailShell<ArtifactDetailTab>,
+  component: ArtifactDetailShell<SharedArtifactDetailTab>,
   args: {
     activeTab: ArtifactDetailTab.Artifact,
     onActiveTabChange: fn(),
@@ -41,24 +25,18 @@ const meta = {
     tabs: BRANCH_ARTIFACT_ROUTE_CONFIG.tabs,
   },
   parameters: { layout: "fullscreen", controls: { disable: true } },
-} satisfies Meta<typeof ArtifactDetailShell<ArtifactDetailTab>>;
+} satisfies Meta<typeof ArtifactDetailShell<SharedArtifactDetailTab>>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The tab row's end holds the page's collaborators (PRD-751). */
 const COLLABORATORS_REGION = "Collaborators";
-/** Branch has no tab-row actions: its comments toggle is in the page header. */
-const NO_HEADER_ACTIONS: readonly ArtifactDetailTab[] = [];
+const NO_HEADER_ACTIONS: readonly SharedArtifactDetailTab[] = [];
 
-/** The tabs the comments rail sits beside on this page, as its host decides. */
 const RAIL_TABS = [
   ArtifactDetailTab.Artifact,
   ArtifactDetailTab.Sessions,
 ] as const;
 
-/**
- * Branch detail's tab set (PRD-751): Artifact / Details / Sessions / Activity.
- */
 export const Default: Story = {
   render: () => (
     <ShellHarness
@@ -87,7 +65,6 @@ export const Default: Story = {
   },
 };
 
-/** Opened on Details: no comments rail beside it. */
 export const DetailsTab: Story = {
   render: () => (
     <ShellHarness
@@ -113,7 +90,6 @@ export const DetailsTab: Story = {
   },
 };
 
-/** Opened on Sessions. */
 export const SessionsTab: Story = {
   render: () => (
     <ShellHarness
@@ -135,7 +111,6 @@ export const SessionsTab: Story = {
   },
 };
 
-/** Opened on Activity: no comments rail beside it. */
 export const ActivityTab: Story = {
   render: () => (
     <ShellHarness
@@ -158,14 +133,12 @@ export const ActivityTab: Story = {
   },
 };
 
-/** A crowded header at narrow width: the tab strip scrolls, it never wraps. */
 export const Narrow: Story = {
   render: () => (
     <ShellHarness longHeaderActions tabs={BRANCH_ARTIFACT_ROUTE_CONFIG.tabs} />
   ),
 };
 
-/** Opened on Activity by a deep link, without taking focus. */
 export const ColdActivityDeepLink: Story = {
   render: () => (
     <ShellHarness
@@ -180,7 +153,6 @@ export const ColdActivityDeepLink: Story = {
   ),
 };
 
-/** The same deep link on a host whose tab strip starts below the fold. */
 export const ColdActivityBelowFold: Story = {
   render: () => (
     <TallShellHarness

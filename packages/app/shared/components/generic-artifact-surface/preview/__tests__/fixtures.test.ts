@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest";
 import { isGenericArtifactStatusKey } from "../../generic-artifact-status";
 import { ArtifactKind, isArtifactKind } from "../fixtures";
 
-// The four statuses ISS-6251 rules off the status axis, deleted from the const
-// by ISS-9303. A bookmarked list URL still carries them as plain strings, so
-// the guard has to reject them by VALUE — the type they used to belong to no
-// longer exists at runtime to do it.
 const RETIRED_STATUS_QUERY_VALUES = [
   "Needs you",
   "Archived",

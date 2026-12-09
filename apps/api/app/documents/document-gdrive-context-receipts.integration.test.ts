@@ -18,7 +18,6 @@ import {
 } from "@/__tests__/support/lib/operation-receipt-route.test-helpers";
 
 const google = vi.hoisted(() => ({
-  /** Doc ids whose Google fetch fails. */
   unreadable: new Set<string>(),
 }));
 
@@ -44,10 +43,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-vi.mock("@/lib/liveblocks", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/liveblocks")>()),
-  createLiveblocksRoom: () => Promise.resolve({ success: true }),
-}));
 vi.mock("@repo/google", () => ({
   getDocName: (docId: string) =>
     google.unreadable.has(docId)
@@ -71,11 +66,6 @@ import { POST as importGDriveContext } from "@/app/documents/[id]/context-attach
 const harness = createReceiptRouteHarness();
 const GDRIVE_ROUTE = "/documents/[id]/context-attachments/gdrive";
 
-/**
- * ISS-12552: each imported Google Doc becomes a context PRD
- * whose create, link and receipts share that document's own transaction.
- * Documents stay independent: one failing never rolls back another.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 Google Drive context import receipts",
   () => {
@@ -167,7 +157,6 @@ function postImport(
   );
 }
 
-/** The doc ids the response reports as imported, sorted. */
 async function importedDocIdsIn(response: Response): Promise<string[]> {
   const body = (await response.clone().json()) as {
     data: { results: { docId: string; artifactId?: string }[] };

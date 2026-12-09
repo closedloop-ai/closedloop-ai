@@ -1,17 +1,3 @@
-/**
- * ISS-7461: `GET /tags` 4-way branch dispatch.
- *
- * The route stays a bare `Tag[]` by default (three independent deploy
- * boundaries — `useTags()`, `apps/mcp`, and installed pre-PRD-797 Desktop
- * builds' crewd client — all read it as an array), and opts into
- * filtering/paging/exact-lookup only when the caller asks. These tests assert WHICH service method ran for a given query,
- * not just the status code — a route that answers 200 from the wrong branch
- * (e.g. silently paging a legacy caller) is exactly the regression this
- * ticket exists to prevent. Modeled on `branches/route.test.ts` (auth
- * passthrough + `parseQueryParams`) and `documents/route.test.ts` (the
- * bare-array-vs-envelope branch assertions).
- */
-
 import { TAG_LIST_DEFAULT_LIMIT } from "@repo/api/src/types/tag";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,10 +83,6 @@ describe("GET /tags", () => {
   });
 
   it("routes ?projectId=<slug> to the SAME unbounded org read as no params (crewd compatibility, ISS-7461)", async () => {
-    // Installed pre-PRD-797 Desktop builds' crewd client sends
-    // `?projectId=<slug>` and has always gotten the unbounded array back — there has never been a project-scoped tag
-    // predicate behind this route. Routing this case to a paged/filtered
-    // read would silently truncate what crewd tags against.
     const response = await GET(
       request("https://api.example.test/tags?projectId=some-slug"),
       routeContext()
@@ -255,11 +237,6 @@ describe("GET /tags", () => {
     expect(body.data).toEqual([tagRow({ name: "DSP" })]);
   });
 
-  // The envelope is the signal a client uses to tell "the server applied my
-  // `name` filter" from "the server is too old to know the param and handed
-  // back the whole catalogue". A bare 0-or-1 array is indistinguishable from
-  // the latter, which made the MCP re-filter a server match locally and fail on
-  // any name where Postgres `lower()` and JS `toLowerCase()` disagree.
   it("wraps ?name= in the envelope when includeTotal=true, without requiring a limit", async () => {
     const response = await GET(
       request("https://api.example.test/tags?name=DSP&includeTotal=true"),

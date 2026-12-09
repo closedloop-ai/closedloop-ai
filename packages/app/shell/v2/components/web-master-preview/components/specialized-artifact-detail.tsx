@@ -9,16 +9,16 @@ import {
   type GenericArtifact,
   genericArtifactSessionTrace,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
+import { formatElapsedMs } from "@repo/app/shared/lib/format-utils";
 import { Button } from "@repo/design-system/components/ui/button";
 import { RichTextEditor, type TiptapEditor } from "@repo/rich-text";
 import { RichTextToolbar } from "@repo/rich-text/rich-text-toolbar";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
-  formatDuration,
   HARNESS_CONFIG,
   sessionRows,
-} from "../../../../../agents/components/sessions/web-master-legacy-preview/mock"; // Cross-slice: preview shell hosts the Sessions preview (ISS-12938).
+} from "../../../../../agents/components/sessions/web-master-legacy-preview/mock";
 import { ArtifactTypeIcons } from "../shared/artifact-icons";
 import {
   agentContributionTrace,
@@ -444,18 +444,6 @@ function issueDetails(artifact: GenericArtifact): ArtifactDetailsPresentation {
         value: artifact.slug === "FEA-2481" ? "P0" : "P1",
       },
       {
-        id: "sprint",
-        label: "Sprint",
-        editableValue: "Ottilie August Strategic Projects",
-        value: "Ottilie August Strategic Projects",
-      },
-      {
-        id: "estimate",
-        label: "Estimate",
-        editableValue: "8 points",
-        value: "8 points",
-      },
-      {
         id: "dependencies",
         label: "Dependencies",
         editableValue: "2 linked artifacts",
@@ -569,7 +557,7 @@ function singleSessionTrace(artifact: GenericArtifact): ArtifactSessionTrace {
   ) => ({
     color,
     cost: Math.round(costs.total * share * 100) / 100,
-    duration: formatDuration(Math.max(60_000, row.durationMs * share)),
+    duration: formatElapsedMs(Math.max(60_000, row.durationMs * share)),
     id,
     label,
   });
@@ -577,16 +565,16 @@ function singleSessionTrace(artifact: GenericArtifact): ArtifactSessionTrace {
     endAt: formatClock(startMinutes + durationMinutes),
     startAt: formatClock(startMinutes),
     startDate: "2026-08-11",
-    wallClock: formatDuration(row.durationMs),
+    wallClock: formatElapsedMs(row.durationMs),
     sessions: [
       {
         ...source,
         contributor: row.user?.name ?? artifact.owner,
         contributorInitials: row.user?.initials ?? artifact.ownerInitials,
-        duration: formatDuration(row.durationMs),
+        duration: formatElapsedMs(row.durationMs),
         id: artifact.id,
         model: row.model ?? "Unknown model",
-        outcome: `${row.status} after ${formatDuration(row.durationMs)} with $${costs.total.toFixed(2)} total estimated cost.`,
+        outcome: `${row.status} after ${formatElapsedMs(row.durationMs)} with $${costs.total.toFixed(2)} total estimated cost.`,
         phases: [
           phase("plan", "Plan", 0.18, "info"),
           phase("execute", "Execute", 0.67, "primary"),
@@ -622,7 +610,7 @@ function sessionDetails(
       {
         id: "duration",
         label: "Duration",
-        value: formatDuration(row.durationMs),
+        value: formatElapsedMs(row.durationMs),
       },
       {
         id: "api-cost",

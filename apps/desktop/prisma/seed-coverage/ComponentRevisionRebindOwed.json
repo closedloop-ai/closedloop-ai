@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Components still owed a transcript-invocation re-bind after a new revision (ISS-14281); written and drained by the revision re-bind path, read by no surface."
+}

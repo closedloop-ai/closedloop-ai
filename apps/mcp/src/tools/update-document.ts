@@ -34,8 +34,6 @@ export function registerUpdateDocument(
           ["PRD-7", "PLN-12", "FEA-42"],
           "Use list-documents to find one."
         ),
-        // ISS-12858: `null` CLEARS the project and an omitted key leaves it
-        // alone; it reaches the API the same way as `priority` below.
         projectId: z
           .string()
           .nullable()
@@ -46,8 +44,6 @@ export function registerUpdateDocument(
           ),
         title: z.string().optional().describe("New title for the document"),
         status: z
-          // Accept either vocabulary; the server enforces the subset valid for
-          // the target artifact's type (PRD-495).
           .enum({ ...DocumentStatus, ...IssueStatus })
           .optional()
           .describe(
@@ -76,12 +72,6 @@ export function registerUpdateDocument(
           .describe(
             "UUID of the user to set as approver. Use list-users to find valid user IDs. Pass null to clear the approver."
           ),
-        // ISS-9665: `.nullable()` before `.optional()`, mirroring `approverId`
-        // above and `updateDocumentValidator` on the route. The two are
-        // different requests — `null` CLEARS the priority, an omitted key
-        // leaves it alone — and `pickDefined` below strips only `undefined`, so
-        // an explicit null reaches the API as `priority: null`. Without this an
-        // API-key caller could set a priority but never clear one.
         priority: z
           .enum(Priority)
           .nullable()
@@ -89,14 +79,6 @@ export function registerUpdateDocument(
           .describe(
             "New priority: LOW, MEDIUM, HIGH, or URGENT. Pass null to clear the priority."
           ),
-        // ISS-9440: the priority half of the optimistic guard. Three states and
-        // all three are load-bearing, so this is `.nullable().optional()` for
-        // the same reason `priority` above is — omitted leaves the write
-        // unguarded, `null` ASSERTS the artifact currently holds no priority,
-        // and a member asserts that member. `pickDefined` strips only
-        // `undefined`, so an explicit null reaches the API as
-        // `expectedPriority: null` and guards the unset→member write, which is
-        // the one this tool makes most often.
         expectedPriority: z
           .enum(Priority)
           .nullable()

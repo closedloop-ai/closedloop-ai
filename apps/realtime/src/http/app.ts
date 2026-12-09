@@ -15,11 +15,6 @@ export type RealtimeHttpDeps = {
   internal: InternalHandlerOptions;
 };
 
-/**
- * Every HTTP route realtime serves (ISS-12589): `/health`, `/ready` and
- * `/internal/*`, matched on the raw request path. socket.io answers its own
- * path and every upgrade before a request reaches this app.
- */
 function createRealtimeHttpApp(
   deps: RealtimeHttpDeps
 ): Hono<{ Bindings: NodeBindings }> {
@@ -47,5 +42,4 @@ export function createRealtimeRequestListener(
 
 export const HTTP_REQUEST_FAULT_EVENT = "realtime.http_request_fault";
 export const HTTP_REQUEST_FAULT_MESSAGE = "Realtime HTTP request failed";
-/** Read as the Host of a request that sent none, as an HTTP/1.0 probe may not. */
 const REQUEST_HOST_FALLBACK = "localhost";

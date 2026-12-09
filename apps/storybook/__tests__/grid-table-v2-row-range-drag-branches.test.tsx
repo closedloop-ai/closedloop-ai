@@ -1,10 +1,3 @@
-/**
- * `RowRangeDragContract` only gives rows a synthetic band when the environment
- * reports a zero height, which jsdom always does. A browser keeps its own
- * geometry and takes the other arm. This stubs real per-row boxes so the story's
- * own `play` runs on the real-geometry arm, and the drag it performs has to
- * select the same three rows through the boxes the rows themselves report.
- */
 import { composeStory } from "@storybook/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import gridTableV2Meta, {
@@ -43,7 +36,6 @@ describe("RowRangeDragContract with rows that report real geometry", () => {
         });
       const Story = composeStory(rowRangeDragStory, gridTableV2Meta);
 
-      // `run()` rejects when the story's own `play` assertions fail.
       await Story.run();
 
       expect(boxSpy).toHaveBeenCalled();

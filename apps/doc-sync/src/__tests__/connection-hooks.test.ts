@@ -20,7 +20,7 @@ import {
   ORG,
   PUBLIC_KEYS,
   USER_ID,
-} from "./auth/test-tokens";
+} from "../test-support/test-tokens";
 
 const LIMIT = { maxPerWindow: 3, windowMs: 1000 };
 
@@ -38,13 +38,11 @@ afterEach(() => {
 
 type Outcome = { refused: boolean; code?: string };
 
-/** What the hook refuses a token that does not verify with, however many lines were logged. */
 const REFUSED: Outcome = {
   refused: true,
   code: RealtimeErrorCode.Unauthorized,
 };
 
-/** Drives `count` connections whose token does not verify. */
 async function refuse(
   authenticate: ReturnType<typeof authenticateWithToken>,
   count: number
@@ -203,7 +201,6 @@ describe("authenticateWithToken refusal log", () => {
 describe("refuseDisallowedOrigin", () => {
   const ALLOWED_ORIGIN = "http://localhost:3000";
 
-  /** Runs the hook for one upgrade: whether it was admitted, and what the socket was sent. */
   async function upgrade(
     origin: string | undefined
   ): Promise<{ admitted: boolean; answered: unknown[][] }> {
@@ -226,7 +223,9 @@ describe("refuseDisallowedOrigin", () => {
   const ADMITTED = { admitted: true, answered: [] };
   const REFUSED_UPGRADE = {
     admitted: false,
-    answered: [[expect.stringContaining("403 Forbidden")]],
+    answered: [
+      [expect.stringContaining("403 Forbidden"), expect.any(Function)],
+    ],
   };
 
   it("admits the packaged desktop renderer's exact origin", async () => {
@@ -249,7 +248,7 @@ describe("refuseDisallowedOrigin", () => {
 });
 
 describe("authenticateWithToken on a deleted document", () => {
-  it("refuses a valid token when the delete lands while it is being verified", async () => {
+  it("refuses a valid token once the verify finds the document deleted", async () => {
     const token = await documentToken(GrantAccess.Write);
     const payload = () => ({
       token,
@@ -265,20 +264,62 @@ describe("authenticateWithToken on a deleted document", () => {
       orgId: ORG,
       tokenIssuedAt: expect.any(Number),
     });
-    let deleted = false;
+    const isDeleted = vi.fn(() => Promise.resolve(true));
     const authenticate = authenticateWithToken(PUBLIC_KEYS, {
       revocations: createRevocations(),
-      // Not deleted when the hook starts; deleted by the time the verify resolves.
-      isDeleted: () => {
-        const answer = deleted;
-        deleted = true;
-        return answer;
-      },
+      isDeleted,
     });
 
     await expect(authenticate(payload())).rejects.toMatchObject({
       code: RealtimeErrorCode.Unauthorized,
     });
+    expect(isDeleted.mock.calls).toEqual([[DOCUMENT_NAME]]);
+  });
+
+  it.each([
+    { case: "a token that does not verify", documentName: DOCUMENT_NAME },
+    { case: "a malformed document name", documentName: "not a room id" },
+  ])(
+    "refuses $case without asking whether it was deleted",
+    async ({ documentName }) => {
+      const isDeleted = vi.fn(() => Promise.resolve(false));
+      const authenticate = authenticateWithToken(PUBLIC_KEYS, {
+        revocations: createRevocations(),
+        isDeleted,
+      });
+      const token =
+        documentName === DOCUMENT_NAME
+          ? "not-a-token"
+          : await documentToken(GrantAccess.Write);
+
+      await expect(
+        authenticate({
+          token,
+          documentName,
+          connectionConfig: { readOnly: false, isAuthenticated: false },
+        })
+      ).rejects.toBeInstanceOf(DocSyncAuthError);
+      expect(isDeleted).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe("authenticateWithToken when the deleted-document check fails", () => {
+  it("rethrows the failure as it is and logs no refusal for it", async () => {
+    const failure = new Error("tombstone lookup failed");
+    const authenticate = authenticateWithToken(PUBLIC_KEYS, {
+      revocations: createRevocations(),
+      isDeleted: () => Promise.reject(failure),
+    });
+
+    await expect(
+      authenticate({
+        token: await documentToken(GrantAccess.Write),
+        documentName: DOCUMENT_NAME,
+        connectionConfig: { readOnly: false, isAuthenticated: false },
+      })
+    ).rejects.toBe(failure);
+    expect(lines(DOC_SYNC_AUTH_REFUSED_EVENT)).toEqual([]);
   });
 });
 

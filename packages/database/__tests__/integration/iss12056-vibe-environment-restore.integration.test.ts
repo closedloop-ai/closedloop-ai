@@ -1,11 +1,3 @@
-/**
- * ISS-12056, against real Postgres: seeded rows staged in batches through the
- * preview API land in a vibe environment's preview schema in one transaction,
- * whatever order the batches arrived in, and nothing outside that schema is
- * touched. Each case runs in its own throwaway database. Skips when
- * DATABASE_URL is unset.
- */
-
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSslClient, quoteIdentifier } from "../../scripts/db-utils";
@@ -47,7 +39,6 @@ function requireUrl(): string {
 function databaseUrl(database: string): string {
   const url = new URL(requireUrl());
   url.pathname = `/${database}`;
-  url.search = "";
   return url.toString();
 }
 
@@ -110,8 +101,6 @@ describe.skipIf(!DATABASE_URL)(
 
     it("loads child batches staged before their parents, with enums, arrays and big integers intact", async () => {
       await stage("events", [{ id: 41, user_id: USER, kind: "opened" }]);
-      // Raw text, as the seed database emits it: a JavaScript number cannot
-      // hold this value, so it must reach Postgres without being parsed.
       await withClient(databaseUrl(database), (client) =>
         stageVibeSeedRows(
           client,

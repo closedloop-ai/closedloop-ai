@@ -6,12 +6,6 @@ import { DesktopAuthStatus } from "../../../../shared/contracts";
 import type { DesktopAuthState } from "../../../types/desktop-api";
 import { useDesktopLinkedEntityColumns } from "../use-desktop-linked-entity-columns";
 
-/**
- * FEA-4209 / FEA-4210 (whitlockk review): the desktop half of the linked-entity
- * columns — which mode has the data, and what destination a chip can honestly
- * offer.
- */
-
 const stubs = vi.hoisted(() => ({
   organizationSlug: null as string | null,
   origin: null as string | null,
@@ -50,10 +44,6 @@ beforeEach(() => {
 
 describe("useDesktopLinkedEntityColumns", () => {
   it("opts in on cloud mode and out on local mode", () => {
-    // The whole point of the gate: cloud rows come from the same HTTP list the
-    // web app reads and carry `project`/`linkedArtifacts`; local rows carry
-    // neither, and two tracks of em dashes on an already-overflowing grid is
-    // worse than no columns.
     expect(
       renderHook(() => useDesktopLinkedEntityColumns(true, AUTH_STATE)).result
         .current.showLinkedEntityColumns
@@ -65,9 +55,6 @@ describe("useDesktopLinkedEntityColumns", () => {
   });
 
   it("builds the ABSOLUTE web-app URL for an issue chip", () => {
-    // The renderer hosts no document detail routes, so a relative
-    // `/acme/issues/FEA-4210` would be swallowed by the nav guard and the click
-    // would do nothing (ISS-4898). Assert the whole URL, not just the tail.
     const { result } = renderHook(() =>
       useDesktopLinkedEntityColumns(true, AUTH_STATE)
     );
@@ -78,10 +65,6 @@ describe("useDesktopLinkedEntityColumns", () => {
   });
 
   it("leaves the chip inert rather than pairing an origin with a foreign slug", () => {
-    // Both inputs arrive over IPC and either can be pending or settle unusable.
-    // Falling back to a default origin here would link a stage/local desktop at
-    // someone else's production org — the failure the session-detail row was
-    // reviewed for. Null is the honest answer; the chip still names the issue.
     stubs.origin = null;
     expect(
       renderHook(() =>
@@ -99,9 +82,6 @@ describe("useDesktopLinkedEntityColumns", () => {
   });
 
   it("returns null for an artifact with no navigable route", () => {
-    // Positive control for the two nulls above: with BOTH inputs present the
-    // builder still declines a slug-less artifact, so those assertions are
-    // about the missing inputs rather than about a builder that never links.
     const { result } = renderHook(() =>
       useDesktopLinkedEntityColumns(true, AUTH_STATE)
     );

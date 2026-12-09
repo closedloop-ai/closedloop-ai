@@ -8,7 +8,6 @@ describe("createConcurrencyLimiter", () => {
     expect(limiter.tryAcquire()).toBe(true);
     expect(limiter.tryAcquire()).toBe(true);
     expect(limiter.inFlight()).toBe(2);
-    // At capacity: refuse without changing the count.
     expect(limiter.tryAcquire()).toBe(false);
     expect(limiter.inFlight()).toBe(2);
   });
@@ -27,7 +26,6 @@ describe("createConcurrencyLimiter", () => {
     limiter.release();
     limiter.release();
     expect(limiter.inFlight()).toBe(0);
-    // Still only `max` slots available, not more.
     expect(limiter.tryAcquire()).toBe(true);
     expect(limiter.tryAcquire()).toBe(true);
     expect(limiter.tryAcquire()).toBe(false);

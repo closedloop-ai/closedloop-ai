@@ -1,7 +1,11 @@
 import { CommentAnchorPlacementState } from "@repo/realtime-contract/doc-sync-internal";
 import { describe, expect, it } from "vitest";
 import { flattenTextBlocks } from "../comment-anchor-flatten";
-import { resolveTextSelector } from "../comment-anchor-selector";
+import {
+  COMMENT_ANCHOR_CONTEXT_LENGTH,
+  resolveTextSelector,
+  textSelectorAt,
+} from "../comment-anchor-selector";
 
 describe("flattenTextBlocks", () => {
   it("joins blocks with a newline and records where each begins", () => {
@@ -13,6 +17,23 @@ describe("flattenTextBlocks", () => {
 
   it("is empty for no blocks", () => {
     expect(flattenTextBlocks([])).toEqual({ text: "", blockStarts: [] });
+  });
+});
+
+describe("textSelectorAt", () => {
+  it("carries at most the context length on each side, cut at the text's ends", () => {
+    const before = "b".repeat(COMMENT_ANCHOR_CONTEXT_LENGTH + 5);
+    const text = `${before}quote tail`;
+    const start = before.length;
+
+    expect(textSelectorAt(text, { start, end: start + 5 })).toEqual({
+      quote: {
+        exact: "quote",
+        prefix: "b".repeat(COMMENT_ANCHOR_CONTEXT_LENGTH),
+        suffix: " tail",
+      },
+      position: { start, end: start + 5 },
+    });
   });
 });
 

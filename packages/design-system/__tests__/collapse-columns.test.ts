@@ -6,19 +6,6 @@ import {
 } from "@closedloop-ai/design-system/lib/collapse-columns";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-7349. `lib/collapse-columns.ts` decides which columns a table DROPS. Get
- * a branch wrong here and a column silently disappears from a user's table —
- * the failure mode is invisible, because a missing column looks exactly like a
- * column that was never configured.
- *
- * The rules that most want pinning are the ones the module header argues for at
- * length and no story can reach: the two-row floor under the constant rule (a
- * single filtered row is trivially uniform), the deliberate refusal to treat an
- * all-empty column as "constant", and the opposite treatment an unmapped column
- * gets under each mode.
- */
-
 type Row = { id: string; status: string | null; owner: string | null };
 
 const COLUMNS = [
@@ -34,8 +21,6 @@ const getKey: CollapseKeyExtractor<Row> = (columnId, item) => {
   if (columnId === "owner") {
     return item.owner;
   }
-  // "unmapped" deliberately falls through with no entry — the extractor
-  // returns undefined, which normalizes to the empty sentinel.
   return;
 };
 
@@ -59,8 +44,6 @@ const EMPTY_OWNER: Row[] = [
 
 describe("shouldCollapseColumn", () => {
   it("keeps every column when there are no rows", () => {
-    // Nothing to read means nothing to conclude — collapsing here would drop a
-    // column on an empty page and leave it missing when rows arrive.
     expect(shouldCollapseColumn("status", [], getKey)).toBe(false);
   });
 
@@ -77,8 +60,6 @@ describe("shouldCollapseColumn", () => {
   });
 
   it("keeps an all-empty column when the empty rule is disabled", () => {
-    // isConstantAcrossRows returns false for a leading empty sentinel, which is
-    // what stops the constant rule standing in for the disabled empty rule.
     expect(
       shouldCollapseColumn("owner", EMPTY_OWNER, getKey, {
         collapseEmptyColumns: false,
@@ -87,14 +68,10 @@ describe("shouldCollapseColumn", () => {
   });
 
   it("collapses an all-empty single-row column under the empty rule", () => {
-    // The empty rule has no row floor — one row with nothing in it is still
-    // nothing to show.
     expect(shouldCollapseColumn("owner", [EMPTY_OWNER[0]], getKey)).toBe(true);
   });
 
   it("keeps a single-row column that is only incidentally uniform", () => {
-    // The constant rule's two-row floor: one row is trivially constant, so
-    // collapsing here would hide a column because a filter matched one item.
     expect(
       shouldCollapseColumn("status", [CONSTANT_STATUS[0]], getKey, {
         collapseEmptyColumns: false,
@@ -107,8 +84,6 @@ describe("shouldCollapseColumn", () => {
   });
 
   it("distinguishes the empty sentinel from an empty-string key", () => {
-    // Two rows both keyed "" are CONSTANT, not empty — so they collapse under
-    // the constant rule even with the empty rule switched off.
     const emptyStringKeys: CollapseKeyExtractor<Row> = () => "";
 
     expect(
@@ -136,7 +111,6 @@ describe("collapseConstantColumns", () => {
   it("drops constant and empty columns while preserving the survivors' order", () => {
     const next = collapseConstantColumns(COLUMNS, CONSTANT_STATUS, getKey);
 
-    // status is constant, unmapped is empty; owner varies and survives.
     expect(idsOf(next)).toEqual(["owner"]);
   });
 
@@ -152,8 +126,6 @@ describe("collapseConstantColumns", () => {
   });
 
   it("keeps an unmapped column under the constant-only mode", () => {
-    // The safety property the header calls out: with the empty rule off, a
-    // column the caller forgot to map can never silently disappear.
     const next = collapseConstantColumns(COLUMNS, VARIED, getKey, undefined, {
       collapseEmptyColumns: false,
     });

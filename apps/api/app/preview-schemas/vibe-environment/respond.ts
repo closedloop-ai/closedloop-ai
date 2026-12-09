@@ -14,10 +14,6 @@ import { parsePreviewSchemaRequestBody } from "../request-body";
 import { VibeEnvironmentFailureReason } from "./constants";
 import type { VibeEnvironmentFailure } from "./service/target";
 
-/**
- * How each refusal reads over HTTP. Exhaustive, so a new reason fails
- * typecheck until it has a status.
- */
 const STATUS_BY_REASON: Record<VibeEnvironmentFailureReason, number> = {
   [VibeEnvironmentFailureReason.HostNotAllowed]: 403,
   [VibeEnvironmentFailureReason.WrongDeployment]: 403,
@@ -27,12 +23,6 @@ const STATUS_BY_REASON: Record<VibeEnvironmentFailureReason, number> = {
   [VibeEnvironmentFailureReason.Failed]: 500,
 };
 
-/**
- * The shared shape of every `/preview-schemas/vibe-environment/*` handler:
- * the vibe environment OIDC caller, the surface's body cap, the service call,
- * and a JSON envelope on every path. An unexpected throw answers with a fixed
- * message, because the workflow prints the body into an Actions log.
- */
 export function vibeEnvironmentHandler<T extends z.ZodType, R extends object>(
   options: {
     validator: T;

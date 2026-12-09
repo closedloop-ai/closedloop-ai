@@ -1,22 +1,3 @@
-/**
- * The batch preflight's compute-target check is the ONLY proof of tenant
- * ownership the per-session write lanes get.
- *
- * `service/persist-session-children.ts` spends a docstring on this: the child
- * tables carry no `organization_id` of their own, so the raw
- * `agent_session_events` INSERT and the token-usage `createMany` key on
- * `agentSessionId = artifactId` alone and are licensed SOLELY by this one
- * `computeTarget.findFirst({ id, organizationId })` having already fail-closed
- * for a cross-org target (the alternative, a per-session round-trip, is the
- * ISS-4439 regression that file exists to avoid).
- *
- * ISS-5648 moved that check out of `service.ts` and into
- * `service/resolve-batch-lookups.ts`. Every other test in this directory mocks
- * the target as FOUND, so deleting the guard left the whole suite green — it
- * now reads as an unused `findFirst` selecting only `{ id }`. This file is the
- * red test that stops that, driving the REAL `upsertSessions` path rather than
- * calling the extracted helper directly.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -52,11 +33,6 @@ const CONTEXT = {
   computeTargetId: "target-1",
 };
 
-/**
- * Wire the batch with `computeTarget.findFirst` under the caller's control and
- * hand back the session-detail `upsert` spy, which is the first write of the
- * per-session lane — if the guard held, it never ran.
- */
 function installBatch(target: { id: string } | null) {
   const upsert = vi
     .fn()
@@ -111,10 +87,6 @@ describe("upsertSessions compute-target ownership guard", () => {
   });
 
   it("scopes the lookup by organization, not by target id alone", async () => {
-    // The two tests above drive the guard by MOCKED return value, so they stay
-    // green against a `where` narrowed to `{ id }` — which is the shape that
-    // licenses a cross-org batch, since the child write lanes carry no
-    // `organization_id` of their own and trust this one query.
     const { findFirst } = installBatch({ id: "target-1" });
 
     await runBatch();

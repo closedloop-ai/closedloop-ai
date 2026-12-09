@@ -73,12 +73,6 @@ vi.mock(
   })
 );
 
-// The guest handoff calls these directly, so they are in THIS host's module
-// graph rather than behind the mocked shared host. Unmocked they reach
-// `useApiClient` -> `useAuthSnapshot`, which throws without an
-// `AuthAdapterProvider` ancestor this suite has no reason to mount: its subject
-// is discovery gating, not the handoff. An absent snapshot keeps the handoff
-// inert, which is the state every case here runs in.
 vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", () => ({
   useGuidedOnboardingSnapshot: () => ({ data: undefined, isLoading: false }),
   useGuidedOnboardingTransition: () => ({ isPending: false, mutate: vi.fn() }),
@@ -151,9 +145,6 @@ const UNKNOWN_PROGRESS: OnboardingAnalysisProgress = {
 };
 
 function Wrapper({ children }: { children: ReactNode }) {
-  // The guest handoff reads the shared snapshot cache on its failure path
-  // (ISS-10340), so this mount needs a client even though every case here
-  // leaves the handoff inert. The renderer root supplies one in production.
   return (
     <QueryClientProvider client={new QueryClient()}>
       {children}
@@ -225,11 +216,6 @@ describe("DesktopGuidedOnboardingDialogHost discovery gating", () => {
     expect(lastGuidedHostProps().analysisStarted).toBe(false);
   });
 
-  /**
-   * The gate PRD-689 asked for, and the one this fix must not open. A stalled
-   * analyzer reports nothing, which folds to an `unknown` inventory AND an
-   * unknown progress, and that pair still refuses the transition.
-   */
   it("still gates a stalled analyzer that reports no inventory at all", () => {
     setDiscoveryRead({
       discovery: UNKNOWN_DISCOVERY,
@@ -262,15 +248,6 @@ describe("DesktopGuidedOnboardingDialogHost discovery gating", () => {
   });
 });
 
-/**
- * ISS-10492 — the two inputs the ambient analysis bar needs from THIS adapter.
- *
- * `analysisSettled` is its own axis, not a restatement of `analysisStarted`: a
- * pass that quarantines sources settles below 100%, and only `settled` says so.
- * The height reporter is what mounts the bar at all, and it comes from the shell
- * context rather than this component, so a mount with no provider must hand the
- * shared host `undefined` and leave the bar unmounted.
- */
 describe("DesktopGuidedOnboardingDialogHost analysis-bar inputs", () => {
   it("forwards the startup pass independently of the onboarding run", () => {
     renderHost();
@@ -285,11 +262,6 @@ describe("DesktopGuidedOnboardingDialogHost analysis-bar inputs", () => {
     });
   });
 
-  /**
-   * ISS-11668: the startup pass waits on the sync election before any cloud
-   * phase. Only a tier that lets data leave this Mac, recorded for this org,
-   * counts; Local starts no sync.
-   */
   it("hands the startup pass the sync election only for a tier that syncs this org", () => {
     const cases: [SyncConsentRecord | null, boolean][] = [
       [null, false],
@@ -350,11 +322,6 @@ describe("DesktopGuidedOnboardingDialogHost analysis-bar inputs", () => {
     expect(lastGuidedHostProps().analysisSettled).toBe(true);
   });
 
-  // ISS-10570: the desktop wrapper is the only thing that joins the shared
-  // host's report to the store the dashboard reads. Driven through the captured
-  // prop rather than asserted to be defined, because a wrapper that passed some
-  // other function would satisfy a defined-ness check and move the store
-  // nowhere. Both directions, so a setter stuck on one of them fails here.
   it("relays the takeover's open state into the store the dashboard tour reads", () => {
     setDiscoveryRead({ progress: measuredProgress(40), settled: false });
     renderHost();
@@ -377,12 +344,6 @@ describe("DesktopGuidedOnboardingDialogHost analysis-bar inputs", () => {
   });
 });
 
-/**
- * ISS-10890: Welcome's Start is this device's agreement to local analysis, and
- * the wrapper is the only thing joining the shared host's report of it to the
- * main-process write that releases the boot gate. Driven through the captured
- * prop, so a wrapper that passed some other function fails here.
- */
 describe("DesktopGuidedOnboardingDialogHost analysis agreement", () => {
   const originalDesktopApi = Object.getOwnPropertyDescriptor(
     window,
@@ -419,32 +380,19 @@ describe("DesktopGuidedOnboardingDialogHost analysis agreement", () => {
   });
 });
 
-// ISS-11470. The defect was this host's own `brand` argument, not the lockup:
-// desktop passed a bare mark (no wordmark) while web passed a bare `<span>`
-// (no mark), so each shell shipped a different HALF of the same lockup. A unit
-// test of `ClosedloopBrandLockup` cannot see that — it stays green with either
-// host still passing its old half — so the assertion has to start at the host
-// and read what it actually handed down.
 describe("DesktopGuidedOnboardingDialogHost brand slot", () => {
   it("hands the wizard the full brand lockup: one mark then one wordmark", () => {
     renderHost();
 
-    // Wrapped so the slot's own root element is what `parts` reads: the
-    // lockup is the wrapper's only child, and its children are the two halves.
     const { container } = render(<div>{lastGuidedHostProps().brand}</div>);
     const lockup = container.firstElementChild?.firstElementChild;
     const parts = [...(lockup?.children ?? [])];
 
-    // Exactly two children in exactly this order pins BOTH halves and the count
-    // at once: a host back on its old half fails on length, not on a `queryBy`
-    // that would pass just as happily against a lockup that rendered nothing.
     expect(parts.map((part) => part.tagName.toLowerCase())).toEqual([
       "svg",
       "span",
     ]);
     expect(parts[1]?.textContent).toBe("Closedloop.ai");
-    // One accessible name for the brand, carried by the wordmark: the mark must
-    // stay hidden so the pair is announced once rather than twice.
     expect(parts[0]?.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelectorAll("svg")).toHaveLength(1);
   });
@@ -478,7 +426,6 @@ function setDiscoveryRead({
   };
 }
 
-/** The reported machine: sessions enumerated, none analyzed yet. */
 function measuredDiscovery(): OnboardingSessionDiscovery {
   return {
     estimate: { status: OnboardingAnalysisEstimateStatus.Unknown },
@@ -505,11 +452,6 @@ function lastGuidedHostProps(): CapturedGuidedHostProps {
   return props;
 }
 
-/**
- * The store read exactly as the dashboard reads it — through its hook, not a
- * module-private variable — so this cannot pass against a store whose subscribe
- * or snapshot is broken.
- */
 function readBlockingOnboardingModalOpen(): boolean {
   let seen = false;
   function Probe() {

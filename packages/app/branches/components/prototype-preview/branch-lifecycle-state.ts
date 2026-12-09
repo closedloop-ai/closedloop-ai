@@ -21,7 +21,6 @@ export type BranchDurationInput = {
   merged?: boolean;
 };
 
-/** Classifies prototype Branch status for list metrics and terminal-duration rules. */
 export function branchActiveState(
   status: BranchStatusValue | string | null | undefined
 ): boolean | null {
@@ -40,7 +39,6 @@ export function branchActiveState(
   }
 }
 
-/** Resolves the Branch duration metric family without duplicating status predicates. */
 export function resolveBranchDurationOutcome(
   input: BranchDurationInput
 ): BranchDurationOutcome {
@@ -73,7 +71,6 @@ export function resolveBranchDurationOutcome(
   return BranchDurationOutcome.InFlight;
 }
 
-/** Returns the terminal endpoint label shown in the Branch duration waterfall. */
 export function branchDurationOutcomeLabel(
   input: BranchDurationInput
 ): "Canceled" | "Closed" | "Merged" | "Open" {

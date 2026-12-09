@@ -277,7 +277,6 @@ function movedSignal(artifactId: string) {
   };
 }
 
-/** The signal, channel and revision of every `pg_notify` the relink queued. */
 function signalledChannels(tx: ReturnType<typeof createClient>) {
   return tx.$executeRaw.mock.calls.map((call) => {
     const envelope = parseSignalEnvelope(String(call[2]));

@@ -43,8 +43,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: mockToast,
 }));
 
-// Radix Select does not open its portal-rendered options under jsdom, so mock
-// it as a native <select> that still drives onValueChange.
 vi.mock("@repo/design-system/components/ui/select", () => ({
   Select: ({
     children,
@@ -83,7 +81,6 @@ const IMPORTED_ZERO_LINE = "Imported 0 documents";
 
 function primeSuccess(data: ImportGoogleDocsResponse) {
   mockImportMutation.mutateAsync.mockImplementation(() => {
-    // Simulate react-query flipping state after a resolved mutation.
     mockImportMutation.isSuccess = true;
     mockImportMutation.data = data;
     return Promise.resolve(data);
@@ -135,19 +132,15 @@ describe("GoogleImportModal", () => {
 
     await fillAndImport();
 
-    // Bug regression: modal must NOT auto-close on a successful import.
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
 
-    // Re-render to reflect the mutation's success state.
     rerender(<GoogleImportModal onOpenChange={onOpenChange} open={true} />);
 
-    // The result panel — unreachable before the fix — is now visible.
     expect(await screen.findByText(IMPORTED_TWO_LINE)).toBeInTheDocument();
     expect(screen.getByText("Alpha Doc")).toBeInTheDocument();
     expect(screen.getByText("Beta Doc")).toBeInTheDocument();
     expect(screen.getByText(FAILURE_ROW)).toBeInTheDocument();
 
-    // A Done button replaces Cancel/Import so the user can dismiss.
     const doneButton = screen.getByRole("button", { name: DONE_BUTTON_NAME });
     expect(doneButton).toBeInTheDocument();
     expect(
@@ -159,10 +152,6 @@ describe("GoogleImportModal", () => {
   });
 
   it("does not claim the folder was empty when every document failed", async () => {
-    // The service reports this exact contract for a nonempty folder whose
-    // documents all failed: importedCount 0, totalDocsInFolder 2, two failures.
-    // Reading importedCount alone reads that as "empty" and contradicts the
-    // failure toast fired immediately after it.
     primeSuccess({
       importedCount: 0,
       totalDocsInFolder: 2,
@@ -178,8 +167,6 @@ describe("GoogleImportModal", () => {
     await fillAndImport();
 
     expect(mockToast.warning).not.toHaveBeenCalled();
-    // Not an absence-only assertion: the failure toast must still fire, so the
-    // user is told what happened rather than told nothing at all.
     expect(mockToast.error).toHaveBeenCalledWith(
       "Failed to import 2 documents"
     );
@@ -187,8 +174,6 @@ describe("GoogleImportModal", () => {
   });
 
   it("shows no success affordance in the panel when every document failed", async () => {
-    // The panel half of the same lie the toast half fixes: a check mark and
-    // "Imported 0 documents" rendered directly above the red failure list.
     primeSuccess({
       importedCount: 0,
       totalDocsInFolder: 2,
@@ -206,15 +191,11 @@ describe("GoogleImportModal", () => {
     await fillAndImport();
     rerender(<GoogleImportModal onOpenChange={vi.fn()} open={true} />);
 
-    // Not an absence-only assertion: the panel still renders, and still tells
-    // the user exactly which documents failed.
     expect(await screen.findByText(FAILURE_ROW)).toBeInTheDocument();
     expect(screen.queryByText(IMPORTED_ZERO_LINE)).not.toBeInTheDocument();
   });
 
   it("still reports a genuinely empty folder as empty", async () => {
-    // The other side of the same branch: with no failures, zero really does
-    // mean the folder held nothing, and that message must survive.
     primeSuccess({
       importedCount: 0,
       totalDocsInFolder: 0,
@@ -238,8 +219,6 @@ describe("GoogleImportModal", () => {
       <GoogleImportModal onOpenChange={onOpenChange} open={true} />
     );
 
-    // Closing the modal must reset the mutation so a stale result panel does
-    // not reappear on the next open.
     rerender(<GoogleImportModal onOpenChange={onOpenChange} open={false} />);
 
     expect(mockImportMutation.reset).toHaveBeenCalled();

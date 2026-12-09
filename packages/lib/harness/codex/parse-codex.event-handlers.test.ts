@@ -1,25 +1,5 @@
-/**
- * Tests for event_msg handler branches in parse-codex.ts that are NOT covered
- * by the main parse-codex.test.ts suite.
- *
- * Targets:
- *  - handleUserMessageEvent: Branch 97[0,1] (pendingTurnStartedAt), 98[0,1]
- *    (text truthy), 99[0,1] (emUserTexts.get)
- *  - handleAgentMessageEvent: Branch 100[0,1], 101[0,1]
- *  - handleAgentReasoningEvent: Branch 102[0,1]
- *  - handleTaskStartedEvent + captureModelContextWindow: Branch 103[1]
- *  - handleTokenCountEvent with token_count_info (not info): Branch 125[1]
- *  - handleTokenCountEvent bare (neither info nor token_count_info): Branch 125[2]
- *  - handleTokenCountEvent rate_limits (valid/malformed): Branch 125[1,2] context
- *  - handleTokenCountEvent untimestamped deferred delta: Branch 140[0], 141-145
- *  - handleErrorEvent: Branches 153[0,1], 154[0-3]
- *  - dispatchEvent: Branch 193[0] (no event type → return early)
- */
-
 import { describe, expect, it } from "vitest";
 import { parseCodexRollout } from "./parse-codex";
-
-// ── Shared builders ─────────────────────────────────────────────────────────
 
 const SESSION_META = (
   ts = "2026-08-01T10:00:00.000Z",
@@ -51,8 +31,6 @@ function tokenCountLine(
   });
 }
 
-// ── handleUserMessageEvent (Branches 97-99) ──────────────────────────────────
-
 describe("handleUserMessageEvent — user_message events", () => {
   it("increments userMessages via user_message event and records the message text (Branch 97[0] true)", async () => {
     const lines = [
@@ -69,7 +47,6 @@ describe("handleUserMessageEvent — user_message events", () => {
       sessionId: "user-msg-ev",
     });
     expect(session).not.toBeNull();
-    // user_message event increments userMessages
     expect(session?.userMessages).toBe(1);
   });
 
@@ -92,19 +69,14 @@ describe("handleUserMessageEvent — user_message events", () => {
   });
 
   it("filterInjectedUserMessages uses emUserTexts to discriminate injected from real prompts", async () => {
-    // A user_message event with text "hello" means the response_item user
-    // message with same text is REAL (not injected). A second response_item
-    // user message with different text is injected → removed by filterInjected.
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
-      // The real user_message event
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-08-01T10:00:02.000Z",
         payload: { type: "user_message", message: "hello" },
       }),
-      // response_item matching the event text → kept as real
       JSON.stringify({
         type: "response_item",
         timestamp: "2026-08-01T10:00:02.100Z",
@@ -114,7 +86,6 @@ describe("handleUserMessageEvent — user_message events", () => {
           content: [{ type: "input_text", text: "hello" }],
         },
       }),
-      // response_item with DIFFERENT text (injected context) → removed
       JSON.stringify({
         type: "response_item",
         timestamp: "2026-08-01T10:00:02.200Z",
@@ -132,16 +103,13 @@ describe("handleUserMessageEvent — user_message events", () => {
       sessionId: "injected-filter",
     });
     expect(session).not.toBeNull();
-    // After filtering: userMessages = emUserCount = 1 (just the event)
     expect(session?.userMessages).toBe(1);
-    // The injected message was removed from the messages array
     const userMsgs = session?.messages.filter((m) => m.role === "human");
     expect(userMsgs).toHaveLength(1);
     expect(userMsgs?.[0]?.text).toBe("hello");
   });
 
   it("identical prompts each consume one user_message event (count-per-text semantics, Branch 99[0-1])", async () => {
-    // Two identical real prompts → emUserTexts increments to 2, each consumes one
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
@@ -171,12 +139,9 @@ describe("handleUserMessageEvent — user_message events", () => {
       sessionId: "dup-prompts",
     });
     expect(session).not.toBeNull();
-    // userMessages normalised to event count (2)
     expect(session?.userMessages).toBe(2);
   });
 });
-
-// ── handleAgentMessageEvent (Branches 100-101) ───────────────────────────────
 
 describe("handleAgentMessageEvent — agent_message and agent_message_delta", () => {
   it("records turn duration when agent_message event has iso (Branch 100[0], 101[0])", async () => {
@@ -197,14 +162,11 @@ describe("handleAgentMessageEvent — agent_message and agent_message_delta", ()
     ];
     const session = await parseCodexRollout(lines, { sessionId: "agent-msg" });
     expect(session).not.toBeNull();
-    // agent_message pushes a turn duration
     expect(session?.turnDurations.length).toBeGreaterThanOrEqual(1);
     expect(session?.messageTimestamps).toContain("2026-08-01T10:00:05.000Z");
   });
 
   it("agent_message_delta exercises the false branch of the agent_message guard (Branch 100[0] false)", async () => {
-    // handleAgentMessageEvent guards: `if (asStr(p.type) === "agent_message")`.
-    // agent_message_delta hits the false path: no messageTimestamp is pushed.
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
@@ -219,7 +181,6 @@ describe("handleAgentMessageEvent — agent_message and agent_message_delta", ()
       sessionId: "agent-msg-delta",
     });
     expect(session).not.toBeNull();
-    // agent_message_delta does NOT push a timestamp (false branch of the guard)
     expect(session?.messageTimestamps).not.toContain(
       "2026-08-01T10:00:05.000Z"
     );
@@ -247,8 +208,6 @@ describe("handleAgentMessageEvent — agent_message and agent_message_delta", ()
   });
 });
 
-// ── handleAgentReasoningEvent (Branch 102) ───────────────────────────────────
-
 describe("handleAgentReasoningEvent — agent_reasoning and agent_reasoning_section_break", () => {
   it("increments thinkingBlockCount for agent_reasoning event (Branch 102[0])", async () => {
     const lines = [
@@ -269,8 +228,6 @@ describe("handleAgentReasoningEvent — agent_reasoning and agent_reasoning_sect
   });
 
   it("agent_reasoning_section_break exercises the false branch of the agent_reasoning guard (Branch 102[0] false)", async () => {
-    // handleAgentReasoningEvent guards: `if (asStr(p.type) === "agent_reasoning")`.
-    // agent_reasoning_section_break hits the false path: thinkingBlockCount stays 0.
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
@@ -285,12 +242,9 @@ describe("handleAgentReasoningEvent — agent_reasoning and agent_reasoning_sect
       sessionId: "reasoning-break",
     });
     expect(session).not.toBeNull();
-    // section_break does NOT increment thinkingBlockCount (false branch of the guard)
     expect(session?.thinkingBlockCount).toBe(0);
   });
 });
-
-// ── handleTaskStartedEvent + captureModelContextWindow (Branch 103[1]) ────────
 
 describe("handleTaskStartedEvent — model_context_window from task_started", () => {
   it("captures model_context_window from a task_started event", async () => {
@@ -326,7 +280,6 @@ describe("handleTaskStartedEvent — model_context_window from task_started", ()
       sessionId: "task-bad-ctx",
     });
     expect(session).not.toBeNull();
-    // Float value rejected by asNonNegInt → modelContextWindow not set
     expect(session?.modelContextWindow).toBeUndefined();
   });
 
@@ -347,8 +300,6 @@ describe("handleTaskStartedEvent — model_context_window from task_started", ()
     expect(session?.modelContextWindow).toBeUndefined();
   });
 });
-
-// ── handleTokenCountEvent — token_count_info fallback (Branch 125[1]) ────────
 
 describe("handleTokenCountEvent — token_count_info instead of info (Branch 125[1])", () => {
   it("reads totals from token_count_info when info is absent", async () => {
@@ -382,11 +333,8 @@ describe("handleTokenCountEvent — token_count_info instead of info (Branch 125
   });
 });
 
-// ── handleTokenCountEvent — bare record (no info, no token_count_info) (125[2]) ─
-
 describe("handleTokenCountEvent — totals on the bare payload (Branch 125[2])", () => {
   it("reads totals from the payload directly when neither info nor token_count_info exists", async () => {
-    // The fallback is `?? p` (the payload itself), so total_token_usage on p is read.
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
@@ -415,15 +363,8 @@ describe("handleTokenCountEvent — totals on the bare payload (Branch 125[2])",
   });
 });
 
-// ── handleTokenCountEvent — untimestamped delta (Branch 140, 141-145) ─────────
-
 describe("handleTokenCountEvent — untimestamped leading delta deferred (Branch 140)", () => {
   it("defers an untimestamped token delta and flushes it with the next timestamped event", async () => {
-    // First token_count has no own timestamp: acc.lastTs is the only timestamp,
-    // but explicitIso is null. With no iso at that point either (no prior record
-    // with a timestamp), the delta is deferred.
-    //
-    // This is unusual but covers the deferredTokenDelta accumulation branch.
     const noTsTokenCount = JSON.stringify({
       type: "event_msg",
       payload: {
@@ -438,10 +379,8 @@ describe("handleTokenCountEvent — untimestamped leading delta deferred (Branch
       },
     });
     const lines = [
-      // No timestamp on session_meta either
       JSON.stringify({ type: "session_meta", payload: { cwd: "/work" } }),
       noTsTokenCount,
-      // A later event WITH a timestamp flushes the deferred delta
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-08-01T10:00:10.000Z",
@@ -461,21 +400,14 @@ describe("handleTokenCountEvent — untimestamped leading delta deferred (Branch
       sessionId: "deferred-delta",
     });
     expect(session).not.toBeNull();
-    // Both token events contribute to assistantMessages
     expect(session?.assistantMessages).toBe(2);
-    // The deferred delta (50, 10) is flushed with the second event
-    // delta at second event = (100-50)=50 input, (30-10)=20 output, plus deferred
-    // Actually deferred accumulates: first noTs event → deferredTokenDelta = {input:50, output:10}
-    // second event delta = {input:50, output:20} + deferred {input:50, output:10} = {input:100, output:30}
     const tokens = session?.tokensByModel["gpt-5"];
-    expect(tokens).toBeUndefined(); // no model set → falls back to CODEX_FALLBACK_MODEL
+    expect(tokens).toBeUndefined();
     const fallbackTokens = session?.tokensByModel["gpt-5-codex"];
     expect(fallbackTokens?.input).toBeGreaterThan(0);
     expect(fallbackTokens?.output).toBeGreaterThan(0);
   });
 });
-
-// ── handleTokenCountEvent — rate_limits handling ──────────────────────────────
 
 describe("handleTokenCountEvent — rate_limits parsing", () => {
   it("captures a well-formed primary rate_limits window", async () => {
@@ -539,12 +471,10 @@ describe("handleTokenCountEvent — rate_limits parsing", () => {
     });
     expect(session).not.toBeNull();
     expect(session?.parseQuality?.malformedRateLimits).toBe(1);
-    // Last-good is preserved (none here → null)
     expect(session?.codexRateLimits).toBeUndefined();
   });
 
   it("counts a rate_limits block with a non-null but all-null-fields primary window as malformed (FEA-3702)", async () => {
-    // {primary: {garbage: true}} — window PRESENT but no usable telemetry fields
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
@@ -572,7 +502,6 @@ describe("handleTokenCountEvent — rate_limits parsing", () => {
   });
 
   it("silently keeps last-good when rate_limits block is null (absent shape)", async () => {
-    // First event sets a valid rate_limits, second carries null
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
@@ -616,9 +545,7 @@ describe("handleTokenCountEvent — rate_limits parsing", () => {
     const session = await parseCodexRollout(lines, {
       sessionId: "rl-null-keeps-last",
     });
-    // No malformed counter (null block is the legitimate absent shape)
     expect(session?.parseQuality?.malformedRateLimits).toBeUndefined();
-    // Last-good is preserved
     expect(session?.codexRateLimits?.primary?.used_percent).toBe(30);
   });
 
@@ -651,8 +578,6 @@ describe("handleTokenCountEvent — rate_limits parsing", () => {
     expect(session?.codexRateLimits?.secondary?.window_minutes).toBe(1440);
   });
 });
-
-// ── handleErrorEvent (Branches 153-154) ───────────────────────────────────────
 
 describe("handleErrorEvent — error and stream_error events", () => {
   it("records an error event with message field", async () => {
@@ -728,14 +653,11 @@ describe("handleErrorEvent — error and stream_error events", () => {
   });
 });
 
-// ── dispatchEvent — event type absent (Branch 193[0]) ─────────────────────────
-
 describe("dispatchEvent — records with no event type are silently skipped (Branch 193[0])", () => {
   it("ignores an event_msg payload where p.type is missing", async () => {
     const lines = [
       SESSION_META(),
       TURN_CTX("gpt-5"),
-      // event_msg with a payload that has no 'type' field
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-08-01T10:00:02.000Z",
@@ -747,7 +669,6 @@ describe("dispatchEvent — records with no event type are silently skipped (Bra
       sessionId: "no-event-type",
     });
     expect(session).not.toBeNull();
-    // No crash; the record was silently skipped
     expect(session?.assistantMessages).toBe(1);
   });
 });

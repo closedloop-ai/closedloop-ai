@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): a flip is a
- * full corpus re-derive, so a changed verdict acts only after it holds, and a
- * flip never re-lists a maintenance pass midway: it queues at most one more
- * pass behind the one in flight.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "vitest";
 import { createParsePolicyMaintenanceRerun } from "../src/main/dashboard/parse-policy-maintenance-rerun.js";
@@ -31,11 +25,6 @@ afterEach(() => {
   setEffectiveParsePolicy(PARSE_POLICY_BASE);
 });
 
-/**
- * The controller over a verdict the test sets, with a hold clock the test
- * advances, flipping into the real hub, and the real rerun listener over a
- * maintenance runtime whose passes the test settles.
- */
 function rig() {
   const timers: { at: number; run: () => void; live: boolean }[] = [];
   let now = 0;
@@ -45,7 +34,9 @@ function rig() {
   let persisted: string | null = null;
   let pass: { promise: Promise<void>; settle: () => void } | null = null;
   let reruns = 0;
+  let generation = 0;
   const startPass = (): void => {
+    generation += 1;
     let settle = (): void => undefined;
     const promise = new Promise<void>((resolve) => {
       settle = resolve;
@@ -59,6 +50,7 @@ function rig() {
       createParsePolicyMaintenanceRerun({
         isScheduled: () => true,
         currentPass: () => pass?.promise ?? null,
+        generation: () => generation,
         isClosed: () => false,
         rerun: () => {
           reruns += 1;
@@ -111,6 +103,9 @@ function rig() {
       }
     },
     startBootPass: startPass,
+    cancelPass() {
+      generation += 1;
+    },
     async settlePass() {
       const current = pass;
       if (!current) {
@@ -162,6 +157,22 @@ describe("a parse-policy flip holds, then reruns maintenance behind the pass in 
     assert.equal(r.reruns(), 2);
     await r.settlePass();
     assert.equal(r.reruns(), 2);
+  });
+
+  test("ISS-14472: a rerun waiting on a pass that is cancelled starts nothing", async () => {
+    const r = rig();
+    r.startBootPass();
+    r.answer(true);
+    r.advance(PARSE_POLICY_FLIP_HOLD_MS);
+    assert.equal(r.reruns(), 0, "the rerun waits for the pass in flight");
+
+    r.cancelPass();
+    await r.settlePass();
+    assert.equal(r.reruns(), 0, "the canceller owns what runs next");
+
+    r.answer(false);
+    r.advance(PARSE_POLICY_FLIP_HOLD_MS);
+    assert.equal(r.reruns(), 1, "a later flip still queues its rerun");
   });
 
   test("flips during the boot pass queue exactly one more pass after it", async () => {

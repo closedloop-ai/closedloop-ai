@@ -14,9 +14,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       handler({ user: mocks.user, clerkUserId: null }, request),
 }));
 
-// ISS-7097: the reason vocabulary moved to its own leaf module, so this mock no
-// longer has to hand-copy it to satisfy the helper's import — the real const is
-// imported below and used in the assertions instead of re-declared literals.
 vi.mock("../service", () => ({
   transcriptSyncService: { complete: mocks.complete },
 }));
@@ -65,8 +62,6 @@ describe("POST /desktop/transcripts/complete", () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.data).toEqual(value);
-    // FEA-3930: a verified upload triggers the (org-gated, best-effort) index
-    // with the session identity — the indexer itself decides whether to index.
     expect(mocks.indexAfterCommit).toHaveBeenCalledWith({
       organizationId: "org-1",
       computeTargetId: VALID_BODY.computeTargetId,
@@ -76,8 +71,6 @@ describe("POST /desktop/transcripts/complete", () => {
   });
 
   it("does NOT schedule transcript search indexing for a non-uploaded result", async () => {
-    // A skipped/idempotent-noop terminal state that is not `uploaded` must not
-    // trigger indexing (nothing new to index).
     mocks.complete.mockResolvedValue({
       ok: true,
       value: {
@@ -93,7 +86,6 @@ describe("POST /desktop/transcripts/complete", () => {
   });
 
   it("rejects a multipart completion without an uploadId (400)", async () => {
-    // The contract's refine (multipart requires uploadId) is enforced here.
     const response = await POST(
       request({ ...VALID_BODY, uploadId: undefined }),
       ctx
@@ -102,12 +94,6 @@ describe("POST /desktop/transcripts/complete", () => {
     expect(mocks.complete).not.toHaveBeenCalled();
   });
 
-  // ISS-7097. The desktop discards the response body on a non-2xx, so the STATUS
-  // CODE is the only discriminator it has, and it decides on that code whether
-  // to spend one of five per-row retry attempts. That makes this mapping a wire
-  // contract rather than presentation: a lane-wide failure answered with a 4xx
-  // would march healthy transcripts to a `retries_exhausted` skip during any
-  // cloud outage. Neither status had a route-level test before.
   it("answers a genuinely stale upload with 409 so the desktop re-plans", async () => {
     mocks.complete.mockResolvedValue({
       ok: false,
@@ -127,9 +113,6 @@ describe("POST /desktop/transcripts/complete", () => {
     expect(response.headers.get("Retry-After")).toBe("60");
   });
 
-  // ISS-8689 / PRD-699 Appendix A: an unset TRANSCRIPTS_BUCKET shares the 503
-  // status with a transient outage but answers with a far longer Retry-After,
-  // since only an admin fixing configuration resolves it.
   it("answers a storage-not-configured failure with 503 and a long Retry-After", async () => {
     mocks.complete.mockResolvedValue({
       ok: false,

@@ -88,8 +88,6 @@ describe("SessionTrace actor presentation", () => {
       "[data-slot='avatar-fallback']"
     );
 
-    // The shared avatar colours (Nerys, 2026-10-22): the actor's colour stays
-    // on its bubble (above) and legend, not its avatar.
     expect(fallback).toHaveClass("bg-avatar-placeholder");
     expect(fallback?.style.background).toBe("");
     expect(fallback?.style.color).toBe("");

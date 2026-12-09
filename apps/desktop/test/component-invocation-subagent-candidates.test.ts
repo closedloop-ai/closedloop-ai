@@ -56,10 +56,6 @@ describe("parser-discovered subagent candidates", () => {
 
   test("projects child-session, parent, evidence, and identity overrides", () => {
     const { inputs } = project([
-      // ISS-10714: the parent must be a subagent of THIS session — the id map
-      // production builds is derived from `session.subagents`, so the two can
-      // never disagree there, and an ancestry naming an absent subagent is a
-      // dangling pointer the resolver refuses.
       subagent({
         id: "child-2",
         parentId: "parent-1",

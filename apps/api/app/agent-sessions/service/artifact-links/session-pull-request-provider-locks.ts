@@ -6,13 +6,8 @@ import type {
 import { isValidPullRequestNumber } from "@repo/api/src/types/session-artifact-link";
 import { acquirePullRequestProviderIdentityLocksInTransaction } from "@/app/branches/pull-request-provider-lock";
 import type { AgentSessionUpsertTx } from "../records";
-import { collectProviderVerifiablePullRequestRefs } from "./shared";
+import { collectProviderVerifiablePullRequestRefs } from "./ref-collection";
 
-/**
- * Acquire every provider-verifiable PR lock carried by one Session before any
- * PR activity or Session-edge lock is taken. Repeated acquisition in the same
- * transaction is harmless and protects direct lane callers too.
- */
 export function acquireSessionPullRequestProviderLocks(
   tx: AgentSessionUpsertTx,
   input: {

@@ -10,7 +10,6 @@ import { PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS } from "../scripts/previe
 
 const PREVIEW_SCHEMA = "preview_my_branch_abc12345";
 
-// `_prisma_migrations` row shapes (node-postgres returns timestamptz as Date|null).
 const appliedRow = (name: string) => ({
   migration_name: name,
   finished_at: new Date("2026-01-01T00:00:00Z"),
@@ -58,8 +57,6 @@ describe("previewPendingMigrations", () => {
   });
 
   it("treats a prestamp-skippable migration as satisfied even when unapplied", () => {
-    // The perf-index skip-list migrations are pre-stamped (never built) on
-    // preview, so an unapplied-but-skippable one must not count as pending.
     expect(
       previewPendingMigrations(["a", "skip"], new Set(["a"]), new Set(["skip"]))
     ).toEqual([]);
@@ -78,14 +75,8 @@ describe("previewPendingMigrations", () => {
 
 describe("defaultListMigrationDirs", () => {
   it("reads the real prisma/migrations directory names from cwd", () => {
-    // Regression guard for the deploy-time crash: the reader must resolve the
-    // migrations dir from process.cwd() (not import.meta.dirname, which is
-    // undefined under tsx's CJS transform and threw at module load). The db test
-    // suite and the prebuild both run from packages/database.
     const dirs = defaultListMigrationDirs();
     expect(dirs.length).toBeGreaterThan(0);
-    // Every skip-list entry is a real migration directory (asserted by the
-    // preview-heavy-migrations suite), so the reader must surface it.
     expect(dirs).toContain(PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS[0]);
   });
 });
@@ -139,8 +130,6 @@ describe("probePreviewSchemaAtHead", () => {
       deps
     );
     expect(atHead).toBe(true);
-    // Schema-qualified read of the full row state (name + both timestamps, so
-    // an unresolved row can be detected).
     expect(calls).toHaveLength(1);
     expect(calls[0].text).toContain(`"${PREVIEW_SCHEMA}"."_prisma_migrations"`);
     expect(calls[0].text).toContain('"finished_at"');
@@ -169,8 +158,6 @@ describe("probePreviewSchemaAtHead", () => {
   });
 
   it("is NOT at head when an unresolved (in-flight/failed) row exists even if every local migration is applied", async () => {
-    // Kerensa Whitlock review: a started-but-unfinished row means Prisma still has work
-    // (or a P3009 preview reset) to do; skipping migrate would leave partial DDL.
     const { deps } = baseDeps({
       dirs: ["0001_a"],
       rows: [appliedRow("0001_a"), unfinishedRow("0002_failed_unknown")],
@@ -222,7 +209,6 @@ describe("probePreviewSchemaAtHead", () => {
     );
     expect(atHead).toBe(false);
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    // Still closes the connection on the error path.
     expect(client.end).toHaveBeenCalledTimes(1);
   });
 

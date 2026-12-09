@@ -1,10 +1,3 @@
-/**
- * ISS-7235 — "today as a time, earlier as MM/DD".
- *
- * A calendar-boundary rule, so the clock is pinned with fake timers rather than
- * read from the wall: a real-clock test passes every day until it is run within
- * a minute of local midnight, and rots exactly like a timing assertion.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatTimeOfDayOrMonthDay } from "../date-utils";
 

@@ -1,10 +1,3 @@
-/**
- * @file db-host-result-assembly.ts
- * @description ISS-12022 — main's half of moving a store result as bytes:
- * settle the pending request a `Result` answers, assembling a paged result
- * pull by pull and decoding it once, here, where the value is consumed.
- * Extracted so `db-host-client.ts` keeps the child lifecycle and does not grow.
- */
 import { rebuildError } from "./db-host-error-rebuild.js";
 import {
   DbHostResponseKind,
@@ -16,23 +9,14 @@ import {
   decodeDbHostResult,
 } from "./db-host-result-codec.js";
 
-/** A request correlated by `id`, awaiting the child's reply. */
 export type DbHostPending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  /** ISS-12022: a paged result's buffer, filled as its pages arrive. */
   partial?: { bytes: Uint8Array; received: number };
 };
 
 const INCOMPLETE = Symbol("incomplete");
 
-/**
- * Settle the request `message` answers, or pull the next page of it.
- *
- * A page that does not fit what main holds REJECTS the request rather than
- * waiting: the child serves pages strictly in order, so a mismatch means the
- * rest is not coming.
- */
 export function settleDbHostResult(
   message: DbHostResultResponse | DbHostResultPageResponse,
   pending: Map<number, DbHostPending>,
@@ -66,8 +50,6 @@ export function settleDbHostResult(
       message.kind === DbHostResponseKind.ResultPage ||
       message.encodedByteLength !== undefined
     ) {
-      // A pull the child cannot serve ends its paged delivery now, so the lane
-      // permit it holds is released instead of waiting out the idle deadline.
       pull(message.id, DB_HOST_RESULT_ABANDON_OFFSET);
     }
     entry.reject(new Error(`db-host result ${message.id} arrived malformed`));
@@ -83,7 +65,6 @@ export function settleDbHostResult(
   entry.resolve(value);
 }
 
-/** The complete bytes, {@link INCOMPLETE}, or `null` for a page that cannot fit. */
 function appendPage(
   entry: DbHostPending,
   message: DbHostResultResponse | DbHostResultPageResponse
@@ -103,7 +84,6 @@ function appendPage(
     try {
       entry.partial = { bytes: new Uint8Array(total), received: 0 };
     } catch {
-      // An impossible length rejects this request, not main's message handler.
       return null;
     }
   }
@@ -125,7 +105,6 @@ function appendPage(
     : INCOMPLETE;
 }
 
-/** The bytes a page carries; a cross-process clone may hand back a view. */
 function asBytes(value: unknown): Uint8Array | null {
   if (value instanceof ArrayBuffer) {
     return new Uint8Array(value);

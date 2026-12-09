@@ -16,19 +16,10 @@ import {
 } from "../lib/search-display";
 
 type SearchTypeControlProps = {
-  /** The kinds currently expressed as `type:` tokens in the query bar. */
   activeKinds: readonly SearchEntityType[];
-  /** Toggle one kind — the parent splices the `type:` token in/out of the bar. */
   onToggleKind: (kind: SearchEntityType) => void;
 };
 
-/**
- * FEA-4134 — the mouse-first replacement for the old kind-facet chip strip. It
- * holds NO state of its own: it reads the active `type:` tokens out of the query
- * bar and writes tokens back, so the query string stays the single source of
- * truth (the JQL model). Faithful to the FEA-4031 prototype. Shared across the
- * web `/search` page via `@repo/app`.
- */
 export function SearchTypeControl({
   activeKinds,
   onToggleKind,

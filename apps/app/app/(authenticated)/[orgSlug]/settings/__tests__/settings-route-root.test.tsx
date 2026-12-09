@@ -58,10 +58,6 @@ function renderRoot(input: {
   return render(root);
 }
 
-/**
- * ISS-8370 D1/D2 — the Settings route root: which shell each presentation
- * mounts, and the one request shape that still falls back to the legacy page.
- */
 describe("SettingsRouteRoot", () => {
   beforeEach(() => {
     settingsPageMock.mockReset();
@@ -94,7 +90,6 @@ describe("SettingsRouteRoot", () => {
   });
 
   it("mounts the v2 shell cold when intercepted with nothing behind it", () => {
-    // The slot host publishes no overlay when the page underneath IS Settings.
     renderRoot({ presentation: SettingsRoutePresentation.Intercepted });
 
     expect(settingsV2RootMock).toHaveBeenCalledWith({

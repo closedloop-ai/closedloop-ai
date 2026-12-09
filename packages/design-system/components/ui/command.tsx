@@ -42,13 +42,6 @@ function CommandDialog({
   description?: string
   className?: string
   showCloseButton?: boolean
-  /**
-   * Props forwarded to the inner cmdk `Command` (e.g. `shouldFilter`,
-   * `filter`, `loop`). Use `shouldFilter={false}` when the list is already
-   * ranked/filtered by the caller and cmdk's built-in text filter must not
-   * re-filter it. `label` stays owned by `title`; `children` is passed
-   * separately.
-   */
   commandProps?: Omit<React.ComponentProps<typeof Command>, "label" | "children">
 }) {
   return (

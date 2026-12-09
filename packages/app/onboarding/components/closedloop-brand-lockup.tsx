@@ -1,43 +1,12 @@
 type ClosedloopMarkProps = {
-  /** Sizing utilities for the SVG root. Defaults to the sidebar's size. */
   className?: string;
 };
 
 type ClosedloopBrandLockupProps = {
-  /** Wrapper utilities, for a host that needs its own spacing. */
   className?: string;
-  /** Sizing utilities for the mark. Defaults to the approved lockup size. */
   markClassName?: string;
 };
 
-/**
- * The Closedloop brand mark.
- *
- * ISS-11470: hoisted here from `apps/desktop/src/renderer/components/layout/`.
- * It lived under the desktop renderer, which `apps/app` cannot import, so the
- * web onboarding host had no mark to reach and fell back to a bare
- * `<span>Closedloop.ai</span>` — leaving each shell with a different HALF of the
- * same lockup. Owning it in `packages/app` is what lets both pass the same
- * component; it is not design-system code, because a Closedloop logo is not
- * project-agnostic. It sits in the onboarding slice rather than `shared/`
- * because `shared/` is reserved for cross-FEATURE code and every consumer of
- * this lockup is an onboarding host — being used by two SHELLS is not the same
- * thing (`packages/app/AGENTS.md` -> File Organization).
- *
- * Re-inlining the paths in a second production component would be the
- * SSOT-drift-by-copy this repo calls out by name: the accent stop is a literal
- * brand color rather than a theme token, so two copies drift silently the first
- * time the brand moves.
- *
- * The literal `#41A3FF` is deliberate and not a token violation — a logo is
- * fixed artwork, not themed surface, and it must render identically in light and
- * dark. The other path takes `currentColor` so the mark inherits whatever it
- * sits on.
- *
- * `aria-hidden` is load-bearing for {@link ClosedloopBrandLockup}: the mark
- * contributes no accessible name, so the adjacent wordmark is the single
- * announcement rather than a duplicate of it.
- */
 export function ClosedloopMark({ className = "size-4" }: ClosedloopMarkProps) {
   return (
     <svg
@@ -58,18 +27,6 @@ export function ClosedloopMark({ className = "size-4" }: ClosedloopMarkProps) {
   );
 }
 
-/**
- * The approved brand lockup: the mark and the "Closedloop.ai" wordmark together.
- *
- * ISS-11470. The prototype
- * (`apps/prototypes/app/p/web-onboarding-flow/components/auth-card.tsx`) pairs
- * them; production shipped neither shell that way — web passed the wordmark with
- * no mark, desktop the mark with no wordmark. Both onboarding hosts now pass
- * THIS, so the two surfaces cannot drift apart again by each building their own.
- *
- * The wordmark is real text, not artwork: it stays selectable and readable, and
- * it is the lockup's only accessible name because the mark is `aria-hidden`.
- */
 export function ClosedloopBrandLockup({
   className = "flex items-center gap-2",
   markClassName = "size-7",

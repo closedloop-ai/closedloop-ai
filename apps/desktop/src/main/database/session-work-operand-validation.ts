@@ -9,7 +9,6 @@ import {
   SESSION_TURN_OPERANDS,
 } from "./session-quality-sql.js";
 
-/** Reject corrupt persisted work operands before any sum, quality classification or compact page is exposed. */
 export async function assertValidSessionWorkOperands(
   reader: DesktopPrismaReader,
   clause: string,

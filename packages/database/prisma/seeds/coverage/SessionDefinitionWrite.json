@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "ISS-14348: written only by the session sync from a Desktop item's definitionWriteHashes; the seed has no synced sessions that wrote a definition file."
+}

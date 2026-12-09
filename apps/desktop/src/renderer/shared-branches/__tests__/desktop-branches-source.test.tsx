@@ -15,6 +15,7 @@ import {
   BranchListSortDirection,
   BranchListSortKey,
 } from "@repo/api/src/types/branch-list-contract";
+import { BRANCH_LIST_COMPLETE_COHORT_PAGE_SIZE } from "@repo/api/src/types/branch-list-work-budget";
 import { BranchTraceCompletenessState } from "@repo/api/src/types/branch-trace";
 import { LIST_QUERY_EXPRESSION_PARAM } from "@repo/api/src/types/list-query-expression";
 import type { BranchesDataSource } from "@repo/app/branches/data-source/branches-data-source";
@@ -24,6 +25,7 @@ import {
 } from "@repo/app/branches/data-source/provider";
 import { useBranchTracePages } from "@repo/app/branches/hooks/use-branch-trace-pages";
 import { useBranchesPageData } from "@repo/app/branches/hooks/use-branches";
+import { makeBranchServerPage } from "@repo/app/branches/test-fixtures/branch-server-page-fixture";
 import { canonicalBranchListResponseFixture } from "@repo/app/branches/test-fixtures/canonical-branch-projection";
 import type { ApiAdapter } from "@repo/app/shared/api/api-adapter";
 import { ApiAdapterProvider } from "@repo/app/shared/api/provider";
@@ -67,7 +69,6 @@ const inertApiAdapter: ApiAdapter = {
   fetch: () => Promise.reject(new Error("no remote REST API in tests")),
 };
 
-/** A no-op source with a distinct scope, to prove `override` wins over mode. */
 const overrideSource = {
   scope: OVERRIDE_SCOPE,
 } as unknown as BranchesDataSource;
@@ -91,11 +92,10 @@ function setupDesktopApi(
     completeness: { state: BranchTraceCompletenessState.Complete },
     aggregateCompleteness: { state: BranchTraceCompletenessState.Complete },
   }));
-  const localPageData = vi.fn(async () => ({
-    list: { items: localItems, total: localItems.length },
-    analytics: {},
-  }));
-  const cloudApiFetch = vi.fn(async () => ({
+  const localList = vi.fn(async () =>
+    makeBranchServerPage(localItems, BranchViewerScope.Self)
+  );
+  const cloudApiFetch = vi.fn(async (_request?: unknown) => ({
     kind: "response" as const,
     status: 200,
     statusText: "OK",
@@ -136,7 +136,7 @@ function setupDesktopApi(
       },
       branchesApi: {
         trace: localTrace,
-        pageData: localPageData,
+        list: localList,
         detail: vi.fn(async () => null),
         analytics: vi.fn(async () => ({})),
         usage: vi.fn(async () => ({})),
@@ -149,7 +149,7 @@ function setupDesktopApi(
   });
   return {
     cloudApiFetch,
-    localPageData,
+    localList,
     localTrace,
     push(state: DesktopAuthState) {
       for (const listener of listeners) {
@@ -187,7 +187,6 @@ afterEach(() => {
   }
 });
 
-/** Wrap the probe in `DesktopBranchesSource` under the real app-core stack. */
 function appCoreWrapper(override?: BranchesDataSource) {
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
@@ -200,7 +199,6 @@ function appCoreWrapper(override?: BranchesDataSource) {
   };
 }
 
-/** Minimal stack with no app-core mode provider — the default-Local fallback. */
 function StandaloneWrapper({ children }: { children: ReactNode }) {
   const queryClient = useMemo(() => new QueryClient(), []);
   return (
@@ -287,6 +285,28 @@ describe("DesktopBranchesSource", () => {
     await waitFor(() => expect(result.current.scope).toBe(HTTP_SCOPE));
   });
 
+  it("refetches cloud Branches reads on focus and reconnect as the cloud Sessions client does (ISS-10626)", async () => {
+    restoreOnline = forceOnline(true);
+    setupDesktopApi(AUTHENTICATED);
+
+    const { result } = renderHook(
+      () => ({
+        branches: useBranchesQueryContext(),
+        scope: useBranchesDataSource().scope,
+        sessionsQueries: useQueryClient().getDefaultOptions().queries,
+      }),
+      { wrapper: appCoreWrapper() }
+    );
+
+    await waitFor(() => expect(result.current.scope).toBe(HTTP_SCOPE));
+    const sessions = result.current.sessionsQueries;
+    const branches = result.current.branches.queryPolicy;
+    expect(sessions?.refetchOnWindowFocus).toBe(true);
+    expect(branches?.refetchOnWindowFocus).toBe(true);
+    expect(sessions?.refetchOnReconnect).toBe(false);
+    expect(branches?.refetchOnReconnect).toBe(false);
+  });
+
   it("routes Cloud Branch collaborator reads through the authenticated IPC transport", async () => {
     restoreOnline = forceOnline(true);
     const { cloudApiFetch } = setupDesktopApi(AUTHENTICATED);
@@ -328,7 +348,6 @@ describe("DesktopBranchesSource", () => {
       wrapper: appCoreWrapper(),
     });
 
-    // Mode starts Local (auth loading) and stays Local once signed out resolves.
     await waitFor(() => expect(result.current.scope).toBe(LOCAL_SCOPE));
     expect(result.current.scope).toBe(LOCAL_SCOPE);
   });
@@ -376,16 +395,9 @@ describe("DesktopBranchesSource", () => {
     );
   });
 
-  /**
-   * ISS-6972 decision 3: Branches follows the one read-source rule, so offline
-   * is Local here exactly as it already was on Sessions. This replaces the
-   * deliberate divergence that kept serving cached CLOUD rows offline — that
-   * bought offline branch reads at the price of one screen naming two stores,
-   * which is the defect class `read-source-cross-surface-parity` exists for.
-   */
   it("moves to this device's branches when the machine goes offline", async () => {
     restoreOnline = forceOnline(true);
-    const { cloudApiFetch, localPageData } = setupDesktopApi(AUTHENTICATED);
+    const { cloudApiFetch, localList } = setupDesktopApi(AUTHENTICATED);
     const { result } = renderHook(
       () => ({
         query: useBranchesPageData(),
@@ -395,8 +407,6 @@ describe("DesktopBranchesSource", () => {
     );
 
     await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
-    // The split cloud read issues analytics only once the list has resolved, so
-    // the connected call count is taken after both reads have settled.
     await waitFor(() =>
       expect(result.current.query.analyticsPending).toBe(false)
     );
@@ -410,22 +420,14 @@ describe("DesktopBranchesSource", () => {
       window.dispatchEvent(new Event("offline"));
     });
 
-    // The local source answers, and the cloud is not asked again while there is
-    // no network to ask over.
-    await waitFor(() => expect(localPageData).toHaveBeenCalled());
+    await waitFor(() => expect(localList).toHaveBeenCalled());
     expect(cloudApiFetch).toHaveBeenCalledTimes(connectedFetchCount);
-    // One Branch client across the transition: the cache namespace changes with
-    // the source, the CLIENT does not, so mounted observers stay attached.
     expect(result.current.client).toBe(connectedClient);
   });
 
-  // ISS-6972 decision 3: an uncached offline read is served by THIS DEVICE
-  // rather than parked on an unreachable cloud. What survives from the paused
-  // version is the half that still matters — the cloud is not called while there
-  // is no network, and no cloud rows are invented for the new filter.
   it("serves an uncached authenticated offline read from this device", async () => {
     restoreOnline = forceOnline(true);
-    const { cloudApiFetch, localPageData } = setupDesktopApi(AUTHENTICATED);
+    const { cloudApiFetch, localList } = setupDesktopApi(AUTHENTICATED);
     const { result, rerender } = renderHook(
       ({ repo }: { repo: string }) => useBranchesPageData({ repo }),
       {
@@ -436,7 +438,7 @@ describe("DesktopBranchesSource", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     await waitFor(() => expect(result.current.analyticsPending).toBe(false));
     const connectedFetchCount = cloudApiFetch.mock.calls.length;
-    const connectedLocalCallCount = localPageData.mock.calls.length;
+    const connectedLocalCallCount = localList.mock.calls.length;
 
     act(() => {
       onlineManager.setOnline(false);
@@ -447,7 +449,7 @@ describe("DesktopBranchesSource", () => {
     rerender({ repo: "closedloop-ai/other-repository" });
 
     await waitFor(() =>
-      expect(localPageData.mock.calls.length).toBeGreaterThan(
+      expect(localList.mock.calls.length).toBeGreaterThan(
         connectedLocalCallCount
       )
     );
@@ -456,7 +458,7 @@ describe("DesktopBranchesSource", () => {
 
   it("returns to the cloud source on reconnect", async () => {
     restoreOnline = forceOnline(true);
-    const { cloudApiFetch, localPageData } = setupDesktopApi(AUTHENTICATED);
+    const { cloudApiFetch, localList } = setupDesktopApi(AUTHENTICATED);
     const { result } = renderHook(
       () => ({
         query: useBranchesPageData(),
@@ -478,7 +480,7 @@ describe("DesktopBranchesSource", () => {
       restoreOnline = forceOnline(false);
       window.dispatchEvent(new Event("offline"));
     });
-    await waitFor(() => expect(localPageData).toHaveBeenCalled());
+    await waitFor(() => expect(localList).toHaveBeenCalled());
     expect(cloudApiFetch).toHaveBeenCalledTimes(connectedFetchCount);
 
     act(() => {
@@ -487,9 +489,6 @@ describe("DesktopBranchesSource", () => {
       restoreOnline = forceOnline(true);
       window.dispatchEvent(new Event("online"));
     });
-    // Back on the canonical cloud rows — served from the cloud-scoped cache
-    // entry the offline detour never touched, which is the point of keeping one
-    // client and namespacing by source.
     await waitFor(() =>
       expect(JSON.stringify(result.current.query.data?.list)).toBe(
         JSON.stringify(canonicalBranchListResponseFixture)
@@ -523,9 +522,6 @@ describe("DesktopBranchesSource", () => {
     await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
     expect(result.current.client).toBe(branchClient);
     expect(result.current.source.scope).toBe(HTTP_SCOPE);
-    // The invariant is that the FIRST identity is unreachable, not a bare cache
-    // size. user-2 leaves their own transient `desktop-local` entry beside their
-    // cloud one on the way. Neither is user-1's, which is the whole claim.
     const scopes = branchClient
       .getQueryCache()
       .getAll()
@@ -541,10 +537,8 @@ describe("DesktopBranchesSource", () => {
     const { push } = setupDesktopApi(AUTHENTICATED);
     const pageDataSource = {
       scope: OVERRIDE_SCOPE,
-      pageData: vi.fn(async () => ({
-        list: canonicalBranchListResponseFixture,
-        analytics: {},
-      })),
+      list: vi.fn(async () => canonicalBranchListResponseFixture),
+      analytics: vi.fn(async () => ({})),
     } as unknown as BranchesDataSource;
     const { result } = renderHook(
       () => useBranchesPageData({}, { placeholderData: keepPreviousData }),
@@ -567,9 +561,6 @@ describe("DesktopBranchesSource", () => {
       });
     });
 
-    // ISS-6972: offline no longer parks this query on the cloud, so the claim
-    // under test is the one that always mattered — the previous identity's rows
-    // must not survive the switch, whatever store answers next.
     await waitFor(() =>
       expect(result.current.data?.list).not.toEqual(
         canonicalBranchListResponseFixture
@@ -608,10 +599,6 @@ describe("DesktopBranchesSource", () => {
     expect(result.current.query.data).toBeUndefined();
     await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
     expect(result.current.branchClient).toBe(branchClient);
-    // The invariant is that the FIRST identity is unreachable, so assert that
-    // directly rather than a bare cache size. A second entry is expected on this
-    // path: the freshly-signed-in reader reads its own machine's `desktop-local`
-    // scope before the cloud one. Neither is user-1's.
     const scopes = result.current.branchClient
       .getQueryCache()
       .getAll()
@@ -622,16 +609,10 @@ describe("DesktopBranchesSource", () => {
     );
   });
 
-  /**
-   * ISS-9456: the two stores can disagree about one branch, and the rule is
-   * selection, not reconciliation. Each case gives the INACTIVE store the
-   * fresher answer, so a merge or a freshness tie-break would show up as the
-   * wrong rows or as a call on the wrong log.
-   */
   describe("when the local and cloud stores disagree about one branch", () => {
     it("serves the cloud rows in Cloud mode even when this device is newer", async () => {
       restoreOnline = forceOnline(true);
-      const { localPageData } = setupDesktopApi(AUTHENTICATED, {
+      const { localList } = setupDesktopApi(AUTHENTICATED, {
         localItems: [localRow({ sessionIds: [LOCAL_ONLY_SESSION_ID] })],
       });
       const { result, rerender } = renderHook(
@@ -641,11 +622,9 @@ describe("DesktopBranchesSource", () => {
         }),
         { initialProps: {}, wrapper: appCoreWrapper() }
       );
-      // Auth resolves asynchronously and the mode is Local until it does, so a
-      // local read before this point is legitimate. Only reads after it count.
       await waitFor(() => expect(result.current.source.scope).toBe(HTTP_SCOPE));
       await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
-      localPageData.mockClear();
+      localList.mockClear();
 
       rerender({ repo: cloudRow.repoFullName });
 
@@ -657,12 +636,12 @@ describe("DesktopBranchesSource", () => {
       expect(result.current.query.data?.list.items[0]?.sessionIds).toEqual(
         cloudRow.sessionIds
       );
-      expect(localPageData).not.toHaveBeenCalled();
+      expect(localList).not.toHaveBeenCalled();
     });
 
     it("serves this device's rows in Local mode even when the cloud is newer", async () => {
       restoreOnline = forceOnline(true);
-      const { cloudApiFetch, localPageData } = setupDesktopApi(SIGNED_OUT, {
+      const { cloudApiFetch, localList } = setupDesktopApi(SIGNED_OUT, {
         localItems: [localRow({ sessionIds: [LOCAL_ONLY_SESSION_ID] })],
         cloudList: cloudNewerList(),
       });
@@ -672,7 +651,7 @@ describe("DesktopBranchesSource", () => {
       });
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(localPageData).toHaveBeenCalled();
+      expect(localList).toHaveBeenCalled();
       const items = result.current.data?.list.items ?? [];
       expect(items.map((item) => item.sessionIds)).toEqual([
         [LOCAL_ONLY_SESSION_ID],
@@ -698,8 +677,6 @@ describe("DesktopBranchesSource", () => {
       const [item] = result.current.data?.list.items ?? [];
       expect(item?.sessionIds).toEqual([]);
       expect(item && Object.hasOwn(item, "artifactId")).toBe(false);
-      // No bridge call at all, so no related-sessions request either: Local
-      // mode has no artifact id to key one on.
       expect(cloudApiFetch).not.toHaveBeenCalled();
     });
   });
@@ -712,8 +689,6 @@ describe("DesktopBranchesSource", () => {
       wrapper: appCoreWrapper(overrideSource),
     });
 
-    // Even authenticated + online (which would otherwise pick "http"), the
-    // injected source wins — synchronously, since override bypasses the mode.
     expect(result.current.scope).toBe(OVERRIDE_SCOPE);
   });
 
@@ -729,9 +704,7 @@ describe("DesktopBranchesSource", () => {
 });
 
 const LOCAL_ONLY_SESSION_ID = "session-local-only";
-/** Newer than the canonical cloud fixture's `observedAt` (2026-07-31). */
 const NEWER_ACTIVITY_AT = "2026-08-31T12:00:00.000Z";
-/** Newer again than the local row, so a freshness tie-break would pick cloud. */
 const CLOUD_NEWER_ACTIVITY_AT = "2026-09-01T12:00:00.000Z";
 
 const cloudRow = firstCloudRow();
@@ -744,11 +717,6 @@ function firstCloudRow(): BranchRow {
   return row;
 }
 
-/**
- * The cloud store's answer for the same branch, strictly fresher than the local
- * row and carrying a session the local row does not, so Local mode showing any
- * of it is a merge or a tie-break, never selection.
- */
 function cloudNewerList(): BranchListResponse {
   return {
     ...canonicalBranchListResponseFixture,
@@ -762,11 +730,6 @@ function cloudNewerList(): BranchListResponse {
   };
 }
 
-/**
- * The cloud fixture's branch as the local SQLite producer reports it: same repo
- * and branch name, the encoded local id, no cloud artifact identity, and newer
- * activity than the cloud row.
- */
 function localRow(overrides: Pick<BranchRow, "sessionIds">): BranchRow {
   const {
     artifactId: _artifactId,
@@ -784,15 +747,14 @@ function localRow(overrides: Pick<BranchRow, "sessionIds">): BranchRow {
   };
 }
 
-// PRD-721: an installed Desktop build can be newer than the deployed API, so
-// its cloud Branches read keeps the legacy params rather than sending a
-// `listQuery` an older route refuses.
 const cloudRequestSchema = z.object({ path: z.string() });
 
 describe("DesktopBranchesSource cloud list read", () => {
   it("sends the legacy filter params, not listQuery", async () => {
     restoreOnline = forceOnline(true);
-    const { cloudApiFetch } = setupDesktopApi(AUTHENTICATED);
+    const { cloudApiFetch } = setupDesktopApi(AUTHENTICATED, {
+      cloudList: makeBranchServerPage(canonicalBranchListResponseFixture.items),
+    });
     const { result } = renderHook(() => useBranchesDataSource(), {
       wrapper: appCoreWrapper(),
     });
@@ -823,4 +785,55 @@ describe("DesktopBranchesSource cloud list read", () => {
       expect(path).not.toContain(LIST_QUERY_EXPRESSION_PARAM);
     }
   });
+
+  // ISS-10386: the shared HTTP source the Desktop cloud read mounts echoes the
+  // producer's snapshot on a complete-list continuation, as the web shell does.
+  it("echoes the producer snapshot on a complete-list continuation", async () => {
+    restoreOnline = forceOnline(true);
+    const { cloudApiFetch } = setupDesktopApi(AUTHENTICATED);
+    const total = BRANCH_LIST_COMPLETE_COHORT_PAGE_SIZE + 1;
+    const listPaths: string[] = [];
+    cloudApiFetch.mockImplementation((request: unknown) => {
+      const path = cloudRequestSchema.parse(request).path;
+      listPaths.push(path);
+      const offset = Number(
+        new URL(path, "https://closedloop.test").searchParams.get("offset")
+      );
+      const count = Math.min(
+        BRANCH_LIST_COMPLETE_COHORT_PAGE_SIZE,
+        total - offset
+      );
+      const page: BranchListResponse = {
+        items: Array.from({ length: count }, (_, index) => ({
+          ...cloudRow,
+          id: `branch-${offset + index}`,
+        })),
+        total,
+        viewerScope: BranchViewerScope.Organization,
+        hasMore: offset + count < total,
+        listSnapshot: PRODUCER_LIST_SNAPSHOT,
+      };
+      return Promise.resolve({
+        kind: "response" as const,
+        status: 200,
+        statusText: "OK",
+        headers: [["content-type", "application/json"]] as [string, string][],
+        bodyText: JSON.stringify({ success: true, data: page }),
+      });
+    });
+    const { result } = renderHook(() => useBranchesDataSource(), {
+      wrapper: appCoreWrapper(),
+    });
+    await waitFor(() => expect(result.current.scope).toBe(HTTP_SCOPE));
+
+    const list = await result.current.list({});
+
+    expect(list.items).toHaveLength(total);
+    const snapshots = listPaths.map((path) =>
+      new URL(path, "https://closedloop.test").searchParams.get("listSnapshot")
+    );
+    expect(snapshots).toEqual([null, PRODUCER_LIST_SNAPSHOT]);
+  });
 });
+
+const PRODUCER_LIST_SNAPSHOT = "producer-snapshot-token";

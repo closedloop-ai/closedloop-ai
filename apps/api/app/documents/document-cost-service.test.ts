@@ -1,27 +1,33 @@
+import { AttributionRelationshipKind } from "@repo/api/src/types/attribution-evidence";
 import {
   DocumentType,
   DocumentTypeInput,
   IssueStatus,
 } from "@repo/api/src/types/document";
 import { documentCostsRequestSchema } from "@repo/api/src/types/document-costs";
-import { ArtifactRefRelation } from "@repo/api/src/types/session-artifact-link";
 import {
   TokenCostBasis,
   TokenCostCompleteness,
 } from "@repo/api/src/types/token-cost-provenance";
-import { log } from "@repo/observability/log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDocumentCostDb,
   type DocumentCostDbState,
+  fakeAllocateSessionUsageWindows,
+  fakeScopedCostPopulation,
+  fakeStoredSessionShares,
   readScopedDocumentCosts,
 } from "@/__tests__/support/documents/document-cost.test-db";
-import { toTokenEventCostEvidence } from "@/app/agent-sessions/service/token-event-persistence";
+import { allocateSessionUsageWindows } from "@/app/agent-sessions/service/attribution/session-allocation-service";
+import { toTokenEventCostEvidence } from "@/app/agent-sessions/service/token-event-cost-evidence";
+import { readScopedCostPopulation } from "./document-cost-population";
 import { documentCostService } from "./document-cost-service";
+import { readStoredSessionShares } from "./document-cost-stored-shares";
 
 vi.mock("@repo/database", async (importActual) => {
   const actual = await importActual<typeof import("@repo/database")>();
   return {
+    ...actual,
     Prisma: actual.Prisma,
     withDb: Object.assign(vi.fn(), {
       tx: async (run: () => unknown) => await run(),
@@ -30,7 +36,29 @@ vi.mock("@repo/database", async (importActual) => {
   };
 });
 
+vi.mock(
+  "@/app/agent-sessions/service/attribution/session-allocation-service",
+  () => ({ allocateSessionUsageWindows: vi.fn() })
+);
+
+vi.mock("./document-cost-stored-shares", () => ({
+  readStoredSessionShares: vi.fn(),
+}));
+
+vi.mock("./document-cost-population", async (importActual) => ({
+  ...(await importActual<typeof import("./document-cost-population")>()),
+  readScopedCostPopulation: vi.fn(),
+}));
+
+vi.mock("@/lib/attribution-evidence-policy-feature", async (importActual) => ({
+  ...(await importActual<
+    typeof import("@/lib/attribution-evidence-policy-feature")
+  >()),
+  isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
+}));
+
 import { withDb } from "@repo/database";
+import { isAttributionEvidenceEnabledForOrganization } from "@/lib/attribution-evidence-policy-feature";
 
 const docA = "00000000-0000-4000-8000-000000000001";
 const docB = "00000000-0000-4000-8000-000000000002";
@@ -69,6 +97,15 @@ beforeEach(() => {
     ],
   };
   vi.mocked(withDb).mockImplementation(async (fn) => await fn(fakeDb as never));
+  vi.mocked(readScopedCostPopulation).mockImplementation(
+    fakeScopedCostPopulation(() => state)
+  );
+  vi.mocked(readStoredSessionShares).mockImplementation(
+    fakeStoredSessionShares(() => state)
+  );
+  vi.mocked(allocateSessionUsageWindows).mockImplementation(
+    fakeAllocateSessionUsageWindows(() => state)
+  );
 });
 
 afterEach(() => vi.useRealTimers());
@@ -126,10 +163,7 @@ describe("linked document event costs", () => {
     ]);
   });
   it("deduplicates multiple contributing links to one session", async () => {
-    state.links.push({
-      ...state.links[0],
-      relation: ArtifactRefRelation.Reviewed,
-    });
+    state.links.push({ ...state.links[0] });
     expect(
       (
         await documentCostService.read(organizationId, {
@@ -140,7 +174,7 @@ describe("linked document event costs", () => {
       ).artifacts[0].totalEstimatedCost
     ).toBe(5);
   });
-  it("prices each artifact's linked session independently and excludes cross-org artifacts", async () => {
+  it("splits a session that wrote two documents between them and excludes cross-org artifacts (ISS-12711)", async () => {
     state.docs.push({
       ...state.docs[0],
       id: "00000000-0000-4000-8000-000000000004",
@@ -153,34 +187,12 @@ describe("linked document event costs", () => {
       endDate,
     });
     expect(scalarCosts(result.artifacts)).toEqual([
-      { artifactId: docA, totalEstimatedCost: 5 },
-      { artifactId: state.docs[2].id, totalEstimatedCost: 5 },
+      { artifactId: docA, totalEstimatedCost: 2.5 },
+      { artifactId: state.docs[2].id, totalEstimatedCost: 2.5 },
     ]);
   });
-  it.each(["organizationId", "sourceOrg", "targetOrg"] as const)(
-    "excludes cross-org %s link evidence",
-    async (field) => {
-      state.links[0][field] = "org-b";
-      expect(
-        (
-          await documentCostService.read(organizationId, {
-            artifactIds: [docA],
-            startDate,
-            endDate,
-          })
-        ).artifacts.map(withoutTrendline)
-      ).toEqual([{ artifactId: docA, totalEstimatedCost: 0 }]);
-    }
-  );
-  it("does not price mere references", async () => {
-    state.links[0].relation = ArtifactRefRelation.Referenced;
-    expect(
-      (await documentCostService.read(organizationId, { artifactIds: [docA] }))
-        .artifacts[0].totalEstimatedCost
-    ).toBe(0);
-  });
-  it("keeps missing event coverage unavailable instead of substituting lifetime spend", async () => {
-    state.sessions[0].inputTokens = 50n;
+  it("leaves a document whose link spans two organizations unknown", async () => {
+    state.links[0].sourceOrg = "org-b";
     expect(
       (
         await documentCostService.read(organizationId, {
@@ -191,12 +203,55 @@ describe("linked document event costs", () => {
       ).artifacts.map(withoutTrendline)
     ).toEqual([{ artifactId: docA }]);
   });
+  it("excludes an evidence row belonging to another organization", async () => {
+    state.links[0].evidenceOrg = "org-b";
+    expect(
+      (
+        await documentCostService.read(organizationId, {
+          artifactIds: [docA],
+          startDate,
+          endDate,
+        })
+      ).artifacts.map(withoutTrendline)
+    ).toEqual([{ artifactId: docA }]);
+  });
+  it("does not price mere references", async () => {
+    state.links[0].evidence = AttributionRelationshipKind.Reference;
+    expect(
+      (await documentCostService.read(organizationId, { artifactIds: [docA] }))
+        .artifacts[0].totalEstimatedCost
+    ).toBeUndefined();
+  });
+  it("keeps a writer with no stored allocation unavailable, never its lifetime spend", async () => {
+    state.storedSessions = [];
+    expect(
+      (
+        await documentCostService.read(organizationId, {
+          artifactIds: [docA],
+          startDate,
+          endDate,
+        })
+      ).artifacts.map(withoutTrendline)
+    ).toEqual([{ artifactId: docA }]);
+  });
+  it("charges the priced part of a partly unpriced window", async () => {
+    state.events[1].cost = null;
+    expect(
+      (
+        await documentCostService.read(organizationId, {
+          artifactIds: [docA],
+          startDate,
+          endDate,
+        })
+      ).artifacts.map(withoutTrendline)
+    ).toEqual([{ artifactId: docA, totalEstimatedCost: 3 }]);
+  });
+
   it.each([
     TokenCostCompleteness.Partial,
     TokenCostCompleteness.Unavailable,
     "future-completeness",
-    null,
-  ])("does not publish a partial total for %s", async (completeness) => {
+  ])("prices an event whose completeness is %s", async (completeness) => {
     state.events[1].completeness = completeness;
     expect(
       (
@@ -206,10 +261,12 @@ describe("linked document event costs", () => {
           endDate,
         })
       ).artifacts.map(withoutTrendline)
-    ).toEqual([{ artifactId: docA }]);
+    ).toEqual([{ artifactId: docA, totalEstimatedCost: 5 }]);
   });
-  it("preserves missing pricing as unavailable", async () => {
+
+  it("preserves a wholly unpriced window as unavailable", async () => {
     state.events[1].cost = null;
+    state.events[2].cost = null;
     expect(
       (
         await documentCostService.read(organizationId, {
@@ -230,7 +287,8 @@ describe("linked document event costs", () => {
       ).artifacts.map(withoutTrendline)
     ).toEqual([{ artifactId: docA, totalEstimatedCost: 0 }]);
   });
-  it("cannot price a legacy session without token events", async () => {
+  it("cannot price a legacy session with no stored allocation", async () => {
+    state.storedSessions = [];
     state.events = [];
     expect(
       (
@@ -240,18 +298,24 @@ describe("linked document event costs", () => {
   });
 });
 
-it("deduplicates a shared session in the server summary while retaining per-document median", async () => {
+it("totals a shared session once in the server summary, with each document's median over its share", async () => {
   state.docs[1].organizationId = organizationId;
   state.links.push({ ...state.links[0], docId: docB });
   const result = await readScopedDocumentCosts(organizationId, {
     artifactIds: [],
-    scope: { types: [DocumentType.Prd, DocumentType.Doc] },
+    scope: {
+      types: [DocumentType.Prd, DocumentType.Doc],
+      artifactIds: [docA, docB],
+    },
     startDate,
     endDate,
   });
   expect(result.totalEstimatedCost).toBe(5);
-  expect(result.medianEstimatedCost).toBe(5);
-  expect(scalarCosts(result.artifacts)).toEqual([]);
+  expect(result.medianEstimatedCost).toBe(2.5);
+  expect(scalarCosts(result.artifacts)).toEqual([
+    { artifactId: docA, totalEstimatedCost: 2.5 },
+    { artifactId: docB, totalEstimatedCost: 2.5 },
+  ]);
 });
 
 describe("document cost scope validation", () => {
@@ -279,6 +343,30 @@ describe("document cost scope validation", () => {
       ).toBe(false);
     }
   );
+  it("accepts a project-scoped cost read at the parse boundary", () => {
+    const parsed = documentCostsRequestSchema.safeParse({
+      artifactIds: [],
+      scope: {
+        projectId: "00000000-0000-4000-8000-00000000000a",
+        types: [DocumentType.Prd, DocumentType.Feature],
+      },
+    });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.scope?.projectId).toBe(
+      "00000000-0000-4000-8000-00000000000a"
+    );
+  });
+
+  it("rejects a project id that is not a uuid", () => {
+    expect(
+      documentCostsRequestSchema.safeParse({
+        artifactIds: [],
+        scope: { projectId: "not-a-uuid" },
+      }).success
+    ).toBe(false);
+  });
+
   it("rejects malformed or unknown scope fields", () => {
     expect(
       documentCostsRequestSchema.safeParse({
@@ -309,30 +397,33 @@ describe("org-wide issue costs", () => {
     ]);
   });
 
-  it("summarizes the whole issue population, excluding other subtypes and organizations", async () => {
-    state.docs[0].subtype = DocumentType.Feature;
-    state.docs[1].subtype = DocumentType.Feature;
-    state.docs.push({
-      ...state.docs[0],
-      id: "00000000-0000-4000-8000-000000000005",
-      subtype: DocumentType.Doc,
-    });
-    const result = await readScopedDocumentCosts(organizationId, {
-      artifactIds: [],
-      scope: { types: [DocumentType.Feature] },
-      startDate,
-      endDate,
-    });
-    expect(result.totalEstimatedCost).toBe(5);
-    expect(result.medianEstimatedCost).toBe(5);
-  });
+  it.each([
+    { label: "a named Issues selection", types: [DocumentType.Feature] },
+    { label: "Documents", types: [DocumentType.Prd] },
+    { label: "no types", types: undefined },
+    {
+      label: "mixed Issues and Documents",
+      types: [DocumentType.Feature, DocumentType.Prd],
+    },
+  ])(
+    "reads the stored projection for $label, and never the on-read kernel",
+    async ({ types }) => {
+      state.docs[0].subtype = types?.[0] ?? DocumentType.Prd;
+      await readScopedDocumentCosts(organizationId, {
+        artifactIds: [],
+        scope: { types, artifactIds: [docA] },
+      });
+      expect(vi.mocked(readStoredSessionShares)).toHaveBeenCalled();
+      expect(vi.mocked(allocateSessionUsageWindows)).not.toHaveBeenCalled();
+    }
+  );
 
   it("preserves the existing document-only population when scope types are absent", async () => {
     state.docs[0].subtype = DocumentType.Feature;
     expect(
       await readScopedDocumentCosts(organizationId, {
         artifactIds: [],
-        scope: {},
+        scope: { artifactIds: [docA] },
       })
     ).toMatchObject({ artifacts: [], totalEstimatedCost: 0 });
   });
@@ -358,18 +449,21 @@ function scalarCosts(
   return costs.map(withoutTrendline);
 }
 
-it("measures actual daily event spend, deduplicating shared sessions and retaining artifact medians", async () => {
+it("measures actual daily event spend, totalling shared sessions once and taking medians over shares", async () => {
   state.docs[1].organizationId = organizationId;
   state.links.push({ ...state.links[0], docId: docB });
   const result = await readScopedDocumentCosts(organizationId, {
     artifactIds: [],
-    scope: { types: [DocumentType.Prd, DocumentType.Doc] },
+    scope: {
+      types: [DocumentType.Prd, DocumentType.Doc],
+      artifactIds: [docA, docB],
+    },
   });
   expect(result.trendlines).toEqual({
     startDate: "2026-09-19T00:00:00.000Z",
     endDate: "2026-10-02T12:00:00.000Z",
     totalEstimatedCost: [...new Array(11).fill(0), 5, 5, 7],
-    medianEstimatedCost: [...new Array(11).fill(0), 5, 5, 7],
+    medianEstimatedCost: [...new Array(11).fill(0), 2.5, 2.5, 3.5],
     measuredSubsetTotalEstimatedCost: new Array(14).fill(null),
     measuredSubsetMedianEstimatedCost: new Array(14).fill(null),
     coverage: new Array(14).fill({
@@ -382,6 +476,7 @@ it("measures actual daily event spend, deduplicating shared sessions and retaini
 
 it("keeps incomplete daily pricing as a gap while preserving known days", async () => {
   state.events[1].cost = null;
+  state.events[2].cost = null;
   const result = await documentCostService.read(organizationId, {
     artifactIds: [docA],
     startDate,
@@ -414,21 +509,10 @@ it("measures every sparkline day when the list window starts inside the 14 days"
   ]);
 });
 
-it("does not fabricate history when lifetime token counters exceed captured evidence", async () => {
-  state.sessions[0].inputTokens = 50n;
-  const result = await documentCostService.read(organizationId, {
-    artifactIds: [docA],
-  });
-  expect(result.trendlines?.totalEstimatedCost).toEqual(
-    new Array(14).fill(null)
-  );
-});
-
 it("sums every event on a day without a page bound", async () => {
   state.events = Array.from({ length: 501 }, (_, index) =>
     sessionEvent(index, 1, new Date(startDate))
   );
-  state.sessions[0].inputTokens = 5010n;
   const result = await documentCostService.read(organizationId, {
     artifactIds: [docA],
     startDate,
@@ -438,24 +522,17 @@ it("sums every event on a day without a page bound", async () => {
   expect(result.trendlines?.totalEstimatedCost[12]).toBe(501);
 });
 
-it("reports a corrupt persisted event price and leaves that day a gap instead of a plausible subtotal", async () => {
-  const errorLog = vi.spyOn(log, "error").mockImplementation(() => undefined);
+it("withholds a whole session whose persisted price is corrupt, never a subtotal", async () => {
   state.events[1].cost = -1;
   const result = await documentCostService.read(organizationId, {
     artifactIds: [docA],
     startDate,
     endDate,
   });
-  expect(result.trendlines?.totalEstimatedCost).toEqual([
-    ...new Array(11).fill(0),
-    5,
-    null,
-    7,
-  ]);
-  expect(errorLog).toHaveBeenCalledWith(
-    "[document-cost] Invalid token-event cost",
-    expect.objectContaining({ organizationId, tokenEventId: "event-1" })
+  expect(result.trendlines?.totalEstimatedCost).toEqual(
+    new Array(14).fill(null)
   );
+  expect(result.artifacts[0].totalEstimatedCost).toBeUndefined();
 });
 
 it("applies exact scope IDs with organization and subtype authority, preserving explicit empty cohorts", async () => {
@@ -481,4 +558,64 @@ it("applies exact scope IDs with organization and subtype authority, preserving 
   expect(empty.trendlines?.medianEstimatedCost).toEqual(
     new Array(14).fill(null)
   );
+});
+
+describe("ISS-12712 AC-6 eligibility for writing cost", () => {
+  function linkWithEvidence(evidence: AttributionRelationshipKind) {
+    return [
+      {
+        sessionId: sessionA,
+        docId: docA,
+        organizationId,
+        sourceOrg: organizationId,
+        targetOrg: organizationId,
+        evidence,
+      },
+    ];
+  }
+
+  async function prdScopeTotal(): Promise<number | undefined> {
+    const result = await readScopedDocumentCosts(organizationId, {
+      artifactIds: [],
+      scope: { types: [DocumentType.Prd], artifactIds: [docA] },
+      startDate,
+      endDate,
+    });
+    return result.totalEstimatedCost;
+  }
+
+  it("excludes a session whose only evidence is a comment or review", async () => {
+    state.links = linkWithEvidence(AttributionRelationshipKind.CommentReview);
+
+    expect(await prdScopeTotal()).toBeUndefined();
+  });
+
+  it("includes a session that created the document", async () => {
+    state.links = linkWithEvidence(AttributionRelationshipKind.Creation);
+
+    expect(await prdScopeTotal()).toBe(5);
+  });
+});
+
+describe("ISS-12712 AC-9 the Issues cards do not depend on the policy flag", () => {
+  it("renders the same cards with the flag off as with it on", async () => {
+    state.docs[0].subtype = DocumentType.Feature;
+    const read = () =>
+      readScopedDocumentCosts(organizationId, {
+        artifactIds: [],
+        scope: { types: [DocumentType.Feature], artifactIds: [docA] },
+        startDate,
+        endDate,
+      });
+    vi.mocked(isAttributionEvidenceEnabledForOrganization).mockResolvedValue(
+      true
+    );
+    const on = await read();
+
+    vi.mocked(isAttributionEvidenceEnabledForOrganization).mockResolvedValue(
+      false
+    );
+
+    expect(await read()).toEqual(on);
+  });
 });

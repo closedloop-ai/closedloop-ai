@@ -1,12 +1,11 @@
-import { HarnessType } from "@repo/api/src/types/compute-target";
 import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { GET as healthCheckGET } from "@/app/compute-targets/[id]/health-check/route";
 import { DELETE } from "@/app/compute-targets/[id]/route";
 import { POST as registerPOST } from "@/app/compute-targets/register/route";
 import { GET } from "@/app/compute-targets/route";
 import { computeTargetsService } from "@/app/compute-targets/service";
 import type { AuthContext } from "@/lib/auth/with-auth";
+import { buildDesktopServerCapabilities } from "@/lib/desktop-server-capabilities";
 import {
   createMockRequest,
   createMockRouteContext,
@@ -31,9 +30,7 @@ vi.mock("@/app/compute-targets/service", async (importOriginal) => {
       register: vi.fn(),
       listByOwner: vi.fn(),
       listAvailableForOrg: vi.fn(),
-      heartbeat: vi.fn(),
       deleteOwned: vi.fn(),
-      getLatestHealthCheckForTarget: vi.fn(),
       markStaleTargetsOffline: vi.fn(),
     },
   };
@@ -50,7 +47,6 @@ const mockTarget = {
   lastSeenAt: new Date(),
   isOnline: true,
   isSharedWithOrg: false,
-  selectedHarness: HarnessType.Claude,
   createdAt: new Date(),
   updatedAt: new Date(),
 };
@@ -90,8 +86,7 @@ describe("GET /compute-targets", () => {
     });
     expect(computeTargetsService.listAvailableForOrg).toHaveBeenCalledWith(
       "org-1",
-      "user-1",
-      "clerk-user-1"
+      "user-1"
     );
   });
 });
@@ -122,6 +117,7 @@ describe("POST /compute-targets/register", () => {
       id: "target-1",
       machineName: "Daveth-MBP",
       isOnline: true,
+      serverCapabilities: buildDesktopServerCapabilities(),
     });
   });
 
@@ -156,46 +152,5 @@ describe("DELETE /compute-targets/:id", () => {
     const json = await response.json();
     expect(json.success).toBe(true);
     expect(json.data).toEqual({ deleted: true });
-  });
-});
-
-describe("GET /compute-targets/:id/health-check", () => {
-  it("returns the latest persisted health-check snapshot", async () => {
-    const snapshot = {
-      id: "snapshot-1",
-      organizationId: "org-1",
-      computeTargetId: "target-1",
-      checkedAt: new Date("2026-05-08T15:00:00.000Z"),
-      expectedMcpUrl: "https://mcp.example.com",
-      latestVersion: "1.2.3",
-      pluginAutoUpdateEnabled: true,
-      result: {
-        checks: [{ id: "git", label: "Git", required: true, passed: true }],
-        allRequiredPassed: true,
-      },
-      allRequiredPassed: true,
-      requiredFailureIds: [],
-      schemaVersion: 1,
-      createdAt: new Date("2026-05-08T15:00:00.000Z"),
-      updatedAt: new Date("2026-05-08T15:00:00.000Z"),
-    };
-    vi.mocked(
-      computeTargetsService.getLatestHealthCheckForTarget
-    ).mockResolvedValue(snapshot);
-
-    const response = await healthCheckGET(
-      createMockRequest({
-        url: "http://localhost:3002/compute-targets/target-1/health-check",
-      }),
-      createMockRouteContext({ id: "target-1" })
-    );
-
-    expect(response.status).toBe(200);
-    const json = await response.json();
-    expect(json.success).toBe(true);
-    expect(json.data.id).toBe("snapshot-1");
-    expect(
-      computeTargetsService.getLatestHealthCheckForTarget
-    ).toHaveBeenCalledWith("org-1", "user-1", "target-1");
   });
 });

@@ -10,17 +10,6 @@ import {
   genericArtifactSortValue,
 } from "../artifact-list-custom-cells";
 
-/**
- * ISS-6384 — the render-vs-comparator disagreement the ticket named as a real
- * ordering bug, not a nit.
- *
- * `genericArtifactSortValue` used to return `Number(value.replace(/\D/g, ""))`
- * for the version column, which reads `v1.10` as 110 and `v1.9` as 19. The same
- * function also feeds the GROUP label, so a row displaying `v1.10` grouped under
- * "110". Both are fixed by one decision: the sort value IS the version as
- * rendered, and `compareMonoIds` supplies the ordering that matches it.
- */
-
 const VERSIONS = ["v1.9", "v2.0", "v1.10", "v1.2"] as const;
 
 function artifactWithVersion(currentVersion: string): GenericArtifact {
@@ -50,8 +39,6 @@ describe("generic-artifact version ordering (ISS-6384)", () => {
   });
 
   it("sorts on the value the cell actually renders", () => {
-    // The old sort value for `v1.10` was the number 110 — nothing a reader
-    // could reconcile with the cell, and the string the group header printed.
     expect(sortValue("v1.10")).toBe("v1.10");
   });
 
@@ -80,7 +67,7 @@ describe("generic-artifact status ordering", () => {
     ).toBeLessThan(0);
   });
 
-  it("uses canonical raw order as the tiebreak beneath a shared root", () => {
+  it("orders a shared root by its visible detail label (ISS-13971)", () => {
     const triage = {
       kind: ArtifactKind.Issue,
       status: ArtifactStatus.Triage,
@@ -90,8 +77,8 @@ describe("generic-artifact status ordering", () => {
       status: ArtifactStatus.Todo,
     } as GenericArtifact;
 
-    expect(compareGenericArtifactStatus(triage, todo, "asc")).toBeLessThan(0);
-    expect(compareGenericArtifactStatus(triage, todo, "desc")).toBeGreaterThan(
+    expect(compareGenericArtifactStatus(todo, triage, "asc")).toBeLessThan(0);
+    expect(compareGenericArtifactStatus(todo, triage, "desc")).toBeGreaterThan(
       0
     );
   });

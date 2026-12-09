@@ -1,4 +1,3 @@
-import { useDocumentsGroupLink } from "@repo/app/documents/hooks/use-documents-group-link";
 import { useArtifactHierarchyExpansion } from "@repo/app/shared/hooks/use-artifact-hierarchy-expansion";
 import { HIERARCHY_EXPANDED_PARAM } from "@repo/app/shared/lib/hierarchy-expanded-param";
 import { NavigationProvider } from "@repo/navigation/provider";
@@ -6,6 +5,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createLaggingNavigation } from "../../test-fixtures/lagging-navigation";
+import { useLinkedGroupParamWriter } from "../../test-fixtures/linked-group-param-writer";
 
 const PATH = "/teams/team-1/projects/project-1";
 const FILTER_QUERY = "owners=ada&statuses=todo";
@@ -20,10 +20,7 @@ function mountWriters(initialQuery: string) {
   const rendered = renderHook(
     () => ({
       expansion: useArtifactHierarchyExpansion("test:expansion", true),
-      group: useDocumentsGroupLink({
-        expansionStorageKey: "test:group",
-        groupByStorageKey: "test:group-by",
-      }),
+      group: useLinkedGroupParamWriter(),
     }),
     { wrapper }
   );

@@ -5,7 +5,6 @@ import {
 } from "@repo/api/src/types/artifact";
 import { withDb } from "@repo/database";
 
-/** One project issue row, for real-database hierarchy suites. */
 export function createDbIssue(input: {
   organizationId: string;
   projectId: string;
@@ -29,7 +28,6 @@ export function createDbIssue(input: {
   );
 }
 
-/** One PRODUCES link making `targetId` a child of `sourceId`. */
 export function createDbProducesLink(
   organizationId: string,
   sourceId: string,

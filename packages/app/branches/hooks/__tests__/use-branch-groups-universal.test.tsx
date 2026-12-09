@@ -1,7 +1,8 @@
+import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import { ARTIFACT_STATUS_UNKNOWN_LABEL } from "@repo/api/src/types/artifact-status-display";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { BranchListFilterFacet } from "@repo/api/src/types/branch-list-contract";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { makeBranchRow } from "@repo/app/branches/data-source/__tests__/branch-row-test-fixture";
 import { useBranchGroups } from "@repo/app/branches/hooks/use-branch-groups";
 import { adaptBranchRow } from "@repo/app/branches/lib/branch-row-adapter";

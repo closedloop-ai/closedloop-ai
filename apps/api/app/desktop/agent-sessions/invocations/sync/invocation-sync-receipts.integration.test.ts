@@ -65,10 +65,6 @@ const harness = createReceiptRouteHarness();
 const INVOCATIONS_ROUTE = "/desktop/agent-sessions/invocations/sync";
 const SESSION_ID = "iss12552-invocation-session";
 
-/**
- * ISS-12552: an API-key invocation part records one Desktop
- * sync receipt in the part's own ingest transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 invocation sync receipts",
   () => {
@@ -93,8 +89,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
       const body = await response.json();
 
-      // The lane's contract answers an ingest that threw with a refused ack,
-      // not a 500, so the desktop retries the part.
       expect(response.status).toBe(200);
       expect(body.data).toMatchObject({
         accepted: false,

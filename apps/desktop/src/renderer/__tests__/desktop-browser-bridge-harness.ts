@@ -21,19 +21,10 @@ export const subscriptionManifest = {
   kind: "object",
 } as const;
 
-/** Comfortably past the bridge cap, so either side refuses before the emit. */
 export const OVER_LIMIT_PAYLOAD_LENGTH = 3 * 1024 * 1024;
 
 const PENDING = Symbol("pending");
 
-/**
- * A stand-in for the trusted preload surface. The method names are spelled out
- * here as wire literals rather than read from the bridge's own allowlist, so a
- * path ADDED to that allowlist fails these tests: the stub stops satisfying
- * `selectReadOnlyDesktopApi` and it throws. A path DROPPED from the allowlist
- * is not caught here; the client-side manifests below are hand-written, not
- * derived from it, so a dropped path just stops being selected.
- */
 export function createHostApiStub(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -47,18 +38,12 @@ export function createHostApiStub(
       "detail",
       "eventsPage",
       "list",
+      "listGroups",
+      "listPage",
       "pageData",
       "usage",
     ]),
-    branchesApi: group([
-      "analytics",
-      "cohortAnalytics",
-      "detail",
-      "list",
-      "pageData",
-      "trace",
-      "usage",
-    ]),
+    branchesApi: group(["analytics", "detail", "list", "trace", "usage"]),
     cloudApiFetch: method(),
     db: group([
       "getAgentHierarchy",
@@ -100,7 +85,6 @@ export function createHostApiStub(
   };
 }
 
-/** The projection's cloud read relay over a host carrying this fetch. */
 export function cloudRelayFor(
   cloudApiFetch: (...args: unknown[]) => unknown
 ): (request: unknown) => Promise<unknown> {
@@ -108,7 +92,6 @@ export function cloudRelayFor(
     .cloudApiFetch as (request: unknown) => Promise<unknown>;
 }
 
-/** Put a launch token on the URL the way the launcher opens the document. */
 export function issueLaunchToken(token: string): void {
   globalThis.history.replaceState(
     null,
@@ -117,7 +100,6 @@ export function issueLaunchToken(token: string): void {
   );
 }
 
-/** A fresh document on a bridge-enabled build, opened with this launch token. */
 export function resetBridgeDocument(token: string): void {
   openedSockets.length = 0;
   vi.stubEnv("VITE_DESKTOP_BROWSER_BRIDGE_ENABLED", "1");
@@ -147,7 +129,6 @@ export async function connectFakeClient(
   return (await connecting) as Record<string, unknown>;
 }
 
-/** A client mounted on `readManifest`, with its one read and its socket. */
 export async function connectReadClient(): Promise<{
   read: (...args: unknown[]) => Promise<unknown>;
   socket: FakeBridgeSocket;
@@ -159,7 +140,6 @@ export async function connectReadClient(): Promise<{
   };
 }
 
-/** A client mounted on `subscriptionManifest`, with its one subscription. */
 export async function connectSubscribingClient(): Promise<{
   socket: FakeBridgeSocket;
   subscribe: (listener: (...args: unknown[]) => void) => () => void;
@@ -173,10 +153,6 @@ export async function connectSubscribingClient(): Promise<{
   };
 }
 
-/**
- * Whether the promise has settled yet. Races the RAW promise: a `.catch`
- * derivative would read as pending even after a rejection.
- */
 export async function isStillPending(
   promise: Promise<unknown>
 ): Promise<boolean> {

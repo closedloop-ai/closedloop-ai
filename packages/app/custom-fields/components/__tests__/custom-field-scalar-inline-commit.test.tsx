@@ -17,42 +17,41 @@ import {
   TextFieldEditor,
 } from "../custom-field-scalar-value-editors";
 
-/**
- * ISS-12302 / PLN-2173 M2: `inlineCommit` gives the Issue page's typed editors
- * the Details tab's save behavior; without it they behave as before.
- */
-
-const mutate = vi.fn();
 const mutateAsync = vi.fn<(variables: unknown) => Promise<unknown>>();
 let pendingWrites: ReturnType<typeof deferred>[] = [];
 
 vi.mock("@repo/app/custom-fields/hooks/use-custom-fields", () => ({
-  useUpdateCustomFieldValue: () => ({ mutate, mutateAsync }),
+  useUpdateCustomFieldValue: () => ({ mutateAsync }),
 }));
 
-vi.mock("@repo/design-system/components/ui/date-picker-popover", () => ({
-  DatePickerPopover: ({
-    onSelect,
-    value,
-  }: {
-    onSelect: (date: Date | null) => void;
-    value: Date | null;
-  }) => (
-    <>
-      <button
-        data-testid="date-picker"
-        data-value={value?.toISOString() ?? ""}
-        onClick={() => onSelect(new Date("2026-03-15T00:00:00.000Z"))}
-        type="button"
-      >
-        pick
-      </button>
-      <button onClick={() => onSelect(null)} type="button">
-        clear
-      </button>
-    </>
-  ),
-}));
+vi.mock("@repo/design-system/components/ui/date-picker-popover", async () => {
+  const { formatDateForInput } = await import(
+    "@repo/app/shared/lib/date-utils"
+  );
+  return {
+    DatePickerPopover: ({
+      onSelect,
+      value,
+    }: {
+      onSelect: (date: Date | null) => void;
+      value: Date | null;
+    }) => (
+      <>
+        <button
+          data-testid="date-picker"
+          data-value={value ? formatDateForInput(value) : ""}
+          onClick={() => onSelect(new Date(2026, 2, 15))}
+          type="button"
+        >
+          pick
+        </button>
+        <button onClick={() => onSelect(null)} type="button">
+          clear
+        </button>
+      </>
+    ),
+  };
+});
 
 const ENTITY = {
   entityId: "session-1",
@@ -67,7 +66,7 @@ const DATE = makeField("date", CustomFieldType.Date);
 type TypedCase = {
   invalid?: string;
   name: string;
-  render: (inlineCommit?: boolean) => void;
+  render: () => void;
   restored?: string;
   saved: string;
   typed: string;
@@ -77,13 +76,12 @@ type TypedCase = {
 const TYPED_CASES: TypedCase[] = [
   {
     name: "TextFieldEditor",
-    render: (inlineCommit) =>
+    render: () =>
       render(
         <TextFieldEditor
           {...ENTITY}
           fieldId={TEXT.id}
           fieldName="Risk"
-          inlineCommit={inlineCommit}
           value={makeValue(TEXT, { textValue: "low" })}
         />
       ),
@@ -94,7 +92,7 @@ const TYPED_CASES: TypedCase[] = [
   {
     invalid: "12abc",
     name: "NumberFieldEditor",
-    render: (inlineCommit) =>
+    render: () =>
       render(
         <NumberFieldEditor
           {...ENTITY}
@@ -102,7 +100,6 @@ const TYPED_CASES: TypedCase[] = [
           customLabelPosition={null}
           fieldId={NUMBER.id}
           fieldName="Risk"
-          inlineCommit={inlineCommit}
           numberFormat={null}
           precision={null}
           value={makeValue(NUMBER, { numberValue: 5 })}
@@ -116,13 +113,12 @@ const TYPED_CASES: TypedCase[] = [
   {
     invalid: "junk",
     name: "DurationFieldEditor",
-    render: (inlineCommit) =>
+    render: () =>
       render(
         <DurationFieldEditor
           {...ENTITY}
           fieldId={DURATION.id}
           fieldName="Risk"
-          inlineCommit={inlineCommit}
           value={makeValue(DURATION, { numberValue: 3_600_000 })}
         />
       ),
@@ -141,7 +137,6 @@ function input() {
   return screen.getByRole("textbox", { name: "Risk" });
 }
 
-/** A real focus, so the editors' own `blur()` reaches `onBlur` in jsdom. */
 function focusInput() {
   act(() => input().focus());
 }
@@ -167,7 +162,6 @@ async function settleLastWrite(outcome: "confirm" | "refuse") {
 }
 
 beforeEach(() => {
-  mutate.mockReset();
   mutateAsync.mockReset();
   pendingWrites = [];
   mutateAsync.mockImplementation(() => {
@@ -177,9 +171,9 @@ beforeEach(() => {
   });
 });
 
-describe.each(TYPED_CASES)("$name with inlineCommit", (typedCase) => {
+describe.each(TYPED_CASES)("$name", (typedCase) => {
   it("saves on blur", () => {
-    typedCase.render(true);
+    typedCase.render();
     typeInto(typedCase.typed);
     fireEvent.blur(input());
 
@@ -188,11 +182,10 @@ describe.each(TYPED_CASES)("$name with inlineCommit", (typedCase) => {
       fieldId: expect.any(String),
       value: typedCase.written,
     });
-    expect(mutate).not.toHaveBeenCalled();
   });
 
   it("saves on Enter exactly as blur does, once", () => {
-    typedCase.render(true);
+    typedCase.render();
     typeInto(typedCase.typed);
     fireEvent.keyDown(input(), { key: "Enter" });
 
@@ -208,7 +201,7 @@ describe.each(TYPED_CASES)("$name with inlineCommit", (typedCase) => {
   });
 
   it("restores the last saved value on Escape, and the blur after writes nothing", () => {
-    typedCase.render(true);
+    typedCase.render();
     typeInto(typedCase.typed);
     fireEvent.keyDown(input(), { key: "Escape" });
 
@@ -216,22 +209,20 @@ describe.each(TYPED_CASES)("$name with inlineCommit", (typedCase) => {
 
     focusInput();
 
-    expect(mutate).not.toHaveBeenCalled();
     expect(mutateAsync).not.toHaveBeenCalled();
     expect(input()).toHaveValue(typedCase.saved);
   });
 
   it("writes nothing on a blur with no typing", () => {
-    typedCase.render(true);
+    typedCase.render();
     focusInput();
     act(() => input().blur());
 
-    expect(mutate).not.toHaveBeenCalled();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
   it("puts the last saved value back when the write is refused", async () => {
-    typedCase.render(true);
+    typedCase.render();
     typeInto(typedCase.typed);
     act(() => input().blur());
     await settleLastWrite("refuse");
@@ -241,12 +232,10 @@ describe.each(TYPED_CASES)("$name with inlineCommit", (typedCase) => {
   });
 
   it("puts back the last confirmed save, not the first value, when a later write is refused", async () => {
-    typedCase.render(true);
+    typedCase.render();
     typeInto(typedCase.typed);
     act(() => input().blur());
     await settleLastWrite("confirm");
-    // Not `saved`: the NUMBER and DURATION editors show the read's value again
-    // on blur, so retyping it is no change and writes nothing.
     typeInto("");
     act(() => input().blur());
 
@@ -259,7 +248,7 @@ describe.each(TYPED_CASES)("$name with inlineCommit", (typedCase) => {
   });
 
   it("sends null when the field is emptied", () => {
-    typedCase.render(true);
+    typedCase.render();
     typeInto("");
     fireEvent.blur(input());
 
@@ -267,45 +256,24 @@ describe.each(TYPED_CASES)("$name with inlineCommit", (typedCase) => {
   });
 });
 
-describe.each(TYPED_CASES)("$name without inlineCommit", (typedCase) => {
-  it("keeps writing on an untouched blur, with no settle callbacks", () => {
+describe.each(VALIDATION_CASES)("$name validation", (typedCase) => {
+  it("lets Escape leave an invalid field without writing", () => {
     typedCase.render();
-    focusInput();
-    fireEvent.keyDown(input(), { key: "Enter" });
-
-    expect(mutate).not.toHaveBeenCalled();
-    expect(input()).toHaveFocus();
-
+    typeInto(typedCase.invalid);
     act(() => input().blur());
+    expect(screen.getByRole("alert")).toBeVisible();
+    act(() => input().focus());
 
-    expect(mutate).toHaveBeenCalledTimes(1);
-    expect(mutate.mock.lastCall).toHaveLength(1);
+    fireEvent.keyDown(input(), { key: "Escape" });
+
+    expect(input()).not.toHaveFocus();
+    expect(input()).toHaveValue(typedCase.restored ?? typedCase.saved);
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 });
 
-describe.each(VALIDATION_CASES)(
-  "$name validation without inlineCommit",
-  (typedCase) => {
-    it("lets Escape leave an invalid field without writing", () => {
-      typedCase.render();
-      typeInto(typedCase.invalid);
-      act(() => input().blur());
-      expect(screen.getByRole("alert")).toBeVisible();
-      act(() => input().focus());
-
-      fireEvent.keyDown(input(), { key: "Escape" });
-
-      expect(input()).not.toHaveFocus();
-      expect(input()).toHaveValue(typedCase.restored ?? typedCase.saved);
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(mutate).not.toHaveBeenCalled();
-      expect(mutateAsync).not.toHaveBeenCalled();
-    });
-  }
-);
-
-describe("DateFieldEditor with inlineCommit", () => {
+describe("DateFieldEditor", () => {
   const saved = "2026-01-02T00:00:00.000Z";
   const renderDate = () =>
     render(
@@ -313,7 +281,6 @@ describe("DateFieldEditor with inlineCommit", () => {
         {...ENTITY}
         fieldId={DATE.id}
         initialValue={new Date(saved)}
-        inlineCommit
       />
     );
 
@@ -327,14 +294,14 @@ describe("DateFieldEditor with inlineCommit", () => {
     });
     expect(screen.getByTestId("date-picker")).toHaveAttribute(
       "data-value",
-      "2026-03-15T00:00:00.000Z"
+      "2026-03-15"
     );
 
     await settleLastWrite("refuse");
 
     expect(screen.getByTestId("date-picker")).toHaveAttribute(
       "data-value",
-      saved
+      "2026-01-02"
     );
   });
 

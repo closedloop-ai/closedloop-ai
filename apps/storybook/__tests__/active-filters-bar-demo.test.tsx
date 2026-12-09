@@ -1,14 +1,3 @@
-/**
- * Behavior tests for the Active Filters Bar demo's filter controller.
- *
- * The story sweep already mounts these stories, so the render paths are
- * covered; what it never exercises is the controller's `clearCategoryFilter`
- * dispatch, which is only reachable by removing a chip. Each case below removes
- * exactly one category and asserts BOTH that its chip is gone and that a
- * sibling chip survived — a `default: return prev` fallthrough for the removed
- * category fails the first assertion, and a switch case that clears the wrong
- * slice fails the second.
- */
 import {
   TableDateFilterField,
   TableDatePreset,
@@ -51,10 +40,6 @@ const CLEAR_ALL_PATTERN = /clear all/i;
 const ADD_FILTER_LABEL = "Add filter";
 const SURFACE_CHIP_LABEL = "Last 90 days";
 
-/**
- * Every chip the `Default` story starts with, in `buildActiveChips` order.
- * Removing any one must leave the other six untouched.
- */
 const DEFAULT_CHIPS = [
   HIDE_COMPLETED_CHIP,
   FAVORITES_CHIP,
@@ -126,14 +111,6 @@ describe("ActiveFiltersBarDemo", () => {
     }
   });
 
-  /**
-   * Pins current behavior, which looks odd: `showFilterControls` defaults to
-   * `true`, so an empty bar still renders "Clear all" with nothing to clear —
-   * the very thing the prop's docstring in `active-filters-bar.tsx` says it
-   * exists to prevent. Suppression happens only when a caller opts out, which
-   * the `SurfaceChipOnly` case below covers. Flagged, not "fixed": a coverage
-   * change never alters behavior.
-   */
   it("still renders Clear all when no filter is active", async () => {
     await Empty.run();
     const screen = within(document.body);
@@ -171,12 +148,6 @@ describe("ActiveFiltersBarDemo", () => {
   });
 });
 
-/**
- * Adding a filter goes through the same `FilterMenuContent` the popover uses,
- * but here the observable is the chip row rather than a badge count. Each case
- * toggles a value on and back off so both halves of the controller's
- * "already selected?" ternary are pinned.
- */
 describe("ActiveFiltersBarDemo add-filter menu", () => {
   it.each([
     ["Assignee", "Jordan Lee", "Assignee: 1"],

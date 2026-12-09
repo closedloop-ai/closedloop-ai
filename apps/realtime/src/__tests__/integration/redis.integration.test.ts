@@ -128,7 +128,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** Resolves once the client has emitted `end`, so no lifecycle log outlives the file. */
 async function closeRedis(redis: Redis): Promise<void> {
   const ended = once(redis, "end");
   redis.disconnect();
@@ -302,7 +301,6 @@ describe.skipIf(!integrationRedisUrl)("with a real Redis", () => {
 
   it("keeps /ready non-200 until Redis is connected", async () => {
     const instance = await startInstance(redisUrl, DEFAULT_CAPS);
-    // connectRedis connects in the background; nothing has answered yet.
     expect((await fetch(instance.url + HealthPath.Ready)).status).toBe(503);
     expect((await fetch(instance.url + HealthPath.Health)).status).toBe(200);
 
@@ -321,7 +319,6 @@ describe.skipIf(!integrationRedisUrl)("with a real Redis", () => {
       expect(first.readiness.isReady()).toBe(true);
       expect(second.readiness.isReady()).toBe(true);
     });
-    // Each has seen the other's heartbeat.
     await first.counter.heartbeat();
     await second.counter.heartbeat();
     const sub = `user_${randomUUID()}`;
@@ -335,7 +332,6 @@ describe.skipIf(!integrationRedisUrl)("with a real Redis", () => {
       code: RealtimeErrorCode.RateLimited,
     });
 
-    // A disconnect on one instance frees a slot for the other.
     onSecond.disconnect();
     await vi.waitFor(async () => {
       const retry = openClient(first.url, validAuth(token));

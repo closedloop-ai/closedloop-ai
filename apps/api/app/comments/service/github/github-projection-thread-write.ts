@@ -8,7 +8,7 @@ import {
   type GitHubFetchProvenance,
   gitHubFetchProvenanceData,
 } from "@/lib/github-fetch-provenance";
-import { commentThreadMetadataObject } from "../liveblocks-thread-read";
+import { commentThreadMetadataObject } from "../comment-thread-metadata";
 import { clearResolutionAttribution } from "../thread-resolution";
 import type {
   GitHubProjectionDb,
@@ -22,22 +22,10 @@ import {
 
 export type FoundOrCreatedGitHubThread = {
   id: string;
-  /** Set when this call created the thread: the revision its row was written at. */
   createdRevision: number | null;
-  /** The thread's projection was soft-deleted and this write brings it back. */
   revived: boolean;
 };
 
-/**
- * The thread a GitHub projection write lands on: the one active projection with
- * this identity, else a soft-deleted one, which the write brings back, else a
- * new thread. A thread's projection is deleted when its last comment is, and
- * the write carries a comment the ordering rules accepted, so the thread is
- * live again: GitHub keeps a reply whose root was deleted.
- *
- * A unique violation is not caught: it aborts the transaction, which the
- * caller runs again ({@link withGitHubCommentWriteRetry}).
- */
 export async function findOrCreateGitHubThread(
   tx: GitHubProjectionDb,
   input: UpsertGitHubThreadInput
@@ -114,12 +102,6 @@ export async function findOrCreateGitHubThread(
   };
 }
 
-/**
- * The thread's external id follows the review-thread id once one is stored:
- * a write that does not know it (a review-comment webhook) keeps that identity
- * rather than writing the root form back, so the webhook and reconcile paths
- * agree on one external id.
- */
 async function updateGitHubThread(
   tx: GitHubProjectionDb,
   stored: { threadId: string; reviewThreadId: string | null },
@@ -138,7 +120,6 @@ async function updateGitHubThread(
   };
   if (input.resolutionStatus != null) {
     if (input.resolutionReadAt) {
-      // Before the update below moves `updatedAt` past the read.
       await writeListedThreadStatus(
         tx,
         threadId,
@@ -172,14 +153,6 @@ export async function upsertGitHubThreadProjection(
   });
 }
 
-/**
- * Build projection writes without letting unknown provider state regress an
- * existing thread: an update keeps the stored legacy state and review-thread id
- * when the input does not know them (a review-comment webhook carries neither).
- * Creates still default unknown state to PENDING so new projections have a
- * concrete local lifecycle state. An update clears a soft-deleted projection
- * only on a revival.
- */
 function gitHubThreadProjectionData(
   input: UpsertGitHubThreadInput,
   mode: "create" | "update"
@@ -287,12 +260,6 @@ function threadErrorDetails(
   };
 }
 
-/**
- * A listed resolution, written only while the thread is unchanged since the
- * list was read: the predicate is re-checked under the row lock, so a resolve
- * or unresolve webhook that commits first wins. Reopening clears the
- * resolution fields as `unresolveThreadByExternalId` does.
- */
 async function writeListedThreadStatus(
   tx: GitHubProjectionDb,
   threadId: string,
@@ -309,7 +276,6 @@ async function writeListedThreadStatus(
   if (!(reopened && count > 0)) {
     return;
   }
-  // The update above holds the row lock, so this read-modify-write is safe.
   const thread = await tx.commentThread.findUniqueOrThrow({
     where: { id: threadId },
     select: { metadata: true },

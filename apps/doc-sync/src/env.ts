@@ -3,6 +3,10 @@ import {
   internalOidcConfigFromEnv,
 } from "@repo/http-service/internal-oidc";
 import {
+  type InternalStsConfig,
+  internalStsConfigFromEnv,
+} from "@repo/http-service/internal-sts";
+import {
   blankAsUndefined,
   type EnvSource,
   EnvValidationError,
@@ -14,10 +18,10 @@ import {
 import type { RealtimeTokenPublicKeys } from "@repo/realtime-contract/token";
 import { parseRealtimeTokenPublicKeys } from "@repo/realtime-contract/token-public-keys";
 import { z } from "zod";
+import { type DocSyncSpikeConfig, spikeEnvSchema } from "./spike/spike-env";
 
 export const DEFAULT_DOC_SYNC_PORT = 3050;
 
-/** Below the task's `stopTimeout`, which ISS-12512 sets to at least 30 s. */
 export const DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS = 20_000;
 
 export const DEFAULT_DOC_SYNC_PG_PORT = 5432;
@@ -27,10 +31,8 @@ export const MAX_DOC_SYNC_PG_POOL_MAX = 50;
 export const DOC_SYNC_ENV_INVALID_EVENT = "doc_sync.env_invalid";
 
 export const MAX_TCP_PORT = 65_535;
-/** Node's timer ceiling; a longer delay fires after 1 ms. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
-/** `DOC_SYNC_PG_AUTH`: a password locally, RDS IAM tokens on ECS (AGENTS.md -> Credentials). */
 export const DocSyncPgAuth = {
   Password: "password",
   Iam: "iam",
@@ -49,35 +51,20 @@ export type DocSyncPgConfig = {
 );
 
 export type DocSyncEnv = {
-  /** One port for the WebSocket and `/health`. */
   port: number;
   shutdownDeadlineMs: number;
   pg: DocSyncPgConfig;
-  /** RS256 keys by `kid` for the API's document tokens (PLN-2099 E4). */
   tokenPublicKeys: RealtimeTokenPublicKeys;
-  /** Exact browser origins; an upgrade with no `Origin` is always allowed. */
   allowedOrigins: readonly string[];
-  /**
-   * ISS-12506: the claims the API's Vercel OIDC bearer on `/internal/*` must
-   * carry, the only credential it accepts. Every DOC_SYNC_INTERNAL_OIDC_* key
-   * is required.
-   */
   internalOidc: InternalOidcConfig;
-  /**
-   * PLN-2200 T-7.6: where change callbacks go, signed with the task role in
-   * `region`. Absent while `DOC_SYNC_CALLBACK_URL` is unset: callbacks are off.
-   */
+  internalSts?: InternalStsConfig;
+  internalLocalKeys?: RealtimeTokenPublicKeys;
   callbacks?: DocSyncCallbackConfig;
+  spike: DocSyncSpikeConfig;
 };
 
 export type DocSyncCallbackConfig = { url: string; region: string };
 
-/**
- * A blank value is read as unset, the convention every env schema in this
- * repo follows. Issues name the key and never echo the value. Storage is not
- * optional: every `DOC_SYNC_PG_*` key the auth mode needs is required, and
- * each missing one is its own issue.
- */
 export function parseDocSyncEnv(source: EnvSource): DocSyncEnv {
   const schema =
     blankAsUndefined(source.DOC_SYNC_PG_AUTH) === DocSyncPgAuth.Iam
@@ -85,25 +72,46 @@ export function parseDocSyncEnv(source: EnvSource): DocSyncEnv {
       : passwordEnvSchema;
   const parsed = schema.safeParse(source);
   const internalOidc = internalOidcEnvSchema.safeParse(source);
+  const internalSts = internalStsEnvSchema.safeParse(source);
+  const internalLocalKeys = internalLocalKeysEnvSchema.safeParse(source);
   const callbacks = callbacksEnvSchema.safeParse(source);
-  if (!(parsed.success && internalOidc.success && callbacks.success)) {
+  const spike = spikeEnvSchema.safeParse(source);
+  if (
+    !(
+      parsed.success &&
+      internalOidc.success &&
+      internalSts.success &&
+      internalLocalKeys.success &&
+      callbacks.success &&
+      spike.success
+    )
+  ) {
     throw new EnvValidationError(
       "doc-sync",
       envIssuesFrom([
         ...(parsed.error?.issues ?? []),
         ...(internalOidc.error?.issues ?? []),
+        ...(internalSts.error?.issues ?? []),
+        ...(internalLocalKeys.error?.issues ?? []),
         ...(callbacks.error?.issues ?? []),
+        ...(spike.error?.issues ?? []),
       ])
     );
   }
   return {
     ...parsed.data,
     internalOidc: internalOidc.data,
+    ...(internalSts.data === undefined
+      ? {}
+      : { internalSts: internalSts.data }),
+    ...(internalLocalKeys.data === undefined
+      ? {}
+      : { internalLocalKeys: internalLocalKeys.data }),
     ...(callbacks.data === undefined ? {} : { callbacks: callbacks.data }),
+    spike: spike.data,
   };
 }
 
-/** Boot entry: an invalid value logs a structured fatal and exits 1. */
 export function loadDocSyncEnvOrExit(
   source: EnvSource,
   deps?: FatalExitDeps
@@ -182,7 +190,6 @@ function sharedConfig(env: SharedEnv) {
   };
 }
 
-/** Also the schema for an unset `DOC_SYNC_PG_AUTH`, so its issues name every key password auth needs. */
 const passwordEnvSchema = z
   .object({
     ...sharedShape,
@@ -215,11 +222,13 @@ const iamEnvSchema = z
     };
   });
 
-type ServiceEnv = Omit<DocSyncEnv, "internalOidc">;
+type ServiceEnv = Omit<
+  DocSyncEnv,
+  "internalOidc" | "internalSts" | "internalLocalKeys" | "spike"
+>;
 
 const optionalString = z.preprocess(blankAsUndefined, z.string().optional());
 
-/** Parsed apart from the rest, which only adds its issues. */
 const internalOidcEnvSchema = z
   .object({
     DOC_SYNC_INTERNAL_OIDC_ISSUER: optionalString,
@@ -244,9 +253,28 @@ const internalOidcEnvSchema = z
     return z.NEVER;
   });
 
+const internalStsEnvSchema = z
+  .object({
+    DOC_SYNC_INTERNAL_STS_ROLE_ARNS: optionalString,
+    AWS_REGION: optionalString,
+  })
+  .transform((env, ctx) => {
+    const config = internalStsConfigFromEnv(env, "DOC_SYNC_INTERNAL_STS");
+    if (config.success) {
+      return config.data;
+    }
+    for (const issue of config.error.issues) {
+      ctx.addIssue({
+        code: "custom",
+        path: issue.path,
+        message: issue.message,
+      });
+    }
+    return z.NEVER;
+  });
+
 const HTTP_PROTOCOL = /^https?$/;
 
-/** Parsed apart from the rest, which only adds its issues. */
 const callbacksEnvSchema = z
   .object({
     DOC_SYNC_CALLBACK_URL: z.preprocess(
@@ -275,7 +303,6 @@ const callbacksEnvSchema = z
     return { url: env.DOC_SYNC_CALLBACK_URL, region: env.AWS_REGION };
   });
 
-/** The parsed keys, or the issue message: a parse error, or the key missing. */
 function tokenPublicKeysOrIssue(
   raw: string | undefined
 ): RealtimeTokenPublicKeys | string {
@@ -290,3 +317,38 @@ function tokenPublicKeysOrIssue(
       : "REALTIME_TOKEN_PUBLIC_KEYS is invalid";
   }
 }
+
+const INTERNAL_LOCAL_PUBLIC_KEYS = "DOC_SYNC_INTERNAL_LOCAL_PUBLIC_KEYS";
+
+const internalLocalKeysEnvSchema = z
+  .object({
+    [INTERNAL_LOCAL_PUBLIC_KEYS]: optionalString,
+    ECS_CONTAINER_METADATA_URI_V4: optionalString,
+  })
+  .transform((env, ctx): RealtimeTokenPublicKeys | undefined => {
+    const raw = env[INTERNAL_LOCAL_PUBLIC_KEYS];
+    if (raw === undefined) {
+      return;
+    }
+    if (env.ECS_CONTAINER_METADATA_URI_V4 !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: [INTERNAL_LOCAL_PUBLIC_KEYS],
+        message: `${INTERNAL_LOCAL_PUBLIC_KEYS} is refused on ECS`,
+      });
+      return z.NEVER;
+    }
+    try {
+      return parseRealtimeTokenPublicKeys(raw, INTERNAL_LOCAL_PUBLIC_KEYS);
+    } catch (error) {
+      ctx.addIssue({
+        code: "custom",
+        path: [INTERNAL_LOCAL_PUBLIC_KEYS],
+        message:
+          error instanceof Error
+            ? error.message
+            : `${INTERNAL_LOCAL_PUBLIC_KEYS} is invalid`,
+      });
+      return z.NEVER;
+    }
+  });

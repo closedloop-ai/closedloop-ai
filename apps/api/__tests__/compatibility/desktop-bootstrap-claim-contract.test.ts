@@ -1,9 +1,3 @@
-/**
- * Compatibility coverage for the PLN-319 v10 claim contract.
- *
- * Verifies the route rejects the obsolete bootstrap-JWT payload while still
- * tolerating safe legacy field variations and null-bound managed keys.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   stubTrustedOriginEnv,
@@ -17,13 +11,6 @@ import { usersService } from "@/app/users/service";
 import { normalizeEd25519SpkiPublicKeyPem } from "@/lib/auth/ed25519-spki-pem";
 import { createMockRequest } from "../utils/auth-helpers";
 
-const mockIsFeatureEnabled = vi.hoisted(() => vi.fn());
-
-vi.mock("@repo/analytics/server", () => ({
-  analytics: {
-    isFeatureEnabled: mockIsFeatureEnabled,
-  },
-}));
 vi.mock("@/app/desktop/onboarding-attempt/service", () => ({
   desktopOnboardingAttemptsService: {
     get: vi.fn(),
@@ -49,7 +36,6 @@ describe("POST /desktop/bootstrap/claim contract compatibility", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     stubTrustedOriginEnv();
-    mockIsFeatureEnabled.mockResolvedValue(true);
     vi.mocked(desktopOnboardingAttemptsService.get).mockResolvedValue({
       attemptId: "attempt-123",
       organizationId: "org-1",
@@ -149,10 +135,6 @@ describe("POST /desktop/bootstrap/claim contract compatibility", () => {
   });
 
   it("does not let a tolerated legacy field shape carry a non-allowlisted origin", async () => {
-    // Legacy-field tolerance is deliberately generous, but it must not extend to
-    // the origin. The body parses and the legacy alias is accepted elsewhere in
-    // this suite, so only the allowlist can reject this claim — and the attempt
-    // is never loaded and no managed key is ever minted.
     const response = await POST(
       createMockRequest({
         method: "POST",

@@ -4,12 +4,29 @@ import {
   BranchLifecyclePhase,
   type BranchLifecyclePhaseSegment,
 } from "@repo/api/src/types/branch";
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { describe, test } from "vitest";
 import type { SyncedAgentSession } from "../src/main/agent-sync/agent-session-sync-contract.js";
 import { toEnrichedBranchSession } from "../src/main/branch/branch-session-projection.js";
 import type { BranchSessionTokenRow } from "../src/main/database/branch-reads.js";
 
 describe("Desktop Branch session projection", () => {
+  test.each([
+    SESSION_STATUS.ACTIVE,
+    SESSION_STATUS.INACTIVE,
+    SESSION_STATUS.ERROR,
+  ])("preserves %s with no end timestamp", (status) => {
+    const result = toEnrichedBranchSession(
+      makeSession({ status, endedAt: null }),
+      true,
+      1,
+      undefined,
+      undefined
+    );
+    assert.equal(result.status, status);
+    assert.equal(result.endedAt, null);
+  });
+
   test("sums token models and omits optional evidence when it was not loaded", () => {
     const result = toEnrichedBranchSession(
       makeSession({
@@ -144,6 +161,32 @@ describe("Desktop Branch session projection", () => {
       },
     ]);
     assert.equal(Object.hasOwn(result, "phaseSegments"), false);
+  });
+});
+
+describe("Desktop Branch session projection — model (ISS-14926)", () => {
+  test("AC-3: projects the synced session's model as primaryModel", () => {
+    const result = toEnrichedBranchSession(
+      makeSession({ model: "claude-opus-5-5" }),
+      true,
+      1,
+      undefined,
+      undefined
+    );
+
+    assert.equal(result.primaryModel, "claude-opus-5-5");
+  });
+
+  test("AC-3: omits primaryModel when the session names no model", () => {
+    const result = toEnrichedBranchSession(
+      makeSession({ model: null }),
+      true,
+      1,
+      undefined,
+      undefined
+    );
+
+    assert.equal(Object.hasOwn(result, "primaryModel"), false);
   });
 });
 

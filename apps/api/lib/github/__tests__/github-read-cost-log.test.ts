@@ -19,7 +19,7 @@ beforeEach(() => {
 
 describe("createGitHubReadCostObserver (PLN-1535 M0)", () => {
   const context = {
-    route: GitHubReadCostRoute.RepositoryPullRequests,
+    route: GitHubReadCostRoute.Backfill,
     organizationId: "org-1",
     repositoryId: "repo-1",
     repositoryFullName: "acme/repo",
@@ -41,7 +41,7 @@ describe("createGitHubReadCostObserver (PLN-1535 M0)", () => {
 
     expect(logInfo).toHaveBeenCalledTimes(1);
     expect(logInfo).toHaveBeenCalledWith(GITHUB_READ_COST_EVENT, {
-      route: GitHubReadCostRoute.RepositoryPullRequests,
+      route: GitHubReadCostRoute.Backfill,
       organizationId: "org-1",
       repositoryId: "repo-1",
       repositoryFullName: "acme/repo",

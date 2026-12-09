@@ -7,16 +7,6 @@ import {
 } from "@/lib/attribution-evidence-policy-feature";
 import { activeInstallationRepositoryWhere } from "./installation-repository-scope";
 
-/**
- * ISS-12552 (PRD-800 "Rollout"): read the repository's organization's
- * attribution answer before the pull_request transaction opens. A linkage
- * action can write an issue-to-branch source link inside that transaction,
- * and the link derives implementation evidence only from an answer its
- * request already holds (`writeBranchSourceLink`). Call it inside
- * `runWithAttributionEvidenceGate`. A repository with no organization reads
- * nothing, so its link derives nothing. A failed read leaves the answer
- * unread, which the link reads as off, so the delivery runs main's path.
- */
 export async function readPullRequestAttributionEvidence(
   repository: { id: number; full_name: string },
   installationId: number
@@ -35,7 +25,6 @@ export async function readPullRequestAttributionEvidence(
   }
 }
 
-/** The log reason for a pull_request delivery whose pre-read failed. */
 export const PULL_REQUEST_ATTRIBUTION_READ_FAILED =
   "pull_request_attribution_read_failed" as const;
 

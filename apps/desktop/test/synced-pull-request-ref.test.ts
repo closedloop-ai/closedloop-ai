@@ -15,7 +15,6 @@ describe("synced pull-request reference facts", () => {
     assert.equal(boundedWireString("", 3), undefined);
     assert.equal(boundedWireString("abc", 3), "abc");
     assert.equal(boundedWireString("abcd", 3), undefined);
-    // Pins current behavior; whitespace is non-empty storage data, not normalized here.
     assert.equal(boundedWireString(" ", 3), " ");
   });
 
@@ -29,11 +28,6 @@ describe("synced pull-request reference facts", () => {
     );
   });
 
-  // ISS-8175 AC-3. The base is optional in BOTH directions: a PR the desktop
-  // opened carries it, and a row without one emits an object with NO `baseRef`
-  // key at all — not `null`, which the cloud's omission-preserving ingest would
-  // read as a real value. Asserted with deepEqual over the WHOLE fact object,
-  // because a key-by-key check passes on a `baseRef: null` slip.
   test("carries a stored base ref and omits the key entirely without one", () => {
     const fullFacts = { title: "PR title" };
     const populated = link({ title: "PR title" });
@@ -48,8 +42,6 @@ describe("synced pull-request reference facts", () => {
       buildPullRequestArtifactRefFacts(populated, lifecycle()),
       fullFacts
     );
-    // Past the wire's own `.max(300)`: omitted here rather than sent to fail the
-    // batch parse for every session in the tick.
     assert.deepEqual(
       buildPullRequestArtifactRefFacts(
         { ...populated, base_ref: "b".repeat(301) },

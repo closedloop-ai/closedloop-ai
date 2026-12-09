@@ -1,0 +1,104 @@
+---
+title: Branches
+description: Find a branch, filter and sort the list, tag branches in bulk, and read a branch's pull request, checks, and sessions in the web app or the Desktop app.
+---
+
+**Branches** lists the git branches your agent sessions worked on, with the pull request each one led to. It works the same way in the web app and the Desktop app, apart from the differences noted [at the end](#differences-in-the-desktop-app).
+
+Branches come from your connected provider, so [connect GitHub](/docs/getting-started/connect-github) first.
+
+## Open Branches
+
+Click **Branches** in the sidebar, under **Artifacts**.
+
+## Read the summary cards
+
+The cards above the list summarize the branches in the date range:
+
+| Card | What it shows |
+| --- | --- |
+| **Branches** | Branches in progress. |
+| **Median PR size** | Lines changed in the median pull request. |
+| **Total LOC pushed** | Lines pushed in the range. |
+| **Merge rate** | The share of decided pull requests that merged. |
+| **Pushed LOC per $** | Lines changed per dollar. |
+
+Each card has an info button that explains how it is calculated. To hide or show cards, open **Options** and use **Summary cards**.
+
+## Pick a date range
+
+Choose **7d**, **30d**, **60d**, **90d**, or **All** above the list. The list starts on **7d**.
+
+## Filter the list
+
+1. Click **Filter**.
+2. Pick a facet: **Name**, **Owner**, **Changes**, **Status**, **Pull request**, **Last active**, **Repository**, **Tags**, or **Priority**.
+3. Pick one or more values. For **Changes**, enter a range of lines changed.
+
+The button shows how many filters are active, for example **Filter: 2**. Click **Clear all** to remove them.
+
+The **Status** facet offers **Draft**, **Open**, **Review**, **Changes requested**, **Merged**, and **Closed without merge**. **Pull request** offers **Linked pull request** and **No pull request**. **Last active** offers **Within last hour**, **1–6 hours ago**, **7–24 hours ago**, and **1 day or more**.
+
+## Read a branch's status
+
+The **Status** column pairs a general stage with the branch's own state:
+
+| Status | Shows as |
+| --- | --- |
+| Draft | **In progress · Draft** |
+| Open | **In review · Open** |
+| Review | **In review · Review** |
+| Changes requested | **In review · Changes requested** |
+| Merged | **Done · Merged** |
+| Closed | **Canceled · Closed without merge** |
+
+## Sort and choose columns
+
+- **Sort:** click a column header. The list starts sorted by **Last active**, newest first. In a narrow window the list shows as cards; sort from **View** instead.
+- **Columns:** open **Options** and use **Show / hide columns**. **Name** is always shown.
+- **Reset:** open **Options** and choose **Reset view** to return to the default columns and cards.
+
+## Tag several branches at once
+
+1. Select two or more rows with the checkbox that appears when you hover a row. Press Cmd+A (macOS) or Ctrl+A to select every row.
+2. In the bar that appears, choose **Add Tag** or **Remove Tag**.
+3. Click **Clear selection** when you are done.
+
+## Open a branch
+
+Click a row to open the branch. Its page has four tabs: **Artifact**, **Sessions**, **Details**, and **Activity**.
+
+### Artifact
+
+- If the branch has more than one pull request, choose one from the **Pull request** selector.
+- The top cards show **Pushed LOC per $**, **Lead time for change**, and **Abandonment Duration**, followed by the **Cost breakdown**.
+- **What was delivered** shows the pull request's description and linked artifacts. Click **Show full description** to expand it, or open the pull request on GitHub from its link.
+- **Checks & review** shows the review state (**Approved**, **Changes requested**, **Commented**, or **Dismissed**) and a summary of the checks. Open any check from its row.
+- **Files changed** lists the files in the pull request. If it says **File evidence isn't available yet.**, click **Retry**.
+
+### Sessions
+
+The agent sessions that worked on this branch. Open one to see its detail; see [Sessions](/docs/guides/sessions).
+
+### Details
+
+The branch's fields, including **Owner**, **Collaborators**, **Status**, **Repository**, **Pull Request**, **Checks status**, **Changes**, **Commit count**, and **Estimated cost**. You can edit **Priority**, **Project**, and **Tags** here; changes save as you make them.
+
+### Activity
+
+A feed of what happened on the branch.
+
+To discuss a branch with your team, click **Show comments rail**.
+
+## When the list is empty
+
+- **No branches yet** means nothing has synced from your provider. Check that [GitHub is connected](/docs/getting-started/connect-github).
+- **No matching branches** means nothing matches your range or filters. Click **Show all time**, or clear a filter.
+- **Couldn't load branches** means the list failed to load. Click **Retry**.
+
+## Differences in the Desktop app
+
+- The **Tags** and **Project** columns aren't available for branches stored only on this device.
+- Tags are read-only while you are offline.
+- Linked artifacts on a branch open in the web app.
+- If a branch exists in your workspace but not on this device, the branch page says **This branch is in your workspace**.

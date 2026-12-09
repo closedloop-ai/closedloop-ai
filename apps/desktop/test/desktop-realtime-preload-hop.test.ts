@@ -1,11 +1,3 @@
-/**
- * PLN-2162 M4: drives the realtime bridge through the production preload hop:
- * `createDesktopApi().realtime` → an `ipcRenderer` stand-in wired to the REAL
- * registered handlers → the REAL `DesktopRealtimeHost` → its pushes back to the
- * preload's `onEvent`. The doubles are the IPC transport edge and the socket
- * client, so dropping the preload spread, or aiming it at a channel main does
- * not register, reds this.
- */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { RealtimeClient } from "@repo/realtime-client/connection";

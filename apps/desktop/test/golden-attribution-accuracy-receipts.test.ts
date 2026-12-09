@@ -1,11 +1,4 @@
-/**
- * ISS-12552: a forked dossier's server capture repeats its
- * parent's receipts, so the corpus "receipts no claim bound" rate counts each
- * receipt id once, and a receipt is unbound only when no dossier's claim binds
- * it. Summing per dossier would report the parent's receipts as unbound a
- * second time under the fork.
- */
-import { UnprovenUsageReason } from "@repo/lib/attribution/associate-usage";
+import { UnprovenUsageReason } from "@repo/lib/allocation/allocation-contract";
 import { describe, expect, it } from "vitest";
 import {
   buildAccuracyReport,

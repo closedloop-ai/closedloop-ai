@@ -56,9 +56,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/search/search-index-service")>();
@@ -75,7 +72,6 @@ vi.mock("@/app/search/search-index-service", async (importOriginal) => {
 import {
   DOCUMENT_THREAD_ANCHOR,
   seedReceiptThread,
-  switchDocumentComments,
 } from "@/__tests__/support/comments/comment-receipt-route.test-fixtures";
 import { POST as startUpload } from "@/app/comments/[commentId]/attachments/route";
 import { POST as completeUpload } from "@/app/comments/attachments/[attachmentId]/complete/route";
@@ -84,12 +80,6 @@ const harness = createReceiptRouteHarness();
 const UPLOAD = { name: "notes.txt", mimeType: "text/plain", size: 12 };
 const COMPLETE_ROUTE = "/comments/attachments/[attachmentId]/complete";
 
-/**
- * ISS-12552: an API-key comment attachment records an Attach
- * receipt in the attachment's own transaction; S3 is reached outside it.
- * These routes have no catch of their own, so a failed receipt rejects the
- * handler, which `withAnyAuth` answers with 500 in production.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 comment attachment receipts",
   () => {
@@ -97,7 +87,6 @@ describe.skipIf(!keys().DATABASE_URL)(
 
     async function seedDocumentComment() {
       const world = await harness.seedWorld();
-      await switchDocumentComments(world.organizationId);
       const documentId = await harness.seedDocument(world, "Attached");
       const { rootCommentId } = await seedReceiptThread(
         world,

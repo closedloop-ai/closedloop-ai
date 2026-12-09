@@ -1,8 +1,5 @@
-/** One member of the packaged Desktop runtime workspace import closure. */
 export type DesktopRuntimeClosureMember = {
-  /** The npm package name, such as `@closedloop-ai/telemetry-contract`. */
   packageName: string;
-  /** The directory name under `packages/`. */
   packageDir: string;
 };
 

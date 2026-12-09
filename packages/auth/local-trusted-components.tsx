@@ -10,17 +10,6 @@ import type { ComponentProps, ReactNode } from "react";
 import { hasLocalTrustedRole } from "./local-trusted-claims";
 import { useLocalTrustedIdentity } from "./local-trusted-client";
 
-/**
- * ISS-12054: the Clerk components `@repo/auth/client` hands the app, made safe
- * to render with no `ClerkProvider` mounted (see `local-trusted-hooks.ts` for
- * why there is none under `AUTH_MODE=local_trusted`). On every real deployment
- * the identity is `null` and each renders Clerk's own component untouched.
- *
- * The three account embeds manage a Clerk user or organization, and a local
- * session has neither, so they render nothing: what Clerk's own embeds render
- * for a browser holding no Clerk session, which is what the Clerk-free e2e lane
- * rendered before this change.
- */
 export function UserProfile(props: ComponentProps<typeof ClerkUserProfile>) {
   return useLocalTrustedIdentity() ? null : <ClerkUserProfile {...props} />;
 }
@@ -43,10 +32,6 @@ export function CreateOrganization(
 
 type ShowProps = ComponentProps<typeof ClerkShow>;
 
-/**
- * Clerk's `<Show>`, deciding `when` against the synthetic session: it is signed
- * in, and its `has()` is the one the server's `auth()` answers with.
- */
 export function Show(props: ShowProps) {
   const identity = useLocalTrustedIdentity();
   if (!identity) {

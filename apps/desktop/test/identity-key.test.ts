@@ -1,11 +1,3 @@
-/**
- * @file identity-key.test.ts
- * @description FEA-1899 (AC-4): unit tests for the canonical artifact dedup key
- * and its deterministic surrogate id. Both functions are pure (no I/O), so these
- * tests assert exact key formats, scope precedence (repoFullName over gitDir),
- * null/empty handling, and the md5-derived 16-char-hex id contract that the SQL
- * migration backfill (`left(md5(identity_key), 16)`) must match.
- */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "vitest";
@@ -49,7 +41,6 @@ test("FEA-1899: closedloop_artifact key is repo-agnostic — slug alone, no scop
   const key = computeIdentityKey({
     kind: ArtifactKind.ClosedloopArtifact,
     slug: "FEA-1899",
-    // repo fields are deliberately set to prove they are ignored for cl docs.
     repoFullName: "closedloop-ai/closedloop-ai",
     gitDir: "/home/u/ws/closedloop-ai/.git",
   });
@@ -142,4 +133,33 @@ test("FEA-1899: distinct identity keys yield distinct surrogate ids", () => {
   const a = artifactIdFromIdentityKey("commit:o/r:aaa");
   const b = artifactIdFromIdentityKey("commit:o/r:bbb");
   assert.notEqual(a, b);
+});
+
+test("ISS-14805: storybook_story key is the story and its locator, never a cldoc", () => {
+  const byBranch = computeIdentityKey({
+    kind: ArtifactKind.StorybookStory,
+    slug: "primitives-badge--default",
+    branchName: "vibe/badge",
+    repoFullName: "closedloop-ai/closedloop-ai",
+  });
+  const byBuild = computeIdentityKey({
+    kind: ArtifactKind.StorybookStory,
+    slug: "primitives-badge--default",
+    deploymentUrl: "https://storybook.preview.stage.example",
+  });
+  assert.equal(
+    byBranch,
+    'storybook:["primitives-badge--default","vibe/badge",null]'
+  );
+  assert.equal(
+    byBuild,
+    'storybook:["primitives-badge--default",null,"https://storybook.preview.stage.example"]'
+  );
+  assert.notEqual(
+    byBranch,
+    computeIdentityKey({
+      kind: ArtifactKind.ClosedloopArtifact,
+      slug: "primitives-badge--default",
+    })
+  );
 });

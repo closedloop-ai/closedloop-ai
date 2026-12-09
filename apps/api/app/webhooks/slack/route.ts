@@ -29,8 +29,6 @@ async function handleSlackWebhook(request: Request): Promise<Response> {
   }
 
   try {
-    // Read raw body for signature verification, bounded — the read precedes
-    // the HMAC check, so the caller is still anonymous here (ISS-7665).
     const { body, response: oversized } = await readVerifiableWebhookBody(
       request,
       SLACK_WEBHOOK_MAX_BYTES
@@ -42,7 +40,6 @@ async function handleSlackWebhook(request: Request): Promise<Response> {
     const timestamp = headerPayload.get("x-slack-request-timestamp") ?? "";
     const signature = headerPayload.get("x-slack-signature") ?? "";
 
-    // Verify the webhook signature
     const isValid = slackVerifyWebhookSignature(
       body,
       timestamp,
@@ -58,7 +55,6 @@ async function handleSlackWebhook(request: Request): Promise<Response> {
       );
     }
 
-    // Handle Slack URL verification challenge (JSON body with type="url_verification")
     try {
       const jsonBody = JSON.parse(body) as {
         type?: string;
@@ -68,11 +64,8 @@ async function handleSlackWebhook(request: Request): Promise<Response> {
         logSlackTerminalEvent({ outcome: "url_verification" });
         return NextResponse.json({ challenge: jsonBody.challenge });
       }
-    } catch {
-      // Not JSON — continue to slash command handling
-    }
+    } catch {}
 
-    // Parse URLSearchParams-encoded slash command body
     const params = new URLSearchParams(body);
     const command = params.get("command") ?? "";
     const text = params.get("text") ?? "";
@@ -88,7 +81,6 @@ async function handleSlackWebhook(request: Request): Promise<Response> {
       command,
     };
 
-    // Route slash commands
     if (command === "/symphony") {
       const subcommand = text.trim().split(WHITESPACE_REGEX)[0] ?? "";
 

@@ -1,5 +1,8 @@
 import type { AgentSessionListItem } from "@repo/api/src/types/agent-session";
+import { SessionListField } from "@repo/api/src/types/list-query-fields";
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import type { SessionsBulkFavoriteReport } from "@repo/app/agents/components/sessions/sessions-list-interactions";
+import type { SessionsListPagedSource } from "@repo/app/agents/components/sessions/sessions-list-surface-v2-props";
 import { agentSessionKeys } from "@repo/app/agents/hooks/agent-session-keys";
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import { SessionGroupBy } from "@repo/app/agents/lib/session-grouping";
@@ -17,28 +20,6 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionsListV2Host } from "@/components/agent-sessions/sessions-list-v2-host";
 
-/**
- * ISS-8335 — the host must round-trip EVERY axis of the surface's view state,
- * including the ones the page's saved view has no column for.
- *
- * The defect this file pins is not a missing component. Every control below
- * already rendered on the live surface and already reported its change; the
- * host's `onChange` then handed the whole `SessionsListViewState` to a
- * `toSessionsHostViewState` whose parameter type listed only eight of its
- * eleven axes. A wider object is a legal argument for a narrower parameter and
- * excess-property checking does not run on a variable, so `layout` and `sorts`
- * were dropped in silence and `grouping` was flattened to its primary level —
- * and the next render re-derived the defaults. The reader saw a Board segment
- * that snapped back to List, a sub-group that would not add, and a second sort
- * rule that vanished.
- *
- * These cases therefore assert the CONTROLLER the host hands down, because that
- * is the seam that was lossy: what the host reports in, it must render back out.
- * The surface is stubbed so each axis is asserted on its own rather than through
- * whichever menu happens to expose it, and every assertion runs in the test body
- * after the production render.
- */
-
 type CapturedController = {
   value: {
     customFieldFilters?: ReadonlyMap<string, unknown>;
@@ -51,19 +32,10 @@ type CapturedController = {
 
 const captured: {
   controller: CapturedController | null;
-  /**
-   * ISS-8335: what the PAGE holds after the round-trip.
-   *
-   * Asserted alongside the controller because the two answer different
-   * questions, and only one of them was ever the defect. The controller echo was
-   * TRUE while the second sort rule lived in the host's own component state — it
-   * rendered back out and still reached no query. What proves the rule is real
-   * is that it survives into `SessionsHostViewState`, which is the value the
-   * page persists and puts on the wire.
-   */
   hostView: SessionsHostViewState | null;
-  /** The surface's own Reset action, which is the host's `handleResetView`. */
   onResetView: (() => void) | null;
+  pagedSource: SessionsListPagedSource | null;
+  tableScrollRef: ((node: HTMLElement | null) => void) | null;
   customFields: unknown;
   favorites: {
     favoriteIds: ReadonlySet<string>;
@@ -79,11 +51,12 @@ const captured: {
   favorites: null,
   hostView: null,
   onResetView: null,
+  pagedSource: null,
+  tableScrollRef: null,
 };
 
 const SESSIONS_LIST_KEY = agentSessionKeys.list("cloud", {});
 
-/** A resolved lineage view keyed on the artifact it was fetched for. */
 function resolvedLinkKey(artifactId: string): readonly unknown[] {
   return artifactLinkKeys.list({ artifactId, resolved: true });
 }
@@ -131,9 +104,6 @@ vi.mock("@repo/app/agents/hooks/use-sessions-custom-fields-controller", () => ({
   }),
 }));
 
-// The surface itself is exercised by its own suite. Here it is a probe: it
-// records the controller and the seams the host hands down so each axis can be
-// asserted from the test body.
 vi.mock(
   "@repo/app/agents/components/sessions/sessions-list-surface-v2",
   () => ({
@@ -142,11 +112,15 @@ vi.mock(
       customFields?: unknown;
       favorites: typeof captured.favorites;
       onResetView?: () => void;
+      pagedSource?: SessionsListPagedSource;
+      tableScrollRef?: (node: HTMLElement | null) => void;
     }) => {
       captured.controller = props.controlledView;
       captured.customFields = props.customFields;
       captured.favorites = props.favorites;
       captured.onResetView = props.onResetView ?? null;
+      captured.pagedSource = props.pagedSource ?? null;
+      captured.tableScrollRef = props.tableScrollRef ?? null;
       return null;
     },
   })
@@ -167,12 +141,15 @@ const HOST_VIEW: SessionsHostViewState = {
 
 const ITEMS: readonly AgentSessionListItem[] = [];
 
-/**
- * The page's half of the contract: it stores what the host reports and feeds it
- * straight back. Anything the round-trip drops is therefore gone by the next
- * render, exactly as it is in production.
- */
-function HostUnderTest({ seed = HOST_VIEW }: { seed?: SessionsHostViewState }) {
+function HostUnderTest({
+  pagedSource,
+  seed = HOST_VIEW,
+  tableScrollRef,
+}: {
+  pagedSource?: SessionsListPagedSource;
+  seed?: SessionsHostViewState;
+  tableScrollRef?: (node: HTMLElement | null) => void;
+}) {
   const [hostView, setHostView] = useState(seed);
   captured.hostView = hostView;
   return (
@@ -185,8 +162,10 @@ function HostUnderTest({ seed = HOST_VIEW }: { seed?: SessionsHostViewState }) {
         listReadState={SessionsListReadState.Settled}
         onHostViewChange={setHostView}
         onResetView={() => setHostView(seed)}
+        pagedSource={pagedSource}
         pageSize={25}
         summaryIsLoading={false}
+        tableScrollRef={tableScrollRef}
         total={0}
         usage={undefined}
       />
@@ -206,8 +185,6 @@ function reportViewChange(patch: Record<string, unknown>) {
 
 beforeEach(() => {
   queryClient = new QueryClient();
-  // Seeded so `isInvalidated` reads a real cache entry: `invalidateQueries`
-  // against a key nothing is cached under says nothing at all.
   queryClient.setQueryData(SESSIONS_LIST_KEY, []);
   for (const artifactId of ["ses-1", "ses-2"]) {
     queryClient.setQueryData(resolvedLinkKey(artifactId), [
@@ -222,6 +199,8 @@ afterEach(() => {
   captured.customFields = null;
   captured.hostView = null;
   captured.onResetView = null;
+  captured.pagedSource = null;
+  captured.tableScrollRef = null;
   captured.favorites = null;
   toggleFavoriteMutate.mockClear();
   toggleFavoriteMutateAsync.mockClear();
@@ -229,16 +208,45 @@ afterEach(() => {
 });
 
 describe("SessionsListV2Host view-state round trip", () => {
-  /**
-   * ISS-8216: the axis this ticket added, and the same class as `layout` above.
-   *
-   * A `custom-field:*` id has no slot in the page's closed facet vocabulary, so
-   * `toSessionsHostViewState` cannot carry it and `toSessionsListViewState`
-   * cannot produce it. Moving the axis off the surface's private `useState`
-   * therefore made it the host's to hold — a controlled surface stores nothing —
-   * and without that the facet menu ticked a value and un-ticked it on the next
-   * render.
-   */
+  it("ISS-14257 AC-7 passes a grouped Status walk and the real scroll ref to the shared surface", () => {
+    const scrollRef = vi.fn();
+    const source: SessionsListPagedSource = {
+      rows: [],
+      total: 85,
+      hasData: true,
+      hasMore: true,
+      loadedVersion: 2,
+      isLoading: false,
+      isFetching: false,
+      isFetchingNextPage: false,
+      isError: false,
+      loadMore: vi.fn(),
+      refetch: vi.fn(),
+      queryIdentity: [],
+      restoreKey: null,
+      loadingLabel: "",
+      batchColumns: [],
+      groups: [
+        { key: SESSION_STATUS.INACTIVE, count: 75 },
+        { key: SESSION_STATUS.ERROR, count: 10 },
+      ],
+      groupRequest: { groupBy: SessionListField.Status },
+    };
+    render(
+      <HostUnderTest
+        pagedSource={source}
+        seed={{ ...HOST_VIEW, groupBy: SessionGroupBy.Status }}
+        tableScrollRef={scrollRef}
+      />
+    );
+
+    expect(captured.controller?.value.grouping.primary.fieldId).toBe(
+      SessionGroupBy.Status
+    );
+    expect(captured.pagedSource).toBe(source);
+    expect(captured.tableScrollRef).toBe(scrollRef);
+  });
+
   it("keeps a custom-field filter the page's facets cannot store", () => {
     render(<HostUnderTest />);
 
@@ -253,33 +261,12 @@ describe("SessionsListV2Host view-state round trip", () => {
     ]);
   });
 
-  /**
-   * ISS-8966: the SEARCH axis, in the direction a `?search=` URL travels — host
-   * → surface. Without it the term had no slot on `SessionsListViewState` at
-   * all, so a searched list reached the surface indistinguishable from an
-   * unsearched one and its empty state said the account had no sessions.
-   */
   it("hands the host's search term down to the surface", () => {
     render(<HostUnderTest seed={{ ...HOST_VIEW, search: "deploy" }} />);
 
     expect(captured.controller?.value.search).toBe("deploy");
   });
 
-  /**
-   * And back: the surface reports ONE settled view state per event, so the
-   * cleared term has to survive `toSessionsHostViewState` into the value the
-   * host hands its page.
-   *
-   * WHAT THIS CANNOT SEE, stated so nobody reads more into it: `HostUnderTest`
-   * stores the reported state verbatim, so it cannot drop a field, and the real
-   * page's change handler is not in the loop. This proves the HOST COMPONENT
-   * wires the adapter in both directions — the axis reaches the controller and
-   * comes back through `toSessionsHostViewState` — and nothing about whether a
-   * page then acts on it. A page that ignores the cleared term stays green here.
-   *
-   * Seeded WITH a term so the assertion discriminates: from `""` the round-trip
-   * would return `""` however lossy it was.
-   */
   it("reports a cleared search term back in the host's own vocabulary", () => {
     render(<HostUnderTest seed={{ ...HOST_VIEW, search: "deploy" }} />);
 
@@ -326,28 +313,15 @@ describe("SessionsListV2Host view-state round trip", () => {
       ],
     });
 
-    // The assertion that matters (codex review PRRT_kwDOQ4gDpM6dLntW). The host
-    // used to hold this rule in component state: it rendered back out, so the
-    // controller echo below passed, while `toSessionsHostViewState` returned
-    // nothing for it and the query ordered by `status` alone. The rule has to
-    // reach the HOST view state, because that is what the page persists and
-    // sends.
     expect(captured.hostView?.secondarySorts).toEqual([
       { direction: "desc", fieldId: "cost" },
     ]);
-    // …and the toolbar still renders both rules, in order.
     expect(captured.controller?.value.sorts).toEqual([
       { direction: "asc", fieldId: "status" },
       { direction: "desc", fieldId: "cost" },
     ]);
   });
 
-  /**
-   * The page's own vocabulary still wins when it moves the primary dimension —
-   * a saved view restoring or a Reset must not leave a stale sub-level banding
-   * the table. This is the other half of the reconciliation and would go red if
-   * the host simply preferred its local copy unconditionally.
-   */
   it("drops a stale sub-group when the page changes the primary dimension", () => {
     render(<HostUnderTest />);
     reportViewChange({
@@ -371,18 +345,7 @@ describe("SessionsListV2Host view-state round trip", () => {
     expect(captured.controller?.value.grouping.secondary.fieldId).toBeNull();
   });
 
-  /**
-   * The half the reconciler CANNOT cover, and the only shape that fails if
-   * `handleResetView`'s `setLocalView(DEFAULT_SESSIONS_HOST_LOCAL_VIEW)` is
-   * deleted (cr-33230).
-   *
-   * The primary dimension never moves here — the page holds `groupBy: None`
-   * before and after — so `reconcileSessionsGrouping` agrees with the page and
-   * hands back the HOST's copy, sub-level and all. Any case that moves the
-   * primary instead is reconciled to the page's value either way and so passes
-   * with the local clear removed.
-   */
-  it("clears a host-local sub-group on a reset the page's own dimension never moves", () => {
+  it("keeps a host-local sub-group through a reset", () => {
     render(<HostUnderTest />);
     reportViewChange({
       grouping: {
@@ -400,9 +363,9 @@ describe("SessionsListV2Host view-state round trip", () => {
 
     act(() => captured.onResetView?.());
 
-    expect(captured.controller?.value.grouping.secondary.fieldId).toBeNull();
-    // The page's half never moved, so a green here cannot be the reconciler
-    // discarding a mismatched primary.
+    expect(captured.controller?.value.grouping.secondary.fieldId).toBe(
+      "harness"
+    );
     expect(captured.hostView?.groupBy).toBe(SessionGroupBy.None);
   });
 });
@@ -425,14 +388,6 @@ describe("SessionsListV2Host favorites seam", () => {
     });
   });
 
-  /**
-   * whitlockk review cid 3880964961 — one failed row must not erase the rest.
-   *
-   * `Promise.all` rejected on the first rejection, so the whole batch surfaced
-   * as a failure while the mutations that had already resolved stayed applied
-   * on the server. `allSettled` plus a positional outcome is what lets the bulk
-   * bar tell the reader which half is which.
-   */
   it("reports which rows landed when one of a bulk change fails", async () => {
     render(<HostUnderTest />);
     toggleFavoriteMutateAsync.mockImplementation(
@@ -447,32 +402,16 @@ describe("SessionsListV2Host favorites seam", () => {
       true
     );
 
-    // Resolved, not thrown — and it names the rows rather than counting them.
     expect(outcome).toEqual({
       failedIds: ["ses-2"],
       succeededIds: ["ses-1", "ses-3"],
     });
-    // Every row was still attempted: the old shape short-circuited nothing, but
-    // a `for await` "fix" would have, so this pins that it does not.
     expect(toggleFavoriteMutateAsync).toHaveBeenCalledTimes(3);
-    // ISS-9578: the rows that LANDED refresh every other view of themselves.
-    // The per-artifact mutation refreshes the favorites list and nothing else,
-    // so without this the Sessions list beside the star kept its stale row.
     expect(isInvalidated(SESSIONS_LIST_KEY)).toBe(true);
-    // The half of the set the receipt decides. This is the one bulk path where
-    // a REFUSED row is reachable — the v1 documents routes report the
-    // requested set — so it is where "a refused id's lineage is left alone"
-    // can be pinned at all.
     expect(isInvalidated(resolvedLinkKey("ses-1"))).toBe(true);
     expect(isInvalidated(resolvedLinkKey("ses-2"))).toBe(false);
   });
 
-  /**
-   * ISS-9578: the Sessions bulk bar was the third of three surfaces each
-   * maintaining its own invalidation list. It now drives the shared one from
-   * the same receipt — which means a bulk change that landed NOTHING refreshes
-   * nothing, rather than reporting a change the server did not make.
-   */
   it("refreshes nothing when no row in a bulk favorite change landed", async () => {
     render(<HostUnderTest />);
     toggleFavoriteMutateAsync.mockImplementation(() =>

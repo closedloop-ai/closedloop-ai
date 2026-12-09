@@ -14,9 +14,7 @@ const MIGRATION_PATH = path.join(
   "migration.sql"
 );
 const DESTRUCTIVE_DDL_REGEX = /^\s*(?:DELETE|DROP|TRUNCATE)\b/im;
-/** Any column given a server-side default. */
 const COLUMN_DEFAULT_REGEX = /^\s+"(\w+)"[^,]*\bDEFAULT\b/gim;
-/** A `NOT NULL` or a `DEFAULT` on a column definition — either states a value. */
 const STATES_A_VALUE_REGEX = /NOT NULL|DEFAULT/;
 const TRAILING_COMMA_REGEX = /,$/;
 
@@ -42,10 +40,6 @@ describe(`${MIGRATION_NAME} migration contract`, () => {
   it("gives NO measure a NOT NULL or a default, so unknown cannot read as zero", async () => {
     const sql = await migrationSql();
 
-    // The whole point of the table: a session whose rollup never ran holds no
-    // row, and a producer that computed only some measures leaves the rest
-    // NULL. A `NOT NULL DEFAULT 0` on any of these would state a measurement
-    // — 0% coverage, 0 segments — for every session that was never measured.
     for (const column of [
       "autonomy_band",
       "coverage",
@@ -59,8 +53,6 @@ describe(`${MIGRATION_NAME} migration contract`, () => {
     ]) {
       expect(columnDefinition(sql, column)).not.toMatch(STATES_A_VALUE_REGEX);
     }
-    // Only the bookkeeping timestamps may carry a default — asserted as an
-    // exact set so a future measure column cannot quietly acquire one.
     expect(columnsWithDefaults(sql)).toEqual(["created_at"]);
   });
 });
@@ -69,7 +61,6 @@ function migrationSql(): Promise<string> {
   return readFile(MIGRATION_PATH, "utf8");
 }
 
-/** The single DDL line declaring `column`, without its trailing comma. */
 function columnDefinition(sql: string, column: string): string {
   const line = sql
     .split("\n")
@@ -82,7 +73,6 @@ function columnDefinition(sql: string, column: string): string {
   return line.trim().replace(TRAILING_COMMA_REGEX, "");
 }
 
-/** Every column the migration gives a server-side default, in file order. */
 function columnsWithDefaults(sql: string): string[] {
   return [...sql.matchAll(COLUMN_DEFAULT_REGEX)].map((match) => match[1]);
 }

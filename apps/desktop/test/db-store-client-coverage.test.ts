@@ -1,15 +1,3 @@
-/**
- * @file db-store-client-coverage.test.ts
- * @description ISS-10514 — the dispatcher's store-thread client
- * (`db-store-client.ts`) on the paths its sibling suites do not reach: relayed
- * error payloads, malformed inner messages, late replies that land after a
- * deadline trip, a post that throws, and calls made after the thread died.
- *
- * The worker is a fake handed in through `createWorker`; timers are Vitest's
- * fake clock, installed before the client is built (the client captures
- * `setTimeout` and `Date.now` at construction) and restored in `afterEach`.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DbHostDataCloneError,
@@ -57,7 +45,6 @@ type Harness = {
   deaths: string[];
   emit: (message: unknown) => void;
   emitExit: (code: number) => void;
-  /** Make the next postMessage calls whose kind is `kind` throw. */
   failPostsOf: (kind: DbStoreRequestKind | null) => void;
 };
 
@@ -124,7 +111,6 @@ function executeIdFor(sent: DbStoreRequest[], op: string): number {
   return request.id;
 }
 
-/** The id of the most recent Execute posted for `op`. */
 function lastExecuteIdFor(sent: DbStoreRequest[], op: string): number {
   const request = sent.findLast(
     (message) =>
@@ -136,12 +122,6 @@ function lastExecuteIdFor(sent: DbStoreRequest[], op: string): number {
   return request.id;
 }
 
-/**
- * Post a heavy op and then a light op, wait one light budget, then answer
- * both. The light op answers `queued` only if it was held to the heavy
- * backstop, which proves the heavy accounting was not left negative by
- * whatever the caller did before.
- */
 async function lightOpPostedBehindHeavy(
   harness: Harness
 ): Promise<{ light: unknown; heavy: unknown }> {
@@ -167,7 +147,6 @@ function result(
   return { kind: DbStoreResponseKind.Result, id, ok, ...extra };
 }
 
-/** Attach a handler now so a rejection that lands during a clock advance is not unhandled. */
 function settledOf(
   promise: Promise<unknown>
 ): Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }> {
@@ -295,13 +274,10 @@ describe("replies that arrive after a deadline trip", () => {
     harness.emit(result(id, true, { value: "too late" }));
     expect(harness.logs.some((line) => LATE_SUCCESS_LOG.test(line))).toBe(true);
 
-    // The overdue entry's abandon timer is not cleared by the late reply; when
-    // it fires it must find the entry already gone and say nothing.
     vi.advanceTimersByTime(STORE_INVOKE_DEADLINE_MS);
     expect(harness.logs.some((line) => GAVE_UP_LOG.test(line))).toBe(false);
     expect(harness.deaths).toEqual([]);
 
-    // A late LIGHT reply must not release a heavy slot it never held.
     expect(await lightOpPostedBehindHeavy(harness)).toEqual({
       light: { ok: true, value: "queued" },
       heavy: { ok: true, value: "heavy" },
@@ -341,8 +317,6 @@ describe("replies that arrive after a deadline trip", () => {
     vi.advanceTimersByTime(1);
     const stillPending = settledOf(harness.client.execute(SECOND_LIGHT_OP, []));
     const pendingId = executeIdFor(harness.sent, SECOND_LIGHT_OP);
-    // The overdue op is abandoned one more budget after its trip; the second
-    // op's own deadline is still 1ms away at that instant.
     vi.advanceTimersByTime(STORE_INVOKE_DEADLINE_MS - 1);
     expect(harness.logs.filter((line) => GAVE_UP_LOG.test(line))).toHaveLength(
       1
@@ -381,9 +355,7 @@ describe("the silence watch after an overdue op is abandoned", () => {
     const harness = makeHarness();
     const heavy = settledOf(harness.client.execute(HEAVY_OP, []));
     vi.advanceTimersByTime(50 * MINUTE_MS);
-    // Queued behind the heavy op, so it trips at 110 min and is abandoned at 170.
     const queued = settledOf(harness.client.execute(SECOND_LIGHT_OP, []));
-    // Replies keep the store alive; each restarts the silence window.
     const firstReply = settledOf(harness.client.execute(THIRD_LIGHT_OP, []));
     harness.emit(result(lastExecuteIdFor(harness.sent, THIRD_LIGHT_OP), true));
     vi.advanceTimersByTime(50 * MINUTE_MS);
@@ -392,8 +364,6 @@ describe("the silence watch after an overdue op is abandoned", () => {
     expect(await firstReply).toEqual({ ok: true, value: undefined });
     expect(await secondReply).toEqual({ ok: true, value: undefined });
 
-    // 120 min: the heavy op is abandoned while the queued op is overdue and
-    // nothing is pending.
     vi.advanceTimersByTime(20 * MINUTE_MS);
     expect((await queued).ok).toBe(false);
     expect((await heavy).ok).toBe(false);
@@ -401,7 +371,6 @@ describe("the silence watch after an overdue op is abandoned", () => {
       1
     );
 
-    // The window restarted by the reply at 100 min ends at 165 min.
     vi.advanceTimersByTime(
       100 * MINUTE_MS + STORE_UNRESPONSIVE_DEADLINE_MS - 120 * MINUTE_MS - 1
     );
@@ -422,12 +391,9 @@ describe("ops queued behind a heavy op", () => {
     const heavyId = executeIdFor(harness.sent, HEAVY_OP);
 
     vi.advanceTimersByTime(STORE_INVOKE_DEADLINE_MS - 10);
-    // The heavy op settles while the early light op is still pending, so the
-    // re-arm walks past an entry that was never queued behind it.
     harness.emit(result(heavyId, true, { value: "heavy" }));
     expect(await heavy).toEqual({ ok: true, value: "heavy" });
 
-    // The early op keeps the budget it was posted with and trips on time.
     vi.advanceTimersByTime(10);
     const earlySettled = await early;
     expect(earlySettled.ok).toBe(false);
@@ -436,8 +402,6 @@ describe("ops queued behind a heavy op", () => {
     }
     harness.emit(result(earlyId, true, { value: "early" }));
 
-    // Re-armed from the heavy settle: a budget counted from its post would
-    // have tripped at STORE_INVOKE_DEADLINE_MS, which is already behind us.
     vi.advanceTimersByTime(STORE_INVOKE_DEADLINE_MS - 11);
     const queuedId = executeIdFor(harness.sent, SECOND_LIGHT_OP);
     harness.emit(result(queuedId, true, { value: "queued" }));
@@ -463,7 +427,6 @@ describe("a post that throws", () => {
     );
     expect(await next).toEqual({ ok: true, value: "ok" });
 
-    // A failed LIGHT post must not release a heavy slot it never held.
     expect(await lightOpPostedBehindHeavy(harness)).toEqual({
       light: { ok: true, value: "queued" },
       heavy: { ok: true, value: "heavy" },

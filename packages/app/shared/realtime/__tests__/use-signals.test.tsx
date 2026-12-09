@@ -10,7 +10,6 @@ import { createFakeRealtimePort } from "./fake-realtime-port";
 
 const CHANNEL = "comments:org-1:artifact-1";
 
-/** Two types, so a skip is shown to be per type. */
 const TYPES = {
   "thread.created": z.object({ threadId: z.string() }),
   "thread.updated": z.object({ threadRevision: z.number() }),

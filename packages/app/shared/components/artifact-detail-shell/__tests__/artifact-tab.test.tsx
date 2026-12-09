@@ -4,15 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-10791. The Artifact tab owns framing, scrolling and the canvas states;
- * the canvas is opaque to it. Assertions go through roles and visible text,
- * which is what the adoption tickets (ISS-10796/10797) rely on.
- */
-
 const CANVAS = <p>canvas content</p>;
 const REGION = { name: "Artifact viewer and editor canvas" };
-// Fixture wording: the tab ships none for permission; the host supplies it.
 const PERMISSION_CONTENT = {
   description: "host permission description",
   title: "host permission title",
@@ -59,8 +52,6 @@ describe("ArtifactTab", () => {
 
     expect(screen.getByText(title)).toBeVisible();
     expect(screen.queryByText("canvas content")).not.toBeInTheDocument();
-    // The state renders inside the same region, so the canvas area never
-    // disappears while it loads or fails.
     expect(screen.getByRole("region", REGION)).toHaveTextContent(title);
   });
 
@@ -140,20 +131,11 @@ describe("ArtifactTab", () => {
 
     const region = screen.getByRole("region", REGION);
     expect(region).toHaveTextContent("canvas content");
-    // The flush frame owns no scroll container, so the tab adds no overflow of
-    // its own for the canvas to fight with.
     expect(region.className).not.toContain("overflow-y-auto");
   });
 
   it("refuses the props each frame would ignore", () => {
-    // ISS-10791 review (whitlockk, marisolashgrove): both of these used to typecheck
     // and silently do nothing. `tsc` is the assertion -- each @ts-expect-error
-    // fails the build if its line starts compiling again.
-    //
-    // The ref is typed on purpose. An untyped `createRef()` is
-    // `RefObject<unknown>`, which errors on the ref's own generic, and the
-    // suppression below would absorb THAT instead of the frame-union
-    // violation it names -- green even with the union deleted.
     const flushRef = createRef<HTMLElement>();
     render(
       <>
@@ -177,7 +159,6 @@ describe("ArtifactTab", () => {
   });
 
   describe("a later loading (background refetch)", () => {
-    // A canvas with state of its own: what a refetch must not throw away.
     const DraftCanvas = <input aria-label="Draft" defaultValue="" />;
 
     it.each(["framed", "flush"] as const)(
@@ -239,8 +220,6 @@ describe("ArtifactTab", () => {
         screen.queryByRole("textbox", { name: "Draft" })
       ).not.toBeInTheDocument();
 
-      // Retrying after the error: no canvas is mounted to keep, so the
-      // skeleton is back rather than a fresh, busy canvas.
       rerender(<ArtifactTab canvas={DraftCanvas} state="loading" />);
       expect(screen.getByRole("status")).toHaveTextContent("Loading artifact");
       expect(

@@ -7,19 +7,9 @@ import {
   SeedIntegrityIssueCode,
 } from "./seed-integrity";
 
-/**
- * ISS-12135 (bugs 15, 22, 23): the checks that tell a seeded org's work apart
- * from generated filler. A finished vibe seed must have product slugs on its
- * projects, work written over weeks by more than one person at more than one
- * priority, enough issues in every live project, and comments from the team
- * rather than from one author.
- */
-
 const PROJECT_SLUG = /^PRO-\d+$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Real work is written over weeks; a seed run takes minutes. */
 export const MIN_CREATION_SPAN_DAYS = 14;
-/** No one person writes most of a team's documents or comments. */
 export const MAX_AUTHOR_SHARE = 0.5;
 export const MIN_ISSUES_PER_LIVE_PROJECT = 3;
 const EXAMPLE_LIMIT = 5;

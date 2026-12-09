@@ -6,18 +6,6 @@ import {
 } from "@repo/app/shared/lib/artifact-detail-tab";
 import { type ReactNode, useState } from "react";
 
-/**
- * The live document editor's layout, shared by PRD and Implementation Plan
- * Detail: each is `DocumentEditorScaffold`, which renders the ISS-10790
- * artifact detail shell with the full tab set (`ARTIFACT_DETAIL_TABS`) under
- * the editor's route header (ISS-12171). The Labs Document and Issue Detail
- * patterns follow their PRD-751 surfaces instead
- * (`document-family-detail-layout.tsx`).
- *
- * The header row holds the breadcrumbs, the page actions and the side panel
- * toggle; the scaffold mounts the feed rail beside every tab, and passes no
- * tab-row actions and no collaborators. Every slot is an empty, named region.
- */
 export function DocumentDetailLayout({
   initialTab = ArtifactDetailTab.Artifact,
 }: Readonly<{ initialTab?: ArtifactDetailTab }>) {

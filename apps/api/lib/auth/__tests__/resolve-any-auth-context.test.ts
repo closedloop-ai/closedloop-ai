@@ -34,14 +34,12 @@ vi.mock("@/app/api-keys/service", () => ({
 
 vi.mock("@/app/organizations/service", () => ({
   organizationsService: {
-    findById: vi.fn(),
     findByClerkId: vi.fn(),
   },
 }));
 
 vi.mock("@/app/users/service", () => ({
   usersService: {
-    findById: vi.fn(),
     findByClerkIdAndOrg: vi.fn(),
   },
 }));
@@ -148,6 +146,8 @@ describe("resolveAnyAuthContext", () => {
   it("preserves the API key path", async () => {
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
       apiKeyId: "api-key-1",
+      clerkUserId: "clerk_user_2",
+      organizationClerkId: "clerk_org_2",
       userId: "user_db_2",
       organizationId: "org_db_2",
       scopes: ["read", "write"],
@@ -155,13 +155,6 @@ describe("resolveAnyAuthContext", () => {
       gatewayId: null,
       boundPublicKey: null,
     } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_2",
-      active: true,
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-    vi.mocked(organizationsService.findById).mockResolvedValue({
-      id: "org_db_2",
-    } as Awaited<ReturnType<typeof organizationsService.findById>>);
 
     const request = new Request("http://localhost/test", {
       headers: {
@@ -177,10 +170,12 @@ describe("resolveAnyAuthContext", () => {
     expect(verifyToken).not.toHaveBeenCalled();
   });
 
-  it("rejects enforce-eligible desktop-managed API keys without PoP headers", async () => {
+  it("accepts bound desktop-managed API keys bearer-only whatever PostHog reports", async () => {
     const { publicKey } = generateKeyPairSync("ed25519");
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
       apiKeyId: "api-key-bound",
+      clerkUserId: "clerk_user_2",
+      organizationClerkId: "clerk_org_2",
       userId: "user_db_2",
       organizationId: "org_db_2",
       scopes: ["read", "write"],
@@ -190,51 +185,6 @@ describe("resolveAnyAuthContext", () => {
         .export({ format: "pem", type: "spki" })
         .toString(),
     } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_2",
-      clerkId: "clerk_user_2",
-      active: true,
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-
-    const request = new Request("http://localhost/test", {
-      headers: {
-        authorization: "Bearer sk_live_123",
-      },
-    });
-
-    await expect(resolveAnyAuthContext(request)).resolves.toEqual(
-      UNAUTHENTICATED
-    );
-    expect(usersService.findById).toHaveBeenCalledWith("user_db_2", "org_db_2");
-    expect(mockWaitUntil).not.toHaveBeenCalled();
-    expect(mockIsFeatureEnabled).toHaveBeenCalledWith(
-      "desktop-managed-pop-enforcement",
-      "clerk_user_2"
-    );
-  });
-
-  it("accepts enforce-eligible desktop-managed API keys bearer-only when the feature flag is disabled", async () => {
-    const { publicKey } = generateKeyPairSync("ed25519");
-    mockIsFeatureEnabled.mockResolvedValue(false);
-    vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
-      apiKeyId: "api-key-bound",
-      userId: "user_db_2",
-      organizationId: "org_db_2",
-      scopes: ["read", "write"],
-      source: ApiKeySource.DESKTOP_MANAGED,
-      gatewayId: "gateway-1",
-      boundPublicKey: publicKey
-        .export({ format: "pem", type: "spki" })
-        .toString(),
-    } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_2",
-      clerkId: "clerk_user_2",
-      active: true,
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-    vi.mocked(organizationsService.findById).mockResolvedValue({
-      id: "org_db_2",
-    } as Awaited<ReturnType<typeof organizationsService.findById>>);
 
     const request = new Request("http://localhost/test", {
       headers: {
@@ -267,6 +217,8 @@ describe("resolveAnyAuthContext — org header behavior", () => {
   it("ignores the org header when authenticating via API key", async () => {
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
       apiKeyId: "api-key-1",
+      clerkUserId: "clerk_user_2",
+      organizationClerkId: "clerk_org_2",
       userId: "user_db_2",
       organizationId: "org_db_2",
       scopes: ["read", "write"],
@@ -274,13 +226,6 @@ describe("resolveAnyAuthContext — org header behavior", () => {
       gatewayId: null,
       boundPublicKey: null,
     } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_2",
-      active: true,
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-    vi.mocked(organizationsService.findById).mockResolvedValue({
-      id: "org_db_2",
-    } as Awaited<ReturnType<typeof organizationsService.findById>>);
 
     const request = new Request("http://localhost/test", {
       headers: {
@@ -382,19 +327,10 @@ describe("resolveAnyAuthContext — org header behavior", () => {
     },
   ]) {
     it(`resolves to no context when the org lookup ${orgLookup.label}`, async () => {
-      // Both degrade to "no context" rather than falling through to the session
-      // org — that degradation is the safety property, and a regression here
-      // would silently serve the SESSION org for a request that named another
-      // one. But they REPORT differently since ISS-5118: a denial is a decision
-      // about this caller (401), an outage is not a decision at all (503). The
-      // per-case `expected` is what stops the two collapsing back together.
       vi.mocked(getAuth).mockReturnValue({
         userId: "user_clerk_123",
         orgId: "org_clerk_456",
       } as ReturnType<typeof getAuth>);
-      // The later `auth()` fallback sees the same live session, so this asserts
-      // the rejection holds all the way down the strategy chain rather than
-      // because a subsequent strategy had nothing to work with.
       vi.mocked(auth).mockResolvedValue({
         userId: "user_clerk_123",
         orgId: "org_clerk_456",
@@ -471,6 +407,8 @@ describe("resolveAnyAuthContext — desktop session", () => {
   it("short-circuits sk_live_ API keys before desktop classification", async () => {
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
       apiKeyId: "api-key-1",
+      clerkUserId: "clerk_user_2",
+      organizationClerkId: "clerk_org_2",
       userId: "user_db_2",
       organizationId: "org_db_2",
       scopes: ["read"],
@@ -478,13 +416,6 @@ describe("resolveAnyAuthContext — desktop session", () => {
       gatewayId: null,
       boundPublicKey: null,
     } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_2",
-      active: true,
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-    vi.mocked(organizationsService.findById).mockResolvedValue({
-      id: "org_db_2",
-    } as Awaited<ReturnType<typeof organizationsService.findById>>);
 
     const request = new Request("http://localhost/test", {
       headers: { authorization: "Bearer sk_live_123" },

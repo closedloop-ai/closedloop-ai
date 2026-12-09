@@ -1,9 +1,3 @@
-/**
- * ISS-12552: persist a session's operation claims. The claims
- * are extracted from the parsed session before the import opens a transaction,
- * and stored as one row per session, replaced only when their digest changes,
- * so the sync source sends a session's evidence once per change.
- */
 import { createHash } from "node:crypto";
 import {
   OPERATION_EVIDENCE_EXTRACTOR_VERSION,
@@ -26,7 +20,6 @@ import type { Prisma } from "./generated/client.js";
 import type { ImportSessionContext } from "./import-session-context.js";
 import { advanceSessionSyncWatermark } from "./session-sync-watermark.js";
 
-/** The session's claims and coverage, with the digest the sync source sends. */
 export async function buildSessionOperationEvidence(
   session: NormalizedSession,
   harness: Harness,
@@ -54,12 +47,6 @@ export async function buildSessionOperationEvidence(
   };
 }
 
-/**
- * Store the session's evidence unless the stored row already has its digest.
- * `claimsChanged` tells the caller whether the session owes a re-sync. With
- * no evidence (the attribution policy off) the session's row is deleted, so a
- * rebuild after the policy turns off clears what an earlier import stored.
- */
 export async function importPhaseOperationClaims(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -95,7 +82,6 @@ export async function importPhaseOperationClaims(
   return { claimsChanged: true };
 }
 
-/** Commits are read by the claim extractor itself, so none are mapped here. */
 const GIT_WRITE_ACTION_BY_METHOD: ReadonlyMap<string, GitWriteInput["action"]> =
   new Map([
     [MonitoredSessionCliRefMethod.GitPush, GitWriteAction.Push],
@@ -106,11 +92,6 @@ const refEvidenceSchema = z
   .object({ toolIndex: z.number().int().nonnegative() })
   .loose();
 
-/**
- * ISS-12552: the pushes and PR creates the artifact-ref extractor
- * found, as the write-to-commit join's input: each branch write names its
- * branch and, in its evidence, the tool call that made it.
- */
 export function gitWritesFromRefs(
   refs: readonly ArtifactRefRecord[]
 ): GitWriteInput[] {
@@ -135,11 +116,6 @@ function parseEvidence(evidence: string): { toolIndex: number } | undefined {
   }
 }
 
-/**
- * ISS-12552 (PRD-800 "Rollout"): the session's evidence under the policy
- * it was parsed under, or `null` with the attribution policy off, when no
- * claim is extracted and none is kept.
- */
 export function buildPolicyOperationEvidence(
   ctx: ImportSessionContext
 ): Promise<SessionOperationEvidence | null> {
@@ -153,11 +129,6 @@ export function buildPolicyOperationEvidence(
   );
 }
 
-/**
- * ISS-12552 (PRD-800 "Rollout"): what a session stamped under the base
- * policy without a re-import must not keep: its operation claims and its
- * token-event owners. Advances the sync watermark when anything changed.
- */
 export async function clearSessionAttributionEvidence(
   tx: Prisma.TransactionClient,
   sessionId: string,

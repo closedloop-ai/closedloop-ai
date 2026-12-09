@@ -29,8 +29,6 @@ const ELECTRON_LOG_PREFIX_RE =
   /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] \[[^\]]+\]\s*/;
 const { app, shell } = electron;
 disableElectronLogConsoleTransport();
-// ISS-8906: `durable-log-sink.ts` owns the write path and must stay
-// electron-free; this is the process-local transport it falls back to.
 installLocalDurableTransport(writeToElectronLogFile);
 
 type ElectronLogFile = {
@@ -40,21 +38,6 @@ type ElectronLogFile = {
 
 let initialized = false;
 
-/**
- * Configures the durable Desktop main-process log file. The file transport is
- * the only electron-log transport enabled; GatewayLogger remains the only
- * allowlisted console/stdout transport.
- *
- * ISS-4916: when this instance runs on a redirected `userData` profile (an
- * Electron e2e temp dir, golden mode, an operator `--user-data-dir`), the log is
- * written INSIDE that profile instead of the shared production `main.log`.
- * Callers pass the resolved Electron paths so this module stays free of an
- * `electron` import and the decision stays unit-testable.
- *
- * Writes made before this runs are buffered by `durable-log-sink.ts` and replayed
- * here, so a redirected launch's earliest lines land in its own profile rather
- * than in the production log the transport defaults to.
- */
 export function initializePersistentLogging(
   location?: MainLogLocationInput
 ): void {
@@ -87,22 +70,13 @@ export function initializePersistentLogging(
   };
 
   initialized = true;
-  // Drain AFTER the transport is configured: `drain()` closes the buffer, so the
-  // replayed lines fall through to the real (now correctly located) file.
   drainPreInitLogToLocalTransport();
 }
 
-/** Returns the absolute path to the durable Desktop main log. */
 export function getMainLogFilePath(): string {
   return electronLog.transports.file.getFile().path;
 }
 
-/**
- * The `Desktop boot starting …` line for this instance (ISS-4916): baked build
- * identity plus the default/redirected profile marker and the resolved log path.
- * Thin electron-reading wrapper over {@link formatDesktopBootLine}, which owns
- * the format and is unit-tested without booting Electron.
- */
 export function describeDesktopBootIdentity(): string {
   return formatDesktopBootLine({
     userDataPath: app.getPath("userData"),
@@ -115,10 +89,6 @@ export function describeDesktopBootIdentity(): string {
   });
 }
 
-/**
- * Opens the durable Desktop main log with the platform file handler.
- * Electron returns an empty string on success.
- */
 export async function openMainLogFile(): Promise<
   { ok: true } | { ok: false; error: string }
 > {
@@ -126,11 +96,6 @@ export async function openMainLogFile(): Promise<
   return result ? { ok: false, error: result } : { ok: true };
 }
 
-/**
- * Reads recent durable log lines as previous-session Diagnostics entries.
- * Missing or unreadable files return [] so Desktop boot is never blocked by log
- * tail recovery.
- */
 export async function readPreviousSessionLogTail(
   limit = DEFAULT_PREVIOUS_SESSION_TAIL_LINES,
   filePath = getMainLogFilePath()
@@ -157,7 +122,6 @@ export async function readPreviousSessionLogTail(
   return parsePreviousSessionLogTail(content, limit);
 }
 
-/** Parses durable log content into previous-session Diagnostics entries. */
 export function parsePreviousSessionLogTail(
   content: string,
   limit: number
@@ -170,7 +134,6 @@ export function parsePreviousSessionLogTail(
   return rows.map(parsePreviousSessionLogLine);
 }
 
-/** Parses one durable log line, tolerating non-GatewayLogger legacy lines. */
 export function parsePreviousSessionLogLine(line: string): LogEntry {
   const gatewayEntryIndex = line.indexOf(PERSISTED_GATEWAY_ENTRY_PREFIX);
   if (gatewayEntryIndex >= 0) {
@@ -193,9 +156,7 @@ export function parsePreviousSessionLogLine(line: string): LogEntry {
           session: "previous",
         };
       }
-    } catch {
-      // Fall through to generic legacy parsing.
-    }
+    } catch {}
   }
 
   return {
@@ -207,11 +168,6 @@ export function parsePreviousSessionLogLine(line: string): LogEntry {
   };
 }
 
-/**
- * The process-local durable writer, handed to `durable-log-sink.ts` below. It is
- * the ONLY electron-log write path; every caller goes through that module, which
- * decides between the pre-init buffer, an installed relay sink, and this.
- */
 function writeToElectronLogFile(level: DurableLogLevel, line: string): void {
   try {
     ensureMainLogDirectory();
@@ -224,9 +180,7 @@ function writeToElectronLogFile(level: DurableLogLevel, line: string): void {
     } else {
       electronLog.info(line);
     }
-  } catch {
-    // Persistent logging must never affect Desktop control flow.
-  }
+  } catch {}
 }
 
 function disableElectronLogConsoleTransport(): void {

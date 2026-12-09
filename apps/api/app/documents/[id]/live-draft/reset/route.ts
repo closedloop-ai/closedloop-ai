@@ -36,8 +36,6 @@ export const POST = withAnyAuth<
           user.organizationId
         );
         if (result.ok) {
-          // The reset lands in doc-sync, outside any transaction of ours, so
-          // its receipt is written on its own once doc-sync confirms it.
           await receipts.recordStandalone(
             liveDraftResetReceiptWrite(resolvedId, result.value)
           );

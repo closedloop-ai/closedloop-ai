@@ -7,11 +7,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { SESSION_MESH_RUNTIME_MARKER } from "@repo/api/src/types/session-mesh-local";
 
-export const SESSION_MESH_RUNTIME_MARKER = "active-runtime";
-
-/** Fast shell-side liveness hint, never an authorization credential. The local
- * token and current org/user/compute identity still authorize every request. */
 export class SessionMeshRuntimeMarker {
   private current: string | null = null;
   private readonly file: string;
@@ -42,8 +39,6 @@ export class SessionMeshRuntimeMarker {
 
   private clear(): void {
     this.current = null;
-    // A replacement Desktop process owns its own marker; an old shutdown
-    // must not remove that process's liveness hint.
     if (
       existsSync(this.file) &&
       readFileSync(this.file, "utf8").startsWith(`${process.pid}\n`)

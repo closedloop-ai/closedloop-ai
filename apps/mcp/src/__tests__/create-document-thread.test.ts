@@ -4,7 +4,11 @@ import { registerCreateDocumentThread } from "../tools/create-document-thread.js
 import {
   expectIssue,
   NON_EMPTY_STRING_REJECTION,
+  UUID_REJECTION,
 } from "./fixtures/zod-issues.js";
+
+const USER_ONE = "11111111-1111-4111-8111-111111111111";
+const USER_TWO = "22222222-2222-4222-8222-222222222222";
 
 const registerTool = vi.fn();
 const apiClient = {
@@ -48,6 +52,65 @@ describe("create-document-thread MCP tool", () => {
     expect(calledBody).not.toHaveProperty("anchorText");
   });
 
+  it("sends mentions in the POST body when provided", async () => {
+    apiClient.post.mockResolvedValue({ id: "thread-1" });
+
+    await registeredHandler()?.({
+      documentId: "ISS-42",
+      body: "Please review, @Saffi",
+      mentions: [USER_ONE, USER_TWO],
+    });
+
+    expect(apiClient.post).toHaveBeenCalledWith("/documents/ISS-42/threads", {
+      body: "Please review, @Saffi",
+      mentions: [USER_ONE, USER_TWO],
+    });
+  });
+
+  it("sends mentions beside anchorText on an anchored comment", async () => {
+    apiClient.post.mockResolvedValue({ id: "thread-1" });
+
+    await registeredHandler()?.({
+      documentId: "ISS-42",
+      body: "Look here, @Saffi",
+      anchorText: "specific text",
+      mentions: [USER_ONE],
+    });
+
+    expect(apiClient.post).toHaveBeenCalledWith("/documents/ISS-42/threads", {
+      body: "Look here, @Saffi",
+      anchorText: "specific text",
+      mentions: [USER_ONE],
+    });
+  });
+
+  it("accepts a list of user uuids and rejects a malformed id beside a valid one", () => {
+    const mentionsSchema = registeredSchema()?.mentions as
+      | z.ZodType
+      | undefined;
+
+    expect(mentionsSchema?.safeParse([USER_ONE, USER_TWO]).success).toBe(true);
+    expectIssue(
+      mentionsSchema?.safeParse([USER_ONE, "not-a-uuid"]),
+      [1],
+      UUID_REJECTION
+    );
+    expectIssue(mentionsSchema?.safeParse([""]), [0], UUID_REJECTION);
+    expect(mentionsSchema?.safeParse("not-a-list").success).toBe(false);
+  });
+
+  it("tells the caller what the body must carry for a mention to be placed", () => {
+    const mentionsDescription = registeredSchema()?.mentions?.description ?? "";
+
+    expect(mentionsDescription).toContain("list-users");
+    expect(mentionsDescription).toContain('"@First Last"');
+    expect(mentionsDescription).toContain('"@email"');
+    expect(mentionsDescription).toContain("renders as plain text");
+    expect(mentionsDescription).toContain(
+      "Liveblocks comment store ignores every id"
+    );
+  });
+
   it("describes unanchored comments as Liveblocks artifact-level comments", () => {
     const registration = registerTool.mock.calls[0]?.[1];
     const description = registration?.description ?? "";
@@ -79,6 +142,7 @@ function registeredHandler():
       documentId: string;
       body: string;
       anchorText?: string;
+      mentions?: string[];
     }) => Promise<{ content?: { text?: string }[] }>)
   | undefined {
   return registerTool.mock.calls[0]?.[2];

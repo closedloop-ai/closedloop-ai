@@ -1,13 +1,3 @@
-/**
- * ISS-11409: the document routes Daveth moved from `withAuth` to `withAnyAuth`.
- * `POST /documents/merge` went back to session-only under ISS-11795 and is
- * pinned in `route-auth-session-only.test.ts`.
- *
- * Runs the REAL auth wrappers; only the identity primitives underneath them
- * are replaced (see `route-auth-callers.test-helpers`). Each handler's first
- * org-scoped dependency is spied on, so a case proves the handler ran on
- * behalf of the caller the wrapper resolved, not merely that it answered.
- */
 import { ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   ARTIFACT_BULK_ACTION_SCOPE,
@@ -222,7 +212,10 @@ describe("ISS-11409 document routes moved to withAnyAuth", () => {
       probe(
         identifierMocks.resolveBatchSelection,
         expect.objectContaining({ documentIds: [DOCUMENT_ID] }),
-        identity.organizationId
+        {
+          organizationId: identity.organizationId,
+          viewerUserId: identity.userId,
+        }
       ),
     ],
   });

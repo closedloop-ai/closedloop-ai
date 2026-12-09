@@ -41,9 +41,6 @@ describe("selectListedAttachments", () => {
   });
 
   test("hides an inline row the body renders with an escaped ] in its alt text", () => {
-    // The writer escapes a `]` in alt text, and the body still renders the
-    // image, so the row must stay hidden. ISS-8036 acceptance: "one referenced
-    // from the body does not appear in the list."
     const inline = makeAttachment();
     const rendered = buildInlineAttachmentMarkdownImage(
       buildInlineAttachmentRef(INLINE_ID),
@@ -70,8 +67,6 @@ describe("selectListedAttachments", () => {
   });
 
   test("keeps a context attachment even when an image ref points at it", () => {
-    // Only `inline` rows are ever hidden: a `context` upload is a file the owner
-    // added on purpose, and it stays listed however the body references it.
     const context = makeAttachment({
       id: CONTEXT_ID,
       purpose: AttachmentPurpose.Context,
@@ -127,9 +122,6 @@ describe("selectListedAttachments", () => {
 
 describe("isAttachmentReferencedByContent", () => {
   test("matches a bare prose reference the strict image predicate ignores", () => {
-    // The asymmetry is the point: deleting a file the body mentions in prose
-    // still breaks that mention, so the delete warning errs toward warning
-    // while the visibility filter errs toward showing.
     const content = `See ${buildInlineAttachmentRef(INLINE_ID)}.`;
 
     expect(isAttachmentReferencedByContent(content, INLINE_ID)).toBe(true);

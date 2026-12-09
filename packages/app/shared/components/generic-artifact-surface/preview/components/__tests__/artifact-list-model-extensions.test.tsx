@@ -227,6 +227,28 @@ describe("buildExtensionFilterGroups", () => {
     expect(state.current()).toEqual({ tagged: { selectedValues: [] } });
   });
 
+  it("offers a column's empty option only while a row has no value", () => {
+    const empty = { id: "none", label: "No tag" };
+    const column = extensionColumn("tagged", {
+      emptyFilterOption: empty,
+      filterValues: (artifact) => [...artifact.tags],
+    });
+    const options = (source: GenericArtifact[]) =>
+      withOptions(
+        buildExtensionFilterGroups([column], source, {}, () => undefined)[0]
+      ).options;
+
+    expect(options([...rows, { ...template, id: "c", tags: [] }])).toEqual([
+      { id: "red", label: "red" },
+      { id: "blue", label: "blue" },
+      empty,
+    ]);
+    expect(options(rows)).toEqual([
+      { id: "red", label: "red" },
+      { id: "blue", label: "blue" },
+    ]);
+  });
+
   it("attaches no icon to a known or an unknown column's facet (ISS-12919)", () => {
     const groups = buildExtensionFilterGroups(
       [

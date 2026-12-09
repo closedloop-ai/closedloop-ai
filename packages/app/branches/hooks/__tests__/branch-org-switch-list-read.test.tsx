@@ -27,10 +27,7 @@ import { resolveBranchPageState } from "../../lib/branch-page-state";
 import { DEFAULT_BRANCH_FILTERS } from "../../lib/branch-row";
 import { buildBranchServerPageFilters } from "../../lib/branch-server-page-query";
 import { BranchSortDir, BranchSortKey } from "../../lib/branch-sort-group";
-import {
-  useUrlSyncedBranchFilterState,
-  useUrlSyncedBranchServerState,
-} from "../use-branch-filter-state";
+import { useUrlSyncedBranchServerState } from "../use-branch-filter-state";
 import {
   useBranchSavedViews,
   useBranchSavedViewsStore,
@@ -113,9 +110,6 @@ describe("Branches organization switch reads", () => {
         </Providers>
       );
 
-      // Observe the completed list response AND both production restore gates,
-      // rather than guessing how many microtasks restoration needs. Counts pin
-      // requests across the switch, not the timing of isArrangementSettled alone.
       await waitFor(() =>
         expect(view.getByTestId("settled").textContent).toBe(ORG_B)
       );
@@ -135,17 +129,8 @@ function Probe({ orgId }: { orgId: string }) {
   const view = useBranchViewState(SURFACE_KEY, true);
   const savedViewsStore = useBranchSavedViewsStore(SURFACE_KEY, true);
   const server = useUrlSyncedBranchServerState({
-    groupView: {
-      applyArrangement: view.applyArrangement,
-      collapsedGroups: view.collapsedGroups,
-      grouping: view.grouping,
-      setCollapsedGroups: view.setCollapsedGroups,
-      setGrouping: view.setGrouping,
-    },
     isArrangementSettled: savedViewsStore.isArrangementSettled,
-    isRestored: view.isViewReady,
-    onPageSizePersist: view.setPageSize,
-    persistedPageSize: view.pageSize,
+    remembered: view.remembered,
   });
   const filters = buildBranchServerPageFilters({
     filters: server.filters,
@@ -159,18 +144,8 @@ function Probe({ orgId }: { orgId: string }) {
     { enabled: server.isReadReady },
     { cacheScope: `org:${orgId}` }
   );
-  const legacy = useUrlSyncedBranchFilterState(
-    [],
-    server.pageSize,
-    true,
-    undefined,
-    server.writeViewParams
-  );
   const state = resolveBranchPageState({
-    serverPageActive: pageData.data?.list.pageInfo !== undefined,
-    serverControlsActive: pageData.isPending,
     server,
-    legacy,
     data: pageData.data?.list,
     rows: [],
     pageSize: server.pageSize,
@@ -304,13 +279,10 @@ const orgScopedFeatureFlagAdapter = createStaticFeatureFlagAdapter({
 
 const dataSource: BranchesDataSource = {
   scope: "test",
-  supportsSplitPageData: true,
   list: listSpy,
   detail: () => new Promise<BranchPageDetail>(() => undefined),
   comments: () => new Promise<BranchPrCommentsResponse>(() => undefined),
   trace: () => Promise.resolve(unavailableBranchTraceResult()),
   usage: () => new Promise<BranchUsageSummary>(() => undefined),
   analytics: () => new Promise<BranchAnalytics>(() => undefined),
-  pageData: () =>
-    Promise.reject(new Error("split source must not call pageData")),
 };

@@ -29,15 +29,6 @@ vi.mock("@repo/observability/log", () => ({
   log: { warn: logWarn, info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-/**
- * ISS-6949 — capture what `attachCanonicalDetailMetrics` is handed at call time,
- * so the ORDERING inside `getBranchDetail` is pinned. A reorder that ran the
- * metrics attacher before `attachCanonicalCloudDetailCost` would leave
- * `attributedCostUsd` absent, and `resolveAttributedBranchCost` would silently
- * fall back to the REPLICATED over-count already on `estimatedCostUsd` — a wrong
- * number rather than a decline, which no attacher-level test can see because
- * those hand the attacher a detail whose cost fields are already populated.
- */
 const detailMetricAttachCostSnapshots: {
   estimatedCostUsd: number | null;
   attributedCostUsd: number | null | undefined;
@@ -128,12 +119,6 @@ describe("branchReadService canonical PR arbitration monitors", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // ISS-8902: the divergence/ambiguity emission budget is MODULE-level state
-    // that `vi.clearAllMocks()` does not touch. This file also freezes the clock
-    // below, so the 60s window never rolls on its own — without this reset the
-    // second case in file order to drive a divergence for the same
-    // (organizationId, branchArtifactId) would be silently suppressed and fail
-    // its warn assertion with nothing pointing at a throttle.
     resetBranchCanonicalDivergenceThrottle();
     vi.useFakeTimers();
     vi.setSystemTime(now);
@@ -143,9 +128,6 @@ describe("branchReadService canonical PR arbitration monitors", () => {
     mockDb.commitDetail.findMany.mockResolvedValue([]);
   });
 
-  // ISS-8522: two equally suitable, equally authoritative candidates are NOT
-  // silently resolved. The detail read keeps the pointer's projection and
-  // reports the tie, so the reconciler can revisit it.
   it("reports the ambiguity and keeps the pointer when the tie-break cannot decide", async () => {
     const pointerRow = makeCurrentPullRequestDetail({
       id: "pr-detail-1",
@@ -308,13 +290,11 @@ describe("branchReadService canonical cloud projection", () => {
       currentPullRequestDetail: makeCurrentPullRequestDetail({
         githubCreatedAt: new Date("2026-07-03T04:45:00.000Z"),
       }),
+      storedListValues: { lastActivityAt: occurredAt },
     });
     const candidateActivity = new Map([[branchId, activityAtom]]);
-    // One page for `listBranches`, then the four `getBranchDetail` slots.
-    // Three total left the FOURTH read — the Product gate — on the permissive
-    // fallback, so this case gave the gate ordering no regression protection at
-    // all (see the warning on `mockDetailCandidateSnapshots`).
     mockBranchCandidatePage(mockDb, [branchId], 1, candidateActivity);
+    mockBranchCandidateIds(mockDb, [branchId], candidateActivity);
     mockBranchCandidatePage(mockDb, [branchId], 1, candidateActivity);
     mockBranchCandidatePage(mockDb, [branchId], 1, candidateActivity);
     mockBranchCandidateIds(mockDb, [branchId], candidateActivity);
@@ -352,21 +332,10 @@ describe("branchReadService canonical cloud projection", () => {
     expect(detail?.canonicalActivityEvidence).toEqual(expected);
     expect(detail?.lastActivityAt).toBe(occurredAt.toISOString());
     expect(detail?.leadTime.lastActivityT).toBe(occurredAt.toISOString());
-    // ISS-8821: no linked session, so there is no earliest activity evidence to
-    // measure from. Pinned as `null` rather than left unasserted, which is how
-    // the shipped defect — `firstActivityT` filled from the LAST-active instant
-    // — survived beside the `lastActivityT` assertion above.
     expect(detail?.leadTime.firstActivityT).toBeNull();
     expect(list.items[0]?.canonicalActivityEvidence).not.toMatchObject({
       latestAtom: { sourceEventId: "later-row-query-atom" },
     });
-    // ISS-8016: the list select must NOT load the `activityAtoms` relation. It
-    // used to, and every fetched row was discarded by
-    // `applyBranchCandidateActivitySnapshot` — 610 bound params and no LIMIT for
-    // a value nothing read. This assertion replaces the one that pinned that
-    // dead read in place; the evidence contract itself is asserted above, and
-    // the `later-row-query-atom` expectation is what proves the candidate atom
-    // still wins.
     const listSelect = mockDb.artifact.findMany.mock.calls.at(-1)?.[0]?.select;
     expect(listSelect?.branch?.select?.activityAtoms).toBeUndefined();
   });
@@ -391,7 +360,7 @@ describe("branchReadService canonical cloud projection", () => {
       reason: BranchActivityEvidenceReason.NoEvidence,
     });
     const listSelect = mockDb.artifact.findMany.mock.calls.at(-1)?.[0]?.select;
-    expect(listSelect?.branch?.select).not.toHaveProperty("lastActivityAt");
+    expect(listSelect?.branch?.select).toHaveProperty("lastActivityAt", true);
   });
 
   it("finalizes detail membership and lifecycle data from bounded enrichment", async () => {
@@ -404,9 +373,6 @@ describe("branchReadService canonical cloud projection", () => {
         status: SESSION_STATUS.ACTIVE,
       },
     };
-    // Queued rather than left on the permissive fallback: an exhausted queue
-    // answers every candidate read with an eligible single row, so the Product
-    // gate's slot went unexercised and a reorder past it went unnoticed.
     mockDetailCandidateSnapshots(mockDb, [branchId]);
     mockDb.artifact.findFirst.mockResolvedValue(makeBranchRow());
     mockDb.artifactLink.findMany.mockImplementation((args) => {
@@ -478,9 +444,6 @@ describe("branchReadService canonical cloud projection", () => {
     expect(detail?.sessions).toHaveLength(1);
     expect(detail?.estimatedCostUsd).toBe(4);
     expect(detail?.attributedCostUsd).toBe(4);
-    // ISS-6949: the attributed cost is already on the detail when the metric
-    // attacher reads it. `toBe(4)` rather than `toBeDefined()` so a reorder
-    // cannot pass by leaving the replicated fallback in place.
     expect(detailMetricAttachCostSnapshots).toEqual([
       { estimatedCostUsd: 4, attributedCostUsd: 4 },
     ]);
@@ -511,8 +474,6 @@ describe("branchReadService canonical cloud projection", () => {
   });
 
   it("ISS-8821: anchors detail firstActivityT on the earliest linked session start, not the last-active instant", async () => {
-    // Three instants, all different, so neither the shipped defect (first = the
-    // last-active instant) nor a max-instead-of-min mistake can satisfy this.
     const earliestStart = new Date("2026-07-03T01:00:00.000Z");
     const laterStart = new Date("2026-07-03T02:30:00.000Z");
     const lastActiveAt = new Date("2026-07-03T06:00:00.000Z");
@@ -535,8 +496,6 @@ describe("branchReadService canonical cloud projection", () => {
     mockDb.artifactLink.findMany.mockImplementation((args) => {
       if (args.select?.source?.select?.session) {
         return Promise.resolve([
-          // Deliberately NOT in chronological order, so a fixture that happens
-          // to be sorted cannot stand in for the minimum.
           makeSessionLink(branchId, "later-session", "1.00", null, null, null, {
             sessionStartedAt: laterStart,
           }),
@@ -582,8 +541,6 @@ describe("branchReadService canonical cloud projection", () => {
       closedAt: new Date("2026-07-03T04:00:00.000Z"),
       mergedAt: new Date("2026-07-03T04:00:00.000Z"),
     });
-    // Same reason as above: the Product gate's candidate read has to come from
-    // the queue, not the permissive fallback an exhausted queue supplies.
     mockDetailCandidateSnapshots(mockDb, [branchId]);
     mockDb.artifact.findFirst.mockResolvedValue(
       makeBranchRow({
@@ -639,8 +596,6 @@ describe("branchReadService canonical cloud projection", () => {
   });
 
   it("keeps list and detail common fields aligned for the same branch", async () => {
-    // A second eligible Branch in the org, so the global even-split divisor's
-    // slot carries a value the gate's slot cannot coincide with.
     const globalDivisorBranchId = "22222222-2222-4222-8222-222222222222";
     const sessionLink = makeSessionLink(branchId, "shared-session", "2.50");
     const reviewedLink = makeSessionLink(
@@ -662,14 +617,10 @@ describe("branchReadService canonical cloud projection", () => {
           },
         },
       ],
+      storedListValues: { sessionCount: 1 },
     });
-    // One page for `listBranches`, then the four `getBranchDetail` slots. The
-    // extra `mockBranchCandidateIds` that used to sit between them shifted every
-    // detail slot by one: the divisor pager ate the gate's row and
-    // `globalEligibleBranchIds` was never consumed at all, which only passed
-    // because both were `[branchId]`. `globalDivisorBranchId` differs now, so
-    // that shift reds instead of coinciding.
     mockBranchCandidatePage(mockDb, [branchId]);
+    mockBranchCandidateIds(mockDb, [branchId]);
     mockDetailCandidateSnapshots(mockDb, [globalDivisorBranchId]);
     mockDb.artifact.findMany.mockResolvedValue([row]);
     mockDb.artifact.findFirst.mockResolvedValue(row);
@@ -712,11 +663,6 @@ describe("branchReadService canonical cloud projection", () => {
   });
 
   it("ISS-10364: folds a long-silent run and an unrecognized spelling to Active in the canonical list membership", async () => {
-    // COUNTERFACTUAL. This pinned Stale and Unknown surviving onto branch
-    // membership. The operator retired both words on 2026-09-23, so the two
-    // inputs are kept exactly as they were — a row silent 48h past a 24h
-    // cutoff, and a spelling this build does not model — and only the verdict
-    // moves. A slice that restores either fold has to edit this assertion.
     const staleLinkBase = makeSessionLink(
       branchId,
       "stale-session",

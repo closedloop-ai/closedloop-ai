@@ -1,16 +1,3 @@
-/**
- * Fixtures shared by the `createInsightsHandler` suites.
- *
- * Split out when the section-latency cases moved to their own file (#5818
- * review) and `route-handler.test.ts` crossed the 1,000-line ceiling. Two
- * suites now drive the same handler with the same caller identity, and a
- * second copy of that identity is how they start disagreeing about which org
- * the assertions are about.
- *
- * The `vi.mock` / `vi.hoisted` blocks deliberately do NOT live here: they are
- * hoisted per module graph, so each test file declares its own.
- */
-
 import { ApproverRole } from "@repo/api/src/types/user";
 import type { FilterToken } from "@repo/observability/telemetry/filter-tokens";
 import { NextRequest } from "next/server";
@@ -51,16 +38,6 @@ export function request(path: string): NextRequest {
   return new NextRequest(`http://localhost:3002${path}`);
 }
 
-/**
- * Every telemetry payload of one metric that reached `log.info`, parsed back
- * from JSON.
- *
- * Takes the calls rather than the mock so this module stays free of any
- * particular suite's hoisted mock. Asserting through the REAL sink is the point
- * (see the latency suite's header): a mock of our own emitter would stay green
- * if the `_telemetryMetric` marker, the metric name, or the origin were
- * dropped, and those are the three fields the Datadog pipeline filters on.
- */
 export function metricPayloads(
   logInfoCalls: unknown[][],
   token: FilterToken

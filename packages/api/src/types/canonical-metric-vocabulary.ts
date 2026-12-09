@@ -1,19 +1,3 @@
-/**
- * ISS-10667: the metrics the one-spelling-per-metric ruling governs, enumerated.
- *
- * The four canonical phrases and the three aliases already have owners — this
- * adds no spelling of its own, it imports every one. What it adds is a SHAPE
- * that cannot gain a metric silently: both maps below are exhaustive
- * `Record`s over the union, so a fifth metric fails `tsc` here before it can
- * reach a surface, and `metric-label-vocabulary.test.ts` derives its sets from
- * these rather than listing three constants it happened to know about
- * (marisolashgrove review on #7615).
- *
- * WHAT IT STILL DOES NOT CATCH: an alias constant declared beside its canonical
- * phrase and never joined to this union. Closing that needs the alias strings to
- * have no other declaration site, which is a wider move than this rollout.
- */
-
 import {
   LOC_PER_DOLLAR_ALIAS_LABEL,
   MERGED_LOC_PER_DOLLAR_LABEL,
@@ -41,11 +25,6 @@ export const CANONICAL_METRIC_LABEL: Record<CanonicalMetric, string> = {
   [CanonicalMetric.PushedLocPerDollar]: PUSHED_LOC_PER_DOLLAR_LABEL,
 };
 
-/**
- * Ruling 7's short forms. The two ratio bases share one, which is the alias's
- * whole cost: it drops the basis R4a put first, so a surface rendering both
- * bases together may not reach for it.
- */
 export const CANONICAL_METRIC_ALIAS_LABEL: Record<CanonicalMetric, string> = {
   [CanonicalMetric.TotalEstimatedCost]: TOTAL_ESTIMATED_COST_COPY.shortLabel,
   [CanonicalMetric.TotalTokens]: TOTAL_TOKENS_ALIAS_LABEL,

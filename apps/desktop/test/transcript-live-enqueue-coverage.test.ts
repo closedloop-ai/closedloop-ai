@@ -1,11 +1,3 @@
-/**
- * @file transcript-live-enqueue-coverage.test.ts
- * @description ISS-8730 coverage for `TranscriptLiveEnqueue`
- * (`src/main/transcript-sync/transcript-live-enqueue.ts`) — the archive lane's
- * live-trigger class, exercised directly against a mocked
- * `TranscriptLiveEnqueueDeps` rather than through the full
- * `TranscriptSyncService`. Pins CURRENT behavior only; does not fix source.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -131,8 +123,6 @@ async function flushRunDetached(runDetachedPromises: Promise<unknown>[]) {
   await Promise.all(runDetachedPromises);
 }
 
-// --- enqueueClaudeHook ------------------------------------------------------
-
 test("enqueueClaudeHook: no-ops when the lane is disabled", () => {
   const { deps, armed } = makeDeps({ isEnabled: () => false });
   const enqueue = new TranscriptLiveEnqueue(deps);
@@ -189,9 +179,6 @@ test("enqueueClaudeHook: an untrusted, non-pending path is rejected and logged, 
 });
 
 test("enqueueClaudeHook: a pending untrusted ACTIVITY path arms the debounce without logging", () => {
-  // FEA-3464: `SessionStart`/first `UserPromptSubmit` can fire before the
-  // <uuid>.jsonl is flushed to disk — that benign race defers via the shared
-  // activity debounce rather than logging a rejection.
   const { deps, armed, logs } = makeDeps({
     resolveTrustedTranscriptPath: () => null,
     isPendingTrustedTranscriptPath: () => true,
@@ -210,8 +197,6 @@ test("enqueueClaudeHook: a pending untrusted ACTIVITY path arms the debounce wit
 });
 
 test("enqueueClaudeHook: a pending untrusted TERMINAL path is silently dropped", () => {
-  // flushTerminalHook only enqueues an already-resolved path; a pending race
-  // has no file to flush yet and must not arm or clear anything either.
   const { deps, armed, logs, runDetachedPromises } = makeDeps({
     resolveTrustedTranscriptPath: () => null,
     isPendingTrustedTranscriptPath: () => true,
@@ -313,8 +298,6 @@ test("enqueueClaudeHook: SubagentStop sweeps sidecars, Stop/SessionEnd do not", 
   );
 });
 
-// --- enqueueActivity ---------------------------------------------------------
-
 test("enqueueActivity: no-ops when the lane is disabled", () => {
   const { deps, armed } = makeDeps({ isEnabled: () => false });
   const enqueue = new TranscriptLiveEnqueue(deps);
@@ -347,8 +330,6 @@ test("enqueueActivity: no-ops when externalSessionId or sourcePath is empty", ()
 });
 
 test("enqueueActivity: a batch-materialized harness (opencode) arms nothing", () => {
-  // OpenCode's source is a foreign SQLite DB, not a raw transcript; enqueuing
-  // its "path" from a single changed path would archive the wrong bytes.
   const { deps, armed } = makeDeps();
   const enqueue = new TranscriptLiveEnqueue(deps);
 
@@ -394,8 +375,6 @@ test("enqueueActivity: an already-armed key is not re-armed until it fires (max-
 
   assert.equal(armed?.length, 1, "continuous activity rides one timer");
 });
-
-// --- timer firing -------------------------------------------------------------
 
 test("timer fires: clears its own map entry, allowing a fresh re-arm afterward", () => {
   const { deps, armed } = makeDeps();
@@ -542,8 +521,6 @@ test("timer fires (child arm): a resolved key enqueues under the CHILD's sourceP
     sourcePath: "/c/child.jsonl",
   });
 });
-
-// --- stop() -------------------------------------------------------------------
 
 test("stop(): clears every armed timer, and a cleared key can be re-armed", () => {
   const { deps, armed, cleared } = makeDeps();

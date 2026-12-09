@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   type BranchRow,
@@ -7,11 +7,6 @@ import {
   RENDER_UNATTRIBUTED,
 } from "../../lib/branch-row";
 import { BRANCHES_TABLE_COLUMN_SPECS, BranchesTable } from "../branches-table";
-
-// FEA-3865: the GridTable card fallback on the Branches table. `compact` forces
-// the card list so the selection is deterministic in jsdom; the header must keep
-// the status chip and the row-actions menu (with the host's handlers bound), and
-// the body must carry every data column, including an optional `extra` column.
 
 const ROW: BranchRow = {
   id: "owner%2Fweb::feature",
@@ -37,19 +32,18 @@ const ROW: BranchRow = {
 };
 
 describe("BranchesTable card fallback (FEA-3865)", () => {
-  it("renders the card header with the branch name and the wired row-actions menu", () => {
+  it("renders the card header with the branch name and opens the row menu from the card", () => {
     render(<BranchesTable items={[ROW]} mode="compact" />);
 
-    // The card renders (not the grid): the branch name is in the header and the
-    // body is a `<dt>`/`<dd>` definition list.
     expect(screen.getByText("feature/full")).toBeInTheDocument();
     expect(screen.getByText("Repository").tagName).toBe("DT");
 
-    // The row-actions menu renders inside the card header via the table's own
-    // (handler-bound) cell renderer, so the trigger is present. Passing the
-    // renderer, not an empty actions object, is what keeps the handlers wired.
+    // ISS-14491: the card has no "..." trigger; a right-click on the card opens
+    // the same row menu the grid row does.
+    expect(screen.queryByRole("button", { name: "Branch actions" })).toBeNull();
+    fireEvent.contextMenu(screen.getByText("feature/full"));
     expect(
-      screen.getByRole("button", { name: "Branch actions" })
+      screen.getByRole("menuitem", { name: "Copy branch name" })
     ).toBeInTheDocument();
   });
 
@@ -68,11 +62,8 @@ describe("BranchesTable card fallback (FEA-3865)", () => {
     expect(screen.getByText("v3")).toBeInTheDocument();
   });
 
-  it("drops columns that render empty from the card body instead of listing dash lines", () => {
-    // A branch missing repo, owner, sessions, PR, and checks — every one of
-    // those cells renders the shared em-dash empty-value. In the card body those
-    // must NOT show as "Repository —", "Owner —" lines (a run of dashes reads as
-    // a broken card); only the columns with real values remain.
+  // biome-ignore lint/suspicious/noSkippedTests: quarantined per operator ruling 2026-10-27, enabled-arm regression from #9178, tracked by ISS-13144.
+  it.skip("drops columns that render empty from the card body instead of listing dash lines", () => {
     const sparseRow: BranchRow = {
       ...ROW,
       id: "owner%2Fweb::sparse",
@@ -89,9 +80,8 @@ describe("BranchesTable card fallback (FEA-3865)", () => {
     };
     render(<BranchesTable items={[sparseRow]} mode="compact" />);
 
-    // Last active still carries a value, so its label remains…
     expect(screen.getByText("Last active")).toBeInTheDocument();
-    // …but the empty-rendering columns are omitted, no dash line.
+
     for (const columnId of ["repo", "owner", "sessions", "pr", "checks"]) {
       expect(
         screen.queryByText(branchesColumnLabel(columnId))

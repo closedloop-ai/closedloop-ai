@@ -21,6 +21,10 @@ import {
 import { resolveStatusProvenance } from "@/lib/artifact-status-provenance";
 import { chunksOf } from "@/lib/chunks-of";
 import { reconcileLinkedPullRequestLabelsForArtifacts } from "@/lib/github/artifact-tag-label-reconciliation";
+import {
+  dispatchOwnershipNotifications,
+  notificationActorKindForAuth,
+} from "@/lib/ownership-notifications";
 import { isUserInOrganization } from "@/lib/user-org-membership";
 import { emitBatchPrioritySideEffects } from "./batch-priority-side-effects";
 import { emitBatchStatusSideEffects } from "./batch-status-side-effects";
@@ -30,7 +34,6 @@ import type {
   PlacementRootFieldSnapshot,
 } from "./project-artifact-placement-service-support";
 
-/** Read the root fields carried by a placement receipt, including tag identity. */
 export async function readPlacementRootFields(
   tx: TransactionClient,
   organizationId: string,
@@ -62,7 +65,6 @@ export async function readPlacementRootFields(
     .sort((left, right) => left.artifactId.localeCompare(right.artifactId));
 }
 
-/** Refuse unauthorized or unavailable field changes before the placement write. */
 export async function validatePlacementRootFields(
   tx: TransactionClient,
   organizationId: string,
@@ -136,7 +138,6 @@ export async function validatePlacementRootFields(
   return null;
 }
 
-/** Apply a validated root field projection in the caller's placement transaction. */
 export async function writePlacementRootFields(
   tx: TransactionClient,
   organizationId: string,
@@ -281,7 +282,6 @@ export type PlacementRootFieldCommit = {
   surface?: typeof ArtifactStatusEditSurface.Board;
 };
 
-/** Emit the canonical audit and analytics work only after the placement commits. */
 export async function emitPlacementRootFieldEffects(
   commit: PlacementRootFieldCommit
 ): Promise<void> {
@@ -301,6 +301,7 @@ export async function emitPlacementRootFieldEffects(
   const changedTagArtifactIds: string[] = [];
   for (const row of commit.after) {
     const previous = beforeById.get(row.artifactId);
+
     if (JSON.stringify(previous?.tagIds) !== JSON.stringify(row.tagIds)) {
       changedTagArtifactIds.push(row.artifactId);
     }
@@ -318,6 +319,7 @@ export async function emitPlacementRootFieldEffects(
       priorities.set(row.priority, group);
     }
   }
+  notifyPlacementOwnership(commit, beforeById);
   scheduleTagReconciliation(commit.organizationId, changedTagArtifactIds);
   for (const [status, rows] of statuses) {
     await emitBatchStatusSideEffects({
@@ -362,9 +364,7 @@ export async function emitPlacementRootFieldEffects(
             transactionId: commit.transactionId,
           })
         );
-      } catch {
-        // A committed placement must not fail on best-effort audit dispatch.
-      }
+      } catch {}
     } else {
       emitBatchPrioritySideEffects({
         user,
@@ -414,8 +414,7 @@ function validateRootFieldChange(
   }
   if (
     previous.assigneeId !== next.assigneeId &&
-    type !== ArtifactType.Document &&
-    type !== ArtifactType.Session
+    type !== ArtifactType.Document
   ) {
     return invalidRootFields(
       "A selected artifact does not support this field update"
@@ -458,4 +457,28 @@ function invalidRootFields(message: string): PlacementError {
 
 function placementTypeFilter(includeAllTypes: boolean) {
   return includeAllTypes ? {} : { type: ArtifactType.Document };
+}
+
+function notifyPlacementOwnership(
+  commit: PlacementRootFieldCommit,
+  beforeById: ReadonlyMap<string, PlacementRootFieldSnapshot>
+): void {
+  const inputs: Parameters<typeof dispatchOwnershipNotifications>[1][number][] =
+    [];
+  for (const row of commit.after) {
+    const previous = beforeById.get(row.artifactId);
+    if (previous && previous.assigneeId !== row.assigneeId) {
+      inputs.push({
+        organizationId: commit.organizationId,
+        artifactId: row.artifactId,
+        previousAssigneeId: previous.assigneeId,
+        assigneeId: row.assigneeId,
+        actorId: commit.actor.userId,
+        actorKind: notificationActorKindForAuth(commit.actor.authMethod),
+      });
+    }
+  }
+  if (inputs.length > 0) {
+    dispatchOwnershipNotifications(commit.organizationId, inputs);
+  }
 }

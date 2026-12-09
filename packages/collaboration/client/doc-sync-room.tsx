@@ -7,6 +7,7 @@ import {
   DocSyncFirstOpenSeed,
   type DocSyncTokenResponse,
   docSyncTokenResponseSchema,
+  type IssuedRealtimeToken,
   issuedRealtimeTokenSchema,
 } from "@repo/realtime-contract/protocol";
 import {
@@ -24,19 +25,10 @@ import {
 import { Doc, XmlElement } from "yjs";
 import { z } from "zod";
 import { DocSyncConfigContext } from "./doc-sync-config";
+import { createDocSyncHeldToken } from "./doc-sync-held-token";
 
 export type DocSyncRoomHandle = { provider: HocuspocusProvider; ydoc: Doc };
 
-/**
- * `room` is `null` while the first token is minted: "connecting" stays
- * distinct from "not on doc-sync", which is the context being absent.
- * `failed` means a mint was refused (4xx) or answered with something that is
- * not a token; retrying changes neither, so the room stops trying. It also
- * means the first sync found the document empty after the API reported its
- * first-open seed unconfirmed: the latest version may be missing, and an edit
- * would store the document so the seed could never land (ISS-12508, PLN-2229
- * OQ-3, Kerensa Whitlock 2026-10-23: show an error).
- */
 export type DocSyncRoomState = {
   room: DocSyncRoomHandle | null;
   failed: boolean;
@@ -52,15 +44,6 @@ type DocSyncRoomProps = {
   children: ReactNode;
 };
 
-/**
- * Binds one document room on the doc-sync service (PLN-2189 T-2.2). The first
- * token is minted before the provider exists, because its response names the
- * service URL; every later authentication mints again, so a reconnect never
- * presents an expired token. A `forbidden` refusal is a revoke binding the
- * fresh token too (its `iat` second is at or before the revoke's, PLN-2201
- * GAP-004), so the room mints and authenticates again with backoff, until a
- * token issued after the revoke is admitted or the mint itself is refused.
- */
 export function DocSyncRoom({
   roomId,
   readOnly = false,
@@ -88,9 +71,29 @@ export function DocSyncRoom({
     let reauthAttempt = 0;
     let reauthTimer: ReturnType<typeof setTimeout> | undefined;
     let handle: DocSyncRoomHandle | undefined;
-    // A token minted here and not yet presented; the provider's token
-    // callback hands it out once before minting on its own.
-    let nextToken: string | undefined;
+    const heldToken = createDocSyncHeldToken({
+      now: Date.now,
+      random: Math.random,
+      fetchToken: fetchBody,
+      isConnected: () =>
+        handle?.provider.configuration.websocketProvider.status ===
+        WebSocketStatus.Connected,
+      retryDelayMs: mintRetryDelay,
+      onRenewalFailed: (error: unknown) => {
+        if (disposed) {
+          return false;
+        }
+        if (!isAccessRefusal(error)) {
+          return true;
+        }
+        heldToken.discard();
+        heldToken.stopRenewal();
+        handle?.provider.disconnect();
+        setFailed(true);
+        return false;
+      },
+    });
+    let presentedFresh = true;
 
     const onMintFailed = (error: unknown, retry: () => void) => {
       if (disposed) {
@@ -120,9 +123,6 @@ export function DocSyncRoom({
       reauthTimer = undefined;
     };
 
-    // The re-mint is classified like the first one: the provider's own
-    // `sendToken` swallows a token-callback rejection, so minting here is what
-    // keeps a refused mint from passing for an unsent token.
     const reauthenticate = (provider: HocuspocusProvider) => {
       fetchBody().then(
         (body: unknown) => {
@@ -134,15 +134,13 @@ export function DocSyncRoom({
             setFailed(true);
             return;
           }
-          nextToken = parsed.data.token;
+          heldToken.hold(parsed.data, { fresh: true });
           provider.sendToken().then(() => provider.startSync());
         },
         (error: unknown) => onMintFailed(error, () => scheduleReauth(provider))
       );
     };
 
-    // The refused authentication left the socket open; a reconnect in the
-    // meantime authenticates on its own (`open` cancels this).
     const scheduleReauth = (provider: HocuspocusProvider) => {
       cancelReauth();
       const delay = mintRetryDelay(reauthAttempt);
@@ -156,13 +154,9 @@ export function DocSyncRoom({
       }, delay);
     };
 
-    // `sendToken` turns a token-callback rejection into a non-`forbidden`
-    // `authenticationFailed` and stops, so the reconnect a revoke forces would
-    // neither retry nor fail the room (PR #9079 review). Classified like
-    // `reauthenticate`; the rethrow keeps the provider from authenticating.
     const mintForProvider = async (
       provider: HocuspocusProvider
-    ): Promise<string> => {
+    ): Promise<IssuedRealtimeToken> => {
       let body: unknown;
       try {
         body = await fetchBody();
@@ -177,36 +171,49 @@ export function DocSyncRoom({
         }
         throw parsed.error;
       }
-      return parsed.data.token;
+      return parsed.data;
+    };
+
+    const onAuthenticationFailed = (
+      provider: HocuspocusProvider,
+      reason: string
+    ) => {
+      if (presentedFresh) {
+        if (reason === RealtimeErrorCode.Forbidden) {
+          scheduleReauth(provider);
+        }
+        return;
+      }
+      if (HELD_TOKEN_REFUSALS.has(reason)) {
+        heldToken.discard();
+        reauthenticate(provider);
+      }
     };
 
     const open = (issued: DocSyncTokenResponse, url: string) => {
-      nextToken = issued.token;
+      heldToken.hold(issued, { fresh: true });
       const ydoc = new Doc();
       const provider = new HocuspocusProvider({
         url,
         name: roomId,
         document: ydoc,
         token: async () => {
-          if (nextToken !== undefined) {
-            const token = nextToken;
-            nextToken = undefined;
-            return token;
+          const taken = heldToken.take();
+          if (taken !== undefined) {
+            presentedFresh = taken.fresh;
+            return taken.token;
           }
-          return await mintForProvider(provider);
+          presentedFresh = true;
+          const minted = await mintForProvider(provider);
+          heldToken.hold(minted, { fresh: false });
+          return minted.token;
         },
       });
-      // Only the first mint's report counts: the seed runs before the first
-      // sync, and a later reconnect finds a document someone may have emptied.
       if (issued.firstOpenSeed === DocSyncFirstOpenSeed.Unconfirmed) {
-        // Registered before any `useDocSyncIsSynced` subscriber, so the mark
-        // is set before that hook reads its snapshot.
         const checkFirstSync = () => {
           provider.off("synced", checkFirstSync);
           if (!disposed && isEmptyDocument(ydoc)) {
             providersMissingContent.add(provider);
-            // Nothing written from here can store the document and shut out
-            // the seed the next load retries.
             provider.disconnect();
             setFailed(true);
           }
@@ -214,17 +221,71 @@ export function DocSyncRoom({
         provider.on("synced", checkFirstSync);
       }
       provider.on("authenticationFailed", ({ reason }: { reason: string }) => {
-        if (reason === RealtimeErrorCode.Forbidden && !disposed) {
-          scheduleReauth(provider);
+        if (!disposed) {
+          onAuthenticationFailed(provider, reason);
         }
       });
       provider.on("authenticated", () => {
         reauthAttempt = 0;
         cancelReauth();
+        heldToken.startRenewal();
       });
+      provider.on("disconnect", heldToken.stopRenewal);
       provider.on("open", cancelReauth);
+      if (issued.ownerUrl !== undefined) {
+        followOwner(provider, url);
+      }
       handle = { provider, ydoc };
       setRoom(handle);
+    };
+
+    const followOwner = (provider: HocuspocusProvider, firstUrl: string) => {
+      let currentUrl = firstUrl;
+      let inFlight: object | undefined;
+      let steps = 0;
+      let notBefore = 0;
+      const backOff = () => {
+        notBefore = performance.now() + mintRetryDelay(steps);
+        steps += 1;
+      };
+      provider.on("authenticated", () => {
+        inFlight = undefined;
+        steps = 0;
+        notBefore = 0;
+      });
+      provider.on("close", () => {
+        if (
+          disposed ||
+          inFlight !== undefined ||
+          performance.now() < notBefore
+        ) {
+          return;
+        }
+        const lookup = {};
+        inFlight = lookup;
+        fetchBody()
+          .then((body: unknown) => {
+            if (disposed || inFlight !== lookup) {
+              return;
+            }
+            backOff();
+            const next = answeredUrl(body);
+            if (next !== undefined && next !== currentUrl) {
+              currentUrl = next;
+              provider.configuration.websocketProvider.configuration.url = next;
+            }
+          })
+          .catch(() => {
+            if (inFlight === lookup) {
+              backOff();
+            }
+          })
+          .finally(() => {
+            if (inFlight === lookup) {
+              inFlight = undefined;
+            }
+          });
+      });
     };
 
     const onMinted = (body: unknown) => {
@@ -236,8 +297,9 @@ export function DocSyncRoom({
         setFailed(true);
         return;
       }
-      if (parsed.data.url) {
-        open(parsed.data, parsed.data.url);
+      const target = parsed.data.ownerUrl ?? parsed.data.url;
+      if (target) {
+        open(parsed.data, target);
       } else {
         scheduleRetry();
       }
@@ -254,6 +316,7 @@ export function DocSyncRoom({
       disposed = true;
       clearTimeout(retryTimer);
       cancelReauth();
+      heldToken.stopRenewal();
       setRoom(null);
       setFailed(false);
       handle?.provider.destroy();
@@ -283,12 +346,10 @@ export function DocSyncRoom({
   );
 }
 
-/** `undefined` outside a `DocSyncRoom`; `{ room: null }` while it connects. */
 export function useDocSyncRoom(): DocSyncRoomState | undefined {
   return useContext(DocSyncRoomContext);
 }
 
-/** False for a room whose first sync found its first-open seed missing. */
 export function useDocSyncIsSynced(): boolean {
   const provider = useDocSyncRoom()?.room?.provider;
   const subscribe = useCallback(
@@ -312,11 +373,6 @@ export function useDocSyncIsSynced(): boolean {
   );
 }
 
-/**
- * The awareness fields this client writes: `user` is `{ id, color }` (the
- * shape `CollaborationCaret` reads), `readOnly` marks a historical-version
- * reader.
- */
 export const DocSyncAwarenessField = {
   User: "user",
   ReadOnly: "readOnly",
@@ -325,26 +381,18 @@ export const DocSyncAwarenessField = {
 const MINT_RETRY_BASE_MS = 1000;
 const MINT_RETRY_MAX_MS = 30_000;
 
-function noop() {
-  // Nothing to unsubscribe before the provider exists.
-}
+const ACCESS_REFUSAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404]);
 
-/** Whether this subtree renders under a `DocSyncRoom`, connected or not. */
-export function useIsOnDocSync(): boolean {
-  return useDocSyncRoom() !== undefined;
-}
+const HELD_TOKEN_REFUSALS: ReadonlySet<string> = new Set([
+  RealtimeErrorCode.Unauthorized,
+  RealtimeErrorCode.TokenExpired,
+  RealtimeErrorCode.Forbidden,
+]);
 
-/**
- * The HTTP status the host's API client puts on an answered failure
- * (`ApiError.status` in `@repo/app`, `0` when no response arrived).
- */
+function noop() {}
+
 const answeredMintFailureSchema = z.object({ status: z.number().int() });
 
-/**
- * A 4xx is the server's answer about this caller and room (no access, room
- * gone, bad request), which another mint cannot change. 5xx, a timeout, or a
- * network failure is transient and backs off.
- */
 function isRefusedMint(error: unknown): boolean {
   const answered = answeredMintFailureSchema.safeParse(error);
   return (
@@ -354,17 +402,19 @@ function isRefusedMint(error: unknown): boolean {
   );
 }
 
+function isAccessRefusal(error: unknown): boolean {
+  const answered = answeredMintFailureSchema.safeParse(error);
+  return answered.success && ACCESS_REFUSAL_STATUSES.has(answered.data.status);
+}
+
 function mintRetryDelay(attempt: number): number {
   return Math.min(MINT_RETRY_BASE_MS * 2 ** attempt, MINT_RETRY_MAX_MS);
 }
 
-/** Providers whose first sync found the first-open seed missing; never synced to the editor. */
 const providersMissingContent = new WeakSet<HocuspocusProvider>();
 
-/** The node the editor fills an empty document with. */
 const EMPTY_BLOCK_NODE_NAME = "paragraph";
 
-/** No content, or only empty paragraphs, which an editor binding may write on mount. */
 function isEmptyDocument(ydoc: Doc): boolean {
   return ydoc
     .getXmlFragment(DOCUMENT_FRAGMENT_FIELD)
@@ -375,4 +425,9 @@ function isEmptyDocument(ydoc: Doc): boolean {
         node.nodeName === EMPTY_BLOCK_NODE_NAME &&
         node.length === 0
     );
+}
+
+function answeredUrl(body: unknown): string | undefined {
+  const parsed = docSyncTokenResponseSchema.safeParse(body);
+  return parsed.success ? (parsed.data.ownerUrl ?? parsed.data.url) : undefined;
 }

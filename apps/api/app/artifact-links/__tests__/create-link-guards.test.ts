@@ -1,22 +1,7 @@
-/**
- * ISS-7536 — the two `createLink` failures that must not reach the generic
- * catch as 500s: a self-link, and a repeat of an existing
- * `@@unique([sourceId, targetId, linkType])` row.
- *
- * Self-links are rejected at two layers because the layers see different
- * inputs. Zod compares the RAW body, so it only catches a literal string
- * match; a slug and the UUID it resolves to are different strings there and
- * collapse onto one id only after `resolveArtifactIdentifier`. The service
- * check is the one that actually closes the hole — the aliased case below goes
- * red if it is removed, while every Zod case stays green.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// PRODUCES admission reads the organization graph and placement state, which
-// this suite's database fake does not model; its own coverage is the
-// produces-cycle-admission integration suite.
 vi.mock("@/app/artifact-links/produces-link-admission", () => ({
   refuseProducesLinkCycle: vi.fn(async () => null),
   refuseProducesLinkDepth: vi.fn(async () => null),
@@ -40,7 +25,7 @@ vi.mock("@repo/database", async () => {
   return { ...actual, withDb: mocks.withDb };
 });
 
-import { SELF_ARTIFACT_LINK_MESSAGE } from "../link-messages";
+import { SELF_ARTIFACT_LINK_MESSAGE } from "@repo/api/src/types/artifact-link-messages";
 import { artifactLinksService } from "../service";
 import { createArtifactLinkValidator } from "../validators";
 
@@ -54,16 +39,10 @@ function prismaError(code: string): Error & { code: string } {
   return Object.assign(new Error(`Prisma error ${code}`), { code });
 }
 
-/** The documented Prisma shape: the constraint arrives on `meta.target`. */
 function metaTargetError(target: unknown): Error {
   return Object.assign(prismaError("P2002"), { meta: { target } });
 }
 
-/**
- * The shape `@prisma/adapter-pg` 7.8 actually emits — copied from a real
- * duplicate insert in the integration suite. `meta.target` is absent entirely,
- * which is why the service consults a second extractor.
- */
 function driverAdapterError(
   constraint: { fields: string[] } | { index: string }
 ): Error {
@@ -170,15 +149,9 @@ describe("artifactLinksService.createLink — ISS-7536 guards", () => {
 
     expect(result).toEqual({ ok: false, error: Status.BadRequest });
     expect(mocks.linkCreate).not.toHaveBeenCalled();
-    // Ahead of the endpoint reads: nothing is disclosed by rejecting two
-    // identical ids, so the two org lookups are never issued.
     expect(mocks.artifactFindFirst).not.toHaveBeenCalled();
   });
 
-  // apps/api/AGENTS.md requires handling BOTH the constraint-name string and
-  // the field/column array shapes an adapter may report in `meta.target`, with
-  // a test per shape. The real shape this adapter emits is pinned separately by
-  // the integration suite.
   it.each([
     {
       label: "meta.target index name",
@@ -233,8 +206,6 @@ describe("artifactLinksService.createLink — ISS-7536 guards", () => {
     },
     { label: "an unrelated index name", target: "artifacts_slug_key" },
   ])("re-throws a P2002 whose target is only $label", async ({ target }) => {
-    // Partial overlap is NOT this constraint. Classifying it as one would
-    // tell the caller a link already exists when a different unique failed.
     mocks.linkCreate.mockRejectedValue(metaTargetError(target));
 
     await expect(
@@ -247,9 +218,6 @@ describe("artifactLinksService.createLink — ISS-7536 guards", () => {
   });
 
   it("re-throws a P2002 raised by a different constraint", async () => {
-    // Reporting an unrelated unique violation as "this link already exists"
-    // would tell the caller to stop retrying a write that never conflicted on
-    // the link.
     mocks.linkCreate.mockRejectedValue(metaTargetError("artifacts_slug_key"));
 
     await expect(
@@ -284,7 +252,6 @@ describe("artifactLinksService.createLink — ISS-7536 guards", () => {
       metadata: null,
       createdAt,
     });
-    // The PRODUCES target is not a branch, so no evidence is derived.
     mocks.artifactFindFirst.mockResolvedValue(null);
 
     const result = await artifactLinksService.createLink(ORG, {

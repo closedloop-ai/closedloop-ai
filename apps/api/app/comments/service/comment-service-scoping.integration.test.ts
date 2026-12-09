@@ -1,20 +1,13 @@
-/**
- * ISS-11212 (PLN-2121, acceptance criterion 4): the comment service against a
- * real database. Every command and read on another org's artifact, thread or
- * comment is `not_found`, and each source policy's allowed and denied actions
- * hold, including the staff-only `parsing_bug` kind.
- */
 import { ThreadStatus, TraceCommentKind } from "@repo/api/src/types/comment";
 import { CommentAnchorState } from "@repo/api/src/types/comment-anchor";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
-import type { CommentThreadDto } from "@repo/api/src/types/comment-thread-dto";
+import {
+  CommentDestination,
+  type CommentThreadDto,
+} from "@repo/api/src/types/comment-thread-dto";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -122,8 +115,6 @@ describeIfDb("comment service: two-org scoping", () => {
 
   it("answers not_found to every command addressed at another org's thread or comment", async () => {
     const viewer = orgA.author;
-    // A target that names org B's artifact under org A's id: every lookup
-    // inside the command must still carry the org predicate.
     const forged: CommentTarget = {
       ...orgB.session,
       organizationId: viewer.organizationId,
@@ -244,6 +235,24 @@ describeIfDb("comment service: source policies", () => {
     expect(stored).toBe(0);
   });
 
+  it("refuses a GitHub-destined comment that cannot publish there and stores no local-only copy", async () => {
+    const clientId = `github-refused-${org.organizationId}`;
+    const refused = await commentsService.createThread({
+      viewer: org.author,
+      target: org.session,
+      anchor: commentTraceAnchor(3),
+      body: "to github",
+      clientId,
+      destination: CommentDestination.Github,
+      present: presenter(org.author, org.session),
+    });
+    expect(refused).toEqual(denied);
+    const stored = await withDb((db) =>
+      db.commentThread.count({ where: { externalId: clientId } })
+    );
+    expect(stored).toBe(0);
+  });
+
   it("refuses a parsing_bug thread on a Branch even from staff", async () => {
     const refused = await commentsService.createThread({
       viewer: org.staff,
@@ -323,7 +332,6 @@ describeIfDb("comment service: source policies", () => {
       resolvedById: org.other.userId,
     });
 
-    // A second resolve, from a pane that had not refreshed, keeps the first resolver.
     const repeated = await commentsService.resolveCommentThread({
       viewer: org.author,
       threadId: thread.id,

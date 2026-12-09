@@ -5,8 +5,6 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, userEvent, within } from "storybook/test";
 
-// Fixture labels only: the primitive owns no copy, so every string below is a
-// fictional directory or a placeholder reason a consumer would supply.
 const FLAT_NODES: CheckboxTreeNode[] = [
   { id: "acme-web", label: "~/code/acme-web" },
   { id: "acme-api", label: "~/code/acme-api" },
@@ -65,16 +63,6 @@ const LOCKED_NODES: CheckboxTreeNode[] = [
   { id: "notes", label: "~/notes" },
 ];
 
-/**
- * A tree of checkable rows with inherited selection: checking a parent checks
- * its subtree, children added later included, and a parent whose children
- * disagree shows `mixed`. Checking every child one by one draws the parent
- * checked but never reports the parent's id, so a later child is not consented
- * to on its behalf. Follows the
- * WAI-ARIA tree pattern — one tab stop, arrows move and open/close, Space
- * toggles. Labels, reasons and the tree's own name are all props; the
- * primitive renders no copy of its own.
- */
 const meta = {
   title: "Primitives/Inputs/Checkbox Tree",
   component: CheckboxTree,
@@ -93,8 +81,6 @@ const meta = {
   },
   argTypes: {
     "aria-label": { control: "text", table: { category: "Accessibility" } },
-    // The tree's shape is fixture data, and each state below is its own
-    // story, so the node list, the id sets and the callbacks get no control.
     nodes: { control: false },
     checkedIds: { control: false },
     defaultCheckedIds: { control: false },
@@ -109,7 +95,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Flat: every row is a root, so no row publishes `aria-expanded`. */
 export const Default: Story = {
   args: { defaultCheckedIds: ["acme-api"] },
   play: async ({ canvasElement }) => {
@@ -121,7 +106,6 @@ export const Default: Story = {
   },
 };
 
-/** Nested, with the first two levels open. */
 export const Nested: Story = {
   args: {
     nodes: NESTED_NODES,
@@ -139,10 +123,6 @@ export const Nested: Story = {
   },
 };
 
-/**
- * One checked leaf makes every ancestor `mixed`. Toggling a mixed parent
- * checks the rest of its subtree.
- */
 export const MixedSelection: Story = {
   args: {
     nodes: NESTED_NODES,
@@ -159,14 +139,6 @@ export const MixedSelection: Story = {
   },
 };
 
-/**
- * Disabled and read-only rows keep their check whatever happens around them,
- * and announce the consumer's reason as their description. A lock covers the
- * subtree: `keys` is locked by, and described with, `acme-vault`. The locked
- * value is checked, so `~/code` can never be cleared while it stays checked.
- * A read-only row stays at full strength because its value is real, just set
- * elsewhere.
- */
 export const ReadOnly: Story = {
   args: {
     nodes: LOCKED_NODES,
@@ -206,11 +178,6 @@ const LONG_NODES: CheckboxTreeNode[] = [
   },
 ];
 
-/**
- * Labels end-truncate in a narrow column, so two paths that differ only in
- * their tail become indistinguishable. This is today's behaviour, shown so a
- * consumer with path labels can decide how to shorten them before passing them in.
- */
 export const LongLabels: Story = {
   args: {
     nodes: LONG_NODES,

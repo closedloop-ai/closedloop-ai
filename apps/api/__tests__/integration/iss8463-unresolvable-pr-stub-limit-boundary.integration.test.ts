@@ -1,12 +1,3 @@
-/**
- * ISS-8463 / #6241 review — the LIMIT boundary of the unresolvable-stub
- * backfill, against Postgres.
- *
- * Separate from the population-predicate suite because it asks a different
- * question: not "which rows are eligible" but "which of the eligible rows does
- * a capped run actually clear, and does the summary say so". The fixture both
- * share lives in `iss8463-stub-backfill-fixtures.ts`.
- */
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -35,7 +26,6 @@ function groupsForOrg(
   );
 }
 
-/** Cleared rows folded to one count per repo, the grain the KPI is stated at. */
 function clearedByRepo(cleared: { repositoryFullName: string | null }[]) {
   const counts: Record<string, number> = Object.create(null);
   for (const row of cleared) {
@@ -45,15 +35,6 @@ function clearedByRepo(cleared: { repositoryFullName: string | null }[]) {
   return counts;
 }
 
-/**
- * The defect #6241 review caught: a `LIMIT` smaller than the eligible population
- * clears only the globally oldest rows, but the summary labelled every eligible
- * row — and every eligible group — as the delivery-coverage step.
- *
- * Each case asserts the summary against what `applyStampBackfill` ACTUALLY
- * clears under the same cutoff and limit, so the two can only agree by being the
- * same window rather than by both being plausible.
- */
 describeIfDb(
   "unresolvable PR stub backfill — LIMIT boundary (ISS-8463)",
   () => {
@@ -67,8 +48,6 @@ describeIfDb(
         expect(population.eligibleTotal).toBe(5);
         expect(population.selectedTotal).toBe(3);
         expect(population.truncated).toBe(true);
-        // Two of the three oldest are in REPO and one is in SECOND_REPO, so
-        // neither group's selected count equals its eligible count.
         expect(groupsForOrg(population, fx.organizationId)).toEqual([
           {
             organizationId: fx.organizationId,
@@ -86,7 +65,6 @@ describeIfDb(
           },
         ]);
 
-        // The apply is the oracle: the projected step must be the realized one.
         const cleared = await applyStampBackfill({
           runId: randomUUID(),
           cutoff: CUTOFF,
@@ -132,8 +110,6 @@ describeIfDb(
 
         expect(population.eligibleTotal).toBe(5);
         expect(population.selectedTotal).toBe(5);
-        // A LIMIT larger than the population truncates nothing; announcing a
-        // partial outcome here would be a wrong number in the other direction.
         expect(population.truncated).toBe(false);
 
         const cleared = await applyStampBackfill({

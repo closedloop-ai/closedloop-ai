@@ -1,26 +1,11 @@
-/**
- * ISS-7207: launched Desktop coverage for Branch Details Sessions & timeline.
- *
- * NO STICKY-SHELL CHECK HERE. It asserted that a 560px desktop window left
- * `.sd3-scroll.bq-page-scroll` room for the 253px timeline rail plus 96px of
- * scroll. ISS-4715 made `StartupReadinessPanel` an unconditional in-flow band
- * above that scroller, which left the 560px fixture 238px and made the claim
- * unmakeable on this shell. ISS-10492 deleted that panel — the one progress
- * surface is now a FIXED-position bar whose height the shell offsets — so the
- * band is gone, but the assertion stays deleted: it was a pre-panel layout
- * expectation that no longer describes this shell's chrome either way, and
- * restoring it would pin a measurement nobody has re-derived. The rail itself is shared CSS
- * (`packages/app/branches/branch-timeline.css`) and `expectTimelineStickyShell`
- * in `e2e/branch-details-comprehensive.spec.ts` still asserts it, unchanged, on
- * the web shell.
- *
- * Prerequisite: `pnpm -C apps/desktop build`.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  ARTIFACT_DETAIL_TAB_LABELS,
+  ArtifactDetailTab,
+} from "@repo/app/shared/lib/artifact-detail-tab.ts";
 import axe from "axe-core";
 import {
   DENSE_TIMELINE_EVENT_LABELS,
@@ -34,16 +19,12 @@ import {
   detailFor,
 } from "../../../../e2e/helpers/branch-details-comprehensive-data";
 import { expectWcagAaClean } from "../../../../e2e/helpers/critical-wcag-aa";
-// ISS-10599: the canonical constant, reached by RELATIVE path. The literal
-// above is re-typed because `@repo/…` workspace specifiers do not resolve under
-// Playwright's ESM loader; a relative `.ts` path does — this spec already
-// imports the repo-root `e2e/helpers` that way — so the one key this spec seeds
-// is the real constant and cannot drift from it.
 import { TIMELINE_SCALE_VISIBLE_LABEL_FLAG_KEY } from "../../../../packages/api/src/types/timeline-scale-visible-label-flag";
 import {
   type DesktopAuthState,
   DesktopAuthStatus,
 } from "../../src/shared/contracts.js";
+import { MIN_WINDOW_WIDTH } from "../../src/shared/window-defaults.js";
 import { launchAuthenticatedDesktopApp } from "./helpers/authenticated-desktop-app";
 import {
   AUTHENTICATED_ACCESS_TOKEN,
@@ -64,7 +45,7 @@ import { mergeE2eFeatureFlagAssignment } from "./helpers/e2e-feature-flag-assign
 
 const GROUP_BY_NAME_PATTERN = /group by/i;
 const JUMP_TO_EVENT_PATTERN = /Jump to /;
-const NARROW_VIEWPORT = { height: 844, width: 390 };
+const NARROW_VIEWPORT = { height: 844, width: MIN_WINDOW_WIDTH };
 const SCALE_GROUP_NAME = "Timeline scale";
 const SCALE_OPTION_1H_NAME = "1h timeline scale";
 const SCALE_OPTION_12H_NAME = "12h timeline scale";
@@ -78,12 +59,6 @@ const LEGACY_MIXED_TIMELINE_LABEL_PATTERN = /\$17\.50|Tamsin \$7\.50/;
 const PARTIAL_TIMELINE_LABEL_PATTERN = /\$5\.00.*Tamsin \$5\.00/;
 const LEGACY_PARTIAL_TIMELINE_LABEL_PATTERN =
   /\$10\.00|Cosimo \$10\.00|Tamsin \$10\.00/;
-/**
- * Desktop E2E cannot import the shared flag registry directly because its
- * extension-less workspace specifiers do not resolve under Playwright's ESM
- * loader. `apps/desktop/test/feature-flags-cross-surface.test.ts` pins this
- * literal against the Desktop Labs alias.
- */
 const BRANCH_TIMELINE_COST_FALLBACK_MARKER_FLAG_KEY =
   "branch-timeline-cost-fallback-marker";
 
@@ -135,16 +110,10 @@ test.describe("Branch Details timeline", () => {
                   gatewayId: AUTHENTICATED_GATEWAY_ID,
                   id: "branch-details-marker-profile",
                   name: "Branch Details Markers E2E",
-                  relayOrigin: "http://127.0.0.1:9",
                   webAppOrigin: "http://127.0.0.1:3000",
                 },
               ],
             });
-            // ISS-10599: the PostHog-assignment side ONLY. Per root AGENTS.md a
-            // shared key gets no desktop Labs registry entry, so this must not
-            // go through `seedDesktopFeatureFlags`, which also writes a settings
-            // flag — that would seed a registry shadow the renderer no longer
-            // reads and this spec would then claim a gate that is not the gate.
             mergeE2eFeatureFlagAssignment(launchUserDataDir, {
               [TIMELINE_SCALE_VISIBLE_LABEL_FLAG_KEY]: true,
             });
@@ -168,7 +137,12 @@ test.describe("Branch Details timeline", () => {
             userId: AUTHENTICATED_USER_ID,
           });
         await gotoHash(page, `/branches/${BRANCH_ID}`);
-        await page.getByRole("tab", { name: "Sessions & timeline" }).click();
+        await page
+          .getByRole("tab", {
+            exact: true,
+            name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions],
+          })
+          .click();
         await expectSparseTimelineMarkerRail(page);
         await expectTimelineGroupBy(page);
         expectCompleteTraceRequests(server.requests, 1);
@@ -182,7 +156,12 @@ test.describe("Branch Details timeline", () => {
         useDenseTrace = true;
         await page.reload();
         await gotoHash(page, `/branches/${BRANCH_ID}`);
-        await page.getByRole("tab", { name: "Sessions & timeline" }).click();
+        await page
+          .getByRole("tab", {
+            exact: true,
+            name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions],
+          })
+          .click();
         await expectDenseTimelineMarkerRail(page);
         expectCompleteTraceRequests(server.requests, 2);
         await expectWcagAaClean(page, axe.source, {
@@ -242,7 +221,6 @@ test.describe("Branch Details timeline", () => {
                   gatewayId: AUTHENTICATED_GATEWAY_ID,
                   id: "branch-details-mixed-cost-profile",
                   name: "Branch Details Mixed Cost E2E",
-                  relayOrigin: "http://127.0.0.1:9",
                   webAppOrigin: "http://127.0.0.1:3000",
                 },
               ],
@@ -270,7 +248,12 @@ test.describe("Branch Details timeline", () => {
             userId: AUTHENTICATED_USER_ID,
           });
         await gotoHash(page, `/branches/${BRANCH_ID}`);
-        await page.getByRole("tab", { name: "Sessions & timeline" }).click();
+        await page
+          .getByRole("tab", {
+            exact: true,
+            name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions],
+          })
+          .click();
         const timeline = page.locator("section.bq-act", {
           hasText: "PR timeline",
         });
@@ -290,7 +273,12 @@ test.describe("Branch Details timeline", () => {
         traceFactory = partiallyLoadedMixedTimelineTraceResponse;
         await page.reload();
         await gotoHash(page, `/branches/${BRANCH_ID}`);
-        await page.getByRole("tab", { name: "Sessions & timeline" }).click();
+        await page
+          .getByRole("tab", {
+            exact: true,
+            name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions],
+          })
+          .click();
         await expect(
           timeline.getByText("$5.00*", { exact: true }).first()
         ).toBeVisible();
@@ -308,7 +296,12 @@ test.describe("Branch Details timeline", () => {
         traceFactory = unpricedTimelineTraceResponse;
         await page.reload();
         await gotoHash(page, `/branches/${BRANCH_ID}`);
-        await page.getByRole("tab", { name: "Sessions & timeline" }).click();
+        await page
+          .getByRole("tab", {
+            exact: true,
+            name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions],
+          })
+          .click();
         await expectTimelineCostUnavailable(timeline);
         expectCompleteTraceRequests(server.requests, 3);
 
@@ -316,7 +309,12 @@ test.describe("Branch Details timeline", () => {
         traceFactory = mixedZeroAndUnpricedTimelineTraceResponse;
         await page.reload();
         await gotoHash(page, `/branches/${BRANCH_ID}`);
-        await page.getByRole("tab", { name: "Sessions & timeline" }).click();
+        await page
+          .getByRole("tab", {
+            exact: true,
+            name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions],
+          })
+          .click();
         await expectTimelineCostUnavailable(timeline);
         expectCompleteTraceRequests(server.requests, 4);
         expect(pageErrors).toEqual([]);
@@ -462,7 +460,6 @@ async function expectTimelineCostUnavailable(timeline: Locator): Promise<void> {
 
   const locPerDollarStat = timeline.locator(".bq-stat-loc").first();
   await expect(locPerDollarStat.getByText("—", { exact: true })).toBeVisible();
-  // ISS-12207: no "LOC/$" unit follows an absent ratio.
   await expect(locPerDollarStat).not.toContainText("LOC/$");
 }
 
@@ -483,7 +480,7 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
           );
           return maxScrollWidth - document.documentElement.clientWidth;
         }),
-      { message: "Branch Details should not overflow horizontally at 390px" }
+      { message: "Branch Details should fit the minimum Desktop width" }
     )
     .toBeLessThanOrEqual(1);
 }
@@ -517,14 +514,6 @@ async function expectTimelineScaleAndScrubber(page: Page): Promise<void> {
     name: GROUP_BY_NAME_PATTERN,
   });
   await expect(scaleGroup).toBeVisible();
-  /*
-   * ISS-10599 regression, desktop shell (#7592 review, whitlockk). The locator
-   * above resolves the group by its ACCESSIBLE NAME, which the pre-fix control
-   * already had through `aria-label` — so it was green against the very defect.
-   * What only the fix makes true is that the name is PAINTED and that the group
-   * is named FROM the painted element. The launch that reaches this helper
-   * seeds the visible-label assignment; see `beforeLaunch` above.
-   */
   const scaleLabelId = await scaleGroup.getAttribute("aria-labelledby");
   expect(scaleLabelId).toBeTruthy();
   const scaleLabel = page.locator(`#${scaleLabelId}`);

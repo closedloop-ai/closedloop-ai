@@ -1,14 +1,3 @@
-/**
- * ISS-8660: a non-string in a persisted posthog-js person-info record kills
- * capture entirely and silently.
- *
- * Every case here drives a REAL posthog-js — the copy `@posthog/next`
- * initializes in production, via this package's vitest alias — against a
- * `localStorage+cookie` store seeded the way a browser would already hold it,
- * and then asserts an event WAS captured. "Nothing threw" is not the assertion:
- * a client that never initialized satisfies that, and so does the bug itself,
- * whose whole symptom is that capture stops without an error anyone sees.
- */
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -42,9 +31,6 @@ const { mockPostHogProvider, activeClient, pageViewRoute } = vi.hoisted(() => ({
 
 vi.mock("@next/third-parties/google", () => ({ GoogleAnalytics: () => null }));
 vi.mock("@vercel/analytics/react", () => ({ Analytics: () => null }));
-// `PostHogProvider` renders children directly and `usePostHog` hands back the
-// real client this file initialized, so the tree under test — the guard, then
-// `PostHogPageView` — is the one `AnalyticsProvider` really renders.
 vi.mock("@posthog/next", () => ({
   usePostHog: () => activeClient.current,
   PostHogProvider: mockPostHogProvider,
@@ -89,8 +75,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
 
     const captured = await renderAnalyticsProvider(store);
 
-    // Emitted by the app itself from a `useEffect`, so this is the guard's
-    // render-phase sweep beating the app's first capture, not a synthetic call.
     expect(eventNames(captured)).toContain("$pageview");
   });
 
@@ -109,8 +93,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
   });
 
   it("still captures when $initial_person_info holds a number for an identified person", async () => {
-    // The second store, and the worse one: written with `register_once`, so
-    // posthog-js never overwrites it. Read once the person is identified.
     const store = seedPersistence({
       $user_state: "identified",
       [PersistedPersonInfoKey.InitialPersonInfo]: {
@@ -153,8 +135,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
       ...liveSession(),
       [PersistedPersonInfoKey.ClientSessionProps]: {
         sessionId: SESSION_ID,
-        // An object where a string belongs — the shape whose contents must
-        // never be forwarded.
         props: { r: HEALTHY_REFERRER, u: { href: secret } },
       },
     });
@@ -186,7 +166,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
 
     const captured = await renderAnalyticsProvider(store);
 
-    // Capture is alive here too, so "no report" cannot be a dead client.
     expect(eventNames(captured)).toContain("$pageview");
     expect(eventNames(captured)).not.toContain(
       ANALYTICS_PERSISTENCE_REPAIRED_EVENT
@@ -211,8 +190,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
   });
 
   it("leaves a shape it does not recognize untouched rather than guessing", async () => {
-    // posthog-js's own legacy shape, carrying no `r`/`u`, and a scalar a future
-    // release could store. Neither throws, so neither is this guard's business.
     const legacy = {
       sessionId: SESSION_ID,
       props: { initialPathName: "/acme", referringDomain: "google.com" },
@@ -239,10 +216,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
     const store = seedPersistence({
       ...liveSession(),
       $user_state: "identified",
-      // Both records, and both fields of one of them: the aggregation across
-      // sites and across fields is only pinned where more than one of each
-      // exists. With a single bad field everywhere, reporting element zero and
-      // reporting all of them are the same string.
       [PersistedPersonInfoKey.ClientSessionProps]: {
         sessionId: SESSION_ID,
         props: { r: true, u: 12_345 },
@@ -264,8 +237,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
       r: HEALTHY_REFERRER,
     });
 
-    // `$initial_person_info` never self-heals, so a report naming only the
-    // first repair would undercount the failure mode that actually persists.
     const report = captured.find(
       (event) => event.event === ANALYTICS_PERSISTENCE_REPAIRED_EVENT
     );
@@ -279,9 +250,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
       `${PersistedPersonInfoKey.InitialPersonInfo}.u:number`,
     ]);
 
-    // The permanent-outage case: a SECOND client, reading the same store with
-    // no guard in the tree at all, the way the browser would on the next load.
-    // Before the repair this instance is dead on arrival, forever.
     const reloaded = initPostHog(
       store,
       "reload",
@@ -293,8 +261,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
   });
 
   it("sweeps on a surface that does not track page views, the way apps/web mounts it", async () => {
-    // `apps/web/app/[locale]/layout.tsx:45` omits `trackPageViews`, so the
-    // `$pageview` every other case leans on does not exist there.
     const store = seedPersistence({
       ...liveSession(),
       [PersistedPersonInfoKey.ClientSessionProps]: {
@@ -314,8 +280,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
   });
 
   it("does not leak the current route's secrets through the report it emits", async () => {
-    // The report is an ordinary event, so posthog-js attaches its own
-    // `$current_url` from `window.location.href`.
     const state = "9f3c-csrf-token";
     navigateTo(`/connect/github?state=${state}&provider=github`);
     const store = seedPersistence({
@@ -333,7 +297,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
     );
     expect(report).toBeDefined();
     expect(JSON.stringify(report)).not.toContain(state);
-    // The positive half: the route IS on the event, just without the secret.
     expect(report?.properties.$current_url).toContain("/connect/github");
   });
 
@@ -347,8 +310,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
     });
     const seeded = readPersisted(store);
 
-    // What a mount outside a `<PostHogProvider>` hands the hook — the shape
-    // `posthog-default-properties.test.tsx` already renders this tree in.
     activeClient.current = null;
     const { AnalyticsProvider } = await import("./provider");
     const { container } = render(
@@ -358,7 +319,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
     );
 
     expect(container.textContent).toBe("Application");
-    // Untouched, rather than rewritten from a client that does not exist.
     expect(readPersisted(store)).toEqual(seeded);
   });
 
@@ -373,9 +333,6 @@ describe("persisted person-info records posthog-js reads on every capture", () =
 
 describe("the persistence keys this guard sweeps", () => {
   it("are the keys posthog-js itself writes", async () => {
-    // Pinned against posthog-js's own persisted output rather than against this
-    // module's constants: a renamed key would otherwise leave the sweep reading
-    // nothing and reporting nothing, which is indistinguishable from healthy.
     const store = nextStore();
     const client = initPostHog(
       store,
@@ -391,8 +348,6 @@ describe("the persistence keys this guard sweeps", () => {
         PersistedPersonInfoKey.InitialPersonInfo,
       ])
     );
-    // And the INNER field names: a release that renamed `r`/`u` would leave
-    // `dropNonStringFields` matching nothing, an outage that looks like health.
     for (const record of [
       (
         persisted[PersistedPersonInfoKey.ClientSessionProps] as {
@@ -428,7 +383,6 @@ describe("the persistence keys this guard sweeps", () => {
 type CapturedEvent = { event: string; properties: Record<string, unknown> };
 type PostHogStore = { token: string; storageKey: string };
 
-/** The posthog-js version `@posthog/next` resolves, read off its manifest. */
 function shippedPostHogVersion(): string {
   const fromHere = createRequire(import.meta.url);
   const fromPostHogNext = createRequire(fromHere.resolve("@posthog/next"));
@@ -451,14 +405,12 @@ function shippedPostHogVersion(): string {
   );
 }
 
-/** A store nobody else in this file shares, so cases cannot poison each other. */
 function nextStore(): PostHogStore {
   tokenCounter += 1;
   const token = `phc_iss8660_${tokenCounter}`;
   return { token, storageKey: `ph_${token}_posthog` };
 }
 
-/** Write the persisted record a browser would already be holding. */
 function seedPersistence(props: Record<string, unknown>): PostHogStore {
   const store = nextStore();
   globalThis.localStorage.setItem(
@@ -468,12 +420,6 @@ function seedPersistence(props: Record<string, unknown>): PostHogStore {
   return store;
 }
 
-/**
- * What makes a seeded `$client_session_props` SURVIVE init, and load-bearing in
- * every case that seeds one: `SessionPropsManager` rewrites the record whenever
- * the stored `sessionId` differs from the live one, so a case omitting this
- * gets a freshly-derived healthy record and passes with the guard deleted.
- */
 function liveSession(): Record<string, unknown> {
   const now = Date.now();
   return { $sesid: [now, SESSION_ID, now] };
@@ -487,13 +433,6 @@ function readPersisted(store: PostHogStore): Record<string, unknown> {
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
-/**
- * `posthog.init` with the two options `@posthog/next`'s own
- * `NEXTJS_CLIENT_DEFAULTS` sets that this bug depends on — pageviews left to
- * `PostHogPageView`, and the `localStorage+cookie` persistence that makes a bad
- * value outlive the tab. The rest is transport plumbing (no batching, no remote
- * config, no external chunks); none of it touches property construction.
- */
 function initPostHog(
   store: PostHogStore,
   instanceLabel: string,
@@ -502,9 +441,6 @@ function initPostHog(
   const client = posthog.init(
     store.token,
     {
-      // The options `AnalyticsProvider` really renders, so the masking it
-      // configures (ISS-8295) is in force on the report this guard emits — not
-      // a hand-written set that would let a leak through unnoticed.
       ...clientOptions,
       capture_pageview: false,
       persistence: "localStorage+cookie",
@@ -518,9 +454,6 @@ function initPostHog(
       capture_pageleave: false,
       capture_performance: false,
     },
-    // Distinct per call: posthog-js treats a repeat `init` under the same
-    // instance name as a no-op, which would hand a "reload" case back the very
-    // client it was meant to replace — repaired in memory and proving nothing.
     `iss8660-${store.token}-${instanceLabel}`
   );
   if (!client) {
@@ -543,15 +476,6 @@ function eventNames(captured: readonly CapturedEvent[]): string[] {
   return captured.map((entry) => entry.event);
 }
 
-/**
- * The `clientOptions` `AnalyticsProvider` hands to `@posthog/next`, taken off
- * the provider itself rather than copied, so a case cannot pass against a
- * configuration production does not run.
- *
- * Rendered with no client in context, which is the shape a mount outside a
- * `<PostHogProvider>` produces — the guard must survive it, and the render
- * below throwing is what says it did not.
- */
 async function harvestProviderClientOptions(): Promise<
   Record<string, unknown>
 > {
@@ -589,7 +513,6 @@ async function renderProviderTree(
   return { ...view, captured };
 }
 
-/** Render the real `AnalyticsProvider` and hand back everything it captured. */
 async function renderAnalyticsProvider(
   store: PostHogStore,
   options?: { trackPageViews?: boolean }

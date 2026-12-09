@@ -1,11 +1,9 @@
 export type Backoff = {
   minMs: number;
   maxMs: number;
-  /** The delay varies by up to this fraction either way. */
   randomizationFactor: number;
 };
 
-/** Doubles from `minMs` per attempt (0-based), jittered, never past `maxMs`. */
 export function backoffDelayMs(
   attempt: number,
   backoff: Backoff,
@@ -16,7 +14,6 @@ export function backoffDelayMs(
   return Math.min(backoff.maxMs, Math.max(0, Math.round(base + jitter)));
 }
 
-/** Node's timer ceiling; a longer delay would fire at once. */
 export function clampTimerDelayMs(delayMs: number): number {
   return Math.min(Math.max(0, delayMs), MAX_TIMER_DELAY_MS);
 }

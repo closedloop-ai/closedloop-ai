@@ -1,7 +1,3 @@
-/**
- * The legacy adapter's deletes, split out of `service.test.ts` (ISS-11212):
- * a root delete soft-deletes the whole thread, a reply delete only itself.
- */
 import { CommentTargetType, ThreadStatus } from "@repo/api/src/types/comment";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +23,11 @@ vi.mock("@repo/database", async () => {
   });
 });
 
+vi.mock("@/app/notifications/service/deleted-comments", () => ({
+  refreshCommentNotificationSnippets: vi.fn(),
+  scrubDeletedCommentNotifications: vi.fn(),
+}));
+
 vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: {
     findOwnedById: vi.fn(),
@@ -39,12 +40,15 @@ import { traceCommentsService } from "./service";
 
 const mockWithDb = getMockWithDb();
 
-/** PLN-2187 T-2.4: a delete also removes the comments' attachment rows. */
 function noAttachments() {
   return {
     findMany: vi.fn().mockResolvedValue([]),
     deleteMany: vi.fn(),
   };
+}
+
+function noGitHubCommentMirrors() {
+  return { findMany: vi.fn().mockResolvedValue([]) };
 }
 
 beforeEach(() => {
@@ -89,12 +93,11 @@ describe("traceCommentsService.delete", () => {
           }),
         },
         comment: {
-          // FEA-3930: a root delete first reads the affected ids to remove their
-          // search-projection rows, then soft-deletes the thread.
           findMany: vi.fn().mockResolvedValue([{ id: "comment-1" }]),
           updateMany: commentUpdateMany,
         },
         commentAttachment: noAttachments(),
+        gitHubIssueCommentMirror: noGitHubCommentMirrors(),
       })
     );
 
@@ -110,7 +113,6 @@ describe("traceCommentsService.delete", () => {
 
     expect(result).toEqual({ ok: true, value: { deleted: true } });
     expect(commentUpdateMany).toHaveBeenCalledWith({
-      // ISS-11212 (PLN-2121 decision 7): a delete bumps each comment's revision.
       data: { deletedAt: expect.any(Date), revision: { increment: 1 } },
       where: { threadId: "thread-1", deletedAt: null },
     });
@@ -170,6 +172,7 @@ describe("traceCommentsService.delete", () => {
           updateMany: commentUpdateMany,
         },
         commentAttachment: noAttachments(),
+        gitHubIssueCommentMirror: noGitHubCommentMirrors(),
       })
     );
 
@@ -185,7 +188,6 @@ describe("traceCommentsService.delete", () => {
 
     expect(result).toEqual({ ok: true, value: { deleted: true } });
     expect(commentUpdateMany).toHaveBeenCalledWith({
-      // ISS-11212 (PLN-2121 decision 7): a delete bumps each comment's revision.
       data: { deletedAt: expect.any(Date), revision: { increment: 1 } },
       where: { threadId: "thread-1", deletedAt: null },
     });
@@ -240,6 +242,7 @@ describe("traceCommentsService.delete", () => {
         },
         comment: { update: commentUpdate, updateMany: commentUpdateMany },
         commentAttachment: noAttachments(),
+        gitHubIssueCommentMirror: noGitHubCommentMirrors(),
       })
     );
 
@@ -255,7 +258,6 @@ describe("traceCommentsService.delete", () => {
 
     expect(result).toEqual({ ok: true, value: { deleted: true } });
     expect(commentUpdate).toHaveBeenCalledWith({
-      // ISS-11212 (PLN-2121 decision 7): a delete bumps the comment's revision.
       data: { deletedAt: expect.any(Date), revision: { increment: 1 } },
       select: { id: true },
       where: { id: "reply-1" },

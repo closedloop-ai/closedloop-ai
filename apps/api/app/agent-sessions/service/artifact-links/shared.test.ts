@@ -7,19 +7,21 @@ import {
 } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it, vi } from "vitest";
 import { RepositoryIdentitySource } from "./authority-source-queries";
+import { readBranchLifecycleEventsFromMetadata } from "./branch-lifecycle-events";
 import {
   collectBranchRefs,
-  collectObservableRepositoryNames,
   collectProviderVerifiablePullRequestRefs,
   collectPullRequestRefs,
-  readBranchLifecycleEventsFromMetadata,
+} from "./ref-collection";
+import {
+  collectObservableRepositoryNames,
   resolveSessionRepositoryIdentity,
   ServerRepositoryFetchAuthority,
   ServerRepositoryIdentity,
   type SessionRepositoryIdentityProbe,
   serverRepositoryFetchAuthority,
   serverRepositoryIdentity,
-} from "./shared";
+} from "./repository-authority";
 
 const REPOSITORY = "closedloop-ai/closedloop-ai";
 const ORGANIZATION_ID = "019ff900-0000-7000-8000-000000000001";
@@ -78,25 +80,8 @@ describe("generic artifact-link materialization", () => {
   });
 });
 
-/**
- * ISS-7012/ISS-7062: this reader was the SECOND hand-rolled member-wise parse in
- * the service and now delegates to the canonical `parseJsonArray`. It had no
- * direct coverage, so the member-wise contract it has always had was pinned
- * nowhere — a future edit could have restored the all-or-nothing collapse (one
- * version-skewed event discarding an entire branch's lifecycle history) with the
- * suite still green.
- */
 describe("readBranchLifecycleEventsFromMetadata", () => {
   it("keeps the readable events surrounding an unreadable one", () => {
-    // The corrupt members sit BETWEEN two valid ones: an all-valid fixture reads
-    // identically under a member-wise and an all-or-nothing parse. The expected
-    // kinds are written out here rather than derived from the reader.
-    //
-    // Note what does NOT belong in this fixture: an unrecognized `kind` string.
-    // `branchLifecycleBoundaryKindSchema` ends in `.catch(UnknownEvidence)`, so
-    // a kind from a newer desktop is READABLE by design (the cross-repo
-    // version-skew rule), not corrupt. The members that genuinely fail are ones
-    // that break the event OBJECT shape.
     const events = readBranchLifecycleEventsFromMetadata({
       branchLifecycleEvents: [
         { kind: BranchLifecycleBoundaryKind.SessionStart },
@@ -113,8 +98,6 @@ describe("readBranchLifecycleEventsFromMetadata", () => {
   });
 
   it("degrades an unknown kind from a newer client rather than dropping the event", () => {
-    // The compatibility half of the contract, pinned so a future tightening of
-    // the schema cannot silently turn version skew into data loss.
     const events = readBranchLifecycleEventsFromMetadata({
       branchLifecycleEvents: [{ kind: "a_kind_this_build_does_not_model" }],
     });
@@ -210,9 +193,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
   }
 
   it("names a repository the server holds no record of", () => {
-    // The whole point of ISS-7403: with no installation, every source the
-    // authority read consults is empty, so this is the only place the repos an
-    // org actually works in can be named at all.
     expect(
       collectObservableRepositoryNames(
         sessionWithRefs([branchRef(REPOSITORY)]),
@@ -222,9 +202,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
   });
 
   it("names nothing for a repository no read covered", () => {
-    // A discovery candidate is a repository the server was ASKED about and had
-    // no record of. A name nobody looked up is not that, and recording it would
-    // put a claim behind a name whose identity was never in question.
     expect(
       collectObservableRepositoryNames(
         sessionWithRefs([branchRef(REPOSITORY)]),
@@ -279,9 +256,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
   });
 
   it("skips a repository that already has an installation row, a provider id, or a contested identity", () => {
-    // Each of these is a repo the server already knows; recording it as a
-    // discovery candidate would put a second identity claim behind a name that
-    // already has one.
     expect(
       collectObservableRepositoryNames(
         sessionWithRefs([
@@ -302,15 +276,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
     ).toEqual(["acme/unknown"]);
   });
 
-  /**
-   * ISS-9181 Step 1: the filter body above is now a named predicate with a
-   * SECOND caller, the monitored-activity target classifier, which reads it as
-   * "this organization has no claim on this repository" and acknowledges the
-   * session on the strength of it. Each disjunct therefore needs its own row:
-   * the observation lane only ever asked for the whole answer, so a disjunct
-   * silently dropped from the OR would still have kept every test above green
-   * on the composite fixture.
-   */
   describe("serverRepositoryIdentity", () => {
     it.each([
       {
@@ -341,12 +306,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
       expect(serverRepositoryIdentity(probe, REPOSITORY)).toBe(expected);
     });
 
-    /**
-     * ISS-9181 code review: the two ways of holding no entry are NOT the same
-     * fact, and the classifier acknowledges — discarding the desktop's evidence
-     * for good — on only one of them. A boolean predicate could not tell them
-     * apart, so this pair is what the third value exists for.
-     */
     it("separates a name read for and not found from a name nobody read for", () => {
       const probe = identityProbe(
         [[REPOSITORY, { repositoryId: "repo-1" }]],
@@ -365,13 +324,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
     });
   });
 
-  /**
-   * PLN-2061 M1: identity and fetch authority are different questions, and the
-   * monitored-activity classifier had been asking the first while acting on
-   * the answer to the second. Every repository below answers `Held` to
-   * `serverRepositoryIdentity` — that is the point, and it is why a test that
-   * only checked identity could not have caught this.
-   */
   describe("serverRepositoryFetchAuthority", () => {
     it.each([
       {
@@ -383,14 +335,10 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
         expected: ServerRepositoryFetchAuthority.Held,
       },
       {
-        // Copied out of the `head.repo` object embedded in a read aimed at the
-        // BASE repository, so nothing here ever reached this one.
         source: RepositoryIdentitySource.PullRequestHead,
         expected: ServerRepositoryFetchAuthority.None,
       },
       {
-        // A `repos.get` that reached this repository ONCE, through whichever
-        // credential was at hand — not standing access.
         source: RepositoryIdentitySource.Observed,
         expected: ServerRepositoryFetchAuthority.None,
       },
@@ -413,12 +361,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
       }
     );
 
-    /**
-     * TWO repositories in ONE probe, because one cannot tell a per-repository
-     * predicate from one answering the same way for the whole probe — a
-     * single-repository fixture stays green under the exact mutation this
-     * exists to catch.
-     */
     it("separates an observation-only repository from an installation-backed one", () => {
       const probe = identityProbe([
         [
@@ -448,15 +390,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
       );
     });
 
-    /**
-     * ISS-9182 review r4053480977. A PR opened from a fork writes the fork's
-     * `full_name` and `id` into `pull_request_detail` from the `head.repo`
-     * object embedded in a read of the BASE repository — so the org holds a
-     * PR-head identity for a repository it has no installation on, no public
-     * row for, and has never read. Paired with an installation-backed name in
-     * ONE probe for the reason the observation case above is: a single-
-     * repository fixture cannot tell a per-source verdict from a global one.
-     */
     it("separates a fork's PR-head identity from an installation-backed one", () => {
       const probe = identityProbe([
         [
@@ -505,11 +438,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
       );
     });
 
-    /**
-     * A name nobody read for must never report authority: the gate this feeds
-     * lets the PR lane claim a target, and claiming one on an unread name is
-     * the same unanswered-question defect its identity sibling guards.
-     */
     it("separates a name read for and answering nothing from a name nobody read for", () => {
       const probe = identityProbe(
         [
@@ -534,15 +462,6 @@ describe("collectObservableRepositoryNames (PLN-1775 M1)", () => {
   });
 });
 
-/**
- * ISS-9181 Step 2 turns "the predicate says no identity" into an
- * ACKNOWLEDGEMENT, which is only safe if the two arms cannot overlap: an
- * absent entry has to be the whole of "no identity", never a present entry
- * that happens to carry none. `reconcileAuthorityRows` and
- * `mergeIdentityOnlyRows` read as if they guarantee that, but reading is not
- * proof, so drive the real resolver over every row shape it accepts and check
- * the invariant on what comes back.
- */
 describe("resolveSessionRepositoryIdentity never emits an identity-less entry", () => {
   function sessionWithRefs(refs: SyncedArtifactRef[]) {
     return [
@@ -617,10 +536,6 @@ describe("resolveSessionRepositoryIdentity never emits an identity-less entry", 
       ],
     },
     {
-      // The source that has no `repositoryId` at all: a public, PR-head, or
-      // verified-observed row. The org holds identity for the repository with
-      // no active installation anywhere, which is the shape the installation
-      // lookup alone answered "no identity" for.
       name: "an identity-only row carrying only a provider id",
       sessions: IDENTITY_ONLY_SESSIONS,
       rows: [
@@ -628,12 +543,6 @@ describe("resolveSessionRepositoryIdentity never emits an identity-less entry", 
       ],
     },
     {
-      // ISS-9181 re-review: a row the read FOUND that pins no id at all. The
-      // three sources with no `repositoryId` can carry a blank `github_repo_id`,
-      // no query filters a blank, and `?.trim() || undefined` drops it — so the
-      // entry reached `serverRepositoryIdentity` carrying nothing and was read
-      // as `None`, acknowledging the Session and discarding its evidence for a
-      // repository the server demonstrably holds a row for.
       name: "an identity-only row whose provider id is blank",
       sessions: IDENTITY_ONLY_SESSIONS,
       rows: [{ repositoryId: null, githubRepoId: "  ", fullName: REPOSITORY }],
@@ -658,19 +567,6 @@ describe("resolveSessionRepositoryIdentity never emits an identity-less entry", 
     );
   });
 
-  /**
-   * ISS-9181 review (#6718): only the PUBLIC arm does not filter a blank
-   * `github_repo_id`, so a blank public row arrives BEFORE the PR-head row
-   * carrying a real one. Folding row-by-row let the blank latch
-   * `identityConflict`, and the conflict early-return then made the real id
-   * unreachable — a repository the server CAN identify came back conflicted,
-   * retry-owned and withheld indefinitely, which is the hold this PR exists to
-   * remove.
-   *
-   * `serverRepositoryIdentity` cannot see this: `identityConflict` reads as
-   * `Held` exactly like a real id does. The assertion has to be the identity
-   * itself.
-   */
   it("lets a real id from a later row clear a blank row's provisional conflict", async () => {
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([
@@ -710,15 +606,6 @@ describe("resolveSessionRepositoryIdentity never emits an identity-less entry", 
     expect(probe.authorities.get(REPOSITORY)?.identityConflict).toBe(true);
   });
 
-  /**
-   * ISS-9181 code review: the identity lane read `github_installation_repositories`
-   * and nothing else, so an organization that reaches a repository through a
-   * public row, a PR head, or a verified observation — with no active install
-   * for it — came back absent from the map, and the classifier read that
-   * absence as an answer and acknowledged the Session on it. The other three
-   * sources are asked only for the names the installation lookup left
-   * unanswered, so the common path still costs one statement per chunk.
-   */
   it("asks the other identity sources only for the names no installation row answered", async () => {
     const queryRaw = vi
       .fn()
@@ -736,7 +623,6 @@ describe("resolveSessionRepositoryIdentity never emits an identity-less entry", 
     expect(serverRepositoryIdentity(probe, REPOSITORY)).toBe(
       ServerRepositoryIdentity.Held
     );
-    // The installation lookup, then public + PR-head + verified-observed.
     expect(queryRaw).toHaveBeenCalledTimes(4);
     expect(
       queryRaw.mock.calls
@@ -759,17 +645,6 @@ describe("resolveSessionRepositoryIdentity never emits an identity-less entry", 
     );
   });
 
-  /**
-   * ISS-9181 Step 5. A repository named ONLY by a `monitoredActivityOnly`
-   * BRANCH ref reached neither read: `collectBranchRefs` excludes it and the
-   * identity collector took PR refs only. Its absence from the map therefore
-   * meant "never looked up", which the acknowledgement predicate would have
-   * read as "no identity" and acked a Session on. It joins the identity read
-   * and only that one: the default-branch authority columns answer a different
-   * question and this name has no use for them. (#5103's whole-history filter
-   * is no longer the reason — ISS-6452 indexed that arm; see
-   * `readLockedIdentityRows`.)
-   */
   it("looks up a transport-only branch ref's repository, in the identity read alone", async () => {
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([
@@ -799,22 +674,10 @@ describe("resolveSessionRepositoryIdentity never emits an identity-less entry", 
     expect(serverRepositoryIdentity(probe, REPOSITORY)).toBe(
       ServerRepositoryIdentity.Held
     );
-    // The installation lookup answered, so nothing else is asked; the authority
-    // read is four statements per chunk and never runs for this name.
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
   });
 });
 
-/**
- * PLN-2061 M1, end to end through the real resolver.
- *
- * The hand-built probes elsewhere prove what the predicate does with a source
- * set; they cannot prove the set is built from the right query's rows. A
- * reader that labelled the observed arm `Public` would pass every one of them
- * and go on conferring fetch authority on exactly the repositories this
- * milestone exists to withhold it from — so the arms have to answer for
- * different repositories and be told apart by their answers.
- */
 describe("resolveSessionRepositoryIdentity carries each identity source", () => {
   const OBSERVED_ONLY_REPOSITORY = "prisma/prisma-engines";
 
@@ -872,8 +735,6 @@ describe("resolveSessionRepositoryIdentity carries each identity source", () => 
       ] as unknown as Parameters<typeof resolveSessionRepositoryIdentity>[2]
     );
 
-    // Identity is Held for BOTH — the verified observation carries a real
-    // provider id — which is why identity could never have gated the PR lane.
     expect(serverRepositoryIdentity(probe, REPOSITORY)).toBe(
       ServerRepositoryIdentity.Held
     );
@@ -889,16 +750,6 @@ describe("resolveSessionRepositoryIdentity carries each identity source", () => 
   });
 });
 
-/**
- * PLN-2061 M1 on the AUTHORITY read, a second tagging site the suite above
- * cannot reach: `collectNormalizedRepositoryNames` excludes
- * `monitoredActivityOnly` refs, so those sessions drive
- * `readLockedIdentityRows` alone and `readLockedAuthorityRows` never runs. An
- * ordinary branch ref drives the authority read, whose four arms attach
- * `source` in their own place — and swapping the `Observed` tag there for a
- * credentialed one left every other test in this change green (ISS-9182
- * review), which would restore exactly the defect the gate exists to remove.
- */
 describe("resolveSessionRepositoryIdentity carries each authority source", () => {
   const UPSTREAM_REPOSITORY = "prisma/prisma-engines";
   const INSTALLATION_ARM = "FROM github_installation_repositories repository";
@@ -933,12 +784,6 @@ describe("resolveSessionRepositoryIdentity carries each authority source", () =>
     };
   }
 
-  /**
-   * Every case answers the installation arm for one repository and the arm
-   * under test for a SECOND one, in ONE probe: a single-repository fixture
-   * cannot tell a per-arm tag from one the whole read hands out, so it stays
-   * green under the swap this exists to catch.
-   */
   it.each([
     {
       arm: "FROM public_repositories repository",
@@ -951,9 +796,6 @@ describe("resolveSessionRepositoryIdentity carries each authority source", () =>
       expected: ServerRepositoryFetchAuthority.None,
     },
     {
-      // PLN-1775 M4's own worked case, and the one the PR-lane gate turns on:
-      // default-branch authority from a verified observation and no
-      // installation anywhere.
       arm: "FROM github_observed_repository repository",
       source: RepositoryIdentitySource.Observed,
       expected: ServerRepositoryFetchAuthority.None,

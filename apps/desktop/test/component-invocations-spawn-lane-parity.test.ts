@@ -1,22 +1,3 @@
-/**
- * @file component-invocations-spawn-lane-parity.test.ts
- * @description ISS-5099 regression: the invocation lane must derive
- * delegation↔subagent pairing from the same exact-claim correlation the
- * `agents` write lane uses (`buildSubagentDedupIndex`), not re-derive it with
- * greedy ordered fuzzy tiers.
- *
- * Repro shape (verified 2026-08-04 against the real store): one session, two
- * `Agent` tool uses, one parser subagent whose `metadata.spawnedByToolUseId`
- * names the SECOND, same `subagent_type`. Before the fix, the first tool use
- * greedily claimed the subagent through the type tier, so the second — the one
- * the subagent exactly claims — fell through and synthesized
- * `agent_id = <session>-sub-<toolUseId>`, precisely the fallback `agents` row
- * the ISS-4592 twin retirement no longer writes → FK 787, the whole
- * `component_invocations` group rolled back, and the session looped on
- * `incomplete`. Since ISS-5098 (#4355) the writer nulls the dangling reference
- * instead, so the failure shape became silent attribution loss — which is why
- * this test asserts the exact pairing, not just a completed import.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -84,16 +65,12 @@ test("two delegations, one parser subagent exactly claiming the SECOND: both lan
         SESSION_ID
       )
     ).map((row) => row.id);
-    // Write lane: parser row for the claimed delegation, twin only for the
-    // unclaimed one — never a `-sub-<TU2>` row.
     assert.deepEqual(agentIds, [PARSER_AGENT_ID, TWIN_AGENT_ID]);
 
     const invocations = await db.prisma.client.$queryRawUnsafe<InvocationRow[]>(
       "SELECT external_invocation_id, agent_id, provider_tool_use_id FROM agent_component_invocations WHERE session_id = $1 AND external_invocation_id LIKE 'subagent:%' ORDER BY provider_tool_use_id",
       SESSION_ID
     );
-    // One invocation row per delegation, each pointing at the agents row the
-    // write lane actually produced for THAT delegation.
     assert.deepEqual(invocations, [
       {
         external_invocation_id: `subagent:${TU1}`,
@@ -107,9 +84,6 @@ test("two delegations, one parser subagent exactly claiming the SECOND: both lan
       },
     ]);
 
-    // The ISS-5098 writer backstop must not have fired: pairing was correct at
-    // derivation, so no reference was dropped (dropped = silent attribution
-    // loss, the post-#4355 shape of this bug).
     const dropReports = logs.filter(
       (line) => line.includes("dropped") && line.includes("agent_id")
     );
@@ -121,12 +95,6 @@ test("two delegations, one parser subagent exactly claiming the SECOND: both lan
 });
 
 test("mixed-alias contest: the invocation row cannot name a contested child while the agents lane keeps the fallback", async () => {
-  // ISS-5105 review (davetho): tier 0 counted claimants by RAW provider id
-  // while the dedup index canonicalizes through `delegationClaimKey`, so two
-  // children claiming ONE tool use through DIFFERENT id forms read as a single
-  // unopposed claimant at tier 0 and one of them won — while the `agents` lane,
-  // seeing the same pair as ambiguous, kept the `-sub-<toolUseId>` fallback row
-  // that carries the spawn event. Both consumers of one delegation must agree.
   const sessionId = "spawnparitymix";
   const callId = "call_mix1";
   const providerId = "toolu_mix1";
@@ -190,8 +158,6 @@ test("mixed-alias contest: the invocation row cannot name a contested child whil
       sessionId,
       providerId
     );
-    // The delegation's own invocation lands on the SAME row the spawn event
-    // did, never on either contesting child.
     assert.deepEqual(contested, [
       {
         external_invocation_id: `subagent:${providerId}`,
@@ -224,12 +190,6 @@ test("mixed-alias contest: the invocation row cannot name a contested child whil
 });
 
 test("provider-keyed claim: both lanes honor providerToolUseId when it differs from the transcript id", async () => {
-  // ISS-5099 review: the pre-pass, the tier-0 check, write-core's twin
-  // retirement, and the emitted row all key the claim on
-  // `providerToolUseId ?? toolUse.id` (`delegationClaimKey`). No parser
-  // populates `providerToolUseId` today, so this pins the contract for the
-  // first harness that does: the subagent claims the PROVIDER id of the
-  // SECOND delegation, and both lanes must still agree.
   const sessionId = "spawnparityprov";
   const callId1 = "call_x1";
   const callId2 = "call_x2";
@@ -285,8 +245,6 @@ test("provider-keyed claim: both lanes honor providerToolUseId when it differs f
         sessionId
       )
     ).map((row) => row.id);
-    // Write lane: the provider-keyed claim retires the SECOND delegation's
-    // twin; only the unclaimed FIRST delegation mints one.
     assert.deepEqual(agentIds, [parserAgentId, twinAgentId]);
 
     const invocations = await db.prisma.client.$queryRawUnsafe<InvocationRow[]>(

@@ -11,20 +11,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
-/*
- * ISS-6781. The resolver preloaded into the bundled Prisma CLI, driven the way
- * the CLI drives it: a real `node --import` over a synthetic pnpm store that
- * carries package FILES but no linking symlinks, with the store directories on
- * `NODE_PATH` exactly as `applyMigrateRuntimeLayout` publishes them.
- *
- * Every case runs the SAME entry script under two spawns — with and without
- * the preload — so each assertion is anchored to a failure it observed, not to
- * a fixture that happened to be easy. The apps/api layout suite covers the
- * production-shaped chain (CJS CLI → `import("c12")` → named `jiti` export);
- * this one pins the resolver's own contract on the arms that chain does not
- * reach.
- */
-
 const RESOLVER_ENTRY = pathToFileURL(
   path.join(
     import.meta.dirname,
@@ -65,10 +51,6 @@ function writeStorePackage(
   return packageDir;
 }
 
-// `app` imports three things: `left` (declared ^2, store holds 1 and 2, and a
-// hoisted symlink points at 1), `right` (undeclared, only in the store), and
-// `hoisted-only` (not in the store at all, reachable only through a hoisted
-// symlink — the resolver must leave that resolution alone).
 const appDir = writeStorePackage(
   "app@1.0.0",
   "app",
@@ -125,7 +107,6 @@ const nodePath = [
   path.join(store, "left@2.3.0", "node_modules"),
   path.join(store, "right@4.0.0", "node_modules"),
   path.join(root, "node_modules"),
-  // What AWS Lambda pre-sets; the resolver must ignore non-store entries.
   "/opt/nodejs/node_modules",
 ].join(path.delimiter);
 
@@ -146,9 +127,6 @@ describe("esm-store-resolver", () => {
   it("without the preload, the walk-up finds the wrong `left` and no `right` at all", () => {
     const spawned = runEntry(false);
 
-    // The first failure node reports is `right`: undeclared, unlinked, and
-    // absent from every ancestor `node_modules` — the ISS-6781 zeptomatch →
-    // graphmatch shape. (`left` would resolve, to the hoisted 1.x.)
     expect(spawned.status).not.toBe(0);
     expect(spawned.stderr).toContain("ERR_MODULE_NOT_FOUND");
     expect(spawned.stderr).toContain("'right'");
@@ -159,10 +137,6 @@ describe("esm-store-resolver", () => {
 
     expect(spawned.stderr).toBe("");
     expect(spawned.status).toBe(0);
-    // `left@2`, not the hoisted `left@1` the walk-up would have taken — the
-    // ISS-6781 wrong-`jiti` shape. `right@4` from the store, since nothing else
-    // has it. `hoisted-only` through the hoisted symlink untouched, since the
-    // store offers no candidate for that name.
     expect(spawned.stdout).toBe("left@2,right@4,hoisted-only");
   });
 });

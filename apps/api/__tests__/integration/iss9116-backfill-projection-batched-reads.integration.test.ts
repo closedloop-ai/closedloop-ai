@@ -1,21 +1,3 @@
-/**
- * ISS-9116: the backfill projection WRITE path read one branch row per incoming
- * pull request, inside a single interactive transaction capped at 30 s, while
- * its dry-run sibling already answered that same scope in one batched
- * statement. At `PULL_REQUEST_BACKFILL_MAX_ITEMS` (500) that is 500 serial
- * round trips the payload never needed.
- *
- * The PR identity read stays per-pull-request on purpose — a set-shaped
- * `pullRequestDetail` read in `apps/api` must declare a sanctioned population
- * and this lane belongs to none of them — so the counts below are branch reads,
- * not every statement the loop issues.
- *
- * The assertions are STATEMENT COUNTS, never elapsed time
- * (`scripts/lint/rules/no-timing-assertions.ts`), and every expected count is an
- * independently written literal rather than a value re-derived from the code
- * under test.
- */
-
 import { randomUUID } from "node:crypto";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import {
@@ -25,9 +7,6 @@ import {
 import { keys } from "@repo/database/keys";
 import { describe, expect, it, vi } from "vitest";
 
-// `vi.mock` is hoisted above every import, so the counter is pulled in HERE
-// rather than referenced from a top-level binding that is still in its temporal
-// dead zone when this factory runs.
 vi.mock("@repo/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/database")>();
   const { countingWithDb } = await import(
@@ -52,12 +31,6 @@ import {
   createTestOrganization,
 } from "../utils/db-helpers";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin the batched READ shape through the statement counter, which forwards a budget it cannot honor inside this wrapper; no case asserts a commit boundary"
 );
@@ -66,40 +39,18 @@ const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const REPOSITORY = "acme/iss9116";
-/** App-lane repo for the rename case; see `seedRenamedRepositoryDuplicate`. */
 const RENAMED_REPOSITORY = "acme/iss9116-renamed";
 const CREDENTIAL = {
   type: GitHubFetchCredentialType.UserOAuth,
   ownerId: null,
 } as const;
 
-/**
- * The whole point of the fix: ONE branch statement answers a payload of any
- * size, so this literal must NOT move when the seeded PR count does.
- */
 const BATCHED_BRANCH_STATEMENTS = 1;
 
-/**
- * Statements the write loop issues per pull request AFTER the branch read was
- * hoisted. Captured from a measured run and pinned here by hand: before the fix
- * this was one higher — the per-pull-request `branchDetail.findFirst` — and that
- * is exactly what the counterfactual restores.
- */
 const WRITE_STATEMENTS_PER_PULL_REQUEST = 12;
 
-/** Comfortably past `PULL_REQUEST_BACKFILL_MAX_ITEMS` cannot be seeded cheaply; this is that cap. */
 const BACKFILL_MAX_ITEMS = 500;
 
-/**
- * The interactive-transaction bound for the two tests that seed hundreds of
- * rows before measuring — Prisma's 5 s default is not enough for those.
- *
- * Under the tier's own `testTimeout` (30 s in `vitest.config.integration.mts`),
- * because `__tests__/integration-suite-timeout-budget.test.ts` (ISS-8542) fails
- * any collected suite that declares a bound its phase cannot enforce, and its
- * grandfather ledger is shrink-only. The whole eight-test suite measured 1988 ms
- * on CI, so this is headroom, not a budget anything here spends.
- */
 const BACKFILL_TRANSACTION_TIMEOUT_MS = 25_000;
 
 function providerPullRequest(
@@ -108,7 +59,6 @@ function providerPullRequest(
 ) {
   const number = index + 1;
   return {
-    // Globally unique column, so every test seeds under its own namespace.
     githubId: `PR_iss9116_${options?.namespace ?? "default"}_${number}`,
     number,
     title: `Pull request ${number}`,
@@ -134,11 +84,6 @@ function providerPullRequest(
   };
 }
 
-/**
- * One repo-less org carrying a branch artifact and an existing PR row per
- * incoming pull request, so the write path takes its full projection branch
- * rather than the repo-less skip.
- */
 async function seedRepoLessBackfill(
   pullRequests: ReturnType<typeof providerPullRequest>[]
 ) {
@@ -183,18 +128,6 @@ async function seedRepoLessBackfill(
   return { organizationId, artifactIds };
 }
 
-/**
- * One App-lane repository carrying TWO branch rows under one branch name —
- * what a repository RENAME leaves behind. `(organizationId,
- * repositoryFullName, branchName)` is unique, but the App lane's predicate is
- * `{ repositoryId }`, which no unique constraint pairs with `branchName`, so
- * both rows match it.
- *
- * Seeded in ASCENDING artifact-id order on purpose: unordered, `findMany`
- * returns insertion order and a last-wins Map keeps the SECOND row while
- * `findFirst` keeps the first. That is the disagreement the canonical ordering
- * exists to remove, and seeding the other way round would hide it.
- */
 async function seedRenamedRepositoryDuplicate(branchName: string) {
   const organizationId = await createTestOrganization();
   const suffix = randomUUID();
@@ -391,8 +324,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
       });
 
       const issued = collect();
-      // The batch, plus the one branch statement the second pull request pays
-      // because the first one invalidated it.
       expect(occurrences(issued, "branchDetail.findMany")).toBe(
         BATCHED_BRANCH_STATEMENTS
       );
@@ -403,9 +334,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
   it("re-reads a branch the batch missed once this transaction has written", async () => {
     await joinAmbientTransaction(async () => {
       const seeded = providerPullRequest(0, { namespace: "adopted" });
-      // Never seeded, so the up-front batch has no row for it. A miss is only
-      // trustworthy until a write happens, because projecting a PR can adopt a
-      // branch row into this repository's scope mid-transaction.
       const unseeded = providerPullRequest(1, { namespace: "adopted" });
       const { organizationId } = await seedRepoLessBackfill([seeded]);
 
@@ -433,7 +361,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
       expect(occurrences(issued, "branchDetail.findMany")).toBe(
         BATCHED_BRANCH_STATEMENTS
       );
-      // The pre-write miss is served from the batch; the post-write one is not.
       expect(occurrences(issued, "branchDetail.findFirst")).toBe(1);
     });
   });
@@ -462,8 +389,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
             perBranch?.artifactId ?? null
           );
         }
-        // The unseeded branch resolves to nothing through both shapes, so the
-        // batch cannot report a branch the per-branch read would have missed.
         expect(byName.get(absent.headBranch)).toBeUndefined();
       });
     });
@@ -488,8 +413,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
           pullRequest,
         ]);
         const perBranch = await findBackfillBranch(tx, scope, branchName);
-        // Pinned to the seeded id, not to whatever the sibling read returned:
-        // two reads agreeing on an arbitrary row is the bug, not the contract.
         expect(byName.get(branchName)?.artifactId).toBe(canonicalArtifactId);
         expect(perBranch?.artifactId).toBe(canonicalArtifactId);
 
@@ -503,10 +426,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
           branch: first.branch as NonNullable<typeof first.branch>,
           existing: first.existing,
         });
-        // Past `markWritten` the batched row is retired and this name is served
-        // by `findBackfillBranch` instead. A different row here would let ONE
-        // backfill attach its later pull requests to a different historical
-        // branch than its first, and flip `currentPullRequestDetailId` on it.
         const second = await reads.resolve(pullRequest);
         expect(second.branch?.artifactId).toBe(canonicalArtifactId);
       });
@@ -541,10 +460,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
         expect((largeTotal - smallTotal) / 3).toBe(
           WRITE_STATEMENTS_PER_PULL_REQUEST
         );
-        // Doubling the payload buys no extra batched branch read. Counted
-        // rather than pinned to a literal because this path issues one further
-        // `branchDetail.findMany` of its own, in the lifecycle-atom batch — the
-        // claim under test is that the number does not move with payload size.
         expect(occurrences(collectLarge(), "branchDetail.findMany")).toBe(
           occurrences(smallStatements, "branchDetail.findMany")
         );
@@ -600,10 +515,6 @@ describeIfDb("ISS-9116 backfill projection batched reads", () => {
         "branchDetail.findFirst"
       );
 
-      // Same payload size, same seeded shape — the ONLY difference is that the
-      // second payload's two pull requests share a head branch, so the write
-      // loop must retire the batched row before resolving the second one. Drop
-      // `markWritten` at that call site and both payloads read alike.
       expect(sharedReads).toBe(distinctReads + 1);
     });
   });

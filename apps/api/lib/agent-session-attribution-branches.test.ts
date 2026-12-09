@@ -1,12 +1,3 @@
-/**
- * Branch coverage for private helpers in `agent-session-attribution.ts` that
- * the sibling `agent-session-attribution.test.ts` does not reach: the
- * org/branch dedupe filters, the same-branch-artifact merge path, the legacy
- * unique-PR fallback's own field-resolution branches, the PR-purpose
- * precedence ladder, and the artifact-usage-share early exits. Mocking
- * pattern mirrors the sibling file exactly.
- */
-
 import {
   SessionArtifactLinkKind,
   SessionPrRelationType,
@@ -20,20 +11,33 @@ vi.mock("./agent-session-attribution-read", () => ({
   readSessionAttributionRecords: vi.fn(() => Promise.resolve(pageRows)),
 }));
 
-vi.mock("@repo/database", () => ({
-  withDb: vi.fn((callback: (db: unknown) => unknown) =>
-    callback({
-      agentSessionTokenUsage: {
-        findMany: vi.fn(() => Promise.resolve(tokenUsageRows.rows)),
-      },
-    })
-  ),
-}));
+vi.mock("@repo/database", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@repo/database")>();
+  return {
+    Prisma: actual.Prisma,
+    withDb: vi.fn((callback: (db: unknown) => unknown) =>
+      callback({
+        agentSessionTokenUsage: {
+          findMany: vi.fn(() => Promise.resolve(tokenUsageRows.rows)),
+        },
+      })
+    ),
+  };
+});
 
+const { Prisma } = await import("@repo/database");
 const {
   aggregateSessionAttributionLenses,
   aggregateArtifactUsageByTargetShare,
 } = await import("./agent-session-attribution");
+const { readSessionAttributionRecords } = await import(
+  "./agent-session-attribution-read"
+);
+
+const ANY_POPULATION = {
+  fromSql: Prisma.sql`session_detail sd`,
+  whereSql: Prisma.sql`cohort_marker(sd.artifact_id)`,
+};
 
 const ORG_ID = "org-1";
 const REPO = "acme/web";
@@ -50,7 +54,6 @@ function prDetail(prNumber: number, repositoryFullName = REPO) {
   };
 }
 
-/** One session with a single command-derived PR ref on its own branch. */
 function prOnlySession(
   sessionId: string,
   prNumber: number,
@@ -102,8 +105,6 @@ describe("dedupeSessionBranches org-scoping and branch-presence filters", () => 
           organizationId: ORG_ID,
           sourceLinks: [
             {
-              // Cross-org: the link target belongs to a different org than
-              // the session's own artifact, so it must never contribute.
               metadata: { linkKind: SessionArtifactLinkKind.SessionPr },
               targetId: "branch-other-org",
               target: {
@@ -117,8 +118,6 @@ describe("dedupeSessionBranches org-scoping and branch-presence filters", () => 
               },
             },
             {
-              // Same org, but the target artifact carries no branch at all
-              // (e.g. a session-PR link with no linked branch).
               metadata: { linkKind: SessionArtifactLinkKind.SessionPr },
               targetId: "branch-missing",
               target: {
@@ -132,7 +131,10 @@ describe("dedupeSessionBranches org-scoping and branch-presence filters", () => 
       },
     ];
 
-    const lenses = await aggregateSessionAttributionLenses("org-1", {});
+    const lenses = await aggregateSessionAttributionLenses(
+      "org-1",
+      ANY_POPULATION
+    );
 
     expect(lenses).toEqual({ byBranch: [], byPr: [] });
   });
@@ -169,7 +171,6 @@ describe("dedupeSessionBranches merges two source links pointing at the same bra
                 organizationId: ORG_ID,
                 branch: {
                   branchName: "feat/shared",
-                  // No repository on the branch itself.
                   repository: null,
                   currentPullRequestDetail: detailOne,
                 },
@@ -177,8 +178,6 @@ describe("dedupeSessionBranches merges two source links pointing at the same bra
               },
             },
             {
-              // Second observation of the SAME branch artifact: re-declares
-              // PR 1 with a weaker purpose (must not downgrade) and adds PR 2.
               metadata: {
                 linkKind: SessionArtifactLinkKind.SessionPr,
                 prRefs: [
@@ -210,7 +209,10 @@ describe("dedupeSessionBranches merges two source links pointing at the same bra
       },
     ];
 
-    const lenses = await aggregateSessionAttributionLenses("org-1", {});
+    const lenses = await aggregateSessionAttributionLenses(
+      "org-1",
+      ANY_POPULATION
+    );
 
     expect(lenses.byBranch).toHaveLength(1);
     expect(lenses.byBranch[0]?.repositoryFullName).toBeNull();
@@ -223,10 +225,6 @@ describe("dedupeSessionBranches merges two source links pointing at the same bra
 
 describe("uniqueLegacyPrRef field-resolution and identity-count branches", () => {
   it("skips a zero-numbered detail rather than attributing PR #0", async () => {
-    // `number: 0` passes the outer `!= null` filter (0 is not null) and must
-    // then fail the inner truthiness guard. The fixture leaves exactly one
-    // other identity, so keeping PR #0 would make two survivors and the
-    // "exactly one" guard would report no PR at all.
     pageRows = [
       legacySession("session-zero", {
         currentPullRequestDetail: {
@@ -238,7 +236,10 @@ describe("uniqueLegacyPrRef field-resolution and identity-count branches", () =>
       }),
     ];
 
-    const lenses = await aggregateSessionAttributionLenses("org-1", {});
+    const lenses = await aggregateSessionAttributionLenses(
+      "org-1",
+      ANY_POPULATION
+    );
 
     expect(lenses.byPr).toHaveLength(1);
     expect(lenses.byPr[0]?.prNumber).toBe(8);
@@ -246,10 +247,6 @@ describe("uniqueLegacyPrRef field-resolution and identity-count branches", () =>
   });
 
   it("drops a detail whose repository name resolves from no source in the fallback chain", async () => {
-    // Both detail-level sources are absent AND `legacySession`'s branch
-    // carries no repository, so every fallback is exhausted and the detail
-    // must be skipped. Admitting it as an unnamed repository would be a
-    // second survivor and collapse the single-identity result to none.
     pageRows = [
       legacySession("session-unresolvable", {
         currentPullRequestDetail: {
@@ -261,7 +258,10 @@ describe("uniqueLegacyPrRef field-resolution and identity-count branches", () =>
       }),
     ];
 
-    const lenses = await aggregateSessionAttributionLenses("org-1", {});
+    const lenses = await aggregateSessionAttributionLenses(
+      "org-1",
+      ANY_POPULATION
+    );
 
     expect(lenses.byPr).toHaveLength(1);
     expect(lenses.byPr[0]?.prNumber).toBe(11);
@@ -269,8 +269,6 @@ describe("uniqueLegacyPrRef field-resolution and identity-count branches", () =>
   });
 
   it("walks the repositoryFullName fallback and fails closed on more than one surviving identity", async () => {
-    // repository.fullName is absent, so this one resolves through the
-    // detail's own repositoryFullName field.
     const viaDetailRepositoryFullName = {
       number: 8,
       repository: null,
@@ -284,13 +282,11 @@ describe("uniqueLegacyPrRef field-resolution and identity-count branches", () =>
       }),
     ];
 
-    const lenses = await aggregateSessionAttributionLenses("org-1", {});
+    const lenses = await aggregateSessionAttributionLenses(
+      "org-1",
+      ANY_POPULATION
+    );
 
-    // Two distinct identities survived resolution (legacy/repo#8 and
-    // acme/web#10), so the "exactly one" legacy-fallback guard refuses to
-    // guess and reports no PR at all for this branch. Drop the
-    // repositoryFullName fallback and #8 disappears, leaving one survivor
-    // and a non-empty byPr.
     expect(lenses.byPr).toEqual([]);
     expect(lenses.byBranch).toHaveLength(1);
   });
@@ -299,22 +295,20 @@ describe("uniqueLegacyPrRef field-resolution and identity-count branches", () =>
 describe("chooseStrongerSessionPrPurpose precedence across repeated cross-session PR merges", () => {
   it("keeps the strongest purpose seen so far rather than the most recent one", async () => {
     pageRows = [
-      // Identity acme/web#42: Referenced, then Reviewed (upgrades), then
-      // Referenced again (must NOT downgrade back).
       prOnlySession("s1", 42, [SessionPrRelationType.Referenced]),
       prOnlySession("s2", 42, [SessionPrRelationType.Reviewed]),
       prOnlySession("s3", 42, [SessionPrRelationType.Referenced]),
-      // Identity acme/web#43: Unknown, then Referenced (upgrades), then
-      // Referenced again (stays, short-circuiting on the left operand).
       prOnlySession("t1", 43, []),
       prOnlySession("t2", 43, [SessionPrRelationType.Referenced]),
       prOnlySession("t3", 43, [SessionPrRelationType.Referenced]),
-      // Identity acme/web#44: Unknown merged with Unknown stays Unknown.
       prOnlySession("u1", 44, []),
       prOnlySession("u2", 44, []),
     ];
 
-    const lenses = await aggregateSessionAttributionLenses("org-1", {});
+    const lenses = await aggregateSessionAttributionLenses(
+      "org-1",
+      ANY_POPULATION
+    );
 
     const byPrNumber = new Map(lenses.byPr.map((pr) => [pr.prNumber, pr]));
     expect(byPrNumber.get(42)?.purpose).toBe("reviewed");
@@ -328,8 +322,6 @@ describe("accumulateArtifactUsageSession excludes sessions with no matching targ
     pageRows = [
       prOnlySession("session-match", 1, [SessionPrRelationType.Created]),
     ];
-    // The matched session's branch artifact id, distinct from the target we
-    // ask for below, so this session is dedupe-visible but not the target.
     tokenUsageRows.rows = [
       {
         agentSessionId: "session-match",
@@ -341,7 +333,6 @@ describe("accumulateArtifactUsageSession excludes sessions with no matching targ
         estimatedCost: 1,
       },
       {
-        // No session ever produced a share under this id.
         agentSessionId: "session-unknown",
         model: "claude",
         inputTokens: 999,
@@ -360,21 +351,18 @@ describe("accumulateArtifactUsageSession excludes sessions with no matching targ
       targetArtifactId: "branch-does-not-exist",
     });
 
-    // The session's only branch is `branch-session-match`, never the target,
-    // so accumulateArtifactUsageSession's early return excludes it entirely.
+    const population = vi
+      .mocked(readSessionAttributionRecords)
+      .mock.calls.at(-1)?.[1];
+    expect(population?.fromSql.sql).toBe("session_detail sd");
+    expect(population?.whereSql.sql).toBe("sd.artifact_id = ANY(?::uuid[])");
+    expect(population?.whereSql.values).toEqual([["session-match"]]);
+
     expect(summary.sessionCount).toBe(0);
-    // Both token rows are dropped: the matched session was never added to
-    // sessionShares (excluded above), and the second row's id never had one.
     expect(summary.byModel).toEqual([]);
   });
 });
 
-/**
- * One session whose single source link carries no `prRefs`, so it classifies
- * as Legacy and takes the unique-branch-PR fallback. The branch itself carries
- * no repository, leaving the last link in the repository-name fallback chain
- * exhausted for every detail the caller supplies.
- */
 function legacySession(
   sessionId: string,
   details: {

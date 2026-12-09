@@ -5,8 +5,6 @@ import { resetSpanFlushHook } from "../hooks";
 import { initTracing, resetTracingForTest } from "../provider";
 import { stubEnabledTracingEnv } from "./tracing-env";
 
-// The retention filter in example-infrastructure matches this literal, so it is
-// spelled out rather than imported.
 const ATTR_SESSION_MESH = "cl.session_mesh";
 const ATTR_DATADOG_RESOURCE_NAME = "resource.name";
 const ATTR_NEXT_SPAN_NAME = "next.span_name";
@@ -15,8 +13,6 @@ beforeEach(() => {
   resetSpanFlushHook();
   stubEnabledTracingEnv();
   vi.stubEnv("DD_TRACE_SAMPLE_RATE", "1.0");
-  // Otherwise shutdown retries the unreachable endpoint for ~8.5s, close to
-  // the 10s hook timeout.
   vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "50");
   initTracing();
 });
@@ -26,7 +22,6 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-/** Next's root request span, then a pg child and its grandchild under it. */
 function traceRequest(target: string): ReadableSpan[] {
   const tracer = trace.getTracer("test");
   const root = tracer.startSpan("POST", {
@@ -45,7 +40,6 @@ function traceRequest(target: string): ReadableSpan[] {
   );
   grandchild.end();
   child.end();
-  // Next writes the route as the request ends, after its children ended.
   root.setAttribute(ATTR_NEXT_SPAN_NAME, `POST ${target.split("?")[0]}`);
   root.end();
   return [root, child, grandchild] as unknown as ReadableSpan[];
@@ -69,7 +63,6 @@ describe("SessionMeshSpanProcessor", () => {
   });
 
   it("leaves a route that only contains the words unmarked", () => {
-    // A real cl-api cron route; it stays at the full cl-api retention rate.
     const spans = traceRequest("/cron/cleanup-session-mesh");
 
     expect(spans[0].attributes["http.target"]).toBe(

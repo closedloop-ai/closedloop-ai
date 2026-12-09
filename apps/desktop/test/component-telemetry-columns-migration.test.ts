@@ -7,16 +7,6 @@ import { afterAll, test } from "vitest";
 import { compareMigrationDirNames } from "../scripts/migration-order.mjs";
 import { openMigrationDatabase } from "../src/main/database/migration/migration-executor.js";
 
-// FEA-3981 (PLN-1488) Slice A: per-migration DDL contract guard for the
-// additive per-component telemetry columns on agent_component_invocations — the
-// per-INVOCATION grain, so a subagent that ran under multiple models yields one
-// row per model turn and "mixed-model" is naturally representable (see the
-// migration header). The migration only ADDs columns — nullable, no default —
-// so legacy rows stay NULL ("not computed"). This test applies the full
-// migration chain to a fresh SQLite database and asserts the resulting table
-// shape and the null-on-omit behavior, rather than substring-matching the
-// migration source.
-
 const APP_DIR = path.join(import.meta.dirname, "..");
 const MIGRATIONS_DIR = path.join(APP_DIR, "prisma", "migrations");
 const INVOCATION_TABLE = "agent_component_invocations";
@@ -61,8 +51,6 @@ test("Slice A adds the telemetry columns as nullable, no-default", async () => {
       );
     }
 
-    // BIGINT matches the token_usage BigInt convention (migration 0001);
-    // SQLite gives it INTEGER affinity but records the declared type name.
     assert.equal(
       byName.get("input_tokens")?.type.toUpperCase(),
       "BIGINT",
@@ -93,14 +81,12 @@ test("omitting the telemetry columns leaves them NULL", async () => {
   try {
     await db.exec(readAllMigrationSql());
 
-    // agent_component_invocations FKs sessions(id); insert the parent first.
     await db.query(
       `INSERT INTO sessions (id, name, status, started_at, updated_at, harness)
        VALUES ($1, 'telemetry session', 'completed',
                '2026-06-25T19:24:00.000Z', '2026-06-25T19:24:00.000Z', 'claude')`,
       ["session-1"]
     );
-    // Insert a row without any telemetry columns — they must land NULL.
     await db.query(
       `INSERT INTO ${INVOCATION_TABLE} (
          id, session_id, external_invocation_id, component_kind, component_key,

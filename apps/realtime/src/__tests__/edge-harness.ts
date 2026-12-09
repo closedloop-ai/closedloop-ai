@@ -27,18 +27,15 @@ import {
 } from "../edge/socket-server";
 import { composeRealtimeService, type RealtimeServiceDeps } from "../service";
 
-/** An RS256 key pair standing in for the KMS key apps/api signs with (ISS-11966). */
 const TEST_KID = "0b2c4d6e-1f3a-4b5c-8d7e-9f0a1b2c3d4e";
 const TEST_RSA = generateKeyPairSync("rsa", { modulusLength: 2048 });
 export const TEST_PUBLIC_KEYS: RealtimeTokenPublicKeys = new Map([
   [TEST_KID, TEST_RSA.publicKey],
 ]);
-/** {@link TEST_PUBLIC_KEYS} as `REALTIME_TOKEN_PUBLIC_KEYS` carries it. */
 export const TEST_PUBLIC_KEYS_JSON = JSON.stringify({
   [TEST_KID]: TEST_RSA.publicKey.export({ type: "spki", format: "pem" }),
 });
 export const TEST_SIGNER = rsaSigner(TEST_KID, TEST_RSA.privateKey);
-/** Signs under the service's `kid` with a key the service does not hold. */
 export const OTHER_SIGNER = rsaSigner(
   TEST_KID,
   generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
@@ -74,10 +71,6 @@ export async function startEdge(
   return await listenEdge(httpServer, io);
 }
 
-/**
- * The socket server as `composeRealtimeService` builds it, so the delivery
- * class runtimes are started as in production.
- */
 export async function startComposedEdge(
   options: Partial<
     Pick<RealtimeServiceDeps, "admitter" | "startBus" | "revocations">
@@ -104,7 +97,6 @@ export async function startComposedEdge(
   return await listenEdge(httpServer, io);
 }
 
-/** Serves an already composed socket server on an ephemeral port. */
 export async function listenEdge(
   httpServer: HttpServer,
   io: RealtimeServer
@@ -122,7 +114,6 @@ export async function listenEdge(
   };
 }
 
-/** Signed RS256 as apps/api's KMS signer does. */
 export async function tokenFor(
   org: string,
   sub: string,
@@ -133,7 +124,6 @@ export async function tokenFor(
   return issued.token;
 }
 
-/** Signed with the service's key, under `kid`. */
 export function kidTokenFor(
   org: string,
   sub: string,
@@ -150,7 +140,6 @@ export function grantedTokenFor(
   return tokenFor(org, sub, TEST_SIGNER, grants);
 }
 
-/** Opens a client, tracks it for teardown, and resolves once it is welcomed. */
 export async function welcomedClient(
   url: string,
   token: string,
@@ -165,7 +154,6 @@ export async function welcomedClient(
   return { client, welcome };
 }
 
-/** Issued with the clock pinned an hour back, so it is already expired. */
 export async function expiredTokenFor(
   org: string,
   sub: string

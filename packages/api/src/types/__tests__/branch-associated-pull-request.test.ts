@@ -428,8 +428,6 @@ describe("unobserved pull requests (ISS-8422)", () => {
     expect(result.collection.selectionReason).toBe(
       BranchAssociatedPullRequestSelectionReason.Unobserved
     );
-    // The point of selecting it: the row still has a PR number and a link to
-    // open, rather than reading as a branch with no pull request at all.
     expect(result.selected?.number).toBe(7);
     expect(result.collection.items[0]?.url).not.toBeNull();
   });
@@ -440,10 +438,6 @@ describe("unobserved pull requests (ISS-8422)", () => {
       PROVENANCE
     );
 
-    // An unwitnessed PR is a normal transient state, not degraded evidence.
-    // Reporting it as Incomplete flips `pullRequestCoverageComplete` false for
-    // a whole cohort and downgrades the org-wide merge rate; the selection
-    // reason is where this is said instead.
     expect(result.collection.completeness).toEqual({
       state: BranchAssociatedPullRequestCompletenessState.Complete,
       reasons: [],
@@ -479,9 +473,6 @@ describe("unobserved pull requests (ISS-8422)", () => {
       PROVENANCE
     );
 
-    // Desktop builds its cloud-overlay candidate with `openedAt: null` and
-    // passes PersistedCloud, so inferring non-observation from the shape (or
-    // from the provenance token) mislabels a genuinely observed PR.
     expect(result.collection.selectedId).toBe("closedloop-ai/symphony#7");
     expect(result.collection.selectionReason).toBe(
       BranchAssociatedPullRequestSelectionReason.Active
@@ -497,7 +488,6 @@ describe("unobserved pull requests (ISS-8422)", () => {
       PROVENANCE
     );
 
-    // One OBSERVED active PR, so this is a clean selection and not MultipleActive.
     expect(result.collection.selectedId).toBe("closedloop-ai/symphony#4");
     expect(result.collection.completeness.reasons).not.toContain(
       BranchAssociatedPullRequestCompletenessReason.MultipleActive
@@ -520,12 +510,8 @@ describe("unobserved pull requests (ISS-8422)", () => {
     const items = new Map(
       result.collection.items.map((item) => [item.number, item])
     );
-    // #7 still reports `state: OPEN` — that column default is exactly what the
-    // detail selector was believing — so the flag has to be what disowns it.
     expect(items.get(7)?.state).toBe(GitHubPRState.Open);
     expect(items.get(7)?.lifecycleObserved).toBe(false);
-    // Omitted, not `true`: every payload written before this field existed is
-    // unchanged, and an old client reading one sees no new key.
     expect(items.get(4)).not.toHaveProperty("lifecycleObserved");
   });
 
@@ -547,9 +533,6 @@ describe("unobserved pull requests (ISS-8422)", () => {
       PROVENANCE
     );
 
-    // One PR, two snapshots, the newest of them factless. Publishing the newest
-    // snapshot's answer would label a PR unconfirmed on the detail panel while
-    // selection had already used the merged verdict and called it observed.
     expect(result.collection.items).toHaveLength(1);
     expect(result.collection.items[0]).not.toHaveProperty("lifecycleObserved");
   });

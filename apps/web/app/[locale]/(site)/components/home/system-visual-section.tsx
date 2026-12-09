@@ -1,24 +1,3 @@
-/**
- * Static product screenshot for the marketing home page.
- *
- * Mirrors the authenticated project Artifacts page 1:1 with generic data.
- * Structure sources (keep this mock in sync if the product changes):
- *   - Page shell:          apps/app/app/(authenticated)/teams/[teamId]/projects/[projectId]/page.tsx
- *   - Sidebar:             apps/app/app/(authenticated)/components/sidebar.tsx
- *   - Sidebar teams group: apps/app/app/(authenticated)/components/sidebar-teams.tsx
- *   - Top nav / header:    apps/app/app/(authenticated)/components/header.tsx
- *   - Artifacts toolbar:   apps/app/app/(authenticated)/teams/[teamId]/projects/[projectId]/page.tsx (filters row)
- *   - Table header:        apps/app/components/document-table/table-header.tsx
- *   - Table row:           apps/app/components/document-table/document-row.tsx
- *   - Group section head:  apps/app/components/document-table/group-section-header.tsx
- *
- * Colors use design-system semantic tokens (bg-sidebar, bg-muted, border-border,
- * text-muted-foreground, etc.) so the mock tracks theme updates automatically.
- *
- * Columns shown here are only Assignee / Priority per the marketing brief —
- * the real product supports more columns (see DocumentColumn).
- */
-
 import { PriorityIcon } from "@repo/design-system/components/ui/priority-icon";
 import type { StatusIconStatus } from "@repo/design-system/components/ui/status-icon";
 import { StatusIcon } from "@repo/design-system/components/ui/status-icon";
@@ -212,7 +191,6 @@ export const SystemVisualSection = () => {
   );
 };
 
-/* Browser chrome — decorative wrapper (not part of the real product). */
 const BrowserChrome = () => {
   return (
     <div className="flex items-center gap-3 border-border border-b bg-muted/40 px-4 py-2.5">
@@ -232,9 +210,6 @@ const BrowserChrome = () => {
   );
 };
 
-/* Sidebar — mirrors apps/app/app/(authenticated)/components/sidebar.tsx
-   Uses design-system sidebar tokens: bg-sidebar, text-sidebar-foreground,
-   hover:bg-sidebar-accent, border-sidebar-border. */
 const ProductSidebar = () => {
   return (
     <aside className="hidden w-60 shrink-0 flex-col border-sidebar-border border-r bg-sidebar text-sidebar-foreground lg:flex">
@@ -273,7 +248,6 @@ const SidebarSearch = () => {
   );
 };
 
-/* Workspace group — mirrors baseWorkspaceItems in sidebar.tsx. */
 const workspaceItems = [
   { label: "My Tasks", icon: Boxes, badge: null },
   { label: "Notifications", icon: InboxIcon, badge: 3 },
@@ -296,7 +270,6 @@ const WorkspaceGroup = () => {
   );
 };
 
-/* Favorites group — mirrors sidebar-favorites.tsx. */
 const FavoritesGroup = () => {
   return (
     <div className="flex flex-col gap-0.5">
@@ -307,7 +280,6 @@ const FavoritesGroup = () => {
   );
 };
 
-/* Teams group — mirrors sidebar-teams.tsx TEAM_NAV_ITEMS (Projects, PRDs, Features, Plans). */
 const teamNavItems = [
   { label: "Projects", icon: Layers2Icon, active: true },
   { label: "PRDs", icon: FileIcon, active: false },
@@ -421,7 +393,6 @@ const SidebarFooter = () => {
   );
 };
 
-/* Main project view — mirrors the (authenticated) project page layout. */
 const ProjectView = () => {
   return (
     <div className="flex min-w-0 flex-1 flex-col">
@@ -433,8 +404,6 @@ const ProjectView = () => {
   );
 };
 
-/* Header — mirrors apps/app/app/(authenticated)/components/header.tsx.
-   Breadcrumb "Team > Project" + star button + Actions + more menu. */
 const ProjectHeader = () => {
   return (
     <header className="flex shrink-0 items-center justify-between gap-2 border-border border-b px-4 py-2">
@@ -479,7 +448,6 @@ const ProjectHeader = () => {
   );
 };
 
-/* Tabs — mirrors UnderlineTabsList in the project page. */
 const tabs = [
   { label: "Overview", active: false },
   { label: "Artifacts", active: true },
@@ -505,7 +473,6 @@ const ProjectTabs = () => {
   );
 };
 
-/* Toolbar — mirrors the filters row in the project page (ToggleGroup + search + Filter + View). */
 const filterChips = [
   { label: "All", active: true },
   { label: "PRDs", active: false },
@@ -553,8 +520,6 @@ const ArtifactsToolbar = () => {
   );
 };
 
-/* Table — mirrors document-table/table-header.tsx + documents-view.tsx.
-   Column set is restricted to Assignee / Priority per the marketing brief. */
 const ArtifactsTable = () => {
   return (
     <div className="flex-1 overflow-hidden">
@@ -594,7 +559,6 @@ const HeaderLabel = ({ label }: { label: string }) => (
   </span>
 );
 
-/* Group section header — mirrors document-table/group-section-header.tsx. */
 const StatusGroupSection = ({ group }: { group: StatusGroup }) => {
   return (
     <div>
@@ -620,10 +584,6 @@ const StatusGroupSection = ({ group }: { group: StatusGroup }) => {
   );
 };
 
-/* Row — mirrors the artifact variant of DocumentRow in document-row.tsx.
-   Cell heights (h-11), widths (w-[124px]), borders (border-l), and the
-   leading name layout (chevron slot + slug + status icon + title) match.
-   The per-row status icon reflects the section the artifact lives in. */
 const ArtifactRow = ({
   artifact,
   rowStatus,

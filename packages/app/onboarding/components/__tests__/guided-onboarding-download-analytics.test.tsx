@@ -4,10 +4,7 @@ import {
   OnboardingAnalyticsProperty as Property,
 } from "@repo/api/src/types/onboarding-analytics";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
-import {
-  type GuidedOnboardingSnapshot,
-  guidedOnboardingTransitionRequestSchema,
-} from "@repo/api/src/types/onboarding-guided";
+import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import {
   OnboardingRestoreOutcome,
   serializeOnboardingState,
@@ -28,7 +25,6 @@ import { SurfaceAnalyticsProvider } from "../../../shared/observability/surface-
 import { stateAt } from "../../lib/__tests__/onboarding-transitions-test-helpers";
 import { DesktopOs } from "../../lib/desktop-platform-availability";
 import { buildOnboardingContext } from "../../lib/guided-onboarding-fixtures";
-import { transitionOnboarding } from "../../lib/onboarding-transitions";
 import {
   IDLE_INVITE_OUTCOME,
   UNKNOWN_ORGANIZATION_MEMBERS,
@@ -66,7 +62,8 @@ vi.mock("../../hooks/use-onboarding-organization-members", () => ({
 
 beforeEach(() => vi.clearAllMocks());
 
-const CONTINUE_LABEL = "Continue without installing";
+const REMOVED_CONTINUE_LABEL = /continue without installing/i;
+const CONTACT_US_LABEL = "Contact us";
 const DOWNLOAD_LABEL = /Download .* Desktop App/;
 
 function renderDownload(detectedOs: string | null) {
@@ -132,53 +129,25 @@ function renderDownload(detectedOs: string | null) {
 
 describe("download analytics production wiring (ISS-12230)", () => {
   it.each([DesktopOs.Windows, null])(
-    "continues without claiming a download on %s",
+    "posts no transition from the no-installer arm on %s",
     (detectedOs) => {
-      const { capture, context, onDownloadDesktop, snapshot, state } =
-        renderDownload(detectedOs);
-      fireEvent.click(screen.getByRole("button", { name: CONTINUE_LABEL }));
-      expect(capture).toHaveBeenCalledExactlyOnceWith(
-        AnalyticsEvent.ButtonClicked,
-        {
-          [Property.ButtonName]: "continue_without_installing",
-          [Property.DownloadClicked]: false,
-          [Property.PageName]: OnboardingAnalyticsPageName.Onboarding,
-          [Property.Surface]: Surface.Web,
-        }
-      );
-      expect(onDownloadDesktop).toHaveBeenCalledOnce();
-      expect(deps.mutate).toHaveBeenCalledExactlyOnceWith(
-        {
-          analytics: { downloadClicked: false },
-          event: { type: OnboardingEvent.DownloadDesktopApp },
-          snapshot,
-        },
-        expect.any(Object)
-      );
-      const event = {
-        type: OnboardingEvent.DownloadDesktopApp,
-      } as const;
-      const result = transitionOnboarding(state, event, context);
-      expect(result).toMatchObject({
-        status: "moved",
-        state: { phase: OnboardingPhase.ConnectGitHub },
-      });
-      if (result.status !== "moved") {
-        throw new Error("Expected the no-installer action to advance");
+      const { onDownloadDesktop } = renderDownload(detectedOs);
+      expect(
+        screen.queryByRole("button", { name: REMOVED_CONTINUE_LABEL })
+      ).toBeNull();
+      const contact = screen.queryByRole("link", { name: CONTACT_US_LABEL });
+      if (detectedOs === DesktopOs.Windows) {
+        expect(contact).not.toBeNull();
       }
-      const parsed = guidedOnboardingTransitionRequestSchema.parse({
-        commandId: "11111111-1111-4111-8111-111111111111",
-        event,
-        experienceVariant: WorkspaceExperience.V2,
-        host: OnboardingHost.Web,
-        revision: snapshot.revision,
-        state: serializeOnboardingState(result.state),
-      });
-      expect(parsed.event).toEqual(event);
+      if (contact) {
+        contact.addEventListener("click", (event) => event.preventDefault());
+        fireEvent.click(contact);
+      }
+      expect(onDownloadDesktop).not.toHaveBeenCalled();
+      expect(deps.mutate).not.toHaveBeenCalled();
     }
   );
 
-  // ISS-12614: Linux has a published installer, so it takes this path too.
   it.each([DesktopOs.Mac, DesktopOs.Linux])(
     "keeps the real installer on the download path on %s",
     (detectedOs) => {

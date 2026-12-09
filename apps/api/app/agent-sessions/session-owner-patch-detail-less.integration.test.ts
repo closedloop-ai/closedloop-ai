@@ -1,8 +1,3 @@
-/**
- * ISS-12251: `PATCH /agent-sessions/{id}` answers from the list projection,
- * which needs a `session_detail` row, so a SESSION artifact without one is
- * refused before anything is written — not written and then answered 404.
- */
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { ArtifactType, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -51,10 +46,9 @@ describe.skipIf(!keys().DATABASE_URL)(
       await tracker.cleanup();
     });
 
-    it("404s an Owner write and leaves the assignee and the activity feed untouched", async () => {
+    it("404s a grouping write and leaves the assignee and the activity feed untouched", async () => {
       const organizationId = await tracker.create();
       const owner = await createTestUser(organizationId);
-      const nextOwner = await createTestUser(organizationId);
       auth.user = { id: owner.id, organizationId };
       const sessionId = await withDb(async (db) => {
         const artifact = await db.artifact.create({
@@ -75,7 +69,7 @@ describe.skipIf(!keys().DATABASE_URL)(
           `https://api.example.test/agent-sessions/${sessionId}`,
           {
             method: "PATCH",
-            body: JSON.stringify({ ownerUserId: nextOwner.id }),
+            body: JSON.stringify({ status: SESSION_STATUS.INACTIVE }),
           }
         ),
         { params: Promise.resolve({ id: sessionId }) }

@@ -1,13 +1,3 @@
-/**
- * @file agent-session-sync-environment-gate.test.ts
- * @description ISS-7096 M3: the session lane's enqueue/drain ownership gate.
- * A hydrated candidate whose stamped identity pair belongs to ANOTHER account
- * is withheld from the upload batch (never sent to this environment's cloud),
- * while NULL-owner sessions still upload — the ISS-6168 boot claim may stamp
- * them as ours. The withheld rows' durable disposition is the environment
- * maintenance re-run (`parkForeignOutboxRows`), asserted via the maintenance
- * call the service issues after the drop.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { AgentSessionSyncBatch } from "../src/main/agent-sync/agent-session-sync-contract.js";
@@ -87,9 +77,6 @@ test("ISS-7096: a foreign-owned session is withheld from the batch; owned and un
     ["owned-session", "unclaimed-session"],
     "the foreign-owned session must never reach this environment's cloud"
   );
-  // The durable disposition: dropping foreign candidates re-runs the outbox
-  // environment maintenance (hydration already ran it once, so the drop makes
-  // it at least two calls).
   assert.ok(
     maintenanceCalls.length >= 2,
     `expected a maintenance re-run after the foreign drop, saw ${maintenanceCalls.length} call(s)`

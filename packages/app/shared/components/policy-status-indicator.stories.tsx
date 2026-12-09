@@ -6,20 +6,6 @@ import {
   PolicyStatusIndicator,
 } from "./policy-status-indicator";
 
-/**
- * ISS-12526 (PRD-806): the data-sync policy status indicator, one story per
- * state, on the shared status badge.
- *
- * Every string below is a neutral placeholder, one per copy slot, so a
- * designer can see which slot is which. None of it is product copy and none
- * of it makes a product claim. The proposed wording lives on the ticket for
- * owner review, in ISS-12526 thread th_T-PPkWx9JgsQznjbNL-S5. The component
- * takes all its text as props and authors none.
- *
- * Placeholders here are allowed by operator ruling (Nerys, 2026-10-15),
- * ISS-12526 thread th_Dc0RuSiAdyCvLQpC_X2G4, until the owner supplies the
- * wording.
- */
 const PLACEHOLDER_LABEL: Record<PolicyStatus, string> = {
   [POLICY_STATUS.ACTIVE]: "Placeholder: active label",
   [POLICY_STATUS.PENDING]: "Placeholder: pending label",
@@ -32,11 +18,6 @@ const PLACEHOLDER_UNAVAILABLE_DETAIL = "Placeholder: unavailable detail";
 const PLACEHOLDER_ROW_HEADING = "Placeholder: settings row heading";
 const PLACEHOLDER_ROW_LEVEL = "Placeholder: selected level";
 
-/**
- * The indicator's props, flattened so the controls panel can drive the
- * failed-only retry props without the discriminated union getting in the way.
- * `retryLabel` and `onRetry` only take effect on Failed.
- */
 type IndicatorStoryProps = {
   status: PolicyStatus;
   label: string;
@@ -109,13 +90,8 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/** Active: the chosen policy is the one applied. */
 export const Default: Story = {};
 
-/**
- * Unavailable: the policy cannot be read or applied here, e.g. golden mode,
- * or a web surface with no paired desktop.
- */
 export const Unavailable: Story = {
   args: {
     status: POLICY_STATUS.UNAVAILABLE,
@@ -126,7 +102,6 @@ export const Unavailable: Story = {
 
 export const UnavailableDark: Story = { ...Unavailable, ...DARK };
 
-/** Pending: a change was chosen and has not applied yet. The dot pulses. */
 export const Pending: Story = {
   args: {
     status: POLICY_STATUS.PENDING,
@@ -134,7 +109,6 @@ export const Pending: Story = {
   },
 };
 
-/** Failed: applying the change failed. Retry re-sends the same change. */
 export const Failed: Story = {
   args: {
     status: POLICY_STATUS.FAILED,
@@ -149,15 +123,10 @@ export const Failed: Story = {
   },
 };
 
-/** The supporting line naming which machine the policy applies to. */
 export const WithDetail: Story = {
   args: { detail: PLACEHOLDER_MACHINE_DETAIL },
 };
 
-/**
- * In context: the indicator beside the policy it describes, the way a
- * settings row would carry it. The heading and level are placeholders too.
- */
 export const InSettingsRow: Story = {
   args: { detail: PLACEHOLDER_MACHINE_DETAIL },
   render: (args) => (

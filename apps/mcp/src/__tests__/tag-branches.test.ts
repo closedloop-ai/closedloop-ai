@@ -16,10 +16,6 @@ const get = vi.fn();
 const post = vi.fn();
 const apiClient = { get, post } as never;
 
-/**
- * Route reads by path. `existing` decides whether the exact-name lookup finds
- * the tag (created: false) or misses (the tool creates it: created: true).
- */
 function routeReads(existing: boolean) {
   get.mockImplementation((path: string) => {
     if (path.startsWith("/documents/")) {
@@ -30,7 +26,6 @@ function routeReads(existing: boolean) {
   });
 }
 
-/** POST /tags creates the row; POST /entity-tags fails with `applyError`. */
 function routeWrites(applyError: unknown) {
   post.mockImplementation((path: string) =>
     path === "/tags" ? Promise.resolve(tagRow) : Promise.reject(applyError)
@@ -39,7 +34,6 @@ function routeWrites(applyError: unknown) {
 
 const TECHNICAL_DETAILS_MARKER = "Technical details:\n";
 
-/** The `message` the tool error surfaces in its technical-details JSON. */
 function technicalMessage(text: string | undefined): unknown {
   const raw = text ?? "";
   const start = raw.indexOf(TECHNICAL_DETAILS_MARKER);

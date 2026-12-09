@@ -1,12 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/perf-prepare-dataset.mjs`: the
- * platform paths of `defaultSourceUserDataDir`, the default arguments, and the
- * entrypoint gate that keeps `main()` from running when the module is imported
- * rather than executed.
- *
- * Everything runs in a plain Node child, because the node lane's c8 only
- * credits code that runs outside a Vite-transformed worker.
- */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +18,6 @@ const MODULE_URL = new URL(
 const DESKTOP_DIR = fileURLToPath(new URL("..", import.meta.url));
 const STAMP_PATTERN = /^\d{8}T\d{6}Z$/;
 
-/** `--no-warnings` keeps node:sqlite's ExperimentalWarning off stderr. */
 const CHILD = {
   cwd: DESKTOP_DIR,
   moduleUrl: MODULE_URL,
@@ -101,9 +91,6 @@ describe("the entrypoint gate", () => {
   it(
     "does not run main() when the module is imported with no script argv",
     () => {
-      // `-e` leaves process.argv[1] undefined, so the gate's first operand is
-      // false. A main() that ran would print its plan or a
-      // "perf-prepare-dataset:" error; the import must print only this line.
       const result = spawnChild(
         'out(["loaded", typeof m.prepareDataset, process.argv[1] === undefined]);'
       );

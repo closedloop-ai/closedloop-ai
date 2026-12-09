@@ -17,41 +17,6 @@ import userEvent from "@testing-library/user-event";
 import { type ReactNode, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-4496: cross-surface parity coverage for the WEB Agents list adapter.
- *
- * The sibling `agents-list-host.test.tsx` proves the web container
- * renders the full desktop tab set and never mounts the Packs catalog footer,
- * but it does not exercise the core list behaviors — rows-from-data, the
- * loading-vs-true-empty disambiguation, or a primary row interaction — through
- * the REAL web `AgentsListHost`. This suite drives that real web
- * adapter against a seeded data source and asserts the SAME list behavior the
- * desktop `agents-view-parity.test.tsx` asserts on the desktop surface, so the
- * "renders consistently on both surfaces" parity claim is covered on the web
- * half too.
- *
- * ISS-9625: the seeded inventory comes from the SHARED
- * `agent-component-fixtures` module the desktop half already reads. It used to
- * be a hand-rolled copy here, which made the pair's "both surfaces" claim
- * nominal — the two halves asserted analogous behavior against two
- * independently-declared populations, so a change to one surface's record was
- * invisible to the other. Expected values stay INDEPENDENT LITERALS in each
- * suite (per `agent-breadcrumb-honesty-parity.ts`): shared seed, unshared
- * expectation, so moving the record reddens both halves instead of neither.
- */
-
-// apps/app bridges the `@repo/navigation` ports back to `next/navigation` (see
-// `apps/app/vitest.setup.ts`), so the shared list's URL-param-backed tab state
-// (`useTabParam` → `useSearchParamsValue` read + `useNavigation().replace`
-// write) is driven by THIS mock, not the `AppCoreStoryProviders` memory adapter.
-// A static mock would make tab clicks a no-op; to exercise the tab interaction
-// on the real web surface we back the mock with a mutable search-param store
-// whose `replace` parses the next URL and re-renders subscribers.
-
-// A minimal reactive search-param store for the next/navigation mock: `replace`/
-// `push` parse the target href's query and notify subscribers, and the mocked
-// `useSearchParams` subscribes via `useSyncExternalStore` so a tab-driven URL
-// change re-renders the list. Kept local to this parity suite.
 function createNavSearchStore() {
   let params = new URLSearchParams();
   const listeners = new Set<() => void>();
@@ -93,8 +58,6 @@ vi.mock("next/navigation", () => ({
     refresh: vi.fn(),
   }),
   usePathname: () => "/org-test/agents",
-  // Reactive read: subscribes to the store so a `replace(...)` that changes the
-  // `?kind=` param re-renders the list into the newly-selected tab.
   useSearchParams: () => navSearchStore.useSnapshot(),
   useParams: () => ({ orgSlug: "org-test" }),
 }));
@@ -149,9 +112,6 @@ function Wrapper({
 }
 
 describe("AgentsListHost web list parity (ISS-4496)", () => {
-  // The nav search store is module-scoped (the vi.mock factory closes over it),
-  // so reset the URL param state between tests to avoid a prior test's selected
-  // tab leaking into the next mount.
   beforeEach(() => {
     navSearchStore.reset();
   });
@@ -182,9 +142,6 @@ describe("AgentsListHost web list parity (ISS-4496)", () => {
       </Wrapper>
     );
 
-    // The web container builds `/{orgSlug}/agents/{encodeURIComponent(slug)}`.
-    // The row name anchor carries that href — keyed by the org-identity slug,
-    // NOT the DB id — so the detail endpoint resolves by identity.
     const link = await screen.findByRole("link", {
       name: "My Orchestrator Agent",
     });
@@ -210,15 +167,11 @@ describe("AgentsListHost web list parity (ISS-4496)", () => {
       </Wrapper>
     );
 
-    // In flight → loading affordance, never the empty state (an outage must not
-    // read as "no agents").
     expect(screen.getByText(RE_LOADING)).toBeInTheDocument();
     expect(screen.queryByText(RE_NO_MATCH)).not.toBeInTheDocument();
     expect(screen.queryByText(RE_NO_COMPONENTS_YET)).not.toBeInTheDocument();
     unmount();
 
-    // Settled empty inventory → the true-empty ("No components yet.") state, and
-    // never the loading affordance.
     render(
       <Wrapper dataSource={listDataSource([])}>
         <AgentsListHost />
@@ -254,27 +207,6 @@ describe("AgentsListHost web list parity (ISS-4496)", () => {
     });
   });
 
-  /**
-   * ISS-9625 — the usage/invocation cell of the collector→render lattice, on
-   * the WEB adapter. Every other assertion in this suite is about identity,
-   * navigation, or empty/loading state, so an adapter that mounted the shared
-   * catalog with the count columns dropped or the two rows' usage transposed
-   * would keep the whole file green. Until this landed neither surface adapter
-   * asserted a single usage number; that coverage lived only in `packages/app`'s
-   * own lane, which is neither surface's.
-   *
-   * The Metric column is deliberately NOT in scope: `MetricCell` reads only
-   * `locPerDollar` and `AgentsTable` never reads the `metricMode` prop it still
-   * declares (ISS-4667/4866/5366 retired the second mode and its picker), so a
-   * mode-varying assertion here could not fail (whitlockk review on PR #6863).
-   *
-   * The seed is the SHARED `USAGE_FIXTURE_COMPONENTS`, so moving a count reddens
-   * this half and the desktop half together. Its two rows carry DISTINCT counts
-   * on purpose — a shared value would let a transposition satisfy per-row
-   * assertions — and the summary is asserted as an independent literal
-   * (731 + 482), never re-derived from the fixture, so a row listed but excluded
-   * from the aggregate cannot pass.
-   */
   it("renders each component's own usage counts and an aggregate that reconciles", async () => {
     const { AgentsListHost } = await import("../agents-list-host");
 
@@ -284,13 +216,8 @@ describe("AgentsListHost web list parity (ISS-4496)", () => {
       </Wrapper>
     );
 
-    // Settle on the cheap text query before the by-name row lookup: resolving a
-    // row's accessible name walks its whole subtree, so awaiting on THAT is what
-    // makes the query flaky on a loaded machine.
     await screen.findByText("Usage Orchestrator");
 
-    // Each row carries ITS OWN counts — scoped to the row so a number belonging
-    // to the sibling component cannot answer the assertion.
     const orchestratorRow = screen.getByRole("row", {
       name: RE_USAGE_ORCHESTRATOR_ROW,
     });
@@ -301,7 +228,6 @@ describe("AgentsListHost web list parity (ISS-4496)", () => {
     expect(within(commandRow).getByText("482")).toBeInTheDocument();
     expect(within(commandRow).getByText("9")).toBeInTheDocument();
 
-    // …and the Invocations summary reconciles with the population it describes.
     expect(within(invocationsCard()).getByText("1,213")).toBeInTheDocument();
   });
 
@@ -334,13 +260,6 @@ describe("AgentsListHost web list parity (ISS-4496)", () => {
   });
 });
 
-/**
- * The Invocations summary card's own subtree, scoped exactly as the sibling
- * exactness suite scopes it (`agents-grouped-list.invocations-exactness.test.tsx`).
- * The Components, Authors, and LOC/$ cards render their own numbers into the same
- * row, so a page-wide text query for the total could be answered by a different
- * card — which would make the reconciliation assertion mean nothing.
- */
 function invocationsCard(): HTMLElement {
   const card = screen
     .getByRole("button", { name: "About Invocations" })

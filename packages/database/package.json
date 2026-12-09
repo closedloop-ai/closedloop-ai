@@ -5,7 +5,6 @@
   "types": "./index.ts",
   "scripts": {
     "db:generate": "prisma generate --no-hints --schema=./prisma/schema.prisma",
-    "sync:typed-sql": "node scripts/splice-sql-fragments.mjs && node scripts/sync-typed-sql.mjs",
     "analyze": "node scripts/ensure-prisma-client.mjs",
     "prebuild": "tsx scripts/migrate.ts",
     "build": "node scripts/ensure-prisma-client.mjs",
@@ -15,7 +14,6 @@
     "check:rds-ca": "tsx scripts/generate-rds-ca-bundle.ts --check",
     "seed": "tsx scripts/seed.ts",
     "backfill:definition-versions": "tsx scripts/backfill-definition-versions.ts",
-    "backfill:pack-definition-versions": "tsx scripts/backfill-pack-definition-versions.ts",
     "backfill:search-documents": "tsx scripts/backfill-search-documents.ts",
     "pretest": "node scripts/ensure-prisma-client.mjs",
     "test": "pnpm test:unit",
@@ -26,9 +24,9 @@
   "dependencies": {
     "@aws-sdk/credential-provider-node": "^3.972.18",
     "@aws-sdk/rds-signer": "^3.1003.0",
-    "@prisma/adapter-pg": "~7.10.0",
-    "@prisma/client": "~7.10.0",
-    "@prisma/client-runtime-utils": "~7.10.0",
+    "@prisma/adapter-pg": "~7.10.1",
+    "@prisma/client": "~7.10.1",
+    "@prisma/client-runtime-utils": "~7.10.1",
     "@repo/api": "workspace:*",
     "@t3-oss/env-nextjs": "^0.13.11",
     "@vercel/functions": "^3.4.3",
@@ -42,12 +40,12 @@
     "@types/node": "^25.9.1",
     "@types/pg": "8.20.0",
     "bufferutil": "^4.1.0",
-    "dotenv": "^17.4.2",
-    "prisma": "~7.10.0",
-    "tsx": "^4.21.0",
+    "dotenv": "^18.0.9",
+    "prisma": "~7.10.1",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "typescript6": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.2",
+    "vitest": "^5.0.5",
     "vitest-mock-extended": "^5.1.1"
   }
 }

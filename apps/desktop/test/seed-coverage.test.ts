@@ -1,9 +1,3 @@
-/**
- * ISS-12017: every Desktop Prisma model declares whether the seeded Desktop
- * profile fills it, in one JSON file per model under prisma/seed-coverage (see
- * its README.md). The model list comes from the generated client, never from
- * schema text.
- */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

@@ -16,7 +16,6 @@ import {
 } from "./branch-activity-sql.js";
 import type { DesktopPrisma, DesktopPrismaReader } from "./prisma-client.js";
 
-/** Final payload-free row returned by the canonical SQLite activity query. */
 export type BranchActivityQueryRow = {
   repoFullName: string;
   branchName: string;
@@ -38,10 +37,6 @@ type BranchActivityFastPathRow = {
   completeness: unknown;
 };
 
-/**
- * Reconcile the eligible activity corpus inside SQLite and retain independently
- * valid final rows at the database-to-JavaScript trust boundary.
- */
 export function queryBranchActivityRows(
   prisma: DesktopPrisma,
   scopes: readonly NormalizedBranchActivityScope[]
@@ -55,7 +50,6 @@ export function queryBranchActivityRows(
   );
 }
 
-/** Run the canonical activity read on an already pinned read transaction. */
 export async function queryBranchActivityRowsWithReader(
   reader: DesktopPrismaReader,
   scopes: readonly NormalizedBranchActivityScope[]
@@ -195,11 +189,11 @@ const branchActivityFastPathRowSchema = z
       z.bigint(),
       z.string(),
     ]),
-    repoFullName: z.unknown().nullable(),
-    branchName: z.unknown().nullable(),
-    sourceEventId: z.unknown().nullable(),
-    occurredAt: z.unknown().nullable(),
-    completeness: z.unknown().nullable(),
+    repoFullName: z.unknown().optional().nullable(),
+    branchName: z.unknown().optional().nullable(),
+    sourceEventId: z.unknown().optional().nullable(),
+    occurredAt: z.unknown().optional().nullable(),
+    completeness: z.unknown().optional().nullable(),
   })
   .strict();
 

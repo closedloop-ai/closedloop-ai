@@ -15,28 +15,26 @@
           }
         },
         "noNonNullAssertion": "off",
-        // Biome 2.4: defer substring→slice migration to separate PR
         "noSubstr": "warn",
         "noDescendingSpecificity": "warn",
-        // File-size ceiling: no file may exceed 1,000 logical lines
-        // (multi-line string/template literals collapse — this counts code,
-        // not embedded data). Pre-existing offenders are grandfathered in the
-        // SHRINK-ONLY override at the end of `overrides`. See AGENTS.md →
-        // "File Size and Organization".
         "noExcessiveLinesPerFile": {
           "level": "error",
           "options": { "maxLines": 1000, "skipBlankLines": false }
+        },
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+            }
+          }
         }
       },
       "suspicious": {
         "noEmptyBlockStatements": "off",
-        // Biome 2.4: defer array-index-key fixes to separate PR
         "noArrayIndexKey": "warn"
       }
     }
-  },
-  "javascript": {
-    "globals": ["Liveblocks"]
   },
   "overrides": [
     {
@@ -64,7 +62,8 @@
                   "@/lib/auth/pkce": {
                     "allowImportNames": ["isValidS256CodeChallenge"],
                     "message": "ISS-11127: analytics may validate shape, never verify PKCE."
-                  }
+                  },
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
                 },
                 "patterns": [
                   {
@@ -109,7 +108,10 @@
                     "group": ["**/analytics/sign-in/**"],
                     "message": "ISS-11127: auth mint/token must never depend on the analytics lookup."
                   }
-                ]
+                ],
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
               }
             }
           }
@@ -117,10 +119,6 @@
       }
     },
     {
-      // ISS-5810: verbatim `claude plugin list` captures used as a test oracle.
-      // Formatting them would rewrite the exact bytes the fixtures exist to
-      // pin, so the regression test would stop proving anything about what the
-      // Claude CLI actually emits.
       "includes": ["apps/desktop/test/fixtures/plugin-list/**"],
       "formatter": { "enabled": false },
       "linter": { "enabled": false },
@@ -154,7 +152,6 @@
       ],
       "javascript": {
         "globals": [
-          "Liveblocks",
           "afterAll",
           "afterEach",
           "assert",
@@ -170,12 +167,6 @@
       }
     },
     {
-      // Static brand/icon assets (*.svg) and HTML templates (storybook
-      // preview-head, the desktop renderer index, public/*.html) are not code.
-      // ultracite enables Biome's html/svg support, but its formatter / assist
-      // (attribute sorting) / a11y (noSvgWithoutTitle) findings aren't
-      // meaningful for committed assets — disable them so the repo-wide lint
-      // doesn't fail on assets.
       "includes": ["**/*.svg", "**/*.html"],
       "formatter": {
         "enabled": false
@@ -195,8 +186,6 @@
       "includes": ["**/*", "!apps/desktop/**"],
       "linter": {
         "domains": {
-          // FEA-1544: activate project/type inference only for Desktop so
-          // noFloatingPromises replaces the removed package-local ESLint rule.
           "project": "none",
           "types": "none"
         }
@@ -204,45 +193,9 @@
     },
     {
       "includes": [
-        "apps/app/components/engineer/**",
-        "apps/app/hooks/engineer/**",
-        "apps/app/lib/engineer/**"
-      ],
-      "linter": {
-        "rules": {
-          "performance": {
-            // Keep engineer noBarrel carve-out while compatibility shims and
-            // existing barrel patterns remain in this scope.
-            "noBarrelFile": "off"
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        // FEA-520: postpone PascalCase -> kebab-case migration to a dedicated rename pass.
-        "apps/app/components/engineer/**"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "useFilenamingConvention": "off"
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        // PLN-806 / FEA-1509: client navigation goes through the
-        // @repo/navigation port. Only the Next adapter may import next/link
-        // or next/navigation client hooks; server components keep importing
-        // redirect/notFound from next/navigation (allowImportNames below).
         "apps/app/**",
         "!apps/app/lib/navigation/next-adapter.tsx",
-        // Test setup shims delegate port hooks back to next/navigation mocks.
         "!apps/app/vitest.setup.ts",
-        // Tests may reference next/navigation to drive vi.mock factories —
-        // both __tests__/ directories and colocated *.test.* files.
         "!apps/app/**/__tests__/**",
         "!apps/app/**/*.test.ts",
         "!apps/app/**/*.test.tsx"
@@ -259,46 +212,19 @@
                     "message": "Use @repo/navigation hooks instead (navigation port, PLN-806). Only server redirect/notFound may be imported from next/navigation; client hooks live in lib/navigation/next-adapter.tsx.",
                     "allowImportNames": ["redirect", "notFound"]
                   },
-                  // PLN-2188: in this block for the same no-merge reason as
-                  // the gateway patterns below.
-                  "@repo/document-schema/markdown": "@repo/document-schema/markdown is server/test-only (PLN-2188): it statically imports jsdom, which would land in the browser bundle. See packages/document-schema/AGENTS.md."
+                  "@repo/document-schema/markdown": "@repo/document-schema/markdown is server/test-only (PLN-2188): it statically imports jsdom, which would land in the browser bundle. See packages/document-schema/AGENTS.md.",
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
                 },
-                // FEA-1511 / PRD-430 (AC-040.4): the privileged Desktop gateway
-                // tree (apps/desktop/src/server/operations/*) runs in the
-                // Electron main process with local filesystem/process access and
-                // can spawn CLI processes — apps/app must never import it. These
-                // patterns MUST live in the SAME options block as the navigation
-                // `paths` above: Biome does not deep-merge a rule's options
-                // across overlapping overrides, so a second apps/app override for
-                // noRestrictedImports would clobber the navigation ban. The
-                // apps/api half of the boundary lives in its own override below
-                // (no navigation ban there to conflict with).
                 "patterns": [
                   {
-                    // Realistic case today: a relative deep path. The specifier
-                    // has no leading `apps/`, but always contains the
-                    // `desktop/src/server/operations/` segment, so a `**/` prefix
-                    // matches every relative depth as well as the bare
-                    // `apps/desktop/src/server/operations/...` form.
                     "group": ["**/desktop/src/server/operations/**"],
                     "message": "apps/app must never import the privileged Desktop gateway tree (FEA-1511, PRD-430 AC-040.4): apps/desktop/src/server/operations/* runs in the Electron main process with local filesystem/process access and can spawn CLI processes — importing it opens an arbitrary local command execution path. See apps/desktop/AGENTS.md."
                   },
                   {
-                    // Future-proofing: a bare/aliased form (a package export or
-                    // tsconfig path alias) that drops the `src/` segment.
                     "group": ["**/desktop/server/operations/**"],
                     "message": "apps/app must never import the privileged Desktop gateway tree (FEA-1511, PRD-430 AC-040.4): apps/desktop/src/server/operations/* runs in the Electron main process with local filesystem/process access and can spawn CLI processes — importing it opens an arbitrary local command execution path. See apps/desktop/AGENTS.md."
                   },
                   {
-                    // FEA-4343: the ban that AGENTS.md -> Data Access Pattern
-                    // states outright. It was already enforced on the two
-                    // adjacent surfaces — packages/app and packages/collaboration
-                    // client/shared, both FEA-1510 — but not on apps/app itself,
-                    // so the primary rule was prose while its derivatives were
-                    // gated. It lives in THIS options block for the same reason
-                    // the gateway patterns above do: a second apps/app override
-                    // for noRestrictedImports would clobber the navigation
-                    // `paths`, not merge with them.
                     "group": ["@repo/database", "@repo/database/**"],
                     "message": "apps/app must not import @repo/database (FEA-4343): a direct import bypasses the API layer and pulls Prisma and its generated client into the Next.js build. Data access is layered — frontend hooks -> apps/api routes -> services -> database. Remedy: reach apps/api through the app's hooks (useApiClient), and take Prisma enums and shared shapes from @repo/api/src/types/ rather than @repo/database (incl. /generated). See AGENTS.md -> Data Access Pattern."
                   }
@@ -310,15 +236,6 @@
       }
     },
     {
-      // FEA-4343: the paths the navigation override above SUBTRACTS — the Next
-      // adapter, the vitest setup shim, and every test file — are excluded only
-      // because they legitimately reference next/navigation. Nothing about them
-      // licenses a direct database import, and "under apps/app" in the AGENTS.md
-      // rule includes them. This is a SEPARATE override rather than a widening
-      // of the one above because the navigation ban's exclusions must stay; the
-      // clobber foot-gun that comment warns about does not apply here, since the
-      // two include sets are disjoint by construction (this block lists exactly
-      // what the other one negates), so no file is ever matched by both.
       "includes": [
         "apps/app/lib/navigation/next-adapter.tsx",
         "apps/app/vitest.setup.ts",
@@ -337,30 +254,9 @@
                     "group": ["@repo/database", "@repo/database/**"],
                     "message": "apps/app must not import @repo/database (FEA-4343): a direct import bypasses the API layer and pulls Prisma and its generated client into the Next.js build. Data access is layered — frontend hooks -> apps/api routes -> services -> database. Remedy: reach apps/api through the app's hooks (useApiClient), and take Prisma enums and shared shapes from @repo/api/src/types/ rather than @repo/database (incl. /generated). See AGENTS.md -> Data Access Pattern."
                   }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        // PLN-806: the navigation port must stay framework-agnostic — it is
-        // consumed by non-Next shells (desktop renderer). No next/* imports;
-        // the Next-specific implementation lives in the web adapter
-        // (apps/app/lib/navigation/next-adapter.tsx).
-        "packages/navigation/**"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
+                ],
                 "paths": {
-                  "next/link": "The navigation port is framework-agnostic; next/link belongs only in the web adapter (apps/app/lib/navigation/next-adapter.tsx).",
-                  "next/navigation": "The navigation port is framework-agnostic; next/navigation belongs only in the web adapter (apps/app/lib/navigation/next-adapter.tsx)."
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
                 }
               }
             }
@@ -369,14 +265,26 @@
       }
     },
     {
-      "includes": [
-        // PLN-810 / FEA-1510 migration seam: this file temporarily re-exports
-        // the shared app-core transport port (useApiClient) so existing
-        // importers keep working until it is removed in PLN-810 Phase 6. The
-        // query-key-factory and auth seams were removed once their importers
-        // were rewritten; this is the last one.
-        "apps/app/hooks/use-api-client.ts"
-      ],
+      "includes": ["packages/navigation/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "next/link": "The navigation port is framework-agnostic; next/link belongs only in the web adapter (apps/app/lib/navigation/next-adapter.tsx).",
+                  "next/navigation": "The navigation port is framework-agnostic; next/navigation belongs only in the web adapter (apps/app/lib/navigation/next-adapter.tsx).",
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/app/hooks/use-api-client.ts"],
       "linter": {
         "rules": {
           "performance": {
@@ -386,25 +294,13 @@
       }
     },
     {
-      "includes": [
-        // PLN-810 / FEA-1510: the shared app-core layer is surface-agnostic —
-        // it renders in both the web app and the desktop renderer (no SSR).
-        // No Next.js, Clerk, or server-only imports; transport and auth are
-        // injected via the shared/api and shared/auth adapter ports, with
-        // surface adapters living in each app (web: apps/app/lib/app-core-adapters.tsx).
-        "packages/app/**"
-      ],
+      "includes": ["packages/app/**"],
       "linter": {
         "rules": {
           "style": {
             "noRestrictedImports": {
               "level": "error",
               "options": {
-                // Pattern groups (gitignore-style) so the guardrail bans whole
-                // forbidden families, not just exact specifiers: any `next/*`
-                // subpath, every `@clerk/*`, `@repo/auth/*`, `@repo/database/*`,
-                // and any app-local `@/*` alias are rejected, however deep.
-                // Groups are disjoint so an import matches exactly one message.
                 "patterns": [
                   {
                     "group": ["next", "next/**"],
@@ -427,13 +323,6 @@
                     "message": "@repo/app never imports the analytics SDK (FEA-1510): @repo/analytics pulls in PostHog/Next/server-only. Consume @repo/app/shared/feature-flags/use-feature-flag-enabled via the injected adapter; surface telemetry stays in apps/app."
                   },
                   {
-                    "group": [
-                      "@repo/collaboration/server",
-                      "@repo/collaboration/server/**"
-                    ],
-                    "message": "@repo/app is client/renderer code (FEA-1510): @repo/collaboration/server/* pulls in @liveblocks/node + server-only. Use @repo/collaboration/client/* and /shared/*; room auth goes through apps/api via the injected api client."
-                  },
-                  {
                     "group": ["server-only"],
                     "message": "@repo/app runs in browser/renderer contexts only (FEA-1510)."
                   },
@@ -442,13 +331,13 @@
                     "message": "@repo/app must not reach into an app's @/ alias (FEA-1510): shared code cannot depend on a specific shell."
                   },
                   {
-                    // PLN-2188: here, not in its own override, because a
-                    // second packages/app override for this rule would
-                    // replace these groups rather than merge with them.
                     "group": ["@repo/document-schema/markdown"],
                     "message": "@repo/document-schema/markdown is server/test-only (PLN-2188): it statically imports jsdom, which would land in the browser bundle. See packages/document-schema/AGENTS.md."
                   }
-                ]
+                ],
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
               }
             }
           }
@@ -457,12 +346,9 @@
     },
     {
       "includes": [
-        // FEA-1510: @repo/collaboration is split into server/ (Node-only,
-        // server-only) and client/ + shared/ (surface-agnostic — they render in
-        // both the web app and the desktop renderer). Keep the client/shared
-        // surfaces portable: no server-only, Next.js, DB, auth SDK, the package's
-        // own server/ tree, or app-local aliases. Room auth is injected (the
-        // authEndpoint prop) and resolved by apps/api, not imported here.
+        // FEA-1510: @repo/collaboration client/ + shared/ are surface-agnostic
+        // (they render in both the web app and the desktop renderer). Keep them
+        // portable: no server-only, Next.js, DB, auth SDK, or app-local aliases.
         "packages/collaboration/client/**",
         "packages/collaboration/shared/**"
       ],
@@ -494,13 +380,6 @@
                     "message": "@repo/collaboration client/shared never imports the analytics SDK (FEA-1510): @repo/analytics pulls in PostHog/Next/server-only."
                   },
                   {
-                    "group": [
-                      "@repo/collaboration/server",
-                      "@repo/collaboration/server/**"
-                    ],
-                    "message": "@repo/collaboration client/shared must not import the package's own server/ tree (FEA-1510): server/* pulls in @liveblocks/node + server-only. Cross-layer data is injected or resolved via apps/api."
-                  },
-                  {
                     "group": ["server-only"],
                     "message": "@repo/collaboration client/shared runs in browser/renderer contexts only (FEA-1510)."
                   },
@@ -508,7 +387,10 @@
                     "group": ["@/**"],
                     "message": "@repo/collaboration client/shared must not reach into an app's @/ alias (FEA-1510): shared code cannot depend on a specific shell."
                   }
-                ]
+                ],
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
               }
             }
           }
@@ -517,16 +399,6 @@
     },
     {
       "includes": [
-        // FEA-1511 / PRD-430 (AC-040.4): apps/desktop/src/server/operations/*
-        // runs in the Electron main/server process with local filesystem +
-        // process access and can spawn local CLI processes. The browser-reachable
-        // apps/api surface must never import that privileged tree — a direct or
-        // transitive import would open an arbitrary local command execution path.
-        // This makes the prose rule in apps/desktop/AGENTS.md a build-enforced
-        // guardrail. The apps/app half of the boundary is enforced in the
-        // navigation override above (merged into the same noRestrictedImports
-        // options so Biome does not clobber the navigation ban); apps/api has no
-        // navigation ban, so it gets its own dedicated override here.
         "apps/api/**",
         "!apps/api/app/desktop/analytics/sign-in/**",
         "!apps/api/app/desktop/authorize/**"
@@ -537,29 +409,19 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
-                // Disjoint groups so an import matches exactly one message.
-                // Biome matches the literal specifier string, not the resolved
-                // path, so both the realistic relative-deep-path form and a
-                // future bare/aliased form are banned.
                 "patterns": [
                   {
-                    // Realistic case today: a relative deep path. From
-                    // apps/api/lib/foo.ts the specifier is
-                    // `../../desktop/src/server/operations/...` — it has no
-                    // leading `apps/`, but always contains the
-                    // `desktop/src/server/operations/` segment, so a `**/`
-                    // prefix matches every relative depth as well as the
-                    // `apps/desktop/src/server/operations/...` form.
                     "group": ["**/desktop/src/server/operations/**"],
                     "message": "apps/api must never import the privileged Desktop gateway tree (FEA-1511, PRD-430 AC-040.4): apps/desktop/src/server/operations/* runs in the Electron main process with local filesystem/process access and can spawn CLI processes — importing it opens an arbitrary local command execution path. See apps/desktop/AGENTS.md."
                   },
                   {
-                    // Future-proofing: a bare/aliased form (a package export or
-                    // tsconfig path alias) that drops the `src/` segment.
                     "group": ["**/desktop/server/operations/**"],
                     "message": "apps/api must never import the privileged Desktop gateway tree (FEA-1511, PRD-430 AC-040.4): apps/desktop/src/server/operations/* runs in the Electron main process with local filesystem/process access and can spawn CLI processes — importing it opens an arbitrary local command execution path. See apps/desktop/AGENTS.md."
                   }
-                ]
+                ],
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
               }
             }
           }
@@ -567,13 +429,7 @@
       }
     },
     {
-      "includes": [
-        // Prototype sandbox (docs/design/prototype-sandbox.md): prototypes are
-        // presentational, mock-data-only references. The dependency boundary
-        // (these packages are not installed in apps/prototypes) is the primary
-        // enforcement; this guardrail catches copy-paste from the real app.
-        "apps/prototypes/**"
-      ],
+      "includes": ["apps/prototypes/**"],
       "linter": {
         "rules": {
           "style": {
@@ -583,68 +439,32 @@
                 "patterns": [
                   {
                     "group": ["@repo/database", "@repo/database/**"],
-                    "message": "Prototypes are an isolated sandbox: no database access. Use inline mock data (docs/design/prototype-sandbox.md)."
+                    "message": "apps/prototypes has no database access (apps/prototypes/AGENTS.md)."
                   },
                   {
-                    // The one negated path is the canonical onboarding phase
-                    // vocabulary (ISS-8345). Values only — no Zod, no React, no
-                    // transition logic — and the prototype's own phase type is
-                    // derived from it, so a prototype-local copy of the
-                    // spellings would be the second vocabulary that ticket
-                    // exists to delete. ISS-8375 moved the module out of
-                    // `@repo/app` into its canonical `@repo/api` owner, so the
-                    // already-approved exception moves with it — from
-                    // `check-catalog-imports.mjs`'s `portableSurfaceAllowlist`,
-                    // whose `importPattern` no longer matches it, to here. The
-                    // negation is exact: every other `@repo/api` subpath is
-                    // still refused. `data-sync-level` is the second exact
-                    // exception on the same terms (PR #8823): a values-only
-                    // module with no imports, read so the data-sync sandbox
-                    // pre-selects RECOMMENDED_DATA_SYNC_LEVEL rather than a
-                    // hand-kept copy that could drift from the card's badge.
-                    "group": [
-                      "@repo/api",
-                      "@repo/api/**",
-                      "!@repo/api/src/types/onboarding-phase",
-                      "!@repo/api/src/types/data-sync-level"
-                    ],
-                    "message": "Prototypes never call the API: props in, mock data inline (docs/design/prototype-sandbox.md)."
+                    "group": ["@repo/api", "@repo/api/**"],
+                    "message": "apps/prototypes never calls the API (apps/prototypes/AGENTS.md)."
                   },
                   {
                     "group": ["@repo/auth", "@repo/auth/**"],
-                    "message": "Prototypes have no auth: they render static mock data only (docs/design/prototype-sandbox.md)."
+                    "message": "apps/prototypes has no auth (apps/prototypes/AGENTS.md)."
                   },
                   {
                     "group": ["@repo/collaboration", "@repo/collaboration/**"],
-                    "message": "Prototypes are presentational only: no collaboration or real-time wiring (docs/design/prototype-sandbox.md)."
+                    "message": "apps/prototypes has no collaboration or real-time wiring (apps/prototypes/AGENTS.md)."
                   },
                   {
                     "group": ["server-only"],
-                    "message": "Prototypes are a pure presentational sandbox: no server-only modules (docs/design/prototype-sandbox.md)."
+                    "message": "apps/prototypes imports no server-only modules (apps/prototypes/AGENTS.md)."
                   }
-                ]
+                ],
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
               }
             }
           }
         }
-      }
-    },
-    {
-      "includes": [
-        // Machine-written by apps/prototypes/scripts/generate-registry.mjs.
-        // The generator's output is canonical: keep Biome (and the pre-commit
-        // hook) from reformatting it, which would make the next regeneration
-        // produce a spurious diff.
-        "apps/prototypes/lib/registry.generated.ts"
-      ],
-      "formatter": {
-        "enabled": false
-      },
-      "linter": {
-        "enabled": false
-      },
-      "assist": {
-        "enabled": false
       }
     },
     {
@@ -670,8 +490,6 @@
         },
         "rules": {
           "nursery": {
-            // FEA-1544: preserve Desktop's former ESLint
-            // @typescript-eslint/no-floating-promises coverage.
             "noFloatingPromises": "error"
           }
         }
@@ -685,7 +503,6 @@
       "linter": {
         "rules": {
           "suspicious": {
-            // FEA-1544: preserve Desktop's former main/server no-console policy.
             "noConsole": "error"
           }
         }
@@ -696,7 +513,6 @@
       "linter": {
         "rules": {
           "suspicious": {
-            // GatewayLogger is the documented Desktop console transport.
             "noConsole": {
               "level": "error",
               "options": {
@@ -719,24 +535,18 @@
     },
     {
       "includes": [
-        "apps/desktop/src/main/dashboard/agent-dashboard-design-system-runtime.ts",
+        "apps/desktop/src/main/dashboard/agent-capture-core.ts",
         "apps/desktop/src/main/agent-sync/agent-session-sync-service.ts",
         "apps/desktop/src/main/app.ts",
-        "apps/desktop/src/main/cloud/cloud-command-executor.ts",
-        "apps/desktop/src/main/cloud/cloud-socket.ts",
         "apps/desktop/src/main/collectors/engine/collector-manager.ts",
         "apps/desktop/src/main/collectors/engine/watcher.ts",
         "apps/desktop/src/main/cost/cost-reconciliation-service.ts",
         "apps/desktop/src/main/lifecycle/gateway-recovery.ts",
         "apps/desktop/src/main/index.ts",
         "apps/desktop/src/main/startup.ts",
-        "apps/desktop/src/main/packs/install-orchestrator.ts",
         "apps/desktop/src/main/window.ts",
         "apps/desktop/src/renderer/components/diagnostics/LogsPanel.tsx",
-        "apps/desktop/src/server/process-manager.ts",
         "apps/desktop/src/server/server.ts",
-        "apps/desktop/test/cloud-command-executor.test.ts",
-        "apps/desktop/test/cloud-socket-presence.test.ts",
         "apps/desktop/test/resolve-binary.test.ts",
         "apps/desktop/test/symphony-test-utils.ts"
       ],
@@ -759,10 +569,7 @@
       }
     },
     {
-      "includes": [
-        "apps/desktop/src/main/dashboard/agent-dashboard-design-system-runtime.ts",
-        "apps/desktop/src/main/app.ts"
-      ],
+      "includes": ["apps/desktop/src/main/app.ts"],
       "linter": {
         "rules": {
           "performance": {
@@ -784,20 +591,12 @@
         "apps/desktop/src/main/cost/cost-math.ts",
         "apps/desktop/src/main/database/write-core.ts",
         "apps/desktop/src/main/auth/desktop-pop.ts",
-        "apps/desktop/src/main/packs/catalog-contents.ts",
-        "apps/desktop/src/main/packs/catalog-fetcher.ts",
         "apps/desktop/src/main/packs/pack-scanner.ts",
         "apps/desktop/src/main/logging/persistent-log.ts",
         "apps/desktop/src/main/plans/plan-store.ts",
         "apps/desktop/src/main/pull-requests/pr-store.ts",
         "apps/desktop/src/main/window.ts",
-        "apps/desktop/src/server/operations/git-action.ts",
         "apps/desktop/src/server/operations/git-helpers.ts",
-        "apps/desktop/src/server/operations/git-local-changes.ts",
-        "apps/desktop/src/server/operations/git-pr.ts",
-        "apps/desktop/src/server/operations/git-worktree.ts",
-        "apps/desktop/src/server/operations/symphony-utils.ts",
-        "apps/desktop/src/server/router.ts",
         "apps/desktop/src/shared/network-utils.ts",
         "apps/desktop/src/shared/sandbox-policy.ts",
         "apps/desktop/test/admin-cost-clients.test.ts",
@@ -807,14 +606,11 @@
         "apps/desktop/test/binary-paths.test.ts",
         "apps/desktop/test/claude-code-analytics-client.test.ts",
         "apps/desktop/test/claude-code-analytics-service.test.ts",
-        "apps/desktop/test/cloud-socket-presence.test.ts",
         "apps/desktop/test/cost-math.test.ts",
         "apps/desktop/test/cost-reconciliation-service.test.ts",
         "apps/desktop/test/error-handlers.test.ts",
         "apps/desktop/test/feature-flags.test.ts",
-        "apps/desktop/test/gateway-server.test.ts",
         "apps/desktop/test/gateway-signing-key-store.test.ts",
-        "apps/desktop/test/git-local-changes.test.ts",
         "apps/desktop/test/origin-policy.test.ts",
         "apps/desktop/test/persistent-log.test.ts",
         "apps/desktop/test/saved-configs.test.ts",
@@ -848,19 +644,13 @@
     {
       "includes": [
         "apps/desktop/src/main/app.ts",
-        "apps/desktop/src/main/cloud/cloud-socket.ts",
         "apps/desktop/src/main/collectors/codex/codex-parser.ts",
         "apps/desktop/src/main/collectors/cursor/cursor-parser.ts",
         "apps/desktop/src/main/collectors/opencode/opencode-parser.ts",
         "apps/desktop/src/main/collectors/parsing/parser-utils.ts",
         "apps/desktop/src/main/cost/reconciliation-store.ts",
-        "apps/desktop/src/renderer/components/activity/ActivityPanel.tsx",
-        "apps/desktop/src/renderer/components/approvals/ApprovalsPanel.tsx",
         "apps/desktop/src/renderer/components/diagnostics/LogsPanel.tsx",
-        "apps/desktop/src/renderer/components/features/PlansView.tsx",
-        "apps/desktop/src/server/operations/repos-config-utils.ts",
-        "apps/desktop/src/server/shell-path.ts",
-        "apps/desktop/test/gateway-server.test.ts"
+        "apps/desktop/src/server/shell-path.ts"
       ],
       "linter": {
         "rules": {
@@ -887,10 +677,7 @@
       }
     },
     {
-      "includes": [
-        "apps/desktop/src/main/app.ts",
-        "apps/desktop/src/main/approvals/approval-policy.ts"
-      ],
+      "includes": ["apps/desktop/src/main/app.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -903,18 +690,13 @@
       "includes": [
         "apps/desktop/src/renderer/App.tsx",
         "apps/desktop/src/renderer/components/UpdateBanner.tsx",
-        "apps/desktop/src/renderer/components/activity/ActivityPanel.tsx",
-        "apps/desktop/src/renderer/components/approvals/ApprovalsPanel.tsx",
         "apps/desktop/src/renderer/components/dashboard/DashboardPage.tsx",
         "apps/desktop/src/renderer/components/diagnostics/LogsPanel.tsx",
-        "apps/desktop/src/renderer/components/features/CoreFeaturesView.tsx",
-        "apps/desktop/src/renderer/components/features/PlansView.tsx",
         "apps/desktop/src/renderer/components/layout/Sidebar.tsx",
         "apps/desktop/src/renderer/components/layout/Topbar.tsx",
         "apps/desktop/src/renderer/components/sessions/SessionDetailView.tsx",
         "apps/desktop/src/renderer/components/sessions/SessionsView.tsx",
-        "apps/desktop/src/renderer/hooks/useDesktopApi.ts",
-        "apps/desktop/src/renderer/hooks/useQueryCache.ts"
+        "apps/desktop/src/renderer/hooks/useDesktopApi.ts"
       ],
       "linter": {
         "rules": {
@@ -959,16 +741,6 @@
       }
     },
     {
-      "includes": ["apps/desktop/src/main/diagnostics/diagnostics-helpers.ts"],
-      "linter": {
-        "rules": {
-          "suspicious": {
-            "noControlCharactersInRegex": "off"
-          }
-        }
-      }
-    },
-    {
       "includes": ["apps/desktop/src/main/collectors/codex/codex-parser.ts"],
       "linter": {
         "rules": {
@@ -993,7 +765,6 @@
       }
     },
     {
-      // ultracite/core turns noExplicitAny off for tests; ISS-12075 bans `any` everywhere.
       "includes": ["**/*.{test,spec}.{ts,tsx,js,jsx}", "**/__tests__/**/*"],
       "linter": {
         "rules": {
@@ -1014,12 +785,6 @@
       }
     },
     {
-      // FEA-2717: the harness parser cores were extracted verbatim from
-      // apps/desktop/src/main/collectors into the shared, surface-agnostic
-      // @repo/lib package (harness slice). Mirror the same lint carve-outs they
-      // carried at their old desktop paths (see the codex/claude/parser-utils
-      // overrides above) so the move stays a behavior-neutral relocation rather
-      // than a lint-driven rewrite.
       "includes": ["packages/lib/harness/parser-utils.ts"],
       "linter": {
         "rules": {
@@ -1038,9 +803,6 @@
       }
     },
     {
-      // ISS-7623 split parse-codex.ts into siblings. Its FEA-2717 carve-out is
-      // re-scoped to the two rules the moved code still trips, on only the files
-      // that trip them: the driver and codex-token-usage.ts now need none of it.
       "includes": [
         "packages/lib/harness/codex/codex-event-handlers.ts",
         "packages/lib/harness/codex/codex-response-item-handlers.ts"
@@ -1054,12 +816,23 @@
       }
     },
     {
-      // ISS-7623: `classify`'s bare-`type` fallback cascade, moved verbatim.
       "includes": ["packages/lib/harness/codex/codex-accumulator.ts"],
       "linter": {
         "rules": {
           "suspicious": {
             "noDuplicateElseIf": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "packages/app/shared/components/comments/comments-pane-attachments.tsx"
+      ],
+      "linter": {
+        "rules": {
+          "performance": {
+            "noImgElement": "off"
           }
         }
       }
@@ -1079,9 +852,6 @@
         "apps/desktop/test/admin-key-store.test.ts",
         "apps/desktop/test/agent-monitor-listener.test.ts",
         "apps/desktop/test/gateway-signing-key-store.test.ts",
-        "apps/desktop/test/git-branch-worktree.test.ts",
-        "apps/desktop/test/git-local-changes.test.ts",
-        "apps/desktop/test/helpers/gateway-auth-fixtures.ts",
         "apps/desktop/test/reconciliation-worker.test.ts",
         "apps/desktop/test/resolve-binary.test.ts",
         "apps/mcp/src/__tests__/fixtures/zod-issues.ts"
@@ -1098,41 +868,29 @@
       "includes": [
         "apps/desktop/scripts/reset-dashboard-db.mjs",
         "apps/desktop/src/main/cost/admin-billing.ts",
-        "apps/desktop/src/main/dashboard/agent-dashboard-design-system-runtime.ts",
         "apps/desktop/src/main/app.ts",
-        "apps/desktop/src/main/cloud/cloud-socket.ts",
         "apps/desktop/src/main/cost/cost-reconciliation-service.ts",
         "apps/desktop/src/main/database/sync-source.ts",
         "apps/desktop/src/main/database/token-cost-writes.ts",
         "apps/desktop/src/main/database/write-core.ts",
-        "apps/desktop/src/main/packs/catalog-contents.ts",
-        "apps/desktop/src/main/packs/catalog-fetcher.ts",
-        "apps/desktop/src/main/packs/catalog-store.ts",
         "apps/desktop/src/main/packs/pack-scanner.ts",
-        "apps/desktop/src/server/operations/git-pr.ts",
-        "apps/desktop/src/server/process-manager.ts",
         "apps/desktop/test/admin-cost-clients.test.ts",
         "apps/desktop/test/agent-session-sync-bulk-drain.test.ts",
         "apps/desktop/test/agent-session-sync-sanitization.test.ts",
         "apps/desktop/test/agent-session-sync-service.test.ts",
         "apps/desktop/test/app-lifecycle.test.ts",
         "apps/desktop/test/bootstrap-claim.test.ts",
-        "apps/desktop/test/catalog-store-contract.test.ts",
         "apps/desktop/test/claude-code-analytics-service.test.ts",
-        "apps/desktop/test/cloud-command-executor.test.ts",
         "apps/desktop/test/cost-reconciliation-service.test.ts",
         "apps/desktop/test/gateway-recovery.test.ts",
-        "apps/desktop/test/git-local-changes.test.ts",
         "apps/desktop/test/helpers/admin-fetch.ts",
         "apps/desktop/test/ingest-orchestrator-boot-import.test.ts",
         "apps/desktop/test/ingest-orchestrator.test.ts",
-        "apps/desktop/test/local-session-store.test.ts",
         "apps/desktop/test/managed-onboarding.test.ts",
         "apps/desktop/test/observability.test.ts",
         "apps/desktop/test/onboarding-popup.test.ts",
         "apps/desktop/test/reconciliation-worker.test.ts",
         "apps/desktop/test/security-sandbox.test.ts",
-        "apps/desktop/test/security-upgrade-route.test.ts",
         "apps/desktop/test/shutdown.test.ts",
         "apps/desktop/test/symphony-test-utils.ts"
       ],
@@ -1158,28 +916,11 @@
       }
     },
     {
-      // ISS-4480: these files record GitHub Actions expressions VERBATIM —
-      // job `if:` conditions and `concurrency.group` values — as the audited
-      // per-context findings the merge_group dispatch guard compares against the
-      // real workflows. `${{ … }}` is GitHub's expression syntax, not a JS
-      // template literal someone quoted by mistake, which is the only thing
-      // noTemplateCurlyInString exists to catch. Escaping or reformatting these
-      // strings would break the byte-for-byte comparison that makes the recorded
-      // audit trustworthy, so the rule is off for exactly these files.
-      //
-      // ISS-4971 adds lint-scripts-gate.test.ts, which pins the `lint-scripts`
-      // job `if:` and the `changes` output mapping the same byte-for-byte way.
       "includes": [
         "scripts/lint/merge-group-required-contexts-manifest.ts",
         "scripts/lint/merge-group-required-contexts.ts",
         "scripts/lint/merge-group-required-contexts.test.ts",
-        // ISS-4698 split the manifest-vs-live comparison out of the suite above
-        // (the file crossed the 1,000-line ceiling); its fixtures carry the same
-        // verbatim `${{ … }}` audit strings.
         "scripts/lint/merge-group-required-contexts-drift.test.ts",
-        // ISS-9109 moved the synthetic workflow/entry pair into the shared
-        // fixtures module, which carries the verbatim `${{ … }}` audit strings.
-        // The matrix-leg suite that shared them was removed by ISS-10525.
         "scripts/lint/merge-group-required-contexts-fixtures.ts",
         "scripts/lint/lint-scripts-gate.test.ts"
       ],
@@ -1210,15 +951,11 @@
         "apps/api/app/agent-components/__tests__/service.test.ts",
         "apps/api/app/agent-components/__tests__/token-trend.test.ts",
         "apps/api/app/agent-sessions/service/artifact-links/branch-links.test.ts",
-        "apps/api/app/agent-sessions/service/projections.test.ts",
         "apps/api/app/branches/branch-read-service.test.ts",
-        "apps/api/app/catalog/__tests__/service.test.ts",
-        "apps/api/app/catalog/service.ts",
         "apps/api/app/compute-targets/service.test.ts",
         "apps/api/app/documents/__tests__/attachments-service.test.ts",
         "apps/api/app/insights/service.test.ts",
         "apps/api/app/integrations/github/service.test.ts",
-        "apps/api/app/judges-analytics/service.ts",
         "apps/api/app/trace-comments/service.test.ts",
         "apps/api/lib/__tests__/desktop-agent-sessions-handler.test.ts",
         "apps/app/lib/__tests__/desktop-installer-script.test.ts",
@@ -1229,15 +966,13 @@
         "apps/desktop/src/main/database/component-invocations.ts",
         "apps/desktop/src/main/database/sync-source.ts",
         "apps/desktop/src/main/packs/pack-scanner.ts",
-        "apps/desktop/src/main/session/shared-agent-sessions-api.ts",
         "apps/desktop/test/agent-session-sync-service.test.ts",
         "apps/desktop/test/artifact-ref-extractor.test.ts",
-        "apps/desktop/test/cloud-command-executor.test.ts",
         "apps/desktop/test/collectors-parsers.test.ts",
         "apps/desktop/test/component-invocations-materialization.test.ts",
         "apps/desktop/test/component-model-analytics.test.ts",
         "apps/desktop/test/data-revision-rebuild.test.ts",
-        "apps/desktop/test/gateway-server.test.ts",
+        "apps/desktop/test/golden/golden-layer2.ts",
         "apps/desktop/test/golden/golden-layer3-derive.ts",
         "apps/desktop/test/local-insights-contract.test.ts",
         "apps/desktop/test/saved-configs.test.ts",
@@ -1251,10 +986,8 @@
         "apps/mcp/src/__tests__/oauth-endpoints.test.ts",
         "apps/mcp/src/index.ts",
         "apps/relay/src/__tests__/connection-events.test.ts",
-        "apps/relay/src/index.ts",
         "packages/app/agents/components/detail/__tests__/agent-session-detail-view.test.tsx",
         "packages/app/agents/hooks/__tests__/use-session-transcript.test.tsx",
-        "packages/app/agents/lib/session-mock-data.ts",
         "packages/app/styles.css",
         "packages/github/index.ts",
         "packages/lib/harness/codex/parse-codex.test.ts",
@@ -1276,18 +1009,8 @@
       }
     },
     {
-      // FEA-4114 (PRD-564): ban `as unknown as T` and chained `as A as B`
-      // double casts in production source, via the GritQL plugin in
-      // biome-plugins/. Biome 2.5.2 has no `noRestrictedSyntax` rule, and a
-      // plugin declared at the top level cannot be switched off by a later
-      // override (`plugins` is additive, not overridable), so the scoping
-      // lives here in this override's own `includes`.
       "includes": [
         "**/*",
-        // Documented test-fixture exception: partial mocks and fixtures may
-        // cast, because building the full shape is often impractical. Mirrors
-        // the test globs on the vitest-globals override at the top of this
-        // array, plus the fixture/story/e2e dirs that override doesn't need.
         "!**/__tests__/**",
         "!**/test/**",
         "!**/tests/**",
@@ -1317,34 +1040,18 @@
         "!**/vitest.setup.mts",
         "!**/vitest.setup.ts",
         "!**/vitest.setup.tsx",
-        // Test-only support code that does not match a conventional test
-        // filename but is exempt for the same reason (partial fixtures/mocks).
-        // Narrow, per-directory entries on purpose: a `**/test-fixtures/**`
-        // pattern would silently exempt any future directory that happens to
-        // carry the name. Add a line when a new test-support dir appears.
         "!apps/app/vitest-mocks/**",
         "!packages/app/shared/test-fixtures/**",
-        // SHRINK-ONLY allowlist — pre-existing double casts predating the gate
-        // (28 files / 56 casts at landing). Same discipline as the
-        // noExcessiveLinesPerFile grandfather list above: NEVER add an entry to
-        // route around the gate; delete a file's entry once its casts are gone
-        // (verify with `pnpm exec biome check <file>` — never `npx biome`,
-        // which resolves an unrelated registry package and exits 0 without
-        // checking anything; see AGENTS.md -> "Ultracite (Biome preset)").
-        // Per-file only, no directory globs.
-        // Next route segments need escaped brackets (`\\[id\\]`) — Biome globs
-        // read `[...]` as a character class, so an unescaped `[id]` matches
-        // nothing and silently allowlists nothing.
+        "!packages/design-system/components/ui/**",
+        "!packages/design-system/lib/**",
+        "!packages/design-system/hooks/**",
         "!apps/api/app/compute-targets/service.ts",
-        "!apps/api/app/documents/\\[id\\]/context-attachments/validators.ts",
         "!apps/api/app/webhooks/github/handlers/installation-handler.ts",
         "!apps/api/app/webhooks/github/handlers/installation-repositories-handler.ts",
-        "!apps/api/lib/desktop-command-store.ts",
         "!apps/app/app/(authenticated)/\\[orgSlug\\]/users/\\[userId\\]/components/documents-by-type-chart.tsx",
         "!apps/desktop/src/main/app.ts",
         "!apps/desktop/src/main/settings/settings-migrations.ts",
         "!apps/desktop/src/main/settings/settings-store.ts",
-        "!apps/desktop/src/main/telemetry/relay-telemetry-transport.ts",
         "!apps/desktop/src/main/transcript/desktop-transcripts-client.ts",
         "!apps/desktop/src/main/transcript/transcript-read-cache.ts",
         "!apps/desktop/src/main/window.ts",
@@ -1354,52 +1061,12 @@
         "!packages/app/shared/components/date-range-filter.tsx",
         "!packages/database/index.ts",
         "!packages/database/scripts/backfill-definition-versions.ts",
-        "!packages/database/scripts/backfill-pack-definition-versions.ts",
         "!packages/database/scripts/backfill-search-documents.ts",
         "!packages/design-system/providers/theme.tsx"
       ],
       "plugins": ["./biome-plugins/no-double-cast.grit"]
     },
     {
-      // FEA-4115 (PRD-564): @repo/design-system holds only generic,
-      // project-agnostic components — primitives and patterns that could be
-      // dropped into any project unchanged. A component that encodes Closedloop
-      // domain concepts, or that imports domain types/status configs or the
-      // database client, belongs in its feature slice of packages/app.
-      //
-      // This is a SEPARATE override on purpose. The apps/app navigation override
-      // near the top of this array carries the only other noRestrictedImports
-      // `options` block that must not be split (PLN-806 `paths` + FEA-1511
-      // `patterns` co-habit there because Biome does not deep-merge a rule's
-      // options across overlapping overrides). `packages/design-system/**` does
-      // not overlap `apps/app/**`, so this stands alone safely — but anything
-      // that later widens THIS scope to apps/app must merge into that block
-      // rather than adding another override.
-      //
-      // Coverage caveat: `files.includes` below excludes
-      // packages/design-system/{components/ui,lib,hooks} from Biome entirely
-      // (shadcn upstream conventions), and those are the bulk of the package —
-      // Biome never lints a domain import added there. The AST backstop — the
-      // `no-design-system-domain-import` rule in `pnpm check:source-gates` —
-      // scans the WHOLE package and is what actually closes the boundary; this
-      // rule is the in-editor, fail-fast half.
-      //
-      // FEA-4296 added the @repo/loops-api group. It carries NO exception here
-      // on purpose, even though two files still import that package: both
-      // (components/ui/types.ts and components/ui/primitives/metric-card.tsx)
-      // sit under components/ui, which the `files.includes` exclusion above
-      // already hides from Biome. The exception they need lives with the AST
-      // backstop — the only half that can see them — as shrink-only entries in
-      // scripts/lint/source-gate-allowlist.json.
-      // Do not "fix" the apparent asymmetry by adding a carve-out override
-      // here; it would be dead config, and a real Biome-visible violation
-      // (e.g. under storybook/ or providers/) must keep failing.
-      //
-      // FEA-4116 (`globalThis` over `window`): append your own override after
-      // this one. It needs `linter.rules.*.noRestrictedGlobals` — a different
-      // rule from this one and from FEA-4114's `plugins` key, so nothing
-      // clobbers. Do NOT reuse FEA-4114's GritQL plugin: `window` is a global
-      // identifier, not a syntax shape.
       "includes": ["packages/design-system/**"],
       "linter": {
         "rules": {
@@ -1407,10 +1074,6 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
-                // Groups are disjoint so an import matches exactly one message.
-                // Each lists the bare specifier AND the subpath glob, because
-                // domain code is imported by subpath far more often than by
-                // package root (e.g. @repo/api/src/types/session-status).
                 "patterns": [
                   {
                     "group": ["@repo/app", "@repo/app/**"],
@@ -1428,7 +1091,10 @@
                     "group": ["@repo/loops-api", "@repo/loops-api/**"],
                     "message": "@repo/design-system is generic and project-agnostic (FEA-4296): @repo/loops-api owns the Closedloop status vocabularies (DocumentStatus, IssueStatus, Priority, LoopErrorCode). A component or fixture that needs them is domain code and belongs in @repo/app/<feature>/ — domain Storybook sample data goes in @repo/app/<feature>/lib/. Two files under components/ui carry a named shrink-only exception (see the no-design-system-domain-import entries in scripts/lint/source-gate-allowlist.json); do not add a third. See packages/design-system/AGENTS.md."
                   }
-                ]
+                ],
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
               }
             }
           }
@@ -1436,10 +1102,6 @@
       }
     },
     {
-      // PLN-2104 decision 6: the realtime service is kind-opaque. It knows the
-      // address grammar, the signal envelope and its delivery classes, never a
-      // kind list or a per-type signal schema, so a new kind or signal type
-      // ships from apps/api alone.
       "includes": ["apps/realtime/**"],
       "linter": {
         "rules": {
@@ -1452,7 +1114,8 @@
                   "@repo/realtime-contract/channels": {
                     "message": "apps/realtime is kind-opaque (PLN-2104 decision 6, PLN-2103 decision 6): it must not know the kind list. Use parseChannelAddress, which accepts any well-formed kind.",
                     "importNames": ["ChannelKind", "formatChannelAddress"]
-                  }
+                  },
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
                 }
               }
             }
@@ -1461,8 +1124,6 @@
       }
     },
     {
-      // PLN-2106: @repo/realtime-client ships in browser bundles. No other
-      // override's noRestrictedImports covers this path, so nothing clobbers.
       "includes": ["packages/realtime-client/**"],
       "linter": {
         "rules": {
@@ -1473,7 +1134,8 @@
                 "paths": {
                   "@repo/realtime-contract/token": "@repo/realtime-client ships in browser bundles (PLN-2106): @repo/realtime-contract/token signs and verifies tokens with the server secret and pulls jose in with it. Take IssuedRealtimeToken and the other wire shapes from @repo/realtime-contract/protocol. See packages/realtime-client/AGENTS.md.",
                   "@repo/realtime-contract/token-public-keys": "@repo/realtime-client ships in browser bundles (PLN-2106): @repo/realtime-contract/token-public-keys parses the services' token verification keys with node:crypto. Take IssuedRealtimeToken and the other wire shapes from @repo/realtime-contract/protocol. See packages/realtime-client/AGENTS.md.",
-                  "@repo/realtime-contract/revocations": "@repo/realtime-client ships in browser bundles (PLN-2106): @repo/realtime-contract/revocations is the services' revocation ledger and pulls the token module, with jose, in with it. Take IssuedRealtimeToken and the other wire shapes from @repo/realtime-contract/protocol. See packages/realtime-client/AGENTS.md."
+                  "@repo/realtime-contract/revocations": "@repo/realtime-client ships in browser bundles (PLN-2106): @repo/realtime-contract/revocations is the services' revocation ledger and pulls the token module, with jose, in with it. Take IssuedRealtimeToken and the other wire shapes from @repo/realtime-contract/protocol. See packages/realtime-client/AGENTS.md.",
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
                 },
                 "patterns": [
                   {
@@ -1490,8 +1152,7 @@
     {
       // PLN-2188: @repo/document-schema runs in a Node service with no DOM.
       // No other override's noRestrictedImports covers this path, so nothing
-      // clobbers. Tests included: the Liveblocks parity tests live in
-      // packages/collaboration/__tests__.
+      // clobbers. Tests included.
       "includes": ["packages/document-schema/**"],
       "linter": {
         "rules": {
@@ -1504,13 +1165,10 @@
                   "@tiptap/react": "@repo/document-schema is DOM-free and React-free (PLN-2188): doc-sync loads it under plain Node. Add node views in @repo/rich-text with .extend({ addNodeView }). See packages/document-schema/AGENTS.md.",
                   "mermaid": "@repo/document-schema must not load mermaid (PLN-2188): it needs a DOM. Rendering belongs to @repo/rich-text. See packages/document-schema/AGENTS.md.",
                   "@repo/design-system": "@repo/document-schema is DOM-free and React-free (PLN-2188). See packages/document-schema/AGENTS.md.",
-                  "@repo/rich-text": "@repo/document-schema must not load the browser editor (PLN-2188): @repo/rich-text builds from this package, not the reverse. See packages/document-schema/AGENTS.md."
+                  "@repo/rich-text": "@repo/document-schema must not load the browser editor (PLN-2188): @repo/rich-text builds from this package, not the reverse. See packages/document-schema/AGENTS.md.",
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
                 },
                 "patterns": [
-                  {
-                    "group": ["@liveblocks/**"],
-                    "message": "@repo/document-schema defines the Liveblocks names itself (PLN-2188, PLN-2099 E6); @liveblocks/* pulls in React and the DOM. Parity with @liveblocks/react-tiptap is tested in packages/collaboration/__tests__. See packages/document-schema/AGENTS.md."
-                  },
                   {
                     "group": ["@repo/design-system/**", "@repo/rich-text/**"],
                     "message": "@repo/document-schema is DOM-free and React-free (PLN-2188); the editor builds from this package, not the reverse. See packages/document-schema/AGENTS.md."
@@ -1523,10 +1181,6 @@
       }
     },
     {
-      // PLN-2188: keep @repo/document-schema/markdown out of browser bundles.
-      // apps/app and packages/app carry the same ban inside their existing
-      // noRestrictedImports overrides: a second override for the rule on an
-      // overlapping path replaces the earlier one's options, it does not merge.
       "includes": [
         "packages/rich-text/**",
         "apps/desktop/src/renderer/**",
@@ -1540,7 +1194,8 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@repo/document-schema/markdown": "@repo/document-schema/markdown is server/test-only (PLN-2188): it statically imports jsdom, which would land in the browser bundle. See packages/document-schema/AGENTS.md."
+                  "@repo/document-schema/markdown": "@repo/document-schema/markdown is server/test-only (PLN-2188): it statically imports jsdom, which would land in the browser bundle. See packages/document-schema/AGENTS.md.",
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
                 }
               }
             }
@@ -1549,11 +1204,6 @@
       }
     },
     {
-      // ISS-12135: the Desktop main bundle leaves these workspace packages
-      // external (they are not in WORKSPACE_INLINE, apps/desktop/vite.main.config.ts)
-      // and they ship TypeScript source, so a main-process import of one fails
-      // at boot with ERR_MODULE_NOT_FOUND. Type-only imports are erased, but
-      // this rule cannot tell them apart and none exist here.
       "includes": [
         "apps/desktop/src/main/**",
         "apps/desktop/src/server/**",
@@ -1578,57 +1228,33 @@
                     ],
                     "message": "ISS-12135: the Desktop main bundle leaves this package external and it ships TypeScript source, so the built app cannot load it and crashes on boot. Import shared constants from @repo/api or apps/desktop/src/shared, and read flags with isDesktopMainFeatureFlagEnabled (src/main/auth/desktop-feature-flag-assignment.ts)."
                   }
-                ]
+                ],
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
               }
             }
           }
         }
       }
     },
-    // Cognitive-complexity debt ledger (measured 2026-08-21, Biome 2.5.2).
-    //
-    // The enforced default is ultracite/core's `noExcessiveCognitiveComplexity`
-    // at error / maxAllowedComplexity 20, minus its own exemption for
-    // `**/*.{test,spec}.{ts,tsx,js,jsx}` and `**/__tests__/**` (which is why a
-    // few `.test.mjs` files and `apps/desktop/test/symphony-test-utils.ts`
-    // appear below — those globs do not match them).
-    //
-    // These bands REPLACE four blanket carve-outs that hid far more than they
-    // needed to: FEA-520's `maxAllowedComplexity: 106` block (real worst case
-    // 79), FEA-1544's 69-file Desktop `off` list, FEA-2717's harness-parser
-    // `off`, and an `off` over ALL of `containers/**` + `scripts/deploy/**`,
-    // where only 48 of 235 lintable files had a function over the default.
-    // Every file that already passed at 20 was dropped from the carve-outs, so
-    // the rule now reaches ~190 files it previously did not.
-    //
-    // Each file is banded just above its worst measured function (the trailing
-    // comment is that measurement), so the ceiling caps growth instead of
-    // waiving it. Direction of travel is DOWN: when a refactor lands, move the
-    // file to a lower band or delete its entry — never raise a band to make a
-    // new function fit. A read-only audit of all the offending functions found
-    // no dead code among them, so every entry is live logic awaiting a helper
-    // extraction, not deletable weight.
     {
-      // Band 25: 18 files, worst measured function 25.
       "includes": [
-        "apps/desktop/src/main/cloud/cloud-command-executor.ts", // 23
-        "apps/desktop/src/main/collectors/opencode/opencode-parser.ts", // 25
-        "apps/desktop/src/main/cost/anthropic-admin-client.ts", // 22
-        "apps/desktop/src/main/cost/claude-code-analytics-client.ts", // 21
-        "apps/desktop/src/main/cost/reconciliation-worker.ts", // 24
-        "apps/desktop/src/main/database/db-host/db-host-agent-database.ts", // 21
-        "apps/desktop/src/main/database/import-metadata-builders.ts", // 22
-        "apps/desktop/src/main/database/write-core.ts", // 22
-        "apps/desktop/src/main/pull-requests/pr-store.ts", // 21
-        "apps/desktop/src/server/operations/binary-paths.ts", // 24
-        "packages/lib/harness/codex/codex-accumulator.ts", // 23
-        "packages/lib/harness/parser-utils.ts", // 25
-        "scripts/deploy/build-changelog.ts", // 24
-        "scripts/deploy/enforce-ecs-outcomes.ts", // 23
-        "scripts/deploy/post-failure-report.ts", // 22
-        "scripts/deploy/query-prior-run.ts", // 25
-        "scripts/deploy/resolve-bot-threads.ts", // 25
-        "scripts/deploy/rollback-app-on-api-skew.ts" // 23
+        "apps/desktop/src/main/collectors/opencode/opencode-parser.ts",
+        "apps/desktop/src/main/cost/anthropic-admin-client.ts",
+        "apps/desktop/src/main/cost/claude-code-analytics-client.ts",
+        "apps/desktop/src/main/cost/reconciliation-worker.ts",
+        "apps/desktop/src/main/database/db-host/db-host-agent-database.ts",
+        "apps/desktop/src/main/database/import-metadata-builders.ts",
+        "apps/desktop/src/main/database/write-core.ts",
+        "apps/desktop/src/main/pull-requests/pr-store.ts",
+        "packages/lib/harness/codex/codex-accumulator.ts",
+        "packages/lib/harness/parser-utils.ts",
+        "scripts/deploy/build-changelog.ts",
+        "scripts/deploy/post-failure-report.ts",
+        "scripts/deploy/query-prior-run.ts",
+        "scripts/deploy/resolve-bot-threads.ts",
+        "scripts/deploy/rollback-app-on-api-skew.ts"
       ],
       "linter": {
         "rules": {
@@ -1642,21 +1268,16 @@
       }
     },
     {
-      // Band 30: 19 files, worst measured function 30.
       "includes": [
-        "apps/desktop/src/main/database/read-stores.ts", // 28
-        "apps/desktop/src/main/database/session-trace.ts", // 27
-        "apps/desktop/src/main/packs/catalog-contents.ts", // 27
-        "apps/desktop/src/server/operations/filesystem-directories.ts", // 28
-        "apps/desktop/src/server/operations/filesystem-search.ts", // 30
-        "apps/desktop/src/server/operations/git-worktree.ts", // 27
-        "packages/lib/harness/codex/parse-codex.ts", // 29
-        "scripts/deploy/capture-error-context.ts", // 26
-        "scripts/deploy/check-prod-alias.ts", // 29
-        "scripts/deploy/check-vercel.ts", // 30
-        "scripts/deploy/classify-e2e-failure.ts", // 27
-        "scripts/deploy/ecs-rollout.ts", // 29
-        "scripts/deploy/slack-post.ts" // 29
+        "apps/desktop/src/main/database/read-stores.ts",
+        "apps/desktop/src/main/database/session-trace.ts",
+        "packages/lib/harness/codex/parse-codex.ts",
+        "scripts/deploy/capture-error-context.ts",
+        "scripts/deploy/check-prod-alias.ts",
+        "scripts/deploy/check-vercel.ts",
+        "scripts/deploy/classify-e2e-failure.ts",
+        "scripts/deploy/ecs-rollout.ts",
+        "scripts/deploy/slack-post.ts"
       ],
       "linter": {
         "rules": {
@@ -1670,19 +1291,15 @@
       }
     },
     {
-      // Band 45: 25 files, worst measured function 45.
       "includes": [
-        "apps/desktop/src/main/collectors/copilot/copilot-parser.ts", // 39
-        "apps/desktop/src/main/database/token-cost-maintenance.ts", // 33
-        "apps/desktop/src/main/database/transcript.ts", // 36
-        "apps/desktop/src/main/packs/pack-scanner.ts", // 41
-        "apps/desktop/src/main/plans/plan-store.ts", // 31
-        "apps/desktop/src/server/operations/git-action.ts", // 31
-        "apps/desktop/src/server/operations/git-diff.ts", // 39
-        "apps/desktop/src/server/router.ts", // 35
-        "packages/lib/harness/codex/codex-event-handlers.ts", // 35
-        "scripts/deploy/poll-ecs-workflows.ts", // 41
-        "scripts/deploy/redeploy-services-runtime.ts" // 32 (pollVercelDeploymentReady; moved intact from redeploy-services.ts)
+        "apps/desktop/src/main/collectors/copilot/copilot-parser.ts",
+        "apps/desktop/src/main/database/token-cost-maintenance.ts",
+        "apps/desktop/src/main/database/transcript.ts",
+        "apps/desktop/src/main/packs/pack-scanner.ts",
+        "apps/desktop/src/main/plans/plan-store.ts",
+        "packages/lib/harness/codex/codex-event-handlers.ts",
+        "scripts/deploy/poll-ecs-workflows.ts",
+        "scripts/deploy/redeploy-services-runtime.ts"
       ],
       "linter": {
         "rules": {
@@ -1696,13 +1313,12 @@
       }
     },
     {
-      // Band 70: 9 files, worst measured function 67.
       "includes": [
-        "apps/desktop/src/main/agent-sync/agent-session-sync-service.ts", // 60
-        "apps/desktop/src/main/database/live-hook.ts", // 47
-        "apps/desktop/src/main/database/write-core-import-phases-events.ts", // 67
-        "apps/desktop/src/main/database/write-core-import-phases-session.ts", // 54
-        "scripts/deploy/sequence-merge-deployment.ts" // 48
+        "apps/desktop/src/main/agent-sync/agent-session-sync-service.ts",
+        "apps/desktop/src/main/database/live-hook.ts",
+        "apps/desktop/src/main/database/write-core-import-phases-events.ts",
+        "apps/desktop/src/main/database/write-core-import-phases-session.ts",
+        "scripts/deploy/sequence-merge-deployment.ts"
       ],
       "linter": {
         "rules": {
@@ -1716,10 +1332,9 @@
       }
     },
     {
-      // Band 255: 3 files, worst measured function 255.
       "includes": [
-        "apps/desktop/src/main/collectors/engine/collector-manager.ts", // 115
-        "apps/desktop/src/main/database/sync-source.ts" // 159
+        "apps/desktop/src/main/collectors/engine/collector-manager.ts",
+        "apps/desktop/src/main/database/sync-source.ts"
       ],
       "linter": {
         "rules": {
@@ -1731,32 +1346,54 @@
           }
         }
       }
+    },
+    {
+      "includes": [
+        "packages/design-system/components/ui/**",
+        "packages/design-system/lib/**",
+        "packages/design-system/hooks/**"
+      ],
+      "formatter": {
+        "enabled": false
+      },
+      "assist": {
+        "enabled": false
+      },
+      "linter": {
+        "rules": {
+          "a11y": "off",
+          "complexity": "off",
+          "correctness": "off",
+          "nursery": "off",
+          "performance": "off",
+          "security": "off",
+          "style": "off",
+          "suspicious": "off"
+        }
+      }
+    },
+    {
+      "includes": [
+        "packages/design-system/components/ui/**",
+        "packages/design-system/lib/**",
+        "packages/design-system/hooks/**"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "date-fns": "ISS-13889: import each date-fns function from its own entry (date-fns/format), never the date-fns barrel."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ],
-  // ISS-5383. `.gitignore` is the second traversal filter, next to
-  // `files.includes` below. Without this block Biome never consults it, so every
-  // future `.gitignore` entry for generated output needs a hand-written `!`
-  // twin here or Biome walks into it.
-  //
-  // It is NOT a speed win, and the file count says so: on a clean checkout this
-  // moved the full-repo run by 0 files (8,474 -> 8,474) and 0 warnings (0 -> 0),
-  // because Biome's own defaults already keep it out of `.next`, `dist`, and
-  // `.turbo`.
-  //
-  // What it actually fixes is a correctness failure on a working checkout. Git
-  // worktrees live under `.claude/worktrees/`, which `.gitignore` covers (via
-  // `**/.claude/*`) and which Biome, without this block, walks straight into —
-  // where it finds each worktree's own root `biome.jsonc` and aborts the entire
-  // run with "Found a nested root configuration". Measured on a checkout with
-  // four such worktrees: without the block Biome exits 1 having checked nothing;
-  // with it the run completes (8,494 files, 0 warnings, exit 0). CI clones have
-  // no worktrees, so this never showed up as a red gate — only as a local
-  // `pnpm lint` nobody could run.
-  //
-  // The risk it introduces is the mirror image: `.gitignore` is written for Git,
-  // not Biome, so a tracked-but-ignored file would silently stop being linted.
-  // `scripts/lint/biome-vcs-ignore-file.test.ts` executes that property against
-  // Biome itself rather than trusting it.
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -1765,66 +1402,17 @@
   "files": {
     "includes": [
       "**/*",
-      // shadcn/ui upstream conventions: these directories use interface declarations,
-      // barrel exports, and patterns that conflict with project Biome rules
-      "!packages/design-system/components/ui",
-      "!packages/design-system/lib",
-      "!packages/design-system/hooks",
-      // Generated by apps/storybook/scripts/sync-component-catalog.mjs
+      "!scripts/lint/code-comment-baseline.json",
       "!packages/design-system/storybook/component-catalog.ts",
-      // Generated keyless-telemetry collector artifacts (FEA-2170/FEA-1991): their
-      // exact bytes are owned by the contract codegen and asserted by the drift
-      // guards — Biome must NOT reformat them or the byte-identity checks break.
       "!packages/telemetry-contract/collector",
-      // FEA-2647 Layer 2 golden snapshots: generated by the golden-layer2 runner
-      // (GOLDEN_L2_WRITE_SNAPSHOTS=1) and frozen under the human-only amendment
-      // policy — Biome must NOT reformat them or every regeneration produces a
-      // spurious whole-file diff against the runner's JSON.stringify output.
       "!apps/desktop/test/golden/layer2-snapshots/*.json",
-      // ISS-12552: the base-policy Layer 2 set, compared byte for byte.
       "!apps/desktop/test/golden/layer2-snapshots-base/*.json",
-      // ISS-12552: main's Layer 2 digests, written by
-      // derive-layer2-main-parity.ts (JSON.stringify), which Biome would reformat.
-      "!apps/desktop/test/golden/layer2-main-parity.json",
-      // PLN-1389 golden web-sync derived payloads: reproduced byte-for-byte by
-      // apps/desktop/scripts/regen-golden-sync-payloads.ts (JSON.stringify) and
-      // asserted for regen determinism — Biome must NOT reformat them or every
-      // regeneration produces a spurious whole-file diff.
       "!apps/api/__tests__/fixtures/golden-web-sync/*.json",
-      // ISS-9846 desktop→cloud contract-replay fixtures: produced byte-for-byte
-      // by apps/desktop/test/contract-replay/fixtures-build.ts (JSON.stringify)
-      // and compared byte-for-byte by the desktop staleness gate — Biome must
-      // NOT reformat them, or the formatter and the generator disagree forever
-      // (Biome collapses a single-element array that JSON.stringify expands).
       "!apps/api/__tests__/fixtures/desktop-contract-replay/*.json",
-      // ISS-11262 control skill: feature-map.json is written by
-      // `pnpm control map generate` (JSON.stringify) and compared byte-for-byte
-      // by `map check` and the feature-map-sync workflow. Biome must NOT
-      // reformat it, or every regeneration reads as drift.
       "!.claude/skills/control/feature-map.json",
-      // ISS-5373 golden-session normalized dossiers (PRD-516): generated oracle
-      // data frozen under packages/golden-sessions/AGENTS.md's human-only
-      // amendment policy — Biome must NOT reformat them. Four of them exceed
-      // Biome's 1 MiB files.maxSize, so every full-repo run read all ~1.3 MiB
-      // of each only to reject it and emit a warning. `files.includes` with `!`
-      // is the ONLY mechanism that prunes traversal: an `overrides` entry and a
-      // suppression comment both still read the file.
       "!packages/golden-sessions/**/normalized.json",
-      // ISS-8659: the FROZEN SOURCE BYTES of every dossier. `packages/golden-
-      // sessions/AGENTS.md` makes `*/raw/*` a real session "frozen as
-      // collected" — that is the entire basis of its authority as an oracle —
-      // so Biome must never reformat anything under it. Only `.meta.json`
-      // sidecar files are even eligible (Biome does not read `.jsonl`), and
-      // Claude Code writes them MINIFIED, so a formatter run rewrites bytes a
-      // provenance record attests to by SHA-256. Excluded by `files.includes`
-      // rather than `overrides` because only `!` prunes traversal, and named
-      // without a trailing `/**` per `useBiomeIgnoreFolder`.
       "!packages/golden-sessions/**/raw",
-      // ISS-12552: the frozen server captures beside raw/, attested by SHA-256
-      // in provenance.md the same way.
       "!packages/golden-sessions/**/server",
-      // ISS-12552: generated by their checked-in producers and byte-compared
-      // with them by apps/desktop/test/golden-attribution-derived-files.utc.test.ts.
       "!packages/golden-sessions/contract-fixtures",
       "!packages/golden-sessions/reports",
       "!packages/collaboration/config.ts",
@@ -1837,19 +1425,18 @@
       "!apps/desktop/src/renderer/design-system/index.html",
       "!apps/email/.react-email",
       "!apps/storybook/.storybook/preview-head.html",
-      // ISS-4550 generated prototype-sandbox handbook export (3.2 MiB) — exceeds
-      // Biome's 1 MiB file-size limit; it is a generated HTML asset, not code.
-      "!docs/design/prototype-sandbox-handbook.html",
       "!apps/web/public/**/*.html",
       "!apps/web/public/**/*.svg",
       "!packages/design-system/brand/icons/**/*.svg",
       "!packages/design-system/brand/logos/**/*.svg",
       "!**/playwright-report",
       "!**/playwright-report-e2e",
-      // .dagger/ is the Dagger CI module (FEA-2289 / FEA-2294). Its TypeScript SDK
-      // requires parameter decorators (@argument/@object/@func) that Biome cannot
-      // parse, and .dagger/sdk is generated SDK output — exclude the whole dir.
-      "!.dagger"
+      "!.dagger",
+      // ISS-14683: agent worktrees and code-review scratch checkouts are full
+      // repo copies, each with a root biome.jsonc. `!!` keeps the scanner out
+      // even with VCS pruning off, which otherwise aborts on them.
+      "!!.claude/worktrees",
+      "!!.closedloop-ai/code-review"
     ]
   }
 }

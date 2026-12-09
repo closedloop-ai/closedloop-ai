@@ -21,13 +21,6 @@ import {
   readPullRequestMetricFacts,
 } from "./branch-pull-request-window-metrics";
 
-/**
- * ISS-11589 / ISS-12346: the SQL fold must publish the Median PR size and the
- * Merge rate the JS fold publishes for the same evidence, window by window.
- * The JS fold is the oracle, so the seed stays inside what it can settle: no
- * unsettled twin pair, whose winner is arrival order there and an id here.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 const committedOrganizations = createCommittedTestOrganizationTracker();
@@ -103,14 +96,11 @@ describeIfDb("pull request window metrics", () => {
       );
       compared.add(String(resultValue(js.median)));
     }
-    // A fixture where every window answers nothing would make the equality above vacuous.
     expect(compared.size).toBeGreaterThan(2);
     expect(facts.windows.get("all")?.merged).toBeGreaterThan(20);
     expect(facts.windows.get("all")?.closedUnmerged).toBeGreaterThan(10);
   });
 
-  // Operator ruling 2026-10-14: a closed, unmerged draft is excluded from Merge
-  // rate and Median PR size.
   it("excludes a pull request whose App-owned representative is a closed draft, stub twin included", async () => {
     const organizationId = await committedOrganizations.create();
     const closedAt = new Date(END - 2 * DAY);
@@ -330,7 +320,6 @@ describeIfDb("pull request window metrics", () => {
 
     const facts = await factsFor(organizationId);
 
-    // The known zero counts toward the median; the three unknowns do not.
     expect(facts.windows.get("d7")).toMatchObject({
       merged: 5,
       sized: 2,
@@ -559,7 +548,6 @@ function sizeFor(random: Random): {
   return { additions: random.int(400), deletions: random.int(400) };
 }
 
-/** A twin whose size the tie-break can always settle: unsized, equal, or owned. */
 function twinSize(
   random: Random,
   size: { additions: number | null; deletions: number | null }
@@ -577,8 +565,6 @@ function jsFold(
   const counted = rows.filter(
     (candidate) => candidate.verified && candidate.linked
   );
-  // Producers drop a closed, unmerged draft before the kernel (operator ruling
-  // 2026-10-14), decided per pull request by its twin-order representative.
   const excluded = closedDraftIdentities(counted);
   const pullRequests: BranchMetricPullRequestEvidence[] = counted
     .filter((candidate) => !excluded.has(candidate.identity))
@@ -662,7 +648,6 @@ function closedDraftIdentities(rows: readonly SeededRow[]): Set<string> {
   );
 }
 
-/** The SQL twin order: sized first, then App-owned; ties keep seed order. */
 function twinRank(candidate: SeededRow): number {
   const sized =
     candidate.additions !== null &&

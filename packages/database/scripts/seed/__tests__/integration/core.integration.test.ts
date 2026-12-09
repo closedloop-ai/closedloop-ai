@@ -1,18 +1,3 @@
-/**
- * Core integration tests: TS-I.1, TS-I.4, TS-I.5, TS-I.7
- *
- * Covers:
- *   TS-I.1  Team and Projects created and queryable (AC-001, AC-002)
- *   TS-I.4  Artifacts cover all ArtifactType and DocumentStatus values (AC-005)
- *   TS-I.5  Feature artifacts exist for all FeatureStatus values (AC-005)
- *   TS-I.7  Template unique constraint (one per subtype per org) (AC-009)
- *
- * TS-I.2 (workstreams cover all WorkstreamState values) was deleted with the
- * workstream concept in PLN-787. TS-I.3 and TS-I.6 (loop status coverage and
- * active loop uniqueness) were deleted with Loops in ISS-12435; the seed now
- * writes no Loop rows.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ArtifactSubtype,
@@ -47,10 +32,6 @@ describe.skipIf(!DATABASE_URL_SET)(
     afterAll(async () => {
       await teardownEphemeralDb(ctx);
     });
-
-    // -------------------------------------------------------------------------
-    // TS-I.1: Team and Projects created and queryable (AC-001, AC-002)
-    // -------------------------------------------------------------------------
 
     describe("TS-I.1 — Team and Projects created and queryable (AC-001, AC-002)", () => {
       it("creates exactly one team scoped to the organization", async () => {
@@ -100,27 +81,6 @@ describe.skipIf(!DATABASE_URL_SET)(
         }
       });
     });
-
-    // -------------------------------------------------------------------------
-    // ISS-12435: Loops are retired, so the seed writes no Loop rows.
-    // -------------------------------------------------------------------------
-
-    describe("ISS-12435: the seed writes no Loop rows", () => {
-      it("leaves the Loop and LoopEvent tables empty for the seeded org", async () => {
-        const [loopCount, loopEventCount] = await Promise.all([
-          ctx.prisma.loop.count({ where: { organizationId: BASELINE_ORG_ID } }),
-          ctx.prisma.loopEvent.count({
-            where: { loop: { organizationId: BASELINE_ORG_ID } },
-          }),
-        ]);
-        expect(loopCount).toBe(0);
-        expect(loopEventCount).toBe(0);
-      });
-    });
-
-    // -------------------------------------------------------------------------
-    // TS-I.4: Artifacts cover all ArtifactType and DocumentStatus values (AC-005)
-    // -------------------------------------------------------------------------
 
     describe("TS-I.4 — Artifacts cover all ArtifactType and DocumentStatus values (AC-005)", () => {
       it("seeds artifacts covering all three ArtifactType values", async () => {
@@ -174,10 +134,6 @@ describe.skipIf(!DATABASE_URL_SET)(
       });
     });
 
-    // -------------------------------------------------------------------------
-    // TS-I.5: Feature artifacts exist for all FeatureStatus values (AC-005)
-    // -------------------------------------------------------------------------
-
     describe("TS-I.5 — Feature artifacts exist for all FeatureStatus values (AC-005)", () => {
       it("seeds FEATURE subtype artifacts covering all FeatureStatus values", async () => {
         const featureArtifacts = await ctx.prisma.artifact.findMany({
@@ -189,7 +145,6 @@ describe.skipIf(!DATABASE_URL_SET)(
           select: { status: true },
         });
 
-        // Post-PRD-495 Features carry FeatureStatus values, not DocumentStatus.
         const seededStatuses = new Set(featureArtifacts.map((a) => a.status));
         for (const status of Object.values(FeatureStatus)) {
           expect(
@@ -199,10 +154,6 @@ describe.skipIf(!DATABASE_URL_SET)(
         }
       });
     });
-
-    // -------------------------------------------------------------------------
-    // TS-I.7: Template unique constraint (one per subtype per org) (AC-009)
-    // -------------------------------------------------------------------------
 
     describe("TS-I.7 — Template unique constraint (one per subtype per org) (AC-009)", () => {
       it("seeds exactly one TEMPLATE artifact per ArtifactSubtype value", async () => {
@@ -223,16 +174,6 @@ describe.skipIf(!DATABASE_URL_SET)(
 
         const uniqueTemplateForTypes = new Set(templateForTypes);
 
-        // All concrete PERSISTED ArtifactSubtype values should appear exactly
-        // once as templateForType. This mirrors core.ts's exclusions:
-        // - ArtifactSubtype.TEMPLATE — a "template-for-templates" is
-        //   semantically nonsensical (templates document the shape of concrete
-        //   subtypes, not of TEMPLATE itself).
-        // - ArtifactSubtype.ISSUE — the FEA-3956 canonical input alias for the
-        //   persisted `FEATURE` subtype. It never persists
-        //   (normalizeArtifactSubtype maps it back to FEATURE), so core.ts does
-        //   not seed a separate ISSUE template; templating it would duplicate
-        //   the Feature template.
         const concreteSubtypes = Object.values(ArtifactSubtype).filter(
           (s) => s !== ArtifactSubtype.TEMPLATE && s !== ArtifactSubtype.ISSUE
         );
@@ -243,7 +184,6 @@ describe.skipIf(!DATABASE_URL_SET)(
           ).toBe(true);
         }
 
-        // No duplicates
         expect(uniqueTemplateForTypes.size).toBe(templateForTypes.length);
       });
     });

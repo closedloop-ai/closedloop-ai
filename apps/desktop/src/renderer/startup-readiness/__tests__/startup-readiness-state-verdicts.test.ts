@@ -14,8 +14,6 @@ import {
   READY_INPUTS,
 } from "./startup-readiness-fixtures";
 
-// ISS-10696: the arms below were unpinned on the renderer lane. Each pins what
-// main renders today — including the two fallbacks marked as odd.
 describe("attention and hidden verdicts", () => {
   it("asks for attention on a failed store that is not DB-ahead, naming the reason", () => {
     const model = buildStartupReadinessModel({
@@ -71,9 +69,6 @@ describe("attention and hidden verdicts", () => {
     );
   });
 
-  // pins current behavior (ISS-10700); looks odd because the top-level count says three
-  // files were quarantined while the per-stage split says none were, and the
-  // panel trusts the split for the sentence and the count for the fallback.
   it("falls back to the raw quarantined count when the per-stage split is empty", () => {
     const model = buildStartupReadinessModel({
       ...READY_INPUTS,
@@ -141,8 +136,6 @@ describe("processing and cloud detail fallbacks", () => {
       cloudSyncBacklog: DRAINED_BACKLOG,
     });
 
-    // The session lane is not caught up, so the line waits for it: ISS-11668
-    // ruling 11 (operator, 2026-10-01).
     expect(model.phase).toBe(StartupReadinessPhase.SyncingCloud);
     expect(model.cloudWarning).toBe(
       "2 source files could not sync. Local sessions remain available."
@@ -241,5 +234,50 @@ describe("maintenance progress", () => {
 
     expect(model.phase).toBe(StartupReadinessPhase.ProcessingHistory);
     expect(model.maintenanceProgress).toBeNull();
+  });
+});
+
+describe("startup catch-up verdicts", () => {
+  it("leaves the sync once the catch-up completes, while an active session keeps the lane owing", () => {
+    const model = buildStartupReadinessModel({
+      ...READY_INPUTS,
+      cloudSync: {
+        ...CAUGHT_UP_CLOUD_SYNC,
+        caughtUp: false,
+        pendingIncrementalSessions: 1,
+        startupCatchUp: {
+          totalSessions: 4,
+          deliveredSessions: 4,
+          complete: true,
+        },
+      },
+    });
+
+    expect(model.phase).toBe(StartupReadinessPhase.Ready);
+  });
+
+  it("holds the sync while the catch-up has sessions left, whatever caughtUp reads", () => {
+    const model = buildStartupReadinessModel({
+      ...READY_INPUTS,
+      cloudSync: {
+        ...CAUGHT_UP_CLOUD_SYNC,
+        startupCatchUp: {
+          totalSessions: 4,
+          deliveredSessions: 3,
+          complete: false,
+        },
+      },
+    });
+
+    expect(model.phase).toBe(StartupReadinessPhase.SyncingCloud);
+  });
+
+  it("falls back to caughtUp when the lane sends no catch-up (an older main process)", () => {
+    const model = buildStartupReadinessModel({
+      ...READY_INPUTS,
+      cloudSync: { ...CAUGHT_UP_CLOUD_SYNC, caughtUp: false },
+    });
+
+    expect(model.phase).toBe(StartupReadinessPhase.SyncingCloud);
   });
 });

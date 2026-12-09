@@ -18,11 +18,6 @@ export type BranchMergedStateInput = {
   localArtifactStatus?: string | null;
 };
 
-/**
- * Classifies an in-memory Branches row using connected PR evidence first.
- * DB-side SQL aggregate predicates cannot consume this helper directly and
- * should stay explicitly inventoried until migrated by an owning change.
- */
 export function deriveBranchMergedState(
   input: BranchMergedStateInput
 ): BranchMergedState {

@@ -1,12 +1,3 @@
-/**
- * ISS-7352 capture list C — MCP / auth / plugin lifecycle.
- *
- * The DB-level cases drive the WIRED receiver, so each one proves the
- * production path — receiver, normalizer, db facade, persister — and not just
- * the unit under it. The normalizer-level cases assert the `unusable` count,
- * which the DB cannot show.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { ClaudeCodeOtelAttributeKey } from "../src/main/otel/claude-code-otel-attributes.js";
@@ -41,10 +32,6 @@ const OTHER_PLUGIN_ID_HASH = "9b7d20";
 const MARKETPLACE = "closedloop-ai";
 
 test("ISS-7352 item C: an mcp_server_connection is captured with its whole taxonomy", async () => {
-  // Nothing we collect otherwise records which MCP servers a session reached,
-  // over what transport, or why one failed — a transcript only shows the tool
-  // calls that succeeded afterwards. Expected from the requirement: one row
-  // carrying every attribute the capture list names.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -92,11 +79,6 @@ test("ISS-7352 item C: an mcp_server_connection is captured with its whole taxon
 });
 
 test("ISS-7352 item C: two plugin-provided MCP servers connecting in one millisecond stay separate rows", async () => {
-  // The counterfactual for putting `connection_key` in the natural key. Both
-  // records agree on session, instant and status and differ only in WHICH
-  // plugin provided the server. Keyed on (session, observed_at, status) alone
-  // they are one row, and the persister's upsert REPLACES — the second server's
-  // connection silently erases the first's. Expected: two rows, one per hash.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -134,7 +116,6 @@ test("ISS-7352 item C: two plugin-provided MCP servers connecting in one millise
       [PLUGIN_ID_HASH, OTHER_PLUGIN_ID_HASH].sort()
     );
     assert.notEqual(rows[0]?.id, rows[1]?.id);
-    // Two DIFFERENT connections, so neither may have been folded into the other.
     for (const row of rows) {
       assert.notEqual(row.connection_key, "");
     }
@@ -144,13 +125,6 @@ test("ISS-7352 item C: two plugin-provided MCP servers connecting in one millise
 });
 
 test("ISS-7352 item C: a plugin-backed and a plain connection stay separate when no plugin_id_hash is stamped", async () => {
-  // The counterfactual for `is_plugin` being in `connection_key`. The hash is
-  // stamped only for a plugin-provided server, so with it absent these two
-  // records agree on session, instant, status and transport and differ ONLY in
-  // `is_plugin` — which the row STORES. Keyed without it they are one row: the
-  // second is counted unusable in-batch, and a later batch overwrites the
-  // survivor through the upsert (whitlockk, ISS-7352 review). Expected: two rows,
-  // one plugin-backed and one not, under different connection keys.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -184,7 +158,6 @@ test("ISS-7352 item C: a plugin-backed and a plain connection stay separate when
     );
     assert.equal(rows.length, 2);
     assert.deepEqual(rows.map((row) => Number(row.is_plugin)).sort(), [0, 1]);
-    // Neither may carry the other's hash, and neither was folded into the other.
     for (const row of rows) {
       assert.equal(row.plugin_id_hash, null);
     }
@@ -195,11 +168,6 @@ test("ISS-7352 item C: a plugin-backed and a plain connection stay separate when
 });
 
 test("ISS-7352 item C: two connections colliding on the key with different durations refuse the second", () => {
-  // Unlike a delta counter, a connection row is the record of ONE attempt:
-  // two 512 ms connections are not one 1024 ms connection, so there is no
-  // honest merge. The first record is kept unchanged, the differing second is
-  // REFUSED and counted — without which the upsert's update clause would
-  // silently overwrite the first attempt's duration.
   const result = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -229,11 +197,6 @@ test("ISS-7352 item C: two connections colliding on the key with different durat
 });
 
 test("ISS-7352 item C: two plugin records colliding on the key with different triggers refuse the second", () => {
-  // `plugin_key` covers name, version and marketplace, so a collision means two
-  // records about the SAME plugin at the same instant that disagree about HOW
-  // it got there. That is two facts, and without the refusal the upsert's
-  // update clause silently rewrites the first record's trigger with the
-  // second's.
   const result = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -260,15 +223,6 @@ test("ISS-7352 item C: two plugin records colliding on the key with different tr
 });
 
 test("ISS-7352 item C: plugins the producer REDACTED to one name are truncated LOUDLY, not silently", () => {
-  // Claude Code replaces `plugin.name` with the literal "third-party" (or
-  // omits it) on third-party marketplaces unless `OTEL_LOG_TOOL_DETAILS=1`,
-  // and `createClaudeCodeShellEnvProvider` never sets that flag — so this is
-  // the DEFAULT shape, not an edge case. Three distinct plugins then produce
-  // three byte-identical records that collapse onto one `plugin_key`.
-  //
-  // Only one row can survive; nothing captured can tell them apart. What must
-  // NOT happen is the table reporting one plugin while `unusable` reports zero
-  // problems, which is a truncated inventory that looks complete.
   const record = pluginRecord(ClaudeCodeOtelEventName.PluginLoaded, {
     [ClaudeCodeAttributionAttributeKey.PluginName]: "third-party",
     [ClaudeCodeAttributionAttributeKey.MarketplaceName]: MARKETPLACE,
@@ -281,12 +235,6 @@ test("ISS-7352 item C: plugins the producer REDACTED to one name are truncated L
 });
 
 test("ISS-7352 item C: identical MCP connections are counted too, for the same redaction reason", () => {
-  // `server_name` is stamped under the same `OTEL_LOG_TOOL_DETAILS` flag and
-  // the capture list does not claim it, so two different MCP servers reaching
-  // one instant over one transport are indistinguishable from one server
-  // reported twice. The sibling guards on `api_request` and `error_event` may
-  // collapse an identical repeat silently because their keys carry a producer
-  // identifier that is never redacted; these two may not.
   const record = mcpConnectionRecord({
     [ClaudeCodeOtelAttributeKey.Status]: "connected",
     [ClaudeCodeOtelAttributeKey.TransportType]: "stdio",
@@ -300,13 +248,6 @@ test("ISS-7352 item C: identical MCP connections are counted too, for the same r
 });
 
 test("ISS-7352 item C: a boolean attribute with no reading fails its whole record", () => {
-  // `readBoolean` accepts a real boolean, "true"/"false", and 1/0 — an
-  // int-encoded predicate has exactly one reading. `"yes"` has none, and these
-  // flags are what SAY whether a server came from a plugin and whether a
-  // marketplace is official; collapsing an unreadable one onto "the producer
-  // said nothing" would store a real-looking row whose flag is silently
-  // missing. Both C records that carry a boolean are covered, so neither
-  // builder can regress alone.
   const result = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -330,10 +271,6 @@ test("ISS-7352 item C: a boolean attribute with no reading fails its whole recor
 });
 
 test("ISS-7352 item C: the same three records with a readable boolean ARE captured", () => {
-  // The positive sibling of the refusal above, on the same three derivations —
-  // so that refusal cannot be passing because these records never parse. `0`
-  // is deliberately the spelling used: an int-encoded predicate must READ, not
-  // be refused as a spelling.
   const result = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -366,10 +303,6 @@ test("ISS-7352 item C: the same three records with a readable boolean ARE captur
 });
 
 test("ISS-7352 item C: an auth failure records success=false rather than dropping the record", async () => {
-  // `success` arrives as the STRING "false" — the producer documents it that
-  // way. Read as a bare truthy value it would store `true` and invert the whole
-  // meaning of the row; refused outright it would lose the failed login. Both
-  // are worse than the third option, which is what this asserts.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -398,14 +331,10 @@ test("ISS-7352 item C: an auth failure records success=false rather than droppin
     assert.equal(rows.length, 1);
     const row = rows[0];
     assert.equal(row?.action, "login");
-    // NOT `Number(row.success) === 0`: `Number(null)` is also 0, so that
-    // assertion passes on a row whose `success` was never recorded — which is
-    // precisely the failure this case exists to catch.
     assert.notEqual(row?.success, null);
     assert.equal(Number(row?.success), 0);
     assert.equal(row?.auth_method, "oauth");
     assert.equal(row?.error_category, "invalid_grant");
-    // Stamped as a STRING by the producer and stored as the integer it names.
     assert.equal(Number(row?.status_code), 401);
   } finally {
     await cleanup();
@@ -413,13 +342,6 @@ test("ISS-7352 item C: an auth failure records success=false rather than droppin
 });
 
 test("ISS-7352 item C: two auth events at one instant stay separate rows per occurrence_key", async () => {
-  // The only thing that tells two auth events at one instant apart is
-  // `occurrence_key`, and the collision guard for this table is deliberately
-  // `() => false` on the grounds that every attribute an auth event carries is
-  // already folded into that key. That justification is load-bearing ON the key
-  // being complete: degrade it and a failed oauth login followed by a failed
-  // api-key attempt in the same millisecond reduce to one row, with the second
-  // dropped and nothing reported.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -453,8 +375,6 @@ test("ISS-7352 item C: two auth events at one instant stay separate rows per occ
       "api_key",
       "oauth",
     ]);
-    // The key must actually be carrying the distinction, not just the two rows
-    // having landed on different ids by luck.
     for (const row of rows) {
       assert.notEqual(row.occurrence_key, "");
     }
@@ -465,9 +385,6 @@ test("ISS-7352 item C: two auth events at one instant stay separate rows per occ
 });
 
 test("ISS-7352 item C: an out-of-range auth status_code fails the WHOLE record", () => {
-  // A row is valid-or-absent, never partially-corrupt. Storing the rest of an
-  // auth event whose status read 99999 would put a real-looking login row in
-  // the table with one field silently dropped, and no reader could tell.
   const result = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -483,8 +400,6 @@ test("ISS-7352 item C: an out-of-range auth status_code fails the WHOLE record",
 });
 
 test("ISS-7352 item C: an auth event with a valid status_code IS captured", () => {
-  // The positive sibling of the refusal above, on the same derivation — so the
-  // refusal cannot be passing because auth events are never captured at all.
   const result = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -501,11 +416,6 @@ test("ISS-7352 item C: an auth event with a valid status_code IS captured", () =
 });
 
 test("ISS-7352 item C: every plugin loaded at session start gets its own row", async () => {
-  // `plugin_loaded` fires once per enabled plugin at session start, so a fleet
-  // with three plugins emits three records agreeing on session and instant and
-  // differing ONLY in the plugin they name. Without `plugin_key` in the natural
-  // key the upsert keeps exactly one of them and the inventory silently reports
-  // one plugin. Expected from the requirement: three rows.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -541,9 +451,6 @@ test("ISS-7352 item C: every plugin loaded at session start gets its own row", a
     for (const row of rows) {
       assert.equal(row.lifecycle, ClaudeCodePluginLifecycle.Loaded);
       assert.equal(row.plugin_version, "1.2.0");
-      // Guarded against NULL before the numeric compare — `Number(null)` is 0,
-      // so the compare alone cannot tell "the harness said false" from "we
-      // never recorded it".
       assert.notEqual(row.marketplace_is_official, null);
       assert.equal(Number(row.marketplace_is_official), 0);
       assert.equal(row.marketplace_name, MARKETPLACE);
@@ -554,10 +461,6 @@ test("ISS-7352 item C: every plugin loaded at session start gets its own row", a
 });
 
 test("ISS-7352 item C: an install and a load of the same plugin are two rows, not one", async () => {
-  // The lifecycle discriminant comes from the event NAME, not an attribute, so
-  // the two moments cannot be conflated. They are different facts — an install
-  // happens once, a load happens at every session start — and a table that kept
-  // only one of them could not answer either question.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -591,8 +494,6 @@ test("ISS-7352 item C: an install and a load of the same plugin are two rows, no
       byLifecycle.get(ClaudeCodePluginLifecycle.Installed)?.install_trigger,
       "cli"
     );
-    // `install.trigger` is only stamped on the install, so the load row must
-    // carry NULL rather than inheriting the sibling's value.
     assert.equal(
       byLifecycle.get(ClaudeCodePluginLifecycle.Loaded)?.install_trigger,
       null
@@ -603,10 +504,6 @@ test("ISS-7352 item C: an install and a load of the same plugin are two rows, no
 });
 
 test("ISS-7352 item C: no content-bearing attribute reaches a lifecycle signal", () => {
-  // `error` on `mcp_server_connection` is a full error MESSAGE, stamped under
-  // `OTEL_LOG_TOOL_DETAILS=1`. Open question #4 leaves the content-capture
-  // decision unanswered with the redaction gates closed, so it is not in the
-  // read set — and neither is anything else the producer may co-stamp.
   const result = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([

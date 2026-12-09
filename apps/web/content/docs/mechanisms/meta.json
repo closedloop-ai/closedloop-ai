@@ -1,36 +1,4 @@
 {
-  "title": "Mechanisms",
-  "pages": [
-    "loops",
-    "orchestrator",
-    "runtime",
-    "artifacts",
-    "context-packs",
-    "judges",
-    "bootstrap",
-    "code-review",
-    "logical-qa",
-    "self-learning",
-    "hooks",
-    "approvals",
-    "approvals-and-sandbox",
-    "desktop-client",
-    "desktop-gateway",
-    "desktop-settings",
-    "cloud-relay",
-    "parsers-collectors",
-    "opencode",
-    "synchronization",
-    "branches",
-    "sessions",
-    "aggregated-data",
-    "agent-components",
-    "process-management",
-    "recovery",
-    "telemetry",
-    "plugins",
-    "self-learning",
-    "artifacts",
-    "agents-api"
-  ]
+  "title": "Reference",
+  "pages": ["sessions", "desktop-gateway"]
 }

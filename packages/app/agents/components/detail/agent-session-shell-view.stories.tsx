@@ -8,7 +8,6 @@ const meta: Meta<typeof AgentSessionShellView> = {
   component: AgentSessionShellView,
   parameters: {
     layout: "fullscreen",
-    // These composed-screen fixtures keep states in separate stories.
     controls: { disable: true },
   },
   decorators: [

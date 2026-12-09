@@ -1,12 +1,3 @@
-/**
- * @file live-hook-coverage.test.ts
- * @description ISS-10514: pins the live-hook lifecycle arms the focused
- * live-hook suites leave unexercised — the wrapper's extractor and write
- * failure handling, the Notification and unknown-hook dispatch arms, replay
- * and reactivation rules, subagent naming and parent placement, and the
- * SubagentStop identifier match order. Every case drives the real
- * `createSqliteLifecycle` over a migrated test database.
- */
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HookData } from "../src/main/dashboard/agent-dashboard-db-types.js";
@@ -112,9 +103,6 @@ describe("processEvent wrapper", () => {
     expect(await readSession(h, SESSION_ID)).toBeUndefined();
   });
 
-  // pins current behavior; looks odd because the `String(error)` arm never
-  // runs here: the transaction layer hands the non-Error rejection back as an
-  // Error whose message is the raw text, so the log reads the same either way.
   it("logs a non-Error rejection's raw text as the failure message", async () => {
     const h = await open({
       deps: {

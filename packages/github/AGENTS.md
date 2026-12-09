@@ -7,6 +7,8 @@ Do not import in `apps/app` — use `apps/api` routes.
 
 ## Exported Surface
 
+Check `@repo/github` (`index.ts`) before implementing a new GitHub API function.
+
 `index.ts` is the GitHub App client and the full set of REST/GraphQL operations the platform uses (Octokit auth, webhook signature verification, repo/branch/PR/deployment reads, PR review/comment operations). Read `index.ts` directly for the current export list — do not hand-maintain an inventory here. Conventions:
 
 - Auth: `getAuthenticatedOctokit()` resolves the GitHub App installation for the configured app-installation repo (`GITHUB_APP_DISPATCH_REPO`) for app-owned reads (e.g. Desktop release lookup); `getInstallationAccessToken(installationId)` for per-install operations. Use `deleteInstallation()` (JWT auth) for uninstall — not an installation token.
@@ -27,7 +29,7 @@ their signature:
 
 ## Parser Conventions
 
-- **New parsers belong here**, not in `apps/api/lib/`. Import via subpath: `@repo/github/artifact-reference-parser`.
+- **Domain-specific parsers belong in this domain package, not `apps/api/lib/`**; import them via subpath. New parser/utility modules in domain packages ship with unit tests.
 - **Every new parser module must include unit tests** in `__tests__/`.
 - **Do not add barrel re-exports** to `index.ts` for parser modules — direct subpath imports avoid Biome's `noBarrelFile` rule.
 - **Top-level regex** — declare `const MY_REGEX = /pattern/` at module scope, not inside functions.

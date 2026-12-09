@@ -21,108 +21,17 @@ import {
   type BasicUser,
   type User,
 } from "@repo/api/src/types/user";
-import {
-  DocumentEditorScaffold,
-  type ScaffoldSlotContext,
-} from "@repo/app/documents/components/document-editor-scaffold";
-import { FavoriteButton } from "@repo/app/documents/components/favorite-button";
-import { FeedArtifactType } from "@repo/app/documents/components/feed-sidebar/types";
-import { useCommentPermalinkBuilder } from "@repo/app/documents/components/use-comment-permalink-builder";
-import { AssociatedArtifactsSection } from "@repo/app/documents/editors/prds/detail/components/associated-artifacts-section";
+import { DocumentEditorScaffold } from "@repo/app/documents/components/document-editor-scaffold";
+import { VersionedDocumentEditorContainer } from "@repo/app/documents/components/versioned-document-editor-container";
 import { artifactFavoriteKeys } from "@repo/app/documents/hooks/artifact-favorite-keys";
 import { attachmentKeys } from "@repo/app/documents/hooks/use-attachments";
 import { PRIMARY_NAV_DESTINATIONS } from "@repo/app/shared/lib/primary-nav-destinations";
 import type { FixtureRequestContext } from "@repo/app/shared/storybook/fixture-fetch";
 import { teamKeys } from "@repo/app/teams/hooks/use-teams";
 import { userKeys } from "@repo/app/users/hooks/use-users";
-import { Button } from "@repo/design-system/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@repo/design-system/components/ui/dropdown-menu";
 import type { Meta, StoryObj } from "@storybook/react";
-import {
-  DownloadIcon,
-  FolderIcon,
-  MoreHorizontalIcon,
-  PanelRightIcon,
-  RotateCcwIcon,
-  TrashIcon,
-} from "lucide-react";
-import { VersionedDocumentEditorContainer } from "@/app/(authenticated)/[orgSlug]/components/versioned-document-editor-container";
-import {
-  type BreadcrumbEntry,
-  Header,
-} from "@/app/(authenticated)/components/header";
-import { AppScreenShell, ORG_SLUG } from "./app-shell";
-
-/**
- * The org-level PRD editor (ISS-4382-adjacent): `/documents/[slug]`, the detail
- * page every Feature/Plan this PRD produced traces back to, and the closest
- * real precedent this file follows is `Surfaces/Documents/Document Detail`.
- * There is no separate PRDs listing route — PRDs are reached via the
- * Documents index filtered by type, or via a Project's own "PRDs" tab — so,
- * matching Surfaces/Agents' "Agent Detail"-only precedent, this is the only
- * PRD surface.
- *
- * WHY the web `DocumentEditor` (`apps/app/app/(authenticated)/[orgSlug]/
- * documents/[slug]/document-editor.tsx`) is not mounted directly, same shape as Document Detail's
- * own reasoning: it calls `useOrgSlug()` at its own top level, and so does
- * `PRDEditorHeader`. `useOrgSlug()` (`apps/app/hooks/use-org-slug.ts`) calls
- * Clerk's own `useAuth()` / `useOrganization()`, and no `<ClerkProvider>`
- * exists anywhere in this Storybook by design. `StoryPRDEditor` /
- * `StoryPRDEditorHeader` below are `prd-editor.tsx` / `prd-editor-header.tsx`
- * copied verbatim with that ONE call replaced by `AppScreenShell`'s own
- * exported `ORG_SLUG`, same technique as `StoryDocumentEditor` /
- * `StoryDocumentEditorHeader` in `document-detail.stories.tsx` — nothing else
- * changed. `VersionedDocumentEditorContainer` itself is mounted REAL and
- * unmodified (confirmed Clerk-free by reading its source, same as the
- * Document Detail file), doing the same job it does in production.
- *
- * `MoveEntityDialog` — unlike Document Detail, which passes `hideMoveAction`
- * to skip it entirely — renders here because `PRDEditor` does NOT set
- * `hideMoveAction`, matching the real page. It calls `useProjects()`
- * UNCONDITIONALLY on every render (no `enabled` gate), so this mounts even
- * at rest. Its query key (`GET /projects`) is deliberately left UNSEEDED: read
- * `fixture-fetch.ts`'s own `LIST_READ_PATH_SUFFIXES`, which already covers
- * `/projects` (and `/users`) with a safe `[]` default for exactly this reason
- * ("`useSessionProjectNameResolver` iterates `useProjects()`'s data" — the
- * same shape of bug this avoids here). The Move dialog is real and clickable;
- * it just always shows "No available projects", an honest, harmless
- * limitation of a fixture with one org and no other projects wired up.
- *
- * `useResolvedArtifactLinks` / `useDeleteArtifactLink`
- * (`AssociatedArtifactsSection`, real and unmodified — confirmed Clerk-free)
- * get a REAL `GET /artifact-links/resolved` + `DELETE /artifact-links/*`
- * fixture route below, not just a `queryData` seed. This is load-bearing, not
- * decoration: `useUpdateDocument` (the same mutation this section's inline
- * status/priority/assignee edits use) invalidates `artifactLinkKeys` on
- * success via `invalidateArtifactCaches`, and `useDeleteArtifactLink`'s own
- * `onSuccess` does too — either interaction forces a REFETCH through the real
- * `queryFn`, which a `queryData`-only seed does not survive (the refetch hits
- * the fixture transport's unmatched-GET `{}` default, and `fetchAllResolved
- * LinkPages` spreads `page.items` off it, which is `undefined` — a real,
- * confirmed crash, same shape as the favorites one below). Registering the
- * route instead makes both the inline edit AND the "Detach" action genuinely
- * safe to click, not merely rendered.
- *
- * `artifactFavoriteKeys.list()` (the `FavoriteButton` in the header, exactly
- * the lesson-2 crash pattern) gets BOTH a `queryData` seed (so it renders its
- * final state from the first paint, no flash) AND a `GET /artifacts/favorites`
- * fixture route (so clicking the star — a real, reachable interaction here,
- * unlike a purely static read — survives the toggle mutation's own
- * `invalidateQueries(artifactFavoriteKeys.list())` instead of crashing on the
- * unmatched-GET `{}` default the way an unclicked `queryData`-only seed would
- * once invalidated).
- *
- * Verification note: like both precedent Surfaces files, this was checked by
- * reading every component, hook, and query key it touches (imports, prop
- * contracts, invalidation targets), not by rendering it in a live browser —
- * no interactive Storybook session was available while writing it.
- */
+import { AppScreenShell } from "./app-shell";
+import { DocumentVersionNavigation } from "./document-version-navigation";
 
 const DOCUMENT_ORG_ID = "org_closedloop";
 const USER_FIXTURE_DATE = new Date("2026-01-01T00:00:00.000Z");
@@ -194,10 +103,6 @@ const MARISOL_USER = orgUser({
 const OTTILIE = toBasicUser(OTTILIE_USER);
 const PASCOE = toBasicUser(PASCOE_USER);
 
-/** Seeds `GET /users` (`useOrganizationUsers`, the Associated Artifacts
- * assignee picker). Not required for crash-safety — `fixture-fetch.ts`'s
- * `LIST_READ_PATH_SUFFIXES` already defaults an unmatched `/users` read to
- * `[]` — but real names beat an empty picker. */
 const ORG_USERS_FIXTURE: User[] = [OTTILIE_USER, PASCOE_USER, MARISOL_USER];
 
 type BuildPrdDetailArgs = {
@@ -206,14 +111,9 @@ type BuildPrdDetailArgs = {
   title: string;
   status: DocumentStatus;
   priority?: Priority | null;
-  /** Content of the version this object's own `version` field represents. */
   content: string;
-  /** The PRD's real latest version number. Defaults to 1 (single-version). */
   latestVersion?: number;
-  /** Which version `version.content` is. Defaults to `latestVersion`. */
   versionNumber?: number;
-  /** Content of the LATEST version — see `DocumentDetail.latestVersionContent`'s
-   * own contract. Defaults to `content`. */
   latestContent?: string;
   project?: DocumentWithProject["project"];
   assignee?: BasicUser | null;
@@ -409,9 +309,6 @@ const PRD_FRESH = buildPrdDetail({
   title: "Session Retry Backoff Policy",
 });
 
-/** Two real Features this PRD produced, one of which produced its own Plan —
- * exercises `AssociatedArtifactsSection`'s depth-2 indentation, not just a
- * flat depth-1 list. */
 function artifactEndpoint({
   id,
   name,
@@ -528,142 +425,25 @@ const ASSOCIATED_LINKS: ArtifactLinkWithEndpoints[] = [
   },
 ];
 
-type StoryPRDEditorHeaderProps = {
-  prd: DocumentWithProject;
-  onToggleMetadataPanel: () => void;
-  onExport: () => void;
-  onMove: () => void;
-  showRestore?: boolean;
-  onRestoreVersion?: () => void;
-  onDelete: () => void;
-};
-
-/** `prd-editor-header.tsx`, copied verbatim except for `AppScreenShell`'s
- * `ORG_SLUG` in place of the blocked `useOrgSlug()` call — see the file doc
- * comment. Every other real behavior (the real `FavoriteButton`, the
- * overflow menu) is unchanged. */
-function StoryPRDEditorHeader({
-  prd,
-  onToggleMetadataPanel,
-  onExport,
-  onMove,
-  showRestore = false,
-  onRestoreVersion,
-  onDelete,
-}: Readonly<StoryPRDEditorHeaderProps>) {
-  const orgSlug = ORG_SLUG;
-
-  const breadcrumbs: BreadcrumbEntry[] = prd.project?.teams?.[0]?.id
-    ? [
-        {
-          label: prd.project.teams[0].name,
-          href: `/${orgSlug}/teams/${prd.project.teams[0].id}/projects`,
-        },
-        {
-          label: prd.project.name,
-          href: `/${orgSlug}/teams/${prd.project.teams[0].id}/projects/${prd.project.id}`,
-        },
-        { label: prd.title },
-      ]
-    : [{ label: "Library", href: `/${orgSlug}/prds` }, { label: prd.title }];
-
-  const overflowMenu = (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button aria-label="More options" size="icon" variant="ghost">
-          <MoreHorizontalIcon className="h-4 w-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[160px]">
-        <DropdownMenuItem onClick={() => onExport()}>
-          <DownloadIcon className="h-4 w-4" />
-          Export .md
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onMove()}>
-          <FolderIcon className="h-4 w-4" />
-          Move...
-        </DropdownMenuItem>
-        {showRestore ? (
-          <DropdownMenuItem onClick={() => onRestoreVersion?.()}>
-            <RotateCcwIcon className="h-4 w-4" />
-            Restore Version
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => onDelete()} variant="destructive">
-          <TrashIcon className="h-4 w-4" />
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-
-  return (
-    <Header
-      afterBreadcrumbs={<FavoriteButton artifactId={prd.id} />}
-      breadcrumbs={breadcrumbs}
-      moreMenu={overflowMenu}
-    >
-      <Button
-        aria-label="Toggle chat panel"
-        onClick={() => onToggleMetadataPanel()}
-        size="icon"
-        title="Toggle chat panel"
-        variant="ghost"
-      >
-        <PanelRightIcon className="h-4 w-4" />
-      </Button>
-    </Header>
-  );
-}
-
 type StoryPRDEditorProps = {
   document: DocumentDetail;
   currentVersion: number;
   onVersionChange: (version: number) => void;
 };
 
-/** `prd-editor.tsx`, copied with the substitution the file doc comment
- * documents: `ORG_SLUG` for the blocked `useOrgSlug()` call.
- * Everything else — `DocumentEditorScaffold`, `AssociatedArtifactsSection`,
- * the real scaffold-owned delete/move dialogs — is real and unmodified. */
 function StoryPRDEditor({
   document,
   currentVersion,
   onVersionChange,
 }: Readonly<StoryPRDEditorProps>) {
-  const buildPermalinkUrl = useCommentPermalinkBuilder({
-    documentType: document.type,
-    documentSlug: document.slug,
-    orgSlug: ORG_SLUG,
-  });
   const prd = document;
-
-  const redirectPath = prd.project?.teams?.[0]?.id
-    ? `/${ORG_SLUG}/teams/${prd.project.teams[0].id}/projects/${prd.project.id}`
-    : `/${ORG_SLUG}/prds`;
 
   return (
     <DocumentEditorScaffold
-      buildPermalinkUrl={buildPermalinkUrl}
       currentVersion={currentVersion}
       deleteDialogTitle="PRD"
-      detailsSections={() => <AssociatedArtifactsSection prdId={prd.id} />}
       document={prd}
-      feedArtifactType={FeedArtifactType.Prd}
       onVersionChange={onVersionChange}
-      redirectPath={redirectPath}
-      renderHeader={(ctx: ScaffoldSlotContext) => (
-        <StoryPRDEditorHeader
-          onDelete={ctx.chrome.openDeleteDialog}
-          onExport={ctx.actions.handleDownload}
-          onMove={ctx.chrome.openMoveDialog}
-          onRestoreVersion={ctx.contentController.restoreVersion}
-          onToggleMetadataPanel={ctx.chrome.toggleMetadataPanel}
-          prd={prd}
-          showRestore={ctx.session.isViewingHistorical}
-        />
-      )}
     />
   );
 }
@@ -673,42 +453,29 @@ const NAV_PATHS = PRIMARY_NAV_DESTINATIONS.map(
 );
 
 type PRDDetailScreenProps = {
-  /** Org-relative path the sidebar should mark as current. There is no
-   * dedicated PRDs nav destination (PRDs are reached via Documents or a
-   * Project's PRDs tab), so this defaults to Documents. */
   activePath?: string;
-  /** The PRD fixture this story's fixture routes serve. Fixed per story, not
-   * a control — see `argTypes.document` below. */
   document: DocumentDetail;
-  /** The version `VersionedDocumentEditorContainer` opens on. Omit for the
-   * latest version. Set below `document.latestVersion` to open on a
-   * historical version — see the `HistoricalVersion` story below. */
   version?: number;
 };
 
-// `hideHeader`: this surface's own content renders the real production
-// `Header` (via `StoryPRDEditorHeader`) inside the scaffold below — see
-// `document-detail.stories.tsx`'s identical note on why the shell's own
-// breadcrumb bar would be redundant, and why `SidebarProvider` is still
-// load-bearing (the real `Header` renders `SidebarTrigger`).
 const PRDDetailScreen = ({
   activePath = "/documents",
   document,
   version,
 }: PRDDetailScreenProps) => (
   <AppScreenShell activePath={activePath} hideHeader>
-    <VersionedDocumentEditorContainer
-      editor={StoryPRDEditor}
-      slug={document.slug}
+    <DocumentVersionNavigation
+      path={`/documents/${document.slug}`}
       version={version}
-    />
+    >
+      <VersionedDocumentEditorContainer
+        editor={StoryPRDEditor}
+        slug={document.slug}
+      />
+    </DocumentVersionNavigation>
   </AppScreenShell>
 );
 
-/**
- * The fixture routes a PRD's mount needs — see the file doc comment for why
- * each entry is here.
- */
 function appCoreParamsFor(
   document: DocumentDetail,
   options: {
@@ -752,9 +519,6 @@ function appCoreParamsFor(
           };
         },
       },
-      // Required, not just convenient — see the file doc comment: inline
-      // Associated Artifact edits and "Detach" both invalidate this query,
-      // and a `queryData`-only seed does not survive that refetch.
       {
         method: "GET",
         path: "/artifact-links/resolved",
@@ -765,8 +529,6 @@ function appCoreParamsFor(
         path: "/artifact-links/*",
         respond: () => ({ deleted: true }),
       },
-      // Survives the FavoriteButton's own toggle-mutation invalidation — see
-      // the file doc comment's favorites paragraph.
       {
         method: "GET",
         path: "/artifacts/favorites",
@@ -774,8 +536,6 @@ function appCoreParamsFor(
       },
     ],
     queryData: [
-      // Forces the scaffold's documented "user/org context not ready"
-      // room-less path — see `document-detail.stories.tsx`'s identical note.
       [userKeys.currentUser(), null],
       [artifactFavoriteKeys.list(), []],
       [
@@ -793,12 +553,6 @@ function appCoreParamsFor(
         [],
       ],
       [userKeys.organizationUsers(), ORG_USERS_FIXTURE],
-      // DocumentEditorScaffold -> useDocumentMetadata -> useTeamMembers reads
-      // one of these per document.project.teams entry unconditionally (same
-      // derivation as production's own `artifact.project?.teams?.map(...)`);
-      // unseeded, the harness's fixture transport falls back to an
-      // unmatched-GET default of `{}`, and transformMembers's `for (const
-      // member of members)` throws on the non-array.
       ...(document.project?.teams ?? []).map(
         (team) => [teamKeys.members(team.id), []] as const
       ),
@@ -806,11 +560,6 @@ function appCoreParamsFor(
   };
 }
 
-/**
- * The org-level PRD editor at `/documents/[slug]`: a PRD's read/edit view and
- * its Associated Artifacts (the Features and Plans it produced) — the detail
- * screen every Feature/Plan traces back to.
- */
 const meta = {
   title: "Surfaces v1.0/PRDs/PRD Detail",
   component: PRDDetailScreen,
@@ -840,10 +589,6 @@ const meta = {
   },
   parameters: {
     layout: "fullscreen",
-    // A fullscreen Surface, inlined into the Docs page's own prose-width
-    // column, squeezes real components into far less width than they ever
-    // get in the product — see `document-detail.stories.tsx`'s identical
-    // note.
     docs: { story: { inline: false, iframeHeight: 900 } },
     appCore: appCoreParamsFor(PRD_DEFAULT),
   },
@@ -853,18 +598,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** A PRD mid-review: real title, tags, and markdown body, a project/team
- * breadcrumb (`Platform > Inbox & Notifications`), and two real Associated
- * Artifacts (a Feature and, one level deeper, the Plan it produced). */
 export const Default: Story = {};
 
-/**
- * A PRD moments after generation: no project yet (renders the "Library"
- * breadcrumb branch instead of a team/project one — the other real branch of
- * `PRDEditorHeader`'s breadcrumb logic), and the real Associated Artifacts
- * empty state ("No associated features yet...") — nothing has been
- * decomposed yet.
- */
 export const FreshlyGenerated: Story = {
   name: "Freshly generated (not yet reviewed)",
   args: { activePath: "/documents", document: PRD_FRESH },
@@ -875,11 +610,6 @@ export const FreshlyGenerated: Story = {
   },
 };
 
-/**
- * No settled read yet: the real `VersionedDocumentEditorContainer`'s own
- * `isLoading` branch, the real `PageLoadingSpinner` — same technique as
- * `document-detail.stories.tsx`'s `Loading` story.
- */
 export const Loading: Story = {
   parameters: {
     appCore: {
@@ -894,12 +624,6 @@ export const Loading: Story = {
   },
 };
 
-/**
- * Opens on v1 of a two-version PRD (`PRD_HISTORY_V1` — `latestVersion: 2`),
- * so `isViewingHistorical` is genuinely `true` and the real header overflow
- * menu's "Restore Version" item actually renders. The real `VersionSelector`
- * dropdown's v1/v2 entries both resolve to real, distinct content.
- */
 export const HistoricalVersion: Story = {
   name: "Historical version (Restore Version)",
   args: { document: PRD_HISTORY_V1, version: 1 },

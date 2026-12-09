@@ -10,18 +10,6 @@ import {
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * PRD-722 (ISS-9349, ISS-12642): the open-list tag champion.
- *
- * The assertions are about what the CELL SHOWS after a commit settles, never
- * only that `onCommit` was called: every hand-rolled tag editor this replaces
- * also called its handler, and none of them put the previous set back when the
- * write was refused.
- *
- * Every fixture carries two tags with different labels, so "it toggled the one
- * the user picked" is observable.
- */
-
 const OPTIONS = [
   { value: "design", label: "Design" },
   { value: "platform", label: "Platform" },
@@ -121,14 +109,12 @@ describe("InlineTagCell", () => {
 
     const popover = open("Edit tags, currently Design");
     fireEvent.click(within(popover).getByRole("option", { name: "Platform" }));
-    // The pick shows at once, optimistically...
     expect(
       screen.getByRole("button", {
         name: "Edit tags, currently Design, Platform",
       })
     ).toBeInTheDocument();
 
-    // ...and the refusal takes it back off the screen.
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Edit tags, currently Design" })

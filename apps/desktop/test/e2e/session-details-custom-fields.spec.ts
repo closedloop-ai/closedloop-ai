@@ -1,18 +1,5 @@
-/**
- * ISS-12302 / PLN-2173 M3 (desktop adapter): custom fields on the Session
- * Details tab through a LAUNCHED Electron app.
- *
- * Cloud mode reads the definitions and values from the cloud and writes an
- * edit back through the renderer's IPC bridge, so the PUT the stand-in records
- * proves the bridge admits it (PLN-2173 M1). Local mode has no custom-field
- * data, so the section is not drawn.
- *
- * Build before running: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`.
- */
-
 import { expect, test } from "@playwright/test";
 import { CustomFieldEntityType } from "@repo/api/src/types/custom-field.ts";
-import { ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags.ts";
 import { sessionDetailFixture } from "../../../../e2e/helpers/session-detail-fixtures";
 import { launchAuthenticatedDesktopApp } from "./helpers/authenticated-desktop-app";
 import { seedAuthenticatedDesktopSession } from "./helpers/branch-details-authenticated-cloud";
@@ -68,9 +55,7 @@ test("Cloud mode draws the session's custom fields and saves edits through the b
 
     const { page, pageErrors, cleanup } = await launchAuthenticatedDesktopApp({
       beforeLaunch: (userDataDir) => {
-        seedCloudSessionDetailProfile(userDataDir, server.origin, {
-          [ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY]: true,
-        });
+        seedCloudSessionDetailProfile(userDataDir, server.origin, {});
       },
       cloudReadReadiness: drainedCloudReadReadiness(),
       env: {
@@ -104,9 +89,7 @@ test("Local mode draws no Custom fields section", async () => {
       dirs,
       {
         beforeRelaunch: (userDataDir) => {
-          seedDesktopFeatureFlags(userDataDir, {
-            [ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY]: true,
-          });
+          seedDesktopFeatureFlags(userDataDir, {});
         },
         sessions: [
           {

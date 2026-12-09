@@ -25,13 +25,6 @@ import {
 } from "react";
 import { useNavOrgSlug } from "@/hooks/use-org-slug";
 
-/**
- * Web (Next.js) implementation of the navigation port. This is the ONLY
- * module in apps/app that may import next/navigation client hooks or
- * next/link for navigation purposes — everything else consumes
- * @repo/navigation. Server components keep using next/navigation
- * redirect/notFound directly; those are not part of the port.
- */
 export const nextNavigationAdapter: NavigationAdapter = {
   useNavigationActions,
   usePathValue,
@@ -42,7 +35,6 @@ export const nextNavigationAdapter: NavigationAdapter = {
   Link: NextAdapterLink,
 };
 
-/** Mounts the navigation port backed by the Next.js adapter. */
 export function AppNavigationProvider({ children }: { children: ReactNode }) {
   return (
     <NavigationProvider adapter={nextNavigationAdapter}>
@@ -74,11 +66,6 @@ function useNavigationActions(): NavigationActions {
   );
 }
 
-/**
- * Exported for the root-layout RUM and product analytics trackers, which sit ABOVE
- * `AppNavigationProvider` and so cannot reach the path through the port's
- * `usePath()`. Feature and shared code must keep using `@repo/navigation/use-path`.
- */
 export function usePathValue(): string {
   return usePathname();
 }
@@ -91,14 +78,6 @@ function useSearchParamsSnapshot(): URLSearchParams {
   return useSearchParams();
 }
 
-/**
- * Counts the navigations that do not come from `replace`: `navigate`, `back`,
- * `forward`, a port `Link` click and the browser's popstate. The App Router
- * hands every hook its own copy of the search params and a same-URL push
- * changes neither `history.length` nor the params, so the shared URL writers
- * read this counter to tell an outside navigation from their own lagging
- * `replace`, which never bumps it.
- */
 function useNavigationEpoch(): number {
   return useSyncExternalStore(
     subscribeNavigationEpoch,
@@ -146,11 +125,6 @@ function isPlainNavigationClick(event: MouseEvent<HTMLAnchorElement>) {
 }
 
 function useOrgPathBuilder(): OrgPathBuilder {
-  // ISS-10335: ONE source. `useNavOrgSlug` answers the synthetic session's org
-  // directly now, so the route-param fallback that used to sit beside this is
-  // gone — it could only ever fire under the synthetic session, which is exactly
-  // when this is non-empty, and it could not fire at all on an UNSCOPED route,
-  // which is where the lane actually needed a slug.
   const orgSlug = useNavOrgSlug();
 
   return useMemo(
@@ -160,27 +134,13 @@ function useOrgPathBuilder(): OrgPathBuilder {
   );
 }
 
-/** The `[orgSlug]` layout's Settings parallel slot (ISS-8370 D2). */
 export const SETTINGS_PARALLEL_SLOT = "settings";
 
 export type SettingsSlotSegments = {
-  /** The `@settings` slot's active segment, or null when it renders nothing. */
   slotSegment: string | null;
-  /**
-   * Every active segment of the `children` slot below `[orgSlug]`, outermost
-   * first — `["settings"]` for `/settings`, `["settings", "compute-targets",
-   * "abc"]` for a retained subroute. The whole path, because the first segment
-   * alone cannot tell the Settings page from a route beneath it.
-   */
   childSegments: readonly string[];
 };
 
-/**
- * Which route each of the `[orgSlug]` layout's two slots is showing. Lives here
- * because it is a Next layout-tree question with no port analogue — the
- * parallel slot is a Next construct — and this is the one module allowed to ask
- * `next/navigation` directly.
- */
 export function useSettingsSlotSegments(): SettingsSlotSegments {
   return {
     slotSegment: useSelectedLayoutSegment(SETTINGS_PARALLEL_SLOT),

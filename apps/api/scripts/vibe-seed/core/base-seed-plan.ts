@@ -15,15 +15,7 @@ import {
   TopicStage,
 } from "./base-seed-catalog";
 
-/**
- * ISS-12135 (bugs 15, 23): where every seeded project and document lands, who
- * wrote and owns it, and when. Pure, so the shape of the seeded org can be
- * checked without a database. Each topic's PRD comes first, then its plan and
- * supporting doc, then its issues; statuses follow the topic's stage.
- */
-
 export type SeedRoster = {
-  /** The signed-in person; owns a small slice so My Tasks and Me have rows. */
   readonly admin: string;
   readonly pms: readonly string[];
   readonly engineers: readonly string[];
@@ -47,12 +39,10 @@ export type PlannedDocument = {
   readonly subtype: PlannedSubtype;
   readonly title: string;
   readonly status: ArtifactStatus;
-  /** Statuses the document passed through, oldest first, ending at `status`. */
   readonly history: readonly ArtifactStatus[];
   readonly priority: Priority;
   readonly createdById: string;
   readonly assigneeId: string;
-  /** Who approves or sends it back; issues are moved by their assignee. */
   readonly reviewerId: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -71,12 +61,9 @@ export type BaseSeedContentPlan = {
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
-/** Nothing seeded is touched in the final half hour, so no row reads "just now". */
 const LATEST_TOUCH_MS = 30 * 60 * 1000;
 const PROJECT_LEAD_TIME_DAYS = 4;
-/** Open work was last touched somewhere in the last four days. */
 const RECENT_TOUCH_WINDOW_HOURS = 96;
-/** Statuses where work is still moving; anything else stopped when it landed. */
 const OPEN_STATUSES: ReadonlySet<ArtifactStatus> = new Set([
   DocumentStatus.Draft,
   DocumentStatus.InReview,
@@ -95,17 +82,14 @@ const PRIORITY_ORDER: readonly Priority[] = [
   Priority.High,
   Priority.Urgent,
 ];
-/** Issue priorities wander around their topic's: same, lower, same, higher. */
 const ISSUE_PRIORITY_STEPS: readonly number[] = [0, -1, 0, 1];
 
 type StageShape = {
-  /** Days before now the topic's PRD was written, before the per-topic stagger. */
   readonly startDaysAgo: number;
   readonly staggerDays: number;
   readonly prd: readonly ArtifactStatus[];
   readonly plan: readonly ArtifactStatus[];
   readonly doc: readonly ArtifactStatus[];
-  /** Issue statuses by position; the last entry repeats. */
   readonly issues: readonly (readonly ArtifactStatus[])[];
 };
 
@@ -190,10 +174,6 @@ const STAGE_SHAPES: Readonly<Record<TopicStage, StageShape>> = {
   },
 };
 
-/**
- * A building topic every so often has one issue stuck on a dependency, so the
- * board shows a blocked card the way a real sprint does.
- */
 const BLOCKED_EVERY_NTH_BUILDING_TOPIC = 3;
 
 export function planBaseSeedContent(
@@ -256,7 +236,6 @@ type TopicInput = {
   readonly project: CatalogProject;
   readonly projectIndex: number;
   readonly topic: CatalogTopic;
-  /** The topic's position among topics of the same stage. */
   readonly ordinal: number;
   readonly people: RosterCursor;
   readonly now: Date;
@@ -366,11 +345,6 @@ function issueHistory(input: TopicInput, position: number): ArtifactStatus[] {
   return history;
 }
 
-/**
- * Engineers take most issues. Projects a designer leads give the designer
- * every other one, and the signed-in person's own topics give them the early
- * ones, which in a building topic are done, in progress and in review.
- */
 function issueAssignee(input: TopicInput, position: number): string {
   const { project, topic, people } = input;
   if (topic.adminOwned && position < 3) {
@@ -382,11 +356,6 @@ function issueAssignee(input: TopicInput, position: number): string {
   return people.next(SeedRole.Engineer);
 }
 
-/**
- * The PM files feature issues and the plan's engineer files the rest; an issue
- * handed to the signed-in person is always filed by someone else, so it reads
- * as assigned to them rather than self-assigned.
- */
 function issueCreator(
   assigneeId: string,
   position: number,
@@ -412,17 +381,10 @@ function clampToPast(time: number, now: Date): Date {
   return new Date(Math.min(time, now.getTime() - LATEST_TOUCH_MS));
 }
 
-/**
- * A topic's documents are created in order after its PRD (`offsetDays`), and
- * each status change after the first takes a day or two. A document still in
- * an open status was last touched some time in the last few days; one in a
- * settled status stopped when that status landed.
- */
 class TopicClock {
   private touches = 0;
   private readonly start: number;
   private readonly now: Date;
-  /** Varies the recent touches between topics, so projects do not all tie. */
   private readonly spread: number;
 
   constructor(start: number, now: Date) {
@@ -457,7 +419,6 @@ class TopicClock {
   }
 }
 
-/** Hands out people by role in rotation, falling back to the signed-in person. */
 class RosterCursor {
   readonly admin: string;
   private readonly pools: Readonly<Record<SeedRole, readonly string[]>>;
@@ -481,7 +442,6 @@ class RosterCursor {
     return pool[cursor % pool.length] ?? this.admin;
   }
 
-  /** Leads rotate on their own, so the work rotation does not skew them. */
   lead(role: SeedRole): string {
     const pool = this.pools[role];
     const cursor = this.leadCursors.get(role) ?? 0;

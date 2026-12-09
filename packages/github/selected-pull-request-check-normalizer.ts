@@ -7,7 +7,6 @@ import {
 } from "@repo/api/src/types/selected-pull-request-checks-evidence";
 import { z } from "zod";
 
-/** Normalize one provider rollup context without inventing unknown outcomes. */
 export function normalizeSelectedPullRequestCheckContext(
   input: unknown,
   position: number
@@ -25,7 +24,6 @@ export function normalizeSelectedPullRequestCheckContext(
   return invalid(SelectedPullRequestChecksPartialReason.MalformedContext);
 }
 
-/** Select one latest attempt per logical source and report ambiguous history. */
 export function selectLatestSelectedPullRequestChecks(
   attempts: readonly SelectedPullRequestCheckAttempt[]
 ): SelectedPullRequestCheckSelection {
@@ -257,7 +255,6 @@ function invalid(
   return { ok: false, reason };
 }
 
-/** Normalized provider attempt plus ordering and source-identity provenance. */
 export type SelectedPullRequestCheckAttempt = {
   check: SelectedPullRequestCheck;
   observedAt: string | null;
@@ -266,12 +263,10 @@ export type SelectedPullRequestCheckAttempt = {
   sourceIdentityIsAmbiguous: boolean;
 };
 
-/** Boundary-validation outcome for one provider rollup context. */
 export type SelectedPullRequestCheckContextResult =
   | { ok: true; attempt: SelectedPullRequestCheckAttempt }
   | { ok: false; reason: SelectedPullRequestChecksPartialReason };
 
-/** Latest-per-source rows plus whether source selection was ambiguous. */
 export type SelectedPullRequestCheckSelection = {
   checks: SelectedPullRequestCheck[];
   hasAmbiguousSource: boolean;

@@ -17,7 +17,6 @@ import type { DbHostPrisma } from "./prisma-client.js";
 
 type ActiveWriteLinkSql = (linkAlias: string, artifactAlias: string) => string;
 
-/** Sum one compacted token column as TEXT before the lenient read boundary. */
 function branchSumTokenTextSql(
   tokenColumn: string,
   baselineColumn: string
@@ -36,12 +35,6 @@ type BranchSessionTokenRawRow = {
   even_split_cost_usd: number | null;
 };
 
-/**
- * Lifecycle boundary evidence for one branch detail. The branch session set is
- * first narrowed by the existing active-write predicate; read-only links never
- * create branch membership, but same-branch read-only PR/branch evidence from
- * those member sessions can still produce an `unknown` lifecycle segment.
- */
 export function readBranchLifecycleEventRowsForBranch(
   prisma: DbHostPrisma,
   key: BranchKeyRow,
@@ -117,11 +110,6 @@ export function readBranchLifecycleEventRowsForBranch(
     .then(mapBranchLifecycleEventRows);
 }
 
-/**
- * Per-session full token totals and branch-attributed cost for one branch
- * detail. The denominator is the session's global active-write branch count,
- * matching `readBranchTokenAggregateRowsForBranch` exactly.
- */
 export function readBranchSessionTokenRowsForBranch(
   prisma: DbHostPrisma,
   key: BranchKeyRow,
@@ -324,19 +312,6 @@ function toArtifactRefRelation(
   return null;
 }
 
-/**
- * Read a stored token counter for a Branches DISPLAY read, degrading gracefully
- * on a bad value instead of throwing.
- *
- * These mappers serve the read-only Branches usage/analytics views. A single
- * out-of-range counter — e.g. a version-skewed peer/cloud row that widened a
- * count past `Number.MAX_SAFE_INTEGER` (FEA-4280) — must not throw
- * `InvalidTokenCountError` and take down the ENTIRE Branches usage view. So we
- * clamp the offending value to `0` and log the anomaly (desktop main process,
- * not a client bundle) so it stays observable, while the rest of the batch flows
- * through. WRITE/ingest paths keep the strict throwing readers so a bad counter
- * is never persisted.
- */
 function tokenCount(value: unknown, fieldName: string): number {
   return branchUsageTokenCount(value, fieldName);
 }

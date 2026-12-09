@@ -16,9 +16,9 @@ import {
   genericArtifactFilterKeys,
   genericArtifactStatusFacet,
   genericArtifactStatusKey,
+  genericArtifactStatusLabelRank,
   genericArtifactStatusMatchesAny,
   genericArtifactStatusRank,
-  genericArtifactStatusRawRank,
   genericArtifactStatusRoot,
 } from "./generic-artifact-status";
 
@@ -54,17 +54,9 @@ export function sortArtifacts(
   }
   return [...artifacts].sort((left, right) => {
     if (sortBy === "status") {
-      const rootComparison = compareNullableNumber(
-        genericArtifactStatusRank(left),
-        genericArtifactStatusRank(right),
-        sortDir
-      );
-      if (rootComparison !== 0) {
-        return rootComparison;
-      }
       return compareNullableNumber(
-        genericArtifactStatusRawRank(left),
-        genericArtifactStatusRawRank(right),
+        genericArtifactStatusLabelRank(left),
+        genericArtifactStatusLabelRank(right),
         sortDir
       );
     }
@@ -128,8 +120,6 @@ export function filterOptions(
       artifacts.some((artifact) => genericArtifactStatusRank(artifact) === null)
     );
   }
-  // The full ranked vocabulary, not just the values these rows happen to
-  // carry, so the option list neither reorders nor loses a value as rows load.
   if (columnId === "priority") {
     return [...PRIORITY_VALUES_HIGHEST_FIRST];
   }
@@ -213,8 +203,6 @@ function sortValue(artifact: ArtifactRow, columnId: string): string | number {
       return artifact.owner.name;
     case "collaborators":
       return artifact.collaborators.map((person) => person.name).join(" ");
-    // Rank, not the value spelling: `localeCompare` on the raw enum orders
-    // HIGH < LOW < MEDIUM < URGENT and files the most urgent rows last.
     case "priority":
       return priorityRank(artifact.priority);
     case "model":

@@ -31,14 +31,12 @@ describe("classifyBranchProvenance (FEA-3285)", () => {
     expect(classifyBranchProvenance("marisolashgrove/fea-3285")).toBe(
       BranchProvenance.Human
     );
-    // The word "agent" appears but not as the dedicated worktree prefix — human.
     expect(classifyBranchProvenance("feat/FEA-3537-agent-pipeline-graph")).toBe(
       BranchProvenance.Human
     );
     expect(
       classifyBranchProvenance("fix/agent-coaching-claude-spawn-timeout")
     ).toBe(BranchProvenance.Human);
-    // "dependabot" as a mid-name substring (not the `dependabot/` prefix) is human.
     expect(classifyBranchProvenance("chore/upgrade-dependabot-config")).toBe(
       BranchProvenance.Human
     );

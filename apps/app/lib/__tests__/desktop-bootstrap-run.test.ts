@@ -15,7 +15,11 @@ const ISSUED_AT = Date.UTC(2026, 9, 4, 12, 0, 0);
 const PUBLIC_KEY_PEM =
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAabc123+/def==\n-----END PUBLIC KEY-----";
 
-function runCookie(consumed = false, bootstrapSupported = true): string {
+function runCookie(
+  consumed = false,
+  bootstrapSupported = true,
+  userId?: string
+): string {
   const query = new URLSearchParams({
     code_challenge: "challenge-abc",
     code_challenge_method: "S256",
@@ -32,6 +36,7 @@ function runCookie(consumed = false, bootstrapSupported = true): string {
   }
   const cookie = encodeDesktopAuthorizeRunCookie({
     ...run,
+    ...(userId ? { userId } : {}),
     ...(consumed ? { consumed: true as const } : {}),
   });
   if (cookie === null) {
@@ -45,6 +50,7 @@ describe("desktopBootstrapBrowserRunFromCookie", () => {
     expect(
       desktopBootstrapBrowserRunFromCookie(runCookie(), ISSUED_AT)
     ).toEqual({
+      issuedAt: ISSUED_AT,
       bootstrapSupported: true,
       codeChallenge: "challenge-abc",
       codeChallengeMethod: "S256",
@@ -59,6 +65,15 @@ describe("desktopBootstrapBrowserRunFromCookie", () => {
     expect(
       desktopBootstrapBrowserRunFromCookie(runCookie(false, false), ISSUED_AT)
     ).toMatchObject({ bootstrapSupported: false });
+  });
+
+  it("preserves the run's user binding for account-creation attribution", () => {
+    expect(
+      desktopBootstrapBrowserRunFromCookie(
+        runCookie(false, true, "user-1"),
+        ISSUED_AT
+      )
+    ).toMatchObject({ issuedAt: ISSUED_AT, userId: "user-1" });
   });
 
   it("does not reopen a consumed run", () => {

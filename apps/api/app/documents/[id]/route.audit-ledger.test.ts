@@ -1,11 +1,3 @@
-/**
- * PUT /documents/[id] audit-ledger wiring for single-artifact mutations.
- *
- * The route and mutation-audit adapter are real. Mutation persistence, the
- * terminal audit dispatcher, and unrelated route collaborators are mocked so
- * these cases pin the action, object type, detail, failure boundary, and no-op
- * behavior that the production route sends.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { ArtifactPriorityMutationErrorCode } from "@repo/api/src/types/artifact-priority-mutation";
 import {
@@ -39,6 +31,12 @@ const mockMergeCustomFieldsIntoResponse = vi.hoisted(() => vi.fn());
 const mockResolveBlocks = vi.hoisted(() => vi.fn());
 const mockUpdateDocument = vi.hoisted(() => vi.fn());
 const mockWithDocumentStatusMutation = vi.hoisted(() => vi.fn());
+
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
 
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -115,11 +113,25 @@ vi.mock("@/app/audit/audit-emit-service", async (importOriginal) => ({
   dispatchAuditEvents: mockDispatchAuditEvents,
 }));
 
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: { enqueue: vi.fn(async () => undefined) },
+}));
+
+vi.mock(
+  "@/app/integrations/github/issue-sync/native-project-membership-service",
+  () => ({
+    githubNativeProjectMembershipService: {
+      enqueue: vi.fn(async () => undefined),
+    },
+  })
+);
+
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: vi.fn(),
 }));
 
 vi.mock("../../custom-fields/route-helpers", () => ({
+  customFieldWriteErrorResponse: vi.fn(() => null),
   customFieldsPreflightResponse: vi.fn(() => Promise.resolve(null)),
   mergeCustomFieldsIntoResponse: (...args: unknown[]) =>
     mockMergeCustomFieldsIntoResponse(...args),

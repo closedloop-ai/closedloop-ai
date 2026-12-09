@@ -74,7 +74,6 @@ const NONE: BranchFilters = {
   sessionPresence: [],
 };
 
-/** Narrows a menu group to a multi-select options facet by id. */
 function facetGroup(
   groups: FilterMenuGroup[],
   id: string
@@ -83,7 +82,6 @@ function facetGroup(
   return group && group.kind !== "range" ? group : undefined;
 }
 
-/** Narrows a menu group to the range facet by id. */
 function rangeGroup(
   groups: FilterMenuGroup[],
   id: string
@@ -157,11 +155,11 @@ describe("filterBranchRows — linked session presence (FEA-4003)", () => {
 
 describe("filterBranchRows — LOC change range (FEA-4003)", () => {
   const LOC_ROWS: BranchRow[] = [
-    row({ id: "small", additions: 3, deletions: 2 }), // 5
-    row({ id: "mid", additions: 40, deletions: 10 }), // 50
-    row({ id: "big", additions: 400, deletions: 100 }), // 500
-    row({ id: "unavailable", additions: null, deletions: null }), // null LOC
-    row({ id: "partial", additions: 10, deletions: null }), // 10 (one count)
+    row({ id: "small", additions: 3, deletions: 2 }),
+    row({ id: "mid", additions: 40, deletions: 10 }),
+    row({ id: "big", additions: 400, deletions: 100 }),
+    row({ id: "unavailable", additions: null, deletions: null }),
+    row({ id: "partial", additions: 10, deletions: null }),
   ];
 
   it("applies an inclusive lower bound", () => {
@@ -203,9 +201,6 @@ describe("clampBranchLocRange (FEA-4003)", () => {
   });
 
   it("floors a negative max at 0 (a max-only negative bound becomes max: 0)", () => {
-    // A `max: -5` is meaningless as an upper bound, but it is floored UP to 0
-    // (not dropped): the resulting `{max: 0}` keeps only branches with 0 LOC,
-    // consistent with the floor-not-drop rule the docstring documents.
     expect(clampBranchLocRange({ max: -5 })).toEqual({
       min: undefined,
       max: 0,
@@ -295,7 +290,6 @@ describe("branchFilterFacetGroups", () => {
   it("emits clamped LOC bounds via the LOC change range facet", () => {
     const onChange = vi.fn();
     const groups = branchFilterFacetGroups(ROWS, NONE, onChange);
-    // Inverted input is clamped before it reaches state.
     rangeGroup(groups, "loc")?.onChange({ min: 500, max: 100 });
     expect(onChange).toHaveBeenCalledWith({
       ...NONE,

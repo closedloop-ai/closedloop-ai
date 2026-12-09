@@ -1,11 +1,4 @@
 // @vitest-environment-options {"url":"https://app.closedloop.ai/acme/sessions"}
-/**
- * ISS-12559, marketing → app, against the REAL `ClientPostHogProvider` and the
- * posthog-js copy it initializes: the middleware's host-only seed cookie must
- * not shadow the session marketing wrote to the shared cookie. Sign-in and
- * sign-out then behave exactly as they did. Counterfactual: the sibling
- * `.app.counterfactual` suite.
- */
 import { Surface } from "@repo/api/src/types/surface-analytics";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironment } from "./environment";
@@ -60,10 +53,7 @@ describe("arriving on the app from marketing", () => {
     );
 
     expect(arrival.sessionId).toBe(SHARED_COOKIE_SESSION[1]);
-    // The identity posthog-js loads without the guard: the first cookie match.
     expect(arrival.distinctId).toBe(MIDDLEWARE_SEED_IDENTITY.distinct_id);
-    // The tab already holds a window id for this origin, so posthog-js's
-    // session callback never fires and no entry props are recorded here.
     expect(readLocalRecord().$client_session_props).toBeUndefined();
 
     const { default: posthog } = await import("posthog-js");

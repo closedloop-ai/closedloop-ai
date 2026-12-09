@@ -1,21 +1,3 @@
-/**
- * ISS-8370 M4/M6 (desktop) — Settings v2 mounted through the desktop root
- * selector and the workspace menu mounted in the sidebar header, driven through
- * the LAUNCHED app with the program key seeded on the harness assignment.
- *
- * Every E2E profile is signed out, so the menu walked here is the GUEST arm of
- * the desktop item set; the signed-in set (Settings · Diagnostics · Log out) is
- * pinned by `sidebar-workspace-experience.test.tsx`, which can fake an identity.
- * What only a booted Electron app can prove is the chain assignment file →
- * main → IPC → root resolver → shell, and that the flag OFF — re-seeded on the
- * same profile and reloaded — puts the legacy tabs back: the rollback
- * procedure is the flag flip, so that case is the rollback evidence.
- *
- * Prerequisites:
- *   - Build first: `pnpm -C apps/desktop build`
- *   - Run via: CODEX_HOME="$(mktemp -d)" pnpm -C apps/desktop test:e2e
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +14,8 @@ import {
 import {
   activeNavPanel,
   breadcrumbNav,
+  gotoHash,
+  gotoNavSettled,
   launchDesktopApp,
 } from "./helpers/desktop-app";
 
@@ -43,6 +27,8 @@ const SETTINGS_HASH = "#/settings";
 const DASHBOARD_HASH = "#/dashboard";
 const DASHBOARD_NAV_ID = "dashboard";
 const DASHBOARD_CRUMB = "Dashboard";
+const SESSIONS_NAV_ID = "sessions";
+const SESSIONS_HASH = "#/sessions";
 const HEADER_REGION = '[data-sidebar="header"]';
 const FOOTER_REGION = '[data-sidebar="footer"]';
 
@@ -70,8 +56,6 @@ test.describe("settings v2 modal (desktop)", () => {
         const { page } = launched;
         await expectLanding(page);
 
-        // Common placement (operator ruling 2026-09-03): the trigger sits in
-        // the sidebar HEADER, and the legacy footer account menu is gone.
         const trigger = menuTrigger(page, HEADER_REGION);
         await expect(trigger).toBeVisible({ timeout: STEP_BUDGET_MS });
         await expect(menuTrigger(page, FOOTER_REGION)).toHaveCount(0);
@@ -79,9 +63,6 @@ test.describe("settings v2 modal (desktop)", () => {
         await trigger.click();
         const menu = page.getByRole("menu");
         await expect(menu).toBeVisible();
-        // The DESKTOP guest set: the account door, Settings and Diagnostics
-        // present; Members, the org-switching pair and the download entry
-        // absent — not disabled.
         for (const entry of [
           WorkspaceMenuEntryId.CreateAccount,
           WorkspaceMenuEntryId.Settings,
@@ -118,11 +99,6 @@ test.describe("settings v2 modal (desktop)", () => {
           })
           .toBe(SETTINGS_HASH);
         await expect(shell(page)).toBeVisible({ timeout: STEP_BUDGET_MS });
-        // D8: a plain visit lands on the first panel this host offers. The
-        // harness is signed out, so the capability read behind the panel fails
-        // and the shell reports exactly that (the CapabilityError state, never
-        // a denial): the entry is listed non-navigable and the body names the
-        // panel it could not check, which is still the landing D8 chose.
         const connectedDevices =
           SETTINGS_PANEL_LABEL[SettingsPanelId.ConnectedDevices];
         await expect(
@@ -136,8 +112,6 @@ test.describe("settings v2 modal (desktop)", () => {
             name: new RegExp(connectedDevices),
           })
         ).toBeVisible({ timeout: STEP_BUDGET_MS });
-        // D6: the page underneath is still the committed nav view — mounted,
-        // never a Settings page in the keep-alive map.
         await expect(activeNavPanel(page, DASHBOARD_NAV_ID)).toBeAttached();
         await expect(page.locator('[data-nav-panel="settings"]')).toHaveCount(
           0
@@ -152,6 +126,56 @@ test.describe("settings v2 modal (desktop)", () => {
           .toBe(DASHBOARD_HASH);
         await expect(shell(page)).toHaveCount(0);
         await expect(activeNavPanel(page, DASHBOARD_NAV_ID)).toBeVisible();
+        expect(launched.pageErrors).toEqual([]);
+      } finally {
+        await launched.cleanup();
+      }
+    } finally {
+      fs.rmSync(userDataDir, { force: true, recursive: true });
+    }
+  });
+
+  test("ISS-13146: the page under Settings leaves the accessibility tree while the modal is open and returns after Escape", async () => {
+    test.setTimeout(SPEC_TIMEOUT_MS);
+
+    const userDataDir = await seedOnboardedProfile("desktop-settings-v2-a11y-");
+    try {
+      const launched = await launchDesktopApp({
+        keepUserDataDir: true,
+        userDataDir,
+      });
+      try {
+        const { page } = launched;
+        await expectLanding(page);
+
+        const sessions = await gotoNavSettled(
+          page,
+          SESSIONS_NAV_ID,
+          STEP_BUDGET_MS
+        );
+        const backgroundStatus = sessions.getByRole("status");
+        await expect(backgroundStatus).not.toHaveCount(0, {
+          timeout: STEP_BUDGET_MS,
+        });
+
+        await gotoHash(page, "/settings");
+        await expect(shell(page)).toBeVisible({ timeout: STEP_BUDGET_MS });
+        await expect(sessions).toBeAttached();
+        await expect(backgroundStatus).toHaveCount(0, {
+          timeout: STEP_BUDGET_MS,
+        });
+
+        await page.keyboard.press("Escape");
+
+        await expect
+          .poll(() => page.evaluate(() => window.location.hash), {
+            timeout: STEP_BUDGET_MS,
+          })
+          .toBe(SESSIONS_HASH);
+        await expect(shell(page)).toHaveCount(0);
+        await expect(backgroundStatus).not.toHaveCount(0, {
+          timeout: STEP_BUDGET_MS,
+        });
         expect(launched.pageErrors).toEqual([]);
       } finally {
         await launched.cleanup();
@@ -181,7 +205,6 @@ async function seedOnboardedProfile(prefix: string): Promise<string> {
   }
 }
 
-/** Desktop lands on Dashboard (`DEFAULT_NAV_ID`), whatever the experience. */
 async function expectLanding(page: Page): Promise<void> {
   await expect
     .poll(() => page.evaluate(() => window.location.hash), {

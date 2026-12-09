@@ -1,14 +1,3 @@
-/**
- * ISS-9483 (PRD-721 R10-S08) — the recorded p95 latency per Sessions list
- * query, and the p95 helper both benches report it with. Read by
- * `apps/api/app/agent-sessions/service/session-list-query.bench.ts` and
- * `apps/desktop/test/session-list-query.bench.ts`.
- *
- * Reporting only: a bench prints its current p95 beside the recorded one and
- * asserts nothing (Perrin Upcott, 2026-10-12, ISS-9483 "Baseline as budget":
- * "reported, not a CI gate").
- */
-
 export const SessionListBenchHost = {
   Cloud: "cloud",
   Desktop: "desktop",
@@ -16,85 +5,11 @@ export const SessionListBenchHost = {
 export type SessionListBenchHost =
   (typeof SessionListBenchHost)[keyof typeof SessionListBenchHost];
 
-/** Recorded p95 in ms, keyed host, then store size, then parity query name. */
 export type SessionListBenchBaseline = Record<
   SessionListBenchHost,
   Record<string, Record<string, number>>
 >;
 
-/**
- * Each value is the MEDIAN nearest-rank p95 of one query's latency samples
- * across several full bench runs, not a single run: review found single-run
- * outliers where a smaller store read slower than a 3.4x-bigger one on the
- * same query (e.g. desktop `status` at 45.999ms/2,296 rows vs 13.432ms/7,872
- * rows in the first measurement), so this re-measures with the median.
- *
- * Machine (one laptop, both hosts), 2026-10-13: Apple M1 Max, 10 cores,
- * 32 GiB RAM, macOS 26.6.2 (25G83), Node v24.18.1. Cloud store: Postgres
- * 16.15 (`postgres:16`, local Docker, a disposable scratch database). Desktop
- * store: SQLite 3.53.1 (Node's built-in `node:sqlite`, no separate image).
- *
- * Cloud (`findSessions`), N=5 full runs (vitest bench, retainSamples), UTC,
- * each a window (load average 1/5/15-min at start -> at end):
- *   run1 02:05-02:08   6.82/6.19/6.30   -> 8.86/7.42/6.74
- *   run2 02:09-02:13   8.86/7.42/6.74   -> 16.15/11.13/8.46
- *   run3 02:13-02:17  19.88/12.11/8.84  -> 15.12/15.02/11.05
- *   run4 02:18-02:23  15.80/16.15/12.05 -> 8.54/12.86/11.67
- *   run5 02:24-02:28  10.58/12.50/11.69 -> 10.12/11.63/11.51
- * (run1's start reading is the closest capture before launch, ~3 min stale;
- * every other reading above was taken at that exact moment. This machine ran
- * other concurrent work throughout — load is from a shared box, not an idle
- * one, by design; see the N rationale below.)
- *
- * Desktop (`getSharedAgentSessions`) was measured TWICE, N=3 full runs each
- * time, UTC. First measurement (pre-#8768, reported below only to show the
- * before/after):
- *   run1 02:13-03:10  19.40/12.38/9.00  -> 9.29/10.07/10.14
- *   run2 03:10-04:05  10.16/10.23/10.20 -> 6.45/7.08/8.27
- *   run3 04:05-04:56   6.34/7.03/8.23   -> 6.72/6.54/6.91
- * Second measurement, on this branch merged onto main at ISS-12439 (#8768,
- * main `24a07a4639`, merge commit `18ef3ef398`), which rewrote the desktop
- * list-facet/sort queries in SQL and added a facet-index migration — the
- * recorded desktop values below are this measurement's medians:
- *   run1 05:08-05:35  13.77/12.45/10.08 -> 7.42/8.82/9.54
- *   run2 05:35-06:01   7.08/8.64/9.45   -> 7.41/8.80/9.39
- *   run3 06:01-06:27   7.20/8.71/9.35   -> 7.13/6.41/6.61
- * Cloud is untouched by that merge (#8768 is desktop-only) and keeps its
- * first-measurement numbers above.
- *
- * N differs by host because cost differs by two orders of magnitude (~4 min
- * a cloud run, ~26-57 min a desktop run): cloud ran long enough (5) to show
- * diminishing returns — the worst-case row's median moved <75% going from 3
- * to 5 runs, comfortably inside the ~200% ("about 3x") swing review named as
- * this baseline's noise floor, so a tighter N buys little; desktop kept the
- * ruling's minimum of 3 each time, since a literal median of 3 already
- * discards exactly one high and one low draw per query — the single-bad-run
- * failure mode review described. Desktop's own run-to-run spread is
- * comparable (median ~24%, worst ~79%, before taking the median), consistent
- * with the same "about 3x" noise floor.
- *
- * Both reviewer-named outliers resolved once medianed, and #8768 did not
- * move either beyond that same noise: desktop `status` (45.999/13.432ms
- * single-run -> 13.317/13.502ms first median -> 13.137/13.849ms second
- * median, a <2.6% move) and `last activity desc` (39.196/11.854ms ->
- * 12.364/12.329ms -> 12.216/12.432ms, a <1.2% move) read flat across store
- * sizes throughout. `cloud["owner, includeEmpty false"]` does NOT resolve —
- * it still orders backwards after N=5 (39.94ms at 2,296 rows vs 26.821ms at
- * 7,872 rows, down from a 39.962/19.336ms single-run gap); reported as
- * measured, not hand-tuned.
- *
- * #8768's facet indexes otherwise dropped nearly every non-indexed desktop
- * query's p95 by ~97-99.5% at both store sizes — e.g. `owner` 713.874ms ->
- * 12.762ms at 2,296 rows, `priority` 2270.156ms -> 12.492ms at 7,872 rows —
- * far past any run-to-run noise this baseline measured; that whole family
- * (`owner`, `harness`, `model`, `priority`, `cost asc`/`desc`, `updated
- * asc`/`desc`, `status and cost`) is why the desktop numbers below are a
- * full re-measurement, not a touch-up.
- *
- * Store sizes `DESKTOP_STORE_SESSIONS` (2,293 and 7,865 sessions, replicated
- * to 2,296 and 7,872 rows); pinned in session-list-bench-baseline.test.ts so
- * a moved constant invalidates this baseline instead of silently drifting.
- */
 export const SESSION_LIST_BENCH_BASELINE: SessionListBenchBaseline = {
   cloud: {
     p50: {
@@ -234,10 +149,6 @@ export const SESSION_LIST_BENCH_BASELINE: SessionListBenchBaseline = {
   },
 };
 
-/**
- * Nearest-rank p95 of ascending-sorted `samples` (tinybench's
- * `latency.samples` order); tinybench reports p50/p75/p99 but no p95.
- */
 export function p95Of(samples: readonly number[]): number {
   if (samples.length === 0) {
     throw new Error("p95Of needs at least one sample");
@@ -245,7 +156,6 @@ export function p95Of(samples: readonly number[]): number {
   return samples[Math.ceil(0.95 * samples.length) - 1];
 }
 
-/** The recorded p95 for one query, or `undefined` when none is recorded. */
 export function baselineP95Of(
   host: SessionListBenchHost,
   storePercentile: string,

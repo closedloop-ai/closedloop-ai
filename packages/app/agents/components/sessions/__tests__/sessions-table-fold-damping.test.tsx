@@ -9,22 +9,6 @@ import { createSessionTableRowFixture } from "../session-list-fixtures";
 
 vi.mock("@repo/design-system/components/ui/tooltip", () => tooltipMockModule);
 
-/**
- * ISS-4906: the Sessions grid's fold fit widens the leading track by the
- * container's leftover. That leftover is bounded by the width of the first
- * NON-fitting track and resets to ~0 the moment the next column starts to fit —
- * so re-fitting on every measured width steps every column after the lead
- * sideways at each threshold a continuous resize drag crosses.
- *
- * The lead's rendered minimum is the behavioural witness: it IS the fitted
- * width, and everything after it is offset by it. These assert it holds still
- * through a run of measurements and moves once, after they stop.
- *
- * Widths are chosen inside one fit band so a re-fit is guaranteed to change the
- * lead — if the damping regressed, the "unchanged" assertions would fail.
- */
-
-/** The leading `minmax(<n>px, …)` track of a rendered grid template. */
 const LEAD_TRACK_MIN_PX_PATTERN = /^minmax\((\d+(?:\.\d+)?)px/;
 const SETTLE_MS = 150;
 const NARROW_WIDTH_PX = 1108;
@@ -38,7 +22,6 @@ const ROW: SessionTableRow = createSessionTableRowFixture({
   status: "Active",
 });
 
-/** The rendered minimum width of the grid's leading track, in px. */
 function renderedLeadWidthPx(): number {
   const table = screen.getByRole("table");
   const template = (table.firstElementChild as HTMLElement).style
@@ -82,7 +65,6 @@ describe("SessionsTable fold-fit damping (ISS-4906)", () => {
     renderTable();
     const settledLead = renderedLeadWidthPx();
 
-    // A drag: each frame lands before the settle window elapses.
     for (const width of [1128, 1148, 1168, WIDER_WIDTH_PX]) {
       act(() => container?.setWidth(width));
       act(() => {
@@ -102,7 +84,6 @@ describe("SessionsTable fold-fit damping (ISS-4906)", () => {
       vi.advanceTimersByTime(SETTLE_MS);
     });
 
-    // The ISS-4889 guarantee is stated AT REST — the fit is deferred, not dropped.
     expect(renderedLeadWidthPx()).not.toBe(settledLead);
   });
 });

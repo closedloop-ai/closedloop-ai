@@ -1,12 +1,19 @@
 import { Result } from "@repo/api/src/types/result";
-import { SeedVersionMode } from "@repo/realtime-contract/doc-sync-internal";
-import { publishVersionToLiveDocument } from "@/app/doc-sync/internal/seed-state";
+import {
+  SeedVersionMode,
+  type SeedVersionResponse,
+} from "@repo/realtime-contract/doc-sync-internal";
+import { InternalCallFailure } from "@repo/realtime-server/internal-call";
+import type { DocSyncCallResult } from "@/app/doc-sync/internal/internal-client";
+import {
+  type LiveDocumentPublish,
+  publishVersionToLiveDocument,
+} from "@/app/doc-sync/internal/seed-state";
 import { documentService } from "@/app/documents/document-service";
 import { documentVersionService } from "@/app/documents/document-version-service";
 
 export type LiveDraftReset = { applied: boolean; stale: boolean };
 
-/** A confirmed reset and the version the draft was reset to (ISS-12552). */
 export type LiveDraftResetResult = { reset: LiveDraftReset; version: number };
 
 export const LiveDraftResetError = {
@@ -18,11 +25,6 @@ export type LiveDraftResetError =
   (typeof LiveDraftResetError)[keyof typeof LiveDraftResetError];
 
 export const liveDraftService = {
-  /**
-   * PLN-2190 T-3.2: resets the document's live doc-sync draft to its latest
-   * version (Restore Version on the latest version). Creates no version and
-   * sends no signal: the change reaches open editors as a Yjs sync.
-   */
   async resetToLatest(
     documentId: string,
     organizationId: string
@@ -38,9 +40,8 @@ export const liveDraftService = {
     if (!latest) {
       return Result.err(LiveDraftResetError.VersionNotFound);
     }
-    const seeded = await publishVersionToLiveDocument({
+    const seeded = await seedWithTransientRetry({
       document,
-      // As the editor reads a version with no content (`version.content ?? ""`).
       content: latest.content ?? "",
       version: latest.version,
       mode: SeedVersionMode.Reset,
@@ -54,3 +55,37 @@ export const liveDraftService = {
     });
   },
 };
+
+async function seedWithTransientRetry(
+  publish: LiveDocumentPublish
+): Promise<DocSyncCallResult<SeedVersionResponse>> {
+  let result = await publishVersionToLiveDocument(publish);
+  for (
+    let attempt = 1;
+    attempt < LIVE_DRAFT_RESET_SEED_ATTEMPTS && isTransient(result);
+    attempt++
+  ) {
+    result = await publishVersionToLiveDocument(publish);
+  }
+  return result;
+}
+
+const LIVE_DRAFT_RESET_SEED_ATTEMPTS = 2;
+
+const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_SERVER_ERROR = 500;
+
+function isTransient<T>(result: DocSyncCallResult<T>): boolean {
+  if (result.ok) {
+    return false;
+  }
+  if (result.failure === InternalCallFailure.Unreachable) {
+    return true;
+  }
+  return (
+    result.failure === InternalCallFailure.Rejected &&
+    result.status !== undefined &&
+    (result.status === HTTP_TOO_MANY_REQUESTS ||
+      result.status >= HTTP_SERVER_ERROR)
+  );
+}

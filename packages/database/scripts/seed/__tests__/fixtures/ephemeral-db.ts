@@ -194,9 +194,6 @@ async function deleteEphemeralRows(
     // Leaf tables first (no children), scoped to the ephemeral org.
     // ------------------------------------------------------------------
 
-    await tx.loopEvent.deleteMany({
-      where: { loop: { organizationId } },
-    });
     await tx.artifactRating.deleteMany({ where: { organizationId } });
     await tx.fileAttachment.deleteMany({
       where: { artifact: { organizationId } },
@@ -222,17 +219,11 @@ async function deleteEphemeralRows(
     });
     await tx.customField.deleteMany({ where: { organizationId } });
 
-    await tx.judgeHumanScore.deleteMany({ where: { organizationId } });
-    await tx.judgeScore.deleteMany({
-      where: { evaluation: { organizationId } },
-    });
-    await tx.artifactEvaluation.deleteMany({ where: { organizationId } });
     await tx.artifactLink.deleteMany({ where: { organizationId } });
 
-    await tx.loopEvent.deleteMany({
-      where: { loop: { organizationId } },
-    });
-    await tx.loop.deleteMany({ where: { organizationId } });
+    // `loops` is `@@ignore` (ISS-12450) and RESTRICTs the org and user deletes
+    // below; a test that inserts one with raw SQL may fail before removing it.
+    await tx.$executeRaw`DELETE FROM "loops" WHERE "organization_id" = ${organizationId}::uuid`;
     await tx.slugCounter.deleteMany({ where: { organizationId } });
 
     // GitHubPRReview: no org column, no Prisma

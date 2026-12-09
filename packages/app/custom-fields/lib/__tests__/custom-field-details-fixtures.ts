@@ -9,8 +9,6 @@ import {
 } from "@repo/api/src/types/custom-field";
 import type { BasicUser } from "@repo/api/src/types/user";
 
-/** ISS-12302 fixtures shared by the Details custom-field suites. */
-
 export const ENTITY_ID = "55555555-5555-4555-8555-555555555551";
 
 export function makeField(
@@ -91,7 +89,6 @@ export function makeUser(id: string, firstName: string): BasicUser {
   };
 }
 
-/** A promise the test settles by hand, to hold a write or a read in flight. */
 export function deferred<T = unknown>() {
   let resolve: (value: T) => void = () => undefined;
   let reject: (error: Error) => void = () => undefined;

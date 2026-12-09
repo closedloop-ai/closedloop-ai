@@ -17,13 +17,7 @@ import { listQueryRefusalMetadata } from "@/app/agent-sessions/list-query-param"
 import { agentSessionsService } from "@/app/agent-sessions/service";
 import { agentSessionListQuerySchema } from "@/app/agent-sessions/validators";
 import { parseQueryParams } from "@/lib/route-utils";
-
-/**
- * The CLOUD half of the Sessions list parity harness (ISS-9584, ISS-9483):
- * seeding a scenario's rows into a committed organization, writing to them,
- * and reading the list the way `GET /agent-sessions` does. The runners are
- * `app/agent-sessions/service/session-list-parity*.integration.test.ts`.
- */
+import { allowAppStampedUpdatedAt } from "./session-detail-updated-at.test-helpers";
 
 type OrganizationTracker = ReturnType<
   typeof createCommittedTestOrganizationTracker
@@ -32,11 +26,9 @@ type OrganizationTracker = ReturnType<
 export type ParityCloudHost = {
   organizationId: string;
   ownerIds: Record<SessionListParityOwner, string>;
-  /** Fixture key → the `artifactId` this host minted for it. */
   artifactIds: Map<string, string>;
 };
 
-/** Query params as a client sends them: an array is a repeated param. */
 export type ParityQueryParams = Readonly<
   Record<string, string | number | readonly string[]>
 >;
@@ -60,8 +52,6 @@ export async function seedParityHost(
     ownerIds[owner] = user.id;
   }
   const artifactIds = new Map<string, string>();
-  // Sequential on purpose: the identity-tie row relies on each artifact id
-  // being minted after the one before it.
   for (const row of rows) {
     artifactIds.set(
       row.key,
@@ -71,7 +61,6 @@ export async function seedParityHost(
   return { organizationId, ownerIds, artifactIds };
 }
 
-/** A copy of `template` in ANOTHER organization; returns its owner's id. */
 export async function seedParityDecoy(
   organizations: OrganizationTracker,
   template: SessionListParityRow,
@@ -83,13 +72,6 @@ export async function seedParityDecoy(
   return user.id;
 }
 
-/**
- * Read the list as `GET /agent-sessions` does: the params travel as a query
- * string (an array as a repeated param, the way the HTTP data source's
- * `buildSearchParams` sends one), the route's `parseQueryParams` runs the
- * schema — and with it the ISS-9477 `listQuery` lowering — and `findSessions`
- * reads the page.
- */
 export async function readParityParams(
   organizationId: string,
   params: ParityQueryParams
@@ -101,7 +83,6 @@ export async function readParityParams(
   };
 }
 
-/** The refusal code the route answers `params` with; `null` when it serves them. */
 export async function readParityRefusal(
   params: ParityQueryParams
 ): Promise<string | null> {
@@ -113,11 +94,6 @@ export async function readParityRefusal(
   return body.success ? body.data.code : null;
 }
 
-/**
- * Apply one parity write to the row the fixture key names. The lifecycle
- * status is the session ARTIFACT's column on the cloud; the activity and end
- * instants are `SessionDetail`'s.
- */
 export async function applyParityWrite(
   host: ParityCloudHost,
   write: SessionListParityWrite
@@ -171,13 +147,6 @@ function parseListParams(params: ParityQueryParams) {
   );
 }
 
-/**
- * One session artifact and `SessionDetail`, then the columns
- * `createTestSessionDetail` does not take. `externalSessionId` is set to the
- * fixture key: the id the desktop serves the same session under. Both
- * `updated_at` columns are written LAST, because the `updated` sort reads the
- * later of the two and every earlier write re-stamps them.
- */
 async function seedParityRow(
   organizationId: string,
   userId: string,
@@ -197,8 +166,9 @@ async function seedParityRow(
     },
   });
   const updatedAt = new Date(row.updatedAt);
-  await withDb((db) =>
-    db.sessionDetail.update({
+  await withDb.tx(async (tx) => {
+    await allowAppStampedUpdatedAt(tx);
+    await tx.sessionDetail.update({
       where: { artifactId },
       data: {
         externalSessionId: row.key,
@@ -217,19 +187,16 @@ async function seedParityRow(
         updatedAt,
       },
       select: { artifactId: true },
-    })
-  );
-  await withDb((db) =>
-    db.artifact.update({
+    });
+    await tx.artifact.update({
       where: { id: artifactId },
       data: { priority: row.priority, updatedAt },
       select: { id: true },
-    })
-  );
+    });
+  });
   return artifactId;
 }
 
-/** The whole list response {@link readParityParams} reads its keys from. */
 export async function readParityResponse(
   organizationId: string,
   params: ParityQueryParams

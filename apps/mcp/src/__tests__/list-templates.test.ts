@@ -1,6 +1,7 @@
 import { DocumentType } from "@repo/api/src/types/document.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api-client.js";
+import { McpApiError } from "../api-error.js";
 import { registerListTemplates } from "../tools/list-templates.js";
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from "../tools/tool-utils.js";
 import {
@@ -43,8 +44,6 @@ describe("list-templates tool registration", () => {
     expect(registeredName).toBe("list-templates");
   });
 
-  // Templates carry no user-facing slug, so a caller must be told to hold the
-  // UUID rather than go looking for a TPL-* form that does not exist.
   it("says templates are internal and referenced by UUID", () => {
     expect(registeredConfig.description).toContain("UUID");
     expect(registeredConfig.description).toContain("no user-facing slug");
@@ -76,16 +75,11 @@ describe("list-templates tool registration", () => {
   });
 
   it("rejects a fractional offset", () => {
-    // A fractional offset would slice the array at a non-integer index and
-    // report fractional pagination metadata back to the caller.
     expect(firstIssue(registeredConfig.inputSchema.offset, 0.5)?.code).toBe(
       "invalid_type"
     );
   });
 
-  // Asserted against the whole registered object, not the handler: the handler
-  // never applies inputSchema, so a default-paging test alone stays green with
-  // `.optional()` deleted while every real no-argument call fails validation.
   it("accepts a call that supplies neither limit nor offset", () => {
     expect(registeredSchema.safeParse({}).success).toBe(true);
   });
@@ -97,9 +91,6 @@ describe("list-templates MCP tool", () => {
   });
 
   it("reads GET /templates with no query params even when paging is requested", async () => {
-    // The endpoint takes no paging params; buildPaginatedPayload slices
-    // client-side. Asserting a request shape here would pin one that the
-    // production call never sends.
     apiClient.get.mockResolvedValue([templateRow()]);
 
     await handler({ limit: 5, offset: 2 });
@@ -109,8 +100,6 @@ describe("list-templates MCP tool", () => {
   });
 
   it("shapes each template down to the fields a caller picks one by", async () => {
-    // Fed fields the tool omits on purpose: against a bare row this assertion
-    // stays green with the shaper replaced by a raw passthrough.
     apiClient.get.mockResolvedValue([
       templateRow({
         latestVersionContent: "# Not for the list payload",
@@ -133,8 +122,6 @@ describe("list-templates MCP tool", () => {
   });
 
   it("returns null for a field the API omitted rather than inventing one", async () => {
-    // templateForType is what a caller filters on; a fabricated value would
-    // point them at a template that does not apply to their document type.
     apiClient.get.mockResolvedValue([
       templateRow({ templateForType: undefined, title: null, type: 42 }),
     ]);
@@ -230,5 +217,16 @@ describe("list-templates MCP tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("boom");
+  });
+
+  it("passes an API 404 through as an error result, not an empty list", async () => {
+    apiClient.get.mockRejectedValue(
+      new McpApiError("Template not found", { status: 404 })
+    );
+
+    const result = await handler({});
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("Template not found");
   });
 });

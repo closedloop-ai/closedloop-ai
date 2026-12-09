@@ -1,41 +1,3 @@
-/**
- * ISS-10401: a Sessions or Branches listing read posted while a session imports
- * must be served BETWEEN the import's record groups, not after the whole
- * session.
- *
- * Every `desktop:db:*` read executes on the db-host's single store thread, and
- * a read reaches it as an `Execute` message on the inner port, which that thread
- * picks up only when its loop reaches the poll phase. `@libsql/client` is
- * synchronous, so an `importSession` whose twelve record groups chain on
- * microtask continuations alone never gives the loop that turn: the read waited
- * out the entire session. `importSessionIsolated` now awaits `yieldDbHostLoop`
- * before each group's write is queued (FEA-2264's `setImmediate` boundary), so
- * the read is delivered at the next gap.
- *
- * The store thread is modelled with an in-process `MessageChannel`: a message
- * posted on one port is delivered on the other in the poll phase and only when
- * the loop turns — the same delivery the worker's inner port has. The database
- * is the real `SqliteAgentDatabase` (`openTestDb`, which wraps the production
- * `openSqliteAgentDatabase` and checks foreign keys at close), and the AFTER
- * arms drive the production importer. The BEFORE arms build a second importer
- * over the same database with a microtask-only `yieldBetweenGroups`, which is
- * exactly the shape that hung: it is what makes the AFTER assertions capable of
- * failing, and it is the arm ISS-8571 re-measures when a reader thread retires
- * the yields.
- *
- * Interleaving is one-for-one: the import hands the loop back once per group,
- * and a read hands it back at each of its OWN macrotask boundaries. A
- * single-statement read (`readLocalBranchLinkRows`) has none, so it settles
- * within ONE group of being posted. `loadSyncedSessions` has several (the
- * attribution `cwdExists` stats, its own FEA-2264 yields), so one import group
- * runs at each; it still settles while the import is in flight rather than
- * behind it, and the arm posted at the gate proves the row it returns is the
- * mid-import one.
- *
- * Every assertion is a happens-before over the write queue's task phases
- * (`onWriteTaskPhase`, keyed by the import's session-id token); no wall-clock
- * value is measured or asserted.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -79,21 +41,9 @@ import {
 
 const HARNESS = "claude";
 const NOW = "2026-06-07T12:00:00.000Z";
-/**
- * `openTestDb`'s ledger-neutral default (ISS-7839), for the importers this
- * suite builds by hand over the same database. Nothing here asserts on
- * billing mode.
- */
 const detectTestBillingMode = (): BillingMode => "unknown";
-/** Enough rows to cross the chunked-INSERT boundary in every batched group. */
 const PER_CATEGORY = 300;
-/** Write tasks `importSessionIsolated` queues for one session. */
 const IMPORT_TASK_COUNT = 12;
-/**
- * One more than `SYNCED_SESSION_HYDRATE_CHUNK_SIZE` (200) so the hydration
- * plan takes its multi-batch path, which is where `loadSyncedSessions` reaches
- * a `yieldDbHostLoop` checkpoint at all.
- */
 const CANCELLABLE_READ_ID_COUNT = 201;
 
 type PhaseRecord = {
@@ -108,14 +58,7 @@ type TestHarness = {
   db: SqliteAgentDatabase;
   phases: PhaseRecord[];
   listeners: Set<PhaseListener>;
-  /**
-   * Import-failure log lines from the hand-built control importer. `openTestDb`'s
-   * ISS-5101 collector wraps only the log it hands `openSqliteAgentDatabase`,
-   * so a tolerated group failing in the control arm is invisible to it;
-   * `afterEach` runs the same assertion over these.
-   */
   controlImportFailures: string[];
-  /** Settled write tasks carrying `token` so far. */
   settledCount(token: string): number;
   lastPhase(token: string): WriteQueueTaskPhase | undefined;
 };
@@ -126,25 +69,15 @@ type ImportRun = {
   token: string;
 };
 
-/** What a read observed about the import(s) it was posted against. */
 type ReadObservation<T> = {
   value: T;
-  /** Import-token tasks settled when the read was posted / when it settled. */
   settledAtPost: number;
   settledAtSettle: number;
-  /** The import token's most recent phase when the read settled. */
   lastImportPhaseAtSettle: WriteQueueTaskPhase | undefined;
   importDoneAtSettle: boolean;
-  /** `isDone()` of each extra import handed to `observeRead`, at settle. */
   othersDoneAtSettle: boolean[];
 };
 
-/**
- * The store thread's inner port, in-process. `post(run)` sends one message;
- * the handler on the far port starts `run` when the loop delivers it. A
- * microtask-only op between the post and the next loop turn therefore holds
- * every posted read exactly as the real store thread does.
- */
 function createStoreThreadPort() {
   const { port1, port2 } = new MessageChannel();
   const pending = new Map<number, () => void>();
@@ -217,15 +150,10 @@ afterEach(async () => {
   }
 });
 
-/** The production importer, wired by `openSqliteAgentDatabase`. */
 function productionImporter(): Importer {
   return harness.db.importer;
 }
 
-/**
- * The same import over the same database with the FEA-2264 yield collapsed to
- * a microtask — the pre-ISS-10401 shape. ISS-8571 flips this arm.
- */
 function yieldlessImporter(): Importer {
   const { prisma } = harness.db;
   return createSqliteImporter(prisma, createSqliteTokenUsageStore(prisma), {
@@ -253,10 +181,6 @@ function startImport(
   return { settled, isDone: () => done, token: session.sessionId };
 }
 
-/**
- * Start `session`'s import from the port's message handler — a driver's next
- * import landing on the store thread behind one already running.
- */
 function startImportOnPort(
   importer: Importer,
   session: NormalizedSession
@@ -273,10 +197,6 @@ function startImportOnPort(
   };
 }
 
-/**
- * Post `run` to the store thread against `imported` and record, at settle, how
- * far that import (and any `others`) had progressed.
- */
 function observeRead<T>(
   imported: ImportRun,
   run: () => Promise<T>,
@@ -293,11 +213,6 @@ function observeRead<T>(
   }));
 }
 
-/**
- * Fire `post` from inside the observer callback of the import token's Nth
- * (1-based) `Dispatched` phase — i.e. while that group holds the writer — and
- * resolve with what the posted read observed.
- */
 function postAtDispatch<T>(
   token: string,
   ordinal: number,
@@ -340,7 +255,6 @@ async function countRows(table: string, sessionId: string): Promise<number> {
   return Number(rows[0]?.cnt ?? 0);
 }
 
-/** What a complete import of the fixture leaves behind. */
 const FULLY_IMPORTED = {
   events: PER_CATEGORY * LARGE_SESSION_EVENT_CATEGORIES,
   tokenEvents: PER_CATEGORY,
@@ -354,10 +268,6 @@ async function importEvidence(
   const importPhases = harness.phases.filter(
     (record) => record.token === session.sessionId
   );
-  // The FK-parent gate is the first of THIS import's tasks to settle. A read
-  // served in the pre-gate gap may enqueue its own token-less write (the
-  // frustration write-back), which settles first on the idle queue and is
-  // deliberately outside this filter.
   const firstSettled = importPhases.find(
     (record) => record.phase === WriteQueueTaskPhase.Settled
   );
@@ -387,19 +297,10 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
       expect(observation.importDoneAtSettle).toBe(false);
       expect(observation.settledAtSettle).toBeLessThan(IMPORT_TASK_COUNT);
     }
-    // One statement, no boundary of its own: served whole at a gap — the
-    // pre-gate one, or the one after the gate when the hydration read delivered
-    // ahead of it hands the loop back first — never mid-group, so at its settle
-    // the import's newest phase is a Settled or nothing yet.
     expect(links.settledAtSettle - links.settledAtPost).toBeLessThanOrEqual(1);
     expect([undefined, WriteQueueTaskPhase.Settled]).toContain(
       links.lastImportPhaseAtSettle
     );
-    // ISS-11388: served at a gap before the seal, so it never sees the sealed
-    // revision. Which gap is a race: the pre-gate one returns no row yet, a
-    // later one returns the one row at the sentinel. Both arms are pinned; the
-    // sentinel arm is also pinned deterministically by "a read served after the
-    // gate sees the row at the import-pending sentinel".
     expect([[], [DATA_REVISION_IMPORT_PENDING]]).toContainEqual(
       sessions.value.map((row) => row.dataRevision)
     );
@@ -409,7 +310,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
   it("serves a read posted mid-import at the next gap, before the following group is queued", async () => {
     const session = makeLargeNormalizedSession(PER_CATEGORY, "after-midway");
     const imported = startImport(productionImporter(), session);
-    // Posted while the events group (dispatch #2) holds the writer.
     const links = await postAtDispatch(session.sessionId, 2, () =>
       observeRead(imported, branchLinks)
     );
@@ -417,10 +317,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
 
     expect(links.importDoneAtSettle).toBe(false);
     expect(links.settledAtSettle - links.settledAtPost).toBe(1);
-    // The yield precedes the next group's enqueue: at the read's settle the
-    // import's newest phase is the previous group's Settled, never Queued or
-    // Dispatched. That is what keeps the ISS-6003 per-group clock, which
-    // starts on dispatch, from ever counting the gap.
     expect(links.lastImportPhaseAtSettle).toBe(WriteQueueTaskPhase.Settled);
     expect(await importEvidence(session)).toEqual(FULLY_IMPORTED);
   });
@@ -440,7 +336,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
       expect(observation.importDoneAtSettle).toBe(true);
       expect(observation.settledAtSettle).toBe(IMPORT_TASK_COUNT);
     }
-    // Served after the seal, so it sees the finished row.
     expect(sessions.value.map((row) => row.dataRevision)).toEqual([
       effectiveDataRevision(),
     ]);
@@ -481,11 +376,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
   });
 
   it("a read posted during one import's group waits for that group only, not for a sibling import's group too (ISS-10911)", async () => {
-    // Every in-flight import takes its between-group turn from one chain, so
-    // one import group runs per loop turn. With a bare yield per import, both
-    // imports' `setImmediate`s fired in the same check phase and B's group ran
-    // straight after A's, before the poll phase delivered the read: every
-    // macrotask boundary of a read cost N groups (ISS-10935's 197 s).
     const a = makeLargeNormalizedSession(PER_CATEGORY, "turns-a");
     const b = makeLargeNormalizedSession(PER_CATEGORY, "turns-b");
     const importer = productionImporter();
@@ -493,7 +383,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
     const importB = startImport(importer, b);
     let bSettledAtPost = 0;
     let bSettledAtSettle = 0;
-    // Posted while A's events group (dispatch #2) holds the writer.
     const links = await postAtDispatch(a.sessionId, 2, () => {
       bSettledAtPost = harness.settledCount(b.sessionId);
       return observeRead(importA, branchLinks, [importB]).then(
@@ -506,7 +395,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
     await Promise.all([importA.settled, importB.settled]);
 
     expect(links.othersDoneAtSettle).toEqual([false]);
-    // A's own in-flight group, and nothing of B's.
     expect(links.settledAtSettle - links.settledAtPost).toBe(1);
     expect(bSettledAtSettle - bSettledAtPost).toBe(0);
     expect(await importEvidence(a)).toEqual(FULLY_IMPORTED);
@@ -514,9 +402,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
   });
 
   it("serves a read queued behind the NEXT import's Execute before that import finishes", async () => {
-    // A is running; a driver's next import (B) lands on the port ahead of a
-    // renderer read (R). R must not wait out B — the pre-gate yield is what
-    // lets it through.
     const a = makeLargeNormalizedSession(PER_CATEGORY, "after-port-a");
     const b = makeLargeNormalizedSession(PER_CATEGORY, "after-port-b");
     const importer = productionImporter();
@@ -560,9 +445,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
       ),
     ];
     const imported = startImport(productionImporter(), session);
-    // Cancelled from inside the message handler, right after the read starts:
-    // the read runs to its first `yieldDbHostLoop` checkpoint and rejects on
-    // resume, while the import's own yields see no scope and keep going.
     const read = port.post(() => {
       const running = runStoreReadUnderCancellation(token, () =>
         loadSessions(ids)
@@ -581,12 +463,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
   });
 
   it("an import dispatched under a cancelled read token still completes: its yields exit the scope", async () => {
-    // No production path dispatches an import under a token today, but
-    // `db-host-client.ts` attaches the ambient token to whatever op is going
-    // out, by name, so the importer must not depend on that staying true. Every
-    // between-group yield sits outside its group's `try`; without
-    // `yieldImportGroupBoundary` exiting the scope, the first one throws
-    // `DesktopReadCancelledError` and the import unwinds to `failed`.
     const session = makeLargeNormalizedSession(
       PER_CATEGORY,
       "cancel-scoped-import"
@@ -605,10 +481,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
   });
 
   it("the atomic rebuild path takes no loop turn", async () => {
-    // `importSessionWithTx` runs INSIDE one caller transaction, the shape
-    // #7538 measured expiring the transaction budget when it yields. A probe
-    // posted while it runs must be delivered only after the transaction
-    // settles; routing the rebuild through `runGroup` would redden this.
     const session = makeLargeNormalizedSession(PER_CATEGORY, "rebuild-atomic");
     const { prisma } = harness.db;
     let rebuilt = false;
@@ -620,14 +492,11 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
             createSqliteTokenUsageStore(prisma),
             {
               detectBillingMode: detectTestBillingMode,
-              log: () => {
-                // The rebuild's own log lines are not this arm's subject.
-              },
+              log: () => {},
             },
             session,
             HARNESS,
             NOW,
-            createSessionAttributionResolverCache(),
             effectiveParsePolicy()
           )
         )
@@ -647,8 +516,6 @@ describe("queued reads interleave between import groups (ISS-10401)", () => {
   it("a read served after the gate sees the row at the import-pending sentinel, and the real revision after the seal", async () => {
     const session = makeLargeNormalizedSession(PER_CATEGORY, "pending-visible");
     const imported = startImport(productionImporter(), session);
-    // Posted from the gate's dispatch, so it is delivered at the pre-events gap
-    // — after the FK parent committed, before any child rows exist.
     const midway = await postAtDispatch(session.sessionId, 1, () =>
       observeRead(imported, () => loadSessions([session.sessionId]))
     );

@@ -207,12 +207,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-// These four stories predate the "one story, one concept" rule and bundle
-// three-plus real components each; `packages/design-system/AGENTS.md` marks
-// that non-retroactive, so they stay grouped. `!manifest` keeps them out of
-// the AI-readable catalog as multi-concept comparisons rather than atomic
-// component states.
-
 export const Overview: Story = {
   tags: ["!manifest"],
 };

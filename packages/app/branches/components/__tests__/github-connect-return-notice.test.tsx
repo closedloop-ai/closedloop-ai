@@ -6,8 +6,6 @@ import {
   GitHubConnectReturnVariant,
 } from "../github-connect-return-notice";
 
-// Raw Tailwind scales the tokenized banner must never emit — matching only one
-// utility would let its siblings (border-*/text-*) leak through undetected.
 const RAW_EMERALD_UTILITIES = [
   "bg-emerald-50",
   "border-emerald-200",
@@ -25,7 +23,6 @@ describe("GitHubConnectReturnNotice (FEA-4067)", () => {
     expect(alert).toHaveTextContent(
       "GitHub is connected. Branch data is refreshing."
     );
-    // Tokenized success treatment — semantic tokens, not raw emerald scales.
     expect(alert.className).toContain("bg-success/12");
     expect(alert.className).toContain("border-success/30");
     for (const utility of RAW_EMERALD_UTILITIES) {
@@ -40,7 +37,6 @@ describe("GitHubConnectReturnNotice (FEA-4067)", () => {
 
     const alert = screen.getByRole("status");
     expect(alert).toHaveAttribute("aria-live", "polite");
-    // The passive confirmation must not interrupt as an assertive alert.
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -49,12 +45,10 @@ describe("GitHubConnectReturnNotice (FEA-4067)", () => {
       <GitHubConnectReturnNotice status={GitHubConnectReturnStatus.Error} />
     );
 
-    // Error keeps Alert's default assertive role="alert".
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(
       "GitHub did not connect. Local branch data is still available."
     );
-    // Tokenized error treatment — semantic tokens, not raw red scales.
     expect(alert.className).toContain("bg-destructive/12");
     expect(alert.className).toContain("border-destructive/30");
     for (const utility of RAW_RED_UTILITIES) {
@@ -67,8 +61,6 @@ describe("GitHubConnectReturnNotice (FEA-4067)", () => {
       <GitHubConnectReturnNotice status={GitHubConnectReturnStatus.Error} />
     );
 
-    // AlertDescription lands the copy in the grid content column so a no-icon
-    // Alert (grid-cols-[0_1fr]) doesn't squeeze the text to one word per line.
     const description = screen
       .getByRole("alert")
       .querySelector('[data-slot="alert-description"]');
@@ -87,14 +79,11 @@ describe("GitHubConnectReturnNotice (FEA-4067)", () => {
     );
 
     const alert = screen.getByRole("status");
-    // Copy is identical across variants; only chrome differs.
     expect(alert).toHaveTextContent(
       "GitHub is connected. Branch data is refreshing."
     );
-    // Detail chrome drops the rounded card for a bottom-border banner.
     expect(alert.className).toContain("rounded-none");
     expect(alert.className).toContain("border-x-0");
-    // Still the tokenized success treatment.
     expect(alert.className).toContain("bg-success/12");
   });
 

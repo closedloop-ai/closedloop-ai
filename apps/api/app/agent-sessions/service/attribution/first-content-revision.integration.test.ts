@@ -23,7 +23,6 @@ import { createTestSessionDetail } from "@/__tests__/utils/db-helpers";
 import { createDocumentRecord } from "@/app/documents/document-service";
 import { persistSessionOperationEvidence } from "./persist-operation-evidence";
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({
@@ -47,14 +46,8 @@ vi.mock("@vercel/functions", async () =>
 import { POST as createVersion } from "@/app/documents/[id]/versions/route";
 
 const harness = createReceiptRouteHarness();
-/** Cold-start headroom; the ingest transaction sets its own budget. */
 const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 20_000 };
 
-/**
- * ISS-12552: a document whose previous version holds no content gets a
- * receipt with no before-digest on its first content save. That save moved
- * the content, so the session that made it revised the document.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 first content save classification",
   () => {
@@ -128,8 +121,6 @@ async function seedEmptyDocument(world: {
   if (!document) {
     throw new Error("Failed to seed the ISS-12552 document");
   }
-  // `CreateDocumentInput` requires content, so the nullable version column is
-  // cleared directly to give the first version no content.
   const { count } = await withDb((db) =>
     db.documentVersion.updateMany({
       where: { documentId: document.id, version: 1 },

@@ -20,12 +20,6 @@ import {
   createTestUser,
 } from "../utils/db-helpers";
 
-/**
- * ISS-12463 / PLN-2192 T-3.2b: a GitHub connection created for, or re-bound
- * to, a login seeds the branches that login's commits and PRs already resolve
- * (T-1.8), off the credential's response path, and a seed failure never fails
- * the credential resolution.
- */
 const waitUntilMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@vercel/functions", () => ({ waitUntil: waitUntilMock }));
@@ -165,7 +159,6 @@ describe.skipIf(!HAS_DATABASE)("ISS-12463 GitHub connect owner seed", () => {
   });
 });
 
-/** Settle every promise the registry handed to `waitUntil`. */
 async function drainWaitUntil(): Promise<void> {
   for (const [scheduled] of waitUntilMock.mock.calls) {
     await scheduled;

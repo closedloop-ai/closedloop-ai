@@ -2,7 +2,6 @@ import {
   BranchCostCompletenessReason,
   type BranchCostEvidenceContribution,
   branchCostEvidenceByteBudget,
-  branchCostEvidenceRowBudget,
   branchCostSubtotalsReconcile,
 } from "@repo/api/src/types/branch-usage";
 import { Prisma } from "@repo/database";
@@ -28,7 +27,6 @@ import type {
   SessionUsageDateWindow,
 } from "./branch-read-service/session-usage-window";
 
-/** Resolve one coherent, bounded cloud evidence population for Branch usage. */
 export async function resolveSessionEventEvidence(
   db: SessionUsageClient,
   organizationId: string,
@@ -160,7 +158,6 @@ async function collectSessionEventEvidence(
         organizationId,
         ids,
         dateWindow,
-        branchCostEvidenceRowBudget - evidenceRows.length,
         branchCostEvidenceByteBudget - retainedEvidenceBytes
       );
       evidenceRows.push(...sample.rows);
@@ -438,22 +435,6 @@ function aggregateEventSubtotal(
   return observed ? subtotalUsd : undefined;
 }
 
-/**
- * ISS-7813: `undefined` when NOTHING in the set carries a cost, mirroring
- * `aggregateEventSubtotal` above rather than reducing to a bare `0`.
- *
- * `numberFromDecimal` folds a null cost to 0, so a set of exclusively
- * never-priced sessions used to reduce to `0` — and `coverageIncompleteContribution`
- * accepts a finite non-negative subtotal, so that `0` was emitted as a
- * `fallbackSubtotalUsd` and read downstream as a MEASURED $0.00 for a branch
- * nothing priced. Returning `undefined` routes it to the same arm an absent
- * event subtotal already takes, which emits no fallback at all.
- *
- * A set with at least one priced session still sums, and an unpriced sibling
- * still contributes 0 to that sum — unchanged, and out of scope here: whether a
- * partially-priced branch may report a total is the pre-existing `hasPricedCost`
- * question, not this one.
- */
 function lifetimeSessionSubtotal(
   sessions: readonly LinkedSession[]
 ): number | undefined {
@@ -644,8 +625,6 @@ type EventAggregateSqlRow = {
 
 type EventAggregateInteger = bigint | number | { toString(): string } | null;
 
-/** Preserve small chunks for the bounded provenance sample query. */
 export const SESSION_USAGE_COST_EVIDENCE_SESSION_CHUNK_SIZE = 1000;
 
-/** Numeric-only aggregate chunks avoid extra round trips on metrics-card reads. */
 export const SESSION_USAGE_AGGREGATE_ONLY_SESSION_CHUNK_SIZE = 5000;

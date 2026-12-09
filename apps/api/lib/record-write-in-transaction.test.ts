@@ -7,10 +7,6 @@ const database = vi.hoisted(() => ({
   transactions: 0,
 }));
 
-/**
- * `withDb` as the real one behaves: inside `withDb.tx` it hands out the
- * ambient transaction, outside it a pooled client.
- */
 vi.mock("@repo/database", async () => {
   const { AsyncLocalStorage } = await import("node:async_hooks");
   const ambient = new AsyncLocalStorage<TransactionClient>();

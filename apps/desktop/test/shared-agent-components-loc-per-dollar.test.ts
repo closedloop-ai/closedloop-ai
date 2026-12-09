@@ -1,19 +1,3 @@
-/**
- * @file shared-agent-components-loc-per-dollar.test.ts
- * @description ISS-6409 (#6417 review): the desktop LOC/$ fold had no unit test.
- *
- * Its cloud twin (`apps/api/app/agent-components/loc-per-dollar.ts`) gained one
- * in the same change, leaving the desktop copy covered only by a Playwright
- * spec — the slowest lane in the repo, and one that cannot say WHICH of the
- * two surfaces drifted. The two folds render the same `LOC / $` label on two
- * surfaces, so a guard fix landing in one copy and not the other is exactly
- * the cross-surface disagreement ISS-6409 exists to close.
- *
- * These cases mirror the cloud suite deliberately: the same corpus, the same
- * five candidate answers, so a divergence shows up as one suite red and the
- * other green rather than as a rendering difference nobody traced.
- */
-
 import assert from "node:assert/strict";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { LOC_SOURCE_GIT } from "@repo/api/src/utils/session-loc";
@@ -29,8 +13,6 @@ function locCost(loc: number, cost: number): SharedAgentSessionLocCost {
   return {
     branch: null,
     cost,
-    // Always true on this surface — see SharedAgentSessionLocCost. The fixture
-    // mirrors production rather than exercising a state desktop cannot reach.
     costMeasured: true,
     loc,
     locSource: LOC_SOURCE_GIT,
@@ -65,8 +47,6 @@ test("desktop fold reads the union rate, matching the cloud twin", () => {
     locCostBySession
   );
 
-  // 1300 / 250. The wrong answers: 5.5 (alpha only), 6.571… (per-component
-  // sum), 6.75 (unweighted mean of ratios).
   assert.equal(result.locPerDollar, 5.2);
   assert.equal(result.sampleSize, 2);
 });
@@ -138,16 +118,11 @@ test("desktop fold counts a measured zero cost, matching the cloud twin", () => 
     locCostBySession
   );
 
-  // 1350 / 250. A measured $0 is a real figure, so its lines count toward what
-  // the spend bought (Cosimo, 2026-09-02). The cloud twin has the same case.
   assert.equal(result.locPerDollar, 5.4);
   assert.equal(result.sampleSize, 2);
 });
 
 test("desktop fold drops a session whose cost was not measured", () => {
-  // ISS-11226: reachable in production now. `sumTokenUsage` carries cost-coverage
-  // counters, so a session with no token rows — or with rows nobody priced —
-  // arrives here with `costMeasured: false` instead of a hardcoded true.
   const { components, sessionIdsBySlug, locCostBySession } = corpus();
   sessionIdsBySlug.set("bravo", [SHARED, BRAVO_SOLO, "unmeasured"]);
   locCostBySession.set("unmeasured", {

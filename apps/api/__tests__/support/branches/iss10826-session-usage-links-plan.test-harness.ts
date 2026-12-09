@@ -65,13 +65,11 @@ const ALL_ORGANIZATION_IDS = [
   ...DECOY_ORGANIZATION_IDS,
 ] as const;
 
-/** The raw PostgreSQL surface used by the fixture and plan guard. */
 export type RawClient = {
   $queryRawUnsafe<T>(query: string, ...values: unknown[]): Promise<T>;
   $executeRawUnsafe(query: string, ...values: unknown[]): Promise<number>;
 };
 
-/** Persisted counts that prove every planner population is join-complete. */
 export type FixtureCardinality = {
   decoyOrganizations: number;
   hotTargetLinks: number;
@@ -91,7 +89,6 @@ export type FixtureCardinality = {
   wroteLinksPerOrganization: number;
 };
 
-/** Zero counts that prove no ISS-10826 fixture row survived teardown. */
 export type FixtureAbsence = {
   artifactLinks: number;
   artifacts: number;
@@ -101,14 +98,12 @@ export type FixtureAbsence = {
   users: number;
 };
 
-/** PostgreSQL identity proven before any setup or teardown mutation. */
 export type DatabaseIdentity = {
   databaseName: string;
   version: string;
   versionNumber: number;
 };
 
-/** Prove the pointed-at database is disposable PostgreSQL 16. */
 export async function requireApprovedDatabase(
   client: RawClient
 ): Promise<DatabaseIdentity> {
@@ -143,7 +138,6 @@ export async function requireApprovedDatabase(
   return current;
 }
 
-/** Compact planner tables so this suite neither inherits nor leaves dead tuples. */
 export function compactPlannerTables(): Promise<number> {
   return withDb((db) =>
     (db as unknown as RawClient).$executeRawUnsafe(
@@ -152,7 +146,6 @@ export function compactPlannerTables(): Promise<number> {
   );
 }
 
-/** Seed the complete-set, twelve-organization ISS-10826 fixture. */
 export async function seedFixture(client: RawClient): Promise<void> {
   await client.$executeRawUnsafe(
     `INSERT INTO organizations (id, clerk_id, name, slug, updated_at)
@@ -187,7 +180,6 @@ export async function seedFixture(client: RawClient): Promise<void> {
   await insertLinks(client, false);
 }
 
-/** Assert the requested targets are the fixture tenant's complete population. */
 export async function requireCompleteTargetSet(
   client: RawClient
 ): Promise<void> {
@@ -210,7 +202,6 @@ export async function requireCompleteTargetSet(
   );
 }
 
-/** Read and validate persisted fixture counts for every organization. */
 export function requireFixtureCardinality(
   client?: RawClient
 ): Promise<FixtureCardinality> {
@@ -222,7 +213,6 @@ export function requireFixtureCardinality(
   );
 }
 
-/** Prove every persisted relation owned by this fixture is empty. */
 export function requireFixtureAbsence(
   client?: RawClient
 ): Promise<FixtureAbsence> {
@@ -234,14 +224,12 @@ export function requireFixtureAbsence(
   );
 }
 
-/** Refresh statistics after a fixture population change. */
 export function analyzeFixture(): Promise<void> {
   return withDb((db) =>
     analyzeTables(db as unknown as RawClient, SEEDED_TABLES)
   );
 }
 
-/** Remove this fixture without touching any neighboring test population. */
 export function purgeFixture(): Promise<void> {
   return withDb((db) =>
     purgeFixtureOrganizations(db as unknown as RawClient, {
@@ -261,7 +249,6 @@ export function purgeFixture(): Promise<void> {
   );
 }
 
-/** Purge, prove absence, and compact, attempting compaction after purge failure. */
 export async function cleanupFixture(): Promise<FixtureAbsence> {
   const cleanupState: { absence: FixtureAbsence | null } = { absence: null };
   await settleAll(

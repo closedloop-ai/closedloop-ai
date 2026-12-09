@@ -1,0 +1,96 @@
+---
+title: Sessions
+description: Find an agent session, filter, sort, and group the list, tag sessions in bulk, export to CSV, and read a session's trace in the web app or the Desktop app.
+---
+
+**Sessions** lists every AI coding session Closedloop has observed: each Claude Code, Codex, Cursor, Copilot, or OpenCode run. It works the same way in the web app and the Desktop app, apart from the differences noted [at the end](#differences-in-the-desktop-app). For the facet ranges and the status model, see the [Sessions reference](/docs/mechanisms/sessions).
+
+## Open Sessions
+
+Click **Sessions** in the sidebar, under **Artifacts**.
+
+## Pick a date range
+
+Choose **7d**, **30d**, **60d**, **90d**, or **All** above the list. The list starts on **7d**.
+
+## Filter the list
+
+1. Click **Filter**.
+2. Pick a facet: **Status**, **Owner**, **Autonomy**, **Harness**, **Model**, **Cost**, **Changes**, **Pull request**, or **Repository**.
+3. Pick one or more values.
+
+Click **Clear all** to remove every filter.
+
+Some facet values:
+
+| Facet | Values |
+| --- | --- |
+| **Status** | **Running**, **Completed**, **Failed** |
+| **Autonomy** | **High**, **Mixed**, **Guided**, **Unknown** |
+| **Cost** | **≤ $1**, **$1 to $10**, **$10 to $50**, **$50+**, **Unknown** |
+| **Changes** | **Has changes**, **No changes** |
+| **Pull request** | **Has PR**, **No PR** |
+
+**Harness** and **Model** list the values found in your sessions.
+
+## Read a session's status
+
+The **Status** column pairs a general stage with the session's own state:
+
+| Shows as | Meaning |
+| --- | --- |
+| **In progress · Running** | The session is still running. |
+| **Done · Completed** | The session ended without failing. |
+| **Canceled · Failed** | The session failed. |
+
+## Sort and group
+
+- **Sort:** click **Sort** and choose a column, such as **Last active**, **Cost**, or **Duration**.
+- **Group:** click **Group** and choose **Status**, **Owner**, **Harness**, or **Priority**.
+
+## Choose columns and summary cards
+
+Click **Options**:
+
+- Under **Summary cards**, turn the cards above the list on or off: **Sessions**, **Total tokens**, **Total estimated cost**, **PRs Shipped**, and **LOC / $**.
+- Under **Show / hide columns**, choose which columns appear. **Name** is always shown. **PR**, **Merge**, **Started**, **Updated**, **Owning project**, **Linked issues**, and **Tags** start hidden.
+- Choose **Reset view** to go back to the default columns and cards.
+
+## Export to CSV
+
+Click **Options**, then **Export CSV**. The export follows your current date range and filters. If it says **Export failed, try again**, choose it again.
+
+## Favorite or tag several sessions at once
+
+1. Select two or more rows with the checkbox that appears when you hover a row. Press Cmd+A (macOS) or Ctrl+A to select every row.
+2. In the bar that appears, choose **Favorite sessions**, **Add Tag**, or **Remove Tag**.
+
+To undo a favorite, click **Undo** in the confirmation.
+
+## Open a session
+
+Click a row to open the session. Its page has three tabs: **Session**, **Details**, and **Activity**.
+
+- **Session** shows an activity timeline, then the **Session Trace**: the session's events and transcript. Long transcripts load in parts; click **Load more events** to see more.
+- **Details** lists the session's fields, including **Owner**, **Status**, **Sync**, **Autonomy**, **Harness**, **Model**, **Repository**, **Duration**, the token counts, and **Estimated cost**. You can edit **Priority**, **Project**, and **Tags** here. **Associated artifacts** lists the linked documents, issues, branches and pull requests, and sessions.
+- **Activity** shows a feed of what happened on the session.
+
+If you own the session, click its name at the top of the page to rename it.
+
+### Comment on a session
+
+On the **Session** tab, click **Show comments rail**. Add a comment, or reply to one. Resolve a comment with **Resolve comment**, and switch between **All comments** and **Open comments** to filter the list.
+
+## When the list is empty
+
+- **No sessions synced yet**: no device has synced sessions. In the web app, click **Connect a compute target** and follow the steps; see [Install the Desktop app](/docs/getting-started/install-desktop).
+- **Getting your sessions ready**: sessions are still syncing. Check back shortly.
+- **No matching sessions**: nothing matches your range or filters. Click **Show all time** or **Clear filters**.
+- **Couldn't load sessions**: the list failed to load. Click **Retry**.
+
+## Differences in the Desktop app
+
+- The list is paged. Use **Previous** and **Next** at the bottom, and **Rows per page** to change the page size. The web app loads more rows as you scroll.
+- You can sort by one column at a time.
+- Tags are read-only while you are offline.
+- If the Desktop app can't read your session files, a banner appears above the list. Allow access in System Settings → Privacy & Security, then click **Reload**.

@@ -12,7 +12,6 @@ import {
   receiptRouteRequest,
 } from "@/__tests__/support/lib/operation-receipt-route.test-helpers";
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({
@@ -46,10 +45,6 @@ import { POST as createProject } from "@/app/projects/route";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: a project write and its operation receipt share one
- * transaction, so a receipt that cannot be stored leaves no write behind.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 project writes roll back with their receipt",
   () => {

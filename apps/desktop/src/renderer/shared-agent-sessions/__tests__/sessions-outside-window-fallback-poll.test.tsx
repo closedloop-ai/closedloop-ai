@@ -18,13 +18,6 @@ import {
   DESKTOP_SESSIONS_HIDDEN_REFETCH_INTERVAL_MS,
 } from "../sessions-list-poll-defaults";
 
-/**
- * ISS-11913 — the outside-window probe on a permanently-hidden renderer. The
- * local client runs `staleTime: Infinity` and the live bridge defers its flush
- * while `document.hidden`, so a probe that answered "none" before the importer
- * landed older sessions heals only through the fallback poll.
- */
-
 const WINDOW_ONLY = {
   customWindowActive: false,
   dateRange: DEFAULT_DATE_RANGE,
@@ -65,8 +58,6 @@ describe("outside-window probe on a hidden desktop renderer (ISS-11913)", () => 
     expect(result.current.hasSessionsOutsideWindow).toBe(false);
     const readsBeforeImport = fake.source.list.mock.calls.length;
 
-    // The importer lands sessions older than the window. The bridge is
-    // visibility-gated, so its invalidation never flushes on this renderer.
     fake.importOlderSessions(36);
     await settle();
     expect(fake.source.list).toHaveBeenCalledTimes(readsBeforeImport);
@@ -78,7 +69,6 @@ describe("outside-window probe on a hidden desktop renderer (ISS-11913)", () => 
   });
 });
 
-/** A local-style source whose population the test grows, feeding the bridge. */
 function importingSource() {
   let total = 0;
   let onChange: ((change: AgentSessionsChange) => void) | undefined;
@@ -92,6 +82,8 @@ function importingSource() {
   );
   const source = {
     scope: "local",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list,
     detail: () => Promise.reject(new Error("unused")),
     usage: () => Promise.reject(new Error("unused")),
@@ -115,7 +107,6 @@ function importingSource() {
   };
 }
 
-/** The desktop local client: push model (staleTime ∞) plus the poll defaults. */
 function pollHarness(source: AgentSessionsDataSource) {
   const client = new QueryClient({
     defaultOptions: {
@@ -143,7 +134,6 @@ async function advance(ms: number) {
   });
 }
 
-/** Flush the source promise and React commit without real-timer `waitFor`. */
 async function settle() {
   for (let i = 0; i < 8; i += 1) {
     await advance(1);

@@ -1,11 +1,3 @@
-/**
- * Unit tests for teamsService team-repository methods.
- *
- * Mocks `@repo/database` so we can assert the transactional logic that enforces
- * the exactly-one-primary invariant and primary-requires-default rule without
- * needing a real database.
- */
-
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddRepositoryError, teamsService } from "@/app/teams/service";
@@ -216,8 +208,6 @@ describe("teamsService.updateRepository", () => {
   });
 
   it("auto-promotes isDefaultSelected when caller sets isPrimary on a non-default repo", async () => {
-    // Symmetric with addRepository: requesting isPrimary forces isDefaultSelected
-    // to true rather than silently demoting isPrimary.
     const updated = {
       id: "tr-1",
       teamId: "team-1",
@@ -254,8 +244,6 @@ describe("teamsService.updateRepository", () => {
   });
 
   it("honors isPrimary=true when caller contradicts with isDefaultSelected=false", async () => {
-    // The caller's request to make the repo primary wins; isDefaultSelected
-    // is forced to true so the resulting state is internally consistent.
     const updated = {
       id: "tr-1",
       teamId: "team-1",

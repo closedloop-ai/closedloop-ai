@@ -26,10 +26,6 @@ const LEGACY_REVEAL_CLASS = {
 
 export type GridContextualActionLegacyReveal = keyof typeof LEGACY_REVEAL_CLASS;
 
-/**
- * Applies the mastered pointer, cursor, hover, and transient-state grammar to
- * any domain-free grid composition nested beneath it.
- */
 export function GridInteractionContract({
   children,
   className,
@@ -57,7 +53,6 @@ export function GridInteractionContract({
   );
 }
 
-/** Reports whether a descendant is inside an enabled interaction contract. */
 export function useGridInteractionContractEnabled(): boolean {
   return useContext(GridInteractionContractEnabledContext);
 }
@@ -68,10 +63,6 @@ export type GridContextualActionProps = ComponentProps<"span"> & {
   open?: boolean;
 };
 
-/**
- * Marks an action whose nearest interaction contract owns hover, focus, open,
- * and coarse-pointer reveal behavior. The caller owns the reserved layout slot.
- */
 export function GridContextualAction({
   asChild = false,
   className,

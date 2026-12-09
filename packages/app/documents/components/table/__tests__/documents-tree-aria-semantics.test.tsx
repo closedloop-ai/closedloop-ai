@@ -24,33 +24,10 @@ import { DocumentsGridGroupsBody } from "../documents-grid-groups-body";
 import { DocumentsUngroupedTreeBody } from "../documents-ungrouped-tree-body";
 import { DocumentTableHeader } from "../table-header";
 
-/**
- * ISS-4761: the Documents tree was the last production caller opted OUT of the
- * shared `GridTable` ARIA table semantics (ISS-4672), so `/<org>/documents`
- * announced a body cell as a loose "Active" where every other dense table says
- * "Status, Active".
- *
- * Mirrors `packages/app/shared/lib/__tests__/grid-table-aria-semantics.test.tsx`:
- * the assertions pin the STRUCTURE (which element owns which) rather than the
- * mere presence of a role somewhere in the DOM, because a role that is present
- * but not owned by its required parent announces nothing. The tree's own
- * wrinkles — nested/tree rows, collapsible group sections, and the trailing
- * More-menu track this table has but `GridTable` does not — are what this file
- * adds on top.
- */
 const VISIBLE_COLUMNS = [Col.Type, Col.Priority, Col.Updated];
-// Lead (Name) track + the three data columns + the trailing More-menu track.
 const COLUMN_COUNT = 5;
 const HEADER_ROW_COUNT = 1;
 
-/**
- * The same scoped rule set the design-system suite uses: the role hierarchy
- * itself (a `cell` must be owned by a `row`, a `row` by a `table`/`rowgroup`)
- * plus the validity of the index/span attributes that pair a cell to its column
- * header. axe traverses through role-less wrapper divs the way a browser's
- * accessibility tree does, so the explicit `parentElement` assertions below
- * cover the half it cannot.
- */
 const ARIA_STRUCTURE_RULES = [
   "aria-allowed-attr",
   "aria-allowed-role",
@@ -59,9 +36,7 @@ const ARIA_STRUCTURE_RULES = [
   "aria-valid-attr-value",
 ];
 
-function noop() {
-  // Sorting is asserted through the rendered header, never by invoking it.
-}
+function noop() {}
 
 function makeRootItem(id: string): DocumentRowItem {
   return {
@@ -140,7 +115,7 @@ function DocumentsSelectionHarness() {
         onSelectionChange={noop}
         onSort={noop}
         parentMap={new Map()}
-        renderRowActions={() => null}
+        renderRowContextMenu={() => null}
         rowExpansion={{ isExpanded: () => true, setExpanded: noop }}
         selectedIds={selectedIds}
         selectMode
@@ -154,11 +129,6 @@ function DocumentsSelectionHarness() {
   );
 }
 
-/**
- * The production composition: the shared header, the caller-owned `role="table"`
- * wrapper, and the tree's own row renderer — the three that have to agree, and
- * that a test rendering only one of them would never catch drifting apart.
- */
 function renderTree({
   insideAriaTable = true,
   grouped = false,
@@ -198,7 +168,7 @@ function renderTree({
         onSelectionChange={noop}
         onSort={noop}
         parentMap={new Map()}
-        renderRowActions={() => null}
+        renderRowContextMenu={() => null}
         rowExpansion={{ isExpanded: () => true, setExpanded: noop }}
         selectedIds={new Set()}
         selectMode={false}
@@ -242,9 +212,6 @@ describe("Documents tree ARIA table semantics (ISS-4761)", () => {
     const table = getByRole("table");
     expect(table).toHaveAttribute("aria-colcount", String(COLUMN_COUNT));
 
-    // Root + two nested children, plus the header row. A nested row that had
-    // drifted under an intermediate container would still be found by role, so
-    // ownership is asserted rather than presence.
     const rows = getAllByRole("row");
     expect(rows).toHaveLength(HEADER_ROW_COUNT + 3);
 
@@ -272,10 +239,6 @@ describe("Documents tree ARIA table semantics (ISS-4761)", () => {
       indices
     );
 
-    // Locate headers by their column id, NOT by accessible name: FEA-4021's
-    // reorder drag handle injects its own text into a sortable header's name
-    // ("Reorder Type column, use arrow keys Type"), so a name-based lookup
-    // would be asserting the handle's copy rather than the pairing.
     const cellByColumn = new Map(
       bodyCells.map((cell) => [
         cell.getAttribute("data-column-id"),
@@ -291,8 +254,6 @@ describe("Documents tree ARIA table semantics (ISS-4761)", () => {
   it("names the trailing More-menu column instead of exposing a blank header", () => {
     const { getAllByRole } = renderTree();
 
-    // The track has no visible label, so without a name every row's action cell
-    // would be announced under a blank column.
     const trailing = getAllByRole("columnheader").at(-1);
     expect(trailing).toHaveAttribute("aria-label", "Actions");
     expect(trailing).toHaveAttribute("aria-colindex", String(COLUMN_COUNT));
@@ -303,9 +264,6 @@ describe("Documents tree ARIA table semantics (ISS-4761)", () => {
     expect(await getAriaStructureViolations(ungrouped.container)).toEqual([]);
     ungrouped.unmount();
 
-    // A group section is a rowgroup whose header is a row holding one cell that
-    // spans every track — without it the section header's disclosure button
-    // would be an orphan child of the table.
     const grouped = renderTree({ grouped: true });
     expect(await getAriaStructureViolations(grouped.container)).toEqual([]);
     const section = grouped.getAllByRole("rowgroup");
@@ -326,7 +284,6 @@ describe("Documents tree ARIA table semantics (ISS-4761)", () => {
     expect(container.querySelectorAll('[role="row"]')).toHaveLength(0);
     expect(container.querySelectorAll('[role="cell"]')).toHaveLength(0);
     expect(container.querySelectorAll("[aria-colindex]")).toHaveLength(0);
-    // The rows themselves are unchanged — this is a semantics-only opt-in.
     expect(
       container.querySelectorAll("[data-column-id]").length
     ).toBeGreaterThan(0);
@@ -338,8 +295,6 @@ describe("Documents tree ARIA table semantics (ISS-4761)", () => {
     const toggle = getAllByRole("button", { name: "Features" })[0];
     expect(toggle).toBeInTheDocument();
     fireEvent.click(toggle);
-    // The button lives inside a table cell and stays operable; it is not
-    // swallowed by the row/cell wrapper.
     expect(toggle.closest(`[role="${GRID_NAV_CELL_ROLE}"]`)).not.toBeNull();
   });
 
@@ -383,7 +338,7 @@ describe("Documents tree ARIA table semantics (ISS-4761)", () => {
         onSelectionChange={noop}
         onSort={noop}
         parentMap={new Map()}
-        renderRowActions={() => null}
+        renderRowContextMenu={() => null}
         rowExpansion={{ isExpanded: () => false, setExpanded: noop }}
         selectedIds={new Set()}
         selectMode={false}

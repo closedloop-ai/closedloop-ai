@@ -1,5 +1,4 @@
 import type { ApiKey } from "@repo/api/src/types/api-key";
-import { DesktopSecurityStatus } from "@repo/api/src/types/compute-target";
 import {
   CustomFieldEntityType,
   CustomFieldType,
@@ -19,7 +18,6 @@ import {
   buildComputeTargetFixture,
 } from "@repo/app/settings/v2/test-fixtures/device-panel-fixtures";
 import {
-  buildComplianceGapFixture,
   buildCustomFieldFixture,
   buildTagFixture,
 } from "@repo/app/settings/v2/test-fixtures/governance-panel-fixtures";
@@ -97,25 +95,15 @@ const macBookTargetFixture = buildComputeTargetFixture({
   id: "target-dana-mbp",
   machineName: "Dana-MBP",
   organizationId: ORG_ID,
-  security: {
-    reason: "NO_BOUND_MANAGED_KEY",
-    status: DesktopSecurityStatus.UpgradeAvailable,
-    upgradeSupported: true,
-  },
   userId: USER_ID,
 });
 
-/** Dana's MacBook Air: already on a Desktop-managed key. */
+/** Dana's MacBook Air: online. */
 const macBookAirTargetFixture = buildComputeTargetFixture({
   gatewayId: "gw_19ab44e0",
   id: "target-dana-air",
   machineName: "Dana-Air",
   organizationId: ORG_ID,
-  security: {
-    reason: "BOUND_DESKTOP_MANAGED_KEY",
-    status: DesktopSecurityStatus.Protected,
-    upgradeSupported: false,
-  },
   userId: USER_ID,
 });
 
@@ -125,11 +113,6 @@ const offlineTargetFixture = buildComputeTargetFixture({
   lastSeenAt: new Date("2026-10-03T18:05:00.000Z"),
   machineName: "Dana-Studio",
   organizationId: ORG_ID,
-  security: {
-    reason: "TARGET_OFFLINE",
-    status: DesktopSecurityStatus.Unknown,
-    upgradeSupported: false,
-  },
   userId: USER_ID,
 });
 
@@ -213,21 +196,6 @@ export const tagsFixture = [
   }),
 ].map((tag) => ({ ...tag, organizationId: ORG_ID }));
 
-export const complianceFixture = {
-  items: [
-    buildComplianceGapFixture(),
-    buildComplianceGapFixture({
-      catalogItemName: "Release Checklist",
-      distributionId: "dist-2",
-      installedButUnusedCount: 0,
-      kind: "skill",
-      notInstalledCount: 1,
-      totalTargetCount: 3,
-    }),
-  ],
-  total: 2,
-};
-
 const DESKTOP_RELEASE_VERSION = "2.14.0";
 
 /** `GET /electron-release`: the latest desktop build. */
@@ -252,7 +220,6 @@ export function settingsRoutes(
     get("/compute-targets", () => computeTargetsFixture),
     get("/custom-fields", () => customFieldsFixture),
     get("/tags", () => tagsFixture),
-    get("/agent-components/compliance", () => complianceFixture),
     get("/api-keys", () => platformApiKeysFixture),
     get("/settings/frustration", () => ({
       calculateSessionFrustration: true,

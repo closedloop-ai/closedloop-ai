@@ -1,7 +1,3 @@
-/**
- * ISS-12135: the review thread on each seeded pull request is a comment and
- * the author's reply to that comment, not a reply picked for another one.
- */
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { VIBE_SEED_SIGNED_IN_LOGIN } from "@repo/api/src/vibe-seed-corpus";
 import { describe, expect, it } from "vitest";
@@ -17,7 +13,6 @@ const REVIEWER = gitHubPerson("tlindqvist");
 const REPOSITORY = "acme-co/acme-web";
 const BRANCH = "feat/local-verify-command";
 
-/** What the author says back to each review comment. */
 const REPLY_TO: Readonly<Record<string, string>> = {
   "Could this get a focused test? The new path here isn't covered by the existing suite.":
     "Good call, added a test that goes through the new path.",

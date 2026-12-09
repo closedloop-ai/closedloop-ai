@@ -5,7 +5,6 @@ import {
 } from "../share-dashboard";
 import { SHARED_DASHBOARD_FIXTURE as SNAPSHOT } from "./fixtures";
 
-// base64url tokens must avoid the standard-base64 chars that need escaping.
 const NON_URL_SAFE_BASE64 = /[+/=]/;
 
 describe("share-dashboard codec", () => {
@@ -45,8 +44,6 @@ describe("share-dashboard codec", () => {
   });
 
   it("drops only the corrupt tile position from a shared layout", () => {
-    // ISS-8738: a hand-built token with one h:0 entry used to fail the whole
-    // decode and silently fall back to the recipient's own dashboard.
     const token = encodeSharedDashboard({
       ...SNAPSHOT,
       layout: {

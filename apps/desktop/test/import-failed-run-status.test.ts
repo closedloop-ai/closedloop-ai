@@ -1,14 +1,3 @@
-/**
- * @file import-failed-run-status.test.ts
- * @description FEA-4187 / ISS-4586: the historical import path (`importSession`)
- * must classify a run that ended on an unrecovered API error as `error`, and a
- * finished non-failed run as `inactive` (the terminal-not-failed state that
- * supersedes `completed`). It also persists the durable `ends_with_error` flag
- * at import so the orphan reaper can later declare a still-active row terminal
- * without re-parsing. These DB-backed tests import real fixtures through the
- * production ingest path and assert the persisted session + main-agent status
- * and the flag.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -19,8 +8,6 @@ import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 import { makeSession as baseSession } from "./normalized-session-test-utils.js";
 
 const NOW = "2026-07-10T12:00:00.000Z";
-// Well before NOW so `recentlyActive` (fileModifiedAt within 10 min of now) is
-// false and the run is treated as a finished import, not a live session.
 const OLD_FILE_MTIME_MS = Date.parse("2026-07-01T12:00:00.000Z");
 const STARTED_AT = "2026-07-01T12:00:00.000Z";
 const ASSISTANT_TS = "2026-07-01T12:03:00.000Z";
@@ -111,10 +98,7 @@ test("import of a run that ended on an unrecovered API error persists status=err
     const session = await querySessionStatus(db, sessionId);
     assert.equal(session?.status, "error");
     assert.notEqual(session?.status, "inactive");
-    // ISS-4586: the durable flag is persisted so the reaper can classify a later
-    // orphan without re-parsing.
     assert.equal(session?.ends_with_error, 1);
-    // A failed run is terminal → its end is stamped, and its main agent errors.
     assert.equal(session?.ended_at, ENDED_AT);
     assert.equal(await queryMainAgentStatus(db, sessionId), "error");
   } finally {
@@ -133,7 +117,6 @@ test("import of a genuinely successful run persists status=inactive and ends_wit
     const session = await querySessionStatus(db, sessionId);
     assert.equal(session?.status, "inactive");
     assert.equal(session?.ends_with_error, 0);
-    // The agent vocabulary keeps its own `completed` terminal.
     assert.equal(await queryMainAgentStatus(db, sessionId), "completed");
   } finally {
     await db.close();
@@ -146,8 +129,6 @@ test("import of a run with an error the agent recovered from stays inactive (end
   const db = await openDb(dir);
   try {
     const sessionId = "sess-recovered";
-    // Error at ERROR_TS, then a later assistant turn — the agent recovered, so
-    // the run is not a failure.
     const recovered: NormalizedSession = {
       ...baseFixture(sessionId),
       messages: [

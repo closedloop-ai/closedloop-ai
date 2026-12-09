@@ -1,17 +1,10 @@
-/**
- * ISS-12552: a token event's owner (`agentExternalId`) reaches the cloud only
- * when the connected server advertised `agentSessionSyncTokenEventOwner`. An
- * older server rejects an owner that differs from the one it stored, and every
- * event it holds was stored without one, so sending owners to it would fail the
- * resync of every session it already has.
- */
 import assert from "node:assert/strict";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { OPERATION_EVIDENCE_EXTRACTOR_VERSION } from "@repo/api/src/types/operation-claims";
 import { PARENT_AGENT_EXTERNAL_ID } from "@repo/api/src/types/token-event-agent-owner";
 import { test } from "vitest";
 import {
-  capabilitiesFromHelloAck,
+  capabilitiesFromRegistration,
   captureAgentSessionSyncCapabilities,
   NO_AGENT_SESSION_SYNC_CAPABILITIES,
   resolveSyncCapabilityDowngrade,
@@ -57,8 +50,6 @@ function sessionWithOwnedTokenEvents(): SyncedAgentSession {
       tokenEvent("event-parent", PARENT_AGENT_EXTERNAL_ID),
       tokenEvent("event-subagent", SUBAGENT_ID),
     ],
-    // Evidence a stored claims row still carries, as one left from an on
-    // period would.
     operationEvidence: {
       extractorVersion: OPERATION_EVIDENCE_EXTRACTOR_VERSION,
       digest: "0".repeat(64),
@@ -193,12 +184,12 @@ test("captures owners as supported only under the attribution policy", async () 
 
 test("reads the owner capability from the hello ack", () => {
   assert.equal(
-    capabilitiesFromHelloAck({ agentSessionSyncTokenEventOwner: true })
+    capabilitiesFromRegistration({ agentSessionSyncTokenEventOwner: true })
       .tokenEventOwner,
     true
   );
-  assert.equal(capabilitiesFromHelloAck({}).tokenEventOwner, false);
-  assert.equal(capabilitiesFromHelloAck(undefined).tokenEventOwner, false);
+  assert.equal(capabilitiesFromRegistration({}).tokenEventOwner, false);
+  assert.equal(capabilitiesFromRegistration(undefined).tokenEventOwner, false);
 });
 
 test("defers a batch built with owners when the server stops accepting them", () => {
@@ -284,7 +275,6 @@ test("keeps a Desktop that is off on the integrity rung below owners, and re-wal
   );
   const onContract = resolveSyncContractCapabilities(options);
 
-  // Off: a cursor stamped at main's top rung is current, so no re-walk.
   assert.equal(
     resolveAgentSessionSyncIntegrityVersion(offContract),
     AGENT_SESSION_SYNC_INTEGRITY_VERSION_WITHOUT_TOKEN_EVENT_OWNER
@@ -297,7 +287,6 @@ test("keeps a Desktop that is off on the integrity rung below owners, and re-wal
     ),
     false
   );
-  // The flip to on raises the rung once; the re-walk stamps it and is spent.
   assert.equal(
     sessionSyncIntegrityCursorIsStale(
       sessionKey,
@@ -328,7 +317,7 @@ test("discards a chunk tail carrying owners once the server no longer accepts th
       undefined,
       undefined,
       true,
-      /* tokenEventOwnerSupported */ false
+      false
     ),
     { kind: "discard-downgrade", sessionId: tail.sessionId, chunkCount: 1 }
   );
@@ -343,7 +332,7 @@ test("keeps sending a chunk tail carrying owners while the server accepts them",
     undefined,
     undefined,
     true,
-    /* tokenEventOwnerSupported */ true
+    true
   );
 
   assert.equal(transition.kind, "send");
@@ -419,15 +408,12 @@ test("drops a chunk tail with owners when the server stops accepting them mid-dr
     isSyncTokenEventOwnerSupported: () => ownersAccepted,
     sendBatch: (batch) => {
       sends.push(batch.sessions);
-      // The first chunk lands; the server then reconnects without owners.
       ownersAccepted = false;
       return Promise.resolve({ accepted: true });
     },
   });
   service.start();
   try {
-    // The discard re-prepares on the next tick; nudge one rather than wait
-    // out the poll, and fail loudly if the re-send never comes.
     for (let nudge = 0; sends.length < 2; nudge += 1) {
       if (nudge >= MAX_SETTLE_TURNS) {
         throw new Error(
@@ -455,7 +441,6 @@ test("drops a chunk tail with owners when the server stops accepting them mid-dr
   }
 });
 
-/** Enough token events that the session must be chunked across requests. */
 function oversizedOwnedSession(): SyncedAgentSession {
   return {
     ...makeSyncedSession("owned", "2026-10-19T12:00:00.000Z"),

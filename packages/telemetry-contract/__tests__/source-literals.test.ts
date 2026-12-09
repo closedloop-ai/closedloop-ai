@@ -8,17 +8,6 @@ import { TelemetryEmitMetadataKey } from "../src/emit";
 import { TelemetrySchemaName } from "../src/schema-name";
 
 describe("canonical attribute literals", () => {
-  /**
-   * Every published wire literal, hand-listed and asserted with `toEqual` so
-   * the guard fails BOTH ways: renaming or dropping a literal goes red, and so
-   * does adding one without pinning it here. The listing is deliberately not
-   * derived from `TelemetryAttribute` — comparing the map to itself would pin
-   * nothing. ISS-7290: this case asserted with `toMatchObject` (a subset check)
-   * while claiming exactness, so 58 literals — every one added since the
-   * original v0.5 listing, across the api-span, sync, ipc, import, auth,
-   * onboarding, update, dead_end, routine, and audit groups — were free to be
-   * renamed or dropped with the guard still green.
-   */
   it("exports the exact published attribute literals", () => {
     expect(TelemetryAttribute).toEqual({
       ServiceName: "service.name",
@@ -142,18 +131,6 @@ describe("canonical attribute literals", () => {
     });
   });
 
-  /**
-   * The deprecated code-attribute aliases are pinned for the same reason: their
-   * only other consumers iterate `Object.values(...)`, which compares the map
-   * to itself and would stay green through a rename (ISS-7290). Nothing accepts
-   * these names: `SpanTelemetrySchema` is `.strict()` (`src/span.ts`), so a
-   * payload carrying one is rejected outright (`span.test.ts`, "rejects
-   * deprecated experimental code aliases"). The map is the exclusion inventory
-   * the compatibility suite walks to prove the names stay out of
-   * `CodeSpanTelemetryAttributes` and `OtelTelemetryAttributes`
-   * (`otel-semconv-compatibility.test.ts`), so a silent rename here would
-   * shrink what those checks cover instead of failing them.
-   */
   it("exports the exact deprecated code attribute aliases", () => {
     expect(DeprecatedCodeTelemetryAttributes).toEqual({
       CodeFunction: "code.function",

@@ -1,11 +1,3 @@
-/**
- * @file managed-onboarding-controller-harness.ts
- * @description Shared `ManagedOnboardingController` harness for the controller
- * suites. `SettingsStore` is real (temp-dir cwd) so settings writes and the
- * setup-readiness projection run against production logic; every other
- * injected collaborator is a `vi.fn()` fake, cast through the whole-bag
- * `as unknown as ManagedOnboardingControllerDeps` pattern these desktop tests use.
- */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -96,7 +88,7 @@ export function makeController(options: ControllerOptions = {}) {
     persistActiveProfileKey: vi.fn(),
     persistActiveConfigManagedMetadata: vi.fn(),
     reportBootstrapClaimDiagnostic: vi.fn(),
-    restartCloudSocket: vi.fn(),
+    restartCloudRegistration: vi.fn(),
     isDesktopSetupComplete: vi.fn(() => options.setupComplete ?? false),
     registerOpenFileHandler: vi.fn(
       (_onOpenFile: (filePath: string) => void) => undefined
@@ -115,7 +107,6 @@ export function makeController(options: ControllerOptions = {}) {
 
 export type ControllerHarness = ReturnType<typeof makeController>;
 
-/** The single-retry wrapper's options, exactly as the controller passes them. */
 export type RetryOptions = {
   operation: () => Promise<unknown>;
   shouldRetry: (result: unknown) => boolean;

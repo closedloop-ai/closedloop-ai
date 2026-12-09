@@ -1,13 +1,3 @@
-/**
- * ISS-9971 AC-4 — no surface declares its own dollar label string.
- *
- * The phrase "Total estimated cost" is declared ONCE, in
- * `packages/api/src/types/total-estimated-cost-copy.ts`; every surface that
- * renders it imports the constant. This walks every production module the
- * four surfaces render from and parses each with the TypeScript AST (the
- * sanctioned alternative to a raw-text scan), so a second declaration —
- * however it is quoted — fails here rather than drifting per surface.
- */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { TOTAL_ESTIMATED_COST_LABEL } from "@repo/api/src/types/total-estimated-cost-copy";
@@ -43,13 +33,12 @@ function walk(dir: string, out: string[]): string[] {
   return out;
 }
 
-/** Every string or no-substitution template literal whose text is the phrase. */
 function declaresThePhrase(path: string): boolean {
   const source = ts.createSourceFile(
     path,
     readFileSync(path, "utf8"),
     ts.ScriptTarget.Latest,
-    /* setParentNodes */ true,
+    true,
     path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   );
   const wanted = TOTAL_ESTIMATED_COST_LABEL.toLowerCase();
@@ -72,7 +61,6 @@ function declaresThePhrase(path: string): boolean {
 }
 
 describe("ISS-9971 the dollar phrase has one owner", () => {
-  // Parses every file under five roots: 8.8s under coverage on main (ISS-10512).
   it("is declared only in the canonical copy module across every rendering surface", () => {
     const files = SURFACE_ROOTS.flatMap((root) =>
       walk(resolve(REPO_ROOT, root), [])

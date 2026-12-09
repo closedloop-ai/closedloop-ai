@@ -118,12 +118,6 @@ test("uses install mode only when a trusted renderer requests it", async () => {
   ]);
 });
 
-// ISS-5958: this opener and the web app's own return-path validator gate the
-// same two-process contract. They read one list now, and this asserts THIS side
-// honors every entry on it -- the apps/app suite asserts the same list from its
-// side, so a segment added to the list cannot reach production honored by only
-// one. Settings is the entry that paid for the lesson: until both sides took
-// it, connecting from Settings -> Account silently landed the user on Branches.
 test("returns to every shared return segment the list declares", async () => {
   for (const segment of Object.values(GitHubConnectReturnSegment)) {
     const { handlers, opened } = register({
@@ -145,15 +139,8 @@ test("falls back to branches for untrusted return targets", async () => {
   for (const returnTo of [
     "/settings/secret",
     "/admin",
-    // The `parsed.search` half of the query/hash guard. This case works because
-    // "settings" IS a GitHubConnectReturnSegment, so deleting the check flips
-    // the assertion to `returnTo=%2Fsettings`.
     "/settings?tab=integrations",
-    // ISS-8143: the `parsed.hash` half had no such case, so deleting it was a
-    // surviving mutant — same reasoning, different half of the same condition.
     "/settings#tab",
-    // ISS-8143: the `catch`. Unparseable even against the base, because `[`
-    // opens an IPv6 host literal that never closes.
     "http://[",
     "https://evil.example.test/settings",
   ]) {

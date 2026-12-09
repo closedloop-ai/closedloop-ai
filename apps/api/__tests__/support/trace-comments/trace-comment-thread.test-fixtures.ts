@@ -1,11 +1,5 @@
 import { CommentTargetType } from "@repo/api/src/types/comment";
 
-/**
- * One stored session trace comment, as the service's mocked reads return it
- * after ISS-11212: the anchor in its own column as the v1 envelope, metadata
- * without it, and no sync-state row. Literals rather than the contract
- * constants, so a fixture cannot agree with a mistake in the code it feeds.
- */
 export const sessionTraceAnchor = {
   traceId: "trace:session-1:0",
   turnId: "turn:session-1:0",

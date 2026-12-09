@@ -23,7 +23,6 @@ import {
   type DocSyncRoomState,
   useDocSyncIsSynced,
   useDocSyncRoom,
-  useIsOnDocSync,
 } from "../client/doc-sync-room";
 
 const ROOM_ID = "org-1:artifact:PRD-1";
@@ -31,8 +30,6 @@ const WAIT = { timeout: 5000 };
 
 let server: Server | undefined;
 
-// jsdom replaces `Event`, which Node's own WebSocket then refuses to dispatch;
-// `ws` brings its own event classes.
 beforeEach(() => {
   vi.stubGlobal("WebSocket", NodeWebSocket);
 });
@@ -86,18 +83,42 @@ describe("DocSyncRoom against a real Hocuspocus server", () => {
     second.unmount();
   });
 
-  it("mints a new token when the provider reconnects", async () => {
+  it("names a peer missing from the org user list with an empty name", async () => {
+    const url = await startServer();
+    const first = mountRoom({ url, userId: "user-1" });
+    await waitFor(() => expect(first.synced()).toBe(true), WAIT);
+
+    const second = mountRoom({ url, userId: `${UNLISTED_USER_PREFIX}2` });
+
+    await waitFor(
+      () =>
+        expect(first.peers().others).toEqual([
+          expect.objectContaining({
+            info: expect.objectContaining({ name: "" }),
+            presence: { readOnly: false },
+          }),
+        ]),
+      WAIT
+    );
+    first.unmount();
+    second.unmount();
+  });
+
+  it("presents the held token when the provider reconnects, minting nothing", async () => {
     const url = await startServer();
     const room = mountRoom({ url, userId: "user-1" });
     await waitFor(() => expect(room.synced()).toBe(true), WAIT);
     expect(room.fetchToken).toHaveBeenCalledTimes(1);
+    const { provider } = room.handle();
+    const authenticated = vi.fn();
+    provider.on("authenticated", authenticated);
 
-    room.handle().provider.configuration.websocketProvider.webSocket?.close();
+    provider.configuration.websocketProvider.webSocket?.close();
 
-    await waitFor(() => expect(room.fetchToken).toHaveBeenCalledTimes(2), {
+    await waitFor(() => expect(authenticated).toHaveBeenCalledTimes(1), {
       timeout: 10_000,
     });
-    expect(room.fetchToken).toHaveBeenLastCalledWith(ROOM_ID);
+    expect(room.fetchToken).toHaveBeenCalledTimes(1);
     room.unmount();
   }, 15_000);
 
@@ -252,7 +273,6 @@ describe("DocSyncRoom first mint", () => {
 
     view.unmount();
 
-    // The pending 2s retry would mint a third time had unmount not cleared it.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fetchToken).toHaveBeenCalledTimes(2);
   });
@@ -275,29 +295,6 @@ describe("DocSyncRoom first mint", () => {
   });
 });
 
-describe("useIsOnDocSync", () => {
-  it("is true under a connecting DocSyncRoom and false outside one", () => {
-    const answers: boolean[] = [];
-    function Probe() {
-      answers.push(useIsOnDocSync());
-      return null;
-    }
-    const config = makeConfig("user-1", () => new Promise(() => undefined));
-    const view = render(
-      <>
-        <Probe />
-        <DocSyncConfigContext.Provider value={config}>
-          <DocSyncRoom roomId={ROOM_ID}>
-            <Probe />
-          </DocSyncRoom>
-        </DocSyncConfigContext.Provider>
-      </>
-    );
-    expect(answers).toEqual([false, true]);
-    view.unmount();
-  });
-});
-
 async function startServer(): Promise<string> {
   server = new Server({
     port: 0,
@@ -311,7 +308,6 @@ async function startServer(): Promise<string> {
   return `ws://127.0.0.1:${server.address.port}`;
 }
 
-/** The shape `@repo/app`'s `ApiError` gives a failed request: `status` 0 when no response arrived. */
 function answeredFailure(status: number): Error {
   return Object.assign(new Error(`status ${status}`), { status });
 }
@@ -339,7 +335,10 @@ function makeConfig(
   return {
     fetchToken,
     self: { id: userId, color: "var(--color-red-500)" },
-    resolveUser: (id) => ({ name: `Name of ${id}` }),
+    resolveUser: (id) =>
+      id.startsWith(UNLISTED_USER_PREFIX)
+        ? undefined
+        : { name: `Name of ${id}` },
     mentionCandidates: [],
     maxMentionSuggestions: 6,
     renderMentionSuggestions: () => null,
@@ -412,3 +411,6 @@ function mountRoom({
     unmount: () => view.unmount(),
   };
 }
+
+/** `makeConfig`'s `resolveUser` knows no user whose id starts with this. */
+const UNLISTED_USER_PREFIX = "unlisted-";

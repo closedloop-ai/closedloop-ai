@@ -1,15 +1,3 @@
-/**
- * ISS-10727: what the CLOUD read path puts on the wire for the findings funnel.
- *
- * Drives the real `loadAgentComponentInvocationReadPage` against a db double so
- * both halves are covered at the path itself: a row carrying the funnel columns
- * publishes them, and a row without them omits the fields rather than
- * serializing a zero or a `null`. The columns are not in the cloud schema yet
- * (ISS-10729 adds them), which is exactly why the absent half is the one a real
- * read hits today and why the present half must be pinned here rather than
- * waiting for the migration.
- */
-
 import { AgentComponentFindingsProvenance } from "@repo/api/src/types/agent-component-findings-provenance";
 import {
   AgentComponentInvocationAnchorKind,
@@ -92,14 +80,12 @@ function invocationRow(
   };
 }
 
-/** A hook firing: the one kind whose success is a transcript fact. */
 function hookRow(id: string, findings: FindingsColumns) {
   return invocationRow(id, findings, AgentComponentInvocationKind.Hook);
 }
 
 type InvocationRow = ReturnType<typeof invocationRow>;
 
-/** The telemetry columns a select can decline to name. */
 const TELEMETRY_COLUMNS = [
   "model",
   "inputTokens",
@@ -117,12 +103,6 @@ type BareInvocationRow = Omit<
   (typeof TELEMETRY_COLUMNS)[number]
 >;
 
-/**
- * A row from a select that never named the telemetry columns: the keys are
- * genuinely ABSENT. Spelling it `model: undefined` would be a different row
- * shape — `Object.hasOwn` is true for it — and would not pin the case that
- * threw.
- */
 function invocationRowWithoutTelemetry(id: string): BareInvocationRow {
   const absent = new Set<string>(TELEMETRY_COLUMNS);
   return Object.fromEntries(
@@ -147,8 +127,6 @@ async function readRows(rows: (InvocationRow | BareInvocationRow)[]) {
 
 describe("cloud invocation read — findings funnel", () => {
   it("publishes a stored funnel and omits it for a row that has none", async () => {
-    // TWO rows, with DIFFERENT funnels, because one row cannot tell a per-row
-    // projection from a page-wide one.
     const [measured, other, absent] = await readRows([
       invocationRow("a", { findingsEmitted: 6, findingsInvalidated: 2 }),
       invocationRow("b", { findingsEmitted: 1, findingsInvalidated: 0 }),
@@ -178,9 +156,6 @@ describe("cloud invocation read — findings funnel", () => {
       findingsEmitted: 6,
       findingsInvalidated: 2,
       findingsConfirmed: 4,
-      // ISS-10739: every Measured reading carries how the count was obtained.
-      // This row carries no label, which reads `Unresolved` — a distinct fact
-      // from either real source, not a default onto the stronger one.
       findingsProvenance: AgentComponentFindingsProvenance.Unresolved,
     });
   });
@@ -213,8 +188,6 @@ describe("cloud invocation read — findings funnel", () => {
 
 describe("cloud invocation read — per-invocation telemetry (ISS-10718)", () => {
   it("publishes stored telemetry per row and omits it for a row with none", async () => {
-    // TWO rows with DIFFERENT telemetry: one row cannot tell a per-row
-    // projection from a page-wide one.
     const [measured, other, absent] = await readRows([
       invocationRow("a", {
         model: "claude-opus-4",
@@ -269,9 +242,6 @@ describe("cloud invocation read — per-invocation telemetry (ISS-10718)", () =>
     expect(failed).toMatchObject({ succeeded: false });
   });
 
-  // ISS-10718 (@whitlockk, @tamsinb review): the read applies the SAME two kind
-  // gates the write side does, so a stored value on a kind nothing measures or
-  // adjudicates cannot reach one surface while the other refuses it.
   it("withholds labelled usage from a kind nothing measures", async () => {
     const [hook] = await readRows([
       hookRow("a", {
@@ -290,7 +260,6 @@ describe("cloud invocation read — per-invocation telemetry (ISS-10718)", () =>
     ]) {
       expect(Object.hasOwn(hook, key)).toBe(false);
     }
-    // footprintTokens is kind-agnostic by design and is NOT withheld.
     expect(hook).toMatchObject({ footprintTokens: 4096 });
   });
 
@@ -304,13 +273,7 @@ describe("cloud invocation read — per-invocation telemetry (ISS-10718)", () =>
 
 describe("cloud invocation read — a row that never selected the columns", () => {
   it("omits telemetry when the columns are ABSENT, not null", async () => {
-    // Not the same fixture as the null case above: a row from a select that
-    // never named the column carries `undefined`, and reading `.toNumber()` off
-    // an absent Decimal THREW rather than degrading. Both spellings of "no
-    // value" must land on the same omission.
     const bare = invocationRowWithoutTelemetry("a");
-    // The fixture itself is the contract here: if these keys were merely
-    // holding `undefined`, the case would not be the one that threw.
     for (const key of TELEMETRY_COLUMNS) {
       expect(Object.hasOwn(bare, key)).toBe(false);
     }

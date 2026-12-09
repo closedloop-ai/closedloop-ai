@@ -17,12 +17,6 @@ import {
 } from "../../lib/__tests__/custom-field-details-fixtures";
 import { TextFieldEditor } from "../custom-field-scalar-value-editors";
 
-/**
- * ISS-12302: `inlineCommit` with two saves of one field in flight, through the
- * real `useUpdateCustomFieldValue`, whose per-call `mutate` callbacks fire only
- * for the latest call.
- */
-
 const put = vi.fn();
 
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
@@ -45,7 +39,7 @@ beforeEach(() => {
   put.mockReset();
 });
 
-describe("TextFieldEditor with inlineCommit, two saves in flight", () => {
+describe("TextFieldEditor, two saves in flight", () => {
   it("puts back the first save, not the original value, when the second is refused after the first confirms", async () => {
     const first = deferred();
     const second = deferred();
@@ -56,7 +50,6 @@ describe("TextFieldEditor with inlineCommit, two saves in flight", () => {
         entityType={CustomFieldEntityType.Session}
         fieldId={TEXT.id}
         fieldName="Risk"
-        inlineCommit
         value={makeValue(TEXT, { textValue: "low" })}
       />,
       { wrapper: createWrapperWithClient(createTestQueryClient()) }

@@ -3,20 +3,6 @@ import { SeedOrgPreflightStatus } from "../../non-empty-org-guard";
 import { SeedAuditMode } from "../../profiles";
 import { resolveAuditMode, resolveSeedTarget } from "../../target-resolution";
 
-/**
- * Which organization and user a seed run targets.
- *
- * The ambiguity refusals are what these tests are really for. With no explicit
- * `--organization-id` / `--user-id`, the run INFERS its target — and an
- * inference that silently picked the first of several organizations would seed,
- * or with `--reset` WIPE, the wrong one. Both resolvers read `take: 2` and
- * refuse when a second row exists rather than ordering and taking the first, so
- * these cases assert the refusal, not just the happy path.
- *
- * Every function already took `prisma` as a parameter, so a fake client is
- * enough — no database.
- */
-
 const AMBIGUOUS_ORG = /multiple organizations exist/;
 const AMBIGUOUS_USER = /multiple users exist/;
 const ORG_NOT_FOUND = /target organization was not found/;
@@ -77,8 +63,6 @@ describe("resolveSeedTarget — explicit flags", () => {
   });
 
   it("refuses when the named user is not in the target organization", async () => {
-    // The user lookup is scoped by organizationId, so a real user in ANOTHER
-    // org resolves to null here — and must be refused rather than seeded.
     const prisma = fakePrisma({ orgFindUnique: ORG, userFindFirst: null });
 
     await expect(
@@ -108,8 +92,6 @@ describe("resolveSeedTarget — inference refuses to guess", () => {
   });
 
   it("REFUSES when more than one organization exists", async () => {
-    // The dangerous case: with --reset this would wipe whichever org happened
-    // to sort first.
     const prisma = fakePrisma({ orgFindMany: [ORG, { id: "org-2" }] });
 
     await expect(
@@ -181,7 +163,6 @@ describe("resolveSeedTarget — legacy path", () => {
   });
 
   it("refuses when the resolved user's organization is missing", async () => {
-    // A dangling organizationId is corrupt data, not a seedable target.
     const prisma = fakePrisma({ userFindFirst: USER, orgFindUnique: null });
 
     await expect(
@@ -190,10 +171,6 @@ describe("resolveSeedTarget — legacy path", () => {
   });
 
   it("takes the legacy path only when BOTH reset and flags are absent", async () => {
-    // An explicit flag alone is enough to leave the legacy path, even without
-    // --reset.
-    // Only the org is named, so the USER is still inferred — via findMany,
-    // not findFirst.
     const prisma = fakePrisma({
       orgFindUnique: ORG,
       userFindMany: [{ id: "user-1", email: "a@example.com" }],
@@ -240,8 +217,6 @@ describe("resolveAuditMode", () => {
   });
 
   it("does not record a forced overwrite when there were no conflicts", () => {
-    // forceOverwrite is an operator intent; without conflicts nothing was
-    // actually overwritten, and the audit must not claim otherwise.
     expect(
       resolveAuditMode({
         conflicts: [],

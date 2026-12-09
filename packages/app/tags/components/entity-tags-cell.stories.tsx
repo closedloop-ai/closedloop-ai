@@ -21,12 +21,6 @@ const crowdedTags: TagSummary[] = [
   { id: "t4", name: "platform-observability", color: TagColor.Emerald },
 ];
 
-/**
- * ISS-9215: the one tags cell Sessions, Branches and Documents all render. The
- * matrix worth seeing is what the cell OFFERS, which is a product of the
- * reader's grants and whether the row has anything to show — a state a test
- * can name but not judge for crowding at a real column width.
- */
 const meta: Meta<typeof EntityTagsCell> = {
   title: "Composites v1.0/Tags/Entity Tags Cell",
   component: EntityTagsCell,
@@ -48,31 +42,22 @@ export const Editable: Story = {
   args: { tags: twoTags },
 };
 
-/** Nothing applied yet: the trigger is the affordance. */
 export const EditableEmpty: Story = {
   args: { tags: [] },
 };
 
-/** Past the visible cap the overflow indicator holds the rest. */
 export const OverflowingChips: Story = {
   args: { tags: crowdedTags },
 };
 
-/**
- * Documents' layout: the chips navigate, so they sit BESIDE the trigger rather
- * than inside it — a `<button>` cannot nest in a `<button>`. The cap still
- * belongs to the cell, so this crowds no more than `OverflowingChips` does.
- */
 export const NavigableChips: Story = {
   args: { onChipClick: () => undefined, tags: crowdedTags },
 };
 
-/** No grant to apply or remove: chips, and no control that cannot act. */
 export const ReadOnly: Story = {
   args: { canApply: false, canRemove: false, tags: twoTags },
 };
 
-/** Read-only and untagged — the grid's own empty-value glyph. */
 export const ReadOnlyEmpty: Story = {
   args: { canApply: false, canRemove: false, tags: [] },
 };

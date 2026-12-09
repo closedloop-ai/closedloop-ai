@@ -1,7 +1,3 @@
-/**
- * Tests for async and sync login-shell binary resolution from shell-path.ts.
- */
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -37,10 +33,6 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-/**
- * Create a temporary directory with an executable file at the given name.
- * Returns the directory path and the full path to the fake binary.
- */
 function makeTempBin(name: string): { dir: string; binPath: string } {
   const dir = makeTempDir("resolve-binary-test-");
   const binPath = path.join(dir, name);
@@ -48,10 +40,6 @@ function makeTempBin(name: string): { dir: string; binPath: string } {
   return { dir, binPath };
 }
 
-/**
- * Create a temporary directory with a non-executable file at the given name.
- * Returns the directory path and the full path to the fake binary.
- */
 function makeTempNonExecutableBin(name: string): {
   dir: string;
   binPath: string;
@@ -90,10 +78,6 @@ async function expectParity(
 }
 
 const ALL_BINARY_NAMES: BinaryName[] = ["claude", "codex", "python3", "git"];
-
-// ---------------------------------------------------------------------------
-// resolveBinaryFromLoginShell (async)
-// ---------------------------------------------------------------------------
 
 describe("resolveBinaryFromLoginShell: override valid (file exists and is executable)", () => {
   for (const name of ALL_BINARY_NAMES) {
@@ -152,9 +136,6 @@ describe("resolveBinaryFromLoginShell: no override, binary on PATH", () => {
 describe("resolveBinaryFromLoginShell: no override, binary not on PATH", () => {
   for (const name of ALL_BINARY_NAMES) {
     test(`${name}: returns source "fallback" with bare binary name`, async () => {
-      // Disable the known-location tier so a host that happens to have the
-      // binary installed at a known path does not turn this into a
-      // "known_location" hit.
       _setKnownBinaryLocationsForResolverTest({ [name]: [] });
       process.env.PATH = makeTempDir("resolve-binary-empty-");
       setShellPathForTest();
@@ -165,10 +146,6 @@ describe("resolveBinaryFromLoginShell: no override, binary not on PATH", () => {
     });
   }
 });
-
-// ---------------------------------------------------------------------------
-// resolveBinaryFromLoginShellSync (sync)
-// ---------------------------------------------------------------------------
 
 describe("resolveBinaryFromLoginShellSync: override valid (file exists and is executable)", () => {
   for (const name of ALL_BINARY_NAMES) {
@@ -238,10 +215,6 @@ describe("resolveBinaryFromLoginShellSync: no override, binary not on PATH", () 
   }
 });
 
-// ---------------------------------------------------------------------------
-// Sync/async parity
-// ---------------------------------------------------------------------------
-
 describe("resolveBinaryFromLoginShell sync/async parity", () => {
   for (const name of ALL_BINARY_NAMES) {
     test(`${name}: valid override`, async () => {
@@ -282,10 +255,6 @@ describe("resolveBinaryFromLoginShell sync/async parity", () => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// GUI PATH regression coverage
-// ---------------------------------------------------------------------------
-
 describe("resolveBinaryFromLoginShellSync: login shell drives discovery, not process.env.PATH", () => {
   test("finds claude via fake login shell when inherited PATH excludes its dir", () => {
     const { dir, binPath } = makeTempBin("claude");
@@ -304,10 +273,6 @@ describe("resolveBinaryFromLoginShellSync: login shell drives discovery, not pro
     assert.equal(result.path, binPath);
   });
 });
-
-// ---------------------------------------------------------------------------
-// FEA-935: async resolver honors getShellPath independently of inherited PATH
-// ---------------------------------------------------------------------------
 
 describe("resolveBinaryFromLoginShell: getShellPath drives discovery, not process.env.PATH (FEA-935)", () => {
   test("finds binary via getShellPath() even when process.env.PATH excludes its dir", async () => {
@@ -335,14 +300,8 @@ describe("resolveBinaryFromLoginShell: getShellPath drives discovery, not proces
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3742: known-location tier — installed-but-not-on-PATH detection
-// ---------------------------------------------------------------------------
-
 describe("resolveBinaryFromLoginShell: known-location tier (FEA-3742)", () => {
   test("finds claude at a known location (e.g. ~/.claude/local/claude) when not on PATH", async () => {
-    // Simulate the native installer: claude exists at a known absolute path
-    // that the login-shell PATH does not export.
     const { binPath } = makeTempBin("claude");
     _setKnownBinaryLocationsForResolverTest({ claude: [binPath] });
 
@@ -380,8 +339,6 @@ describe("resolveBinaryFromLoginShell: known-location tier (FEA-3742)", () => {
   });
 
   test("rejects a non-executable known-location candidate and falls back", async () => {
-    // A file exists at the known path but is not executable (no X_OK): the
-    // known-location tier must skip it rather than return a broken path.
     const { binPath: nonExecBin } = makeTempNonExecutableBin("claude");
     _setKnownBinaryLocationsForResolverTest({ claude: [nonExecBin] });
 
@@ -407,10 +364,5 @@ describe("resolveBinaryFromLoginShell: known-location tier (FEA-3742)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// BinaryName compile-time type check
-// ---------------------------------------------------------------------------
-// This is intentionally a type-only assertion. These names are accepted
-// as BinaryName at compile time; no runtime assertion is needed.
 const _typeCheck: BinaryName[] = ["claude", "codex", "python3", "git"];
 void _typeCheck;

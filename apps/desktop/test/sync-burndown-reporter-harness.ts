@@ -1,13 +1,3 @@
-/**
- * @file sync-burndown-reporter-harness.ts
- * @description ISS-5387 — the fake store, logger, and stall sink every
- * `SyncBurndownReporter` suite drives the reporter through.
- *
- * Shared rather than duplicated: the reporter's stall suites live in
- * `sync-burndown-reporter-stalls.test.ts` and the rest in
- * `sync-burndown-reporter.test.ts`, and a second copy of this fixture would let
- * the two drift onto different notions of a healthy sample.
- */
 import type { SessionCursorBoundary } from "../src/main/agent-sync/agent-session-sync-cursor-prefix.js";
 import type {
   SyncBurndownQuery,
@@ -33,9 +23,6 @@ export type LoggedLine = { level: SyncBurndownLogLevel; message: string };
 export function emptySample(): SyncBurndownStoreSample {
   return {
     sessionOutbox: {
-      // ISS-10082: `emptySample()` is a lane that LOOKED and found nothing, which
-      // is what almost every suite here means. A suite exercising the unread case
-      // sets `Unqueried` explicitly.
       remainderBasis: SyncLaneRemainderBasis.Counted,
       pending: 0,
       readyPending: 0,
@@ -85,11 +72,6 @@ export type Harness = {
   setSample: (sample: SyncBurndownStoreSample) => void;
   setRunning: (running: boolean) => void;
   setComputeTargetId: (computeTargetId: string | null) => void;
-  /**
-   * ISS-9744: drop the lane source keys, as an unpaired or offline install has
-   * them. The store short-circuits its scoped reads on a null key, so this is
-   * how a suite reaches the counts that were never actually measured.
-   */
   setSourceKeys: (keys: {
     session?: string | null;
     invocation?: string | null;
@@ -104,22 +86,9 @@ export function buildHarness(
     running?: boolean;
     sample?: SyncBurndownStoreSample;
     consented?: boolean;
-    /** ISS-8768: per-lane consent, for the lanes whose axes differ. */
     consentedLanes?: (lane: SyncLaneId) => boolean;
-    /**
-     * ISS-8768: override the sample cadence the gate-shut WARN log's hourly
-     * throttle computes against, so a throttle-window test does not need
-     * dozens of `sampleOnce()` passes at the real 60s default.
-     */
     intervalMs?: number;
-    /**
-     * ISS-9246: the telemetry promotion sink. Passed through rather than given
-     * its own fixture so the gauge suite drives the SAME reporter the log suites
-     * do - a second harness is how the two would come to disagree about what a
-     * sample contains.
-     */
     onSample?: (snapshot: SyncBurndownSnapshot) => void;
-    /** ISS-10429: the session service's in-memory cursor boundary. */
     readSessionCursorBoundary?: () => SessionCursorBoundary | null;
   } = {}
 ): Harness {
@@ -204,11 +173,6 @@ export function messages(lines: LoggedLine[]): string {
   return lines.map((line) => line.message).join("\n");
 }
 
-/**
- * ISS-7401: the session outbox at a steady state where enqueue matches drain.
- * Depth is FLAT across both samples and the watermark is parked, which is what
- * `persistCursorIfCaughtUp` does by design while any row is queued.
- */
 export function refillingSessionOutboxSample(
   pending: number,
   oldestPendingSinceIso = "2026-08-06T11:00:00.000Z"

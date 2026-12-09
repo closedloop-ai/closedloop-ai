@@ -33,8 +33,6 @@ const COMMIT_AT = "2026-08-12T10:00:00.000Z";
 
 describe("capturePushBranchActivity", () => {
   beforeEach(() => {
-    // The production module reaches the compare only through this helper, so
-    // routing the callback here proves the compare is the read it performs.
     mocks.readWithInstallationClient.mockImplementation(
       (_installationId: string, read: (octokit: unknown) => unknown) => read({})
     );
@@ -60,8 +58,6 @@ describe("capturePushBranchActivity", () => {
         pushLineDelta: { linesAdded: 15, linesRemoved: 3 },
       })
     );
-    // base then head, in that order: swapping them reverses the diff, so the
-    // additions and deletions trade places and nothing else would notice.
     expect(mocks.compare).toHaveBeenCalledWith(
       expect.anything(),
       "closedloop-ai",
@@ -104,8 +100,6 @@ describe("capturePushBranchActivity", () => {
     }
   );
 
-  // A branch create sends the zero sha as `before`. Comparing against it 404s,
-  // which would leave the first push of every branch permanently unmeasurable.
   it("compares a branch-create push against the repository default, not the zero sha", async () => {
     mocks.compare.mockResolvedValue(
       comparedFiles([{ additions: 7, deletions: 1 }])
@@ -129,11 +123,6 @@ describe("capturePushBranchActivity", () => {
     );
   });
 
-  // The compare above ran against `main`, a MOVING ref, while the payload's
-  // `before` is the all-zero sha. Handing the producer either would file these
-  // totals under a range they were never computed over, and `main` can advance
-  // between this deferred read and the write. The provider's merge base is the
-  // commit the diff actually used and cannot go stale.
   it("hands the producer the compared merge base, not the ref or the payload sha", async () => {
     mocks.compare.mockResolvedValue(
       comparedFiles([{ additions: 7, deletions: 1 }])
@@ -148,9 +137,6 @@ describe("capturePushBranchActivity", () => {
     );
   });
 
-  // An unusable delta does not make the range unknown: the compare still names
-  // the base it read, and a row carrying a truthful range with a null delta is
-  // the honest record. A failed compare read no range at all.
   it.each([
     { name: "a truncated compare", compared: comparedFiles([], true) },
     { name: "a compare that named no files", compared: comparedFiles([]) },
@@ -183,8 +169,6 @@ describe("capturePushBranchActivity", () => {
     await capturePushBranchActivity(captureInput({ commits: [] }));
 
     expect(mocks.compare).not.toHaveBeenCalled();
-    // The producer still runs and fails closed on the missing occurrence time;
-    // the capture never decides on its own whether a row is written.
     expect(mocks.persist).toHaveBeenCalledWith(
       expect.objectContaining({ pushLineDelta: null })
     );
@@ -200,11 +184,6 @@ describe("capturePushBranchActivity", () => {
   });
 });
 
-/**
- * `comparedFilesMock` pins `capped: false`, so the capped arm this suite exists
- * to cover has to build the value itself; the provider-result envelope around it
- * still comes from the shared helper.
- */
 function comparedFiles(
   files: readonly { additions: number; deletions: number }[],
   capped = false

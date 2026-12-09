@@ -10,20 +10,13 @@ import {
   checklistItemSelector,
 } from "./use-onboarding-checklist";
 
-/**
- * The checklist row this anchors to — built from the shared selector helper, so
- * the attribute the checklist stamps and the attribute this queries are one
- * declaration rather than two strings that compile independently.
- */
 export const INVITE_SPOTLIGHT_ANCHOR_SELECTOR = checklistItemSelector(
   ChecklistItemId.InviteMembers
 );
 
 const SPOTLIGHT_PADDING = 8;
 const CARD_GAP = 12;
-/** Keeps the card off the very edge when it has to be clamped. */
 const VIEWPORT_MARGIN = 12;
-/** Matches `max-w-xs` on the card. */
 const CARD_WIDTH = 320;
 
 type SpotlightRect = {
@@ -39,20 +32,6 @@ type InviteSpotlightProps = {
   readonly onInvite: () => void;
 };
 
-/**
- * ISS-5490 FR-7: the post-onboarding nudge toward inviting teammates. Highlights
- * the "Invite team members" checklist row and floats a card beside it.
- *
- * Deliberately NON-modal. The dim and outline are `pointer-events-none`, so the
- * rest of the page stays clickable and the keyboard is never trapped; Escape
- * dismisses. A first-run nudge that held the app hostage would be a worse
- * version of the blocking step this whole change removed.
- *
- * It measures a live DOM node, so it has to survive that node going away: the
- * checklist unmounts when every item completes, when it is dismissed, and while
- * its status query is loading. In each case the anchor lookup misses and the
- * spotlight renders nothing rather than pinning a card to stale coordinates.
- */
 export function InviteSpotlight({
   active,
   onDismiss,
@@ -62,10 +41,6 @@ export function InviteSpotlight({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [cardHeight, setCardHeight] = useState(0);
 
-  // Measured, not assumed: the card's height depends on how its copy wraps, and
-  // the placement below cannot decide whether the card fits under the anchor
-  // without it. Layout effect so the corrected position paints in the same frame
-  // instead of as a visible jump.
   useLayoutEffect(() => {
     const element = cardRef.current;
     if (element) {
@@ -96,8 +71,6 @@ export function InviteSpotlight({
     };
     measure();
 
-    // Scroll fires per frame; coalesce so a fling does not re-render the card on
-    // every event.
     let frame = 0;
     const scheduleMeasure = () => {
       if (frame !== 0) {
@@ -114,21 +87,10 @@ export function InviteSpotlight({
       }
     };
 
-    // Capture phase: the checklist scrolls inside the page's own overflow
-    // container, not the window, so a bubbling listener would never see it.
     window.addEventListener("scroll", scheduleMeasure, true);
     window.addEventListener("resize", scheduleMeasure);
     window.addEventListener("keydown", onKeyDown);
 
-    // The anchor also moves without either event firing: the checklist inserts
-    // the Google row above this one when its flag resolves, which shifts the
-    // invite row down while the page neither scrolls nor resizes, leaving the
-    // hole cut over the wrong row.
-    //
-    // Watch the LIST, not the row's parent. Inserting a sibling changes the
-    // list's height and nothing else's — the row keeps its box, and so does the
-    // `Link` wrapping it, so an observer on either would never fire. The row is
-    // observed too, for the copy-wraps-differently case where it alone resizes.
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
@@ -167,11 +129,6 @@ export function InviteSpotlight({
         aria-hidden="true"
         className="pointer-events-none fixed z-40 rounded-md outline-2 outline-primary"
         style={{
-          // A flat black scrim, matching the catalog Dialog overlay. The
-          // prototype dimmed with `var(--foreground)`, which is near-BLACK in
-          // light mode and near-WHITE in dark — so on a dark OS (the theme
-          // provider defaults to system) this washed the whole app white
-          // instead of dimming it.
           boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.5)",
           top: spotlight.top,
           left: spotlight.left,
@@ -212,18 +169,6 @@ export function InviteSpotlight({
   );
 }
 
-/**
- * Place the card against the anchor without letting it leave the viewport.
- *
- * The card is `fixed`, so anything off-screen is unreachable — a user cannot
- * scroll to it and can only dismiss a thing they were never able to read. That
- * is not hypothetical here: the invite row is the last of six (seven with Drive
- * on), so it lands much further down the page than the five-row prototype this
- * was ported from.
- *
- * Below the anchor when it fits, above when it does not, clamped to the viewport
- * when neither does.
- */
 function resolveCardPosition(
   spotlight: SpotlightRect,
   cardHeight: number

@@ -1,10 +1,3 @@
-/**
- * Every factory here stamps a row that webhook-wins conflict resolution later
- * reads (FEA-2732), so the mechanism/trigger/credential triple is a contract,
- * not a detail. The `isGitHubAppFetchMechanism` table is keyed on the canonical
- * const so a newly added mechanism fails typecheck until it is classified.
- */
-
 import {
   GitHubFetchCredentialType,
   GitHubFetchMechanism,

@@ -81,8 +81,8 @@ describe("getSelectedPullRequestFileContentEvidence", () => {
         },
       },
     });
-    expect(mockGetClassifiedBoundedFileContentAtRef).toHaveBeenNthCalledWith(
-      1,
+    expect(mockGetClassifiedBoundedFileContentAtRef).toHaveBeenCalledTimes(2);
+    expect(mockGetClassifiedBoundedFileContentAtRef).toHaveBeenCalledWith(
       octokit,
       "acme",
       "widgets",
@@ -90,8 +90,7 @@ describe("getSelectedPullRequestFileContentEvidence", () => {
       BASE_SHA,
       1024
     );
-    expect(mockGetClassifiedBoundedFileContentAtRef).toHaveBeenNthCalledWith(
-      2,
+    expect(mockGetClassifiedBoundedFileContentAtRef).toHaveBeenCalledWith(
       octokit,
       "acme",
       "widgets",
@@ -444,10 +443,6 @@ describe("getSelectedPullRequestFileContentEvidence", () => {
   it.each(["acme/widgets/extra", "acme/widgets/", "acme", "/widgets"])(
     "refuses to read content for the structurally invalid identity %s (ISS-7548)",
     async (repositoryFullName) => {
-      // Defensive in practice — the only producer of SelectedPullRequestEvidence
-      // strict-parses this name before setting it. The branch is pinned anyway,
-      // because nothing in the type stops a future producer from handing over a
-      // name whose first two segments address a DIFFERENT repository's file.
       const evidence = makeEvidence(makeFile());
       evidence.identity.repositoryFullName = repositoryFullName;
 
@@ -458,8 +453,6 @@ describe("getSelectedPullRequestFileContentEvidence", () => {
         1024
       );
 
-      // The identity parse guards each content reference, so an unaddressable
-      // name surfaces per side rather than failing the whole evidence read.
       expect(result).toMatchObject({
         status: SelectedPullRequestFileContentEvidenceAvailability.Available,
         value: {

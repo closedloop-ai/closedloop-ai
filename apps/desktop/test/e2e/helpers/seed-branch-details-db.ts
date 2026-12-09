@@ -1,17 +1,6 @@
-/**
- * Focused local-Desktop seed for the ISS-4473 Branch Details E2E.
- *
- * The fixture deliberately stops at the local persistence boundary: two
- * associated pull requests are real SQLite rows, while provider
- * checks, files/diffs, comments, and explicit PRODUCES relationships remain
- * absent. The launched page must describe those lanes as unavailable or
- * incomplete instead of fabricating cloud parity.
- */
-
 import { applyDesktopSeedPragmas, openSeedClient } from "./desktop-seed-core";
 import { seedClosedAtOnlySinglePrBranch } from "./seed-branches-db";
 
-/** Raw `summary` of the seeded `TurnDuration` row; the trace must not render it. */
 export const SEEDED_TURN_DURATION_MS = "52900";
 
 export type BranchDetailsSeed = {
@@ -30,7 +19,6 @@ export type BranchDetailsSeed = {
   };
 };
 
-/** Seed one branch with an active PR and a selectable merged predecessor. */
 export async function seedBranchDetails(
   userDataDir: string,
   seed: BranchDetailsSeed
@@ -128,11 +116,6 @@ function pullRequestUrl(repoFullName: string, number: number): string {
   return `https://github.com/${repoFullName}/pull/${number}`;
 }
 
-/**
- * ISS-12467: the end-of-turn `TurnDuration` row the importer writes for every
- * completed turn (`write-core-import-phases-events.ts`), with the duration in
- * `summary`. Stamped at seed time, at or after the seeded tool event's "now".
- */
 function turnDurationEventBatchItem(sessionId: string): {
   sql: string;
   args: string[];

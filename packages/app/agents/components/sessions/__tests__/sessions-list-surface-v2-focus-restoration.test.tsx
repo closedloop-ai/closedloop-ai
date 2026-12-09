@@ -1,51 +1,23 @@
-/**
- * ISS-9555 — keyboard focus restoration on the Sessions list, and the gate that
- * decides whether it happens at all.
- *
- * The design-system suite proves what `GridTableV2` DOES with a resume key, and
- * `use-sessions-focus-restoration.test.tsx` proves when the page-turn restore
- * must not fire and when the remembered row may be consumed. Only this file
- * proves the thing that ships: that `SessionsListSurfaceV2` reads
- * `sessions-focus-restoration` for itself — through the RESOLUTION-AWARE gate,
- * so an assignment that lands after mount still resumes — that the row is
- * recorded by the LINK the reader actually activates and only when that click
- * navigates THIS tab, and that with the key closed the surface behaves exactly
- * as it did before.
- *
- * THREE cases carry a flag-OFF twin on the same fixture, each asserting a
- * DIFFERENT outcome: the page turn, the resume, and the click-recorded resume. A
- * pair that agreed would stay green against a surface that had stopped reading
- * the key at all — which is the failure this gate exists to prevent.
- *
- * The other three have no twin, and that is deliberate rather than missing. Each
- * asserts the ENTRY cell, which is also the flag-off answer, so a twin would
- * assert the same outcome and prove nothing; each is instead pinned by a
- * mutation of its own subject — the grid's staleness guard for the off-page
- * case, `isModifiedClick` for the modifier click, and the readiness half of the
- * gate for the unresolved case, whose own first assertion (entry cell, before
- * the flag answers) is the half that would go green without it.
- */
-
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
-import { SESSIONS_FOCUS_RESTORATION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import { tooltipMockModule } from "@repo/app/test/mocks/tooltip";
-import { EMPTY_TABLE_GROUPING } from "@repo/design-system/components/ui/table-toolbar-model";
+import {
+  EMPTY_TABLE_GROUPING,
+  TableGroupOrder,
+} from "@repo/design-system/components/ui/table-toolbar-model";
 import {
   rovingTabStop,
   rowIdOfTabStop,
 } from "@repo/design-system/test/grid-roving-tab-stop";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FeatureFlagAdapter } from "../../../../shared/feature-flags/feature-flag-adapter";
-import { FeatureFlagAdapterProvider } from "../../../../shared/feature-flags/provider";
 import { DEFAULT_DATE_RANGE } from "../../../../shared/lib/format-utils";
-import { AppCoreStoryProviders } from "../../../../shared/storybook/decorators";
 import { DEFAULT_SESSION_FACET_FILTERS } from "../../../lib/session-filter-adapter";
 import {
   isSessionsListReadPending,
   SessionsListReadState,
 } from "../../../lib/sessions-list-read-state";
+import { SESSIONS_STATUS_COLUMN_ID } from "../../../lib/sessions-table-columns";
 import {
   createSessionTableRowFixture,
   SESSION_FIXTURE_NOW_MS,
@@ -79,9 +51,7 @@ const BASE_VIEW: SessionsListViewState = {
   scopeUserId: null,
 };
 
-const OPEN = [SESSIONS_FOCUS_RESTORATION_FEATURE_FLAG_KEY];
-const CLOSED: readonly string[] = [];
-
+const OPEN: readonly string[] = [];
 let restoreContainerWidth: (() => void) | null = null;
 
 function surface(page: number, pageSize: number) {
@@ -99,31 +69,30 @@ function surface(page: number, pageSize: number) {
   );
 }
 
-/** Both rows on one page, so a resumed row is distinguishable from the first. */
 function renderWholeList(enabledFlags: readonly string[]) {
   return renderWithFlags(surface(0, ROWS.length), [...enabledFlags]);
 }
 
-/** One row per page, so a page turn replaces every cell. */
 function renderPaged(enabledFlags: readonly string[]) {
   const result = renderWithFlags(surface(0, 1), [...enabledFlags]);
   return { ...result, turnPage: () => result.rerender(surface(1, 1)) };
 }
 
-/**
- * A SERVER-DRIVEN Sessions surface, the shape both hosts drive it in: the host
- * owns the query, reports its read state, and withholds `totalRows` until the
- * read has actually settled (ISS-9554).
- */
 function serverDrivenSurface({
+  grouped = false,
+  isPlaceholderPage = false,
   page,
   readState,
   rows,
+  scopeUserId = null,
   totalRows,
 }: {
+  grouped?: boolean;
+  isPlaceholderPage?: boolean;
   page: number;
   readState: SessionsListReadState;
   rows: readonly SessionTableRow[];
+  scopeUserId?: string | null;
   totalRows?: number;
 }) {
   return (
@@ -131,11 +100,26 @@ function serverDrivenSurface({
       controlledView={{
         onChange: () => undefined,
         readState,
-        value: { ...BASE_VIEW, page },
+        value: {
+          ...BASE_VIEW,
+          grouping: grouped
+            ? {
+                ...EMPTY_TABLE_GROUPING,
+                primary: {
+                  fieldId: SESSIONS_STATUS_COLUMN_ID,
+                  order: TableGroupOrder.Ascending,
+                  showEmptyGroups: false,
+                },
+              }
+            : EMPTY_TABLE_GROUPING,
+          page,
+          scopeUserId,
+        },
         ...(totalRows === undefined ? {} : { totalRows }),
       }}
       getSessionHref={(row) => `/sessions/${row.id}`}
       isPending={isSessionsListReadPending(readState)}
+      isPlaceholderPage={isPlaceholderPage}
       pageSize={ROWS.length}
       rows={rows}
       usage={undefined}
@@ -143,47 +127,8 @@ function serverDrivenSurface({
   );
 }
 
-/**
- * A gate that answers ENABLED, but only once `resolveFlagEnabled()` is called —
- * the shape of every real web load, where PostHog's assignment lands after the
- * first render. Module state read by a SINGLE adapter object, so the tree keeps
- * one adapter identity across the flip exactly as a real provider does.
- */
-let pendingFlagResolved = false;
-const PENDING_FLAG_ADAPTER: FeatureFlagAdapter = {
-  useFeatureFlagEnabled: (key) =>
-    pendingFlagResolved && key === SESSIONS_FOCUS_RESTORATION_FEATURE_FLAG_KEY,
-  useFeatureFlagResolved: () => pendingFlagResolved,
-};
-
-function pendingFlagTree() {
-  // A FRESH element each call: React bails out of re-rendering a subtree handed
-  // the identical element object, which would hide the flip this drives.
-  return (
-    <AppCoreStoryProviders>
-      <FeatureFlagAdapterProvider adapter={PENDING_FLAG_ADAPTER}>
-        {surface(0, ROWS.length)}
-      </FeatureFlagAdapterProvider>
-    </AppCoreStoryProviders>
-  );
-}
-
-function renderWithPendingFlag() {
-  const result = render(pendingFlagTree());
-  return {
-    ...result,
-    resolveFlagEnabled: () => {
-      pendingFlagResolved = true;
-      result.rerender(pendingFlagTree());
-    },
-  };
-}
-
 beforeEach(() => {
-  // Module state: a case that primed the remembered row would otherwise decide
-  // the next one's result.
   takeOpenedSessionRow();
-  pendingFlagResolved = false;
   restoreContainerWidth = stubContainerWidthPx(1440);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(SESSION_FIXTURE_NOW_MS);
@@ -196,6 +141,104 @@ afterEach(() => {
 });
 
 describe("Sessions list focus restoration, page turn", () => {
+  it.each([false, true])(
+    "AC-1 AC-3 AC-5 AC-8 keeps the third destination through pending, failure and retry, grouped=%s",
+    (grouped) => {
+      const settled = serverDrivenSurface({
+        grouped,
+        page: 0,
+        readState: SessionsListReadState.Settled,
+        rows: ROWS,
+        totalRows: 6,
+      });
+      const { rerender } = renderWithFlags(settled, [...OPEN]);
+      const lastPage = screen.getByRole("link", { name: "3" });
+      act(() => lastPage.focus());
+
+      rerender(
+        serverDrivenSurface({
+          grouped,
+          isPlaceholderPage: true,
+          page: 1,
+          readState: SessionsListReadState.Placeholder,
+          rows: ROWS,
+        })
+      );
+
+      expect(screen.getByRole("link", { name: "3" })).toBe(lastPage);
+      expect(lastPage).toHaveFocus();
+      expect(lastPage).toHaveAttribute("aria-disabled", "true");
+
+      rerender(
+        serverDrivenSurface({
+          grouped,
+          page: 1,
+          readState: SessionsListReadState.Error,
+          rows: [],
+        })
+      );
+      expect(screen.queryByRole("link", { name: "3" })).not.toBeInTheDocument();
+
+      rerender(
+        serverDrivenSurface({
+          grouped,
+          page: 1,
+          readState: SessionsListReadState.Loading,
+          rows: [],
+        })
+      );
+      expect(screen.getByRole("link", { name: "3" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "3" })).toHaveAttribute(
+        "aria-disabled",
+        "true"
+      );
+
+      rerender(
+        serverDrivenSurface({
+          grouped,
+          isPlaceholderPage: true,
+          page: 0,
+          readState: SessionsListReadState.Placeholder,
+          rows: ROWS,
+          scopeUserId: "another-user",
+        })
+      );
+      expect(screen.queryByRole("link", { name: "3" })).not.toBeInTheDocument();
+    }
+  );
+
+  it("AC-12 clears a known pager after Unavailable before another pending read", () => {
+    const { rerender } = renderWithFlags(
+      serverDrivenSurface({
+        page: 0,
+        readState: SessionsListReadState.Settled,
+        rows: ROWS,
+        totalRows: 6,
+      }),
+      [...OPEN]
+    );
+    expect(screen.getByRole("link", { name: "3" })).toBeVisible();
+
+    rerender(
+      serverDrivenSurface({
+        page: 1,
+        readState: SessionsListReadState.Unavailable,
+        rows: [],
+      })
+    );
+    expect(screen.queryByRole("navigation", { name: "pagination" })).toBeNull();
+
+    rerender(
+      serverDrivenSurface({
+        page: 1,
+        readState: SessionsListReadState.Loading,
+        rows: [],
+      })
+    );
+    expect(screen.queryByRole("link", { name: "3" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "pagination" })).toBeNull();
+  });
+
   it("takes focus back into the grid when the gate is open", () => {
     const { turnPage } = renderPaged(OPEN);
     const leftBehind = rovingTabStop();
@@ -208,18 +251,6 @@ describe("Sessions list focus restoration, page turn", () => {
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement).toBe(rovingTabStop());
   });
-
-  it("leaves focus on the document body when the gate is closed", () => {
-    const { turnPage } = renderPaged(CLOSED);
-    const leftBehind = rovingTabStop();
-    act(() => leftBehind.focus());
-    expect(document.activeElement).toBe(leftBehind);
-
-    turnPage();
-
-    expect(screen.getByText(SECOND_ROW_NAME)).toBeInTheDocument();
-    expect(document.activeElement).toBe(document.body);
-  });
 });
 
 describe("Sessions list focus restoration, returning to the list", () => {
@@ -231,14 +262,6 @@ describe("Sessions list focus restoration, returning to the list", () => {
     expect(rowIdOfTabStop()).toBe("ses-2");
   });
 
-  it("leaves the tab stop on the first row when the gate is closed", () => {
-    rememberOpenedSessionRow("ses-2");
-
-    renderWholeList(CLOSED);
-
-    expect(rowIdOfTabStop()).toBe("ses-1");
-  });
-
   it("records the row from the link the reader actually activates", () => {
     const { unmount } = renderWholeList(OPEN);
     fireEvent.click(screen.getByText(SECOND_ROW_NAME));
@@ -246,29 +269,11 @@ describe("Sessions list focus restoration, returning to the list", () => {
 
     renderWholeList(OPEN);
 
-    // The write site is the lead cell's `Link`, not a host callback: delete the
-    // `onClick` there and this is the case that reddens.
     expect(rowIdOfTabStop()).toBe("ses-2");
-  });
-
-  it("does not resume a clicked row when the gate is closed", () => {
-    const { unmount } = renderWholeList(CLOSED);
-    fireEvent.click(screen.getByText(SECOND_ROW_NAME));
-    unmount();
-
-    renderWholeList(CLOSED);
-
-    // The twin of the case above: the WRITE is ungated, so a closed surface
-    // still records the row — and must still never act on it.
-    expect(rowIdOfTabStop()).toBe("ses-1");
   });
 
   it("does not record a row from a modifier-click that opens a new tab", () => {
     const { unmount } = renderWholeList(OPEN);
-    // Cmd/Ctrl-click opens the session in a NEW tab; THIS list never unmounts
-    // for it. `Link` runs the caller's `onClick` before its own modified-click
-    // check, so without `isModifiedClick` the row is recorded anyway and
-    // resumed on some later, unrelated return to Sessions.
     fireEvent.click(screen.getByText(SECOND_ROW_NAME), { metaKey: true });
     unmount();
 
@@ -277,27 +282,9 @@ describe("Sessions list focus restoration, returning to the list", () => {
     expect(rowIdOfTabStop()).toBe("ses-1");
   });
 
-  it("resumes on a flag that only answers after the first render", () => {
-    rememberOpenedSessionRow("ses-2");
-
-    const { resolveFlagEnabled } = renderWithPendingFlag();
-
-    // PostHog has not replied. `useFeatureFlagEnabled*` reports `false` here,
-    // and a surface that consumed the remembered row against that reading would
-    // lose it for the whole visit — the resume can only be read once.
-    expect(rowIdOfTabStop()).toBe("ses-1");
-
-    resolveFlagEnabled();
-
-    expect(rowIdOfTabStop()).toBe("ses-2");
-  });
-
   it("keeps the resume when an out-of-range page is clamped onto the reader's row", () => {
     rememberOpenedSessionRow("ses-2");
 
-    // A saved view or a shared URL naming a page the population no longer has.
-    // The read is in flight, so there is no total to clamp against and the
-    // surface reports the page it was asked for.
     const { rerender } = renderWithFlags(
       serverDrivenSurface({
         page: 5,
@@ -307,21 +294,14 @@ describe("Sessions list focus restoration, returning to the list", () => {
       [...OPEN]
     );
 
-    // The rows land. NOW the clamp is real, and it corrects page 5 down to the
-    // last page that exists — which is the page the reader's row is painted on.
     const settled = {
       readState: SessionsListReadState.Settled,
       rows: ROWS,
       totalRows: ROWS.length,
     };
     rerender(serverDrivenSurface({ ...settled, page: 5 }));
-    // The host honours the surface's report-back, as both real hosts do.
     rerender(serverDrivenSurface({ ...settled, page: 0 }));
 
-    // The reader never turned a page: the surface moved its own index twice
-    // while settling. Counting either move as a departure spends the resume and
-    // leaves the tab stop on `ses-1` — the return this feature exists for, and
-    // the one that silently lost it.
     expect(rowIdOfTabStop()).toBe("ses-2");
   });
 
@@ -330,8 +310,6 @@ describe("Sessions list focus restoration, returning to the list", () => {
 
     renderPaged(OPEN);
 
-    // One row per page, so `ses-2` is not painted. The grid's staleness guard
-    // still governs: a resume key it does not paint takes the tab stop nowhere.
     expect(screen.queryByText(SECOND_ROW_NAME)).toBeNull();
     expect(rowIdOfTabStop()).toBe("ses-1");
   });

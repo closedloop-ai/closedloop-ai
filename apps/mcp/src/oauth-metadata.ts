@@ -1,15 +1,3 @@
-/**
- * Discovery payloads this server publishes: the two OAuth 2.1 well-known
- * documents and the MCP server card.
- *
- * They are pure functions of the server URL (plus the registered tool names),
- * so they belong beside the other OAuth modules rather than inline in the route
- * table — `index.ts` is on the shrink-only grandfather list, and this is the
- * cohesive piece the ISS-4905 work sits next to. `scopes_supported` reads the
- * shared `@repo/api` vocabulary, so the advertised list cannot drift from what
- * the fail-closed resolver actually recognizes.
- */
-
 import { API_KEY_SCOPES } from "@repo/api/src/types/api-key.js";
 
 export function protectedResourceMetadata(serverUrl: string) {
@@ -55,8 +43,6 @@ export function mcpServerCard(
     url: `${serverUrl}/mcp`,
     transport: { type: "streamable-http" },
     authentication: { type: "bearer", format: "sk_live_*" },
-    // Advertise exactly the versions the SDK negotiates so the card stays a
-    // single source of truth and cannot silently drift from the transport.
     protocol_versions: [...protocolVersions],
     capabilities: { tools: true },
     tools: toolNames,

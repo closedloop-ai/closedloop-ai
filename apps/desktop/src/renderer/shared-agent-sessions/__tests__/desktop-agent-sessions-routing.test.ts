@@ -45,6 +45,8 @@ function source(
   const empty = response([]);
   return {
     scope,
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: vi.fn(async () => empty),
     detail: vi.fn(() => Promise.reject(new Error(`${scope} detail`))),
     usage: vi.fn(() => Promise.reject(new Error(`${scope} usage`))),
@@ -402,6 +404,48 @@ describe("Desktop cloud-primary Sessions request routing", () => {
     await expect(read).rejects.toMatchObject({ name: "AbortError" });
     expect(cloudList).toHaveBeenCalledTimes(1);
     expect(localList).toHaveBeenCalledTimes(1);
+  });
+
+  it("ISS-14342 AC-14342-1 sends a bulk priority write of cloud rows to the cloud source in one call and refuses one that names a local row", async () => {
+    const cloudBulkPriority = vi.fn<
+      NonNullable<AgentSessionsDataSource["bulkUpdatePriority"]>
+    >(async () => ({ results: [] }));
+    const cloud = source("cloud", {
+      bulkUpdatePriority: cloudBulkPriority,
+      list: vi
+        .fn<AgentSessionsDataSource["list"]>()
+        .mockResolvedValueOnce(response([row("cloud-id"), row("cloud-two")]))
+        .mockRejectedValueOnce(new Error("cloud refresh failed")),
+    });
+    const local = source("local", {
+      list: vi.fn(async () => response([row("local-id")])),
+    });
+    const dataSource = adapter(cloud, local);
+    await dataSource.list(FILTERS);
+    await dataSource.list(FILTERS);
+    const cloudRows = {
+      ids: ["cloud-id", "cloud-two"],
+      priority: null,
+      expectedPriorityById: { "cloud-id": null, "cloud-two": null },
+    };
+
+    await dataSource.bulkUpdatePriority?.(cloudRows);
+
+    expect(cloudBulkPriority.mock.calls).toEqual([[cloudRows]]);
+    expect(() =>
+      dataSource.bulkUpdatePriority?.({
+        ids: ["cloud-id", "local-id"],
+        priority: null,
+        expectedPriorityById: { "cloud-id": null, "local-id": null },
+      })
+    ).toThrow("bulk priority update");
+    expect(cloudBulkPriority).toHaveBeenCalledTimes(1);
+  });
+
+  it("ISS-14342 AC-14342-3 offers no bulk priority write when the cloud source has none", () => {
+    const dataSource = adapter(source("cloud"), source("local"));
+
+    expect(dataSource.bulkUpdatePriority).toBeUndefined();
   });
 });
 

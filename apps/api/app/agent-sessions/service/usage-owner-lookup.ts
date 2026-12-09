@@ -3,18 +3,6 @@ import { withDb } from "@repo/database";
 import { basicUserSelect } from "@/lib/db-utils";
 import { toBasicUser } from "./projections";
 
-/**
- * Resolve the display identities behind the Sessions usage-summary Owner facet.
- *
- * Extracted from `service.ts` (ISS-5355) for the same reason
- * `usage-facet-projections.ts` was (ISS-5283): "turn a set of grouped user ids
- * into labelled users" is a separate responsibility from "decide which
- * population each aggregate runs over".
- *
- * A group with a null owner id is dropped here rather than looked up, so the
- * caller's projection simply finds no user for that group — an unowned session
- * is never attributed to someone else.
- */
 export async function buildUsageOwnerMap(
   organizationId: string,
   groups: readonly { userId: string | null }[]

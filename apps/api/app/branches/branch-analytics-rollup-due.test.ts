@@ -58,8 +58,6 @@ describe("due Branch analytics rollup refresh", () => {
     mocks.failureRecordExecute.mockResolvedValue(1);
   });
 
-  // Unconditional: a case that throws between enabling and restoring would
-  // otherwise leak a frozen clock into every later test in this worker.
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -92,8 +90,6 @@ describe("due Branch analytics rollup refresh", () => {
         },
       ],
       maxLagSeconds: 8,
-      // Three due organizations under a bound of three is a FULL page, not a
-      // truncated one — every one of them ran.
       organizationLimitReached: false,
       budgetExhausted: false,
       oldestDueAsOfAgeMs: ONE_HOUR_MS,
@@ -139,8 +135,6 @@ describe("due Branch analytics rollup refresh", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     mocks.withDbTx.mockImplementation(() => {
-      // Spend the whole wall-clock budget inside the first organization, so the
-      // loop must refuse to START the next one rather than overrun the route.
       vi.setSystemTime(new Date(NOW.getTime() + 181_000));
       return Promise.resolve(batchSummary("org-a", true, 1, 1, 0));
     });
@@ -178,7 +172,6 @@ describe("due Branch analytics rollup refresh", () => {
       organizations: 3,
       organizationLimitReached: true,
     });
-    // The probe row is a signal, never work: only the bound is refreshed.
     expect(mocks.withDbTx).toHaveBeenCalledTimes(3);
     expect(collectSqlValues(mocks.dueQuery.mock.calls[0]?.[0])).toContain(4);
   });
@@ -205,32 +198,18 @@ describe("due Branch analytics rollup refresh", () => {
 
     await refreshDueBranchAnalyticsRollups({ now: NOW, organizationLimit: 3 });
 
-    // ISS-10079. Every expectation is a literal rather than derived from the
-    // query, so a change to the ordering cannot also rewrite what is expected.
-    // Postgres does the ordering, so only the DB-backed case in
-    // branch-analytics-rollup.integration.test.ts executes it; this pins the
-    // statement that case would otherwise be the sole record of.
     const dueSql = normalizeRenderedSql(mocks.dueQuery.mock.calls[0]?.[0]);
     expect(dueSql).toContain(
       "ORDER BY class_rank ASC, class_order ASC, organization_id ASC LIMIT"
     );
-    // Which class sits on which side of the tie-break. Without this, swapping
-    // the two literals inverts the ordering and the assertion above still
-    // matches the rendered text verbatim.
     expect(dueSql).toContain(
       "TRUE AS has_rollup_state, 0 AS class_order, ROW_NUMBER() OVER ( ORDER BY last_attempt_at ASC NULLS FIRST, organization_id ASC ) AS class_rank FROM due_state_organizations"
     );
     expect(dueSql).toContain(
       "FALSE AS has_rollup_state, 1 AS class_order, ROW_NUMBER() OVER ( ORDER BY created_at ASC, organization_id ASC ) AS class_rank FROM new_state_organizations"
     );
-    // The defect's shape rather than its old text: the merged sequence needed a
-    // join back to the state table to produce the NULL sort key, and the
-    // outer ordering must carry no NULL handling of its own. Anchored on
-    // neither the retired `active.` alias nor any replacement for it, so
-    // reintroducing the merge under a different alias still reddens.
     expect(dueSql).not.toContain("LEFT JOIN branch_analytics_rollup_states");
     expect(dueSql.slice(dueSql.lastIndexOf("FROM ranked_organizations"))).toBe(
-      // `LIMIT 4` is the bound of 3 plus the one probe row, rendered inline.
       "FROM ranked_organizations ORDER BY class_rank ASC, class_order ASC, organization_id ASC LIMIT 4"
     );
   });
@@ -241,7 +220,6 @@ describe("due Branch analytics rollup refresh", () => {
       dueRollupOrganizationRow("org-recent", ROLLED_UP_AT),
       neverRolledUpOrganizationRow("org-never"),
       dueRollupOrganizationRow("org-oldest", oldest),
-      // Due, carries state, but was never stamped: urgent, and NOT an age.
       unstampedRollupOrganizationRow("org-unstamped"),
     ]);
     mocks.withDbTx.mockResolvedValue(batchSummary("org-a", true, 0, 0, 0));

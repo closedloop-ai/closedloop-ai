@@ -24,10 +24,6 @@ afterEach(() => {
   }
 });
 
-/**
- * Next's own built-in 500 markup, rendered from the installed component, with
- * one unnonced and one nonced script so the count is exercised both ways.
- */
 function builtInMarkup(): string {
   return renderToStaticMarkup(AppError()).replace(
     BODY_END,
@@ -110,8 +106,6 @@ describe("inspectStatic500", () => {
   });
 
   it("refuses a submit disabled only by an ancestor fieldset", () => {
-    // `button.disabled` reflects the element's own attribute, not a
-    // disabled ancestor `<fieldset>` — the retry is dead either way.
     const page = builtInMarkup()
       .replace(SUBMIT, `<fieldset disabled>${SUBMIT}`)
       .replace("</button>", "</button></fieldset>");

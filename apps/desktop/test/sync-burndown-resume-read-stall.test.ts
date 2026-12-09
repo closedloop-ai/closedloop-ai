@@ -1,22 +1,3 @@
-/**
- * @file sync-burndown-resume-read-stall.test.ts
- * @description ISS-9823 — a session lane whose once-per-identity resume read
- * keeps failing must PAGE, and must page on the device the bug was filed about:
- * the one that was already caught up.
- *
- * The whole hazard of this detector is that it is trivially easy to write a
- * version that cannot fire on its own bug and still passes every test. The
- * abort returns before `enqueueIncrementalUpdates`, so on a caught-up device no
- * outbox row is ever written, `pending` stays 0, and the lane classifies as
- * `remaining_unknown` — never `draining`, which is the state the three
- * pre-existing detectors are built around. A detector gated on `draining` would
- * be silent on exactly the population ISS-9823 describes, so the state each
- * case drives through is load-bearing rather than incidental.
- *
- * A new file rather than an addition to `sync-burndown-contract.test.ts` (869
- * lines) or `sync-burndown-reporter-stalls.test.ts` (903), following the
- * ISS-8768 / ISS-7401 split precedent and the 1,000-line ceiling.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { OutboxResumeOutcome } from "../src/main/agent-sync/session-outbox-engine-state.js";
@@ -42,11 +23,6 @@ const RESUME_READ_MIGRATION_RE = /check for an unapplied desktop migration/;
 const RESUME_READ_DISOWNED_ZERO_RE =
   /measured remainder \(items=0\) is not evidence of anything/;
 
-/**
- * A lane row as the reporter builds one. `state` is passed explicitly rather
- * than derived, so a case can pin the exact classifier answer the detector is
- * being held against.
- */
 function lane(overrides: Partial<SyncLaneBurndown> = {}): SyncLaneBurndown {
   return {
     lane: SyncLaneId.SessionMetadata,
@@ -76,9 +52,6 @@ function lane(overrides: Partial<SyncLaneBurndown> = {}): SyncLaneBurndown {
 
 describe("detectResumeBlockedStall (ISS-9823)", () => {
   it("fires on the CAUGHT-UP device, whose lane is remaining_unknown and never draining", () => {
-    // The primary case, and the one a `draining` precondition would miss
-    // entirely: nothing is owed on any count the burn-down can measure, because
-    // the abort is what keeps the outbox empty.
     assert.equal(
       detectResumeBlockedStall({
         current: lane(),
@@ -89,10 +62,6 @@ describe("detectResumeBlockedStall (ISS-9823)", () => {
   });
 
   it("also fires on a wedged lane that IS still holding rows", () => {
-    // The measured-backlog side answers `draining`, so this detector must not
-    // be written as an equality against `remaining_unknown` either. The
-    // pre-existing no-progress alert also fires there; they say different
-    // things and an operator acts on them differently.
     assert.equal(
       detectResumeBlockedStall({
         current: lane({
@@ -120,9 +89,6 @@ describe("detectResumeBlockedStall (ISS-9823)", () => {
   });
 
   it("does not fire for a lane that is not running, however long the level has stood", () => {
-    // A shut gate is a different defect with a different owner
-    // (`detectGatedBacklogStall`), and a lane that has never started has not
-    // attempted the read this alert is about.
     for (const state of [
       SyncLaneDrainState.NeverStarted,
       SyncLaneDrainState.IdleNotRunning,
@@ -152,12 +118,6 @@ describe("detectResumeBlockedStall (ISS-9823)", () => {
   });
 });
 
-/**
- * The reporter half. The pure detector above cannot see the tally, the episode
- * latch, the warn-line throttle, or the `onLaneStall` emission — without these
- * cases, deleting `maybeWarnResumeBlocked` outright would leave the whole suite
- * green.
- */
 describe("SyncBurndownReporter — blocked resume read (ISS-9823)", () => {
   const sessionStalls = (harness: Harness) =>
     harness.stalls.filter((stall) => stall.lane === SyncLaneId.SessionMetadata);
@@ -169,9 +129,6 @@ describe("SyncBurndownReporter — blocked resume read (ISS-9823)", () => {
   }
 
   it("raises the monitored stall for a caught-up device whose resume read keeps failing", async () => {
-    // `buildHarness()`'s default sample owes nothing on every measurable count
-    // — the exact population the abort produces. Today this device prints
-    // ALL LANES FULLY SYNCED; nothing pages.
     const harness = buildHarness();
     harness.reporter.start();
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.ReadFailed);
@@ -206,8 +163,6 @@ describe("SyncBurndownReporter — blocked resume read (ISS-9823)", () => {
   });
 
   it("stays silent for a single transient failing read", async () => {
-    // One SQLite lock is not a wedge. The read recovers before the threshold,
-    // and nothing may page.
     const harness = buildHarness();
     harness.reporter.start();
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.ReadFailed);
@@ -232,9 +187,6 @@ describe("SyncBurndownReporter — blocked resume read (ISS-9823)", () => {
   });
 
   it("stays silent through an identity supersede, so an account switch never pages", async () => {
-    // `Discarded` is an ordinary account or compute-target switch. Treating it
-    // as a fault would page on every sign-in, which is the trade this whole
-    // ticket refused to make.
     const harness = buildHarness();
     harness.reporter.start();
 
@@ -245,9 +197,6 @@ describe("SyncBurndownReporter — blocked resume read (ISS-9823)", () => {
       await harness.reporter.sampleOnce();
     }
 
-    // And a stop() mid-hydration: the lifecycle boundary clears the level, so
-    // the restarted run starts from a clean sheet rather than inheriting a
-    // fault it can no longer attribute.
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.ReadFailed);
     harness.reporter.stop();
     harness.reporter.start();
@@ -286,9 +235,6 @@ describe("SyncBurndownReporter — blocked resume read (ISS-9823)", () => {
 
   it("throttles the recurring warn line while the monitored alert still fires once", async () => {
     const harness = buildHarness({
-      // 3 samples per throttle window (3,600,000ms / 1,200,000ms), so the
-      // throttle is observable in a handful of passes rather than the 60+ the
-      // real 60s default would need.
       intervalMs: 20 * 60 * 1000,
     });
     harness.reporter.start();

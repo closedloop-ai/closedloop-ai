@@ -1,8 +1,3 @@
-/**
- * ISS-12135: the review conversation the vibe seed replays on a pull request
- * shows each commenter with their seeded avatar, never a real GitHub
- * account's picture.
- */
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyExternal } from "@/app/comments/service/github/apply-external";

@@ -1,18 +1,3 @@
-/**
- * @file marketplace-scan.test.ts
- * @description Behavioural coverage for the marketplace arm of the Claude pack
- * projection (ISS-7686). Before this suite the code had none that could fail:
- * `pack-scan-compute.test.ts` STUBS `scanClaudeMarketplaces` through the
- * `overrides` seam and `pack-scanner-db.test.ts` never mentions marketplaces,
- * so a green desktop suite said nothing about this projection.
- *
- * Everything here pins CURRENT behaviour against a real temp filesystem — the
- * helpers walk `fs` for real, so a fake would only prove the fake. The two call
- * shapes of `emitPluginSkills` are asserted through the id root and pack id they
- * disagree on, because collapsing the two copies into one helper is exactly the
- * change that could silently swap them.
- */
-
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -43,11 +28,6 @@ import { deterministicSkillId } from "../src/main/packs/skill-files.js";
 const CLOSEDLOOP_SOURCE = "https://github.com/closedloop-ai/claude-plugins";
 const OFFICIAL_SOURCE = "https://github.com/anthropics/claude-plugins-official";
 
-/**
- * Records every row in emission order. Deliberately NOT `CollectingSink` — that
- * one dedupes by upsert key, which would hide a duplicate emission these tests
- * exist to catch.
- */
 class RecordingSink implements PackScanSink {
   readonly packs: PackUpsertRow[] = [];
   readonly skills: SkillUpsertRow[] = [];
@@ -77,7 +57,6 @@ function tempRoot(prefix: string): string {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-/** Write `<root>/<dir>/SKILL.md`, with `frontmatter` omitted when null. */
 function writeSkill(
   root: string,
   dir: string,
@@ -103,10 +82,6 @@ function entry(
   return { pluginName, marketplace, installPath, version };
 }
 
-// ---------------------------------------------------------------------------
-// groupInstalledPluginsByMarketplace
-// ---------------------------------------------------------------------------
-
 test("groupInstalledPluginsByMarketplace buckets by marketplace, keeping registry order and per-plugin fields", () => {
   const grouped = groupInstalledPluginsByMarketplace([
     entry("alpha", "closedloop-ai", "/p/alpha", "1.0.0"),
@@ -131,8 +106,6 @@ test("groupInstalledPluginsByMarketplace drops harness-direct plugins (null mark
     entry("other-solo", null, "/p/other", null),
   ]);
 
-  // A plugin installed straight into the harness is not a pack, so it must not
-  // create a bucket of its own NOR leak into another marketplace's bucket.
   assert.deepEqual([...grouped.keys()], ["closedloop-ai"]);
   assert.equal(grouped.get("closedloop-ai")?.length, 1);
 });
@@ -140,10 +113,6 @@ test("groupInstalledPluginsByMarketplace drops harness-direct plugins (null mark
 test("groupInstalledPluginsByMarketplace returns an empty map for no entries", () => {
   assert.equal(groupInstalledPluginsByMarketplace([]).size, 0);
 });
-
-// ---------------------------------------------------------------------------
-// emitPluginSkills — the two call shapes
-// ---------------------------------------------------------------------------
 
 test("emitPluginSkills bundled shape keys skill ids off the shared cache root and the marketplace pack id", async () => {
   const root = tempRoot("iss7686-bundled-");
@@ -174,7 +143,6 @@ test("emitPluginSkills bundled shape keys skill ids off the shared cache root an
         harness: "claude",
         install_path: path.join(install, "skills", "planner", "SKILL.md"),
         name: "planner",
-        // Frontmatter version wins over the plugin's own version.
         version: "2.0.0",
         description: "Plans things.",
         source_url: CLOSEDLOOP_SOURCE,
@@ -208,11 +176,9 @@ test("emitPluginSkills per-plugin shape keys skill ids off the plugin install pa
       row.skill_id,
       deterministicSkillId("claude", install, "planner")
     );
-    // No frontmatter version → the plugin's version; no description → null.
     assert.equal(row.version, "3.0.0");
     assert.equal(row.description, null);
     assert.equal(row.source_url, null);
-    // The two shapes must NOT collide: same skill name, different id root.
     assert.notEqual(
       row.skill_id,
       deterministicSkillId("claude", path.join(root, "cache"), "planner")
@@ -239,13 +205,10 @@ test("emitPluginSkills falls back to the containing directory name when frontmat
     });
 
     assert.equal(emitted, 2);
-    // Two skill dirs under ONE root: the walk order is readdir's, which is
-    // filesystem-dependent, so this is the one place sorting is correct.
     assert.deepEqual(sink.skills.map((s) => s.name).sort(), [
       "blank-name",
       "repo-inspection",
     ]);
-    // Version stays null when neither frontmatter nor the plugin supplies one.
     assert.deepEqual(
       sink.skills.map((s) => s.version),
       [null, null]
@@ -257,7 +220,7 @@ test("emitPluginSkills falls back to the containing directory name when frontmat
 
 test("emitPluginSkills skips a SKILL.md it cannot read and does not count it", async () => {
   if (process.platform === "win32" || process.getuid?.() === 0) {
-    return; // POSIX permission semantics only; root bypasses them.
+    return;
   }
   const root = tempRoot("iss7686-unreadable-");
   const locked = writeSkill(root, "skills/locked", 'name: "locked"');
@@ -275,23 +238,16 @@ test("emitPluginSkills skips a SKILL.md it cannot read and does not count it", a
       sink,
     });
 
-    // The unreadable file is walked (findSkillFiles saw it) but its read
-    // returns null, so it is skipped — never emitted as a nameless row, and
-    // never counted toward the caller's `skills` total.
     assert.equal(emitted, 1);
     assert.deepEqual(
       sink.skills.map((s) => s.name),
       ["readable"]
     );
   } finally {
-    chmodSync(locked, 0o644); // restore so cleanup can remove it
+    chmodSync(locked, 0o644);
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// The two marketplace arms
-// ---------------------------------------------------------------------------
 
 test("scanBundledMarketplace writes ONE pack at the plugin cache root and aggregates every plugin's skills under it", async () => {
   const home = tempRoot("iss7686-home-");
@@ -310,7 +266,6 @@ test("scanBundledMarketplace writes ONE pack at the plugin cache root and aggreg
       plugins: [
         { pluginName: "alpha", installPath: alpha, version: "1.0.0" },
         { pluginName: "beta", installPath: beta, version: "1.1.0" },
-        // Registered but not on disk — contributes nothing.
         {
           pluginName: "ghost",
           installPath: path.join(cacheRoot, "ghost"),
@@ -332,13 +287,10 @@ test("scanBundledMarketplace writes ONE pack at the plugin cache root and aggreg
         version: null,
       },
     ]);
-    // Both plugins' skills carry the MARKETPLACE pack id, not their own.
     assert.deepEqual(
       new Set(sink.skills.map((s) => s.pack_id)),
       new Set(["closedloop-ai"])
     );
-    // Emission order is the PLUGIN order the caller passed, not readdir order:
-    // one skill dir per plugin, so this sequence is deterministic.
     assert.deepEqual(
       sink.skills.map((s) => s.name),
       ["one", "two"]
@@ -401,8 +353,6 @@ test("scanPerPluginMarketplace writes one pack per plugin and skips reserved and
           installPath: superpowers,
           version: "3.0.0",
         },
-        // `gstack` has a dedicated first-party scanner — skipped here so its
-        // rows are never double-counted, even though it IS on disk.
         { pluginName: "gstack", installPath: gstack, version: "0.1.0" },
         {
           pluginName: "ghost",
@@ -434,10 +384,6 @@ test("scanPerPluginMarketplace writes one pack per plugin and skips reserved and
   }
 });
 
-// ---------------------------------------------------------------------------
-// scanClaudeMarketplaces — the composed projection
-// ---------------------------------------------------------------------------
-
 test("scanClaudeMarketplaces folds both arms, skips reserved marketplaces, and ticks marketplaces per marketplace", async () => {
   const home = tempRoot("iss7686-scan-home-");
   const previousHome = process.env.CLAUDE_HOME;
@@ -450,7 +396,7 @@ test("scanClaudeMarketplaces folds both arms, skips reserved marketplaces, and t
     const zeta = path.join(home, "elsewhere", "zeta");
     const gstack = path.join(home, "elsewhere", "gstack");
     writeSkill(alpha, "skills/one", 'name: "one"');
-    writeSkill(beta, "skills/two", null); // no frontmatter → name from dir
+    writeSkill(beta, "skills/two", null);
     writeSkill(superpowers, "skills/deep", 'name: "deep"');
     writeSkill(zeta, "skills/zed", 'name: "zed"');
     writeSkill(gstack, "skills/plan", 'name: "plan"');
@@ -466,27 +412,34 @@ test("scanClaudeMarketplaces folds both arms, skips reserved marketplaces, and t
             { installPath: superpowers, version: "3.0.0" },
           ],
           "zeta@indie-marketplace": [{ installPath: zeta, version: null }],
-          // Reserved PLUGIN id inside a normal marketplace: no rows, but the
-          // marketplace itself still counts as seen.
           "gstack@some-marketplace": [
             { installPath: gstack, version: "0.1.0" },
           ],
-          // Reserved MARKETPLACE: skipped before either arm runs.
           "anything@bmad-method": [{ installPath: alpha, version: null }],
-          // Harness-direct install: never a pack.
           solo: [{ installPath: alpha, version: null }],
         },
       })
     );
+    writeKnownMarketplaces(home, {
+      "closedloop-ai": {
+        source: { source: "github", repo: "closedloop-ai/claude-plugins" },
+      },
+      "claude-plugins-official": {
+        source: {
+          source: "github",
+          repo: "anthropics/claude-plugins-official",
+        },
+      },
+    });
 
     const sink = new RecordingSink();
     const counts = await scanClaudeMarketplaces(sink);
 
     assert.deepEqual(counts, {
-      installs: 3, // closedloop-ai bundle + superpowers + zeta
-      skills: 4, // one + two (bundled) + deep + zed
-      marketplaces: 4, // closedloop-ai, claude-plugins-official, indie-marketplace, some-marketplace
-      plugins: 2, // the dead counter: per-plugin arm only (superpowers + zeta)
+      installs: 3,
+      skills: 4,
+      marketplaces: 4,
+      plugins: 2,
     });
 
     assert.deepEqual(
@@ -494,13 +447,9 @@ test("scanClaudeMarketplaces folds both arms, skips reserved marketplaces, and t
       [
         ["closedloop-ai", cacheRoot, CLOSEDLOOP_SOURCE],
         ["superpowers", superpowers, OFFICIAL_SOURCE],
-        // An unlisted marketplace still registers; it just gets no source url.
         ["zeta", zeta, null],
       ]
     );
-    // Order is part of the contract — the sink replays in emission order and
-    // dedupes last-write-wins. One skill dir per plugin means the sequence is
-    // fully determined by registry order, so pin it rather than sorting.
     assert.deepEqual(
       sink.skills.map((s) => [s.pack_id, s.name]),
       [
@@ -510,8 +459,6 @@ test("scanClaudeMarketplaces folds both arms, skips reserved marketplaces, and t
         ["zeta", "zed"],
       ]
     );
-    // The bundled arm keys its skill ids off the shared cache root, not the
-    // per-plugin install path that produced the file.
     const one = sink.skills.find((s) => s.name === "one");
     assert.equal(
       one?.skill_id,
@@ -556,6 +503,14 @@ test("scanClaudeMarketplaces treats prototype-like marketplace names as unknown"
         },
       })
     );
+    writeKnownMarketplaces(home, {
+      "claude-plugins-official": {
+        source: {
+          source: "github",
+          repo: "anthropics/claude-plugins-official",
+        },
+      },
+    });
 
     const sink = new RecordingSink();
     await scanClaudeMarketplaces(sink);
@@ -578,14 +533,108 @@ test("scanClaudeMarketplaces treats prototype-like marketplace names as unknown"
   }
 });
 
+test("scanClaudeMarketplaces takes each marketplace's source from the marketplace registry, never a literal", async () => {
+  const home = tempRoot("iss14299-scan-sources-");
+  const previousHome = process.env.CLAUDE_HOME;
+  process.env.CLAUDE_HOME = home;
+  try {
+    const official = path.join(home, "official");
+    const gitHosted = path.join(home, "git-hosted");
+    const local = path.join(home, "local");
+    for (const dir of [official, gitHosted, local]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    mkdirSync(path.join(home, "plugins"), { recursive: true });
+    writeFileSync(
+      path.join(home, "plugins", "installed_plugins.json"),
+      JSON.stringify({
+        plugins: {
+          "official@claude-plugins-official": [
+            { installPath: official, version: "1.0.0" },
+          ],
+          "git-hosted@team-marketplace": [
+            { installPath: gitHosted, version: "2.0.0" },
+          ],
+          "local@dev-marketplace": [{ installPath: local, version: null }],
+        },
+      })
+    );
+    writeKnownMarketplaces(home, {
+      "claude-plugins-official": {
+        source: { source: "github", repo: "acme/forked-official" },
+      },
+      "team-marketplace": {
+        source: {
+          source: "git",
+          url: "https://deploy:hunter2@git.example.com/team/plugins.git?ref=main",
+        },
+      },
+      "dev-marketplace": { source: { source: "directory", path: local } },
+    });
+
+    const sink = new RecordingSink();
+    await scanClaudeMarketplaces(sink);
+
+    assert.deepEqual(
+      sink.packs.map((pack) => [pack.pack_id, pack.version, pack.source_url]),
+      [
+        ["official", "1.0.0", "https://github.com/acme/forked-official"],
+        ["git-hosted", "2.0.0", "https://git.example.com/team/plugins.git"],
+        ["local", null, null],
+      ]
+    );
+  } finally {
+    if (previousHome === undefined) {
+      Reflect.deleteProperty(process.env, "CLAUDE_HOME");
+    } else {
+      process.env.CLAUDE_HOME = previousHome;
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("scanClaudeMarketplaces records no source for a marketplace the registry does not list", async () => {
+  const home = tempRoot("iss14299-scan-unlisted-");
+  const previousHome = process.env.CLAUDE_HOME;
+  process.env.CLAUDE_HOME = home;
+  try {
+    const plugin = path.join(home, "pyright-lsp");
+    mkdirSync(plugin, { recursive: true });
+    mkdirSync(path.join(home, "plugins"), { recursive: true });
+    writeFileSync(
+      path.join(home, "plugins", "installed_plugins.json"),
+      JSON.stringify({
+        plugins: {
+          "pyright-lsp@claude-plugins-official": [
+            { installPath: plugin, version: "1.0.0" },
+          ],
+        },
+      })
+    );
+
+    const sink = new RecordingSink();
+    await scanClaudeMarketplaces(sink);
+
+    assert.deepEqual(
+      sink.packs.map((pack) => [pack.pack_id, pack.source_url]),
+      [["pyright-lsp", null]]
+    );
+  } finally {
+    if (previousHome === undefined) {
+      Reflect.deleteProperty(process.env, "CLAUDE_HOME");
+    } else {
+      process.env.CLAUDE_HOME = previousHome;
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("scanClaudeMarketplaces reports zeros and emits nothing when the registry is unreadable", async () => {
   const home = tempRoot("iss7686-scan-corrupt-");
   const previousHome = process.env.CLAUDE_HOME;
   process.env.CLAUDE_HOME = home;
   try {
     mkdirSync(path.join(home, "plugins"), { recursive: true });
-    // Present but corrupt: NOT authoritative, so the projection must no-op
-    // rather than reconcile the inventory to zero.
     writeFileSync(
       path.join(home, "plugins", "installed_plugins.json"),
       "{ oops"
@@ -606,3 +655,13 @@ test("scanClaudeMarketplaces reports zeros and emits nothing when the registry i
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+function writeKnownMarketplaces(
+  home: string,
+  marketplaces: Record<string, unknown>
+): void {
+  writeFileSync(
+    path.join(home, "plugins", "known_marketplaces.json"),
+    JSON.stringify(marketplaces)
+  );
+}

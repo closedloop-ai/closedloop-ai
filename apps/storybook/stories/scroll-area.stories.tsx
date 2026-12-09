@@ -1,9 +1,6 @@
 import { ScrollArea } from "@repo/design-system/components/ui/scroll-area";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * Augments native scroll functionality for custom, cross-browser styling.
- */
 const meta = {
   title: "Primitives v1.0/Layout/Scroll Area",
   component: ScrollArea,
@@ -28,32 +25,20 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the scroll area.
- */
 export const Default: Story = {};
 
-/**
- * Use the `type` prop with `always` to always show the scroll area.
- */
 export const Always: Story = {
   args: {
     type: "always",
   },
 };
 
-/**
- * Use the `type` prop with `hover` to show the scroll area on hover.
- */
 export const Hover: Story = {
   args: {
     type: "hover",
   },
 };
 
-/**
- * Use the `type` prop with `scroll` to show the scroll area when scrolling.
- */
 export const Scroll: Story = {
   args: {
     type: "scroll",

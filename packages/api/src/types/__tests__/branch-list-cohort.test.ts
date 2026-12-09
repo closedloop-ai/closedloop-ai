@@ -38,11 +38,6 @@ describe("Branch list cohort contract", () => {
     );
   });
 
-  // The producer builds this key in Node and the consumer rebuilds it in a
-  // browser, then `resolveBranchCohortNotice` compares the two. A locale-aware
-  // sort makes those two runtimes disagree on the same filter set — `sv-SE`
-  // orders "ä" after "z" where "en-US" orders it before — so the key would name
-  // a different request and the cohort's counts would be dropped.
   it("orders repeated filter values the same under any host locale", () => {
     const values = ["z-repo", "ä-repo", "a-repo", "Z-repo"];
     const key = branchListCohortKey({ repositories: values });
@@ -50,20 +45,11 @@ describe("Branch list cohort contract", () => {
     expect(key).toBe(
       JSON.stringify({ repositories: ["Z-repo", "a-repo", "z-repo", "ä-repo"] })
     );
-    // Same corpus, opposite input order: normalization is what makes the key
-    // comparable, so it must not carry the caller's ordering through.
     expect(branchListCohortKey({ repositories: [...values].reverse() })).toBe(
       key
     );
   });
 
-  // ISS-7125: the Desktop IPC boundary parses through
-  // `branchServerPageQuerySchema`, whose `z.string().trim()` is a TRANSFORM, so
-  // main keys a trimmed facet value while the renderer keys whatever the URL
-  // carried — a bookmarked `#/branches?tag=release+` decodes to `"release "`.
-  // Folding whitespace here is what keeps the two keys equal by construction;
-  // without it the equality gate drops the producer's counts and the notice
-  // silently reverts to the page-scoped undercount, permanently and desktop-only.
   it("keys a padded facet value identically to its trimmed value", () => {
     expect(branchListCohortKey({ tags: ["release ", " hotfix"] })).toBe(
       branchListCohortKey({ tags: ["release", "hotfix"] })

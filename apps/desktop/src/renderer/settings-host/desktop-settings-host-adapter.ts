@@ -19,19 +19,13 @@ import type {
 import { z } from "zod";
 import { parseSettingsLocalDeviceSnapshot } from "../../shared/settings-local-device-contract";
 import { hasRecordedSyncConsent } from "../../shared/sync-consent";
+import { CloudStatusKind } from "../hooks/use-cloud-status";
+import {
+  readRuntimeStatus,
+  subscribeRuntimeStatus,
+} from "../hooks/use-runtime-status-poll";
 import { parseSyncConsentRecord } from "../shared/sync-consent-record-boundary";
 
-/**
- * ISS-8379 (PRD-691) — the desktop implementation of the Settings host port.
- *
- * The ONLY implementation that reaches a host-local read, and it reaches it
- * through the gated `desktop:get-settings-local-device` IPC channel. It performs
- * no gateway operation and touches no cloud record: the compute-target id it
- * returns is a correlation key, and the row behind it is still fetched through
- * the authorized cloud API by whichever panel needs it.
- */
-
-/** The bridge members this adapter needs; each optional for version skew. */
 type SettingsLocalDeviceBridge = {
   getSettingsLocalDevice?: () => Promise<unknown>;
   getDataSyncLevel?: () => Promise<unknown>;
@@ -43,11 +37,6 @@ type SettingsLocalDeviceBridge = {
   }) => Promise<unknown>;
 };
 
-/**
- * Distinguishes "the invoke rejected" from "the invoke resolved with something
- * unusable" — a sentinel rather than `null`, because `null` is itself a payload
- * a skewed main could send and the two must not collapse into one reason.
- */
 const UNREADABLE = Symbol("settings-local-device-unreadable");
 
 export function createDesktopSettingsHostAdapter(
@@ -57,6 +46,7 @@ export function createDesktopSettingsHostAdapter(
 ): SettingsHostAdapter {
   return {
     host: SettingsPanelHost.Desktop,
+    subscribeLocalDevice: subscribeToLocalDeviceTarget,
     localSyncPolicy: createLocalSyncPolicyCapability(
       bridge,
       organizationId,
@@ -65,9 +55,6 @@ export function createDesktopSettingsHostAdapter(
     readLocalDevice: async () => {
       const readLocalDevice = bridge?.getSettingsLocalDevice;
       if (typeof readLocalDevice !== "function") {
-        // An installed build whose preload predates this channel, or a harness
-        // that stubs part of the bridge. Settled, not pending — waiting on a
-        // method that will never exist would strand the panel in loading.
         return settingsLocalDeviceUnavailable(
           SettingsLocalDeviceReason.BridgeUnavailable
         );
@@ -87,20 +74,41 @@ export function createDesktopSettingsHostAdapter(
   };
 }
 
-/**
- * THIS desktop's own sync level, over the `desktop:get-data-sync-level` read and
- * `desktop:record-sync-consent` write channels (PLN-1915 D6 / ISS-8353).
- *
- * No second writer: the main process records an active-org consent binding and
- * then reaches `applyDataSyncLevel`, so the v2 panel, the legacy Data & Sync tab,
- * and the egress gate cannot disagree about what is on.
- *
- * The capability object is always present on the desktop adapter; the MEMBERS
- * report `bridge-unavailable` when an installed build's preload predates the
- * channels. Deciding it here rather than by omitting the capability keeps the
- * absence of a control on WEB meaning exactly one thing — the web adapter has no
- * local write path at all — while an old desktop build says so out loud.
- */
+const onlineTargetStatus = z.object({
+  state: z.literal(CloudStatusKind.Online),
+  targetId: z.string().min(1),
+});
+
+function subscribeToLocalDeviceTarget(
+  refresh: () => Promise<boolean>
+): () => void {
+  let refreshedTargetId: string | undefined;
+  let pending: { targetId: string } | undefined;
+  return subscribeRuntimeStatus((status) => {
+    const target = onlineTargetStatus.safeParse(
+      readRuntimeStatus(status).cloudStatus
+    ).data;
+    if (
+      !target ||
+      target.targetId === refreshedTargetId ||
+      target.targetId === pending?.targetId
+    ) {
+      return;
+    }
+    const request = target;
+    pending = request;
+    const settle = (applied: boolean) => {
+      if (pending === request) {
+        pending = undefined;
+        if (applied) {
+          refreshedTargetId = request.targetId;
+        }
+      }
+    };
+    refresh().then(settle, () => settle(false));
+  });
+}
+
 function createLocalSyncPolicyCapability(
   bridge: SettingsLocalDeviceBridge | undefined,
   organizationId: string | null,
@@ -140,14 +148,6 @@ function createLocalSyncPolicyCapability(
   };
 }
 
-/**
- * Turn one bridge call into a settled projection, never a rejection.
- *
- * The level is re-validated rather than trusted: the reply crosses a process
- * boundary from a main process that may be older or newer than this renderer,
- * and an unrecognised string rendered as a level would be a privacy control
- * asserting a posture nobody set.
- */
 async function settleSyncPolicyRead(
   pendingLevel: Promise<unknown>,
   pendingRecord: Promise<unknown>,
@@ -199,10 +199,10 @@ function parseSyncPolicyLevel(raw: unknown): DataSyncLevel | undefined {
 }
 
 const syncConsentReplySchema = z.object({
-  level: z.unknown(),
+  level: z.unknown().optional(),
   organizationId: z.string().nullable(),
 });
 
 const syncPolicyLevelReplySchema = z.object({
-  level: z.unknown(),
+  level: z.unknown().optional(),
 });

@@ -3,19 +3,6 @@ import { render } from "@testing-library/react";
 import type { PanelProps } from "react-resizable-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * The migration's one silent hazard. react-resizable-panels@3 read a bare
- * number as a PERCENTAGE of the group; @4 reads it as PIXELS and a unitless
- * string as a percentage. Nothing about that fails typecheck — `defaultSize`
- * accepts `number` in both — so `defaultSize={25}` would quietly become a
- * 25-pixel panel on every existing call site.
- *
- * jsdom has no layout, so the library resolves no size at all there and a
- * rendered assertion cannot tell the two apart. The conversion is therefore
- * pinned where it is actually decided: the props this wrapper hands the
- * library.
- */
-
 const panelProps = vi.fn<(props: PanelProps) => void>();
 
 vi.mock("react-resizable-panels", async (importOriginal) => {

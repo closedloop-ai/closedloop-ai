@@ -15,15 +15,6 @@ import StaffParsingBugFlagProvider from "./staff-parsing-bug-flag-provider";
 
 type OrgIdentityProviderProps = {
   readonly orgSlug: string;
-  /**
-   * ISS-4406: computed server-side by the owning layout from
-   * `isLocalTrustedAuthActive()`. Under `AUTH_MODE=local_trusted` the server
-   * holds a synthetic session but the browser has no Clerk session at all, so
-   * `activeOrgSlug` can never match and this component would spin forever.
-   * Always `false` under real Clerk, which leaves the production render path
-   * behaviorally identical. Defaults to `false` so an omitted prop can never
-   * open the gate.
-   */
   readonly bypassClientOrgGate?: boolean;
   readonly children: ReactNode;
 };
@@ -51,15 +42,6 @@ export default function OrgIdentityProvider({
     fetchNext,
   } = userMemberships;
 
-  // The session's active org (the JWT `org_slug`) already matches the URL. The
-  // server redirect builds in-app links from this same claim, so the user is
-  // authorized and on the right org — render without consulting the membership
-  // list. That list is paginated (and large for users in many orgs) and is not
-  // a reliable "am I on this org" signal: it can omit the active org entirely.
-  //
-  // This is a UX/navigation gate, not the access decision: the server layout's
-  // `auth()` and every API route still enforce membership. `bypassClientOrgGate`
-  // therefore skips only the client-side org handshake, never authorization.
   const onRequestedOrg =
     bypassClientOrgGate || (authLoaded && activeOrgSlug === orgSlug);
 
@@ -68,7 +50,6 @@ export default function OrgIdentityProvider({
     ? membershipData?.find((m) => m.organization.slug === orgSlug)
     : undefined;
 
-  // Cross-org navigation only: page through memberships to locate the target.
   useEffect(() => {
     if (
       onRequestedOrg ||
@@ -89,9 +70,6 @@ export default function OrgIdentityProvider({
     fetchNext,
   ]);
 
-  // Switch the active session to the URL's org. Guard on activeOrgLoaded so an
-  // unresolved active org isn't read as a mismatch, and on the active org id so
-  // a completed switch isn't re-fired before the JWT slug propagates.
   useEffect(() => {
     if (
       onRequestedOrg ||
@@ -134,9 +112,6 @@ export default function OrgIdentityProvider({
     notFound();
   }
 
-  // Once auth has resolved (so this is a genuine cross-org navigation) and every
-  // membership page has loaded, a missing target org means the user isn't a
-  // member. Gate on authLoaded so a not-yet-known active org isn't a 404.
   if (authLoaded && allPagesLoaded && !membership) {
     notFound();
   }

@@ -92,9 +92,6 @@ function FooterColumn({
   );
 }
 
-// Links are written out rather than mapped from a list so the build can stamp
-// each label as product copy for click analytics (ISS-12557); every prop,
-// including those provenance attributes, forwards to the anchor.
 function FooterLink({
   external,
   ...props

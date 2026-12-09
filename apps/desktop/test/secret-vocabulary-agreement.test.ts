@@ -3,8 +3,8 @@
  * @description ISS-6992 — the guard the two secret vocabularies never had.
  *
  * This repo carries TWO credential-shape vocabularies on purpose, and they stay
- * separate declarations: `@closedloop-ai/loops-api/secret-value-pattern` fronts the
- * telemetry sinks (Datadog intake, log-drain line, desktop exception path) and
+ * separate declarations: `@repo/loops-api/secret-value-pattern` fronts the
+ * telemetry sinks (Datadog intake, console line, desktop exception path) and
  * `@repo/lib/security/redact-secrets` fronts the session-transcript sinks (cloud
  * DB and UI preview, redacted JSONL upload, agent-coaching payload). Merging
  * them is explicitly a human's call (`packages/loops-api/AGENTS.md`) because it
@@ -43,17 +43,6 @@ const TELEMETRY_FAMILY_SOURCES: Record<string, string> = {
   ...SECRET_VALUE_BOUNDED_SOURCE,
 };
 
-/**
- * Families whose two declarations are deliberately NOT byte-identical, each with
- * the reason. Adding an entry here is a claim that a human decided the sinks
- * should differ for that family — it is not a place to park a drift you did not
- * mean.
- *
- * Every entry below predates ISS-6992 except `urlUserinfoCredential`. They are
- * recorded rather than reconciled: reconciling any of them changes what a sink
- * redacts, which is the contract decision `packages/loops-api/AGENTS.md` reserves
- * for a human.
- */
 const INTENTIONAL_DIVERGENCE: Record<string, string> = {
   bearerToken:
     "the transcript side CAPTURES and re-emits the scheme word (`Bearer [REDACTED:bearer]`) and floors the credential at 16 chars; telemetry has no capture and floors at 12",
@@ -73,7 +62,6 @@ const INTENTIONAL_DIVERGENCE: Record<string, string> = {
     "ISS-6993: the transcript side captures the scheme so it can preserve `scheme://` and the host and redact only the userinfo run; telemetry has no capture because its consumers replace the whole match",
 };
 
-/** The telemetry side factors `\b` into its shared wrapper; the transcript side spells it per pattern. */
 const LEADING_WORD_ANCHOR = /^\\b/;
 const TRANSCRIPT_SOURCES_WITHOUT_WORD_ANCHOR = new Set(
   SECRET_PATTERN_SOURCES.map((source) =>
@@ -101,10 +89,6 @@ test("every telemetry family is byte-identical to a transcript pattern or a reco
 });
 
 test("no divergence is recorded for a family that actually agrees", () => {
-  // The other direction, so the list cannot rot into a pile of stale claims that
-  // quietly excuse a future real drift. If someone reconciles a pair, this makes
-  // them delete the entry rather than leave a comment asserting a difference
-  // that no longer exists.
   const staleClaims = Object.keys(INTENTIONAL_DIVERGENCE).filter((family) => {
     const source = TELEMETRY_FAMILY_SOURCES[family];
     return (
@@ -132,11 +116,6 @@ test("no divergence is recorded for a family that no longer exists", () => {
 });
 
 test("the ISS-6993 families really are the byte-identical set the headers claim", () => {
-  // Both file headers state these nine were added to both sets at once and came
-  // out byte-equivalent. That claim is what this pins — the `dapi` class was
-  // written `[a-f0-9]` on one side and `[a-fA-F0-9]` on the other and agreed only
-  // because the telemetry regex is compiled `i` in a different file.
-  // `urlUserinfoCredential` is the one exception and carries its reason above.
   const claimedIdentical = [
     "jwt",
     "sendGridKey",

@@ -7,13 +7,6 @@ import { gridCellOf } from "@closedloop-ai/design-system/test/grid-roving-tab-st
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * PRD-722: the message an inline editor renders beside a refused or
- * unreadable draft, and the focus helper the editors share. The cells' own
- * suites cover when the message mounts; these cases pin what it is once it
- * does.
- */
-
 const MESSAGE = "Sample save failure.";
 const OTHER_MESSAGE = "Another sample failure.";
 

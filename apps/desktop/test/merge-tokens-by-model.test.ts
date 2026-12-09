@@ -1,19 +1,3 @@
-/**
- * @file merge-tokens-by-model.test.ts
- * @description Behavioral coverage for
- * `src/main/collectors/engine/merge-tokens-by-model.ts` — the per-model token
- * merge that BOTH the Codex and OpenCode descendant folds call, and which had
- * no owner suite anywhere (ISS-5302).
- *
- * Split out of `codex-collector-fold.test.ts`: this is a different production
- * module from `codex-collector.ts`, and keeping it here means neither file is
- * born near the 1,000-logical-line ceiling that root `AGENTS.md` sets. Every
- * case drives the exported function directly; there is no fixture on disk.
- *
- * The branch this suite exists for is the "already present" arm — before it,
- * `mergeTokensByModel` was only ever exercised against an EMPTY target, so the
- * `existing?.x ?? 0` summing arms and the `inferred` ternary never ran.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { mergeTokensByModel } from "../src/main/collectors/engine/merge-tokens-by-model.js";
@@ -95,8 +79,6 @@ describe("mergeTokensByModel (the fold's shared per-model token SSOT)", () => {
       [CODEX_FALLBACK_MODEL]: counts(10, 1, 4, 0),
     });
 
-    // Absent, not `inferred: false` — a false flag would round-trip through the
-    // sync payload as a real (wrong) attribution signal.
     assert.equal(
       Object.hasOwn(target[CODEX_FALLBACK_MODEL], "inferred"),
       false
@@ -115,20 +97,6 @@ describe("mergeTokensByModel (the fold's shared per-model token SSOT)", () => {
   });
 });
 
-/**
- * ISS-8565. Two arms, because they kill different mutations.
- *
- * The absent-key case kills reverting the write to `target[model] = ...`.
- * The inherited-bucket case is the ONLY one that kills deleting the
- * `Object.hasOwn` READ guard: without it `target["__proto__"]` reads back
- * `Object.prototype`, and the child's spend is summed onto whatever that
- * inherited object happens to expose instead of onto zero.
- *
- * The child fixture is built with `Object.create(null)`, not a literal: a
- * quoted `"__proto__"` key in an object LITERAL is the prototype-setter form
- * and creates no own key, so the fixture itself would drop it and the test
- * would prove nothing.
- */
 describe("mergeTokensByModel: a model named __proto__ (ISS-8565)", () => {
   test("adds a __proto__ model the target does not carry yet", () => {
     const target: Record<string, NormalizedTokenCounts> = {
@@ -162,15 +130,6 @@ describe("mergeTokensByModel: a model named __proto__ (ISS-8565)", () => {
   });
 
   test("defines the key on a PLAIN-LITERAL caller target", () => {
-    // The load-bearing half for this shape. `target` here is a plain `{}` — the
-    // exact object `opencode-subagent-fold.ts` hands in — so a bare
-    // `target[model] = ...` would hit the inherited `__proto__` setter and
-    // create no own key. Only the `defineProperty` write survives this.
-    //
-    // The sibling `Object.hasOwn` READ guard is idiom-consistent defence
-    // (ISS-8234/8235) but is NOT pinned here and is not claimed to be: on
-    // `Object.prototype` the `existing?.input ?? 0` chain already yields 0, so
-    // no reachable input distinguishes the guarded read from the bare one.
     const target: Record<string, NormalizedTokenCounts> = {};
     const source: Record<string, NormalizedTokenCounts> = Object.create(null);
     // biome-ignore lint/suspicious/noProto: ISS-8565 regression — the hostile key IS the subject under test

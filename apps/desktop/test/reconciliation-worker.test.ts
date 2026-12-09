@@ -1,25 +1,3 @@
-/**
- * @file reconciliation-worker.test.ts
- * @description Unit tests for the nightly cost-reconciliation worker
- * (FEA-1435/1436), src/main/cost/reconciliation-worker.ts.
- *
- * Reviewed invariants:
- *   (1) the local genai-prices estimate is aggregated per (day × vendor × model)
- *       and differenced against the vendor-billed amount; expected local values
- *       are computed by calling the SAME engine (token-cost.ts) so the test is
- *       not pinned to a hard-coded rate;
- *   (2) Anthropic reconciles PER MODEL while OpenAI collapses to a single
- *       day-grain cell summed across all OpenAI models (the vendor has no
- *       per-model dimension);
- *   (3) Anthropic server-side tool costs (model:null) land under a sentinel and
- *       read as an under-estimate explained by the server_side_tool_use hint;
- *   (4) drift direction drives the cause hint: an under-estimate with cache
- *       writes → the permanent 1h cache-write gap; an over-estimate vs a
- *       non-zero bill → batch discount; a $0 bill → trial/credit (driftPct null);
- *   (5) only metered API usage is reconciled — subscription rows and unpriced
- *       models contribute nothing (no silent $0), and a vendor with no fetch
- *       function (no Admin key) is skipped rather than compared to a $0 bill;
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -54,7 +32,6 @@ function makeTempDir(): string {
   return dir;
 }
 
-/** A fake store that records the rows handed to upsert. */
 function makeStore(): {
   store: Pick<ReconciliationStore, "upsert">;
   last: () => ReconciliationRow[];
@@ -71,7 +48,6 @@ function makeStore(): {
   };
 }
 
-/** Build a metered usage row with sensible defaults. */
 function usage(partial: Partial<MeteredUsageRow>): MeteredUsageRow {
   return {
     sessionId: "s1",
@@ -86,7 +62,6 @@ function usage(partial: Partial<MeteredUsageRow>): MeteredUsageRow {
   };
 }
 
-/** Compute the exact micro-cents the worker will derive for a row (same engine). */
 function expectMicroCents(row: MeteredUsageRow): number {
   const result = computeTokenCost({
     model: row.model,
@@ -162,7 +137,6 @@ test("reconciles each vendor at its grain with zero drift when the bill matches"
 
   assert.equal(result.rowsWritten, 2);
   assert.equal(result.notices.length, 0);
-  // Both vendors had a usage window and were actually queried.
   assert.deepEqual([...result.queriedVendors].sort(), ["anthropic", "openai"]);
 
   const rows = last();
@@ -179,7 +153,6 @@ test("reconciles each vendor at its grain with zero drift when the bill matches"
   assert.equal(oRow.model, OPENAI_DAY_GRAIN_MODEL);
   assert.equal(oRow.driftMicroCents, 0);
 
-  // The window is derived from the local usage days and passed to both vendors.
   assert.deepEqual(anthropicCalls[0], {
     startingAt: "2026-05-20T00:00:00Z",
     endingAt: "2026-05-21T00:00:00Z",
@@ -267,7 +240,7 @@ test("Anthropic server-side tool cost (model null) reconciles under a sentinel a
     outputTokens: 2000,
   });
   const localA = expectMicroCents(a1);
-  const toolCost = 500_000; // micro-cents the vendor billed for web_search
+  const toolCost = 500_000;
   const { store, last } = makeStore();
 
   const result = await runReconciliation({
@@ -298,7 +271,6 @@ test("Anthropic server-side tool cost (model null) reconciles under a sentinel a
   assert.equal(toolRow.vendorBilledMicroCents, toolCost);
   assert.equal(toolRow.driftMicroCents, -toolCost);
 
-  // The token-cost cell matched exactly → only the tool cell raises a notice.
   assert.equal(result.notices.length, 1);
   const notice = result.notices[0];
   assert.equal(notice.model, ANTHROPIC_TOOLS_MODEL);
@@ -313,7 +285,7 @@ test("an under-estimate with cache writes is explained as the permanent 1h cache
     cacheWriteTokens: 5000,
   });
   const local = expectMicroCents(a1);
-  const vendor = Math.round(local * 1.2); // vendor billed 20% more than modeled
+  const vendor = Math.round(local * 1.2);
   const { store } = makeStore();
 
   const result = await runReconciliation({
@@ -344,7 +316,7 @@ test("an over-estimate against a non-zero bill is explained as a batch discount"
     outputTokens: 4000,
   });
   const local = expectMicroCents(a1);
-  const vendor = Math.round(local * 0.8); // vendor billed 20% less
+  const vendor = Math.round(local * 0.8);
   const { store } = makeStore();
 
   const result = await runReconciliation({
@@ -376,7 +348,7 @@ test("a $0 vendor bill for priced usage surfaces a trial/credit notice (driftPct
 
   const result = await runReconciliation({
     loadUsageRows: () => [a1],
-    fetchAnthropicBilled: async () => [], // vendor reported nothing for the day
+    fetchAnthropicBilled: async () => [],
     store,
     now: FIXED_NOW,
   });
@@ -411,10 +383,7 @@ test("subscription (non-metered) usage is excluded and no vendor call is made", 
 
   assert.equal(result.rowsWritten, 0);
   assert.equal(result.notices.length, 0);
-  // No metered usage → no window → the vendor API is never hit.
   assert.equal(anthropicCalled, false);
-  // ...and the result reports that no vendor was actually queried, so callers
-  // can avoid claiming the key was "verified" when no request was made.
   assert.deepEqual(result.queriedVendors, []);
 });
 
@@ -442,9 +411,6 @@ test("an unpriced model contributes nothing (no silent $0)", async () => {
     now: FIXED_NOW,
   });
 
-  // The unpriced model produces no local cells, but the vendor APIs are still
-  // queried so vendor-billed costs can surface even when genai-prices doesn't
-  // know the model yet. With no vendor-billed costs either, no rows are written.
   assert.equal(result.rowsWritten, 0);
   assert.equal(anthropicCalled, true);
   assert.equal(openaiCalled, true);
@@ -466,7 +432,6 @@ test("a vendor with no fetch function (no Admin key) is not reconciled against a
   const localOpenAi = expectMicroCents(o1);
   const { store, last } = makeStore();
 
-  // Only OpenAI is configured; Anthropic has no fetch function (no key).
   const result = await runReconciliation({
     loadUsageRows: () => [a1, o1],
     fetchOpenAiBilled: async () => [
@@ -482,11 +447,9 @@ test("a vendor with no fetch function (no Admin key) is not reconciled against a
   });
 
   const rows = last();
-  // The Anthropic local cell must NOT appear — we never queried that vendor.
   assert.equal(rows.length, 1);
   assert.equal(rows[0].vendor, "openai");
   assert.equal(result.notices.length, 0);
-  // Only the vendor with a fetch function (and a usage window) was queried.
   assert.deepEqual(result.queriedVendors, ["openai"]);
 });
 

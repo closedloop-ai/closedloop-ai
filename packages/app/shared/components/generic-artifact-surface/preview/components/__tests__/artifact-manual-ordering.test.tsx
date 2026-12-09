@@ -12,10 +12,12 @@
  * states: remove the handles, never leave a disabled one.
  */
 
+import { manualReorderHandleLabel } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import { CHIP_FOCUS_RING_CLASS } from "@repo/design-system/components/ui/chip";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import { type GenericArtifact, genericArtifacts } from "../../fixtures";
 import type { ArtifactHierarchySpec } from "../artifact-hierarchy-view";
 import type { GenericArtifactListShellProps } from "../artifact-list-model";
@@ -34,14 +36,12 @@ function artifact(id: string): GenericArtifact {
   };
 }
 
-/** A spec a caller only has on some routes, as `ArtifactHierarchySpec | undefined`. */
 function hierarchySpecWhen(
   enabled: boolean
 ): ArtifactHierarchySpec | undefined {
   return enabled ? hierarchy : undefined;
 }
 
-/** The reorder handles rendered inside `container`, in painted row order. */
 function reorderHandleLabels(container: HTMLElement): string[] {
   return [
     ...container.querySelectorAll<HTMLElement>("[data-grid-row-drag-handle]"),
@@ -50,8 +50,6 @@ function reorderHandleLabels(container: HTMLElement): string[] {
 
 describe("artifact list manual ordering", () => {
   beforeEach(() => {
-    // The shell mirrors its view state into the URL, which jsdom keeps across
-    // cases in a file.
     globalThis.window.history.replaceState({}, "", "/");
   });
 
@@ -80,20 +78,12 @@ describe("artifact list manual ordering", () => {
   });
 
   it("still accepts a conditionally computed hierarchy spec", () => {
-    // Computed through a function so the declared optional type survives:
-    // `const x: Spec | undefined = hierarchy` is narrowed to `Spec` by control
-    // flow, which would make the refusal below untestable.
     const optionalSpec = hierarchySpecWhen(true);
-    // The property union splits across the arms: the spec branch matches the
-    // hierarchy arm and the `undefined` branch matches the flat one, so a
-    // caller that computes the spec conditionally still compiles.
     const conditional: GenericArtifactListShellProps = {
       artifacts: genericArtifacts,
       hierarchy: optionalSpec,
       onOpenArtifact: () => undefined,
     };
-    // Only the combination ISS-10480 exists to forbid is refused: a spec that
-    // may be absent cannot also ask for manual ordering.
     // @ts-expect-error — ISS-10480: no arm pairs a maybe-absent spec with it.
     const refusedWithOrdering: GenericArtifactListShellProps = {
       artifacts: genericArtifacts,
@@ -125,15 +115,14 @@ describe("artifact list manual ordering", () => {
         />
       );
     }
-    const { container } = render(<ControlledManualOrdering />);
+    const { container } = render(<ControlledManualOrdering />, {
+      wrapper: PageUrlNavigation,
+    });
 
     expect(reorderHandleLabels(container)).toEqual([
-      "Drag to reorder FIRST",
-      "Drag to reorder SECOND",
+      manualReorderHandleLabel("FIRST"),
+      manualReorderHandleLabel("SECOND"),
     ]);
-    expect(
-      container.querySelector("[data-grid-interaction-contract]")
-    ).toBeNull();
     const handles = container.querySelectorAll<HTMLElement>(
       "[data-grid-row-drag-handle]"
     );
@@ -143,7 +132,6 @@ describe("artifact list manual ordering", () => {
     expect(firstHandle).toHaveClass(
       "opacity-0",
       "transition-colors",
-      "focus-visible:cursor-default",
       "focus-visible:text-foreground",
       "focus-visible:opacity-100",
       "focus-visible:outline-none",
@@ -153,6 +141,7 @@ describe("artifact list manual ordering", () => {
       "disabled:opacity-30",
       "group-hover:opacity-100"
     );
+    expect(firstHandle).not.toHaveClass("focus-visible:cursor-default");
     for (const handle of handles) {
       expect(handle).toHaveClass("touch-none");
       expect(handle).toHaveClass("touch:opacity-100");
@@ -170,8 +159,8 @@ describe("artifact list manual ordering", () => {
 
     await waitFor(() =>
       expect(reorderHandleLabels(container)).toEqual([
-        "Drag to reorder SECOND",
-        "Drag to reorder FIRST",
+        manualReorderHandleLabel("SECOND"),
+        manualReorderHandleLabel("FIRST"),
       ])
     );
   });
@@ -182,7 +171,8 @@ describe("artifact list manual ordering", () => {
         artifacts={[artifact("first"), artifact("second")]}
         hierarchy={hierarchy}
         onOpenArtifact={() => undefined}
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
 
     expect(reorderHandleLabels(container)).toEqual([]);
@@ -197,7 +187,8 @@ describe("artifact list manual ordering", () => {
         hierarchy={hierarchy}
         manualOrdering
         onOpenArtifact={() => undefined}
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
 
     expect(reorderHandleLabels(container)).toEqual([]);

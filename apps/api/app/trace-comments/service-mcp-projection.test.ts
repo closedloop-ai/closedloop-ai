@@ -31,14 +31,15 @@ vi.mock("@repo/database", async () => {
   });
 });
 
+vi.mock("@/app/notifications/service/deleted-comments", () => ({
+  refreshCommentNotificationSnippets: vi.fn(),
+  scrubDeletedCommentNotifications: vi.fn(),
+}));
+
 vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: {
     findOwnedById: vi.fn(),
   },
-}));
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
 }));
 
 import { getMockWithDb, mockWithDbTx } from "../../__tests__/utils/db-helpers";
@@ -113,7 +114,6 @@ describe("traceCommentsService MCP projection contracts", () => {
 
     expect(created).toHaveProperty("anchor");
     expect(created).not.toHaveProperty("anchor.anchorType");
-    // ISS-11212: the anchor is persisted in the `anchor` column's v1 envelope.
     expect(persistedAnchor).toEqual(storedAnchor);
     expect(persistedAnchor).not.toHaveProperty("anchorType");
   });
@@ -189,12 +189,12 @@ describe("traceCommentsService MCP projection contracts", () => {
 
     mockWithDb.tx.mockImplementationOnce((callback) =>
       callback({
+        $queryRaw: vi.fn().mockResolvedValue([]),
         commentThread: {
           update: vi.fn().mockResolvedValue({ revision: 1 }),
           findFirst: vi
             .fn()
             .mockResolvedValueOnce(parentThread)
-            // ISS-11216 (#8875): `findThreadOrigin` reads the opening comment.
             .mockResolvedValueOnce({
               createdById: null,
               comments: parentThread.comments.slice(0, 1),

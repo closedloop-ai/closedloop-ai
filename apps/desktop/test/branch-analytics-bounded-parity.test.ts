@@ -9,20 +9,14 @@ import {
 } from "@repo/lib/branches/branch-list-metric-projection";
 import { branchMetricFactWindows } from "@repo/lib/branches/branch-pull-request-metrics";
 import { describe, test, vi } from "vitest";
-import { buildBranchAnalyticsResult } from "../src/main/branch/branch-analytics-builder.js";
 import { readCanonicalBranchMetricEventRows } from "../src/main/branch/branch-metric-event-read.js";
-import {
-  readBranchAnalyticsActivitySegmentRows,
-  readBranchAnalyticsLifecycleEventRows,
-} from "../src/main/database/branch-analytics-phase-evidence.js";
-import {
-  readBranchAnalyticsTokenRows,
-  readBranchUsageEventRows,
-  readLocalBranchCommitRows,
-  readLocalBranchLinkRows,
-  readLocalBranchPrRows,
-} from "../src/main/database/branch-reads.js";
+import { readBranchUsageEventRows } from "../src/main/database/branch-reads.js";
 import { seeder, withAcDb } from "./branch-reads-ac-test-helpers.js";
+import {
+  type BranchAnalyticsProjectionFixture,
+  projectWithMetricRead,
+  projectWithRows,
+} from "./helpers/branch-analytics-projection.js";
 
 vi.mock(
   "../src/main/branch/shared-branches-default-eligibility.js",
@@ -223,54 +217,6 @@ function projectCostMetric(
   }).aiSpendUsd;
 }
 
-async function projectWithRows(
-  fixture: ParityFixture,
-  rows: Awaited<ReturnType<typeof readBranchUsageEventRows>>
-) {
-  const activitySegments = await readBranchAnalyticsActivitySegmentRows(
-    fixture.db.prisma
-  );
-  return projectWithMetricRead(fixture, {
-    rows,
-    requestBoundary: fixture.boundary,
-    activitySegments,
-  });
-}
-
-async function projectWithMetricRead(
-  fixture: ParityFixture,
-  metricEventRead: Awaited<
-    ReturnType<typeof readCanonicalBranchMetricEventRows>
-  >
-) {
-  const [linkRows, prRows, commitRows, usageTokenRows, lifecycleEvidence] =
-    await Promise.all([
-      readLocalBranchLinkRows(fixture.db.prisma),
-      readLocalBranchPrRows(fixture.db.prisma),
-      readLocalBranchCommitRows(fixture.db.prisma),
-      readBranchAnalyticsTokenRows(fixture.db.prisma),
-      readBranchAnalyticsLifecycleEventRows(fixture.db.prisma),
-    ]);
-  const activityRows = await fixture.db.readBranchCanonicalActivityRows({
-    branchKeys: linkRows.map(({ repoFullName, branchName }) => ({
-      repoFullName,
-      branchName,
-    })),
-  });
-  return buildBranchAnalyticsResult(
-    fixture.db.prisma,
-    linkRows,
-    prRows,
-    commitRows,
-    activityRows,
-    usageTokenRows,
-    fixture.request,
-    metricEventRead,
-    metricEventRead.activitySegments,
-    lifecycleEvidence
-  );
-}
-
 async function insertSegment(db: ParityFixture["db"]): Promise<void> {
   await db.run(
     `INSERT INTO session_activity_segments
@@ -306,8 +252,4 @@ function daysBeforeEnd(days: number): string {
   ).toISOString();
 }
 
-type ParityFixture = {
-  db: Parameters<Parameters<typeof withAcDb>[0]>[0];
-  request: { startDate?: string; endDate?: string };
-  boundary: Date;
-};
+type ParityFixture = BranchAnalyticsProjectionFixture;

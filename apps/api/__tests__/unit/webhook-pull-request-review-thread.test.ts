@@ -81,10 +81,6 @@ vi.mock("@repo/github/review-thread-lookup", () => ({
 }));
 
 vi.mock("@repo/github/installation-auth", () => ({
-  // Spy wrapper (not a bare vi.fn implementation) so restore/reset passes can
-  // never strip the marker client the handler passes to the thread lookup.
-  // Mint-failure tests inject a one-shot rejection through the spy; any
-  // non-undefined spy result wins over the resolved marker client fallback.
   getInstallationOctokit: (installationId: string) =>
     mockGetInstallationOctokit(installationId) ?? Promise.resolve(mockOctokit),
 }));
@@ -336,10 +332,6 @@ describe("handlePullRequestReviewThread", () => {
   it("delegates client acquisition to the lookup so its deadline covers the token exchange", async () => {
     await handlePullRequestReviewThread(reviewThreadPayload());
 
-    // An awaited client here would put the token exchange outside the lookup's
-    // confirmation timeout; the unawaited promise is what keeps a slow mint
-    // bounded by the same deadline (packages/github pins the resulting
-    // RetryableError/Timeout, which this handler turns into the 502 above).
     const [passedClient] = mockFetchReviewThreadResolutionByNodeId.mock
       .calls[0] as [unknown];
     expect(passedClient).toBeInstanceOf(Promise);
@@ -439,9 +431,6 @@ describe("handlePullRequestReviewThread", () => {
     });
 
     expect(response.status).toBe(200);
-    // Provider confirmation uses the client minted for the event's
-    // installation (PLN-1525: caller mints, lookup awaits it under its own
-    // deadline).
     expect(mockGetInstallationOctokit).toHaveBeenCalledWith("123");
     expect(mockFetchReviewThreadResolutionByNodeId).toHaveBeenCalledWith(
       expect.any(Promise),
@@ -514,7 +503,6 @@ describe("handlePullRequestReviewThread", () => {
   });
 });
 
-/** The one `applyExternal` call a confirmed resolution makes, for the eligible thread. */
 function threadStatusWrite(status: Record<string, unknown>) {
   return {
     provider: CommentSyncProvider.Github,

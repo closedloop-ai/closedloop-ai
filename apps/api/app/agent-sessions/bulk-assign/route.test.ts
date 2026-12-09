@@ -10,7 +10,6 @@ const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const PROJECT_ID = "33333333-3333-4333-8333-333333333331";
 const SESSION_A = "55555555-5555-4555-8555-555555555551";
 const SESSION_B = "55555555-5555-4555-8555-555555555552";
-const SESSION_C = "55555555-5555-4555-8555-555555555553";
 
 const mocks = vi.hoisted(() => ({
   user: {
@@ -20,9 +19,6 @@ const mocks = vi.hoisted(() => ({
   bulkAssignSessions: vi.fn(),
 }));
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -88,27 +84,6 @@ describe("POST /agent-sessions/bulk-assign (ISS-8649)", () => {
         sessionIds: [SESSION_A, SESSION_B],
         field: AgentSessionBulkAssignField.Project,
         value: PROJECT_ID,
-      },
-      // ISS-10993: the receipt writer the route hands the WRITE, so the write
-      // owns the transaction both commit on. Its behaviour is pinned DB-backed
-      // in `__tests__/integration/bulk-assign-refusal-rollback.integration.test.ts`.
-      expect.any(Function)
-    );
-
-    await POST(
-      request({
-        sessionIds: [SESSION_C],
-        field: AgentSessionBulkAssignField.Owner,
-        value: null,
-      }),
-      routeContext
-    );
-    expect(mocks.bulkAssignSessions).toHaveBeenLastCalledWith(
-      {
-        organizationId: ORG_ID,
-        sessionIds: [SESSION_C],
-        field: AgentSessionBulkAssignField.Owner,
-        value: null,
       },
       expect.any(Function)
     );

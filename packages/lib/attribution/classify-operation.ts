@@ -1,11 +1,3 @@
-/**
- * ISS-12552: the one mapping from an operation's evidence to
- * the relationship a session has with an artifact. The classes and their
- * rules are ISS-12552's "Classify by explicit tool/route semantics" table;
- * committed writes that table does not name (links, tags, attachments, moves,
- * project writes, deletes, ratings, live-draft resets and the machine writes)
- * are unresolved.
- */
 import {
   AttributionRelationshipKind,
   OperationEvidenceOutcome,
@@ -13,20 +5,13 @@ import {
   UnresolvedReason,
 } from "@repo/api/src/types/attribution-evidence";
 
-/** The classifier's version, stored on every evidence row. */
 export const ATTRIBUTION_POLICY_VERSION = 1 as const;
 
 export type OperationClassificationInput = {
   operationKind: OperationKind;
   outcome: OperationEvidenceOutcome;
-  /**
-   * The artifact is the operation's own target. A slug nested in a response
-   * or named in prose is a reference, whatever the operation did.
-   */
   targetMatched: boolean;
-  /** A version's content digest changed. */
   contentChanged?: boolean;
-  /** Persisted fields an update changed. */
   changedFields?: readonly string[];
 };
 
@@ -61,7 +46,6 @@ const usage: CommittedRule = () => ({
 const unsupported: CommittedRule = () =>
   unresolved(UnresolvedReason.UnsupportedOperation);
 
-/** What a committed operation of each kind proves about its target. */
 const COMMITTED_RULE_BY_KIND: Record<OperationKind, CommittedRule> = {
   [OperationKind.Read]: usage,
   [OperationKind.List]: usage,
@@ -112,20 +96,27 @@ export function classifyOperation(
   return unresolved(UNRESOLVED_REASON_BY_OUTCOME[input.outcome]);
 }
 
-/** Only a creation counts toward what a session produced. */
 export function qualifiesForProduction(
   kind: AttributionRelationshipKind
 ): boolean {
   return kind === AttributionRelationshipKind.Creation;
 }
 
-/** Creation and revision are the writing a session's cost can be split over. */
 export function qualifiesForWritingCost(
   kind: AttributionRelationshipKind
 ): boolean {
   return (
     kind === AttributionRelationshipKind.Creation ||
     kind === AttributionRelationshipKind.Revision
+  );
+}
+
+export function qualifiesForAllocationRecipient(
+  kind: AttributionRelationshipKind
+): boolean {
+  return (
+    kind === AttributionRelationshipKind.Implementation ||
+    qualifiesForWritingCost(kind)
   );
 }
 

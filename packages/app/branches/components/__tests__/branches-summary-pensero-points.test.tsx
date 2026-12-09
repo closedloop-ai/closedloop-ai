@@ -1,11 +1,3 @@
-/**
- * ISS-11117 — the Branches listing row renders `Pts / $` from the Pensero
- * numerator, and renders LOC/$ unchanged when there is none.
- *
- * This drives the PRODUCTION row rather than the resolver: deleting the
- * resolver's wiring out of `ApprovedBranchesSummaryCards` must turn these red,
- * which a lib-only test would not notice.
- */
 import {
   BranchMetricAvailability,
   BranchMetricDisclosure,
@@ -17,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { ApprovedBranchesSummaryCards } from "../approved-branches-summary-cards";
 import { makeBranchListMetrics } from "../branch-analytics-fixtures";
 
-const LOC_CARD_LABEL = "LOC per $";
+const LOC_CARD_LABEL = "Pushed LOC per $";
 const POINTS_CARD_LABEL = "Pts / $";
 
 describe("ISS-11117 Branches listing Pts / $", () => {
@@ -34,18 +26,13 @@ describe("ISS-11117 Branches listing Pts / $", () => {
       })
     );
 
-    // The PAIR. Either half alone would stay green while the other went wrong,
-    // which is the drift the one-resolver rule exists to prevent.
     const card = cardLabelled(POINTS_CARD_LABEL);
     expect(card.textContent).toContain("12.3 Pts/$");
     expect(card.textContent).toContain("points delivered per dollar");
-    // The LOC card is not rendered beside it — one per-dollar card, swapped.
     expect(screen.queryByText(LOC_CARD_LABEL)).toBeNull();
   });
 
   it("renders LOC/$ with its LOC label when no numerator is published", () => {
-    // AC2, positively: the number the reader can already see stays, under the
-    // word it has always carried.
     renderRow(metrics());
 
     const card = cardLabelled(LOC_CARD_LABEL);

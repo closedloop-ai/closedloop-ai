@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { downloadAsMarkdown } from "../download-utils";
+import { downloadAsMarkdown, downloadBlob } from "../download-utils";
 
 function setup() {
   const createObjectURL = vi
@@ -60,6 +60,28 @@ describe("downloadAsMarkdown", () => {
     downloadAsMarkdown("# hello", "notes.md");
 
     expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:mock-url");
+  });
+
+  it("preserves a binary workbook's MIME type and exact .xls filename", () => {
+    const { createObjectURL, appendChildSpy } = setup();
+    const blob = new Blob([new Uint8Array([208, 207, 17, 224])], {
+      type: "application/vnd.ms-excel",
+    });
+    downloadBlob(blob, "dated-report.xls");
+    expect(createObjectURL).toHaveBeenCalledWith(blob);
+    expect(appendedAnchor(appendChildSpy).download).toBe("dated-report.xls");
+  });
+
+  it("cleans up both the anchor and object URL if initiating a download fails", () => {
+    const { clickSpy, appendChildSpy, revokeObjectURL } = setup();
+    clickSpy.mockImplementation(() => {
+      throw new Error("Download rejected");
+    });
+    expect(() => downloadBlob(new Blob([]), "report.xls")).toThrow(
+      "Download rejected"
+    );
+    expect(appendedAnchor(appendChildSpy).isConnected).toBe(false);
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:mock-url");
   });
 });

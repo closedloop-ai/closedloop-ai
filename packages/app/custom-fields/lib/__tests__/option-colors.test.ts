@@ -1,18 +1,7 @@
-/**
- * ISS-8215 — the canonical custom-field option colour vocabulary and the
- * translation at the design-system boundary.
- *
- * Every expectation here is an INDEPENDENT literal rather than a re-read of the
- * module under test: a test that spells its expectation with the same constant
- * it guards cannot fail when a member is renamed or dropped, which is the only
- * way this vocabulary breaks. The duplication is the point.
- */
-
 import {
   CUSTOM_FIELD_OPTION_COLOR_CLASSES,
   customFieldOptionColorFromDialogClass,
   isCustomFieldOptionColor,
-  knownCustomFieldOptionColorClass,
   resolveCustomFieldOptionColor,
 } from "@repo/app/custom-fields/lib/option-colors";
 import { describe, expect, it } from "vitest";
@@ -60,25 +49,6 @@ describe("customFieldOptionColorFromDialogClass", () => {
     expect(
       customFieldOptionColorFromDialogClass("constructor")
     ).toBeUndefined();
-  });
-});
-
-describe("knownCustomFieldOptionColorClass", () => {
-  it("returns the palette class for a canonical id and for a legacy dialog class", () => {
-    expect(knownCustomFieldOptionColorClass("green")).toBe("bg-green-500");
-    expect(knownCustomFieldOptionColorClass("bg-warning")).toBe(
-      "bg-yellow-400"
-    );
-  });
-
-  it("declines a value it does not own, so a caller keeps rendering its raw colour", () => {
-    expect(knownCustomFieldOptionColorClass("#ff0000")).toBeUndefined();
-    expect(knownCustomFieldOptionColorClass("rebeccapurple")).toBeUndefined();
-  });
-
-  it("declines `none` too, so an uncoloured option does not gain a grey dot", () => {
-    expect(knownCustomFieldOptionColorClass("none")).toBeUndefined();
-    expect(knownCustomFieldOptionColorClass(null)).toBeUndefined();
   });
 });
 

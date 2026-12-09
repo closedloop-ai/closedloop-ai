@@ -1,9 +1,3 @@
-/**
- * @file desktop-telemetry-store-integrity.test.ts
- * @description FEA-1999 — end-to-end: a desktop `store.integrity.*` event with a
- * typed `storeIntegrity` payload passes the handler's schema validation and the
- * structured fields (failing check name + affected object) reach the emitted log.
- */
 import { log } from "@repo/observability/log";
 import { TelemetryCategory } from "@repo/observability/telemetry/telemetry-category";
 import { afterEach, describe, expect, it, vi } from "vitest";

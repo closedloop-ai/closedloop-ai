@@ -1,15 +1,3 @@
-/**
- * @file write-dispatch-mirror.test.ts
- * @description ISS-7256 (whitlockk review) — the dispatcher-side mirror of the store
- * thread's write queue.
- *
- * The whole reason this exists is that the store thread cannot answer for its own
- * queue during the window `importSessionBounded` asks about, so every assertion
- * here is about what the mirror can say WITHOUT that thread. The end-to-end proof
- * that the answer actually reaches the bound over the proxy while the store is
- * blocked is `bounded-import-blocked-store.test.ts`; this file pins the state
- * machine that test depends on.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -45,8 +33,6 @@ test("ISS-7256: a dispatch is recorded, and a later settle does NOT forget it", 
   mirror.observe(SESSION, WriteQueueTaskPhase.Queued, 7);
   mirror.observe(SESSION, WriteQueueTaskPhase.Dispatched, 7);
   mirror.observe(SESSION, WriteQueueTaskPhase.Settled, 7);
-  // The session DID hold the writer. Forgetting that the moment its task settled
-  // is what would hand it extra deadline windows it has not earned.
   assert.equal(mirror.probe(SESSION).state, WriteDispatchState.Dispatched);
 });
 
@@ -66,16 +52,12 @@ test("ISS-7256: an out-of-order queued notice cannot downgrade a dispatched task
   const mirror = createWriteDispatchMirror();
   mirror.observe(SESSION, WriteQueueTaskPhase.Queued, 7);
   mirror.observe(SESSION, WriteQueueTaskPhase.Dispatched, 7);
-  // A duplicate/late `queued` for the SAME task. Reading this as a fresh waiter
-  // would re-arm a write that is already holding the writer.
   mirror.observe(SESSION, WriteQueueTaskPhase.Queued, 7);
   assert.equal(mirror.probe(SESSION).state, WriteDispatchState.Dispatched);
 });
 
 test("ISS-7256: an unrecognised phase records nothing", () => {
   const mirror = createWriteDispatchMirror();
-  // The wire check only proves `phase` is a string; inventing a state from one
-  // this build does not know is how a corrupt message would reach the bound.
   mirror.observe(SESSION, "not-a-phase" as WriteQueueTaskPhase, 7);
   assert.equal(mirror.probe(SESSION).state, WriteDispatchState.Absent);
   assert.equal(mirror.size(), 0);

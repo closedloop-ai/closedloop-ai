@@ -69,9 +69,6 @@ export function ProjectRenameDialog({
   open,
   onOpenChange,
 }: Readonly<ProjectRenameDialogProps>) {
-  // Key-remount the body so its local `name` state is initialized fresh each
-  // time the dialog opens with a new source name, instead of an effect that
-  // would clobber in-progress edits if `currentName` refetches while open.
   return (
     <ProjectRenameDialogBody
       currentName={currentName}

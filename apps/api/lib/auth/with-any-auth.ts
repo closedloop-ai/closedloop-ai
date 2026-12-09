@@ -15,30 +15,6 @@ import type {
 import { withAuth } from "./with-auth";
 import { withDesktopSessionAuth } from "./with-desktop-session-auth";
 
-/**
- * Higher-order function that wraps route handlers with flexible authentication.
- *
- * Routes by the `Authorization: Bearer <token>` header (FEA-2217 contract):
- * - `Bearer sk_live_*` → withApiKeyAuth (API-key auth).
- * - Token preclassified as a desktop access token by its non-secret `typ`
- *   header → withDesktopSessionAuth, which short-circuits: a desktop-typed token
- *   that fails verification returns 401 and never falls through to Clerk.
- * - Otherwise → withAuth (Clerk session auth).
- *
- * This allows routes to accept programmatic (API key), desktop-session, and
- * browser (Clerk session) clients through one central path.
- *
- * API-key scopes: `options.requiredScopes` when given, otherwise the method
- * default (read for GET and HEAD, delete for DELETE, write otherwise). The
- * fallback is per field (ISS-11792), so an options object without scopes still
- * gets the default. An empty list is refused: it does not compile, and an
- * untyped one throws when the wrapper is built.
- *
- * @example
- * export const POST = withAnyAuth<ResponseType, '/path'>(async ({ user }, request) => {
- *   return NextResponse.json(success(data));
- * });
- */
 export function withAnyAuth<TResponse, TRoute extends string = string>(
   handler: AuthenticatedHandler<TResponse, TRoute>,
   options?: { requiredScopes?: RequiredApiKeyScopes }
@@ -77,7 +53,6 @@ export function withAnyAuth<TResponse, TRoute extends string = string>(
   };
 }
 
-/** The scope an API key needs on a route that declares none. */
 function defaultApiKeyScopesForMethod(method: string): RequiredApiKeyScopes {
   if (method === "GET" || method === "HEAD") {
     return [ApiKeyScope.Read];

@@ -40,15 +40,10 @@ const COUNTS: ScenarioCounts = {
   baseline: 100,
 };
 
-/** A 16-byte (32 hex char) OTLP/JSON trace id. */
 const HEX_TRACE_ID = /^[0-9a-f]{32}$/;
-/** Matches the error thrown for a fragment with no tail_sampling block. */
 const TAIL_SAMPLING_ERROR = /tail_sampling/;
-/** The cap-exhausted settle must name the outcome, not merely fail. */
 const INCONCLUSIVE_MESSAGE = /INCONCLUSIVE/;
-/** …and carry the counts it last read, so the run can be diagnosed. */
 const INCONCLUSIVE_LAST_READ = /last read [a-z-]+=\d+/;
-/** A settled read that did not parse cleanly must say so. */
 const UNPARSEABLE_LINE = /unparseable line/;
 
 type SpanShape = {
@@ -98,8 +93,6 @@ describe("synthetic OTLP trace builder", () => {
     expect(totalSent).toBe(
       COUNTS.errors + COUNTS.serverErrors + COUNTS.slow + COUNTS.baseline
     );
-    // A slow trace is exported across TWO payloads (child, then the root when
-    // it closes), so payload count exceeds trace count by exactly that many.
     expect(payloads).toHaveLength(totalSent + COUNTS.slow);
     expect(payloadDelaysMs).toHaveLength(payloads.length);
     expect(bySc(Scenario.Error)).toHaveLength(COUNTS.errors);
@@ -138,8 +131,6 @@ describe("synthetic OTLP trace builder", () => {
     let childrenSeen = 0;
 
     for (const [index, payload] of payloads.entries()) {
-      // Every payload carries exactly one span, slow ones included — the two
-      // spans of a slow trace are two separate exports, which is the point.
       expect(spansOf(payload as OtlpTracePayload)).toHaveLength(1);
       const child = spanOf(payload as OtlpTracePayload);
       if (scenarioOf(child) !== Scenario.Slow || child.name !== "ipc.list") {
@@ -154,8 +145,6 @@ describe("synthetic OTLP trace builder", () => {
 
       expect(child.traceId).toBe(root.traceId);
       expect(child.parentSpanId).toBe(root.spanId);
-      // Delivery order is the property under test: the child lands first, the
-      // root only when it closes.
       expect(rootIndex).toBeGreaterThan(index);
       expect(payloadDelaysMs[index]).toBe(0);
       expect(root.status.code).toBe(0);
@@ -163,9 +152,6 @@ describe("synthetic OTLP trace builder", () => {
         CollectorTailSamplingPolicy.slowTraceLatencyThresholdMs
       );
       expect(durationMs(root)).toBe(closeDelayMs);
-      // The whole point of the < decision-window rule: the root still arrives
-      // in time to be voted on. A root that closed later would be decided on a
-      // buffer holding only the 1ms child, and keep-slow would never fire.
       expect(durationMs(root)).toBeLessThan(
         CollectorTailSamplingPolicy.decisionWaitSeconds * 1000
       );
@@ -175,7 +161,6 @@ describe("synthetic OTLP trace builder", () => {
     }
 
     expect(childrenSeen).toBe(COUNTS.slow);
-    // One wait for the whole cohort, not one per root.
     expect(
       payloadDelaysMs.filter((delay) => delay === closeDelayMs)
     ).toHaveLength(1);
@@ -200,7 +185,6 @@ describe("synthetic OTLP trace builder", () => {
     expect(new Set(spans.map((s) => s.spanId)).size).toBe(spans.length);
     for (const id of traceIds) {
       expect(id).toMatch(HEX_TRACE_ID);
-      // Not the degenerate near-zero ids that hash into a 0% bucket.
       expect(id.startsWith("00000000")).toBe(false);
     }
   });
@@ -210,9 +194,6 @@ describe("synthetic OTLP trace builder", () => {
       baseTimeUnixNano: 1_700_000_000_000_000_000n,
     });
     expect(again.payloads).toEqual(payloads);
-    // Pin the first trace's ids to concrete SHA-256-derived values so a change to
-    // the id-derivation algorithm or seed (which would silently shift the sampled
-    // baseline rate) fails here, not just an in-process self-comparison.
     const first = spanOf(payloads[0] as OtlpTracePayload);
     expect(first.traceId).toBe("d362f5f05c7373d9e1302c3cd23c0053");
     expect(first.spanId).toBe("d2dd004725e8f654");
@@ -388,12 +369,6 @@ describe("exported scenario counter", () => {
   });
 
   it("counts the builder's own output, so a producer/consumer shape change fails here", () => {
-    // Deliberately NOT hand-fabricated JSONL. The collector's file exporter
-    // writes the same payload shape `buildScenarioTraces` produces, so running
-    // the builder's real output through the counter is the only thing that
-    // catches a producer/consumer reshape — a hand-written fixture pins the
-    // fixture, and stays green while the counter returns 0 for every slow
-    // trace the builder actually emits.
     const { payloads } = buildScenarioTraces(COUNTS, {
       baseTimeUnixNano: 1_700_000_000_000_000_000n,
     });
@@ -407,11 +382,6 @@ describe("exported scenario counter", () => {
   });
 
   it("does not count a slow trace whose cl-desktop root never arrived", () => {
-    // The failure the `slowTraceLatencyThresholdMs < decisionWaitSeconds` rule
-    // exists to prevent: a root that closes after the vote is never buffered,
-    // so the collector decides on the 1ms child alone. Counting distinct trace
-    // ids would score that as retained and pass the slow leg for a policy on
-    // which keep-slow can never fire.
     const { payloads } = buildScenarioTraces(COUNTS, {
       baseTimeUnixNano: 1_700_000_000_000_000_000n,
     });
@@ -424,8 +394,6 @@ describe("exported scenario counter", () => {
       withoutRoots.map((payload) => JSON.stringify(payload)).join("\n")
     );
     expect(counts.get(Scenario.Slow)).toBe(0);
-    // The other legs are unaffected, so a 0 here is the completeness check and
-    // not an empty parse.
     expect(counts.get(Scenario.Error)).toBe(COUNTS.errors);
     expect(counts.get(Scenario.Baseline)).toBe(COUNTS.baseline);
   });
@@ -525,9 +493,6 @@ describe("leg evaluation", () => {
 });
 
 describe("export-file settle", () => {
-  // The collector writes the same payload shape the builder emits, so the
-  // frames a fake exporter serves are the builder's own output — a hand-written
-  // fixture would pin the fixture, not the producer/consumer contract.
   const { payloads: exported } = buildScenarioTraces(COUNTS, {
     baseTimeUnixNano: 1_700_000_000_000_000_000n,
   });
@@ -537,15 +502,11 @@ describe("export-file settle", () => {
   const lastSlowRoot = exported
     .filter((payload) => spanOf(payload).name === "cl-desktop")
     .at(-1);
-  // One slow trace present as its `ipc.list` child only. Read as a snapshot this
-  // is ambiguous: the root may be sitting in the exporter's buffer, or it may
-  // never have reached the collector at all.
   const missingOneRoot = jsonl(
     exported.filter((payload) => payload !== lastSlowRoot)
   );
   const whole = jsonl(exported);
 
-  /** Serve `frames` in order, repeating the last one forever. */
   const exporterServing = (frames: readonly string[]) => {
     let reads = 0;
     return {
@@ -562,7 +523,6 @@ describe("export-file settle", () => {
   const noWait = (): Promise<void> => Promise.resolve();
 
   it("recovers the whole-trace count when the missing root was only still buffered", async () => {
-    // What a single read taken the instant the vote landed would have scored.
     expect(parseExportedScenarioCounts(missingOneRoot).get(Scenario.Slow)).toBe(
       COUNTS.slow - 1
     );
@@ -587,9 +547,6 @@ describe("export-file settle", () => {
       readExportFile: exporter.readExportFile,
     });
 
-    // Byte-identical to the first frame of the case above, and it must NOT be
-    // rounded up: a root that was never exported is the delivery-order failure
-    // the slow leg exists to catch, and settling cannot launder it into a pass.
     expect(counts.get(Scenario.Slow)).toBe(COUNTS.slow - 1);
     expect(counts.get(Scenario.Error)).toBe(COUNTS.errors);
 
@@ -615,7 +572,6 @@ describe("export-file settle", () => {
     const slowLeg = result.legs.find((leg) => leg.scenario === Scenario.Slow);
     expect(slowLeg?.pass).toBe(false);
     expect(slowLeg?.retainedInFile).toBe(COUNTS.slow - 1);
-    // Not a blanket red: the legs whose traces all arrived still pass.
     expect(
       result.legs.find((leg) => leg.scenario === Scenario.Error)?.pass
     ).toBe(true);
@@ -627,18 +583,13 @@ describe("export-file settle", () => {
       stableReads: 2,
       maxReads: 4,
       wait: noWait,
-      // A file that grows on every read: the cap is what bounds the run.
       readExportFile: () => {
         call += 1;
         return jsonl(exported.slice(0, call));
       },
     });
 
-    // A still-moving read is not ground truth. Returning it would let a
-    // draining exporter print the same `file N/M MISMATCH` a real
-    // delivery-order failure prints (ISS-9913 review).
     await expect(settle).rejects.toBeInstanceOf(InconclusiveVerificationError);
-    // Still bounded: the cap is what stops the run, not a hang.
     expect(call).toBe(4);
   });
 
@@ -659,16 +610,10 @@ describe("export-file settle", () => {
     expect(call).toBe(3);
   });
 
-  // A truncated trailing line is what a read taken mid-write looks like, so the
-  // two cases below are the same input at different moments: absorbed while the
-  // file is still moving, refused once it has settled.
   const truncatedLine = JSON.stringify(exported[0]).slice(0, 40);
 
   it("refuses a settled read that still holds an unparseable line", async () => {
     const corrupt = `${whole}\n${truncatedLine}`;
-    // The corrupt line contributes no spans, so the counts are byte-for-byte
-    // those of the clean file — only the parse failure separates them, and
-    // skipping it would score its trace as one that never arrived.
     expect(parseExportedScenarioCounts(corrupt)).toEqual(
       parseExportedScenarioCounts(whole)
     );
@@ -686,8 +631,6 @@ describe("export-file settle", () => {
   it("absorbs an unparseable line that the exporter finishes writing", async () => {
     const exporter = exporterServing([`${whole}\n${truncatedLine}`, whole]);
 
-    // Mid-write truncation is normal, not corruption: the settle re-reads, so
-    // it must not fail a run the exporter went on to complete.
     const counts = await settleExportedScenarioCounts({
       ...SETTLE,
       wait: noWait,
@@ -704,7 +647,6 @@ const RECORD_PATH = new URL(
   import.meta.url
 );
 
-/** Render fixture: the prose under test is static, so no leg data is needed. */
 const RENDER_ONLY_REPORT: VerificationReport = {
   image: "otel/opentelemetry-collector-contrib:fixture",
   counts: COUNTS,
@@ -720,8 +662,6 @@ describe("verification record", () => {
     );
   });
 
-  // Pins the record's STATIC prose to the generator only. The measured numbers
-  // are not pinned here and change only under a real `--write` run.
   it("keeps the committed record's prose in lockstep with the generator", () => {
     expect(readFileSync(RECORD_PATH, "utf-8")).toContain(RETENTION_SEMANTICS);
   });

@@ -1,29 +1,3 @@
-/**
- * ISS-7234 / ISS-7235 — the Related Sessions call site, not the query it calls.
- *
- * `provenance-eligibility.test.ts` proves the query honours whatever kind set it
- * is handed; every case there passes `kinds` from the test body. That leaves the
- * production CHOICE of set unexercised, so swapping
- * `RELATED_SESSION_ELIGIBLE_KINDS` for the wider tab set in
- * `related-sessions.ts` would admit invocation-, usage-, and reference-only
- * sessions to Related Sessions — the exact collapse this ticket exists to
- * prevent — with the rest of the suite still green. This file closes that.
- *
- * ISS-7235 changed two expectations here, both deliberately:
- *
- *  1. ORDER. The read used to return the projection's rows in
- *     `SESSION_DEFAULT_ORDER_BY` — the session's own recency. The field states
- *     newest CONTRIBUTION, a different fact, so the read now orders by the
- *     contribution timestamp. The fixture below is authored deliberately OUT of
- *     that order so a comparator that no-ops, or one that reads the session's
- *     own clock, fails.
- *  2. SHAPE. It returns the `RelatedSessionsResult` wire rows the field
- *     renders, with the eligible `total` beside the capped `items`, instead of
- *     raw list items with no contribution timestamp to render.
- *
- * The expectation that did NOT change, and is still the point of the file, is
- * WHICH sessions are eligible.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import { ProvenanceRelationshipKind } from "@repo/api/src/types/provenance-relationship";
 import { RELATED_SESSIONS_DISPLAY_CAP } from "@repo/api/src/types/related-session";
@@ -41,10 +15,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@repo/database", async () => ({
   withDb: mocks.withDb,
-  // The evidence read composes its CTEs with the real `Prisma.sql`.
   Prisma: (
     await vi.importActual<typeof import("@repo/database")>("@repo/database")
   ).Prisma,
+}));
+
+vi.mock("./logical-session-fold", () => ({
+  foldRowsToLogicalSessions: (_organizationId: string, rows: unknown) =>
+    Promise.resolve(rows),
+  expandToLogicalSessionCopyIds: (_organizationId: string, ids: string[]) =>
+    Promise.resolve(ids),
 }));
 
 import {
@@ -62,11 +42,6 @@ const RELATIONLESS_REVIEWER = "session-relationless-reviewer";
 
 const at = (iso: string) => new Date(iso);
 
-/**
- * Authored OUT of contribution order on purpose (oldest first, and with the
- * relation-less reviewer — the newest — buried in the middle), so a read that
- * preserves input order, or reverses it, cannot pass the ordering case.
- */
 const LINK_ROWS = [
   {
     sourceId: MENTIONER,
@@ -83,11 +58,6 @@ const LINK_ROWS = [
     createdAt: at("2026-08-02T09:00:00.000Z"),
   },
   {
-    // ISS-7234 review carry-forward: NO persisted `relation`. `slug-links.ts`
-    // writes `role`/`method` on every row and `relation` only when present, so
-    // this shape is COMMON, not legacy. Before `roleFromMethod` / the
-    // participation fold, a row like this was classified "named in prose" and
-    // silently dropped from Related Sessions.
     sourceId: RELATIONLESS_REVIEWER,
     targetId: ARTIFACT,
     linkType: LinkType.RelatesTo,
@@ -110,7 +80,6 @@ const LINK_ROWS = [
   },
 ];
 
-/** What the PROJECTION returns — a full `BasicUser`, `email` included. */
 const PROJECTED_USER = {
   id: "user-1",
   email: "ada@example.com",
@@ -119,7 +88,6 @@ const PROJECTED_USER = {
   avatarUrl: "https://example.test/ada.png",
 };
 
-/** What may cross the wire: name parts and avatar, never the address. */
 const WIRE_OWNER = {
   id: "user-1",
   firstName: "Ada",
@@ -268,9 +236,6 @@ describe("listRelatedSessions rendered fields (ISS-7235 AC3)", () => {
   });
 
   it("projects the session's displayed status before returning the row", async () => {
-    // What proves the row goes through `projectDisplayedSessionStatus` rather
-    // than a raw passthrough is the fail-open fold: an unrecognized stored
-    // status displays `active`, not its raw spelling.
     mocks.sessionDetailFindMany.mockImplementation(
       ({ where }: { where: { artifactId: { in: readonly string[] } } }) =>
         Promise.resolve(
@@ -308,8 +273,6 @@ describe("listRelatedSessions rendered fields (ISS-7235 AC3)", () => {
       RELATIONLESS_REVIEWER,
       CONTRIBUTOR,
     ]);
-    // The dropped row must leave `total` too. Holding it at 3 here would make
-    // the field render "+1 more" for a session that is not there to reveal.
     expect(result.total).toBe(2);
   });
 });
@@ -337,10 +300,6 @@ describe("listRelatedSessions overflow (ISS-7235 AC6)", () => {
   });
 
   it("truncates at the shared display cap when no bound is passed", async () => {
-    // One MORE eligible contribution than the cap admits, so the default is
-    // actually exercised. The previous version of this case asserted
-    // `items.length <= CAP` against a 3-row fixture, which held for any
-    // default and would have survived narrowing it to 3 or widening it to 50.
     const overCap = RELATED_SESSIONS_DISPLAY_CAP + 1;
     const rows = Array.from({ length: overCap }, (_, index) => ({
       sourceId: `session-${index}`,
@@ -364,7 +323,6 @@ describe("listRelatedSessions overflow (ISS-7235 AC6)", () => {
 
     expect(result.items).toHaveLength(8);
     expect(result.total).toBe(9);
-    // Newest-first, so the cap keeps the most recent contributions.
     expect(result.items[0].sessionArtifactId).toBe(`session-${overCap - 1}`);
   });
 });
@@ -485,8 +443,6 @@ describe("listRelatedSessionsForArtifacts (ISS-9570)", () => {
   });
 
   it("drops a session the org-scoped projection refuses, even when the evidence read returned it", async () => {
-    // Simulates a batch-SQL regression that let another org's session through,
-    // so the projection is the only org check left to catch it.
     const queryRaw = vi.fn().mockResolvedValue([
       pageRow({
         targetId: ARTIFACT,
@@ -538,7 +494,6 @@ function renderSql(call: unknown[] | undefined): string {
   if (strings === undefined) {
     return "";
   }
-  // A composed fragment arrives as one value; render its text in place.
   return [...strings].reduce((sql, part, index) => {
     const value = call?.[index] as { sql?: unknown } | undefined;
     const fragment =
@@ -560,7 +515,6 @@ type ProjectionWhere = {
   artifact?: { is?: { organizationId?: string } };
 };
 
-/** Prisma semantics: an absent `where` key constrains nothing. */
 function findTwoOrgProjection({ where }: { where: ProjectionWhere }) {
   const organizationId = where.artifact?.is?.organizationId;
   return Promise.resolve(

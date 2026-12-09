@@ -26,7 +26,7 @@ describe("buildSessionGroupingAnalyticsChanges", () => {
   it("builds only the fields present in the requested grouping patch", () => {
     expect(
       buildSessionGroupingAnalyticsChanges(
-        { status: "active", projectId: "project-1", ownerUserId: "user-1" },
+        { status: "active", projectId: "project-1" },
         { status: "inactive", projectId: null }
       )
     ).toEqual([
@@ -52,11 +52,6 @@ describe("buildSessionConflictAnalyticsChanges", () => {
         currentStatus: "active",
         expectedStatus: "error",
       },
-      ownerUserId: {
-        documentId: "session-1",
-        currentOwnerUserId: "user-1",
-        expectedOwnerUserId: null,
-      },
     });
     if (conflict === null) {
       throw new Error("expected a stale-field conflict");
@@ -66,12 +61,8 @@ describe("buildSessionConflictAnalyticsChanges", () => {
       buildSessionConflictAnalyticsChanges(conflict, {
         status: "inactive",
         projectId: "project-2",
-        ownerUserId: "user-2",
       })
-    ).toEqual([
-      { field: ArtifactFieldEditField.Status, after: "inactive" },
-      { field: ArtifactFieldEditField.AssigneeId, after: "user-2" },
-    ]);
+    ).toEqual([{ field: ArtifactFieldEditField.Status, after: "inactive" }]);
   });
 });
 

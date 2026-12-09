@@ -1,35 +1,51 @@
-import type { MiddlewareHandler } from "hono";
+import { StsCallerHeader } from "@repo/realtime-contract/sts-caller";
+import type { Context, MiddlewareHandler, Next } from "hono";
 import { emptyResponse, errorResponse, HttpServiceErrorCode } from "./errors";
 import {
   InternalOidcVerdict,
   type InternalOidcVerifier,
 } from "./internal-oidc";
+import { InternalStsRefusal, type InternalStsVerifier } from "./internal-sts";
+
+export const InternalAuthKind = {
+  Oidc: "oidc",
+  Sts: "sts",
+} as const;
+export type InternalAuthKind =
+  (typeof InternalAuthKind)[keyof typeof InternalAuthKind];
 
 export type InternalAuthVariables = {
-  /** The failed claim's name or the error code of a rejected bearer; never the token. */
   internalOidcRejection: string | undefined;
+  internalStsRejection: string | undefined;
+  internalAuth: InternalAuthKind | undefined;
 };
 
-/**
- * Admits only a verified `Authorization: Bearer <token>`, `apps/api`'s Vercel
- * OIDC token (ISS-11966). A missing or rejected bearer answers 401, and one a
- * JWKS outage left unjudged fails closed with an empty 503. A verifier that
- * throws is not caught here: the error reaches the app's `onError`.
- */
-export function requireInternalOidc(
-  verify: InternalOidcVerifier
-): MiddlewareHandler<{ Variables: InternalAuthVariables }> {
+type InternalAuthContext = Context<{ Variables: InternalAuthVariables }>;
+
+export function requireInternalAuth({
+  verifyOidc,
+  verifySts,
+}: {
+  verifyOidc: InternalOidcVerifier;
+  verifySts?: InternalStsVerifier;
+}): MiddlewareHandler<{ Variables: InternalAuthVariables }> {
   return async (c, next) => {
-    const token = c.req.header("authorization")?.match(BEARER_PATTERN)?.[1];
-    if (token === undefined) {
-      return errorResponse(
-        c,
-        HTTP_UNAUTHORIZED,
-        HttpServiceErrorCode.Unauthorized
-      );
+    const authorization = c.req.header("authorization");
+    const stsUrl = c.req.header(StsCallerHeader.StsUrl);
+    if (
+      authorization === undefined &&
+      stsUrl !== undefined &&
+      verifySts !== undefined
+    ) {
+      return admitSts(c, next, verifySts, stsUrl);
     }
-    const verification = await verify(token);
+    const token = authorization?.match(BEARER_PATTERN)?.[1];
+    if (token === undefined) {
+      return unauthorized(c);
+    }
+    const verification = await verifyOidc(token);
     if (verification.verdict === InternalOidcVerdict.Verified) {
+      c.set("internalAuth", InternalAuthKind.Oidc);
       await next();
       return;
     }
@@ -37,12 +53,37 @@ export function requireInternalOidc(
       return emptyResponse(c, HTTP_SERVICE_UNAVAILABLE);
     }
     c.set("internalOidcRejection", verification.reason);
-    return errorResponse(
-      c,
-      HTTP_UNAUTHORIZED,
-      HttpServiceErrorCode.Unauthorized
-    );
+    return unauthorized(c);
   };
+}
+
+async function admitSts(
+  c: InternalAuthContext,
+  next: Next,
+  verifySts: InternalStsVerifier,
+  stsUrl: string
+): Promise<Response | undefined> {
+  const verdict = await verifySts({
+    audience: c.req.header(StsCallerHeader.Audience),
+    stsUrl,
+  });
+  if (verdict.ok) {
+    c.set("internalAuth", InternalAuthKind.Sts);
+    await next();
+    return;
+  }
+  c.set("internalStsRejection", verdict.reason);
+  if (
+    verdict.reason === InternalStsRefusal.StsUnavailable ||
+    verdict.reason === InternalStsRefusal.ReplayCacheUnavailable
+  ) {
+    return emptyResponse(c, HTTP_SERVICE_UNAVAILABLE);
+  }
+  return unauthorized(c);
+}
+
+function unauthorized(c: InternalAuthContext): Response {
+  return errorResponse(c, HTTP_UNAUTHORIZED, HttpServiceErrorCode.Unauthorized);
 }
 
 const BEARER_PATTERN = /^Bearer (\S+)$/i;

@@ -9,12 +9,6 @@ import {
 
 const LOG_PREFIX = "[reconcile-pr-comments]";
 
-/**
- * PLN-2122 Step 5: GET /cron/reconcile-pr-comments — reconciles the stored
- * GitHub comments of due open pull requests against complete provider lists.
- * Authenticated by the cron secret, which also records the invocation. Each run
- * logs one structured summary, the record a heartbeat monitor reads.
- */
 export function createReconcilePrCommentsCronHandler() {
   return async (request: Request): Promise<Response> => {
     const denied = validateCronSecret(request, LOG_PREFIX);

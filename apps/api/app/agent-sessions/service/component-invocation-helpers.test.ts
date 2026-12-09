@@ -1,10 +1,3 @@
-/**
- * ISS-9713 branch coverage for the pure narrowers, comparators, and query
- * builders in component-invocation-helpers.ts. Each case drives the real
- * exported function and asserts an observable return value, thrown error, or
- * (for the query builders) the exact arguments the function passed to its
- * mocked delegate.
- */
 import {
   AgentComponentInvocationAttributionStatus,
   AgentComponentInvocationEvidenceClass,

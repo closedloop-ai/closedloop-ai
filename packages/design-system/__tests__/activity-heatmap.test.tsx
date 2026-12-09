@@ -3,18 +3,8 @@ import type { AnalyticsHeatmapWeek } from "@closedloop-ai/design-system/componen
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * Pins current behavior of `ActivityHeatmap`: the grid/row/gridcell structure,
- * the accessible-name wiring (aria-labelledby -> sr-only label span), the
- * per-cell aria-label readout, and the empty-cell (`var(--muted)`) vs.
- * ramp-level (`color-mix(...)`) style branch. Read-only characterization —
- * never change `activity-heatmap.tsx` to make one of these pass.
- */
-
 afterEach(cleanup);
 
-// 2026-01-04 is a Sunday (getUTCDay() === 0), so this week's cells land on
-// weekdays 0..6 in order with no leading-partial-week offset.
 const SAMPLE_WEEKS: AnalyticsHeatmapWeek[] = [
   [
     { date: "2026-01-04", count: 5 },
@@ -27,8 +17,6 @@ const SAMPLE_WEEKS: AnalyticsHeatmapWeek[] = [
   ],
 ];
 
-// A single high-count day makes cellLevel's log-scaled ramp resolve to its
-// top level (5) deterministically, since count === max.
 const SINGLE_CELL_WEEKS: AnalyticsHeatmapWeek[] = [
   [{ date: "2026-01-04", count: 10 }],
 ];

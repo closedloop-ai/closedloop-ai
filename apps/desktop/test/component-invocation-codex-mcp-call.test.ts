@@ -1,10 +1,3 @@
-/**
- * ISS-12552: a Codex MCP call made as a namespaced function call carries its
- * call id, so its invocation is identified by that id instead of its position.
- * A call-id'd call's duration is measured from its call to its result time;
- * the Codex parser records no result time for a namespaced function call, so
- * that half uses a tool use that carries one.
- */
 import { parseCodexRollout } from "@repo/lib/harness/codex/parse-codex";
 import { describe, expect, it } from "vitest";
 import { deriveAgentComponentInvocationCandidates } from "../src/main/database/component-invocations.js";

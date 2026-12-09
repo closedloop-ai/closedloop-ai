@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { portableDefinitionPath } from "../portable-definition-path";
 
-/**
- * ISS-4805 — the org-shared rendering of a captured definition path.
- *
- * Two failures are in scope and the helper must avoid BOTH: publishing a
- * teammate's machine-rooted prefix to the whole org, and blanking the location
- * line for the common production case (an absolute `installPath`).
- */
 describe("portableDefinitionPath", () => {
   it.each([
     [".claude/skills/foo/SKILL.md"],
@@ -42,8 +35,6 @@ describe("portableDefinitionPath", () => {
   });
 
   it("anchors on the OUTERMOST config root for a plugin-vendored definition", () => {
-    // A plugin nests one config root inside another; the outer one is what makes
-    // the whole locator readable, so the tail must start there.
     expect(
       portableDefinitionPath(
         "/Users/someone/.claude/plugins/cache/pack/.claude/skills/s/SKILL.md"
@@ -66,8 +57,6 @@ describe("portableDefinitionPath", () => {
   });
 
   it("never leaks a machine-rooted prefix for any absolute input", () => {
-    // The property that matters: whatever comes back, it is not rooted on the
-    // capturing machine. A future anchor added to the set stays covered.
     const leaked =
       "/Users/marisol.ashgrove/Code/proj/.claude/skills/security/SKILL.md";
     const rendered = portableDefinitionPath(leaked) ?? "";

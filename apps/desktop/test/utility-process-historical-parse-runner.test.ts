@@ -1,12 +1,3 @@
-/**
- * @file utility-process-historical-parse-runner.test.ts
- * @description Runner-lifecycle coverage split out of
- * `historical-parse-worker-protocol.test.ts`: how
- * `createUtilityProcessHistoricalParseRunner` forks, serializes, drains, times
- * out, restarts, and classifies fatal vs nonfatal worker failures. The protocol
- * suite owns the wire SCHEMA; this suite owns the process that speaks it.
- */
-
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
@@ -40,9 +31,6 @@ test("utility parse runner rejects the in-flight parse and kills its child after
     },
   });
   const first = runner.parseSource(Harness.Claude, "/tmp/first.jsonl");
-  // ISS-4444: dispatch is serialized — only the in-flight request is posted to
-  // the shared child, and it forks on the next microtask tick rather than
-  // synchronously, so flush before reading the child.
   const second = runner.parseSource(Harness.Claude, "/tmp/second.jsonl");
   await Promise.resolve();
   await Promise.resolve();
@@ -61,8 +49,6 @@ test("utility parse runner rejects the in-flight parse and kills its child after
   await assert.rejects(first, INVALID_WORKER_RESPONSE_PATTERN);
   assert.equal(child.killed, true);
 
-  // The second parse chains after the first settles onto a fresh worker; killing
-  // the poisoned child never discarded the healthy queued request.
   await Promise.resolve();
   await Promise.resolve();
   const secondChild = children[1];
@@ -104,7 +90,6 @@ test("utility parse runner treats worker-side schema failures as nonfatal per-re
   });
   const first = runner.parseSource(Harness.Claude, "/tmp/first.jsonl");
   const second = runner.parseSource(Harness.Claude, "/tmp/second.jsonl");
-  // Serialized dispatch forks the worker on the next microtask tick.
   await Promise.resolve();
   await Promise.resolve();
   const child = children[0];
@@ -120,8 +105,6 @@ test("utility parse runner treats worker-side schema failures as nonfatal per-re
 
   await assert.rejects(first, INVALID_WORKER_RESPONSE_REQUEST_PATTERN);
   assert.equal(child.killed, false);
-  // A nonfatal per-request failure leaves the worker alive, so the queued second
-  // parse reuses the same child once the first settles.
   await Promise.resolve();
   await Promise.resolve();
   child.emit("message", {
@@ -150,7 +133,6 @@ test("utility parse runner treats explicit fatal failures as worker-terminal", a
   });
   const first = runner.parseSource(Harness.Claude, "/tmp/first.jsonl");
   const second = runner.parseSource(Harness.Claude, "/tmp/second.jsonl");
-  // Serialized dispatch forks the worker on the next microtask tick.
   await Promise.resolve();
   await Promise.resolve();
   const child = children[0];
@@ -171,8 +153,6 @@ test("utility parse runner treats explicit fatal failures as worker-terminal", a
     true
   );
 
-  // The queued second parse recovers on a fresh worker; the fatal kill of the
-  // in-flight child never discarded the healthy queued request.
   await Promise.resolve();
   await Promise.resolve();
   const secondChild = children[1];
@@ -197,7 +177,6 @@ test("utility parse runner drains posted responses before rejecting clean worker
     },
   });
   const pending = runner.parseSource(Harness.Claude, "/tmp/source.jsonl");
-  // Serialized dispatch forks the worker on the next microtask tick.
   await Promise.resolve();
   await Promise.resolve();
   const child = children[0];
@@ -218,7 +197,6 @@ test("utility parse runner drains posted responses before rejecting clean worker
 });
 
 test("utility parse runner forks worker with stderr piped", async () => {
-  // Collected, not reassigned: CFA cannot see the fork callback's assignment.
   const forkOptions: { stdio: string[] }[] = [];
   const runner = createUtilityProcessHistoricalParseRunner({
     log: () => {},
@@ -229,9 +207,6 @@ test("utility parse runner forks worker with stderr piped", async () => {
   });
 
   const pending = runner.parseSource(Harness.Claude, "/tmp/source.jsonl");
-  // Serialized dispatch forks the worker on the next microtask tick, so let the
-  // dispatch land (recording forkOptions and registering the pending parse)
-  // before stopping the runner.
   await Promise.resolve();
   await Promise.resolve();
   runner.stop();
@@ -251,7 +226,6 @@ test("utility parse runner rejects pending parses on worker error", async () => 
     },
   });
   const pending = runner.parseSource(Harness.Claude, "/tmp/source.jsonl");
-  // Serialized dispatch forks the worker on the next microtask tick.
   await Promise.resolve();
   await Promise.resolve();
   const child = children[0];
@@ -298,7 +272,6 @@ test("utility parse runner ignores stale child messages after restart", async ()
     },
   });
   const first = runner.parseSource(Harness.Claude, "/tmp/first.jsonl");
-  // Serialized dispatch forks the worker on the next microtask tick.
   await Promise.resolve();
   await Promise.resolve();
   const firstChild = children[0];
@@ -311,7 +284,6 @@ test("utility parse runner ignores stale child messages after restart", async ()
   await assert.rejects(first, INVALID_WORKER_RESPONSE_PATTERN);
 
   const second = runner.parseSource(Harness.Claude, "/tmp/second.jsonl");
-  // The restarted worker forks on the next microtask tick as well.
   await Promise.resolve();
   await Promise.resolve();
   const secondChild = children[1];
@@ -332,12 +304,6 @@ test("utility parse runner ignores stale child messages after restart", async ()
   runner.stop();
 });
 
-/**
- * ISS-7534: the clamp runs in the utility process, which has no telemetry
- * transport — so a truncated `tokenSeries` reaches the monitored path only if
- * the runner emits it here, in the main process where `Observability.init` ran.
- * Without this the truncation would be a field nobody is alerted on.
- */
 test("a truncated tokenSeries reaches the monitored drop path, and a whole one does not", async () => {
   const telemetry: EnrichedTelemetryEvent[] = [];
   Observability.init({ telemetrySend: (event) => telemetry.push(event) });
@@ -397,8 +363,6 @@ test("a truncated tokenSeries reaches the monitored drop path, and a whole one d
     "the session ids stay in the LOCAL log, where an operator can act on them"
   );
 
-  // The negative's positive sibling: an untruncated response stays silent, so
-  // the alert cannot fire on every healthy parse.
   const whole = runner.parseSource(Harness.Claude, "/tmp/whole.jsonl");
   await Promise.resolve();
   await Promise.resolve();
@@ -421,12 +385,6 @@ test("a truncated tokenSeries reaches the monitored drop path, and a whole one d
   runner.stop();
 });
 
-/**
- * ISS-5854: a dropped SESSION leaves no row anywhere — unlike a truncated field,
- * which at least rides back on the session that carries it. The response
- * envelope and this emit are the only places its absence is stated, so a missing
- * emit here makes the loss invisible outside one local log line.
- */
 test("dropped whole sessions reach the monitored path, and a complete parse stays silent", async () => {
   const telemetry: EnrichedTelemetryEvent[] = [];
   Observability.init({ telemetrySend: (event) => telemetry.push(event) });
@@ -464,9 +422,6 @@ test("dropped whole sessions reach the monitored path, and a complete parse stay
     reason: CollectorRecordsDroppedReason.SessionResponseBudget,
     count: 42,
   });
-  // The count must also reach the IMPORT decision, not just the operator —
-  // without it the manager seals this source as fully imported and the dropped
-  // tail is never re-read.
   assert.equal(partialResult.droppedSessions, 42);
   assert.equal(
     logs.some((message) => message.includes("/tmp/partial.jsonl")),
@@ -474,7 +429,6 @@ test("dropped whole sessions reach the monitored path, and a complete parse stay
     "the local log must name WHICH source under-imported"
   );
 
-  // The positive sibling: a complete parse omits the field and must stay silent.
   const whole = runner.parseSource(Harness.Claude, "/tmp/whole.jsonl");
   await Promise.resolve();
   await Promise.resolve();
@@ -500,18 +454,6 @@ test("dropped whole sessions reach the monitored path, and a complete parse stay
   runner.stop();
 });
 
-/**
- * ISS-7625: the runner's own copy-out of the unreadable-parse quality.
- *
- * An all-malformed source parses to ZERO sessions in the worker, so there is no
- * session row to carry the quality back — the response envelope and this copy
- * are the only path it has to the main process, and the historical path is
- * where production does this parsing. The wire schema round-trip is covered in
- * `unreadable-parse-ingest-failure.test.ts`, but that suite stubs
- * `HistoricalParseRunner`, so it stays green with this copy deleted while every
- * historical import silently drops the field. This is the boundary assertion
- * `droppedSessions` already has.
- */
 test("an unreadable parse's quality crosses the runner boundary, and a readable one omits it", async () => {
   const children: FakeUtilityProcess[] = [];
   const runner = createUtilityProcessHistoricalParseRunner({
@@ -550,8 +492,6 @@ test("an unreadable parse's quality crosses the runner boundary, and a readable 
     "the whole record must reach the main process — a dropped field is an all-malformed source arriving as a healthy empty parse"
   );
 
-  // The positive sibling: a parse that produced a session reports no quality,
-  // and the field must stay ABSENT rather than arrive as an empty record.
   const readable = runner.parseSource(Harness.Claude, "/tmp/readable.jsonl");
   await Promise.resolve();
   await Promise.resolve();
@@ -568,13 +508,6 @@ test("an unreadable parse's quality crosses the runner boundary, and a readable 
   runner.stop();
 });
 
-/**
- * ISS-6898 (review of PR #6476). Worker stderr is summarized on LINE boundaries
- * so a credential straddling two `data` events cannot reach the log as two
- * halves. That deferral needs a release, and the two tests below pin the two
- * ways it can go wrong: released too EARLY it recreates the split it exists to
- * close, and released never it loses the line that says why the worker died.
- */
 function makeStderrRunner(): {
   children: FakeUtilityProcess[];
   logs: string[];
@@ -594,10 +527,6 @@ function makeStderrRunner(): {
 }
 
 test("utility parse runner does not split the stderr carry across the worker's exit", async () => {
-  // The exit-edge flush is deferred a turn so bytes already queued for the
-  // stream land in the carry first. Fire it inline and the carry goes out as one
-  // record and its continuation as another, which reconstructs the credential
-  // between them.
   const { children, logs, runner } = makeStderrRunner();
   const pending = runner.parseSource(Harness.Claude, "/tmp/source.jsonl");
   const rejection = assert.rejects(pending, WORKER_EXITED_PATTERN);
@@ -611,7 +540,6 @@ test("utility parse runner does not split the stderr carry across the worker's e
     Buffer.from("worker died: unexpected token AKIASYN")
   );
   child.kill();
-  // Bytes still queued behind the exit that preceded them.
   child.stderr.emit("data", Buffer.from("THETIC0000000"));
   await nextImmediate();
 
@@ -636,11 +564,40 @@ test("utility parse runner does not split the stderr carry across the worker's e
   runner.stop();
 });
 
+test("utility parse runner drops stderr that arrives after the exit flush", async () => {
+  const { children, logs, runner } = makeStderrRunner();
+  const pending = runner.parseSource(Harness.Claude, "/tmp/source.jsonl");
+  const rejection = assert.rejects(pending, WORKER_EXITED_PATTERN);
+  await Promise.resolve();
+  await Promise.resolve();
+  const child = children[0];
+  assert.ok(child);
+
+  child.stderr.emit(
+    "data",
+    Buffer.from("worker died: unexpected token AKIASYN")
+  );
+  child.kill();
+  await nextImmediate();
+  child.stderr.emit("data", Buffer.from("THETIC0000000\n"));
+  await nextImmediate();
+
+  const stderrLogs = logs.filter((line) => line.includes("worker stderr"));
+  assert.equal(
+    stderrLogs.length,
+    1,
+    "a tail that arrived after the exit flush was logged as its own record"
+  );
+  assert.equal(
+    stderrLogs.join(" ").includes("THETIC0000000"),
+    false,
+    "the continuation of the flushed carry reached the log"
+  );
+  await rejection;
+  runner.stop();
+});
+
 test("utility parse runner still flushes the stderr carry when the stream is torn down with the worker", async () => {
-  // Electron's `ForkUtilityProcess` calls `stderr.removeAllListeners()` and
-  // drops the stream in the same turn it emits `exit`, so nothing wired to the
-  // stream's own `end`/`close` is ever called. `exit` is the only edge left, and
-  // without it the worker's last line — the one saying why it died — is lost.
   const { children, logs, runner } = makeStderrRunner();
   const pending = runner.parseSource(Harness.Claude, "/tmp/source.jsonl");
   const rejection = assert.rejects(pending, WORKER_EXITED_PATTERN);

@@ -1,22 +1,3 @@
-/**
- * @file claude-desktop-origin.test.ts
- * @description ISS-7198: a Claude Code session launched from Claude Desktop must
- * be DISTINGUISHABLE from one launched in a terminal, and a session with no
- * Desktop sidecar must stay valid and UNATTRIBUTED.
- *
- * Those two facts are one contract, so every case here is written as a pair. A
- * test that only asserted the enriched side would stay green if the collector
- * stamped a default origin onto every session — which would destroy the
- * distinction while looking like the feature works. The unattributed control is
- * therefore asserted at the same depth as the attributed case, down to the
- * persisted metadata blob being byte-identical to the pre-capture one.
- *
- * The chain asserted is the production chain: the COLLECTOR's `parse` (which is
- * what both the in-process import and the utility-process worker call), then
- * `buildImportMetadata`, then the `.strict()` worker-response boundary. Testing
- * only the index would prove the reader works while the join, the blob, or the
- * wire silently dropped it.
- */
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -56,7 +37,6 @@ const DESKTOP_SESSION_ID = "local_54aded2b-0000-4000-a000-000000000001";
 const ROUTINE_ID = "nightly-reconcile";
 const DESKTOP_TITLE = "Test local routine";
 
-/** A transcript line that gives the parser the timestamp it needs to emit a session. */
 function transcriptLine(cwd: string): string {
   return JSON.stringify({
     type: "user",
@@ -66,7 +46,6 @@ function transcriptLine(cwd: string): string {
   });
 }
 
-/** Stage a Claude transcript under a projects-style tree and return its path. */
 function writeTranscript(root: string, sessionId: string): string {
   const projectDir = path.join(root, "-workspace-project");
   mkdirSync(projectDir, { recursive: true });
@@ -75,10 +54,6 @@ function writeTranscript(root: string, sessionId: string): string {
   return filePath;
 }
 
-/**
- * Stage a subagent sidechain transcript beside `transcriptPath`, stamped to a
- * given year, and return its mtime — the other clock `extraMtime` folds in.
- */
 function writeSubagent(
   transcriptPath: string,
   sessionId: string,
@@ -93,10 +68,6 @@ function writeSubagent(
   return stamp.getTime();
 }
 
-/**
- * Stage one Claude Desktop origin sidecar at the real
- * `<root>/<orgId>/<userId>/local_<uuid>.json` layout.
- */
 function writeSidecar(
   root: string,
   fileName: string,
@@ -109,7 +80,6 @@ function writeSidecar(
   return filePath;
 }
 
-/** The verified sidecar shape, including keys this reader does not consume. */
 function sidecarBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -130,11 +100,6 @@ function sidecarBody(
   };
 }
 
-/**
- * Parse one transcript through the real collector, pointed at a staged sidecar
- * root. `desktopSessionsDir` is threaded rather than the process env so two
- * cases in this file can hold different hosts at once.
- */
 async function parseWithSidecarRoot(
   transcriptPath: string,
   desktopSessionsDir: string | null
@@ -155,8 +120,6 @@ async function parseWithSidecarRoot(
 
 describe("ISS-7198 — Claude Desktop launch attribution", () => {
   test("a Desktop-launched session is distinguishable from a terminal one", async () => {
-    // The load-bearing pair. Both transcripts are byte-identical apart from
-    // their session id; the ONLY thing that separates them is the sidecar.
     const transcripts = makeTempDir("claude-desktop-origin-transcripts-");
     const sidecars = makeTempDir("claude-desktop-origin-sidecars-");
     const desktopSessionId = "eae130b7-1ea9-44bb-a7a8-52547bcc079c";
@@ -178,22 +141,10 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
       scheduledTaskId: null,
       archived: false,
     } satisfies ClaudeDesktopOrigin);
-    // The counterfactual, at the same depth: the sidecar tree EXISTS and is
-    // readable, and this session still carries no origin. Absent, not defaulted.
     assert.equal(terminalSession.claudeDesktopOrigin, undefined);
   });
 
   test("the persisted blob carries the origin key only when there is an origin", async () => {
-    // The honest-null case where it actually bites: if the key were ever emitted
-    // unconditionally, the blob would change for every terminal session on every
-    // machine — flipping `sessionDataChanged`, rewriting the whole corpus, and
-    // drifting the frozen golden layer-2 metadata hashes.
-    //
-    // The discriminator is an ATTRIBUTED session, not the unattributed one with
-    // its key deleted: that pairing is `f(x)` vs `f(x)` and cannot fail under any
-    // implementation, since `JSON.stringify` drops an `undefined` value anyway.
-    // Stripping the origin off a session that HAS one must reproduce the
-    // unattributed blob byte-for-byte, and keeping it must not.
     const transcripts = makeTempDir("claude-desktop-origin-blob-");
     const sidecars = makeTempDir("claude-desktop-origin-blob-sidecars-");
     const attributedId = "22222222-3333-4444-8555-666666666666";
@@ -211,8 +162,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
       writeTranscript(transcripts, terminalId),
       sidecars
     );
-    // Same session id on both sides, so the only difference the blob can show is
-    // the origin key itself.
     const { claudeDesktopOrigin: _stripped, ...attributedWithoutOrigin } =
       attributed;
     const withOrigin = buildImportMetadata(attributed, Harness.Claude);
@@ -271,15 +220,11 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
 
     assert.equal(routine.claudeDesktopOrigin?.scheduledTaskId, ROUTINE_ID);
     assert.equal(routine.claudeDesktopOrigin?.archived, true);
-    // A Desktop launch that was NOT a routine is not a routine with a blank id.
     assert.equal(interactive.claudeDesktopOrigin?.scheduledTaskId, null);
     assert.equal(interactive.claudeDesktopOrigin?.archived, false);
   });
 
   test("the origin survives the strict worker-response boundary", async () => {
-    // The historical/boot import runs the collector in a utility process, so an
-    // origin the schema does not model would reject the WHOLE response and drop
-    // the session — and the in-process path would never see it.
     const transcripts = makeTempDir("claude-desktop-origin-wire-");
     const sidecars = makeTempDir("claude-desktop-origin-wire-sidecars-");
     const cliSessionId = "55555555-6666-4777-8888-999999999999";
@@ -306,12 +251,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("ids AT the decoder's cap round-trip the strict worker boundary", async () => {
-    // The decoder's id cap and the worker response's short-text cap are two
-    // separate numbers that MUST agree, and only a round trip can prove they do.
-    // If the decoder ever admitted an id longer than the boundary accepts, the
-    // `.strict()` schema would reject the ENTIRE response — every session in that
-    // source dropped, and re-dropped on every retry — while a decoder-only test
-    // of the same value stayed green.
     const transcripts = makeTempDir("claude-desktop-origin-capwire-");
     const sidecars = makeTempDir("claude-desktop-origin-capwire-side-");
     const cliSessionId = "eeeeeeee-ffff-4000-8111-222222222222";
@@ -345,10 +284,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("an over-long id drops only the origin, not the whole worker response", async () => {
-    // The failure this bound exists to prevent, asserted where it would actually
-    // bite. An id past the cap must make THAT sidecar undecodable and leave the
-    // session importing unattributed — the response still valid, the session
-    // still present. The malformed origin is dropped alone.
     const transcripts = makeTempDir("claude-desktop-origin-overcap-");
     const sidecars = makeTempDir("claude-desktop-origin-overcap-side-");
     const cliSessionId = "eeeeeeee-ffff-4000-8111-333333333333";
@@ -380,11 +315,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("a deleted sidecar re-imports the session and clears its origin", async () => {
-    // Nothing else clears a persisted `claudeDesktopOrigin`. The import writes
-    // the metadata blob only when the catchup cache says the source changed, and
-    // losing a sidecar LOWERS the folded extra-mtime fingerprint — which a
-    // greater-than test read as "unchanged". The session then kept serving an
-    // origin whose file no longer existed until the transcript itself changed.
     const transcripts = makeTempDir("claude-desktop-origin-deleted-");
     const sidecars = makeTempDir("claude-desktop-origin-deleted-sidecars-");
     const cliSessionId = "dddddddd-eeee-4fff-8000-111111111111";
@@ -409,7 +339,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
       `an attributed session must fold a real fingerprint, got ${attributedExtra}`
     );
 
-    // What the cache holds for this source at the moment the sidecar vanishes.
     const cache = createCatchupCache();
     cache.markSeenWith(
       transcriptPath,
@@ -465,8 +394,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("an explicitly disabled sidecar root never consults the host", async () => {
-    // Golden mode passes `null`. A staged corpus must not pick up whatever
-    // Desktop history the developer's own machine happens to hold.
     const transcripts = makeTempDir("claude-desktop-origin-disabled-");
     const sidecars = makeTempDir("claude-desktop-origin-disabled-sidecars-");
     const cliSessionId = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
@@ -479,10 +406,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("a sidecar-only write still invalidates the catchup cache", () => {
-    // Desktop writes the title on its own clock. Without the sidecar's mtime in
-    // `extraMtime`, a title arriving after the transcript's last write would
-    // leave the session unattributed until an unrelated edit — the ISS-4592
-    // `.meta.json` staleness trap, in a second place.
     const transcripts = makeTempDir("claude-desktop-origin-mtime-");
     const sidecars = makeTempDir("claude-desktop-origin-mtime-sidecars-");
     const cliSessionId = "88888888-9999-4aaa-8bbb-cccccccccccc";
@@ -511,15 +434,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("a batch-driven pass scans the sidecar tree ONCE, never per source", async () => {
-    // The scan seam is load-bearing three times over. It must actually refresh —
-    // a sidecar written after the first build has to become visible — it must be
-    // cooperative, and the per-pass COST has to be one scan for the whole batch.
-    // The alternative the collectors' AGENTS.md forbids (reading source metadata
-    // from each per-source hook) re-walks and re-stats the entire tree once per
-    // source, which near the 20k-file bound is the difference between one sweep
-    // and tens of thousands. That is asserted as a scan COUNT, per that same
-    // rule ("dependency call counts … rather than wall-clock timing"), because a
-    // timing assertion here would prove nothing and flake.
     const transcripts = makeTempDir("claude-desktop-origin-prepare-");
     const sidecars = makeTempDir("claude-desktop-origin-prepare-sidecars-");
     const cliSessionIds = [
@@ -535,7 +449,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
       listSources: () => transcriptPaths,
       watchRoots: () => [transcripts],
       desktopSessionsDir: sidecars,
-      // Zero TTL so the refresh is driven by the call, not by wall-clock luck.
       desktopOriginRefreshTtlMs: 0,
       onDesktopOriginScan: () => {
         scans++;
@@ -550,9 +463,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
     await pending;
     assert.equal(scans, 1, "the batch seam scans exactly once");
 
-    // Every per-source hook the scan loop runs, across every source. None may
-    // scan: this is the assertion that fails if the tree is ever re-walked from
-    // `extraMtime` or `parse` while a batch seam is driving the index.
     for (const transcriptPath of transcriptPaths) {
       collector.extraMtime?.(transcriptPath);
       await collector.parse(transcriptPath);
@@ -563,8 +473,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
       `${transcriptPaths.length} sources' hooks must add no scans, got ${scans}`
     );
 
-    // A sidecar written mid-pass stays invisible until the NEXT batch, which is
-    // the flip side of that same guarantee — the accessors are snapshot reads.
     writeSidecar(
       sidecars,
       "local_late.json",
@@ -585,13 +493,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("a worker-shaped reader with no batch seam still sees an edited sidecar", async () => {
-    // The utility-process worker (`engine/historical-parse-source.ts`) caches ONE
-    // collector for the life of the process and calls `parse` directly — it never
-    // drives `prepareSourceBatch`. Answering every parse from the boot-time build
-    // makes a Desktop title rename or archive toggle PERMANENT: the main process
-    // notices the sidecar mtime move and re-sends the source, the worker returns
-    // the stale origin anyway, and the catchup cache then advances past the
-    // change so the source is never sent again.
     const transcripts = makeTempDir("claude-desktop-origin-worker-");
     const sidecars = makeTempDir("claude-desktop-origin-worker-sidecars-");
     const cliSessionId = "cccccccc-dddd-4eee-8fff-000000000001";
@@ -602,7 +503,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
       sidecarBody({ cliSessionId, title: "Before the rename" })
     );
     let scans = 0;
-    // No `prepareSourceBatch` call anywhere in this test — that is the point.
     const worker = createClaudeCollector({
       listSources: () => [transcriptPath],
       watchRoots: () => [transcripts],
@@ -615,8 +515,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
     assert.equal(first.claudeDesktopOrigin?.title, "Before the rename");
     assert.equal(scans, 1, "the lazy first build is one scan");
 
-    // An IN-PLACE edit: the file identity moves, but no directory mtime does, so
-    // only re-checking the file this answer came from can see it.
     writeFileSync(
       sidecarPath,
       JSON.stringify(
@@ -634,8 +532,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
     assert.equal(second.claudeDesktopOrigin?.title, "After the rename");
     assert.equal(second.claudeDesktopOrigin?.archived, true);
 
-    // A settled tree must not keep rescanning: re-reading it changes nothing and
-    // must cost no further scans, or the fix would just be a per-parse rescan.
     const scansAfterEdit = scans;
     await worker.parse(transcriptPath);
     await worker.parse(transcriptPath);
@@ -647,15 +543,10 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("a worker-shaped reader picks up a sidecar that arrives later", async () => {
-    // The other half: a session with NO entry cannot be checked file-by-file,
-    // because there is no file to check. A sidecar CREATED under the root bumps
-    // its parent directory's mtime, which is what makes the arrival visible.
     const transcripts = makeTempDir("claude-desktop-origin-worker-new-");
     const sidecars = makeTempDir("claude-desktop-origin-worker-new-side-");
     const cliSessionId = "cccccccc-dddd-4eee-8fff-000000000002";
     const transcriptPath = writeTranscript(transcripts, cliSessionId);
-    // Establish the tree (and the worker's first build) with an unrelated
-    // sidecar, so the arrival below is an addition to a tree that already exists.
     writeSidecar(
       sidecars,
       "local_other.json",
@@ -679,11 +570,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
   });
 
   test("a sidecar write invalidates even when a subagent file is newer", () => {
-    // The case a max() of the two clocks silently loses, and the case the
-    // no-subagent fixture above cannot see. The catchup cache only invalidates on
-    // `extra > cachedExtra`, so if the newest subagent file already outranks the
-    // sidecar, a max would leave the value unchanged and the session would never
-    // gain its origin. The fold has to move when EITHER clock moves.
     const transcripts = makeTempDir("claude-desktop-origin-twoclock-");
     const sidecars = makeTempDir("claude-desktop-origin-twoclock-sidecars-");
     const cliSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -708,7 +594,6 @@ describe("ISS-7198 — Claude Desktop launch attribution", () => {
       desktopSessionsDir: null,
     });
 
-    // The pre-ISS-7198 value for this session, i.e. what the catchup cache holds.
     assert.equal(subagentOnly.extraMtime?.(transcriptPath), subagentMtime);
     const combined = withSidecar.extraMtime?.(transcriptPath);
     assert.ok(
@@ -722,7 +607,6 @@ describe("ISS-7198 — sidecar decode", () => {
   const cliSessionId = "99999999-aaaa-4bbb-8ccc-dddddddddddd";
   const DECODE_FIXTURE_MTIME = new Date("2029-01-01T00:00:00.000Z");
 
-  /** Build an index over a freshly staged root holding exactly `bodies`. */
   function indexOver(
     label: string,
     bodies: { fileName: string; body: unknown }[]
@@ -736,18 +620,12 @@ describe("ISS-7198 — sidecar decode", () => {
         filePath,
         typeof body === "string" ? body : JSON.stringify(body)
       );
-      // Every file gets the SAME mtime, so the file clock never accidentally
-      // breaks a tie these cases mean to leave tied. Cases that care about
-      // ordering vary `lastActivityAt`, which is Desktop's own clock.
       utimesSync(filePath, DECODE_FIXTURE_MTIME, DECODE_FIXTURE_MTIME);
     }
     return createClaudeDesktopOriginIndex({ sessionsDir: root });
   }
 
   test("an unknown Desktop field does not defeat the decode", () => {
-    // Version skew: Claude Desktop owns this format and will add fields. A
-    // strict decode would turn the next app release into a total loss of
-    // attribution for every session on the machine.
     const index = indexOver("skew", [
       {
         fileName: "local_skew.json",
@@ -761,9 +639,6 @@ describe("ISS-7198 — sidecar decode", () => {
   });
 
   test("a malformed sidecar yields no origin rather than a partial one", () => {
-    // Each of these is bad EXTERNAL data at a trust boundary, so each is
-    // reachable at runtime regardless of the in-process types. None may produce
-    // a half-populated origin, because a half-populated one would be persisted.
     const cases: { label: string; body: unknown }[] = [
       { label: "not-json", body: "{ this is not json" },
       { label: "no-cli-id", body: { sessionId: DESKTOP_SESSION_ID } },
@@ -794,9 +669,6 @@ describe("ISS-7198 — sidecar decode", () => {
   });
 
   test("a pathological Desktop title is bounded at capture", () => {
-    // The title is the one free-text member — user content. It is capped where
-    // it is read so nothing downstream has to re-truncate it, and so a
-    // hand-edited sidecar cannot inflate every sync payload for that session.
     const index = indexOver("long-title", [
       {
         fileName: "local_long.json",
@@ -810,11 +682,6 @@ describe("ISS-7198 — sidecar decode", () => {
   });
 
   test("an over-long id makes the whole sidecar undecodable", () => {
-    // An id is identity, so it is REJECTED rather than truncated — a truncated id
-    // is a different id. The session then imports unattributed, which is the
-    // module's contract. Left uncapped, the id would decode here and then fail
-    // the `.strict()` worker-response schema, rejecting the ENTIRE response and
-    // dropping every session in that source on every retry.
     for (const field of ["sessionId", "cliSessionId", "scheduledTaskId"]) {
       const index = indexOver(`long-${field.toLowerCase()}`, [
         {
@@ -845,9 +712,6 @@ describe("ISS-7198 — sidecar decode", () => {
   });
 
   test("two sidecars for one CLI session resolve to the newest, deterministically", () => {
-    // Desktop can relaunch a CLI session under a new local id. Whichever file
-    // the filesystem enumerates first must not decide the answer, or a rebuild
-    // would converge on a different origin than the original import.
     const newest = "local_zzz-newest.json";
     const oldest = "local_aaa-oldest.json";
     const bodies = [
@@ -880,17 +744,6 @@ describe("ISS-7198 — sidecar decode", () => {
   });
 
   test("two sidecars tied on BOTH clocks resolve the same way regardless of order", () => {
-    // `lastActivityAt` ties whenever Desktop never recorded one (both collapse to
-    // 0), and two files written in the same millisecond tie on mtime too. With
-    // both clocks tied, returning the incumbent hands the answer to directory
-    // enumeration order, so the same pair of sidecars can resolve differently on
-    // two machines — or differently on a rebuild of the same machine.
-    //
-    // Enumeration order is not controllable here, so the counterfactual is built
-    // the other way round: two roots holding the SAME pair of origins, with the
-    // filenames swapped. Whatever order the filesystem uses, it admits them in
-    // opposite content-orders across the two roots, so an order-dependent
-    // tiebreak must disagree between them.
     const tied = { lastActivityAt: 0 };
     const forward = indexOver("tie-forward", [
       {
@@ -918,19 +771,12 @@ describe("ISS-7198 — sidecar decode", () => {
       swapped.lookup(cliSessionId)?.sessionId,
       "a fully tied pair must not be decided by which file was seen first"
     );
-    // And the winner is derived from the content, not from an arbitrary slot.
     assert.equal(forwardWinner, "local_omega");
   });
 
   test("an oversized sidecar is rejected from its stat, never read", () => {
-    // The read is synchronous and runs on the Electron main process, so a single
-    // oversized `local_*.json` — hand-edited, corrupt, or a log written to the
-    // path — would block or OOM the app before any parse-time bound applied. The
-    // bound is therefore taken from `stat`, ahead of the read.
     const oversized = sidecarBody({
       cliSessionId,
-      // A member this decoder ignores, so the file is otherwise perfectly valid
-      // and its SIZE is the only reason it is refused.
       remoteMcpServersConfig: ["p".repeat(MAX_SIDECAR_BYTES)],
     });
     assert.ok(
@@ -944,8 +790,6 @@ describe("ISS-7198 — sidecar decode", () => {
       null,
       "an oversized sidecar must yield no origin"
     );
-    // The counterfactual: the same shape under the bound still decodes, so the
-    // rejection is about the size and not about the extra member.
     assert.equal(
       indexOver("undersized", [
         {

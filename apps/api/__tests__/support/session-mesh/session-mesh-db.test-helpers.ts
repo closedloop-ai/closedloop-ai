@@ -11,17 +11,28 @@ export type MeshDb = {
     Mock
   >;
   sessionMeshMessage: Record<
-    "createMany" | "findUnique" | "findMany" | "deleteMany",
+    | "createMany"
+    | "findFirst"
+    | "findUnique"
+    | "findMany"
+    | "updateMany"
+    | "deleteMany",
     Mock
   >;
   sessionMeshDelivery: Record<
-    "findFirst" | "findMany" | "createMany" | "updateMany",
+    | "findFirst"
+    | "findMany"
+    | "createMany"
+    | "updateMany"
+    | "updateManyAndReturn",
     Mock
   >;
   sessionMeshSubscription: Record<"findFirst" | "findMany" | "upsert", Mock>;
+  sessionMeshCoordinationEvent: Record<"createMany", Mock>;
   sessionMeshMetricEvent: Record<
     | "create"
     | "createMany"
+    | "findFirst"
     | "findUnique"
     | "findUniqueOrThrow"
     | "findMany"
@@ -32,11 +43,6 @@ export type MeshDb = {
   $queryRaw: Mock;
 };
 
-/**
- * A Prisma-shaped stand-in for every Session Mesh delegate the service layer
- * touches. Each call builds fresh `vi.fn()`s, so a suite creates one per test
- * (the apps/api lane runs with `mockReset: true`).
- */
 export function createMeshDb(): MeshDb {
   return {
     sessionMeshPresence: {
@@ -49,15 +55,21 @@ export function createMeshDb(): MeshDb {
     },
     sessionMeshMessage: {
       createMany: vi.fn(),
+      findFirst: vi.fn(),
       findUnique: vi.fn(),
       findMany: vi.fn(),
+      updateMany: vi.fn(),
       deleteMany: vi.fn(),
     },
     sessionMeshDelivery: {
       findFirst: vi.fn(),
-      findMany: vi.fn(),
+      findMany: vi.fn(async () => []),
       createMany: vi.fn(),
       updateMany: vi.fn(),
+      updateManyAndReturn: vi.fn(async () => []),
+    },
+    sessionMeshCoordinationEvent: {
+      createMany: vi.fn(async () => ({ count: 0 })),
     },
     sessionMeshSubscription: {
       findFirst: vi.fn(),
@@ -66,7 +78,8 @@ export function createMeshDb(): MeshDb {
     },
     sessionMeshMetricEvent: {
       create: vi.fn(),
-      createMany: vi.fn(),
+      createMany: vi.fn(async () => ({ count: 0 })),
+      findFirst: vi.fn(),
       findUnique: vi.fn(),
       findUniqueOrThrow: vi.fn(),
       findMany: vi.fn(),
@@ -79,11 +92,6 @@ export function createMeshDb(): MeshDb {
 
 export type MeshDbCall = { kind: "plain" | "tx"; options: unknown };
 
-/**
- * Module state shared between the `@repo/database` mock factory and the suite.
- * `calls` records whether each unit of work ran through `withDb` or
- * `withDb.tx`, plus the transaction options it asked for.
- */
 export const meshDbState: { db: MeshDb; calls: MeshDbCall[] } = {
   db: createMeshDb(),
   calls: [],
@@ -95,18 +103,6 @@ export function resetMeshDb(): MeshDb {
   return meshDbState.db;
 }
 
-/**
- * Drop-in `withDb` for a partial `@repo/database` mock:
- *
- * ```ts
- * vi.mock("@repo/database", async (importOriginal) => ({
- *   ...(await importOriginal<object>()),
- *   withDb: (
- *     await import("@/__tests__/support/session-mesh/session-mesh-db.test-helpers")
- *   ).meshWithDb(),
- * }));
- * ```
- */
 export function meshWithDb() {
   const plain = <T>(fn: (client: MeshDb) => T): T => {
     meshDbState.calls.push({ kind: "plain", options: undefined });

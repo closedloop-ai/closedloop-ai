@@ -7,7 +7,6 @@ import {
 } from "@repo/api/src/types/token-cost-provenance";
 import { jsonObjectSchema } from "./json-schema";
 
-/** Keeps understood identity fields while degrading unknown future variants. */
 export function projectKnownTokenSourceIdentity(value: unknown): unknown {
   const record = parseRecord(value);
   if (!record) {
@@ -34,7 +33,6 @@ export function projectKnownTokenSourceIdentity(value: unknown): unknown {
   return typeof record.availability === "string" ? undefined : value;
 }
 
-/** Keeps understood cost fields while degrading unknown future variants. */
 export function projectKnownTokenCostSummary(value: unknown): unknown {
   const record = parseRecord(value);
   if (!record) {

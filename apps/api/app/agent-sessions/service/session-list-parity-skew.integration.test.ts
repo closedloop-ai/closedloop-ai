@@ -24,14 +24,6 @@ import {
 } from "@/__tests__/support/agent-sessions/session-list-parity.test-helpers";
 import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 
-/**
- * ISS-9483 (PRD-721 R10-S08) — the CLOUD half of the Sessions list parity
- * harness for unknown and version-skewed requests and for a write landing
- * between reads. The desktop half is
- * apps/desktop/test/session-list-parity-skew.test.ts; both read the lists in
- * `@repo/lib/sessions/__tests__/session-list-parity-{skew,concurrency}.ts`.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 

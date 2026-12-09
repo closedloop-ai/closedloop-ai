@@ -41,36 +41,6 @@ const SYNC_INTERVAL_MS = 5000;
 const READY_PART_LIMIT = 10;
 const PREPARE_SESSION_LIMIT = 10;
 
-/**
- * ISS-5973: how many consecutive ticks may skip `prepareInvocationSyncTarget`
- * because ready parts were already materialized, before one runs ANYWAY.
- *
- * ## The stall this exists to stop
- *
- * ISS-5789 removed the "bail whenever the delivery queue holds ANY pending row"
- * rule from INSIDE promotion and replaced it with a depth ceiling
- * (`MAX_PENDING_INVOCATION_DELIVERY_PARTS`), precisely so one undrainable part
- * could not wedge every other session behind it. The ISS-4710 fast-path in
- * `syncOnce` then re-imposed exactly those semantics one layer UP: promotion runs
- * only when this tick found zero ready parts, so any permanently-ready part
- * suppresses promotion forever.
- *
- * Measured on a live install (2026-08-11): the delivery queue held 85 ready parts
- * — 71 never attempted plus 14 retrying `session_missing` on a ladder that keeps
- * re-arming them — so `entries.length` was never 0, promotion never ran, and 16
- * sessions the template cursor said were owed were never materialized. The depth
- * guard one layer down would have admitted every one of them (85 is far below the
- * 500 ceiling); it was simply never asked.
- *
- * ## Why a deferral count and not "always prepare"
- *
- * ISS-4710's fast-path is real: during a first-boot DATA_REVISION rebuild the
- * shared writer is monopolized, and running the heavy `$transaction` every tick
- * parks this lane behind it and uploads nothing. Bounding the deferral keeps that
- * win for the common case while making "eventually" actually terminate — the
- * escape costs one prepare per minute of sustained backlog, and promotion is a
- * no-op when the depth ceiling is genuinely reached.
- */
 const MAX_CONSECUTIVE_PROMOTION_DEFERRALS = 12;
 
 export type AgentComponentInvocationSyncSource = {
@@ -78,13 +48,6 @@ export type AgentComponentInvocationSyncSource = {
     sessionSourceKey: string,
     sessionIds: string[]
   ): Promise<InvocationSyncParent[]>;
-  /**
-   * ISS-7096: `identity` (the signed-in pair, null when unknown) lets the
-   * promotion step release and stop materializing delivery rows for sessions
-   * another identity owns — on a multi-environment device, the other
-   * environment's sessions. Optional and additive: an older caller degrades to
-   * the ungated behavior.
-   */
   prepareInvocationSyncTarget(
     sourceKey: string,
     templateSourceKey: string,
@@ -146,12 +109,6 @@ export type AgentComponentInvocationSyncOutboxEntry = {
   permanentAttemptCount: number;
   laneStalledSince: string | null;
   deadLetterRecoveryCount: number;
-  /**
-   * ISS-5789: the row's persisted `created_at`. `session_missing` is budgeted by
-   * how long the part has been retrying rather than by the shared `attempt_count`
-   * column that every transient failure also bumps, so the drain needs the row's
-   * age — see `rejectionBudgetForRow`.
-   */
   createdAt: string;
 };
 
@@ -159,19 +116,11 @@ export type AgentComponentInvocationSyncServiceOptions = {
   isReady: () => boolean;
   getSource: () => AgentComponentInvocationSyncSource | null;
   getComputeTargetId: () => string | null;
-  /** ISS-7096: the signed-in identity pair, for the promotion ownership gate. */
   getSyncIdentity?: () => SignedInUserIdentity | null;
   sendPart: (
     part: AgentComponentInvocationSyncPart,
     computeTargetId: string
   ) => Promise<AgentComponentInvocationSyncClientResult>;
-  /**
-   * Report the parts this tick lost to a missing parent session. `canStillSend`
-   * is this lane's own pre-send gate (readiness + consent tier + compute target),
-   * handed down so the reporter re-reads exactly what the send path re-reads
-   * after its own awaits instead of a second copy of the predicate that can drift
-   * from it — see `main/sync/AGENTS.md` section 12a.
-   */
   onSessionMissingParts?: (
     entries: AgentComponentInvocationSyncOutboxEntry[],
     computeTargetId: string,
@@ -180,14 +129,7 @@ export type AgentComponentInvocationSyncServiceOptions = {
   ) => Promise<void>;
   waitForBackgroundSlot?: () => Promise<void>;
   now?: () => Date;
-  /**
-   * ISS-4710 diagnostic sink. Emits a one-line note when this tick DEFERS the
-   * heavy `prepareInvocationSyncTarget` `$transaction` because ready parts are
-   * already materialized — observability for the "writer busy during a rebuild,
-   * component lane still draining" condition. Optional; defaults to a no-op.
-   */
   log?: (message: string) => void;
-  /** Best-effort observer for a tick that rejected before its next retry. */
   onSyncError?: (error: unknown) => void;
 };
 
@@ -197,41 +139,17 @@ export class AgentComponentInvocationSyncService {
   private syncTask: Promise<void> | null = null;
   private started = false;
   private syncing = false;
-  /**
-   * ISS-5347: how many invocation parts this process has dead-lettered.
-   *
-   * `sync_state.dead_lettered_ids` does NOT and cannot cover this lane — that
-   * column belongs to the session and component-INVENTORY lanes, which keep
-   * their dead letters as a cursor-row id set, while invocation parts keep
-   * theirs as a `status = 'dead_lettered'` row in
-   * `agent_component_invocation_sync_outbox`. The two records were therefore
-   * guaranteed to disagree (`dead_lettered_ids = []` on both cursors while the
-   * invocation outbox held a dead-lettered row), and nothing anywhere reported
-   * the second one. This counter is the invocation lane's own signal; the outbox
-   * `status` column remains the authoritative record.
-   */
   private deadLetteredParts = 0;
   private lastRecoveryCapReport: {
     sourceKey: string;
     cappedParts: number;
   } | null = null;
-  /**
-   * ISS-5973: consecutive ticks that skipped promotion because ready parts were
-   * already materialized. Bounded by
-   * {@link MAX_CONSECUTIVE_PROMOTION_DEFERRALS} so a permanently-ready part
-   * cannot starve promotion forever.
-   */
   private promotionDeferrals = 0;
 
   constructor(options: AgentComponentInvocationSyncServiceOptions) {
     this.options = options;
   }
 
-  /**
-   * ISS-5347: invocation parts this process has dead-lettered. Distinct from the
-   * session/component lanes' `sync_state.dead_lettered_ids`, which never covers
-   * this lane — see {@link deadLetteredParts}.
-   */
   get deadLetteredPartCount(): number {
     return this.deadLetteredParts;
   }
@@ -247,20 +165,7 @@ export class AgentComponentInvocationSyncService {
   stop(): void {
     this.started = false;
     this.clearTimer();
-    // ISS-5347 (whitlockk review): the counter and its log line both say "this run",
-    // so a restart of the SAME service instance must not carry the previous
-    // lifecycle's abandoned parts forward — that would report a prior run's
-    // strandings as current and inflate the next run's log line. Reset it here
-    // with the rest of the accumulated lifecycle state.
     this.deadLetteredParts = 0;
-    // ISS-5973: the deferral count is scoped to one run's backlog composition, so
-    // it is re-baselined here with the rest of the lifecycle state — invariant 2's
-    // "re-scope the lane wholesale rather than reuse a stale position", and the
-    // same discipline the burn-down reporter applies to its own ISS-5973 counters.
-    // Carrying it could only make the next run promote SOONER (the escape resets
-    // the count in the tick it fires), never later, so this is auditability rather
-    // than a correctness fix — but a count earned under one account's backlog must
-    // not decide when the next account's heavy `$transaction` runs.
     this.promotionDeferrals = 0;
     this.lastRecoveryCapReport = null;
   }
@@ -276,14 +181,11 @@ export class AgentComponentInvocationSyncService {
     this.clearTimer();
     this.syncTask = this.syncOnce()
       .catch((error: unknown) => {
-        // Durable work remains pending; the next scheduled tick retries.
         const onSyncError = this.options.onSyncError;
         if (onSyncError) {
           try {
             onSyncError(error);
-          } catch {
-            // Diagnostics are best-effort and must not break the retry schedule.
-          }
+          } catch {}
         }
       })
       .finally(() => {
@@ -306,13 +208,6 @@ export class AgentComponentInvocationSyncService {
     this.syncing = true;
     try {
       await this.options.waitForBackgroundSlot?.();
-      // ISS-4623 (whitlockk review): the readiness gate and the compute target were
-      // sampled once at entry, BEFORE the async prep below. A consent-tier change
-      // or an account switch can land during `waitForBackgroundSlot` / prep, so
-      // re-verify the LIVE gate and that the target is unchanged before touching
-      // the outbox or sending — otherwise a just-closed gate would still POST
-      // data, and a
-      // switched account would send under the previous account's target.
       if (!this.canStillSend(computeTargetId)) {
         return;
       }
@@ -321,34 +216,11 @@ export class AgentComponentInvocationSyncService {
       if (!this.canStillSend(computeTargetId)) {
         return;
       }
-      // ISS-4710: check for already-materialized ready parts FIRST via the cheap
-      // reader-path load, BEFORE the heavy `prepareInvocationSyncTarget`
-      // `$transaction`. During a first-boot DATA_REVISION rebuild the shared
-      // writer is monopolized by bulk rebuild writes; running the heavy prepare
-      // every tick would park this whole lane behind that writer and upload
-      // nothing. When a prior tick already queued parts, skip re-running prepare
-      // this tick and drain those parts straight away — during a rebuild they
-      // upload without waiting on the busy writer.
-      //
-      // ISS-5973: this used to add "a prepare is a no-op anyway, it short-circuits
-      // on `pendingPartCount > 0`". That has been FALSE since ISS-5789, which
-      // replaced that bail-out with a DEPTH ceiling
-      // (`pendingPartCount >= MAX_PENDING_INVOCATION_DELIVERY_PARTS`, 500) exactly
-      // because the `> 0` form turned one stuck part into a total outage — see
-      // `database/invocation-sync-promotion.ts`. Deferring prepare therefore does
-      // NOT "lose no work": below the ceiling a deferred prepare is real promotion
-      // not happening, which is why the deferral below has to be bounded.
       let entries = await source.loadReadyInvocationSyncParts(
         sourceKey,
         now.toISOString(),
         READY_PART_LIMIT
       );
-      // ISS-5973: promotion runs when nothing is ready (the ISS-4710 fast-path)
-      // OR when it has been deferred for too many consecutive ticks. The second
-      // arm is the starvation escape: without it a part that is permanently
-      // ready — one retrying `session_missing` on a re-arming ladder — keeps
-      // `entries.length` above zero forever and no session is ever promoted
-      // again, which is the ISS-5789 head-of-line bug re-imposed by its caller.
       const promotionStarved =
         this.promotionDeferrals >= MAX_CONSECUTIVE_PROMOTION_DEFERRALS;
       if (entries.length === 0 || promotionStarved) {
@@ -359,10 +231,6 @@ export class AgentComponentInvocationSyncService {
           PREPARE_SESSION_LIMIT,
           this.options.getSyncIdentity?.() ?? null
         );
-        // Re-load only when this tick had nothing to drain. When promotion ran
-        // under the starvation escape the already-loaded `entries` are still
-        // valid work, and re-loading would discard this tick's drain to favour
-        // freshly promoted rows.
         if (entries.length === 0) {
           entries = await source.loadReadyInvocationSyncParts(
             sourceKey,
@@ -372,11 +240,6 @@ export class AgentComponentInvocationSyncService {
         }
       } else {
         this.promotionDeferrals += 1;
-        // ISS-4710 (@whitlockk): ready parts already materialized, so skip re-running
-        // the prepare `$transaction` this tick and drain them. Ready parts do NOT
-        // imply the writer is contended — this is the normal backlog-drain path
-        // too — so the message states only what we observed (parts present), not
-        // an unmeasured writer-busy claim.
         this.options.log?.(
           "component prepare skipped this tick: ready parts already materialized"
         );
@@ -384,9 +247,6 @@ export class AgentComponentInvocationSyncService {
       const missingParents: AgentComponentInvocationSyncOutboxEntry[] = [];
       try {
         for (const entry of entries) {
-          // Re-check immediately before EVERY send: an earlier `sendPart` in this
-          // same drain awaits the network, during which the gate can close or the
-          // target can switch. Stop the run rather than send the next part.
           if (!this.canStillSend(computeTargetId)) {
             return;
           }
@@ -395,12 +255,6 @@ export class AgentComponentInvocationSyncService {
           }
         }
       } finally {
-        // Report on EVERY exit, including a throw out of a later part's retry
-        // write or ack cleanup. An earlier part in this same batch can already
-        // have dead-lettered for exhausting its age horizon, so there is no later
-        // tick that would pick it up — losing the batch's diagnostic to an
-        // unrelated part's failure loses it permanently. The gate and target
-        // checks inside still apply, so a readiness exit reports nothing.
         await this.reportMissingParents(
           missingParents,
           computeTargetId,
@@ -412,13 +266,6 @@ export class AgentComponentInvocationSyncService {
     }
   }
 
-  /**
-   * ISS-4623 (whitlockk review): is it still safe to send for `computeTargetId`?
-   * True only when the LIVE readiness gate (consent tier + transport) still says
-   * yes AND the live compute target is unchanged from the one this
-   * drain was scoped to. Sampled fresh on every call so a gate-close or account
-   * switch that lands mid-drain halts egress before the next send.
-   */
   private canStillSend(computeTargetId: string): boolean {
     return (
       this.options.isReady() &&
@@ -516,10 +363,6 @@ export class AgentComponentInvocationSyncService {
       await this.recordEnvironmentalRetry(source, sourceKey, entry, reason);
       return;
     }
-    // PLN-1562: the shared retry-vs-dead-letter fork. Only a PERMANENT
-    // rejection (one the server attributes to this part's own content) may
-    // exhaust the permanent budget; row-local transient races keep the ordinary
-    // attempt ladder but cannot pre-spend that permanent counter.
     const nowMs = this.now().getTime();
     const budget = rejectionBudgetForRow({
       reason,
@@ -572,18 +415,6 @@ export class AgentComponentInvocationSyncService {
     });
   }
 
-  /**
-   * Park a part the lane has given up on, and NAME the abandonment.
-   *
-   * Extracted from `syncPart` (ISS-6209) so that method stays a flat sequence of
-   * guard clauses: the dead-letter branch had grown a nested reporting block and
-   * pushed `syncPart` past the repo's cognitive-complexity budget.
-   *
-   * `last_error` records the lane's own CAUSE, not the ack reason, when the row was
-   * quarantined for unreadable durable bookkeeping such as `created_at` or
-   * `lane_stalled_since` - an operator reading the row needs to know the local
-   * store is corrupt, which `session_missing` does not say.
-   */
   private async quarantinePart(input: {
     source: AgentComponentInvocationSyncSource;
     sourceKey: string;
@@ -608,12 +439,6 @@ export class AgentComponentInvocationSyncService {
       return;
     }
     this.deadLetteredParts += 1;
-    // ISS-5855: `sourceKey` completes the row's PRIMARY KEY here
-    // (`sourceKey, externalSessionId, externalGenerationId, partIndex`). Without
-    // it the line named a part but not the row, so an operator holding this log
-    // could not select the abandoned row. The cloud's ack reason and the lane's
-    // own terminal cause are both printed because for `session_missing` they
-    // differ, and the second is the one the store-integrity probe selects on.
     const recoveryState = isInvocationDeadLetterRecoveryCause(
       input.terminalCause
     )
@@ -622,14 +447,6 @@ export class AgentComponentInvocationSyncService {
     this.options.log?.(
       `invocation part dead-lettered: sourceKey=${sourceKey} session=${part.externalSessionId} generation=${part.externalGenerationId} part=${part.partIndex + 1}/${part.partCount} reason=${input.ackReason} cause=${input.terminalCause}; ${recoveryState} (dead-lettered parts this run: ${this.deadLetteredParts})`
     );
-    // ISS-6209: the bad-data event, named separately from the abandonment above
-    // because they are different facts and only this one says the STORE is wrong.
-    // Carries the row/session context the monitored `store.integrity.*` event
-    // deliberately cannot: that event is content-free by construction (see
-    // `StoreIntegrityIssue`), so the alert fires from the integrity probe scanning
-    // this same table (`invocation-sync-outbox-integrity.ts`) while the actionable
-    // detail — WHICH row — stays in the main-process log. Main process only; the
-    // client-logging ban does not reach here.
     if (input.corruptDurabilityField) {
       this.options.log?.(
         `invocation outbox row quarantined for an unreadable ${input.corruptDurabilityField}: session=${part.externalSessionId} generation=${part.externalGenerationId} part=${part.partIndex + 1}/${part.partCount} sourceKey=${sourceKey}; durable retry bookkeeping could not be evaluated honestly, so it was terminalized rather than overwritten. Reported to the monitored store-integrity event as ${AGENT_COMPONENT_INVOCATION_SYNC_OUTBOX_TABLE}.`
@@ -697,10 +514,6 @@ export class AgentComponentInvocationSyncService {
       return;
     }
     this.timer = setTimeout(() => this.refresh(), SYNC_INTERVAL_MS);
-    // ISS-4758: same contract as the session lane's poll — `stop()` still
-    // clears this, but the tick must not hold the event loop open, so a caller
-    // that never reaches `stop()` cannot wedge the process. Electron keeps the
-    // main process alive, so the poll still fires normally in production.
     this.timer.unref();
   }
 
@@ -736,14 +549,6 @@ export class AgentComponentInvocationSyncService {
   }
 }
 
-/**
- * Narrow a broad {@link AgentSessionSyncSource} (whose invocation-sync methods
- * are OPTIONAL — a db host that predates the invocation outbox exposes none of
- * them) to the REQUIRED-shape {@link AgentComponentInvocationSyncSource} this
- * service consumes. Returns null when any method is missing, so the service ticks
- * as a no-op instead of crashing on a partial source. Lifted out of `app.ts` so
- * the mapping lives beside the interface it produces.
- */
 export function resolveAgentComponentInvocationSyncSource(
   source: AgentSessionSyncSource | null
 ): AgentComponentInvocationSyncSource | null {

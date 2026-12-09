@@ -14,14 +14,12 @@ import {
 } from "./agent-component-findings-funnel.ts";
 import { AgentComponentFindingsProvenance } from "./agent-component-findings-provenance.ts";
 
-/** Literal, never read back through the const it polices. */
 const EXPECTED_INGEST_KEYS = [
   "findingsEmitted",
   "findingsInvalidated",
   "findingsProvenance",
 ];
 
-/** A fresh empty breakdown, spelled out so the expectations stay readable. */
 function emptyTally() {
   return {
     reportingComponents: 0,
@@ -83,8 +81,6 @@ describe("readAgentComponentFindingsFunnel", () => {
     }
   });
 
-  // ISS-10739 AC: legacy rows with counts and no label read as unknown-source,
-  // distinguishable from both real sources.
   it("reads a legacy row's counts, labelling them unresolved and not plugin-emitted", () => {
     const legacy = readAgentComponentFindingsFunnel({
       findingsEmitted: 9,
@@ -98,7 +94,6 @@ describe("readAgentComponentFindingsFunnel", () => {
       findingsConfirmed: 5,
       findingsProvenance: AgentComponentFindingsProvenance.Unresolved,
     });
-    // The whole point: it is not silently promoted to either real source.
     expect(legacy).not.toMatchObject({
       findingsProvenance: AgentComponentFindingsProvenance.PluginEmitted,
     });
@@ -107,8 +102,6 @@ describe("readAgentComponentFindingsFunnel", () => {
     });
   });
 
-  // A stored label that serialized as JSON `null` is the same fact as an
-  // absent one, and a nullable column is how a legacy row actually arrives.
   it("keeps the counts when the stored label is null", () => {
     expect(
       readAgentComponentFindingsFunnel({
@@ -125,9 +118,6 @@ describe("readAgentComponentFindingsFunnel", () => {
     });
   });
 
-  // A label this build has no descriptor for must not take two good counts
-  // down with it. It is the same "cannot place this row" fact as an absent
-  // label, so it reads the same way — listed, never dropped, never promoted.
   it("keeps the counts when the label itself is unrecognized", () => {
     const unknownLabel = readAgentComponentFindingsFunnel({
       findingsEmitted: 9,
@@ -144,7 +134,6 @@ describe("readAgentComponentFindingsFunnel", () => {
     });
   });
 
-  // ISS-10739 AC: the label is per count, not per population.
   it("keeps each reading's own label when two routes are folded together", () => {
     const readings = [
       readAgentComponentFindingsFunnel({
@@ -186,12 +175,6 @@ describe("AGENT_COMPONENT_FINDINGS_FUNNEL_INGEST_KEYS", () => {
 });
 
 describe("isAgentComponentFindingsFunnel", () => {
-  // ISS-10739 AC: a finding count without a source label is rejected rather
-  // than defaulted. This pins the PREDICATE, which is the gate both sync
-  // directions will call — the funnel is not yet on the sync item, so there is
-  // no wired boundary to drive, and ISS-10726 owns calling this from one. What
-  // enforces the label at the single producer that exists today is `tsc`, and
-  // the attribution suite pins the value it writes.
   it("rejects a count with no source label instead of defaulting one", () => {
     expect(
       isAgentComponentFindingsFunnel({
@@ -223,10 +206,6 @@ describe("isAgentComponentFindingsFunnel", () => {
     ).toBe(true);
   });
 
-  // The ingest accepts a narrower set than the read: a producer writing the
-  // read-side fallback would be indistinguishable from a legacy unlabelled
-  // row, which is the one distinction that member exists to carry. Paired with
-  // the presence half below, so a guard that rejected everything would fail.
   it("rejects the read-side fallback as a declared ingest route", () => {
     expect(
       isAgentComponentFindingsFunnel({
@@ -242,8 +221,6 @@ describe("isAgentComponentFindingsFunnel", () => {
         findingsProvenance: AgentComponentFindingsProvenance.PluginEmitted,
       })
     ).toBe(true);
-    // ...and the READ still keeps that row's counts, reading the fallback it
-    // was stored with rather than discarding two real numbers.
     expect(
       readAgentComponentFindingsFunnel({
         findingsEmitted: 7,
@@ -260,8 +237,6 @@ describe("isAgentComponentFindingsFunnel", () => {
   });
 
   it("reads a kind that declares no findings output as not applicable, not unknown", () => {
-    // ISS-10727: the third state. `none` is a ruling and `unclassified` is an
-    // unanswered question, so only the ruling reaches NotApplicable.
     expect(readAgentComponentFindingsFunnel(null, true)).toEqual({
       state: "not_applicable",
     });
@@ -284,19 +259,11 @@ describe("isAgentComponentFindingsFunnel", () => {
       findingsEmitted: 3,
       findingsInvalidated: 1,
       findingsConfirmed: 2,
-      // ISS-10739 made the label mandatory on every Measured reading; this row
-      // carries counts and no label, which is exactly `Unresolved`.
       findingsProvenance: AgentComponentFindingsProvenance.Unresolved,
     });
   });
 
   it("never mints not-applicable from an absence it cannot explain", () => {
-    // ISS-10727: with no declaration passed, this fold sees a stored pair and
-    // nothing else, so an absent one is Unknown and never the third state.
-    // Whether a kind DECLARES no findings output is answered where that
-    // declaration is read, and is covered at
-    // `agentComponentInvocationFindingsFields`; the sibling case above pins
-    // what this fold does when the caller passes that ruling explicitly.
     for (const absent of [null, undefined]) {
       expect(readAgentComponentFindingsFunnel(absent)).toEqual({
         state: AgentComponentFindingsFunnelState.Unknown,
@@ -342,8 +309,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
   });
 
   it("refuses a rate whose aggregate left the safe-integer range", () => {
-    // Each reading is individually admissible; their sum is not, so the total
-    // is already rounded and a rate derived from it is arithmetic noise.
     expect(
       agentComponentFindingsInvalidationRate([
         readAgentComponentFindingsFunnel({
@@ -362,9 +327,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
       reportingComponents: 2,
       populationComponents: 2,
       bySource: {
-        // The bucket still publishes its count — a rounded total is a caveat,
-        // not a reason to withhold — but it says the total is rounded rather
-        // than handing a consumer the same noise the rate arm just refused.
         [AgentComponentFindingsProvenance.PluginEmitted]: {
           reportingComponents: 2,
           representable: false,
@@ -400,8 +362,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
     });
   });
 
-  // ISS-10739 AC: a published precision rate carries its per-source breakdown,
-  // and the rate cannot be constructed without it.
   it("carries the breakdown on the unknown arm too, so no arm quotes a bare population", () => {
     const rate = agentComponentFindingsInvalidationRate([
       readAgentComponentFindingsFunnel({
@@ -425,10 +385,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
     });
   });
 
-  // The Unresolved bucket is the one a fixture never reaches by accident: every
-  // other expectation in this file writes it as empty. A rate measured over an
-  // all-legacy population must say so, not publish a real percentage beside an
-  // all-zero mix.
   it("routes an unlabelled legacy reading into the unresolved bucket", () => {
     const rate = agentComponentFindingsInvalidationRate([
       readAgentComponentFindingsFunnel({
@@ -472,7 +428,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
     const allPlugin = agentComponentFindingsInvalidationRate([plugin, plugin]);
     const mixed = agentComponentFindingsInvalidationRate([plugin, transcript]);
 
-    // Every published aggregate is identical between the two populations...
     expect(mixed).toMatchObject({
       known: true,
       rate: 0.2,
@@ -489,8 +444,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
       reportingComponents: 2,
       populationComponents: 2,
     });
-    // ...so the breakdown is the ONLY thing that keeps a reader from folding a
-    // transcript-recovered count and a plugin-emitted one into one figure.
     expect(mixed.bySource).not.toEqual(allPlugin.bySource);
     expect(
       mixed.bySource[AgentComponentFindingsProvenance.TranscriptRecovered]
@@ -503,10 +456,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
   });
 
   it("makes the breakdown non-optional on both arms of the published rate", () => {
-    // A compile-time pin, not a runtime one: this object is the whole of what
-    // the type permits, so deleting `bySource` from either arm stops this file
-    // compiling. That is what "the rate cannot be constructed without it"
-    // means — a consumer building one has no shape available that omits it.
     const arms: AgentComponentFindingsInvalidationRate[] = [
       {
         known: false,
@@ -562,9 +511,6 @@ describe("agentComponentFindingsInvalidationRate", () => {
       findingsInvalidated: 1,
       reportingComponents: 1,
       populationComponents: 3,
-      // ISS-10739 made `bySource` mandatory on BOTH arms. The one reporting
-      // component carries no label, so its counts land in `unresolved`; the
-      // not-applicable and unknown components report nothing anywhere.
       bySource: {
         [AgentComponentFindingsProvenance.PluginEmitted]: {
           reportingComponents: 0,
@@ -610,8 +556,6 @@ describe("storedAgentComponentFindingsFunnel", () => {
   });
 
   it("refuses a blank cell rather than reading it as a measured zero", () => {
-    // `Number("")` and `Number("  ")` are both 0; a coercing reader would
-    // report a corrupt cell as a component that emitted nothing.
     expect(storedAgentComponentFindingsFunnel("", "")).toBeNull();
     expect(storedAgentComponentFindingsFunnel("  ", 0)).toBeNull();
   });
@@ -669,15 +613,6 @@ describe("readStoredAgentComponentFindingsCells", () => {
   });
 });
 
-/**
- * ISS-11325 (@tamsinb review): the ONE fold both row->wire producers call.
- *
- * Its keep/drop call is a cross-process contract, not a local convenience: the
- * Desktop's `storedRowToSyncItem` and the cloud's row->wire projection both go
- * through it, and ingest rebuilds a generation id from the cloud's output to
- * reconcile against the hash the Desktop sent. A disagreement about one field is
- * a permanent `generation_conflict` for the whole generation.
- */
 describe("storedAgentComponentFindingsWireProjection", () => {
   it("emits the pair with a disposition the pair agrees with", () => {
     expect(
@@ -696,8 +631,6 @@ describe("storedAgentComponentFindingsWireProjection", () => {
   });
 
   it("drops a measuring disposition when the pair itself was dropped", () => {
-    // A half-set pair emits neither count, so a `measured-this-run` label riding
-    // along would claim a funnel the item does not carry.
     expect(
       storedAgentComponentFindingsWireProjection(3n, null, "measured-this-run")
     ).toEqual({});

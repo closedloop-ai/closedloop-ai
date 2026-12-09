@@ -23,19 +23,6 @@ const SEARCH: InlineTagCellProps["search"] = {
   emptyMessage: "Type to find or create a tag",
 };
 
-/**
- * The open-list grid editor (PRD-722): tags the user picks from what exists or
- * creates by typing a label nobody has used. Each pick or create commits the
- * whole set, and a refused write puts the previous set back.
- *
- * States that do not apply, and why:
- *
- * - **Hover and focus-visible** are CSS only (the trigger's hover fill and the
- *   shared focus ring).
- * - **Loading** has no state of its own: a pick shows at once and the ledger
- *   settles it.
- * - **Disabled and no permission** are both `readOnly` (Read Only).
- */
 const meta = {
   title: "Composites/Shared/Artifact List/Inline Tag Cell",
   component: InlineTagCell,
@@ -45,8 +32,6 @@ const meta = {
     label: { control: "text" },
     values: { control: "object" },
     readOnly: { control: "boolean" },
-    // Fixtures: the options and render slots carry `ReactNode`s, which the
-    // panel cannot author.
     options: { control: false },
     renderValues: { control: false },
     renderSelected: { control: false },
@@ -68,7 +53,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Picking a tag in the list toggles it into the set. */
 export const Default: Story = {
   render: (args) => <ControlledTags {...args} />,
   play: async ({ args, canvasElement }) => {
@@ -76,8 +60,6 @@ export const Default: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Edit tags, currently Infra, UX" })
     );
-    // The applied chips render above the search box with remove buttons;
-    // opening still lands on the search box.
     await waitFor(() =>
       expect(
         screen.getByRole("combobox", { name: "Search or create tags" })
@@ -90,7 +72,6 @@ export const Default: Story = {
   },
 };
 
-/** No tags: the trigger is named for the action ("Set tags"). */
 export const Empty: Story = {
   args: { values: [] },
   render: (args) => <ControlledTags {...args} />,
@@ -102,7 +83,6 @@ export const Empty: Story = {
   },
 };
 
-/** Read-only, which is also how a viewer without write permission sees it. */
 export const ReadOnly: Story = {
   args: { readOnly: true },
   render: (args) => <ControlledTags {...args} />,
@@ -112,10 +92,6 @@ export const ReadOnly: Story = {
   },
 };
 
-/**
- * Typing a label no tag has offers to create it; the new tag is committed
- * with the rest of the set.
- */
 export const CreateTag: Story = {
   tags: ["!manifest"],
   render: (args) => <ControlledTags {...args} />,
@@ -140,10 +116,6 @@ export const CreateTag: Story = {
   },
 };
 
-/**
- * The commit below always rejects, and the cell puts the previous set back
- * rather than leaving the new tag on screen looking saved.
- */
 export const WriteRejects: Story = {
   tags: ["!manifest"],
   args: {
@@ -165,7 +137,6 @@ export const WriteRejects: Story = {
   },
 };
 
-/** The same cell in the dark theme. */
 export const Dark: Story = {
   render: (args) => <ControlledTags {...args} />,
   globals: { theme: "dark" },
@@ -198,15 +169,11 @@ function ControlledTags({
   ...rest
 }: InlineTagCellProps) {
   const [values, setValues] = useState(initialValues);
-  // The Controls panel is a second author of the set, so the arg outranks
-  // what the story has picked.
   useEffect(() => setValues(initialValues), [initialValues]);
   return (
     <InlineTagCell
       {...rest}
       onCommit={(next) =>
-        // Settle before echoing, as a host does: echoing first would make the
-        // pick the confirmed value and leave a refusal nothing to restore.
         Promise.resolve(onCommit(next)).then(() => setValues(next))
       }
       values={values}

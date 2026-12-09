@@ -1,22 +1,3 @@
-/**
- * @file update-ipc.test.ts
- * @description ISS-4514 — the last `src/main/ipc/*-ipc.ts` module no test
- * imported.
- *
- * WHY IT WAS LAST. `ipc/update-ipc.ts` reached for `electron-updater` at module
- * scope, which is CJS inside `node_modules` and therefore past the reach of a
- * module mock; on macOS its `MacUpdater` runs
- * `require("electron").autoUpdater.on("error")` at construction, so a suite that
- * imported this module was green on Linux CI and red on any Mac. The probe is
- * now injected as `checkForUpdates`.
- *
- * WHAT IS PINNED, beyond the trust gate: both branches of the check
- * (packaged feed vs the dev probe), both of its failure shapes (a packaged check
- * records state, leaving the report to the updater's `error` listener; a dev
- * probe returns an error payload), the
- * FEA-2099 fake feed taking the packaged branch, and the apply path's refusal to
- * quit before the download finished.
- */
 import assert from "node:assert/strict";
 import type { UpdateCheckResult, UpdateInfo } from "electron-updater";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
@@ -51,12 +32,10 @@ vi.mock("electron", async () => {
   return { ...stub, default: stub.default };
 });
 
-/** A feed version the running build is not. */
 const REMOTE_VERSION = "9.9.9";
 const FEED_URL = "http://127.0.0.1:65535/fake-feed";
 const CHECK_FAILURE_MESSAGE = "feed unreachable";
 
-/** What the unpackaged (git) probe answers with; shape per `checkForUpdate`. */
 const DEV_CHECK_RESULT = {
   updateAvailable: true,
   currentHash: "aaaaaaa",
@@ -83,8 +62,6 @@ describe("update IPC registration", () => {
 
 describe("update IPC trusted-sender gate", () => {
   test("check-for-update refuses an untrusted sender before probing any feed", async () => {
-    // Packaged, so the packaged branch is the one the gate is standing in front
-    // of; both probes are asserted because the gate protects the whole handler.
     const ipc = createUpdateIpc({ isPackaged: true });
 
     await assert.rejects(
@@ -97,10 +74,6 @@ describe("update IPC trusted-sender gate", () => {
   });
 
   test("a refused check rejects rather than being reported as a check failure", async () => {
-    // The gate sits OUTSIDE the handler's try/catch. Moving it inside would turn
-    // every refusal into a resolved error payload — a renderer would read
-    // "update check failed", and the packaged error state would be written on
-    // behalf of a sender that was never trusted.
     const ipc = createUpdateIpc({ isPackaged: true });
 
     await assert.rejects(
@@ -114,8 +87,6 @@ describe("update IPC trusted-sender gate", () => {
   });
 
   test("apply-update refuses an untrusted sender before installing anything", async () => {
-    // Downloaded and packaged: every guard downstream of the gate would PASS, so
-    // a bypass quits the app rather than merely throwing somewhere else.
     const ipc = createUpdateIpc({
       isPackaged: true,
       initialState: downloadedState(),
@@ -162,8 +133,6 @@ describe("check-for-update on an unpackaged build", () => {
       updateAvailable: false,
       error: CHECK_FAILURE_MESSAGE,
     });
-    // The packaged error state belongs to packaged builds; recording it here
-    // would leave a dev build claiming a broken updater it does not run.
     assert.equal(ipc.setPackagedUpdateState.mock.calls.length, 0);
     assert.equal(ipc.notifyPackagedUpdateStatus.mock.calls.length, 0);
   });
@@ -183,12 +152,7 @@ describe("check-for-update on a packaged build", () => {
       TRUSTED_EVENT
     );
 
-    // FEA-2349: every checkForUpdates() result must be routed through the
-    // download guard, or a rejected download promise lands as an unhandled one.
     assert.deepEqual(ipc.guardUpdateDownload.mock.calls, [[result]]);
-    // ISS-10291: the state machine is the only writer. This probe emits no
-    // updater event, so an `idle` payload is what the handler must hand back; a
-    // write here would change the state without sending the banner.
     assert.equal(ipc.setPackagedUpdateState.mock.calls.length, 0);
     assert.deepEqual(payload, {
       status: "idle",
@@ -212,8 +176,6 @@ describe("check-for-update on a packaged build", () => {
       TRUSTED_EVENT
     );
 
-    // electron-updater emits `error` before it rejects (AppUpdater.js:271), and
-    // that listener already sent check_failed; a second one here double-counts.
     assert.equal(ipc.updateTelemetry.checkFailed.mock.calls.length, 0);
     assert.equal(updateFailed.mock.calls.length, 0);
     assert.equal(ipc.notifyPackagedUpdateStatus.mock.calls.length, 1);
@@ -277,9 +239,6 @@ describe("check-for-update under the FEA-2099 fake update feed", () => {
       readyToInstall: true,
       version: REMOTE_VERSION,
     });
-    // The launched-app spec drives a real renderer check through this seam
-    // (ISS-10291); the dev probe is what this unpackaged build would otherwise
-    // have fallen through to.
     assert.equal(ipc.checkForUpdates.mock.calls.length, 1);
     assert.equal(ipc.checkForUpdate.mock.calls.length, 0);
   });
@@ -296,7 +255,6 @@ describe("apply-update", () => {
       () => invoke(ipc.harness, UpdateIpcChannel.ApplyUpdate, TRUSTED_EVENT),
       new Error(PACKAGED_UPDATE_NOT_DOWNLOADED_MESSAGE)
     );
-    // Quitting here strands the user on a restart that installs nothing.
     assert.equal(electronAppQuitCallCount(), 0);
     assert.equal(ipc.setApplyingDownloadedUpdate.mock.calls.length, 0);
     assert.equal(ipc.updateTelemetry.installStarted.mock.calls.length, 0);
@@ -314,9 +272,6 @@ describe("apply-update", () => {
     assert.deepEqual(ipc.updateTelemetry.installStarted.mock.calls, [
       [REMOTE_VERSION],
     ]);
-    // FEA-2026: a graceful quit, so the before-quit handler runs shutdown
-    // cleanup and hands the install to the updater. The dev apply path must not
-    // also run — that pairing is what left the renderer stuck on "Restarting…".
     assert.equal(electronAppQuitCallCount(), 1);
     assert.equal(ipc.applyUpdate.mock.calls.length, 0);
   });
@@ -335,8 +290,6 @@ describe("apply-update", () => {
 });
 
 beforeEach(() => {
-  // The fake-feed seam is env-keyed and its cases opt IN; an inherited value
-  // would silently reroute every packaged/unpackaged case through it.
   vi.stubEnv(FAKE_UPDATE_FEED_ENV, undefined);
 });
 
@@ -346,7 +299,6 @@ afterEach(() => {
   resetElectronModuleStub();
 });
 
-/** A packaged state whose update is downloaded and ready to install. */
 function downloadedState(): Partial<PackagedUpdateState> {
   return {
     status: "downloaded",
@@ -356,10 +308,6 @@ function downloadedState(): Partial<PackagedUpdateState> {
   };
 }
 
-/**
- * The minimum `checkForUpdates()` answer the handler reads: it takes
- * `updateInfo.version` and hands the whole result to the download guard.
- */
 function feedResult(version: string): UpdateCheckResult {
   const updateInfo: UpdateInfo = {
     version,
@@ -371,10 +319,6 @@ function feedResult(version: string): UpdateCheckResult {
   return { isUpdateAvailable: true, updateInfo, versionInfo: updateInfo };
 }
 
-/**
- * Register the REAL handlers against a fake registrar, over live packaged state
- * so a write the handler performs is visible in the payload it then returns.
- */
 function createUpdateIpc(options: UpdateHarnessOptions = {}) {
   setElectronAppIsPackaged(options.isPackaged ?? false);
 
@@ -427,10 +371,6 @@ function createUpdateIpc(options: UpdateHarnessOptions = {}) {
   };
 }
 
-/**
- * Invoke a channel as a promise. The handlers are `async`, so a refusal arrives
- * as a rejection rather than a throw, and `assert.rejects` needs it typed.
- */
 function invoke(
   harness: IpcRegistrarHarness,
   channel: UpdateIpcChannel,

@@ -1,15 +1,3 @@
-/**
- * @file sync-burndown-store.test.ts
- * @description ISS-5387 — the burn-down's aggregate reads must reconcile with
- * the stores they claim to measure, against REAL SQLite rather than a fake.
- *
- * The headline case is the scoping trap. `agent_component_invocation_sync_outbox`
- * holds rows under two different kinds of `source_key`: the unscoped TEMPLATE key
- * the lane clones from, and the target-scoped DELIVERY key it actually drains. On
- * one live install 3,490 of 3,508 `pending` rows sat under the template key. A
- * burn-down that counts by status reports a multi-thousand-item cloud backlog
- * that does not exist.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -40,7 +28,6 @@ async function seedSessionOutboxRow(
     id: string;
     status: string;
     createdAt: string;
-    /** ISS-5973: a future deadline makes the row DEFERRED rather than ready. */
     nextAttemptAt?: string | null;
   }
 ): Promise<void> {
@@ -147,8 +134,6 @@ test("ISS-5387: template-key rows are NOT counted as a delivery backlog", async 
       now: () => "2026-08-06T12:00:00.000Z",
     });
     try {
-      // The live shape, scaled down: many pending rows under the UNSCOPED
-      // template key, a handful under the target-scoped delivery key.
       const templateRowCount = 25;
       for (let index = 0; index < templateRowCount; index += 1) {
         await seedInvocationOutboxRow(db, {
@@ -176,7 +161,6 @@ test("ISS-5387: template-key rows are NOT counted as a delivery backlog", async 
       assert.ok(readSyncBurndown, "the sync source exposes the burn-down read");
       const sample = await readSyncBurndown(burndownQuery());
 
-      // Counted independently: only the delivery-key rows are outstanding work.
       assert.equal(
         sample.invocationOutbox.pending,
         deliveryRowCount,
@@ -227,8 +211,6 @@ test("ISS-5387: outbox depths, dead-letters, and oldest-pending reconcile with t
         status: OutboxStatus.DeadLettered,
         createdAt: "2026-08-03T00:00:00.000Z",
       });
-      // A row under a DIFFERENT source key must never be counted: one account
-      // may not inherit another's queue depth.
       await db.run(
         `INSERT INTO agent_session_sync_outbox
            (source_key, external_session_id, status, sync_class, attempt_count,
@@ -266,21 +248,17 @@ test("ISS-5973: ready-pending counts only rows past their backoff deadline", asy
       now: () => SAMPLE_NOW,
     });
     try {
-      // Never deferred — `next_attempt_at` NULL is ready by definition, and is
-      // the exact shape of the 2,928 rows the incident was measured on.
       await seedSessionOutboxRow(db, {
         id: "s-never-deferred",
         status: OutboxStatus.Pending,
         createdAt: "2026-08-04T00:00:00.000Z",
       });
-      // Deferred, but the deadline has already elapsed: eligible again.
       await seedSessionOutboxRow(db, {
         id: "s-deadline-elapsed",
         status: OutboxStatus.Pending,
         createdAt: "2026-08-04T00:00:00.000Z",
         nextAttemptAt: "2026-08-06T11:59:59.000Z",
       });
-      // Still inside its backoff window — the `protocol_unavailable` shape.
       await seedSessionOutboxRow(db, {
         id: "s-deferred",
         status: OutboxStatus.Pending,
@@ -303,7 +281,6 @@ test("ISS-5973: ready-pending counts only rows past their backoff deadline", asy
         "eligible-now must exclude the row whose deadline has not arrived"
       );
 
-      // Roll the sample's clock past the last deadline: the same rows, all ready.
       const later = await readSyncBurndown(
         burndownQuery("2026-08-06T12:06:00.000Z")
       );
@@ -345,7 +322,6 @@ test("ISS-5387: transcript bytes-remaining counts only in-flight rows, and settl
         syncedByteOffset: 100,
         updatedAt: "2026-08-06T08:00:00.000Z",
       });
-      // Settled: fully uploaded. It is not outstanding work and owes no bytes.
       await seedTranscriptRow(db, {
         sessionId: "t3",
         fileKey: "c.jsonl",
@@ -354,7 +330,6 @@ test("ISS-5387: transcript bytes-remaining counts only in-flight rows, and settl
         syncedByteOffset: 9_999_999,
         updatedAt: "2026-08-06T07:00:00.000Z",
       });
-      // Abandoned: the source file is gone. Counted separately, NEVER as synced.
       await seedTranscriptRow(db, {
         sessionId: "t4",
         fileKey: "d.jsonl",
@@ -397,7 +372,6 @@ test("ISS-5387: the durable cursor is reported per source key, and an absent cur
       now: () => "2026-08-06T12:00:00.000Z",
     });
     try {
-      // The value observed on the live install whose cursor froze for three days.
       await db.run(
         `INSERT INTO sync_state
            (source_key, observed_top_updated_at, observed_ids_at_top_updated_at,
@@ -488,8 +462,6 @@ test("ISS-5387: an unclassifiable status is counted, not silently dropped to zer
       now: () => "2026-08-06T12:00:00.000Z",
     });
     try {
-      // A row written by another build. Folding it into neither bucket AND
-      // dropping it made the lane read as an empty, caught-up queue.
       await seedSessionOutboxRow(db, {
         id: "skewed",
         status: "in_flight_v2",
@@ -597,7 +569,6 @@ test("ISS-5387: the inventory sweep reports rows past its cursor, not a bare nul
         "with no persisted cursor the whole local inventory is still owed"
       );
 
-      // Advance the durable cursor past the first two rows.
       await db.run(
         `INSERT INTO sync_state
            (source_key, observed_top_updated_at, observed_ids_at_top_updated_at,
@@ -638,9 +609,6 @@ test("ISS-11327: the inventory remainder counts with the SAME predicate the lane
       now: () => "2026-08-06T12:00:00.000Z",
     });
     try {
-      // The fixture premise: this row's stored text sorts BELOW the cursor while its
-      // INSTANT (14:00Z) is above it, so a byte-wise remainder count misses it and a
-      // ranked one does not. Asserted rather than assumed.
       const cursorPosition = "2026-08-02T10:30:00.000Z";
       const owedOffsetSpelling = "2026-08-02T09:00:00-05:00";
       assert.ok(
@@ -673,8 +641,6 @@ test("ISS-11327: the inventory remainder counts with the SAME predicate the lane
         "2026-08-06T11:00:00.000Z"
       );
 
-      // What the LANE itself still owes from that exact persisted position, read
-      // through the very method the lane is wired to rather than a copy of its SQL.
       const listComponentCursorRows = db.syncSource.listComponentCursorRows;
       assert.ok(
         listComponentCursorRows,
@@ -723,9 +689,6 @@ test("ISS-7096: parked-partition rows are counted separately and never as pendin
         status: OutboxStatus.Pending,
         createdAt: "2026-08-05T00:00:00.000Z",
       });
-      // Two rows parked under this lane's parked partitions (two different
-      // owning orgs), plus one PARKED-but-dead-lettered row that must count
-      // toward neither bucket.
       for (const [key, id, status] of [
         ["agent_sessions:parked:org-a", "s-parked-a", OutboxStatus.Pending],
         ["agent_sessions:parked:org-b", "s-parked-b", OutboxStatus.Pending],
@@ -963,9 +926,6 @@ function scriptedBurndownPrisma(
     if (sql.includes("FROM sync_state")) {
       return [];
     }
-    // ISS-8768: two new reads reach this scripted reader on the null-delivery-key
-    // path — the never-promoted existence probe, and (only when that reports the
-    // machine never promoted) the pending-template probe.
     if (
       sql.includes("FROM agent_component_invocation_sync_cursors") &&
       sql.includes("source_key = $1") &&

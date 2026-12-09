@@ -1,3 +1,4 @@
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SearchPage, { generateMetadata } from "../page";
@@ -63,15 +64,15 @@ describe("SearchPage", () => {
     redirectMock.mockClear();
   });
 
-  it("redirects to my-tasks when neither q nor tagId is present", async () => {
+  it("redirects to My Artifacts when neither q nor tagId is present", async () => {
     await expect(
       SearchPage({
         params: Promise.resolve({ orgSlug: "acme" }),
         searchParams: Promise.resolve({}),
       })
-    ).rejects.toThrow("NEXT_REDIRECT:/acme/my-tasks");
+    ).rejects.toThrow(`NEXT_REDIRECT:/acme${MY_ARTIFACTS_NAV_PATH}`);
 
-    expect(redirectMock).toHaveBeenCalledWith("/acme/my-tasks");
+    expect(redirectMock).toHaveBeenCalledWith(`/acme${MY_ARTIFACTS_NAV_PATH}`);
   });
 
   it("renders the results layout when a search query is present", async () => {

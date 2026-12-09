@@ -1,16 +1,3 @@
-/**
- * Route coverage for the reference-target rejection contract (ISS-7208).
- *
- * The guarantee is not merely "the service throws" — it is that a caller naming
- * a disallowed target gets a 4xx back. Before this wiring the write path's throw
- * fell through to the route's generic handler and surfaced as a 500, which
- * reports a client mistake as a server fault.
- *
- * The custom-field route helpers are DELIBERATELY NOT MOCKED here: the mapping
- * under test lives in `customFieldWriteErrorResponse`, so replacing that module
- * would leave the assertion measuring the mock. Only the document service and
- * the peripheral side effects are stubbed.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { Result } from "@repo/api/src/types/result";
@@ -31,9 +18,12 @@ const mockTransactionClient = vi.hoisted(() => ({
   customFieldValue: { findFirst: vi.fn() },
 }));
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
+
 vi.mock("@repo/database", async (importOriginal) => {
   const run = <T>(callback: (client: typeof mockTransactionClient) => T): T =>
     callback(mockTransactionClient);
@@ -68,8 +58,6 @@ vi.mock("@/lib/identifier-utils", async (importOriginal) => {
 
 vi.mock("@/app/documents/document-service", () => ({
   documentService: { findById: mockFindById },
-  // ISS-10993: the route indexes the search projection itself, once its own
-  // transaction has resolved.
   indexDocumentProjection: vi.fn(),
 }));
 
@@ -95,10 +83,6 @@ vi.mock("@/lib/artifact-activity-capture", () => ({
 vi.mock("@/app/audit/audit-emit-service", () => ({
   dispatchAuditEvent: vi.fn(),
   userAuditActor: (userId: string) => ({ actorType: "user", actorId: userId }),
-}));
-
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
 }));
 
 import { InvalidReferenceTargetError } from "@/app/custom-fields/reference-targets";
@@ -160,11 +144,6 @@ describe("PUT /documents/[id] — reference custom field targets", () => {
     expect(body.error).toContain("only accepts ISSUE");
   });
 
-  /**
-   * The 400 above must not describe a write that already happened. The custom
-   * fields are validated ahead of `documentService.update`, so a bad reference
-   * leaves the document exactly as the caller found it.
-   */
   it("does not update the document when a custom field value is rejected", async () => {
     mockValidateValueForEntity.mockRejectedValue(
       new InvalidReferenceTargetError("only accepts ISSUE")
@@ -184,8 +163,6 @@ describe("PUT /documents/[id] — reference custom field targets", () => {
   });
 
   it("validates every field in the batch before writing any of them", async () => {
-    // Entry two is the bad one. If validation ran per-entry interleaved with
-    // the writes, entry one would already be persisted by the time it failed.
     const secondFieldId = "44444444-4444-7444-8444-444444444444";
     mockValidateValueForEntity.mockImplementation((fieldId: string) =>
       fieldId === secondFieldId
@@ -209,8 +186,6 @@ describe("PUT /documents/[id] — reference custom field targets", () => {
   });
 
   it("still reports an unexpected write failure as a 500", async () => {
-    // The 400 mapping must be scoped to the caller-error class. Widening it to
-    // every throw would hide real server faults behind a client-error status.
     mockSetValueForEntity.mockRejectedValue(new Error("connection reset"));
 
     const response = await PUT(

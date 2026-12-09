@@ -29,11 +29,6 @@ vi.mock("@repo/app/branches/hooks/use-branch-shell-collaborators", () => ({
   }),
 }));
 
-/**
- * ISS-12302: desktop Local mode has no custom-field data, so Branch Details
- * draws no Custom fields section and asks the cloud for nothing, even for a
- * branch that carries an artifact id and with an API port that would answer.
- */
 describe("Branch Details custom fields in desktop Local mode", () => {
   it("draws no section and requests no definitions or values from the real Local source", async () => {
     const source = createLocalBranchesDataSource({} as never);
@@ -61,7 +56,6 @@ describe("Branch Details custom fields in desktop Local mode", () => {
     );
 
     expect(await screen.findByText("Repository")).toBeTruthy();
-    // The Details tab drew (so the absence below is not an empty screen).
     expect(
       document.querySelector(
         detailsTabGroupSelector(DetailsTabGroupId.ArtifactDetails)

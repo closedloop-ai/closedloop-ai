@@ -14,38 +14,8 @@ import {
   SESSION_EXAMPLE_ROWS,
 } from "./activity-example-timelines.fixtures";
 
-/**
- * ISS-12579 (DI-09): the Activity brief, the short history at the foot of an
- * issue's Artifact tab, below the linked work card (layout ruled on
- * ISS-12570, Nerys 2026-10-19). It reads oldest first, top down:
- *
- * - the first two events (who created the issue and what came next);
- * - everything between folds into one row, "Show N events: changed …", that
- *   opens the Activity tab (no inline expand). Comments fold with the events:
- *   they live in the comments rail (Nerys, 2026-10-21, ISS-12576);
- * - the last two events.
- *
- * It is a bordered group, like the linked work card above it. Rows are the
- * shared Activity timeline rows, so an event reads the same here and on the
- * Activity tab.
- *
- * Controls table:
- * | Prop | Control | Why |
- * |---|---|---|
- * | edge | number | rows kept at each end before the middle folds |
- * | artifactKind | select | whose feed; a Session words statuses its own way |
- * | documentType | select | the "created this …" noun and the status vocabulary |
- * | onShowActivity | action | every fold row calls it, logged in Actions |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | rows | the example timelines; each story picks its own |
- * | links | host-supplied links, fixed fixtures |
- * | now | pinned to the fixtures' clock so relative times are deterministic |
- * | className | layout passthrough for the host |
- */
 const meta = {
-  title: "Composites/Labs/Issues/Issue Detail/Activity Brief",
+  title: "Composites/Artifacts/Issues/Issue Detail/Activity Brief",
   component: ActivityBrief,
   tags: ["preview", "autodocs"],
   parameters: {
@@ -82,11 +52,6 @@ type Story = StoryObj<typeof meta>;
 
 const SHOW_EVENTS_RE = /^Show \d+ events/;
 
-/**
- * An issue's three weeks: the creation and the next event, one fold for
- * everything between (its comments included), and the last two events. The
- * fold opens the Activity tab.
- */
 export const Default: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
@@ -96,7 +61,6 @@ export const Default: Story = {
     await expect(more).toHaveLength(0);
     const lists = canvas.getAllByRole("list", { name: "Activity" });
     await expect(lists[0]).toHaveTextContent("created this issue");
-    // The middle's comments are folded: they are in the comments rail.
     await expect(
       canvas.queryByRole("link", { name: "View comment" })
     ).toBeNull();
@@ -108,9 +72,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * A Session's history: one fold, worded with the Session vocabulary.
- */
 export const Session: Story = {
   args: {
     rows: SESSION_EXAMPLE_ROWS,
@@ -124,7 +85,6 @@ export const Session: Story = {
   },
 };
 
-/** A short history fits both ends: every event shows and nothing folds. */
 export const FewEvents: Story = {
   args: { rows: DOCUMENT_EXAMPLE_ROWS.slice(0, 4) },
   play: async ({ canvasElement }) => {
@@ -135,7 +95,6 @@ export const FewEvents: Story = {
   },
 };
 
-/** The issue's brief in the dark theme. */
 export const Dark: Story = {
   globals: { theme: "dark" },
 };

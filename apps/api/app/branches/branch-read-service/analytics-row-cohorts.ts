@@ -1,92 +1,137 @@
 import { BranchListPageMode } from "@repo/api/src/types/branch-list-contract";
+import type { Prisma } from "@repo/database";
 import {
   setAppSpanAttributes,
   withAppSpan,
 } from "@repo/observability/tracing/spans";
+import {
+  type BranchAnalyticsCohortWindow,
+  branchAnalyticsCohortSpan,
+  branchAnalyticsCohortWindow,
+  isInBranchAnalyticsCohortWindow,
+} from "../branch-analytics-cohort-window";
 import { canUseCandidateOrderForServerAnalytics } from "../branch-analytics-query-scope";
 import type { BranchAnalyticsArtifactRow } from "../branch-analytics-select";
+import { BranchCandidateActivity } from "../branch-candidate-activity-sql";
 import {
   type BranchCandidateSnapshot,
+  branchCandidateIdsSql,
   getBranchCandidateSnapshots,
+  hasBranchCandidate,
 } from "../branch-candidate-read";
 import type { BranchListOperationQuery } from "../branch-list-query";
 import {
-  branchAnalyticsQuerySpanAttributes,
-  getBranchServerAnalyticsRows,
-} from "../branch-server-analytics-cohort";
-import type { BranchListIdentityData } from "./identity-attribution";
-import {
-  getBranchAnalyticsRows,
-  getBranchRowsById,
-} from "./persisted-row-read";
+  branchAnalyticsCandidatesSql,
+  readBranchAnalyticsCandidates,
+} from "../branch-list-sql/branch-analytics-candidates-read";
+import { getBranchServerAnalyticsRows } from "../branch-server-analytics-cohort";
+import { getBranchAnalyticsRows } from "./persisted-row-read";
 
 type BranchAnalyticsRowCohortClient = Parameters<
   typeof getBranchCandidateSnapshots
 >[0] &
   Parameters<typeof getBranchAnalyticsRows>[0] &
-  Parameters<typeof getBranchRowsById>[0] &
   Parameters<typeof getBranchServerAnalyticsRows>[0];
 
 type BranchAnalyticsRowCohorts = {
   rows: BranchAnalyticsArtifactRow[];
   canonicalRows: BranchAnalyticsArtifactRow[];
+  populationObserved?: boolean;
 };
 
-/** Load metric rows and canonical rows without duplicate heavy row hydration. */
 export function loadBranchAnalyticsRowCohorts(
   db: BranchAnalyticsRowCohortClient,
   organizationId: string,
   query: BranchListOperationQuery,
-  nowIso: string
+  nowIso: string,
+  onCanonicalCandidates?: OnCanonicalCandidates
 ): Promise<BranchAnalyticsRowCohorts> {
   const operationQuery = query.evaluationNow
     ? query
     : { ...query, evaluationNow: new Date(nowIso) };
+  const cohortWindow = branchAnalyticsCohortWindow(
+    operationQuery,
+    new Date(nowIso)
+  );
+  if (cohortWindow) {
+    return loadWindowedBranchAnalyticsRowCohorts(
+      db,
+      organizationId,
+      operationQuery,
+      cohortWindow,
+      onCanonicalCandidates
+    );
+  }
   if (operationQuery.pageMode === BranchListPageMode.Server) {
     return loadServerBranchAnalyticsRowCohorts(
       db,
       organizationId,
       operationQuery,
-      nowIso
+      nowIso,
+      onCanonicalCandidates
     );
   }
   return loadPersistedBranchAnalyticsRowCohorts(
     db,
     organizationId,
-    operationQuery
+    operationQuery,
+    onCanonicalCandidates
   );
 }
 
 async function loadPersistedBranchAnalyticsRowCohorts(
   db: BranchAnalyticsRowCohortClient,
   organizationId: string,
-  query: BranchListOperationQuery
+  query: BranchListOperationQuery,
+  onCanonicalCandidates: OnCanonicalCandidates | undefined
 ): Promise<BranchAnalyticsRowCohorts> {
-  if (!hasDateWindow(query)) {
-    const candidates = await loadBranchAnalyticsCohortCandidates(
-      db,
-      organizationId,
-      query,
-      "branches.analytics.initial"
-    );
-    const rows = await hydrateBranchAnalyticsRows(
-      db,
-      organizationId,
-      candidates,
-      "branches.analytics.initial"
-    );
-    return {
-      rows,
-      canonicalRows: rows,
-    };
-  }
   const candidates = await loadBranchAnalyticsCohortCandidates(
     db,
     organizationId,
-    stripDateWindow(query),
-    "branches.analytics.canonical"
+    query,
+    "branches.analytics.initial",
+    onCanonicalCandidates
   );
-  const windowedCandidates = filterCandidatesByDateWindow(candidates, query);
+  const rows = await hydrateBranchAnalyticsRows(
+    db,
+    organizationId,
+    candidates,
+    "branches.analytics.initial"
+  );
+  return {
+    rows,
+    canonicalRows: rows,
+  };
+}
+
+async function loadWindowedBranchAnalyticsRowCohorts(
+  db: BranchAnalyticsRowCohortClient,
+  organizationId: string,
+  query: BranchListOperationQuery,
+  cohortWindow: BranchAnalyticsCohortWindow,
+  onCanonicalCandidates: OnCanonicalCandidates | undefined
+): Promise<BranchAnalyticsRowCohorts> {
+  const evaluationNow = query.evaluationNow ?? new Date();
+  const candidates = await loadBranchAnalyticsCohortCandidates(
+    db,
+    organizationId,
+    { ...query, ...branchAnalyticsCohortSpan(cohortWindow) },
+    "branches.analytics.canonical",
+    onCanonicalCandidates,
+    (candidate) =>
+      isInBranchAnalyticsCohortWindow(
+        candidate.lastActivityAt,
+        cohortWindow,
+        evaluationNow
+      )
+  );
+  const windowedCandidates = candidates.filter((candidate) =>
+    isInBranchAnalyticsCohortWindow(
+      candidate.lastActivityAt,
+      { startDate: query.startDate, endDate: query.endDate, prior: null },
+      evaluationNow
+    )
+  );
   const canonicalRows = await hydrateBranchAnalyticsRows(
     db,
     organizationId,
@@ -96,113 +141,56 @@ async function loadPersistedBranchAnalyticsRowCohorts(
   return {
     rows: filterRowsByCandidateIds(canonicalRows, windowedCandidates),
     canonicalRows,
+    ...(candidates.length === 0
+      ? {
+          populationObserved: await hasNonDatePopulation(
+            db,
+            organizationId,
+            query
+          ),
+        }
+      : {}),
   };
+}
+
+function hasNonDatePopulation(
+  db: BranchAnalyticsRowCohortClient,
+  organizationId: string,
+  query: BranchListOperationQuery
+): Promise<boolean> {
+  const nonDateQuery = { ...query, startDate: undefined, endDate: undefined };
+  return query.pageMode === BranchListPageMode.Server &&
+    !canUseCandidateOrderForServerAnalytics(query)
+    ? readBranchAnalyticsCandidates(db, organizationId, nonDateQuery, 1).then(
+        (candidates) => candidates.length > 0
+      )
+    : hasBranchCandidate(db, organizationId, nonDateQuery);
 }
 
 async function loadServerBranchAnalyticsRowCohorts(
   db: BranchAnalyticsRowCohortClient,
   organizationId: string,
   query: BranchListOperationQuery,
-  nowIso: string
+  nowIso: string,
+  onCanonicalCandidates: OnCanonicalCandidates | undefined
 ): Promise<BranchAnalyticsRowCohorts> {
-  if (!hasDateWindow(query)) {
-    const candidates = await loadBranchAnalyticsCohortCandidates(
-      db,
-      organizationId,
-      query,
-      "branches.analytics.server.initial"
-    );
-    const rows = await getBranchServerAnalyticsRows(
-      db,
-      organizationId,
-      query,
-      nowIso,
-      { candidates }
-    );
-    return {
-      rows,
-      canonicalRows: rows,
-    };
-  }
-  if (!canUseCandidateOrderForServerAnalytics(query)) {
-    const canonicalQuery = stripDateWindow(query);
-    // ISS-9111: the windowed arm's candidate set is the date-stripped one under
-    // `candidateMatchesDateWindow`, which is the JS mirror of the SQL activity
-    // predicate, and its list rows are those rows under the same select. Both
-    // are read once here. The projection each arm runs on top is date-window
-    // sensitive (`sessionUsageDateWindow`), so that part still runs per arm.
-    const canonicalCandidates = await withAppSpan(
-      "branches.analytics.server.canonical.candidate_snapshots",
-      async () => {
-        const result = await getBranchCandidateSnapshots(
-          db,
-          organizationId,
-          canonicalQuery
-        );
-        setAppSpanAttributes({
-          "branches.analytics.server.canonical.candidate_branch_count":
-            result.length,
-        });
-        return result;
-      },
-      branchAnalyticsQuerySpanAttributes(query)
-    );
-    const canonicalListRows = await withAppSpan(
-      "branches.analytics.server.canonical.row_hydration",
-      () =>
-        getBranchRowsById(
-          db,
-          organizationId,
-          canonicalCandidates.map((candidate) => candidate.id),
-          canonicalCandidates
-        )
-    );
-    // Both projections share one transaction. Lifetime identity is unchanged
-    // by the date arm, while each arm still reads its own windowed usage.
-    let canonicalIdentityData: BranchListIdentityData | undefined;
-    const canonicalRows = await getBranchServerAnalyticsRows(
-      db,
-      organizationId,
-      canonicalQuery,
-      nowIso,
-      {
-        spanPrefix: "branches.analytics.server.canonical",
-        candidates: canonicalCandidates,
-        listRows: canonicalListRows,
-        onIdentityData: (data) => {
-          canonicalIdentityData = data;
-        },
-      }
-    );
-    const rows = await getBranchServerAnalyticsRows(
-      db,
-      organizationId,
-      query,
-      nowIso,
-      {
-        candidates: filterCandidatesByDateWindow(canonicalCandidates, query),
-        listRows: canonicalListRows,
-        preloadedIdentityData: canonicalIdentityData,
-      }
-    );
-    return { rows, canonicalRows };
-  }
   const candidates = await loadBranchAnalyticsCohortCandidates(
     db,
     organizationId,
-    stripDateWindow(query),
-    "branches.analytics.canonical"
+    query,
+    "branches.analytics.server.initial",
+    onCanonicalCandidates
   );
-  const windowedCandidates = filterCandidatesByDateWindow(candidates, query);
-  const canonicalRows = await hydrateBranchAnalyticsRows(
+  const rows = await getBranchServerAnalyticsRows(
     db,
     organizationId,
-    candidates,
-    "branches.analytics.canonical"
+    query,
+    nowIso,
+    { candidates }
   );
   return {
-    rows: filterRowsByCandidateIds(canonicalRows, windowedCandidates),
-    canonicalRows,
+    rows,
+    canonicalRows: rows,
   };
 }
 
@@ -210,13 +198,26 @@ function loadBranchAnalyticsCohortCandidates(
   db: BranchAnalyticsRowCohortClient,
   organizationId: string,
   query: BranchListOperationQuery,
-  spanPrefix: string
+  spanPrefix: string,
+  onCanonicalCandidates: OnCanonicalCandidates | undefined,
+  inCohort: (candidate: BranchCandidateSnapshot) => boolean = () => true
 ): Promise<BranchCandidateSnapshot[]> {
   return withAppSpan(`${spanPrefix}.candidate_snapshots`, async () => {
-    const result = await getBranchCandidateSnapshots(db, organizationId, query);
+    const read =
+      query.pageMode === BranchListPageMode.Server &&
+      !canUseCandidateOrderForServerAnalytics(query)
+        ? await readBranchAnalyticsCandidates(db, organizationId, query)
+        : await getBranchCandidateSnapshots(
+            db,
+            organizationId,
+            query,
+            BranchCandidateActivity.Stored
+          );
+    const result = read.filter(inCohort);
     setAppSpanAttributes({
       [`${spanPrefix}.candidate_branch_count`]: result.length,
     });
+    onCanonicalCandidates?.(result.map((candidate) => candidate.id));
     return result;
   });
 }
@@ -249,44 +250,25 @@ function filterRowsByCandidateIds(
   return rows.filter((row) => candidateIds.has(row.id));
 }
 
-function filterCandidatesByDateWindow(
-  candidates: readonly BranchCandidateSnapshot[],
-  query: BranchListOperationQuery
-): BranchCandidateSnapshot[] {
-  const evaluationNow = query.evaluationNow ?? new Date();
-  return candidates.filter((candidate) =>
-    candidateMatchesDateWindow(candidate, query, evaluationNow)
-  );
-}
-
-function candidateMatchesDateWindow(
-  candidate: BranchCandidateSnapshot,
+export function nonDateCandidatePopulationSql(
+  organizationId: string,
   query: BranchListOperationQuery,
   evaluationNow: Date
-): boolean {
-  const occurredAt = candidate.activityAtom?.occurredAt ?? null;
-  if (!occurredAt || occurredAt > evaluationNow) {
-    return true;
-  }
-  if (query.startDate && occurredAt < query.startDate) {
-    return false;
-  }
-  if (query.endDate && occurredAt > query.endDate) {
-    return false;
-  }
-  return true;
-}
-
-function hasDateWindow(query: BranchListOperationQuery): boolean {
-  return Boolean(query.startDate || query.endDate);
-}
-
-function stripDateWindow(
-  query: BranchListOperationQuery
-): BranchListOperationQuery {
-  return {
+): Prisma.Sql {
+  const nonDateQuery = {
     ...query,
     startDate: undefined,
     endDate: undefined,
+    evaluationNow,
   };
+  return query.pageMode === BranchListPageMode.Server &&
+    !canUseCandidateOrderForServerAnalytics(query)
+    ? branchAnalyticsCandidatesSql(organizationId, nonDateQuery)
+    : branchCandidateIdsSql(organizationId, nonDateQuery, evaluationNow);
 }
+
+/**
+ * ISS-13945: called with the ids of the candidates the canonical rows hydrate
+ * from, before hydration runs, so reads keyed on the cohort can start on them.
+ */
+type OnCanonicalCandidates = (candidateIds: readonly string[]) => void;

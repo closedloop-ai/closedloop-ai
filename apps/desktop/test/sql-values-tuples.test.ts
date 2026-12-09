@@ -1,11 +1,3 @@
-/**
- * @file sql-values-tuples.test.ts
- * @description Unit coverage for the SQL VALUES-tuple / param-cap chunk helpers
- * (`src/main/database/sql-values-tuples.ts`), extracted from `write-core.ts`
- * (ISS-4572). Pure functions — no DB — so pin the tuple text, the flat param
- * ordering, and the param-cap chunking arithmetic that keeps each multi-row
- * INSERT under the SQLite/libSQL bound-variable limit.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { EVENT_INSERT_PARAM_CAP } from "../src/main/database/db-constants.js";
@@ -57,7 +49,6 @@ test("chunkRowsByParamCap: rejects rows that disagree with columnCount", () => {
 test("chunkRowsByParamCap: caps rows per chunk so total params stay under the variable limit", () => {
   const columnCount = 10;
   const rowsPerChunk = Math.floor(EVENT_INSERT_PARAM_CAP / columnCount);
-  // One more row than fits in a single chunk forces exactly two chunks.
   const rows = Array.from({ length: rowsPerChunk + 1 }, () =>
     Array.from({ length: columnCount }, () => 0)
   );
@@ -78,7 +69,6 @@ test("chunkRowsByParamCap: caps rows per chunk so total params stay under the va
 });
 
 test("chunkRowsByParamCap: at least one row per chunk even when a single row exceeds the cap", () => {
-  // A row wider than the cap can't be split, so the floor is 1 row/chunk.
   const oversizedRow = Array.from(
     { length: EVENT_INSERT_PARAM_CAP + 1 },
     (_, index) => index

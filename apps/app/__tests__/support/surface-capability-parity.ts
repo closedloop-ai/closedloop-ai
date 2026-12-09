@@ -10,70 +10,14 @@ import { localNamesFor } from "./renders-imported-component";
 import { resolveModuleFile } from "./resolve-workspace-module";
 import { gatedClaimProblem } from "./surface-capability-gate";
 
-/**
- * ISS-8636 — the two independent reads a host↔component capability parity check
- * needs, plus the differ over them.
- *
- * `SessionsListSurfaceV2` derives every affordance from a prop's mere PRESENCE
- * (`favoritesEnabled: Boolean(favorites)`), so a host that omits one renders no
- * affordance at all, indistinguishable from a surface that never had one. Three
- * capabilities left the live Sessions page that way at once with nothing red.
- *
- * The check is only worth anything because its three inputs are three DIFFERENT
- * sources: the declared optional props come from the component's own source, the
- * supplied set from the host's JSX, and the classification from a hand-written
- * ledger. A check that read the component's exported prop type and compared it
- * to itself could not fail — the duplication would be the test.
- *
- * Read from the AST rather than text-scanned: `no-raw-text-source-scan` bans
- * scanning implementation source and points at `ts.createSourceFile`. It matters
- * beyond compliance on these two files, whose docstrings name props in prose.
- */
-
-/** A capability the host wires. Its absence from the host's JSX is a defect. */
 export const SUPPLIED = "supplied" as const;
 
-/**
- * A capability this host genuinely does not offer, with the reason. Expressible
- * WITHOUT disabling the check — a host that cannot honestly wire something says
- * so once, here, rather than the omission reading as an oversight forever.
- *
- * ISS-9218 narrowed it: only a `host-capability` prop may be answered this way,
- * and the reason must state the inability rather than point at another entry.
- */
 export type NotSupported = { readonly notSupported: string };
 
-/**
- * ISS-9218 — the checked alternative to a reason a human has to grade. The prop
- * IS passable here, but the affordance it configures does not render because
- * `inertWithout` is withheld, or is superseded because `inertUnder` is supplied.
- *
- * Both name another entry in the SAME ledger, so the claim is verified rather
- * than believed: the moment a host starts wiring the companion, the inert claim
- * stops being true and this check reddens.
- */
 export type InertCapability =
   | { readonly inertWithout: string }
   | { readonly inertUnder: string };
 
-/**
- * ISS-9223 — the capability this consumer passes on SOME of its mounts and not
- * others, because its own gate decides. `branches-grid-v2.tsx` returns
- * `<GridTableV2 {...gridProps} pinLeadColumn />` or `<GridTableV2
- * {...gridProps} />` off one flag read, and the differ intersects mounts, so
- * the prop reads as withheld — correctly, since a reader with the gate closed
- * does not get it.
- *
- * Neither existing hatch says that honestly: `notSupported` would claim an
- * inability that does not exist (nothing stops this surface pinning), and an
- * inert claim needs a companion in the same ledger, which a gate is not.
- *
- * CHECKED, not believed, exactly like the inert claims: the JSX must actually
- * show the split — at least one mount passing it and at least one withholding
- * it — and the named gate must be read by the CONDITION that chooses between
- * those two mounts, not merely mentioned somewhere in the module. Retire the
- * gate in either direction and this reddens on its own.
- */
 export type GatedCapability = { readonly gatedOn: string };
 
 export type CapabilityClassification =
@@ -83,37 +27,14 @@ export type CapabilityClassification =
   | GatedCapability;
 
 export type HostCapabilityLedger = {
-  /** Repo-relative path of the host, named verbatim in every failure. */
   readonly hostPath: string;
-  /** Repo-relative path of the component the host mounts. */
   readonly componentPath: string;
-  /** The mounted component's exported name. */
   readonly componentName: string;
-  /** The module specifier the host imports that component from. */
   readonly componentModule: string;
-  /**
-   * ISS-9218 — the component's own capability-kind declaration, imported from
-   * beside its prop type. It is NOT written per host: what a prop IS cannot
-   * differ between two hosts of the same component, and a per-host copy would
-   * be the escape hatch again with an extra step.
-   */
   readonly kinds: Readonly<Record<string, SurfaceCapabilityKind>>;
   readonly capabilities: Readonly<Record<string, CapabilityClassification>>;
 };
 
-/**
- * Names of the OPTIONAL props `componentName` declares, read off its parameter
- * type literal. Required props are excluded: a host cannot silently drop one,
- * because `tsc` already fails.
- *
- * The literal is reached through a NAMED alias when the component takes one,
- * in its own module or in a sibling it imports the alias from — `componentFile`
- * is what makes the second resolvable. A surface big enough to need this guard
- * is a surface whose props get split out for the 1,000-line ceiling
- * (`SessionsListSurfaceV2Props` did, mid-review), and a reader that only
- * understood an inline literal would fail closed on the refactor rather than on
- * a dropped capability.
- */
 export function declaredOptionalProps(
   code: string,
   componentName: string,
@@ -148,12 +69,6 @@ export function declaredOptionalProps(
   return names;
 }
 
-/**
- * Every disagreement between what the component declares, what the host passes,
- * and what the ledger claims — one sentence each, naming the capability AND the
- * host, because a failure that says only "host incomplete" costs the next person
- * the whole investigation.
- */
 export function capabilityDrift({
   declaredOptional,
   hostCode,
@@ -161,11 +76,6 @@ export function capabilityDrift({
   supplied,
 }: {
   declaredOptional: ReadonlySet<string>;
-  /**
-   * The host's own source, needed only by a `gatedOn` claim — that hatch is the
-   * one whose evidence is not in the intersected `supplied` set. Absent, a
-   * `gatedOn` entry is REFUSED rather than believed.
-   */
   hostCode?: string;
   ledger: HostCapabilityLedger;
   supplied: ReadonlySet<string>;
@@ -199,16 +109,6 @@ export function capabilityDrift({
   return problems;
 }
 
-/**
- * Repo-relative paths of every PRODUCTION module that mounts `exportName` from a
- * module path ending in `moduleSuffix`.
- *
- * Without this the audited host set would be a hand-written array, and a NEW
- * host would be unguarded from birth — the same outage one level up, since
- * nothing would notice a mount that no ledger names. Stories, tests, the demo
- * preview and the prototypes sandbox are excluded: they are fixtures, and a
- * fixture deliberately mounts a partial surface.
- */
 export function productionMountsOf({
   exportName,
   moduleSuffix,
@@ -222,9 +122,6 @@ export function productionMountsOf({
 }): string[] {
   const mounts: string[] = [];
   for (const candidate of productionSources(repoRoot, searchRoots)) {
-    // A cheap text prefilter so this does not parse every file for every
-    // ledger. The AST below is what decides; this only skips files that cannot
-    // match.
     if (!candidate.code.includes(moduleSuffix)) {
       continue;
     }
@@ -235,10 +132,6 @@ export function productionMountsOf({
   return mounts.sort();
 }
 
-/**
- * Every production `.tsx` under `searchRoots`, read once. The walk costs seconds
- * across `apps` and `packages`, and each ledger would otherwise repeat it.
- */
 function productionSources(
   repoRoot: string,
   searchRoots: readonly string[]
@@ -304,6 +197,7 @@ function mountsComponent(
 function isFixturePath(relative: string): boolean {
   return (
     relative.includes("__tests__") ||
+    relative.includes("/test-fixtures/") ||
     relative.includes(".stories.") ||
     relative.includes("-demo.") ||
     relative.startsWith("apps/storybook/stories/") ||
@@ -327,16 +221,6 @@ function* walkTsx(dir: string): Generator<string> {
   }
 }
 
-/**
- * The prop type literal `typeNode` denotes, with the source file it was parsed
- * from so its member names read against the right text.
- *
- * Refuses rather than guesses at every step it cannot follow — an alias to an
- * intersection, a re-export chain, a package specifier. An under-read prop set
- * is the failure mode this whole check exists to stop, so a reader that quietly
- * returned the props it happened to understand would be the silence one level
- * up.
- */
 function resolvePropTypeLiteral({
   componentFile,
   componentName,
@@ -372,7 +256,6 @@ function resolvePropTypeLiteral({
   return imported;
 }
 
-/** The type literal a `type X = { … }` alias declares in `source`, if any. */
 function aliasLiteralIn(
   source: ts.SourceFile,
   aliasName: string
@@ -389,12 +272,6 @@ function aliasLiteralIn(
   return undefined;
 }
 
-/**
- * The same alias, followed one hop into the module the component imports it
- * from — the shape a props split leaves behind, whether the split landed in a
- * relative sibling or, for a `packages/*` component, in a `@repo/<pkg>` subpath
- * of its own package.
- */
 function importedAliasLiteral({
   aliasName,
   componentFile,
@@ -428,7 +305,6 @@ function importedAliasLiteral({
   return { literal, source: declaring };
 }
 
-/** The module and exported name a local type binding came from, if imported. */
 function importOriginOf(
   source: ts.SourceFile,
   localName: string
@@ -487,20 +363,6 @@ const SKIPPED_DIRS = new Set([
 
 const sourceCache = new Map<string, { code: string; relative: string }[]>();
 
-/**
- * The mounts of `componentName` that NO ledger classifies — the discovery
- * check's whole decision, lifted out of the spec so it can be executed against
- * synthetic ledgers rather than only against whatever the repo happens to
- * contain today (whitlockk + codex review).
- *
- * The audited unit is a (component, host) PAIR, not a host. Matching a mount
- * against every ledger's `hostPath` regardless of component lets one
- * component's ledger vouch for another's mount: `sessions-v2-page.tsx` is
- * ledgered for `SessionsListV2Host`, so an unclassified direct
- * `SessionsListSurfaceV2` mount added to that same file would read as covered
- * and the guard would stay green while capabilities dropped — the fail-open
- * this check exists to close, one level up.
- */
 export function unledgeredMounts({
   componentName,
   ledgers,
@@ -518,11 +380,6 @@ export function unledgeredMounts({
   return mounts.filter((mount) => !ledgered.has(mount));
 }
 
-/**
- * What a host may do about a capability it is not passing, by kind — the half
- * of every failure message that tells the reader which escape hatches this prop
- * actually has.
- */
 function remedyFor(
   kind: SurfaceCapabilityKind | undefined,
   verb: "record" | "reclassify"
@@ -533,7 +390,6 @@ function remedyFor(
   return `Pass it, or ${verb} it as notSupported with the reason.`;
 }
 
-/** Everything wrong with ONE classified capability, in this host's ledger. */
 function classificationProblems({
   hostCode,
   ledger,
@@ -602,10 +458,6 @@ function describeClassification(
   return `inert under "${classification.inertUnder}"`;
 }
 
-/**
- * ISS-9218 — the two things `notSupported` must survive: it has to be ADMISSIBLE
- * for this prop's kind, and its reason has to state an inability.
- */
 function notSupportedProblems({
   ledger,
   prop,
@@ -629,11 +481,6 @@ function notSupportedProblems({
   return problems;
 }
 
-/**
- * ISS-9218 — why the reason is not a reason. `"See onPageSizeChange."` passed
- * for months: free text nothing read, pointing at another entry instead of
- * naming what this host lacks.
- */
 function reasonShapeProblem(reason: string): string | undefined {
   const trimmed = reason.trim();
   if (!trimmed) {
@@ -677,12 +524,6 @@ function gatedProblems({
   return problem ? [`${ledger.hostPath}: capability "${prop}" ${problem}`] : [];
 }
 
-/**
- * ISS-9218 — the inert claim, checked against the ledger it was made in rather
- * than believed. `inertWithout` needs its companion WITHHELD here; `inertUnder`
- * needs it SUPPLIED. Either way the claim expires on its own the moment the host
- * changes, which is what a free-text reason never did.
- */
 function inertProblems({
   companion,
   ledger,
@@ -720,20 +561,11 @@ function inertProblems({
   ];
 }
 
-/**
- * A reason that is only a pointer — "See onPageSizeChange.", "Same as above" —
- * with no sentence of its own before the terminator.
- */
 const BARE_CROSS_REFERENCE =
   /^(?:see(?:\s+also)?|same\s+as|as\s+(?:above|per)|ditto)\b[^.!?]*[.!?]?$/i;
 
-/**
- * Short enough that nothing below it can name both the host's lack and its
- * consequence. Calibrated on the shortest reason both ledgers actually carry.
- */
 const MIN_NOT_SUPPORTED_REASON_LENGTH = 40;
 
-/** The other entry an inert claim leans on, or nothing for a non-inert one. */
 function inertCompanion(
   classification: CapabilityClassification
 ): string | undefined {
@@ -749,14 +581,6 @@ function inertCompanion(
   return undefined;
 }
 
-/**
- * ISS-9218 (review cid 3937680744) — an inert claim is only a CHECK because it
- * points at another entry the guard reads. A ring of them points at nothing
- * outside itself: `a` inert without `b` and `b` inert without `a` both pass,
- * because each one's companion is duly withheld — the free-text escape hatch
- * again, spelled with two keys and a green suite. Self-reference is the one-node
- * case and keeps its own, more specific message in `inertProblems`.
- */
 function inertCycleProblems(ledger: HostCapabilityLedger): string[] {
   const { capabilities, hostPath } = ledger;
   const companionOf = new Map<string, string>();
@@ -786,10 +610,6 @@ function inertCycleProblems(ledger: HostCapabilityLedger): string[] {
   return problems;
 }
 
-/**
- * The cycle `start` reaches, rotated to its lexicographically smallest member so
- * every entry on a ring reports the same chain and it is emitted once.
- */
 function cycleFrom(
   start: string,
   companionOf: ReadonlyMap<string, string>

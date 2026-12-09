@@ -51,23 +51,10 @@ export const validDesktopAgentSessionsPayload = {
   ],
 };
 
-/**
- * Goal stage 2: an `upsertBatch` double that honours the real service contract
- * — it reports which `externalSessionId`s it PERSISTED, which is what the ack
- * echo is derived from. Defaults to persisting nothing, so a test that cares
- * about the echo must say so explicitly (`persisting([...])`) and cannot pass
- * by accident on a mock that mirrors its input back.
- */
 export function upsertBatchMock(persistedSessionIds: string[] = []): Mock {
   return vi.fn().mockResolvedValue({ persistedSessionIds });
 }
 
-/**
- * ISS-5090: the ingest ack carries an optional, value-free field/path `detail`
- * so the desktop can log WHY a payload was rejected. Built here so the expected
- * shape — including its ABSENCE for a detail-less rejection — is stated once
- * instead of re-spelled at every assertion, in either suite that asserts it.
- */
 export function validationFailedAck(detail?: string) {
   return {
     accepted: false,

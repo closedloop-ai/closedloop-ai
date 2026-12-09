@@ -1,15 +1,3 @@
-/**
- * @file onboarding-parse-progress.test.ts
- * @description ISS-8346 — reading the boot import as the onboarding analysis
- * estimate needs it.
- *
- * Two questions, and the failure modes are opposite. The ACTIVITY decides
- * whether the estimate keeps counting down for a lane that has stopped. The
- * REMAINDER decides whether it says "done"; the case worth the most care is a
- * remainder nobody measured, because the tempting answer there — zero — reads as
- * a finished corpus and the estimate's high-water mark then holds it for the
- * life of the process.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import type { IngestProgressReport } from "../src/main/collectors/engine/collector-manager-ingest-progress.js";
@@ -56,9 +44,6 @@ describe("onboarding parse-progress reading (ISS-8346)", () => {
   });
 
   test("a measured remainder survives every lifecycle flag", () => {
-    // The remainder is a fact about the sources; the activity is a fact about
-    // the lane. Dropping the first because of the second would withdraw a real
-    // number on the exact reports that most need one.
     for (const overrides of [
       { importParked: true },
       { timedOut: true },
@@ -103,10 +88,6 @@ describe("onboarding parse-progress reading (ISS-8346)", () => {
   });
 
   test("a degraded terminal outranks a pause", () => {
-    // Both can hold at once and neither is the negation of the other. A lane
-    // that spent its re-drive budget is not one a user can resume, so reporting
-    // it as merely paused invites the estimate to wait for movement that is not
-    // coming.
     const reading = readOnboardingParseProgress({
       remainingPendingBytes: 3 * MIB,
       report: reportWith({ importParked: true, retriesExhausted: true }),
@@ -138,9 +119,6 @@ describe("onboarding parse-progress reading (ISS-8346)", () => {
   });
 
   test("nothing measured after a COMPLETED boot import means nothing to parse", () => {
-    // The already-imported machine: no source is pending, so no pass is opened
-    // and nothing is ever measured. Only the completed boot import distinguishes
-    // that from the collectors not having started.
     const reading = readOnboardingParseProgress({
       remainingPendingBytes: null,
       report: reportWith({ complete: true }),
@@ -167,9 +145,6 @@ describe("onboarding parse-progress reading (ISS-8346)", () => {
   });
 
   test("no runtime at all states no number and accuses nothing", () => {
-    // Before the dashboard runtime is composed there is nobody to ask. The
-    // estimate withdraws on the missing remainder, so the activity decides
-    // nothing here — and calling a lane that has not started `failed` would.
     assert.equal(PARSE_PROGRESS_UNMEASURED.remainingBytes, null);
     assert.equal(
       PARSE_PROGRESS_UNMEASURED.activity,

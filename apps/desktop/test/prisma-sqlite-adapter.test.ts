@@ -1,15 +1,3 @@
-/**
- * @file prisma-sqlite-adapter.test.ts
- * @description Exercises the generated Prisma client over the libSQL adapter
- * (@prisma/adapter-libsql) against the real desktop schema. Covers the sharp
- * edges from FEA-1736 area 4: interactive transactions, serialization with
- * concurrent queries, JSON round-trips, BigInt/REAL type mapping, and
- * dbgenerated defaults — now on the SQLite substrate.
- *
- * The Prisma client used here is generated from prisma/schema.prisma into
- * src/main/database/generated (gitignored) — `pnpm test` runs
- * `prisma generate` via the pretest hook.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -32,9 +20,6 @@ async function createClient(): Promise<{
   close: () => Promise<void>;
 }> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "prisma-adapter-"));
-  // Open the libSQL DB and run the same migration path used at boot so the
-  // generated Prisma client sees the current schema. The raw `db` handle drives
-  // migrations; the Prisma adapter opens its own connection from `config`.
   const { db, config } = await openMigrationDatabase(
     path.join(dir, "agent-dashboard.sqlite")
   );
@@ -105,7 +90,6 @@ test("relation queries traverse the agents foreign key", async () => {
     });
     assert.equal(withAgents?.agents.length, 2);
 
-    // ON DELETE CASCADE comes from the schema, not client-side emulation.
     await prisma.session.delete({ where: { id: "ses-rel" } });
     const orphans = await prisma.agent.count();
     assert.equal(orphans, 0);
@@ -139,20 +123,11 @@ test("interactive transaction commits atomically and rolls back on throw", async
   }
 });
 
-// SQLite is a single-connection database. The FEA-1736 sharp edge: a query
-// issued while an interactive transaction is open must queue, not deadlock the
-// process. This is the property the write-queue rule protects; here we
-// prove the substrate behaves. The explicit timeout makes a deadlock regression
-// fail deterministically rather than hang until the CI job timeout.
 test("concurrent query during an open interactive transaction does not deadlock", {
   timeout: 30_000,
 }, async () => {
   const { prisma, close } = await createClient();
   try {
-    // Fire-and-observe: a non-transactional query racing the open transaction.
-    // Intentionally not awaited inside the transaction — with a single
-    // connection it can only complete after commit, when it must see the one
-    // committed row.
     let concurrent: Promise<number> = Promise.resolve(-1);
     await prisma.$transaction(async (tx) => {
       await tx.session.create({ data: { id: "ses-conc" } });
@@ -169,9 +144,6 @@ test("concurrent query during an open interactive transaction does not deadlock"
       10_000,
       "queued query did not complete after commit — adapter deadlock"
     );
-    // Strict: proves the queued read observed the committed transaction (post-
-    // commit ordering), not merely that it resolved. A read that slipped in
-    // before commit would see 0 and fail here.
     assert.equal(
       concurrentCount,
       1,
@@ -213,8 +185,6 @@ test("BigInt and REAL columns round-trip with correct types", async () => {
   const { prisma, close } = await createClient();
   try {
     const mtime = 1781200000123n;
-    // FEA-1899: pr_backfill_seen folded away; artifact_link_backfill_seen keeps
-    // the BigInt file_mtime_ms column this round-trip exercises.
     await prisma.session.create({ data: { id: "ses-big" } });
     await prisma.artifactLinkBackfillSeen.create({
       data: { sessionId: "ses-big", fileMtimeMs: mtime, extractorVersion: 1 },
@@ -253,8 +223,6 @@ test("$queryRaw escape hatch works for analytical SQL", async () => {
   const { prisma, close } = await createClient();
   try {
     await prisma.session.create({ data: { id: "ses-raw", status: "running" } });
-    // libSQL returns COUNT(*) as a JS number (SQLite returned a Postgres
-    // bigint); the raw-read escape hatch surfaces that engine-native type.
     const rows = await prisma.$queryRaw<
       { status: string; n: number }[]
     >`SELECT status, count(*) AS n FROM sessions GROUP BY status`;
@@ -266,15 +234,9 @@ test("$queryRaw escape hatch works for analytical SQL", async () => {
   }
 });
 
-// The plan-store write path runs its verbatim hand-tuned SQL through the
-// `*Unsafe` raw variants with $N positional params (not tagged-template
-// `$queryRaw`). Characterize both directly against the adapter so a future
-// adapter swap (FEA-1736 in-house SqlDriverAdapter) is validated for the exact
-// methods that path depends on, independent of plan-store.
 test("$queryRawUnsafe / $executeRawUnsafe work with positional params", async () => {
   const { prisma, close } = await createClient();
   try {
-    // $executeRawUnsafe mutates and returns the affected-row count.
     const inserted = await prisma.$executeRawUnsafe(
       "INSERT INTO sessions (id, status) VALUES ($1, $2)",
       "ses-unsafe",
@@ -282,7 +244,6 @@ test("$queryRawUnsafe / $executeRawUnsafe work with positional params", async ()
     );
     assert.equal(inserted, 1);
 
-    // $queryRawUnsafe reads back via a positional param.
     const rows = await prisma.$queryRawUnsafe<{ id: string; status: string }[]>(
       "SELECT id, status FROM sessions WHERE id = $1",
       "ses-unsafe"
@@ -291,8 +252,6 @@ test("$queryRawUnsafe / $executeRawUnsafe work with positional params", async ()
     assert.equal(rows[0].id, "ses-unsafe");
     assert.equal(rows[0].status, "running");
 
-    // Zero affected rows when nothing matches — this is the signal plan-store's
-    // confirm/reject ("did a row match?") and dedup paths rely on.
     const noMatch = await prisma.$executeRawUnsafe(
       "UPDATE sessions SET status = $1 WHERE id = $2",
       "done",

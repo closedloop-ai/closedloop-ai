@@ -8,9 +8,6 @@ import {
 const CREATED_MS = 1_788_460_403_425;
 const UPDATED_MS = 1_788_470_403_425;
 const EXPIRES_MS = 1_789_065_203_425;
-// Pinned literals rather than `new Date(ms).toISOString()`: re-deriving the
-// expectation with the implementation's own formula would survive a unit
-// confusion, which is the mistake worth catching here.
 const CREATED_ISO = "2026-09-03T18:33:23.425Z";
 const UPDATED_ISO = "2026-09-03T21:20:03.425Z";
 const EXPIRES_ISO = "2026-09-10T18:33:23.425Z";
@@ -55,8 +52,6 @@ describe("clerkEpochToIso", () => {
   });
 
   it("answers an omitted provider field with null rather than 1970", () => {
-    // The realistic trigger, and the one a plain `new Date(value)` gets wrong:
-    // `null` coerces to epoch zero, which reads as a real measured instant.
     expect(clerkEpochToIso(undefined as unknown as number)).toBeNull();
     expect(clerkEpochToIso(null as unknown as number)).toBeNull();
   });

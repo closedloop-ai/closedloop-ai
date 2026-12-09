@@ -6,8 +6,6 @@ import { TRANSCRIPT_UPLOAD_PART_BYTES } from "@repo/api/src/types/desktop-transc
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Legacy single-arg hashtext() advisory lock (32-bit key), still emitted
-// alongside the new 64-bit hashtextextended() lock during the deploy window.
 const LEGACY_HASHTEXT_LOCK_RE = /pg_advisory_xact_lock\(hashtext\([^,)]*\)\)/;
 
 const mocks = vi.hoisted(() => {
@@ -24,14 +22,12 @@ const mocks = vi.hoisted(() => {
     vi.fn((fn: (client: typeof db) => unknown) => fn(db)),
     { tx: vi.fn((fn: (client: typeof db) => unknown) => fn(db)) }
   );
-  // Minimal Prisma.sql stand-in: joins the static fragments so tests can assert
-  // the emitted advisory-lock SQL (the service builds it via Prisma.sql`...`).
   const Prisma = {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       text: strings.join(""),
     }),
   };
-  return { db, withDb, Prisma, findOwnedById: vi.fn() };
+  return { db, withDb, Prisma, findOwnedDeviceById: vi.fn() };
 });
 
 vi.mock("@repo/database", () => ({
@@ -52,12 +48,9 @@ vi.mock("@repo/observability/log", () => ({
   log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("@/app/compute-targets/service", () => ({
-  computeTargetsService: { findOwnedById: mocks.findOwnedById },
+  computeTargetsService: { findOwnedDeviceById: mocks.findOwnedDeviceById },
 }));
 
-// Shared with skip-service.test.ts (the markPermanentlySkipped suite lives
-// there so neither file exceeds the file-size ceiling); only pure builders are
-// shared — the vi.hoisted/vi.mock header above stays per-module by necessity.
 import {
   auth,
   baseDeps,
@@ -73,7 +66,7 @@ import { TranscriptRateLimiter } from "./transcript-rate-limit";
 import { TranscriptSyncErrorReason } from "./transcript-sync-error-reason";
 
 const NEW_SHA = "b".repeat(64);
-const BIG_OFFSET = 6 * 1024 * 1024; // >= S3 5 MiB min, so append is legal
+const BIG_OFFSET = 6 * 1024 * 1024;
 
 function planRequest(
   overrides: Partial<TranscriptSyncPlanRequest> = {}
@@ -110,7 +103,7 @@ function completeRequest(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.findOwnedById.mockResolvedValue({ id: CT });
+  mocks.findOwnedDeviceById.mockResolvedValue({ id: CT });
   mocks.db.sessionTranscript.findUnique.mockResolvedValue(null);
   mocks.db.sessionDetail.findUnique.mockResolvedValue(null);
   mocks.db.sessionTranscript.upsert.mockResolvedValue({});
@@ -120,7 +113,7 @@ beforeEach(() => {
 
 describe("transcriptSyncService.planSync", () => {
   it("rejects a non-owned compute target", async () => {
-    mocks.findOwnedById.mockResolvedValue(null);
+    mocks.findOwnedDeviceById.mockResolvedValue(null);
     const result = await transcriptSyncService.planSync({
       ...auth,
       request: planRequest(),
@@ -179,8 +172,6 @@ describe("transcriptSyncService.planSync", () => {
       expect(result.value.mode).toBe("fullPut");
     }
     expect(s3.presignPutObject).toHaveBeenCalledTimes(1);
-    // The concrete checksum must be threaded to the presigner so S3 signs the
-    // desktop's `x-amz-checksum-crc64nvme` header (otherwise a 403 at PUT time).
     expect(s3.presignPutObject).toHaveBeenCalledWith(
       expect.objectContaining({ checksumCrc64Nvme: "crc-1" })
     );
@@ -191,17 +182,11 @@ describe("transcriptSyncService.planSync", () => {
           uploadStatus: "uploading",
           pendingUploadId: null,
         }),
-        // ISS-6318: `upsertPlanRow` returns its promise to callers that bare-
-        // `await` it, so the row is discarded and an absent `select` would
-        // RETURNING all ~24 of this row's scalars — a per-cell cost paid for a
-        // value nobody reads. Written literally so removing the production
-        // `select` reddens here.
         select: { id: true },
       })
     );
   });
 
-  // ISS-8735: a degraded resend must not null a previously stored good mtime.
   it("sourceMtime: degraded -> create null, update key omitted; valid -> Date on both", async () => {
     const s3 = s3Port();
     await transcriptSyncService.planSync({
@@ -316,7 +301,7 @@ describe("transcriptSyncService.planSync", () => {
     const s3 = s3Port();
     const result = await transcriptSyncService.planSync({
       ...auth,
-      request: planRequest({ planEndOffset: 1000 }), // no prefixSha256 -> full upload
+      request: planRequest({ planEndOffset: 1000 }),
       deps: baseDeps(s3),
     });
     expect(s3.abortMultipartUpload).toHaveBeenCalledWith(
@@ -339,7 +324,6 @@ describe("transcriptSyncService.planSync", () => {
       })
     );
     const s3 = s3Port({
-      // Intended delta part 2 is 100 bytes; the uploaded part reports 999 -> diverged.
       listParts: vi
         .fn()
         .mockResolvedValue([{ partNumber: 2, etag: "p2", size: 999 }]),
@@ -360,8 +344,6 @@ describe("transcriptSyncService.planSync", () => {
   });
 
   it("recovers to a fresh plan when the in-flight upload is gone (S3 throws)", async () => {
-    // The MPU was reclaimed by the 7-day lifecycle rule: listParts/abort throw.
-    // This must NOT unwind the transaction and strand pendingUploadId forever.
     mocks.db.sessionTranscript.findUnique.mockResolvedValue(
       transcriptRow({
         pendingUploadId: "up-dead",
@@ -377,14 +359,13 @@ describe("transcriptSyncService.planSync", () => {
     });
     const result = await transcriptSyncService.planSync({
       ...auth,
-      request: planRequest({ planEndOffset: 1000 }), // no prefixSha256 -> fresh
+      request: planRequest({ planEndOffset: 1000 }),
       deps: baseDeps(s3),
     });
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.mode).toBe("fullPut");
     }
-    // The fresh plan cleared the dead uploadId (pendingUploadId: null).
     expect(mocks.db.sessionTranscript.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         update: expect.objectContaining({ pendingUploadId: null }),
@@ -393,10 +374,6 @@ describe("transcriptSyncService.planSync", () => {
   });
 
   it("FEA-3489: re-opening a previously-skipped row clears permanentFailureReason", async () => {
-    // The desktop force-archive override drives a `plan` on a row that the
-    // automatic lane earlier marked `skipped` with `too_large`. Moving it back
-    // into `uploading` MUST clear that terminal reason, or a later `complete`
-    // would leave the descriptor `available` WITH a stale `permanentFailureReason`.
     mocks.db.sessionTranscript.findUnique.mockResolvedValue(
       transcriptRow({
         uploadStatus: "skipped",
@@ -422,7 +399,7 @@ describe("transcriptSyncService.planSync", () => {
 
 describe("transcriptSyncService.complete", () => {
   it("rejects a non-owned compute target", async () => {
-    mocks.findOwnedById.mockResolvedValue(null);
+    mocks.findOwnedDeviceById.mockResolvedValue(null);
     const result = await transcriptSyncService.complete({
       ...auth,
       request: completeRequest(),
@@ -461,12 +438,6 @@ describe("transcriptSyncService.complete", () => {
     });
   });
 
-  // ISS-7097: the transaction wrapper's catch-all used to degrade EVERY throw —
-  // a `PLAN_TX_TIMEOUT_MS` expiry, an unreachable database — to `StaleUpload`,
-  // i.e. a 409 telling the desktop its own state was stale. The desktop answers
-  // a 409 by burning one of five per-row retry attempts, so a cloud-side outage
-  // marched healthy transcripts toward a `retries_exhausted` skip the cloud then
-  // believed. Nothing about the caller is stale here, and the reason must say so.
   it("reports an upstream failure as unavailable, not as a stale upload", async () => {
     mocks.db.sessionTranscript.findUnique.mockResolvedValue(
       transcriptRow({ pendingUploadId: "u" })
@@ -485,12 +456,6 @@ describe("transcriptSyncService.complete", () => {
     });
   });
 
-  // ISS-8689 / PRD-699 Appendix A: an unset TRANSCRIPTS_BUCKET is environmental
-  // (only an admin fixes it), so it must be told apart from a transient outage
-  // even though both throw from inside this same transaction wrapper. The
-  // discriminant is read via `isStorageNotConfiguredError`, not the message —
-  // the duck-typed error below only carries the discriminant field, matching
-  // what `TranscriptStorageNotConfiguredError` actually attaches.
   it("reports a storage-not-configured failure as upstream-not-configured, not as a stale upload", async () => {
     mocks.db.sessionTranscript.findUnique.mockResolvedValue(
       transcriptRow({ pendingUploadId: "u" })
@@ -593,7 +558,6 @@ describe("transcriptSyncService.complete", () => {
           rawByteSize: 1000n,
           syncedByteOffset: 1000n,
           sessionDetailId: "art-1",
-          // FEA-3489: an `available` upload must never retain a terminal reason.
           permanentFailureReason: null,
         }),
       })
@@ -623,18 +587,11 @@ describe("transcriptSyncService.complete", () => {
     expect(mocks.db.sessionTranscript.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ uploadStatus: "failed" }),
-        // ISS-6318: `markFailed` is declared `Promise<unknown>` and every
-        // caller bare-`await`s it, so this row is discarded too.
         select: { id: true },
       })
     );
   });
 
-  // ISS-7097: this catch RETURNS rather than throws, so it never reaches
-  // `runTranscriptTx`'s reclassifying tail and has to make the same call itself.
-  // S3 being down says nothing about this row being stale, and answering 409
-  // spends one of the desktop's five per-row attempts on a cloud outage — the
-  // exact bug this ticket exists to fix, one call path over.
   it("reports an S3 outage during completion as unavailable, not as a stale upload", async () => {
     mocks.db.sessionTranscript.findUnique.mockResolvedValue(
       transcriptRow({ storedEtag: "prev-etag", pendingUploadId: "u" })
@@ -655,17 +612,9 @@ describe("transcriptSyncService.complete", () => {
       ok: false,
       error: TranscriptSyncErrorReason.UpstreamUnavailable,
     });
-    // The abort still runs: a half-finished multipart upload is leaked storage
-    // whichever family the rejection belongs to, and the client re-plans from
-    // server truth either way.
     expect(s3.abortMultipartUpload).toHaveBeenCalled();
   });
 
-  // ISS-8689: this catch RETURNS rather than throws (same reason as the S3
-  // outage case above), so it has to classify config-unset itself too. A
-  // `TranscriptStorageNotConfiguredError` here carries no `$metadata` at all,
-  // so without this check it would fall through to `StaleUpload` and burn the
-  // desktop's per-row retry budget on a config problem no retry can fix.
   it("reports a storage-not-configured failure during completion as upstream-not-configured, not as a stale upload", async () => {
     mocks.db.sessionTranscript.findUnique.mockResolvedValue(
       transcriptRow({ storedEtag: "prev-etag", pendingUploadId: "u" })
@@ -690,10 +639,6 @@ describe("transcriptSyncService.complete", () => {
     expect(s3.abortMultipartUpload).toHaveBeenCalled();
   });
 
-  // Regression (ISS-8689): the config-unset check must not widen over a
-  // genuine stale-plan S3 rejection. A real AWS SDK 4xx carries `$metadata`
-  // with a status below 429/500 and no config discriminant, so it must keep
-  // falling to `StaleUpload` exactly as before this ticket.
   it("still answers a genuine stale-plan S3 4xx on the complete path with stale-upload", async () => {
     mocks.db.sessionTranscript.findUnique.mockResolvedValue(
       transcriptRow({ storedEtag: "prev-etag", pendingUploadId: "u" })
@@ -811,16 +756,6 @@ describe("transcriptSyncService.complete", () => {
 });
 
 describe("per-file advisory lock derivation (PRD-536 D12)", () => {
-  // The lock key is widened to 64 bits via hashtextextended(key, 0::bigint) so
-  // unrelated files no longer collide in the 32-bit hashtext space and serialize
-  // under load. During a rolling deploy each site ALSO takes the legacy
-  // single-arg hashtext(key) lock, in a fixed old→new order, so a new-release
-  // handler still mutually excludes in-flight previous-release handlers keyed on
-  // the 32-bit value (transitional; see the DEPLOY-TRANSITION comment in
-  // service.ts). Every transcript write path (plan/complete/skip) derives the
-  // lock through the same advisoryLockKeySql() helper, so all three must emit
-  // BOTH forms. We assert on the SQL captured by the mocked `Prisma.sql` (see
-  // the hoisted mock above).
   function firstLockSql(): string {
     const arg = mocks.db.$executeRaw.mock.calls[0]?.[0] as
       | { text: string }
@@ -831,14 +766,9 @@ describe("per-file advisory lock derivation (PRD-536 D12)", () => {
   // biome-ignore-start lint/suspicious/noMisplacedAssertion: shared dual-lock assertion helper invoked from each write-path test
   function assertDualLock(sql: string) {
     expect(sql).toContain("pg_advisory_xact_lock");
-    // New 64-bit form, matching integrations/github/dirty-scope-service.ts.
     expect(sql).toContain("hashtextextended");
     expect(sql).toContain("0::bigint");
-    // Legacy 32-bit form is ALSO emitted (single-arg hashtext) for deploy-window
-    // mutual exclusion.
     expect(sql).toMatch(LEGACY_HASHTEXT_LOCK_RE);
-    // Fixed old→new ordering: the legacy 32-bit lock is acquired before the
-    // 64-bit one so mixed handlers never deadlock.
     expect(sql.indexOf("hashtext(")).toBeLessThan(
       sql.indexOf("hashtextextended(")
     );

@@ -51,7 +51,7 @@ describe("Session Mesh runtime hook event parsing", () => {
     ).toEqual({});
   });
 
-  it("keys a subagent by its provider agent_id and announces work_started", async () => {
+  it("keys a subagent by its provider agent_id, registers it, and publishes nothing for its start (ISS-14107 AC-25)", async () => {
     const h = createMeshHarness();
     const runtime = h.runtime();
     await runtime.handle(
@@ -63,16 +63,111 @@ describe("Session Mesh runtime hook event parsing", () => {
       agentId: "claude:sub-7",
       lineage: { sessionId: "session-1" },
     });
-    const message = h.requests.find(
-      (request) => request.path === "/session-mesh/messages"
-    );
-    expect(message?.body).toMatchObject({
-      authorAgentId: "claude:sub-7",
-      kind: "work_started",
-      summary: "claude:sub-7 started",
-    });
+    expect(
+      h.requests.filter((request) => request.path === "/session-mesh/messages")
+    ).toEqual([]);
     expect(h.requests.find(isInboxGet)?.query.get("agentId")).toBe(
       "claude:sub-7"
+    );
+  });
+
+  it("unregisters a subagent when it stops and publishes nothing for its end, while a session's own start and end are still published (AC-25)", async () => {
+    const h = createMeshHarness();
+    const runtime = h.runtime();
+    await runtime.handle(
+      sessionEvent("SubagentStart", "session-1", { agent_id: "sub-7" })
+    );
+    await runtime.handle(
+      sessionEvent("SubagentStop", "session-1", { agent_id: "sub-7" })
+    );
+    await runtime.whenIdle();
+    expect(
+      h.requests.find((request) => request.method === "DELETE")?.body
+    ).toEqual({ agentId: "claude:sub-7" });
+    expect(
+      h.requests.filter((request) => request.path === "/session-mesh/messages")
+    ).toEqual([]);
+
+    await runtime.handle(sessionEvent("SessionStart", "session-1"));
+    await runtime.handle(sessionEvent("SessionEnd", "session-1"));
+    await runtime.whenIdle();
+    expect(
+      h.requests
+        .filter((request) => request.path === "/session-mesh/messages")
+        .map((request) => request.body?.kind)
+    ).toEqual(["work_started", "session_ended"]);
+  });
+
+  it("does not list a session's own subagents to it, or a subagent's parent to the subagent, and still lists other sessions (AC-25)", async () => {
+    const h = createMeshHarness();
+    h.state.roster = () => ["claude:sub-7", "claude:session-1", "codex:peer"];
+    h.state.rosterLineage = (agentId) =>
+      agentId === "codex:peer"
+        ? { sessionId: "someone-else" }
+        : { sessionId: "session-1" };
+    const runtime = h.runtime();
+
+    const parent = await runtime.handle(sessionEvent("SessionStart"));
+    await runtime.whenIdle();
+    const parentContext =
+      parent.additionalContext ??
+      (await runtime.handle(sessionEvent("UserPromptSubmit")))
+        .additionalContext;
+    await runtime.whenIdle();
+    await runtime.handle(
+      sessionEvent("SubagentStart", "session-1", { agent_id: "sub-7" })
+    );
+    await runtime.whenIdle();
+    const child = await runtime.handle(
+      sessionEvent("PreToolUse", "session-1", {
+        agent_id: "sub-7",
+        tool_name: "Edit",
+        tool_input: { file_path: "/repo/src/a.ts" },
+      })
+    );
+    await runtime.whenIdle();
+    const childContext =
+      child.additionalContext ??
+      (
+        await runtime.handle(
+          sessionEvent("PreToolUse", "session-1", {
+            agent_id: "sub-7",
+            tool_name: "Edit",
+            tool_input: { file_path: "/repo/src/b.ts" },
+          })
+        )
+      ).additionalContext;
+
+    expect(parentContext).toContain("Live peers: codex:peer.");
+    expect(childContext).toContain("Live peers: codex:peer.");
+  });
+
+  it("reports the repository's default branch in presence when git can say, and nothing when it cannot (AC-27)", async () => {
+    const h = createMeshHarness();
+    h.resolveWorkspace.mockResolvedValueOnce({
+      repository: "github.com/org/cov-repo",
+      revision: "rev-1",
+      paths: [],
+      symbols: [],
+      branch: "trunk",
+      defaultBranch: "trunk",
+    });
+    const runtime = h.runtime();
+    await runtime.handle(sessionEvent("SessionStart", "with-default"));
+    await runtime.handle(sessionEvent("SessionStart", "without-default"));
+    await runtime.whenIdle();
+
+    const lineage = (agentId: string) =>
+      h.requests.find(
+        (request) =>
+          isPresencePost(request) && request.body?.agentId === agentId
+      )?.body?.lineage;
+    expect(lineage("claude:with-default")).toMatchObject({
+      branch: "trunk",
+      defaultBranch: "trunk",
+    });
+    expect(lineage("claude:without-default")).not.toHaveProperty(
+      "defaultBranch"
     );
   });
 
@@ -248,8 +343,6 @@ describe("Session Mesh runtime hook event parsing", () => {
     const runtime = h.runtime({
       getIdentity: () => {
         identityReads += 1;
-        // Read 1: handle(). Read 2: the queued run's source check.
-        // Read 3: handleSerial's own source key.
         return identityReads === 3 ? null : identityA;
       },
     });
@@ -281,6 +374,11 @@ describe("Session Mesh runtime hook event parsing", () => {
 describe("Session Mesh runtime context waiters", () => {
   it("gives the first waiter the context, the second an empty result, and refuses a third", async () => {
     const h = createMeshHarness();
+    const runtime = h.runtime();
+    await runtime.handle(sessionEvent("SessionStart"));
+    await runtime.whenIdle();
+    const cached = await runtime.handle(sessionEvent("AwaitContext"));
+    expect(cached.additionalContext).toContain("Live peers:");
     h.state.inboxFor = (agentId) => [
       meshDelivery({
         id: messageA,
@@ -288,15 +386,8 @@ describe("Session Mesh runtime context waiters", () => {
         summary: "peer owns a",
       }),
     ];
-    const runtime = h.runtime();
-    await runtime.handle(sessionEvent("SessionStart"));
-    await runtime.whenIdle();
-    const cached = await runtime.handle(sessionEvent("AwaitContext"));
-    expect(cached.additionalContext).toContain("peer owns a");
     const first = runtime.handle(sessionEvent("AwaitContext"));
     const second = runtime.handle(sessionEvent("AwaitContext"));
-    // A third waiter is refused at once, which also proves `second` holds the
-    // agent's second slot.
     expect(
       await valueAfterOneMacrotask(runtime.handle(sessionEvent("AwaitContext")))
     ).toEqual({});
@@ -309,8 +400,6 @@ describe("Session Mesh runtime context waiters", () => {
   });
 
   it("refuses a waiter for a new agent once 500 agents are waiting, still registers a second waiter for a waiting agent, and stop settles the rest empty", async () => {
-    // Fake timers keep each waiter's 5 s timeout from firing, so only a publish
-    // or stop() can settle a registered waiter here.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const h = createMeshHarness();
     const runtime = h.runtime();
@@ -329,14 +418,11 @@ describe("Session Mesh runtime context waiters", () => {
         settleOrder.push("second-for-existing");
         return result;
       });
-    // Two waiters per agent is the limit, so a third for session-0 is refused.
     expect(
       await valueAfterOneMacrotask(
         runtime.handle(sessionEvent("AwaitContext", "session-0"))
       )
     ).toEqual({});
-    // The 500th waiter is registered: it receives the context a later hook
-    // publishes for its agent.
     await runtime.handle(sessionEvent("SessionStart", "session-499"));
     await runtime.whenIdle();
     expect(
@@ -347,9 +433,6 @@ describe("Session Mesh runtime context waiters", () => {
     expect(
       await Promise.all([...waiting.slice(0, 499), secondForExisting])
     ).toEqual(Array.from({ length: 500 }, () => ({})));
-    // A refused waiter settles `{}` at once, and so does one released by
-    // stop(). Settling only after stop() is what proves secondForExisting
-    // was registered despite the 500-agent cap.
     expect(settleOrder).toEqual(["stop", "second-for-existing"]);
   });
 });

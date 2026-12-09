@@ -1,18 +1,3 @@
-/**
- * ISS-6768: the component detail read must emit the per-user INSTALLER roster
- * (`AgentComponentDetail.installers`) it folds from the identity's live
- * inventory rows.
- *
- * The web Packs catalog feeds `PackDetail` from this endpoint while the desktop
- * Plugins panel feeds it from `GET /agent-components/pack/{packId}`, and only
- * the latter carried a roster — so the same pack showed a populated "Used by"
- * stack on desktop and "Used by (0)" on web. Both now fold the SAME rows through
- * `installerRosterOf`; `pack-analytics-service.test.ts` covers the desktop half.
- *
- * The roster is deliberately NOT the authors set (`collaborators` / `owner`):
- * those model who WROTE the definition, and conflating the two would show
- * authors as users and omit real users who never edited it.
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { encodeComponentSlug } from "@repo/api/src/types/agent-component-analytics";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -78,28 +63,23 @@ function inventoryRow(
     variantsTruncatedReason: null,
     firstSeenAt: new Date("2026-01-01T00:00:00.000Z"),
     lastSeenAt,
-    computeTarget: { id: computeTargetId, userId: user.id },
+    computeTarget: {
+      id: computeTargetId,
+      userId: user.id,
+      isCloudSentinel: computeTargetId === CLOUD_SENTINEL_TARGET_ID,
+    },
     sessionUsages: [],
   };
 }
 
-/** The `user.findMany` args the org-scoped name resolution must carry. */
 type UserFindManyArgs = {
   where?: { organizationId?: string; id?: { in?: string[] } };
 };
 
-/**
- * `orgUsers` is the org-scoped `User` read the roster resolves names through.
- * A user omitted from it is a user this organization cannot see — which is the
- * cross-org boundary, not a fixture detail.
- */
 function installDetailDb(
   inventory: Record<string, unknown>[],
   orgUsers: RosterUser[] = []
 ) {
-  // The read's own `orderBy` decides the row order, with PostgreSQL's real null
-  // placement — so the roster's ordering guarantee is proven by the query rather
-  // than by the fixture's insertion order.
   const inventoryFindMany = vi
     .fn()
     .mockImplementation(({ orderBy }: { orderBy?: PrismaOrderBy } = {}) =>
@@ -133,7 +113,6 @@ function installDetailDb(
     artifactLink: { findMany: vi.fn().mockResolvedValue([]) },
     sessionDetail: { findMany: vi.fn().mockResolvedValue([]) },
     definitionVersion: { findMany: vi.fn().mockResolvedValue([]) },
-    definitionVersionEditor: { findMany: vi.fn().mockResolvedValue([]) },
     sourceOccurrence: { findMany: vi.fn().mockResolvedValue([]) },
     user: { findMany: userFindMany },
     computeTarget: { findMany: vi.fn().mockResolvedValue([]) },
@@ -171,7 +150,6 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
       [
         inventoryRow("ac-1", "target-1", ADA),
         inventoryRow("ac-2", "target-2", GRACE),
-        // Ada's second machine — the same person, not a second installer.
         inventoryRow("ac-3", "target-3", ADA),
       ],
       [ADA, GRACE]
@@ -183,15 +161,10 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
     );
 
     expect(detail?.installers).toEqual(["Ada Lovelace", "Grace Hopper"]);
-    // Devices stay the device count; the roster is a headcount, not a rehash.
     expect(detail?.computeTargetIds).toHaveLength(3);
   });
 
   it("resolves installer names through an org-scoped user read, not the row's join", async () => {
-    // davetho (ISS-6768): `AgentComponent`, `ComputeTarget`, and `User` carry
-    // independent org foreign keys, so a nested `computeTarget.user` projection
-    // would hand back whatever user the link points at — including another
-    // tenant's. The name must come from a `User` read this org scopes.
     const { inventoryFindMany, userFindMany } = installDetailDb(
       [inventoryRow("ac-1", "target-1", ADA)],
       [ADA]
@@ -216,9 +189,6 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
   });
 
   it("omits an installer whose compute-target user is outside the organization", async () => {
-    // The cross-org negative: a stale or inconsistent target link resolves to a
-    // user this org cannot read, so the roster drops the row rather than
-    // rendering another tenant's name or fallback email.
     const foreign: RosterUser = {
       id: "user-other-org",
       firstName: "Elsewhere",
@@ -230,7 +200,6 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
         inventoryRow("ac-1", "target-1", foreign),
         inventoryRow("ac-2", "target-2", GRACE),
       ],
-      // `foreign` is deliberately absent from the org-scoped read.
       [GRACE]
     );
 
@@ -245,11 +214,6 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
   });
 
   it("orders an install with no lastSeenAt behind one that has it", async () => {
-    // davetho (ISS-6768): the roster's "most recently seen install first"
-    // guarantee does not hold on a bare `lastSeenAt: "desc"` — PostgreSQL sorts
-    // nulls FIRST on a descending sort, so a legacy row that never recorded a
-    // timestamp leads the roster ahead of a genuinely recent installer. Only the
-    // explicit `nulls: "last"` puts the unknown timestamp behind the known one.
     const legacy: RosterUser = {
       id: "user-legacy",
       firstName: "Legacy",
@@ -258,8 +222,6 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
     };
     installDetailDb(
       [
-        // Fixture order deliberately leads with the null-timestamp row, so the
-        // assertion can only pass if the QUERY reordered it.
         inventoryRow("ac-1", "target-1", legacy, null, null),
         inventoryRow(
           "ac-2",
@@ -295,8 +257,6 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
       SLUG
     );
 
-    // Two distinct people who share a display name are two installers; a
-    // name-keyed dedupe would collapse them and undercount adoption.
     expect(detail?.installers).toEqual(["Ada Lovelace", "Ada Lovelace"]);
   });
 
@@ -318,12 +278,12 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
   });
 
   it("does not count a cloud-authored sentinel row as an install (FEA-4247)", async () => {
-    // A promoted `CatalogItem` is backfilled onto the org's synthetic "cloud"
-    // compute target, whose user is the org's earliest active user — not an
-    // installer. Counting it would report a pack nobody installed as
-    // "Used by (1) <unrelated person>" on the web Packs detail.
     installDetailDb(
-      [inventoryRow("ac-1", "target-cloud", ADA, { cloudAuthored: true })],
+      [
+        inventoryRow("ac-1", CLOUD_SENTINEL_TARGET_ID, ADA, {
+          cloudAuthored: true,
+        }),
+      ],
       [ADA]
     );
 
@@ -336,11 +296,11 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
   });
 
   it("keeps the real installers of a component that also has a sentinel row", async () => {
-    // The control for the case above: the sentinel exclusion must drop only the
-    // sentinel, not blank the roster for every identity that carries one.
     installDetailDb(
       [
-        inventoryRow("ac-1", "target-cloud", ADA, { cloudAuthored: true }),
+        inventoryRow("ac-1", CLOUD_SENTINEL_TARGET_ID, ADA, {
+          cloudAuthored: true,
+        }),
         inventoryRow("ac-2", "target-2", GRACE),
       ],
       [ADA, GRACE]
@@ -353,4 +313,20 @@ describe("getDetailForOrg — installer roster (ISS-6768)", () => {
 
     expect(detail?.installers).toEqual(["Grace Hopper"]);
   });
+
+  it("ISS-14303: counts a row whose Desktop self-set the cloudAuthored flag", async () => {
+    installDetailDb(
+      [inventoryRow("ac-1", "target-2", GRACE, { cloudAuthored: true })],
+      [GRACE]
+    );
+
+    const detail = await agentComponentsService.getDetailForOrg(
+      ORGANIZATION_ID,
+      SLUG
+    );
+
+    expect(detail?.installers).toEqual(["Grace Hopper"]);
+  });
 });
+
+const CLOUD_SENTINEL_TARGET_ID = "target-cloud";

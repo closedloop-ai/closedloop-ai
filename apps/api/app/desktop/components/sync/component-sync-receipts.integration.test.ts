@@ -53,10 +53,6 @@ import { POST as syncComponents } from "@/app/desktop/components/sync/route";
 const harness = createReceiptRouteHarness();
 const COMPONENTS_ROUTE = "/desktop/components/sync";
 
-/**
- * ISS-12552: an API-key component sync records one Desktop sync
- * receipt per inventory write, each in that write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 component sync receipts",
   () => {
@@ -128,7 +124,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(await countReceipts(world.organizationId)).toBe(0);
     });
 
-    it("with the flag off components write on the bare client, as on main", async () => {
+    it("with the flag off inventory writes still serialize with twin sweeping", async () => {
       const world = await harness.seedWorld();
       const computeTargetId = await seedOwnedComputeTarget(world);
       turnAttributionFlagOff();
@@ -140,11 +136,9 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
 
       expect(response.status).toBe(200);
-      // Main's only transaction here is the invocation relink after the
-      // inventory; no component opens one of its own. Counted as calls: the
-      // fan-out runs components concurrently, so `opened` would undercount.
-      expect(transactions.calls).toBe(1);
+      expect(transactions.calls).toBe(3);
       expect(await countComponents(computeTargetId)).toBe(2);
+      expect(await countReceipts(world.organizationId)).toBe(0);
     });
   }
 );

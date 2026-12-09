@@ -11,12 +11,6 @@ import {
   NOT_ALLOWLISTED_ERROR,
 } from "./cloud-api-fetch-ipc-test-harness.js";
 
-/**
- * ISS-11213: the legacy trace-comment rail's retry door POSTs over the bridge
- * now that desktop writes every comment over HTTP (PLN-2162 M5.2). Exactly that
- * POST is admitted, on both owner kinds, and nothing next to it.
- */
-
 const TARGET_ID = "0199a1b2-0000-7000-8000-00000000d004";
 const COMMENT_ID = "0199a1b2-0000-7000-8000-00000000e005";
 
@@ -42,11 +36,9 @@ const ADMITTED_ROUTES: Route[] = [
 const SESSION_RETRY_PATH = `/agent-sessions/${TARGET_ID}/trace-comments/${COMMENT_ID}/retry-sync`;
 
 const REFUSED_NEIGHBOURS: Route[] = [
-  // Each other write method on the same path.
   { method: "PATCH", path: SESSION_RETRY_PATH },
   { method: "PUT", path: SESSION_RETRY_PATH },
   { method: "DELETE", path: SESSION_RETRY_PATH },
-  // Missing ids, nested paths, unknown owners and suffixes.
   {
     method: "POST",
     path: `/agent-sessions/${TARGET_ID}/trace-comments/retry-sync`,

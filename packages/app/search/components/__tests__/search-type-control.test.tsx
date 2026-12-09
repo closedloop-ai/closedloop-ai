@@ -16,7 +16,6 @@ describe("SearchTypeControl (FEA-4134)", () => {
         onToggleKind={vi.fn()}
       />
     );
-    // The trigger's accessible name carries the count summary.
     expect(
       screen.getByRole("button", { name: RE_TRIGGER_TWO })
     ).toBeInTheDocument();

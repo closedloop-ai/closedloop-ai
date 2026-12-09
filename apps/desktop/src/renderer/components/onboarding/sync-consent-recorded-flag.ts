@@ -7,7 +7,6 @@ import {
   type SyncConsentRecord,
 } from "../../../shared/sync-consent";
 
-/** Maps Desktop's local sync-consent record to the guided-onboarding guard. */
 export function syncConsentRecordedFlag(
   record: SyncConsentRecord | null,
   organizationId: string | null
@@ -21,12 +20,6 @@ export function syncConsentRecordedFlag(
   return KnownFlag.No;
 }
 
-/**
- * ISS-11668: whether this account's sync election lets data leave this Mac.
- * Syncing only begins after that election (Marisol, #symphony-dev 2026-09-30), and
- * Local keeps everything here, so it starts no sync. Reads the same org-scoped
- * tier the main-process egress gate does.
- */
 export function electedCloudSync(
   record: SyncConsentRecord | null,
   organizationId: string | null
@@ -38,7 +31,6 @@ export function electedCloudSync(
   return tier !== null && tier !== SyncObservabilityTier.Local;
 }
 
-/** A guest has no organization: ask whether this device answered, without granting org egress. */
 export function deviceSyncConsentRecordedFlag(
   record: SyncConsentRecord | null
 ): KnownFlag {

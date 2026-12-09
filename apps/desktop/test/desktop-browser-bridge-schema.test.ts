@@ -12,13 +12,6 @@ import {
   parseBridgeResponse,
 } from "../src/shared/desktop-browser-bridge-schema.mjs";
 
-/**
- * The bounds the broker used to carry as its own constants. Written out here
- * rather than read back off `desktopBrowserBridgeLimits`, because a test that
- * derives its expectation from the value under test stays green when that value
- * is widened — which is exactly the regression the move to a shared schema could
- * introduce.
- */
 test("desktop browser bridge schema preserves the broker's bounds", () => {
   assert.deepEqual(desktopBrowserBridgeLimits, {
     identifierLength: 128,
@@ -29,13 +22,6 @@ test("desktop browser bridge schema preserves the broker's bounds", () => {
   });
 });
 
-/**
- * The UNIT, which is the whole defect: `maxHttpBufferSize` counts bytes, and a
- * bound measured in UTF-16 code units admitted three-byte text at three times
- * the size it thought it was passing. Three-byte characters — one UTF-16 unit
- * each — so the old `.length` check called this payload half the limit while
- * its encoding sits above it.
- */
 test("desktop browser bridge measures the payload bound in UTF-8 bytes", () => {
   const threeByteCharacters = "一".repeat(
     desktopBrowserBridgeLimits.payloadBytes / 2
@@ -52,13 +38,6 @@ test("desktop browser bridge measures the payload bound in UTF-8 bytes", () => {
   assert.equal(isWithinBridgePayloadLimit("within"), true);
 });
 
-/**
- * Keys-covered guard. The `Record<keyof BridgeResponse, true>` annotation fails
- * `tsc` when the declared wire type gains a field, and the literal below fails
- * at runtime when the schema gains one — so neither half can grow without the
- * other, and a field the schema does not know can never be silently dropped at
- * the boundary.
- */
 test("desktop browser bridge response schema covers every declared field", () => {
   const declared: Record<keyof BridgeResponse, true> = {
     clientId: true,
@@ -145,8 +124,6 @@ test("desktop browser bridge schema parses the shapes both ingresses exchange", 
     }
   );
 
-  // A host request with no clientId is what the CLIENT sends the broker; the
-  // host ingress must not accept it, and neither ingress accepts an empty path.
   assert.equal(
     parseBridgeHostRequest({
       args: [],
@@ -156,8 +133,6 @@ test("desktop browser bridge schema parses the shapes both ingresses exchange", 
     }),
     null
   );
-  // The two refusals stay APART, because the broker names them differently to
-  // the caller: a shape it must correct versus a payload it must split.
   assert.deepEqual(
     classifyBridgeRequest({
       args: [],

@@ -1,26 +1,3 @@
-/**
- * ISS-8619: the PHASE WIRING of `upsertSessionSlice`, pinned against the split
- * that created it.
- *
- * The suites beside this one drive the real service and prove the apply still
- * writes what it wrote; none of them can fail on the two things a phase split
- * actually risks, because both are invisible in a committed row:
- *
- *   • an early exit that stops running the phases but has already paid for the
- *     ones before it — the ISS-8271 invariant is that a held revision reaches NO
- *     lock and NO read, and a hold that took the locks first still produces a
- *     byte-identical no-write result; and
- *   • a tally the orchestrator now folds from TWO phases instead of one scope —
- *     `indexKeyProjections` (detail + links) and `unstorableCounterFields`
- *     (detail + children). Dropping either half still writes correct rows and
- *     still returns a plausible number, which is exactly the shape the root
- *     `AGENTS.md` forbids emitting.
- *
- * Every phase is mocked so what is under test is the ORDER and the FOLD, not any
- * phase's own behaviour. Expected values are literals chosen here, never read
- * back off the module they police.
- */
-
 import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSessionUpsertTx, UpsertSessionsContext } from "./records";
@@ -59,19 +36,12 @@ vi.mock("./session-branch-detail-signal", () => ({
   }),
 }));
 
-/**
- * A DISTINGUISHABLE stored row, and the object identity is the assertion: a
- * `null` here would be satisfied by an orchestrator that hardcodes `null` rather
- * than threading what identity resolved (review: bug_hunter_a on #6798). The
- * cases below compare by reference, so reconstructing an equal literal fails too.
- */
 const STORED_ROW = {
   artifactId: "stored-artifact-1",
   artifact: { status: "inactive" },
   activitySegmentRowsStripped: true,
 };
 
-/** The end the detail phase resolved — the reopen predicate's input downstream. */
 const GUARDED_SESSION_ENDED_AT = new Date("2026-01-01T12:00:00.000Z");
 
 vi.mock("./session-slice-identity", () => ({
@@ -101,11 +71,6 @@ vi.mock("./session-slice-gating", () => ({
         incomingStatus: "active",
         pendingChunkPatch: {},
         shouldCommitRevision: true,
-        // DISTINCT from `shouldUpdateTokenEventCosts` on purpose. Both reach the
-        // children handoff as separate parameters, and `shouldReplace` is what
-        // decides snapshot-vs-append inside `persistSessionChildren`, so equal
-        // values here would let the orchestrator swap one for the other and stay
-        // green (review: marisolashgrove on #6830).
         shouldReplace: false,
         shouldUpdateTokenEventCosts: true,
         unmodelledStatus: "running",
@@ -169,11 +134,6 @@ const CONTEXT = {
 
 const TX = {} as AgentSessionUpsertTx;
 
-/**
- * A complete no-write result, so the early-exit cases assert on the OBJECT the
- * phase returned rather than on a partial stand-in the orchestrator could have
- * rebuilt.
- */
 function buildNoWriteResult(
   heldRevisionReason: SessionHoldReason
 ): UpsertSessionSliceResult {
@@ -197,9 +157,6 @@ function buildInput() {
     context: CONTEXT,
     dataSyncLevel: undefined,
     includeFrustration: false,
-    projectResolution: {
-      artifactProjectById: new Map<string, string>(),
-    },
     rowLevelAck: true,
     session: {
       externalSessionId: "sess-1",
@@ -209,10 +166,6 @@ function buildInput() {
       updatedAt: "2026-01-01T00:00:00.000Z",
       agents: [],
       events: [],
-      // `estimatedCostUsd` is OMITTED so the normalized array is distinguishable
-      // from the raw one: `normalizeTokenUsage` defaults it to 0. An orchestrator
-      // that forwarded `session.tokenUsageByModel` instead fails the handoff
-      // assertion below, and so does one that hardcodes `[]`.
       tokenUsageByModel: [
         {
           model: "phases-fixture-model",
@@ -253,7 +206,6 @@ describe("upsertSessionSlice phase wiring (ISS-8619)", () => {
   it("folds BOTH halves of each tally the split now spreads across phases", async () => {
     const result = await upsertSessionSlice(TX, buildInput());
 
-    // 3 from the detail upsert's own columns + 4 from component usage.
     expect(result.indexKeyProjections).toBe(7);
     expect(result.unstorableCounterFields).toEqual(["turns", "inputTokens"]);
     expect(result.droppedOverflowUsageBuckets).toEqual(["bucket-a"]);
@@ -263,6 +215,7 @@ describe("upsertSessionSlice phase wiring (ISS-8619)", () => {
     expect(result.unmodelledStatus).toBe("running");
     expect(result.persisted).toBe(true);
     expect(result.heldRevisionReason).toBeNull();
+    expect(result.allocationProjectionSessionId).toBe("artifact-1");
   });
 
   it("hands each phase the identity and gate the phase before it produced", async () => {
@@ -309,9 +262,6 @@ describe("upsertSessionSlice phase wiring (ISS-8619)", () => {
       PREVIOUS_BRANCH_IDS
     );
 
-    // By REFERENCE, not shape. The stored row reaches the detail write and the
-    // children phase because identity resolved it — an orchestrator that passed
-    // `null`, or rebuilt an equal literal, fails here.
     expect(
       vi.mocked(writeSessionDetail).mock.calls[0][1].identity.existing
     ).toBe(STORED_ROW);
@@ -321,8 +271,6 @@ describe("upsertSessionSlice phase wiring (ISS-8619)", () => {
     expect(childrenInput.artifactId).toBe("artifact-1");
     expect(childrenInput.shouldUpdateTokenEventCosts).toBe(true);
     expect(childrenInput.shouldReplace).toBe(false);
-    // The NORMALIZED array, resolved once by the orchestrator — not the raw
-    // payload rows and not an empty stand-in.
     expect(childrenInput.normalizedTokenUsage).toEqual([
       {
         model: "phases-fixture-model",
@@ -333,9 +281,6 @@ describe("upsertSessionSlice phase wiring (ISS-8619)", () => {
         estimatedCostUsd: 0,
       },
     ]);
-    // The reopen predicate's end comes from the DETAIL phase's resolution, not
-    // from the payload — dropping the handoff would silently stop reopening
-    // terminal rows.
     expect(childrenInput.guardedSessionEndedAt).toBe(GUARDED_SESSION_ENDED_AT);
   });
 

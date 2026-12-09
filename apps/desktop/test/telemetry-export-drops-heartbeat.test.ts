@@ -1,33 +1,17 @@
-/**
- * ISS-11866 (R4): the lifecycle heartbeat must carry the keyless relay
- * transport's drop counters and its sent counter, so Datadog can read what the
- * lane lost as a rate.
- *
- * Driven with the REAL transport rather than a hand-built counter object, so a
- * mapping that reads the wrong diagnostics field fails here instead of shipping
- * one cause's count under another cause's name.
- */
 import assert from "node:assert/strict";
 import { TelemetryAttribute } from "@closedloop-ai/telemetry-contract/attributes";
 import {
-  KEYLESS_TELEMETRY_EXPORT_EVENT,
-  KEYLESS_TELEMETRY_HANDSHAKE_EVENT,
   KEYLESS_TELEMETRY_MAX_BODY_BYTES,
-  type KeylessTelemetryExportAck,
-  KeylessTelemetryRejectionReason,
   KeylessTelemetrySignal,
 } from "@repo/shared-platform/keyless-telemetry";
 import { afterEach, test } from "vitest";
+import { createApiOtlpTelemetryTransport } from "../src/main/telemetry/api-otlp-telemetry-transport.js";
 import type { DesktopOtelRuntime } from "../src/main/telemetry/app-otel-runtime.js";
 import {
   createDesktopAppLifecycleTelemetry,
   DesktopAppOperatingMode,
   type DesktopTelemetryExportCounts,
 } from "../src/main/telemetry/app-otel-runtime-lifecycle.js";
-import {
-  createRelayTelemetryTransport,
-  type TelemetrySocketLike,
-} from "../src/main/telemetry/relay-telemetry-transport.js";
 import { DesktopOtelSignal } from "../src/shared/renderer-otel-bridge-constants.js";
 import {
   collectAppLifecycleRecords,
@@ -53,55 +37,47 @@ test("each heartbeat reports the transport's sent and per-cause drop counts, rea
   const runtime = createTestRuntime();
   await runtime.start();
   const heartbeat = manualHeartbeat();
-  const relay = scriptedRelay();
-  const transport = createRelayTelemetryTransport({
-    getRelayOrigin: () => "https://relay.example.test",
-    connectFn: () => relay.socket,
-    now: () => relay.clock.now,
-    warmUpQueueLimit: 0,
-    log: { warn: () => undefined, debug: () => undefined },
+  const api = scriptedApi();
+  const transport = createApiOtlpTelemetryTransport({
+    getApiOrigin: () => "https://api.example.test",
+    fetchFn: api.fetchFn,
+    now: () => api.clock.now,
+    shutdownDrainMs: 0,
   });
   transport.start({ appInstallationId: "install-1" });
-  relay.connect();
 
   const lifecycle = createDesktopAppLifecycleTelemetry({
     runtime,
     getOperatingMode: () => DesktopAppOperatingMode.SinglePlayer,
     getTelemetryExportCounts: () => transport.getDiagnostics(),
     setIntervalFn: heartbeat.setIntervalFn,
-    clearIntervalFn: () => {
-      // The handle is never reclaimed; stop() has its own coverage.
-    },
-    logWarning: () => {
-      // A swallowed emit failure surfaces as a missing record below.
-    },
+    clearIntervalFn: () => {},
+    logWarning: () => {},
   });
   lifecycle.start();
 
-  // Every counter ends on a DIFFERENT count (1..6), so a mapping that reads one
-  // counter under another counter's attribute cannot pass.
   await send(transport, KEYLESS_TELEMETRY_MAX_BODY_BYTES + 1);
   for (let i = 0; i < 6; i++) {
     await send(transport);
   }
   heartbeat.tick();
   for (let i = 0; i < 5; i++) {
-    relay.ackNext(KeylessTelemetryRejectionReason.PayloadTooLarge);
+    api.answerNext(HTTP_PAYLOAD_TOO_LARGE);
     await send(transport);
   }
-  // One relay refusal, then two exports refused locally inside its cooldown.
-  relay.ackNext(KeylessTelemetryRejectionReason.RateLimited);
+  api.answerNext(HTTP_TOO_MANY_REQUESTS);
   await send(transport);
   await send(transport);
   await send(transport);
   for (let i = 0; i < 4; i++) {
-    relay.clock.now += COOLDOWN_SKIP_MS;
-    relay.ackNext(KeylessTelemetryRejectionReason.CollectorUnavailable);
+    api.clock.now += COOLDOWN_SKIP_MS;
+    api.answerNext(HTTP_SERVICE_UNAVAILABLE);
     await send(transport);
   }
-  relay.clock.now += COOLDOWN_SKIP_MS;
-  relay.dropLink();
+  api.clock.now += COOLDOWN_SKIP_MS;
+  api.answerNext(UNREACHABLE);
   await send(transport);
+  api.answerNext(UNREACHABLE);
   await send(transport);
   heartbeat.tick();
   lifecycle.stop();
@@ -136,12 +112,8 @@ test("start and shutdown carry no export counts, because they are sampled spans"
       droppedInvalid: 5,
     }),
     setIntervalFn: manualHeartbeat().setIntervalFn,
-    clearIntervalFn: () => {
-      // See above.
-    },
-    logWarning: () => {
-      // See above.
-    },
+    clearIntervalFn: () => {},
+    logWarning: () => {},
   });
 
   lifecycle.start();
@@ -159,7 +131,7 @@ test("start and shutdown carry no export counts, because they are sampled spans"
   }
 });
 
-test("a build with no relay transport omits the counts rather than reporting zeros", async () => {
+test("a build with no keyless transport omits the counts rather than reporting zeros", async () => {
   const runtime = createTestRuntime();
   await runtime.start();
   const heartbeat = manualHeartbeat();
@@ -168,12 +140,8 @@ test("a build with no relay transport omits the counts rather than reporting zer
     runtime,
     getOperatingMode: () => DesktopAppOperatingMode.SinglePlayer,
     setIntervalFn: heartbeat.setIntervalFn,
-    clearIntervalFn: () => {
-      // See above.
-    },
-    logWarning: () => {
-      // See above.
-    },
+    clearIntervalFn: () => {},
+    logWarning: () => {},
   });
 
   lifecycle.start();
@@ -219,65 +187,35 @@ function heartbeatExportCounts(
   );
 }
 
-/** Past any relay-requested cooldown and session TTL in one step. */
 const COOLDOWN_SKIP_MS = 60 * 60 * 1000;
 
+const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_PAYLOAD_TOO_LARGE = 413;
+const HTTP_SERVICE_UNAVAILABLE = 503;
+const UNREACHABLE = "unreachable";
+
 function send(
-  transport: ReturnType<typeof createRelayTelemetryTransport>,
+  transport: ReturnType<typeof createApiOtlpTelemetryTransport>,
   bytes = 1
 ): Promise<boolean> {
   return transport.export(KeylessTelemetrySignal.Logs, new Uint8Array(bytes));
 }
 
-/**
- * A relay that accepts every handshake and answers each export with the next
- * scripted rejection, acking synchronously so no timer is involved.
- */
-function scriptedRelay() {
+function scriptedApi() {
   const clock = { now: 10_000 };
-  const acks: KeylessTelemetryExportAck[] = [];
-  const listeners = new Map<string, () => void>();
-  let connected = false;
-  const socket: TelemetrySocketLike = {
-    get connected() {
-      return connected;
-    },
-    on: (event, listener) => {
-      listeners.set(event, () => listener());
-    },
-    emit: (event, _payload, ack) => {
-      if (typeof ack !== "function") {
-        return;
-      }
-      if (event === KEYLESS_TELEMETRY_HANDSHAKE_EVENT) {
-        ack({
-          accepted: true,
-          sessionId: "sess-1",
-          exportEvent: KEYLESS_TELEMETRY_EXPORT_EVENT,
-          acceptedSignals: [KeylessTelemetrySignal.Logs],
-          maxBodyBytes: KEYLESS_TELEMETRY_MAX_BODY_BYTES,
-          ttlMs: 300_000,
-        });
-      } else {
-        ack(acks.shift() ?? { accepted: true });
-      }
-    },
-    disconnect: () => undefined,
-    removeAllListeners: () => listeners.clear(),
-  };
+  const answers: (number | typeof UNREACHABLE)[] = [];
+  const fetchFn = (() => {
+    const next = answers.shift() ?? 200;
+    if (next === UNREACHABLE) {
+      return Promise.reject(new TypeError("fetch failed"));
+    }
+    return Promise.resolve(new Response(null, { status: next }));
+  }) as typeof fetch;
   return {
     clock,
-    socket,
-    connect: () => {
-      connected = true;
-      listeners.get("connect")?.();
-    },
-    /** Drop the link without firing `disconnect`, so the stale session is kept. */
-    dropLink: () => {
-      connected = false;
-    },
-    ackNext: (reason: KeylessTelemetryRejectionReason) => {
-      acks.push({ accepted: false, reason });
+    fetchFn,
+    answerNext: (answer: number | typeof UNREACHABLE) => {
+      answers.push(answer);
     },
   };
 }

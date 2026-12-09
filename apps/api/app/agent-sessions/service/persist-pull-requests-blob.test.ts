@@ -1,18 +1,3 @@
-/**
- * ISS-4768 (whitlockk review): the legacy `pullRequests` blob's omit-vs-clear
- * semantics at the sync write boundary, and (ISS-9859) the append a
- * continuation part of a paginated PR sequence does instead.
- *
- * The desktop emits `prs` only when it is non-empty, so on a whole-set payload
- * an omitted `prs` means one of two things. A pre-link-extraction build never
- * sends it, and its stored blob must be preserved. A current build whose PR set
- * recalculated to empty also omits it, and that payload's `prRefs: []` deletes
- * the session→PR links, so preserving the blob would leave a stale blob beside
- * zero links. `prRefs` tells the two apart.
- *
- * A continuation part is not a whole-set payload. It carries one page, may carry
- * `prRefs` with no `prs`, and may only add to the stored blob.
- */
 import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import {
   SessionPrRelationType,
@@ -65,9 +50,6 @@ describe("toTraceDetailPatch — legacy pullRequests blob (ISS-4768)", () => {
     ]);
   });
 
-  // The bug this test exists for: a current snapshot that recalculated to empty
-  // must CLEAR the stored blob, not silently preserve it. Without the fix the
-  // patch omits `pullRequests` entirely and the stale PR renders forever.
   it("clears the blob when a link-extracting build recalculated its PR set to empty", () => {
     const patch = toTraceDetailPatch(baseSession({ prRefs: [] }), {
       includePullRequests: true,
@@ -77,9 +59,6 @@ describe("toTraceDetailPatch — legacy pullRequests blob (ISS-4768)", () => {
     expect(patch.pullRequests).toBe(Prisma.DbNull);
   });
 
-  // A non-empty `prRefs` with an omitted `prs` is the same generation signal —
-  // the producer ran and its legacy list came out empty (every ref resolved to a
-  // repo-scoped link rather than a blob row).
   it("clears the blob when prRefs are present but the legacy list is empty", () => {
     const patch = toTraceDetailPatch(baseSession({ prRefs: [prRef(4246)] }), {
       includePullRequests: true,
@@ -88,9 +67,6 @@ describe("toTraceDetailPatch — legacy pullRequests blob (ISS-4768)", () => {
     expect(patch.pullRequests).toBe(Prisma.DbNull);
   });
 
-  // Compatibility Guardrail: a build that predates session→PR link extraction
-  // sends NEITHER field. Its stored blob is the only PR source it has, so the
-  // patch must leave the column untouched.
   it("preserves the blob for a pre-link-extraction build that sends neither field", () => {
     const patch = toTraceDetailPatch(baseSession(), {
       includePullRequests: true,
@@ -99,10 +75,6 @@ describe("toTraceDetailPatch — legacy pullRequests blob (ISS-4768)", () => {
     expect(Object.hasOwn(patch, "pullRequests")).toBe(false);
   });
 
-  // An explicit empty list already lands as an empty JSON array (an intentional
-  // clear of the rendered set, distinct from the `DbNull` above) and must stay
-  // one — the new branch must not change how a payload that DOES send `prs: []`
-  // is written.
   it("still writes an explicitly empty prs list as an empty array", () => {
     const patch = toTraceDetailPatch(baseSession({ prs: [], prRefs: [] }), {
       includePullRequests: true,
@@ -112,14 +84,6 @@ describe("toTraceDetailPatch — legacy pullRequests blob (ISS-4768)", () => {
   });
 });
 
-/**
- * ISS-4946: desktop sync is at-least-once and can reorder or redeliver, so the
- * CLEAR branch above needs the same `updatedAt >= sessionUpdatedAt` freshness
- * watermark every other regression-guarded column on this upsert carries. A late
- * older batch — captured with `prRefs: []` before the PR existed — otherwise
- * lands after the newer batch that populated the blob and wipes it, permanently
- * for an ended session that never resyncs.
- */
 describe("toTraceDetailPatch — pullRequests freshness gate (ISS-4946)", () => {
   it("skips the destructive clear when the batch is stale", () => {
     const patch = toTraceDetailPatch(baseSession({ prRefs: [] }), {
@@ -149,10 +113,6 @@ describe("toTraceDetailPatch — pullRequests freshness gate (ISS-4946)", () => 
     expect(patch.pullRequests).toBe(Prisma.DbNull);
   });
 
-  // ISS-4946 review: the gate is truthy — it matches `includeEndsWithError`, not
-  // `includeTraceDurations`. A call site that forgets the option must fall back
-  // to PRESERVING the stored blob; defaulting the other way would silently hand
-  // a new caller the unconditional destructive clear this guard removed.
   it("preserves the blob when a caller omits the gate entirely", () => {
     const patch = toTraceDetailPatch(baseSession({ prRefs: [] }));
 
@@ -172,28 +132,16 @@ describe("toTraceDetailPatch — pullRequests freshness gate (ISS-4946)", () => 
   });
 });
 
-/**
- * ISS-4946 (review, #4327): the per-lane facts the equal-watermark tie-break
- * consumes. Evidence decides who may WRITE at a tie; the write-pending flags
- * decide whether a skip actually cost anything, and therefore whether the tie
- * belongs in the `PrStatePreservedOnTie` counter.
- */
 describe("resolveSessionPullRequestEvidence (ISS-4946)", () => {
   it("reports no write for a pre-link-extraction build that sends neither shape", () => {
     const evidence = resolveSessionPullRequestEvidence(baseSession());
 
     expect(evidence.hasBlobEvidence).toBe(false);
     expect(evidence.hasLinkEvidence).toBe(false);
-    // Nothing to suppress: the blob patch resolves to `undefined` (no column in
-    // the patch) and `persistSessionPrArtifactLinks` early-returns on an
-    // undefined ref list, so a tie here loses nothing.
     expect(evidence.hasBlobWrite).toBe(false);
     expect(evidence.hasLinkWrite).toBe(false);
   });
 
-  // The commonest shape a tie hits: a session that touched no PRs. Both lanes
-  // would have written (a clear-to-null and a `deleteMany`), so the skip really
-  // did suppress a write even though neither lane carries evidence.
   it("reports a pending write for a recalculated-to-empty snapshot", () => {
     const evidence = resolveSessionPullRequestEvidence(
       baseSession({ prRefs: [] })
@@ -219,8 +167,6 @@ describe("resolveSessionPullRequestEvidence (ISS-4946)", () => {
     expect(evidence.hasLinkWrite).toBe(true);
   });
 
-  // The lanes are independent: an explicit `prs: []` is still a blob write (an
-  // intentional clear of the rendered set) while `prRefs` decides its own lane.
   it("resolves each lane's write independently", () => {
     const evidence = resolveSessionPullRequestEvidence(
       baseSession({ prs: [] })

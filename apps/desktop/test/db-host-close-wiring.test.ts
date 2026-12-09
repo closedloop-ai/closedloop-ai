@@ -1,17 +1,3 @@
-/**
- * @file db-host-close-wiring.test.ts
- * @description ISS-6003 — the worker's `Close` case must actually DELEGATE to
- * `runDbHostCloseSequence`.
- *
- * `db-host-close-sequence.test.ts` pins the ORDER the helper imposes, but every
- * assertion there runs against the helper directly. Reverting `db-host-worker.ts`
- * to its inline close-then-profile body leaves that suite green and the helper
- * simply uncalled — which is the regression this issue fixed. The worker cannot
- * be imported by a test (it registers a `process.parentPort` listener at load),
- * so this reads its AST, the same guard `db-host-invoke-dispatch.test.ts` and
- * `post-boot-maintenance-skill-inventory-order.test.ts` already apply to this
- * exact file for this exact reason.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -33,7 +19,6 @@ const WORKER_PATH = path.join(
   "../src/main/database/db-host/db-host-worker.ts"
 );
 
-/** Free-function calls made inside the worker's `handleMessage`, in order. */
 function readCallsInHandleMessage(): string[] {
   const source = createSourceFile(
     WORKER_PATH,
@@ -65,7 +50,6 @@ function readCallsInHandleMessage(): string[] {
   return calls;
 }
 
-/** EVERY call in `handleMessage`, free-function and method alike, in order. */
 function readEveryCallInHandleMessage(): string[] {
   const source = createSourceFile(
     WORKER_PATH,
@@ -99,11 +83,6 @@ function readEveryCallInHandleMessage(): string[] {
 
 describe("db-host worker Close wiring", () => {
   test("terminates the store thread before it acknowledges main", () => {
-    // ISS-8246 M1 §1.7. The ack is main's signal that this host has reached the
-    // shutdown point the single-process db-host used to reach. Emitting it while
-    // a store thread is still live would make that signal false — main would
-    // proceed to kill a process whose writer connection had not been released,
-    // which is the un-drained-write corruption ISS-4713 removed.
     const calls = readEveryCallInHandleMessage();
     const terminateAt = calls.indexOf("storeClient?.terminate");
     assert.notEqual(

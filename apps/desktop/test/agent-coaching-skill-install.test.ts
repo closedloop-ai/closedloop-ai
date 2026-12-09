@@ -1,16 +1,3 @@
-/**
- * @file agent-coaching-skill-install.test.ts
- * Unit tests for the deterministic coaching skill install (FEA-3687 #3/#4).
- *
- * Covers:
- *   - installCoachingSkillFile: writes `<skillsDir>/<slug>/SKILL.md` with valid
- *     frontmatter, deriving the name from frontmatter or a `# Heading`.
- *   - coachingSkillSlug: slug safety + segment cap (no giant slugs).
- *   - installCoachingSkillArtifact: structured ok/failure wrapper.
- *   - installCoachingArtifact dispatch by kind: create-new-file writes a file
- *     deterministically (no harness); an unusable draft fails cleanly.
- */
-
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,7 +89,6 @@ describe("installCoachingSkillFile", () => {
     assert.equal(slug, "preflight-skill");
     const written = readFileSync(filePath, "utf8");
     assert.match(written, HEADING_NAME_PATTERN);
-    // A description is synthesized from the first body line when absent.
     assert.match(written, HEADING_DESCRIPTION_PATTERN);
   });
 
@@ -122,10 +108,6 @@ describe("installCoachingSkillFile", () => {
     assert.match(written, QUOTED_DESCRIPTION_PATTERN);
   });
 
-  // Regression (codex P2): the quoted frontmatter we write must round-trip
-  // cleanly through the shared `parseSkillFrontmatter` collector. A value with
-  // an embedded quote is JSON-escaped on write (`\"`); the parser must UNESCAPE
-  // it, not leave literal backslashes in the indexed name/description.
   test("frontmatter with embedded quotes round-trips through the collector", () => {
     const draft = '# Deploy: production "now"\n\nsay "yes" then deploy';
     const { filePath } = installCoachingSkillFile(draft, skillsDir);
@@ -134,7 +116,6 @@ describe("installCoachingSkillFile", () => {
     assert.ok(meta);
     assert.equal(meta.name, 'Deploy: production "now"');
     assert.equal(meta.description, 'say "yes" then deploy');
-    // No stray escape characters survived the round-trip.
     assert.ok(!meta.name.includes("\\"), "name has no leftover backslashes");
     assert.ok(
       !meta.description.includes("\\"),
@@ -177,7 +158,6 @@ describe("installCoachingArtifact dispatch by kind (FEA-3687 #4)", () => {
   });
 
   test("create-new-file installs a real SKILL.md deterministically (no harness)", async () => {
-    // Point the resolver's `~/.claude` at a temp home so the write is contained.
     const home = mkdtempSync(path.join(tmpdir(), "claude-home-"));
     process.env.CLAUDE_HOME = home;
     try {

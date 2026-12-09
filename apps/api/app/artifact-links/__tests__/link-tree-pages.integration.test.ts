@@ -324,7 +324,6 @@ describe("tree continuation on PostgreSQL", () => {
         createdAt: new Date(1_800_000_000_000 + index),
       }))
     );
-    // shared is discovered before b and a, so its incident edges emit first.
     expect(await allPages(graph)).toEqual([
       ...graph.expected,
       extra[3].id,

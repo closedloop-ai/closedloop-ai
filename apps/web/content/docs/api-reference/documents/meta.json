@@ -9,6 +9,7 @@
     "batchUpdateDocumentStatus",
     "batchUpdateDocumentStatusV2",
     "batchUpdateDocumentPriorityV2",
+    "batchUpdateDocumentAssigneeV2",
     "batchMoveDocumentsV2",
     "batchDeleteDocumentsV2"
   ]

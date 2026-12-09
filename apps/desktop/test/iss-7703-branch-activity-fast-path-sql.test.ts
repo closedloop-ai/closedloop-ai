@@ -25,11 +25,6 @@ const TARGET_CAP_BRANCH = "fix/target-cap";
 const SOURCE_CONFLICT_BRANCH = "fix/source-conflict";
 const FIRST_AT = "2026-08-12T12:00:00.000Z";
 const SECOND_AT = "2026-08-12T12:05:00.000Z";
-/**
- * ISS-9860 retired these three producer caps and the carrier byte guard. The
- * cases below exceed each retired bound on purpose, so the numbers stay here
- * as the record of what a fixture is exceeding.
- */
 const RETIRED_TARGET_EVENT_CAP = 50;
 const RETIRED_SESSION_EVENT_CAP = 100;
 const RETIRED_RAW_EVENT_SCAN_CAP = 200;
@@ -382,11 +377,6 @@ test("ISS-7703: one carrier per session across many sessions takes the fast path
 });
 
 test("ISS-7703: one single-event carrier per relation on one session and Branch takes the fast path", async () => {
-  // The densest regular shape one (session, Branch) can hold: the link table is
-  // UNIQUE on (session_id, artifact_id, relation) and `eligible_branches` admits
-  // one artifact per Branch, so six carriers is the ceiling. That ceiling is why
-  // the fast path's retired per-target (50) and per-session (100) event arms
-  // could never fire on single-event carriers; this pins the reachable shape.
   const relations = Object.values(ArtifactRefRelation);
   const latestIndex = relations.length - 1;
   const latestSourceEventId = `dense-${latestIndex}`;

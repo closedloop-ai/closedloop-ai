@@ -1,34 +1,29 @@
 import { BranchMetricId } from "@repo/api/src/types/branch-metrics";
+import { BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY } from "@repo/api/src/types/branches-list-column-controls-flag";
 import { GitHubConnectReturnStatus } from "@repo/api/src/types/github-status";
-import { LIST_TOOLBAR_FILTER_LABEL } from "@repo/app/shared/components/list-toolbar-copy";
+import {
+  LIST_TOOLBAR_FILTER_LABEL,
+  LIST_TOOLBAR_SEARCH_LABEL,
+} from "@repo/app/shared/components/list-toolbar-copy";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { openFilterFields } from "../../../shared/test-fixtures/toolbar-popover";
 import { stubResponsiveNarrowViewport } from "../../../test/mocks/responsive-narrow-viewport";
 import {
   type BranchRow,
   BranchRowStatus,
   DEFAULT_BRANCH_FILTERS,
 } from "../../lib/branch-row";
+import { BRANCHES_HEADLINE_CARD_LABEL } from "../../lib/branches-summary-card-ids";
 import { BranchesListSurfaceV2 } from "../branches-list-surface-v2";
 import type { BranchesToolbarProps } from "../branches-toolbar-model";
 import { branchesListSurfaceV2SummaryPropsFixture } from "./branches-list-surface-v2-props.fixtures";
 import { branchesToolbarPropsFixture } from "./branches-toolbar-props.fixtures";
 
-/**
- * ISS-9225 — the Branches v2 surface renders the CANONICAL v2 toolbar.
- *
- * Every assertion here drives the production mount and reads the rendered
- * affordance, never a threaded prop: the surface used to take an opaque
- * `ReactNode`, so a prop-level assertion would have stayed green through
- * exactly the gap this ticket exists to close.
- */
-
-/** The wide Options menu trigger. */
 const OPTIONS_TRIGGER = /options/i;
 
 const ROW: BranchRow = {
@@ -60,7 +55,12 @@ const RE_LAST_7_DAYS = /last 7 days/i;
 const RE_REPOSITORY = /repository/i;
 const RE_STATUS = /status/i;
 const RE_CHANGES = /changes/i;
+const SORT_CONTROL_FLAGS = [BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY];
 const RE_FILTER = /^Filter/;
+const RE_SORTING_RULE = /^1\./;
+const RE_SORT_NO_COUNT = /^Sort$/;
+const RE_SORTED_BY = /^Sorted by /;
+const RE_ONE_SORT = /^Sort\s?1$/;
 let restoreViewport: (() => void) | undefined;
 
 afterEach(() => {
@@ -70,17 +70,19 @@ afterEach(() => {
 
 describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
   it("NEVER renders the read-source badge (ISS-10209)", () => {
-    // Operator direction, 2026-09-14: the badge is legitimate on other
-    // surfaces and must never appear on the Branches LISTING. It survived
-    // three removals because the listing renders THIS toolbar or the legacy
-    // one depending on the workspace-experience split, so taking it out of one
-    // arm left the other rendering it. Both arms are pinned; the sibling is in
-    // the v1 toolbar, whose prop was deleted outright, so its type is the guard.
     renderSurface();
-    // Vacuity guard: prove the toolbar actually mounted, so an empty render
-    // cannot pass this by rendering nothing at all.
+
     expect(screen.getByRole("button", { name: OPTIONS_TRIGGER })).toBeTruthy();
     expect(screen.queryByTestId("read-source-badge")).toBeNull();
+  });
+
+  // box.
+  it("renders no search box", () => {
+    renderSurface();
+    expect(screen.getByRole("button", { name: OPTIONS_TRIGGER })).toBeTruthy();
+    expect(
+      screen.queryByRole("textbox", { name: LIST_TOOLBAR_SEARCH_LABEL })
+    ).toBeNull();
   });
 
   it("renders the shared date-range toggle group", () => {
@@ -98,9 +100,7 @@ describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
     const user = userEvent.setup();
     renderSurface();
 
-    await user.click(
-      screen.getByRole("button", { name: LIST_TOOLBAR_FILTER_LABEL })
-    );
+    await openFilterFields(user, LIST_TOOLBAR_FILTER_LABEL);
 
     expect(
       await screen.findByRole("menuitem", { name: RE_REPOSITORY })
@@ -108,8 +108,7 @@ describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
     expect(
       screen.getByRole("menuitem", { name: RE_STATUS })
     ).toBeInTheDocument();
-    // The RANGE facet too: the v2 popover has to keep every facet kind the v1
-    // Branches popover offered, not just the options ones.
+
     expect(
       screen.getByRole("menuitem", { name: RE_CHANGES })
     ).toBeInTheDocument();
@@ -169,39 +168,6 @@ describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
     expect(onToggleSummaryCard).toHaveBeenCalledWith(BranchMetricId.MergeRate);
   });
 
-  it("offers the summary cards and 'Reset view' in Options with gridview-adoption off (ISS-12664, ISS-13035)", async () => {
-    const user = userEvent.setup();
-    const onToggleSummaryCard = vi.fn();
-    const onResetView = vi.fn();
-    renderSurface({
-      enabledFlags: [],
-      hiddenSummaryCards: new Set([BranchMetricId.MedianPrSize]),
-      onResetView,
-      onToggleSummaryCard,
-    });
-
-    await user.click(optionsTrigger());
-    const menu = await screen.findByRole("menu");
-    const mergeRate = within(menu).getByRole("menuitem", {
-      name: "Merge rate",
-    });
-    expect(within(mergeRate).getByRole("switch")).toBeChecked();
-    expect(
-      within(
-        within(menu).getByRole("menuitem", { name: "Median PR size" })
-      ).getByRole("switch")
-    ).not.toBeChecked();
-    await user.click(mergeRate);
-    expect(onToggleSummaryCard).toHaveBeenCalledWith(BranchMetricId.MergeRate);
-
-    await user.click(
-      within(await screen.findByRole("menu")).getByRole("menuitem", {
-        name: "Reset view",
-      })
-    );
-    expect(onResetView).toHaveBeenCalledTimes(1);
-  });
-
   it("drops a hidden card from the strip and leaves the others (ISS-12664)", () => {
     renderSurface({
       hiddenSummaryCards: new Set([BranchMetricId.MergeRate]),
@@ -224,7 +190,7 @@ describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
       onToggleSummaryCard: vi.fn(),
     });
 
-    expect(screen.queryByText("Active branches")).toBeNull();
+    expect(screen.queryByText(BRANCHES_HEADLINE_CARD_LABEL)).toBeNull();
     expect(screen.queryByText("Median PR size")).toBeNull();
   });
 
@@ -235,7 +201,7 @@ describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
       summaryBandProps: { githubReturnStatus: GitHubConnectReturnStatus.Error },
     });
 
-    expect(screen.queryByText("Active branches")).toBeNull();
+    expect(screen.queryByText(BRANCHES_HEADLINE_CARD_LABEL)).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent(
       GITHUB_RETURN_ERROR_MESSAGE
     );
@@ -250,7 +216,7 @@ describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
       },
     });
 
-    expect(screen.queryByText("Active branches")).toBeNull();
+    expect(screen.queryByText(BRANCHES_HEADLINE_CARD_LABEL)).toBeNull();
     expect(screen.getByText(CONNECT_OUTCOME_MARKER)).toBeInTheDocument();
   });
 
@@ -283,6 +249,46 @@ describe("PRD-721 AC-5 / DT-FS-05 Branches toolbar", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("ISS-13020 AC-1: reads 'Sort' with no active chip while the default ordering applies", () => {
+    renderSurface({ enabledFlags: SORT_CONTROL_FLAGS });
+
+    expect(screen.getByRole("button", { name: "Sort" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear sort" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Sort" })).toHaveTextContent(
+      RE_SORT_NO_COUNT
+    );
+  });
+
+  it("ISS-13020 AC-2: shows the chip for a user sort and its X returns to the default ordering", async () => {
+    const user = userEvent.setup();
+    const onSort = vi.fn();
+    renderSurface({
+      enabledFlags: SORT_CONTROL_FLAGS,
+      onSort,
+      sortBy: "status",
+      sortDir: "asc",
+    });
+
+    expect(
+      screen.getByRole("button", { name: RE_SORTED_BY })
+    ).toHaveTextContent(RE_ONE_SORT);
+    await user.click(screen.getByRole("button", { name: "Clear sort" }));
+    expect(onSort).toHaveBeenCalledWith("lastActivity", "desc");
+  });
+
+  it("ISS-13020 AC-1: lists no active sort rule in the compact View menu while the default applies", async () => {
+    const user = userEvent.setup();
+    renderSurface({ compact: true, enabledFlags: SORT_CONTROL_FLAGS });
+
+    await user.click(screen.getByRole("button", { name: "View" }));
+    const menu = await screen.findByRole("menu");
+
+    expect(within(menu).getByText("Sorting")).toBeTruthy();
+    expect(
+      within(menu).queryByRole("menuitem", { name: RE_SORTING_RULE })
+    ).toBeNull();
+  });
+
   it("offers wide Options and only the compact View menu at narrow width", () => {
     renderSurface();
 
@@ -312,24 +318,23 @@ const CONNECT_OUTCOME_MARKER = "connect outcome slot";
 const GITHUB_RETURN_ERROR_MESSAGE =
   "GitHub did not connect. Local branch data is still available.";
 
-/**
- * The wide cluster's Options trigger. The narrow sibling is the folded View
- * menu once sorting is present.
- */
 function optionsTrigger(): HTMLElement {
   return screen.getByRole("button", { name: "Options" });
 }
 
 function renderSurface({
   compact = false,
-  enabledFlags = [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+  enabledFlags = [],
   filters = DEFAULT_BRANCH_FILTERS,
   items = [ROW],
   onFiltersChange = () => undefined,
   hiddenSummaryCards,
   onResetView,
+  onSort = () => undefined,
   onToggleColumn = () => undefined,
   onToggleSummaryCard,
+  sortBy = "lastActivity",
+  sortDir = "desc",
   summaryBandProps,
   total = 1,
 }: Partial<
@@ -344,9 +349,12 @@ function renderSurface({
   >
 > & {
   compact?: boolean;
-  /** Defaults to gridview-adoption on; pass `[]` for the closed arm. */
+  /** Flags the static adapter opens; none by default. */
   enabledFlags?: readonly string[];
   items?: BranchRow[];
+  onSort?: ComponentProps<typeof BranchesListSurfaceV2>["onSort"];
+  sortBy?: string;
+  sortDir?: "asc" | "desc";
   summaryBandProps?: Partial<
     Pick<
       ComponentProps<typeof BranchesListSurfaceV2>,
@@ -385,11 +393,11 @@ function renderSurface({
         onPageSizeChange={() => undefined}
         onRetry={() => undefined}
         onShowAllTime={() => undefined}
-        onSort={() => undefined}
+        onSort={onSort}
         page={0}
         pageSize={25}
-        sortBy="lastActivity"
-        sortDir="desc"
+        sortBy={sortBy}
+        sortDir={sortDir}
         {...branchesListSurfaceV2SummaryPropsFixture()}
         {...summaryBandProps}
         toolbar={toolbar}

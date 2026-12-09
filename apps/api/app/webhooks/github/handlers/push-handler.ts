@@ -1,15 +1,12 @@
 import type { PushEvent } from "@octokit/webhooks-types";
 import {
+  ArtifactLinkOrigin,
   BranchBaseBranchSource,
   BranchHeadShaSource,
   BranchPushSource,
   LinkType,
 } from "@repo/api/src/types/artifact";
 import { normalizeRepoFullName } from "@repo/api/src/types/branch";
-import {
-  GitHubDirtyScopeKind,
-  GitHubDirtyTrigger,
-} from "@repo/api/src/types/github-dirty-scope";
 import {
   type RepositoryDefaultAuthority,
   RepositoryDefaultSource,
@@ -46,20 +43,10 @@ import {
 } from "@/lib/github/repository-default-observation-receipt";
 import { githubAppWebhookFetchProvenance } from "@/lib/github-fetch-provenance";
 import { pickPrimaryArtifactReference } from "./artifact-reference";
-import { publishGitHubDirtyScopes } from "./dirty-scope-publisher";
 import { capturePushBranchActivity } from "./push-loc-evidence";
 
 const HEAD_REF_PREFIX = "refs/heads/";
 
-/**
- * Handle GitHub push webhook events.
- *
- * Updates lastPushedAt timestamp for the repository and logs push metadata.
- * Silently skips if no matching installation repository found.
- *
- * Security: Scopes updates to the specific installation to prevent updating
- * repositories across multiple installations with the same githubRepoId.
- */
 export async function handlePush(
   event: PushEvent,
   observation?: GitHubWebhookObservationContext
@@ -244,24 +231,18 @@ export async function handlePush(
     ...eligibilityInput,
     defaultBranch: repository.default_branch,
     projectId: source.projectId,
-    // ISS-10995: lineage, so a FILL — a later push never re-files a branch a
-    // user filed from the Details Project row.
     projectFillOnly: true,
     sourceArtifactId: source.sourceArtifactId,
+    sourceLinkOrigin:
+      source.via === "branch_name_reference"
+        ? ArtifactLinkOrigin.GithubBranchLineage
+        : undefined,
     createdById: source.createdById,
     baseBranch: repository.default_branch,
     baseBranchSource: BranchBaseBranchSource.RepositoryDefault,
     headSha: deleted ? null : after,
     headShaSource: deleted ? null : BranchHeadShaSource.PushWebhook,
     headShaObservedAt: lastPushedAt,
-    // A push is not Last-active evidence: repository state and receipt time are
-    // not qualifying occurrence times, and the per-push atom ISS-10009 captures
-    // is written under the NON-canonical `push_loc` lane precisely so it cannot
-    // reach this scalar or the aggregate behind the Branches list's sort.
-    activityAt: null,
-    // PRD-510 FR2 / PLN-1099 Phase 2: a non-delete push is unambiguous push
-    // evidence — stamp it set-once/earliest-wins in the service. A delete is not
-    // a push, so leave push state untouched (null → service no-op, never clears).
     firstPushedAt: deleted ? null : lastPushedAt,
     pushSource: deleted ? null : BranchPushSource.Webhook,
     fetchProvenance: githubAppWebhookFetchProvenance(),
@@ -313,11 +294,6 @@ export async function handlePush(
           });
         })
     );
-    // ISS-10009: capture this push's own occurrence time, sha range and line
-    // delta. Deferred like the file-cache refresh above because it reads the
-    // provider compare, and it swallows its own failures so neither a provider
-    // outage nor a database error can fail this webhook. A delete carries no
-    // commits, so it has no occurrence time and no range to measure.
     waitUntil(
       capturePushBranchActivity({
         branchArtifactId: result.value.id,
@@ -335,9 +311,6 @@ export async function handlePush(
     githubRepoId: repository.id,
   });
 
-  // FEA-2731 / PRD-510 D7: persist the push payload's commits into the
-  // CommitDetail SSOT. Runs after materialization so the branch artifact FK
-  // exists; skipped for deletes inside the helper.
   await persistPushCommits({
     deleted,
     organizationId: repositoryRow.installation.organizationId,
@@ -346,28 +319,12 @@ export async function handlePush(
     commits,
   });
 
-  await publishGitHubDirtyScopes({
-    organizationId: repositoryRow.installation.organizationId,
-    repositoryId: repositoryRow.id,
-    repositoryFullName: repositoryRow.fullName,
-    scopes: [
-      {
-        kind: GitHubDirtyScopeKind.Branch,
-        repositoryId: repositoryRow.id,
-        repositoryFullName: repositoryRow.fullName,
-        branchName,
-      },
-    ],
-    triggers: [GitHubDirtyTrigger.Push],
-  });
-
   return NextResponse.json({
     message: "Push event processed successfully",
     ok: true,
   });
 }
 
-/** Preserve repository authority when a newly received push is provider-stale. */
 async function hasEqualStoredPushTime(
   tx: TransactionClient,
   repositoryId: string,
@@ -380,7 +337,6 @@ async function hasEqualStoredPushTime(
   return current?.lastPushedAt?.getTime() === incomingPushedAt.getTime();
 }
 
-/** Parse a GitHub push `commit.timestamp`/`author.date` into a Date, else null. */
 function toWebhookCommitTimestamp(
   value: string | null | undefined
 ): Date | null {
@@ -391,44 +347,20 @@ function toWebhookCommitTimestamp(
   return Number.isFinite(ms) ? new Date(ms) : null;
 }
 
-/**
- * Map a push payload's `commits[]` to the commit service's input. GitHub is
- * authoritative for the full sha, author, and dates; `filesChanged` is derived
- * from the changed-file lists. The push event carries NO per-line counts, so
- * `linesAdded`/`linesRemoved` are omitted and left for the desktop fallback
- * (which fills only nulls) or a later github_api enrichment.
- */
 function mapPushCommits(commits: PushEvent["commits"]): WebhookCommitInput[] {
   return commits.map((commit) => ({
     sha: commit.id,
-    // Bound the message to the same cap the desktop lane enforces
-    // (MAX_SYNCED_COMMIT_MESSAGE_LENGTH): both producers write the same unbounded
-    // `@db.Text` column, so a pathological commit message must not bloat storage
-    // from the webhook side either. Author fields are naturally bounded by GitHub.
     message: commit.message.slice(0, MAX_SYNCED_COMMIT_MESSAGE_LENGTH),
     committedAt: toWebhookCommitTimestamp(commit.timestamp),
     authoredAt: toWebhookCommitTimestamp(commit.author.date),
     authorName: commit.author.name,
     authorEmail: commit.author.email,
     authorLogin: commit.author.username ?? null,
-    // Derived from the push payload's per-commit file lists, which GitHub can
-    // TRUNCATE for very large commits — so this may UNDERCOUNT, and since it is
-    // written as GitHub-authoritative (overwrites a desktop value via pickField)
-    // it could clobber a more accurate desktop-parsed count. Accepted: it is the
-    // only source for webhook-only repos and is correct for the common case
-    // (null would be worse); the authoritative correction is a later github_api
-    // enrichment (source `github_api`), which reads the full file count.
     filesChanged:
       commit.added.length + commit.modified.length + commit.removed.length,
   }));
 }
 
-/**
- * Best-effort commit persistence for a push. Skips deletes (no commits) and
- * empty pushes, and never throws: a commit-write failure is logged but must not
- * fail branch materialization or the webhook ack — commits converge via GitHub
- * re-delivery and the desktop sync lane.
- */
 async function persistPushCommits(input: {
   deleted: boolean;
   organizationId: string;
@@ -494,6 +426,7 @@ function buildPushEligibilityInput(input: {
 
 type PushSourceResolution = {
   kind: "resolved";
+  via: "branch_name_reference" | "existing_parent";
   sourceArtifactId: string | null;
   projectId: string | null;
   createdById: string | null;
@@ -518,9 +451,6 @@ async function resolvePushSourceArtifact({
   );
 
   if (primaryRef) {
-    // FEA-4137: an `iss-42-*` branch may reference an existing `FEA-42` row (and
-    // an old `fea-42-*` branch a new `ISS-42` row). Resolve through cross-prefix
-    // aliases so the push links the right source artifact under either spelling.
     const artifact = await withDb((db) =>
       db.artifact.findFirst({
         where: {
@@ -535,6 +465,7 @@ async function resolvePushSourceArtifact({
     if (artifact) {
       return {
         kind: "resolved",
+        via: "branch_name_reference",
         sourceArtifactId: artifact.id,
         projectId: artifact.projectId,
         createdById: artifact.createdById,
@@ -542,15 +473,6 @@ async function resolvePushSourceArtifact({
     }
   }
 
-  // Resolve any existing branch row by the PRD-510 D2 identity
-  // `(organizationId, repositoryFullName, branchName)` — the same org-scoped,
-  // App-installation-independent key `upsertBranchArtifact` writes and reads by.
-  // The webhook must NOT key this on repositoryId: the desktop producer creates
-  // a branch first-seen as non-App with `repositoryId = null` (D2/FR8), so a
-  // concrete-repositoryId lookup would miss that row, skip the push, and never
-  // reach `upsertBranchArtifact` — where the same D2 key finds the row and
-  // adopts the concrete repositoryId (upgrade-only). Using the D2 key here lets
-  // a pre-App desktop row resolve so the push adopts its id and updates it.
   const existingBranch = await withDb((db) =>
     db.branchDetail.findUnique({
       where: {
@@ -579,23 +501,6 @@ async function resolvePushSourceArtifact({
     })
   );
   if (!existingBranch) {
-    // FEA-3325 / FEA-1749 (PLN-1354 Phase 4): there is deliberately NO
-    // repository -> project fallback here. A project may nominate default
-    // repositories for agentic execution, but that does not make a repository
-    // belong to a project — the relation does not exist in the domain. The
-    // fallback removed here inferred one anyway whenever exactly one project
-    // marked the repo `isDefaultSelected`, silently attributing an ad-hoc
-    // branch to an arbitrary project and re-attributing it the moment a second
-    // project nominated the same repo. Mirrors `resolveProjectId` in
-    // app/agent-sessions/service/project-resolution.ts, which dropped the
-    // equivalent inference from the session attribution lane.
-    //
-    // Reaching here means the branch name resolved to no artifact (no slug, or
-    // a slug that matched none) AND no producer has created a branch row under
-    // the D2 key yet, so nothing associates this branch with a project. Skip it
-    // rather than materialize under a fabricated parent. Once any producer
-    // (typically the desktop sync lane) creates the row, the lookup above
-    // resolves and subsequent pushes update it normally.
     return {
       kind: "skipped",
       reason: PushSourceSkipReason.UnresolvedBranchLineage,
@@ -604,27 +509,20 @@ async function resolvePushSourceArtifact({
   const linkedSource = existingBranch.artifact.targetLinks[0]?.source ?? null;
   return {
     kind: "resolved",
+    via: "existing_parent",
     sourceArtifactId: linkedSource?.id ?? null,
     projectId: existingBranch.artifact.projectId,
     createdById: linkedSource?.createdById ?? null,
   };
 }
 
-/** Why a push did not materialize or update a branch artifact. */
 export const PushSourceSkipReason = {
-  /**
-   * The branch name resolved to no artifact (no slug reference, or a slug that
-   * matched none) and no producer has created a branch row under the D2 key
-   * yet, so nothing establishes lineage for it. See the FEA-3325 note in
-   * `resolvePushSourceArtifact`.
-   */
   UnresolvedBranchLineage: "unresolved_branch_lineage",
 } as const;
 
 export type PushSourceSkipReason =
   (typeof PushSourceSkipReason)[keyof typeof PushSourceSkipReason];
 
-/** Reopen coverage before a deferred provider lookup so a failed lookup remains retryable. */
 async function captureBranchPushCollaborator(input: {
   event: PushEvent;
   organizationId: string;

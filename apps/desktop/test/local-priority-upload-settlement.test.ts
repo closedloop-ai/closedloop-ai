@@ -1,14 +1,3 @@
-/**
- * @file local-priority-upload-settlement.test.ts
- * @description ISS-10332 review (PR #7794): a locally set priority is sent to
- * the cloud until a sync the cloud CONFIRMED has carried it, and not after.
- *
- * The cloud adopts a synced priority only while it holds none, and a clear on
- * the web leaves it holding none, so a desktop that kept sending its value would
- * undo that clear on every re-sync. Driven through the real SQLite store and the
- * real sync lane (`AgentSessionSyncService`) with a fake transport, so the
- * upload read, the payload, the ack and the settle are the ones that ship.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -113,7 +102,6 @@ function syncService(db: Db, sendBatch: SendBatch) {
   return { service, posted };
 }
 
-/** Run the lane until the queue is caught up (every POST accepted). */
 async function drainToCaughtUp(
   db: Db,
   sendBatch: SendBatch
@@ -128,7 +116,6 @@ async function drainToCaughtUp(
   return posted;
 }
 
-/** Run the lane through exactly its first POST and that pass's ack handling. */
 async function firstPostOnly(
   db: Db,
   sendBatch: SendBatch
@@ -174,7 +161,6 @@ function branchRef(session: SyncedAgentSession) {
   return ref;
 }
 
-/** The wire priorities of the session and its branch ref; absent reads `undefined`. */
 function sentPriorities(session: SyncedAgentSession) {
   return { session: session.priority, branch: branchRef(session).priority };
 }
@@ -203,7 +189,6 @@ async function storedState(db: Db) {
   };
 }
 
-/** A later local change to the session, so the lane selects it again. */
 async function touchSession(db: Db): Promise<void> {
   await db.run(
     "UPDATE sessions SET updated_at = $1 WHERE id = $2",
@@ -235,10 +220,8 @@ test("ISS-10332: once a sync the cloud confirmed carried the priorities, the nex
       branch: undefined,
     });
 
-    // A local read still serves the stored values whatever the marker says.
     const [local] = await db.syncSource.loadSyncedSessions([SESSION_ID], {
       attributionByCwd: new Map(),
-      launchMetadataRootByCwd: new Map(),
       repoFullNameByPath: new Map(),
     });
     assert.ok(local, "the session must hydrate for a local read");
@@ -266,8 +249,6 @@ test("ISS-10332: a sync that failed, or that the server did not confirm, keeps s
     });
     assert.deepEqual(await storedState(db), pending);
 
-    // Accepted, but the row-level echo does not name this session: the server
-    // did not persist it, so the cloud has not seen the value either.
     const omitted = await firstPostOnly(db, () =>
       Promise.resolve({ accepted: true, acceptedSessionIds: [] })
     );
@@ -284,7 +265,6 @@ test("ISS-10332: a local edit made after the payload was built survives that pay
     await setPriorities(db, Priority.Urgent, Priority.High, WRITTEN_AT);
 
     const posted = await firstPostOnly(db, async () => {
-      // The payload is already on the wire carrying URGENT / HIGH.
       await setPriorities(db, Priority.Low, Priority.Medium, EDITED_AT);
       return { accepted: true };
     });

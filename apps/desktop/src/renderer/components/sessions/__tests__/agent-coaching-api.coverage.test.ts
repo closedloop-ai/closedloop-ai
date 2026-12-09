@@ -5,9 +5,6 @@ import type {
   AgentCoachingTip,
 } from "../agent-coaching-types";
 
-// Active-usage fixture that warrants every lever, mirroring
-// agent-coaching-api.test.ts's makeDesktopApi. Duplicated locally (new test
-// file, per instructions) rather than importing a non-exported helper.
 function makeActiveDesktopApi(): AgentCoachingDesktopApi {
   return {
     agentSessionsApi: {
@@ -85,8 +82,6 @@ function makeStorage(): Storage {
   };
 }
 
-// Six distinct levers to give every generated tip a unique lever, so the
-// diversity dedup in dedupeGeneratedTipsByLever never collapses them.
 const DISTINCT_LEVER_CATEGORIES: AgentCoachingTip["category"][] = [
   "token_efficiency",
   "context_management",
@@ -121,9 +116,6 @@ function makeTip(
 
 describe("createAgentCoachingApi collectGeneratedTips round loop", () => {
   it("stops generating further rounds once the daily limit is reached mid-loop", async () => {
-    // Round 0 alone returns 5 distinct-lever tips (the full daily limit), so
-    // the loop-top check before round 1 (collected.length >= limit) must break
-    // early rather than spawning a second/third generation round.
     const generateTips = vi.fn(() =>
       Promise.resolve(
         DISTINCT_LEVER_CATEGORIES.slice(0, 5).map((category, index) =>
@@ -142,9 +134,6 @@ describe("createAgentCoachingApi collectGeneratedTips round loop", () => {
   });
 
   it("stops the round loop once a round contributes no new tips", async () => {
-    // First round returns one fresh tip; every later round returns only that
-    // SAME id, so `collected.length === before` after round 2 must break the
-    // loop instead of spawning a third round.
     let round = 0;
     const generateTips = vi.fn(() => {
       round += 1;
@@ -157,18 +146,11 @@ describe("createAgentCoachingApi collectGeneratedTips round loop", () => {
     const { tips } = await api.loadTips();
 
     expect(tips.map((tip) => tip.id)).toEqual(["repeat-tip"]);
-    // Round 1 adds the tip; round 2 repeats it and stops the loop, so a third
-    // round is never spawned.
     expect(generateTips).toHaveBeenCalledTimes(2);
     expect(round).toBe(2);
   });
 
   it("falls back to the (non-empty) seed tips when every generation round yields nothing", async () => {
-    // The active-usage fixture warrants a lever AND builds a non-empty seed
-    // set from buildAgentCoachingTips; the generator returns [] every round,
-    // so `collected` stays empty and `loadTips` must fall back to that real
-    // seed set — not to an empty array — pinning the `collected.length > 0`
-    // branch against a generator that legitimately produced nothing.
     const generateTips = vi.fn(() => Promise.resolve([]));
     const api = createAgentCoachingApi(makeActiveDesktopApi(), makeStorage(), {
       generateTips,
@@ -213,9 +195,6 @@ describe("createAgentCoachingApi loadTips DB-read fallbacks", () => {
 
     await api.loadTips();
 
-    // A rejected workflow read must fall back to null (not undefined) and a
-    // rejected event-feed read to an empty array (not undefined) — both feed
-    // straight into the generation request.
     expect(requests[0]?.localEvidence.workflow).toBeNull();
     expect(requests[0]?.localEvidence.recentEvents).toEqual([]);
   });

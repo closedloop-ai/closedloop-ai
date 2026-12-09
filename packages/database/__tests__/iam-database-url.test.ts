@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readIamAuthConfig } from "../scripts/iam-database-url";
 
-/**
- * ISS-5983 moved this env read out of `migrate.ts` so the build-time migrate and
- * the `apps/api` runtime ensure route share one definition of "the IAM
- * connection is configured". Both callers branch on `null`, so the boundary
- * between "configured" and "not configured" is the contract worth pinning.
- */
-
 const REQUIRED_ENV = {
   AWS_REGION: "us-east-1",
   PGHOST: "stage.rds.amazonaws.com",
@@ -15,7 +8,6 @@ const REQUIRED_ENV = {
   PGDATABASE: "closedloop",
 } satisfies NodeJS.ProcessEnv;
 
-/** The Vercel shape: the role is assumed through OIDC. */
 const COMPLETE_ENV = {
   ...REQUIRED_ENV,
   AWS_ROLE_ARN: "arn:aws:iam::1:role/vercel",
@@ -48,9 +40,6 @@ describe("readIamAuthConfig", () => {
     });
   }
 
-  // ISS-9122: AWS_ROLE_ARN is no longer required. An ECS task role has no role
-  // to assume, and the runtime pool already connects in that shape through the
-  // AWS credential chain; reporting it unconfigured made the two disagree.
   it("is configured without AWS_ROLE_ARN, leaving the role unset", () => {
     expect(readIamAuthConfig({ ...REQUIRED_ENV })).toEqual({
       roleArn: undefined,
@@ -66,8 +55,6 @@ describe("readIamAuthConfig", () => {
     expect(readIamAuthConfig({ ...COMPLETE_ENV, PGHOST: "" })).toBeNull();
   });
 
-  // ISS-5978: every caller is a DDL path, so the migrator identity wins over the
-  // runtime PGUSER that the runtime pool also reads.
   it("connects as MIGRATE_PGUSER when it is set", () => {
     expect(
       readIamAuthConfig({ ...COMPLETE_ENV, MIGRATE_PGUSER: "vercel_migrator" })

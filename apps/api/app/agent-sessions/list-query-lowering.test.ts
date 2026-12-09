@@ -1,12 +1,3 @@
-/**
- * ISS-9477 — the cloud Sessions compiler. A `listQuery` expression is lowered
- * to the legacy params and parsed by the same schema, so for every field and
- * operator the cloud declares, the expression and its hand-written legacy
- * equivalent must reach `buildWhere` and `buildAgentSessionOrderBy` as the
- * same request. The legacy side of every row is written out by hand, never
- * derived from the lowering, so a lowering that writes the wrong param or the
- * wrong values fails its row.
- */
 import {
   SESSION_COST_BUCKETS,
   SESSION_UNKNOWN_COST_BUCKET_ID,
@@ -40,7 +31,10 @@ import { lowerSessionListQueryExpression } from "@repo/api/src/types/session-lis
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { describe, expect, it, vi } from "vitest";
 import { listQueryRefusalMetadata } from "./list-query-param";
-import { buildAgentSessionOrderBy, buildWhere } from "./service/query-builder";
+import {
+  legacySessionListSorts,
+  sessionListLegacyFilterClauses,
+} from "./service/session-list-legacy-request";
 import {
   AGENT_SESSION_SORT_COLUMNS,
   agentSessionListQuerySchema,
@@ -56,7 +50,6 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
-const SCOPE = { organizationId: "org-1", viewerId: "viewer-1" };
 const USER_ID = "01a07463-31f5-773e-9fa9-bd1dbdac9f1b";
 const PROJECT_ID = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F9";
 const TEAM_ID = "019f0fcb-8336-7c4d-9f64-528fb9520c32";
@@ -76,7 +69,6 @@ const [PRIORITY_MEMBER] = PRIORITY_VALUES;
 type RawParams = Record<string, string | string[]>;
 
 type EquivalenceRow = {
-  /** `<field>:<operator>`, plus `+includeEmpty` when the row states it true. */
   covers: string;
   expression: ListFilterClause;
   legacy: RawParams;
@@ -99,11 +91,6 @@ const emptiness = (
     | typeof ListFilterOperator.IsNotEmpty
 ): ListFilterClause => ({ field, operator });
 
-/**
- * One row per (field, operator) the cloud capability declares, plus each
- * served `includeEmpty: true`. `quality` is pinned beside every other row so
- * the FEA-3284 default cannot make two different requests look alike.
- */
 const EQUIVALENCE_ROWS: readonly EquivalenceRow[] = [
   {
     covers: "user:isAnyOf",
@@ -244,8 +231,8 @@ describe("lowering against the legacy params", () => {
   });
 
   it.each(EQUIVALENCE_ROWS)(
-    "$covers builds the same where as its legacy params",
-    async ({ expression, legacy }) => {
+    "$covers builds the same filter clauses as its legacy params",
+    ({ expression, legacy }) => {
       const isQualityRow = expression.field === SessionListField.Quality;
       const fromLegacy = parseList(
         isQualityRow ? legacy : { quality: "all", ...legacy }
@@ -257,8 +244,8 @@ describe("lowering against the legacy params", () => {
       );
 
       expect(fromExpression).toEqual(fromLegacy);
-      expect(await buildWhere(SCOPE, fromExpression, "lastActivityAt")).toEqual(
-        await buildWhere(SCOPE, fromLegacy, "lastActivityAt")
+      expect(sessionListLegacyFilterClauses(fromExpression)).toEqual(
+        sessionListLegacyFilterClauses(fromLegacy)
       );
     }
   );
@@ -279,8 +266,8 @@ describe("lowering against the legacy params", () => {
       const fromLegacy = parseList({ sorts: `${column}:${direction}` });
 
       expect(fromExpression).toEqual(fromLegacy);
-      expect(buildAgentSessionOrderBy(fromExpression)).toEqual(
-        buildAgentSessionOrderBy(fromLegacy)
+      expect(legacySessionListSorts(fromExpression)).toEqual(
+        legacySessionListSorts(fromLegacy)
       );
     }
   );
@@ -294,37 +281,34 @@ describe("lowering against the legacy params", () => {
     const fromLegacy = parseList({ sorts: ["status:asc", "cost:desc"] });
 
     expect(fromExpression).toEqual(fromLegacy);
-    expect(buildAgentSessionOrderBy(fromExpression)).toEqual(
-      buildAgentSessionOrderBy(fromLegacy)
+    expect(legacySessionListSorts(fromExpression)).toEqual(
+      legacySessionListSorts(fromLegacy)
     );
   });
 
   it.each([
     ["only a lower bound", { min: WINDOW_START }, { startDate: WINDOW_START }],
     ["only an upper bound", { max: WINDOW_END }, { endDate: WINDOW_END }],
-  ])(
-    "lastActivity with %s writes only that bound",
-    async (_name, bounds, legacy) => {
-      const fromExpression = parseList(
-        withListQuery(
-          expressionOf([
-            {
-              field: SessionListField.LastActivity,
-              operator: ListFilterOperator.IsBetween,
-              ...bounds,
-            },
-            qualityAll(),
-          ])
-        )
-      );
-      const fromLegacy = parseList({ quality: "all", ...legacy });
+  ])("lastActivity with %s writes only that bound", (_name, bounds, legacy) => {
+    const fromExpression = parseList(
+      withListQuery(
+        expressionOf([
+          {
+            field: SessionListField.LastActivity,
+            operator: ListFilterOperator.IsBetween,
+            ...bounds,
+          },
+          qualityAll(),
+        ])
+      )
+    );
+    const fromLegacy = parseList({ quality: "all", ...legacy });
 
-      expect(fromExpression).toEqual(fromLegacy);
-      expect(await buildWhere(SCOPE, fromExpression, "lastActivityAt")).toEqual(
-        await buildWhere(SCOPE, fromLegacy, "lastActivityAt")
-      );
-    }
-  );
+    expect(fromExpression).toEqual(fromLegacy);
+    expect(sessionListLegacyFilterClauses(fromExpression)).toEqual(
+      sessionListLegacyFilterClauses(fromLegacy)
+    );
+  });
 
   it("naming the empty token with includeEmpty omitted selects it like the legacy id", () => {
     const fromExpression = parseList(
@@ -683,7 +667,6 @@ describe("refusals", () => {
       const parsed = agentSessionListQuerySchema.safeParse(params);
 
       expect(parsed.success).toBe(false);
-      // Strict: an absent `field` is omitted, never serialized as undefined.
       expect(
         listQueryRefusalMetadata(parsed.error?.issues ?? [])
       ).toStrictEqual(refused);
@@ -845,7 +828,6 @@ function qualityAll(): ListFilterClause {
   return anyOf(SessionListField.Quality, ["all"]);
 }
 
-/** A field id outside `SessionListField`, which is the point of the case. */
 function bogusField(field: string): SessionListField {
   return field as SessionListField;
 }

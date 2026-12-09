@@ -105,9 +105,7 @@ describe("cloneDataFromPublic — default deps (deps = {})", () => {
   it("falls back to createSslClient, console, and process.env when no deps are supplied", async () => {
     const { client } = makeClient({ tables: [] });
     mockCreateSslClient.mockReturnValueOnce(client);
-    const consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {
-      // silence
-    });
+    const consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const originalConnectTimeout = process.env.CLONE_CONNECT_TIMEOUT_MS;
     process.env.CLONE_CONNECT_TIMEOUT_MS = "4321";
 
@@ -121,7 +119,6 @@ describe("cloneDataFromPublic — default deps (deps = {})", () => {
       }
     }
 
-    // The override is read from process.env.
     expect(mockCreateSslClient).toHaveBeenCalledWith(DATABASE_URL, {
       connectionTimeoutMillis: 4321,
     });
@@ -147,8 +144,6 @@ describe("cloneDataFromPublic — FK graph edge cases (getTablesInFkOrder)", () 
       env: {},
     });
 
-    // A self-loop would otherwise block topo-sort readiness forever; the table
-    // still gets cloned and no FK-cycle warning fires for it.
     expect(issued.some((sql) => sql.startsWith("INSERT INTO"))).toBe(true);
     expect(logger.warn).not.toHaveBeenCalledWith(
       expect.stringContaining("FK cycle")
@@ -158,8 +153,6 @@ describe("cloneDataFromPublic — FK graph edge cases (getTablesInFkOrder)", () 
   it("drops and warns about an FK edge whose endpoint is outside the clone set", async () => {
     const { client } = makeClient({
       tables: ["document"],
-      // `preview_schemas` is excluded from the clone set (CLONE_SKIP_TABLES),
-      // so this edge's parent is never in `deps` and must be dropped loudly.
       fkEdges: [{ child: "document", parent: "preview_schemas" }],
       tableColumns: { document: [col({ column_name: "id" })] },
     });

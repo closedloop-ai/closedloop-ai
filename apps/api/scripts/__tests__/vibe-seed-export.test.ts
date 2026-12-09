@@ -22,7 +22,6 @@ vi.mock("pg", () => ({
 import { batchRows, exportVibeSeed } from "../vibe-seed/export";
 
 const ROW = '{"id":1,"name":"Acme Co"}';
-/** One row's escaped size plus its comma, as the batcher counts it. */
 const ROW_COST = JSON.stringify(ROW).length - 2 + 1;
 
 describe("batchRows (ISS-12056)", () => {

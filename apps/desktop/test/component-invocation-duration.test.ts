@@ -152,8 +152,6 @@ describe("invocation timing producer", () => {
     expect(candidates[0]?.durationMs).toBeNull();
   });
 
-  // tamsinb on #8910: invalid evidence used to throw out of the derivation and
-  // lose every row in the set; it now refuses that one call's duration only.
   it("keeps a missing bracket unknown and refuses invalid source evidence", () => {
     expect(measuredInvocationTiming(start, null)).toEqual({});
     expect(measuredInvocationTiming(null, end)).toEqual({});
@@ -200,8 +198,6 @@ describe("invocation timing producer", () => {
     }
   });
 
-  // tamsinb on #8910: a flat sidecar `tool_result` line carries the call and
-  // its result together, so it holds no result instant to measure against.
   it("does not measure a flat sidecar tool_result record as a zero-length call", async () => {
     const filePath = writeClaudeTranscript(
       "sess-flat-duration",

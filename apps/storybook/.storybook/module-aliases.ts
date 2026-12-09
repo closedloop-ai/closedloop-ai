@@ -1,31 +1,7 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 
-/**
- * Module aliases every Storybook consumer of this repo's source needs.
- *
- * Two builders index the same story corpus and both must resolve it
- * identically: Storybook's Vite build (`main.ts`'s `viteFinal`, ISS-10257) and
- * the Vitest portable-stories sweep (`apps/storybook/vitest.config.ts`,
- * ISS-5287).
- * They lived as one inline map until the sweep existed; a second hand-copied map
- * would drift, and the failure mode is quiet — the sweep would just stop being
- * able to import some stories while still reporting green on the rest.
- *
- * Deliberately free of `import.meta`: Storybook loads `main.ts` through its own
- * transpile step, so `import.meta.dirname` is not reliably available there even
- * though `import.meta.url` is. Callers compute their own repo root and pass it
- * in.
- *
- * `zod` is NOT here — that alias exists only to defeat a pnpm hoisting quirk in
- * the builder's resolver and is main.ts's business.
- *
- * ORDER IS PART OF THE CONTRACT. Vite matches aliases in declaration order, so
- * the `@repo` catch-all is returned LAST and every more specific `@repo/*`
- * entry must be declared before it — including any a caller adds around this
- * map, which is why `main.ts` puts `@repo/design-system` ahead of the spread.
- */
-
-/** Subpaths of `@closedloop-ai/telemetry-contract` that live at its root. */
 const TELEMETRY_CONTRACT_ROOT_MODULES = [
   "app",
   "app-exception-origin",
@@ -35,7 +11,6 @@ const TELEMETRY_CONTRACT_ROOT_MODULES = [
   "sync",
 ] as const;
 
-/** Subpaths of `@closedloop-ai/telemetry-contract` that live under `src/`. */
 const TELEMETRY_CONTRACT_SRC_MODULES = [
   "attributes",
   "emit",
@@ -46,20 +21,6 @@ const TELEMETRY_CONTRACT_SRC_MODULES = [
   "span",
   "test-fixtures",
   "validate",
-] as const;
-
-/** Subpaths of `@repo/shared-platform`, all under `src/`. */
-const SHARED_PLATFORM_MODULES = [
-  "detection-store",
-  "gateway-constants",
-  "gateway-dispatch",
-  "gateway-fetch-shim",
-  "gateway-probe",
-  "keyless-telemetry",
-  "relay-request-model",
-  "routing-store",
-  "storage",
-  "types",
 ] as const;
 
 /**
@@ -73,21 +34,18 @@ export function storybookModuleAliases(
     "packages",
     "telemetry-contract"
   );
-  const sharedPlatformSrcPath = join(
-    repoRoot,
-    "packages",
-    "shared-platform",
-    "src"
-  );
-
   const aliases: Record<string, string> = {
-    // App-core stories consume API-owned display vocabularies directly from
-    // source. Next's tsconfig-path resolver can otherwise rewrite these deep
-    // imports to a relative module id that Storybook's Vite runtime cannot
-    // load after HMR. Keep the Vite build and the portable-stories sweep on
-    // the same package-root mapping.
     "@repo/api": join(repoRoot, "packages", "api"),
+    // This edition publishes loops-api and shared-platform as built
+    // @closedloop-ai packages, so workspaceExportAliases skips them; their
+    // @repo spelling reads source.
     "@repo/loops-api": join(repoRoot, "packages", "loops-api", "src"),
+    "@repo/shared-platform": join(
+      repoRoot,
+      "packages",
+      "shared-platform",
+      "src"
+    ),
     "@": join(repoRoot, "apps", "app"),
   };
 
@@ -104,45 +62,6 @@ export function storybookModuleAliases(
       `${moduleName}.ts`
     );
   }
-  for (const moduleName of SHARED_PLATFORM_MODULES) {
-    aliases[`@repo/shared-platform/${moduleName}`] = join(
-      sharedPlatformSrcPath,
-      `${moduleName}.ts`
-    );
-  }
-
-  // Review on PR #7270 (marisolashgrove): these three were hand-copied into both
-  // `main.ts` and `vitest.config.ts`, which is the drift this module exists to
-  // prevent. `cost` is consumed from source and resolved through package
-  // `exports` by Next, so only the source-reading builders need them.
-  // The catch-all stays last for the ordering contract above.
-  aliases["@repo/cost"] = join(repoRoot, "packages", "cost", "src");
-  aliases["@repo/document-schema"] = join(
-    repoRoot,
-    "packages",
-    "document-schema",
-    "src"
-  );
-  // apps/app/env.ts reads `@repo/realtime-contract/protocol`, whose `exports`
-  // entry points into `src/`.
-  aliases["@repo/realtime-contract"] = join(
-    repoRoot,
-    "packages",
-    "realtime-contract",
-    "src"
-  );
-  // packages/app/shared/realtime reads `@repo/realtime-client/*`, whose
-  // `exports` entries point into `src/`.
-  aliases["@repo/realtime-client"] = join(
-    repoRoot,
-    "packages",
-    "realtime-client",
-    "src"
-  );
-  // Surfaces mounts the live app's route components, which read Clerk.
-  // Storybook has no Clerk instance, so `@clerk/nextjs` resolves to a
-  // signed-in stand-in (./clerk-nextjs-mock.tsx). Subpaths first: the bare
-  // key is a prefix alias. The two subpath mocks are apps/app's own.
   aliases["@clerk/nextjs/errors"] = join(
     repoRoot,
     "apps/app/vitest-mocks/clerk-nextjs-errors.ts"
@@ -155,14 +74,94 @@ export function storybookModuleAliases(
     repoRoot,
     "apps/storybook/.storybook/clerk-nextjs-mock.tsx"
   );
-  // The live document routes' editor waits on a Liveblocks room Storybook
-  // cannot sync, so room ids resolve to none and the editor takes its
-  // room-less branch (./collaboration-room-utils-mock.ts).
   aliases["@repo/collaboration/shared/room-utils"] = join(
     repoRoot,
     "apps/storybook/.storybook/collaboration-room-utils-mock.ts"
   );
+  Object.assign(aliases, workspaceExportAliases(repoRoot));
   aliases["@repo"] = join(repoRoot, "packages");
 
   return aliases;
+}
+
+const PROBED_EXTENSIONS = new Set(["", ".js", ".jsx", ".ts", ".tsx"]);
+const EXPORT_CONDITIONS = ["import", "default"] as const;
+
+type ExportTarget = string | { [condition: string]: ExportTarget };
+const ExportTargetSchema: z.ZodType<ExportTarget> = z.lazy(() =>
+  z.union([z.string(), z.record(z.string(), ExportTargetSchema)])
+);
+const ExportsSchema = z.record(z.string(), ExportTargetSchema);
+const WorkspaceManifestSchema = z.object({
+  name: z.string().optional(),
+  exports: z.unknown().optional(),
+});
+
+function workspaceExportAliases(repoRoot: string): Record<string, string> {
+  const entries: [string, string][] = [];
+  const packagesDir = join(repoRoot, "packages");
+  for (const dir of readdirSync(packagesDir)) {
+    const manifestPath = join(packagesDir, dir, "package.json");
+    if (!existsSync(manifestPath)) {
+      continue;
+    }
+    const { name, exports } = WorkspaceManifestSchema.parse(
+      JSON.parse(readFileSync(manifestPath, "utf8"))
+    );
+    if (!(name?.startsWith("@repo/") && exports)) {
+      continue;
+    }
+    for (const [subpath, target] of Object.entries(
+      ExportsSchema.parse(exports)
+    )) {
+      entries.push(exportAlias(name, subpath, target, join(packagesDir, dir)));
+    }
+  }
+  entries.sort(([a], [b]) => b.length - a.length);
+  const aliases: Record<string, string> = {};
+  for (const [find, replacement] of entries) {
+    if (find in aliases) {
+      throw new Error(`Two \`exports\` entries alias "${find}".`);
+    }
+    aliases[find] = replacement;
+  }
+  return aliases;
+}
+
+function exportAlias(
+  name: string,
+  subpath: string,
+  exportTarget: ExportTarget,
+  packageDir: string
+): [string, string] {
+  const target = resolveExportTarget(exportTarget);
+  const find = `${name}${subpath.slice(1)}`;
+  if (target !== undefined && !subpath.includes("*") && !target.includes("*")) {
+    return [find, join(packageDir, target)];
+  }
+  const star = target?.indexOf("*") ?? -1;
+  if (
+    target === undefined ||
+    !(subpath === "./*" || subpath.endsWith("/*")) ||
+    subpath.indexOf("*") !== subpath.length - 1 ||
+    target[star - 1] !== "/" ||
+    target.includes("*", star + 1) ||
+    !PROBED_EXTENSIONS.has(target.slice(star + 1))
+  ) {
+    throw new Error(
+      `${name}'s \`exports\` entry "${subpath}" has no Vite string-alias ` +
+        "equivalent; teach apps/storybook/.storybook/module-aliases.ts its shape."
+    );
+  }
+  return [find.slice(0, -2), join(packageDir, target.slice(0, star - 1))];
+}
+
+function resolveExportTarget(target: ExportTarget): string | undefined {
+  if (typeof target === "string") {
+    return target;
+  }
+  const condition = EXPORT_CONDITIONS.find((key) => key in target);
+  return condition === undefined
+    ? undefined
+    : resolveExportTarget(target[condition]);
 }

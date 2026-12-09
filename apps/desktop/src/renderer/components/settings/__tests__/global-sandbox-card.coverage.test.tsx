@@ -10,11 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopAppPanel } from "../../../settings-v2/panels/desktop-app-panel";
 import { desktopAppPanelMountReads } from "./desktop-app-panel-mount-reads";
 
-// Targets the GlobalSandboxSection branches not exercised by the sibling
-// settings-panel-global-sandbox.test.tsx suite: the isUnchanged early return in
-// handleSave, the Enter-key submit path, and the (absent) inline feedback
-// rendering for a clean, unmodified value.
-
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
   window,
   "desktopApi"
@@ -89,8 +84,6 @@ describe("GlobalSandboxSection — unchanged-value guard, Enter submit, feedback
     await waitFor(() => {
       expect(getSandboxInput().value).toBe(GLOBAL_SANDBOX);
     });
-    // Let the debounced inspection settle, so knownInvalid is false and only
-    // isUnchanged can stop the save.
     await waitFor(() =>
       expect(inspectSandboxPath).toHaveBeenCalledWith(GLOBAL_SANDBOX)
     );
@@ -101,7 +94,6 @@ describe("GlobalSandboxSection — unchanged-value guard, Enter submit, feedback
       name: "Save",
     }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
-    // A disabled button never fires onClick; Enter reaches handleSave directly.
     fireEvent.keyDown(getSandboxInput(), { key: "Enter" });
 
     expect(updateSettings).not.toHaveBeenCalled();

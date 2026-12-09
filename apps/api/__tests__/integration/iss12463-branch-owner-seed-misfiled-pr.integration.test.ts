@@ -42,19 +42,12 @@ import {
 import { pullRequestEvent } from "./branch-artifact-flow-helpers";
 import { seedBranchTestContext } from "./branch-artifact-test-helpers";
 
-/**
- * ISS-12463 (PR #8916 review): the owner seed is set-if-NULL, so its first
- * stamp is final. A write that lands a PR's creator while the PR is filed under
- * a Branch other than its GitHub head must not stamp that Branch; the refile
- * that moves the PR seeds the head Branch instead.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin which Branch each GitHub writer seeds inside its own write, not the boundary of the transaction that write opens"
 );
 
 const mocks = vi.hoisted(() => ({
   parseArtifactReferences: vi.fn().mockReturnValue([]),
-  publishDirtyScopes: vi.fn().mockResolvedValue(undefined),
   reconcileLabels: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -68,10 +61,6 @@ vi.mock(
     reconcilePullRequestLabelsForWebhook: mocks.reconcileLabels,
   })
 );
-
-vi.mock("@/app/webhooks/github/handlers/dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: mocks.publishDirtyScopes,
-}));
 
 vi.mock("@repo/github", async () => {
   const actual =
@@ -240,7 +229,6 @@ describe.skipIf(!HAS_DATABASE)("ISS-12463 misfiled PR owner seed", () => {
   });
 });
 
-/** A second org member whose GitHub login is the provider fixtures' PR author. */
 async function connectProviderAuthor(organizationId: string): Promise<string> {
   const author = await createTestUser(organizationId);
   await seedGitHubConnection({
@@ -251,7 +239,6 @@ async function connectProviderAuthor(organizationId: string): Promise<string> {
   return author.id;
 }
 
-/** Where the fixture's PR sits now, and who each Branch involved is assigned to. */
 async function readSeedOutcome(fixture: WriterFixture) {
   const filed = await withDb((db) =>
     db.pullRequestDetail.findUniqueOrThrow({
@@ -294,7 +281,6 @@ async function readGitHubRepoId(fixture: WriterFixture): Promise<string> {
   return repository.githubRepoId;
 }
 
-/** GitHub's head reported in the PR's own repository, so the head is confirmed. */
 function ownRepositoryHead(
   fixture: WriterFixture,
   providerRepositoryId: string,

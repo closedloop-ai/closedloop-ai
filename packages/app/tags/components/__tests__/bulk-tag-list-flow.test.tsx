@@ -3,14 +3,12 @@ import {
   batchItemApplied,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import {
   ArtifactTagAvailability,
   type Tag,
   TagColor,
   TagEntityType,
 } from "@repo/api/src/types/tag";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { TableBulkActions } from "@repo/design-system/components/ui/table-bulk-actions";
 import { EMPTY_TABLE_GROUPING } from "@repo/design-system/components/ui/table-toolbar-model";
 import { TooltipProvider } from "@repo/design-system/components/ui/tooltip";
@@ -60,10 +58,7 @@ const IDS = [
   "11111111-1111-4111-8111-111111111111",
   "22222222-2222-4222-8222-222222222222",
 ];
-const LIST_FLAGS = [
-  SESSIONS_ARTIFACT_TAGS_FLAG_KEY,
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-];
+const LIST_FLAGS: string[] = [];
 const TAGS: Tag[] = [TagColor.Blue, TagColor.Red].map((color, index) => ({
   id: `tag-${index}`,
   name: index === 0 ? "backend" : "urgent",
@@ -143,11 +138,6 @@ describe("production list tag wiring", () => {
     expect(writes).toEqual([]);
   });
 
-  /**
-   * DT-R05, changed by the ISS-12305 review: the catalog is parsed row by row,
-   * so an entry this build cannot read is dropped instead of failing the whole
-   * picker. Only a body that is not a list still reports a catalog error.
-   */
   it("drops an unreadable catalog entry and offers no write for it (DT-R05)", async () => {
     const writes = renderPickerWithCatalog([
       { id: "malformed-tag", color: TagColor.Blue },
@@ -196,7 +186,7 @@ describe("production list tag wiring", () => {
       const { container } = render(
         <AppCoreStoryProviders enabledFlags={LIST_FLAGS}>
           <TooltipProvider>
-            <List entity={entity} />
+            <List entity={entity} nameOnly />
           </TooltipProvider>
         </AppCoreStoryProviders>
       );
@@ -298,8 +288,6 @@ describe("production list tag wiring", () => {
         entityType: TagEntityType.Artifact,
         entityIds: IDS,
       });
-      // Operator ruling on the ISS-12305 review (Asana precedent): the picker
-      // closes and the selection stays.
       await waitFor(() =>
         expect(screen.queryByRole("button", { name: TAGS[0].name })).toBeNull()
       );
@@ -420,10 +408,7 @@ describe("production list tag wiring", () => {
       restoreWidth = stubContainerWidthPx(1440);
       const user = userEvent.setup({ delay: null });
       const { container } = render(
-        <AppCoreStoryProviders
-          apiRoutes={routes}
-          enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
-        >
+        <AppCoreStoryProviders apiRoutes={routes} enabledFlags={[]}>
           <TooltipProvider>
             <List entity={entity} />
           </TooltipProvider>
@@ -525,14 +510,22 @@ describe("production list tag wiring", () => {
 function List({
   entity,
   branchRows = BRANCHES,
+  nameOnly = false,
 }: {
   entity: "sessions" | "branches";
   branchRows?: readonly BranchRow[];
+  nameOnly?: boolean;
 }) {
   const sessionActions = useSessionsBulkTagActions(ROWS);
   const branchActions = useBranchesBulkTagActions(branchRows);
   if (entity === "branches") {
-    return <BranchesList bulkActions={branchActions} rows={branchRows} />;
+    return (
+      <BranchesList
+        bulkActions={branchActions}
+        nameOnly={nameOnly}
+        rows={branchRows}
+      />
+    );
   }
   return (
     <SessionsListSurfaceV2
@@ -547,7 +540,7 @@ function List({
           search: "",
           sortBy: null,
           sortDir: "asc",
-          visibleColumnIds: new Set(["status"]),
+          visibleColumnIds: nameOnly ? new Set() : new Set(["status"]),
         },
         onChange: () => undefined,
       }}
@@ -557,18 +550,20 @@ function List({
   );
 }
 
-/** The shared Branches surface with only the props a selection flow reads. */
 function BranchesList({
   bulkActions,
+  nameOnly,
   rows,
 }: {
   bulkActions: ReturnType<typeof useBranchesBulkTagActions>;
+  nameOnly: boolean;
   rows: readonly BranchRow[];
 }) {
-  const { dateRange, sortDir, sortKey, visibleColumns } = useBranchViewState(
-    undefined,
-    true
-  );
+  const view = useBranchViewState(undefined, true);
+  const { dateRange, sortDir, sortKey } = view;
+  const visibleColumns: typeof view.visibleColumns = nameOnly
+    ? new Set()
+    : view.visibleColumns;
   const items = [...rows];
   const noop = () => undefined;
   return (
@@ -579,7 +574,6 @@ function BranchesList({
         kind: BranchCohortNoticeKind.Hidden,
         total: items.length,
       }}
-      comparisonSuppressedByFilter={false}
       hasActiveFilters={false}
       hasWindow={false}
       isError={false}
@@ -617,7 +611,6 @@ function BranchesList({
   );
 }
 
-/** Mounts the shared picker over a fixture catalog body; returns the writes it sends. */
 function renderPickerWithCatalog(catalog: unknown): unknown[] {
   const writes: unknown[] = [];
   render(

@@ -7,7 +7,6 @@ import {
 import type { EntityListCustomFieldsController } from "@repo/app/custom-fields/hooks/use-entity-list-custom-fields-controller";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -16,19 +15,13 @@ import { BranchesListSurfaceV2 } from "../branches-list-surface-v2";
 import { branchesListSurfaceV2SummaryPropsFixture } from "./branches-list-surface-v2-props.fixtures";
 import { branchesToolbarPropsFixture } from "./branches-toolbar-props.fixtures";
 
-/**
- * ISS-12663 — the Branches list offers the org's custom-field columns and Add
- * field the way the Sessions list does, driven through the production surface
- * with the controller a host supplies.
- */
-
 const ARTIFACT_ID = "01a15400-0000-7000-8000-0000000000b1";
 const FIELD_ID = "01a15400-0000-7000-8000-0000000000f1";
 const FIELD_NAME = "Quarter";
 const FIELD_VALUE = "Q4 launch";
 const ADD_FIELD_NAME = "Add field";
-/** The shared cell's own accessible name: the field, then the row's label. */
-const EDIT_CELL_NAME = /^Edit Quarter for feature\/a$/i;
+/** The champion scalar cell's own accessible name: the field, then the row's label. */
+const CELL_NAME = /^Quarter for feature\/a$/i;
 const VISIBLE_COLUMNS = new Set(["owner", "status", "repo"]);
 const FIXED_DATE = new Date("2026-10-01T00:00:00.000Z");
 
@@ -104,30 +97,29 @@ describe("Branches list custom-field columns (ISS-12663)", () => {
     expect(
       screen.getByRole("columnheader", { name: FIELD_NAME })
     ).toBeInTheDocument();
-    expect(screen.getByText(FIELD_VALUE)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: CELL_NAME })).toHaveValue(
+      FIELD_VALUE
+    );
   });
 
   it("offers Add field, and opens the shared Add field dialog from the header", async () => {
     const user = userEvent.setup();
     renderSurface({ customFields: controller() });
 
-    await user.click(screen.getByRole("button", { name: ADD_FIELD_NAME }));
+    await user.click(headerAddField());
 
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
-  it("keeps custom fields and Add field after rollout row actions", () => {
+  it("keeps custom fields and Add field last with the rollout row menu on", () => {
     renderSurface({ customFields: controller(), rolloutEnabled: true });
 
     expect(
       screen.getByRole("columnheader", { name: FIELD_NAME })
     ).toBeVisible();
-    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeVisible();
-    // ISS-13007: the toolbar offers Add field too, so pick the header's own.
-    const addField = screen
-      .getAllByRole("button", { name: ADD_FIELD_NAME })
-      .find((button) => button.closest('[role="columnheader"]'));
-    expect(addField?.closest('[role="columnheader"]')).toHaveAttribute(
+    // ISS-14491 ("Drop it"): the row menu opens on a right-click, no column.
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
+    expect(headerAddField().closest('[role="columnheader"]')).toHaveAttribute(
       "aria-colindex",
       String(screen.getAllByRole("columnheader").length)
     );
@@ -136,8 +128,7 @@ describe("Branches list custom-field columns (ISS-12663)", () => {
   it("reaches Add field from the keyboard through the header's roving walk", () => {
     renderSurface({ customFields: controller() });
 
-    const addField = screen.getByRole("button", { name: ADD_FIELD_NAME });
-    const header = addField.closest('[role="columnheader"]');
+    const header = headerAddField().closest('[role="columnheader"]');
 
     expect(header).not.toBeNull();
     expect(header).toHaveAttribute("data-grid-cell");
@@ -185,8 +176,7 @@ describe("Branches list custom-field columns (ISS-12663)", () => {
     const onValueChange = vi.fn().mockResolvedValue(undefined);
     renderSurface({ customFields: controller({ onValueChange }) });
 
-    fireEvent.click(screen.getByRole("button", { name: EDIT_CELL_NAME }));
-    const input = screen.getByRole("textbox", { name: EDIT_CELL_NAME });
+    const input = screen.getByRole("textbox", { name: CELL_NAME });
     fireEvent.change(input, { target: { value: "Q1" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
@@ -195,6 +185,17 @@ describe("Branches list custom-field columns (ISS-12663)", () => {
     );
   });
 });
+
+/** ISS-13007: the toolbar offers Add field too, so pick the header's own. */
+function headerAddField(): HTMLElement {
+  const addField = screen
+    .getAllByRole("button", { name: ADD_FIELD_NAME })
+    .find((button) => button.closest('[role="columnheader"]'));
+  if (!addField) {
+    throw new Error("Missing the header's Add field");
+  }
+  return addField;
+}
 
 function controller(
   overrides: Partial<EntityListCustomFieldsController> = {}
@@ -249,7 +250,7 @@ function renderSurface({
     return render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         {surface}

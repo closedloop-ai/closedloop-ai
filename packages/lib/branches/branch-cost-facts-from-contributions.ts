@@ -12,13 +12,6 @@ import type {
 import { timestampIsTrustworthy } from "./branch-metric-windows";
 import { branchMetricWindowKey } from "./branch-pull-request-metrics";
 
-/**
- * Per-window cost facts from in-memory cost contributions, for a producer that
- * has fixtures rather than a database (the prototypes sandbox). Production
- * producers fold the same facts in SQL, so this carries no rule of its own: an
- * event is usable when it has a non-negative cost and a positive divisor, and an
- * event whose instant cannot be read is unusable in every window.
- */
 export function costFactsFromContributions(
   contributions: readonly BranchMetricCostContribution[],
   windows: readonly BranchMetricWindow[]

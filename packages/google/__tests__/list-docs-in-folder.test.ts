@@ -1,21 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * The listing half of the Google Drive folder-import contract (ISS-5291).
- *
- * `listDocsInFolder` is what bounds the whole import: it asks Drive for a
- * single 100-item page and ignores `nextPageToken`, so every downstream count
- * — including the service's `totalDocsInFolder` — is capped at 100 no matter
- * how large the folder actually is.
- *
- * That cap is asserted here rather than assumed, because the import service
- * carries a >100 truncation branch whose reachability depends entirely on it.
- * If pagination is ever added, this test fails first and points at the
- * consumers that must change with it: the service's truncation reporting and
- * the import modal, which today has nothing extra to tell the user precisely
- * because this function cannot return more than a page.
- */
-
 const GOOGLE_DOCS_MIME_TYPE = "application/vnd.google-apps.document";
 
 const { mockFilesList, mockDrive } = vi.hoisted(() => {
@@ -64,8 +48,6 @@ describe("listDocsInFolder", () => {
   });
 
   it("stops at the first page even when Drive reports more are available", async () => {
-    // Drive says there is another page. Today the function ignores it — this is
-    // the cap the import service's truncation branch depends on.
     mockFilesList.mockResolvedValue({
       data: { files: makeFiles(100), nextPageToken: "page-2" },
     });
@@ -92,8 +74,6 @@ describe("listDocsInFolder", () => {
 
     await listDocsInFolder(FOLDER_ID, ACCESS_TOKEN);
 
-    // A wider projection would cost latency for data nothing reads; a narrower
-    // one would silently blank a field in the mapped result below.
     expect(mockFilesList.mock.calls[0]?.[0]).toMatchObject({
       fields: "files(id, name, mimeType)",
     });
@@ -140,8 +120,6 @@ describe("listDocsInFolder", () => {
   it("rethrows so the caller can classify the failure", async () => {
     mockFilesList.mockRejectedValue(new Error("Request failed with 403"));
 
-    // The import service maps 403/404 to specific folder-level messages, which
-    // only works because this function does not swallow the error.
     await expect(
       listDocsInFolder(FOLDER_ID, ACCESS_TOKEN)
     ).rejects.toThrowError("Request failed with 403");

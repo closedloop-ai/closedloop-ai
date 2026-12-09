@@ -7,15 +7,6 @@ import { personRequestShape } from "../person-request";
 import { vibeEnvironmentHandler } from "../respond";
 import { mintVibeEnvironmentDesktopSession } from "../service";
 
-/**
- * ISS-12056 (decision 5): a Desktop session in the branch's vibe environment
- * for the person's own user, from the claim their laptop's profile made
- * (`vibe:profile auth-claim`): the refresh token's SHA-256, the Ed25519 public
- * key, and the gateway id. None of them can refresh a session without the
- * token and private key, which never leave the laptop. A repeat claim answers
- * with the session it already has.
- */
-
 export const maxDuration = 30;
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;

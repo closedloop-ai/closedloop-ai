@@ -1,11 +1,3 @@
-/**
- * Tests for the bulk stack-ranking client (ISS-8999): that the hooks call the
- * bulk endpoint with the caller's order, invalidate both the tree and the
- * rank-state caches once a rewrite settles (including after a rejection, where
- * the client's picture is known to be stale), and that the older-server
- * fallback predicate answers only for the status a missing endpoint produces.
- */
-
 import type {
   BulkRankArtifactsResponse,
   ProjectRankStateResponse,
@@ -40,8 +32,6 @@ const ROOT_A = "22222222-2222-7222-8222-222222222222";
 const ROOT_B = "33333333-3333-7333-8333-333333333333";
 const EPOCH = "a".repeat(32);
 
-// Cached tree data is seeded with no observer, which the shared harness's
-// gcTime of 0 would collect before the mutation reads it.
 function createRetainingQueryClient() {
   return new QueryClient({
     defaultOptions: {

@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "ISS-15183: prospective provider-state evidence is populated by authenticated GitHub observations and integration fixtures, not invented production conflict history."
+}

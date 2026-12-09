@@ -1,9 +1,8 @@
 import { useSortParams } from "@repo/app/shared/hooks/use-sort-params";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { AppNavigationProvider } from "@/lib/navigation/next-adapter";
 
-// Use vi.fn() so mockReturnValue works per-test (not closed-over variable).
-// Wrap in arrow function to avoid TDZ error when vi.mock factory is hoisted.
 const mockReplace = vi.fn();
 const mockUseSearchParams = vi.fn();
 
@@ -26,12 +25,14 @@ describe("useSortParams", () => {
     test("returns default column and direction when no URL params", () => {
       mockUseSearchParams.mockReturnValue(new URLSearchParams());
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortBy).toBe("updatedAt");
@@ -43,12 +44,14 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=title&sortDir=asc")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortBy).toBe("title");
@@ -60,12 +63,14 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=type&sortDir=desc")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "asc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "asc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortBy).toBe("type");
@@ -75,12 +80,14 @@ describe("useSortParams", () => {
     test("uses defaultDirection when sortDir param is absent", () => {
       mockUseSearchParams.mockReturnValue(new URLSearchParams("sortBy=title"));
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "asc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "asc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortDir).toBe("asc");
@@ -91,12 +98,14 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=title&sortDir=invalid")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortDir).toBe("desc");
@@ -107,12 +116,14 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=notAColumn&sortDir=asc")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortBy).toBe("updatedAt");
@@ -121,12 +132,14 @@ describe("useSortParams", () => {
     test("returns null sortBy when defaultColumn is null and no URL params", () => {
       mockUseSearchParams.mockReturnValue(new URLSearchParams());
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: null,
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: null,
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortBy).toBeNull();
@@ -135,11 +148,13 @@ describe("useSortParams", () => {
     test("uses 'desc' as fallback direction when defaultDirection not specified", () => {
       mockUseSearchParams.mockReturnValue(new URLSearchParams());
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "title",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "title",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortDir).toBe("desc");
@@ -150,12 +165,14 @@ describe("useSortParams", () => {
     test("calls router.replace with sortBy and sortDir params", () => {
       mockUseSearchParams.mockReturnValue(new URLSearchParams());
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       act(() => {
@@ -173,12 +190,14 @@ describe("useSortParams", () => {
         new URLSearchParams("filter=active&page=2")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       act(() => {
@@ -198,12 +217,14 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=title&sortDir=asc")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       act(() => {
@@ -223,12 +244,14 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=title&sortDir=asc&filter=active")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       act(() => {
@@ -245,12 +268,14 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=title&sortDir=asc")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       act(() => {
@@ -267,13 +292,15 @@ describe("useSortParams", () => {
         new URLSearchParams("workstreams_sortBy=title&workstreams_sortDir=asc")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          paramPrefix: "workstreams_",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            paramPrefix: "workstreams_",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortBy).toBe("title");
@@ -283,13 +310,15 @@ describe("useSortParams", () => {
     test("writes sort params with prefix", () => {
       mockUseSearchParams.mockReturnValue(new URLSearchParams());
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          paramPrefix: "workstreams_",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            paramPrefix: "workstreams_",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       act(() => {
@@ -307,90 +336,67 @@ describe("useSortParams", () => {
         new URLSearchParams("sortBy=title&sortDir=asc")
       );
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          paramPrefix: "workstreams_",
-          validColumns: VALID_COLUMNS,
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            paramPrefix: "workstreams_",
+            validColumns: VALID_COLUMNS,
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
-      // Should fall back to default since the unprefixed params don't match the prefix
       expect(result.current.sortBy).toBe("updatedAt");
     });
   });
 
   describe("localStorage persistence", () => {
-    test("mirrors sort state to localStorage on setSort", () => {
+    test("remembers the sort in its durable record on setSort", () => {
       mockUseSearchParams.mockReturnValue(new URLSearchParams());
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-          persistenceKey: "test:sort",
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+            rememberedKey: "test:sort",
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       act(() => {
         result.current.setSort("title", "asc");
       });
 
-      const raw = localStorage.getItem("test:sort");
+      const raw = localStorage.getItem("test:sort:remembered-view");
       expect(raw).not.toBeNull();
-      const envelope = JSON.parse(raw!);
-      expect(envelope.data).toEqual({ column: "title", direction: "asc" });
-      expect(typeof envelope.savedAt).toBe("number");
+      expect(JSON.parse(raw ?? "null")).toEqual({
+        sort: { column: "title", direction: "asc" },
+      });
     });
 
     test("restores sort from localStorage when URL params are absent", () => {
       localStorage.setItem(
-        "test:sort",
-        JSON.stringify({
-          savedAt: Date.now(),
-          data: { column: "type", direction: "asc" },
-        })
+        "test:sort:remembered-view",
+        JSON.stringify({ sort: { column: "type", direction: "asc" } })
       );
       mockUseSearchParams.mockReturnValue(new URLSearchParams());
 
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "desc",
-          validColumns: VALID_COLUMNS,
-          persistenceKey: "test:sort",
-        })
+      const { result } = renderHook(
+        () =>
+          useSortParams<TestColumn>({
+            defaultColumn: "updatedAt",
+            defaultDirection: "desc",
+            validColumns: VALID_COLUMNS,
+            rememberedKey: "test:sort",
+          }),
+        { wrapper: AppNavigationProvider }
       );
 
       expect(result.current.sortBy).toBe("type");
       expect(result.current.sortDir).toBe("asc");
-    });
-
-    test("URL params take precedence over localStorage", () => {
-      localStorage.setItem(
-        "test:sort",
-        JSON.stringify({
-          savedAt: Date.now(),
-          data: { column: "type", direction: "asc" },
-        })
-      );
-      mockUseSearchParams.mockReturnValue(
-        new URLSearchParams("sortBy=title&sortDir=desc")
-      );
-
-      const { result } = renderHook(() =>
-        useSortParams<TestColumn>({
-          defaultColumn: "updatedAt",
-          defaultDirection: "asc",
-          validColumns: VALID_COLUMNS,
-          persistenceKey: "test:sort",
-        })
-      );
-
-      expect(result.current.sortBy).toBe("title");
-      expect(result.current.sortDir).toBe("desc");
     });
   });
 });

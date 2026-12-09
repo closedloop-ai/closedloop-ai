@@ -16,12 +16,6 @@ import {
 import { errorResponse, successResponse } from "@/lib/route-utils";
 import { linearService } from "./service";
 
-/**
- * GET /integrations/linear
- *
- * Get the Linear integration status for the current organization.
- * Returns connection status, organization name, and available teams.
- */
 export const GET = withAnyAuth<LinearIntegrationStatus, "/integrations/linear">(
   async ({ user }) => {
     try {
@@ -35,12 +29,6 @@ export const GET = withAnyAuth<LinearIntegrationStatus, "/integrations/linear">(
   }
 );
 
-/**
- * DELETE /integrations/linear
- *
- * Disconnect the Linear integration for the current organization.
- * Revokes the access token and deletes the integration record.
- */
 export const DELETE = withAnyAuth<
   LinearDisconnectResponse,
   "/integrations/linear"
@@ -53,7 +41,6 @@ export const DELETE = withAnyAuth<
           user.organizationId,
           recordOrganizationWrite(receipts)
         );
-        // ISS-12552: with no integration to disconnect nothing is written.
         await recordNoOpUnlessRecorded(receipts);
         return successResponse(
           withOperationReceipt({ disconnected: true }, receipts)

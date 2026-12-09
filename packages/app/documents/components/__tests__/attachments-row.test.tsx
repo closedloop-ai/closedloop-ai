@@ -151,9 +151,6 @@ describe("AttachmentsRow", () => {
     expect(mockDeleteMutate).toHaveBeenCalledWith("attachment-1");
   });
 
-  // Narrow on purpose: the hook is mocked in this file, so no purpose is
-  // observable here. That both purposes are actually requested is pinned in
-  // `use-attachments.test.ts` against the real query options.
   test("reads through the composite hook, not a context-only one", () => {
     mockUseDocumentAttachments.mockReturnValue({ data: attachments });
 
@@ -195,15 +192,10 @@ describe("AttachmentsRow", () => {
     );
 
     expect(screen.queryByText("pasted-screenshot.png")).not.toBeInTheDocument();
-    // Its unreferenced sibling is untouched — the filter is per row.
     expect(screen.getByText("implementation-plan.md")).toBeInTheDocument();
   });
 
   test("splits the two questions on a historical view: renderedContent hides, latestContent warns", () => {
-    // A historical version that does NOT render the image, while the latest
-    // saved body still does. Visibility must follow the version on screen (so
-    // the file is reachable), and the delete warning must follow the latest
-    // saved body (so deleting it still says what it would break).
     mockUseDocumentAttachments.mockReturnValue({ data: [inlineImage] });
 
     render(
@@ -220,7 +212,6 @@ describe("AttachmentsRow", () => {
       screen.getByRole("button", { name: "Delete pasted-screenshot.png" })
     );
 
-    // Guarded, not deleted: the latest body still references it.
     expect(mockDeleteMutate).not.toHaveBeenCalled();
     expect(
       screen.getByText("Delete referenced attachment?")
@@ -228,8 +219,6 @@ describe("AttachmentsRow", () => {
   });
 
   test("falls back to latestContent for visibility when no renderedContent is given", () => {
-    // The scaffold always passes both; a mount site with no version notion must
-    // keep behaving exactly as it did before the split.
     mockUseDocumentAttachments.mockReturnValue({
       data: [inlineImage, ...attachments],
     });
@@ -254,8 +243,6 @@ describe("AttachmentsRow", () => {
       />
     );
 
-    // The emptiness check must read the FILTERED list, or this renders an empty
-    // chip row instead of collapsing.
     expect(container).toBeEmptyDOMElement();
   });
 });

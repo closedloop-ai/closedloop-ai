@@ -1,29 +1,3 @@
-/**
- * Provider-neutral VCS enums + exhaustive mappers to/from the GitHub-specific
- * Prisma enums (FEA-3874, parent FEA-3801, PLN-1457 Slice 2).
- *
- * WHY THIS FILE EXISTS
- * --------------------
- * Phase 1 of git-provider neutrality is **additive and behavior-preserving**.
- * The stored rows keep their GitHub-specific enums (`GitHubPRState`,
- * `ChecksStatus`, Prisma `ReviewDecision`, `GitHubInstallationStatus`); nothing
- * is migrated to these neutral values in this slice. These const-objects are the
- * single source of truth for the *neutral* vocabulary that later slices (and any
- * future non-GitHub provider) read/write, plus the mappers that translate
- * between the neutral shape and the GitHub shape at the seam.
- *
- * Every mapper is EXHAUSTIVE with a compile-time `never` guard in its `default`
- * branch: adding a new variant to either the neutral enum or the GitHub enum
- * fails `tsc` until the mapper is updated. This is the mechanism the plan's AC
- * calls for ("adding a state fails `tsc`").
- *
- * This module has NO relative VALUE imports and no runtime dependencies beyond
- * the leaf GitHub enum modules it mirrors, so it is safe to import from both the
- * `apps/app`/`apps/api` bundler programs and the desktop `nodenext` program
- * (same constraint documented on `branch-checks.ts`). It imports the GitHub enum
- * const-objects with explicit `.js` extensions for that reason.
- */
-
 import {
   ChecksStatus as GitHubChecksStatus,
   ReviewDecision as GitHubReviewDecision,
@@ -32,36 +6,9 @@ import { GitHubInstallationStatus } from "./github.js";
 import { GitHubPRState } from "./github-status.js";
 import { VcsProviderKind as VcsProviderKindLeaf } from "./vcs-provider-kind.js";
 
-// ---------------------------------------------------------------------------
-// Provider kind (neutral SSOT)
-// ---------------------------------------------------------------------------
-
-/**
- * Provider-neutral VCS host identifier. Sourced from its own lightweight leaf
- * (`vcs-provider-kind.ts`) so bundle-sensitive consumers can import the
- * identifier without pulling in the neutral mappers below, while both surfaces
- * share ONE const. (Imported then re-declared rather than `export … from` to
- * avoid Biome's `noBarrelFile` heuristic while keeping the const identity
- * shared.)
- */
 export const VcsProviderKind = VcsProviderKindLeaf;
 export type VcsProviderKind = VcsProviderKindLeaf;
 
-// ---------------------------------------------------------------------------
-// Neutral enums (const-object SSOT, mirroring the Prisma enum wire values)
-// ---------------------------------------------------------------------------
-
-/**
- * Provider-neutral lifecycle state of a change request (GitHub pull request,
- * GitLab merge request, Azure DevOps pull request).
- *
- * Superset of `GitHubPRState`: adds `LOCKED`, which GitHub models as an
- * orthogonal `locked` flag rather than a distinct PR state but which GitLab and
- * Azure expose as a first-class MR/PR state. GitHub rows never carry `LOCKED`
- * today; the neutral→GitHub mapper folds it onto `CLOSED` (a locked change
- * request is not open for new work) so the mapping stays total and no GitHub
- * write path can be handed an unrepresentable value.
- */
 export const ChangeRequestState = {
   Open: "OPEN",
   Merged: "MERGED",
@@ -71,12 +18,6 @@ export const ChangeRequestState = {
 export type ChangeRequestState =
   (typeof ChangeRequestState)[keyof typeof ChangeRequestState];
 
-/**
- * Provider-neutral CI/check rollup status. Value set is identical to the GitHub
- * `ChecksStatus` in Phase 1; kept as a distinct neutral type so later providers
- * map their own check taxonomies onto it without widening the stored GitHub
- * enum.
- */
 export const VcsCheckStatus = {
   Unknown: "UNKNOWN",
   Pending: "PENDING",
@@ -86,12 +27,6 @@ export const VcsCheckStatus = {
 export type VcsCheckStatus =
   (typeof VcsCheckStatus)[keyof typeof VcsCheckStatus];
 
-/**
- * Provider-neutral review decision. Value set matches the GitHub
- * `ReviewDecision` in Phase 1 (per PLN-1457 Open Question 4: keep the GitHub set
- * now, widen the mapper — not the stored rows — when GitLab approvals / Azure
- * votes arrive in Phase 2).
- */
 export const VcsReviewDecision = {
   Approved: "APPROVED",
   ChangesRequested: "CHANGES_REQUESTED",
@@ -101,12 +36,6 @@ export const VcsReviewDecision = {
 export type VcsReviewDecision =
   (typeof VcsReviewDecision)[keyof typeof VcsReviewDecision];
 
-/**
- * Provider-neutral connection/auth status, generalizing
- * `GitHubInstallationStatus`. Value set is identical in Phase 1; the neutral
- * name lets the `VcsConnection` projection (Slice 3) and future non-App auth
- * kinds (PAT/OAuth) share one status vocabulary.
- */
 export const VcsConnectionStatus = {
   PendingClaim: "PENDING_CLAIM",
   Active: "ACTIVE",
@@ -116,14 +45,6 @@ export const VcsConnectionStatus = {
 export type VcsConnectionStatus =
   (typeof VcsConnectionStatus)[keyof typeof VcsConnectionStatus];
 
-// ---------------------------------------------------------------------------
-// Exhaustive mappers — ChangeRequestState <-> GitHubPRState
-// ---------------------------------------------------------------------------
-
-/**
- * GitHub PR state -> neutral change-request state. Total and lossless: every
- * `GitHubPRState` has a neutral counterpart.
- */
 export function changeRequestStateFromGitHub(
   state: GitHubPRState
 ): ChangeRequestState {
@@ -141,11 +62,6 @@ export function changeRequestStateFromGitHub(
   }
 }
 
-/**
- * Neutral change-request state -> GitHub PR state. Total: `LOCKED` (neutral-only)
- * folds onto `CLOSED` because GitHub has no distinct locked PR state. Keeps GitHub
- * writes representable without widening `GitHubPRState`.
- */
 export function changeRequestStateToGitHub(
   state: ChangeRequestState
 ): GitHubPRState {
@@ -157,7 +73,6 @@ export function changeRequestStateToGitHub(
     case ChangeRequestState.Closed:
       return GitHubPRState.Closed;
     case ChangeRequestState.Locked:
-      // GitHub has no LOCKED PR state; a locked change request is not open.
       return GitHubPRState.Closed;
     default: {
       const _exhaustive: never = state;
@@ -165,10 +80,6 @@ export function changeRequestStateToGitHub(
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Exhaustive mappers — VcsCheckStatus <-> ChecksStatus
-// ---------------------------------------------------------------------------
 
 export function vcsCheckStatusFromGitHub(
   status: GitHubChecksStatus
@@ -208,10 +119,6 @@ export function vcsCheckStatusToGitHub(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Exhaustive mappers — VcsReviewDecision <-> ReviewDecision
-// ---------------------------------------------------------------------------
-
 export function vcsReviewDecisionFromGitHub(
   decision: GitHubReviewDecision
 ): VcsReviewDecision {
@@ -249,10 +156,6 @@ export function vcsReviewDecisionToGitHub(
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Exhaustive mappers — VcsConnectionStatus <-> GitHubInstallationStatus
-// ---------------------------------------------------------------------------
 
 export function vcsConnectionStatusFromGitHub(
   status: GitHubInstallationStatus

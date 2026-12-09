@@ -27,9 +27,6 @@ describe("searchHitSchema updatedAt", () => {
   });
 
   it("accepts an already-revived Date (the web apiClient revives ISO strings before parse)", () => {
-    // `apiClient.get` runs `JSON.parse(..., reviveWithDates)`, so `updatedAt` is
-    // a `Date` by the time this schema parses. A bare `z.string()` rejected this
-    // and threw on every unified-search response (FEA-3873 review).
     const revived = new Date("2026-01-01T00:00:00.000Z");
     const parsed = searchHitSchema.parse({ ...BASE_HIT, updatedAt: revived });
 

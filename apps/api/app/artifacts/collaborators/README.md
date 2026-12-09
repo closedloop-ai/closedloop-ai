@@ -46,17 +46,13 @@ the lane set a PR must hold `COMPLETE`.
   list-identity JS reads set `BranchCommentEvidence.pullRequestAvailability` from
   `readPullRequestCommentProof`, one statement over the shared predicate for the
   page's Branches with PRs, on the caller's client.
-- `branches/branch-list-sql/branch-list-identity-sql.ts`:
-  `pullRequestCommentIncompleteSql` binds the same predicate to the list
-  LATERAL's Branch, and `collaboratorIncompleteSql` reports PR comments over the
-  per-Branch evidence cap as incomplete, matching the JS `githubCapped`.
 - `branches/branch-read-service/collaborator-projection.ts`: combines the reader's
   proof with caps and unresolved identities. Complete proof cannot make a
   truncated or unknown-author source complete, and known people are listed in
   every incomplete case. The shared identity union stays independent of how
   comments were acquired.
 - `branches/branch-read-service/comment-evidence-windows.ts`: saturated stored
-  comment lanes retain the same per-Branch population as detail and list SQL.
+  comment lanes retain the same per-Branch population as detail.
 
 The proof covers only the PRs the reconcile visits. A Branch whose PRs lack
 complete proof on every required lane stays incomplete; reads never fetch
@@ -76,12 +72,28 @@ evidence boundaries; it does not require new client DTOs, flags or host controls
 Desktop Local remains unavailable for cloud evidence. Independent historical
 pusher coverage is never promoted by successful comment acquisition.
 
+## Comment counts only: `fields=commentCount`
+
+An optional `fields=commentCount` query parameter asks for each artifact's direct
+comment count without the people evidence (ISS-13167). The route then skips the
+candidate-row budget probe and the identity pass and answers one count query;
+each entry states its people evidence as unavailable, so a caller that needs
+people must not use this shape. Sessions ignore the parameter and keep the full
+read, because their count folds in session-specific comment evidence. Project
+Detail's tree already carries the same count (`commentCount` on each artifact),
+so this read only refreshes it after comment writes and serves a server that
+predates the tree field.
+
+Version skew: a server that predates the parameter rejects it with 400 (the
+query schema is strict). Shared clients (`readArtifactCollaborators`) then retry
+without it and read the full evidence; a server that ignores the parameter and
+answers the full payload with 200 is accepted as is.
+
 ## Regression anchors
 
 The Branch contributor parity PostgreSQL suite covers late verified account
 links and saturated platform, linked-Session and GitHub comment lanes. The
-existing identity SQL suite pins actor/org isolation and comment behavior. The
-PR-comment proof suite compares batch, detail and list SQL on the same fixtures
+PR-comment proof suite compares batch and detail on the same fixtures
 for missing, failed, ceiling and shifted lanes, multiple PRs, the evidence cap,
 unresolved authors, review summaries, retraction, cross-Branch and cross-org
 proof rows, and push coverage. The acquisition proof suite pins the writer's

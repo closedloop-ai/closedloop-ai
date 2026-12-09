@@ -71,11 +71,6 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
-/**
- * A single-event row, beside {@link Default}'s two-event group — the cyan left
- * border and the "N events" chip are both `isMultiEvent`-gated, so this is the
- * only place their absence is visible rather than assumed.
- */
 export const SingleEvent: Story = {
   args: { group: singleEventGroup },
 };

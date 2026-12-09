@@ -1,30 +1,3 @@
-/**
- * @file sqlite-maintenance-facade-rebuild.test.ts
- * @description ISS-5400: branch coverage for the two most complex bodies that
- * moved into the maintenance facade —
- * `rebuildComponentInvocationsFromStoredRows` and `rebuildSessionFromParse`.
- *
- * The methods themselves were already reached by existing suites, but their
- * GUARD and FAILURE branches were not: the facade sat at 79.4% branch coverage
- * with the uncovered ranges inside exactly these two. Each guard encodes a
- * decision the DATA_REVISION rebuild depends on, and each returns the same
- * `{ rebuilt: false }` shape, so a broken guard is silent — the sweep simply
- * stops rebuilding, or rebuilds something it should have left alone, and no test
- * notices.
- *
- * The four decisions pinned here, per `staleRebuildSkip`'s contract:
- *
- *  - falsy id / malformed session ⇒ refuse without touching the store
- *  - session row absent           ⇒ `{ rebuilt: false, activeRace: false }`
- *  - session a LIVE CAPTURE       ⇒ `{ rebuilt: false, activeRace: true }` (heals via import)
- *  - session WEDGED non-terminal  ⇒ proceeds (ISS-8601: no import is coming for it)
- *  - session already at revision  ⇒ `{ rebuilt: false, activeRace: false }` (a no-op, not a rebuild)
- *
- * Plus the isolation contract that makes the boot sweep survivable: a rebuild
- * that THROWS must be logged and reported as not-rebuilt, never propagated —
- * the sweep re-derives thousands of sessions and one poisoned row must not abort
- * the rest.
- */
 import assert from "node:assert/strict";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { test } from "vitest";
@@ -40,8 +13,6 @@ async function seedSession(
   id: string,
   status: string,
   dataRevision: number,
-  // ISS-8601: the age anchor. Defaults to NOW, so every pre-existing caller keeps
-  // seeding a LIVE row and keeps testing the contract it was written for.
   lastActivityAt: string = NOW
 ): Promise<void> {
   await store.query(
@@ -57,17 +28,6 @@ async function countAgentComponentInvocations(store: Store): Promise<number> {
   return Number(result.rows[0]?.n ?? 0);
 }
 
-/**
- * A falsy id short-circuits to the SAME `{ rebuilt: false, activeRace: false }`
- * an absent session produces (`findUnique` → null → `staleRebuildSkip`), so the
- * return value cannot distinguish the guard from its absence — verified by
- * mutation: deleting the guard leaves a return-value-only assertion green.
- *
- * What the guard actually buys is not opening a write transaction at all. On the
- * DATA_REVISION sweep that is thousands of needless trips through the single
- * serialized writer. So the assertion has to be on `prisma.write` never being
- * reached, which is what this spy records.
- */
 function writeCountingPrisma(prisma: OpenTestPrisma["prisma"]): {
   spied: OpenTestPrisma["prisma"];
   writes: () => number;
@@ -106,8 +66,6 @@ test("ISS-5400: a falsy sessionId short-circuits BEFORE the write transaction op
     );
     assert.equal(await countAgentComponentInvocations(store), before);
 
-    // Control: a real id DOES reach the writer, so the assertion above is
-    // measuring the guard rather than a spy that never records anything.
     await facade.rebuildComponentInvocationsFromStoredRows(
       "s1",
       CURRENT_REVISION
@@ -137,8 +95,6 @@ test("ISS-5400: an absent session is not a rebuild and not an active race", asyn
 test("ISS-5400: a NON-TERMINAL session reports an active race so import heals it instead", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // Stale by revision, but still running — the boot list is a pre-drain
-    // snapshot, so the writer tx re-checks and defers to ordinary import.
     await seedSession(store, "still-running", "active", 1);
 
     const result = await maintenanceFacadeFor(
@@ -161,10 +117,6 @@ test("ISS-5400: a NON-TERMINAL session reports an active race so import heals it
 test("ISS-8601: a WEDGED non-terminal session is admitted, because no import is coming for it", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // Same status as the case above — the difference is entirely the anchor. A
-    // row silent past the staleness bound is one the stale-active sweep left
-    // untouched, so nothing else will ever re-derive it; refusing it here is what
-    // kept those rows stale forever.
     const wedged = new Date(
       Date.parse(NOW) - 48 * 60 * 60 * 1000
     ).toISOString();
@@ -191,11 +143,6 @@ test("ISS-8601: a WEDGED non-terminal session is admitted, because no import is 
 test("ISS-5400: a terminal session ALREADY at the current revision is a no-op, not a rebuild (whitlockk #4255)", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // A watcher import sealed this session at the current revision after the
-    // snapshot was taken. Rebuilding would delete a fully-derived invocation set
-    // and replace it with one reconstructed from stored rows, which cannot emit
-    // Hook candidates — and re-stamp the same revision, so nothing would ever
-    // select it again.
     await seedSession(
       store,
       "already-fresh",
@@ -228,9 +175,6 @@ test("ISS-5400: a terminal, stale session IS rebuilt", async () => {
       CURRENT_REVISION
     );
 
-    // Proves the guards above are selective rather than refusing everything —
-    // without this, all four skip assertions would pass on a method that never
-    // rebuilds at all.
     assert.equal(result.rebuilt, true);
     assert.equal(result.activeRace, false);
   } finally {
@@ -242,7 +186,6 @@ test("ISS-5400: a throwing rebuild is logged and reported, never propagated (the
   const { prisma, close } = await openTestPrisma();
   try {
     const logged: string[] = [];
-    // Close the store out from under the facade so the write transaction raises.
     await close();
 
     const result = await maintenanceFacadeFor(prisma, (message) =>
@@ -265,7 +208,6 @@ test("ISS-5400: a throwing rebuild is logged and reported, never propagated (the
       "the swallowed error must be logged — it is the only trace the sweep leaves"
     );
   } finally {
-    // `close()` already ran above; a second call would target a disposed handle.
   }
 });
 

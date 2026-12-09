@@ -17,6 +17,12 @@ import {
 } from "./support/creation-dialog-harness";
 import { FIND_TIMEOUT, FLOW_TIMEOUT_MS } from "./support/flow-timeouts";
 
+vi.mock("@repo/rich-text", async () => ({
+  RichTextEditor: (
+    await import("@repo/app/shared/test-fixtures/rich-text-editor-stub")
+  ).RichTextEditorStub,
+}));
+
 const TYPE_PICKER = "Set artifact type… Required";
 const TODO_LABEL = ARTIFACT_STATUS_DISPLAY_LABELS[ARTIFACT_STATUS_ROOT.Todo];
 const IN_REVIEW_LABEL =
@@ -45,18 +51,18 @@ describe("AddArtifactDialog validation", { timeout: FLOW_TIMEOUT_MS }, () => {
     ).toHaveAccessibleDescription(defaultArtifactCreationConfig.description);
     expect(screen.getByText("New artifact")).toBeInTheDocument();
     const create = screen.getByRole("button", { name: "Create artifact" });
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
 
     await user.type(
       screen.getByRole("textbox", { name: "Artifact title" }),
       "   "
     );
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
     await user.type(
       screen.getByRole("textbox", { name: "Artifact title" }),
       "Spec"
     );
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
 
     await pickOption(user, TYPE_PICKER, "Issue");
     await closeTopPopover(user);
@@ -64,7 +70,7 @@ describe("AddArtifactDialog validation", { timeout: FLOW_TIMEOUT_MS }, () => {
     expect(screen.getByRole("button", { name: TYPE_PICKER })).toHaveTextContent(
       "Issue"
     );
-    expect(create).toBeEnabled();
+    expect(create).toHaveAttribute("aria-disabled", "false");
   });
 });
 
@@ -299,13 +305,12 @@ describe("AddArtifactDialog close and reset", {
     expect(screen.getByRole("textbox", { name: "Issue title" })).toHaveValue(
       ""
     );
-    // pins current behavior; looks odd because reset() restores the shared "Artifact foundations" project instead of the config's defaultProject
     expect(
       screen.getByRole("button", { name: "Set project…" })
     ).toHaveTextContent("Artifact foundations");
   });
 
-  it("keeps typed fields when closed with the close button", async () => {
+  it("resets every field when closed with the close button, like Escape", async () => {
     const user = userEvent.setup();
     const onOpenChange = vi.fn();
     render(
@@ -325,9 +330,8 @@ describe("AddArtifactDialog close and reset", {
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Reopen creator" }));
 
-    // pins current behavior; looks odd because the close button skips the reset that Escape and overlay dismissal perform
     expect(screen.getByRole("textbox", { name: "Issue title" })).toHaveValue(
-      "Keep"
+      ""
     );
   });
 });

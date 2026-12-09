@@ -51,18 +51,12 @@ import {
 import { pullRequestEvent } from "./branch-artifact-flow-helpers";
 import { seedBranchTestContext } from "./branch-artifact-test-helpers";
 
-/**
- * ISS-12463 / PLN-2192 T-3.2b: each GitHub writer C3 hooks stamps the branch
- * assignee once its own write makes the Owner chain resolve — commit recording
- * (T-1.5) and the five PR-creator writers (T-1.6).
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin that each GitHub writer seeds the branch assignee inside its own write, not the boundary of the transaction that write opens"
 );
 
 const mocks = vi.hoisted(() => ({
   parseArtifactReferences: vi.fn().mockReturnValue([]),
-  publishDirtyScopes: vi.fn().mockResolvedValue(undefined),
   reconcileLabels: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -76,10 +70,6 @@ vi.mock(
     reconcilePullRequestLabelsForWebhook: mocks.reconcileLabels,
   })
 );
-
-vi.mock("@/app/webhooks/github/handlers/dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: mocks.publishDirtyScopes,
-}));
 
 vi.mock("@repo/github", async () => {
   const actual =
@@ -280,8 +270,6 @@ describe.skipIf(!HAS_DATABASE)("ISS-12463 GitHub owner seed wiring", () => {
         createPullRequest: true,
       });
       const author = await connectProviderAuthor(fixture.organizationId);
-      // The backfill read carries no author, so the creator is already on the
-      // row: evidence that landed while no seeding writer ran.
       await withDb((db) =>
         db.pullRequestDetail.update({
           where: { id: fixture.pullRequestId ?? "" },
@@ -314,7 +302,6 @@ describe.skipIf(!HAS_DATABASE)("ISS-12463 GitHub owner seed wiring", () => {
   });
 });
 
-/** A second org member whose GitHub login is the provider fixtures' PR author. */
 async function connectProviderAuthor(organizationId: string): Promise<string> {
   const author = await createTestUser(organizationId);
   await seedGitHubConnection({
@@ -325,7 +312,6 @@ async function connectProviderAuthor(organizationId: string): Promise<string> {
   return author.id;
 }
 
-/** A PR whose creator is connected, filed under a Branch other than its GitHub head. */
 async function seedMisfiledPullRequest(): Promise<{
   organizationId: string;
   authorId: string;

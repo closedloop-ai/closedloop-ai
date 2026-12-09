@@ -4,13 +4,6 @@ import { createHeavyOpGate } from "../src/main/database/db-host/heavy-op-gate.js
 
 const BOOM = /boom/;
 
-/**
- * The gate is what keeps a get-insights recompute and a backfill/store-op from
- * running concurrently in the single db-host worker (their summed peak was the
- * exit-5 OOM that let the backfill queue grow unbounded). These tests pin the
- * two properties that matter: mutual exclusion, and that a failing op cannot
- * wedge the gate shut for everything after it.
- */
 describe("createHeavyOpGate", () => {
   it("never runs two gated ops concurrently (serializes heavy work)", async () => {
     const gate = createHeavyOpGate();
@@ -21,7 +14,6 @@ describe("createHeavyOpGate", () => {
     const makeOp = (id: number) => async () => {
       active++;
       maxActive = Math.max(maxActive, active);
-      // Yield a macrotask so a broken gate would interleave.
       await new Promise((resolve) => setTimeout(resolve, 0));
       order.push(id);
       active--;
@@ -34,7 +26,6 @@ describe("createHeavyOpGate", () => {
       gate.runExclusive(makeOp(3)),
     ]);
 
-    // At most one op ever in flight, and they run in submission order (FIFO).
     assert.equal(maxActive, 1);
     assert.deepEqual(order, [1, 2, 3]);
     assert.deepEqual(results, [1, 2, 3]);
@@ -50,7 +41,6 @@ describe("createHeavyOpGate", () => {
 
   it("does not let a rejected op wedge the gate for later ops", async () => {
     const gate = createHeavyOpGate();
-    // A failing op must not poison the chain.
     const failed = gate
       .runExclusive(() => Promise.reject(new Error("boom")))
       .catch(() => "handled");
@@ -75,22 +65,10 @@ describe("createHeavyOpGate", () => {
     });
 
     await Promise.all([slow, fast]);
-    // fast must not run until slow has fully settled.
     assert.deepEqual(events, ["slow:start", "slow:end", "fast:run"]);
   });
 });
 
-/**
- * FEA-3150 (FEA-3132 P1): memory-aware ADMISSION. Serialization bounds the peak
- * to a single heavy op; admission additionally holds a heavy op OUT of the
- * worker while it's already under memory pressure, so its peak doesn't land on
- * top of an existing RSS/page-cache high-water. The gate runs the injected
- * `admit` gate (with exclusivity already held) immediately before the op. These
- * tests pin the three properties: admit immediately with no pressure, defer
- * (await) under pressure and run once it clears, and never deadlock (proceed
- * after a bounded wait). The `admit` gate is injected directly so the memory
- * signal itself is exercised in db-host-memory-pressure.test.ts, not re-mocked.
- */
 describe("createHeavyOpGate — memory-aware admission (FEA-3150)", () => {
   it("admits a heavy op immediately when there is no memory pressure", async () => {
     const events: string[] = [];
@@ -107,14 +85,11 @@ describe("createHeavyOpGate — memory-aware admission (FEA-3150)", () => {
     });
 
     assert.equal(result, "done");
-    // admit runs before the op, and the op is not deferred.
     assert.deepEqual(events, ["admit", "op"]);
   });
 
   it("defers the op while under pressure and admits it once pressure clears", async () => {
     const events: string[] = [];
-    // Simulate pressure: the admit gate blocks until `releaseAdmit` is called
-    // (standing in for the bounded pressure-clear wait resolving).
     let releaseAdmit: (() => void) | undefined;
     const admitted = new Promise<void>((resolve) => {
       releaseAdmit = resolve;
@@ -133,25 +108,19 @@ describe("createHeavyOpGate — memory-aware admission (FEA-3150)", () => {
       return Promise.resolve();
     });
 
-    // Drain the microtask queue with a macrotask yield; the op must NOT have
-    // run — it's parked in admission behind the still-high pressure.
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.deepEqual(events, ["admit:enter"]);
 
-    // Clear pressure → admission resolves → the op runs.
     releaseAdmit?.();
     await opDone;
     assert.deepEqual(events, ["admit:enter", "admit:exit", "op"]);
   });
 
   it("does not deadlock: a bounded admission gate that gives up admits the op", async () => {
-    // Model the real bounded wait: admit resolves after a capped number of
-    // pressure checks even if pressure never clears, so the op still runs.
     let checks = 0;
     const maxChecks = 3;
     const gate = createHeavyOpGate({
       admit: async () => {
-        // Always "high", but bounded — proceeds after maxChecks.
         while (checks < maxChecks) {
           checks += 1;
           await Promise.resolve();
@@ -159,7 +128,6 @@ describe("createHeavyOpGate — memory-aware admission (FEA-3150)", () => {
       },
     });
 
-    // Even under sustained (simulated) pressure, the op must run — never hang.
     const result = await gate.runExclusive(() => Promise.resolve("ran"));
     assert.equal(result, "ran");
     assert.equal(checks, maxChecks);
@@ -185,8 +153,6 @@ describe("createHeavyOpGate — memory-aware admission (FEA-3150)", () => {
     });
 
     await Promise.all([a, b]);
-    // Each op is admitted immediately before it runs, and b's admission does not
-    // happen until a has fully settled (mutual exclusion still holds).
     assert.deepEqual(events, ["admit", "a:start", "a:end", "admit", "b"]);
   });
 

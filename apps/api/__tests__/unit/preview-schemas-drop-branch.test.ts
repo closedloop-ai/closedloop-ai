@@ -1,14 +1,3 @@
-/**
- * Unit tests for previewSchemaCleanupService.dropSchemaForBranch — the drop a
- * branch name reaches from the cleanup route and the `pull_request.closed`
- * webhook. Split out of preview-schemas-service.test.ts (ISS-5978), which is
- * over the file-size ceiling.
- *
- * The existence check goes through the mocked `withDb`; the DROP goes through
- * the mocked migrator connection, and `withDb.tx` is kept as a trip-wire the
- * DROP must never reach (it rode that runtime-pool path before ISS-5978).
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -71,10 +60,6 @@ const PREVIEW_SCHEMA_PREFIX = /^preview_/;
 describe("previewSchemaCleanupService.dropSchemaForBranch", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     mockListAllBranchNames.mockResolvedValue(["main"]);
@@ -82,8 +67,6 @@ describe("previewSchemaCleanupService.dropSchemaForBranch", () => {
 
   it("drops schema and returns dropped=true when schema exists", async () => {
     mockSchemaExists(TEST_SCHEMA, true);
-    // dropSchemaForBranch drops directly; it does not run the sweep's
-    // re-verification read, so only the transactional DROP is queued.
     mockTransactionalDropOnce();
 
     const result =
@@ -94,12 +77,8 @@ describe("previewSchemaCleanupService.dropSchemaForBranch", () => {
     expect(result.alreadyGone).toBe(false);
     expect(result.error).toBeNull();
 
-    // ISS-5978: the DROP runs on the MIGRATOR connection, never the runtime
-    // pool — only the existence check goes through withDb, and withDb.tx (the
-    // path the DROP used to take) is never entered.
     expect(mockWithMigratorClient).toHaveBeenCalledTimes(1);
     expect(mockWithDbTx).not.toHaveBeenCalled();
-    // existence check (1) = 1 call
     expect(mockWithDb).toHaveBeenCalledTimes(1);
   });
 
@@ -114,17 +93,14 @@ describe("previewSchemaCleanupService.dropSchemaForBranch", () => {
     expect(result.alreadyGone).toBe(true);
     expect(result.error).toBeNull();
 
-    // Only the existence check — no drop call
     expect(mockWithDb).toHaveBeenCalledTimes(1);
   });
 
   it("is idempotent — re-calling after schema is already gone returns alreadyGone=true without error", async () => {
-    // First call: schema gone
     mockSchemaExists(TEST_SCHEMA, false);
     const first =
       await previewSchemaCleanupService.dropSchemaForBranch(TEST_BRANCH);
 
-    // Second call: schema still gone
     mockSchemaExists(TEST_SCHEMA, false);
     const second =
       await previewSchemaCleanupService.dropSchemaForBranch(TEST_BRANCH);
@@ -136,10 +112,6 @@ describe("previewSchemaCleanupService.dropSchemaForBranch", () => {
   });
 
   it("derived schema name always starts with preview_ for any branch input", async () => {
-    // The service derives the schema name via normalizePreviewSchemaName which
-    // always produces a preview_-prefixed name. This test verifies the guard
-    // is never triggered for valid branch inputs and confirms the derived name
-    // is always safe for DROP operations.
     const branches = [
       "feat/cleanup-schemas",
       "main",
@@ -149,10 +121,6 @@ describe("previewSchemaCleanupService.dropSchemaForBranch", () => {
 
     for (const branch of branches) {
       vi.clearAllMocks();
-      // Drain any `mockImplementationOnce` queue the previous test did not
-      // consume — `clearAllMocks` clears call history but NOT queued
-      // implementations, so a leftover would be handed to the next test's first
-      // query and cascade failures across the file.
       mockWithDb.mockReset();
       mockWithMigratorClient.mockReset();
       const derived = deriveBranchSchemaName(
@@ -161,7 +129,6 @@ describe("previewSchemaCleanupService.dropSchemaForBranch", () => {
       );
       expect(derived).toMatch(PREVIEW_SCHEMA_PREFIX);
 
-      // Service should proceed to existence check (not return with guard error)
       mockSchemaExists(derived, false);
       const result =
         await previewSchemaCleanupService.dropSchemaForBranch(branch);

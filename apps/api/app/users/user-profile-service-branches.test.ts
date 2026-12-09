@@ -18,13 +18,10 @@ vi.mock("@repo/observability/log", () => ({
   log: { error: logMocks.error },
 }));
 
-// Imported after the vi.mock calls so the mocked `@repo/database` factory is
-// the module this value resolves against.
 import { DocumentType } from "@repo/api/src/types/document";
 import { MilestoneKind } from "@repo/api/src/types/user";
 import { userProfileService } from "./user-profile-service";
 
-/** Default zero/empty responses for every read `getUserProfileHeadline` fans out to. */
 function makeHeadlineDb(overrides: {
   groupBy?: { subtype: string | null; _count: { id: number } }[];
 }) {
@@ -178,10 +175,6 @@ describe("userProfileService.getUserProfileMilestones documents milestone with a
   });
 
   it("skips a crossed documents threshold whose stored createdAt is null", async () => {
-    // 10 document rows crosses the first DOCUMENTS_THRESHOLDS entry (10), but
-    // the row AT that index (pins current 0-based indexing: timestamps[9])
-    // stores no createdAt. earnedThresholdMilestones must not emit a
-    // milestone it cannot date.
     const docRows: { createdAt: Date | null }[] = Array.from(
       { length: 9 },
       (_, i) => ({ createdAt: new Date(Date.UTC(2026, 0, i + 1)) })

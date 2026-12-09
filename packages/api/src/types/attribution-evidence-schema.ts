@@ -1,13 +1,3 @@
-/**
- * ISS-12552: Zod boundary for the attribution evidence contract in
- * `attribution-evidence.ts`. Each shape object `satisfies Record<keyof T, …>`,
- * so a field added to a contract type fails `tsc` until this boundary learns it.
- *
- * Two parsers are deliberately lenient: the public receipt (its outcome is
- * open-ended for clients) and the SESSION-row evidence a newer API may extend,
- * so an older reader passes unknown keys through instead of rejecting the row.
- */
-
 import { z } from "zod";
 import {
   type AttributionArtifactIdentity,
@@ -37,7 +27,6 @@ const nonEmptyString = z.string().min(1);
 const tokenCount = z.number().int().nonnegative();
 const versionNumber = z.number().int().positive();
 
-/** A `clop_<uuid>` operation id. */
 export const operationIdSchema = z
   .string()
   .refine((value) => parseOperationId(value) !== null, {
@@ -163,10 +152,6 @@ const operationReceiptShape = {
   outcome: nonEmptyString,
 } satisfies Record<keyof OperationReceipt, z.ZodTypeAny>;
 
-/**
- * The public receipt on a write response. `outcome` stays a plain string so a
- * value added later still parses; read it with `parseOperationReceiptOutcome`.
- */
 export const operationReceiptSchema = z.object(operationReceiptShape).loose();
 
 const sessionLinkOperationShape = {
@@ -174,7 +159,6 @@ const sessionLinkOperationShape = {
   relationshipKind: z.enum(AttributionRelationshipKind),
   operationKind: z.enum(OperationKind),
   outcome: z.enum(OperationEvidenceOutcome),
-  // Loose here: an API newer than this reader may add a durable-result field.
   durableResult: z.object(durableResultShape).loose().optional(),
 } satisfies Record<keyof SessionLinkAttributionOperation, z.ZodTypeAny>;
 
@@ -186,10 +170,7 @@ const sessionLinkEvidenceShape = {
   contractVersion: versionNumber,
   policyVersion: versionNumber,
   extractorVersion: versionNumber,
-  // Any string here; a kind a newer API added is re-derived below.
   relationshipKind: z.string(),
-  // Each operation parses on its own, so one of a kind or outcome a newer API
-  // added is dropped instead of taking the row's known evidence with it.
   operations: z.array(z.unknown()).transform((items) =>
     items.flatMap((item) => {
       const operation = sessionLinkOperationSchema.safeParse(item);
@@ -198,18 +179,10 @@ const sessionLinkEvidenceShape = {
   ),
 } satisfies Record<keyof SessionLinkAttributionEvidence, z.ZodTypeAny>;
 
-/**
- * Evidence on a SESSION row of the resolved-links read and the
- * `list-artifact-links` MCP output. Loose, so an MCP server older than the API
- * passes fields it does not know through; an operation it cannot read is
- * dropped, and the row keeps its relationship.
- */
 export const sessionLinkAttributionEvidenceSchema = z
   .object(sessionLinkEvidenceShape)
   .loose()
   .transform((evidence, ctx) => {
-    // The API names the strongest of the row's operations; a kind this reader
-    // does not know is re-derived the same way from the operations it read.
     const relationshipKind =
       knownRelationshipKind.safeParse(evidence.relationshipKind).data ??
       RELATIONSHIP_STRENGTH.find((kind) =>

@@ -18,7 +18,6 @@ import { artifactTagPermissionsForAuth } from "@/app/tags/artifact-tag-projectio
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import type { AuthContext } from "@/lib/auth/with-auth";
 import { resolveProjectId } from "@/lib/identifier-utils";
-import { withProjectArtifactPlacementGate } from "@/lib/manual-artifact-ordering-feature";
 import { withOperationReceipts } from "@/lib/operation-receipts/operation-receipt-recorder";
 import {
   badRequestResponse,
@@ -28,14 +27,45 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/** Return the opaque project hierarchy version used by placement preconditions. */
 export const GET = withAnyAuth<
   ProjectArtifactPlacementStateResponse,
   "/projects/[id]/artifacts/placement"
->(async (auth, _request, params) =>
-  withProjectArtifactPlacementGate(
-    auth,
-    async () => {
+>(async (auth, _request, params) => {
+  try {
+    const { user } = auth;
+    const projectId = await resolveOrgProjectId(
+      (await params).id,
+      user.organizationId
+    );
+    if (!projectId) {
+      return notFoundResponse("Project");
+    }
+    const state =
+      await projectArtifactPlacementService.getProjectPlacementState(
+        projectId,
+        user.organizationId,
+        placementActor(auth)
+      );
+    if (!state) {
+      return notFoundResponse("Project");
+    }
+    return successResponse({
+      projectId,
+      projectVersion: state.projectVersion,
+      canPlaceArtifacts: state.canPlaceArtifacts,
+    });
+  } catch (error) {
+    return errorResponse("Failed to read artifact placement state", error);
+  }
+});
+
+export const POST = withAnyAuth<
+  ProjectArtifactPlacementResponse,
+  "/projects/[id]/artifacts/placement"
+>(
+  withOperationReceipts(
+    OperationKind.Move,
+    async (auth, request, params, receipts) => {
       try {
         const { user } = auth;
         const projectId = await resolveOrgProjectId(
@@ -45,93 +75,47 @@ export const GET = withAnyAuth<
         if (!projectId) {
           return notFoundResponse("Project");
         }
-        const state =
-          await projectArtifactPlacementService.getProjectPlacementState(
-            projectId,
-            user.organizationId,
-            placementActor(auth)
-          );
-        if (!state) {
-          return notFoundResponse("Project");
+        const { body, errorResponse: parseError } = await parseBody(
+          request,
+          projectArtifactPlacementValidator
+        );
+        if (parseError) {
+          return parseError;
         }
-        return successResponse({
+        const result = await placeProjectArtifactsWithLanePatch(
           projectId,
-          projectVersion: state.projectVersion,
-          canPlaceArtifacts: state.canPlaceArtifacts,
+          user.organizationId,
+          body,
+          placementActor(auth),
+          {
+            recordPlaced: receipts.whenRecording((tx, placed) =>
+              recordPlacementReceipts(
+                tx,
+                receipts,
+                placementWrite(placed, body)
+              )
+            ),
+          }
+        );
+        if (result.ok) {
+          return successResponse(result.value);
+        }
+        if (result.error.status === Status.Conflict) {
+          return NextResponse.json(
+            conflictBody(result.error.message, result.error.detail),
+            { status: Status.Conflict }
+          ) as NextResponse<ApiResult<never>>;
+        }
+        if (result.error.status === Status.NotFound) {
+          return notFoundResponse("Artifact or project");
+        }
+        return badRequestResponse(result.error.message, {
+          code: result.error.detail.reason,
         });
       } catch (error) {
-        return errorResponse("Failed to read artifact placement state", error);
+        return errorResponse("Failed to place artifacts", error);
       }
-    },
-    () => notFoundResponse("Artifact placement")
-  )
-);
-
-/** Atomically place one or many complete artifact subtrees, or undo a receipt. */
-export const POST = withAnyAuth<
-  ProjectArtifactPlacementResponse,
-  "/projects/[id]/artifacts/placement"
->(
-  withOperationReceipts(
-    OperationKind.Move,
-    async (auth, request, params, receipts) =>
-      withProjectArtifactPlacementGate(
-        auth,
-        async () => {
-          try {
-            const { user } = auth;
-            const projectId = await resolveOrgProjectId(
-              (await params).id,
-              user.organizationId
-            );
-            if (!projectId) {
-              return notFoundResponse("Project");
-            }
-            const { body, errorResponse: parseError } = await parseBody(
-              request,
-              projectArtifactPlacementValidator
-            );
-            if (parseError) {
-              return parseError;
-            }
-            // ISS-12552: one receipt per moved artifact, so the batch response
-            // carries none of its own.
-            const result = await placeProjectArtifactsWithLanePatch(
-              projectId,
-              user.organizationId,
-              body,
-              placementActor(auth),
-              {
-                recordPlaced: receipts.whenRecording((tx, placed) =>
-                  recordPlacementReceipts(
-                    tx,
-                    receipts,
-                    placementWrite(placed, body)
-                  )
-                ),
-              }
-            );
-            if (result.ok) {
-              return successResponse(result.value);
-            }
-            if (result.error.status === Status.Conflict) {
-              return NextResponse.json(
-                conflictBody(result.error.message, result.error.detail),
-                { status: Status.Conflict }
-              ) as NextResponse<ApiResult<never>>;
-            }
-            if (result.error.status === Status.NotFound) {
-              return notFoundResponse("Artifact or project");
-            }
-            return badRequestResponse(result.error.message, {
-              code: result.error.detail.reason,
-            });
-          } catch (error) {
-            return errorResponse("Failed to place artifacts", error);
-          }
-        },
-        () => notFoundResponse("Artifact placement")
-      )
+    }
   ),
   { requiredScopes: ["write"] }
 );

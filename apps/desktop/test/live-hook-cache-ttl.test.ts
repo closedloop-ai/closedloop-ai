@@ -1,14 +1,3 @@
-/**
- * @file live-hook-cache-ttl.test.ts
- * @description FEA-3419: the live-hook path carries the cache-write TTL split
- * end-to-end through the REAL `createTranscriptCache` — no `TranscriptExtract`
- * mocks. The live extractor bypasses `foldDedupMap` (its own
- * `buildExtractFromDedupMap` re-folds the dedup map), so these tests are the
- * proof that the split survives the real extraction (cold read AND the
- * incremental-growth cached path), that the shared `recordUsageLine` validator
- * rejects an over-total split on the live path too, and that live-appended
- * token_events price 1-hour writes at the 2x rate in-flight.
- */
 import assert from "node:assert/strict";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -59,7 +48,6 @@ async function openTempDb(): Promise<{ db: SqliteDb; dir: string }> {
   const db = await openSqliteAgentDatabase({
     dataDir: path.join(dir, "agent-dashboard.pgdata"),
     detectBillingMode: () => "api",
-    // The REAL cached extractor — the surface under test.
     extractTranscript: createTranscriptCache(),
     now: () => "2026-06-07T12:00:00.000Z",
   });
@@ -90,7 +78,6 @@ test("real transcript cache carries the TTL split into live token rows and price
   const { db, dir } = await openTempDb();
   const transcriptPath = path.join(dir, "live-session.jsonl");
   try {
-    // Cold read: one turn with a half-1h split, one legacy turn (no breakdown).
     writeFileSync(
       transcriptPath,
       assistantLine({
@@ -119,15 +106,11 @@ test("real transcript cache carries the TTL split into live token rows and price
 
     const events = await selectEventRows(db, "live-ttl");
     assert.equal(events.length, 2);
-    // Turn 1: reported split persisted per event.
     assert.equal(Number(events[0].cache_write_5m_tokens), 600);
     assert.equal(Number(events[0].cache_write_1h_tokens), 400);
-    // Turn 2: absent provenance stays NULL (not 0/0).
     assert.equal(events[1].cache_write_5m_tokens, null);
     assert.equal(events[1].cache_write_1h_tokens, null);
 
-    // The 1h event's cost includes the 2x premium — exactly what the engine
-    // returns when the 1h count is supplied, strictly more than without it.
     const withTtl = estimateTokenCost({
       model: "claude-opus-4-5",
       inputTokens: 100,
@@ -149,7 +132,6 @@ test("real transcript cache carries the TTL split into live token rows and price
     assert.ok((withTtl?.costUsd ?? 0) > (withoutTtl?.costUsd ?? 0));
     assert.equal(events[0].cost_usd_estimated, withTtl?.costUsd);
 
-    // token_usage carries the per-model split (current-only columns).
     const usage = await db.prisma.client.$queryRawUnsafe<
       {
         cache_write_5m_tokens: number | bigint | null;
@@ -162,9 +144,6 @@ test("real transcript cache carries the TTL split into live token rows and price
     assert.equal(Number(usage[0].cache_write_5m_tokens), 600);
     assert.equal(Number(usage[0].cache_write_1h_tokens), 400);
 
-    // Incremental growth: append a new 1h turn — the cached extractor takes the
-    // grew-in-place path (same mtime semantics differ per FS; the extractor
-    // falls back to full re-read when unsure, both must carry the split).
     appendFileSync(
       transcriptPath,
       assistantLine({
@@ -199,9 +178,6 @@ test("real cache rejects an over-total split on the live path (shared validator)
   const { db, dir } = await openTempDb();
   const transcriptPath = path.join(dir, "over-total.jsonl");
   try {
-    // fiveM + oneH (800 + 300) exceeds cache_creation_input_tokens (1000) →
-    // the shared recordUsageLine validator rejects the ENTIRE split to absent,
-    // on the live path exactly as on the historical parser path.
     writeFileSync(
       transcriptPath,
       assistantLine({
@@ -226,7 +202,6 @@ test("real cache rejects an over-total split on the live path (shared validator)
     assert.equal(events.length, 1);
     assert.equal(events[0].cache_write_5m_tokens, null);
     assert.equal(events[0].cache_write_1h_tokens, null);
-    // The canonical total is untouched and priced at the default rate.
     assert.equal(Number(events[0].cache_write_tokens), 1000);
   } finally {
     await db.close();

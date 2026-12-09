@@ -1,9 +1,3 @@
-/**
- * PRD-721: the desktop `listQuery` compiler at the Branches IPC request
- * boundary. Driven through `coerceSharedBranchesQuery`, the coercion every
- * Branches read channel runs, so each case is the request main actually
- * hands the read.
- */
 import { BranchStatus } from "@repo/api/src/types/branch";
 import {
   BRANCH_LIST_SERVER_PAGE_SIZE,
@@ -51,11 +45,9 @@ const NAME_EXPRESSION: ListQueryExpression = {
   sorts: [{ field: SORT.sortKey, direction: SORT.sortDir }],
 };
 
-/** One clause per filterable field and served operator. */
 const SERVED_CLAUSES: readonly ListFilterClause[] = [
   anyOf(BranchListField.Name, ["feat/a"]),
   anyOf(BranchListField.Owner, ["alice"]),
-  anyOf(BranchListField.Collaborators, ["bob"]),
   anyOf(BranchListField.Status, Object.values(BranchStatus)),
   anyOf(
     BranchListField.PullRequest,
@@ -193,11 +185,6 @@ describe("Branches IPC compiles listQuery (PRD-721)", () => {
   });
 });
 
-/**
- * Conformance: every clause `DESKTOP_BRANCH_LIST_QUERY_CAPABILITY` declares
- * served compiles to a server page the desktop IPC schema accepts, so the
- * declaration claims nothing the host would then refuse.
- */
 describe("desktop Branches capability conforms to its IPC schema", () => {
   it.each(SERVED_CLAUSES.map((clause) => [describeClause(clause), clause]))(
     "serves %s",

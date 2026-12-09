@@ -11,10 +11,6 @@ import {
   sanitizeProjectedUrl,
 } from "./branch-status-checks";
 
-// ---------------------------------------------------------------------------
-// sanitizeProjectedUrl
-// ---------------------------------------------------------------------------
-
 describe("sanitizeProjectedUrl", () => {
   it.each([
     [
@@ -50,7 +46,6 @@ describe("sanitizeProjectedUrl", () => {
   });
 
   it("accepts a URL exactly at the 2048-character limit", () => {
-    // Build a URL that is exactly 2048 chars
     const base = "https://example.com/";
     const padding = "a".repeat(2048 - base.length);
     const url = `${base}${padding}`;
@@ -58,10 +53,6 @@ describe("sanitizeProjectedUrl", () => {
     expect(sanitizeProjectedUrl(url)).not.toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// normalizeProviderState
-// ---------------------------------------------------------------------------
 
 describe("normalizeProviderState", () => {
   it.each([
@@ -89,10 +80,6 @@ describe("normalizeProviderState", () => {
     expect(normalizeProviderState(input as string | null)).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// normalizeFailureReason
-// ---------------------------------------------------------------------------
 
 describe("normalizeFailureReason", () => {
   it.each([
@@ -124,10 +111,6 @@ describe("normalizeFailureReason", () => {
     expect(normalizeFailureReason(input as string | null)).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// projectBranchStatusChecks
-// ---------------------------------------------------------------------------
 
 type ProjectionInput = Parameters<typeof projectBranchStatusChecks>[0];
 
@@ -183,9 +166,6 @@ describe("projectBranchStatusChecks", () => {
   it("returns no items AND no counts for ProviderUnavailable regardless of statusChecks", () => {
     const result = projectBranchStatusChecks(
       makeInput({
-        // ISS-8241: a failed read never rewrites the counts, so these are the
-        // LAST SUCCESSFUL read's — of some earlier head. Serving them beside
-        // `provider_unavailable` presents that population as this head's.
         checksDetailTotalCount: 28,
         checksDetailTruncated: true,
         checksDetailProviderState:

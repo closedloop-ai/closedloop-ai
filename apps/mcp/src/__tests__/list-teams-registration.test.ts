@@ -1,12 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * `index.ts` reads `INTERNAL_API_SECRET` at module load and throws without it,
- * so the value has to exist before the static import below is evaluated. Scope
- * gating is a pure function of the `grantedScopes` argument, so the module is
- * imported once for the whole file.
- */
 const { originalInternalApiSecret } = vi.hoisted(() => {
   const original = process.env.INTERNAL_API_SECRET;
   process.env.INTERNAL_API_SECRET = "test-internal-secret";
@@ -77,12 +71,6 @@ describe("list-teams tool registration gating", () => {
     expect(readOnly).toContain(TOOL_NAME);
   });
 
-  /**
-   * The scope model is flat — `write` does not imply `read` — so a write-only
-   * grant must not be offered this tool. It calls `GET /teams`, which
-   * `withAnyAuth` gates on the `read` scope; registering it here would hand the
-   * session a tool that 403s on its first call.
-   */
   it("withholds list-teams from write-only sessions", async () => {
     const writeOnly = await registeredToolNames(["write"]);
     expect(writeOnly).not.toContain(TOOL_NAME);

@@ -1,11 +1,28 @@
 import {
+  parseStoredCommentAnchor,
+  StoredCommentAnchorReadStatus,
+} from "@repo/api/src/types/comment-anchor";
+import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
+import {
   COMMENT_SOURCE_POLICIES,
   CommentCapability,
 } from "@repo/api/src/types/comment-capabilities";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
+import type { MentionRange } from "@repo/api/src/types/comment-mention-range";
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
 import { Result } from "@repo/api/src/types/result";
-import type { Prisma, TransactionClient } from "@repo/database";
+import {
+  CommentReanchorMode,
+  Prisma,
+  type TransactionClient,
+} from "@repo/database";
+import { publicationService } from "@/app/integrations/github/issue-sync/comment-publication-service";
+import { notificationService } from "@/app/notifications/service";
+import {
+  refreshCommentNotificationSnippets,
+  scrubDeletedCommentNotifications,
+} from "@/app/notifications/service/deleted-comments";
+import { scheduleNotificationWrite } from "@/lib/notification-write-effects";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 import { textBody } from "../mention-body";
 import {
@@ -29,16 +46,23 @@ import {
   runCommentCommand,
 } from "./comment-command-pipeline";
 import {
+  bindLockedDrafts,
+  planEditedInlineImages,
+  removeDroppedInlineImages,
+} from "./comment-draft-attachment-commands";
+import { recordCommentParticipants } from "./comment-participants";
+import {
+  CommentArtifactType,
   type CommentTarget,
   commentTargetTypeFor,
-  defaultCommentSurface,
   nativeCommentPolicyKey,
 } from "./comment-target";
 import { ThreadChangeKind } from "./comment-thread-signal";
+import { scheduleReanchorDrain } from "./document-anchors/reanchor-drain";
+import { enqueueReanchorTx } from "./document-anchors/reanchor-queue";
 import {
-  notifyTraceMentions,
   readPersistedCommentMentions,
-  scopeMentionsToOrg,
+  resolveCommentMentions,
 } from "./trace-comment-mentions";
 import {
   indexTraceCommentAfterCommit,
@@ -54,23 +78,20 @@ type CommandActor = {
 
 export type CommentDeleteResult = { deleted: true };
 
-/**
- * Edits a comment its viewer wrote. With `expectedRevision`, a comment whose
- * revision has moved on is `stale_revision` and nothing is written; without
- * it the edit is last-writer-wins, as the legacy routes have always been.
- */
 export function editComment<T>(
   input: CommandActor & {
     commentId: string;
     body: string;
     mentions?: readonly string[];
+    mentionRanges?: readonly MentionRange[];
     expectedRevision?: number;
+    attachmentIds?: readonly string[];
     present: CommentPresenter<T>;
   },
   recordWrite?: RecordWriteInTransaction<CommentWritten>
 ): Promise<Result<T, CommentErrorCode>> {
   const { viewer, target } = input;
-  const policyKey = nativeCommentPolicyKey(target.artifactType);
+  const policyKey = nativeCommentPolicyKey(target.artifactType, target.surface);
   return runCommentCommand({
     target,
     policyKey,
@@ -88,19 +109,36 @@ export function editComment<T>(
         return found;
       }
       const comment = found.value;
+      await tx.$queryRaw(Prisma.sql`SELECT c.id FROM comments c JOIN comment_threads t ON t.id = c.thread_id
+        WHERE c.id = ${comment.commentId}::uuid AND t.organization_id = ${target.organizationId}::uuid FOR UPDATE OF c`);
       const previousMentions = await readPersistedCommentMentions(
         tx,
         comment.commentId
       );
-      const mentions =
-        input.mentions === undefined
-          ? previousMentions
-          : await scopeMentionsToOrg(tx, target.organizationId, input.mentions);
+      const retained =
+        input.mentions === undefined && input.mentionRanges === undefined;
+      const resolved = await resolveCommentMentions(tx, {
+        organizationId: target.organizationId,
+        artifactId: target.artifactId,
+        body: input.body,
+        mentions: retained ? previousMentions : input.mentions,
+        mentionRanges: input.mentionRanges,
+      });
+      const mentions = retained ? previousMentions : resolved.mentions;
+      const images = await planEditedInlineImages(tx, {
+        target,
+        viewer,
+        commentId: comment.commentId,
+        attachmentIds: input.attachmentIds,
+      });
+      if (!images.ok) {
+        return images;
+      }
       const written = await writeCommentEdit(tx, {
         commentId: comment.commentId,
         expectedRevision: input.expectedRevision,
         data: {
-          body: textBody(input.body, mentions),
+          body: textBody(input.body, mentions, resolved.ranges),
           bodyFormat: CommentBodyFormat.RichV1,
           plainText: input.body,
           editedAt: new Date(),
@@ -110,6 +148,35 @@ export function editComment<T>(
       if (!written) {
         return Result.err(CommentErrorCode.StaleRevision);
       }
+      await publicationService.enqueue({
+        organizationId: target.organizationId,
+        actorId: viewer.userId,
+        artifactId: target.artifactId,
+        commentId: comment.commentId,
+        body: input.body,
+        operation: "update",
+      });
+      await bindLockedDrafts(tx, {
+        target,
+        viewer,
+        attachmentIds: images.value.bind,
+        commentId: comment.commentId,
+      });
+      const droppedObjects = await removeDroppedInlineImages(tx, {
+        commentId: comment.commentId,
+        drop: images.value.drop,
+      });
+      await refreshCommentNotificationSnippets(tx, target.organizationId, [
+        comment.commentId,
+      ]);
+      const previous = new Set(previousMentions);
+      await recordCommentParticipants(
+        tx,
+        target.organizationId,
+        mentions
+          .filter((id) => !previous.has(id))
+          .map((userId) => ({ threadId: comment.threadId, userId }))
+      );
       if (comment.isRoot) {
         await settleTraceCommentSyncOnEdit(tx, {
           organizationId: target.organizationId,
@@ -125,6 +192,17 @@ export function editComment<T>(
         present: (client) =>
           input.present(client, { threadId: comment.threadId }),
         afterCommit: async () => {
+          await deleteAttachmentObjects(target.organizationId, droppedObjects);
+          scheduleNotificationWrite(target.organizationId, () =>
+            notificationService.commentWritten({
+              organizationId: target.organizationId,
+              commentId: comment.commentId,
+              actorId: viewer.userId,
+              mentionedUserIds: mentions,
+              previousMentionedUserIds: previousMentions,
+              isEdit: true,
+            })
+          );
           indexTraceCommentAfterCommit({
             organizationId: target.organizationId,
             commentId: comment.commentId,
@@ -134,30 +212,12 @@ export function editComment<T>(
             targetType: commentTargetTypeFor(target.artifactType),
             updatedAt: new Date(),
           });
-          await notifyTraceMentions({
-            resolved: {
-              artifactId: target.artifactId,
-              surface:
-                target.surface ?? defaultCommentSurface(target.artifactType),
-            },
-            organizationId: target.organizationId,
-            actorUserId: viewer.userId,
-            nextMentions: mentions,
-            previousMentions,
-            commentId: comment.commentId,
-            commentBody: input.body,
-          });
         },
       });
     },
   });
 }
 
-/**
- * Deletes a comment its viewer wrote. Deleting a root soft-deletes every live
- * comment in the thread and keeps the thread row, so the thread is updated,
- * not removed.
- */
 export function deleteComment(
   input: CommandActor & { commentId: string },
   recordWrite?: RecordWriteInTransaction<CommentWritten>
@@ -165,7 +225,7 @@ export function deleteComment(
   const { viewer, target } = input;
   return runCommentCommand({
     target,
-    policyKey: nativeCommentPolicyKey(target.artifactType),
+    policyKey: nativeCommentPolicyKey(target.artifactType, target.surface),
     liveState: input.liveState ?? createCommentLiveState(viewer),
     capability: CommentCapability.Delete,
     recordWrite,
@@ -182,10 +242,23 @@ export function deleteComment(
         return found;
       }
       const removedCommentIds = await softDeleteComment(tx, found.value);
+      await enqueueGitHubDeletes(tx, {
+        target,
+        actorId: viewer.userId,
+        commentIds: removedCommentIds,
+      });
+      await scrubDeletedCommentNotifications(
+        tx,
+        target.organizationId,
+        removedCommentIds
+      );
       const removedObjects = await removeCommentAttachmentRows(
         tx,
         removedCommentIds
       );
+      const closedMarkRecorded =
+        found.value.isRoot &&
+        (await recordClosedThreadMarkRemoval(tx, target, found.value.threadId));
       return Result.ok({
         changes: [
           { threadId: found.value.threadId, kind: ThreadChangeKind.Updated },
@@ -200,13 +273,15 @@ export function deleteComment(
             });
           }
           await deleteAttachmentObjects(target.organizationId, removedObjects);
+          if (closedMarkRecorded) {
+            scheduleReanchorDrain(target.artifactId);
+          }
         },
       });
     },
   });
 }
 
-/** The comment on the target, `capability_denied` unless the grant admits this viewer. */
 async function findOwnComment(
   tx: TransactionClient,
   input: {
@@ -221,8 +296,9 @@ async function findOwnComment(
     return found;
   }
   const grant =
-    COMMENT_SOURCE_POLICIES[nativeCommentPolicyKey(input.target.artifactType)]
-      .capabilities[input.capability];
+    COMMENT_SOURCE_POLICIES[
+      nativeCommentPolicyKey(input.target.artifactType, input.target.surface)
+    ].capabilities[input.capability];
   return isItemGranted(grant, {
     viewerUserId: input.viewer.userId,
     commentAuthorId: found.value.authorId,
@@ -233,11 +309,6 @@ async function findOwnComment(
     : Result.err(CommentErrorCode.CapabilityDenied);
 }
 
-/**
- * With `expectedRevision` the revision is a predicate of the UPDATE itself, so
- * of two edits racing from the same revision only the first matches a row.
- * `false` means none matched and nothing was written.
- */
 async function writeCommentEdit(
   tx: TransactionClient,
   input: {
@@ -265,10 +336,6 @@ async function writeCommentEdit(
   return updated.count > 0;
 }
 
-/**
- * A root delete soft-deletes the whole thread; the ids are captured first so
- * every deleted comment's search row is removed, not just the root's.
- */
 async function softDeleteComment(
   tx: TransactionClient,
   comment: EditableComment
@@ -291,4 +358,80 @@ async function softDeleteComment(
     select: { id: true },
   });
   return [comment.commentId];
+}
+
+async function recordClosedThreadMarkRemoval(
+  tx: TransactionClient,
+  target: CommentTarget,
+  threadId: string
+): Promise<boolean> {
+  if (!(await mayCarryMark(tx, target, threadId))) {
+    return false;
+  }
+  await enqueueReanchorTx(tx, {
+    organizationId: target.organizationId,
+    artifactId: target.artifactId,
+    mode: CommentReanchorMode.MISSING,
+    removeClosedMarks: true,
+  });
+  return true;
+}
+
+async function mayCarryMark(
+  tx: TransactionClient,
+  target: CommentTarget,
+  threadId: string
+): Promise<boolean> {
+  if (target.artifactType !== CommentArtifactType.Document) {
+    return false;
+  }
+  const thread = await tx.commentThread.findFirst({
+    where: {
+      id: threadId,
+      organizationId: target.organizationId,
+      artifact: {
+        id: target.artifactId,
+        organizationId: target.organizationId,
+      },
+    },
+    select: { anchor: true, artifact: { select: { slug: true } } },
+  });
+  if (!thread?.artifact.slug) {
+    return false;
+  }
+  const read = parseStoredCommentAnchor(thread.anchor);
+  return !(
+    read.status === StoredCommentAnchorReadStatus.Valid &&
+    read.anchor.kind !== CommentAnchorKind.Text
+  );
+}
+
+async function enqueueGitHubDeletes(
+  tx: TransactionClient,
+  input: { target: CommentTarget; actorId: string; commentIds: string[] }
+): Promise<void> {
+  if (input.commentIds.length === 0) {
+    return;
+  }
+  const mapped = await tx.gitHubIssueCommentMirror.findMany({
+    where: {
+      organizationId: input.target.organizationId,
+      commentId: { in: input.commentIds },
+      issueMirror: {
+        organizationId: input.target.organizationId,
+        artifactId: input.target.artifactId,
+      },
+    },
+    select: { commentId: true },
+  });
+  for (const { commentId } of mapped) {
+    await publicationService.enqueue({
+      organizationId: input.target.organizationId,
+      actorId: input.actorId,
+      artifactId: input.target.artifactId,
+      commentId,
+      body: "",
+      operation: "delete",
+    });
+  }
 }

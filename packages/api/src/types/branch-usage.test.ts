@@ -439,9 +439,6 @@ describe("aggregateBranchCostCompleteness", () => {
         TokenSourceIdentityUnavailableReason.UnsupportedSource,
         BranchCostCompletenessReason.UnsupportedSource,
       ],
-      // pins current behavior; looks odd because MissingSourceRecordId has no
-      // dedicated Branch reason and silently falls back to the generic
-      // SourceIdentityUnavailable bucket
       [
         TokenSourceIdentityUnavailableReason.MissingSourceRecordId,
         BranchCostCompletenessReason.SourceIdentityUnavailable,
@@ -551,9 +548,6 @@ describe("aggregateBranchCostCompleteness", () => {
         },
       ])
     ).toEqual(unknown);
-    // pins current behavior; looks odd because the embedded reason literally
-    // says "malformed" yet the extra field routes the whole summary through
-    // the forward-compatible path, which discards that inner reason
     expect(
       aggregateBranchCostCompleteness([
         {

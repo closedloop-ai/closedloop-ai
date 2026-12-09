@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
-const withProjectArtifactPlacementGate = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
@@ -15,9 +14,6 @@ vi.mock("@/lib/identifier-utils", async () => {
   );
   return { ...actual, resolveProjectId: vi.fn() };
 });
-vi.mock("@/lib/manual-artifact-ordering-feature", () => ({
-  withProjectArtifactPlacementGate,
-}));
 vi.mock("@/app/projects/service", () => ({
   projectsService: { findById: vi.fn() },
 }));
@@ -93,102 +89,50 @@ function postRequest(requestBody: unknown) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockAuthContext = createTestAuthContext();
-  withProjectArtifactPlacementGate.mockImplementation(
-    async (_auth: unknown, onEnabled: () => unknown): Promise<unknown> =>
-      onEnabled()
-  );
   resolveProjectIdMock.mockResolvedValue(PROJECT_ID);
   findProject.mockResolvedValue({ id: PROJECT_ID } as never);
 });
 
 describe("project artifact placement route", () => {
-  it.each([
-    {
-      manualArtifactOrdering: false,
-      expectedStatus: Status.NotFound,
-    },
-    {
-      manualArtifactOrdering: true,
-      expectedStatus: 200,
-    },
-  ])(
-    "gates GET with manual ordering=$manualArtifactOrdering",
-    async ({ manualArtifactOrdering, expectedStatus }) => {
-      withProjectArtifactPlacementGate.mockImplementation(
-        async (
-          _auth: unknown,
-          onEnabled: () => unknown,
-          onDisabled: () => unknown
-        ): Promise<unknown> =>
-          manualArtifactOrdering ? onEnabled() : onDisabled()
-      );
-      getProjectPlacementState.mockResolvedValue({
-        projectVersion: "version-current",
-        canPlaceArtifacts: true,
-      });
+  it("reads the placement state on GET", async () => {
+    getProjectPlacementState.mockResolvedValue({
+      projectVersion: "version-current",
+      canPlaceArtifacts: true,
+    });
 
-      const response = await GET(
-        createMockRequest({ method: "GET" }),
-        createMockRouteContext({ id: PROJECT_ID })
-      );
+    const response = await GET(
+      createMockRequest({ method: "GET" }),
+      createMockRouteContext({ id: PROJECT_ID })
+    );
 
-      expect(response.status).toBe(expectedStatus);
-      if (expectedStatus === Status.NotFound) {
-        expect(getProjectPlacementState).not.toHaveBeenCalled();
-      } else {
-        expect(getProjectPlacementState).toHaveBeenCalledTimes(1);
-      }
-    }
-  );
+    expect(response.status).toBe(200);
+    expect(getProjectPlacementState).toHaveBeenCalledTimes(1);
+  });
 
-  it.each([
-    {
-      manualArtifactOrdering: false,
-      expectedStatus: Status.NotFound,
-    },
-    {
-      manualArtifactOrdering: true,
-      expectedStatus: 200,
-    },
-  ])(
-    "gates POST with manual ordering=$manualArtifactOrdering",
-    async ({ manualArtifactOrdering, expectedStatus }) => {
-      withProjectArtifactPlacementGate.mockImplementation(
-        async (
-          _auth: unknown,
-          onEnabled: () => unknown,
-          onDisabled: () => unknown
-        ): Promise<unknown> =>
-          manualArtifactOrdering ? onEnabled() : onDisabled()
-      );
-      placeProjectArtifacts.mockResolvedValue(
-        Result.ok({
-          placed: true,
-          transactionId: TARGET_ID,
-          affectedArtifactIds: [SOURCE_ID],
-          affectedProjectIds: [PROJECT_ID],
-          projectVersions: { [PROJECT_ID]: "v2" },
-          placement: {
-            sourceArtifactIds: [SOURCE_ID],
-            destinationProjectId: PROJECT_ID,
-            position: ProjectArtifactPlacementPosition.Before,
-            targetArtifactId: TARGET_ID,
-          },
-          replayed: false,
-          undoAvailable: true,
-        })
-      );
+  it("places the artifacts on POST", async () => {
+    placeProjectArtifacts.mockResolvedValue(
+      Result.ok({
+        placed: true,
+        transactionId: TARGET_ID,
+        affectedArtifactIds: [SOURCE_ID],
+        affectedProjectIds: [PROJECT_ID],
+        projectVersions: { [PROJECT_ID]: "v2" },
+        placement: {
+          sourceArtifactIds: [SOURCE_ID],
+          destinationProjectId: PROJECT_ID,
+          position: ProjectArtifactPlacementPosition.Before,
+          targetArtifactId: TARGET_ID,
+        },
+        replayed: false,
+        undoAvailable: true,
+      })
+    );
 
-      const response = await postRequest(body());
+    const response = await postRequest(body());
 
-      expect(response.status).toBe(expectedStatus);
-      if (expectedStatus === Status.NotFound) {
-        expect(placeProjectArtifacts).not.toHaveBeenCalled();
-      } else {
-        expect(placeProjectArtifacts).toHaveBeenCalledTimes(1);
-      }
-    }
-  );
+    expect(response.status).toBe(200);
+    expect(placeProjectArtifacts).toHaveBeenCalledTimes(1);
+  });
 
   it("AC-009 returns the opaque current version", async () => {
     getProjectPlacementState.mockResolvedValue({

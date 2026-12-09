@@ -1,19 +1,4 @@
-/**
- * ISS-8602: unit tests for GET /api/cron/sweep-orphaned-chunk-markers.
- *
- * Verifies the route's auth gate and the alert integration:
- * (a) exitCode: 0 (clean sweep) returns 200, logs the repair count, no alert
- * (b) exitCode: 1 (sweep error) returns 500 and alerts notifySlack with route
- *     identifier "sweep-orphaned-chunk-markers:daily"
- * (c) Slack-never-throws — notifySlack rejecting does not prevent the 500
- * (d) a missing/invalid CRON_SECRET bearer short-circuits before the sweep
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const {
   mockRunPendingChunkSweep,
@@ -54,10 +39,6 @@ vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlushAfter: vi.fn(),
 }));
 
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
 import { GET } from "@/app/cron/sweep-orphaned-chunk-markers/route";
 
 const CRON_SECRET = "test-cron-secret";
@@ -75,8 +56,6 @@ const cleanResult = {
   cutoff: "2026-07-07T12:00:00.000Z",
   ttlHours: 72,
   cleared: 3,
-  // ISS-8602: non-zero, so a route that drops the field fails the case below
-  // rather than passing on a fixture that never carried one.
   skippedUnconfirmedAck: 4,
   exitCode: 0 as const,
 };
@@ -99,11 +78,6 @@ describe("the declined-marker count", () => {
   it("reaches the route's log line beside the repair count", async () => {
     await GET(makeRequest());
 
-    // ISS-8602 (review: review-soul + api-architect). The sibling metric is a
-    // differently-named structured log with no Datadog generator in this repo, so
-    // this daily line is the only channel an operator actually reads. Dropping
-    // the field here makes "nothing to repair" and "plenty, none of it safe to
-    // touch" the same log entry.
     expect(mockLogInfo).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ cleared: 3, skippedUnconfirmedAck: 4 })
@@ -118,9 +92,6 @@ describe("the declined-marker count", () => {
 
     await GET(makeRequest());
 
-    // `null` is "the count never ran", which the route must forward verbatim: a
-    // 0 here would assert the fleet holds nothing back on exactly the runs that
-    // did not look.
     expect(mockLogInfo).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ skippedUnconfirmedAck: null })

@@ -24,40 +24,32 @@ import {
 import { Separator } from "@repo/design-system/components/ui/separator";
 import { cn } from "@repo/design-system/lib/utils";
 import type { QueryClient } from "@tanstack/react-query";
-import { CheckIcon, Loader2Icon, PlusIcon, TagIcon } from "lucide-react";
+import { CheckIcon, Loader2Icon, PlusIcon, TagIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  useApplyTag,
-  useCreateTag,
-  useRemoveTag,
-  useTags,
-  useUpdateTag,
-} from "../hooks/use-tags";
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useTagPickerMutations } from "../hooks/use-tag-picker-mutations";
+import { useCreateTag, useTags, useUpdateTag } from "../hooks/use-tags";
+import { BULK_REMOVE_TAG_ACTION_LABEL } from "../lib/bulk-tag-labels";
 
 type TagPickerProps = {
   entityType: TagEntityType;
   entityId: string;
   appliedTags: TagSummary[];
-  /** Custom trigger element. When provided, replaces the default button. */
   trigger?: ReactNode;
-  /** Whether to show the create-tag option. Defaults to true. */
   showCreate?: boolean;
-  /** Permit applying existing or newly created tags. Defaults to true. */
   canApply?: boolean;
-  /** Permit removing applied tags. Defaults to true. */
   canRemove?: boolean;
-  /** Render applied chips beside the trigger. Defaults to true. */
   showAppliedChips?: boolean;
-  /**
-   * ISS-12452: the client the caller's OWN reads of this entity are cached
-   * in, when it differs from the ambient one — Branches on desktop injects
-   * its own (`useBranchesQueryContext`). Omitted, the apply/remove/update
-   * mutations invalidate the ambient client, which is correct for every
-   * surface that does not inject one.
-   */
   queryClient?: QueryClient;
   surface?: ArtifactStatusEditSurface;
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function TagPicker({
@@ -71,48 +63,40 @@ export function TagPicker({
   showAppliedChips = true,
   queryClient,
   surface,
+  onOpenChange,
 }: Readonly<TagPickerProps>) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  // ISS-6385, default off: the tag just created, held so the picker can offer
-  // its colour instead of closing on a colour the user never chose.
+  const [tagOrder, setTagOrder] = useState<string[] | null>(null);
+  const [initialAppliedIds, setInitialAppliedIds] =
+    useState<ReadonlySet<string> | null>(null);
   const [pendingColorTag, setPendingColorTag] = useState<TagSummary | null>(
     null
   );
-  // The colour asked for and not yet confirmed by the PATCH. Held separately
-  // from `pendingColorTag.color` (the server-assigned one) so the step can show
-  // the choice while it is in flight and re-offer it when the write fails.
   const [attemptedColor, setAttemptedColor] = useState<TagColor | null>(null);
-  // `open` as the create mutation's callback will see it. State is stale in
-  // that closure, and the popover can close while the POST is in flight.
   const openRef = useRef(false);
   const createColorEnabled = useFeatureFlagEnabledOptional(
     TAG_CREATE_COLOR_FLAG_KEY
   );
 
-  // packages/app/AGENTS.md: transient state is scoped to the stable entity
-  // identity. A mounted picker handed a different row must not keep offering
-  // the previous row's create flow — a swatch clicked there PATCHes the tag
-  // that row created, not anything the new row names. Reset DURING RENDER
-  // rather than in an effect: React re-runs this component before committing,
-  // so the stale step is never painted, and the identity is a trigger rather
-  // than something the reset reads (which `useExhaustiveDependencies` would
-  // strip from an effect's dependency list, leaving it firing on mount only).
   const entityKey = `${entityType}:${entityId}`;
   const [renderedEntityKey, setRenderedEntityKey] = useState(entityKey);
   if (renderedEntityKey !== entityKey) {
     setRenderedEntityKey(entityKey);
+    setTagOrder(null);
+    setInitialAppliedIds(null);
     setSearch("");
     setPendingColorTag(null);
     setAttemptedColor(null);
   }
 
-  // Defer the org-wide tag fetch until the picker is opened: the inline
-  // appliedTags come from props, so nothing renders this list until the
-  // popover is shown (AGENTS.md: avoid reflexive on-mount fetching).
   const { data: allTags = [], isLoading } = useTags({ enabled: open });
-  const applyTag = useApplyTag({ queryClient });
-  const removeTag = useRemoveTag({ queryClient });
+  const mutations = useTagPickerMutations({
+    entityType,
+    entityId,
+    surface,
+    queryClient,
+  });
   const createTag = useCreateTag();
   const updateTag = useUpdateTag({ queryClient });
 
@@ -121,23 +105,31 @@ export function TagPicker({
     [appliedTags]
   );
 
-  const filtered = useMemo(() => {
-    if (!search.trim()) {
-      return allTags;
+  if (open && !isLoading && renderedEntityKey === entityKey) {
+    const known = new Set(tagOrder);
+    const groupingIds = initialAppliedIds ?? appliedIds;
+    const added = allTags.filter(
+      (tag) => !known.has(tag.id) && (canApply || groupingIds.has(tag.id))
+    );
+    if (tagOrder === null) {
+      setTagOrder([
+        ...added.filter((tag) => groupingIds.has(tag.id)).map((tag) => tag.id),
+        ...added.filter((tag) => !groupingIds.has(tag.id)).map((tag) => tag.id),
+      ]);
+    } else if (added.length > 0) {
+      setTagOrder([...tagOrder, ...added.map((tag) => tag.id)]);
     }
-    const lower = search.toLowerCase();
-    return allTags.filter((t) => t.name.toLowerCase().includes(lower));
-  }, [allTags, search]);
-
-  const applied = useMemo(
-    () => filtered.filter((t) => appliedIds.has(t.id)),
-    [filtered, appliedIds]
-  );
-
-  const available = useMemo(
-    () => (canApply ? filtered.filter((t) => !appliedIds.has(t.id)) : []),
-    [filtered, appliedIds, canApply]
-  );
+  }
+  const tagsById = new Map(allTags.map((tag) => [tag.id, tag]));
+  const filtered = (tagOrder ?? []).flatMap((id) => {
+    const tag = tagsById.get(id);
+    return tag?.name.toLowerCase().includes(search.trim().toLowerCase())
+      ? [tag]
+      : [];
+  });
+  const groupingIds = initialAppliedIds ?? appliedIds;
+  const initiallyApplied = filtered.filter((tag) => groupingIds.has(tag.id));
+  const initiallyAvailable = filtered.filter((tag) => !groupingIds.has(tag.id));
 
   const showCreateOption =
     canApply &&
@@ -145,30 +137,26 @@ export function TagPicker({
     search.trim().length > 0 &&
     !allTags.some((t) => t.name.toLowerCase() === search.trim().toLowerCase());
 
-  const handleOpenChange = useCallback((nextOpen: boolean) => {
-    openRef.current = nextOpen;
-    setOpen(nextOpen);
-    if (!nextOpen) {
-      setSearch("");
-      setPendingColorTag(null);
-      setAttemptedColor(null);
-    }
-  }, []);
-
-  const handleApply = useCallback(
-    (tagId: string) => {
-      applyTag.mutate({ tagId, entityType, entityId, surface });
-      setSearch("");
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      openRef.current = nextOpen;
+      setOpen(nextOpen);
+      onOpenChange?.(nextOpen);
+      if (nextOpen) {
+        setInitialAppliedIds(new Set(appliedTags.map((tag) => tag.id)));
+      } else {
+        setTagOrder(null);
+        setInitialAppliedIds(null);
+        setSearch("");
+        setPendingColorTag(null);
+        setAttemptedColor(null);
+      }
     },
-    [applyTag.mutate, entityType, entityId, surface]
+    [appliedTags, onOpenChange]
   );
 
-  const handleRemove = useCallback(
-    (tagId: string) => {
-      removeTag.mutate({ tagId, entityType, entityId, surface });
-    },
-    [removeTag.mutate, entityType, entityId, surface]
-  );
+  const handleApply = mutations.apply;
+  const handleRemove = mutations.remove;
 
   const handleCreate = useCallback(() => {
     const name = search.trim();
@@ -180,31 +168,14 @@ export function TagPicker({
       {
         onSuccess: (result) => {
           setSearch("");
-          applyTag.mutate({
-            tagId: result.id,
-            entityType,
-            entityId,
-            surface,
-          });
-          // Only offer the colour step if the popover is STILL open. Closing it
-          // mid-flight already cleared `pendingColorTag`; putting it back here
-          // would hand the user a colour step for a tag created long ago the
-          // next time they open the picker.
+          handleApply(result.id);
           if (createColorEnabled && openRef.current) {
             setPendingColorTag(result);
           }
         },
       }
     );
-  }, [
-    createTag.mutate,
-    applyTag.mutate,
-    search,
-    entityType,
-    entityId,
-    createColorEnabled,
-    surface,
-  ]);
+  }, [createTag.mutate, handleApply, search, createColorEnabled]);
 
   const handlePickColor = useCallback(
     (color: TagColor) => {
@@ -212,9 +183,6 @@ export function TagPicker({
         return;
       }
       setAttemptedColor(color);
-      // The step closes on the WRITE, not on the click. Closing optimistically
-      // left a failed PATCH looking like a saved colour, and took the only
-      // in-place retry with it.
       updateTag.mutate(
         { color, id: pendingColorTag.id },
         {
@@ -266,10 +234,6 @@ export function TagPicker({
               attemptedColor={attemptedColor}
               onPick={handlePickColor}
               tag={pendingColorTag}
-              // `isError` outlives the step that produced it — it survives
-              // until the next `mutate`. Pairing it with an unconfirmed
-              // attempt keeps a failure from the LAST tag off the next tag's
-              // step, which resets `attemptedColor` and has asked for nothing.
               writeFailed={updateTag.isError && attemptedColor !== null}
             />
           ) : (
@@ -295,6 +259,7 @@ export function TagPicker({
                     );
                     if (exactMatch) {
                       handleApply(exactMatch.id);
+                      setSearch("");
                     } else if (showCreateOption) {
                       handleCreate();
                     }
@@ -304,10 +269,13 @@ export function TagPicker({
                 />
               </div>
               <TagPickerList
-                applied={applied}
-                available={available}
+                appliedIds={appliedIds}
+                canApply={canApply}
                 canRemove={canRemove}
+                initiallyApplied={initiallyApplied}
+                initiallyAvailable={initiallyAvailable}
                 isLoading={isLoading}
+                isPending={mutations.isPending}
                 onApply={handleApply}
                 onCreate={handleCreate}
                 onRemove={handleRemove}
@@ -323,22 +291,6 @@ export function TagPicker({
   );
 }
 
-/**
- * ISS-6385: the step that turns "create a tag" into "create a tag AND colour
- * it". Shown only while {@link TAG_CREATE_COLOR_FLAG_KEY} is on, and only for
- * the tag this picker just created — the tag is already created and applied by
- * the time it renders, so dismissing the popover keeps the tag and its
- * server-assigned colour, and picking simply changes that colour.
- *
- * The grid is the shared {@link ColorSwatchGrid} over the canonical
- * `TAG_COLOR_PALETTE`, not a local swatch set, and each swatch is named by its
- * colour so the choice never rests on hue alone (WCAG 1.4.1).
- *
- * The step OUTLIVES the click: it closes when the PATCH succeeds, and on
- * failure it stays put holding the colour that was asked for, so the grid is
- * itself the retry. Closing on the click showed the user a saved colour the
- * server never took.
- */
 function TagCreatedColorStep({
   tag,
   onPick,
@@ -347,13 +299,9 @@ function TagCreatedColorStep({
 }: Readonly<{
   tag: TagSummary;
   onPick: (color: TagColor) => void;
-  /** The colour asked for and not yet written, or `null` when none is. */
   attemptedColor: TagColor | null;
   writeFailed: boolean;
 }>) {
-  // The search input this step replaces unmounts mid-interaction, and Radix
-  // manages focus only on popover open/close — so without this the keyboard
-  // user who just pressed Enter is left with nothing focused.
   const headingRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     headingRef.current?.focus();
@@ -383,17 +331,14 @@ function TagCreatedColorStep({
   );
 }
 
-/**
- * The picker's scrollable body: loading, the applied and available groups, the
- * create row, and the no-results line. Extracted from {@link TagPicker} so the
- * component that owns the mutations is not also the one branching seven ways
- * over what to draw.
- */
 function TagPickerList({
-  applied,
-  available,
+  initiallyApplied,
+  initiallyAvailable,
+  appliedIds,
+  canApply,
   canRemove,
   isLoading,
+  isPending,
   onApply,
   onCreate,
   onRemove,
@@ -401,10 +346,13 @@ function TagPickerList({
   showCreateOption,
   showNoResults,
 }: Readonly<{
-  applied: TagSummary[];
-  available: TagSummary[];
+  initiallyApplied: TagSummary[];
+  initiallyAvailable: TagSummary[];
+  appliedIds: ReadonlySet<string>;
+  canApply: boolean;
   canRemove: boolean;
   isLoading: boolean;
+  isPending: (tagId: string) => boolean;
   onApply: (tagId: string) => void;
   onCreate: () => void;
   onRemove: (tagId: string) => void;
@@ -420,32 +368,41 @@ function TagPickerList({
     );
   }
   return (
-    <div className="max-h-[240px] overflow-y-auto">
-      {applied.length > 0 ? (
+    <div className="max-h-60 overflow-y-auto">
+      {initiallyApplied.length > 0 ? (
         <div className="px-1 pb-1">
-          <p className="px-2 py-1 text-[11px] text-muted-foreground">Applied</p>
-          {applied.map((tag) => (
-            <TagPickerItem
-              applied
+          <p className="px-2 py-1 text-muted-foreground text-xs">Applied</p>
+          {initiallyApplied.map((tag) => (
+            <StableTagPickerItem
+              appliedIds={appliedIds}
+              canApply={canApply}
+              canRemove={canRemove}
+              isPending={isPending}
               key={tag.id}
-              onClick={canRemove ? () => onRemove(tag.id) : undefined}
+              onApply={onApply}
+              onRemove={onRemove}
               tag={tag}
             />
           ))}
         </div>
       ) : null}
-      {applied.length > 0 && available.length > 0 ? <Separator /> : null}
-      {available.length > 0 ? (
+      {initiallyApplied.length > 0 && initiallyAvailable.length > 0 ? (
+        <Separator />
+      ) : null}
+      {initiallyAvailable.length > 0 ? (
         <div className="px-1 py-1">
-          {applied.length > 0 ? (
-            <p className="px-2 py-1 text-[11px] text-muted-foreground">
-              All tags
-            </p>
+          {initiallyApplied.length > 0 ? (
+            <p className="px-2 py-1 text-muted-foreground text-xs">All tags</p>
           ) : null}
-          {available.map((tag) => (
-            <TagPickerItem
+          {initiallyAvailable.map((tag) => (
+            <StableTagPickerItem
+              appliedIds={appliedIds}
+              canApply={canApply}
+              canRemove={canRemove}
+              isPending={isPending}
               key={tag.id}
-              onClick={() => onApply(tag.id)}
+              onApply={onApply}
+              onRemove={onRemove}
               tag={tag}
             />
           ))}
@@ -476,27 +433,77 @@ function TagPickerList({
   );
 }
 
+function StableTagPickerItem({
+  tag,
+  appliedIds,
+  canApply,
+  canRemove,
+  isPending,
+  onApply,
+  onRemove,
+}: Readonly<{
+  tag: TagSummary;
+  appliedIds: ReadonlySet<string>;
+  canApply: boolean;
+  canRemove: boolean;
+  isPending: (tagId: string) => boolean;
+  onApply: (tagId: string) => void;
+  onRemove: (tagId: string) => void;
+}>) {
+  const applied = appliedIds.has(tag.id);
+  const canToggle = applied ? canRemove : canApply;
+  const toggle = applied ? onRemove : onApply;
+  return (
+    <TagPickerItem
+      applied={applied}
+      onClick={canToggle ? () => toggle(tag.id) : undefined}
+      pending={isPending(tag.id)}
+      tag={tag}
+    />
+  );
+}
+
 function TagPickerItem({
   tag,
   applied,
+  pending,
   onClick,
 }: Readonly<{
   tag: TagSummary;
   applied?: boolean;
+  pending: boolean;
   onClick?: () => void;
 }>) {
+  const removeDescriptionId = useId();
+  const removable = Boolean(applied && onClick && !pending);
+  const AppliedIcon = removable ? XIcon : CheckIcon;
   return (
-    <button
-      className={cn(
-        "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted",
-        applied && "text-muted-foreground"
-      )}
-      disabled={!onClick}
-      onClick={onClick}
-      type="button"
-    >
-      <TagChip size="sm" tag={tag} />
-      {applied ? <CheckIcon className="ml-auto h-3.5 w-3.5" /> : null}
-    </button>
+    <>
+      <button
+        aria-busy={pending}
+        aria-describedby={removable ? removeDescriptionId : undefined}
+        aria-pressed={Boolean(applied)}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted",
+          applied && "text-muted-foreground"
+        )}
+        disabled={pending || !onClick}
+        onClick={onClick}
+        type="button"
+      >
+        <TagChip size="sm" tag={tag} />
+        {pending ? (
+          <Loader2Icon aria-hidden className="ml-auto size-3.5 animate-spin" />
+        ) : null}
+        {applied && !pending ? (
+          <AppliedIcon aria-hidden className="ml-auto size-3.5" />
+        ) : null}
+      </button>
+      {removable ? (
+        <span hidden id={removeDescriptionId}>
+          {BULK_REMOVE_TAG_ACTION_LABEL}
+        </span>
+      ) : null}
+    </>
   );
 }

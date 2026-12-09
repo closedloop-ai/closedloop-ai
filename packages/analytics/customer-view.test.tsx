@@ -12,11 +12,6 @@ vi.mock("@posthog/next", () => ({
 const FEATURE_FLAGS_FAIL_OPEN_STORAGE_KEY =
   "closedloop:feature-flags-fail-open";
 const INTERNAL_FLAG = "sessions-grid-fold-legibility";
-// Deliberately a literal, not an import of `DEV_MODE_FLAG_KEY`. `customer-view`
-// is flag-agnostic by design and `packages/analytics` has no `@repo/api` edge —
-// adding one for a test fixture would create the coupling the module avoids. The
-// production wiring of this exact key is pinned in
-// `apps/app/__tests__/lib/web-dev-mode-provider.test.tsx`.
 const ESCAPE_HATCH_FLAG = "dev-mode";
 const EXEMPT_FLAG_KEYS: readonly string[] = [ESCAPE_HATCH_FLAG];
 
@@ -41,20 +36,12 @@ describe("suppressesFeatureFlag", () => {
   });
 });
 
-/**
- * ISS-7477. These read through the real `useFeatureFlag`, so a change that
- * suppressed the `@repo/app` port adapter alone — the shape the ticket suggested
- * — would leave every one of them red: `FeatureFlagRouteGate`, the sidebar and
- * fifteen other web modules call this hook directly, not the port.
- */
 describe("useFeatureFlag under the customer view", () => {
   it("resolves an enabled internal flag to a SETTLED false", async () => {
     mockPostHogEnabled();
 
     const { result } = await renderCustomerView(INTERNAL_FLAG, true);
 
-    // Settled, not `undefined`: a data-read surface must be able to tell a
-    // decided `false` from a flag still in flight (FEA-1626).
     expect(result.current).toEqual({
       key: INTERNAL_FLAG,
       enabled: false,
@@ -76,8 +63,6 @@ describe("useFeatureFlag under the customer view", () => {
 
     const { result } = await renderCustomerView(ESCAPE_HATCH_FLAG, true);
 
-    // Without this the switch that turns the customer view OFF is itself hidden
-    // by the customer view, and the viewer cannot get back.
     expect(result.current?.enabled).toBe(true);
   });
 
@@ -88,8 +73,6 @@ describe("useFeatureFlag under the customer view", () => {
     const unsuppressed = await renderCustomerView(INTERNAL_FLAG, false);
 
     expect(suppressed.result.current).toMatchObject({ enabled: false });
-    // The contrast is the point: unsuppressed, an unanswered flag stays
-    // `undefined`, which `useFeatureFlagResolved` reports as unresolved.
     expect(unsuppressed.result.current).toBeUndefined();
   });
 
@@ -105,8 +88,6 @@ describe("useFeatureFlag under the customer view", () => {
   it("suppresses a flag key it has never been told about", async () => {
     mockPostHogEnabled();
 
-    // The point of the ticket: no per-flag registration, so a flag invented
-    // after this shipped is suppressed without anyone editing anything.
     const { result } = await renderCustomerView(
       "a-flag-invented-tomorrow",
       true
@@ -130,7 +111,6 @@ describe("useFeatureFlag under the customer view", () => {
   });
 });
 
-/** PostHog answering ENABLED for whatever key it is asked about. */
 function mockPostHogEnabled() {
   vi.mocked(usePostHogFeatureFlag).mockImplementation((key: string) => ({
     key,
@@ -144,14 +124,6 @@ function customerView(active: boolean): CustomerViewState {
   return { active, exemptFlagKeys: new Set(EXEMPT_FLAG_KEYS) };
 }
 
-/**
- * Load `client` and `customer-view` from ONE fresh module registry, with a
- * PostHog key present. `client` binds its PostHog/fallback implementation at
- * module scope from that key, and it holds a direct reference to the context
- * object in `customer-view` — so importing the provider from the outer registry
- * would hand the hook a different context and silently render every suppression
- * assertion vacuous.
- */
 async function loadClientWithPostHogEnabled() {
   const originalPostHogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY;
   process.env.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";

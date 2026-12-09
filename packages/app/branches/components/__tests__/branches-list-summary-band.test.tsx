@@ -1,9 +1,24 @@
+import { BranchMetricAvailability } from "@repo/api/src/types/branch-metrics";
+import {
+  BranchesSummaryAnalyticsSignal,
+  Surface,
+  type SurfaceAnalyticsCapture,
+  SurfaceAnalyticsEvent,
+} from "@repo/api/src/types/surface-analytics";
+import { MATCHING_TOTAL_UNAVAILABLE } from "@repo/app/shared/lib/matching-total";
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
 import { GitHubConnectAction } from "../../../github/lib/github-connect-action";
 import { GITHUB_CONNECT_COPY } from "../../../github/lib/github-connect-copy";
 import { GatedMetricIndicatorVariant } from "../../../shared/components/gated-metric-indicator";
+import { SurfaceAnalyticsProvider } from "../../../shared/observability/surface-analytics-context";
 import { BranchCohortNoticeKind } from "../../lib/branch-cohort-transparency";
+import { BRANCH_METRIC_UNAVAILABLE_DETAIL } from "../approved-branch-metric-card";
+import {
+  makeBranchAnalytics,
+  makeBranchListMetrics,
+} from "../branch-analytics-fixtures";
 import {
   BranchesListSummaryBand,
   type BranchesListSummaryBandProps,
@@ -11,19 +26,6 @@ import {
 import { ConnectGitHubIndicator } from "../connect-github-indicator";
 
 const CONNECT_GITHUB_BUTTON_NAME_PATTERN = /connect (?:to )?github/i;
-/**
- * The sentence the retired band CTA carried (metric scope). Its `notice`
- * variant went with it (ISS-11274, tamsinb review), so the liveness mount below
- * uses `centered` — the layout that still ships — and the sentence is unchanged
- * either way, because scope and not variant selects it.
- * It is asserted ALONGSIDE the control's accessible name because the control
- * itself renders as a button on desktop (`onConnect`) and a link on web
- * (`actionHref`), and as neither when the host resolves no target at all — so a
- * button-only absence check would pass on a rendered informational ask. The
- * liveness case below uses the desktop `onConnect` shape because the web `href`
- * shape renders `@repo/navigation/link`, which needs a provider this mount has
- * no reason to stand up.
- */
 const CONNECT_EXPLANATION =
   GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].gatedMetricExplanation;
 
@@ -46,7 +48,6 @@ describe("BranchesListSummaryBand", () => {
   });
 
   it("renders no connect-GitHub control when the host passes no githubConnect", () => {
-    // The retry row is the positive control: it proves the band drew before the absences.
     render(<BranchesListSummaryBand {...BASE_PROPS} summaryAnalyticsErrored />);
 
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
@@ -65,12 +66,6 @@ describe("BranchesListSummaryBand", () => {
     ).toBeNull();
   });
 
-  /**
-   * tamsinb, ISS-12638: the strip's ask had nowhere to report its handoff on a
-   * loaded list — the stalled-load slot's status mounts only while the blocking
-   * read has produced nothing — so a refused sign-in or a connect that never
-   * opened made the click look like it went nowhere.
-   */
   it("renders the host's connect outcome beside the strip", () => {
     render(
       <BranchesListSummaryBand
@@ -82,6 +77,93 @@ describe("BranchesListSummaryBand", () => {
     expect(screen.getByText(CONNECT_OUTCOME_MARKER)).toBeDefined();
   });
 
+  it("ISS-14533 keeps loaded metrics through a failed idle refresh, then recovers", () => {
+    const loaded = makeBranchAnalytics({
+      canonicalMetrics: makeBranchListMetrics({
+        medianPrSize: {
+          current: { state: BranchMetricAvailability.Complete, value: 207 },
+        },
+      }),
+    });
+    const { rerender } = render(
+      <BranchesListSummaryBand {...BASE_PROPS} summaryCards={loaded} />
+    );
+    expect(screen.getByText("207 LOC")).toBeInTheDocument();
+    const loadedUnavailableCount = screen.queryAllByText(
+      BRANCH_METRIC_UNAVAILABLE_DETAIL
+    ).length;
+
+    rerender(
+      <BranchesListSummaryBand
+        {...BASE_PROPS}
+        summaryAnalyticsErrored
+        summaryCards={loaded}
+        summaryCardsErrored
+      />
+    );
+    expect(screen.getByText("207 LOC")).toBeInTheDocument();
+    expect(
+      screen.queryAllByText(BRANCH_METRIC_UNAVAILABLE_DETAIL)
+    ).toHaveLength(loadedUnavailableCount);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+
+    rerender(<BranchesListSummaryBand {...BASE_PROPS} summaryCards={loaded} />);
+    expect(screen.getByText("207 LOC")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it.each([
+    [true, BranchesSummaryAnalyticsSignal.RefreshFailure],
+    [false, BranchesSummaryAnalyticsSignal.LoadFailure],
+  ])(
+    "ISS-14533 reports a failed read with metrics on hand=%s as %s",
+    (hasMetrics, signal) => {
+      const capture = vi.fn<SurfaceAnalyticsCapture>();
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <SurfaceAnalyticsProvider capture={capture} surface={Surface.Web}>
+          {children}
+        </SurfaceAnalyticsProvider>
+      );
+      const summaryCards = hasMetrics ? makeBranchAnalytics() : undefined;
+      const { rerender } = render(
+        <BranchesListSummaryBand {...BASE_PROPS} summaryCards={summaryCards} />,
+        { wrapper }
+      );
+      rerender(
+        <BranchesListSummaryBand
+          {...BASE_PROPS}
+          summaryCards={summaryCards}
+          summaryCardsErrored
+        />
+      );
+
+      const observed = capture.mock.calls.filter(
+        ([event]) => event === SurfaceAnalyticsEvent.BranchesSummaryObserved
+      );
+      expect(observed).toEqual([
+        [
+          SurfaceAnalyticsEvent.BranchesSummaryObserved,
+          expect.objectContaining({ signal }),
+        ],
+      ]);
+    }
+  );
+
+  it("ISS-14533 keeps the actionable failure when no metrics are on hand", () => {
+    render(
+      <BranchesListSummaryBand
+        {...BASE_PROPS}
+        summaryAnalyticsErrored
+        summaryCardsErrored
+      />
+    );
+
+    expect(
+      screen.getAllByText(BRANCH_METRIC_UNAVAILABLE_DETAIL).length
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+  });
+
   it("renders no outcome when the host has none to report", () => {
     render(<BranchesListSummaryBand {...BASE_PROPS} summaryAnalyticsErrored />);
 
@@ -90,14 +172,13 @@ describe("BranchesListSummaryBand", () => {
   });
 });
 
-/** Stands in for the host's `DesktopConnectStatus`, which is renderer-owned. */
 const CONNECT_OUTCOME_MARKER = "connect outcome slot";
 
 const BASE_PROPS = {
   cohortNotice: { kind: BranchCohortNoticeKind.Hidden, total: 0 },
-  comparisonSuppressedByFilter: false,
   dateRange: "7d",
   githubReturnStatus: null,
+  matchingTotal: MATCHING_TOTAL_UNAVAILABLE,
   onSummaryRetry: () => undefined,
   summaryAnalyticsErrored: false,
   summaryCards: undefined,

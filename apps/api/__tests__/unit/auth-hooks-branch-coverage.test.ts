@@ -1,16 +1,3 @@
-/**
- * Branch coverage for `apps/api/app/webhooks/auth/auth-hooks.ts` conditions
- * not already exercised by the sibling `webhook-*.test.ts` unit tests:
- * `user.created`'s email/membership guards, `user.updated`'s stamp and
- * no-rows-written branches, the deleted/created-by/no-id fallbacks across
- * `organization.*` and `organizationMembership.*`, the Clerk API fallback
- * when a membership identifier is not email-shaped, the P2025-vs-unexpected
- * error split in `organizationMembership.deleted`, and the shared
- * `syncOrganizationFromClerk` stale-write log. DB-free: every service is
- * mocked, following `webhook-204-responses.test.ts` and
- * `webhook-org-updated.test.ts`.
- */
-
 import type {
   DeletedObjectJSON,
   OrganizationJSON,
@@ -62,9 +49,20 @@ vi.mock("@/app/users/service", () => ({
   usersService: {
     upsertByClerkIdAndOrg: vi.fn().mockResolvedValue({ id: "user-db-id" }),
     updateByClerkId: vi.fn().mockResolvedValue(1),
-    deactivateAllByClerkId: vi.fn().mockResolvedValue([{ id: "user-db-id" }]),
+    deactivateAllByClerkId: vi
+      .fn()
+      .mockResolvedValue([{ id: "user-db-id", organizationId: "org-db-id" }]),
     deactivateByClerkIdAndOrg: vi.fn().mockResolvedValue({ id: "user-db-id" }),
   },
+}));
+
+vi.mock(
+  "@/app/doc-sync/internal/revoke-queue",
+  () => import("@/__tests__/support/doc-sync/revoke-queue.test-mocks")
+);
+
+vi.mock("@/app/doc-sync/internal/revoke-drain", () => ({
+  drainRevokeRequests: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/auth/clerk-service", () => ({
@@ -161,10 +159,6 @@ describe("auth-hooks branch coverage", () => {
       );
     });
 
-    // ISS-10335: this delivery is the only signal that a user's linked OAuth
-    // accounts changed, so it must drop the memoized provider list — including
-    // on the payload the mirror guard below refuses, which orders a DB write and
-    // says nothing about a cache.
     it("drops the memoized provider list for the updated user", async () => {
       await handleUserUpdated(buildUserPayload({ updatedAt: Number.NaN }));
 
@@ -445,6 +439,7 @@ function buildUserPayload(
     external_id: null,
     last_sign_in_at: null,
     banned: false,
+    deprovisioned: false,
     locked: false,
     lockout_expires_in_seconds: null,
     verification_attempts_remaining: null,
@@ -456,6 +451,7 @@ function buildUserPayload(
     delete_self_enabled: true,
     legal_accepted_at: null,
     locale: null,
+    timezone: null,
   };
 }
 

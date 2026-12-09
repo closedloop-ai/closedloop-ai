@@ -1,0 +1,207 @@
+[data-grid-lead-collapse] > [role="row"] > [data-grid-lead-header],
+[data-grid-lead-collapse] [data-grid-lead-cell] {
+  width: calc(100% - var(--grid-lead-shift, 0px));
+}
+
+[data-grid-lead-collapse] [data-grid-lead-cell] {
+  container: grid-lead / inline-size;
+}
+
+[data-grid-lead-compact] {
+  display: none;
+}
+
+[data-grid-lead-collapse] [data-grid-lead-link] {
+  position: relative;
+}
+
+[data-grid-lead-collapse] [data-grid-lead-compact] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  width: min(
+    100%,
+    max(0px, calc(var(--grid-lead-compact-width, 0px) - 1.5rem))
+  );
+  height: 1lh;
+  flex-flow: row-reverse wrap;
+  align-items: center;
+  align-content: start;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  overflow: clip;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+[data-grid-lead-compact-text] {
+  order: -1;
+  width: max-content;
+  flex: none;
+  white-space: nowrap;
+}
+
+[data-grid-lead-shifting] [data-grid-lead-cell] {
+  overflow: clip;
+}
+
+@utility grid-grouped-lead-padding {
+  --grid-grouped-lead-track-inset: calc(var(--icon-lg) + var(--density-cozy));
+  padding-left: calc(
+    var(--spacing) *
+    3 +
+    max(
+      0px,
+      var(--grid-grouped-lead-track-inset) -
+      var(--grid-grouped-lead-inset-shift, 0px)
+    )
+  );
+}
+
+[data-grid-lead-shifting]
+  [data-grid-grouped-rows]
+  [data-grid-row]
+  > [data-grid-lead-cell] {
+  --grid-grouped-lead-inset-shift: var(--grid-lead-shift, 0px);
+}
+
+[data-grid-lead-collapsed]
+  [data-grid-grouped-rows]
+  [data-grid-row]
+  > [data-grid-lead-cell] {
+  --grid-grouped-lead-inset-shift: var(--grid-grouped-lead-track-inset, 0px);
+}
+
+[data-grid-lead-shifting]
+  :is([data-grid-lead-header], [data-grid-lead-cell])::after {
+  right: 0;
+}
+
+[data-grid-lead-collapse] [data-grid-lead-content] {
+  position: relative;
+}
+
+[data-grid-lead-shifting] [data-grid-lead-link] {
+  max-width: none;
+  flex: 1;
+  outline-offset: -2px;
+}
+
+[data-grid-lead-shifting] [data-grid-lead-title] {
+  min-width: 0;
+}
+
+[data-grid-lead-shifting]
+  [data-grid-lead-content]
+  [data-row-selection-surface] {
+  display: none;
+}
+
+[data-grid-lead-shifting] [data-grid-lead-action] {
+  position: absolute;
+  inset-inline-end: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+@container grid-lead (width < 144px) {
+  [data-grid-lead-collapse] [data-grid-lead-link] {
+    max-width: none;
+    flex: 1;
+  }
+
+  [data-grid-lead-collapse]
+    [data-grid-lead-content]
+    [data-row-selection-surface] {
+    display: none;
+  }
+
+  [data-grid-lead-collapse] [data-grid-lead-action]:not(:focus) {
+    position: absolute;
+    inset-inline-end: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: none;
+  }
+}
+
+@media (hover: hover) {
+  @container grid-lead (width >= 144px) {
+    [data-grid-lead-shifting]:not([data-grid-lead-collapsed])
+      [data-grid-lead-content]:hover
+      [data-grid-lead-action] {
+      position: static;
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+}
+
+[data-grid-lead-shifting] [data-grid-lead-action]:focus {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-grid-lead-shifting] [data-grid-tree-lead] {
+  gap: max(0px, calc(var(--density-cozy) - var(--grid-lead-shift, 0px)));
+}
+
+[data-grid-lead-shifting]
+  :is([data-grid-tree-disclosure], [data-grid-tree-placeholder]) {
+  width: max(0px, calc(var(--icon-lg) - var(--grid-lead-shift, 0px)));
+  overflow: clip;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  [data-grid-lead-shifting] [data-grid-tree-disclosure] {
+    width: max(0px, calc(var(--tap-min) - var(--grid-lead-shift, 0px)));
+  }
+}
+
+[data-grid-lead-collapsed] [data-grid-tree-lead] {
+  --grid-lead-visible-indent: 0px;
+  gap: 0;
+}
+
+[data-grid-lead-collapsed]
+  :is([data-grid-tree-disclosure], [data-grid-tree-placeholder]) {
+  width: 0;
+}
+
+[data-grid-lead-shifting] [data-grid-tree-disclosure]:focus-visible {
+  width: var(--icon-lg);
+}
+
+[data-grid-lead-collapsed] [data-grid-lead-secondary] {
+  display: none;
+}
+
+/* The original identifier still names the link while the compact label paints. */
+[data-grid-lead-collapsed]
+  [data-grid-lead-content]:not(:focus-within)
+  [data-grid-lead-identifier] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-grid-lead-collapsed]
+  [data-grid-lead-link]:has([data-grid-lead-label-fits])
+  [data-grid-lead-identifier] {
+  flex-shrink: 0;
+}
+
+[data-grid-lead-collapsed]
+  [data-grid-lead-content]:not(:focus-within)
+  [data-grid-lead-link]:has([data-grid-lead-label-fits])
+  [data-grid-lead-normal] {
+  opacity: 0;
+}
+
+[data-grid-lead-collapsed]
+  [data-grid-lead-content]:not(:focus-within)
+  [data-grid-lead-label-fits] {
+  visibility: visible;
+}

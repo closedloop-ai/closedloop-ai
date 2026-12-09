@@ -40,25 +40,6 @@ import {
 import { agentSessionsService } from "../service";
 import { agentSessionListQuerySchema } from "../validators";
 
-/**
- * ISS-9477 against real Postgres: an expression request and its hand-written
- * legacy-param equivalent must lower to the SAME `findSessions` population and
- * order.
- *
- * The `list-query-lowering*.test.ts` unit suites prove the pure lowering
- * function maps one clause to one legacy param. They cannot prove the other
- * half — that the lowered params, run through the REAL `buildWhere` /
- * `buildAgentSessionOrderBy` against real rows, select and order the same set a
- * hand-written legacy request does. Only a real database, running
- * `findSessions` for both request shapes over one seeded population, can
- * disagree.
- *
- * Seeds are COMMITTED and torn down once in `afterAll` (not per test, and not
- * `autoRollbackTransaction`) because ~20 cases share one population — reseeding
- * per case would multiply the write cost for no isolation benefit, since every
- * case is read-only against the shared seed.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -87,13 +68,6 @@ type RowSpec = {
   startedMinutesAgo: number;
 };
 
-/**
- * Twelve sessions spanning every filterable/sortable field the parity cases
- * below exercise. `lastActivityMinutesAgo` and `startedMinutesAgo` are
- * DELIBERATELY uncorrelated (and each independently shuffled) so the default
- * unsorted order (last-activity desc) never coincides with a "started" sort or
- * any other rule under test — see the non-vacuity comments on each case.
- */
 const ROW_SPECS: readonly RowSpec[] = [
   {
     label: "r01",
@@ -317,10 +291,6 @@ describeIfDb(
       expect(populationTotal).toBe(ROW_SPECS.length);
     });
 
-    // One `it.each` case per capability field the seed can express. Every
-    // `expect()` lives directly in the `it.each` callback — Biome's
-    // `noMisplacedAssertion` refuses one inside any other function, which is
-    // also why `fetchFilterCase`/`fetchSortCase` below only fetch, never assert.
     it.each(FILTER_CASES)("filters by $name", async ({ build }) => {
       const { legacyParams, exprFilters } = build();
       const { legacy, expression } = await fetchFilterCase(
@@ -387,7 +357,6 @@ describeIfDb(
   }
 );
 
-/** Parse `raw` as a legacy request and run it against the real `findSessions`. */
 async function findLegacy(orgId: string, raw: Record<string, unknown>) {
   const filters = agentSessionListQuerySchema.parse(raw);
   return await agentSessionsService.findSessions({
@@ -396,7 +365,6 @@ async function findLegacy(orgId: string, raw: Record<string, unknown>) {
   });
 }
 
-/** Serialize `expression` as the `listQuery` param and run it the same way. */
 async function findExpression(orgId: string, expression: ListQueryExpression) {
   const filters = agentSessionListQuerySchema.parse({
     [LIST_QUERY_EXPRESSION_PARAM]: JSON.stringify(expression),
@@ -417,20 +385,12 @@ function qualityAllClause(): ListIsAnyOfClause {
 
 type FilterCase = {
   name: string;
-  /**
-   * Lazy: `userAId` (used by the "user" case) is only assigned inside
-   * `beforeAll`, which runs AFTER this array literal is constructed while
-   * `describeIfDb`'s body executes. Deferring the lookup into a closure, called
-   * from inside the `it.each` callback, reads the value `beforeAll` set rather
-   * than the `undefined` it held at describe-time.
-   */
   build: () => {
     legacyParams: Record<string, unknown>;
     exprFilters: readonly ListFilterClause[];
   };
 };
 
-/** One case per {@link CLOUD_SESSION_LIST_QUERY_CAPABILITY} field the seed can express, minus `quality` (asserted separately below with a different population check). */
 const FILTER_CASES: readonly FilterCase[] = [
   {
     name: "status",
@@ -560,7 +520,6 @@ type SortCase = {
   exprSorts: readonly ListSortRule[];
 };
 
-/** One single-rule case per DB-sortable column, plus one multi-rule case. */
 const SORT_CASES: readonly SortCase[] = [
   {
     name: "cost ascending",
@@ -622,15 +581,6 @@ type FilterCaseResult = {
   expression: AgentSessionListResponse;
 };
 
-/**
- * Fetch one filter-parity case: the legacy raw params and the equivalent
- * expression clauses (both carrying an explicit `quality: "all"`, per the
- * ISS-9477 companion-param rule — `listQuery` refuses a request that ALSO
- * sends a legacy field param, so quality travels as an expression clause,
- * never alongside `listQuery`). Returns data only — every `expect()` lives in
- * the calling `it`/`it.each` body; Biome's `noMisplacedAssertion` refuses one
- * inside any other function.
- */
 async function fetchFilterCase(
   legacyFilterParams: Record<string, unknown>,
   exprFilters: readonly ListFilterClause[]
@@ -652,11 +602,6 @@ type SortCaseResult = {
   unsorted: AgentSessionListResponse;
 };
 
-/**
- * Fetch one sort-parity case, plus the DEFAULT (unsorted) read of the same
- * filtered population. Returns data only, for the same reason
- * {@link fetchFilterCase} does.
- */
 async function fetchSortCase(
   legacySortParams: Record<string, unknown>,
   exprSorts: readonly ListSortRule[],
@@ -714,11 +659,6 @@ function sortRule(
   return { field, direction };
 }
 
-/**
- * Seed one session artifact + `SessionDetail` row, then patch the columns
- * `createTestSessionDetail` does not accept (harness override, model, repo,
- * autonomy, turns, LOC, PR json) plus the artifact's `priority`.
- */
 async function seedRow(
   orgId: string,
   now: number,

@@ -7,20 +7,6 @@ import { legacyLayoutStorageKey } from "@closedloop-ai/design-system/components/
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * react-resizable-panels@3 → @4 renamed the components, renamed `direction`,
- * and removed `autoSaveId`. Only the renames fail typecheck; losing the saved
- * layout changes what a user sees with no compile error at all, so this pins
- * that a layout written by v3 still loads, and that a vertical group still
- * carries the `data-panel-group-direction` attribute the handle's CSS reads
- * (v3 emitted it; v4 does not).
- *
- * jsdom has no layout, so the library cannot resolve `defaultSize` and falls
- * back to an equal share for every panel — which is why "not restored" reads as
- * 50/50 below. The numeric-percentage contract is pinned at the prop boundary
- * instead, in `resizable-panel-size.test.tsx`.
- */
-
 const AUTO_SAVE_ID = "document-editor";
 const BODY_ID = "document-editor-body";
 const CHAT_ID = "document-editor-chat";
@@ -28,7 +14,6 @@ const PANEL_IDS = [BODY_ID, CHAT_ID];
 const EQUAL_SHARE = 50;
 const FLEX_GROW_PATTERN = /flex:\s*([\d.]+)/;
 
-/** `flex: <grow> 1 0px` — the share of the group this panel occupies. */
 function flexGrowOf(panelId: string): number {
   const style = screen.getByTestId(panelId).getAttribute("style") ?? "";
   const match = FLEX_GROW_PATTERN.exec(style);

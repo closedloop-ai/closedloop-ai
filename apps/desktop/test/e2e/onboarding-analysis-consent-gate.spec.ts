@@ -1,14 +1,3 @@
-/**
- * ISS-10950: the real boot import and the live hook listener stay held while
- * the Welcome modal is unanswered, and Welcome's Start releases them.
- *
- * The sync choice gates only cloud/web synchronization, never local parsing
- * (operator ruling, Marisol Ashgrove, 2026-10-20). So a fresh install whose sync
- * choice is unset imports locally after Start, discovery's Continue enables,
- * and the recorded sync tier stays unset: nothing is cleared for upload.
- * Sync policy follows Create organization, so a guest never sees it here.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,51 +28,20 @@ const WELCOME_HEADING = "Discover how you (and your team) build with AI.";
 const START_BUTTON = DESKTOP_WELCOME_CTA_LABEL;
 const SESSION_DISCOVERY_EYEBROW = "Session discovery";
 const CONTINUE_BUTTON = "Continue";
-/** ISS-11346: every source the boot collectors scan, named where Start is agreed to. */
 const CONSENT_SOURCES_LINE =
   "Only your Claude Code, Codex, Cursor, Copilot, and OpenCode sessions are analyzed.";
-/**
- * A scanned source the byte inventory cannot count. ISS-11346 listed it as an
- * unreported row; ISS-11591 retires that row, so it must not be listed at all.
- */
 const UNCOUNTED_SOURCE_LABEL = harnessDisplayLabel(Harness.Cursor);
-/**
- * The other source the inventory cannot count. This launch switches its
- * collector off (FEA-3741), so it is not scanned and gets no row.
- */
 const SWITCHED_OFF_SOURCE_LABEL = harnessDisplayLabel(Harness.Copilot);
-/**
- * `DESKTOP_COLLECT_COPILOT_ENABLED_FEATURE_FLAG_KEY`, spelled here for the
- * spec-loader hazard in `test/AGENTS.md`.
- */
 const COLLECT_COPILOT_SETTING_KEY = "collectCopilotEnabled";
 
-/** SQLite's own wording, which this repo does not own and must not restate. */
 const MISSING_SESSIONS_TABLE = "no such table: sessions";
 
 const STEP_BUDGET_MS = 30_000;
-/**
- * How long the first Welcome frame may take, which is not a step budget.
- *
- * The shell holds a "Starting Closedloop" splash until the startup pass reports
- * ready, and on an UNGATED build that pass is waiting out the whole boot import
- * — measured past 30s on this corpus. A step budget here would fail the spec on
- * the splash and never reach the assertions it exists for, which is exactly what
- * the counterfactual run has to reach.
- */
 const LAUNCH_BUDGET_MS = 120_000;
 const IMPORT_BUDGET_MS = 180_000;
-/**
- * How long the store must stay empty before the unanswered Welcome counts as
- * having held. A bounded wait, not a proof of never — the release assertion
- * after Start is what makes this a gate rather than a slow import: the same
- * corpus lands well inside {@link IMPORT_BUDGET_MS} once Start is pressed.
- */
 const GATE_HELD_MS = 8000;
-/** How often {@link expectStoreHeldEmpty} re-reads across that window. */
 const GATE_HELD_POLL_MS = 250;
 
-/** Enough transcripts that an ungated import is unmistakable in the row count. */
 const SEEDED_TRANSCRIPTS = 40;
 const TRANSCRIPT_PADDING = "seeded consent-gate corpus. ".repeat(80);
 
@@ -121,12 +79,7 @@ test("ISS-10950: the boot import waits for Welcome Start, not for a sync choice"
         CONSENT_SOURCES_LINE
       );
 
-      // AC1. Neither the banner nor its bar exists behind the unanswered modal.
-      // Asserted as the ROLE rather than the banner's copy: the Welcome step
-      // renders no progress element of its own, so any progressbar on this
-      // screen is the ambient bar this ticket is about.
       await expect(launched.page.getByRole("progressbar")).toHaveCount(0);
-      // AC3, the half a hidden bar would not satisfy.
       await expectStoreHeldEmpty(launched.page, userDataDir);
 
       await launched.page
@@ -158,7 +111,6 @@ test("ISS-10950: the boot import waits for Welcome Start, not for a sync choice"
         .toContain("[otel]");
       await expectGuestMeshRuntimeActive(launched.page, userDataDir);
 
-      // The same real collector imports with the sync choice still unset.
       await expect(async () => {
         expect(await claudeRows(userDataDir)).toBeGreaterThan(0);
       }).toPass({ timeout: IMPORT_BUDGET_MS });
@@ -166,11 +118,6 @@ test("ISS-10950: the boot import waits for Welcome Start, not for a sync choice"
         timeout: STEP_BUDGET_MS,
       });
 
-      // ISS-11591, the counterfactual for the ISS-11346 assertion this
-      // replaces: Discovery lists ONLY the sources the sweep counted. Neither
-      // the uncounted source nor the switched-off one gets a row. Anchored on
-      // a row that IS there, so the two absences cannot pass against a dialog
-      // that rendered no list at all.
       const dialog = launched.page.getByRole("dialog");
       await expect(
         dialog.getByText(harnessDisplayLabel(Harness.Claude), { exact: true })
@@ -182,13 +129,11 @@ test("ISS-10950: the boot import waits for Welcome Start, not for a sync choice"
         dialog.getByText(SWITCHED_OFF_SOURCE_LABEL, { exact: true })
       ).toHaveCount(0);
 
-      // ISS-10890 AC2. Discovery began, so its Continue is live and leads on.
       await expect(
         launched.page
           .getByRole("dialog")
           .getByRole("button", { name: CONTINUE_BUTTON, exact: true })
       ).toBeEnabled({ timeout: STEP_BUDGET_MS });
-      // No sync choice was recorded, so nothing is cleared for cloud upload.
       expect(
         await launched.page.evaluate(() =>
           (window.desktopApi as DesktopApi).getSyncConsentRecord()
@@ -203,19 +148,6 @@ test("ISS-10950: the boot import waits for Welcome Start, not for a sync choice"
   }
 });
 
-/**
- * Hold the store empty across {@link GATE_HELD_MS}, re-reading throughout.
- *
- * Sleeping the window and reading once at the end would say nothing about the
- * interval it spans, which is what AGENTS.md rules out; this fails on the first
- * row either screen lets through, so the two checkpoints together hold the state
- * across the Start click rather than sampling it twice (tamsinb review).
- *
- * A held row count and not the runtime's own status, because no such status is
- * exposed: `getLocalSessionSourceStatus` reports `ready` as soon as the DB
- * runtime exists — which `startAgentCapture` creates BEFORE the gate — and
- * `GetAgentMonitorIngestProgress` returns `null` unconditionally.
- */
 async function expectStoreHeldEmpty(
   page: Page,
   userDataDir: string
@@ -232,16 +164,6 @@ async function expectStoreHeldEmpty(
   } while (Date.now() < deadline);
 }
 
-/**
- * Claude `sessions` rows this profile holds, counting an absent table as none.
- *
- * Not a tolerated inconclusive read: on a gated first launch the collectors
- * never open the store, so the schema they write through does not exist yet,
- * and that is a STRONGER statement of "nothing has been parsed" than a zero
- * count. The release assertion after Continue is what proves this helper can
- * see a row at all — without it, swallowing the error would pass on a spec that
- * could never count anything.
- */
 async function claudeRows(userDataDir: string): Promise<number> {
   try {
     return await countHarnessSessionRows(userDataDir, SeedHarness.Claude);
@@ -253,7 +175,6 @@ async function claudeRows(userDataDir: string): Promise<number> {
   }
 }
 
-/** Whether `error`, or anything it wraps, is SQLite's absent-table refusal. */
 function isMissingSessionsTable(error: unknown): boolean {
   for (let cursor = error; cursor instanceof Error; cursor = cursor.cause) {
     if (cursor.message.includes(MISSING_SESSIONS_TABLE)) {
@@ -263,30 +184,10 @@ function isMissingSessionsTable(error: unknown): boolean {
   return false;
 }
 
-/**
- * The state a real first launch is in: the sync-policy question unanswered.
- *
- * Overrides `E2E_DESKTOP_SYNC_CONSENT_SEED`, which every other spec wants —
- * their subject is not onboarding, and a launch that had to walk the wizard
- * first would test the wizard. Layered in `beforeLaunch`, which runs after the
- * standard seed and wins.
- */
 function seedUnansweredConsent(userDataDir: string): void {
   seedDesktopSettings(userDataDir, { syncObservabilityTier: null });
 }
 
-/**
- * Boot once to mark the dashboard tour as seen, then shut down.
- *
- * Consent is withheld on this launch too, so it imports nothing and leaves the
- * store empty for the assertions above — which also makes it the spec's
- * relaunch case: an unanswered device stays unanswered across a restart.
- *
- * The guest guided-run key and the first-launch latch are REMOVED rather than
- * seeded, for the reason `guest-guided-onboarding.spec.ts` states: their absence
- * is the first-run state, and the tour key alone is what stops a competing
- * overlay from being what the assertions actually see.
- */
 async function seedUnconsentedGuestProfile(
   userDataDir: string,
   env: Record<string, string>,
@@ -437,12 +338,6 @@ test("ISS-12523: an interrupted discovery run resumes at discovery and imports w
   }
 });
 
-/**
- * A bound listener and installed hooks also occur when the app's Mesh-ready
- * callback is missing. Only the composed runtime answers this authenticated
- * native hook with the guest's no-context result; an unstarted controller
- * returns only the listener acknowledgement.
- */
 async function expectGuestMeshRuntimeActive(
   page: Page,
   userDataDir: string

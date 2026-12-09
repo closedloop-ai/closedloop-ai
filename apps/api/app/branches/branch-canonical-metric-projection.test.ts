@@ -98,19 +98,12 @@ describe("cloud canonical Branch metric projection", () => {
 
   it("ignores a polluted compatibility aggregate and later PR projection", () => {
     const row = cloudRow("canonical", "2026-08-01T00:00:00.000Z", 1);
-    Object.assign(row.branch, {
-      lastActivityAt: new Date("2099-01-01T00:00:00.000Z"),
-    });
     const pullRequest = row.pullRequestDetails[0];
     if (!pullRequest) {
       throw new Error("Expected a pull request fixture");
     }
     pullRequest.mergedAt = new Date("2026-08-02T00:00:00.000Z");
 
-    expect(projectCloudCanonicalLastActive(row)).toMatchObject({
-      state: BranchMetricAvailability.Partial,
-      value: "2026-08-01T00:00:00.000Z",
-    });
     expect(
       projectCloudCanonicalMetrics(
         [row],
@@ -122,14 +115,19 @@ describe("cloud canonical Branch metric projection", () => {
       state: BranchMetricAvailability.Partial,
       value: "2026-08-01T00:00:00.000Z",
     });
+    Object.assign(row.branch, {
+      lastActivityAt: new Date("2099-01-01T00:00:00.000Z"),
+    });
+    expect(projectCloudCanonicalLastActive(row)).toMatchObject({
+      state: BranchMetricAvailability.Partial,
+      value: "2026-08-01T00:00:00.000Z",
+    });
   });
 
   it("reports Last active unavailable when no immutable atom exists", () => {
     const row = cloudRow("unavailable", "2026-08-01T00:00:00.000Z", 1);
     row.branch.activityAtoms = [];
-    Object.assign(row.branch, {
-      lastActivityAt: new Date("2099-01-01T00:00:00.000Z"),
-    });
+    row.branch.lastActivityAt = null;
 
     expect(projectCloudCanonicalLastActive(row)).toEqual({
       state: BranchMetricAvailability.Unavailable,
@@ -286,8 +284,6 @@ describe("cloud canonical Branch metric projection", () => {
     );
   });
 
-  // Ruling (ISS-12346, Cosimo Corrigan): merged PRs supply merged LOC only. A
-  // branch whose lines no push observed has no LOC per $ to publish.
   it("leaves LOC per $ unavailable for a branch with a merged PR and no captured push", () => {
     const row = cloudRow("merged-only", "2026-08-01T00:00:00.000Z", 1);
     const now = new Date("2026-08-03T00:00:00.000Z");
@@ -366,16 +362,6 @@ describe("cloud canonical Branch metric projection", () => {
     });
   });
 
-  // ISS-10009 part 2 (operator ruling 2) retired the contract the three tests
-  // that stood here covered: the current-head FILE CACHE is no longer read as a
-  // push observation at all, so its truncation and provider-cap guards have no
-  // publication-LOC arm left to fail closed. The cache's own capped/stale
-  // behavior is still pinned on the DISPLAY LOC path by `branch-loc.test.ts`
-  // and `branch-read-service.capped-loc.test.ts`; push evidence is now pinned by
-  // `branch-push-loc-projection.test.ts`.
-
-  // The production wiring: deleting the `costFacts` argument from the
-  // `projectCanonicalBranchListMetrics` call reddens this and nothing else.
   it("publishes the producer's spend facts as AI spend", () => {
     const row = cloudRow("spend", "2026-08-01T00:00:00.000Z", 1);
     const query = {
@@ -468,9 +454,6 @@ describe("cloud canonical Branch metric projection", () => {
   });
 
   it("ISS-6949: feeds the detail's attributed cost into the metric bundle", () => {
-    // The card total must be the branch's canonical attributed cost, not the
-    // phase-rollup residue. Deleting the `attributedCostUsd` argument in
-    // `attachCanonicalDetailMetrics` reddens this.
     const detail: Pick<
       BranchPageDetail,
       | "associatedPullRequests"
@@ -478,7 +461,6 @@ describe("cloud canonical Branch metric projection", () => {
       | "estimatedCostUsd"
       | "attributedCostUsd"
     > = {
-      // Replicated over-count, deliberately different from the attributed share.
       estimatedCostUsd: 48,
       attributedCostUsd: 24,
       associatedPullRequests: undefined,
@@ -514,9 +496,6 @@ describe("cloud canonical Branch metric projection", () => {
   });
 
   it("ISS-9814: threads the Pensero numerator into the bundle over the same cost", () => {
-    // The route→service→projection hop. Dropping the `penseroPoints` argument
-    // here leaves every unit test of the fold and the kernel green while the
-    // feature silently renders LOC/$ for everyone.
     const detail = penseroDetail();
 
     attachCanonicalDetailMetrics(
@@ -534,7 +513,6 @@ describe("cloud canonical Branch metric projection", () => {
       }
     );
 
-    // 40 points over the SAME $20 the LOC ratio would divide by.
     expect(detail.canonicalMetrics?.penseroPointsPerDollar?.value).toBe(2);
     expect(detail.canonicalMetrics?.totalCostUsd.value).toBe(20);
   });
@@ -556,8 +534,6 @@ describe("cloud canonical Branch metric projection", () => {
     if (!hidden) {
       throw new Error("Expected a pull request fixture");
     }
-    // A merged pull request whose terminal instant was never read:
-    // `MissingTerminalTimestamp`, which hides the merge from any decision fold.
     hidden.mergedAt = null;
     hidden.closedAt = null;
     const rows = [whole, withholding];
@@ -613,7 +589,6 @@ describe("cloud canonical Branch metric projection", () => {
     );
     const now = new Date("2026-08-03T00:00:00.000Z");
 
-    // H2: the shape `settle` hands the projection when the facts read failed.
     const metrics = projectCloudCanonicalMetrics(
       [row],
       {},
@@ -643,8 +618,6 @@ describe("cloud canonical Branch metric projection", () => {
     if (!pullRequest) {
       throw new Error("Expected a pull request fixture");
     }
-    // A delete-only event: the artifact closes, the PR keeps `isDraft`, and
-    // `toBranchStatus` ranks draft above closed — so the status says Draft.
     row.status = GitHubPRState.Closed;
     pullRequest.isDraft = true;
     pullRequest.prState = GitHubPRState.Open;
@@ -670,13 +643,11 @@ describe("cloud canonical Branch metric projection", () => {
     expect(project(live).activeBranches.current.value).toBe(1);
     const metrics = project(deleted);
     expect(metrics.activeBranches.current.value).toBe(0);
-    // Still in the cohort, and still carrying its own Last active.
     expect(metrics.cohortSize).toBe(1);
     expect(metrics.lastActiveAt.value).toBe("2026-08-01T00:00:00.000Z");
   });
 });
 
-/** A branch whose whole $20 lifetime cost is attributed. */
 function penseroDetail(): Pick<
   BranchPageDetail,
   | "associatedPullRequests"
@@ -691,7 +662,6 @@ function penseroDetail(): Pick<
   };
 }
 
-/** One complete Build phase worth that $20. */
 function penseroPhaseAttribution() {
   return {
     segments: [],

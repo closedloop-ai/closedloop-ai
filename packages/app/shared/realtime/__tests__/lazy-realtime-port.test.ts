@@ -52,8 +52,6 @@ describe("createLazyRealtimePort (PLN-2162 decision 9)", () => {
   });
 
   it("closes the client when the last join leaves, and a later join builds another", async () => {
-    // A refused token fetch with no fallback URL: the client retries it on a
-    // backoff for as long as it is open, which is what an idle tab must not do.
     const getToken = vi.fn(() => Promise.reject(new Error("503")));
     const createClient = vi.fn(() =>
       createSocketIoRealtimeClient({ getToken, clientVersion: "test" })

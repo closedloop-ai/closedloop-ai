@@ -7,10 +7,6 @@ export type McpApiErrorOptions = {
   timestamp?: string;
 };
 
-/**
- * Error shape used inside MCP tools to preserve API failure metadata while
- * still returning standard MCP text content to clients.
- */
 export class McpApiError extends Error {
   readonly code?: string;
   readonly details?: JsonObject;

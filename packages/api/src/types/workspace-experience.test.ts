@@ -1,16 +1,3 @@
-/**
- * ISS-11149 row 5: the `legacy` experience stamp must keep parsing.
- *
- * `workspace-experience.ts` states that an `OnboardingAttempt` created while the
- * `workspace-experience-v2` rollout gate was live still carries
- * {@link WorkspaceExperience.Legacy} in `experienceVariant`, persisted on create
- * and never rewritten. Nothing pinned it: every fixture in the tree uses `V2`,
- * and repo-wide the only mention of `Legacy` outside `dist/` was that sentence.
- * Both boundaries below take the value as an unconstrained string, so a reader
- * narrowing either to the one value anything produces today would take every
- * pre-gate row's snapshot dark, and no test would object.
- */
-
 import { describe, expect, it } from "vitest";
 import { OnboardingEvent } from "./onboarding-events";
 import {
@@ -44,8 +31,6 @@ describe("WorkspaceExperience.Legacy", () => {
   });
 
   it("survives the strict transition write", () => {
-    // `.strict()` at both levels here, so this boundary is the one a narrowed
-    // stamp would refuse outright rather than degrade.
     const parsed = guidedOnboardingTransitionRequestSchema.parse({
       commandId: COMMAND_ID,
       event: { type: OnboardingEvent.Start },
@@ -59,8 +44,6 @@ describe("WorkspaceExperience.Legacy", () => {
   });
 
   it("carries the value the live surfaces stamp through the same reads", () => {
-    // Paired control: both cases above are satisfied by a boundary that accepts
-    // anything, so the value anything actually produces has to arrive too.
     expect(
       guidedOnboardingSnapshotSchema.parse(
         snapshotStampedWith(WorkspaceExperience.V2)

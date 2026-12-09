@@ -24,9 +24,6 @@ export type BuildManagedDesktopPopHeadersOptions = {
   onUnavailable?: DesktopPopUnavailableReporter;
 };
 
-/**
- * Signs a managed-key PoP request, logging and reporting a redacted fallback once.
- */
 export async function buildManagedDesktopPopHeaders(
   options: BuildManagedDesktopPopHeadersOptions
 ): Promise<DesktopPopHeaders | undefined> {
@@ -52,14 +49,6 @@ export async function buildManagedDesktopPopHeaders(
   return undefined;
 }
 
-/**
- * Sign one PoP request with the gateway's stored Ed25519 key.
- *
- * Lives beside the other PoP signing helpers rather than in the application
- * god-object: it is pure given the key-store slice, and both failure modes
- * (no usable key on disk, a signing failure) raise the same typed error the
- * managed-key path above already classifies.
- */
 export function signDesktopRequestWithStoredKey(options: {
   request: DesktopPopSigningRequest;
   gatewayId: string;

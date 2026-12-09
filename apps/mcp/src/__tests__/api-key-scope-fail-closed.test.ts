@@ -1,16 +1,3 @@
-/**
- * ISS-4905 regression suite: an API key whose stored scope array is empty,
- * absent, or entirely unrecognized must resolve to the LEAST privilege, not the
- * most.
- *
- * Before the fix, `effectiveKeyScopes` returned the full scope set whenever the
- * stored array was empty (`scopes.length > 0 ? scopes : [...API_KEY_SCOPES]`),
- * so each of these cases minted a full-access credential. Every assertion here
- * drives a real MCP entrypoint (`dispatchHttpRequest` → `resolveMcpAuth`, and
- * `handleOAuthToken` → the client-credentials grant) rather than calling the
- * resolver helper directly, so a regression in the wiring fails too.
- */
-
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { API_KEY_SCOPES_UNRESOLVABLE_EVENT } from "@repo/api/src/utils/api-key-scope-resolution.js";
@@ -56,10 +43,6 @@ const { logError } = vi.hoisted(() => ({ logError: vi.fn() }));
 
 vi.mock("../api-client.js", () => ({
   verifyApiKey: verifyApiKeyMock,
-  // Mirror the real module: `verifyApiKeyDetailed` is the source of truth and
-  // `verifyApiKey` collapses it, so deriving one from the other keeps the
-  // mock from producing a pair the production module never could. Throwing
-  // still propagates, which is what drives the local-verification fallback.
   verifyApiKeyDetailed: async (plaintextKey: string) => {
     if (plaintextKey === REMOTE_UNRESOLVABLE_KEY) {
       return { status: ApiKeyVerificationStatus.UnresolvableScopes };
@@ -83,6 +66,23 @@ vi.mock("@repo/observability/log", () => ({
   },
 }));
 
+vi.mock("@repo/database/api-key-authorization", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@repo/database/api-key-authorization")
+    >();
+  const { storedKeyAuthorization } = await import(
+    "./fixtures/stored-key-authorization.js"
+  );
+  return {
+    ...actual,
+    readApiKeyAuthorization: storedKeyAuthorization(
+      actual.ApiKeyAuthorizationStatus,
+      () => apiKeyStore
+    ),
+  };
+});
+
 vi.mock("@repo/database", () => {
   const emptyModel = {
     findFirst: () => Promise.resolve(null),
@@ -97,19 +97,7 @@ vi.mock("@repo/database", () => {
   const dbMock = {
     $queryRaw: () => Promise.resolve([{ "?column?": 1 }]),
     $queryRawUnsafe: () => Promise.resolve([{ locked: false }]),
-    apiKey: {
-      ...emptyModel,
-      findFirst: ({ where }: { where: { keyHash: string } }) => {
-        const record =
-          apiKeyStore.find(
-            (candidate) =>
-              candidate.keyHash === where.keyHash &&
-              candidate.revokedAt === null
-          ) ?? null;
-        return Promise.resolve(record);
-      },
-      update: ({ data }: { data: unknown }) => Promise.resolve(data),
-    },
+    apiKey: { ...emptyModel },
     oAuthAuthorizationCode: { ...emptyModel },
     oAuthRefreshToken: { ...emptyModel },
     oAuthRevokedToken: { ...emptyModel },
@@ -140,9 +128,6 @@ const EMPTY_SCOPE_KEY = "sk_live_empty_scopes";
 const READ_ONLY_KEY = "sk_live_read_only";
 const NULL_COLUMN_KEY = "sk_live_null_scopes";
 const UNRECOGNIZED_SCOPE_KEY = "sk_live_unrecognized_scopes";
-// A key the API itself refuses for an unresolvable scope row. This server
-// never sees its context, so the reason can only reach it as the response
-// code the internal verification endpoint carries (ISS-4905).
 const REMOTE_UNRESOLVABLE_KEY = "sk_live_remote_unresolvable";
 
 function contextFor(
@@ -217,8 +202,6 @@ const TEST_ENV: Record<string, string> = {
 const previousEnv = new Map<string, string | undefined>();
 
 beforeAll(async () => {
-  // `pool: threads` shares process.env across suites in a worker, so every
-  // mutation is restored in afterAll rather than leaked to the next file.
   for (const [key, value] of Object.entries(TEST_ENV)) {
     previousEnv.set(key, process.env[key]);
     process.env[key] = value;
@@ -263,8 +246,6 @@ beforeEach(() => {
       return contextFor([]);
     }
     if (apiKey === UNRECOGNIZED_SCOPE_KEY) {
-      // A version-skewed peer wrote scopes this server does not recognize; the
-      // sanitizer drops them all, leaving an empty set.
       return contextFor([
         "superuser",
         "org:admin",
@@ -293,8 +274,6 @@ describe("ISS-4905 API key scopes fail closed", () => {
   it("admits an MCP request from a key with real scopes", async () => {
     const res = await postMcpInitialize(FULL_ACCESS_KEY);
 
-    // The mocked transport answers protocol-level handshakes with 400; the point
-    // is that auth resolution accepted the credential, unlike the cases above.
     expect(res.statusCode).not.toBe(401);
     expect(unresolvableScopeLogReasons()).toEqual([]);
   });
@@ -321,9 +300,6 @@ describe("ISS-4905 API key scopes fail closed", () => {
     expect(unresolvableScopeLogReasons()).toContain("all_unrecognized");
   });
 
-  // ISS-4905 (whitlockk review): an access token outlives the scope set it was
-  // minted from. Narrowing the key must invalidate the token, not silently
-  // downgrade it to a zero-scope grant that still authenticates.
   it("refuses an OAuth token whose grant no longer overlaps the key scopes", async () => {
     const minted = await postClientCredentials(FULL_ACCESS_KEY, "write");
     expect(minted.statusCode).toBe(200);
@@ -331,7 +307,6 @@ describe("ISS-4905 API key scopes fail closed", () => {
       access_token: string;
     };
 
-    // The key is narrowed to read-only after the token was issued.
     verifyApiKeyMock.mockImplementation((apiKey: string) =>
       apiKey === FULL_ACCESS_KEY ? contextFor(["read"]) : null
     );
@@ -339,13 +314,9 @@ describe("ISS-4905 API key scopes fail closed", () => {
     const res = await postMcpInitialize(accessToken);
 
     expect(res.statusCode).toBe(401);
-    // The key itself resolves fine — this is an empty grant, not a corrupt row.
     expect(unresolvableScopeLogReasons()).toEqual([]);
   });
 
-  // ISS-4905: before the verification response carried a reason, this arrived
-  // as a bare 401 and the grant answered `invalid_client` — telling the caller
-  // its credentials were wrong when the fix is to reissue the key.
   it("answers the reissue remedy when the API reports an unresolvable scope row", async () => {
     const res = await postClientCredentials(REMOTE_UNRESOLVABLE_KEY);
 
@@ -359,9 +330,6 @@ describe("ISS-4905 API key scopes fail closed", () => {
     expect(res.body).not.toContain("access_token");
   });
 
-  // The local-verify fallback resolves from the RAW stored column, so the
-  // monitor distinguishes a missing column from a version-skew artifact rather
-  // than collapsing both to "empty" (ISS-4905).
   it.each<[string, string[] | null, string, number]>([
     ["null", null, "absent", 0],
     ["an empty array", [], "empty", 0],

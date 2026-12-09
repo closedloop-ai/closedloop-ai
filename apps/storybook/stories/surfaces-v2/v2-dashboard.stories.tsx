@@ -15,15 +15,12 @@ import {
 } from "./fixtures/live-app-fixtures";
 import { LivePage } from "./live-page";
 
-// ISS-11361 Target sidebar, entry 1 of 62: Dashboard (Analytics dashboard).
-// The live route's own page (`apps/app/.../dashboard/page.tsx`) in the app
-// frame, so every element the live dashboard has is here. Each story is one
-// state the live page reaches from its API reads; no controls, because the
-// page takes no props.
-
-/** `dashboardApiRoutes` with some reads answered differently. */
 function withRoutes(overrides: FixtureRoute[]): FixtureRoute[] {
   return [...overrides, ...dashboardApiRoutes];
+}
+
+function pending(path: string): FixtureRoute {
+  return { method: "GET", path, respond: () => new Promise(() => undefined) };
 }
 
 function failing(path: string): FixtureRoute {
@@ -64,7 +61,26 @@ export const Default: Story = {
   },
 };
 
-/** A workspace with no synced sessions yet. */
+export const Loading: Story = {
+  parameters: {
+    appCore: {
+      apiRoutes: withRoutes([
+        pending("/insights/delivery"),
+        pending("/insights/utilization"),
+        pending("/insights/agents"),
+        pending("/agent-sessions"),
+      ]),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitFor(() => {
+      expect(
+        canvasElement.querySelector("[data-dashboard-loading-status]")
+      ).toHaveTextContent("Loading dashboard");
+    });
+  },
+};
+
 export const Empty: Story = {
   parameters: {
     appCore: {
@@ -91,11 +107,6 @@ export const Empty: Story = {
   },
 };
 
-/**
- * ISS-11927: sessions exist, but every one predates the selected range (the
- * default 7d). The body is the Sessions list's date-range empty (ISS-11913),
- * reused verbatim, and "Show all time" widens the range to draw the rows.
- */
 export const NoMatches: Story = {
   parameters: {
     appCore: {
@@ -103,7 +114,6 @@ export const NoMatches: Story = {
         {
           method: "GET",
           path: "/insights/utilization",
-          // The selected range counts no sessions; all time counts them all.
           respond: ({ searchParams }) =>
             searchParams.get("period") === "all"
               ? dashboardUtilizationFixture
@@ -119,7 +129,6 @@ export const NoMatches: Story = {
         {
           method: "GET",
           path: "/agent-sessions",
-          // The Recent Sessions read is windowed; the all-time count is not.
           respond: ({ searchParams }) =>
             searchParams.has("startDate")
               ? sessionListResponse([])
@@ -130,7 +139,13 @@ export const NoMatches: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByText("No matching sessions")).toBeVisible();
+    await expect(
+      await canvas.findByText(
+        "No matching sessions",
+        {},
+        { timeout: DEFERRED_EMPTY_STATE_TIMEOUT_MS }
+      )
+    ).toBeVisible();
     await expect(canvas.queryByText("No agent sessions yet")).toBeNull();
     await userEvent.click(
       await canvas.findByRole("button", { name: "Show all time" })
@@ -141,7 +156,6 @@ export const NoMatches: Story = {
   },
 };
 
-/** Every Insights read failed. */
 export const Unavailable: Story = {
   parameters: {
     appCore: {
@@ -154,14 +168,12 @@ export const Unavailable: Story = {
   },
 };
 
-/** The Recent Synced Sessions read failed; the rest of the page loaded. */
 export const RecentSessionsUnavailable: Story = {
   parameters: {
     appCore: { apiRoutes: withRoutes([failing("/agent-sessions")]) },
   },
 };
 
-/** A new workspace's guided onboarding reaches the dashboard tour. */
 export const GuidedTour: Story = {
   parameters: {
     appCore: {
@@ -176,3 +188,5 @@ export const GuidedTour: Story = {
     },
   },
 };
+
+const DEFERRED_EMPTY_STATE_TIMEOUT_MS = 2200;

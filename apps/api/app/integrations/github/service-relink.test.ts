@@ -1,12 +1,3 @@
-/**
- * `githubService.relinkBranchViewRepositoryCredential` — the repository
- * artifact relink sweep that re-points Branch and PullRequest detail rows at an
- * ACTIVE repository row after a reconnect, its collision taxonomy, its
- * guarded-write outcomes, and its telemetry. Split out of `service.test.ts`,
- * which owns the rest of the service surface. The behavior under test lives in
- * `service/repository-artifact-relink.ts`.
- */
-
 import type * as GitHubModule from "@repo/github";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -17,8 +8,6 @@ import {
 
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  // Minimal `Prisma.sql`/`Prisma.join` so the set-based bulk-upsert path the
-  // service module pulls in builds its statement without the real client.
   Prisma: {
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
       strings,
@@ -76,7 +65,6 @@ vi.mock("@/app/integrations/github/public-repositories/service", () => ({
   publicRepositoryService: { getBranches: vi.fn() },
 }));
 
-// Import after mocks are set up
 import { GitHubInstallationStatus } from "@repo/database";
 import { emitTelemetryMetric } from "@repo/observability/telemetry/metrics";
 import { githubService } from "@/app/integrations/github/service";
@@ -122,10 +110,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
     expect(getMockWithDb().tx).not.toHaveBeenCalled();
   });
 
-  // ISS-6666: the completed metric carries only `reasonCount`, so a telemetry
-  // assertion cannot tell NoActiveInstallation from any other single reason.
-  // This entry point returns `reasons` intact, which is where the reason is
-  // observable — a swap to a neighbouring reason fails here and nowhere else.
   it("distinguishes an unreachable installation from an unavailable repository row", async () => {
     mockWithDbCall({
       gitHubInstallationRepository: {
@@ -138,8 +122,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
       },
     });
     mockWithDbTx({
-      // The installation is not ACTIVE in this org, so the ACTIVE-scoped
-      // lookup resolves to nothing.
       gitHubInstallation: { findFirst: vi.fn().mockResolvedValue(null) },
       gitHubInstallationRepository: { findMany: vi.fn() },
     });
@@ -229,19 +211,13 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
         currentPullRequestDetailId: "pr-1",
         repositoryId: "active-repo-1",
       },
-      // BranchDetail is class-table-inheritance keyed on artifactId.
       select: { artifactId: true },
     });
-    // PullRequestDetail is keyed on `id`, NOT artifactId — it is the one
-    // `*Detail` table that is not class-table-inheritance keyed.
     expect(relinkTx.pullRequestDetail.update).toHaveBeenCalledWith({
       where: { id: "pr-1" },
       data: { isCurrent: true, repositoryId: "active-repo-1" },
       select: { id: true },
     });
-    // Lock in the batch-scope invariant: collision lookups are a single
-    // number-/name-filtered read against the active repository, not a
-    // per-row findFirst/findUnique.
     expect(relinkTx.pullRequestDetail.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -268,14 +244,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
     );
   });
 
-  // ISS-6319: the relink writes stay single-row `update` on purpose. Each one
-  // is immediately followed by a `branchCount++` / `pullRequestCount++`, so
-  // the P2025 is what stops the sweep from counting a row it never wrote.
-  // The sweep DOES catch it — but into a distinct observable outcome
-  // (`skipped` / `guarded_write_failed` / count 0), which is precisely why
-  // the throw is load-bearing rather than incidental. An `updateMany` here
-  // would report `completed` with a relinked count of 1 for a row that was
-  // never touched.
   it("reports skipped/guarded_write_failed when the relink row vanished, never a count it did not write", async () => {
     const activeRepository = {
       id: "active-repo-1",
@@ -316,10 +284,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
                 },
               ])
         ),
-        // `@repo/database` is mocked in this suite, so the real
-        // PrismaClientKnownRequestError constructor is not available. The
-        // relink path never inspects the error type — it only lets it out —
-        // so an error carrying the code is a faithful stand-in.
         update: vi
           .fn()
           .mockRejectedValue(
@@ -328,11 +292,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
               { code: "P2025" }
             )
           ),
-        // Load-bearing: without this the batch form would throw TypeError on
-        // an undefined delegate, which the same guarded-write catch swallows
-        // into the identical `skipped` result — and this test would pass
-        // against the very conversion it exists to reject. Resolving `count:
-        // 0` is what an `updateMany` against a vanished row really does.
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
       pullRequestDetail: {
@@ -361,7 +320,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
       branchRelinkedCount: 0,
       pullRequestRelinkedCount: 0,
     });
-    // The counter never advanced past the write that failed.
     expect(mockEmitTelemetryMetric).not.toHaveBeenCalledWith(
       expect.objectContaining({
         metric: RepositoryArtifactRelinkMetricName.Completed,
@@ -369,12 +327,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
     );
   });
 
-  // The sibling half of the invariant above. The PR-detail write runs FIRST in
-  // the sweep, so its P2025 is what stops `pullRequestCount++` and also keeps
-  // the branch write from ever running. Without this case an `updateMany`
-  // conversion on that call site would go unnoticed: `pullRequestCount++` is
-  // unconditional on the resolved value, so the completed-counts test above
-  // would keep reporting 1 for a row that was never touched.
   it("reports skipped/guarded_write_failed when the relink PR-detail row vanished", async () => {
     const activeRepository = {
       id: "active-repo-1",
@@ -435,10 +387,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
               { code: "P2025" }
             )
           ),
-        // Resolves, exactly as a real `updateMany` against a vanished row
-        // would. That is what makes the conversion detectable here: swapping
-        // the `update` for it turns this case green-to-red rather than
-        // silently keeping it green.
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     };
@@ -455,8 +403,6 @@ describe("githubService.relinkBranchViewRepositoryCredential", () => {
       branchRelinkedCount: 0,
       pullRequestRelinkedCount: 0,
     });
-    // The PR write aborts the branch it belongs to, so the branch write for
-    // that same branch never runs.
     expect(relinkTx.branchDetail.update).not.toHaveBeenCalled();
     expect(mockEmitTelemetryMetric).not.toHaveBeenCalledWith(
       expect.objectContaining({

@@ -1,4 +1,5 @@
 import type { DocumentSessionsResponse } from "@repo/api/src/types/document-sessions";
+import { documentSessionsQuerySchemaFor } from "@/app/documents/document-sessions-query";
 import { documentSessionsService } from "@/app/documents/document-sessions-service";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { resolveDocumentId, uuidOrSlug } from "@/lib/identifier-utils";
@@ -6,6 +7,7 @@ import {
   badRequestResponse,
   errorResponse,
   notFoundResponse,
+  parseQueryParams,
   successResponse,
 } from "@/lib/route-utils";
 
@@ -14,6 +16,14 @@ export const GET = withAnyAuth<
   "/documents/[id]/sessions"
 >(
   async ({ user }, request, params) => {
+    const { params: pageQuery, errorResponse: parseErrorResponse } =
+      parseQueryParams(
+        request,
+        documentSessionsQuerySchemaFor(request.nextUrl.searchParams)
+      );
+    if (parseErrorResponse) {
+      return parseErrorResponse;
+    }
     try {
       const { id } = await params;
       const identifier = uuidOrSlug().safeParse(id);
@@ -32,7 +42,8 @@ export const GET = withAnyAuth<
       const result = await documentSessionsService.readSessions(
         user.organizationId,
         documentId,
-        request.signal
+        request.signal,
+        pageQuery
       );
       return result ? successResponse(result) : notFoundResponse("Artifact");
     } catch (error) {

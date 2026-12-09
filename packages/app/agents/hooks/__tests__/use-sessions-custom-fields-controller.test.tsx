@@ -141,10 +141,6 @@ describe("useSessionsCustomFieldsController", () => {
   });
 
   it("commits two rapid value edits in click order, not arrival order", async () => {
-    // codex review cid 3884184666. The first write is made to resolve LAST, so
-    // a handler that fired both concurrently would let the second land first —
-    // the ordering this test exists to forbid. Resolution is driven by the test
-    // body, never by a sleep.
     const settled: string[] = [];
     let releaseFirst: (() => void) | undefined;
     mocks.updateValue.mockImplementation(({ value }: { value: string }) => {
@@ -178,16 +174,10 @@ describe("useSessionsCustomFieldsController", () => {
         "second"
       );
       both = Promise.all([first, second]);
-      // Drain the microtasks the chain hops through so the FIRST write is
-      // genuinely in flight. `both` is deliberately not awaited here — it
-      // cannot settle until the test releases the first write below.
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    // The second write has NOT been issued: it is queued behind the first, and
-    // the first is still open. Asserted as a call count on the production mock
-    // rather than as elapsed time.
     expect(mocks.updateValue).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -199,8 +189,6 @@ describe("useSessionsCustomFieldsController", () => {
   });
 
   it("keeps writing after one edit fails", async () => {
-    // The chain stores the SETTLED promise, so a rejected write must not wedge
-    // every later edit for the life of the mount.
     mocks.updateValue.mockRejectedValueOnce(new Error("write rejected"));
 
     const { result } = renderHook(
@@ -278,9 +266,6 @@ describe("useSessionsCustomFieldsController", () => {
   });
 
   it("ISS-12455: fires no field query when the caller disables it, even with a well-formed row", () => {
-    // `ITEM` alone would make `valuesAvailable` true (it carries `customFields`)
-    // — the case the explicit `enabled: false` option exists to override, for a
-    // caller (the Desktop host, local mode) that must never query this endpoint.
     const { result } = renderHook(
       () => useSessionsCustomFieldsController([ITEM], { enabled: false }),
       { wrapper: createWrapperWithClient(createTestQueryClient()) }

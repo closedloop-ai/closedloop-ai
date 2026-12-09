@@ -1,34 +1,24 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ActivityBucket } from "@repo/api/src/types/agent-session";
-import { render } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
 import {
   type DotColor,
   getDotShape,
   getDotShapeClassName,
-} from "../activity-dot-rendering";
-import type { ActivityMarker } from "../session-timeline-axis";
-import { SessionTimelineDotRail } from "../session-timeline-dot-rail";
-import { SessionTimelineMarkSwatch } from "../session-timeline-mark-swatch";
-import { type TraceEventGroup, TraceEventRow } from "../trace-event-row";
+} from "@repo/app/shared/components/session-trace/activity-dot-rendering";
+import type { ActivityMarker } from "@repo/app/shared/components/session-trace/timeline-axis";
+import { SessionTimelineMarkSwatch } from "@repo/app/shared/components/session-trace/timeline-mark-swatch";
+import {
+  type TraceEventGroup,
+  TraceEventRow,
+} from "@repo/app/shared/components/session-trace/trace-event-row";
 import {
   TraceMarkPalette,
   TraceMarkPaletteProvider,
-} from "../trace-mark-bullet";
-
-/**
- * ISS-12117 — every Session Timeline mark has its own SHAPE (steering square,
- * commits & PRs circle, failures & limits diamond), because the three hues
- * share the one arc the bars leave free and cannot separate the marks alone.
- *
- * These assert on the DOM each surface actually renders — the rail's dot
- * buttons, the swatch the legend and hover card use, and the transcript's
- * event bullet — and on the stylesheet rule that turns the class into a
- * drawn shape. jsdom loads no stylesheet and computes no geometry, so the
- * rotation and scale themselves are NOT observable here; the Storybook
- * `PaletteKey` stories are where the drawn shapes are checked.
- */
+} from "@repo/app/shared/components/session-trace/trace-mark-bullet";
+import { render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { SessionTimelineDotRail } from "../session-timeline-dot-rail";
 
 const LANES: readonly DotColor[] = ["b", "g", "r"];
 const DRAWS_CONTENT = /content:\s*""/;
@@ -91,9 +81,6 @@ describe("Session Timeline marker shapes (ISS-12117)", () => {
     }
   );
 
-  // tamsinb on #8516: SessionTrace also renders under Branch detail, whose
-  // rail still draws round shared-token dots (ISS-12180), so its transcript
-  // keeps those to match the dot a reader clicked.
   it.each(["g", "r"] as const)(
     "keeps Branch detail's %s transcript bullet round, like its rail",
     (dot) => {
@@ -114,11 +101,6 @@ describe("Session Timeline marker shapes (ISS-12117)", () => {
     expect(container.querySelector(".st-sys-dot")).toBeNull();
   });
 
-  /**
-   * The class only draws something because a `::before` rule paints it. A
-   * class rename on either side would leave every DOM assertion above green
-   * while the strip drew nothing.
-   */
   it.each(LANES)("has a stylesheet rule that paints the %s shape", (color) => {
     const selector = `.${getDotShapeClassName(color)}::before`;
     const bodies = ruleBodiesFor(selector);
@@ -127,7 +109,6 @@ describe("Session Timeline marker shapes (ISS-12117)", () => {
   });
 });
 
-/** Every rule body whose selector list names `selector` exactly. */
 function ruleBodiesFor(selector: string): string[] {
   const bodies: string[] = [];
   for (const match of TIMELINE_CSS.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(

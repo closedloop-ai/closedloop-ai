@@ -1,10 +1,3 @@
-/**
- * ISS-11212 against a real Postgres: what one review-thread write leaves on
- * the thread and its other comments — a reply's parent link, a thread whose
- * projection was deleted, the external id, the thread fields a list older than
- * the thread may not overwrite, the comments a mixed event writes, and the
- * stored author.
- */
 import { GitHubCommentThreadKind, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { describe, expect, it } from "vitest";
@@ -43,7 +36,6 @@ async function outcome(scope: GitHubCommentScope, event: GitHubExternalEvent) {
   return result.outcomes[0];
 }
 
-/** A review-comment webhook's reply: no GraphQL id, and the reply's fields. */
 function replyEvent(
   rootCommentId: number,
   replyId: number,
@@ -63,7 +55,6 @@ function replyEvent(
   };
 }
 
-/** A review-comment webhook for a root: no GraphQL id. */
 function rootWebhookEvent(
   rootCommentId: number,
   input: Parameters<typeof reviewThreadEvent>[1] = {}

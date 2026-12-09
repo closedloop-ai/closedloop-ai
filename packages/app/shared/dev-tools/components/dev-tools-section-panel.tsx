@@ -31,14 +31,6 @@ import {
   resolveDevToolsSetting,
 } from "../lib/dev-tools-settings";
 
-/**
- * ISS-12048: one registered Dev Tools section. Each control is a segmented
- * radio group, so the current setting is announced as the checked option and
- * drawn as the filled segment, never by color alone, and arrow keys move
- * between options. A control shows its default until overridden, and the
- * section's reset clears every override. The header stays pinned while a long
- * control list scrolls.
- */
 export function DevToolsSectionPanel({
   section,
 }: {
@@ -56,8 +48,6 @@ export function DevToolsSectionPanel({
           <h3 className="font-medium text-sm" id={headingId}>
             {section.title}
           </h3>
-          {/* Described by the section title, so each section's reset is
-              distinguishable when more than one section is registered. */}
           <Button
             aria-describedby={headingId}
             className="-mr-2 text-muted-foreground"
@@ -106,10 +96,6 @@ type SectionBodyProps = {
   settingsState: DevToolsSettingsState;
 };
 
-/**
- * The highlighted controls first. With the show-all toggle off, only those;
- * with it on, those under their heading, a divider, then every other control.
- */
 function HighlightedControls({
   section,
   highlight,
@@ -238,9 +224,6 @@ function DevToolsControlRow({
             }
             className={overridden ? OVERRIDDEN_CHECKED_CLASS : undefined}
             key={option}
-            // Radix fires no value change for the checked item, so choosing
-            // the prod value again on an override that now equals it is a click
-            // (ISS-12048, A3: choosing the prod value clears the override).
             onClick={() => {
               if (
                 overridden &&
@@ -264,9 +247,5 @@ function defaultOff(): boolean {
   return false;
 }
 
-/**
- * An overridden control fills its checked segment with the primary accent, so
- * overrides stand out in a long list while one at its default stays quiet.
- */
 const OVERRIDDEN_CHECKED_CLASS =
   "data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground";

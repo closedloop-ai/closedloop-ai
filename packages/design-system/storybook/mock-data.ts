@@ -1,8 +1,3 @@
-// Generic, project-agnostic Storybook sample data only. The Closedloop domain
-// fixtures that used to live here (loops, documents, issues, pull requests,
-// compute targets) moved to `@repo/app/shared/lib/domain-mock-data` in FEA-4296
-// — importing `@closedloop-ai/loops-api` status configs from this package is now gated.
-
 export type MockUser = {
   id: string;
   name: string;

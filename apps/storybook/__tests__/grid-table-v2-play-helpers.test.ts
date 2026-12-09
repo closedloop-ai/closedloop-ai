@@ -1,13 +1,3 @@
-/**
- * Unit tests for the DOM helpers `grid-table-v2.stories.tsx`'s `play` functions
- * address the grid through.
- *
- * The stories exercise their happy paths, so what is pinned here is the half a
- * green play never reaches: what each helper does when the element it is asked
- * for is absent. Those guards are the difference between a play failing at the
- * step that broke and a play failing several steps later on a null it silently
- * carried forward, so each one owes an assertion on the message it raises.
- */
 import { HEADER_ROW_ID } from "@repo/design-system/lib/grid-table-v2-chrome-rows";
 import { describe, expect, it } from "vitest";
 import {
@@ -18,7 +8,6 @@ import {
   selectedRowIds,
 } from "../stories/grid-table-v2-play-helpers";
 
-/** A detached canvas built from markup, so no story has to mount. */
 function canvas(html: string): HTMLElement {
   const element = document.createElement("div");
   element.innerHTML = html;
@@ -71,10 +60,6 @@ describe("renderedGroups", () => {
   });
 
   it("reports an empty label for a section that painted no header", () => {
-    // A section rendered without its disclosure still has to report its rows:
-    // the alternative is a `null` label the caller compares against and never
-    // matches, which reads as "the grouping is wrong" rather than "the header
-    // is missing".
     const element = canvas(`
       <div role="rowgroup">
         <div data-grid-row-id="row-1"></div>
@@ -94,14 +79,6 @@ describe("gridTemplateTracks", () => {
   });
 
   it("pins the chrome row winning the track read once the header is navigable", () => {
-    // Pins current behavior, and it looks wrong. `renderedRowIds` filters
-    // chrome ids through `isGridChromeRowId` precisely because ISS-8930 gave
-    // the column-header row a `data-grid-row-id` too; this helper reads the
-    // same attribute and does NOT filter, so with `navigableHeaderCells` open
-    // it measures the HEADER's tracks and calls them the body's. The guard
-    // message ("grid rendered no body rows") makes the same claim.
-    // Filtering here would change behavior, which this coverage ticket
-    // forbids — so the tripwire is armed and the fix belongs to its own PR.
     const element = canvas(
       `<div data-grid-row-id="${HEADER_ROW_ID}" style="grid-template-columns: 999px 111px;"></div>${TWO_ROW_GRID}`
     );

@@ -235,17 +235,6 @@ function catalogItemsForPivot(
         tokens: [],
       }),
       buildCatalogItem({
-        count: 1,
-        description:
-          "Prototype-owned literals, actor palettes, branch colors, and pack tints that should be tokenized or remapped before production.",
-        groupId: styleReconciliationGroupId,
-        id: "source:prototype-local-overrides",
-        label: "Prototype local overrides",
-        searchText:
-          "apps/prototypes/app/p/agents/component-meta.tsx apps/prototypes/app/p/agents/mock.ts packages/app/branches/components/prototype-preview/mock-detail.ts apps/prototypes app local colors hex className",
-        tokens: [],
-      }),
-      buildCatalogItem({
         count: 2,
         description:
           "Shadcn/Radix component recipes and production heading utilities that are part of the effective style system.",

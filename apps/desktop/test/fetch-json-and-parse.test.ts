@@ -140,13 +140,6 @@ test("fetchJsonAndParse returns the sentinel on a schema-invalid body", async ()
   assert.equal(result, null);
 });
 
-/**
- * ISS-8749: attribution is stamped by THIS scaffold, not only by the
- * `fetchSessionJson` façade over it. Several authenticated first-party reads —
- * `/me`, `/users`, the pack-analytics read, the assigned-distributions read —
- * call this helper directly, and stamping only the façade left every one of
- * them looking like traffic from a Desktop build that predates the header.
- */
 test("fetchJsonAndParse stamps the published attribution on a direct call", async () => {
   resetDesktopClientAttribution();
   setDesktopClientAttributionResolver(() => ({
@@ -170,10 +163,6 @@ test("fetchJsonAndParse stamps the published attribution on a direct call", asyn
   resetDesktopClientAttribution();
 });
 
-/**
- * Negative control: without it the assertion above would still pass against a
- * helper that stamped a hardcoded placeholder on every request.
- */
 test("fetchJsonAndParse sends no attribution before one is published", async () => {
   resetDesktopClientAttribution();
   const { fetchImpl, calls } = fetchStub(
@@ -193,7 +182,6 @@ test("fetchJsonAndParse sends no attribution before one is published", async () 
   );
 });
 
-/** A caller header must still win over the attribution merged beneath it. */
 test("fetchJsonAndParse lets a caller header outrank the attribution", async () => {
   resetDesktopClientAttribution();
   setDesktopClientAttributionResolver(() => ({ clientVersion: "1.24.3" }));

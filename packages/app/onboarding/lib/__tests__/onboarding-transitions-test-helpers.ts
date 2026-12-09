@@ -1,5 +1,3 @@
-/** Shared state builders for the onboarding machine's transition suites. */
-
 import type { OnboardingEventInput } from "@repo/api/src/types/onboarding-events";
 import type {
   OnboardingContext,

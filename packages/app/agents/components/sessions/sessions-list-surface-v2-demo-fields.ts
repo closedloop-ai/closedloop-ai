@@ -10,18 +10,6 @@ import {
 } from "@repo/api/src/types/custom-field";
 import type { CustomFieldTableValue } from "@repo/app/custom-fields/components/custom-field-table-cell";
 
-/**
- * The demo custom-field corpus for {@link SessionsListSurfaceV2Preview}, one
- * seed per supported `CustomFieldType`, kept OPT-IN at the call site.
- *
- * Two callers share that preview and want opposite things from it: the
- * Storybook `Default` story documents the surface WITH custom-field columns
- * (Stage, Cycle time, and the Add-field affordance beside them), while the
- * `apps/prototypes` Sessions page documents it without them and asserts the
- * Stage column is absent. Field and value travel together so a seeded value can
- * never drift onto the wrong field, which a pair of parallel positional arrays
- * made possible.
- */
 export const SESSIONS_DEMO_CUSTOM_FIELD_SEEDS: readonly {
   field: CustomFieldWithOptions;
   value: CustomFieldTableValue;

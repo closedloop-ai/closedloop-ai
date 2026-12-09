@@ -5,10 +5,6 @@ import type {
 import { MERGED_TRACE_IDLE_THRESHOLD_MS } from "@repo/lib/branches/merged-trace";
 import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contract.js";
 
-/**
- * Builds the lightweight work/idle summary from captured event instants so the
- * detail view does not need to hydrate the events-heavy merged trace.
- */
 export function buildBranchLeadTime(
   sessions: SyncedAgentSession[]
 ): BranchLeadTimeActivity {

@@ -166,9 +166,6 @@ beforeEach(() => {
     organizationId: null,
     status: "PENDING_CLAIM",
   });
-  // cr-66737 access proof: default to a Clerk-linked caller with an active
-  // membership in the installation's org, so each test's subject stays the
-  // claim behavior it names.
   mocks.resolveClerkCredential.mockResolvedValue({
     ok: true,
     credential: {
@@ -208,7 +205,6 @@ describe("claimGitHubInstallation", () => {
       INSTALLATION_RECORD_ID,
       [REPO_INPUT]
     );
-    // Tier reconcile is scheduled off the response path.
     expect(mocks.waitUntil).toHaveBeenCalledTimes(1);
     expect(mocks.reconcileOrgRepoSyncStatesBestEffort).toHaveBeenCalledWith(
       ORG_ID
@@ -229,7 +225,6 @@ describe("claimGitHubInstallation", () => {
         accountId: "7",
         accountLogin: "acme",
         accountType: "Organization",
-        // No OAuth user anymore — the installation account stands in.
         senderLogin: "acme",
         senderId: "7",
         status: "PENDING_CLAIM",
@@ -348,9 +343,6 @@ describe("claimGitHubInstallation", () => {
     });
   });
 
-  // cr-66737 (BLOCKING): installation ids are enumerable and PENDING_CLAIM
-  // rows are org-less — without the access proof any authenticated org could
-  // claim any freshly installed app and sync the victim's private repos.
   describe("per-caller access proof", () => {
     it("refuses a caller with no Clerk-linked GitHub account", async () => {
       const mockDb = makeMockDb();
@@ -365,8 +357,6 @@ describe("claimGitHubInstallation", () => {
       expect(result).toEqual({
         status: "error",
         error: "Connect your GitHub account before claiming this installation.",
-        // The web callback routes this code to the linking page instead of
-        // the generic "Failed to connect" dead end.
         code: "github_link_required",
       });
       expect(mockDb.gitHubInstallation.updateMany).not.toHaveBeenCalled();
@@ -393,9 +383,6 @@ describe("claimGitHubInstallation", () => {
     });
 
     it("refuses an ordinary member of the installation's org", async () => {
-      // GitHub only lets org OWNERS install an App, so a member-level proof
-      // would let any member of a victim org bind that org's fresh
-      // installation to their own Closedloop org.
       const mockDb = makeMockDb();
       mockWithDbAll(mockDb);
       mocks.fetchOrgMembershipState.mockResolvedValue({
@@ -430,8 +417,6 @@ describe("claimGitHubInstallation", () => {
     });
 
     it("says the membership check failed when GitHub is unavailable", async () => {
-      // A 5xx is not an authorization fact: telling the real installer they
-      // are not an owner sends them to fix a permission they already hold.
       const mockDb = makeMockDb();
       mockWithDbAll(mockDb);
       mocks.fetchOrgMembershipState.mockResolvedValue({
@@ -449,8 +434,6 @@ describe("claimGitHubInstallation", () => {
     });
 
     it("refuses to pin a different-account reconnect for a non-member", async () => {
-      // The proof must run BEFORE reconnect detection, or an attacker could
-      // plant the pendingNewInstallationId pin on the victim's prior row.
       const mockDb = makeMockDb({
         priorUninstalled: {
           id: "prior-1",
@@ -468,8 +451,6 @@ describe("claimGitHubInstallation", () => {
     });
 
     it("splits a GitHub outage from a refusal in the real membership read", async () => {
-      // The default wiring is what production runs; a bare catch here is how
-      // a 5xx becomes "you must be an owner", which is a lie about access.
       const mockDb = makeMockDb();
       mockWithDbAll(mockDb);
       const getMembershipForAuthenticatedUser = vi.fn();
@@ -523,7 +504,6 @@ describe("claimGitHubInstallation", () => {
 
       const granted = await claim({ getInstallation: personal });
       expect(granted).toEqual({ status: "connected" });
-      // A personal install never consults org membership.
       expect(mocks.fetchOrgMembershipState).not.toHaveBeenCalled();
 
       mocks.fetchAuthenticatedGitHubUser.mockResolvedValue({ id: 9999 });
@@ -555,7 +535,6 @@ describe("claimGitHubInstallation", () => {
       const result = await claim({ getInstallation: foundLookup() });
 
       expect(result).toEqual({ status: "connected" });
-      // The webhook-raced PENDING_CLAIM sibling is dropped, never a claimed row.
       expect(mockDb.gitHubInstallation.deleteMany).toHaveBeenCalledWith({
         where: {
           installationId: "100",
@@ -581,15 +560,11 @@ describe("claimGitHubInstallation", () => {
         "prior-1",
         [REPO_INPUT]
       );
-      // ISS-4618: absent repositories are swept through the shared chunked
-      // helper, not an inline `id: { in: [...] }` that binds one parameter
-      // per removed repository.
       expect(mocks.tombstoneRepositoriesAbsentFrom).toHaveBeenCalledWith(
         expect.anything(),
         "prior-1",
         new Set([REPO_INPUT.githubRepoId])
       );
-      // The regular claim path must not also run.
       expect(mockDb.gitHubInstallation.updateMany).not.toHaveBeenCalled();
     });
 
@@ -639,7 +614,6 @@ describe("claimGitHubInstallation", () => {
         data: { pendingNewInstallationId: "100" },
         select: { id: true },
       });
-      // Nothing is claimed until the admin confirms.
       expect(mockDb.gitHubInstallation.updateMany).not.toHaveBeenCalled();
       expect(mocks.syncRepositories).not.toHaveBeenCalled();
     });

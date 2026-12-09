@@ -1,12 +1,3 @@
-/**
- * ISS-11347 — a completed LLM request travels from the transcript to a GenAI
- * span through the production path: the real Claude parser, the collector's
- * live-session sink, the request bridge, and the real OTel runtime. What
- * crosses is model, tokens and cost; PRD-481 §3 forbids prompts, paths and
- * content, and the adversarial transcript here tries to smuggle each of them.
- * The billing mode comes from the real detector, driven through its own
- * credential signals, so each case pins which ledger its session is on.
- */
 import assert from "node:assert/strict";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,7 +40,6 @@ const THINKING_SECRET = "THINKING-SECRET-77aa";
 const TOOL_PATH_SECRET = "/Users/alice/TOOL-PATH-SECRET-31d0/billing.ts";
 const CWD_SECRET = "/Users/alice/CWD-SECRET-c2d9/repo";
 const BRANCH_SECRET = "BRANCH-SECRET-5e81";
-/** Model ids an untrusted transcript can carry that are not model ids. */
 const SMUGGLED_MODELS = [
   "/Users/alice/MODEL-PATH-SECRET-a1/weights",
   "~/MODEL-HOME-SECRET-a2/weights",
@@ -75,7 +65,6 @@ const SECRETS = [
   ...SMUGGLED_MODELS,
 ];
 
-/** Every signal the Claude billing-mode detector reads ahead of the Keychain. */
 const CLAUDE_BILLING_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -95,7 +84,6 @@ beforeEach(() => {
   for (const name of CLAUDE_BILLING_ENV) {
     vi.stubEnv(name, undefined);
   }
-  // API-billed unless a case says otherwise, so the cost is on the span.
   vi.stubEnv("ANTHROPIC_API_KEY", "wiring-test-api-key");
 });
 
@@ -113,11 +101,9 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
     const [firstBlock, ...restBlocks] = assistantBlockLines(0, MODEL, at);
     const transcript = writeTranscript([userLine(0, at - 1000), firstBlock]);
 
-    // Claude writes a line per content block, and the watcher can parse
-    // between them: the first parse sees a partial output count.
-    applyLiveImportSinks(await parseTranscript(transcript), true);
+    await applyLiveImportSinks(await parseTranscript(transcript), true);
     appendFileSync(transcript, jsonl(restBlocks));
-    applyLiveImportSinks(await parseTranscript(transcript), true);
+    await applyLiveImportSinks(await parseTranscript(transcript), true);
     appendFileSync(
       transcript,
       jsonl([
@@ -127,9 +113,7 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
         ...assistantBlockLines(2, MODEL, at + 11_000),
       ])
     );
-    applyLiveImportSinks(await parseTranscript(transcript), true);
-    // Positive control for the root assertion below: a runtime child span in
-    // the same buffer does record its parent.
+    await applyLiveImportSinks(await parseTranscript(transcript), true);
     runtime.emitIpcPerfEvent({
       operation: "list",
       startTimeUnixMs: Date.now(),
@@ -141,7 +125,6 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
 
     const records = runtime.getBufferedRecords();
     const spans = genAiSpans(records);
-    // The last request is still the latest in its stream, so it is held.
     assert.deepEqual(
       spans.map(
         (span) => span.attributes?.[TelemetryAttribute.GenAiUsageOutputTokens]
@@ -175,15 +158,13 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
   });
 
   test("a subscription-billed session's span carries its tokens but no cost", async () => {
-    // The detector's own subscription signal: an OAuth credential file and no
-    // API key or provider override.
     vi.stubEnv("ANTHROPIC_API_KEY", undefined);
     const configDir = makeTempDir("gen-ai-wiring-claude-");
     writeFileSync(join(configDir, ".credentials.json"), "{}");
     vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
     const runtime = await startBoundRuntime();
 
-    applyLiveImportSinks(
+    await applyLiveImportSinks(
       await parseTranscript(
         writeTranscript(
           requestLines({ models: [MODEL, MODEL], secondsAfterBind: 5 })
@@ -193,7 +174,6 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
     );
     await runtime.shutdown();
 
-    // The first test is the API-billed control: the same request with a cost.
     const [span, ...rest] = genAiSpans(runtime.getBufferedRecords());
     assert.equal(rest.length, 0);
     assert.deepEqual(Object.keys(span?.attributes ?? {}).sort(), [
@@ -209,20 +189,17 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
   test("the span starts and ends at the request's transcript stamp", async () => {
     const captured: CapturedExport[] = [];
     const runtime = await startBoundRuntime(captured);
-    // Stamped at the bind instant, so it is already in the past when the
-    // import observes it: a span ended at emission would not be zero-length.
-    // The second request is what closes the first.
     const lines = requestLines({
       models: [MODEL, MODEL],
       secondsAfterBind: -1,
       baseMs: Date.now(),
     });
-    applyLiveImportSinks(await parseTranscript(writeTranscript(lines)), true);
+    await applyLiveImportSinks(
+      await parseTranscript(writeTranscript(lines)),
+      true
+    );
     await runtime.flush();
 
-    // PostHog dates the event from the span's START, which the local buffer
-    // does not record, so read the OTLP bytes: a zero-length span stamped at
-    // the request carries that instant as a fixed64 twice, start and end.
     const stamp = Buffer.alloc(8);
     stamp.writeBigUInt64LE(
       BigInt(Date.parse(assistantTimestamp(lines))) * 1_000_000n
@@ -243,7 +220,7 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
       )
     );
 
-    applyLiveImportSinks(session, false);
+    await applyLiveImportSinks(session, false);
     await runtime.shutdown();
 
     assert.equal(genAiSpans(runtime.getBufferedRecords()).length, 0);
@@ -257,7 +234,7 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
       )
     );
 
-    applyLiveImportSinks(session, true);
+    await applyLiveImportSinks(session, true);
     await runtime.shutdown();
 
     assert.equal(genAiSpans(runtime.getBufferedRecords()).length, 0);
@@ -269,21 +246,17 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
     const session = await parseTranscript(
       writeTranscript(
         requestLines({
-          // The trailing request closes the last smuggled one, so every
-          // smuggled model is offered to the emitter rather than held.
           models: [MODEL, ...SMUGGLED_MODELS, MODEL],
           secondsAfterBind: 5,
         })
       )
     );
-    // Positive control: the parser DID read every smuggled model, so their
-    // absence below is the emitter refusing them, not the parser dropping them.
     assert.deepEqual(
       [...new Set(session.tokenSeries.map((entry) => entry.model))].sort(),
       [MODEL, ...SMUGGLED_MODELS].sort()
     );
 
-    applyLiveImportSinks(session, true);
+    await applyLiveImportSinks(session, true);
     await runtime.flush();
 
     const wire = Buffer.concat(
@@ -296,9 +269,6 @@ describe("GenAI request telemetry wiring (ISS-11347)", () => {
   });
 
   test("the composition root binds the runtime to the request bridge", () => {
-    // `desktop-services.ts` imports `electron`, so it cannot be constructed
-    // here; every test above binds the runtime itself, so without this the
-    // production bind could be deleted and the emitter would be dark.
     let bound = false;
     const visit = (node: Node): void => {
       if (
@@ -333,12 +303,8 @@ async function startBoundRuntime(
           isPackaged: true,
           metricExportIntervalMs: 600_000,
           telemetryTransport: {
-            start() {
-              // The keyless handshake is not under test.
-            },
-            stop() {
-              // Teardown runs through `resetTrackedRuntime`.
-            },
+            start() {},
+            stop() {},
             flush: () => Promise.resolve(),
             export: (signal, body) => {
               captured.push({ signal, body });
@@ -353,8 +319,11 @@ async function startBoundRuntime(
   return runtime;
 }
 
-function applyLiveImportSinks(session: NormalizedSession, live: boolean) {
-  applyLiveSessionSinks({
+function applyLiveImportSinks(
+  session: NormalizedSession,
+  live: boolean
+): Promise<unknown> {
+  return applyLiveSessionSinks({
     session,
     harness: Harness.Claude,
     source: "transcript.jsonl",
@@ -409,10 +378,6 @@ function assistantTimestamp(lines: readonly unknown[]): string {
   return assistant.timestamp;
 }
 
-/**
- * One user prompt, then one assistant request per model. Entry UUIDs are real
- * UUIDs, so Claude's dedup proves a source identity and the bridge keys on it.
- */
 function requestLines({
   models,
   secondsAfterBind,
@@ -450,11 +415,6 @@ function finalOutputTokens(index: number): number {
   return 50 + index;
 }
 
-/**
- * One request the way Claude Code writes it: a line per content block, all
- * sharing the message id, each carrying the usage so far, so only the last
- * line reports the final output count.
- */
 function assistantBlockLines(index: number, model: string, atMs: number) {
   const blocks = [
     { type: "thinking", thinking: THINKING_SECRET },
@@ -490,7 +450,6 @@ function assistantBlockLines(index: number, model: string, atMs: number) {
   }));
 }
 
-/** Non-overlapping occurrences of `needle` in `haystack`. */
 function countOccurrences(haystack: Buffer, needle: Buffer): number {
   let count = 0;
   let at = haystack.indexOf(needle);

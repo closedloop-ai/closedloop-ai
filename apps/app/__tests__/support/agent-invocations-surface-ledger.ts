@@ -36,7 +36,6 @@ export const AGENT_INVOCATIONS_SURFACE_LEDGER: HostCapabilityLedger = {
     columnOrder: noColumnPersistence,
     columnWidths: noColumnPersistence,
     controlledView: SUPPLIED,
-    customDateWindow: noTimezoneControl,
     customFields: noCustomFields,
     errorRecoveryAction: {
       notSupported:
@@ -99,7 +98,10 @@ export const AGENT_INVOCATIONS_SURFACE_LEDGER: HostCapabilityLedger = {
     onAddField: noCustomFields,
     onColumnOrderChange: noColumnPersistence,
     onColumnWidthChange: noColumnPersistence,
-    onCustomDateWindowChange: noTimezoneControl,
+    onGroupedViewChange: {
+      notSupported:
+        "The agent's invocations read pages by offset and read no groups per group (PLN-2230 D11 converted the Sessions page only).",
+    },
     onPageSizeChange: SUPPLIED,
     onResetView: SUPPLIED,
     onRetry: SUPPLIED,
@@ -114,6 +116,14 @@ export const AGENT_INVOCATIONS_SURFACE_LEDGER: HostCapabilityLedger = {
     },
     pageInfo: SUPPLIED,
     pageSize: SUPPLIED,
+    pagedSource: {
+      notSupported:
+        "The agent's invocations read pages by offset through the footer; it walks no keyset pages (ISS-13034 converted the Sessions page only).",
+    },
+    groupLinkMemory: {
+      notSupported:
+        "This host keeps no saved view to remember collapsed bands in (ISS-13567 persists the Sessions page's only).",
+    },
     renderIssues: {
       notSupported:
         "This host supplies no issue-link editor or issue-navigation cell adapter.",

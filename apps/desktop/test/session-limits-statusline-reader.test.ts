@@ -27,9 +27,7 @@ function setMtime(file: string, epochMs: number): void {
 
 const NOW = 1_784_646_000_000;
 const CORRUPT_LOG_RE = /corrupt/i;
-const silent = () => {
-  /* swallow warn logs in tests */
-};
+const silent = () => {};
 
 test("reader: a valid snapshot file flows file→store→resolver (was null before)", async () => {
   const file = makeSnapshotFile(
@@ -37,7 +35,6 @@ test("reader: a valid snapshot file flows file→store→resolver (was null befo
       fiveHour: { utilization: 42, resetsAt: "2026-07-21T15:00:00.000Z" },
       sevenDay: { utilization: 7, resetsAt: null },
       totalCostUsd: 3.2,
-      // fresh relative to NOW
       fetchedAt: new Date(NOW - 1000).toISOString(),
     })
   );
@@ -63,7 +60,6 @@ test("reader: a stale file's fetchedAt ages it out of the store (fail-closed on 
   const file = makeSnapshotFile(
     JSON.stringify({
       fiveHour: { utilization: 55, resetsAt: null },
-      // 1 hour old → beyond the 15-min staleness window.
       fetchedAt: new Date(NOW - 60 * 60 * 1000).toISOString(),
     })
   );
@@ -75,13 +71,10 @@ test("reader: a stale file's fetchedAt ages it out of the store (fail-closed on 
     log: silent,
   });
   await reader.readOnce();
-  // Recorded, but resolver drops it as stale.
   assert.equal(store.resolve(NOW), null);
 });
 
 test("reader: an all-null statusline file is skipped (never replaces the last valid sample)", async () => {
-  // Valid JSON but no usable rate_limits (an older payload / malformed stdin the
-  // capture script still turns into fiveHour:null/sevenDay:null).
   const file = makeSnapshotFile(
     JSON.stringify({
       fiveHour: null,
@@ -91,7 +84,6 @@ test("reader: an all-null statusline file is skipped (never replaces the last va
     })
   );
   const store = new SessionLimitsSnapshotStore();
-  // A valid statusline sample is already in the store.
   store.record({
     source: SessionLimitSnapshotSource.Statusline,
     fetchedAtMs: NOW - 2000,
@@ -113,15 +105,13 @@ test("reader: an all-null statusline file is skipped (never replaces the last va
   });
   await reader.readOnce();
 
-  // The empty statusline snapshot was NOT recorded, so the resolver still
-  // surfaces the earlier valid sample instead of an all-null (hidden) one.
   const resolved = store.resolve(NOW);
   assert.ok(resolved, "expected the earlier sample to remain visible");
   assert.equal(resolved.fiveHour?.utilization, 100);
 });
 
 test("reader: missing file is a no-op (never throws, records nothing)", async () => {
-  const file = makeSnapshotFile(null); // file not written
+  const file = makeSnapshotFile(null);
   const store = new SessionLimitsSnapshotStore();
   const reader = createStatuslineReader({
     snapshotPath: () => file,
@@ -157,7 +147,6 @@ test("reader: falls back to file mtime when fetchedAt is invalid", async () => {
       fetchedAt: "not-a-date",
     })
   );
-  // Pin mtime fresh relative to the mocked NOW so the mtime fallback resolves.
   setMtime(file, NOW - 1000);
   const store = new SessionLimitsSnapshotStore();
   const reader = createStatuslineReader({
@@ -167,7 +156,6 @@ test("reader: falls back to file mtime when fetchedAt is invalid", async () => {
     log: silent,
   });
   await reader.readOnce();
-  // mtime is ~now (just written), so it resolves fresh.
   const resolved = store.resolve(NOW);
   assert.ok(resolved, "expected mtime-fresh fallback to resolve");
   assert.equal(resolved.fiveHour?.utilization, 12);
@@ -181,16 +169,12 @@ test("reader: start()/stop() are idempotent and read once immediately", async ()
     })
   );
   const store = new SessionLimitsSnapshotStore();
-  // `record` is the reader's real completion signal — await it instead of a
-  // fixed sleep, which raced the fs read on a loaded runner (FEA-2399).
   const recorded = deferred();
   const recordSnapshot = store.record.bind(store);
   store.record = (snapshot) => {
     recordSnapshot(snapshot);
     recorded.resolve();
   };
-  // `snapshotPath` is invoked synchronously at the top of every read, so this
-  // counter proves the second start() did not schedule a second read.
   let reads = 0;
   const reader = createStatuslineReader({
     snapshotPath: () => {
@@ -203,11 +187,11 @@ test("reader: start()/stop() are idempotent and read once immediately", async ()
     log: silent,
   });
   reader.start();
-  reader.start(); // idempotent
+  reader.start();
   assert.equal(reads, 1, "expected start() to read exactly once");
   await recorded.promise;
   reader.stop();
-  reader.stop(); // idempotent
+  reader.stop();
   assert.equal(store.resolve(NOW)?.fiveHour?.utilization, 33);
 });
 

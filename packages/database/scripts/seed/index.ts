@@ -1,13 +1,8 @@
-// Schema-drift detector: this seed exercises every Prisma model shape at runtime.
-// If a migration changes the schema in ways not reflected here, the seed will fail,
-// catching drift before it reaches production.
 import type { PrismaClient } from "../../generated/client";
 import type { TransactionClient } from "../../generated/internal/prismaNamespace";
-import { seedCuratedCatalog } from "../../prisma/seeds/catalog-seed";
 import { seedApiKeys } from "./api-keys";
 import { seedCoreEntities } from "./core";
 import { seedCustomizationEntities } from "./customization";
-import { seedEvaluationEntities } from "./evaluation";
 import { seedExtendedEntities } from "./extended";
 import { seedError, seedLog } from "./helpers";
 import { seedIntegrationEntities } from "./integrations";
@@ -21,14 +16,8 @@ import {
 
 type ModelCount = { name: string; count: number };
 
-/**
- * Organization and user context required by the seed runner.
- * Resolved from the database before `runSeed()` is called.
- */
 export type SeedContext = {
-  /** The organization ID to scope all seeded rows to. */
   organizationId: string;
-  /** The user ID of the authenticated seed runner (owner / admin). */
   userId: string;
 };
 
@@ -86,11 +75,6 @@ export async function runSeed(
     await runSeedModulesInBatches(prisma, context, plan);
   }
 
-  // ---------------------------------------------------------------------------
-  // Final summary — query live row counts for every seeded model so operators
-  // can confirm the expected data landed in the database.
-  // ---------------------------------------------------------------------------
-
   const modelQueries: Array<{ name: string; query: Promise<number> }> = [
     { name: "Team", query: prisma.team.count({ where: { organizationId } }) },
     {
@@ -145,27 +129,9 @@ export async function runSeed(
         },
       }),
     },
-    // The legacy inline PR-review-comment model was removed in main commit
-    // 7ba6cf2dc; inline review comments now live in the unified
-    // CommentThread/Comment projection (source=GITHUB), which is verified
-    // separately below.
     {
       name: "SlackIntegration",
       query: prisma.slackIntegration.count({ where: { organizationId } }),
-    },
-    {
-      name: "ArtifactEvaluation",
-      query: prisma.artifactEvaluation.count({ where: { organizationId } }),
-    },
-    {
-      name: "JudgeScore",
-      query: prisma.judgeScore.count({
-        where: { evaluation: { organizationId } },
-      }),
-    },
-    {
-      name: "JudgeHumanScore",
-      query: prisma.judgeHumanScore.count({ where: { organizationId } }),
     },
     {
       name: "CustomField",
@@ -211,7 +177,6 @@ export async function runSeed(
       name: "ArtifactLink",
       query: prisma.artifactLink.count({ where: { organizationId } }),
     },
-    // Extended models.
     {
       name: "ArtifactRating",
       query: prisma.artifactRating.count({ where: { organizationId } }),
@@ -221,10 +186,6 @@ export async function runSeed(
       query: prisma.fileAttachment.count({
         where: { artifact: { organizationId } },
       }),
-    },
-    {
-      name: "Prompt",
-      query: prisma.prompt.count({ where: { organizationId } }),
     },
   ];
 
@@ -240,11 +201,6 @@ export async function runSeed(
     seedLog(`  ${name.padEnd(30)} ${count}`);
   }
 
-  // ---------------------------------------------------------------------------
-  // Non-zero population verification — confirm every target model has at least
-  // one row.  Models with a zero count are collected and reported together so
-  // operators see the full picture in one pass.
-  // ---------------------------------------------------------------------------
   const unpopulatedModels: string[] = [];
   for (const { name, count } of modelCounts) {
     if (count === 0) {
@@ -270,19 +226,11 @@ async function runSeedModules(
   context: SeedContext,
   plan: SeedRunPlan
 ): Promise<void> {
-  // Global, org-independent curated catalog (RTK / GStack / Web Command pack).
-  // Idempotent upserts on deterministic IDs; no prerequisite rows, so it runs
-  // first. Must land on every seed path — this is the single call site.
-  await seedCuratedCatalog(prisma);
-
   const coreResult = await seedCoreEntities(prisma, context, plan);
 
-  // Profile-gated; a no-op for every profile outside SEED_API_KEY_PROFILES.
   await seedApiKeys(prisma, context, plan);
 
   await seedIntegrationEntities(prisma, context, coreResult, plan);
-
-  await seedEvaluationEntities(prisma, context, coreResult, plan);
 
   await seedCustomizationEntities(prisma, context, coreResult, plan);
 
@@ -297,14 +245,9 @@ async function runSeedModulesInBatches(
   seedLog(
     `Starting perf seed modules with bounded entity batches (batchSize=${plan.transaction.batchSize}).`
   );
-  // Global curated catalog — see runSeedModules for rationale.
-  await seedCuratedCatalog(prisma);
-
   const core = await seedCoreEntities(prisma, context, plan);
 
   await seedIntegrationEntities(prisma, context, core, plan);
-
-  await seedEvaluationEntities(prisma, context, core, plan);
 
   await seedCustomizationEntities(prisma, context, core, plan);
 
@@ -350,11 +293,6 @@ function auditProfileTargets(
 }
 
 function shouldEnforceProfileTargetAudit(plan: SeedRunPlan): boolean {
-  // Idempotent reruns on a deterministic seed-owned org are allowed to drift
-  // out of the current profile's target range (e.g., rerunning a smaller
-  // profile against rows produced by a larger one) — surface the counts but
-  // do not throw. Force-overwrite onto a non-empty real org is also informational
-  // because real rows mixed with seed rows cannot satisfy a single profile range.
   return (
     plan.auditMode !== SeedAuditMode.ForceOverwriteNonEmpty &&
     plan.auditMode !== SeedAuditMode.IdempotentSeedOrg

@@ -1,10 +1,6 @@
 import { withDb } from "@repo/database";
-import { branchHasCloudEligibility } from "./cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "./branch-stored-gate-sql";
 
-/**
- * Apply the Product membership gate at the final response boundary.
- * Provider and projection work must finish before callers invoke this helper.
- */
 export async function finalizeCloudBranchProductResponse<Response>(
   organizationId: string,
   branchId: string,

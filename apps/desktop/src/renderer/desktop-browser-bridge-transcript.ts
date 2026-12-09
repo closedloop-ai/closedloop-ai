@@ -5,18 +5,6 @@ import type {
 } from "../shared/transcript-read-contract.js";
 import { base64ToBytes, bytesToBase64 } from "./shared/bytes-base64";
 
-/**
- * ISS-12135: transcript reads for the browser bridge tab.
- *
- * The preload's `prepareTranscript` answers with an `app://` URL the tab cannot
- * load, and the signed S3 URL main mints behind it must never reach browser
- * JavaScript (which is why the `cloudApiFetch` relay still refuses the
- * transcript route). So the HOST runs the real prepare, which keeps main's
- * sender-trust check and request validation, reads the prepared file inside
- * Electron, and pushes its bytes to the tab over the bridge socket in chunks
- * through a client callback. The tab reassembles them into a `blob:` URL, so
- * the shared transcript transport fetches it exactly as it fetches `app://`.
- */
 export function projectTranscriptPrepare(
   prepare: (request: unknown) => unknown,
   fetchPrepared: (url: string) => Promise<Response> = (url) =>
@@ -57,11 +45,6 @@ export function projectTranscriptPrepare(
   };
 }
 
-/**
- * The tab half: replace the bridged method with one that collects the pushed
- * chunks and answers with the same {@link TranscriptPrepareResult} the
- * Electron preload does, with a `blob:` URL in place of the `app://` one.
- */
 export function applyBrowserClientTranscriptApi(
   desktopApi: Record<string, unknown>
 ): void {
@@ -88,8 +71,6 @@ export function applyBrowserClientTranscriptApi(
       return answer.data;
     }
     const blob = new Blob(chunks);
-    // A push over the frame cap is dropped on the wire rather than delivered,
-    // so a short count means bytes went missing; never parse a partial file.
     if (blob.size !== answer.data.byteLength) {
       throw new Error("Desktop browser bridge transcript arrived incomplete");
     }
@@ -99,11 +80,6 @@ export function applyBrowserClientTranscriptApi(
   };
 }
 
-/**
- * Keep the newest URLs alive and revoke the rest. The transport fetches a URL
- * right after prepare returns, but a session's subagent files resolve
- * concurrently, so the bound has to cover a burst rather than one file.
- */
 function retainObjectUrl(liveUrls: string[], url: string): void {
   liveUrls.push(url);
   while (liveUrls.length > LIVE_TRANSCRIPT_URL_LIMIT) {
@@ -114,10 +90,6 @@ function retainObjectUrl(liveUrls: string[], url: string): void {
   }
 }
 
-/**
- * Raw bytes per push. Base64 grows them by a third, so a chunk is about 1.4 MB
- * on the wire, under the bridge's 2 MiB frame cap with room for the envelope.
- */
 const TRANSCRIPT_CHUNK_BYTES = 1024 * 1024;
 const LIVE_TRANSCRIPT_URL_LIMIT = 16;
 

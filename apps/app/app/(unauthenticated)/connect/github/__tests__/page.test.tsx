@@ -19,9 +19,21 @@ vi.mock("@/lib/desktop-bootstrap-run", () => ({
   resolveDesktopBootstrapBrowserRun: async () => bootstrap.run,
 }));
 vi.mock("@repo/auth/client", () => ({
+  // The desktop hand-back looks for a pending invitation first (ISS-15004);
+  // these suites hold none.
+  useOrganizationList: (request?: unknown) => ({
+    userInvitations: request
+      ? { data: [], isError: false, isFetching: false, isLoading: false }
+      : undefined,
+  }),
   useSession: () => ({
     isLoaded: true,
-    session: bootstrap.task ? { currentTask: { key: bootstrap.task } } : null,
+    session: bootstrap.task
+      ? {
+          currentTask: { key: bootstrap.task },
+          user: { id: "user-1", createdAt: new Date(1000) },
+        }
+      : null,
   }),
 }));
 vi.mock("@repo/app/onboarding/hooks/use-desktop-bootstrap-authorize", () => ({
@@ -36,8 +48,6 @@ vi.mock("@/env", () => ({
   env: { NEXT_PUBLIC_APP_URL: "https://app.closedloop.ai" },
 }));
 
-// Both leaves are mocked to markers; the REAL page + resolvers decide which one
-// mounts and with what props — that decision is the contract under test.
 const signUpProps = vi.hoisted(
   () => ({ last: null }) as { last: Record<string, unknown> | null }
 );
@@ -89,6 +99,7 @@ beforeEach(() => {
 describe("ConnectGitHubPage — method branch (ISS-5954 M3)", () => {
   it("unmounts the signup embed as soon as the Desktop organization task appears", async () => {
     bootstrap.run = {
+      issuedAt: 1000,
       bootstrapSupported: true,
       codeChallenge: "challenge",
       codeChallengeMethod: "S256",
@@ -131,15 +142,11 @@ describe("ConnectGitHubPage — method branch (ISS-5954 M3)", () => {
 
     expect(screen.getByTestId("email-sign-up-embed")).toBeDefined();
     expect(screen.queryByTestId("sso-redirect-client")).toBeNull();
-    // The validated target rides BOTH directions of the embed, so sign-up and
-    // the cross-linked sign-in both return to the desktop authorize page.
     expect(signUpProps.last?.forceRedirectUrl).toBe(TARGET);
     expect(signUpProps.last?.signInForceRedirectUrl).toBe(TARGET);
     expect(signUpProps.last?.routing).toBe("hash");
   });
 
-  // ISS-5954 M5: the decoded address reaches nothing but the form's initial
-  // value.
   it("prefills the email form from a valid hint", async () => {
     const hint = encodeDesktopEmailHint("kerensa+desktop@closedloop.ai");
     await renderPage({
@@ -197,9 +204,6 @@ describe("ConnectGitHubPage — method branch (ISS-5954 M3)", () => {
     expect(clientProps.last?.provider).toBe(DesktopSignInProvider.GitHub);
   });
 
-  // ISS-5954 — a returning-user door declares the sign-in framing; answering
-  // it with an account-creation form is the wrong-door class this route
-  // exists to close.
   it("renders the sign-IN embed for an email pick framed as sign-in", async () => {
     const hint = encodeDesktopEmailHint("kerensa+desktop@closedloop.ai");
     await renderPage({
@@ -212,7 +216,6 @@ describe("ConnectGitHubPage — method branch (ISS-5954 M3)", () => {
     expect(screen.getByTestId("email-sign-in-embed")).toBeDefined();
     expect(screen.queryByTestId("email-sign-up-embed")).toBeNull();
     expect(screen.queryByTestId("sso-redirect-client")).toBeNull();
-    // The validated target rides BOTH directions of this embed too.
     expect(signInProps.last?.forceRedirectUrl).toBe(TARGET);
     expect(signInProps.last?.signUpForceRedirectUrl).toBe(TARGET);
     expect(signInProps.last?.routing).toBe("hash");

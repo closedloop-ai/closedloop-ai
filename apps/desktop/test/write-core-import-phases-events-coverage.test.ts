@@ -1,25 +1,3 @@
-/**
- * @file write-core-import-phases-events-coverage.test.ts
- * @description ISS-8730 coverage for `importPhaseEvents`
- * (`write-core-import-phases-events.ts`) — record group 2.
- *
- * `write-core-import-phases.test.ts` in this directory already covers the
- * derived-rollup phase; `incremental-sync-event-content-change.test.ts` already
- * covers the ISS-8757 event-CONTENT change bracket for a plain tool call; and
- * `import-reimport-idempotent.test.ts` covers the main-agent-id collision
- * recovery. None of them exercise the branches this file pins: the FEA-1459
- * purge-then-rederive for TurnDuration/APIError/ToolError/Compaction, the
- * ISS-4592 parser/fallback subagent twin retirement, a dangling `subagentId`
- * falling back to the main agent, a top-level tool-use duplicate of a
- * subagent's own tool use being skipped, and the raw `{inserted, eventsChanged}`
- * contract `importPhaseEvents` returns to its caller.
- *
- * Driven against a real SQLite store (matching the sibling
- * `write-core-import-phases.test.ts` pattern) rather than a mocked transaction:
- * this phase's behavior IS its raw SQL — DELETE-then-groupBy-then-INSERT with
- * ON CONFLICT semantics — which a hand-rolled recording mock cannot faithfully
- * reproduce without reimplementing a SQL engine.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -36,7 +14,6 @@ import type {
 import { importPhaseEvents } from "../src/main/database/write-core-import-phases-events.js";
 import { effectiveParsePolicy } from "../src/main/parse-policy/effective-parse-policy.js";
 import { openTestDb } from "./agent-db-test-utils.js";
-import { emptyAttributionCache } from "./attribution-test-helpers.js";
 import { makeSession } from "./normalized-session-test-utils.js";
 
 const NOW = "2026-06-07T12:00:00.000Z";
@@ -61,14 +38,6 @@ async function withDb(
   }
 }
 
-/**
- * Call `importPhaseEvents` directly against a real transaction, mirroring the
- * `runDerivedRollups` helper in `write-core-import-phases.test.ts`. The
- * session's `sessions`/`agents` spine must already exist (via a prior
- * `db.importer.importSession` call) — `agents.session_id` FKs to `sessions.id`,
- * so a bare call against a session with no spine row would fail closed on the
- * subagent INSERTs.
- */
 async function runEventsPhase(
   db: SqliteAgentDatabase,
   session: NormalizedSession,
@@ -81,7 +50,6 @@ async function runEventsPhase(
     session,
     Harness.Claude,
     now,
-    emptyAttributionCache(),
     effectiveParsePolicy()
   );
   return await db.prisma.write((client) =>
@@ -139,14 +107,6 @@ describe("ISS-8730 importPhaseEvents coverage", () => {
       );
       assert.equal(compactions[0]?.summary, "Context compaction");
 
-      // The counts above are true through THREE independent mechanisms — the
-      // purge, the high-water-mark check that skips re-derivation while the
-      // rows are still present, and `deterministicEventId` + ON CONFLICT DO
-      // NOTHING — so on their own they say nothing about purge-then-re-derive.
-      // A reimport carrying a CHANGED value at the SAME instant is the case
-      // only the DELETE can satisfy: the id is derived from the event identity
-      // rather than its summary, so without the purge the ON CONFLICT arm
-      // keeps the stale "4200" and this assertion fails.
       await db.importer.importSession(
         makeSession({
           sessionId,
@@ -304,9 +264,6 @@ describe("ISS-8730 importPhaseEvents coverage", () => {
             toolUses: [{ name: "Bash", id: "toolu_4", timestamp: T1 }],
           },
         ],
-        // The SAME tool use also appears in the top-level array, tagged with
-        // the subagent it belongs to — the shape a parser emits when a
-        // delegate's tool use is echoed at both levels.
         toolUses: [
           {
             name: "Bash",
@@ -340,8 +297,6 @@ describe("ISS-8730 importPhaseEvents coverage", () => {
         toolUses: [{ name: "Read", id: "toolu_5", timestamp: T1 }],
       });
 
-      // Create the spine (sessions + main agent row) the FK-constrained
-      // subagent/event INSERTs below depend on.
       await db.importer.importSession(baseSession, Harness.Claude);
 
       const noSignal = await runEventsPhase(db, baseSession, NOW);

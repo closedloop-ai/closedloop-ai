@@ -18,13 +18,6 @@ import {
   type RendererOtelGenericBridgeRecord,
 } from "./renderer-otel-bridge-constants.js";
 
-// Shared, dependency-light helpers used by both the main-process
-// (`src/main/app-otel-runtime.ts`) and renderer-process
-// (`src/renderer/app-otel-runtime.ts`) OTel runtimes. This module deliberately
-// avoids zod / Node built-ins so the renderer can import it without tripping
-// the `renderer-otel-runtime-local-only` dependency-cruiser rule (see
-// `scripts/dependency-cruiser.config.cjs`).
-
 const CONTROL_CHARACTER_MAX_CODE = 0x1f;
 const DELETE_CHARACTER_CODE = 0x7f;
 
@@ -142,13 +135,6 @@ export function normalizeSpanStatus(status: {
   }
 }
 
-/**
- * Terminal means "no later export in this window can succeed", so latching the
- * renderer off is honest. It is an ALLOW-LIST on purpose (ISS-6329): a reason
- * nobody classified degrades to retryable, which costs a few bounded IPC calls,
- * whereas the opposite default silently blinds the window for its whole life.
- * `NotStarted` is deliberately absent — it is a boot race, not a dead sink.
- */
 export function isTerminalRendererOtelResult(
   result: RendererOtelExportResult
 ): boolean {

@@ -3,31 +3,47 @@ import { DesktopAuthStatus } from "../../shared/contracts.js";
 import type { DesktopMainFeatureFlagAssignmentStore } from "./desktop-feature-flag-assignment.js";
 import type { DesktopMainDevMode } from "./desktop-feature-flag-dev-mode.js";
 
-/**
- * Main's flag reads follow the signed-in account: given each auth state, this
- * re-resolves the assignment and Dev Mode on every account BOUNDARY, including
- * sign-out. The store clears synchronously, so the window before the new
- * assignment lands reads CLOSED rather than reading the previous account's
- * verdicts.
- */
+export const FEATURE_FLAG_ASSIGNMENT_REFRESH_INTERVAL_MS = 5 * 60_000;
+
 export function createFeatureFlagAccountBoundary(deps: {
-  assignment: Pick<DesktopMainFeatureFlagAssignmentStore, "resolveFor">;
+  assignment: Pick<
+    DesktopMainFeatureFlagAssignmentStore,
+    "resolveFor" | "refresh"
+  >;
   devMode: Pick<DesktopMainDevMode, "resolveFor">;
+  refreshIntervalMs?: number;
 }): (
   state: Pick<DesktopAuthState, "status" | "userId" | "organizationId">
 ) => void {
+  const refreshIntervalMs =
+    deps.refreshIntervalMs ?? FEATURE_FLAG_ASSIGNMENT_REFRESH_INTERVAL_MS;
   let lastBoundary: string | null = null;
+  let stopRefresh: (() => void) | null = null;
   return (state) => {
     const subject =
       state.status === DesktopAuthStatus.Authenticated ? state.userId : null;
-    // ISS-12552: an organization switch is a boundary too, since group
-    // flags are answered for the organization.
     const boundary =
       subject === null ? null : `${subject}\u0000${state.organizationId ?? ""}`;
     if (boundary !== lastBoundary) {
       lastBoundary = boundary;
+      stopRefresh?.();
+      stopRefresh = null;
       deps.assignment.resolveFor(subject).catch(() => undefined);
       deps.devMode.resolveFor(subject).catch(() => undefined);
+      if (subject !== null) {
+        stopRefresh = refreshEvery(deps.assignment, refreshIntervalMs);
+      }
     }
   };
+}
+
+function refreshEvery(
+  assignment: Pick<DesktopMainFeatureFlagAssignmentStore, "refresh">,
+  intervalMs: number
+): () => void {
+  const timer = setInterval(() => {
+    assignment.refresh().catch(() => undefined);
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }

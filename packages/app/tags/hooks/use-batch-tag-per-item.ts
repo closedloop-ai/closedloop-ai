@@ -5,11 +5,11 @@ import {
   BATCH_ITEM_FAILURE_MESSAGE,
   BatchItemFailureCode,
   batchItemApplied,
-  batchMutationResponseSchema,
 } from "@repo/api/src/types/batch-mutation-result";
 import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
 import { Status } from "@repo/api/src/types/result";
 import type { BatchApplyTagInput } from "@repo/api/src/types/tag";
+import { tagBatchMutationResponseSchema } from "@repo/api/src/types/tag-batch-mutation";
 import {
   type QueryClient,
   useMutation,
@@ -17,7 +17,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 import { z } from "zod";
-import { invalidateTagWriteViewFamilies } from "../../documents/hooks/bulk-artifact-invalidation";
+import { refreshTagWriteViewFamilies } from "../../documents/hooks/bulk-artifact-invalidation";
 import { ApiError } from "../../shared/api/api-error";
 import type { ApiClient } from "../../shared/api/create-api-client";
 import { useApiClientOptional } from "../../shared/api/use-api-client-optional";
@@ -32,7 +32,6 @@ import {
 } from "../lib/bulk-tag-mutation";
 import { toBatchMutationResponse } from "../lib/bulk-tag-outcome";
 
-/** Shared per-item transport and invalidation for tag apply and removal. */
 export function useBatchTagPerItem(
   operation: BulkTagMutationValue,
   additionalQueryClient?: QueryClient,
@@ -64,13 +63,13 @@ export function useBatchTagPerItem(
       if (!(context?.identity?.isCurrent() && hasConfirmedItem)) {
         return;
       }
-      invalidateTagWriteViewFamilies(context.queryClient);
-      if (
+      return Promise.all([
+        refreshTagWriteViewFamilies(context.queryClient),
         context.additionalQueryClient &&
         context.additionalQueryClient !== context.queryClient
-      ) {
-        invalidateTagWriteViewFamilies(context.additionalQueryClient);
-      }
+          ? refreshTagWriteViewFamilies(context.additionalQueryClient)
+          : undefined,
+      ]);
     },
     onSettled: (_response, _error, _input, context) => {
       context?.identity?.dispose();
@@ -137,16 +136,24 @@ async function mutateTagBatch(
     ) {
       throw unknownTagOutcome();
     }
-    return { results: [...new Set(input.entityIds)].map(batchItemApplied) };
+    return {
+      results: [...new Set(input.entityIds)].map(batchItemApplied),
+      appliedCount: parsed.data.appliedCount,
+    };
   }
 }
 
 function parseBatchResponse(wire: unknown) {
-  const parsed = batchMutationResponseSchema.safeParse(wire);
+  const parsed = tagBatchMutationResponseSchema.safeParse(wire);
   if (!parsed.success) {
     throw unknownTagOutcome();
   }
-  return toBatchMutationResponse(parsed.data);
+  return {
+    ...toBatchMutationResponse(parsed.data),
+    ...(parsed.data.appliedCount === undefined
+      ? {}
+      : { appliedCount: parsed.data.appliedCount }),
+  };
 }
 
 function unknownTagOutcome(): ApiError {

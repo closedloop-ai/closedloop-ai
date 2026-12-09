@@ -1,10 +1,3 @@
-/**
- * ISS-11282 — branch coverage for git-helpers.ts `classifyExecFileFailure`,
- * reached through `resolveRepoFullNameOutcomeAsync`. Each guard is pinned
- * against a numeric exit code, so dropping a guard would let the failure fall
- * through to the memoizable `NoOrigin` answer. Only the `git remote get-url`
- * spawn is faked; every other `execFile` call reaches the real module.
- */
 import type * as ChildProcess from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";

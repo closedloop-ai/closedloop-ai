@@ -3,6 +3,8 @@ import {
   ArtifactSubtype,
   ArtifactType,
 } from "@repo/api/src/types/artifact.ts";
+import { artifactStatusKey } from "@repo/api/src/types/artifact-status-keys.ts";
+import { toDisplayedArtifactStatus } from "@repo/api/src/types/artifact-status-mapping.ts";
 import {
   CustomFieldEntityType,
   CustomFieldType,
@@ -14,10 +16,12 @@ import {
   CustomFieldFilterOperator,
 } from "@repo/api/src/types/custom-field-list-query.ts";
 import {
+  type ArtifactStatus,
   DocumentStatus,
   DocumentType,
   type DocumentWithProject,
   documentTypeInputSchema,
+  IssueStatus,
   normalizeDocumentType,
   SnapshotSource,
 } from "@repo/api/src/types/document.ts";
@@ -26,23 +30,27 @@ import {
   type DocumentCostsResponse,
   documentCostsRequestSchema,
 } from "@repo/api/src/types/document-costs.ts";
+import { DocumentListField } from "@repo/api/src/types/document-list-query-registry.ts";
 import {
   DOCUMENT_SUMMARY_WINDOW_DAYS,
   type DocumentListSummary,
 } from "@repo/api/src/types/document-list-summary.ts";
 import { customFieldFilterSetSchema } from "@repo/api/src/types/document-metric-scope.ts";
+import { ListPageMode } from "@repo/api/src/types/list-page-contract.ts";
+import {
+  LIST_QUERY_EXPRESSION_PARAM,
+  type ListFilterClause,
+  ListFilterOperator,
+  type ListQueryExpression,
+} from "@repo/api/src/types/list-query-expression.ts";
+import { parseListQueryExpression } from "@repo/api/src/types/list-query-expression-schema.ts";
+import { LIST_QUERY_CUSTOM_FIELD_PREFIX } from "@repo/api/src/types/list-query-fields.ts";
+import type { Tag } from "@repo/api/src/types/tag.ts";
 import { median } from "@repo/api/src/utils/math.ts";
-
-/**
- * ISS-12600 population store shared by the web (`documents-summary-scope.spec`)
- * and Electron (`documents-summary-scope.spec`) regressions.
- *
- * Every response is COMPUTED from the scope the client submitted, never served
- * as a fixed body: a card fed a loaded page, or a scope the fixture does not
- * honor, reads a different figure than {@link expectedCards} and fails.
- * `@repo/*` subpaths carry the `.ts` suffix because this module is also loaded
- * by the Electron spec loader (`apps/desktop/test/AGENTS.md` -> Import hazard).
- */
+import {
+  ATTRIBUTED_SESSION_COST_LABEL,
+  ATTRIBUTED_SESSION_COST_PER_ARTIFACT_LABEL,
+} from "@repo/app/shared/lib/session-cost-labels";
 
 export const POPULATION_SIZE = 130;
 export const LIST_PAGE_SIZE = 25;
@@ -87,7 +95,6 @@ const TAGS = {
   },
 };
 
-/** The custom-field definition `GET /custom-fields` answers. */
 export const LANE_FIELD: CustomFieldWithOptions = {
   id: FIELD_ID,
   organizationId: ORG_ID,
@@ -111,7 +118,6 @@ export const LANE_FIELD: CustomFieldWithOptions = {
   enumOptions: [],
 };
 
-/** One stored artifact: the document row plus the facts only the server holds. */
 type StoredDocument = {
   document: DocumentWithProject;
   favorite: boolean;
@@ -120,13 +126,41 @@ type StoredDocument = {
   produced: boolean;
 };
 
-const POPULATION: StoredDocument[] = Array.from(
-  { length: POPULATION_SIZE },
-  (_unused, index) => {
+type PopulationProfile = {
+  type: DocumentType;
+  subtype: ArtifactSubtype;
+  status: ArtifactStatus;
+  titleNoun: string;
+  slugPrefix: string;
+
+  listWindowDays: number | undefined;
+};
+
+const DOCUMENTS_PROFILE: PopulationProfile = {
+  type: DocumentType.Doc,
+  subtype: ArtifactSubtype.Doc,
+  status: DocumentStatus.Draft,
+  titleNoun: "document",
+  slugPrefix: "scope-population",
+
+  listWindowDays: 30,
+};
+
+const ISSUES_PROFILE: PopulationProfile = {
+  type: DocumentType.Feature,
+  subtype: ArtifactSubtype.Feature,
+  status: IssueStatus.Backlog,
+  titleNoun: "issue",
+  slugPrefix: "scope-population-issue",
+
+  listWindowDays: undefined,
+};
+
+function buildPopulation(profile: PopulationProfile): StoredDocument[] {
+  return Array.from({ length: POPULATION_SIZE }, (_unused, index) => {
     const owner = [...OWNERS, null][index % 4] ?? null;
     const lane = index % 7 === 0 ? LANE_BETA : LANE_ALPHA;
-    // Recent rows sit 1-5 days back and the rest 15-25, so the seven-day
-    // window and the default 30-day range never land on a boundary.
+
     const ageDays = index % 3 === 0 ? 15 + (index % 11) : 1 + (index % 5);
     const updatedAt = new Date(NOW_MS - ageDays * DAY_MS);
     const id = `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
@@ -152,11 +186,11 @@ const POPULATION: StoredDocument[] = Array.from(
         organizationId: ORG_ID,
         projectId: null,
         project: null,
-        type: DocumentType.Doc,
-        title: `Scope population document ${String(index + 1).padStart(3, "0")}`,
-        slug: `scope-population-${index + 1}`,
+        type: profile.type,
+        title: `Scope population ${profile.titleNoun} ${String(index + 1).padStart(3, "0")}`,
+        slug: `${profile.slugPrefix}-${index + 1}`,
         fileName: null,
-        status: DocumentStatus.Draft,
+        status: profile.status,
         priority: null,
         latestVersion: 1,
         createdById: OWNER_A_ID,
@@ -177,61 +211,35 @@ const POPULATION: StoredDocument[] = Array.from(
       cost: (index % 11) + index / 100,
       produced: index % 2 === 0,
     };
-  }
-);
-
-/** The rows `GET /documents` serves, before the request's own filters. */
-export const POPULATION_DOCUMENTS = POPULATION.map((row) => row.document);
-
-/** Favorites as `GET /artifacts/favorites` answers them (identity is all it reads). */
-export const FAVORITE_IDS = POPULATION.filter((row) => row.favorite).map(
-  (row) => row.document.id
-);
+  });
+}
 
 /**
- * The five cards' labels. Literals because the components that own them
- * (`artifact-list-model.tsx`) cannot load under the Electron spec loader;
- * `documents-summary-scope-population.unit.spec.ts` pins the three that live in
- * a loadable module to their canonical constants.
+ * The five cards' labels.
+ * `documents-summary-scope-population.unit.spec.ts` pins the first three to
+ * `DOCUMENTS_SUMMARY_CARD_LABELS`. The two session cost cards read the
+ * ISS-14615 and ISS-14621 shared labels.
  */
 export const CARD_LABELS = {
   documents: "Documents",
   updatedThisWeek: "Updated this week",
   producedBySessions: "Produced by sessions",
-  totalCost: "Est. Total",
-  medianCost: "Median token cost",
+  totalCost: ATTRIBUTED_SESSION_COST_LABEL,
+  perArtifactCost: ATTRIBUTED_SESSION_COST_PER_ARTIFACT_LABEL,
 } as const;
 
-/** A favorite as `GET /artifacts/favorites` answers it. */
-export function favoriteArtifact(id: string): Artifact {
-  const document = POPULATION_DOCUMENTS.find(
-    (candidate) => candidate.id === id
-  );
-  if (!document) {
-    throw new Error(`No population document ${id}`);
-  }
-  return {
-    id,
-    organizationId: document.organizationId,
-    projectId: null,
-    type: ArtifactType.Document,
-    subtype: ArtifactSubtype.Doc,
-    name: document.title,
-    slug: document.slug,
-    status: document.status,
-    priority: null,
-    assigneeId: document.assigneeId,
-    assignee: document.assignee,
-    dueDate: null,
-    externalUrl: null,
-    sortOrder: null,
-    createdAt: document.createdAt,
-    createdById: document.createdById,
-    updatedAt: document.updatedAt,
-  };
-}
+/**
+ * The Issues list's five cards (`ISSUES_PROTOTYPE_METRICS`): its own count
+ * label, then the four Documents cards it reuses.
+ */
+export const ISSUES_CARD_LABELS = {
+  issues: "Issues",
+  updatedThisWeek: CARD_LABELS.updatedThisWeek,
+  producedBySessions: CARD_LABELS.producedBySessions,
+  totalCost: CARD_LABELS.totalCost,
+  perArtifactCost: CARD_LABELS.perArtifactCost,
+} as const;
 
-/** The four filters the ticket names, each matching more rows than one page. */
 export const ScopeFacet = {
   Tags: "tags",
   Favorites: "favorites",
@@ -240,10 +248,21 @@ export const ScopeFacet = {
 } as const;
 export type ScopeFacet = (typeof ScopeFacet)[keyof typeof ScopeFacet];
 
-/** What a request narrows by, in the vocabulary the metric endpoints share. */
+export const CARD_COST_TEXT = {
+  all: { total: "$724.85" },
+  [ScopeFacet.Tags]: { total: "$248.38" },
+  [ScopeFacet.Favorites]: { total: "$579.60" },
+  [ScopeFacet.Owners]: { total: "$372.57" },
+  [ScopeFacet.CustomField]: { total: "$615.88" },
+} as const;
+
+export type CardCostText = { total: string };
+
 export type PopulationScope = {
   artifactIds?: string[];
   assigneeId?: string;
+
+  projectId?: string;
   assigneeIds?: string[];
   customFieldFilters?: CustomFieldFilter[];
   favoritesOnly?: boolean;
@@ -252,9 +271,9 @@ export type PopulationScope = {
   search?: string;
   tagIds?: string[];
   types?: DocumentType[];
+  listQuery?: ListQueryExpression;
 };
 
-/** The scope a `GET /documents/summary` or `GET /documents` request carries. */
 export function scopeFromQuery(url: URL): PopulationScope {
   const params = url.searchParams;
   const list = (key: string) => {
@@ -263,6 +282,13 @@ export function scopeFromQuery(url: URL): PopulationScope {
   };
   const custom = params.get("customFieldFilters");
   const recency = params.get("recencyDays");
+  const rawExpression = params.get(LIST_QUERY_EXPRESSION_PARAM);
+  const parsedExpression = rawExpression
+    ? parseListQueryExpression(rawExpression)
+    : undefined;
+  if (parsedExpression && !parsedExpression.ok) {
+    throw new Error("Invalid metric fixture expression");
+  }
   return {
     artifactIds: params.has("artifactIds")
       ? params.getAll("artifactIds").filter(Boolean)
@@ -280,6 +306,7 @@ export function scopeFromQuery(url: URL): PopulationScope {
     types: list("types")?.map((type) =>
       normalizeDocumentType(documentTypeInputSchema.parse(type))
     ),
+    ...(parsedExpression ? { listQuery: parsedExpression.expression } : {}),
   };
 }
 
@@ -293,6 +320,7 @@ function matchesScope(row: StoredDocument, scope: PopulationScope): boolean {
   return (
     (scope.artifactIds === undefined ||
       scope.artifactIds.includes(document.id)) &&
+    (scope.projectId === undefined || document.projectId === scope.projectId) &&
     (scope.types === undefined || scope.types.includes(document.type)) &&
     (scope.search === undefined ||
       document.title.toLowerCase().includes(scope.search.toLowerCase())) &&
@@ -310,85 +338,175 @@ function matchesScope(row: StoredDocument, scope: PopulationScope): boolean {
         filter.fieldId === FIELD_ID &&
         filter.operator === CustomFieldFilterOperator.IsAnyOf &&
         (filter.values ?? []).includes(row.lane)
+    ) &&
+    (scope.listQuery?.filters ?? []).every((filter) =>
+      matchesListFilter(row, filter)
     )
   );
 }
 
-function matching(scope: PopulationScope): StoredDocument[] {
-  return POPULATION.filter((row) => matchesScope(row, scope));
-}
-
-/** The rows `GET /documents` serves: the list narrows by type, search and recency only. */
-export function answerList(url: URL): DocumentWithProject[] {
-  const { types, search, recencyDays } = scopeFromQuery(url);
-  return matching({ types, search, recencyDays }).map((row) => row.document);
-}
-
-/** `GET /documents/summary`, computed over the scope the request carried. */
-export function answerSummary(url: URL): DocumentListSummary {
-  const scope = scopeFromQuery(url);
-  const rows = matching(scope);
-  return {
-    ...(scope.artifactIds
-      ? { appliedArtifactIds: rows.map((row) => row.document.id) }
-      : {}),
-    ...(scope.types ? { appliedTypes: scope.types } : {}),
-    total: rows.length,
-    producedByAgentSessions: rows.filter((row) => row.produced).length,
-    updatedInWindow: rows.filter(isUpdatedInWindow).length,
-    neverEdited: rows.length,
-    windowDays: WINDOW_DAYS,
-  };
-}
-
-/**
- * The wire body of a `POST /documents/costs`, parsed with the route's own
- * strict schema so a field the API would reject fails the fixture too.
- */
 export function parseCostsRequest(raw: unknown): DocumentCostsRequest {
   return documentCostsRequestSchema.parse(raw);
 }
 
-/** `POST /documents/costs`, computed over `scope` or, absent it, `artifactIds`. */
+/** The card values over a facet's FULL population, as numbers. */
+export type ExpectedCards = {
+  count: number;
+  producedBySessions: number;
+  updatedThisWeek: number;
+  totalCost: number;
+  medianCost: number;
+};
+
+export type ScopePopulation = {
+  documents: DocumentWithProject[];
+
+  favoriteIds: string[];
+
+  favoriteArtifact: (id: string) => Artifact;
+
+  answerList: (url: URL) => DocumentWithProject[];
+
+  answerSummary: (url: URL) => DocumentListSummary;
+
+  answerCosts: (request: DocumentCostsRequest) => DocumentCostsResponse;
+
+  expectedCards: (scope: PopulationScope) => ExpectedCards;
+};
+
+function scopePopulation(profile: PopulationProfile): ScopePopulation {
+  const population = buildPopulation(profile);
+  const documents = population.map((row) => row.document);
+  const matching = (scope: PopulationScope) =>
+    population.filter((row) => matchesScope(row, scope));
+  return {
+    documents,
+    favoriteIds: population
+      .filter((row) => row.favorite)
+      .map((row) => row.document.id),
+    favoriteArtifact: (id) => {
+      const document = documents.find((candidate) => candidate.id === id);
+      if (!document) {
+        throw new Error(`No population document ${id}`);
+      }
+      return {
+        id,
+        organizationId: document.organizationId,
+        projectId: null,
+        type: ArtifactType.Document,
+        subtype: profile.subtype,
+        name: document.title,
+        slug: document.slug,
+        status: document.status,
+        priority: null,
+        assigneeId: document.assigneeId,
+        assignee: document.assignee,
+        dueDate: null,
+        externalUrl: null,
+        sortOrder: null,
+        createdAt: document.createdAt,
+        createdById: document.createdById,
+        updatedAt: document.updatedAt,
+      };
+    },
+    answerList: (url) => {
+      const { types, search, recencyDays } = scopeFromQuery(url);
+      const filters = listExpressionFilters(url);
+      return matching({ types, search, recencyDays })
+        .filter((row) =>
+          filters.every((filter) => matchesListFilter(row, filter))
+        )
+        .map((row) => row.document);
+    },
+    answerSummary: (url) => {
+      const scope = scopeFromQuery(url);
+      const rows = matching(scope);
+      return {
+        ...(scope.artifactIds
+          ? { appliedArtifactIds: rows.map((row) => row.document.id) }
+          : {}),
+        ...(scope.types ? { appliedTypes: scope.types } : {}),
+        total: rows.length,
+        producedByAgentSessions: rows.filter((row) => row.produced).length,
+        updatedInWindow: rows.filter(isUpdatedInWindow).length,
+        neverEdited: rows.length,
+        windowDays: WINDOW_DAYS,
+      };
+    },
+    answerCosts: (request) => {
+      const scope: PopulationScope = request.scope ?? {};
+      const rows = matching({
+        ...scope,
+        artifactIds:
+          scope.artifactIds ??
+          (request.scope ? undefined : request.artifactIds),
+      });
+      const costs = rows.map((row) => row.cost);
+      const totals =
+        rows.length > 0
+          ? {
+              totalEstimatedCost: sum(costs),
+              medianEstimatedCost: median(costs) ?? undefined,
+            }
+          : {};
+
+      if (request.scope && request.scope.artifactIds === undefined) {
+        return { artifacts: [], ...totals };
+      }
+      return {
+        artifacts: rows.map((row) => ({
+          artifactId: row.document.id,
+          totalEstimatedCost: row.cost,
+        })),
+        ...totals,
+        sessionCosts: [],
+      };
+    },
+    expectedCards: (scope) => {
+      const rows = matching({ ...scope, recencyDays: profile.listWindowDays });
+      const costs = rows.map((row) => row.cost);
+      return {
+        count: rows.length,
+        producedBySessions: rows.filter((row) => row.produced).length,
+        updatedThisWeek: rows.filter(isUpdatedInWindow).length,
+        totalCost: sum(costs),
+        medianCost: median(costs) ?? 0,
+      };
+    },
+  };
+}
+
+const DOCUMENTS_SCOPE_POPULATION = scopePopulation(DOCUMENTS_PROFILE);
+
+export const ISSUES_SCOPE_POPULATION = scopePopulation(ISSUES_PROFILE);
+
+export const POPULATION_DOCUMENTS = DOCUMENTS_SCOPE_POPULATION.documents;
+
+export const FAVORITE_IDS = DOCUMENTS_SCOPE_POPULATION.favoriteIds;
+
+export function favoriteArtifact(id: string): Artifact {
+  return DOCUMENTS_SCOPE_POPULATION.favoriteArtifact(id);
+}
+
+export function answerList(url: URL): DocumentWithProject[] {
+  return DOCUMENTS_SCOPE_POPULATION.answerList(url);
+}
+
+export function answerSummary(url: URL): DocumentListSummary {
+  return DOCUMENTS_SCOPE_POPULATION.answerSummary(url);
+}
+
 export function answerCosts(
   request: DocumentCostsRequest
 ): DocumentCostsResponse {
-  const scope: PopulationScope = request.scope ?? {};
-  const rows = matching({
-    ...scope,
-    artifactIds:
-      scope.artifactIds ?? (request.scope ? undefined : request.artifactIds),
-  });
-  const costs = rows.map((row) => row.cost);
-  return {
-    artifacts: rows.map((row) => ({
-      artifactId: row.document.id,
-      totalEstimatedCost: row.cost,
-    })),
-    ...(rows.length > 0
-      ? {
-          totalEstimatedCost: sum(costs),
-          medianEstimatedCost: median(costs) ?? undefined,
-        }
-      : {}),
-    sessionCosts: [],
-  };
+  return DOCUMENTS_SCOPE_POPULATION.answerCosts(request);
 }
 
-/** The five card values over a facet's FULL population, as numbers. */
-export function expectedCards(scope: PopulationScope) {
-  const rows = matching({ ...scope, recencyDays: 30 });
-  const costs = rows.map((row) => row.cost);
-  return {
-    count: rows.length,
-    producedBySessions: rows.filter((row) => row.produced).length,
-    updatedThisWeek: rows.filter(isUpdatedInWindow).length,
-    totalCost: sum(costs),
-    medianCost: median(costs) ?? 0,
-  };
+/** The card values over a facet's FULL population, as numbers. */
+export function expectedCards(scope: PopulationScope): ExpectedCards {
+  return DOCUMENTS_SCOPE_POPULATION.expectedCards(scope);
 }
 
-/** The scope a facet's UI selection is expected to put on the wire. */
 export const FACET_SCOPES: Record<ScopeFacet, PopulationScope> = {
   [ScopeFacet.Tags]: { tagIds: [TAG_BLUE_ID] },
   [ScopeFacet.Favorites]: { favoritesOnly: true },
@@ -412,4 +530,113 @@ function isUpdatedInWindow(row: StoredDocument): boolean {
 
 function sum(values: readonly number[]): number {
   return values.reduce((total, value) => total + value, 0);
+}
+
+function listExpressionFilters(url: URL): ListFilterClause[] {
+  const raw = url.searchParams.get(LIST_QUERY_EXPRESSION_PARAM);
+  if (raw === null) {
+    if (url.searchParams.get("pageMode") === ListPageMode.Keyset) {
+      throw new Error("Missing keyset fixture expression");
+    }
+    return [];
+  }
+  const parsed = parseListQueryExpression(raw);
+  if (!parsed.ok) {
+    throw new Error("Invalid keyset fixture expression");
+  }
+  return parsed.expression.filters ?? [];
+}
+
+function matchesListFilter(
+  row: StoredDocument,
+  filter: ListFilterClause
+): boolean {
+  const { document } = row;
+  if (
+    filter.field === DocumentListField.Tags &&
+    filter.operator === ListFilterOperator.IsAnyOf
+  ) {
+    return (document.tags ?? []).some((tag) => filter.values.includes(tag.id));
+  }
+  if (
+    filter.field === DocumentListField.Favorites &&
+    filter.operator === ListFilterOperator.IsNotEmpty
+  ) {
+    return row.favorite;
+  }
+  if (
+    filter.field === DocumentListField.Owner &&
+    filter.operator === ListFilterOperator.IsAnyOf
+  ) {
+    return (
+      filter.values.includes(document.assigneeId ?? "") ||
+      (filter.includeEmpty === true && document.assigneeId === null)
+    );
+  }
+  if (
+    filter.field === DocumentListField.StatusKey &&
+    filter.operator === ListFilterOperator.IsAnyOf
+  ) {
+    return filter.values.includes(
+      artifactStatusKey(
+        toDisplayedArtifactStatus(document.type, document.status)
+      )
+    );
+  }
+  if (
+    filter.field === `${LIST_QUERY_CUSTOM_FIELD_PREFIX}${FIELD_ID}` &&
+    filter.operator === ListFilterOperator.IsAnyOf
+  ) {
+    return (
+      filter.values.includes(row.lane) ||
+      (filter.includeEmpty === true && row.lane === "")
+    );
+  }
+  if (
+    filter.field === DocumentListField.Updated &&
+    filter.operator === ListFilterOperator.IsBetween
+  ) {
+    return matchesUpdatedRange(document, filter);
+  }
+  throw new Error(
+    `Unsupported keyset fixture filter ${filter.field}:${filter.operator}`
+  );
+}
+
+function matchesUpdatedRange(
+  document: DocumentWithProject,
+  filter: Extract<
+    ListFilterClause,
+    { operator: typeof ListFilterOperator.IsBetween }
+  >
+): boolean {
+  const updatedAt = new Date(document.updatedAt).getTime();
+  const min =
+    filter.min === undefined
+      ? Number.NEGATIVE_INFINITY
+      : Date.parse(String(filter.min));
+  const max =
+    filter.max === undefined
+      ? Number.POSITIVE_INFINITY
+      : Date.parse(String(filter.max));
+  if (Number.isNaN(min) || Number.isNaN(max)) {
+    throw new Error("Invalid keyset fixture date bound");
+  }
+  return updatedAt >= min && updatedAt <= max;
+}
+
+export const TAG_ROSTER: Tag[] = Object.values(TAGS).map((tag) => ({
+  ...tag,
+  organizationId: ORG_ID,
+  createdById: OWNER_A_ID,
+  createdAt: new Date(NOW_MS),
+  updatedAt: new Date(NOW_MS),
+}));
+
+/**
+ * ISS-14621's ratio over the same population: the attributed total divided by
+ * the matching count, computed from the fixture numbers rather than app code.
+ */
+export function perArtifactCostText(expected: ExpectedCards): string {
+  return `$${(expected.totalCost / expected.count).toFixed(2)}`;
 }

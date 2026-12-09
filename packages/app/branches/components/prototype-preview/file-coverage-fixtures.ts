@@ -1,11 +1,5 @@
 import type { FileChange } from "./mock";
 
-// The prototype sandbox cannot import `@repo/api` (dependency boundary), so
-// these const objects mirror the canonical selected-PR response vocabulary.
-// This is the consumer contract exercised by the merged PR #4700 UI matrix:
-// it includes defensive response states that today's projector does not emit.
-
-/** Prototype mirror of the real selected-PR file completeness vocabulary. */
 export const PrototypeFileCompleteness = {
   Complete: "complete",
   Incomplete: "incomplete",
@@ -14,7 +8,6 @@ export const PrototypeFileCompleteness = {
 export type PrototypeFileCompleteness =
   (typeof PrototypeFileCompleteness)[keyof typeof PrototypeFileCompleteness];
 
-/** Prototype mirror of selected-PR gross-total availability. */
 export const PrototypeGrossTotalAvailability = {
   Available: "available",
   Unavailable: "unavailable",
@@ -22,7 +15,6 @@ export const PrototypeGrossTotalAvailability = {
 export type PrototypeGrossTotalAvailability =
   (typeof PrototypeGrossTotalAvailability)[keyof typeof PrototypeGrossTotalAvailability];
 
-/** Prototype mirror of one selected-PR additions/deletions gross total. */
 export type PrototypeGrossTotal =
   | {
       availability: typeof PrototypeGrossTotalAvailability.Available;
@@ -35,12 +27,6 @@ export type PrototypeGrossTotal =
       availability: typeof PrototypeGrossTotalAvailability.Unavailable;
     };
 
-/**
- * Presentational projection of the `BranchSelectedPullRequestFilesResponse.value`
- * consumer contract. The prototype derives loaded counts and available totals
- * from shown rows while retaining the defensive state combinations required by
- * PR #4700 and ISS-5725; it is not a model of current-projector reachability.
- */
 export type PrototypeFileCoverage = {
   completeness: PrototypeFileCompleteness;
   counts: {
@@ -128,7 +114,6 @@ const FILE_COVERAGE_FIXTURES: Readonly<Record<string, FileCoverageFixture>> = {
   },
 };
 
-/** Applies one selectable Branch fixture without mutating its source scenario. */
 export function applyFileCoverageFixture(
   branchId: string,
   scenarioFiles: readonly FileChange[]
@@ -173,7 +158,6 @@ export function applyFileCoverageFixture(
   };
 }
 
-/** Projects an ordinary scenario as a complete file response. */
 export function completeFileEvidence(scenarioFiles: readonly FileChange[]): {
   files: FileChange[];
   coverage: PrototypeFileCoverage;
@@ -202,7 +186,6 @@ export function completeFileEvidence(scenarioFiles: readonly FileChange[]): {
   };
 }
 
-/** Formats the production-parity Files changed count label. */
 export function fileCountLabel(coverage: PrototypeFileCoverage): string {
   const { loaded, expected } = coverage.counts;
   if (coverage.completeness === PrototypeFileCompleteness.Incomplete) {

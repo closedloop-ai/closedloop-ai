@@ -1,23 +1,3 @@
-/**
- * @file component-invocation-footprint-persistence.test.ts
- * @description ISS-10736 at the PERSISTENCE boundary, against a real SQLite
- * database rather than a pure function.
- *
- * Three things only a real row can prove, and none of them was covered:
- *
- *  1. `footprint_tokens` lands in its own COLUMN. The writer's INSERT is a
- *     38-slot POSITIONAL tuple whose values array and SQL column list are kept in
- *     step by hand; a transposition between the two would write every row's
- *     footprint into a neighbour and no pure-function test would notice. Each row
- *     below carries a DISTINCT value and is read back BY COLUMN NAME, so an
- *     off-by-one reads a neighbour's number and fails.
- *  2. A withheld footprint persists as NULL while the row KEEPS the measured
- *     label it earned — the ISS-7795 signal this ticket must not demote.
- *  3. `reportWithheldFootprints` actually fires. Its branch had never executed:
- *     without it `footprintRefusedUnlabelled` is a dead flag and the stored NULL
- *     becomes indistinguishable from "nothing ever computed one", which is the
- *     whole justification for withholding.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -135,8 +115,6 @@ describe("ISS-10736 footprint persistence boundary", () => {
       );
 
       const logged: string[] = [];
-      /* Distinct per row: a values/column transposition reads a neighbour's
-         number, so equal values would hide exactly the defect this pins. */
       const batch = [
         candidate({
           externalInvocationId: "inv-a",
@@ -184,7 +162,6 @@ describe("ISS-10736 footprint persistence boundary", () => {
           ],
         ]
       );
-      // A column shifted by one would land the footprint here instead.
       assert.deepEqual(
         rows.map((row) => row.created_at),
         [NOW, NOW, NOW]
@@ -193,7 +170,6 @@ describe("ISS-10736 footprint persistence boundary", () => {
         rows.map((row) => row.input_tokens),
         [null, null, null]
       );
-      // Nothing was withheld, so the reporter must stay quiet.
       assert.deepEqual(
         logged.filter((message) => message.includes("context footprint")),
         []
@@ -242,7 +218,6 @@ describe("ISS-10736 footprint persistence boundary", () => {
       const rows = await storedRows(db, sessionId);
       assert.equal(rows.length, 1);
       assert.equal(rows[0]?.footprint_tokens, null);
-      // The provider-reported counts keep the label they earned.
       assert.equal(
         rows[0]?.usage_measurement,
         AgentComponentInvocationUsageMeasurement.Measured

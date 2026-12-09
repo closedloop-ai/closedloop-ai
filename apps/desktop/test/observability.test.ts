@@ -15,7 +15,6 @@ type AnalyticsEvent = Omit<
   "protocolVersion" | "messageId" | "timestamp"
 >;
 
-const _queueStatsCategoryCheck: TelemetryCategory = "queue.stats_changed";
 const _desktopPopUnavailableCategoryCheck: TelemetryCategory =
   "desktop_pop.unavailable";
 const _outboundNetworkDecisionCategoryCheck: TelemetryCategory =
@@ -27,21 +26,6 @@ afterEach(async () => {
 });
 
 describe("Observability", () => {
-  test("static facade methods call telemetry backend", () => {
-    const telemetryEvents: EnrichedTelemetryEvent[] = [];
-    Observability.init({
-      telemetrySend: (event) => telemetryEvents.push(event),
-    });
-
-    Observability.commandTimedOut("cmd-1", "GENERATE_PRD");
-
-    assert.equal(telemetryEvents.length, 1);
-    assert.equal(telemetryEvents[0].category, "command.timeout");
-    assert.equal(telemetryEvents[0].severity, "error");
-    assert.equal(telemetryEvents[0].trace?.commandId, "cmd-1");
-    assert.equal(telemetryEvents[0].trace?.operationId, "GENERATE_PRD");
-  });
-
   test("product analytics events use the socket transport with common desktop properties", () => {
     const analyticsEvents: AnalyticsEvent[] = [];
     Observability.init({
@@ -54,13 +38,12 @@ describe("Observability", () => {
     });
 
     Observability.setTargetId("target-123");
-    Observability.commandCompleted("cmd-1", "GENERATE_PRD", 1234);
+    Observability.desktopPopUnavailable("session_sync", "no_key");
 
     assert.equal(analyticsEvents.length, 1);
-    assert.equal(analyticsEvents[0].event, "command_completed");
-    assert.equal(analyticsEvents[0].properties?.command_id, "cmd-1");
-    assert.equal(analyticsEvents[0].properties?.operation_type, "GENERATE_PRD");
-    assert.equal(analyticsEvents[0].properties?.latency_ms, 1234);
+    assert.equal(analyticsEvents[0].event, "desktop_pop_unavailable");
+    assert.equal(analyticsEvents[0].properties?.surface, "session_sync");
+    assert.equal(analyticsEvents[0].properties?.reason, "no_key");
     assert.equal(
       analyticsEvents[0].properties?.desktop_client_version,
       "0.15.3"
@@ -89,24 +72,17 @@ describe("Observability", () => {
     });
 
     Observability.connectionEstablished("target-1", "production");
-    Observability.reconnectionResumed("relay_resumed", 2);
     Observability.connectionDegraded("temporary relay error");
     Observability.connectionLost();
 
     assert.deepEqual(
       telemetryEvents.map((event) => event.category),
-      [
-        "connection.established",
-        "connection.reconnection_resumed",
-        "connection.degraded",
-        "connection.lost",
-      ]
+      ["connection.established", "connection.degraded", "connection.lost"]
     );
     assert.deepEqual(
       analyticsEvents.map((event) => event.event),
       [
         "desktop_connection_established",
-        "desktop_reconnection_resumed",
         "desktop_connection_degraded",
         "desktop_connection_lost",
       ]
@@ -135,9 +111,7 @@ describe("Observability", () => {
       OnboardingAnalyticsEvent.FlowCompleted,
       { flow_id: "flow-1" }
     );
-    // An older API rejects a payload whole on an unknown key, so the ops lane
-    // must never carry the new key — only the family the API learns with it.
-    Observability.commandCompleted("cmd-1", "GENERATE_PRD", 1234);
+    Observability.connectionDegraded("temporary relay error");
 
     assert.equal(analyticsEvents.length, 2);
     assert.equal(analyticsEvents[0].properties?.device_id, "node-uuid-1");
@@ -202,34 +176,14 @@ describe("Observability", () => {
       desktopClientVersion: "0.15.3",
     });
 
-    // NaN arises when time_to_resolve_ms is computed from a missing/malformed
-    // createdAt (approval-store.ts); the cloud's z.number().finite() would
-    // otherwise reject the whole event.
-    Observability.approvalResolved("GENERATE_PRD", "granted", Number.NaN);
+    Observability.rendererSurfaceAnalytics(
+      OnboardingAnalyticsEvent.FlowCompleted,
+      { flow_id: "flow-1", step_count: Number.NaN }
+    );
 
     assert.equal(analyticsEvents.length, 1);
-    assert.equal(analyticsEvents[0].properties?.time_to_resolve_ms, null);
-    assert.equal(analyticsEvents[0].properties?.outcome, "granted");
-  });
-
-  test("approval and sandbox events use product analytics", () => {
-    const analyticsEvents: AnalyticsEvent[] = [];
-    Observability.init({
-      telemetrySend: () => {},
-      analytics: {
-        send: (event) => analyticsEvents.push(event),
-        flush: async () => {},
-      },
-    });
-
-    Observability.approvalRequested("GENERATE_PRD", "cmd-1");
-    Observability.approvalResolved("GENERATE_PRD", "granted", 5000, "cmd-1");
-    Observability.sandboxBlocked("path_denied");
-
-    assert.deepEqual(
-      analyticsEvents.map((event) => event.event),
-      ["approval_requested", "approval_resolved", "sandbox_blocked_operation"]
-    );
+    assert.equal(analyticsEvents[0].properties?.step_count, null);
+    assert.equal(analyticsEvents[0].properties?.flow_id, "flow-1");
   });
 
   test("shutdown flushes the analytics transport with a bounded timeout", async () => {
@@ -253,32 +207,12 @@ describe("Observability", () => {
     Observability.initNoOp();
 
     assert.doesNotThrow(() =>
-      Observability.commandInitiated("cmd-1", "GENERATE_PRD")
+      Observability.connectionEstablished("target-1", "production")
     );
     assert.doesNotThrow(() =>
-      Observability.commandStarted("cmd-1", "GENERATE_PRD")
+      Observability.connectionDegraded("temporary relay error")
     );
-    assert.doesNotThrow(() =>
-      Observability.commandCompleted("cmd-1", "GENERATE_PRD", 100)
-    );
-  });
-
-  test("queue stats remain telemetry-only", () => {
-    const telemetryEvents: EnrichedTelemetryEvent[] = [];
-    const analyticsEvents: AnalyticsEvent[] = [];
-    Observability.init({
-      telemetrySend: (event) => telemetryEvents.push(event),
-      analytics: {
-        send: (event) => analyticsEvents.push(event),
-        flush: async () => {},
-      },
-    });
-
-    Observability.queueStatsChanged(3, 7);
-
-    assert.equal(telemetryEvents.length, 1);
-    assert.equal(telemetryEvents[0].category, "queue.stats_changed");
-    assert.equal(analyticsEvents.length, 0);
+    assert.doesNotThrow(() => Observability.connectionLost());
   });
 
   test("outbound network decisions emit descriptor-only telemetry", () => {
@@ -325,15 +259,15 @@ describe("Observability", () => {
 
     Observability.getTelemetryEmitter().emit({
       severity: "info",
-      category: "queue.stats_changed",
-      message: "Queue stats changed",
+      category: "connection.degraded",
+      message: "Connection degraded",
       trace: { commandId: "cmd-1", operationId: "git_action" },
       diagnostics: { exitCode: 3 },
     });
 
     assert.equal(telemetryEvents.length, 1);
-    assert.equal(telemetryEvents[0].category, "queue.stats_changed");
-    assert.equal(telemetryEvents[0].message, "Queue stats changed");
+    assert.equal(telemetryEvents[0].category, "connection.degraded");
+    assert.equal(telemetryEvents[0].message, "Connection degraded");
     assert.equal(telemetryEvents[0].trace?.commandId, "cmd-1");
     assert.equal(telemetryEvents[0].diagnostics?.exitCode, 3);
   });
@@ -346,7 +280,7 @@ describe("Observability", () => {
     });
 
     assert.doesNotThrow(() => {
-      Observability.commandInitiated("cmd-1", "GENERATE_PRD");
+      Observability.connectionDegraded("temporary relay error");
     });
   });
 
@@ -416,11 +350,9 @@ describe("Observability", () => {
       });
 
     emit("model-a");
-    emit("model-a"); // deduped — must not emit or resolve a reason again
+    emit("model-a");
     emit("model-b");
 
-    // NOTE: couples to the model-keyed dedup policy in
-    // Observability.tokenCostPricingMiss — update if that key changes.
     assert.equal(telemetryEvents.length, 2);
     assert.equal(reasonResolves, 2);
     assert.deepEqual(
@@ -434,11 +366,6 @@ describe("Observability", () => {
 
 describe("Observability.shutdown deadline (ISS-4585)", () => {
   test("a never-resolving telemetry flush does not wedge shutdown", async () => {
-    // The keyless OTel / collector_unavailable path can leave the flush hung on
-    // a wedged keepalive socket. shutdown() must fail-fast via its internal
-    // deadline instead of blocking process exit (which force-killed desktop-dev
-    // with SIGKILL 137). Drive the deadline with fake timers so there is no
-    // wall-clock wait.
     nodeTestTimers.enable(["setTimeout"]);
     try {
       let flushStarted = false;
@@ -446,23 +373,17 @@ describe("Observability.shutdown deadline (ISS-4585)", () => {
         telemetrySend: () => {},
         telemetryFlush: () => {
           flushStarted = true;
-          return new Promise<void>(() => {}); // never resolves
+          return new Promise<void>(() => {});
         },
       });
 
       const shutdownPromise = Observability.shutdown();
-      // Let the flush start and the deadline timer register, then trip it.
-      // Advance by the production deadline (not a duplicated literal) so this
-      // test follows the contract if the deadline ever changes.
       await Promise.resolve();
       nodeTestTimers.tick(OBSERVABILITY_SHUTDOWN_DEADLINE_MS);
 
-      // Resolves via the deadline even though the flush never settled.
       await shutdownPromise;
       assert.equal(flushStarted, true);
     } finally {
-      // Drop the hung flush before the afterEach shutdown so it does not hit the
-      // (now real-timer) deadline and add a wall-clock wait.
       Observability.reset();
       nodeTestTimers.reset();
     }

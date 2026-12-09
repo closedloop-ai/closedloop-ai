@@ -38,39 +38,26 @@ type LoadReferenceOptions = (
   query: string
 ) => Promise<CustomFieldReferenceSearchResponse>;
 
-/**
- * ISS-12302: one Details row per custom field that applies to the entity,
- * each editing and saving itself.
- *
- * - Rows are the org's definitions whose `entityTypes` include `entityType`,
- *   in `GET /custom-fields` order, as the Sessions list and the Issue page
- *   pick them.
- * - No `readValues` (desktop Local mode) means no rows and no requests.
- * - While either read is loading, or once one has failed, there are no rows,
- *   so the host draws no Custom fields section and no new copy (Kerensa,
- *   2026-10-08, ISS-12302), as the Sessions list draws no custom-field
- *   columns then.
- * - A type with no editor in this build is read-only, so it is hidden when
- *   empty, as a field that cannot be edited is (Kerensa, 2026-10-08).
- */
 export function useCustomFieldDetailsRows({
+  enabled = true,
   entityType,
   entityId,
   itemLabel,
   readValues,
 }: {
+  enabled?: boolean;
   entityType: CustomFieldEntityType;
   entityId: string;
-  /** The session's name or the branch's name, for the editors' names. */
   itemLabel: string;
   readValues: ReadEntityCustomFieldValues | undefined;
 }): readonly DetailsField[] {
-  const enabled = readValues !== undefined;
-  const definitions = useCustomFields({ enabled });
+  const hasReader = readValues !== undefined;
+  const fetching = hasReader && enabled;
+  const definitions = useCustomFields({ enabled: fetching });
   const values = useEntityCustomFieldValues({
     entityType,
     entityId,
-    readValues,
+    readValues: fetching ? readValues : undefined,
   });
   const fields = useMemo(
     () =>
@@ -83,7 +70,7 @@ export function useCustomFieldDetailsRows({
     (field) => field.fieldType === CustomFieldType.People
   );
   const { data: people } = useOrganizationUsers({
-    enabled: enabled && needsPeople,
+    enabled: fetching && needsPeople,
   });
   const write = useEntityCustomFieldValueWrite(
     entityType,
@@ -91,9 +78,6 @@ export function useCustomFieldDetailsRows({
     ArtifactStatusEditSurface.Detail
   );
   const searchReferenceTargets = useCustomFieldReferenceTargetSearch();
-  // The page of each reference picker's newest load, so a just-picked target
-  // can be shown before the write lands. A slower, older response is not
-  // stored: the picker shows the newer page, and its picks resolve from it.
   const loadedTargets = useRef(
     new Map<string, readonly CustomFieldReferenceTarget[]>()
   );
@@ -121,7 +105,7 @@ export function useCustomFieldDetailsRows({
   );
 
   const ready =
-    enabled && Array.isArray(definitions.data) && Array.isArray(values.data);
+    hasReader && Array.isArray(definitions.data) && Array.isArray(values.data);
   const valueData = values.data;
   return useMemo(() => {
     if (!(ready && valueData)) {
@@ -195,12 +179,6 @@ function customFieldDetailsRow(
   };
 }
 
-/**
- * One custom field's editor on the Details tab, by its registry editor
- * (ISS-12302): typed fields and DATE use the Issue page's editors with
- * `inlineCommit`; ENUM, REFERENCE and the multi-value types use the Sessions
- * grid's cells, whose writes go through the optimistic, ordered write.
- */
 function CustomFieldDetailsEditor({
   context,
   field,
@@ -218,7 +196,6 @@ function CustomFieldDetailsEditor({
           customField={field}
           entityId={context.entityId}
           entityType={context.entityType}
-          inlineCommit
           surface={ArtifactStatusEditSurface.Detail}
           value={value}
         />
@@ -248,7 +225,6 @@ function CustomFieldDetailsEditor({
 
 const NO_ROWS: readonly DetailsField[] = [];
 
-/** The types whose cell fits a list of chips to its width, so it needs the row's. */
 const MULTI_VALUE: Readonly<Record<CustomFieldType, boolean>> = {
   [CustomFieldType.Date]: false,
   [CustomFieldType.Enum]: false,

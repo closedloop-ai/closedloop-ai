@@ -1,10 +1,5 @@
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
 
-/**
- * Returns true if the artifact matches the filter term.
- * Checks title and slug independently (OR logic).
- * Per-field matching avoids false positives at field boundaries.
- */
 export function matchesFilter(
   artifact: Pick<DocumentRowData, "title" | "slug">,
   term: string

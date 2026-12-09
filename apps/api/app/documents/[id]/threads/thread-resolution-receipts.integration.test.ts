@@ -8,13 +8,11 @@ import { ThreadSource, ThreadStatus } from "@repo/api/src/types/comment";
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   apiKeyRouteRequest,
   countReceipts,
   createReceiptRouteHarness,
-  failReceiptInserts,
-  forcedReceiptFailures,
   readReceipts,
   receiptRouteParams,
   turnAttributionFlagOff,
@@ -35,47 +33,16 @@ vi.mock("@vercel/functions", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteWaitUntilMock()
 );
-vi.mock(
-  "@/lib/operation-receipts/operation-receipt-writer",
-  async (importOriginal) =>
-    (
-      await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
-    ).failingReceiptWriterMock(await importOriginal())
-);
-const liveblocks = vi.hoisted(() => ({
-  markArtifactThreadResolved: vi.fn(),
-  markArtifactThreadUnresolved: vi.fn(),
-}));
-vi.mock(
-  "@repo/collaboration/server/room-management",
-  async (importOriginal) => ({
-    ...(await importOriginal<object>()),
-    markArtifactThreadResolved: liveblocks.markArtifactThreadResolved,
-    markArtifactThreadUnresolved: liveblocks.markArtifactThreadUnresolved,
-  })
-);
 
 import { POST as resolveThread } from "@/app/documents/[id]/threads/[threadId]/resolve/route";
-import { POST as unresolveThread } from "@/app/documents/[id]/threads/[threadId]/unresolve/route";
 
 const harness = createReceiptRouteHarness();
 const organizationIds: string[] = [];
 const RESOLVE_ROUTE = "/documents/[id]/threads/[threadId]/resolve";
 
-/**
- * ISS-12552: an API-key document thread resolve or reopen
- * records its receipt in the local projection's transaction, after the
- * Liveblocks call. A projection that fails undoes the Liveblocks change, as
- * the document thread create and reply routes delete theirs.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document thread resolution receipts",
   () => {
-    beforeEach(() => {
-      liveblocks.markArtifactThreadResolved.mockReset().mockResolvedValue({});
-      liveblocks.markArtifactThreadUnresolved.mockReset().mockResolvedValue({});
-    });
-
     afterEach(async () => {
       const orgIds = organizationIds.splice(0);
       await withDb((db) =>
@@ -118,12 +85,12 @@ describe.skipIf(!keys().DATABASE_URL)(
           select: { id: true },
         })
       );
-      return { world, documentId, externalId, roomId };
+      return { world, documentId, externalId };
     }
 
     function post(
       route: typeof resolveThread,
-      action: "resolve" | "unresolve",
+      action: "resolve",
       documentId: string,
       threadId: string
     ) {
@@ -135,103 +102,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         receiptRouteParams({ id: documentId, threadId })
       );
     }
-
-    it("POST resolve keeps the projection open and reopens Liveblocks when its receipt cannot be stored", async () => {
-      const { world, documentId, externalId, roomId } =
-        await seedDocumentThread(ThreadStatus.Open);
-      failReceiptInserts();
-
-      const response = await post(
-        resolveThread,
-        "resolve",
-        documentId,
-        externalId
-      );
-
-      expect(response.status).toBe(500);
-      expect(forcedReceiptFailures()).toBe(1);
-      expect(await threadStatus(externalId)).toBe(ThreadStatus.Open);
-      expect(await countReceipts(world.organizationId)).toBe(0);
-      expect(liveblocks.markArtifactThreadUnresolved).toHaveBeenCalledWith({
-        roomId,
-        threadId: externalId,
-        userId: world.userId,
-      });
-    });
-
-    it("POST unresolve keeps the projection resolved and resolves Liveblocks again when its receipt cannot be stored", async () => {
-      const { world, documentId, externalId, roomId } =
-        await seedDocumentThread(ThreadStatus.Resolved);
-      failReceiptInserts();
-
-      const response = await post(
-        unresolveThread,
-        "unresolve",
-        documentId,
-        externalId
-      );
-
-      expect(response.status).toBe(500);
-      expect(forcedReceiptFailures()).toBe(1);
-      expect(await threadStatus(externalId)).toBe(ThreadStatus.Resolved);
-      expect(await countReceipts(world.organizationId)).toBe(0);
-      expect(liveblocks.markArtifactThreadResolved).toHaveBeenCalledWith({
-        roomId,
-        threadId: externalId,
-        userId: world.userId,
-      });
-    });
-
-    it("POST resolve leaves an already resolved Liveblocks thread alone when its receipt cannot be stored", async () => {
-      const { world, documentId, externalId } = await seedDocumentThread(
-        ThreadStatus.Resolved
-      );
-      failReceiptInserts();
-
-      const response = await post(
-        resolveThread,
-        "resolve",
-        documentId,
-        externalId
-      );
-
-      expect(response.status).toBe(500);
-      expect(forcedReceiptFailures()).toBe(1);
-      expect(liveblocks.markArtifactThreadUnresolved).not.toHaveBeenCalled();
-      expect(await countReceipts(world.organizationId)).toBe(0);
-    });
-
-    it("records a committed comment when the thread has no local row by the time it is projected", async () => {
-      const { world, documentId, externalId } = await seedDocumentThread(
-        ThreadStatus.Open
-      );
-      liveblocks.markArtifactThreadResolved.mockImplementation(async () => {
-        await withDb((db) =>
-          db.commentThread.deleteMany({ where: { externalId } })
-        );
-        return {};
-      });
-
-      const response = await post(
-        resolveThread,
-        "resolve",
-        documentId,
-        externalId
-      );
-
-      expect(response.status).toBe(200);
-      expect(await readReceipts(world.organizationId)).toEqual([
-        {
-          operationKind: OperationKind.Comment,
-          outcome: OperationReceiptOutcome.Committed,
-          source: OperationSource.Api,
-          targetArtifactId: documentId,
-          createdArtifactId: null,
-          changedFields: [],
-          route: RESOLVE_ROUTE,
-        },
-      ]);
-    });
 
     it("records a comment on the document, and a repeated resolve as a no-op", async () => {
       const { world, documentId, externalId } = await seedDocumentThread(

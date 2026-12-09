@@ -24,20 +24,10 @@ import {
   useDesktopStaffStatus,
 } from "../shared-agent-sessions/use-desktop-staff-status";
 
-/**
- * ISS-12048 — Desktop Dev Mode, the desktop twin of `WebDevModeProvider`.
- *
- * Eligibility matches web: a signed-in user with a staff email (from the
- * identity main fetches for the signed-in account) while `dev-mode` is rolled
- * out. Signed out, or with no auth provider at all, is ineligible: no Dev Mode,
- * no overlay, no customer view. The on/off choice is the shared per-device
- * `DevModeProvider` storage, default on, as on web.
- */
 export function DesktopDevModeProvider({
   isRolledOut,
   children,
 }: {
-  /** `dev-mode` from the signed-in account's PostHog assignment. */
   isRolledOut: boolean;
   children: ReactNode;
 }) {
@@ -54,13 +44,6 @@ export function DesktopDevModeProvider({
   );
 }
 
-/**
- * What Dev Mode does to flag reads below it, as on web: Dev Mode off is the
- * customer view (internal-only flags suppressed, Daveth 2026-10-06), and Dev
- * Mode on lets this device's overrides apply and records each checked key for
- * the overlay. It also hands the overrides to main and feeds main's checked
- * keys into the same record.
- */
 export function DesktopDevModeFlagScope({ children }: { children: ReactNode }) {
   const { isDevModeEnabled } = useDevMode();
   const isDevModeOn = useIsDevModeOn();
@@ -82,11 +65,6 @@ export function DesktopDevModeFlagScope({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * Sends this device's overrides to main while Dev Mode is on, and an empty
- * record otherwise, so turning Dev Mode off or signing out withdraws them from
- * main too. Main re-checks eligibility itself before applying any of them.
- */
 function useMainFeatureFlagOverridesSync(): void {
   const isDevModeOn = useIsDevModeOn();
   const { settings } = useDevToolsSettings(FEATURE_FLAG_OVERRIDES_STORAGE_KEY);
@@ -98,15 +76,10 @@ function useMainFeatureFlagOverridesSync(): void {
     }
     send(
       isDevModeOn ? parseFeatureFlagOverrides(settings) : NO_OVERRIDES
-    ).catch(() => {
-      // Best effort: main reads its assignment unchanged without them.
-    });
+    ).catch(() => {});
   }, [isDevModeOn, settings]);
 }
 
-/**
- * Feeds main's session-wide checked keys into the overlay while Dev Mode is on.
- */
 function useMainCheckedFeatureFlags(): void {
   const isDevModeOn = useIsDevModeOn();
 
@@ -125,9 +98,7 @@ function useMainCheckedFeatureFlags(): void {
           }
           setPersistentCheckedFeatureFlags(parseCheckedKeys(payload));
         })
-        .catch(() => {
-          // Best effort: the overlay lists the renderer's keys without these.
-        });
+        .catch(() => {});
     };
     pull();
     const unsubscribeMain = api.onMainCheckedFeatureFlagsChanged?.(pull);

@@ -12,11 +12,12 @@ import {
   ReadOnly as ReadOnlyStory,
   Selected as SelectedStory,
 } from "@repo/app/documents/components/table/documents-view.stories";
+import { MANUAL_REORDER_HANDLE_NAME_PATTERN } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import { composeStories } from "@storybook/react";
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-const DRAG_HANDLE_PATTERN = /^Drag to reorder /;
+const DRAG_HANDLE_PATTERN = MANUAL_REORDER_HANDLE_NAME_PATTERN;
 
 const {
   Disabled,

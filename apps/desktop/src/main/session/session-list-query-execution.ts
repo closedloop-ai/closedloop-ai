@@ -17,13 +17,11 @@ import {
   sanitizeQuery,
 } from "./shared-agent-sessions-query.js";
 
-/** Value-free observation callbacks for the Desktop list-query read boundary. */
 export type SessionListQueryObserver = {
   onQueryExecution?: (execution: ListQueryExecutionValue) => void;
   onQueryObservation?: (observation: ListQueryObservation) => void;
 };
 
-/** Select the list execution path before any fallible source read begins. */
 export async function sessionListQueryExecution(
   source: AgentSessionSyncSource,
   request: SharedAgentSessionsListRequest,
@@ -56,7 +54,6 @@ export async function sessionListQueryExecution(
   return ListQueryExecution.HydratedFallback;
 }
 
-/** Select and publish execution before any fallible source read begins. */
 export async function beginSessionListQuery(
   observer: SessionListQueryObserver,
   source: AgentSessionSyncSource,
@@ -72,7 +69,6 @@ export async function beginSessionListQuery(
   return execution;
 }
 
-/** Publish the populations honestly known after the selected read completes. */
 export function observeSessionListQueryPopulation(
   observer: SessionListQueryObserver,
   matchedCount: number,
@@ -84,7 +80,6 @@ export function observeSessionListQueryPopulation(
   });
 }
 
-/** Publish the populations returned by a completed working-set read. */
 export function observeSessionListWorkingSet(
   observer: SessionListQueryObserver,
   workingSet: { total: number; scannedCount?: number }

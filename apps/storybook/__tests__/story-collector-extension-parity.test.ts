@@ -1,30 +1,3 @@
-/**
- * ISS-10399 — keeps the catalog collectors' accepted extensions tied to the
- * extensions `.storybook/main.ts` actually indexes.
- *
- * The divergence this guards was a FALSE GREEN, which is why it matters.
- * `main.ts` indexes `apps/storybook/stories/**<!-- -->/*.stories.@(js|jsx|mjs|ts|tsx)`,
- * and every collector in `scripts/sync-component-catalog.mjs` accepted a
- * hand-written `.stories.tsx?` instead. A story in any of the other three
- * extensions was rendered by Storybook, sidebar-listed, and executed by the
- * Vitest sweep, while `catalog:sync`, taxonomy classification and
- * `validate:catalog` never saw it — no error, no warning, and the catalog simply
- * did not know it existed. A story the catalog cannot see fails nothing.
- *
- * So the collectors now derive that set from `main.ts` (`scripts/story-globs.mjs`)
- * rather than restating it. That makes the "do the two sides agree" half nearly
- * true by construction, so the assertions below are BEHAVIOURAL: they run the
- * real walk over a synthetic tree and the real derivation over a synthetic
- * config, and each fails under the mutation it names. Re-narrowing the predicate
- * to `.tsx` turns "collects a story at every extension" red; hardcoding the
- * five-extension list instead of reading the config turns "reads the set out of
- * the config it is given" red.
- *
- * Sibling guards, all reading the same `stories` array: `story-glob-parity`
- * (does the Vitest sweep glob everything Storybook indexes),
- * `story-glob-doc-parity` (do the docs describe it),
- * `app-core-harness-single-mount` (does its own walk cover it).
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,7 +23,6 @@ const DESKTOP_COMPONENTS_ROOT = path.join(
   REPO_ROOT,
   "apps/desktop/src/renderer/components"
 );
-/** Trailing `@(a|b|c)` group of a Storybook glob. */
 const BRACE_GROUP_SUFFIX = /@\(([^)]+)\)$/;
 const UNCOVERED_DIRECTORY_MESSAGE = /under no story glob/;
 const EMPTY_EXTENSION_SET_MESSAGE = /empty extension set/;
@@ -62,12 +34,6 @@ const SYNTHETIC_MAIN = `const config = {
 };
 export default config;
 `;
-/**
- * A three-glob config shaped like the real one: five extensions at the root
- * stories directory, two at each colocated root. The difference is the whole
- * point — a collector using the UNION would collect a `.stories.js` under
- * `app/` or `desktop/`, which Storybook does not index there.
- */
 const COLOCATED_SYNTHETIC_MAIN = `const config = {
   stories: [
     "./root/**/*.stories.@(js|jsx|mjs|ts|tsx)",
@@ -77,12 +43,6 @@ const COLOCATED_SYNTHETIC_MAIN = `const config = {
 };
 export default config;
 `;
-/**
- * Two globs sharing everything before their first wildcard (`./app`) and then
- * diverging — different subtree, different extensions. Truncating each to that
- * shared prefix answers `js` for a `components/` directory Storybook indexes
- * only `.stories.ts(x)` in (review, PR #8006).
- */
 const DIVERGENT_SUBTREE_SYNTHETIC_MAIN = `const config = {
   stories: [
     "./app/*/components/**/*.stories.@(ts|tsx)",
@@ -91,7 +51,6 @@ const DIVERGENT_SUBTREE_SYNTHETIC_MAIN = `const config = {
 };
 export default config;
 `;
-/** Storybook's other legal entry form, which the reader must also resolve. */
 const OBJECT_ENTRY_SYNTHETIC_MAIN = `const config = {
   stories: [
     { directory: "./app", files: "**/*.stories.@(ts|tsx)" },
@@ -118,8 +77,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
     for (const extension of extensions) {
       writeFileSync(path.join(nested, `widget.stories.${extension}`), "");
     }
-    // Neither is a story: the first has a story-shaped stem but an extension
-    // nothing indexes, the second is a plain component beside its stories.
     writeFileSync(path.join(nested, "widget.stories.txt"), "");
     writeFileSync(path.join(nested, "widget.tsx"), "");
 
@@ -143,8 +100,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
   });
 
   it("reads the accepted set out of the config it is given, not a copy of it", () => {
-    // The mutation this kills: a collector carrying its own five-extension list.
-    // Against a config that indexes two, a hardcoded list still answers five.
     const syntheticMain = path.join(scratchDir, "main.ts");
     writeFileSync(syntheticMain, SYNTHETIC_MAIN);
 
@@ -164,7 +119,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
       if (!(braceMatch && pattern.includes(".stories."))) {
         continue;
       }
-      // The pattern's real directory prefix, resolved the way `main.ts` reads it.
       const absolute = path.resolve(
         REPO_ROOT,
         "apps/storybook/.storybook",
@@ -188,8 +142,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
   });
 
   it("refuses a directory no story glob covers rather than collecting nothing", () => {
-    // A collector handed an empty extension set walks the tree and returns
-    // nothing, which reads exactly like a clean run.
     expect(() => storyExtensionsForDirectory(scratchDir)).toThrow(
       UNCOVERED_DIRECTORY_MESSAGE
     );
@@ -199,9 +151,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
   });
 
   it("narrows each colocated collector to its own root's extensions", () => {
-    // The mutation this kills: either colocated collector passing the UNION
-    // (`storyFileExtensions()`) or the other root's set. No `.stories.js` exists
-    // under `packages/app` today, so nothing else in this suite would notice.
     const appRoot = path.join(scratchDir, "app");
     const appComponents = path.join(appRoot, "feature", "components");
     const desktopRoot = path.join(scratchDir, "desktop", "components");
@@ -227,11 +176,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
   });
 
   it("keeps two globs sharing a static prefix from answering for each other", () => {
-    // The mutation this kills: collapsing each glob to the path before its
-    // first wildcard. Both globs below truncate to `./app`, so a prefix-only
-    // matcher answers the UNION for either subtree — and the collector then
-    // catalogs a `.stories.js` under `components/`, which Storybook does not
-    // index there. Every other case in this suite passes under that bug.
     const mainPath = path.join(scratchDir, "main.ts");
     writeFileSync(mainPath, DIVERGENT_SUBTREE_SYNTHETIC_MAIN);
     const appRoot = path.join(scratchDir, "app");
@@ -252,8 +196,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
       "js",
       "jsx",
     ]);
-    // The collector walks `components/`, so it must use that directory's set
-    // and not the package root's union.
     expect(
       collectAppCoreStoryFiles(appRoot, mainPath).map((file: string) =>
         path.basename(file)
@@ -274,10 +216,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
   });
 
   it("refuses an uncovered desktop root rather than reporting no stories", () => {
-    // The desktop collector is the one wrapped in a catch, for the
-    // no-renderer-tree checkout. That catch must not also absorb "the config
-    // covers nothing here" — which would rewrite the catalog with every desktop
-    // entry silently gone.
     expect(() => collectDesktopStoryFiles(scratchDir)).toThrow(
       UNCOVERED_DIRECTORY_MESSAGE
     );
@@ -289,8 +227,6 @@ describe("story collector extension parity with .storybook/main.ts", () => {
   });
 
   it("keeps the three production collectors finding stories", () => {
-    // Guards the guard: the assertions above prove the predicate, not that any
-    // collector still runs. A zero here is the false green, not a pass.
     expect(collectRootStoryFiles().length).toBeGreaterThan(0);
     expect(collectAppCoreStoryFiles().length).toBeGreaterThan(0);
     expect(collectDesktopStoryFiles().length).toBeGreaterThan(0);

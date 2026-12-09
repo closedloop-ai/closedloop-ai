@@ -1,6 +1,5 @@
-import { RELAY_PRESENCE_HEARTBEAT_INTERVAL_MS } from "@repo/api/src/types/relay-heartbeat";
+import { COMPUTE_TARGET_REGISTRATION_INTERVAL_MS } from "@repo/api/src/types/compute-target-heartbeat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SOCKET_HEARTBEAT_INTERVAL_MS } from "@/lib/desktop-gateway-types";
 import { COMPUTE_TARGET_STALE_MS, computeTargetsService } from "./service";
 
 const mocks = vi.hoisted(() => ({
@@ -23,34 +22,18 @@ vi.mock("@repo/observability/log", () => ({
   log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
-vi.mock("@/lib/auth/desktop-managed-pop", () => ({
-  isDesktopManagedPopEnforcementEnabled: vi.fn(),
-}));
-
-vi.mock("@/lib/compute-target-signing-eligibility", () => ({
-  CommandSigningEligibilityStatus: {
-    Eligible: "eligible",
-    Ineligible: "ineligible",
-    Unknown: "unknown",
-  },
-  loadActiveDesktopManagedGatewayIds: vi.fn(),
-}));
-
 const FIXED_NOW = new Date("2026-09-12T00:00:00.000Z");
 
 type StaleUpdateArgs = { where: { lastSeenAt: { lt: Date } } };
 
 describe("COMPUTE_TARGET_STALE_MS", () => {
-  it("is ninety seconds", () => {
-    expect(COMPUTE_TARGET_STALE_MS).toBe(90_000);
+  it("is three register check-ins", () => {
+    expect(COMPUTE_TARGET_STALE_MS).toBe(180_000);
   });
 
-  it("outlasts a missed check-in on each transport's own cadence", () => {
+  it("outlasts a missed register check-in", () => {
     expect(COMPUTE_TARGET_STALE_MS).toBeGreaterThan(
-      2 * RELAY_PRESENCE_HEARTBEAT_INTERVAL_MS
-    );
-    expect(COMPUTE_TARGET_STALE_MS).toBeGreaterThan(
-      2 * SOCKET_HEARTBEAT_INTERVAL_MS
+      2 * COMPUTE_TARGET_REGISTRATION_INTERVAL_MS
     );
   });
 });
@@ -78,17 +61,17 @@ describe("markStaleTargetsOffline", () => {
     vi.useRealTimers();
   });
 
-  it("does not select a direct-socket target that missed one heartbeat", async () => {
+  it("does not select a Desktop that missed one register check-in", async () => {
     await computeTargetsService.markStaleTargetsOffline();
 
     if (!capturedArgs) {
       throw new Error("markStaleTargetsOffline did not issue an updateMany");
     }
     const cutoff = capturedArgs.where.lastSeenAt.lt;
-    expect(FIXED_NOW.getTime() - cutoff.getTime()).toBe(90_000);
+    expect(FIXED_NOW.getTime() - cutoff.getTime()).toBe(180_000);
 
-    const missedOneDirectHeartbeat =
-      FIXED_NOW.getTime() - 2 * SOCKET_HEARTBEAT_INTERVAL_MS;
-    expect(missedOneDirectHeartbeat).toBeGreaterThan(cutoff.getTime());
+    const missedOneRegistration =
+      FIXED_NOW.getTime() - 2 * COMPUTE_TARGET_REGISTRATION_INTERVAL_MS;
+    expect(missedOneRegistration).toBeGreaterThan(cutoff.getTime());
   });
 });

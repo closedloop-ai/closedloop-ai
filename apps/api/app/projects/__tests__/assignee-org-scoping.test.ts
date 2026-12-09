@@ -1,21 +1,3 @@
-/**
- * ISS-9487 — `assigneeId` is resolved against the caller's own organization
- * before a project write's transaction opens, and a miss is a `Result.err`.
- *
- * `projects.assignee_id` carries a real FK to `users.id`, so the column alone
- * cannot express this rule: a user in ANOTHER organization satisfies the FK.
- * The write used to commit, `findById` then projected that foreign user's name
- * and avatar into the org's project list, and the route dispatched an
- * assignment notification to them. `documentsService` already applied the rule
- * to an artifact's assignee (`validateUserInOrg`); projects did not.
- *
- * Two organizations on purpose: a single-org fixture cannot tell a scoped
- * lookup from an unscoped one. The fake uses Prisma's own semantics — a key
- * ABSENT from the `where` constrains nothing — so deleting `organizationId`
- * from the `isUserInOrganization` lookup makes the foreign user resolve and
- * reddens the refusal cases.
- */
-
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@repo/database", () => ({
@@ -54,11 +36,6 @@ const USERS: Array<{ id: string; organizationId: string }> = [
   { id: USER_IN_B, organizationId: ORG_B },
 ];
 
-/**
- * Prisma semantics: an absent `where` key constrains nothing. That is what
- * makes this causal rather than a restatement of the argument the service was
- * handed.
- */
 function userFindFirstImpl({
   where,
 }: {
@@ -99,11 +76,6 @@ const projectCreate = vi.fn((args: { data: Record<string, unknown> }) =>
   Promise.resolve(projectRow(args.data))
 );
 
-/**
- * Module-level so a case can assert that a write which names no user never
- * reached the lookup at all. `vi.clearAllMocks` clears calls and keeps the
- * implementation, and `beforeEach` restores it anyway.
- */
 const userFindFirst = vi.fn(userFindFirstImpl);
 
 const refused = Result.err({
@@ -139,9 +111,6 @@ describe("projectsService assignee org scoping (ISS-9487)", () => {
     (withDb as unknown as { tx: Mock }).tx.mockImplementation(
       (cb: (tx: unknown) => unknown) => Promise.resolve(cb(buildTx()))
     );
-    // The assignee lookup runs through a plain `withDb` before the transaction
-    // opens. `indexProjectProjection` also reads the owning team through one
-    // after commit; that is fire-and-forget and must not throw past the write.
     (withDb as unknown as Mock).mockImplementation(
       (cb: (db: unknown) => unknown) =>
         Promise.resolve(
@@ -171,14 +140,11 @@ describe("projectsService assignee org scoping (ISS-9487)", () => {
     });
 
     expect(result).toEqual(refused);
-    // The refusal has to land BEFORE persistence, not as a rollback after it.
     expect(withDb.tx).not.toHaveBeenCalled();
     expect(projectUpdate).not.toHaveBeenCalled();
   });
 
   it("refuses a foreign assignee and an unknown one identically", async () => {
-    // Same result for both, so the refusal cannot be used to tell a user in
-    // another organization apart from one that does not exist.
     const foreign = await projectsService.update(PROJECT_IN_A, ORG_A, {
       assigneeId: USER_IN_B,
     });
@@ -237,8 +203,6 @@ describe("projectsService assignee org scoping (ISS-9487)", () => {
       value: { project: { assigneeId: null } },
     });
     expect(projectUpdate).toHaveBeenCalledTimes(1);
-    // "without a lookup" is the claim, so it is the assertion: a `null` names
-    // nobody, so the guard must return before reaching the user table.
     expect(userFindFirst).not.toHaveBeenCalled();
   });
 

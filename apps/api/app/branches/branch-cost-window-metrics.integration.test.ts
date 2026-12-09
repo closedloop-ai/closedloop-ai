@@ -24,12 +24,6 @@ import {
 } from "./branch-analytics-rollup";
 import { readCostMetricFacts } from "./branch-cost-window-metrics";
 
-/**
- * ISS-12346 C1-C6: AI spend is the sum, over cost events dated in the window,
- * of each event's cost split evenly across the eligible branches its session
- * wrote to. The oracle below states that rule over plain arrays.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 const committedOrganizations = createCommittedTestOrganizationTracker();
@@ -46,7 +40,6 @@ const WINDOWS: CostMetricWindow[] = [
   { key: "d30", startAt: iso(END - 30 * DAY), endAt: iso(END) },
   { key: "d7", startAt: iso(END - 7 * DAY), endAt: iso(END) },
   { key: "prior30", startAt: iso(END - 60 * DAY), endAt: iso(END - 30 * DAY) },
-  // Edges that fall inside a UTC day, which no whole daily bucket can answer.
   {
     key: "midday",
     startAt: iso(END - 30 * DAY + 12 * HOUR),
@@ -122,10 +115,8 @@ describeIfDb("cost window metrics", () => {
     );
 
     expect(actual).toEqual(expected);
-    // A fixture where a window sums nothing would make the equality vacuous.
     expect(expected.every((row) => row.spend > 0)).toBe(true);
     expect(facts.cohortHoldsEvents).toBe(true);
-    // A dataset that holds unusable events is the point of this case.
     expect(facts.windows.get("all")?.unusable).toBeGreaterThan(5);
   });
 
@@ -142,8 +133,6 @@ describeIfDb("cost window metrics", () => {
     const rollupRows = await withDb((db) =>
       db.branchAnalyticsSessionRollup.count({ where: { organizationId } })
     );
-    // Control: the rollup is materialized and trusted, so this case does not
-    // pass by quietly reading events.
     expect(rollupRows).toBeGreaterThan(20);
     await withDb(async (db) => {
       expect(
@@ -171,8 +160,6 @@ describeIfDb("cost window metrics", () => {
       organizationId,
       now: new Date(Date.now() + 5000),
     });
-    // Newer than anything the session had when it was materialized, so the
-    // rollup's own gate sees the session as behind its source.
     const lateAt = END - 6 * HOUR;
     const victim = dataset.sessions.find(
       (session) =>
@@ -319,7 +306,6 @@ describeIfDb("cost window metrics", () => {
       WINDOWS
     );
 
-    // 1,200 sessions, 10 events each, $0.01 per event.
     expect(facts.windows.get("d7")?.included).toBe(12_000);
     expect(facts.windows.get("d7")?.spendUsd).toBeCloseTo(120, 6);
   });
@@ -503,7 +489,6 @@ type WindowSummary = {
   unusable: number;
 };
 
-/** What the SQL read and the plain-array oracle each say, window by window. */
 async function compareToOracle(organizationId: string, dataset: Dataset) {
   const facts = await readFactsFor(organizationId, dataset);
   const actual: WindowSummary[] = [];
@@ -727,6 +712,7 @@ async function seedSession(
   });
   await db.sessionDetail.create({
     data: {
+      organizationId: input.organizationId,
       artifactId: session.id,
       computeTargetId: input.computeTargetId,
       externalSessionId: `cost-ext-${session.id}`,

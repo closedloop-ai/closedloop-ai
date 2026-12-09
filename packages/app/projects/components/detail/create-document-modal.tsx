@@ -18,6 +18,7 @@ import {
   useCreateDocument,
   useDocumentsByProject,
 } from "@repo/app/documents/hooks/use-documents";
+import { useLastUsedIssueProject } from "@repo/app/issues/components/issue-creation/use-last-used-issue-project";
 import { useProjectsByTeam } from "@repo/app/projects/hooks/use-projects";
 import {
   ARTIFACT_STATUS_LABELS,
@@ -99,23 +100,27 @@ export function CreateDocumentModal({
 }: Readonly<CreateDocumentModalProps>) {
   const fileInputRef = useRef<HiddenFileInputHandle>(null);
   const [error, setError] = useState<string | null>(null);
-  // Project selection (when projectId prop is not provided)
   const showProjectSelector = !projectId;
-  const [selectedProjectId, setSelectedProjectId] = useState(projectId ?? "");
+  const lastUsedProject = useLastUsedIssueProject();
+  const [projectChoice, setProjectChoice] = useState<string | null>(null);
   const {
     data: teamProjects = [],
     isLoading: isLoadingProjects,
     isError: isProjectsError,
     refetch: refetchProjects,
   } = useProjectsByTeam(teamId, { enabled: open && showProjectSelector });
+  const defaultProject =
+    documentType === DocumentType.Prd
+      ? teamProjects.find((project) => project.id === lastUsedProject.projectId)
+      : undefined;
+  const selectedProjectId =
+    projectId ?? projectChoice ?? defaultProject?.id ?? "";
 
   const [title, setTitle] = useState("");
   const [fileName, setFileName] = useState("");
   const [content, setContent] = useState("");
 
-  // PRD-specific fields
   const [selectedApprover, setSelectedApprover] = useState<User | null>(null);
-  // Default to the subtype-appropriate status (Features → BACKLOG). PRD-495.
   const [status, setStatus] = useState<ArtifactStatus>(() =>
     fallbackStatusForSubtype(documentType)
   );
@@ -125,7 +130,6 @@ export function CreateDocumentModal({
     []
   );
 
-  // Context source selection for implementation plans (PRD or Feature)
   const [selectedSourceId, setSelectedSourceId] = useState<string>("");
   const [sourcePopoverOpen, setSourcePopoverOpen] = useState(false);
 
@@ -133,21 +137,16 @@ export function CreateDocumentModal({
   const isImplementationPlan = documentType === DocumentType.ImplementationPlan;
   const isPrd = documentType === DocumentType.Prd;
 
-  // JobRepositoriesSection owns repository selection for every flow (primary
-  // plus additional repos), consuming the project resolver's `resolved`
-  // payload.
   const resolvedJobRepos = useResolvedJobRepos({
     projectId: selectedProjectId,
     enabled: open && !!selectedProjectId,
   });
 
-  // Fetch project documents when modal opens for implementation plan
   const { data: artifacts = [], isLoading: loadingSources } =
     useDocumentsByProject(selectedProjectId, {
       enabled: open && isImplementationPlan && !!selectedProjectId,
     });
 
-  // Filter to PRDs and Features — either can serve as an implementation plan's context.
   const contextSources = useMemo(
     () =>
       artifacts.filter(
@@ -161,7 +160,6 @@ export function CreateDocumentModal({
     [contextSources, selectedSourceId]
   );
 
-  // Fetch team members for approver dropdown
   const { data: teamMembers = [], isLoading: isLoadingUsers } = useTeamMembers(
     teamId,
     { enabled: open }
@@ -171,10 +169,8 @@ export function CreateDocumentModal({
     [teamMembers]
   );
 
-  // Create artifact mutations
   const createDocument = useCreateDocument();
 
-  // Pre-populate fields from selected context source (PRD or Feature).
   useEffect(() => {
     if (!(isImplementationPlan && selectedSourceId)) {
       return;
@@ -199,7 +195,6 @@ export function CreateDocumentModal({
 
   const handleTitleChange = (value: string) => {
     setTitle(value);
-    // Auto-generate filename from title
     if (value.trim()) {
       const generatedFileName = value
         .toLowerCase()
@@ -211,8 +206,7 @@ export function CreateDocumentModal({
   };
 
   const handleProjectChange = (newProjectId: string) => {
-    setSelectedProjectId(newProjectId);
-    // Clear project-scoped state so stale selections don't carry over
+    setProjectChoice(newProjectId);
     setSelectedSourceId("");
   };
 
@@ -227,7 +221,7 @@ export function CreateDocumentModal({
     setError(null);
     fileInputRef.current?.reset();
     if (showProjectSelector) {
-      setSelectedProjectId("");
+      setProjectChoice(null);
     }
   };
 
@@ -273,6 +267,9 @@ export function CreateDocumentModal({
     });
     createDocument.mutate(createInput, {
       onSuccess: (artifact) => {
+        if (documentType === DocumentType.Prd && artifact.projectId) {
+          lastUsedProject.remember(artifact.projectId);
+        }
         handleClose();
         onSuccess?.(artifact);
       },
@@ -592,10 +589,6 @@ function ContextSourceItem({
   );
 }
 
-/**
- * Pre-populates form fields from a selected context source document.
- * Returns updated field values or null if the source is not found.
- */
 function populateFieldsFromSource(
   sourceId: string,
   sources: DocumentWithProject[],
@@ -624,9 +617,6 @@ type SourceFieldSetters = {
   setStatus: (v: ArtifactStatus) => void;
 };
 
-/**
- * Applies the pre-populated source fields to form state.
- */
 function applySourceFields(
   fields: ReturnType<typeof populateFieldsFromSource>,
   setters: SourceFieldSetters
@@ -772,12 +762,6 @@ function buildModalCreateInput(args: {
   };
 }
 
-/**
- * Recoverable error state for the in-modal project selector. When the
- * team-projects request fails, the selector would otherwise render empty with
- * no explanation and no way forward, dead-ending creation. This surfaces the
- * failure and offers a retry so the selector can repopulate.
- */
 function ProjectSelectorError({ onRetry }: Readonly<{ onRetry: () => void }>) {
   return (
     <Alert variant="error">

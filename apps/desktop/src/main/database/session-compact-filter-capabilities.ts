@@ -1,7 +1,6 @@
 import { SESSION_COMPACT_FILTER_VERSION } from "../agent-sync/session-compact-filter-capabilities.js";
 import type { DesktopPrisma } from "./prisma-client.js";
 
-/** Advertise the SQLite filter contract and the writer revision used by pageData. */
 export async function readSqliteSessionCompactFilterCapabilities(
   prisma: DesktopPrisma
 ) {
@@ -15,7 +14,6 @@ export async function readSqliteSessionCompactFilterCapabilities(
   };
 }
 
-/** Best-effort writer change signal for the combined list and usage read. */
 export async function readSqliteSessionStoreRevision(
   prisma: DesktopPrisma
 ): Promise<number> {

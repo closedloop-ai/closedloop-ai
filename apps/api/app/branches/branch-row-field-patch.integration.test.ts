@@ -1,12 +1,3 @@
-/**
- * ISS-9485 — the single-row PATCH contract for `PATCH /branches/[id]`, walked
- * against real Postgres through the REAL route handler. The priority write is
- * echoed and read back from the store. Every row field the type does not let a
- * user write is refused with `unsupported_field`, naming exactly that key; an
- * unknown key not on the row at all is refused by the strict validator
- * instead, carrying no `code`. Self-skips without `DATABASE_URL`.
- */
-
 import {
   ArtifactRowFieldMutationErrorCode,
   BRANCH_ROW_FIELD_EDIT,

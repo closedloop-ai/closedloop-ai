@@ -235,7 +235,6 @@ describe("ApiClient", { concurrent: false }, () => {
     );
 
     const { verifyApiKey } = await import("../api-client.js");
-    // Should not throw RangeError from AbortSignal.timeout(NaN)
     await expect(verifyApiKey("sk_live_test123")).resolves.toEqual({
       userId: "u1",
       organizationId: "o1",
@@ -296,7 +295,6 @@ describe("ApiClient", { concurrent: false }, () => {
     for (const call of fetchMock.mock.calls) {
       expect(call[1]?.signal).toBeInstanceOf(AbortSignal);
     }
-    // The deadline actually reaches AbortSignal.timeout at the default 30s.
     expect(timeoutSpy).toHaveBeenCalledWith(30_000);
   });
 
@@ -347,8 +345,6 @@ describe("ApiClient", { concurrent: false }, () => {
         "sk_live_test"
       );
 
-      // A rejected env value must not make AbortSignal.timeout throw a
-      // RangeError before fetch starts; it falls back to the 30s default.
       await expect(client.get("/artifacts")).resolves.toEqual({ id: "a1" });
       expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
       expect(timeoutSpy).toHaveBeenCalledWith(30_000);

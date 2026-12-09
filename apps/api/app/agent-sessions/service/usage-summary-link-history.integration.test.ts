@@ -19,27 +19,14 @@ import { keys } from "@repo/database/keys";
 import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  autoRollbackTransaction,
-  createTestOrganization,
+  createCommittedTestOrganizationTracker,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
 import { buildUsageSummary } from "./usage-summary";
 
-/**
- * ISS-11895 — `/agent-sessions/usage` against real Postgres, over link
- * metadata in the shapes the branch writer persists.
- *
- * 1. The delivery, coverage and attribution figures for a fixed fixture are
- *    pinned as literals. The fix behind this ticket changed how that metadata
- *    is parsed, not what it parses to, so these numbers must not move.
- * 2. The rows the request reads, and the summary it publishes, do not change
- *    with the org's history: sessions and merged PRs outside both the selected
- *    and the prior window add no returned row to any read (the ticket's "no
- *    read that scales with total session count").
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
+const committed = createCommittedTestOrganizationTracker();
 
 const WINDOW_START = "2026-09-03T00:00:00.000Z";
 const WINDOW_END = "2026-10-02T23:59:59.999Z";
@@ -51,7 +38,6 @@ const MERGED_IN_HISTORY = new Date("2026-03-11T12:00:00.000Z");
 const REPO = "acme/web";
 const HISTORY_SESSIONS = 25;
 
-/** A session→PR link as written with branch evidence: relation, participation and lifecycle events. */
 function branchWritePrLink(prNumber: number): Prisma.InputJsonObject {
   return {
     linkKind: "session_pr",
@@ -77,7 +63,6 @@ function branchWritePrLink(prNumber: number): Prisma.InputJsonObject {
   };
 }
 
-/** A session→branch link naming no PR — admitted only through branch evidence (ISS-7905). */
 function branchOnlyLink(branchParticipation: string): Prisma.InputJsonObject {
   return {
     linkKind: "session_branch",
@@ -88,7 +73,6 @@ function branchOnlyLink(branchParticipation: string): Prisma.InputJsonObject {
   };
 }
 
-/** A session→PR link with no branch evidence: no relation, no participation. */
 function referencedPrLink(
   prNumber: number,
   linkKinds: string[] = ["session_pr"]
@@ -112,112 +96,100 @@ function referencedPrLink(
 }
 
 describeIfDb("usage summary over persisted link shapes (ISS-11895)", () => {
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
+    await committed.cleanup();
   });
 
   it("publishes the pinned delivery, coverage and attribution figures", async () => {
-    await autoRollbackTransaction(async () => {
-      const fixture = await seedFixture();
+    const fixture = await seedFixture();
 
-      const summary = await buildUsageSummary(usageInput(fixture));
+    const summary = await buildUsageSummary(usageInput(fixture));
 
-      expect({
-        totalSessions: summary.totalSessions,
-        totalEstimatedCost: summary.totalEstimatedCost,
-        mergedPrCount: summary.mergedPrCount,
-        medianPrSize: summary.medianPrSize,
-        mergedLocPerDollar: summary.mergedLocPerDollar,
-        mergedLocPerDollarCoverage: summary.mergedLocPerDollarCoverage,
-        comparison: summary.comparison,
-      }).toEqual({
-        totalSessions: 5,
-        totalEstimatedCost: 27,
-        mergedPrCount: 3,
-        medianPrSize: 60,
-        mergedLocPerDollar: 480 / 27,
-        mergedLocPerDollarCoverage: {
-          state: LocPerDollarCoverageState.Complete,
-          numeratorSessionCount: 4,
-          denominatorSessionCount: 5,
-          excludedSessionCount: 0,
-          costBasisCoveredUsd: 27,
-          costBasisExcludedUsd: 0,
-        },
-        comparison: {
-          priorStartDate: "2026-08-04T00:00:00.000Z",
-          priorEndDate: "2026-09-02T23:59:59.999Z",
-          deltas: { [AgentSessionComparisonMetric.PrsShipped]: 200 },
-        },
-      });
-      expect(
-        summary.byPr?.map((pr) => [pr.prNumber, pr.purpose, pr.sessionCount])
-      ).toEqual([
-        [103, SessionPrPurpose.Authored, 1],
-        [101, SessionPrPurpose.Authored, 2],
-        [102, SessionPrPurpose.Referenced, 1],
-      ]);
+    expect({
+      totalSessions: summary.totalSessions,
+      totalEstimatedCost: summary.totalEstimatedCost,
+      mergedPrCount: summary.mergedPrCount,
+      medianPrSize: summary.medianPrSize,
+      mergedLocPerDollar: summary.mergedLocPerDollar,
+      mergedLocPerDollarCoverage: summary.mergedLocPerDollarCoverage,
+      comparison: summary.comparison,
+    }).toEqual({
+      totalSessions: 5,
+      totalEstimatedCost: 27,
+      mergedPrCount: 3,
+      medianPrSize: 60,
+      mergedLocPerDollar: 480 / 27,
+      mergedLocPerDollarCoverage: {
+        state: LocPerDollarCoverageState.Complete,
+        numeratorSessionCount: 4,
+        denominatorSessionCount: 5,
+        excludedSessionCount: 0,
+        costBasisCoveredUsd: 27,
+        costBasisExcludedUsd: 0,
+      },
+      comparison: {
+        priorStartDate: "2026-08-04T00:00:00.000Z",
+        priorEndDate: "2026-09-02T23:59:59.999Z",
+        deltas: { [AgentSessionComparisonMetric.PrsShipped]: 200 },
+      },
     });
+    expect(
+      summary.byPr?.map((pr) => [pr.prNumber, pr.purpose, pr.sessionCount])
+    ).toEqual([
+      [103, SessionPrPurpose.Authored, 1],
+      [101, SessionPrPurpose.Authored, 2],
+      [102, SessionPrPurpose.Referenced, 1],
+    ]);
   });
 
   it("reads the same rows and publishes the same summary after out-of-window history is added", async () => {
-    await autoRollbackTransaction(async () => {
-      const fixture = await seedFixture();
-      const before = await countRowsRead(() =>
-        buildUsageSummary(usageInput(fixture))
-      );
+    const fixture = await seedFixture();
+    const before = await countRowsRead(() =>
+      buildUsageSummary(usageInput(fixture))
+    );
 
-      await seedHistory(fixture);
-      const after = await countRowsRead(() =>
-        buildUsageSummary(usageInput(fixture))
-      );
+    await seedHistory(fixture);
+    const after = await countRowsRead(() =>
+      buildUsageSummary(usageInput(fixture))
+    );
 
-      expect(before.counts.rows).toBeGreaterThan(0);
-      expect(after.counts).toEqual(before.counts);
-      expect(after.result).toEqual(before.result);
-    });
+    expect(before.counts.rows).toBeGreaterThan(0);
+    expect(after.counts).toEqual(before.counts);
+    expect(after.result).toEqual(before.result);
   });
 
   it("hands the Pensero reader the byBranch set whether or not the lenses are published (ISS-12284)", async () => {
-    await autoRollbackTransaction(async () => {
-      const fixture = await seedFixture();
-      await seedHistory(fixture);
-      await seedLinksTheLensDrops(fixture);
-      const included = vi.fn().mockResolvedValue(1.5);
-      const omitted = vi.fn().mockResolvedValue(1.5);
+    const fixture = await seedFixture();
+    await seedHistory(fixture);
+    await seedLinksTheLensDrops(fixture);
+    const included = vi.fn().mockResolvedValue(1.5);
+    const omitted = vi.fn().mockResolvedValue(1.5);
 
-      const full = await buildUsageSummary(usageInput(fixture), included);
-      const listing = await buildUsageSummary(
-        {
-          ...usageInput(fixture),
-          filters: {
-            ...usageInput(fixture).filters,
-            attribution: AgentSessionUsageAttribution.Omit,
-          },
+    const full = await buildUsageSummary(usageInput(fixture), included);
+    const listing = await buildUsageSummary(
+      {
+        ...usageInput(fixture),
+        filters: {
+          ...usageInput(fixture).filters,
+          attribution: AgentSessionUsageAttribution.Omit,
         },
-        omitted
-      );
+      },
+      omitted
+    );
 
-      const lensBranchIds = (full.byBranch ?? [])
-        .map((branch) => branch.branchArtifactId)
-        .sort();
-      expect(lensBranchIds.length).toBeGreaterThan(0);
-      expect([...included.mock.calls[0][0]].sort()).toEqual(lensBranchIds);
-      expect([...omitted.mock.calls[0][0]].sort()).toEqual(lensBranchIds);
-      expect(omitted.mock.calls[0][1]).toBe(included.mock.calls[0][1]);
-      const { byBranch: _byBranch, byPr: _byPr, ...withoutLenses } = full;
-      expect(JSON.stringify(listing)).toBe(JSON.stringify(withoutLenses));
-    });
+    const lensBranchIds = (full.byBranch ?? [])
+      .map((branch) => branch.branchArtifactId)
+      .sort();
+    expect(lensBranchIds.length).toBeGreaterThan(0);
+    expect([...included.mock.calls[0][0]].sort()).toEqual(lensBranchIds);
+    expect([...omitted.mock.calls[0][0]].sort()).toEqual(lensBranchIds);
+    expect(omitted.mock.calls[0][1]).toBe(included.mock.calls[0][1]);
+    const { byBranch: _byBranch, byPr: _byPr, ...withoutLenses } = full;
+    expect(JSON.stringify(listing)).toBe(JSON.stringify(withoutLenses));
   });
 });
 
-/**
- * Links the lens keeps nothing for: from an in-window session to a target with
- * no branch row, and to a branch artifact in another org reached by a link
- * stamped with this org; from another org's session to this org's branch by a
- * link stamped with this org; and a non-Metric (`PRODUCES`) link to this org's
- * branch. The branch-set read must drop all four, as the lens does (ISS-12284).
- */
 async function seedLinksTheLensDrops(fixture: Fixture): Promise<void> {
   const session = await seedSession(fixture, {
     at: IN_WINDOW,
@@ -241,7 +213,7 @@ async function seedLinksTheLensDrops(fixture: Fixture): Promise<void> {
     branchWritePrLink(106),
     BranchParticipationKind.Wrote
   );
-  const foreignOrganizationId = await createTestOrganization();
+  const foreignOrganizationId = await committed.create();
   const foreignBranch = await seedMergedPrBranch(
     { ...fixture, organizationId: foreignOrganizationId },
     107,
@@ -327,13 +299,8 @@ type Fixture = {
   computeTargetId: string;
 };
 
-/**
- * Five in-window sessions. In the window: #101 (400 lines) and #102 (60) by PR
- * identity, #104 (20) by a writing branch link; #105's only link reviewed its
- * branch, so it is not admitted. #103 merged in the prior window.
- */
 async function seedFixture(): Promise<Fixture> {
-  const organizationId = await createTestOrganization();
+  const organizationId = await committed.create();
   const { id: userId } = await createTestUser(organizationId);
   const { id: computeTargetId } = await withDb((db) =>
     db.computeTarget.create({
@@ -385,12 +352,6 @@ async function seedFixture(): Promise<Fixture> {
   return fixture;
 }
 
-/**
- * Old sessions on old merged PRs — outside both the selected and the prior
- * window. Each has its own owner, repository, harness and model, so a facet
- * read that lost its date bound would return extra group rows, not just
- * different sums.
- */
 async function seedHistory(fixture: Fixture): Promise<void> {
   for (let index = 0; index < HISTORY_SESSIONS; index++) {
     const prNumber = 900 + index;
@@ -446,6 +407,7 @@ async function seedSession(
     });
     await db.sessionDetail.create({
       data: {
+        organizationId,
         artifactId: artifact.id,
         computeTargetId,
         externalSessionId: `ext-${artifact.id}`,
@@ -541,34 +503,42 @@ async function seedLink(
   );
 }
 
-/**
- * Statements issued and rows returned while `run` executes, read off the pg
- * driver. Counts only promise-form `Client.query`, which is every statement on
- * the `autoRollbackTransaction` client these cases run inside.
- */
 async function countRowsRead<T>(
   run: () => Promise<T>
 ): Promise<{ counts: { statements: number; rows: number }; result: T }> {
   const counts = { statements: 0, rows: 0 };
-  const query = pg.Client.prototype.query;
-  const spy = vi
+  const count = (result: unknown) => {
+    if (result instanceof Promise) {
+      result.then(
+        (res: pg.QueryResult) => {
+          counts.statements += 1;
+          counts.rows += res.rows.length;
+        },
+        () => undefined
+      );
+    }
+    return result;
+  };
+  const clientQuery = pg.Client.prototype.query;
+  const clientSpy = vi
     .spyOn(pg.Client.prototype, "query")
     .mockImplementation(function (this: pg.Client, ...args: unknown[]) {
-      const result = (query as (...a: unknown[]) => unknown).apply(this, args);
-      if (result instanceof Promise) {
-        result.then(
-          (res: pg.QueryResult) => {
-            counts.statements += 1;
-            counts.rows += res.rows.length;
-          },
-          () => undefined
-        );
-      }
-      return result;
-    } as typeof query);
+      return count(
+        (clientQuery as (...a: unknown[]) => unknown).apply(this, args)
+      );
+    } as typeof clientQuery);
+  const poolQuery = pg.Pool.prototype.query;
+  const poolSpy = vi
+    .spyOn(pg.Pool.prototype, "query")
+    .mockImplementation(function (this: pg.Pool, ...args: unknown[]) {
+      return count(
+        (poolQuery as (...a: unknown[]) => unknown).apply(this, args)
+      );
+    } as typeof poolQuery);
   try {
     return { counts, result: await run() };
   } finally {
-    spy.mockRestore();
+    clientSpy.mockRestore();
+    poolSpy.mockRestore();
   }
 }

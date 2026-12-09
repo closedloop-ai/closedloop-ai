@@ -12,28 +12,11 @@ import type { StoreLink } from "./store-links";
 import { buildGoldenSessionRefs } from "./store-refs";
 import type { BranchWork } from "./store-work";
 
-/**
- * ISS-12135: the base seed's two Acme sessions arrive as bare fixture rows: no
- * agent, events, priced tokens, activity tiling, pull request link or
- * transcript, so their branch pages had no cost, trace or comments where every
- * corpus branch has them. This builds what a Desktop would send for the work
- * the session's plan records (its prompt, its edits, the commits and pushes,
- * the pull request): the sync wire session the golden import also sends, and
- * the Claude transcript the transcript lane archives. Pure and deterministic,
- * so a rerun sends the same session.
- */
-
 export const ACME_SESSION_MODEL = "claude-opus-4-8";
 const HARNESS = "claude";
 const [GIT_PUSH_METHOD] = BRANCH_PUSH_METHOD_VALUES;
 const MINUTE_MS = 60 * 1000;
-/** How long one turn's work runs before the session sits idle until the next. */
 const TURN_WORK_MS = 5 * MINUTE_MS;
-/**
- * The activity classifier version the golden store was tiled with
- * (`ACTIVITY_CLASSIFIER_VERSION`, apps/desktop
- * `collectors/parsing/activity-segment-classifier.ts`).
- */
 const ACTIVITY_SEGMENT_VERSION = 16;
 const CLAUDE_CODE_VERSION = "2.1.170";
 
@@ -48,7 +31,6 @@ type ToolCall = {
   readonly result: string;
 };
 
-/** One assistant turn: what it said, the tool it ran, and when. */
 type Turn = {
   readonly at: Date;
   readonly text: string;
@@ -63,7 +45,6 @@ type TokenCounts = {
   readonly cacheWriteTokens: number;
 };
 
-/** The assistant turns the session's plan implies, oldest first. */
 export function acmeSessionTurns(
   plan: AcmeSessionPlan,
   work: BranchWork,
@@ -152,7 +133,6 @@ export function acmeSessionEnd(plan: AcmeSessionPlan, startedAt: Date): Date {
   return new Date(startedAt.getTime() + plan.durationMinutes * MINUTE_MS);
 }
 
-/** The session as the sync wire carries it (what `mapSnapshotSession` sends for a corpus session). */
 export function acmeWireSession(
   plan: AcmeSessionPlan,
   work: BranchWork,
@@ -248,7 +228,6 @@ export function acmeWireSession(
   };
 }
 
-/** The session's Claude transcript: the prompt, then each assistant turn and its tool result. */
 export function acmeSessionTranscript(
   plan: AcmeSessionPlan,
   work: BranchWork,
@@ -360,12 +339,6 @@ function turn(
   };
 }
 
-/**
- * Each turn opens the segment its own tokens bill to: explore until the first
- * edit, implement after, and idle once a turn's work has run its course
- * before the next turn starts. The last segment runs past the session's end,
- * so the closing turn's tokens land in it too.
- */
 function activitySegments(
   turns: readonly Turn[],
   endedAt: Date
@@ -413,7 +386,6 @@ function exploringPhase(exploring: boolean): string {
   return exploring ? "explore" : "implement";
 }
 
-/** The store links a Desktop records for this work: each push and the pull request it opened. */
 function sessionLinks(
   plan: AcmeSessionPlan,
   work: BranchWork,

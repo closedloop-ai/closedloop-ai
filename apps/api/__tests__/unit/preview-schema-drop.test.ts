@@ -1,26 +1,4 @@
-/**
- * Unit tests for maybeDropPreviewSchemaOnClose
- *
- * Verifies:
- * (a) closed + closedloop-ai/closedloop-ai + branch → dropSchemaForBranch called
- *     with the branch and waitUntil called once
- * (b) closed + different repo → dropSchemaForBranch NOT called
- * (c) non-`closed` action (opened) → dropSchemaForBranch not called
- * (d) non-`closed` action (reopened) → dropSchemaForBranch not called
- * (e) missing branch → dropSchemaForBranch not called
- *
- * Alert integration (f–i):
- * (f) dropSchemaForBranch returns error !== null → notifySlack called with route
- * (g) dropSchemaForBranch rejects → notifySlack called with route
- * (h) dropSchemaForBranch returns error === null → notifySlack NOT called
- * (i) notifySlack rejecting does not propagate / break the waitUntil promise
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const {
   mockWaitUntil,
@@ -60,16 +38,8 @@ vi.mock("@/lib/slack-notifier", () => ({
   buildCorrelationId: mockBuildCorrelationId,
 }));
 
-// ---------------------------------------------------------------------------
-// Imports (after mocks)
-// ---------------------------------------------------------------------------
-
 import { PreviewSchemaSourceRepo } from "@/app/preview-schemas/constants";
 import { maybeDropPreviewSchemaOnClose } from "@/app/webhooks/github/preview-schema-drop";
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 const SOURCE_REPO = PreviewSchemaSourceRepo.fullName;
 const OTHER_REPO = "closedloop-ai/claude_code";
@@ -203,26 +173,15 @@ describe("maybeDropPreviewSchemaOnClose", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Alert integration tests — notifySlack behaviour
-// ---------------------------------------------------------------------------
-
-/**
- * Extracts and awaits the promise passed to waitUntil so that the
- * .then/.catch callbacks (which call notifySlack) have a chance to execute.
- */
 async function triggerAndFlush(): Promise<void> {
   const waitUntilArg: Promise<unknown> = mockWaitUntil.mock.calls[0][0];
-  // Await the promise; swallow any rejection so the test assertion can run.
   await waitUntilArg.catch(() => undefined);
-  // Flush remaining microtasks (inner notifySlack.catch chain).
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
 describe("maybeDropPreviewSchemaOnClose — Slack alert integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default: success with no error — overridden in individual tests as needed.
     mockDropSchemaForBranch.mockResolvedValue({
       schemaName: "preview_feat_my_branch",
       dropped: true,
@@ -300,7 +259,6 @@ describe("maybeDropPreviewSchemaOnClose — Slack alert integration", () => {
   });
 
   it("(h) does NOT call notifySlack when dropSchemaForBranch returns error === null", async () => {
-    // mockDropSchemaForBranch already set to return error: null in beforeEach.
     maybeDropPreviewSchemaOnClose({
       action: "closed",
       branch: BRANCH,
@@ -329,14 +287,10 @@ describe("maybeDropPreviewSchemaOnClose — Slack alert integration", () => {
 
     const waitUntilArg: Promise<unknown> = mockWaitUntil.mock.calls[0][0];
 
-    // The outer promise (passed to waitUntil) must resolve (to undefined),
-    // i.e. settle without rejecting.
     await expect(waitUntilArg).resolves.toBeUndefined();
 
-    // Flush any remaining microtasks for the inner notifySlack.catch.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-    // notifySlack was still called — the rejection was handled internally.
     expect(mockNotifySlack).toHaveBeenCalledOnce();
   });
 });

@@ -1,22 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { SqliteAgentDatabase } from "../../src/main/database/sqlite.js";
-import catalogSeed from "../../src/main/packs/catalog-seed.json" with {
-  type: "json",
-};
-import {
-  applyFetchResult,
-  recordInstallRunEnd,
-  recordInstallRunStart,
-  upsertCatalogSeed,
-} from "../../src/main/packs/catalog-store.js";
+import { runPackScanPostSteps } from "../../src/main/packs/pack-scan-post-steps.js";
 import { runPackScanner } from "../../src/main/packs/pack-scanner.js";
 
 type PackSkill = { readonly name: string; readonly description: string };
 
-/** Skills of the two catalog packs the scanner recognizes by layout. */
 const GSTACK_SKILLS: readonly PackSkill[] = [
   {
     name: "plan-ceo-review",
@@ -66,45 +56,27 @@ const BMAD_SKILLS: readonly PackSkill[] = [
 
 const GSTACK_VERSION = "1.40.0.0";
 const BMAD_VERSION = "6.0.0";
-const CATALOG_HISTORY_DAYS = 30;
-const DAY_MS = 86_400_000;
-
 export type PackSeedCounts = {
-  readonly catalogRows: number;
   readonly packs: number;
   readonly skills: number;
-  readonly installRuns: number;
 };
 
-/**
- * Packs the way a user gets them: the bundled catalog seed applied with the
- * startup op's own function (`upsertCatalogSeed`), a gstack and a BMad install
- * laid out in the profile's collector homes and found by the production pack
- * scanner (which also runs on every launch, so the rows persist), the
- * fetcher's stats write (`applyFetchResult`), and the install audit log the
- * install flow writes.
- */
 export async function seedPacks(
   db: SqliteAgentDatabase,
-  homes: { claudeHome: string; codexHome: string },
-  now: Date
+  homes: { claudeHome: string; codexHome: string }
 ): Promise<PackSeedCounts> {
   writeGstackInstall(homes.claudeHome, homes.codexHome);
   writeBmadInstall(homes.claudeHome);
-  const catalog = await upsertCatalogSeed(db.prisma, catalogSeed);
   const scan = await runPackScanner(db.prisma);
+  await runPackScanPostSteps(db.prisma);
   if (!(scan.scopes.gstack && scan.scopes.bmad)) {
     throw new Error(
       `pack scanner failed a scope: ${JSON.stringify(scan.scopes)}`
     );
   }
-  await seedCatalogStats(db, now);
-  const installRuns = await seedInstallRuns(db);
   return {
-    catalogRows: catalog.inserted + catalog.updated,
     packs: scan.gstack.installs + scan.bmad.installs,
     skills: scan.gstack.skills + scan.bmad.skills,
-    installRuns,
   };
 }
 
@@ -148,7 +120,6 @@ function writeSkill(dir: string, skill: PackSkill): void {
   );
 }
 
-/** The scanner records `git remote get-url origin` as the pack's source. */
 function initGitRemote(dir: string, remoteUrl: string): void {
   for (const args of [
     ["init", "-q"],
@@ -159,75 +130,4 @@ function initGitRemote(dir: string, remoteUrl: string): void {
       throw new Error(`git ${args.join(" ")} failed in ${dir}`);
     }
   }
-}
-
-/**
- * The newest sample is the fetcher's own write; the 29 days before it are
- * inserted directly because `applyFetchResult` stamps the wall clock and the
- * catalog's 30-day star history cannot otherwise exist on a fresh profile.
- */
-async function seedCatalogStats(
-  db: SqliteAgentDatabase,
-  now: Date
-): Promise<void> {
-  const packs = catalogSeed.packs.filter((pack) => pack.github_url.length > 0);
-  const history: {
-    packId: string;
-    fetchedAt: string;
-    stars: number;
-    forks: number;
-  }[] = [];
-  for (const pack of packs) {
-    const base = stableNumber(pack.pack_id, 400, 40_000);
-    for (let day = CATALOG_HISTORY_DAYS - 1; day >= 1; day -= 1) {
-      history.push({
-        packId: pack.pack_id,
-        fetchedAt: new Date(now.getTime() - day * DAY_MS).toISOString(),
-        stars: Math.round(base * (1 - day * 0.004)),
-        forks: Math.round((base / 9) * (1 - day * 0.003)),
-      });
-    }
-  }
-  await db.prisma.write((client) =>
-    client.packCatalogHistory.createMany({ data: history })
-  );
-  for (const pack of packs) {
-    const base = stableNumber(pack.pack_id, 400, 40_000);
-    await applyFetchResult(db.prisma, {
-      pack_id: pack.pack_id,
-      stars: base,
-      forks: Math.round(base / 9),
-      description: pack.description,
-    });
-  }
-}
-
-async function seedInstallRuns(db: SqliteAgentDatabase): Promise<number> {
-  const installs = catalogSeed.packs.filter(
-    (pack) => pack.pack_id === "gstack" || pack.pack_id === "bmad-method"
-  );
-  for (const pack of installs) {
-    const command = pack.install_commands?.claude;
-    if (typeof command !== "string") {
-      throw new Error(
-        `catalog seed has no claude install command for ${pack.pack_id}`
-      );
-    }
-    const id = await recordInstallRunStart(db.prisma, {
-      pack_id: pack.pack_id,
-      harness: "claude",
-      action: "install",
-      command,
-    });
-    await recordInstallRunEnd(db.prisma, id, {
-      exit_code: 0,
-      stdout_tail: `Installed ${pack.display_name}.`,
-    });
-  }
-  return installs.length;
-}
-
-function stableNumber(key: string, min: number, max: number): number {
-  const digest = createHash("sha256").update(key).digest();
-  return min + (digest.readUInt32BE(0) % (max - min));
 }

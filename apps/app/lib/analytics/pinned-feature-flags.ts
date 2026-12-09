@@ -11,17 +11,6 @@ import { log } from "@repo/observability/log";
 import { z } from "zod";
 import { resolveApiOrigin } from "@/lib/api-origin";
 
-/**
- * ISS-12048: the production flag snapshot a `$vibe` preview environment pins,
- * read once per server render so the browser's first frame already shows the
- * pinned values rather than PostHog's live ones.
- *
- * Only in a Vercel PREVIEW deployment, so production and stage renders never
- * make the request. The API is the authority on whether a snapshot is active
- * (it answers `null` unless its own schema is a preview schema that stores one),
- * and the read goes to the same server-side API origin the shell's other
- * server reads use. Fail-open: any failure pins nothing and flags stay live.
- */
 export async function resolvePinnedFeatureFlags(
   vercelEnv: string | undefined = process.env.VERCEL_ENV
 ): Promise<PinnedFeatureFlags | null> {

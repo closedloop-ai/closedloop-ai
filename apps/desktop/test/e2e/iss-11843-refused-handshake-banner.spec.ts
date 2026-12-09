@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createClient } from "@libsql/client";
 import { expect, test } from "@playwright/test";
+import { COMPUTE_TARGET_REGISTRATION_INTERVAL_MS } from "@repo/api/src/types/compute-target-heartbeat.ts";
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level.ts";
 import type { DesktopApi } from "../../src/renderer/types/desktop-api";
 import {
@@ -21,21 +22,32 @@ import {
   branchesDbPath,
   waitForMigrationsApplied,
 } from "./helpers/desktop-seed-core.js";
-import { startHelloMuteCloseRelay } from "./helpers/fake-cloud-relay.js";
+import { createFakeComputeTargetRegister } from "./helpers/fake-compute-target-register.js";
 
 const PROFILE_ID = "iss-11843-e2e-profile";
-// The banner's button label; the renderer suite pins the component's copy.
 const SIGN_IN_BUTTON_LABEL = "Sign in";
-// `HELLO_REJECTED_WITHOUT_REASON_TERMINAL_THRESHOLD` in cloud-socket.ts; main
-// modules cannot be imported into a spec (test/AGENTS.md, Import hazard).
-const TERMINAL_MUTE_CLOSES = 3;
+const TERMINAL_REFUSALS = 3;
+const HTTP_FORBIDDEN = 403;
+const HTTP_CONFLICT = 409;
+const HEARTBEAT_MS = COMPUTE_TARGET_REGISTRATION_INTERVAL_MS;
 
-test("a handshake the relay closes without a nack reaches the session banner", async () => {
+for (const refuseWithStatus of [HTTP_FORBIDDEN, HTTP_CONFLICT]) {
+  test(`three registrations refused with ${refuseWithStatus} reach the session banner`, async () => {
+    await expectRefusalsReachBanner(refuseWithStatus);
+  });
+}
+
+async function expectRefusalsReachBanner(
+  refuseWithStatus: number
+): Promise<void> {
+  test.setTimeout(HEARTBEAT_MS * 4);
   const userDataDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "iss-11843-refused-handshake-")
   );
-  const bff = await startAuthenticatedBranchCloudServer();
-  const relay = await startHelloMuteCloseRelay();
+  const register = createFakeComputeTargetRegister({ refuseWithStatus });
+  const bff = await startAuthenticatedBranchCloudServer({
+    computeTargetRegister: register,
+  });
   let launched: Awaited<
     ReturnType<typeof launchAuthenticatedDesktopApp>
   > | null = null;
@@ -59,13 +71,8 @@ test("a handshake the relay closes without a nack reaches the session banner", a
     } finally {
       await bootstrap.cleanup();
     }
-    expect(relay.helloCount()).toBe(0);
-    seedCredentialsAndProfile(
-      userDataDir,
-      encryptedKey,
-      bff.origin,
-      relay.origin
-    );
+    expect(register.registerCount()).toBe(0);
+    seedCredentialsAndProfile(userDataDir, encryptedKey, bff.origin);
 
     launched = await launchAuthenticatedDesktopApp({
       userDataDir,
@@ -73,7 +80,6 @@ test("a handshake the relay closes without a nack reaches the session banner", a
       beforeLaunch: (profile) =>
         seedDesktopSettings(profile, {
           cloudConnectionEnabled: true,
-          cloudCommandsPaused: false,
           dataSyncLevel: DataSyncLevel.Full,
         }),
     });
@@ -89,14 +95,12 @@ test("a handshake the relay closes without a nack reaches the session banner", a
     const banner = page
       .getByRole("status")
       .filter({ hasText: CloudSocketError.HandshakeRefused });
-    await expect(banner).toBeVisible({ timeout: 30_000 });
-    expect(relay.helloCount()).toBeGreaterThanOrEqual(TERMINAL_MUTE_CLOSES);
+    await expect(banner).toBeVisible({ timeout: HEARTBEAT_MS * 3 });
+    expect(register.registerCount()).toBeGreaterThanOrEqual(TERMINAL_REFUSALS);
     await expect(
       banner.getByRole("button", { name: SIGN_IN_BUTTON_LABEL, exact: true })
     ).toBeVisible();
 
-    // The status the banner rendered from is the one main published over
-    // runtime-status IPC, and main stopped dialing when it published it.
     const cloudStatus = await page.evaluate(async () => {
       const status = await (
         window.desktopApi as unknown as DesktopApi
@@ -109,13 +113,12 @@ test("a handshake the relay closes without a nack reaches the session banner", a
       error: CloudSocketError.HandshakeRefused,
       reason: CloudSocketDegradedReason.HandshakeRefused,
     });
-    await expect.poll(() => relay.activeConnectionCount()).toBe(0);
     expect(launched.pageErrors).toEqual([]);
   } finally {
     if (launched) {
       await launched.cleanup().catch(() => undefined);
     }
-    await Promise.allSettled([bff.close(), relay.close()]);
+    await bff.close().catch(() => undefined);
     const mainLog = path.join(userDataDir, "logs", "main.log");
     if (test.info().status !== "passed" && fs.existsSync(mainLog)) {
       await test.info().attach("desktop-main-log", {
@@ -125,13 +128,12 @@ test("a handshake the relay closes without a nack reaches the session banner", a
     }
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
-});
+}
 
 function seedCredentialsAndProfile(
   userDataDir: string,
   encryptedKey: string,
-  apiOrigin: string,
-  relayOrigin: string
+  apiOrigin: string
 ): void {
   fs.writeFileSync(
     path.join(userDataDir, "desktop-secrets.json"),
@@ -153,7 +155,6 @@ function seedCredentialsAndProfile(
     JSON.stringify({
       ...settings,
       apiOrigin,
-      relayOrigin,
       cloudConnectionEnabled: true,
       activeConfigId: PROFILE_ID,
       savedConfigs: [
@@ -161,7 +162,6 @@ function seedCredentialsAndProfile(
           id: PROFILE_ID,
           name: "ISS-11843 E2E",
           apiOrigin,
-          relayOrigin,
           webAppOrigin: "http://127.0.0.1:3000",
           apiKeySource: "DESKTOP_MANAGED",
           gatewayId: AUTHENTICATED_GATEWAY_ID,

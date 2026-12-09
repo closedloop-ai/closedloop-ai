@@ -1,13 +1,3 @@
-/**
- * @file transcript-sync-executor-fixtures.ts
- * @description Shared fakes for the per-file transcript-sync EXECUTOR tests
- * (FEA-2715): the injected recording store, recording client, fake filesystem
- * deps, and the fingerprint/temp-file builders. Distinct from
- * `transcript-sync-fixtures.ts` (which fakes the SERVICE — scheduler/queue), so
- * both the executor plan/upload suite and the ISS-4647 source-recovery suite can
- * import one copy instead of each redeclaring them (#4150, per AGENTS.md "extract
- * shared test fixtures into the nearest shared module").
- */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,29 +42,9 @@ export function fingerprint(
 export type RecordingStore = TranscriptSyncStore & {
   uploaded: unknown[];
   idled: string[];
-  /**
-   * ISS-4815: identities settled through the DURABLE cloud-uploaded terminal
-   * (`markCloudUploaded`), kept separate from `idled` so a test can prove the
-   * acknowledgement was persisted as such rather than collapsed into a bare
-   * `idle` the stranded-blob recovery would re-arm on the next launch.
-   */
   cloudUploaded: string[];
-  /**
-   * ISS-4815: the compute target each cloud acknowledgement was scoped to. An
-   * ack only describes the archive held by the target that gave it, so the
-   * executor must thread that id through — otherwise the recovery cannot tell a
-   * still-valid ack from one belonging to a target the user has left.
-   */
   cloudUploadedTargets: (string | null)[];
   uploadingMarks: string[];
-  /**
-   * ISS-9884: `terminalSkipReason` is the reason the CLOUD reported
-   * persisting, which the executor must write to `markDead` instead of the one
-   * it requested. The double dropped it, so the one link this change exists to
-   * move (`settleTerminalSkip` → the dead settle) was unrecorded and nothing
-   * could assert it. `terminalSkipComputeTargetId` is recorded for the same
-   * reason: it scopes the lane recovery's revival.
-   */
   dead: {
     id: string;
     key: string;
@@ -177,7 +147,6 @@ export function recordingStore(): RecordingStore {
   return store as unknown as RecordingStore;
 }
 
-/** Drain a streamed upload body, returning the exact bytes received. */
 export async function streamedBody(body: Readable): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of body) {
@@ -242,11 +211,6 @@ export function recordingClient(
         sessionDetailId: null,
       });
     },
-    // ISS-9884: the echoed reason is a FIXED `too_large`, deliberately not the
-    // requested one. A double that answers with whatever it was asked cannot
-    // tell a caller reading `permanentFailureReason` from one echoing its own
-    // request back, and the server really does substitute (its precedence rule
-    // keeps a hard reason already on the row).
     skip: (request: unknown) => {
       client.skipRequests.push(request);
       return Promise.resolve({
@@ -271,8 +235,6 @@ export function fakeFsDeps(fileBytes: Buffer | null) {
           (fileBytes ?? Buffer.alloc(0)).subarray(0, rawEndOffset)
         )
       ),
-    findNewlineBoundary: (_path: string, maxOffset: number) =>
-      Promise.resolve(maxOffset),
   };
 }
 

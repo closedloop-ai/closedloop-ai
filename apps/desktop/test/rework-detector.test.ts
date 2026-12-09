@@ -1,13 +1,3 @@
-/**
- * @file rework-detector.test.ts
- * @description FEA-2270 (PRD-488, Story 3): deterministic tests for the in-session
- * review→fix rework post-pass. Three layers: (1) `computeReworkSpans` — the pure
- * review-intent entry/exit span logic + cue precision; (2) `applyReworkDetection`
- * — the relabel + the ≥1-edit honest-zero gate over hand-built segments; (3)
- * end-to-end through `classifyActivitySegments`, asserting observable phase output
- * (no timing/log assertions, per AGENTS.md). Every fixture is a synthetic
- * `NormalizedSession`; the classifier reads no DB.
- */
 import assert from "node:assert/strict";
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import { test } from "vitest";
@@ -65,8 +55,6 @@ function readUnit(timestamp: string): EvidenceUnit {
 }
 
 const SESSION_END = ms("2026-01-01T01:00:00.000Z");
-
-// ── Layer 1: computeReworkSpans — entry/exit span logic ──────────────────────
 
 test("no review-intent signal → no spans (honest zero source)", () => {
   const session = makeSession({
@@ -135,9 +123,6 @@ test("a follow-up address-review prompt EXTENDS the same span, not a new one", (
 });
 
 test("a review command/skill does NOT open a rework span (it is a review REQUEST, not rework)", () => {
-  // State-aware model (PRD-488): a request to PERFORM a review establishes the
-  // `review` phase (review-intent-detector.ts + the carry pass), never `rework`.
-  // rework-detector no longer reads slash commands or skills at all.
   const command = makeSession({
     slashCommands: [
       { name: "code-review", timestamp: "2026-01-01T00:05:00.000Z" },
@@ -159,8 +144,6 @@ test("a review command/skill does NOT open a rework span (it is a review REQUEST
 });
 
 test("a PR-open (`gh pr create`) does NOT open a rework span (git-lifecycle is ambient)", () => {
-  // A `gh pr create` is git-lifecycle; the state-aware model treats it as AMBIENT
-  // (it inherits the current phase in the carry pass), never a rework trigger.
   const session = makeSession({
     toolUses: [bashTool("2026-01-01T00:05:00.000Z", "gh pr create --fill")],
   });
@@ -168,9 +151,6 @@ test("a PR-open (`gh pr create`) does NOT open a rework span (git-lifecycle is a
 });
 
 test("tie-break: at an identical ms the exit closes the prior span before a new enter opens", () => {
-  // span1 opens at 00:05; at 00:10 a non-review prompt (exit) and an address-review
-  // prompt (enter) share the exact same timestamp. BOUNDARY_KIND_RANK sorts exit
-  // before enter, so span1 must close at 00:10 and a fresh span open there.
   const session = makeSession({
     messages: [
       humanMsg("address the review comments", "2026-01-01T00:05:00.000Z"),
@@ -202,7 +182,7 @@ test("a textless human turn (tool-result role) does not close an open span", () 
   const session = makeSession({
     messages: [
       humanMsg("address the review comments", "2026-01-01T00:05:00.000Z"),
-      humanMsg("", "2026-01-01T00:10:00.000Z"), // tool-result turn: role human, no steering text
+      humanMsg("", "2026-01-01T00:10:00.000Z"),
     ],
   });
   const spans = computeReworkSpans(session, SESSION_END);
@@ -215,9 +195,6 @@ test("a textless human turn (tool-result role) does not close an open span", () 
 });
 
 test("tolerates a legacy/partial session whose collections are undefined (backfill safety)", () => {
-  // A session persisted before a collection field existed deserializes it as
-  // undefined despite the type. The v3 bump re-derives ALL such history, so the
-  // detector must not throw when messages/slashCommands/skills/toolUses are absent.
   const partial = {
     ...makeSession({}),
     messages: undefined,
@@ -245,7 +222,6 @@ test("cue precision: fix-review phrasings match, review-request phrasings do not
     "handle the CR comments",
     "go through the review findings",
     "please address the changes requested",
-    // split-clause / object-before-PR phrasings (co-occurrence fallback)
     "there's a comment on the PR. please fix the issue it raised",
     "address the comments on the PR",
     "reply to the reviewer comments and resolve them",
@@ -265,10 +241,10 @@ test("cue precision: fix-review phrasings match, review-request phrasings do not
     "can you review the PR",
     "add a comment explaining this function",
     "let's implement the pagination feature",
-    "I addressed the review comments already", // past-tense statement, not an instruction
-    "add code review feedback inline as comments", // authoring a review, not fixing one
-    "the PR comments look good, no changes needed", // reference but no fix directive
-    "review my local changes", // asking for a review, not fixing findings
+    "I addressed the review comments already",
+    "add code review feedback inline as comments",
+    "the PR comments look good, no changes needed",
+    "review my local changes",
   ];
   for (const text of negatives) {
     const session = makeSession({
@@ -283,8 +259,6 @@ test("cue precision: fix-review phrasings match, review-request phrasings do not
 });
 
 test("negation veto: a DECLINED address-review intent opens no rework span; 'don't forget' still does", () => {
-  // The declined intent is followed by edits, so the ≥1-edit gate would NOT save us —
-  // the veto must stop the span from opening in the first place.
   const declined = [
     "no need to address the review comments right now, hold off",
     "don't address the review comments yet",
@@ -302,7 +276,6 @@ test("negation veto: a DECLINED address-review intent opens no rework span; 'don
       `declined ⇒ no span: "${text}"`
     );
   }
-  // a do-anyway idiom ("don't forget") is not a decline and still opens a span
   const doAnyway = makeSession({
     messages: [
       humanMsg(
@@ -313,8 +286,6 @@ test("negation veto: a DECLINED address-review intent opens no rework span; 'don
   });
   assert.equal(computeReworkSpans(doAnyway, SESSION_END).length, 1);
 });
-
-// ── Layer 2: applyReworkDetection — relabel + honest-zero gate ────────────────
 
 function seg(
   phase: ActivitySegmentRecord["phase"],
@@ -332,8 +303,6 @@ function seg(
 }
 
 test("gate: a review span with NO edit leaves segments untouched (honest zero)", () => {
-  // address-review prompt at 00:05 opens a span, but the timeline carries only a
-  // read (no mutate_code) inside it → the honest-zero gate leaves segments as-is.
   const session = makeSession({
     messages: [
       humanMsg("address the review comments", "2026-01-01T00:05:00.000Z"),
@@ -363,13 +332,11 @@ test("gate satisfied: all active segments in the span become rework; idle stays 
     ],
   });
   const segments = [
-    // before the span → untouched
     seg(
       ACTIVITY_PHASE.Implement,
       ms("2026-01-01T00:00:00.000Z"),
       ms("2026-01-01T00:05:00.000Z")
     ),
-    // inside the span → relabelled (explore + implement + review), idle preserved
     seg(
       ACTIVITY_PHASE.Explore,
       ms("2026-01-01T00:05:00.000Z"),
@@ -387,20 +354,18 @@ test("gate satisfied: all active segments in the span become rework; idle stays 
     ),
     seg(ACTIVITY_PHASE.Review, ms("2026-01-01T00:30:00.000Z"), SESSION_END),
   ];
-  // a real edit inside the span confirms it (the gate reads mutate_code times).
   const out = applyReworkDetection(segments, session, [
     mutateUnit("2026-01-01T00:07:30.000Z"),
   ]);
   assert.deepEqual(
     out.map((s) => s.phase),
     [
-      ACTIVITY_PHASE.Implement, // pre-span initial build stays implement
-      ACTIVITY_PHASE.Rework, // explore-during-fix + the edit, coalesced into one run
-      ACTIVITY_PHASE.Idle, // spend-free gap breaks the run and is unchanged
-      ACTIVITY_PHASE.Rework, // committing the fix is rework
+      ACTIVITY_PHASE.Implement,
+      ACTIVITY_PHASE.Rework,
+      ACTIVITY_PHASE.Idle,
+      ACTIVITY_PHASE.Rework,
     ]
   );
-  // relabelled segments carry the trigger's confidence + declared provenance
   const rework = out.filter((s) => s.phase === ACTIVITY_PHASE.Rework);
   for (const s of rework) {
     assert.equal(s.confidence, REWORK_CONFIDENCE_PROMPT);
@@ -417,7 +382,6 @@ test("coalesce: distinct adjacent phases inside one span become ONE rework run (
       humanMsg("address the review comments", "2026-01-01T00:05:00.000Z"),
     ],
   });
-  // three originally-distinct adjacent phases, all inside the one span
   const segments = [
     seg(
       ACTIVITY_PHASE.Explore,
@@ -439,7 +403,6 @@ test("coalesce: distinct adjacent phases inside one span become ONE rework run (
     [ACTIVITY_PHASE.Rework],
     "three adjacent flipped pieces collapse to a single rework run"
   );
-  // tiling stays complete/contiguous over the whole range
   assert.equal(out[0].startMs, ms("2026-01-01T00:05:00.000Z"));
   assert.equal(out[0].endMs, SESSION_END);
 });
@@ -453,7 +416,6 @@ test("edit gate boundary: an edit at exactly the span start confirms (inclusive 
   const segments = [
     seg(ACTIVITY_PHASE.Implement, ms("2026-01-01T00:05:00.000Z"), SESSION_END),
   ];
-  // the only edit lands at exactly span.startMs (the trigger instant).
   const out = applyReworkDetection(segments, session, [
     mutateUnit("2026-01-01T00:05:00.000Z"),
   ]);
@@ -468,7 +430,7 @@ test("edit gate boundary: an edit at exactly the span end does NOT confirm (excl
   const session = makeSession({
     messages: [
       humanMsg("address the review comments", "2026-01-01T00:05:00.000Z"),
-      humanMsg("now build the CSV export", "2026-01-01T00:20:00.000Z"), // exit ⇒ span ends 00:20
+      humanMsg("now build the CSV export", "2026-01-01T00:20:00.000Z"),
     ],
   });
   const segments = [
@@ -479,7 +441,6 @@ test("edit gate boundary: an edit at exactly the span end does NOT confirm (excl
     ),
     seg(ACTIVITY_PHASE.Implement, ms("2026-01-01T00:20:00.000Z"), SESSION_END),
   ];
-  // the only edit lands at exactly span.endMs (the exit instant) → outside [start, end).
   const out = applyReworkDetection(segments, session, [
     mutateUnit("2026-01-01T00:20:00.000Z"),
   ]);
@@ -488,8 +449,6 @@ test("edit gate boundary: an edit at exactly the span end does NOT confirm (excl
     "an edit at the exclusive end must not confirm the span"
   );
 });
-
-// ── Layer 3: end-to-end through classifyActivitySegments ─────────────────────
 
 function phasesOf(segments: ActivitySegmentRecord[]): string[] {
   return segments.map((s) => s.phase);
@@ -501,10 +460,8 @@ test("AC-003.1: edits after an address-review prompt are rework, distinct from t
     startedAt: "2026-01-01T00:00:00.000Z",
     endedAt: "2026-01-01T00:10:00.000Z",
     toolUses: [
-      // initial implementation
       editTool("2026-01-01T00:01:00.000Z"),
       editTool("2026-01-01T00:01:30.000Z"),
-      // fix pass (after the review prompt)
       editTool("2026-01-01T00:05:00.000Z"),
       editTool("2026-01-01T00:05:30.000Z"),
     ],
@@ -522,7 +479,6 @@ test("AC-003.1: edits after an address-review prompt are rework, distinct from t
     segments.some((s) => s.phase === ACTIVITY_PHASE.Rework),
     `expected a rework segment; got ${phasesOf(segments).join(",")}`
   );
-  // every rework segment starts at/after the review prompt…
   for (const s of segments) {
     if (s.phase === ACTIVITY_PHASE.Rework) {
       assert.ok(
@@ -531,7 +487,6 @@ test("AC-003.1: edits after an address-review prompt are rework, distinct from t
       );
     }
   }
-  // …and the initial build (before the prompt) is NOT rework.
   const firstImplement = segments.find(
     (s) => s.startMs < promptMs && s.phase !== ACTIVITY_PHASE.Idle
   );
@@ -548,8 +503,8 @@ test("AC-003.3: exploration and a git commit between edits are NOT rework signal
     endedAt: "2026-01-01T00:10:00.000Z",
     toolUses: [
       editTool("2026-01-01T00:01:00.000Z"),
-      readTool("2026-01-01T00:02:00.000Z"), // exploration — normal, not a review signal
-      bashTool("2026-01-01T00:03:00.000Z", "git commit -m 'wip'"), // commit — normal, not review
+      readTool("2026-01-01T00:02:00.000Z"),
+      bashTool("2026-01-01T00:03:00.000Z", "git commit -m 'wip'"),
       editTool("2026-01-01T00:04:00.000Z"),
     ],
   });
@@ -558,8 +513,6 @@ test("AC-003.3: exploration and a git commit between edits are NOT rework signal
 });
 
 test("PR-open then edits does NOT produce rework (git is ambient, no review prompt)", () => {
-  // Under the state-aware model a `gh pr create` is ambient git-lifecycle, not a
-  // rework trigger; with no address-review prompt the following edits stay implement.
   const session = makeSession({
     sessionId: "pr-then-edits-no-rework",
     startedAt: "2026-01-01T00:00:00.000Z",
@@ -583,9 +536,9 @@ test("exit boundary: work after a new (non-review) prompt is implement, not rewo
     startedAt: "2026-01-01T00:00:00.000Z",
     endedAt: "2026-01-01T00:20:00.000Z",
     toolUses: [
-      editTool("2026-01-01T00:05:00.000Z"), // rework (after review prompt)
+      editTool("2026-01-01T00:05:00.000Z"),
       editTool("2026-01-01T00:05:30.000Z"),
-      editTool("2026-01-01T00:15:00.000Z"), // new work (after the new prompt)
+      editTool("2026-01-01T00:15:00.000Z"),
       editTool("2026-01-01T00:15:30.000Z"),
     ],
     messages: [
@@ -628,7 +581,6 @@ test("determinism + tiling preserved: rework relabel is byte-identical and stays
   const second = classifyActivitySegments(session, Harness.Claude);
   assert.deepEqual(first, second);
 
-  // relabel-only: the tiling still spans the bounds contiguously with positive width.
   const bounds = deriveSessionBoundsMs(session);
   assert.ok(bounds);
   assert.equal(first[0].startMs, bounds.startMs);
@@ -644,8 +596,6 @@ test("determinism + tiling preserved: rework relabel is byte-identical and stays
     }
   }
 });
-
-// ── AA-09 C1: the edit gate reads WORKSPACE mutations only ────────────────────
 
 function scratchUnit(timestamp: string): EvidenceUnit {
   return {
@@ -682,9 +632,6 @@ function reviewSession() {
 }
 
 test("AA-09 C1: a review span whose only write is bookkeeping is NOT rework", () => {
-  // The corpus shape: a declared review walk in which the agent writes only its
-  // own state files. Before C1 those were `mutate_code`, so the gate confirmed
-  // rework off writes that changed nothing in the project.
   const out = applyReworkDetection(reviewSpanSegments(), reviewSession(), [
     scratchUnit("2026-01-01T00:10:00.000Z"),
   ]);
@@ -696,8 +643,6 @@ test("AA-09 C1: a review span whose only write is bookkeeping is NOT rework", ()
 });
 
 test("AA-09 C1: a documentation edit DOES confirm rework", () => {
-  // Answering review feedback by correcting the docs is a real fix, so the gate
-  // must not have been narrowed to source-only.
   const out = applyReworkDetection(reviewSpanSegments(), reviewSession(), [
     documentUnit("2026-01-01T00:10:00.000Z"),
   ]);
@@ -707,18 +652,7 @@ test("AA-09 C1: a documentation edit DOES confirm rework", () => {
   );
 });
 
-// ── AA-07: cue calibration (PLN-1490 step 4) ────────────────────────────────
-//
-// Both directions are corpus-driven. The over-trigger erased two whole sessions'
-// implement/validate structure by declaring them rework from t0; the
-// under-triggers left explicit, edit-followed address-review asks at honest zero.
-
 test("AA-07: a long autonomous work order is not an address-review request", () => {
-  // The split-clause fallback pairs a review-comment REFERENCE with a fix
-  // DIRECTIVE. Across a 2,265-character kickoff those two halves land in
-  // unrelated clauses — "post a brief comment on PR #1946 explaining why" and
-  // "other agents handling sibling findings" — and the whole session became
-  // rework at confidence 0.9, stripping every implement and validate segment.
   const kickoff = [
     "You are implementing exactly ONE finding from an overnight nightly-review PR,",
     "running in parallel with other agents handling sibling findings.",
@@ -742,8 +676,6 @@ test("AA-07: authoring a comment is not addressing one", () => {
 });
 
 test("AA-07: a directive inside a hyphenated compound does not fire", () => {
-  // `appl\w*` matched inside `nightly-apply`, and `review]` satisfied the
-  // review-object — two fragments of a status-tag literal, not a request.
   assert.equal(
     isReviewFixPrompt(
       "Instead post a [nightly-apply: BLOCKED — needs enablement; human review] comment on PR #2198"
@@ -753,8 +685,6 @@ test("AA-07: a directive inside a hyphenated compound does not fire", () => {
 });
 
 test("AA-07: severity shorthand is a valid review object", () => {
-  // "the 2 mediums in the PR" names findings by SEVERITY with no object noun;
-  // real edits, a commit and a push followed, and rework was zero.
   assert.equal(
     isReviewFixPrompt(
       "go ahead and fix the 2 mediums in the PR and we'll merge"
@@ -762,12 +692,10 @@ test("AA-07: severity shorthand is a valid review object", () => {
     true
   );
   assert.equal(isReviewFixPrompt("address the blockers in the review"), true);
-  // ...but severity words with no review context stay out.
   assert.equal(isReviewFixPrompt("fix the mediums"), false);
 });
 
 test("AA-07: a reviewer's possessive findings are review context", () => {
-  // "Tina's findings" names the reviewer rather than the review.
   assert.equal(
     isReviewFixPrompt("can you implement Tina's findings outlined here?"),
     true
@@ -775,8 +703,6 @@ test("AA-07: a reviewer's possessive findings are review context", () => {
 });
 
 test("AA-07: demonstratives are admitted in the comment reference", () => {
-  // Only a bare "the" was accepted, so "comments on this PR" — an extremely
-  // common phrasing — missed entirely.
   for (const text of [
     "look at the comments on this PR and fix them",
     "please address the comments on that PR",
@@ -787,7 +713,6 @@ test("AA-07: demonstratives are admitted in the comment reference", () => {
 });
 
 test("AA-07: the negation veto still wins over the new cues", () => {
-  // The added recall must not open a path around the decline guard.
   assert.equal(
     isReviewFixPrompt("no need to fix the 2 mediums in the PR yet"),
     false

@@ -1,22 +1,8 @@
-/**
- * E2E proof (FEA-2528): a Branches row can come from the real local branch
- * artifact path without any `pull_requests` row.
- *
- * The durable local branch identity is:
- * `sessions` -> `session_artifact_links` -> `artifacts(kind='branch')`.
- * This spec boots the real Electron app once to create/migrate the SQLite
- * store, seeds only those three rows while the app is closed, then relaunches
- * and asserts the Branches table lists the net-new branch with no PR chip.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { headlineCard } from "./helpers/branches-cloud-fixture";
 import {
   clickDesktopDateRange,
   DesktopDateRangeLabel,
@@ -56,7 +42,6 @@ test.describe("Branches no-PR local artifact (FEA-2528)", () => {
     };
 
     try {
-      // Launch 1: create + migrate the SQLite schema, then close before seed.
       const firstLaunch = await launchDesktopApp({
         env,
         keepUserDataDir: true,
@@ -70,7 +55,6 @@ test.describe("Branches no-PR local artifact (FEA-2528)", () => {
 
       await seedNoPullRequestBranch(userDataDir, SEED);
 
-      // Launch 2: the real Branches IPC source reads the seeded local corpus.
       const { page, pageErrors, cleanup } = await launchDesktopApp({
         env,
         keepUserDataDir: true,
@@ -82,14 +66,10 @@ test.describe("Branches no-PR local artifact (FEA-2528)", () => {
         await expect(
           page.locator("header").getByText("Branches", { exact: true })
         ).toBeVisible({ timeout: 30_000 });
-        await expect(
-          page.getByText("Active branches", { exact: true })
-        ).toBeVisible({
+        await expect(headlineCard(page)).toBeVisible({
           timeout: 30_000,
         });
 
-        // The seeded activity is fixed in the past for deterministic fixtures.
-        // Widen the list window so the assertion is independent of run date.
         await clickDesktopDateRange(page, DesktopDateRangeLabel.AllTime);
 
         const branchLink = page
@@ -103,21 +83,10 @@ test.describe("Branches no-PR local artifact (FEA-2528)", () => {
         await expect(
           branchRow.getByText("frontend", { exact: true })
         ).toBeVisible();
-        // ISS-9664: a PR-less branch is Open, not Draft. This spec used to
-        // assert Draft because the desktop producer had its own status ladder
-        // that fell through to Draft when no PR was connected, while the cloud
-        // read derived Open from the SAME evidence — the divergence this change
-        // removes by putting both surfaces on `toBranchStatus`. The word here
-        // moved because the derivation did: Kerensa ruled 2026-08-31 (ISS-8422)
-        // that Open is a statement about the BRANCH, not a claim about a PR, and
-        // `statusForSelectedCloudPullRequest` has shipped that answer on web
-        // since. Draft here was desktop stating a draft nobody drafted.
         await expect(
-          branchRow.getByText("Open", { exact: true })
+          branchRow.getByText("Draft", { exact: true })
         ).toBeVisible();
 
-        // A no-PR branch should render the PR cell as missing data, not as a PR
-        // chip or external PR link accidentally synthesized from another table.
         await expect(branchRow.getByText(PR_NUMBER_TEXT_RE)).toHaveCount(0);
         await expect(branchRow.locator('a[href*="/pull/"]')).toHaveCount(0);
 

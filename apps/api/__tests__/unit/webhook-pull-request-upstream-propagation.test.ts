@@ -1,13 +1,3 @@
-/**
- * `handlePullRequest` — the rule that settling a pull request settles the PR
- * record and nothing upstream of it. A produces-link says a document caused
- * this PR, not that merging the PR finishes the document, so a merged or
- * closed PR must never write the linked plan or feature. This reverts
- * FEA-3658, which advanced a produces-linked FEATURE to DONE here. Split out
- * of `webhook-pull-request-linkage.test.ts`, which owns how that produces-link
- * is created in the first place.
- */
-
 import {
   afterEach,
   beforeEach,
@@ -20,13 +10,10 @@ import {
 
 const { mockWithDbTx } = vi.hoisted(() => ({ mockWithDbTx: vi.fn() }));
 
-// Mock modules before importing
 vi.mock("@/app/branches/branch-detail-signal", () => ({
   emitBranchDetailChanged: vi.fn(),
 }));
 
-// ISS-12463: the branch-owner seed is raw SQL this stubbed transaction does not
-// model; its wiring is pinned by the real-Postgres seed-wiring suite.
 vi.mock(
   "@/app/webhooks/github/handlers/pull-request-branch-owner-seed",
   () => ({
@@ -84,16 +71,12 @@ vi.mock("@/app/branches/branch-service", () => ({
       value: { id: "new-branch-artifact-id" },
     }),
   },
-  // PLN-1034: PR-lifecycle actions bump branch_detail.last_activity_at.
-  bumpBranchActivity: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/app/branches/pull-request-author-identity", () => ({
   ensurePullRequestAuthorIdentity: vi.fn(),
 }));
 
-// ISS-4664: the handler calls this AFTER the transaction commits. Mocked so a
-// closed-action assertion here is never mixed with real label reconciliation.
 vi.mock(
   "@/app/webhooks/github/handlers/pull-request-label-reconciliation",
   () => ({
@@ -109,7 +92,6 @@ vi.mock("@/app/webhooks/github/handlers/branch-activity-producer", () => ({
   }),
 }));
 
-// Import after mocking
 import { ArtifactSubtype } from "@repo/api/src/types/artifact";
 import { IssueStatus } from "@repo/api/src/types/document";
 import { GitHubPRState } from "@repo/api/src/types/github";
@@ -130,7 +112,6 @@ import { makePrDetailRow } from "../utils/pr-detail-helpers";
 const mockParseArtifactReferences = parseArtifactReferences as Mock;
 const mockUpsertBranchArtifact = branchService.upsertBranchArtifact as Mock;
 
-// Mock database transaction client
 let mockTx: PullRequestWebhookTx;
 
 describe("handlePullRequest", () => {
@@ -214,17 +195,12 @@ describe("handlePullRequest", () => {
 
       await handlePullRequest(event);
 
-      // Merging a PR must not propagate status to the upstream plan.
       expect(mockTx.artifact.update).not.toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: ARTIFACT_ID } })
       );
       expect(mockTx.artifact.updateMany).not.toHaveBeenCalled();
     });
 
-    // A merge settles the PR record and nothing upstream of it. A produces-link
-    // says a document caused this PR, not that merging the PR finishes the
-    // document — those statuses stay human-owned. This reverts FEA-3658, which
-    // advanced a produces-linked FEATURE to DONE here.
     it("merging a FEA-linked PR settles only the PR record, never the feature", async () => {
       setupRepoMock();
 
@@ -238,14 +214,11 @@ describe("handlePullRequest", () => {
           linkedDoc: { id: FEATURE_ID, slug: "FEA-42" },
         })
       );
-      // Every precondition the removed auto-advance required is satisfied here:
-      // a non-terminal FEATURE...
       mockTx.artifact.findFirst.mockResolvedValue({
         id: FEATURE_ID,
         subtype: ArtifactSubtype.Feature,
         status: IssueStatus.InProgress,
       });
-      // ...with no other open PR left on it. It must still not advance.
       mockTx.artifact.update.mockResolvedValue({});
 
       const event = createPullRequestClosedEvent(
@@ -264,7 +237,6 @@ describe("handlePullRequest", () => {
 
       await handlePullRequest(event);
 
-      // The PR's own record IS settled — the branch artifact goes MERGED...
       expect(mockTx.artifact.update).toHaveBeenCalledWith({
         where: { id: BRANCH_ARTIFACT_ID },
         data: { status: GitHubPRState.Merged },
@@ -275,13 +247,9 @@ describe("handlePullRequest", () => {
         data: expect.objectContaining({ prState: GitHubPRState.Merged }),
         select: { id: true },
       });
-      // ...and that is the ONLY artifact status write the merge performs.
       expect(mockTx.artifact.update).toHaveBeenCalledTimes(1);
       expect(mockTx.artifact.updateMany).not.toHaveBeenCalled();
-      // The linked feature is never read, so it cannot be written.
       expect(mockTx.artifact.findFirst).not.toHaveBeenCalled();
-      // Provider and PR-activity locks are allowed; the retired per-document
-      // status-propagation lock remains absent.
       expect(mockTx.$executeRaw).toHaveBeenCalled();
       expect(
         mockTx.$executeRaw.mock.calls.some((call: unknown[]) =>
@@ -362,8 +330,6 @@ describe("handlePullRequest", () => {
 
       await handlePullRequest(event);
 
-      // Only the branch/PR artifact moves; the plan (and anything upstream of
-      // it) is untouched.
       expect(mockTx.artifact.update).toHaveBeenCalledWith({
         where: { id: BRANCH_ARTIFACT_ID },
         data: { status: GitHubPRState.Merged },

@@ -14,13 +14,6 @@ import {
 } from "@/lib/route-utils";
 import { documentVersionService } from "../../../document-version-service";
 
-/**
- * Fetch a single historical version of an artifact, WITH its content.
- *
- * `versionRef` is either the ordinal version number (`/versions/18`) or the
- * version row's own id (`/versions/01a0240a-...`). The list endpoint returns
- * both, so either identifier a caller already holds resolves here.
- */
 export const GET = withAnyAuth<
   DocumentVersion,
   "/documents/[id]/versions/[versionRef]"
@@ -32,8 +25,6 @@ export const GET = withAnyAuth<
       return notFoundResponse("Artifact");
     }
 
-    // Confirms the artifact exists AND belongs to the caller's org before any
-    // version row is read, so this route cannot leak another org's content.
     const artifact = await documentService.findByIdSimple(
       resolvedId,
       user.organizationId
@@ -62,15 +53,6 @@ export const GET = withAnyAuth<
 
 const VERSION_NUMBER_PATTERN = /^\d+$/;
 
-/**
- * Classifies the path segment, returning null when it is neither an in-range
- * positive ordinal nor a version id. A malformed segment must be rejected
- * BEFORE a query, and both columns punish a bad comparand the same way:
- * `DocumentVersion.id` is `@db.Uuid`, so Postgres raises P2023 on a non-UUID,
- * and `DocumentVersion.version` is a Prisma `Int`, which rejects an ordinal
- * past int4. Either would reach the handler's catch and be reported as a 500 —
- * a caller's typo dressed up as a server fault.
- */
 function resolveVersionLookup(
   versionRef: string,
   organizationId: string
@@ -84,7 +66,6 @@ function resolveVersionLookup(
       documentVersionService.getByVersion(documentId, versionNumber);
   }
 
-  // A UUID is never all digits, so the two namespaces cannot collide.
   if (!isUuid(versionRef)) {
     return null;
   }

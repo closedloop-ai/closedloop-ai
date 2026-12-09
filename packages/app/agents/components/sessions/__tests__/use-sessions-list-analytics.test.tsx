@@ -210,10 +210,6 @@ describe("Sessions list analytics (ISS-9531)", () => {
   });
 });
 
-/**
- * A server-driven host asking for page 5 of a 30-row list: the read succeeded
- * and returned no rows, so the surface owes a page correction, not a failure.
- */
 function pastEndSurface(readState: SessionsListReadState | undefined) {
   return (
     <AppCoreStoryProviders>

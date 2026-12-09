@@ -3,15 +3,15 @@ import {
   ArtifactType,
   LinkType,
 } from "@repo/api/src/types/artifact";
-import { DirectCollaboratorSource } from "@repo/api/src/types/artifact-collaborators";
+import { ARTIFACT_STATUS_ROOT } from "@repo/api/src/types/artifact-status";
 import { BranchStatus } from "@repo/api/src/types/branch";
+import { BranchIdentityAvailability } from "@repo/api/src/types/branch-identity";
+import { Priority } from "@repo/api/src/types/common";
+import type { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
 import {
-  BranchIdentityAvailability,
-  BranchPersonProvider,
-} from "@repo/api/src/types/branch-identity";
-import { type DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
-import { MANUAL_ARTIFACT_ORDERING_FLAG_KEY } from "@repo/api/src/types/manual-artifact-ordering-flag";
-import { ProjectArtifactBoardGroup } from "@repo/api/src/types/project-artifact-board-page";
+  PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID,
+  PROJECT_ARTIFACT_BOARD_UNASSIGNED_LANE_ID,
+} from "@repo/api/src/types/project-artifact-board-move";
 import {
   ProjectArtifactPlacementKind,
   ProjectArtifactPlacementPosition,
@@ -19,13 +19,13 @@ import {
 } from "@repo/api/src/types/project-artifact-placement";
 import {
   type DetailedArtifact,
+  PROJECT_TREE_MAX_VISIBLE_LEVELS,
   type ProjectTreeDetailsResponse,
   TreeTruncationReason,
 } from "@repo/api/src/types/project-tree";
-import { useNavigation } from "@repo/navigation/use-navigation";
+import { manualReorderHandleLabel } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import type { Meta, StoryObj } from "@storybook/react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   expect,
   fireEvent,
@@ -34,91 +34,58 @@ import {
   waitFor,
   within,
 } from "storybook/test";
+import { documentCustomFieldColumnId } from "../../documents/components/documents-prototype-custom-fields";
+import { IssueCreationDialog } from "../../issues/components/issue-creation/issue-creation-dialog";
 import { AuthAdapterProvider } from "../../shared/auth/provider";
 import { createStaticAuthAdapter } from "../../shared/auth/static-auth-adapter";
+import { GenericArtifactStatus } from "../../shared/components/generic-artifact-surface/generic-artifact-status";
+import { noResultsTitle } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-empty-copy";
 import {
-  DOCUMENT_STATUS_LABELS,
-  ISSUE_STATUS_LABELS,
-} from "../../shared/lib/artifact-status-labels";
+  ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY,
+  TABLE_PAGE_SIZE_LADDER_FEATURE_FLAG_KEY,
+} from "../../shared/lib/feature-flags";
 import type { FixtureRoute } from "../../shared/storybook/fixture-fetch";
-import { projectTreeKeys } from "../hooks/project-tree-keys";
 import { ProjectArtifactList } from "./project-artifact-list";
 import {
   projectStoryArtifact as artifact,
+  projectStoryBaseTree as baseTree,
+  projectStoryChild as child,
+  createProjectStoryWorld as createStoryWorld,
+  projectStoryIndependent as independent,
+  projectStoryLeaf as leaf,
+  type ProjectStoryMutationState as MutationState,
+  PROJECT_STORY_LANE_FIELD_ID,
+  PROJECT_STORY_OWNER_ID,
+  PROJECT_STORY_TEAM_ID,
+  PROJECT_STORY_TEAM_NAME,
+  type ProjectStoryState,
   projectStoryProject as project,
+  projectStoryAwaitWrite,
+  projectStoryBoardLane,
+  projectStoryBoardPage,
+  projectStoryCustomFieldsRoute,
+  projectStoryDescendantCount,
+  projectStoryPeople,
+  projectStoryReadRoutes,
+  projectStoryWriteStatus,
+  seedProjectStoryPreferences,
+  projectStoryTree as storyTree,
+  useProjectStoryRoute,
 } from "./project-artifact-story-fixtures";
 
-const child = {
-  ...artifact,
-  id: "33333333-3333-4333-8333-333333333333",
-  name: "Implement project surface",
-  slug: "ISS-1",
-  subtype: ArtifactSubtype.Feature,
-  status: IssueStatus.Todo,
-  parentId: artifact.id,
-  depth: 1,
-  linkType: LinkType.Produces,
-};
-const grandchild = {
-  ...child,
-  id: "44444444-4444-4444-8444-444444444444",
-  name: "Persist hierarchy changes",
-  slug: "ISS-2",
-  parentId: child.id,
-  depth: 2,
-};
-const leaf = {
-  ...child,
-  id: "55555555-5555-4555-8555-555555555555",
-  name: "Verify both shells",
-  slug: "ISS-3",
-  parentId: grandchild.id,
-  depth: 3,
-};
-const independent = {
-  ...child,
-  id: "66666666-6666-4666-8666-666666666666",
-  name: "Independent issue",
-  slug: "ISS-4",
-  parentId: null,
-  depth: 0,
-};
-const baseTree: ProjectTreeDetailsResponse = {
-  nodes: [
-    { root: artifact, children: [child, grandchild, leaf] },
-    { root: independent, children: [] },
-  ],
-  externalParents: [],
-  projectVersion: "revision-1",
-};
 const transactionId = "77777777-7777-4777-8777-777777777777";
+const FILTER_TRIGGER_NAME = /^Filter/;
+const STATUS_FILTER_GROUP_NAME = /^Status/;
+const IN_PROGRESS_OPTION_NAME = new RegExp(
+  `^${GenericArtifactStatus.InProgress}`
+);
 const defaultQuery =
   "group=none&columns=owner,collaborators,status,relatedSessions,comments,updated,currentVersion,tags";
 const boardQuery = `${defaultQuery.replace("group=none", "group=status")}&layout=board`;
-const boardOrganizationId = "00000000-0000-4000-8000-000000000001";
-const boardUserId = "00000000-0000-4000-8000-000000000002";
-const boardStatusLabels: Record<string, string> = {
-  ...DOCUMENT_STATUS_LABELS,
-  ...ISSUE_STATUS_LABELS,
-};
-/**
- * The fixture's mutable server state. The routes live on `parameters.appCore`
- * for the preview's one harness (ISS-5697), so they cannot close over the
- * story's React state; each mount resets this instead.
- */
 const storyWorld = createStoryWorld();
 
-type MutationState = "success" | "pending" | "failure" | "conflict";
-
 type FixtureProps = {
-  state:
-    | "populated"
-    | "loading"
-    | "empty"
-    | "error"
-    | "truncated"
-    | "external-parent"
-    | "source-managed";
+  state: ProjectStoryState;
   query: string;
   projectId: string;
   preferences: "default" | "saved-columns" | "old-payload";
@@ -139,7 +106,7 @@ function ProjectArtifactFixtureBody({
   peopleOverflow,
 }: FixtureProps) {
   useState(() => {
-    seedStoryPreferences(projectId, organizationId, preferences);
+    seedProjectStoryPreferences(projectId, organizationId, preferences);
     storyWorld.reset(storyTree(state), { projectId, peopleOverflow });
     return null;
   });
@@ -149,16 +116,8 @@ function ProjectArtifactFixtureBody({
     storyWorld.readTree
   );
   const [failed, setFailed] = useState(state === "error");
-  const navigation = useNavigation();
-  const queryClient = useQueryClient();
-  const [navigated, setNavigated] = useState(false);
-  useLayoutEffect(() => {
-    queryClient.setQueryData(projectTreeKeys.detail(projectId), tree);
-  }, [projectId, queryClient, tree]);
-  useLayoutEffect(() => {
-    navigation.replace(`/teams/team-story/projects/${projectId}?${query}`);
-    setNavigated(true);
-  }, [navigation, projectId, query]);
+  const [createIssueOpen, setCreateIssueOpen] = useState(false);
+  const navigated = useProjectStoryRoute({ projectId, query, tree });
   if (!navigated) {
     return null;
   }
@@ -170,15 +129,28 @@ function ProjectArtifactFixtureBody({
         failed={failed}
         loading={state === "loading"}
         onRefresh={async () => tree}
-        onRequestCreate={() => undefined}
+        onRequestCreate={() => setCreateIssueOpen(true)}
         onRetry={() => {
           setFailed(false);
           storyWorld.updateTree(() => baseTree);
         }}
         project={{ ...project, id: projectId }}
-        teamId="team-story"
+        teamId={PROJECT_STORY_TEAM_ID}
         tree={tree}
       />
+      {createIssueOpen ? (
+        <IssueCreationDialog
+          fixedProject
+          initialDraft={{
+            projectId,
+            projectName: project.name,
+            teamId: PROJECT_STORY_TEAM_ID,
+            teamName: PROJECT_STORY_TEAM_NAME,
+          }}
+          onOpenChange={setCreateIssueOpen}
+          open
+        />
+      ) : null}
     </AuthAdapterProvider>
   );
 }
@@ -186,7 +158,7 @@ function ProjectArtifactFixtureBody({
 const meta = {
   title: "Composites/Your Teams/Project Detail/Project Artifact List",
   component: ProjectArtifactFixture,
-  tags: ["preview", "autodocs"],
+  tags: ["stable", "autodocs"],
   parameters: {
     layout: "fullscreen",
     appCore: { apiRoutes: storyRoutes("success") },
@@ -210,6 +182,7 @@ const meta = {
         "truncated",
         "external-parent",
         "source-managed",
+        "in-progress-descendant",
       ],
     },
     query: { control: "text" },
@@ -225,34 +198,43 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = {
+export const Default: Story = {};
+export const Loading: Story = { args: { state: "loading" } };
+export const Empty: Story = {
+  args: { state: "empty" },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(await canvas.findByText("Verify both shells")).toBeVisible();
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Collapse PRD-1" })
-    );
     await expect(
-      canvas.queryByText("Verify both shells")
-    ).not.toBeInTheDocument();
-    await userEvent.click(canvas.getByRole("button", { name: "Expand PRD-1" }));
-    await expect(canvas.getByText("Verify both shells")).toBeVisible();
+      await within(canvasElement).findByText("No artifacts yet")
+    ).toBeVisible();
   },
 };
-export const Loading: Story = { args: { state: "loading" } };
-export const Empty: Story = { args: { state: "empty" } };
 export const EmptyBoardLanes: Story = {
   args: { state: "empty", query: "layout=board&group=status&emptyGroups=true" },
-  parameters: {
-    appCore: { enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY] },
+};
+export const NoMatches: Story = {
+  args: { query: `${defaultQuery}&statuses=${ARTIFACT_STATUS_ROOT.Canceled}` },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText(noResultsTitle("artifacts"))
+    ).toBeVisible();
   },
 };
-export const ErrorState: Story = { name: "Error", args: { state: "error" } };
+export const ErrorState: Story = {
+  name: "Error",
+  args: { state: "error" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByText("Couldn't load artifacts")
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
+    await expect(await canvas.findByText("Delivery plan")).toBeVisible();
+  },
+};
 export const ManualOrdering: Story = {
   parameters: {
     appCore: {
       apiRoutes: storyRoutes("success"),
-      enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY],
     },
   },
   play: async ({ canvasElement }) => {
@@ -263,7 +245,6 @@ export const ManualOrdering: Story = {
     if (!firstRoot) {
       throw new Error("Expected the hierarchy root row");
     }
-    // ISS-12687 (#8963) opens the flag-on hierarchy collapsed.
     await expect(
       canvas.queryByText("Implement project surface")
     ).not.toBeInTheDocument();
@@ -286,9 +267,6 @@ export const ExternalParent: Story = { args: { state: "external-parent" } };
 export const SourceManagedStatus: Story = { args: { state: "source-managed" } };
 export const RootOnlyBoard: Story = {
   args: { query: boardQuery },
-  parameters: {
-    appCore: { enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY] },
-  },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText("Delivery plan")).toBeVisible();
@@ -300,15 +278,101 @@ export const RootOnlyBoard: Story = {
 };
 export const GroupedBoardFields: Story = {
   args: { query: boardQuery },
+};
+export const BoardGroupedByPriority: Story = {
+  args: { query: boardQuery.replace("group=status", "group=priority") },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText("Delivery plan")).toBeVisible();
+    await expect(
+      within(projectStoryBoardLane(canvasElement, Priority.High)).getByText(
+        "Independent issue"
+      )
+    ).toBeVisible();
+    await expect(
+      within(
+        projectStoryBoardLane(
+          canvasElement,
+          PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID
+        )
+      ).getByText("Delivery plan")
+    ).toBeVisible();
+    await expect(
+      canvasElement.querySelector(
+        `[data-artifact-board-lane="${ARTIFACT_STATUS_ROOT.Todo}"]`
+      )
+    ).toBeNull();
+  },
+};
+export const BoardGroupedByOwner: Story = {
+  args: { query: boardQuery.replace("group=status", "group=owner") },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText("Delivery plan")).toBeVisible();
+    await expect(
+      within(
+        projectStoryBoardLane(
+          canvasElement,
+          PROJECT_ARTIFACT_BOARD_UNASSIGNED_LANE_ID
+        )
+      ).getByText("Delivery plan")
+    ).toBeVisible();
+    await expect(
+      within(
+        projectStoryBoardLane(canvasElement, PROJECT_STORY_OWNER_ID)
+      ).getByText("Independent issue")
+    ).toBeVisible();
+    await expect(
+      canvasElement.querySelector(
+        `[data-artifact-board-lane="${ARTIFACT_STATUS_ROOT.Todo}"]`
+      )
+    ).toBeNull();
+  },
+};
+export const BoardGroupedByCustomField: Story = {
+  args: {
+    query: boardQuery.replace(
+      "group=status",
+      `group=${documentCustomFieldColumnId(PROJECT_STORY_LANE_FIELD_ID)}`
+    ),
+  },
   parameters: {
-    appCore: { enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY] },
+    appCore: {
+      apiRoutes: [projectStoryCustomFieldsRoute, ...storyRoutes("success")],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const alpha = await canvas.findByRole("group", { name: "Alpha" });
+    await expect(within(alpha).getByText("Delivery plan")).toBeVisible();
+    await expect(
+      within(canvas.getByRole("group", { name: "No value" })).getByText(
+        "Independent issue"
+      )
+    ).toBeVisible();
+  },
+};
+// Preview: table-page-size-ladder is off in production
+export const RowsPerPageLadder: Story = {
+  tags: ["!stable", "preview"],
+  parameters: {
+    appCore: {
+      apiRoutes: storyRoutes("success"),
+      enabledFlags: [TABLE_PAGE_SIZE_LADDER_FEATURE_FLAG_KEY],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      await canvas.findByRole("combobox", { name: "Rows per page" })
+    );
+    await expect(
+      await screen.findByRole("option", { name: "500 / page" })
+    ).toBeVisible();
   },
 };
 export const MultiSelectedBoardRoots: Story = {
   args: { query: boardQuery },
-  parameters: {
-    appCore: { enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY] },
-  },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const first = (await canvas.findByText("Delivery plan")).closest(
@@ -341,6 +405,14 @@ export const SelectedRange: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const first = await canvas.findByText("Delivery plan");
+    for (let level = 0; level < PROJECT_TREE_MAX_VISIBLE_LEVELS; level++) {
+      for (const expand of canvas.queryAllByRole("button", {
+        name: "Expand row",
+      })) {
+        await userEvent.click(expand);
+      }
+    }
+    await expect(await canvas.findByText("Verify both shells")).toBeVisible();
     await userEvent.click(first.closest("[data-grid-row-id]") ?? first);
     await expect(
       canvas.getByRole("toolbar", { name: "1 artifact selected" })
@@ -396,7 +468,7 @@ export const ConflictRecovery: Story = {
 export const ExactUrlOverrides: Story = {
   args: {
     query:
-      "columns=owner,collaborators,status,relatedSessions,comments,updated,currentVersion,tags&metrics=project-completion,artifact-count,estimated-total-cost,median-token-cost,metric-five&layout=list&group=none&range=7d",
+      "columns=owner,collaborators,status,relatedSessions,comments,updated,currentVersion,tags&metrics=project-completion,artifact-count,estimated-total-cost,metric-five&layout=list&group=none&range=7d",
   },
 };
 export const UnknownOldFields: Story = {
@@ -406,6 +478,17 @@ export const UnknownOldFields: Story = {
   },
 };
 export const ColumnOverflow: Story = {
+  parameters: {
+    viewport: {
+      options: {
+        "390-844": {
+          name: "390-844",
+          styles: { width: "390px", height: "844px" },
+          type: "mobile",
+        },
+      },
+    },
+  },
   globals: { viewport: { value: "390-844" } },
   args: { query: `${defaultQuery},priority,parent` },
 };
@@ -416,17 +499,31 @@ export const OldStoredPayload: Story = {
   args: { preferences: "old-payload", query: "group=none" },
 };
 export const FilteredDescendant: Story = {
+  args: { state: "in-progress-descendant" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.type(
-      await canvas.findByRole("textbox", { name: "Filter items" }),
-      "Verify both shells"
+    const page = within(globalThis.document.body);
+    await expect(await canvas.findByText("Independent issue")).toBeVisible();
+    await userEvent.click(
+      canvas.getAllByRole("button", { name: FILTER_TRIGGER_NAME })[0]!
     );
+    await userEvent.click(
+      within(
+        await page.findByRole("dialog", { name: FILTER_TRIGGER_NAME })
+      ).getByRole("button", { name: "Add filter" })
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: STATUS_FILTER_GROUP_NAME })
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: IN_PROGRESS_OPTION_NAME })
+    );
+    await userEvent.keyboard("{Escape}{Escape}{Escape}");
+    await expect(await canvas.findByText("Verify both shells")).toBeVisible();
     await expect(canvas.getByText("Delivery plan")).toBeVisible();
-    await expect(canvas.getByText("Verify both shells")).toBeVisible();
-    await expect(
-      canvas.queryByText("Independent issue")
-    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(canvas.queryByText("Independent issue")).not.toBeInTheDocument()
+    );
   },
 };
 export const KeyboardMoveUndo: Story = {
@@ -434,13 +531,12 @@ export const KeyboardMoveUndo: Story = {
   parameters: {
     appCore: {
       apiRoutes: storyRoutes("success"),
-      enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY],
     },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const handle = await canvas.findByRole("button", {
-      name: "Drag to reorder ISS-4",
+      name: manualReorderHandleLabel("ISS-4"),
     });
     handle.focus();
     fireEvent.keyDown(handle, { key: "ArrowUp", ctrlKey: true });
@@ -463,11 +559,54 @@ export const KeyboardMoveUndo: Story = {
     );
   },
 };
+export const MoveWithDescendantsToast: Story = {
+  args: { query: `${defaultQuery}&layout=list` },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const handle = await canvas.findByRole("button", {
+      name: manualReorderHandleLabel(artifact.slug ?? ""),
+    });
+    handle.focus();
+    fireEvent.keyDown(handle, { key: "ArrowDown", ctrlKey: true });
+    await expect(
+      await screen.findByText("Moved with 3 descendants")
+    ).toBeVisible();
+    await expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+  },
+};
+// Preview: artifact-bulk-action-bar is off in production
+export const BulkMoveToProject: Story = {
+  tags: ["!stable", "preview"],
+  args: { query: `${defaultQuery}&layout=list` },
+  parameters: {
+    appCore: {
+      apiRoutes: storyRoutes("success"),
+      enabledFlags: [ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const first = await canvas.findByText("Delivery plan");
+    await userEvent.click(first.closest("[data-grid-row-id]") ?? first);
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Move to Project" })
+    );
+    await expect(
+      await screen.findByRole("dialog", { name: "Move to Project" })
+    ).toBeVisible();
+  },
+};
 export const SavedViewRestore: Story = {
+  args: { query: "group=none&columns=updated" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(
-      (await canvas.findAllByRole("button", { name: "Default view" }))[0]!
+      (
+        await canvas.findAllByRole("button", {
+          expanded: false,
+          name: "Default view",
+        })
+      )[0]!
     );
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Save current view" })
@@ -476,21 +615,38 @@ export const SavedViewRestore: Story = {
       await screen.findByRole("textbox", { name: "View name" }),
       "Project review"
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save view" }));
     await userEvent.click(
-      (await canvas.findAllByRole("button", { name: "Project review" }))[0]!
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Save view",
+      })
+    );
+    await userEvent.click(
+      (
+        await canvas.findAllByRole("button", {
+          expanded: false,
+          name: "Project review",
+        })
+      )[0]!
     );
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Default view" })
     );
     await userEvent.click(
-      (await canvas.findAllByRole("button", { name: "Default view" }))[0]!
+      (
+        await canvas.findAllByRole("button", {
+          expanded: false,
+          name: "Default view",
+        })
+      )[0]!
     );
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Project review" })
     );
     await expect(
-      canvas.getAllByRole("button", { name: "Project review" })[0]
+      canvas.getAllByRole("button", {
+        expanded: false,
+        name: "Project review",
+      })[0]
     ).toBeVisible();
   },
 };
@@ -501,108 +657,25 @@ export const OtherProject: Story = {
   args: { projectId: "88888888-8888-4888-8888-888888888888" },
 };
 
-function storyTree(state: FixtureProps["state"]): ProjectTreeDetailsResponse {
-  if (state === "empty") {
-    return { ...baseTree, nodes: [] };
-  }
-  if (state === "source-managed") {
-    return {
-      ...baseTree,
-      nodes: [
-        {
-          root: {
-            ...artifact,
-            type: ArtifactType.Branch,
-            subtype: null,
-            status: BranchStatus.Open,
-          },
-          children: [],
-        },
-      ],
-    };
-  }
-  if (state === "external-parent") {
-    return {
-      ...baseTree,
-      externalParents: [
-        {
-          childId: artifact.id,
-          parent: {
-            ...artifact,
-            id: "99999999-9999-4999-8999-999999999999",
-            name: "External parent",
-            slug: "PRD-2",
-          },
-          linkType: LinkType.Produces,
-        },
-      ],
-    };
-  }
-  if (state === "truncated") {
-    return {
-      ...baseTree,
-      truncation: {
-        anchorsIncluded: 2,
-        anchorsMatchedAtLeast: 3,
-        reasons: [TreeTruncationReason.AnchorCap],
-      },
-    };
-  }
-  return baseTree;
-}
-
 function storyRoutes(mutationState: MutationState): FixtureRoute[] {
   return [
-    { method: "GET", path: "/me", respond: () => null },
-    { method: "GET", path: "/teams/*", respond: () => [] },
-    {
-      method: "GET",
-      path: "/projects",
-      respond: () => [{ ...project, id: storyWorld.projectId() }],
-    },
-    {
-      method: "GET",
-      path: "/artifacts/collaborators",
-      respond: ({ searchParams }) => ({
-        results: searchParams.getAll("artifactIds").map((artifactId) => ({
-          artifactId,
-          artifactType: searchParams.get("artifactType"),
-          commentCount: 0,
-          collaborators: {
-            availability: BranchIdentityAvailability.Complete,
-            people: storyWorld.peopleOverflow() ? storyPeople() : [],
-            sources: {
-              [DirectCollaboratorSource.Creator]:
-                BranchIdentityAvailability.Complete,
-              [DirectCollaboratorSource.Interactions]:
-                BranchIdentityAvailability.Complete,
-              [DirectCollaboratorSource.Comments]:
-                BranchIdentityAvailability.Complete,
-            },
-          },
-        })),
-      }),
-    },
-    {
-      method: "POST",
-      path: "/artifacts/related-sessions",
-      respond: ({ body }) => ({
-        results: Object.fromEntries(
-          readArtifactIds(body).map((id) => [id, { items: [], total: 0 }])
-        ),
-      }),
-    },
+    ...projectStoryReadRoutes({
+      people: () => (storyWorld.peopleOverflow() ? projectStoryPeople() : []),
+      projectId: () => storyWorld.projectId(),
+      projectVersion: () => storyWorld.readTree().projectVersion,
+    }),
     {
       method: "POST",
       path: "/documents/costs",
       respond: () => ({ artifacts: [] }),
     },
+    { method: "GET", path: "/documents", respond: () => [] },
     {
       method: "POST",
       path: "/documents",
-      status: writeStatus(mutationState),
+      status: projectStoryWriteStatus(mutationState),
       respond: async ({ body }) => {
-        await awaitWrite(mutationState);
+        await projectStoryAwaitWrite(mutationState);
         const title =
           body &&
           typeof body === "object" &&
@@ -626,9 +699,9 @@ function storyRoutes(mutationState: MutationState): FixtureRoute[] {
     {
       method: "PUT",
       path: "/documents/*",
-      status: writeStatus(mutationState),
+      status: projectStoryWriteStatus(mutationState),
       respond: async ({ pathname, body }) => {
-        await awaitWrite(mutationState);
+        await projectStoryAwaitWrite(mutationState);
         const id = pathname.split("/").at(-1);
         storyWorld.updateTree((current) => ({
           ...current,
@@ -646,24 +719,16 @@ function storyRoutes(mutationState: MutationState): FixtureRoute[] {
     {
       method: "GET",
       path: `/projects/${project.id}/artifacts/board`,
-      respond: ({ searchParams }) => storyBoardPage(searchParams),
-    },
-    {
-      method: "GET",
-      path: `/projects/${project.id}/artifacts/placement`,
-      respond: () => ({
-        projectId: storyWorld.projectId(),
-        projectVersion: storyWorld.readTree().projectVersion,
-        canPlaceArtifacts: true,
-      }),
+      respond: ({ searchParams }) =>
+        projectStoryBoardPage(storyWorld.readTree(), searchParams),
     },
     {
       method: "POST",
       path: `/projects/${project.id}/artifacts/placement`,
-      status: writeStatus(mutationState),
+      status: projectStoryWriteStatus(mutationState),
       respond: async ({ body }) => {
         storyWorld.recordPlacementRequest();
-        await awaitWrite(mutationState);
+        await projectStoryAwaitWrite(mutationState);
         const input = projectArtifactPlacementValidator.parse(body);
         const revision = storyWorld.applyPlacement(
           input.kind === ProjectArtifactPlacementKind.Undo
@@ -674,6 +739,13 @@ function storyRoutes(mutationState: MutationState): FixtureRoute[] {
           transactionId,
           affectedArtifactIds: [artifact.id, independent.id],
           affectedProjectIds: [projectId],
+          descendantCount:
+            input.kind === ProjectArtifactPlacementKind.Place
+              ? projectStoryDescendantCount(
+                  storyWorld.readTree(),
+                  input.sourceArtifactIds
+                )
+              : 0,
           projectVersions: { [projectId]: `version-${revision}` },
           placement:
             input.kind === ProjectArtifactPlacementKind.Place
@@ -698,74 +770,6 @@ function storyRoutes(mutationState: MutationState): FixtureRoute[] {
   ];
 }
 
-function storyBoardPage(searchParams: URLSearchParams) {
-  const tree = storyWorld.readTree();
-  const cards = tree.nodes.map(({ root, children }) => ({
-    artifact: boardArtifact(root),
-    descendantCount: children.length,
-  }));
-  const groupBy = searchParams.get("groupBy");
-  const laneIds =
-    groupBy === ProjectArtifactBoardGroup.Status
-      ? [...new Set(cards.map(({ artifact: item }) => item.status))]
-      : [ProjectArtifactBoardGroup.None];
-  const lanes = laneIds.map((id) => {
-    const laneCards =
-      groupBy === ProjectArtifactBoardGroup.Status
-        ? cards.filter(({ artifact: item }) => item.status === id)
-        : cards;
-    return {
-      cards: laneCards,
-      complete: true,
-      count: laneCards.length,
-      id,
-      label: boardStatusLabels[id] ?? id,
-    };
-  });
-  return {
-    lanes,
-    populationRevision: "a".repeat(64),
-    projectVersion: tree.projectVersion,
-    rootIds: cards.map(({ artifact: item }) => item.id),
-  };
-}
-
-// The list fixture uses opaque principal IDs; the board wire validator requires UUIDs.
-function boardArtifact(source: DetailedArtifact): DetailedArtifact {
-  return {
-    ...source,
-    organizationId: boardOrganizationId,
-    createdById: boardUserId,
-  };
-}
-
-function readArtifactIds(body: unknown): string[] {
-  if (
-    body &&
-    typeof body === "object" &&
-    "artifactIds" in body &&
-    Array.isArray(body.artifactIds)
-  ) {
-    return body.artifactIds.filter(
-      (id): id is string => typeof id === "string"
-    );
-  }
-  return [];
-}
-function writeStatus(state: MutationState) {
-  if (state === "failure") {
-    return 503;
-  }
-  if (state === "conflict") {
-    return 409;
-  }
-  return 200;
-}
-async function awaitWrite(state: MutationState) {
-  if (state === "pending") {
-    await new Promise(() => undefined);
-  }
-}
 function updateStoryArtifact<T extends typeof artifact>(
   source: T,
   id: string | undefined,
@@ -795,112 +799,4 @@ async function editFirstTitle(canvasElement: HTMLElement) {
   });
   await userEvent.clear(editor);
   await userEvent.type(editor, "Updated delivery plan{Enter}");
-}
-function seedStoryPreferences(
-  projectId: string,
-  organizationId: string,
-  preferences: FixtureProps["preferences"]
-) {
-  const namespace = `table:view:project-artifacts-portable:team-story:${projectId}::id:user_test:${organizationId}`;
-  for (const suffix of [
-    "columns",
-    "column-order",
-    "column-widths",
-    "metrics",
-    "expansion",
-    "saved-views",
-  ]) {
-    globalThis.localStorage.removeItem(`${namespace}:${suffix}`);
-  }
-  if (preferences === "saved-columns") {
-    globalThis.localStorage.setItem(
-      `${namespace}:columns`,
-      JSON.stringify({ savedAt: Date.now(), data: ["status", "comments"] })
-    );
-  }
-  if (preferences === "old-payload") {
-    globalThis.localStorage.setItem(
-      `${namespace}:columns`,
-      JSON.stringify({ savedAt: Date.now(), data: { retired: true } })
-    );
-  }
-}
-
-function storyPeople() {
-  return [
-    "Ada Lovelace",
-    "Grace Hopper",
-    "Margaret Hamilton",
-    "Alan Turing",
-    "Barbara Liskov",
-    "Donald Knuth",
-  ].map((displayName, index) => ({
-    provider: BranchPersonProvider.ClosedLoop,
-    id: `person-${index}`,
-    displayName,
-  }));
-}
-
-function createStoryWorld() {
-  let tree = baseTree;
-  let previous = baseTree;
-  let revision = 1;
-  let projectId = project.id;
-  let peopleOverflow = false;
-  let placementRequestCount = 0;
-  const listeners = new Set<() => void>();
-  const updateTree = (
-    updater: (current: ProjectTreeDetailsResponse) => ProjectTreeDetailsResponse
-  ) => {
-    tree = updater(tree);
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  return {
-    reset(
-      next: ProjectTreeDetailsResponse,
-      options: { projectId: string; peopleOverflow: boolean }
-    ) {
-      tree = next;
-      previous = baseTree;
-      revision = 1;
-      projectId = options.projectId;
-      peopleOverflow = options.peopleOverflow;
-      placementRequestCount = 0;
-    },
-    readTree: () => tree,
-    projectId: () => projectId,
-    peopleOverflow: () => peopleOverflow,
-    placementRequestCount: () => placementRequestCount,
-    recordPlacementRequest: () => {
-      placementRequestCount++;
-    },
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    updateTree,
-    applyPlacement(undo: boolean): number {
-      revision++;
-      const nextVersion = `version-${revision}`;
-      updateTree((current) => {
-        if (undo) {
-          return {
-            ...previous,
-            projectVersion: nextVersion,
-          };
-        }
-        previous = current;
-        return {
-          ...current,
-          nodes: [...current.nodes].reverse(),
-          projectVersion: nextVersion,
-        };
-      });
-      return revision;
-    },
-  };
 }

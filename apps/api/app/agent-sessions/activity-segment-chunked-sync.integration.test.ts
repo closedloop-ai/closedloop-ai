@@ -15,12 +15,10 @@
  *   - version skew (OLD desktop): the whole tiling replicated in every chunk's
  *     base stays exactly-once after the replace-on-open + append-idempotent
  *     merge;
- *   - P1 #4 read-cap alignment: a stored tiling ABOVE the per-payload wire cap
- *     (MAX_SYNCED_ACTIVITY_SEGMENTS) is read back IN FULL, proving the detail
- *     read bounds by MAX_STORED_ACTIVITY_SEGMENTS, not the wire cap (the old
- *     read would have clipped it);
+ *   - P1 #4: a stored tiling ABOVE the per-payload wire cap
+ *     (MAX_SYNCED_ACTIVITY_SEGMENTS) is read back IN FULL;
  *   - ISS-7779: the legacy wire `activitySegmentRowsTruncated` is NOT relayed
- *     onto the read shape — the like-named detail field is derived per read.
+ *     onto the read shape.
  */
 import {
   AgentSessionSyncMode,
@@ -86,21 +84,10 @@ function tiling(count: number): SyncedActivitySegmentRow[] {
   return Array.from({ length: count }, (_, i) => segment(i));
 }
 
-/**
- * One ingest-shaped session payload carrying a slice of the tiling and, when
- * multi-part, a `{ index, total }` chunk marker. Uses the real ingress schema
- * fields so it validates through `parseDesktopAgentSessionsPayload`.
- */
 function sessionPayload(args: {
   activitySegmentRows: SyncedActivitySegmentRow[];
   activitySegmentRowsTruncated?: boolean;
   chunk?: { index: number; total: number };
-  /**
-   * ISS-10259: the EVENTS stream. Defaulted to none, because every case before
-   * this ticket carried the tiling on chunk 0; the production shape is the
-   * opposite — `appendRequiredStreamChunks` packs the events first, so chunk 0
-   * is an event-bearing chunk whose tiling slice is the explicit empty clear.
-   */
   events?: { externalEventId: string }[];
 }) {
   return {
@@ -130,11 +117,6 @@ function sessionPayload(args: {
   };
 }
 
-/**
- * Validate one payload through the REAL cloud ingress contract, then ingest it.
- * Returns the parse reason on a contract failure (null on success) so the test
- * body owns the assertion (biome's noMisplacedAssertion forbids asserting here).
- */
 async function ingestOnePayload(
   ctx: { organizationId: string; userId: string; computeTargetId: string },
   session: ReturnType<typeof sessionPayload>
@@ -160,7 +142,6 @@ async function ingestOnePayload(
   return null;
 }
 
-/** Read the persisted tiling back through the org-scoped cloud detail path. */
 async function readBackTiling(ctx: {
   organizationId: string;
   computeTargetId: string;
@@ -200,7 +181,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
 
       const full = tiling(9);
       const parts = [full.slice(0, 3), full.slice(3, 6), full.slice(6, 9)];
-      // Ingest the three chunks as separate batch requests (as the outbox does).
       for (let index = 0; index < parts.length; index++) {
         const reason = await ingestOnePayload(
           ctx,
@@ -214,7 +194,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
 
       const { starts, found } = await readBackTiling(ctx);
       expect(found).toBe(true);
-      // Full fidelity: every startMs is stored exactly once, in order.
       expect(starts).toEqual(full.map((row) => row.startMs));
     });
   });
@@ -229,10 +208,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
       );
       const ctx = { organizationId, userId: user.id, computeTargetId };
 
-      // An OLD desktop rides the WHOLE tiling in every chunk's base (it never
-      // paginated the tiling). Chunk 0 replace-alls it; the later chunk re-sends
-      // the same full tiling and appends with skipDuplicates (all startMs
-      // collide) — the DB must still store each row exactly once.
       const full = tiling(4);
       const reason0 = await ingestOnePayload(
         ctx,
@@ -268,11 +243,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
         );
         const ctx = { organizationId, userId: user.id, computeTargetId };
 
-        // A tiling larger than ONE payload's row cap, delivered across two chunks
-        // that each respect the per-payload cap. The merged stored tiling exceeds
-        // MAX_SYNCED_ACTIVITY_SEGMENTS, so the OLD detail read (take = wire cap)
-        // would have clipped it. The aligned read (take = MAX_STORED_...) must
-        // return every row, and NOT flag truncation (well under the stored ceiling).
         const total = MAX_SYNCED_ACTIVITY_SEGMENTS + 1000;
         const full = tiling(total);
         const partA = full.slice(0, MAX_SYNCED_ACTIVITY_SEGMENTS);
@@ -315,11 +285,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
       );
       const ctx = { organizationId, userId: user.id, computeTargetId };
 
-      // A two-part tiling. The tail (chunk 1) is delivered TWICE — modeling the
-      // outbox re-sending a tail whose ack was lost. The append lane's
-      // `skipDuplicates` on the real unique `(agentSessionId, startMs)` key must
-      // make the retry a no-op, so the stored tiling is the complete set with
-      // every row exactly once — proven against Postgres, not a mock.
       const full = tiling(6);
       const partA = full.slice(0, 3);
       const partB = full.slice(3, 6);
@@ -332,7 +297,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
         })
       );
       expect(reason0).toBeNull();
-      // Tail, first delivery.
       const reason1a = await ingestOnePayload(
         ctx,
         sessionPayload({
@@ -341,7 +305,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
         })
       );
       expect(reason1a).toBeNull();
-      // Tail, RETRY (same chunk, same content) — must be idempotent.
       const reason1b = await ingestOnePayload(
         ctx,
         sessionPayload({
@@ -353,7 +316,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
 
       const { starts, found } = await readBackTiling(ctx);
       expect(found).toBe(true);
-      // Complete tiling, each startMs exactly once — the retry inserted no dupes.
       expect(starts).toEqual(full.map((row) => row.startMs));
     });
   });
@@ -368,26 +330,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
       );
       const ctx = { organizationId, userId: user.id, computeTargetId };
 
-      // The shape ISS-10259 is about, which no case above reaches: every one of
-      // them puts tiling rows on chunk 0, so the append lane always had a stored
-      // tiling to attest against. The desktop does the opposite when the tiling
-      // paginates — `appendRequiredStreamChunks` packs the EVENTS stream first
-      // and `createChunkBuilders.baseFor` stamps an explicit
-      // `activitySegmentRows: []` on every non-tiling chunk — so chunk 0 clears
-      // and stores NOTHING and the tiling's own rows ride chunks 1..N against an
-      // empty stored tiling. The refusal this ticket removed dropped every one
-      // of them, which is why 78 of 85 affected sessions still had zero stored
-      // segments a fortnight on.
-      //
-      // Driven through `parseDesktopAgentSessionsPayload` + `upsertSessions` to
-      // real Postgres, so the ingress contract, the sequence gate and the append
-      // lane all have to agree for this to pass (review, davetho P2). The
-      // PRODUCER half — that the chunker really emits the explicit `[]` rather
-      // than omitting the key — is pinned on the desktop side, in
-      // `apps/desktop/test/agent-session-sync-activity-segment-chunking.test.ts`;
-      // `apps/api` does not depend on `apps/desktop`, so the wire shape written
-      // out here is the seam between the two halves.
-      // Two tiling slices, one per chunk behind the events chunk.
       const full = tiling(2);
       const reason0 = await ingestOnePayload(
         ctx,
@@ -398,7 +340,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
         })
       );
       expect(reason0).toBeNull();
-      // Chunk 0 stored nothing — the state the append lane used to refuse.
       expect((await readBackTiling(ctx)).starts).toEqual([]);
 
       for (const [offset, slice] of full.entries()) {
@@ -429,11 +370,6 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
       );
       const ctx = { organizationId, userId: user.id, computeTargetId };
 
-      // Admitting the EMPTY stored tiling must not admit a MIXED-version one.
-      // Chunk 1 establishes the sequence's classifier version against nothing
-      // stored; chunk 2 arrives from a re-tile at another version and is dropped,
-      // so the stored tiling holds chunk 1's span alone rather than interleaving
-      // two derivations (review, davetho P2).
       const reason0 = await ingestOnePayload(
         ctx,
         sessionPayload({
@@ -476,15 +412,9 @@ describeIfDb("ISS-4578: chunked activity-segment sync DB round-trip", () => {
       );
       const ctx = { organizationId, userId: user.id, computeTargetId };
 
-      // A version-skewed FEA-3779..ISS-4578 desktop flagging its tiling partial.
-      // Nothing persists or forwards that wire key, so the like-named read-shape
-      // field is not that value relayed: it is derived per read from
-      // MAX_STORED_ACTIVITY_SEGMENTS, and a well-under-ceiling tiling reads back
-      // whole and unflagged no matter what the producer claimed. Both docstrings
-      // now say so; this is what stops the next reader wiring one to the other.
-      // (The schema's round-trip of the key itself is
-      // `desktop-agent-sessions-handler.test.ts`; the ingress is non-strict, so
-      // `reason === null` here only proves the payload was not rejected.)
+      // field is not that value relayed: the tiling reads back whole and
+      // unflagged no matter what the producer claimed. Both docstrings now say
+      // so; this is what stops the next reader wiring one to the other.
       const full = tiling(4);
       const reason = await ingestOnePayload(
         ctx,

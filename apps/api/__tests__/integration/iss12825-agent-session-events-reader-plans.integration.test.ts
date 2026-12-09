@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   decodeSessionEventCursor,
   type SessionEventCursor,
@@ -23,30 +24,19 @@ import {
   createTestOrganization,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
-import { withFixtureRawClient } from "@/__tests__/utils/fixture-db";
+import {
+  type FixtureRawClient,
+  withFixtureRawClient,
+} from "@/__tests__/utils/fixture-db";
 import { persistSessionChildren } from "@/app/agent-sessions/service/persist-session-children";
 import { findAgentSessionDetail } from "@/app/agent-sessions/service/session-detail-read";
 import { readAgentSessionEventsPage } from "@/app/agent-sessions/service/session-events-page-read";
 import {
-  countEvents,
   fetchEventTypeBuckets,
   fetchEventVolume,
   fetchToolUsageBuckets,
 } from "@/app/insights/service/event-queries";
 import type { InsightsScopeContext } from "@/app/insights/service/scope";
-
-/**
- * ISS-12825 — with the `(agent_session_id, event_created_at)` index dropped,
- * every reader that filters `agent_session_events` on `agent_session_id` still
- * seeks on the session, at the largest organization's production volume.
- *
- * The statements are captured from the real reads with their bound values and
- * re-planned with `EXPLAIN (ANALYZE, BUFFERS)`. The covering-index readers fail
- * on a sequential scan or any other index. The session detail read loads every
- * column and sorts, so it plans a bitmap scan on the
- * `(agent_session_id, external_event_id)` unique key, with or without the
- * dropped index; it fails on any access path that does not seek on the session.
- */
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -60,9 +50,6 @@ const EVENTS_TABLE_PATTERN = /agent_session_events/;
 const READ_STATEMENT_PATTERN = /^\s*(SELECT|WITH)\b/i;
 const FIXTURE_CLERK_PREFIX = "org_iss12825_plan_";
 
-// The largest organization's 90-day volume in production, read 2026-10-23
-// 02:30Z through the read-only proof role: 20,348 sessions active in the
-// window holding 3,664,779 events, the busiest session 59,141 of them.
 const SESSIONS = 20_348;
 const EVENTS = 3_664_779;
 const LARGEST_SESSION_EVENTS = 59_141;
@@ -71,16 +58,6 @@ const WINDOW_START = new Date("2026-04-01T00:00:00.000Z");
 const WINDOW_END = new Date("2026-06-30T00:00:00.000Z");
 const WINDOW_SECONDS = (WINDOW_END.getTime() - WINDOW_START.getTime()) / 1000;
 
-// The tier bounds every hook at 30 s and allows no longer one
-// (`integration-suite-timeout-budget.test.ts`), so the 3.66M-row event insert
-// runs in chunks. One append-ordered insert of all of them took 33.4 s locally
-// (Apple M1 Max, load average 29). Datadog CI suite durations for four
-// seeding suites ran up to 1.62x this machine (document-list-deep-offset:
-// 3.70 s CI max over 14 days, 2.28 s here). With the measured-lane rule's 0.6
-// headroom (`MIN_LANE_TIMEOUT_MINUTES`,
-// scripts/deploy/script-lane-wedge-legibility.test.ts), a chunk may take
-// 30 s x 0.6 / 1.62 = 11.1 s here, so 33.4 s needs four. Three runs of the
-// four chunks measured 7.0-7.8 s each.
 const EVENT_SEED_CHUNKS = 4;
 
 type Fixture = {
@@ -104,17 +81,8 @@ describeIfDb("agent_session_events reader plans (ISS-12825)", () => {
     beforeAll(() => seedEventChunk(fixture, chunk));
   }
 
-  // VACUUM sets the visibility map, as autovacuum has in production, so
-  // index-only scans are costed as such. PARALLEL 0: a parallel index vacuum at
-  // this size needs more dynamic shared memory than a default Docker Postgres
-  // has. Three local runs took 0.51-0.74 s (Postgres statement log, same
-  // machine, load average 16-25), under the 11.1 s cap above (1.20 s at 1.62x).
   beforeAll(() =>
-    withFixtureRawClient("the ISS-12825 fixture VACUUM", (client) =>
-      client.$executeRawUnsafe(
-        `VACUUM (ANALYZE, PARALLEL 0) ${EVENTS_TABLE}, session_detail, artifacts`
-      )
-    )
+    withFixtureRawClient("the ISS-12825 fixture VACUUM", vacuumUntilAllVisible)
   );
 
   beforeAll(async () => {
@@ -128,9 +96,9 @@ describeIfDb("agent_session_events reader plans (ISS-12825)", () => {
     }
   });
 
-  // The purge's DELETEs and its VACUUM FULL took 6.6-7.7 s in the same three
-  // runs, the 3.66M-row event DELETE 2.7-3.5 s of it, under the 11.1 s cap
-  // above (12.5 s at 1.62x).
+  // The purge's DELETEs and VACUUMs took 8.0-8.2 s in three runs (ISS-15064,
+  // one worker), the 3.66M-row event DELETE 2.0 s and its plain VACUUM
+  // 2.5-2.6 s of it, under the 11.1 s cap above (13.3 s at 1.62x).
   afterAll(async () => {
     await purge();
   });
@@ -180,7 +148,6 @@ describeIfDb("agent_session_events reader plans (ISS-12825)", () => {
 });
 
 const COVERING_INDEX_READERS = [
-  "countEvents",
   "fetchEventVolume",
   "fetchEventTypeBuckets",
   "fetchToolUsageBuckets",
@@ -194,7 +161,6 @@ type Reader =
   | (typeof COVERING_INDEX_READERS)[number]
   | typeof SESSION_DETAIL_READER;
 
-/** Rolls back the persist transaction once its reads have been captured. */
 class CapturedPersistRollback extends Error {}
 
 function readers(
@@ -204,7 +170,6 @@ function readers(
 ): [Reader, () => Promise<unknown>][] {
   const { ctx, largestSessionId } = fixture;
   return [
-    ["countEvents", () => countEvents(ctx, WINDOW_START, WINDOW_END)],
     [
       "fetchEventVolume",
       () => fetchEventVolume(ctx, WINDOW_START, WINDOW_END, "UTC"),
@@ -259,7 +224,6 @@ function readers(
   ];
 }
 
-/** The read statements a reader issued against the events table. */
 async function captureReads(
   read: () => Promise<unknown>
 ): Promise<ObservedStatement[]> {
@@ -294,8 +258,7 @@ async function seedSessions(): Promise<Fixture> {
       select: { id: true },
     })
   );
-  // Ids are a run tag plus the session and event ordinals, and event times
-  // rise with them, so every index on the table is filled in key order.
+
   const runTag = randomUUID().replaceAll("-", "").slice(0, 12);
 
   await withFixtureRawClient("the ISS-12825 session seed", async (client) => {
@@ -331,13 +294,6 @@ async function seedSessions(): Promise<Fixture> {
   };
 }
 
-/**
- * The events of every session whose first event falls in this chunk's share of
- * the population. Session 1 carries the largest session's events; the rest are
- * spread evenly over the other sessions, the first `remainder` taking one extra.
- * `before` is the count of events in the sessions ahead of `s`, so event times
- * spread over the window in insertion order.
- */
 function seedEventChunk(fixture: Fixture, chunk: number): Promise<number> {
   const perSession = Math.floor(
     (EVENTS - LARGEST_SESSION_EVENTS) / (SESSIONS - 1)
@@ -400,7 +356,6 @@ function purge(): Promise<void> {
   );
 }
 
-/** 32 hex digits in the hyphenated form Prisma's uuid parameters accept. */
 function asUuid(hex: string): string {
   return [
     hex.slice(0, 8),
@@ -409,4 +364,35 @@ function asUuid(hex: string): string {
     hex.slice(16, 20),
     hex.slice(20),
   ].join("-");
+}
+
+const VACUUM_ATTEMPTS = 5;
+const VACUUM_RETRY_MS = 1000;
+
+async function vacuumUntilAllVisible(client: FixtureRawClient): Promise<void> {
+  for (let attempt = 1; attempt <= VACUUM_ATTEMPTS; attempt += 1) {
+    await client.$executeRawUnsafe(
+      `VACUUM (ANALYZE, PARALLEL 0, INDEX_CLEANUP ON) ${EVENTS_TABLE}, session_detail, artifacts`
+    );
+    const [visibility] = await client.$queryRawUnsafe<
+      { relpages: number; relallvisible: number }[]
+    >(
+      "SELECT relpages, relallvisible FROM pg_class WHERE oid = $1::regclass",
+      EVENTS_TABLE
+    );
+    if (visibility && visibility.relallvisible >= visibility.relpages) {
+      return;
+    }
+    if (attempt < VACUUM_ATTEMPTS) {
+      await delay(VACUUM_RETRY_MS);
+    }
+  }
+  const holders = await client.$queryRawUnsafe<unknown[]>(
+    `SELECT pid, state, (now() - xact_start)::text AS age, left(query, 200) AS query
+       FROM pg_stat_activity
+      WHERE backend_xmin IS NOT NULL AND pid <> pg_backend_pid()`
+  );
+  throw new Error(
+    `${EVENTS_TABLE} is not all-visible after ${VACUUM_ATTEMPTS} VACUUMs, so its index-only scans are not costed as production's. Snapshots holding the horizon back: ${JSON.stringify(holders)}`
+  );
 }

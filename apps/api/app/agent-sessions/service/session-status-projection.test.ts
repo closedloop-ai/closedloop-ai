@@ -32,9 +32,6 @@ describe("projectDisplayedSessionStatus (FEA-4301)", () => {
   });
 
   it("does NOT project Waiting once the session has ended (mirrors the facet sessionEndedAt guard)", () => {
-    // ISS-4559's fall-through: a row that cannot project Waiting falls through
-    // to the raw `active` status, same as any other non-Waiting row. ISS-12430
-    // retired the reconciliation that used to answer this one differently.
     expect(
       projectDisplayedSessionStatus({
         status: SESSION_STATUS.ACTIVE,
@@ -59,7 +56,6 @@ describe("projectDisplayedSessionStatus (FEA-4301)", () => {
 
 describe("projectDisplayedSessionStatus staleness + unknown folds (ISS-5366)", () => {
   const NOW = new Date("2026-05-20T17:00:00.000Z");
-  /** Comfortably past STALE_SESSION_DISPLAY_THRESHOLD_HOURS (24). */
   const LONG_AGO = new Date("2026-05-15T17:00:00.000Z");
   const RECENT = new Date("2026-05-20T16:00:00.000Z");
 
@@ -109,7 +105,6 @@ describe("projectDisplayedSessionStatus staleness + unknown folds (ISS-5366)", (
   });
 
   it("does NOT fold to Stale when no timestamp is available at all", () => {
-    // Absence of evidence is not evidence of staleness.
     expect(
       projectDisplayedSessionStatus(
         {
@@ -172,8 +167,6 @@ describe("projectDisplayedSessionStatus staleness + unknown folds (ISS-5366)", (
   });
 
   it("is unchanged for callers that pass no staleness anchor (back-compat)", () => {
-    // The FEA-4301 call shape keeps working: without timestamps only the
-    // unrecognized-status fold applies.
     expect(
       projectDisplayedSessionStatus({
         status: SESSION_STATUS.ACTIVE,
@@ -184,30 +177,10 @@ describe("projectDisplayedSessionStatus staleness + unknown folds (ISS-5366)", (
   });
 });
 
-/**
- * ISS-7019: ported from `projections.session-state.test.ts`, which covered the
- * same contract against the deleted `toAgentSessionState`. The subject moved —
- * the detail Status row now derives from this projection — so the coverage
- * follows it rather than being dropped with the function.
- */
 describe("projectDisplayedSessionStatus — exhaustive lifecycle mapping", () => {
-  // ISS-8485: a pinned instant, not `new Date()`. The projection folds a
-  // long-silent row to Stale, so a fixture whose anchor is "now" was asserting
-  // against a clock the assertion could not name — and the freshness rule in the
-  // root AGENTS.md requires the cutoff be pinned.
   const NOW = new Date("2026-05-20T17:00:00.000Z");
 
   it("maps EVERY lifecycle status to the exact status it displays", () => {
-    // ISS-8485: this asserted `toBeDefined()` and `not.toBe("")` — which every
-    // legal value satisfies, and so does every ILLEGAL one that is a non-empty
-    // string. Measured: stubbing `projectDisplayedSessionStatus` to return
-    // `unknown` for every input left this case green, so the whole mapping it
-    // claims to cover was unpinned.
-    //
-    // A total `Record<SessionStatus, …>` rather than a loop over the const: it
-    // keeps the "a member added to SESSION_STATUS is covered the moment it
-    // exists" property (a widened union fails `tsc` here), and unlike the loop
-    // it also has to say what each member MEANS.
     const expected: Record<SessionStatus, DisplayedSessionStatus> = {
       [SESSION_STATUS.ACTIVE]: DISPLAYED_SESSION_STATUS.ACTIVE,
       [SESSION_STATUS.INACTIVE]: DISPLAYED_SESSION_STATUS.INACTIVE,
@@ -233,9 +206,6 @@ describe("projectDisplayedSessionStatus — exhaustive lifecycle mapping", () =>
   });
 
   it("lands every lifecycle status on a value the displayed vocabulary declares", () => {
-    // The weaker claim the deleted assertions were reaching for, stated so it
-    // can actually fail: a projection that invented a spelling no badge, facet,
-    // or rank models would pass `toBeDefined()` and reds here.
     const displayedVocabulary = new Set<string>(
       Object.values(DISPLAYED_SESSION_STATUS)
     );

@@ -7,8 +7,7 @@ import type {
  * The filters of Desktop's combined Sessions list-and-usage read.
  *
  * `search` is the desktop-local hint the cloud routes never receive; the cloud
- * list route narrows by `listSearch` alone, which the view sets only under
- * `gridview-adoption` (ISS-13035).
+ * list route narrows by `listSearch` alone (ISS-13035).
  */
 export function buildSessionsPageDataFilters<
   TFacets extends object,
@@ -18,8 +17,6 @@ export function buildSessionsPageDataFilters<
   endDate,
   facetQuery,
   listSearch,
-  maxOffset,
-  page,
   pageSize,
   search,
   sortDir,
@@ -30,20 +27,16 @@ export function buildSessionsPageDataFilters<
   endDate: string | undefined;
   facetQuery: TFacets;
   listSearch: string | undefined;
-  maxOffset: number | undefined;
-  page: number;
   pageSize: number;
   search: string | undefined;
   sortDir: SessionSortDir;
   sortKey: SessionSortKey | null;
   startDate: string | undefined;
 }) {
-  const offset = page * pageSize;
   return {
     ...facetQuery,
     endDate,
     limit: pageSize,
-    offset: maxOffset === undefined ? offset : Math.min(offset, maxOffset),
     search,
     listSearch,
     startDate,

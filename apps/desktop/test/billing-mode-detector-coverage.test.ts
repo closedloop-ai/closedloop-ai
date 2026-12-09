@@ -1,26 +1,3 @@
-/**
- * @file billing-mode-detector-coverage.test.ts
- * @description ISS-8730 coverage pass for `src/main/cost/billing-mode-detector.ts`
- * — the desktop-main WIRING around the pure engine in `src/shared/billing-mode.ts`
- * (which `test/billing-mode.test.ts` already pins directly). This file exercises
- * only the two exports here, `detectBillingMode` and `resolveBillingMode`,
- * including the real `existsSync`/`homedir()`-backed file-existence wiring.
- *
- * Determinism note: `detectBillingMode("claude", …)` and `("codex", …)` walk the
- * REAL filesystem via `existsSync`/`homedir()`. To keep this hermetic regardless
- * of what credential files happen to exist on the machine running the suite, every
- * case routes through the documented `CLAUDE_CONFIG_DIR` / `CODEX_HOME` overrides,
- * pointed at a throwaway temp directory this file owns — never the real home dir.
- * The macOS Keychain signal (`hasKeychainCredential`) contributes nothing to any
- * case here on EITHER platform, but for two different reasons — the node suite
- * also runs on macOS in the nightly and release lanes, so the off-darwin
- * short-circuit is not the whole story. Off darwin, `probeKeychainCredential`
- * returns false before any lookup (`deps.platform !== "darwin"`). ON darwin, the
- * throwaway `CLAUDE_CONFIG_DIR` above is hashed into the Keychain service name
- * by `anthropicKeychainService`, so the probe asks for an item that exists on no
- * machine. That signal's own branches are covered directly against the pure
- * engine in `test/billing-mode.test.ts` and `test/anthropic-keychain.test.ts`.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +8,6 @@ import {
   resolveBillingMode,
 } from "../src/main/cost/billing-mode-detector.js";
 
-/** Every env var either the engine or its wiring reads for the harnesses tested here. */
 const MANAGED_ENV_KEYS = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -74,7 +50,6 @@ afterEach(() => {
   }
 });
 
-/** Real, published-pricing model ids already relied on elsewhere in this suite. */
 const PRICED_MODEL = "claude-opus-4-1";
 const UNPRICEABLE_MODEL = "claude-sonnet-4-99-not-in-the-table";
 
@@ -117,8 +92,6 @@ describe("detectBillingMode — env-only harnesses (no filesystem coupling)", ()
 describe("detectBillingMode — claude harness (real existsSync/homedir wiring via CLAUDE_CONFIG_DIR)", () => {
   test("ANTHROPIC_API_KEY set -> api (metered), no filesystem check needed", () => {
     process.env.ANTHROPIC_API_KEY = "sk-ant-secret";
-    // Point at an empty temp dir so a real credentials file could not
-    // accidentally satisfy this even if the API-key branch were skipped.
     process.env.CLAUDE_CONFIG_DIR = tempRoot;
     assert.equal(detectBillingMode("claude"), "api");
   });
@@ -169,9 +142,6 @@ describe("detectBillingMode — codex harness (real existsSync/homedir wiring vi
 
 describe("resolveBillingMode", () => {
   test("a stored, definite mode wins outright and skips detection entirely", () => {
-    // If detection ran here it would return "api" (opencode + a priced model),
-    // not "pro" — a different, detectable result. Getting "pro" back proves the
-    // stored value short-circuited before `detectBillingMode` was ever called.
     const mode = resolveBillingMode({
       billingMode: "pro",
       harness: "opencode",

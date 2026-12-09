@@ -2,10 +2,6 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { type UploadQueueCounts, UploadQueueView } from "../upload-queue-view";
 
-/**
- * ISS-12529. Every string here is a test fixture, not product copy: the
- * component takes all its text from its host.
- */
 const COPY = {
   heading: "fixture-heading",
   queuedLabel: "fixture-queued",

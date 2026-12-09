@@ -25,7 +25,6 @@ import {
   vibeProfilePath,
 } from "./profile-layout";
 import { readDesktopRowCounts } from "./row-counts";
-import { seedGatewayActivity } from "./seed-gateway-activity";
 import { seedLocalActivity } from "./seed-local-activity";
 import { seedPacks } from "./seed-packs";
 import { seedPlans } from "./seed-plans";
@@ -40,7 +39,6 @@ export type PreparedProfile = {
   readonly ok: true;
   readonly profileDir: string;
   readonly storePath: string;
-  /** The whole team's store, for the web seed. */
   readonly corpusStorePath: string;
   readonly authMaterialPath: string;
   readonly newestCorpusInstant: string;
@@ -48,13 +46,6 @@ export type PreparedProfile = {
   readonly rowCounts: Record<string, number>;
 };
 
-/**
- * Builds a throwaway Desktop profile: the shifted golden-corpus store, every
- * model the corpus leaves empty that a screen reads, and fresh auth material
- * for the web seed's `desktop-auth` stage. The collector homes are pinned
- * inside the profile for the whole run, so nothing here reads the operator's
- * real agent history.
- */
 export async function prepareVibeProfile(
   outDir: string,
   nowIso: string,
@@ -74,10 +65,6 @@ export async function prepareVibeProfile(
     nowIso,
     log
   );
-  // ISS-12135: the web seed replays the whole team's corpus from a copy; this
-  // Desktop keeps only the signed-in person's sessions, so its local store
-  // matches what the seed attributes to them (it does not sync: a vibe Desktop
-  // starts at data sync level Off).
   const corpusStorePath = vibeProfilePath(
     profileDir,
     VIBE_PROFILE_FILE.CorpusStore
@@ -93,11 +80,6 @@ export async function prepareVibeProfile(
   log(
     `session transcripts: ${JSON.stringify(await writeSeededTranscripts(storePath, VIBE_GOLDEN_CORPUS_DIR, log))}`
   );
-  const now = new Date(nowIso);
-  log(
-    `gateway activity: ${JSON.stringify(seedGatewayActivity(profileDir, now))}`
-  );
-
   const { materialPath } = writeVibeAuthMaterial(
     profileDir,
     generateVibeAuthMaterial()
@@ -134,12 +116,6 @@ export type BuiltCorpusStore = {
   readonly sessionCount: number;
 };
 
-/**
- * ISS-12135: the vibe corpus store alone, for the web seed when no Desktop
- * profile hands it one (a branch preview's seed). It is the store `prepare`
- * builds, so the web seed and a Desktop that syncs a prepared store write the
- * same rows.
- */
 export async function buildVibeCorpusStore(
   outDir: string,
   nowIso: string,
@@ -151,11 +127,6 @@ export async function buildVibeCorpusStore(
   return { ok: true, storePath, ...build };
 }
 
-/**
- * The shifted, rewritten golden store plus every model the corpus leaves empty
- * that a screen reads, with the collector homes pinned under `homesDir` so
- * nothing reads the operator's real agent history.
- */
 async function buildSeededCorpusStore(
   storePath: string,
   homesDir: string,
@@ -185,7 +156,7 @@ async function buildSeededCorpusStore(
       codexHome: homes.CODEX_HOME,
     };
     log(`telemetry: ${JSON.stringify(await seedClaudeTelemetry(db))}`);
-    log(`packs: ${JSON.stringify(await seedPacks(db, harnessHomes, now))}`);
+    log(`packs: ${JSON.stringify(await seedPacks(db, harnessHomes))}`);
     log(`plans: ${JSON.stringify(await seedPlans(db, homes.CLAUDE_HOME))}`);
     log(
       `activity: ${JSON.stringify(await seedLocalActivity(db, harnessHomes, now))}`
@@ -196,7 +167,6 @@ async function buildSeededCorpusStore(
   return build;
 }
 
-/** A closed SQLite store and any write-ahead log beside it. */
 function copyStoreFiles(from: string, to: string): void {
   for (const suffix of ["", "-wal", "-shm"]) {
     if (existsSync(`${from}${suffix}`)) {

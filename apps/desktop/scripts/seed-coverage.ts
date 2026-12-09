@@ -6,7 +6,6 @@ import {
   type SeedCoverage,
 } from "@repo/api/src/seed-coverage";
 
-/** Repo-relative, for failure messages an engineer can act on. */
 export const DESKTOP_SEED_COVERAGE_DIR_LABEL =
   "apps/desktop/prisma/seed-coverage";
 
@@ -14,7 +13,6 @@ export const DESKTOP_SEED_COVERAGE_DIR = fileURLToPath(
   new URL("../prisma/seed-coverage/", import.meta.url)
 );
 
-/** Reads and validates every Desktop seed coverage file (ISS-12017). */
 export function loadDesktopSeedCoverage(
   coverageDir: string = DESKTOP_SEED_COVERAGE_DIR
 ): SeedCoverage {

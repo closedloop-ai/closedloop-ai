@@ -1,6 +1,3 @@
-// Stub for @mdxeditor/editor - prevents bundler from resolving the real module
-// (which pulls in sandpack/stitches, crashing in jsdom).
-// Test files provide per-test behavior via vi.mock().
 import { createElement, type ReactNode } from "react";
 
 export const IS_BOLD = 1;

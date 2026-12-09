@@ -11,9 +11,15 @@ const NO_LINEAGE =
 const NO_EXTRA_ROWS =
   "The detail table has no per-row expansion panel, after-band content or body footer.";
 
-/** Production detail mount: static table roles, compact SessionCard, and native links. */
+const NO_ROW_PRESS_REPORT =
+  "No row placement port listens for a row press on this table; the artifact list shell is the only host that hands one in (ISS-13479).";
+
 export const SESSION_DETAIL_GRID_LEDGER = {
   capabilities: {
+    collapsePinnedLead: {
+      notSupported:
+        "This host keeps its existing lead layout during horizontal scroll.",
+    },
     alignValuesToColumn: {
       notSupported:
         "Detail values use existing cell renderers and fixed tracks, not a per-column value-alignment model.",
@@ -31,7 +37,9 @@ export const SESSION_DETAIL_GRID_LEDGER = {
       notSupported:
         "The detail table has no native row drag of any kind, so there is no drag for a grip-and-title preview to follow.",
     },
+    rowDragPreviewCount: { inertWithout: "rowDragPreviewLabel" },
     collapseRowLabel: { inertWithout: "getChildren" },
+    compactTreeLead: { inertWithout: "getChildren" },
     columnOrder: SUPPLIED,
     columnWidths: {
       notSupported:
@@ -110,6 +118,7 @@ export const SESSION_DETAIL_GRID_LEDGER = {
       notSupported:
         "Static table roles keep native link navigation instead of a row-level keyboard route.",
     },
+    onRowPointerDown: { notSupported: NO_ROW_PRESS_REPORT },
     onRowRangeDrag: { notSupported: NO_SELECTION },
     onRowSelectionToggle: { notSupported: NO_SELECTION },
     onSelectAll: { inertWithout: "showSelectAll" },
@@ -123,11 +132,16 @@ export const SESSION_DETAIL_GRID_LEDGER = {
       notSupported:
         "Static table roles do not use the grid's resumed active-cell key.",
     },
+    primaryRowGesture: {
+      notSupported:
+        "The detail table offers neither row-range selection nor row placement, so it has no primary row gesture to choose.",
+    },
     preserveMeasuredContainer: {
       notSupported:
         "The detail table's always-active card compatibility already keeps its measured container mounted across modes.",
     },
     renderAfterGroup: { notSupported: NO_EXTRA_ROWS },
+    renderAfterSubgroup: { notSupported: NO_EXTRA_ROWS },
     renderAfterItem: { notSupported: NO_EXTRA_ROWS },
     renderAfterRows: { notSupported: NO_EXTRA_ROWS },
     renderLeadingUtility: {
@@ -135,9 +149,8 @@ export const SESSION_DETAIL_GRID_LEDGER = {
         "No favorite or other utility control precedes a detail Session name.",
     },
     renderLeadingUtilityInWide: { inertWithout: "renderLeadingUtility" },
-    renderNarrowTrailingAction: {
-      notSupported:
-        "Detail rows have no narrow-only trailing action; navigation remains in the name link.",
+    renderRowContextMenu: {
+      notSupported: "The row link owns navigation on this detail table.",
     },
     resizableColumnIds: { inertWithout: "onColumnWidthChange" },
     rowDragHandleOnly: {
@@ -156,6 +169,7 @@ export const SESSION_DETAIL_GRID_LEDGER = {
       notSupported:
         "Static table roles retain native tab stops for detail-cell links.",
     },
+    trailingContent: { notSupported: NO_EXTRA_ROWS },
     trailingHeader: {
       notSupported:
         "The detail table has no Add field or other trailing header control.",

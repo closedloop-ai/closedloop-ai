@@ -21,10 +21,9 @@ import type { CustomFieldTableValue } from "./custom-field-table-cell";
  * grid cells, rendered by the scalar champion instead of this package's own
  * hand-rolled input.
  *
- * Reached only through `CustomFieldTableCell`'s `gridview-adoption` gate, the
- * same one the CHOICE branch (`shared-enum-custom-field-cell.tsx`) sits
- * behind, which picks between this module and the legacy editor as two whole
- * shapes.
+ * Reached through `CustomFieldTableCell`'s SCALAR branch, except a stored
+ * DATE the year gate rejected with no wire text, which stays on the legacy
+ * editor (`sharedScalarCellCanEdit`, ISS-8884).
  *
  * **What this adapter owes the champion.** The codec that turns the field's
  * value into text and back (ISS-8213's duration codec included, chosen by the
@@ -56,19 +55,15 @@ export function SharedScalarCustomFieldCell({
   onValueChange: (value: CustomFieldTableValue) => unknown;
   value?: CustomFieldValueDetail;
 }) {
-  // The champion names the field "{label}" and an empty cell "Set {label}", so
-  // the label carries the row too, as the CHOICE adapter's does.
   const label = `${field.name} for ${itemLabel}`;
   const draft = codec.toDraft(value);
+  const poisonDate = isPoisonDate(field, value);
   const onCommit = (next: string) => {
     const parsed = codec.parse(next);
     if (parsed.outcome === CustomFieldValueParseOutcome.Rejected) {
-      // Unreachable through the field, which refuses this draft before it is
-      // sent; a refusal here keeps an unparseable draft from ever being stored.
       return Promise.reject(new Error(parsed.reason));
     }
-    // `Promise.resolve` adopts whatever the host returns, so a rejection
-    // reaches the ledger. A clear writes `null`, never an empty string.
+
     return Promise.resolve(
       onValueChange(
         parsed.outcome === CustomFieldValueParseOutcome.Value
@@ -78,9 +73,7 @@ export function SharedScalarCustomFieldCell({
     );
   };
 
-  const resting = numberRestingValue(field, value);
-
-  if (field.fieldType === CustomFieldType.Date && !isPoisonDate(field, value)) {
+  if (field.fieldType === CustomFieldType.Date && !poisonDate) {
     return (
       <InlineScalarCell
         label={label}
@@ -91,6 +84,7 @@ export function SharedScalarCustomFieldCell({
       />
     );
   }
+  const numberResting = numberRestingValue(field, value);
   return (
     <InlineScalarCell
       alignEnd={field.fieldType === CustomFieldType.Number}
@@ -102,13 +96,15 @@ export function SharedScalarCustomFieldCell({
       }}
       label={label}
       onCommit={onCommit}
-      restingValue={resting}
+      // ISS-8884: the server's display is readable at rest; editing still
+      // starts with the original value so the user can replace or clear it.
+      restingValue={
+        poisonDate ? (value?.displayValue ?? undefined) : numberResting
+      }
       restingValueMatches={
-        resting === undefined
+        numberResting === undefined
           ? undefined
           : (next) => {
-              // "1234.50" saves 1234.5 and gets no new value back, so the
-              // match is numeric, not textual.
               const parsed = codec.parse(next);
               return (
                 parsed.outcome === CustomFieldValueParseOutcome.Value &&
@@ -121,17 +117,6 @@ export function SharedScalarCustomFieldCell({
   );
 }
 
-/**
- * Whether the champion can edit this value without hiding it.
- *
- * False for one case only: a stored DATE the year gate rejected whose wire
- * value carries no text (a revived Invalid Date, a numeric wire kind). Its
- * draft opens empty over a value that IS stored, and the champion reads an
- * empty draft as "no value": it would render the empty cell over the stored
- * one, and emptying the field could never clear it, because an empty draft
- * equals the empty value it opened on. The legacy editor keeps that row
- * readable and clearable (ISS-8884), so the dispatcher sends it there.
- */
 export function sharedScalarCellCanEdit(
   field: CustomFieldWithOptions,
   codec: CustomFieldValueCodec,
@@ -140,7 +125,6 @@ export function sharedScalarCellCanEdit(
   return !(isPoisonDate(field, value) && codec.toDraft(value) === "");
 }
 
-/** A stored DATE the year gate rejected (ISS-8884). */
 function isPoisonDate(
   field: CustomFieldWithOptions,
   value?: CustomFieldValueDetail
@@ -152,11 +136,6 @@ function isPoisonDate(
   );
 }
 
-/**
- * A number rests on the server's formatted displayValue ("$1,234.50", "12%",
- * "3.00 pts"), as the legacy editor did. Duration is excluded: its codec
- * already drafts from that text.
- */
 function numberRestingValue(
   field: CustomFieldWithOptions,
   value?: CustomFieldValueDetail

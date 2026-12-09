@@ -1,14 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/smoke-linux-package.mjs`.
- *
- * The launch and runtime-check branches need a packaged Electron binary and a
- * display, which the node lane has neither of. Each case runs the real
- * entrypoint in a child with a preload whose module hook resolves
- * `@playwright/test` to a double. The double records the launch options it
- * was handed, plays back a scripted runtime, and records `close()`. The
- * runtime callback runs in the child, so the double reports the plan's
- * platform for that call rather than the host's.
- */
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -130,7 +119,6 @@ registerHooks({
   };
 }
 
-/** `process.env` minus the keys the launch env reads with a fallback. */
 function envWithout(keys: readonly string[]): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of keys) {

@@ -1,4 +1,3 @@
-import type { CustomFieldQueryRejection } from "@repo/api/src/types/custom-field-list-query";
 import type {
   DocumentCostsRequest,
   DocumentCostsResponse,
@@ -7,35 +6,22 @@ import {
   type Result,
   Result as ResultHelpers,
 } from "@repo/api/src/types/result";
-import { Prisma, withDb } from "@repo/database";
 import {
+  type DocumentCostScopeError,
+  readScopedCostPopulation,
+  withScopedCostPredicate,
+} from "./document-cost-population";
+import {
+  aggregatesFromPredicate,
   documentCostService,
-  readDocumentCostPopulation,
 } from "./document-cost-service";
-import { buildDocumentListWhere } from "./document-list-query";
-import {
-  DOCUMENT_COST_DEFAULT_TYPES,
-  resolveDocumentMetricScope,
-} from "./document-metric-scope";
-import { DOCUMENT_SUMMARY_SNAPSHOT_TX_TIMEOUT_MS } from "./document-summary-service";
 
-/**
- * ISS-12600: `POST /documents/costs` for a caller. A scoped request resolves the
- * caller's favorites and its custom-field facets first — the same resolution
- * the summary card uses — so Est. Total and Median read the population the list
- * and the other cards describe. A facet the list read would refuse is refused.
- *
- * The facets and the population they select are read in one `RepeatableRead`
- * snapshot, as the list and summary reads do: resolved separately, a document
- * edited between two facet reads could match an intersection it never matched.
- * Costs are then read for that fixed population outside the snapshot.
- */
 export const documentCostScopeService = {
   async read(
     organizationId: string,
     userId: string,
     request: DocumentCostsRequest
-  ): Promise<Result<DocumentCostsResponse, CustomFieldQueryRejection>> {
+  ): Promise<Result<DocumentCostsResponse, DocumentCostScopeError>> {
     const { scope, ...unscoped } = request;
     if (!scope) {
       return ResultHelpers.ok(
@@ -43,27 +29,26 @@ export const documentCostScopeService = {
       );
     }
     const now = new Date();
-    const population = await withDb.tx(
-      async (): Promise<Result<string[], CustomFieldQueryRejection>> => {
-        const resolved = await resolveDocumentMetricScope(
-          {
-            ...scope,
-            types: scope.types ?? [...DOCUMENT_COST_DEFAULT_TYPES],
+    if (aggregatesFromPredicate(scope)) {
+      return await withScopedCostPredicate(
+        organizationId,
+        userId,
+        scope,
+        now,
+        (populationSql) =>
+          documentCostService.readAggregate(
             organizationId,
-          },
-          userId,
-          now
-        );
-        if (!resolved.ok) {
-          return resolved;
-        }
-        return ResultHelpers.ok(
-          await readDocumentCostPopulation(
-            buildDocumentListWhere({ ...resolved.value, organizationId }, now)
+            request,
+            populationSql,
+            now
           )
-        );
-      },
-      COST_SCOPE_SNAPSHOT_TX_OPTIONS
+      );
+    }
+    const population = await readScopedCostPopulation(
+      organizationId,
+      userId,
+      scope,
+      now
     );
     if (!population.ok) {
       return population;
@@ -77,9 +62,4 @@ export const documentCostScopeService = {
       )
     );
   },
-};
-
-const COST_SCOPE_SNAPSHOT_TX_OPTIONS = {
-  isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-  timeout: DOCUMENT_SUMMARY_SNAPSHOT_TX_TIMEOUT_MS,
 };

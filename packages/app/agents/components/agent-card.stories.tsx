@@ -68,13 +68,6 @@ const idleSubagent: SessionAgent = {
   updatedAt: "2026-05-29T12:05:00.000Z",
 };
 
-/**
- * Every combination of the left-border status treatment (`statusBorderClass`)
- * and the type icon (`Bot` for main, `GitBranch` for subagent), side by side.
- * {@link Default} and {@link Active} only ever show `working` on a `main` card;
- * this is where `waiting` (amber border) and a plain `subagent` card with
- * neither border color actually render.
- */
 function AgentCardStatusPalette() {
   return (
     <LabelledStates

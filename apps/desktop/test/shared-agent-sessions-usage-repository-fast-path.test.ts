@@ -14,35 +14,9 @@ import {
   session,
 } from "./shared-agent-sessions-test-helpers.js";
 
-/**
- * ISS-5626: the usage half of the combined Sessions page-data read used to lose
- * BOTH of its cheap paths to a Repository selection — the SQL `aggregateUsage`
- * (which genuinely cannot express the per-row repo identity) and the lightweight
- * `loadUsageSessions` load (which can, since ISS-5271 taught it the stored-first
- * `repositoryFullName`). The second exclusion was stale, and it cost a
- * repo-filtered Sessions view a FULL `loadSyncedSessions` hydrate — agents,
- * events, artifact links, PRs, LOC for up to SESSION_HYDRATION_WINDOW rows — on
- * every one of its 2-second background page-data polls, on the heap-capped
- * db-host worker.
- *
- * The invariant these tests hold: taking the lightweight load must not change
- * WHICH sessions the summary covers. So every behavioral assertion here is
- * pinned against the fully-hydrated path as the reference, and the two
- * mechanisms that decide the covered set — the pre-hydration repository scoping
- * and the FEA-4286 hydration ceiling — are asserted directly.
- */
-
 const TARGET_REPO = "closedloop-ai/target";
 const OTHER_REPO = "closedloop-ai/other";
 
-/**
- * The rows the real `loadUsageSessions` returns: session metadata +
- * `tokenUsageByModel`, agents/events stripped, and a repo-only attribution
- * carrying the stored-first `repositoryFullName` (ISS-5271) with none of the
- * live worktree/launch-metadata fields. Mirroring that shape here is what makes
- * a summary matching the full-hydrate reference evidence about the production
- * load rather than about the fixture.
- */
 function lightweightRows(
   sessions: Record<string, SyncedAgentSession>,
   ids: readonly string[]
@@ -72,12 +46,6 @@ function lightweightRows(
   });
 }
 
-/**
- * A source that supports the lightweight usage load, recording the id sets it
- * is handed. The `calls` log of the wrapped fake still records
- * `listRepositoryScopedSessionIds` / `loadSyncedSessions`, so a test can prove
- * both that the repo scoping ran and that no full hydrate did.
- */
 function createLightweightUsageSource(
   sessions: Record<string, SyncedAgentSession>,
   cursorRows?: SessionCursorRow[]
@@ -100,7 +68,6 @@ function createLightweightUsageSource(
   };
 }
 
-/** Two sessions in the selected repo, one in another, one with no repo at all. */
 function mixedRepoSessions(): Record<string, SyncedAgentSession> {
   return {
     "target-a": session({ id: "target-a", repositoryFullName: TARGET_REPO }),
@@ -138,10 +105,6 @@ describe("repository-filtered usage read", () => {
     );
     assert.ok(scoped, "the selection must be resolved pre-hydration");
     assert.deepEqual(scoped.repositories, [TARGET_REPO]);
-    // The load sees the MATCHED ids only. Resolving the corpus and letting
-    // `matchesQuery` thin it afterwards would hand all four ids here — and past
-    // the ceiling would truncate the repo's older rows away before the predicate
-    // ever ran, which is the ISS-4535 defect the fallback already avoids.
     assert.deepEqual(usageLoads[0], ["target-a", "target-c"]);
   });
 
@@ -155,8 +118,6 @@ describe("repository-filtered usage read", () => {
     ];
 
     for (const request of requests) {
-      // A source with no `loadUsageSessions` delegate takes the fully-hydrated
-      // `loadWorkingSessions` fold — the reference this fast path must reproduce.
       const reference = await getSharedAgentSessionUsage(
         createFakeSource({ sessions }),
         request
@@ -170,8 +131,6 @@ describe("repository-filtered usage read", () => {
         `usage mismatch for ${JSON.stringify(request)}`
       );
     }
-    // Guard the guard: the reference must not be the empty summary for the
-    // selecting requests, or every assertion above would hold vacuously.
     const selected = await getSharedAgentSessionUsage(
       createFakeSource({ sessions }),
       { repositories: [TARGET_REPO] }
@@ -186,11 +145,6 @@ describe("repository-filtered usage read", () => {
       { repositories: [TARGET_REPO] }
     );
     const { source, usageLoads } = createLightweightUsageSource(sessions);
-    // A fake/legacy source predating ISS-4535's pre-hydration read.
-    // `resolveRepositoryScopedSessionIds` degrades to the full cursor list for
-    // it, so the in-memory `sessionMatchesRepositoryFilter` is the only thing
-    // narrowing the rows — and it can only do that because the lightweight rows
-    // carry the stored-first repo identity.
     Reflect.deleteProperty(source, "listRepositoryScopedSessionIds");
 
     const lightweight = await getSharedAgentSessionUsage(source, {
@@ -202,10 +156,6 @@ describe("repository-filtered usage read", () => {
     assert.equal(lightweight.totalSessions, 2);
   });
 
-  // ISS-6895: the repo-filtered lightweight path keeps FEA-4286's residency
-  // ceiling per call, but no longer buys it by discarding the tail — the repo's
-  // 50 oldest sessions used to vanish from the usage cards while the list still
-  // counted them.
   test("walks an over-window repo in bounded windows without dropping its tail (ISS-6895)", async () => {
     const matchedSessions = SESSION_HYDRATION_WINDOW + 50;
     const sessions: Record<string, SyncedAgentSession> = {};
@@ -243,30 +193,8 @@ describe("repository-filtered usage read", () => {
   });
 });
 
-/**
- * ISS-6416: the Cost facet reads what the lightweight load STRIPS. Its
- * numeric-vs-Unknown boundary (`matchesLocalCostBucketFilter` →
- * `localSubstantiveCounts`) counts tool-use events, and `loadUsageSessions`
- * returns no events at all — so a session whose only evidence of work is a
- * tool-use event flips from a known `$0.00` to Unknown and is dropped, and the
- * usage cards answer with a confident, wrong ZERO.
- *
- * Neither facet alone reaches the defect the way this pair does, and neither
- * alone proves the fix: with only the repo filter every session below is
- * counted, and with only the cost bucket the OTHER_REPO row is too. So the
- * `totalSessions` guard is asserted first — if either facet stopped narrowing,
- * the parity comparison after it would hold for a reason that has nothing to do
- * with this ticket.
- */
 const UNDER_ONE_DOLLAR: SessionCostBucketId = "under_1";
 
-/**
- * A subscription session whose ONLY substantive signal is a tool-use event — no
- * turns, no tokens, no priced cost. The canned fixture events already carry one
- * `toolName`, and emptying `tokenUsageByModel` is what leaves the event as the
- * sole evidence, so `sessionCostIsNumeric` reads it as a known `$0.00` while the
- * events are visible and as Unknown once they are stripped.
- */
 function toolOnlySubscriptionSession(
   id: string,
   repositoryFullName: string
@@ -277,7 +205,6 @@ function toolOnlySubscriptionSession(
   };
 }
 
-/** A priced session well outside the "≤ $1" bucket. */
 function pricedSession(
   id: string,
   repositoryFullName: string,
@@ -325,10 +252,6 @@ describe("repository + cost-bucket usage read", () => {
       1,
       "both facets must narrow, or the parity assertion below is vacuous"
     );
-    // …and the survivor must be the TOOL-ONLY row, not the priced one. A count
-    // of 1 alone is also what an inverted cost predicate produces, and the
-    // priced row is excluded from "≤ $1" on both paths — so the two paths would
-    // still agree and this test would pass on a fold it says nothing about.
     assert.equal(reference.totalInputTokens, 0, "the priced row must be out");
     assert.equal(reference.totalEstimatedCost, 0);
 
@@ -340,10 +263,6 @@ describe("repository + cost-bucket usage read", () => {
   });
 
   test("refuses the lightweight load for a cost bucket with no repo selected (ISS-6416)", async () => {
-    // The exclusion is unconditional, and scoping it to a repo-filtered read is
-    // the mutation the case above cannot see. This shape reaches the same branch
-    // in production: `canUseAggregateSessionFilters` refuses any non-exhaustive
-    // cost selection, so a bare Cost selection skips the SQL aggregate too.
     const sessions: Record<string, SyncedAgentSession> = {
       "target-tool-only": toolOnlySubscriptionSession(
         "target-tool-only",
@@ -361,7 +280,6 @@ describe("repository + cost-bucket usage read", () => {
       createFakeSource({ sessions }),
       request
     );
-    // Both tool-only rows, from either repo; the priced row is out.
     assert.equal(reference.totalSessions, 2);
     assert.equal(reference.totalInputTokens, 0);
 
@@ -373,11 +291,6 @@ describe("repository + cost-bucket usage read", () => {
   });
 
   test("keeps the lightweight load for an EXHAUSTIVE cost selection (ISS-4481)", async () => {
-    // An exhaustive selection excludes no row and `matchesLocalFacetFilters`
-    // skips the matcher for it, so the carve-out must survive the ISS-6416
-    // exclusion — without it every "all cost states" read pays the hydrate the
-    // exclusion exists to buy correctness with, for a filter that filters
-    // nothing.
     const sessions = mixedRepoSessions();
     const request = {
       costBuckets: SESSION_COST_FILTER_OPTIONS.map((option) => option.id),

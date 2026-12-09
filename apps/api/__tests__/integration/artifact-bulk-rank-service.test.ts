@@ -1,29 +1,3 @@
-/**
- * Integration tests for `artifactBulkRankService` (ISS-8999).
- *
- * Runs against a real Postgres because the properties under test are
- * properties of the database, not of the service's control flow: that a
- * mid-operation failure rolls the claim row back together with the rank
- * rewrite, that the `(organization, project, idempotency key)` unique index
- * decides a single winner between concurrent claimants, that the project rank
- * lock stops two DIFFERENT idempotency keys from overwriting one another, and
- * that the rank rewrite reaches only DOCUMENT roots of the caller's own
- * organization.
- *
- * NOT `autoRollbackTransaction`. That helper wraps a case in an ambient
- * transaction, and `withDb.tx` JOINS an ambient transaction instead of opening
- * a savepoint — so the service's own transaction boundary disappears and the
- * rollback, the isolation level, and the advisory lock this suite exists to
- * prove all become properties of the harness rather than of the service. The
- * partial-failure case measured that directly: it asserted zero surviving claim
- * rows and got one. Each case commits and is cleaned up by
- * `createCommittedTestOrganizationTracker`, which is the shape the repo already
- * uses when the production entry point must own its transaction boundary.
- *
- * The control-flow half — conflict classification, replay routing — is covered
- * without a database in `app/documents/__tests__/artifact-bulk-rank-service.test.ts`.
- */
-
 import { LinkType } from "@repo/api/src/types/artifact";
 import { DocumentStatus } from "@repo/api/src/types/document";
 import {
@@ -170,9 +144,6 @@ describe.skipIf(!hasDatabase)("artifactBulkRankService (Postgres)", () => {
       tenant.organizationId
     );
     const before = await readSortOrders(tenant.rootIds);
-    // Fail AFTER the claim row has been inserted, so the assertions below are
-    // about Postgres rolling that insert back — not about the service having
-    // skipped it.
     vi.spyOn(documentService, "reorder").mockRejectedValueOnce(
       new Error("simulated mid-operation failure")
     );
@@ -210,7 +181,6 @@ describe.skipIf(!hasDatabase)("artifactBulkRankService (Postgres)", () => {
     expect(second.value.orderedArtifactIds).toEqual(
       first.value.orderedArtifactIds
     );
-    // The unique index admitted one operation, so the ranks were written once.
     expect(await countRankEvents(tenant.projectId)).toBe(1);
     expect([first.value.replayed, second.value.replayed].sort()).toEqual([
       false,
@@ -219,12 +189,6 @@ describe.skipIf(!hasDatabase)("artifactBulkRankService (Postgres)", () => {
   });
 
   it("refuses the loser of a race between two DIFFERENT idempotency keys", async () => {
-    // The unique index only serializes callers that share a key. Two keys are
-    // two different claims, so before the project rank lock both requests read
-    // the same epoch, both validated, both rewrote every root, and BOTH were
-    // answered 200 — with the second silently discarding the first. Distinct
-    // ORDERS here so a lost update is visible in `sort_order` and not only in
-    // the response.
     const tenant = await seedTenant(3);
     const { rankEpoch } = await artifactBulkRankService.getRankState(
       tenant.projectId,
@@ -256,8 +220,6 @@ describe.skipIf(!hasDatabase)("artifactBulkRankService (Postgres)", () => {
       BulkRankConflictReason.StaleEpoch
     );
 
-    // Only the winner's claim row exists, and the committed order is the
-    // winner's — not a blend of the two and not the loser's.
     expect(await countRankEvents(tenant.projectId)).toBe(1);
     const winner = winners[0];
     if (!winner?.ok) {
@@ -388,8 +350,6 @@ describe.skipIf(!hasDatabase)("artifactBulkRankService (Postgres)", () => {
   });
 
   it("cannot rank another organization's roots", async () => {
-    // BOTH tenants are seeded: an empty answer for tenant B would otherwise
-    // be indistinguishable from an empty fixture.
     const tenantA = await seedTenant(3);
     const tenantB = await seedTenant(3);
     const beforeB = await readSortOrders(tenantB.rootIds);
@@ -399,7 +359,6 @@ describe.skipIf(!hasDatabase)("artifactBulkRankService (Postgres)", () => {
     );
     expect(stateB.orderedRootIds).toEqual(tenantB.rootIds);
 
-    // Tenant A's organization, tenant B's project and ids.
     const result = await artifactBulkRankService.bulkRankArtifacts(
       tenantB.projectId,
       tenantA.organizationId,

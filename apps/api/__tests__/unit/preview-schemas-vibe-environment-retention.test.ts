@@ -1,15 +1,3 @@
-/**
- * ISS-12135 (vibe meeting requirement A5, Daveth Oakhurst): the daily sweep never
- * drops a `vibe/` schema, neither for inactivity nor because its branch is
- * gone, while every other schema expires as before and the mass-drop cap still
- * counts only the schemas it did. The manual branch cleanup still drops one.
- *
- * Driven through `runDailySweep`, `runDryRun` and `dropSchemaForBranch`
- * against a by-name registry fake so each assertion names exactly which
- * schemas dropped. Branch names are literals: they are git refs, not values
- * this repo owns.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockWithDb, mockWithMigratorClient, mockListAllBranchNames } =
@@ -71,9 +59,6 @@ function ago(ms: number): string {
   return new Date(NOW.getTime() - ms).toISOString();
 }
 
-/**
- * Unregistered schemas may carry a marker, or be residue created before one.
- */
 function seed(
   rows: Record<string, RegistryRow>,
   liveBranches: string[],
@@ -117,7 +102,6 @@ function fakeQueryRaw(query: { values?: unknown[] }): Promise<unknown[]> {
   return Promise.reject(new Error(`unexpected $queryRaw: ${sql}`));
 }
 
-/** `count` schemas of one kind, each on its own branch `${prefix}${i}`. */
 function schemasOn(
   prefix: string,
   count: number,
@@ -274,9 +258,6 @@ describe("preview schema cleanup: vibe environments are never swept", () => {
   });
 
   it("leaves vibe/ schemas out of the mass-drop cap, so they cannot dilute it", async () => {
-    // 6 of the 10 ordinary branch-aware candidates have a deleted branch: over
-    // the cap's half. Counting the 10 live vibe/ schemas as candidates would
-    // make it 6 of 20 and let the whole pass through.
     seed(
       {
         ...schemasOn("feat/gone-", 6, ago(1 * DAY_MS)),
@@ -410,8 +391,6 @@ describe("preview schema cleanup: vibe environments are never swept", () => {
     expect(dropped).toEqual([]);
   });
 
-  // ISS-12214 (Perrin Upcott, 2026-10-09): prototype/ and functional-prototype/
-  // schemas are kept wherever vibe/ schemas are; andy/ is not.
   it("keeps unregistered prototype/ and functional-prototype/ candidates after orphan grace while an andy/ one drops", async () => {
     const functionalPrototype = normalizePreviewSchemaName(
       "functional-prototype/orphan"

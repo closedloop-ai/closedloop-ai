@@ -1,14 +1,3 @@
-/**
- * Unit tests for enumOptionsService.
- *
- * Tests:
- * - createEnumOption defaults, sortOrder assignment, and field ownership check
- * - updateEnumOption's set-based displayValue re-derivation on rename
- * - reorderEnumOptions sorts each option by its index in the provided array
- *
- * checkOptionLimit limit enforcement is tested in utils.test.ts where the real
- * implementation can be exercised without interference from other mocks.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -18,7 +7,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@repo/database", () => ({
   withDb: mocks.withDb,
   Prisma: {
-    // Capture tagged-template parts so the batched reorder query is assertable.
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
       strings,
       values,
@@ -27,9 +15,6 @@ vi.mock("@repo/database", () => ({
   },
 }));
 
-// Mock utils so createEnumOption tests are isolated from checkOptionLimit's DB
-// calls. MULTI_ENUM_DISPLAY_SEPARATOR keeps its real value — the rename SQL
-// binds it as a parameter.
 vi.mock("../utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils")>()),
   checkOptionLimit: vi.fn().mockResolvedValue(undefined),
@@ -44,10 +29,6 @@ import {
 import { MULTI_ENUM_DISPLAY_SEPARATOR } from "../utils";
 
 const mockWithDb = mocks.withDb;
-
-// ---------------------------------------------------------------------------
-// Shared test fixtures
-// ---------------------------------------------------------------------------
 
 const TEST_ORG_ID = "org-111";
 const TEST_FIELD_ID = "field-abc";
@@ -85,11 +66,6 @@ const MOCK_MULTI_ENUM_FIELD = {
 
 type MockCustomField = typeof MOCK_FIELD | typeof MOCK_MULTI_ENUM_FIELD;
 
-/**
- * Wires the `@repo/database` mocks for an updateEnumOption run and returns the
- * individual delegate spies, so a test can assert both which statements ran and
- * whether they ran inside the rename transaction.
- */
 function mockUpdateEnumOptionDb(field: MockCustomField) {
   const optionUpdate = vi
     .fn()
@@ -117,8 +93,6 @@ function mockUpdateEnumOptionDb(field: MockCustomField) {
   return { optionUpdate, txValueDelegate, executeRaw };
 }
 
-// ---------------------------------------------------------------------------
-
 describe("enumOptionsService.createEnumOption", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -129,8 +103,6 @@ describe("enumOptionsService.createEnumOption", () => {
   });
 
   it("creates an enum option with default color and enabled values when not provided", async () => {
-    // Arrange — verifyFieldOwnership (findFirst) returns a valid field;
-    //           the count query returns 2; the create returns the new option.
     const mockFindFirst = vi.fn().mockResolvedValue(MOCK_FIELD);
     const mockCount = vi.fn().mockResolvedValue(2);
     const mockCreate = vi.fn().mockResolvedValue({
@@ -147,14 +119,12 @@ describe("enumOptionsService.createEnumOption", () => {
       customFieldEnumOption: { count: mockCount, create: mockCreate },
     });
 
-    // Act
     const result = await enumOptionsService.createEnumOption(
       TEST_FIELD_ID,
       TEST_ORG_ID,
       { name: "Low" }
     );
 
-    // Assert
     expect(result.name).toBe("Low");
     expect(result.color).toBe("none");
     expect(result.enabled).toBe(true);
@@ -173,7 +143,6 @@ describe("enumOptionsService.createEnumOption", () => {
   });
 
   it("assigns sortOrder equal to the current option count when sortOrder is not provided", async () => {
-    // Arrange — current count is 5, so new option gets sortOrder: 5
     const mockFindFirst = vi.fn().mockResolvedValue(MOCK_FIELD);
     const mockCount = vi.fn().mockResolvedValue(5);
     const mockCreate = vi.fn().mockResolvedValue({
@@ -190,12 +159,10 @@ describe("enumOptionsService.createEnumOption", () => {
       customFieldEnumOption: { count: mockCount, create: mockCreate },
     });
 
-    // Act
     await enumOptionsService.createEnumOption(TEST_FIELD_ID, TEST_ORG_ID, {
       name: "Critical",
     });
 
-    // Assert
     expect(mockCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ sortOrder: 5 }),
@@ -204,14 +171,12 @@ describe("enumOptionsService.createEnumOption", () => {
   });
 
   it("throws when the field does not belong to the organization", async () => {
-    // Arrange — findFirst returns null (org mismatch)
     mockWithDb.mockImplementation((callback: (db: unknown) => unknown) =>
       callback({
         customField: { findFirst: vi.fn().mockResolvedValue(null) },
       })
     );
 
-    // Act & Assert
     await expect(
       enumOptionsService.createEnumOption(TEST_FIELD_ID, "wrong-org", {
         name: "Medium",
@@ -221,8 +186,6 @@ describe("enumOptionsService.createEnumOption", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
 
 describe("enumOptionsService.updateEnumOption", () => {
   beforeEach(() => {
@@ -234,10 +197,8 @@ describe("enumOptionsService.updateEnumOption", () => {
   });
 
   it("re-derives ENUM display values with one updateMany instead of a write per row", async () => {
-    // Arrange
     const { txValueDelegate, executeRaw } = mockUpdateEnumOptionDb(MOCK_FIELD);
 
-    // Act
     const result = await enumOptionsService.updateEnumOption(
       TEST_OPTION_ID,
       TEST_FIELD_ID,
@@ -245,8 +206,6 @@ describe("enumOptionsService.updateEnumOption", () => {
       { name: "Urgent" }
     );
 
-    // Assert — an ENUM row's displayValue is the option name verbatim, so a
-    // single set-based statement covers every affected row.
     expect(result.name).toBe("Urgent");
     expect(txValueDelegate.updateMany).toHaveBeenCalledTimes(1);
     expect(txValueDelegate.updateMany).toHaveBeenCalledWith({
@@ -257,17 +216,14 @@ describe("enumOptionsService.updateEnumOption", () => {
       },
       data: { displayValue: "Urgent" },
     });
-    // No per-row update, and no unbounded read of the affected rows.
     expect(txValueDelegate.update).not.toHaveBeenCalled();
     expect(txValueDelegate.findMany).not.toHaveBeenCalled();
     expect(executeRaw).not.toHaveBeenCalled();
   });
 
   it("runs the rename under the raised transaction bounds, not Prisma's defaults", async () => {
-    // Arrange
     mockUpdateEnumOptionDb(MOCK_FIELD);
 
-    // Act
     await enumOptionsService.updateEnumOption(
       TEST_OPTION_ID,
       TEST_FIELD_ID,
@@ -275,10 +231,6 @@ describe("enumOptionsService.updateEnumOption", () => {
       { name: "Urgent" }
     );
 
-    // Assert — the rewrite spans every value row for the field, so under the
-    // 5s default a large tenant's rename aborts with P2028 and rolls back,
-    // making the rename unachievable there however often it is retried; and a
-    // contended caller needs more than the 2s default just to start.
     expect(mockWithDb.tx).toHaveBeenCalledWith(
       expect.any(Function),
       ENUM_OPTION_UPDATE_TX_OPTIONS
@@ -288,11 +240,9 @@ describe("enumOptionsService.updateEnumOption", () => {
   });
 
   it("leaves value rows untouched when the name is not being changed", async () => {
-    // Arrange
     const { optionUpdate, txValueDelegate, executeRaw } =
       mockUpdateEnumOptionDb(MOCK_FIELD);
 
-    // Act
     await enumOptionsService.updateEnumOption(
       TEST_OPTION_ID,
       TEST_FIELD_ID,
@@ -300,7 +250,6 @@ describe("enumOptionsService.updateEnumOption", () => {
       { color: "blue" }
     );
 
-    // Assert
     expect(optionUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: { color: "blue" } })
     );
@@ -310,12 +259,10 @@ describe("enumOptionsService.updateEnumOption", () => {
   });
 
   it("re-derives MULTI_ENUM display values in one statement inside the rename transaction", async () => {
-    // Arrange
     const { txValueDelegate, executeRaw } = mockUpdateEnumOptionDb(
       MOCK_MULTI_ENUM_FIELD
     );
 
-    // Act
     await enumOptionsService.updateEnumOption(
       TEST_OPTION_ID,
       TEST_FIELD_ID,
@@ -323,9 +270,6 @@ describe("enumOptionsService.updateEnumOption", () => {
       { name: "Urgent" }
     );
 
-    // Assert — one statement, scoped to the owning field, the owning org, and
-    // the renamed option, and issued on the transaction client so it commits
-    // or rolls back with the rename itself.
     expect(executeRaw).toHaveBeenCalledTimes(1);
     const [separator, updatedAt, fieldId, orgId, optionId] =
       executeRaw.mock.calls[0][0].values;
@@ -335,17 +279,12 @@ describe("enumOptionsService.updateEnumOption", () => {
       TEST_ORG_ID,
       TEST_OPTION_ID,
     ]);
-    // A client-clock timestamp, not `now()` — the transaction's start time can
-    // land behind a row Prisma wrote later in that same transaction.
     expect(updatedAt).toBeInstanceOf(Date);
-    // The row-at-a-time path is gone.
     expect(txValueDelegate.update).not.toHaveBeenCalled();
     expect(txValueDelegate.updateMany).not.toHaveBeenCalled();
     expect(txValueDelegate.findMany).not.toHaveBeenCalled();
   });
 });
-
-// ---------------------------------------------------------------------------
 
 describe("enumOptionsService.reorderEnumOptions", () => {
   beforeEach(() => {
@@ -357,7 +296,6 @@ describe("enumOptionsService.reorderEnumOptions", () => {
   });
 
   it("reorders all options in a single batched UPDATE keyed by array position", async () => {
-    // Arrange
     const fieldWith3Options = {
       ...MOCK_FIELD,
       enumOptions: [
@@ -383,19 +321,16 @@ describe("enumOptionsService.reorderEnumOptions", () => {
 
     const orderedIds = ["opt-c", "opt-a", "opt-b"];
 
-    // Act
     await enumOptionsService.reorderEnumOptions(
       TEST_FIELD_ID,
       TEST_ORG_ID,
       orderedIds
     );
 
-    // Assert — one batched statement, not one write per option
     expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
     const sqlArg = mockExecuteRaw.mock.calls[0][0] as {
       values: unknown[];
     };
-    // The VALUES rows: each option id paired with its new (index-based) order.
     const joinWrapper = sqlArg.values.find(
       (v): v is { __join: { values: unknown[] }[] } =>
         typeof v === "object" && v !== null && "__join" in v
@@ -406,12 +341,10 @@ describe("enumOptionsService.reorderEnumOptions", () => {
       ["opt-a", 1],
       ["opt-b", 2],
     ]);
-    // Scoped to the owning custom field.
     expect(sqlArg.values).toContain(TEST_FIELD_ID);
   });
 
   it("is a no-op (no SQL) when the field has no options to reorder", async () => {
-    // Arrange — a field with zero options; reorder list is also empty.
     const fieldWithNoOptions = { ...MOCK_FIELD, enumOptions: [] };
     const mockFindFirst = vi.fn().mockResolvedValue(fieldWithNoOptions);
     const mockExecuteRaw = vi.fn().mockResolvedValue(0);
@@ -422,19 +355,13 @@ describe("enumOptionsService.reorderEnumOptions", () => {
       callback({ customField: { findFirst: mockFindFirst } })
     );
 
-    // Act
     await enumOptionsService.reorderEnumOptions(TEST_FIELD_ID, TEST_ORG_ID, []);
 
-    // Assert — never opens a transaction or emits an (invalid) empty VALUES.
     expect(mockTx).not.toHaveBeenCalled();
     expect(mockExecuteRaw).not.toHaveBeenCalled();
   });
 });
 
-/**
- * The option insert runs in a transaction (ISS-12552) while the ownership
- * read stays pooled, so both paths see the same mock client.
- */
 function routeCreateOptionDb(db: Record<string, unknown>) {
   mockWithDb.mockImplementation((callback: (db: unknown) => unknown) =>
     callback(db)

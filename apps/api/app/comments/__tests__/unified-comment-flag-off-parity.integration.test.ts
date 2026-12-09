@@ -52,8 +52,8 @@ vi.mock("@vercel/functions", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteWaitUntilMock()
 );
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
+vi.mock("@/lib/notification-write-effects", () => ({
+  scheduleNotificationWrite: vi.fn(),
 }));
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -72,7 +72,6 @@ import {
   DOCUMENT_THREAD_ANCHOR,
   seedReceiptSession,
   seedReceiptThread,
-  switchDocumentComments,
 } from "@/__tests__/support/comments/comment-receipt-route.test-fixtures";
 import { commentTraceAnchor } from "@/__tests__/support/comments/comment-service.test-fixtures";
 import { POST as createThread } from "@/app/artifacts/[id]/comments/threads/route";
@@ -98,12 +97,6 @@ const harness = createReceiptRouteHarness();
 const EMOJI = CommentReactionEmoji.ThumbsUp;
 const UPLOAD = { name: "notes.txt", mimeType: "text/plain", size: 12 };
 
-/**
- * ISS-12552: flag-off behavior equals main for unified comment writes. With
- * `attribution-evidence-policy` off, or for a session caller, the service is
- * handed no record, the answer is main's body with no receipt, the write
- * persists in main's one command transaction, and nothing is recorded.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 unified comment writes match main with attribution evidence off",
   () => {
@@ -351,7 +344,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   }
 );
 
-/** What the caller got back and what the comment service was handed. */
 async function observedAnswer(
   response: Response,
   calls: readonly (readonly unknown[])[]
@@ -364,11 +356,6 @@ async function observedAnswer(
   };
 }
 
-/**
- * Main's answer to a comment write the service served as `data`: the service
- * called once with no record (main passed none), 200, and exactly
- * `successResponse(data)`, so no `operationReceipt` rides along.
- */
 function mainAnswer(data: unknown) {
   return {
     serviceCalls: 1,
@@ -401,7 +388,6 @@ async function seedSessionThread() {
 
 async function seedDocumentComment() {
   const world = await harness.seedWorld();
-  await switchDocumentComments(world.organizationId);
   const documentId = await harness.seedDocument(world, "Commented");
   const { rootCommentId } = await seedReceiptThread(
     world,

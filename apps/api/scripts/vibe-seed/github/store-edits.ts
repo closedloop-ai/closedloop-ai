@@ -1,13 +1,5 @@
 import { z } from "zod";
 
-/**
- * ISS-12017: the file edits a golden session's tool calls made (Claude `Edit`,
- * `MultiEdit`, `Write`, the ClosedLoop MCP `edit`, and Codex `apply_patch`),
- * folded into the per-file change set a GitHub compare of the branch would
- * report. The hunks carry the session's real before/after text; their line
- * numbers are not recoverable from a tool call, so every hunk starts at 1.
- */
-
 export const FileChangeStatus = {
   Added: "added",
   Modified: "modified",
@@ -16,7 +8,6 @@ export const FileChangeStatus = {
 export type FileChangeStatus =
   (typeof FileChangeStatus)[keyof typeof FileChangeStatus];
 
-/** One tool call's change to one file. */
 export type FileEdit = {
   readonly path: string;
   readonly status: FileChangeStatus;
@@ -26,7 +17,6 @@ export type FileEdit = {
   readonly contextAfter: readonly string[];
 };
 
-/** A file's change across a branch, compare-shaped. */
 export type FileChange = {
   readonly path: string;
   readonly status: FileChangeStatus;
@@ -68,7 +58,6 @@ const mcpEditSchema = z.object({
   ),
 });
 
-/** The edits one tool call made, with paths made relative to the repository root. */
 export function parseFileEdits(
   toolName: string,
   toolInput: unknown,
@@ -111,7 +100,6 @@ export function parseFileEdits(
   return [];
 }
 
-/** Fold a branch's edits, in order, into one change per file. */
 export function foldFileEdits(edits: readonly FileEdit[]): FileChange[] {
   const byPath = new Map<
     string,
@@ -156,11 +144,6 @@ export function foldFileEdits(edits: readonly FileEdit[]): FileChange[] {
     }));
 }
 
-/**
- * A path the tool named, relative to the repository root, or null for a file
- * outside the session's checkout or under a dot-directory other than
- * `.github` (scratch output such as `.closedloop-ai/` or `.claude/`).
- */
 export function repositoryRelativePath(
   filePath: string,
   cwd: string | null
@@ -198,7 +181,6 @@ function writeEdit(path: string, content: string): FileEdit {
   };
 }
 
-/** Trim the lines both sides share so the hunk carries only what changed. */
 function replaceEdit(path: string, before: string, after: string): FileEdit {
   const oldLines = splitLines(before);
   const newLines = splitLines(after);

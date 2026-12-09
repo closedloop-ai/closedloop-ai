@@ -25,11 +25,6 @@ import {
   commentAnchorKind,
 } from "../../../comments/comment-contract";
 
-/**
- * Fixture adapter: the prototype keeps its `GenericCommentRecord` arrays and
- * hands the canonical pane the unified thread shape it would get from the
- * comments service. Nothing here is a production mapping.
- */
 export type GenericCommentRecord = {
   anchorPreview?: string;
   id: string;
@@ -42,11 +37,9 @@ export type GenericCommentRecord = {
   status?: ArtifactCommentStatus;
   source?: ArtifactCommentSource;
   version?: string;
-  /** Replies remain in the same canonical thread regardless of anchor type. */
   parentId?: string;
 };
 
-/** The prototype's signed-in reviewer, who owns the comments they write. */
 export const PROTOTYPE_VIEWER = "Ottilie Eastwick";
 
 const ALL_ANCHOR_KINDS = [
@@ -122,7 +115,6 @@ function recordToComment(
     author: { avatarUrl: null, id: record.author, name: record.author },
     body: record.body,
     bodyFormat: CommentBodyFormat.Markdown,
-    // The fixtures carry display labels, not instants; the rail prints them as-is.
     createdAt: record.time,
     editedAt: null,
     id: record.id,
@@ -159,7 +151,6 @@ function threadSource(
     : ThreadSource.Native;
 }
 
-/** Fills the captured partial anchor into the shared union for display. */
 function fullAnchor(record: GenericCommentRecord): CommentAnchor {
   const preview = record.anchorPreview ?? "";
   switch (commentAnchorKind(record.anchor, record.traceRow)) {

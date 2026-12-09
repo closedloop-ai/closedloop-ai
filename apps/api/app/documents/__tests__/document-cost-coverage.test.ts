@@ -1,26 +1,33 @@
+import { AttributionRelationshipKind } from "@repo/api/src/types/attribution-evidence";
 import { DocumentType } from "@repo/api/src/types/document";
 import {
   type DocumentCostsResponse,
   documentCostsResponseSchema,
 } from "@repo/api/src/types/document-costs";
 import { TokenCostCompleteness } from "@repo/api/src/types/token-cost-provenance";
-import { log } from "@repo/observability/log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDocumentCostDb,
   type DocumentCostDbState,
   emptyDocumentCostState,
+  fakeAllocateSessionUsageWindows,
+  fakeScopedCostPopulation,
+  fakeStoredSessionShares,
   readScopedDocumentCosts,
 } from "@/__tests__/support/documents/document-cost.test-db";
+import { allocateSessionUsageWindows } from "@/app/agent-sessions/service/attribution/session-allocation-service";
 import {
-  InvalidCostEvidenceReason,
+  foldLogicalSessionShare,
   summarizeCostCoverage,
 } from "../document-cost-coverage";
+import { readScopedCostPopulation } from "../document-cost-population";
 import { documentCostService } from "../document-cost-service";
+import { readStoredSessionShares } from "../document-cost-stored-shares";
 
 vi.mock("@repo/database", async (importActual) => {
   const actual = await importActual<typeof import("@repo/database")>();
   return {
+    ...actual,
     Prisma: actual.Prisma,
     ArtifactType: actual.ArtifactType,
     withDb: Object.assign(vi.fn(), {
@@ -28,6 +35,20 @@ vi.mock("@repo/database", async (importActual) => {
     }),
   };
 });
+
+vi.mock(
+  "@/app/agent-sessions/service/attribution/session-allocation-service",
+  () => ({ allocateSessionUsageWindows: vi.fn() })
+);
+
+vi.mock("../document-cost-population", async (importActual) => ({
+  ...(await importActual<typeof import("../document-cost-population")>()),
+  readScopedCostPopulation: vi.fn(),
+}));
+
+vi.mock("../document-cost-stored-shares", () => ({
+  readStoredSessionShares: vi.fn(),
+}));
 
 import { withDb } from "@repo/database";
 
@@ -42,16 +63,32 @@ const WINDOW = {
   endDate: "2026-10-02T00:00:00.000Z",
 };
 const SCOPE = { scope: { types: [DocumentType.Prd] } };
-const INVALID_COST_LOG = "[document-cost] Invalid token-event cost";
 
 let state: DocumentCostDbState;
+let failingSessions: Set<string>;
 const fakeDb = createDocumentCostDb(() => state);
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   state = emptyDocumentCostState();
+  failingSessions = new Set();
   vi.mocked(withDb).mockImplementation(async (fn) => await fn(fakeDb as never));
+  vi.mocked(readScopedCostPopulation).mockImplementation(
+    fakeScopedCostPopulation(() => state)
+  );
+  vi.mocked(allocateSessionUsageWindows).mockImplementation(
+    fakeAllocateSessionUsageWindows(
+      () => state,
+      () => failingSessions
+    )
+  );
+  vi.mocked(readStoredSessionShares).mockImplementation(
+    fakeStoredSessionShares(
+      () => state,
+      () => failingSessions
+    )
+  );
 });
 
 afterEach(() => {
@@ -62,10 +99,9 @@ function uuid(n: number) {
   return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 }
 
-/** A document whose sessions each carry one in-window event of `cost`. */
 function seedDocument(
   n: number,
-  sessionCosts: Record<number, number | null | "partial">,
+  sessionCosts: Record<number, number | null>,
   organizationId = ORG_A
 ) {
   state.docs.push({ id: uuid(n), organizationId, subtype: DocumentType.Prd });
@@ -85,11 +121,8 @@ function seedDocument(
       id: `event-${sessionN}`,
       sessionId,
       inputTokens: 10n,
-      cost: cost === "partial" ? 1 : cost,
-      completeness:
-        cost === "partial"
-          ? TokenCostCompleteness.Partial
-          : TokenCostCompleteness.Complete,
+      cost,
+      completeness: TokenCostCompleteness.Complete,
       date: EVENT_AT,
     });
   }
@@ -98,7 +131,7 @@ function seedDocument(
 function readScoped(organizationId = ORG_A) {
   return readScopedDocumentCosts(organizationId, {
     artifactIds: [],
-    ...SCOPE,
+    scope: { ...SCOPE.scope, artifactIds: state.docs.map((doc) => doc.id) },
     ...WINDOW,
   });
 }
@@ -106,10 +139,9 @@ function readScoped(organizationId = ORG_A) {
 function seedPartialPopulation() {
   seedDocument(1, { 101: 4 });
   seedDocument(2, { 102: 6 });
-  seedDocument(3, { 103: "partial" });
+  seedDocument(3, { 103: null });
 }
 
-/** What a client predating ISS-12598 reads: the legacy fields only. */
 function legacyView(response: DocumentCostsResponse) {
   const { trendlines } = response;
   return JSON.parse(
@@ -148,17 +180,17 @@ describe("scoped document cost coverage (ISS-12598)", () => {
     });
   });
 
-  it("returns 0 with full coverage when every document is a proven zero", async () => {
+  it("measures a writer's zero and leaves a document with no writer unknown", async () => {
     seedDocument(1, { 101: 0 });
     seedDocument(2, {});
     const result = await readScoped();
-    expect(result.totalEstimatedCost).toBe(0);
-    expect(result.medianEstimatedCost).toBe(0);
-    expect(result.measuredSubsetTotalEstimatedCost).toBeUndefined();
+    expect(result).not.toHaveProperty("totalEstimatedCost");
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(0);
+    expect(result.measuredSubsetMedianEstimatedCost).toBe(0);
     expect(result.coverage).toEqual({
       documentCount: 2,
-      measuredDocumentCount: 2,
-      unknownDocumentCount: 0,
+      measuredDocumentCount: 1,
+      unknownDocumentCount: 1,
     });
   });
 
@@ -177,8 +209,8 @@ describe("scoped document cost coverage (ISS-12598)", () => {
   });
 
   it("omits every total and median for an all-unknown population instead of reporting 0", async () => {
-    seedDocument(1, { 101: "partial" });
-    seedDocument(2, { 102: "partial" });
+    seedDocument(1, { 101: null });
+    seedDocument(2, { 102: null });
     const result = await readScoped();
     expect(result).not.toHaveProperty("totalEstimatedCost");
     expect(result).not.toHaveProperty("medianEstimatedCost");
@@ -203,27 +235,22 @@ describe("scoped document cost coverage (ISS-12598)", () => {
     expect(result.coverage?.unknownDocumentCount).toBe(1);
   });
 
-  it("treats a session whose lifetime tokens outrun captured events as unknown", async () => {
-    seedDocument(1, { 101: 3 });
-    seedDocument(2, { 102: 8 });
-    state.sessions[1].inputTokens = 50n;
+  it("charges a shared session's allocated shares, not its whole cost to each document (ISS-12711)", async () => {
+    seedDocument(1, { 101: 6 });
+    seedDocument(2, { 101: 6 });
+    seedDocument(3, { 101: 6, 103: null, 104: 7 });
     const result = await readScoped();
-    expect(result.measuredSubsetTotalEstimatedCost).toBe(3);
-    expect(result.coverage).toEqual({
-      documentCount: 2,
-      measuredDocumentCount: 1,
-      unknownDocumentCount: 1,
-    });
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(4);
+    expect(result.measuredSubsetMedianEstimatedCost).toBe(2);
+    expect(result.coverage?.measuredDocumentCount).toBe(2);
   });
 
-  it("counts a shared session once and excludes sessions of unknown documents", async () => {
-    seedDocument(1, { 101: 5 });
-    seedDocument(2, { 101: 5 });
-    seedDocument(3, { 101: 5, 103: "partial", 104: 7 });
+  it("totals a fully measured shared session exactly once across its documents", async () => {
+    seedDocument(1, { 101: 6 });
+    seedDocument(2, { 101: 6 });
     const result = await readScoped();
-    expect(result.measuredSubsetTotalEstimatedCost).toBe(5);
-    expect(result.measuredSubsetMedianEstimatedCost).toBe(5);
-    expect(result.coverage?.measuredDocumentCount).toBe(2);
+    expect(result.totalEstimatedCost).toBe(6);
+    expect(result.medianEstimatedCost).toBe(3);
   });
 
   it("averages the middle two documents for an even full-population median, zeros included", async () => {
@@ -256,7 +283,7 @@ describe("scoped document cost coverage (ISS-12598)", () => {
   it("scopes the population, sessions and coverage to the caller's organization", async () => {
     seedDocument(1, { 101: 4 });
     seedDocument(2, { 102: 100 }, ORG_B);
-    seedDocument(3, { 103: "partial" }, ORG_B);
+    seedDocument(3, { 103: null }, ORG_B);
     const orgA = await readScoped(ORG_A);
     expect(orgA.totalEstimatedCost).toBe(4);
     expect(orgA.medianEstimatedCost).toBe(4);
@@ -275,28 +302,98 @@ describe("scoped document cost coverage (ISS-12598)", () => {
   });
 });
 
-describe("impossible cost evidence", () => {
-  it("reports a negative window cost to the monitored log instead of coercing it", async () => {
-    const errorLog = vi.spyOn(log, "error").mockImplementation(() => undefined);
-    seedDocument(1, { 101: 3 });
+describe("writing evidence (ISS-12711)", () => {
+  it("leaves a document whose session links all lack evidence unmeasured, not $0", async () => {
+    seedDocument(1, { 101: 4 });
     seedDocument(2, { 102: 6 });
-    state.events.push({ ...state.events[1], id: "event-negative", cost: -10 });
-    state.sessions[1].inputTokens = 20n;
+    state.links[1].evidence = null;
     const result = await readScoped();
-    expect(result.measuredSubsetTotalEstimatedCost).toBe(3);
-    expect(result.coverage?.unknownDocumentCount).toBe(1);
-    expect(errorLog).toHaveBeenCalledWith(
-      INVALID_COST_LOG,
-      expect.objectContaining({
-        organizationId: ORG_A,
-        agentSessionId: uuid(102),
-        reason: InvalidCostEvidenceReason.WindowCost,
-      })
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(4);
+    expect(result.coverage).toEqual({
+      documentCount: 2,
+      measuredDocumentCount: 1,
+      unknownDocumentCount: 1,
+    });
+    expect(result.trendlines?.coverage?.[EVENT_DAY]?.unknownDocumentCount).toBe(
+      1
     );
   });
 
-  it("leaves a NaN daily cost a gap on the monitored log instead of failing the read", async () => {
-    const errorLog = vi.spyOn(log, "error").mockImplementation(() => undefined);
+  it("leaves a document unmeasured when no session wrote it", async () => {
+    seedDocument(1, { 101: 4 });
+    state.links[0].evidence = null;
+    state.sessions.push({
+      id: uuid(102),
+      organizationId: ORG_A,
+      inputTokens: 0n,
+      estimatedCost: null,
+    });
+    state.links.push({
+      sessionId: uuid(102),
+      docId: uuid(1),
+      organizationId: ORG_A,
+      evidence: AttributionRelationshipKind.Usage,
+    });
+    const result = await readScoped();
+    expect(result.coverage?.unknownDocumentCount).toBe(1);
+  });
+
+  it("leaves a document holding only read evidence unknown, never a measured zero", async () => {
+    seedDocument(1, { 101: 4 });
+    seedDocument(2, { 102: 6 });
+    state.links[1].evidence = AttributionRelationshipKind.Usage;
+    const result = await readScoped();
+    expect(result).not.toHaveProperty("totalEstimatedCost");
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(4);
+    expect(result.coverage?.unknownDocumentCount).toBe(1);
+  });
+
+  it("medians over the writers only, so a positive total never medians to zero", async () => {
+    seedDocument(1, { 101: 6 });
+    seedDocument(2, { 102: 2 });
+    seedDocument(3, { 103: 9 });
+    seedDocument(4, { 104: 9 });
+    seedDocument(5, {});
+    state.links[2].evidence = AttributionRelationshipKind.Usage;
+    state.links[3].evidence = null;
+    const result = await readScoped();
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(8);
+    expect(result.measuredSubsetMedianEstimatedCost).toBe(4);
+    expect(result.coverage).toEqual({
+      documentCount: 5,
+      measuredDocumentCount: 2,
+      unknownDocumentCount: 3,
+    });
+  });
+
+  it("charges a revising session as well as a creating one", async () => {
+    seedDocument(1, { 101: 4 });
+    state.links[0].evidence = AttributionRelationshipKind.Revision;
+    expect((await readScoped()).totalEstimatedCost).toBe(4);
+  });
+
+  it("renders no number for a document whose session fails reconciliation", async () => {
+    seedDocument(1, { 101: 4 });
+    seedDocument(2, { 102: 6 });
+    failingSessions.add(uuid(102));
+    const result = await readScoped();
+    expect(result).not.toHaveProperty("totalEstimatedCost");
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(4);
+    expect(result.coverage?.unknownDocumentCount).toBe(1);
+  });
+});
+
+describe("impossible cost evidence", () => {
+  it("leaves a negative cost unknown instead of coercing it", async () => {
+    seedDocument(1, { 101: 3 });
+    seedDocument(2, { 102: 6 });
+    state.events.push({ ...state.events[1], id: "event-negative", cost: -10 });
+    const result = await readScoped();
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(3);
+    expect(result.coverage?.unknownDocumentCount).toBe(1);
+  });
+
+  it("leaves a NaN cost a gap in the day and the window, not a failed read", async () => {
     seedDocument(1, { 101: 3 });
     seedDocument(2, { 102: Number.NaN });
     const result = await readScoped();
@@ -307,17 +404,11 @@ describe("impossible cost evidence", () => {
       1
     );
     expect(result.coverage?.unknownDocumentCount).toBe(1);
-    expect(errorLog).toHaveBeenCalledWith(INVALID_COST_LOG, {
-      organizationId: ORG_A,
-      tokenEventId: "event-102",
-    });
   });
 
-  it("reports a negative window cost even when another event in the window is unpriced", async () => {
-    const errorLog = vi.spyOn(log, "error").mockImplementation(() => undefined);
+  it("leaves a negative cost unknown when another event in the window is unpriced", async () => {
     seedDocument(1, { 101: 3 });
     seedDocument(2, { 102: -1 });
-    // Both events predate the sparkline, so only the window read sees them.
     state.events[1].date = BEFORE_SPARKLINE;
     state.events.push({
       ...state.events[1],
@@ -326,78 +417,46 @@ describe("impossible cost evidence", () => {
     });
     const result = await readScopedDocumentCosts(ORG_A, {
       artifactIds: [],
-      ...SCOPE,
+      scope: { ...SCOPE.scope, artifactIds: state.docs.map((doc) => doc.id) },
       startDate: "2026-09-01T00:00:00.000Z",
       endDate: WINDOW.endDate,
     });
     expect(result.measuredSubsetTotalEstimatedCost).toBe(3);
     expect(result.coverage?.unknownDocumentCount).toBe(1);
-    expect(errorLog).toHaveBeenCalledWith(
-      INVALID_COST_LOG,
-      expect.objectContaining({
-        organizationId: ORG_A,
-        agentSessionId: uuid(102),
-        reason: InvalidCostEvidenceReason.WindowCost,
-      })
-    );
   });
 
-  it("folds a session re-read on a later scoped page from one evidence set, never as $0", async () => {
+  it("allocates a session shared across a named selection once, never as $0", async () => {
     seedDocument(1, { 9001: 5 });
     seedDocument(2, { 9002: 3 });
-    for (let n = 3; n <= 500; n++) {
+    for (let n = 3; n <= 499; n++) {
       seedDocument(n, {});
     }
-    seedDocument(501, { 9001: 5 });
-    const shared = state.sessions[0];
-    const fakeWithLateTokens = {
-      ...fakeDb,
-      sessionDetail: {
-        findMany: (
-          args: Parameters<typeof fakeDb.sessionDetail.findMany>[0]
-        ) => {
-          const rows = fakeDb.sessionDetail.findMany(args);
-          // Tokens land after the first page read the shared session.
-          shared.inputTokens = 50n;
-          return rows;
-        },
-      },
-    };
-    vi.mocked(withDb).mockImplementation(
-      async (fn) => await fn(fakeWithLateTokens as never)
-    );
+    seedDocument(500, { 9001: 5 });
     const result = await readScoped();
     expect(result.coverage).toEqual({
-      documentCount: 501,
-      measuredDocumentCount: 499,
-      unknownDocumentCount: 2,
+      documentCount: 500,
+      measuredDocumentCount: 3,
+      unknownDocumentCount: 497,
     });
-    expect(result.measuredSubsetTotalEstimatedCost).toBe(3);
+    expect(result.measuredSubsetTotalEstimatedCost).toBe(8);
     expect(result).not.toHaveProperty("totalEstimatedCost");
-  });
-
-  it("logs a negative token counter under a reason naming the counter", async () => {
-    const errorLog = vi.spyOn(log, "error").mockImplementation(() => undefined);
-    seedDocument(1, { 101: 3 });
-    seedDocument(2, { 102: 6 });
-    state.sessions[1].inputTokens = -1n;
-    state.events[1].inputTokens = -1n;
-    const result = await readScoped();
-    expect(result.measuredSubsetTotalEstimatedCost).toBe(3);
-    expect(errorLog).toHaveBeenCalledWith(INVALID_COST_LOG, {
-      organizationId: ORG_A,
-      agentSessionId: uuid(102),
-      reason: InvalidCostEvidenceReason.NegativeTokenCounter,
-      tokenCounter: "inputTokens",
-    });
   });
 });
 
 describe("document cost response compatibility", () => {
-  it("keeps the legacy fields of a partial scoped read identical to the pre-coverage contract", async () => {
+  it("keeps the legacy fields of a partial named selection identical to the pre-coverage contract", async () => {
     seedPartialPopulation();
     expect(legacyView(await readScoped())).toEqual({
-      artifacts: [],
+      artifacts: [
+        { artifactId: uuid(1), totalEstimatedCost: 4, trendline: dayLine(4) },
+        { artifactId: uuid(2), totalEstimatedCost: 6, trendline: dayLine(6) },
+        { artifactId: uuid(3), trendline: dayLine(null) },
+      ],
+      sessionCosts: [
+        { sessionId: uuid(1), totalEstimatedCost: 4, trendline: dayLine(4) },
+        { sessionId: uuid(2), totalEstimatedCost: 6, trendline: dayLine(6) },
+        { sessionId: uuid(3), trendline: dayLine(null) },
+      ],
       trendlines: {
         startDate: "2026-09-19T00:00:00.000Z",
         endDate: NOW.toISOString(),
@@ -420,9 +479,9 @@ describe("document cost response compatibility", () => {
         { artifactId: uuid(3), trendline: dayLine(null) },
       ],
       sessionCosts: [
-        { sessionId: uuid(101), totalEstimatedCost: 4, trendline: dayLine(4) },
-        { sessionId: uuid(102), totalEstimatedCost: 6, trendline: dayLine(6) },
-        { sessionId: uuid(103), trendline: dayLine(null) },
+        { sessionId: uuid(1), totalEstimatedCost: 4, trendline: dayLine(4) },
+        { sessionId: uuid(2), totalEstimatedCost: 6, trendline: dayLine(6) },
+        { sessionId: uuid(3), trendline: dayLine(null) },
       ],
       trendlines: {
         startDate: "2026-09-19T00:00:00.000Z",
@@ -468,9 +527,6 @@ describe("summarizeCostCoverage", () => {
       ["a", 0],
       ["b", 0],
       ["c", 9],
-      ["s0", 0],
-      ["s1", 0],
-      ["s2", 9],
     ]);
     const summary = summarizeCostCoverage(
       {
@@ -481,7 +537,6 @@ describe("summarizeCostCoverage", () => {
           ["c", new Set(["s2"])],
         ]),
       },
-      (id) => costs.get(id),
       (id) => costs.get(id)
     );
     expect(summary).toEqual({
@@ -495,5 +550,23 @@ describe("summarizeCostCoverage", () => {
       measuredSubsetTotal: null,
       measuredSubsetMedian: null,
     });
+  });
+});
+
+describe("foldLogicalSessionShare (ISS-14367)", () => {
+  it("sums the stored copies and skips a copy with no allocation", () => {
+    expect(foldLogicalSessionShare([undefined, 2, 3])).toBe(5);
+  });
+
+  it("is unknown when no copy is stored", () => {
+    expect(foldLogicalSessionShare([undefined, undefined])).toBeUndefined();
+  });
+
+  it("is unknown when any copy carries tokens no price covers", () => {
+    expect(foldLogicalSessionShare([4, null, undefined])).toBeUndefined();
+  });
+
+  it("is a measured zero when a stored copy gave the document nothing", () => {
+    expect(foldLogicalSessionShare([undefined, 0])).toBe(0);
   });
 });

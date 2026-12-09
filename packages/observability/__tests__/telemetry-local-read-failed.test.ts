@@ -1,14 +1,3 @@
-/**
- * @file telemetry-local-read-failed.test.ts
- * @description ISS-11351 — `desktop.local_read.failed` must reach the log sink
- * with the `read` a triager reads in the log sample (the presence monitor counts
- * the category alone, not by `read`), and a desktop newer than this deploy must
- * not cost the event.
- *
- * Fed the RAW strings the desktop producer emits, not this package's const: the
- * desktop mirrors the vocabulary with no shared import, so a case written
- * against the const would move with any edit to it.
- */
 import { describe, expect, it } from "vitest";
 import { desktopTelemetryEventSchema } from "../telemetry/schema";
 import { TelemetryCategory } from "../telemetry/telemetry-category";

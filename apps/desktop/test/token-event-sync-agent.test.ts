@@ -1,8 +1,3 @@
-/**
- * ISS-12552 (PRD-800): a token event's agent is
- * synced as `agentExternalId` on every sync, and the main agent is stated with
- * the parent marker, so the cloud can correct an owner it stored before.
- */
 import assert from "node:assert/strict";
 import { PARENT_AGENT_EXTERNAL_ID } from "@repo/api/src/types/token-event-agent-owner";
 import { describe, test } from "vitest";

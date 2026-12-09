@@ -82,10 +82,6 @@ describe("MermaidNode parseHTML", () => {
   });
 
   it("leaves a mermaid pre to the code block in the full schema", () => {
-    // Pins current behavior; looks odd because the mermaid node declares a
-    // `pre` rule, but codeBlock's rule is tried first, so HTML parsing yields
-    // a mermaid-language code block. Markdown reaches the mermaid node through
-    // MermaidTransformPlugin instead.
     const doc = parseHtml(
       `<pre><code class="language-mermaid">${MERMAID_SOURCE}</code></pre>`
     );

@@ -21,14 +21,6 @@ import {
 } from "./acme-session-wire";
 import type { BranchWork } from "./store-work";
 
-/**
- * ISS-12135: deliver an Acme base-seed session's work the way a Desktop syncs
- * it: the wire session through `handleDesktopAgentSessionsEvent` (the fold the
- * golden import and the sync route use), from the machine the session ran on,
- * then its transcript through the transcript lane's archive. Keyed on the
- * session's own `(computeTargetId, externalSessionId)`, so the fold fills the
- * base seed's row rather than adding one.
- */
 export async function replayAcmeSessionActivity(
   context: VibeSeedContext,
   plan: AcmeSessionPlan,

@@ -1,3 +1,4 @@
+import { CHART_DISTINGUISHABLE_SERIES_FEATURE_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
 import type { AgentComponentDetail } from "@repo/api/src/types/agent-component";
 import type {
   TokenTrendPoint,
@@ -5,36 +6,11 @@ import type {
 } from "@repo/api/src/types/agent-component-analytics";
 import type { Decorator, Meta, StoryObj } from "@storybook/react";
 import type { ReactNode } from "react";
-import { CHART_DISTINGUISHABLE_SERIES_FEATURE_FLAG_KEY } from "../../../shared/lib/feature-flags";
 import {
   agentComponentTokenTrendKeys,
   tokenTrendQueryData,
 } from "../../hooks/use-agent-component-token-trend";
 import { TokenTrendChart } from "./token-trend-chart";
-
-/**
- * ISS-4802 (whitlockk review, #4322): canvas for the token-trend chart, which had no
- * story anywhere.
- *
- * This chart carries more contract than any one screen can show, and almost none
- * of it is reachable on purpose in the running app: the empty state is now
- * selected on TWO axes (`sessions` × metric, so four copy paths) on top of the
- * `$`/`#` and model/provider toggles, the skeleton, the error line, and the
- * version markers. Seeing the `attributed` copy live requires a component that
- * has sessions but no per-model rollup; seeing markers land requires multiple
- * revisions with distinct created and first-used days.
- *
- * The co-located tests pin which STRING is selected. What they cannot show is
- * how the empty overlay reads sitting under live toggles — and
- * `TimeSeriesAreaChart`'s own story takes `emptyMessage` as a prop, so it covers
- * none of this.
- *
- * Reads resolve from the seeded QueryClient cache, seeded through
- * `tokenTrendQueryData(fixture)` because the key holds an infinite query's
- * pages (ISS-9851), not a bare response — so no hook mocking is needed. A story
- * that seeds NOTHING leaves the query pending, which is exactly the loading
- * state.
- */
 
 const SLUG = "subagent::orchestrator";
 const OTHER_SLUG = "subagent::never-seeded";
@@ -63,7 +39,6 @@ function makePoint(
   };
 }
 
-/** Two models across a fortnight, so both the legend and the grouping toggle do work. */
 const populatedTrend: TokenTrendResponse = {
   slug: SLUG,
   models: ["claude-opus-4-5", "gpt-5"],
@@ -77,12 +52,6 @@ const populatedTrend: TokenTrendResponse = {
   ]),
 };
 
-/**
- * Real token volume, NO cost — the `$`-toggle case that used to name the wrong
- * missing thing ("no per-model token usage" on a chart whose tokens are the one
- * thing present). Cost is non-finite rather than `0`, which is the honest
- * "never computed" shape after ISS-4802 stopped coercing it to zero.
- */
 const trendWithoutCost: TokenTrendResponse = {
   slug: SLUG,
   models: ["claude-opus-4-5"],
@@ -93,24 +62,12 @@ const trendWithoutCost: TokenTrendResponse = {
   ),
 };
 
-/** A component whose sessions exist but carry no token rollup at all. */
 const emptyTrend: TokenTrendResponse = {
   slug: SLUG,
   models: [],
   points: [],
 };
 
-/**
- * ISS-5523: model rosters big enough to exercise the series cap on THIS chart.
- *
- * This is the cap's live surface, which is why it is pinned here and not only on
- * the dashboard sibling. `/agent-components/{slug}/token-trend` caps the ROWS it
- * returns (`MAX_TOKEN_TREND_USAGE_ROWS`) but never the model CARDINALITY, so a
- * long-lived component really can report more distinct models than the palette
- * has colours — the 17-model population in ISS-5523 came from this chart. The
- * dashboard's `modelUsageOverTime` cannot: both producers cap it at six plus a
- * producer-side "other" bucket, so the fold is unreachable there in production.
- */
 const MANY_MODEL_NAMES = [
   "claude-opus-4-5",
   "gpt-5.4",
@@ -131,13 +88,6 @@ const MANY_MODEL_NAMES = [
   "titan-text-premier",
 ];
 
-/**
- * `count` models over the same fortnight, with strictly descending per-model
- * magnitudes so the fold's ranking is unambiguous and the legend order is stable
- * between reloads. Real-looking ids on purpose: the palette is keyed
- * positionally, and ids containing a "." are why colours bind to the `<Area>`
- * directly rather than through a `--color-<key>` CSS variable.
- */
 function manyModelTrend(count: number): TokenTrendResponse {
   const models = Array.from({ length: count }, (_unused, index) =>
     index < MANY_MODEL_NAMES.length
@@ -159,16 +109,10 @@ function manyModelTrend(count: number): TokenTrendResponse {
   };
 }
 
-/** Seventeen models — the population that provoked ISS-5523. */
 const manyModelsTrend = manyModelTrend(17);
 
-/** Eleven models — exactly one past the cap. */
 const boundaryModelsTrend = manyModelTrend(11);
 
-/**
- * Two revisions with distinct created days, and usage first attributed to each
- * on a different day — the precondition for BOTH marker kinds to land apart.
- */
 const versions: AgentComponentDetail["versions"] = [
   {
     hash: "abc1234def5678",
@@ -199,9 +143,6 @@ function PanelFrame({ children }: Readonly<{ children: ReactNode }>) {
   return <div className="max-w-5xl p-6">{children}</div>;
 }
 
-// ISS-5697: `.storybook/preview.tsx` mounts the app-core harness globally
-// (ISS-5665), so this is now only the panel frame and each story seeds its own
-// cache through `parameters.appCore.queryData`.
 const storyDecorator: Decorator = (Story) => (
   <PanelFrame>
     <Story />
@@ -236,28 +177,14 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * Two models over a fortnight WITH both version markers — the populated case.
- * Flip the `$`/`#` and model/provider toggles here; every combination has data,
- * so nothing falls through to an empty state.
- */
 export const PopulatedWithVersionMarkers: Story = {
   args: { versions, usageSessions },
 };
 
-/**
- * The query never resolves, so the skeleton holds. Seeded with a DIFFERENT
- * slug's data so the cache is genuinely empty for this one rather than the
- * component being handed an empty response.
- */
 export const Loading: Story = {
   args: { slug: OTHER_SLUG },
 };
 
-/**
- * True zero — no sessions, no rollup. "No usage" is honest here, and this is the
- * only empty state that may say so.
- */
 export const EmptyNoSessions: Story = {
   args: { sessions: 0, usageSessions: [] },
   parameters: {
@@ -272,12 +199,6 @@ export const EmptyNoSessions: Story = {
   },
 };
 
-/**
- * The regression this story exists for: sessions ARE recorded (14, the same
- * number the Sessions card renders above), but no per-model rollup was
- * attributed. The copy must name what is actually missing rather than deny
- * usage the reader can already see on screen.
- */
 export const EmptyAttributed: Story = {
   args: { sessions: 14 },
   parameters: {
@@ -292,11 +213,6 @@ export const EmptyAttributed: Story = {
   },
 };
 
-/**
- * ISS-5363 — the count itself is unavailable (`sessions: null`), so the Sessions
- * card above renders a dash. The copy may not deny usage it never measured, and
- * may not claim usage was recorded either.
- */
 export const EmptyUnknownSessionCount: Story = {
   args: { sessions: null, usageSessions: [] },
   parameters: {
@@ -311,11 +227,6 @@ export const EmptyUnknownSessionCount: Story = {
   },
 };
 
-/**
- * Real tokens, no cost estimate. Flip to `$`: the empty copy must name SPEND,
- * not tokens — the exact case that used to read "No per-model token usage
- * recorded" on a chart whose tokens were the one thing present.
- */
 export const EmptyAttributedOnCostToggle: Story = {
   args: { sessions: 10 },
   parameters: {
@@ -330,28 +241,11 @@ export const EmptyAttributedOnCostToggle: Story = {
   },
 };
 
-/**
- * ISS-5523 (whitlockk story-reviewer, #4717) — the cap on THIS chart, gate OPEN.
- * Seventeen models: ten keep a distinguishable colour and the remaining seven
- * fold into one neutral band reading "Other models (7)".
- *
- * `TimeSeriesAreaChart`'s own `ManySeriesCapped` story proves the fold in
- * isolation, but it renders a bare chart. What only this story can show is how
- * the aggregate band sits under this component's real chrome — the live `$`/`#`
- * and model/provider toggles, the version markers, and the panel's fixed `h-56`
- * box. Flip to `$` to confirm the fold re-ranks on the metric actually shown
- * rather than carrying the token ranking over to spend, and to By provider to
- * watch the roster collapse back inside the cap so the band disappears.
- *
- * The gate is opened through `parameters.appCore.enabledFlags`; `useChartMaxSeries`
- * reads the flag through the OPTIONAL adapter, so the stories that name no flag
- * above render the pre-ISS-5523 view rather than throwing.
- */
 export const ManySeriesCapped: Story = {
   args: { versions, usageSessions },
   parameters: {
     appCore: {
-      enabledFlags: [CHART_DISTINGUISHABLE_SERIES_FEATURE_FLAG_KEY],
+      enabledFlags: [],
       queryData: [
         [
           agentComponentTokenTrendKeys.detail(SLUG),
@@ -362,20 +256,10 @@ export const ManySeriesCapped: Story = {
   },
 };
 
-/**
- * Eleven models — exactly one past the cap, and the boundary the fold threshold
- * originally got wrong (whitlockk review). It folded nothing here, drew all eleven,
- * and painted the eleventh in the colour reserved for the aggregate band.
- *
- * Correct rendering: ten named models plus "Other models (1)". Worth pinning
- * precisely because it looks unremarkable — the failure mode was a real model
- * quietly wearing the neutral, which reads as legitimate until you compare it
- * against the band in the story above.
- */
 export const CappedAtBoundary: Story = {
   parameters: {
     appCore: {
-      enabledFlags: [CHART_DISTINGUISHABLE_SERIES_FEATURE_FLAG_KEY],
+      enabledFlags: [],
       queryData: [
         [
           agentComponentTokenTrendKeys.detail(SLUG),

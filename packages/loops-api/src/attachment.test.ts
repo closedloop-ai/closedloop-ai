@@ -72,9 +72,6 @@ describe("extractInlineImageAttachmentIds", () => {
     ).toEqual([]);
   });
 
-  // The one bound this parser does NOT have. Pinned to ACTUAL behaviour so a
-  // reader cannot take the suite as promising a markdown-aware predicate: a
-  // caller that gates VISIBILITY on this must tolerate it.
   it("BOUND: still matches a ref inside a fenced code block (no fence awareness)", () => {
     expect(
       extractInlineImageAttachmentIds(
@@ -95,8 +92,6 @@ describe("extractInlineImageAttachmentIds", () => {
   });
 
   it("does not match an alt text left unterminated by an escaped close bracket", () => {
-    // `![a\](ref)` never closes its alt text, so CommonMark renders no image and
-    // the id must not be reported as one the body already shows.
     const unterminated = String.raw`![a\](attachment://${FIRST_ID})`;
 
     expect(extractInlineImageAttachmentIds(unterminated)).toEqual([]);
@@ -155,8 +150,6 @@ describe("inline image resolve batching", () => {
       pastCap.slice(0, MAX_INLINE_IMAGE_RESOLVE_BATCH_SIZE),
       [pastCap.at(-1)],
     ]);
-    // The endpoint rejects the whole request over the cap, so a chunk that
-    // exceeds it takes every ref in that chunk down with it.
     for (const chunk of chunks) {
       expect(chunk.length).toBeLessThanOrEqual(
         MAX_INLINE_IMAGE_RESOLVE_BATCH_SIZE

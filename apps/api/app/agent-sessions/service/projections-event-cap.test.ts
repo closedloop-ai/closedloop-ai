@@ -1,18 +1,3 @@
-/**
- * ISS-5075: the session-detail `events` read shape, pinned as one object.
- *
- * The three parts only mean something together. The `take` is what bounds the
- * read; the deterministic `orderBy` is what makes the bounded set a stable
- * chronological PREFIX rather than an arbitrary sample; and the explicit
- * `select` is the five columns the projection maps, so the bounded read stops
- * carrying the parent id, row id, and per-row `createdAt` it discards. Reading
- * one row PAST the ceiling is what makes a read that HIT it detectable.
- *
- * Its own file because `projections.test.ts` is on the shrink-only grandfather
- * list — the sibling suite there keeps the looser ordering assertion it always
- * had, and this pins the whole shape.
- */
-
 import { SESSION_DETAIL_EVENT_MAX_ROWS } from "@repo/api/src/types/agent-session-detail-limits";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {

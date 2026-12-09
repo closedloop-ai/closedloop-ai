@@ -1,34 +1,16 @@
 import type { AgentSessionListItem } from "@repo/api/src/types/agent-session";
-import { withDb } from "@repo/database";
+import { Prisma, withDb } from "@repo/database";
 import { sessionTranscriptGroupKey } from "../transcript-availability";
 import { isUuid } from "./coercion";
 import { loadListCustomFieldValues } from "./list-custom-field-values";
 import { loadListTranscriptVerdicts } from "./list-transcript-dispositions";
+import { withLogicalSessionUsageForRecords } from "./logical-session-usage";
 import { toSessionListItem } from "./projections";
-import { findSourceArtifactsById } from "./query-builder";
 import { agentSessionListSelectForOrganization } from "./records";
-import { SESSION_DEFAULT_ORDER_BY } from "./session-sort-order";
 
-/**
- * Fetch org-scoped session list-item summaries for a set of Session artifact
- * ids (`SessionDetail.artifactId`), in the same wire shape the Sessions page
- * consumes. Reuses `agentSessionListSelect` + `toSessionListItem` so callers
- * (e.g. the agent-component detail "Sessions" tab) never re-derive the list
- * projection. Rows are org-scoped via `artifact.organizationId`; ids from
- * another org are silently dropped. Ordered by the canonical
- * `SESSION_DEFAULT_ORDER_BY`. An empty id list short-circuits with no query.
- *
- * Extracted from the `agentSessionsService` composition root (FEA-4276): it is
- * the same list-page read + cost-reconciled projection concern as
- * `list-page-fetch.ts`, so it lives beside it rather than fattening `service.ts`.
- */
 export async function listSessionsByArtifactIds(
   organizationId: string,
   artifactIds: readonly string[],
-  // ISS-5464: optional row bound, applied as `take` INSIDE the query so the
-  // per-row enrichment below (source artifacts, reconciled costs, transcript
-  // dispositions) runs over the retained rows only rather than over every id the
-  // caller passed. Omitted means unbounded, as before.
   limit?: number
 ): Promise<AgentSessionListItem[]> {
   const ids = [...new Set(artifactIds)].filter(isUuid);
@@ -36,44 +18,31 @@ export async function listSessionsByArtifactIds(
     return [];
   }
 
-  const records = await withDb((db) =>
+  const orderedIds = await readOrderedSessionIds(organizationId, ids, limit);
+  const unorderedRecords = await withDb((db) =>
     db.sessionDetail.findMany({
       where: {
-        artifactId: { in: ids },
+        artifactId: { in: orderedIds },
         artifact: { is: { organizationId } },
       },
       select: agentSessionListSelectForOrganization(organizationId),
-      // ISS-5464: the canonical Sessions order, NOT a hand-rolled
-      // `{ lastActivityAt: "desc" }`. The nulls-first hazard that was half this
-      // reason is gone — ISS-6463 made `lastActivityAt` NOT NULL — but the other
-      // half is load-bearing and unchanged once `take` moves the slice
-      // server-side: a bare column is not a total order, so rows tied on
-      // `lastActivityAt` would be cut at an arbitrary, run-to-run-unstable
-      // boundary once the planner takes a top-N path (the ISS-5307 class of
-      // bug). `SESSION_DEFAULT_ORDER_BY` closes ties with `sessionStartedAt`
-      // then the unique artifact key.
-      orderBy: SESSION_DEFAULT_ORDER_BY,
-      // Floor at 1 so a caller passing 0/negative cannot invert into "no bound";
-      // `undefined` keeps the unbounded read.
-      ...(limit === undefined ? {} : { take: Math.max(1, limit) }),
     })
   );
-
-  const sourceArtifactsById = await findSourceArtifactsById(
-    organizationId,
-    records.map((record) => record.sourceArtifactId)
+  const recordById = new Map(
+    unorderedRecords.map((record) => [record.artifactId, record])
   );
-  // ISS-4621 (review): batch the transcript disposition exactly like the main
-  // Sessions list, so this surface's `cloudSyncState` goes through the same
-  // reconciliation. Passing `undefined` here left the pre-ISS-4621 hardcoded
-  // `synced` on the agent-component "Sessions" tab while list/detail reported
-  // `pending` for the same missing/uploading transcript.
+  const storedRecords = orderedIds.flatMap((id) => {
+    const record = recordById.get(id);
+    return record === undefined ? [] : [record];
+  });
+
+  const records = await withLogicalSessionUsageForRecords(
+    organizationId,
+    storedRecords
+  );
   const transcriptVerdictByKey = await loadListTranscriptVerdicts(
     organizationId,
-    records.map((record) => ({
-      computeTargetId: record.computeTarget.id,
-      externalSessionId: record.externalSessionId,
-    }))
+    records
   );
   const customFieldValuesBySessionId = await loadListCustomFieldValues(
     organizationId,
@@ -83,7 +52,6 @@ export async function listSessionsByArtifactIds(
   return records.map((record) =>
     toSessionListItem(
       record,
-      sourceArtifactsById,
       transcriptVerdictByKey.get(
         sessionTranscriptGroupKey({
           computeTargetId: record.computeTarget.id,
@@ -96,4 +64,29 @@ export async function listSessionsByArtifactIds(
         : (customFieldValuesBySessionId.get(record.artifactId) ?? [])
     )
   );
+}
+
+async function readOrderedSessionIds(
+  organizationId: string,
+  ids: readonly string[],
+  limit: number | undefined
+): Promise<string[]> {
+  const limitSql =
+    limit === undefined
+      ? Prisma.empty
+      : Prisma.sql`LIMIT ${Math.max(1, limit)}`;
+  const rows = await withDb(
+    (db) => db.$queryRaw<{ artifactId: string }[]>`
+      SELECT sd.artifact_id AS "artifactId"
+      FROM session_detail sd
+      JOIN artifacts a ON a.id = sd.artifact_id
+      WHERE sd.artifact_id = ANY(${[...ids]}::uuid[])
+        AND a.organization_id = ${organizationId}::uuid
+      ORDER BY COALESCE(sd.merged_last_activity_at, sd.last_activity_at) DESC,
+               sd.session_started_at DESC,
+               sd.artifact_id DESC
+      ${limitSql}
+    `
+  );
+  return rows.map((row) => row.artifactId);
 }

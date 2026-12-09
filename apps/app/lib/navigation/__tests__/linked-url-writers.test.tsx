@@ -1,7 +1,12 @@
-import { useDocumentsGroupLink } from "@repo/app/documents/hooks/use-documents-group-link";
+import { useDocumentVersionParam } from "@repo/app/documents/hooks/use-document-version-param";
 import { useArtifactHierarchyExpansion } from "@repo/app/shared/hooks/use-artifact-hierarchy-expansion";
 import { useLinkedSearchWriter } from "@repo/app/shared/hooks/use-linked-search-writer";
+import {
+  TabHistoryMode,
+  useTabParam,
+} from "@repo/app/shared/hooks/use-tab-param";
 import { HIERARCHY_EXPANDED_PARAM } from "@repo/app/shared/lib/hierarchy-expanded-param";
+import { useLinkedGroupParamWriter } from "@repo/app/shared/test-fixtures/linked-group-param-writer";
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { usePath } from "@repo/navigation/use-path";
 import { useSearchParamsValue } from "@repo/navigation/use-search-params-value";
@@ -17,11 +22,6 @@ import { useMemo, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppNavigationProvider, nextNavigationAdapter } from "../next-adapter";
 
-// This suite exercises the REAL port + Next adapter over a router that behaves
-// like the production App Router: `replace` lags the search-params snapshot, a
-// navigation discards a pending replace, a push to the current URL uses
-// replaceState, and every hook gets its own params copy. Opt out of the global
-// port shims.
 vi.unmock("@repo/navigation/use-navigation");
 vi.unmock("@repo/navigation/use-path");
 vi.unmock("@repo/navigation/use-route-params");
@@ -35,6 +35,7 @@ const START_QUERY = "owners=ada&statuses=todo";
 const router = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   const state = {
+    heldPushes: null as string[] | null,
     params: new URLSearchParams(),
     pendingReplace: null as string | null,
     replaced: [] as string[],
@@ -53,6 +54,10 @@ const router = vi.hoisted(() => {
       return () => listeners.delete(listener);
     },
     push: (href: string) => {
+      if (state.heldPushes) {
+        state.heldPushes.push(href);
+        return;
+      }
       state.pendingReplace = null;
       const current = `${globalThis.window.location.pathname}${globalThis.window.location.search}`;
       if (href === current) {
@@ -87,7 +92,6 @@ vi.mock("next/navigation", () => ({
   }),
   usePathname: () => PATH,
   useParams: () => ({ orgSlug: "acme" }),
-  // The production App Router memoizes a new object per hook instance.
   useSearchParams: () => {
     const shared = useSyncExternalStore(
       router.subscribe,
@@ -128,6 +132,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 function startAt(query: string) {
   globalThis.window.history.replaceState(null, "", `${PATH}?${query}`);
   router.state.params = new URLSearchParams(query);
+  router.state.heldPushes = null;
   router.state.pendingReplace = null;
   router.state.replaced = [];
 }
@@ -174,10 +179,7 @@ describe("linked URL writers on the real Next navigation adapter", () => {
     const { result } = renderHook(
       () => ({
         expansion: useArtifactHierarchyExpansion("web:expansion", true),
-        group: useDocumentsGroupLink({
-          expansionStorageKey: "web:group",
-          groupByStorageKey: "web:group-by",
-        }),
+        group: useLinkedGroupParamWriter(),
       }),
       { wrapper }
     );
@@ -269,6 +271,52 @@ describe("linked URL writers on the real Next navigation adapter", () => {
     expect(result.current.writer.readLatest().toString()).toBe(
       `${START_QUERY}&x=1&y=2`
     );
+  });
+
+  it("ISS-12861: a version picked while a tab push is still committing keeps the tab", () => {
+    const { result } = renderHook(
+      () => ({
+        tab: useTabParam({
+          defaultTab: "details",
+          historyMode: TabHistoryMode.Push,
+          validTabs: ["details", "activity"],
+        }),
+        version: useDocumentVersionParam(),
+      }),
+      { wrapper }
+    );
+    router.state.heldPushes = [];
+
+    act(() => result.current.tab.setActiveTab("activity"));
+    act(() => result.current.version.selectVersion(3, { isLatest: false }));
+
+    expect(router.state.heldPushes).toEqual([
+      `${PATH}?${START_QUERY}&tab=activity`,
+      `${PATH}?${START_QUERY}&tab=activity&version=3`,
+    ]);
+  });
+
+  it("ISS-12861: a Link click while a pushed write is still committing clears the queue", () => {
+    const { result } = mountWriter();
+    router.state.heldPushes = [];
+    act(() =>
+      result.current.writer.pushSearch(
+        `${START_QUERY}&b=2`,
+        result.current.navigation.navigate
+      )
+    );
+    expect(result.current.writer.readLatest().toString()).toBe(
+      `${START_QUERY}&b=2`
+    );
+    render(
+      <nextNavigationAdapter.Link href={`${PATH}?${START_QUERY}`}>
+        same page
+      </nextNavigationAdapter.Link>
+    );
+
+    fireEvent.click(screen.getByText("same page"));
+
+    expect(result.current.writer.readLatest().toString()).toBe(START_QUERY);
   });
 
   it("R4: a Back then Forward pair clears the queue", async () => {

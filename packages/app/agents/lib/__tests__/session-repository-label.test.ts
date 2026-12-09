@@ -31,18 +31,12 @@ describe("session repository identity (FEA-3780)", () => {
   });
 
   it("preserves the stored spelling verbatim", () => {
-    // The Repository facet groups on the STORED value, so a label that
-    // lowercased or rewrote it would no longer match the option it sits under.
-    // (`normalizeRepoFullName` in packages/api/src/types/branch.ts is the
-    // artifact-key normalizer and DOES lowercase — different lane, see the
-    // module doc.)
     expect(
       resolveSessionRepositoryLabel({ repositoryFullName: "Owner/Repo.js" })
     ).toBe("Owner/Repo.js");
   });
 
   it("falls back to the `repo` alias when `repositoryFullName` is absent", () => {
-    // Version skew: an older producer that populated only `repo`.
     expect(
       resolveSessionRepositoryLabel({
         repositoryFullName: null,
@@ -79,20 +73,11 @@ describe("session repository identity (FEA-3780)", () => {
     ["repeated slashes", "//"],
     ["slashes and whitespace", "  / "],
   ])("rejects %s — it carries no identity", (_label, value) => {
-    // The predicate itself is covered in `@repo/lib/sessions/repository-identity`
-    // (ISS-4996 moved it there so the ingest schema can share it); this asserts
-    // the LABEL the surface renders for such a value.
     expect(resolveSessionRepositoryLabel({ repositoryFullName: value })).toBe(
       SESSION_REPOSITORY_UNKNOWN_LABEL
     );
   });
 
-  // `resolveRepoFullName` (apps/desktop/src/server/operations/git-helpers.ts)
-  // captures the one-slash tail of ANY origin remote — no host check, no
-  // character class — so these all resolve and persist for real users. An
-  // `owner/repo` char-class guard here would render "Unknown" for a repository
-  // that genuinely resolved, AND disagree with the Repository facet, which
-  // still offers the stored value.
   it.each([
     ["a local-path remote", "my projects/repo"],
     ["a gitolite remote", "~user/repo"],
@@ -133,16 +118,10 @@ describe("toGitHubRepoPath", () => {
     ["a three-segment path", "group/subgroup/repo"],
     ["a single segment", "closedloop-ai"],
   ])("rejects %s — it cannot become a github.com URL", (_label, value) => {
-    // Stricter than the display label on purpose: these are legitimate repo
-    // LABELS (covered above) but would build a broken github.com link.
     expect(toGitHubRepoPath(value)).toBe(null);
   });
 });
 
-/**
- * ISS-4996 — an absent repository and a stored-but-unreadable one are different
- * facts, and the Sessions grid rendered both as the same word.
- */
 describe("resolveSessionRepositoryDisplay (ISS-4996)", () => {
   it("resolves a real remote", () => {
     expect(

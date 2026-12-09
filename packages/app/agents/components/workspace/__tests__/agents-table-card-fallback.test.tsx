@@ -13,14 +13,6 @@ import { AgentsTable } from "../agents-table";
 
 const INVOCATIONS_COLUMN_LABEL = "Invocations";
 
-// FEA-3866: the GridTable card fallback on the Agents table. `mode` is forwarded
-// to GridTable; `compact` forces the card list and `expanded` forces the grid,
-// so the layout is deterministic in jsdom without a real container-width
-// measurement. `auto` (the default) measures the container and picks a layout at
-// runtime — covered by the 360px Playwright spec, not here.
-
-// The sd3 Tooltip renders in a portal that never mounts in jsdom; mock it so the
-// name-lead trigger stays inline for assertion, matching the sibling suite.
 vi.mock("@repo/design-system/components/ui/tooltip", async () => {
   const { mockTooltipModule } = await import("@repo/app/test/mocks/tooltip");
   return mockTooltipModule();
@@ -58,9 +50,7 @@ function renderTable(
       items={items}
       metricMode={AgentMetricMode.LocPerDollar}
       mode={mode}
-      onSort={() => {
-        // sorting is not under test here
-      }}
+      onSort={() => {}}
       sortBy="metric"
       sortDir="desc"
     />,
@@ -80,9 +70,6 @@ describe("AgentsTable card fallback (FEA-3866)", () => {
       "compact"
     );
 
-    // The card header carries the component name lead (the no-href path renders
-    // the name as the tooltip's native <button> trigger; the mocked tooltip also
-    // mirrors it into always-present content, so match the interactive trigger).
     expect(
       screen.getByRole("button", { name: "acme/refactor-agent" })
     ).toBeInTheDocument();
@@ -100,10 +87,6 @@ describe("AgentsTable card fallback (FEA-3866)", () => {
       "shrink-0"
     );
 
-    // The body is a definition list: each remaining visible column is a `<dt>`
-    // label + `<dd>` value. Type + metric lead the header, so they are not
-    // repeated as body labels. The `<dt>`/`<dd>` pairing is what a screen reader
-    // announces.
     const authorsLabel = screen.getByText(AGENT_COMPONENT_AUTHORS_LABEL);
     expect(authorsLabel.tagName).toBe("DT");
     const invocationsLabel = screen.getByText(INVOCATIONS_COLUMN_LABEL);
@@ -112,9 +95,6 @@ describe("AgentsTable card fallback (FEA-3866)", () => {
     expect(invocationsValue.tagName).toBe("DD");
     expect(within(invocationsValue).getByText("128")).toBeInTheDocument();
 
-    // The row-actions affordance is reachable in the card header. FEA-3220
-    // replaced the placeholder button with the real AgentRowActionsMenu kebab
-    // trigger, which is labelled "Component actions".
     expect(
       screen.getByRole("button", { name: "Component actions" })
     ).toBeInTheDocument();
@@ -123,10 +103,6 @@ describe("AgentsTable card fallback (FEA-3866)", () => {
   it("renders the grid, not cards, in expanded mode (desktop regression guard)", () => {
     renderTable([makeComponent({})], "expanded");
 
-    // The grid renders its column header labels; the card body definition list
-    // does not exist. FEA-4098 (Slice 3): Owner header is gone; the Authors
-    // column header is the people column. FEA-4266: renamed Collaborators →
-    // Authors.
     expect(screen.getByText(AGENT_COMPONENT_AUTHORS_LABEL)).toBeInTheDocument();
     expect(
       screen.queryByRole("term", { name: INVOCATIONS_COLUMN_LABEL })
@@ -135,14 +111,8 @@ describe("AgentsTable card fallback (FEA-3866)", () => {
 });
 
 describe("AgentsTable alwaysShowActions (FEA-3872)", () => {
-  // The RN-parity seam: the grid's row-actions cell hover-reveals by default
-  // (opacity-0 + touch:/group-hover: overrides). With `alwaysShowActions`, the
-  // reveal classes are dropped so the affordance is always painted — this is
-  // what a hover-less surface (React Native) needs. Assert on the rendered
-  // class state on the action button's wrapper.
   function actionsWrapper(): HTMLElement {
     const button = screen.getByRole("button", { name: "Component actions" });
-    // The wrapper is the button's parent <div> carrying the visibility classes.
     return button.parentElement as HTMLElement;
   }
 

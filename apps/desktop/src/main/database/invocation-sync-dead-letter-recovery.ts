@@ -1,8 +1,3 @@
-/**
- * @file invocation-sync-dead-letter-recovery.ts
- * @description Target-scoped recovery for invocation outbox dead letters whose
- * terminal cause is safe to retry in place.
- */
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_DELIVERY_KEY_PREFIX,
   AgentComponentInvocationSyncLocalError,

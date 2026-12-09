@@ -1,26 +1,3 @@
-/**
- * ISS-9969 / ISS-9971, unconditional since ISS-10636 — the Sessions Cost card:
- * one basis (the subscription-inclusive total), one tooltip, and the same figure
- * the Dashboard KPI renders on the same fixture.
- *
- * NOT one phrase, since the operator ruling of 2026-09-20: this card's own label
- * is ruling 7's alias "Cost", because the canonical phrase plus its info trigger
- * does not fit one line at the strip's card widths. What the two surfaces still
- * share — and what the cross-surface case below pins — is the FIGURE and the
- * tooltip. The alias never travels alone: opening the card's own info control
- * states the canonical what/how, which is asserted here on both surfaces.
- *
- * ISS-10636 AC-5: every case here mounts with NO flag seeded, because that is
- * the state every real user is in. The suite used to seed
- * `total-estimated-cost-metrics` to reach this surface, which proved only that
- * the gate-ON path worked while the whole population sat on the closed default —
- * and on desktop, where a signed-out account resolves every PostHog key `false`
- * by construction, no configuration could have opened it.
- *
- * The Sessions cases mount with no provider AT ALL; the Dashboard row needs one
- * and gets an EMPTY one. Between them a reintroduced gate cannot pass: it would
- * resolve closed in both.
- */
 import type { AgentSessionUsageSummary } from "@repo/api/src/types/agent-session";
 import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
 import { InsightsSection, KpiFormat } from "@repo/api/src/types/insights";
@@ -51,7 +28,6 @@ import { SessionsSummaryCards } from "../sessions-summary-cards";
 const IF_BILLED_TO_API_PATTERN = /\+\$\d[\d,]* if billed to API/;
 const DOLLAR_FIGURE_PATTERN = /\$[\d,.]+/;
 
-/** Reconciles (2030 + 42 + 16,783 = 18,855), so breakdown is granted. */
 function splitUsageFixture(
   overrides: Partial<AgentSessionUsageSummary> = {}
 ): AgentSessionUsageSummary {
@@ -69,12 +45,10 @@ function splitUsageFixture(
   );
 }
 
-/** A producer that cannot stand behind a partition: a negative lane. */
 function unsplittableUsageFixture(): AgentSessionUsageSummary {
   return splitUsageFixture({ subscriptionEstimatedCost: -1 });
 }
 
-/** An adapter with NOTHING enabled — the state every real account resolves to. */
 function withNoFlagsSeeded(children: ReactNode) {
   return (
     <FeatureFlagAdapterProvider
@@ -85,7 +59,6 @@ function withNoFlagsSeeded(children: ReactNode) {
   );
 }
 
-/** No provider at all, which is stronger than an empty one. */
 function renderSessionsStrip(usage: AgentSessionUsageSummary) {
   return render(<SessionsSummaryCards isLoading={false} usage={usage} />);
 }
@@ -102,7 +75,6 @@ function renderDashboardStatsRow(costValue: number) {
     withNoFlagsSeeded(
       <DashboardRowContent
         autonomySeries={undefined}
-        gates={{ agentCollaborationNetwork: true }}
         githubConnect={{
           action: GitHubConnectAction.Connect,
           onConnect: vi.fn(),
@@ -131,7 +103,6 @@ function renderDashboardStatsRow(costValue: number) {
   );
 }
 
-/** The dollar figure a card headlines, read off the card carrying `label`. */
 function headlineFigure(label: string): string {
   const card = screen.getByText(label).closest('[data-slot="card"]');
   if (!card) {
@@ -151,18 +122,10 @@ describe("the Sessions Cost card, with no flag seeded (ISS-10636 AC-5)", () => {
     expect(
       screen.getByText(TOTAL_ESTIMATED_COST_ALIAS_LABEL)
     ).toBeInTheDocument();
-    // The canonical phrase is NOT what this card's face says. Asserted as an
-    // absence so a revert to it fails here rather than passing quietly on a
-    // strip whose whole rank then grows a blank label line.
     expect(screen.queryByText(TOTAL_ESTIMATED_COST_COPY.label)).toBeNull();
     expect(headlineFigure(TOTAL_ESTIMATED_COST_ALIAS_LABEL)).toBe("$18,855");
   });
 
-  // The arm the retired gate used to govern, and the one ISS-10597's ruling is
-  // really about: a producer that cannot substantiate a partition still headlines
-  // the TOTAL. `apiEstimatedCost` ($16,825) backs no headline anywhere now, so a
-  // card that fell back to it would render a figure excluding subscription spend
-  // under a phrase promising "every billing type included".
   it("keeps the total and the label when the producer cannot split", () => {
     renderSessionsStrip(unsplittableUsageFixture());
 
@@ -170,9 +133,6 @@ describe("the Sessions Cost card, with no flag seeded (ISS-10636 AC-5)", () => {
     expect(headlineFigure(TOTAL_ESTIMATED_COST_ALIAS_LABEL)).not.toBe(
       "$16,825"
     );
-    // That caption named the share sitting OUTSIDE an `apiEstimatedCost`
-    // headline; under a total headline it would double-state money the figure
-    // already holds.
     expect(screen.queryByText(IF_BILLED_TO_API_PATTERN)).toBeNull();
   });
 
@@ -188,9 +148,6 @@ describe("the Sessions Cost card, with no flag seeded (ISS-10636 AC-5)", () => {
     const dialog = await screen.findByRole("dialog", {
       name: `About ${TOTAL_ESTIMATED_COST_ALIAS_LABEL}`,
     });
-    // The alias is on the card's FACE only. What it opens is the canonical
-    // explanation, unchanged — which is the condition ruling 7 attaches to the
-    // short form.
     expect(dialog).toHaveTextContent(TOTAL_ESTIMATED_COST_COPY.info.what);
     expect(dialog).toHaveTextContent(TOTAL_ESTIMATED_COST_COPY.info.how);
   });
@@ -201,10 +158,6 @@ describe("Dashboard and Sessions on one fixture, with no flag seeded", () => {
     const user = userEvent.setup();
     const usage = splitUsageFixture();
     const sessions = renderSessionsStrip(usage);
-    // The Sessions card is read by its ALIAS and the Dashboard tile by the
-    // canonical phrase — the two labels diverged with the 2026-09-20 ruling, and
-    // reading each surface by the label it actually renders is what keeps this
-    // case about the FIGURE.
     const sessionsFigure = headlineFigure(TOTAL_ESTIMATED_COST_ALIAS_LABEL);
     sessions.unmount();
 
@@ -212,7 +165,6 @@ describe("Dashboard and Sessions on one fixture, with no flag seeded", () => {
     expect(headlineFigure(TOTAL_ESTIMATED_COST_COPY.label)).toBe(
       sessionsFigure
     );
-    // The producer's own "Cost" label and `sub` are not what this tile renders.
     expect(screen.queryByText("Cost")).toBeNull();
     await user.click(
       screen.getByRole("button", {

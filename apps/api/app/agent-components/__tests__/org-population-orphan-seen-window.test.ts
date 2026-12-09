@@ -1,24 +1,3 @@
-/**
- * ISS-6520: the LIST and the DETAIL must resolve one component's `firstSeenAt`
- * from the same population, on an org large enough that a capped read would see
- * only part of it.
- *
- * Both surfaces read usage ordered `lastInvokedAt desc`, and that ordering key is
- * NOT the column being minimised — so a read capped on rows drops precisely the
- * oldest `firstInvokedAt` and derives a slice minimum that is systematically too
- * recent. The list carried that shape until ISS-5516 replaced its raw-row ceiling
- * with an identity spine plus an UNCAPPED `groupBy` whose `_min(firstInvokedAt)`
- * Postgres computes over every row; the detail reaches the same answer the other
- * way, by routing a truncated lane to the uncapped aggregate (ISS-5577).
- *
- * The fixture is one usage-only identity whose oldest session is also its LEAST
- * recently invoked, so it sorts LAST and is the first row any reintroduced cap
- * would drop — and it is seeded one group PAST the removed ceiling, so a cap at
- * any value up to that ceiling still leaves the component present in the response
- * while silently moving its `firstSeenAt` forward. That is the failure this pins:
- * not a missing row, a plausible wrong date.
- */
-
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { encodeComponentSlug } from "@repo/api/src/types/agent-component-analytics";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,24 +33,10 @@ const COMPONENT_KIND = AgentComponentKind.Tool;
 const COMPONENT_KEY = "bash";
 const COMPONENT_SLUG = encodeComponentSlug(COMPONENT_KIND, COMPONENT_KEY, null);
 
-/**
- * One group PAST the ceiling ISS-5516 removed, so a cap reintroduced at any value
- * up to it still leaves the component PRESENT while silently moving its
- * `firstSeenAt` forward — including at the 20,000-row cap the detail lane still
- * declares.
- */
 const ORPHAN_SESSIONS = REMOVED_ROW_CEILING + 1;
 
 const HOUR_MS = 3_600_000;
 
-/**
- * The population's real bounds and the two instants a cap would answer with
- * instead — every one an independent literal, never re-derived from the fixture
- * builder the assertions are policing. `WINDOW_START` is on the oldest session,
- * which sorts last; `SLICE_START` is what the SECOND-oldest session carries, and
- * is exactly the too-recent answer a read capped at {@link REMOVED_ROW_CEILING}
- * would emit.
- */
 const WINDOW_END = new Date("2026-08-01T00:00:00.000Z");
 const WINDOW_START = new Date("2022-12-06T16:00:00.000Z");
 const SLICE_START = new Date("2022-12-06T17:00:00.000Z");
@@ -91,9 +56,6 @@ describe("ISS-6520 — one component's first-seen instant, list and detail", () 
     });
     const row = findComponent(response);
 
-    // Positive sibling: the newest instant IS inside any slice, so it proves the
-    // fixture was read at all and the `firstSeenAt` assertion is not passing on an
-    // empty population.
     expect({
       firstSeenAt: row?.firstSeenAt,
       lastSeenAt: row?.lastSeenAt,
@@ -101,16 +63,8 @@ describe("ISS-6520 — one component's first-seen instant, list and detail", () 
       firstSeenAt: WINDOW_START.toISOString(),
       lastSeenAt: WINDOW_END.toISOString(),
     });
-    // The slice minimum is a DIFFERENT, entirely plausible instant one hour later.
-    // Naming it is what stops a cap regression from reading as a rounding wobble.
     expect(row?.firstSeenAt).not.toBe(SLICE_START.toISOString());
 
-    // …and the contract is UNCAPPED, not "capped above this fixture" (PR #5913,
-    // whitlockk). The value assertions above are sized against one population, so a
-    // ceiling reintroduced ABOVE {@link REMOVED_ROW_CEILING} — a `take: 50_000` —
-    // leaves them green while `firstSeenAt` goes facet-dependent again the moment
-    // a real org outgrows it. Read the query the lane actually issued and pin the
-    // absence of a `take`, which no fixture size can satisfy vacuously.
     const aggregatePasses = orphanGroupByCalls(
       db.agentComponentSessionUsage
     ).filter((call) => !isIdentitySpineRead(call.by));
@@ -130,22 +84,11 @@ describe("ISS-6520 — one component's first-seen instant, list and detail", () 
       COMPONENT_SLUG
     );
 
-    // The detail lane IS capped, hits its `take`, and reaches this answer through
-    // the uncapped aggregate. Both sides are pinned to the literal rather than to
-    // each other: two surfaces agreeing on a truncated instant would satisfy a
-    // cross-comparison and still be the defect.
     expect(detail?.firstSeenAt).toBe(WINDOW_START.toISOString());
     expect(listRow?.firstSeenAt).toBe(WINDOW_START.toISOString());
   }, 60_000);
 });
 
-/**
- * One usage-only identity across {@link ORPHAN_SESSIONS} sessions, each an hour
- * older than the last. Session 0 carries {@link WINDOW_END}; the final session
- * carries {@link WINDOW_START} and is therefore both the oldest and the least
- * recently invoked — last under `lastInvokedAt desc`, and the first thing a cap
- * discards.
- */
 function usageFixture(): OrphanUsageShape[] {
   const rows: OrphanUsageShape[] = [];
   for (let session = 0; session < ORPHAN_SESSIONS; session++) {
@@ -163,18 +106,6 @@ function usageFixture(): OrphanUsageShape[] {
   return rows;
 }
 
-/**
- * Install the service double over one usage population, backing BOTH the list's
- * identity-scoped `groupBy` pair and the detail's per-identity row read, so the
- * parity asserted above is over one population rather than two fixtures that
- * happen to agree. The org has no inventory rows, which is what routes everything
- * through the usage-only lane.
- *
- * Returns the built client so a test body can read the reads back off it —
- * `buildServiceDb` installs the usage `groupBy` at runtime, and asserting a query
- * shape from inside a mock implementation would be an assertion that may never
- * run.
- */
 function installDb() {
   const rows = usageFixture();
   const db = buildServiceDb(
@@ -206,7 +137,6 @@ function installDb() {
   return db;
 }
 
-/** The component's row in a list response, if the read surfaced it at all. */
 function findComponent(response: { items: { name: string; kind: string }[] }) {
   return response.items.find(
     (item) => item.kind === COMPONENT_KIND && item.name === COMPONENT_KEY

@@ -201,7 +201,7 @@ describe("bounded project hierarchy storage read", () => {
       'hierarchy_mutation_version AS "mutationVersion"'
     );
     expect(versionQuery).not.toContain("artifact_links");
-    expect(result.window.version).toBe("hierarchy");
+    expect(result.window.version).toHaveLength(32);
     expect(result.window.mutationVersion).toBe("mutation");
     const pageQuery = sqlText(queryRaw.mock.calls[1]?.[0]);
     expect(pageQuery).toContain('a.type = ?::"ArtifactType"');

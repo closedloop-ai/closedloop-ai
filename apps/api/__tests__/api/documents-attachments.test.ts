@@ -21,7 +21,6 @@ import {
   MAX_FILE_SIZE_BYTES,
 } from "@/app/documents/[id]/attachments/validators";
 import { attachmentInlineImageCreateService } from "@/app/documents/attachment-inline-image-create-service";
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
 import {
   attachmentsService,
   DeleteAttachmentErrorCode,
@@ -66,9 +65,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 vi.mock("@/lib/identifier-utils", () => ({
   resolveDocumentId: vi.fn(async (id: string) => id),
 }));
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
-}));
 vi.mock("@/app/documents/attachment-inline-image-create-service", () => ({
   attachmentInlineImageCreateService: {
     createInlineImageAttachment: vi.fn(),
@@ -93,7 +89,6 @@ vi.mock("@/app/documents/attachments-service", () => ({
     resolveInlineImages: vi.fn(),
   },
 }));
-// Mock @repo/aws with factory to prevent S3Client instantiation (requires AWS_REGION at module level)
 vi.mock("@repo/aws", () => ({
   deleteArtifact: vi.fn(),
   getSignedDownloadUrlWithDisposition: vi.fn(),
@@ -105,7 +100,6 @@ describe("POST /api/artifacts/:id/attachments", () => {
     vi.clearAllMocks();
     mockAuthContext = createTestAuthContext();
     vi.mocked(resolveDocumentId).mockImplementation(async (id: string) => id);
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(false);
   });
 
   it("returns 400 when mimeType is not in the allowed list", async () => {
@@ -318,16 +312,14 @@ describe("POST /api/artifacts/:id/attachments", () => {
     );
 
     expect(response.status).toBe(404);
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
     expect(attachmentsService.requestDirectUpload).not.toHaveBeenCalled();
   });
 
-  it("allows write-scoped API-key callers only when the MCP upload flag is enabled", async () => {
+  it("allows write-scoped API-key callers with the retired flag absent", async () => {
     mockAuthContext = createTestAuthContext({
       authMethod: "api_key",
       apiKeyScopes: ["write"],
     });
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(true);
     vi.mocked(attachmentsService.requestDirectUpload).mockResolvedValue(
       Result.ok({
         attachmentId: "attachment-1",
@@ -352,10 +344,6 @@ describe("POST /api/artifacts/:id/attachments", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(isMcpAttachmentUploadEnabled).toHaveBeenCalledWith({
-      clerkUserId: mockAuthContext.clerkUserId,
-      userId: mockAuthContext.user.id,
-    });
     expect(attachmentsService.requestDirectUpload).toHaveBeenCalledWith(
       "artifact-1",
       mockAuthContext.user.organizationId,
@@ -366,35 +354,6 @@ describe("POST /api/artifacts/:id/attachments", () => {
       AttachmentPurpose.Context,
       undefined
     );
-  });
-
-  it("fails API-key callers closed when the MCP upload flag is disabled before service side effects", async () => {
-    mockAuthContext = createTestAuthContext({
-      authMethod: "api_key",
-      apiKeyScopes: ["write"],
-    });
-
-    const request = createMockRequest({
-      method: "POST",
-      url: "http://localhost:3002/api/artifacts/artifact-1/attachments",
-      body: {
-        filename: "report.pdf",
-        mimeType: "application/pdf",
-        sizeBytes: 2048,
-      },
-    });
-    const response = await POST(
-      request,
-      createMockRouteContext({ id: "artifact-1" })
-    );
-
-    expect(response.status).toBe(403);
-    const json = await response.json();
-    expect(json).toMatchObject({
-      code: AttachmentUploadResponseErrorCode.McpUploadDisabled,
-      success: false,
-    });
-    expect(attachmentsService.requestDirectUpload).not.toHaveBeenCalled();
   });
 
   it("bypasses the MCP upload feature flag for browser session callers", async () => {
@@ -422,7 +381,6 @@ describe("POST /api/artifacts/:id/attachments", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
   });
 
   it("returns retry metadata and Retry-After when the direct upload limiter rejects", async () => {
@@ -476,7 +434,6 @@ describe("POST /api/artifacts/:id/attachments", () => {
 
     expect(response.status).toBe(403);
     expect(resolveDocumentId).not.toHaveBeenCalled();
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
     expect(attachmentsService.requestDirectUpload).not.toHaveBeenCalled();
   });
 });
@@ -486,7 +443,6 @@ describe("POST /api/artifacts/:id/attachments/images", () => {
     vi.clearAllMocks();
     mockAuthContext = createTestAuthContext();
     vi.mocked(resolveDocumentId).mockImplementation(async (id: string) => id);
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(false);
   });
 
   it("creates an inline image attachment for browser session callers without checking the MCP flag", async () => {
@@ -508,7 +464,6 @@ describe("POST /api/artifacts/:id/attachments/images", () => {
     const json = await response.json();
     expect(json.success).toBe(true);
     expect(json.data).toEqual(INLINE_IMAGE_ATTACHMENT_RESULT);
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
     expect(
       attachmentInlineImageCreateService.createInlineImageAttachment
     ).toHaveBeenCalledWith(
@@ -522,12 +477,11 @@ describe("POST /api/artifacts/:id/attachments/images", () => {
     );
   });
 
-  it("allows write-scoped API-key callers only when the MCP upload flag is enabled", async () => {
+  it("allows write-scoped API-key callers with the retired flag absent", async () => {
     mockAuthContext = createTestAuthContext({
       authMethod: "api_key",
       apiKeyScopes: ["write"],
     });
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(true);
     vi.mocked(
       attachmentInlineImageCreateService.createInlineImageAttachment
     ).mockResolvedValue(Result.ok(INLINE_IMAGE_ATTACHMENT_RESULT));
@@ -542,66 +496,9 @@ describe("POST /api/artifacts/:id/attachments/images", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(isMcpAttachmentUploadEnabled).toHaveBeenCalledWith({
-      clerkUserId: mockAuthContext.clerkUserId,
-      userId: mockAuthContext.user.id,
-    });
     expect(
       attachmentInlineImageCreateService.createInlineImageAttachment
     ).toHaveBeenCalled();
-  });
-
-  it("fails API-key callers closed when the MCP upload flag is disabled before service side effects", async () => {
-    mockAuthContext = createTestAuthContext({
-      authMethod: "api_key",
-      apiKeyScopes: ["write"],
-    });
-
-    const response = await CreateInlineImageAttachment(
-      createInlineImageRequest({
-        filename: "diagram.png",
-        mimeType: "image/png",
-        dataBase64: PNG_BASE64,
-      }),
-      createMockRouteContext({ id: "artifact-1" })
-    );
-
-    expect(response.status).toBe(403);
-    const json = await response.json();
-    expect(json).toMatchObject({
-      code: AttachmentUploadResponseErrorCode.McpUploadDisabled,
-      success: false,
-    });
-    expect(
-      attachmentInlineImageCreateService.createInlineImageAttachment
-    ).not.toHaveBeenCalled();
-  });
-
-  it("fails disabled API-key callers closed before parsing invalid inline image bodies", async () => {
-    mockAuthContext = createTestAuthContext({
-      authMethod: "api_key",
-      apiKeyScopes: ["write"],
-    });
-
-    const response = await CreateInlineImageAttachment(
-      createInlineImageRequest({
-        filename: "",
-        mimeType: "",
-        dataBase64: "x".repeat(800 * 1024),
-      }),
-      createMockRouteContext({ id: "artifact-1" })
-    );
-
-    expect(response.status).toBe(403);
-    const json = await response.json();
-    expect(json).toMatchObject({
-      code: AttachmentUploadResponseErrorCode.McpUploadDisabled,
-      success: false,
-    });
-    expect(resolveDocumentId).not.toHaveBeenCalled();
-    expect(
-      attachmentInlineImageCreateService.createInlineImageAttachment
-    ).not.toHaveBeenCalled();
   });
 
   it("returns the inline image payload-too-large code when the raw request body exceeds the route cap", async () => {
@@ -663,7 +560,6 @@ describe("POST /api/artifacts/:id/attachments/images", () => {
 
     expect(response.status).toBe(403);
     expect(resolveDocumentId).not.toHaveBeenCalled();
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
     expect(
       attachmentInlineImageCreateService.createInlineImageAttachment
     ).not.toHaveBeenCalled();

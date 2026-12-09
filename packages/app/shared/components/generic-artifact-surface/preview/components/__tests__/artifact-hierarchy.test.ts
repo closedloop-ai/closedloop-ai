@@ -213,8 +213,6 @@ describe("artifact hierarchy", () => {
     ]);
   });
 
-  // The pure move only. The shell cannot reach this path: `manualOrdering`
-  // without `hierarchy` is unrepresentable in its props (ISS-10480).
   it("reorders a flat artifact set and refuses nesting at one level", () => {
     const artifacts = [
       artifact("first"),

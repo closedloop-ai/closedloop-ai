@@ -38,7 +38,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-/** The flag is on for receipts and binding (PRD-800); the link sync reads it as off. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => false),
@@ -51,10 +50,6 @@ import { POST as createDocument } from "@/app/documents/route";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: a document write and its operation receipt share one
- * transaction, so a receipt that cannot be stored leaves no write behind.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document writes roll back with their receipt",
   () => {
@@ -186,7 +181,6 @@ function countVersions(documentId: string): Promise<number> {
   return withDb((db) => db.documentVersion.count({ where: { documentId } }));
 }
 
-/** The ingest persist step for one session holding a write still awaiting its receipt. */
 async function syncWaitingUpdateClaim(
   world: { organizationId: string },
   agentSessionId: string,

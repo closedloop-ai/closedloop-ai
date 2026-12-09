@@ -3,41 +3,16 @@ import type {
   SyncedAgentSessionTokenUsage,
   TurnActor,
 } from "@repo/api/src/types/agent-session";
+import {
+  buildTraceGroups,
+  type SessionTraceItem,
+  type TraceGroup,
+} from "@repo/app/shared/components/session-trace/trace-groups";
 import { describe, expect, it } from "vitest";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
 import { extractCodexRuntimeMetadata } from "../codex-runtime-metadata";
 import { buildSessionDetailContent } from "../detail-content";
 import { deriveCacheWriteTtlBreakdown } from "../session-cache-write-ttl";
-import {
-  buildTraceGroups,
-  type SessionTraceItem,
-  type TraceGroup,
-} from "../session-trace-groups";
-
-/**
- * ISS-7040 characterization suite. Every literal below was derived from the
- * pre-split implementations and must survive the decomposition byte-for-byte —
- * a value that changes here is a behavior change, not a refactor. Regenerating
- * an expectation from the post-split code would make this suite vacuous, so
- * these stay hand-written.
- *
- * It DELIBERATELY overlaps three existing suites, which keep their own coverage
- * and are not superseded: `detail-content.test.ts` (cache-write TTL, Codex
- * runtime metadata), `detail-content-event-groups.test.ts` (event ordering and
- * bucketing), and `detail-content-subagent-types.test.ts` (the subagent tally).
- * Those assert those contracts through their own callers; this file is the
- * single ISS-7040 oracle
- * that pins all five decomposed domains against ONE fixture set, so a reviewer
- * can read the split's behavioral contract in one place. The trace-ordering
- * block is not duplicated anywhere — `buildTraceGroups` had no direct unit
- * coverage before this suite, only indirect coverage through rendered-component
- * tests.
- *
- * Timestamps in the event fixtures are spaced a full 24h apart at the same wall
- * clock: `getLocalCalendarDateKey` buckets on the LOCAL calendar day, so a
- * narrower gap collapses two buckets into one at eastern UTC offsets and the
- * grouping assertions would pass only in the authoring timezone.
- */
 
 const HUMAN_ACTOR: TurnActor = {
   name: null,
@@ -98,15 +73,8 @@ function promptItem(
   } as SessionTraceItem;
 }
 
-/**
- * The rowless groups — the terminal `end` and an `idle` span, which describes
- * the pause BETWEEN two rows (ISS-8652) — carry no row, so narrow rather than
- * cast.
- */
 function rowsOf(groups: readonly TraceGroup[]): Array<number | null> {
-  return groups.map((group) =>
-    group.kind === "end" || group.kind === "idle" ? null : group.row
-  );
+  return groups.map((group) => ("row" in group ? group.row : null));
 }
 
 function usageRow(

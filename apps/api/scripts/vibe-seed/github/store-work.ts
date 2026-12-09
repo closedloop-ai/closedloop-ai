@@ -23,15 +23,6 @@ import {
 import type { StoreLink } from "./store-links";
 import type { PullRequestFacts } from "./store-refs";
 
-/**
- * ISS-12017: what each pushed golden branch did, recovered from the Desktop
- * store: the commits its sessions made (`git commit` messages from their shell
- * calls), the file changes (their edit tool calls), when each push landed (the
- * store's push links), and the pull request a session opened for it. Commit
- * SHAs are derived from the branch and message, because the store keeps the
- * subject line but not the object id.
- */
-
 export type GitHubPerson = { readonly login: string; readonly id: number };
 
 export type WorkCommit = {
@@ -47,7 +38,6 @@ export type WorkPush = {
   readonly at: Date;
   readonly beforeSha: string;
   readonly afterSha: string;
-  /** The commits this push delivered, oldest first. */
   readonly commits: readonly WorkCommit[];
   readonly linesAdded: number;
   readonly linesRemoved: number;
@@ -148,7 +138,6 @@ type BranchDraft = {
   pullRequests: { number: number; openedAt: number }[];
 };
 
-/** The work of every branch a golden session pushed, keyed by `repo#branch`. */
 export function readBranchWork(
   storePath: string,
   links: readonly StoreLink[],
@@ -175,7 +164,6 @@ export function branchWorkKey(
   return `${repositoryFullName.toLowerCase()}#${branchName}`;
 }
 
-/** A GitHub identity derived from a login, with a stable numeric id. */
 export function gitHubPerson(login: string): GitHubPerson {
   const digest = createHash("sha256").update(login).digest();
   return { login, id: 41_000_000 + (digest.readUInt32BE(0) % 9_000_000) };
@@ -244,11 +232,6 @@ function applyEvent(
   }
 }
 
-/**
- * The branch an event worked on: the branch its own git metadata names when
- * the session pushed that branch, else the session's next push at or after
- * the event (work lands on the branch it is pushed to).
- */
 function eventBranch(
   timeline: SessionTimeline,
   gitBranch: string | null,
@@ -325,7 +308,6 @@ function finishBranch(draft: BranchDraft, nowMs: number): BranchWork {
   };
 }
 
-/** Every push carries at least one commit; a push with none recorded gets one. */
 function commitsCoveringPushes(
   draft: BranchDraft,
   fallbackMessage: string
@@ -410,13 +392,6 @@ function buildPushes(
   return pushes;
 }
 
-/**
- * The facts `gh` would report today: a PR replaced by a later one on the same
- * branch is closed when its successor opens; otherwise it is reviewed for one
- * to four days (ISS-12135: a two-day ceiling left the corpus with no merge in
- * the last week) and then merged, every ninth closed unmerged, or still open
- * when that has not happened by now.
- */
 function pullRequestFacts(input: {
   number: number;
   openedAt: number;
@@ -537,7 +512,6 @@ function humanizeBranchName(branchName: string): string {
   return ticket ? `${ticket.toUpperCase()}: ${sentence}` : sentence;
 }
 
-/** The login a session's machine user pushes as, from its branch prefix or home directory. */
 function sessionPerson(cwd: string | null, branchName: string): GitHubPerson {
   const prefix = BRANCH_OWNER_PREFIX.exec(branchName)?.[1];
   if (prefix !== undefined && !COMMON_BRANCH_PREFIXES.has(prefix)) {
@@ -551,7 +525,6 @@ function sessionPerson(cwd: string | null, branchName: string): GitHubPerson {
   );
 }
 
-/** A link recording that its session pushed the branch. */
 export function isPushLink(link: StoreLink): boolean {
   return (
     link.kind === ArtifactRefTargetKind.Branch &&
@@ -579,12 +552,6 @@ export function derivedSha(seed: string): string {
   return createHash("sha1").update(seed).digest("hex");
 }
 
-/**
- * ISS-12135: a branch whose sessions pushed without one recorded edit (the
- * work happened in a shell or another tool) would show a pull request of
- * +0 -0. It gets one changed file under the branch's name, sized from the
- * branch name so a rerun writes the same change.
- */
 function placeholderEdits(
   draft: BranchDraft
 ): { at: number; edit: FileEdit }[] {

@@ -1,10 +1,3 @@
-/**
- * The legacy per-session `byActor` usage buckets. Split out of
- * `branch-read-service.owner.test.ts`, which owns the canonical Branch
- * Owner/Collaborators identity projection: these cover how already-resolved
- * owners are ROLLED UP into per-actor spend, not how an owner is resolved.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", async () => {
@@ -84,7 +77,6 @@ describe("branchReadService byActor usage buckets (FEA-3457)", () => {
       offset: 0,
     });
 
-    // One bucket per owner, ordered by cost desc (Ada 2.0 before Bob 1.0).
     expect(response.byActor.map((bucket) => bucket.owner)).toEqual([
       "Ada",
       "Bob",
@@ -93,10 +85,6 @@ describe("branchReadService byActor usage buckets (FEA-3457)", () => {
   });
 
   it("keeps distinct owner ids that resolve to the SAME display name as separate byActor buckets (no name-merge double-count)", async () => {
-    // Two different users who happen to share a display name ("Alex Kim").
-    // Grouping byActor by name would collapse them into one bucket and
-    // double-count cost/tokens under a single owner — an attribution bug. They
-    // must stay as two distinct buckets keyed by owner id.
     mockBranchCandidateIds(mockDb, [branchId]);
     mockDb.artifact.findMany.mockResolvedValue([makeBranchRow()]);
     mockDb.artifactLink.findMany.mockResolvedValue([
@@ -123,13 +111,11 @@ describe("branchReadService byActor usage buckets (FEA-3457)", () => {
       offset: 0,
     });
 
-    // Two separate buckets (not one merged "Alex Kim" bucket at 3.00).
     expect(response.byActor).toHaveLength(2);
     expect(response.byActor.map((bucket) => bucket.owner)).toEqual([
       "Alex Kim",
       "Alex Kim",
     ]);
-    // Each bucket keeps its own session's cost — no double-count.
     expect(response.byActor[0].estimatedCostUsd).toBeCloseTo(2, 10);
     expect(response.byActor[1].estimatedCostUsd).toBeCloseTo(1, 10);
   });
@@ -155,7 +141,6 @@ describe("branchReadService byActor usage buckets (FEA-3457)", () => {
       offset: 0,
     });
 
-    // Named owner first, the null (unattributed) bucket last.
     expect(response.byActor.map((bucket) => bucket.owner)).toEqual([
       "Ada",
       null,

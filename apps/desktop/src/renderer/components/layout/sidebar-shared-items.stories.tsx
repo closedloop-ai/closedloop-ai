@@ -52,62 +52,15 @@ import {
   useDesktopSidebarSearch,
 } from "./sidebar-shared-items";
 
-/**
- * The v2 arm passes `text-sm` because `SidebarMenuButton` bases at `text-base`,
- * which is one size too large beside the v2 nav rows. The legacy arm passes
- * nothing. Declared above the meta, which reads it while this module evaluates.
- */
-const V2_INVITE_CLASS = "text-sm";
-/** The control's key for "no class", which `mapping` resolves to `undefined`. */
-const LEGACY_INVITE_KEY = "default";
-
-/**
- * ISS-9734 / PLN-2016 D7: the pieces of desktop sidebar chrome that BOTH the
- * legacy tree and the shell-sidebar-v2 tree render, extracted so a rollback
- * stays a flag flip and the two arms cannot drift.
- *
- * Every export here is a small piece of a bigger column, so the canvases put it
- * in the one place it ships: a sidebar-width column on the sidebar's own
- * background. Sidebar chrome that looks balanced at page width can still wrap
- * or clip at 16rem, which is the only width it ever renders at.
- *
- * Auth, platform and the session-limits snapshot all arrive over the preload
- * bridge, so each story installs a stub bridge instead of mocking hooks (a story
- * cannot `vi.mock`). The stub is installed during render and RESTORED on unmount
- * — the Storybook sweep mounts every story into one shared jsdom, and a partial
- * `window.desktopApi` left behind changes what shared code does three packages
- * away (see `sidebar-account-footer.stories.tsx`, which learned this the hard
- * way).
- */
 const meta = {
   title: "Composites v1.0/Desktop Shell/Sidebar Shared Items",
   tags: ["deprecated"],
   component: DesktopSidebarFooterItems,
   parameters: { layout: "centered" },
-  args: { inviteClassName: V2_INVITE_CLASS },
-  argTypes: {
-    inviteClassName: {
-      control: {
-        type: "inline-radio",
-        labels: {
-          [LEGACY_INVITE_KEY]: "Default (legacy arm)",
-          [V2_INVITE_CLASS]: "text-sm (v2 arm)",
-        },
-      },
-      // The only two values a real arm passes. `default` stands for "no class",
-      // which is `undefined`, and `undefined` cannot ride a URL.
-      options: [LEGACY_INVITE_KEY, V2_INVITE_CLASS],
-      mapping: { [LEGACY_INVITE_KEY]: undefined },
-    },
-  },
+  // No controls: the footer takes no props; each scenario is a named story.
 };
 
 export default meta;
-
-/** What the Controls panel edits, once `mapping` has swapped the key for the value. */
-type FooterArgs = { inviteClassName: string | undefined };
-
-type PlayContext = { args: FooterArgs; canvasElement: HTMLElement };
 
 /**
  * No controls: `SidebarMacDragStrip` takes no props and `useDesktopSidebarSearch`
@@ -117,9 +70,7 @@ type PlayContext = { args: FooterArgs; canvasElement: HTMLElement };
 const NO_CONTROLS = { controls: { disable: true } };
 
 const INVITE_LABEL = "Invite your team";
-/** Body copy of the real `InviteTeamDialog`, which only a signed-in press opens. */
 const INVITE_DIALOG_BODY = "Invite teammates by email";
-/** The pending step a signed-out desktop's Getting started module offers. */
 const GUEST_ACCOUNT_STEP =
   GETTING_STARTED_STEP_CONTENT[PendingOnboardingStep.CreateAccount].label;
 const SESSION_LABEL = "Current session";
@@ -129,48 +80,29 @@ const INVITE_TEAMMATES_STEP = "Invite teammates";
 const STORY_ORG_ID = "org_test";
 const STORY_USER_ID = "user_test";
 
-/**
- * The shell as it actually mounts the footer: signed in, with the invite entry
- * at the v2 type size. With the session-limits toggle off and onboarding
- * complete, the invite entry is the whole footer.
- */
 export const SignedIn = {
   parameters: { appCore: { queryData: onboardingCache() } },
-  render: (args: FooterArgs) =>
-    footerStage({ fixture: { signedIn: true }, ...args }),
-  play: async ({ args, canvasElement }: PlayContext) => {
+  render: () => footerStage({ fixture: { signedIn: true } }),
+  play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     await waitForText(canvasElement, INVITE_LABEL);
-    assertInviteSize(canvasElement, args.inviteClassName);
     assertTextAbsent(canvasElement, SESSION_LABEL);
     assertTextAbsent(canvasElement, INVITE_TEAMMATES_STEP);
-    // A signed-in press opens the real invite dialog, because there is an
-    // organization to invite people into.
     pressButton(canvasElement, INVITE_LABEL);
     await waitForDocumentText(INVITE_DIALOG_BODY);
     await dismissDialog();
   },
 };
 
-/**
- * What a GUEST gets in the same footer (ISS-10942). Not the invite entry: a
- * guest has no organization to invite anyone into, so the row that used to
- * stand here was a signup door wearing an invite label. The Getting started
- * module replaced it, carrying `Create account` as its pending step. Its press
- * resumes the guest run at the Account step (ISS-11480); the run is the one the
- * guided-onboarding host publishes, which this stage does not mount, so the
- * story publishes a recording stand-in.
- */
 export const Guest = {
   parameters: { appCore: { queryData: onboardingCache() } },
-  render: (args: FooterArgs) => (
+  render: () => (
     <PublishedGuestRun>
-      {footerStage({ fixture: { signedIn: false }, ...args })}
+      {footerStage({ fixture: { signedIn: false } })}
     </PublishedGuestRun>
   ),
   play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     postedGuestEvents = [];
     await waitForText(canvasElement, GUEST_ACCOUNT_STEP);
-    // The invite entry is GONE for a guest, not merely relabelled.
     assertTextAbsent(canvasElement, INVITE_LABEL);
     pressButton(canvasElement, GUEST_ACCOUNT_STEP);
     const posted = postedGuestEvents.at(-1);
@@ -184,40 +116,15 @@ export const Guest = {
   },
 };
 
-/**
- * The legacy arm's footer, with no `inviteClassName`: the invite entry keeps the
- * `SidebarMenuButton` default type size. The off tree stays byte-identical while
- * the rollout key is closed, which is why the class is a parameter rather than a
- * new default.
- */
-export const LegacyInviteSize = {
-  args: { inviteClassName: LEGACY_INVITE_KEY },
-  parameters: { appCore: { queryData: onboardingCache() } },
-  render: (args: FooterArgs) =>
-    footerStage({ fixture: { signedIn: true }, ...args }),
-  play: async ({ args, canvasElement }: PlayContext) => {
-    await waitForText(canvasElement, INVITE_LABEL);
-    // The arg is the scenario. It starts as "no class", so the v2 size must be
-    // absent, and it stays true if the Controls panel or a deep link flips it.
-    assertInviteSize(canvasElement, args.inviteClassName);
-  },
-};
-
-/**
- * Behind the `subscriptionSessionLimits` Labs toggle (PRD-538, closed by
- * default) with a live usage snapshot: the two primary bars sit above the
- * invite entry.
- */
 export const SessionLimitsOn = {
   parameters: { appCore: { queryData: onboardingCache() } },
-  render: (args: FooterArgs) =>
+  render: () =>
     footerStage({
       fixture: {
         openFlags: [DESKTOP_SUBSCRIPTION_SESSION_LIMITS_FEATURE_FLAG_KEY],
         sessionLimits: usageSnapshot(),
         signedIn: true,
       },
-      ...args,
     }),
   play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     await waitForText(canvasElement, SESSION_LABEL);
@@ -226,67 +133,42 @@ export const SessionLimitsOn = {
   },
 };
 
-/**
- * Toggle on, but the main process has no snapshot to serve. The footer draws
- * nothing rather than a bar, because an empty bar is pixel-identical to a
- * measured 0% and PRD-538 R6 forbids that lie. On a default macOS install this
- * is the expected outcome, not a failure: capture never reads the Keychain, so a
- * Keychain-only Claude sign-in legitimately has no snapshot.
- */
 export const SessionLimitsOnWithoutSnapshot = {
   parameters: { appCore: { queryData: onboardingCache() } },
-  render: (args: FooterArgs) =>
+  render: () =>
     footerStage({
       fixture: {
         deferSessionLimits: true,
         openFlags: [DESKTOP_SUBSCRIPTION_SESSION_LIMITS_FEATURE_FLAG_KEY],
         signedIn: true,
       },
-      ...args,
     }),
   play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     await waitForText(canvasElement, INVITE_LABEL);
-    // The read is held open by the fixture, so the footer is provably still
-    // reading: the skeleton is what a PENDING snapshot draws.
     await waitForSnapshotPending(canvasElement);
     await deliverSessionLimits(null);
-    // Only now is an absence evidence. The skeleton going is the footer saying
-    // the read landed, so nothing here is timed against a guess about how long
-    // that takes — a wrongly painted 0% bar cannot slip in after the assertion.
     await waitForSnapshotSettled(canvasElement);
     assertTextAbsent(canvasElement, SESSION_LABEL);
     assertTextAbsent(canvasElement, WEEK_LABEL);
   },
 };
 
-/**
- * ISS-8353: the guided-onboarding recovery card sits between the session-limits
- * summary and the invite entry in BOTH footers. Seeded here with a run whose
- * only remaining step is inviting the team, so the card and the invite entry are
- * visible together and their order can be read.
- */
 export const GuidedCardPending = {
   parameters: {
     appCore: { queryData: onboardingCache({ teamInvited: false }) },
   },
-  render: (args: FooterArgs) =>
-    footerStage({ fixture: { signedIn: true }, ...args }),
+  render: () => footerStage({ fixture: { signedIn: true } }),
   play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     await waitForText(canvasElement, INVITE_TEAMMATES_STEP);
     await waitForText(canvasElement, INVITE_LABEL);
   },
 };
 
-/**
- * Realistic use: every slot filled, in the column it ships in. Nav rows above,
- * then the footer run — session limits, the guided card, the invite entry — in
- * the order the footer states once for both arms.
- */
 export const InSidebarColumn = {
   parameters: {
     appCore: { queryData: onboardingCache({ teamInvited: false }) },
   },
-  render: (args: FooterArgs) => (
+  render: () => (
     <Stage
       fixture={{
         openFlags: [DESKTOP_SUBSCRIPTION_SESSION_LIMITS_FEATURE_FLAG_KEY],
@@ -300,7 +182,7 @@ export const InSidebarColumn = {
           <NeighborRow icon={<ListIcon />} label="Sessions" />
         </SidebarMenu>
         <div className="flex flex-col gap-2">
-          <DesktopSidebarFooterItems inviteClassName={args.inviteClassName} />
+          <DesktopSidebarFooterItems />
         </div>
       </div>
     </Stage>
@@ -312,12 +194,6 @@ export const InSidebarColumn = {
   },
 };
 
-/**
- * macOS hides the native title bar, so the stoplight buttons overlay the top-left
- * of the window. The strip reserves a draggable band that clears them off the
- * first nav row and doubles as the window-move handle. It is an empty
- * `aria-hidden` div, so the canvas draws the stoplights it is reserving room for.
- */
 export const MacDragStrip = {
   parameters: NO_CONTROLS,
   render: () => windowChromeStage({ platform: "darwin" }),
@@ -332,10 +208,6 @@ export const MacDragStrip = {
   },
 };
 
-/**
- * Off macOS there are no overlaid stoplights to clear, so the strip renders
- * nothing and the first nav row sits at the top of the column.
- */
 export const NonMacNoDragStrip = {
   parameters: NO_CONTROLS,
   render: () => windowChromeStage({ platform: "linux" }),
@@ -346,10 +218,6 @@ export const NonMacNoDragStrip = {
   },
 };
 
-/**
- * The Sessions search control with nothing typed: an empty field, and no clear
- * affordance because there is nothing to clear.
- */
 export const SearchEmpty = {
   parameters: NO_CONTROLS,
   render: () => searchStage("/sessions"),
@@ -362,11 +230,6 @@ export const SearchEmpty = {
   },
 };
 
-/**
- * Arriving on a `?search=` URL: the field is seeded from the query string, and
- * the clear affordance shows because there is a query to clear. This is the
- * state a copied Sessions link lands in.
- */
 export const SearchWithQuery = {
   parameters: NO_CONTROLS,
   render: () => searchStage(`/sessions?search=${SEARCH_QUERY_PARAM}`),
@@ -387,27 +250,16 @@ const SEARCH_QUERY = "refactor auth middleware";
 const SEARCH_QUERY_PARAM = "refactor%20auth%20middleware";
 const POLL_ATTEMPTS = 120;
 const POLL_INTERVAL_MS = 25;
-/** The footer's own "still reading" affordance — `SessionLimitsLoading`. */
 const SNAPSHOT_SKELETON = '[data-testid="session-limits-loading"]';
 
 type Fixture = {
-  /**
-   * Hold the snapshot read open and let the PLAY answer it, instead of handing
-   * back an already-settled promise. See {@link deliverSessionLimits}.
-   */
   deferSessionLimits?: boolean;
-  /** Flag keys the account's PostHog assignment turns on. */
   openFlags?: readonly string[];
   platform?: "darwin" | "linux";
-  /** `undefined` keeps the bridge without the method, like an older preload. */
   sessionLimits?: SessionLimits | null;
   signedIn: boolean;
 };
 
-/**
- * A usage snapshot captured a minute ago, with reset times measured from now so
- * the relative labels stay meaningful and the stale caveat never fires.
- */
 function usageSnapshot(): SessionLimits {
   const now = Date.now();
   const hoursFromNow = (hours: number) =>
@@ -428,12 +280,6 @@ function usageSnapshot(): SessionLimits {
   };
 }
 
-/**
- * A finished guided run by default, so the recovery card renders nothing and a
- * story that is not about it is not about it. Pass a context override to leave a
- * step pending. Seeded into the query cache under the same key the card reads,
- * which is how the shared card's own stories feed it.
- */
 function onboardingCache(
   context: Partial<GuidedOnboardingSnapshot["context"]> = {}
 ) {
@@ -481,13 +327,8 @@ function storyOnboardingSnapshot(
   };
 }
 
-/** What the Guest story's stand-in run was asked to do, newest last. */
 let postedGuestEvents: OnboardingEventInput[] = [];
 
-/**
- * Publishes a guest run the way `DesktopGuidedOnboardingDialogHost` does, and
- * withdraws it on unmount so it cannot outlive the story in the shared sweep.
- */
 function PublishedGuestRun({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const run: GuidedOnboardingRun = {
@@ -503,15 +344,6 @@ function PublishedGuestRun({ children }: { children: ReactNode }) {
   return children;
 }
 
-/**
- * The real providers over a stubbed preload bridge, rather than mocked hooks:
- * `useGuestOnboarding` reads the auth status through the bridge, and
- * `isMacOS()` reads `desktopApi.platform`, so stubbing the bridge exercises the
- * same resolution path the packaged app takes.
- *
- * `platform` is always set, never left to the user-agent fallback: that fallback
- * would make the same story render a strip on a Mac and none on a Linux CI box.
- */
 function installBridge({
   deferSessionLimits = false,
   openFlags = [],
@@ -558,12 +390,6 @@ function installBridge({
   };
 }
 
-/**
- * Installs the bridge for THIS story only and puts the global back on unmount.
- * Installed during render, not in an effect: a parent's effects run after its
- * children's, and the auth provider reads the bridge in its own mount effect.
- * The restore is load-bearing — see the file comment.
- */
 function Stage({
   children,
   fixture,
@@ -583,16 +409,6 @@ function Stage({
     []
   );
 
-  // No app-core wrapper on purpose (ISS-5697): the QueryClient, auth and API
-  // ports come from the ONE `AppCoreStoryProviders` the preview mounts, and
-  // `DesktopAppCoreProvider` must never be reintroduced here — it caches its
-  // QueryClients module-globally, so they would outlive the story.
-  //
-  // `DesktopFeatureFlagProvider` IS mounted (#7680, whitlockk): the gated footer
-  // reads the flag port, and the preview's static adapter would answer for it —
-  // so a Desktop assignment that never resolves would still render the enabled
-  // state here. Seeding `getDesktopFeatureFlags` on the bridge instead puts the
-  // real desktop resolution path under the story.
   return (
     <DesktopAuthProvider>
       <DesktopFeatureFlagProvider>
@@ -602,17 +418,11 @@ function Stage({
   );
 }
 
-function footerStage({
-  fixture,
-  inviteClassName,
-}: {
-  fixture: Fixture;
-  inviteClassName?: string;
-}): ReactNode {
+function footerStage({ fixture }: { fixture: Fixture }): ReactNode {
   return (
     <Stage fixture={fixture}>
       <div className="flex w-64 flex-col gap-2 rounded-md bg-sidebar p-2 text-sidebar-foreground">
-        <DesktopSidebarFooterItems inviteClassName={inviteClassName} />
+        <DesktopSidebarFooterItems />
       </div>
     </Stage>
   );
@@ -629,11 +439,6 @@ function NeighborRow({ icon, label }: { icon: ReactNode; label: string }) {
   );
 }
 
-/**
- * The strip beside what it reserves room for: the stoplights macOS overlays on
- * the window's top-left, and the first nav row they must clear. The lights are
- * drawn by the story, not the component, so the reserved band can be seen.
- */
 function windowChromeStage({
   platform,
 }: {
@@ -662,12 +467,6 @@ function windowChromeStage({
   );
 }
 
-/**
- * `useDesktopSidebarSearch` is a hook that returns a node, so a story mounts it
- * through a one-line component. Its own memory navigation, nested under the
- * preview's, is what lets each story choose the URL it starts on: the preview's
- * adapter is shared by every story, so seeding a query there would leak.
- */
 function SidebarSearchControl() {
   return <>{useDesktopSidebarSearch()}</>;
 }
@@ -691,24 +490,6 @@ function SearchStage({ initialPath }: { initialPath: string }) {
 
 function searchInput(root: HTMLElement): HTMLInputElement | null {
   return root.querySelector<HTMLInputElement>('input[aria-label="Search"]');
-}
-
-/**
- * The invite button carries the v2 type size exactly when `inviteClassName` is
- * that class. Reading the arg keeps the check true when a control flips it, and
- * it fails if the footer stops passing the prop through.
- */
-function assertInviteSize(
-  root: HTMLElement,
-  inviteClassName: string | undefined
-): void {
-  const button = findButton(root, INVITE_LABEL);
-  const carriesV2Size = button?.classList.contains(V2_INVITE_CLASS) ?? false;
-  if (carriesV2Size !== (inviteClassName === V2_INVITE_CLASS)) {
-    throw new Error(
-      `the footer's type size must follow inviteClassName, which is ${inviteClassName ?? "unset"}`
-    );
-  }
 }
 
 function findButton(root: ParentNode, name: string): HTMLElement | null {
@@ -756,10 +537,6 @@ async function waitForInput(root: HTMLElement): Promise<void> {
   throw new Error("the search field never rendered");
 }
 
-/**
- * Dialogs portal to `document.body`, outside the story canvas, so their copy is
- * read from the document rather than from `canvasElement`.
- */
 async function waitForDocumentText(text: string): Promise<void> {
   for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
     if (document.body.textContent?.includes(text)) {
@@ -776,11 +553,6 @@ function assertDocumentTextAbsent(text: string): void {
   }
 }
 
-/**
- * Closes the open Radix dialog in the story rather than leaving it for teardown:
- * a layer still mounted when the next story runs is what the sweep's DOM-cleanup
- * rules exist to prevent.
- */
 async function dismissDialog(): Promise<void> {
   const dialog = document.querySelector('[role="dialog"]');
   const close = dialog
@@ -803,13 +575,6 @@ async function dismissDialog(): Promise<void> {
 
 const DISMISS_LABELS = ["Close"];
 
-/**
- * Which `getSessionLimits` the stubbed bridge carries, if any.
- *
- * `undefined` leaves the member off entirely, like an older preload. A deferred
- * read is held open until {@link deliverSessionLimits} answers it; anything else
- * resolves immediately, which is what a story about a rendered snapshot wants.
- */
 function sessionLimitsMember({
   deferSessionLimits,
   sessionLimits,
@@ -825,27 +590,10 @@ function sessionLimitsMember({
   return { getSessionLimits: () => Promise.resolve(sessionLimits) };
 }
 
-/**
- * The snapshot read a `deferSessionLimits` story is holding open.
- *
- * A module slot rather than a prop: a `play` is handed the canvas and the args,
- * never the fixture, and the bridge install is the only writer — it runs exactly
- * once per mount, from the stage's render, before any play can reach it.
- */
 let answerSnapshotRead: ((snapshot: SessionLimits | null) => void) | null =
   null;
 let snapshotRead: Promise<SessionLimits | null> | null = null;
 
-/**
- * A `getSessionLimits` that does not answer until the play says so.
- *
- * The story this serves asserts an ABSENCE, and an absence only means anything
- * once the read it depends on has actually happened. Timing that with a fixed
- * wait times it against a guess at how long the read takes, so on a loaded
- * runner the assertion can run first and a footer that wrongly painted a 0% bar
- * for a null snapshot — the PRD-538 R6 lie the story exists to catch — would
- * pass it green. Holding the read open makes the wait causal instead.
- */
 function openSnapshotRead(): () => Promise<SessionLimits | null> {
   const pending = new Promise<SessionLimits | null>((resolve) => {
     answerSnapshotRead = resolve;
@@ -854,7 +602,6 @@ function openSnapshotRead(): () => Promise<SessionLimits | null> {
   return () => pending;
 }
 
-/** Answer the held-open read from a play. */
 async function deliverSessionLimits(
   snapshot: SessionLimits | null
 ): Promise<void> {
@@ -865,7 +612,6 @@ async function deliverSessionLimits(
   await snapshotRead;
 }
 
-/** Wait until the footer is visibly reading the snapshot. */
 async function waitForSnapshotPending(root: HTMLElement): Promise<void> {
   for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
     if (root.querySelector(SNAPSHOT_SKELETON)) {
@@ -876,7 +622,6 @@ async function waitForSnapshotPending(root: HTMLElement): Promise<void> {
   throw new Error("the session-limits skeleton never rendered");
 }
 
-/** Wait until the read has landed and the footer has rendered its answer. */
 async function waitForSnapshotSettled(root: HTMLElement): Promise<void> {
   for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
     if (!root.querySelector(SNAPSHOT_SKELETON)) {

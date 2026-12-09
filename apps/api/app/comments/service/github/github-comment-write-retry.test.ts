@@ -10,7 +10,6 @@ import {
   withGitHubCommentWriteRetry,
 } from "./github-comment-write-retry";
 
-/** The envelope `@prisma/adapter-pg` raises: no `meta.target` (ISS-7536). */
 function adapterError(code: string, originalCode: string) {
   return {
     code,

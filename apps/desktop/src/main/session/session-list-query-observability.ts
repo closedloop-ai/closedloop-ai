@@ -17,7 +17,6 @@ const queryPopulationCountSchema = z
   .max(Number.MAX_SAFE_INTEGER);
 const observationStorage = new AsyncLocalStorage<ListQueryObservation>();
 
-/** Run one Desktop IPC read with an isolated, value-free query observation. */
 export function runWithSessionListQueryObservation<T>(
   request: unknown,
   handler: () => Promise<T>
@@ -25,14 +24,12 @@ export function runWithSessionListQueryObservation<T>(
   return observationStorage.run({ source: listQuerySource(request) }, handler);
 }
 
-/** Record the list execution path selected inside the local projection. */
 export function recordSessionListQueryExecution(
   execution: ListQueryExecution
 ): void {
   recordSessionListQueryObservation({ execution });
 }
 
-/** Merge bounded list-query facts into the active IPC observation. */
 export function recordSessionListQueryObservation(
   update: ListQueryObservation
 ): void {
@@ -42,12 +39,10 @@ export function recordSessionListQueryObservation(
   }
 }
 
-/** Read a copy so the telemetry emitter cannot mutate the active observation. */
 export function currentSessionListQueryObservation(): ListQueryObservation {
   return { ...observationStorage.getStore() };
 }
 
-/** Validate optional DB-host query facts independently across version skew. */
 export function sanitizeDbHostSessionListQueryObservation(input: {
   execution?: unknown;
   matchedCount?: unknown;

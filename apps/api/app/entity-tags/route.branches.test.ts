@@ -1,12 +1,3 @@
-/**
- * ISS-11280 branch coverage for POST/DELETE /entity-tags.
- *
- * Covers: POST's body-validation-vs-success fork and the EntityNotFoundError
- * mapping; DELETE's required-query-param guard (missing tagId, missing
- * entityId — both reach the same combined `!(tagId && entityType &&
- * entityId)` check), its second Zod-shape validation, and its own
- * EntityNotFoundError mapping.
- */
 import { randomUUID } from "node:crypto";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { TagEntityType } from "@repo/api/src/types/tag";

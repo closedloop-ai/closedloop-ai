@@ -1,0 +1,23 @@
+-- ISS-13654: the Sessions list's `completedAfter` bound, which the Agents nav
+-- badge polls (`statuses=inactive&completedAfter=<last visit>`). The compiled
+-- count and page filter `sd.organization_id = $1 AND sd.session_ended_at >= $2`,
+-- and no index held both, so the planner either scanned all of `session_detail`
+-- or every session of the org and filtered the completion range on the heap.
+--
+-- MEASURED locally (PostgreSQL 16, warm), not on prod (ISS-13598: no route to
+-- the prod DB): 116,000 sessions over 20 orgs, the largest 40,000, a small one
+-- 4,000, end times spread over 180 days. EXPLAIN (ANALYZE, BUFFERS) of the
+-- compiled count with `status IN ('inactive')`:
+--
+--   arm                 BEFORE                         AFTER (this index)
+--   largest org, 1 d    4,841 buffers (Seq Scan)       874 buffers (Index Scan)
+--   largest org, 7 d    5,842 buffers (Seq Scan)       2,475 buffers (Bitmap)
+--   small org, 1 d      228 buffers (org-prefix scan)  58 buffers (Index Scan)
+--   small org, 7 d      668 buffers (org-prefix scan)  607 buffers (Index Scan)
+--
+-- Alone in its file because CONCURRENTLY cannot run inside the transaction
+-- Prisma wraps a multi-statement migration in, and without IF NOT EXISTS so a
+-- retry fails over an INVALID index left by a cancelled build
+-- (`scripts/lint/destructive-migrations/index-ddl.ts`).
+CREATE INDEX CONCURRENTLY "session_detail_organization_id_session_ended_at_idx"
+  ON "session_detail" ("organization_id", "session_ended_at");

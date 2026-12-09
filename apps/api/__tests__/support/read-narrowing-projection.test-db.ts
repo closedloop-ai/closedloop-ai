@@ -1,30 +1,9 @@
 import { type Mock, vi } from "vitest";
 
-/**
- * A Prisma read double that actually applies `select`.
- *
- * A plain `vi.fn().mockResolvedValue(fullRow)` cannot characterize a read
- * narrowing at all: it hands the consumer every column no matter what the
- * production code asked Postgres for, so a test written against it passes
- * whether the `select` is right, wrong, or absent. This double projects the
- * stored row through the `select` clause the way the database does — a column
- * the query did not ask for is ABSENT from the object the consumer receives —
- * so a wrong `select` shows up as the consumer's observable output changing.
- *
- * It models only what it can model exactly, and throws on anything else, so a
- * clause it silently ignored can never be mistaken for a passing assertion.
- */
-
 export type Row = Record<string, unknown>;
 type SelectClause = Record<string, boolean>;
 type WhereClause = Record<string, unknown>;
 
-/**
- * Each delegate carries its real signature rather than a bare
- * `ReturnType<typeof vi.fn>`: the erased form is not callable through `tsc`, so
- * a case that drives the double directly — the only way to characterize the
- * double's own `where` handling — could not be written against it.
- */
 export type ModelDouble = {
   rows: Row[];
   findUnique: Mock<(args: unknown) => Promise<Row | null>>;
@@ -34,15 +13,9 @@ export type ModelDouble = {
   updateMany: Mock<(args: unknown) => Promise<{ count: number }>>;
   deleteMany: Mock<(args: unknown) => Promise<{ count: number }>>;
   delete: Mock<(args: unknown) => Promise<Row>>;
-  /** Column names actually returned by each read, oldest call first. */
   returnedColumns: string[][];
 };
 
-/**
- * Build a model double over a fixed row set. Reads and `update` both project
- * through `select` and record what they returned; `updateMany`/`deleteMany`
- * return only the affected count, as Prisma does.
- */
 export function createModelDouble(rows: Row[]): ModelDouble {
   const returnedColumns: string[][] = [];
 
@@ -67,11 +40,6 @@ export function createModelDouble(rows: Row[]): ModelDouble {
     return matches;
   };
 
-  /**
-   * `update`'s RETURNING obeys `select` exactly as a read's does. Modelling it
-   * matters because a write's resolved row is a response body on several
-   * routes, so a widened write select is the same disclosure as a widened read.
-   */
   const writeAndProject = (args: unknown) => {
     const [updated] = write(args);
     if (!updated) {
@@ -115,11 +83,6 @@ export function createModelDouble(rows: Row[]): ModelDouble {
   return double;
 }
 
-/**
- * `orderBy` is deliberately NOT modelled — sort order is Postgres's contract,
- * not this double's. Fixtures must therefore never depend on ordering: give a
- * `where` that matches exactly the rows the assertion is about.
- */
 function readArgs(args: unknown): {
   where: WhereClause;
   select: SelectClause | undefined;
@@ -160,11 +123,6 @@ function writeArgs(args: unknown): {
   };
 }
 
-/**
- * Project a stored row exactly as `RETURNING` would. A selected column missing
- * from the fixture row is a broken fixture, not an absent value, so it throws
- * rather than quietly yielding `undefined` and making the test unfalsifiable.
- */
 function project(row: Row, select: SelectClause | undefined): Row {
   if (!select) {
     return { ...row };
@@ -196,10 +154,6 @@ function matchesWhere(row: Row, where: WhereClause): boolean {
         matchesWhere(row, clause)
       );
     }
-    // Gated on the KEY, exactly as `AND` above is. Sniffing the VALUE instead
-    // is what broke this double twice: `Date` and `Json` columns are both
-    // object-valued, so no test of the value's shape can tell a boolean
-    // combinator from an ordinary column predicate.
     if (column === "OR") {
       return (expected as WhereClause[]).some((clause) =>
         matchesWhere(row, clause)
@@ -224,20 +178,6 @@ function matchesWhere(row: Row, where: WhereClause): boolean {
           operators[keys[0] as string]
         );
       }
-      // A compound-unique `where` key (`{ bucket_subject: { bucket, subject } }`)
-      // is not an operator: it names no column of its own, and Prisma spells it
-      // as its field list joined with `_`. That SPELLING is load-bearing here,
-      // not decoration. The branch used to accept any key whose sub-keys all
-      // happened to be columns of this row, which cannot tell a compound-unique
-      // key from a RELATION filter the fixture forgot to embed:
-      // `{ artifact: { organizationId } }` against a row carrying its own
-      // `organizationId` matched HERE, against this row's column, even though
-      // Postgres would have scoped the RELATED row. A read whose only org scope
-      // is that join would then pass its test with the scope never applied —
-      // a fail-open that leaves an org-scope regression green. Requiring the
-      // join spelling reserves this branch for an unambiguous modeled
-      // compound-unique key and sends everything else to the relation branch,
-      // which throws when the related row is absent.
       if (!(column in row) && isModeledCompoundUniqueKey(column, keys)) {
         const missing = keys.filter((key) => !(key in row));
         if (missing.length > 0) {
@@ -247,26 +187,21 @@ function matchesWhere(row: Row, where: WhereClause): boolean {
         }
         return matchesWhere(row, operators);
       }
-      // A to-one relation filter (`{ artifact: { is: { organizationId } } }`,
-      // or the same thing without the explicit `is`) constrains the RELATED
-      // row, not a column of this one — it is how the org-scoped reads that own
-      // no `organizationId` column reach their scope. It is modelled only
-      // against a related row the fixture EMBEDS as a plain object, and an
-      // unembedded one throws rather than falling back to this row's columns.
-      //
-      // The operator exclusion is what keeps that throw from swallowing an
-      // unmodelled column predicate. A clause naming any Prisma operator is a
-      // column predicate, so a multi-key range like
-      // `{ eventCreatedAt: { gte, lte } }` — which the single-operator branches
-      // above deliberately do not model — must reach the generic throw below
-      // instead of being reported as a missing relation.
       const related = row[column];
       const explicitIs = keys.length === 1 && keys[0] === "is";
       const isRelationFilter =
         explicitIs || keys.every((key) => !OPERATOR_KEYS.has(key));
       if (isRelationFilter) {
-        // A `Date` column value is an object but not a related row, so it can
-        // never stand in for one.
+        if (explicitIs && operators.is === null && related === null) {
+          return true;
+        }
+        if (
+          explicitIs &&
+          operators.is === null &&
+          isEmbeddedRelatedRow(related)
+        ) {
+          return false;
+        }
         if (!isEmbeddedRelatedRow(related)) {
           throw new Error(
             `read-narrowing-projection double cannot model the relation filter on "${column}": the fixture row embeds no "${column}". Embed the related row so the predicate is actually applied — matching this row's own columns instead would let a relation-scoped read pass with its scope never applied.`
@@ -297,11 +232,6 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
 
 const COMPARISONS = new Set(["lt", "lte", "gt", "gte"]);
 
-/**
- * Order comparison over the two orderable column kinds Prisma exposes here,
- * numbers and timestamps. A non-orderable operand throws rather than comparing
- * as `NaN`, which would silently make every predicate false.
- */
 function compare(
   operator: string,
   actual: unknown,
@@ -342,22 +272,6 @@ const READ_ARG_KEYS = new Set([
   "include",
 ]);
 
-/**
- * Prisma filter keys that name an operation on a COLUMN. A clause using any of
- * them is a column predicate, never a relation filter — the distinction the
- * relation branch needs so an unmodelled operator combination still throws.
- *
- * The `Json` operators are the reason this list must be COMPLETE rather than
- * merely representative. A `Json` column stores a plain object exactly as an
- * embedded related row is one, and a Json predicate is a plain object of keys
- * exactly as a relation predicate is, so a Json filter naming no key listed
- * here would be taken for a relation filter and ANSWERED — recursed into the
- * stored object and compared key-by-key, which is not what `path` and
- * `array_contains` mean. That returns a fabricated match instead of refusing a
- * clause this double does not model. Every Prisma Json filter names at least
- * one key below, so listing them all is what sends the whole family to the
- * generic throw.
- */
 const OPERATOR_KEYS = new Set([
   "equals",
   "not",
@@ -385,7 +299,6 @@ const OPERATOR_KEYS = new Set([
   "array_ends_with",
 ]);
 
-/** A fixture-embedded related row: a plain object, so never a `Date` or array. */
 function isEmbeddedRelatedRow(value: unknown): boolean {
   return (
     value !== null &&
@@ -395,17 +308,6 @@ function isEmbeddedRelatedRow(value: unknown): boolean {
   );
 }
 
-/**
- * Whether `column` is Prisma's default name for a compound unique over exactly
- * `keys` — the field list joined with `_`, which is the only spelling this repo
- * has (no `@@unique(…, name:)` anywhere in the schema). Membership rather than
- * position, so a fixture whose sub-keys are written in a different order than
- * the model declares them still matches.
- *
- * A hypothetical model field containing an underscore would fail this test and
- * throw at the relation branch instead of matching. That is the safe direction:
- * a loud unmodelled-clause error is recoverable, a silent fail-open is not.
- */
 function isModeledCompoundUniqueKey(column: string, keys: string[]): boolean {
   const parts = column.split("_");
   return (

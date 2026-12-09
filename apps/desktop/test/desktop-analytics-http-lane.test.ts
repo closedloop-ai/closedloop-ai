@@ -1,10 +1,3 @@
-/**
- * FEA-3425 (PLN-1437 Phase 3 / Phase 4a): outcome matrix for the HTTP
- * product-analytics lane. HTTP-only since Phase 4a — there is no socket
- * fallback, so every non-terminal outcome is a best-effort DROP. The genuinely
- * load-bearing logic is: never double-count a captured PostHog event, latch on a
- * coded feature-disabled verdict, and never crash or retry on a failure.
- */
 import assert from "node:assert/strict";
 import {
   DESKTOP_PLUGIN_VERSION_HEADER,
@@ -136,7 +129,6 @@ test("FEA-3425: a connection-level failure drops the event without throwing", as
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
 
-  // The request was attempted (fetch threw) but the lane drops it — no retry.
   assert.equal(calls.length, 1);
 });
 
@@ -183,7 +175,6 @@ test("FEA-3425: a coded feature-disabled 403 suppresses later sends inside the r
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
 
-  // Latched after the first coded rejection: the second send never fetches.
   assert.equal(calls.length, 1);
 });
 
@@ -199,16 +190,12 @@ test("FEA-3425: resetForSession clears the feature-disabled latch so the next se
       : capturedResponse()
   );
 
-  // First identity latches on a feature-disabled verdict.
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   assert.equal(calls.length, 1);
 
-  // A new auth session (identity change) re-scopes the per-clerkUserId gate;
-  // resetForSession lets the lane discover the new verdict instead of staying
-  // pinned off for the process lifetime.
   featureDisabled = false;
   lane.resetForSession();
   lane.send(makeEvent(), TARGET);
@@ -236,14 +223,10 @@ test("ISS-7704: a coded analytics-unavailable rejection recovers on its own shor
   await lane.flush(FLUSH);
   assert.equal(calls.length, 1);
 
-  // Bounded: an unanswered lookup can be permanent (an API with no PostHog key
-  // never answers), so an unbounded re-probe would be one POST per event.
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   assert.equal(calls.length, 1);
 
-  // But its window is its own and SHORTER than the disabled one — at a point
-  // still inside the disabled window, this lane has already recovered.
   unavailable = false;
   clock += ANALYTICS_UNAVAILABLE_RECHECK_MS;
   assert.ok(
@@ -253,7 +236,6 @@ test("ISS-7704: a coded analytics-unavailable rejection recovers on its own shor
   await lane.flush(FLUSH);
   assert.equal(calls.length, 2);
 
-  // Recovered: no residual suppression once the server answers again.
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   assert.equal(calls.length, 3);
@@ -278,21 +260,17 @@ test("ISS-7704: the feature-disabled latch lapses after the recheck window and r
   await lane.flush(FLUSH);
   assert.equal(calls.length, 1);
 
-  // Inside the window the lane stays suppressed — one probe, not a flood.
   clock += ANALYTICS_FEATURE_DISABLED_RECHECK_MS - 1;
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   assert.equal(calls.length, 1);
 
-  // The rollout is widened while the app is still running. Once the window
-  // lapses the lane re-asks instead of staying dark until the process exits.
   featureDisabled = false;
   clock += 1;
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   assert.equal(calls.length, 2);
 
-  // And having re-enabled, it keeps sending rather than re-suppressing.
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   assert.equal(calls.length, 3);
@@ -315,10 +293,6 @@ test("FEA-3425: a target-ownership 403 drops the event without latching the lane
   assert.equal(calls.length, 2);
 });
 
-// PRD-736 P1: the lane's kill switch is an edge-WAF deny rule on
-// `/desktop/analytics`, which answers with a non-JSON 403 carrying no `code`.
-// That must stay a silent per-event drop — never a latch, because no rollout
-// verdict was learned, and command/control traffic is unaffected.
 test("PRD-736: an uncoded edge-WAF 403 drops the event silently without latching the lane", async () => {
   const { lane, calls } = makeLane(
     () =>
@@ -360,7 +334,6 @@ test("FEA-3425: HTTP 404/405 (route absent on an older API) drops without throwi
     lane.send(makeEvent(), TARGET);
     await lane.flush(FLUSH);
 
-    // Version skew: the API predates the route. Best-effort → drop, no retry.
     assert.equal(calls.length, 1, `status ${status}`);
   }
 });
@@ -424,20 +397,13 @@ test("ISS-7704: a feature-disabled verdict that lands after resetForSession does
     return capturedResponse();
   });
 
-  // Awaited rather than asserted synchronously: `send()` is fire-and-forget and
-  // the POST is only issued after the token read resolves, so a bare
-  // `calls.length` here reads 0 and proves nothing.
   lane.send(makeEvent(), TARGET);
   await reachedServer.promise;
   assert.equal(calls.length, 1);
 
-  // The desktop auth session changes while that POST is still outstanding, so
-  // the verdict now in flight is about a user who is no longer signed in.
   featureDisabled = false;
   lane.resetForSession();
 
-  // Only now does the stale 403 land. Applying it would pin the NEW user's
-  // analytics off for the whole five-minute window.
   gate.resolve();
   await lane.flush(FLUSH);
 
@@ -470,28 +436,17 @@ test("ISS-7704: a lapsed window releases exactly one recheck probe, not one per 
   await lane.flush(FLUSH);
   assert.equal(calls.length, 1);
 
-  // The window lapses and a BURST arrives before the probe can be answered.
-  // Suppression is only restored asynchronously, so without a single-flight
-  // marker every one of these escapes as its own POST — one authenticated
-  // request, ownership lookup and server warn per event, which is the exact
-  // load this window exists to shed.
   gateProbe = true;
   clock += ANALYTICS_UNAVAILABLE_RECHECK_MS;
   lane.send(makeEvent(), TARGET);
   lane.send(makeEvent(), TARGET);
   lane.send(makeEvent(), TARGET);
 
-  // Counted after the probe has settled and `flush` has drained everything, not
-  // while sends are still pending: an unsuppressed sibling issues its POST a
-  // microtask later, so an early count would report 2 either way.
   await probeReachedServer.promise;
   gate.resolve();
   await lane.flush(FLUSH);
   assert.equal(calls.length, 2);
 
-  // Re-rejected, so the window moved forward rather than clearing: a further
-  // event inside the NEW window still drops. Without this the assertion above
-  // would also pass on a lane that simply stopped sending altogether.
   assert.equal(calls.length, 2);
   gateProbe = false;
   clock += ANALYTICS_UNAVAILABLE_RECHECK_MS;
@@ -504,9 +459,6 @@ test("ISS-7704: an analytics-unavailable code on a non-503 status does not latch
   const clock = 1_000_000;
   const { lane, calls } = makeLane(
     () =>
-      // Same code, wrong status. The contract on DesktopAnalyticsRestErrorCode
-      // is that the desktop dispatches on code AND status, never either alone,
-      // so this must fall through to the generic drop instead of suppressing.
       jsonResponse(500, {
         success: false,
         error: "Internal error",
@@ -519,14 +471,10 @@ test("ISS-7704: an analytics-unavailable code on a non-503 status does not latch
   await lane.flush(FLUSH);
   assert.equal(calls.length, 1);
 
-  // No suppression window was opened, so the very next event still reaches the
-  // network with the clock untouched.
   lane.send(makeEvent(), TARGET);
   await lane.flush(FLUSH);
   assert.equal(calls.length, 2);
 });
-
-// ISS-10503 (PRD-736 D5): the pre-auth twin and the alias-attach option.
 
 const PRE_AUTH_DISTINCT_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -593,11 +541,8 @@ test("ISS-10503: an alias-bearing send clears the latch only on an ack attesting
   let delivered = 0;
   const responses = [
     jsonResponse(500, { success: false }),
-    // PR #7768 review: `captured: true` without `aliased` (an alias failure on
-    // a pre-#7768 API, which never aliases) must NOT clear the latch…
     capturedResponse(),
     aliasedCapturedResponse(false),
-    // …only an ack that attests the merge does.
     aliasedCapturedResponse(true),
   ];
   const { lane, calls } = makeLane(

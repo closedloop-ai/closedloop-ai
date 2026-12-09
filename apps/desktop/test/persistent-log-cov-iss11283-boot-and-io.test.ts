@@ -1,22 +1,3 @@
-/**
- * @file persistent-log-cov-iss11283-boot-and-io.test.ts
- * @description ISS-11283 lane F — branch coverage for `persistent-log.ts`'s
- * profile-redirect initialization, the already-initialized no-op guard,
- * `describeDesktopBootIdentity`'s non-Electron `electronVersion` fallback,
- * `openMainLogFile`'s success/failure mapping, the durable "debug" write
- * branch, the previous-session tail's non-ENOENT read failure and
- * empty-file paths, and the gateway-line generic-parsing fallback — none of
- * which the existing `persistent-log.test.ts` reaches.
- *
- * `persistent-log.ts` imports Electron's `app` and `shell` at module scope, so
- * the hoisted `vi.mock("electron")` below swaps in the shared main-process
- * recording double before the static import resolves.
- *
- * The module's `initialized` latch is set once per module instance and never
- * reset. `beforeAll` spends it on a redirect into a temp profile before any
- * case runs, so every case — in any order, or run alone with `-t` — writes and
- * reads that temp log and never electron-log's default path under `$HOME`.
- */
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -72,9 +53,6 @@ beforeAll(() => {
     appDataPath: path.join(userDataRoot, "unrelated-appdata-root"),
     appName: APP_NAME,
   });
-  // Every case below writes or reads the resolved log. If the redirect ever
-  // failed to apply, fail the whole file here rather than let a case touch
-  // the operator's real main.log.
   const logPath = getMainLogFilePath();
   if (!logPath.startsWith(path.resolve(userDataRoot) + path.sep)) {
     throw new Error(`main log escaped the temp profile: ${logPath}`);
@@ -168,9 +146,6 @@ describe("openMainLogFile", () => {
 
 describe("readPreviousSessionLogTail edge cases", () => {
   test("returns [] without reading anything when limit is not positive", async () => {
-    // The file genuinely exists with real content: if the `limit <= 0` guard
-    // were skipped, the read-and-parse path below would run and return
-    // that content instead of [] by coincidence via an unrelated ENOENT.
     const dir = makeTempDir("desktop-persistent-log-cov-nonpositive-");
     const logPath = path.join(dir, "main.log");
     writeFileSync(logPath, "a-real-line-that-must-not-be-read\n");
@@ -182,12 +157,8 @@ describe("readPreviousSessionLogTail edge cases", () => {
 
   test("returns [] and logs a warning for a non-ENOENT read failure", async () => {
     const dir = makeTempDir("desktop-persistent-log-cov-eisdir-");
-    // Checked before the call so the match below can only come from it.
     assert.doesNotMatch(readMainLogOrEmpty(), UNABLE_TO_READ_TAIL_RE);
 
-    // A directory handed to fs.promises.open("r") fails at read time with
-    // EISDIR, not ENOENT, exercising the read_failed logging branch instead
-    // of the silent missing-file branch.
     const entries = await readPreviousSessionLogTail(10, dir);
 
     assert.deepEqual(entries, []);

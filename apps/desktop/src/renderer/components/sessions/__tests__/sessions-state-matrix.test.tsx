@@ -1,19 +1,3 @@
-/**
- * ISS-9532 — the DESKTOP half of the Sessions state matrix.
- *
- * The cases live once in
- * `@repo/app/agents/components/sessions/__tests__/sessions-state-matrix-contract`;
- * `apps/app/components/agent-sessions/__tests__/sessions-state-matrix.test.tsx`
- * runs the identical cases over the identical fixtures against the web host.
- * This file owns only the Electron adapter: `SessionsView` in Cloud mode (the
- * signed-in, online baseline, where tags and favorites are wired), its mocked
- * read hooks, and the URL it reads page and page size from.
- *
- * The last block is the capability that exists on Desktop only: when the
- * renderer is offline it reads the local store, where a session id is not an
- * artifact id, and the write affordances are withheld.
- */
-
 import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
 import {
   editTagsName,
@@ -22,10 +6,6 @@ import {
   type StateMatrixFixture,
   WRITABLE_TAGGED_FIXTURE,
 } from "@repo/app/agents/components/sessions/__tests__/sessions-state-matrix-contract";
-import {
-  SESSIONS_PAGE_PARAM,
-  SESSIONS_PAGE_SIZE_PARAM,
-} from "@repo/app/agents/lib/session-pagination";
 import {
   DESKTOP_HOST,
   runBothHostContract,
@@ -40,6 +20,7 @@ import {
   DesktopAppCoreMode,
   resolveDesktopAppCoreMode,
 } from "../../../shared-agent-sessions/desktop-app-core-mode";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import {
   applyDefaultSessionsViewHooks,
   installDesktopApiStub,
@@ -48,12 +29,6 @@ import {
   sessionsViewHookMocks,
 } from "./fixtures/sessions-view-render-fixture";
 
-/**
- * Registered here, ahead of every import, because the shared contract module
- * pulls the surface graph in before the render fixture's own flag mock is
- * registered; a module loaded in that window would otherwise bind the real,
- * provider-less hook and answer every gate closed.
- */
 const flagState = vi.hoisted(() => ({ enabled: new Set<string>() }));
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
@@ -121,6 +96,7 @@ async function mountMatrixFixture(
   enableFlags(fixture.enabledFlags);
   hooks.useDesktopAppCoreMode.mockReturnValue(mode);
   hooks.useSessionsViewState.mockReturnValue({
+    rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
     columnOrder: undefined,
     groupBy: "none",
     hiddenSummaryCards: new Set<string>(),
@@ -137,20 +113,13 @@ async function mountMatrixFixture(
     toggleSummaryCard: vi.fn(),
     visibleColumns: new Set<string>(fixture.visibleColumns),
   });
-  const params = new URLSearchParams();
-  if (fixture.pageIndex) {
-    params.set(SESSIONS_PAGE_PARAM, String(fixture.pageIndex + 1));
-  }
-  if (fixture.pageSize) {
-    params.set(SESSIONS_PAGE_SIZE_PARAM, String(fixture.pageSize));
-  }
-  hooks.useSearchParamsValue.mockReturnValue(params);
+  hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
   hooks.useAgentSessionsPageData.mockReturnValue({
     data: {
       list: {
         items: [...fixture.items],
         readSource: "cloud",
-        total: fixture.total ?? fixture.items.length,
+        total: fixture.items.length,
         viewerScope: AgentSessionViewerScope.Self,
       },
     },
@@ -196,8 +165,6 @@ describe("offline withholds the writes only a workspace read can complete (Deskt
         throw new Error("the writable fixture carries no row");
       }
 
-      // The mode is derived from the connectivity signal, not chosen: an
-      // authenticated renderer that is offline reads the local store.
       await mountMatrixFixture(
         WRITABLE_TAGGED_FIXTURE,
         resolveDesktopAppCoreMode({

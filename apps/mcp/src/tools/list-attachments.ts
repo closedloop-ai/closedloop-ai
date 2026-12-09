@@ -13,11 +13,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * Register the list-attachments tool on the given MCP server.
- * Calls GET /documents/:entityId/attachments. Features are documents
- * (type=FEATURE), so feature IDs/slugs resolve through the same endpoint.
- */
 export function registerListAttachments(
   server: McpServer,
   apiClient: ApiClient
@@ -82,8 +77,6 @@ export function registerListAttachments(
               purpose: readString(row.purpose),
               createdAt: readString(row.createdAt),
               createdById: readString(row.createdById),
-              // Preserve the API's wire shape: previewUrl is omitted (not null)
-              // for non-image attachments or when preview-URL signing fails.
               ...(previewUrl === null ? {} : { previewUrl }),
             };
           },

@@ -11,11 +11,10 @@ import {
   BRANCH_CONTRIBUTOR_EVIDENCE_MAX_ROWS,
 } from "@/app/branches/branch-read-service/identity-evidence-limits";
 
-/** Request bounds protect profile fan-out and serialization without altering per-Branch admission. */
 export const COLLABORATOR_READ_MAX_CANDIDATE_ROWS = 50_000;
 export const COLLABORATOR_READ_MAX_RESPONSE_BYTES = 3 * 1024 * 1024;
+export const COLLABORATOR_READ_TX_TIMEOUT_MS = 30_000;
 
-/** Conservative count probes read only capped rows, never comment bodies or profiles. */
 export async function collaboratorReadFitsBudget(
   db: Pick<TransactionClient, "$queryRaw">,
   organizationId: string,

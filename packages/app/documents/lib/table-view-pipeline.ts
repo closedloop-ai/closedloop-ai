@@ -1,9 +1,5 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
-import {
-  STATUS_DISPLAY_ORDER,
-  statusDisplayRank,
-} from "@repo/api/src/types/artifact-status-display-order";
-import { artifactStatusRootRankOrNull } from "@repo/api/src/types/artifact-status-rank";
+import { artifactStatusLabelRankOrNull } from "@repo/api/src/types/artifact-status-label-order";
 import { DocumentType } from "@repo/api/src/types/document";
 import type { ProjectTreeResponse } from "@repo/api/src/types/project-tree";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
@@ -33,19 +29,14 @@ import {
   type RowTypeConfigOptionsResolver,
   rowArtifactStatus,
   rowArtifactStatusEvidence,
+  STORED_SESSION_STATUS_ROW_OPTIONS,
 } from "@repo/app/documents/lib/row-artifact-status";
-// Cross-slice import (intentional): the table's Parent column links rows to
-// their project-tree parents, so the documents pipeline reuses the projects
-// slice's parent-entry walker rather than duplicating the traversal.
 import {
   addNodeParentEntries,
   type ParentEntry,
 } from "@repo/app/projects/lib/project-tree-utils";
 import { comparePriorityValuesForSort } from "@repo/app/shared/lib/priority-sort";
-import {
-  compareSlugValues,
-  compareStatusValues,
-} from "@repo/app/shared/lib/sort-comparators";
+import { compareSlugValues } from "@repo/app/shared/lib/sort-comparators";
 import type {
   SortConfig,
   SortDirection,
@@ -61,32 +52,6 @@ import {
   documentTreeRoots,
 } from "./documents-grid-groups";
 
-/**
- * Pure view-pipeline helpers for the documents table (FEA-1763 / PLN-874
- * Phase 3). Extracted from the page-private `documents-view.tsx` so the
- * orchestrator component is composition-only and the pipeline is unit-testable:
- * source rows → category/text filter → tree grouping → project filters →
- * sort → canonical grid bands → flattened render list.
- */
-
-/**
- * Build the parent map for the Parent column: child entity id → immediate
- * parent title + route. Uses the depth field from TreeChild to find the
- * correct immediate parent for each descendant rather than mapping all
- * descendants to the root. Cross-project parents (in
- * `treeData.externalParents`) fill in for items whose parent lives outside
- * this project.
- *
- * `treeData.flatParents` fills in for the third case: a CATEGORY read returns
- * every match as a root, so a promoted row has neither a `parentId` nor a
- * `children` array to be found in and the walk above sees no parent for it. It
- * is read with the same rule the walk uses — the title always, the route only
- * when the parent type has one — so a filtered tab's Parent column says what
- * the unfiltered tree's does, rather than emptying out and collapsing
- * (whitlockk, PR #6745). Deliberately NOT merged into the `externalParents` loop
- * below, whose document-only narrowing is a separate, deliberate choice about
- * out-of-project parents.
- */
 export function buildParentMap(
   treeData: ProjectTreeResponse | null,
   orgSlug: string | OrgPathBuilder
@@ -130,7 +95,7 @@ export function buildParentMap(
 export function filterByCategory(
   documents: DocumentRowData[],
   category: FilterCategory,
-  filterText: string
+  filterText = ""
 ): DocumentRowData[] {
   const byText = documents.filter((d) => matchesFilter(d, filterText));
 
@@ -144,9 +109,6 @@ export function filterByCategory(
     case "plans":
       return byText.filter((d) => d.type === DocumentType.ImplementationPlan);
     case "branches":
-      // Branch artifacts are not documents — they come from the project tree
-      // (see `branchItems` in DocumentsView), so no document matches this
-      // category (FEA-1763).
       return [];
     default: {
       const exhaustive: never = category;
@@ -174,10 +136,6 @@ function compareByPriority(
   );
 }
 
-function compareByStatus(a: DocumentRowItem, b: DocumentRowItem): number {
-  return compareStatusValues(a.data.status, b.data.status);
-}
-
 function compareBySlug(a: DocumentRowItem, b: DocumentRowItem): number {
   return compareSlugValues(a.data.slug, b.data.slug);
 }
@@ -188,7 +146,6 @@ function compareByUpdatedAt(a: DocumentRowItem, b: DocumentRowItem): number {
   return aDate - bDate;
 }
 
-/** The column comparators one table view sorts by. */
 export type ItemSortConfigs = Record<string, SortConfig<DocumentRowItem>>;
 
 const ITEM_SORT_CONFIGS: ItemSortConfigs = {
@@ -217,10 +174,7 @@ const ITEM_SORT_CONFIGS: ItemSortConfigs = {
     key: "priority",
     directedComparator: compareByPriority,
   },
-  status: {
-    key: "status",
-    comparator: compareByStatus,
-  },
+  status: statusLabelSortConfig(STORED_SESSION_STATUS_ROW_OPTIONS),
   slug: {
     key: "slug",
     comparator: compareBySlug,
@@ -245,14 +199,6 @@ export function resolveTreeData(
   };
 }
 
-/**
- * Build the sorted DisplayGroup list for the "All" view. Uses the project tree
- * structure when available; falls back to per-document flat grouping when
- * treeData is unavailable. Project filters are applied recursively: a group is
- * kept when its root matches (whole subtree preserved) or when any descendant
- * matches (root kept as context, subtree pruned to matching branches), so
- * sub-items matching the filter stay visible even when their parent does not.
- */
 export function buildSortedGroups({
   treeData,
   documents,
@@ -263,21 +209,11 @@ export function buildSortedGroups({
   ordering = DEFAULT_TABLE_VIEW_ORDERING,
 }: {
   treeData: ProjectTreeResponse | null;
-  // The FULL document set for this view, not a text-filtered subset: the tree
-  // is built from it so a branch/session nested under a document whose own
-  // title does not match the search is still reachable. Text matching is
-  // applied below, uniformly, in the filter step.
   documents: DocumentRowData[];
   applyProjectFilters?: (items: DocumentRowItem[]) => DocumentRowItem[];
   filterText?: string;
   sortBy: SortKey | null;
   sortDir: "asc" | "desc";
-  /**
-   * ISS-9437: the resolved comparators + section inputs this surface orders by.
-   * Omitted takes {@link DEFAULT_TABLE_VIEW_ORDERING}, which is today's order.
-   * The paginator and the view MUST pass the same one — two orderings over one
-   * corpus is how a row is skipped or repeated across pages.
-   */
   ordering?: TableViewOrdering;
 }): { groups: DisplayGroup[]; contextExpandedIds: Set<string> } {
   const ungrouped: DisplayGroup[] = treeData
@@ -288,12 +224,6 @@ export function buildSortedGroups({
         children: [],
       }));
 
-  // Apply the search text to every row kind here, in the tree filter step,
-  // so a matching branch/session under a non-matching document ancestor is
-  // retained (the root is kept as context). Documents match through
-  // `matchesFilter` (title OR slug) — the same predicate the flat category
-  // tabs use — so a slug-only match is not dropped by a title-only check.
-  // Branch/session rows have no slug-search semantics, so they match by name.
   const text = filterText.trim().toLowerCase();
   const matchesText = (item: DocumentRowItem) => {
     if (text === "") {
@@ -332,7 +262,6 @@ export function buildSortedGroups({
   return { groups: sorted, contextExpandedIds };
 }
 
-/** Build the flat (filtered + sorted) DocumentRowItem list for filtered views. */
 export function buildFlatItems(
   sourceItems: DocumentRowItem[],
   applyProjectFilters:
@@ -354,13 +283,6 @@ export function buildFlatItems(
   return items;
 }
 
-/**
- * Whether the project tree contains any artifact the table can render beyond
- * the documents list — i.e. branch or session rows (deployments are excluded
- * from this table by product decision, Task 0.3). Used to derive emptiness
- * and "has anything at all" gates from renderable rows instead of documents
- * only, so a project containing only PRs/sessions still renders its table.
- */
 export function treeHasRenderableArtifacts(
   treeData: ProjectTreeResponse | null | undefined
 ): boolean {
@@ -375,15 +297,13 @@ export function treeHasRenderableArtifacts(
 }
 
 function isRenderableNonDocumentType(type: ArtifactType): boolean {
-  // Exhaustive over ArtifactType: a new artifact type must explicitly opt in
-  // or out here rather than silently becoming non-renderable (FEA-1763's
-  // "fail loudly" rule). Mirrors `treeEntityToRowItem`'s switch.
   switch (type) {
     case ArtifactType.Branch:
     case ArtifactType.Session:
       return true;
     case ArtifactType.Document:
     case ArtifactType.Deployment:
+    case ArtifactType.StorybookStory:
       return false;
     default: {
       const unhandled: never = type;
@@ -392,12 +312,6 @@ function isRenderableNonDocumentType(type: ArtifactType): boolean {
   }
 }
 
-/**
- * The expanded logical population, including closed bands. Painting can retain
- * an earlier occurrence of a repeated identity; that must not remove a later
- * root's descendants from it. Select-all reads `buildCollapseVisibleItems`
- * instead (ISS-12640 AC-3).
- */
 export function buildRenderedItems({
   groupBy,
   gridGroups,
@@ -426,13 +340,6 @@ export function buildRenderedItems({
   return collectVisibleDocumentRows(documentTreeRoots(groups), isGroupExpanded);
 }
 
-/**
- * The retained grid/card paint projection, read by column collapse and by
- * select-all (ISS-12640 AC-3). Its per-band guard can suppress a later root's
- * occurrence even with every band open, so an unpainted Urgent row cannot keep
- * Priority visible for a body that contains only default priorities, and
- * select-all never reaches a row the body does not paint.
- */
 export function buildCollapseVisibleItems({
   groupBy,
   gridGroups,
@@ -464,37 +371,16 @@ export function buildCollapseVisibleItems({
   return collectVisibleDocumentRows(documentTreeRoots(groups), isGroupExpanded);
 }
 
-/**
- * ISS-9437 — the ORDER one `DocumentsView` surface is sorted and sectioned by,
- * as one resolved value.
- *
- * Both halves travel together on purpose. The paginator slices page membership
- * with these comparators and the view re-sorts each page with them; hand the two
- * different values and a row is silently skipped or shown twice, which is the
- * exact failure `table-view-pagination.test.ts`'s partition proof exists to
- * detect. One object means a surface can only get that wrong by passing two
- * different objects, which a reader can see.
- */
 export type TableViewOrdering = {
   itemSortConfigs: ItemSortConfigs;
   groupOptions: GroupByModeOptions;
 };
 
-/** Today's order: raw display rank for the Status column and its sections. */
 export const DEFAULT_TABLE_VIEW_ORDERING: TableViewOrdering = Object.freeze({
   itemSortConfigs: ITEM_SORT_CONFIGS,
   groupOptions: Object.freeze({}) as GroupByModeOptions,
 });
 
-/**
- * ISS-9437 ON: root band first, the raw display rank as the tiebreak inside it.
- *
- * Takes the caller's RESOLVED per-row options rather than a flag, so the ISS-8694
- * decision is made once at that surface's own read site and the fold here reads
- * exactly what the row's render reads. Memoized per resolver — there are two of
- * them and they are module constants — so the returned record has a stable
- * identity and a `useMemo` keyed on it is not invalidated every render.
- */
 export function rootFirstTableViewOrdering(
   resolveRowOptions: RowTypeConfigOptionsResolver
 ): TableViewOrdering {
@@ -505,10 +391,7 @@ export function rootFirstTableViewOrdering(
   const ordering: TableViewOrdering = Object.freeze({
     itemSortConfigs: Object.freeze({
       ...ITEM_SORT_CONFIGS,
-      status: {
-        key: "status",
-        directedComparator: rootFirstStatusComparator(resolveRowOptions),
-      },
+      status: statusLabelSortConfig(resolveRowOptions),
     }),
     groupOptions: Object.freeze({
       sectionRoot: (item: DocumentRowItem) =>
@@ -521,7 +404,6 @@ export function rootFirstTableViewOrdering(
   return ordering;
 }
 
-/** Keeps legacy sort order while grouping on the champion's retained evidence. */
 export function retainedStatusTableViewOrdering(
   resolveRowOptions: RowTypeConfigOptionsResolver
 ): TableViewOrdering {
@@ -530,7 +412,10 @@ export function retainedStatusTableViewOrdering(
     return cached;
   }
   const ordering: TableViewOrdering = Object.freeze({
-    itemSortConfigs: ITEM_SORT_CONFIGS,
+    itemSortConfigs: Object.freeze({
+      ...ITEM_SORT_CONFIGS,
+      status: statusLabelSortConfig(resolveRowOptions),
+    }),
     groupOptions: Object.freeze({
       statusEvidence: (item: DocumentRowItem) =>
         rowArtifactStatusEvidence(item, resolveRowOptions(item)),
@@ -550,51 +435,39 @@ const RETAINED_STATUS_ORDERINGS = new WeakMap<
   TableViewOrdering
 >();
 
-/**
- * A `directedComparator`, not a `comparator`, and both levels park their misses.
- *
- * `SortConfig.comparator`'s result is negated wholesale for a descending sort, so
- * it cannot hold a value at one end of the column in both directions.
- * `statusDisplayRank` returns `STATUS_DISPLAY_ORDER.length` for a miss and every
- * branch, session and project status IS a miss, so a negated raw rank floats a
- * `MERGED` branch row to the TOP of the `done` band on descending. Both levels
- * therefore go through `compareNullableNumber`, whose null handling returns
- * before the direction sign is applied — nothing here is hand-negated.
- */
-function rootFirstStatusComparator(
+function statusLabelSortConfig(
   resolveRowOptions: RowTypeConfigOptionsResolver
-): (
-  a: DocumentRowItem,
-  b: DocumentRowItem,
-  direction: SortDirection
-) => number {
-  return (a, b, direction) => {
-    const rootDelta = compareNullableNumber(
-      artifactStatusRootRankOrNull(
-        rowArtifactStatus(a, resolveRowOptions(a)).root
-      ),
-      artifactStatusRootRankOrNull(
-        rowArtifactStatus(b, resolveRowOptions(b)).root
-      ),
-      direction
+): SortConfig<DocumentRowItem> {
+  const rank = (item: DocumentRowItem) =>
+    artifactStatusLabelRankOrNull(
+      rowArtifactStatus(item, resolveRowOptions(item))
     );
-    if (rootDelta !== 0) {
-      return rootDelta;
-    }
-    return compareNullableNumber(
-      rawStatusRankOrNull(rowArtifactStatusEvidence(a, resolveRowOptions(a))),
-      rawStatusRankOrNull(rowArtifactStatusEvidence(b, resolveRowOptions(b))),
-      direction
-    );
+  return {
+    key: "status",
+    directedComparator: (a, b, direction: SortDirection) =>
+      compareNullableNumber(rank(a), rank(b), direction),
   };
 }
 
-/**
- * The raw display rank, reporting a MISS as `null` so it parks last in BOTH
- * directions instead of being negated to the front. A miss is the routine case
- * for branch, session and project rows, not an edge case.
- */
-function rawStatusRankOrNull(status: string | null | undefined): number | null {
-  const rank = statusDisplayRank(status);
-  return rank === STATUS_DISPLAY_ORDER.length ? null : rank;
+export function vocabularyTableViewOrdering(
+  resolveRowOptions: RowTypeConfigOptionsResolver
+): TableViewOrdering {
+  const cached = VOCABULARY_ORDERINGS.get(resolveRowOptions);
+  if (cached) {
+    return cached;
+  }
+  const ordering: TableViewOrdering = Object.freeze({
+    itemSortConfigs: Object.freeze({
+      ...ITEM_SORT_CONFIGS,
+      status: statusLabelSortConfig(resolveRowOptions),
+    }),
+    groupOptions: DEFAULT_TABLE_VIEW_ORDERING.groupOptions,
+  });
+  VOCABULARY_ORDERINGS.set(resolveRowOptions, ordering);
+  return ordering;
 }
+
+const VOCABULARY_ORDERINGS = new WeakMap<
+  RowTypeConfigOptionsResolver,
+  TableViewOrdering
+>();

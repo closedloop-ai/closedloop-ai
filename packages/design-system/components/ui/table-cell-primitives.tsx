@@ -2,11 +2,15 @@
 
 import type { ElementType, ReactNode } from "react";
 import { StarIcon } from "lucide-react";
+import { FAVORITE_STAR_SELECTED_CLASS } from "@closedloop-ai/design-system/lib/favorite-star";
 import { Chip } from "./chip";
 import { GridEmptyValue } from "./grid-table-card";
 import {
   PersonAvatar,
   PERSON_AVATAR_PRIMARY_FALLBACK_CLASS_NAME,
+  PersonOverflowChip,
+  PersonOverflowChipAccessibility,
+  personNameList,
 } from "./person-avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 import {
@@ -112,13 +116,13 @@ export function TableFavoriteCell({
             className={cn(
               "flex size-full items-center justify-center rounded-sm text-muted-foreground/30 transition-colors hover:text-amber-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               TABLE_FAVORITE_FOCUS_FILL_CLASS,
-              favorited && "text-amber-500",
               getTableCellPrimitiveStateClassName({
                 disabled,
                 focusVisible,
                 selected,
               })
             )}
+            data-table-favorite=""
             disabled={disabled}
             onClick={() => {
               if (!disabled) {
@@ -129,7 +133,7 @@ export function TableFavoriteCell({
             {...stateAttributes}
           >
             <StarIcon
-              className="size-4"
+              className={cn("size-4", favorited && FAVORITE_STAR_SELECTED_CLASS)}
               fill={favorited ? "currentColor" : "none"}
             />
           </button>
@@ -245,37 +249,24 @@ export function TablePeopleCell({
       {...stateAttributes}
     >
       <span className="sr-only">
-        People: {uniquePeople.map((person) => person.name).join(", ")}
+        People: {personNameList(uniquePeople)}
       </span>
       {visiblePeople.map((person) => (
-        <Tooltip key={person.name}>
-          <TooltipTrigger asChild>
-            <span className="inline-flex cursor-default">
-              <PersonAvatar
-                ariaLabel={person.name}
-                avatarUrl={person.avatarUrl}
-                className="size-7 border-2 border-background"
-                fallbackClassName={PERSON_AVATAR_PRIMARY_FALLBACK_CLASS_NAME}
-                initials={person.initials}
-                name={person.name}
-              />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{person.name}</TooltipContent>
-        </Tooltip>
+        <PersonAvatar
+          ariaLabel={person.name}
+          avatarUrl={person.avatarUrl}
+          className="size-7 cursor-default border-2 border-background"
+          fallbackClassName={PERSON_AVATAR_PRIMARY_FALLBACK_CLASS_NAME}
+          initials={person.initials}
+          key={person.name}
+          name={person.name}
+        />
       ))}
-      {hiddenPeople.length > 0 ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="ml-2 cursor-default text-muted-foreground text-xs">
-              +{hiddenPeople.length}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            {hiddenPeople.map((person) => person.name).join(", ")}
-          </TooltipContent>
-        </Tooltip>
-      ) : null}
+      <PersonOverflowChip
+        accessibility={PersonOverflowChipAccessibility.Unlabelled}
+        className="ml-2 cursor-default text-muted-foreground text-xs"
+        people={hiddenPeople}
+      />
     </span>
   );
 }
@@ -332,6 +323,7 @@ export function TableChoiceCell({
 }
 
 export function TableCountCell({
+  alignEnd,
   ariaLabel,
   count,
   disabled,
@@ -343,12 +335,15 @@ export function TableCountCell({
   selected,
   state,
 }: {
+  alignEnd?: boolean;
   ariaLabel?: string;
   count?: number | null;
   icon: ElementType;
   onClick?: () => void;
 } & TableCellPrimitiveStateProps) {
+  const resolvedAlignEnd = useTableCellAlignEnd(alignEnd, false);
   const stateValue = getTableCellPrimitiveStateValue({
+    alignEnd: resolvedAlignEnd,
     disabled,
     errorLabel,
     focusVisible,
@@ -360,10 +355,21 @@ export function TableCountCell({
     return stateValue;
   }
   if (count != null && !isValidTableCount(count)) {
-    return invalidCellValue({ disabled, errorLabel, focusVisible, selected });
+    return invalidCellValue({
+      alignEnd: resolvedAlignEnd,
+      disabled,
+      errorLabel,
+      focusVisible,
+      selected,
+    });
   }
   if (count == null) {
-    return emptyCellValue({ disabled, focusVisible, selected });
+    return emptyCellValue({
+      alignEnd: resolvedAlignEnd,
+      disabled,
+      focusVisible,
+      selected,
+    });
   }
   const stateAttributes = getTableCellPrimitiveStateAttributes({
     disabled,
@@ -387,6 +393,7 @@ export function TableCountCell({
         aria-label={ariaLabel ?? `${count} items`}
         className={cn(
           "flex items-center gap-1.5 text-muted-foreground text-sm hover:text-foreground focus-visible:text-foreground focus-visible:outline-none",
+          resolvedAlignEnd && "ml-auto",
           stateClassName
         )}
         disabled={disabled}
@@ -407,6 +414,7 @@ export function TableCountCell({
       aria-label={ariaLabel}
       className={cn(
         "flex items-center gap-1.5 text-muted-foreground text-sm",
+        resolvedAlignEnd && "ml-auto",
         stateClassName
       )}
       {...stateAttributes}
@@ -593,11 +601,6 @@ export function TableNumberCell({
   state,
   value,
 }: {
-  /**
-   * Which end of the cell the figure sits at. Omitted, the enclosing column's
-   * declared alignment decides (ISS-9821), and outside a column that declares
-   * one it stays `true` — digits read down a track only when they line up.
-   */
   alignEnd?: boolean;
   value?: ReactNode;
 } & TableCellPrimitiveStateProps) {
@@ -657,15 +660,6 @@ export function TableChangeCell({
   state,
 }: {
   additions?: number | null;
-  /**
-   * Where the states that do NOT fill the track sit — the em-dash, the loading
-   * skeleton, the error label. The bars themselves are `w-full` and have no free
-   * space to be moved through. Resolved exactly as {@link TableNumberCell}'s is,
-   * so a change column and a number column beside it cannot answer the same
-   * `column.align` differently (ISS-9821, visual-QA review) — pinned on the
-   * em-dash, the readable one of those states, by the two adjacent-column cases
-   * in `grid-table-v2-column-declarations.test.tsx`.
-   */
   alignEnd?: boolean;
   deletions?: number | null;
 } & TableCellPrimitiveStateProps) {
@@ -738,7 +732,12 @@ export function TableChangeCell({
       )}
       {...stateAttributes}
     >
-      <span className="flex items-center gap-2 font-mono text-sm tabular-nums">
+      <span
+        className={cn(
+          "flex items-center gap-2 font-mono text-sm tabular-nums",
+          resolvedAlignEnd && "justify-end"
+        )}
+      >
         {validAdditions == null ? null : (
           <span className="text-success">
             +{validAdditions.toLocaleString()}
@@ -767,11 +766,6 @@ export function TableChangeCell({
   );
 }
 
-/**
- * ISS-8038: the favorite button fills its grid track, so its focus ring looked
- * identical before and after entry. A muted fill marks entry without shrinking
- * the target (WCAG 2.4.7). Exported for the state test.
- */
 export const TABLE_FAVORITE_FOCUS_FILL_CLASS = "focus-visible:bg-muted";
 
 export type TableCellPrimitiveStateProps = {

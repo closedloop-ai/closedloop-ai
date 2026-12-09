@@ -8,10 +8,7 @@ import type {
 } from "@repo/api/src/types/session-artifact-link";
 import { isValidPullRequestNumber } from "@repo/api/src/types/session-artifact-link";
 import type { Prisma } from "@repo/database";
-import {
-  bumpBranchActivity,
-  stampBranchFirstPush,
-} from "@/app/branches/branch-push-state";
+import { stampBranchFirstPush } from "@/app/branches/branch-push-state";
 import { promoteBranchCurrentPullRequest } from "@/app/branches/pull-request-current-promotion";
 import { isProviderAuthoritativePullRequest } from "@/app/branches/pull-request-provider-authority";
 import { chunksOf } from "@/lib/chunks-of";
@@ -57,21 +54,15 @@ import {
   PullRequestLaneDeferral,
   type SessionPullRequestLaneDeferralMap,
 } from "./pull-request-lane-deferral";
-import { acquireSessionPullRequestProviderLocks } from "./session-pull-request-provider-locks";
+import { collectProviderVerifiablePullRequestRefs } from "./ref-collection";
 import {
-  collectProviderVerifiablePullRequestRefs,
   resolveRepoIdsByFullName,
   type SessionBranchRepositoryAuthority,
   type SessionBranchRepositoryAuthorityMap,
-  storeUnresolvedRefs,
-} from "./shared";
+} from "./repository-authority";
+import { acquireSessionPullRequestProviderLocks } from "./session-pull-request-provider-locks";
+import { storeUnresolvedRefs } from "./unresolved-refs";
 
-/**
- * Collapse a session's PR refs to one per `(normalized repo, number)`, keeping
- * the latest observation's facts and carrying a `branchName` from any ref that
- * has one (identity is stable across a session's refs; a later `gh` observation
- * just refreshes the facts).
- */
 function aggregatePullRequestArtifactRefs(
   refs: SyncedPullRequestArtifactRef[]
 ): SyncedPullRequestArtifactRef[] {
@@ -98,12 +89,6 @@ function aggregatePullRequestArtifactRefs(
   return [...byKey.values()];
 }
 
-/**
- * PRD-510 FR2 / PLN-1099 Phase 2: advance the branch lifecycle from a
- * desktop-observed PR through the SAME decider/writers the webhook uses. Called
- * only when the desktop PR is the branch's current PR (non-App repos, or App
- * repos the webhook has not yet delivered) — so webhook-wins is preserved.
- */
 async function advanceBranchLifecycleFromPullRequest(
   tx: AgentSessionUpsertTx,
   organizationId: string,
@@ -112,10 +97,6 @@ async function advanceBranchLifecycleFromPullRequest(
   pullRequestDetailId: string,
   baseRef: string | undefined
 ): Promise<void> {
-  // A synced PR means its head branch reached the remote — push evidence
-  // (set-once, earliest-wins). observedAt is the earliest PR signal we hold; the
-  // branch lane's push-method ref usually stamps an equal-or-earlier value, so
-  // this never regresses firstPushedAt.
   if (ref.observedAt) {
     await stampBranchFirstPush(
       tx,
@@ -125,21 +106,6 @@ async function advanceBranchLifecycleFromPullRequest(
     );
   }
   if (ref.state) {
-    // With only a PR state supplied, decideBranchStatus returns that state
-    // verbatim — so set it directly (branch-service owns the delete/merge
-    // derivations the desktop lane has no inputs for). Keeps the branch Artifact
-    // status advancing OPEN → MERGED/CLOSED exactly as the webhook path does.
-    //
-    // Two guards keep this blind write from regressing state:
-    //   1. Out-of-order desktop observations never reach here — the `observedAt`
-    //      monotonic check in `writeDesktopPullRequestDetailRow` returns
-    //      `desktopOwnsRow=false` for a stale ref, short-circuiting this call.
-    //   2. The `status: { not: MERGED }` predicate below: MERGED is terminal
-    //      (a PR cannot un-merge), so we never downgrade it. This also closes the
-    //      narrow same-tx race where a webhook advances the branch to MERGED
-    //      after our PR-row read but before this write — the update no-ops
-    //      instead of downgrading MERGED → OPEN.
-    // Any new caller MUST preserve guard (1) before writing status here.
     await tx.artifact.updateMany({
       where: {
         id: branchArtifactId,
@@ -157,12 +123,6 @@ async function advanceBranchLifecycleFromPullRequest(
       baseRef,
     });
   }
-  const activityAt = ref.mergedAt ?? ref.closedAt ?? ref.observedAt ?? null;
-  await bumpBranchActivity(
-    tx,
-    branchArtifactId,
-    activityAt ? new Date(activityAt) : null
-  );
 }
 
 function buildWebhookPrGapFill(
@@ -223,27 +183,10 @@ async function writeDesktopPullRequestDetailRow(
     provenance,
   } = input;
 
-  // The freshness stamps (`lastVerifiedAt`, `lastRefreshAttemptAt`) must reflect
-  // when the fact was TRUE (the desktop's observation time), not server-receipt
-  // time. Otherwise a days-late sync would stamp the row as freshly attempted,
-  // so the reconciler's attempt debounce (`last_refresh_attempt_at <
-  // staleBefore`) keeps it out of the next pass.
   const observedAt = ref.observedAt ? new Date(ref.observedAt) : new Date();
 
   const existing = input.existing;
 
-  // Leave-attached (FEA-3917 OQ1, desktop-scoped): a row that belongs to a
-  // DIFFERENT branch artifact is reconciled by DEDUP ONLY — the identity lookup
-  // found it, so we neither collide on create nor mutate it. This check runs
-  // BEFORE the webhook gap-fill and every other mutation below, so a cross-branch
-  // sync can never change the row it only means to dedupe (App-owned rows would
-  // otherwise be gap-filled here). Freshening a cross-branch row's facts or
-  // freshness stamps while withholding its branch-lifecycle advance
-  // (desktopOwnsRow=false makes upsertDesktopPullRequestDetail return before
-  // advanceBranchLifecycleFromPullRequest) would leave that branch's PR row
-  // terminal-but-unadvanced (e.g. prState=MERGED, Artifact.status still OPEN).
-  // The owning branch's own syncs, or the webhook, own that row's facts and
-  // lifecycle.
   if (existing && existing.branchArtifactId !== branchArtifactId) {
     return {
       prDetailId: existing.id,
@@ -253,8 +196,6 @@ async function writeDesktopPullRequestDetailRow(
     };
   }
 
-  // Webhook-wins. ISS-8522 moved the "is this row App/webhook-owned" judgment
-  // into one row-level predicate so this gate and the derivation cannot drift.
   if (existing && isProviderAuthoritativePullRequest(existing)) {
     const gap = await persistWebhookPrGapFill(
       tx,
@@ -272,23 +213,10 @@ async function writeDesktopPullRequestDetailRow(
   }
 
   if (existing) {
-    // Monotonic guard: an out-of-order desktop sync (two compute targets, a
-    // delayed retry) whose observation predates the stored one must not regress
-    // PR facts or the branch lifecycle it feeds. Skip the overwrite AND the
-    // downstream advance (desktopOwnsRow=false), mirroring the earliest-wins /
-    // GREATEST guards the branch push-state writers already use.
     if (
       existing.fetchObservedAt &&
       observedAt.getTime() < existing.fetchObservedAt.getTime()
     ) {
-      // ISS-8175: the ONE fact a stale ref may still contribute. The base
-      // recovery keeps the PR's original create timestamp, so a PR another
-      // device already synced later would otherwise never learn the base its
-      // opening session just recovered. No lifecycle
-      // fact and no freshness stamp is refreshed from the older observation.
-      // Fill-only lives entirely in that helper's `baseRefName: null` predicate
-      // — not also in a read of `existing.baseRefName` here, which would be a
-      // second copy of the rule that no test can tell apart from the first.
       const baseGapFilled =
         facts.baseRefName === undefined
           ? false
@@ -304,14 +232,6 @@ async function writeDesktopPullRequestDetailRow(
         baseGapFilled,
       };
     }
-    // Same-branch desktop-authored (or not-yet-webhook): apply the known facts
-    // (absent facts are omitted so a partial sync can't clobber a fuller prior
-    // one), backfill repositoryId if newly resolved, refresh provenance. In the
-    // narrow race where a peer producer created the App row for `(repositoryId,
-    // number)` between our lookup and this write, filling repositoryId here can
-    // still P2002 (an in-place UPDATE has no skip-duplicates form like the
-    // conflict-safe insert below) — we let it propagate (batch rollback + a
-    // self-healing re-sync), never a catch-and-recover inside the aborted tx.
     const updated = await tx.pullRequestDetail.updateMany({
       where: { id: existing.id, organizationId },
       data: {
@@ -321,10 +241,6 @@ async function writeDesktopPullRequestDetailRow(
           ? { repositoryId }
           : {}),
         ...provenance,
-        // ISS-8462: durable origin, unlike the provenance above, which a later
-        // reconcile overwrites. Set on the update too, not only the insert: the
-        // desktop reaches here for any row it owns, including one created
-        // before this column existed. Only ever set true.
         desktopOriginated: true,
         ...desktopFreshnessStamps(facts, observedAt),
       },
@@ -332,8 +248,6 @@ async function writeDesktopPullRequestDetailRow(
     if (updated.count !== 1) {
       throw new Error("desktop PR owner changed");
     }
-    // The row is nested under the branch we're syncing (cross-branch rows returned
-    // above), so the desktop may point this branch at it and advance its lifecycle.
     return {
       prDetailId: existing.id,
       branchArtifactId: existing.branchArtifactId,
@@ -342,9 +256,6 @@ async function writeDesktopPullRequestDetailRow(
     };
   }
 
-  // Artifact-first insert, reached only when no row exists on the enforced
-  // identity above. Conflict-safe so a concurrent same-PR sync cannot roll the
-  // whole batch back (see insertDesktopPrDetailConflictSafe).
   const created = await insertDesktopPrDetailConflictSafe(tx, {
     branchArtifactId,
     organizationId,
@@ -355,8 +266,6 @@ async function writeDesktopPullRequestDetailRow(
     provenance,
     observedAt,
   });
-  // A same-PR concurrent sync resolves the SAME D2 branch artifact, so the winner
-  // is normally under this branch; gate ownership on that just as the paths above.
   return {
     prDetailId: created.id,
     branchArtifactId: created.branchArtifactId,
@@ -365,7 +274,6 @@ async function writeDesktopPullRequestDetailRow(
   };
 }
 
-/** Returns the gap actually applied, so the caller can see what it filled. */
 async function persistWebhookPrGapFill(
   tx: AgentSessionUpsertTx,
   organizationId: string,
@@ -387,7 +295,6 @@ async function persistWebhookPrGapFill(
   return gap;
 }
 
-/** Return our inserted row, or resolve a concurrent winner without aborting the transaction. */
 async function insertDesktopPrDetailConflictSafe(
   tx: AgentSessionUpsertTx,
   input: {
@@ -439,8 +346,6 @@ async function insertDesktopPrDetailConflictSafe(
     select: { id: true, branchArtifactId: true },
   });
   if (!created) {
-    // Unreachable: the insert either created this row or a conflicting row on the
-    // same unique key already exists. Fail loud rather than fabricate an id.
     throw new Error(
       `pullRequestDetail insert vanished for org=${organizationId} repo=${repositoryFullName} number=${number}`
     );
@@ -477,13 +382,6 @@ async function upsertDesktopPullRequestDetail(
     return resolved;
   }
   if (!desktopOwnsRow) {
-    // ISS-8175: lifecycle ownership stays where it was — a webhook-owned row, or
-    // one a fresher desktop observation already wrote, gets no status, activity
-    // or push write from here. But a base this call just gap-filled is a NEW
-    // fact about a column that had none, and the branch's own base has to hear
-    // it or the value lands on the PR row and nowhere else. The decider is the
-    // same one the owned path uses and refuses anything a stronger source
-    // already owns, so this cannot outrank the webhook.
     if (baseGapFilled && facts.baseRefName) {
       await applyDesktopPullRequestBaseBranch(tx, {
         organizationId: input.organizationId,
@@ -515,7 +413,6 @@ async function upsertDesktopPullRequestDetail(
 export async function persistSessionPullRequestDetails(
   tx: AgentSessionUpsertTx,
   organizationId: string,
-  projectId: string | null,
   sessionArtifactId: string,
   artifactRefs: SyncedArtifactRef[] | undefined,
   repositoryAuthorityByFullName: SessionBranchRepositoryAuthorityMap,
@@ -554,7 +451,6 @@ export async function persistSessionPullRequestDetails(
   for (const ref of refs) {
     const outcome = await persistOneSessionPullRequestDetailRef(tx, {
       organizationId,
-      projectId,
       ref,
       existingRows,
       repositoryAuthorityByFullName,
@@ -583,8 +479,6 @@ export async function persistSessionPullRequestDetails(
   }
 
   if (unresolved.length > 0) {
-    // Record deferrals under a distinct key so the legacy session_pr lane's
-    // `_unresolvedPrRefs` preserve logic is not perturbed.
     await storeUnresolvedRefs<UnresolvedPrRef>(
       tx,
       sessionArtifactId,
@@ -608,7 +502,6 @@ async function persistOneSessionPullRequestDetailRef(
   tx: AgentSessionUpsertTx,
   input: {
     organizationId: string;
-    projectId: string | null;
     ref: SyncedPullRequestArtifactRef;
     existingRows: Awaited<ReturnType<typeof loadDesktopPrRows>>;
     repositoryAuthorityByFullName: SessionBranchRepositoryAuthorityMap;
@@ -674,7 +567,6 @@ async function persistOneSessionPullRequestDetailRef(
   }
   const materialization = await resolvePrHeadBranchMaterialization(tx, {
     organizationId: input.organizationId,
-    projectId: input.projectId,
     existingPrRow,
     repositoryAuthority,
     repositoryFullName: normalizedFullName,
@@ -683,19 +575,6 @@ async function persistOneSessionPullRequestDetailRef(
   if (materialization.status === BranchMaterializationStatus.NotMaterialized) {
     return {
       identityKey,
-      // A VERDICT, not a decline: only a ref carrying a head branch name
-      // reaches here (the early return above), and that name is the whole
-      // admission, so the lane ATTEMPTED and failed. The cause is real and the
-      // target belongs to the existence read and this organization's fetch
-      // authority — the caller's question, not the lane's.
-      //
-      // Deriving it from the gate instead is what ISS-9182 fixed. The gate
-      // re-opens only for a watermark this delivery moves, or for link
-      // evidence at a TIE that `resolveSessionPullRequestEvidence` reads from
-      // `session.prRefs` alone — never from `artifactRefs`. An
-      // `artifactRefs`-only delivery for an ENDED session, whose `updatedAt`
-      // is frozen, ties every time, so a gate-derived deferral held every such
-      // target forever with nothing scheduled to re-drive it.
       deferral: PullRequestLaneDeferral.AwaitingRepositoryRead,
       ...(input.shouldUpdatePullRequestLinks
         ? {
@@ -734,7 +613,6 @@ function resolvePrHeadBranchMaterialization(
   tx: AgentSessionUpsertTx,
   input: {
     organizationId: string;
-    projectId: string | null;
     existingPrRow: ExistingDesktopPrRow | null;
     repositoryAuthority: SessionBranchRepositoryAuthority | undefined;
     repositoryFullName: string;
@@ -749,34 +627,17 @@ function resolvePrHeadBranchMaterialization(
   }
   return ensureBranchArtifactRow(tx, {
     organizationId: input.organizationId,
-    projectId: input.projectId,
+    projectId: null,
     repositoryAuthority: input.repositoryAuthority,
     repositoryFullName: input.repositoryFullName,
     branchName: input.branchName,
-    // ISS-8148: this lane is reached only from a PR ref, and a pull request
-    // cannot exist on a branch that never reached the remote. Push evidence
-    // is implied, so this lane still materializes.
-    //
-    // ISS-9182: unconditional rather than derived from the PR-link freshness
-    // gate. The caller admits only a ref carrying a head branch name, and that
-    // ref IS the evidence — creating the head Branch replaces nothing, so it
-    // needs no permission from a gate built to guard destructive replacement.
     createWhenAbsent: true,
   });
 }
 
-/** A PullRequestDetail row this session's PR lane already resolved. */
 export type SessionPullRequestDetailRef = {
   prDetailId: string;
-  /**
-   * The branch artifact the ROW is nested under — not necessarily the branch
-   * artifact the PR ref was synced against (cross-branch rows stay attached).
-   */
   branchArtifactId: string;
-  /**
-   * Branch-link evidence emitted only when the PR row's Branch matches the
-   * explicit head identity from this session payload.
-   */
   branchAssociation?: BranchRefAggregate;
 };
 
@@ -785,15 +646,6 @@ export type SessionPullRequestDetailMap = Map<
   SessionPullRequestDetailRef
 >;
 
-/**
- * One AGGREGATED ref's verdict. `resolved` and `deferral` are a union rather
- * than two independent optionals, and `identityKey` is required, because a
- * path that set one half and forgot the key — or returned neither half —
- * would contribute to neither map with nothing to hear it. A target the lane
- * drops silently is one the classifier settles on its existence read, which
- * answers `IntentionallyAbsent` and acknowledges a Session whose evidence the
- * desktop never resends. Here such a path fails `tsc` instead.
- */
 type PullRequestDetailRefSyncOutcome = {
   identityKey: string;
   retryableAggregate?: BranchRefAggregate;
@@ -801,19 +653,11 @@ type PullRequestDetailRefSyncOutcome = {
 } & (
   | { resolved: SessionPullRequestDetailRef; deferral?: never }
   | {
-      /**
-       * Set on every path that writes no row, INCLUDING a replay, where
-       * `unresolved` stays absent because nothing is recorded for a later
-       * tick. The two used to coincide, and a reader taking `unresolved` for
-       * the lane's whole verdict would read a replay as a lane that claimed
-       * nothing.
-       */
       deferral: PullRequestLaneDeferral;
       resolved?: never;
     }
 );
 
-/** Identity key for {@link SessionPullRequestDetailMap}; normalizes the repo. */
 export function sessionPullRequestDetailKey(
   repositoryFullName: string,
   prNumber: number
@@ -821,11 +665,6 @@ export function sessionPullRequestDetailKey(
   return `${normalizeRepoFullName(repositoryFullName)}#${prNumber}`;
 }
 
-/**
- * Completes the materialization-owned identity map for legacy `prRefs`.
- * Incoming pull-request artifact refs win; missing identities may reuse an
- * already verified current or historical row, matched by exact repo+number.
- */
 export async function resolveSessionPrDetailMap(
   tx: AgentSessionUpsertTx,
   organizationId: string,
@@ -896,7 +735,6 @@ async function readDesktopPrRows(
   verifiedOnly = false
 ): Promise<ExistingDesktopPrRow[]> {
   const rows: ExistingDesktopPrRow[] = [];
-  // The legacy PR-map read in pull-request-details uses the same identity-set shape.
   for (const chunk of chunksOf(identities, bindParameterChunkSize(3, 1))) {
     rows.push(
       ...(await tx.pullRequestDetail.findMany({
@@ -977,15 +815,6 @@ function foldRetryableAggregate(
   );
 }
 
-/**
- * The PR lane's whole output for one session: the detail rows it resolved, and
- * the targets it ran over and wrote no row for.
- *
- * Both halves are the lane's own answer rather than something a later reader
- * reconstructs from the same `artifactRefs`. `deferrals` exists because the
- * absence of a row is ambiguous — the lane declining for a delivery, or the
- * provider having no such PR — and only the lane knows which.
- */
 export type SessionPullRequestLaneResult = {
   details: SessionPullRequestDetailMap;
   deferrals: SessionPullRequestLaneDeferralMap;

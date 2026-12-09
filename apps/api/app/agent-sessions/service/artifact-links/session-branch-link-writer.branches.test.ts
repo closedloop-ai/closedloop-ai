@@ -18,10 +18,6 @@ import {
 
 describe("session Branch link writer metadata (branch coverage)", () => {
   it("skips PR-identity projection when PR-head evidence source carries no PR identity", () => {
-    // pins current behavior; looks odd because a PullRequestHead evidence
-    // source requires `pullRequestObserved === true` to accept the ref's own
-    // prRefs, so a ref carrying real prRefs but no pullRequestObserved bit
-    // never has them merged into metadata.
     const writeData = buildSessionBranchLinkWriteData({
       aggregate: baseAggregate({
         pullRequestObserved: undefined,
@@ -79,12 +75,6 @@ describe("session Branch link writer metadata (branch coverage)", () => {
       }),
       evidenceSource: SessionBranchLinkEvidenceSource.PullRequestHead,
       initialMetadata: {
-        // A stale `linkKind` distinct from SessionPrProse, so the fallback
-        // ternary at the end of sessionBranchTopLevelLinkKind (which returns
-        // `current` when the linkKinds set matches none of the named kinds)
-        // would surface a DIFFERENT value than SessionPrProse if the
-        // SessionPrProse check above it were ever skipped — proving this
-        // test actually exercises that check rather than the fallback.
         linkKind: "zzz_unrelated_legacy_kind",
         linkKinds: [SessionArtifactLinkKind.SessionPrProse],
       },
@@ -96,10 +86,6 @@ describe("session Branch link writer metadata (branch coverage)", () => {
   });
 
   it("returns SessionBranch from the has-check even when a stale linkKind string differs", () => {
-    // Same discrimination as above, for the SessionBranch check: linkKinds
-    // carries SessionBranch, but the persisted `linkKind` scalar is a
-    // different stale string, so a passing assertion here can only mean the
-    // `linkKinds.has(SessionBranch)` check fired, not the ternary fallback.
     const writeData = buildSessionBranchLinkWriteData({
       aggregate: baseAggregate(),
       initialMetadata: {
@@ -133,10 +119,6 @@ describe("session Branch link writer metadata (branch coverage)", () => {
   });
 
   it("preserves a legacy string linkKind when no known kind is declared", () => {
-    // pins current behavior; looks odd because "legacy_kind" is not a member
-    // of SessionArtifactLinkKind, but collectSessionArtifactLinkKinds still
-    // folds any string linkKind into the working set, and the fallback
-    // ternary hands it straight back out.
     const writeData = buildSessionBranchLinkWriteData({
       aggregate: baseAggregate({
         method: ArtifactRefMethod.McpToolCall,
@@ -154,9 +136,6 @@ describe("session Branch link writer metadata (branch coverage)", () => {
   });
 
   it("ignores a non-string entry in a persisted linkKinds array", () => {
-    // Trust-boundary input: `metadata` is a persisted jsonb blob, so a
-    // malformed linkKinds array (a stray number) is reachable at runtime even
-    // though the TS type says string[].
     const writeData = buildSessionBranchLinkWriteData({
       aggregate: baseAggregate(),
       initialMetadata: {

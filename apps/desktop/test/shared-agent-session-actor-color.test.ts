@@ -15,13 +15,6 @@ import {
   syncedSession,
 } from "./shared-branches-test-helpers.js";
 
-/**
- * ISS-8772 — the desktop's trace producers used to hand the local human actor a
- * hard-coded slate hex of their own, so the SAME unresolved owner read one
- * colour on the desktop trace and another on the cloud-served one. The
- * projection now emits the single shared token, which is also what proves no raw
- * literal survived: a hex fails both assertions below.
- */
 const CSS_VARIABLE_COLOR_PATTERN = /^var\(--[a-z-]+\)$/;
 const SESSION_ID = "session-actor-color";
 
@@ -60,12 +53,6 @@ describe("desktop-local trace actor colour", () => {
     }
   });
 
-  // The sibling producer in shared-branch-trace.ts sets the same human-actor
-  // colour, but the merged-trace wire deliberately carries only `actorName` —
-  // the Branch trace's own actor domain colours those turns. Pinning that here
-  // is what makes the producer-side value provably inert, and it fails if a
-  // later change plumbs a producer colour onto the wire, which would hand the
-  // Branch trace a second actor-colour source.
   test("the branch merged-trace wire carries no actor colour at all", async () => {
     const branchId = encodeBranchId({
       repoFullName: "acme/web",

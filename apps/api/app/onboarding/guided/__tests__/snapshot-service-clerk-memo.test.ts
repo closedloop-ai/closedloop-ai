@@ -1,11 +1,3 @@
-/**
- * ISS-10335: the production wiring, not the memo's own unit.
- *
- * Every other suite in this directory mocks `@/lib/auth/clerk-service`, so none
- * of them can see what the snapshot actually costs Clerk. This one runs the
- * REAL clerk-service against a mocked `clerkClient`, which is the only place the
- * sidebar's per-page-load read and the memo meet.
- */
 import { KnownFlag } from "@repo/api/src/types/onboarding-phase";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -73,8 +65,6 @@ describe("guided onboarding snapshot Clerk cost", () => {
     const second = await read();
 
     expect(mocks.getUser).toHaveBeenCalledTimes(1);
-    // The saving must not change the answer: both reads still report the
-    // provider Clerk named.
     expect(second.context.accountProvider).toBe(first.context.accountProvider);
     expect(second.context.accountProvider).not.toBeNull();
   });

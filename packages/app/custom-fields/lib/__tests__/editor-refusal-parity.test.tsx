@@ -14,21 +14,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { CustomFieldTableCell } from "../../components/custom-field-table-cell";
 
-/**
- * ISS-9590 — two editors, one sentence.
- *
- * The champion (`InlineScalarCell`, through its preview adapter) and the
- * hand-rolled grid cell refuse an unparseable number by completely different
- * routes: the champion reads the browser's `validity.badInput` on a numeric
- * input, the grid cell runs the custom-field codec over a text input. Before
- * this ticket they also answered differently — the grid cell said
- * "Enter a valid number" and the champion said NOTHING, because
- * `invalidMessage` was optional and no adapter passed one.
- *
- * Asserting they agree with EACH OTHER is what catches a future editor that
- * stops reading the map; asserting they agree with the map is what catches both
- * drifting together. Neither assertion holds its own copy of the words.
- */
 afterEach(cleanup);
 
 type ValidationRefusal = {
@@ -39,7 +24,6 @@ type ValidationRefusal = {
   retainsFocus: boolean;
 };
 
-/** The champion's route: a numeric input the browser could not parse. */
 function refuseThroughChampion(): ValidationRefusal {
   render(
     <InlineCustomFieldCell
@@ -52,8 +36,6 @@ function refuseThroughChampion(): ValidationRefusal {
     name: "Edit Estimate",
   });
   field.focus();
-  // jsdom computes no validity, so the state a browser reports for "12e" is
-  // stated directly. The cell reads it on every native input.
   Object.defineProperty(field, "validity", {
     configurable: true,
     value: { badInput: true },
@@ -62,7 +44,6 @@ function refuseThroughChampion(): ValidationRefusal {
   return readValidationRefusal(field);
 }
 
-/** The grid cell's route: the custom-field codec refusing a text draft. */
 async function refuseThroughGridCell(): Promise<ValidationRefusal> {
   render(
     <CustomFieldTableCell
@@ -73,11 +54,8 @@ async function refuseThroughGridCell(): Promise<ValidationRefusal> {
       value={NUMBER_VALUE}
     />
   );
-  await userEvent.click(
-    screen.getByRole("button", { name: "Edit Estimate for Session one" })
-  );
   const input = screen.getByRole<HTMLInputElement>("textbox", {
-    name: "Edit Estimate for Session one",
+    name: "Estimate for Session one",
   });
   await userEvent.clear(input);
   await userEvent.type(input, "12e");
@@ -116,9 +94,6 @@ describe("an unparseable number, refused by two different editors", () => {
     );
   });
 
-  // The words themselves, written out rather than read back from the map, for
-  // the same reason `value-rejection-message.test.ts` writes them out: a
-  // fixture built from the map agrees with a reworded map.
   it("says what the grid cell already shipped", () => {
     expect(INLINE_SCALAR_NUMBER_INVALID_MESSAGE).toBe("Enter a valid number");
   });

@@ -16,16 +16,6 @@ import {
   ColumnFieldKind,
 } from "@repo/design-system/lib/column-registry";
 
-/**
- * Session-shaped fixtures for the `GridTableToolbar` composite.
- *
- * Deliberately sessions rather than artifacts: the toolbar was lifted from the
- * Generic Artifact prototype, and the point of the promotion is that it is NOT
- * artifact-shaped. Driving it with a different domain is the cheapest proof
- * that nothing artifact-specific survived the extraction, and it is the shape
- * ISS-7052 needs for the Sessions listing parity work.
- */
-
 export type SessionRow = {
   id: string;
   name: string;
@@ -121,7 +111,6 @@ export const SESSION_ROWS: SessionRow[] = [
   },
 ];
 
-/** One declaration set for the table, toolbar, capabilities, and layout. */
 export const SESSION_COLUMN_DEFINITIONS = [
   {
     filterable: true,
@@ -177,7 +166,6 @@ export const SESSION_COLUMN_DEFINITIONS = [
   },
 ] as const satisfies readonly ColumnDefinition[];
 
-/** Column id and label options derived from the layout declaration. */
 export const SESSION_COLUMNS: readonly TableToggleOption[] =
   SESSION_COLUMN_DEFINITIONS.map(({ id, label }) => ({ key: id, label }));
 
@@ -213,10 +201,6 @@ export type SessionSortFieldId = (typeof SESSION_SORT_FIELDS)[number]["id"];
 export const SESSION_SORT_OPTIONS: readonly TableFieldOption[] =
   SESSION_SORT_FIELDS.map(({ id, label }) => ({ id, label }));
 
-/**
- * Only the low-cardinality columns are groupable. Grouping by `cost` would
- * produce one group per row, which is why the list is not just every column.
- */
 export const SESSION_GROUP_OPTIONS: readonly TableFieldOption[] =
   SESSION_COLUMN_DEFINITIONS.filter(
     (definition) => definition.groupable === true
@@ -288,11 +272,9 @@ export const SESSION_OWNER_OPTIONS: readonly TableFilterOption[] = [
   { id: "Marisol Ashgrove", label: "Marisol Ashgrove" },
 ];
 
-/** Every column visible, which is the default a fresh view starts from. */
 export const DEFAULT_VISIBLE_COLUMN_IDS: readonly string[] =
   SESSION_COLUMN_DEFINITIONS.map((column) => column.id);
 
-/** Two of the four metric cards, so the options menu has something to reveal. */
 export const DEFAULT_VISIBLE_METRIC_KEYS: readonly string[] = [
   "sessions",
   "spend",

@@ -34,7 +34,7 @@ import {
   waitForMigrationsApplied,
 } from "./helpers/desktop-seed-core.js";
 import { evaluateElectronSynchronously } from "./helpers/evaluate-electron-synchronously.js";
-import { startAuthenticatedCloudRelay } from "./helpers/fake-cloud-relay.js";
+import { createFakeComputeTargetRegister } from "./helpers/fake-compute-target-register.js";
 import {
   installOpenExternalSpy,
   openedUrls,
@@ -55,9 +55,7 @@ const PROFILE_ID = "iss-10574-e2e-profile";
 const SESSION_ID = "iss-10574-isolated-local-row";
 const BRANCH_NAME = "feature/iss-10574-local";
 const COLLATED_BRANCH_NAME_PATTERN = /^(alpha|Beta)$/;
-// The launched-app assertion pins the rendered copy without importing a TS package subpath.
 const LOG_OUT_MENU_LABEL = "Log out";
-// The renderer test imports the canonical reason map; this pins its shipping host.
 const OFFLINE_INDICATOR_LABEL = "You're offline.";
 
 telemetryClockTest(
@@ -69,7 +67,9 @@ telemetryClockTest(
     let releaseRevoke = (): void => undefined;
     let revokePending = false;
     const claudeUploads: ClaudeTelemetryUpload[] = [];
+    const register = createSyntheticTargetRegister();
     const bff = await startAuthenticatedBranchCloudServer({
+      computeTargetRegister: register,
       extraRoutes: (request, response) => {
         const pathname = new URL(request.url ?? "/", "http://127.0.0.1")
           .pathname;
@@ -116,9 +116,6 @@ telemetryClockTest(
         return true;
       },
     });
-    const relay = await startAuthenticatedCloudRelay({
-      agentSessionSync: true,
-    });
     let launched: Awaited<
       ReturnType<typeof launchAuthenticatedDesktopApp>
     > | null = null;
@@ -151,12 +148,7 @@ telemetryClockTest(
           await bootstrap.cleanup();
         }
       }
-      seedCredentialsAndProfile(
-        userDataDir,
-        encryptedKey,
-        bff.origin,
-        relay.origin
-      );
+      seedCredentialsAndProfile(userDataDir, encryptedKey, bff.origin);
       await test.step("seed original local Sessions rows", () =>
         seedSessionsList(userDataDir, [
           {
@@ -198,7 +190,6 @@ telemetryClockTest(
             beforeLaunch: (profile) =>
               seedDesktopSettings(profile, {
                 cloudConnectionEnabled: true,
-                cloudCommandsPaused: false,
                 dataSyncLevel: DataSyncLevel.Full,
               }),
           }));
@@ -222,9 +213,9 @@ telemetryClockTest(
               )?.status
           )
           .toBe(DesktopAuthStatus.Authenticated));
-      await test.step("assert original relay lifecycle", () =>
+      await test.step("assert original registration lifecycle", () =>
         expect
-          .poll(() => relay.helloCount(), { timeout: 15_000 })
+          .poll(() => register.registerCount(), { timeout: 15_000 })
           .toBeGreaterThan(0));
       const clockedLaunch = launched;
       let firstCadenceRequested = false;
@@ -297,6 +288,12 @@ telemetryClockTest(
         ).toBeVisible());
       await test.step("navigate to the original Sessions or Branches surface", () =>
         gotoNavSettled(activeLaunch.page, "branches"));
+      const inviteDismiss = launched.page.getByRole("button", {
+        name: "Maybe later",
+      });
+      if (await inviteDismiss.isVisible()) {
+        await inviteDismiss.click();
+      }
       await launched.page.getByRole("radio", { name: "All time" }).click();
       await test.step("assert original local Sessions or Branches UI", () =>
         expect(
@@ -323,8 +320,6 @@ telemetryClockTest(
       await test.step("assert original offline indicator", () =>
         expect(offlineStatus).not.toHaveAttribute("role", "status"));
       const beforeSignOutClaudeUploads = claudeUploads.length;
-      const beforeRelayConnections = relay.connectionCount();
-      const beforeRelayTraffic = relayTraffic(relay);
       const beforeSignOutRequests = bff.requests.length;
 
       await launched.page
@@ -348,8 +343,6 @@ telemetryClockTest(
           .toBe(DesktopAuthStatus.SignedOut));
       await test.step("assert original revoke request", () =>
         expect.poll(() => revokePending).toBe(true));
-      await test.step("assert original relay lifecycle", () =>
-        expect.poll(() => relay.activeConnectionCount()).toBe(0));
       await test.step("assert original idle cloud transport", () =>
         expect
           .poll(() =>
@@ -401,18 +394,6 @@ telemetryClockTest(
             )
             .getByRole("link", { name: COLLATED_BRANCH_NAME_PATTERN })
         ).toHaveText(["alpha", "Beta"]));
-      await test.step("assert original relay lifecycle", () =>
-        expect
-          .poll(() => relay.connectionCount())
-          .toBe(beforeRelayConnections));
-      relay.offerCommand({
-        commandId: "post-sign-out-command",
-        path: "/health",
-      });
-      expect(relayTraffic(relay)).toEqual({
-        ...beforeRelayTraffic,
-        disconnects: beforeRelayTraffic.disconnects + 1,
-      });
 
       const secretsPath = path.join(userDataDir, "desktop-secrets.json");
       await test.step("assert original credential removal", () =>
@@ -454,7 +435,7 @@ telemetryClockTest(
       if (launched) {
         await launched.cleanup().catch(() => undefined);
       }
-      await Promise.allSettled([bff.close(), relay.close()]);
+      await bff.close().catch(() => undefined);
       const mainLog = path.join(userDataDir, "logs", "main.log");
       if (test.info().status !== "passed" && fs.existsSync(mainLog)) {
         await test.info().attach("desktop-main-log", {
@@ -471,8 +452,10 @@ test("a never-signed-in paired guest keeps local Sessions and Branches without c
   const userDataDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "iss-10574-never-signed-in-")
   );
-  const bff = await startAuthenticatedBranchCloudServer();
-  const relay = await startAuthenticatedCloudRelay({ agentSessionSync: true });
+  const register = createSyntheticTargetRegister();
+  const bff = await startAuthenticatedBranchCloudServer({
+    computeTargetRegister: register,
+  });
   let launched: Awaited<ReturnType<typeof launchDesktopApp>> | null = null;
   try {
     const bootstrap =
@@ -503,12 +486,7 @@ test("a never-signed-in paired guest keeps local Sessions and Branches without c
         await bootstrap.cleanup();
       }
     }
-    seedCredentialsAndProfile(
-      userDataDir,
-      encryptedKey,
-      bff.origin,
-      relay.origin
-    );
+    seedCredentialsAndProfile(userDataDir, encryptedKey, bff.origin);
     await test.step("seed original local Sessions rows", () =>
       seedSessionsList(userDataDir, [
         {
@@ -533,7 +511,6 @@ test("a never-signed-in paired guest keeps local Sessions and Branches without c
         beforeLaunch: (profile) =>
           seedDesktopSettings(profile, {
             cloudConnectionEnabled: true,
-            cloudCommandsPaused: false,
             dataSyncLevel: DataSyncLevel.Full,
           }),
       }));
@@ -593,8 +570,7 @@ test("a never-signed-in paired guest keeps local Sessions and Branches without c
           hasText: OFFLINE_INDICATOR_LABEL,
         })
       ).toHaveCount(0));
-    expect(relay.connectionCount()).toBe(0);
-    expect(relay.helloCount()).toBe(0);
+    expect(register.registerCount()).toBe(0);
     expect(
       bff.requests.filter(
         (request) =>
@@ -610,7 +586,7 @@ test("a never-signed-in paired guest keeps local Sessions and Branches without c
     if (launched) {
       await launched.cleanup().catch(() => undefined);
     }
-    await Promise.allSettled([bff.close(), relay.close()]);
+    await bff.close().catch(() => undefined);
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });
@@ -618,8 +594,7 @@ test("a never-signed-in paired guest keeps local Sessions and Branches without c
 function seedCredentialsAndProfile(
   userDataDir: string,
   encryptedKey: string,
-  apiOrigin: string,
-  relayOrigin: string
+  apiOrigin: string
 ): void {
   fs.writeFileSync(
     path.join(userDataDir, "desktop-secrets.json"),
@@ -640,7 +615,6 @@ function seedCredentialsAndProfile(
     JSON.stringify({
       ...settings,
       apiOrigin,
-      relayOrigin,
       cloudConnectionEnabled: true,
       activeConfigId: PROFILE_ID,
       savedConfigs: [
@@ -648,7 +622,6 @@ function seedCredentialsAndProfile(
           id: PROFILE_ID,
           name: "ISS-10574 E2E",
           apiOrigin,
-          relayOrigin,
           webAppOrigin: "http://127.0.0.1:3000",
           apiKeySource: "DESKTOP_MANAGED",
           gatewayId: AUTHENTICATED_GATEWAY_ID,
@@ -661,16 +634,11 @@ function seedCredentialsAndProfile(
   );
 }
 
-function relayTraffic(
-  relay: Awaited<ReturnType<typeof startAuthenticatedCloudRelay>>
-) {
-  return {
-    acknowledgements: relay.ackCount(),
-    commands: relay.commandCount(),
-    disconnects: relay.disconnectCount(),
-    hellos: relay.helloCount(),
-    presence: relay.presenceCount(),
-  };
+function createSyntheticTargetRegister() {
+  return createFakeComputeTargetRegister({
+    computeTargetId: "iss-10574-synthetic-target",
+    serverCapabilities: { agentSessionSync: true },
+  });
 }
 
 function readJson(filePath: string): Record<string, unknown> {

@@ -1,18 +1,11 @@
 import { encodeBranchId } from "@repo/api/src/types/branch";
 import type { BranchTokenAggregateRow } from "../database/branch-token-aggregate-reads.js";
 
-/** Raw compatibility cost and canonical attributed cost for one branch row. */
 export type DesktopBranchListCost = {
   estimatedCostUsd: number | null;
   attributedCostUsd: number | null;
 };
 
-/**
- * Group Desktop token aggregates into the two distinct Branch wire costs.
- * Raw cost remains replicated for older clients, while attributed cost is the
- * canonical even split. A priced zero remains zero and an entirely unpriced
- * branch remains null.
- */
 export function projectDesktopBranchListCosts(
   tokenRows: readonly BranchTokenAggregateRow[]
 ): ReadonlyMap<string, DesktopBranchListCost> {

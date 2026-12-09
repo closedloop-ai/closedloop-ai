@@ -231,7 +231,7 @@ export function emitExploreLane({
     agent: "ag-1",
     parentAgent: MAIN,
     kind: AgentComponentInvocationKind.Skill,
-    key: "prototype-brief",
+    key: "blind-scope-drop-guard",
     at: 145_000,
     tokens: {
       inputTokens: 11_400,

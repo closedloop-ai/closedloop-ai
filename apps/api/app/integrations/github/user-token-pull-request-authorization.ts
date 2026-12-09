@@ -13,11 +13,6 @@ import {
   sessionPrLinkKindWhere,
 } from "@/lib/session-pr-links";
 
-/**
- * Whether the acting user's own session carries command-derived evidence of
- * this PR on this Branch — the tombstoned-refresh lane's authorization to
- * spend the user's GitHub token on it.
- */
 export async function hasOwnedSessionPullRequestReference(
   db: Pick<TransactionClient, "artifactLink">,
   input: {
@@ -35,8 +30,6 @@ export async function hasOwnedSessionPullRequestReference(
         targetId: input.branchArtifactId,
         linkType: LinkType.RelatesTo,
         AND: [
-          // ISS-5823 Metric: this probe AUTHORIZES a GitHub write as the user.
-          // A PR the session merely named in prose vouches for nothing.
           sessionPrLinkKindWhere(SessionPrLinkAudience.Metric),
           {
             OR: [
@@ -101,8 +94,6 @@ function sessionPrLinkMatches(
     input.repositoryFullName,
     input.pullNumber
   );
-  // ISS-5823: an ownership claim needs command-derived evidence; a prose
-  // mention of the PR number does not make the session its author.
   return commandDerivedSessionPrRefsFromMetadata(metadata).some(
     (ref) =>
       sessionPrIdentityKey(ref.repositoryFullName, ref.prNumber) ===

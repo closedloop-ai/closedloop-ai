@@ -10,34 +10,12 @@ import { log } from "@repo/observability/log";
 import { clerkService } from "@/lib/auth/clerk-service";
 
 export type BuildNavigationViewModelInput = {
-  /** Internal organization id; null when the actor has no organization. */
   organizationId: string | null;
-  /** Clerk organization id; null when the actor has no organization. */
   clerkOrgId: string | null;
   clerkUserId: string;
   destinationIds: readonly string[];
 };
 
-/**
- * The tenant-scoped navigation projection (ISS-8377).
- *
- * Deliberately thin about POLICY. It answers the two questions the server is
- * actually the authority on — what is this actor's standing, and can these
- * destinations be used at all — and invents no per-destination permission rules,
- * because which destinations are admin-only is a product decision nobody has
- * made and this service is not the place to make one.
- *
- * What it is NOT thin about is failure, and it reads the MEMBERSHIP ROLE rather
- * than going through the admin gate to get there. `getOrgAdminStatus` answers
- * "is this actor an admin", so it necessarily folds "not a member of this org"
- * and "a member without the admin role" into one `not_admin`. That is the right
- * shape for a gate and the wrong shape here: navigation needs the two apart,
- * because treating a revoked membership as an ordinary member offers every
- * org-scoped destination to someone who has just lost all of them. Reading the
- * role directly keeps `null` (no membership) distinct, and a thrown provider
- * error distinct from both — with no reason-string inventory to fall out of step
- * as new failure modes are added.
- */
 async function buildNavigationViewModel({
   clerkOrgId,
   clerkUserId,
@@ -45,10 +23,6 @@ async function buildNavigationViewModel({
   organizationId,
 }: BuildNavigationViewModelInput): Promise<NavigationViewModel> {
   if (organizationId === null || clerkOrgId === null) {
-    // Every destination the shell offers is org-scoped, so with no organization
-    // they are genuinely unusable. That is a settled answer, not a failed read,
-    // which is why this is `Forbidden` under a `Ready` projection rather than an
-    // error the surface would invite the user to retry.
     return forbidAll(destinationIds, {
       organizationId: null,
       standing: NavigationActorStanding.NoOrganization,
@@ -88,7 +62,6 @@ async function buildNavigationViewModel({
   };
 }
 
-/** A settled projection in which nothing is usable. */
 function forbidAll(
   destinationIds: readonly string[],
   actor: { organizationId: string | null; standing: NavigationActorStanding }
@@ -104,11 +77,6 @@ function forbidAll(
   };
 }
 
-/**
- * One status for every requested id. Null-prototype because the ids arrive from
- * the request: a plain object would let `__proto__` reach the prototype instead
- * of adding an own key.
- */
 function projectAll(
   destinationIds: readonly string[],
   status: NavigationDestinationStatus
@@ -121,5 +89,4 @@ function projectAll(
   return destinations;
 }
 
-/** The single service object routes consume; see `apps/api/AGENTS.md`. */
 export const navigationService = { buildNavigationViewModel };

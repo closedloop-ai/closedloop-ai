@@ -1,15 +1,3 @@
-/**
- * @file branch-usage-reads-coverage.test.ts
- * @description ISS-8730 coverage for branch-usage-reads.ts: the raw-SQL
- * per-(session, model) token reads and the per-event read for branch-linked
- * sessions. Exercised against a recording mock of DbHostPrisma's
- * `$queryRawUnsafe`, so the row-mapping and window-clause behavior are pinned
- * without a real SQLite fixture. `readBranchUsageEventRows`'s window bounds
- * are pushed through the real `branchUsageEventWindowSql` (not re-derived
- * here), so this file pins the composition, not a duplicate of its own suite.
- *
- * Pins CURRENT behavior only; does not change apps/desktop source.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -39,15 +27,6 @@ function createRecordingPrisma(rows: unknown[]): {
 
 const SUBQUERY = "SELECT session_id FROM artifact_link_join_marker";
 
-/**
- * The subquery must land INSIDE `WHERE tu.session_id IN (…)`, joined to
- * `sessions` by an INNER join and ordered deterministically. A bare
- * `sql.includes(SUBQUERY)` cannot say any of that: it is satisfied by the
- * string appearing anywhere, so it only fails if the interpolation is deleted
- * outright, and stays green if the predicate moves, the join widens to a LEFT
- * join (which would admit token rows for sessions that no longer exist), or the
- * ORDER BY is dropped (which makes the `(session, model)` row order arbitrary).
- */
 const SESSION_SUBQUERY_PREDICATE_RE = new RegExp(
   `WHERE tu\\.session_id IN \\(${SUBQUERY}\\)`
 );
@@ -57,10 +36,6 @@ const OUTER_JOIN_RE = /\b(LEFT|RIGHT|FULL|CROSS)\s+(OUTER\s+)?JOIN\b/i;
 const TOKEN_ROW_ORDER_RE = /ORDER BY tu\.session_id ASC, tu\.model ASC/;
 const BILLING_COLUMN_RE = /\bs\.billing_mode\b/;
 
-/**
- * The composition facts both token reads share, returned rather than asserted
- * so the assertion stays in the test body (Biome `noMisplacedAssertion`).
- */
 function branchTokenSqlComposition(sql: string): Record<string, boolean> {
   return {
     subqueryInSessionIdPredicate: SESSION_SUBQUERY_PREDICATE_RE.test(sql),
@@ -70,7 +45,6 @@ function branchTokenSqlComposition(sql: string): Record<string, boolean> {
   };
 }
 
-/** Every composition fact above, all true — the shape a passing read must produce. */
 const WELL_COMPOSED_BRANCH_TOKEN_SQL = {
   subqueryInSessionIdPredicate: true,
   innerJoinOnSessions: true,
@@ -180,9 +154,6 @@ describe("readBranchAnalyticsTokenRows", () => {
       branchTokenSqlComposition(calls[0].sql),
       WELL_COMPOSED_BRANCH_TOKEN_SQL
     );
-    // The one deliberate difference from readBranchUsageTokenRows: this read
-    // does not project the billing columns, which is why every row it maps
-    // carries `billingMode: null` rather than a resolved mode.
     assert.doesNotMatch(calls[0].sql, BILLING_COLUMN_RE);
   });
 });
@@ -216,7 +187,6 @@ describe("readBranchUsageEventRows", () => {
   test("a non-canonical bound is silently not pushed down (pinning the documented safe-degradation behavior)", async () => {
     const { prisma, calls } = createRecordingPrisma([]);
     await readBranchUsageEventRows(prisma, SUBQUERY, {
-      // Date-only, no time component: fails CANONICAL_INSTANT_RE.
       startIso: "2026-01-01",
     });
     assert.deepEqual(calls[0].args, []);
@@ -239,9 +209,6 @@ describe("readBranchUsageEventRows", () => {
         billing_mode: "api",
         harness: "claude",
         created_at: "2026-01-01T00:00:00.000Z",
-        // Omitted key rather than an explicit null, simulating a raw-row
-        // shape the typed contract does not guarantee — readBranchUsageEventRows
-        // has an explicit `?? null` here that readBranchUsageTokenRows lacks.
         session_started_at: undefined,
         cost_usd_estimated: 2.5,
       },

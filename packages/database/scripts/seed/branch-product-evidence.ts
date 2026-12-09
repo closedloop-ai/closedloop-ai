@@ -5,6 +5,7 @@ import {
   GitHubFetchMechanism,
   GitHubFetchTrigger,
 } from "@repo/api/src/types/github-read-model";
+import { GitHubPRState } from "@repo/api/src/types/github-status";
 import {
   RepositoryDefaultAvailability,
   RepositoryDefaultCompleteness,
@@ -16,7 +17,8 @@ import { deterministicUuid } from "./helpers";
 import { seedPullRequestCommentProofEvidence } from "./pull-request-comment-proof-evidence";
 import { seedWroteSessionLink } from "./wrote-session-link";
 
-/** Synthetic fixture evidence isolates native commenter membership from seeded authors and comments. */
+const SEED_PR_STATE_BRANCH_NAME = "seed/pr-state-open";
+
 export async function seedBranchProductEvidence(
   prisma: TransactionClient,
   input: {
@@ -71,6 +73,34 @@ export async function seedBranchProductEvidence(
     },
     update: {},
   });
+  const prStateBranchId = deterministicUuid(
+    `artifact:branch:${input.organizationId}:pr-state-open`
+  );
+  await prisma.artifact.upsert({
+    where: { id: prStateBranchId },
+    select: { id: true },
+    create: {
+      id: prStateBranchId,
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      type: ArtifactType.BRANCH,
+      name: SEED_PR_STATE_BRANCH_NAME,
+      slug: `seed-pr-state-open-${orgPrefix}`,
+      status: GitHubPRState.Open,
+      branch: {
+        create: {
+          organizationId: input.organizationId,
+          repositoryId: input.githubRepositoryId,
+          repositoryFullName: "seed-org/seed-repo",
+          branchName: SEED_PR_STATE_BRANCH_NAME,
+          baseBranch: "main",
+          firstPushedAt: observedAt,
+          pushSource: BranchPushSource.Session,
+        },
+      },
+    },
+    update: {},
+  });
   await seedWroteSessionLink(prisma, {
     organizationId: input.organizationId,
     computeTargetId: input.computeTargetId,
@@ -86,6 +116,23 @@ export async function seedBranchProductEvidence(
       name: "Seed Collaborator Evidence Session",
       slug: `seed-collaborator-session-${orgPrefix}`,
       externalSessionId: `seed-collaborator-evidence-${input.organizationId}`,
+    },
+  });
+  await seedWroteSessionLink(prisma, {
+    organizationId: input.organizationId,
+    computeTargetId: input.computeTargetId,
+    branchArtifactId: prStateBranchId,
+    observedAt,
+    linkId: deterministicUuid(
+      `seed-pr-state-session-branch:${input.organizationId}`
+    ),
+    session: {
+      id: deterministicUuid(
+        `artifact:session:${input.organizationId}:pr-state-fixture`
+      ),
+      name: "Seed PR State Evidence Session",
+      slug: `seed-pr-state-session-${orgPrefix}`,
+      externalSessionId: `seed-pr-state-evidence-${input.organizationId}`,
     },
   });
   await seedPullRequestCommentProofEvidence(prisma, input);

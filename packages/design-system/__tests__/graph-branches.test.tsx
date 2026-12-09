@@ -2,15 +2,6 @@ import { Graph } from "@closedloop-ai/design-system/components/ui/primitives/gra
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-11299. The real d3 force simulation seeds every node's position before
- * the first tick and runs on its own timer, so the tick's missing-position
- * fallbacks never run and the drag handlers cannot be pinned to a result.
- * This file replaces `forceSimulation` with a manual one: it never seeds a
- * position, records `alphaTarget`, and ticks only when a test calls `tick`.
- * The rest of d3 (selections, scales, drag) is real.
- */
-
 const simulationState = vi.hoisted(() => ({
   alphaTargets: [] as number[],
   tick: (() => undefined) as () => void,
@@ -48,7 +39,6 @@ const NODES = [
 beforeEach(() => {
   simulationState.alphaTargets = [];
   simulationState.tick = () => undefined;
-  // Hold the 640x340 fallback box so tick positions are fixed.
   vi.stubGlobal("ResizeObserver", undefined);
 });
 
@@ -57,10 +47,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/**
- * d3-drag reads `event.view` to attach its move/up listeners. jsdom rejects
- * the test realm's `window` as a `view` init member, so set it afterwards.
- */
 function press(target: Element | Window, type: "mousedown" | "mouseup") {
   const event = new MouseEvent(type, {
     bubbles: true,
@@ -117,7 +103,6 @@ describe("Graph tick", () => {
 
     simulationState.tick();
 
-    // Zero distance is treated as 1, so the direction terms are 0, not NaN.
     expect(links[0]).toHaveAttribute("d", "M320,170 Q320,170 320,170");
     expect(hitTargets[0]).toHaveAttribute("d", "M320,170 Q320,170 320,170");
     expect(edgeLabels[0]).toHaveAttribute("x", "320");
@@ -155,16 +140,13 @@ describe("Graph drag", () => {
     const { nodes } = renderGraph();
 
     press(nodes[0], "mousedown");
-    // A second press before release is a second gesture with `active` = 1.
     press(nodes[1], "mousedown");
-    // The release ends that second gesture, still with `active` = 1.
     press(window, "mouseup");
 
     expect(simulationState.alphaTargets).toEqual([0.12]);
   });
 });
 
-/** The d3 datum a rendered node group carries: the simulation node itself. */
 type SimNodeDatum = {
   x?: number;
   y?: number;

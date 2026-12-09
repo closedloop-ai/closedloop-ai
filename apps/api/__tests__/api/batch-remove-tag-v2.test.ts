@@ -1,13 +1,3 @@
-/**
- * POST /entity-tags/batch-remove/v2 (ISS-10686).
- *
- * The service is covered by `__tests__/unit/batch-remove-tag-service.test.ts` —
- * including the org predicate, which is only decidable there. This pins the
- * route: the scope it demands, the validator it shares with its apply sibling,
- * which refusal maps to which envelope, and that the receipts are driven off the
- * ids the delete actually removed rather than the ids the caller named.
- */
-
 import {
   ARTIFACT_BULK_ACTION_SCOPE,
   ArtifactBulkAction,
@@ -60,7 +50,6 @@ import {
 } from "@/app/tags/batch-remove-tag-service";
 
 const TAG_ID = "33333333-3333-4333-8333-333333333331";
-/** Top-level per `useTopLevelRegex`. */
 const ANOTHER_ORGANIZATION = /another organization/i;
 const CARRYING_A = "55555555-5555-4555-8555-555555555551";
 const CARRYING_B = "55555555-5555-4555-8555-555555555552";
@@ -99,8 +88,6 @@ function serviceRemoved(removedIds: string[], notPresentIds: string[] = []) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockAuthContext = createTestAuthContext();
-  // Spied rather than module-mocked, so the route's real import is the thing
-  // under test and the service module itself stays loadable.
   mocks.removePerItem = vi.spyOn(batchRemoveTagService, "removePerItem");
   serviceRemoved([CARRYING_A]);
 });
@@ -170,8 +157,6 @@ describe("POST /entity-tags/batch-remove/v2 (ISS-10686)", () => {
         outcome: BatchItemAppliedOutcome.Removed,
       },
     ]);
-    // The distinction survives serialization, which is the whole point of the
-    // ruling: two removals and one no-op, never one count of three.
     expect(
       json.data.results.filter(
         (item: { outcome?: string }) =>
@@ -263,8 +248,6 @@ describe("POST /entity-tags/batch-remove/v2 (ISS-10686)", () => {
       createMockRouteContext({})
     );
 
-    // Still a 200 with a per-item `unchanged` — a no-op is a success — and the
-    // side-effect call still made, because it owns the empty-set short-circuit.
     expect(response.status).toBe(200);
     expect(mocks.emitBatchTagSideEffects).toHaveBeenCalledWith(
       expect.objectContaining({ changedIds: [] })
@@ -302,9 +285,6 @@ describe("POST /entity-tags/batch-remove/v2 (ISS-10686)", () => {
     expect(response.status).toBe(404);
     const json = await response.json();
     expect(json.success).toBe(false);
-    // R11: no id echoed back, and no claim about another organization — the
-    // read behind it cannot see one, and saying so would be an enumeration
-    // oracle. Distinct from the tag 404 above, which the previous case pins.
     expect(json.error).not.toContain(CARRYING_A);
     expect(json.error).not.toContain(BARE_C);
     expect(json.error).not.toMatch(ANOTHER_ORGANIZATION);

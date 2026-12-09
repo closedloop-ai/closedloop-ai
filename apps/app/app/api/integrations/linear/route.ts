@@ -13,13 +13,6 @@ import {
   LINEAR_PKCE_VERIFIER_COOKIE,
 } from "./linear-utils";
 
-/**
- * GET /api/integrations/linear
- *
- * Initiates Linear OAuth flow by redirecting to Linear's authorization page.
- * Uses Clerk auth directly; the app and this route share a domain, so no
- * cross-domain token handoff is involved.
- */
 export async function GET(): Promise<NextResponse> {
   try {
     const { userId, orgId } = await auth();
@@ -31,7 +24,6 @@ export async function GET(): Promise<NextResponse> {
       );
     }
 
-    // Check if Linear is configured
     if (!env.LINEAR_CLIENT_ID) {
       log.warn("[linear/oauth] Linear not configured");
       return NextResponse.redirect(
@@ -39,21 +31,18 @@ export async function GET(): Promise<NextResponse> {
       );
     }
 
-    // Generate CSRF state and PKCE challenge
     const state = crypto.randomUUID();
     const pkce = await generatePKCE();
 
-    // Build callback URL (points to this app, not the API)
     const callbackUrl = getLinearCallbackUrl();
 
-    // Store state and PKCE in secure cookies
     const cookieStore = await cookies();
     const isProduction = process.env.NODE_ENV === "production";
     const cookieOptions = {
       httpOnly: true,
       secure: isProduction,
       sameSite: "lax" as const,
-      maxAge: 60 * 10, // 10 minutes
+      maxAge: 60 * 10,
       path: "/",
     };
 
@@ -64,7 +53,6 @@ export async function GET(): Promise<NextResponse> {
       cookieOptions
     );
 
-    // Build Linear OAuth URL
     const params = new URLSearchParams({
       client_id: env.LINEAR_CLIENT_ID,
       redirect_uri: callbackUrl,

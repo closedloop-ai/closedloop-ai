@@ -7,14 +7,6 @@ import {
   type MockResponse,
 } from "./fixtures/mock-http.js";
 
-/**
- * CORS handling lives in the `createHttpServer()` request listener inside
- * index.ts.  The env constants `CORS_ALLOWED_ORIGINS`, `MCP_SERVER_URL`,
- * `NODE_ENV`, and `WEBAPP_ENV` are read at module-init time, so each env
- * variant needs `vi.resetModules()` + a dynamic re-import (same pattern as
- * oauth-config.test.ts).
- */
-
 const { logWarn, logInfo } = vi.hoisted(() => ({
   logWarn: vi.fn(),
   logInfo: vi.fn(),
@@ -51,11 +43,6 @@ vi.mock("@repo/database", () => {
 
 const ORIGINAL_ENV = { ...process.env };
 
-// Warm the Vite transform cache once before any per-test module reload.
-// index.ts is ~3 600 lines; the cold transform takes ~4 s.  Paying that cost
-// in beforeAll (which uses a separate hookTimeout budget) means every
-// subsequent loadHandler() call only re-evaluates an already-transformed
-// module (~100-200 ms) and never risks the per-test 5 s timeout.
 beforeAll(async () => {
   process.env.INTERNAL_API_SECRET = "test-secret";
   process.env.MCP_OAUTH_REDIRECT_URIS = "http://localhost:7777/callback";
@@ -77,7 +64,6 @@ async function loadHandler(
   envOverrides: Record<string, string | undefined> = {}
 ): Promise<RequestHandler> {
   process.env.INTERNAL_API_SECRET = "test-secret";
-  // Suppress MCP_OAUTH_REDIRECT_URIS warning in non-local env tests
   process.env.MCP_OAUTH_REDIRECT_URIS = "http://localhost:7777/callback";
   for (const [key, value] of Object.entries(envOverrides)) {
     if (value === undefined) {
@@ -158,10 +144,9 @@ describe("HTTP CORS handler", { concurrent: false }, () => {
   });
 
   it("allows any origin when allowlist is empty in a local environment", async () => {
-    // NODE_ENV="test" in Vitest → isLocalOauthEnvironment() returns true
     const handler = await loadHandler({
       MCP_CORS_ORIGINS: "",
-      WEBAPP_ENV: undefined, // delete so local default applies
+      WEBAPP_ENV: undefined,
       MCP_SERVER_URL: "https://mcp.example.com",
     });
     const res = await drive(handler, "GET", "/health", {
@@ -174,7 +159,6 @@ describe("HTTP CORS handler", { concurrent: false }, () => {
   });
 
   it("refuses any origin when allowlist is empty in a non-local environment", async () => {
-    // WEBAPP_ENV="stage" triggers the early-false branch in isLocalOauthEnvironment()
     const handler = await loadHandler({
       MCP_CORS_ORIGINS: "",
       WEBAPP_ENV: "stage",
@@ -245,7 +229,6 @@ describe("HTTP CORS handler", { concurrent: false }, () => {
       expect.objectContaining({ requestOrigin: "https://evil.example.com" })
     );
     const meta = logWarn.mock.calls[0]?.[1] as Record<string, unknown>;
-    // `origin` is a reserved logger meta key — the code uses `requestOrigin` instead
     expect(meta).not.toHaveProperty("origin");
   });
 
@@ -255,7 +238,6 @@ describe("HTTP CORS handler", { concurrent: false }, () => {
       WEBAPP_ENV: "stage",
       MCP_SERVER_URL: "https://mcp.example.com",
     });
-    // Construct a request where method and url are undefined at runtime
     const req = {
       method: undefined,
       url: undefined,
@@ -289,9 +271,6 @@ describe("HTTP CORS handler", { concurrent: false }, () => {
       WEBAPP_ENV: "stage",
       MCP_CORS_ORIGINS: "https://trusted.com",
     });
-    // Trigger an unhandled throw: log.info is called inside dispatchHttpRequest
-    // for /oauth/* paths before any route handler runs, so making it throw is
-    // the cheapest way to reach the outer catch in createHttpServer.
     logInfo.mockImplementationOnce(() => {
       throw new Error("unexpected internal error");
     });
@@ -313,12 +292,9 @@ describe("HTTP CORS handler", { concurrent: false }, () => {
     });
     const req = createMockRequest({ method: "GET", url: "/oauth/authorize" });
     const res = createMockResponse();
-    // Simulate a partial response already committed
     res.headersSent = true;
     await handler(req, asServerResponse(res));
 
-    // The catch block checks !res.headersSent; since it is true, sendJson must
-    // not be called, leaving body empty.
     expect(res.body).toBe("");
   });
 });

@@ -1,19 +1,9 @@
-/**
- * ISS-8375: the boundary the guided onboarding routes enforce, and the statuses
- * they map service outcomes onto.
- *
- * Scope note, deliberately narrow: these cases replace the services, so they
- * prove the request validation and the status mapping and NOTHING about
- * authorization or org scoping — the predicates that decide those live in the
- * modules mocked out here. `service-org-scoping.test.ts` is where the two-org
- * question is decidable.
- */
-
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   authContext: {
+    authMethod: undefined as string | undefined,
     clerkOrgId: "clerk-org-a",
     clerkUserId: "clerk_user_a",
     user: { id: "user-a", organizationId: "org-a", clerkId: "clerk_user_a" },
@@ -180,9 +170,32 @@ describe("POST /onboarding/guided/transition", () => {
         userId: "user-a",
         clerkUserId: "clerk_user_a",
         command,
+        browserSession: false,
       },
       undefined
     );
+  });
+
+  it.each([
+    ["session", true],
+    ["desktop_session", false],
+    ["api_key", false],
+  ])("states whether a %s caller is a browser", async (authMethod, browser) => {
+    mocks.applyTransition.mockResolvedValue(
+      Result.ok({
+        outcome: GuidedTransitionOutcome.Accepted,
+        snapshot: SNAPSHOT,
+      })
+    );
+    const original = mocks.authContext;
+    mocks.authContext = { ...original, authMethod };
+
+    await POST(transitionRequest(transitionCommand()), ROUTE_PARAMS);
+    mocks.authContext = original;
+
+    expect(mocks.applyTransition.mock.calls[0]?.[0]).toMatchObject({
+      browserSession: browser,
+    });
   });
 
   it("returns 200 for a redelivered command that already landed", async () => {
@@ -248,12 +261,9 @@ describe("POST /onboarding/guided/transition", () => {
       ROUTE_PARAMS
     );
 
-    // The write landed; only the read that describes it failed. A 500 here would
-    // tell the client its transition did not happen.
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.success).toBe(true);
-    // `null`, so it can never be read as a snapshot whose fields are false.
     expect(json.data).toBeNull();
   });
 
@@ -360,8 +370,6 @@ describe("POST /onboarding/guided/transition", () => {
     );
 
     expect(response.status).toBe(400);
-    // Unclamped, this value reaches `updateMany` and Prisma rejects it for the
-    // INTEGER column — a malformed client command answered as a server error.
     expect(mocks.applyTransition).not.toHaveBeenCalled();
   });
 
@@ -378,8 +386,6 @@ describe("POST /onboarding/guided/transition", () => {
       ROUTE_PARAMS
     );
 
-    // The bound itself is legal, so the cap cannot be satisfied by rejecting
-    // everything large.
     expect(mocks.applyTransition).toHaveBeenCalledWith(
       expect.objectContaining({
         command: expect.objectContaining({

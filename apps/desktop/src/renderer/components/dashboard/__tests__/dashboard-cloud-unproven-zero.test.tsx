@@ -1,19 +1,3 @@
-/**
- * ISS-6972: a cloud zero may be shown, but it may not be CALLED an empty Mac.
- *
- * The shipped defect, reproduced on stage: a device that had just signed in read
- * a workspace holding nothing yet and rendered "No agent sessions yet … computed
- * locally, nothing uploaded" — over a local database holding 219 sessions. The
- * count was honestly zero; the sentence was about a store the page had not read.
- *
- * A separate file from `dashboard-unsettled-zero.test.tsx` deliberately: that
- * suite stubs `useDashboardSessionSource`, which is exactly the seam that hides
- * the cloud branch (`useSessionsReadGate` short-circuits on `isCloudMode`, so a
- * cloud zero is authoritative on its first successful read and no proof of a
- * filled cloud is ever required). Nothing here stubs the decision — the app-core
- * mode is the only seam, and it is an INPUT.
- */
-
 import { InsightsScope, InsightsSection } from "@repo/api/src/types/insights";
 import {
   type InsightsDataSource,
@@ -29,7 +13,6 @@ import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
 import { FirstLaunchDashboard } from "../first-launch-dashboard";
 
-/** The claim only a LOCAL read can make. */
 const LOCAL_EMPTY_TITLE = "No agent sessions yet";
 const LOCAL_EMPTY_CLAIM = /computed locally, nothing uploaded/;
 const WORKSPACE_EMPTY_TITLE = "No sessions in this workspace yet";
@@ -43,10 +26,6 @@ const hooks = vi.hoisted(() => ({
   localSourceStatus: { value: "ready" as string },
 }));
 
-// The local agent-monitor probe is an IPC seam, not the subject: stub only what
-// it REPORTS and keep the real `useSessionsReadGate` / `useSessionsCountFresh` /
-// `resolveDashboardState`, so the local arm below still runs the shipped
-// ISS-6002 decision rather than a restatement of it.
 vi.mock(
   "../../sessions/sessions-view-source-status",
   async (importOriginal) => ({
@@ -148,9 +127,6 @@ vi.mock("../layout/page-shell", () => ({
   ),
 }));
 
-// PLN-1875 Step 9: the page now reads the guided-onboarding run to reconcile the
-// two tour-seen records. The real `useGuidedDashboardTour` stays in the render
-// path; only its API client, auth adapter and QueryClient are stubbed out.
 vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", async () => {
   const { guidedOnboardingStubModule } = await import(
     "./guided-onboarding-stub"
@@ -168,7 +144,6 @@ type SessionsFixture = {
 
 let currentSessionsFixture: SessionsFixture;
 
-/** A settled, successful read of an EMPTY store. */
 function emptySessionsResult(): SessionsFixture {
   currentSessionsFixture = {
     data: { total: 0, items: [] },
@@ -217,7 +192,6 @@ function createInsightsSource(): InsightsDataSource {
   };
 }
 
-/** One more successful poll, which is what promotes a zero to a known count. */
 function landFreshSessionsPoll(rerender: (ui: ReactElement) => void) {
   currentSessionsFixture = {
     ...currentSessionsFixture,
@@ -269,8 +243,6 @@ describe("FirstLaunchDashboard empty state names the store it read", () => {
   it("never tells a cloud reader that this Mac is empty", () => {
     renderDashboard();
 
-    // The zero is shown — ISS-4429 settled that a confirmed cloud zero is not
-    // withheld. What it may be CALLED is the subject here.
     expect(screen.getByText(WORKSPACE_EMPTY_TITLE)).toBeDefined();
     expect(screen.queryByText(LOCAL_EMPTY_TITLE)).toBeNull();
     expect(screen.queryByText(LOCAL_EMPTY_CLAIM)).toBeNull();

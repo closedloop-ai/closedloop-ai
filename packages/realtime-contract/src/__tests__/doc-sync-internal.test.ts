@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  assumedRoleArnPrefix,
   clearResponseSchema,
   DOC_SYNC_CALLBACK_MAX_BODY_BYTES,
   DOC_SYNC_CALLBACK_MAX_EDITORS,
   DOC_SYNC_CALLBACK_MAX_ID_LENGTH,
   DOC_SYNC_CALLBACK_MAX_MENTIONS,
-  DOC_SYNC_LIST_DEFAULT_LIMIT,
-  DOC_SYNC_LIST_MAX_LIMIT,
   DocSyncChangeSource,
   DocSyncDocumentCommand,
   DocSyncMentionKind,
@@ -16,7 +13,6 @@ import {
   FirstOpenSeedState,
   firstOpenSeedProbeResponseSchema,
   isAddressableDocumentName,
-  listDocumentsQuerySchema,
   seedIfNeverStoredRequestSchema,
   seedIfNeverStoredResponseSchema,
 } from "../doc-sync-internal";
@@ -52,26 +48,6 @@ describe("docSyncDocumentPath", () => {
     expect(
       docSyncDocumentPath("..", DocSyncDocumentCommand.Text)
     ).toBeUndefined();
-  });
-});
-
-describe("listDocumentsQuerySchema", () => {
-  it("defaults the limit and coerces a query-string limit", () => {
-    expect(listDocumentsQuerySchema.parse({})).toEqual({
-      limit: DOC_SYNC_LIST_DEFAULT_LIMIT,
-    });
-    expect(listDocumentsQuerySchema.parse({ limit: "7" }).limit).toBe(7);
-  });
-
-  it("refuses a limit outside 1 to the maximum", () => {
-    expect(listDocumentsQuerySchema.safeParse({ limit: "0" }).success).toBe(
-      false
-    );
-    expect(
-      listDocumentsQuerySchema.safeParse({
-        limit: String(DOC_SYNC_LIST_MAX_LIMIT + 1),
-      }).success
-    ).toBe(false);
   });
 });
 
@@ -184,6 +160,7 @@ describe("docSyncChangeCallbackSchema", () => {
       mentions: Array.from({ length: DOC_SYNC_CALLBACK_MAX_MENTIONS }, () => ({
         kind: DocSyncMentionKind.Group,
         id,
+        actorIndex: DOC_SYNC_CALLBACK_MAX_EDITORS - 1,
       })),
       mentionsTruncated: true,
     };
@@ -214,21 +191,5 @@ describe("docSyncChangeCallbackSchema", () => {
         mentions: [{ kind: DocSyncMentionKind.User, id }],
       }).success
     ).toBe(false);
-  });
-});
-
-describe("assumedRoleArnPrefix", () => {
-  it("names the role's STS sessions, without the role's path", () => {
-    expect(
-      assumedRoleArnPrefix("arn:aws:iam::123456789012:role/service/doc-sync")
-    ).toBe("arn:aws:sts::123456789012:assumed-role/doc-sync/");
-  });
-
-  it.each([
-    "arn:aws:iam::123456789012:role/doc-sync/",
-    "arn:aws:iam::123456789012:user/doc-sync",
-    "arn:aws:sts::123456789012:assumed-role/doc-sync/session",
-  ])("is undefined for %s", (roleArn) => {
-    expect(assumedRoleArnPrefix(roleArn)).toBeUndefined();
   });
 });

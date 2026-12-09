@@ -1,20 +1,5 @@
 import type { ReactNode } from "react";
 
-/**
- * Storybook's stand-in for `@clerk/nextjs` (aliased in ./module-aliases.ts).
- *
- * Surfaces mounts the live app's own route components so a page in
- * Storybook has every element the live page has. Those components read the
- * signed-in user and organization from Clerk, and Storybook has no Clerk
- * instance, so the real hooks throw. This module answers them as one
- * signed-in admin in one organization, the same identity the app-core story
- * providers use (`createStaticAuthAdapter`: `user_test` / `org_test`, memory
- * navigation slug `org-test`).
- *
- * Clerk's hosted UI (`<SignIn>`, `<OrganizationProfile>`, ...) cannot render
- * without Clerk, so each renders a labelled region where the live app shows it.
- */
-
 export const STORYBOOK_CLERK_USER_ID = "user_test";
 export const STORYBOOK_CLERK_ORG_ID = "org_test";
 export const STORYBOOK_CLERK_ORG_SLUG = "org-test";
@@ -97,9 +82,6 @@ export const useAuth = () => ({
   has: () => true,
 });
 
-// Read off `clerk` so an auth-screen story can put Clerk in the state the
-// live screen meets (not loaded yet, signed out) by setting `clerk.loaded` or
-// `clerk.user` for the life of the story.
 export const useUser = () => ({
   isLoaded: clerk.loaded,
   isSignedIn: clerk.user !== null,
@@ -128,9 +110,6 @@ export const useClerk = () => clerk;
 
 export const useSession = () => ({ isLoaded: true, isSignedIn: true, session });
 
-// One resource for every call, like Clerk's, so a story can answer `sso`
-// (the redirect sign-in `/connect/github` starts) the way the live screen
-// meets it. `noop` resolves with no error: the redirect is under way.
 const signInResource = {
   status: null,
   create: noop,
@@ -154,7 +133,6 @@ export const useSignUp = () => ({
   },
 });
 
-/** Clerk wraps an action that may need re-verification; here it runs as-is. */
 export const useReverification =
   <TArgs extends unknown[], TResult>(action: (...args: TArgs) => TResult) =>
   (...args: TArgs) =>

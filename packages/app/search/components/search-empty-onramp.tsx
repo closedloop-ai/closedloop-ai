@@ -4,17 +4,8 @@ import { CHIP_FOCUS_RING_CLASS } from "@repo/design-system/components/ui/chip";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
 import { ArrowUpRightIcon, SearchIcon } from "lucide-react";
 
-/** One example query the empty-state on-ramp offers (a JQL cheat-sheet). */
 export type SearchExampleQuery = { query: string; caption: string };
 
-/**
- * The example queries the empty on-ramp runs in one click. HONEST per FEA-4134
- * OQ decisions: values use the real wire kinds the parser accepts (`type:
- * agent_session`, not the prototype's `type:session`), and no `@me` — the parser
- * resolves an owner mention against a real email/GitHub handle/name, so `@me`
- * would be a dead suggestion. Each example composes only supported grammar
- * (`type:`, `status:`, `priority` comparison), so running it always parses.
- */
 export const SEARCH_EXAMPLE_QUERIES: readonly SearchExampleQuery[] = [
   {
     query: "agent type:agent_session status:DONE",
@@ -27,13 +18,6 @@ export const SEARCH_EXAMPLE_QUERIES: readonly SearchExampleQuery[] = [
   { query: "priority>=HIGH status:BLOCKED", caption: "Urgent and stuck" },
 ];
 
-/**
- * FEA-4134 — the `/search` empty state (no query yet). Rather than redirect
- * away, the search page lands a designed on-ramp: the DS {@link EmptyState}
- * header plus a short grammar hint and a few example queries the user can run in
- * one click. Faithful to the FEA-4031 prototype. The hint copy names ONLY the
- * grammar the parser supports (FEA-4134 OQ#4).
- */
 export function SearchEmptyOnRamp({
   onRunExample,
 }: Readonly<{ onRunExample: (query: string) => void }>) {

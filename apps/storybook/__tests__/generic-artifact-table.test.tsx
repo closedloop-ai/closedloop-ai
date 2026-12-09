@@ -16,13 +16,6 @@ const UNDO_PATTERN = /^undo$/i;
 const SELECTED_TAG = "Foundations";
 const UNSELECTED_TAG = "Design system";
 const REMAINING_TAG = "UX";
-/**
- * The Related Sessions label is derived from each fixture session's
- * `occurredAt` and rendered in the viewer's zone, so the `07/31` assertion
- * below only means something against a pinned one. Unpinned it is green on a US
- * Central laptop and red from UTC+11 east, where `2026-07-31T09:02:00-05:00`
- * lands on the following local calendar day.
- */
 const VIEWER_TIME_ZONE = "America/Chicago";
 const ORIGINAL_TIME_ZONE = process.env.TZ;
 
@@ -339,12 +332,6 @@ describe("GenericArtifactTableDemo", () => {
   });
 });
 
-/**
- * Modifier-bearing clicks go through `fireEvent`, not `userEvent`: user-event
- * v14 ignores a `{ shiftKey }` / `{ ctrlKey }` object passed to `click()`, so
- * the modifier never reaches the handler and the range/toggle branches are
- * silently never taken.
- */
 function clickRow(
   index: number,
   modifiers: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}
@@ -353,7 +340,6 @@ function clickRow(
   fireEvent.click(rows[index] as HTMLElement, modifiers);
 }
 
-/** Which rows the grid currently reports as selected, in row order. */
 function selectionMask() {
   return Array.from(document.querySelectorAll("[data-grid-row-id]")).map(
     (row) => row.getAttribute("aria-selected") === "true"

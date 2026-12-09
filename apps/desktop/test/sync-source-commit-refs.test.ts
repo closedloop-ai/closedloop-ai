@@ -6,10 +6,8 @@
  * timestamp so the cloud CommitDetail SSOT can render branch commit
  * history with no GitHub App installed.
  *
- * It also proves commit refs are the LOWEST priority under the per-session
- * producer cap `MAX_SYNCED_ARTIFACT_REFS_PRODUCER`: a commit-heavy session must
- * never push a load-bearing branch ref (which drives FR12 org visibility) out of
- * the payload.
+ * It also proves a commit-heavy session keeps a load-bearing branch ref (which
+ * drives FR12 org visibility) in the payload.
  *
  * Drives the real SQLite → `loadSyncedSessions` boundary, mirroring
  * sync-source-ref-caps.test.ts.
@@ -18,15 +16,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { MAX_SYNCED_ARTIFACT_REFS_PRODUCER } from "@repo/api/src/types/session-artifact-link";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-// A session cwd of NULL short-circuits attribution resolution.
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -46,10 +41,6 @@ async function seedCommitLink(
   } = {}
 ): Promise<void> {
   const {
-    // Must be valid 7–40 lowercase hex: the emitter drops any ref whose sha
-    // fails COMMIT_SHA_PATTERN (see toSyncedCommitSha), so a non-hex placeholder
-    // like "sha0001" would be silently omitted. `c0ffee` + a 2-hex-digit index
-    // keeps each fixture sha distinct and valid.
     sha = `c0ffee${index.toString(16).padStart(2, "0")}`,
     branchName = "feat/x",
     title = `commit subject ${index}`,
@@ -114,8 +105,7 @@ test("FEA-2731: a commit-kind link emits a commit ref with sha/branch/message/co
       assert.equal(commitRef.sha, "1a2b3c4");
       assert.equal(commitRef.message, "feat: add thing");
       assert.equal(commitRef.committedAt, "2026-07-10T12:34:56.000Z");
-      // The desktop store keeps no commit LOC (ISS-12709): the keys are omitted,
-      // not sent as null.
+
       assert.equal("linesAdded" in commitRef, false);
       assert.equal("linesRemoved" in commitRef, false);
       assert.equal("filesChanged" in commitRef, false);
@@ -178,9 +168,7 @@ test("FEA-2731: a malformed sha omits the whole commit ref (never poisons the ba
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('s4','completed')"
       );
-      // A non-hex local sha would fail the cloud's strict `commit`-kind parse and,
-      // because the whole payload is validated in one pass, reject every session
-      // in the tick. The desktop must drop it before it reaches the wire.
+
       await seedCommitLink(db, "s4", 1, { sha: "not-a-real-sha!" });
 
       const [session] = await db.syncSource.loadSyncedSessions(
@@ -202,10 +190,11 @@ test("FEA-2731: a malformed sha omits the whole commit ref (never poisons the ba
   }
 });
 
-test("FEA-2731: commit refs never crowd a load-bearing branch ref out of the cap", async () => {
+// ISS-14597: refs were cut at 100, with commits filling what branches left.
+test("FEA-2731: a commit-heavy session syncs every commit ref beside its branch ref", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea2731-commit-priority-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
-  const OVERSIZED_COMMITS = 150; // past the 100 cap on its own
+  const OVERSIZED_COMMITS = 150;
   try {
     const db = await openSqliteAgentDatabase({
       dataDir,
@@ -219,9 +208,7 @@ test("FEA-2731: commit refs never crowd a load-bearing branch ref out of the cap
       for (let i = 0; i < OVERSIZED_COMMITS; i++) {
         await seedCommitLink(db, "s2", i);
       }
-      // One branch link, created LAST (latest created_at) so a naive
-      // slice(0,100) of the oldest-first, commit-dominated array would drop it —
-      // proving retention is by PRIORITY, not link order.
+      // Created LAST (latest created_at), behind every commit link.
       await db.run(
         `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
          VALUES ('art-b','branch:1','branch','acme/repo','feat/x','t1','t1')`
@@ -237,24 +224,13 @@ test("FEA-2731: commit refs never crowd a load-bearing branch ref out of the cap
         emptyAttributionCache()
       );
       assert.ok(session, "session hydrated");
-      assert.equal(
-        session.artifactRefs?.length,
-        MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
-        "artifactRefs sliced to the desktop producer cap"
-      );
+      assert.equal(session.artifactRefs?.length, OVERSIZED_COMMITS + 1);
       const branchRef = session.artifactRefs?.find((r) => r.kind === "branch");
-      assert.ok(
-        branchRef,
-        "the branch ref survives despite 150 competing commit refs"
-      );
+      assert.ok(branchRef, "the branch ref is in the payload");
       const commitCount = session.artifactRefs?.filter(
         (r) => r.kind === "commit"
       ).length;
-      assert.equal(
-        commitCount,
-        MAX_SYNCED_ARTIFACT_REFS_PRODUCER - 1,
-        "commits fill only the remaining budget after the branch ref"
-      );
+      assert.equal(commitCount, OVERSIZED_COMMITS);
     } finally {
       await db.close();
     }

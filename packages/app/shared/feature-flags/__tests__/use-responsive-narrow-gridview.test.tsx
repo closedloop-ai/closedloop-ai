@@ -2,19 +2,12 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProductNarrowGridview } from "../use-responsive-narrow-gridview";
 
-const flagState = vi.hoisted(() => ({ enabled: true }));
-
-vi.mock("../use-feature-flag-enabled", () => ({
-  useFeatureFlagEnabledOptional: () => flagState.enabled,
-}));
-
 const originalVisualViewport = Object.getOwnPropertyDescriptor(
   globalThis.window,
   "visualViewport"
 );
 
 afterEach(() => {
-  flagState.enabled = true;
   if (originalVisualViewport) {
     Object.defineProperty(
       globalThis.window,
@@ -41,18 +34,6 @@ describe("useProductNarrowGridview browser zoom", () => {
       visualViewport.dispatchEvent(new Event("resize"));
     });
     expect(result.current).toBe(true);
-  });
-
-  it("keeps the scaled viewport inert while the rollout is closed", () => {
-    flagState.enabled = false;
-    Object.defineProperty(globalThis.window, "visualViewport", {
-      configurable: true,
-      value: createVisualViewport(640),
-    });
-
-    const { result } = renderHook(() => useProductNarrowGridview());
-
-    expect(result.current).toBe(false);
   });
 
   it("removes the visual viewport listener on unmount", () => {

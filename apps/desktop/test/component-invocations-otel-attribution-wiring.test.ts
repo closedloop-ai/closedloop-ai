@@ -1,17 +1,3 @@
-/**
- * @file component-invocations-otel-attribution-wiring.test.ts
- * @description ISS-10720: the OTel attribution join is reached from the
- * PRODUCTION import path (`importSession` → `materializeAgentComponentInvocations`)
- * and its result is what the stored row carries.
- *
- * The unit cases beside this one drive the join function directly, which proves
- * the join and nothing about whether anything calls it. This drives the real
- * importer against a real SQLite store, so deleting the call site reddens it.
- *
- * Its own file rather than an addition to
- * `component-invocations-materialization.test.ts`, which is grandfathered
- * shrink-only (root AGENTS.md → File Size and Organization).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -28,9 +14,7 @@ import { makeSession } from "./normalized-session-test-utils.js";
 const NOW = "2026-09-21T17:00:00.000Z";
 const INVOKED_AT = "2026-09-21T17:00:01.000Z";
 const SESSION_ID = "session-otel-attribution";
-/** The command the harness's counter names. */
 const ATTRIBUTED = "/deploy";
-/** A sibling command in the SAME session that no counter names. */
 const UNATTRIBUTED = "/rollback";
 
 type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
@@ -71,7 +55,6 @@ async function insertCostEvent(db: Db, skillName: string): Promise<void> {
   );
 }
 
-/** A counter naming a SUBAGENT, the one column an unmatched tuple may seat on. */
 async function insertAgentCostEvent(db: Db, agentName: string): Promise<void> {
   await db.prisma.write((client) =>
     client.$executeRawUnsafe(
@@ -143,8 +126,6 @@ async function withDb(
 describe("ISS-10720 OTel attribution reaches the stored invocation row", () => {
   test("the importer stamps the named component and leaves its sibling alone", async () => {
     await withDb("aci-otel-attribution-", async (db) => {
-      // The session must exist before a cost event can name it — OTel lands
-      // when Claude exits, which is normally after the transcript imported.
       await db.importer.importSession(twoCommandSession(), "claude");
       const beforeJoin = await axesByKey(db);
       assert.equal(
@@ -161,13 +142,6 @@ describe("ISS-10720 OTel attribution reaches the stored invocation row", () => {
         afterJoin[ATTRIBUTED].attributionSource,
         AgentComponentInvocationAttributionSource.HarnessOtel
       );
-      // This fixture's command has no definition file, so its row carries NO
-      // definition evidence — the one case where the class is allowed to move,
-      // and the case that proves the `otelCounter` member is really emitted
-      // end to end. A row that DOES hold definition evidence keeping it is
-      // pinned by the unit case beside this one
-      // ("recording the harness attribution does not delete the row's
-      // definition provenance"), which drives a `collectorSnapshot` row.
       assert.equal(
         beforeJoin[ATTRIBUTED].evidenceClass,
         AgentComponentInvocationEvidenceClass.None
@@ -176,8 +150,6 @@ describe("ISS-10720 OTel attribution reaches the stored invocation row", () => {
         afterJoin[ATTRIBUTED].evidenceClass,
         AgentComponentInvocationEvidenceClass.OtelCounter
       );
-      // The sibling proves the join is scoped to the name the harness stamped
-      // rather than applied to every row of a session that captured anything.
       assert.deepEqual(afterJoin[UNATTRIBUTED], beforeJoin[UNATTRIBUTED]);
       assert.equal(afterJoin[UNATTRIBUTED].attributionSource, null);
     });
@@ -193,8 +165,6 @@ describe("ISS-10720 OTel attribution reaches the stored invocation row", () => {
         "the transcript alone must derive no subagent here"
       );
 
-      // The harness says a subagent ran that the transcript has no record of.
-      // Before ISS-10720's seat this only incremented a counter in a log line.
       await insertAgentCostEvent(db, "Reviewer");
       await db.importer.importSession(twoCommandSession(), "claude");
 
@@ -210,12 +180,9 @@ describe("ISS-10720 OTel attribution reaches the stored invocation row", () => {
         afterSeat[0].evidence_class,
         AgentComponentInvocationEvidenceClass.OtelCounter
       );
-      // A counter carries no occurrence identifier, so the seat claims none.
       assert.equal(afterSeat[0].invoked_at, null);
       assert.equal(afterSeat[0].anchor_kind, "session");
 
-      // Re-deriving must land on the SAME row, not accumulate a second seat:
-      // the id is derived from (session, kind, folded name) and nothing else.
       await db.importer.importSession(twoCommandSession(), "claude");
       const afterRerun = await seatedRows(db);
       assert.equal(afterRerun.length, 1);
@@ -244,7 +211,6 @@ describe("ISS-10720 OTel attribution reaches the stored invocation row", () => {
   });
 });
 
-/** Every row of this session that only the harness's attribution put there. */
 function seatedRows(db: Db): Promise<
   {
     component_key: string;

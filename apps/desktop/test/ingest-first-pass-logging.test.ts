@@ -1,15 +1,3 @@
-/**
- * First-pass backfill console-observability, driven through CollectorManager.
- *
- * Split out of ingest-orchestrator.test.ts (grandfathered shrink-only under the
- * root AGENTS.md line-count contract) as part of ISS-4917, which changed what
- * these lines promise: the begin and complete lines are now emitted for EVERY
- * first pass, and only the slow-first-launch hint and the periodic per-source
- * line remain gated on size/time. The unit-level rules for that (and the stall
- * watch) live in ingest-progress-tracker.test.ts; this file pins the same
- * contract through the real manager and its import loop.
- */
-
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,13 +14,11 @@ afterEach(() => {
   nodeTestTimers.reset();
 });
 
-// First-pass backfill console lines (hoisted to satisfy Biome useTopLevelRegex).
 const BACKFILL_ANNOUNCE_RE =
   /session backfill \[codex\]: importing 60 source file\(s\)/;
 const BACKFILL_COMPLETE_RE =
   /session backfill \[codex\] first pass complete: 60 source file\(s\) in \d+s/;
 const BACKFILL_LINE_RE = /session backfill/;
-// ISS-4917: the sub-threshold first pass logs its lifecycle without the hint.
 const SMALL_BACKFILL_ANNOUNCE_RE =
   /session backfill \[codex\]: importing 3 source file\(s\)/;
 const SMALL_BACKFILL_COMPLETE_RE =
@@ -43,7 +29,6 @@ test("first-party CollectorManager logs first-pass backfill announce + completio
   const dir = mkdtempSync(join(tmpdir(), "collector-manager-backfill-log-"));
   try {
     nodeTestTimers.enable(["setTimeout"]);
-    // Above INGEST_LOG_MIN_SOURCES (50) so the first pass announces + completes.
     const sourceCount = 60;
     const sources: string[] = [];
     for (let i = 0; i < sourceCount; i++) {
@@ -105,11 +90,6 @@ test("first-party CollectorManager still logs the lifecycle of a small first-pas
   const dir = mkdtempSync(join(tmpdir(), "collector-manager-backfill-small-"));
   try {
     nodeTestTimers.enable(["setTimeout"]);
-    // ISS-4917: below INGEST_LOG_MIN_SOURCES (50) this pass used to emit NOTHING
-    // — no start, no progress, no completion — which is exactly the steady-state
-    // size for an already-imported machine, so a stall in this range was
-    // invisible in main.log. The lifecycle lines are now unconditional; only the
-    // periodic per-source line and the slow-launch hint remain size/time-gated.
     const sources: string[] = [];
     for (let i = 0; i < 3; i++) {
       const source = join(dir, `codex-${i}.jsonl`);
@@ -174,10 +154,6 @@ test("first-party CollectorManager still logs the lifecycle of a small first-pas
 test("first-pass progress counts a source only once it reaches a terminal outcome", {
   timeout: 15_000,
 }, async () => {
-  // whitlockk review (ISS-4917): the counter used to be bumped at the TOP of each
-  // loop iteration, so a wedge on the first parse reported 1/N with nothing
-  // actually imported, and the last source read N/N before the pass could
-  // finish. Both the banner and the no-progress window read off this number.
   const dir = mkdtempSync(join(tmpdir(), "collector-manager-terminal-count-"));
   try {
     const sources = [join(dir, "codex-a.jsonl"), join(dir, "codex-b.jsonl")];

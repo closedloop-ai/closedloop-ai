@@ -10,10 +10,6 @@ import { SESSIONS_NOUN } from "../../../lib/sessions-noun";
 import { sessionsListBulkActions } from "../sessions-list-bulk-actions";
 import type { SessionsFavoriteController } from "../sessions-list-interactions";
 
-/**
- * The Sessions rail as `useListBulkSelection` mounts it, for suites that drive
- * the rail's actions over a fixed selection without a grid.
- */
 export function SessionsBulkRail({
   actions,
   favorites,
@@ -42,7 +38,6 @@ export function SessionsBulkRail({
   );
 }
 
-/** A grid selection with nothing selected, for suites that mount the grid alone. */
 export function emptySessionsGridSelection(
   onRowSelection: (
     row: SessionTableRow,

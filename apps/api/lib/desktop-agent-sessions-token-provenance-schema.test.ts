@@ -179,15 +179,6 @@ describe("desktop token provenance sync schema (ISS-4882)", () => {
     }
   });
 
-  // ISS-8051: the retired cap was 10,000, so 10,001 crosses the old boundary by
-  // exactly one. Pinned as a literal, never derived from a constant, so deleting
-  // or reintroducing one cannot move the case this test actually exercises.
-  // The explicit timeout is for payload SIZE, not for a suspected hang: sanitizing
-  // and validating ten thousand token events is linear work that outruns the
-  // default 5s budget on a loaded host (measured 0.4s idle, 2.7-6.8s under load
-  // here). 30s is ~5x the worst measurement — enough headroom for a slow runner,
-  // and deliberately NOT so large that a future parse regression turns a fast red
-  // into a multi-minute CI stall.
   it("accepts and preserves a token-event array past the retired 10,000 cap", () => {
     const overCapEventCount = 10_001;
     const payload = buildPayload(buildEvent()) as {
@@ -203,7 +194,6 @@ describe("desktop token provenance sync schema (ISS-4882)", () => {
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       const tokenEvents = parsed.payload.sessions[0]?.tokenEvents;
-      // In FULL: not merely accepted, and not silently shortened to the old cap.
       expect(tokenEvents).toHaveLength(overCapEventCount);
       expect(tokenEvents?.at(-1)?.externalEventId).toBe(
         `transport-${overCapEventCount - 1}`

@@ -8,25 +8,8 @@ import {
   GitHubProviderBudgetState,
   GitHubReadModelSource,
 } from "@repo/api/src/types/github-read-model";
-// The SUBPATH, not the barrel: the suites consuming these fixtures mock
-// `@repo/github`, and importing the barrel from a module their `vi.mock` factory
-// transitively loads deadlocks on the factory's own hoisted closure variables.
-// `provider-result` resolves to a different module id, so it is untouched.
 import { GitHubProviderResultStatus } from "@repo/github/provider-result";
 
-/**
- * Values kept as literals below are GitHub's own wire strings with no canonical
- * const in this repo — the rollup `state`/`conclusion`/`status`, and REST's
- * `author_association` / `side`. Everything with a repo-owned const uses it.
- */
-
-/**
- * Provider payloads and repository rows the bounded backfill sweep's suites
- * drive. Extracted from `backfill-service.test.ts` so the suite's `beforeEach`
- * reads as the wiring it is rather than as 150 lines of sample JSON.
- */
-
-/** The two ACTIVE-installation repository rows the sweep selects, in order. */
 export function backfillInstallationRepositories() {
   return [
     {
@@ -203,7 +186,6 @@ export function backfillStatusCheckRollup() {
   };
 }
 
-/** One change per counter, so a dropped counter shows up as a missing 1. */
 export function backfillProjectionDiff() {
   return {
     branchProjectionChangeCount: 1,
@@ -221,7 +203,6 @@ export function backfillProjectionDiff() {
   };
 }
 
-/** A bundled provider PR row, as the GraphQL bundle read returns it. */
 export function bundledPullRequest(number: number) {
   return {
     githubId: String(number),
@@ -249,7 +230,6 @@ export function bundledPullRequest(number: number) {
   };
 }
 
-/** One row of the branch-canonical PR candidate set. */
 export function makeCanonicalDetailRow(
   overrides: Partial<{
     id: string;

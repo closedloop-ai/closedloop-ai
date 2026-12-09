@@ -6,6 +6,7 @@ import {
 } from "@repo/realtime-contract/channels";
 import { DocumentVersionSignalType } from "@repo/realtime-contract/signals";
 import { emitSignal } from "@repo/realtime-server/emit-signal";
+import { realtimeServerClient } from "@/app/realtime/internal/server-client";
 
 export type PublishedVersion = {
   organizationId: string;
@@ -13,12 +14,6 @@ export type PublishedVersion = {
   version: number;
 };
 
-/**
- * PLN-2190 T-2.5: tells open editors a version was published, on the
- * document's `document-versions` channel. Emitted on the database client,
- * not inside the version's transaction: that would deliver at commit, before
- * the live document holds the version. Never throws; a failure is logged.
- */
 export async function emitDocumentVersionPublished({
   organizationId,
   documentId,
@@ -30,12 +25,14 @@ export async function emitDocumentVersionPublished({
       organizationId,
       [documentId]
     );
-    await withDb((db) =>
-      emitSignal(db, channel, {
-        type: DocumentVersionSignalType.Published,
-        data: { version },
-      })
-    );
+    const signal = {
+      type: DocumentVersionSignalType.Published,
+      data: { version },
+    };
+    const published = await realtimeServerClient().publish(channel, signal);
+    if (!published.ok) {
+      await withDb((db) => emitSignal(db, channel, signal));
+    }
   } catch {
     log.error("Document version signal failed", {
       event: DOCUMENT_VERSION_SIGNAL_FAILED_EVENT,

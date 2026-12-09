@@ -1,25 +1,3 @@
-/**
- * ISS-11254 (PLN-2112 divergence D3): the initial Web run's conditional GitHub
- * step.
- *
- * `transitionFromDownloadDesktop` landed on the Dashboard on BOTH of its exits,
- * and `requiresGitHubStep` was consulted only on the Desktop arm of
- * `resolvePostInvitePhase`, so every non-GitHub Web signup — four of PRD-689's
- * twelve cohort cells — finished the blocking run with PR attribution
- * unconfigured. The canonical prototype
- * (`packages/app/shell/v2/components/web-master-preview/components/use-web-master-onboarding-controller.ts`,
- * `getPostDownloadPhase`) takes the edge production did not.
- *
- * Its own file rather than more rows in `onboarding-transitions.test.ts`:
- * that suite is within a few lines of the 1,000-line ceiling, and this is one
- * cohort axis (the auth method) swept across one seam.
- *
- * EVERY case here walks the machine from `Welcome` and asserts it reached
- * `DownloadDesktop` through real transitions BEFORE asserting what follows.
- * Asserting only that `ConnectGitHub` is absent would otherwise be satisfied by
- * a fixture that never got out of the account step at all.
- */
-
 import { resolvePendingOnboardingStep } from "@repo/api/src/types/onboarding-completion";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import {
@@ -36,11 +14,9 @@ import {
 import { describe, expect, it } from "vitest";
 import { context, move, stateAt } from "./onboarding-transitions-test-helpers";
 
-/** One row of the Web provider/data-status matrix. */
 type AuthMethodCase = {
   method: string;
   accountProvider: AccountProvider | null;
-  /** Whether this organization and caller have a usable data connection. */
   githubConnected: boolean;
   owesGitHubStep: boolean;
 };
@@ -76,10 +52,6 @@ const AUTH_METHODS: readonly AuthMethodCase[] = [
     githubConnected: false,
     owesGitHubStep: true,
   },
-  /**
-   * A Google signup joining an organization with a GitHub App installation
-   * takes the connected branch. This fails if Web routes only by provider.
-   */
   {
     method: "Google second-user",
     accountProvider: AccountProvider.Google,
@@ -88,11 +60,6 @@ const AUTH_METHODS: readonly AuthMethodCase[] = [
   },
 ];
 
-/**
- * The context a Web run holds once the account step has landed, which is what
- * the server recomposes from the persisted provider plus the org's own GitHub
- * installation (`buildServerContext`, `apps/api/app/onboarding/guided/snapshot-service.ts`).
- */
 function webContextAfterAccount(
   authCase: AuthMethodCase,
   overrides: Partial<OnboardingContext> = {}
@@ -105,18 +72,13 @@ function webContextAfterAccount(
     accountProvider: authCase.accountProvider,
     githubConnected: authCase.githubConnected,
     githubDataConnectionStatusMeasured: true,
+    // These cases assert where the download gate EXITS to, so the first user's
+    // session-synced hold (ISS-14953) is already satisfied.
+    organizationHasSyncedSessionData: KnownFlag.Yes,
     ...overrides,
   });
 }
 
-/**
- * The phase a walk must have landed on, or a loud failure naming both.
- *
- * A thrown `Error` rather than an `expect`: an assertion outside a test body is
- * refused by `noMisplacedAssertion`, and a helper that silently returned the
- * wrong state would make every case below assert against a run that never got
- * where its name says it did.
- */
 function requirePhase(
   state: OnboardingMachineState,
   phase: OnboardingPhase
@@ -127,11 +89,6 @@ function requirePhase(
   return state;
 }
 
-/**
- * Walk a real Web first run from `Welcome` to the download gate, through the
- * account step that carries the provider. Every case asserts the gate was
- * reached before asserting what follows it.
- */
 function driveWebRunToDownloadGate(authCase: AuthMethodCase): {
   ctx: OnboardingContext;
   state: OnboardingMachineState;
@@ -152,16 +109,12 @@ function driveWebRunToDownloadGate(authCase: AuthMethodCase): {
     OnboardingPhase.Account
   );
   const provider = authCase.accountProvider ?? AccountProvider.Email;
-  const atOrganization = requirePhase(
+  const atInvite = requirePhase(
     move(
       atAccount,
       { type: OnboardingEvent.AccountEstablished, provider },
       ctx
     ),
-    OnboardingPhase.ChooseOrganization
-  );
-  const atInvite = requirePhase(
-    move(atOrganization, { type: OnboardingEvent.OrganizationReady }, ctx),
     OnboardingPhase.InviteTeam
   );
   const atDownload = move(
@@ -189,24 +142,11 @@ describe("the initial Web run's GitHub step, per auth method", () => {
         ctx
       );
       expect(downloaded.phase).toBe(destination);
-      expect(downloaded.history).toContain(OnboardingPhase.DownloadDesktop);
-    });
-
-    it(`routes a ${authCase.method} signup that skips the download to ${destination}`, () => {
-      const { ctx, state } = driveWebRunToDownloadGate(authCase);
-      expect(state.phase).toBe(OnboardingPhase.DownloadDesktop);
-      const skippable: OnboardingContext = {
-        ...ctx,
-        membership: OrganizationMembership.ExistingMember,
-      };
-
-      const skipped = move(
-        state,
-        { type: OnboardingEvent.SkipDownload },
-        skippable
-      );
-      expect(skipped.phase).toBe(destination);
-      expect(skipped.history).toContain(OnboardingPhase.DownloadDesktop);
+      if (visitedHistory(destination).rooted) {
+        expect(downloaded.history).toEqual([]);
+      } else {
+        expect(downloaded.history).toContain(OnboardingPhase.DownloadDesktop);
+      }
     });
   }
 });
@@ -227,12 +167,9 @@ describe("a Web GitHub signup with a usable connection is not asked again", () =
       ctx
     );
 
-    // The negative and its positive sibling on ONE locator: the same
-    // `[...history, phase]` chain that carries `ConnectGitHub` for a Google or
-    // email signup two cases up.
     const chain = [...settled.history, settled.phase];
     expect(chain).not.toContain(OnboardingPhase.ConnectGitHub);
-    expect(chain).toContain(OnboardingPhase.DownloadDesktop);
+    expect(settled.history).toEqual([]);
     expect(settled.phase).toBe(OnboardingPhase.DashboardAvailable);
   });
 });
@@ -261,7 +198,6 @@ describe("a resumed Web download step", () => {
     if (googleCase === undefined) {
       throw new Error("the Google auth-method row is missing");
     }
-    // What `ResumePendingStep` produces: history rewritten to the Dashboard.
     const resumed = stateAt(OnboardingPhase.DownloadDesktop, {
       history: [OnboardingPhase.DashboardAvailable],
       resuming: true,
@@ -296,9 +232,6 @@ describe("the deferred GitHub checklist item survives the new in-run step", () =
     const settled = move(atGitHub, { type: OnboardingEvent.SkipGitHub }, ctx);
     expect(settled.phase).toBe(OnboardingPhase.DashboardAvailable);
 
-    // Skipping in the run leaves the connection unmade, so the completion card
-    // is still the owner of the step: `githubConnected` is re-derived from the
-    // org's installation and no marker can grant it.
     expect(
       resolvePendingOnboardingStep({ ...ctx, desktopAppDownloaded: true })
     ).toBe(PendingOnboardingStep.ConnectGitHub);
@@ -345,8 +278,6 @@ describe("the Desktop arm is unchanged", () => {
       { type: OnboardingEvent.SkipInvitations },
       desktop
     );
-    // Desktop has no download gate, so its route to the step is the invite
-    // exit and must not have moved onto the Web one.
     expect(settled.phase).toBe(OnboardingPhase.ConnectGitHub);
     expect(settled.history).not.toContain(OnboardingPhase.DownloadDesktop);
   });
@@ -370,3 +301,9 @@ describe("the Desktop arm is unchanged", () => {
     expect(settled.phase).toBe(OnboardingPhase.DashboardAvailable);
   });
 });
+
+function visitedHistory(destination: OnboardingPhase) {
+  return destination === OnboardingPhase.DashboardAvailable
+    ? { rooted: true }
+    : { rooted: false };
+}

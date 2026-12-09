@@ -1,14 +1,5 @@
-// Presentational mock data for the Sessions prototype. No DB / API / auth.
-// The row + detail shapes mirror the in-product `AgentSessionListItem` /
-// `SessionTableRow` (packages/app/agents/lib/session-list-row.ts)
-// and `AgentSessionDetail` surfaces closely enough to be a faithful foundation.
-
 import { tracedSessionTotals } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures/session/traced-session";
 import { TRACED_SESSION } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures/session/traced-session-identity";
-
-// ---------------------------------------------------------------------------
-// Sidebar navigation model (duplicated from the Web UI Kit, Sessions active)
-// ---------------------------------------------------------------------------
 
 export type NavItem = {
   label: string;
@@ -27,8 +18,7 @@ export type NavIconName =
   | "branches"
   | "agents"
   | "insights"
-  | "agent-monitoring"
-  | "judges";
+  | "agent-monitoring";
 
 export type TeamFavorite = { id: string; name: string };
 
@@ -71,15 +61,8 @@ export const teams: readonly TeamItem[] = [
 export const labsNav: readonly NavItem[] = [
   { label: "Insights", icon: "insights" },
   { label: "Agent Monitoring", icon: "agent-monitoring" },
-  { label: "Judges", icon: "judges" },
 ];
 
-// ---------------------------------------------------------------------------
-// Session domain enums (const objects, mirroring the product)
-// ---------------------------------------------------------------------------
-
-// Mirrors SESSION_STATUS in @repo/api/src/types/session-status ("error" is the wire
-// value the UI labels as "Failed").
 export const SessionStatus = {
   Active: "active",
   Inactive: "inactive",
@@ -113,9 +96,6 @@ type PrState = (typeof PrState)[keyof typeof PrState];
 export const DATE_RANGES = ["7d", "30d", "90d", "all"] as const;
 type DateRange = (typeof DATE_RANGES)[number];
 
-// Time window (in minutes) each range keeps. A session is in-range when it
-// started no longer ago than this. This is what makes the date toggle a real
-// first-class filter (mirrors the in-product DateRangeFilter driving the query).
 export const WINDOW_MINUTES: Record<DateRange, number> = {
   "7d": 7 * 24 * 60,
   "30d": 30 * 24 * 60,
@@ -167,9 +147,6 @@ export const PR_STATE_VARIANT: Record<PrState, ChipVariant> = {
   [PrState.Closed]: "destructive",
 };
 
-// Autonomy is presented as a Low / Medium / High chip (PRD-557 FEA-4206); the
-// raw 0-100 score is kept on the row and surfaced on the Session Detail page.
-// Thresholds mirror the in-product `autonomyTiers` facet.
 export const AutonomyTier = {
   Low: "low",
   Medium: "medium",
@@ -196,10 +173,6 @@ export function autonomyTier(score: number): AutonomyTier {
   return AutonomyTier.Low;
 }
 
-// Model is a neutral outline chip carrying a small provider-colored dot (PRD-557
-// FEA-4221): the dot separates Anthropic / OpenAI / Google at a glance without a
-// second fully-tinted chip competing with Status's traffic-light palette. The
-// dot color is a design token, never a hardcoded brand hex.
 export const ModelProvider = {
   Anthropic: "anthropic",
   OpenAI: "openai",
@@ -235,19 +208,12 @@ export function modelProvider(model: string): ModelProvider {
   return ModelProvider.Other;
 }
 
-// Session tags (PRD-557 FEA-4213). Tags render as one quiet muted chip: Status
-// owns the semantic red/green/amber palette, so categories stay neutral and a
-// red "auth" tag never reads as a failure signal.
 export type SessionTag = { label: string };
 
-// A linked issue chip (PRD-557 FEA-4210) — slug plus an optional deep link.
 export type LinkedIssue = { slug: string; title: string; url: string };
 
-// A linked agent chip (PRD-557 FEA-4212) — the agent/component that ran or was
-// invoked in the session.
 export type LinkedAgent = { name: string };
 
-// One entry in the group-by control (PRD-557 FEA-4200). "None" is the flat list.
 export const GroupBy = {
   None: "none",
   Status: "status",
@@ -255,16 +221,6 @@ export const GroupBy = {
   Owner: "owner",
 } as const;
 export type GroupBy = (typeof GroupBy)[keyof typeof GroupBy];
-
-// ---------------------------------------------------------------------------
-// Session list rows
-//
-// Timestamps and durations are stored as NUMBERS (minutes-ago / milliseconds)
-// so filtering and sorting operate on real values; the display labels are
-// derived from those numbers by `formatAgo` / `formatDuration` so the label and
-// the sort key can never drift (the in-product query builder warns that sorting
-// the formatted wall-clock string sorts lexicographically and is wrong).
-// ---------------------------------------------------------------------------
 
 export type SessionUser = { name: string; initials: string };
 
@@ -277,52 +233,33 @@ export type SessionRow = {
   harness: Harness;
   provenance: Provenance;
   model: string | null;
-  /** Autonomy score 0-100 (FEA-2094); null when no metric is available. */
   autonomy: number | null;
   repo: string | null;
   branch: string | null;
-  /** Additional linked branches beyond the primary `branch` (PRD-557 FEA-4211);
-   *  surfaced as a "+N" overflow count so the cell stays one line. */
   extraBranches?: readonly string[];
   prNumber: number | null;
   prTitle: string | null;
   prUrl: string | null;
   prState: PrState | null;
   mergeStatusLabel: string | null;
-  /** Wall-clock duration in ms — the sort key; the label is derived. */
   durationMs: number;
-  /** Minutes since the session started — drives the date-window filter + sort. */
   startedAgoMinutes: number;
-  /** Minutes since the last genuine activity — the default sort key. */
   lastActivityAgoMinutes: number;
-  /** Estimated cost in dollars (cost cell, KPI aggregate, timeline scaling). */
   cost: number;
-  /** Estimated token usage split into input and output for KPI aggregation. */
   inputTokens: number;
   outputTokens: number;
-  /** Equivalent usage-based API cost before subscription savings. */
   apiEquivalentCost: number;
-  /** Lines added/removed on the session's PR; null when there is no PR. */
   additions: number | null;
   deletions: number | null;
   workingDir: string;
-  /** Minutes since the last Claude Code activity update (FEA-4214 "Updated"). */
   updatedAgoMinutes: number;
-  /** ClosedLoop comment count on the session (FEA-4204). */
   commentCount: number;
-  /** Per-user starred state (FEA-4205); the prototype seeds a few favorites. */
   isFavorite: boolean;
-  /** True when the session is blocked on a human review/decision (FEA-4219). */
   needsYou: boolean;
-  /** Additional participants beyond the owner (FEA-4208). */
   collaborators: readonly SessionUser[];
-  /** Projects the session contributes to (FEA-4209). */
   projects: readonly string[];
-  /** Linked issues (FEA-4210). */
   linkedIssues: readonly LinkedIssue[];
-  /** Linked agents / components (FEA-4212). */
   linkedAgents: readonly LinkedAgent[];
-  /** Session tags (FEA-4213). */
   tags: readonly SessionTag[];
 };
 
@@ -667,11 +604,6 @@ const allSessionRows: readonly SessionRow[] = [
     linkedAgents: [],
     tags: [{ label: "dependabot" }],
   },
-  // The one session this sandbox describes end to end. Its component tree lives
-  // in `./traced-session.ts`, and the generic artifact prototype's `SES-7B91`
-  // and its Trace tab read the same rows — so a demo that walks from this table
-  // into that tab stays on one session, and the cost and token cells below are
-  // REDUCED from the tree rather than typed beside it.
   {
     id: TRACED_SESSION.rowId,
     name: TRACED_SESSION.name,
@@ -692,7 +624,6 @@ const allSessionRows: readonly SessionRow[] = [
     prTitle: TRACED_SESSION.pullRequestTitle,
     prUrl: TRACED_SESSION.pullRequestUrl,
     prState: PrState.Open,
-    // The `dagger call check` ten levels down the trace exited 1.
     mergeStatusLabel: "1 failing",
     durationMs: tracedSessionTotals.wallClockMs,
     startedAgoMinutes: 31,
@@ -754,19 +685,10 @@ const historicalSessionRows: readonly SessionRow[] = [
   },
 ];
 
-/**
- * Production-derived and historical fixtures intentionally span every date
- * range boundary so the list filters and aggregate cards visibly respond.
- */
 export const sessionRows: readonly SessionRow[] = [
   ...allSessionRows,
   ...historicalSessionRows,
 ];
-
-// ---------------------------------------------------------------------------
-// Display formatters — labels are derived from the numeric sort keys so the two
-// can never drift (review: sorting on the formatted string sorts wrong).
-// ---------------------------------------------------------------------------
 
 export function formatAgo(minutes: number): string {
   if (minutes < 1) {
@@ -784,21 +706,6 @@ export function formatAgo(minutes: number): string {
     return "yesterday";
   }
   return `${Math.round(days)}d ago`;
-}
-
-export function formatDuration(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`;
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${seconds}s`;
-  }
-  return `${seconds}s`;
 }
 
 const REPO_SHORT = (repo: string) => repo.split("/").at(-1) ?? repo;

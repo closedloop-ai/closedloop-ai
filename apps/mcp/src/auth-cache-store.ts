@@ -8,18 +8,11 @@ type SerializedMcpAuth = {
   createdAt: number;
 };
 
-// Encrypts/decrypts the bearer API key before it touches Redis. Injected by the
-// MCP server so the store reuses the same AES-256-GCM OAuth signing keys the
-// rest of the server uses, without this module depending on key material.
 type AuthKeyCipher = {
   encrypt(plaintext: string): { ciphertext: string; kid: string };
   decrypt(ciphertext: string, kid: string): string | null;
 };
 
-// The shape actually persisted to Redis. The plaintext API key is never stored;
-// only its AES-256-GCM ciphertext plus the key id needed to decrypt it. A Redis
-// dump, backup, or read-only compromise therefore yields no reusable sk_*
-// credential.
 type StoredMcpAuth = {
   apiKeyCiphertext: string;
   kid: string;
@@ -57,8 +50,6 @@ class RedisAuthCacheStore implements AuthCacheStore {
         stored.kid
       );
       if (!plaintextKey) {
-        // Undecryptable (key rotated out, corrupted, or tampered) — treat as a
-        // miss so the request falls back to full API-key verification.
         return null;
       }
       return {
@@ -92,25 +83,19 @@ class RedisAuthCacheStore implements AuthCacheStore {
         "PX",
         ttlMs
       );
-    } catch {
-      // Graceful degradation — Redis failure doesn't break session creation
-    }
+    } catch {}
   }
 
   async delete(sessionId: string): Promise<void> {
     try {
       await this.redis.del(`auth:${sessionId}`);
-    } catch {
-      // Graceful degradation
-    }
+    } catch {}
   }
 
   async touch(sessionId: string, ttlMs: number): Promise<void> {
     try {
       await this.redis.pexpire(`auth:${sessionId}`, ttlMs);
-    } catch {
-      // Fire-and-forget TTL refresh
-    }
+    } catch {}
   }
 
   async close(): Promise<void> {

@@ -39,8 +39,6 @@ describe("AttachmentList", () => {
       <AttachmentList attachments={[attachment]} onDownload={onDownload} />
     );
 
-    // The filename itself must be an interactive control the user can click —
-    // not dead text — for every viable file type, not just images (FEA-1940).
     const filenameButton = screen.getByRole("button", {
       name: attachment.filename,
     });
@@ -80,8 +78,6 @@ describe("AttachmentList", () => {
       <AttachmentList attachments={[attachment]} onDownload={onDownload} />
     );
 
-    // The thumbnail is KEPT and still opens the preview — it just never saved
-    // the file, which is why an image needs the button too (ISS-8036).
     expect(screen.getByRole("link")).toHaveAttribute(
       "href",
       "https://example.com/preview.png"
@@ -90,7 +86,6 @@ describe("AttachmentList", () => {
       screen.getByRole("button", { name: `Download ${attachment.filename}` })
     );
     expect(onDownload).toHaveBeenCalledWith(attachment);
-    // The filename stays plain text: the thumbnail is already its click target.
     expect(
       screen.queryByRole("button", { name: attachment.filename })
     ).not.toBeInTheDocument();

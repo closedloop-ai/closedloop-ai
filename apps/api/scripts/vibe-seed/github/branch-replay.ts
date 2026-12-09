@@ -7,12 +7,6 @@ import { replayReviewConversation } from "./review-comments";
 import { readSeededBranches } from "./seeded-branches";
 import type { GitHubPerson } from "./store-work";
 
-/**
- * ISS-12017: replay the GitHub side of every branch a golden session pushed —
- * pushes, commits, file changes, checks, pull request lifecycle, and review
- * conversation — through the webhook producers, once the session-links stage
- * has materialized the branches.
- */
 export async function replayGoldenBranches(
   context: VibeSeedContext
 ): Promise<void> {

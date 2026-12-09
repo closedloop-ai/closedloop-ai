@@ -1,10 +1,3 @@
-/**
- * @file evidence-timeline.test.ts
- * @description FEA-2269/FEA-2268 tests for `buildEvidenceTimeline`: the ordered,
- * time-anchored evidence stream the classifier windows. Asserts the total
- * ordering by ms, the adapter-routed abstract categorization (harness-blind),
- * declared-layer collection, undateable-signal dropping, and determinism.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { buildEvidenceTimeline } from "../src/main/collectors/evidence/build-session-evidence.js";
@@ -20,7 +13,6 @@ const ms = (iso: string): number => Date.parse(iso);
 test("orders units by ms and maps Claude tools to abstract categories", () => {
   const session = makeSession({
     sessionId: "timeline",
-    // deliberately out of time order — the builder must sort.
     toolUses: [
       toolUse("Edit", "2026-01-01T00:03:00.000Z"),
       toolUse("Read", "2026-01-01T00:01:00.000Z"),
@@ -46,7 +38,6 @@ test("orders units by ms and maps Claude tools to abstract categories", () => {
   assert.deepEqual(
     timeline.map((u) => u.category),
     [
-      // FEA-4184: a `plan` slash command is a PLAN-specific declaration.
       ToolCategory.DeclaredPlan,
       ToolCategory.ReadSearch,
       ToolCategory.HumanTurn,
@@ -62,7 +53,6 @@ test("drops undateable signals and is deterministic", () => {
   const session = makeSession({
     sessionId: "timeline-nulls",
     toolUses: [
-      // no timestamp → cannot be placed on the timeline → dropped
       toolUse("Read", null),
       toolUse("Edit", "2026-01-01T00:01:00.000Z"),
     ],
@@ -80,7 +70,6 @@ test("unrecognized tool names contribute no structural unit", () => {
   const session = makeSession({
     sessionId: "timeline-unknown",
     toolUses: [
-      // TodoWrite / Task are not structural categories in the Claude adapter.
       toolUse("TodoWrite", "2026-01-01T00:01:00.000Z"),
       toolUse("Read", "2026-01-01T00:02:00.000Z"),
     ],
@@ -95,10 +84,6 @@ test("unrecognized tool names contribute no structural unit", () => {
 });
 
 test("ISS-8659: a fork's replayed human turns are not drawn on its timeline", () => {
-  // ISS-8659: `session.userMessages` (the turn COUNT) already excludes a
-  // fork's replayed turns. Walking `messages` unfiltered here would disagree
-  // with that count — the count says the fork asked once, the timeline would
-  // draw the parent's prompts beside it.
   const timeline = buildEvidenceTimeline(
     makeSession({
       userMessages: 1,

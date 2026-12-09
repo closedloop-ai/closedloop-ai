@@ -13,14 +13,6 @@ import {
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * PRD-722 (ISS-9349, ISS-12642): the reference champion.
- *
- * What is pinned is what the CELL SHOWS once a write settles, and two targets
- * with different handles sit in every fixture, so "it linked the target the
- * user chose" cannot be satisfied by a cell that always links the first.
- */
-
 const OPTIONS = [
   { value: "t-1", label: "ISS-1", description: "First issue" },
   { value: "t-2", label: "ISS-2", description: "Second issue" },
@@ -272,7 +264,6 @@ describe("InlineReferenceCell, multiple", () => {
       settles[0]?.();
       await Promise.resolve();
     });
-    // The host refetches after the first write and hands back a fresh array.
     rerender(<InlineReferenceCell {...props} values={["t-1"]} />);
     await flushCommitQueue();
 

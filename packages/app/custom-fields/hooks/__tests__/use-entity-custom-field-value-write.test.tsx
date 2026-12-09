@@ -20,8 +20,6 @@ import { useUpdateCustomFieldValue } from "../use-custom-fields";
 import { useEntityCustomFieldValueWrite } from "../use-entity-custom-field-value-write";
 import { useEntityCustomFieldValues } from "../use-entity-custom-field-values";
 
-/** ISS-12302 / PLN-2173 M2: the Details tab's optimistic, ordered value write. */
-
 const put = vi.fn();
 
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
@@ -39,7 +37,6 @@ const VALUE_PATH = `/agent-sessions/${ENTITY_ID}/custom-field-values/${MULTI.id}
 const LOOKUPS = { people: [], referenceTargets: [] };
 const STORED = [makeValue(MULTI, { multiEnumValues: [RED] })];
 
-/** The first read answers `STORED`; later reads answer `laterRead`, by default never. */
 function renderWrite(
   laterRead: () => Promise<CustomFieldValueDetail[]> = () =>
     new Promise(() => undefined)
@@ -113,7 +110,6 @@ describe("useEntityCustomFieldValueWrite", () => {
 
     await expect(write).rejects.toThrow("400");
     await waitFor(() => expect(shownOptions(result)).toEqual(["red"]));
-    // Settled: the values are read again.
     await waitFor(() => expect(readValues).toHaveBeenCalledTimes(2));
   });
 
@@ -209,7 +205,6 @@ describe("useEntityCustomFieldValueWrite", () => {
     first.resolve({});
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
 
-    // A read here would answer without the queued green and replace it.
     expect(readValues).toHaveBeenCalledTimes(1);
     expect(shownOptions(result)).toEqual(["red", "blue", "green"]);
 
@@ -240,7 +235,6 @@ describe("useEntityCustomFieldValueWrite", () => {
       result.current.typed.mutateAsync({ fieldId: TEXT.id, value: "high" })
     );
 
-    // A read here would answer without the queued blue and replace it.
     expect(readValues).toHaveBeenCalledTimes(1);
     expect(shownOptions(result)).toEqual(["red", "blue"]);
 

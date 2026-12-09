@@ -2,9 +2,6 @@ import type { User } from "@repo/api/src/types/user";
 import { NextRequest } from "next/server";
 import type { AuthContext } from "@/lib/auth/with-auth";
 
-/**
- * Create a test AuthContext with default or overridden values.
- */
 export function createTestAuthContext(
   overrides?: Partial<AuthContext>
 ): AuthContext {
@@ -37,9 +34,6 @@ export function createTestAuthContext(
   };
 }
 
-/**
- * Create a mock NextRequest for testing.
- */
 export function createMockRequest(options?: {
   url?: string;
   method?: string;
@@ -61,20 +55,12 @@ export function createMockRequest(options?: {
   });
 }
 
-/**
- * Create mock route context with type-safe params.
- * CRITICAL: Returns Promise<T> for params to match Next.js App Router.
- */
 export function createMockRouteContext<T extends Record<string, string>>(
   params: T
 ): { params: Promise<T> } {
   return { params: Promise.resolve(params) };
 }
 
-/**
- * Create AuthContext for user in different organization.
- * Use for testing cross-org authorization failures.
- */
 export function createCrossOrgAuthContext(
   userOrgId: string,
   targetOrgId: string
@@ -88,10 +74,6 @@ export function createCrossOrgAuthContext(
   });
 }
 
-/**
- * Create AuthContext with specific user role.
- * Use for testing role-based authorization.
- */
 export function createAuthContextWithRole(
   role: "ENGINEER" | "PM" | "DESIGNER" | "TECH_LEAD" | "STAKEHOLDER"
 ): AuthContext {
@@ -103,16 +85,6 @@ export function createAuthContextWithRole(
   });
 }
 
-/**
- * Clerk organization role slugs, hand-written here as the suites' oracle for
- * Clerk's external wire values.
- *
- * Deliberately independent of `ADMIN_ROLES` (`lib/auth/org-admin.ts`), which is
- * the set under test: deriving these from it would make every admin-gate suite
- * unfalsifiable, because removing a role would silently remove its case instead
- * of failing one, and a mis-spelled slug would change expectation and policy
- * together. Independent means test-side — do not make production import this.
- */
 export const ClerkOrgRoleFixture = {
   Admin: "org:admin",
   Owner: "org:owner",
@@ -122,7 +94,6 @@ export const ClerkOrgRoleFixture = {
 export type ClerkOrgRoleFixture =
   (typeof ClerkOrgRoleFixture)[keyof typeof ClerkOrgRoleFixture];
 
-/** The roles `ADMIN_ROLES` must admit, as separate cases. */
 export const PRIVILEGED_CLERK_ORG_ROLES = [
   ClerkOrgRoleFixture.Admin,
   ClerkOrgRoleFixture.Owner,

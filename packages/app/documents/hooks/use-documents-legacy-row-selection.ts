@@ -4,19 +4,11 @@ import { useGridRowSelection } from "@repo/design-system/hooks/use-grid-row-sele
 import type { GridSelectionModifiers } from "@repo/design-system/lib/grid-table-v2-selection";
 import { useCallback, useMemo } from "react";
 
-/**
- * Row selection for the DocumentsView table path that does not render
- * `GridTableV2` (ungrouped, wide, legacy hierarchy). It routes every checkbox
- * activation through the shared `useGridRowSelection` (PRD-718 AC4), so a
- * Shift range and a Cmd/Ctrl toggle mean what they mean on every other grid.
- * Pruning stays with the view, which already reconciles this path.
- */
 export function useDocumentsLegacyRowSelection({
   paintedRowIds,
   replaceSelection,
   selectedIds,
 }: {
-  /** Selectable rows in painted order; a Shift range spans this order. */
   paintedRowIds: readonly string[];
   replaceSelection: (ids: Set<string>) => void;
   selectedIds: ReadonlySet<string>;
@@ -49,18 +41,12 @@ export function useDocumentsLegacyRowSelection({
   );
 }
 
-/** A row checkbox activation, carrying the click's modifier chord when known. */
 export type DocumentRowSelectionChange = (
   id: string,
   checked: boolean,
   modifiers?: GridSelectionModifiers
 ) => void;
 
-/**
- * One checkbox activation through the shared selection model: a Shift or
- * Cmd/Ctrl chord resolves like a row click, a bare activation toggles like
- * Space. `renderedRows`, when given, is the painted order a range spans.
- */
 export function routeRowSelectionChange<Row extends { id: string }>({
   checked,
   isSelected,

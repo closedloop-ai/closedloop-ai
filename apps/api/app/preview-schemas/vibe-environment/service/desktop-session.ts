@@ -6,17 +6,6 @@ import { DESKTOP_REFRESH_TOKEN_TTL_MS } from "@/app/desktop/session/service";
 import { type ClerkUser, clerkService } from "@/lib/auth/clerk-service";
 import { ed25519SpkiBase64ToPem } from "@/lib/auth/ed25519-spki-pem";
 
-/**
- * ISS-12056 (decision 5): a Desktop on the person's laptop, signed in to their
- * vibe environment's preview API as THEMSELVES. The laptop prepares the
- * profile and keeps the refresh token and the private key; it sends only the
- * token's SHA-256 (`hashToken`), the Ed25519 public key and the gateway id,
- * none of which can refresh a session on its own (refresh is PoP-signed with
- * the private key). This writes the same DesktopSession and first
- * DesktopRefreshToken `issueDesktopSessionCredentials` writes, in the preview
- * schema only, for the person's own user.
- */
-
 export type DesktopAuthClaim = {
   refreshTokenHash: string;
   publicKeySpki: string;
@@ -26,7 +15,6 @@ export type DesktopAuthClaim = {
 export type PersonDesktopSession = {
   sessionId: string;
   userId: string;
-  /** `false` when this claim already had its session (a repeat dispatch). */
   created: boolean;
 };
 
@@ -95,9 +83,7 @@ export async function mintPersonDesktopSession(
     );
     await client.query("COMMIT");
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {
-      // Keep the insert's own failure.
-    });
+    await client.query("ROLLBACK").catch(() => {});
     throw error;
   }
   return { sessionId, userId, created: true };
@@ -121,13 +107,6 @@ async function findBoundOrganization(
   return organization.id;
 }
 
-/**
- * The person's user in that org: in a seeded environment the seeded row
- * finalize handed them (`adopt-person.ts`, ISS-12135); in a blank one the row
- * `findOrCreateUser` made on their first request, or, when they have not
- * signed in to the web app yet, the same row written from the same Clerk
- * profile.
- */
 async function ensurePersonUser(
   client: Client,
   s: string,
@@ -178,11 +157,6 @@ function toPem(publicKeySpki: string): string {
   }
 }
 
-/**
- * ISS-12135: the Clerk orgs this environment already holds, so a Desktop
- * request without `clerkOrgId` signs in to the org finalize bound even after
- * the person's last active Clerk org has moved on.
- */
 export async function listBoundClerkOrgIds(
   client: Client,
   schema: string

@@ -1,9 +1,3 @@
-/**
- * ISS-11212: every persisted comment enum and the TypeScript const that the API
- * contract exports name the same members, in the shape of
- * `document-status-parity.test.ts`. A one-sided addition fails `pnpm typecheck`
- * (the `expectTypeOf` lines) and `pnpm test` (the runtime set comparison).
- */
 import { GitHubCommentThreadKind } from "@repo/api/src/types/branch-view";
 import { ThreadSource, ThreadStatus } from "@repo/api/src/types/comment";
 import { CommentAnchorState } from "@repo/api/src/types/comment-anchor";

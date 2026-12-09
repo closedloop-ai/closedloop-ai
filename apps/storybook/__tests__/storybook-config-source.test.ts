@@ -1,11 +1,3 @@
-/**
- * Behavior tests for `helpers/storybook-config-source.ts`, the AST reader two
- * guards (`story-glob-parity`, `app-core-harness-single-mount`) share. Those
- * guards only ever read the real `main.ts`, whose `stories` array is five bare
- * strings — so the object-entry form Storybook also accepts, and the refusal
- * on an entry the reader cannot resolve, were never exercised. A synthetic
- * config per case pins each shape.
- */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -73,9 +65,6 @@ describe("storybookStoryPatterns", () => {
     `);
 
     expect(() => storybookStoryPatterns(file)).toThrow(UNRESOLVABLE_ENTRY);
-    // The full temp path, not a `main.ts` suffix: the real config is also
-    // named `main.ts`, so a suffix match would pass against a message that
-    // named `STORYBOOK_MAIN_PATH` instead of the file actually read.
     expect(() => storybookStoryPatterns(file)).toThrow(`in ${file} —`);
     expect(() => storybookStoryPatterns(file)).not.toThrow(STORYBOOK_MAIN_PATH);
   });

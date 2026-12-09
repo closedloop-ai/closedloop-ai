@@ -1,25 +1,4 @@
-/**
- * Unit tests for analyticsService.fetchTokenTrend (T-18.4, AC-018, AC-025).
- *
- * Prisma is fully mocked. Tests assert:
- *   - slug parsing: valid `kind::key` returns data; invalid slug returns null
- *   - org-scoping: sessions from a different org are excluded
- *   - per-(model, session) aggregation grouping
- *   - two distinct models produce two points per session
- *   - chronological ordering of points by sessionStartedAt
- *   - empty points returned when no usage rows found for a valid slug
- *   - runtimeMs sourced from usageRollup.runtimeMs (preferred) then fallback
- *   - models list is deduplicated and sorted
- *   - userId / since / until query filters are forwarded to Prisma
- *   - componentInvocations and componentErrorCount carry through
- *   - time-bucketing: sessions on different days remain as distinct data points
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Mock @repo/database BEFORE importing the service under test
-// ---------------------------------------------------------------------------
 
 const mocks = vi.hoisted(() => ({
   withDb: vi.fn(),
@@ -31,10 +10,6 @@ vi.mock("@repo/database", () => ({
 
 import { analyticsService } from "../analytics-service";
 
-// ---------------------------------------------------------------------------
-// Test constants
-// ---------------------------------------------------------------------------
-
 const ORG = "org-trend-1111";
 const ORG_B = "org-trend-2222";
 const SESSION_1 = "session-trend-aaaa";
@@ -44,10 +19,6 @@ const SESSION_3 = "session-trend-cccc";
 const MODEL_CLAUDE = "claude-opus-4-5";
 const MODEL_SONNET = "claude-sonnet-4-6";
 const PINNED_NOW_MS = Date.parse("2026-07-01T00:00:00.000Z");
-
-// ---------------------------------------------------------------------------
-// Fixture builders
-// ---------------------------------------------------------------------------
 
 type TokenUsageByModel = {
   model: string;
@@ -136,7 +107,6 @@ type MockDb = {
   agentComponentSessionUsage: { findMany: ReturnType<typeof vi.fn> };
 };
 
-/** Returns the `findMany` double, for the cases that assert on the emitted args. */
 function installDb(usageRows: UsageRowFixture[]): ReturnType<typeof vi.fn> {
   const db: MockDb = {
     agentComponentSessionUsage: {
@@ -149,10 +119,6 @@ function installDb(usageRows: UsageRowFixture[]): ReturnType<typeof vi.fn> {
   );
   return db.agentComponentSessionUsage.findMany;
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe("analyticsService.fetchTokenTrend", () => {
   beforeEach(() => {
@@ -198,12 +164,6 @@ describe("analyticsService.fetchTokenTrend", () => {
         expect.objectContaining({
           where: expect.objectContaining({
             componentKind: "command",
-            // FEA-3757: the match folds case (raw stored keys can be mixed-case
-            // while the slug key is lowercased). FEA-4335: it covers the full
-            // name set (`keys`), so a content-hash key installed under several
-            // names matches all of them. ISS-6756: an equality on the PERSISTED
-            // fold, not `mode: "insensitive"` — that compiles to an `ILIKE` no
-            // btree can serve.
             componentKeyNormalized: { in: ["code-review"] },
           }),
         })
@@ -234,7 +194,7 @@ describe("analyticsService.fetchTokenTrend", () => {
           session: makeSession({
             artifactId: SESSION_1,
             sessionStartedAt: new Date("2026-06-01T10:00:00Z"),
-            organizationId: ORG_B, // different org — must be excluded
+            organizationId: ORG_B,
             tokenUsageByModel: [makeTokenUsage({ model: MODEL_CLAUDE })],
             runtimeMs: 1000,
           }),
@@ -242,7 +202,7 @@ describe("analyticsService.fetchTokenTrend", () => {
       ]);
 
       const result = await analyticsService.fetchTokenTrend(
-        ORG, // querying as ORG
+        ORG,
         "command::build",
         {}
       );
@@ -314,7 +274,7 @@ describe("analyticsService.fetchTokenTrend", () => {
         {}
       );
 
-      expect(result?.points).toHaveLength(2); // one per model
+      expect(result?.points).toHaveLength(2);
       const claudePoint = result?.points.find((p) => p.model === MODEL_CLAUDE);
       const sonnetPoint = result?.points.find((p) => p.model === MODEL_SONNET);
 
@@ -331,12 +291,6 @@ describe("analyticsService.fetchTokenTrend", () => {
     });
 
     it("FEA-2990: collapses a session's per-branch usage rows to one point (no token double-count)", async () => {
-      // The same component ran on two branches within ONE session, so the
-      // desktop materialized two usage rows (feat/a, feat/b) that both reference
-      // the SAME session (identical token/runtime aggregates). Token/runtime are
-      // session-level, so the trend must emit ONE point per (session, model) with
-      // the component invocation counts SUMMED — not two points double-counting
-      // the session's tokens. Pre-collapse code emitted a point per usage row.
       const sessionStartedAt = new Date("2026-06-11T09:00:00Z");
       const branchARow = makeUsageRow({
         agentSessionId: SESSION_1,
@@ -357,7 +311,6 @@ describe("analyticsService.fetchTokenTrend", () => {
           runtimeMs: 3000,
         }),
       });
-      // Second branch row: same session, same token aggregates, more invocations.
       const branchBRow = makeUsageRow({
         agentSessionId: SESSION_1,
         invocationCount: 9,
@@ -386,15 +339,12 @@ describe("analyticsService.fetchTokenTrend", () => {
         {}
       );
 
-      // ONE point for the one (session, model) — not two.
       expect(result?.points).toHaveLength(1);
       const point = result?.points[0];
       expect(point?.sessionId).toBe(SESSION_1);
-      // Tokens counted once (not doubled to 4000/1600).
       expect(point?.inputTokens).toBe(2000);
       expect(point?.outputTokens).toBe(800);
       expect(point?.estimatedCostUsd).toBeCloseTo(0.05);
-      // Component invocation/error counts summed across the two branch buckets.
       expect(point?.componentInvocations).toBe(13);
       expect(point?.componentErrorCount).toBe(3);
     });
@@ -439,8 +389,8 @@ describe("analyticsService.fetchTokenTrend", () => {
   describe("chronological ordering", () => {
     it("sorts points by sessionStartedAt ascending", async () => {
       const t1 = new Date("2026-06-03T10:00:00Z");
-      const t2 = new Date("2026-06-01T10:00:00Z"); // earlier
-      const t3 = new Date("2026-06-02T10:00:00Z"); // middle
+      const t2 = new Date("2026-06-01T10:00:00Z");
+      const t3 = new Date("2026-06-02T10:00:00Z");
 
       installDb([
         makeUsageRow({
@@ -482,7 +432,7 @@ describe("analyticsService.fetchTokenTrend", () => {
       );
 
       const timestamps = result?.points.map((p) => p.sessionStartedAt) ?? [];
-      expect(timestamps[0]).toBe(t2.toISOString()); // earliest first
+      expect(timestamps[0]).toBe(t2.toISOString());
       expect(timestamps[1]).toBe(t3.toISOString());
       expect(timestamps[2]).toBe(t1.toISOString());
     });
@@ -496,10 +446,10 @@ describe("analyticsService.fetchTokenTrend", () => {
           session: makeSession({
             artifactId: SESSION_1,
             sessionStartedAt: new Date("2026-06-01T10:00:00Z"),
-            sessionEndedAt: new Date("2026-06-01T10:10:00Z"), // 10 min diff
+            sessionEndedAt: new Date("2026-06-01T10:10:00Z"),
             organizationId: ORG,
             tokenUsageByModel: [makeTokenUsage({ model: MODEL_CLAUDE })],
-            runtimeMs: 5000, // authoritative rollup value
+            runtimeMs: 5000,
           }),
         }),
       ]);
@@ -510,13 +460,12 @@ describe("analyticsService.fetchTokenTrend", () => {
         {}
       );
 
-      expect(result?.points[0]?.runtimeMs).toBe(5000); // rollup wins over wall-clock diff
+      expect(result?.points[0]?.runtimeMs).toBe(5000);
     });
 
     it("falls back to sessionEndedAt - sessionStartedAt when rollup is absent", async () => {
-      // Build a custom session fixture without runtimeMs
       const startedAt = new Date("2026-06-01T10:00:00Z");
-      const endedAt = new Date("2026-06-01T10:02:00Z"); // 2 minutes = 120_000 ms
+      const endedAt = new Date("2026-06-01T10:02:00Z");
 
       const sessionWithoutRollup: SessionFixture = {
         artifactId: SESSION_1,
@@ -524,7 +473,7 @@ describe("analyticsService.fetchTokenTrend", () => {
         sessionEndedAt: endedAt,
         artifact: { organizationId: ORG },
         tokenUsageByModel: [makeTokenUsage({ model: MODEL_CLAUDE })],
-        usageRollup: null, // no rollup
+        usageRollup: null,
       };
 
       installDb([
@@ -594,9 +543,7 @@ describe("analyticsService.fetchTokenTrend", () => {
             artifactId: SESSION_2,
             sessionStartedAt: new Date("2026-06-02T10:00:00Z"),
             organizationId: ORG,
-            tokenUsageByModel: [
-              makeTokenUsage({ model: MODEL_CLAUDE }), // duplicate
-            ],
+            tokenUsageByModel: [makeTokenUsage({ model: MODEL_CLAUDE })],
             runtimeMs: 500,
           }),
         }),
@@ -608,7 +555,6 @@ describe("analyticsService.fetchTokenTrend", () => {
         {}
       );
 
-      // Two unique models, sorted alphabetically
       expect(result?.models).toHaveLength(2);
       expect(result?.models).toEqual([MODEL_CLAUDE, MODEL_SONNET].sort());
     });
@@ -654,7 +600,6 @@ describe("analyticsService.fetchTokenTrend", () => {
     it("FEA-3590: defaults a bounded lookback lower bound when neither since nor until is provided", async () => {
       const findMany = installDb([]);
 
-      // Pinned so the lower bound is exact, not a ±1s window.
       vi.useFakeTimers();
       vi.setSystemTime(PINNED_NOW_MS);
       await analyticsService.fetchTokenTrend(ORG, "command::build", {});
@@ -668,13 +613,10 @@ describe("analyticsService.fetchTokenTrend", () => {
         }
       )?.where?.session?.sessionStartedAt;
 
-      // A default ~90-day lower bound stops a param-less request over a hot
-      // component from materializing the whole usage corpus.
       const lowerBound = startedAt?.gte;
       expect(lowerBound).toBeInstanceOf(Date);
       const lookbackMs = 90 * 24 * 60 * 60 * 1000;
       expect((lowerBound as Date).getTime()).toBe(PINNED_NOW_MS - lookbackMs);
-      // No upper bound is forced when the caller supplies neither param.
       expect(startedAt?.lte).toBeUndefined();
     });
 
@@ -697,16 +639,10 @@ describe("analyticsService.fetchTokenTrend", () => {
         "2026-01-01T00:00:00.000Z"
       );
     });
-
-    // FEA-3590's deterministic order and row cap are asserted in
-    // `token-trend-row-ceiling.test.ts`, whose double actually executes `take`
-    // and `orderBy` — the doubles here return a fixed array however they are
-    // asked, so the bound was never observable through them.
   });
 
   describe("time-bucketing (sessions on different days)", () => {
     it("sessions on different calendar days appear as distinct points (not merged)", async () => {
-      // Day 1 and Day 2 — both with the same model
       const day1 = new Date("2026-06-01T14:00:00Z");
       const day2 = new Date("2026-06-02T14:00:00Z");
 
@@ -745,7 +681,6 @@ describe("analyticsService.fetchTokenTrend", () => {
         {}
       );
 
-      // Two sessions on two days → two distinct points (no merging by day)
       expect(result?.points).toHaveLength(2);
 
       const day1Point = result?.points.find((p) => p.sessionId === SESSION_1);
@@ -761,14 +696,9 @@ describe("analyticsService.fetchTokenTrend", () => {
 
   describe("FEA-3757: case-insensitive componentKey match (zero-token attribution bug)", () => {
     it("matches a typed subagent slug case-insensitively so a mixed-case stored key still attributes tokens", async () => {
-      // The stored componentKey preserves the raw subagent_type ('Explore'), but
-      // the slug key is lowercased ('explore'). Pre-fix the exact match found no
-      // rows and the agent page showed ZERO tokens. The query must match
-      // case-insensitively.
       const findMany = vi.fn().mockResolvedValue([
         makeUsageRow({
           agentSessionId: SESSION_1,
-          // Mixed-case as stored on the usage row.
           componentKey: "Explore",
           invocationCount: 3,
           session: makeSession({
@@ -796,26 +726,18 @@ describe("analyticsService.fetchTokenTrend", () => {
 
       const result = await analyticsService.fetchTokenTrend(
         ORG,
-        // Lowercased slug key, as encodeComponentSlug produces.
         "subagent::explore",
         {}
       );
 
-      // The Prisma where must fold case so the mixed-case row matches. ISS-6756:
-      // the fold is the row's PERSISTED `componentKeyNormalized`, which the
-      // table's trigger derives as `lower(btrim(component_key))` — the same fold
-      // `normalizeComponentKey` applies to the slug key on the query side.
       expect(findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
             componentKind: "subagent",
-            // FEA-4335: covers the whole name set; a legacy name-level slug
-            // resolves to a single-element `in`.
             componentKeyNormalized: { in: ["explore"] },
           }),
         })
       );
-      // Non-zero token usage is attributed to subagent::explore (not empty).
       expect(result?.points).toHaveLength(1);
       expect(result?.points[0]?.inputTokens).toBe(5000);
       expect(result?.points[0]?.outputTokens).toBe(2000);
@@ -864,10 +786,6 @@ describe("analyticsService.fetchTokenTrend", () => {
         expect.objectContaining({
           where: expect.objectContaining({
             componentKind: "subagent",
-            // FEA-3757: typed (non-rolled-up) subagent slugs fold case too.
-            // FEA-4335: covers the name set. ISS-6756: on the persisted fold, so
-            // the identity is index-served rather than `ILIKE`-scanned — the
-            // ROLLED-UP arm below deliberately keeps its raw `componentKey` OR.
             componentKeyNormalized: { in: ["code-reviewer"] },
           }),
         })
@@ -908,19 +826,12 @@ describe("analyticsService.fetchTokenTrend", () => {
         {}
       );
 
-      // Both the literal general-purpose row and the instance-unique row surface.
       expect(result?.points.map((p) => p.sessionId).sort()).toEqual(
         [SESSION_1, SESSION_2].sort()
       );
     });
 
     it("drops stale instance-alias rows for a re-synced session that also has the general-purpose rollup (no double-count)", async () => {
-      // One session synced pre-rollup (instance-unique alias, 5 invocations) and
-      // later re-synced by a desktop that emits the authoritative
-      // `general-purpose` rollup (2 invocations). `persistSessionComponentUsage`
-      // only prunes branch buckets within the exact componentKey, so the stale
-      // alias row survives under a different key. The rollup row is
-      // authoritative — the alias must be dropped, not summed.
       installDb([
         makeUsageRow({
           agentSessionId: SESSION_1,
@@ -956,8 +867,6 @@ describe("analyticsService.fetchTokenTrend", () => {
         {}
       );
 
-      // A single point for the session, counting only the authoritative rollup
-      // row (2 invocations / 1 error) — the stale alias's 5/3 are not summed in.
       expect(result?.points).toHaveLength(1);
       expect(result?.points[0]?.sessionId).toBe(SESSION_1);
       expect(result?.points[0]?.componentInvocations).toBe(2);
@@ -978,8 +887,6 @@ describe("analyticsService.fetchTokenTrend", () => {
           }),
         }),
         makeUsageRow({
-          // Matches the DB `startsWith` over-match but NOT the exact instance
-          // pattern (`zzzz` is not hex), so it must be filtered out in JS.
           agentSessionId: SESSION_2,
           componentKey: "Claude subagent zzzz",
           session: makeSession({

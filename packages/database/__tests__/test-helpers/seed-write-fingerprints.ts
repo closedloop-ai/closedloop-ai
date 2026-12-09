@@ -36,18 +36,9 @@
  * assertion still runs under that flag: regenerating always costs a reviewable
  * diff and can never be mistaken for a green run.
  *
- * Held as one blob rather than 514 array elements so the golden data does not
+ * Held as one blob rather than 492 array elements so the golden data does not
  * dominate the module's line count.
  */
-// ISS-10992 adds an isolated Branch/Session/commenter fixture and qualified
-// default authority. Two scaled Document slots move to that pair at the same
-// profile size; the four added and four removed writes are intentional.
-// ISS-11767 adds two PR-comment proof Branches, each with a Wrote Session and
-// link, a merged pull request, and its COMPLETE lane rows: thirteen writes.
-// Their four artifacts take four scaled Document slots (artifact and version)
-// at the same profile size, so eight writes leave.
-// ISS-12435 retires Loops: the seed stops writing its Loop rows and their
-// LoopEvent rows, so those 48 writes leave.
 const FINGERPRINT_BLOB = `
 artifact.upsert(create+update+where) id=05980977-da39-5d2b-84c4-0a3b1315ae48
 artifact.upsert(create+update+where) id=0a23b277-8c62-5523-984c-fbb33b3e20b7
@@ -88,8 +79,10 @@ artifact.upsert(create+update+where) id=a6051a01-34cb-5741-bb39-f818f8a2b179
 artifact.upsert(create+update+where) id=a87c103a-4f8c-510d-a41f-dcb225444811
 artifact.upsert(create+update+where) id=ad0c7cef-2160-5a65-8481-ec75753a85de
 artifact.upsert(create+update+where) id=b03e9607-f307-5267-bee1-38ea8a8cfddb
+artifact.upsert(create+update+where) id=b22438ff-cd03-53bc-8921-03b57a3794dc
 artifact.upsert(create+update+where) id=b2a87297-479f-55d8-9fa4-6600a2c0ace5
 artifact.upsert(create+update+where) id=b5347395-990e-50f3-9f84-69ad1617f2ed
+artifact.upsert(create+update+where) id=b7dde775-a598-5030-85a4-902b9c0e9d36
 artifact.upsert(create+update+where) id=b8efd206-35ee-5e60-952c-0b9f58c0a59c
 artifact.upsert(create+update+where) id=b8f83e4c-d781-5bc3-a052-c70659841295
 artifact.upsert(create+update+where) id=ba976ad7-e7ae-5c52-82d5-e88726c0655a
@@ -102,6 +95,7 @@ artifact.upsert(create+update+where) id=dfb1afae-3900-5675-aee4-2f4968559326
 artifact.upsert(create+update+where) id=e5193c0c-a534-54da-a0b3-7d2991e4e7cf
 artifact.upsert(create+update+where) id=e9f31524-dbd2-5147-8d7e-60742a6322f9
 artifact.upsert(create+update+where) id=edc4ca49-eb4b-56d9-a9ce-c78dedcee19e
+artifact.upsert(create+update+where) id=f0689f93-0bfa-584c-a1cb-c7cfc2b25997
 artifact.upsert(create+update+where) id=f21cfb99-fade-5a91-a74c-4dd836c6f115
 artifact.upsert(create+update+where) id=f2b2b91a-c814-55c6-8b41-99becc772945
 artifact.upsert(create+update+where) id=f32c8952-509c-55a9-8f5c-4a11f6e09a5b
@@ -109,23 +103,16 @@ artifact.upsert(create+update+where) id=f407b5f8-7c5c-5ddd-8281-89c191ed9d1a
 artifact.upsert(create+update+where) id=f742e13d-5bcd-5582-8630-3e4c00dcadd2
 artifact.upsert(create+update+where) id=f8d25842-9e38-54b4-af5d-425cd4eb0faf
 artifact.upsert(create+update+where) id=f8d5f6fa-7dcd-5784-935e-15680d85db90
-artifactEvaluation.upsert(create+update+where) id=39a883ef-35d8-55b5-b6bb-aa8028b79d9d
-artifactEvaluation.upsert(create+update+where) id=3a43139b-45ae-545d-b28e-695f2bc01e38
-artifactEvaluation.upsert(create+update+where) id=793059ee-4d97-55f3-9731-f2c9d99b1fd4
-artifactEvaluation.upsert(create+update+where) id=e1a7085c-3a9a-5926-8d9a-78cd35c5904d
 artifactLink.upsert(create+update+where) id=23409e04-8fd3-54ea-9c43-ef0a9b3fcec5
 artifactLink.upsert(create+update+where) id=705ebeb0-3682-581e-8035-58c7ba8f113c
 artifactLink.upsert(create+update+where) id=b56e1b64-4690-5e9b-943b-3958875c8d71
 artifactLink.upsert(create+update+where) id=b60ffd09-2757-5a6b-8d9e-a46c7dbb28bb
 artifactLink.upsert(create+update+where) id=c7ed3f11-5622-51c6-b440-61956e82636e
 artifactLink.upsert(create+update+where) id=d9636360-c705-5ac5-bc18-5741c710a1b9
+artifactLink.upsert(create+update+where) id=ee9d3250-dc7d-544f-80ea-e0582428ee30
 artifactRating.upsert(create+update+where) id=879de8a9-2609-51ba-bdd7-136d380c7aa4
 artifactRating.upsert(create+update+where) id=ce176ed3-30fa-5b30-9e5a-138f23bc6c09
 artifactRating.upsert(create+update+where) id=da1fe6ef-8c80-5373-a416-f30d0851d0b4
-catalogItem.upsert(create+update+where) id=75758b0a-2130-55e0-b4c6-c174fe715e63
-catalogItem.upsert(create+update+where) id=780af41e-d1a3-57b0-8101-f8d487ddc161
-catalogItem.upsert(create+update+where) id=a9da7dd9-6e57-5064-8c9a-e21ab52a22ad
-catalogItem.upsert(create+update+where) id=b2584348-f4f1-5e2a-8ef7-0e3b94170743
 comment.upsert(create+update+where) id=0225ced1-b935-5452-9f6d-afe321490557
 comment.upsert(create+update+where) id=0508faee-239e-5dda-830e-681c9c48ebb7
 comment.upsert(create+update+where) id=05751386-ce96-56d0-8ee3-2594553695d1
@@ -518,22 +505,6 @@ gitHubInstallationRepository.update(data+where) id=9ec1fa7d-a4e8-56d1-a8c9-9c1ab
 gitHubInstallationRepository.upsert(create+update+where) id=9ec1fa7d-a4e8-56d1-a8c9-9c1abf269e17
 gitHubPRReview.upsert(create+update+where) id=00364db3-9ab9-53ba-a8d2-a9ae661d1223
 gitHubUserConnection.upsert(create+update+where) id=5c0218ef-fe09-5b17-9ee9-44370c905675
-judgeHumanScore.upsert(create+update+where) id=1ce05946-1d08-5808-8b1e-406fb9d375b0
-judgeHumanScore.upsert(create+update+where) id=29cc8520-5168-5454-9af1-4798b4bb7dc9
-judgeHumanScore.upsert(create+update+where) id=2c5d9a8b-a0f9-53ce-8b5b-f68f33d8fbea
-judgeHumanScore.upsert(create+update+where) id=4f72771d-208d-599e-9e55-0f14ec5c96ec
-judgeHumanScore.upsert(create+update+where) id=5dc6dfb2-0e45-5ec1-9f9d-e7a246dc959f
-judgeHumanScore.upsert(create+update+where) id=6b7f1c84-360b-5dcf-92ab-43c9ef3edcdf
-judgeHumanScore.upsert(create+update+where) id=a3ed295f-bc87-5f75-bb88-1dc369fa7e81
-judgeHumanScore.upsert(create+update+where) id=b8a6a993-73d6-5a21-a1b8-06f026212cf9
-judgeScore.upsert(create+update+where) id=063e4540-a809-58f7-8b84-767783f3ca0a
-judgeScore.upsert(create+update+where) id=10302f49-aa7b-58aa-a4e9-baade18edd29
-judgeScore.upsert(create+update+where) id=15909924-08e8-544d-b39d-add84e04fa23
-judgeScore.upsert(create+update+where) id=5338e00f-fdf2-5913-a682-e181513462a6
-judgeScore.upsert(create+update+where) id=9ac37c46-174b-5b26-94fa-a72f83206ed6
-judgeScore.upsert(create+update+where) id=a250e1d8-6796-528e-b879-b1d69885678b
-judgeScore.upsert(create+update+where) id=c4203e77-977d-57d2-a887-b98663b3418a
-judgeScore.upsert(create+update+where) id=d17bd4dc-5cb1-5434-9155-a14c937f6e04
 project.upsert(create+update+where) id=5465272d-bb06-5e6d-b346-5fea24386a11
 project.upsert(create+update+where) id=9d1fcc45-e6d2-5fc6-a8e9-12079b1a45ed
 project.upsert(create+update+where) id=c554765e-429f-5f4a-a427-c1e10b4d4230
@@ -542,8 +513,6 @@ project.upsert(create+update+where) id=f8672492-6cb3-5a42-8271-ddebca37c12e
 project.upsert(create+update+where) id=f9405c00-60b4-5cc6-ba1c-f95af04c48f8
 project.upsert(create+update+where) id=fda60578-7b6b-589d-b420-bd4b548833ec
 project.upsert(create+update+where) id=fe99635b-762e-59f9-bf2c-a0b4b6b6af80
-prompt.upsert(create+update+where) id=b6d246c6-0196-5ce3-951c-2cb5546b0c47
-prompt.upsert(create+update+where) id=dcd8be5a-0ed9-5a0f-bc01-79718ba6bba2
 pullRequestCommentAcquisition.upsert(create+update+where) id=2f10935d-658b-5ad5-af35-5e94dcd50417:ISSUE_COMMENTS
 pullRequestCommentAcquisition.upsert(create+update+where) id=2f10935d-658b-5ad5-af35-5e94dcd50417:REVIEW_COMMENTS
 pullRequestCommentAcquisition.upsert(create+update+where) id=361afa8e-e02f-53a2-9631-0b357a6f8018:ISSUE_COMMENTS

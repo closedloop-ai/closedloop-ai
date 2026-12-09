@@ -9,7 +9,7 @@ import {
 
 /**
  * ISS-9225 — the ONE footer both v2 list surfaces render, as
- * `ListSurfaceToolbarV2` is the one toolbar.
+ * `ListSurfaceToolbar` is the one toolbar.
  *
  * Sessions rendered `SessionsListPagination` and Branches rendered the
  * design-system `TablePaginationFooter` itself, so the strip's frame, its
@@ -51,36 +51,19 @@ export function ListSurfacePaginationFooter({
    * control.
    */
   formatRange: (range: ListPageRange, total: number) => string | null;
-  /**
-   * The rows on screen are not the page `page` names. Pins every control: the
-   * shared visibility rule keeps this footer MOUNTED through a placeholder
-   * read, so a live pager would page a list whose rows are already stale.
-   */
+
   isPlaceholderPage: boolean;
-  /**
-   * The range is not yet knowable for a reason that does not pin the pager — a
-   * read in flight, or an out-of-range page awaiting its clamp. Suppresses the
-   * sentence only; the reader can still page away.
-   */
+
   isRangeUnsettled?: boolean;
   onPageChange: (page: number) => void;
-  /**
-   * Omitted where this list has no rows-per-page control to offer:
-   * `TablePaginationFooter` renders the select only when it has BOTH a size and
-   * a handler, so withholding the handler withholds the control. A control that
-   * cannot change anything is worse than no control.
-   */
+
   onPageSizeChange?: (pageSize: number) => void;
-  /**
-   * Zero-based index of the page on screen. MUST be the index the rows came
-   * from — Sessions' CLAMPED page, not the one a bookmark named — because the
-   * pager and the readout below are one control.
-   */
+
   page: number;
   pageSize: number;
-  /** Rows rendered on this page. */
+
   rowsOnPage: number;
-  /** Total matching rows, as reported by the list read. */
+
   total: number;
   totalPages: number;
 }) {
@@ -95,7 +78,7 @@ export function ListSurfacePaginationFooter({
   const readout = range ? formatRange(range, total) : null;
   return (
     <TablePaginationFooter
-      className="w-full border-t-0 p-0"
+      className="-m-1 box-content w-full border-t-0 p-1"
       disabled={isPlaceholderPage}
       onPageChange={onPageChange}
       onPageSizeChange={onPageSizeChange}

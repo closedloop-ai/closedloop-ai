@@ -76,8 +76,6 @@ test("Desktop retains repository-qualified collisions and reports multiple activ
   );
 });
 
-// Desktop stores no GitHub lifecycle (operator ruling, ISS-12709): a PR the
-// transcript named stays visible by identity, and its state is not a reading.
 test("Desktop keeps a PR with no stored lifecycle as unobserved", () => {
   const result = projectDesktopBranchAssociatedPullRequests([
     pr({ prNumber: 7, state: null }),
@@ -107,7 +105,7 @@ test("Desktop keeps a PR with no stored lifecycle as unobserved", () => {
   assert.equal(selectedDesktopPullRequestFields(result.selected).prState, null);
   assert.equal(
     statusForSelectedDesktopPullRequest(result.selected),
-    BranchStatus.Open
+    BranchStatus.Draft
   );
 });
 
@@ -126,16 +124,6 @@ test("Desktop legacy warning ignores null and invalid PR numbers", () => {
   );
 });
 
-/**
- * ISS-9664 — the DESKTOP half of the cross-surface branch-status contract. The
- * cloud half walks the same table through its own producer in
- * `apps/api/app/branches/branch-status-cross-surface-parity.test.ts`; the two
- * cannot be one test because neither app can import the other, so the shared
- * fixture is what holds them together. Drift on this surface fails here.
- *
- * Before the fix this surface answered "draft" for the first two rows and
- * "closed" for the last one.
- */
 for (const parityCase of BRANCH_STATUS_PARITY_CASES) {
   test(`Desktop branch status parity: ${parityCase.name}`, () => {
     assert.equal(

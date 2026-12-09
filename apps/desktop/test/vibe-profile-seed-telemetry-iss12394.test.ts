@@ -52,7 +52,6 @@ async function seedCorpus(): Promise<void> {
   await insertSession("claude-free", "claude");
   await insertSession("codex-a", "codex");
   await insertTokenEvent("claude-a", MODEL, T0, 200, 0.25);
-  // same session/created_at/model: one api_request, but both costs summed
   await insertTokenEvent("claude-a", MODEL, T0, 300, 0.5);
   await insertTokenEvent("claude-a", MODEL, T1, 10_000, null);
   await insertTokenEvent("claude-a", "", T2, 50, 9);

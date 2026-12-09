@@ -2,14 +2,12 @@ import { BranchStatus } from "@repo/api/src/types/branch";
 import {
   BRANCH_METRIC_DICTIONARY,
   type BranchListMetricBundle,
-  type BranchListMetricValue,
   BranchMetricAvailability,
   BranchMetricComparisonLabel,
   type BranchMetricDefinition,
   BranchMetricDisclosure,
   BranchMetricId,
   BranchMetricPeriod,
-  type BranchMetricResult,
   BranchMetricUnit,
 } from "@repo/api/src/types/branch-metrics";
 import type { BranchMetricCostFacts } from "./branch-cost-facts";
@@ -25,26 +23,19 @@ import {
 } from "./branch-publication-loc";
 import { branchMetricFactWindows } from "./branch-pull-request-metrics";
 
-/** Prototype-safe aliases for shared metric result states. */
 export const BranchPrototypeMetricAvailability = BranchMetricAvailability;
 export type BranchPrototypeMetricAvailability = BranchMetricAvailability;
 
-/** Prototype-safe aliases for shared metric comparison labels. */
 export const BranchPrototypeMetricComparisonLabel = BranchMetricComparisonLabel;
 export type BranchPrototypeMetricComparisonLabel = BranchMetricComparisonLabel;
 
-/** Prototype-safe aliases for shared metric disclosure copy. */
 export const BranchPrototypeMetricDisclosure = BranchMetricDisclosure;
 export type BranchPrototypeMetricDisclosure = BranchMetricDisclosure;
 
-/** Prototype-safe aliases for shared metric periods. */
 export const BranchPrototypeMetricPeriod = BranchMetricPeriod;
 export type BranchPrototypeMetricPeriod = BranchMetricPeriod;
 
 export type BranchPrototypeListMetricBundle = BranchListMetricBundle;
-export type BranchPrototypeListMetricValue = BranchListMetricValue;
-export type BranchPrototypeMetricResult<TValue = number> =
-  BranchMetricResult<TValue>;
 
 export type BranchPrototypeMetricEvidence = {
   statusSnapshots: readonly {
@@ -79,7 +70,6 @@ export type BranchPrototypeMetricEvidence = {
   locPerDollarCostCoverageComplete?: boolean;
 };
 
-/** Execute prototype fixtures through the production Branch metric kernel. */
 export function calculatePrototypeBranchListMetrics(
   cohortIds: readonly string[],
   evidence: BranchPrototypeMetricEvidence,
@@ -162,10 +152,6 @@ export function calculatePrototypeBranchListMetrics(
   });
 }
 
-/**
- * A branch with no declared cost coverage holds cost the fixture cannot read,
- * which is what the facts call an unusable event.
- */
 function prototypeSpendFacts(
   evidence: BranchPrototypeMetricEvidence,
   cohortIds: readonly string[],
@@ -429,7 +415,6 @@ function defineDetailMetric(
   };
 }
 
-/** Format Branch metric dictionary formula copy for prototype tooltip copy. */
 export function formatBranchMetricDefinitionInfo(
   definition: BranchMetricDefinitionInfoSource
 ): BranchMetricDefinitionInfo {
@@ -456,7 +441,6 @@ const BRANCH_METRIC_UNIT_FORMATTERS: Record<
   [BranchMetricUnit.Usd]: formatUsd,
 };
 
-/** Format a Branch prototype summary-card value for every canonical metric unit. */
 export function formatBranchPrototypeSummaryMetric(
   unit: BranchMetricUnit,
   value: number

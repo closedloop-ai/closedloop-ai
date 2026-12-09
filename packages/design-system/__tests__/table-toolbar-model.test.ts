@@ -2,8 +2,10 @@ import {
   appendTableSort,
   countActiveGroupingLevels,
   EMPTY_TABLE_GROUPING,
+  moveTableSort,
   removePrimaryGroupingLevel,
   removeTableSort,
+  replaceTableSortField,
   resolveFieldLabel,
   setPrimaryGroupingField,
   setPrimaryTableSort,
@@ -13,21 +15,6 @@ import {
   TableGroupOrder,
 } from "@closedloop-ai/design-system/components/ui/table-toolbar-model";
 import { describe, expect, it } from "vitest";
-
-/**
- * ISS-7051. The two-level grouping transitions are the only real logic in the
- * v2 toolbar, and every one of them is a rule that is easy to get subtly wrong
- * in a way no type catches:
- *
- *  - removing the primary level must PROMOTE the secondary, not ungroup;
- *  - choosing a field the other level already uses must drop that other level,
- *    or the table groups twice by one column and paints one row per group;
- *  - a swap must carry each level's order and empty-group setting with it.
- *
- * They live in the model as pure functions precisely so they can be pinned here
- * rather than through a popover, and so a surface that reproduces the toolbar
- * uses the same rules instead of its own.
- */
 
 const STATUS_THEN_OWNER: TableGroupingState = {
   primary: {
@@ -61,8 +48,6 @@ describe("removePrimaryGroupingLevel", () => {
   it("promotes the secondary level into the primary slot", () => {
     const next = removePrimaryGroupingLevel(STATUS_THEN_OWNER);
 
-    // "group by Status, then Owner" minus Status is "group by Owner" — NOT an
-    // ungrouped table, which is what dropping the level outright would give.
     expect(next.primary).toEqual(STATUS_THEN_OWNER.secondary);
     expect(next.secondary.fieldId).toBeNull();
   });
@@ -136,8 +121,6 @@ describe("resolveFieldLabel", () => {
   });
 
   it("falls back for a field that is no longer an option", () => {
-    // A persisted saved view can name a column that has since been removed;
-    // the menu must render its fallback rather than an empty trigger.
     expect(resolveFieldLabel(OPTIONS, "retired-column", "None")).toBe("None");
   });
 });
@@ -169,5 +152,50 @@ describe("ordered table sorts", () => {
       { fieldId: "owner", direction: "asc" },
       SORTS[0],
     ]);
+  });
+});
+
+describe("ISS-14519 sort rule editing", () => {
+  const RULES = [
+    { direction: "asc", fieldId: "status" },
+    { direction: "desc", fieldId: "owner" },
+    { direction: "asc", fieldId: "updated" },
+  ] as const;
+
+  it("re-points a rule at a new field and keeps its direction and place", () => {
+    expect(replaceTableSortField(RULES, 1, "priority")).toEqual([
+      RULES[0],
+      { direction: "desc", fieldId: "priority" },
+      RULES[2],
+    ]);
+  });
+
+  it("applies a fresh selection's direction when one is given", () => {
+    expect(replaceTableSortField(RULES, 1, "priority", "asc")).toEqual([
+      RULES[0],
+      { direction: "asc", fieldId: "priority" },
+      RULES[2],
+    ]);
+  });
+
+  it("drops the other rule that already used the chosen field", () => {
+    expect(replaceTableSortField(RULES, 0, "updated")).toEqual([
+      { direction: "asc", fieldId: "updated" },
+      RULES[1],
+    ]);
+  });
+
+  it("leaves the rules alone for an index past the end", () => {
+    expect(replaceTableSortField(RULES, 5, "priority")).toEqual([...RULES]);
+  });
+
+  it("moves a rule up or down, shifting the rules between", () => {
+    expect(moveTableSort(RULES, 2, 0)).toEqual([RULES[2], RULES[0], RULES[1]]);
+    expect(moveTableSort(RULES, 0, 2)).toEqual([RULES[1], RULES[2], RULES[0]]);
+  });
+
+  it("leaves the rules alone for a move out of range", () => {
+    expect(moveTableSort(RULES, 4, 0)).toEqual([...RULES]);
+    expect(moveTableSort(RULES, 0, 9)).toEqual([...RULES]);
   });
 });

@@ -6,13 +6,6 @@ import { vibeCorpusTimeMapPath } from "@repo/api/src/vibe-seed-corpus-time";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-/**
- * Drives buildShiftedGoldenStore's own control flow with the golden corpus
- * stubbed out: no file under packages/golden-sessions is read. The staging
- * dir is an empty temp dir, the collector boot pass completes at once, and
- * the store is seeded with the sessions each case names.
- */
-
 const fake = vi.hoisted(() => ({
   stagingDirs: [] as string[],
   collectorCount: 1,
@@ -21,7 +14,9 @@ const fake = vi.hoisted(() => ({
   managerStarts: 0,
 }));
 
-vi.mock("../scripts/rehearsal-build-store", async () => {
+vi.mock("../scripts/rehearsal-build-store", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("../scripts/rehearsal-build-store")>();
   const fs = await import("node:fs");
   const nodeOs = await import("node:os");
   const nodePath = await import("node:path");
@@ -33,6 +28,7 @@ vi.mock("../scripts/rehearsal-build-store", async () => {
       fake.stagingDirs.push(dir);
       return dir;
     },
+    runBootImport: original.runBootImport,
     runRehearsalBackfills: () => Promise.resolve({ errors: 0, scanned: 0 }),
     assertBackfillsClean: () => undefined,
   };
@@ -84,8 +80,10 @@ import { insertSqliteSession } from "./sqlite-session-fixtures.js";
 
 const NOW = "2026-10-07T00:00:00.000Z";
 const NEWEST = "2026-08-01T10:00:00.000Z";
+// #10294 replaced the builder's private boot pass with rehearsal-build-store's
+// runBootImport, so this is that function's wording.
 const NO_COLLECTORS_RE =
-  /^golden corpus produced no collectors: empty staging dir$/;
+  /^golden corpus produced no collectors — empty staging dir$/;
 const ZERO_SESSIONS_RE = /^the golden corpus imported zero sessions$/;
 const RECOMPUTE_RE = /^analytics recompute failed for 1 of 1 shifted sessions$/;
 const dirs: string[] = [];

@@ -1,44 +1,16 @@
-/* Feature-owned stylesheets keep this aggregate on the shrink-only path and each
-   file under the 1000-line ceiling. `@import` must precede every other at-rule/
-   style rule (CSS spec), so these lead. */
-/* Branch-detail panels (FEA-1950 / Epic D + FEA-4234/4235/4237). */
 @import "./branches/branch-detail.css";
 @import "./branches/branch-timeline.css";
-/* Session-detail Properties pane (ISS-4793). */
 @import "./styles-session-detail-props.css";
-/* Session-trace harness/command chips (ISS-4767). */
 @import "./styles-trace-chips.css";
-/* Session-detail Session Timeline strip: bars, dot rail, axis (ISS-5075). */
 @import "./styles-session-timeline.css";
-/* Session/Branch trace-comments rail: panel, cards, replies (ISS-8597). */
 @import "./styles-trace-comments-rail.css";
-/* Session-trace jump arrival flash + invocation anchor (ISS-5479). */
 @import "./styles-trace-arrival.css";
 @import "./onboarding/onboarding.css";
 
-/*
- * Tailwind source registration for @repo/app (FEA-1510 / PLN-810).
- *
- * Tailwind v4 only scans the building app's own tree (plus any explicit
- * `@source` globs), so utility classes used exclusively inside this package
- * are silently dropped from the compiled CSS unless the consumer registers
- * the package as a source. Every surface that renders app-core components
- * (apps/app, the desktop renderer) must import this file from its Tailwind
- * entry stylesheet.
- */
 @source "./**/*.{ts,tsx}";
 
-/* Session Trace detail screen. Shared by the web app and desktop renderer. */
 .sd3 {
   --sd3-cmts-w: 360px;
-  /* FEA-4025: clearance for the pinned orientation header — the Session
-     Timeline strip alone since ISS-5818 moved the identity row above it — when
-     jumping to a row via a native anchor / `scrollIntoView`. Drives both
-     `scroll-padding-top` and the trace rows' `scroll-margin-top` so a
-     Timeline/comment jump lands below the pinned block instead of underneath it.
-     The JS `scrollToTraceRow` path measures the live sticky height directly, so
-     this is only the native-scroll fallback, and the number has not been
-     re-measured against the current box. */
   --sd3-sticky-clearance: 216px;
   display: flex;
   min-height: 0;
@@ -91,10 +63,6 @@
   text-decoration: underline;
 }
 
-/* FEA-4025: the pinned header carries only the identity row + the Session
-   Timeline, so it is small by construction and never occludes the trace. It
-   keeps `overflow: visible` (no clipping) so the full-width `::before` backdrop
-   below can bleed edge-to-edge into the gutters. */
 .sd3-stickyhead.is-sticky {
   position: sticky;
   top: 0;
@@ -130,12 +98,6 @@
   color: var(--foreground);
 }
 
-/* ISS-5999: `.sd3-title` and the two `.sd3-stickyhead.is-sticky` condensing
-   rules that went with it are gone. The Session detail title no longer rides
-   inside the pinned box (ISS-5818 moved it above), so there is nothing in that
-   box left to condense, and the title itself is sized from the DS type scale on
-   the element (`text-2xl`) exactly as the sibling Agent detail page does. */
-
 .sd3-status-dot {
   width: 7px;
   height: 7px;
@@ -143,8 +105,6 @@
   border-radius: var(--radius-full);
 }
 
-/* Token-cost split uses the shared design-system chart palette (--chart-*),
-   matching how the Branch timeline colors its series — not bespoke hex. */
 .cb-cache {
   background: var(--chart-3);
 }
@@ -180,9 +140,6 @@
   position: relative;
 }
 
-/* Read-only "you are here" line shared by the Session and Branch timeline
-   graphs. Non-interactive (clicks pass through to the bars); shows where the
-   reader is once they scroll or click the graph. Geometry is set per surface. */
 .tl-here {
   position: absolute;
   z-index: 6;
@@ -210,7 +167,7 @@
 
 .bq-bars-wrap .tl-here {
   top: 14px;
-  height: 92px;
+  height: var(--bq-bars-height, 92px);
 }
 
 .sd3-tip {
@@ -452,9 +409,6 @@
     border-left: 0;
   }
 
-  /* Only the legacy workspace stacks its strip below the trace. In the
-     artifact detail shell the strip is a row sibling of the tab panels, so
-     full width there squeezes them to nothing and covers the tab bar. */
   .sd3 .sd3-cmts-collapsed {
     width: 100%;
     height: auto;
@@ -600,14 +554,10 @@
   overflow-wrap: anywhere;
 }
 
-/* Allow flex children to shrink so code/tables scroll internally instead of
-   widening the bubble past its column. */
 .st-bubble > * {
   min-width: 0;
 }
 
-/* Collapse the markdown root's leading/trailing block margins so the bubble
-   keeps tight padding around parsed prose. */
 .st-text > :first-child {
   margin-top: 0;
 }
@@ -616,8 +566,6 @@
   margin-bottom: 0;
 }
 
-/* Fenced code, tables and preformatted blocks scroll horizontally rather than
-   stretching the trace column. */
 .st-text pre,
 .st-text table {
   max-width: 100%;
@@ -642,8 +590,6 @@
   background: color-mix(in oklab, var(--primary) 5%, var(--card));
 }
 
-/* Muted model caption rendered once per assistant bubble (e.g. claude-opus-4-8)
-   so the model is metadata, never inline body text. */
 .st-model {
   align-self: flex-end;
   margin-top: 2px;
@@ -653,7 +599,6 @@
   opacity: 0.85;
 }
 
-/* Reasoning/thinking turns render as their own distinct, dimmed bubble. */
 .st-bubble.st-reason {
   border: 1px dashed var(--border);
   background: color-mix(in oklab, var(--muted) 35%, var(--card));
@@ -751,8 +696,6 @@
   color: var(--foreground);
 }
 
-/* Non-expandable summary (no per-tool rows / no sub-agent transcript body):
-   not interactive, so no chevron and no hover affordance. */
 .st-tools-head-static,
 .st-sub-head-static {
   cursor: default;
@@ -792,9 +735,6 @@
   white-space: nowrap;
 }
 
-/* Cost is the one datum in this trace lifted to full contrast — the
-   session-level gutter cost does the same via `.st-gut-line.cost`, so the
-   sub-agent cost must match rather than sit flat-muted beside it. */
 .st-sub-meta-part.cost {
   color: var(--foreground);
 }
@@ -1013,11 +953,6 @@
   font-size: 12px;
 }
 
-/* A system/event row that folds a harness tag renders as a left-aligned block,
-   not the centered separator: the chip can expand into a tall body, which would
-   otherwise stretch the separator into a big block with its two hairline dashes
-   floating at the vertical middle. Suppress the dashes, left-align, and let the
-   chip's expanded body stack below its head. */
 .st-sysline-tag {
   justify-content: flex-start;
   align-items: flex-start;
@@ -1064,7 +999,3 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-
-/* The session-trace jump arrival affordance (`.st-flash`, its reduced-motion
-   fallback, the invocation-anchor selection, and the `stflash` keyframes) lives
-   in `styles-trace-arrival.css` — imported at the top of this file. */

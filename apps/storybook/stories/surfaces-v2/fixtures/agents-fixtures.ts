@@ -12,6 +12,9 @@ import type {
   TokenTrendPoint,
   TokenTrendResponse,
 } from "@repo/api/src/types/agent-component-analytics";
+import type { AgentComponentVersionUsageResponse } from "@repo/api/src/types/agent-component-version-usage";
+import { EMPTY_COHORT_DELIVERY_METRICS } from "@repo/api/src/types/analytics";
+import { EMPTY_VERSION_SPEND } from "@repo/api/src/utils/version-spend";
 import {
   mixedAgentSessionListFixtures,
   populatedAgentSessionListFixtures,
@@ -284,7 +287,10 @@ export const agentTokenTrendFixture: TokenTrendResponse = {
   slug: "subagent::code-reviewer",
 };
 
-/** The detail page's two reads: the detail itself and its usage trend. */
+/**
+ * The detail page's reads: the detail itself, its usage trend, and the
+ * version-usage panel's per-version drill-down.
+ */
 export function agentDetailRoutes(
   detail: AgentComponentDetail,
   trend: TokenTrendResponse = agentTokenTrendFixture
@@ -293,8 +299,47 @@ export function agentDetailRoutes(
     {
       method: "GET",
       path: "/agent-components/*",
-      respond: ({ pathname }) =>
-        pathname.endsWith("/token-trend") ? trend : detail,
+      respond: ({ pathname, searchParams }) => {
+        if (pathname.endsWith("/token-trend")) {
+          return trend;
+        }
+        if (pathname.endsWith("/version-usage")) {
+          return versionUsageFixture(detail, searchParams.getAll("version"));
+        }
+        return detail;
+      },
     },
   ];
+}
+
+/**
+ * One entry per requested version, in the order requested, carrying the
+ * detail's own figures, so an unmeasured family reads unmeasured per version
+ * and a measured zero reads zero.
+ */
+function versionUsageFixture(
+  detail: AgentComponentDetail,
+  hashes: readonly string[]
+): AgentComponentVersionUsageResponse {
+  return {
+    entries: hashes.map((hash) => ({
+      ...EMPTY_COHORT_DELIVERY_METRICS,
+      ...EMPTY_VERSION_SPEND,
+      hash,
+      invocations: detail.invocations,
+      sessions: detail.sessions,
+      locPerDollar: detail.locPerDollar,
+      mergedPrs: detail.mergedPrs,
+      mergedPrsTruncated: detail.mergedPrsTruncated,
+      truncated: false,
+    })),
+    attribution: {
+      unversioned: {
+        invocations: detail.invocations === null ? null : 0,
+        sessions: detail.sessions === null ? null : 0,
+      },
+      versioned: { invocations: detail.invocations, sessions: detail.sessions },
+      truncated: false,
+    },
+  };
 }

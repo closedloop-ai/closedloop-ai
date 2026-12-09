@@ -1,9 +1,3 @@
-/**
- * Branch coverage for small Storybook modules the story sweep mounts once and
- * never varies: the manager sidebar label, the foundations token readers, the
- * story sort-order path walker, the v2 activity disclosure toggles and the
- * PriorityBadge key handler.
- */
 import { composeStory } from "@storybook/react";
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import { addons } from "storybook/manager-api";
@@ -36,7 +30,6 @@ type SidebarConfig = {
   sidebar: { renderLabel: (item: unknown) => import("react").ReactNode };
 };
 
-// Captured at import: manager.ts calls `addons.setConfig` once, at load.
 const [managerCall] = vi.mocked(addons.setConfig).mock.calls;
 const sidebarConfig = managerCall?.[0] as SidebarConfig | undefined;
 

@@ -167,18 +167,6 @@ describe("PUT /settings/frustration", () => {
   });
 
   it("answers 500 rather than a success body when the write is refused", async () => {
-    // ISS-7142 made this service throw for the first time: before it, a write
-    // that matched no organization row resolved as success and the route
-    // answered 200 for an organization that does not exist, and a write matching
-    // MORE than one row (a widened predicate) was not detected at all. Both now
-    // reject, so this pins that the new throw becomes a sane HTTP response at
-    // the route boundary instead of an unhandled rejection — and, critically,
-    // that the response does NOT carry the `calculateSessionFrustration: true`
-    // the caller asked for, which would be the UI lying about a persisted value.
-    // The rejection value is deliberately a bare Error: the route maps ANY
-    // throw from the service through one `errorResponse`, so asserting the
-    // guard's exact wording here would pin a string this route never reads.
-    // The service-level suites own that message.
     mocks.getOrganizationMembershipRole.mockResolvedValue(
       ClerkOrgRoleFixture.Admin
     );

@@ -2,6 +2,7 @@ import { TOTAL_ESTIMATED_COST_ALIAS_LABEL } from "@repo/api/src/types/total-esti
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { DEFAULT_DATE_RANGE } from "@repo/app/shared/lib/format-utils";
+import { MATCHING_TOTAL_CAPTION } from "@repo/app/shared/lib/matching-total";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import { EMPTY_TABLE_GROUPING } from "@repo/design-system/components/ui/table-toolbar-model";
 import { fireEvent, screen } from "@testing-library/react";
@@ -21,27 +22,6 @@ vi.mock("@repo/design-system/components/ui/tooltip", async () => {
   return mockTooltipModule();
 });
 
-/**
- * FEA-4217 / ISS-5316 — the summary-card seam, asserted through the RENDERED
- * surface rather than the props it forwards.
- *
- * Three things a props-only assertion would have missed, all raised in review:
- *
- *  - the menu rows are a PAIR. With a handler but no hidden set the surface has
- *    no state to read the next render from, so every switch springs back ON
- *    however many times it is flipped — a control that does not work.
- *  - the hidden set has to reach the STRIP, not only the menus. A menu reporting
- *    Cost as off while the strip still paints it is the control lying about the
- *    view it owns.
- *  - hiding every card must drop the metric BAND. `SessionsSummaryCards` already
- *    returns null, so what survives is the surface's padded wrapper around
- *    nothing — an unexplained gap between the toolbar and the table.
- *
- * The mount is deliberately narrow (`usage` undefined, one row, one column):
- * this surface mounts a toolbar, four menus and the strip, and the neighbouring
- * files in this directory already sit near their timeout.
- */
-
 const SURFACE_CLASS = "surface-under-test";
 const OPTIONS_MENU_NAME = "Options";
 const SUMMARY_CARDS_SECTION = "Summary cards";
@@ -54,13 +34,6 @@ const ROWS: readonly SessionTableRow[] = [
   }),
 ];
 
-/**
- * The label the Cost tile actually paints here — the resolver's one answer for
- * every mode, which matters because this mount passes `usage` undefined. Naming
- * the wrong label would not fail loudly: the "withdraws a hidden card" case
- * asserts an ABSENCE, so a label the strip never paints makes it pass whether or
- * not hiding works.
- */
 const COST_TILE_LABEL = TOTAL_ESTIMATED_COST_ALIAS_LABEL;
 
 const NOTHING_HIDDEN: ReadonlySet<string> = new Set<string>();
@@ -100,7 +73,6 @@ function renderSurface(
   );
 }
 
-/** Open the wide Options menu, where the metric rows live. */
 function openOptionsMenu() {
   fireEvent.pointerDown(
     screen.getByRole("button", { name: OPTIONS_MENU_NAME }),
@@ -108,12 +80,6 @@ function openOptionsMenu() {
   );
 }
 
-/**
- * The list surface's bands, as `GridTableListSurface` lays them out: toolbar,
- * the optional metric band, table, and the optional pagination footer. Read off
- * the host `className` rather than a design-system class, so the count this
- * asserts cannot be changed by a styling edit one package over.
- */
 function bandCount(container: HTMLElement): number {
   const root = container.querySelector(`.${SURFACE_CLASS}`);
   if (!root) {
@@ -208,5 +174,28 @@ describe("SessionsListSurfaceV2 summary-card strip", () => {
 
     expect(screen.queryByText(SESSIONS_METRIC_CARD_LABEL)).toBeNull();
     expect(bandCount(allHidden.container)).toBe(bandsWithStrip - 1);
+  });
+});
+
+describe("SessionsListSurfaceV2 matching total (ISS-14609)", () => {
+  function sessionsCard(): HTMLElement {
+    const card = screen
+      .getByText(SESSIONS_METRIC_CARD_LABEL)
+      .closest("[data-slot='card']");
+    if (!(card instanceof HTMLElement)) {
+      throw new Error("the Sessions card did not render");
+    }
+    return card;
+  }
+
+  it("states the list read's own total, not the loaded rows", () => {
+    restoreContainerWidth = stubContainerWidthPx(1440);
+    renderSurface({
+      controlledView: { ...controlled(["status"]), totalRows: 412 },
+      hiddenSummaryCards: NOTHING_HIDDEN,
+    });
+
+    expect(sessionsCard()).toHaveTextContent("412");
+    expect(sessionsCard()).toHaveTextContent(MATCHING_TOTAL_CAPTION);
   });
 });

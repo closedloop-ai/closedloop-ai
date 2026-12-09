@@ -11,10 +11,6 @@ import {
 } from "./desktop-session-replay";
 import { ANALYTICS_REDACTION_MARKER } from "./sensitive-query-params";
 
-// posthog-js binds `fetch` when its module loads, so the stub must be in place
-// before the import above runs. While `refusing`, a request fails the way one
-// main cancels does, and posthog-js queues it for a retry. While `held`, a
-// request stays on the network until that promise settles.
 const sent = vi.hoisted(() => {
   const requests: { url: string; body: ArrayBuffer }[] = [];
   const refused: { url: string; body: ArrayBuffer }[] = [];
@@ -40,8 +36,6 @@ const sent = vi.hoisted(() => {
     requests.push(request);
     return new Response('{"status":1}', { status: 200 });
   }) as typeof fetch;
-  // posthog-js picks its transports when it loads, so the unload beacon must
-  // exist before the import too.
   const beacons: Blob[] = [];
   Object.defineProperty(navigator, "sendBeacon", {
     configurable: true,
@@ -56,16 +50,11 @@ const sent = vi.hoisted(() => {
 const API_HOST = "https://api.stage.example/r";
 const PROD_API_HOST = "https://api.closedloop.ai/r";
 const DISTINCT_ID = "2f1c8f8e-3b7a-4c1d-9e2f-5a6b7c8d9e0f";
-// The desktop route table's id-bearing patterns, written out: the analytics
-// package does not own them.
 const REPLAY_OPTIONS = {
   apiHost: API_HOST,
   distinctId: DISTINCT_ID,
   recordIdRoutes: ["/sessions/:id", "/agents/:id"],
 };
-// posthog-js 1.372.6 resets its UUIDv7 generator, so its next UUID sorts
-// below the last, once the clock is this far behind the last UUID's time
-// (`ROLLBACK_ALLOWANCE`, `lib/src/uuidv7.js:161`).
 const UUIDV7_ROLLBACK_ALLOWANCE_MS = 10_000;
 const SESSION_ID = "8c0d5e3a-41f2-4b9e-a7d6-0f3c2b1a9e84";
 const AGENT_SLUG = "command::/cl-ci-babysit";
@@ -80,15 +69,15 @@ const SESSION_NAME = "fix the stage deploy";
 const SEARCH_TERM = "acme-outage-postmortem";
 const DIFF_ADDED = "+ const branchToken = rotate();";
 const DIFF_REMOVED = "- const branchToken = legacy();";
-// react-diff-viewer-continued's markup: generated emotion classes, and each
-// diff line in a div/ins/del inside a td. Only the gutters are pre elements.
+const GRID_ROW_TEXT = "issue row title with customer name";
+const GRID_HEADER_TEXT = "Owner column header label";
+const GRID_FIXTURE = `<div role="grid"><div role="row"><div role="columnheader">${GRID_HEADER_TEXT}</div></div><div data-replay-block=""><div role="row"><div role="gridcell">${GRID_ROW_TEXT}</div></div></div></div>`;
 const BRANCH_DIFF_FIXTURE = `<div class="${BRANCH_FILE_DIFF_CLASS}"><table class="css-1n5x3qj-diff-container"><tbody><tr><td><pre>12</pre></td><td><pre>-</pre></td><td><div><del>${DIFF_REMOVED}</del></div></td></tr><tr><td><pre>12</pre></td><td><pre>+</pre></td><td><div><ins>${DIFF_ADDED}</ins></div></td></tr></tbody></table></div>`;
 const NON_WHITESPACE = /\S/g;
 const metaDataSchema = z.object({ href: z.string() });
 const MUTATED_SESSION_ID = "5b7e2c91-0d4a-4f3e-b8c6-1a2d3e4f5a6b";
 const HREF_MUTATION_TARGET = "href-mutation-target";
 const EXTERNAL_HREF = "https://docs.example.com/guide/sessions/1234";
-// rrweb's incremental snapshot (type 3) from the mutation source (0).
 const attributeMutationSchema = z.object({
   source: z.literal(0),
   attributes: z.array(
@@ -108,7 +97,6 @@ type CapturedEvent = {
 };
 
 afterAll(() => {
-  // Disconnects rrweb's MutationObserver before jsdom tears the globals down.
   posthog.stopSessionRecording();
   globalThis.fetch = sent.original;
   Reflect.deleteProperty(navigator, "sendBeacon");
@@ -117,13 +105,11 @@ afterAll(() => {
 
 describe("startDesktopSessionReplay (ISS-11838)", () => {
   it("sends a masked $snapshot batch, with transcript, diff and source views blocked, to <apiHost>/s and nothing else", async () => {
-    // The desktop renderer's hash route, carrying what the user searched for.
     window.history.replaceState(null, "", `/#/sessions?search=${SEARCH_TERM}`);
-    document.body.innerHTML = `<main><p title="${SESSION_NAME}" aria-label="${SESSION_NAME}">${PROSE}</p><div class="sd3-trace">${TRANSCRIPT}</div><div class="st">${TRACE}</div><pre>${CODE}</pre><p><code>${INLINE_CODE}</code></p><table class="font-mono"><tbody><tr><td>${SOURCE_LINE}</td></tr></tbody></table>${BRANCH_DIFF_FIXTURE}<input value="${TYPED}" /></main>`;
+    document.body.innerHTML = `<main><p title="${SESSION_NAME}" aria-label="${SESSION_NAME}">${PROSE}</p><div class="sd3-trace">${TRANSCRIPT}</div><div class="st">${TRACE}</div><pre>${CODE}</pre><p><code>${INLINE_CODE}</code></p><table class="font-mono"><tbody><tr><td>${SOURCE_LINE}</td></tr></tbody></table>${BRANCH_DIFF_FIXTURE}${GRID_FIXTURE}<input value="${TYPED}" /></main>`;
 
     startDesktopSessionReplay(REPLAY_OPTIONS);
     posthog.capture("product_event_that_must_not_leave");
-    // posthog-js holds the buffer until it has seen the user interact.
     document
       .querySelector("p")
       ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -150,16 +136,13 @@ describe("startDesktopSessionReplay (ISS-11838)", () => {
     ).toEqual(new Set([DISTINCT_ID]));
 
     const snapshot = JSON.stringify(fullSnapshot());
-    // Positive controls first: the text node and the blocked element are in
-    // the recording, so the absences below are not vacuous.
     expect(snapshot).toContain(PROSE.replace(NON_WHITESPACE, "*"));
     expect(snapshot).toContain("*".repeat(TYPED.length));
     expect(snapshot).toContain("rr_width");
     const maskedName = SESSION_NAME.replace(NON_WHITESPACE, "*");
     expect(snapshot).toContain(`"title":"${maskedName}"`);
     expect(snapshot).toContain(`"aria-label":"${maskedName}"`);
-    // Blocked, not just masked: each view is a placeholder with no child
-    // nodes, so not even the masked stand-in for its text is recorded.
+    expect(snapshot).toContain(GRID_HEADER_TEXT.replace(NON_WHITESPACE, "*"));
     for (const [tagName, className] of [
       ["div", "sd3-trace"],
       ["div", "st"],
@@ -178,15 +161,16 @@ describe("startDesktopSessionReplay (ISS-11838)", () => {
       SOURCE_LINE,
       DIFF_ADDED,
       DIFF_REMOVED,
+      GRID_ROW_TEXT,
     ]) {
       expect(snapshot).not.toContain(blockedText);
     }
+    expect(snapshot).not.toContain(GRID_ROW_TEXT.replace(NON_WHITESPACE, "*"));
     expect(snapshot).not.toContain("diff-container");
     expect(snapshot).not.toContain(PROSE);
     expect(snapshot).not.toContain(TYPED);
     expect(snapshot).not.toContain(SESSION_NAME);
 
-    // The page URL is recorded without its query or hash route.
     expect(new Set(metaHrefs())).toEqual(
       new Set([`${window.location.origin}${window.location.pathname}`])
     );
@@ -194,8 +178,6 @@ describe("startDesktopSessionReplay (ISS-11838)", () => {
   }, 30_000);
 
   it("records in-app link hrefs with their record ids masked and the route kept (ISS-12259)", async () => {
-    // What the desktop navigation Link renders for a session, an agent and the
-    // session list.
     document.body.innerHTML = `<main><a href="#/sessions/${SESSION_ID}">session</a><a href="#/agents/${encodeURIComponent(AGENT_SLUG)}">agent</a><a href="#/sessions">sessions</a></main>`;
 
     startDesktopSessionReplay(REPLAY_OPTIONS);
@@ -209,7 +191,6 @@ describe("startDesktopSessionReplay (ISS-11838)", () => {
     });
 
     const events = sentEvents();
-    // rrweb records an href resolved against the page URL.
     const page = window.location.href.split("#")[0];
     expect(events).toContain(
       `"href":"${page}#/sessions/${ANALYTICS_REDACTION_MARKER}"`
@@ -247,7 +228,6 @@ describe("startDesktopSessionReplay (ISS-11838)", () => {
       { timeout: 20_000, interval: 100 }
     );
 
-    // rrweb sends a changed attribute as an attribute mutation, not a new node.
     document
       .querySelector(`.${HREF_MUTATION_TARGET}`)
       ?.setAttribute("href", `#/sessions/${MUTATED_SESSION_ID}`);
@@ -307,7 +287,6 @@ describe("startDesktopSessionReplay (ISS-11838)", () => {
 
     startDesktopSessionReplay({ ...REPLAY_OPTIONS, apiHost: PROD_API_HOST });
 
-    // startSessionRecording clears this synchronously; the recorder starts later.
     expect(posthog.config.disable_session_recording).toBe(true);
     expect(posthog.config.api_host).toBe(API_HOST);
   });
@@ -325,13 +304,10 @@ describe("discardDesktopSessionReplay (ISS-12257)", () => {
       sessionId
     );
 
-    // Positive control: the discard had a tail to drop.
     expect(tail).not.toEqual([]);
     expect(posthog.sessionRecordingStarted()).toBe(false);
     const nextSessionId = await recordUntilABatchLeaves();
     expect(nextSessionId).not.toBe(sessionId);
-    // posthog-js sends its queue in order, so a flushed tail would have left
-    // no later than the next session's first batch.
     expect(tail.filter((uuid) => deliveredUuids().has(uuid))).toEqual([]);
   }, 60_000);
 
@@ -397,8 +373,6 @@ describe("discardDesktopSessionReplay (ISS-12257)", () => {
       clock.mockRestore();
     }
 
-    // Positive control: the rollback stamped the discard's own flush below
-    // the refused batch, so the newest captured UUID is not the largest.
     expect(tail).not.toEqual([]);
     const newest = tail.at(-1) ?? "";
     expect(refused.filter((uuid) => uuid > newest)).not.toEqual([]);
@@ -430,7 +404,6 @@ describe("waitForSentDesktopReplayBatches (ISS-12257)", () => {
       const answered = waitForSentDesktopReplayBatches().then(() => {
         order.push("answered");
       });
-      // A macrotask, so a wait that did not wait has already resolved.
       await new Promise((resolve) => setTimeout(resolve, 0));
       order.push("released");
       release();
@@ -464,7 +437,6 @@ describe("replay outside a sign-in flip (ISS-12257 AC3)", () => {
     );
   }, 60_000);
 
-  // Last in the file: the unload stops posthog-js's queues listening.
   it("flushes the unsent tail in the unload beacon when the app quits", async () => {
     const sessionId = await recordUntilABatchLeaves();
 
@@ -494,7 +466,6 @@ function decodeBatch({ body }: { body: ArrayBuffer }): CapturedEvent[] {
   ) as CapturedEvent[];
 }
 
-/** The rrweb full snapshot (type 2), with posthog's per-event compression undone. */
 function fullSnapshot(): unknown {
   for (const event of sent.requests.flatMap(decodeBatch)) {
     for (const item of event.properties.$snapshot_data ?? []) {
@@ -510,7 +481,6 @@ function fullSnapshot(): unknown {
   return undefined;
 }
 
-/** The page URL of every rrweb Meta event (type 4) sent. */
 function metaHrefs(): string[] {
   return sent.requests
     .flatMap(decodeBatch)
@@ -519,7 +489,6 @@ function metaHrefs(): string[] {
     .map((item) => metaDataSchema.parse(item.data).href);
 }
 
-/** How rrweb serializes an element it blocked: sized, with no children. */
 function blockedPlaceholder(tagName: string, className: string | null) {
   const classAttribute = className === null ? "" : `"class":"${className}",`;
   return `"tagName":"${tagName}","attributes":{${classAttribute}"rr_width":"0px","rr_height":"0px"},"childNodes":[]`;
@@ -531,7 +500,6 @@ const capturedSnapshotSchema = z.object({
   properties: z.object({ $session_id: z.string() }),
 });
 
-/** Starts (or resumes) recording and waits until one of its batches has left. */
 async function recordUntilABatchLeaves(): Promise<string> {
   startDesktopSessionReplay(REPLAY_OPTIONS);
   await vi.waitUntil(() => posthog.sessionRecordingStarted());
@@ -547,7 +515,6 @@ async function recordUntilABatchLeaves(): Promise<string> {
   return sessionId;
 }
 
-/** A DOM change and a click, so the recording has something new to buffer. */
 function interact(label: string): void {
   const node = document.createElement("p");
   node.textContent = label;
@@ -555,7 +522,6 @@ function interact(label: string): void {
   node.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 }
 
-/** The events posthog-js captured while `act` ran. */
 function captureWhile(act: () => void): unknown[] {
   const captured: unknown[] = [];
   const unsubscribe = posthog.on("eventCaptured", (event: unknown) => {
@@ -594,12 +560,10 @@ async function decodeBeacon(body: Blob): Promise<CapturedEvent[]> {
   return decodeBatch({ body: await body.arrayBuffer() });
 }
 
-/** Every event sent so far, as one JSON string. */
 function sentEvents(): string {
   return JSON.stringify(sent.requests.flatMap(decodeBatch));
 }
 
-/** The `href` of every rrweb attribute mutation sent so far. */
 function mutatedHrefs(): string[] {
   return sent.requests
     .flatMap(decodeBatch)
@@ -612,7 +576,6 @@ function mutatedHrefs(): string[] {
     .flatMap(({ attributes }) => attributes.href ?? []);
 }
 
-/** A UUIDv7's `unix_ts_ms`: its first 48 bits (RFC 9562 §5.7). */
 function uuidV7Milliseconds(uuid: string): number {
   return Number.parseInt(`${uuid.slice(0, 8)}${uuid.slice(9, 13)}`, 16);
 }

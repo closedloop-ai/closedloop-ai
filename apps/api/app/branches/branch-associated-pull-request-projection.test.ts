@@ -194,15 +194,6 @@ describe("cloud associated pull-request projection", () => {
     ).toBeNull();
   });
 
-  /**
-   * The candidate this projection builds and the collection item the selector
-   * derives from it describe ONE pull request, so they may not report two
-   * different repositories for it. Building the four-source chain here by hand
-   * left the candidate carrying whatever was persisted while only the item was
-   * normalized; routing it through the shared owner keeps both answers the
-   * same, and keeps a later precedence change in that owner from reaching three
-   * lanes and missing this one.
-   */
   it("reports one repository identity for the selected PR on both the candidate and its item", () => {
     const row = cloudRow([
       pullRequest({
@@ -227,11 +218,6 @@ describe("cloud associated pull-request projection", () => {
   });
 
   it("keeps an earlier snapshot's evidence when a factless re-sync of the same PR arrives", () => {
-    // ONE pull request, two snapshots. The newer carries nothing; the older
-    // carries LOC, so the PR was observed. Selection already resolves that
-    // across snapshots — re-deriving observation from the newest RAW row made
-    // the row report no state for a PR selection had accepted as observed
-    // (davetho on #6313).
     const row = cloudRow([
       pullRequest({
         id: "observed-snapshot",
@@ -264,10 +250,6 @@ describe("cloud associated pull-request projection", () => {
   });
 
   it("reads a draft flag and a changed-file count as observations", () => {
-    // Both columns can only hold these values because a producer wrote them:
-    // `is_draft` defaults to false, and `changed_files` is nullable. Excluding
-    // either made the row unwitnessed to the projection while the Draft filter
-    // still selected on `is_draft = TRUE` (davetho on #6313).
     const draftOnly = projectCloudOwnedBranchAssociatedPullRequests(
       cloudRow([
         pullRequest({

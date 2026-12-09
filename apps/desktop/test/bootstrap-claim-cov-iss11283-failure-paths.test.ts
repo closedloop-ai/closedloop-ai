@@ -1,12 +1,3 @@
-/**
- * @file bootstrap-claim-cov-iss11283-failure-paths.test.ts
- * @description ISS-11283 lane F — branch coverage for `bootstrap-claim.ts`'s
- * non-2xx response mapping (`extractDesktopContractError`, the failed-result
- * spread branches, and `extractApiKey`'s empty-payload path), the
- * `fetchImpl`-omitted fallback to the global `fetch`, and
- * `isRetryableBootstrapClaimFailure`'s non-"failed" short-circuit — none of
- * which the existing `bootstrap-claim.test.ts` reaches.
- */
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, test } from "vitest";

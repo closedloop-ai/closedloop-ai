@@ -475,9 +475,7 @@ async function assertUrlSchemaFetches(schemaPath: string) {
   );
 
   await withHttpServer(
-    (_request, _response) => {
-      // Leave the response open so curl's finite max-time path is exercised.
-    },
+    (_request, _response) => {},
     async (url) => {
       const result = await runSample(["--schema", `${url}/stall.schema.json`], {
         env: {
@@ -765,9 +763,7 @@ async function assertUrlTempFilesAreCleaned(schemaPath: string) {
   assertNoSampleTempFiles(tmpRoot);
 
   await withHttpServer(
-    (_request, _response) => {
-      // Leave the response open until the harness timeout kills the sample.
-    },
+    (_request, _response) => {},
     async (url) => {
       const result = await runWithTmpDir(["--schema", `${url}/stall.json`], {
         stdin: `${JSON.stringify(canonicalRow())}\n`,

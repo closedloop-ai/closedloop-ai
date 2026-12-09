@@ -1,23 +1,3 @@
-/**
- * ISS-11322 — the DDL contract for the six folded `claude_code_*` families.
- *
- * The service doubles never execute this SQL, so without this file a change to
- * the migration could drop a cascade FK or weaken an index and no assertion
- * anywhere would move. The sibling `iss10717-…-migration.test.ts` pins the three
- * tables that lane created; this one pins what ISS-11322 added on top, and the
- * four things it pins are each load-bearing at runtime:
- *
- * - the two UNIQUE indexes are the breakdown upserts' `ON CONFLICT` targets, so
- *   losing either turns an idempotent redelivery into duplicate rows;
- * - the two `ON DELETE CASCADE` FKs are what make a deleted session take its
- *   breakdowns with it instead of stranding orphans;
- * - the three new count columns are NULLABLE WITH NO DEFAULT, which is the whole
- *   "unknown is not zero" contract at the storage layer;
- * - the three `*_recorded` booleans are NOT NULL DEFAULT false, which is what
- *   makes a row written by a pre-ISS-11322 build read as never-recorded rather
- *   than as a measured empty.
- */
-
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,18 +15,12 @@ const MIGRATION_PATH = path.join(
 );
 const DESTRUCTIVE_DDL_REGEX = /^\s*(?:DELETE|DROP|TRUNCATE)\b/im;
 
-/** The three count families ISS-11322 folded in, all of which must stay nullable. */
 const NULLABLE_COUNT_COLUMNS = [
   "auth_event_count",
   "plugin_event_count",
   "session_start_count",
 ] as const;
 
-/**
- * The three omission-gated flags. FALSE is the truthful reading for a row a
- * pre-ISS-11322 build wrote, so the default is part of the contract rather than
- * a convenience.
- */
 const RECORDED_FLAG_COLUMNS = [
   "active_time_recorded",
   "lines_of_code_recorded",
@@ -93,10 +67,6 @@ describe(`${MIGRATION_NAME} migration contract`, () => {
       "claude_code_lines_of_code_telemetry"
     );
 
-    // `Decimal(14,3)` is the domain the producer canonicalises against and the
-    // wire schema refuses values outside; widening or narrowing it here silently
-    // changes what a valid payload is. `line_count` is a BIGINT because a
-    // long-lived machine exceeds the safe-integer range.
     expect(activeTime).toContain('"seconds" DECIMAL(14,3) NOT NULL');
     expect(linesOfCode).toContain('"line_count" BIGINT NOT NULL');
   });
@@ -104,10 +74,6 @@ describe(`${MIGRATION_NAME} migration contract`, () => {
   it("carries no user-account column on the rollup", async () => {
     const sql = await migrationSql();
 
-    // The two columns of `claude_code_session_identity` that identify a PERSON
-    // rather than describe the run are deliberately not synced. Moving one
-    // across this boundary is a privacy decision for a human, not a side effect
-    // of widening a telemetry rollup.
     expect(sql).not.toContain("user_account_uuid");
     expect(sql).not.toContain("user_account_id");
   });
@@ -153,7 +119,6 @@ async function migrationSql(): Promise<string> {
   return await readFile(MIGRATION_PATH, "utf8");
 }
 
-/** One table's `CREATE TABLE ( ... )` body, so a column assertion cannot match a sibling table's column of the same name. */
 async function createTableBlock(table: string): Promise<string> {
   const sql = await migrationSql();
   const start = sql.indexOf(`CREATE TABLE "${table}" (`);

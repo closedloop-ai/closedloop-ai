@@ -1,5 +1,4 @@
 import type { GitHubReadModelPullRequest } from "@repo/api/src/types/github-read-model";
-/** Return the distinct non-empty provider head branches in encounter order. */
 export function collectHeadBranches(
   pullRequests: readonly GitHubReadModelPullRequest[]
 ): string[] {
@@ -12,7 +11,6 @@ export function collectHeadBranches(
   ];
 }
 
-/** Convert an optional provider timestamp for Prisma writes without inventing one. */
 export function parseNullableDate(value: string | null): Date | null {
   return value ? new Date(value) : null;
 }

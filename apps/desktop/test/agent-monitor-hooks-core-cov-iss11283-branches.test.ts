@@ -1,15 +1,3 @@
-/**
- * @file ISS-11283 branch coverage for
- * agent-monitor/agent-monitor-hooks-core.ts paths the existing suite
- * (agent-monitor-hooks-core.test.ts) never exercises: commandReferences'
- * defensive entry-shape guard and its top-level `.command` match (every
- * production entry nests `command` under `hooks[]`, never top-level),
- * applyHookUninstall's no-`hooks`-block and non-array-hook-list guards, and
- * every catch-block ternary in the lifecycle (installHooks/uninstallHooks
- * throwing an Error vs a non-Error, on both the enable/disable path and both
- * boot self-heal branches), plus the kill-switch-on-but-user-disabled early
- * return in syncAgentMonitorHooksOnBoot.
- */
 import {
   existsSync,
   mkdtempSync,
@@ -44,9 +32,6 @@ describe("commandReferences / isClaudeEntry: entry-shape and top-level-command b
   });
 
   it("matches a TOP-LEVEL `.command` field directly, without a nested hooks[] array", () => {
-    // No production factory (makeClaudeHookEntry) ever sets a top-level
-    // `.command` — it always nests under `hooks: [{ command }]` — so this is
-    // the direct-match arm a legacy or hand-authored entry shape would take.
     const entry = {
       command: 'ELECTRON_RUN_AS_NODE=1 "/x" "/fake/hook-handler.js" "Stop"',
     };

@@ -72,10 +72,6 @@ vi.mock("@repo/database/scripts/iam-database-url", async () => {
   return { ...actual, createSchemaUrlMinter: mockCreateSchemaUrlMinter };
 });
 
-// The gate itself needs a real database to acquire an advisory lock, so it is
-// stubbed here and driven for real by
-// `packages/database/__tests__/preview-seed-lock.test.ts`. It admits by default
-// so the seed path stays under test; the refusal branches are asserted below.
 vi.mock("@repo/database/scripts/preview-seed-lock", async () => {
   const actual = await vi.importActual<
     typeof import("@repo/database/scripts/preview-seed-lock")
@@ -83,8 +79,6 @@ vi.mock("@repo/database/scripts/preview-seed-lock", async () => {
   return { ...actual, withPreviewSeedAdmission: mockWithPreviewSeedAdmission };
 });
 
-// ISS-12056: the marker read opens a connection; driven for real by
-// `packages/database/scripts/__tests__/vibe-environment.test.ts`.
 vi.mock("@repo/database/scripts/vibe-environment", async () => {
   const actual = await vi.importActual<
     typeof import("@repo/database/scripts/vibe-environment")
@@ -113,8 +107,6 @@ const SUMMARY = {
   userId: "user-1",
   elapsedMs: 4321,
 };
-// Credential-shaped fixtures: the IAM password and signature that a signer or
-// pg failure can quote, and which must reach neither the response nor a log.
 const IAM_PASSWORD = "v1.iam.tok3n.NOTAREALSECRET";
 const IAM_SIGNATURE = "deadbeefcafe1234";
 const CREDENTIAL_URL = `postgresql://vercel_iam:${IAM_PASSWORD}@stage.rds.amazonaws.com:5432/closedloop`;
@@ -130,12 +122,6 @@ function seedRequest(
   return request as Parameters<typeof POST>[0];
 }
 
-/*
- * ISS-6804. The seed route is the ensure route's sibling: same auth mechanism
- * (its OWN caller), same fail-closed host invariant, same IAM-only URL. What it
- * runs is `runPreviewSeedInProcess`, mocked here — the seed program itself is
- * driven for real by `packages/database/__tests__/seed-program.test.ts`.
- */
 describe("preview schema seed route", () => {
   beforeEach(() => {
     mockValidateGitHubOidcToken.mockResolvedValue(null);
@@ -265,11 +251,6 @@ describe("preview schema seed route", () => {
   });
 
   it("accepts a body at the request cap and refuses one past it", async () => {
-    // A valid or replayed token must not be able to make the function read and
-    // normalize an arbitrarily large payload (review: davetho). ISS-6985 made
-    // the cap shared with the two sibling routes, so the at-cap arm is what
-    // keeps a future change to that one value from silently narrowing THIS
-    // route while the other two suites stay green.
     const atCap = bodyOfBytes(
       { branch: BRANCH },
       PREVIEW_SCHEMA_REQUEST_MAX_BYTES
@@ -299,8 +280,6 @@ describe("preview schema seed route", () => {
   });
 
   it("answers a duplicate delivery with 409 instead of seeding twice", async () => {
-    // The second of two dispatches for the same schema: a peer holds the lock,
-    // so the identical work is already in flight. Not a seed failure.
     mockWithPreviewSeedAdmission.mockResolvedValue({
       admitted: false,
       refusal: SeedAdmissionRefusal.Contended,
@@ -311,13 +290,10 @@ describe("preview schema seed route", () => {
 
     expect(response.status).toBe(409);
     expect(await response.text()).toContain(SCHEMA);
-    // Fails CLOSED: the concurrent seed does not run.
     expect(mockRunPreviewSeedInProcess).not.toHaveBeenCalled();
   });
 
   it("answers an unestablished gate with 500, not the duplicate's 409", async () => {
-    // A gate that could not be established is a real failure — kept distinct so
-    // a broken database cannot be read as a benign duplicate dispatch.
     mockWithPreviewSeedAdmission.mockResolvedValue({
       admitted: false,
       refusal: SeedAdmissionRefusal.Unavailable,
@@ -333,7 +309,6 @@ describe("preview schema seed route", () => {
   });
 
   it("refuses when PGHOST is not the allowlisted non-production host", async () => {
-    // Fails CLOSED: an unset STAGE_PGHOST is production's shape.
     vi.stubEnv("STAGE_PGHOST", undefined);
 
     const response = await POST(seedRequest({ branch: BRANCH }));
@@ -341,7 +316,6 @@ describe("preview schema seed route", () => {
     expect(response.status).toBe(403);
     expect(mockCreateSchemaUrlMinter).not.toHaveBeenCalled();
     expect(mockRunPreviewSeedInProcess).not.toHaveBeenCalled();
-    // Nothing about which hosts are involved reaches the body.
     expect(await response.text()).not.toContain("stage.rds.amazonaws.com");
   });
 
@@ -400,9 +374,6 @@ describe("preview schema seed route", () => {
   });
 
   it("reflects no part of a credential-shaped throw in the response body", async () => {
-    // An IAM signer / module-load throw is not the seed's own sanitized
-    // failure: it can quote the minted URL, and the workflow step prints this
-    // body. The catch answers a FIXED message (review: davetho).
     mockCreateSchemaUrlMinter.mockImplementation(() => {
       throw new Error(
         `signer misconfigured for ${CREDENTIAL_URL} (X-Amz-Signature=${IAM_SIGNATURE})`
@@ -417,14 +388,10 @@ describe("preview schema seed route", () => {
     expect(body).not.toContain(IAM_SIGNATURE);
     expect(body).not.toContain("X-Amz-Signature");
     expect(body).not.toContain("stage.rds.amazonaws.com");
-    // Not merely redacted — the exception text is not reflected at all.
     expect(body).not.toContain("signer misconfigured");
   });
 
   it("sanitizes the seed program's own logging so no credential reaches any log sink", async () => {
-    // The seed program writes through the logger the service injects. Drive it
-    // the way `runSeedProgram` does — including `logger.error(error)` with an
-    // Error instance — and assert the SINK, not just the returned copy.
     mockRunPreviewSeedInProcess.mockImplementation(
       (
         _url: string,
@@ -460,11 +427,8 @@ describe("preview schema seed route", () => {
     expect(sink).not.toContain(IAM_PASSWORD);
     expect(sink).not.toContain(IAM_SIGNATURE);
     expect(sink).not.toContain("stage.rds.amazonaws.com");
-    // CLI diagnostics survive the sanitizer — the operator keeps the message,
-    // so this is redaction rather than suppression.
     expect(sink).toContain("[seed] connecting to");
     expect(sink).toContain("password authentication failed");
-    // And the response stays redacted on the same failure.
     expect(await response.text()).not.toContain(IAM_PASSWORD);
   });
 });

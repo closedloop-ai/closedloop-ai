@@ -1,12 +1,3 @@
-/**
- * ISS-9572 — `POST /artifacts/related-sessions` against Postgres, through the
- * real route, service and batch SQL.
- *
- * Every negative is paired with the positive sibling from the same fixture, so
- * an empty or failed read cannot satisfy it. The foreign session ids count as
- * leaked navigation targets: the host adapters build a session's link from
- * `sessionArtifactId`, so no id in the body means no link to it.
- */
 import type { RelatedSessionsBatchResponse } from "@repo/api/src/types/related-session";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -93,16 +84,12 @@ describeIfDb(
           targetId: docA,
           contributedAt: "2026-09-18T10:00:00.000Z",
         });
-        // The cross-org edge: an org-A link from an org-B session, newer than
-        // the legitimate one so a leak would sort first.
         await createRelatedSessionLink({
           organizationId: orgA,
           sourceId: sessionB1,
           targetId: docA,
           contributedAt: "2026-09-18T11:00:00.000Z",
         });
-        // A legitimate org-B relationship the caller must not reach by guessing
-        // docB's id.
         await createRelatedSessionLink({
           organizationId: orgB,
           sourceId: sessionB2,
@@ -125,9 +112,6 @@ describeIfDb(
 
         expect(response.status).toBe(200);
         expect(envelope.success).toBe(true);
-        // docB is omitted as foreign and sessionA as unsupported; docEmpty's
-        // present-but-empty key proves the omissions are org and type, not a
-        // read that returned nothing.
         expect(Object.keys(results).sort()).toEqual([docA, docEmpty].sort());
         expect(
           results[docA]?.items.map((item) => item.sessionArtifactId)
@@ -176,10 +160,6 @@ type BatchEnvelope = {
 const CALLER_OWNER = { firstName: "Alice", lastName: "Insider" } as const;
 const FOREIGN_OWNER = { firstName: "Mallory", lastName: "Outsider" } as const;
 
-/**
- * Neither seeder allocates a slug, so each fixture gets an explicit one; a
- * null slug would leave the slug arm of the identity check asserting nothing.
- */
 const SLUG = {
   callerDoc: "PRD-CALLER-A",
   callerEmptyDoc: "PRD-CALLER-EMPTY",
@@ -200,7 +180,6 @@ async function withSlug(
   return id;
 }
 
-/** The stored names, which `createTestSessionDetail` suffixes at random. */
 async function readArtifactNames(
   artifactIds: readonly string[]
 ): Promise<string[]> {

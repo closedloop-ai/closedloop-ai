@@ -18,7 +18,6 @@ describe("sessionDetailsCtes", () => {
       intMode: "number",
     });
     try {
-      // A nullable minimal schema keeps each defensive COALESCE observable.
       await client.executeMultiple(`
         CREATE TABLE agents (session_id TEXT);
         CREATE TABLE events (session_id TEXT);

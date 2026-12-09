@@ -10,8 +10,6 @@ import { DEFAULT_API_TIMEOUT_MS } from "../../../shared/api/api-timeout";
 import { DESKTOP_AUTHORIZE_RUN_CLEAR_TIMEOUT_MS } from "../../lib/desktop-authorize-run-client";
 import { DesktopAuthorizeConsent } from "../desktop-authorize-consent";
 
-// Hoisted so the (hoisted) vi.mock factories below can reference them without
-// hitting the temporal dead zone.
 const { mockApiClient, redirectMock } = vi.hoisted(() => ({
   mockApiClient: { postRaw: vi.fn() },
   redirectMock: vi.fn(),
@@ -21,8 +19,6 @@ vi.mock("../../../shared/api/use-api-client", () => ({
   useApiClient: () => mockApiClient,
 }));
 
-// Stubbed to a marker so the assertion below pins the MOUNT rather than the
-// panel's internals, which have their own suite.
 const HANDBACK_PANEL_TEST_ID = "desktop-handback-panel";
 vi.mock("../desktop-handback-panel", () => ({
   DesktopHandbackPanel: () => <div data-testid={HANDBACK_PANEL_TEST_ID} />,
@@ -37,8 +33,6 @@ vi.mock("../../lib/desktop-authorize-redirect", async (importActual) => {
 const LOOPBACK = "http://127.0.0.1:49152/cb";
 const GATEWAY_PUBLIC_KEY =
   "-----BEGIN PUBLIC KEY-----\nk\n-----END PUBLIC KEY-----";
-// The desktop base64url-encodes the key on the wire; the parser decodes it back
-// to GATEWAY_PUBLIC_KEY (which the mint body assertion still expects).
 const GATEWAY_PUBLIC_KEY_PARAM =
   encodeDesktopGatewayPublicKey(GATEWAY_PUBLIC_KEY);
 
@@ -71,7 +65,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A fetch that stays pending until the test settles it. */
 function deferredFetch(): {
   resolve: () => void;
   reject: () => void;
@@ -87,7 +80,6 @@ function deferredFetch(): {
   return { resolve: () => resolve(), reject: () => reject() };
 }
 
-/** A fetch that never settles on its own, only when its signal aborts. */
 function stalledFetch(): void {
   fetchMock.mockImplementation(
     (_input: string, init?: RequestInit) =>
@@ -110,9 +102,6 @@ const CLEAR_RUN_REQUEST = [
 
 describe("DesktopAuthorizeConsent", () => {
   it("renders the consent step for a valid authorize link with no feature gate", () => {
-    // FEA-4133: the web loopback-auth flag graduated to always-on. The consent
-    // page renders unconditionally for a valid link — there is no "Not available"
-    // dead-end branch to hit.
     render(<DesktopAuthorizeConsent searchParams={validSearchParams()} />, {
       wrapper: createWrapper(),
     });
@@ -177,8 +166,6 @@ describe("DesktopAuthorizeConsent", () => {
 
     await waitFor(() => expect(redirectMock).toHaveBeenCalledTimes(1));
 
-    // Binds the resolved user/org server-side; the body carries only the
-    // desktop-supplied material + this page's own origin.
     expect(mockApiClient.postRaw).toHaveBeenCalledWith("/desktop/authorize", {
       webAppOrigin: window.location.origin,
       gatewayId: "gateway-1",
@@ -192,8 +179,6 @@ describe("DesktopAuthorizeConsent", () => {
     expect(target.origin).toBe("http://127.0.0.1:49152");
     expect(target.searchParams.get("code")).toBe("the-code");
     expect(target.searchParams.get("state")).toBe("state-xyz");
-    // ISS-10913: no creation was derived for this page, so the hand-off states
-    // none — an absent optional field stays absent on the wire.
     expect(target.searchParams.has("account_created")).toBe(false);
 
     expect(
@@ -202,11 +187,6 @@ describe("DesktopAuthorizeConsent", () => {
   });
 
   it("offers the hand-back panel on the returning-to-desktop card", async () => {
-    // ISS-11429. The card promises "handing you back to the desktop app", and
-    // the loopback navigation is the only thing that keeps it — when that does
-    // not land, the panel is the way out. Without this the panel could be
-    // deleted from its ONE production call site with the whole suite green,
-    // because its own suite renders it directly.
     mockApiClient.postRaw.mockResolvedValue({
       code: "the-code",
       expiresAt: "2026-07-02T00:01:00.000Z",
@@ -223,11 +203,6 @@ describe("DesktopAuthorizeConsent", () => {
   });
 
   it("offers the hand-back panel on the terminal error card, which never unloads", async () => {
-    // ISS-11429. The success card fires `location.replace` before it renders, so
-    // a loopback the browser cannot reach takes that card — and the panel on it —
-    // away for a network-error document. This card navigates nowhere, so it is
-    // the placement where the way back actually survives to be used, with a
-    // desktop still sitting behind the tab waiting for a callback.
     mockApiClient.postRaw.mockRejectedValue(new ApiError("invalid", 400));
 
     render(<DesktopAuthorizeConsent searchParams={validSearchParams()} />, {
@@ -254,8 +229,6 @@ describe("DesktopAuthorizeConsent", () => {
   });
 
   it("forwards the server-derived account-created signal to the desktop", async () => {
-    // ISS-11395: the authorize page derives it from the pending run and the
-    // signed-in user; this is the hop that carries it across.
     mockApiClient.postRaw.mockResolvedValue({
       code: "the-code",
       expiresAt: "2026-07-02T00:01:00.000Z",
@@ -292,8 +265,6 @@ describe("DesktopAuthorizeConsent", () => {
   });
 
   it("does not redirect when the mint returns a malformed 2xx body", async () => {
-    // A 2xx with no `code` must surface an error, not hand off to the desktop
-    // loopback with `code=undefined`.
     mockApiClient.postRaw.mockResolvedValue({ expiresAt: "2026-07-02" });
 
     render(<DesktopAuthorizeConsent searchParams={validSearchParams()} />, {
@@ -318,9 +289,6 @@ describe("DesktopAuthorizeConsent", () => {
   });
 
   it("tells the desktop it was cancelled instead of leaving it waiting", async () => {
-    // The whole bug: this used to be client-side only, so the tab said "return
-    // to the desktop app" while the desktop sat in its awaiting-redirect state
-    // until the sign-in timeout fired.
     render(<DesktopAuthorizeConsent searchParams={validSearchParams()} />, {
       wrapper: createWrapper(),
     });
@@ -330,7 +298,6 @@ describe("DesktopAuthorizeConsent", () => {
     await waitFor(() => expect(redirectMock).toHaveBeenCalledTimes(1));
     const url = new URL(redirectMock.mock.calls[0][0] as string);
     expect(url.searchParams.get("error")).toBe("access_denied");
-    // `state` round-trips so the desktop can tell this callback is its own.
     expect(url.searchParams.get("state")).toBe(
       validSearchParams().state as string
     );
@@ -428,8 +395,6 @@ describe("DesktopAuthorizeConsent", () => {
     expect(redirectMock).toHaveBeenCalledTimes(1);
   });
 
-  // The minted code lives 60 s, so waiting out the API-wide deadline here
-  // would hand the desktop a code that has already expired.
   it("hands a minted code back well inside its TTL when clearing the run stalls", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mockApiClient.postRaw.mockResolvedValue({
@@ -478,8 +443,6 @@ describe("DesktopAuthorizeConsent", () => {
     }
   );
 
-  // A 401 ends the session, not the run: after signing in again the proxy must
-  // still bounce the user back to this consent step.
   it("keeps the pending run when the mint fails with 401", async () => {
     mockApiClient.postRaw.mockRejectedValue(new ApiError("expired", 401));
 

@@ -49,23 +49,14 @@ function wireRow(overrides: Partial<WireBranchRow> = {}): WireBranchRow {
     deletions: 20,
     filesChanged: null,
     estimatedCostUsd: null,
-    lastActivityAt: "2026-06-17T09:00:00.000Z", // 3h before NOW
+    lastActivityAt: "2026-06-17T09:00:00.000Z",
     sessionIds: [],
     ...overrides,
   };
 }
 
-/**
- * ISS-10350 — the request-side continuation clock is retired, but the producer
- * still stamps its evaluation instant on the RESPONSE and the render must judge
- * rows against THAT. `validTimestamp` drops anything past `now`, so falling back
- * to the viewer's clock turns a genuinely recent branch on a browser that trails
- * the API into an em-dash and drops it out of the last-active facets — a
- * measurement nobody made, replacing one that was there.
- */
 describe("adaptBranchRows against the producer clock", () => {
   const producerNow = Date.parse("2026-06-17T12:00:00.000Z");
-  // Recent on the producer's clock; still in the future on the viewer's.
   const viewerNow = producerNow - 30_000;
   const recent = "2026-06-17T11:59:50.000Z";
 
@@ -168,10 +159,6 @@ describe("adaptBranchRow", () => {
     );
   });
 
-  // ISS-8155: the cloud PR projection reports an unmeasured base ref as `""` and
-  // the Desktop overlay forwards it onto this row, so the placeholder has to
-  // catch the empty string as well as null. Rendering `""` is the hidden absence
-  // — a blank cell reads as "this branch has no base", which is a claim.
   it.each([
     ["null", null],
     ["an empty string", ""],
@@ -215,7 +202,6 @@ describe("adaptBranchRow", () => {
     expect(adapted.prState).toBe("MERGED");
     expect(adapted.checksStatus).toBe("PASSING");
     expect(adapted.sessionCount).toBe(3);
-    // comment count has no wire producer in v1 (soft Epic F3 consumer).
     expect(adapted.commentCount).toBeNull();
   });
 
@@ -287,9 +273,6 @@ describe("adaptBranchRow", () => {
     expect(adapted.sessionCount).toBe(2);
   });
 
-  // ISS-10364 (operator ruling, 2026-09-23/24): the display-only `Unknown` fold
-  // this test pinned is retired. An unrecognized wire value now fails open to
-  // ACTIVE, like every other fold in the vocabulary.
   it("degrades a future displayed status to Active at the wire boundary", () => {
     const canonicalProjection = {
       ...canonicalBranchProjectionFixture,
@@ -340,7 +323,7 @@ describe("adaptBranchRow", () => {
       common: {
         ...canonicalBranchProjectionFixture.common,
         membership: {
-          qualifyingSessionCount: 0,
+          qualifyingSessionCount: -1,
           sessionIds: ["session-valid", "session-invalid-date"],
           sessions: [
             validSession,
@@ -378,10 +361,40 @@ describe("adaptBranchRow", () => {
     );
   });
 
-  // ISS-8422: the badge tells an unobserved PR from no PR by `prNumber` beside a
-  // NULL `prState`. The adapter is where that pair could be flattened — a `?? 0`
-  // on the number or a fabricated OPEN here erases the distinction before any
-  // component sees it, and the row would render as a plain Open PR again.
+  it("renders the canonical count while it trails the described sessions", () => {
+    const wrote = {
+      displayedStatus: DISPLAYED_SESSION_STATUS.ACTIVE,
+      lastInteractionAt: "2026-06-17T09:00:00.000Z",
+      name: "Wrote session",
+      navigableRef: "SES-1",
+      ownerName: "Avery Example",
+      participation: BranchParticipationKind.Wrote,
+      rawStatus: SESSION_STATUS.ACTIVE,
+      slug: "SES-1",
+    };
+    const canonicalProjection = {
+      ...canonicalBranchProjectionFixture,
+      common: {
+        ...canonicalBranchProjectionFixture.common,
+        membership: {
+          qualifyingSessionCount: 1,
+          sessionIds: ["session-1", "session-2"],
+          sessions: [
+            { ...wrote, artifactId: "session-1" },
+            { ...wrote, artifactId: "session-2" },
+          ],
+        },
+      },
+    };
+
+    const adapted = adaptBranchRow(
+      wireRow({ canonicalProjection, sessionIds: ["session-1", "session-2"] }),
+      { now: NOW }
+    );
+
+    expect(adapted.sessionCount).toBe(1);
+  });
+
   it("preserves the unobserved-PR discriminator (number present, state NULL)", () => {
     const adapted = adaptBranchRow(
       wireRow({ prNumber: 42, prState: null, prTitle: null }),
@@ -488,8 +501,6 @@ describe("adaptBranchRow", () => {
     expect(adapted.repo).toBe("—");
     expect(adapted.owner).toBe("unattributed");
     expect(adapted.prNumber).toBeNull();
-    // Numeric enrichment stays NULL (never fabricated 0) so the table renders the
-    // empty-value affordance for genuinely-unavailable data.
     expect(adapted.additions).toBeNull();
     expect(adapted.deletions).toBeNull();
     expect(adapted.ahead).toBeNull();
@@ -512,8 +523,6 @@ describe("adaptBranchRow", () => {
   });
 
   it("degrades an unrecognized wire status to draft instead of undefined", () => {
-    // A newer producer could emit a status this renderer predates; the lookup
-    // must not return undefined (which would crash the status cell).
     const adapted = adaptBranchRow(
       wireRow({ status: "experimental" as BranchStatus })
     );
@@ -581,6 +590,15 @@ describe("adaptBranchRow", () => {
 
     expect(adapted.hasPullRequest).toBe(true);
     expect(adapted.prNumber).toBeNull();
+  });
+
+  it("reads a projection-less multi-PR row with no selected PR as having a pull request", () => {
+    const adapted = adaptBranchRow(
+      wireRow({ prNumber: null, multiPrWarning: true })
+    );
+
+    expect(adapted.prNumber).toBeNull();
+    expect(adapted.hasPullRequest).toBe(true);
   });
 
   it("formats the updated label relative to now and degrades an unparseable date", () => {

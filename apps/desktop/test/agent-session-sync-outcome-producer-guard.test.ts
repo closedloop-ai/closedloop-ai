@@ -26,17 +26,6 @@ import { DesktopSyncBatchOutcome } from "../src/main/telemetry/app-otel-runtime.
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(testDir, "..");
-// The telemetry producers now live in THREE modules, and both extractions that
-// put them there landed independently:
-//   - ISS-6031 moved the pre-send disposition paths (absent / idle / oversized)
-//     into `agent-session-sync-dispositions.ts`, taking two `dead_letter`
-//     emissions with them;
-//   - ISS-5988 goal stage 2 moved the accepted-ack producers into
-//     `agent-session-sync-accepted-ack.ts`, taking three more.
-// Scanning only the service would silently stop covering either group — the
-// guard would keep passing while the code it exists to police left its field of
-// view. So the producer set is a LIST, and every module that emits a sync
-// outcome belongs on it.
 const syncProducerPaths = [
   path.join(desktopRoot, "src/main/agent-sync/agent-session-sync-service.ts"),
   path.join(
@@ -55,17 +44,9 @@ const syncServiceTestPath = path.join(
 const producerCallbackNames = new Set([
   "onBatchOutcome",
   "onSyncBatchTelemetry",
-  // Both extracted modules reach the telemetry sink through an injected
-  // collaborator rather than `this.options`, so each makes a call named for its
-  // collaborator member instead of the service option.
-  // ISS-6031, `agent-session-sync-dispositions.ts`:
   "emitDeadLetterTelemetry",
-  // ISS-5988 goal stage 2, `agent-session-sync-accepted-ack.ts`:
   "emitTelemetry",
 ]);
-// Membership is tested against ARBITRARY string-literal text pulled out of the
-// scanned AST, so the set is keyed by `string` rather than the narrow outcome
-// union — the question is "is this source literal one of the outcome values?".
 const rawOutcomeValues: ReadonlySet<string> = new Set<string>(
   Object.values(DesktopSyncBatchOutcome)
 );

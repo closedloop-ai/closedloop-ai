@@ -9,13 +9,6 @@ import { createTempDirManager } from "./helpers/temp-dir.js";
 
 const { makeTempDir } = createTempDirManager("tc-");
 
-/**
- * The two mtimes the rewrite test pins, rather than sleeping and hoping the
- * filesystem's granularity is fine enough to notice. The rewrite is exactly two
- * bytes longer than the original, so a same-mtime stat sends transcript.ts down
- * its incremental branch, which reads only those two bytes and re-counts
- * nothing — the assertion below would then see the ORIGINAL token totals.
- */
 const FIRST_MTIME = new Date("2025-01-15T10:00:00Z");
 const SECOND_MTIME = new Date("2025-01-15T10:01:00Z");
 
@@ -54,8 +47,6 @@ test("createTranscriptCache extracts tokens from a valid JSONL file", () => {
   const result = cache(fp);
   assert.notEqual(result, null);
   assert.equal(result!.tokensByModel.size, 1);
-  // `IteratorResult#value` is `undefined` on a spent iterator, so prove the
-  // first entry exists rather than destructuring a possibly-absent tuple.
   const firstEntry = result!.tokensByModel.entries().next().value;
   if (!firstEntry) {
     throw new Error("expected tokensByModel to hold one model entry");
@@ -90,8 +81,6 @@ test("createTranscriptCache preserves and extends UUID evidence on incremental r
   const dir = makeTempDir();
   const fp = path.join(dir, "session.jsonl");
   writeFileSync(fp, `${JSON.stringify(VALID_USAGE_LINE)}\n`, "utf8");
-  // A whole-ms mtime, so the reset below equals the cached one and the
-  // incremental branch runs.
   utimesSync(fp, FIRST_MTIME, FIRST_MTIME);
   const cache = createTranscriptCache();
   const first = cache(fp);

@@ -1,26 +1,3 @@
-/**
- * @file service.test-harness-pr-detail.ts
- * @description Harness for the FEA-2732 `pull_request` artifact-ref lane
- * (`service/artifact-links/pull-request-details.ts`).
- *
- * A sibling of `service.test-harness.ts` rather than an extension of it: that
- * file is already ~740 lines against the 1,000 ceiling, and this delegate is a
- * distinct responsibility (the PullRequestDetail identity/ownership matrix)
- * rather than more of the branch-ingest one.
- *
- * The `pullRequestDetail` delegate is backed by an in-memory row store keyed the
- * way the PRODUCTION identity is — `(organizationId, repositoryId, number)` when
- * the repo is resolved, else `(organizationId, repositoryFullName, number)`. It
- * never echoes the query back, so a regression to a `branchArtifactId`-scoped
- * lookup (the FEA-3917 bug) fails the test instead of silently resolving.
- *
- * Two other delegates are stateful for the same reason. `updateMany` applies its
- * `where` to the row store, so the isCurrent demote that keeps one current PR
- * per branch is observable. `branchDetail.findUnique`/`update` are backed by a
- * per-branch-artifact pointer map, so a pointer written for one PR is read back
- * by the next PR in the SAME sync — the desktop-owned-handover branch.
- */
-
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -48,7 +25,6 @@ import {
   withPersistedSessionArtifactId,
 } from "./service.test-harness";
 
-/** A PullRequestDetail row as the lane's reads select it. */
 export type SeededPrDetailRow = {
   id: string;
   branchArtifactId: string;
@@ -82,27 +58,13 @@ export type PrDetailIngestMocks = {
   artifactUpdateMany: ReturnType<typeof vi.fn>;
   artifactCreate: ReturnType<typeof vi.fn>;
   artifactLinkUpsert: ReturnType<typeof vi.fn>;
+  executeRaw: ReturnType<typeof vi.fn>;
   sessionDetailUpdate: ReturnType<typeof vi.fn>;
-  /** Live view of the in-memory PullRequestDetail table. */
   rows: SeededPrDetailRow[];
-  /**
-   * Live view of `BranchDetail.currentPullRequestDetailId`, keyed by branch
-   * artifact id. `branchDetail.update` writes here and `branchDetail.findUnique`
-   * reads it back, so a pointer moved earlier in a sync is visible to the next
-   * PR in the SAME sync — the desktop-owned-handover branch of
-   * `maybeSetBranchCurrentPullRequest`.
-   */
   branchPointers: Map<string, string | null>;
-  /**
-   * Live view of `BranchDetail.baseBranch`/`baseBranchSource`, keyed by branch
-   * artifact id (ISS-8175). Seeded, read back by `branchDetail.findFirst`, and
-   * written by `branchDetail.updateMany`, so the base-provenance decider sees a
-   * real stored source instead of a mock that answers the same either way.
-   */
   branchBases: Map<string, SeededBranchBase>;
 };
 
-/** A branch's stored base provenance, as the ISS-8175 write reads it. */
 export type SeededBranchBase = {
   baseBranch: string | null;
   baseBranchSource: string | null;
@@ -147,7 +109,6 @@ function matchesIdentity(
   return true;
 }
 
-/** Honour an `{ id: { not } }` predicate the way the demote's `where` writes it. */
 function matchesIdPredicate(
   row: SeededPrDetailRow,
   predicate: unknown
@@ -162,11 +123,6 @@ function matchesIdPredicate(
   return excluded === undefined || row.id !== excluded;
 }
 
-/**
- * Predicate for `pullRequestDetail.updateMany` — the isCurrent demote in
- * `maybeSetBranchCurrentPullRequest`. Applied to `rows` so dropping the demote,
- * or widening/narrowing its `where`, is observable instead of silently green.
- */
 function matchesUpdateManyWhere(
   row: SeededPrDetailRow,
   where: Record<string, unknown>
@@ -183,11 +139,6 @@ function matchesUpdateManyWhere(
   ) {
     return false;
   }
-  // ISS-8175 review: the out-of-order base gap-fill is fill-only IN THE
-  // PREDICATE (`baseRefName: null`), which is its ONLY guard — it is not also
-  // read-checked before the call. Honour it here or the mock would apply that
-  // update to a row that already has a base and the "leaves a stored base
-  // alone" case could not fail.
   if (
     where.baseRefName !== undefined &&
     (row.baseRefName ?? null) !== where.baseRefName
@@ -197,12 +148,6 @@ function matchesUpdateManyWhere(
   return matchesIdPredicate(row, where.id);
 }
 
-/**
- * Apply a `branchDetail.updateMany` predicate to the live pointer/base maps.
- * Only the compare-and-swap keys the two branch writers actually pin are
- * honored; `artifactId`/`organizationId` scope the row and are matched by the
- * caller's map lookup.
- */
 function matchesBranchDetailWhere(
   where: Record<string, unknown> & { artifactId: string },
   branchPointers: Map<string, string | null>,
@@ -252,13 +197,7 @@ export function installPrDetailIngestDb(overrides: {
     branchName: string;
     repositoryFullName?: string;
   }>;
-  /** Stored base provenance for every seeded branch artifact (ISS-8175). */
   branchBase?: SeededBranchBase;
-  /**
-   * Fired immediately after the artifact-scoped base read returns, so a test can
-   * simulate a concurrent producer writing between that read and the
-   * compare-and-swap update it feeds.
-   */
   onBranchBaseRead?: () => void;
 }): PrDetailIngestMocks {
   const rows: SeededPrDetailRow[] = (overrides.pullRequestDetails ?? []).map(
@@ -273,8 +212,6 @@ export function installPrDetailIngestDb(overrides: {
       if (where.organizationId === undefined) {
         throw new Error("PullRequestDetail lookup must be org-scoped");
       }
-      // Nulls-last on repositoryId, matching the production orderBy: an adopted
-      // row is preferred over a repo-less one.
       const matched = rows
         .filter((r) => matchesIdentity(r, where))
         .sort(
@@ -298,8 +235,6 @@ export function installPrDetailIngestDb(overrides: {
     .mockImplementation((args: { data: SeededPrDetailRow[] }) => {
       const created: SeededPrDetailRow[] = [];
       for (const candidate of args.data) {
-        // ON CONFLICT DO NOTHING over the same identity the production insert
-        // targets — a racing duplicate must no-op, not append a second row.
         const clash = rows.some(
           (r) =>
             r.organizationId === candidate.organizationId &&
@@ -332,8 +267,6 @@ export function installPrDetailIngestDb(overrides: {
       }
     );
 
-  // The isCurrent demote — the one write keeping isCurrent mutually exclusive
-  // per branch. Applied to `rows` so the invariant is assertable.
   const prUpdateMany = vi
     .fn()
     .mockImplementation(
@@ -353,8 +286,6 @@ export function installPrDetailIngestDb(overrides: {
       }
     );
 
-  // `maybeSetBranchCurrentPullRequest` reads the branch's existing current PR by
-  // id to decide whether an App producer owns the pointer (webhook-wins).
   const prFindUnique = vi
     .fn()
     .mockImplementation((args: { where: { id: string } }) =>
@@ -388,10 +319,6 @@ export function installPrDetailIngestDb(overrides: {
     ]
   ).map((branch) => ({ repositoryFullName: "acme/web", ...branch }));
 
-  // Real branch pointers: seeded per branch artifact, written by
-  // `branchDetail.update`, and read back by `branchDetail.findUnique`. Without
-  // the write-back a second PR in the same sync re-reads the seeded value and
-  // the desktop-owned-handover branch is never reached.
   const branchPointers = new Map<string, string | null>(
     branches.map((b) => [b.artifactId, overrides.branchCurrentPrId ?? null])
   );
@@ -443,11 +370,6 @@ export function installPrDetailIngestDb(overrides: {
         where: Record<string, unknown> & { artifactId: string };
         data: Record<string, unknown>;
       }) => {
-        // Both branch writers here are compare-and-swap: the promotion helper
-        // pins `currentPullRequestDetailId`, and the ISS-8175 base write pins
-        // that plus the two base columns it decided from. Apply the predicate to
-        // the live maps — a mock that wrote regardless of it would return count 1
-        // for a row that moved underneath, and no interleaving case could fail.
         if (
           !matchesBranchDetailWhere(args.where, branchPointers, branchBases)
         ) {
@@ -474,9 +396,10 @@ export function installPrDetailIngestDb(overrides: {
   const artifactCreate = vi.fn().mockResolvedValue({ id: "created-branch-1" });
   const artifactLinkUpsert = vi.fn().mockResolvedValue({});
   const sessionDetailUpdate = vi.fn().mockResolvedValue({});
+  const executeRaw = vi.fn().mockResolvedValue(1);
 
   installDb({
-    $executeRaw: vi.fn().mockResolvedValue(1),
+    $executeRaw: executeRaw,
     $queryRaw: authorityQueryRaw,
     computeTarget: {
       findFirst: vi.fn().mockResolvedValue({ id: "target-1" }),
@@ -525,9 +448,6 @@ export function installPrDetailIngestDb(overrides: {
             where?: { branchName?: string; artifactId?: string };
             select?: Record<string, unknown>;
           }) => {
-            // ISS-8175: the base-provenance read is artifact-scoped, the D2
-            // materialization read is name-scoped. Answering the same shape for
-            // both would make the base write untestable.
             const artifactId = args?.where?.artifactId;
             if (artifactId !== undefined) {
               const branch = branches.find((b) => b.artifactId === artifactId);
@@ -541,9 +461,6 @@ export function installPrDetailIngestDb(overrides: {
                 });
               }
               const base = branchBases.get(artifactId);
-              // The base read is joined with the current-PR pointer (ISS-8175
-              // review): the write only fires for the branch's CURRENT PR, so a
-              // mock that omitted the pointer would answer the same either way.
               const row = base
                 ? {
                     ...base,
@@ -553,10 +470,6 @@ export function installPrDetailIngestDb(overrides: {
                     repositoryFullName: branch.repositoryFullName,
                   }
                 : null;
-              // Interleaving seam: the base write is a compare-and-swap against
-              // exactly this snapshot, so a test lands a concurrent producer's
-              // write HERE — after the read, before the update — to exercise the
-              // window READ COMMITTED actually leaves open.
               overrides.onBranchBaseRead?.();
               return Promise.resolve(row);
             }
@@ -612,6 +525,7 @@ export function installPrDetailIngestDb(overrides: {
     artifactUpdateMany,
     artifactCreate,
     artifactLinkUpsert,
+    executeRaw,
     sessionDetailUpdate,
     rows,
     branchPointers,
@@ -619,7 +533,6 @@ export function installPrDetailIngestDb(overrides: {
   };
 }
 
-/** Drive one session sync carrying `artifactRefs` through the real service. */
 export function syncPrDetailRefs(
   artifactRefs: SyncedArtifactRef[],
   attribution?: SyncedAgentSession["attribution"],
@@ -650,10 +563,6 @@ export function syncPrDetailRefs(
 export const PR_DETAIL_OBSERVED_AT = "2026-05-20T18:00:00.000Z";
 export const PR_DETAIL_BRANCH_ARTIFACT_ID = "branch-artifact-1";
 
-// `method` is the one the extractor really stamps on a CREATED pull-request ref
-// (`artifact-ref-extractor.ts`: `pr_create_output`). It was `gh_pr_create` here,
-// which is the BRANCH lane's method and never a PR ref's — inert until ISS-8175
-// made the base gate read it, so the fixture is corrected rather than relaxed.
 export function prDetailRef(
   overrides: Record<string, unknown> = {}
 ): SyncedArtifactRef {

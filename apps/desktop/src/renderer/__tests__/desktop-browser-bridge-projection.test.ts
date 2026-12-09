@@ -8,10 +8,6 @@ import {
   createHostApiStub,
 } from "./desktop-browser-bridge-harness";
 
-// ISS-10696: the projection's refusals and its narrowing of malformed records.
-// `desktop-browser-bridge.test.ts` pins the allowlists themselves; this file
-// pins what happens to a host that does not satisfy them.
-
 describe("selectReadOnlyDesktopApi refusals", () => {
   it("refuses a host whose cloud read relay is not callable", () => {
     expect(() =>
@@ -37,13 +33,13 @@ describe("selectReadOnlyDesktopApi refusals", () => {
   it("refuses a nested required read that is not callable, naming the path", () => {
     const branchesApi = {
       ...(createHostApiStub().branchesApi as Record<string, unknown>),
-      pageData: 5,
+      analytics: 5,
     };
 
     expect(() =>
       selectReadOnlyDesktopApi(createHostApiStub({ branchesApi }))
     ).toThrow(
-      "Desktop browser bridge read API is missing: branchesApi.pageData"
+      "Desktop browser bridge read API is missing: branchesApi.analytics"
     );
   });
 
@@ -112,8 +108,6 @@ describe("settings record projection", () => {
   });
 
   it("carries the invite spotlight's seeded answers, which the mirrored renderer reads", async () => {
-    // ISS-12135 bug 50: without this key the browser-bridge renderer never sees
-    // a vibe profile's answer and re-nudges on every launch.
     await expect(
       projectedSettings({
         binaryPaths: { claude: "/usr/local/bin/claude" },
@@ -156,7 +150,6 @@ describe("resolveApiValue", () => {
   });
 });
 
-/** What the projection's settings read answers for a host that returns this. */
 function projectedSettings(hostSettings: unknown): Promise<unknown> {
   const selected = selectReadOnlyDesktopApi(
     createHostApiStub({ getSettings: () => Promise.resolve(hostSettings) })

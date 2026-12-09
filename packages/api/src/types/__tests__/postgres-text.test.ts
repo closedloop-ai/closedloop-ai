@@ -3,14 +3,12 @@ import { z } from "zod";
 import {
   containsLoneSurrogate,
   containsNulCharacter,
-  LONE_SURROGATE_RE,
   NUL_CHARACTER,
   PostgresTextRejection,
   postgresStorableTextSchema,
 } from "../postgres-text.ts";
 import { findIssue } from "../zod-issue.test-helpers.ts";
 
-// Built via char codes so no literal NUL or surrogate byte lives in this source.
 const LONE_HIGH_SURROGATE = String.fromCharCode(0xd8_3d);
 const LONE_LOW_SURROGATE = String.fromCharCode(0xde_00);
 const REPLACEMENT = String.fromCharCode(0xff_fd);
@@ -59,18 +57,10 @@ describe("containsLoneSurrogate", () => {
   });
 
   it("answers the same on the same value twice", () => {
-    // `RegExp.prototype.test` on a global regex advances `lastIndex`, so a `g`
-    // flag on the shared literal would make the second call here return false.
-    // The sanitizer rebuilds a `/g` copy from `.source`, which is exactly the
-    // temptation to put the flag on the shared literal instead.
     const value = `a${LONE_HIGH_SURROGATE}b`;
 
     expect(containsLoneSurrogate(value)).toBe(true);
     expect(containsLoneSurrogate(value)).toBe(true);
-  });
-
-  it("is backed by a non-global regex", () => {
-    expect(LONE_SURROGATE_RE.global).toBe(false);
   });
 });
 
@@ -128,8 +118,6 @@ describe("postgresStorableTextSchema", () => {
   });
 
   it("runs after the base schema's own checks and keeps them", () => {
-    // The base trims before the refine sees the value, so a clean padded value
-    // comes back trimmed: that is the base's contract, not this wrapper's.
     const trimmed = postgresStorableTextSchema(z.string().trim().min(1));
 
     expect(trimmed.safeParse("  Read  ").data).toBe("Read");

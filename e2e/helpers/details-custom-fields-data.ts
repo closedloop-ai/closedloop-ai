@@ -1,9 +1,3 @@
-/**
- * ISS-12302: the custom fields and values the Session and Branch Details
- * custom-field specs serve, on web and desktop. Kept free of Playwright and
- * `@repo/app` so the desktop spec loader can import it.
- */
-
 import {
   type CustomFieldEntityType,
   CustomFieldType,
@@ -12,10 +6,6 @@ import {
 } from "@repo/api/src/types/custom-field.ts";
 import { buildCustomField } from "./sessions-custom-field-mocks";
 
-/**
- * UUIDs, as `CustomField.id` is: the desktop bridge admits a value write only
- * when both path ids are UUIDs (ISS-12302, `cloud-api-fetch-ipc.ts`).
- */
 export const DETAILS_FIELD = {
   estimate: "0199f1c4-12d3-7a00-8b00-0000000000e2",
   labels: "0199f1c4-12d3-7a00-8b00-0000000000a4",
@@ -83,7 +73,6 @@ export function detailsCustomFieldDefinitions(
   ];
 }
 
-/** Risk, Estimate and Severity are set; Labels and Notes are not. */
 export function detailsCustomFieldValues(
   entityId: string,
   definitions: readonly CustomFieldWithOptions[]
@@ -129,7 +118,6 @@ function valueDetail(
   };
 }
 
-/** What the values service stores for one accepted write. */
 export function storeValue(
   values: readonly CustomFieldValueDetail[],
   field: CustomFieldWithOptions,

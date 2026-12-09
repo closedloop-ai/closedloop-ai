@@ -1,31 +1,32 @@
-import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
-import { AgentSessionCloudSyncState } from "@repo/api/src/types/agent-session-cloud-sync-state-constants";
-import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
 import { DocumentType, PullRequestState } from "@repo/api/src/types/document";
 import { SessionPrRelationType } from "@repo/api/src/types/session-artifact-link";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { TokenCostCompleteness } from "@repo/api/src/types/token-cost-provenance";
-import { TranscriptDisposition } from "@repo/api/src/types/transcript-disposition-constants";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  buildAgentSessionDbMock,
   buildPersistedAgent,
   buildSessionDetailRecord,
   buildSessionListRecord,
-  buildSourceArtifactRecord,
-  DEFAULT_LIST_PAGE_ECHO,
   installDb,
   SESSION_STARTED_AT,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
+import {
+  queryRawWithTokenEventBuckets,
+  tokenEventBucketRows,
+} from "@/__tests__/support/agent-sessions/token-event-buckets.test-fixtures";
 import { agentSessionsService } from "../service";
-import { MAIN_FILE_KEY } from "../transcript-availability";
-import { SESSION_DETAIL_TOKEN_EVENT_MAX_ROWS } from "./records";
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
   );
   return databaseModuleMock();
+});
+
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
 });
 
 vi.mock("@repo/observability/telemetry/metrics", async () => {
@@ -40,10 +41,6 @@ describe("agentSessionsService", () => {
     vi.clearAllMocks();
   });
 
-  /* ISS-10364: the Waiting projection this case used to pin is gone — an
-     awaiting-input row now serves its raw `active` status like any other
-     non-terminal row, unmediated by `awaitingInputSince`. (The Status-column
-     SORT already read the raw persisted column — ISS-9939 / ISS-10262.) */
   it("serves the raw active status for an awaiting-input row (no Waiting projection)", async () => {
     installDb({
       sessionDetail: {
@@ -67,7 +64,6 @@ describe("agentSessionsService", () => {
       organizationId: "org-1",
       filters: {},
     });
-
     expect(result.items[0]?.status).toBe(SESSION_STATUS.ACTIVE);
   });
   it("serves the raw status for an awaiting-input row that has ended (no Waiting projection)", async () => {
@@ -96,26 +92,6 @@ describe("agentSessionsService", () => {
 
     expect(result.items[0]?.status).toBe(SESSION_STATUS.INACTIVE);
   });
-  /*
-   * ISS-4586: `inactive` is the terminal-not-failed LIFECYCLE state, and this
-   * projection is the OUTCOME the detail page reports — a finished-not-failed
-   * run IS `Completed` in outcome terms. ISS-4654 resolved that a dedicated
-   * `AgentSessionState.Inactive` is NOT NEEDED (2026-08-08), so this mapping is
-   * the intended answer and not a placeholder awaiting one. Do not "finish" it
-   * by adding a member. (The list/detail wording divergence it produces is real
-   * and tracked separately on ISS-5695; it is not fixed by changing this map.)
-   */
-  /* This pair once contrasted an abandoned session WITH a merged PR against one
-   * WITHOUT, because FEA-3551 rescued the first to Completed. ISS-4654 made the
-   * PR signal stop deciding the outcome and ISS-6588 removed it entirely, so the
-   * two cases no longer contrast — both read Completed because the row ENDED.
-   * They are kept as end-to-end coverage that a straggler spelling still
-   * projects a terminal outcome through the real list read, not as a pairing;
-   * `prsMerged` remains asserted because it is still a projected list field. */
-  // FEA-4287: a terminal ERROR session preserves the Error outcome instead of
-  // collapsing to Blocked. The Sessions LIST renders the raw `error` status as
-  // "Failed"; the detail projection must carry the matching terminal state so
-  // list and detail never disagree. A PR does NOT rescue an errored run.
   it("keeps an errored session as Error (not Blocked), even with a merged PR", async () => {
     installDb({
       sessionDetail: {
@@ -175,18 +151,6 @@ describe("agentSessionsService", () => {
     expect(result.items[0]?.status).toBe(SESSION_STATUS.ERROR);
     expect(result.items[0]?.prsMerged).toBe(1);
   });
-  /* FEA-4287: a genuinely nonterminal blocked session still reads as Blocked —
-   * the persisted workflow state passes through unchanged and is NOT a terminal
-   * status, so the ERROR/ABANDONED split does not touch it.
-   *
-   * FEA-3635: a session whose transcript referenced/created a FEAT resolves to a
-   * RELATES_TO link to a DOCUMENT-typed target (slug-links.ts). The projection
-   * surfaces it as a `linkedArtifacts` entry — slug + name + derived
-   * documentType + role — parallel to the PR lane, without disturbing `prs`.
-   *
-   * Folded from line comments to a block by ISS-7176: unchanged in content, but
-   * Biome counts a block as one logical line, which is what keeps this
-   * grandfathered file from growing. */
   it("projects a session→FEAT link into linkedArtifacts", async () => {
     installDb({
       sessionDetail: {
@@ -235,12 +199,8 @@ describe("agentSessionsService", () => {
         role: "input",
       },
     ]);
-    // The FEAT link does not leak into the PR lane.
     expect(result.items[0]?.prs).toEqual([]);
   });
-  // FEA-3949: a session linked to a DOC-subtype DOCUMENT target must derive a
-  // clickable documentType so the linked-artifact pill routes; a null here would
-  // drop the source link and make the DOC pill non-clickable on session detail.
   it("derives documentType for a session→DOC link", async () => {
     installDb({
       sessionDetail: {
@@ -290,8 +250,6 @@ describe("agentSessionsService", () => {
       },
     ]);
   });
-  // FEA-3635: a session that referenced no FEAT surfaces no linked artifacts, so
-  // the detail renders nothing extra.
   it("returns an empty linkedArtifacts list when no artifact links exist", async () => {
     installDb({
       sessionDetail: {
@@ -357,7 +315,6 @@ describe("agentSessionsService", () => {
     const findFirst = vi.fn().mockResolvedValue(
       buildSessionDetailRecord({
         artifact: {
-          // Org SSOT asserted by the by-id session read (FEA-2734).
           organizationId: "org-1",
           name: "Session One",
           status: SESSION_STATUS.ACTIVE,
@@ -418,10 +375,6 @@ describe("agentSessionsService", () => {
         }),
       })
     );
-    // FEA-2718: the cloud read surfaces only retained event metadata — never
-    // summary/data. Turn/tool detail comes from the archived transcript now, so
-    // the projected events carry no raw content and the turn rows carry no
-    // data-derived detail.
     expect(result?.events).toEqual([
       expect.objectContaining({
         externalEventId: "event-b",
@@ -447,9 +400,7 @@ describe("agentSessionsService", () => {
     ]) {
       expect(serialized).not.toContain(secret);
     }
-    // ISS-12277: the derived timeline is not served on the cloud read.
     expect(result).not.toHaveProperty("timeline");
-    // The Read tool row carries no data-derived detail on the cloud read.
     const readTool = result?.turnItems
       ?.flatMap((item) => (item.type === "tools" ? item.items : []))
       .find((item) => item.label === "Read");
@@ -469,7 +420,6 @@ describe("agentSessionsService", () => {
           slug: "SES-1",
           project: null,
         },
-        // Two contiguous phase rows; declared vs structural provenance.
         activitySegmentRows: [
           {
             phase: "plan",
@@ -492,50 +442,48 @@ describe("agentSessionsService", () => {
             subagentId: null,
           },
         ],
-        // One priced event per phase span; the projection coerces Prisma values.
-        tokenEvents: [
-          {
-            eventCreatedAt: new Date("2026-05-20T00:30:00.000Z"),
-            estimatedCost: 0.1,
-            costCompleteness: TokenCostCompleteness.Complete,
-            inputTokens: 100,
-            outputTokens: 10,
-            cacheReadTokens: 5,
-            cacheWriteTokens: 0,
-          },
-          {
-            eventCreatedAt: new Date("2026-05-20T01:30:00.000Z"),
-            estimatedCost: 0.2,
-            costCompleteness: TokenCostCompleteness.Complete,
-            inputTokens: 400,
-            outputTokens: 40,
-            cacheReadTokens: 0,
-            cacheWriteTokens: 20,
-          },
-        ],
       })
     );
+    // One priced event per phase span.
+    const queryRaw = queryRawWithTokenEventBuckets(
+      tokenEventBucketRows("session-1", [
+        {
+          eventCreatedAt: new Date("2026-05-20T00:30:00.000Z"),
+          estimatedCost: 0.1,
+          inputTokens: 100,
+          outputTokens: 10,
+          cacheReadTokens: 5,
+          cacheWriteTokens: 0,
+        },
+        {
+          eventCreatedAt: new Date("2026-05-20T01:30:00.000Z"),
+          estimatedCost: 0.2,
+          inputTokens: 400,
+          outputTokens: 40,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 20,
+        },
+      ])
+    );
 
-    installDb({ sessionDetail: { findFirst } });
+    installDb({ sessionDetail: { findFirst }, $queryRaw: queryRaw });
 
     const result = await agentSessionsService.findSessionDetail({
       id: "session-1",
       organizationId: "org-1",
     });
 
-    // The widened select pulls token counts for the per-phase breakdown.
-    expect(findFirst).toHaveBeenCalledWith(
+    // The loaded phase-span bounds join the breakpoints, so the sums bin into
+    // phases exactly.
+    expect(queryRaw).toHaveBeenCalledWith(
       expect.objectContaining({
-        select: expect.objectContaining({
-          tokenEvents: expect.objectContaining({
-            select: expect.objectContaining({
-              inputTokens: true,
-              outputTokens: true,
-              cacheReadTokens: true,
-              cacheWriteTokens: true,
-            }),
-          }),
-        }),
+        values: expect.arrayContaining([
+          expect.arrayContaining(
+            [planStart, implementStart, sessionEnd].map((at) =>
+              BigInt(at.getTime())
+            )
+          ),
+        ]),
       })
     );
 
@@ -553,92 +501,11 @@ describe("agentSessionsService", () => {
       inputTokens: 400,
       source: "loop_perf",
     });
-    /* ISS-7176: THE BREAKDOWN NO LONGER SUMS TO THE TOTAL, and that is the
-     * ruling rather than a defect here.
-     *
-     * Per-phase costs partition the per-event stream ($0.10 + $0.20). The
-     * session TOTAL is `session_detail.estimated_cost` ($1.25), which also
-     * carries line items no per-event row has — a session-level web-search
-     * charge, billed per request rather than per token. This assertion used to
-     * read `toBeCloseTo(estimatedCost)` and passed only because the total was
-     * itself derived from the same stream.
-     *
-     * What still holds, and is asserted instead: the priced segments can never
-     * exceed the total, because the stream is a SUBSET of what the rollup
-     * prices. A breakdown that outgrew its total would mean the partition had
-     * started counting something the whole-session figure does not.
-     *
-     * Written as a BLOCK comment, like its sibling below: Biome counts each
-     * `//` line as a logical line but folds a block to one, and this file is on
-     * the `noExcessiveLinesPerFile` grandfather list, which is shrink-only. */
     const segmentCost = segments.reduce((sum, s) => sum + s.costUsd, 0);
     expect(segmentCost).toBeLessThanOrEqual(result?.estimatedCost ?? 0);
     expect(segmentCost).toBeCloseTo(0.3, 10);
   });
-  it("omits priced activitySegments when the token-event query is capped, leaving activitySegmentRows for the renderer (FEA-2275 / ISS-4446)", async () => {
-    /* At the cap the per-event sum is truncated, so shipping a per-phase COST
-     * built from it would under-report and diverge from the cap-aware
-     * estimatedCost. The priced breakdown is therefore omitted. It is NOT
-     * replaced by a single unclassified segment: the raw activitySegmentRows
-     * still ship, so the renderer re-derives the per-phase breakdown from the
-     * tiling with cost marked unavailable (ISS-4446: cost-unavailable ≠
-     * no-attribution), agreeing with the Activity phases strip. */
-    const cappedEvents = Array.from(
-      { length: SESSION_DETAIL_TOKEN_EVENT_MAX_ROWS },
-      (_unused, index) => ({
-        eventCreatedAt: new Date(2_000_000_000_000 + index),
-        estimatedCost: 0.001,
-        inputTokens: 1,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-      })
-    );
-    const findFirst = vi.fn().mockResolvedValue(
-      buildSessionDetailRecord({
-        estimatedCost: 0.25,
-        artifact: {
-          organizationId: "org-1",
-          name: "Session One",
-          status: SESSION_STATUS.INACTIVE,
-          slug: "SES-1",
-          project: null,
-        },
-        activitySegmentRows: [
-          {
-            phase: "implement",
-            startMs: 0,
-            endMs: 10 ** 13,
-            confidence: 0.9,
-            evidenceLayers: ["structural"],
-            classifierVersion: 1,
-            workItemRef: null,
-            subagentId: null,
-          },
-        ],
-        tokenEvents: cappedEvents,
-      })
-    );
-
-    installDb({ sessionDetail: { findFirst } });
-
-    const result = await agentSessionsService.findSessionDetail({
-      id: "session-1",
-      organizationId: "org-1",
-    });
-
-    // Priced segments omitted (not a truncated under-report); the raw rows
-    // remain so the renderer shows the cost-unavailable per-phase breakdown.
-    expect(result?.activitySegments).toBeUndefined();
-    expect(result?.activitySegmentRows?.length).toBeGreaterThan(0);
-    // estimatedCost falls back to the stored rollup, not the truncated $10 sum.
-    expect(result?.estimatedCost).toBe(0.25);
-  });
   it("never surfaces turn text on the cloud read, even from a legacy row that still carries it", async () => {
-    // FEA-2718 defense-in-depth: the summary/data columns are dropped, but a
-    // stale in-memory row (or a mock) might still carry raw content. The read
-    // maps ONLY the retained columns, so no turn/tool text can leak — there is
-    // no longer any redaction step because the fields never reach the surface.
     const rawContentData = {
       filePath: "src/safe.ts",
       content: "file contents",
@@ -655,7 +522,6 @@ describe("agentSessionsService", () => {
     const findFirst = vi.fn().mockResolvedValue(
       buildSessionDetailRecord({
         artifact: {
-          // Org SSOT asserted by the by-id session read (FEA-2734).
           organizationId: "org-1",
           name: "Session One",
           status: SESSION_STATUS.ACTIVE,
@@ -869,293 +735,5 @@ describe("agentSessionsService", () => {
       phaseIterations: {},
       phaseLoopbacks: [],
     });
-  });
-  it("includes source artifact metadata in session list responses", async () => {
-    const findMany = vi.fn().mockResolvedValue([
-      buildSessionListRecord({
-        sourceArtifactId: "0196f2df-5b7d-7e72-9e4c-8d8af9fba001",
-      }),
-    ]);
-    const count = vi.fn().mockResolvedValue(1);
-    const findArtifacts = vi
-      .fn()
-      .mockResolvedValue([buildSourceArtifactRecord()]);
-
-    installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        findMany,
-        count,
-      }),
-      artifact: {
-        findMany: findArtifacts,
-      },
-    });
-
-    await expect(
-      agentSessionsService.findSessions({
-        organizationId: "org-1",
-        /* FEA-3345: idle-count is computed only on an explicit `substantive`
-           (the fail-open default `all` hides nothing → idleCount 0). Pass it so
-           this test still exercises the source-artifact projection with a
-           non-zero idle count. */
-        filters: { quality: "substantive" },
-      })
-    ).resolves.toEqual({
-      items: [
-        expect.objectContaining({
-          id: "session-1",
-          sourceArtifactId: "0196f2df-5b7d-7e72-9e4c-8d8af9fba001",
-          sourceArtifact: {
-            id: "0196f2df-5b7d-7e72-9e4c-8d8af9fba001",
-            name: "Agent Platform PRD",
-            slug: "agent-platform-prd",
-            documentType: DocumentType.Prd,
-          },
-        }),
-      ],
-      total: 1,
-      // FEA-3284/FEA-3345: the shared count mock returns 1 for both the list total
-      // and the scoped idle count; an explicit `substantive` computes the latter.
-      idleCount: 1,
-      viewerScope: AgentSessionViewerScope.Organization,
-      pageInfo: DEFAULT_LIST_PAGE_ECHO,
-    });
-
-    expect(findArtifacts).toHaveBeenCalledWith({
-      where: {
-        organizationId: "org-1",
-        id: { in: ["0196f2df-5b7d-7e72-9e4c-8d8af9fba001"] },
-      },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        type: true,
-        subtype: true,
-      },
-    });
-  });
-
-  it("threads the per-session transcript disposition onto list rows (PRD-536 G1 Phase 3)", async () => {
-    const findMany = vi.fn().mockResolvedValue([buildSessionListRecord()]);
-    const count = vi.fn().mockResolvedValue(0);
-    // The page-wide transcript batch: a stale main transcript for this session's
-    // identity (externalSessionId "external-session-1" on computeTarget
-    // "target-1"). Uploaded, then a newer fingerprint observed → `stale`.
-    const transcriptFindMany = vi.fn().mockResolvedValue([
-      {
-        fileKey: MAIN_FILE_KEY,
-        uploadStatus: TranscriptUploadStatus.Uploaded,
-        uploadedAt: new Date("2026-05-20T17:00:00.000Z"),
-        lastObservedAt: new Date("2026-05-20T17:05:00.000Z"),
-        permanentFailureReason: null,
-        computeTargetId: "target-1",
-        externalSessionId: "external-session-1",
-      },
-    ]);
-
-    installDb({
-      sessionDetail: buildAgentSessionDbMock({ findMany, count }),
-      sessionTranscript: { findMany: transcriptFindMany },
-    });
-
-    const response = await agentSessionsService.findSessions({
-      organizationId: "org-1",
-      filters: {},
-    });
-
-    // The row carries the batched verdict, so the shared list-row affordance can
-    // render "Stale · Last synced …" without a per-row detail fetch.
-    expect(response.items[0]?.transcriptDisposition).toBe(
-      TranscriptDisposition.Stale
-    );
-    // The batch is scoped to the page's exact (computeTargetId,
-    // externalSessionId) identities within the org — a set of composite
-    // predicates so Postgres can use the (computeTargetId, externalSessionId,
-    // fileKey) unique index rather than scanning the org's whole transcript
-    // history on every list response (codex P2, PR #3457).
-    expect(transcriptFindMany).toHaveBeenCalledWith({
-      where: {
-        organizationId: "org-1",
-        OR: [
-          {
-            computeTargetId: "target-1",
-            externalSessionId: "external-session-1",
-          },
-        ],
-      },
-      select: expect.objectContaining({
-        fileKey: true,
-        computeTargetId: true,
-        externalSessionId: true,
-      }),
-    });
-  });
-
-  it("synthesizes transcriptDisposition `syncing` on a list row with no transcript rows (ISS-4621 list↔detail parity)", async () => {
-    const findMany = vi.fn().mockResolvedValue([buildSessionListRecord()]);
-    const count = vi.fn().mockResolvedValue(0);
-
-    installDb({
-      sessionDetail: buildAgentSessionDbMock({ findMany, count }),
-      // Default empty transcript batch: the session has no rows yet.
-      sessionTranscript: { findMany: vi.fn().mockResolvedValue([]) },
-    });
-
-    const response = await agentSessionsService.findSessions({
-      organizationId: "org-1",
-      filters: {},
-    });
-
-    // ISS-4621: a session always expects a `main` transcript (PRD AC6), so a
-    // requested identity with zero rows synthesizes `syncing` — matching the
-    // detail path, which synthesizes a `missing` main → `syncing`. Omitting it
-    // here (the prior behavior) made the list read `synced` while detail read
-    // `pending` for the same zero-transcript session.
-    expect(response.items[0]?.transcriptDisposition).toBe(
-      TranscriptDisposition.Syncing
-    );
-  });
-
-  it("does NOT report cloudSyncState synced when the required transcript blob is still syncing (ISS-4621, SES-78221 shape)", async () => {
-    const findMany = vi.fn().mockResolvedValue([buildSessionListRecord()]);
-    const count = vi.fn().mockResolvedValue(0);
-    // SES-78221 repro: full derived data on the session, but the `main`
-    // transcript blob never uploaded — a `pending` upload with no `uploadedAt`,
-    // which the availability derivation folds to `uploadPending` → the session
-    // disposition `syncing`. The derived-data lane is synced (the row exists in
-    // the cloud DB), but the blob lane is NOT, so the aggregate must be `pending`,
-    // not a false `synced`.
-    const transcriptFindMany = vi.fn().mockResolvedValue([
-      {
-        fileKey: MAIN_FILE_KEY,
-        uploadStatus: TranscriptUploadStatus.Pending,
-        uploadedAt: null,
-        lastObservedAt: new Date("2026-07-28T22:11:00.000Z"),
-        permanentFailureReason: null,
-        computeTargetId: "target-1",
-        externalSessionId: "external-session-1",
-      },
-    ]);
-
-    installDb({
-      sessionDetail: buildAgentSessionDbMock({ findMany, count }),
-      sessionTranscript: { findMany: transcriptFindMany },
-    });
-
-    const response = await agentSessionsService.findSessions({
-      organizationId: "org-1",
-      filters: {},
-    });
-
-    // The blob lane is behind ⇒ the row must NOT claim `synced`.
-    expect(response.items[0]?.transcriptDisposition).toBe(
-      TranscriptDisposition.Syncing
-    );
-    expect(response.items[0]?.cloudSyncState).toBe(
-      AgentSessionCloudSyncState.Pending
-    );
-  });
-
-  it("reports cloudSyncState pending while the transcript blob is between retry attempts (ISS-4621, failed upload)", async () => {
-    const findMany = vi.fn().mockResolvedValue([buildSessionListRecord()]);
-    const count = vi.fn().mockResolvedValue(0);
-    // A `failed` upload is the RETRYABLE verdict — the desktop re-queues with
-    // backoff, so the blob is still expected and not yet in the cloud. The row
-    // must read `pending` (cloud copy behind), same as the `syncing` case above;
-    // only `transcriptDisposition` carries the failure detail.
-    const transcriptFindMany = vi.fn().mockResolvedValue([
-      {
-        fileKey: MAIN_FILE_KEY,
-        uploadStatus: TranscriptUploadStatus.Failed,
-        uploadedAt: null,
-        lastObservedAt: new Date("2026-07-28T22:11:00.000Z"),
-        permanentFailureReason: null,
-        computeTargetId: "target-1",
-        externalSessionId: "external-session-1",
-      },
-    ]);
-
-    installDb({
-      sessionDetail: buildAgentSessionDbMock({ findMany, count }),
-      sessionTranscript: { findMany: transcriptFindMany },
-    });
-
-    const response = await agentSessionsService.findSessions({
-      organizationId: "org-1",
-      filters: {},
-    });
-
-    expect(response.items[0]?.transcriptDisposition).toBe(
-      TranscriptDisposition.FailedTransient
-    );
-    expect(response.items[0]?.cloudSyncState).toBe(
-      AgentSessionCloudSyncState.Pending
-    );
-  });
-
-  it("reports cloudSyncState synced when the transcript blob is uploaded and current (ISS-4621)", async () => {
-    const findMany = vi.fn().mockResolvedValue([buildSessionListRecord()]);
-    const count = vi.fn().mockResolvedValue(0);
-    // A caught-up `main` blob: uploaded, no newer fingerprint ⇒ `available` →
-    // disposition `synced`. Both lanes are caught up, so the row is truthfully
-    // `synced`. This also guards the mutation: were the derivation reverted to a
-    // hardcoded `synced`, the `syncing` case above would wrongly pass while this
-    // one still would — so the two cases together pin the reconciliation.
-    const transcriptFindMany = vi.fn().mockResolvedValue([
-      {
-        fileKey: MAIN_FILE_KEY,
-        uploadStatus: TranscriptUploadStatus.Uploaded,
-        uploadedAt: new Date("2026-07-28T22:11:00.000Z"),
-        lastObservedAt: new Date("2026-07-28T22:11:00.000Z"),
-        permanentFailureReason: null,
-        computeTargetId: "target-1",
-        externalSessionId: "external-session-1",
-      },
-    ]);
-
-    installDb({
-      sessionDetail: buildAgentSessionDbMock({ findMany, count }),
-      sessionTranscript: { findMany: transcriptFindMany },
-    });
-
-    const response = await agentSessionsService.findSessions({
-      organizationId: "org-1",
-      filters: {},
-    });
-
-    expect(response.items[0]?.transcriptDisposition).toBe(
-      TranscriptDisposition.Synced
-    );
-    expect(response.items[0]?.cloudSyncState).toBe(
-      AgentSessionCloudSyncState.Synced
-    );
-  });
-
-  it("reports cloudSyncState `pending` when the session has no transcript rows (ISS-4621 list↔detail parity: main is always expected)", async () => {
-    const findMany = vi.fn().mockResolvedValue([buildSessionListRecord()]);
-    const count = vi.fn().mockResolvedValue(0);
-
-    installDb({
-      sessionDetail: buildAgentSessionDbMock({ findMany, count }),
-      // No transcript rows ⇒ the list path synthesizes a `syncing` verdict for the
-      // requested identity (a `main` transcript is always expected), matching the
-      // detail path's synthesized `missing` main. The blob lane is behind, so the
-      // aggregate is `pending` — the same value detail reports for this session,
-      // instead of the prior list-only false `synced`.
-      sessionTranscript: { findMany: vi.fn().mockResolvedValue([]) },
-    });
-
-    const response = await agentSessionsService.findSessions({
-      organizationId: "org-1",
-      filters: {},
-    });
-
-    expect(response.items[0]?.transcriptDisposition).toBe(
-      TranscriptDisposition.Syncing
-    );
-    expect(response.items[0]?.cloudSyncState).toBe(
-      AgentSessionCloudSyncState.Pending
-    );
   });
 });

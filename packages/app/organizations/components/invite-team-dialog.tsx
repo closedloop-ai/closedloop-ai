@@ -27,40 +27,11 @@ type EmailRow = {
 };
 
 type InviteTeamDialogProps = {
-  /**
-   * The clickable affordance that opens the dialog. Rendered inside a
-   * `DialogTrigger asChild`, so it must be a single focusable element (e.g. a
-   * button or sidebar menu button). Surfaces supply their own so the trigger
-   * matches its host chrome (web onboarding vs. desktop sidebar).
-   *
-   * Optional, because a fully controlled host opens the dialog from an
-   * affordance that is not the dialog's own. Both spotlights need that, for
-   * different reasons: ISS-5490's web one opens from a button that unmounts
-   * with the spotlight in the same interaction, so the dialog has to outlive
-   * its opener rather than contain it; ISS-5489's desktop one pops from the
-   * topbar or the sidebar depending on breakpoint, where a second, hidden
-   * trigger just to satisfy this prop would put a stray focusable element in
-   * the shell.
-   */
   readonly trigger?: ReactNode;
-  /**
-   * Optional controlled open state. Omitted, the dialog owns its own — which is
-   * what the web onboarding step and the plain desktop sidebar item both want.
-   * ISS-5112 supplies it so a guest who signs up FROM the invite item gets the
-   * dialog they were reaching for, rather than having to find it again.
-   */
   readonly open?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
 };
 
-/**
- * Shared "Invite your team" affordance (PRD-532 §5.4 / M9). Collects emails and
- * mints real Clerk org invitations through the BFF route
- * `POST /organizations/invitations` via {@link useInviteMembers}. On accept,
- * Clerk's `organizationMembership.created` webhook syncs a durable MEMBER into
- * the caller's existing org. Consumed by both the web onboarding step and the
- * desktop sidebar.
- */
 export function InviteTeamDialog({
   trigger,
   open: controlledOpen,
@@ -70,9 +41,6 @@ export function InviteTeamDialog({
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = useCallback(
     (next: boolean) => {
-      // Both, always: the internal state keeps the uncontrolled callers working
-      // untouched, and the callback lets a controlled host stay in step with a
-      // close the dialog decided on itself (Escape, overlay, a sent invite).
       setUncontrolledOpen(next);
       onOpenChange?.(next);
     },
@@ -129,9 +97,6 @@ export function InviteTeamDialog({
         role: OrgInviteRole.Member,
       });
 
-      // The route returns 200 even when Clerk rejects individual emails
-      // (per-email `status: "failed"`). Inspect the batch outcome rather than
-      // assuming success: only reset + close when every invite landed.
       const failedEmails = result.results
         .filter((r) => r.status === InviteMemberStatus.Failed)
         .map((r) => r.email);
@@ -155,9 +120,6 @@ export function InviteTeamDialog({
         error instanceof Error ? error.message : "Failed to send invitations";
       toast.error(message);
     }
-    // `setOpen` is now a callback rather than a raw setState, so it is a real
-    // dependency: a host that swaps its `onOpenChange` must not leave this
-    // closure calling the previous one.
   }, [inviteMembers, invalidEmails, validEmails, resetRows, setOpen]);
 
   const isSending = inviteMembers.isPending;
@@ -176,12 +138,6 @@ export function InviteTeamDialog({
 
         <div className="space-y-2">
           {rows.map((row, index) => {
-            // Only rows past the first need a distinguishing number in their
-            // label — with a single row "Email address" is already unambiguous,
-            // and appending "row 1" there would just be noise. Once a second
-            // row exists, every row's Input and remove button would otherwise
-            // share the exact same aria-label, and a screen reader user tabbing
-            // through the list would have no way to tell which is which.
             const rowNumber = rows.length > 1 ? index + 1 : null;
             return (
               <div className="flex items-center gap-2" key={row.id}>

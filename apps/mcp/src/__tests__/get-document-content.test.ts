@@ -379,8 +379,6 @@ describe("get-document-content MCP tool", () => {
       {
         code: ZodIssueCode.TooBig,
         origin: "number",
-        // The cap is module-private in get-document-content.ts, so it is
-        // bracketed by the 65_536-accepted assertion above rather than named.
         allowUnpinnedBound: true,
       }
     );

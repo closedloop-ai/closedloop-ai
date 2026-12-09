@@ -9,7 +9,6 @@ import {
 } from "./comment.ts";
 import { CommentAnchorKind } from "./comment-anchor-kind.ts";
 
-/** Server-computed placement of a thread's anchor against the current artifact. */
 export const CommentAnchorState = {
   Anchored: "ANCHORED",
   Moved: "MOVED",
@@ -26,7 +25,6 @@ export const CodeCommentSide = {
 export type CodeCommentSide =
   (typeof CodeCommentSide)[keyof typeof CodeCommentSide];
 
-/** Version of the `{ v, ...anchor }` envelope stored in `CommentThread.anchor`. */
 export const COMMENT_ANCHOR_SCHEMA_VERSION = 1 as const;
 
 export const COMMENT_ANCHOR_PATH_MAX_LENGTH = 4096;
@@ -57,10 +55,6 @@ export type CommentAnchorTrace = {
   kind: typeof CommentAnchorKind.Trace;
 } & TraceTextAnchor;
 
-/**
- * `endLine` is `null` when GitHub reports the comment as outdated (`line: null`);
- * the thread's `anchorState` carries that as `OUTDATED`.
- */
 export type CommentAnchorCode = {
   kind: typeof CommentAnchorKind.Code;
   repository: string;
@@ -85,7 +79,6 @@ export type CommentAnchorSize = {
 
 export type CommentAnchorRect = CommentAnchorPoint & CommentAnchorSize;
 
-/** Identity is `prototypeVersionId` + `route` + `anchorId`; geometry is diagnostic only. */
 export type CommentAnchorPrototype = {
   kind: typeof CommentAnchorKind.Prototype;
   prototypeVersionId: string;
@@ -238,7 +231,6 @@ const storedCommentAnchorVersionSchema = z.object({
   v: z.literal(COMMENT_ANCHOR_SCHEMA_VERSION),
 });
 
-/** Shape of the `CommentThread.anchor` column. */
 export const storedCommentAnchorSchema: z.ZodType<StoredCommentAnchor> =
   z.intersection(storedCommentAnchorVersionSchema, commentAnchorSchema);
 
@@ -248,11 +240,6 @@ export function toStoredCommentAnchor(
   return { ...anchor, v: COMMENT_ANCHOR_SCHEMA_VERSION };
 }
 
-/**
- * Reads a stored anchor column. `absent` is a column not yet backfilled,
- * `unknown_version` an envelope newer than this build, and `invalid` a corrupt
- * value; the caller reports the last two rather than coercing them.
- */
 export function parseStoredCommentAnchor(
   value: unknown
 ): StoredCommentAnchorRead {
@@ -308,10 +295,6 @@ const storedCommentAnchorEnvelopeProbeSchema = z.object({
   v: z.number().int().positive(),
 });
 
-/**
- * GitHub numbers lines per diff side, so the order check applies only when
- * the range starts and ends on the same side.
- */
 function addCodeAnchorLineIssues(
   anchor: CommentAnchorCode,
   ctx: z.RefinementCtx

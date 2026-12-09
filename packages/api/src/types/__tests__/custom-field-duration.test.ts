@@ -1,9 +1,3 @@
-/**
- * ISS-7210 — DURATION custom field parsing and formatting.
- *
- * The canonical storage unit is milliseconds; these tests are what pin it, so a
- * change to seconds fails here before it reaches a stored column.
- */
 import { describe, expect, it } from "vitest";
 import {
   formatCustomFieldDurationMs,
@@ -17,10 +11,6 @@ import {
 
 describe("formatCustomFieldDurationMs — a measured zero is not an absence", () => {
   it('renders a real measured zero as "0s"', () => {
-    // The distinction is the whole point: "never measured" and "measured, and
-    // it took no time" are different facts about a cycle-time column. Absence
-    // is the CALLER\'s to render (computeDisplayValue returns "" before it ever
-    // reaches here), so this function must never turn a 0 into an empty string.
     expect(formatCustomFieldDurationMs(0)).toBe("0s");
   });
 
@@ -53,11 +43,6 @@ describe("formatCustomFieldDurationMs — unit ladder", () => {
   });
 
   it("refuses to render a value that is not a duration at all", () => {
-    // Defensive only — the documented precondition is a valid duration, and
-    // computeDisplayValue routes a corrupt row to plain number formatting so the
-    // bad value stays visible AND stays distinct from an unset field. What this
-    // pins is that no negative or non-finite input can ever emit a span string
-    // that would read as a real measurement.
     expect(formatCustomFieldDurationMs(-1)).toBe("");
     expect(formatCustomFieldDurationMs(Number.POSITIVE_INFINITY)).toBe("");
     expect(formatCustomFieldDurationMs(Number.NaN)).toBe("");
@@ -93,10 +78,6 @@ describe("parseCustomFieldDurationMs", () => {
   });
 
   it("returns null rather than Infinity when the digits overflow a double", () => {
-    // The regexes bound the SHAPE of the input, not its magnitude, so a long
-    // enough run of digits reaches Number() as Infinity. Infinity is not null,
-    // so an unguarded parse would report "this is a duration" and put a
-    // non-finite span in a column that must hold a finite one.
     const overflowing = "9".repeat(320);
 
     expect(parseCustomFieldDurationMs(overflowing)).toBeNull();

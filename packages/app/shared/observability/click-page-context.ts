@@ -8,8 +8,6 @@ const ROUTES: readonly (readonly [string, Page])[] = [
   ["/branches/:id", Page.BranchDetail],
   ["/agents", Page.Agents],
   ["/agents/:id", Page.AgentDetail],
-  ["/packs", Page.Packs],
-  ["/packs/:id", Page.PackDetail],
   ["/issues", Page.Issues],
   ["/issues/:id", Page.IssueDetail],
   ["/documents", Page.Documents],
@@ -25,15 +23,13 @@ const ROUTES: readonly (readonly [string, Page])[] = [
   ["/insights", Page.Insights],
   ["/insights/lost-work", Page.LostWork],
   ["/insights/tokenops-waste", Page.TokenOpsWaste],
-  ["/judges-analytics", Page.JudgesAnalytics],
-  ["/judges-analytics/:metric", Page.JudgeMetric],
-  ["/admin/catalog", Page.Catalog],
+  ["/insights/token-capitalization", Page.TokenCapitalization],
   ["/settings/integrations/desktop/connect", Page.DesktopConnect],
   ["/settings/integrations/desktop/authorize", Page.DesktopAuthorize],
   ["/dashboard", Page.Dashboard],
   ["/inbox", Page.Inbox],
   ["/my-issues", Page.Issues],
-  ["/my-tasks", Page.MyTasks],
+  ["/my-artifacts", Page.MyTasks],
   ["/approvals", Page.Approvals],
   ["/requests", Page.Requests],
   ["/plans", Page.Plans],
@@ -44,7 +40,6 @@ const ROUTES: readonly (readonly [string, Page])[] = [
 
 const ROUTE_PARTS = routeParts(ROUTES);
 
-/** Returns only canonical names; org slugs, ids and query strings never leave the client. */
 export function pageNameForProductPath(path: string): Page {
   const parts = pathParts(path);
   const route = matchRoute(ROUTE_PARTS, parts);
@@ -68,8 +63,6 @@ export function pageNameForWebPath(path: string): Page {
       return Page.SignUp;
     case "sso-callback":
       return Page.SsoCallback;
-    case "onboarding":
-      return Page.Onboarding;
     case "connect":
       return Page.GitHubConnect;
     case "sessions":
@@ -92,7 +85,6 @@ const MARKETING_ROUTE_PARTS = routeParts([
   ["/legal/terms", Page.Terms],
 ]);
 
-/** Marketing and `/docs` paths, with or without a leading locale segment. */
 export function pageNameForMarketingPath(
   path: string,
   locales: readonly string[]

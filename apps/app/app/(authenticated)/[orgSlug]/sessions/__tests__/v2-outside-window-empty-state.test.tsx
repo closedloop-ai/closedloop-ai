@@ -16,17 +16,6 @@ import {
 } from "../../../__tests__/sessions-page-test-helpers";
 import SessionsPage from "../page";
 
-/**
- * ISS-11913 — the web host's half: an org whose sessions are all older than
- * the default 7d window.
- *
- * The page's list read is the module mock (windowed reads come back empty,
- * unwindowed ones hold a row), and the page's unwindowed probe runs for real
- * through the HTTP data source against a fixture `/agent-sessions` route — so
- * these cases fail if the page stops asking, asks with a window, or stops
- * handing the answer to the surface.
- */
-
 const DATE_RANGE_EMPTY_COPY =
   "No sessions were active in the selected date range.";
 
@@ -35,15 +24,12 @@ const OLDER_SESSION = {
   name: "Older than the window",
 };
 
-/** A probe the server never answers, to observe the body before it lands. */
 const PROBE_IN_FLIGHT = "in-flight";
 
-/** @see renderSessionsListBody — the surface's quiet pending treatment. */
 const SESSIONS_LIST_SKELETON_TEST_ID = "sessions-list-skeleton";
 
 let restoreContainerWidth: (() => void) | null = null;
 
-/** The `/agent-sessions` reads the probe issued, as the server saw them. */
 let probeRequests: URLSearchParams[] = [];
 
 beforeEach(() => {
@@ -68,7 +54,6 @@ describe("Sessions page — sessions outside the window (ISS-11913)", () => {
       screen.getByRole("button", { name: "Show all time" })
     ).toBeInTheDocument();
     expect(screen.queryByText(SESSIONS_GENUINELY_EMPTY_TITLE)).toBeNull();
-    // The probe is the whole population: one row, no window.
     expect(probeRequests).toHaveLength(1);
     expect(probeRequests[0]?.get("limit")).toBe("1");
     expect(probeRequests[0]?.has("startDate")).toBe(false);
@@ -86,8 +71,6 @@ describe("Sessions page — sessions outside the window (ISS-11913)", () => {
   });
 
   it("keeps Show all time when a refetch fails over the held empty page", async () => {
-    // ISS-7519: a refetch that fails over held data keeps that data's empty
-    // treatment, so the probe's answer for it must stand too.
     useAgentSessionsMock.mockImplementation(() => ({
       data: { items: [], total: 0, viewerScope: "organization" },
       isError: true,
@@ -127,10 +110,6 @@ describe("Sessions page — sessions outside the window (ISS-11913)", () => {
   });
 });
 
-/**
- * The page's list read: empty under any window, one row unbounded. `isSuccess`
- * is set because a settled read is the only one the probe may follow.
- */
 function mockWindowedListEmpty() {
   useAgentSessionsMock.mockImplementation((args: { startDate?: string }) => {
     const unwindowed = args?.startDate === undefined;

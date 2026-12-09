@@ -64,6 +64,7 @@ function comment(over: Partial<CommentRow> = {}): CommentRow {
     updatedAt: AT,
     reactions: [],
     attachments: [],
+    githubIssueCommentMirror: null,
     ...over,
   };
 }
@@ -169,5 +170,76 @@ describe("mapCommentThreadDto reactions and attachments (PLN-2187 T-2.1)", () =>
 
     expect(liveblocks?.mentions).toEqual([OTHER]);
     expect(native?.mentions).toEqual([VIEWER]);
+  });
+});
+
+describe("mapCommentThreadDto mention text (PLN-2257 T-3.3)", () => {
+  const positioned = {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "cc " },
+          { type: "mention", attrs: { id: OTHER, label: "Oli Other" } },
+        ],
+      },
+    ],
+    mentions: [OTHER],
+  };
+  const renamed = new Map([
+    [
+      OTHER,
+      {
+        id: OTHER,
+        firstName: "Olivia",
+        lastName: "Other",
+        email: "oli@example.com",
+        avatarUrl: null,
+      },
+    ],
+  ]);
+
+  function mapOne(over: Partial<CommentRow>) {
+    return mapCommentThreadDto(row([comment(over)]), {
+      ...context,
+      authors: renamed,
+    })?.comments[0];
+  }
+
+  it("renders a RICH_V1 comment's mentions with current names and returns their ranges", () => {
+    const mapped = mapOne({ plainText: "cc @Oli Other", body: positioned });
+
+    expect(mapped?.body).toBe("cc @Olivia Other");
+    expect(mapped?.mentionRanges).toEqual([
+      { userId: OTHER, start: 3, end: 16 },
+    ]);
+  });
+
+  it("returns a RICH_V1 comment with no mention node as its plainText, omitting mentionRanges", () => {
+    const mapped = mapOne({
+      plainText: "cc @Oli Other",
+      body: {
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "other" }] },
+        ],
+        mentions: [OTHER],
+      },
+    });
+
+    expect(mapped?.body).toBe("cc @Oli Other");
+    expect(mapped).not.toHaveProperty("mentionRanges");
+  });
+
+  it("returns any other format's plainText even when its body holds mention nodes", () => {
+    const mapped = mapOne({
+      plainText: "stored text",
+      body: positioned,
+      bodyFormat: CommentBodyFormat.Markdown,
+    });
+
+    expect(mapped?.body).toBe("stored text");
+    expect(mapped).not.toHaveProperty("mentionRanges");
   });
 });

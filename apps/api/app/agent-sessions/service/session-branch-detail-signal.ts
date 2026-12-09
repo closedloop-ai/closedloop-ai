@@ -2,7 +2,6 @@ import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import type { TransactionClient } from "@repo/database";
 import { emitBranchDetailsChanged } from "@/app/branches/branch-detail-signal";
 
-/** Include retracted memberships as well as branches that still own the session. */
 export async function emitSessionBranchDetailChanged(
   tx: TransactionClient,
   organizationId: string,
@@ -14,8 +13,6 @@ export async function emitSessionBranchDetailChanged(
     organizationId,
     sessionArtifactId
   );
-  // Delivered only when the transaction containing the replacement commits.
-  // One statement for the whole union: a session can touch many branches.
   await emitBranchDetailsChanged(tx, organizationId, [
     ...new Set([...previousBranchIds, ...remainingBranchIds]),
   ]);

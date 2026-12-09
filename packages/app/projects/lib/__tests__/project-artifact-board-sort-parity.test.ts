@@ -5,7 +5,8 @@ import {
   type BoardSortParityCase,
   type BoardSortParityRow,
 } from "@repo/api/src/project-artifact-board-sort-parity.test-fixtures";
-import { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
+import { ArtifactType } from "@repo/api/src/types/artifact";
+import { BranchStatus } from "@repo/api/src/types/branch";
 import {
   ProjectArtifactBoardSort,
   ProjectArtifactBoardSortDirection,
@@ -27,19 +28,11 @@ import { describe, expect, it } from "vitest";
 const PROJECT = { id: "project-1", name: "Apollo" };
 const NO_ROW_OPTIONS = () => ({});
 
-/**
- * ISS-12929 (724-F5): the browser half of the board sort parity. The project
- * table's own comparators order the shared fixture, and the result must be
- * the order the board route returns for the same key, which
- * `apps/api/__tests__/integration/project-artifact-board-sort.test.ts`
- * asserts against the same table.
- */
 describe("ISS-12929 724-F5 board sort parity: browser comparators", () => {
   it("covers every sort key in both directions", () => {
     const covered = new Set(
       BOARD_SORT_PARITY_CASES.map(
-        (parityCase) =>
-          `${parityCase.by}:${parityCase.direction}:${parityCase.statusOrdering}`
+        (parityCase) => `${parityCase.by}:${parityCase.direction}`
       )
     );
     for (const by of Object.values(ProjectArtifactBoardSort)) {
@@ -49,26 +42,68 @@ describe("ISS-12929 724-F5 board sort parity: browser comparators", () => {
       for (const direction of Object.values(
         ProjectArtifactBoardSortDirection
       )) {
-        expect(covered).toContain(
-          `${by}:${direction}:${ArtifactSectionOrdering.Vocabulary}`
-        );
+        expect(covered).toContain(`${by}:${direction}`);
       }
     }
-    expect(covered).toContain(
-      `${ProjectArtifactBoardSort.Status}:${ProjectArtifactBoardSortDirection.Asc}:${ArtifactSectionOrdering.RootFirst}`
-    );
   });
 
   for (const parityCase of BOARD_SORT_PARITY_CASES) {
-    it(`${parityCase.by} ${parityCase.direction} (${parityCase.statusOrdering})`, () => {
-      expect(clientOrder(parityCase)).toEqual(parityCase.expected);
+    for (const ordering of ORDERINGS) {
+      it(`${parityCase.by} ${parityCase.direction} (${ordering.name})`, () => {
+        expect(clientOrder(parityCase, ordering.value)).toEqual(
+          parityCase.expected
+        );
+      });
+    }
+  }
+});
+
+describe("ISS-13971 board sort parity: projected Branch statuses", () => {
+  const branchRows: BoardSortParityRow[] = [
+    BranchStatus.Review,
+    BranchStatus.Blocked,
+    BranchStatus.Open,
+    BranchStatus.Merged,
+  ].map((status, index) => ({
+    assignee: null,
+    key: `branch-${status}`,
+    name: `branch ${status}`,
+    priority: null,
+    slug: null,
+    status,
+    subtype: null,
+    type: ArtifactType.Branch,
+    updatedMinutes: index,
+  }));
+  const ascending = [
+    `branch-${BranchStatus.Merged}`,
+    `branch-${BranchStatus.Blocked}`,
+    `branch-${BranchStatus.Open}`,
+    `branch-${BranchStatus.Review}`,
+  ];
+
+  for (const ordering of ORDERINGS) {
+    it(`sorts by Status label in both directions (${ordering.name})`, () => {
+      const order = (direction: ProjectArtifactBoardSortDirection) =>
+        clientOrder(
+          { by: ProjectArtifactBoardSort.Status, direction, expected: [] },
+          ordering.value,
+          branchRows
+        );
+      expect(order(ProjectArtifactBoardSortDirection.Asc)).toEqual(ascending);
+      expect(order(ProjectArtifactBoardSortDirection.Desc)).toEqual(
+        [...ascending].reverse()
+      );
     });
   }
 });
 
-/** The order the project table's comparators give one case. */
-function clientOrder(parityCase: BoardSortParityCase): string[] {
-  const artifacts = BOARD_SORT_PARITY_ROWS.map(toArtifact);
+function clientOrder(
+  parityCase: BoardSortParityCase,
+  ordering: TableViewOrdering,
+  rows: readonly BoardSortParityRow[] = BOARD_SORT_PARITY_ROWS
+): string[] {
+  const artifacts = rows.map(toArtifact);
   const treeData: ProjectTreeDetailsResponse = {
     externalParents: [],
     nodes: artifacts.map((root) => ({ children: [], root })),
@@ -79,7 +114,7 @@ function clientOrder(parityCase: BoardSortParityCase): string[] {
   });
   const { groups } = buildSortedGroups({
     documents,
-    ordering: orderingFor(parityCase.statusOrdering),
+    ordering,
     sortBy: parityCase.by as SortKey,
     sortDir: parityCase.direction,
     treeData,
@@ -87,11 +122,10 @@ function clientOrder(parityCase: BoardSortParityCase): string[] {
   return groups.map((group) => group.root.data.id);
 }
 
-function orderingFor(ordering: ArtifactSectionOrdering): TableViewOrdering {
-  return ordering === ArtifactSectionOrdering.RootFirst
-    ? rootFirstTableViewOrdering(NO_ROW_OPTIONS)
-    : DEFAULT_TABLE_VIEW_ORDERING;
-}
+const ORDERINGS = [
+  { name: "default", value: DEFAULT_TABLE_VIEW_ORDERING },
+  { name: "rootFirst", value: rootFirstTableViewOrdering(NO_ROW_OPTIONS) },
+];
 
 function toArtifact(row: BoardSortParityRow, index: number): DetailedArtifact {
   const updatedAt = new Date(

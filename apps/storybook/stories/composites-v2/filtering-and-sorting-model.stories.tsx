@@ -4,22 +4,21 @@ import {
   LIST_TOOLBAR_SEARCH_LABEL,
   LIST_TOOLBAR_SEARCH_PLACEHOLDER,
 } from "@repo/app/shared/components/list-toolbar-copy";
-import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import {
   buildFacetOnlyFiltersViewModel,
   NOOP_TABLE_FILTERS_CONTROLLER,
 } from "@repo/app/shared/lib/facet-filter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { NARROW_STORY_VIEWPORT } from "@repo/app/shared/storybook/narrow-story-viewport";
 import { FilterPopover } from "@repo/design-system/components/ui/filter-popover";
 import type { FilterRangeGroup } from "@repo/design-system/components/ui/table-filters";
 import {
   EMPTY_TABLE_GROUPING,
   TableGroupOrder,
 } from "@repo/design-system/components/ui/table-toolbar-model";
-import type { Decorator, Meta, StoryObj } from "@storybook/react";
+import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { MINIMAL_VIEWPORTS } from "storybook/viewport";
 import { ListSurfaceDemo } from "./filtering-and-sorting-model/filtering-and-sorting-model-demo";
 import {
   DEFAULT_VISIBLE_COLUMN_IDS,
@@ -31,6 +30,9 @@ const STATUS_ITEM_PATTERN = /^Status/;
 const ACTIVE_STATUS_LABEL = SESSION_STATUS_LABELS[SESSION_STATUS.ACTIVE];
 const ACTIVE_STATUS_CHIP_LABEL = `Status: ${ACTIVE_STATUS_LABEL}`;
 const COST_ITEM_PATTERN = /^Cost/;
+const OWNER_ITEM_PATTERN = /^Owner/;
+const OWNER_LANE = "Ottilie Eastwick";
+const STATUS_LANE = SESSION_STATUS.ACTIVE;
 const UPDATED_ITEM_PATTERN = /^Updated/;
 const SAVED_VIEW_GROUPING = {
   ...EMPTY_TABLE_GROUPING,
@@ -45,22 +47,9 @@ const SAVED_VIEW_COLUMNS = DEFAULT_VISIBLE_COLUMN_IDS.filter(
 );
 const SAVED_VIEW_METRICS = [...DEFAULT_VISIBLE_METRIC_KEYS, "active"];
 
-// The production toolbar renders the champions only with the ISS-12641 flag
-// open; this entry documents the champion contract, so it opens the flag.
-const withChampionControls: Decorator = (Story) => (
-  <FeatureFlagAdapterProvider
-    adapter={createStaticFeatureFlagAdapter({
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-    })}
-  >
-    <Story />
-  </FeatureFlagAdapterProvider>
-);
-
 const meta = {
   title: "Composites/Shared/Artifact List/Filtering and Sorting Model",
   tags: ["stable"],
-  decorators: [withChampionControls],
   parameters: { layout: "fullscreen", controls: { disable: true } },
 } satisfies Meta;
 
@@ -79,6 +68,10 @@ export const Default: Story = {
     });
     await expect(filterTrigger.querySelector("svg")).not.toBeNull();
     await userEvent.click(filterTrigger);
+
+    await userEvent.click(
+      await page.findByRole("button", { name: ADD_FILTER_LABEL })
+    );
     const statusItem = await page.findByRole("menuitem", {
       name: STATUS_ITEM_PATTERN,
     });
@@ -89,7 +82,7 @@ export const Default: Story = {
     await userEvent.click(
       await page.findByRole("menuitem", { name: ACTIVE_STATUS_LABEL })
     );
-    await userEvent.keyboard("{Escape}{Escape}");
+    await userEvent.keyboard("{Escape}{Escape}{Escape}");
 
     await expect(canvas.getByText(ACTIVE_STATUS_CHIP_LABEL)).toBeVisible();
     await userEvent.click(
@@ -248,11 +241,13 @@ export const RangeEscapeRecovery: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: FILTER_BUTTON_PATTERN })
     );
+    await userEvent.click(
+      await page.findByRole("button", { name: ADD_FILTER_LABEL })
+    );
     const rangeTrigger = await page.findByRole("menuitem", {
       name: COST_ITEM_PATTERN,
     });
-    // Open by keyboard: a pointer hover arms Radix's 100 ms hover-open timer,
-    // which reopens the submenu if Escape lands before it fires.
+
     rangeTrigger.focus();
     await userEvent.keyboard("{ArrowRight}");
     const minInput = await page.findByLabelText("Min");
@@ -266,7 +261,7 @@ export const RangeEscapeRecovery: Story = {
 };
 
 // No controls: each story is a cross-component fixture contract; the search,
-// range and List/Board states are one named story each.
+
 export const Search: Story = {
   render: () => <ListSurfaceDemo withSearch />,
   play: async ({ canvasElement }) => {
@@ -313,10 +308,35 @@ export const ListAndBoard: Story = {
     const [listView] = canvas.getAllByRole("radio", { name: "List view" });
     const [boardView] = canvas.getAllByRole("radio", { name: "Board view" });
     await expect(listView).toBeChecked();
+    await expect(
+      canvasElement.querySelector("[data-artifact-board-card]")
+    ).toBeNull();
     await userEvent.click(boardView!);
     await expect(
       canvas.getAllByRole("radio", { name: "Board view" })[0]
     ).toBeChecked();
+    await waitFor(() =>
+      expect(
+        canvasElement.querySelectorAll("[data-artifact-board-card]").length
+      ).toBeGreaterThan(0)
+    );
+    await expect(canvasElement.querySelector("[data-grid-row-id]")).toBeNull();
+
+    const laneIds = () =>
+      Array.from(
+        canvasElement.querySelectorAll("[data-artifact-board-lane]")
+      ).map((lane) => lane.getAttribute("data-artifact-board-lane"));
+    await expect(laneIds()).not.toContain(OWNER_LANE);
+    await userEvent.click(canvas.getByRole("button", { name: "Group" }));
+    const page = within(globalThis.document.body);
+    await userEvent.click(
+      await page.findByRole("combobox", { name: "Primary grouping field" })
+    );
+    await userEvent.click(
+      await page.findByRole("option", { name: OWNER_ITEM_PATTERN })
+    );
+    await waitFor(() => expect(laneIds()).toContain(OWNER_LANE));
+    await expect(laneIds()).not.toContain(STATUS_LANE);
   },
 };
 
@@ -328,6 +348,14 @@ export const Dark: Story = {
 export const Narrow: Story = {
   render: () => <ListSurfaceDemo initialStatuses={[SESSION_STATUS.ACTIVE]} />,
   globals: { viewport: { value: "390-844" } },
+  parameters: {
+    viewport: {
+      options: {
+        ...MINIMAL_VIEWPORTS,
+        "390-844": NARROW_STORY_VIEWPORT,
+      },
+    },
+  },
 };
 
 function RangeEscapeDemo() {
@@ -374,3 +402,5 @@ function metricValue(
       ?.querySelector('[data-slot="card-title"]') ?? null
   );
 }
+
+const ADD_FILTER_LABEL = "Add filter";

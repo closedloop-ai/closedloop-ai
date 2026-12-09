@@ -1,12 +1,3 @@
-/**
- * ISS-11409: the organization, team, user and settings reads Daveth moved from
- * `withAuth` to `withAnyAuth`.
- *
- * Runs the REAL auth wrappers; only the identity primitives underneath them
- * are replaced (see `route-auth-callers.test-helpers`). Each handler's first
- * org-scoped dependency is spied on, so a case proves the handler ran on
- * behalf of the caller the wrapper resolved, not merely that it answered.
- */
 import { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { beforeEach, describe, vi } from "vitest";
 import {
@@ -79,7 +70,6 @@ function organizationDetail(organizationId: string) {
   };
 }
 
-/** The user `GET /users/[id]` looks up, in the caller's own organization. */
 function lookupTarget(organizationId: string): CallerIdentity {
   return {
     userId: TARGET_USER_ID,

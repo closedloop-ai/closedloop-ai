@@ -1,10 +1,3 @@
-/**
- * FEA-3425 (PLN-1437 Phase 3 / Phase 4a): outcome matrix for the HTTP
- * diagnostics telemetry client. HTTP-only since Phase 4a — there is no socket
- * fallback, so every non-terminal outcome is a best-effort DROP. The
- * fire-and-forget policy never re-sends (a duplicate POST duplicates the Datadog
- * log line).
- */
 import assert from "node:assert/strict";
 import { DESKTOP_PLUGIN_VERSION_HEADER } from "@repo/api/src/types/desktop-write-lane";
 import { test } from "vitest";
@@ -19,17 +12,12 @@ const ORIGIN = "https://api.example.test";
 const TARGET = "target-1";
 const CLIENT_VERSION = "0.16.71";
 
-// The lane event is the wire event MINUS the protocol envelope
-// (`protocolVersion`/`messageId`/`timestamp`), which belongs to the socket
-// framing this HTTP lane replaced — the client posts the event verbatim and adds
-// no envelope. The fixture is spelled to that contract rather than cast to it,
-// so a field the lane does not actually carry cannot be asserted as posted.
 function makeEvent(): DesktopTelemetryLaneEvent {
   return {
     schemaVersion: "1",
-    category: "queue.stats_changed",
+    category: "store.perf.sample",
     severity: "info",
-    message: "queue stats sample",
+    message: "store perf sample",
     trace: { computeTargetId: TARGET },
   };
 }
@@ -169,7 +157,6 @@ test("FEA-3425: flush drains an in-flight telemetry send before resolving", asyn
     return receivedResponse();
   });
 
-  // Do NOT await send — it stays in-flight, gated on the fetch.
   client.send(makeEvent(), TARGET);
   const flushPromise = client.flush({ timeoutMs: 5000 }).then(() => {
     settled = true;

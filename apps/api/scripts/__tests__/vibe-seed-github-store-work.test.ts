@@ -1,8 +1,3 @@
-/**
- * ISS-12017: what the vibe seed's GitHub stages read out of a golden Desktop
- * store: the resolvable branch/PR/commit links, each pushed branch's work, and
- * the sync-wire refs the session-links stage re-delivers.
- */
 import type { DatabaseSync } from "node:sqlite";
 import {
   BranchLifecycleBoundaryKind,
@@ -224,7 +219,6 @@ describe("golden store GitHub corpus", () => {
         "Fix thing",
       ]);
       expect(branch?.pullRequests).toStrictEqual([]);
-      // ISS-12135: no recorded edit still leaves a change, not +0 -0.
       expect(branch?.files).toHaveLength(1);
       expect(branch?.files[0]?.additions).toBeGreaterThan(0);
       expect(branch?.commits[0]?.linesAdded).toBe(branch?.files[0]?.additions);

@@ -6,16 +6,23 @@ import {
 } from "@repo/api/src/types/comment";
 import { traceTextAnchorToCommentAnchor } from "@repo/api/src/types/comment-anchor";
 import { CommentPolicyKey } from "@repo/api/src/types/comment-capabilities";
-import type {
-  ArtifactCommentsResponse,
-  CommentThreadDto,
+import {
+  type ArtifactCommentsResponse,
+  CommentSyncStatus,
+  type CommentThreadDto,
 } from "@repo/api/src/types/comment-thread-dto";
 import {
   CommentsPaneOpenKey,
   CommentsPaneWidthKey,
+  DEFAULT_COMMENTS_WIDTH,
   showCommentsPaneTransiently,
 } from "@repo/app/shared/components/comments/use-comments-pane-state";
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
+import {
+  ARTIFACT_COMMENT_PARAM,
+  DEFAULT_TAB_PARAM,
+} from "@repo/app/shared/lib/detail-route-params";
+import { createDeferred } from "@repo/app/shared/test-fixtures/deferred";
 import {
   act,
   cleanup,
@@ -33,8 +40,10 @@ import {
   ORG_ID,
 } from "../../../../shared/comments/__tests__/comments-test-source";
 import type { CommentsDataSource } from "../../../../shared/comments/comments-data-source";
+import { COPY_COMMENT_LINK_LABEL } from "../../../../shared/components/comments/comment-control-labels";
 import {
   capabilitiesFor,
+  desktopSync,
   FULL_CAPABILITIES,
   githubThread,
   makeComment,
@@ -43,16 +52,15 @@ import {
   traceAnchor,
 } from "../../../../shared/components/comments/comments-pane.fixtures";
 import { CommentsPaneLoadStatus } from "../../../../shared/components/comments/comments-pane-model";
+import type { SessionComments } from "../../../../shared/components/comments/sessions/rendered-session-comments-sources";
 import { AppCoreStoryProviders } from "../../../../shared/storybook/decorators";
-import { DEFAULT_COMMENTS_WIDTH } from "../branch-comments-model";
+import { CODEX_REVIEW_SUMMARY_BODY } from "../../__tests__/pr-comment-provider-fixtures";
 import {
   BranchCommentsPaneContent,
   type BranchCommentsPaneProps,
   mergeBranchComments,
 } from "../branch-comments-pane";
-import type { BranchSessionComments } from "../branch-session-comments-sources";
 
-/** The pane's heading carries its count, so it is matched by its leading word. */
 const COMMENTS_HEADING = /^Comments/;
 
 const BRANCH = "branch-artifact";
@@ -105,7 +113,6 @@ function page(
   });
 }
 
-/** The server's reads: the Branch with or without a surface, and one Session. */
 function branchSource() {
   const source = fakeCommentsSource();
   source.list.mockImplementation((targetId, options = {}) => {
@@ -166,12 +173,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     globalThis.localStorage.clear();
   });
 
-  /**
-   * ISS-10980: the Branch Activity tab's comment rows link with `?comment=`,
-   * and the reader must land ON the thread, as they do from the Session tab.
-   * The shared pane marks the selected card `aria-current` and scrolls to it,
-   * so selecting it is the whole contract this pane owes.
-   */
   it("selects the addressed thread once it is listed", async () => {
     renderPane({
       activeTab: ArtifactDetailTab.Artifact,
@@ -189,7 +190,32 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     expect(addressed).not.toBeNull();
   });
 
-  /** A thread the address does not name must not be marked. */
+  it.each([
+    [ArtifactDetailTab.Artifact, BRANCH_DETAIL.id],
+    [ArtifactDetailTab.Sessions, SESSION_THREAD.id],
+  ])(
+    "copies a thread's ?comment= link on the pane's own %s tab (ISS-15115)",
+    async (activeTab, threadId) => {
+      const user = userEvent.setup();
+      renderPane({ activeTab });
+
+      const card = await waitFor(() => {
+        const found = document.querySelector<HTMLElement>(
+          `[data-thread-id="${threadId}"]`
+        );
+        expect(found).not.toBeNull();
+        return found as HTMLElement;
+      });
+      await user.click(
+        within(card).getByRole("button", { name: COPY_COMMENT_LINK_LABEL })
+      );
+      const copied = new URL(await navigator.clipboard.readText());
+
+      expect(copied.searchParams.get(DEFAULT_TAB_PARAM)).toBe(activeTab);
+      expect(copied.searchParams.get(ARTIFACT_COMMENT_PARAM)).toBe(threadId);
+    }
+  );
+
   it("marks only the addressed thread", async () => {
     renderPane({
       activeTab: ArtifactDetailTab.Artifact,
@@ -208,13 +234,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     ).toBeNull();
   });
 
-  /**
-   * The pane reads nothing while closed, so an address has to open it first or
-   * it would deadlock: closed means no read, and not-listed would mean no
-   * reveal. This is the arm that breaks that cycle. The reader followed a link
-   * and did not ask for the pane, so the saved hidden state stands (ISS-12300
-   * D6).
-   */
   it("opens a closed pane for an addressed thread without saving it open", async () => {
     globalThis.localStorage.setItem(
       CommentsPaneOpenKey.BranchArtifact,
@@ -234,10 +253,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     ).toBe("false");
   });
 
-  /**
-   * The reveal is keyed on the address, so a reader who hides the pane after
-   * landing is not fought on a later render.
-   */
   it("leaves a pane the reader hid after an addressed reveal hidden", async () => {
     const user = userEvent.setup();
     const pane = renderPane({
@@ -255,13 +270,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     ).toBeNull();
   });
 
-  /**
-   * Details and Activity have no collection (`scopeForTab` returns null), so
-   * an address cannot be shown there and must not drag the pane open. Without
-   * this the Activity tab's own link would open a pane showing the previous
-   * tab's threads and mark nothing. Moving to Branch details afterwards shows
-   * the saved hidden pane, which a reveal on the earlier tab would have shown.
-   */
   it.each([ArtifactDetailTab.Details, ArtifactDetailTab.Activity])(
     "ignores an address on %s, which has no collection",
     (activeTab) => {
@@ -285,13 +293,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     }
   );
 
-  /**
-   * whitlockk, #8619: the pane lists only the selected pull request's GitHub
-   * threads, so an address naming a thread on ANOTHER pull request must switch
-   * the selection to that pull request first, or the link opens a pane showing
-   * a different PR's comments. Driven through a host that owns the selection,
-   * so the case fails unless the switch actually brings the thread on screen.
-   */
   it("switches to an addressed GitHub thread's own pull request, then marks it", async () => {
     const onSelectPullRequest = vi.fn();
     render(
@@ -311,7 +312,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     });
   });
 
-  /** A thread already on the selected pull request needs no switch. */
   it("leaves the selection alone for a GitHub thread on the selected pull request", async () => {
     const onSelectPullRequest = vi.fn();
     renderPane(
@@ -328,11 +328,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     expect(onSelectPullRequest).not.toHaveBeenCalled();
   });
 
-  /**
-   * Until Branch details reports its selection there is nothing to compare
-   * against, and switching then would turn the default pull request into an
-   * explicit pick for a thread that was already on it.
-   */
   it("does not switch before Branch details reports a selected pull request", async () => {
     const onSelectPullRequest = vi.fn();
     const { source } = renderPane(
@@ -467,6 +462,141 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     expect(pending.has("s-6")).toBe(false);
   });
 
+  it("includes newly rendered Sessions while a peer read is in flight without losing existing peers", async () => {
+    const source = branchSource();
+    const pending = createDeferred<ArtifactCommentsResponse>();
+    const waitingSession = "session-waiting";
+    const newSession = "session-new";
+    const waiting = makeThread({
+      id: "waiting-thread",
+      artifactId: "waiting-artifact",
+      anchor: traceAnchor("Waiting passage", { sessionId: waitingSession }),
+    });
+    const added = makeThread({
+      id: "new-thread",
+      artifactId: "new-artifact",
+      anchor: traceAnchor("New passage", { sessionId: newSession }),
+    });
+    source.list.mockImplementation((id) => {
+      if (id === waitingSession) {
+        return pending.promise;
+      }
+      if (id === newSession) {
+        return page(added.artifactId, [added]);
+      }
+      return id === BRANCH
+        ? page(BRANCH, [])
+        : page(SESSION_ARTIFACT, [SESSION_THREAD]);
+    });
+    const pane = renderPane(
+      {
+        renderedSessions: {
+          coverageNote: null,
+          sessionIds: [SESSION, waitingSession],
+        },
+      },
+      source
+    );
+    await screen.findByText(`Body of ${SESSION_THREAD.id}`);
+    await waitFor(() =>
+      expect(source.list).toHaveBeenCalledWith(
+        waitingSession,
+        expect.anything()
+      )
+    );
+    pane.rerender({
+      renderedSessions: {
+        coverageNote: null,
+        sessionIds: [SESSION, waitingSession, newSession],
+      },
+    });
+    await screen.findByText(`Body of ${added.id}`);
+    expect(screen.getByText(`Body of ${SESSION_THREAD.id}`)).toBeVisible();
+    await act(async () =>
+      pending.resolve(await page(waiting.artifactId, [waiting]))
+    );
+    await screen.findByText(`Body of ${waiting.id}`);
+    expect(screen.getByText(`Body of ${added.id}`)).toBeVisible();
+    expect(screen.getByText(`Body of ${SESSION_THREAD.id}`)).toBeVisible();
+  });
+
+  it.each(["non-author", "no-retry-permission"])(
+    "keeps mixed-thread retry permissions and routes Session recovery to its owner (%s)",
+    async (denial) => {
+      const source = branchSource();
+      const timeline = makeThread({
+        ...BRANCH_TIMELINE,
+        anchor: traceAnchor("Timeline passage", { sessionId: SESSION }),
+        sync: desktopSync(CommentSyncStatus.Failed),
+      });
+      const session = {
+        ...SESSION_THREAD,
+        sync: desktopSync(CommentSyncStatus.Failed),
+      };
+      const denied = makeThread({
+        id: "denied-session-thread",
+        artifactId: SESSION_ARTIFACT,
+        anchor: traceAnchor("Peer passage", { sessionId: SESSION }),
+        sync: desktopSync(CommentSyncStatus.Failed),
+        permissions: {
+          ...session.permissions,
+          canRetrySync: denial !== "no-retry-permission",
+        },
+        comments: [
+          makeComment({
+            body: "Peer comment",
+            permissions: {
+              ...session.comments[0].permissions,
+              canEdit: denial !== "non-author",
+            },
+          }),
+        ],
+      });
+      source.list.mockImplementation((id) =>
+        id === BRANCH
+          ? page(BRANCH, [timeline])
+          : page(SESSION_ARTIFACT, [session, denied])
+      );
+      const recovered = {
+        ...session,
+        sync: desktopSync(CommentSyncStatus.Synced),
+      };
+      source.retrySync.mockResolvedValue(recovered);
+      renderPane({}, source);
+      await screen.findByText(`Body of ${session.id}`);
+      await screen.findByText(`Body of ${timeline.id}`);
+      await screen.findByText("Peer comment");
+      expect(
+        within(threadCard(timeline.id)).getByRole("button", {
+          name: "Retry syncing trace note",
+        })
+      ).toBeVisible();
+      expect(
+        within(threadCard(denied.id)).queryByRole("button", {
+          name: "Retry syncing trace note",
+        })
+      ).toBeNull();
+      await userEvent.setup().click(
+        within(threadCard(session.id)).getByRole("button", {
+          name: "Retry syncing trace note",
+        })
+      );
+      await waitFor(() =>
+        expect(
+          within(threadCard(session.id)).queryByRole("button", {
+            name: "Retry syncing trace note",
+          })
+        ).toBeNull()
+      );
+      expect(source.retrySync).toHaveBeenCalledExactlyOnceWith(session.id);
+      expect(
+        within(threadCard(timeline.id)).getByRole("button", {
+          name: "Retry syncing trace note",
+        })
+      ).toBeVisible();
+    }
+  );
+
   it("gives a GitHub thread its own source's capabilities: a link out and no reply", async () => {
     const { github, native } = await renderGithubDetails();
 
@@ -484,7 +614,6 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
   });
 
   it("gives a rendered Session's thread its Session's capabilities: resolve, which the timeline's thread lacks (ISS-12516)", async () => {
-    // On the rendered Session's trace, so the Sessions tab lists it.
     const timeline = makeThread({
       anchor: traceAnchor("Timeline passage", { row: 3, sessionId: SESSION }),
       artifactId: BRANCH,
@@ -534,6 +663,20 @@ describe("BranchCommentsPaneContent (PLN-2162 M6.2)", () => {
     expect(github).toHaveTextContent("const guarded = true;");
     expect(github).not.toHaveTextContent("```");
   });
+  it("shows a GitHub bot comment without its hidden metadata or tag soup (ISS-12621)", async () => {
+    const { github } = await renderGithubDetails(GITHUB_CODEX_SUMMARY);
+
+    expect(within(github).getByRole("table")).toHaveTextContent(
+      "2026-10-16T19:01:51.032680Z"
+    );
+    expect(github).toHaveTextContent("ℹ️ About Codex in GitHub");
+    expect(github).not.toHaveTextContent("codex-review-state");
+    expect(github).not.toHaveTextContent("commit_sha");
+    expect(github).not.toHaveTextContent("relative-time");
+    expect(github).not.toHaveTextContent("<details>");
+    expect(github).not.toHaveTextContent("<br/>");
+  });
+
   it("shows a failed Session read with nothing to show as the pane's failed read, and retries it", async () => {
     const user = userEvent.setup();
     const source = branchSource();
@@ -657,13 +800,14 @@ describe("mergeBranchComments", () => {
   const session = (
     status: CommentsPaneLoadStatus,
     threads: CommentThreadDto[] = []
-  ): BranchSessionComments => ({
+  ): SessionComments => ({
     capabilities: null,
     pendingDraftKeys: [],
     retry: vi.fn(),
     status,
     threads,
     writes: fakeWrites(),
+    attachmentPreviewUrl: vi.fn(),
   });
 
   it("is partial, never empty, while a rendered Session's read has not landed", () => {
@@ -743,21 +887,31 @@ const GITHUB_MARKDOWN = githubThread("gh-md", {
   ],
 });
 
-/** Branch details as the server lists it: the native policy names the collection. */
-async function renderGithubDetails() {
+const GITHUB_CODEX_SUMMARY = githubThread("gh-codex", {
+  artifactId: BRANCH,
+  comments: [
+    makeComment({
+      body: CODEX_REVIEW_SUMMARY_BODY,
+      permissions: NO_PERMISSIONS,
+      threadId: "gh-codex",
+    }),
+  ],
+});
+
+async function renderGithubDetails(githubThreadUnderTest = GITHUB_MARKDOWN) {
   const source = branchSource();
   source.list.mockImplementation(() =>
     Promise.resolve({
       artifactId: BRANCH,
       capabilities: capabilitiesFor(CommentPolicyKey.NativeBranch),
       nextCursor: null,
-      threads: [GITHUB_MARKDOWN, BRANCH_DETAIL],
+      threads: [githubThreadUnderTest, BRANCH_DETAIL],
     })
   );
   renderPane({ activeTab: ArtifactDetailTab.Artifact }, source);
   await screen.findByText(`Body of ${BRANCH_DETAIL.id}`);
   return {
-    github: threadCard(GITHUB_MARKDOWN.id),
+    github: threadCard(githubThreadUnderTest.id),
     native: threadCard(BRANCH_DETAIL.id),
   };
 }
@@ -772,7 +926,7 @@ function threadCard(id: string): HTMLElement {
   return element;
 }
 
-function fakeWrites(): BranchSessionComments["writes"] {
+function fakeWrites(): SessionComments["writes"] {
   const write = () => Promise.resolve();
   return {
     onCreateThread: write,
@@ -798,7 +952,6 @@ const GITHUB_OTHER_PR = githubThread("gh-other-pr", {
 
 const noop = () => undefined;
 
-/** Whether the pane renders `threadId`'s card AND marks it selected. */
 function isMarked(threadId: string): boolean {
   return (
     document
@@ -807,7 +960,6 @@ function isMarked(threadId: string): boolean {
   );
 }
 
-/** The Branch details read with a GitHub thread on pull request #2. */
 function otherPullRequestSource() {
   const source = fakeCommentsSource();
   source.list.mockImplementation(() =>
@@ -816,10 +968,6 @@ function otherPullRequestSource() {
   return source;
 }
 
-/**
- * Owns the selected pull request the way `BranchShellView` does, starting on
- * #1, so a switch the pane asks for reaches the pane's own scope.
- */
 function SelectedPullRequestHost({
   onSelectPullRequest,
   source,

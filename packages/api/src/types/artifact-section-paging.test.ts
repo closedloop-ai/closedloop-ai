@@ -18,11 +18,6 @@ const pageIds = (
   size: number
 ) => packSectionsIntoPages(sections, size).pages.map((page) => page.ids);
 
-/**
- * `size` enters as `unknown` so a `bigint` reaches the planner. `SectionSize`
- * declares `number`, but `apps/api` plans from a raw `count(*)`, which is the
- * boundary these cases exist for.
- */
 const rawSized = (key: string, size: unknown): SectionSize => ({
   key,
   size: size as number,
@@ -39,9 +34,6 @@ const UNCOUNTABLE_SIZES: Array<{ label: string; size: unknown }> = [
 
 describe("planSectionPages", () => {
   it("keeps a section that exactly fills the remaining space on the open page", () => {
-    // The boundary is `>`, not `>=`: 2 + 2 is not MORE than 4, so `b` belongs
-    // on the page `a` opened. A `>=` here splits a page that was exactly full
-    // and every later page shifts, which no other case in this file detects.
     expect(pageIds([section("a", 2), section("b", 2)], 4)).toEqual([
       ["a1", "a2", "b1", "b2"],
     ]);
@@ -107,8 +99,6 @@ describe("planSectionPages input validation", () => {
   });
 
   it("pages the same two sections once their keys differ", () => {
-    // Positive control for the throw above: identical shape, distinct keys, so
-    // a guard that fired on every multi-section call would fail here.
     const plan = packSectionsIntoPages(
       [
         { ids: ["a1", "a2"], key: "first" },

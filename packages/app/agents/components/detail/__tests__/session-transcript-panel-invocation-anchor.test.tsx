@@ -47,18 +47,12 @@ describe("SessionTranscriptPanel invocation anchors", () => {
     await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(2));
   });
 
-  // FEA-4252: the panel publishes a translator that maps a Session Timeline jump
-  // row (DB `session.turnItems` space) into the rendered trace's `_row` space.
-  // Here the rendered trace holds an extra leading turn, so the same logical
-  // prompt/tool live at higher rows than the timeline computed from the DB.
   it("publishes row translators that map between timeline and rendered rows", async () => {
     let translators: TraceRowTranslators | null = null;
-    // DB projection the timeline is computed from: prompt at row 0, tools at 1.
     const dbItems: TurnItem[] = [
       identifiedPrompt(0, "u-1", "first prompt"),
       dbTools(1, "toolu_a"),
     ];
-    // Rendered trace with a leading say turn, shifting the shared turns to 1/2.
     const renderedItems: TurnItem[] = [
       daySay(0),
       identifiedPrompt(1, "u-1", "first prompt"),
@@ -79,12 +73,9 @@ describe("SessionTranscriptPanel invocation anchors", () => {
 
     await waitFor(() => expect(translators).not.toBeNull());
     const resolved = translators as unknown as TraceRowTranslators;
-    // Forward: DB row 0 -> rendered row 1; DB row 1 -> rendered row 2 (distinct
-    // targets, not a fixed offset). The rendered trace has rows, so it is live.
     expect(resolved.toRendered(0)).toBe(1);
     expect(resolved.toRendered(1)).toBe(2);
     expect(resolved.hasRenderedRows).toBe(true);
-    // Reverse (the "you are here" marker): rendered row 2 -> DB row 1.
     expect(resolved.toTrace(2)).toBe(1);
   });
 });

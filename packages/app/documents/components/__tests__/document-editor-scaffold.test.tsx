@@ -56,17 +56,14 @@ function createDocumentDetail(
 
 describe("getSelectedContentForAttachmentVisibility", () => {
   test("uses the SELECTED version's own body while reading history", () => {
-    // The two derivations deliberately disagree here, and that is the point:
-    // visibility asks "is the reader looking at this image?" (the selected
-    // version), while the delete warning asks "would deleting it break the
-    // document?" (the latest saved body). Sharing one input made a historical
-    // view hide a file that version never renders.
     const document = createDocumentDetail();
 
     expect(
       getSelectedContentForAttachmentVisibility({
         currentVersion: 1,
         document,
+        hasEditorFailed: false,
+        isEditorReady: true,
         latestDraftContent: "Unsaved draft from a different selected version.",
       })
     ).toBe(selectedHistoricalContent);
@@ -74,6 +71,7 @@ describe("getSelectedContentForAttachmentVisibility", () => {
       getLatestContentForAttachmentWarnings({
         currentVersion: 1,
         document,
+        isEditorReady: true,
         latestDraftContent: "Unsaved draft from a different selected version.",
       })
     ).toBe(savedLatestContent);
@@ -86,9 +84,39 @@ describe("getSelectedContentForAttachmentVisibility", () => {
       getSelectedContentForAttachmentVisibility({
         currentVersion: 3,
         document: createDocumentDetail(),
+        hasEditorFailed: false,
+        isEditorReady: true,
         latestDraftContent,
       })
     ).toBe(latestDraftContent);
+  });
+
+  test("uses the selected version's saved body while the editor is loading, whatever version is selected", () => {
+    for (const currentVersion of [1, 3]) {
+      expect(
+        getSelectedContentForAttachmentVisibility({
+          currentVersion,
+          document: createDocumentDetail(),
+          hasEditorFailed: false,
+          isEditorReady: false,
+          latestDraftContent: "",
+        })
+      ).toBe(selectedHistoricalContent);
+    }
+  });
+
+  test("hides nothing once the editor has failed, whatever version is selected", () => {
+    for (const currentVersion of [1, 3]) {
+      expect(
+        getSelectedContentForAttachmentVisibility({
+          currentVersion,
+          document: createDocumentDetail(),
+          hasEditorFailed: true,
+          isEditorReady: false,
+          latestDraftContent: "Draft ![new](attachment://new-image).",
+        })
+      ).toBe("");
+    }
   });
 
   test("falls back to an empty body when the selected version has no content", () => {
@@ -101,6 +129,8 @@ describe("getSelectedContentForAttachmentVisibility", () => {
           ...document,
           version: { ...document.version, content: null },
         },
+        hasEditorFailed: false,
+        isEditorReady: true,
         latestDraftContent: "ignored",
       })
     ).toBe("");
@@ -113,6 +143,7 @@ describe("getLatestContentForAttachmentWarnings", () => {
       getLatestContentForAttachmentWarnings({
         currentVersion: 1,
         document: createDocumentDetail(),
+        isEditorReady: true,
         latestDraftContent: "Unsaved draft from a different selected version.",
       })
     ).toBe(savedLatestContent);
@@ -126,19 +157,31 @@ describe("getLatestContentForAttachmentWarnings", () => {
       getLatestContentForAttachmentWarnings({
         currentVersion: 3,
         document: createDocumentDetail(),
+        isEditorReady: true,
         latestDraftContent,
       })
     ).toBe(latestDraftContent);
   });
+
+  test("uses saved latest-version content until the latest version's editor is ready", () => {
+    expect(
+      getLatestContentForAttachmentWarnings({
+        currentVersion: 3,
+        document: createDocumentDetail(),
+        isEditorReady: false,
+        latestDraftContent: "",
+      })
+    ).toBe(savedLatestContent);
+  });
 });
 
-describe("resolveActiveRoomId (FEA-2404 Liveblocks mount-race gate)", () => {
+describe("resolveActiveRoomId (FEA-2404 room mount-race gate)", () => {
   const roomId = "org-1:FEA-1762";
 
   test("does not connect the room while the current user is still loading", () => {
     expect(
       resolveActiveRoomId({
-        liveblocksRoomId: roomId,
+        documentRoomId: roomId,
         isUserLoading: true,
         hasCurrentUser: false,
       })
@@ -148,7 +191,7 @@ describe("resolveActiveRoomId (FEA-2404 Liveblocks mount-race gate)", () => {
   test("does not connect the room when there is no current user yet", () => {
     expect(
       resolveActiveRoomId({
-        liveblocksRoomId: roomId,
+        documentRoomId: roomId,
         isUserLoading: false,
         hasCurrentUser: false,
       })
@@ -158,7 +201,7 @@ describe("resolveActiveRoomId (FEA-2404 Liveblocks mount-race gate)", () => {
   test("connects the room once the user/org context is ready", () => {
     expect(
       resolveActiveRoomId({
-        liveblocksRoomId: roomId,
+        documentRoomId: roomId,
         isUserLoading: false,
         hasCurrentUser: true,
       })
@@ -168,7 +211,7 @@ describe("resolveActiveRoomId (FEA-2404 Liveblocks mount-race gate)", () => {
   test("stays room-less when the artifact has no room even if ready", () => {
     expect(
       resolveActiveRoomId({
-        liveblocksRoomId: null,
+        documentRoomId: null,
         isUserLoading: false,
         hasCurrentUser: true,
       })

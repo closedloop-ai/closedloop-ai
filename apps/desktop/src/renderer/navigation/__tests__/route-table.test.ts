@@ -1,6 +1,8 @@
+import { BranchProductEligibility } from "@repo/api/src/types/branch-product-eligibility";
 import { SettingsPanelId } from "@repo/api/src/types/settings-panel";
 import { parseSettingsRouteParams } from "@repo/api/src/types/settings-route";
-import { packDetailPath } from "@repo/app/packs/lib/pack-routes";
+import { resolveBranchDetailsNavigation } from "@repo/app/branches/lib/branch-details-navigation";
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import {
   NAV_FROM_PARAM,
   NavReferrerSurface,
@@ -73,9 +75,15 @@ describe("matchRoute", () => {
     });
   });
 
+  it("degrades the renamed My Artifacts route to sessions (ISS-14869)", () => {
+    expect(matchRoute(MY_ARTIFACTS_NAV_PATH)).toEqual({
+      kind: "nav",
+      navId: "sessions",
+      params: {},
+    });
+  });
+
   it("maps /sessions/:id with a decoded param named like the web route", () => {
-    // Param key is `id` — shared session pages read useRouteParams().id
-    // (web route is /[orgSlug]/sessions/[id]).
     expect(matchRoute("/sessions/abc%2F123")).toEqual({
       kind: "session-detail",
       sessionId: "abc/123",
@@ -116,9 +124,22 @@ describe("matchRoute", () => {
     });
   });
 
+  it("maps the flag-off compatibility Branch href to branch-detail (ISS-13388)", () => {
+    const { href } = resolveBranchDetailsNavigation({
+      branchArtifactId: "b-1",
+      hasCompatibilityProviderFallback: true,
+      productEligibility: BranchProductEligibility.Eligible,
+      rolloutEnabled: false,
+    });
+    expect(href).not.toBeNull();
+    expect(matchRoute(href ?? "")).toEqual({
+      kind: "branch-detail",
+      branchId: "b-1",
+      params: { id: "b-1" },
+    });
+  });
+
   it("does not let /branches/:id shadow the /branches nav view", () => {
-    // Equal-segment-count matching means the 2-segment :id route can never
-    // capture the 1-segment list path.
     expect(matchRoute("/branches")).toEqual({
       kind: "nav",
       navId: "branches",
@@ -159,9 +180,6 @@ describe("href builders", () => {
   });
 
   it("round-trips a composite `owner/repo::branch` id intact", () => {
-    // The list-side id producer (Epic B/D) can emit `${repoFullName}::${branch}`
-    // with both `/` and `::`; the `encodeURIComponent`/`decodeSegment` pair must
-    // preserve it exactly so the detail page resolves the right branch.
     const id = "owner/repo::feat/x";
     expect(matchRoute(branchDetailHref(id))).toEqual({
       kind: "branch-detail",
@@ -170,11 +188,6 @@ describe("href builders", () => {
     });
   });
 
-  // FEA-4262 (desktop producer side): a session's Branch cross-link tags its
-  // branch-detail href with `?from=session` so Back resolves to the referring
-  // sessions list. Pinning the producer here keeps the branch-detail destination
-  // tests (which inject `from=session` directly) from staying green vacuously if
-  // this emission regresses.
   it("tags branchDetailHref with ?from=session when a referrer surface is given", () => {
     expect(branchDetailHref("b-1", NavReferrerSurface.Session)).toBe(
       `/branches/b-1?${NAV_FROM_PARAM}=${NavReferrerSurface.Session}`
@@ -235,9 +248,6 @@ describe("DESKTOP_SHELL_ROUTE_NAV_IDS", () => {
     expect(DESKTOP_SHELL_ROUTE_NAV_IDS[ShellNavigationRouteId.Dashboard]).toBe(
       NavId.Dashboard
     );
-    // The seed IS the landing. A `DEFAULT_NAV_ID` that disagreed is what opened
-    // Desktop on Sessions and left Dashboard reachable only through a second,
-    // experience-gated redirect.
     expect(DEFAULT_NAV_ID).toBe(DESKTOP_CANONICAL_LANDING_NAV_ID);
     expect(DEFAULT_NAV_ID).toBe(NavId.Dashboard);
   });
@@ -256,7 +266,6 @@ describe("DESKTOP_SHELL_ROUTE_NAV_IDS", () => {
       DESKTOP_DOCS_HELP_FEATURE_FLAG_KEY
     );
     expect(desktopGatesFor(ShellNavigationItemId.Agents)).toEqual([
-      desktopLabsContainerGate(),
       desktopLabsItemGate(DESKTOP_AGENTS_NAV_FEATURE_FLAG_KEY),
     ]);
     expect(desktopGatesFor(ShellNavigationItemId.Help)).toEqual([
@@ -264,12 +273,6 @@ describe("DESKTOP_SHELL_ROUTE_NAV_IDS", () => {
       desktopLabsItemGate(DESKTOP_DOCS_HELP_FEATURE_FLAG_KEY),
     ]);
     expect(desktopGatesFor(ShellNavigationItemId.Insights)).toEqual([
-      desktopLabsContainerGate(),
-    ]);
-    expect(desktopGatesFor(ShellNavigationItemId.Packs)).toEqual([
-      desktopLabsContainerGate(),
-    ]);
-    expect(desktopGatesFor(ShellNavigationItemId.Plans)).toEqual([
       desktopLabsContainerGate(),
     ]);
   });
@@ -291,8 +294,6 @@ describe("normalizeNavId", () => {
 
 describe("hashToHrefEntries", () => {
   it("seeds an empty hash with the landing view", () => {
-    // The launch seed. Anything else here means Desktop opens on a surface the
-    // user is then redirected away from.
     expect(hashToHrefEntries("")).toEqual(["/dashboard"]);
     expect(hashToHrefEntries("#")).toEqual(["/dashboard"]);
   });
@@ -322,24 +323,12 @@ describe("hashToHrefEntries", () => {
     ).toBe("/settings?from=command&tab=account");
   });
 
-  // ISS-10286: the aliases the Desktop App panel owns write the v2 `panel`
-  // vocabulary, so the path wins over a stale `?panel=` rather than a stale
-  // `?tab=`.
   it("replaces a stale panel on a Desktop App alias", () => {
     expect(
       normalizeRouteHref("/settings/security?from=command&panel=profile")
     ).toBe("/settings?from=command&panel=desktop-app");
   });
 
-  /**
-   * ISS-10286 split the aliases across two vocabularies, which is what made the
-   * CROSS direction reachable: an alias that writes `?tab=` cannot clear a
-   * stale `?panel=` by overwriting its own param, and `parseSettingsRouteParams`
-   * reads `panel` first — so before this, `/settings/account?panel=profile`
-   * opened Profile while the path said Account (tamsinb, #4032721366). Both
-   * directions, because clearing one vocabulary and not the other is exactly
-   * the half-fix that shipped.
-   */
   it("clears a stale panel when the alias writes the tab vocabulary", () => {
     expect(
       normalizeRouteHref("/settings/account?from=command&panel=profile")
@@ -352,8 +341,6 @@ describe("hashToHrefEntries", () => {
     ).toBe("/settings?from=command&panel=desktop-app");
   });
 
-  // Only the FIRST "?" delimits the query. A later one lives inside a value —
-  // here a `returnTo` that carries its own query — and must survive whole.
   it("keeps a query value that itself contains a question mark", () => {
     expect(
       normalizeRouteHref("/settings/security?returnTo=/branches?owner=grace")
@@ -415,9 +402,7 @@ describe("hashToHrefEntries", () => {
   });
 });
 
-// T-18.6 + FEA-4087: the retired Skills/Tools/Subagents Packs-Lab ids stay
-// removed, but "packs" is reclaimed as the real top-level Packs page (NavId.Packs).
-describe("NavId — retired Packs-Lab entries removed, Packs reclaimed (FEA-4087)", () => {
+describe("NavId — retired Packs-Lab entries and Packs removed", () => {
   it("does not include Skills, Tools, or Subagents in NavId", () => {
     const values = Object.values(NavId);
     expect(values).not.toContain("skills");
@@ -425,28 +410,23 @@ describe("NavId — retired Packs-Lab entries removed, Packs reclaimed (FEA-4087
     expect(values).not.toContain("subagents");
   });
 
-  it("includes Agents and the reclaimed Packs in NavId", () => {
+  it("includes Agents but not Packs in NavId", () => {
     expect(NavId.Agents).toBe("agents");
-    expect(NavId.Packs).toBe("packs");
+    expect(Object.values(NavId)).not.toContain("packs");
   });
 
-  // Type-level guard: ensure the NavId object does not have the retired keys,
-  // but does carry the reclaimed Packs key (FEA-4087).
-  it("has the Packs key but not Skills, Tools, or Subagents keys on the NavId object", () => {
-    expect("Packs" in NavId).toBe(true);
+  it("has no Packs, Skills, Tools, or Subagents keys on the NavId object", () => {
+    expect("Packs" in NavId).toBe(false);
     expect("Skills" in NavId).toBe(false);
     expect("Tools" in NavId).toBe(false);
     expect("Subagents" in NavId).toBe(false);
   });
 });
 
-describe("matchRoute — /packs is the Packs page; other Packs-Lab aliases → Agents (FEA-4087)", () => {
-  it("resolves /packs to the reclaimed NavId.Packs (no longer Agents)", () => {
-    expect(matchRoute("/packs")).toEqual({
-      kind: "nav",
-      navId: "packs",
-      params: {},
-    });
+describe("matchRoute — /packs is unmapped; other Packs-Lab aliases → Agents", () => {
+  it("leaves /packs and /packs/:id unmapped now the Packs page is removed", () => {
+    expect(matchRoute("/packs")).toBeNull();
+    expect(matchRoute("/packs/my-pack-id")).toBeNull();
   });
 
   it("redirects /skills to NavId.Agents", () => {
@@ -467,14 +447,6 @@ describe("matchRoute — /packs is the Packs page; other Packs-Lab aliases → A
 
   it("redirects /subagents to NavId.Agents", () => {
     expect(matchRoute("/subagents")).toEqual({
-      kind: "nav",
-      navId: "agents",
-      params: {},
-    });
-  });
-
-  it("maps /agents to the Agents workspace (not redirected)", () => {
-    expect(matchRoute("/agents")).toEqual({
       kind: "nav",
       navId: "agents",
       params: {},
@@ -512,49 +484,9 @@ describe("matchRoute — /packs is the Packs page; other Packs-Lab aliases → A
   });
 });
 
-describe("matchRoute pack detail (ISS-6925)", () => {
-  it("maps /packs/:id to the Packs view carrying a decoded `id` param", () => {
-    expect(matchRoute("/packs/my-pack-id")).toEqual({
-      kind: "nav",
-      navId: "packs",
-      params: { id: "my-pack-id" },
-    });
-  });
-
-  it("agrees with the shared path builder both shells link through", () => {
-    expect(matchRoute(packDetailPath("my-pack-id"))).toEqual({
-      kind: "nav",
-      navId: "packs",
-      params: { id: "my-pack-id" },
-    });
-  });
-
-  it("decodes an encoded id, so the host reads the same value web does", () => {
-    expect(matchRoute(packDetailPath("scope/pack"))).toEqual({
-      kind: "nav",
-      navId: "packs",
-      params: { id: "scope/pack" },
-    });
-  });
-
-  it("does not let /packs/:id shadow the /packs nav view", () => {
-    expect(matchRoute("/packs")).toEqual({
-      kind: "nav",
-      navId: "packs",
-      params: {},
-    });
-  });
-
-  it("returns null for malformed or wrong-arity pack paths", () => {
-    expect(matchRoute("/packs/")).toBeNull();
-    expect(matchRoute("/packs/a/b")).toBeNull();
-    expect(matchRoute("/packs/%")).toBeNull();
-  });
-});
-
-describe("normalizeNavId — 'packs' is the Packs page; other Packs-Lab values → Agents (FEA-4087)", () => {
-  it("passes 'packs' through to the reclaimed Packs nav (no longer Agents)", () => {
-    expect(normalizeNavId("packs")).toBe("packs");
+describe("normalizeNavId — 'packs' falls back; other Packs-Lab values → Agents", () => {
+  it("defaults a stored 'packs' nav id to the landing view", () => {
+    expect(normalizeNavId("packs")).toBe("dashboard");
   });
 
   it("maps legacy 'skills' hash tab to Agents", () => {
@@ -583,9 +515,9 @@ describe("normalizeNavId — 'packs' is the Packs page; other Packs-Lab values �
   });
 });
 
-describe("hashToHrefEntries — 'packs' tab → Packs page; other Packs-Lab tabs → Agents (FEA-4087)", () => {
-  it("migrates a 'packs' tab hash to the reclaimed Packs page (no longer Agents)", () => {
-    expect(hashToHrefEntries("#tab=packs")).toEqual(["/packs"]);
+describe("hashToHrefEntries — 'packs' tab falls back; other Packs-Lab tabs → Agents", () => {
+  it("migrates a 'packs' tab hash to the landing view", () => {
+    expect(hashToHrefEntries("#tab=packs")).toEqual(["/dashboard"]);
   });
 
   it("migrates a legacy skills tab hash to the Agents workspace", () => {
@@ -620,27 +552,11 @@ describe("agentDetailHref (T-18.6)", () => {
   });
 });
 
-/**
- * ISS-6642: the desktop twin of `e2e/agents-breadcrumb-encoding.spec.ts`.
- *
- * `matchPattern` decodes a captured segment exactly ONCE, so a double-encoded
- * href hands the agent-detail route a slug that is still percent-encoded and
- * still has no literal `::` — the identity codec misses it, the detail fetch
- * misses, and the crumb leaks `%3A%3A%2F%2F`. Web repairs that at its page
- * boundary (`normalizeAgentSlug`, ISS-4776) and had this route boundary as its
- * only repo-wide caller; desktop's route table now repairs it too.
- *
- * The assertions compare the two resolved routes to EACH OTHER rather than to a
- * literal: "the double-encoded href resolves to the same component" is the
- * claim, and pinning both sides to a constant is what lets the two paths drift
- * while both stay green.
- */
 const CANONICAL_AGENT_SLUG = "command:://cl-ci-babysit";
 
 describe("matchRoute agent-detail slug repair (ISS-6642)", () => {
   it("resolves a double-encoded href to the same component as the correctly-encoded one", () => {
     const correct = agentDetailHref(CANONICAL_AGENT_SLUG);
-    // What a router hop that encoded an ALREADY-encoded segment emits.
     const doubleEncoded = `/agents/${encodeURIComponent(encodeURIComponent(CANONICAL_AGENT_SLUG))}`;
     expect(doubleEncoded).not.toBe(correct);
 
@@ -652,9 +568,6 @@ describe("matchRoute agent-detail slug repair (ISS-6642)", () => {
       agentSlug: CANONICAL_AGENT_SLUG,
       params: { id: CANONICAL_AGENT_SLUG },
     });
-    // The identity the detail view, the fetch, and the crumb all key off. The
-    // raw `params.id` capture is deliberately NOT normalized, so this asserts
-    // the repaired field alone.
     expect(
       fromDoubleEncoded?.kind === "agent-detail"
         ? fromDoubleEncoded.agentSlug
@@ -665,9 +578,6 @@ describe("matchRoute agent-detail slug repair (ISS-6642)", () => {
   });
 
   it("leaves a slug whose key legitimately contains a literal % untouched", () => {
-    // The case the repair deliberately protects: `load%20test` is the real key,
-    // not an encoding of `load test`. It already carries a literal `::`, so a
-    // repair that decoded unconditionally would mangle it into `load test`.
     const slug = "tool::load%20test";
 
     expect(matchRoute(agentDetailHref(slug))).toEqual({
@@ -678,17 +588,6 @@ describe("matchRoute agent-detail slug repair (ISS-6642)", () => {
   });
 });
 
-/**
- * ISS-10286 — the `/settings/security` alias, driven through the two
- * production steps that decide where a user lands: the route table's rewrite,
- * and the Settings v2 parser that reads the result.
- *
- * The contract is that the request SURVIVES as a known panel id. ISS-10195 left
- * the desktop's machine-local controls with no v2 owner, and the legacy `?tab=`
- * spelling has had no reader since — so this link reached the parser naming
- * NOTHING and opened the default panel as if the user had browsed there. The
- * Labs → Desktop App panel is now its owner, so the same link resolves.
- */
 describe("the security deep link as Settings v2 reads it", () => {
   it("resolves to the Desktop App panel rather than naming nothing", () => {
     const href = normalizeRouteHref("/settings/security");
@@ -710,9 +609,6 @@ describe("the security deep link as Settings v2 reads it", () => {
     expect(params.returnTo).toBe("/branches");
   });
 
-  // The other half of the split, and the one a reader is most likely to assume
-  // away: Account did NOT move into this panel, so its alias still speaks the
-  // unread legacy vocabulary and still names no panel.
   it("leaves the account alias naming no panel at all", () => {
     const href = normalizeRouteHref("/settings/account");
     const query = href.slice(href.indexOf("?") + 1);

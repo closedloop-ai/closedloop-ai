@@ -58,12 +58,7 @@ describe("component detail page route handoff", () => {
       context
     );
     expect(response.status).toBe(200);
-    expect(mocks.detail).toHaveBeenCalledWith(
-      "org-1",
-      slug,
-      { userId: "user-1", clerkUserId: "clerk-1" },
-      { sessionCursor }
-    );
+    expect(mocks.detail).toHaveBeenCalledWith("org-1", slug, { sessionCursor });
     expect((await response.json()).data).toEqual({
       items: [],
       total: 73,
@@ -85,12 +80,9 @@ describe("component detail page route handoff", () => {
       context
     );
     expect(response.status).toBe(200);
-    expect(mocks.detail).toHaveBeenCalledWith(
-      "org-1",
-      slug,
-      { userId: "user-1", clerkUserId: "clerk-1" },
-      { invocationCursor: cursor }
-    );
+    expect(mocks.detail).toHaveBeenCalledWith("org-1", slug, {
+      invocationCursor: cursor,
+    });
   });
 
   it.each([sessionsRoute, invocationsRoute])(

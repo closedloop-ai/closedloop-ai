@@ -1,16 +1,5 @@
-/**
- * ISS-11668: the bar's lifecycle across parsing and the cloud sync, as ruled in
- * #symphony-dev on 2026-09-30 (Marisol): the bar leaves once parsing completes,
- * comes back once syncing begins, which only happens after the user's sync
- * election, shows parsing while parsing runs (alone or beside syncing), and
- * states dead letters before leaving.
- *
- * The status hooks are mocked through a mutable `inputs` bag, so every case that
- * moves an input calls `rerender()`. `useIngestProgress` also records the
- * `active` flag it was last handed, which is how a case tells a parked pass
- * (pollers released) from a running one.
- */
-
+import { TranscriptDisposition } from "@repo/api/src/types/transcript-disposition-constants";
+import { getTranscriptDispositionLabel } from "@repo/app/agents/lib/session-sync-status";
 import {
   BANNER_EXIT_ANIMATION_MS,
   DEFAULT_LABEL,
@@ -39,14 +28,15 @@ import {
 const REVEAL_DELAY_MS = 350;
 const MAINTENANCE_BRIDGE_MS = 2500;
 const PARSING_COUNTER = "261 / 270";
-/** Sessions synced over sessions to sync, unit-less (ISS-11668 ruling 10). */
 const SYNCING_COUNTER = "3 / 10";
-/** The same sync once every session is delivered. */
 const FINISHED_SYNC_COUNTS = {
   deliveredSessions: 10,
   inFlightTotalSessions: 10,
 };
 const FINISHED_SYNC_COUNTER = "10 / 10";
+const SYNCING_LABEL = getTranscriptDispositionLabel(
+  TranscriptDisposition.Syncing
+);
 const DEAD_LETTER_LINE =
   "2 source files could not sync. Local sessions remain available.";
 
@@ -129,15 +119,13 @@ describe("useStartupReadiness — parsing", () => {
     inputs.ingest = complete();
     await view.rerender({ syncElected: true });
 
-    // No exit and re-entry between the two: the sync counter replaces the
-    // parse counter in place.
     expect(screen.getByText(SYNCING_COUNTER)).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
       "30"
     );
   });
 
-  it("says what parsing says while syncing: the default label, a unit-less counter and the default progress name (ISS-11668 ruling 10)", async () => {
+  it("says the Syncing label while syncing (Daveth Oakhurst 2026-11-16, ISS-14255), with parsing's unit-less counter and default progress name (ISS-11668 ruling 10)", async () => {
     inputs.cloudSync = syncing();
     const view = mount({ syncElected: true });
     await view.advance(REVEAL_DELAY_MS + 50);
@@ -149,7 +137,8 @@ describe("useStartupReadiness — parsing", () => {
     await view.rerender({ syncElected: true });
 
     expect(screen.getByText(SYNCING_COUNTER)).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe(DEFAULT_LABEL);
+    expect(screen.getByRole("status").textContent).toBe(SYNCING_LABEL);
+    expect(SYNCING_LABEL).not.toBe(DEFAULT_LABEL);
     expect(screen.getByRole("progressbar").getAttribute("aria-label")).toBe(
       parsingName
     );
@@ -158,8 +147,6 @@ describe("useStartupReadiness — parsing", () => {
 
 describe("useStartupReadiness — the sync election", () => {
   it("never enters the sync before the user chooses a sync option", async () => {
-    // ISS-11592's latch: lanes gated on consent still owe work, which held the
-    // bar in the sync phase for as long as consent was unset.
     inputs.cloudSync = syncing();
     inputs.ingest = complete();
     const view = mount({ syncElected: false });
@@ -185,7 +172,7 @@ describe("useStartupReadiness — the sync election", () => {
     expect(inputs.lastActive).toBe(true);
     await view.advance(REVEAL_DELAY_MS + 50);
 
-    expect(screen.getByText(DEFAULT_LABEL)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(SYNCING_LABEL);
     expect(screen.getByText(SYNCING_COUNTER)).toBeTruthy();
   });
 
@@ -195,8 +182,6 @@ describe("useStartupReadiness — the sync election", () => {
     await view.advance(MAINTENANCE_BRIDGE_MS + 50);
     expect(inputs.lastActive).toBe(false);
 
-    // The statuses the pass parked on predate sign-in: no cloud in play, so the
-    // phase reads `Ready`. The pass must keep watching rather than stop there.
     await view.rerender({ syncElected: true });
     await view.advance(REVEAL_DELAY_MS + 50);
     expect(inputs.lastActive).toBe(true);
@@ -219,7 +204,6 @@ describe("useStartupReadiness — the sync election", () => {
     await view.rerender({ syncElected: true });
     await view.advance(MAINTENANCE_BRIDGE_MS + BANNER_EXIT_ANIMATION_MS);
     expect(screen.queryByRole("progressbar")).toBeNull();
-    // Still watching: the bar shows whenever syncing happens (Marisol, 2026-10-01).
     expect(inputs.lastActive).toBe(true);
 
     inputs.cloudSync = syncing();
@@ -237,7 +221,6 @@ describe("useStartupReadiness — dead letters", () => {
     await view.advance(REVEAL_DELAY_MS + 50);
     expect(screen.getByText(SYNCING_COUNTER)).toBeTruthy();
 
-    // Past the dead-letter hold: the bar is still reporting the sync.
     await view.advance(SYNC_DEAD_LETTER_HOLD_MS + 100);
     expect(screen.getByText(SYNCING_COUNTER)).toBeTruthy();
     expect(inputs.lastActive).toBe(true);
@@ -250,8 +233,6 @@ describe("useStartupReadiness — dead letters", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  // ISS-11668 ruling 15 (operator, 2026-10-02): a finished sync slides out on
-  // its own counter, never the parse counter.
   it("slides out on the finished sync's own counter, never the parse counter", async () => {
     inputs.ingest = complete();
     inputs.cloudSync = syncing();
@@ -261,7 +242,6 @@ describe("useStartupReadiness — dead letters", () => {
 
     inputs.cloudSync = { ...CAUGHT_UP_CLOUD_SYNC, ...FINISHED_SYNC_COUNTS };
     await view.rerender({ syncElected: true });
-    // Mid-exit: still on screen, on the sync's final counter.
     expect(screen.getByText(FINISHED_SYNC_COUNTER)).toBeTruthy();
     expect(screen.queryByText(PARSING_COUNTER)).toBeNull();
 
@@ -282,12 +262,10 @@ describe("useStartupReadiness — dead letters", () => {
     await view.advance(100 + BANNER_EXIT_ANIMATION_MS);
     expect(screen.queryByRole("progressbar")).toBeNull();
 
-    // Stated once: the same dead letters do not bring the bar back.
     await view.advance(SYNC_DEAD_LETTER_HOLD_MS + REVEAL_DELAY_MS);
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(inputs.lastActive).toBe(true);
 
-    // The next sync states them again once it ends.
     inputs.cloudSync = { ...syncing(), deadLetteredSessions: 2 };
     await view.rerender({ syncElected: true });
     await view.advance(REVEAL_DELAY_MS + 50);
@@ -297,6 +275,148 @@ describe("useStartupReadiness — dead letters", () => {
     await view.rerender({ syncElected: true });
     await view.advance(REVEAL_DELAY_MS + 50);
     expect(screen.getByText(DEAD_LETTER_LINE)).toBeTruthy();
+  });
+});
+
+describe("useStartupReadiness: startup catch-up", () => {
+  it("counts delivered over the catch-up total, and leaves when it completes while the lane still owes an active session", async () => {
+    inputs.ingest = complete();
+    inputs.cloudSync = {
+      ...syncing(),
+      startupCatchUp: {
+        totalSessions: 4,
+        deliveredSessions: 1,
+        complete: false,
+      },
+    };
+    const view = mount({ syncElected: true });
+    await view.advance(REVEAL_DELAY_MS + 50);
+    expect(screen.getByText("1 / 4")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(SYNCING_LABEL);
+
+    inputs.cloudSync = {
+      ...syncing(),
+      startupCatchUp: {
+        totalSessions: 4,
+        deliveredSessions: 4,
+        complete: true,
+      },
+    };
+    await view.rerender({ syncElected: true });
+    expect(screen.getByText("4 / 4")).toBeTruthy();
+
+    await view.advance(BANNER_EXIT_ANIMATION_MS);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    inputs.cloudSync = {
+      ...syncing(),
+      pendingBackfillSessions: 0,
+      pendingIncrementalSessions: 1,
+      startupCatchUp: {
+        totalSessions: 4,
+        deliveredSessions: 4,
+        complete: true,
+      },
+    };
+    await view.rerender({ syncElected: true });
+    await view.advance(REVEAL_DELAY_MS + 50);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("ends a catch-up with dead letters below its total, on the dead-letter line", async () => {
+    inputs.ingest = complete();
+    inputs.cloudSync = {
+      ...syncing(),
+      deadLetteredSessions: 2,
+      startupCatchUp: {
+        totalSessions: 3,
+        deliveredSessions: 1,
+        complete: false,
+      },
+    };
+    const view = mount({ syncElected: true });
+    await view.advance(REVEAL_DELAY_MS + 50);
+    expect(screen.getByText("1 / 3")).toBeTruthy();
+
+    inputs.cloudSync = {
+      ...syncing(),
+      pendingBackfillSessions: 0,
+      pendingIncrementalSessions: 1,
+      deadLetteredSessions: 2,
+      startupCatchUp: {
+        totalSessions: 3,
+        deliveredSessions: 1,
+        complete: true,
+      },
+    };
+    await view.rerender({ syncElected: true });
+    await view.advance(REVEAL_DELAY_MS + 50);
+    expect(screen.getByText(DEAD_LETTER_LINE)).toBeTruthy();
+
+    await view.advance(SYNC_DEAD_LETTER_HOLD_MS + BANNER_EXIT_ANIMATION_MS);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("shows no counter for a corrupt catch-up reading, not the delivered pair", async () => {
+    inputs.ingest = complete();
+    inputs.cloudSync = {
+      ...syncing(),
+      startupCatchUp: {
+        totalSessions: 4,
+        deliveredSessions: Number.NaN,
+        complete: false,
+      },
+    };
+    const view = mount({ syncElected: true });
+    await view.advance(REVEAL_DELAY_MS + 50);
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(SYNCING_LABEL);
+    expect(screen.queryByText(SYNCING_COUNTER)).toBeNull();
+  });
+
+  it("returns for a new unit after the catch-up completed, and leaves when that unit is delivered", async () => {
+    inputs.ingest = complete();
+    inputs.cloudSync = {
+      ...syncing(),
+      startupCatchUp: {
+        totalSessions: 4,
+        deliveredSessions: 4,
+        complete: true,
+      },
+    };
+    const view = mount({ syncElected: true });
+    await view.advance(REVEAL_DELAY_MS + 50);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    inputs.cloudSync = {
+      ...syncing(),
+      pendingBackfillSessions: 0,
+      pendingIncrementalSessions: 1,
+      startupCatchUp: {
+        totalSessions: 1,
+        deliveredSessions: 0,
+        complete: false,
+      },
+    };
+    await view.rerender({ syncElected: true });
+    await view.advance(REVEAL_DELAY_MS + 50);
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(screen.getByText("0 / 1")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(SYNCING_LABEL);
+
+    inputs.cloudSync = {
+      ...syncing(),
+      pendingBackfillSessions: 0,
+      pendingIncrementalSessions: 0,
+      startupCatchUp: {
+        totalSessions: 1,
+        deliveredSessions: 1,
+        complete: true,
+      },
+    };
+    await view.rerender({ syncElected: true });
+    expect(screen.getByText("1 / 1")).toBeTruthy();
+    await view.advance(BANNER_EXIT_ANIMATION_MS);
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 });
 
@@ -320,7 +440,6 @@ function complete(): IngestProgress {
   };
 }
 
-/** A backfill under way: 3 of 10 sessions delivered, 7 still owed. */
 function syncing(): CloudSyncProgress {
   return {
     ...CAUGHT_UP_CLOUD_SYNC,
@@ -332,10 +451,6 @@ function syncing(): CloudSyncProgress {
   };
 }
 
-/**
- * Rendered the way the onboarding host renders it: the pass is the resolver's
- * override, and the finished parse is the onboarding-derived fallback beside it.
- */
 function Surface({ syncElected }: { syncElected: boolean }) {
   const override = useStartupReadiness({
     analysis: MEASURED_ANALYSIS,

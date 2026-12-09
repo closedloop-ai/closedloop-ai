@@ -1,15 +1,3 @@
-/**
- * @file collector-manager-shutdown-abandon.test.ts
- * @description ISS-5262 — the collector import lane must not call an
- * intentional shutdown a failure.
- *
- * `collector claude import failed: db-host exited (code: 0)` landed AFTER
- * `shutdown sequence end: clean`, which made the shutdown verdict a lie: the
- * import did not fail, the db-host went away underneath it because the user
- * quit. This pins the call site — `runImportFor`'s catch — actually consulting
- * the shutdown classifier, so deleting that branch turns the assertion red
- * rather than leaving a green suite behind a helper nobody calls.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -38,21 +26,11 @@ const REAL_FAILURE_LINE =
   /collector claude import failed: SQLITE_BUSY: database is locked/;
 const BACKFILL_ABANDONED_LINE = /session backfill \[codex\] abandoned at /;
 const RAW_EXIT_MESSAGE = /db-host exited \(code: 0\)/;
-/** ISS-5808 — the tracker's terminal line once in-session re-drives are spent. */
 const REDRIVE_BUDGET_EXHAUSTED_LINE =
   /re-drive budget exhausted after \d+ consecutive abandoned pass\(es\)/;
-/** The manager's own line, counted to prove the pass really ran more than once. */
 const RECOVERABLE_IMPORT_FAILED_LINE =
   /collector claude import failed: db-host exited \(code: 0\)/;
 
-/**
- * How long a wait may go unanswered before the case fails. A HANG ESCAPE, not a
- * budget the work has to fit inside: every wait below settles the instant the
- * manager logs its line, so a healthy pass never reads this. It sits well under
- * the lane's 120s per-test timeout so a wedged pass fails naming the line it
- * wanted and the lines it saw, and so the `finally` that stops the manager still
- * runs rather than leaving the import loop to hang the whole FILE.
- */
 const LOG_WAIT_TIMEOUT_MS = 30_000;
 
 type ManagerLog = {
@@ -61,16 +39,6 @@ type ManagerLog = {
   waitForLog: (needle: string) => Promise<string>;
 };
 
-/**
- * The manager's log, plus a wait that settles ON THE EMIT.
- *
- * ISS-10065: this wait used to spin 500 `setImmediate` turns and give up. A turn
- * count is a scheduling budget, not a completion signal — the backfill advances
- * through real async work that does not move in lockstep with the event loop, so
- * a loaded runner could exhaust the budget with the pass still at `preparing`
- * and redden a correct build. `log` is called exactly once per line by the code
- * under test, so that call IS the signal every assertion here is waiting for.
- */
 function createManagerLog(): ManagerLog {
   const lines: string[] = [];
   const waiters = new Set<{ needle: string; settle: Deferred<string> }>();
@@ -110,7 +78,6 @@ function createManagerLog(): ManagerLog {
   return { lines, log, waitForLog };
 }
 
-/** A collector whose source enumeration fails with `error`. */
 function failingCollector(error: Error): HarnessCollector {
   return {
     ...fakeCollector("claude"),
@@ -129,16 +96,12 @@ async function runImportWith(error: Error): Promise<string> {
         importSession: () => ({ skipped: false, reactivated: false }),
       },
       stateDir: dir,
-      emit: () => {
-        // unused
-      },
+      emit: () => {},
       getCollectionMode: () => "watcher",
       log: managerLog.log,
       collectors: [failingCollector(error)],
     });
     manager.start();
-    // ALWAYS stop the manager, including when the wait gives up: a live import
-    // loop left behind hangs the whole test FILE instead of failing this case.
     try {
       return await managerLog.waitForLog("collector claude ");
     } finally {
@@ -181,16 +144,6 @@ test("a real import failure is still reported as failed, with its message", asyn
   );
 });
 
-/**
- * closedloop-ai-stage review: the catch narrates the abandonment TWICE. Fixing
- * only its own line left `abandonPass` holding the raw error, so the ingest
- * tracker still printed
- * `session backfill [codex] abandoned at N/M source file(s): db-host exited (code: 0)`
- * — the exact string the branch above exists to keep out of the log after
- * `shutdown sequence end: clean`. This drives a REAL first pass (so `beginPass`
- * has run and `abandonPass` actually logs) and rejects the unbounded historical
- * import with the typed error, pinning the second line too.
- */
 test("the backfill abandon line reports the shutdown, not the raw db-host exit", async () => {
   const dir = mkdtempSync(join(os.tmpdir(), "iss-5262-backfill-abandon-"));
   try {
@@ -211,13 +164,9 @@ test("the backfill abandon line reports the shutdown, not the raw db-host exit",
         },
       },
       stateDir: dir,
-      emit: () => {
-        // unused
-      },
+      emit: () => {},
       getCollectionMode: () => "watcher",
       cooperativeDelay: noopCooperativeDelay,
-      // Unbounded, so the rejection propagates out of the import loop to
-      // `runImportFor`'s catch instead of being absorbed by the bounded wrapper.
       historicalImportSessionTimeoutMs: null,
       catchupPollMs: null,
       log: managerLog.log,
@@ -236,8 +185,6 @@ test("the backfill abandon line reports the shutdown, not the raw db-host exit",
     });
 
     manager.start();
-    // ALWAYS stop the manager, including when the wait gives up — see
-    // `runImportWith`.
     let line: string;
     try {
       line = await managerLog.waitForLog("session backfill [codex] abandoned");
@@ -260,23 +207,6 @@ test("the backfill abandon line reports the shutdown, not the raw db-host exit",
   }
 });
 
-/**
- * ISS-5808 — the PRODUCTION WIRING of the import pass's re-drive verdict.
- *
- * `describeCollectorImportFailure` is unit-tested in
- * `db-host-exit-consumer-recovery.test.ts`, but its `passCompleted` verdict only
- * matters because `runImportFor` returns it as `HarnessImportResult.outcome`
- * and the WATCHER re-arms `pendingHistoricalImport` off exactly that field.
- * Hardcoding a completed outcome back at the call site left every other suite
- * green, so this case observes the re-arm through the manager itself.
- *
- * The observable is the manager's OWN log: a pass abandoned by a recoverable
- * db-host exit is re-armed, abandoned again, and after
- * `MAX_CONSECUTIVE_ABANDON_REDRIVES` the tracker refuses further re-drives and
- * says so. That one line therefore proves BOTH halves at once — the pass really
- * was re-driven in-session, and the re-drive is bounded rather than a crash loop
- * against a host that keeps dying.
- */
 test("a pass abandoned by a recoverable db-host exit is re-driven, and the re-drive is bounded", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss-5808-collector-"));
   const managerLog = createManagerLog();
@@ -286,9 +216,7 @@ test("a pass abandoned by a recoverable db-host exit is re-driven, and the re-dr
         importSession: () => ({ skipped: false, reactivated: false }),
       },
       stateDir: dir,
-      emit: () => {
-        // unused
-      },
+      emit: () => {},
       getCollectionMode: () => "watcher",
       catchupPollMs: null,
       log: managerLog.log,
@@ -300,11 +228,6 @@ test("a pass abandoned by a recoverable db-host exit is re-driven, and the re-dr
     });
     manager.start();
     try {
-      // The re-drive is what this case observes: a SECOND failed pass, which
-      // only happens because `runImportFor` reported the first one incomplete
-      // and the watcher re-armed it. The bound on that chain is asserted
-      // deterministically against the tracker itself in
-      // `ingest-progress-tracker.test.ts`, without a live manager.
       const line = await managerLog.waitForLog("re-drive budget exhausted");
       assert.match(line, REDRIVE_BUDGET_EXHAUSTED_LINE, line);
       assert.ok(
@@ -314,8 +237,6 @@ test("a pass abandoned by a recoverable db-host exit is re-driven, and the re-dr
         `the pass must be re-driven in-session, not left to the next launch; saw ${JSON.stringify(managerLog.lines)}`
       );
     } finally {
-      // ALWAYS stop the manager. A failed wait would otherwise leave the import
-      // loop running and hang the whole test FILE instead of failing this case.
       await manager.stop();
     }
   } finally {

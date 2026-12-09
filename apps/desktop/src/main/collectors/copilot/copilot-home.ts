@@ -1,19 +1,3 @@
-/**
- * @file copilot-home.ts
- * @description Centralized GitHub Copilot session path management. Resolves
- * paths for:
- *
- * 1. Copilot Chat (VS Code extension): JSON session files under
- *    ~/Library/Application Support/Code/User/workspaceStorage/<hash>/chatSessions/
- *
- * 2. Copilot CLI (`gh copilot`): JSONL event logs under
- *    ~/.copilot/session-state/<session-id>/events.jsonl
- *
- * Both locations are scanned opportunistically — if neither exists the tool
- * is simply not installed or hasn't been used.
- *
- * Ported from `scripts/agent-monitor-copilot/copilot-home.js` (logic preserved).
- */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,16 +15,6 @@ export function getCopilotCliSessionStateDir(): string {
   return path.join(getCopilotCliHome(), "session-state");
 }
 
-/**
- * VS Code workspace storage root. Platform-dependent.
- *
- * Honors a `COPILOT_VSCODE_STORAGE_DIR` env override (mirroring the
- * `COPILOT_HOME` override for the CLI home above) so tests and isolated runs can
- * point Copilot-Chat discovery at a fresh empty directory. Without it the
- * default resolves under `os.homedir()`, which the Copilot collector (enabled by
- * default) still scans on a developer machine — importing the operator's real
- * VS Code Copilot Chat sessions and inflating any seeded corpus.
- */
 export function getVscodeWorkspaceStorageDir(): string {
   const override = process.env.COPILOT_VSCODE_STORAGE_DIR;
   if (override?.trim()) {
@@ -64,7 +38,7 @@ export function getVscodeWorkspaceStorageDir(): string {
         "User",
         "workspaceStorage"
       );
-    default: // linux
+    default:
       return path.join(home, ".config", "Code", "User", "workspaceStorage");
   }
 }
@@ -98,11 +72,6 @@ export function readWorkspacePathFromHashDir(hashPath: string): string | null {
   }
 }
 
-/**
- * Discover all chatSession JSON files across all VS Code workspaces.
- * Returns array of { filePath, workspacePath } where workspacePath is resolved
- * from the workspace.json in the hash directory.
- */
 export function listChatSessionFiles(): {
   filePath: string;
   workspacePath: string | null;
@@ -150,9 +119,6 @@ export function listChatSessionFiles(): {
   return results;
 }
 
-/**
- * Collect all Copilot CLI event JSONL files under ~/.copilot/session-state/.
- */
 export function listCliEventFiles(): { filePath: string; sessionId: string }[] {
   const root = getCopilotCliSessionStateDir();
   if (!fs.existsSync(root)) {

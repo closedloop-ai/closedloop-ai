@@ -13,11 +13,6 @@ function makeRoot(html: string): HTMLElement {
 }
 
 describe("waitForText", () => {
-  // Registered rather than called inline at the end of each case: the two cases
-  // below install fake timers and then assert, so an inline restore is the one
-  // line that does NOT run on the run that matters. A failed assertion would
-  // leak the fake clock into every test after it in this file, and they would
-  // pass or fail for a reason that has nothing to do with what they assert.
   afterEach(() => {
     vi.useRealTimers();
   });

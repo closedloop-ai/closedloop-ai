@@ -19,6 +19,8 @@ const {
   mockMaybeDropPreviewSchemaOnClose,
   mockValidateRequest,
   mockVerifyWebhookSignature,
+  mockEnqueueIssueReferences,
+  mockScheduleGitHubIssueSync,
 } = vi.hoisted(() => ({
   mockHandleCheckRun: vi.fn(),
   mockHandleDeploymentStatus: vi.fn(),
@@ -38,12 +40,10 @@ const {
   mockMaybeDropPreviewSchemaOnClose: vi.fn(),
   mockValidateRequest: vi.fn(),
   mockVerifyWebhookSignature: vi.fn(),
+  mockEnqueueIssueReferences: vi.fn(),
+  mockScheduleGitHubIssueSync: vi.fn(),
 }));
 
-// ISS-9053: `log.flush` is the flush COUNT this suite asserts on. Every arm
-// below pins exactly one per delivery — `withRequestCompleted`'s `finally` is
-// the sole terminal flush owner, so a receiver-side `scheduleLogFlush()` added
-// back would read as two here.
 vi.mock("@repo/observability/log", () => ({
   log: {
     debug: mockLogDebug,
@@ -98,6 +98,17 @@ vi.mock("@/app/webhooks/github/handlers/pull-request-review-handler", () => ({
 }));
 vi.mock("@/app/webhooks/github/handlers/push-handler", () => ({
   handlePush: mockHandlePush,
+}));
+vi.mock(
+  "@/app/integrations/github/issue-sync/pull-request-issue-references-service",
+  () => ({
+    githubPullRequestIssueReferencesService: {
+      enqueue: mockEnqueueIssueReferences,
+    },
+  })
+);
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: mockScheduleGitHubIssueSync,
 }));
 vi.mock("@/app/webhooks/github/preview-schema-drop", () => ({
   maybeDropPreviewSchemaOnClose: mockMaybeDropPreviewSchemaOnClose,
@@ -258,12 +269,6 @@ describe("POST /webhooks/github pull_request_review_thread dispatch", () => {
     }
   );
 
-  // The "pull_request" row above already covers a real, non-empty deliveryId
-  // control. These two cover the undefined-context arm of
-  // createWebhookObservationContext: an undefined context makes
-  // pull-request-projection.ts:175-183 log
-  // github_repository_default_authority_malformed and drop the
-  // repository-authority write.
   it("passes an undefined observation context to handlePullRequest when validateRequest resolves deliveryId: null", async () => {
     const payload = {
       action: "opened",
@@ -327,6 +332,50 @@ describe("POST /webhooks/github pull_request_review_thread dispatch", () => {
       branch: "feature-branch",
       repoFullName: payload.repository.full_name,
     });
+  });
+
+  it("keeps a committed pull_request delivery successful when the optional issue-sync enqueue throws", async () => {
+    const payload = {
+      action: "opened",
+      pull_request: { head: { ref: "feature-branch" } },
+      repository: { full_name: "closedloop-ai/closedloop-ai" },
+    };
+    mockValidateRequest.mockResolvedValueOnce({
+      oversized: null,
+      body: JSON.stringify(payload),
+      signature: "sha256=valid",
+      eventType: "pull_request",
+    });
+    mockEnqueueIssueReferences.mockRejectedValueOnce(new Error("pool timeout"));
+
+    const response = await POST(new Request("http://localhost/webhook"));
+
+    expect(response.status).toBe(200);
+    expect(mockScheduleGitHubIssueSync).not.toHaveBeenCalled();
+    expect(mockLogError).toHaveBeenCalledWith(
+      "[webhook/github] Issue sync reference enqueue failed",
+      expect.anything()
+    );
+  });
+
+  it("schedules issue sync through the guarded helper for an organization with references", async () => {
+    const payload = {
+      action: "opened",
+      pull_request: { head: { ref: "feature-branch" } },
+      repository: { full_name: "closedloop-ai/closedloop-ai" },
+    };
+    mockValidateRequest.mockResolvedValueOnce({
+      oversized: null,
+      body: JSON.stringify(payload),
+      signature: "sha256=valid",
+      eventType: "pull_request",
+    });
+    mockEnqueueIssueReferences.mockResolvedValueOnce("org-1");
+
+    const response = await POST(new Request("http://localhost/webhook"));
+
+    expect(response.status).toBe(200);
+    expect(mockScheduleGitHubIssueSync).toHaveBeenCalledWith("org-1");
   });
 
   it("records ignored handler responses without marking them processed", async () => {
@@ -420,9 +469,6 @@ describe("POST /webhooks/github pull_request_review_thread dispatch", () => {
     }
   );
 
-  // The App lifecycle events answer "... successfully", so they reach the
-  // processed arm; `apps/api/AGENTS.md` reserves info for lifecycle
-  // transitions, and the route line is the only info record of an uninstall.
   it.each([
     [
       "installation",
@@ -729,9 +775,6 @@ describe("POST /webhooks/github request_completed (ISS-9053)", () => {
   }
 });
 
-// `request_completed` is the per-request record every route emits (ISS-9053).
-// The one-terminal-outcome-log contract these cases pin is about the
-// webhook's own line, at whichever level it was emitted (ISS-8450).
 function webhookOutcomeLogs(): { fields: unknown; level: string }[] {
   return Object.entries({ debug: mockLogDebug, info: mockLogInfo }).flatMap(
     ([level, levelMock]) =>

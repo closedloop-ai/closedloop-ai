@@ -20,12 +20,6 @@ const frustrationSettingValidator = z.object({
   calculateSessionFrustration: z.boolean(),
 });
 
-/**
- * GET /settings/frustration
- * Returns the organization's current session-frustration toggle. Any-auth so the
- * desktop (API key / desktop-session token) can read the gate as well as the
- * browser settings page.
- */
 export const GET = withAnyAuth<
   SessionFrustrationSettingResponse,
   "/settings/frustration"
@@ -39,12 +33,6 @@ export const GET = withAnyAuth<
   }
 });
 
-/**
- * PUT /settings/frustration
- * Set the organization's session-frustration toggle. Requires admin role — a
- * browser (Clerk) admin only, so this uses `withAuth` (not `withAnyAuth`): the
- * gate is an org-policy decision, not a programmatic one.
- */
 export const PUT = withAuth<
   SessionFrustrationSettingResponse,
   "/settings/frustration"

@@ -230,7 +230,6 @@ describe("PrototypeScenarioPanel", () => {
     ).toThrow('duplicate action label "Simulate something"');
   });
 
-  // Positive control for the throw above: the same two actions, distinct labels.
   it("renders two actions that differ only by label", () => {
     const onClick = vi.fn();
     render(
@@ -268,7 +267,6 @@ describe("PrototypeScenarioPanel", () => {
       />
     );
 
-    // A key-shaped entry already in storage must not seed a keyless condition.
     expect(
       screen.getByRole("radio", { name: "Detected platform" })
     ).toHaveAttribute("aria-checked", "true");
@@ -277,14 +275,9 @@ describe("PrototypeScenarioPanel", () => {
     expect(onPlatformChange).toHaveBeenCalledWith("windows");
     onPlatformChange.mockClear();
 
-    // Reset writes every condition's default, so a storage-writing panel would
-    // leave "detected" here; the seeded value surviving is the proof it wrote
-    // nothing. The caller is still notified either way.
     await user.click(screen.getByRole("button", { name: "Reset" }));
     expect(onPlatformChange).toHaveBeenCalledWith("detected");
     expect(window.localStorage.getItem(PLATFORM_STORAGE_KEY)).toBe("windows");
-    // Nor under any other spelling a missing key could collapse to — the id,
-    // the label, or the string "undefined".
     expect(
       storedKeys().filter((key) => !KNOWN_STORAGE_KEYS.includes(key))
     ).toEqual([]);
@@ -304,9 +297,6 @@ describe("PrototypeScenarioPanel", () => {
     handle.focus();
     await user.keyboard("{ArrowDown}");
 
-    // jsdom measures the panel at 0,0, so one ArrowDown from the unset position
-    // lands at exactly one keyboard step down, clamped to the viewport padding.
-    // An unmoved panel would persist 0, which the old matcher accepted.
     const stored = window.localStorage.getItem(POSITION_STORAGE_KEY);
     expect(stored).not.toBeNull();
     expect(JSON.parse(stored as string)).toEqual({ x: 8, y: 16 });

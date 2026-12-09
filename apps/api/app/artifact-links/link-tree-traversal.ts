@@ -1,52 +1,30 @@
 import type { ArtifactLink } from "@repo/api/src/types/artifact";
 import { LinkDirection, type LinkType } from "@repo/api/src/types/artifact";
 import { type Prisma, withDb } from "@repo/database";
+import { sourceVisibleArtifactLinkWhere } from "@/lib/github/source-access";
 import { POSTGRES_MAX_ACCEPTED_BIND_PARAMETERS } from "@/lib/postgres-bind-parameters";
 import { ARTIFACT_LINK_SELECT, toArtifactLink } from "./link-projections";
 
 export type AnnotatedLink = { link: ArtifactLink; fromArtifactId: string };
 
-/** `organizationId` and the optional `linkType`. */
-const FRONTIER_FIXED_BIND_PARAMETERS = 8;
+const FRONTIER_FIXED_BIND_PARAMETERS = 16;
 
-/**
- * Frontier ids per traversal statement.
- *
- * Halved because {@link LinkDirection.Both} binds the id list TWICE — once
- * under `sourceId`, once under `targetId` — so the statement width is twice the
- * frontier, not the frontier.
- */
 export const FRONTIER_ID_CHUNK_SIZE = Math.floor(
   (POSTGRES_MAX_ACCEPTED_BIND_PARAMETERS - FRONTIER_FIXED_BIND_PARAMETERS) / 2
 );
 
-/**
- * Breadth-first traversal of the artifact-link graph from `artifactId`, reading
- * ONE statement per DEPTH LEVEL rather than one per node (ISS-10041).
- *
- * The per-node shape this replaces is a textbook N+1 whose fan-out follows the
- * tenant's graph, not the request: production APM recorded a single
- * `/artifact-links/resolved?mode=tree` request issuing 14,776 identical
- * `SELECT ... FROM artifact_links WHERE organization_id = $1 AND (source_id =
- * $2 OR target_id = $3)` statements, each with its own pool checkout, for 77s
- * of a 91s request.
- *
- * Emission order is deliberately identical to the per-node walk: levels in
- * order, nodes within a level in discovery order, and a node's own links in
- * `createdAt desc, id desc`. A link touching two frontier nodes is attributed to the
- * earlier one, which is what the per-node walk's dedupe did implicitly.
- */
 export async function traverseLinkTree(
   organizationId: string,
-  artifactId: string,
+  artifactIds: string | readonly string[],
   direction: LinkDirection,
   maxDepth: number,
   linkType?: LinkType
 ): Promise<AnnotatedLink[]> {
-  const visited = new Set<string>([artifactId]);
+  const seeds = traversalSeeds(artifactIds);
+  const visited = new Set<string>(seeds);
   const collectedIds = new Set<string>();
   const collected: AnnotatedLink[] = [];
-  let frontier: string[] = [artifactId];
+  let frontier: string[] = seeds;
 
   for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
     const linksByNode = await fetchFrontierLinks(
@@ -79,15 +57,6 @@ export async function traverseLinkTree(
   return collected;
 }
 
-/**
- * Every link touching any frontier node, grouped under each frontier node it
- * touches and ordered `createdAt desc` within each group.
- *
- * Chunks are read in sequence, never with `Promise.all`: the chunk COUNT
- * follows the frontier size, so awaiting them together would be the unbounded
- * concurrent fan-out `apps/api/AGENTS.md` forbids. A frontier wide enough to
- * split is already the pathological case this function exists to bound.
- */
 async function fetchFrontierLinks(
   organizationId: string,
   frontier: readonly string[],
@@ -107,14 +76,10 @@ async function fetchFrontierLinks(
       db.artifactLink.findMany({
         where: {
           organizationId,
+          ...sourceVisibleArtifactLinkWhere(organizationId),
           ...buildFrontierDirectionFilter(idChunk, direction),
           ...(linkType ? { linkType } : {}),
         },
-        // ISS-10102: `id desc` breaks the `createdAt` tie. The emission order
-        // below is what a cursor pages through, and two links written in the
-        // same millisecond can otherwise swap places between two reads — which
-        // for an offset cursor means one row served twice and another never
-        // served at all.
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         select: ARTIFACT_LINK_SELECT,
       })
@@ -150,10 +115,6 @@ function buildFrontierDirectionFilter(
   return { OR: [{ sourceId: idFilter }, { targetId: idFilter }] };
 }
 
-/**
- * Which frontier nodes this link hangs off, mirroring the per-direction `where`
- * above: `Source` looks up incoming edges, so the frontier node is the TARGET.
- */
 function attachmentNodeIds(
   link: ArtifactLink,
   direction: LinkDirection,
@@ -173,4 +134,10 @@ function attachmentNodeIds(
     ids.push(link.targetId);
   }
   return ids;
+}
+
+function traversalSeeds(artifactIds: string | readonly string[]): string[] {
+  return typeof artifactIds === "string"
+    ? [artifactIds]
+    : [...new Set(artifactIds)];
 }

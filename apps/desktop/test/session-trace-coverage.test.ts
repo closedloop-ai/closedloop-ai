@@ -1,12 +1,3 @@
-/**
- * @file session-trace-coverage.test.ts
- * @description ISS-10514 coverage for session-trace.ts: timeline row roles and
- * terminating slash commands, phase/throttle/correction source extraction
- * fallbacks, the aggregate source-payload trim, the trace-activity pricing-miss
- * report, the `pr` marker, and the legacy vs
- * repository-scoped pull-request merge. Pure builders, no store.
- * Pins CURRENT behavior only.
- */
 import {
   SESSION_TRACE_SOURCE_LIMITS,
   SessionTraceCorrectionKind,
@@ -197,8 +188,6 @@ describe("correction sources", () => {
       traceEvent("correction", { kind: "negative_feedback" }),
       traceEvent("correction", { kind: "manual_regression" }),
       traceEvent("correction", { observedAt: OBSERVED_OVERRIDE }),
-      // pins current behavior; looks odd because a hyphenated manual-regression
-      // type classifies by data.kind, not as ManualRegression.
       traceEvent("manual-regression", { kind: "explicit_correction" }),
     ]);
 
@@ -275,8 +264,6 @@ describe("correction sources", () => {
 
   it("drops a matching event with no resolvable kind or an unparseable observedAt", () => {
     const fields = sourcesFor([
-      // pins current behavior; looks odd because the hyphenated type matches the
-      // correction regex but not the underscore `includes` checks, so it is dropped.
       traceEvent("manual-regression", null),
       traceEvent("correction", { observedAt: INVALID_DATE }),
     ]);

@@ -15,8 +15,6 @@ function svgWithLabels(...foreignObjects: string[]): HTMLElement {
 }
 
 function labelDiv(root: HTMLElement, index = 0): HTMLDivElement {
-  // jsdom's selector engine does not match `foreignObject div` as one
-  // descendant selector, so look up in two steps like the source does.
   const div = root
     .querySelectorAll("foreignObject")
     [index]?.querySelector("div");
@@ -47,7 +45,6 @@ describe("fitNodeLabels", () => {
 
     fitNodeLabels(root);
 
-    // ratio 0.5 × base 16 (jsdom's computed "16px", not the fallback) × 0.9 = 7.2
     expect(div.style.fontSize).toBe("7.2px");
   });
 

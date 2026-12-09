@@ -1,5 +1,3 @@
-/** Local transcript discovery enumerates the main file and four sidechains, then exposes Desktop deep links to those files. */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +12,6 @@ import {
   seedClaudeTranscripts,
 } from "./helpers/seed";
 
-// Hash-safe id: also the on-disk transcript stem and the local DB row id.
 const SESSION_ID = "transcript-switcher-e2e";
 const PROJECT = "e2e-transcript-switcher";
 const SUBAGENT_IDS = [
@@ -36,7 +33,6 @@ test.describe("Session detail subagent transcript disclosure", () => {
     test.setTimeout(180_000);
 
     await withSeededTranscriptSession(async (page) => {
-      // Main is inline; the four sidechains are folded away.
       await expect(page.getByRole("link", { name: "Main" })).toBeVisible({
         timeout: LAUNCH_TIMEOUT_MS,
       });
@@ -61,21 +57,12 @@ test.describe("Session detail subagent transcript disclosure", () => {
   });
 });
 
-/**
- * Seed the main conversation plus four sidechains on disk BEFORE boot — so the
- * historical importer ingests the session and the local detail read enumerates
- * every file — launch the app on the session-detail route, and hand the mounted
- * page to `body`. The launch profile is left untouched: ISS-5366 removed the
- * Labs toggle the disclosure used to sit behind.
- */
 async function withSeededTranscriptSession(
   body: (page: Page) => Promise<void>
 ): Promise<void> {
   const claudeHome = fs.mkdtempSync(
     path.join(os.tmpdir(), "desktop-tswitch-claude-")
   );
-  // Isolated CODEX_HOME: `launchDesktopApp` inherits the operator's env, and a
-  // real Codex home would pull unrelated sessions into the corpus.
   const codexHome = fs.mkdtempSync(
     path.join(os.tmpdir(), "desktop-tswitch-codex-")
   );

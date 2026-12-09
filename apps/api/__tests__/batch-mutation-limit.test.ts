@@ -1,17 +1,3 @@
-/**
- * The batch-mutation row cap is one number in five places (ISS-9089 review;
- * batch-move joined in ISS-9073, whose copy had dropped the cap;
- * batch-priority in ISS-9094).
- *
- * `batchMoveDocumentsValidator`, `batchUpdateStatusValidator`,
- * `batchUpdatePriorityValidator`, `batchDeleteValidator` and
- * `batchEntityTagValidator` each enforce it at their own route, and
- * `requireBatchableEntityIds` refuses to BUILD a request past it, so the undo
- * registry cannot declare a command undoable whose replay is a guaranteed 400.
- * These cases drive the real validators at the boundary, so re-hardcoding the
- * number at any one of them — or drifting the registry's guard away from it —
- * shows up here rather than as a 400 in production.
- */
 import { BATCH_MUTATION_ENTITY_LIMIT } from "@repo/api/src/types/batch-mutation-limits";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus } from "@repo/api/src/types/document";
@@ -26,11 +12,9 @@ import {
 } from "../app/documents/validators";
 import { batchEntityTagValidator } from "../app/tags/validators";
 
-/** Version and variant nibbles are real: `z.uuid()` enforces RFC 9562. */
 const TAG_ID = "33333333-3333-4333-8333-333333333333";
 const PROJECT_ID = "44444444-4444-4444-8444-444444444444";
 
-/** `n` distinct RFC-9562 UUIDs; the validators parse the ids with `z.uuid()`. */
 function uuids(count: number): string[] {
   return Array.from(
     { length: count },
@@ -119,8 +103,6 @@ describe("batch mutation entity limit", () => {
 
   it("rejects an explicit null expectedStatusById entry at that entry's path", () => {
     const [selectedId] = uuids(1);
-    // Status is never unset, so unlike expectedPriorityById a null here is
-    // malformed rather than a guard (ISS-9440).
     const invalid = batchUpdateStatusValidator.safeParse({
       documentIds: [selectedId],
       expectedStatusById: { [selectedId]: null },

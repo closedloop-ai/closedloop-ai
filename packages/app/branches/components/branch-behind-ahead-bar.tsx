@@ -4,12 +4,6 @@ import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-/**
- * Behind/ahead magnitude pair (Epic B / B3), sized for the list's 120px column
- * and reused by the Epic D detail panel. Behind/ahead are a single gated pair
- * with NO v1 producer, so the `null` path — the empty-value affordance, never a
- * fabricated 0 — is the default rendered state today.
- */
 export type BranchBehindAheadBarProps = {
   behind: number | null;
   ahead: number | null;

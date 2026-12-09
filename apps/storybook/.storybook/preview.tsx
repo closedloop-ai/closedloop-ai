@@ -5,92 +5,42 @@ import { ThemeProvider } from "@repo/design-system/providers/theme";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { withThemeByClassName } from "@storybook/addon-themes";
 import type { Preview } from "@storybook/react";
+import { MINIMAL_VIEWPORTS } from "storybook/viewport";
 
-// Wraps the design-system globals and adds the desktop-renderer source scan, so
-// desktop stories render with real CSS. See the file for why that scan cannot
-// live in globals.css itself, which four non-desktop surfaces also import.
 import "@repo/design-system/styles/storybook.css";
-// Repaints the Docs page chrome when the toolbar is on dark, so a component
-// stops being previewed on a white card in a dark theme. Inert in light mode.
 import "@repo/design-system/styles/storybook-docs-dark.css";
 import "../../../packages/app/styles.css";
 
-// Single in-memory navigation port for all stories: design-system and
-// app-core components render the port `Link` / `usePath`, so the preview
-// must mount an adapter the same way the web and desktop shells do. It is
-// handed to the app-core harness below rather than mounted separately, so
-// every story resolves paths through exactly one adapter.
 const memoryNavigation = createMemoryNavigation();
 
-/**
- * Per-story configuration for the global app-core harness, declared the same
- * way `play` is — on the story, not as a wrapper around it:
- *
- *   export const Loaded: Story = {
- *     parameters: {
- *       appCore: {
- *         queryData: [[sessionKeys.detail(id), fixture]],
- *         enabledFlags: ["sessions-v2"],
- *       },
- *     },
- *   };
- *
- * Every story gets a QueryClient, auth, feature-flag, and API port for free, so
- * a component that calls `useQuery` renders without per-story boilerplate and
- * cannot fail simply because an author forgot to wrap it (ISS-5665).
- */
 type AppCoreStoryParameters = Pick<
   Parameters<typeof AppCoreStoryProviders>[0],
   "queryData" | "apiRoutes" | "enabledFlags"
 >;
 
-/**
- * Opts a story out of the theme pinning the decorator below applies, declared
- * the same way `appCore` is:
- *
- *   export default {
- *     parameters: { themeInteractive: true },
- *   };
- *
- * Every other story is pinned to the toolbar's theme so the class and
- * `color-scheme` cannot disagree. That pin makes `setTheme` a no-op, which is
- * fine everywhere except the two stories whose subject IS switching the theme:
- * Mode Toggle and Theme Submenu. They set this, and give up matching the
- * toolbar in exchange for their control actually doing something.
- *
- * Reach for it only when a story demonstrates theme switching itself. It is not
- * an escape hatch for a story that merely looks wrong in one theme.
- */
 type ThemeStoryParameters = { themeInteractive?: boolean };
+
+type AppCoreFromArgsStoryParameters = {
+  appCoreFromArgs?: (args: Record<string, unknown>) => AppCoreStoryParameters;
+};
 
 const preview: Preview = {
   parameters: {
+    viewport: {
+      options: {
+        ...MINIMAL_VIEWPORTS,
+        "1512-900": {
+          name: "1512-900",
+          styles: { width: "1512px", height: "900px" },
+        },
+        "360-720": {
+          name: "360-720",
+          styles: { width: "360px", height: "720px" },
+        },
+      },
+    },
     options: {
       storySort: {
-        // The levels (Foundations/Primitives/Composites/Surfaces), plus the
-        // "Start Here" exception that documents the system rather than being
-        // part of it. Every v2.0 root (Foundations, Primitives, Composites,
-        // Patterns and Surfaces) sorts above every v1.0 root, each half
-        // in level order. Composites and Patterns follow the v2.0
-        // page tree (Shared, then the Surfaces tree). See TAXONOMY.md — this replaces the old three-root
-        // Design System / App Core / Catalog scheme (PLN-2024 Phase B), which
-        // told you which package a story's code lived in and nothing about
-        // what it was.
-        //
-        // This must be a literal, not a call to `buildStorySortOrder()`
-        // (../story-group-order.ts) the way the Start Here/Catalog page reads
-        // it: Storybook's story-index build step statically parses this
-        // file's AST to extract `storySort.order` without executing it, and
-        // errors on any node type it doesn't recognize, including a
-        // CallExpression ("Unknown node type CallExpression", failing both
-        // `writeIndexJson` and `writeManifests`). `story-group-order.ts`
-        // remains the one real declaration of the group shape (levels,
-        // subgroups, and the two rank functions the Catalog page's own sort
-        // uses) — this array is its `buildStorySortOrder()` output, inlined
-        // because this one consumer can't call the function that produces
-        // it. Regenerate with:
-        //   node --input-type=module -e "import {buildStorySortOrder} from './apps/storybook/story-group-order.ts'; console.log(JSON.stringify(buildStorySortOrder()))"
-        // whenever story-group-order.ts's group shape changes.
         order: [
           "Start Here",
           ["Introduction", "Catalog", "Version History"],
@@ -123,32 +73,30 @@ const preview: Preview = {
               "Prototype Tools",
             ],
             "Dashboard",
+            "Inbox",
+            ["Inbox", "Round 1 Design"],
             "Artifacts",
             [
+              "Documents",
+              ["Documents List", "Document Detail"],
+              "Issues",
+              ["Issues List", "Issue Detail"],
               "Sessions",
               ["Sessions List", "Session Detail"],
               "Branches",
               ["Branches List", "Branch Detail"],
             ],
+            "Your Teams",
+            ["Projects List", "Project Detail", "Archived Projects"],
             "Labs",
             [
               "Search",
               "Inbox",
               "My Tasks",
-              "Documents",
-              ["Documents List", "Document Detail"],
-              "Issues",
-              ["Issues List", "Issue Detail"],
+              "My Artifacts",
               "Agents",
               ["Agents List", "Agent Detail"],
-              "Insights",
-              "Lost work",
-              "TokenOps waste",
-              "Packs",
-              ["Packs List", "Pack Detail"],
             ],
-            "Your Teams",
-            ["Projects List", "Project Detail", "Archived Projects"],
             "Workspace Menu",
             [
               "Settings",
@@ -160,7 +108,6 @@ const preview: Preview = {
                 "Members",
                 "Custom Fields",
                 "Tags",
-                "Compliance",
                 "API Keys",
                 "Desktop App",
                 "Other Labs Settings",
@@ -171,6 +118,9 @@ const preview: Preview = {
             ],
             "Other Pages",
             [
+              "Insights",
+              "Lost work",
+              "TokenOps waste",
               "PRDs",
               ["PRDs List", "PRD Detail"],
               "Implementation Plans",
@@ -180,9 +130,8 @@ const preview: Preview = {
               "Help",
             ],
             "Not In The Live App",
-            ["Judges", ["Judges", "Judge Detail"]],
             "Desktop Only",
-            ["Plans", "Approvals", "Requests"],
+            ["Plans"],
             "Sign In",
             [
               "Sign In",
@@ -215,32 +164,30 @@ const preview: Preview = {
               "Prototype Tools",
             ],
             "Dashboard",
+            "Inbox",
+            ["Inbox", "Round 1 Design"],
             "Artifacts",
             [
+              "Documents",
+              ["Documents List", "Document Detail"],
+              "Issues",
+              ["Issues List", "Issue Detail"],
               "Sessions",
               ["Sessions List", "Session Detail"],
               "Branches",
               ["Branches List", "Branch Detail"],
             ],
+            "Your Teams",
+            ["Projects List", "Project Detail", "Archived Projects"],
             "Labs",
             [
               "Search",
               "Inbox",
               "My Tasks",
-              "Documents",
-              ["Documents List", "Document Detail"],
-              "Issues",
-              ["Issues List", "Issue Detail"],
+              "My Artifacts",
               "Agents",
               ["Agents List", "Agent Detail"],
-              "Insights",
-              "Lost work",
-              "TokenOps waste",
-              "Packs",
-              ["Packs List", "Pack Detail"],
             ],
-            "Your Teams",
-            ["Projects List", "Project Detail", "Archived Projects"],
             "Workspace Menu",
             [
               "Settings",
@@ -252,7 +199,6 @@ const preview: Preview = {
                 "Members",
                 "Custom Fields",
                 "Tags",
-                "Compliance",
                 "API Keys",
                 "Desktop App",
                 "Other Labs Settings",
@@ -263,6 +209,9 @@ const preview: Preview = {
             ],
             "Other Pages",
             [
+              "Insights",
+              "Lost work",
+              "TokenOps waste",
               "PRDs",
               ["PRDs List", "PRD Detail"],
               "Implementation Plans",
@@ -272,9 +221,8 @@ const preview: Preview = {
               "Help",
             ],
             "Not In The Live App",
-            ["Judges", ["Judges", "Judge Detail"]],
             "Desktop Only",
-            ["Plans", "Approvals", "Requests"],
+            ["Plans"],
             "Sign In",
             [
               "Sign In",
@@ -297,32 +245,30 @@ const preview: Preview = {
           [
             "Overview",
             "Dashboard",
+            "Inbox",
+            ["Inbox", "Round 1 Design"],
             "Artifacts",
             [
+              "Documents",
+              ["Documents List", "Document Detail"],
+              "Issues",
+              ["Issues List", "Issue Detail"],
               "Sessions",
               ["Sessions List", "Session Detail"],
               "Branches",
               ["Branches List", "Branch Detail"],
             ],
+            "Your Teams",
+            ["Projects List", "Project Detail", "Archived Projects"],
             "Labs",
             [
               "Search",
               "Inbox",
               "My Tasks",
-              "Documents",
-              ["Documents List", "Document Detail"],
-              "Issues",
-              ["Issues List", "Issue Detail"],
+              "My Artifacts",
               "Agents",
               ["Agents List", "Agent Detail"],
-              "Insights",
-              "Lost work",
-              "TokenOps waste",
-              "Packs",
-              ["Packs List", "Pack Detail"],
             ],
-            "Your Teams",
-            ["Projects List", "Project Detail", "Archived Projects"],
             "Workspace Menu",
             [
               "Settings",
@@ -334,7 +280,6 @@ const preview: Preview = {
                 "Members",
                 "Custom Fields",
                 "Tags",
-                "Compliance",
                 "API Keys",
                 "Desktop App",
                 "Other Labs Settings",
@@ -345,6 +290,9 @@ const preview: Preview = {
             ],
             "Other Pages",
             [
+              "Insights",
+              "Lost work",
+              "TokenOps waste",
               "PRDs",
               ["PRDs List", "PRD Detail"],
               "Implementation Plans",
@@ -354,9 +302,8 @@ const preview: Preview = {
               "Help",
             ],
             "Not In The Live App",
-            ["Judges", ["Judges", "Judge Detail"]],
             "Desktop Only",
-            ["Plans", "Approvals", "Requests"],
+            ["Plans"],
             "Sign In",
             [
               "Sign In",
@@ -417,7 +364,6 @@ const preview: Preview = {
             "My Tasks",
             "Onboarding",
             "Organizations",
-            "Packs",
             "Projects",
             "Search",
             "Session Limits",
@@ -430,7 +376,6 @@ const preview: Preview = {
             "Sessions",
             "Branches",
             "Agents",
-            "Packs",
             "Documents",
             "Projects",
             "PRDs",
@@ -467,23 +412,18 @@ const preview: Preview = {
       defaultTheme: "light",
     }),
     (Story, context) => {
-      const appCore = (context.parameters.appCore ??
-        {}) as AppCoreStoryParameters;
-      // The toolbar owns the theme here, so next-themes is pinned to whatever
-      // it selected rather than left to resolve "system" off the viewer's OS.
-      //
-      // Unpinned, the two disagree. `withThemeByClassName` above writes the
-      // light/dark CLASS from the toolbar, while next-themes writes the inline
-      // `color-scheme` on <html> from the OS, and `color-scheme` is what the
-      // browser paints native UI from. On a dark-mode machine viewing the
-      // light theme that renders a black scrollbar track across every screen,
-      // which is not a state the product can reach: in the app next-themes
-      // writes both the class and `color-scheme`, so they cannot drift apart.
+      const { appCoreFromArgs } =
+        context.parameters as AppCoreFromArgsStoryParameters;
+      const appCore = {
+        ...((context.parameters.appCore ?? {}) as AppCoreStoryParameters),
+        ...appCoreFromArgs?.(context.args),
+      };
       const selectedTheme = context.globals.theme === "dark" ? "dark" : "light";
       return (
         <AppCoreStoryProviders
           apiRoutes={appCore.apiRoutes}
           enabledFlags={appCore.enabledFlags}
+          key={appCoreFromArgs ? argsKey(context.args) : undefined}
           navigationAdapter={memoryNavigation.adapter}
           queryData={appCore.queryData}
         >
@@ -505,10 +445,6 @@ const preview: Preview = {
       );
     },
   ],
-  // The port above outlives every story, so a story that writes the URL (the
-  // linked `hierarchyExpanded` set, for one) would otherwise hand that query to
-  // the next story: FourLevelHierarchy's set overrode PointerPlacement's seeded
-  // expansion in the all-stories sweep (ISS-12901).
   beforeEach: () => {
     if (memoryNavigation.getCurrentHref() !== "/") {
       memoryNavigation.replace("/");
@@ -517,3 +453,7 @@ const preview: Preview = {
 };
 
 export default preview;
+
+function argsKey(args: Record<string, unknown>): string {
+  return JSON.stringify(args);
+}

@@ -1,5 +1,4 @@
 // gardener-support: test and story data, not shipped
-// Generic primitives stay in design-system; domain types use App Core (see session-types.ts).
 import type {
   FilterField,
   Metric,
@@ -22,9 +21,6 @@ import type {
   DashboardSeriesPoint,
   Job,
   LogEntry,
-  Pack,
-  PackDetail,
-  PackInstallRun,
   Plan,
   PullRequest,
   SavedConfig,
@@ -207,10 +203,6 @@ export const sessionControls = {
     { value: "opencode", label: "OpenCode" },
   ],
   statusValue: "",
-  /* ISS-4654 (review, #4651): the hand-listed Completed/Abandoned options went
-   * with the retired vocabulary. Spreading the SHIPPED facet option list means
-   * this Storybook control can never again offer a value the real Status menu
-   * does not, and its labels cannot drift from the badge. */
   statusOptions: [
     { value: "", label: "All" },
     ...SESSION_STATUS_FILTER_OPTIONS,
@@ -477,149 +469,6 @@ export const pullRequests: PullRequest[] = [
   },
 ];
 
-export const packs: Pack[] = [
-  {
-    id: "gstack",
-    displayName: "gstack",
-    category: "Workflow",
-    description:
-      "Branch stacking and PR management helpers for Claude Code and Codex.",
-    stars: 1420,
-    harnesses: ["claude", "codex"],
-    installedHarnesses: ["claude", "codex"],
-    installedSkillCount: 14,
-    usageCount: 83,
-    githubUrl: "https://github.com/gstack-ai/gstack",
-    marketplaceUrl: "https://github.com/anthropics/claude-plugins-official",
-    installNotes:
-      "Codex install path is a superset of the Claude setup and can satisfy both harnesses in one pass.",
-    singleInstall: true,
-    usage: {
-      toolCalls: 83,
-      sessions: 19,
-      firstUsedAt: "2026-04-14T09:00:00.000Z",
-      lastUsedAt: "2026-05-28T14:55:00.000Z",
-    },
-    history: [
-      { label: "Jan", stars: 1110 },
-      { label: "Feb", stars: 1195 },
-      { label: "Mar", stars: 1270 },
-      { label: "Apr", stars: 1362 },
-      { label: "May", stars: 1420 },
-    ],
-  },
-  {
-    id: "bmad-method",
-    displayName: "BMad Method",
-    category: "Planning",
-    description: "Planning and review playbooks with install-time prompts.",
-    stars: 680,
-    harnesses: ["claude"],
-    installedHarnesses: [],
-    installedSkillCount: 0,
-    usageCount: 19,
-    githubUrl: "https://github.com/bmad-code-org/BMAD-METHOD",
-    projectScoped: true,
-    uninstalledAt: "2026-05-22T18:20:00.000Z",
-    usage: {
-      toolCalls: 19,
-      sessions: 6,
-      firstUsedAt: "2026-04-29T16:00:00.000Z",
-      lastUsedAt: "2026-05-22T17:40:00.000Z",
-    },
-    history: [
-      { label: "Jan", stars: 520 },
-      { label: "Feb", stars: 560 },
-      { label: "Mar", stars: 604 },
-      { label: "Apr", stars: 649 },
-      { label: "May", stars: 680 },
-    ],
-  },
-  {
-    id: "context7",
-    displayName: "context7",
-    category: "Context",
-    description: "MCP-backed documentation retrieval with optional API keys.",
-    stars: 934,
-    harnesses: ["claude", "codex"],
-    installedHarnesses: [],
-    installedSkillCount: 0,
-    usageCount: 0,
-    githubUrl: "https://github.com/upstash/context7",
-    placeholderReason:
-      "Catalog entry discovered from marketplace metadata only.",
-    history: [
-      { label: "Jan", stars: 710 },
-      { label: "Feb", stars: 768 },
-      { label: "Mar", stars: 810 },
-      { label: "Apr", stars: 873 },
-      { label: "May", stars: 934 },
-    ],
-  },
-];
-
-export const packDetail: PackDetail = {
-  pack: packs[0]!,
-  verified: true,
-  githubUrl: "https://github.com/gstack-ai/gstack",
-  marketplaceUrl: "https://github.com/anthropics/claude-plugins-official",
-  readme:
-    "# gstack\n\nManage stacked branches and pull requests across Claude Code and Codex.\n\n- `/stack-prs`\n- `/rebase-stack`\n- `/merge-stack`",
-  installCommands: [
-    {
-      harness: "claude",
-      command: "claude plugins install gstack",
-      installed: true,
-      actionLabel: "Installed",
-    },
-    {
-      harness: "codex",
-      command: "codex plugins install gstack",
-      installed: true,
-      actionLabel: "Installed",
-      commandIsAutoDetect: true,
-    },
-  ],
-  installs: [
-    {
-      harness: "claude",
-      path: "~/.claude/plugins/gstack",
-      kind: "directory",
-      version: "2.4.1",
-    },
-    {
-      harness: "codex",
-      path: "~/.codex/plugins/gstack",
-      kind: "directory",
-      version: "2.4.1",
-    },
-  ],
-  contents: [
-    {
-      name: "stack-prs",
-      kind: "command",
-      description: "Create or update a PR stack from the current branch chain.",
-      path: "~/.claude/plugins/gstack/commands/stack-prs.md",
-    },
-    {
-      name: "rebase-stack",
-      kind: "command",
-      description: "Replay a stacked branch chain on top of latest main.",
-      path: "~/.claude/plugins/gstack/commands/rebase-stack.md",
-    },
-    {
-      name: "review-assistant",
-      kind: "agent",
-      description: "Companion agent for stacked review summaries.",
-      category: "Review",
-      skillCount: 3,
-      skills: ["branch-diff", "dependency-audit", "rollup-summary"],
-    },
-  ],
-  skills: ["/stack-prs", "/rebase-stack", "/merge-stack", "/branch-plan"],
-  sessions: sessions.slice(0, 2),
-};
-
 export const alwaysAllowRules: AlwaysAllowRule[] = [
   {
     id: "rule-1",
@@ -637,33 +486,6 @@ export const alwaysAllowRules: AlwaysAllowRule[] = [
     expiresAt: "2026-05-29T15:00:00.000Z",
   },
 ];
-
-export const packInstallRun: PackInstallRun = {
-  action: "install",
-  harness: "auto",
-  command: "./setup --host codex",
-  commandIsAutoDetect: true,
-  projectScoped: true,
-  state: "complete",
-  exitCode: 0,
-  lines: [
-    "Cloning gstack into ~/.claude/plugins/gstack",
-    "Detected codex and claude; using shared install path",
-    "Running ./setup --host codex",
-    "Install completed successfully",
-  ],
-  projectOptions: [
-    "/workspace/closedloop-ai",
-    "/workspace/closedloop-electron",
-  ],
-  selectedProject: "/workspace/closedloop-ai",
-  postInstall: {
-    title: "Next steps",
-    body: "Run the verification command in your terminal to ensure the helper scripts were added to both harnesses.",
-    copyCommand: "gstack doctor --verify",
-    required: false,
-  },
-};
 
 export const sessionOverviewStats: SessionOverviewStats = {
   totalEvents: 1284,

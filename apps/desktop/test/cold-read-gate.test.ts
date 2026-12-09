@@ -1,12 +1,3 @@
-/**
- * @file cold-read-gate.test.ts
- * @description FEA-3132 (B1/B5) — the cold full-file reads (`parseChatSessionFile`
- * and the cold transcript extraction) are routed through a shared counting
- * semaphore so N concurrent cold reads can't stack their full-file buffers in
- * the one db-host heap. These tests pin the properties that matter: the cap is
- * never exceeded (peak concurrency == max), a rejected task releases its permit
- * (one failing read can't wedge the gate), and the cap is configurable.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import {
@@ -29,8 +20,6 @@ describe("createColdReadGate", () => {
     const makeRead = (id: number) => async () => {
       active++;
       maxActive = Math.max(maxActive, active);
-      // Yield a macrotask so a broken gate would let more than MAX reads
-      // co-peak.
       await new Promise((resolve) => setTimeout(resolve, 0));
       active--;
       return id;
@@ -40,7 +29,6 @@ describe("createColdReadGate", () => {
       Array.from({ length: N }, (_, i) => gate.run(makeRead(i)))
     );
 
-    // Never more than MAX reads buffering at once, and every read completed.
     assert.equal(maxActive, MAX);
     assert.deepEqual(
       results,

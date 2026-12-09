@@ -18,12 +18,6 @@ import {
 } from "../sessions-list-custom-fields";
 import { SESSIONS_CUSTOM_FIELD_COLUMN_PREFIX } from "../sessions-list-view-state";
 
-/**
- * ISS-7052 (tamsinb review): a People facet is keyed by USER ID, so the fixture
- * below gives two DIFFERENT users the same rendered name — under the previous
- * name-keyed options they collapsed into one entry that then matched both rows.
- * The third user has no name parts at all, which used to render a blank option.
- */
 describe("People custom-field facets", () => {
   it("keeps two same-named people apart and labels a nameless one by email", () => {
     const [group] = buildSessionsCustomFieldFacetGroups(

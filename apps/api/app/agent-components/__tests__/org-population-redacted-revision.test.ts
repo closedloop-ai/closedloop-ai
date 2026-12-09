@@ -1,14 +1,3 @@
-/**
- * ISS-4965 (Perrin, 2026-10-05): a definition revision stored secret-redacted
- * stays ONE version in the org population.
- *
- * The inventory bucket keys on the revision's linked `DefinitionVersion` — the
- * fingerprint of the REDACTED body — while its usage rows carry the Desktop's
- * digest of the text as written. Without the stored `usageScopeHash` routing
- * that usage into the revision's bucket, the family reads as two versions.
- * Drives the real `listForOrg` path.
- */
-
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@repo/database", () => ({
   withDb: mocks.withDb,
   Prisma: mocks.Prisma,
+  SourceOccurrenceType: { repository: "repository", local: "local" },
 }));
 
 vi.mock("../../agent-sessions/service", () => ({
@@ -43,18 +33,13 @@ const ORG = "org-iss-4965";
 const KIND = AgentComponentKind.Skill;
 const KEY = "deploy";
 const INVENTORY_ID = "ac-deploy";
-/** The revision's coarse `sha256` of the raw file. */
 const COARSE_HASH = "c".repeat(64);
-/** The linked `DefinitionVersion.definitionHash`: the redacted body's fingerprint. */
 const REDACTED_FINGERPRINT = "e".repeat(64);
-/** The stored `usageScopeHash`: the digest of the body as written. */
 const RAW_USAGE_DIGEST = "d".repeat(64);
 const INVOCATIONS = 5;
 
-/** Which usage lane carries the revision's usage. */
 type UsageLane = "fk" | "orphan";
 
-/** The revision's usage, FK-linked to its inventory row. */
 const FK_USAGE_GROUP = {
   agentComponentId: INVENTORY_ID,
   componentKind: KIND,
@@ -68,7 +53,6 @@ const FK_USAGE_GROUP = {
   _max: { lastInvokedAt: null },
 };
 
-/** The same usage, synced before the component-sync lane linked its FK. */
 const ORPHAN_USAGE_ROW: OrphanUsageShape = {
   agentSessionId: "sess-1",
   componentKind: KIND,

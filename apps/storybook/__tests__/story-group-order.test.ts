@@ -1,14 +1,10 @@
-/**
- * Behavior tests for `story-group-order.ts`'s rank functions and the sort
- * order they build. `preview-story-sort-order.test.ts` pins the built order
- * against `preview.tsx`; what it never asks is how an UNLISTED level, group or
- * subgroup ranks, which is the documented fallback (sorts after everything
- * listed) and the half of each function that a typo in a story title lands on.
- */
 import { describe, expect, it } from "vitest";
 import {
   buildStorySortOrder,
+  lifecycleFitsRoot,
+  StorybookLifecycle,
   storybookBaselineRoot,
+  storybookBaselineVersion,
   storybookGroupRank,
   storybookLevelGroupOrder,
   storybookNextVersion,
@@ -116,9 +112,6 @@ describe("buildStorySortOrder", () => {
     for (const level of levels) {
       expect(Array.isArray(order[order.indexOf(level) + 1])).toBe(true);
     }
-    // Start Here, Patterns, Surfaces (ISS-11361) and each
-    // versioned level's v2.0 root add a name and a children array beside the
-    // levels.
     expect(order).toHaveLength(
       2 * (3 + storybookVersionedLevels.length) + 2 * levels.length
     );
@@ -197,6 +190,33 @@ describe("buildStorySortOrder", () => {
     expect(order[patternsIndex + 2]).toBe(storybookSurfacesV2Root);
     expect(patternsIndex).toBeGreaterThan(
       order.indexOf(storybookVersionedRoot("Composites", storybookNextVersion))
+    );
+  });
+});
+
+describe("lifecycleFitsRoot (ISS-12610, ISS-14014)", () => {
+  const baseline = storybookVersionedRoot("Surfaces", storybookBaselineVersion);
+  const current = storybookSurfacesV2Root;
+
+  it("lets a v1.0 root hold only Deprecated stories", () => {
+    expect(lifecycleFitsRoot(StorybookLifecycle.Deprecated, baseline)).toBe(
+      true
+    );
+    for (const lifecycle of [
+      StorybookLifecycle.Stable,
+      StorybookLifecycle.Preview,
+      StorybookLifecycle.Experimental,
+    ]) {
+      expect(lifecycleFitsRoot(lifecycle, baseline)).toBe(false);
+    }
+  });
+
+  it("keeps a replaced design Deprecated beside its replacement", () => {
+    expect(lifecycleFitsRoot(StorybookLifecycle.Deprecated, current)).toBe(
+      true
+    );
+    expect(lifecycleFitsRoot(StorybookLifecycle.Experimental, current)).toBe(
+      true
     );
   });
 });

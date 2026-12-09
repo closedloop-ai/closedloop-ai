@@ -37,10 +37,6 @@ const OPTIONS = ["Alpha", "Beta", "Gamma"];
 const OPTION_COLORS = ["bg-red-500", "bg-blue-500"];
 const [firstOwner, secondOwner, thirdOwner] = EDITABLE_OWNERS;
 
-/**
- * An owner as the cell draws them: one initial on every avatar (Nerys,
- * 2026-10-22), so a stored "AE" draws "A", then the name.
- */
 function drawnOwner(owner: (typeof EDITABLE_OWNERS)[number]): string {
   return `${owner.initials.charAt(0)}${owner.name}`;
 }
@@ -49,12 +45,6 @@ beforeEach(() => {
   toastSuccess.mockReset();
 });
 
-/**
- * ISS-9351 routes every adapter write through the shared cell's serialized
- * commit queue, so `onChange` and the toast land a microtask after the click
- * rather than during it. Asserting without draining the queue passes for a
- * cell that simply had not got there yet.
- */
 async function flushCommitQueue() {
   await act(async () => {
     await Promise.resolve();
@@ -205,10 +195,6 @@ describe("EditableSingleSelectCell", () => {
       />
     );
 
-    // ISS-9351 replaced the prototype-local "+ Add" affordance with the design
-    // system's own empty-cell sentinel, so the empty state is pinned on that
-    // slot rather than on the old label. Whether the hover-reveal "+ Add"
-    // should come back is an open product question on #7787.
     expect(
       screen
         .getByRole("button", { name: `Set ${SINGLE_LABEL}` })
@@ -333,7 +319,6 @@ describe("EditableMultiSelectCell", () => {
     expect(
       screen.getByRole("menuitemcheckbox", { name: "Gamma" })
     ).toHaveAttribute("aria-checked", "true");
-    // The open menu hides the rest of the page from the accessibility tree.
     expect(
       screen.getByRole("button", {
         hidden: true,
@@ -410,9 +395,6 @@ describe("option colours", () => {
         .querySelector(EMPTY_SLOT)
     ).toBeNull();
 
-    // `chipSelectOptions` supplies a chip class only while `optionColors` has
-    // an entry, so Gamma — the third option against two colours — is rendered
-    // as plain text by the shared cell rather than as an uncoloured chip.
     const alphaChips = chipsFor("Alpha");
     expect(alphaChips.length).toBeGreaterThan(0);
     for (const chip of alphaChips) {

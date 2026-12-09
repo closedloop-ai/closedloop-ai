@@ -1,24 +1,3 @@
-/**
- * E2E proof for ISS-6168: a session written with no owner is repaired at
- * runtime, while a guest's local Sessions row remains readable without an org
- * directory request.
- *
- * `apps/desktop/test/AGENTS.md`: "A pure-mapper test passing does not prove the
- * value reaches the user — assert the visible cell in the launched-app spec when
- * the mapped field is user-facing." The SQLite-level suite
- * (`test/session-owner-identity.test.ts`) proves the column is written; this
- * spec proves the `/me` identity claim and local list survive launch. Under
- * ISS-10574, a key-only guest cannot fetch `/users`, so the Owner cell is
- * unattributed until a first-party account exists (PR #4947 review, whitlockk).
- *
- * The corpus is seeded exactly as the bug produced it: `user_id`/`organization_id`
- * NULL on every row. Nothing in the seed or the schema fixes it — the app has to.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import { createServer, type ServerResponse } from "node:http";
 import { expect, test } from "@playwright/test";
 import {
@@ -60,9 +39,7 @@ const SEEDED_SESSION = {
 
 const SESSION_STARTED_AT = "2026-07-02T10:00:00.000Z";
 const SESSION_ENDED_AT = "2026-07-02T10:12:00.000Z";
-/** Three real Electron launches plus the identity watch's poll interval. */
 const SPEC_TIMEOUT_MS = 300_000;
-/** How long to wait for the running app to repair the seeded row. */
 const CLAIM_TIMEOUT_MS = 120_000;
 const CLAIM_POLL_INTERVAL_MS = 1000;
 
@@ -78,7 +55,6 @@ test.describe("Desktop session owner claim repair", () => {
     });
 
     try {
-      // 1. Create + migrate the schema, then close so the seed writes alone.
       const firstLaunch = await launchDesktopApp({
         env,
         keepUserDataDir: true,
@@ -92,15 +68,10 @@ test.describe("Desktop session owner claim repair", () => {
         await firstLaunch.cleanup();
       }
 
-      // 2. Seed the corpus in its BROKEN shape: no owner on any row.
       await seedUnownedSession(dirs.userDataDir);
       const seededOwner = await readSeededOwner(dirs.userDataDir);
       expect(seededOwner).toEqual({ organizationId: null, userId: null });
 
-      // 3. Launch the app and let it repair the row. Polling the store rather
-      //    than the screen keeps the wait bounded and deterministic: the claim
-      //    writes without emitting a change event, so the mounted grid would not
-      //    refetch on its own.
       const repairLaunch = await launchDesktopApp({
         env,
         keepUserDataDir: true,
@@ -112,7 +83,6 @@ test.describe("Desktop session owner claim repair", () => {
         await repairLaunch.cleanup();
       }
 
-      // 4. Relaunch and assert what the user actually sees.
       const { page, pageErrors, cleanup } = await launchDesktopApp({
         env,
         keepUserDataDir: true,
@@ -152,11 +122,6 @@ type OwnerIdentityServer = {
   close: () => Promise<void>;
 };
 
-/**
- * `/me` can still claim the stored row from the leftover key. `/users` is
- * deliberately offered so the request ledger catches any guest directory
- * fetch; every unrelated path returns 404.
- */
 async function startOwnerIdentityServer(): Promise<OwnerIdentityServer> {
   const requests: string[] = [];
   const server = createServer((request, response) => {
@@ -221,7 +186,6 @@ async function withSeedClient<T>(
   }
 }
 
-/** Insert the session exactly as the importer wrote it before the fix. */
 function seedUnownedSession(userDataDir: string): Promise<void> {
   const observedAt = new Date().toISOString();
   return withSeedClient(userDataDir, async (client) => {
@@ -262,12 +226,6 @@ function readSeededOwner(
   });
 }
 
-/**
- * Wait for the RUNNING app to stamp the seeded row. The identity resolves after
- * the store opened (the resolver answers null on its first call and warms `/me`
- * in the background), so the repair arrives on the db-host identity push, not at
- * db open.
- */
 async function waitForOwnerClaimed(userDataDir: string): Promise<void> {
   const deadline = Date.now() + CLAIM_TIMEOUT_MS;
   let last: { userId: string | null; organizationId: string | null } = {

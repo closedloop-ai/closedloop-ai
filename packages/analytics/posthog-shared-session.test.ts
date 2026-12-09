@@ -50,7 +50,6 @@ describe("resumeSharedSession", () => {
     });
 
     expect(outcome).toBe(SharedSessionResumeOutcome.Resumed);
-    // Identity is posthog-js's own load: only the session key moved.
     expect(storage.read(NAME)).toEqual({
       distinct_id: "anon-local",
       $device_id: "anon-local",
@@ -116,8 +115,6 @@ describe("resumeSharedSession", () => {
   });
 
   it("picks the domain cookie over an older host-only seed listed first", () => {
-    // `@posthog/next`'s middleware seed is host-only and older, so the browser
-    // lists it first and posthog-js's `cookieStore._get` would load it.
     const storage = memoryStorage({});
 
     const outcome = resumeSharedSession({
@@ -318,7 +315,6 @@ describe("resumeSharedSession", () => {
   it("adopts nothing from a cookie value that does not URI-decode, as posthog-js reads none", () => {
     const storage = memoryStorage({ [NAME]: { [POSTHOG_SESSION_KEY]: STALE } });
 
-    // Valid JSON when read raw, but posthog-js's lookup returns null for it.
     const outcome = resumeSharedSession({
       token: TOKEN,
       cookieHeader: `${NAME}=${JSON.stringify({ $sesid: SHARED, note: "100%" })}`,
@@ -330,7 +326,6 @@ describe("resumeSharedSession", () => {
   });
 
   it("counterfactual: the same cookie session is adopted when the local record is an object", () => {
-    // The `UnreadableLocalRecord` cases above differ only in the local record.
     const storage = memoryStorage({ [NAME]: {} });
 
     const outcome = resumeSharedSession({
@@ -360,14 +355,10 @@ describe("resumeSharedSession", () => {
 
 describe("resumeSharedSession over a cleared local session", () => {
   const MINUTE = 60_000;
-  /** `SessionIdManager.resetSessionId`: sign-out, or a background tab's idle timer. */
   const CLEARED = [null, null, null];
-  /** The app tab, still active a minute ago. */
   const APP_ACTIVE: StoredSession = [T0 - MINUTE, "0199-app-active", T0 - HOUR];
 
   it("resumes the active app session after a background tab's idle timer cleared marketing's", () => {
-    // Marketing sat in a background tab; ~33 minutes after its last activity
-    // `_resetIdleTimer` cleared its `$sesid`, while the app stayed active.
     const storage = memoryStorage({
       [NAME]: { distinct_id: "anon-marketing", [POSTHOG_SESSION_KEY]: CLEARED },
     });

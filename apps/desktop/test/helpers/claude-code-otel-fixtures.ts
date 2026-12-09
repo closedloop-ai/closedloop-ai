@@ -1,26 +1,16 @@
-/**
- * Shared fixtures for the Claude Code OTel receiver tests.
- *
- * Two suites drive the same wired receiver — `claude-code-otel-receiver-
- * persistence.test.ts` (does an export reach the right table at all) and
- * `claude-code-otel-normalization-integrity.test.ts` (is the value it writes
- * truthful). The OTLP encoders, the temp database, and the wired-receiver
- * harness are identical for both, so they live here instead of being copied.
- */
-
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import {
+  getOtlpRequestType,
+  OtlpExportKind,
+} from "@repo/shared-platform/otlp/proto-descriptor";
 import { openSqliteAgentDatabase } from "../../src/main/database/sqlite.js";
 import { ClaudeCodeOtelAttributeKey } from "../../src/main/otel/claude-code-otel-attributes.js";
 import { ClaudeCodeOtelEventName } from "../../src/main/otel/claude-code-otel-log-signals.js";
 import type { ClaudeCodeOtelTableName } from "../../src/main/otel/claude-code-otel-signal-contract.js";
 import type { ClaudeCodeOtelPersistenceSummary } from "../../src/main/otel/claude-code-persistence.js";
-import {
-  getOtlpRequestType,
-  OtlpExportKind,
-} from "../../src/main/otlp/proto-descriptor.js";
 import {
   type NormalizedOtlpExport,
   OtlpHarness,
@@ -42,12 +32,6 @@ export const TOOL_DECISION_AT = "2026-06-18T19:00:07.000Z";
 export const PROTOBUF_CONTENT_TYPE = "application/x-protobuf";
 export const PERSIST_DEADLINE_MS = 15_000;
 
-/**
- * Sentinel planted in every content-bearing attribute Claude Code can stamp on
- * an export (prompt/response text, tool inputs, error strings, the user's email
- * and IdP groups, and the log record body). Nothing carrying it may reach a
- * normalized signal.
- */
 export const CONTENT_SENTINEL = "SENSITIVE-PROMPT-TEXT-DO-NOT-PERSIST";
 
 export type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
@@ -63,14 +47,7 @@ export type WiredReceiver = {
   settled: (batches: number) => Promise<void>;
   persistCalls: () => number;
   gateReads: () => number;
-  /** What each completed batch's persister reported, in completion order. */
   summaries: () => readonly ClaudeCodeOtelPersistenceSummary[];
-  /**
-   * ISS-10717: resolves once `n` drop recordings have been WRITTEN. The wiring
-   * fires the recorder without awaiting it — an export must not wait on the
-   * bookkeeping about it — so a test that read the counter table straight after
-   * the POST would race the write.
-   */
   dropsRecorded: (count: number) => Promise<void>;
 };
 
@@ -87,24 +64,17 @@ export async function startWiredReceiver(
   const dropWaiters: (() => void)[] = [];
   const receiver = new OtlpHttpReceiver({
     port: 0,
-    log: () => {
-      // Diagnostics are not the contract under test.
-    },
+    log: () => {},
     onBindError: (reason) => {
       throw new Error(`OTLP receiver failed to bind: ${reason}`);
     },
     ...createOtlpExportCallbacks({
-      log: () => {
-        // Diagnostics are not the contract under test.
-      },
+      log: () => {},
       isClaudeCaptureEnabled: () => {
         gateReads += 1;
         return captureEnabled;
       },
       persistClaudeSignals: async (signals) => {
-        // Counted BEFORE the await: `completed` only tells you a write
-        // FINISHED, so asserting `completed === 0` for the gate-off case would
-        // also pass on a write that merely had not landed yet.
         invoked += 1;
         try {
           const summary = await db.claudeCodeOtel.persistSignals(signals);
@@ -118,8 +88,6 @@ export async function startWiredReceiver(
         }
       },
       recordSignalDrop: (input) => {
-        // The write is not awaited here for the same reason production does not
-        // await it: an export must never wait on the bookkeeping about it.
         const written = db.claudeCodeOtel.recordSignalDrop(input);
         written.finally(() => {
           dropsWritten += 1;
@@ -140,10 +108,6 @@ export async function startWiredReceiver(
     persistCalls: () => invoked,
     gateReads: () => gateReads,
     summaries: () => summaries,
-    // Bounded wait for OCCURRENCE: the receiver ACKs before dispatching, so
-    // the write is still in flight when the POST resolves. The explicit bound
-    // makes "nothing was ever persisted" fail here, naming the contract,
-    // instead of silently consuming the runner's whole default timeout.
     settled: async (batches: number) => {
       while (completed < batches) {
         await withDeadline(
@@ -174,7 +138,6 @@ export function withDeadline(
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
-/** The attributes an api_request event needs, minus its token counts. */
 export function apiRequestAttributesFor(
   model: string
 ): Record<string, OtlpAttributeValue> {
@@ -188,7 +151,6 @@ export function apiRequestAttributesFor(
   };
 }
 
-/** A decoded Claude logs export, as the receiver hands one to the normalizer. */
 export function claudeLogExportOf(body: Buffer): NormalizedOtlpExport {
   return {
     kind: OtlpExportKind.Logs,
@@ -201,7 +163,6 @@ export function claudeLogExportOf(body: Buffer): NormalizedOtlpExport {
   };
 }
 
-/** A decoded Claude traces export, as the receiver hands one to the normalizer. */
 export function claudeTraceExportOf(body: Buffer): NormalizedOtlpExport {
   return {
     kind: OtlpExportKind.Traces,
@@ -214,7 +175,6 @@ export function claudeTraceExportOf(body: Buffer): NormalizedOtlpExport {
   };
 }
 
-/** A decoded Claude metrics export, as the receiver hands one to the normalizer. */
 export function claudeMetricExportOf(body: Buffer): NormalizedOtlpExport {
   return {
     kind: OtlpExportKind.Metrics,
@@ -231,21 +191,9 @@ export type CounterPoint = {
   value: number;
   observedAt: string;
   attributes: Record<string, OtlpAttributeValue>;
-  /**
-   * Sends the value through the `as_double` oneof member regardless of the
-   * int-vs-double choice below. Every double big enough to overflow a sum is
-   * also integer-valued, so that choice would put it in an `as_int` no int64
-   * can hold; a corrupt-magnitude case has to say which member the wire
-   * actually carries.
-   */
   forceDouble?: boolean;
 };
 
-/**
- * One Claude Code counter metric, encoded to protobuf exactly as the exporter
- * sends it. Encoded and decoded rather than hand-built so the test exercises the
- * field naming and long-encoding the real decode applies (ISS-7352).
- */
 export function encodeCounterPoints(
   metricName: string,
   points: CounterPoint[],
@@ -263,9 +211,6 @@ export function encodeCounterPoints(
                 sum: {
                   isMonotonic: true,
                   aggregationTemporality,
-                  // `as_int` vs `as_double` is chosen the way a real exporter
-                  // chooses it, so a fractional value reaches the normalizer
-                  // through the oneof member that can actually carry one.
                   dataPoints: points.map((point) => ({
                     timeUnixNano: unixNano(point.observedAt),
                     ...(Number.isInteger(point.value) && !point.forceDouble
@@ -283,12 +228,6 @@ export function encodeCounterPoints(
   });
 }
 
-/**
- * Claude Code's beta span tier, encoded to protobuf exactly as the exporter
- * sends it. Encoded and decoded rather than hand-built so a test exercises the
- * real bytes-to-hex trace/span id decode and the `arrayValue` AnyValue that
- * `gen_ai.response.finish_reasons` arrives in.
- */
 export function encodeSpans(spans: object[]): Buffer {
   return encodePayload(OtlpExportKind.Traces, {
     resourceSpans: [

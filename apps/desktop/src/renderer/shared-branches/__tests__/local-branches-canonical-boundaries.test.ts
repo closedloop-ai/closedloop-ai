@@ -5,7 +5,6 @@ import {
   type BranchUsageSummary,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
-import { GitHubDirtyScopeKind } from "@repo/api/src/types/github-dirty-scope-constants";
 import { canonicalBranchDetailResponseFixture } from "@repo/app/branches/test-fixtures/canonical-branch-projection";
 import { ApiError } from "@repo/app/shared/api/api-error";
 import { describe, expect, it, vi } from "vitest";
@@ -16,16 +15,6 @@ import { createLocalBranchesDataSource } from "../local-branches-data-source";
 const branchId = canonicalBranchDetailResponseFixture.id;
 
 describe("local Branch canonical boundary fallbacks", () => {
-  it("keeps an explicitly unavailable exact cohort unavailable", async () => {
-    const source = createLocalBranchesDataSource(
-      fakeDesktopApi({ cohortAnalytics: vi.fn(async () => null) })
-    );
-
-    await expect(
-      source.cohortAnalytics?.({ branchIds: [branchId] })
-    ).resolves.toBeNull();
-  });
-
   it("reports a missing comments subject as not found", async () => {
     const source = createLocalBranchesDataSource(
       fakeDesktopApi({ detail: vi.fn(async () => null) })
@@ -69,38 +58,10 @@ describe("local Branch canonical boundary fallbacks", () => {
     expect(result.selectedPullRequest).toBeNull();
     expect(result.canonicalMetrics).toBeUndefined();
   });
-
-  it("fails broad on malformed or non-Branch GitHub refresh events", () => {
-    const onGitHubResyncNudge = vi.fn(
-      (_callback: GitHubResyncNudgeCallback) => () => undefined
-    );
-    const source = createLocalBranchesDataSource(
-      fakeDesktopApi({}, onGitHubResyncNudge)
-    );
-    const onChange = vi.fn();
-    source.subscribe?.(onChange);
-    const forward = onGitHubResyncNudge.mock.calls[0]?.[0];
-
-    if (forward) {
-      Reflect.apply(forward, undefined, [null]);
-    }
-    forward?.({ body: {} });
-    forward?.({
-      body: { scopes: [{ kind: GitHubDirtyScopeKind.Generic }] },
-    });
-    forward?.({ body: { scopes: [null] } });
-
-    expect(onChange).toHaveBeenCalledTimes(4);
-    expect(onChange).toHaveBeenNthCalledWith(1, {});
-    expect(onChange).toHaveBeenNthCalledWith(2, {});
-    expect(onChange).toHaveBeenNthCalledWith(3, {});
-    expect(onChange).toHaveBeenNthCalledWith(4, {});
-  });
 });
 
 function fakeDesktopApi(
-  overrides: Partial<DesktopApi["branchesApi"]> = {},
-  onGitHubResyncNudge?: DesktopApi["onGitHubResyncNudge"]
+  overrides: Partial<DesktopApi["branchesApi"]> = {}
 ): Parameters<typeof createLocalBranchesDataSource>[0] {
   return {
     branchesApi: {
@@ -109,13 +70,8 @@ function fakeDesktopApi(
       trace: vi.fn(async () => []),
       usage: vi.fn(async () => ({}) as BranchUsageSummary),
       analytics: vi.fn(async () => ({}) as BranchAnalytics),
-      pageData: vi.fn(async () => ({
-        list: emptyList(),
-        analytics: {} as BranchAnalytics,
-      })),
       ...overrides,
     },
-    onGitHubResyncNudge,
   };
 }
 
@@ -126,7 +82,3 @@ function emptyList(): BranchListResponse {
     viewerScope: BranchViewerScope.Self,
   };
 }
-
-type GitHubResyncNudgeCallback = Parameters<
-  NonNullable<DesktopApi["onGitHubResyncNudge"]>
->[0];

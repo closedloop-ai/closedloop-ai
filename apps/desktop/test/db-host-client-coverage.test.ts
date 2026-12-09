@@ -1,17 +1,3 @@
-/**
- * @file db-host-client-coverage.test.ts
- * @description ISS-10514 — `DbHostClient` (main's transport to the db-host
- * utilityProcess) on the paths its sibling `db-host-*` suites do not reach:
- * notification routing, replies for ids nobody awaits, a null exit code, identity changes around the Init handshake,
- * the background-read flag, calls on a closed or child-less client, and the
- * restart ladder's non-Error fork failure and failed shutdown kill.
- *
- * Children are fakes handed in through the `fork` seam. Timers are Vitest's
- * fake clock, installed before each client is built and restored in
- * `afterEach`; the tests assert on posted requests, callbacks, and log lines,
- * never on elapsed time.
- */
-
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DbHostClient } from "../src/main/database/db-host/db-host-client.js";
@@ -58,11 +44,8 @@ type FakeChild = {
 };
 
 type ForkPlan = {
-  /** Thrown instead of forking, for the given 1-based fork ordinal. */
   forkThrow?: (ordinal: number) => unknown;
-  /** Thrown by `kill()` on every child. */
   killThrow?: unknown;
-  /** Build the client with no `onSessionTerminal` handler. */
   withoutSessionTerminal?: boolean;
 };
 
@@ -313,7 +296,6 @@ describe("identity around the Init handshake", () => {
     const identityPosts = child.posted.filter(
       (message) => message.kind === DbHostRequestKind.SetUserIdentity
     );
-    // One from setUserIdentity itself, one from the post-Init correction.
     expect(identityPosts).toEqual([
       { kind: DbHostRequestKind.SetUserIdentity, identity: OTHER_USER },
       { kind: DbHostRequestKind.SetUserIdentity, identity: OTHER_USER },

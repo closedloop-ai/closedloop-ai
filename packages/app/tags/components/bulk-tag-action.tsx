@@ -1,8 +1,8 @@
 "use client";
 
 import { TagEntityType } from "@repo/api/src/types/tag";
-import { toast } from "@repo/design-system/components/ui/sonner";
 import {
+  type TableBulkActionContext,
   type TableBulkActionDescriptor,
   TableBulkActionLifecycle,
   type TableBulkActionOption,
@@ -10,8 +10,11 @@ import {
   type TableBulkSelectionControls,
 } from "@repo/design-system/components/ui/table-bulk-actions";
 import type { CountNoun } from "@repo/design-system/lib/count-noun";
-import { type QueryClient, useQuery } from "@tanstack/react-query";
-import { TagIcon, XIcon } from "lucide-react";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -19,17 +22,25 @@ import {
   useRef,
   useState,
 } from "react";
+import { refreshTagWriteViewFamilies } from "../../documents/hooks/bulk-artifact-invalidation";
 import { getFriendlyError } from "../../shared/api/api-error";
 import { useApiClientOptional } from "../../shared/api/use-api-client-optional";
 import {
   subscribeToSignedInIdentityChange,
   watchSignedInIdentity,
 } from "../../shared/auth/signed-in-identity";
+import {
+  bulkUndoAction,
+  useRunBulkUndo,
+} from "../../shared/bulk-actions/bulk-undo";
 import { TagChip } from "../../shared/components/tag-chip";
 import { useBatchTagPerItem } from "../hooks/use-batch-tag-per-item";
 import { tagsListQuery } from "../hooks/use-tags";
 import {
-  appliedTagMessage,
+  bulkTagUndoCalls,
+  reportBulkTagCompletion,
+} from "../lib/bulk-tag-completion";
+import {
   BULK_REMOVE_TAG_ACTION_ID,
   BULK_REMOVE_TAG_ACTION_LABEL,
   BULK_TAG_ACTION_ID,
@@ -42,27 +53,34 @@ import {
 } from "../lib/bulk-tag-mutation";
 import { performBulkTagMutation } from "../lib/bulk-tag-operation";
 import {
+  artifactIdsOf,
   type BulkTagTarget,
   parseBulkTagOptions,
 } from "../lib/bulk-tag-outcome";
 import { BulkTagPicker } from "./bulk-tag-picker";
+import { TagPlusIcon, TagXIcon } from "./tag-action-icons";
 
-/** Add and Remove descriptors backed by one interaction lifecycle owner. */
 export function useBulkTagFamilyActions({
   addTargets,
   removeTargets,
+  removeTagIds,
   queryClient,
   noun,
 }: {
   addTargets: readonly BulkTagTarget[];
   removeTargets: readonly BulkTagTarget[];
+  removeTagIds?: BulkTagScope;
   queryClient?: QueryClient;
   noun?: CountNoun;
-}): readonly TableBulkActionDescriptor[] {
+}): readonly BulkTagActionDescriptor[] {
   return useBulkTagActionDescriptors({
     configurations: [
       { operation: BulkTagMutation.Add, targets: addTargets },
-      { operation: BulkTagMutation.Remove, targets: removeTargets },
+      {
+        operation: BulkTagMutation.Remove,
+        targets: removeTargets,
+        tagIds: removeTagIds,
+      },
     ],
     queryClient,
     noun,
@@ -77,7 +95,7 @@ function useBulkTagActionDescriptors({
   configurations: readonly BulkTagActionConfiguration[];
   queryClient?: QueryClient;
   noun?: CountNoun;
-}): readonly TableBulkActionDescriptor[] {
+}): readonly BulkTagActionDescriptor[] {
   const apiClient = useApiClientOptional();
   const [openOperation, setOpenOperation] = useState<BulkTagMutationValue>();
   const [pending, setPending] = useState(false);
@@ -117,7 +135,6 @@ function useBulkTagActionDescriptors({
     };
   }, []);
 
-  // An outcome or an open picker belongs to the account that produced it.
   useEffect(
     () => subscribeToSignedInIdentityChange(endInteraction),
     [endInteraction]
@@ -136,7 +153,6 @@ function useBulkTagActionDescriptors({
       endInteraction();
     }
   }, [configurations, endInteraction]);
-  // This owner publishes inline failures only while their interaction is current.
   const addMutation = useBatchTagPerItem(BulkTagMutation.Add, queryClient, {
     suppressDefaultErrorToast: true,
   });
@@ -145,7 +161,14 @@ function useBulkTagActionDescriptors({
     queryClient,
     { suppressDefaultErrorToast: true }
   );
-  // Always stale, so each opening reads the catalog once and never twice.
+  const runUndo = useRunBulkUndo();
+  const defaultQueryClient = useQueryClient();
+  const refreshTagViews = () =>
+    Promise.all(
+      [...new Set([defaultQueryClient, queryClient])].flatMap((client) =>
+        client ? [refreshTagWriteViewFamilies(client)] : []
+      )
+    );
   const tags = useQuery({
     ...tagsListQuery(apiClient),
     enabled: Boolean(openOperation),
@@ -196,22 +219,49 @@ function useBulkTagActionDescriptors({
       generation.current === submittedGeneration &&
       selection.getGeneration?.() === submittedSelectionGeneration;
     try {
-      const { succeededIds, failedIds, messages } =
-        await performBulkTagMutation({
-          targets: selectedTargets,
-          isCurrent: identity.isCurrent,
-          operation,
-          applyBatch: (entityIds) =>
-            (operation === BulkTagMutation.Remove
-              ? removeMutation
-              : addMutation
-            ).mutateAsync({
-              tagId: option.id,
-              entityType: TagEntityType.Artifact,
-              entityIds,
-            }),
-        });
-      // Closing the picker does not cancel the save; its result is dropped.
+      const {
+        succeededIds,
+        failedIds,
+        messages,
+        appliedCount,
+        removedIds,
+        changedArtifactIds,
+      } = await performBulkTagMutation({
+        targets: selectedTargets,
+        isCurrent: identity.isCurrent,
+        operation,
+        applyBatch: (entityIds) =>
+          (operation === BulkTagMutation.Remove
+            ? removeMutation
+            : addMutation
+          ).mutateAsync({
+            tagId: option.id,
+            entityType: TagEntityType.Artifact,
+            entityIds,
+          }),
+      });
+      if (!identity.isCurrent()) {
+        return false;
+      }
+      reportBulkTagCompletion({
+        operation,
+        tag: option,
+        noun,
+        succeededIds,
+        failedCount: failedIds.length,
+        changedCount:
+          operation === BulkTagMutation.Add ? appliedCount : removedIds.length,
+        undoAction: bulkUndoAction(
+          runUndo,
+          bulkTagUndoCalls({
+            operation,
+            tag: option,
+            appliedArtifactIds: artifactIdsOf(selectedTargets, succeededIds),
+            changedArtifactIds,
+          }),
+          refreshTagViews
+        ),
+      });
       if (!canPublish()) {
         return false;
       }
@@ -226,11 +276,6 @@ function useBulkTagActionDescriptors({
       outcomeRef.current = nextOutcome;
       setOutcome(nextOutcome);
       selection.reportResult?.({ appliedIds: succeededIds, failedIds });
-      if (operation === BulkTagMutation.Add && succeededIds.length > 0) {
-        toast.success(
-          appliedTagMessage(option.label, succeededIds.length, noun)
-        );
-      }
       if (failedIds.length === 0) {
         setOpenOperation(undefined);
         return true;
@@ -248,9 +293,62 @@ function useBulkTagActionDescriptors({
   if (!apiClient) {
     return [];
   }
-  return configurations.map(({ operation, targets }) => {
+  const scopedOptions = (tagIds: ReadonlySet<string> | undefined) =>
+    tagIds ? options.filter((option) => tagIds.has(option.id)) : options;
+  return configurations.map(({ operation, targets, tagIds }) => {
     const byRow = new Map(targets.map((target) => [target.rowId, target]));
     const presentation = bulkTagActionPresentation(operation);
+    const operationOptions =
+      typeof tagIds === "function" ? options : scopedOptions(tagIds);
+    const renderPicker = (
+      { rowIds, selectOption }: TableBulkActionContext,
+      presentationKind: "button" | "rail"
+    ) => {
+      if (
+        rowIds.length === 0 ||
+        !rowIds.every(
+          (id) => byRow.get(id)?.canApply && byRow.get(id)?.artifactId
+        )
+      ) {
+        return null;
+      }
+      return (
+        <BulkTagPicker
+          actionLabel={presentation.label}
+          catalogError={
+            tags.isError && !tags.data
+              ? getFriendlyError(tags.error).description
+              : undefined
+          }
+          errorMessage={
+            outcome?.operation === operation ? outcome.errorMessage : undefined
+          }
+          icon={presentation.icon}
+          isLoading={tags.isPending}
+          isPending={pending}
+          onOpenChange={(next) => {
+            if (next) {
+              interactionEligibility.current = {
+                operation,
+                rowIds,
+                key: selectedEligibilityKey(rowIds, targets),
+              };
+              setOpenOperation(operation);
+              return;
+            }
+            endInteraction();
+          }}
+          onSelect={selectOption}
+          open={openOperation === operation}
+          options={
+            typeof tagIds === "function"
+              ? scopedOptions(tagIds(rowIds))
+              : operationOptions
+          }
+          presentation={presentationKind}
+        />
+      );
+    };
     return {
       canRetrySelection: (rowIds) => {
         const current = outcomeRef.current;
@@ -315,52 +413,10 @@ function useBulkTagActionDescriptors({
       label: presentation.label,
       onSelect: (rowIds, option, selection) =>
         apply(operation, targets, rowIds, option, selection),
-      options,
-      undo: TableBulkActionUndo.NotImplemented,
-      render: ({ rowIds, selectOption }) => {
-        if (
-          rowIds.length === 0 ||
-          !rowIds.every(
-            (id) => byRow.get(id)?.canApply && byRow.get(id)?.artifactId
-          )
-        ) {
-          return null;
-        }
-        return (
-          <BulkTagPicker
-            actionLabel={presentation.label}
-            catalogError={
-              tags.isError && !tags.data
-                ? getFriendlyError(tags.error).description
-                : undefined
-            }
-            errorMessage={
-              outcome?.operation === operation
-                ? outcome.errorMessage
-                : undefined
-            }
-            icon={presentation.icon}
-            isLoading={tags.isPending}
-            isPending={pending}
-            onOpenChange={(next) => {
-              if (next) {
-                interactionEligibility.current = {
-                  operation,
-                  rowIds,
-                  key: selectedEligibilityKey(rowIds, targets),
-                };
-                setOpenOperation(operation);
-                return;
-              }
-              endInteraction();
-            }}
-            onSelect={selectOption}
-            open={openOperation === operation}
-            options={options}
-            presentation="rail"
-          />
-        );
-      },
+      options: operationOptions,
+      undo: TableBulkActionUndo.Supported,
+      railRender: (context) => renderPicker(context, "rail"),
+      render: (context) => renderPicker(context, "button"),
     } satisfies TableBulkActionDescriptor;
   });
 }
@@ -382,7 +438,12 @@ type ObservedBulkTagSelection = {
 type BulkTagActionConfiguration = {
   operation: BulkTagMutationValue;
   targets: readonly BulkTagTarget[];
+  tagIds?: BulkTagScope;
 };
+
+type BulkTagScope =
+  | ReadonlySet<string>
+  | ((rowIds: readonly string[]) => ReadonlySet<string> | undefined);
 
 function selectedRowKey(rowIds: readonly string[]): string {
   return JSON.stringify([...rowIds].sort());
@@ -395,7 +456,6 @@ function isFailedSelection(
   return rowIds.length > 0 && selectedRowKey(rowIds) === outcome.failedKey;
 }
 
-/** Preserves retry only across the submitted-to-failed selection transition. */
 function canPreserveFailedSelection(
   outcome: BulkTagInteractionOutcome,
   previous: ObservedBulkTagSelection,
@@ -409,7 +469,6 @@ function canPreserveFailedSelection(
   );
 }
 
-/** Only selected identities and permissions can invalidate their active interaction. */
 function selectedEligibilityKey(
   rowIds: readonly string[],
   targets: readonly BulkTagTarget[]
@@ -427,17 +486,25 @@ function selectedEligibilityKey(
   );
 }
 
-function bulkTagActionPresentation(operation: BulkTagMutationValue) {
+function bulkTagActionPresentation(operation: BulkTagMutationValue): {
+  id: BulkTagActionDescriptor["id"];
+  icon: React.ReactNode;
+  label: string;
+} {
   if (operation === BulkTagMutation.Remove) {
     return {
-      icon: <XIcon />,
+      icon: <TagXIcon />,
       id: BULK_REMOVE_TAG_ACTION_ID,
       label: BULK_REMOVE_TAG_ACTION_LABEL,
     };
   }
   return {
-    icon: <TagIcon />,
+    icon: <TagPlusIcon />,
     id: BULK_TAG_ACTION_ID,
     label: BULK_TAG_ACTION_LABEL,
   };
 }
+
+type BulkTagActionDescriptor = TableBulkActionDescriptor & {
+  id: typeof BULK_TAG_ACTION_ID | typeof BULK_REMOVE_TAG_ACTION_ID;
+};

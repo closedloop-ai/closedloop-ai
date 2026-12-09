@@ -2,7 +2,6 @@ import { BranchActivityEvidenceCompleteness } from "@repo/api/src/types/branch-a
 import {
   ArtifactRefRelation,
   ArtifactRefTargetKind,
-  MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
   MAX_SYNCED_BRANCH_LIFECYCLE_EVENTS,
   PR_INT_MAX,
 } from "@repo/api/src/types/session-artifact-link";
@@ -14,13 +13,8 @@ import {
 } from "./branch-activity-timestamp-sql.js";
 import { MONITORED_ACTIVITY_ONLY_METADATA_KEY } from "./synced-monitored-session-activity.js";
 
-/** Maximum normalized Branch scopes expanded by one nested SQLite JSON walk. */
 export const BRANCH_ACTIVITY_SCOPE_BATCH_SIZE = 100;
 
-/**
- * Canonical Branch activity read. Every CTE keeps carrier and event JSON inside
- * SQLite; only the terminal one-row-per-Branch projection crosses the DB host.
- */
 export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches AS (
     SELECT batch.value AS batch_json
     FROM json_each(?) batch
@@ -32,12 +26,6 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
       json_extract(requested.value, '$.branchName') AS branch_name
     FROM requested_scope_batches batch
     JOIN json_each(batch.batch_json) requested
-  ), private_activity_indices(index_value) AS (
-    SELECT 0
-    UNION ALL
-    SELECT index_value + 1
-    FROM private_activity_indices
-    WHERE index_value + 1 <= ${MAX_SYNCED_ARTIFACT_REFS_PRODUCER}
   ), persisted_branch_candidates AS (
     SELECT
       a.id AS branch_id,
@@ -129,8 +117,7 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
       END AS target_branch,
       a.pr_number AS target_pr_number,
       ${safeJsonSql("sal.evidence")} AS payload_json,
-      CASE WHEN json_valid(sal.evidence) THEN 1 ELSE 0 END AS payload_valid,
-      1 AS private_outer_valid
+      CASE WHEN json_valid(sal.evidence) THEN 1 ELSE 0 END AS payload_valid
     FROM session_artifact_links sal
     JOIN artifacts a ON a.id = sal.artifact_id
     WHERE a.kind IN (
@@ -158,29 +145,21 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
       )
   ), private_carrier_rows AS (
     SELECT
-      json_array(1, s.id, indices.index_value) AS carrier_key,
-      s.id || ':' || indices.index_value AS carrier_id,
+      json_array(1, s.id, indices.key) AS carrier_key,
+      s.id || ':' || indices.key AS carrier_id,
       s.id AS session_id,
       1 AS carrier_lane,
-      printf('%012d', indices.index_value) AS carrier_order,
+      printf('%012d', indices.key) AS carrier_order,
       json_extract(
         ${validMetadataSql()},
-        '$.${MONITORED_ACTIVITY_ONLY_METADATA_KEY}[' || indices.index_value || ']'
+        '$.${MONITORED_ACTIVITY_ONLY_METADATA_KEY}[' || indices.key || ']'
       ) AS payload_json,
-      1 AS payload_valid,
-      CASE
-        WHEN json_array_length(
-          ${validMetadataSql()},
-          '$.${MONITORED_ACTIVITY_ONLY_METADATA_KEY}'
-        ) <= ${MAX_SYNCED_ARTIFACT_REFS_PRODUCER}
-        THEN 1 ELSE 0
-      END AS private_outer_valid
+      1 AS payload_valid
     FROM sessions s
-    JOIN private_activity_indices indices
-      ON indices.index_value < json_array_length(
-        ${validMetadataSql()},
-        '$.${MONITORED_ACTIVITY_ONLY_METADATA_KEY}'
-      )
+    JOIN json_each(
+      ${validMetadataSql()},
+      '$.${MONITORED_ACTIVITY_ONLY_METADATA_KEY}'
+    ) indices
     WHERE ${privateCarrierMetadataPredicateSql()}
   ), private_carrier_candidates AS (
     SELECT
@@ -199,8 +178,7 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
       END AS target_branch,
       json_extract(private_rows.payload_json, '$.prNumber') AS target_pr_number,
       private_rows.payload_json,
-      private_rows.payload_valid,
-      private_rows.private_outer_valid
+      private_rows.payload_valid
     FROM private_carrier_rows private_rows
     WHERE json_type(private_rows.payload_json) = 'object'
       AND (
@@ -220,72 +198,44 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
           )
         )
       )
-  ), ranked_carrier_candidates AS (
-    SELECT
-      candidates.*,
-      ROW_NUMBER() OVER (
-        PARTITION BY session_id
-        ORDER BY carrier_lane, CAST(carrier_order AS BLOB), carrier_key
-      ) AS carrier_rank
-    FROM (
-      SELECT * FROM regular_carrier_candidates
-      UNION ALL
-      SELECT * FROM private_carrier_candidates
-    ) candidates
-  ), resolved_carriers AS (
-    SELECT ranked.*, branch.persisted_repo, branch.persisted_branch
-    FROM ranked_carrier_candidates ranked
-    JOIN eligible_branches branch
-      ON ranked.target_repo = branch.lookup_repo
-     AND ranked.target_branch = branch.lookup_branch
-    WHERE ranked.target_kind = '${ArtifactRefTargetKind.Branch}'
+  ), carrier_candidates AS (
+    SELECT * FROM regular_carrier_candidates
     UNION ALL
-    SELECT ranked.*, branch.persisted_repo, branch.persisted_branch
-    FROM ranked_carrier_candidates ranked
+    SELECT * FROM private_carrier_candidates
+  ), resolved_carriers AS (
+    SELECT candidate.*, branch.persisted_repo, branch.persisted_branch
+    FROM carrier_candidates candidate
+    JOIN eligible_branches branch
+      ON candidate.target_repo = branch.lookup_repo
+     AND candidate.target_branch = branch.lookup_branch
+    WHERE candidate.target_kind = '${ArtifactRefTargetKind.Branch}'
+    UNION ALL
+    SELECT candidate.*, branch.persisted_repo, branch.persisted_branch
+    FROM carrier_candidates candidate
     JOIN unique_pull_request_heads head
-      ON ranked.target_repo = head.lookup_repo
-     AND ranked.target_pr_number = head.pr_number
+      ON candidate.target_repo = head.lookup_repo
+     AND candidate.target_pr_number = head.pr_number
     JOIN eligible_branches branch
       ON head.lookup_repo = branch.lookup_repo
      AND head.lookup_branch = branch.lookup_branch
-    WHERE ranked.target_kind = '${ArtifactRefTargetKind.PullRequest}'
-      AND typeof(ranked.target_pr_number) IN ('integer', 'real')
-      AND ranked.target_pr_number = CAST(ranked.target_pr_number AS INTEGER)
-      AND ranked.target_pr_number BETWEEN 1 AND 9007199254740991
+    WHERE candidate.target_kind = '${ArtifactRefTargetKind.PullRequest}'
+      AND typeof(candidate.target_pr_number) IN ('integer', 'real')
+      AND candidate.target_pr_number = CAST(candidate.target_pr_number AS INTEGER)
+      AND candidate.target_pr_number BETWEEN 1 AND 9007199254740991
       AND (
-        ranked.target_branch IS NULL
-        OR ranked.target_branch = head.lookup_branch
+        candidate.target_branch IS NULL
+        OR candidate.target_branch = head.lookup_branch
       )
-  ), bounded_carriers AS (
-    SELECT * FROM resolved_carriers
-    WHERE carrier_rank <= ${MAX_SYNCED_ARTIFACT_REFS_PRODUCER}
-  ), carrier_overflow_sessions AS (
-    SELECT DISTINCT session_id
-    FROM resolved_carriers
-    WHERE carrier_rank > ${MAX_SYNCED_ARTIFACT_REFS_PRODUCER}
-    UNION
-    SELECT DISTINCT session_id
-    FROM resolved_carriers
-    WHERE private_outer_valid = 0
-  ), carrier_overflow_issues AS (
-    SELECT DISTINCT
-      resolved.persisted_repo,
-      resolved.persisted_branch,
-      'carrier-cap:' || resolved.session_id AS issue_id
-    FROM resolved_carriers resolved
-    JOIN carrier_overflow_sessions overflow
-      ON overflow.session_id = resolved.session_id
   ), carrier_activity AS MATERIALIZED (
     SELECT
-      bounded.*,
+      resolved.*,
       json_extract(payload_json, '$.monitoredSessionActivity') AS activity_json,
       CASE
         WHEN carrier_lane = 0 THEN 1
-        WHEN private_outer_valid = 1 AND ${privateRefEnvelopeValidSql("payload_json")}
-          THEN 1
+        WHEN ${privateRefEnvelopeValidSql("payload_json")} THEN 1
         ELSE 0
       END AS envelope_valid
-    FROM bounded_carriers bounded
+    FROM resolved_carriers resolved
     WHERE carrier_lane = 1
       OR payload_valid = 0
       OR json_type(payload_json, '$.monitoredSessionActivity') IS NOT NULL
@@ -437,14 +387,8 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
       ranked.source_event_id,
       ranked.occurred_at,
       ranked.occurred_at_ms,
-      CASE
-        WHEN overflow.session_id IS NOT NULL
-          THEN '${BranchActivityEvidenceCompleteness.Partial}'
-        ELSE ranked.event_completeness
-      END AS event_completeness
+      ranked.event_completeness
     FROM ranked_carrier_events ranked
-    LEFT JOIN carrier_overflow_sessions overflow
-      ON overflow.session_id = ranked.session_id
   ), malformed_carrier_issues AS (
     SELECT
       quality.persisted_repo,
@@ -515,8 +459,6 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
   ), global_events AS (
     SELECT * FROM global_source_stats WHERE signature_count = 1
   ), coverage_issues AS (
-    SELECT * FROM carrier_overflow_issues
-    UNION
     SELECT * FROM malformed_carrier_issues
     UNION
     SELECT * FROM session_conflict_issues
@@ -574,14 +516,6 @@ export const BRANCH_ACTIVITY_READ_SQL = `WITH RECURSIVE requested_scope_batches 
     CAST(branch_name AS BLOB) ASC,
     CAST(source_event_id AS BLOB) ASC`;
 
-/**
- * Cheap global preflight for corpora that cannot produce canonical activity.
- *
- * The full reconciliation below must still run for malformed carriers because
- * those degrade availability to Partial. This probe therefore checks for any
- * carrier that could enter reconciliation, not only valid monitored activity
- * payloads.
- */
 export const BRANCH_ACTIVITY_CARRIER_EXISTS_SQL = `SELECT CASE
   WHEN EXISTS (
     SELECT 1

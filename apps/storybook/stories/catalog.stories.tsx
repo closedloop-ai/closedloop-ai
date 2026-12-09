@@ -161,22 +161,12 @@ function groupEntriesBySection(entries: readonly StorybookCatalogEntry[]) {
   );
 }
 
-// Sorted by the SAME declaration the sidebar reads (../story-group-order.ts),
-// not by the generated arrays' incidental order — otherwise this page put
-// Charts before Inputs and Documents before Agents while the sidebar taught
-// the opposite (PR #7280 review, whitlockk).
 function groupEntriesByTopLevel(
   level: string,
   entries: readonly StorybookCatalogEntry[]
 ) {
   return Array.from(
     entries.reduce((groups, entry) => {
-      // An empty string, not a fallback label like "Ungrouped": an entry
-      // promoted straight to its level with no subgroup (e.g.
-      // "Surfaces/Agent Detail") genuinely has no second tier, the same way
-      // groupEntriesBySubgroup's own subgroupName can be "". The render
-      // below treats an empty groupName the same way it already treats an
-      // empty subgroupName — no heading, not a fake bucket.
       const topLevelGroup = entry.pathSegments[0] ?? "";
       const items = groups.get(topLevelGroup) ?? [];
       items.push(entry);
@@ -234,8 +224,6 @@ const meta = {
   title: "Start Here/Catalog",
   tags: ["stable"],
   component: CatalogPage,
-  // No autodocs: this page already IS the documentation, so an autodocs
-  // wrapper would just add a redundant "Docs" tab beside the one real page.
   parameters: {
     controls: {
       disable: true,

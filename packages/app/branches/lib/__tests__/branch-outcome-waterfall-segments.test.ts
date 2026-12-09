@@ -74,19 +74,6 @@ describe("visibleOutcomeSegments", () => {
     ]);
   });
 
-  /**
-   * ISS-7039: the pin, for the exact shape the fix removed. The resolver this
-   * replaced walked the same boundary list and produced the same slices, so
-   * asserting the slices could never have caught it; what was quadratic was HOW
-   * it resolved each interval — a `PHASE_PRECEDENCE.find(...)` whose predicate
-   * re-scanned every clipped segment with `.some(...)`. At N=400 that ran
-   * roughly 722,000 array predicates; the sweep runs none.
-   *
-   * This counts predicates dispatched through `filter`/`find`/`findIndex`/
-   * `some` and NOTHING ELSE; `branch-scan-instrumentation.ts` states what that
-   * leaves uncovered. The panel suite asserts the same bound through a rendered
-   * `BranchLeadTimeWaterfall`, so the production wiring is pinned too.
-   */
   it("resolves phases without a find/some rescan per boundary", () => {
     const source = ladderSegments(LADDER_SEGMENT_COUNT);
     let segments: WaterfallSegment[] = [];
@@ -104,7 +91,6 @@ describe("visibleOutcomeSegments", () => {
   });
 });
 
-/** `count` short phases separated by idle gaps, cycling the three phases. */
 function ladderSegments(count: number): BranchPhaseAttributionSegment[] {
   const phases = Object.values(BranchVisibleLifecyclePhase);
   return Array.from({ length: count }, (_unused, index) =>

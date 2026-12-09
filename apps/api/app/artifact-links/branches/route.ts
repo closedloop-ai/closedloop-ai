@@ -44,13 +44,6 @@ const createBranchArtifactValidator = z.object({
 
 type CreateBranchArtifactResponse = { id: string };
 
-/**
- * POST /artifact-links/branches
- *
- * Branch-native materialization endpoint. The repository is derived from the
- * project default repository and the service owns org/source validation before
- * creating or updating the BRANCH artifact.
- */
 export const POST = withAnyAuth<
   CreateBranchArtifactResponse,
   "/artifact-links/branches"

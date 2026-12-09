@@ -20,15 +20,6 @@ import {
   SettingsViewModelStatus,
 } from "./settings-view-model.ts";
 
-/**
- * Expectations here are written as INDEPENDENT LITERALS, never derived from
- * `SETTINGS_DOMAIN_ACCESS_POLICY`. Building them from the table the projection
- * reads would make the test a restatement of the implementation: deleting a
- * capability would change both sides together and nothing would go red. Each
- * capability list below was read off the `apps/api` route gate it mirrors, so
- * these assertions fail if either the policy or the gate it mirrors moves.
- */
-
 const resolved = (role: SettingsActorRole) =>
   ({ status: SettingsActorRoleStatus.Resolved, role }) as const;
 
@@ -43,7 +34,7 @@ describe("projectSettingsViewModel — member", () => {
     staleSessionRole: false,
   });
 
-  it("grants a member every read except Compliance, whose read is admin-gated", () => {
+  it("grants a member every read", () => {
     expect(model.capabilities).toEqual({
       status: SettingsActorCapabilityStatus.Ready,
       grants: {
@@ -58,16 +49,6 @@ describe("projectSettingsViewModel — member", () => {
         [SettingsPanelId.DesktopApp]: [READ, EDIT],
         [SettingsPanelId.OtherLabs]: [READ],
       },
-    });
-  });
-
-  it("omits Compliance from grants entirely and marks the domain forbidden", () => {
-    expect(
-      model.capabilities.grants?.[SettingsPanelId.Compliance]
-    ).toBeUndefined();
-    expect(model.domains[SettingsDomainId.Compliance]).toEqual({
-      status: SettingsDomainStatus.Forbidden,
-      grants: { read: false, edit: false, admin: false, owner: false },
     });
   });
 
@@ -105,18 +86,10 @@ describe("projectSettingsViewModel — admin", () => {
         [SettingsPanelId.Members]: [READ, EDIT, ADMIN],
         [SettingsPanelId.CustomFields]: [READ, EDIT, ADMIN],
         [SettingsPanelId.Tags]: [READ, EDIT, ADMIN],
-        [SettingsPanelId.Compliance]: [READ, ADMIN],
         [SettingsPanelId.ApiKeys]: [READ, EDIT, ADMIN],
         [SettingsPanelId.DesktopApp]: [READ, EDIT, ADMIN],
         [SettingsPanelId.OtherLabs]: [READ, EDIT, ADMIN],
       },
-    });
-  });
-
-  it("never grants edit on Compliance, which accepts no mutation from any role", () => {
-    expect(model.domains[SettingsDomainId.Compliance]).toEqual({
-      status: SettingsDomainStatus.Ready,
-      grants: { read: true, edit: false, admin: true, owner: false },
     });
   });
 
@@ -144,7 +117,6 @@ describe("projectSettingsViewModel — owner", () => {
         [SettingsPanelId.Members]: [READ, EDIT, ADMIN, OWNER],
         [SettingsPanelId.CustomFields]: [READ, EDIT, ADMIN, OWNER],
         [SettingsPanelId.Tags]: [READ, EDIT, ADMIN, OWNER],
-        [SettingsPanelId.Compliance]: [READ, ADMIN, OWNER],
         [SettingsPanelId.ApiKeys]: [READ, EDIT, ADMIN, OWNER],
         [SettingsPanelId.DesktopApp]: [READ, EDIT, ADMIN, OWNER],
         [SettingsPanelId.OtherLabs]: [READ, EDIT, ADMIN, OWNER],
@@ -170,9 +142,6 @@ describe("projectSettingsViewModel — owner", () => {
 });
 
 describe("projectSettingsViewModel — removed member and cross-org", () => {
-  // Both reach this projection identically: the membership lookup SETTLED and
-  // found nothing. The distinction between them is which organization was
-  // asked about, which is the route's org-scoping, not this layer's.
   const model = projectSettingsViewModel({
     resolution: { status: SettingsActorRoleStatus.NotAMember },
     staleSessionRole: false,
@@ -188,9 +157,6 @@ describe("projectSettingsViewModel — removed member and cross-org", () => {
   });
 
   it("reports capabilities as READY with no grants, never as an error", () => {
-    // The difference that matters: a removed member gets a definitive "no",
-    // and ISS-8362's resolver renders that as `forbidden`. Reporting `error`
-    // here would render a retry affordance for a state that will never change.
     expect(model.capabilities).toEqual({
       status: SettingsActorCapabilityStatus.Ready,
       grants: {},
@@ -240,8 +206,6 @@ describe("projectSettingsViewModel — unresolved role (provider outage)", () =>
   });
 
   it("does not hand an admin-shaped grant to an unreadable actor", () => {
-    // The collapse this whole module exists to prevent, asserted in both
-    // directions: the outage must not authorize, and it must not deny either.
     expect(model.capabilities.grants).toBeUndefined();
     expect(model.domains[SettingsDomainId.Organization].status).not.toBe(
       SettingsDomainStatus.Forbidden
@@ -268,8 +232,6 @@ describe("projectSettingsViewModel — stale session role", () => {
       role: SettingsActorRole.Member,
       staleSessionRole: true,
     });
-    // The live role is authoritative: a stale claim of "admin" must not widen
-    // anything, so the two projections differ ONLY in the flag.
     expect(stale.capabilities).toEqual(fresh.capabilities);
     expect(stale.domains).toEqual(fresh.domains);
   });
@@ -298,9 +260,6 @@ describe("projectSettingsViewModel — partial upstream", () => {
   });
 
   it("lists the panel as unreadable rather than dropping it from grants silently", () => {
-    // Dropping it would be indistinguishable from a denial, and ISS-8362's
-    // navigation model omits denied panels — so the row would vanish and a
-    // failed read would read as "this does not exist for you".
     expect(model.capabilities.unreadable).toEqual([SettingsPanelId.Tags]);
     expect(model.capabilities.grants?.[SettingsPanelId.Tags]).toBeUndefined();
     expect(model.capabilities.status).toBe(SettingsActorCapabilityStatus.Ready);
@@ -323,9 +282,6 @@ describe("projectSettingsViewModel — unavailable host", () => {
       staleSessionRole: false,
       unavailableDomains: [SettingsDomainId.Devices],
     });
-    // Unavailable says "this build does not offer it" and must not claim the
-    // actor lacks authority — the grants stay true so a host that DOES offer
-    // the panel is not told the admin is denied.
     expect(model.domains[SettingsDomainId.Devices]).toEqual({
       status: SettingsDomainStatus.Unavailable,
       grants: { read: true, edit: true, admin: true, owner: false },
@@ -340,11 +296,6 @@ describe("projectSettingsViewModel — unavailable host", () => {
       unavailableDomains: [SettingsDomainId.Devices],
     });
 
-    // Deliberate, and pinned because the two signals must not contradict:
-    // ISS-8362's resolver decides `unavailable` from its OWN registry `hosts`
-    // list, so this projection answers the capability question for a host that
-    // DOES ship the panel. Blanking the grants here would make a build that has
-    // the panel render it as denied.
     expect(
       model.capabilities.grants?.[SettingsPanelId.ConnectedDevices]
     ).toEqual([READ, EDIT, ADMIN]);
@@ -354,11 +305,6 @@ describe("projectSettingsViewModel — unavailable host", () => {
 
 describe("projectSettingsViewModel — unavailable outranks unreadable", () => {
   it("reports Unavailable, keeping the actor's grants, when a domain is both", () => {
-    // Order matters and is declared load-bearing in the projection. Reversed,
-    // a panel this build does not contain would come back as a capability
-    // error, which ISS-8362's navigation renders with a retry affordance — a
-    // retry for something no retry can produce, and the actor's real grants
-    // dropped on a host that DOES contain the panel.
     const model = projectSettingsViewModel({
       resolution: resolved(SettingsActorRole.Admin),
       staleSessionRole: false,
@@ -408,10 +354,6 @@ describe("resolveSettingsActorRole — malformed and hostile input", () => {
   ])(
     "treats a PRESENT but unusable %s as unresolved, not as removal",
     (_label, value) => {
-      // The membership row exists; only its role is unreadable. Calling that
-      // `NotAMember` publishes a confident removal decision built on corrupt
-      // provider data — a 200 with every domain forbidden, where the retryable
-      // 503 belongs. `null` is the ONLY value that means no membership.
       expect(resolveSettingsActorRole(value)).toEqual({
         status: SettingsActorRoleStatus.Unresolved,
         reason: SettingsActorRoleUnresolvedReason.MalformedRole,
@@ -423,8 +365,6 @@ describe("resolveSettingsActorRole — malformed and hostile input", () => {
   );
 
   it("projects a blank role as a whole-surface error, never a denial", () => {
-    // The projection half of the same distinction: a removed member gets
-    // `Ready` with every domain `Forbidden`; corrupt data must not.
     const model = projectSettingsViewModel({
       resolution: resolveSettingsActorRole("   "),
       staleSessionRole: false,
@@ -448,8 +388,6 @@ describe("resolveSettingsActorRole — malformed and hostile input", () => {
     ["constructor", "constructor"],
     ["prototype", "prototype"],
   ])("does not let %s reach a prototype member", (_label, value) => {
-    // A plain-object lookup would return `Object.prototype.constructor` here,
-    // which is truthy and is not a role.
     expect(resolveSettingsActorRole(value)).toEqual({
       status: SettingsActorRoleStatus.Resolved,
       role: SettingsActorRole.Member,
@@ -479,9 +417,6 @@ describe("resolveSettingsActorRole — malformed and hostile input", () => {
       resolution: resolveSettingsActorRole("org:not-a-real-role"),
       staleSessionRole: false,
     });
-    expect(
-      model.capabilities.grants?.[SettingsPanelId.Compliance]
-    ).toBeUndefined();
     expect(model.domains[SettingsDomainId.CustomFields]).toEqual({
       status: SettingsDomainStatus.Ready,
       grants: { read: true, edit: false, admin: false, owner: false },

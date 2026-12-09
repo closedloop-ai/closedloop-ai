@@ -9,39 +9,18 @@ import {
 } from "@repo/api/src/types/repository-default-identity";
 import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
-import { isPublicGithubReposEnabled } from "@/lib/public-github-repos-feature";
 import { errorResponse, successResponse } from "@/lib/route-utils";
 import { publicRepositoryService } from "../public-repositories/service";
 import { githubService } from "../service";
 
-/**
- * GET /integrations/github/repositories
- *
- * Get all repositories for the organization's GitHub installation, merged with
- * any public repositories added by the organization and — for an org with no
- * active installation — the repositories verified through the desktop
- * observation lane (PLN-1775 M7).
- * Returns repository identity and source plus optional complete, orderable
- * provider-default authority. Legacy or incomplete authority remains omitted.
- */
 export const GET = withAnyAuth<
   GetRepositoriesResponse,
   "/integrations/github/repositories"
->(async ({ clerkUserId, user }) => {
+>(async ({ user }) => {
   try {
-    // Public repositories are a flag-gated feature: only merge them in when the
-    // rollout is enabled for this principal, failing closed so the dark-launched
-    // rows never leak to callers outside the flag (FEA-2764).
-    const publicReposEnabled = await isPublicGithubReposEnabled({
-      clerkUserId,
-      userId: user.id,
-    });
-
     const [installationRepos, publicRepos, observedRepos] = await Promise.all([
       githubService.getRepositories(user.organizationId),
-      publicReposEnabled
-        ? publicRepositoryService.getPublicRepositories(user.organizationId)
-        : Promise.resolve([]),
+      publicRepositoryService.getPublicRepositories(user.organizationId),
       githubService.getObservedRepositories(user.organizationId),
     ]);
 

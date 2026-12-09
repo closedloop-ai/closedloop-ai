@@ -36,17 +36,12 @@ vi.mock("@/app/compute-targets/service", () => ({
   },
 }));
 
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
-
 import {
   sessionTraceAnchor as anchor,
   sessionTraceMetadata as metadata,
   storedSessionTraceThreadColumns as storedThreadColumns,
 } from "@/__tests__/support/trace-comments/trace-comment-thread.test-fixtures";
 import { computeTargetsService } from "@/app/compute-targets/service";
-import { dispatchMentionNotifications } from "@/lib/mention-notifications";
 import { getMockWithDb } from "../../__tests__/utils/db-helpers";
 import { traceCommentsService } from "./service";
 
@@ -123,7 +118,6 @@ describe("traceCommentsService", () => {
       artifactId: "session-artifact-1",
       body: "Desktop note",
     });
-    // ISS-11190: a non-UUID target never probes the `@db.Uuid` artifact id.
     expect(sessionFindFirst).toHaveBeenCalledTimes(1);
     expect(sessionFindFirst).toHaveBeenNthCalledWith(
       1,
@@ -145,8 +139,7 @@ describe("traceCommentsService", () => {
     expect(computeTargetsService.findOwnedById).toHaveBeenCalledWith(
       "compute-target-1",
       "org-1",
-      "api-key-user",
-      null
+      "api-key-user"
     );
   });
 
@@ -172,8 +165,7 @@ describe("traceCommentsService", () => {
     expect(computeTargetsService.findOwnedById).toHaveBeenCalledWith(
       "compute-target-1",
       "org-1",
-      "api-key-user",
-      "clerk-user-1"
+      "api-key-user"
     );
     expect(sessionFindFirst).not.toHaveBeenCalled();
     expect(mockWithDb.tx).not.toHaveBeenCalled();
@@ -283,7 +275,6 @@ describe("traceCommentsService", () => {
             .fn()
             .mockResolvedValue({ artifactId: "session-artifact-1" }),
         },
-        // ISS-11212 (PLN-2121 decision 5): the kind is staff-only on the server.
         user: {
           findFirst: vi
             .fn()
@@ -296,7 +287,6 @@ describe("traceCommentsService", () => {
       id: "thread-1",
       artifactId: "session-artifact-1",
       status: ThreadStatus.Open,
-      // The mapper reads the classification from the persisted metadata.
       ...storedThreadColumns,
       metadata: { ...metadata, commentKind: TraceCommentKind.ParsingBug },
       createdAt: new Date("2026-06-17T10:00:00.000Z"),
@@ -489,7 +479,7 @@ describe("traceCommentsService", () => {
     );
   });
 
-  it("dedups a retried create onto the existing thread by clientId without re-creating or re-notifying (FEA-3598)", async () => {
+  it("dedups a retried create onto the existing thread by clientId without re-creating (FEA-3598)", async () => {
     mockWithDb.mockImplementation((callback) =>
       callback({
         sessionDetail: {
@@ -512,7 +502,6 @@ describe("traceCommentsService", () => {
           id: "comment-1",
           authorId: "user-1",
           plainText: "Persisted note",
-          // Body carries a mention so a replay that re-notified would be caught.
           body: { mentions: ["user-2"] },
           createdAt: new Date("2026-06-17T10:00:00.000Z"),
           updatedAt: new Date("2026-06-17T10:00:00.000Z"),
@@ -550,7 +539,6 @@ describe("traceCommentsService", () => {
 
     expect(created).toMatchObject({ id: "comment-1", threadId: "thread-1" });
     expect(threadCreate).not.toHaveBeenCalled();
-    expect(dispatchMentionNotifications).not.toHaveBeenCalled();
   });
 
   it("recovers a concurrent-retry create P2002 by re-running the tx onto the committed thread (FEA-3598)", async () => {
@@ -576,7 +564,6 @@ describe("traceCommentsService", () => {
           id: "comment-1",
           authorId: "user-1",
           plainText: "Persisted note",
-          // A recovered replay must not re-notify the mentioned recipient.
           body: { mentions: ["user-2"] },
           createdAt: new Date("2026-06-17T10:00:00.000Z"),
           updatedAt: new Date("2026-06-17T10:00:00.000Z"),
@@ -627,7 +614,6 @@ describe("traceCommentsService", () => {
     expect(firstCreate).toHaveBeenCalledTimes(1);
     expect(retryCreate).not.toHaveBeenCalled();
     expect(mockWithDb.tx).toHaveBeenCalledTimes(2);
-    expect(dispatchMentionNotifications).not.toHaveBeenCalled();
   });
 
   it("persists only org-scoped @-mentions on the created comment body (FEA-3490)", async () => {
@@ -660,9 +646,6 @@ describe("traceCommentsService", () => {
         ],
       });
     });
-    // First call scopes mentions to org members (active, in the org): only
-    // "user-2" is returned, so the cross-org "user-999" is dropped. Second call
-    // resolves comment authors.
     const userFindMany = vi
       .fn()
       .mockResolvedValueOnce([{ id: "user-2" }])
@@ -708,186 +691,6 @@ describe("traceCommentsService", () => {
       body: "cc the team",
       mentions: ["user-2"],
     });
-    expect(dispatchMentionNotifications).toHaveBeenCalledTimes(1);
-    expect(dispatchMentionNotifications).toHaveBeenCalledWith(
-      expect.objectContaining({
-        recipientUserIds: ["user-2"],
-        actorUserId: "user-1",
-        organizationId: "org-1",
-        entityType: "session",
-        artifactId: "session-artifact-1",
-        commentId: "comment-1",
-        commentBody: "cc the team",
-      })
-    );
-  });
-
-  it("dispatches a branch-surface mention with entityType 'branch' (FEA-3490)", async () => {
-    const branchFindFirst = vi
-      .fn()
-      .mockResolvedValue({ artifactId: "branch-artifact-1" });
-    mockWithDb.mockImplementation((callback) =>
-      callback({ branchDetail: { findFirst: branchFindFirst } })
-    );
-
-    let createdBody: unknown;
-    const threadCreate = vi.fn((args) => {
-      createdBody = args.data.comments.create.body;
-      return Promise.resolve({
-        id: "thread-b1",
-        artifactId: "branch-artifact-1",
-        status: ThreadStatus.Open,
-        ...storedThreadColumns,
-        metadata: args.data.metadata,
-        createdAt: new Date("2026-06-17T10:00:00.000Z"),
-        updatedAt: new Date("2026-06-17T10:00:00.000Z"),
-        comments: [
-          {
-            id: "comment-b1",
-            authorId: "user-1",
-            plainText: "cc on branch",
-            body: createdBody,
-            createdAt: new Date("2026-06-17T10:00:00.000Z"),
-            updatedAt: new Date("2026-06-17T10:00:00.000Z"),
-          },
-        ],
-      });
-    });
-    const userFindMany = vi
-      .fn()
-      .mockResolvedValueOnce([{ id: "user-2" }])
-      .mockResolvedValueOnce([
-        {
-          id: "user-1",
-          firstName: "Test",
-          lastName: "User",
-          email: "test@example.com",
-          avatarUrl: null,
-        },
-      ]);
-    mockWithDb.tx.mockImplementation((callback) =>
-      callback({
-        commentThread: { create: threadCreate },
-        user: { findMany: userFindMany },
-      })
-    );
-
-    const created = await traceCommentsService.create({
-      organizationId: "org-1",
-      userId: "user-1",
-      target: {
-        type: CommentTargetType.Branch,
-        id: "branch-artifact-1",
-      },
-      surface: CommentSurface.BranchTimeline,
-      draft: { anchor, body: "cc on branch", mentions: ["user-2"] },
-    });
-
-    expect(created).toMatchObject({
-      id: "comment-b1",
-      mentions: ["user-2"],
-      surface: CommentSurface.BranchTimeline,
-    });
-    expect(dispatchMentionNotifications).toHaveBeenCalledTimes(1);
-    expect(dispatchMentionNotifications).toHaveBeenCalledWith(
-      expect.objectContaining({
-        recipientUserIds: ["user-2"],
-        actorUserId: "user-1",
-        organizationId: "org-1",
-        entityType: "branch",
-        artifactId: "branch-artifact-1",
-        commentId: "comment-b1",
-        commentBody: "cc on branch",
-      })
-    );
-  });
-
-  it("pings only the newly-added @-mention on an edit, not the pre-existing one (FEA-3490)", async () => {
-    const sessionFindFirst = vi
-      .fn()
-      .mockResolvedValue({ artifactId: "session-artifact-1" });
-    mockWithDb.mockImplementation((callback) =>
-      callback({
-        sessionDetail: { findFirst: sessionFindFirst },
-        artifact: {
-          findFirst: vi
-            .fn()
-            .mockResolvedValue({ name: "Fix the flaky login test" }),
-        },
-      })
-    );
-
-    const commentFindUnique = vi.fn().mockResolvedValue({
-      body: { type: "doc", content: [], mentions: ["user-2"] },
-    });
-    const userFindMany = vi
-      .fn()
-      // scopeMentionsToOrg: both requested ids are active org members.
-      .mockResolvedValueOnce([{ id: "user-2" }, { id: "user-3" }])
-      // author resolution for the mapped thread.
-      .mockResolvedValueOnce([
-        {
-          id: "user-1",
-          firstName: "Test",
-          lastName: "User",
-          email: "test@example.com",
-          avatarUrl: null,
-        },
-      ]);
-    const editableThread = {
-      id: "thread-1",
-      artifactId: "session-artifact-1",
-      status: ThreadStatus.Open,
-      ...storedThreadColumns,
-      createdAt: new Date("2026-06-17T10:00:00.000Z"),
-      updatedAt: new Date("2026-06-17T10:05:00.000Z"),
-      comments: [
-        {
-          id: "comment-1",
-          authorId: "user-1",
-          plainText: "cc the team",
-          createdAt: new Date("2026-06-17T10:00:00.000Z"),
-          updatedAt: new Date("2026-06-17T10:05:00.000Z"),
-        },
-      ],
-    };
-    mockWithDb.tx.mockImplementation((callback) =>
-      callback({
-        commentThread: {
-          update: vi.fn().mockResolvedValue({ revision: 1 }),
-          findFirst: vi.fn().mockResolvedValue(editableThread),
-        },
-        comment: {
-          findUnique: commentFindUnique,
-          update: vi.fn().mockResolvedValue({ id: "comment-1" }),
-        },
-        user: { findMany: userFindMany },
-      })
-    );
-
-    const result = await traceCommentsService.update({
-      organizationId: "org-1",
-      userId: "user-1",
-      target: {
-        type: CommentTargetType.Session,
-        id: "session-artifact-1",
-      },
-      commentId: "comment-1",
-      update: { body: "cc the team again", mentions: ["user-2", "user-3"] },
-    });
-
-    expect(result.ok).toBe(true);
-    expect(dispatchMentionNotifications).toHaveBeenCalledTimes(1);
-    expect(dispatchMentionNotifications).toHaveBeenCalledWith(
-      expect.objectContaining({
-        recipientUserIds: ["user-3"],
-        actorUserId: "user-1",
-        entityType: "session",
-        entityTitle: "Fix the flaky login test",
-        artifactId: "session-artifact-1",
-        commentId: "comment-1",
-      })
-    );
   });
 
   it("does not resolve another user's session through an unowned org-wide external id fallback", async () => {
@@ -1148,7 +951,7 @@ describe("traceCommentsService", () => {
     );
   });
 
-  it("dedups a retried reply by clientId without appending a duplicate or re-notifying (FEA-3598)", async () => {
+  it("dedups a retried reply by clientId without appending a duplicate (FEA-3598)", async () => {
     const createdAt = new Date("2026-06-17T10:00:00.000Z");
     const repliedAt = new Date("2026-06-17T10:05:00.000Z");
     mockWithDb.mockImplementation((callback) =>
@@ -1179,7 +982,6 @@ describe("traceCommentsService", () => {
         },
       ],
     };
-    // The reply already landed on the first (lost-response) attempt.
     const threadWithReply = {
       ...parentThread,
       updatedAt: repliedAt,
@@ -1248,7 +1050,6 @@ describe("traceCommentsService", () => {
       expect.objectContaining({ where: { externalId: "local-reply-1" } })
     );
     expect(commentCreate).not.toHaveBeenCalled();
-    expect(dispatchMentionNotifications).not.toHaveBeenCalled();
   });
 
   it("recovers a concurrent-retry reply P2002 by re-running the tx as a replay (FEA-3598)", async () => {
@@ -1317,11 +1118,9 @@ describe("traceCommentsService", () => {
         avatarUrl: null,
       },
     ]);
-    // First attempt loses the race: no existing reply, then create throws P2002.
     const firstCreate = vi.fn().mockRejectedValue(p2002);
     const firstFindUnique = vi.fn().mockResolvedValue(null);
     const firstFindFirst = vi.fn().mockResolvedValue(parentThread);
-    // The single retry now sees the committed reply and treats it as a replay.
     const retryCreate = vi.fn();
     const retryFindUnique = vi
       .fn()
@@ -1364,7 +1163,6 @@ describe("traceCommentsService", () => {
     expect(firstCreate).toHaveBeenCalledTimes(1);
     expect(retryCreate).not.toHaveBeenCalled();
     expect(mockWithDb.tx).toHaveBeenCalledTimes(2);
-    expect(dispatchMentionNotifications).not.toHaveBeenCalled();
   });
 
   it("stamps the client-supplied idempotency id on a newly-created reply's externalId (FEA-3598)", async () => {

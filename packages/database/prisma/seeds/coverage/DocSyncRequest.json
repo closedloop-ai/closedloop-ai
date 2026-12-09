@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Per-subject outbox of pending API writes to doc-sync; drained by a cron and each write path's fast path, never read by a screen."
+}

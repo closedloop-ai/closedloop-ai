@@ -1,14 +1,3 @@
-/**
- * GridTable v2 — the six interaction criteria the hoist has to preserve.
- *
- * These are the behaviors a from-scratch re-derivation of the `generic-artifact`
- * prototype loses, so each is asserted directly rather than inferred from "the
- * table renders". Where the criterion is a CSS state that jsdom cannot actually
- * paint (`:hover`, `:focus-visible`, `[data-state=open]`), the assertion is made
- * against the shipped class list, which is exported as one constant precisely so
- * the test cannot drift into asserting its own copy of the string.
- */
-
 import {
   GridTable,
   type GridTableColumn,
@@ -26,9 +15,7 @@ import {
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 
-/** Top-level per `useTopLevelRegex` — a literal here would be rebuilt per call. */
 const COLUMN_OPTIONS_NAME = /column options/;
-/** Top-level per `useTopLevelRegex` — the collapsible group header's name. */
 const SECOND_GROUP_NAME = /Second/;
 
 type Row = { id: string; name: string; owner: string };
@@ -63,8 +50,6 @@ function renderGrid(overrides: Record<string, unknown> = {}) {
 
 describe("criterion 1 — every hover reveal has a focus-visible twin", () => {
   test("the column-options trigger reveals on hover AND on keyboard focus", () => {
-    // Both must be present: `group-hover/header` alone makes the control
-    // mouse-only, which is the exact regression this criterion exists to catch.
     expect(COLUMN_MENU_TRIGGER_CLASS).toContain(
       "group-hover/header:opacity-100"
     );
@@ -86,8 +71,6 @@ describe("criterion 1 — every hover reveal has a focus-visible twin", () => {
 
 describe("criterion 2 — the control stays visible while its own menu is open", () => {
   test("the trigger carries data-[state=open]:opacity-100", () => {
-    // Without this the trigger fades out as soon as the pointer leaves the
-    // header for the menu it just opened — the control vanishes under its popup.
     expect(COLUMN_MENU_TRIGGER_CLASS).toContain(
       "data-[state=open]:opacity-100"
     );
@@ -102,8 +85,6 @@ describe("criterion 3 — selection beats hover", () => {
       .closest("[data-grid-row]") as HTMLElement;
     expect(selected.dataset.state).toBe("selected");
     expect(selected.className).toContain("bg-primary/10");
-    // The load-bearing half: without the hover restatement the row flips to the
-    // neutral hover tint on mouseover and reads as deselected.
     expect(selected.className).toContain("hover:bg-primary/10");
     expect(selected.className).not.toContain("hover:bg-muted/40");
   });
@@ -134,8 +115,6 @@ describe("criterion 4 — click hands off to keyboard", () => {
     leadCell.focus();
 
     const downHandled = fireEvent.keyDown(leadCell, { key: "ArrowDown" });
-    // `fireEvent` returns false when the handler called `preventDefault` — which
-    // is what stops the arrow ALSO scrolling the table's scroll container.
     expect(downHandled).toBe(false);
     expect(document.activeElement).toBe(
       screen.getByText("Bravo").closest("[data-grid-cell]")
@@ -192,8 +171,6 @@ describe("criterion 4 — click hands off to keyboard", () => {
     fireEvent.click(screen.getByRole("button", { name: "ben" }));
     expect(onRowClick).not.toHaveBeenCalled();
 
-    // …but a click on plain cell content still activates the row, or the
-    // criterion would be satisfied by a handler that never fires at all.
     fireEvent.click(screen.getByText("Bravo"));
     expect(onRowClick).toHaveBeenCalledWith(
       expect.objectContaining({ id: "r2" })
@@ -252,9 +229,6 @@ describe("criterion 6 — drag affordances", () => {
     const grip = screen.getByRole("button", {
       name: "Reorder Owner column, use arrow keys",
     });
-    // ISS-5812 split the two affordances: the GRIP is the keyboard control and
-    // the visual cue (and takes no pointer events, so a `cursor-*` on it would
-    // be inert), while the HEADER CELL is what the pointer grabs.
     expect(grip.className).toContain("pointer-events-none");
     expect(grip.className).toContain("focus-visible:opacity-100");
     const header = screen.getByRole("columnheader", { name: "Owner" });
@@ -270,10 +244,6 @@ describe("criterion 6 — drag affordances", () => {
     });
     const header = screen.getByRole("columnheader", { name: "Owner" });
     expect(header.className).toContain("transition-colors");
-    // ISS-5812: the drag source is the header cell, and it only enters the
-    // dragging state once a payload is actually written — so the event has to
-    // carry a `dataTransfer`, which `fireEvent.dragStart` does not supply on its
-    // own. A bare dragstart deliberately no longer fades the header.
     const store = new Map<string, string>();
     const dataTransfer = {
       effectAllowed: "",
@@ -302,22 +272,16 @@ describe("the column menu never advertises an action the table cannot perform", 
 
   test("a column that opted out of every action gets no menu", () => {
     expect(hasColumnMenuItems({ actions: { onFilter: vi.fn() } })).toBe(false);
-    // …and a column that opted in, with the action wired, does.
     expect(
       hasColumnMenuItems({
         actions: { onFilter: vi.fn() },
         filterable: true,
       })
     ).toBe(true);
-    // An opt-in with NO wired callback is still nothing to show.
     expect(hasColumnMenuItems({ actions: {}, filterable: true })).toBe(false);
   });
 
   test("sort alone never summons a menu — the header label already sorts", () => {
-    // stage review: with `sortable` counting, wiring `headerActions` at all gave
-    // EVERY sortable column a chevron whose menu held only Sort ascending /
-    // descending — two controls for the one action the label already performs.
-    // `status` is groupable+movable, so the table still wires real actions here.
     renderGrid({
       enhancedHeaderInteractions: true,
       headerActions: { onGroup: vi.fn(), onMove: vi.fn() },
@@ -325,7 +289,6 @@ describe("the column menu never advertises an action the table cannot perform", 
     expect(
       screen.queryByRole("button", { name: "Owner column options" })
     ).toBeNull();
-    // …but a column with a real reason still gets one, and sort rides along in it.
     expect(
       screen.getByRole("button", { name: "Status column options" })
     ).toBeTruthy();
@@ -339,29 +302,21 @@ describe("ISS-4779 — the v2 header presentation is opt-in", () => {
     const caret = header.querySelector("svg") as SVGElement;
     expect(caret.getAttribute("class")).not.toContain("opacity-0");
     expect(header.className).not.toContain("transition-colors");
-    // No hover scope either: nothing in this header needs one when the caret is
-    // always painted.
     expect(header.className).not.toContain("group/header");
   });
 
   test("flag on: a sortable column hides its caret AND carries the hover scope", () => {
     renderGrid({ enhancedHeaderInteractions: true, onSort: vi.fn() });
     const header = screen.getByRole("columnheader", { name: "Owner" });
-    // stage review: `group/header` used to be applied only when reorder, resize
-    // or a menu was wired, so a sortable-only table (Packs admin) painted an
-    // `opacity-0` caret nothing on the page could ever reveal.
     expect(header.className).toContain("group/header");
     const caret = header.querySelector("svg") as SVGElement;
     const caretClass = caret.getAttribute("class") ?? "";
     expect(caretClass).toContain("opacity-0");
     expect(caretClass).toContain("group-hover/header:opacity-60");
-    // The keyboard twin the docstring promises (WCAG 2.4.7).
     expect(caretClass).toContain("group-focus-visible/sortbtn:opacity-60");
   });
 
   test("flag on: the lead column follows the SAME caret rule as the data columns", () => {
-    // stage review: the lead caret used to paint at full opacity while every
-    // data caret was hidden, so a Branches header read as "only Branch sorts".
     renderGrid({
       enhancedHeaderInteractions: true,
       leadingSortKey: "name",
@@ -394,46 +349,20 @@ describe("ISS-4779 — the v2 header presentation is opt-in", () => {
     const handle = screen.getByRole("button", {
       name: "Resize Owner column, use arrow keys",
     });
-    // stage review: without the header-scoped reveal the affordance went from
-    // "hover the column, see that it resizes" to "know it's there and find it".
     expect(handle.className).toContain("group-hover/header:after:opacity-40");
     expect(handle.className).toContain("hover:after:opacity-70");
   });
 });
 
-/** Every modifier `shouldSkipGridNavigation` reads, named by its DOM property. */
 type ChordModifier = keyof Parameters<typeof shouldSkipGridNavigation>[2];
 
-/**
- * whitlockk review: pinning Meta alone left Ctrl and Alt unprotected at BOTH levels,
- * so each is now driven through the rendered grid. Typed as a full `Record`, so
- * a fourth modifier added to the guard fails typecheck here until it is driven
- * through the grid too.
- */
 const CHORD_MODIFIERS: Record<ChordModifier, ChordModifier> = {
   altKey: "altKey",
   ctrlKey: "ctrlKey",
   metaKey: "metaKey",
 };
 
-/**
- * ISS-6718. The describe above this one exercises `shouldSkipGridNavigation` in
- * ISOLATION — it calls the helper with a synthetic target and asserts its return
- * value. That is the helper's contract, and it is also the exact shape the
- * ticket calls out as unable to catch the defect that matters: the component
- * FORGETTING to consult it.
- *
- * `handleCellKeyDown` calls the guard with `event.target` (what the user is
- * actually typing into) while navigating from `event.currentTarget` (the cell).
- * Dropping the guard, or passing it `currentTarget`, leaves every existing case
- * green — the isolated ones never render, and "arrow keys move focus via
- * preventDefault + focus()" asserts the branch that still works — while a user
- * typing in a cell loses the caret to the next column and a browser/OS chord is
- * swallowed. So these drive the keys through the RENDERED grid and assert where
- * focus ends up, with the unguarded key as the control in the same case.
- */
 describe("criterion 4 — the component defers keys their owner already claims", () => {
-  /** The owner cell renders a real text field, as an inline editor would. */
   function renderGridWithCellInput() {
     return renderGrid({
       keyboardCellNavigation: true,
@@ -453,22 +382,15 @@ describe("criterion 4 — the component defers keys their owner already claims",
 
     const handled = fireEvent.keyDown(field, { key: "ArrowRight" });
 
-    // Not swallowed — `preventDefault` here would kill the caret move even if
-    // focus happened to stay put, so the key must reach the field intact.
     expect(handled).toBe(true);
     expect(document.activeElement).toBe(field);
 
-    // Control, same fixture: the identical key on the CELL does navigate, so the
-    // case above cannot be passing because this grid never navigates at all.
     const statusCell = screen.getAllByText("Active")[1] as HTMLElement;
     statusCell.focus();
     fireEvent.keyDown(statusCell, { key: "ArrowDown" });
     expect(document.activeElement).not.toBe(statusCell);
   });
 
-  // One case per modifier, each through the RENDERED grid: the component has to
-  // forward all three to the guard, and a per-modifier case is what goes red
-  // when it stops forwarding exactly one of them.
   test.each(Object.values(CHORD_MODIFIERS))(
     "an arrow chord holding %s stays with the browser",
     (modifier) => {
@@ -478,8 +400,6 @@ describe("criterion 4 — the component defers keys their owner already claims",
         .closest("[data-grid-cell]") as HTMLElement;
       leadCell.focus();
 
-      // Cmd/Ctrl/Alt + arrow belongs to the browser or the OS (history, word
-      // jump, desktop switch), never to the grid's cell selection.
       const chordHandled = fireEvent.keyDown(leadCell, {
         key: "ArrowDown",
         [modifier]: true,
@@ -488,9 +408,6 @@ describe("criterion 4 — the component defers keys their owner already claims",
       expect(chordHandled).toBe(true);
       expect(document.activeElement).toBe(leadCell);
 
-      // Control: the same key WITHOUT the modifier moves, so the assertion
-      // above is about the chord and not about a grid that ignores ArrowDown
-      // entirely.
       fireEvent.keyDown(leadCell, { key: "ArrowDown" });
       expect(document.activeElement).toBe(
         screen.getByText("Bravo").closest("[data-grid-cell]")
@@ -513,7 +430,6 @@ describe("roving tabindex survives the focused row disappearing", () => {
         renderLead={(row) => <span>{row.name}</span>}
       />
     );
-    // Focus a cell on the LAST row, then drop that row from the data.
     const cleoCell = screen
       .getByText("Cleo")
       .closest("[data-grid-cell]") as HTMLElement;
@@ -532,9 +448,6 @@ describe("roving tabindex survives the focused row disappearing", () => {
         renderLead={(row) => <span>{row.name}</span>}
       />
     );
-    // whitlockk review: the remembered key names a row nothing renders, so without
-    // the fallback EVERY remaining cell would be tabindex -1 and the grid would
-    // fall out of the tab order entirely.
     expect(
       document.querySelectorAll('[data-grid-cell][tabindex="0"]')
     ).toHaveLength(1);
@@ -575,19 +488,6 @@ describe("roving tabindex survives the focused row disappearing", () => {
   });
 });
 
-/**
- * ISS-8038 wired the APG grid pattern into BOTH grids. `GridTableV2` has its own
- * suite in `packages/design-system/__tests__/grid-table-apg-keys.test.tsx`; these
- * drive the same two contracts through the RENDERED `GridTable`, which is the
- * component this file has always owned.
- *
- * Without them the diff's two `GridTable` call sites are unpinned: dropping the
- * entry-model call leaves Enter/F2/Escape doing nothing again, and dropping the
- * `ctrlKey` forwarded to `resolveNextGridCell` silently downgrades Ctrl+Home to
- * plain Home — half the pattern, and the exact caller-forgets failure the
- * helper's own docstring warns about. Both stay green in the V2 suite, because
- * nothing there renders this component.
- */
 describe("criterion 4 — the APG keys reach GridTable too", () => {
   function cellsOfRow(rowText: string): HTMLElement[] {
     const row = screen.getByText(rowText).closest("[data-grid-row]");
@@ -599,9 +499,6 @@ describe("criterion 4 — the APG keys reach GridTable too", () => {
 
   test("Ctrl+Home leaves the row for the grid's own first cell", () => {
     renderGrid({ keyboardCellNavigation: true });
-    // Start on the MIDDLE row, so the grid's first cell and this row's first
-    // cell are different elements — the only shape that can tell a forwarded
-    // ctrlKey apart from a dropped one.
     const middleRowCells = cellsOfRow("Bravo");
     const origin = middleRowCells[1] as HTMLElement;
     origin.focus();
@@ -620,9 +517,6 @@ describe("criterion 4 — the APG keys reach GridTable too", () => {
 
     fireEvent.keyDown(origin, { key: "Home" });
 
-    // The positive sibling to the case above: the same key, no chord, resolves
-    // to THIS row's first cell, so neither case can pass by both keys doing the
-    // same thing.
     expect(document.activeElement).toBe(middleRowCells[0]);
   });
 

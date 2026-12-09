@@ -22,7 +22,6 @@ test("mapUtilizationResponse: maps snake_case windows + extra_usage credits", ()
   assert.equal(snapshot.fiveHour?.resetsAt, "2026-07-19T15:00:00.000Z");
   assert.equal(snapshot.sevenDayOpus, null);
   assert.equal(snapshot.sevenDaySonnet?.resetsAt, null);
-  // Credits are cents in the payload → dollars in the snapshot.
   assert.equal(snapshot.extraUsage?.monthlyLimitUsd, 20);
   assert.equal(snapshot.extraUsage?.usedCreditsUsd, 3.5);
   assert.equal(snapshot.fetchedAt, "2026-07-19T12:00:00.000Z");
@@ -35,8 +34,6 @@ test("mapUtilizationResponse: tolerates empty/absent payload", () => {
 });
 
 test("mapUtilizationResponse: normalizes an epoch-seconds resets_at to ISO", () => {
-  // The endpoint expresses `resets_at` as epoch SECONDS on some windows; the
-  // renderer contract is ISO-8601, so the mapper must convert rather than drop.
   const snapshot = mapUtilizationResponse(
     { seven_day: { utilization: 12, resets_at: 1_785_849_600 } },
     "t"

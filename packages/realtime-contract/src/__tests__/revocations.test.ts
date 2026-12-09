@@ -15,7 +15,6 @@ const USER_B = "user_b";
 const DOC_1 = `comments:${ORG_A}:doc-1`;
 const DOC_2 = `comments:${ORG_A}:doc-2`;
 const ORG_B_DOC = `comments:${ORG_B}:doc-1`;
-/** A revoke taken 10.5 s into the epoch. */
 const REVOKED_AT = 10_500;
 
 function claimsIssuedAt(iatSeconds: number, sub = USER_A): RealtimeTokenClaims {

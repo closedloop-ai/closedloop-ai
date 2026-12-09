@@ -1,9 +1,3 @@
-/**
- * ISS-12216: the reads behind `/preview-schemas/vibe-inventory`. `withDb` is
- * mocked; the assertions read the bound values and the row mapping, which is
- * what decides whether a deleted vibe branch's pins are released.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockWithDb } = vi.hoisted(() => ({ mockWithDb: vi.fn() }));
@@ -52,9 +46,6 @@ describe("vibeInventoryService.readSchemaPresence", () => {
     expect(query.values).toEqual([schemaName]);
   });
 
-  // ISS-12216 security review: the pin aliases of `vibe/Bulk-Tags` and
-  // `vibe/bulk-tags` share a name, but their schemas must not, or one branch's
-  // answer would stand in for the other's.
   it("answers for a case variant of a branch with that variant's own schema", async () => {
     const queryRaw = answerOnce([]);
 
@@ -120,7 +111,6 @@ describe("vibeInventoryService.listEnvironments", () => {
     ]);
   });
 
-  // ISS-12414 AC2: listing more prefixes must stay a read.
   it("only reads: the listing query holds no write or drop statement", async () => {
     const queryRaw = answerOnce([]);
 

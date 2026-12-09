@@ -11,27 +11,11 @@ import type {
   UtilizationInsightsResponse,
 } from "@repo/api/src/types/insights";
 import type { SessionMeshInsights } from "@repo/api/src/types/session-mesh";
+import type { SessionMeshImpactSummary } from "@repo/api/src/types/session-mesh-impact";
 import { createContext, type ReactNode, useContext } from "react";
 import type { GitHubConnectTarget } from "../../github/lib/github-connect-target";
 import type { InsightsTileAvailability } from "../lib/tile-availability";
 
-/**
- * Surface-agnostic data port for the Insights page. The web shell implements
- * this against the cloud `apps/api` (`/insights/*` routes); the desktop shell
- * implements it against its local database over Electron IPC. The shared
- * components never know which backend answers — they only read this port.
- *
- * `availableScopes` lets a shell advertise which aggregation scopes it
- * supports: web exposes `me`/`org` (and teams when available); desktop always
- * exposes local `me` and may expose cloud-backed `org` when the gateway is
- * configured.
- *
- * `availableSections` lets a shell advertise which sections it can populate. A
- * shell omits a section it has no data for rather than rendering empty tiles —
- * e.g. desktop hides Delivery until PR/branch data syncs locally. The shared UI
- * shows tabs, the metric picker, and dashboard tiles only for available
- * sections.
- */
 export type InsightsDataSource = {
   availableScopes: readonly InsightsScope[];
   availableSections: readonly InsightsSection[];
@@ -39,11 +23,6 @@ export type InsightsDataSource = {
   getTileAvailability?: (
     input: InsightsTileAvailabilityInput
   ) => InsightsTileAvailability;
-  /**
-   * What a connect CTA on this surface does, and how the shell performs it
-   * (ISS-5958). One value, so a shell that owns a connect action cannot also
-   * hand the shared components a navigation href — the FEA-3280 dead click.
-   */
   githubConnect?: GitHubConnectTarget;
   getDelivery: (
     period: InsightsPeriod,
@@ -60,12 +39,15 @@ export type InsightsDataSource = {
     scope: InsightsScope,
     teamId?: string
   ) => Promise<AgentsInsightsResponse>;
-  /** Org-wide coordination facts. Absent means this adapter cannot prove them. */
   getSessionMeshInsights?: (
     scope: "me" | "org",
     period: "7" | "30" | "90" | "all",
     userId?: string
   ) => Promise<SessionMeshInsights>;
+  getSessionMeshImpact?: (
+    scope: SessionMeshImpactSummary["scope"]["kind"],
+    period: InsightsPeriod
+  ) => Promise<SessionMeshImpactSummary>;
 };
 
 export type InsightsTeamOption = {

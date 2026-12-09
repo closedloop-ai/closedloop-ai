@@ -1,3 +1,4 @@
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import "server-only";
 
 import {
@@ -42,32 +43,12 @@ const setCustomFieldValueValidator = z.object({
   surface: optionalSingleArtifactEditSurface,
 });
 
-/**
- * Route handlers for reading and writing custom field VALUES on one entity.
- *
- * Projects and Documents carry their values in their own PUT body, applied
- * on that write's transaction, because they have a mutable representation to
- * hang them off. Sessions and Branches do not — their detail routes are reads —
- * so ISS-7209 gives them the values as their own sub-resource rather than
- * inventing a general-purpose session/branch mutation surface. The write is
- * scoped to `custom_field_values`, a cloud-only table the desktop does not
- * model, so it cannot collide with the desktop sync lane that owns every other
- * field on those artifacts.
- *
- * Writing a VALUE is `write`-scoped for any authenticated caller, matching the
- * document PATCH path. Deciding which fields an entity type carries stays
- * admin-only — that is `makeCustomFieldSettingsHandlers`, not this.
- */
 export function makeCustomFieldValuesHandlers(
   entityType: Exclude<
     CustomFieldEntityTypeValue,
     typeof CustomFieldEntityType.Project
   >
 ) {
-  /**
-   * GET /{entity}/:id/custom-field-values
-   * List every custom field value set on the entity.
-   */
   const GET = withAnyAuth<CustomFieldValueDetail[]>(
     async ({ user }, _request, params) => {
       const { id } = await params;
@@ -85,11 +66,7 @@ export function makeCustomFieldValuesHandlers(
     }
   );
 
-  /**
-   * PUT /{entity}/:id/custom-field-values/:fieldId
-   * Set (upsert) one custom field value. A null `value` clears it.
-   */
-  const PUT = withAnyAuth(
+  const PUT = withAnyAuth<CustomFieldValueDetail | { deleted: true }, string>(
     withOperationReceipts<CustomFieldValueDetail | { deleted: true }, string>(
       OperationKind.UpdateFields,
       async ({ user, authMethod }, request, params, receipts) => {
@@ -125,6 +102,7 @@ export function makeCustomFieldValuesHandlers(
               },
               recordWrite
             );
+            scheduleGitHubIssueSync(user.organizationId);
             return deleteResponse(receipts.receipt);
           }
 
@@ -155,6 +133,7 @@ export function makeCustomFieldValuesHandlers(
             }
             return valueWriteErrorResponse(result.error, entityType);
           }
+          scheduleGitHubIssueSync(user.organizationId);
           return successResponse(
             withOperationReceipt(result.value.value, receipts)
           );
@@ -166,12 +145,8 @@ export function makeCustomFieldValuesHandlers(
     { requiredScopes: ["write"] }
   );
 
-  /**
-   * DELETE /{entity}/:id/custom-field-values/:fieldId
-   * Clear one custom field value. Idempotent.
-   */
-  const DELETE = withAnyAuth(
-    withOperationReceipts<{ deleted: true }, string>(
+  const DELETE = withAnyAuth<{ deleted: true }, string>(
+    withOperationReceipts(
       OperationKind.UpdateFields,
       async ({ user, authMethod }, request, params, receipts) => {
         const { id, fieldId } = await params;
@@ -205,6 +180,7 @@ export function makeCustomFieldValuesHandlers(
             },
             recordCustomFieldValueWrite(receipts, id, fieldId)
           );
+          scheduleGitHubIssueSync(user.organizationId);
           return deleteResponse(receipts.receipt);
         } catch (error) {
           return errorResponse("Failed to clear custom field value", error);
@@ -217,12 +193,6 @@ export function makeCustomFieldValuesHandlers(
   return { GET, PUT, DELETE };
 }
 
-/**
- * Maps a value-write failure onto a status.
- *
- * Expected refusals arrive as a typed result. Infrastructure and transaction
- * failures still throw into the handler's generic 500 path.
- */
 function valueWriteErrorResponse(
   error: ArtifactCustomFieldValueError,
   entityType: string

@@ -33,7 +33,6 @@ import {
 import {
   branchesKeys,
   useBranchAnalytics,
-  useBranchCohortAnalytics,
   useBranchComments,
   useBranchDetail,
   useBranchesPageData,
@@ -132,8 +131,6 @@ type SpyingSource = BranchesDataSource & {
   usageSpy: ReturnType<typeof vi.fn>;
   analyticsSpy: ReturnType<typeof vi.fn>;
   listStatusOrderingSpy: ReturnType<typeof vi.fn>;
-  cohortAnalyticsSpy: ReturnType<typeof vi.fn>;
-  pageDataSpy: ReturnType<typeof vi.fn>;
 };
 
 function spyingSource(scope = "local"): SpyingSource {
@@ -154,13 +151,6 @@ function spyingSource(scope = "local"): SpyingSource {
     Promise.resolve(ANALYTICS_FIXTURE)
   );
   const listStatusOrderingSpy = vi.fn(() => Promise.resolve({}));
-  const cohortAnalyticsSpy = vi.fn(() => Promise.resolve(null));
-  const pageDataSpy = vi.fn((_filters: BranchQueryFilters) =>
-    Promise.resolve({
-      list: { items: [], total: 0, viewerScope: "self" as const },
-      analytics: ANALYTICS_FIXTURE,
-    })
-  );
   return {
     scope,
     list: listSpy,
@@ -170,8 +160,6 @@ function spyingSource(scope = "local"): SpyingSource {
     usage: usageSpy,
     analytics: analyticsSpy,
     listStatusOrdering: listStatusOrderingSpy,
-    cohortAnalytics: cohortAnalyticsSpy,
-    pageData: pageDataSpy,
     listSpy,
     detailSpy,
     commentsSpy,
@@ -179,8 +167,6 @@ function spyingSource(scope = "local"): SpyingSource {
     usageSpy,
     analyticsSpy,
     listStatusOrderingSpy,
-    cohortAnalyticsSpy,
-    pageDataSpy,
   };
 }
 
@@ -209,13 +195,6 @@ function makeCommentsResponse(branchId: string): BranchPrCommentsResponse {
 
 describe("branchesKeys", () => {
   it("places scope between the read-type prefix and the filters/id", () => {
-    expect(branchesKeys.pageData("local", { owner: "alice" })).toEqual([
-      "branches",
-      "page-data",
-      "local",
-      "default",
-      { owner: "alice" },
-    ]);
     expect(branchesKeys.list("local", { owner: "alice" })).toEqual([
       "branches",
       "list",
@@ -260,26 +239,10 @@ describe("branchesKeys", () => {
       "default",
       {},
     ]);
-    expect(
-      branchesKeys.cohortAnalytics("local", { branchIds: ["b1"] })
-    ).toEqual([
-      "branches",
-      "cohort-analytics",
-      "local",
-      "default",
-      { branchIds: ["b1"] },
-    ]);
   });
 
   it("accepts caller-owned cache identity for org-scoped HTTP reads", () => {
     const identity = { cacheScope: "org:acme" };
-    expect(branchesKeys.pageData("http", {}, identity)).toEqual([
-      "branches",
-      "page-data",
-      "http",
-      "org:acme",
-      {},
-    ]);
     expect(branchesKeys.detail("http", "b1", identity)).toEqual([
       "branches",
       "detail",
@@ -343,16 +306,11 @@ describe("branchesKeys", () => {
   });
 
   it("keeps the unscoped prefixes matching every scope for batch invalidation", () => {
-    expect(branchesKeys.pageDataRoot()).toEqual(["branches", "page-data"]);
     expect(branchesKeys.details()).toEqual(["branches", "detail"]);
     expect(branchesKeys.commentsRoot()).toEqual(["branches", "comments"]);
     expect(branchesKeys.traces()).toEqual(["branches", "trace"]);
     expect(branchesKeys.usages()).toEqual(["branches", "usage"]);
     expect(branchesKeys.analyticsRoot()).toEqual(["branches", "analytics"]);
-    expect(branchesKeys.cohortAnalyticsRoot()).toEqual([
-      "branches",
-      "cohort-analytics",
-    ]);
   });
 });
 
@@ -360,7 +318,6 @@ function ReadProbe({ source }: { source: BranchesDataSource }) {
   const pageData = useBranchesPageData({ owner: "alice" });
   const usage = useBranchUsage({ owner: "alice" });
   const analytics = useBranchAnalytics({ owner: "alice" });
-  const cohortAnalytics = useBranchCohortAnalytics({ branchIds: ["b1"] });
   return (
     <div>
       <span data-testid="pageData">
@@ -372,36 +329,18 @@ function ReadProbe({ source }: { source: BranchesDataSource }) {
       <span data-testid="analytics">
         {analytics.isSuccess ? "analytics:ok" : "analytics:loading"}
       </span>
-      <span data-testid="cohortAnalytics">
-        {cohortAnalytics.isSuccess ? "cohort:ok" : "cohort:loading"}
-      </span>
     </div>
   );
 }
 
 describe("branch read hooks", () => {
-  // ISS-9725: `error` is returned from TWO independent sites — the combined
-  // path and the split path — and web's real HTTP source takes the SPLIT one.
-  // The Branches failed-read monitor classifies a 401/403 apart from a
-  // transport failure by reading this field, so wiring it to the analytics
-  // query (or dropping it) would silently report every web failure as
-  // `fetch_failed`. Both paths are pinned here because neither host's own
-  // suite reaches this module with a rejecting source.
   it("surfaces the list rejection as `error` on the split path", async () => {
     const source = spyingSource("http");
-    source.supportsSplitPageData = true;
     source.listSpy.mockImplementation(() =>
       Promise.reject(new ApiError("branches forbidden", 403))
     );
 
     function SplitErrorProbe() {
-      // `retry: false` is pinned rather than inherited so this case settles on
-      // the first rejection whatever the ambient client does — the harness
-      // client above pins `retry: false` as a default anyway, so nothing here
-      // observes the policy. ISS-9789 fixed the clobber that used to make the
-      // distinction matter (`commonQueryOptions` no longer spreads an
-      // `undefined` `retry` over `shouldRetryQuery`); the policy itself is
-      // pinned over the PRODUCTION client in `use-branches-split-retry.test.tsx`.
       const { error } = useBranchesPageData(
         { owner: "alice", limit: 25, offset: 0 },
         { enabled: true, retry: false }
@@ -428,17 +367,55 @@ describe("branch read hooks", () => {
         ),
       { timeout: 5000 }
     );
-    // The analytics half is held closed while the list is failing, so a wiring
-    // that read `analyticsQuery.error` would render "none" here.
-    expect(source.analyticsSpy).not.toHaveBeenCalled();
   });
 
-  // The paired positive: the same source RESOLVING leaves `error` null, so the
-  // "403" above proves the rejection was carried, not that the probe renders a
-  // status unconditionally.
+  it("keeps the analytics read enabled after the list read fails (ISS-10626)", async () => {
+    const source = spyingSource("http");
+    source.listSpy.mockImplementation(() =>
+      Promise.reject(new ApiError("branches forbidden", 403))
+    );
+    source.analyticsSpy.mockResolvedValue(ANALYTICS_FIXTURE);
+    let client: QueryClient | undefined;
+
+    function FailedListProbe() {
+      client = useQueryClient();
+      const { error } = useBranchesPageData(
+        { owner: "alice", limit: 25, offset: 0 },
+        { enabled: true, retry: false }
+      );
+      return (
+        <span data-testid="failed-list-status">
+          {error instanceof ApiError ? String(error.status) : "none"}
+        </span>
+      );
+    }
+
+    render(
+      <AppCoreStoryProviders>
+        <BranchesDataSourceProvider dataSource={source}>
+          <FailedListProbe />
+        </BranchesDataSourceProvider>
+      </AppCoreStoryProviders>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("failed-list-status")).toHaveTextContent("403")
+    );
+    const analytics = client
+      ?.getQueryCache()
+      .findAll({ queryKey: branchesKeys.analyticsRoot() })
+      .find((query) => query.observers.length > 0);
+    if (!analytics) {
+      throw new Error("The analytics read must be mounted");
+    }
+    expect(analytics.isDisabled()).toBe(false);
+    expect(source.analyticsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: "alice" })
+    );
+  });
+
   it("leaves `error` null when the split list resolves", async () => {
     const source = spyingSource("http");
-    source.supportsSplitPageData = true;
     source.listSpy.mockResolvedValue({
       items: [makeBranchRow("resolved-branch")],
       total: 1,
@@ -480,45 +457,12 @@ describe("branch read hooks", () => {
     expect(screen.getByTestId("resolved-error")).toHaveTextContent("null");
   });
 
-  it("surfaces the list rejection as `error` on the combined path", async () => {
-    const source = spyingSource("local");
-    source.pageDataSpy.mockImplementation(() =>
-      Promise.reject(new ApiError("branches unavailable", 503))
-    );
-
-    function CombinedErrorProbe() {
-      const { error } = useBranchesPageData({ owner: "alice" });
-      return (
-        <span data-testid="combined-error-status">
-          {error instanceof ApiError ? String(error.status) : "none"}
-        </span>
-      );
-    }
-
-    render(
-      <AppCoreStoryProviders>
-        <BranchesDataSourceProvider dataSource={source}>
-          <CombinedErrorProbe />
-        </BranchesDataSourceProvider>
-      </AppCoreStoryProviders>
-    );
-
-    await waitFor(
-      () =>
-        expect(screen.getByTestId("combined-error-status")).toHaveTextContent(
-          "503"
-        ),
-      { timeout: 5000 }
-    );
-  });
-
   it("renders the current list while split analytics is still pending", async () => {
     let resolveAnalytics: ((value: BranchAnalytics) => void) | undefined;
     const analyticsPending = new Promise<BranchAnalytics>((resolve) => {
       resolveAnalytics = resolve;
     });
     const source = spyingSource("http");
-    source.supportsSplitPageData = true;
     source.listSpy.mockResolvedValue({
       items: [makeBranchRow("current-branch")],
       total: 1,
@@ -563,7 +507,6 @@ describe("branch read hooks", () => {
     expect(screen.getByTestId("split-analytics")).toHaveTextContent(
       "analytics:pending"
     );
-    expect(source.pageDataSpy).not.toHaveBeenCalled();
     expect(source.analyticsSpy).toHaveBeenCalledWith(
       expect.objectContaining({ owner: "alice" })
     );
@@ -576,10 +519,9 @@ describe("branch read hooks", () => {
     resolveAnalytics?.(ANALYTICS_FIXTURE);
   });
 
-  it("waits for current-key list data before split analytics on filter changes", async () => {
+  it("issues the new key's analytics read while its list read is still pending (ISS-10626)", async () => {
     let resolveBobList: ((value: BranchListResponse) => void) | undefined;
     const source = spyingSource("http");
-    source.supportsSplitPageData = true;
     source.listSpy.mockImplementation((filters: BranchQueryFilters) => {
       if (filters.owner === "bob") {
         return new Promise<BranchListResponse>((resolve) => {
@@ -640,9 +582,13 @@ describe("branch read hooks", () => {
         expect.objectContaining({ owner: "bob" })
       )
     );
-    expect(source.analyticsSpy).not.toHaveBeenCalledWith(
-      expect.objectContaining({ owner: "bob" })
+    await waitFor(() =>
+      expect(source.analyticsSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: "bob" })
+      )
     );
+    expect(resolveBobList).toBeDefined();
+    expect(screen.getByTestId("split-row")).toHaveTextContent("alice-branch");
 
     resolveBobList?.({
       items: [makeBranchRow("bob-branch")],
@@ -653,14 +599,81 @@ describe("branch read hooks", () => {
     await waitFor(() =>
       expect(screen.getByTestId("split-row")).toHaveTextContent("bob-branch")
     );
-    expect(source.analyticsSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ owner: "bob" })
+  });
+
+  it("settles a failed analytics read to an error while the list read hangs (ISS-10626)", async () => {
+    const source = spyingSource("http");
+    source.listSpy.mockReturnValue(new Promise<BranchListResponse>(() => {}));
+    source.analyticsSpy.mockRejectedValue(new ApiError("analytics down", 500));
+
+    function HangingListProbe() {
+      const { analyticsError, analyticsPending } = useBranchesPageData(
+        { owner: "alice" },
+        { enabled: true, retry: false }
+      );
+      return (
+        <span data-testid="summary-read">
+          {`pending:${analyticsPending} error:${analyticsError}`}
+        </span>
+      );
+    }
+
+    render(
+      <AppCoreStoryProviders>
+        <BranchesDataSourceProvider dataSource={source}>
+          <HangingListProbe />
+        </BranchesDataSourceProvider>
+      </AppCoreStoryProviders>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-read")).toHaveTextContent(
+        "pending:false error:true"
+      )
     );
   });
 
-  it("drops stale split analytics when a refetch fails after prior data", async () => {
+  it("gates the list and analytics reads on the same readiness flag (ISS-10626)", async () => {
     const source = spyingSource("http");
-    source.supportsSplitPageData = true;
+    source.listSpy.mockReturnValue(new Promise<BranchListResponse>(() => {}));
+    source.analyticsSpy.mockResolvedValue(ANALYTICS_FIXTURE);
+
+    function GateProbe({ enabled }: { enabled: boolean }) {
+      useBranchesPageData({ owner: "alice" }, { enabled });
+      return null;
+    }
+
+    const { rerender } = render(
+      <AppCoreStoryProviders>
+        <BranchesDataSourceProvider dataSource={source}>
+          <GateProbe enabled={false} />
+        </BranchesDataSourceProvider>
+      </AppCoreStoryProviders>
+    );
+    expect(source.listSpy).not.toHaveBeenCalled();
+    expect(source.analyticsSpy).not.toHaveBeenCalled();
+
+    rerender(
+      <AppCoreStoryProviders>
+        <BranchesDataSourceProvider dataSource={source}>
+          <GateProbe enabled />
+        </BranchesDataSourceProvider>
+      </AppCoreStoryProviders>
+    );
+    await waitFor(() =>
+      expect(source.listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: "alice" })
+      )
+    );
+    await waitFor(() =>
+      expect(source.analyticsSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: "alice" })
+      )
+    );
+  });
+
+  it("keeps same-scope analytics through a failed refetch, then recovers", async () => {
+    const source = spyingSource("http");
     source.listSpy.mockResolvedValue({
       items: [makeBranchRow("branch-1")],
       total: 1,
@@ -704,16 +717,29 @@ describe("branch read hooks", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByTestId("split-analytics-state")).toHaveTextContent(
-        "analytics:missing"
-      );
       expect(screen.getByTestId("split-analytics-error")).toHaveTextContent(
         "analytics:error"
       );
     });
+    expect(screen.getByTestId("split-analytics-state")).toHaveTextContent(
+      "analytics:present"
+    );
+
+    source.analyticsSpy.mockResolvedValueOnce(ANALYTICS_FIXTURE);
+    await act(async () => {
+      await refetchAnalytics?.();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("split-analytics-error")).toHaveTextContent(
+        "analytics:ok"
+      );
+    });
+    expect(screen.getByTestId("split-analytics-state")).toHaveTextContent(
+      "analytics:present"
+    );
   });
 
-  it("delegate pageData/usage/analytics to the injected source with the given filters", async () => {
+  it("delegate the page read/usage/analytics to the injected source with the given filters", async () => {
     const source = spyingSource("local");
     render(
       <AppCoreStoryProviders>
@@ -729,39 +755,11 @@ describe("branch read hooks", () => {
       );
       expect(screen.getByTestId("usage")).toHaveTextContent("usage:ok");
       expect(screen.getByTestId("analytics")).toHaveTextContent("analytics:ok");
-      expect(screen.getByTestId("cohortAnalytics")).toHaveTextContent(
-        "cohort:ok"
-      );
     });
 
-    expect(source.pageDataSpy).toHaveBeenCalledWith({ owner: "alice" });
+    expect(source.listSpy).toHaveBeenCalledWith({ owner: "alice" });
     expect(source.usageSpy).toHaveBeenCalledWith({ owner: "alice" });
     expect(source.analyticsSpy).toHaveBeenCalledWith({ owner: "alice" });
-    expect(source.cohortAnalyticsSpy).toHaveBeenCalledWith({
-      branchIds: ["b1"],
-    });
-  });
-
-  it("does not read cohort analytics when the filtered cohort request is absent", () => {
-    const source = spyingSource("local");
-
-    function DisabledCohortProbe() {
-      const cohortAnalytics = useBranchCohortAnalytics(null);
-      return (
-        <span data-testid="disabledCohort">{cohortAnalytics.fetchStatus}</span>
-      );
-    }
-
-    render(
-      <AppCoreStoryProviders>
-        <BranchesDataSourceProvider dataSource={source}>
-          <DisabledCohortProbe />
-        </BranchesDataSourceProvider>
-      </AppCoreStoryProviders>
-    );
-
-    expect(screen.getByTestId("disabledCohort")).toHaveTextContent("idle");
-    expect(source.cohortAnalyticsSpy).not.toHaveBeenCalled();
   });
 
   it("disables the detail query for an empty id and delegates for a present id", async () => {
@@ -935,20 +933,12 @@ describe("branch read hooks", () => {
     expect(source.commentsSpy).toHaveBeenCalledWith("repo%2Fowner::main");
   });
 
-  /**
-   * PLN-1535 M3.3 — the pull half of the freshness model (D8). Whether a hidden
-   * tab actually pauses a poll is React Query's own focus-manager behavior and
-   * is not reliably drivable from jsdom, so the contract is asserted where this
-   * change makes it: the options on the resulting query observer.
-   */
   describe("interval refetch (PLN-1535 M3.3)", () => {
     async function captureQueryOptions(
       probe: ReactNode,
-      queryKey: readonly unknown[],
-      configureSource?: (source: SpyingSource) => void
+      queryKey: readonly unknown[]
     ) {
       const source = spyingSource("http");
-      configureSource?.(source);
       let client: QueryClient | undefined;
       function ClientProbe() {
         client = useQueryClient();
@@ -973,11 +963,6 @@ describe("branch read hooks", () => {
       return null;
     }
 
-    function SplitPageDataProbe() {
-      useBranchesPageData({ owner: "alice" });
-      return null;
-    }
-
     function DetailProbe({ intervalMs }: { intervalMs?: number }) {
       useBranchDetail(
         "branch-1",
@@ -987,29 +972,19 @@ describe("branch read hooks", () => {
     }
 
     it("polls the branches list clear of the 90s hydration TTL", async () => {
-      // 120s, not 90s: `LIST_TTL_MS` is also 90s and TanStack restarts the
-      // interval on settle, so an equal interval cleared expiry only by the
-      // previous fetch's round-trip. Losing that race re-rendered the identical
-      // cached overlay — a refresh cycle where nothing changed.
       const options = await captureQueryOptions(
         <PageDataProbe />,
-        branchesKeys.pageData("http", { owner: "alice" })
+        branchesKeys.list("http", { owner: "alice" })
       );
 
       expect(options?.refetchInterval).toBe(120_000);
-      // The whole point is VISIBLE-tab: a hidden window must not poll the cloud
-      // on a timer. Opposite of the desktop Sessions poll, where background
-      // polling is load-bearing.
       expect(options?.refetchIntervalInBackground).not.toBe(true);
     });
 
     it("polls split analytics on the same visible-tab cadence as rows", async () => {
       const options = await captureQueryOptions(
-        <SplitPageDataProbe />,
-        branchesKeys.analytics("http", { owner: "alice" }),
-        (source) => {
-          source.supportsSplitPageData = true;
-        }
+        <PageDataProbe />,
+        branchesKeys.analytics("http", { owner: "alice" })
       );
 
       expect(options?.refetchInterval).toBe(120_000);

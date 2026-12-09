@@ -3,9 +3,10 @@ import type {
   SessionListCursorFacets,
   SessionListCursorPage,
   SessionListCursorPageRequest,
+  SessionUpdateCursorRow,
 } from "../agent-sync/agent-session-read-model.js";
 import { SESSION_STARTED_AT_TS_EXPR } from "../agent-sync/session-date-window.js";
-import type { DesktopPrisma } from "./prisma-client.js";
+import type { DesktopPrisma, DesktopPrismaReader } from "./prisma-client.js";
 import {
   buildListCursorFilterClause,
   listCursorPageSortSql,
@@ -15,8 +16,7 @@ import { resolveSessionListSearchContext } from "./session-list-search-context.j
 import { readRepositoryScopedSnapshot } from "./session-repository-snapshot.js";
 import { assertValidSessionWorkOperands } from "./session-work-operand-validation.js";
 
-/** Lightweight page cursor for the renderer Sessions list. */
-export async function listSqliteSessionCursorPage(
+export function listSqliteSessionCursorPage(
   prisma: DesktopPrisma,
   request: SessionListCursorPageRequest
 ): Promise<SessionListCursorPage> {
@@ -26,44 +26,10 @@ export async function listSqliteSessionCursorPage(
     direction,
     hasListFacet(request)
   );
-  const selectionWindow = buildListCursorFilterClause({
-    ...request,
-    quality: "all",
-    search: undefined,
-  });
-  const searchContext = request.search
-    ? await resolveSessionListSearchContext(
-        prisma,
-        request.search,
-        selectionWindow
-      )
-    : null;
-  return readRepositoryScopedSnapshot(
+  return readListCursorSelection(
     prisma,
-    request.repositories,
-    selectionWindow,
-    async (snapshot, repositoryPairKeys) => {
-      const scopedRequest = {
-        ...request,
-        ...(repositoryPairKeys === undefined ? {} : { repositoryPairKeys }),
-        ...(searchContext
-          ? {
-              searchMatchPairKeys: searchContext.matchingPairKeys,
-              searchFallbackSessionIds: searchContext.fallbackSessionIds,
-            }
-          : {}),
-      };
-      if (request.quality && request.quality !== "all") {
-        const validation = buildListCursorFilterClause({
-          ...scopedRequest,
-          quality: "all",
-        });
-        await assertValidSessionWorkOperands(
-          snapshot,
-          validation.clause,
-          validation.params
-        );
-      }
+    request,
+    async (snapshot, scopedRequest) => {
       const { clause, params } = buildListCursorFilterClause(scopedRequest);
       const idleFilter =
         request.quality === "substantive"
@@ -111,13 +77,6 @@ export async function listSqliteSessionCursorPage(
   );
 }
 
-/**
- * True when `request` carries an Owner, Harness, Model or Priority facet — the
- * facets {@link pushListFacetConditions} renders into SQL. Exported for
- * {@link canUseListCursorPage} (`session-read-fast-paths.ts`), which must
- * agree with this page on what counts as a facet. Search resolves the
- * on-disk attribution fields before this page's short SQLite snapshot.
- */
 export function hasListFacet(request: SessionListCursorFacets): boolean {
   return Boolean(
     request.userIds?.length ||
@@ -127,3 +86,101 @@ export function hasListFacet(request: SessionListCursorFacets): boolean {
       request.priorities?.length
   );
 }
+
+export async function readListCursorSelection<
+  Request extends ListCursorSelectionRequest,
+  Result,
+>(
+  prisma: DesktopPrisma,
+  request: Request,
+  read: (
+    snapshot: DesktopPrismaReader,
+    scopedRequest: Request & ListCursorSelectionScope
+  ) => Promise<Result>
+): Promise<Result> {
+  const selectionWindow = buildListCursorFilterClause({
+    ...request,
+    quality: "all",
+    search: undefined,
+  });
+  const searchContext = request.search
+    ? await resolveSessionListSearchContext(
+        prisma,
+        request.search,
+        selectionWindow
+      )
+    : null;
+  return readRepositoryScopedSnapshot(
+    prisma,
+    request.repositories,
+    selectionWindow,
+    async (snapshot, repositoryPairKeys) => {
+      const scopedRequest = {
+        ...request,
+        ...(repositoryPairKeys === undefined ? {} : { repositoryPairKeys }),
+        ...(searchContext
+          ? {
+              searchMatchPairKeys: searchContext.matchingPairKeys,
+              searchFallbackSessionIds: searchContext.fallbackSessionIds,
+            }
+          : {}),
+      };
+      if (request.quality && request.quality !== "all") {
+        const validation = buildListCursorFilterClause({
+          ...scopedRequest,
+          quality: "all",
+        });
+        await assertValidSessionWorkOperands(
+          snapshot,
+          validation.clause,
+          validation.params
+        );
+      }
+      return read(snapshot, scopedRequest);
+    }
+  );
+}
+
+export function createSessionCursorRowReaders(prisma: DesktopPrisma): {
+  listAllSessionCursorRows(): Promise<SessionUpdateCursorRow[]>;
+  listTopSessionCursorRows(): Promise<SessionUpdateCursorRow[]>;
+} {
+  return {
+    listAllSessionCursorRows(): Promise<SessionUpdateCursorRow[]> {
+      return prisma.read((reader) =>
+        reader.$queryRawUnsafe<SessionUpdateCursorRow[]>(`
+        SELECT id, updated_at, created_at
+        FROM sessions
+        ORDER BY updated_at DESC, id DESC
+      `)
+      );
+    },
+    listTopSessionCursorRows(): Promise<SessionUpdateCursorRow[]> {
+      return prisma.read((reader) =>
+        reader.$queryRawUnsafe<SessionUpdateCursorRow[]>(`
+        WITH top_cursor AS (
+          SELECT updated_at
+          FROM sessions
+          ORDER BY updated_at DESC, id DESC
+          LIMIT 1
+        )
+        SELECT id, updated_at, created_at
+        FROM sessions
+        WHERE updated_at = (SELECT updated_at FROM top_cursor)
+        ORDER BY updated_at DESC, id DESC
+      `)
+      );
+    },
+  };
+}
+
+type ListCursorSelectionRequest = Omit<
+  SessionListCursorPageRequest,
+  "limit" | "offset" | "sortBy" | "sortDir"
+>;
+
+type ListCursorSelectionScope = {
+  repositoryPairKeys?: string[];
+  searchMatchPairKeys?: string[];
+  searchFallbackSessionIds?: string[];
+};

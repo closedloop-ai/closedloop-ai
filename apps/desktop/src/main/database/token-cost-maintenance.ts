@@ -1,20 +1,3 @@
-/**
- * @file token-cost-maintenance.ts
- * @description Boot-only token-cost maintenance passes extracted from
- * write-core.ts (ISS-4852): the token-usage repricing pass plus the
- * cost-conservation / cache-cost-split / TTL-premium / last-activity-floor /
- * swept-session heals. Every function here runs EXCLUSIVELY from the sqlite.ts
- * boot orchestrator (never on the live-hook or import hot path), so it lives in
- * its own module to keep write-core.ts focused on ingest. Depends
- * one-directionally on ./token-cost-writes.js (ISS-4936) for the token-cost /
- * conservation primitives (updateTokenUsageCost, updateTokenEventCost,
- * updateSessionCostRollup, chooseConservedUsageCost, webSearchCostSql, …) and on
- * ./session-analytics-rollup.js for the analytics-rollup primitives
- * (upsertSessionAnalyticsRollupBatch, chunkSessionIdsByMetadataBudget, …) and on
- * ./write-core.js for the session helpers (recomputeSessionLastActivityAt, …);
- * none of the three imports this file, so there is no import cycle.
- */
-
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import {
   TokenCostBasis,
@@ -66,59 +49,11 @@ import {
 } from "./token-parity.js";
 import { recomputeSessionLastActivityAt } from "./write-core.js";
 
-/**
- * COST_ATTRIBUTION_DRIFT: boot-time pass that re-prices `token_usage` rows to the
- * CURRENT `estimateTokenCost` of their EFFECTIVE total. Two row populations are
- * healed here:
- *
- *  1. `cost_usd_estimated IS NULL` — rows whose `model` was not priceable when
- *     first imported (e.g. a model that `genai-prices` did not yet know). A later
- *     app version that ships an updated pricing table can now price them.
- *  2. FEA-2879 repair: already-costed COMPACTED rows (`baseline_* > 0` AND
- *     `cost_usd_estimated IS NOT NULL`). A row compacted BEFORE the FEA-2879 patch
- *     had its cost computed by the old current-only pricing path, which ignored
- *     the pre-compaction totals rolled into `baseline_*`, so it undercounts. Since
- *     this PR does not bump `DATA_REVISION`, those rows are never re-imported and
- *     would keep their stale cost indefinitely without this repair.
- *
- * Most cost surfaces (session list/detail, cloud sync, artifact usage) re-derive
- * such rows on every read via `resolveTokenUsageCostUsd`, but the MATERIALIZED
- * snapshots — `session_analytics.est_cost` (the dashboard "Cost" KPI) and
- * `sessions.cost_usd_estimated` (the session-list authoritative cost) — were
- * frozen at the value the row contributed at rollup time (the `$0` a NULL row
- * contributes, or the undercounted current-only cost of a pre-patch compacted
- * row). So both populations leave those snapshots undercounting versus the
- * re-pricing read surfaces.
- *
- * This pass re-prices each affected row with the CURRENT `estimateTokenCost` of
- * the effective total (`current + baseline_*`), persists the newly-resolved cost
- * (mirroring the ingest path's `updateTokenUsageCost`), then rebuilds both
- * snapshots for the affected sessions (`updateSessionCostRollup` +
- * `upsertSessionAnalyticsRollupBatch`) so every surface agrees again.
- *
- * Idempotent / convergent: cost is recomputed from the effective total (never
- * added onto the stored value), and `baseline_*` is read-only here, so re-running
- * yields the identical cost — no double-count. A still-unpriceable NULL row stays
- * NULL and is skipped. An already-correct compacted row (stored cost already ==
- * the effective-total price) is left untouched, so once repaired it is never
- * rewritten and the pass converges. Chunked per session set like
- * `backfillSessionAnalytics`; a failed chunk is logged and skipped, and remaining
- * chunks still run.
- *
- * Scope: `token_usage` only. The sibling `token_events` table also stores a NULL
- * cost for unpriceable rows, but no surface reads its frozen `cost_usd_estimated`
- * as a materialized value (every token_events cost surface re-derives on read),
- * so there is no snapshot to heal there.
- */
 export async function repriceUnpricedTokenUsage(
   prisma: DesktopPrisma,
   log: (message: string) => void,
   chunkSize: number = SESSION_ANALYTICS_BACKFILL_CHUNK
 ): Promise<void> {
-  // Distinct sessions with at least one row that needs (re-)pricing: an unpriced
-  // row (population 1) OR an already-costed compacted row whose stored cost may
-  // predate the FEA-2879 effective-total pricing (population 2). Raw read on the
-  // one client; the chunk pass filters precisely + skips already-correct rows.
   const unpriced = await prisma.client.$queryRawUnsafe<
     { session_id: string }[]
   >(
@@ -139,9 +74,6 @@ export async function repriceUnpricedTokenUsage(
   let repricedSessions = 0;
   for (let start = 0; start < ids.length; start += safeChunkSize) {
     const chunk = ids.slice(start, start + safeChunkSize);
-    // FEA-3485: per-chunk watermark (see `chunkWatermark`) so a repair spanning
-    // many chunks (e.g. a popular model becomes priceable) does not collapse the
-    // whole repriced set onto one sync-cursor top timestamp.
     const chunkNow = chunkWatermark(now, start / safeChunkSize);
     try {
       const result = await prisma.write((client) =>
@@ -162,22 +94,6 @@ export async function repriceUnpricedTokenUsage(
   );
 }
 
-/**
- * Re-price one chunk of sessions in a single transaction, persist the
- * newly-resolved costs, and rebuild both cost snapshots for the sessions that
- * actually changed. Returns counts for the caller's completion log.
- *
- * Selects the two populations `repriceUnpricedTokenUsage` documents: unpriced
- * rows (`cost_usd_estimated IS NULL`) and already-costed compacted rows
- * (`baseline_* > 0`). For each, prices the EFFECTIVE total (current +
- * pre-compaction `baseline_*`):
- *  - a row that is still unpriceable is left NULL and silently skipped (it was
- *    already reported as a pricing miss at ingest, so re-reporting it every boot
- *    would only add noise);
- *  - a row whose freshly-computed effective cost already equals the stored value
- *    is left untouched — this makes the FEA-2879 compacted-row repair convergent:
- *    once repriced, it never rewrites again.
- */
 async function repriceUnpricedTokenUsageChunk(
   tx: Prisma.TransactionClient,
   sessionIds: string[],
@@ -203,16 +119,6 @@ async function repriceUnpricedTokenUsageChunk(
       parity_eligible: unknown;
     }[]
   >(
-    // FEA-2879: reprice the EFFECTIVE total (current + pre-compaction
-    // baseline_*) so a compacted session's healed cost reflects all incurred
-    // tokens, not just the post-compaction subset. Mirrors
-    // selectTokenUsagePricingRows; aliases keep the row shape unchanged. Selects
-    // BOTH unpriced rows and already-costed compacted rows (baseline_* > 0) so
-    // pre-FEA-2879 compacted rows priced under the old current-only path are
-    // repaired; `cost_usd_estimated` is read back to skip already-correct rows.
-    // FEA-3419: TTL columns ride along (current-only, never baseline-folded) so
-    // a later-boot reprice preserves the one-hour premium instead of silently
-    // stripping it back to the five-minute rate.
     `SELECT session_id, model,
             input_tokens + baseline_input AS input_tokens,
             output_tokens + baseline_output AS output_tokens,
@@ -234,13 +140,6 @@ async function repriceUnpricedTokenUsageChunk(
         AND session_id IN (${placeholders})`,
     ...sessionIds
   );
-  // FEA-3232 (review): a pricing-table upgrade that makes a model priceable
-  // must reprice the model's EVENT rows too. Import left them NULL alongside
-  // the usage row; pricing only the aggregate would leave the conservation
-  // predicate fail-closed (unpriced events) forever, so never-re-imported
-  // tiered sessions would keep the lifetime-aggregate tier overcharge this
-  // pass exists to remove. Rows whose model still doesn't price stay NULL and
-  // are revisited next boot, same as the usage rows below.
   if (rows.length > 0) {
     const repricedSessionIds = [...new Set(rows.map((row) => row.session_id))];
     const eventPlaceholders = repricedSessionIds
@@ -290,8 +189,6 @@ async function repriceUnpricedTokenUsageChunk(
           : { transportId: eventRow.transport_id }),
         ...storedSourceIdentity(eventRow.source_identity),
         ...producerCostSummary(eventRow.cost_summary),
-        // FEA-3419: carry the persisted split so the reprice prices 1h at 2x
-        // AND the updateTokenEventCost locator (null-safe TTL pair) matches.
         ...(eventRow.cache_write_1h_tokens == null
           ? {}
           : {
@@ -330,9 +227,6 @@ async function repriceUnpricedTokenUsageChunk(
       );
     }
   }
-  // FEA-3232: the freshly repriced value must obey the same conservation rule
-  // as the import path, or a boot reprice of a tiered-model row would
-  // reintroduce the aggregate-tier overpricing the conservation heal removes.
   const eventSums =
     rows.length > 0
       ? await selectTokenEventConservationSumsBySession(tx, [
@@ -343,7 +237,6 @@ async function repriceUnpricedTokenUsageChunk(
   let repricedRows = 0;
   for (const row of rows) {
     const observedAt = row.created_at ?? now;
-    // FEA-3419: current-only TTL columns; NULL = never reported.
     const usageTtl = {
       fiveM:
         row.cache_write_5m_tokens == null
@@ -377,7 +270,6 @@ async function repriceUnpricedTokenUsageChunk(
     };
     const estimate = estimateTokenCost(costInput);
     if (!estimate) {
-      // Still unpriceable with the current table — leave NULL, revisit next boot.
       continue;
     }
     const conserved = chooseConservedUsageCost(
@@ -387,10 +279,6 @@ async function repriceUnpricedTokenUsageChunk(
       eventSums.get(conservationSumKey(row.session_id, row.model)),
       usageTtl
     );
-    // Convergence guard: an already-costed row whose stored cost already
-    // matches the FINAL (post-conservation) value needs no rewrite. Comparing
-    // against the conserved value — not the aggregate estimate — keeps rows
-    // that conserved to Σ(event prices) zero-write on every subsequent boot.
     const storedCost =
       row.cost_usd_estimated == null ? null : Number(row.cost_usd_estimated);
     if (storedCost !== null && storedCost === conserved.costUsd) {
@@ -408,28 +296,13 @@ async function repriceUnpricedTokenUsageChunk(
   }
   const repricedSessions = [...affected];
   if (repricedSessions.length > 0) {
-    // Heal the per-session snapshot (`sessions.cost_usd_estimated`) and the
-    // analytics rollup (`session_analytics.est_cost`) the same way the ingest
-    // path does once token_usage costs change.
-    // FEA-3488: batch the cost-snapshot rollup in ONE GROUP BY aggregate + one
-    // UPDATE (was a per-session N+1 of 2 serial queries each), mirroring the
-    // batched `upsertSessionAnalyticsRollupBatch` called on the next line.
     await updateSessionCostRollupBatch(tx, repricedSessions);
     await upsertSessionAnalyticsRollupBatch(tx, repricedSessions, now, { log });
-    // SYNC INVARIANT: both rebuilt snapshots sync to the cloud as-is
-    // (`session_analytics.est_cost` → `estimatedCostUsd`, and
-    // `sessions.cost_usd_estimated`), so advance the sync watermark for the
-    // repriced sessions — an install that already uploaded the stale cost would
-    // otherwise keep it in the cloud dashboard until an unrelated mutation
-    // touched the session. Convergent: a correctly-priced row hits the equality
-    // guard above and drops out of `affected`, so once repaired a session is
-    // never re-bumped.
     await bumpSessionsUpdatedAt(tx, repricedSessions, now);
   }
   return { repricedRows, repricedSessions: repricedSessions.length };
 }
 
-/** Preserve producer-authored summaries while allowing local legacy estimates to reprice. */
 function producerCostSummary(
   value: unknown
 ): { costSummary: TokenCostSummary } | Record<string, never> {
@@ -444,7 +317,6 @@ function producerCostSummary(
   return { costSummary: summary };
 }
 
-/** Recognize pre-marker local API estimates without treating unavailable as local. */
 function isCanonicalLocalPartialSummary(summary: TokenCostSummary): boolean {
   return (
     summary.completeness === TokenCostCompleteness.Partial &&
@@ -457,7 +329,6 @@ function isCanonicalLocalPartialSummary(summary: TokenCostSummary): boolean {
   );
 }
 
-/** Carry stored identity so locally-derived unavailable cost can reprice truthfully. */
 function storedSourceIdentity(
   value: unknown
 ): Pick<TokenEventRecord, "sourceIdentity"> | Record<string, never> {
@@ -465,42 +336,6 @@ function storedSourceIdentity(
   return sourceIdentity === undefined ? {} : { sourceIdentity };
 }
 
-/**
- * FEA-2344: boot-time pass that re-splits the cache cost components of
- * `token_events` rows whose `cache_creation_cost_usd_estimated` is NULL and that
- * have cache tokens. Pre-fix writes folded all cache cost into `input_cost`, so
- * the cache columns are ~$0 and `cache_creation` is hardcoded NULL. This pass
- * recomputes the split with the fixed `estimateTokenCost` and updates ONLY the
- * component columns — `cost_usd_estimated` totals are already correct and are
- * never touched. Idempotent: post-fix writes always store a number in
- * `cache_creation`, so the NULL filter converges and healed rows are never
- * revisited. Chunked per session; a failed chunk is logged and skipped.
- */
-/**
- * FEA-3419: converge session cost rollups after the FEA-3636 session-level 1h
- * TTL premium term was REMOVED from the rollup formula (the premium now lives
- * inside per-event / per-model costs via estimateTokenCost).
- *
- * Candidates: sessions whose persisted metadata still carries the retired
- * `usageExtras.cache_creation` blob with a non-zero 1h count — exactly the rows
- * the old SQL premium term inflated. Their stored `sessions.cost_usd_estimated`
- * / `session_analytics.est_cost` still embed that premium until something
- * recomputes them; for sessions whose raw transcript is retained the
- * DATA_REVISION 31 rebuild does it (and re-derives the typed split for exact
- * 2x pricing), but UNRETAINED sessions would keep the stale total forever.
- * This heal recomputes their rollups from scratch (pure Σ token_usage +
- * web search) and bumps the sync watermark for rows whose cost actually
- * changed, so the corrected totals re-sync to the cloud (ISO watermark rule).
- *
- * Deliberate consequence (plan ruling, approved): unretained rev-24..30
- * sessions with 1h writes LOSE the premium and fall back to default-rate
- * pricing with absent provenance — the blob's session-level sum cannot be
- * honestly attributed per event, and fabricating a split would both violate
- * provenance and be reconciled away by conservation anyway. The affected count
- * is logged. Convergent: once recomputed, costs match and no watermark bumps
- * fire; reparsed sessions drop out of the candidate set when their metadata is
- * rewritten without the blob.
- */
 export async function healSessionRollupAfterTtlPremiumRemoval(
   prisma: DesktopPrisma,
   log: (message: string) => void,
@@ -546,8 +381,6 @@ export async function healSessionRollupAfterTtlPremiumRemoval(
   let failedChunks = 0;
   for (let start = 0; start < ids.length; start += safeChunkSize) {
     const chunk = ids.slice(start, start + safeChunkSize);
-    // FEA-3485: per-chunk watermark so a multi-chunk heal does not collapse the
-    // whole healed set onto one sync-cursor top timestamp.
     const chunkNow = chunkWatermark(now, start / safeChunkSize);
     try {
       const changed = await prisma.write((client) =>
@@ -600,7 +433,6 @@ async function healSessionRollupAfterTtlPremiumRemovalChunk(
     return a === null ? b !== null : b === null || !tokenCostsConserved(a, b);
   });
   if (changed.length > 0) {
-    // ISO parameterized watermark — visible to the raw-string sync cursor.
     await bumpSessionsUpdatedAt(tx, changed, now);
   }
   return changed.length;
@@ -630,8 +462,6 @@ export async function healCacheCostSplit(
   let failedChunks = 0;
   for (let start = 0; start < ids.length; start += safeChunkSize) {
     const chunk = ids.slice(start, start + safeChunkSize);
-    // FEA-3485: per-chunk watermark (see `chunkWatermark`) so a multi-chunk heal
-    // does not collapse the whole healed set onto one sync-cursor top timestamp.
     const chunkNow = chunkWatermark(now, start / safeChunkSize);
     try {
       const count = await prisma.write((client) =>
@@ -704,8 +534,6 @@ async function healCacheCostSplitChunk(
       row.cache_write_tokens,
       "heal.cache_write"
     );
-    // FEA-3419: carry the persisted split (legacy rows are NULL = absent) so the
-    // healed cache-write lane prices 1h at 2x and the locator matches null-safe.
     const oneHourTokens =
       row.cache_write_1h_tokens == null
         ? null
@@ -763,21 +591,6 @@ async function healCacheCostSplitChunk(
   return healed;
 }
 
-/**
- * FEA-3232: boot-time pass that conserves `token_usage.cost_usd_estimated` to
- * the sum of the row's per-request `token_events` prices. Pre-fix imports
- * priced the per-model rollup with ONE aggregate calcPrice call, which lands
- * tiered models (gpt-5.4, claude-sonnet-4-5/4-6, claude-opus-4-6, …) in the
- * long-context tier for the whole session even when no individual request
- * crossed it — the published tier is a per-REQUEST property. Qualifying rows
- * (every event priced, per-bucket count sums equal to the effective
- * current+baseline counts, OTel-only rows excluded — the same fail-closed
- * predicate as `chooseConservedUsageCost`) are set to Σ(event cost) and both
- * cost snapshots re-derived; `sessions.updated_at` is bumped in ISO form so
- * the sync cursor re-pushes the corrected costs. Idempotent: a healed row
- * conserves within the relative epsilon, so the predicate stops matching it.
- * Chunked per session; a failed chunk is logged and skipped.
- */
 export async function healTokenUsageEventConservation(
   prisma: DesktopPrisma,
   log: (message: string) => void,
@@ -804,8 +617,6 @@ export async function healTokenUsageEventConservation(
   let failedChunks = 0;
   for (let start = 0; start < ids.length; start += safeChunkSize) {
     const chunk = ids.slice(start, start + safeChunkSize);
-    // FEA-3485: per-chunk watermark (see `chunkWatermark`) so a multi-chunk heal
-    // does not collapse the whole conserved set onto one sync-cursor top timestamp.
     const chunkNow = chunkWatermark(now, start / safeChunkSize);
     try {
       const result = await prisma.write((client) =>
@@ -877,108 +688,6 @@ async function healTokenUsageEventConservationChunk(
   return { healedRows: rows.length, healedSessions: healedSessions.length };
 }
 
-/**
- * FEA-3591: convergent boot heal for rows whose stored `last_activity_at`
- * disagrees with what {@link recomputeSessionLastActivityAt} derives from the
- * session's own STORED rows — originally only the rows violating the
- * `last_activity_at >= started_at` invariant the floor above enforces at write
- * time. The DATA_REVISION 30 rebuild only re-invokes the recompute for sessions
- * whose source transcript still exists on disk — missing-source sessions keep
- * their stale value forever (the rebuild's missing-source pass recomputes
- * analytics rollups only). This heal repairs the tail the rebuild structurally
- * cannot reach, and runs AWAITED before both boot sweeps because both consume
- * the stored value: `sweepOrphanedSessions` copies it into `ended_at`, and
- * `sweepExpiredSessions` purges on it — a pre-start value makes a row look hours
- * older than it is (premature purge eligibility).
- *
- * ISS-5497 (review) widened discovery from that ONE disagreement to ALL of them,
- * because the boot ORDERING makes the difference irreversible. The revision-75
- * rebuild that re-derives `last_activity_at` runs from POST-BOOT maintenance —
- * after `openSqliteAgentDatabase` has already run the retention sweep on the OLD
- * value. A wrong old winner can sit before the retention cutoff while the true
- * instant sits after it, so on the upgrade boot the purge would delete that
- * session and every child row before the rebuild could repair it; and a
- * missing-source session is stamped the new revision by the rollup bridge
- * without the recompute running at all. Being source-independent and running
- * HERE, this heal closes both FOR CANONICAL-MODE ROWS: such a session's cursor
- * is corrected from its own stored events — no transcript on disk required, no
- * `data_revision` gate — before either boot sweep consumes it. `failedChunks`
- * already blocks both sweeps for the boot (the wiring is in sqlite.ts), so a
- * partial heal can never be followed by a purge over half-corrected values.
- *
- * LEGACY-MODE ROWS ARE DELIBERATELY NOT CORRECTED, and that hole is stated here
- * rather than papered over. The ISS-5497 arm declines them by construction: the
- * canonical fold is NULL when any operand cannot be canonicalized, so
- * `COALESCE(NULL, last_activity_at) IS NOT last_activity_at` is false and the
- * row is never discovered. That is the sound choice for THIS heal — comparing
- * against the legacy fold would be the byte-wise judgement over mixed forms the
- * FEA-3743 guard on the first arm exists to avoid — but it does mean such a row
- * keeps whatever `main` stored. `sweepExpiredSessions` (session-maintenance.ts)
- * then filters it with `lastActivityAt: { lt: cutoff }`, a RAW TEXT comparison
- * with no `isCanonicalUtcTimestamp` hold-back — unlike its sibling stale sweep,
- * which holds such a row back — so a non-canonical text (e.g. a
- * `…+0530`-offset value) can byte-sort into the expiry window and be purged
- * irreversibly. That exposure is PRE-EXISTING and identical on `main`; adding
- * the hold-back is a behavior change on an irreversible path and is tracked
- * separately on ISS-5977, deliberately not made here.
- *
- * DISCOVERY is therefore TWO arms, and the original one is untouched. The
- * FEA-3591 `<` is a byte-wise TEXT comparison, so it keeps its ISS-5330 /
- * FEA-3743 canonical-'Z' guards on both operands and keeps deferring a row the
- * best-effort format heal has not yet normalized to a later boot. The ISS-5497
- * arm judges only where the CANONICAL fold applies: in legacy mode the fold is
- * `main`'s verbatim, so there is nothing this ticket corrects, and comparing
- * against it would be that same unsound byte-wise judgement. Where it does apply
- * the test is an inequality against the exact value the write path itself would
- * store, which needs no form guard at all. Both conditions are spelled as ONE
- * `COALESCE(<fold>, last_activity_at) IS NOT last_activity_at` rather than a
- * separate `IS NOT NULL` and `IS NOT`, because SQLite re-evaluates a correlated
- * subquery per interpolation and the fold is the expensive term — one
- * evaluation, identical row set (a NULL fold collapses to the column and
- * compares equal). Measured on 2,000 sessions / 80k events: 63ms spelled twice,
- * 40ms spelled once.
- *
- * The ISS-5497 arm is gated on three cheap disjuncts FIRST, and that ordering is
- * what makes it affordable at all: the fold reads the session's `events`, and a
- * row whose `started_at`, `last_activity_at`, and every date-shaped event are
- * ALREADY canonical cannot differ (canonicalizing an already-canonical operand
- * is the identity, so the new fold and the old byte-wise one return the same
- * text). That is the overwhelmingly common row, and it pays two globs and one
- * index probe instead of a fold.
- *
- * RESIDUAL COST, stated rather than hidden: the row set this heal WRITES is
- * convergent — a healed row's stored value equals the fold's, so neither arm
- * matches again — but the DISCOVERY scan is not free on the next boot.
- * `events.created_at` is deliberately outside `HEALED_COLUMNS` (it holds raw
- * harness text), so a session that ever held a non-canonical event keeps passing
- * the third disjunct forever and keeps paying for its fold. Measured above:
- * ~40ms per boot at 80k events, ~0.5µs/event, linear, on the awaited pre-sweep
- * path (`main` pays 0.3ms). Collapsing that to zero needs a persisted
- * "this corpus has been swept" marker, i.e. a schema migration, and gating on
- * `data_revision` instead is NOT a substitute — the rebuild's missing-source
- * bridge stamps the new revision without recomputing, which is one of the two
- * holes this heal exists to cover. Left as its own change.
- *
- * `updated_at` is bumped for every healed row EXCEPT `active` ones: bumping an
- * active row would lift it out of the orphan sweep's `updatedAt < cutoff`
- * predicate (`status = 'active'` is the only status the sweep watches) and
- * keep a genuinely-stale session alive. A stale active is instead swept with
- * the HEALED value (the sweep does its own `updated_at` bump) and a live
- * active keeps bumping through ordinary ingest. Every other status — terminal
- * rows AND `waiting` — gets the bump here, because nothing else is guaranteed
- * to ship the correction: a session parked in `waiting` forever would
- * otherwise never re-enter the sync cursor (PR #3334 review, P2).
- *
- * Convergent: healed rows satisfy the floor, so the discovery predicate stops
- * matching and the next boot is a no-op — no repeated sync-cursor churn.
- * Chunked with per-chunk watermarks and per-chunk error isolation like the
- * other store heals; a failed chunk is retried on the next boot. The result
- * reports `failedChunks` so the boot wiring can SKIP the destructive sweeps
- * for that boot — with unhealed rows still in the store, the orphan sweep
- * would stamp a pre-start `ended_at` (never re-derived) and the retention
- * sweep could permanently purge a row by its corrupted-older timestamp
- * (PR #3334 review, P1).
- */
 export type SessionLastActivityFloorHealResult = {
   healed: number;
   failedChunks: number;
@@ -993,28 +702,6 @@ export async function healSessionLastActivityAtFloor(
   const violating = await prisma.client.$queryRawUnsafe<
     { id: string; status: string }[]
   >(
-    // FEA-3591 / ISS-5330 / FEA-3743 — the ORIGINAL arm, unchanged. Its `<` is a
-    // byte-wise TEXT comparison, so it keeps its canonical-'Z' guards on BOTH
-    // operands: if the best-effort format heal fails on a boot, a mixed-form pair
-    // would select (or skip) the wrong rows, so such a row is deferred to the
-    // next boot whose format heal succeeds. Convergent either way, no regression
-    // window.
-    //
-    // ISS-5497 (review) — the SECOND arm, and everything about its shape is
-    // about not disturbing the first. It fires only where the CANONICAL fold
-    // applies (`IS NOT NULL`), because in legacy mode the fold is `main`'s
-    // verbatim: there is nothing this ticket corrects, and comparing against it
-    // would be the very byte-wise judgement over mixed forms the guards above
-    // avoid. Where it does apply the test is EXACT — an inequality against the
-    // value the write path itself would store — so it needs no form guard.
-    //
-    // The three cheap disjuncts come FIRST and are the reason this is affordable
-    // at boot: the fold reads the session's `events`, and a row whose
-    // `started_at`, `last_activity_at`, and every date-shaped event are already
-    // canonical cannot differ at all (canonicalizing an already-canonical operand
-    // is the identity, so the ISS-5497 fold and the pre-ISS-5497 byte-wise one
-    // return the same text). That is the overwhelmingly common row, and it costs
-    // two globs and one index probe rather than a fold.
     `SELECT id, status
        FROM sessions
       WHERE (
@@ -1045,8 +732,6 @@ export async function healSessionLastActivityAtFloor(
   let failedChunks = 0;
   for (let start = 0; start < violating.length; start += safeChunkSize) {
     const chunk = violating.slice(start, start + safeChunkSize);
-    // FEA-3485: per-chunk watermark (see `chunkWatermark`) so a multi-chunk heal
-    // does not collapse the whole healed set onto one sync-cursor top timestamp.
     const chunkNow = chunkWatermark(now, start / safeChunkSize);
     try {
       await prisma.write((client) =>
@@ -1078,18 +763,6 @@ export async function healSessionLastActivityAtFloor(
   return { healed, failedChunks };
 }
 
-// SQL twin of `chooseConservedUsageCost`'s qualify branch (aliases: u =
-// token_usage, e = the sums subquery above): fully priced series, exact
-// per-bucket count reconciliation against the effective (current + baseline)
-// counts, and a cost difference above the shared relative epsilon.
-// FEA-3419 TTL parity: the four-counter match alone is no longer sufficient —
-// token_usage and token_events commit in SEPARATE tolerant transactions, so a
-// partial re-import can pair a TTL-priced usage row with stale events whose
-// four counters still match; adopting that premium-free event sum would
-// silently erase the premium. The usage row's split is present iff >= 1 event
-// reported one (foldDedupMap semantics), so parity is: nullness agrees with
-// the series' reported count, and when reported, the sums match exactly.
-// Mismatch (either direction) disqualifies -> aggregate kept (fail closed).
 const TOKEN_USAGE_EVENT_CONSERVATION_QUALIFIES = `u.cost_usd_estimated IS NOT NULL
     AND e.unpriced = 0
     AND e.i = u.input_tokens + u.baseline_input
@@ -1107,8 +780,6 @@ function conservationSumKey(sessionId: string, model: string): string {
   return `${sessionId}\u0000${model}`;
 }
 
-/** Multi-session variant of `selectTokenEventConservationSums` for the boot
- * reprice pass — keyed by `conservationSumKey(session, model)`. */
 async function selectTokenEventConservationSumsBySession(
   tx: Prisma.TransactionClient,
   sessionIds: string[]
@@ -1131,17 +802,6 @@ async function selectTokenEventConservationSumsBySession(
   );
 }
 
-/**
- * Run the cost-rollup heal sequence in its required order, isolating each pass
- * so a transient failure in one never skips the rest.
- *
- * The four passes are ordered by data dependency, not convenience: re-pricing
- * resolves NULL costs first, the cache split then corrects the event
- * components, conservation compares `token_usage.cost` against those settled
- * event sums, and only then can the session rollup be recomputed without the
- * removed TTL-premium term. Keeping the sequence here — rather than spelled out
- * in the boot chain — is what stops a caller from reordering it by accident.
- */
 export async function runCostRollupHealPasses(
   prisma: DesktopPrisma,
   log: (message: string) => void

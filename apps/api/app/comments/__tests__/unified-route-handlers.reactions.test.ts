@@ -1,9 +1,3 @@
-/**
- * PLN-2187 T-2.2 (production wiring): the reaction route resolves the
- * comment's artifact and calls its command with the decoded, validated emoji.
- * The commands and the target resolver are mocked; the route, its handlers
- * and the service's request adapter are real.
- */
 import { ThreadSource } from "@repo/api/src/types/comment";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import { CommentReactionEmoji } from "@repo/api/src/types/comment-thread-dto";

@@ -3,6 +3,7 @@ import { ARTIFACT_STATUS_ROOT } from "@repo/api/src/types/artifact-status";
 import { ARTIFACT_STATUS_DISPLAY_LABELS } from "@repo/api/src/types/artifact-status-display";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
+import { PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID } from "@repo/api/src/types/project-artifact-board-move";
 import {
   PROJECT_ARTIFACT_LANE_POLICY_VERSION,
   type ProjectArtifactLanePolicy,
@@ -28,6 +29,7 @@ import {
 } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-model";
 import { GenericArtifactKind } from "@repo/app/shared/components/generic-artifact-surface/generic-artifact-status";
 import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
+import { PRIORITY_OPTIONS_HIGHEST_FIRST } from "@repo/app/shared/lib/priority-constants";
 import { describe, expect, it } from "vitest";
 import { ProjectArtifactBoardField } from "./project-artifact-board";
 import {
@@ -112,8 +114,19 @@ describe("PRD-724 AC-001/AC-004 Project board derivation", () => {
       ProjectArtifactBoardField.Status,
       ProjectArtifactBoardField.Priority,
       ProjectArtifactBoardField.Owner,
-      ProjectArtifactBoardField.Tags,
     ]);
+  });
+});
+
+describe("ISS-14150 Priority lane order", () => {
+  it("lanes Priority highest first with No value last, as the filters do", () => {
+    expect(
+      projectBoardLanes([], GroupByMode.Priority).map((lane) => lane.id)
+    ).toEqual([
+      ...PRIORITY_OPTIONS_HIGHEST_FIRST,
+      PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID,
+    ]);
+    expect(PRIORITY_OPTIONS_HIGHEST_FIRST[0]).toBe(Priority.Urgent);
   });
 });
 
@@ -135,24 +148,23 @@ describe("ISS-12929 724-F4 portable project Options to card fields", () => {
       )
     ).toEqual([
       ProjectArtifactBoardField.Status,
-      ProjectArtifactBoardField.Priority,
       ProjectArtifactBoardField.Owner,
-      ProjectArtifactBoardField.Collaborators,
-      ProjectArtifactBoardField.Tags,
-      ProjectArtifactBoardField.RelatedSessions,
-      ProjectArtifactBoardField.Comments,
+      ProjectArtifactBoardField.Priority,
       ProjectArtifactBoardField.Updated,
+      ProjectArtifactBoardField.Collaborators,
+      ProjectArtifactBoardField.RelatedSessions,
       ProjectArtifactBoardField.CurrentVersion,
     ]);
   });
 
-  it("drops a field whose column Options hides", () => {
+  it("drops an extra field whose column Options hides, never the core three", () => {
     expect(
-      projectBoardFieldsFromListColumns(new Set(["owner", "comments"]))
+      projectBoardFieldsFromListColumns(new Set(["owner", "tags"]))
     ).toEqual([
       ProjectArtifactBoardField.Status,
       ProjectArtifactBoardField.Owner,
-      ProjectArtifactBoardField.Comments,
+      ProjectArtifactBoardField.Priority,
+      ProjectArtifactBoardField.Updated,
     ]);
   });
 });

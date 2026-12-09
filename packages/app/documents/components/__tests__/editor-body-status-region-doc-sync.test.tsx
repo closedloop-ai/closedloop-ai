@@ -10,12 +10,6 @@ import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import { EDITOR_LOAD_TIMEOUT_TITLE } from "../editor-body-load-failure";
 import { EditorBodyStatusRegion } from "../editor-body-status-region";
 
-/**
- * A doc-sync token mint the API refuses never becomes a room, so the region
- * states the failure as soon as the room gives up instead of after the
- * editor-ready timeout. Driven with the API client's real `ApiError`, because
- * that is the shape the room classifies.
- */
 describe("EditorBodyStatusRegion under a DocSyncRoom", () => {
   afterEach(() => {
     vi.useRealTimers();

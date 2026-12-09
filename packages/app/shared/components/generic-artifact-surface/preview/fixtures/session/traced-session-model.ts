@@ -116,35 +116,3 @@ export type TracedSessionActivitySegment = {
   /** The agent whose work this segment describes, when it was not the main one. */
   subagentId?: string;
 };
-
-/**
- * Session-grain signals that sit around the tree rather than on a span.
- *
- * ALL OF THESE ARE REAL AND PERSISTED. They need wiring, not a schema change —
- * unlike the two things this sandbox genuinely presumes (ISS-10713, ISS-10714).
- * The distinction is worth keeping visible: the gap between what we capture and
- * what we show is much wider than the gap between what we capture and what
- * exists.
- */
-export type TracedSessionContext = {
-  /** `session_activity_metrics.autonomy_band`. */
-  autonomyBand: string;
-  /**
-   * `session_activity_metrics` splits spend by how confidently it was
-   * attributed. One blended total would hide that a third of it is a guess.
-   */
-  spendHighConfidenceUsd: number;
-  spendMediumConfidenceUsd: number;
-  spendLowConfidenceUsd: number;
-  /** Share of the session the segment tiling actually covers, 0..1. */
-  segmentCoverage: number;
-  segments: readonly TracedSessionActivitySegment[];
-  /** `transcript_sync_state` — whether the evidence behind a view reached the cloud. */
-  transcriptSyncStatus: string;
-  transcriptSyncedByteOffset: number;
-  transcriptSyncClass: string;
-  /** Artifact linkage at session grain. */
-  pullRequestUrl?: string;
-  pullRequestNumber?: number;
-  filesChanged: readonly string[];
-};

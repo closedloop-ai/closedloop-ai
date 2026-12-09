@@ -7,10 +7,6 @@ import { LinkType } from "@repo/api/src/types/artifact";
 import { CommentSyncProvider } from "@repo/api/src/types/comment-thread-dto";
 import { ReviewDecision } from "@repo/api/src/types/document";
 import {
-  GitHubDirtyScopeKind,
-  GitHubDirtyTrigger,
-} from "@repo/api/src/types/github-dirty-scope";
-import {
   ArtifactType,
   GitHubCommentThreadKind,
   GitHubInstallationStatus,
@@ -40,31 +36,17 @@ import {
   persistGitHubBranchActivity,
 } from "./branch-activity-producer";
 import {
-  type GitHubDirtyScopePublicationInput,
-  publishGitHubDirtyScopes,
-} from "./dirty-scope-publisher";
-import {
   branchCurrentPullRequestDetailId,
   isBranchCurrentPullRequest,
 } from "./pr-comment-context";
 
-/**
- * Union type for pull request review events we handle.
- */
 export type HandledPullRequestReviewEvent =
   | PullRequestReviewSubmittedEvent
   | PullRequestReviewEditedEvent
   | PullRequestReviewDismissedEvent;
 
-/**
- * Actions this handler processes. All other actions are ignored with an early return.
- */
 const HANDLED_ACTIONS = new Set(["submitted", "edited", "dismissed"]);
 
-/**
- * Map GitHub review state to our ReviewDecision enum.
- * Returns null for unrecognized states.
- */
 function mapReviewStateToDecision(state: string): ReviewDecision | null {
   switch (state.toUpperCase()) {
     case "APPROVED":
@@ -78,10 +60,6 @@ function mapReviewStateToDecision(state: string): ReviewDecision | null {
   }
 }
 
-/**
- * Handle the "submitted" action for a PR review.
- * Upserts per-reviewer record, recomputes aggregate.
- */
 async function handleSubmittedReview(
   tx: TransactionClient,
   review: HandledPullRequestReviewEvent["review"],
@@ -112,7 +90,6 @@ async function handleSubmittedReview(
     return;
   }
 
-  // Upsert per-reviewer record (keyed by pullRequestId + authorLogin)
   const fetchProvenance = gitHubFetchProvenanceData(
     githubAppWebhookFetchProvenance()
   );
@@ -147,10 +124,6 @@ async function handleSubmittedReview(
   );
 }
 
-/**
- * Handle the "dismissed" action for a PR review.
- * Sets reviewer record to DISMISSED, recomputes aggregate.
- */
 async function handleDismissedReview(
   tx: TransactionClient,
   review: HandledPullRequestReviewEvent["review"],
@@ -196,24 +169,6 @@ async function handleDismissedReview(
   });
 }
 
-/**
- * Handle GitHub pull_request_review webhook events.
- *
- * Supported actions:
- * - submitted: Upserts per-reviewer GitHubPRReview record, recomputes aggregate
- *   reviewDecision, and stores the review's summary body as its own thread
- * - edited: Updates the stored summary thread (PLN-2122 decision 6)
- * - dismissed: Sets specific reviewer's record to DISMISSED, recomputes
- *   aggregate; the summary thread and its body are left as they are
- *
- * Per-reviewer tracking: Each reviewer's latest review is stored in GitHubPRReview
- * (keyed by pullRequestId + authorLogin). The aggregate reviewDecision on GitHubPullRequest
- * is computed as the highest-priority value across active (non-dismissed) reviewers.
- * DISMISSED reviews are excluded from the aggregate but retained in per-reviewer records.
- *
- * Priority order (highest to lowest):
- * CHANGES_REQUESTED > APPROVED > COMMENTED > null
- */
 export async function handlePullRequestReview(
   event: HandledPullRequestReviewEvent,
   observationContext?: GitHubWebhookObservationContext
@@ -221,7 +176,6 @@ export async function handlePullRequestReview(
   const { action, review, pull_request, repository } = event;
   const installationId = event.installation?.id;
 
-  // Early exit for unhandled actions
   if (!HANDLED_ACTIONS.has(action)) {
     log.debug("[handlePullRequestReview] Skipping unhandled action", {
       action,
@@ -242,15 +196,7 @@ export async function handlePullRequestReview(
     repositoryId: repository.id,
   });
 
-  // The review decision's reads and writes share one transaction to avoid
-  // TOCTOU gaps; the summary thread is written after it commits, so a summary
-  // write that fails cannot roll the decision back.
   const persisted = await withDb.tx(async (tx) => {
-    // Installation-aware lookup (FEA-2022 / PLN-1034): the same githubRepoId can
-    // exist under multiple installations/tenants, so scope by full name + the
-    // active installation that delivered this webhook. Without this, a review
-    // event could resolve the wrong tenant's repo and bump the wrong branch's
-    // activity (mirrors the pull_request handler's findActivePullRequestRepository).
     const repo = await tx.gitHubInstallationRepository.findFirst({
       where: {
         githubRepoId: String(repository.id),
@@ -263,7 +209,6 @@ export async function handlePullRequestReview(
       },
       select: {
         id: true,
-        fullName: true,
         installation: { select: { organizationId: true } },
       },
     });
@@ -292,7 +237,6 @@ export async function handlePullRequestReview(
         reviewDecision: true,
         artifact: {
           select: {
-            // PR is the TARGET of a DOCUMENT → produces → PR link.
             targetLinks: {
               where: {
                 linkType: LinkType.Produces,
@@ -369,13 +313,6 @@ export async function handlePullRequestReview(
       prDetail.branchArtifactId
     );
     return {
-      publication: buildPullRequestReviewDirtyScopePublication({
-        review,
-        pullRequest: pull_request,
-        organizationId,
-        repositoryId: repo.id,
-        repositoryFullName: repo.fullName ?? repository.full_name,
-      }),
       summaryScope: {
         organizationId,
         branchArtifactId: prDetail.branchArtifactId,
@@ -388,7 +325,6 @@ export async function handlePullRequestReview(
     };
   });
   if (persisted) {
-    await publishGitHubDirtyScopes(persisted.publication);
     await applyReviewSummary(action, review, persisted.summaryScope);
   }
 
@@ -408,16 +344,6 @@ export async function handlePullRequestReview(
   });
 }
 
-/**
- * PLN-2122 decision 6: a review's summary body is its own thread, written
- * through `applyExternal` and ordered by `submitted_at`, which `edited` keeps.
- * A blank body is not stored, so an edit that clears the body deletes the
- * stored summary, as the reconcile's cleanup would, and an edit that restores
- * a body brings it back. A dismissal leaves the thread as it is (campaign
- * ruling). Only the branch's current pull request is written
- * ({@link isBranchCurrentPullRequest}, the comment webhooks' rule). Runs in a
- * transaction of its own, after the review decision's has committed.
- */
 async function applyReviewSummary(
   action: HandledPullRequestReviewEvent["action"],
   review: HandledPullRequestReviewEvent["review"],
@@ -449,37 +375,6 @@ async function applyReviewSummary(
       events: [event],
     })
   );
-}
-
-function buildPullRequestReviewDirtyScopePublication({
-  review,
-  pullRequest,
-  organizationId,
-  repositoryId,
-  repositoryFullName,
-}: {
-  review: HandledPullRequestReviewEvent["review"];
-  pullRequest: HandledPullRequestReviewEvent["pull_request"];
-  organizationId: string;
-  repositoryId: string;
-  repositoryFullName: string;
-}): GitHubDirtyScopePublicationInput {
-  return {
-    organizationId,
-    repositoryId,
-    repositoryFullName,
-    scopes: [
-      {
-        kind: GitHubDirtyScopeKind.Review,
-        repositoryId,
-        repositoryFullName,
-        branchName: pullRequest.head.ref,
-        pullRequestNumber: pullRequest.number,
-        reviewId: String(review.id),
-      },
-    ],
-    triggers: [GitHubDirtyTrigger.Review],
-  };
 }
 
 function reviewSummaryEvent(

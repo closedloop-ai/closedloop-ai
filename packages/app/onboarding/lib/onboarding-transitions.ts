@@ -1,24 +1,4 @@
-/**
- * @file onboarding-transitions.ts
- * @description The pure onboarding transition machine (ISS-8349).
- *
- * One canonical model for both hosts: every edge of the PRD-689 finite-state
- * diagram is a typed {@link OnboardingEventInput} plus a guard over
- * {@link OnboardingContext}. Nothing here touches React, the network, or
- * storage, so all four host/member cohorts are testable as data.
- *
- * The diagram's choice pseudo-states are the branch helpers below —
- * `HostMode` is {@link resolvePostWelcomePhase}, `OrganizationKind` is
- * {@link resolveOrganizationPhase}, `AfterOrganization` is
- * {@link resolvePostOrganizationPhase}, `AfterInitialInvite` is
- * {@link resolvePostInvitePhase}, `AfterDownload` is
- * {@link resolvePostDownloadPhase}, and `PendingStep` lives in
- * `onboarding-completion.ts`. Resolving them here is what keeps a persisted
- * phase always a real screen.
- */
-
 import {
-  canSkipDesktopDownload,
   phaseForPendingStep,
   resolvePendingOnboardingStep,
 } from "@repo/api/src/types/onboarding-completion";
@@ -30,6 +10,7 @@ import {
 import {
   AccountProvider,
   AccountStatus,
+  isBackAllowedFrom,
   isBlockingPhase,
   KnownFlag,
   type OnboardingContext,
@@ -41,7 +22,6 @@ import {
 import type { AuthSnapshot } from "../../shared/auth/auth-adapter";
 import { canRecordDashboardTourCompletion } from "./dashboard-tour-completion";
 
-/** The outcome of dispatching one event. */
 export type OnboardingTransitionResult =
   | { status: "moved"; state: OnboardingMachineState }
   | { status: "rejected"; reason: OnboardingRejection };
@@ -54,7 +34,6 @@ function rejected(reason: OnboardingRejection): OnboardingTransitionResult {
   return { status: "rejected", reason };
 }
 
-/** Advance to `phase`, recording the phase being left so Back can return to it. */
 function advance(
   state: OnboardingMachineState,
   phase: OnboardingPhase,
@@ -62,21 +41,21 @@ function advance(
   organizationEstablished = state.organizationEstablished,
   accountProvider = state.accountProvider
 ): OnboardingTransitionResult {
+  const history = [...state.history, state.phase];
   return moved({
     phase,
-    history: [...state.history, state.phase],
+
+    history:
+      phase === OnboardingPhase.DashboardAvailable &&
+      hasOrganizationSkipHop([...history, phase])
+        ? []
+        : history,
     accountProvider,
     resuming,
     organizationEstablished,
   });
 }
 
-/**
- * `HostMode`. Desktop begins local analysis first; Web goes straight to
- * account setup — unless the account is already established, which is the
- * canonical shell's `getPostWelcomePhase` shortcut for a signed-in Web user
- * restarting the flow.
- */
 export function resolvePostWelcomePhase(
   context: OnboardingContext
 ): OnboardingPhase {
@@ -89,25 +68,6 @@ export function resolvePostWelcomePhase(
   return OnboardingPhase.Account;
 }
 
-/**
- * `OrganizationKind`. Branches on membership, never on host mode, and creates
- * only for a first user known to have no organization. One who is already
- * acting in one (Clerk's signup task made it) chooses it, since Clerk
- * membership is the authority for selecting an existing organization (PRD-689,
- * 2026-09-03); the create step added a second and restarted the run on it
- * (ISS-11090).
- *
- * No server-backed run reaches the create branch today: the guided routes
- * refuse a Clerk session with no `orgId` (`withAnyAuth`), and a Desktop
- * session's identity always carries one, so no session that holds a snapshot
- * states `No`. The guest-local run states `Unknown` and never posts
- * `account_established`: the sign-in handoff does, under the server's measured
- * context.
- *
- * The naming the create step carried is not lost with that branch: the choose
- * step edits the active organization's name and slug in place (ISS-11253), so
- * nothing here needs an edge into create to give a first user that capability.
- */
 export function resolveOrganizationPhase(
   context: OnboardingContext
 ): OnboardingPhase {
@@ -117,10 +77,6 @@ export function resolveOrganizationPhase(
     : OnboardingPhase.ChooseOrganization;
 }
 
-/**
- * `AfterOrganization`. Desktop chooses a sync policy before invitations, once
- * the organization it is recorded against exists (ISS-10890).
- */
 export function resolvePostOrganizationPhase(
   context: OnboardingContext
 ): OnboardingPhase {
@@ -129,11 +85,6 @@ export function resolvePostOrganizationPhase(
     : OnboardingPhase.InviteTeam;
 }
 
-/**
- * `AfterInitialInvite`. A resumed invitation returns straight to the Dashboard;
- * the initial run continues to the Web download gate, to the conditional GitHub
- * step, or out.
- */
 export function resolvePostInvitePhase(
   state: OnboardingMachineState,
   context: OnboardingContext
@@ -150,18 +101,6 @@ export function resolvePostInvitePhase(
   return OnboardingPhase.DashboardAvailable;
 }
 
-/**
- * `AfterDownload`. The Web download gate's two exits land on the same place.
- * A modern snapshot measured the user's data connection, so its result decides
- * whether this initial run owes the canonical GitHub prompt (ISS-11398). An
- * older API omits that measurement signal and retains the provider branch it
- * used before this change; its false reported installation status alone.
- *
- * A RESUMED download step ends at the Dashboard instead, the same way a resumed
- * invitation does: the completion card offers one item at a time, so chaining a
- * second step out of a resumed one would pull a reader who asked only for the
- * installer back into a run they had already finished.
- */
 function resolvePostDownloadPhase(
   state: OnboardingMachineState,
   context: OnboardingContext
@@ -182,14 +121,6 @@ function resolvePostDownloadPhase(
     : OnboardingPhase.DashboardAvailable;
 }
 
-/**
- * Whether the provider-based initial run still owes a GitHub step. Desktop
- * retains this branch, as does Web when an older API cannot report whether it
- * measured the user's personal registry connection.
- *
- * Read by {@link resolvePostInvitePhase} on Desktop, which has no download
- * gate, and by {@link resolvePostDownloadPhase} on Web only for legacy snapshots.
- */
 export function requiresGitHubStep(context: OnboardingContext): boolean {
   return (
     context.accountProvider !== AccountProvider.GitHub &&
@@ -197,16 +128,10 @@ export function requiresGitHubStep(context: OnboardingContext): boolean {
   );
 }
 
-/** Whether the account screen may be skipped. Desktop only; Web requires it. */
 export function canSkipAccount(context: OnboardingContext): boolean {
   return context.host === OnboardingHost.Desktop;
 }
 
-/**
- * Whether Desktop discovery may continue. PRD-689: Continue becomes available
- * only after analysis has actually begun, so a stalled analyzer cannot be
- * clicked past into a flow that claims work is underway.
- */
 export function canContinueFromDiscovery(context: OnboardingContext): boolean {
   return context.analysisStarted;
 }
@@ -219,7 +144,11 @@ function transitionFromWelcome(
   if (event.type !== OnboardingEvent.Start) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
-  return advance(state, resolvePostWelcomePhase(context));
+  const phase = resolvePostWelcomePhase(context);
+  if (phase === OnboardingPhase.ChooseOrganization) {
+    return advanceIntoOrganization(state, context);
+  }
+  return advance(state, phase);
 }
 
 function transitionFromSessionDiscovery(
@@ -245,18 +174,13 @@ function transitionFromAccount(
     if (!canSkipAccount(context)) {
       return rejected(OnboardingRejection.GuardBlocked);
     }
-    // Skipping the account leaves the organization/sync/invite tail unrun, and
-    // reaching the Dashboard ends any resumed step.
+
     return advance(state, OnboardingPhase.DashboardAvailable, false);
   }
   if (event.type !== OnboardingEvent.AccountEstablished) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
-  // A resumed account step skips straight back to the Dashboard ONLY when the
-  // organization tail already ran. `SkipAccount` is the one path that defers
-  // this step, and it bypassed that tail entirely, so resuming it has to hand
-  // the user the organization branch rather than the Dashboard they would
-  // otherwise be stranded on with no organization (ISS-8349 review).
+
   if (state.resuming && state.organizationEstablished) {
     return advance(
       state,
@@ -266,14 +190,62 @@ function transitionFromAccount(
       event.provider
     );
   }
-  // Continuing into the deferred tail is no longer a single resumed step, so
-  // `resuming` is cleared and the full tail plays out.
+
+  return advanceIntoOrganization(state, context, false, event.provider);
+}
+
+const ORGANIZATION_SKIP_HOPS: readonly (readonly [
+  OnboardingPhase,
+  OnboardingPhase,
+])[] = [
+  [OnboardingPhase.Account, OnboardingPhase.SyncPolicy],
+  [OnboardingPhase.Account, OnboardingPhase.InviteTeam],
+  [OnboardingPhase.Welcome, OnboardingPhase.InviteTeam],
+];
+
+function hasOrganizationSkipHop(chain: readonly OnboardingPhase[]): boolean {
+  return chain.some((phase, index) =>
+    ORGANIZATION_SKIP_HOPS.some(
+      ([from, to]) => phase === from && chain[index + 1] === to
+    )
+  );
+}
+
+/**
+ * Leaves a phase for the organization branch. A session already acting in an
+ * organization has nothing to choose: Choose would only ask it to confirm the
+ * organization it just created or switched into (ISS-12476), so the run goes on
+ * to the step after the organization, with the organization recorded as
+ * established, exactly as the Choose step's `OrganizationReady` would have. The
+ * Choose phase remains for runs persisted on it, for a session whose activity is
+ * not known, and for an account holding a pending invitation to another
+ * organization, which the step is where a reader accepts (ISS-15004).
+ */
+function advanceIntoOrganization(
+  state: OnboardingMachineState,
+  context: OnboardingContext,
+  resuming = state.resuming,
+  accountProvider = state.accountProvider
+): OnboardingTransitionResult {
+  if (
+    resolveOrganizationPhase(context) === OnboardingPhase.ChooseOrganization &&
+    context.organizationActive === KnownFlag.Yes &&
+    context.pendingOrganizationInvitation !== true
+  ) {
+    return advance(
+      state,
+      resolvePostOrganizationPhase(context),
+      resuming,
+      true,
+      accountProvider
+    );
+  }
   return advance(
     state,
     resolveOrganizationPhase(context),
-    false,
+    resuming,
     state.organizationEstablished,
-    event.provider
+    accountProvider
   );
 }
 
@@ -293,12 +265,6 @@ function transitionFromOrganization(
   );
 }
 
-/**
- * A run that holds SyncPolicy straight after Welcome was stored by an older
- * Desktop build (the ISS-10624 order, or the ISS-12523 order the operator
- * reverted on 2026-10-20) and continues in that order to discovery, even when
- * its organization is already established (ISS-10890 PR 2).
- */
 function transitionFromSyncPolicy(
   state: OnboardingMachineState,
   event: OnboardingEventInput
@@ -306,20 +272,7 @@ function transitionFromSyncPolicy(
   if (event.type !== OnboardingEvent.ContinueFromSyncPolicy) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
-  // `resuming` is consumed here for the same reason it is at InviteTeam: a step
-  // resumed from the completion card returns the reader to the app they were
-  // already in, never onward into a tail they finished (ISS-11249).
-  //
-  // ROOTED rather than appended, and that is a COMPATIBILITY requirement, not a
-  // style choice. `advance` would leave the chain `[dashboard_available,
-  // sync_policy]` and then `[…, sync_policy, dashboard_available]` PERSISTED on
-  // the settled run, and neither hop is an edge a Desktop build older than this
-  // change knows — so `isReachableOnboardingState` there rejects the finished
-  // run and `restoreOnboardingState` recovers it to the blocking `Welcome`
-  // takeover, on every launch, for good. `DashboardAvailable` is a history root
-  // on every build, so rooting the exit keeps the durable state readable by all
-  // of them. Nothing is lost: Back is rejected from `DashboardAvailable`
-  // regardless of what sits behind it, so the appended entry was never walkable.
+
   if (state.resuming) {
     return moved({
       phase: OnboardingPhase.DashboardAvailable,
@@ -349,31 +302,53 @@ function transitionFromInviteTeam(
   if (!sentOrSkipped) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
-  // `resuming` is consumed here: the resumed invite exits to the Dashboard and
-  // the run is no longer inside a resumed step.
+
   return advance(state, resolvePostInvitePhase(state, context), false);
 }
 
-/**
- * Downloading and skipping exit to the SAME phase, because taking the installer
- * says nothing about GitHub: the step that follows is decided by
- * {@link resolvePostDownloadPhase}, never by which button was pressed.
- */
 function transitionFromDownloadDesktop(
   state: OnboardingMachineState,
   event: OnboardingEventInput,
   context: OnboardingContext
 ): OnboardingTransitionResult {
-  if (event.type === OnboardingEvent.DownloadDesktopApp) {
-    return advance(state, resolvePostDownloadPhase(state, context), false);
-  }
-  if (event.type !== OnboardingEvent.SkipDownload) {
+  if (event.type !== OnboardingEvent.DownloadDesktopApp) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
-  if (!canSkipDesktopDownload(context)) {
-    return rejected(OnboardingRejection.GuardBlocked);
+  // The event is accepted so the installer click is still recorded, but the run
+  // stays on the step until a session has synced (ISS-14953).
+  if (
+    context.host === OnboardingHost.Web &&
+    awaitsSyncedSession(state, context)
+  ) {
+    return moved(state);
   }
   return advance(state, resolvePostDownloadPhase(state, context), false);
+}
+
+/**
+ * Whether the Web download step holds its forward move until the organization
+ * has a synced SESSION or this reader's own Desktop has completed a sync
+ * (ISS-14953, PRD-856 A1.1, operator ruling Saffi Hingorani 2026-12-01). Only
+ * where the server reports `downloadSyncHold`. Every
+ * reader of an initial run is held, an invitee into an empty organization
+ * included; a resumed step is the reader asking for the installer. `Unknown`
+ * is never `Yes`, and branch data never counts (ISS-14954).
+ */
+export function awaitsSyncedSession(
+  state: Pick<OnboardingMachineState, "resuming">,
+  context: Pick<
+    OnboardingContext,
+    | "desktopSyncSucceeded"
+    | "downloadSyncHold"
+    | "organizationHasSyncedSessionData"
+  >
+): boolean {
+  return (
+    context.downloadSyncHold === true &&
+    !state.resuming &&
+    context.organizationHasSyncedSessionData !== KnownFlag.Yes &&
+    context.desktopSyncSucceeded !== true
+  );
 }
 
 function transitionFromConnectGitHub(
@@ -397,8 +372,7 @@ function transitionFromDashboardAvailable(
   if (event.type !== OnboardingEvent.DashboardEntered) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
-  // First completion runs the tour; a returning user goes straight to Ready,
-  // where the completion card projects any outstanding step.
+
   const phase = context.tourCompleted
     ? OnboardingPhase.Ready
     : OnboardingPhase.DashboardTour;
@@ -409,36 +383,12 @@ function transitionFromDashboardTour(
   state: OnboardingMachineState,
   event: OnboardingEventInput
 ): OnboardingTransitionResult {
-  // The deferral half of the phase's exit; `finish_tour` is handled ahead of the
-  // phase table by `transitionOnFinishTour`, which lands it on the same Ready.
-  // What separates the two is the marker `finish_tour` stamps and `defer_tour`
-  // does not (`dashboard-tour-completion.ts`). While `finish_tour` was the only
-  // edge out, an org with no synced sessions - whose dashboard emits no anchor
-  // to ring - could not leave this phase at all without being recorded as having
-  // seen a tour it was never shown.
   if (event.type !== OnboardingEvent.DeferTour) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
   return advance(state, OnboardingPhase.Ready, false);
 }
 
-/**
- * `finish_tour`, from wherever the run happens to be.
- *
- * It is a MARKER, not a step: it records that this reader was shown the tour and
- * ended it, and only `dashboard_tour` has a phase to leave on the way. Scoping
- * it to the phases the run is ASKING from is what dropped almost every desktop
- * completion - desktop's tour fires on first launch and not on the run, and with
- * nothing in production posting `dashboard_entered` those readers' runs sit on
- * `Welcome` (no attempt row yet) or `DashboardAvailable`. The completion went
- * nowhere and web kept offering a tour they had already finished.
- *
- * The reader does not MOVE when they were not on the tour phase: the state is
- * returned unchanged and the transition exists purely to stamp the marker.
- * Appending the current phase to its own history instead would write a chain no
- * run can walk (`onboarding-reachability.ts`), and the next restore would throw
- * the run away.
- */
 function transitionOnFinishTour(
   state: OnboardingMachineState,
   context: OnboardingContext
@@ -465,13 +415,11 @@ function transitionFromReady(
   if (event.type !== OnboardingEvent.ResumePendingStep) {
     return rejected(OnboardingRejection.NotAllowedFromPhase);
   }
-  // Only the step the card is actually offering may be resumed, so a stale
-  // click cannot re-enter a step the context has since satisfied.
+
   if (resolvePendingOnboardingStep(context) !== event.step) {
     return rejected(OnboardingRejection.StepNotPending);
   }
-  // History is reset to the Dashboard: Back from a resumed step returns to the
-  // app, never into the initial blocking run the user already finished.
+
   return moved({
     phase: phaseForPendingStep(event.step),
     history: [OnboardingPhase.DashboardAvailable],
@@ -492,30 +440,19 @@ function transitionBack(
     phase: previous,
     history: state.history.slice(0, -1),
     accountProvider: state.accountProvider,
-    // Backing out to the Dashboard ends the resumed step.
+
     resuming:
       previous === OnboardingPhase.DashboardAvailable ? false : state.resuming,
     organizationEstablished: state.organizationEstablished,
   });
 }
 
-/** One phase's outgoing edges. Every phase names one, exhaustively. */
 type PhaseTransition = (
   state: OnboardingMachineState,
   event: OnboardingEventInput,
   context: OnboardingContext
 ) => OnboardingTransitionResult;
 
-/**
- * The dispatch table, keyed exhaustively by phase.
- *
- * A `Record<OnboardingPhase, …>` rather than an if-chain with a trailing
- * fallback: the old chain ended in `return transitionFromReady(…)`, so a newly
- * added {@link OnboardingPhase} typechecked and silently inherited Ready's
- * behavior. Here a new phase has no entry, so `tsc` fails until an intentional
- * mapping is written — the side-inventory hole the repo's review lessons name
- * (ISS-8349 review).
- */
 const PHASE_TRANSITIONS: Record<OnboardingPhase, PhaseTransition> = {
   [OnboardingPhase.Welcome]: transitionFromWelcome,
   [OnboardingPhase.SessionDiscovery]: transitionFromSessionDiscovery,
@@ -531,45 +468,24 @@ const PHASE_TRANSITIONS: Record<OnboardingPhase, PhaseTransition> = {
   [OnboardingPhase.Ready]: transitionFromReady,
 };
 
-/**
- * Apply one event. Pure: same `(state, event, context)` always yields the same
- * result, and a rejected event leaves the caller's state untouched.
- */
 export function transitionOnboarding(
   state: OnboardingMachineState,
   event: OnboardingEventInput,
   context: OnboardingContext
 ): OnboardingTransitionResult {
   if (event.type === OnboardingEvent.Back) {
-    // Back is a blocking-flow control only. Accepting it from the Dashboard,
-    // the tour, or Ready let a completed run walk backwards out of the app and
-    // into the setup screens it had already finished (ISS-8349 review). A
-    // resumed step is itself a blocking phase, so its Back still pops to the
-    // Dashboard.
-    if (!isBlockingPhase(state.phase)) {
+    if (!(isBlockingPhase(state.phase) && isBackAllowedFrom(state))) {
       return rejected(OnboardingRejection.NotAllowedFromPhase);
     }
     return transitionBack(state);
   }
-  // Ahead of the phase table for the same reason Back is, and for the opposite
-  // one: Back belongs to no phase, and this belongs to ALL of them. See
-  // `transitionOnFinishTour` - a completion is a fact about the reader, and the
-  // surface that shows the tour is not always the run.
+
   if (event.type === OnboardingEvent.FinishTour) {
     return transitionOnFinishTour(state, context);
   }
   return PHASE_TRANSITIONS[state.phase](state, event, context);
 }
 
-/**
- * ISS-11090: a run parked on CreateOrganization, whether persisted before the
- * resolver stopped routing there or posted by an older client, is the choose
- * step unless the session is known to have no organization. Applied to the
- * restored STATE that both the host renders and the transition hook runs the
- * machine on, so the step shown, the command posted, and the funnel event
- * emitted all name the same step. History entries follow, so Back lands on it
- * too.
- */
 export function chooseActiveOrganization(
   state: OnboardingMachineState,
   organizationActive: KnownFlag
@@ -588,13 +504,6 @@ export function chooseActiveOrganization(
   };
 }
 
-/**
- * Whether the session is acting in an organization, from the same identity
- * every guided request is scoped to. `No` only for a loaded, signed-in session
- * with no active organization: `orgId` is also null while auth loads, when
- * signed out, and with no auth provider mounted, and none of those may reach
- * the create step (ISS-11090 review).
- */
 export function organizationActiveFlag({
   isLoaded,
   orgId,
@@ -606,12 +515,6 @@ export function organizationActiveFlag({
   return orgId === null ? KnownFlag.No : KnownFlag.Yes;
 }
 
-/**
- * Whether a live run has left Welcome through Start and is still in the
- * blocking flow. Start is Welcome's only exit, so Welcome in the history means
- * Start was accepted; a settled or resumed run is rooted at the Dashboard and
- * never qualifies (ISS-10890 analysis agreement, operator 2026-09-24).
- */
 export function hasLeftWelcomeThroughStart(
   state: OnboardingMachineState
 ): boolean {

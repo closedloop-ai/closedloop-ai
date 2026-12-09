@@ -5,6 +5,7 @@ import {
   BRANCH_LIST_MAX_FILTER_VALUES,
   BRANCH_LIST_MAX_OFFSET,
   BRANCH_LIST_MAX_SEARCH_LENGTH,
+  BRANCH_LIST_OFFSET_CURSOR_PATTERN,
   BranchListLastActiveRange,
   BranchListPageMode,
   BranchListPullRequestPresence,
@@ -28,11 +29,11 @@ export const branchServerPageQueryShape = {
     message: "unsupported Branches server page size",
   }),
   offset: z.number().int().min(0).max(BRANCH_LIST_MAX_OFFSET),
+  offsetCursor: z.string().regex(BRANCH_LIST_OFFSET_CURSOR_PATTERN).optional(),
   startDate: z.string().datetime().optional(),
   endDate: z.string().datetime().optional(),
   names: stringValuesSchema,
   owners: stringValuesSchema,
-  collaborators: stringValuesSchema,
   statuses: z
     .array(z.enum(Object.values(BranchStatus)))
     .max(BRANCH_LIST_MAX_FILTER_VALUES)
@@ -63,7 +64,6 @@ export const branchServerPageQueryShape = {
   sortDir: z.enum(Object.values(BranchListSortDirection)),
 } satisfies Record<keyof BranchServerPageQuery, z.ZodTypeAny>;
 
-/** Strict process-boundary validation for the additive server-page request. */
 export const branchServerPageQuerySchema = z
   .object(branchServerPageQueryShape)
   .strict()
@@ -74,7 +74,28 @@ export const branchServerPageQuerySchema = z
       query.locMin <= query.locMax,
     { message: "locMin must be less than or equal to locMax", path: ["locMin"] }
   )
-  .refine((query) => query.offset % query.limit === 0, {
-    message: "server pages require an aligned offset",
-    path: ["offset"],
-  });
+  .refine(
+    (query) =>
+      query.offset % query.limit === 0 &&
+      (query.offsetCursor === undefined || query.offset === 0),
+    {
+      message: "server pages require an aligned offset",
+      path: ["offset"],
+    }
+  );
+
+const branchListGroupCellSchema = z.object({
+  key: z.string().nullable(),
+  count: z.number().int().min(0),
+  label: z.string().optional(),
+});
+
+export const branchListGroupsResponseSchema = z.object({
+  groups: z.array(
+    branchListGroupCellSchema.extend({
+      subgroups: z.array(branchListGroupCellSchema).optional(),
+    })
+  ),
+  total: z.number().int().min(0),
+  pageInfo: z.object({ now: z.string() }),
+});

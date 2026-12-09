@@ -1,14 +1,3 @@
-/**
- * ISS-12552: the relationship one reconciled claim gives its target, shared by
- * the evidence the API persists and the golden Layer 1 suite. A reference
- * claim is a reference. Every other claim is classified as the operation it
- * was, whether or not its target resolved: PRD-800 "Operation evidence and
- * classification" keeps a denied, errored or failed call as unresolved
- * evidence and a successful list or search as a read, never as a mention.
- * A bound receipt is the record of the operation, so its kind and artifact
- * decide, never the claim's (the late binder and the backfill classify the
- * same way through `classifyBoundReceipt`).
- */
 import {
   AttributionRelationshipKind,
   type OperationEvidenceOutcome,
@@ -27,7 +16,6 @@ import type {
 
 export type ReconciledClaimClassification = OperationClassification & {
   operationKind: OperationKind;
-  /** A bound receipt's artifact, else the observed target; null when neither resolved. */
   targetArtifactId: string | null;
 };
 
@@ -68,7 +56,6 @@ export type BoundReceipt = Pick<
   | "contentDigestAfter"
 >;
 
-/** What a bound receipt proves: its own operation, on its own artifact. */
 export function classifyBoundReceipt(
   receipt: BoundReceipt,
   outcome: OperationEvidenceOutcome

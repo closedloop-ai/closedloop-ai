@@ -1,7 +1,11 @@
+import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it } from "vitest";
-import { resolveRepositoryFromBranchRefs } from "./persist-session-children";
+import {
+  resolveRepositoryFromBranchRefs,
+  toAttributionColumns,
+} from "./persist-session-children";
 
 function branchRef(repositoryFullName: string, branchParticipation: string) {
   return {
@@ -81,5 +85,29 @@ describe("resolveRepositoryFromBranchRefs (ISS-4431)", () => {
       branchRef("acme/web", BranchParticipationKind.Reviewed),
     ];
     expect(resolveRepositoryFromBranchRefs(refs as never[])).toBe("acme/web");
+  });
+});
+
+// ISS-14597
+describe("toAttributionColumns on paged artifactRefs", () => {
+  const refs = [branchRef("acme/web", BranchParticipationKind.Reviewed)];
+  const part = (
+    artifactRefsPaginated: boolean,
+    index: number
+  ): SyncedAgentSession =>
+    ({
+      artifactRefs: refs,
+      artifactRefsPaginated,
+      chunk: { index, total: 3 },
+    }) as never;
+
+  it("derives the repository from page 0's branch refs", () => {
+    expect(toAttributionColumns(part(false, 1)).repositoryFullName).toBe(
+      "acme/web"
+    );
+  });
+
+  it("derives nothing from a later page's slice", () => {
+    expect(toAttributionColumns(part(true, 2)).repositoryFullName).toBeNull();
   });
 });

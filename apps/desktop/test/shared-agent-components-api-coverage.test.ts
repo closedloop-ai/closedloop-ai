@@ -1,14 +1,3 @@
-/**
- * @file shared-agent-components-api-coverage.test.ts
- * @description ISS-10514: pins the branches of `shared-agent-components-api.ts`
- * that the neighbouring suites never drive — untrusted IPC filter coercion, the
- * unknown-kind / unknown-resolved-state folds, null name and timestamp
- * fallbacks, the JS harness merge for Unicode-folded unresolved usage, the
- * plugin pack-candidate misses, metadata parsing, and the LOC/$ loader's
- * no-session short circuit. Every case reads through the real exported readers
- * over a migrated SQLite store.
- */
-
 import assert from "node:assert/strict";
 import {
   AGENT_COMPONENT_INVENTORY_CAP,
@@ -40,10 +29,6 @@ async function execSql(
 ): Promise<void> {
   await prisma.write((client) => client.$executeRawUnsafe(sql, ...params));
 }
-
-// ---------------------------------------------------------------------------
-// coerceAgentComponentFilters
-// ---------------------------------------------------------------------------
 
 test("coerceAgentComponentFilters returns an empty filter for a non-object payload", () => {
   assert.deepEqual(coerceAgentComponentFilters(null), {});
@@ -94,10 +79,6 @@ test("coerceAgentComponentFilters drops a non-positive limit, a negative offset,
   assert.deepEqual(coerceAgentComponentFilters({ limit: "10" }), {});
 });
 
-// ---------------------------------------------------------------------------
-// listAgentComponentsLocal
-// ---------------------------------------------------------------------------
-
 test("listAgentComponentsLocal coerces an unrecognized stored kind to config", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
@@ -146,8 +127,6 @@ test("listAgentComponentsLocal names a row by component_key, then external_id, w
 test("listAgentComponentsLocal surfaces versioned usage with no live inventory as an unresolved name-level row", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // A live inventory row for a DIFFERENT name keeps the version-bucket
-    // synthesis loop non-trivial; the orphan's hash must not borrow it.
     await insertComponent(prisma, {
       id: "c-live",
       kind: AgentComponentKind.Skill,
@@ -200,8 +179,6 @@ test("listAgentComponentsLocal emits empty seen stamps and no lastInvokedAt for 
 test("listAgentComponentsLocal merges Unicode-folded unresolved harnesses the way the SQL CASE does, and filters by source", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // SQLite lower() is ASCII-only, so each upper/lower pair stays two SQL
-    // groups and the JS fold merges them, exercising every mergeHarness arm.
     const pairs: [string, string | null, string, string | null][] = [
       ["ÀX", null, "àx", Harness.Codex],
       ["ÈY", Harness.Claude, "èy", null],
@@ -251,8 +228,6 @@ test("listAgentComponentsLocal merges Unicode-folded unresolved harnesses the wa
 test("listAgentComponentsLocal rolls a plugin up over the candidate pack that has child usage when another candidate has none", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // The plugin's candidates are its own pack_id ("unused-pack") and its
-    // component_key ("gstack"); only "gstack" has children with usage.
     await insertComponent(prisma, {
       id: "c-plugin",
       kind: AgentComponentKind.Plugin,
@@ -311,7 +286,6 @@ test("listAgentComponentsLocal skips the session LOC/cost load when the page has
     assert.equal(idle.items[0].locPerDollar, null);
     assert.deepEqual(loads, []);
 
-    // Control: once the page has an invoking session, the same source IS read.
     await insertComponent(prisma, {
       id: "c-used",
       kind: AgentComponentKind.Skill,
@@ -330,10 +304,6 @@ test("listAgentComponentsLocal skips the session LOC/cost load when the page has
     await close();
   }
 });
-
-// ---------------------------------------------------------------------------
-// getAgentComponentDetailLocal
-// ---------------------------------------------------------------------------
 
 test("getAgentComponentDetailLocal reads an unrecognized resolved_state as unresolved", async () => {
   const { prisma, close } = await openTestPrisma();
@@ -371,9 +341,6 @@ test("getAgentComponentDetailLocal folds seen stamps across a name's rows instea
         installPath: `${id}/SKILL.md`,
       });
     }
-    // The detail read orders by raw `last_seen_at` bytes DESC, so the whole-
-    // second `Z` stamp sorts first and becomes the representative, while the
-    // `.500Z` stamp on the other row is the later instant `maxIso` keeps.
     await execSql(
       prisma,
       "UPDATE agent_components SET first_seen_at = $1, last_seen_at = $2 WHERE id = $3",
@@ -390,7 +357,6 @@ test("getAgentComponentDetailLocal folds seen stamps across a name's rows instea
     );
     const detail = await getAgentComponentDetailLocal(prisma, "skill::stamped");
     assert.ok(detail);
-    // Premise check: rows arrive representative-first.
     assert.equal(detail.provenance[0]?.installPath, "c-stamp-rep/SKILL.md");
     assert.equal(detail.firstSeenAt, "2026-01-01T00:00:00.000Z");
     assert.equal(detail.lastSeenAt, "2026-06-01T00:00:00.500Z");
@@ -424,9 +390,6 @@ test("getAgentComponentDetailLocal emits empty seen stamps when the inventory ro
 test("getAgentComponentDetailLocal reads metadata only when the raw read hands back JSON text", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // `metadata` is a JSONB column, so the Prisma raw read deserializes it
-    // before `parseMetadata` sees it. A JSON-encoded STRING therefore arrives as
-    // the inner text and parses; a stored object arrives already parsed.
     const metadataByKey: Record<string, string | null> = {
       "meta-object": JSON.stringify({ model: "opus" }),
       "meta-text-object": JSON.stringify(JSON.stringify({ model: "sonnet" })),
@@ -465,10 +428,6 @@ test("getAgentComponentDetailLocal reads metadata only when the raw read hands b
     });
     assert.deepEqual(await detailFor("meta-text-number"), none);
     assert.deepEqual(await detailFor("meta-text-null"), none);
-    // ISS-10559: a known defect, not a contract. A plain JSON object in the
-    // JSONB column is already an object when it reaches `parseMetadata`, whose
-    // `JSON.parse` then throws and the catch drops it, so `model` is lost.
-    // Flip this when ISS-10559 lands.
     assert.deepEqual(await detailFor("meta-object"), none);
   } finally {
     await close();
@@ -587,9 +546,6 @@ test("getAgentComponentDetailLocal merges a plugin session's child usage across 
 test("getAgentComponentDetailLocal keeps a plugin session at its first-seen position when a later pack sees it again", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // Candidate packs iterate pack_id first ("extra-pack"), then the key
-    // ("gstack"). extra-pack yields s-first then s-second (by recency); gstack
-    // yields s-first again, which must not move it behind s-second.
     await insertComponent(prisma, {
       id: "c-plugin",
       kind: AgentComponentKind.Plugin,
@@ -662,7 +618,6 @@ test("getAgentComponentDetailLocal 404s a plugin slug with no inventory even whe
       await getAgentComponentDetailLocal(prisma, "plugin::ghost"),
       null
     );
-    // Control: the same usage shape under a non-plugin kind does resolve.
     const skill = await getAgentComponentDetailLocal(prisma, "skill::ghost");
     assert.equal(skill?.invocations, 2);
     assert.equal(skill?.analyticsKey, "ghost");

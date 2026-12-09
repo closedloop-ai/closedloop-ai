@@ -1,10 +1,15 @@
-import {
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-  PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { PROJECTS_HEADING } from "@repo/app/projects/lib/project-archived-copy";
+import { ARTIFACT_BOARD_CARD_TITLE_CLASS } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-card";
+import { ARTIFACT_DATE_FILTER_LABEL } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-date-dimension";
+import { DATE_RANGES } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-model";
+import { LIST_TOOLBAR_SEARCH_LABEL } from "@repo/app/shared/components/list-toolbar-copy";
+import { SELECTION_ROW_MENU_LABELS } from "@repo/app/shared/components/selection-row-context-menu";
+import { ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
+import { NARROW_STORY_VIEWPORT } from "@repo/app/shared/storybook/narrow-story-viewport";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, within } from "storybook/test";
+import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
+import { MINIMAL_VIEWPORTS } from "storybook/viewport";
 import TeamProjectsPage from "@/app/(authenticated)/[orgSlug]/teams/[teamId]/projects/page";
 import {
   PROJECTS_PATH,
@@ -14,6 +19,10 @@ import {
   projectsRoutes,
   projectsTeamFixture,
 } from "./fixtures/projects-fixtures";
+import {
+  expectMenuItems,
+  openSelectedRowsMenu,
+} from "./fixtures/row-menu-plays";
 import { LivePage } from "./live-page";
 import {
   expectActiveNavItem,
@@ -21,14 +30,12 @@ import {
   narrowStoryViewport,
   withLiveRoute,
 } from "./live-route";
+import { headerTemplateTracks } from "./narrow-pinned-name";
 
-// ISS-11361 Target sidebar, entry 18 of 62: Projects List (Artifact list).
-// The live route's own page (`apps/app/.../teams/[teamId]/projects/page.tsx`)
-// in the app frame, for the Global Nav's Platform Engineering team. Each story
-// is one state the live page reaches from its team and projects reads. The
-// The default stories keep the portable-surface and filter-sort-model flags
-// off. `Narrow` selects the existing portable surface so its gridview-adoption
-// state exercises the shared responsive owner instead of the legacy table.
+// is one state the live page reaches from its team and projects reads.
+// `Narrow` exercises the portable surface's shared responsive owner.
+
+const ADD_PROJECT_BUTTON = /Add Project/;
 
 const meta = {
   title: "Surfaces/Your Teams/Projects List",
@@ -63,7 +70,7 @@ function projectsRead(respond: FixtureRoute["respond"], status?: number) {
           path: "/projects",
           respond,
           status,
-          // The API's own message, which this page prints.
+
           error: "Internal server error",
         },
         ...projectsApiRoutes,
@@ -80,34 +87,102 @@ export const Default: Story = {
       await canvas.findByText(first?.name ?? "", {}, { timeout: 10_000 })
     ).toBeVisible();
     await expectActiveNavItem(canvasElement, projectsTeamFixture.name);
+    await expectOnePageHeader(canvasElement);
+    const header = canvasElement.querySelector("header");
+    if (!header) {
+      throw new Error("The Projects page must render the shell header");
+    }
+    await expect(
+      within(header).getByRole("button", { name: ADD_PROJECT_BUTTON })
+    ).toBeVisible();
+
+    const range = canvas.getByRole("radiogroup", {
+      name: ARTIFACT_DATE_FILTER_LABEL,
+    });
+    await expect(
+      within(range).getByRole("radio", { name: DATE_RANGES[0].label })
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(
+      canvas.queryByRole("textbox", { name: LIST_TOOLBAR_SEARCH_LABEL })
+    ).toBeNull();
   },
 };
 
-/** The projects read is still in flight. */
 export const Loading: Story = {
   parameters: projectsRead(() => new Promise(() => undefined)),
+  play: async ({ canvasElement }) => {
+    await expectOnePageHeader(canvasElement);
+  },
 };
 
-/** The team has no active projects. */
 export const Empty: Story = {
   parameters: { appCore: { apiRoutes: projectsRoutes([]) } },
 };
 
-/** The projects read failed. */
 export const ErrorState: Story = {
   name: "Error",
   parameters: projectsRead(() => null, 500),
+};
+
+// Preview: artifact-bulk-action-bar is off in production
+/**
+ * Two projects are selected, and a right-click on one opens the menu for the
+ * selection (ISS-14491): Mark complete, Copy links and Delete.
+ */
+export const RowsSelected: Story = {
+  tags: ["!stable", "preview"],
+  parameters: {
+    appCore: {
+      apiRoutes: projectsApiRoutes,
+      enabledFlags: [ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const menu = await openSelectedRowsMenu(
+      canvasElement,
+      projectsFixture.slice(0, 2).map((project) => project.name)
+    );
+    await expectMenuItems(menu, [
+      SELECTION_ROW_MENU_LABELS.markComplete,
+      SELECTION_ROW_MENU_LABELS.copyLinks,
+      SELECTION_ROW_MENU_LABELS.delete,
+    ]);
+  },
+};
+
+export const Board: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const [first] = projectsFixture;
+    await canvas.findByText(first?.name ?? "", {}, { timeout: 10_000 });
+
+    const [boardView] = canvas.getAllByRole("radio", { name: "Board view" });
+    if (boardView) {
+      await userEvent.click(boardView);
+    }
+    await waitFor(() => expect(canvas.queryByRole("columnheader")).toBeNull());
+    const title = await canvas.findByText(
+      first?.name ?? "",
+      {},
+      { timeout: 10_000 }
+    );
+
+    await expect(title).toHaveClass("line-clamp-3", "wrap-anywhere");
+    await expect(title.parentElement).toHaveClass(
+      ...ARTIFACT_BOARD_CARD_TITLE_CLASS.split(" ")
+    );
+  },
 };
 
 export const Narrow: Story = {
   beforeEach: narrowStoryViewport,
   globals: { viewport: { value: "390-844" } },
   parameters: {
-    appCore: {
-      enabledFlags: [
-        GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-        PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY,
-      ],
+    viewport: {
+      options: {
+        ...MINIMAL_VIEWPORTS,
+        "390-844": NARROW_STORY_VIEWPORT,
+      },
     },
   },
   play: async ({ canvasElement }) => {
@@ -119,18 +194,48 @@ export const Narrow: Story = {
         { timeout: 10_000 }
       )
     ).toBeVisible();
-    await expect(canvas.getAllByRole("columnheader")).toHaveLength(1);
+    await expect(canvas.getAllByRole("columnheader").length).toBeGreaterThan(1);
     const grid = canvas.getByRole("grid");
-    await expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth);
+    await expect(grid).toHaveClass("min-w-fit");
     await expect(canvasElement.querySelector('[data-slot="card"]')).toBeNull();
-    const firstRow = grid.querySelector(
-      `[data-grid-row-id="${projectsFixture[0]?.id}"]`
+
+    const firstRow = await waitFor(
+      () => {
+        const row = grid.querySelector(
+          `[data-grid-row-id="${projectsFixture[0]?.id}"]`
+        );
+        if (!row) {
+          throw new Error("The narrow Projects row must own its project name");
+        }
+        return row;
+      },
+      { timeout: 10_000 }
     );
     if (!firstRow) {
       throw new Error("The narrow Projects row must own its project name");
     }
+    // ISS-14200: every checked-visible column stays reachable below 768px;
+    // IL-20 (ISS-14493) caps the pinned Name to keep a data strip in view.
+    await waitFor(() => {
+      expect(headerTemplateTracks(canvasElement)[0]).toBe("278px");
+    });
+    fireEvent.contextMenu(firstRow);
     await expect(
-      within(firstRow).getByRole("button", { name: "Open menu" })
+      await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
+        name: "Delete project",
+      })
     ).toBeVisible();
   },
 };
+
+async function expectOnePageHeader(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement);
+  const headings = await canvas.findAllByRole(
+    "heading",
+    { level: 1 },
+    { timeout: 10_000 }
+  );
+  await expect(headings).toHaveLength(1);
+  await expect(headings[0]).toHaveTextContent(PROJECTS_HEADING);
+  await expect(headings[0]).toHaveClass("sr-only");
+}

@@ -2,6 +2,7 @@ import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import {
   type TableGroupingState,
   TableGroupOrder,
+  TableSavedViewScope,
 } from "@repo/design-system/components/ui/table-toolbar-model";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DATE_RANGE } from "../../../../shared/lib/format-utils";
@@ -9,6 +10,11 @@ import type { SessionFacetFilters } from "../../../lib/session-filter-adapter";
 import { OWNER_COLUMN_ID } from "../../../lib/session-sort-group";
 import { SESSIONS_STATUS_COLUMN_ID } from "../../../lib/sessions-table-columns";
 import type { SessionsCustomFieldFilter } from "../sessions-list-custom-fields";
+import {
+  legacySessionsSavedViewValue,
+  type SessionsSavedViewsController,
+  sessionsSavedViewValue,
+} from "../sessions-list-saved-views";
 import { resolveSessionsFiltersActive } from "../sessions-list-surface-model";
 import type { SessionsListViewState } from "../sessions-list-view-state";
 import {
@@ -18,26 +24,6 @@ import {
 } from "../sessions-list-view-state-serialization";
 import { resolveHiddenSummaryCardIds } from "../sessions-summary-card-visibility";
 
-/**
- * ISS-8693 — `SessionsListViewState` carries `Set` axes, and `JSON.stringify`
- * turns a `Set` (and a `Map`) into `{}` with no error, so a view persisted raw
- * restores as "no filters" and quietly shows everything.
- *
- * Every fixture below is spelled out as an independent literal rather than
- * derived from the module under test: an expectation built from
- * `SESSIONS_VIEW_STATE_AXES` or from the serializer's own output cannot fail on
- * the mutation it exists to catch.
- */
-
-/**
- * A `Map` axis a LATER build names and this one does not, which is how a
- * desktop build one release behind sees an axis the web build already writes.
- *
- * Deliberately a name no axis will ever carry: it stands in for the next
- * `SessionsListViewState` field rather than predicting it, so the forward-compat
- * path keeps its coverage when that field actually lands and becomes declared
- * (as `customFieldFilters` did).
- */
 const FORWARD_MAP_AXIS = "axisFromANewerBuild";
 
 const GROUPING: TableGroupingState = {
@@ -95,7 +81,6 @@ function buildView(): ViewStateWithForwardAxis {
   };
 }
 
-/** Push a serialized payload through the real boundary the axes have to cross. */
 function acrossJson(serialized: unknown): unknown {
   return JSON.parse(JSON.stringify(serialized));
 }
@@ -108,22 +93,9 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
       acrossJson(serializeSessionsListViewState(view))
     );
 
-    // The WHOLE object, not axis by axis: a key-by-key assertion is satisfied
-    // by a payload that dropped whichever axis it did not name.
     expect(restored).toStrictEqual(buildView());
   });
 
-  /**
-   * ISS-8966: `search` is declared NON-required for exactly this payload — a
-   * view saved by any build before the axis existed. A missing REQUIRED axis
-   * makes `deserializeSessionsListViewState` return `null`, which callers read
-   * as "no saved view", so declaring it required would have silently deleted
-   * every reader's stored view on the first restore after this shipped.
-   *
-   * The rest of the view is asserted too, not just the `null` check: a restore
-   * that survived but dropped the other axes would be the same loss wearing a
-   * different shape.
-   */
   it("restores a view stored before the search axis existed", () => {
     const serialized = serializeSessionsListViewState(buildView());
     Reflect.deleteProperty(serialized, "search");
@@ -136,6 +108,43 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
     expect(restored?.visibleColumnIds).toStrictEqual(
       buildView().visibleColumnIds
     );
+  });
+
+  it("parses a stored view that carries a search term and applies it without the term", () => {
+    const restored = deserializeSessionsListViewState(
+      acrossJson(serializeSessionsListViewState(buildView()))
+    );
+    if (restored === null) {
+      throw new Error("a stored view with a search term was rejected");
+    }
+    expect(restored.search).toBe("deploy-pipeline");
+
+    const controller: SessionsSavedViewsController = {
+      activeViewId: null,
+      onSave: () => undefined,
+      views: [
+        {
+          id: "stored",
+          name: "Stored",
+          scope: TableSavedViewScope.Personal,
+          value: restored,
+        },
+      ],
+    };
+    for (const apply of [
+      sessionsSavedViewValue,
+      legacySessionsSavedViewValue,
+    ]) {
+      const applied = apply(controller, "stored");
+      expect(applied?.search).toBe("");
+      expect(applied?.facets).toStrictEqual(buildView().facets);
+      expect(applied?.visibleColumnIds).toStrictEqual(
+        buildView().visibleColumnIds
+      );
+      expect(applied?.sortBy).toBe(OWNER_COLUMN_ID);
+      expect(applied?.sortDir).toBe("desc");
+      expect(applied?.sorts).toStrictEqual(buildView().sorts);
+    }
   });
 
   it("emits a payload JSON leaves unchanged", () => {
@@ -168,9 +177,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
     );
     expect(restoredEmpty?.hiddenSummaryCardIds).toStrictEqual(new Set());
     expect(restoredAbsent?.hiddenSummaryCardIds).toBeUndefined();
-    // Absent is not merely a different value — it is the one answer that lets
-    // the host's own hidden set stand, so collapsing it into empty would hide
-    // nothing where the host hides two cards.
     const hostHidden = new Set(["prs-shipped"]);
     expect(
       resolveHiddenSummaryCardIds(
@@ -198,8 +204,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
   });
 
   it("names every axis the view state carries", () => {
-    // An independent literal, so an axis added to `SessionsListViewState`
-    // without a serialization decision fails here as well as at `tsc`.
     expect([...Object.keys(SESSIONS_VIEW_STATE_AXES)].sort()).toStrictEqual([
       "customFieldFilters",
       "dateRange",
@@ -217,8 +221,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
   });
 
   it("refuses a payload that is not a view state without throwing", () => {
-    // `undefined` is what an unset storage key parses to, and it is the one
-    // input that reaches this function with no keys to enumerate at all.
     expect(deserializeSessionsListViewState(undefined)).toBeNull();
     expect(deserializeSessionsListViewState(null)).toBeNull();
     expect(deserializeSessionsListViewState("{}")).toBeNull();
@@ -233,10 +235,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
   });
 
   it("refuses a view a raw JSON.stringify wrote", () => {
-    // The exact payload ISS-8693 is about: a build that stringified the state
-    // directly stored every Set as `{}`. Read by shape that is a valid plain
-    // object, so it would restore as a view with no columns — the silently
-    // wrong answer this boundary exists to refuse.
     const rawStringified = JSON.parse(
       JSON.stringify({
         dateRange: "7d",
@@ -275,26 +273,16 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
   ])(
     "drops an UNDECLARED axis carrying %s, keeping the rest of the view",
     (_label, malformed) => {
-      // DELIBERATE BEHAVIOUR CHANGE (ISS-9447 M2): both cases asserted
-      // `toBeNull()`. The axis is one this build does not declare, so refusing
-      // discarded every axis it COULD have restored — the reader's whole saved
-      // layout — over a field it does not even know exists. The two cases just
-      // above keep asserting `null` for a DECLARED axis, which is the half that
-      // still holds: an axis the caller asked for cannot be half-restored.
       const serialized = serializeSessionsListViewState(buildView());
       serialized[FORWARD_MAP_AXIS] = malformed;
 
       const restored = deserializeSessionsListViewState(acrossJson(serialized));
 
       expect(restored).not.toBeNull();
-      // Not vacuous: the declared axes really came back, rather than the
-      // restore merely surviving.
       expect(restored?.facets).toStrictEqual(buildView().facets);
       expect(restored?.visibleColumnIds).toStrictEqual(
         buildView().visibleColumnIds
       );
-      // The corrupt axis is gone rather than round-tripped back to storage,
-      // where it would refuse the view again on the build that names it.
       expect(Object.hasOwn(restored as object, FORWARD_MAP_AXIS)).toBe(false);
     }
   );
@@ -309,9 +297,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
     expect(Reflect.get(restored ?? {}, "polluted")).toBeUndefined();
   });
 
-  // Every case below is a payload whose axes are all PRESENT and correctly
-  // tagged, so tag-and-key-presence checking alone hands it back as a
-  // `SessionsListViewState` (codex/whitlockk, #6363).
   it.each([
     ["facets is null", "facets", null],
     ["facets is the empty object a raw stringify wrote", "facets", {}],
@@ -340,10 +325,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
     expect(deserializeSessionsListViewState(acrossJson(serialized))).toBeNull();
   });
 
-  // The custom-field axis is a DECLARED map, so its entries are validated
-  // rather than merely untagged: `filterSessionsByCustomFields` reads
-  // `selectedValues.includes(...)` off the `options` branch, so a stored filter
-  // whose shape does not match its own `kind` would throw in a render.
   it.each([
     ["a filter kind is outside its closed domain", [["c:t", { kind: "tier" }]]],
     [
@@ -381,9 +362,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
     const restored = deserializeSessionsListViewState(acrossJson(serialized));
 
     expect(restored).toBeNull();
-    // Why `null` is the only safe answer: the production consumer reads
-    // `facets.statuses.length`, so handing this payload back as a view state
-    // moves the failure from this boundary into a render.
     const stored = acrossJson(serialized) as { facets: SessionFacetFilters };
     expect(() =>
       resolveSessionsFiltersActive({
@@ -398,8 +376,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
   });
 
   it("carries an unknown key inside a declared object axis across", () => {
-    // Same cadence-skew reason an unknown AXIS is carried across: a facet only
-    // the newer build names must survive the older build re-saving the view.
     const serialized = serializeSessionsListViewState(buildView());
     serialized.facets = { ...buildView().facets, envIds: ["staging"] };
     const view = buildView();
@@ -423,7 +399,6 @@ describe("PRD-721 AC-5 / DT-FS-11 sessions view-state serialization", () => {
   });
 });
 
-/** A valid stored payload's required axes, as raw JSON text. */
 const MINIMAL_STORED_AXES = [
   `"visibleColumnIds":{"@@set":[]}`,
   `"sortBy":null`,

@@ -1,21 +1,3 @@
-/**
- * The two-pane Help body PRD-555 M2 shipped, unchanged in behaviour and kept as
- * the flag-OFF sibling of `HelpSurfaceV2` (ISS-10005).
- *
- * It composes the same shared panes and state copy, so the branches cannot drift
- * on how a doc page reads. What it lacks is the surface's own root and layout.
- *
- * It reads BOTH payloads through the same guards, and that is not a
- * nice-to-have: an unguarded `group.pages.map` unwinds the whole renderer, and
- * an unguarded page hands `renderBody ?? body` straight to the markdown
- * pipeline, where a non-nullish non-string throws (davetho review). This body
- * used to skip `readReaderPage`, so a corrupt or version-skewed page took down
- * the Help route on the DEFAULT branch — the one every flag-off user is on.
- *
- * That is why the malformed notice is shared rather than left to the surface:
- * "this branch shows one fewer notice" is a fair difference between the two,
- * and "this branch crashes" is not.
- */
 import { HelpNavPane } from "@repo/app/help/components/help-nav-pane";
 import {
   HelpReader,
@@ -59,11 +41,6 @@ export function HelpLegacyBody() {
   } = useDocsHelp({ initialTarget });
 
   const docsSiteUrl = status?.docsSiteUrl ?? DEFAULT_DOCS_SITE_URL;
-  // Read ONCE, and the refusal count is kept rather than thrown away (whitlockk,
-  // tamsinb review). This body used to call `readNavGroups(...).groups` inline
-  // and pass `refusedGroups={0}` beside it, so a malformed group was dropped
-  // from the tree and the pane then told the reader that nothing was missing —
-  // on the DEFAULT branch, which is what every flag-off user sees.
   const nav = readNavGroups(navGroups);
 
   if (bundleState === DocsHelpBundleStatus.Loading) {
@@ -74,11 +51,6 @@ export function HelpLegacyBody() {
     return <HelpLegacyUnavailable docsSiteUrl={docsSiteUrl} />;
   }
 
-  // The OFF branch keeps its pre-ISS-10005 rendering exactly. `useDocsHelp` used
-  // to answer `unavailable` for an available-but-unbrowsable snapshot, which is
-  // what put this body here; that collapse moved out of the hook (whitlockk review)
-  // so the SURFACE can tell a refused tree from an empty one, and the decision
-  // lives here instead — where it only speaks for this body.
   if (nav.groups.length === 0) {
     return <HelpLegacyUnavailable docsSiteUrl={docsSiteUrl} />;
   }
@@ -115,10 +87,6 @@ export function HelpLegacyBody() {
             docsSiteUrl={docsSiteUrl}
           />
         ) : null}
-        {/* ISS-10044. Shared with the surface branch for the reason the
-            malformed notice is: a branch that renders one fewer state is a fair
-            difference between the two, and a branch that renders a BLANK pane
-            where the other explains itself is not. */}
         {pageState.kind === "error" ? (
           <HelpReaderUnavailable docsSiteUrl={docsSiteUrl} />
         ) : null}
@@ -150,11 +118,6 @@ function HelpLegacyUnavailable({
   );
 }
 
-/**
- * The reader, behind the same page guard `HelpSurfaceV2` uses. Split out so the
- * read happens ONCE — calling `readReaderPage` twice to branch on it is how the
- * two calls drift.
- */
 function HelpLegacyReader({
   docsSiteUrl,
   onHeadingHandled,

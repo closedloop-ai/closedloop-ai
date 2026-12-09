@@ -1,11 +1,3 @@
-/**
- * FEA-3425 (PLN-1437 Phase 1): failure-translation matrix for the HTTP
- * agent-session sync transport. This is the genuinely novel logic of the
- * write-side migration — the server handler is shared with the socket path,
- * but the mapping of HTTP outcomes onto the client ack taxonomy is new and
- * every misclassification has a durability cost (budget burn, wrong
- * dead-letter class, or a permanently parked lane).
- */
 import assert from "node:assert/strict";
 import { gunzipSync } from "node:zlib";
 import {
@@ -124,9 +116,6 @@ test("goal stage 2: a success response carrying acceptedSessionIds surfaces them
 });
 
 test("goal stage 2: a legacy success response (no echo) yields an ack WITHOUT the field — omission preserved, not undefined", async () => {
-  // An older server (or a batch that did not opt in) answers `{ synced: true }`
-  // alone. The ack must OMIT `acceptedSessionIds` (whole-batch fallback keys on
-  // absence), never serialize an explicit `undefined`.
   const { client } = makeClient(() =>
     jsonResponse(200, { success: true, data: { synced: true } })
   );
@@ -246,9 +235,6 @@ test("FEA-3425: coded 403 target_not_owned maps to target-not-owned", async () =
 });
 
 test("FEA-3425: an UNCODED 403 (pre-FEA-3425 server) maps to target-not-owned, never feature-disabled", async () => {
-  // Treating an ambiguous 403 as capability-off would park a wrong/stale
-  // computeTargetId in a backoff that waiting can never clear; the
-  // target-not-owned class defers with budgets intact and surfaces loudly.
   const { client } = makeClient(() =>
     jsonResponse(403, { success: false, error: "Forbidden" })
   );
@@ -287,9 +273,6 @@ test("FEA-3425: 429 maps to rate-limited", async () => {
 
   const ack = await client.sendBatch(makeBatch(), TARGET);
 
-  // ISS-10014: the deep-equal is also the OMISSION assertion — a server that
-  // sent no `Retry-After` must not produce a `retryAfterMs` key, because the
-  // fold reads absence as "no instruction" and a present key as a real one.
   assert.deepEqual(ack, {
     accepted: false,
     reason: DesktopAgentSessionsAckReason.RateLimited,
@@ -362,10 +345,6 @@ test("ISS-10014: the hint rides every rejection, including one the dispatch will
 
   const ack = await client.sendBatch(makeBatch(), TARGET);
 
-  // Not gated on the transport's class: a newer server's unknown code
-  // classifies ITEM here while the dispatch routes the unknown REASON to the
-  // stall fold that honors the hint, so gating here would strip it exactly on
-  // the skew path. Which acks act on it is the dispatch's decision.
   assert.deepEqual(
     ack,
     {
@@ -396,8 +375,6 @@ test("FEA-3425: 5xx (coded or not) and unexpected statuses map to ingestion-fail
       },
     ],
     [502, { success: false, error: "bad gateway" }],
-    // Deploy skew (route missing) must stay in a BOUNDED retry class — an
-    // unbudgeted defer would loop quietly forever.
     [404, { success: false, error: "not found" }],
   ] as const) {
     const { client } = makeClient(() => jsonResponse(status, body));
@@ -411,17 +388,6 @@ test("FEA-3425: 5xx (coded or not) and unexpected statuses map to ingestion-fail
   }
 });
 
-/**
- * ISS-8595 (whitlockk review) — the boundary that makes the sync lane's version-skew
- * branch reachable at all.
- *
- * Before this, `ackReasonForHttpFailure` was TOTAL over the current enum: every
- * non-2xx fell through to `ingestion_failed` and every 2xx to accepted or
- * `ingestion_failed`, so a newer cloud's rejection class could not survive
- * translation, and the lane's "treat an unrecognized reason as environmental"
- * fallback could only ever be reached by a test casting a string into the ack.
- * A branch no production input can reach changes no skew behavior.
- */
 test("ISS-8595: a code NEITHER contract in this build knows survives as the version-skew class", async () => {
   const { client } = makeClient(() =>
     jsonResponse(503, {
@@ -436,24 +402,10 @@ test("ISS-8595: a code NEITHER contract in this build knows survives as the vers
   assert.deepEqual(ack, {
     accepted: false,
     reason: UNKNOWN_ACK_REASON,
-    // Log-only, and the reason an operator can tell which new class this was.
     unrecognizedReason: "tenant_quota_exhausted",
   });
 });
 
-/**
- * ISS-10014 (codex review) — the version-skew shape, which is the one a class
- * gate here would silently strip.
- *
- * A 422 is a status this route has never been seen to emit, so Appendix A's
- * DEFAULT table would call it ITEM; an unknown code on top of it is skew
- * evidence twice, and `ackReasonForHttpFailure` resolves it to the environmental
- * `UNKNOWN_ACK_REASON` rather than to that default. Reading `Retry-After` only
- * on the statuses this build maps to an environmental class would therefore drop
- * the hint on exactly the path the dispatch DOES honor it — the transport's
- * class and the dispatch's reason are not the same axis. Pinned with the hint
- * and the reason in ONE deep-equal so neither can regress alone.
- */
 test("ISS-10014: an unknown code on a non-environmental status keeps the server's Retry-After", async () => {
   const { client } = makeClient(() =>
     jsonResponse(
@@ -482,11 +434,6 @@ test("ISS-10014: an unknown code on a non-environmental status keeps the server'
 });
 
 test("ISS-8595: a code the ROUTE contract already declares is not mistaken for skew", async () => {
-  // The regression half, and the case that makes the negative test two-sided:
-  // `internal_error` is a live route code that is deliberately NOT an ack
-  // reason, so a skew check that only consulted the ack enum would reclassify
-  // traffic today's server already sends. `errorCode` here is the shared const,
-  // never a literal.
   for (const errorCode of Object.values(DesktopAgentSessionsSyncErrorCode)) {
     const { client } = makeClient(() =>
       jsonResponse(500, { success: false, error: "boom", code: errorCode })
@@ -506,11 +453,6 @@ test("ISS-8595: a code the ROUTE contract already declares is not mistaken for s
 });
 
 test("ISS-8595: a recognized STATUS keeps its classification even when the body names a newer code", async () => {
-  // A 400 is a verdict about these bytes whatever the server calls the class, so
-  // the skew check runs only where the alternative was the catch-all. Without
-  // this, a newer server that started coding its 400s would silently move
-  // `validation_failed` — the one row-attributable class — onto the
-  // environmental path and never dead-letter a genuinely poisoned row.
   const { client } = makeClient(() =>
     jsonResponse(400, {
       success: false,
@@ -541,11 +483,6 @@ test("FEA-3425: a 2xx with an unrecognizable body maps to ingestion-failed, not 
 });
 
 test("ISS-5088: a CLIENT-side abort maps to transport-timeout, not ack-timeout", async () => {
-  // The local deadline fired and the server never answered, so nothing about
-  // this batch was judged. Classifying it `AckTimeout` (pre-ISS-5088) charged the
-  // session's dead-letter budget for what production shows to be a lane-wide
-  // stall — the same windows abort the component lane's POST and ping-timeout the
-  // relay socket, which one session's payload cannot cause.
   assert.equal(AGENT_SESSIONS_HTTP_REQUEST_TIMEOUT_MS, 30_000);
   const { client } = makeClient(() => {
     throw new DOMException("timed out", "TimeoutError");
@@ -560,12 +497,6 @@ test("ISS-5088: a CLIENT-side abort maps to transport-timeout, not ack-timeout",
 });
 
 test("ISS-5088: an HTTP 408 on the response still maps to ack-timeout", async () => {
-  /* The counterpart to the test above: something answered 408 over the wire, so
-     the client resolves `AckTimeout` rather than the client-abort
-     `TransportTimeout`. What that classification MEANS downstream changed in
-     ISS-8605 — 408 is environmental now, defers with budgets intact, and the
-     `MAX_CONSECUTIVE_TIMEOUTS` budget it used to carry is deleted — but the
-     mapping this test pins is unchanged. */
   const { client } = makeClient(() =>
     jsonResponse(408, { success: false, error: "Request Timeout" })
   );
@@ -610,8 +541,6 @@ test("ISS-10602: a batch that cannot be encoded throws RAW, never typed as a tra
   const { client, calls } = makeClient(() =>
     jsonResponse(200, { success: true, data: { synced: true } })
   );
-  // A BigInt is what JSON.stringify refuses. Typed, this would defer the whole
-  // lane on one row's bytes instead of dead-lettering that row.
   const unencodable = Object.assign(makeBatch(), { unencodable: 1n });
 
   await assert.rejects(
@@ -643,7 +572,6 @@ test("FEA-4138: compress option gzips the body and stamps Content-Encoding: gzip
   const { init } = calls[0];
   const headers = init.headers as Record<string, string>;
   assert.equal(headers[SYNC_CONTENT_ENCODING_HEADER], SyncPayloadEncoding.Gzip);
-  // The body is gzip bytes, not JSON text — decompressing recovers the batch.
   const bodyBytes = Buffer.from(init.body as Uint8Array);
   assert.notEqual(bodyBytes.toString("utf8"), JSON.stringify(batch));
   assert.deepEqual(JSON.parse(gunzipSync(bodyBytes).toString("utf8")), batch);
@@ -662,9 +590,6 @@ test("FEA-4138 skew: without the compress option the body stays plain JSON with 
   assert.deepEqual(JSON.parse(String(init.body)), makeBatch());
 });
 
-// ISS-5090: an opaque `validation_failed` gave an operator no way to tell a
-// genuine local-data defect from client/server schema skew. The server's stable,
-// value-free field/path summary must survive the HTTP boundary onto the ack.
 test("ISS-5090: a coded 400 carries the server's field/path detail onto the ack", async () => {
   const { client } = makeClient(() =>
     jsonResponse(400, {
@@ -684,10 +609,6 @@ test("ISS-5090: a coded 400 carries the server's field/path detail onto the ack"
   });
 });
 
-// Version skew both ways: an OLDER server sends no `details` at all, and a
-// proxy/deploy-skew body can carry a non-string one. Neither may change the
-// classification, and neither may add a `detail` key the ack contract would then
-// serialize as `undefined`.
 test("ISS-5090 skew: a 400 without a usable detail omits the key entirely", async () => {
   for (const body of [
     {
@@ -724,13 +645,6 @@ test("ISS-5090 skew: a 400 without a usable detail omits the key entirely", asyn
   }
 });
 
-/**
- * ISS-8749: the highest-volume desktop→cloud lane builds its own request init,
- * so the attribution headers have to be merged there explicitly. Asserting
- * BOTH states with the same request builder is the point — a presence-only test
- * would stay green against a client that stamped a placeholder for an install
- * that never published one.
- */
 test("sync request carries the published Desktop install and build", async () => {
   resetDesktopClientAttribution();
   setDesktopClientAttributionResolver(() => ({
@@ -759,7 +673,6 @@ test("sync request carries the published Desktop install and build", async () =>
     "019c26aa-3c11-7bb2-8f04-1d7e5a9c3311"
   );
   assert.equal(headers[DesktopClientAttributionHeader.ClientVersion], "1.24.3");
-  // The credential must still be the credential; attribution merges beneath it.
   assert.equal(headers.Authorization, `Bearer ${TOKEN}`);
   resetDesktopClientAttribution();
 });
@@ -783,8 +696,6 @@ test("sync request omits attribution entirely when none was published", async ()
   await client.sendBatch(makeBatch(), TARGET);
 
   const headers = requests[0]?.headers as Record<string, string>;
-  // Absent keys, not empty-string values: the server reads header presence, and
-  // a blank header is a different fact from no header.
   assert.equal(
     Object.hasOwn(headers, DesktopClientAttributionHeader.InstallationId),
     false

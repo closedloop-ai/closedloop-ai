@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const authMock = vi.fn();
 const findOrCreateUserMock = vi.fn();
 const getBranchesMock = vi.fn();
-const isPublicGithubReposEnabledMock = vi.fn();
 const getDesktopManagedPopRequestFailureMock = vi.fn();
 const organizationFindByIdMock = vi.fn();
 const resolveOrgHeaderMock = vi.fn();
@@ -57,10 +56,6 @@ vi.mock("../../../service", () => ({
   },
 }));
 
-vi.mock("@/lib/public-github-repos-feature", () => ({
-  isPublicGithubReposEnabled: isPublicGithubReposEnabledMock,
-}));
-
 const { GET } = await import("./route");
 
 const ROUTE_CONTEXT = { params: Promise.resolve({ id: "repo-1" }) };
@@ -95,9 +90,6 @@ describe("GET /integrations/github/repositories/[id]/branches", () => {
     });
     getDesktopManagedPopRequestFailureMock.mockResolvedValue(null);
     getBranchesMock.mockResolvedValue([]);
-    // Default fail-closed: the public-repo fallback stays gated unless a test
-    // opts into the rollout.
-    isPublicGithubReposEnabledMock.mockResolvedValue(false);
     organizationFindByIdMock.mockResolvedValue({ clerkId: "clerk-org-1" });
     resolveOrgHeaderMock.mockResolvedValue({
       kind: "session",
@@ -133,7 +125,6 @@ describe("GET /integrations/github/repositories/[id]/branches", () => {
       "repo-1",
       "org-1",
       20,
-      false,
       "user-1"
     );
   });
@@ -145,35 +136,6 @@ describe("GET /integrations/github/repositories/[id]/branches", () => {
       "repo-1",
       "org-1",
       20,
-      false,
-      "user-1"
-    );
-  });
-
-  it("forwards the public-repos rollout so the public fallback stays gated when disabled", async () => {
-    isPublicGithubReposEnabledMock.mockResolvedValue(false);
-
-    await GET(request({ token: "sk_live_desktop" }), ROUTE_CONTEXT);
-
-    expect(getBranchesMock).toHaveBeenCalledWith(
-      "repo-1",
-      "org-1",
-      20,
-      false,
-      "user-1"
-    );
-  });
-
-  it("permits the public fallback when the rollout is enabled for the principal", async () => {
-    isPublicGithubReposEnabledMock.mockResolvedValue(true);
-
-    await GET(request({ token: "sk_live_desktop" }), ROUTE_CONTEXT);
-
-    expect(getBranchesMock).toHaveBeenCalledWith(
-      "repo-1",
-      "org-1",
-      20,
-      true,
       "user-1"
     );
   });
@@ -216,7 +178,6 @@ describe("GET /integrations/github/repositories/[id]/branches", () => {
       "repo-1",
       "wrong-org",
       20,
-      false,
       "user-1"
     );
   });
@@ -231,7 +192,6 @@ describe("GET /integrations/github/repositories/[id]/branches", () => {
       "repo-1",
       "org-1",
       100,
-      false,
       "user-1"
     );
   });

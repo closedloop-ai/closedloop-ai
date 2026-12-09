@@ -1,8 +1,3 @@
-/**
- * ISS-11767 (PLN-2174 Step 2): the reconcile records each lane's outcome in
- * `pull_request_comment_acquisitions` when it releases its lease, latest
- * attempt winning, and records nothing for a run that no longer holds it.
- */
 import {
   GitHubAccessDenialReason,
   GitHubCredentialKind,

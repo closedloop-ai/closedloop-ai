@@ -6,7 +6,6 @@ import {
 } from "@/lib/route-utils";
 import type { DocSyncTokenFailure } from "./service";
 
-/** Maps a refused `POST /doc-sync/token` to its 400, 403 or 404 response. */
 export function failureResponse(failure: DocSyncTokenFailure) {
   switch (failure.status) {
     case Status.BadRequest:

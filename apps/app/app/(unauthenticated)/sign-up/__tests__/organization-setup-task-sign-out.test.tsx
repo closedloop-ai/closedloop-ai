@@ -1,19 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-10970: after sign-up, Clerk's `<SignUp>` embed continues into its
- * choose-organization session task, whose create screen ("Setup your
- * organization") renders a "Signed in as … / Sign out" row the approved design
- * does not have. The embed's appearance hides that row there and nowhere else.
- *
- * Clerk's task cannot mount without a live Clerk instance, so this renders the
- * DOM contract it emits — the task's flow-root class, its create screen's form,
- * and the sign-out row's element classes (verified against `@clerk/ui` 1.6.x) —
- * and compiles the SHIPPED appearance rule through the same Emotion build Clerk
- * applies it with, resolved through `@clerk/ui`'s own dependency. The cascade,
- * not a copy of the selector, decides what is visible.
- */
-
 import { createRequire } from "node:module";
 import { githubFirstAuthPageAppearance } from "@repo/auth/components/appearance";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -86,7 +72,6 @@ describe("organization-setup task — Signed in as / Sign out row (ISS-10970)", 
 
     expect(screen.getByTestId(SIGN_OUT_ROW)).toBeInTheDocument();
     expect(renderedDisplay()).toBe("none");
-    // The screen's own action stays: the rule reaches the account row only.
     expect(
       getComputedStyle(screen.getByTestId(CREATE_SUBMIT)).display
     ).not.toBe("none");

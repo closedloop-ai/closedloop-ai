@@ -1,58 +1,81 @@
 import path from "node:path";
-import { DesktopClientAttributionHeader } from "@repo/api/src/types/desktop-client-attribution";
+import { TelemetryAttribute } from "@closedloop-ai/telemetry-contract/attributes";
 import { log } from "@repo/observability/log";
 import {
   KEYLESS_TELEMETRY_API_ROUTE_PREFIX,
+  KEYLESS_TELEMETRY_COLLECTOR_TIMEOUT_MS,
   KEYLESS_TELEMETRY_CONTENT_TYPE,
   KEYLESS_TELEMETRY_MAX_BODY_BYTES,
   KEYLESS_TELEMETRY_RETRY_AFTER_SECONDS,
   KeylessTelemetryRejectionReason,
   KeylessTelemetrySignal,
 } from "@repo/shared-platform/keyless-telemetry";
+import {
+  POSTHOG_AI_OTLP_TRACES_URL,
+  POSTHOG_DISTINCT_ID_ATTRIBUTE,
+} from "@repo/shared-platform/otlp/posthog-product-signals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  decodeForwarded,
+  exportRequest,
+  genAiSpan,
+  INSTALL_ID,
+  NOT_ALLOWED_KEY,
+  OPAQUE_BODY,
+  span,
+  streamedExportRequest,
+  stringAttribute,
+  traceExport,
+} from "@/__tests__/support/desktop/otlp/route.test-fixtures";
+import { DesktopOtlpDeploymentEnvironment } from "@/lib/desktop-otlp-deployment-environment";
 
 const mocks = vi.hoisted(() => ({
   env: {} as Record<string, string | undefined>,
-  getVercelOidcToken: vi.fn(),
 }));
 
 vi.mock("@/env", () => ({ env: mocks.env }));
-vi.mock("@vercel/oidc", () => ({
-  getVercelOidcToken: mocks.getVercelOidcToken,
-}));
 
 import {
   DESKTOP_OTLP_EXPORT_MEASURED_EVENT,
   DESKTOP_OTLP_INSTALL_BUDGET_PER_WINDOW,
+  DESKTOP_OTLP_POSTHOG_TOKEN_REFUSED_EVENT,
   desktopOtlpInstallBudget,
 } from "./handler";
 import { POST } from "./route";
 
-const COLLECTOR_URL = "https://collector.example.test";
-const AUDIENCE = "https://collector.example.test/otlp";
-const OIDC_TOKEN = "vercel-oidc-token";
-const INSTALL_ID = "2f1c8f8e-3b7a-4c1d-9e2f-5a6b7c8d9e0f";
+const POSTHOG_TOKEN = "phc_test_project_token";
+const DEPLOYMENT_ENVIRONMENT = DesktopOtlpDeploymentEnvironment.Stage;
 const OTHER_INSTALL_ID = "8d0e6b2a-1c3f-4a5b-8c7d-9e0f1a2b3c4d";
-const OTLP_BODY = new Uint8Array([10, 3, 1, 2, 3, 0, 255]);
+const GENAI_SPAN_NAME = "chat claude-sonnet";
+const OTHER_SPAN_NAME = "ipc.list";
+const GENAI_SPAN_ID = "0101010101010101";
 
-const fetchMock = vi.fn((_url: URL, _init: RequestInit) =>
+const GENAI_TRACE_BODY = traceExport([
+  genAiSpan(GENAI_SPAN_ID, GENAI_SPAN_NAME),
+]);
+const NON_GENAI_TRACE_BODY = traceExport([
+  span("0202020202020202", OTHER_SPAN_NAME, []),
+]);
+const UNKNOWN_FIELD_99 = new Uint8Array([0x98, 0x06, 0x01]);
+
+const fetchMock = vi.fn((_url: string, _init: RequestInit) =>
   Promise.resolve(new Response("", { status: 200 }))
 );
 
-describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
+describe("POST /desktop/otlp/v1/[signal] (ISS-12211, ISS-14040)", () => {
   let info: ReturnType<typeof vi.spyOn>;
+  let warn: ReturnType<typeof vi.spyOn>;
+  let error: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    mocks.env.DESKTOP_OTLP_COLLECTOR_URL = COLLECTOR_URL;
-    mocks.env.DESKTOP_OTLP_COLLECTOR_OIDC_AUDIENCE = AUDIENCE;
-    mocks.getVercelOidcToken.mockReset();
-    mocks.getVercelOidcToken.mockResolvedValue(OIDC_TOKEN);
+    mocks.env.DESKTOP_OTLP_POSTHOG_TOKEN = POSTHOG_TOKEN;
+    mocks.env.DESKTOP_OTLP_DEPLOYMENT_ENVIRONMENT = DEPLOYMENT_ENVIRONMENT;
     fetchMock.mockClear();
     vi.stubGlobal("fetch", fetchMock);
     desktopOtlpInstallBudget.clear();
     info = vi.spyOn(log, "info").mockImplementation(() => undefined);
-    vi.spyOn(log, "warn").mockImplementation(() => undefined);
-    vi.spyOn(log, "error").mockImplementation(() => undefined);
+    warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    error = vi.spyOn(log, "error").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -60,30 +83,107 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(Object.values(KeylessTelemetrySignal))(
-    "forwards a %s batch byte for byte to the Collector with the OIDC bearer",
+  it("sends only the GenAI spans of a mixed batch to PostHog, redacted and keyed to the install", async () => {
+    const body = traceExport(
+      [
+        genAiSpan(GENAI_SPAN_ID, GENAI_SPAN_NAME),
+        span("0303030303030303", OTHER_SPAN_NAME, [
+          stringAttribute(TelemetryAttribute.IpcOperation, "list"),
+        ]),
+      ],
+      [
+        stringAttribute(TelemetryAttribute.AppInstallationId, INSTALL_ID),
+        stringAttribute(TelemetryAttribute.UserId, "user-1"),
+        stringAttribute(NOT_ALLOWED_KEY, "resource secret"),
+        stringAttribute(
+          TelemetryAttribute.DeploymentEnvironmentName,
+          "spoofed"
+        ),
+      ]
+    );
+
+    const response = await POST(
+      ...exportRequest(KeylessTelemetrySignal.Traces, { body })
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(POSTHOG_AI_OTLP_TRACES_URL);
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({
+      authorization: `Bearer ${POSTHOG_TOKEN}`,
+      "content-type": KEYLESS_TELEMETRY_CONTENT_TYPE,
+    });
+    const sent = decodeForwarded(init);
+    expect(sent.resourceAttributes).toEqual({
+      [TelemetryAttribute.AppInstallationId]: INSTALL_ID,
+      [TelemetryAttribute.DeploymentEnvironmentName]: DEPLOYMENT_ENVIRONMENT,
+      [POSTHOG_DISTINCT_ID_ATTRIBUTE]: INSTALL_ID,
+    });
+    expect(sent.spans).toEqual([
+      {
+        name: GENAI_SPAN_NAME,
+        attributes: {
+          [TelemetryAttribute.GenAiRequestModel]: "claude-sonnet",
+          [TelemetryAttribute.GenAiUsageInputTokens]: 12,
+        },
+        eventAttributes: [{ [TelemetryAttribute.ErrorType]: "overloaded" }],
+      },
+    ]);
+  });
+
+  it.each([KeylessTelemetrySignal.Metrics, KeylessTelemetrySignal.Logs])(
+    "accepts a %s batch and sends nothing on",
     async (signal) => {
       const response = await POST(...exportRequest(signal));
 
       expect(response.status).toBe(200);
-      expect(mocks.getVercelOidcToken).toHaveBeenCalledWith({
-        audience: AUDIENCE,
+      expect(await response.json()).toMatchObject({
+        data: { accepted: true },
       });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const [url, init] = fetchMock.mock.calls[0];
-      expect(url.toString()).toBe(`${COLLECTOR_URL}/v1/${signal}`);
-      expect(init.method).toBe("POST");
-      expect(init.headers).toEqual({
-        authorization: `Bearer ${OIDC_TOKEN}`,
-        "content-type": KEYLESS_TELEMETRY_CONTENT_TYPE,
-      });
-      expect(new Uint8Array(init.body as Uint8Array)).toEqual(OTLP_BODY);
+      expect(fetchMock).not.toHaveBeenCalled();
       expect(info).toHaveBeenCalledWith(DESKTOP_OTLP_EXPORT_MEASURED_EVENT, {
         signal,
-        wireBytes: OTLP_BODY.byteLength,
+        wireBytes: OPAQUE_BODY.byteLength,
       });
     }
   );
+
+  it("accepts a traces batch with no GenAI span and sends nothing on", async () => {
+    const response = await POST(
+      ...exportRequest(KeylessTelemetrySignal.Traces, {
+        body: NON_GENAI_TRACE_BODY,
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards a batch from a newer client carrying a field this codec does not know", async () => {
+    const body = new Uint8Array([...GENAI_TRACE_BODY, ...UNKNOWN_FIELD_99]);
+
+    const response = await POST(
+      ...exportRequest(KeylessTelemetrySignal.Traces, { body })
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(decodeForwarded(fetchMock.mock.calls[0][1]).spans).toHaveLength(1);
+  });
+
+  it("refuses a traces body that is not an OTLP export with 400 otlp_rejected", async () => {
+    const response = await POST(
+      ...exportRequest(KeylessTelemetrySignal.Traces, { body: OPAQUE_BODY })
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      code: KeylessTelemetryRejectionReason.OtlpRejected,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   it("is served at the path the desktop transport posts to", () => {
     const appRoot = path.join(import.meta.dirname, "..", "..", "..", "..");
@@ -93,26 +193,25 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
   });
 
   it.each([
-    ["the Collector URL is unset", "DESKTOP_OTLP_COLLECTOR_URL", "traces"],
+    ["the PostHog token is unset", "DESKTOP_OTLP_POSTHOG_TOKEN", "traces"],
     [
-      "the OIDC audience is unset",
-      "DESKTOP_OTLP_COLLECTOR_OIDC_AUDIENCE",
+      "the deployment environment is unset",
+      "DESKTOP_OTLP_DEPLOYMENT_ENVIRONMENT",
       "traces",
     ],
     ["the signal is unknown", undefined, "profiles"],
-  ])(
-    "answers 404 and forwards nothing when %s",
-    async (_label, unset, signal) => {
-      if (unset) {
-        mocks.env[unset] = undefined;
-      }
-
-      const response = await POST(...exportRequest(signal));
-
-      expect(response.status).toBe(404);
-      expect(fetchMock).not.toHaveBeenCalled();
+  ])("answers 404 and sends nothing when %s", async (_label, unset, signal) => {
+    if (unset) {
+      mocks.env[unset] = undefined;
     }
-  );
+
+    const response = await POST(
+      ...exportRequest(signal, { body: GENAI_TRACE_BODY })
+    );
+
+    expect(response.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   it.each([
     [
@@ -132,7 +231,10 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
     ],
   ])("refuses %s with 400 before forwarding", async (_label, options, code) => {
     const response = await POST(
-      ...exportRequest(KeylessTelemetrySignal.Logs, options)
+      ...exportRequest(KeylessTelemetrySignal.Traces, {
+        body: GENAI_TRACE_BODY,
+        ...options,
+      })
     );
 
     expect(response.status).toBe(400);
@@ -172,7 +274,10 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
 
   it("answers 500 and forwards nothing when the upload closes short of its Content-Length", async () => {
     const response = await POST(
-      ...streamedExportRequest(OTLP_BODY, OTLP_BODY.byteLength + 1)
+      ...streamedExportRequest(
+        GENAI_TRACE_BODY,
+        GENAI_TRACE_BODY.byteLength + 1
+      )
     );
 
     expect(response.status).toBe(500);
@@ -181,7 +286,7 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
 
   it("forwards a streamed upload that meets its Content-Length", async () => {
     const response = await POST(
-      ...streamedExportRequest(OTLP_BODY, OTLP_BODY.byteLength)
+      ...streamedExportRequest(GENAI_TRACE_BODY, GENAI_TRACE_BODY.byteLength)
     );
 
     expect(response.status).toBe(200);
@@ -190,7 +295,7 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
 
   it("accepts a body exactly at the ceiling", async () => {
     const response = await POST(
-      ...exportRequest(KeylessTelemetrySignal.Traces, {
+      ...exportRequest(KeylessTelemetrySignal.Logs, {
         body: new Uint8Array(KEYLESS_TELEMETRY_MAX_BODY_BYTES),
       })
     );
@@ -220,34 +325,26 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
       code: KeylessTelemetryRejectionReason.RateLimited,
     });
     expect(other.status).toBe(200);
-    expect(fetchMock).toHaveBeenCalledTimes(
-      DESKTOP_OTLP_INSTALL_BUDGET_PER_WINDOW + 1
-    );
   });
 
-  it.each([400, 413, 415])(
-    "answers 400 otlp_rejected when the Collector refuses the payload with %i",
-    async (status) => {
-      fetchMock.mockResolvedValueOnce(new Response("", { status }));
+  it.each([
+    [
+      "PostHog answers 500",
+      () => fetchMock.mockResolvedValueOnce(new Response("", { status: 500 })),
+    ],
+    [
+      "PostHog is unreachable",
+      () => fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")),
+    ],
+  ])(
+    "answers a retryable 503 collector_unavailable when %s",
+    async (_label, arrange) => {
+      arrange();
 
       const response = await POST(
-        ...exportRequest(KeylessTelemetrySignal.Logs)
-      );
-
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({
-        code: KeylessTelemetryRejectionReason.OtlpRejected,
-      });
-    }
-  );
-
-  it.each([401, 403, 404, 429])(
-    "answers a retryable 503 when the hop in front of the Collector answers %i",
-    async (status) => {
-      fetchMock.mockResolvedValueOnce(new Response("", { status }));
-
-      const response = await POST(
-        ...exportRequest(KeylessTelemetrySignal.Logs)
+        ...exportRequest(KeylessTelemetrySignal.Traces, {
+          body: GENAI_TRACE_BODY,
+        })
       );
 
       expect(response.status).toBe(503);
@@ -257,98 +354,82 @@ describe("POST /desktop/otlp/v1/[signal] (ISS-12211)", () => {
       expect(await response.json()).toMatchObject({
         code: KeylessTelemetryRejectionReason.CollectorUnavailable,
       });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(error).not.toHaveBeenCalledWith(
+        DESKTOP_OTLP_POSTHOG_TOKEN_REFUSED_EVENT,
+        expect.anything()
+      );
     }
   );
 
-  it.each([
-    [
-      "the Collector answers 503",
-      () => fetchMock.mockResolvedValueOnce(new Response("", { status: 503 })),
-      KeylessTelemetryRejectionReason.CollectorUnavailable,
-    ],
-    [
-      "the Collector is unreachable",
-      () => fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")),
-      KeylessTelemetryRejectionReason.CollectorUnavailable,
-    ],
-    [
-      "the OIDC token cannot be minted",
-      () =>
-        mocks.getVercelOidcToken.mockRejectedValueOnce(new Error("no token")),
-      KeylessTelemetryRejectionReason.CollectorUnavailable,
-    ],
-    [
-      "the forward times out",
-      () => {
-        vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(
-          AbortSignal.abort(new DOMException("timed out", "TimeoutError"))
-        );
-        fetchMock.mockImplementationOnce((_url, init) =>
-          Promise.reject(init.signal?.reason)
-        );
-      },
-      KeylessTelemetryRejectionReason.RequestTimeout,
-    ],
-  ])("answers a retryable 503 when %s", async (_label, arrange, code) => {
-    arrange();
+  it.each([400, 413, 415])(
+    "answers 400 otlp_rejected when PostHog refuses the payload with %i",
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(new Response("", { status }));
+
+      const response = await POST(
+        ...exportRequest(KeylessTelemetrySignal.Traces, {
+          body: GENAI_TRACE_BODY,
+        })
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: KeylessTelemetryRejectionReason.OtlpRejected,
+      });
+      expect(warn).toHaveBeenCalledWith(expect.any(String), { status });
+    }
+  );
+
+  it.each([401, 403])(
+    "answers a retryable 503 collector_unavailable and logs the refused token when PostHog answers %i",
+    async (status) => {
+      fetchMock.mockResolvedValueOnce(new Response("", { status }));
+
+      const response = await POST(
+        ...exportRequest(KeylessTelemetrySignal.Traces, {
+          body: GENAI_TRACE_BODY,
+        })
+      );
+
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe(
+        String(KEYLESS_TELEMETRY_RETRY_AFTER_SECONDS)
+      );
+      expect(await response.json()).toMatchObject({
+        code: KeylessTelemetryRejectionReason.CollectorUnavailable,
+      });
+      expect(error).toHaveBeenCalledWith(
+        DESKTOP_OTLP_POSTHOG_TOKEN_REFUSED_EVENT,
+        { status }
+      );
+    }
+  );
+
+  it("bounds the PostHog forward and answers 503 collector_unavailable when it runs out", async () => {
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValueOnce(
+        AbortSignal.abort(new DOMException("timed out", "TimeoutError"))
+      );
+    fetchMock.mockImplementationOnce((_url, init) =>
+      init.signal?.aborted
+        ? Promise.reject(init.signal.reason)
+        : Promise.resolve(new Response("", { status: 200 }))
+    );
 
     const response = await POST(
-      ...exportRequest(KeylessTelemetrySignal.Traces)
+      ...exportRequest(KeylessTelemetrySignal.Traces, {
+        body: GENAI_TRACE_BODY,
+      })
     );
 
-    expect(response.status).toBe(503);
-    expect(response.headers.get("retry-after")).toBe(
-      String(KEYLESS_TELEMETRY_RETRY_AFTER_SECONDS)
+    expect(timeout).toHaveBeenCalledWith(
+      KEYLESS_TELEMETRY_COLLECTOR_TIMEOUT_MS
     );
-    expect(await response.json()).toMatchObject({ code });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({
+      code: KeylessTelemetryRejectionReason.CollectorUnavailable,
+    });
   });
 });
-
-function exportRequest(
-  signal: string,
-  options: {
-    body?: Uint8Array<ArrayBuffer>;
-    contentType?: string;
-    installId?: string | null;
-  } = {}
-): [Request, { params: Promise<{ signal: string }> }] {
-  const headers: Record<string, string> = {
-    "content-type": options.contentType ?? KEYLESS_TELEMETRY_CONTENT_TYPE,
-  };
-  const installId =
-    options.installId === undefined ? INSTALL_ID : options.installId;
-  if (installId !== null) {
-    headers[DesktopClientAttributionHeader.InstallationId] = installId;
-  }
-  return [
-    new Request(
-      `https://api.closedloop.ai${KEYLESS_TELEMETRY_API_ROUTE_PREFIX}/v1/${signal}`,
-      { method: "POST", headers, body: options.body ?? OTLP_BODY }
-    ),
-    { params: Promise.resolve({ signal }) },
-  ];
-}
-
-/** A body stream that closes cleanly after `bytes`, declaring `contentLength`. */
-function streamedExportRequest(
-  bytes: Uint8Array,
-  contentLength: number
-): [Request, { params: Promise<{ signal: string }> }] {
-  const [request, context] = exportRequest(KeylessTelemetrySignal.Traces);
-  const headers = new Headers(request.headers);
-  headers.set("content-length", String(contentLength));
-  return [
-    new Request(request.url, {
-      method: "POST",
-      headers,
-      body: new ReadableStream({
-        start(controller) {
-          controller.enqueue(bytes);
-          controller.close();
-        },
-      }),
-      duplex: "half",
-    } as RequestInit),
-    context,
-  ];
-}

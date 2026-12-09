@@ -1,12 +1,3 @@
-/**
- * ISS-12054: the `@repo/auth/client` hooks and components with no
- * `ClerkProvider` mounted.
- *
- * Every Clerk hook and component is replaced: with a sentinel when the case is
- * the real-deployment one (so "returned Clerk's result untouched" is a `toBe`),
- * and the local cases assert none of them ran. Rendered with
- * `react-dom/server`, which runs hooks in this suite's `node` environment.
- */
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -125,7 +116,6 @@ describe("@repo/auth/client hooks", () => {
       userId: SEEDED_IDENTITY.userId,
     });
     expect(results.user.user?.id).toBe(SEEDED_IDENTITY.userId);
-    // Clerk's answers for a browser holding no Clerk session.
     expect(results.organization).toMatchObject({
       isLoaded: true,
       organization: null,

@@ -3,15 +3,6 @@ import {
   type BranchRow as WireBranchRow,
 } from "@repo/api/src/types/branch";
 
-/**
- * Shared fixtures for the `approved-*` branch-metrics suites
- * (`approved-branch-list-contract`, `approved-filtered-metrics`,
- * `approved-filtered-metrics-cost-companion`). All three drive the same wire
- * row and the same all-unavailable KPI bundle, so keeping one copy stops a new
- * field on `BranchRow` from landing in two of the three and leaving the third
- * quietly asserting the old shape.
- */
-
 export function unavailableKpi() {
   return {
     value: null,

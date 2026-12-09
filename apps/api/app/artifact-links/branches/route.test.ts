@@ -70,14 +70,6 @@ describe("POST /artifact-links/branches", () => {
     });
   });
 
-  /**
-   * ISS-10995: `projectId` here is REQUIRED and the caller's own choice
-   * (`z.uuid()`, validated against the org above), so it files the branch
-   * unconditionally — the fill-only rule the 2026-10-12 ruling set is the
-   * SYNC's. A `projectFillOnly` on this producer would make the route answer
-   * 200 for a re-file it discarded, which `pull-requests/route.ts`'s own
-   * ISS-10169 contract note forbids.
-   */
   it("asks for an unconditional project write, never the sync's fill", async () => {
     mocks.branchUpsert.mockResolvedValue({ ok: true, value: { id: "b-1" } });
 
@@ -96,12 +88,6 @@ describe("POST /artifact-links/branches", () => {
     );
   });
 
-  // ISS-8175: `DesktopPullRequestBase` outranks `McpInput` because it is gh's
-  // own answer rather than an agent's claim, so a client that could NAME it
-  // would buy that rank for free. Adding the member to the const object widened
-  // this `z.enum` by derivation and nothing failed tsc — hence the explicit
-  // refusal, and hence this pair (an accepted source alongside it, so the
-  // rejection cannot be a blanket one).
   it("refuses a client-asserted desktop PR base source but accepts MCP input", async () => {
     mocks.branchUpsert.mockResolvedValue({ ok: true, value: { id: "b-1" } });
     const body = {

@@ -1,13 +1,3 @@
-/**
- * Integration tests for `enumOptionsService.updateEnumOption`.
- *
- * Renaming an option re-derives the cached `displayValue` of every affected
- * CustomFieldValue with set-based statements: a Prisma `updateMany` for ENUM,
- * and raw SQL (`string_agg` over `unnest(...) WITH ORDINALITY`) for MULTI_ENUM.
- * The MULTI_ENUM statement's selection ordering, dangling-id handling, and
- * field scoping are Postgres behavior, so this suite runs against a real
- * database rather than asserting the query shape.
- */
 import { randomUUID } from "node:crypto";
 import {
   CustomFieldEntityType,
@@ -23,17 +13,10 @@ import {
   createTestOrganization,
 } from "../utils/db-helpers";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin what an enum-option rename rewrites across referencing rows, not the commit boundary the rename's own transaction opens"
 );
 
-// Skip integration tests if no DATABASE_URL is configured
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
@@ -42,7 +25,6 @@ type SeededField = {
   optionIds: string[];
 };
 
-/** Creates a custom field of the given type with one option per supplied name. */
 async function seedField(
   organizationId: string,
   fieldType: CustomFieldType,
@@ -68,7 +50,6 @@ async function seedField(
   };
 }
 
-/** Creates a value row for `fieldId` and returns its id. */
 async function seedValue(
   organizationId: string,
   fieldId: string,
@@ -174,12 +155,9 @@ describe.skipIf(!hasDatabase)("enumOptionsService.updateEnumOption", () => {
         name: "Urgent",
       });
 
-      // Selection order is preserved, not option sortOrder.
       expect(await readDisplayValue(renamedFirst)).toBe("Urgent, Low");
       expect(await readDisplayValue(renamedSecond)).toBe("Low, Urgent");
-      // An id with no surviving option contributes nothing.
       expect(await readDisplayValue(withDangling)).toBe("Urgent");
-      // A row that never selected the renamed option is not rewritten.
       expect(await readDisplayValue(untouchedRow)).toBe("Low");
     });
   });
@@ -232,15 +210,11 @@ describe.skipIf(!hasDatabase)("enumOptionsService.updateEnumOption", () => {
         { multiEnumValueIds: optionIds },
         "High"
       );
-      // Pin updatedAt to a sentinel the rename must move off of.
       await withDb(
         (db) =>
           db.$executeRaw`UPDATE "custom_field_values" SET "updated_at" = TIMESTAMP '2000-01-01 00:00:00' WHERE "id" = ${valueId}::uuid`
       );
 
-      // `now()` would return the enclosing transaction's start time, which this
-      // suite opens before the sentinel write — so a monotonic assertion from
-      // here is exactly what a transaction-start timestamp fails.
       const beforeRename = new Date();
       await enumOptionsService.updateEnumOption(optionIds[0], fieldId, orgId, {
         name: "Urgent",
@@ -268,8 +242,6 @@ describe.skipIf(!hasDatabase)("enumOptionsService.updateEnumOption", () => {
         ["High"]
       );
 
-      // `custom_field_values.organization_id` is independent of the field's, so
-      // a mismatched row is schema-valid and must survive the rename untouched.
       const foreignOrgRow = await seedValue(
         otherOrgId,
         fieldId,
@@ -347,8 +319,6 @@ describe.skipIf(!hasDatabase)("enumOptionsService.updateEnumOption", () => {
         { name: "Urgent" }
       );
 
-      // computeDisplayValue resolves names only from this field's own options,
-      // so an id owned by another field contributes nothing.
       expect(await readDisplayValue(valueId)).toBe("Urgent");
     });
   });
@@ -361,8 +331,6 @@ describe.skipIf(!hasDatabase)("enumOptionsService.updateEnumOption", () => {
       ]);
       const other = await seedField(orgId, CustomFieldType.MultiEnum, ["High"]);
 
-      // A row on `other` that (impossibly, but the WHERE must still scope for
-      // it) names the renamed field's option id.
       const otherFieldRow = await seedValue(
         orgId,
         other.fieldId,

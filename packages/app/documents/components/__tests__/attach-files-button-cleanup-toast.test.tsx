@@ -26,11 +26,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   },
 }));
 
-/**
- * The real attachment hooks under the PRODUCTION client factory, so the
- * shared default `mutations.onError` is live and a toast for the cleanup
- * delete would be counted (ISS-11741 decision 4).
- */
 function renderAndPickFile() {
   const client = makeQueryClient({ gcTime: 0 });
   const { container } = render(<AttachFilesButton documentId="document-1" />, {

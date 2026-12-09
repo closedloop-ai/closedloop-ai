@@ -30,9 +30,6 @@ const VIEW: ArtifactStatusView = {
 
 describe("ArtifactStatusEditorProps", () => {
   it("refuses a commit whose surface is not the one it was rendered with", () => {
-    // Optional-typed, an editor rendered as `detail` could emit a receipt
-    // saying `bulk` and typecheck, putting provenance on the record that names
-    // an endpoint the write never touched.
     const props: ArtifactStatusEditorProps<
       typeof ArtifactStatusEditSurface.Detail
     > = {
@@ -56,11 +53,6 @@ describe("ArtifactStatusEditorProps", () => {
   });
 
   it("cannot be instantiated for a grouped surface", () => {
-    // One editor rendered from one `view` can see neither the other selected
-    // rows nor the `commitGroupId` they must share, so `bulk` and `board` are
-    // refused at the type parameter rather than at the commit. Widening `S`
-    // back to the whole union makes both legal and fails `tsc` as two unused
-    // directives.
     type BulkEditor = ArtifactStatusEditorProps<
       // @ts-expect-error — `bulk` is a grouped surface.
       typeof ArtifactStatusEditSurface.Bulk

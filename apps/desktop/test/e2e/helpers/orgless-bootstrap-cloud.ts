@@ -16,7 +16,6 @@ import {
 export const ORGLESS_USER_ID = "orgless-e2e-user";
 export const CREATED_ORGANIZATION_ID = "orgless-e2e-organization";
 
-/** Only cloud HTTP is substituted; Desktop manager, IPC and storage are real. */
 export async function startOrglessBootstrapCloud() {
   const requests: string[] = [];
   const organizationRequests: { authorization?: string; body: unknown }[] = [];

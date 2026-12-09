@@ -1,16 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * `index.ts` reads `INTERNAL_API_SECRET` at module load and throws without it,
- * so the value has to exist before the static import below is evaluated —
- * which is exactly what `vi.hoisted` is for. Setting it in a `beforeAll`
- * instead would force a dynamic `await import()`, and the module is imported
- * ONCE for the whole file: scope gating is a pure function of the
- * `grantedScopes` argument, so the per-case module reset the sibling
- * registration suites do buys nothing and costs a multi-second transform of a
- * 113 KB module on every case.
- */
 const { originalInternalApiSecret } = vi.hoisted(() => {
   const original = process.env.INTERNAL_API_SECRET;
   process.env.INTERNAL_API_SECRET = "test-internal-secret";
@@ -86,8 +76,6 @@ describe("list-tags tool registration gating", () => {
   it("withholds list-tags from sessions with no scopes", async () => {
     const emptyScopes = await registeredToolNames([]);
     expect(emptyScopes).not.toContain(TOOL_NAME);
-    // Confirm that tool registration ran — the scope-free "ping" tool should
-    // still appear so this assertion cannot pass from an empty registration pass.
     expect(emptyScopes).toContain("ping");
   });
 });

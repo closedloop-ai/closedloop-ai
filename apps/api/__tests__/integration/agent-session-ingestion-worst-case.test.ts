@@ -18,16 +18,18 @@ import {
   ArtifactRefMethod,
   ArtifactRefRelation,
   ArtifactRefTargetKind,
-  MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
   SessionPrRelationType,
   type SyncedArtifactRef,
 } from "@repo/api/src/types/session-artifact-link";
 import { MonitoredSessionActivityEventKind } from "@repo/api/src/types/session-monitored-activity";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
-import { observeStatements } from "@/__tests__/support/db-statement-observer";
+import {
+  type ObservedStatement,
+  observeStatements,
+} from "@/__tests__/support/db-statement-observer";
 import { agentSessionsService } from "@/app/agent-sessions/service";
 import { upsertSessionSlice } from "@/app/agent-sessions/service/upsert-session-slice";
 import {
@@ -37,16 +39,23 @@ import {
 import { desktopAgentSessionsPayloadObjectSchema } from "@/lib/desktop-agent-sessions-schema";
 import { createTestOrganization, createTestUser } from "../utils/db-helpers";
 
+vi.mock("@/lib/notification-write-effects", () => ({
+  scheduleNotificationWrite: vi.fn(),
+}));
+
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const FIXTURE_SESSION_COUNT = 11;
 const EVENT_ROWS_PER_SESSION = 250;
-const SLUG_REFS_PER_SESSION = MAX_SYNCED_ARTIFACT_REFS_PRODUCER - 3;
+const NON_COMMIT_REFS_PER_SESSION = 100;
+const SLUG_REFS_PER_SESSION = NON_COMMIT_REFS_PER_SESSION - 3;
 const ARTIFACT_LINKS_PER_SESSION = SLUG_REFS_PER_SESSION + 1;
 const STARTED_AT = "2026-07-30T12:00:00.000Z";
 const UPDATED_AT = "2026-07-30T12:05:00.000Z";
 const REPOSITORY_FULL_NAME = "closedloop-ai/closedloop-ai";
+const MIXED_BRANCH_COUNT = 20;
+const MIXED_FEWER_BRANCH_COUNT = 4;
 
 describeIfDb("desktop agent-session worst-case ingestion", () => {
   it("persists a producer-bound-exceeding batch without P2028", async () => {
@@ -61,14 +70,8 @@ describeIfDb("desktop agent-session worst-case ingestion", () => {
         payload.sessions[0].artifactRefs?.filter(
           (ref) => ref.kind !== ArtifactRefTargetKind.Commit
         )
-      ).toHaveLength(MAX_SYNCED_ARTIFACT_REFS_PRODUCER);
+      ).toHaveLength(NON_COMMIT_REFS_PER_SESSION);
 
-      // ISS-5988: the producer bound is no longer "one session per request" —
-      // admission is bounded by BYTES (the 256 KiB request cap plus the desktop's
-      // hydration byte budget), and the count constant is only a backstop. So the
-      // meaningful server-side property is that a MULTI-session batch inside the
-      // schema's own `sessions: z.array(...).max(200)` ceiling persists without
-      // P2028, which is what this fixture proves.
       expect(FIXTURE_SESSION_COUNT).toBeGreaterThan(1);
       expect(FIXTURE_SESSION_COUNT).toBeLessThanOrEqual(
         DESKTOP_AGENT_SESSION_SYNC_MAX_SESSIONS_PER_REQUEST
@@ -90,7 +93,7 @@ describeIfDb("desktop agent-session worst-case ingestion", () => {
       );
       console.info("ISS-9278 full ingest", {
         sessions: FIXTURE_SESSION_COUNT,
-        refs: MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
+        refs: NON_COMMIT_REFS_PER_SESSION,
         statements: statements.length,
       });
 
@@ -118,7 +121,6 @@ describeIfDb("desktop agent-session worst-case ingestion", () => {
       );
       expect(persisted.lastAgentSessionSyncAt).toBeInstanceOf(Date);
 
-      // Report the dimensions in the assertion path without timing checks.
       expect({
         sessions: FIXTURE_SESSION_COUNT,
         perSession: {
@@ -149,102 +151,28 @@ describeIfDb("desktop agent-session worst-case ingestion", () => {
     }
   });
 
-  it("bounds a mixed session and its replay with 100 producer refs", async () => {
-    const organizationId = await createTestOrganization();
-    try {
-      const user = await createTestUser(organizationId);
-      const computeTarget = await createComputeTarget(organizationId, user.id);
-      await createReferencedArtifact(organizationId, user.id);
-      await createRepositoryAuthority(organizationId);
-      const session = buildSession(1);
-      session.artifactRefs = [
-        ...Array.from({ length: 77 }, (_, index) =>
-          closedloopArtifactRef(index)
-        ),
-        ...Array.from({ length: 20 }, (_, index) =>
-          branchRef(`feat/mixed-${index}`)
-        ),
-        ...Array.from({ length: 3 }, (_, index) =>
-          pullRequestRef(index + 1, `feat/mixed-${index}`)
-        ),
-        ...Array.from({ length: 30 }, (_, index) =>
-          commitRef(
-            index + 1,
-            `feat/mixed-${index % 20}`,
-            (index + 1).toString(16).padStart(40, "0")
-          )
-        ),
-      ];
-      session.prRefs = Array.from({ length: 3 }, (_, index) => ({
-        repositoryFullName: REPOSITORY_FULL_NAME,
-        prNumber: index + 1,
-        prUrl: `https://github.com/${REPOSITORY_FULL_NAME}/pull/${index + 1}`,
-        relationType: SessionPrRelationType.Created,
-      }));
-      const payload = {
-        ...buildPayload(),
-        sessions: [session],
-        sessionCount: 1,
-      };
-      const context = {
-        organizationId,
-        userId: user.id,
-        computeTargetId: computeTarget.id,
-      };
-      assertPayloadIsWireValid(payload);
-      const first = await observeStatements(() =>
-        agentSessionsService.upsertSessions(context, payload)
-      );
-      const before = await readPersistedCounts(
-        organizationId,
-        computeTarget.id
-      );
-      const replay = await observeStatements(() =>
-        agentSessionsService.upsertSessions(context, payload)
-      );
-      const after = await readPersistedCounts(organizationId, computeTarget.id);
-      expect(before).toMatchObject({
+  it("issues as many statements for a mixed session and its replay at 4 branches as at 20", async () => {
+    const runs: MixedIngestRun[] = [];
+    for (const branchCount of [MIXED_FEWER_BRANCH_COUNT, MIXED_BRANCH_COUNT]) {
+      const run = await ingestMixedSessionAndReplay(branchCount);
+      expect(run.before).toMatchObject({
         sessions: 1,
-        branchDetails: 20,
+        branchDetails: branchCount,
         pullRequestDetails: 3,
         commitDetails: 30,
-        artifactLinks: 97,
-        distinctArtifactLinks: 97,
+        artifactLinks: 77 + branchCount,
+        distinctArtifactLinks: 77 + branchCount,
       });
-      expect(after).toMatchObject({
-        ...before,
+      expect(run.after).toMatchObject({
+        ...run.before,
         lastAgentSessionSyncAt: expect.any(Date),
       });
-      const persistedSession = await withDb((db) =>
-        db.artifact.findFirst({
-          where: { organizationId, type: ArtifactType.Session },
-          select: { assigneeId: true },
-        })
-      );
-      expect(persistedSession?.assigneeId).toBe(user.id);
-      // ISS-11608, measured on this fixture. Before: 120 statements first, 112
-      // on replay, 34 of them advisory locks (3 provider, 2 per-session, 25
-      // Session-link and per-edge, 4 retry-identity). After: 93 and 85, with 8
-      // advisory-lock statements. ISS-12251 adds one user lookup to the create
-      // arm for its assignee connection: measured first ingest is now 94;
-      // replay remains within the existing 85-statement budget. ISS-12251's
-      // createdAt sync then added the upsert's `artifact.createdAt` read-back,
-      // one SELECT on `artifacts`: measured first ingest is now 95.
-      // ISS-12279 signals every branch the session joins or leaves: two
-      // RelatesTo link reads plus ONE batched pg_notify for all 20 branches
-      // (unbatched it was one statement per branch, 116 first). Measured: 97
-      // first, 88 replay. ISS-12463 seeds the branch assignee once per ingest:
-      // one UPDATE over the batch's branches that the existing-branch lookup
-      // read as unassigned, so a first ingest pays it and a replay of branches
-      // the first ingest seeded skips it. ISS-12552 derives
-      // implementation evidence from branch participation in one read.
-      // Measured: 99 first, 89 replay.
-      for (const observed of [first, replay]) {
-        const advisoryLocks = observed.statements.filter((statement) =>
+      expect(run.assigneeId).toBe(run.userId);
+      for (const observed of [run.first, run.replay]) {
+        const advisoryLocks = observed.filter((statement) =>
           statement.sql.includes("advisory_xact_lock")
         );
         expect(advisoryLocks.length).toBeLessThanOrEqual(8);
-        // The three PR identities in ONE statement carrying all three keys.
         const providerLocks = advisoryLocks.filter((statement) =>
           statement.values.some(
             (value) =>
@@ -258,8 +186,6 @@ describeIfDb("desktop agent-session worst-case ingestion", () => {
         );
         expect(providerLocks).toHaveLength(1);
         expect(providerLocks[0].values[0]).toHaveLength(3);
-        // The Session-link key once per transaction, though the branch lane and
-        // the PR-link lane both take it.
         const sessionLinkLocks = advisoryLocks.filter((statement) =>
           statement.values.some(
             (value) =>
@@ -269,19 +195,27 @@ describeIfDb("desktop agent-session worst-case ingestion", () => {
         );
         expect(sessionLinkLocks).toHaveLength(1);
       }
-      expect(first.statements.length).toBeLessThanOrEqual(99);
-      expect(replay.statements.length).toBeLessThanOrEqual(89);
-      console.info("ISS-9278 mixed ingest", {
-        branches: 20,
-        prs: 3,
-        commits: 30,
-        slugs: 77,
-        first: first.statements.length,
-        replay: replay.statements.length,
-      });
-    } finally {
-      await cleanupOrganization(organizationId);
+      expect(clerkOrganizationReads(run.first)).toHaveLength(1);
+      expect(clerkOrganizationReads(run.replay)).toHaveLength(0);
+      runs.push(run);
     }
+    const [fewer, full] = runs;
+    expect(
+      full.first.length,
+      `first ingest statements, ${MIXED_BRANCH_COUNT} vs ${MIXED_FEWER_BRANCH_COUNT} branches`
+    ).toBe(fewer.first.length);
+    expect(
+      full.replay.length,
+      `replay statements, ${MIXED_BRANCH_COUNT} vs ${MIXED_FEWER_BRANCH_COUNT} branches`
+    ).toBe(fewer.replay.length);
+    console.info("ISS-9278 mixed ingest", {
+      branches: [MIXED_FEWER_BRANCH_COUNT, MIXED_BRANCH_COUNT],
+      prs: 3,
+      commits: 30,
+      slugs: 77,
+      first: full.first.length,
+      replay: full.replay.length,
+    });
   });
 
   it("locks a prose-only PR identity once before session locks and preserves absent prRefs", async () => {
@@ -420,9 +354,6 @@ describeIfDb("desktop agent-session worst-case ingestion", () => {
                 context,
                 dataSyncLevel: parsedPayload.dataSyncLevel,
                 includeFrustration: false,
-                projectResolution: {
-                  artifactProjectById: new Map(),
-                },
                 rowLevelAck: parsedPayload.wantsAcceptedSessionIds === true,
                 session: parsedPayload.sessions[0],
                 slugMap,
@@ -719,8 +650,6 @@ function monitoredPullRequestRef(index: number): SyncedArtifactRef {
     method: "mcp_tool_call",
     relation: ArtifactRefRelation.Reviewed,
     observedAt: UPDATED_AT,
-    // The regular ref above materializes the target. This transport-only
-    // duplicate must add one atom without adding a second membership link.
     monitoredActivityOnly: true,
     monitoredSessionActivity: {
       completeness: BranchActivityEvidenceCompleteness.Complete,
@@ -890,4 +819,93 @@ function assertPayloadIsWireValid(payload: DesktopAgentSessionsPayload): void {
       `invalid integration payload: ${JSON.stringify(parsed.error.issues)}`
     );
   }
+}
+
+async function ingestMixedSessionAndReplay(
+  branchCount: number
+): Promise<MixedIngestRun> {
+  const organizationId = await createTestOrganization();
+  try {
+    const user = await createTestUser(organizationId);
+    const computeTarget = await createComputeTarget(organizationId, user.id);
+    await createReferencedArtifact(organizationId, user.id);
+    await createRepositoryAuthority(organizationId);
+    const session = buildSession(1);
+    session.artifactRefs = [
+      ...Array.from({ length: 77 }, (_, index) => closedloopArtifactRef(index)),
+      ...Array.from({ length: branchCount }, (_, index) =>
+        branchRef(`feat/mixed-${index}`)
+      ),
+      ...Array.from({ length: 3 }, (_, index) =>
+        pullRequestRef(index + 1, `feat/mixed-${index}`)
+      ),
+      ...Array.from({ length: 30 }, (_, index) =>
+        commitRef(
+          index + 1,
+          `feat/mixed-${index % branchCount}`,
+          (index + 1).toString(16).padStart(40, "0")
+        )
+      ),
+    ];
+    session.prRefs = Array.from({ length: 3 }, (_, index) => ({
+      repositoryFullName: REPOSITORY_FULL_NAME,
+      prNumber: index + 1,
+      prUrl: `https://github.com/${REPOSITORY_FULL_NAME}/pull/${index + 1}`,
+      relationType: SessionPrRelationType.Created,
+    }));
+    const payload = {
+      ...buildPayload(),
+      sessions: [session],
+      sessionCount: 1,
+    };
+    const context = {
+      organizationId,
+      userId: user.id,
+      computeTargetId: computeTarget.id,
+    };
+    assertPayloadIsWireValid(payload);
+    const first = await observeStatements(() =>
+      agentSessionsService.upsertSessions(context, payload)
+    );
+    const before = await readPersistedCounts(organizationId, computeTarget.id);
+    const replay = await observeStatements(() =>
+      agentSessionsService.upsertSessions(context, payload)
+    );
+    const after = await readPersistedCounts(organizationId, computeTarget.id);
+    const persistedSession = await withDb((db) =>
+      db.artifact.findFirst({
+        where: { organizationId, type: ArtifactType.Session },
+        select: { assigneeId: true },
+      })
+    );
+    return {
+      first: first.statements,
+      replay: replay.statements,
+      before,
+      after,
+      assigneeId: persistedSession?.assigneeId,
+      userId: user.id,
+    };
+  } finally {
+    await cleanupOrganization(organizationId);
+  }
+}
+
+type MixedIngestRun = {
+  first: ObservedStatement[];
+  replay: ObservedStatement[];
+  before: Awaited<ReturnType<typeof readPersistedCounts>>;
+  after: Awaited<ReturnType<typeof readPersistedCounts>>;
+  assigneeId: string | null | undefined;
+  userId: string;
+};
+
+function clerkOrganizationReads(
+  statements: readonly ObservedStatement[]
+): ObservedStatement[] {
+  return statements.filter(
+    (statement) =>
+      statement.sql.includes('"organizations"') &&
+      statement.sql.includes('"clerk_id"')
+  );
 }

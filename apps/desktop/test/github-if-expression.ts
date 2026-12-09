@@ -1,27 +1,6 @@
-/**
- * A tiny evaluator for the subset of GitHub Actions `if:` expression syntax the
- * workflow guards in this directory need to EXECUTE rather than pattern-match.
- *
- * `scripts/deploy/AGENTS.md` ("Guards must execute the decision"): asserting
- * that a predicate *appears* in a condition is not asserting the decision. A
- * `true ||` prefix, or an extra disjunct, keeps every substring assertion green
- * while widening the gate — which for these jobs means off-`main` status writes
- * or a status posted for a build that never ran. So the guards evaluate the real
- * condition against synthetic contexts instead.
- *
- * Deliberately small: literals, `!`, `==`, `!=`, `&&`, `||`, parentheses, dotted
- * context lookups, and the status functions. Anything outside that grammar
- * THROWS rather than evaluating to a default — a condition this cannot read is a
- * condition the guard cannot vouch for, and silently returning `false` there
- * would make every fail-closed assertion pass for the wrong reason.
- */
-
 export type GithubExpressionContext = {
-  /** Dotted lookups, e.g. `needs.resolve-target.result`. */
   values: Record<string, string>;
-  /** Whether the run is cancelled — drives `cancelled()` / `!cancelled()`. */
   cancelled?: boolean;
-  /** Whether every prior dependency succeeded — drives `success()`. */
   success?: boolean;
 };
 
@@ -58,11 +37,6 @@ function tokenize(source: string): Token[] {
   return tokens;
 }
 
-/**
- * Recursive-descent over `||` → `&&` → equality → unary → primary, mirroring
- * GitHub's precedence. Values are compared as strings, which is what the
- * expressions under test do (`… == 'true'`, `… == 'success'`).
- */
 class Parser {
   private position = 0;
   private readonly tokens: Token[];
@@ -189,7 +163,6 @@ class Parser {
   }
 }
 
-/** True when `\`${'{{'} … ${'}}'}\``-free condition `source` evaluates truthy in `context`. */
 export function evaluateGithubIf(
   source: string,
   context: GithubExpressionContext
@@ -201,6 +174,5 @@ function toBoolean(value: string | boolean): boolean {
   if (typeof value === "boolean") {
     return value;
   }
-  // GitHub treats the empty string as falsy and any other string as truthy.
   return value !== "" && value !== "false";
 }

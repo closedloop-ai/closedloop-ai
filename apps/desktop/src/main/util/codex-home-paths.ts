@@ -4,8 +4,6 @@ import path from "node:path";
 const LEADING_TILDE_PATH_PATTERN = /^~(?=\/)/;
 
 export function getCodexHome(): string {
-  // Codex accepts a comma-separated CODEX_HOME in some setups; the first entry
-  // is the active root. Fall back to ~/.codex.
   const raw = process.env.CODEX_HOME;
   if (raw?.trim()) {
     const first = raw.split(",")[0].trim();

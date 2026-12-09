@@ -21,22 +21,10 @@ import {
 } from "./constants";
 import { storeFeatureFlagSnapshot } from "./service";
 
-/**
- * ISS-12048: stores a `$vibe` session's production flag snapshot in its branch
- * preview schema, where that preview's `apps/api` pins every flag to it
- * (`apps/api/lib/feature-flags/feature-flag-snapshot.ts`). A repeat POST
- * replaces the stored snapshot, which is how a refresh lands.
- *
- * GitHub OIDC like the sibling routes, with its own audience and workflow. This
- * route owns only the status codes: `HostNotAllowed` 403, `NotAPreviewSchema`
- * 400, everything else 500.
- */
-
 const requestValidator = featureFlagSnapshotRequestSchema.extend({
   branch: repoBranchSchema,
 });
 
-/** Fixed, for the same credential-disclosure reason as the seed route. */
 const UNEXPECTED_FAILURE_MESSAGE =
   "Failed to store a flag snapshot: the request failed before the write ran; see the api-stage logs for this request";
 

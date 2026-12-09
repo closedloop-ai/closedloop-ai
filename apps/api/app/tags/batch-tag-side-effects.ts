@@ -24,28 +24,10 @@ export type BatchTagSideEffectInput = {
   action:
     | typeof AuditAction.ArtifactTagApplied
     | typeof AuditAction.ArtifactTagRemoved;
-  /** Only artifacts whose tag membership actually changed. */
   changedIds: readonly string[];
-  /** {@link newBulkTransactionId} — one id for every receipt of this commit. */
   transactionId: string;
 };
 
-/**
- * Everything a bulk tag membership mutation emits AFTER it commits.
- *
- * Both `/entity-tags/batch` and its `/v2` sibling call this. Neither wrote to
- * the ledger or the activity feed before; ruling 6 put every bulk route on the
- * ledger and ruling 1 required the receipt be per artifact rather than a count.
- *
- * The activity receipt is NOT emitted here; see {@link captureBatchTagActivity}.
- *
- * `AuditObjectType.Artifact`, not `Document`: the validator pins the entity
- * type to Artifact and any artifact subtype is taggable, so a branch or a
- * session can be the object here.
- *
- * Driven off changed membership ids, never the requested set: idempotent apply
- * and remove requests write no row, so recording them would invent an event.
- */
 export function emitBatchTagSideEffects(input: BatchTagSideEffectInput): void {
   const { action, changedIds, tagId, transactionId, user } = input;
   if (changedIds.length === 0) {
@@ -54,9 +36,6 @@ export function emitBatchTagSideEffects(input: BatchTagSideEffectInput): void {
   }
 
   const actor = userAuditActor(user.id);
-  // Guarded because a `waitUntil` throw here would 500 a batch that already
-  // committed. The activity receipt is NOT here — it commits with the write, in
-  // {@link captureBatchTagActivity}.
   try {
     dispatchAuditEvents(
       buildBulkArtifactMutationAuditEvents({
@@ -70,20 +49,10 @@ export function emitBatchTagSideEffects(input: BatchTagSideEffectInput): void {
         transactionId,
       })
     );
-  } catch {
-    // Swallowed by design: a receipt must never fail the write.
-  }
+  } catch {}
   emitTagEditAnalytics(input, ArtifactFieldEditOutcome.Committed);
 }
 
-/**
- * The activity receipt for a bulk tag mutation, recorded INSIDE that write's
- * transaction (ISS-10993). Call it from within the `withDb.tx` the mutation runs
- * in, after the rows are written: a receipt that cannot be persisted rolls the
- * tag application back rather than leaving a hole in the published feed.
- *
- * Driven off changed membership ids, never the requested set.
- */
 export function captureBatchTagActivity(
   tx: TransactionClient,
   input: BatchTagSideEffectInput

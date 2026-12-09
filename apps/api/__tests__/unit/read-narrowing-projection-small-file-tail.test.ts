@@ -17,6 +17,9 @@ vi.mock("@repo/analytics/server", () => ({
   analytics: { capture: vi.fn() },
 }));
 
+vi.mock("@/app/documents/project-artifact-placement-state", () => ({
+  readProjectPlacementVersion: vi.fn(async () => undefined),
+}));
 vi.mock("@/app/branches/branch-product-eligibility-service", () => ({
   branchProductEligibilityService: { findByIds: vi.fn() },
 }));
@@ -60,33 +63,9 @@ import { branchProductEligibilityService } from "@/app/branches/branch-product-e
 import { branchProviderFallbackService } from "@/app/branches/branch-provider-fallback-service";
 import { customFieldValuesService } from "@/app/custom-fields/values-service";
 import { artifactActivityService } from "@/app/documents/artifact-activity-service";
-import { publicKeysService } from "@/app/public-keys/service";
 import { pullRequestRatingsService } from "@/app/pull-requests/ratings-service";
 import { teamsService } from "@/app/teams/service";
-import { ApiKeyVerificationStatus } from "@/lib/auth/api-key-verification";
 import { hashToken } from "@/lib/auth/token-hash";
-
-/**
- * Read narrowing for the small-file tail (ISS-9191, chunk D of ISS-6922).
- *
- * Every case drives a production entry point against `createModelDouble`,
- * which projects the stored row through the query's `select` the way Postgres
- * does. That is what makes these falsifiable: with the `select` removed the
- * double hands back EVERY fixture column and the `returnedColumns` expectation
- * fails. A characterization test written against a plain `mockResolvedValue`
- * would pass either way, because an unselected read returns a superset and the
- * mappers name their fields.
- *
- * Fixture rows therefore carry non-null values in the columns production must
- * NOT receive — a null and an absent column serialize identically, so a null
- * there would make the assertion unfalsifiable.
- *
- * Two cases are contract PINS rather than reductions — `listActivityEvents`
- * and `unregisterUserPublicKey` select every column their table has, so no
- * output assertion can distinguish them and they stay green under the
- * counterfactual by construction. Their guard is `tsc`: the `satisfies
- * Record<keyof Row, true>` on each constant.
- */
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -151,16 +130,6 @@ const STORED_API_KEY_COLUMNS = [
   "revokedAt",
 ];
 
-const VERIFIED_API_KEY_COLUMNS = [
-  "id",
-  "userId",
-  "organizationId",
-  "scopes",
-  "source",
-  "gatewayId",
-  "boundPublicKey",
-];
-
 const ENUM_OPTION_COLUMNS = ["id", "enabled"];
 
 const RATING_SUMMARY_COLUMNS = [
@@ -172,16 +141,6 @@ const RATING_SUMMARY_COLUMNS = [
   "updatedAt",
 ];
 
-const USER_PUBLIC_KEY_COLUMNS = [
-  "id",
-  "userId",
-  "organizationId",
-  "publicKeyBase64",
-  "fingerprint",
-  "createdAt",
-];
-
-/** Every `artifact_links` column, participation projection included. */
 function artifactLinkRow(overrides: Row = {}): Row {
   return {
     id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
@@ -196,11 +155,16 @@ function artifactLinkRow(overrides: Row = {}): Row {
     lastContributedAt: NOW,
     metadata: { note: "kept" },
     createdAt: NOW,
+    source: visibleEndpointRow(),
+    target: visibleEndpointRow(),
     ...overrides,
   };
 }
 
-/** Every `artifact_activity_events` column. */
+function visibleEndpointRow(overrides: Row = {}): Row {
+  return { organizationId: ORG_ID, githubIssueMirror: null, ...overrides };
+}
+
 function activityEventRow(overrides: Row = {}): Row {
   return {
     id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
@@ -216,7 +180,6 @@ function activityEventRow(overrides: Row = {}): Row {
   };
 }
 
-/** Every `api_keys` column, the stored credential hash included. */
 function apiKeyRow(overrides: Row = {}): Row {
   return {
     id: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
@@ -237,7 +200,6 @@ function apiKeyRow(overrides: Row = {}): Row {
   };
 }
 
-/** Every `custom_field_enum_options` column. */
 function enumOptionRow(overrides: Row = {}): Row {
   return {
     id: OPTION_ID,
@@ -250,7 +212,6 @@ function enumOptionRow(overrides: Row = {}): Row {
   };
 }
 
-/** Every `artifact_ratings` column. */
 function artifactRatingRow(overrides: Row = {}): Row {
   return {
     id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
@@ -266,20 +227,6 @@ function artifactRatingRow(overrides: Row = {}): Row {
   };
 }
 
-/** Every `user_public_keys` column. */
-function userPublicKeyRow(overrides: Row = {}): Row {
-  return {
-    id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1",
-    userId: USER_ID,
-    organizationId: ORG_ID,
-    publicKeyBase64: "base64-key",
-    fingerprint: "fingerprint-1",
-    createdAt: NOW,
-    ...overrides,
-  };
-}
-
-/** Every `team_members` column. */
 function teamMemberRow(overrides: Row = {}): Row {
   return {
     id: "ffffffff-ffff-4fff-8fff-fffffffffff1",
@@ -332,11 +279,14 @@ describe("assignee-scoped tree walk", () => {
   ])(
     "$label reads only the columns a ranked parent edge is built from",
     async ({ walk }) => {
-      const artifactLink = createModelDouble([artifactLinkRow()]);
+      const artifactLink = createModelDouble([
+        artifactLinkRow({
+          source: visibleEndpointRow({ type: ArtifactType.DOCUMENT }),
+          target: visibleEndpointRow({ type: ArtifactType.DOCUMENT }),
+        }),
+      ]);
       mockWithDbAll({
         artifactLink,
-        // The walk stops after one level when no ancestor artifact loads, which
-        // is enough: the link read has already happened.
         artifact: { findMany: vi.fn().mockResolvedValue([]) },
       });
 
@@ -393,9 +343,11 @@ describe("project tree link read", () => {
       new Map()
     );
 
-    const tree = await projectTreeService.getProjectTree(PROJECT_ID, ORG_ID);
+    const tree = await projectTreeService.getManuallyOrderedProjectTree(
+      PROJECT_ID,
+      ORG_ID
+    );
 
-    // The edge resolved, so the child nests rather than rooting beside it.
     expect(tree.nodes).toHaveLength(1);
     expect(artifactLink.returnedColumns).toEqual([CANONICAL_PARENT_COLUMNS]);
   });
@@ -427,18 +379,6 @@ describe("API key reads", () => {
 
     expect(keys).toHaveLength(1);
     expect(apiKey.returnedColumns).toEqual([STORED_API_KEY_COLUMNS]);
-  });
-
-  it("verification resolves a caller without reading the hash back", async () => {
-    const apiKey = createModelDouble([apiKeyRow()]);
-    mockWithDbAll({ apiKey });
-
-    const outcome = await apiKeysService.verifyKeyOutcome("sk_live_plaintext", {
-      updateLastUsedAt: false,
-    });
-
-    expect(outcome.status).toBe(ApiKeyVerificationStatus.Ok);
-    expect(apiKey.returnedColumns).toEqual([VERIFIED_API_KEY_COLUMNS]);
   });
 });
 
@@ -549,26 +489,6 @@ describe("pull request rating reads", () => {
 
     expect(result.ok).toBe(true);
     expect(artifactRating.returnedColumns).toEqual([["score", "comment"]]);
-  });
-});
-
-describe("browser public key revocation", () => {
-  it("reads the key row the revocation notification is built from", async () => {
-    const userPublicKey = createModelDouble([userPublicKeyRow()]);
-    mockWithDbAll({
-      userPublicKey,
-      // No online target, so the notification fan-out issues no command.
-      computeTarget: { findMany: vi.fn().mockResolvedValue([]) },
-    });
-
-    const result = await publicKeysService.unregisterUserPublicKey({
-      userId: USER_ID,
-      organizationId: ORG_ID,
-      fingerprint: "fingerprint-1",
-    });
-
-    expect(result.deleted).toBe(true);
-    expect(userPublicKey.returnedColumns).toEqual([USER_PUBLIC_KEY_COLUMNS]);
   });
 });
 

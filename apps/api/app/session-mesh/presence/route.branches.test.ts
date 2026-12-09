@@ -82,7 +82,8 @@ describe("GET /session-mesh/presence", () => {
     expect(mocks.rosterPage).toHaveBeenCalledWith(
       mocks.organizationId,
       { repository: "repo", revision: "rev" },
-      "a-1"
+      "a-1",
+      mocks.userId
     );
   });
 
@@ -93,7 +94,8 @@ describe("GET /session-mesh/presence", () => {
     expect(mocks.rosterPage).toHaveBeenCalledWith(
       mocks.organizationId,
       { repository: undefined, revision: undefined },
-      undefined
+      undefined,
+      mocks.userId
     );
   });
 });
@@ -210,7 +212,8 @@ describe("presence route boundaries and failures", () => {
     expect(mocks.rosterPage).toHaveBeenCalledWith(
       mocks.organizationId,
       { repository: undefined, revision: undefined },
-      cursor
+      cursor,
+      mocks.userId
     );
   });
 

@@ -10,7 +10,6 @@ import {
   useUnfavoriteProject,
 } from "../use-projects";
 
-// Mock useApiClient
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),
@@ -88,7 +87,6 @@ describe("Favorite Project Query Hooks", () => {
         wrapper: createWrapper(),
       });
 
-      // Wait for the query to resolve before asserting
       await waitFor(() => {
         expect(mockApiClient.get).toHaveBeenCalledWith("/projects/favorites");
       });
@@ -97,7 +95,6 @@ describe("Favorite Project Query Hooks", () => {
     });
 
     test("returns false when favorites data is not yet loaded", () => {
-      // Don't resolve the mock — data stays undefined
       mockApiClient.get.mockReturnValue(new Promise(() => {}));
 
       const { result } = renderHook(() => useIsFavorite("project-1"), {

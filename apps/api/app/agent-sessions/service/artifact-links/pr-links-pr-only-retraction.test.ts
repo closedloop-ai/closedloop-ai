@@ -14,6 +14,7 @@ import {
   SessionPrRelationType,
 } from "@repo/api/src/types/session-artifact-link";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { prLinkUpserts } from "@/__tests__/support/agent-sessions/pr-link-writes.test-helpers";
 import {
   buildDefaultAgentSessionEventMocks,
   buildDefaultAgentSessionMocks,
@@ -41,7 +42,7 @@ describe("agentSessionsService PR-only replacements", () => {
   });
 
   it("clears stale PR-derived branch projection on a PR-only replacement", async () => {
-    const artifactLinkUpsert = vi.fn().mockResolvedValue({});
+    const executeRaw = vi.fn().mockResolvedValue(1);
     const existingMetadata = {
       linkKind: SessionArtifactLinkKind.SessionPr,
       linkKinds: [
@@ -64,20 +65,23 @@ describe("agentSessionsService PR-only replacements", () => {
         },
       ],
     };
-    const artifactLinkFindMany = vi.fn().mockImplementation((args) =>
-      args.select?.targetId
-        ? Promise.resolve([
-            {
-              targetId: "branch-artifact-1",
-              metadata: existingMetadata,
-              branchParticipation: BranchParticipationKind.Wrote,
-              branchParticipationMethod: ArtifactRefMethod.PrCreateOutput,
-              branchParticipationObservedAt: new Date(
-                "2026-05-20T17:01:00.000Z"
-              ),
-            },
-          ])
-        : Promise.resolve([])
+    const queryRaw = vi.fn().mockImplementation((strings: unknown) =>
+      Promise.resolve(
+        Array.isArray(strings) &&
+          strings.join("").includes("FROM artifact_links")
+          ? [
+              {
+                targetId: "branch-artifact-1",
+                metadata: existingMetadata,
+                branchParticipation: BranchParticipationKind.Wrote,
+                branchParticipationMethod: ArtifactRefMethod.PrCreateOutput,
+                branchParticipationObservedAt: new Date(
+                  "2026-05-20T17:01:00.000Z"
+                ),
+              },
+            ]
+          : []
+      )
     );
     installDb({
       computeTarget: {
@@ -88,9 +92,9 @@ describe("agentSessionsService PR-only replacements", () => {
       sessionDetail: buildDefaultAgentSessionMocks(),
       artifactLink: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
-        findMany: artifactLinkFindMany,
-        upsert: artifactLinkUpsert,
       },
+      $executeRaw: executeRaw,
+      $queryRaw: queryRaw,
       agentSessionEvent: buildDefaultAgentSessionEventMocks(),
       agentSessionTokenUsage: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -143,7 +147,7 @@ describe("agentSessionsService PR-only replacements", () => {
       }
     );
 
-    const update = artifactLinkUpsert.mock.calls[0][0].update;
+    const update = prLinkUpserts(executeRaw)[0].update;
     expect(update).toMatchObject({
       branchParticipation: null,
       branchParticipationMethod: null,

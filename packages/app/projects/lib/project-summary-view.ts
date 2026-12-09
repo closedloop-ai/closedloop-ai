@@ -1,12 +1,5 @@
-/**
- * Pure view model behind the portable Projects surface: filtering, sorting and
- * the two grouping dimensions. Kept out of the components so both the mock
- * prototype host and the production host order the same rows the same way, and
- * so the date-window filter takes its clock as an argument instead of reading
- * one — a shared module that reads `Date.now()` cannot be pinned by a test and
- * cannot be replayed by a prototype against a fixed fixture date.
- */
-
+import { ARTIFACT_STATUS_UNKNOWN_LABEL } from "@repo/api/src/types/artifact-status-display";
+import { isProjectStatus, ProjectStatus } from "@repo/api/src/types/project";
 import { PRIORITY_UNSET_VALUE } from "@repo/api/src/types/search-query";
 import { comparePriorityValuesForSort } from "@repo/app/shared/lib/priority-sort";
 import {
@@ -26,6 +19,7 @@ import {
   type PriorityValue,
   priorityLabel,
 } from "@repo/design-system/lib/priority-order";
+import { PROJECT_STATUS_LABELS } from "./project-constants";
 import { type ProjectSummaryRow, projectOwnerKey } from "./project-summary-row";
 
 export const ProjectProgressFilter = {
@@ -47,27 +41,13 @@ export type ProjectLayout = "board" | "list";
 export type ProjectGroupOrder = "asc" | "custom" | "desc";
 
 export const UNOWNED_GROUP_KEY = "Unowned";
-/**
- * The unset-priority key, for BOTH the grouping band and the filter option.
- * Re-exported from the canonical filter sentinel rather than re-declared: the
- * two literals were already identical, and a second copy is how they drift.
- */
+export const UNKNOWN_STATUS_GROUP_KEY = "status:unknown";
 export const NO_PRIORITY_GROUP_KEY = PRIORITY_UNSET_VALUE;
 
-/**
- * What the Priority filter may hold. Grouping has always given null-priority
- * rows their own band, so a filter that could only name the four real values
- * let the user SEE that band and never narrow to it.
- */
 export type ProjectPriorityFilterValue =
   | PriorityValue
   | typeof PRIORITY_UNSET_VALUE;
 
-/**
- * A Projects band. Nested bands — the secondary grouping dimension — ride on the
- * champion grid's own `subgroups`, which it renders as nested list sections
- * (ISS-10478). The alias adds nothing, so the two cannot drift.
- */
 export type ProjectSummaryGroup = GridTableV2Group<ProjectSummaryRow>;
 
 export const INITIAL_PROJECT_FILTERS: ProjectSummaryFilters = {
@@ -81,11 +61,6 @@ export const INITIAL_PROJECT_FILTERS: ProjectSummaryFilters = {
   tagIds: [],
 };
 
-/**
- * Which progress bucket a row falls in, or `null` when nothing says: a row with
- * no completion percentage is UNKNOWN, not "not started", so a progress filter
- * excludes it rather than claiming it is at zero.
- */
 export function projectProgressBucket(
   row: ProjectSummaryRow
 ): ProjectProgressFilter | null {
@@ -104,12 +79,6 @@ export function projectProgressBucket(
   return ProjectProgressFilter.InProgress;
 }
 
-/**
- * `population` is what the completion percentage counts, in the host's own words
- * ({@link projectCompletionPopulation}). Without it the progress filter said
- * "child tasks" while the completion ring one column over said "documents" —
- * the same fact under two names, both on screen at once.
- */
 export function projectProgressLabel(
   progress: ProjectProgressFilter,
   population: string = DEFAULT_PROGRESS_POPULATION
@@ -126,7 +95,6 @@ export function projectProgressLabel(
   return "In progress";
 }
 
-/** PRD-721: the toolbar's free-text term over the project name. */
 export function matchesProjectSearch(
   row: ProjectSummaryRow,
   search: string
@@ -167,17 +135,6 @@ export function matchesProjectFilters(
   return true;
 }
 
-/**
- * Sorting runs through the same `sortTableData` the production projects list
- * already uses (ISS-9345, PRD-706 R10-05), not a local comparator. The local
- * one negated its whole result for a descending sort, which negated its
- * SENTINELS too: an unset priority ranked last ascending and first descending,
- * and `dueDateMs ?? Number.MAX_SAFE_INTEGER` floated every undated project
- * above the latest dated one. The directed comparators below return before any
- * negation, so unknown stays at the bottom in both directions, and each config
- * carries a deterministic tie-break so a coarse column does not leave the order
- * inside a tie to whatever the caller filtered last.
- */
 export function sortProjects(
   rows: readonly ProjectSummaryRow[],
   sortBy: string,
@@ -202,6 +159,7 @@ export function buildProjectGroups(options: {
   secondaryGroupOrder: ProjectGroupOrder;
   showEmptyGroups: boolean;
   showEmptySubgroups: boolean;
+  statusGroups?: readonly ProjectStatus[];
 }): ProjectSummaryGroup[] | undefined {
   const {
     groupBy,
@@ -211,32 +169,35 @@ export function buildProjectGroups(options: {
     secondaryGroupOrder,
     showEmptyGroups,
     showEmptySubgroups,
+    statusGroups = ALL_PROJECT_STATUSES,
   } = options;
   if (groupBy === "none") {
     return undefined;
   }
-  const primaryGroups = projectGroupDefinitions(groupBy, rows).map(
-    (definition) => ({
-      ...definition,
-      items: rows.filter(
-        (row) => projectGroupValue(row, groupBy) === definition.key
-      ),
-    })
-  );
+  const primaryGroups = projectGroupDefinitions(
+    groupBy,
+    rows,
+    statusGroups
+  ).map((definition) => ({
+    ...definition,
+    items: rows.filter(
+      (row) => projectGroupValue(row, groupBy) === definition.key
+    ),
+  }));
   const visiblePrimary = primaryGroups.filter(
     (group) => showEmptyGroups || group.items.length > 0
   );
-  // Subgroup DEFINITIONS come from the whole population, not from the band
-  // they sit under: an owner with no project at this priority has to exist as a
-  // definition before `showEmptySubgroups` can show it as empty. The ITEMS are
-  // still the band's own.
+  const subgroupDefinitions =
+    secondaryGroupBy === "none"
+      ? undefined
+      : projectGroupDefinitions(secondaryGroupBy, rows, statusGroups);
   return orderProjectGroups(visiblePrimary, groupOrder).map((group) => ({
     ...group,
     subgroups:
-      secondaryGroupBy === "none"
+      subgroupDefinitions === undefined
         ? undefined
         : orderProjectGroups(
-            projectGroupDefinitions(secondaryGroupBy, rows)
+            subgroupDefinitions
               .map((definition) => ({
                 ...definition,
                 items: group.items.filter(
@@ -259,14 +220,12 @@ export function projectGroupValue(
   if (column === "priority") {
     return row.priority ?? NO_PRIORITY_GROUP_KEY;
   }
+  if (column === "status") {
+    return row.status ?? UNKNOWN_STATUS_GROUP_KEY;
+  }
   return row.owner ? projectOwnerKey(row.owner) : UNOWNED_GROUP_KEY;
 }
 
-/**
- * Board drop: rewrite the grouped field so the card stays where it landed. Only
- * the grouping dimensions the surface offers can be reassigned; anything else
- * returns the row untouched rather than inventing a value for it.
- */
 export function applyProjectGroupValue(
   row: ProjectSummaryRow,
   column: string,
@@ -284,6 +243,9 @@ export function applyProjectGroupValue(
       (candidate) => candidate === value
     );
     return priority ? { ...row, priority } : row;
+  }
+  if (column === "status") {
+    return isProjectStatus(value) ? { ...row, status: value } : row;
   }
   if (column === "owner") {
     if (value === UNOWNED_GROUP_KEY) {
@@ -323,20 +285,14 @@ export function toggleArrayValue<T>(values: readonly T[], value: T): T[] {
     : [...values, value];
 }
 
-/** Name then id: two projects may share a name, and a tie-break must settle. */
 function byNameThenId(a: ProjectSummaryRow, b: ProjectSummaryRow): number {
   return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }
 
-/** Id alone, for the column whose primary key IS the name. */
 function byId(a: ProjectSummaryRow, b: ProjectSummaryRow): number {
   return a.id.localeCompare(b.id);
 }
 
-/**
- * Unknown — a null instant — stays at the bottom in both directions, because
- * the return happens before the negation.
- */
 function compareInstants(
   left: number | null,
   right: number | null,
@@ -365,9 +321,6 @@ const PROJECT_SUMMARY_SORT_CONFIGS = {
   name: { key: "name", columnType: "string", tieBreak: byId },
   owner: {
     key: "owner",
-    // Directed for the reason priority is: an unowned project is an unknown,
-    // not an empty string that sorts before "Ada" one way and after "Zoe" the
-    // other.
     directedComparator: (a, b, direction) => {
       const left = a.owner?.name;
       const right = b.owner?.name;
@@ -399,13 +352,6 @@ const PROJECT_SUMMARY_SORT_CONFIGS = {
   },
 } as const satisfies Record<string, SortConfig<ProjectSummaryRow>>;
 
-/**
- * The columns this surface sorts. A side inventory of these members is what
- * ISS-9345 removed from the prototype: the sort MENU is built from the column
- * registry, so flipping `sortable` on a column adds an id the model may not
- * know, and {@link sortProjects} hands the rows back untouched for one — never
- * silently ordered by a different column.
- */
 export const PROJECT_SUMMARY_SORT_COLUMNS = Object.keys(
   PROJECT_SUMMARY_SORT_CONFIGS
 ) as (keyof typeof PROJECT_SUMMARY_SORT_CONFIGS)[];
@@ -421,7 +367,8 @@ export function isProjectSummarySortColumn(
 
 function projectGroupDefinitions(
   column: string,
-  rows: readonly ProjectSummaryRow[]
+  rows: readonly ProjectSummaryRow[],
+  statusGroups: readonly ProjectStatus[]
 ): { key: string; label: string }[] {
   if (column === "priority") {
     return [
@@ -432,8 +379,9 @@ function projectGroupDefinitions(
       { key: NO_PRIORITY_GROUP_KEY, label: PRIORITY_LABEL_NONE },
     ];
   }
-  // Keyed by identity, LABELLED by name: two people who share a name must stay
-  // two bands, and each band still reads as the person rather than as an id.
+  if (column === "status") {
+    return projectStatusGroupDefinitions(rows, statusGroups);
+  }
   const ownerLabels = new Map<string, string>();
   for (const row of rows) {
     ownerLabels.set(
@@ -444,6 +392,32 @@ function projectGroupDefinitions(
   return [...ownerLabels.entries()]
     .map(([key, label]) => ({ key, label }))
     .sort((left, right) => left.label.localeCompare(right.label));
+}
+
+function projectStatusGroupDefinitions(
+  rows: readonly ProjectSummaryRow[],
+  statusGroups: readonly ProjectStatus[]
+): { key: string; label: string }[] {
+  const shown = new Set<ProjectStatus>(statusGroups);
+  let hasUnknown = false;
+  for (const row of rows) {
+    if (row.status === undefined) {
+      hasUnknown = true;
+    } else {
+      shown.add(row.status);
+    }
+  }
+  const definitions: { key: string; label: string }[] =
+    ALL_PROJECT_STATUSES.filter((status) => shown.has(status)).map(
+      (status) => ({ key: status, label: PROJECT_STATUS_LABELS[status] })
+    );
+  if (hasUnknown) {
+    definitions.push({
+      key: UNKNOWN_STATUS_GROUP_KEY,
+      label: ARTIFACT_STATUS_UNKNOWN_LABEL,
+    });
+  }
+  return definitions;
 }
 
 function orderProjectGroups<T extends { label: string }>(
@@ -480,9 +454,38 @@ function datePresetCutoff(
   return null;
 }
 
-/**
- * Fallback population for a caller with no row in hand (the filter option list
- * before any project is loaded). Mirrors the row module's own default so the two
- * cannot disagree.
- */
 const DEFAULT_PROGRESS_POPULATION = "child tasks";
+
+export function canMoveProjectBetweenGroups(
+  row: ProjectSummaryRow,
+  groupBy: string,
+  secondaryGroupBy: string
+): boolean {
+  const groupsByStatus = groupBy === "status" || secondaryGroupBy === "status";
+  return !(groupsByStatus && row.status === undefined);
+}
+
+const ALL_PROJECT_STATUSES: readonly ProjectStatus[] =
+  Object.values(ProjectStatus);
+
+export function projectStatusGroupsForScope(
+  archived: boolean
+): readonly ProjectStatus[] {
+  return ALL_PROJECT_STATUSES.filter(
+    (status) => (status === ProjectStatus.Archived) === archived
+  );
+}
+
+export function canDropProjectIntoGroup(
+  groupBy: string,
+  groupKey: string,
+  secondaryGroupBy: string,
+  subgroupKey: string | undefined
+): boolean {
+  const unknownStatus = (column: string, key: string | undefined) =>
+    column === "status" && key === UNKNOWN_STATUS_GROUP_KEY;
+  return !(
+    unknownStatus(groupBy, groupKey) ||
+    unknownStatus(secondaryGroupBy, subgroupKey)
+  );
+}

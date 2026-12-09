@@ -1,8 +1,3 @@
-/**
- * Renderer-visible reasons why a packaged update cannot currently install.
- * Keep this pure shared contract additive because it crosses main/preload and
- * renderer boundaries.
- */
 export const PackagedUpdateInstallBlockedReason = {
   ReadOnlyVolume: "read-only-volume",
 } as const;

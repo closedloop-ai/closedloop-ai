@@ -1,4 +1,3 @@
-/** Keep each wire page comfortably below Desktop's bounded response reader. */
 export function boundedMeshPage<T>(rows: T[], maximumItems: number): T[] {
   let bytes = 2;
   const page: T[] = [];

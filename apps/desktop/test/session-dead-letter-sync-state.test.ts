@@ -1,16 +1,3 @@
-/**
- * @file session-dead-letter-sync-state.test.ts
- * @description ISS-11427: a dead-lettered session's row reports `dead_letter`
- * or `abandoned` instead of reading `synced`.
- *
- * Operator ruling (Marisol Ashgrove, 2026-10-05): dead letter means the lane will
- * retry it; abandoned means no path can ever reach it, which today is only a
- * lane with historical backfill disabled. Every case drives two sessions in
- * one fixture, one per state, through the real lifecycle doors and the real
- * Sessions reads, so a label that disagrees with what the lane actually does
- * fails here.
- */
-
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { AgentSessionCloudSyncState } from "@repo/api/src/types/agent-session-cloud-sync-state-constants";
@@ -52,7 +39,6 @@ const GIVEN_UP = "session-given-up";
 const SYNCED = "session-synced";
 const TARGET = "target-dead-letter";
 
-/** One transient (finite retry-after) and one deterministic (infinite) dead letter. */
 function deadLetterBoth(harness: Harness): void {
   markDeadLettered(RETRIED, true, TRANSIENT_REASON, 3, null, harness.deps);
   markDeadLettered(
@@ -71,11 +57,6 @@ function statesOf(harness: Harness) {
   );
 }
 
-/**
- * Run every door a dead letter can leave by, far past any retry window: the
- * expiry door, then — once the lane has drained what that re-queued, which is
- * the idle revisit's own precondition — the idle revisit.
- */
 function runEveryRetryDoor(harness: Harness): void {
   recoverExpiredDeadLetters(Number.MAX_SAFE_INTEGER, harness.deps);
   drainBackfillLane(harness.deps);
@@ -264,11 +245,11 @@ test("the dashboard list read threads the lane's reader from the runtime options
   });
 });
 
-test("the runtime bootstrap points the reader at the session lane", () => {
+test("the capture host options point the reader at the session lane", () => {
   const source = parseTypeScriptFile(
     join(
       import.meta.dirname,
-      "../src/main/dashboard/agent-dashboard-runtime-bootstrap.ts"
+      "../src/main/dashboard/agent-capture-host-options.ts"
     )
   );
   let wired = false;
@@ -291,7 +272,7 @@ test("the runtime bootstrap points the reader at the session lane", () => {
   });
   assert.ok(
     wired,
-    "buildRuntimeOptions must map readSessionDeadLetterState to agentSessionSync.readDeadLetterState() — unwired, every dead-lettered row reads synced again"
+    "buildAgentCaptureHostOptions must map readSessionDeadLetterState to agentSessionSync.readDeadLetterState() — unwired, every dead-lettered row reads synced again"
   );
 });
 

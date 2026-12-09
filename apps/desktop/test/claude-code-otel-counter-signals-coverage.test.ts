@@ -1,21 +1,3 @@
-/**
- * ISS-8730 coverage for `claude-code-otel-counter-signals.ts` — the four
- * builders that turn a decoded OTLP attribute bag plus a raw metric data point
- * / log record into a `ClaudeCodeOtelSideTableSignal`, or refuse the point.
- *
- * These are pure functions (no DB, no receiver), so every case here calls the
- * builder directly with an already-decoded `attributes`/`dataPoint` shape —
- * the same shape `claude-code-otel-normalizer.ts` hands them after OTLP
- * decode. This pins behavior at the parse boundary itself: what each builder
- * requires, what it treats as absent-vs-invalid, and where two callers
- * (`counterValueOf` for the two whole-count metrics, `durationValueOf` for
- * `active_time`) deliberately disagree on which oneof member wins.
- *
- * Every refusal case pins CURRENT behavior. None of these are bugs to fix
- * here — see the doc comments on the source functions for why each refusal
- * exists (a plausible-but-wrong value is worse than an absent row).
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { ClaudeCodeOtelAttributeKey } from "../src/main/otel/claude-code-otel-attributes.js";
@@ -36,10 +18,6 @@ const MODEL = "claude-sonnet-4-5";
 const OBSERVED_AT = "2026-06-18T19:00:31.000Z";
 const TOOL_RESULT_AT = "2026-06-18T19:00:35.000Z";
 const STAMPED_EVENT_AT = "2026-01-01T00:00:00.000Z";
-
-// ---------------------------------------------------------------------------
-// linesOfCodeSignalFrom
-// ---------------------------------------------------------------------------
 
 test("linesOfCodeSignalFrom: a well-formed delta point becomes a LinesOfCode signal", () => {
   const signal = linesOfCodeSignalFrom(
@@ -130,8 +108,6 @@ test("linesOfCodeSignalFrom: a negative line count is refused", () => {
 });
 
 test("linesOfCodeSignalFrom: a line count carried as a numeric STRING is still read", () => {
-  // Long-encoded proto fields decode to strings (`longs: "String"`), so the
-  // oneof reader must accept a numeric string, not only a JS number.
   const signal = linesOfCodeSignalFrom(
     {
       [ClaudeCodeOtelAttributeKey.SessionId]: SESSION_ID,
@@ -150,10 +126,6 @@ test("linesOfCodeSignalFrom: a line count carried as a numeric STRING is still r
 });
 
 test("linesOfCodeSignalFrom: asInt takes precedence over asDouble when a point carries both", () => {
-  // counterValueOf reads asInt FIRST — the opposite order durationValueOf
-  // uses for active-time seconds below. Pinning both orders separately so a
-  // refactor that accidentally unifies them is caught on whichever side it
-  // silently flips.
   const signal = linesOfCodeSignalFrom(
     {
       [ClaudeCodeOtelAttributeKey.SessionId]: SESSION_ID,
@@ -181,10 +153,6 @@ test("linesOfCodeSignalFrom: a point with neither asInt nor asDouble is refused"
   );
   assert.equal(signal, null);
 });
-
-// ---------------------------------------------------------------------------
-// sessionStartSignalFrom
-// ---------------------------------------------------------------------------
 
 test("sessionStartSignalFrom: a well-formed delta point becomes a SessionStart signal", () => {
   const signal = sessionStartSignalFrom(
@@ -246,10 +214,6 @@ test("sessionStartSignalFrom: a session count carried as a numeric STRING is sti
   );
 });
 
-// ---------------------------------------------------------------------------
-// toolResultSignalFrom
-// ---------------------------------------------------------------------------
-
 function toolResultAttributes(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -303,10 +267,6 @@ test("toolResultSignalFrom: a missing sessionId refuses the record", () => {
 });
 
 test("toolResultSignalFrom: every optional attribute absent still produces a signal with no optional keys", () => {
-  // withoutUndefinedValues strips a key rather than storing it holding
-  // `undefined` — a producer that names none of these attributes must not
-  // materialize them, e.g. as a NULL-holding `success` key that would read
-  // as "reported unsuccessful".
   const signal = toolResultSignalFrom(toolResultAttributes(), {
     timeUnixNano: unixNano(TOOL_RESULT_AT),
   });
@@ -355,7 +315,6 @@ test("toolResultSignalFrom: event.timestamp with an explicit zone wins over the 
 test("toolResultSignalFrom: a zone-less event.timestamp falls back to the record's timeUnixNano", () => {
   const signal = toolResultSignalFrom(
     toolResultAttributes({
-      // No trailing Z / offset — ambiguous local time, refused as a source.
       [ClaudeCodeOtelAttributeKey.EventTimestamp]: "2026-01-01T00:00:00.000",
     }),
     { timeUnixNano: unixNano(TOOL_RESULT_AT) }
@@ -367,10 +326,6 @@ test("toolResultSignalFrom: a zone-less event.timestamp falls back to the record
     TOOL_RESULT_AT
   );
 });
-
-// ---------------------------------------------------------------------------
-// activeTimeSignalFrom
-// ---------------------------------------------------------------------------
 
 test("activeTimeSignalFrom: a well-formed user delta point becomes an ActiveTime signal", () => {
   const signal = activeTimeSignalFrom(
@@ -455,8 +410,6 @@ test("activeTimeSignalFrom: a duration exactly at Number.MAX_SAFE_INTEGER is acc
 });
 
 test("activeTimeSignalFrom: a duration one past Number.MAX_SAFE_INTEGER is refused", () => {
-  // Bounded so two such points summed upstream cannot overflow to Infinity
-  // past the point where the persistence boundary's own refusal would apply.
   const signal = activeTimeSignalFrom(
     {
       [ClaudeCodeOtelAttributeKey.SessionId]: SESSION_ID,
@@ -471,8 +424,6 @@ test("activeTimeSignalFrom: a duration one past Number.MAX_SAFE_INTEGER is refus
 });
 
 test("activeTimeSignalFrom: asDouble takes precedence over asInt when a point carries both", () => {
-  // durationValueOf reads asDouble FIRST — the opposite order counterValueOf
-  // uses for the whole-count metrics above.
   const signal = activeTimeSignalFrom(
     {
       [ClaudeCodeOtelAttributeKey.SessionId]: SESSION_ID,

@@ -14,19 +14,6 @@ import {
 } from "./service";
 import { createTeamValidator } from "./validators";
 
-/**
- * GET /teams - List all teams for the current user's organization
- * Accepts API key authentication (sk_live_) or Clerk session authentication.
- *
- * `withAnyAuth` rather than `withAuth` (ISS-6966): a project must name a team,
- * and the `project_team_required` 400 can only name the teams that fit its
- * message budget, so an API-key caller needs a first-class way to read the
- * complete set. This is the route behind the `list-teams` MCP tool. The org is
- * the authenticated principal's own — `user.organizationId` comes from the key's
- * user, so an API key can only ever list its own organization's teams.
- *
- * POST stays `withAuth`: creating a team remains a browser-session action.
- */
 export const GET = withAnyAuth<TeamWithCounts[], "/teams">(async ({ user }) => {
   try {
     const teams = await teamsService.findByOrganization(user.organizationId);
@@ -36,9 +23,6 @@ export const GET = withAnyAuth<TeamWithCounts[], "/teams">(async ({ user }) => {
   }
 });
 
-/**
- * POST /teams - Create a new team
- */
 export const POST = withAuth<TeamWithCounts, "/teams">(
   async ({ user }, request) => {
     try {
@@ -51,7 +35,6 @@ export const POST = withAuth<TeamWithCounts, "/teams">(
         return parseError;
       }
 
-      // Create team and add creator as owner
       const created = await teamsService.createWithOwner(
         user.organizationId,
         user.id,
@@ -62,7 +45,6 @@ export const POST = withAuth<TeamWithCounts, "/teams">(
         return conflictResponse(TEAM_SLUG_CONFLICT_MESSAGE);
       }
 
-      // Fetch the team with counts for response
       const teamWithCounts = await teamsService.findById(
         created.value.id,
         user.organizationId

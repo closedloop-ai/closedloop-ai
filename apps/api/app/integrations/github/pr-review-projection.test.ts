@@ -1,9 +1,5 @@
 import { ReviewDecision } from "@repo/api/src/types/branch-checks";
 import { describe, expect, it, vi } from "vitest";
-// ISS-7148: the one `Prisma.sql` tree renderer. This suite carried a private
-// copy that was a strict subset of it — same recursion, but blind to the
-// `separator` a `Prisma.join` fragment sets, so a joined fragment rendered as
-// nothing rather than as its elements.
 import { renderSql } from "@/__tests__/support/branches/branch-read-service.test-helpers";
 import { persistLatestGitHubPRReview } from "./pr-review-projection";
 

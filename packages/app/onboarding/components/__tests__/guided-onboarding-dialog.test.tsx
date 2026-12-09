@@ -24,7 +24,6 @@ import {
   FIXTURE_SESSION_DISCOVERY,
   measuredAnalysisProgress,
 } from "../../lib/guided-onboarding-fixtures";
-import { OnboardingDesktopSkipEligibility } from "../guided-onboarding-data";
 import { GuidedOnboardingDialog } from "../guided-onboarding-dialog";
 import type { OrganizationLogoUploadHandler } from "../guided-onboarding-types";
 import { DESKTOP_WELCOME_CTA_LABEL } from "../guided-onboarding-welcome-copy";
@@ -101,12 +100,6 @@ describe("GuidedOnboardingDialog", () => {
       />
     );
 
-    // `open` and `phase` are independent props, so a host can mount before its
-    // phase resolves. An empty body here would be a card with every dismissal
-    // path prevented and no DialogTitle — inescapable, and nameless to a screen
-    // reader. The restoring step is a real screen that still guesses no wizard
-    // one: defaulting `phase` would reinstate the runtime fallthrough the
-    // registry's exhaustiveness removes (ISS-8345).
     expect(screen.getByRole("dialog")).not.toBeNull();
     expect(
       screen.getByRole("heading", { name: "Restoring your setup" })
@@ -128,13 +121,6 @@ describe("GuidedOnboardingDialog", () => {
       />
     );
 
-    // Pins only that a closed dialog holds no body. It is deliberately NOT the
-    // bound on the fallback above: jsdom runs no animations, so Radix unmounts
-    // a closed dialog outright and this case passes whether or not the fallback
-    // stays conditioned on `open` (verified by mutation). That bound, and WHICH
-    // phase the exit fade carries, are the host's derivation and are pinned
-    // where they are observable — the web-master prototype's
-    // `useWebMasterOnboardingController exit-animation phase` suite.
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("heading")).toBeNull();
   });
@@ -191,9 +177,6 @@ describe("GuidedOnboardingDialog", () => {
       <GuidedOnboardingDialog
         brand={<span>Closedloop.ai</span>}
         downloadHrefs={DOWNLOAD_HREFS}
-        // ISS-8352: the prompt is now conditional on a RESOLVED disconnection,
-        // so the state has to be supplied. The assertion itself is unchanged —
-        // the canonical screen still carries no Skip unless a host opts in.
         githubConnection={FIXTURE_GITHUB_DISCONNECTED}
         onComplete={vi.fn()}
         open
@@ -208,9 +191,6 @@ describe("GuidedOnboardingDialog", () => {
   });
 
   it("asks for no GitHub connection until one is known to be missing", () => {
-    // ISS-8352: a host that has not resolved the connection gets the pending
-    // render. Prompting here asks a user who authorized GitHub at sign-in to
-    // authorize it again, which is the defect the state split exists to stop.
     render(
       <GuidedOnboardingDialog
         brand={<span>Closedloop.ai</span>}
@@ -225,7 +205,6 @@ describe("GuidedOnboardingDialog", () => {
       screen.queryByRole("button", { name: CONNECT_GITHUB_CTA })
     ).toBeNull();
     expect(screen.getByText("Checking your GitHub connection.")).not.toBeNull();
-    // Opt-in still governs the skip on this state, exactly as on the prompt.
     expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
   });
 
@@ -291,9 +270,6 @@ describe("GuidedOnboardingDialog", () => {
   });
 
   it("keeps the opted-in GitHub skip reachable while the state is unknown", () => {
-    // A status read that never lands leaves the pending render with no forward
-    // action, so withholding the skip there is a dead end for a host that
-    // enabled deferral.
     const onSkipGitHub = vi.fn();
     render(
       <GuidedOnboardingDialog
@@ -752,15 +728,23 @@ describe("GuidedOnboardingDialog", () => {
       />
     );
 
+    const heading = screen.getByRole("heading", {
+      name: "Invite people you build with",
+    });
+    const scroll = document.querySelector('[data-slot="scroll-area-viewport"]');
     fireEvent.change(screen.getByLabelText("Work emails"), {
       target: { value: "builder@company.com" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
 
-    // The confirmation and the request must land together: a deferred request
-    // let an unmount cancel it while "1 email sent" stayed on screen.
     expect(screen.getByText("1 email sent")).not.toBeNull();
     expect(onInviteTeam).toHaveBeenCalledWith(["builder@company.com"]);
+    expect(
+      screen.getByRole("heading", { name: "Invite people you build with" })
+    ).toBe(heading);
+    expect(document.querySelector('[data-slot="scroll-area-viewport"]')).toBe(
+      scroll
+    );
   });
 
   it("links the download CTA to the host-supplied installer, not a baked-in release", () => {
@@ -774,19 +758,12 @@ describe("GuidedOnboardingDialog", () => {
       />
     );
 
-    // Which OS is detected is environment-dependent and covered separately;
-    // the contract here is that the href comes from the host-supplied map and
-    // that no release URL is baked into the shared step.
     const cta = screen.getByRole("link", { name: DOWNLOAD_CTA });
     expect(Object.values(DOWNLOAD_HREFS)).toContain(cta.getAttribute("href"));
     expect(document.body.innerHTML).not.toContain("github.com");
   });
 
-  it("treats an unsupplied skip eligibility as unmeasured, not as a denial", () => {
-    // The dialog owns ONE default for this prop. Asserting only "no Skip" would
-    // pass just as well if omission wrongly resolved to `required`, because both
-    // arms hide the button — so this asserts the line that only the unmeasured
-    // arm renders.
+  it("offers no skip on the download step (ISS-14381 counterfactual)", () => {
     render(
       <GuidedOnboardingDialog
         brand={<span>Closedloop.ai</span>}
@@ -797,30 +774,9 @@ describe("GuidedOnboardingDialog", () => {
       />
     );
 
-    expect(screen.getByText(DOWNLOAD_UNAVAILABLE_LINE)).not.toBeNull();
+    expect(screen.getByRole("link", { name: DOWNLOAD_CTA })).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
-  });
-
-  it("forwards a supplied eligibility through to the download step", () => {
-    // The positive control for the case above. Types cannot catch this one:
-    // `allowSkipAccount` sits beside `desktopSkipEligibility` in the same
-    // destructure, so a forward wired to the wrong prop still compiles.
-    const onSkipDownload = vi.fn();
-    render(
-      <GuidedOnboardingDialog
-        brand={<span>Closedloop.ai</span>}
-        desktopSkipEligibility={OnboardingDesktopSkipEligibility.Eligible}
-        downloadHrefs={DOWNLOAD_HREFS}
-        onComplete={vi.fn()}
-        onSkipDownload={onSkipDownload}
-        open
-        phase={OnboardingPhase.DownloadDesktop}
-      />
-    );
-
     expect(screen.queryByText(DOWNLOAD_UNAVAILABLE_LINE)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
-    expect(onSkipDownload).toHaveBeenCalledOnce();
   });
 });
 
@@ -897,9 +853,7 @@ type Deferred<T> = {
 };
 
 function createDeferred<T = void>(): Deferred<T> {
-  let resolve: (value: T) => void = () => {
-    // Replaced synchronously by the promise executor before this helper returns.
-  };
+  let resolve: (value: T) => void = () => {};
   const promise = new Promise<T>((resolvePromise) => {
     resolve = resolvePromise;
   });

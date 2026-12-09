@@ -223,7 +223,6 @@ describe("organization bootstrap route through real materialization and session 
     expect((await ordinary(bootstrapToken)).status).toBe(401);
     expect(identity).not.toHaveBeenCalled();
     expect(bootstrapTestDb.tables.desktopSession).toHaveLength(0);
-    // Positive control: the same route accepts the real session just issued by bootstrap.
     const created = await create(bootstrapToken);
     expect(created.status).toBe(200);
     const tokens = await created.json();

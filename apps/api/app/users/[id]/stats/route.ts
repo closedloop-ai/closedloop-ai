@@ -14,8 +14,6 @@ export const GET = withAnyAuth<UserProfileStats, "/users/[id]/stats">(
     try {
       const { id } = await params;
 
-      // FEA-4064: optional lower bound for the ranged headline metrics, set by
-      // the profile-header range toggle. Absent → all-time totals as before.
       const startDateParam = request.nextUrl.searchParams.get("startDate");
       let startDate: Date | undefined;
       if (startDateParam) {
@@ -25,7 +23,6 @@ export const GET = withAnyAuth<UserProfileStats, "/users/[id]/stats">(
         }
       }
 
-      // Verify user exists in same org
       const targetUser = await usersService.findById(id, user.organizationId);
       if (!targetUser) {
         return notFoundResponse("User");

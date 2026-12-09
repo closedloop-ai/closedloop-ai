@@ -16,7 +16,6 @@ import {
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-/** Helper to create an artifact link between two artifacts. */
 function createArtifactLink(
   organizationId: string,
   sourceId: string,
@@ -35,11 +34,6 @@ function createArtifactLink(
   );
 }
 
-/**
- * Helper to create a DEPLOYMENT-typed artifact. Used to stand in for the
- * legacy ExternalLink seeding — both surface on the wire as
- * `EntityType.ExternalLink` via the tree service.
- */
 function createExternalLinkArtifact(
   organizationId: string,
   projectId: string,
@@ -66,7 +60,10 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       const user = await createTestUser(orgId);
       const projectId = await createTestProject(orgId, user.id);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toEqual([]);
       expect(result.externalParents).toEqual([]);
@@ -98,8 +95,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "",
       });
 
-      // Assign explicit stack-rank values to exercise the new sort path.
-      // Lower sortOrder = higher in the list.
       await withDb((db) =>
         db.artifact.update({
           where: { id: zebra!.id },
@@ -119,13 +114,15 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         })
       );
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(3);
       expect(result.nodes[0]!.root.name).toBe("Zebra PRD");
       expect(result.nodes[1]!.root.name).toBe("Middle Feature");
       expect(result.nodes[2]!.root.name).toBe("Alpha Plan");
-      // All orphans have empty children
       for (const node of result.nodes) {
         expect(node.children).toEqual([]);
       }
@@ -157,9 +154,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "",
       });
 
-      // documentService.create assigns a non-null sortOrder via T-A.6, so we
-      // explicitly null out two of the rows to exercise the NULLS LAST +
-      // createdAt DESC tiebreak path that the migration window can produce.
       await withDb((db) =>
         db.artifact.update({
           where: { id: ranked!.id },
@@ -173,12 +167,13 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         })
       );
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(3);
-      // Ranked row first (lower sortOrder = top).
       expect(result.nodes[0]!.root.name).toBe("Ranked PRD");
-      // Then null-sortOrder rows, newer createdAt first.
       expect(result.nodes[1]!.root.name).toBe("Newer Unranked");
       expect(result.nodes[2]!.root.name).toBe("Older Unranked");
     });
@@ -209,11 +204,13 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // A → B → C
       await createArtifactLink(orgId, a!.id, b!.id);
       await createArtifactLink(orgId, b!.id, c!.id);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(1);
       const node = result.nodes[0]!;
@@ -259,11 +256,13 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       await createArtifactLink(orgId, feature.id, artifact.id);
       await createArtifactLink(orgId, artifact.id, extLink.id);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(1);
       const node = result.nodes[0]!;
-      // Tree nodes expose Artifact rows directly — narrow on `type`.
       expect(node.root.type).toBe(ArtifactType.Document);
       expect(node.children[0]!.type).toBe(ArtifactType.Document);
       expect(node.children[1]!.type).toBe(ArtifactType.Deployment);
@@ -276,7 +275,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       const user = await createTestUser(orgId);
       const projectId = await createTestProject(orgId, user.id);
 
-      // Chain 1: Z-Root → Z-Child
       const z1 = await documentService.create(orgId, user.id, {
         projectId,
         type: DocumentType.Prd,
@@ -291,7 +289,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       });
       await createArtifactLink(orgId, z1!.id, z2!.id);
 
-      // Chain 2: A-Root → A-Child
       const a1 = await documentService.create(orgId, user.id, {
         projectId,
         type: DocumentType.Prd,
@@ -306,12 +303,12 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       });
       await createArtifactLink(orgId, a1!.id, a2!.id);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(2);
-      // New default: stack rank ascending. createDocument assigns sortOrder
-      // in creation order via MAX + STACK_RANK_GAP, so Z-Root (created first)
-      // has a lower sortOrder than A-Root and lands at the top.
       expect(result.nodes[0]!.root.name).toBe("Z-Root");
       expect(result.nodes[1]!.root.name).toBe("A-Root");
     });
@@ -348,19 +345,20 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // root → child1, root → child2, child1 → grandchild
       await createArtifactLink(orgId, root!.id, child1!.id);
       await createArtifactLink(orgId, root!.id, child2!.id);
       await createArtifactLink(orgId, child1!.id, grandchild!.id);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(1);
       const node = result.nodes[0]!;
       expect(node.root.id).toBe(root!.id);
       expect(node.children).toHaveLength(3);
 
-      // DFS: child1 (depth 1), grandchild (depth 2), child2 (depth 1)
       expect(node.children[0]!.id).toBe(child1!.id);
       expect(node.children[0]!.depth).toBe(1);
       expect(node.children[1]!.id).toBe(grandchild!.id);
@@ -395,7 +393,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // A → B → C → A, closed by a pre-admission legacy edge
       await createArtifactLink(orgId, a!.id, b!.id);
       await createArtifactLink(orgId, b!.id, c!.id);
       await createLegacyProducesLinks([
@@ -407,13 +404,14 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         },
       ]);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
-      // Should produce exactly 1 node with all 3 entities (no infinite loop)
       expect(result.nodes).toHaveLength(1);
       const node = result.nodes[0]!;
       expect(node.children).toHaveLength(2);
-      // All 3 entity IDs should be present (1 root + 2 children)
       const allIds = [node.root.id, ...node.children.map((c) => c.id)];
       expect(allIds).toHaveLength(3);
       expect(new Set(allIds).size).toBe(3);
@@ -444,16 +442,16 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // Cross-project link: in-project source → out-of-project target.
       await createArtifactLink(orgId, inProject!.id, otherProject!.id);
 
-      const result = await projectTreeService.getProjectTree(project1, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        project1,
+        orgId
+      );
 
-      // inProject should be an orphan root (link is cross-project, filtered out)
       expect(result.nodes).toHaveLength(1);
       expect(result.nodes[0]!.root.id).toBe(inProject!.id);
       expect(result.nodes[0]!.children).toEqual([]);
-      // Outgoing cross-project link does not produce an external parent entry.
       expect(result.externalParents).toEqual([]);
     });
   });
@@ -482,7 +480,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // External parent (projectB) → in-project child (projectA).
       await createArtifactLink(
         orgId,
         externalParent!.id,
@@ -490,14 +487,14 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         LinkType.Produces
       );
 
-      const result = await projectTreeService.getProjectTree(projectA, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectA,
+        orgId
+      );
 
-      // The child appears in the in-project tree as an orphan root (no
-      // in-project parent links it).
       expect(result.nodes).toHaveLength(1);
       expect(result.nodes[0]!.root.id).toBe(inProjectChild!.id);
 
-      // The external parent surfaces in externalParents, not in nodes.
       const nodeIds = result.nodes.flatMap((n) => [
         n.root.id,
         ...n.children.map((c) => c.id),
@@ -546,10 +543,11 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       await createArtifactLink(orgId, externalParent!.id, child1!.id);
       await createArtifactLink(orgId, externalParent!.id, child2!.id);
 
-      const result = await projectTreeService.getProjectTree(projectA, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectA,
+        orgId
+      );
 
-      // One entry per (child, parent) link — parent fetched once but appears
-      // alongside both children.
       expect(result.externalParents).toHaveLength(2);
       const childIds = result.externalParents.map((e) => e.childId).sort();
       expect(childIds).toEqual([child1!.id, child2!.id].sort());
@@ -578,11 +576,12 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // A blocks B — a peer relationship, NOT parent-child. Both must remain
-      // independent (sibling) roots rather than nesting B under A.
       await createArtifactLink(orgId, a!.id, b!.id, LinkType.Blocks);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(2);
       for (const node of result.nodes) {
@@ -618,7 +617,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // root PRODUCES child (nests), root RELATES_TO related (sibling).
       await createArtifactLink(orgId, root!.id, child!.id, LinkType.Produces);
       await createArtifactLink(
         orgId,
@@ -627,7 +625,10 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         LinkType.RelatesTo
       );
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
       expect(result.nodes).toHaveLength(2);
 
@@ -637,7 +638,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       expect(rootNode!.children[0]!.id).toBe(child!.id);
       expect(rootNode!.children[0]!.linkType).toBe(LinkType.Produces);
 
-      // `related` is a standalone sibling root, not nested anywhere.
       const relatedNode = result.nodes.find((n) => n.root.id === related!.id);
       expect(relatedNode).toBeDefined();
       expect(relatedNode!.children).toEqual([]);
@@ -668,7 +668,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // Cross-project BLOCKS link — a peer relationship, not a parent.
       await createArtifactLink(
         orgId,
         externalPeer!.id,
@@ -676,9 +675,11 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         LinkType.Blocks
       );
 
-      const result = await projectTreeService.getProjectTree(projectA, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectA,
+        orgId
+      );
 
-      // Child remains an orphan root; the blocking peer is not a parent.
       expect(result.nodes).toHaveLength(1);
       expect(result.nodes[0]!.root.id).toBe(inProjectChild!.id);
       expect(result.externalParents).toEqual([]);
@@ -691,7 +692,6 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
       const user = await createTestUser(orgId);
       const projectId = await createTestProject(orgId, user.id);
 
-      // Create source1 first (earliest), then source2
       const source1 = await documentService.create(orgId, user.id, {
         projectId,
         type: DocumentType.Prd,
@@ -711,14 +711,14 @@ describe.skipIf(!hasDatabase)("Project Tree Service Integration", () => {
         content: "content",
       });
 
-      // Both source1 and source2 point to target (both have 0 incoming)
       await createArtifactLink(orgId, source1!.id, target!.id);
       await createArtifactLink(orgId, source2!.id, target!.id);
 
-      const result = await projectTreeService.getProjectTree(projectId, orgId);
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        orgId
+      );
 
-      // Both sources are parentless, so both are roots; the shared target hangs
-      // off whichever link came first.
       expect(result.nodes).toHaveLength(2);
       expect(result.nodes.map((node) => node.root.id).sort()).toEqual(
         [source1!.id, source2!.id].sort()

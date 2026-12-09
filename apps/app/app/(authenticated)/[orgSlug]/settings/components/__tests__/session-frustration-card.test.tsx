@@ -122,17 +122,11 @@ describe("SessionFrustrationCard", () => {
       error: null,
     });
     render(<SessionFrustrationCard isAdmin />);
-    // The switch must not appear while the persisted value is unknown — rendering
-    // a confidently-OFF switch would be a lie on an opted-in install.
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.getByText(LOADING_RE)).toBeInTheDocument();
   });
 
   it("keeps the switch hidden in the TanStack paused-offline state (data absent, isLoading false)", () => {
-    // A paused fetch (e.g. offline) resolves to `isPending: true` with
-    // `isLoading: false` and no data. The persisted value is still unknown, so
-    // the switch must stay hidden — falling through to a confidently-OFF switch
-    // would misreport an opted-in install as opted-out.
     mocks.useFrustrationSetting.mockReturnValue({
       data: undefined,
       isPending: true,

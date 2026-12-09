@@ -1,41 +1,18 @@
-/**
- * ISS-12135: what each golden corpus session was asked to do, and the Acme
- * names its work goes by. One record per session carries the session's title
- * (summarizing its own opening prompts) and every branch the session worked
- * on, each with the pull request it opened, so a branch's name, its pull
- * request and the session linked to it all describe the same piece of work.
- *
- * The corpus is not part of this edition, so the session ids, corpus branch
- * names and `openingPrompt` values below are synthetic placeholders that keep
- * the record shape: each `openingPrompt` repeats words from its own title.
- */
-
 export type VibeSeedPullRequestTopic = {
   readonly title: string;
   readonly body: string;
 };
 
 export type VibeSeedBranchTopic = {
-  /** The branch as the corpus names it. */
   readonly corpusBranch: string;
-  /** The Acme branch it becomes. */
   readonly branch: string;
-  /**
-   * A word the Acme branch name, its pull request title and the session's
-   * (rewritten) transcript all carry.
-   */
   readonly topic: string;
-  /** The pull request the session opened from the branch, if any. */
   readonly pullRequest: VibeSeedPullRequestTopic | null;
 };
 
 export type VibeSeedSessionTopic = {
   readonly sessionId: string;
   readonly title: string;
-  /**
-   * Words from the session's opening prompts (rewritten) that the title
-   * summarizes; the title carries at least one of them.
-   */
   readonly openingPrompt: string;
   readonly branches: readonly VibeSeedBranchTopic[];
 };

@@ -15,10 +15,8 @@ import {
   isRealInstantSql,
 } from "./session-timestamp-form.js";
 
-/** Sorts below every canonical instant, so an unbounded window reads from the start. */
 const BEFORE_ALL_INSTANTS = "0000";
 
-/** Names the statement in query logs and lets a test tell it from the event reads. */
 export const BRANCH_COST_SLICES_SQL_TAG = "branch_cost_slices";
 
 type SliceRawRow = {
@@ -28,17 +26,6 @@ type SliceRawRow = {
   unusable: number | bigint | null;
 };
 
-/**
- * ISS-12361: per-window AI spend for the branches in `cohort`, in SQL with no
- * session or parameter cap (ISS-12346 rulings C1-C6). Each event is split evenly
- * across the distinct branches its session wrote to among the cohort and the
- * `eligible` set, the cohort always counted in the divisor.
- *
- * Every list is one bound JSON array, so the statement binds five parameters at
- * any cohort width. An event whose `created_at` is not a canonical instant is
- * unusable in every window: it cannot be placed in time, and the byte-wise
- * window bounds below are only chronological for the canonical form.
- */
 export async function readBranchCostMetricFacts(
   prisma: DbHostPrisma,
   input: {
@@ -88,19 +75,8 @@ function keyListJson(keys: readonly BranchKeyRow[]): string {
 }
 
 function branchCostSlicesSql(): string {
-  // Shape AND value, the pair every other timestamp guard in this store already
-  // spells (component-tombstone-repair.ts, sync-burndown-store.ts). Every field
-  // of the canonical glob is a bare `[0-9]` class, so the shape alone admits
-  // `2026-06-02T12:60:00.000Z` — expected width, not an instant — and here that
-  // is a spend total published Complete over an event nothing can place in time.
   const canonical = `COALESCE(te.created_at GLOB ${CANONICAL_UTC_TIMESTAMP_GLOB_SQL}
           AND (${isRealInstantSql("te.created_at")}), 0)`;
-  // `MATERIALIZED` on the two key sets is load-bearing, not decoration: inlined,
-  // each is re-scanned per candidate row, and the 900-session cap this read
-  // replaces is what used to bound that. Materializing lets SQLite build an
-  // automatic index over each set before the join. Measured on the AC store at
-  // two links and four events per session: 500 branches/2.5k sessions 2027ms ->
-  // 256ms, 1k/5k 12177ms -> 897ms, so the growth is no longer superlinear.
   return `/* ${BRANCH_COST_SLICES_SQL_TAG} */
     WITH cohort AS MATERIALIZED (
       SELECT json_extract(value, '$.repoFullName') AS repo,
@@ -176,7 +152,6 @@ function branchCostSlicesSql(): string {
            0`;
 }
 
-/** A present, non-negative, finite cost; token counts are not consulted (ISS-12346 C1). */
 function usableEventSql(alias: string): string {
   return `(
     typeof(${alias}.cost_usd_estimated) IN ('integer', 'real')

@@ -94,9 +94,6 @@ test("renderCommitEventName carries the view as a stable name suffix", () => {
   );
 });
 
-// The renderer→main bridge null-drops the whole batch if any attribute key is
-// outside the generic allow-list. This proves the built record survives the
-// real sanitizer unchanged — the load-bearing guarantee of FEA-1998.
 test("a built render-commit record round-trips through the real sanitizer intact", () => {
   const record = buildRenderCommitBridgeRecord({
     view: RendererRenderView.SessionsList,

@@ -1,18 +1,3 @@
-/**
- * @file token-cost-writes-cov-iss11283-pricing.test.ts
- * @description ISS-11283: the `token-cost-writes.ts` arms the existing cost
- * suites leave unexercised —
- *   - `persistImportedTokenCosts` pricing an event that carries no timestamp
- *     (the fallback observed-at), an event and a usage row it cannot price at
- *     all (no cost written, a pricing miss reported), a usage row with no
- *     `created_at`, and an explicit EMPTY model filter (no usage row re-priced);
- *   - `chooseConservedUsageCost` refusing the event sum when the usage row and
- *     the series disagree about whether a TTL split was reported;
- *   - `conservationSumsFromRow` reading a NULL cost sum as 0;
- *   - `updateSessionCostRollupBatch` issuing nothing for an empty id set.
- * Driven against a real migrated store (`openTestDb`) — this module's
- * behavior is its SQL.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -42,8 +27,6 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 
 const SESSION = "iss11283-cost";
 const PRICED_MODEL = "claude-haiku-4-5-20251001";
-// An empty model id is the one input `estimateTokenCost` refuses outright
-// (`unknown_model`, excluded from the unknown-model fallback tier).
 const UNPRICEABLE_MODEL = "";
 const EVENT_FALLBACK_AT = "2026-06-20T09:00:00.000Z";
 const USAGE_OBSERVED_AT = "2026-06-20T10:00:00.000Z";
@@ -216,13 +199,10 @@ describe("persistImportedTokenCosts uncovered arms (ISS-11283)", () => {
     expect(priced?.cost_observed_at).toBe(EVENT_FALLBACK_AT);
     expect(priced?.cost_source).toBe(ModelPricingSource.GenaiPricesV1);
     expect(priced?.cost_usd_estimated).toBeGreaterThan(0);
-    // Every per-component cost is written from the estimate, not dropped.
     expect(priced?.input_cost_usd_estimated).toBeGreaterThan(0);
     expect(priced?.output_cost_usd_estimated).toBeGreaterThan(0);
     expect(priced?.cache_read_cost_usd_estimated).toBeGreaterThan(0);
     expect(priced?.cache_creation_cost_usd_estimated).toBeGreaterThan(0);
-    // `[]` selects NO model — distinct from an omitted filter, which selects
-    // every row — so the stored usage cost is left exactly as it was.
     expect(await usageCosts(db)).toEqual([
       {
         model: PRICED_MODEL,
@@ -408,7 +388,6 @@ describe("updateSessionCostRollupBatch (ISS-11283)", () => {
         statements.slice(before).filter((sql) => ROLLUP_SQL.test(sql))
       ).toEqual([]);
 
-      // Control: the same capture DOES see the rollup for a non-empty set.
       const withIds = statements.length;
       await opened.prisma.write((client) =>
         client.$transaction((tx) =>

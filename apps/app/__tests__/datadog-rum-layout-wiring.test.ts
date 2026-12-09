@@ -1,29 +1,3 @@
-/**
- * ISS-6383 — the root layout mounts the de-duplicating tracker, never the raw
- * vendor component.
- *
- * `datadog-rum-route-view-tracker.test.tsx` proves the tracker's behavior. It
- * cannot prove the app TAKES that behavior: it imports the tracker directly and
- * never loads the root layout, so reverting `apps/app/app/layout.tsx` to render
- * `<DatadogAppRouter />` again — the exact shipped state that produced 13,918
- * duplicate `/[orgSlug]/branches` views in 28 seconds — restores the storm with
- * a fully green suite. Root `AGENTS.md`: "A new helper needs an assertion that
- * its production caller actually invokes it."
- *
- * Read from the AST, not text-scanned: `no-raw-text-source-scan` bans scanning
- * implementation source and points at `ts.createSourceFile`. It matters beyond
- * compliance here — the layout's own docstrings name both components in prose,
- * which is exactly what a text scan false-positives on.
- *
- * The detector resolves the IMPORTED BINDING rather than a literal tag name, so
- * an aliased import cannot smuggle the vendor back in, and it is pinned by
- * synthetic fixtures in BOTH directions: a detector that regressed to
- * always-true would report this layout wired forever, and one that regressed to
- * always-false would pass the "vendor is absent" case forever. It now lives in
- * `./support/renders-imported-component` because the ISS-7442 query-cache
- * wiring suite asserts the same property about the same file.
- */
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

@@ -18,35 +18,35 @@ import {
 } from "@repo/app/documents/hooks/bulk-artifact-invalidation";
 import { useFavoriteArtifacts } from "@repo/app/documents/hooks/use-artifact-favorites";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
+import { useRunBulkUndo } from "@repo/app/shared/bulk-actions/bulk-undo";
+import { moveToProjectBulkCommand } from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import {
   descriptorBulkExecutor,
   registeredArtifactDescriptors,
 } from "@repo/app/shared/bulk-actions/registered-artifact-actions";
+import type { ArtifactBulkRow } from "@repo/app/shared/bulk-actions/registry";
 import { documentBulkKind } from "@repo/app/shared/bulk-actions/row-kind";
 import { useArtifactBulkActions } from "@repo/app/shared/bulk-actions/use-artifact-bulk-actions";
+import { ArtifactBulkActionBar } from "@repo/app/shared/components/generic-artifact-surface/bulk-action-bar";
+import { ARTIFACT_NOUN } from "@repo/app/shared/lib/artifact-noun";
 import {
-  ARTIFACT_NOUN,
-  ArtifactBulkActionBar,
-} from "@repo/app/shared/components/generic-artifact-surface/bulk-action-bar";
-import { BULK_TAG_ACTION_ID } from "@repo/app/tags/lib/bulk-tag-labels";
+  BULK_REMOVE_TAG_ACTION_ID,
+  BULK_TAG_ACTION_ID,
+} from "@repo/app/tags/lib/bulk-tag-labels";
 import {
   type TableBulkActionDescriptor,
   TableBulkActionUndo,
 } from "@repo/design-system/components/ui/table-bulk-actions";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
 import { useQueryClient } from "@tanstack/react-query";
-import { Layers2Icon, MergeIcon, TrashIcon } from "lucide-react";
+import { MergeIcon, TrashIcon } from "lucide-react";
 
-/**
- * The project all-artifacts selection, on the shared artifact rail (ISS-9329).
- *
- * This is `ArtifactBulkActionBar`'s production host. The registry determines
- * kind-compatible actions; the document-only merge action remains a host extra.
- */
 export function DocumentsBulkRail({
+  issueBulkEditing = false,
   canBulkDelete,
   canBulkMove,
   canMerge,
+  moveUndo = TableBulkActionUndo.Supported,
   onBulkDelete,
   onBulkMove,
   onClear,
@@ -56,9 +56,11 @@ export function DocumentsBulkRail({
   selectedRows,
   users = [],
 }: {
+  issueBulkEditing?: boolean;
   canBulkDelete: boolean;
   canBulkMove: boolean;
   canMerge: boolean;
+  moveUndo?: TableBulkActionUndo;
   onBulkDelete: () => void;
   onBulkMove: () => void;
   onClear: () => void;
@@ -73,12 +75,14 @@ export function DocumentsBulkRail({
   const mutations = useDocumentsBulkActionDescriptors(
     selectedRows,
     selectedIds,
-    ARTIFACT_NOUN
+    ARTIFACT_NOUN,
+    issueBulkEditing
   );
   const candidates = documentsRailActions({
     canBulkDelete,
     canBulkMove,
     canMerge,
+    moveUndo,
     mutations,
     onBulkDelete,
     onBulkMove,
@@ -95,6 +99,9 @@ export function DocumentsBulkRail({
       BULK_PRIORITY_ACTION_ID
     ),
     [ArtifactBulkAction.AddTag]: candidateById.get(BULK_TAG_ACTION_ID),
+    [ArtifactBulkAction.RemoveTag]: candidateById.get(
+      BULK_REMOVE_TAG_ACTION_ID
+    ),
     [ArtifactBulkAction.ChangeProject]: candidateById.get(
       DOCUMENTS_RAIL_MOVE_ACTION_ID
     ),
@@ -112,10 +119,12 @@ export function DocumentsBulkRail({
         : []
     )
   );
+  const runUndo = useRunBulkUndo();
   const rows = selectedRows.map((row) => ({
     id: row.id,
     kind: documentBulkKind(row.type),
     label: row.title || row.slug || row.id,
+    prior: documentUndoPrior(row),
   }));
   const merge = candidateById.get(DOCUMENTS_RAIL_MERGE_ACTION_ID);
   const entries = useArtifactBulkActions({
@@ -138,6 +147,10 @@ export function DocumentsBulkRail({
       : [],
   });
   const actions = registeredArtifactDescriptors({
+    managedActions: [
+      ArtifactBulkAction.ChangeStatus,
+      ArtifactBulkAction.ChangePriority,
+    ],
     entries,
     presentations,
     extras: merge ? [merge] : [],
@@ -148,10 +161,15 @@ export function DocumentsBulkRail({
         queryClient,
         bulkReceiptFromCommittedIds(ids)
       ),
+    undo: {
+      run: runUndo,
+      refresh: (ids) =>
+        invalidateForBulkArtifactMutation(
+          queryClient,
+          bulkReceiptFromCommittedIds(ids)
+        ),
+    },
   });
-  // The count statement lives on `DocumentsSelectionBar`, the host that renders
-  // unconditionally, because this component unmounts on the clear it would need
-  // to announce.
   return (
     <ArtifactBulkActionBar
       actions={actions}
@@ -162,16 +180,11 @@ export function DocumentsBulkRail({
   );
 }
 
-/**
- * The rail's ordered operation list. Split out of the component so the
- * permission table below can be held against the actions actually produced,
- * rather than against a second hand-written list of what the rail is believed
- * to carry.
- */
 export function documentsRailActions({
   canBulkDelete,
   canBulkMove,
   canMerge,
+  moveUndo = TableBulkActionUndo.Supported,
   mutations,
   onBulkDelete,
   onBulkMove,
@@ -180,15 +193,16 @@ export function documentsRailActions({
   canBulkDelete: boolean;
   canBulkMove: boolean;
   canMerge: boolean;
+  moveUndo?: TableBulkActionUndo;
   mutations: readonly DocumentsBulkActionDescriptor[];
   onBulkDelete: () => void;
   onBulkMove: () => void;
   onMerge: () => void;
 }): readonly DocumentsRailActionDescriptor[] {
   return [
-    ...mutations.map(asRailAction),
+    ...mutations,
     ...(canMerge ? [mergeAction(onMerge)] : []),
-    ...(canBulkMove ? [moveAction(onBulkMove)] : []),
+    ...(canBulkMove ? [moveAction(onBulkMove, moveUndo)] : []),
     ...(canBulkDelete ? [deleteAction(onBulkDelete)] : []),
   ];
 }
@@ -197,24 +211,8 @@ export const DOCUMENTS_RAIL_MERGE_ACTION_ID = "documents-merge";
 export const DOCUMENTS_RAIL_MOVE_ACTION_ID = "documents-move";
 export const DOCUMENTS_RAIL_DELETE_ACTION_ID = "documents-delete";
 
-/**
- * No API-key path exists for merge: `POST /documents/merge` is registered with
- * `withAuth`, session auth only, because it runs a server-side Anthropic
- * generation billed to ClosedLoop's own key and API callers must not spend that
- * budget (ISS-11795). That is its permission rule, stated by its own route.
- */
 export const DOCUMENTS_RAIL_SESSION_AUTH_ONLY = "session_auth_only" as const;
 
-/**
- * Every control this rail can render, as a CLOSED set.
- *
- * The mutation half is SPREAD from `DocumentsBulkActionId` rather than
- * respelled, which is what makes the permission table below unavoidable: a
- * control added to `useDocumentsBulkActionDescriptors` has to widen that union,
- * widening this one with it, and the exhaustive `Record` then fails `tsc` until
- * the rule exists. Respelled, the two lists drift and the missing rule is left
- * for a test to remember — the side inventory AGENTS.md's Review Lessons name.
- */
 export const DocumentsRailActionId = {
   ...DocumentsBulkActionId,
   ChangeFavorite: ArtifactBulkAction.ChangeFavorite,
@@ -226,21 +224,14 @@ export const DocumentsRailActionId = {
 export type DocumentsRailActionId =
   (typeof DocumentsRailActionId)[keyof typeof DocumentsRailActionId];
 
-/** A descriptor this rail may carry: the shared shape, with its id pinned. */
 export type DocumentsRailActionDescriptor = TableBulkActionDescriptor & {
   id: DocumentsRailActionId;
 };
 
-/** What a control on this rail requires: a scope, or no API-key path at all. */
 export type DocumentsRailPermission =
   | ApiKeyScope
   | typeof DOCUMENTS_RAIL_SESSION_AUTH_ONLY;
 
-/**
- * The permission every control on this rail requires (ISS-9329 AC4). The five
- * bulk entries defer to DOC-36 R16 rather than restating it; merge has no
- * scope to state, for the reason given above (ISS-11795).
- */
 export const DOCUMENTS_RAIL_ACTION_PERMISSIONS = {
   [DocumentsRailActionId.ChangeFavorite]:
     ARTIFACT_BULK_ACTION_SCOPE[ArtifactBulkAction.ChangeFavorite],
@@ -252,6 +243,8 @@ export const DOCUMENTS_RAIL_ACTION_PERMISSIONS = {
     ARTIFACT_BULK_ACTION_SCOPE[ArtifactBulkAction.ChangePriority],
   [DocumentsRailActionId.AddTag]:
     ARTIFACT_BULK_ACTION_SCOPE[ArtifactBulkAction.AddTag],
+  [DocumentsRailActionId.RemoveTag]:
+    ARTIFACT_BULK_ACTION_SCOPE[ArtifactBulkAction.RemoveTag],
   [DocumentsRailActionId.ChangeProject]:
     ARTIFACT_BULK_ACTION_SCOPE[ArtifactBulkAction.ChangeProject],
   [DocumentsRailActionId.Delete]:
@@ -259,25 +252,6 @@ export const DOCUMENTS_RAIL_ACTION_PERMISSIONS = {
   [DocumentsRailActionId.Merge]: DOCUMENTS_RAIL_SESSION_AUTH_ONLY,
 } as const satisfies Record<DocumentsRailActionId, DocumentsRailPermission>;
 
-/**
- * `TableBulkActionBase.render` is a non-rail host's own chrome, and the
- * descriptors above carry the project bar's light outline buttons. This host IS
- * the rail — an inverted surface of icon controls — so dropping `render` is
- * what that field's contract asks for, not a workaround.
- */
-function asRailAction(
-  action: DocumentsBulkActionDescriptor
-): DocumentsRailActionDescriptor {
-  const { render: _render, ...rail } = action;
-  return rail;
-}
-
-/**
- * Merge deletes the secondary artifact and rewrites the primary through a
- * generation step, and `apps/api` exposes no un-merge endpoint
- * (`UNDO_COMMAND_REGISTRY`), so it is confirmed by its dialog beforehand rather
- * than reversed after — which is what `Unsupported` means (DOC-36 R6).
- */
 function mergeAction(onMerge: () => void): DocumentsRailActionDescriptor {
   return {
     icon: <MergeIcon className="h-4 w-4" />,
@@ -289,27 +263,26 @@ function mergeAction(onMerge: () => void): DocumentsRailActionDescriptor {
   };
 }
 
-/**
- * DOC-36 R12 reclassified change project as undoable and R15 made it flat, so
- * the reversal is a move back — simply not built, which is `NotImplemented`
- * rather than a withheld decision.
- */
-function moveAction(onBulkMove: () => void): DocumentsRailActionDescriptor {
+function moveAction(
+  onBulkMove: () => void,
+  undo: TableBulkActionUndo
+): DocumentsRailActionDescriptor {
   return {
-    icon: <Layers2Icon className="h-4 w-4" />,
-    id: DOCUMENTS_RAIL_MOVE_ACTION_ID,
-    kind: "command",
-    label: "Move to Project",
-    onSelect: onBulkMove,
-    undo: TableBulkActionUndo.NotImplemented,
+    ...moveToProjectBulkCommand(DOCUMENTS_RAIL_MOVE_ACTION_ID, onBulkMove),
+    undo,
   };
 }
 
-/**
- * The one destructive action (DOC-36 R12), so the only one that confirms before
- * it runs (R8): `onSelect` REQUESTS the delete, which opens the surface's
- * existing confirmation dialog. It must never be wired to a mutation directly.
- */
+export function documentUndoPrior(
+  row: Pick<DocumentRowData, "status" | "priority" | "assigneeId">
+): NonNullable<ArtifactBulkRow["prior"]> {
+  return {
+    [ArtifactBulkAction.ChangeStatus]: row.status,
+    [ArtifactBulkAction.ChangePriority]: row.priority ?? null,
+    [ArtifactBulkAction.ChangeOwner]: row.assigneeId ?? null,
+  };
+}
+
 function deleteAction(onBulkDelete: () => void): DocumentsRailActionDescriptor {
   return {
     icon: <TrashIcon className="h-4 w-4" />,

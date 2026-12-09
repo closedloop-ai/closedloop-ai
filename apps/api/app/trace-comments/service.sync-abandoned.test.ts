@@ -1,18 +1,3 @@
-/**
- * ISS-10382: the cloud half of the trace-comment dead-letter lifecycle.
- *
- * Its own file rather than an addition to `service.test.ts`, which is on the
- * shrink-only `noExcessiveLinesPerFile` grandfather list in `biome.jsonc`.
- *
- * Scope note (operator ruling 2026-09-21): the cloud stands alone. It has no
- * queue, no pending operation and no held replies — `apps/api` stores a reply on
- * receipt inside the same transaction — so "re-pend" here is exactly the row's
- * move from `ABANDONED` back to `PENDING` (PLN-2121 `retrySync`), and there is
- * no release step to assert.
- *
- * ISS-11212: the marker is stored on the thread's DESKTOP / INBOUND
- * `CommentSyncState` row.
- */
 import { CommentTargetType, ThreadStatus } from "@repo/api/src/types/comment";
 import {
   CommentSyncDirection,
@@ -31,6 +16,18 @@ vi.mock(
   }
 );
 
+vi.mock(
+  "@/app/integrations/github/issue-sync/comment-publication-service",
+  async () => {
+    const { Result, Status } = await import("@repo/api/src/types/result");
+    return {
+      publicationService: {
+        enqueue: vi.fn(async () => Result.err(Status.Forbidden)),
+      },
+    };
+  }
+);
+
 vi.mock("@repo/database", async () => {
   const { createDatabaseMockModule } = await import(
     "../../__tests__/fixtures/mock-modules"
@@ -39,6 +36,11 @@ vi.mock("@repo/database", async () => {
     ArtifactType: { SESSION: "SESSION", BRANCH: "BRANCH" },
   });
 });
+
+vi.mock("@/app/notifications/service/deleted-comments", () => ({
+  refreshCommentNotificationSnippets: vi.fn(),
+  scrubDeletedCommentNotifications: vi.fn(),
+}));
 
 vi.mock("@/app/comments/service/trace-comment-search-index", () => ({
   indexTraceCommentAfterCommit: vi.fn(),
@@ -71,11 +73,6 @@ const anchor = {
   actor: { name: "codex", human: null },
 };
 
-/**
- * Spelled out as a literal rather than imported from the schema it is checked
- * against. A fixture built from the very const it polices stays green when a
- * member is deleted; the duplication IS the test.
- */
 const storedMetadata = {
   kind: "trace_comment",
   schemaVersion: 1,
@@ -90,7 +87,6 @@ const target = {
   id: ARTIFACT_ID,
 } as const;
 
-/** The same thread as {@link storedMetadata}, anchored on a Branch surface. */
 const branchMetadata = {
   ...storedMetadata,
   targetType: CommentTargetType.Branch,
@@ -111,19 +107,10 @@ function comment(id: string, authorId = AUTHOR_ID) {
   };
 }
 
-/**
- * Wires the whole path: target resolution, the author-scoped editable lookup,
- * the metadata read, the marker write, and the refreshed list read.
- *
- * `storedOnThread` is what the thread's metadata column holds BEFORE the call,
- * so a test can anchor the thread on a Branch surface instead of a Session.
- */
 function mockThread(options: {
   comments?: ReturnType<typeof comment>[];
   storedOnThread?: Record<string, unknown>;
-  /** The thread's DESKTOP / INBOUND sync-state row before the call, if any. */
   syncState?: CommentSyncStatus;
-  /** The bystander thread's sync-state row. */
   bystander?: {
     syncState?: CommentSyncStatus;
   };
@@ -133,7 +120,6 @@ function mockThread(options: {
   const stored = options.storedOnThread ?? storedMetadata;
   const threadUpdate = vi.fn().mockResolvedValue({ id: THREAD_ID });
   const commentUpdate = vi.fn().mockResolvedValue({ id: ROOT_ID });
-  // The list read reflects the writes, the way a real transaction would.
   let current: Record<string, unknown> = stored;
   let currentSyncState = options.syncState;
   const syncStateUpsert = vi
@@ -142,8 +128,6 @@ function mockThread(options: {
       currentSyncState = args.update.state;
       return { id: "sync-state-1" };
     });
-  // The conditional moves: a row matches only when its state satisfies the
-  // `where`, and `createMany` writes a row only while there is none.
   const syncStateUpdateMany = vi
     .fn()
     .mockImplementation(
@@ -177,8 +161,6 @@ function mockThread(options: {
   const syncStates = (state: CommentSyncStatus | undefined) =>
     state ? [{ state }] : [];
 
-  // `$queryRaw` backs both the branch artifact lookup and
-  // `branchHasCloudEligibility`; an empty result is how each spells "no".
   const queryRaw = vi
     .fn()
     .mockResolvedValue(
@@ -225,8 +207,6 @@ function mockThread(options: {
             (args: {
               data: { metadata?: Record<string, unknown>; revision?: unknown };
             }) => {
-              // ISS-11212: a command also bumps the thread's revision, which
-              // writes no metadata; the two are recorded apart.
               if (args.data.metadata !== undefined) {
                 current = args.data.metadata;
                 threadUpdate(args);
@@ -243,10 +223,6 @@ function mockThread(options: {
             metadata: current,
             syncStates: syncStates(currentSyncState),
           },
-          // A SECOND, untouched thread on the same surface. Without it
-          // "answers with the target's refreshed collection" is indistinguishable
-          // from "answers with only the comment you retried" — which would blank
-          // every other comment on the surface the moment anyone retried one.
           {
             ...threadRow,
             id: OTHER_THREAD_ID,
@@ -301,13 +277,11 @@ const DESKTOP_INBOUND = {
 
 const RETRIED = { state: CommentSyncStatus.Pending, attempts: 0 };
 
-/** A retry's move of an ABANDONED row to `PENDING`, its attempts reset. */
 const syncStateRetry = {
   where: { ...DESKTOP_INBOUND, state: CommentSyncStatus.Abandoned },
   data: RETRIED,
 };
 
-/** The upsert of the thread's DESKTOP / INBOUND row to `state`. */
 function syncStateWrite(state: CommentSyncStatus) {
   const data = { state };
   return {
@@ -350,7 +324,6 @@ describe("traceCommentsService.markSyncAbandoned (ISS-10382, AC1)", () => {
     const result = await traceCommentsService.markSyncAbandoned(input);
 
     expect(result.ok).toBe(true);
-    // ISS-11212: the marker is the thread's sync-state row, not a metadata key.
     expect(syncStateCreateMany).toHaveBeenCalledWith({
       data: {
         organizationId: "org-1",
@@ -361,7 +334,6 @@ describe("traceCommentsService.markSyncAbandoned (ISS-10382, AC1)", () => {
     });
     expect(syncStateUpsert).not.toHaveBeenCalled();
     expect(threadUpdate).not.toHaveBeenCalled();
-    // ...and the SERVED comment carries it, which is what a shell reads.
     expect(result.ok && result.value[0]?.syncAbandoned).toBe(true);
   });
 
@@ -377,8 +349,6 @@ describe("traceCommentsService.markSyncAbandoned (ISS-10382, AC1)", () => {
   });
 
   it("does not disturb the comment's body or edit stamp", async () => {
-    // The marker is a delivery fact, not an edit. The desktop retry deliberately
-    // leaves `updated_at` alone for the same reason.
     mockThread({});
 
     const result = await traceCommentsService.markSyncAbandoned(input);
@@ -415,15 +385,12 @@ describe("traceCommentsService.retrySync (ISS-10382, AC2/AC3)", () => {
     if (!result.ok) {
       throw new Error("expected retrySync to succeed");
     }
-    // The WHOLE surface comes back, not just the row that was retried.
     expect(result.value.map((entry) => entry.id)).toEqual([
       ROOT_ID,
       OTHER_ROOT_ID,
     ]);
-    // ...and only the retried row lost its marker; the bystander is untouched.
     expect(result.value[0]?.syncAbandoned).toBeUndefined();
     expect(result.value[1]?.syncAbandoned).toBeUndefined();
-    // The replies ride along on the refreshed root, never dropped by the retry.
     expect(result.value[0]?.replies?.map((reply) => reply.id)).toEqual([
       REPLY_ID,
     ]);
@@ -441,13 +408,10 @@ describe("traceCommentsService.retrySync (ISS-10382, AC2/AC3)", () => {
     const result = await traceCommentsService.retrySync(input);
 
     expect(result.ok).toBe(true);
-    // Nothing is dead-lettered, so there is nothing to re-pend.
     expect(syncStateUpsert).not.toHaveBeenCalled();
     expect(syncStateUpdateMany).not.toHaveBeenCalled();
     expect(syncStateCreateMany).not.toHaveBeenCalled();
-    // The metadata bytes are not rewritten.
     expect(threadUpdate).not.toHaveBeenCalled();
-    // ...and the thread did not change, so its revision does not move.
     expect(revisionBump).not.toHaveBeenCalled();
   });
 });
@@ -466,8 +430,6 @@ describe("a bystander's dead letter is read from its sync-state row (ISS-11212)"
 
 describe("a branch answer clears the same bar its GET does", () => {
   it("refuses a branch that is not cloud-eligible instead of serving its collection", async () => {
-    // The response IS the collection, so a POST that skipped the eligibility
-    // gate would hand back every comment on a surface whose GET 404s.
     const { syncStateUpsert, threadUpdate } = mockThread({
       branchEligible: false,
       storedOnThread: branchMetadata,
@@ -479,17 +441,11 @@ describe("a branch answer clears the same bar its GET does", () => {
         target: { type: CommentTargetType.Branch, id: ARTIFACT_ID },
       })
     ).resolves.toEqual({ ok: false, reason: "not_found" });
-    // AND nothing was written. `withDb.tx` is `db.$transaction`, which commits a
-    // callback that RETURNS — only a throw unwinds it — so a gate that ran after
-    // the write would leave the marker persisted on a thread whose surface the
-    // same response says does not exist.
     expect(syncStateUpsert).not.toHaveBeenCalled();
     expect(threadUpdate).not.toHaveBeenCalled();
   });
 
   it("still answers for an eligible branch", async () => {
-    // The positive control: without it the arm above is satisfied by a branch
-    // path that is simply broken.
     mockThread({ branchEligible: true, storedOnThread: branchMetadata });
 
     const result = await traceCommentsService.retrySync({
@@ -503,8 +459,6 @@ describe("a branch answer clears the same bar its GET does", () => {
 
 describe("the recovery door belongs to the author, and to the root", () => {
   it("refuses a viewer who did not write the comment", async () => {
-    // A reader who can SEE a thread must not be able to clear somebody else's
-    // terminal state, nor dead-letter their comment.
     mockThread({ comments: [comment(ROOT_ID, "someone-else")] });
 
     await expect(traceCommentsService.retrySync(input)).resolves.toEqual({
@@ -517,8 +471,6 @@ describe("the recovery door belongs to the author, and to the root", () => {
   });
 
   it("refuses a REPLY id rather than silently answering 200 to a no-op", async () => {
-    // The item budget is charged per root row and no reply ever carries a dead
-    // letter, so a reply id is not_found — not a success whose retry did nothing.
     const { syncStateUpsert, threadUpdate } = mockThread({
       comments: [comment(ROOT_ID), comment(REPLY_ID)],
     });
@@ -533,10 +485,6 @@ describe("the recovery door belongs to the author, and to the root", () => {
 
 describe("a successful edit retires the marker it made stale", () => {
   it("clears the dead letter when the author's next update lands", async () => {
-    // The marker is a fact about the LAST delivery attempt. An update that
-    // reached the cloud is evidence that fact is stale, so the badge must not go
-    // on asserting a failure until someone clicks Retry on a comment with
-    // nothing left to retry.
     const { commentUpdate, syncStateUpsert } = mockThread({
       syncState: CommentSyncStatus.Abandoned,
     });
@@ -548,7 +496,6 @@ describe("a successful edit retires the marker it made stale", () => {
 
     expect(result.ok).toBe(true);
     expect(commentUpdate).toHaveBeenCalledTimes(1);
-    // The wire row first, because that is what the badge reads.
     expect(result.ok && result.value.syncAbandoned).toBeUndefined();
     expect(syncStateUpsert).toHaveBeenCalledWith(
       syncStateWrite(CommentSyncStatus.Synced)
@@ -586,8 +533,6 @@ describe("a successful edit retires the marker it made stale", () => {
   });
 
   it("leaves an ordinary edit's sync state and metadata untouched", async () => {
-    // Conditional on the marker actually being set: an edit of a row that never
-    // dead-lettered has no reason to write either.
     const { commentUpdate, syncStateUpsert, threadUpdate } = mockThread({});
 
     const result = await traceCommentsService.update({
@@ -602,8 +547,6 @@ describe("a successful edit retires the marker it made stale", () => {
   });
 
   it("does not clear the root's marker when a REPLY is edited", async () => {
-    // The budget is charged per ROOT row, so a reply's edit is no evidence at all
-    // about the root's delivery.
     const { syncStateUpsert, threadUpdate } = mockThread({
       comments: [comment(ROOT_ID), comment(REPLY_ID)],
       syncState: CommentSyncStatus.Abandoned,

@@ -161,9 +161,6 @@ describe("Branch activity atom contract", () => {
   });
 
   it("carries an already-valid completeness and kind through the compatibility path", () => {
-    // `extraLegacyField` fails the strict top-level schema so this falls to the
-    // lenient compatibility parse, which strips unknown keys and still resolves
-    // a real MonitoredSession + a supported kind + an already-complete value.
     expect(
       normalizeBranchActivityAtom({
         ...branchAtom(),
@@ -193,10 +190,6 @@ describe("Branch activity atom contract", () => {
   });
 
   it("drops a blank raw source instead of treating it as an identity", () => {
-    // Pins current behavior: a whitespace-only `source` fails the strict schema,
-    // then normalizes to blank in the compatibility path (normalizedRawString
-    // rejects empty-after-trim), leaving no identity to carry forward, so the
-    // atom is discarded entirely rather than fabricating an identity.
     expect(
       normalizeBranchActivityAtom({
         ...branchAtom(),

@@ -1,19 +1,4 @@
-/**
- * Unit tests for GET /api/cron/cleanup-expired-sessions.
- *
- * Verifies the route's auth gate and the alert integration:
- * (a) exitCode: 0 (clean sweep) returns 200 and does NOT alert
- * (b) exitCode: 1 (sweep error) returns 500 and alerts notifySlack with route
- *     identifier "cleanup-expired-sessions:daily"
- * (c) Slack-never-throws — notifySlack rejecting does not prevent the 500
- * (d) a missing/invalid CRON_SECRET bearer short-circuits before the sweep
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const { mockRunRetentionSweep, mockNotifySlack, mockBuildCorrelationId } =
   vi.hoisted(() => ({
@@ -46,10 +31,6 @@ vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlush: vi.fn(),
   scheduleLogFlushAfter: vi.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
 
 import { GET } from "@/app/cron/cleanup-expired-sessions/route";
 

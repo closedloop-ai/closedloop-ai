@@ -12,6 +12,7 @@
  * the REAL web host, shared host and dialog.
  */
 
+import "@repo/typescript-config/vitest-jsdom-setup";
 import {
   GUIDED_ONBOARDING_SNAPSHOT_PATH,
   type GuidedOnboardingSnapshot,
@@ -39,7 +40,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WebGuidedOnboardingDialogHost } from "../guided-onboarding-dialog-host";
-import { OnboardingGuard } from "../onboarding-guard";
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -96,10 +96,6 @@ vi.mock("@/hooks/use-org-slug", () => ({
 const USER_ID = "user-a";
 const ORG_ID = "org-a";
 
-/**
- * What the server answers the Web reader for the recorded run: the Desktop
- * state is unreachable on Web, so it is reported as a fresh Welcome.
- */
 function webSnapshotOfRun(
   startedOnHost: OnboardingHost | undefined
 ): GuidedOnboardingSnapshot {
@@ -129,13 +125,6 @@ function renderWebHost(snapshot: GuidedOnboardingSnapshot): QueryClient {
     if (path.startsWith(GUIDED_ONBOARDING_SNAPSHOT_PATH)) {
       return Promise.resolve(snapshot);
     }
-    if (path === "/onboarding") {
-      return Promise.resolve({
-        wizardCompleted: false,
-        checklist: [],
-        checklistDismissed: false,
-      });
-    }
     return Promise.reject(new Error(`unexpected GET ${path}`));
   });
   const queryClient = new QueryClient({
@@ -153,10 +142,8 @@ function renderWebHost(snapshot: GuidedOnboardingSnapshot): QueryClient {
             userId: USER_ID,
           })}
         >
-          <OnboardingGuard>
-            <div>Dashboard content</div>
-            <WebGuidedOnboardingDialogHost />
-          </OnboardingGuard>
+          <div>Dashboard content</div>
+          <WebGuidedOnboardingDialogHost />
         </AuthAdapterProvider>
       </FeatureFlagAdapterProvider>
     </QueryClientProvider>
@@ -189,28 +176,25 @@ describe("web guided onboarding for a run Desktop started", () => {
     await snapshotSettled(queryClient);
 
     expect(await screen.findByText("Dashboard content")).not.toBeNull();
-    expect(mocks.replace).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(mocks.apiPost).not.toHaveBeenCalled();
   });
 
-  it("keeps a Desktop-owned nonblocking run on the dashboard instead of legacy onboarding", async () => {
+  it("keeps a Desktop-owned nonblocking run on the dashboard", async () => {
     const queryClient = renderWebHost(
       nonblockingSnapshot(OnboardingHost.Desktop)
     );
     await snapshotSettled(queryClient);
     expect(await screen.findByText("Dashboard content")).not.toBeNull();
-    expect(mocks.replace).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(mocks.apiPost).not.toHaveBeenCalled();
   });
 
-  it("retains the legacy redirect for a Web-owned nonblocking run", async () => {
-    renderWebHost(nonblockingSnapshot(OnboardingHost.Web));
-    await waitFor(() =>
-      expect(mocks.replace).toHaveBeenCalledWith("/onboarding")
-    );
-    expect(screen.queryByText("Dashboard content")).toBeNull();
+  it("keeps a Web-owned nonblocking run on the dashboard", async () => {
+    const queryClient = renderWebHost(nonblockingSnapshot(OnboardingHost.Web));
+    await snapshotSettled(queryClient);
+    expect(await screen.findByText("Dashboard content")).not.toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("clears a Web-started installer step when Desktop completes the same run", async () => {
@@ -242,30 +226,18 @@ describe("web guided onboarding for a run Desktop started", () => {
         resuming: false,
       }),
     };
-    mocks.apiGet.mockImplementation((path: string) =>
-      path === "/onboarding"
-        ? Promise.resolve({
-            wizardCompleted: true,
-            checklist: [],
-            checklistDismissed: false,
-          })
-        : Promise.resolve(completedSnapshot)
-    );
-    // The browser's scheduled read sees the completion without a web transition.
+    mocks.apiGet.mockImplementation(() => Promise.resolve(completedSnapshot));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), {
       timeout: 8000,
     });
     expect(await screen.findByText("Dashboard content")).not.toBeNull();
-    expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.apiPost).not.toHaveBeenCalled();
-    // Re-reading the same durable completion cannot reopen the wizard.
     await act(async () => {
       await queryClient.invalidateQueries({
         queryKey: guidedOnboardingKeys.all,
       });
     });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(mocks.replace).not.toHaveBeenCalled();
   }, 12_000);
 
   it("posts nothing when a Web-started run is now continuing in Desktop", async () => {
@@ -273,13 +245,9 @@ describe("web guided onboarding for a run Desktop started", () => {
     await snapshotSettled(queryClient);
     expect(await screen.findByText("Dashboard content")).not.toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.apiPost).not.toHaveBeenCalled();
   });
 
-  // The counterfactual: a Welcome Web can restore remains a run Web owns,
-  // and its wizard still opens. Suppressing every Welcome would
-  // pass the case above and delete the web wizard.
   it.each([
     ["a Web-started run", OnboardingHost.Web],
     ["a server that predates startedOnHost", undefined],
@@ -292,8 +260,6 @@ describe("web guided onboarding for a run Desktop started", () => {
     expect(await screen.findByRole("dialog")).not.toBeNull();
   });
 
-  // A step the reader resumed from the Getting started card on Web is their
-  // own request, not a second run, so it still opens for a Desktop run.
   it("still opens a step resumed on Web for a Desktop-started run", async () => {
     renderWebHost({
       ...webSnapshotOfRun(OnboardingHost.Desktop),

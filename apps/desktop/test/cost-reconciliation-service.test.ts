@@ -1,25 +1,3 @@
-/**
- * @file cost-reconciliation-service.test.ts
- * @description Unit tests for the production wiring of nightly cost
- * reconciliation (FEA-1435/1436), src/main/cost/cost-reconciliation-service.ts.
- *
- * Reviewed invariants:
- *   (1) getAdminKeyStatuses exposes ONLY existence (vendor + hasKey), never the
- *       key material, for both vendors; set/clear round-trip through the stores;
- *   (2) a run reconciles each configured vendor in its OWN worker pass, wired
- *       with only that vendor's fetch function, summing rowsWritten and notices;
- *   (3) per-vendor isolation: one vendor throwing (bad key / 401 / network) is
- *       recorded as that vendor's error and does NOT abort the other vendor's
- *       pass — the healthy vendor still reconciles;
- *   (4) a vendor with no configured key is never queried (no client built, no
- *       false $0 bill); with no keys at all the run is a no-op (computedAt null);
- *   (5) the metered usage rows are loaded exactly ONCE per run and reused across
- *       vendor passes;
- *   (6) a manual run that races an in-flight run is a no-op (skippedBusy);
- *   (7) start() schedules an initial delayed run plus the nightly interval via
- *       the injected timer seams, a scheduled tick with no keys does nothing, and
- *       stop() clears both timers.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { VendorBilledEntry } from "../src/main/cost/admin-billing.js";
@@ -37,7 +15,6 @@ import type { MeteredUsageRow } from "../src/main/cost/reconciliation-worker.js"
 
 const FIXED_NOW = () => new Date("2026-05-28T00:00:00Z");
 
-/** An in-memory Admin key store fake (mirrors AdminKeyStore's contract). */
 function makeKeyStore(
   vendor: AdminKeyVendor,
   initialKey: string | null = null
@@ -58,7 +35,6 @@ function makeKeyStore(
   };
 }
 
-/** A reconciliation store fake that records upsert/list calls. */
 function makeStore(): {
   store: {
     upsert: (rows: readonly ReconciliationRow[]) => number;
@@ -101,7 +77,6 @@ function makeUsage(partial: Partial<MeteredUsageRow>): MeteredUsageRow {
   };
 }
 
-/** A controllable Anthropic client; records queries, returns the given entries. */
 function makeAnthropicClient(
   entries: VendorBilledEntry[]
 ): AnthropicCostClient & {
@@ -142,7 +117,6 @@ test("getAdminKeyStatuses reports existence only for both vendors", () => {
   const statuses = service.getAdminKeyStatuses();
   assert.deepEqual(statuses.anthropic, { vendor: "anthropic", hasKey: true });
   assert.deepEqual(statuses.openai, { vendor: "openai", hasKey: false });
-  // The status objects carry no key material.
   assert.deepEqual(Object.keys(statuses.anthropic).sort(), [
     "hasKey",
     "vendor",
@@ -221,13 +195,9 @@ test("reconciles each configured vendor in its own pass, summing results", async
   assert.equal(summary.skippedBusy, false);
   assert.equal(summary.errors.length, 0);
   assert.deepEqual(summary.vendorsReconciled.sort(), ["anthropic", "openai"]);
-  // Both vendors' billing APIs were actually called (usage window existed), so
-  // both keys are genuinely verified.
   assert.deepEqual([...summary.vendorsQueried].sort(), ["anthropic", "openai"]);
-  // One reconciliation row per vendor (one day, one cell each).
   assert.equal(summary.rowsWritten, 2);
   assert.equal(summary.computedAt, FIXED_NOW().toISOString());
-  // Each vendor was queried over the local window derived from the usage rows.
   assert.equal(anthropic.calls.length, 1);
   assert.equal(anthropic.calls[0].startingAt, "2026-05-20T00:00:00Z");
   assert.equal(openai.calls.length, 1);
@@ -282,14 +252,10 @@ test("one vendor failing does not abort the other (per-vendor isolation)", async
   assert.equal(summary.errors.length, 1);
   assert.equal(summary.errors[0].vendor, "anthropic");
   assert.match(summary.errors[0].message, /HTTP 401/);
-  // The Admin key the service holds must never surface in the IPC-visible
-  // summary (the real client redacts upstream in requestAdminJson; the service
-  // must not reintroduce it). Guards the renderer-visible error path.
   assert.ok(
     !summary.errors[0].message.includes("sk-ant-admin-bad"),
     "summary error must not contain the Admin key"
   );
-  // The healthy vendor still produced a row.
   assert.equal(summary.rowsWritten, 1);
 });
 
@@ -315,7 +281,7 @@ test("a vendor with no key is never queried and no client is built", async () =>
 
   const service = new CostReconciliationService({
     anthropicKeyStore: makeKeyStore("anthropic", "sk-ant-admin"),
-    openaiKeyStore: makeKeyStore("openai"), // no key
+    openaiKeyStore: makeKeyStore("openai"),
     store: store.store,
     loadUsageRows: () => usageRows,
     createAnthropicClient: () => anthropic,
@@ -363,10 +329,6 @@ test("with no keys configured a run is a no-op", async () => {
 });
 
 test("a key configured but no local usage: pass completes but no vendor is queried", async () => {
-  // The fresh-install case: the user saves an Admin key before any metered
-  // session exists. The pass completes without error, but with no usage window
-  // the vendor API is never called — so vendorsQueried is empty and the UI must
-  // NOT claim the key was "verified".
   const store = makeStore();
   const anthropic = makeAnthropicClient([
     {
@@ -380,16 +342,14 @@ test("a key configured but no local usage: pass completes but no vendor is queri
     anthropicKeyStore: makeKeyStore("anthropic", "sk-ant-admin"),
     openaiKeyStore: makeKeyStore("openai"),
     store: store.store,
-    loadUsageRows: () => [], // no metered usage yet
+    loadUsageRows: () => [],
     createAnthropicClient: () => anthropic,
     now: FIXED_NOW,
   });
 
   const summary = await service.runReconciliationNow();
 
-  // The pass ran without error (so it is "reconciled")...
   assert.deepEqual(summary.vendorsReconciled, ["anthropic"]);
-  // ...but no vendor request was made, so nothing was actually verified.
   assert.deepEqual(summary.vendorsQueried, []);
   assert.equal(
     anthropic.calls.length,
@@ -457,11 +417,6 @@ test("listRows delegates to the store", () => {
 });
 
 test("a manual run that races an in-flight run is a no-op (skippedBusy)", async () => {
-  // Seeded with a throwing default rather than `null`: TS cannot see that a
-  // Promise executor runs synchronously, so a `| null` seed narrows to `null`
-  // here and the release below degrades to an optional call. That call silently
-  // no-ops if the resolver were ever not captured, and the test then hangs on
-  // `await first` instead of failing. This fails loudly at the same line.
   let release = (): void => {
     throw new Error("gate resolver was never captured");
   };
@@ -482,7 +437,7 @@ test("a manual run that races an in-flight run is a no-op (skippedBusy)", async 
     ],
     createAnthropicClient: () => ({
       fetchCostReport: async () => {
-        await gate; // hold the first run open
+        await gate;
         return [];
       },
     }),
@@ -539,19 +494,16 @@ test("start() schedules the initial and nightly runs; stop() clears them", async
   assert.equal(intervals.length, 1);
   assert.equal(intervals[0].ms, RECONCILIATION_INTERVAL_MS);
 
-  // Calling start() again must not double-schedule.
   service.start();
   assert.equal(timeouts.length, 1);
   assert.equal(intervals.length, 1);
 
-  // Firing the initial handler triggers a run (one key configured).
   timeouts[0].handler();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(loaded, 1);
 
   service.stop();
   assert.deepEqual(clearedIntervals, [intervals[0].id]);
-  // The initial handle was cleared to null after firing, so only the interval is cleared.
   assert.deepEqual(clearedTimeouts, []);
 });
 

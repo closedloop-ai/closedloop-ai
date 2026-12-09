@@ -28,7 +28,6 @@ function dispositions(requests: MeshRequest[]) {
     .map((request) => request.body);
 }
 
-/** Deliver one message naming `subjectPath`, then return the live runtime. */
 async function deliveredRuntime(
   harness: ReturnType<typeof createMeshHarness>,
   overrides: Parameters<ReturnType<typeof createMeshHarness>["runtime"]>[0] = {}
@@ -80,8 +79,6 @@ describe("Session Mesh engagement", () => {
     expect(acknowledged).toHaveLength(1);
     expect(acknowledged[0]).toMatchObject({ messageId });
     expect(String(acknowledged[0]?.reason)).toContain(subjectPath);
-    // Engagement is purely textual. Any classification or enrichment call added
-    // to `observe` would show up here as a request to some other path.
     expect(
       [
         ...new Set(
@@ -89,9 +86,6 @@ describe("Session Mesh engagement", () => {
         ),
       ].sort()
     ).toEqual([
-      // The claim publish and the presence/inbox poll are the pre-existing
-      // lifecycle traffic. Anything else here would be a classification or
-      // enrichment call added to `observe`, which must never happen.
       "/session-mesh/inbox",
       "/session-mesh/inbox/disposition",
       "/session-mesh/messages",
@@ -101,9 +95,6 @@ describe("Session Mesh engagement", () => {
 
   it("threads the resolved git toplevel into engagement, so an absolute path a Bash command named still matches", async () => {
     const harness = createMeshHarness();
-    // A Bash command carries no `apply_patch` header, so `nativeFiles` yields
-    // nothing: this path reaches matching only if the runtime hands engagement
-    // the toplevel it resolved for the same event.
     const runtime = await deliveredRuntime(harness, {
       resolveWorkspace: () =>
         Promise.resolve({
@@ -116,10 +107,10 @@ describe("Session Mesh engagement", () => {
     });
     harness.state.inboxFor = () => [];
     await runtime.handle(
-      sessionEvent("PreToolUse", "session-1", {
+      sessionEvent("PostToolUse", "session-1", {
         tool_name: "Bash",
         tool_use_id: "toolu_bash_1",
-        tool_input: { command: `pnpm vitest run /repo/${subjectPath}` },
+        tool_input: { command: `git commit -m wip /repo/${subjectPath}` },
       })
     );
     await runtime.whenIdle();
@@ -173,7 +164,6 @@ describe("Session Mesh engagement", () => {
       })
     ).toHaveLength(1);
     now += 1;
-    // A second observation of the same subject is not a second engagement.
     expect(
       engagement.observe({
         sourceKey: "source",
@@ -184,11 +174,48 @@ describe("Session Mesh engagement", () => {
     ).toHaveLength(0);
     const asked = engagement.pendingPrompts("source", "claude:a");
     expect(asked).toHaveLength(1);
-    // Composing a prompt is not asking it, so it stays pending until the hook
-    // confirms the context reached the model.
     expect(engagement.pendingPrompts("source", "claude:a")).toHaveLength(1);
     engagement.markPrompted("source", "claude:a", asked);
     expect(engagement.pendingPrompts("source", "claude:a")).toHaveLength(0);
+  });
+
+  it("asks again the prompts of a context that was dropped before any hook printed it, and only that context's (ISS-14143)", () => {
+    const engagement = new SessionMeshEngagement({ now: () => 1000 });
+    engagement.recordDelivery({
+      sourceKey: "source",
+      agentId: "claude:a",
+      messageId,
+      summary: `Peer owns ${subjectPath}`,
+      paths: [],
+    });
+    engagement.observe({
+      sourceKey: "source",
+      agentId: "claude:a",
+      files: [`/repo/${subjectPath}`],
+      text: "",
+    });
+    const dropped = { additionalContext: "roster" };
+    const printed = { additionalContext: "printed" };
+    engagement.markPromptedFor(
+      {
+        sourceKey: "source",
+        agentId: "claude:a",
+        prompts: engagement.pendingPrompts("source", "claude:a"),
+      },
+      dropped
+    );
+    const whileCached = engagement.pendingPrompts("source", "claude:a");
+
+    engagement.releasePromptsOf(printed);
+    const afterAnotherContext = engagement.pendingPrompts("source", "claude:a");
+    engagement.releasePromptsOf(dropped);
+
+    expect([whileCached, afterAnotherContext]).toEqual([[], []]);
+    expect(
+      engagement
+        .pendingPrompts("source", "claude:a")
+        .map((item) => item.messageId)
+    ).toEqual([messageId]);
   });
 
   it("matches a ticket slug the delivered summary named", () => {
@@ -248,8 +275,6 @@ describe("Session Mesh engagement", () => {
       request.path === "/session-mesh/inbox/disposition"
         ? new Response(JSON.stringify({ success: false }), { status: 400 })
         : undefined;
-    // An older server rejecting a shape it does not know must not wedge the queue
-    // behind bytes that can never be accepted.
     await deliveredRuntime(harness);
     expect(
       harness
@@ -290,8 +315,6 @@ describe("Session Mesh engagement bounds and matching", () => {
     const harness = createMeshHarness();
     const runtime = await deliveredRuntime(harness);
     harness.state.inboxFor = () => [];
-    // The Mesh context block is already in this session's context, so quoting
-    // the subject back to a sibling must not count as working on it.
     await runtime.handle(
       sessionEvent("PreToolUse", "session-1", {
         tool_name: "SendMessage",
@@ -321,7 +344,6 @@ describe("Session Mesh engagement bounds and matching", () => {
         text: "",
       });
     }
-    // Nothing was delivered to any of them, so nothing may be tracked.
     expect(engagement.pendingPrompts("source", "claude:0")).toHaveLength(0);
   });
 });
@@ -336,7 +358,6 @@ describe("Session Mesh engagement observation scope", () => {
       summary: `Peer owns ${subjectPath}`,
       paths: [],
     });
-    // Delivered paths are always `/`-separated; a Windows tool path is not.
     expect(
       engagement.observe({
         sourceKey: "source",
@@ -356,8 +377,6 @@ describe("Session Mesh engagement observation scope", () => {
       summary: "Peer is rewriting ISS-11435 reporting",
       paths: [],
     });
-    // Nearly every comment in this repo cites a slug, so scanning `new_string`
-    // would make writing any such comment read as engagement.
     expect(
       engagement.observe({
         sourceKey: "source",
@@ -377,9 +396,6 @@ describe("Session Mesh engagement observation scope", () => {
       summary: `Peer owns ${subjectPath}`,
       paths: [],
     });
-    // A Bash command is not an `apply_patch` header, so `nativeFiles` yields
-    // nothing and this absolute path reaches matching ONLY through the text
-    // extractor. Without the root it fails the prefix test and is dropped.
     expect(
       engagement.observe({
         sourceKey: "source",

@@ -1,12 +1,3 @@
-/**
- * ISS-12017: the vibe seed's stage list and its `onlyStages` filter.
- *
- * The integrity cases run against the real ordered list (`VIBE_SEED_STAGES`)
- * plus the golden ingest's models, so a stage added with a typo'd model name or
- * a model already claimed elsewhere fails here. The filter cases drive
- * `runVibeSeed` itself with substitute stages against a real two-session store,
- * with the database and identity writer mocked at their module boundaries.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -36,8 +27,6 @@ vi.mock("../vibe-seed/core/local-trusted-identity", async (importOriginal) => {
 vi.mock("../vibe-seed/core/row-counts", () => ({
   countRowsByModel: mocks.countRowsByModel,
 }));
-// The check itself is driven by core/seed-integrity.test.ts; here only its
-// wiring into the run is under test.
 vi.mock("../vibe-seed/core/seed-integrity", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../vibe-seed/core/seed-integrity")>();
@@ -75,6 +64,7 @@ import {
 import type { VibeSeedContext, VibeSeedStage } from "../vibe-seed/stage";
 import { selectStages } from "../vibe-seed/stage-selection";
 import { VIBE_SEED_STAGES } from "../vibe-seed/stages";
+import { parseVibeSeedArgs } from "../vibe-seed/vibe-seed";
 import { NEWER_SESSION, withTwoSessionStore } from "./vibe-seed-store-fixture";
 
 const DATABASE_URL =
@@ -255,6 +245,17 @@ describe("runVibeSeed with onlyStages", () => {
       rowCounts: { ProjectTeam: 3 },
     });
     expect(process.env.DATABASE_URL).toBe(DATABASE_URL);
+    expect(mocks.ensureSeedIdentity).toHaveBeenCalledWith(NOW);
+  });
+
+  it("rejects the retired --switch-document-comments flag (ISS-14088)", () => {
+    expect(() =>
+      parseVibeSeedArgs([
+        "--database-url",
+        DATABASE_URL,
+        "--switch-document-comments",
+      ])
+    ).toThrow();
   });
 
   it("seeds the API-key view after integrity on a successful full run without plaintext output", async () => {

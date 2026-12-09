@@ -94,8 +94,6 @@ describe("createGitHubConnectReturnWatch", () => {
     expect(bringWindowToFront).toHaveBeenCalledTimes(1);
   });
 
-  // A first read that fails is not evidence the connection was already there:
-  // the caller only asks while the reader is not connected.
   it("still activates when the first read failed", async () => {
     const { watch, bringWindowToFront } = watchWith([undefined, true]);
 
@@ -150,7 +148,6 @@ describe("createGitHubConnectReturnWatch", () => {
     watch.start();
     await vi.advanceTimersByTimeAsync(POLL_MS);
 
-    // Two immediate reads (one per start), then ONE poll — not two.
     expect(readConnected).toHaveBeenCalledTimes(3);
   });
 });

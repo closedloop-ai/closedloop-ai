@@ -29,7 +29,6 @@ import {
 } from "../telemetry/spans";
 import { ORG_A } from "./edge-harness";
 
-/** Refuses every bearer and every publish, for a test that never reaches either. */
 const REFUSING_INTERNAL: InternalHandlerOptions = {
   verifyOidc: () =>
     Promise.resolve({
@@ -39,7 +38,6 @@ const REFUSING_INTERNAL: InternalHandlerOptions = {
   bus: { publish: () => Promise.reject(new Error("unexpected publish")) },
 };
 
-/** Realtime's HTTP request handling as production wires it, on an unstarted server. */
 export function realtimeHttpServer(deps: {
   readiness: Readiness;
   internal?: Partial<InternalHandlerOptions>;
@@ -52,7 +50,6 @@ export function realtimeHttpServer(deps: {
   );
 }
 
-/** Listens on an ephemeral loopback port and resolves the base URL. */
 export async function listenHttp(server: HttpServer): Promise<string> {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -61,16 +58,10 @@ export async function listenHttp(server: HttpServer): Promise<string> {
 
 export type RawResponse = {
   status: number;
-  /** Lower-cased names. */
   headers: Record<string, string>;
-  /** De-chunked. */
   body: string;
 };
 
-/**
- * Writes `requestText` byte for byte and reads until the server closes, so no
- * client normalizes the target, the method, the framing or the Host header.
- */
 export function rawRequest(
   baseUrl: string,
   requestText: string
@@ -89,7 +80,6 @@ export function rawRequest(
   });
 }
 
-/** A raw HTTP/1.1 request with a content-length, closing after one answer. */
 export function rawText(
   method: string,
   target: string,
@@ -106,7 +96,6 @@ export function rawText(
   ].join("\r\n");
 }
 
-/** A raw `Transfer-Encoding: chunked` POST, one chunk per string. */
 export function rawChunkedPost(
   target: string,
   headers: string[],
@@ -126,7 +115,6 @@ export function rawChunkedPost(
   ].join("\r\n");
 }
 
-/** An answer reduced to what a parity row pins: status, body and the named headers. */
 export type Framing = {
   status: number;
   body: string;
@@ -157,7 +145,6 @@ export const JSON_HEADERS = [
   "content-length",
 ] as const;
 
-/** No body, `content-length: 0`, never cached; read with {@link EMPTY_HEADERS}. */
 export function emptyNoStore(status: number): Framing {
   return {
     status,
@@ -166,7 +153,6 @@ export function emptyNoStore(status: number): Framing {
   };
 }
 
-/** A compact JSON body, never cached; read with {@link JSON_HEADERS}. */
 export function jsonAnswer(status: number, value: unknown): Framing {
   const body = JSON.stringify(value);
   return {
@@ -180,7 +166,6 @@ export function jsonAnswer(status: number, value: unknown): Framing {
   };
 }
 
-/** Every record handed to the mocked `recordInternalRequest`, in order. */
 export function recordedRequests(): InternalRequestRecord[] {
   return vi.mocked(recordInternalRequest).mock.calls.map(([record]) => record);
 }
@@ -189,17 +174,11 @@ export type ParityServer = {
   baseUrl: string;
   readiness: Readiness;
   publish: Mock<RealtimeBus["publish"]>;
-  /** The bucket's clock, in ms. */
   clock: { now: number };
-  /** Swap `verify` to change how the next bearer is judged. */
   oidc: { verify: InternalOidcVerifier };
   close: () => Promise<void>;
 };
 
-/**
- * The parity suites' server: the fixture's real OIDC verifier, a bus that
- * accepts, a pinned bucket clock and a Bus-only readiness.
- */
 export async function startParityServer(
   fixture: OidcFixture
 ): Promise<ParityServer> {
@@ -241,12 +220,10 @@ export const PUBLISH_BODY = {
   data: { id: "x1" },
 };
 export const REVOKE_BODY = { target: { orgId: ORG_A } };
-/** A body each internal path accepts. */
 export const VALID_BODY = {
   [RealtimeInternalPath.Publish]: PUBLISH_BODY,
   [RealtimeInternalPath.Revoke]: REVOKE_BODY,
 };
-/** What a {@link VALID_BODY} adds to its record, beyond path, status and auth. */
 export const DESCRIBED = {
   [RealtimeInternalPath.Publish]: { kind: PROBE_KIND, type: PROBE_TYPE },
   [RealtimeInternalPath.Revoke]: { revokeTarget: RevokeTargetField.Org },

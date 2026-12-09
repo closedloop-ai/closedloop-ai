@@ -13,7 +13,6 @@ import {
 } from "@repo/api/src/types/branch";
 import { BranchViewSyncErrorCode } from "@repo/api/src/types/branch-view";
 import { DocumentType } from "@repo/api/src/types/document";
-import { GitHubPRState as ApiGitHubPRState } from "@repo/api/src/types/github";
 import {
   ArtifactType,
   ReviewDecision as DbReviewDecision,
@@ -23,12 +22,9 @@ import {
 } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import type * as GitHubModule from "@repo/github";
-import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as postPullRequestAlias } from "@/app/artifact-links/pull-requests/route";
 import { branchCommentsService } from "@/app/branches/branch-comments-service";
 import { stampBranchFirstPush } from "@/app/branches/branch-push-state";
-import { branchReadService } from "@/app/branches/branch-read-service";
 import { branchService } from "@/app/branches/branch-service";
 import { refreshBranchFileChangeCache } from "@/app/branches/file-cache-service";
 import { githubService } from "@/app/integrations/github/service";
@@ -44,11 +40,9 @@ import {
   linkValidSessionToBranch,
 } from "../utils/db-helpers";
 import {
-  expectSuccess,
   flushPendingPromises,
   handlePushWithTestObservation as handlePush,
   persistedSidecarAuthority,
-  routeContext,
   seedBranchWithCurrentPr,
   withFixtureHeadAuthority,
 } from "./branch-artifact-flow-helpers";
@@ -58,6 +52,7 @@ import {
   makeGrantedClaimDeps,
   pushEvent,
   seedBranchTestContext,
+  settledBranchReads,
   stampBranchSessionPushes,
   type TestContext,
 } from "./branch-artifact-test-helpers";
@@ -121,11 +116,6 @@ vi.mock("@repo/github", async (importOriginal) => {
           currentTestContext
         )
       ),
-    getSinglePullRequest: async (...args: unknown[]) =>
-      withFixtureHeadAuthority(
-        await mockGetSinglePullRequest(...args),
-        currentTestContext
-      ),
     GitHubProviderResultStatus: actual.GitHubProviderResultStatus,
     listPullRequestIssueCommentsWithProviderResult: async (
       ...args: unknown[]
@@ -149,11 +139,6 @@ vi.mock("@repo/github", async (importOriginal) => {
 });
 
 vi.mock("@repo/github/installation-auth", () => ({
-  // Spy wrapper (not a bare vi.fn implementation) so restore/reset passes can
-  // never strip the marker client the services thread into @repo/github reads.
-  // The spy's result is awaited so a test can inject a mint rejection with
-  // mockRejectedValueOnce; its resolved value is otherwise ignored and the
-  // marker client is always returned.
   getInstallationOctokit: async (installationId: string) => {
     await mockGetInstallationOctokit(installationId);
     return mockOctokit;
@@ -438,9 +423,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
           title: "Activation relink PR",
         }
       );
-      // PLN-1742 M5: no OAuth code exchange — the claim verifies the
-      // installation through the injected app-JWT lookup, so the only real
-      // fetch left is the installation-repositories walk.
       const fetchMock = vi.fn().mockResolvedValueOnce({
         ok: true,
         headers: { get: vi.fn().mockReturnValue(null) },
@@ -837,12 +819,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         prNumber: 4128,
         title: "Active branch collision",
       });
-      // Pre-D2, a re-installed/duplicate repo could own a SECOND branch row for
-      // the same (org, repoFullName, branchName) under a different repositoryId,
-      // splitting PR state across two rows. The D2 identity key now makes that
-      // row structurally impossible: the duplicate insert is rejected, so a
-      // single row owns the branch's PR state. (Reconciling the stale
-      // installation repo itself is Phase 2 reconciliation work.)
       const oldInstallation = await seedStaleInstallation(
         ctx,
         "branch-collision-old"
@@ -852,8 +828,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         throw new Error("Failed to seed stale repository");
       }
 
-      // The stale repo shares (org, repoFullName, branchName) with the active
-      // branch, so the D2 unique index rejects the duplicate with P2002.
       await expect(
         seedBranchWithCurrentPr(
           {
@@ -922,18 +896,18 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
       );
 
       await expect(
-        branchReadService.getBranchDetail(
+        settledBranchReads.getBranchDetail(
           ctx.organizationId,
           localResult.value.id
         )
       ).resolves.toBeNull();
       await expect(
-        branchReadService.listBranches(ctx.organizationId, {
+        settledBranchReads.listBranches(ctx.organizationId, {
           limit: 50,
           offset: 0,
           repository: [ctx.repositoryFullName],
           search: "Foreign searchable PR",
-          status: [BranchStatus.Open],
+          status: [BranchStatus.Draft],
         })
       ).resolves.toMatchObject({
         items: [],
@@ -942,180 +916,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
     });
   });
 
-  it("verifies live GitHub state for the deprecated pull-request alias when payload includes headSha", async () => {
-    // ISS-11104: committed — the live-verify path opens its own budgeted tx.
-    await runCommittedBranchTest(async (ctx) => {
-      const [, repoName] = ctx.repositoryFullName.split("/");
-      mockGetSinglePullRequest.mockResolvedValueOnce({
-        githubId: "980098",
-        number: 98,
-        title: "Live legacy alias PR",
-        htmlUrl: `https://github.com/${ctx.repositoryFullName}/pull/98`,
-        headBranch: "FEA-1116-alias-live-head",
-        baseBranch: "main",
-        state: ApiGitHubPRState.Open,
-        mergedAt: null,
-        closedAt: null,
-        authorLogin: "author",
-        isDraft: false,
-        headSha: "live-head-sha",
-        baseSha: "base-sha",
-      });
-      const response = await postPullRequestAlias(
-        new NextRequest(
-          "https://api.example.test/artifact-links/pull-requests",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              projectId: ctx.projectId,
-              title: "Payload legacy alias PR",
-              externalUrl: `https://github.com/${ctx.repositoryFullName}/pull/98`,
-              number: 98,
-              githubId: "980098",
-              headBranch: "FEA-1116-alias-payload-head",
-              baseBranch: "main",
-              headSha: "live-head-sha",
-              state: ApiGitHubPRState.Open,
-            }),
-          }
-        ),
-        routeContext({})
-      );
-      const result = await expectSuccess<{ id: string }>(response);
-      const branch = await findBranchArtifact(
-        ctx.repositoryId,
-        "FEA-1116-alias-live-head"
-      );
-      expect(branch).toMatchObject({
-        artifactId: result.id,
-        headSha: "live-head-sha",
-        headShaSource: BranchHeadShaSource.PullRequestWebhook,
-      });
-      expect(mockGetInstallationOctokit).toHaveBeenCalledWith(
-        ctx.installationId
-      );
-      expect(mockGetSinglePullRequest).toHaveBeenCalledWith(
-        mockOctokit,
-        "owner",
-        repoName,
-        98,
-        expect.anything()
-      );
-      const pullRequestDetail = await withDb((db) =>
-        db.pullRequestDetail.findFirst({
-          where: {
-            branchArtifactId: result.id,
-            repositoryId: ctx.repositoryId,
-          },
-        })
-      );
-      expect(pullRequestDetail).toMatchObject({
-        title: "Live legacy alias PR",
-        htmlUrl: `https://github.com/${ctx.repositoryFullName}/pull/98`,
-      });
-    });
-  });
-
-  it("rejects the deprecated pull-request alias when headSha cannot be resolved", async () => {
-    await autoRollbackTransaction(async () => {
-      const ctx = await setupContext();
-      const [, repoName] = ctx.repositoryFullName.split("/");
-      const response = await postPullRequestAlias(
-        new NextRequest(
-          "https://api.example.test/artifact-links/pull-requests",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              projectId: ctx.projectId,
-              title: "Legacy alias PR without head",
-              externalUrl: `https://github.com/${ctx.repositoryFullName}/pull/101`,
-              number: 101,
-              githubId: "101101",
-              headBranch: "FEA-1116-missing-head",
-              baseBranch: "main",
-              state: ApiGitHubPRState.Open,
-            }),
-          }
-        ),
-        routeContext({})
-      );
-      expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toMatchObject({
-        success: false,
-        error: "Pull request head SHA could not be resolved",
-        code: "pull_request_head_unavailable",
-      });
-      expect(mockGetSinglePullRequest).toHaveBeenCalledWith(
-        mockOctokit,
-        "owner",
-        repoName,
-        101,
-        expect.anything()
-      );
-      const branch = await withDb((db) =>
-        db.branchDetail.findFirst({
-          where: {
-            repositoryId: ctx.repositoryId,
-            branchName: "FEA-1116-missing-head",
-          },
-        })
-      );
-      expect(branch).toBeNull();
-    });
-  });
-
-  it("rejects the deprecated pull-request alias when the installation client mint fails", async () => {
-    await autoRollbackTransaction(async () => {
-      const ctx = await setupContext();
-      mockGetInstallationOctokit.mockRejectedValueOnce(
-        new Error("token exchange failed")
-      );
-
-      const response = await postPullRequestAlias(
-        new NextRequest(
-          "https://api.example.test/artifact-links/pull-requests",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              projectId: ctx.projectId,
-              title: "Legacy alias PR with failed mint",
-              externalUrl: `https://github.com/${ctx.repositoryFullName}/pull/102`,
-              number: 102,
-              githubId: "102102",
-              headBranch: "FEA-1116-mint-failure",
-              baseBranch: "main",
-              state: ApiGitHubPRState.Open,
-            }),
-          }
-        ),
-        routeContext({})
-      );
-
-      // A mint rejection resolves to the same typed BadRequest as an
-      // unresolvable head instead of escaping as a route 500.
-      expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toMatchObject({
-        success: false,
-        error: "Pull request head SHA could not be resolved",
-        code: "pull_request_head_unavailable",
-      });
-      expect(mockGetSinglePullRequest).not.toHaveBeenCalled();
-      const branch = await withDb((db) =>
-        db.branchDetail.findFirst({
-          where: {
-            repositoryId: ctx.repositoryId,
-            branchName: "FEA-1116-mint-failure",
-          },
-        })
-      );
-      expect(branch).toBeNull();
-    });
-  });
-
-  // PLN-1099 Phase 2: explicit push state (`firstPushedAt`/`pushSource`) is
-  // set-once by the EARLIEST verified evidence and converges across producers
-  // (webhook + desktop session) in any delivery order, never derived from
-  // `headShaSource` or row existence.
   describe("push-state reconciliation (PRD-510 FR2)", () => {
     const ZERO_SHA = "0".repeat(40);
 
@@ -1140,7 +940,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         );
         expect(branch.pushSource).toBe(BranchPushSource.Webhook);
 
-        // A later sequential push must NOT move the earliest stamp forward.
         await handlePush(
           pushEvent(ctx, {
             branchName,
@@ -1199,8 +998,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         const ctx = await setupContext();
         const branchName = "FEA-2129-session-first";
 
-        // Desktop producer: create the branch row un-pushed (no head), then a
-        // C1-verified in-session push stamps session evidence at T1.
         const created = await branchService.upsertBranchArtifact({
           organizationId: ctx.organizationId,
           repositoryId: ctx.repositoryId,
@@ -1221,7 +1018,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
           )
         );
 
-        // A later webhook push (T2 > T1) must not override the session stamp.
         await handlePush(
           pushEvent(ctx, {
             branchName,
@@ -1262,7 +1058,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         );
         expect(branch.pushSource).toBe(BranchPushSource.Webhook);
 
-        // The desktop later syncs a session whose push happened earlier (T1<T2).
         await withDb((db) =>
           stampBranchFirstPush(
             db,
@@ -1327,8 +1122,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         throw new Error("Expected local branch materialization to succeed");
       }
 
-      // Give both branches the same Wrote + verified-session-push Product
-      // evidence so this remains a repository-scoped head-enrichment test.
       const primarySessionId = await linkValidSessionToBranch({
         organizationId: ctx.organizationId,
         userId: ctx.userId,
@@ -1347,7 +1140,7 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
       );
 
       await expect(
-        branchReadService.getBranchDetail(
+        settledBranchReads.getBranchDetail(
           ctx.organizationId,
           primaryResult.value.id
         )
@@ -1356,7 +1149,7 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         dataState: BranchDataState.Ready,
       });
       await expect(
-        branchReadService.getBranchDetail(
+        settledBranchReads.getBranchDetail(
           ctx.organizationId,
           sidecarResult.value.id
         )
@@ -1384,7 +1177,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
       );
       await flushWaitUntil();
 
-      // The push enriches only the primary branch and records its prior head.
       const pushedBranch = await findBranchArtifact(
         ctx.repositoryId,
         branchName
@@ -1395,12 +1187,12 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         headShaSource: BranchHeadShaSource.PushWebhook,
         lastPushBeforeSha: "parent-head-sha",
       });
-      const list = await branchReadService.listBranches(ctx.organizationId, {
+      const list = await settledBranchReads.listBranches(ctx.organizationId, {
         limit: 50,
         offset: 0,
         repository: [ctx.repositoryFullName],
         search: branchName,
-        status: [BranchStatus.Open],
+        status: [BranchStatus.Draft],
       });
       expect(list.items).toEqual([
         expect.objectContaining({
@@ -1409,7 +1201,7 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
           dataState: BranchDataState.Ready,
           prNumber: null,
           sessionIds: [primarySessionId],
-          status: BranchStatus.Open,
+          status: BranchStatus.Draft,
         }),
       ]);
       await expect(
@@ -1424,8 +1216,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         prUrl: null,
       });
 
-      // Repository-scoped isolation: the primary-repo push did NOT touch the
-      // sidecar's head — its source stays the original ExplicitSync, not PushWebhook.
       const sidecarBefore = await findBranchArtifact(
         sidecarRepository.id,
         branchName
@@ -1434,15 +1224,13 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         artifactId: sidecarResult.value.id,
         headShaSource: BranchHeadShaSource.ExplicitSync,
       });
-      // The sidecar stays visible under its own repo scope, keyed to its own
-      // session (its Ready detail was already asserted pre-push above).
       await expect(
-        branchReadService.listBranches(ctx.organizationId, {
+        settledBranchReads.listBranches(ctx.organizationId, {
           limit: 50,
           offset: 0,
           repository: [sidecarFullName],
           search: branchName,
-          status: [BranchStatus.Open],
+          status: [BranchStatus.Draft],
         })
       ).resolves.toMatchObject({
         items: [
@@ -1475,11 +1263,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         branchName
       );
       expect(initialBranch.deletedAt).toBeNull();
-      // FEA-4225 corpus eligibility also needs ≥1 valid linked session. Attach
-      // one to the artifact the first push materialized, so the delete/recreate
-      // listing assertions below keep testing ref lifecycle rather than the
-      // session gate. The artifact id is stable across the tombstone/recreate
-      // cycle, so this single link covers every later read.
       const sessionId = await linkValidSessionToBranch({
         organizationId: ctx.organizationId,
         userId: ctx.userId,
@@ -1487,12 +1270,12 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         label: branchName,
       });
 
-      let list = await branchReadService.listBranches(ctx.organizationId, {
+      let list = await settledBranchReads.listBranches(ctx.organizationId, {
         limit: 50,
         offset: 0,
         repository: [ctx.repositoryFullName],
         search: branchName,
-        status: [BranchStatus.Open],
+        status: [BranchStatus.Draft],
       });
       expect(list.items).toEqual([
         expect.objectContaining({
@@ -1500,7 +1283,7 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
           dataState: BranchDataState.Ready,
           prNumber: null,
           sessionIds: [sessionId],
-          status: BranchStatus.Open,
+          status: BranchStatus.Draft,
         }),
       ]);
 
@@ -1518,12 +1301,12 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         branchName
       );
       expect(tombstonedBranch.deletedAt).toEqual(expect.any(Date));
-      list = await branchReadService.listBranches(ctx.organizationId, {
+      list = await settledBranchReads.listBranches(ctx.organizationId, {
         limit: 50,
         offset: 0,
         repository: [ctx.repositoryFullName],
         search: branchName,
-        status: [BranchStatus.Open],
+        status: [BranchStatus.Draft],
       });
       expect(list.items).toEqual([]);
 
@@ -1546,12 +1329,12 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         headSha: "head-before-delete",
         lastPushBeforeSha: zeroSha,
       });
-      list = await branchReadService.listBranches(ctx.organizationId, {
+      list = await settledBranchReads.listBranches(ctx.organizationId, {
         limit: 50,
         offset: 0,
         repository: [ctx.repositoryFullName],
         search: branchName,
-        status: [BranchStatus.Open],
+        status: [BranchStatus.Draft],
       });
       expect(list.items).toEqual([]);
 
@@ -1574,12 +1357,12 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         headSha: "head-after-recreate",
         lastPushBeforeSha: zeroSha,
       });
-      list = await branchReadService.listBranches(ctx.organizationId, {
+      list = await settledBranchReads.listBranches(ctx.organizationId, {
         limit: 50,
         offset: 0,
         repository: [ctx.repositoryFullName],
         search: branchName,
-        status: [BranchStatus.Open],
+        status: [BranchStatus.Draft],
       });
       expect(list.items).toEqual([
         expect.objectContaining({
@@ -1587,7 +1370,7 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
           dataState: BranchDataState.Ready,
           prNumber: null,
           sessionIds: [sessionId],
-          status: BranchStatus.Open,
+          status: BranchStatus.Draft,
         }),
       ]);
 
@@ -1609,12 +1392,12 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         headSha: "head-after-recreate",
         lastPushBeforeSha: zeroSha,
       });
-      list = await branchReadService.listBranches(ctx.organizationId, {
+      list = await settledBranchReads.listBranches(ctx.organizationId, {
         limit: 50,
         offset: 0,
         repository: [ctx.repositoryFullName],
         search: branchName,
-        status: [BranchStatus.Open],
+        status: [BranchStatus.Draft],
       });
       expect(list.items).toEqual([
         expect.objectContaining({
@@ -1622,7 +1405,7 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
           dataState: BranchDataState.Ready,
           prNumber: null,
           sessionIds: [sessionId],
-          status: BranchStatus.Open,
+          status: BranchStatus.Draft,
         }),
       ]);
     });
@@ -1650,8 +1433,6 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         deletedAt: expect.any(Date),
         headSha: null,
       });
-      // Seeded before the recreate so the later create push is the only
-      // variable that flips this branch back into the corpus.
       const sessionId = await linkValidSessionToBranch({
         organizationId: ctx.organizationId,
         userId: ctx.userId,
@@ -1697,12 +1478,12 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
         lastPushBeforeSha: zeroSha,
       });
 
-      const list = await branchReadService.listBranches(ctx.organizationId, {
+      const list = await settledBranchReads.listBranches(ctx.organizationId, {
         limit: 50,
         offset: 0,
         repository: [ctx.repositoryFullName],
         search: branchName,
-        status: [BranchStatus.Open],
+        status: [BranchStatus.Draft],
       });
       expect(list.items).toEqual([
         expect.objectContaining({
@@ -1710,18 +1491,13 @@ describe.skipIf(!hasDatabase)("branch artifact API integration flows", () => {
           dataState: BranchDataState.Ready,
           prNumber: null,
           sessionIds: [sessionId],
-          status: BranchStatus.Open,
+          status: BranchStatus.Draft,
         }),
       ]);
     });
   });
 });
 
-/**
- * An UNINSTALLED installation already owning `ctx`'s repository — the stale row
- * a reinstall has to relink away from. `slug` only keeps the installation and
- * account ids unique per case.
- */
 function seedStaleInstallation(ctx: TestContext, slug: string) {
   return withDb((db) =>
     db.gitHubInstallation.create({

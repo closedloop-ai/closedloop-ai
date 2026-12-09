@@ -12,14 +12,6 @@ import {
   settingsPanelRoute,
 } from "./settings-live-page";
 
-// ISS-11361 Target sidebar, entry 21 of 62: Profile (Tool page).
-// The live Settings page at `/<org>/settings?panel=profile`
-// (`apps/app/.../[orgSlug]/settings/page.tsx`): the Settings dialog, with its
-// rail and the Profile panel, over the app frame. Each story is one state the
-// live page reaches from its reads.
-// The profile, email and sign-in method rows read Clerk; Storybook's Clerk
-// stand-in is the signed-in user.
-
 const meta = {
   title: "Surfaces/Workspace Menu/Settings/Profile",
   tags: ["stable"],
@@ -43,7 +35,6 @@ export const Default: Story = {
   },
 };
 
-/** The Settings authorization read is still in flight. */
 export const Loading: Story = {
   parameters: {
     appCore: {

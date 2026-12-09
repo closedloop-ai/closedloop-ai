@@ -1,16 +1,3 @@
-/**
- * @file ingest-pending-bytes-wiring.test.ts
- * @description ISS-8346 — the byte remainder driven through the REAL
- * `CollectorManager` import loop.
- *
- * `ingest-pending-bytes.test.ts` pins the ledger's rules against a bare tracker.
- * This file pins the wiring those rules are useless without: that the scan
- * actually sizes the pending set, that the loop subtracts each source's own
- * bytes as it lands, and that a population nothing could size is refused rather
- * than reported as an empty remainder. Delete the `measurePendingSourceBytes`
- * call from the scan and every case here fails; the unit suite stays green.
- */
-
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,18 +16,10 @@ afterEach(() => {
 });
 
 const SOURCE_COUNT = 3;
-/** Every source the same size, so the expected samples do not depend on order. */
 const SOURCE_BODY = "x".repeat(4096);
 const SOURCE_BYTES = SOURCE_BODY.length;
 const CODEX = ["codex"];
 
-/**
- * Drive one boot import over `sources`, sampling the remainder at each import.
- *
- * The sample is taken INSIDE `importSession`, which runs before the loop
- * completes that source — so the first sample is the whole pass and the last is
- * one source's worth short of empty.
- */
 async function runPass(
   dir: string,
   sources: string[]
@@ -59,16 +38,12 @@ async function runPass(
       },
     },
     stateDir: dir,
-    emit: () => {
-      // The dashboard event sink; this suite reads the manager directly.
-    },
+    emit: () => {},
     getCollectionMode: () => "watcher",
     cooperativeDelay: noopCooperativeDelay,
     historicalImportDelayMs: 25,
     catchupPollMs: null,
-    log: () => {
-      // Console observability has its own suite.
-    },
+    log: () => {},
     onBootImportComplete: () => resolveBootComplete?.(),
     collectors: [
       {
@@ -120,10 +95,6 @@ test("the import loop drains the remainder by each landed source's own bytes", a
 });
 
 test("a pending population nothing could size states no remainder at all", async () => {
-  // Reachable, not contrived: a source enumerated and then deleted before the
-  // scan reads it has no stat on either pass. Reporting 0 here would tell the
-  // onboarding estimate the corpus is parsed while the import is still running,
-  // and its high-water mark would hold that for the life of the process.
   const dir = mkdtempSync(join(tmpdir(), "ingest-pending-bytes-missing-"));
   try {
     const sources = [join(dir, "gone-0.jsonl"), join(dir, "gone-1.jsonl")];
@@ -138,9 +109,6 @@ test("a pending population nothing could size states no remainder at all", async
 });
 
 test("a source with no stat is sized by the fallback the scan pays for it", async () => {
-  // The batch-collector case, where `collectPendingSources` reads no stat at
-  // all: without this fallback an OpenCode pass would be permanently unmeasured
-  // and would withdraw the estimate for every harness beside it.
   const dir = mkdtempSync(join(tmpdir(), "ingest-pending-bytes-measure-"));
   try {
     const sized = join(dir, "sized.jsonl");
@@ -161,9 +129,6 @@ test("a source with no stat is sized by the fallback the scan pays for it", asyn
 });
 
 test("a partially sizable population reports the part it could measure", async () => {
-  // One vanished file must not withdraw the whole number. It contributes to
-  // neither the total nor any later subtraction, so the pair stays consistent
-  // and the only cost is that progress reads ahead by that file's bytes.
   const dir = mkdtempSync(join(tmpdir(), "ingest-pending-bytes-partial-"));
   try {
     const present = join(dir, "present.jsonl");

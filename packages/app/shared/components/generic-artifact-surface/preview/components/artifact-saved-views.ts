@@ -1,3 +1,7 @@
+import {
+  PERSISTED_COLLAPSED_GROUPS_SCHEMA,
+  type TableCollapsedGroups,
+} from "@repo/app/shared/lib/table-collapsed-groups";
 import { TableDatePreset } from "@repo/design-system/components/ui/filter-popover";
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import { TableSavedViewScope } from "@repo/design-system/components/ui/table-toolbar-model";
@@ -17,11 +21,8 @@ import type {
 } from "./artifact-list-model";
 
 export type SavedViewState = {
+  collapsedGroups?: TableCollapsedGroups;
   columnIds: string[];
-  /**
-   * Omitted — never null — on a surface with no date dimension, so restoring
-   * such a view cannot reintroduce a window the surface does not have.
-   */
   dateRange?: string;
   filters: ArtifactFilters;
   extensionFilters?: Record<string, CustomFieldFilter>;
@@ -44,12 +45,14 @@ export type SavedViewRecord = ArtifactSavedView & { state: SavedViewState };
 export function buildInitialSavedViews({
   columnIds,
   dateDimension,
+  defaultDateRange = DEFAULT_ARTIFACT_DATE_RANGE,
   initialFilters,
   metricKeys,
   statuses,
 }: {
   columnIds: string[];
   dateDimension: ArtifactDateDimension;
+  defaultDateRange?: string;
   initialFilters: ArtifactFilters;
   metricKeys: string[];
   statuses: {
@@ -61,7 +64,7 @@ export function buildInitialSavedViews({
     dateDimension.present ? { dateRange: range } : {};
   const defaultState = (): SavedViewState => ({
     columnIds,
-    ...seededRange(DEFAULT_ARTIFACT_DATE_RANGE),
+    ...seededRange(defaultDateRange),
     filters: initialFilters,
     groupBy: "none",
     groupOrder: "custom",
@@ -137,6 +140,14 @@ export const artifactSavedViewRecordSchema = z.object({
   name: z.string(),
   scope: z.enum(TableSavedViewScope),
   state: z.object({
+    collapsedGroups: z
+      .unknown()
+      .transform((raw) =>
+        raw === undefined
+          ? undefined
+          : PERSISTED_COLLAPSED_GROUPS_SCHEMA.parse(raw)
+      )
+      .optional(),
     columnIds: z.array(z.string()),
     metricKeys: z.array(z.string()),
     dateRange: z.string().refine(isArtifactDateRange).optional(),
@@ -147,6 +158,7 @@ export const artifactSavedViewRecordSchema = z.object({
       tags: z.array(z.string()),
       mineOnly: z.boolean(),
       favoritesOnly: z.boolean(),
+      hideCompleted: z.boolean().optional(),
       updatedPreset: z.enum(TableDatePreset).nullable(),
     }),
     customFieldFilters: z

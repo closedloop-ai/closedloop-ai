@@ -1,10 +1,3 @@
-/**
- * @file ingest-progress-tracker-guards.test.ts
- * @description ISS-11281: pins the early-return guards of the first-pass
- * ingest-progress tracker — a repeated `markPreparing`, a late `advance` for a
- * settled pass, a parked pass in the advancing check, and the frozen-scan
- * line's own throttle.
- */
 import assert from "node:assert/strict";
 import { Harness } from "@repo/lib/harness/types";
 import { describe, it } from "vitest";
@@ -61,8 +54,6 @@ describe("IngestProgressTracker guards", () => {
       }
       const logsFromLateAdvance = lines.slice(linesAfterSettle);
       const advancingAfterSettle = tracker.hasAdvancingPass(60_000);
-      // A later pass for the same harness re-enters the existing entry, which
-      // is where the late count becomes visible.
       tracker.beginPass(Harness.Claude, 1);
       return {
         logsFromLateAdvance,
@@ -78,9 +69,6 @@ describe("IngestProgressTracker guards", () => {
       false
     );
     assert.equal(late.advancingAfterSettle, false);
-    // Pins current behavior, filed as ISS-11321: the late advance bumps the
-    // settled pass's `processed` past its total (2 -> 3), so the next pass
-    // opens at 3/3 instead of 2/3.
     assert.deepEqual(late.byHarness, [
       { harness: Harness.Claude, total: 3, processed: 3 },
     ]);

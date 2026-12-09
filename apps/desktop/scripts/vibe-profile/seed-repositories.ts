@@ -11,13 +11,6 @@ const execFileAsync = promisify(execFile);
 const REPOSITORIES = ["acme-web", "agent-toolkit"] as const;
 const WORK_BRANCH = "feature/workspace";
 
-/**
- * Register profile-owned Acme repositories through Desktop's real identity
- * capture. Git ignores host config through the shared fixture environment;
- * ordinary empty fixture commits preserve normal hooks and let older Git
- * versions create named linked worktrees. Nothing fetches or pushes, and
- * interrupted fixture setup is repaired before its rows are counted.
- */
 export async function seedRepositories(
   db: SqliteAgentDatabase,
   profileDir: string,
@@ -75,7 +68,6 @@ export async function seedRepositories(
   };
 }
 
-/** Share fixture isolation across initialization and interrupted-run repair. */
 function git(
   cwd: string,
   args: string[]
@@ -87,7 +79,6 @@ function git(
   });
 }
 
-/** Ensure the fixture owns its default branch and canonical Acme remote. */
 async function prepareRepository(
   root: string,
   name: string,
@@ -115,7 +106,6 @@ async function prepareRepository(
     "refs/remotes/origin/HEAD",
     "refs/remotes/origin/main",
   ]);
-  // A previous prepare may have stopped after init or left an unborn branch.
   const hasMain = await git(root, [
     "rev-parse",
     "--verify",
@@ -138,7 +128,6 @@ async function prepareRepository(
   }
 }
 
-/** Recover only a linked fixture whose repository and branch were verified. */
 async function prepareWorktree(
   root: string,
   worktree: string,

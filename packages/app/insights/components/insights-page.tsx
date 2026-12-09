@@ -71,12 +71,6 @@ const SCOPE_LABELS: Record<InsightsScope, string> = {
 const SHARE_FEEDBACK_TIMEOUT_MS = 1800;
 const EMPTY_TEAM_OPTIONS: readonly InsightsTeamOption[] = [];
 
-/**
- * PostHog flag gating the customized-dashboard share link (FEA-2746). Reuses
- * the shared `emergent` prototype flag: while it is off, Share keeps its prior
- * behavior (period/scope/team only) and any inbound `?dash=` param is ignored.
- * Named locally per the per-surface flag-key convention.
- */
 export const SHARE_DASHBOARD_FEATURE_FLAG_KEY = "emergent";
 
 function getShareButtonLabel(feedback: "idle" | "copied" | "error"): string {
@@ -89,11 +83,6 @@ function getShareButtonLabel(feedback: "idle" | "copied" | "error"): string {
   return "Share";
 }
 
-/**
- * Shared Insights page rendered identically on web and desktop. Data arrives
- * through the injected InsightsDataSource port; scope switching is exposed only
- * when the shell advertises more than one scope.
- */
 export function InsightsPage({
   storageNamespace,
 }: {
@@ -105,15 +94,6 @@ export function InsightsPage({
   const shareDashboardEnabled = useFeatureFlagEnabled(
     SHARE_DASHBOARD_FEATURE_FLAG_KEY
   );
-  // Derive the shared snapshot reactively from the URL's `?dash=` token via the
-  // navigation port (works on web and desktop) rather than reading
-  // `location.search` once in an effect. Keying the decode on the raw token
-  // string keeps the object identity stable across unrelated re-renders, and —
-  // critically — clears the snapshot back to null when the param disappears on
-  // same-route navigation (e.g. the Insights nav link back to `/insights`),
-  // instead of leaving a stale override active until a full reload. Malformed or
-  // absent tokens decode to null, falling back to the recipient's stored (or
-  // default) dashboard.
   const searchParams = useSearchParamsValue();
   const shareDashboardToken = shareDashboardEnabled
     ? searchParams.get(SHARE_DASHBOARD_PARAM)
@@ -203,6 +183,11 @@ export function InsightsPage({
     }),
     [agentsQuery.data, deliveryQuery.data, utilizationQuery.data]
   );
+  const loadingSections = pendingSections([
+    [InsightsSection.Delivery, deliveryQuery],
+    [InsightsSection.Utilization, utilizationQuery],
+    [InsightsSection.Agents, agentsQuery],
+  ]);
   const comparisonSections: InsightsSectionData = useMemo(
     () => ({
       [InsightsSection.Delivery]: deliveryComparisonQuery.data,
@@ -300,7 +285,6 @@ export function InsightsPage({
         flashFeedback("copied");
       }
     } catch (error) {
-      // User dismissed the native share sheet — not an error to surface.
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
@@ -477,6 +461,7 @@ export function InsightsPage({
           comparisonSections={shouldLoadComparison ? comparisonSections : {}}
           getTileAvailability={getTileAvailability}
           githubConnect={source.githubConnect}
+          loadingSections={loadingSections}
           onAddTiles={handleOpenAddMetric}
           onEditTile={handleOpenEditMetric}
           pins={pins}
@@ -494,6 +479,7 @@ export function InsightsPage({
         getTileSettings={pins.getTileSettings}
         githubConnect={source.githubConnect}
         isPinned={pins.isPinned}
+        loadingSections={loadingSections}
         onOpenChange={handlePickerOpenChange}
         onPinTile={pins.pinTile}
         onReplaceTile={pins.replaceTile}
@@ -553,4 +539,12 @@ function neededSections(pinnedTileIds: string[]): Set<InsightsSection> {
     }
   }
   return sections;
+}
+
+function pendingSections(
+  reads: readonly (readonly [InsightsSection, { isLoading: boolean }])[]
+): ReadonlySet<InsightsSection> {
+  return new Set(
+    reads.flatMap(([section, read]) => (read.isLoading ? [section] : []))
+  );
 }

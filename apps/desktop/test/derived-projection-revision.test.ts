@@ -1,14 +1,3 @@
-/**
- * @file derived-projection-revision.test.ts
- * @description ISS-8741 — the durable descriptor that distinguishes a
- * last-known-good derived projection from a candidate replacement, and stamps
- * each with the source revision it was derived at.
- *
- * The expectations here are LITERAL strings written independently of the
- * formatter: the descriptor is a persisted value compared by byte equality, so a
- * test that re-derived its expectation from the encoder would stay green through
- * an encoding change that silently invalidates every stamped row on disk.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {

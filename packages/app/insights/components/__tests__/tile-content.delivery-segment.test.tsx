@@ -90,7 +90,6 @@ describe("Delivery repo segment drilldown (FEA-2993)", () => {
 
     expect(screen.getByTestId("mock-category-bar-chart")).toBeInTheDocument();
     expect(screen.queryByText(SELECT_PROMPT)).not.toBeInTheDocument();
-    // Clicking a bar is inert when the flag is off — no summary appears.
     fireEvent.click(screen.getByRole("button", { name: "Bar acme/web" }));
     expect(screen.queryByText(SHARE_ANY)).not.toBeInTheDocument();
   });
@@ -115,7 +114,6 @@ describe("Delivery repo segment drilldown (FEA-2993)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Bar acme/api" }));
 
     expect(screen.getByText("acme/api")).toBeInTheDocument();
-    // 6 of (10+6+4)=20 → 30%, ranked #2 of 3 repos.
     expect(screen.getByText(SHARE_API)).toBeInTheDocument();
     expect(screen.getByTestId("selected-key")).toHaveTextContent("acme/api");
     expect(screen.queryByText(SELECT_PROMPT)).not.toBeInTheDocument();

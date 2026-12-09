@@ -1,13 +1,3 @@
-/**
- * @file invocation-usage-cost-coverage.test.ts
- * @description ISS-8730 coverage pass for `src/main/cost/invocation-usage-cost.ts`.
- * Pins CURRENT behavior of the two exported cost-computation helpers —
- * `areInvocationUsageCountsValid` (the persistence gate) and
- * `invocationEstimatedCostUsd` (per-request-sum vs whole-fold pricing) —
- * across zero-cost, undefined-value, and reconciliation edge cases. Does not
- * change or "fix" the source; a surprising branch is pinned with a comment,
- * not altered.
- */
 import assert from "node:assert/strict";
 import type {
   NormalizedComponentUsage,
@@ -22,10 +12,8 @@ import { estimateTokenCost } from "../src/shared/token-cost.js";
 
 const AT = "2026-08-19T09:00:00.000Z";
 const SESSION_ID = "iss8730-session";
-/** Real, published-pricing model ids already relied on elsewhere in this suite. */
 const PRICED_MODEL = "claude-opus-4-1";
 const OTHER_PRICED_MODEL = "claude-sonnet-4-5";
-/** A model id genai-prices cannot match — triggers the ISS-7762 fallback tier. */
 const UNPRICEABLE_MODEL = "claude-sonnet-4-99-not-in-the-table";
 
 function usage(
@@ -91,11 +79,6 @@ describe("areInvocationUsageCountsValid", () => {
   });
 
   test("count validity does not depend on the model — a null model with clean counts still passes", () => {
-    // Pinning current behavior: areInvocationUsageCountsValid only gates the
-    // four token counts (via areTokenCountsValid); usage.model never enters
-    // that check. A null/mixed model is therefore VALID here even though it
-    // later prices as null in invocationEstimatedCostUsd below — validity and
-    // priceability are two separate gates in this module.
     assert.equal(areInvocationUsageCountsValid(usage({ model: null })), true);
   });
 });
@@ -220,8 +203,6 @@ describe("invocationEstimatedCostUsd — per-request pricing (usageRecords prese
     });
     assert.equal(typeof first?.costUsd, "number");
     assert.equal(typeof second?.costUsd, "number");
-    // Float-sum tolerance, matching the ratio-comparison convention used
-    // elsewhere in this suite (component-invocation-subagent-usage-cost.test.ts).
     assert.ok(
       Math.abs((cost ?? 0) - ((first?.costUsd ?? 0) + (second?.costUsd ?? 0))) <
         1e-9,
@@ -230,12 +211,6 @@ describe("invocationEstimatedCostUsd — per-request pricing (usageRecords prese
   });
 
   test("returns null when one of several reconciled records cannot be priced — it does NOT fall back to folded pricing", () => {
-    // Pinning current behavior: sumPerRequestCostUsd returns a DEFINED `null`
-    // (not `undefined`) the moment one record in a reconciled set can't be
-    // priced, and invocationEstimatedCostUsd treats any defined result —
-    // including null — as final (`perRequest !== undefined`). The whole-fold
-    // price is never consulted here, even though usage.model is null and
-    // could not have been folded anyway.
     const records: NormalizedTokenRecord[] = [
       record({ model: PRICED_MODEL, input: 60, output: 12 }),
       record({ model: UNPRICEABLE_MODEL, input: 40, output: 8 }),
@@ -281,8 +256,6 @@ describe("invocationEstimatedCostUsd — per-request pricing (usageRecords prese
       sessionId: SESSION_ID,
     });
 
-    // A record set that does not sum to `usage` is priced exactly as if it had
-    // never been supplied — same whole-fold price either way.
     assert.equal(withMismatchedRecords, withNoRecords);
     assert.equal(typeof withMismatchedRecords, "number");
   });

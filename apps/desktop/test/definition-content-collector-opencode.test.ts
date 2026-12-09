@@ -1,13 +1,3 @@
-/**
- * @file definition-content-collector-opencode.test.ts
- * @description OpenCode-specific collector behavior for `collectDefinitionContent`
- * (ISS-4386): cross-harness dedup (a same-name identity under both a `.claude`
- * home and an OpenCode home folds to one `Harness.Both` row) and the contained,
- * no-follow read that rejects a project `.opencode/agents` directory symlink
- * escaping the scan root. Split out of `definition-content-collector.test.ts` to
- * keep that file under the 1000-line ceiling.
- */
-
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -68,10 +58,6 @@ function subagentVersions(
 }
 
 test("collectDefinitionContent rejects a project .opencode/agents that is a directory symlink escaping the root (T13)", async () => {
-  // A repo can check in `.opencode/agents` as a symlink pointing OUTSIDE the
-  // project. The inventory scan must NOT follow it and ingest arbitrary Markdown
-  // into `agent_components.content` (which is desktop-synced). The contained,
-  // no-follow read rejects any file whose real path escapes the scan root.
   const home = mkdtempSync(path.join(os.tmpdir(), "defopencode-escape-"));
   const outside = path.join(home, "outside");
   mkdirSync(outside, { recursive: true });
@@ -79,7 +65,6 @@ test("collectDefinitionContent rejects a project .opencode/agents that is a dire
     path.join(outside, "secret.md"),
     "---\nname: secret\n---\nExfiltrated.\n"
   );
-  // Project root whose `.opencode/agents` is a symlink to the outside dir.
   const projectRoot = path.join(home, "project", ".opencode");
   mkdirSync(projectRoot, { recursive: true });
   symlinkSync(outside, path.join(projectRoot, "agents"), "dir");
@@ -96,7 +81,6 @@ test("collectDefinitionContent rejects a project .opencode/agents that is a dire
       ],
       homeDir: home,
     });
-    // Nothing escapes: the linked-out file is rejected, not upserted.
     assert.equal(summary.upserted, 0);
     const rows = await allComponents(prisma);
     assert.equal(rows.length, 0);
@@ -107,14 +91,6 @@ test("collectDefinitionContent rejects a project .opencode/agents that is a dire
 });
 
 test("collectDefinitionContent folds a Claude+OpenCode same-name DIFFERENT-content subagent into one Both row but retains BOTH content-hash variants (T1/T6, ISS-4564)", async () => {
-  // The SAME subagent identity present under both a `.claude` home and an
-  // OpenCode home must fold to a SINGLE `agent_components` row attributed `both`
-  // — not two upserts where OpenCode silently clobbers the Claude row. Claude is
-  // scanned first, so precedence makes its content the display row; OpenCode only
-  // upgrades the harness attribution. But the OpenCode variant's DIFFERENT bytes
-  // must NOT be discarded (ISS-4564): both distinct content hashes must reach
-  // `agent_component_versions`. Reverting the variant-retention fix would drop
-  // the OpenCode hash and fail the two-version assertion below.
   const home = mkdtempSync(path.join(os.tmpdir(), "deffold-both-"));
   const claudeHome = path.join(home, ".claude");
   mkdirSync(path.join(claudeHome, "agents"), { recursive: true });
@@ -135,12 +111,10 @@ test("collectDefinitionContent folds a Claude+OpenCode same-name DIFFERENT-conte
       openCodeRoots: [{ dir: openCodeHome, harness: Harness.Opencode }],
       homeDir: home,
     });
-    // ONE display row, not two (precedence chose the primary).
     assert.equal(summary.upserted, 1);
     const rows = await allComponents(prisma);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].external_id, "reviewer");
-    // Claude scanned first → its content is the primary/active display row.
     assert.match(rows[0].content ?? "", CLAUDE_REVIEWER_BODY_RE);
 
     const harnessRows = await prisma.write((client) =>
@@ -148,11 +122,8 @@ test("collectDefinitionContent folds a Claude+OpenCode same-name DIFFERENT-conte
         "SELECT external_id, harness FROM agent_components WHERE external_id = 'reviewer'"
       )
     );
-    // Folded to `both` (used across harnesses).
     assert.equal(harnessRows[0].harness, Harness.Both);
 
-    // BOTH distinct content hashes reach the versions table — the OpenCode
-    // variant's bytes are NOT dropped by precedence (ISS-4564).
     const versions = await subagentVersions(prisma, "reviewer");
     assert.equal(versions.length, 2);
     const claudeHash = createHash("sha256").update(claudeContent).digest("hex");
@@ -177,10 +148,6 @@ test("collectDefinitionContent folds a Claude+OpenCode same-name DIFFERENT-conte
 });
 
 test("collectDefinitionContent folds a Claude+OpenCode same-name IDENTICAL-content subagent into ONE version row (no double-count, ISS-4564)", async () => {
-  // When the SAME subagent identity has IDENTICAL bytes under both a `.claude`
-  // and an OpenCode home, the shared content hash must yield exactly ONE version
-  // row — variant retention dedups on `sha256(content)`, so identical content in
-  // two roots is never double-counted (it stays a single revision).
   const home = mkdtempSync(path.join(os.tmpdir(), "deffold-identical-"));
   const claudeHome = path.join(home, ".claude");
   mkdirSync(path.join(claudeHome, "agents"), { recursive: true });
@@ -204,7 +171,6 @@ test("collectDefinitionContent folds a Claude+OpenCode same-name IDENTICAL-conte
     const rows = await allComponents(prisma);
     assert.equal(rows.length, 1);
 
-    // Identical content in both roots → exactly one version row.
     const versions = await subagentVersions(prisma, "reviewer");
     assert.equal(versions.length, 1);
     const sharedHash = createHash("sha256").update(sharedContent).digest("hex");

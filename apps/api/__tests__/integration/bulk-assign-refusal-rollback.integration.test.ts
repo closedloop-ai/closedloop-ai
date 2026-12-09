@@ -1,26 +1,3 @@
-/**
- * ISS-10993 — a bulk-assign refusal, entered at the ROUTE, leaves no row moved.
- *
- * The sibling `batch-item-results-bulk-assign.integration.test.ts` proves the
- * same contract one layer down, against the service. That is not enough here,
- * and the gap is the whole reason this file exists: `withDb.tx` JOINS an
- * ambient transaction instead of nesting, so whether the refusal rolls anything
- * back is decided by WHO OWNS the outermost transaction — a property only the
- * route can violate and only a route-entered case can see. A route that wrapped
- * the call in a transaction of its own would leave `runSessionWrite` catching
- * `SessionWriteRefusal` inside it, the handler returning normally, and the
- * partial `updateMany` committing under a 404.
- *
- * NOT wrapped in `autoRollbackTransaction`, for the reason that sibling states
- * at length: an outer test transaction is itself the ambient transaction the
- * bug needs, so the harness would manufacture the defect it is meant to detect.
- * Every case commits against a tracked organization and `afterEach` removes it.
- *
- * BOTH routes, because they diverge exactly where it matters. v1 reports the
- * refusal as a 404 envelope; v2 reports it per item with a 200, so v2's handler
- * takes the SUCCESS branch on a refused write and a shared fixture could not
- * tell one route's rollback from the other's.
- */
 import {
   ArtifactActivityAction,
   ArtifactActivityActorType,
@@ -151,9 +128,6 @@ describe.skipIf(!hasDatabase)("ISS-10993 bulk-assign refusal rollback", () => {
     );
 
     expect(response.status).toBe(404);
-    // The assertion the 404 alone cannot make: the reachable ids were inside
-    // the `updateMany` the refusal aborted, so a committed partial write shows
-    // up here and nowhere else in the response.
     await expect(readProjectId(reachable)).resolves.toBeNull();
     await expect(readProjectId(alsoReachable)).resolves.toBeNull();
     await expect(readProjectId(foreignSession)).resolves.toBeNull();
@@ -191,8 +165,6 @@ describe.skipIf(!hasDatabase)("ISS-10993 bulk-assign refusal rollback", () => {
     expect(results.find((row) => row.id === reachable)?.code).toBe(
       BatchItemFailureCode.BatchRefused
     );
-    // v2 answers 200 on a refusal, so the response shape alone cannot separate
-    // "refused and rolled back" from "refused and committed anyway".
     await expect(readProjectId(reachable)).resolves.toBeNull();
     await expect(readProjectId(foreignSession)).resolves.toBeNull();
     await expect(readReceiptCount(world.organizationId)).resolves.toBe(0);
@@ -217,8 +189,6 @@ describe.skipIf(!hasDatabase)("ISS-10993 bulk-assign refusal rollback", () => {
 
     expect(response.status).toBe(200);
     await expect(readProjectId(assigned)).resolves.toBe(world.projectId);
-    // The receipt is written by the callback the route hands the write, so a
-    // route that stopped passing one would still return this 200.
     const receipts = await withDb((db) =>
       db.artifactActivityEvent.findMany({
         where: { organizationId: world.organizationId, artifactId: assigned },

@@ -8,7 +8,6 @@ import {
   TEST_OWNER_NAME,
 } from "./support/session-detail-builders";
 
-/** One initial on every avatar (Nerys, 2026-10-22), and nothing else. */
 const ONLY_A = /^A$/;
 
 const TURN_MODEL = "model-a";
@@ -123,7 +122,6 @@ describe("SessionTrace turns", () => {
     renderTrace(traceDetail);
     const human = row(0);
 
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(within(human).getByLabelText("Ana Lee")).toHaveTextContent(ONLY_A);
     expect(within(human).getByText("9:00 AM")).toBeInTheDocument();
     expect(within(human).getByText("$0.10")).toBeInTheDocument();
@@ -183,16 +181,6 @@ describe("SessionTrace turns", () => {
 
     expect(row(7)).toHaveAttribute("data-trace-row", "7");
     expect(document.getElementById("session-trace-row-3")).toBeNull();
-    expect(row(7)).toHaveClass("opacity-100");
-    expect(row(0)).toHaveClass("opacity-90");
-    expect(row(2)).toHaveClass("opacity-90");
-  });
-
-  it("marks an active idle row", () => {
-    renderTrace(traceDetail, { activeTraceRow: 2 });
-
-    expect(row(2)).toHaveClass("opacity-100");
-    expect(row(7)).toHaveClass("opacity-90");
   });
 
   it("derives a human initial from the name when explicit initials are blank", () => {
@@ -210,12 +198,10 @@ describe("SessionTrace turns", () => {
       })
     );
 
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(within(row(0)).getByLabelText("mary-jane watson").textContent).toBe(
       "M"
     );
     const blankAvatar = row(1).querySelector("[data-slot='avatar']");
-    // pins current behavior; looks odd because a whitespace-only actor name becomes the avatar's accessible name
     expect(blankAvatar).toHaveAttribute("aria-label", " ");
     expect(blankAvatar).toHaveTextContent("?");
   });

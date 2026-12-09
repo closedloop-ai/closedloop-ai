@@ -34,7 +34,6 @@ export type ReportedPushAccount = {
   actorType: GitHubActorType;
 };
 
-/** Verify that an exact SHA transition added at least one Branch commit. */
 export async function verifyBranchPushTransition(
   octokit: Pick<Octokit, "rest">,
   input: { owner: string; repo: string; beforeSha: string; afterSha: string }
@@ -66,7 +65,6 @@ export async function verifyBranchPushTransition(
   );
 }
 
-/** Resolve REST Events' type-free actor by the provider's immutable account ID. */
 export async function readReportedPushAccount(
   octokit: Pick<Octokit, "request">,
   providerUserId: string

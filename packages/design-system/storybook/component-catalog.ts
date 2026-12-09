@@ -715,17 +715,6 @@ export const designSystemComponentCatalog =
     "storyTitle": "Composites v1.0/Inputs/Active Filters Bar"
   },
   {
-    "id": "active-filters-bar-v2",
-    "label": "Active Filters Bar V2",
-    "sourcePath": "packages/design-system/components/ui/active-filters-bar-v2.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Inputs"
-    ],
-    "storyStatus": "catalog-only",
-    "storyTitle": "Composites v1.0/Inputs/Active Filters Bar V2"
-  },
-  {
     "id": "date-picker-popover",
     "label": "Date Picker Popover",
     "sourcePath": "packages/design-system/components/ui/date-picker-popover.tsx",
@@ -748,17 +737,6 @@ export const designSystemComponentCatalog =
     "storyTitle": "Composites v1.0/Inputs/Filter Popover"
   },
   {
-    "id": "filter-popover-v2",
-    "label": "Filter Popover V2",
-    "sourcePath": "packages/design-system/components/ui/filter-popover-v2.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Inputs"
-    ],
-    "storyStatus": "catalog-only",
-    "storyTitle": "Composites v1.0/Inputs/Filter Popover V2"
-  },
-  {
     "id": "filter-range-submenu",
     "label": "Filter Range Submenu",
     "sourcePath": "packages/design-system/components/ui/filter-range-submenu.tsx",
@@ -768,17 +746,6 @@ export const designSystemComponentCatalog =
     ],
     "storyStatus": "catalog-only",
     "storyTitle": "Composites v1.0/Inputs/Filter Range Submenu"
-  },
-  {
-    "id": "filter-range-submenu-v2",
-    "label": "Filter Range Submenu V2",
-    "sourcePath": "packages/design-system/components/ui/filter-range-submenu-v2.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Inputs"
-    ],
-    "storyStatus": "catalog-only",
-    "storyTitle": "Composites v1.0/Inputs/Filter Range Submenu V2"
   },
   {
     "id": "user-select-popover",
@@ -921,6 +888,19 @@ export const designSystemComponentCatalog =
     "storyTitle": "Composites/Shared/Artifact List/Inline Tag Cell"
   },
   {
+    "id": "table-toolbar-popover",
+    "label": "Table Toolbar Popover",
+    "sourcePath": "packages/design-system/components/ui/table-toolbar-popover.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "table-toolbar-popover",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Table Toolbar Popover"
+  },
+  {
     "id": "button",
     "label": "Button",
     "sourcePath": "packages/design-system/components/ui/button.tsx",
@@ -951,7 +931,8 @@ export const designSystemComponentCatalog =
       "Actions"
     ],
     "storyId": "favorite-button",
-    "storyTitle": "Primitives v1.0/Actions/Favorite Button"
+    "version": "v2.0",
+    "storyTitle": "Primitives/Actions/Favorite Button"
   },
   {
     "id": "chart",
@@ -1156,17 +1137,6 @@ export const designSystemComponentCatalog =
     "storyTitle": "Primitives v1.0/Data Display/Move Between Sections Icon"
   },
   {
-    "id": "person-avatar",
-    "label": "Person Avatar",
-    "sourcePath": "packages/design-system/components/ui/person-avatar.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Data Display"
-    ],
-    "storyStatus": "catalog-only",
-    "storyTitle": "Primitives v1.0/Data Display/Person Avatar"
-  },
-  {
     "id": "section-header",
     "label": "Section Header",
     "sourcePath": "packages/design-system/components/ui/section-header.tsx",
@@ -1176,6 +1146,18 @@ export const designSystemComponentCatalog =
     ],
     "storyId": "section-header",
     "storyTitle": "Primitives v1.0/Data Display/Section Header"
+  },
+  {
+    "id": "segmented-bar-primitive",
+    "label": "Segmented Bar",
+    "sourcePath": "packages/design-system/components/ui/primitives/segmented-bar.tsx",
+    "level": "Primitives",
+    "pathSegments": [
+      "Data Display"
+    ],
+    "storyId": "segmented-bar-primitive",
+    "version": "v2.0",
+    "storyTitle": "Primitives/Data Display/Segmented Bar"
   },
   {
     "id": "sortable-column-header",
@@ -1225,16 +1207,17 @@ export const designSystemComponentCatalog =
     "storyTitle": "Primitives v1.0/Data Display/Tables/Grid Table V2 Cell"
   },
   {
-    "id": "grid-table-v2-frame",
-    "label": "Grid Table V2 Frame",
-    "sourcePath": "packages/design-system/components/ui/grid-table-v2-frame.tsx",
+    "id": "grid-table-v2-leading-rail",
+    "label": "Grid Table V2 Leading Rail",
+    "sourcePath": "packages/design-system/components/ui/grid-table-v2-leading-rail.tsx",
     "level": "Primitives",
     "pathSegments": [
       "Data Display",
       "Tables"
     ],
-    "storyStatus": "catalog-only",
-    "storyTitle": "Primitives v1.0/Data Display/Tables/Grid Table V2 Frame"
+    "storyId": "grid-table-v2-leading-rail",
+    "version": "v2.0",
+    "storyTitle": "Primitives/Data Display/Tables/Grid Table V2 Leading Rail"
   },
   {
     "id": "grid-table-v2-tree-lead",
@@ -1259,18 +1242,6 @@ export const designSystemComponentCatalog =
     ],
     "storyId": "table",
     "storyTitle": "Primitives v1.0/Data Display/Tables/Table"
-  },
-  {
-    "id": "table-pagination",
-    "label": "Table Pagination",
-    "sourcePath": "packages/design-system/components/ui/table-pagination.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Data Display",
-      "Tables"
-    ],
-    "storyId": "table-pagination",
-    "storyTitle": "Primitives v1.0/Data Display/Tables/Table Pagination"
   },
   {
     "id": "alert",
@@ -1638,6 +1609,18 @@ export const designSystemComponentCatalog =
     "storyTitle": "Primitives v1.0/Overlays/Alert Dialog"
   },
   {
+    "id": "context-menu",
+    "label": "Context Menu",
+    "sourcePath": "packages/design-system/components/ui/context-menu.tsx",
+    "level": "Primitives",
+    "pathSegments": [
+      "Overlays"
+    ],
+    "storyId": "context-menu",
+    "version": "v2.0",
+    "storyTitle": "Primitives/Overlays/Context Menu"
+  },
+  {
     "id": "dialog",
     "label": "Dialog",
     "sourcePath": "packages/design-system/components/ui/dialog.tsx",
@@ -1763,9 +1746,9 @@ export const appComponentCatalog =
     "storyTitle": "Primitives v1.0/Feedback & Status/Page Loading Spinner"
   },
   {
-    "id": "list-surface-toolbar-v2",
+    "id": "list-surface-toolbar",
     "label": "Filtering and Sorting Model",
-    "sourcePath": "packages/app/shared/components/list-surface-toolbar-v2.tsx",
+    "sourcePath": "packages/app/shared/components/list-surface-toolbar.tsx",
     "level": "Composites",
     "pathSegments": [
       "Shared",
@@ -1774,6 +1757,19 @@ export const appComponentCatalog =
     "storyId": "filtering-and-sorting-model",
     "version": "v2.0",
     "storyTitle": "Composites/Shared/Artifact List/Filtering and Sorting Model"
+  },
+  {
+    "id": "list-surface",
+    "label": "List Surface",
+    "sourcePath": "packages/app/shared/components/list-surface/list-surface.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "v2-list-surface",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/List Surface"
   },
   {
     "id": "sidebar-nav-link-item",
@@ -1862,18 +1858,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Agents/Detail/Error Propagation Map"
   },
   {
-    "id": "property-values",
-    "label": "Property Values",
-    "sourcePath": "packages/app/agents/components/detail/property-values.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Detail"
-    ],
-    "storyId": "property-values",
-    "storyTitle": "Composites v1.0/Agents/Detail/Property Values"
-  },
-  {
     "id": "session-comments-pane",
     "label": "Session Comments Pane",
     "sourcePath": "packages/app/agents/components/detail/session-comments-pane.tsx",
@@ -1898,87 +1882,15 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Agents/Detail/Session Detail Panels"
   },
   {
-    "id": "session-duration-property",
-    "label": "Session Duration Property",
-    "sourcePath": "packages/app/agents/components/detail/session-duration-property.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Detail"
-    ],
-    "storyId": "session-duration-property",
-    "storyTitle": "Composites v1.0/Agents/Detail/Session Duration Property"
-  },
-  {
-    "id": "session-flagged-properties",
-    "label": "Session Flagged Properties",
-    "sourcePath": "packages/app/agents/components/detail/session-flagged-properties.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Detail"
-    ],
-    "storyId": "session-flagged-properties",
-    "storyTitle": "Composites v1.0/Agents/Detail/Session Flagged Properties"
-  },
-  {
-    "id": "session-linked-artifacts-row",
-    "label": "Session Linked Artifacts Row",
-    "sourcePath": "packages/app/agents/components/detail/session-linked-artifacts-row.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Detail"
-    ],
-    "storyId": "session-linked-artifacts-row",
-    "storyTitle": "Composites v1.0/Agents/Detail/Session Linked Artifacts Row"
-  },
-  {
-    "id": "session-measured-properties",
-    "label": "Session Measured Properties",
-    "sourcePath": "packages/app/agents/components/detail/session-measured-properties.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Detail"
-    ],
-    "storyId": "session-measured-properties",
-    "storyTitle": "Composites v1.0/Agents/Detail/Session Measured Properties"
-  },
-  {
-    "id": "session-properties-panel",
-    "label": "Session Properties Panel",
-    "sourcePath": "packages/app/agents/components/detail/session-properties-panel.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Detail"
-    ],
-    "storyId": "session-properties-panel",
-    "storyTitle": "Composites v1.0/Agents/Detail/Session Properties Panel"
-  },
-  {
-    "id": "session-pull-request-pill",
-    "label": "Session Pull Request Pill",
-    "sourcePath": "packages/app/agents/components/detail/session-pull-request-pill.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Detail"
-    ],
-    "storyId": "session-pull-request-pill",
-    "storyTitle": "Composites v1.0/Agents/Detail/Session Pull Request Pill"
-  },
-  {
-    "id": "session-timeline-axis",
+    "id": "timeline-axis",
     "label": "Session Timeline Axis",
-    "sourcePath": "packages/app/agents/components/detail/session-timeline-axis.tsx",
+    "sourcePath": "packages/app/shared/components/session-trace/timeline-axis.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
       "Detail"
     ],
-    "storyId": "session-timeline-axis",
+    "storyId": "timeline-axis",
     "storyTitle": "Composites v1.0/Agents/Detail/Session Timeline Axis"
   },
   {
@@ -2054,39 +1966,39 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Agents/Detail/Session Timeline Summary"
   },
   {
-    "id": "session-trace",
+    "id": "session-detail-trace",
     "label": "Session Trace",
-    "sourcePath": "packages/app/agents/components/detail/session-trace.tsx",
+    "sourcePath": "packages/app/agents/components/detail/session-detail-trace.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
       "Detail"
     ],
-    "storyId": "session-trace",
+    "storyId": "session-detail-trace",
     "storyTitle": "Composites v1.0/Agents/Detail/Session Trace"
   },
   {
-    "id": "session-trace-subagent",
+    "id": "trace-subagent",
     "label": "Session Trace Subagent",
-    "sourcePath": "packages/app/agents/components/detail/session-trace-subagent.tsx",
+    "sourcePath": "packages/app/shared/components/session-trace/trace-subagent.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
       "Detail"
     ],
-    "storyId": "session-trace-subagent",
+    "storyId": "trace-subagent",
     "storyTitle": "Composites v1.0/Agents/Detail/Session Trace Subagent"
   },
   {
-    "id": "session-trace-tool-row-detail",
+    "id": "trace-tool-row-detail",
     "label": "Session Trace Tool Row Detail",
-    "sourcePath": "packages/app/agents/components/detail/session-trace-tool-row-detail.tsx",
+    "sourcePath": "packages/app/shared/components/session-trace/trace-tool-row-detail.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
       "Detail"
     ],
-    "storyId": "session-trace-tool-row-detail",
+    "storyId": "trace-tool-row-detail",
     "storyTitle": "Composites v1.0/Agents/Detail/Session Trace Tool Row Detail"
   },
   {
@@ -2128,7 +2040,7 @@ export const appCoreComponentCatalog =
   {
     "id": "trace-event-row",
     "label": "Trace Event Row",
-    "sourcePath": "packages/app/agents/components/detail/trace-event-row.tsx",
+    "sourcePath": "packages/app/shared/components/session-trace/trace-event-row.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
@@ -2140,7 +2052,7 @@ export const appCoreComponentCatalog =
   {
     "id": "trace-harness-tags",
     "label": "Trace Harness Tags",
-    "sourcePath": "packages/app/agents/components/detail/trace-harness-tags.tsx",
+    "sourcePath": "packages/app/shared/components/session-trace/trace-harness-tags.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
@@ -2152,7 +2064,7 @@ export const appCoreComponentCatalog =
   {
     "id": "trace-markdown",
     "label": "Trace Markdown",
-    "sourcePath": "packages/app/agents/components/detail/trace-markdown.tsx",
+    "sourcePath": "packages/app/shared/components/session-trace/trace-markdown.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
@@ -2164,7 +2076,7 @@ export const appCoreComponentCatalog =
   {
     "id": "trace-message-body",
     "label": "Trace Message Body",
-    "sourcePath": "packages/app/agents/components/detail/trace-message-body.tsx",
+    "sourcePath": "packages/app/shared/components/session-trace/trace-message-body.tsx",
     "level": "Composites",
     "pathSegments": [
       "Agents",
@@ -2234,30 +2146,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Agents/General/Agent Card"
   },
   {
-    "id": "agent-collaboration-network",
-    "label": "Agent Collaboration Network",
-    "sourcePath": "packages/app/agents/components/agent-collaboration-network.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "General"
-    ],
-    "storyId": "agent-collaboration-network",
-    "storyTitle": "Composites v1.0/Agents/General/Agent Collaboration Network"
-  },
-  {
-    "id": "agent-compliance-settings-tab",
-    "label": "Agent Compliance Settings Tab",
-    "sourcePath": "packages/app/agents/components/agent-compliance-settings-tab.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "General"
-    ],
-    "storyId": "agent-compliance-settings-tab",
-    "storyTitle": "Composites v1.0/Agents/General/Agent Compliance Settings Tab"
-  },
-  {
     "id": "agent-session-activity-feed",
     "label": "Agent Session Activity Feed",
     "sourcePath": "packages/app/agents/components/activity/agent-session-activity-feed.tsx",
@@ -2304,18 +2192,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "compaction-impact",
     "storyTitle": "Composites v1.0/Agents/General/Compaction Impact"
-  },
-  {
-    "id": "context-cards",
-    "label": "Context Cards",
-    "sourcePath": "packages/app/agents/components/analytics/context-cards.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "General"
-    ],
-    "storyId": "context-cards",
-    "storyTitle": "Composites v1.0/Agents/General/Context Cards"
   },
   {
     "id": "event-group-row",
@@ -2376,18 +2252,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "agent-card-header-attributes",
     "storyTitle": "Composites v1.0/Agents/Workspace/Agent Card Header Attributes"
-  },
-  {
-    "id": "agents-grouped-list",
-    "label": "Agents Grouped List",
-    "sourcePath": "packages/app/agents/components/workspace/agents-grouped-list.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Workspace"
-    ],
-    "storyId": "agents-grouped-list",
-    "storyTitle": "Composites v1.0/Agents/Workspace/Agents Grouped List"
   },
   {
     "id": "agents-list-surface-v2",
@@ -2472,18 +2336,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "loc-per-dollar-cell",
     "storyTitle": "Composites v1.0/Agents/Workspace/LOC Per Dollar Cell"
-  },
-  {
-    "id": "promote-modal",
-    "label": "Promote Modal",
-    "sourcePath": "packages/app/agents/components/workspace/promote-modal.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Agents",
-      "Workspace"
-    ],
-    "storyId": "promote-modal",
-    "storyTitle": "Composites v1.0/Agents/Workspace/Promote Modal"
   },
   {
     "id": "token-trend-chart",
@@ -2685,9 +2537,21 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Artifacts/Artifact Bar"
   },
   {
+    "id": "session-cost",
+    "label": "Session Cost",
+    "sourcePath": "packages/app/shared/components/session-cost/session-cost.stories.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts"
+    ],
+    "storyId": "session-cost",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Session Cost"
+  },
+  {
     "id": "timeline-peak-bucket-fact",
     "label": "Timeline Peak Bucket Fact",
-    "sourcePath": "packages/app/agents/components/detail/timeline-peak-bucket-fact.tsx",
+    "sourcePath": "packages/app/shared/components/timeline-peak-bucket-fact.tsx",
     "level": "Composites",
     "pathSegments": [
       "Artifacts"
@@ -2697,18 +2561,155 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites/Artifacts/Timeline Peak Bucket Fact"
   },
   {
-    "id": "branch-sessions-timeline-panel",
-    "label": "Branch Sessions Timeline Panel",
-    "sourcePath": "packages/app/branches/components/detail/branch-sessions-timeline-panel.stories.tsx",
+    "id": "branch-github-comment-provenance",
+    "label": "Branch GitHub Comment Provenance",
+    "sourcePath": "packages/app/branches/components/comments/branch-github-comment-provenance.tsx",
     "level": "Composites",
     "pathSegments": [
       "Artifacts",
       "Branches",
       "Branch Detail"
     ],
-    "storyId": "branch-sessions-timeline-panel",
+    "storyId": "branch-github-comment-provenance",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Branches/Branch Detail/Branch GitHub Comment Provenance"
+  },
+  {
+    "id": "timeline-panel",
+    "label": "Branch Sessions Timeline Panel",
+    "sourcePath": "packages/app/shared/components/sessions-timeline/timeline-panel.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Branches",
+      "Branch Detail"
+    ],
+    "storyId": "timeline-panel",
     "version": "v2.0",
     "storyTitle": "Composites/Artifacts/Branches/Branch Detail/Branch Sessions Timeline Panel"
+  },
+  {
+    "id": "document-detail-header",
+    "label": "Document Detail Header",
+    "sourcePath": "packages/app/documents/components/document-detail-header.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Documents",
+      "Document Detail"
+    ],
+    "storyId": "document-detail-header",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Documents/Document Detail/Document Detail Header"
+  },
+  {
+    "id": "document-creation-dialog",
+    "label": "Document Creation Dialog",
+    "sourcePath": "packages/app/documents/components/index/document-creation-dialog.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Documents",
+      "Documents List"
+    ],
+    "storyId": "document-creation-dialog",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Documents/Documents List/Document Creation Dialog"
+  },
+  {
+    "id": "activity-brief",
+    "label": "Activity Brief",
+    "sourcePath": "packages/app/documents/components/artifact-activity/activity-brief.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Issues",
+      "Issue Detail"
+    ],
+    "storyId": "activity-brief",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Issues/Issue Detail/Activity Brief"
+  },
+  {
+    "id": "github-issue-metadata",
+    "label": "GitHub Issue Metadata",
+    "sourcePath": "packages/app/github/components/issue-sync/github-issue-metadata.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Issues",
+      "Issue Detail"
+    ],
+    "storyId": "github-issue-metadata",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Issues/Issue Detail/GitHub Issue Metadata"
+  },
+  {
+    "id": "github-sync-pull-requests",
+    "label": "GitHub Sync Pull Requests",
+    "sourcePath": "packages/app/github/components/issue-sync/github-sync-pull-requests.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Issues",
+      "Issue Detail"
+    ],
+    "storyId": "github-sync-pull-requests",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Issues/Issue Detail/GitHub Sync Pull Requests"
+  },
+  {
+    "id": "issue-creation-dialog",
+    "label": "Issue Creation Dialog",
+    "sourcePath": "packages/app/issues/components/issue-creation/issue-creation-dialog.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Issues",
+      "Issues List"
+    ],
+    "storyId": "issue-creation-dialog",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Issues/Issues List/Issue Creation Dialog"
+  },
+  {
+    "id": "session-share-audience-indicator",
+    "label": "Session Share Audience Indicator",
+    "sourcePath": "packages/app/agents/components/sessions/session-share-audience-indicator.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Sessions"
+    ],
+    "storyId": "session-share-audience-indicator",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Sessions/Session Share Audience Indicator"
+  },
+  {
+    "id": "session-share-entry-point",
+    "label": "Session Share Entry Point",
+    "sourcePath": "packages/app/agents/components/sessions/session-share-entry-point.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Sessions"
+    ],
+    "storyId": "session-share-entry-point",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Sessions/Session Share Entry Point"
+  },
+  {
+    "id": "session-share-review-sheet",
+    "label": "Session Share Review Sheet",
+    "sourcePath": "packages/app/agents/components/sessions/session-share-review-sheet.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Sessions"
+    ],
+    "storyId": "session-share-review-sheet",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Sessions/Session Share Review Sheet"
   },
   {
     "id": "session-upload-state-badge",
@@ -2764,6 +2765,20 @@ export const appCoreComponentCatalog =
     "storyId": "session-trace-toolbar",
     "version": "v2.0",
     "storyTitle": "Composites/Artifacts/Sessions/Session Detail/Session Trace Toolbar"
+  },
+  {
+    "id": "session-transcript-download",
+    "label": "Session Transcript Panel",
+    "sourcePath": "packages/app/agents/components/detail/session-transcript-download.stories.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Artifacts",
+      "Sessions",
+      "Session Detail"
+    ],
+    "storyId": "session-transcript-download",
+    "version": "v2.0",
+    "storyTitle": "Composites/Artifacts/Sessions/Session Detail/Session Transcript Panel"
   },
   {
     "id": "session-inline-rename",
@@ -2860,14 +2875,14 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Branches/Branch Delivered Panel"
   },
   {
-    "id": "branch-event-dot-rail",
+    "id": "event-dot-rail",
     "label": "Branch Event Dot Rail",
-    "sourcePath": "packages/app/branches/components/branch-event-dot-rail.tsx",
+    "sourcePath": "packages/app/shared/components/sessions-timeline/event-dot-rail.tsx",
     "level": "Composites",
     "pathSegments": [
       "Branches"
     ],
-    "storyId": "branch-event-dot-rail",
+    "storyId": "event-dot-rail",
     "storyTitle": "Composites v1.0/Branches/Branch Event Dot Rail"
   },
   {
@@ -2882,17 +2897,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Branches/Branch Files Changed Panel"
   },
   {
-    "id": "branch-headline-cards",
-    "label": "Branch Headline Cards",
-    "sourcePath": "packages/app/branches/components/branch-headline-cards.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Branches"
-    ],
-    "storyId": "branch-headline-cards",
-    "storyTitle": "Composites v1.0/Branches/Branch Headline Cards"
-  },
-  {
     "id": "branch-lead-time-waterfall",
     "label": "Branch Lead Time Waterfall",
     "sourcePath": "packages/app/branches/components/branch-lead-time-waterfall.tsx",
@@ -2904,25 +2908,25 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Branches/Branch Lead Time Waterfall"
   },
   {
-    "id": "branch-merged-trace",
+    "id": "merged-trace",
     "label": "Branch Merged Trace",
-    "sourcePath": "packages/app/branches/components/branch-merged-trace.tsx",
+    "sourcePath": "packages/app/shared/components/sessions-timeline/merged-trace.tsx",
     "level": "Composites",
     "pathSegments": [
       "Branches"
     ],
-    "storyId": "branch-merged-trace",
+    "storyId": "merged-trace",
     "storyTitle": "Composites v1.0/Branches/Branch Merged Trace"
   },
   {
-    "id": "branch-pr-activity-timeline",
+    "id": "pr-activity-timeline",
     "label": "Branch PR Activity Timeline",
-    "sourcePath": "packages/app/branches/components/branch-pr-activity-timeline.tsx",
+    "sourcePath": "packages/app/shared/components/sessions-timeline/pr-activity-timeline.tsx",
     "level": "Composites",
     "pathSegments": [
       "Branches"
     ],
-    "storyId": "branch-pr-activity-timeline",
+    "storyId": "pr-activity-timeline",
     "storyTitle": "Composites v1.0/Branches/Branch PR Activity Timeline"
   },
   {
@@ -2948,17 +2952,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Branches/Branch PR Status Panel"
   },
   {
-    "id": "branch-properties-panel",
-    "label": "Branch Properties Panel",
-    "sourcePath": "packages/app/branches/components/branch-properties-panel.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Branches"
-    ],
-    "storyId": "branch-properties-panel",
-    "storyTitle": "Composites v1.0/Branches/Branch Properties Panel"
-  },
-  {
     "id": "branch-pull-request-selector",
     "label": "Branch Pull Request Selector",
     "sourcePath": "packages/app/branches/components/branch-pull-request-selector.tsx",
@@ -2970,36 +2963,14 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Branches/Branch Pull Request Selector"
   },
   {
-    "id": "branch-selected-pull-request-workspace",
-    "label": "Branch Selected Pull Request Workspace",
-    "sourcePath": "packages/app/branches/components/detail/branch-selected-pull-request-workspace.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Branches"
-    ],
-    "storyId": "branch-selected-pull-request-workspace",
-    "storyTitle": "Composites v1.0/Branches/Branch Selected Pull Request Workspace"
-  },
-  {
-    "id": "branch-sessions-timeline-tab",
-    "label": "Branch Sessions Timeline Tab",
-    "sourcePath": "packages/app/branches/components/detail/branch-sessions-timeline-tab.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Branches"
-    ],
-    "storyId": "branch-sessions-timeline-tab",
-    "storyTitle": "Composites v1.0/Branches/Branch Sessions Timeline Tab"
-  },
-  {
-    "id": "branch-trace-actor-avatar",
+    "id": "trace-actor-avatar",
     "label": "Branch Trace Actor Avatar",
-    "sourcePath": "packages/app/branches/components/branch-trace-actor-avatar.tsx",
+    "sourcePath": "packages/app/shared/components/sessions-timeline/trace-actor-avatar.tsx",
     "level": "Composites",
     "pathSegments": [
       "Branches"
     ],
-    "storyId": "branch-trace-actor-avatar",
+    "storyId": "trace-actor-avatar",
     "storyTitle": "Composites v1.0/Branches/Branch Trace Actor Avatar"
   },
   {
@@ -3080,50 +3051,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Branches/PR Comment Markdown"
   },
   {
-    "id": "compute-target-card",
-    "label": "Compute Target Card",
-    "sourcePath": "packages/app/compute/components/compute-target-card.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Compute"
-    ],
-    "storyId": "compute-target-card",
-    "storyTitle": "Composites v1.0/Compute/Compute Target Card"
-  },
-  {
-    "id": "compute-target-row",
-    "label": "Compute Target Row",
-    "sourcePath": "packages/app/compute/components/compute-target-row.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Compute"
-    ],
-    "storyId": "compute-target-row",
-    "storyTitle": "Composites v1.0/Compute/Compute Target Row"
-  },
-  {
-    "id": "compute-target-sync-table",
-    "label": "Compute Target Sync Table",
-    "sourcePath": "packages/app/compute/components/compute-target-sync-table.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Compute"
-    ],
-    "storyId": "compute-target-sync-table",
-    "storyTitle": "Composites v1.0/Compute/Compute Target Sync Table"
-  },
-  {
-    "id": "desktop-security",
-    "label": "Desktop Security",
-    "sourcePath": "packages/app/compute/components/desktop-security.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Compute"
-    ],
-    "storyId": "desktop-security",
-    "storyTitle": "Composites v1.0/Compute/Desktop Security"
-  },
-  {
     "id": "dashboard-scope-control",
     "label": "Dashboard Scope Control",
     "sourcePath": "packages/app/insights/components/overview/dashboard-scope-control.tsx",
@@ -3134,6 +3061,18 @@ export const appCoreComponentCatalog =
     "storyId": "dashboard-scope-control",
     "version": "v2.0",
     "storyTitle": "Composites/Dashboard/Dashboard Scope Control"
+  },
+  {
+    "id": "session-mesh-impact-row",
+    "label": "Session Mesh Impact Row",
+    "sourcePath": "packages/app/insights/components/overview/session-mesh-impact-row.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Dashboard"
+    ],
+    "storyId": "session-mesh-impact-row",
+    "version": "v2.0",
+    "storyTitle": "Composites/Dashboard/Session Mesh Impact Row"
   },
   {
     "id": "diagnostics-surface-v2",
@@ -3158,50 +3097,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Diagnostics/Withheld Section"
   },
   {
-    "id": "activity-actor",
-    "label": "Activity Actor",
-    "sourcePath": "packages/app/documents/components/feed-sidebar/sources/activity-actor.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Documents"
-    ],
-    "storyId": "activity-actor",
-    "storyTitle": "Composites v1.0/Documents/Activity Actor"
-  },
-  {
-    "id": "activity-card-view",
-    "label": "Activity Card View",
-    "sourcePath": "packages/app/documents/components/feed-sidebar/sources/activity-card-view.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Documents"
-    ],
-    "storyId": "activity-card-view",
-    "storyTitle": "Composites v1.0/Documents/Activity Card View"
-  },
-  {
-    "id": "artifact-repositories-summary",
-    "label": "Artifact Repositories Summary",
-    "sourcePath": "packages/app/documents/components/artifact-repositories-summary.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Documents"
-    ],
-    "storyId": "artifact-repositories-summary",
-    "storyTitle": "Composites v1.0/Documents/Artifact Repositories Summary"
-  },
-  {
-    "id": "artifact-row-view",
-    "label": "Artifact Row View",
-    "sourcePath": "packages/app/documents/components/relationships/artifact-row-view.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Documents"
-    ],
-    "storyId": "artifact-row-view",
-    "storyTitle": "Composites v1.0/Documents/Artifact Row View"
-  },
-  {
     "id": "attachment-list",
     "label": "Attachment List",
     "sourcePath": "packages/app/documents/components/attachment-list.tsx",
@@ -3213,17 +3108,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Documents/Attachment List"
   },
   {
-    "id": "branches-section",
-    "label": "Branches Section",
-    "sourcePath": "packages/app/documents/components/relationships/branches-section.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Documents"
-    ],
-    "storyId": "branches-section",
-    "storyTitle": "Composites v1.0/Documents/Branches Section"
-  },
-  {
     "id": "cell-tooltip",
     "label": "Cell Tooltip",
     "sourcePath": "packages/app/documents/components/table/cells/cell-tooltip.tsx",
@@ -3233,28 +3117,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "cell-tooltip",
     "storyTitle": "Composites v1.0/Documents/Cell Tooltip"
-  },
-  {
-    "id": "comments-section",
-    "label": "Comments Section",
-    "sourcePath": "packages/app/documents/components/comments-section.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Documents"
-    ],
-    "storyId": "comments-section",
-    "storyTitle": "Composites v1.0/Documents/Comments Section"
-  },
-  {
-    "id": "document-activity-section",
-    "label": "Document Activity Section",
-    "sourcePath": "packages/app/documents/components/document-activity-section.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Documents"
-    ],
-    "storyId": "document-activity-section",
-    "storyTitle": "Composites v1.0/Documents/Document Activity Section"
   },
   {
     "id": "document-metadata-bar",
@@ -3303,7 +3165,7 @@ export const appCoreComponentCatalog =
   {
     "id": "documents-index-empty-state",
     "label": "Documents Index Empty State",
-    "sourcePath": "packages/app/documents/components/documents-index-empty-state.tsx",
+    "sourcePath": "packages/app/documents/components/documents-index-empty-state.stories.tsx",
     "level": "Composites",
     "pathSegments": [
       "Documents"
@@ -3433,15 +3295,30 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Help/Help Surface V2"
   },
   {
-    "id": "inbox-surface-v2",
-    "label": "Inbox Surface V2",
-    "sourcePath": "packages/app/inbox/components/inbox-surface-v2.tsx",
+    "id": "inbox-list-pane",
+    "label": "Inbox List Pane",
+    "sourcePath": "packages/app/inbox/components/first-party/inbox-list-pane.tsx",
     "level": "Composites",
     "pathSegments": [
+      "Inbox",
       "Inbox"
     ],
-    "storyId": "inbox-surface-v2",
-    "storyTitle": "Composites v1.0/Inbox/Inbox Surface V2"
+    "storyId": "inbox-list-pane",
+    "version": "v2.0",
+    "storyTitle": "Composites/Inbox/Inbox/Inbox List Pane"
+  },
+  {
+    "id": "inbox-reason-badge",
+    "label": "Inbox Reason Badge",
+    "sourcePath": "packages/app/inbox/components/inbox-reason-badge.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Inbox",
+      "Inbox"
+    ],
+    "storyId": "inbox-reason-badge",
+    "version": "v2.0",
+    "storyTitle": "Composites/Inbox/Inbox/Inbox Reason Badge"
   },
   {
     "id": "cost-metric-card",
@@ -3557,18 +3434,17 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites/Labs/Agents/Agent Detail/Agent Invocations Grid"
   },
   {
-    "id": "activity-brief",
-    "label": "Activity Brief",
-    "sourcePath": "packages/app/documents/components/artifact-activity/activity-brief.tsx",
+    "id": "my-tasks-pagination-footer-locked",
+    "label": "My Tasks Pagination Footer",
+    "sourcePath": "packages/app/my-tasks/components/my-tasks-pagination-footer-locked.stories.tsx",
     "level": "Composites",
     "pathSegments": [
       "Labs",
-      "Issues",
-      "Issue Detail"
+      "My Tasks"
     ],
-    "storyId": "activity-brief",
+    "storyId": "my-tasks-pagination-footer-locked",
     "version": "v2.0",
-    "storyTitle": "Composites/Labs/Issues/Issue Detail/Activity Brief"
+    "storyTitle": "Composites/Labs/My Tasks/My Tasks Pagination Footer"
   },
   {
     "id": "my-tasks-card-view",
@@ -3749,17 +3625,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Onboarding/Onboarding Analysis Banner"
   },
   {
-    "id": "onboarding-status-unavailable",
-    "label": "Onboarding Status Unavailable",
-    "sourcePath": "packages/app/onboarding/components/onboarding-status-unavailable.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Onboarding"
-    ],
-    "storyId": "onboarding-status-unavailable",
-    "storyTitle": "Composites v1.0/Onboarding/Onboarding Status Unavailable"
-  },
-  {
     "id": "setup-gate-steps",
     "label": "Setup Gate Steps",
     "sourcePath": "packages/app/onboarding/components/setup-gate-steps.tsx",
@@ -3794,116 +3659,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Organizations/Multi Email Invite Field"
   },
   {
-    "id": "convert-install-sheet",
-    "label": "Convert Install Sheet",
-    "sourcePath": "packages/app/packs/components/convert-install-sheet.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "convert-install-sheet",
-    "storyTitle": "Composites v1.0/Packs/Convert Install Sheet"
-  },
-  {
-    "id": "install-matrix",
-    "label": "Install Matrix",
-    "sourcePath": "packages/app/packs/components/install-matrix.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "install-matrix",
-    "storyTitle": "Composites v1.0/Packs/Install Matrix"
-  },
-  {
-    "id": "install-source-label",
-    "label": "Install Source Label",
-    "sourcePath": "packages/app/packs/components/install-source-label.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "install-source-label",
-    "storyTitle": "Composites v1.0/Packs/Install Source Label"
-  },
-  {
-    "id": "install-state-status",
-    "label": "Install State Status",
-    "sourcePath": "packages/app/packs/components/install-state-status.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "install-state-status",
-    "storyTitle": "Composites v1.0/Packs/Install State Status"
-  },
-  {
-    "id": "member-install-control",
-    "label": "Member Install Control",
-    "sourcePath": "packages/app/packs/components/member-install-control.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "member-install-control",
-    "storyTitle": "Composites v1.0/Packs/Member Install Control"
-  },
-  {
-    "id": "pack-card",
-    "label": "Pack Card",
-    "sourcePath": "packages/app/packs/components/pack-card.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "pack-card",
-    "storyTitle": "Composites v1.0/Packs/Pack Card"
-  },
-  {
-    "id": "pack-filter-bar",
-    "label": "Pack Filter Bar",
-    "sourcePath": "packages/app/packs/components/pack-filter-bar.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "pack-filter-bar",
-    "storyTitle": "Composites v1.0/Packs/Pack Filter Bar"
-  },
-  {
-    "id": "pack-install-dialog",
-    "label": "Pack Install Dialog",
-    "sourcePath": "packages/app/packs/components/pack-install-dialog.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "pack-install-dialog",
-    "storyTitle": "Composites v1.0/Packs/Pack Install Dialog"
-  },
-  {
-    "id": "packs-load-failed",
-    "label": "Packs Load Failed",
-    "sourcePath": "packages/app/packs/components/packs-load-failed.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "packs-load-failed",
-    "storyTitle": "Composites v1.0/Packs/Packs Load Failed"
-  },
-  {
-    "id": "packs-workspace-skeleton",
-    "label": "Packs Workspace Skeleton",
-    "sourcePath": "packages/app/packs/components/packs-workspace-skeleton.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "packs-workspace-skeleton",
-    "storyTitle": "Composites v1.0/Packs/Packs Workspace Skeleton"
-  },
-  {
     "id": "editable-project-description",
     "label": "Editable Project Description",
     "sourcePath": "packages/app/projects/components/editable-project-description.tsx",
@@ -3935,17 +3690,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "project-list",
     "storyTitle": "Composites v1.0/Projects/Project List"
-  },
-  {
-    "id": "project-select-popover",
-    "label": "Project Select Popover",
-    "sourcePath": "packages/app/projects/components/project-select-popover.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Projects"
-    ],
-    "storyId": "project-select-popover",
-    "storyTitle": "Composites v1.0/Projects/Project Select Popover"
   },
   {
     "id": "search-surface-v2",
@@ -4111,17 +3855,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "sessions-controls",
     "storyTitle": "Composites v1.0/Sessions/Sessions Controls"
-  },
-  {
-    "id": "sessions-custom-range-control",
-    "label": "Sessions Custom Range Control",
-    "sourcePath": "packages/app/agents/components/sessions/sessions-custom-range-control.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Sessions"
-    ],
-    "storyId": "sessions-custom-range-control",
-    "storyTitle": "Composites v1.0/Sessions/Sessions Custom Range Control"
   },
   {
     "id": "sessions-empty-state",
@@ -4378,6 +4111,58 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites/Shared/Artifact Detail/Comments Pane"
   },
   {
+    "id": "comments-pane-reactions",
+    "label": "Comments Pane Reactions",
+    "sourcePath": "packages/app/shared/components/comments/comments-pane-reactions.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact Detail"
+    ],
+    "storyId": "comments-pane-reactions",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact Detail/Comments Pane Reactions"
+  },
+  {
+    "id": "github-sync-comment-destination",
+    "label": "GitHub Sync Comment Destination",
+    "sourcePath": "packages/app/github/components/issue-sync/github-sync-comment-destination.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact Detail"
+    ],
+    "storyId": "github-sync-comment-destination",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact Detail/GitHub Sync Comment Destination"
+  },
+  {
+    "id": "github-sync-conflict",
+    "label": "GitHub Sync Conflict",
+    "sourcePath": "packages/app/github/components/issue-sync/github-sync-conflict.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact Detail"
+    ],
+    "storyId": "github-sync-conflict",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact Detail/GitHub Sync Conflict"
+  },
+  {
+    "id": "github-sync-source",
+    "label": "GitHub Sync Source",
+    "sourcePath": "packages/app/github/components/issue-sync/github-sync-source.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact Detail"
+    ],
+    "storyId": "github-sync-source",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact Detail/GitHub Sync Source"
+  },
+  {
     "id": "linked-artifact-groups-table",
     "label": "Linked Artifact Groups Table",
     "sourcePath": "packages/app/shared/components/generic-artifact-surface/preview/components/linked-artifact-groups-table.stories.tsx",
@@ -4389,6 +4174,19 @@ export const appCoreComponentCatalog =
     "storyId": "linked-artifact-groups-table",
     "version": "v2.0",
     "storyTitle": "Composites/Shared/Artifact Detail/Linked Artifact Groups Table"
+  },
+  {
+    "id": "tag-picker-applied-rows",
+    "label": "Tag Picker Applied Rows",
+    "sourcePath": "packages/app/tags/components/tag-picker-applied-rows.stories.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact Detail"
+    ],
+    "storyId": "tag-picker-applied-rows",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact Detail/Tag Picker Applied Rows"
   },
   {
     "id": "artifact-board",
@@ -4404,6 +4202,58 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites/Shared/Artifact List/Artifact Board"
   },
   {
+    "id": "artifact-creation-dialog",
+    "label": "Artifact Creation Dialog",
+    "sourcePath": "packages/app/shared/components/artifact-creation/artifact-creation-dialog.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "artifact-creation-dialog",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Artifact Creation Dialog"
+  },
+  {
+    "id": "artifact-list-empty-state",
+    "label": "Artifact List Empty State",
+    "sourcePath": "packages/app/shared/components/generic-artifact-surface/preview/components/artifact-list-empty-state.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "artifact-list-empty-state",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Artifact List Empty State"
+  },
+  {
+    "id": "artifact-owner-editor",
+    "label": "Artifact Owner Editor",
+    "sourcePath": "packages/app/artifacts/components/artifact-owner-editor.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "artifact-owner-editor",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Artifact Owner Editor"
+  },
+  {
+    "id": "artifact-type-picker",
+    "label": "Artifact Type Picker",
+    "sourcePath": "packages/app/shared/components/artifact-creation/artifact-type-picker.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "artifact-type-picker",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Artifact Type Picker"
+  },
+  {
     "id": "bulk-tag-picker",
     "label": "Bulk Tag Picker",
     "sourcePath": "packages/app/tags/components/bulk-tag-picker.tsx",
@@ -4417,6 +4267,19 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites/Shared/Artifact List/Bulk Tag Picker"
   },
   {
+    "id": "creation-field-pill",
+    "label": "Creation Field Pill",
+    "sourcePath": "packages/app/shared/components/artifact-creation/creation-field-pill.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "creation-field-pill",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Creation Field Pill"
+  },
+  {
     "id": "documents-view",
     "label": "Documents View",
     "sourcePath": "packages/app/documents/components/table/documents-view.tsx",
@@ -4428,6 +4291,45 @@ export const appCoreComponentCatalog =
     "storyId": "documents-view",
     "version": "v2.0",
     "storyTitle": "Composites/Shared/Artifact List/Documents View"
+  },
+  {
+    "id": "matching-total-card",
+    "label": "Matching Total Card",
+    "sourcePath": "packages/app/shared/components/matching-total-card.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "matching-total-card",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Matching Total Card"
+  },
+  {
+    "id": "project-select-popover",
+    "label": "Project Select Popover",
+    "sourcePath": "packages/app/projects/components/project-select-popover.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "project-select-popover",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Project Select Popover"
+  },
+  {
+    "id": "session-cost-card",
+    "label": "Session Cost Card",
+    "sourcePath": "packages/app/shared/components/session-cost-card.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Shared",
+      "Artifact List"
+    ],
+    "storyId": "session-cost-card",
+    "version": "v2.0",
+    "storyTitle": "Composites/Shared/Artifact List/Session Cost Card"
   },
   {
     "id": "data-controls-scope-editor",
@@ -4658,6 +4560,20 @@ export const appCoreComponentCatalog =
     "storyTitle": "Composites v1.0/Tags/Tag Picker"
   },
   {
+    "id": "github-sync-settings",
+    "label": "GitHub Sync Settings",
+    "sourcePath": "packages/app/github/components/issue-sync/github-sync-settings.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Workspace Menu",
+      "Settings",
+      "Plugins"
+    ],
+    "storyId": "github-sync-settings",
+    "version": "v2.0",
+    "storyTitle": "Composites/Workspace Menu/Settings/Plugins/GitHub Sync Settings"
+  },
+  {
     "id": "sidebar-teams",
     "label": "Sidebar Teams",
     "sourcePath": "packages/app/teams/components/sidebar-teams.tsx",
@@ -4706,6 +4622,19 @@ export const appCoreComponentCatalog =
     "storyId": "project-artifact-list",
     "version": "v2.0",
     "storyTitle": "Composites/Your Teams/Project Detail/Project Artifact List"
+  },
+  {
+    "id": "project-artifact-list-columns",
+    "label": "Project Artifact List Columns",
+    "sourcePath": "packages/app/projects/components/project-artifact-list-columns.stories.tsx",
+    "level": "Composites",
+    "pathSegments": [
+      "Your Teams",
+      "Project Detail"
+    ],
+    "storyId": "project-artifact-list-columns",
+    "version": "v2.0",
+    "storyTitle": "Composites/Your Teams/Project Detail/Project Artifact List Columns"
   },
   {
     "id": "project-artifact-summary",
@@ -4760,28 +4689,6 @@ export const appCoreComponentCatalog =
     "storyId": "artifact-detail-shell",
     "version": "v2.0",
     "storyTitle": "Patterns/Shared/Artifact Detail"
-  },
-  {
-    "id": "agent-pipeline-graph",
-    "label": "Agent Pipeline Graph",
-    "sourcePath": "packages/app/agents/components/agent-pipeline-graph.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Charts"
-    ],
-    "storyId": "agent-pipeline-graph",
-    "storyTitle": "Primitives v1.0/Charts/Agent Pipeline Graph"
-  },
-  {
-    "id": "session-output-diff",
-    "label": "Session Output Diff",
-    "sourcePath": "packages/app/agents/components/detail/session-output-diff.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Content"
-    ],
-    "storyId": "session-output-diff",
-    "storyTitle": "Primitives v1.0/Content/Session Output Diff"
   },
   {
     "id": "artifact-priority-editor",
@@ -4839,28 +4746,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Primitives v1.0/Data Display/Overview Metric"
   },
   {
-    "id": "session-branches-row",
-    "label": "Session Branches Row",
-    "sourcePath": "packages/app/agents/components/detail/session-branches-row.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Data Display"
-    ],
-    "storyId": "session-branches-row",
-    "storyTitle": "Primitives v1.0/Data Display/Session Branches Row"
-  },
-  {
-    "id": "session-comments-rail",
-    "label": "Session Comments Rail",
-    "sourcePath": "packages/app/agents/components/detail/session-comments-rail.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Data Display"
-    ],
-    "storyId": "session-comments-rail",
-    "storyTitle": "Primitives v1.0/Data Display/Session Comments Rail"
-  },
-  {
     "id": "session-group-icons",
     "label": "Session Group Icons",
     "sourcePath": "packages/app/agents/components/sessions/session-group-icons.tsx",
@@ -4881,39 +4766,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "session-limits-detail",
     "storyTitle": "Primitives v1.0/Data Display/Session Limits Detail"
-  },
-  {
-    "id": "session-loc-per-dollar-property",
-    "label": "Session LOC Per Dollar Property",
-    "sourcePath": "packages/app/agents/components/detail/session-loc-per-dollar-property.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Data Display"
-    ],
-    "storyId": "session-loc-per-dollar-property",
-    "storyTitle": "Primitives v1.0/Data Display/Session LOC Per Dollar Property"
-  },
-  {
-    "id": "session-other-repositories-row",
-    "label": "Session Other Repositories Row",
-    "sourcePath": "packages/app/agents/components/detail/session-other-repositories-row.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Data Display"
-    ],
-    "storyId": "session-other-repositories-row",
-    "storyTitle": "Primitives v1.0/Data Display/Session Other Repositories Row"
-  },
-  {
-    "id": "session-pull-requests-row",
-    "label": "Session Pull Requests Row",
-    "sourcePath": "packages/app/agents/components/detail/session-pull-requests-row.tsx",
-    "level": "Primitives",
-    "pathSegments": [
-      "Data Display"
-    ],
-    "storyId": "session-pull-requests-row",
-    "storyTitle": "Primitives v1.0/Data Display/Session Pull Requests Row"
   },
   {
     "id": "branch-cell-primitives",
@@ -5029,17 +4881,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Surfaces v1.0/Agents/Agent Detail"
   },
   {
-    "id": "branch-detail-page",
-    "label": "Branch Detail Page",
-    "sourcePath": "packages/app/branches/components/branch-detail-page.tsx",
-    "level": "Surfaces",
-    "pathSegments": [
-      "Branches"
-    ],
-    "storyId": "branch-detail-page",
-    "storyTitle": "Surfaces v1.0/Branches/Branch Detail Page"
-  },
-  {
     "id": "branch-shell-view",
     "label": "Branch Shell View",
     "sourcePath": "packages/app/branches/components/branch-shell-view.tsx",
@@ -5073,28 +4914,6 @@ export const appCoreComponentCatalog =
     "storyTitle": "Surfaces v1.0/Issues/Listing"
   },
   {
-    "id": "pack-detail",
-    "label": "Pack Detail",
-    "sourcePath": "packages/app/packs/components/pack-detail.tsx",
-    "level": "Surfaces",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "pack-detail",
-    "storyTitle": "Surfaces v1.0/Packs/Pack Detail"
-  },
-  {
-    "id": "packs-workspace",
-    "label": "Packs Workspace",
-    "sourcePath": "packages/app/packs/components/packs-workspace.tsx",
-    "level": "Surfaces",
-    "pathSegments": [
-      "Packs"
-    ],
-    "storyId": "packs-workspace",
-    "storyTitle": "Surfaces v1.0/Packs/Packs Workspace"
-  },
-  {
     "id": "agent-session-shell-view",
     "label": "Agent Session Shell View",
     "sourcePath": "packages/app/agents/components/detail/agent-session-shell-view.tsx",
@@ -5115,17 +4934,6 @@ export const appCoreComponentCatalog =
     ],
     "storyId": "sessions-list-surface-v2",
     "storyTitle": "Surfaces v1.0/Sessions/Listing"
-  },
-  {
-    "id": "agent-session-detail-view",
-    "label": "Session Detail",
-    "sourcePath": "packages/app/agents/components/detail/agent-session-detail-view.tsx",
-    "level": "Surfaces",
-    "pathSegments": [
-      "Sessions"
-    ],
-    "storyId": "agent-session-detail-view",
-    "storyTitle": "Surfaces v1.0/Sessions/Session Detail"
   },
   {
     "id": "session-transcript-panel",
@@ -5187,17 +4995,6 @@ export const desktopComponentCatalog =
     "storyTitle": "Composites v1.0/Desktop Shell/Desktop Session Expired Banner"
   },
   {
-    "id": "desktop-shell-sidebar",
-    "label": "Desktop Shell Sidebar",
-    "sourcePath": "apps/desktop/src/renderer/components/layout/shell-navigation/desktop-shell-sidebar.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Desktop Shell"
-    ],
-    "storyId": "desktop-shell-sidebar",
-    "storyTitle": "Composites v1.0/Desktop Shell/Desktop Shell Sidebar"
-  },
-  {
     "id": "desktop-sync-prompt",
     "label": "Desktop Sync Prompt",
     "sourcePath": "apps/desktop/src/renderer/components/desktop-sync-prompt.tsx",
@@ -5229,17 +5026,6 @@ export const desktopComponentCatalog =
     ],
     "storyId": "labs-gate-surfaces",
     "storyTitle": "Composites v1.0/Desktop Shell/Labs Gate Surfaces"
-  },
-  {
-    "id": "opt-in-distributions-banner",
-    "label": "Opt In Distributions Banner",
-    "sourcePath": "apps/desktop/src/renderer/components/opt-in-distributions-banner.tsx",
-    "level": "Composites",
-    "pathSegments": [
-      "Desktop Shell"
-    ],
-    "storyId": "opt-in-distributions-banner",
-    "storyTitle": "Composites v1.0/Desktop Shell/Opt In Distributions Banner"
   },
   {
     "id": "route-fallbacks",

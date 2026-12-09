@@ -54,7 +54,6 @@ describe("mintFailureEndsRun", () => {
     expect(mintFailureEndsRun(status)).toBe(true);
   });
 
-  // A 401 offers no retry, but the run has to outlive the re-sign-in.
   it.each([401, 500, undefined])("keeps the run on %s", (status) => {
     expect(mintFailureEndsRun(status)).toBe(false);
   });

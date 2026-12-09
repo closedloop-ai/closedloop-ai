@@ -1,6 +1,5 @@
 import { batchItemApplied } from "@repo/api/src/types/batch-mutation-result";
 import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import {
   ArtifactTagAvailability,
   TagColor,
@@ -24,6 +23,7 @@ import { createHarness } from "../../../../../test/cloud-api-fetch-ipc-test-harn
 import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-source-status";
 import { createDesktopCloudApiAdapter } from "../../../shared-agent-sessions/cloud-api-adapter";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import {
   applyDefaultSessionsViewHooks,
   installDesktopApiStub,
@@ -43,14 +43,12 @@ beforeEach(() => {
   sessionsViewHookMocks().useDesktopAppCoreMode.mockReturnValue(
     DesktopAppCoreMode.Cloud
   );
-  sessionsViewHookMocks().useFeatureFlagEnabledOptional.mockImplementation(
-    (key: string) => key === SESSIONS_ARTIFACT_TAGS_FLAG_KEY
-  );
   sessionsViewHookMocks().useSharedDateRange.mockReturnValue({
     dateRange: DateRange.AllTime,
     setDateRange: vi.fn(),
   });
   sessionsViewHookMocks().useSessionsViewState.mockReturnValue({
+    rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
     isViewReady: true,
     sortKey: null,
     sortDir: "desc",
@@ -129,8 +127,6 @@ describe("Desktop tag UI → renderer adapter → main handler (DT-T02-T04)", ()
       await Promise.resolve();
     });
     expect(screen.getAllByText(TAG.name)).toHaveLength(2);
-    // ISS-12455 wired the editable per-row cell into cloud mode; bulk
-    // tagging sits beside it rather than replacing it.
     expect(
       container.querySelectorAll('[aria-label^="Edit tags for"]')
     ).toHaveLength(IDS.length);
@@ -149,8 +145,6 @@ describe("Desktop tag UI → renderer adapter → main handler (DT-T02-T04)", ()
       screen.getByRole("button", { name: BULK_TAG_ACTION_LABEL })
     );
     fireEvent.click(await screen.findByRole("button", { name: TAG.name }));
-    // The picker closes and the selection stays (operator ruling on the
-    // ISS-12305 review, Asana precedent).
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: TAG.name })).toBeNull()
     );

@@ -1,14 +1,11 @@
-/**
- * Shared fixture pieces for the Branches Electron specs that stand up a real
- * cloud API server and drive the owner facet.
- *
- * Extracted for the reason `branches-cloud-owner-filter-metrics.spec.ts`'s own
- * docstring already records about `date-window-fixture-guard.ts`: a second copy
- * is how the two drift. The facet driver is the piece most exposed to a Filter
- * UI change, and it existed twice.
- */
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Locator, Page } from "@playwright/test";
+import { BRANCHES_HEADLINE_CARD_LABEL } from "@repo/app/branches/lib/branches-summary-card-ids.ts";
+import { LIST_TOOLBAR_FILTER_LABEL } from "@repo/app/shared/components/list-toolbar-copy.ts";
+import {
+  closeFilterPanel,
+  openFilterFieldMenu,
+} from "../../../../../e2e/helpers/table-toolbar-popover.ts";
 import {
   type BranchKpi,
   BranchKpiState,
@@ -17,19 +14,17 @@ import {
 } from "../../../../../packages/api/src/types/branch";
 import { BranchListFacetAvailability } from "../../../../../packages/api/src/types/branch-list-contract";
 
-/** Scoped to `:visible` so a card in a collapsed/offscreen region cannot match. */
 export const SUMMARY_CARD_SELECTOR = '[data-slot="card"]:visible';
 export const OWNER_FACET_MENUITEM_PATTERN = /^Owner\b/;
 export const ALICE_OWNER_OPTION_PATTERN = /^Alice Agent\b/;
 
-/** The provider-qualified identity the Branches facets key an owner on. */
 export function ownerKey(row: BranchRow): string {
   const person = row.ownerIdentity?.person;
   return person ? `${person.provider}:${person.id}` : (row.owner ?? "");
 }
 
 /**
- * Drive the real Filter menu to the named owner option.
+ * Drive the real Filter panel, through Add filter, to the named owner option.
  *
  * NO PRE-CLICK WAIT. There used to be one, for the first-launch import banner,
  * because that banner OVERLAID the toolbar and a click issued while it was up
@@ -46,12 +41,12 @@ export async function selectOwnerFacetOption(
   page: Page,
   optionName: RegExp
 ): Promise<void> {
-  await page.getByRole("button", { name: "Filter", exact: true }).click();
-  await page
+  const fields = await openFilterFieldMenu(page, LIST_TOOLBAR_FILTER_LABEL);
+  await fields
     .getByRole("menuitem", { name: OWNER_FACET_MENUITEM_PATTERN })
     .click();
   await page.getByRole("menuitem", { name: optionName }).click({ force: true });
-  await page.keyboard.press("Escape");
+  await closeFilterPanel(page, LIST_TOOLBAR_FILTER_LABEL);
 }
 
 export function writeJson(response: ServerResponse, data: unknown): void {
@@ -73,11 +68,6 @@ export async function closeServer(server: Server): Promise<void> {
   });
 }
 
-/** A summary card located by its visible label. */
-export function summaryCard(page: Page, label: string): Locator {
-  return page.locator(SUMMARY_CARD_SELECTOR).filter({ hasText: label });
-}
-
 export function unavailableKpi(): BranchKpi {
   return {
     baseline30d: null,
@@ -87,7 +77,6 @@ export function unavailableKpi(): BranchKpi {
   };
 }
 
-/** Every facet complete with no options, for a list response that needs none. */
 export function emptyBranchListFacets(): NonNullable<
   BranchListResponse["facets"]
 > {
@@ -105,4 +94,10 @@ export function emptyBranchListFacets(): NonNullable<
     statuses: emptyFacet,
     tags: emptyFacet,
   };
+}
+
+export function headlineCard(page: Page): Locator {
+  return page.locator(SUMMARY_CARD_SELECTOR).filter({
+    has: page.getByText(BRANCHES_HEADLINE_CARD_LABEL, { exact: true }),
+  });
 }

@@ -113,7 +113,6 @@ describe("EventGroupRow header", () => {
       />
     );
 
-    // Two distinct statuses in the collapsed sequence means exactly one arrow.
     expect(screen.getAllByText("→")).toHaveLength(1);
   });
 });
@@ -315,7 +314,6 @@ describe("EventGroupRow event details", () => {
     );
 
     expect(screen.getByText("Payload")).toBeInTheDocument();
-    // Pretty-printed (indented) JSON, not the compact single-line form.
     expect(container.textContent).toContain('"count": 3');
   });
 });

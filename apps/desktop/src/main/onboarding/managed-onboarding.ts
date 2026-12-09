@@ -11,7 +11,6 @@ export const DESKTOP_ONBOARDING_PROTOCOL_VERSION = "1";
 
 export type TrustedDesktopConfig = {
   apiOrigin: string;
-  relayOrigin: string;
   onboardingProtocolVersion: string;
 };
 
@@ -45,9 +44,6 @@ export type SingleManagedOnboardingRetryOptions<T> = {
   isCancelled?: () => boolean;
 };
 
-/**
- * Runs one retryable managed-onboarding operation while respecting shutdown.
- */
 export async function withSingleManagedOnboardingRetry<T>(
   options: SingleManagedOnboardingRetryOptions<T>
 ): Promise<T> {
@@ -71,9 +67,6 @@ export async function withSingleManagedOnboardingRetry<T>(
   return options.operation();
 }
 
-/**
- * Fetches and validates the trusted Desktop config from a user-confirmed web app origin.
- */
 export async function fetchTrustedDesktopConfig(
   options: FetchTrustedDesktopConfigOptions
 ): Promise<TrustedDesktopConfigResult> {
@@ -144,9 +137,6 @@ export async function fetchTrustedDesktopConfig(
   return { kind: "ok", config: parsed.config };
 }
 
-/**
- * Validates the exact well-known response contract.
- */
 export function parseTrustedDesktopConfig(
   body: unknown
 ):
@@ -154,13 +144,12 @@ export function parseTrustedDesktopConfig(
   | { ok: false; reason: "invalid_response" | "unsupported_protocol" } {
   const record = asRecord(body);
   const keys = Object.keys(record).sort();
-  if (keys.join(",") !== "apiOrigin,onboardingProtocolVersion,relayOrigin") {
+  if (!TRUSTED_DESKTOP_CONFIG_KEY_SETS.has(keys.join(","))) {
     return { ok: false, reason: "invalid_response" };
   }
 
   if (
     typeof record.apiOrigin !== "string" ||
-    typeof record.relayOrigin !== "string" ||
     typeof record.onboardingProtocolVersion !== "string"
   ) {
     return { ok: false, reason: "invalid_response" };
@@ -177,7 +166,6 @@ export function parseTrustedDesktopConfig(
       ok: true,
       config: {
         apiOrigin: normalizeAndValidateOrigin(record.apiOrigin),
-        relayOrigin: normalizeAndValidateOrigin(record.relayOrigin),
         onboardingProtocolVersion: record.onboardingProtocolVersion,
       },
     };
@@ -185,3 +173,8 @@ export function parseTrustedDesktopConfig(
     return { ok: false, reason: "invalid_response" };
   }
 }
+
+const TRUSTED_DESKTOP_CONFIG_KEY_SETS: ReadonlySet<string> = new Set([
+  "apiOrigin,onboardingProtocolVersion",
+  "apiOrigin,onboardingProtocolVersion,relayOrigin",
+]);

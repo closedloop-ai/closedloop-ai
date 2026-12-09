@@ -32,9 +32,7 @@ const CONFIG: RealtimeInternalConfig = {
   oidcAudience: OIDC_AUDIENCE,
 };
 const SIGNAL = { type: FIXTURE_TYPE, data: { id: "c1", revision: 2 } };
-/** AbortSignal.timeout runs on Node's own timers, which fake timers do not reach. */
 const STALL_TIMEOUT_MS = 20;
-/** A fetch that is never aborted hangs until this fails the test. */
 const STALL_TEST_TIMEOUT_MS = 5000;
 
 function acceptingFetch(status = 202) {

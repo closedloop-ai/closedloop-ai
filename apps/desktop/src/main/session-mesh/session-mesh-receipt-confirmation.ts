@@ -11,19 +11,9 @@ import {
   takeSessionMeshReceipt,
 } from "./session-mesh-receipts.js";
 
-/**
- * What a confirmed delivery receipt fans out to.
- *
- * Split out of `session-mesh-runtime.ts` (ISS-11755), which had reached the
- * 1,000-line ceiling. The receipt is the exact turn boundary at which peer
- * context entered the model, so it is what every per-delivery observer has to
- * be told about, and keeping that fan-out in one place is why this module
- * exists. The runtime still owns the ledger, the enqueue and the persist.
- */
 export type SessionMeshReceiptConfirmation = {
   ledger: Ledger;
   sourceKey: string;
-  /** The receipt id the hook reported, as it arrived on the event. */
   receiptKey: unknown;
   engagement: SessionMeshEngagement;
   evidence: SessionMeshEvidenceObserver;
@@ -36,11 +26,6 @@ export type SessionMeshReceiptConfirmation = {
   enqueue: (path: string, body: unknown, id: string) => void;
 };
 
-/**
- * Claim the receipt and fan it out, or do nothing when it is absent or belongs
- * to another account. Returns whether anything was claimed, so the caller knows
- * whether the ledger needs persisting.
- */
 export function confirmSessionMeshReceipt(
   input: SessionMeshReceiptConfirmation
 ): boolean {
@@ -55,8 +40,6 @@ export function confirmSessionMeshReceipt(
     agentId,
     (delivered.promptedMessageIds ?? []).map((messageId) => ({ messageId }))
   );
-  // Operator ruling 2026-10-01, #8289 warning decision 2: "yes wire it into the
-  // hook pipeline; we need it for the round trip."
   recordSessionMeshDeliveredEvidence(input.evidence, {
     sourceKey: input.sourceKey,
     agentId,

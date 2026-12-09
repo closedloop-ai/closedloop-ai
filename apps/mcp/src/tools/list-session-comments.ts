@@ -122,7 +122,6 @@ export function resolveSessionCommentSessionId(
   return extractSessionIdFromUrl(input.sessionUrl ?? "");
 }
 
-/** One page of the unified read, as the legacy session route scoped it: session-detail threads. */
 export function buildSessionCommentsQuery(
   input: ListSessionCommentsInput,
   cursor?: string
@@ -136,11 +135,6 @@ export function buildSessionCommentsQuery(
   });
 }
 
-/**
- * Every thread on the session, following `nextCursor` to the end so `total`
- * counts all of them. Threads without a trace anchor are left out, as the
- * legacy route left out a thread whose anchor it could not read.
- */
 async function readSessionCommentThreads(
   apiClient: ApiClient,
   sessionId: string,
@@ -150,7 +144,6 @@ async function readSessionCommentThreads(
   const threads: CommentThreadDto[] = [];
   let cursor: string | undefined;
   let pages = 0;
-  // lc-debt: total walks every page; add a count to the unified read if a session's thread count makes MCP slow.
   do {
     pages += 1;
     if (pages > MAX_SESSION_COMMENT_PAGES) {
@@ -178,7 +171,6 @@ async function readSessionCommentThreads(
   return threads;
 }
 
-/** 10,000 threads at the largest page; past it the cursor is not advancing. */
 const MAX_SESSION_COMMENT_PAGES = 100;
 
 function readThreadsPage(payload: unknown): {
@@ -197,7 +189,6 @@ function readThreadsPage(payload: unknown): {
   };
 }
 
-/** A thread in the item shape the tool has always returned: its root comment, with replies under it. */
 export function shapeSessionComment(
   value: CommentThreadDto,
   sessionId: string
@@ -297,15 +288,6 @@ function shapeSessionCommentReply(value: unknown) {
   };
 }
 
-/**
- * The tool's one narrowing over the shared target-id contract: an artifact
- * DISPLAY SLUG (`SES-123`, `ISS-42`, any letter case) is neither an artifact id
- * nor an external session id, so none of the route's three lookups can resolve
- * one. Reject it here with a message naming what to pass instead of letting it
- * become an opaque 404. Built from the canonical prefix set so a new or renamed
- * prefix is covered without editing this file, and case-insensitive because
- * slugs are written lowercase in branch-derived contexts.
- */
 const ARTIFACT_SLUG_PATTERN = new RegExp(
   String.raw`^(${Object.values(SlugPrefix).join("|")})-\d+$`,
   "i"

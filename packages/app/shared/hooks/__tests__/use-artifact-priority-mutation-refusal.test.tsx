@@ -13,17 +13,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-9491 — the Sessions and Branches priority cells' shared write engine,
- * against a server that answers the way `PATCH /agent-sessions/[id]` and
- * `PATCH /branches/[id]` do: the ISS-9486 guard (`expectedPriority`) refuses
- * with `stale_priority` unless the requested value already holds.
- *
- * Both Web and Desktop mount this engine (Desktop cloud mode through the same
- * HTTP source, local mode through a source that throws the same 409), so what
- * the reader is left looking at after a refusal is decided here once.
- */
-
 const ID = "55555555-5555-4555-8555-555555555591";
 const ROWS_KEY = ["iss9491-priority-rows"] as const;
 
@@ -66,7 +55,6 @@ function fakeServer(initial: Priority | null) {
   };
 }
 
-/** `apply` answers the write as the transport would, after a network hop. */
 function renderEngine(
   server: ReturnType<typeof fakeServer>,
   apply: (input: UpdateArtifactPriorityRequest) => void
@@ -101,7 +89,6 @@ describe("useArtifactPriorityMutation: a refused write converges on the server's
     );
     await waitFor(() => expect(shown()).toBe(Priority.Low));
 
-    // Another writer commits while this reader still shows LOW.
     server.state.stored = Priority.Medium;
     server.holdReads();
     act(() => {
@@ -120,7 +107,6 @@ describe("useArtifactPriorityMutation: a refused write converges on the server's
         surface: ArtifactStatusEditSurface.InlineCell,
       },
     ]);
-    // The refused pick is not left on screen while the re-read is in flight.
     expect(shown()).toBe(Priority.Low);
 
     server.releaseReads();

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { test } from "vitest";
-import { AgentHookListener } from "../src/main/agent-monitor/agent-monitor-listener.js";
 import {
   getOtlpRequestType,
   OtlpExportKind,
-} from "../src/main/otlp/proto-descriptor.js";
+} from "@repo/shared-platform/otlp/proto-descriptor";
+import { test } from "vitest";
+import { AgentHookListener } from "../src/main/agent-monitor/agent-monitor-listener.js";
 import {
   type NormalizedOtlpExport,
   OtlpHttpReceiver,
@@ -354,9 +354,7 @@ test("OTLP receiver logs identity-bearing diagnostics for unknown-harness export
   const receiver = new OtlpHttpReceiver({
     port: 0,
     log: (message) => logs.push(message),
-    onUnknownExport: () => {
-      // intentionally no-op: data is dropped, we only assert the diagnostic log
-    },
+    onUnknownExport: () => {},
   });
   const state = await receiver.start();
   assert.equal(state.available, true);
@@ -791,20 +789,11 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   throw new Error("condition was not met before timeout");
 }
 
-/**
- * ISS-8565: `keyValuesToAttributes` is a SECOND, hand-rolled OTLP attribute
- * decoder in this file — it does not call `decodeOtlpAttributes` — and it built
- * its record on a plain `{}`. An attribute named `__proto__` off the wire hit
- * the inherited setter and vanished, so hardening only the shared decoder would
- * have left this same receiver half-fixed.
- */
 test("ISS-8565: a __proto__ resource attribute survives decoding", async () => {
   const claudeExports: NormalizedOtlpExport[] = [];
   const receiver = new OtlpHttpReceiver({
     port: 0,
-    log: () => {
-      // intentionally quiet: this case asserts the decoded payload, not logs
-    },
+    log: () => {},
     onClaudeExport: (payload) => {
       claudeExports.push(payload);
     },
@@ -813,10 +802,6 @@ test("ISS-8565: a __proto__ resource attribute survives decoding", async () => {
   assert.equal(state.available, true);
 
   try {
-    // Built with `Object.create(null)`, not a literal: a quoted `"__proto__"`
-    // in an object LITERAL is the prototype-setter form and creates no own key,
-    // so `encodeAttributes`' `Object.entries` would never see it and the
-    // fixture would drop the key before the receiver was ever exercised.
     const attributePairs: Record<string, string> = Object.create(null);
     attributePairs["service.name"] = "claude-code";
     // biome-ignore lint/suspicious/noProto: ISS-8565 regression — the hostile key IS the subject under test

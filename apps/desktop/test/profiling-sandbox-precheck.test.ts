@@ -1,12 +1,3 @@
-/**
- * ISS-7785 — the perf sandbox preconditions.
- *
- * These are the safeguards that stop the Sessions lane from spending twenty
- * minutes measuring an empty list. The workload itself is a Playwright runner
- * that CI never executes, so without this file the checks ship with no automated
- * coverage at all and a revert would be silently green.
- */
-
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +28,6 @@ afterEach(() => {
   rmSync(sandboxDir, { recursive: true, force: true });
 });
 
-/** A sandbox holding `count` sessions, like the dataset CLI produces. */
 function seedSandbox(count: number): string {
   const dbPath = path.join(sandboxDir, DESKTOP_DB_FILE_NAME);
   const db = new DatabaseSync(dbPath);
@@ -71,8 +61,6 @@ describe("requireSandboxDatabase — every lane's floor", () => {
   });
 
   test("accepts an EMPTY corpus and returns the store path", () => {
-    // The floor deliberately says nothing about population. The branches lane
-    // builds its own corpus and must not be failed by a thin Sessions table.
     const dbPath = seedSandbox(0);
 
     assert.equal(requireSandboxDatabase(sandboxDir), dbPath);
@@ -87,8 +75,6 @@ describe("requireSandboxSessions — the Sessions lane's precondition", () => {
       () => requireSandboxSessions(sandboxDir),
       (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        // The whole point is that the operator can act on it: the message has to
-        // say what is wrong and how to confirm it, not just fail.
         assert.match(message, ZERO_SESSIONS_REFUSAL);
         assert.match(message, CONFIRMING_QUERY);
         return true;
@@ -106,11 +92,6 @@ describe("requireSandboxSessions — the Sessions lane's precondition", () => {
     assert.match(String(warn.mock.calls[0]?.[0]), AT_MOST_ONE_PAGE_WARNING);
   });
 
-  // The boundary the `<` spelling got wrong. Exactly one full page is still one
-  // page: `TablePagination` returns null at `totalPages <= 1`, so no next-page
-  // control renders and `paginate-1` waits out its full bound instead of
-  // reaching the `aria-disabled` end-of-list path. Turning a page needs a SECOND
-  // page, so this corpus is exactly as unmeasurable as a short one.
   test("warns at exactly one full page, which has no next page to turn to", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     seedSandbox(SESSIONS_PAGE_SIZE);

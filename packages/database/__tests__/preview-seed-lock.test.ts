@@ -6,13 +6,6 @@ import {
   withPreviewSeedAdmission,
 } from "../scripts/preview-seed-lock";
 
-/*
- * ISS-6804. The admission gate bounds CONCURRENT seeds against one preview
- * schema — the fan-out a duplicate dispatch or a replayed token would otherwise
- * multiply. Driven with an injected client so the acquire, the refusal
- * classification and the release are all exercised without a database.
- */
-
 const SCHEMA = "preview_feat_iss_6804";
 const DATABASE_URL = "postgresql://u:placeholder@db.example.test:5432/app";
 const LOCK_TIMEOUT_SETTING = /^\d+ms$/;
@@ -58,14 +51,11 @@ describe("preview seed admission gate", () => {
     expect(admission).toEqual({ admitted: true, result: "seeded" });
     expect(fn).toHaveBeenCalledOnce();
 
-    // The wait is BOUNDED — without lock_timeout the acquire blocks forever on
-    // a stalled holder, which is the hang this gate must not introduce.
     const lockTimeout = calls.find((call) =>
       call.text.includes("lock_timeout")
     );
     expect(lockTimeout?.values?.[0]).toMatch(LOCK_TIMEOUT_SETTING);
 
-    // Schema-scoped: namespace + hashtext(schema), so other schemas run free.
     const acquire = calls.find((call) =>
       call.text.includes("pg_advisory_lock(")
     );
@@ -79,7 +69,6 @@ describe("preview seed admission gate", () => {
   });
 
   it("refuses a concurrent seed for the same schema instead of running it", async () => {
-    // 55P03 is what `lock_timeout` raises when a peer already holds the lock.
     const { client, ended } = stubClient((call) =>
       call.text.includes("pg_advisory_lock(")
         ? Promise.reject(sqlstateError("55P03"))
@@ -96,7 +85,6 @@ describe("preview seed admission gate", () => {
       admitted: false,
       refusal: SeedAdmissionRefusal.Contended,
     });
-    // Fails CLOSED: the whole point is that the second seed does NOT run.
     expect(fn).not.toHaveBeenCalled();
     expect(ended()).toBe(1);
   });
@@ -143,10 +131,6 @@ describe("preview seed admission gate", () => {
   });
 
   it("uses a namespace that cannot collide with the plain-index lock", () => {
-    // Both live in the two-int advisory keyspace, so an equal namespace would
-    // make a seed serialize against an unrelated index build. The plain-index
-    // namespace is module-private in scripts/preview-plain-index.ts; if that
-    // ever changes, import it here instead of restating the value.
     const plainIndexLockNamespace = 72_707_370;
     expect(PREVIEW_SEED_LOCK_NAMESPACE).not.toBe(plainIndexLockNamespace);
   });

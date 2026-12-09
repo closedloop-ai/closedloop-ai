@@ -19,26 +19,8 @@ const meta = {
     pagination: sessionsPagination,
   },
   argTypes: {
-    // `controls` is the whole `SessionControls` shape — labels, live-state
-    // flags, and four `directoryOptions`/`harnessOptions`/`statusOptions`/
-    // `sortOptions` arrays — with no single primitive sub-field exposed as its
-    // own arg. A JSON-object control would let someone type invalid option
-    // arrays past the component's own types, so this stays documented
-    // (visible in the ArgTypes/Docs table) but not editable from the panel;
-    // the interactive `Default` story's own controls are the real editing
-    // surface for this state.
     controls: { control: false },
-    // `pagination` is `{ page, pageSize, total, totalPages }` — a flat object,
-    // but still one whole-object arg: the four numbers move together (e.g.
-    // `page` past `totalPages` is a state the component never actually
-    // reaches), so there is no single meaningful widget for it either.
     pagination: { control: false },
-    // Every remaining prop is a callback. This repo has no actions addon
-    // wired into `.storybook/main.ts`, so a function arg gets no usable
-    // widget at all — only the broken "Setup controls" placeholder — and each
-    // story already wires (or omits) these directly in `args` to demonstrate
-    // the wired/read-only split, so a live control would not do anything a
-    // reader could act on anyway.
     onSearchValueChange: { control: false },
     onDirectoryValueChange: { control: false },
     onSortValueChange: { control: false },
@@ -53,13 +35,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * Seeds its local state from the args it is given rather than reading the
- * mock fixtures directly, so editing `controls`/`pagination` in the Controls
- * panel actually changes what mounts (remounted via {@link remountKey}) while
- * staying interactive in the canvas afterward — the same seed-then-remount
- * pattern `filter-popover.stories.tsx`'s `FilterPopoverDemo` uses.
- */
 function InteractiveSessionsControls({
   controls: initialControls,
   pagination: initialPagination,
@@ -101,7 +76,6 @@ function InteractiveSessionsControls({
   );
 }
 
-/** Fully wired: every control seeds the canvas and stays interactive. */
 export const Default: Story = {
   render: (args) => (
     <InteractiveSessionsControls
@@ -112,7 +86,6 @@ export const Default: Story = {
   ),
 };
 
-/** A search/status combination with no matching rows; refresh stays wired. */
 export const EmptyResults: Story = {
   args: {
     controls: {
@@ -125,7 +98,6 @@ export const EmptyResults: Story = {
   },
 };
 
-/** Only harness, page and refresh are wired; every other field is read-only. */
 export const PartialWiring: Story = {
   args: {
     controls: {
@@ -141,7 +113,6 @@ export const PartialWiring: Story = {
   },
 };
 
-/** No handlers at all — every field renders its value with nothing wired. */
 export const ReadOnlySnapshot: Story = {
   args: {
     controls: {

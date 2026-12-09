@@ -4,16 +4,12 @@ import type { CommentThreadDto } from "@repo/api/src/types/comment-thread-dto";
 import { POLL_BACKOFF } from "@repo/realtime-client/poll";
 import type { CommentsDataSource } from "./comments-data-source";
 
-/** Which comments one query holds: a target id (artifact or session) on one surface. */
 export type ArtifactCommentsTarget = {
   id: string;
-  /** Omitted: every thread on the artifact, a Branch's GitHub threads included. */
   surface?: CommentSurface;
 };
 
-/** The whole collection, every page read. */
 export type ArtifactCommentsCollection = {
-  /** The resolved artifact, which names the realtime channel; null when unknown. */
   artifactId: string | null;
   capabilities: CollectionCapabilities;
   threads: CommentThreadDto[];
@@ -29,13 +25,8 @@ export const artifactCommentKeys = {
     ] as const,
 };
 
-/**
- * How long a local create or delete is protected from a reload that was
- * already in flight: three poll intervals, as the trace-comment lane sizes it.
- */
 export const COMMENT_RACE_MARKER_TTL_MS = POLL_BACKOFF.minMs * 3;
 
-/** A server that hands the same cursor back would page forever. */
 export class CommentsCursorLoopError extends Error {
   constructor() {
     super("The comments list repeated a page cursor.");
@@ -43,7 +34,6 @@ export class CommentsCursorLoopError extends Error {
   }
 }
 
-/** Follows `nextCursor` to the end: no page cap, so nothing is silently dropped. */
 export async function readArtifactCommentsCollection(
   dataSource: CommentsDataSource,
   target: ArtifactCommentsTarget,
@@ -69,7 +59,6 @@ export async function readArtifactCommentsCollection(
     cursor = page.nextCursor;
   }
   return {
-    // A server that predates `artifactId` still names it on any thread.
     artifactId: first.artifactId ?? threads[0]?.artifactId ?? null,
     capabilities: first.capabilities,
     threads,
@@ -83,11 +72,6 @@ export function threadBelongsToTarget(
   return target.surface === undefined || thread.surface === target.surface;
 }
 
-/**
- * Puts one thread into the list. A version at a lower revision than the one
- * held is dropped, so a slow response never undoes a newer one; a tie takes
- * the incoming copy, so a server echo is idempotent.
- */
 export function upsertThread(
   threads: readonly CommentThreadDto[],
   incoming: CommentThreadDto
@@ -109,7 +93,6 @@ export function removeThread(
   return threads.filter((thread) => thread.id !== threadId);
 }
 
-/** Thread ids a local write created or removed, each with when it was marked. */
 export type CommentRaceMarkers = {
   created: Map<string, number>;
   removed: Map<string, number>;
@@ -127,15 +110,6 @@ export function markThread(
   markers.set(threadId, now);
 }
 
-/**
- * Reconciles a reloaded collection with what the cache holds. Per thread the
- * higher revision wins; a thread the reload left out survives while its create
- * marker is live (the reload predates the create); a thread removed locally
- * stays out while its marker is live (the reload predates the delete). Expired
- * markers are cleared, and so is a create marker the reload has caught up with;
- * a remove marker lives out its TTL, since a single-thread read that predates
- * the removal can still land after the reload.
- */
 export function mergeReloadedThreads(
   held: readonly CommentThreadDto[],
   reloaded: readonly CommentThreadDto[],
@@ -170,7 +144,6 @@ function expireMarkers(
   }
 }
 
-/** The server's `(createdAt, id)` order, which is total: ids are unique. */
 function sortThreads(threads: CommentThreadDto[]): CommentThreadDto[] {
   return threads.sort((a, b) => {
     const left = createdAtKey(a);
@@ -185,19 +158,11 @@ function sortThreads(threads: CommentThreadDto[]): CommentThreadDto[] {
   });
 }
 
-/** An unparseable timestamp sorts last, by id, so the order stays total. */
 function createdAtKey(thread: CommentThreadDto): number {
   const time = Date.parse(thread.createdAt);
   return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
 }
 
-/**
- * Whether a local removal of the thread landed at or after `since`, so a
- * response to a request that began then predates it.
- * lc-debt: holds only until a reload clears the remove marker past its TTL; a
- * read slower than that can still restore a removed thread. Track in-flight
- * reads per thread to close it.
- */
 export function removedSince(
   markers: CommentRaceMarkers,
   threadId: string,

@@ -1,12 +1,13 @@
-/**
- * A local session with no token_usage rows must reach the Desktop Tokens/Cost
- * unavailable state through the real assignment and detail IPC adapters.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+import { DetailsFieldId } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-design-model.ts";
+import {
+  openSessionDetailsTab,
+  sessionDetailsDerivedValue,
+  sessionDetailsRow,
+} from "../../../../e2e/helpers/session-details-tab";
 import {
   gotoHash,
   launchDesktopApp,
@@ -17,113 +18,64 @@ import {
   waitForBranchesSchema,
 } from "./helpers/seed-branches-db";
 
-/**
- * The flag key as a LITERAL, not imported from
- * `../../src/shared/feature-flags`. A constant imported from the source would
- * follow the source if it regressed; this has to be spelled out to stay a
- * trip-wire. It is pinned against the shared key constant by
- * `apps/desktop/test/feature-flags-cross-surface.test.ts`, which is what stops
- * the two drifting silently.
- */
-const TOKENS_HONESTY_FLAG_KEY = "session-tokens-recorded-honesty";
-
 const SESSION_ID = "iss-5637-unrecorded-tokens-session";
 const SESSION_NAME = "ISS-5637 unrecorded tokens session";
 
 const SESSION_TITLE_SELECTOR = ".sd3-head h1";
-const PROPERTY_ROW_SELECTOR = ".prd-prop";
-const PROPERTY_VALUE_SELECTOR = ".prd-prop-value";
-
 const MOUNT_TIMEOUT_MS = 30_000;
 
 /**
- * The pre-fix string, kept as a literal for the same reason as the flag key.
- * This is the fabrication itself: a measured-looking input count on a session
- * where nothing was ever counted, rendered two rows above a Cost dash whose
- * tooltip says "No token usage recorded to price".
+ * Any digit on an unrecorded counter is the fabrication itself: a
+ * measured-looking count on a session where nothing was ever counted.
  */
-const FABRICATED_INPUT_COUNT = "0 in";
+const ANY_DIGIT = /\d/;
 
-/** The shipped sentence, carried on the row's accessible name (ISS-5581). */
 const UNRECORDED_SENTENCE = "Token counts were not recorded for this session";
 
 test.describe("session detail reports unrecorded token counts honestly", () => {
-  test("a session with no token usage dashes the Tokens row instead of printing four zeros", async () => {
+  test("a session with no token usage dashes the Tokens rows instead of printing zeros", async () => {
     test.setTimeout(180_000);
 
     await withSeededSession(
       { flagOn: true, prefix: "desktop-tokens-honesty-on" },
       async (page) => {
-        const tokensRow = propertyRow(page, "Tokens");
-        await expect(tokensRow).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
+        const details = await openSessionDetailsTab(page);
+        for (const field of TOKEN_FIELDS) {
+          const value = sessionDetailsDerivedValue(details, field);
+          await expect(value).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
+          // The corrected rendered state — the bug was visual, so this pins
+          // the dash itself and not merely the absence of the zeros.
+          await expect(
+            value.locator('[data-slot="grid-empty-value"]')
+          ).toBeVisible();
+          // The defect: zeros asserted as measurements.
+          await expect(value).not.toContainText(ANY_DIGIT);
+          // …and the reason is reachable as text rather than as a bare glyph.
+          await expect(value).toContainText(UNRECORDED_SENTENCE);
+        }
 
-        // The defect: four zeros asserted as measurements.
-        await expect(tokensRow).not.toContainText(FABRICATED_INPUT_COUNT);
-        // The corrected rendered state — the bug was visual, so this pins the
-        // dash itself and not merely the absence of the zeros.
-        await expect(
-          tokensRow.locator('[data-slot="grid-empty-value"]')
-        ).toBeVisible();
-        // …and the reason is reachable as text rather than as a bare glyph.
-        await expect(tokensRow).toContainText(UNRECORDED_SENTENCE);
-
-        // The row this one was contradicting. Asserted on the SAME rendered
-        // panel so the two are compared to each other, not each to a constant:
-        // one session, one verdict about whether its tokens were recorded.
-        //
-        // A literal dash, not the `grid-empty-value` slot the Tokens row uses:
-        // this row renders `deriveSessionCostLabel`, whose `formatCostLabel`
-        // returns the "—" STRING for every non-Available branch. The two rows
-        // reaching one verdict through different renderings is the point — the
-        // shared `hasRecordedTokenUsage` predicate is what ties them together,
-        // not a shared component.
-        const costRow = propertyRow(page, "Cost");
-        await expect(costRow).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
-        await expect(costRow.locator(PROPERTY_VALUE_SELECTOR)).toHaveText("—");
+        // The row these were contradicting, on the SAME rendered tab: one
+        // session, one verdict about whether its tokens were recorded. A
+        // literal dash, not the `grid-empty-value` slot the token rows use:
+        // `deriveSessionCostLabel`'s `formatCostLabel` returns the "—" STRING
+        // for every non-Available branch. The shared `hasRecordedTokenUsage`
+        // predicate ties the two together, not a shared component.
+        const cost = sessionDetailsRow(details, DetailsFieldId.Cost);
+        await expect(cost).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
+        await expect(cost).toContainText("—");
+        await expect(cost).not.toContainText(ANY_DIGIT);
       }
     );
   });
 });
 
-/**
- * One Properties row, located by its own label rather than by position. The
- * panel's row order is not a contract and shifts as rows are added; the label
- * is. `exact: true` because a substring match on "Cost" would also admit the
- * "Claude-Reported Cost" row when that flag is on.
- */
-function propertyRow(page: Page, label: string): Locator {
-  return page
-    .locator(PROPERTY_ROW_SELECTOR)
-    .filter({ has: page.getByText(label, { exact: true }) });
-}
+const TOKEN_FIELDS = [
+  DetailsFieldId.InputTokens,
+  DetailsFieldId.OutputTokens,
+  DetailsFieldId.CacheReadTokens,
+  DetailsFieldId.CacheWriteTokens,
+] as const;
 
-/**
- * The Properties panel is a DISCLOSURE, collapsed on first paint, so every row
- * read here is behind one click. Expanding it is the load-bearing precondition
- * for the negative assertions: an unexpanded panel renders no rows at all, and
- * a spec that skipped it would report the fix holding on a screen that never
- * showed the values.
- */
-async function expandProperties(page: Page): Promise<void> {
-  const toggle = page.getByRole("button", { name: "Properties", exact: true });
-  await expect(toggle).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
-  await toggle.click();
-}
-
-/**
- * Launch the built app twice against ONE temp profile — once to create and
- * migrate the SQLite schema (closed before seeding, so the write has no
- * cross-process WAL contention), then again so the real local session-detail
- * read projects the seeded row at boot. The flag is seeded on BOTH
- * launches because the standard profile seed rewrites the assignment file each
- * time.
- *
- * The session is seeded WITHOUT `estimatedCost` on purpose: that is what leaves
- * it with no `token_usage` row, which is the unrecorded state under test.
- *
- * CLAUDE_HOME / CODEX_HOME are empty temp dirs so the boot collectors ingest
- * nothing and the only session is the seeded one.
- */
 async function withSeededSession(
   { flagOn, prefix }: { flagOn: boolean; prefix: string },
   run: (page: Page) => Promise<void>
@@ -135,7 +87,7 @@ async function withSeededSession(
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-udd-`));
   const seedGate = (dir: string) => {
     if (flagOn) {
-      seedDesktopFeatureFlags(dir, { [TOKENS_HONESTY_FLAG_KEY]: true });
+      seedDesktopFeatureFlags(dir, {});
     }
   };
   const env = { CLAUDE_HOME: claudeHome, CODEX_HOME: codexHome };
@@ -169,8 +121,6 @@ async function withSeededSession(
         SESSION_NAME,
         { timeout: MOUNT_TIMEOUT_MS }
       );
-      await expandProperties(page);
-
       await run(page);
 
       expect(pageErrors).toEqual([]);

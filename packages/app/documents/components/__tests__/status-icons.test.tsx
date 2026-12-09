@@ -1,3 +1,4 @@
+import { UNKNOWN_ARTIFACT_STATUS_DISPLAY } from "@repo/api/src/types/artifact-status-display";
 import {
   DOCUMENT_STATUS_OPTIONS,
   DocumentStatus,
@@ -51,7 +52,6 @@ describe("DocumentStatusIcon", () => {
     const { container } = render(
       <DocumentStatusIcon status={DocumentStatus.Approved} />
     );
-    // A ring renders <circle> elements and no glyph <path>.
     expect(container.querySelector("path")).toBeNull();
     expect(container.querySelectorAll("circle").length).toBeGreaterThan(1);
   });
@@ -60,7 +60,6 @@ describe("DocumentStatusIcon", () => {
     const { container } = render(
       <DocumentStatusIcon status={DocumentStatus.Draft} />
     );
-    // Empty ring is a lone track <circle>, no glyph <path>.
     expect(container.querySelector("path")).toBeNull();
     expect(container.querySelectorAll("circle").length).toBe(1);
   });
@@ -85,7 +84,9 @@ describe("DocumentStatusIcon", () => {
         <DocumentStatusIcon status={status as DocumentStatus} />
       );
 
-      expect(svgOf(container).getAttribute("aria-label")).toBe("Status");
+      expect(svgOf(container).getAttribute("aria-label")).toBe(
+        UNKNOWN_ARTIFACT_STATUS_DISPLAY.accessibleName
+      );
       expect(container.querySelector("path")).toBeNull();
       expect(container.querySelector("circle")?.getAttribute("stroke")).toBe(
         "var(--progress)"
@@ -141,7 +142,9 @@ describe("IssueStatusIcon", () => {
         <IssueStatusIcon status={status as IssueStatus} />
       );
 
-      expect(svgOf(container).getAttribute("aria-label")).toBe("Status");
+      expect(svgOf(container).getAttribute("aria-label")).toBe(
+        UNKNOWN_ARTIFACT_STATUS_DISPLAY.accessibleName
+      );
       expect(container.querySelector("path")).toBeNull();
       expect(container.querySelector("circle")?.getAttribute("stroke")).toBe(
         "var(--progress)"
@@ -151,16 +154,6 @@ describe("IssueStatusIcon", () => {
 });
 
 describe("empty population vs 0% vs Backlog (ISS-4835 / ISS-4812)", () => {
-  // These three marks share one 16px column in the documents table: project rows
-  // carry the completion ring, issue rows sit directly beneath them carrying
-  // IssueStatusIcon. Empty-population used to render the SAME dashed ring
-  // Backlog does, and differed from a real 0% only by dashed-vs-solid, which is
-  // a texture step the eye loses at that size. The fix separates empty by SHAPE.
-  //
-  // Shape is what these assertions pin, deliberately. A color or dasharray
-  // assertion would go green again the moment someone reintroduced a ring for
-  // the empty case with a different track tint, which is exactly the treatment
-  // this pair of tickets rejected.
   const emptyMark = () =>
     render(
       <StatusPercentageIcon
@@ -198,8 +191,6 @@ describe("empty population vs 0% vs Backlog (ISS-4835 / ISS-4812)", () => {
   });
 
   it("gives the empty mark the same box as the ring it replaces", () => {
-    // The dash drops into a ring's slot, so a row must not reflow when a project
-    // goes from empty to its first document.
     const empty = svgOf(emptyMark());
     const zero = svgOf(zeroMark());
     expect(empty.getAttribute("width")).toBe(zero.getAttribute("width"));
@@ -226,9 +217,6 @@ describe("empty population vs 0% vs Backlog (ISS-4835 / ISS-4812)", () => {
 });
 
 describe("StatusDash color prop", () => {
-  // Review follow-up: StatusRing takes `color` and FilledStatusCircle takes
-  // `fill`, but StatusDash hardcoded its stroke, so the next caller needing a
-  // different tone would have hand-rolled a second `<line>` beside this one.
   function lineOf(container: HTMLElement): SVGLineElement {
     const line = container.querySelector("line");
     if (!line) {
@@ -249,7 +237,6 @@ describe("StatusDash color prop", () => {
       <StatusDash color="var(--destructive)" label="Nothing to measure" />
     );
     expect(lineOf(container).getAttribute("stroke")).toBe("var(--destructive)");
-    // Still a dash in the same slot - the tone is the only delta.
     expect(container.querySelector("circle")).toBeNull();
     expect(svgOf(container).getAttribute("viewBox")).toBe(
       svgOf(
@@ -259,8 +246,6 @@ describe("StatusDash color prop", () => {
   });
 
   it("does not leak the tone onto the svg as a color attribute", () => {
-    // `color` is Omit-ed from the spread SVG attributes, so it drives the
-    // stroke only and never lands on the element as an inherited color.
     const { container } = render(
       <StatusDash color="var(--destructive)" label="Nothing to measure" />
     );
@@ -298,7 +283,6 @@ describe("ArtifactStatusIcon", () => {
   });
 
   it("renders a neutral marker (not a mislabeled 'Draft') for an unrecognized status", () => {
-    // Branch/session status-group headers pass GitHubPRState / harness strings.
     const { container } = render(
       <ArtifactStatusIcon status={"MERGED" as never} />
     );
@@ -309,17 +293,6 @@ describe("ArtifactStatusIcon", () => {
 });
 
 describe("one mark per meaning across the status families (ISS-9557)", () => {
-  /**
-   * The marks more than one vocabulary draws. Each row is a mark and the
-   * statuses that reach it: a Document status, an Issue status, and the generic
-   * phase status `StatusIcon` renders for branch and session rows.
-   *
-   * These three families each used to hand-write the (percentage, tone, glyph)
-   * tuple for these rows against the same primitives, so a row could be edited
-   * in one copy and left in the other two — the divergence this pins shut. The
-   * comparison is on what each icon DRAWS, with the accessible name excluded,
-   * because the name is exactly the part that must stay per-artifact.
-   */
   const SHARED_MARKS = [
     {
       mark: "complete",
@@ -365,7 +338,6 @@ describe("one mark per meaning across the status families (ISS-9557)", () => {
     },
   ] as const;
 
-  /** What an icon draws, with the accessible name and every svg attribute out. */
   function markOf(container: HTMLElement): string {
     return svgOf(container).innerHTML;
   }
@@ -396,8 +368,6 @@ describe("one mark per meaning across the status families (ISS-9557)", () => {
   );
 
   it("still names each shared mark in its own artifact's words", () => {
-    // The positive sibling to the identity assertions above: agreeing on the
-    // mark must not have collapsed the two vocabularies into one sentence.
     const asDocument = svgOf(
       render(<DocumentStatusIcon status={DocumentStatus.Executed} />).container
     ).getAttribute("aria-label");
@@ -411,10 +381,6 @@ describe("one mark per meaning across the status families (ISS-9557)", () => {
   });
 
   it("keeps In review a DIFFERENT mark for a Document than for an Issue", () => {
-    // The two vocabularies share this word and not this mark: a Document in
-    // review is halfway through authoring, an Issue in review is three quarters
-    // through delivery. A shared appearance name has to keep that expressible,
-    // so this is the assertion that stops the reconciliation flattening it.
     const asDocument = markOf(
       render(<DocumentStatusIcon status={DocumentStatus.InReview} />).container
     );
@@ -426,11 +392,6 @@ describe("one mark per meaning across the status families (ISS-9557)", () => {
   });
 
   it("draws a status string outside the enum as the blank ring, not a real mark", () => {
-    // Reachable from persisted or wire data only. Inequality against Draft is
-    // not enough on its own: repointing the fallback at a glyph would keep that
-    // green while an unknown status rendered as a failure bolt. So this pins
-    // WHICH mark it is — a bare solid track, which is what separates
-    // `blank-ring` from `empty-ring` (tinted track) and `dashed-ring` (dashes).
     const unknown = render(
       <DocumentStatusIcon status={"NOT_A_STATUS" as DocumentStatus} />
     ).container;
@@ -445,7 +406,9 @@ describe("one mark per meaning across the status families (ISS-9557)", () => {
     expect(track[0].getAttribute("stroke")).toBe("var(--progress)");
     expect(track[0].getAttribute("stroke-dasharray")).toBeNull();
 
-    expect(svgOf(unknown).getAttribute("aria-label")).toBe("Status");
+    expect(svgOf(unknown).getAttribute("aria-label")).toBe(
+      UNKNOWN_ARTIFACT_STATUS_DISPLAY.accessibleName
+    );
     expect(svgOf(draft).getAttribute("aria-label")).toBe(
       DOCUMENT_STATUS_LABELS[DocumentStatus.Draft]
     );

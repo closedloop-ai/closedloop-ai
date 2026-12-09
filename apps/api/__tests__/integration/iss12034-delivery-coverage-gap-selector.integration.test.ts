@@ -1,32 +1,3 @@
-/**
- * ISS-12034 — the installed tier must be able to reach a session-linked PR the
- * delivery-coverage numerator is missing.
- *
- * Against a real Postgres, for the same reason ISS-8462's suite is: the defect
- * IS a SQL predicate, and a mocked `$queryRaw` returns whatever the test hands
- * it whatever the predicate says. The unit suite pins the rendered text; only
- * this one pins which rows come back.
- *
- * WHAT WAS WRONG. `reconcileRepo` routes only `UserToken` through the targeted
- * session-linked path, so the installed tier had two write paths and neither
- * could reach an uncovered row: the windowed history walk stops at the
- * watermark, and `selectSelfHealTargets` requires `is_current = true` — which
- * `isDeliveryCoverageCovered` already counts as covered. The self-heal
- * population and the uncovered population were disjoint BY CONSTRUCTION, so
- * prod reported `Swept` with `writtenCount 0` and `fetchFailureCount 0` on
- * every tick while the ratio stayed under 1, and monitor 316977438 paged every
- * ~4.5h.
- *
- * THE LOAD-BEARING ASSERTION is the reconciliation one: the row
- * `selectCoverageGapPullRequestTargets` returns is the SAME row
- * `readGitHubDeliveryCoverageCounts` is missing from its numerator. The two
- * read opposite directions off `delivery-coverage-predicate.ts`, and that
- * pairing is what makes the arm provably a heal for the monitored shortfall
- * rather than some other population that merely looks like it.
- *
- * Every negative case below flips exactly ONE operand off the fixture that the
- * positive case proves is selected, so each names the clause it defends.
- */
 import {
   BranchParticipationKind,
   normalizeRepoFullName,
@@ -72,24 +43,6 @@ type GapScope = {
   linkId: string;
 };
 
-/**
- * A session-linked PR row in the UNCOVERED state, built by the real session
- * ingest and then put into that state explicitly.
- *
- * `isCurrent: false` is the shape of the population this heals — a PR whose
- * branch was reused, so the branch's current pointer moved to a later PR and
- * this one's LOC never landed. The ingest leaves a `gh_pr_create` ref's LOC
- * null already; the update below only makes that explicit alongside the flag,
- * so a future ingest change cannot quietly make the fixture covered.
- *
- * THE session→PR LINK IS SEEDED, not produced by the ingest, and that is
- * load-bearing. Measured here: `syncSession` with a `pull_request` ref writes
- * only a `session_branch` link, which the monitored ratio's Metric audience
- * does not admit — so an ingest-only fixture reports `sessionLinkedPrCount: 0`
- * and cannot express this ticket's population at all. The metadata below is the
- * canonical command-derived shape the sibling delivery suites seed
- * (`delivery-cross-surface-reused-branch.integration.test.ts`).
- */
 async function seedUncoveredSessionLinkedPr(): Promise<GapScope> {
   const fixture = await baseFixture();
   committedOrganizations.track(fixture.organizationId);
@@ -144,10 +97,6 @@ async function seedUncoveredSessionLinkedPr(): Promise<GapScope> {
       },
     })
   );
-  // MERGED INTO the ingest's link, not added beside it: `ArtifactLink` is
-  // unique on (sourceId, targetId, linkType), and production does the same —
-  // `pr-links.ts` promotes the session→branch link's `linkKind`/`linkKinds` to
-  // the PR tier rather than writing a second RELATES_TO edge.
   await withDb((db) =>
     db.artifactLink.update({
       where: { id: branchLink.id },
@@ -242,11 +191,8 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
     });
     const targets = await selectGap(scope);
 
-    // The shortfall this ticket exists to close: the row is in the denominator
-    // and not the numerator, which is what makes the tick actionable.
     expect(counts.sessionLinkedPrCount).toBe(1);
     expect(counts.enrichedOrVisiblePrCount).toBe(0);
-    // ...and it is the row the arm now offers the by-number read.
     expect(targets).toEqual([
       expect.objectContaining({
         pullRequestDetailId: scope.detailId,
@@ -254,8 +200,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
       }),
     ]);
 
-    // The TypeScript predicate agrees with the SQL on this row, read off the
-    // stored columns rather than off the fixture's intent.
     const stored = await withDb((db) =>
       db.pullRequestDetail.findUniqueOrThrow({
         where: { id: scope.detailId },
@@ -266,8 +210,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 
   it("skips a row promoted to its branch's current PR", async () => {
-    // `isCurrent` alone puts the row in the numerator, so selecting it would
-    // spend a provider read on coverage the ratio already has.
     await patchDetail(scope.detailId, { isCurrent: true });
 
     const counts = await readGitHubDeliveryCoverageCounts({
@@ -294,8 +236,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 
   it("still selects a row missing only ONE LOC column", async () => {
-    // `hasCompleteDeliveryCoverageLoc` requires EVERY field, so its negation is
-    // a disjunction. An `AND` there would strand the half-filled row.
     await patchDetail(scope.detailId, { additions: 10, deletions: null });
 
     expect(await selectGap(scope)).toEqual([
@@ -312,8 +252,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 
   it("offers the row again once the debounce window has passed", async () => {
-    // The paired half of the case above: the bound must be a delay, not a
-    // permanent exclusion, or one attempt strands the row forever.
     await patchDetail(scope.detailId, {
       lastRefreshAttemptAt: new Date(
         NOW.getTime() - RECONCILE_PULL_REQUEST_ATTEMPT_DEBOUNCE_MS - 60_000
@@ -326,10 +264,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 
   it("does not select an uncovered row with no session evidence behind it", async () => {
-    // Without this clause the arm stops being a coverage heal and becomes an
-    // unbounded repository-history refresh. The row is uncovered and on a
-    // session-linked BRANCH; what it lacks is a session→PR identity of its own,
-    // which is the population `sessionLinkEvidenceSql` exists to exclude.
     const branchArtifactId = await withDb(async (db) => {
       const row = await db.pullRequestDetail.findUniqueOrThrow({
         where: { id: scope.detailId },
@@ -363,8 +297,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 
   it("selects a PR linked only by a reviewing session", async () => {
-    // The coverage reader has no participation filter, so a reviewer-only
-    // link is in the denominator; the selector must be able to reach it.
     await withDb((db) =>
       db.artifactLink.update({
         where: { id: scope.linkId },
@@ -382,8 +314,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 
   it("selects a legacy refless session_pr link's only PR on the branch", async () => {
-    // `buildSessionPrAdmissionIndex`'s legacy unique-Branch fallback: a
-    // `session_pr` link naming no PR admits the branch's single PR row.
     await withDb((db) =>
       db.artifactLink.update({
         where: { id: scope.linkId },
@@ -416,9 +346,6 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 
   it("does not select a repo-less row when the repo has an id", async () => {
-    // The write (`readReconcileTargetRows`), the attempt stamp and the
-    // numerator all scope on `repositoryId` alone, so this row could never be
-    // healed or debounced and would hold a batch slot every tick.
     await patchDetail(scope.detailId, { repositoryId: null });
 
     expect(await selectGap(scope)).toEqual([]);
@@ -439,9 +366,4 @@ describeIfDb("ISS-12034 installed-tier delivery-coverage gap selector", () => {
   });
 });
 
-/**
- * These cases commit. Every org they seed is deleted after each case, so no
- * open session-linked PR is left for a later suite's global scan (the
- * PR-comment reconcile batch) to pick up.
- */
 const committedOrganizations = createCommittedTestOrganizationTracker();

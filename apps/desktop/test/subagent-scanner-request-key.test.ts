@@ -1,8 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Proving usage"): a Claude subagent's sidecar
- * tool call names the request that issued it, as the main transcript lane
- * does, so a receipt on a subagent's write joins that request's usage.
- */
 import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { TokenSourceIdentityAvailability } from "@repo/api/src/types/token-cost-provenance";

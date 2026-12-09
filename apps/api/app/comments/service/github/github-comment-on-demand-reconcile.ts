@@ -6,18 +6,10 @@ import {
   reconcilePullRequestComments,
 } from "./github-comment-reconcile";
 
-/** PLN-2122 decision 5: how long a first view waits for its reconcile. */
 export const ON_DEMAND_RECONCILE_BUDGET_MS = 8000;
 
 const LOG_PREFIX = "[branch-comments]";
 
-/**
- * PLN-2122 decision 5: the first view of an unsynced pull request starts its
- * reconcile and waits for it within the budget. `null` when the run is still
- * going at the budget (it continues under `waitUntil`, and its commits signal
- * the branch channel) or when it threw, which is logged: either way the
- * caller serves the stored rows.
- */
 export async function reconcilePullRequestCommentsOnView(
   pullRequestDetailId: string
 ): Promise<GitHubCommentReconcileResult | null> {

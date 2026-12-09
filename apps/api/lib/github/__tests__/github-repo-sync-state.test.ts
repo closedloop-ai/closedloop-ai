@@ -19,10 +19,6 @@ vi.mock("@repo/database", () => ({
   },
 }));
 
-// Passthrough, not a hand-rolled stub: the tier now reads verdict rows through
-// the real capability-store helpers, which key on this module's
-// `normalizeGitHubName` / `storedGitHubCredentialKind`. Stubbing a subset here
-// would silently diverge from how production normalizes and matches.
 vi.mock(
   "@/lib/github/github-connection-credential",
   async (importOriginal) => ({
@@ -139,8 +135,6 @@ describe("classifyRepoSyncTier", () => {
     expect(await classifyRepoSyncTier(input)).toBe(
       GitHubRepoSyncTier.UserToken
     );
-    // App-family (empty-scope) tokens are excluded at the query level: the
-    // candidate filter requires the `repo` scope and non-revoked.
     expect(db.gitHubUserConnection.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -160,10 +154,6 @@ describe("classifyRepoSyncTier", () => {
     );
   });
 
-  // PLN-1742 M4: the row that un-strands tier-2 is the Clerk registry mirror —
-  // token-less, carrying only Clerk's mirrored scope set. Nothing in the tier
-  // pipeline may demand a stored credential, or tier-2 stays dark for exactly
-  // the orgs Clerk serves.
   it("is tier-2 user_token for a token-less Clerk registry row", async () => {
     const db = makeDb();
     db.gitHubUserConnection.findMany.mockResolvedValue([
@@ -181,9 +171,6 @@ describe("classifyRepoSyncTier", () => {
   });
 });
 
-// ISS-5093: a repo-scoped connection that the sync lane has proven cannot reach
-// a repo must not count as "covering" it. A durable (6h) verdict is the only
-// kind that warrants demotion — a 5-minute interactive verdict must not.
 describe("classifyRepoSyncTier (ISS-5093 durable verdict exclusion)", () => {
   const input = {
     organizationId: ORG,
@@ -271,9 +258,6 @@ describe("reconcileOrgRepoSyncStates", () => {
     const result = await reconcileOrgRepoSyncStates(ORG, { now: NOW });
 
     expect(result).toEqual({ repoCount: 2, failedRepoCount: 0, settled: true });
-    // ISS-6579: both repos ride ONE statement. Asserting the round-trip count —
-    // not just the tiers — is what keeps a future edit from quietly returning
-    // to a per-repo upsert that still writes the right rows.
     expect(db.$executeRaw).toHaveBeenCalledTimes(1);
     expect(db.gitHubRepoSyncState.upsert).not.toHaveBeenCalled();
     const tiersByRepo = tiersByRepoFrom(db);
@@ -389,10 +373,6 @@ describe("reconcileOrgRepoSyncStates", () => {
   });
 
   it("agrees with the per-repo classifier: durably denied repo is unsyncable, non-denied repo is user_token", async () => {
-    // Mixed-case names: normalization must split + normalizeGitHubName each part
-    // so the key used to look up denial rows matches the key the denial rows
-    // were stored under. A normalization bug (e.g. treating the full name as
-    // opaque) would make all repos fall through to coverage=true / user_token.
     const db = makeDb();
     db.gitHubUserConnection.findMany.mockResolvedValue([
       { id: "conn-1", scopes: [GITHUB_REPO_SCOPE] },
@@ -408,8 +388,6 @@ describe("reconcileOrgRepoSyncStates", () => {
         expiresAt: new Date(NOW.getTime() + GITHUB_SYNC_REPO_VERDICT_TTL_MS),
       },
     ]);
-    // Mixed-case full names hit normalizeRepoFullName → lowercase, then
-    // verdictRepoKey splits and re-normalizes each segment.
     db.pullRequestDetail.groupBy.mockResolvedValue([
       { repositoryFullName: "Acme/Widgets" },
       { repositoryFullName: "Acme/Private" },
@@ -425,10 +403,6 @@ describe("reconcileOrgRepoSyncStates", () => {
   });
 
   it("queries gitHubAccessCapability with denialReason: { not: null } to avoid O(repos × connections) volume", async () => {
-    // Positive verdicts are written on EVERY successful sweep; loading them
-    // would be quadratic in the product of repos and connections. Only denial
-    // rows can change a tier, so the filter is both a correctness gate and a
-    // query-cost guard.
     const db = makeDb();
     db.gitHubUserConnection.findMany.mockResolvedValue([
       { id: "conn-1", scopes: [GITHUB_REPO_SCOPE] },
@@ -465,8 +439,6 @@ describe("reconcileOrgRepoSyncStates", () => {
       where: { id: ORG },
       data: { githubRepoSyncBootstrappedAt: NOW },
     });
-    // The LAST statement, not the first: a marker stamped while a later chunk
-    // was still in flight is the bug this guards.
     expect(db.$executeRaw).toHaveBeenCalledTimes(1);
     const lastUpsertOrder = Math.max(
       ...db.$executeRaw.mock.invocationCallOrder
@@ -477,9 +449,6 @@ describe("reconcileOrgRepoSyncStates", () => {
   });
 
   it("withholds the completion marker when the pass derived zero candidate repos (ISS-6590)", async () => {
-    // The org raced the selector's OR arms. Settling it here would hide it from
-    // the cron for good if the lifecycle webhook that later gives it repos is
-    // missed — the exact failure that made this cron necessary.
     const db = makeDb();
     wire(db);
 
@@ -494,10 +463,6 @@ describe("reconcileOrgRepoSyncStates", () => {
   });
 
   it("asks for verdicts with two sargable IN lists, not one OR disjunct per repo (ISS-6577)", async () => {
-    // An OR disjunct per repo makes Postgres re-evaluate the whole expression
-    // against every scanned verdict row — quadratic in the org's repo count on
-    // a path that runs on every connect/disconnect webhook — and spends 2 bind
-    // parameters per repo against the 65,535 limit.
     const db = makeDb();
     db.gitHubUserConnection.findMany.mockResolvedValue([
       { id: "conn-1", scopes: [GITHUB_REPO_SCOPE] },
@@ -517,12 +482,6 @@ describe("reconcileOrgRepoSyncStates", () => {
   });
 
   it("discards the cross-product rows the IN lists over-select instead of letting them decide a tier", async () => {
-    // Two IN lists match owner × repo, so asking about acme/widgets and
-    // otherorg/backend also drags in acme/backend and otherorg/widgets. Those
-    // pairs are not this org's repos here; if `groupDenialsByRepo` and
-    // `verdictRepoKey` both dropped a segment from the composite key — keying
-    // on owner alone, or on repo alone — either denial below would wrongly
-    // demote a requested repo to unsyncable.
     const db = makeDb();
     db.gitHubUserConnection.findMany.mockResolvedValue([
       { id: "conn-1", scopes: [GITHUB_REPO_SCOPE] },
@@ -562,15 +521,6 @@ describe("reconcileOrgRepoSyncStates", () => {
   });
 
   it("does not let an over-segmented name borrow the denial rows of the repo its first two segments name (ISS-7548)", async () => {
-    // A full name is normalized but never structurally validated, so
-    // `acme/widgets/extra` reaches this sweep as its own repo key. Keying it on
-    // its first two segments would hand it `acme/widgets`'s durable denial and
-    // demote a different repository to unsyncable, so the shared parser rejects
-    // it. It must not then fall through to `user_token` on the unmatched
-    // verdict key either: `reconcileRepo` retires the same name to unsyncable,
-    // and a batch that disagreed would resurrect it into `selectDueRepos` on
-    // every lifecycle event. The neighbour it must not borrow from is asserted
-    // alongside it, so a parser that truncated again would fail on both rows.
     const db = makeDb();
     db.gitHubUserConnection.findMany.mockResolvedValue([
       { id: "conn-1", scopes: [GITHUB_REPO_SCOPE] },
@@ -602,20 +552,11 @@ describe("reconcileOrgRepoSyncStates", () => {
   });
 
   it("retires a malformed name to the tier reconcileRepo writes, not the fail-open user_token (ISS-7548)", async () => {
-    // The agreement is only load-bearing when coverage WOULD have said yes: a
-    // repo-scoped connection with no denial row anywhere makes `coverage` fail
-    // open for every key, so `acme/widgets` legitimately lands on user_token.
-    // A malformed sibling under the identical signals must still land on
-    // unsyncable, which is the tier `reconcileRepo` persists for it. Without
-    // the parse gate this row reads user_token and the two writers alternate.
     const db = makeDb();
     db.gitHubUserConnection.findMany.mockResolvedValue([
       { id: "conn-1", scopes: [GITHUB_REPO_SCOPE] },
     ]);
     db.gitHubAccessCapability.findMany.mockResolvedValue([]);
-    // No trailing-slash case: `normalizeRepoFullName` strips it upstream, so
-    // `acme/widgets/` collides with `acme/widgets` in the dedupe set and never
-    // reaches the parse gate as its own key.
     db.pullRequestDetail.groupBy.mockResolvedValue([
       { repositoryFullName: "acme/widgets" },
       { repositoryFullName: "acme/widgets/extra" },
@@ -730,11 +671,6 @@ describe("selectUnbootstrappedOrgIds", () => {
 
 describe("reconcileOrgRepoSyncStatesBestEffort", () => {
   it("reports a partial failure on the lifecycle path instead of rejecting (ISS-6590)", async () => {
-    // The pass used to reject on the first failed write, so this wrapper
-    // reported the loss through its catch. It now resolves, so the wrapper has
-    // to carry `failedRepoCount` on the info line instead — otherwise a
-    // lifecycle event that wrote nothing looks identical to one that wrote
-    // everything.
     const db = makeDb();
     db.pullRequestDetail.groupBy.mockResolvedValue([
       { repositoryFullName: "acme/one" },
@@ -754,8 +690,6 @@ describe("reconcileOrgRepoSyncStatesBestEffort", () => {
   });
 
   it("swallows a throw so a webhook seam never sees an unhandled rejection", async () => {
-    // The fan-out no longer rejects, but the reads around it still can, and
-    // both call sites hand this to `waitUntil` with nothing to catch for them.
     const db = makeDb();
     db.pullRequestDetail.groupBy.mockRejectedValue(new Error("pool down"));
     wire(db);

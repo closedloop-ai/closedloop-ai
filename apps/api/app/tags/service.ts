@@ -16,7 +16,10 @@ import {
   TagEntityType,
 } from "@repo/api/src/types/tag";
 import { Prisma, withDb } from "@repo/database";
+import { waitUntil } from "@vercel/functions";
 import { dispatchSingleArtifactMutationAudits } from "@/app/audit/single-artifact-mutation-audit";
+import { githubIssueMutationService } from "@/app/integrations/github/issue-sync/issue-mutation-service";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import type { ActivityActor } from "@/lib/artifact-activity-capture";
 import { basicUserSelect, getPrismaErrorCode } from "@/lib/db-utils";
 import {
@@ -66,27 +69,13 @@ export const tagService = {
     );
   },
 
-  /**
-   * The filtered and bounded org read (ISS-7461).
-   *
-   * ALWAYS takes a bound. Every param that routes here — `limit`, `offset`,
-   * `search` — is refused by the validator without a `limit`, so the route
-   * cannot reach this method unbounded; the `?? TAG_LIST_DEFAULT_LIMIT` floor
-   * is defense in depth for a direct service caller, the same posture (and the
-   * same constant) as {@link findPageByOrg}. There is deliberately no
-   * unbounded-but-filtered branch: an unindexed `name contains` over the whole
-   * org is more work than the plain `findByOrg` it would look narrower than.
-   */
   findManyByOrg(organizationId: string, query: TagListReadQuery) {
     const take = query.limit ?? TAG_LIST_DEFAULT_LIMIT;
     return withDb((db) =>
       db.tag.findMany({
         where: buildTagListWhere(organizationId, query.search),
         include: TAG_INCLUDE,
-        // Stable ordering is a precondition for LIMIT/OFFSET, not decoration:
-        // without a total order a page boundary can skip or repeat a row. The
-        // `(organization_id, lower(name))` unique index forbids name ties
-        // inside an org, so ordering by name alone is total here.
+
         orderBy: { name: "asc" },
         take,
         ...(query.offset === undefined ? {} : { skip: query.offset }),
@@ -94,23 +83,7 @@ export const tagService = {
     );
   },
 
-  /**
-   * The page plus a real server-side total, for `?includeTotal=true`.
-   *
-   * Both statements run inside ONE `RepeatableRead` transaction so they observe
-   * the same MVCC snapshot. Read separately, a tag created or deleted between
-   * them yields an internally contradictory envelope — 25 items with a total of
-   * 24, or `hasMore: false` while another matching row existed.
-   *
-   * `hasMore` derives from the real total rather than from "the page came back
-   * full", which would claim a phantom next page whenever the last page happens
-   * to fill exactly.
-   */
   findPageByOrg(organizationId: string, query: TagListReadQuery) {
-    // Defense in depth for a direct service caller. The route can never reach
-    // here without a `limit` — the validator's `includeTotal requires limit`
-    // refine rejects that combination — so this fallback is a floor, not the
-    // mechanism.
     const take = query.limit ?? TAG_LIST_DEFAULT_LIMIT;
     const skip = query.offset ?? 0;
     return withDb.tx(
@@ -136,28 +109,6 @@ export const tagService = {
     );
   },
 
-  /**
-   * Resolve one tag by exact, case-insensitive name — the name-resolution path
-   * behind `tag-artifact` / `untag-artifact` (ISS-7461).
-   *
-   * Raw SQL, deliberately. The guarantee this read needs comes from
-   * `tags_organization_id_name_ci_key`, a UNIQUE index on the EXPRESSION
-   * `(organization_id, lower(name))`, and the only predicate PostgreSQL can
-   * match to it is `lower(name) = lower($n)`. Prisma cannot emit a function
-   * call on the column side — its `mode: "insensitive"` compiles to a bare
-   * `ILIKE`, which no expression index serves — and the index is
-   * raw-migration-only, so Prisma does not know it exists. One statement, one
-   * index scan, and the unique index makes the result 0-or-1 by construction.
-   *
-   * The `::uuid` cast is required: `organization_id` is `@db.Uuid` and the
-   * driver binds a JS string as text.
-   *
-   * Columns are projected and aliased rather than hydrated through a second
-   * `findUnique`, so this stays ONE round trip. `createdBy` is optional on
-   * `Tag` and `_count` is a Prisma include extra rather than part of the type,
-   * so the projection satisfies the contract without them — see the route
-   * docstring, which records that this branch's row is the leaner one.
-   */
   async findByExactName(
     organizationId: string,
     name: string
@@ -184,11 +135,10 @@ export const tagService = {
     organizationId: string,
     userId: string,
     input: CreateTagInput,
-    /**
-     * Runs on the insert's transaction (ISS-12552). Without it the insert is
-     * main's single autocommit statement.
-     */
-    recordWrite?: RecordWriteInTransaction<{ id: string }>
+
+    recordWrite?: RecordWriteInTransaction<{ id: string }>,
+
+    seedId?: string
   ) {
     const existing = await withDb((db) =>
       db.tag.findFirst({
@@ -212,6 +162,7 @@ export const tagService = {
           withDb((db) =>
             db.tag.create({
               data: {
+                ...(seedId === undefined ? {} : { id: seedId }),
                 organizationId,
                 createdById: userId,
                 name: input.name,
@@ -234,10 +185,7 @@ export const tagService = {
     id: string,
     organizationId: string,
     input: UpdateTagInput,
-    /**
-     * Runs on the update's transaction with the fields that moved
-     * (ISS-12552). Without it the update is main's single autocommit statement.
-     */
+
     recordWrite?: RecordWriteInTransaction<{ changedFields: string[] }>
   ) {
     if (input.name) {
@@ -308,10 +256,7 @@ export const tagService = {
   async delete(
     id: string,
     organizationId: string,
-    /**
-     * Runs on the delete's transaction (ISS-12552). Without it the delete is
-     * main's single autocommit statement.
-     */
+
     recordWrite?: RecordWriteInTransaction<{ id: string }>
   ) {
     try {
@@ -335,15 +280,11 @@ export const tagService = {
     organizationId: string,
     actor: ActivityActor,
     context?: ArtifactFieldEditReceiptContext,
-    /** Runs on the write's transaction once the tag row is inserted. */
+
     recordApplied?: RecordWriteInTransaction<{ tagId: string }>
   ): Promise<boolean> {
     let receiptArtifactType: ArtifactType | null = null;
     try {
-      // Validate ownership/existence and write in one transaction so a
-      // concurrently deleted entity cannot pass validation and then leave a
-      // phantom row (TOCTOU). The inner withDb() calls in the validators join
-      // this ambient transaction.
       const appliedToArtifact = await withDb.tx(async (tx) => {
         await validateTagOwnership(tagId, organizationId);
         const artifactType = await validateEntityExists(
@@ -384,6 +325,13 @@ export const tagService = {
           default:
             throw new Error(`Unknown entity type: ${entityType as string}`);
         }
+        if (entityType === TagEntityType.Artifact) {
+          await githubIssueMutationService.enqueue(
+            organizationId,
+            entityId,
+            actor.userId
+          );
+        }
         await recordApplied?.(tx, { tagId });
         return entityType === TagEntityType.Artifact;
       });
@@ -406,11 +354,7 @@ export const tagService = {
           ? isDuplicateArtifactTagRelationViolation(error)
           : getPrismaErrorCode(error) === "P2002";
       if (isDuplicateTag) {
-        // Already tagged. The write is a no-op, but the artifact's linked PRs
-        // may still be missing the label (an earlier propagation could have
-        // failed), so reconciliation is deliberately NOT skipped here — it is
-        // idempotent and additive.
-        await reconcileArtifactPullRequestLabels(
+        scheduleArtifactPullRequestLabelReconciliation(
           entityType,
           entityId,
           organizationId
@@ -427,18 +371,15 @@ export const tagService = {
         }
         return false;
       }
-      // P2003: the entity was deleted between validation and insert, so the
-      // foreign key no longer resolves. Fail gracefully as not-found.
+
       if (getPrismaErrorCode(error) === "P2003") {
         throw new EntityNotFoundError(entityType, entityId);
       }
       throw error;
     }
 
-    // ISS-4760: the tag row is committed, so converge the artifact's linked PRs
-    // now instead of waiting for someone to edit or reopen the PR on GitHub.
-    // Best-effort — never fails the mutation the user asked for.
-    await reconcileArtifactPullRequestLabels(
+    scheduleGitHubIssueSync(organizationId);
+    scheduleArtifactPullRequestLabelReconciliation(
       entityType,
       entityId,
       organizationId
@@ -453,15 +394,13 @@ export const tagService = {
         after: tagId,
       });
     }
-    // ISS-12552: true only when this call created the tag row.
+
     return true;
   },
 
   async batchApplyTag(
     tagId: string,
-    // Artifact-only: this writes `tagArtifact` rows. The validator and the
-    // shared `BatchApplyTagInput` contract both pin `entityType` to Artifact,
-    // so non-artifact ids can never reach this write against the wrong relation.
+
     _entityType: typeof TagEntityType.Artifact,
     entityIds: string[],
     organizationId: string,
@@ -471,8 +410,6 @@ export const tagService = {
 
     const uniqueIds = [...new Set(entityIds)];
 
-    // Validate all entities exist in the org before writing. Any artifact
-    // type is taggable.
     const existing = await withDb((db) =>
       db.artifact.findMany({
         where: {
@@ -488,22 +425,6 @@ export const tagService = {
       throw new EntityNotFoundError("Artifact", missing.join(", "));
     }
 
-    // `createMany` with `skipDuplicates` reports a COUNT and discards row
-    // identity — it knows it tagged 12 of 50 and not which 12 — so the insert
-    // RETURNS the rows it wrote and the receipt is driven off those (ISS-9465
-    // ruling 1). Not off a read taken before the insert: `skipDuplicates` is
-    // `ON CONFLICT DO NOTHING`, so under READ COMMITTED a concurrent identical
-    // batch commits in between, the insert skips the row, and a pre-read's
-    // difference still names it — a ledger entry for a row this call did not
-    // write. The alternative, one upsert per artifact, is refused because
-    // `reconcileLinkedPullRequestLabelsForArtifacts` is bounded below precisely
-    // so a 50-artifact batch cannot become 50 GitHub writes; `RETURNING` keeps
-    // it one statement and so keeps that bound.
-    // The insert and the receipt are ONE transaction (ISS-10993), so a receipt
-    // that cannot be written rolls the tag back with it. The reconcile below
-    // stays OUTSIDE it: `withDb.tx` joins an ambient transaction rather than
-    // nesting, so a caller that wrapped this call would hold the tag's row
-    // locks across the GitHub round trips that reconcile makes.
     const newlyTaggedIds = await withDb.tx(async (tx) => {
       const inserted = await tx.tagArtifact.createManyAndReturn({
         data: uniqueIds.map((entityId) => ({
@@ -523,8 +444,6 @@ export const tagService = {
     });
     const appliedCount = newlyTaggedIds.length;
 
-    // ISS-4760: same convergence for the batch path, bounded by the helper so a
-    // 50-artifact batch cannot fan out into an unbounded GitHub write storm.
     await reconcileLinkedPullRequestLabelsForArtifacts({
       organizationId,
       artifactIds: uniqueIds,
@@ -540,12 +459,12 @@ export const tagService = {
     organizationId: string,
     actor: ActivityActor,
     context?: ArtifactFieldEditReceiptContext,
-    /** Runs on the write's transaction, whether or not a row was removed. */
+
     recordRemoved?: RecordWriteInTransaction<{ removed: boolean }>
   ): Promise<boolean> {
     await validateTagOwnership(tagId, organizationId);
     let removedFromArtifact = false;
-    // ISS-12552: whether a tag row was actually removed.
+
     let removedFromProject = false;
     switch (entityType) {
       case TagEntityType.Project: {
@@ -588,6 +507,13 @@ export const tagService = {
               });
             }
           }
+          if (removedCount > 0) {
+            await githubIssueMutationService.enqueue(
+              organizationId,
+              entityId,
+              actor.userId
+            );
+          }
           await recordRemoved?.(tx, { removed: removedCount > 0 });
           return removedCount > 0;
         });
@@ -624,14 +550,14 @@ export const tagService = {
       });
     }
 
-    // ISS-4760: a removal reconciles too. Reconciliation is ADDITIVE, so this
-    // does not strip the label from GitHub — it re-applies the artifact's
-    // REMAINING tags, which is what keeps a PR converged after any tag edit.
-    await reconcileArtifactPullRequestLabels(
+    scheduleArtifactPullRequestLabelReconciliation(
       entityType,
       entityId,
       organizationId
     );
+    if (removedFromArtifact) {
+      scheduleGitHubIssueSync(organizationId);
+    }
     return removedFromArtifact || removedFromProject;
   },
 };
@@ -660,9 +586,7 @@ async function validateEntityExists(
         })
       ));
       break;
-    // Any artifact type is taggable (documents, branches, deployments,
-    // sessions) — tags are common artifact plumbing, so validation is
-    // existence + org-scoping only.
+
     case TagEntityType.Artifact: {
       const artifact = await withDb((db) =>
         db.artifact.findFirst({
@@ -710,42 +634,33 @@ export class EntityNotFoundError extends Error {
  * ISS-4760: converge the artifact's linked PR labels after a tag mutation.
  * Only ARTIFACT tags can become PR labels — a project tag reaches no
  * pull request, so those entity types make no GitHub call at all.
+ *
+ * ISS-14759: the pass runs after the response. Its sequential GitHub calls
+ * held the tag picker's spinner, and it is fail-open, so no response depends
+ * on its outcome.
  */
-async function reconcileArtifactPullRequestLabels(
+function scheduleArtifactPullRequestLabelReconciliation(
   entityType: TagEntityTypeValue,
   entityId: string,
   organizationId: string
-): Promise<void> {
+): void {
   if (entityType !== TagEntityType.Artifact) {
     return;
   }
-  await reconcileLinkedPullRequestLabelsForArtifact({
-    organizationId,
-    artifactId: entityId,
-  });
+  waitUntil(
+    reconcileLinkedPullRequestLabelsForArtifact({
+      organizationId,
+      artifactId: entityId,
+    })
+  );
 }
 
-/**
- * The narrowing dimensions the org tag reads share.
- *
- * `TagListQuery` from the validator also carries `includeTotal`, which selects
- * the RESPONSE SHAPE and must never reach a `where` — the route destructures it
- * off before calling either read.
- */
 export type TagListReadQuery = {
   limit?: number;
   offset?: number;
   search?: string;
 };
 
-/**
- * Org scoping plus the optional substring filter.
- *
- * `search` is escaped with the shared {@link escapeSqlLikeLiteral} because
- * Prisma's insensitive matching compiles to a bare `ILIKE $n` with NO `ESCAPE`
- * clause, so an unescaped user-typed `%` or `_` would silently become a pattern
- * operator instead of the literal character the user searched for.
- */
 function buildTagListWhere(organizationId: string, search: string | undefined) {
   if (search === undefined) {
     return { organizationId };
@@ -759,16 +674,6 @@ function buildTagListWhere(organizationId: string, search: string | undefined) {
   };
 }
 
-/**
- * The row {@link tagService.findByExactName} projects.
- *
- * Its own type rather than `Tag` for two honest reasons. It carries no
- * `createdBy` and no `_count` — the one-statement projection is the whole point
- * of that read — and `color` is `string` because `tags.color` is an
- * unconstrained column, while the shared `Tag.color` is the closed `TagColor`
- * union. Annotating this as `Tag` would need a cast asserting a narrowing the
- * database does not enforce.
- */
 export type ExactNameTagRow = {
   id: string;
   organizationId: string;
@@ -779,20 +684,6 @@ export type ExactNameTagRow = {
   updatedAt: Date;
 };
 
-/**
- * Compile-time proof that the paged read still produces the envelope
- * `apps/mcp` and `openapi.json` document, so the two cannot drift.
- *
- * Checked structurally on the count/flag fields rather than by annotating
- * `findPageByOrg` with `TagListPage` directly: `items` comes back with Prisma's
- * `color: string`, which the shared `Tag.color` union does not accept, and the
- * fix for that divergence is to correct `Tag` across every consumer — not to
- * cast here.
- *
- * `AssertTrue` is what makes the guard able to FAIL — a conditional type that
- * resolves to `never` on mismatch still compiles, so the assertion has to be a
- * constrained type parameter. Same idiom as `documents/document-list-query.ts`.
- */
 type AssertTrue<T extends true> = T;
 type PagedEnvelopeShape = Awaited<ReturnType<typeof tagService.findPageByOrg>>;
 
@@ -806,5 +697,4 @@ export type PagedEnvelopeMatchesTagListPage = AssertTrue<
     : false
 >;
 
-/** The tag definition columns `PATCH /tags/[id]` can write (ISS-12552). */
 const TAG_DEFINITION_FIELDS = ["name", "color"] as const;

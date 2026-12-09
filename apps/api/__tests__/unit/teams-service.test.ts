@@ -1,12 +1,3 @@
-/**
- * ISS-7535 — the Prisma-error translation in `teamsService`.
- *
- * This is where the 404/409 contract is actually decided. The route suites
- * (`__tests__/api/teams*.test.ts`) mock this service away, so they can only
- * prove "a `Result.err` becomes the right status" — delete the catch blocks
- * below and they stay green. These cases drive the real service against a
- * delegate that rejects the way Prisma does, so the mapping itself is pinned.
- */
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makePrismaKnownRequestError } from "@/__tests__/fixtures/prisma-errors";
@@ -40,17 +31,6 @@ function makeTeamRow(overrides?: Record<string, unknown>) {
   };
 }
 
-/**
- * Model Prisma's `$transaction` more closely than `mockWithDbTx` does: a
- * rejecting callback rolls the transaction back and rethrows to the caller.
- *
- * The returned flag is what proves the service translates the Prisma error
- * OUTSIDE the transaction. Moving the try/catch inside the callback would
- * RESOLVE it with a `Result`, so Prisma would commit a transaction whose write
- * had already failed — the exact shape `apps/api/AGENTS.md` forbids under
- * "do not catch a failed database write and continue issuing queries in the
- * same transaction".
- */
 function mockRollbackAwareTx(client: Record<string, unknown>) {
   const state = { rolledBack: false };
   getMockWithDb().tx = vi.fn(async (callback: (tx: unknown) => unknown) => {
@@ -64,7 +44,6 @@ function mockRollbackAwareTx(client: Record<string, unknown>) {
   return state;
 }
 
-/** The shape Prisma raises when an `update`/`delete` matches zero rows. */
 function makeP2025Error() {
   return makePrismaKnownRequestError(
     "P2025",
@@ -72,33 +51,18 @@ function makeP2025Error() {
   );
 }
 
-/**
- * `@@unique([organizationId, slug])` as the column array a pg adapter reports.
- */
 function makeSlugCollisionError() {
   return makePrismaKnownRequestError("P2002", "Unique constraint failed", {
     target: ["organization_id", "slug"],
   });
 }
 
-/**
- * The same constraint as the constraint-name string other adapters report.
- * `teams_organization_id_slug_key` is the index name in the migration that
- * created it (20260203204426).
- */
 function makeSlugCollisionByIndexNameError() {
   return makePrismaKnownRequestError("P2002", "Unique constraint failed", {
     target: "teams_organization_id_slug_key",
   });
 }
 
-/**
- * ISS-8804: the shape adapter-pg — the driver this app runs on — ACTUALLY
- * raises. `meta.target` is unset entirely and the constraint arrives under
- * `driverAdapterError`. Before the fix this was the only shape production ever
- * produced and the only one no test built, so the slug-conflict branch was
- * dead while the suite stayed green.
- */
 function makeSlugCollisionAdapterPgError() {
   return makePrismaKnownRequestError("P2002", "Unique constraint failed", {
     driverAdapterError: {
@@ -112,10 +76,6 @@ function makeSlugCollisionAdapterPgError() {
   });
 }
 
-/**
- * The same envelope for `TeamMember`'s unique — a slug conflict it is not, and
- * the narrowing must still hold on the new shape.
- */
 function makeMemberCollisionAdapterPgError() {
   return makePrismaKnownRequestError("P2002", "Unique constraint failed", {
     driverAdapterError: {
@@ -124,10 +84,6 @@ function makeMemberCollisionAdapterPgError() {
   });
 }
 
-/**
- * `TeamMember`'s own `@@unique([teamId, userId])` — the other unique index
- * reachable inside `createWithOwner`'s transaction. A slug conflict it is not.
- */
 function makeMemberCollisionError() {
   return makePrismaKnownRequestError("P2002", "Unique constraint failed", {
     target: ["team_id", "user_id"],
@@ -193,8 +149,6 @@ describe("teamsService.update", () => {
   });
 
   it("reports Conflict on the envelope adapter-pg actually raises", async () => {
-    // The shape production produces. Without the both-shapes read this returned
-    // a 500 instead of a 409 for every real duplicate slug (ISS-8804).
     const team = {
       update: vi.fn().mockRejectedValue(makeSlugCollisionAdapterPgError()),
     };
@@ -208,9 +162,6 @@ describe("teamsService.update", () => {
   });
 
   it("does not treat another table's slug index as a team slug conflict", async () => {
-    // The string shape is an index NAME. A substring test for "slug" — what
-    // this matcher used to do — also matches `organizations_slug_key`, so a
-    // co-transactional conflict on a different table became a 409.
     const unrelated = makePrismaKnownRequestError(
       "P2002",
       "Unique constraint failed",
@@ -229,7 +180,6 @@ describe("teamsService.update", () => {
   });
 
   it("rethrows a TeamMember P2002 on the adapter-pg envelope too", async () => {
-    // The narrowing has to survive the new shape, not just the legacy one.
     const unrelated = makeMemberCollisionAdapterPgError();
     const team = { update: vi.fn().mockRejectedValue(unrelated) };
     mockWithDbCall({ team });
@@ -290,11 +240,6 @@ describe("teamsService.delete", () => {
 
     const result = await teamsService.delete(TEAM_ID, OTHER_ORG_ID);
 
-    // `withDb.tx` JOINS an ambient transaction, so a rollback is not this
-    // method's to assume: a caller already inside one commits whatever ran
-    // before the miss. Association deletes keyed on `teamId` alone would then
-    // survive a NotFound and strip another org's team. Nothing may be written
-    // ahead of the scoped statement.
     expect(result).toEqual({ ok: false, error: Status.NotFound });
     expect(client.teamMember.deleteMany).not.toHaveBeenCalled();
     expect(client.projectTeam.deleteMany).not.toHaveBeenCalled();
@@ -394,10 +339,6 @@ describe("teamsService.createWithOwner", () => {
   });
 
   it("reports Conflict on the ADAPTER-PG envelope, the shape production raises", async () => {
-    // ISS-8804 review: the adapter-pg cases all landed under
-    // `teamsService.update`, leaving this caller — the one a user hits by
-    // POSTing a team with a taken slug — covered only by legacy `meta.target`
-    // fixtures, i.e. green against a branch the live driver never reaches.
     const tx = {
       team: {
         create: vi.fn().mockRejectedValue(makeSlugCollisionAdapterPgError()),
@@ -415,10 +356,6 @@ describe("teamsService.createWithOwner", () => {
   });
 
   it("rethrows the membership unique on that envelope, where it is REACHABLE", async () => {
-    // This negative belongs here rather than under `update`. `update`'s path is
-    // a single `db.team.update` that cannot touch `team_members`, so the same
-    // fixture there depicts a collision that cannot occur; this transaction
-    // writes BOTH tables, which is the whole reason the target is checked.
     const unrelated = makeMemberCollisionAdapterPgError();
     const tx = {
       team: { create: vi.fn().mockResolvedValue(makeTeamRow()) },
@@ -439,9 +376,6 @@ describe("teamsService.createWithOwner", () => {
     };
     mockWithDbTx(tx);
 
-    // The transaction also writes TeamMember, so a P2002 in here is not
-    // necessarily the slug: reporting 409 would tell the caller to pick a new
-    // slug for a collision that has nothing to do with one.
     await expect(
       teamsService.createWithOwner(ORG_ID, USER_ID, { name: "Platform" })
     ).rejects.toBe(unrelated);

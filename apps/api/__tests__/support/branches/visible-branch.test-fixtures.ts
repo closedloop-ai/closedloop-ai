@@ -27,6 +27,7 @@ export async function createBranchArtifact(
     firstPushedAt: Date | null;
     lastActivityAt?: Date | null;
     repositoryFullName?: string;
+    seedRepository?: boolean;
   }
 ): Promise<string> {
   const lastActivityAt =
@@ -47,11 +48,8 @@ export async function createBranchArtifact(
       organizationId,
       repositoryFullName,
       branchName,
-      // Publication evidence is present only when firstPushedAt and its verified
-      // source are both set; null seeds a Session-only Branch.
       firstPushedAt: options.firstPushedAt,
       pushSource: options.firstPushedAt ? BranchPushSource.Session : null,
-      // Canonical activity remains independent from Product membership.
       lastActivityAt,
     },
     select: { artifactId: true },
@@ -70,6 +68,9 @@ export async function createBranchArtifact(
       },
       select: { id: true },
     });
+  }
+  if (options.seedRepository === false) {
+    return artifact.id;
   }
   await db.publicRepository.create({
     data: {
@@ -115,6 +116,7 @@ export async function linkValidSession(
   });
   await db.sessionDetail.create({
     data: {
+      organizationId,
       artifactId: session.id,
       computeTargetId: computeTarget.id,
       externalSessionId: `ext-${branchName}`,

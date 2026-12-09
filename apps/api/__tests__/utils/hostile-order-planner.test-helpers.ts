@@ -1,27 +1,9 @@
-/**
- * ISS-9780 — `findMany` fakes that APPLY the `orderBy` they are handed and break
- * ties adversarially.
- *
- * A read ordered on a non-unique column has no defined answer for its tied rows:
- * the planner may return them in any order, and nothing in a normal test fixture
- * makes it exercise that freedom. These fakes do — they reverse the pre-sort
- * order on alternating calls — so only a TOTAL ordering (one ending in a unique
- * terminal key) produces the same sequence twice. A read that ends on
- * `updatedAt` alone reorders between two identical calls, which is what the
- * tiebreaker tests observe rather than asserting the literal `orderBy` back.
- */
-
 import { isRecord } from "@/lib/type-guards";
 
 type SortDirection = "asc" | "desc";
 
 type SortSpec = { sort: SortDirection; nulls?: "first" | "last" };
 
-/**
- * One key's ordering, in every shape a Prisma `orderBy` spells it: a bare
- * direction, a `{ sort, nulls }` spec (ISS-9478), or a nested term for a
- * relation (`{ artifact: { priority: … } }`), which reads the related row.
- */
 type OrderSpec = SortDirection | SortSpec | OrderTerm;
 
 type OrderTerm = { [key: string]: OrderSpec };
@@ -65,10 +47,6 @@ function compareDirected(
   return 0;
 }
 
-/**
- * A `{ sort, nulls }` key, with PostgreSQL's placement when `nulls` is omitted
- * (NULLs sort as the largest value: last ascending, first descending).
- */
 function compareWithNulls(
   left: unknown,
   right: unknown,
@@ -137,12 +115,6 @@ function normalizeTerms(orderBy: unknown): OrderTerm[] {
   return [];
 }
 
-/**
- * Serve `rows` the way a planner free to reorder ties would: the pre-sort order
- * is reversed when `flip` is set, the requested ordering is then applied on top,
- * and `take` cuts the result. An ordering that is total survives the flip; one
- * that is not resolves its ties the other way round.
- */
 function serveHostile<TRow extends Record<string, unknown>>(
   rows: readonly TRow[],
   args: NestedReadArgs | undefined,
@@ -159,11 +131,6 @@ function serveHostile<TRow extends Record<string, unknown>>(
   return typeof args?.take === "number" ? sorted.slice(0, args.take) : sorted;
 }
 
-/**
- * Build a `findMany` stand-in over `rows`. Successive calls see the SAME rows in
- * opposite pre-sort order, so any ordering the caller asks for that is not total
- * resolves its ties differently between call one and call two.
- */
 export function createHostileOrderedFindMany<
   TRow extends Record<string, unknown>,
 >(rows: readonly TRow[]) {
@@ -174,17 +141,6 @@ export function createHostileOrderedFindMany<
   };
 }
 
-/**
- * The same fake for a read whose tie-prone ordering is on a NESTED relation —
- * `select: { teams: { orderBy, take } }`. A bounded nested read (`take: 1`) is
- * where a non-total order decides WHICH related row the result displays, and the
- * top-level fake above never sees that `orderBy` at all, so it would stay green
- * under the exact defect.
- *
- * Each row's `relation` array is permuted between calls and then ordered and cut
- * by the nested arguments the caller supplied; the outer rows go through the
- * same treatment with the outer arguments.
- */
 export function createHostileNestedOrderedFindMany<
   TRow extends Record<string, unknown>,
 >(rows: readonly TRow[], relation: string) {

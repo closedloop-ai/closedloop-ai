@@ -5,10 +5,6 @@ import { useCallback, useRef, useState } from "react";
 
 const WIDE_COMMENTS_RAIL_QUERY = "(min-width: 1025px)";
 
-/**
- * Owns the prototype-default comments visibility without auto-opening a modal
- * sheet at narrow widths. A new Branch identity resets to the viewport default.
- */
 export function useBranchCommentsControl(identity: string | null) {
   const wideRail = useMediaQuery(WIDE_COMMENTS_RAIL_QUERY);
   const [selection, setSelection] = useState<{

@@ -34,11 +34,6 @@ const DISCONNECT_FAILURE_TOAST = {
   message: "Failed to disconnect Google Drive",
 };
 
-/**
- * The real `useDisconnectGoogle` under the PRODUCTION client factory, so the
- * shared default `mutations.onError` is live and a second toast would be
- * counted (ISS-11410).
- */
 function renderCard() {
   return render(<GoogleDriveCard />, {
     wrapper: createWrapperWithClient(makeQueryClient({ gcTime: 0 })),

@@ -1,13 +1,16 @@
 "use client";
 
 import { ArtifactType } from "@repo/api/src/types/artifact";
+import { UNKNOWN_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
+import { UNKNOWN_ARTIFACT_STATUS_DISPLAY } from "@repo/api/src/types/artifact-status-display";
 import { DocumentType } from "@repo/api/src/types/document";
 import { DocumentStatusMutationOperation } from "@repo/api/src/types/document-status-mutation";
 import type {
   DetailedArtifact,
   ProjectTreeDetailsResponse,
 } from "@repo/api/src/types/project-tree";
+import type { BasicUser } from "@repo/api/src/types/user";
 import {
   ArtifactStatusMenu,
   ArtifactStatusTooltip,
@@ -16,6 +19,7 @@ import { ArtifactPriorityEditor } from "@repo/app/documents/components/artifact-
 import type { RowEditHandlers } from "@repo/app/documents/components/table/row-edit-context";
 import {
   type DocumentRowData,
+  documentRowStatusEvidence,
   documentTypeFromSubtype,
 } from "@repo/app/documents/lib/artifact-row-adapter";
 import { documentArtifactStatusCapability } from "@repo/app/documents/lib/artifact-status-capability";
@@ -25,39 +29,45 @@ import {
 } from "@repo/app/documents/lib/group-by";
 import type { useProjectArtifactMetadata } from "@repo/app/projects/hooks/use-project-artifact-list-metadata";
 import { projectGroupAuthority } from "@repo/app/projects/lib/project-artifact-group-updates";
-import { projectPeopleLoading } from "@repo/app/projects/lib/project-artifact-list-helpers";
+import {
+  projectPeopleLoading,
+  projectRelatedLoading,
+} from "@repo/app/projects/lib/project-artifact-list-helpers";
 import { projectArtifactRoute } from "@repo/app/projects/lib/project-artifact-navigation";
 import {
   ARTIFACT_STATUS_LABELS,
   DOCUMENT_TYPE_ICONS,
 } from "@repo/app/projects/lib/project-constants";
+import {
+  ArtifactBoardCardAssignee,
+  ArtifactBoardCardDate,
+} from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-card";
 import type {
   ArtifactBoardFieldDefinition,
   ArtifactBoardItem,
 } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-model";
 import { GenericArtifactKind } from "@repo/app/shared/components/generic-artifact-surface/generic-artifact-status";
 import { ArtifactTypeIcons } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-icons";
+import { isUnknownStatusRoot } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import {
   ARTIFACT_PRIORITY_SUPPORT,
   ArtifactPrioritySurface,
   ArtifactPriorityVariant,
 } from "@repo/app/shared/lib/artifact-priority-ownership";
-import { formatRelativeTimeOrFallback } from "@repo/app/shared/lib/date-utils";
+import { documentStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
 import {
   getUserDisplayName,
-  UNASSIGNED_ASSIGNEE_LABEL,
+  getUserInitials,
 } from "@repo/app/shared/lib/user-utils";
-import {
-  TableChoiceCell,
-  TableDateCell,
-  TablePersonCell,
-} from "@repo/design-system/components/ui/table-cell-primitives";
+import { TableChoiceCell } from "@repo/design-system/components/ui/table-cell-primitives";
 import { UserSelectPopover } from "@repo/design-system/components/ui/user-select-popover";
 import { priorityLabel } from "@repo/design-system/lib/priority-order";
 import { GitBranchIcon, TerminalIcon } from "lucide-react";
 import { ProjectArtifactBoardField } from "./project-artifact-board";
-import { projectBoardGroupField } from "./project-artifact-board-model";
-import { ProjectArtifactBoardTags } from "./project-artifact-board-tags";
+import {
+  projectBoardGroupField,
+  projectBoardSharedStatusRoot,
+} from "./project-artifact-board-model";
 import { ProjectArtifactCell } from "./project-artifact-cells";
 
 export type ProjectBoardFieldContext = {
@@ -67,14 +77,8 @@ export type ProjectBoardFieldContext = {
   treeData: ProjectTreeDetailsResponse;
 };
 
-/**
- * Fields whose values come from the project list's own metadata reads and cell
- * renderer (ISS-12929, 724-F4), so a card and the list column show the same
- * value, loading state and unavailable state.
- */
 export const PROJECT_BOARD_METADATA_FIELDS: ReadonlySet<string> = new Set([
   ProjectArtifactBoardField.Collaborators,
-  ProjectArtifactBoardField.Comments,
   ProjectArtifactBoardField.CurrentVersion,
   ProjectArtifactBoardField.RelatedSessions,
 ]);
@@ -86,8 +90,6 @@ export function renderProjectBoardField(
 ) {
   if (PROJECT_BOARD_METADATA_FIELDS.has(field.id)) {
     const artifact = findProjectBoardArtifact(item.id, context.treeData);
-    // Only documents are versioned. The card omits a field its kind does not
-    // have, as it already does for Tags on a branch or session.
     if (
       field.id === ProjectArtifactBoardField.CurrentVersion &&
       artifact?.type !== ArtifactType.Document
@@ -100,9 +102,13 @@ export function renderProjectBoardField(
         columnId={field.id}
         editHandlers={context.editHandlers}
         people={context.metadata.peopleByArtifactId.get(artifact.id)}
-        peopleLoading={projectPeopleLoading(context.metadata, artifact.type)}
+        peopleLoading={projectPeopleLoading(
+          context.metadata,
+          artifact.type,
+          artifact.id
+        )}
         related={context.metadata.relatedSessions.data?.results[artifact.id]}
-        relatedLoading={context.metadata.relatedSessions.isLoading}
+        relatedLoading={projectRelatedLoading(context.metadata, artifact.id)}
       />
     ) : null;
   }
@@ -112,14 +118,43 @@ export function renderProjectBoardField(
   }
   const value = item.fieldValues[field.id];
   switch (field.id) {
-    case ProjectArtifactBoardField.Status:
+    case ProjectArtifactBoardField.Status: {
+      const artifact = findProjectBoardArtifact(item.id, context.treeData);
+      if (
+        artifact &&
+        isUnknownStatusRoot(projectBoardSharedStatusRoot(artifact))
+      ) {
+        return (
+          <ArtifactStatusTooltip
+            label={UNKNOWN_ARTIFACT_STATUS_DISPLAY.tooltip}
+          >
+            <TableChoiceCell label={UNKNOWN_ARTIFACT_STATUS_DISPLAY.label} />
+          </ArtifactStatusTooltip>
+        );
+      }
       return <TableChoiceCell label={String(value)} />;
+    }
     case ProjectArtifactBoardField.Priority:
-      return <TableChoiceCell label={priorityLabel(String(value ?? ""))} />;
-    case ProjectArtifactBoardField.Owner:
-      return <TablePersonCell person={{ name: String(value) }} />;
+      return value ? (
+        <TableChoiceCell label={priorityLabel(String(value))} />
+      ) : null;
+    case ProjectArtifactBoardField.Owner: {
+      const artifact = findProjectBoardArtifact(item.id, context.treeData);
+      let person = value ? { name: String(value) } : null;
+      if (artifact) {
+        person = boardAssignee(artifact.assignee);
+      }
+      return <ArtifactBoardCardAssignee person={person} />;
+    }
     case ProjectArtifactBoardField.Updated:
-      return <TableDateCell value={String(value)} />;
+      return (
+        <ArtifactBoardCardDate
+          value={
+            findProjectBoardArtifact(item.id, context.treeData)?.updatedAt ??
+            String(value ?? "")
+          }
+        />
+      );
     default:
       return null;
   }
@@ -132,17 +167,29 @@ function renderDocumentBoardField(
 ) {
   switch (field.id) {
     case ProjectArtifactBoardField.Status: {
-      const label = ARTIFACT_STATUS_LABELS[document.status];
+      const rawStatus = documentRowStatusEvidence(document);
+      const unrecognized =
+        documentStatusFacet(document.type, rawStatus).normalized ===
+        UNKNOWN_ARTIFACT_STATUS;
+      const label = unrecognized
+        ? UNKNOWN_ARTIFACT_STATUS_DISPLAY.label
+        : ARTIFACT_STATUS_LABELS[document.status];
       const status = <TableChoiceCell label={label} />;
       const capability = documentArtifactStatusCapability({
         documentType: document.type,
         operation: DocumentStatusMutationOperation.Single,
-        rawStatus: document.rawStatus ?? document.status,
+        rawStatus,
         statusMutation: document.statusMutation,
       });
       if (!(editHandlers.onUpdateStatus && capability.editable)) {
         return (
-          <ArtifactStatusTooltip label={label}>{status}</ArtifactStatusTooltip>
+          <ArtifactStatusTooltip
+            label={
+              unrecognized ? UNKNOWN_ARTIFACT_STATUS_DISPLAY.tooltip : label
+            }
+          >
+            {status}
+          </ArtifactStatusTooltip>
         );
       }
       return (
@@ -165,19 +212,7 @@ function renderDocumentBoardField(
       );
     }
     case ProjectArtifactBoardField.Priority:
-      return (
-        <ArtifactPriorityEditor
-          onSelect={
-            editHandlers.onUpdatePriority
-              ? (nextPriority) =>
-                  editHandlers.onUpdatePriority?.(document.id, nextPriority)
-              : undefined
-          }
-          priority={document.priority}
-          support={ARTIFACT_PRIORITY_SUPPORT[ArtifactPrioritySurface.Artifact]}
-          variant={ArtifactPriorityVariant.Label}
-        />
-      );
+      return renderDocumentBoardPriority(document, editHandlers);
     case ProjectArtifactBoardField.Owner: {
       const selectedUser = document.assignee
         ? {
@@ -187,9 +222,7 @@ function renderDocumentBoardField(
           }
         : null;
       const person = (
-        <TablePersonCell
-          person={selectedUser ?? { name: UNASSIGNED_ASSIGNEE_LABEL }}
-        />
+        <ArtifactBoardCardAssignee person={boardAssignee(document.assignee)} />
       );
       if (!(editHandlers.onUpdateAssignee && editHandlers.teamMembers)) {
         return person;
@@ -209,14 +242,8 @@ function renderDocumentBoardField(
         />
       );
     }
-    case ProjectArtifactBoardField.Tags:
-      return <ProjectArtifactBoardTags document={document} />;
     case ProjectArtifactBoardField.Updated:
-      return (
-        <TableDateCell
-          value={formatRelativeTimeOrFallback(document.updatedAt)}
-        />
-      );
+      return <ArtifactBoardCardDate value={document.updatedAt} />;
     default:
       return null;
   }
@@ -229,9 +256,6 @@ export function projectBoardCanMove(
 ) {
   const artifact = findProjectBoardArtifact(artifactId, treeData);
   if (groupBy !== GroupByMode.Status) {
-    // A lane move writes the lane's field, so a kind that does not own that
-    // field (a Deployment's priority, a Branch's owner) cannot move here
-    // (ISS-12929, 724-F8); the server refuses the same write.
     const field = projectBoardGroupField(groupBy);
     return field === null || projectGroupAuthority(artifact?.type, field);
   }
@@ -284,7 +308,6 @@ export function projectBoardTypeIcon(
   if (artifact?.type === ArtifactType.Session) {
     Icon = TerminalIcon;
   } else if (artifact?.type === ArtifactType.Deployment) {
-    // ISS-12929 (724-F9): the generic board's deployment icon, not a branch.
     Icon = ArtifactTypeIcons[GenericArtifactKind.Deployment];
   }
   return <Icon className="size-4" />;
@@ -306,15 +329,47 @@ export function findProjectBoardArtifact(
   return null;
 }
 
-/**
- * A card's destination. Branches keep the board's build route, which the
- * branch details navigation also uses; every other kind goes through the
- * project list's own navigation helper, so a Deployment opens its external
- * URL (ISS-12929, 724-F9).
- */
 export function projectBoardRoute(artifact: DetailedArtifact): string | null {
   if (artifact.type === ArtifactType.Branch) {
     return `/build/${artifact.id}`;
   }
   return projectArtifactRoute(artifact);
 }
+
+function boardAssignee(user: BasicUser | null | undefined) {
+  return user
+    ? {
+        avatarUrl: user.avatarUrl,
+        initials: getUserInitials(user.firstName, user.lastName),
+        name: getUserDisplayName(user),
+      }
+    : null;
+}
+
+function renderDocumentBoardPriority(
+  document: DocumentRowData,
+  editHandlers: RowEditHandlers
+) {
+  const { onUpdatePriority } = editHandlers;
+  if (document.priority === null && !onUpdatePriority) {
+    return null;
+  }
+  return (
+    <ArtifactPriorityEditor
+      className={
+        document.priority === null ? UNSET_PRIORITY_REVEAL_CLASS : undefined
+      }
+      onSelect={
+        onUpdatePriority
+          ? (nextPriority) => onUpdatePriority(document.id, nextPriority)
+          : undefined
+      }
+      priority={document.priority}
+      support={ARTIFACT_PRIORITY_SUPPORT[ArtifactPrioritySurface.Artifact]}
+      variant={ArtifactPriorityVariant.Label}
+    />
+  );
+}
+
+const UNSET_PRIORITY_REVEAL_CLASS =
+  "opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within/artifact-card:opacity-100 group-hover/artifact-card:opacity-100";

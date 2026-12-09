@@ -17,20 +17,6 @@ import { RecoverableWaste } from "./components/recoverable-waste";
 import { SpendByOutcome } from "./components/spend-by-outcome";
 import { resolveWidgetState } from "./components/widget-state";
 
-/**
- * ISS-4988. The judgment half of the session-analytics pair: how much of the
- * error-outcome cost was actually recoverable, and whether the models are
- * sized for the work.
- *
- * The reading order is the argument. The measured split comes first, the
- * estimate built on it comes second, and the right-sizing verdicts come last,
- * so a reader always meets the fact before the judgment derived from it.
- *
- * Every number on this page is computed server-side and rendered here as it
- * arrives. Recomputing a rate, a verdict, or a total at the render site is how
- * two surfaces start disagreeing about the same population.
- */
-
 export function TokenOpsWastePageClient() {
   const [period, setPeriod] = useState<InsightsPeriod>(
     DEFAULT_SESSION_ANALYTICS_PERIOD
@@ -58,8 +44,6 @@ export function TokenOpsWastePageClient() {
         subtitle="What the period's cost bought, and what it wasted"
         title="TokenOps waste"
       />
-      {/* Plain <div>, not <main>: the app shell's SidebarInset owns the page's
-          single main landmark. */}
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 p-4">
           <SpendByOutcome

@@ -7,18 +7,6 @@ import { type Plugin, resolveConfig } from "vite";
 import { describe, test } from "vitest";
 import { z } from "zod";
 
-// ISS-10358 — React Compiler has no runtime failure mode: a renderer built
-// without it still renders, only without the automatic memoization. The Vite 8
-// upgrade proved that — plugin-react 6 ignored the `babel` key this config
-// carried the compiler in, and every suite and the e2e stayed green while the
-// shipped bundle lost every `react/compiler-runtime` import.
-//
-// So this resolves the REAL renderer config the way `vite build` does and pushes
-// a component through the client environment's Babel plugin. It pins the Babel
-// compiler carrier, its preset, and the id filter Rolldown applies natively
-// during a build — a correctly configured compiler that no renderer file reaches
-// is the same everything-present-nothing-running failure as the bug above.
-
 const desktopDir = path.dirname(
   fileURLToPath(new URL("../package.json", import.meta.url))
 );
@@ -37,23 +25,18 @@ const COMPONENT_FIXTURE_SOURCE = `export function Greeting({ name }: { name: str
 }
 `;
 
-/** React 19's runtime; a 17/18 target imports `react-compiler-runtime` instead. */
 const REACT_19_COMPILER_RUNTIME_IMPORT =
   /from\s*["']react\/compiler-runtime["']/;
 
 const transformResultSchema = z.object({ code: z.string() });
 
-/** A real renderer module Rolldown feeds the plugin during a build. */
 const RENDERER_ENTRY_ID = path.join(desktopDir, "src/renderer/App.tsx");
-/** A vendor path the plugin's own exclude arm has to drop. */
 const VENDOR_ID = path.join(desktopDir, "node_modules/react/index.js");
 
 const idPatternsSchema = z
   .union([z.instanceof(RegExp), z.array(z.instanceof(RegExp))])
   .optional();
 
-// `configResolved` assigns the filter Rolldown matches ids against, so it is
-// readable off the resolved plugin. Non-strict: the hook also carries `handler`.
 const transformHookSchema = z.object({
   filter: z
     .object({
@@ -64,8 +47,6 @@ const transformHookSchema = z.object({
     .optional(),
 });
 
-// @rolldown/plugin-babel's `this.error()` call on a Babel failure passes a
-// plain object (message/loc/pos/cause/pluginCode), never an Error.
 const pluginErrorPayloadSchema = z.object({
   message: z.string().min(1).optional(),
 });
@@ -121,20 +102,16 @@ describe("vite.renderer.config.ts React Compiler", () => {
     );
   });
 
-  // ISS-12504 (PR #8914): the doc-sync selection toolbar passes its sections
-  // as the Liveblocks Toolbar's component slot so they re-render on every
-  // editor transaction. Compiled with a memo cache, the slot returns the same
-  // elements forever and the formatting buttons keep their first-render state,
-  // so the component opts out with "use no memo".
-  test("the doc-sync toolbar's slot component is compiled without a memo cache", async () => {
+  test("every doc-sync toolbar component reading editor state is compiled without a memo cache", async () => {
     const babelPlugin = await clientBabelPlugin();
     assert.ok(
       babelPlugin,
       `${BABEL_PLUGIN_NAME} is missing from the client plugins`
     );
+    const source = readFileSync(DOC_SYNC_FLOATING_TOOLBAR_PATH, "utf8");
     const output = await transformThrough(
       babelPlugin,
-      readFileSync(DOC_SYNC_FLOATING_TOOLBAR_PATH, "utf8"),
+      source,
       DOC_SYNC_FLOATING_TOOLBAR_PATH
     );
     const compiled = ts.createSourceFile(
@@ -154,21 +131,32 @@ describe("vite.renderer.config.ts React Compiler", () => {
       true,
       "DocSyncFloatingToolbar is not memoized, so the compiler did not run over this module and the check below cannot fail"
     );
-    const sectionsMemoized = functionCallsHook(
-      compiled,
-      "DocSyncToolbarSections",
-      cacheHook
+    const readers = editorStateReaders(
+      ts.createSourceFile(
+        "doc-sync-floating-toolbar.tsx",
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX
+      )
     );
-    assert.notEqual(
-      sectionsMemoized,
-      undefined,
-      "DocSyncToolbarSections is missing from the compiled toolbar module"
+    assert.ok(
+      readers.length > 0,
+      "no toolbar component reads editor.isActive/can(), so the check below cannot fail"
     );
-    assert.equal(
-      sectionsMemoized,
-      false,
-      "DocSyncToolbarSections is compiled with a memo cache, so the toolbar's formatting sections never re-render"
-    );
+    for (const reader of readers) {
+      const memoized = functionCallsHook(compiled, reader, cacheHook);
+      assert.notEqual(
+        memoized,
+        undefined,
+        `${reader} is missing from the compiled toolbar module`
+      );
+      assert.equal(
+        memoized,
+        false,
+        `${reader} reads editor.isActive/can() but is compiled with a memo cache, so its toolbar state goes stale`
+      );
+    }
   });
 });
 
@@ -191,7 +179,6 @@ async function clientBabelPlugin(): Promise<Plugin | undefined> {
   );
 }
 
-/** The local name the compiled module binds React's memo cache hook (`c`) to. */
 function compilerCacheHookName(source: ts.SourceFile): string | undefined {
   for (const statement of source.statements) {
     if (
@@ -213,7 +200,6 @@ function compilerCacheHookName(source: ts.SourceFile): string | undefined {
   return undefined;
 }
 
-/** Whether the named top-level function calls the hook; undefined when it is absent. */
 function functionCallsHook(
   source: ts.SourceFile,
   functionName: string,
@@ -262,8 +248,6 @@ async function transformThrough(
   if (!handler) {
     throw new Error(`${plugin.name} has no transform hook`);
   }
-  // The plugin reads only the environment name (to pick the options it built
-  // in `applyToEnvironment` during resolveConfig) and `error` on a Babel failure.
   const context = {
     environment: { name: CLIENT_ENVIRONMENT },
     error(error: unknown): never {
@@ -287,4 +271,31 @@ async function transformThrough(
     throw new Error(`${plugin.name} returned no transform result for ${id}`);
   }
   return transformResultSchema.parse(result).code;
+}
+
+const EDITOR_STATE_READS = new Set(["isActive", "can"]);
+
+function editorStateReaders(source: ts.SourceFile): string[] {
+  const readers: string[] = [];
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.name)) {
+      continue;
+    }
+    let reads = false;
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        EDITOR_STATE_READS.has(node.expression.name.text)
+      ) {
+        reads = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(statement);
+    if (reads) {
+      readers.push(statement.name.text);
+    }
+  }
+  return readers;
 }

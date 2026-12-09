@@ -15,15 +15,8 @@ import {
   classify,
 } from "./parse-codex";
 
-// FEA-3715 (Parser roadmap 9): prove the drift detector keeps the reviewed
-// protocol inventory, the parser coverage map, and the LIVE handler registries
-// in lockstep — the mechanism that turns silent upstream-Codex drift into a CI
-// failure. No test here fetches upstream source: the inventory is a checked-in
-// pin (acceptance criterion 4).
-
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Deep, mutable clone of the frozen inventory so a fixture can perturb it. */
 function cloneInventory(): CodexProtocolInventory {
   return JSON.parse(
     JSON.stringify(CODEX_PROTOCOL_INVENTORY)
@@ -104,8 +97,6 @@ describe("coverage map proves a disposition for every variant (R2)", () => {
       if (entry.disposition === "decoded") {
         expect(handlers.has(entry.name)).toBe(true);
       } else {
-        // Ignored/opaque variants must NOT have a live handler — otherwise the
-        // "explicitly not decoded" claim is a lie.
         expect(handlers.has(entry.name)).toBe(false);
       }
     }
@@ -206,9 +197,6 @@ describe("drift fixtures simulate upstream changes (R1)", () => {
   });
 
   it("detects an alias change when same-size alias sets have different contents", () => {
-    // The aliasesDiffer inner loop (same sa.size === sb.size, but !sb.has(value))
-    // was previously only reachable when sa.size !== sb.size; this test ensures
-    // the loop body fires when one alias is swapped for another.
     const inv: CodexProtocolInventory = {
       rollout_item: [{ name: "event_a", aliases: ["alias-x"] }],
       response_item: [],
@@ -233,16 +221,13 @@ describe("drift fixtures simulate upstream changes (R1)", () => {
   });
 
   it("treats a missing inventory category key as empty via the ?? [] fallback", () => {
-    // Exercises inventory[category] ?? [] when a category key is absent at runtime.
     const incompleteInv = {
       response_item: CODEX_PROTOCOL_INVENTORY.response_item,
       content: CODEX_PROTOCOL_INVENTORY.content,
       session_meta: CODEX_PROTOCOL_INVENTORY.session_meta,
       turn_context: CODEX_PROTOCOL_INVENTORY.turn_context,
       event_msg: CODEX_PROTOCOL_INVENTORY.event_msg,
-      // rollout_item intentionally absent
     } as CodexProtocolInventory;
-    // All inventory entries for rollout_item are absent → each becomes stale_coverage.
     const drift = diffInventoryAgainstCoverage(
       incompleteInv,
       CODEX_PARSER_COVERAGE
@@ -254,16 +239,13 @@ describe("drift fixtures simulate upstream changes (R1)", () => {
   });
 
   it("treats a missing coverage category key as empty via the ?? [] fallback", () => {
-    // Exercises coverage[category] ?? [] when a category key is absent at runtime.
     const incompleteCov = {
       response_item: CODEX_PARSER_COVERAGE.response_item,
       content: CODEX_PARSER_COVERAGE.content,
       session_meta: CODEX_PARSER_COVERAGE.session_meta,
       turn_context: CODEX_PARSER_COVERAGE.turn_context,
       event_msg: CODEX_PARSER_COVERAGE.event_msg,
-      // rollout_item intentionally absent
     } as CodexParserCoverage;
-    // All inventory entries for rollout_item have no coverage → unreviewed_addition.
     const drift = diffInventoryAgainstCoverage(
       CODEX_PROTOCOL_INVENTORY,
       incompleteCov

@@ -1,9 +1,3 @@
-/**
- * PLN-2162 M3: the web composition root mounts the realtime host, so shared
- * consumers below it find a client for a signed-in user and none without one.
- * Driven through `AppCoreAdapterProvider`, the provider `app/layout.tsx`
- * mounts, so removing the host from it reds this.
- */
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

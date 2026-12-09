@@ -20,16 +20,6 @@ import { cn } from "@repo/design-system/lib/utils";
 import { Link } from "@repo/navigation/link";
 import { Fragment } from "react";
 
-/**
- * Draws an activity row's action phrase from the adapter's parts
- * (`describeActivityParts`): plain words, bold names, status pills in the
- * status colours, priority pills, tags in their own colour, a struck-through
- * old value before a bold new one, and linked artifact keys (ISS-12117).
- *
- * Presentational and stateless: the adapter already decided every word, so
- * the tab's timeline line and the comments rail's compact card render the
- * same phrase from the same parts.
- */
 export function ActivityParts({
   parts,
   className,
@@ -47,10 +37,6 @@ export function ActivityParts({
   );
 }
 
-/**
- * A value longer than this many characters is truncated with an ellipsis and
- * its full text moves to a tooltip; shorter values never need one.
- */
 const LONG_VALUE_CHARS = 40;
 
 function ActivityPartView({ part }: Readonly<{ part: ActivityPart }>) {
@@ -62,7 +48,6 @@ function ActivityPartView({ part }: Readonly<{ part: ActivityPart }>) {
         <strong className="font-medium text-foreground">{part.name}</strong>
       );
     case ActivityPartKind.Pending:
-      // Reserve the name's space; a lookup in flight names nobody.
       return <ActivityInlineSkeleton className="h-4 w-20" />;
     case ActivityPartKind.Status:
       return (
@@ -93,7 +78,6 @@ function ActivityPartView({ part }: Readonly<{ part: ActivityPart }>) {
     case ActivityPartKind.Rename:
       return (
         <>
-          {/* Strikethrough alone is invisible to a screen reader. */}
           <span className="sr-only">from </span>
           <LongValue struck text={part.before} />{" "}
           <span className="sr-only">to </span>
@@ -113,16 +97,8 @@ function ActivityPartView({ part }: Readonly<{ part: ActivityPart }>) {
   }
 }
 
-/**
- * How a pill sits in the sentence: centred on the text's x-height so its
- * label shares the line's baseline.
- */
 const PILL_ALIGN_CLASS = "-translate-y-px align-middle";
 
-/**
- * TagChip caps a tag at 120px; a name long enough to be cut keeps its full
- * text one hover or focus away, like every other long value in the row.
- */
 const LONG_TAG_CHARS = 16;
 
 function TagPill({
@@ -150,10 +126,6 @@ function TagPill({
   );
 }
 
-/**
- * A placeholder that can sit inside a sentence: the design-system Skeleton's
- * look as an inline `<span>`, because a `<div>` may not live in a `<p>`.
- */
 export function ActivityInlineSkeleton({
   className,
 }: Readonly<{ className?: string }>) {
@@ -169,23 +141,10 @@ export function ActivityInlineSkeleton({
   );
 }
 
-/**
- * The status registry's tones, drawn as the soft tints every other pill in
- * the row uses. The registry's `destructive` tone is the one solid fill in
- * the Badge palette; inside a sentence it shouted over the rest of the row,
- * and the app's own Session badge draws Failed as a soft red. So here it maps
- * to the soft `error` tint. Every other tone passes through unchanged.
- */
 function statusPillVariant(tone: ArtifactStatusTone): ArtifactStatusTone {
   return tone === "destructive" ? "error" : tone;
 }
 
-/**
- * A named value (a project, a title, a linked artifact). Long values truncate
- * with an ellipsis and keep the full text one hover or focus away in an
- * accessible tooltip; the full string also stays in the DOM, so assistive tech
- * and copy get all of it.
- */
 function LongValue({
   text,
   bold = false,

@@ -8,10 +8,6 @@ import {
 import { useMutation } from "@tanstack/react-query";
 import { useApiClient } from "../../shared/api/use-api-client";
 
-/**
- * Mints the device-bound one-time code for a pending Clerk principal that has
- * authenticated but has not created an organization yet.
- */
 export function useDesktopBootstrapAuthorize() {
   const apiClient = useApiClient();
 

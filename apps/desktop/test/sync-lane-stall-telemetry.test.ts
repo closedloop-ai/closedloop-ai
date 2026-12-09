@@ -1,16 +1,3 @@
-/**
- * ISS-5973 coverage for the sync-lane stall monitored event.
- *
- * `describeStall` and `describeItemsRemaining` are not exported, so every case
- * drives them through the public {@link reportSyncLaneStall} and asserts on the
- * emitted event — which is also the boundary that matters, since the alert text
- * is what an operator reads.
- *
- * The version-skew cases are the point of the file: an absent or unrecognised
- * `kind` must still EMIT, falling back to the original ISS-5387 wording. Dropping
- * the alert over a field this build cannot read would be strictly worse than
- * describing it imprecisely.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { Observability } from "../src/main/telemetry/observability.js";
@@ -104,10 +91,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("marks a capped backlog as a FLOOR rather than an exact count", () => {
-    // The invocation lane's template probe stops at 200. Printing that bare says
-    // the queue holds exactly 200 items when a 3,500-session backfill is sitting
-    // behind it — the same reassuring lie as a fabricated zero, in the one line
-    // an operator sizes the incident from.
     const events = captureStall({
       ...baseInput,
       kind: SyncLaneStallKind.NoProgress,
@@ -120,8 +103,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("prints an exact count bare when the probe did not cap", () => {
-    // Absent means EXACT: a producer that predates the field must not have every
-    // count decorated with a `>=` it has not earned.
     const events = captureStall({
       ...baseInput,
       kind: SyncLaneStallKind.NoProgress,
@@ -154,11 +135,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
     assert.equal(events[0]?.category, STALL_CATEGORY);
     assert.match(String(events[0]?.message), GATE_SHUT_RE);
     assert.match(String(events[0]?.message), GATE_SHUT_ITEMS_RE);
-    // The whole point of giving this kind its own sentence. The generic
-    // fallback asserts a motionless DURABLE CURSOR, which for a lane that never
-    // ran is a claim about work that never happened — and it would send triage
-    // to the ISS-5347 cursor-freeze runbook instead of to this machine's
-    // registration.
     assert.doesNotMatch(
       String(events[0]?.message),
       CURSOR_FROZEN_RE,
@@ -167,9 +143,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9823: describes a failing RESUME READ by the read, and disowns the zero remainder", () => {
-    // The caught-up device this kind exists for: the abort returns before the
-    // enqueue, so nothing is ever written and `itemsRemaining` is a measured 0.
-    // Every other sentence in this file would read that as reassurance.
     const events = captureStall({
       ...baseInput,
       kind: SyncLaneStallKind.ResumeReadFailed,
@@ -189,8 +162,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
       RESUME_READ_MIGRATION_RE,
       "the operator action here is a durable read, not a queue or a credential"
     );
-    // A durable read that never happened is not a durable cursor that stood
-    // still; borrowing that wording sends triage to the ISS-5347 runbook.
     assert.doesNotMatch(String(events[0]?.message), CURSOR_FROZEN_RE);
     assert.doesNotMatch(String(events[0]?.message), GATE_SHUT_RE);
   });
@@ -232,11 +203,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-7401: carries lane and kind as GROUPABLE fields, not only inside prose", () => {
-    // The triage blocker. With lane and kind reachable only by parsing
-    // `message`, the dashboard could count stalls and could not say which lane
-    // or which failure dominated — a healthy session lane at flat queue depth
-    // and a transcript lane sitting on thousands of dead-letters were one
-    // undifferentiated number.
     const events = captureStall({
       ...baseInput,
       kind: SyncLaneStallKind.NoProgress,
@@ -257,12 +223,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-7401: carries a reported cleared-row count of ZERO, and omits an unmeasured one", () => {
-    // The emitter hop between the reporter (which fills the count) and the wire
-    // schema (which validates it). Both neighbours assert this field; without
-    // this case the copy in between could be deleted and the number would go
-    // missing in transit with the suite still green. Zero is the load-bearing
-    // value: it says the lane cleared NOTHING, which is the shape worth paging
-    // on, so it must survive rather than read as unmeasured.
     const cleared = captureStall({
       ...baseInput,
       queueRowsClearedSincePrevious: 0,
@@ -287,9 +247,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-7401: omits an unmeasurable backlog and a never-written cursor rather than zeroing them", () => {
-    // A `0` on either field states the opposite of the alert it rides: "nothing
-    // owed" on a not-draining lane, and "brand new" on a cursor that was never
-    // written at all.
     const events = captureStall({
       ...baseInput,
       durableCursorAgeMs: null,
@@ -304,11 +261,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-8589: keeps the BREAKDOWN for a lane outside the closed set, coarsening only the lane", () => {
-    // ISS-7401 dropped the whole breakdown here, which is the unattributable
-    // stall event ISS-8589 drives to zero: `kind`, both counts and the cursor
-    // age are all still measured and all still true of a lane nobody can name.
-    // Only the lane itself is unknown, and it says so in the bucket the
-    // receiving schema already coarsens an unrecognised lane onto.
     const events = captureStall({
       ...baseInput,
       kind: SyncLaneStallKind.NoProgress,
@@ -320,8 +272,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
     assert.equal(events.length, 1);
     assert.equal(events[0]?.category, STALL_CATEGORY);
     assert.deepEqual(events[0]?.diagnostics?.syncLaneStall, {
-      // The literal, not the imported const: the wire value a dashboard facet
-      // groups by must be pinned independently of the module that emits it.
       lane: "unknown",
       kind: "no_progress",
       workCompletedSincePrevious: 0,
@@ -333,10 +283,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-8589: emits the breakdown on EVERY lane in the closed set", () => {
-    // The claim is about every lane, not about whichever one `baseInput`
-    // happens to name. Driven through the public emitter one lane at a time so
-    // a lane that silently stopped producing a breakdown cannot hide behind a
-    // sibling.
     for (const lane of SYNC_LANE_IDS) {
       const events = captureStall({ ...baseInput, lane });
 
@@ -355,13 +301,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-8589: guarantees four fields, and only four, when nothing else was measured", () => {
-    // The wrapper above makes the breakdown OBJECT unconditional, which is not
-    // the same claim as every FIELD being present, and a dashboard needs to
-    // know which of the two it may rely on. This pins the floor: a stall that
-    // measured nothing optional still names its lane, its kind and both
-    // counters, and the five unmeasured fields are ABSENT rather than zeroed or
-    // nulled — the receiver types each of them optional-and-not-nullable, so a
-    // `null` would fail its parse and take the whole event with it.
     const events = captureStall({
       lane: "component_inventory",
       workCompletedSincePrevious: 7,
@@ -380,9 +319,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-8590: names the build that produced the stall", () => {
-    // Without this the event cannot be attributed to a pre-fix client rather
-    // than a live defect — the whole reason 474 stall events over the 7 days to
-    // 2026-09-08 could not be classified.
     const events = captureStall(
       {
         ...baseInput,
@@ -396,9 +332,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-8590: omits the build version when this process was never told one", () => {
-    // An unset version must leave the key ABSENT rather than present-and-empty,
-    // because an empty string reads as a build that reported. This stands in for
-    // the db-host child, where `Observability.init` never runs at all.
     const events = captureStall({
       ...baseInput,
       kind: SyncLaneStallKind.NoProgress,
@@ -413,10 +346,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: names an outbox count as a live status count and refuses to call it a total", () => {
-    // The misreading this closed: an operator reading "(15 dead-lettered)" on a
-    // monitored alert concludes 15 items are lost and someone should go get
-    // them. `invocation_parts` was observed at 13 -> 7 -> 5 over two days, so
-    // that number is what is in the status right now, not what was lost.
     const events = captureStall({
       ...baseInput,
       lane: "invocation_parts",
@@ -440,9 +369,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: says the same thing about the same lane after the count FALLS", () => {
-    // A number that decreases cannot be a loss tally. The alert must describe a
-    // 7 exactly as it described the 15 it followed — same basis, same refusal to
-    // total — or the second alert reads as recovery of eight lost items.
     const events = captureStall({
       ...baseInput,
       lane: "invocation_parts",
@@ -460,9 +386,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: names the component lane's durable id ledger as a different population", () => {
-    // `readComponentInventoryCounts` returns `deadLetteredIds.length` off the
-    // persisted cursor row. A dashboard that could not tell it from a queue
-    // status count was summing unlike things across lanes.
     const events = captureStall({
       ...baseInput,
       lane: "component_inventory",
@@ -479,9 +402,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: reports a lane with no dead-letter state as such, not as a measured zero", () => {
-    // The lane id is a stand-in for a lane with no give-up state.
-    // "0 dead-lettered" invites the reader to treat that as a measurement that
-    // could have been non-zero, and to read a rising number as new abandonment.
     const events = captureStall({
       ...baseInput,
       lane: "trace_comments",
@@ -496,10 +416,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: leaves the basis ABSENT when the producer did not state one", () => {
-    // Version skew: an installed build that predates the field sends no basis.
-    // Folding that onto a member the way an unknown `kind` folds onto
-    // `cursor_frozen` would assert the exact meaning this field exists to stop
-    // guessing, so the sentence says so and the breakdown omits the key.
     const events = captureStall({
       ...baseInput,
       workCompletedSincePrevious: 7,
@@ -518,9 +434,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: does not adopt a basis only a NEWER build knows", () => {
-    // Same posture as an absent one, and for a stronger reason: a value this
-    // build cannot read must not be coerced into one it can, because the two
-    // members mean different populations.
     const events = captureStall({
       ...baseInput,
       workCompletedSincePrevious: 7,
@@ -540,10 +453,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: qualifies the count on a GATE-SHUT stall too, not only the other two kinds", () => {
-    // The gate-shut sentence is its own template, so the qualifier has to be
-    // added to it explicitly — and this is the kind an unpaired or offline
-    // machine actually raises, which is exactly where a bare count is read as
-    // permanent loss.
     const events = captureStall({
       ...baseInput,
       lane: "component_inventory",
@@ -564,9 +473,6 @@ describe("reportSyncLaneStall (ISS-5973)", () => {
   });
 
   it("ISS-9744: says nobody counted when the lane had no source key to count against", () => {
-    // A gate-shut lane has no source key, so the store returned a placeholder
-    // `0` without querying. Printing "0 dead-lettered" on the alert that reports
-    // this machine is delivering NOTHING is the fabricated zero at its worst.
     const events = captureStall({
       ...baseInput,
       lane: "invocation_parts",

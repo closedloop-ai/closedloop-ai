@@ -1,3 +1,4 @@
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Header } from "../../components/header";
@@ -36,7 +37,7 @@ export default async function SearchPage({
   const [{ orgSlug }, sp] = await Promise.all([params, searchParams]);
 
   if (!(sp.q || sp.tagId)) {
-    redirect(`/${orgSlug}/my-tasks`);
+    redirect(`/${orgSlug}${MY_ARTIFACTS_NAV_PATH}`);
   }
 
   return (

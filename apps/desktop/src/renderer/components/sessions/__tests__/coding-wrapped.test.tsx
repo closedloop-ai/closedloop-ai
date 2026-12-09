@@ -39,9 +39,6 @@ describe("CodingWrapped", () => {
   });
 
   it("labels the all-time range (lookbackDays 0 sentinel) as 'all time'", () => {
-    // FEA-3722: the "All" date range windows analytics unbounded and reports a
-    // lookbackDays of 0; the header must read "all time", not be hidden (which
-    // previously masked which range the deck reflected).
     render(
       <CodingWrapped
         metrics={makeGroundedMetrics({

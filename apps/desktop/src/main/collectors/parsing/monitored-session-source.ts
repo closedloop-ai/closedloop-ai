@@ -14,7 +14,6 @@ const recordSchema = z.custom<Record<string, unknown>>(
 );
 const timestampSchema = z.iso.datetime();
 
-/** Normalize a concrete source timestamp without any Session-time fallback. */
 export function validMonitoredEventTimestamp(
   value: string | null
 ): string | null {
@@ -22,7 +21,6 @@ export function validMonitoredEventTimestamp(
   return parsed.success ? new Date(parsed.data).toISOString() : null;
 }
 
-/** Build a canonical owner/repository identity from bounded provider input. */
 export function normalizedMonitoredRepository(
   owner: string | undefined,
   repository: string | undefined
@@ -37,12 +35,10 @@ export function normalizedMonitoredRepository(
   return `${owner}/${repository}`.toLowerCase();
 }
 
-/** Return whether normalized telemetry proves that a tool use completed. */
 export function toolUseHasCompleted(toolUse: NormalizedToolUse): boolean {
   return toolUse.resultTimestamp != null || toolUse.output !== undefined;
 }
 
-/** Collect a bounded text projection from nested tool output. */
 export function boundedNestedTextValues(value: unknown): string[] {
   const values: string[] = [];
   const pending: Array<{ depth: number; value: unknown }> = [

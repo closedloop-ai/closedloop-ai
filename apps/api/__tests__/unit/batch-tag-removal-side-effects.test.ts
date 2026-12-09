@@ -1,12 +1,3 @@
-/**
- * The receipts a bulk tag REMOVAL emits after it commits (ISS-10686).
- *
- * `__tests__/api/batch-remove-tag-v2.test.ts` proves the route CALLS this with
- * the ids the delete removed. This proves what it then writes — which audit
- * action, over which ids, under which transaction id — because a wiring test
- * that mocks this module cannot see an emitter that files a removal under
- * `artifact.tag_applied`.
- */
 import { AuditAction, AuditObjectType } from "@repo/api/src/types/audit";
 import type { TransactionClient } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,8 +67,6 @@ describe("emitBatchTagSideEffects removal arm (ISS-10686)", () => {
       ARTIFACT_B,
     ]);
     for (const event of events) {
-      // Removed, never applied: the ledger is append-only, so an entry filed
-      // under the wrong verb is a permanent lie about what happened.
       expect(event.action).toBe(AuditAction.ArtifactTagRemoved);
       expect(event.objectType).toBe(AuditObjectType.Artifact);
       expect(event.detail).toMatchObject({ tagId: TAG_ID });
@@ -96,8 +85,6 @@ describe("emitBatchTagSideEffects removal arm (ISS-10686)", () => {
         transactionId: TRANSACTION_ID,
       })
     );
-    // The apply emitter is a different receipt for a different event; a removal
-    // that also fired it would double-count the tag's history.
     expect(mocks.captureBatchTagApplied).not.toHaveBeenCalled();
   });
 

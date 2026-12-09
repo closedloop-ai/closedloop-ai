@@ -117,8 +117,6 @@ describe("Sessions material live-update announcement", () => {
       liveList({ onSelectionChange, rows: firstRows, tableScrollRef })
     );
     const status = screen.getByTestId("sessions-live-update-status");
-    // `<output>` is an implicit polite `status` region. No explicit `aria-live`:
-    // a modal's hideOthers would keep this page exposed behind it.
     expect(status.tagName).toBe("OUTPUT");
     expect(status).not.toHaveAttribute("aria-live");
     expect(status).toHaveAttribute("aria-atomic", "true");
@@ -147,8 +145,6 @@ describe("Sessions material live-update announcement", () => {
       { ...BASE_ROW, status: SESSION_STATUS.INACTIVE },
       SECOND_ROW,
     ];
-    // A revision refresh holds last-good rows; it is not a first-load `isPending`
-    // transition, which deliberately replaces the grid with a skeleton.
     rerender(liveList({ onSelectionChange, rows: nextRows, tableScrollRef }));
 
     await waitFor(() =>
@@ -185,8 +181,6 @@ describe("Sessions material live-update announcement", () => {
     );
     const status = screen.getByTestId("sessions-live-update-status");
     expect(renderedRowIds()).toEqual([BASE_ROW.id, SECOND_ROW.id]);
-    // A controlled host is server-driven: the reader's sort arrives as the
-    // producer's reordered page for the new view.
     rerender(
       liveList({
         onSelectionChange,
@@ -195,9 +189,7 @@ describe("Sessions material live-update announcement", () => {
         tableScrollRef,
       })
     );
-    // The reader's own sort really reordered the page, and it is not news.
     expect(renderedRowIds()).toEqual([SECOND_ROW.id, BASE_ROW.id]);
-    // Flush the hook's deferred write, so an announcement would have landed.
     act(() => {
       vi.runOnlyPendingTimers();
     });

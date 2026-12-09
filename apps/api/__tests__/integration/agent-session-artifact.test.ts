@@ -1,10 +1,3 @@
-/**
- * Integration tests for the SESSION artifact storage migration (PLN-854 /
- * FEA-1699). These run against a real Postgres because they exercise the
- * class-table-inheritance write path: `upsertSessions` creates a parent
- * `artifacts` row + `session_detail` row + a SES-* slug in one transaction,
- * and reads join the two tables back into the unchanged API response shape.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -100,7 +93,7 @@ function findSessionArtifact(
       select: {
         artifactId: true,
         harness: true,
-        sourceArtifactId: true,
+        repositoryFullName: true,
         artifact: {
           select: {
             type: true,
@@ -117,9 +110,6 @@ function findSessionArtifact(
 }
 
 describeIfDb("agent session artifact migration (FEA-1699)", () => {
-  // Committed, not rolled back: `findSessions` opens its own RepeatableRead
-  // snapshot (ISS-12881), and `withDb.tx` refuses an isolation level inside an
-  // ambient transaction (ISS-4669).
   const committedOrganizations = createCommittedTestOrganizationTracker();
 
   afterEach(() => committedOrganizations.cleanup());
@@ -144,16 +134,11 @@ describeIfDb("agent session artifact migration (FEA-1699)", () => {
       expect(detail?.artifact.name).toBe("Session A");
       expect(detail?.artifact.status).toBe("active");
       expect(detail?.artifact.slug).toMatch(SES_SLUG_PATTERN);
-      // No attribution → unparented session artifact.
       expect(detail?.artifact.projectId).toBeNull();
-      // Owner is mirrored onto the artifact for owner-display purposes.
       expect(detail?.artifact.createdById).toBe(user.id);
 
       const list = await agentSessionsService.findSessions({
         organizationId,
-        // quality:"all" — a freshly-synced session with no turns/tokens/tools is
-        // idle, which the default `substantive` view hides (FEA-3284). This test
-        // asserts the sync→artifact→list plumbing, not the substantive filter.
         filters: { quality: "all" },
       });
       expect(list.items.map((item) => item.id)).toContain(detail?.artifactId);
@@ -209,14 +194,9 @@ describeIfDb("agent session artifact migration (FEA-1699)", () => {
         "ext-session-1"
       );
 
-      // Same artifact id and slug; hoisted fields updated in place.
       expect(second?.artifactId).toBe(first?.artifactId);
       expect(second?.artifact.slug).toBe(first?.artifact.slug);
       expect(second?.artifact.name).toBe("Second");
-      // ISS-5648: the payload's retired `completed` spelling is still ACCEPTED
-      // (a version-skewed producer may send it) but is folded to the canonical
-      // `inactive` before it reaches the column, so the one-shot ISS-4654
-      // backfill cannot be regrown by a straggler build.
       expect(second?.artifact.status).toBe(SESSION_STATUS.INACTIVE);
 
       const sessionArtifactCount = await withDb((db) =>
@@ -228,14 +208,13 @@ describeIfDb("agent session artifact migration (FEA-1699)", () => {
     });
   });
 
-  it("resolves the project from source-artifact attribution and scopes project queries", async () => {
+  it("files no session from source-artifact attribution, and scopes project queries", async () => {
     await committedOrganizations.run(async () => {
       const organizationId = await committedOrganizations.create();
       const user = await createTestUser(organizationId);
       const projectId = await createTestProject(organizationId, user.id);
       const computeTarget = await createComputeTarget(organizationId, user.id);
 
-      // A document artifact in the project supplies the resolvable projectId.
       const sourceSlug = await generateSlug(organizationId, SlugPrefix.Prd);
       const sourceArtifact = await withDb((db) =>
         db.artifact.create({
@@ -266,17 +245,21 @@ describeIfDb("agent session artifact migration (FEA-1699)", () => {
         computeTarget.id,
         "ext-attributed"
       );
-      expect(attributed?.artifact.projectId).toBe(projectId);
+      expect(attributed?.artifact.projectId).toBeNull();
+      await withDb((db) =>
+        db.artifact.update({
+          where: { id: attributed?.artifactId },
+          data: { projectId },
+          select: { id: true },
+        })
+      );
 
       const scoped = await agentSessionsService.findSessions({
         organizationId,
-        // quality:"all" so the idle synced session isn't hidden by the default
-        // substantive view (FEA-3284); this asserts project-scoping, not quality.
         filters: { projectId, quality: "all" },
       });
       const scopedIds = scoped.items.map((item) => item.id);
       expect(scopedIds).toContain(attributed?.artifactId);
-      // The unparented session must be excluded from a project-scoped query.
       const unparented = await findSessionArtifact(
         computeTarget.id,
         "ext-unparented"
@@ -286,41 +269,31 @@ describeIfDb("agent session artifact migration (FEA-1699)", () => {
     });
   });
 
-  it("preserves project attribution when a resync payload omits attribution", async () => {
+  it("preserves the project and captured attribution when a resync payload omits attribution", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const organizationId = await createTestOrganization();
       const user = await createTestUser(organizationId);
       const projectId = await createTestProject(organizationId, user.id);
       const computeTarget = await createComputeTarget(organizationId, user.id);
 
-      const sourceSlug = await generateSlug(organizationId, SlugPrefix.Prd);
-      const sourceArtifact = await withDb((db) =>
-        db.artifact.create({
-          data: {
-            organizationId,
-            projectId,
-            type: ArtifactType.Document,
-            name: "Source PRD",
-            slug: sourceSlug,
-            status: "DRAFT",
-          },
-          select: { id: true },
-        })
-      );
-
       await agentSessionsService.upsertSessions(
         { organizationId, userId: user.id, computeTargetId: computeTarget.id },
         buildPayload([
           buildSyncedSession({
             externalSessionId: "ext-sticky",
-            attribution: { sourceArtifactId: sourceArtifact.id },
+            attribution: { repositoryFullName: "acme/sticky" },
           }),
         ])
       );
+      const first = await findSessionArtifact(computeTarget.id, "ext-sticky");
+      await withDb((db) =>
+        db.artifact.update({
+          where: { id: first?.artifactId },
+          data: { projectId },
+          select: { id: true },
+        })
+      );
 
-      // Attribution is optional on the wire: older Desktop builds and
-      // chunked/partial batches can resync the same session without it. The
-      // existing project parent must survive such a resync.
       await agentSessionsService.upsertSessions(
         { organizationId, userId: user.id, computeTargetId: computeTarget.id },
         buildPayload([
@@ -334,9 +307,7 @@ describeIfDb("agent session artifact migration (FEA-1699)", () => {
       const detail = await findSessionArtifact(computeTarget.id, "ext-sticky");
       expect(detail?.artifact.projectId).toBe(projectId);
       expect(detail?.artifact.name).toBe("Renamed after resync");
-      // Detail-level attribution must survive too — the resync omitted
-      // attribution entirely, which must not clear captured columns.
-      expect(detail?.sourceArtifactId).toBe(sourceArtifact.id);
+      expect(detail?.repositoryFullName).toBe("acme/sticky");
     });
   });
 
@@ -363,7 +334,6 @@ describeIfDb("agent session artifact migration (FEA-1699)", () => {
       );
       expect(deleted).toBe(true);
 
-      // Parent artifact and detail are both gone — no orphaned artifact row.
       const orphanArtifacts = await withDb((db) =>
         db.artifact.count({
           where: { organizationId, type: ArtifactType.Session },

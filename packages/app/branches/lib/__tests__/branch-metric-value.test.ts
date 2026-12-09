@@ -35,10 +35,6 @@ describe("branch metric display value helpers", () => {
       partial: false,
       value: 42,
     });
-    // EXPECTATION CHANGED by ISS-8551: a Partial value now leaves with the
-    // sentence the producer attached to it, so a surface never picks one. The
-    // Complete arm above still carries none, which is what keeps the two states
-    // distinguishable by shape rather than by a flag alone.
     expect(displayableBranchMetricValue(partial(3.5))).toEqual({
       partial: true,
       value: 3.5,

@@ -7,39 +7,21 @@ import {
 } from "@repo/design-system/components/ui/popover";
 import { cn } from "@repo/design-system/lib/utils";
 
-/**
- * `Name` is inferred from the palette the caller passes, so a palette of
- * `TagColor`s hands `onSelect` a `TagColor` rather than a bare `string`
- * (ISS-6385). Defaults to `string`, so an untyped palette behaves as before.
- */
 export type ColorSwatch<Name extends string = string> = {
-  /** Stable identifier passed back to `onSelect`. */
   name: Name;
-  /** Tailwind background class rendered for the swatch (e.g. `bg-red-500`). */
   colorClass: string;
 };
 
 export type ColorSwatchPickerProps<Name extends string = string> = {
-  /** Swatches rendered in the popover grid. */
   palette: readonly ColorSwatch<Name>[];
-  /** Background class shown inside the trigger button. */
   triggerColorClass: string;
-  /** Accessible label for the trigger button. */
   triggerLabel: string;
-  /** Swatch `name` that should display the active ring, or `null` for none. */
   selectedName: Name | null;
-  /** Invoked with the selected swatch `name`. */
   onSelect: (name: Name) => void;
-  /** Number of grid columns in the popover. */
   columns: number;
   disabled?: boolean;
 };
 
-/**
- * Generic popover swatch picker shared by the custom-field and tag color
- * pickers. Callers own their palette, value type, and any "clear"/null
- * mapping; this primitive only renders the trigger + swatch grid.
- */
 export function ColorSwatchPicker<Name extends string = string>({
   palette,
   triggerColorClass,
@@ -78,19 +60,6 @@ export type ColorSwatchGridProps<Name extends string = string> = Pick<
   "palette" | "selectedName" | "onSelect" | "columns"
 >;
 
-/**
- * The swatch grid on its own, without {@link ColorSwatchPicker}'s trigger and
- * popover (ISS-6385).
- *
- * A surface that is ALREADY inside a popover — the `generic-artifact`
- * prototype's create-a-tag flow, which reveals the colour choice in the tag
- * editor it is standing in — cannot nest a second one, and used to hand-roll
- * this grid against its own palette rather than nest. One grid, both callers,
- * so the swatch size, ring, and selected affordance cannot drift apart.
- *
- * Each swatch is named by its colour, so the choice is reachable and announced
- * by name rather than by hue alone (WCAG 1.4.1).
- */
 export function ColorSwatchGrid<Name extends string = string>({
   palette,
   selectedName,

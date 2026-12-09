@@ -1,8 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 Step 6): the reconcile marker the Branch PR comments
- * read derives freshness from (Kerensa, 2026-10-05): a latest attempt that did
- * not complete counts as failed once its lease is free again.
- */
 import { randomUUID } from "node:crypto";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";

@@ -8,6 +8,8 @@ import type {
 } from "@repo/api/src/types/comment-capabilities";
 import {
   type CommentAttachmentDto,
+  CommentBodyFormat,
+  CommentDestination,
   type CommentDto,
   type CommentReactionDto,
   CommentSyncDirection,
@@ -15,8 +17,9 @@ import {
   type CommentThreadDto,
   type CommentThreadSyncDto,
   commentApiPaths,
+  commentPublicationSchema,
 } from "@repo/api/src/types/comment-thread-dto";
-import { extractCommentMentions } from "../mention-body";
+import { extractCommentMentions, renderMentionBody } from "../mention-body";
 import { itemPermissions } from "./comment-capabilities";
 import type { CommentThreadRow } from "./comment-thread-rows";
 import { storedThreadSurface } from "./stored-thread-surface";
@@ -34,12 +37,6 @@ export type CommentDtoContext = {
   authors: ReadonlyMap<string, TraceCommentAuthor>;
 };
 
-/**
- * A stored thread as the unified DTO, or `null` when it cannot be shown: no
- * surface (metadata that is not a trace comment's, on a source that implies
- * none), no live comment left, or an anchor this build cannot read (reported
- * as `comments.data_invalid`).
- */
 export function mapCommentThreadDto(
   row: CommentThreadRow,
   context: CommentDtoContext
@@ -64,10 +61,21 @@ export function mapCommentThreadDto(
     });
   const comments = row.comments.map(
     (comment): CommentDto => ({
+      ...(comment.githubIssueCommentMirror
+        ? {
+            publication: commentPublicationSchema.parse({
+              destination: CommentDestination.Github,
+              state: comment.githubIssueCommentMirror.state,
+              ...(comment.githubIssueCommentMirror.url
+                ? { url: comment.githubIssueCommentMirror.url }
+                : {}),
+            }),
+          }
+        : {}),
       id: comment.id,
       threadId: row.id,
       author: commentAuthorDto(comment.authorId, context.authors),
-      body: comment.plainText ?? "",
+      ...commentText(comment, context.authors),
       bodyFormat: comment.bodyFormat,
       mentions: extractCommentMentions(comment.body, comment.bodyFormat),
       revision: comment.revision,
@@ -115,7 +123,6 @@ function commentAuthorDto(
 
 type CommentRow = CommentThreadRow["comments"][number];
 
-/** One entry per emoji, in the order each emoji was first used. */
 function reactionDtos(
   reactions: CommentRow["reactions"],
   viewerUserId: string
@@ -146,12 +153,9 @@ function attachmentDto(
   };
 }
 
-/**
- * A thread the Liveblocks webhook sync wrote has no typed anchor and is shown
- * without its highlight (PLN-2187, operator ruling #8828, 2026-10-15), so its
- * absent anchor is expected rather than reported as data_invalid.
- */
-function readThreadAnchor(row: CommentThreadRow) {
+export function readThreadAnchor(
+  row: Pick<CommentThreadRow, "id" | "organizationId" | "source" | "anchor">
+) {
   if (row.source === ThreadSource.Liveblocks && row.anchor === null) {
     return null;
   }
@@ -170,4 +174,19 @@ function threadSync(row: CommentThreadRow): CommentThreadSyncDto | null {
         state: stored.state,
       }
     : null;
+}
+
+function commentText(
+  comment: CommentRow,
+  members: ReadonlyMap<string, TraceCommentAuthor>
+): Pick<CommentDto, "body" | "mentionRanges"> {
+  if (comment.bodyFormat !== CommentBodyFormat.RichV1) {
+    return { body: comment.plainText ?? "" };
+  }
+  const { text, mentionRanges } = renderMentionBody(
+    comment.body,
+    comment.plainText,
+    members
+  );
+  return mentionRanges ? { body: text, mentionRanges } : { body: text };
 }

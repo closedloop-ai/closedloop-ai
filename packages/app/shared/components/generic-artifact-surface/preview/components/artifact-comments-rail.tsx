@@ -43,11 +43,6 @@ const REVEALABLE_KINDS = [
   CommentAnchorKind.Code,
 ] as const;
 
-/**
- * The generic artifact prototype's rail: its fixture arrays adapted onto the
- * canonical {@link CommentsPane} (ISS-11209). Every write lands back in the
- * prototype's own state through the setters, never inside the pane.
- */
 export function ArtifactCommentsRail({
   activeTab,
   artifact,
@@ -94,13 +89,6 @@ export function ArtifactCommentsRail({
   sessionComments: GenericCommentRecord[];
   setGeneralComments: CommentSetter;
   setSessionComments: CommentSetter;
-  /**
-   * Whether this tab's comments are the per-session thread list. Defaults to
-   * the `sessions` tab, which is that list for a type whose Sessions tab lists
-   * OTHER sessions. A Session's own canvas is its `sessions` tab too
-   * (ISS-12167), but the comments on its trace are the artifact's, so that
-   * host passes `false`.
-   */
   showsSessionComments?: boolean;
   width: number;
 }) {
@@ -141,6 +129,7 @@ export function ArtifactCommentsRail({
       anchorStateLabels={NO_ANCHOR_STATE_LABELS}
       availableWidth={availableWidth}
       capabilities={prototypeCapabilities(showingSessions)}
+      commentLinkTab={null}
       composerPlaceholder={
         showingSessions ? undefined : config?.artifactPlaceholder
       }
@@ -255,7 +244,6 @@ function setStatus(
   );
 }
 
-/** A content quote the canvas asked to comment on, applied once per nonce. */
 function usePendingContentAnchor(
   request:
     | { anchorPreview: string; commentId: string; nonce: number }

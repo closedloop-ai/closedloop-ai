@@ -18,7 +18,6 @@ export const CommentCapability = {
 export type CommentCapability =
   (typeof CommentCapability)[keyof typeof CommentCapability];
 
-/** Who a static source policy grants a capability to, before live-state narrowing. */
 export const CapabilityGrant = {
   None: "none",
   Any: "any",
@@ -35,8 +34,8 @@ export const CommentPolicyKey = {
   NativeSession: "native_session",
   NativeBranch: "native_branch",
   GithubBranch: "github_branch",
-  /** PRD, plan and issue threads, native and Liveblocks-imported alike (PLN-2187 DD-3). */
   NativeDocument: "native_document",
+  NativeDocumentTimeline: "native_document_timeline",
 } as const;
 export type CommentPolicyKey =
   (typeof CommentPolicyKey)[keyof typeof CommentPolicyKey];
@@ -51,7 +50,6 @@ export type CommentSourcePolicy = {
   commentKinds: Record<TraceCommentKind, CapabilityGrant>;
 };
 
-/** ISS-11212 requirement 9 parity table, plus the documents row (PLN-2187 DD-3). */
 export const COMMENT_SOURCE_POLICIES = {
   [CommentPolicyKey.NativeSession]: {
     capabilities: {
@@ -59,7 +57,6 @@ export const COMMENT_SOURCE_POLICIES = {
       [CommentCapability.Reply]: CapabilityGrant.Any,
       [CommentCapability.Edit]: CapabilityGrant.Own,
       [CommentCapability.Delete]: CapabilityGrant.Own,
-      // ISS-12516 (operator ruling 2026-10-14): any org member resolves and reopens a Session thread.
       [CommentCapability.Resolve]: CapabilityGrant.Any,
       [CommentCapability.Reopen]: CapabilityGrant.Any,
       [CommentCapability.React]: CapabilityGrant.None,
@@ -120,8 +117,8 @@ export const COMMENT_SOURCE_POLICIES = {
       [CommentCapability.Reply]: CapabilityGrant.Any,
       [CommentCapability.Edit]: CapabilityGrant.Own,
       [CommentCapability.Delete]: CapabilityGrant.Own,
-      [CommentCapability.Resolve]: CapabilityGrant.Participant,
-      [CommentCapability.Reopen]: CapabilityGrant.Author,
+      [CommentCapability.Resolve]: CapabilityGrant.Any,
+      [CommentCapability.Reopen]: CapabilityGrant.Any,
       [CommentCapability.React]: CapabilityGrant.Any,
       [CommentCapability.Attach]: CapabilityGrant.Any,
       [CommentCapability.Mention]: CapabilityGrant.Any,
@@ -134,15 +131,33 @@ export const COMMENT_SOURCE_POLICIES = {
       [TraceCommentKind.ParsingBug]: CapabilityGrant.None,
     },
   },
+  [CommentPolicyKey.NativeDocumentTimeline]: {
+    capabilities: {
+      [CommentCapability.CreateThread]: CapabilityGrant.Any,
+      [CommentCapability.Reply]: CapabilityGrant.Any,
+      [CommentCapability.Edit]: CapabilityGrant.Own,
+      [CommentCapability.Delete]: CapabilityGrant.Own,
+      [CommentCapability.Resolve]: CapabilityGrant.None,
+      [CommentCapability.Reopen]: CapabilityGrant.None,
+      [CommentCapability.React]: CapabilityGrant.None,
+      [CommentCapability.Attach]: CapabilityGrant.None,
+      [CommentCapability.Mention]: CapabilityGrant.Any,
+      [CommentCapability.RetrySync]: CapabilityGrant.Author,
+      [CommentCapability.LinkOut]: CapabilityGrant.None,
+    },
+    anchorKinds: [CommentAnchorKind.Trace],
+    commentKinds: {
+      [TraceCommentKind.Comment]: CapabilityGrant.Any,
+      [TraceCommentKind.ParsingBug]: CapabilityGrant.None,
+    },
+  },
 } as const satisfies Record<CommentPolicyKey, CommentSourcePolicy>;
 
-/** What a source can do on an artifact for this viewer, after live-state narrowing. */
 export type CollectionCapabilities = Record<CommentCapability, boolean> & {
   anchorKinds: readonly CommentAnchorKind[];
   commentKinds: readonly TraceCommentKind[];
 };
 
-/** Which capabilities are decided per thread or comment; every capability has to answer. */
 export const ITEM_SCOPED_CAPABILITIES = {
   [CommentCapability.CreateThread]: false,
   [CommentCapability.Reply]: false,
@@ -163,7 +178,6 @@ type ItemScopedCapability = {
     : never;
 }[CommentCapability];
 
-/** What this viewer can do to one thread or comment. */
 export type ItemPermissions = {
   [K in ItemScopedCapability as `can${Capitalize<K>}`]: boolean;
 };

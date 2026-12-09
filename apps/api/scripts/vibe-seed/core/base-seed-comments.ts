@@ -11,21 +11,7 @@ import {
 } from "./base-seed-labels";
 import type { PlannedDocument, SeedRoster } from "./base-seed-plan";
 
-/**
- * ISS-12056 (Seed quality), ISS-12135 (bug 22): the base seed's comments, all
- * written by one person at seed time ("Scaled seed comment N."), rewritten as
- * the team's review of each document: reviewers by role, dated inside the
- * document's own life, owners replying, and a few comments that @mention the
- * signed-in person or answer theirs.
- *
- * Direct writes, not `commentsService`: document comments are Liveblocks
- * threads the product projects into these rows, and the only writer for them
- * goes through Liveblocks first, which a local seed has no project for. An
- * edit through the service would also stamp every comment "edited".
- */
-
 const SCALED_COMMENT_PREFIX = "Scaled seed comment ";
-/** The openings of the base seed's five fixed comments on its first documents. */
 const FIXED_BASE_COMMENT_PREFIXES = [
   "Initial feedback on this document.",
   "Follow-up: looks good after review.",
@@ -35,14 +21,11 @@ const FIXED_BASE_COMMENT_PREFIXES = [
 ] as const;
 
 const HOUR_MS = 60 * 60 * 1000;
+const SCALED_COMMENT_NUMBER = /^Scaled seed comment (\d+)\./;
 const DAY_MS = 24 * HOUR_MS;
-/** Every third thread gets an answer from the document's owner. */
 const REPLY_EVERY_NTH_THREAD = 3;
-/** Threads that ask the signed-in person for something. */
 const MENTION_THREAD_COUNT = MENTION_TEXTS.length;
-/** Threads where the signed-in person asked and a teammate answered. */
 const ADMIN_THREAD_COUNT = REPLY_TO_ADMIN_TEXTS.length;
-/** Comments on rows with no planned document land in the last few weeks. */
 const LOOSE_COMMENT_WINDOW_DAYS = 21;
 
 type ThreadRow = {
@@ -52,17 +35,14 @@ type ThreadRow = {
   readonly commentIds: readonly string[];
 };
 
-/** What one existing thread becomes, plus the reply to add, if any. */
 export type ThreadRewrite = {
   readonly threadId: string;
   readonly authorId: string;
   readonly text: string;
   readonly mentions: readonly string[];
   readonly createdAt: Date;
-  /** The document's owner, who answers in its threads. */
   readonly ownerId: string;
   readonly resolvedById: string | null;
-  /** Comments already in the thread after its first; rewritten as replies. */
   readonly existingReplyIds: readonly string[];
   readonly reply: { authorId: string; text: string; createdAt: Date } | null;
 };
@@ -112,23 +92,46 @@ async function findBaseThreads(context: VibeSeedContext): Promise<ThreadRow[]> {
     select: {
       id: true,
       threadId: true,
+      plainText: true,
       thread: { select: { artifactId: true, resolvedAt: true } },
     },
   });
-  const byThread = new Map<string, ThreadRow & { commentIds: string[] }>();
+  const byThread = new Map<
+    string,
+    ThreadRow & { commentIds: string[]; rank: number }
+  >();
   for (const comment of comments) {
     const thread = byThread.get(comment.threadId) ?? {
       threadId: comment.threadId,
       artifactId: comment.thread.artifactId,
       resolved: comment.thread.resolvedAt !== null,
       commentIds: [],
+      rank: Number.POSITIVE_INFINITY,
     };
     thread.commentIds.push(comment.id);
+    thread.rank = Math.min(thread.rank, baseCommentRank(comment.plainText));
     byThread.set(comment.threadId, thread);
   }
-  return [...byThread.values()].sort((left, right) =>
-    left.threadId.localeCompare(right.threadId)
+  return [...byThread.values()]
+    .sort(
+      (left, right) =>
+        left.rank - right.rank || left.threadId.localeCompare(right.threadId)
+    )
+    .map(({ rank: _rank, ...thread }) => thread);
+}
+
+export function baseCommentRank(plainText: string | null): number {
+  const text = plainText ?? "";
+  const fixed = FIXED_BASE_COMMENT_PREFIXES.findIndex((prefix) =>
+    text.startsWith(prefix)
   );
+  if (fixed >= 0) {
+    return fixed;
+  }
+  const scaled = SCALED_COMMENT_NUMBER.exec(text)?.[1];
+  return scaled === undefined
+    ? Number.POSITIVE_INFINITY
+    : FIXED_BASE_COMMENT_PREFIXES.length + Number(scaled);
 }
 
 type RewriteInput = {
@@ -139,13 +142,6 @@ type RewriteInput = {
   readonly now: Date;
 };
 
-/**
- * Pure: who says what on each thread, and when. Reviewers come from the roles
- * that review that kind of document and never include its owner; the first
- * threads on documents the signed-in person does not own @mention them, and
- * the first threads on documents they do own carry their question and a
- * teammate's answer.
- */
 export function planThreadRewrites(input: RewriteInput): ThreadRewrite[] {
   const { threads, roster, documents, now } = input;
   const perArtifact = new Map<string, number>();
@@ -233,10 +229,6 @@ export function planThreadRewrites(input: RewriteInput): ThreadRewrite[] {
   });
 }
 
-/**
- * A document is discussed between its first draft and a day after its last
- * change; anything without a planned document is spread over recent weeks.
- */
 function commentWindow(
   document: PlannedDocument | undefined,
   now: Date,
@@ -253,11 +245,6 @@ function commentWindow(
   return { start, end: Math.max(end, Math.min(start + 6 * HOUR_MS, latest)) };
 }
 
-/**
- * PRDs are reviewed by engineers and design, plans by other engineers and the
- * signed-in person, docs by product and engineering, issues by whoever files
- * and builds them. The owner answers rather than reviews.
- */
 function pickReviewer(
   document: PlannedDocument | undefined,
   roster: SeedRoster,

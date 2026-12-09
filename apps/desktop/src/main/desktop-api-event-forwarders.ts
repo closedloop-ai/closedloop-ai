@@ -7,7 +7,6 @@ type WindowLike = {
   dispatchEvent(event: CustomEvent<unknown>): boolean;
 };
 
-/** Forwards main-owned desktop events into the renderer's DOM event boundary. */
 export function registerDesktopApiEventForwarders(
   ipcRendererLike: IpcRendererEventsLike,
   targetWindow: WindowLike

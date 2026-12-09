@@ -1,15 +1,12 @@
 import { batchItemApplied } from "@repo/api/src/types/batch-mutation-result";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import {
   ArtifactTagAvailability,
   TagColor,
   TagEntityType,
 } from "@repo/api/src/types/tag";
 import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
-import {
-  ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY,
-  ARTIFACT_TAGS_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { MOVE_TO_PROJECT_BULK_ACTION_LABEL } from "@repo/app/shared/bulk-actions/move-to-project-presentation";
+import { ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { DateRange } from "@repo/app/shared/lib/format-utils";
 import { BULK_TAG_ACTION_LABEL } from "@repo/app/tags/lib/bulk-tag-labels";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
@@ -17,6 +14,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-source-status";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import {
   applyDefaultSessionsViewHooks,
   installDesktopApiStub,
@@ -49,9 +47,6 @@ let restoreWidth: (() => void) | undefined;
 beforeEach(() => {
   vi.resetAllMocks();
   applyDefaultSessionsViewHooks();
-  sessionsViewHookMocks().useFeatureFlagEnabledOptional.mockImplementation(
-    (key: string) => key === SESSIONS_ARTIFACT_TAGS_FLAG_KEY
-  );
   sessionsViewHookMocks().useSharedDateRange.mockReturnValue({
     dateRange: DateRange.AllTime,
     setDateRange: vi.fn(),
@@ -86,9 +81,6 @@ describe("Desktop Sessions host tag opt-in", () => {
       if (route === "/projects") {
         return Promise.resolve([{ id: "project-1", name: "Platform" }]);
       }
-      if (route === "/users") {
-        return Promise.resolve([{ id: "user-1", email: "ada@example.com" }]);
-      }
       return Promise.resolve([]);
     });
     const rows = IDS.map((id) => createAgentSessionListItemFixture({ id }));
@@ -112,10 +104,11 @@ describe("Desktop Sessions host tag opt-in", () => {
     }
     fireEvent.click(first);
     fireEvent.click(second, { ctrlKey: true });
-    expect(
-      await screen.findByRole("button", { name: "Move to project" })
-    ).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Assign owner" })).not.toBeNull();
+    const move = await screen.findByRole("button", {
+      name: MOVE_TO_PROJECT_BULK_ACTION_LABEL,
+    });
+    expect(move.querySelector("svg.lucide-layers-2")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Assign owner" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Change status" })).toBeNull();
   });
   it("wires the real shared rail for projected writable artifact rows", async () => {
@@ -159,8 +152,6 @@ describe("Desktop Sessions host tag opt-in", () => {
         { tagId: TAG.id, entityType: TagEntityType.Artifact, entityIds: IDS }
       )
     );
-    // Operator ruling on the ISS-12305 review (Asana precedent): the picker
-    // closes and the selection stays.
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: TAG.name })).toBeNull()
     );
@@ -208,8 +199,6 @@ describe("Desktop Sessions host tag opt-in", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  // Operator ruling on the ISS-12305 review (Asana precedent): every row stays
-  // selectable whatever its eligibility; only the write skips ineligible rows.
   it("keeps permission-free local rows selectable but offers them no tag write", async () => {
     const rows = IDS.map((id) => createAgentSessionListItemFixture({ id }));
     sessionsViewHookMocks().useAgentSessionsPageData.mockReturnValue({
@@ -242,58 +231,12 @@ describe("Desktop Sessions host tag opt-in", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { state: "absent", flags: undefined },
-    { state: "off", flags: [] },
-    { state: "wrong key", flags: [ARTIFACT_TAGS_FEATURE_FLAG_KEY] },
-  ])(
-    "withholds Desktop bulk tags for the exact flag $state (DT-G01)",
-    async ({ flags }) => {
-      sessionsViewHookMocks().useFeatureFlagEnabledOptional.mockImplementation(
-        (key: string) => flags?.some((flag) => flag === key)
-      );
-      const rows = IDS.map((id) =>
-        createAgentSessionListItemFixture({
-          id,
-          tagAvailability: ArtifactTagAvailability.Available,
-          tagPermissions: { canApply: true, canRemove: true },
-        })
-      );
-      sessionsViewHookMocks().useAgentSessionsPageData.mockReturnValue({
-        data: { list: listWith(rows) },
-        isError: false,
-        isFetching: false,
-        isLoading: false,
-        isPlaceholderData: false,
-        refetch: vi.fn(),
-      });
-      const { container } = await renderSessionsView();
-      for (const id of IDS) {
-        const row = container.querySelector<HTMLElement>(
-          `[data-grid-row-id="${id}"]`
-        );
-        if (!row) {
-          throw new Error(`Missing writable row ${id}`);
-        }
-        fireEvent.click(row, { ctrlKey: true });
-      }
-      expect(
-        screen.queryByRole("button", { name: BULK_TAG_ACTION_LABEL })
-      ).toBeNull();
-      expect(api.post).not.toHaveBeenCalled();
-      expect(
-        sessionsViewHookMocks().useFeatureFlagEnabledOptional
-      ).toHaveBeenCalledWith(SESSIONS_ARTIFACT_TAGS_FLAG_KEY);
-    }
-  );
-
-  // ISS-12455 made the Desktop cloud Tags cell editable per row; bulk tagging
-  // sits beside that editor rather than replacing it.
   it("renders Desktop projected tags with each row's editor and no write on mount (DT-T03/T04)", async () => {
     sessionsViewHookMocks().useDesktopAppCoreMode.mockReturnValue(
       DesktopAppCoreMode.Cloud
     );
     sessionsViewHookMocks().useSessionsViewState.mockReturnValue({
+      rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
       isViewReady: true,
       sortKey: null,
       sortDir: "desc",

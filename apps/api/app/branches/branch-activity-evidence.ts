@@ -12,11 +12,8 @@ import { type TransactionClient, withDb } from "@repo/database";
 import { z } from "zod";
 import { isStorableInt4Count } from "@/lib/int4-column-bounds";
 import { isWithinTrustedFutureBoundary } from "@/lib/trusted-timestamp";
-import { recomputeBranchActivityAggregatesInTransaction } from "./branch-activity-aggregate";
-import { canonicalBranchActivitySources } from "./branch-activity-canonical-read";
 import { lockPullRequestBranchAttributionsInTransaction } from "./pull-request-branch-relink";
 
-/** Stable outcomes returned by the Branch activity persistence boundary. */
 export const BranchActivityPersistStatus = {
   Inserted: "inserted",
   Replayed: "replayed",
@@ -50,11 +47,6 @@ type BranchActivityPersistenceClient = Pick<
   "$executeRaw" | "$queryRaw" | "branchActivityAtom" | "branchDetail"
 >;
 
-/**
- * Persist one immutable activity atom and advance the legacy aggregate in one
- * Branch-owned transaction. When invoked inside an ambient `withDb.tx`, the
- * database wrapper joins that transaction instead of opening a second one.
- */
 export function persistBranchActivityAtom(input: {
   organizationId: string;
   branchArtifactId: string;
@@ -67,14 +59,6 @@ export function persistBranchActivityAtom(input: {
   );
 }
 
-/**
- * Transaction implementation used by the public writer and focused tests.
- *
- * The boundary validates unknown input itself, enforces organization and
- * associated-PR ownership, and distinguishes exact replay from conflicting
- * reuse of a stable source identity. Unexpected database failures are allowed
- * to reject so the caller transaction rolls back instead of reporting success.
- */
 export async function persistBranchActivityAtomInTransaction(
   tx: BranchActivityPersistenceClient,
   input: {
@@ -126,10 +110,6 @@ export async function persistBranchActivityAtomInTransaction(
     completeness: atom.completeness,
     createdAt: receivedAt,
   };
-  // Bound only for a push atom. Every other lane keeps the bind set it had, so
-  // its writes survive the stage window in which the new bundle already names
-  // these columns and the migration has not landed yet (packages/database
-  // AGENTS.md — an added column cannot be split across merges).
   const inserted = await tx.branchActivityAtom.createMany({
     data: [
       input.pushEvidence
@@ -168,21 +148,9 @@ export async function persistBranchActivityAtomInTransaction(
     status = BranchActivityPersistStatus.Replayed;
   }
 
-  // The recompute derives Last-active from canonical atoms only, so a
-  // non-canonical lane cannot change its answer — it would take the branch row's
-  // NO KEY UPDATE lock and re-scan for a value it cannot move. Push is the
-  // highest-volume delivery and wrote nothing on this path until ISS-10009, so
-  // skipping it here keeps the cost exactly where it already was.
-  if (canonicalBranchActivitySources.some((source) => source === atom.source)) {
-    await recomputeBranchActivityAggregatesInTransaction(tx, {
-      organizationId: input.organizationId,
-      branchArtifactIds: [input.branchArtifactId],
-    });
-  }
   return { status };
 }
 
-/** Project one bounded persisted row without synthesizing legacy provenance. */
 export function projectCanonicalBranchActivityEvidence(
   persisted: PersistedBranchActivityAtom | null | undefined
 ): BranchActivityEvidenceProjection {
@@ -253,7 +221,6 @@ function pullRequestId(atom: BranchActivityAtom): string | null {
     : null;
 }
 
-/** Build the durable identity key for a persisted Branch activity atom. */
 export function persistedAtomIdentity(
   atom: Pick<PersistedBranchActivityAtom, "source" | "sourceEventId"> & {
     branchArtifactId: string;
@@ -262,11 +229,6 @@ export function persistedAtomIdentity(
   return `${atom.branchArtifactId}\u0000${atom.source}\u0000${atom.sourceEventId}`;
 }
 
-/**
- * Treat monitored-Session completeness as conservative coverage metadata.
- * Replays retain the first immutable row when later payload-level capping is
- * the only difference instead of turning safe downgrade replay into conflict.
- */
 export function persistedAtomsReplayCompatible(
   left: PersistedBranchActivityAtom,
   right: PersistedBranchActivityAtom
@@ -285,51 +247,21 @@ export function persistedAtomsReplayCompatible(
   );
 }
 
-/**
- * Bind parameters one `BranchActivityAtom` row costs in a `createMany`: every
- * column in `model BranchActivityAtom`, the client-generated `id` and
- * `createdAt` defaults included. Sized against the schema, not the row literal a
- * writer happens to spell out, because Prisma binds the defaults it fills in too.
- */
 export const BRANCH_ACTIVITY_ATOM_COLUMN_COUNT = 17;
 
-/**
- * Per-push evidence written beside a push atom (ISS-10009 part 1).
- *
- * `lineDelta` is null whenever the provider compare was capped, truncated, or
- * failed — null means UNKNOWN. A short sum reads as a confident measurement,
- * which is worse than no number, so both counts travel together or neither does.
- */
 export type BranchActivityPushEvidence = {
   beforeSha: string;
   afterSha: string;
   lineDelta: { linesAdded: number; linesRemoved: number } | null;
 };
 
-/**
- * Lowercase-only and full-length, deliberately stricter than the
- * case-insensitive siblings in `branch-publication-loc-projection.ts` and
- * `branch-selected-pull-request-files.ts` and than the exported 7-40
- * `COMMIT_SHA_PATTERN`: these two shas come straight off a GitHub push payload,
- * which always spells them this way, and part 2 keys a range identity on them —
- * a stored pair guaranteed canonical is worth more than one accepting a
- * spelling no producer emits.
- */
 const GIT_OBJECT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
-/** The range a push delta describes. Both shas or no evidence at all. */
 const pushShaRangeValidator = z.object({
   beforeSha: z.string().regex(GIT_OBJECT_SHA_PATTERN),
   afterSha: z.string().regex(GIT_OBJECT_SHA_PATTERN),
 });
 
-/**
- * A fractional, negative, non-finite, or out-of-range count is not a small line
- * count — it is a corrupt one, and storing it would render as a measurement.
- * The ceiling is the `int4` column's, via the predicate that already owns that
- * bound for every other counter here: past it Postgres raises a numeric
- * overflow rather than storing anything, which loses the whole atom.
- */
 const pushLineDeltaValidator = z
   .object({
     linesAdded: z.number().refine(isStorableInt4Count),
@@ -337,14 +269,6 @@ const pushLineDeltaValidator = z
   })
   .strict();
 
-/**
- * Build push evidence from raw webhook and provider values, or `undefined` when
- * the push range is unusable — a push with no valid `before`/`after` pair is not
- * evidence about any range, and part 2 reconciles push rows BY that range.
- *
- * This is the only validation boundary for these columns: everything past it is
- * typed, so the persistence writer trusts the type rather than re-parsing it.
- */
 export function branchActivityPushEvidence(input: {
   beforeSha: unknown;
   afterSha: unknown;

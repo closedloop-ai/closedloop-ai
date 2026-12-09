@@ -19,7 +19,6 @@ export type DesktopOperatingModeRun = {
   sentinelPath: string;
 };
 
-/** Creates one sentinel-owned disposable profile and every collector home. */
 export function createDesktopOperatingModeRun(): DesktopOperatingModeRun {
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "iss-10574-desktop-operating-mode-")
@@ -52,7 +51,6 @@ export function createDesktopOperatingModeRun(): DesktopOperatingModeRun {
   };
 }
 
-/** Refuses any cleanup target not proven to be this harness's exact temp root. */
 export function cleanupDesktopOperatingModeRun(
   target: string,
   expectedRunId: string
@@ -109,7 +107,6 @@ export function cleanupCommand(root: string, runId: string): string {
   ].join(" ");
 }
 
-/** Refuses any missing, blank, or outside-root collector home before launch. */
 export function validateIsolatedHarnessHomes(
   root: string,
   homes: Record<string, string>

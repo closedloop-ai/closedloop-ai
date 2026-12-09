@@ -1,3 +1,5 @@
+import { ARTIFACT_STATUS_DETAIL } from "@repo/api/src/types/artifact-status";
+import { ARTIFACT_STATUS_DETAIL_LABELS } from "@repo/api/src/types/artifact-status-display";
 import { ProvenanceRelationshipKind } from "@repo/api/src/types/provenance-relationship";
 import type { RelatedSessionsResult } from "@repo/api/src/types/related-session";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
@@ -11,7 +13,6 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { relatedSessionNoun } from "../related-sessions-cell";
 
-/** One initial on every avatar (Nerys, 2026-10-22), and nothing else. */
 const ONLY_A = /^A$/;
 
 const NOW = new Date("2026-10-08T18:00:00.000Z");
@@ -82,7 +83,7 @@ describe("Documents related-session grid chips", () => {
       name: ACTIVE_SESSION_NAME,
     });
     expect(active.textContent).toMatch(TIME_OF_DAY);
-    expect(active).toHaveClass("text-success");
+    expect(active).toHaveClass(RUNNING_TONE_CLASS);
     expect(active).toHaveAttribute(
       "href",
       "/example/sessions/session-artifact-1"
@@ -91,8 +92,7 @@ describe("Documents related-session grid chips", () => {
       name: INACTIVE_SESSION_NAME,
     });
     expect(earlier).toHaveTextContent("10/07");
-    expect(earlier).toHaveClass("text-muted-foreground");
-    // One initial on every avatar (Nerys, 2026-10-22).
+    expect(earlier).toHaveClass(COMPLETED_TONE_CLASS);
     expect(
       active.querySelector('[data-slot="avatar-fallback"]')
     ).toHaveTextContent(ONLY_A);
@@ -102,15 +102,7 @@ describe("Documents related-session grid chips", () => {
     );
   });
 
-  // EXPECTATION CHANGED, not weakened. This case pinned the chip reading
-  // "Unknown" for a version-skewed status, which was correct when #8610 landed.
-  // ISS-10364 (operator ruling, Cosimo Corrigan, 2026-09-23/24) retired the
-  // Unknown display word, so an unrecognized spelling fails open to Active like
-  // every other fold in this vocabulary. The deleted-owner half of the case is
-  // untouched by the ruling and is kept, and the counterfactual is kept too:
-  // Active must come with Active's own styling, not the muted styling the
-  // retired word carried.
-  it("folds version-skewed statuses to Active and retains a deleted owner's session", () => {
+  it("folds version-skewed statuses to the active fold and retains a deleted owner's session", () => {
     mount({
       items: [{ ...SESSION, owner: null, status: "future-status" }],
       total: 1,
@@ -118,7 +110,7 @@ describe("Documents related-session grid chips", () => {
     const link = screen.getByRole("link", {
       name: SKEWED_STATUS_SESSION_NAME,
     });
-    expect(link).toHaveClass("text-success");
+    expect(link).toHaveClass(RUNNING_TONE_CLASS);
     expect(link).not.toHaveClass("text-muted-foreground");
   });
 
@@ -185,9 +177,9 @@ describe("Documents related-session grid chips", () => {
 
   it("distinguishes loading, unavailable and computed empty", () => {
     const loading = mount(undefined, true);
-    expect(
-      screen.getByLabelText("Loading related sessions…")
-    ).toBeInTheDocument();
+    const label = screen.getByText("Loading related sessions…");
+    expect(label).toHaveClass("sr-only");
+    expect(label.closest("[aria-label]")).toBeNull();
     loading.unmount();
     const unavailable = mount();
     expect(screen.getByTitle("Unavailable")).toBeInTheDocument();
@@ -197,9 +189,22 @@ describe("Documents related-session grid chips", () => {
   });
 });
 
-const ACTIVE_SESSION_NAME = /SES-101 · Avery Example · Active · Contributed/;
-const INACTIVE_SESSION_NAME = /SES-102 · Avery Example · Inactive/;
-const HIDDEN_THIRD_SESSION_NAME = /SES-103 · Avery Example · Active/;
-const SKEWED_STATUS_SESSION_NAME =
-  /SES-101 · Unknown owner · Active · Contributed/;
+const RUNNING =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionRunning];
+const COMPLETED =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionCompleted];
+const RUNNING_TONE_CLASS = "text-info";
+const COMPLETED_TONE_CLASS = "text-success";
+const ACTIVE_SESSION_NAME = new RegExp(
+  `SES-101 · Avery Example · ${RUNNING} · Contributed`
+);
+const INACTIVE_SESSION_NAME = new RegExp(
+  `SES-102 · Avery Example · ${COMPLETED}`
+);
+const HIDDEN_THIRD_SESSION_NAME = new RegExp(
+  `SES-103 · Avery Example · ${RUNNING}`
+);
+const SKEWED_STATUS_SESSION_NAME = new RegExp(
+  `SES-101 · Unknown owner · ${RUNNING} · Contributed`
+);
 const TIME_OF_DAY = /\d{1,2}:\d{2}\s?(AM|PM)/;

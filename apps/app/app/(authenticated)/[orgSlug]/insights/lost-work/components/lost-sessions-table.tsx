@@ -29,15 +29,6 @@ import {
 import { renderTableSkeletonRows } from "@/lib/analytics/table-skeleton-rows";
 import { WidgetUnavailable } from "@/lib/analytics/unavailable";
 
-/**
- * The sessions that consumed wall-clock and produced nothing, so a manager can
- * go from a number in the table above to the actual runs behind it.
- *
- * The class column uses `ToneLabel`, a plain colored string, rather than a
- * badge: the value is present on every row, so boxing it would be chrome on
- * every line for no added signal.
- */
-
 export const SESSIONS_UNAVAILABLE_REASON =
   "The lost-session list did not load for this range, so no runs are shown rather than an empty list reading as none.";
 
@@ -52,10 +43,6 @@ const SKELETON_ROW_COUNT = 6;
 const SESSION_COLUMN_COUNT = 6;
 const NUMERIC_CELL_CLASS = "text-right tabular-nums";
 
-/**
- * Class -> `Badge`/`ToneLabel` variant. Kept as an exhaustive record so a new
- * loss class fails typecheck here instead of rendering unstyled.
- */
 const LOSS_CLASS_VARIANT: Record<LossClass, "error" | "info" | "muted"> = {
   [LossClass.Actionable]: "error",
   [LossClass.Systemic]: "info",
@@ -64,13 +51,7 @@ const LOSS_CLASS_VARIANT: Record<LossClass, "error" | "info" | "muted"> = {
 
 type LostSessionsTableProps = {
   readonly loading: boolean;
-  /** `null` when the lost-session list settled without a value. */
   readonly sessions: readonly LostWorkSessionRow[] | null;
-  /**
-   * Every lost session in range, from the totals rollup. Kept separate from
-   * `sessions.length` so the caption reconciles with the strip at the top of
-   * the screen even when the list itself is capped server-side.
-   */
   readonly totalLostSessions: number | null;
 };
 
@@ -163,10 +144,6 @@ function SessionRow({ row }: { readonly row: LostWorkSessionRow }) {
   );
 }
 
-/**
- * No lost sessions in range is the BEST possible answer this table can give, so
- * it says so rather than rendering a header over nothing.
- */
 function renderSessionRows(
   loading: boolean,
   rows: readonly LostWorkSessionRow[]
@@ -189,7 +166,6 @@ function renderSessionRows(
   return rows.map((row) => <SessionRow key={row.id} row={row} />);
 }
 
-/** Sorts on the real field, never the rendered string. */
 function sortRows(
   rows: readonly LostWorkSessionRow[],
   sortBy: SortColumn,
@@ -204,11 +180,6 @@ function sortRows(
   });
 }
 
-/**
- * The caption reconciles with what is actually on screen. When the totals
- * rollup is there it names the real population and says how much of it the
- * table is showing; when it is not, the caption only claims what it can see.
- */
 function resolveDescription(
   loading: boolean,
   sessions: readonly LostWorkSessionRow[] | null,

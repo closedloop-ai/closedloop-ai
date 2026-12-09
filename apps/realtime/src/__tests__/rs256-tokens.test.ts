@@ -22,7 +22,6 @@ import {
 } from "./edge-harness";
 
 const UNKNOWN_KID = "9f8e7d6c-5b4a-4321-8fed-cba987654321";
-/** The shape of the retired REALTIME_TOKEN_SECRETS value. */
 const SHARED_SECRET = "realtime-test-secret-0123456789-abcdefgh";
 
 let edge: EdgeHarness;
@@ -88,7 +87,6 @@ describe("an HS256 token signed with the retired shared secret (ISS-11966)", () 
   });
 });
 
-/** Claims apps/api minted before ISS-11966, signed as it signed them then. */
 function hs256TokenFor(): Promise<string> {
   return new SignJWT({ org: ORG_A, grants: [] })
     .setProtectedHeader({ alg: "HS256" })

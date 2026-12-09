@@ -1,5 +1,6 @@
 import { TableBulkActionBar } from "@closedloop-ai/design-system/components/ui/table-bulk-action-bar";
 import {
+  TableBulkActionChrome,
   type TableBulkActionDescriptor,
   type TableBulkActionOption,
   TableBulkActions,
@@ -17,21 +18,18 @@ import {
 import { StarIcon, TagIcon } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-8942 — bulk actions as an extensible contract.
- *
- * Every case here drives the real rail: a descriptor list goes in, controls come
- * out, and a handler is asserted from the test body afterwards.
- */
-
 const ROW_IDS = ["row-1", "row-2", "row-3"];
 const TAG_NAME = /^Tag$/;
 const TAG_AS_REVIEWED_NAME = /^Tag as reviewed$/;
 const CREATE_ROW_NAME = /^Create “Brand new”$/;
+const LABELED = { chrome: TableBulkActionChrome.Labeled };
+const LABELED_CHROME = /labeled chrome/;
+const RAIL_CHROME = /rail chrome/;
 
 function renderRail(
   actions: readonly TableBulkActionDescriptor[],
   overrides: {
+    chrome?: TableBulkActionChrome;
     rowIds?: readonly string[];
     selection?: Partial<TableBulkSelectionControls>;
   } = {}
@@ -46,6 +44,7 @@ function renderRail(
       actions={
         <TableBulkActions
           actions={actions}
+          chrome={overrides.chrome}
           rowIds={overrides.rowIds ?? ROW_IDS}
           selection={selection}
         />
@@ -75,6 +74,102 @@ function favoriteAction(
 }
 
 describe("TableBulkActions — the extension point", () => {
+  it("invalidates captured controls on unmount even when the host supplies a generation", () => {
+    let ownerGeneration = 0;
+    const selection = {
+      clear: vi.fn(),
+      retain: vi.fn(),
+      getGeneration: () => ownerGeneration,
+    };
+    const onSelect = vi.fn<Parameters<typeof favoriteAction>[0]>();
+    const { unmount } = render(
+      <TableBulkActions
+        actions={[favoriteAction(onSelect)]}
+        rowIds={ROW_IDS}
+        selection={selection}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Favorite rows" }));
+    const captured: TableBulkSelectionControls = onSelect.mock.calls[0][1];
+    expect(captured.getGeneration).toBeDefined();
+    const submitted = captured.getGeneration?.();
+    ownerGeneration += 1;
+    expect(captured.getGeneration?.()).not.toBe(submitted);
+    const ownerChanged = captured.getGeneration?.();
+    unmount();
+    expect(captured.getGeneration?.()).not.toBe(ownerChanged);
+  });
+
+  it("keeps reordered identities current but invalidates a replaced selection without a host generation", () => {
+    const selection = { clear: vi.fn(), retain: vi.fn() };
+    const onSelect = vi.fn<Parameters<typeof favoriteAction>[0]>();
+    const actions = [favoriteAction(onSelect)];
+    const { rerender } = render(
+      <TableBulkActions
+        actions={actions}
+        rowIds={ROW_IDS}
+        selection={selection}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Favorite rows" }));
+    const captured: TableBulkSelectionControls = onSelect.mock.calls[0][1];
+    expect(captured.getGeneration).toBeDefined();
+    const submitted = captured.getGeneration?.();
+    rerender(
+      <TableBulkActions
+        actions={actions}
+        rowIds={[...ROW_IDS].reverse()}
+        selection={selection}
+      />
+    );
+    expect(captured.getGeneration?.()).toBe(submitted);
+    rerender(
+      <TableBulkActions
+        actions={actions}
+        rowIds={["row-4"]}
+        selection={selection}
+      />
+    );
+    expect(captured.getGeneration?.()).not.toBe(submitted);
+  });
+
+  it("invalidates another pending operation when the first action retains its failed rows", () => {
+    const selection = { clear: vi.fn(), retain: vi.fn() };
+    const onSelect = vi.fn<Parameters<typeof favoriteAction>[0]>();
+    const actions = [favoriteAction(onSelect)];
+    const { rerender } = render(
+      <TableBulkActions
+        actions={actions}
+        rowIds={ROW_IDS}
+        selection={selection}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Favorite rows" }));
+    const captured = onSelect.mock.calls[0][1];
+    const competingGeneration = captured.getGeneration?.();
+    const remaining = ROW_IDS.slice(1);
+    captured.retain(remaining);
+    expect(selection.retain).toHaveBeenCalledWith(remaining);
+    const retainedGeneration = captured.getGeneration?.();
+    expect(retainedGeneration).not.toBe(competingGeneration);
+    rerender(
+      <TableBulkActions
+        actions={actions}
+        rowIds={remaining}
+        selection={selection}
+      />
+    );
+    expect(captured.getGeneration?.()).toBe(retainedGeneration);
+    rerender(
+      <TableBulkActions
+        actions={actions}
+        rowIds={["row-4"]}
+        selection={selection}
+      />
+    );
+    expect(captured.getGeneration?.()).not.toBe(retainedGeneration);
+  });
+
   it("renders one control per descriptor, so a new action is one more entry", () => {
     const { toolbar } = renderRail([
       favoriteAction(() => undefined),
@@ -125,11 +220,9 @@ describe("TableBulkActions — the extension point", () => {
 
   it("leaves an action the host cannot offer ABSENT rather than dead", () => {
     const { toolbar } = renderRail([favoriteAction(() => undefined)]);
-    // The positive half: an action that IS offered is present and operable.
     expect(
       within(toolbar).getByRole("button", { name: "Favorite rows" })
     ).toBeEnabled();
-    // The withheld one is not in the list at all — no disabled stand-in.
     expect(
       within(toolbar).queryByRole("button", { name: "Archive rows" })
     ).toBe(null);
@@ -158,8 +251,6 @@ describe("TableBulkActions — the extension point", () => {
 
   it("hands a handler the SELECTED row ids and nothing it derived itself", () => {
     const onSelect = vi.fn();
-    // A collapsed group band's hidden rows are not in the selection, so they
-    // are not in `rowIds` — the rail never widens what the reader picked.
     const { toolbar } = renderRail([favoriteAction(onSelect)], {
       rowIds: ["parent-1"],
     });
@@ -286,8 +377,6 @@ describe("TableBulkActions — the picker kind", () => {
       target: { value: "Brand new" },
     });
 
-    // The same query that grows a create row above grows only the honest
-    // "no matches" sentence here.
     expect(screen.queryByRole("button", { name: CREATE_ROW_NAME })).toBe(null);
     expect(screen.getByText("No matches")).toBeVisible();
   });
@@ -330,8 +419,6 @@ describe("TableBulkActions — the picker kind", () => {
 
     fireEvent.click(within(toolbar).getByRole("button", { name: "Add tag" }));
 
-    // A body of pure glyph announces nothing; the option's label is the only
-    // thing that tells the two rows apart, so it has to be the accessible name.
     fireEvent.click(await screen.findByRole("button", { name: "Sessions" }));
     expect(onSelect.mock.calls[0]?.[1]).toMatchObject({ id: "sessions" });
   });
@@ -353,8 +440,6 @@ describe("TableBulkActions — the picker kind", () => {
 
     fireEvent.click(within(toolbar).getByRole("button", { name: "Add tag" }));
 
-    // Positive control on the same selector: the option rows prove the popover
-    // opened, so the missing textbox is the omission and not an unmounted list.
     expect(
       await screen.findByRole("button", { name: "Prototype" })
     ).toBeVisible();
@@ -384,33 +469,34 @@ describe("TableBulkActions — the picker kind", () => {
 describe("TableBulkActions — a host whose bar is not the rail", () => {
   it("uses a descriptor's own chrome when it carries one, and the rail's otherwise", () => {
     const onSelect = vi.fn();
-    const { toolbar } = renderRail([
-      {
-        ...favoriteAction(onSelect),
-        render: ({ rowIds, selection }) => (
-          <button onClick={() => onSelect(rowIds, selection)} type="button">
-            Favorite (host chrome)
-          </button>
-        ),
-      },
-      {
-        icon: <TagIcon />,
-        id: "archive",
-        kind: "command",
-        undo: TableBulkActionUndo.NotImplemented,
-        label: "Archive rows",
-        onSelect: () => undefined,
-      },
-    ]);
+    const { toolbar } = renderRail(
+      [
+        {
+          ...favoriteAction(onSelect),
+          render: ({ rowIds, selection }) => (
+            <button onClick={() => onSelect(rowIds, selection)} type="button">
+              Favorite (host chrome)
+            </button>
+          ),
+        },
+        {
+          icon: <TagIcon />,
+          id: "archive",
+          kind: "command",
+          undo: TableBulkActionUndo.NotImplemented,
+          label: "Archive rows",
+          onSelect: () => undefined,
+        },
+      ],
+      LABELED
+    );
 
-    // The overridden one renders the host's control, not the rail's icon button.
     expect(
       within(toolbar).getByRole("button", { name: "Favorite (host chrome)" })
     ).toBeVisible();
     expect(
       within(toolbar).queryByRole("button", { name: "Favorite rows" })
     ).toBe(null);
-    // Its sibling, with no override, still gets the rail's control.
     expect(
       within(toolbar).getByRole("button", { name: "Archive rows" })
     ).toBeVisible();
@@ -422,20 +508,21 @@ describe("TableBulkActions — a host whose bar is not the rail", () => {
   });
 
   it("renders NOTHING for a host whose own chrome renders nothing", () => {
-    const { toolbar } = renderRail([
-      { ...favoriteAction(() => undefined), render: () => null },
-      {
-        icon: <TagIcon />,
-        id: "archive",
-        kind: "command",
-        undo: TableBulkActionUndo.NotImplemented,
-        label: "Archive rows",
-        onSelect: () => undefined,
-      },
-    ]);
+    const { toolbar } = renderRail(
+      [
+        { ...favoriteAction(() => undefined), render: () => null },
+        {
+          icon: <TagIcon />,
+          id: "archive",
+          kind: "command",
+          undo: TableBulkActionUndo.NotImplemented,
+          label: "Archive rows",
+          onSelect: () => undefined,
+        },
+      ],
+      LABELED
+    );
 
-    // A host that deliberately renders nothing must not get the rail's control
-    // back as a silent fallback; its sibling still proves the rail renders.
     expect(
       within(toolbar).queryByRole("button", { name: "Favorite rows" })
     ).toBe(null);
@@ -445,15 +532,55 @@ describe("TableBulkActions — a host whose bar is not the rail", () => {
   });
 });
 
-describe("TableBulkActionUndo (ISS-10161)", () => {
-  /*
-   * The field is REQUIRED on every descriptor, and `tsc` is what enforces that
-   * — every construction site in this file and in the five production
-   * producers had to answer it, and nothing below tries to re-prove that at
-   * runtime. What this block guards is the vocabulary itself: that the three
-   * states stay three distinct, deliberate answers.
-   */
+describe("TableBulkActions — the rail", () => {
+  it("draws an action's rail control and never its labeled chrome", () => {
+    const { toolbar } = renderRail([
+      {
+        ...favoriteAction(() => undefined),
+        render: () => <button type="button">Favorite (labeled chrome)</button>,
+        railRender: () => <button type="button">Favorite (rail chrome)</button>,
+      },
+      {
+        ...favoriteAction(() => undefined),
+        id: "archive",
+        label: "Archive rows",
+        render: () => <button type="button">Archive (labeled chrome)</button>,
+      },
+    ]);
 
+    expect(
+      within(toolbar).getByRole("button", { name: "Favorite (rail chrome)" })
+    ).toBeVisible();
+    expect(
+      within(toolbar).getByRole("button", { name: "Archive rows" })
+    ).toBeVisible();
+    expect(within(toolbar).queryByText(LABELED_CHROME)).toBe(null);
+  });
+
+  it("draws the labeled chrome on a labeled bar when an action has both", () => {
+    const { toolbar } = renderRail(
+      [
+        {
+          ...favoriteAction(() => undefined),
+          render: () => (
+            <button type="button">Favorite (labeled chrome)</button>
+          ),
+          railRender: () => (
+            <button type="button">Favorite (rail chrome)</button>
+          ),
+        },
+      ],
+      LABELED
+    );
+
+    expect(
+      within(toolbar).getByRole("button", { name: "Favorite (labeled chrome)" })
+    ).toBeVisible();
+    expect(within(toolbar).queryByText(RAIL_CHROME)).toBe(null);
+  });
+});
+
+describe("TableBulkActionUndo (ISS-10161)", () => {
   it("keeps the three states distinct, so none can quietly alias another", () => {
     const values = Object.values(TableBulkActionUndo);
     expect(new Set(values).size).toBe(values.length);
@@ -461,18 +588,6 @@ describe("TableBulkActionUndo (ISS-10161)", () => {
   });
 
   it("fails when a new state is added without a meaning for it", () => {
-    /*
-     * Enforced twice, not once. A member added to `TableBulkActionUndo` without
-     * a key here fails `tsc`, and it also reds THIS case: vitest transpiles
-     * without typechecking, so the key count is measured against the union's
-     * own and a fourth state fails it on its own (verified — "expected […] to
-     * have a length of 4 but got 3"). What the runtime half cannot catch is a
-     * key MISSPELLED rather than missing — the count still matches, and `tsc`
-     * is what rejects it.
-     *
-     * The field exists because undo was previously decided by SILENCE, and a
-     * fourth state that nothing had to acknowledge would reintroduce it.
-     */
     const meaning: Record<TableBulkActionUndo, string> = {
       [TableBulkActionUndo.Supported]: "offers a way back",
       [TableBulkActionUndo.Unsupported]: "deliberately withheld",
@@ -484,12 +599,6 @@ describe("TableBulkActionUndo (ISS-10161)", () => {
   });
 
   it("separates a withheld undo from an unbuilt one", () => {
-    /*
-     * The distinction this field exists for. A destructive action that will
-     * never offer undo and a reversible action whose undo nobody wrote are not
-     * the same fact, and a boolean would have collapsed them — which is exactly
-     * how undo came to be per-host by omission in the first place.
-     */
     expect(TableBulkActionUndo.Unsupported).not.toBe(
       TableBulkActionUndo.NotImplemented
     );

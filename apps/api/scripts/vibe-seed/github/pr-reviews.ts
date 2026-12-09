@@ -18,15 +18,6 @@ import type { VibeSeedContext } from "../stage";
 import type { SeededBranch } from "./seeded-branches";
 import type { BranchWork, WorkPullRequest } from "./store-work";
 
-/**
- * ISS-12135: each pull request's reviews, through the writers the GitHub
- * `pull_request_review` webhook calls (`persistLatestGitHubPRReview`, then
- * `recomputeAndUpdateAggregate` for `review_decision`). One to three teammates
- * other than the author review it between opening and settling: a merged pull
- * request merged on approvals, a closed one was turned back, and an open one
- * is still waiting on a requested change.
- */
-
 const HOUR_MS = 60 * 60 * 1000;
 const REVIEW_ID_BASE = 3_300_000_000;
 const REVIEW_BODIES: Readonly<Record<ReviewDecisionValue, string>> = {
@@ -79,7 +70,6 @@ type PlannedReview = {
   readonly at: Date;
 };
 
-/** The reviewers, verdicts and times a pull request's review went through. */
 export function plannedReviews(
   work: Pick<BranchWork, "author">,
   pullRequest: Pick<WorkPullRequest, "number" | "openedAt" | "facts">,

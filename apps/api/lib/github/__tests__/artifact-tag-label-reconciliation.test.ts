@@ -1,10 +1,19 @@
 import { ArtifactSubtype, LinkType } from "@repo/api/src/types/artifact";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
-const mocks = vi.hoisted(() => ({
-  withDb: vi.fn(),
-  syncPullRequestLabelsFromArtifactTags: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  // The real `log` reads DD_LOGS_JSON and binds `console.warn` once, when it
+  // loads, so both are in place before the imports below. The failure-log
+  // tests then read the JSON line a deployed runtime writes, serialized
+  // through the real `jsonReplacer`.
+  vi.stubEnv("DD_LOGS_JSON", "1");
+  return {
+    withDb: vi.fn(),
+    syncPullRequestLabelsFromArtifactTags: vi.fn(),
+    consoleWarn: vi.spyOn(console, "warn"),
+  };
+});
 
 vi.mock("@repo/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/database")>();
@@ -17,10 +26,6 @@ vi.mock("@repo/database", async (importOriginal) => {
 vi.mock("@/lib/github/pull-request-label-sync", () => ({
   syncPullRequestLabelsFromArtifactTags:
     mocks.syncPullRequestLabelsFromArtifactTags,
-}));
-
-vi.mock("@repo/observability/log", () => ({
-  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
 import { DB_FANOUT_MAX_CONCURRENCY } from "@/lib/db-fanout";
@@ -105,11 +110,6 @@ function makeRows(count: number, startIndex = 0): Row[] {
   );
 }
 
-/**
- * Serve paged rows per requested artifact, honouring the cursor exactly like
- * Prisma does, so the pagination the production code performs is really
- * exercised rather than assumed.
- */
 function installRowsByArtifact(byArtifact: Map<string, Row[]>) {
   const findMany = vi.fn((args: FindManyArgs) => {
     const artifactId =
@@ -142,15 +142,17 @@ function appliedSyncResult() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.consoleWarn.mockImplementation(() => undefined);
   mocks.syncPullRequestLabelsFromArtifactTags.mockResolvedValue(
     appliedSyncResult()
   );
 });
 
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
-  // ISS-4760: applying a tag in Closedloop fires no GitHub linkage webhook, so
-  // without this the new tag sat un-propagated until someone edited or reopened
-  // the PR on GitHub.
   it("reconciles every pull request the artifact produces", async () => {
     installRows([
       makeRow(),
@@ -183,9 +185,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
     });
   });
 
-  // The webhook path has always fallen back from `branchArtifact` to the legacy
-  // PR-owned `artifact` relation. Reading only `branchArtifact` here excluded
-  // every pre-branch-first row from tag-change reconciliation entirely.
   it("queries both the branch-owned and the legacy PR-owned link shape", async () => {
     const findMany = installRows([
       makeRow({ artifact: producingLink(ARTIFACT_ID), branchArtifact: null }),
@@ -208,10 +207,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
     );
   });
 
-  // ISS-4760 single label-source identity: the link-PR dialog gives the PLAN
-  // the produces-link and the ISSUE the tags, and the webhook resolves the same
-  // way. A plan-owned link therefore has to label from the issue that produces
-  // the plan, or the two paths label one pull request out of two documents.
   it("labels a plan-owned link from the issue that produces the plan", async () => {
     installRows([
       makeRow({
@@ -240,8 +235,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
     );
   });
 
-  // Reading one bounded page and dropping the rest meant stable ordering skipped
-  // the SAME rows forever while the tag mutation reported success.
   it("pages through the full linked pull-request set", async () => {
     const findMany = installRows(makeRows(30));
 
@@ -260,7 +253,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
   });
 
   // The ceiling is a resource bound, not a licence to lie: hitting it must be
-  // reported as an explicitly retryable partial outcome.
   it("reports a truncated pass instead of silently succeeding", async () => {
     installRows(makeRows(105));
 
@@ -295,8 +287,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
     expect(mocks.syncPullRequestLabelsFromArtifactTags).not.toHaveBeenCalled();
   });
 
-  // Fail-open: the user's tag mutation has already committed, so a GitHub or DB
-  // failure here must not surface as a failed tag change.
   it("never throws when the pull-request read fails", async () => {
     mocks.withDb.mockRejectedValue(new Error("db down"));
 
@@ -308,8 +298,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
     expect(outcome.status).toBe(ArtifactLabelReconciliationStatus.Failed);
   });
 
-  // `mapWithDbConcurrency` is fail-fast, so one bad PR used to abandon every
-  // other PR the same tag change was supposed to converge.
   it("keeps reconciling the remaining pull requests after one fails", async () => {
     installRows(makeRows(3));
     mocks.syncPullRequestLabelsFromArtifactTags
@@ -328,11 +316,56 @@ describe("reconcileLinkedPullRequestLabelsForArtifact", () => {
     expect(outcome.reconciledCount).toBe(2);
     expect(outcome.status).toBe(ArtifactLabelReconciliationStatus.Partial);
   });
+
+  // ISS-12824: the pass detaches via `waitUntil`, so this line is the only
+  // evidence of a failed PR-label sync. A `.message` string dropped the name
+  // and the stack.
+  it.each([
+    {
+      arm: "a failed pass",
+      message: "[artifactTagLabels] Reconciliation after tag change failed",
+      fail: (error: Error) => {
+        mocks.withDb.mockRejectedValue(error);
+      },
+    },
+    {
+      arm: "a failed pull request",
+      message: "[artifactTagLabels] Pull request did not reconcile",
+      fail: (error: Error) => {
+        installRows([makeRow()]);
+        mocks.syncPullRequestLabelsFromArtifactTags.mockRejectedValue(error);
+      },
+    },
+  ])(
+    "logs $arm with the error's name, message and stack, redacted",
+    async ({ message, fail }) => {
+      const error = new TypeError(`${ERROR_TEXT} ${INSTALLATION_TOKEN}`);
+      fail(error);
+
+      await reconcileLinkedPullRequestLabelsForArtifact({
+        organizationId: ORGANIZATION_ID,
+        artifactId: ARTIFACT_ID,
+      });
+
+      const lines = warnLinesWithMessage(message);
+      expect(lines).toHaveLength(1);
+      // The stack's first line repeats the message, so the token sits in both
+      // fields and a line carrying neither proves both were redacted.
+      const stack = error.stack ?? "";
+      expect(stack).toContain(INSTALLATION_TOKEN);
+      expect(lines[0]).not.toContain(INSTALLATION_TOKEN);
+      const frames = stack.slice(stack.indexOf("\n"));
+      expect(frames.length).toBeGreaterThan(1);
+      expect(WarnLine.parse(JSON.parse(lines[0])).error).toEqual({
+        name: error.name,
+        message: expect.stringContaining(ERROR_TEXT),
+        stack: expect.stringContaining(frames),
+      });
+    }
+  );
 });
 
 describe("reconcileLinkedPullRequestLabelsForArtifacts", () => {
-  // The batch path used to `.slice(0, 20)` its input, so artifacts past the cap
-  // were dropped permanently while the tag mutation reported success.
   it("reconciles every artifact in the batch, not the first page of them", async () => {
     const artifactIds = Array.from(
       { length: 30 },
@@ -358,8 +391,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifacts", () => {
     expect(outcome.reconciledCount).toBe(30);
   });
 
-  // One PR-detail row is reachable from several artifacts in a batch (an issue
-  // and its plan both resolve to it); labelling it twice is wasted GitHub work.
   it("labels a pull request reachable from two batched artifacts once", async () => {
     const shared = makeRow({ id: "shared-pr", number: 7 });
     installRowsByArtifact(
@@ -380,8 +411,6 @@ describe("reconcileLinkedPullRequestLabelsForArtifacts", () => {
     expect(outcome.reconciledCount).toBe(1);
   });
 
-  // FEA-3299: a five-way artifact fan-out that built its own limiter inside each
-  // artifact reconciliation put 25 reads against a 10-connection pool.
   it("holds every level of the batch inside one concurrency bound", async () => {
     const artifactIds = Array.from(
       { length: 5 },
@@ -414,9 +443,19 @@ describe("reconcileLinkedPullRequestLabelsForArtifacts", () => {
     expect(mocks.syncPullRequestLabelsFromArtifactTags).toHaveBeenCalledTimes(
       25
     );
-    // Concurrent at all (so the bound is real work, not accidental serialising)
-    // but never past the single shared budget.
     expect(peakInFlight).toBeGreaterThan(1);
     expect(peakInFlight).toBeLessThanOrEqual(DB_FANOUT_MAX_CONCURRENCY);
   });
 });
+
+/** Secret-shaped, so only the value-based redaction rule can catch it. */
+const INSTALLATION_TOKEN = `ghs_${"A".repeat(36)}`;
+const ERROR_TEXT = "GitHub rejected installation token";
+
+const WarnLine = z.object({ message: z.string(), error: z.unknown() });
+
+function warnLinesWithMessage(message: string): string[] {
+  return mocks.consoleWarn.mock.calls
+    .map(([line]) => String(line))
+    .filter((line) => WarnLine.parse(JSON.parse(line)).message === message);
+}

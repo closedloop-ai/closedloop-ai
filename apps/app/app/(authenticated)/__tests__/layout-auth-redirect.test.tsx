@@ -1,31 +1,21 @@
+import { useMobileBottomNavPresent } from "@repo/app/shared/components/mobile-bottom-nav-presence";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-/**
- * FEA-632: unauthenticated visitors should default to the sign-up page rather
- * than sign-in, since nearly everyone landing on app.closedloop.ai is a new
- * user. This test pins the redirect decision in the (authenticated) layout so a
- * future refactor cannot silently flip new visitors back to sign-in.
- */
 
 const {
   authMock,
   redirectToSignUpMock,
   redirectToSignInMock,
-  onboardingGuardTestId,
   workspaceAuthGuardTestId,
   pageTestId,
-  artifactPrewarmTestId,
   devToolsOverlayTestId,
 } = vi.hoisted(() => ({
   authMock: vi.fn(),
   redirectToSignUpMock: vi.fn(() => "SIGN_UP_REDIRECT"),
   redirectToSignInMock: vi.fn(() => "SIGN_IN_REDIRECT"),
-  onboardingGuardTestId: "onboarding-guard",
   workspaceAuthGuardTestId: "workspace-auth-guard",
   pageTestId: "page",
-  artifactPrewarmTestId: "artifact-route-prewarm",
   devToolsOverlayTestId: "dev-tools-overlay",
 }));
 
@@ -38,9 +28,6 @@ vi.mock("next/headers", () => ({
   headers: vi.fn(async () => new Map()),
 }));
 
-// Stub the layout's client and provider trees so importing and rendering it
-// stays light. The two guards render as marker elements the nesting test
-// locates; everything else renders nothing or passes its children through.
 vi.mock("@repo/analytics/components/user-identifier", () => ({
   UserIdentifier: () => null,
 }));
@@ -62,12 +49,7 @@ vi.mock("../components/command-palette", () => ({
   CommandPalette: () => null,
 }));
 vi.mock("../components/artifact-route-prewarm", () => ({
-  ArtifactRoutePrewarm: () => <div data-testid={artifactPrewarmTestId} />,
-}));
-vi.mock("../components/onboarding-guard", () => ({
-  OnboardingGuard: ({ children }: { children: ReactNode }) => (
-    <div data-testid={onboardingGuardTestId}>{children}</div>
-  ),
+  ArtifactRoutePrewarm: () => null,
 }));
 vi.mock("../components/workspace-auth-guard", () => ({
   WorkspaceAuthGuard: ({ children }: { children: ReactNode }) => (
@@ -124,48 +106,22 @@ describe("(authenticated) layout unauthenticated redirect", () => {
   });
 });
 
-// ISS-7828: with no settled onboarding status and a held session rejection,
-// OnboardingGuard renders its children and leaves recovery to
-// WorkspaceAuthGuard. That is safe only while the page renders inside
-// WorkspaceAuthGuard, inside OnboardingGuard. The guard suites build that
-// nesting themselves, so only a render of this layout catches a reorder.
 describe("(authenticated) layout guard nesting", () => {
-  it("renders the page inside WorkspaceAuthGuard, inside OnboardingGuard", async () => {
+  it("renders the page inside WorkspaceAuthGuard", async () => {
     stubSession("user_1");
 
     const AppLayout = await importLayout();
     render(await AppLayout({ children: <div data-testid={pageTestId} /> }));
 
-    const onboardingGuard = screen.getByTestId(onboardingGuardTestId);
     const workspaceAuthGuard = screen.getByTestId(workspaceAuthGuardTestId);
-    expect(onboardingGuard.contains(workspaceAuthGuard)).toBe(true);
     expect(workspaceAuthGuard.contains(screen.getByTestId(pageTestId))).toBe(
       true
     );
   });
 });
 
-// ISS-7492: the prewarm exists to start the page's reads before OnboardingGuard
-// has an answer. Moved inside the guard it still renders and still passes its
-// own suite, but warms nothing.
-describe("(authenticated) layout artifact prewarm placement", () => {
-  it("mounts the artifact prewarm outside OnboardingGuard", async () => {
-    stubSession("user_1");
-
-    const AppLayout = await importLayout();
-    render(await AppLayout({ children: <div data-testid={pageTestId} /> }));
-
-    const prewarm = screen.getByTestId(artifactPrewarmTestId);
-    expect(screen.getByTestId(onboardingGuardTestId).contains(prewarm)).toBe(
-      false
-    );
-  });
-});
-
-// ISS-12048: the overlay is mounted once in the authenticated shell, outside
-// OnboardingGuard so it stays reachable while the guard blanks its subtree.
 describe("(authenticated) layout Dev Tools overlay mount", () => {
-  it("mounts the Dev Tools overlay once, outside OnboardingGuard", async () => {
+  it("mounts the Dev Tools overlay once", async () => {
     stubSession("user_1");
 
     const AppLayout = await importLayout();
@@ -173,8 +129,27 @@ describe("(authenticated) layout Dev Tools overlay mount", () => {
 
     const overlays = screen.getAllByTestId(devToolsOverlayTestId);
     expect(overlays).toHaveLength(1);
-    expect(
-      screen.getByTestId(onboardingGuardTestId).contains(overlays[0] ?? null)
-    ).toBe(false);
   });
 });
+
+describe("(authenticated) layout mobile bottom-nav presence", () => {
+  it("declares the bottom nav present to the page", async () => {
+    stubSession("user_1");
+
+    const AppLayout = await importLayout();
+    render(await AppLayout({ children: <BottomNavPresenceProbe /> }));
+
+    expect(screen.getByTestId(pageTestId).dataset.bottomNavPresent).toBe(
+      "true"
+    );
+  });
+});
+
+function BottomNavPresenceProbe() {
+  return (
+    <div
+      data-bottom-nav-present={String(useMobileBottomNavPresent())}
+      data-testid={pageTestId}
+    />
+  );
+}

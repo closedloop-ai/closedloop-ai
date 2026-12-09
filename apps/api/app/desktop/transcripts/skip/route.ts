@@ -13,17 +13,8 @@ import { transcriptSyncService } from "../service";
 import { transcriptErrorResponse } from "../transcript-route-helpers";
 import { transcriptSkipReceiptWrite } from "../transcript-skip-receipt";
 
-/** Max control-plane request body — identity + reason only, no bytes. */
 const TRANSCRIPT_SKIP_MAX_BYTES = 8192;
 
-/**
- * POST /desktop/transcripts/skip — record a terminal, non-retryable skip for one
- * transcript file (FEA-3476 / PRD-536 D7). The desktop calls this once when a
- * file transitions to a permanent dead state (e.g. it exceeds the local size
- * cap) so the cloud stops representing it as "syncing" and the read path derives
- * `failedPermanent`. Desktop session JWT (or API key) via withAnyAuth; ownership
- * + rate limiting in the service.
- */
 export const POST = withAnyAuth<
   TranscriptSkipResponse,
   "/desktop/transcripts/skip"

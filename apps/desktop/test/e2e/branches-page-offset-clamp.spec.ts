@@ -1,31 +1,3 @@
-/**
- * E2E regression (ISS-10434): a hand-edited `?page=` far past what the server
- * can page through must not strand the desktop cloud Branches list in error.
- *
- * `buildBranchServerPageFilters` (`packages/app/branches/lib/branch-server-page-query.ts`)
- * clamps `page` to `resolveMaxPageIndex(BRANCH_LIST_MAX_OFFSET, pageSize)`
- * before multiplying by `pageSize`. Before that clamp, a safe-integer page
- * index past `MAX_SAFE_INTEGER / pageSize` produced an offset past
- * `Number.MAX_SAFE_INTEGER`, which the real `/branches` route rejects
- * (`branchListQuerySchema`'s `offset: z.coerce.number().int().min(0).max(BRANCH_LIST_MAX_OFFSET)`).
- * A rejected list read is a stuck "Couldn't load branches" — this spec proves
- * the clamp keeps every offset the desktop cloud host sends inside that bound,
- * and that the surface still renders the served page and repairs its `page`
- * state instead of clinging to the huge deep-linked index
- * (`apps/desktop/src/renderer/components/branches/branches-view.tsx`'s
- * `data.pageInfo.offset / data.pageInfo.limit` repair effect).
- *
- * The fake cloud server below mirrors the real route's offset bound (reject
- * unsafe/out-of-range offsets with the same 400 the route would send) and
- * reuses the REAL `repairOffset` the route's own page builder calls
- * (`packages/lib/branches/branch-list-page.ts`), so a served `pageInfo.offset`
- * here is the same value production would serve for a 3-row corpus.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import {
   createServer,
@@ -82,11 +54,6 @@ import {
 } from "./helpers/desktop-app";
 
 const PROFILE_ID = "branches-page-offset-clamp-e2e-profile";
-/**
- * A 1-based `?page=` whose unclamped offset overflows `Number.MAX_SAFE_INTEGER`
- * at EVERY server page size. Derived from the smallest allowed size, so the
- * spec stays load-bearing whichever size the desktop host resolves.
- */
 const OVER_CAP_PAGE_INDEX =
   resolveMaxPageIndex(
     BRANCH_LIST_MAX_OFFSET,
@@ -134,7 +101,6 @@ test("a deep-linked page far past the server offset cap still renders the served
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: PROFILE_ID,
               name: "Branches Offset Clamp E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -159,8 +125,6 @@ test("a deep-linked page far past the server offset cap still renders the served
         page.locator("header").getByText("Branches", { exact: true })
       ).toBeVisible({ timeout: 30_000 });
 
-      // The rows render — the deep link never lands the surface in the
-      // rejected-offset error state.
       for (const row of FIXTURE_BRANCHES) {
         await expect(page.getByText(row.branchName)).toBeVisible({
           timeout: 30_000,
@@ -170,9 +134,6 @@ test("a deep-linked page far past the server offset cap still renders the served
         page.getByText("Couldn't load branches", { exact: true })
       ).toHaveCount(0);
 
-      // The pagination readout reflects the SERVED page (0), not the
-      // deep-linked one — this can only render correctly once the host's
-      // repair effect has replaced the huge page index in state.
       await expect(
         page.getByText(
           `1–${FIXTURE_BRANCHES.length} of ${FIXTURE_BRANCHES.length}`,
@@ -182,17 +143,10 @@ test("a deep-linked page far past the server offset cap still renders the served
         )
       ).toBeVisible({ timeout: 30_000 });
 
-      // The repair effect also writes the corrected page back to the URL
-      // (`serverControls.setPage` -> `writeBranchPageParam`), which deletes
-      // the `page` param entirely for page 0 — the huge deep-linked value
-      // does not linger in the address bar once the page has settled.
       await expect
         .poll(() => page.evaluate(() => globalThis.location.hash))
         .not.toContain("page=");
 
-      // Every offset the desktop host actually sent the server stayed inside
-      // the bound the real route enforces — proving the CLIENT-side clamp,
-      // not just that the mock happened to accept whatever arrived.
       expect(server.rejectedOffsets).toEqual([]);
       expect(server.acceptedOffsets.length).toBeGreaterThan(0);
       for (const offset of server.acceptedOffsets) {
@@ -214,9 +168,7 @@ test("a deep-linked page far past the server offset cap still renders the served
 
 type OffsetClampCloudApiServer = {
   origin: string;
-  /** Every offset the server accepted, in request order — side effect only. */
   acceptedOffsets: number[];
-  /** Every offset the server 400-rejected, in request order — side effect only. */
   rejectedOffsets: number[];
   close: () => Promise<void>;
 };
@@ -291,12 +243,6 @@ function routeOffsetClampRequest(
   writeErrorJson(response, { error: "not found" });
 }
 
-/**
- * Mirrors the real route's rejection: `branchListQuerySchema` bounds `offset`
- * at `BRANCH_LIST_MAX_OFFSET` via `z.coerce.number().int().min(0).max(...)`
- * (`apps/api/app/branches/branch-list-query.ts`), so an offset that overflowed
- * past a safe integer on its way here 400s before any row is read.
- */
 function routeOffsetClampListRequest(
   requestUrl: URL,
   response: ServerResponse,
@@ -326,13 +272,6 @@ function routeOffsetClampListRequest(
   writeJson(response, offsetClampListResponse(requestedOffset, limit));
 }
 
-/**
- * Repairs the requested offset against the fixture's own population with the
- * SAME `repairOffset` the production route's page builder calls
- * (`buildBranchServerPageSnapshot` in `packages/lib/branches/branch-list-page.ts`),
- * so the served `pageInfo.offset` is the real last-servable page for a 3-row
- * corpus — not a value this spec invented.
- */
 function offsetClampListResponse(
   requestedOffset: number,
   limit: BranchListServerPageSize

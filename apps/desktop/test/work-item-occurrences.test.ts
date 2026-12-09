@@ -1,9 +1,3 @@
-/**
- * @file work-item-occurrences.test.ts
- * @description FEA-4010 (AA-10) unit tests for the per-occurrence work-item
- * mention stream: which surfaces are scanned, that transcript time is carried
- * through, and that the exclusions matching the extractor's bare-slug pass hold.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { extractWorkItemOccurrences } from "../src/main/collectors/parsing/work-item-occurrences.js";
@@ -45,8 +39,6 @@ test("a slug in a tool INPUT is an occurrence at that tool's time", () => {
 });
 
 test("a slug in tool OUTPUT is NOT an occurrence", () => {
-  // A slug in a file the agent READ is incidental context, not work on that item
-  // — the audit traced a wrong label to 27 docstring mentions in read output.
   const occurrences = extractWorkItemOccurrences(
     sessionWith({
       toolUses: [
@@ -90,8 +82,6 @@ test("a record with no usable timestamp is dropped, not guessed at", () => {
 });
 
 test("every mention is kept, so downstream can count dominance", () => {
-  // Deduping here would discard exactly the signal that lets the resolver tell a
-  // discussed work item from a single incidental reference.
   const occurrences = extractWorkItemOccurrences(
     sessionWith({
       messages: [
@@ -118,10 +108,6 @@ test("occurrences are time-ordered regardless of input order", () => {
 });
 
 test("a slug spelled lower-case in a branch name is an occurrence", () => {
-  // The dominant spelling of the real work item is the branch, and branches are
-  // lower-case by convention. A case-SENSITIVE scan made the strongest signal in
-  // the session invisible: golden `f04610b7` is entirely FEA-2159 on branch
-  // `kaitoc/fea-2159-…`, and resolved to a chattier unrelated slug without it.
   const occurrences = extractWorkItemOccurrences(
     sessionWith({
       toolUses: [
@@ -137,9 +123,6 @@ test("a slug spelled lower-case in a branch name is an occurrence", () => {
 });
 
 test("mixed-case spellings of one slug collapse to a single upper-case identity", () => {
-  // Non-Closedloop-shaped: a Jira-style lower-case ref in a worktree path plus the
-  // upper-case prose form must count as the SAME item, or dominance splits its own
-  // vote and a passing mention wins the segment.
   const occurrences = extractWorkItemOccurrences(
     sessionWith({
       messages: [{ role: "human", timestamp: T0, text: "land PLN-42 today" }],
@@ -159,8 +142,6 @@ test("mixed-case spellings of one slug collapse to a single upper-case identity"
 });
 
 test("a non-work-item slug family is still emitted; the resolver gates families", () => {
-  // Keeping the stream family-agnostic means the work-item gate lives in exactly
-  // one place (the resolver's WORK_ITEM_SLUG_RE) rather than drifting in two.
   const occurrences = extractWorkItemOccurrences(
     sessionWith({
       messages: [{ role: "human", timestamp: T0, text: "see PRO-7" }],

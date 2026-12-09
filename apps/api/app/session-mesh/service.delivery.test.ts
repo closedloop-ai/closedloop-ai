@@ -32,42 +32,6 @@ afterEach(() => {
 });
 
 describe("sessionMeshService delivery reads and writes", () => {
-  it("reads the inbox excluding muted repositories and held work", async () => {
-    db.sessionMeshSubscription.findMany.mockResolvedValue([
-      { repository: "muted/one" },
-      { repository: "muted/two" },
-    ]);
-    const rows = [{ id: "d-1" }, { id: "d-2" }];
-    db.sessionMeshDelivery.findMany.mockResolvedValue(rows);
-
-    await expect(
-      sessionMeshService.inbox({
-        organizationId: ORG,
-        userId: USER,
-        agentId: "agent-1",
-      })
-    ).resolves.toEqual(rows);
-    expect(db.sessionMeshSubscription.findMany).toHaveBeenCalledWith({
-      where: { organizationId: ORG, userId: USER, muted: true },
-      select: { repository: true },
-    });
-    expect(db.sessionMeshDelivery.findMany).toHaveBeenCalledWith({
-      where: {
-        organizationId: ORG,
-        recipientUserId: USER,
-        recipientAgentId: "agent-1",
-        status: { in: ["queued", "attempted"] },
-        message: {
-          expiresAt: { gt: NOW },
-          repository: { notIn: ["muted/one", "muted/two"] },
-        },
-      },
-      include: { message: true },
-      orderBy: { queuedAt: "asc" },
-      take: 200,
-    });
-  });
-
   it("returns a stored subscription as-is", async () => {
     db.sessionMeshSubscription.findFirst.mockResolvedValue({
       muted: true,
@@ -122,7 +86,10 @@ describe("sessionMeshService delivery reads and writes", () => {
   });
 
   it("acknowledges only still-open deliveries for the owned agent", async () => {
-    db.sessionMeshDelivery.updateMany.mockResolvedValue({ count: 2 });
+    db.sessionMeshDelivery.updateManyAndReturn.mockResolvedValue([
+      { id: "d-1" },
+      { id: "d-2" },
+    ]);
 
     await expect(
       sessionMeshService.acknowledge({
@@ -131,7 +98,7 @@ describe("sessionMeshService delivery reads and writes", () => {
         ack: { agentId: "agent-1", messageIds: [MESSAGE_ID] },
       })
     ).resolves.toEqual({ count: 2 });
-    expect(db.sessionMeshDelivery.updateMany).toHaveBeenCalledWith({
+    expect(db.sessionMeshDelivery.updateManyAndReturn).toHaveBeenCalledWith({
       where: {
         organizationId: ORG,
         recipientUserId: USER,
@@ -140,6 +107,7 @@ describe("sessionMeshService delivery reads and writes", () => {
         status: { in: ["queued", "attempted", "held", "delivered"] },
       },
       data: { acknowledgedAt: NOW, status: "acknowledged" },
+      select: { id: true },
     });
   });
 
@@ -223,7 +191,6 @@ describe("sessionMeshService.disposition", () => {
         })
       ).resolves.toEqual({ count: 1 });
       expect(meshDbState.calls).toEqual([{ kind: "tx", options: undefined }]);
-      // Strict: without a reason, no failureReason/reason key is written.
       expect(
         db.sessionMeshDelivery.updateMany.mock.calls[0]?.[0]
       ).toStrictEqual({
@@ -268,6 +235,52 @@ describe("sessionMeshService.disposition", () => {
     expect(
       db.sessionMeshMetricEvent.create.mock.calls[0]?.[0].data.metadata
     ).toEqual({ reason: "busy" });
+  });
+
+  it("captures coordination evidence in the actual successful delivery transaction", async () => {
+    db.sessionMeshDelivery.updateMany.mockResolvedValue({ count: 1 });
+    db.sessionMeshDelivery.findMany.mockResolvedValue([
+      {
+        id: "0199a1b2-0000-7000-8000-0000000000bb",
+        message: {
+          id: MESSAGE_ID,
+          authorUserId: USER,
+          authorAgentId: "codex:author-session",
+          lineage: { sessionId: "author-session" },
+          authorIdentity: null,
+        },
+      },
+    ]);
+    db.sessionMeshPresence.findFirst.mockResolvedValue({
+      harness: "claude",
+      lineage: {},
+    });
+    await sessionMeshService.disposition({
+      organizationId: ORG,
+      userId: USER,
+      agentId: "claude:receiver-child",
+      messageId: MESSAGE_ID,
+      status: "delivered",
+    });
+    expect(db.sessionMeshCoordinationEvent.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skipDuplicates: true,
+        data: [
+          expect.objectContaining({
+            organizationId: ORG,
+            messageId: MESSAGE_ID,
+            authorIdentity: expect.objectContaining({
+              externalSessionId: "author-session",
+            }),
+            recipientIdentity: expect.objectContaining({
+              agentId: "claude:receiver-child",
+              externalSessionId: "receiver-child",
+            }),
+          }),
+        ],
+      })
+    );
+    expect(meshDbState.calls).toEqual([{ kind: "tx", options: undefined }]);
   });
 
   it("records no metric event when nothing was eligible to move", async () => {

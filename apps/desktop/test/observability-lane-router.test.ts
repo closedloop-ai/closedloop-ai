@@ -1,17 +1,3 @@
-/**
- * FEA-3425 (PLN-1437 Phase 3 / Phase 4a): the observability-lane router. The
- * two HTTP twins own their own delivery policy (covered in
- * desktop-analytics-http-lane.test.ts / desktop-telemetry-http-client.test.ts);
- * the router's own logic is the send gate — HTTP-only since Phase 4a, so an
- * event is posted when a session is live and the compute-target identity is
- * known, and best-effort DROPPED otherwise (no socket fallback) — plus the
- * bounded shutdown drain and the feature-disabled latch reset.
- *
- * ISS-8687 added one exemption to that gate: the offline-deliverable analytics
- * family resolves the RETAINED compute-target identity instead of the
- * socket-live one, so `desktop_connection_lost` / `desktop_connection_degraded`
- * stop being undeliverable by construction. The telemetry twin is unchanged.
- */
 import assert from "node:assert/strict";
 import { DesktopAnalyticsRestErrorCode } from "@repo/api/src/types/desktop-write-lane";
 import { FeatureAssignmentDelivery } from "@repo/api/src/types/feature-assignment-delivery";
@@ -40,7 +26,6 @@ import { DesktopAuthStatus } from "../src/shared/contracts.js";
 const ORIGIN = "https://api.example.test";
 const TARGET = "target-1";
 const TOKEN = "session-token-1";
-// ISS-10503: a well-formed v4 UUID — the shape both pre-auth distinct ids share.
 const NODE_UUID = "1f2e3d4c-5b6a-4788-99aa-bbccddeeff00";
 const FLUSH = { timeoutMs: 1000 };
 
@@ -55,9 +40,9 @@ function analyticsEvent(): DesktopAnalyticsLaneEvent {
 function telemetryEvent(): DesktopTelemetryLaneEvent {
   return {
     schemaVersion: "1",
-    category: "queue.stats_changed",
+    category: "store.perf.sample",
     severity: "info",
-    message: "queue stats changed",
+    message: "store perf sample",
     trace: { computeTargetId: TARGET },
   };
 }
@@ -84,11 +69,6 @@ function makeRouter(overrides?: {
   respond?: (url: URL, init: RequestInit) => Response | Promise<Response>;
   isHttpReady?: () => boolean;
   getComputeTargetId?: () => string | null;
-  /**
-   * ISS-8687: the retained identity the offline-deliverable analytics family
-   * resolves. Defaults to `getComputeTargetId` so every case written before
-   * that exemption keeps testing exactly the gate it was written for.
-   */
   getRetainedComputeTargetId?: () => string | null;
   onUnauthorized?: () => void;
   getAuthStatus?: () => DesktopAuthStatus;
@@ -122,8 +102,6 @@ function makeRouter(overrides?: {
       overrides?.getRetainedComputeTargetId ??
       overrides?.getComputeTargetId ??
       (() => TARGET),
-    // ISS-10503: the pre-auth reads. Authenticated-by-default keeps every case
-    // written before the pre-auth path testing exactly the gate it targets.
     getAuthStatus:
       overrides?.getAuthStatus ?? (() => DesktopAuthStatus.Authenticated),
     getNodeUuid: overrides?.getNodeUuid ?? (() => NODE_UUID),
@@ -133,13 +111,6 @@ function makeRouter(overrides?: {
   return { router, fetchCalls, fetchInits };
 }
 
-/**
- * ISS-7704 (AC: "verify readyTargetId() resolves for a fresh install"). Walks a
- * first-run install through the REAL readiness predicate rather than a boolean
- * lambda, so the two halves of the gate stay separable: every other router test
- * collapses "not authenticated" and "cloud offline" into one `isHttpReady`
- * stub, which would let the auth half regress while staying green.
- */
 test("ISS-7704: a fresh install resolves readyTargetId only once the session is authenticated AND the hello ack lands", async () => {
   let authStatus: DesktopAuthStatus = DesktopAuthStatus.Loading;
   let cloudOnline = false;
@@ -154,17 +125,11 @@ test("ISS-7704: a fresh install resolves readyTargetId only once the session is 
     getRetainedComputeTargetId: () => ackedTargetId,
   });
 
-  // First run: the session is still loading and the cloud socket has not been
-  // started yet (it is deferred behind window reveal), so there is no target.
   router.sendAnalytics(analyticsEvent());
   await router.flushAnalytics(FLUSH);
   assert.equal(fetchCalls.length, 0);
   assert.equal(router.canSendTelemetry(), false);
 
-  // The socket paired on a credential of its own and the hello ack registered a
-  // compute target, but the first-party Desktop session is still not
-  // authenticated. The two halves of the gate ride different credentials, so
-  // this state is reachable — and it must still drop.
   cloudOnline = true;
   ackedTargetId = TARGET;
   router.sendAnalytics(analyticsEvent());
@@ -172,7 +137,6 @@ test("ISS-7704: a fresh install resolves readyTargetId only once the session is 
   assert.equal(fetchCalls.length, 0);
   assert.equal(router.canSendTelemetry(), false);
 
-  // Only with BOTH halves satisfied does a first-run install start emitting.
   authStatus = DesktopAuthStatus.Authenticated;
   assert.equal(router.canSendTelemetry(), true);
   router.sendAnalytics(analyticsEvent());
@@ -231,10 +195,6 @@ test("FEA-3425: telemetry drops when HTTP is not ready", async () => {
 });
 
 test("FEA-3425: telemetry drops when no compute target is known", async () => {
-  // The analytics twin has always had this case; telemetry did not, so the
-  // signed-in-but-no-target half of the gate went unasserted for the lane that
-  // carries store-integrity. A best-effort DROP is the router's documented
-  // contract — pinned here so a change to it is a deliberate one.
   const { router, fetchCalls } = makeRouter({ getComputeTargetId: () => null });
 
   router.sendTelemetry(telemetryEvent());
@@ -244,9 +204,6 @@ test("FEA-3425: telemetry drops when no compute target is known", async () => {
 });
 
 test("FEA-3425: flushAnalytics awaits the in-flight HTTP send before resolving", async () => {
-  // Held on an object so TypeScript does not narrow the capture to `null`: the
-  // assignment happens inside the Promise executor, which control-flow analysis
-  // cannot see.
   const gateLock: { release: (() => void) | null } = { release: null };
   let settled = false;
   const gate = new Promise<void>((resolve) => {
@@ -281,15 +238,12 @@ test("FEA-3425: resetForSession clears the analytics feature-disabled latch", as
         : okResponse(),
   });
 
-  // First send latches on the feature-disabled verdict.
   router.sendAnalytics(analyticsEvent());
   await router.flushAnalytics(FLUSH);
-  // Second send is suppressed by the latch — no fetch.
   router.sendAnalytics(analyticsEvent());
   await router.flushAnalytics(FLUSH);
   assert.equal(fetchCalls.length, 1);
 
-  // A new auth session clears the latch; the next send re-evaluates the gate.
   featureDisabled = false;
   router.resetForSession();
   router.sendAnalytics(analyticsEvent());
@@ -313,14 +267,6 @@ test("FEA-3425: an HTTP 401 invalidates the token and drops the analytics event"
   assert.equal(fetchCalls.length, 1);
 });
 
-/**
- * ISS-7496: the router owns the send gate, so it is the router that publishes
- * whether an event would be carried. These assert the PUBLISHED value tracks
- * the same two inputs the drop tests above use — a reporter that latches once
- * per process reads this, and if construction stopped registering it the
- * reporter would silently fall back to "always deliverable" and resume burning
- * its latch on dropped reports.
- */
 test("ISS-7496: a ready router publishes its send gate as deliverable", () => {
   setTelemetryDeliverable(null);
   makeRouter();
@@ -370,8 +316,6 @@ function gridviewRolloutDecisionEvent(): DesktopAnalyticsLaneEvent {
 }
 
 test("ISS-8687: the loss family posts under the retained id with no live target", async () => {
-  // The shipped shape of the defect: socket down, so no live target, but the
-  // HTTPS path is fine and a retained id from the last hello is available.
   const { router, fetchCalls } = makeRouter({
     getComputeTargetId: () => null,
     getRetainedComputeTargetId: () => TARGET,
@@ -402,9 +346,6 @@ test("ISS-9430: a rollout decision posts under the retained id with no live targ
 });
 
 test("ISS-8687: a non-family event still drops in that same state", async () => {
-  // The counterfactual at the router's own level: identical gate inputs, and
-  // the ordinary analytics event must still be dropped. If this posts, the
-  // exemption became a blanket widening -- the fix ISS-8687 forbids.
   const { router, fetchCalls } = makeRouter({
     getComputeTargetId: () => null,
     getRetainedComputeTargetId: () => TARGET,
@@ -417,8 +358,6 @@ test("ISS-8687: a non-family event still drops in that same state", async () => 
 });
 
 test("ISS-8687: the loss family still drops when the session is not live", async () => {
-  // `isHttpReady` is ANDed for the family too: the exemption loosens WHICH
-  // identity may be named, never whether a first-party session is required.
   const { router, fetchCalls } = makeRouter({
     isHttpReady: () => false,
     getComputeTargetId: () => null,
@@ -432,8 +371,6 @@ test("ISS-8687: the loss family still drops when the session is not live", async
 });
 
 test("ISS-8687: the telemetry twin is NOT exempt", async () => {
-  // Deliberate scope line: the diagnostics half keeps the strict-online gate,
-  // because the relay already logs every teardown reason server-side.
   const { router, fetchCalls } = makeRouter({
     getComputeTargetId: () => null,
     getRetainedComputeTargetId: () => TARGET,
@@ -444,9 +381,6 @@ test("ISS-8687: the telemetry twin is NOT exempt", async () => {
 
   assert.equal(fetchCalls.length, 0);
 });
-
-// ISS-10503 (PRD-736 D5): the pre-auth path. All fixtures below run signed
-// out unless a case flips the status mid-run.
 
 const ATTEMPT_FLOW_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -551,8 +485,6 @@ test("ISS-12420: authenticated onboarding waits for readiness without anonymous 
     isHttpReady: () => ready,
     getComputeTargetId: () => (ready ? TARGET : null),
     getRetainedComputeTargetId: () => null,
-    // Even on a box whose operating mode reads single-player, a signed-in
-    // session's identity is the clerk user, never node_uuid.
     isSinglePlayerInstall: () => true,
   });
 
@@ -598,7 +530,6 @@ test("ISS-10503: account establishment carries the attempt id as the alias trigg
   assert.equal(fetchCalls[1].searchParams.get("computeTargetId"), TARGET);
   assert.equal(preAuthBody(fetchInits[1]).distinctId, ATTEMPT_FLOW_ID);
 
-  // The alias-bearing send was acked, so the id has done its one job.
   router.sendAnalytics(analyticsEvent());
   await router.flushAnalytics(FLUSH);
   assert.equal(fetchCalls.length, 3);
@@ -675,18 +606,13 @@ test("ISS-10503: sign-out rotates the pre-auth identity — a pending alias neve
     getRetainedComputeTargetId: () => (authenticated ? TARGET : null),
   });
 
-  // User A's pre-auth attempt, then account establishment with the alias-bearing
-  // send DROPPED (a 500), so the pending alias is still armed…
   router.sendAnalytics(flowStarted(ATTEMPT_FLOW_ID));
   authenticated = true;
   await router.flushAnalytics(FLUSH);
 
-  // …when user A signs out. The session-change reset lands signed-out and must
-  // rotate the id (PRD-736 invariant 2).
   authenticated = false;
   router.resetForSession();
 
-  // User B signs in on the same machine; their sends must carry NO alias.
   authenticated = true;
   router.resetForSession();
   router.sendAnalytics(analyticsEvent());
@@ -711,9 +637,6 @@ test("ISS-10503 (#7768): the sign-in walk's intermediate statuses must not rotat
 
   router.sendAnalytics(flowStarted(ATTEMPT_FLOW_ID));
 
-  // The real sign-in path: every state change fires resetForSession
-  // (app.ts wires it to desktopSessionManager.subscribe), and none of the
-  // intermediate statuses is Authenticated.
   for (const step of [
     DesktopAuthStatus.OpeningBrowser,
     DesktopAuthStatus.AwaitingRedirect,
@@ -745,8 +668,6 @@ test("ISS-10503 (#7768): a restored mid-flow run arms the attempt id from any fl
     getRetainedComputeTargetId: () => (authenticated ? TARGET : null),
   });
 
-  // Relaunch at the account step: no flow_started is ever re-emitted; the
-  // session is lazily re-minted and stamps its flow_id on ordinary events.
   router.sendAnalytics(
     onboardingEvent(OnboardingAnalyticsEvent.StepViewed, {
       [OnboardingAnalyticsProperty.FlowId]: ATTEMPT_FLOW_ID,

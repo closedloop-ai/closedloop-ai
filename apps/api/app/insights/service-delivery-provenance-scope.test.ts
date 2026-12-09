@@ -1,18 +1,3 @@
-/**
- * ISS-7404 regression guard — delivery provenance honors the `repo` scope floor.
- *
- * `getDelivery` resolves `githubProvenance` through
- * `resolveGitHubDataConnectionStatus`, which used to decide the user-OAuth
- * source from row presence and `revokedAt` alone. A Clerk grant carrying only
- * `read:user user:email` therefore captioned an EMPTY delivery dashboard as
- * `active` — every KPI on it is built from GitHub reads that credential is
- * denied. The floor now runs where the claim is made, not only where the read
- * is attempted.
- *
- * Lives beside `service.test.ts` rather than inside it because that file is on
- * the `noExcessiveLinesPerFile` grandfather list (shrink-only).
- */
-
 import {
   InsightsGitHubProvenanceState,
   InsightsPeriod,
@@ -72,8 +57,6 @@ describe("insightsService.getDelivery GitHub provenance scope floor", () => {
   });
 
   it("reports a grant with no scopes at all as disconnected", async () => {
-    // No App-family carve-out here: the Clerk credential path rejects an empty
-    // scope set outright, so such a grant can serve none of these KPIs.
     await expect(deliveryProvenanceState([])).resolves.toBe(
       InsightsGitHubProvenanceState.Disconnected
     );

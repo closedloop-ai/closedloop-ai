@@ -18,37 +18,16 @@ import {
   DashboardRowTour,
 } from "../dashboard-tiles";
 
-/**
- * ISS-6673 — `isRowLoading` under keys it does not recognise.
- *
- * The interesting cases are the two lookups that can miss despite their
- * `Record<…>` types: a row whose `tour` has no section dependencies declared,
- * and a declared section with no entry in the loading map. Neither is reachable
- * from the call sites in this repo today — see the backstop note on
- * `isRowLoading` — so these cases pin the DEFENSIVE contract: neither may
- * crash, and neither may resolve to "loaded", which would render the row's
- * content against data that never arrived.
- *
- * Every case below has a sibling in the opposite state, so a helper that simply
- * always returned `true` (or always `false`) fails.
- */
-
 const ALL_SETTLED: Record<InsightsSection, boolean> = {
   [InsightsSectionValues.Delivery]: false,
   [InsightsSectionValues.Utilization]: false,
   [InsightsSectionValues.Agents]: false,
 };
 
-// `models` reads from Agents alone, which makes it the cleanest row for probing
-// a single dependency. Written out here rather than looked up from
-// ROW_SECTIONS: deriving the fixture from the table under test would let a
-// wrong table satisfy its own assertions.
 const MODELS_ROW: DashboardRow = { tour: "models", tileIds: [] };
 
 describe("isRowLoading", () => {
   it("reports a settled row as loaded, and the same row as loading while its section is in flight", () => {
-    // The pair that makes every negative assertion below meaningful: the helper
-    // does consult the map, in both directions.
     expect(isRowLoading(MODELS_ROW, ALL_SETTLED)).toBe(false);
     expect(
       isRowLoading(MODELS_ROW, {
@@ -59,28 +38,18 @@ describe("isRowLoading", () => {
   });
 
   it("keeps a row loading when its section is missing from the loading map", () => {
-    // The false-zero shape. `sectionLoading[Agents]` is `undefined` here, which
-    // is falsy — the pre-ISS-6673 helper read that as "settled" and let the row
-    // render its content against a section that had not arrived, so a reader
-    // could not tell a still-loading widget from one that legitimately has no
-    // data. An absent entry is an unknown state, not a settled one.
     const missingAgents = {
       [InsightsSectionValues.Delivery]: false,
       [InsightsSectionValues.Utilization]: false,
     } as Record<InsightsSection, boolean>;
 
     expect(isRowLoading(MODELS_ROW, missingAgents)).toBe(true);
-    // Scoped to the row that actually depends on the missing section: a blanket
-    // "everything is loading" would also satisfy the line above.
     expect(isRowLoading({ tour: "prs", tileIds: [] }, missingAgents)).toBe(
       false
     );
   });
 
   it("keeps an unrecognised row loading instead of throwing", () => {
-    // `deps` is `undefined` for a tour with no ROW_SECTIONS entry, and the
-    // pre-ISS-6673 helper called `.some` on it — a TypeError that took down the
-    // whole dashboard render, not just this row.
     const unknownRow = {
       tour: "not-a-real-row",
       tileIds: [],
@@ -91,16 +60,6 @@ describe("isRowLoading", () => {
   });
 });
 
-/**
- * ISS-10408 — `isRowFailed`, the fact `sectionLoading` cannot carry.
- *
- * `sectionLoading` is built as `!isSuccess`, so a terminally errored section is
- * indistinguishable from a pending one there. Before this helper the desktop
- * shell had no need to tell them apart, because ANY errored section replaced
- * the whole page; now that a failure degrades only its own rows, a shell that
- * asked `isRowLoading` alone would skeleton those rows for the life of the
- * window — a placeholder that can never resolve.
- */
 describe("isRowFailed", () => {
   const NONE_FAILED: Record<InsightsSection, boolean> = {
     [InsightsSectionValues.Delivery]: false,
@@ -109,7 +68,6 @@ describe("isRowFailed", () => {
   };
 
   it("reports a row failed only when a section it reads from failed", () => {
-    // Both directions, so a helper hardwired either way fails.
     expect(isRowFailed(MODELS_ROW, NONE_FAILED)).toBe(false);
     expect(
       isRowFailed(MODELS_ROW, {
@@ -120,8 +78,6 @@ describe("isRowFailed", () => {
   });
 
   it("leaves rows that read from a healthy section alone", () => {
-    // The whole point of the split: one failed section must not take the rows
-    // that never depended on it. `prs` reads Delivery, `models` reads Agents.
     const agentsFailed = {
       ...NONE_FAILED,
       [InsightsSectionValues.Agents]: true,
@@ -132,9 +88,6 @@ describe("isRowFailed", () => {
   });
 
   it("does not call an unrecognised row failed, leaving it to the loading backstop", () => {
-    // "We do not recognise this row" is not "this row's data failed". Reporting
-    // it failed would show the reader a retry for a read that never happened;
-    // `isRowLoading` owns the unknown-key answer (ISS-6673) and still gives it.
     const unknownRow = {
       tour: "not-a-real-row",
       tileIds: [],
@@ -146,9 +99,6 @@ describe("isRowFailed", () => {
   });
 
   it("reads an absent entry as not-failed rather than failed", () => {
-    // The mirror of `isRowLoading`'s missing-entry case. An unknown state must
-    // not be promoted to a terminal one: that would replace a row that is
-    // merely still arriving with a permanent failure card.
     const missingAgents = {
       [InsightsSectionValues.Delivery]: false,
       [InsightsSectionValues.Utilization]: false,
@@ -158,15 +108,6 @@ describe("isRowFailed", () => {
   });
 });
 
-/**
- * ISS-10408 — the row verdict as one closed value.
- *
- * The precedence is the point. `sectionLoading` is `!isSuccess`, so an errored
- * section is also "loading" there; a caller that asked loading first would
- * skeleton a row whose data can never arrive. Holding that order in the shared
- * resolver rather than in each shell is what stops the next caller getting it
- * wrong silently.
- */
 describe("resolveDashboardRowState", () => {
   const NONE: Record<InsightsSection, boolean> = {
     [InsightsSectionValues.Delivery]: false,
@@ -175,9 +116,6 @@ describe("resolveDashboardRowState", () => {
   };
 
   it("ranks a failed section above a loading one for the same row", () => {
-    // Agents is BOTH not-successful and errored — the real shape of a failed
-    // section, and the one a loading-first caller renders as a permanent
-    // skeleton.
     const loadingAndFailed = {
       ...NONE,
       [InsightsSectionValues.Agents]: true,
@@ -208,9 +146,6 @@ describe("resolveDashboardRowState", () => {
 
 describe("isRowStale", () => {
   it("reports a current row as current, and the same row as stale while its section answers for the previous key", () => {
-    // The pair that makes every assertion below meaningful: the helper does
-    // consult the map, in both directions. ALL_SETTLED reads as "no section is
-    // stale" here — the map is the same shape, the fact is the other one.
     expect(isRowStale(MODELS_ROW, ALL_SETTLED)).toBe(false);
     expect(
       isRowStale(MODELS_ROW, {
@@ -221,10 +156,6 @@ describe("isRowStale", () => {
   });
 
   it("is independent of isRowLoading for the same input", () => {
-    // ISS-10414's whole shape: `keepPreviousData` reports settled success, so
-    // the row is NOT loading and renders its content — with the previous key's
-    // numbers. A helper that merely aliased the loading fact could not tell the
-    // two apart, and this is the input where they disagree.
     const agentsServingPreviousKey = {
       ...ALL_SETTLED,
       [InsightsSectionValues.Agents]: true,
@@ -235,10 +166,6 @@ describe("isRowStale", () => {
   });
 
   it("marks only the rows that read from the stale section", () => {
-    // The recorded defect: Delivery had landed the new range (PR throughput was
-    // correct) while Agents had not (model cost was still last quarter's). A
-    // blanket "everything is stale" would paint the settled row too, which is
-    // the FEA-4020 noise complaint; a blanket "nothing" is the defect itself.
     const agentsStale = {
       ...ALL_SETTLED,
       [InsightsSectionValues.Agents]: true,
@@ -249,20 +176,12 @@ describe("isRowStale", () => {
   });
 
   it("treats a section missing from the map as current, the OPPOSITE of isRowLoading", () => {
-    // The asymmetry is deliberate and is the one thing a reader of these two
-    // helpers will assume wrong. Unknown-is-loading withholds a value that may
-    // be wrong; unknown-is-stale would ASSERT an update that may not be running
-    // and withdraw a period caption that, on this input, is still true. Falling
-    // back to the shipped no-disclosure behavior degrades to today; the other
-    // fold invents a claim from a missing one.
     const missingAgents = {
       [InsightsSectionValues.Delivery]: false,
       [InsightsSectionValues.Utilization]: false,
     } as Record<InsightsSection, boolean>;
 
     expect(isRowStale(MODELS_ROW, missingAgents)).toBe(false);
-    // The sibling in the opposite state, so a helper that always returned false
-    // could not satisfy this block.
     expect(
       isRowStale(MODELS_ROW, {
         ...missingAgents,
@@ -285,11 +204,6 @@ describe("isRowStale", () => {
 
 describe("ROW_SECTIONS", () => {
   it("declares dependencies for every dashboard row, dropping none", () => {
-    // Rows in equals rows out. `DASHBOARD_ROWS` is the independent registry of
-    // what the dashboard renders; a row that reaches it without an entry here
-    // is exactly the silently-dropped row this ticket is about, and it would
-    // now skeleton forever rather than crash — still wrong, and this is what
-    // catches it.
     const declared = Object.keys(ROW_SECTIONS).sort();
     const rendered = DASHBOARD_ROWS.map((row) => row.tour).sort();
 
@@ -297,9 +211,6 @@ describe("ROW_SECTIONS", () => {
   });
 
   it("declares only real insights sections", () => {
-    // A typo'd section string type-checks nowhere near as loudly as it fails at
-    // runtime: it would never match a `sectionLoading` key, so its row would sit
-    // in the permanent-skeleton state the fix above introduces.
     const known = new Set<string>(Object.values(InsightsSectionValues));
     const used = new Set(Object.values(ROW_SECTIONS).flat());
 
@@ -307,13 +218,7 @@ describe("ROW_SECTIONS", () => {
   });
 });
 
-// ISS-9993 — the one rule both hosts use to decide which rows exist. Every
-// fixture and expected row list below is written out by hand, never derived
-// from the rule table, so a wrong table cannot satisfy its own assertions.
-
-const GATES_OPEN = { agentCollaborationNetwork: true };
 const EMPTY_SERIES = { series: [], points: [] };
-const PIPELINE_NODE = { id: "researcher", label: "researcher", value: 4 };
 
 type ChartsBySection = {
   [InsightsSectionValues.Utilization]: Record<string, unknown>;
@@ -342,7 +247,6 @@ function allCharts(): ChartsBySection {
     [InsightsSectionValues.Agents]: {
       autonomyTrend: EMPTY_SERIES,
       frustrationTrend: EMPTY_SERIES,
-      agentPipeline: { nodes: [PIPELINE_NODE], edges: [] },
     },
   };
 }
@@ -357,25 +261,17 @@ const EVERY_ROW = [
   DashboardRowTour.Stats,
   DashboardRowTour.Activity,
   DashboardRowTour.Models,
-  DashboardRowTour.AgentPipeline,
   DashboardRowTour.Autonomy,
   DashboardRowTour.Frustration,
   DashboardRowTour.Prs,
   DashboardRowTour.Distribution,
 ];
 
-// Each data-conditional row, the section that carries its data, and the one
-// chart field whose absence drops it.
 const DATA_CONDITIONAL_ROWS = [
   [
     DashboardRowTour.Activity,
     InsightsSectionValues.Utilization,
     "activityHeatmap",
-  ],
-  [
-    DashboardRowTour.AgentPipeline,
-    InsightsSectionValues.Agents,
-    "agentPipeline",
   ],
   [DashboardRowTour.Autonomy, InsightsSectionValues.Agents, "autonomyTrend"],
   [
@@ -387,10 +283,9 @@ const DATA_CONDITIONAL_ROWS = [
 
 function tours(
   sections: InsightsSectionData,
-  sectionLoading: Record<InsightsSection, boolean> = ALL_SETTLED,
-  gates = GATES_OPEN
+  sectionLoading: Record<InsightsSection, boolean> = ALL_SETTLED
 ): string[] {
-  return visibleDashboardRows({ gates, sections, sectionLoading }).map(
+  return visibleDashboardRows({ sections, sectionLoading }).map(
     (row) => row.tour
   );
 }
@@ -429,26 +324,6 @@ describe("visibleDashboardRows", () => {
       );
     }
   );
-
-  it("drops the agent-pipeline row when the graph has no nodes", () => {
-    const charts = allCharts();
-    charts[InsightsSectionValues.Agents].agentPipeline = {
-      nodes: [],
-      edges: [],
-    };
-
-    expect(tours(sectionsWith(charts))).not.toContain(
-      DashboardRowTour.AgentPipeline
-    );
-  });
-
-  it("drops a gated-off row even when its data is present", () => {
-    expect(
-      tours(ALL_DATA, ALL_SETTLED, { agentCollaborationNetwork: false })
-    ).toEqual(
-      EVERY_ROW.filter((row) => row !== DashboardRowTour.AgentPipeline)
-    );
-  });
 });
 
 describe("recentSessionsAnchorRow", () => {
@@ -463,7 +338,6 @@ describe("recentSessionsAnchorRow", () => {
 });
 
 const ALL_VISIBLE = {
-  gates: GATES_OPEN,
   sections: ALL_DATA,
   sectionLoading: ALL_SETTLED,
 };

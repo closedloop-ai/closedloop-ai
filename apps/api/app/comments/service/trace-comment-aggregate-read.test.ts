@@ -1,8 +1,3 @@
-/**
- * FEA-3550: the org-scoped aggregate trace-comment read. ISS-11212 moved it
- * onto the comment service's read module, and these cases moved with it from
- * `apps/api/app/trace-comments/service.test.ts`.
- */
 import {
   CommentTargetType,
   ThreadSource,
@@ -103,7 +98,7 @@ describe("listAllTraceComments", () => {
       },
     });
     expect(renderSql(queryRaw.mock.calls[0]?.[0])).toContain(
-      "FROM pull_request_detail published_pr"
+      "(b.has_wrote_session AND b.verified_publication AND b.repository_authority_eligible)"
     );
   });
 

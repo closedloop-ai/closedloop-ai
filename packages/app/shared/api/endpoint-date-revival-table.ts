@@ -1,25 +1,8 @@
-/** Suppressed keys for one served URL template. */
 export type EndpointStringOnlyDateKeys = {
-  /** URL template mirroring the App Router directory, e.g. `/branches/[id]`. */
   route: string;
-  /** Allowlisted keys this endpoint declares only as `string`. */
   keys: readonly string[];
 };
 
-/**
- * Derived from the payload types the `apps/api` routes declare they serialize,
- * and maintained BY HAND against that derivation — there is no generator.
- * `endpoint-date-revival-covered.test.ts` recomputes the table from the route
- * sources and fails on any difference, printing the expected array; reconcile
- * this list to what it prints rather than to what a change felt like it needed.
- *
- * An entry with NO keys is a SHADOW. A request path is matched segment by
- * segment, so a dynamic entry such as `/agent-sessions/[id]` would otherwise
- * also capture its literal siblings (`/agent-sessions/usage`) and suppress keys
- * on a route whose payload was never examined for them. Listing those siblings
- * with an empty key set makes them win the match instead — the same
- * literal-over-dynamic precedence the App Router applies.
- */
 export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys[] =
   [
     {
@@ -39,20 +22,8 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
       route: "/agent-components/[slug]/sessions",
     },
     {
-      keys: [],
-      route: "/agent-components/compliance",
-    },
-    {
-      keys: [],
-      route: "/agent-components/pack/[packId]",
-    },
-    {
       keys: ["lastSeenAt"],
       route: "/agent-components/page-data",
-    },
-    {
-      keys: [],
-      route: "/agent-components/promote",
     },
     {
       keys: [],
@@ -75,12 +46,6 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
       route: "/agent-sessions/[id]/events",
     },
     {
-      // `AgentComponentInvocationReadRow.sourceOccurrence` is a
-      // `SourceOccurrence`, whose `lastSeenAt` is an ISO timestamp DECLARED AS
-      // `string` — the same contract every `/agent-components*` route above
-      // suppresses it under. Without this entry the global allowlist revives it
-      // into a `Date` on this route alone, so one payload's `lastSeenAt` would
-      // be a different runtime type from every sibling's.
       keys: ["lastSeenAt"],
       route: "/agent-sessions/[id]/invocation-tree",
     },
@@ -129,11 +94,19 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
       route: "/agent-sessions/usage",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/artifacts/[id]/comments",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
+      route: "/artifacts/[id]/comments/attachments/drafts",
+    },
+    {
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
+      route: "/artifacts/[id]/comments/attachments/resolve",
+    },
+    {
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/artifacts/[id]/comments/threads",
     },
     {
@@ -228,6 +201,10 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
     },
     {
       keys: [],
+      route: "/branches/groups",
+    },
+    {
+      keys: [],
       route: "/branches/list-status-ordering",
     },
     {
@@ -235,68 +212,56 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
       route: "/branches/usage",
     },
     {
-      keys: ["createdAt", "updatedAt"],
-      route: "/catalog",
-    },
-    {
-      keys: ["createdAt", "updatedAt"],
-      route: "/catalog/[id]",
-    },
-    {
-      keys: ["createdAt", "updatedAt"],
-      route: "/catalog/confirm",
-    },
-    {
-      keys: [],
-      route: "/catalog/upload-intent",
-    },
-    {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/[commentId]",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/[commentId]/attachments",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/[commentId]/reactions/[emoji]",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/attachments/[attachmentId]",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/attachments/[attachmentId]/complete",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
+      route: "/comments/attachments/drafts/[attachmentId]/complete",
+    },
+    {
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
+      route: "/comments/document-switch",
+    },
+    {
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/threads/[threadId]",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
+      route: "/comments/threads/[threadId]/code-excerpt",
+    },
+    {
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/threads/[threadId]/reopen",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/threads/[threadId]/replies",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/threads/[threadId]/resolve",
     },
     {
-      keys: ["createdAt", "editedAt", "resolvedAt", "updatedAt"],
+      keys: ["createdAt", "editedAt", "expiresAt", "resolvedAt", "updatedAt"],
       route: "/comments/threads/[threadId]/retry-sync",
-    },
-    {
-      keys: ["createdAt", "startedAt"],
-      route: "/compute-targets/[id]/commands/[commandId]",
-    },
-    {
-      keys: ["createdAt", "updatedAt"],
-      route: "/desktop/distributions/assigned",
     },
     {
       keys: ["expiresAt"],
@@ -305,14 +270,6 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
     {
       keys: ["expiresAt"],
       route: "/desktop/provisioning-attempt/[attemptId]",
-    },
-    {
-      keys: ["createdAt", "updatedAt"],
-      route: "/distributions",
-    },
-    {
-      keys: ["createdAt", "updatedAt"],
-      route: "/distributions/[id]",
     },
     {
       keys: ["createdAt", "expiresAt"],
@@ -348,32 +305,21 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
       route: "/documents/by-slug/[slug]",
     },
     {
+      keys: ["closedAt", "mergedAt"],
+      route: "/entity-tags/batch/v2",
+    },
+    {
       keys: ["createdAt"],
       route: "/golden-candidates",
-    },
-    {
-      keys: ["checkedAt"],
-      route: "/insights/delivery",
-    },
-    {
-      keys: ["checkedAt"],
-      route: "/insights/utilization",
     },
     {
       keys: ["createdAt"],
       route: "/integrations/github",
     },
     {
-      keys: ["closedAt", "mergedAt", "updatedAt"],
-      route: "/integrations/github/repositories/[id]/pull-requests",
-    },
-    {
-      keys: ["createdAt"],
-      route: "/judges-analytics/[metricName]",
-    },
-    {
-      keys: [],
-      route: "/judges-analytics/artifact-counts",
+      keys: ["closedAt", "mergedAt"],
+      route:
+        "/integrations/github/issue-sync/issues/[id]/pull-requests/candidates",
     },
     {
       keys: [],
@@ -388,8 +334,8 @@ export const ENDPOINT_STRING_ONLY_DATE_KEYS: readonly EndpointStringOnlyDateKeys
       route: "/organizations/members",
     },
     {
-      keys: ["createdAt"],
-      route: "/public-keys",
+      keys: ["updatedAt"],
+      route: "/session-mesh/insights/summary",
     },
     {
       keys: ["createdAt", "updatedAt"],

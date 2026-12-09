@@ -9,16 +9,13 @@ import { Button } from "@repo/design-system/components/ui/button";
 import { AlertCircle, Loader2 } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { DataSyncLevelPicker } from "../../shared/components/data-sync-level-picker";
+import { SYNC_LEVEL_GROUP_LABEL } from "../../shared/lib/data-sync-copy";
 import {
   GuidedOnboardingBackButton,
   GuidedOnboardingStepLayout,
 } from "./guided-onboarding-step-layout";
 import type { GuidedOnboardingPhaseSource } from "./guided-onboarding-types";
-import {
-  SYNC_CONSENT_LEVELS,
-  SYNC_LEVEL_GROUP_LABEL,
-  type SyncConsentLevel,
-} from "./sync-consent";
+import { SYNC_CONSENT_LEVELS, type SyncConsentLevel } from "./sync-consent";
 
 export function GuidedOnboardingSyncStep({
   annotation,
@@ -33,24 +30,12 @@ export function GuidedOnboardingSyncStep({
 }: {
   annotation?: ReactNode;
   brand: ReactNode;
-  /**
-   * Why the last save failed, or `null`. Host-owned and rendered verbatim, so
-   * the step states the host's own reason rather than a generic one it invented.
-   */
   error: string | null;
   level: SyncConsentLevel | null;
-  /** Host content above the picker; the Web setup gate's progress (ISS-12363). */
   notice?: ReactNode;
   onBack?: () => void;
-  /**
-   * Carries the level the user actually chose. The host persists it and decides
-   * whether to advance — a failed write must leave the step on screen and
-   * retryable, because dismissing it would tell the user a choice was recorded
-   * that never reached disk.
-   */
   onContinue: (level: SyncConsentLevel) => void;
   onLevelChange: (level: SyncConsentLevel) => void;
-  /** Controlled in-flight state (host-owned): drives the spinner + disables. */
   saving: boolean;
 }) {
   return (
@@ -59,10 +44,6 @@ export function GuidedOnboardingSyncStep({
       body={
         <>
           {notice}
-          {/* Above the picker, not below it: the three cards are tall, so an
-              alert under them sits off screen at the scroll position where the
-              visitor just pressed Continue. Same `Alert` the desktop consent
-              takeover uses for the same failure. */}
           {error === null ? null : (
             <Alert className="mt-7" variant="error">
               <AlertCircle />

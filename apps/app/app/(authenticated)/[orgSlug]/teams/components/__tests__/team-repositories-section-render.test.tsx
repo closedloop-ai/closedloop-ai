@@ -2,15 +2,18 @@ import {
   type GitHubRepository,
   GitHubRepositorySource,
 } from "@repo/api/src/types/github";
+import {
+  NO_CONFIGURED_REPOSITORIES_COPY,
+  TeamRepositoriesSection,
+} from "@repo/app/teams/components/team-repositories-section";
+import type {
+  TeamModalState,
+  TeamRepositoryDraft,
+} from "@repo/app/teams/components/use-team-modal";
 import { TEAM_REPOSITORIES_LOAD_FAILURE } from "@repo/app/teams/hooks/use-team-repositories-union";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installPointerCaptureShims } from "@/__tests__/helpers/pointer-capture-shims";
-import {
-  NO_CONFIGURED_REPOSITORIES_COPY,
-  TeamRepositoriesSection,
-} from "../team-repositories-section";
-import type { TeamModalState, TeamRepositoryDraft } from "../use-team-modal";
 
 installPointerCaptureShims();
 
@@ -192,8 +195,6 @@ describe("TeamRepositoriesSection", () => {
     expect(screen.queryByText(ADD_ONE_ABOVE_REGEX)).not.toBeInTheDocument();
   });
 
-  // ISS-9895. The failure and the genuine empty team assert the same two
-  // locators, so neither can pass by rendering the other's state.
   it("names a failed repositories read instead of claiming the team has none", () => {
     renderSection(
       makeState({ configuredReposUnavailable: true, repoDrafts: null })
@@ -207,8 +208,6 @@ describe("TeamRepositoriesSection", () => {
     ).toBeNull();
   });
 
-  // Review of #8040. A repo picked while the read had failed stays picked; once
-  // the recovered baseline holds that repo, Add must not stage it a second time.
   it("does not re-add a picked repository the recovered baseline already holds", async () => {
     const stageAddRepo = vi.fn();
     const { rerender } = await pickDuringFailedRead(stageAddRepo);
@@ -226,8 +225,6 @@ describe("TeamRepositoriesSection", () => {
     expect(stageAddRepo).not.toHaveBeenCalled();
   });
 
-  // Review of #8040. That stale pick is cleared, not hidden: removing the
-  // recovered repo offers it again, and it must come back unpicked.
   it("does not bring the pick back when the recovered repository is removed", async () => {
     const stageRemoveRepo = vi.fn();
     const { rerender } = await pickDuringFailedRead();
@@ -435,7 +432,6 @@ describe("TeamRepositoriesSection", () => {
   });
 });
 
-/** Picks the org's one repo while the configured-repositories read has failed. */
 async function pickDuringFailedRead(stageAddRepo = vi.fn()) {
   mockUseGitHubRepositories.mockReturnValue({
     data: [githubRepo()],

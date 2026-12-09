@@ -7,7 +7,6 @@ const ownerFramePattern =
   /^\s*at ClaudeCodeTelemetrySyncService\.start \((.+):(\d+):(\d+)\)$/;
 const canonicalCadence = 15_000;
 
-/** Resolve the supported entry supplied by the real Electron launcher. */
 function desktopFromMainArgs(argv) {
   const entries = argv.filter(
     (arg) =>
@@ -30,7 +29,6 @@ function desktopFromMainArgs(argv) {
   return desktop;
 }
 
-/** Qualify the current callback against its actual built class and call site. */
 function createOwnerQualifier(desktop) {
   const desktopRequire = createRequire(path.join(desktop, "package.json"));
   const ts = desktopRequire("typescript6");

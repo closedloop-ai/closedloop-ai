@@ -34,8 +34,6 @@ describe("InfoHint (FEA-3819)", () => {
     renderInfoHint();
     const trigger = screen.getByRole("button", { name: LABEL });
 
-    // A key press marks the modality as keyboard, so the focus that follows is a
-    // genuine keyboard focus that reveals the hint.
     fireEvent.keyDown(trigger, { key: "Tab" });
     fireEvent.focus(trigger);
     const dialog = await screen.findByRole("dialog", { name: LABEL });
@@ -49,10 +47,6 @@ describe("InfoHint (FEA-3819)", () => {
     renderInfoHint();
     const trigger = screen.getByRole("button", { name: LABEL });
 
-    // A pointer interaction sets the modality to pointer; a focus that then lands
-    // on the trigger programmatically — as a modal's focus-trap does — must NOT
-    // open the hint, or its Radix layer would swallow the modal's Escape (the
-    // insights expand-modal regression).
     fireEvent.pointerDown(document.body, { pointerType: "mouse" });
     trigger.focus();
     fireEvent.focus(trigger);
@@ -64,14 +58,11 @@ describe("InfoHint (FEA-3819)", () => {
     renderInfoHint();
     const trigger = screen.getByRole("button", { name: LABEL });
 
-    // A real tap fires pointerdown then a click; the click owns activation, so
-    // the two together must open exactly once (never pin-then-unpin).
     fireEvent.pointerDown(trigger, { pointerType: "touch" });
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: LABEL });
     expect(dialog.textContent).toContain(BODY);
 
-    // Tapping again closes it.
     fireEvent.pointerDown(trigger, { pointerType: "touch" });
     fireEvent.click(trigger);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -79,8 +70,6 @@ describe("InfoHint (FEA-3819)", () => {
 
   it("widens the trigger hit area past the glyph strokes", () => {
     renderInfoHint();
-    // Horizontal padding on the trigger is what lets a hover land on the
-    // whitespace around the "i", not only its strokes (the reported friction).
     expect(screen.getByRole("button", { name: LABEL }).className).toContain(
       "px-1.5"
     );

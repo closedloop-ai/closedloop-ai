@@ -20,10 +20,6 @@ const buttonVariants = cva(
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "hover:bg-muted hover:text-foreground",
         link: "text-primary underline-offset-4 hover:underline",
-        // The same affordance as `link` in the foreground tone, for an
-        // inline link inside running text that should read as part of the
-        // sentence rather than as a brand-colored call to action — e.g. the
-        // "Sign up" prompt on the Login surface, next to plain body copy.
         linkForeground: "text-foreground underline-offset-4 hover:underline",
       },
       size: {
@@ -44,23 +40,9 @@ const buttonVariants = cva(
 
 export type ButtonProps = React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
-    /**
-     * Render as the child element instead of a `<button>`, keeping this
-     * component's styling. Use to make a link (e.g. `<a>` or a routed
-     * `Link`) look like a button, rather than nesting a real button
-     * inside an anchor.
-     */
     asChild?: boolean
   }
 
-/**
- * Triggers an in-page action: submitting a form, running a command, or
- * confirming/canceling a dialog. For navigation to another route, pair
- * `asChild` with a real link rather than relying on the `link` variant
- * alone.
- *
- * @summary triggers an in-page action; use `asChild` to render as a link
- */
 function Button({
   className,
   variant,

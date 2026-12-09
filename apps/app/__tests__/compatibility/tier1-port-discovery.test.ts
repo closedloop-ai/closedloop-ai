@@ -5,8 +5,6 @@ import {
 } from "@repo/shared-platform/detection-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Helpers
-
 const PROBE_PORTS = [19_432, 19_433, 19_434, 19_435] as const;
 
 function makeHealthPayload(port: number, overrides?: Record<string, unknown>) {
@@ -31,8 +29,6 @@ function makeOkResponse(port: number, overrides?: Record<string, unknown>) {
 function makeNetworkError() {
   return Promise.reject(new TypeError("fetch failed"));
 }
-
-// Tests
 
 describe("tier1-port-discovery: detection-store port scanning", () => {
   beforeEach(() => {
@@ -100,7 +96,6 @@ describe("tier1-port-discovery: detection-store port scanning", () => {
     const firstResult = await ensureGatewayDetection();
     const secondResult = await ensureGatewayDetection();
 
-    // fetch should only have been called once — cache is still valid
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(firstResult).toBe(secondResult);
     expect(secondResult.detected).toBe(true);
@@ -154,7 +149,6 @@ describe("tier1-port-discovery: detection-store port scanning", () => {
       "fetch",
       vi.fn((url: string) => {
         if (url === `http://localhost:${PROBE_PORTS[0]}/health`) {
-          // ok HTTP status but invalid body shape
           return Promise.resolve({
             ok: true,
             json: () =>
@@ -181,7 +175,6 @@ describe("tier1-port-discovery: detection-store port scanning", () => {
       "fetch",
       vi.fn((url: string) => {
         if (url === `http://localhost:${PROBE_PORTS[0]}/health`) {
-          // returns a port mismatch — should be skipped
           return Promise.resolve(makeOkResponse(PROBE_PORTS[1]));
         }
         if (url === `http://localhost:${PROBE_PORTS[1]}/health`) {
@@ -206,14 +199,11 @@ describe("tier1-port-discovery: detection-store port scanning", () => {
 
     vi.stubGlobal("fetch", mockFetch);
 
-    // First detection — populates cache
     await ensureGatewayDetection();
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
-    // Reset clears cache
     resetGatewayDetectionForTests();
 
-    // Second detection — cache was cleared, should re-probe
     await ensureGatewayDetection();
     expect(mockFetch).toHaveBeenCalledTimes(2);
 

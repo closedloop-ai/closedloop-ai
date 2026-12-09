@@ -1,15 +1,7 @@
-/**
- * Drift guard (ISS-11161) for the published `GET /documents` `offset` bound.
- *
- * `apps/web/content/docs/api-reference/openapi.json` documents this endpoint by
- * hand, so a `maximum` there compiles into a generated client that refuses to
- * send a deeper page. Mirrors `openapi-tags-params.test.ts`: the expectation
- * comes from running the route's validator, never from the spec under test.
- */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { findDocumentsQueryValidator } from "@/app/documents/validators";
+import { findDocumentsQueryValidator } from "@/app/documents/document-list-validators";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../../..");
 const openApiPath = path.join(
@@ -58,11 +50,6 @@ describe("openapi GET /documents offset", () => {
   });
 });
 
-/**
- * The largest offset the validator accepts, found by bisection, or `undefined`
- * when it accepts every safe integer (zod's `.int()` bound). Probing a fixed
- * point just past one known ceiling misses any later, larger one.
- */
 function validatorMaximumOffset(): number | undefined {
   if (validatorAcceptsOffset(Number.MAX_SAFE_INTEGER)) {
     return;

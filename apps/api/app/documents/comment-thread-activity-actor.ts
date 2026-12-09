@@ -5,38 +5,26 @@ import {
 import { isHumanGitHubActor } from "@repo/api/src/types/branch-identity";
 import { ThreadSource } from "@repo/api/src/types/comment";
 import { GitHubActorType } from "@repo/api/src/types/github-actor";
-import { parseGitHubAuthorProviderDetailActorType } from "@/app/comments/github-author-provider-detail";
+import {
+  githubAuthorDisplayName,
+  parseGitHubAuthorProviderDetailActorType,
+} from "@/app/comments/github-author-provider-detail";
 
-/** The columns {@link commentThreadActivityActor} reads off a thread row. */
 export type CommentThreadActorRow = {
   createdById: string | null;
   source: string;
-  /** The first live comment only: the author who opened the thread. */
   comments: readonly {
     authorId: string;
     githubProjection: {
-      externalAuthor: { providerDetail: unknown } | null;
+      externalAuthor: {
+        providerDetail: unknown;
+        providerLogin: string;
+        displayName: string | null;
+      } | null;
     } | null;
   }[];
 };
 
-/**
- * The actor of one projected comment thread (ISS-11004).
- *
- * A native thread keeps its recorded creator. A GitHub thread has none
- * (`createdById` is never set by the projection), so it is attributed to the
- * org user its root comment's GitHub author resolved to — a linked member or
- * that author's shadow user — and classified from the stored GitHub actor type
- * (operator ruling on PR #8562, 2026-10-08):
- * - `Bot` is `agent`, the feed's "automated caller" kind;
- * - `User`, `Mannequin` and `EnterpriseUserAccount` are `human`
- *   ({@link isHumanGitHubActor}).
- *
- * Without that evidence (no stored actor type, `Organization`, `unknown`) the
- * contract has no kind for "an external account of unknown type", so the row
- * keeps its earlier shape, `human` with no id, rather than naming an account it
- * cannot classify.
- */
 export function commentThreadActivityActor(
   row: CommentThreadActorRow
 ): ActivityFeedActor {
@@ -44,14 +32,17 @@ export function commentThreadActivityActor(
     return { kind: ActivityFeedActorKind.Human, id: row.createdById };
   }
   const [root] = row.comments;
+  const author = root?.githubProjection?.externalAuthor;
   const actorType = parseGitHubAuthorProviderDetailActorType(
-    root?.githubProjection?.externalAuthor?.providerDetail
+    author?.providerDetail
   );
+  const externalName = author ? githubAuthorDisplayName(author) : undefined;
+  const named = externalName ? { externalName } : {};
   if (root && actorType === GitHubActorType.Bot) {
-    return { kind: ActivityFeedActorKind.Agent, id: root.authorId };
+    return { kind: ActivityFeedActorKind.Agent, id: root.authorId, ...named };
   }
   if (root && isHumanGitHubActor(actorType)) {
-    return { kind: ActivityFeedActorKind.Human, id: root.authorId };
+    return { kind: ActivityFeedActorKind.Human, id: root.authorId, ...named };
   }
-  return { kind: ActivityFeedActorKind.Human, id: row.createdById };
+  return { kind: ActivityFeedActorKind.Human, id: row.createdById, ...named };
 }

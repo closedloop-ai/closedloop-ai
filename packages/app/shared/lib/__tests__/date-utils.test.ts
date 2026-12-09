@@ -7,6 +7,7 @@ import {
   formatDateForInput,
   formatDateTime,
   formatDateTimeOrFallback,
+  formatMonthDay,
   formatRelativeTime,
   formatRelativeTimeOrFallback,
   formatTime,
@@ -18,7 +19,7 @@ describe("parseDateLocal", () => {
   it("parses a date-only string as local midnight (no timezone shift)", () => {
     const result = parseDateLocal("2026-03-12");
     expect(result.getFullYear()).toBe(2026);
-    expect(result.getMonth()).toBe(2); // March, zero-indexed
+    expect(result.getMonth()).toBe(2);
     expect(result.getDate()).toBe(12);
     expect(result.getHours()).toBe(0);
     expect(result.getMinutes()).toBe(0);
@@ -151,6 +152,27 @@ describe("absolute date formatters", () => {
     expect(formatRelativeTime("2026-01-01T01:30:00.000Z")).toBe("Dec 31, 2025");
 
     vi.useRealTimers();
+  });
+
+  it("formats month and day, adding the year only outside now's year", () => {
+    process.env.TZ = "America/New_York";
+    const now = new Date("2026-11-25T15:00:00.000Z");
+
+    expect(formatMonthDay("2026-08-27T14:00:00.000Z", { now })).toBe("Aug 27");
+    expect(formatMonthDay("2025-08-27T14:00:00.000Z", { now })).toBe(
+      "Aug 27, 2025"
+    );
+  });
+
+  it("takes the month, day and year from the viewer's time zone", () => {
+    process.env.TZ = "America/New_York";
+    const now = new Date("2026-01-01T12:00:00.000Z");
+
+    expect(formatMonthDay("2026-01-01T01:30:00.000Z", { now })).toBe(
+      "Dec 31, 2025"
+    );
+    process.env.TZ = "Asia/Tokyo";
+    expect(formatMonthDay("2026-01-01T01:30:00.000Z", { now })).toBe("Jan 1");
   });
 
   it("formats viewer-local time without seconds by default", () => {

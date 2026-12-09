@@ -34,14 +34,6 @@ const ENTRYPOINT = path.join(
   "generate-migrations-manifest.mjs"
 );
 
-/**
- * The entrypoint reads the migration tree and writes one module; anything
- * approaching this is a hang, not a slow machine. node:test's own `timeout`
- * cannot interrupt `spawnSync` (it blocks this worker's event loop), so the
- * child gets its own deadline and the case a strictly larger one — the case can
- * run the entrypoint twice, and a per-case budget that merely MATCHED the
- * child's would expire before the second child's deadline could report.
- */
 const SPAWN_TIMEOUT_MS = 30_000;
 const CASE_TIMEOUT_MS = 120_000;
 
@@ -70,7 +62,6 @@ const LEGACY_RELATIVE = path.join(
 );
 const MIGRATIONS_RELATIVE = path.join("prisma", "migrations");
 
-// sha256 of the exact bytes below, computed independently of the generator.
 const KNOWN_SQL = "-- ISS-5303 known bytes\nSELECT 1;\n";
 const KNOWN_SQL_SHA256 =
   "84382aac1d5151428c29972f78a020ce409bf7874aea2a261fa33a3a2b0c4d64";
@@ -86,9 +77,6 @@ type Fixture = {
   outFile: string;
 };
 
-// `realpathSync` because the message assertions below compare rendered
-// `path.relative(appDir, …)` output, and an unresolved symlinked tmpdir (macOS
-// /var -> /private/var) would make every one of them fail for the wrong reason.
 function createFixture(): Fixture {
   const appDir = realpathSync(
     mkdtempSync(path.join(tmpdir(), "iss5303-manifest-"))
@@ -120,9 +108,6 @@ function runEntrypoint(): {
     killSignal: "SIGKILL",
     timeout: SPAWN_TIMEOUT_MS,
   });
-  // spawnSync reports a launch failure — and a `timeout` kill — on `.error`
-  // rather than throwing, so without this a missing entrypoint or a wedged
-  // child surfaces as a confusing null status and an empty stdout.
   if (result.error) {
     throw new Error(
       `generate-migrations-manifest did not exit on its own: ${result.error.message}`
@@ -143,8 +128,6 @@ afterAll(() => {
 
 describe("ISS-5303: the embedded-migrations generator's file guards", () => {
   test("rejects a symlinked migration.sql", () => {
-    // The embedded SQL runs at app boot, so a migration.sql that is a symlink
-    // could point the packaged app at content nobody reviewed.
     const fixture = createFixture();
     addMigration(fixture, "0001_real", "-- real\n");
     const linkedDir = path.join(fixture.migrationsDir, "0002_linked");
@@ -184,25 +167,16 @@ describe("ISS-5303: the embedded-migrations generator's file guards", () => {
       "dir"
     );
 
-    // Layer one: readdir reports a symlinked directory as a symlink, not a
-    // directory, so the scan never yields the name in the first place.
     assert.deepEqual(readMigrationDirNames(fixture.migrationsDir), [
       "0001_real",
     ]);
 
-    // Layer two, which is the one under test: lstat on a migration.sql reached
-    // THROUGH a symlinked directory follows the intermediate link and reports a
-    // regular, non-symlink file, so the check above it passes. Only the
-    // realpath comparison stops the escape, and it must fire for any name a
-    // caller hands in.
     assert.throws(() => buildMigrationEntries(["0002_escape"], fixture), {
       message: `generate-migrations-manifest: ${path.join(MIGRATIONS_RELATIVE, "0002_escape", "migration.sql")} resolves outside ${MIGRATIONS_RELATIVE}`,
     });
   });
 
   test("refuses to emit a manifest for an empty migrations directory", () => {
-    // An empty manifest is not a valid degraded state: it would ship an app
-    // whose runtime runner believes it has nothing to apply.
     const fixture = createFixture();
     const expected = {
       message: `generate-migrations-manifest: no migrations found in ${fixture.migrationsDir}`,
@@ -236,9 +210,6 @@ describe("ISS-5303: the embedded-migrations manifest contents", () => {
 
   test("orders migrations with the shared compareMigrationDirNames comparator", () => {
     const fixture = createFixture();
-    // The FEA-2030 timestamp-prefixed migration sorts at its legacy 0004 slot,
-    // and the second 0011_ migration sorts at 0012. Both are immutable, so the
-    // order only comes out right if the comparator is used.
     for (const name of [
       "0005_e",
       "0001_a",
@@ -248,8 +219,6 @@ describe("ISS-5303: the embedded-migrations manifest contents", () => {
     ]) {
       addMigration(fixture, name, `-- ${name}\n`);
     }
-    // The real prisma/migrations carries a migration_lock.toml alongside the
-    // directories; it must not become a manifest entry.
     writeFileSync(
       path.join(fixture.migrationsDir, "migration_lock.toml"),
       'provider = "sqlite"\n',
@@ -265,8 +234,6 @@ describe("ISS-5303: the embedded-migrations manifest contents", () => {
       "0011_clear_default_branch_pr_poison",
       "0011_session_activity_segments",
     ]);
-    // A plain lexicographic sort strands the timestamp-prefixed migration at
-    // the end, after every 00NN_ migration that already ran before it.
     assert.notDeepEqual([...ordered].sort(), ordered);
   });
 
@@ -298,9 +265,6 @@ export const MIGRATIONS: readonly EmbeddedMigration[] = [
   });
 
   test("escapes SQL so the generated module stays parseable", () => {
-    // Real migrations contain newlines and quoted identifiers. An unescaped
-    // one would emit a .ts file that does not compile, and the failure would
-    // surface as an unrelated typecheck error three steps later.
     const fixture = createFixture();
     addMigration(fixture, "0001_quotes", '-- "quoted"\nSELECT 1;\n');
 
@@ -387,8 +351,6 @@ export const MIGRATIONS: readonly EmbeddedMigration[] = [
 
 describe("ISS-5303: the ISS-5185 legacy manifest heal", () => {
   test("targets the pre-ISS-5185 path, not the live output", () => {
-    // Pointing the heal at the current output would delete the artifact the
-    // build just produced, on every prebuild.
     const fixture = createFixture();
 
     assert.equal(
@@ -414,8 +376,6 @@ describe("ISS-5303: the ISS-5185 legacy manifest heal", () => {
   });
 
   test("tolerates a missing legacy manifest", () => {
-    // The normal case on a fresh checkout. A throw here would fail prebuild,
-    // and prebuild gates build, typecheck and test.
     const fixture = createFixture();
     const lines: string[] = [];
 
@@ -448,8 +408,6 @@ describe("ISS-5303: the ISS-5185 legacy manifest heal", () => {
   });
 
   test("runs as part of a full generate", () => {
-    // The heal is easy to drop when the entrypoint is refactored; a lib test
-    // that only calls healLegacyManifest directly would not notice.
     const fixture = createFixture();
     addMigration(fixture, "0001_a", "-- a\n");
     const legacy = legacyManifestPath(fixture.appDir);
@@ -475,10 +433,6 @@ describe("ISS-5303: scripts/generate-migrations-manifest.mjs wiring", () => {
       })
     );
 
-    // `pnpm prebuild` runs ahead of `test:node`, so the manifest on disk is
-    // normally already current and this branch is a no-op. It only fires when
-    // the suite is run without prebuild, and exists so the assertion below
-    // can demand the exact "unchanged" line rather than accepting either.
     if (
       !existsSync(REAL_OUT_FILE) ||
       readFileSync(REAL_OUT_FILE, "utf8") !== expected
@@ -491,15 +445,10 @@ describe("ISS-5303: scripts/generate-migrations-manifest.mjs wiring", () => {
 
     assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
-    // Deleting the lib call from the entrypoint empties stdout, and pointing
-    // it at anything but the real prisma/migrations changes the count or
-    // throws.
     assert.equal(
       result.stdout,
       `generate-migrations-manifest: unchanged (${migrationNames.length} migration(s))\n`
     );
-    // Byte-for-byte: the shipped manifest is exactly what the lib renders for
-    // the real migrations, and running the entrypoint again does not move it.
     assert.deepEqual(readFileSync(REAL_OUT_FILE), before);
     assert.equal(before.toString("utf8"), expected);
   });

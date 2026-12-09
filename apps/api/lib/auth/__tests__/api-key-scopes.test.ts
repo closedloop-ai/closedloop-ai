@@ -1,11 +1,3 @@
-/**
- * ISS-4905: `hasApiKeyScopes` is the scope gate every `withApiKeyAuth` route
- * with `requiredScopes` runs through. It used to substitute the FULL scope set
- * (`context.apiKeyScopes ?? [...API_KEY_SCOPES]`, `admin` included) whenever the
- * scope list was absent — a fail-open authorization default. These tests pin the
- * fail-closed behavior and the monitored log that surfaces the corrupt row.
- */
-
 import { API_KEY_SCOPES_UNRESOLVABLE_EVENT } from "@repo/api/src/utils/api-key-scope-resolution";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

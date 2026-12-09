@@ -1,11 +1,8 @@
-import { useCanFlagParsingBug } from "@repo/app/agents/data-source/parsing-bug-flag-provider";
+import { useCanFlagParsingBug } from "@repo/app/shared/components/session-trace/parsing-bug-flag-provider";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DesktopAuthState } from "../types/desktop-api";
 
-// FEA-4347: the desktop surface adapter resolves staff-ness from the signed-in
-// desktop identity's email (fetched over the main-process bridge) and injects it
-// into the shared parsing-bug-flag context.
 const { useDesktopAuthMock } = vi.hoisted(() => ({
   useDesktopAuthMock: vi.fn(),
 }));
@@ -14,7 +11,6 @@ vi.mock("../shared-agent-sessions/desktop-auth-provider", () => ({
   useDesktopAuth: useDesktopAuthMock,
 }));
 
-// Imported after the mock is declared (vi.mock is hoisted).
 const { DesktopParsingBugFlagProvider } = await import(
   "../shared-agent-sessions/desktop-parsing-bug-flag-provider"
 );
@@ -113,7 +109,6 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
     stubIdentity("user@acme.com");
     renderProvider();
 
-    // The identity resolves asynchronously; assert it never flips to staff.
     await waitFor(() =>
       expect(window.desktopApi.getDesktopIdentity).toHaveBeenCalled()
     );
@@ -130,19 +125,14 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
   });
 
   it("retries the staff lookup when connectivity returns (started offline)", async () => {
-    // A staff session that boots offline (or whose first identity request never
-    // completed) must regain the checkbox once connectivity returns, without a
-    // reload — DesktopAppCoreModeStack preserves these children across the flip.
     useDesktopAuthMock.mockReturnValue({ state: AUTHENTICATED });
     stubIdentity("dev@closedloop.ai");
     setOnLine(false);
     renderProvider();
 
-    // Offline: the lookup is skipped and the affordance stays hidden.
     expect(screen.getByTestId("can-flag").textContent).toBe("false");
     expect(window.desktopApi.getDesktopIdentity).not.toHaveBeenCalled();
 
-    // Connectivity returns: useOnlineStatus re-renders and the effect re-runs.
     setOnLine(true);
     act(() => {
       window.dispatchEvent(new Event("online"));
@@ -155,9 +145,6 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
   });
 
   it("drops the staff flag immediately on a staff→customer account switch", async () => {
-    // DesktopAppCoreModeStack preserves this subtree across auth changes. A
-    // stale `true` from the previous (staff) account must not linger — and must
-    // never survive a lookup that resolves for the *new* customer account.
     useDesktopAuthMock.mockReturnValue({ state: AUTHENTICATED });
     stubIdentity("dev@closedloop.ai", "user-1");
     const { rerender } = renderProvider();
@@ -166,9 +153,6 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
       expect(screen.getByTestId("can-flag").textContent).toBe("true")
     );
 
-    // Switch to a customer account. The next identity fetch resolves for the
-    // new user (user-2, non-staff email); the flag must be false the moment the
-    // authed user changes and stay false after the lookup lands.
     useDesktopAuthMock.mockReturnValue({ state: AUTHENTICATED_CUSTOMER });
     stubIdentity("user@acme.com", "user-2");
     rerender(
@@ -177,7 +161,6 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
       </DesktopParsingBugFlagProvider>
     );
 
-    // No stale-true window: the reset is synchronous on the auth change.
     expect(screen.getByTestId("can-flag").textContent).toBe("false");
     await waitFor(() =>
       expect(window.desktopApi.getDesktopIdentity).toHaveBeenCalled()
@@ -186,8 +169,6 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
   });
 
   it("ignores a late identity reply that belongs to a prior account", async () => {
-    // A slow getDesktopIdentity for the previous staff user resolving after a
-    // switch must not grant staff to the current customer account.
     let resolveStaff: ((v: unknown) => void) | undefined;
     const getDesktopIdentity = vi
       .fn()
@@ -215,7 +196,6 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
     useDesktopAuthMock.mockReturnValue({ state: AUTHENTICATED });
     const { rerender } = renderProvider();
 
-    // Switch to the customer account before the staff lookup resolves.
     useDesktopAuthMock.mockReturnValue({ state: AUTHENTICATED_CUSTOMER });
     rerender(
       <DesktopParsingBugFlagProvider>
@@ -223,8 +203,6 @@ describe("DesktopParsingBugFlagProvider (desktop adapter, FEA-4347)", () => {
       </DesktopParsingBugFlagProvider>
     );
 
-    // The stale staff reply lands now — but it is for user-1, not the current
-    // user-2, so the correlation guard drops it.
     act(() => {
       resolveStaff?.({
         userId: "user-1",

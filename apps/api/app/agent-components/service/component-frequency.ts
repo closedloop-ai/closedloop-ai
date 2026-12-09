@@ -12,13 +12,6 @@ const frequencyCountSchema = z
   .max(Number.MAX_SAFE_INTEGER);
 const frequencyWindowSchema = z.number().int().min(1).max(365);
 
-/**
- * ISS-12645: reuse component usage attribution and the existing frequency
- * session-start-day definition. PR #8980 review (tamsinb): the query count no
- * longer depends on the window. One aggregate over the whole window sums each
- * session's usage, and one grouped statement buckets those sums by UTC
- * session-start day, matching the desktop twin's `GROUP BY date(started_at)`.
- */
 export async function readComponentFrequency(
   organizationId: string,
   slug: string,
@@ -84,5 +77,4 @@ export async function readComponentFrequency(
   return { windowDays, points };
 }
 
-/** `session_started_at` is a UTC `timestamp without time zone`. */
 type DayRow = { day: string; invocations: bigint };

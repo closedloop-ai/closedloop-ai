@@ -4,7 +4,6 @@ import { ArtifactStatusVocabulary } from "@repo/api/src/types/artifact-status-co
 import { ARTIFACT_STATUS_DISPLAY_LABELS } from "@repo/api/src/types/artifact-status-display";
 import { artifactStatusRootRank } from "@repo/api/src/types/artifact-status-rank";
 import { BranchStatus } from "@repo/api/src/types/branch";
-import { Priority } from "@repo/api/src/types/common";
 import {
   DocumentStatus,
   DocumentType,
@@ -64,6 +63,11 @@ import {
   genericArtifactStatusRaw,
 } from "@repo/app/shared/components/generic-artifact-surface/generic-artifact-status";
 import {
+  ARTIFACT_GROUP_NO_VALUE,
+  isUnknownStatusRoot,
+  unknownStatusGroupDefinition,
+} from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
+import {
   DocumentColumn,
   type DocumentColumn as DocumentColumnValue,
 } from "@repo/app/shared/hooks/use-column-visibility";
@@ -74,6 +78,7 @@ import {
   sessionStatusFacet,
 } from "@repo/app/shared/lib/artifact-status-adapter";
 import { formatRelativeTimeOrFallback } from "@repo/app/shared/lib/date-utils";
+import { PRIORITY_OPTIONS_HIGHEST_FIRST } from "@repo/app/shared/lib/priority-constants";
 import {
   getUserDisplayName,
   UNASSIGNED_ASSIGNEE_LABEL,
@@ -96,7 +101,6 @@ export function projectBoardVisibleFields(
   > = {
     [DocumentColumn.Assignee]: ProjectArtifactBoardField.Owner,
     [DocumentColumn.Priority]: ProjectArtifactBoardField.Priority,
-    [DocumentColumn.Tags]: ProjectArtifactBoardField.Tags,
     [DocumentColumn.Type]: ProjectArtifactBoardField.Type,
     [DocumentColumn.Updated]: ProjectArtifactBoardField.Updated,
   };
@@ -109,18 +113,14 @@ export function projectBoardVisibleFields(
   return [...new Set(fields)];
 }
 
-/**
- * The portable project page's Options columns as card fields (ISS-12929,
- * 724-F4): every column the project list shares with the card catalog,
- * including the PRD-595 baseline Collaborators, Related Sessions, Comments and
- * Current version, in catalog order. Status always leads, as in
- * {@link projectBoardVisibleFields}.
- */
 export function projectBoardFieldsFromListColumns(
   visibleColumnIds: ReadonlySet<string>
 ): ProjectArtifactBoardFieldValue[] {
   const fields: ProjectArtifactBoardFieldValue[] = [
     ProjectArtifactBoardField.Status,
+    ProjectArtifactBoardField.Owner,
+    ProjectArtifactBoardField.Priority,
+    ProjectArtifactBoardField.Updated,
   ];
   for (const field of PROJECT_ARTIFACT_BOARD_FIELDS) {
     const columnId = PROJECT_LIST_COLUMN_BY_BOARD_FIELD[field.id];
@@ -149,20 +149,20 @@ export function projectBoardItems(
 
 export function projectBoardLanes(
   items: readonly ArtifactBoardItem[],
-  groupBy: GroupByModeValue
+  groupBy: GroupByModeValue,
+  server: ProjectBoardServerLanes = NO_SERVER_LANES
 ) {
   const roots = items.filter((item) => item.id === item.rootId);
-  const laneIds = projectBoardLaneIds(roots, groupBy);
+  const laneIds = projectBoardLaneIds(roots, groupBy, server.laneIds);
   return laneIds.map((laneId) => ({
     id: laneId,
-    label: laneLabel(laneId, roots, groupBy),
+    label: laneLabel(laneId, roots, groupBy, server.ownerLabel),
     rootIds: roots
       .filter((item) => item.laneId === laneId)
       .map((item) => item.id),
   }));
 }
 
-/** Status-root presentation for the project board; persisted status remains raw. */
 export function projectBoardSharedStatusItems(
   treeData: ProjectTreeDetailsResponse
 ): ArtifactBoardItem[] {
@@ -187,33 +187,42 @@ export function projectBoardSharedStatusItems(
   return items;
 }
 
-/** Five shared root lanes in the same semantic order as status list grouping. */
 export function projectBoardSharedStatusLanes(
   items: readonly ArtifactBoardItem[],
-  orderedRootIds: readonly string[]
+  orderedRootIds: readonly string[],
+  serverRootCounts: ReadonlyMap<string, number> = new Map()
 ) {
   const roots = items.filter((item) => item.id === item.rootId);
   const responseRank = new Map(orderedRootIds.map((id, index) => [id, index]));
-  return Object.values(ARTIFACT_STATUS_ROOT)
+  const laneOf = (id: string, label: string) => ({
+    id,
+    label,
+    rootIds: roots
+      .filter((item) => item.laneId === id)
+      .sort(
+        (left, right) =>
+          (responseRank.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+          (responseRank.get(right.id) ?? Number.MAX_SAFE_INTEGER)
+      )
+      .map((item) => item.id),
+  });
+  const rootLanes = Object.values(ARTIFACT_STATUS_ROOT)
     .sort(
       (left, right) =>
         artifactStatusRootRank(left) - artifactStatusRootRank(right)
     )
-    .map((id) => ({
-      id,
-      label: ARTIFACT_STATUS_DISPLAY_LABELS[id],
-      rootIds: roots
-        .filter((item) => item.laneId === id)
-        .sort(
-          (left, right) =>
-            (responseRank.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
-            (responseRank.get(right.id) ?? Number.MAX_SAFE_INTEGER)
-        )
-        .map((item) => item.id),
-    }));
+    .map((id) => laneOf(id, ARTIFACT_STATUS_DISPLAY_LABELS[id]));
+  const unknownLoaded = roots.some((item) => isUnknownStatusRoot(item.laneId));
+  const unknownCounted = [...serverRootCounts].some(
+    ([root, count]) => isUnknownStatusRoot(root) && count > 0
+  );
+  if (!(unknownLoaded || unknownCounted)) {
+    return rootLanes;
+  }
+  const unknown = unknownStatusGroupDefinition();
+  return [...rootLanes, laneOf(unknown.key, unknown.label)];
 }
 
-/** Resolve a shared lane to one allowed raw status per selected root. */
 export function projectBoardSharedStatusTargets(
   treeData: ProjectTreeDetailsResponse,
   rootIds: readonly string[],
@@ -260,7 +269,6 @@ export function projectBoardSharedStatusTargets(
   return rootIds.length > 0 ? targets : null;
 }
 
-/** Fold a raw server lane for whole-population count aggregation. */
 export function projectBoardSharedStatusRootFromRaw(raw: string): string {
   if (Object.values(DocumentStatus).some((status) => status === raw)) {
     return artifactStatusFacet(ArtifactStatusVocabulary.Document, raw)
@@ -283,7 +291,9 @@ export function projectBoardSharedStatusRootFromRaw(raw: string): string {
   return branchPullRequestStatusFacet(raw).normalized.root;
 }
 
-function projectBoardSharedStatusRoot(artifact: DetailedArtifact): string {
+export function projectBoardSharedStatusRoot(
+  artifact: DetailedArtifact
+): string {
   if (artifact.type === ArtifactType.Document && artifact.subtype) {
     return documentStatusFacet(
       documentTypeFromSubtype(artifact.subtype),
@@ -296,7 +306,6 @@ function projectBoardSharedStatusRoot(artifact: DetailedArtifact): string {
   return projectBoardSharedStatusRootFromRaw(artifact.status);
 }
 
-/** Apply a persisted lane preference without dropping lanes unknown to it. */
 export function orderProjectBoardLanes<T extends { id: string }>(
   lanes: readonly T[],
   laneOrder: readonly string[]
@@ -321,7 +330,6 @@ export function orderProjectBoardLanes<T extends { id: string }>(
     .map(({ lane }) => lane);
 }
 
-/** Cross-lane grouping changes remain available when manual in-lane order is off. */
 export function projectBoardManualOrderAllowsTarget(
   item: Pick<ArtifactBoardItem, "laneId">,
   target: ArtifactBoardMoveTarget,
@@ -368,7 +376,6 @@ export function boardMoveRequest(input: {
   });
 }
 
-/** The placement fence for a move made from the rendered board page. */
 export function boardRenderedProjectVersions(
   projectId: string,
   projectVersion: string | undefined
@@ -376,7 +383,6 @@ export function boardRenderedProjectVersions(
   return projectVersion ? { [projectId]: projectVersion } : undefined;
 }
 
-/** Resolve the canonical optional transition/capacity result for every UI path. */
 export function projectBoardLanePolicyResult(input: {
   expectedPolicyRevision?: string;
   items: readonly ArtifactBoardItem[];
@@ -447,10 +453,6 @@ export function projectBoardSelection(
   );
 }
 
-/**
- * ISS-12905: names a drop target by its lane label or reference card title,
- * never by id, because the board announces it to screen readers.
- */
 export function projectBoardDropTargetLabeler(
   items: readonly ArtifactBoardItem[],
   lanes: readonly ArtifactBoardLane[]
@@ -501,29 +503,39 @@ function projectBoardItem(
 function laneLabel(
   laneId: string,
   roots: readonly ArtifactBoardItem[],
-  groupBy: GroupByModeValue
+  groupBy: GroupByModeValue,
+  ownerLabel: ProjectBoardServerLanes["ownerLabel"]
 ) {
   if (groupBy === GroupByMode.Status) {
     return ARTIFACT_STATUS_LABELS[laneId] ?? laneId;
   }
   if (groupBy === GroupByMode.Priority) {
-    return priorityLabel(
-      laneId === PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID ? null : laneId
-    );
+    return laneId === PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID
+      ? ARTIFACT_GROUP_NO_VALUE
+      : priorityLabel(laneId);
   }
   if (groupBy === GroupByMode.None) {
     return "All Artifacts";
   }
+  const loadedOwner = roots
+    .find((item) => item.laneId === laneId)
+    ?.fieldValues.owner?.toString();
+  if (loadedOwner !== undefined) {
+    return loadedOwner;
+  }
+  if (laneId === PROJECT_ARTIFACT_BOARD_UNASSIGNED_LANE_ID) {
+    return UNASSIGNED_ASSIGNEE_LABEL;
+  }
   return (
-    roots
-      .find((item) => item.laneId === laneId)
-      ?.fieldValues.owner?.toString() ?? UNASSIGNED_ASSIGNEE_LABEL
+    ownerLabel?.(laneId) ??
+    getUserDisplayName({ firstName: null, lastName: null })
   );
 }
 
 function projectBoardLaneIds(
   roots: readonly ArtifactBoardItem[],
-  groupBy: GroupByModeValue
+  groupBy: GroupByModeValue,
+  serverLaneIds: readonly string[]
 ) {
   const populated = roots.map((item) => item.laneId);
   switch (groupBy) {
@@ -533,16 +545,21 @@ function projectBoardLaneIds(
           ...Object.values(DocumentStatus),
           ...Object.values(IssueStatus),
           ...populated,
+          ...serverLaneIds,
         ]),
       ];
     case GroupByMode.Priority:
       return [
-        ...Object.values(Priority),
+        ...PRIORITY_OPTIONS_HIGHEST_FIRST,
         PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID,
       ];
     case GroupByMode.Assignee:
       return [
-        ...new Set([...populated, PROJECT_ARTIFACT_BOARD_UNASSIGNED_LANE_ID]),
+        ...new Set([
+          ...serverLaneIds,
+          ...populated,
+          PROJECT_ARTIFACT_BOARD_UNASSIGNED_LANE_ID,
+        ]),
       ];
     case GroupByMode.None:
       return ["all"];
@@ -573,12 +590,6 @@ function projectBoardLaneId(
   }
 }
 
-/**
- * ISS-12929 (724-F9): exhaustive, so a Deployment root no longer falls through
- * to the Pull Request label. Each arm reuses the label its kind already ships
- * with: the documents table badges for documents, branches and sessions, and
- * the generic board's kind label for deployments.
- */
 export function projectBoardTypeLabel(artifact: DetailedArtifact): string {
   switch (artifact.type) {
     case ArtifactType.Document:
@@ -591,6 +602,8 @@ export function projectBoardTypeLabel(artifact: DetailedArtifact): string {
       return "Pull Request";
     case ArtifactType.Deployment:
       return GenericArtifactKind.Deployment;
+    case ArtifactType.StorybookStory:
+      return artifact.type;
     default: {
       const exhaustive: never = artifact.type;
       return exhaustive;
@@ -626,22 +639,23 @@ const BOARD_DROP_POSITION: Record<
   [ArtifactBoardDropPosition.End]: ProjectArtifactBoardDropPosition.End,
 };
 
-/**
- * Project list column id per card field. Type has no list column; the card
- * shows its kind through the type icon instead.
- */
 const PROJECT_LIST_COLUMN_BY_BOARD_FIELD: Record<
   ProjectArtifactBoardFieldValue,
   string | null
 > = {
   [ProjectArtifactBoardField.Collaborators]: "collaborators",
-  [ProjectArtifactBoardField.Comments]: "comments",
   [ProjectArtifactBoardField.CurrentVersion]: "currentVersion",
   [ProjectArtifactBoardField.Owner]: "owner",
   [ProjectArtifactBoardField.Priority]: "priority",
   [ProjectArtifactBoardField.RelatedSessions]: "relatedSessions",
   [ProjectArtifactBoardField.Status]: "status",
-  [ProjectArtifactBoardField.Tags]: "tags",
   [ProjectArtifactBoardField.Type]: null,
   [ProjectArtifactBoardField.Updated]: "updated",
 };
+
+type ProjectBoardServerLanes = {
+  laneIds: readonly string[];
+  ownerLabel?: (ownerId: string) => string | undefined;
+};
+
+const NO_SERVER_LANES: ProjectBoardServerLanes = { laneIds: [] };

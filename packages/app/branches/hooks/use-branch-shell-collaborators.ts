@@ -8,7 +8,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useBranchesDataSource } from "../data-source/provider";
 import { branchRowQueryKeys } from "./branch-query-keys";
 
-/** Use the active source; local identities must never be guessed against cloud IDs. */
 export function useBranchShellCollaborators(branchId: string) {
   const source = useBranchesDataSource();
   const query = useQuery({

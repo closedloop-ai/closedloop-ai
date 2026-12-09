@@ -1,16 +1,7 @@
-/**
- * Non-empty-org guard for the seed CLI.
- *
- * Queries the seed-owned org surface and returns
- * a list of conflict descriptions. The caller decides whether to abort or
- * proceed (e.g. when SEED_FORCE_OVERWRITE=1 is set).
- *
- * Extracted from seed.ts so it can be unit-tested without mocking process.exit.
- */
-
 import type { PrismaClient } from "../../generated/client";
 import { deterministicUuid } from "./helpers";
 import { pullRequestCommentProofArtifactId } from "./pull-request-comment-proof-identity";
+import { seedStorybookStoryArtifactId } from "./storybook-story-identity";
 
 const SCALED_SEED_PROJECT_SLUG_PATTERN = /^scaled-seed-project-(\d+)$/;
 const SEED_OWNED_SAMPLE_LIMIT = 500;
@@ -22,14 +13,6 @@ const SLUG_TOKEN_SEPARATOR_PATTERN = /-/g;
 const ORG_SLUG_PREFIX_LENGTH = 8;
 const SEED_COMMENT_TEXT_PATTERN =
   /^(Seed |Scaled seed comment |Initial feedback on this document\.|Follow-up: looks good after review\.|Liveblocks collaborative comment\.|Resolved the concern mentioned above\.|GitHub PR review comment )/;
-/**
- * Names of the CustomField rows the seed owns, one per `CustomFieldType`.
- *
- * Hand-maintained and matched by NAME, so it cannot be derived from the enum:
- * a field seeded under a name missing here is read as foreign data, the org is
- * classified conflicted, and the seed then refuses to run at all. Adding a
- * field to `customization.ts` means adding its name here in the same change.
- */
 const SEED_CUSTOM_FIELD_NAMES = new Set([
   "Notes",
   "Story Points",
@@ -49,13 +32,6 @@ export const SeedOrgPreflightStatus = {
 export type SeedOrgPreflightStatus =
   (typeof SeedOrgPreflightStatus)[keyof typeof SeedOrgPreflightStatus];
 
-/**
- * Result from {@link detectOrgConflicts}.
- *
- * `conflicts` is an array of human-readable descriptions for each model that
- * already has rows for the given organization.  An empty array means the org
- * has no pre-existing seed data and seeding can proceed safely.
- */
 export type OrgConflictResult = {
   conflicts: string[];
   seedOwnedRows: string[];
@@ -77,21 +53,10 @@ type SeedOwnedTextRow = {
   plainText?: string | null;
 };
 
-type SeedOwnedEvaluationRow = {
-  id: string;
-  reportId?: string | null;
-};
-
 function formatRowCount(label: string, count: number): string {
   return `${label} (${count} ${count === 1 ? "row" : "rows"})`;
 }
 
-/**
- * Queries seed-owned org rows and returns
- * any conflicts found for `organizationId`.
- *
- * Queries run in parallel via Promise.all.
- */
 export async function detectOrgConflicts(
   prisma: PrismaClient,
   organizationId: string
@@ -106,13 +71,10 @@ export async function detectOrgConflicts(
     teams,
     artifactCount,
     artifacts,
-    loopCount,
     commentCount,
     comments,
     customFieldCount,
     customFields,
-    artifactEvaluationCount,
-    artifactEvaluations,
   ] = await Promise.all([
     prisma.gitHubInstallation.findUnique({
       where: { organizationId },
@@ -142,7 +104,6 @@ export async function detectOrgConflicts(
       select: { id: true, slug: true },
       take: SEED_OWNED_SAMPLE_LIMIT,
     }),
-    prisma.loop.count({ where: { organizationId } }),
     prisma.comment.count({
       where: { thread: { organizationId } },
     }),
@@ -155,11 +116,6 @@ export async function detectOrgConflicts(
     prisma.customField.findMany({
       where: { organizationId },
       select: { id: true, name: true },
-    }),
-    prisma.artifactEvaluation.count({ where: { organizationId } }),
-    prisma.artifactEvaluation.findMany({
-      where: { organizationId },
-      select: { id: true, reportId: true },
     }),
   ]);
 
@@ -216,14 +172,6 @@ export async function detectOrgConflicts(
     conflicts,
   });
   recordCountedRows({
-    label: "Loop",
-    count: loopCount,
-    // The seed writes no loop since ISS-12435, so any loop row is foreign.
-    isSeedOwned: false,
-    seedOwnedRows,
-    conflicts,
-  });
-  recordCountedRows({
     label: "Comment",
     count: commentCount,
     isSeedOwned: areSeedOwnedComments(comments, commentCount),
@@ -234,16 +182,6 @@ export async function detectOrgConflicts(
     label: "CustomField",
     count: customFieldCount,
     isSeedOwned: areSeedOwnedCustomFields(customFields, customFieldCount),
-    seedOwnedRows,
-    conflicts,
-  });
-  recordCountedRows({
-    label: "ArtifactEvaluation",
-    count: artifactEvaluationCount,
-    isSeedOwned: areSeedOwnedArtifactEvaluations(
-      artifactEvaluations,
-      artifactEvaluationCount
-    ),
     seedOwnedRows,
     conflicts,
   });
@@ -361,29 +299,13 @@ function areSeedOwnedArtifacts(
     rows.length === count &&
     rows.every((row) => {
       if (!row.slug) {
-        return false;
+        return row.id === seedStorybookStoryArtifactId(organizationId);
       }
       return row.id === expectedArtifactId(row.slug, organizationId);
     })
   );
 }
 
-/**
- * The id the seed would have minted for an artifact carrying `slug`, or `""`
- * when the slug is not one the seed emits.
- *
- * A slug prefix is not proof of ownership: an artifact slug is customer-visible
- * and customer-settable, so a real row named `seed-doc-anything` would sail
- * through a prefix-only check. The id is the proof — `core.ts` derives every
- * seed artifact id from a fixed key via {@link deterministicUuid}, so a row is
- * seed-owned only when its id reproduces that derivation for its own slug.
- *
- * Slug/key formulas mirror the four `artifact.upsert` sites in `core.ts`. The
- * curated families encode their discriminator in the slug with `_` replaced by
- * `-`, so the inverse re-substitutes `-` for `_`; `seed-owned-artifact-id`
- * coverage in the ownership suite drives the real status/subtype enums so a new
- * member that breaks that inverse fails there rather than in production.
- */
 function expectedArtifactId(slug: string, organizationId: string): string {
   const documentMatch = SEED_DOCUMENT_SLUG_PATTERN.exec(slug);
   if (documentMatch) {
@@ -412,12 +334,6 @@ function expectedArtifactId(slug: string, organizationId: string): string {
   return expectedSingletonArtifactId(slug, organizationId);
 }
 
-/**
- * Ids for the artifacts the seed mints exactly once per org (collaborator and
- * PR-comment proof branch/session fixtures, feature branch, deployment, and
- * session). Their slugs embed the org-id prefix, so the slug is already
- * org-scoped; the id check still has to hold.
- */
 function expectedSingletonArtifactId(
   slug: string,
   organizationId: string
@@ -431,6 +347,14 @@ function expectedSingletonArtifactId(
   if (slug === `seed-collaborator-session-${orgPrefix}`) {
     return deterministicUuid(
       `artifact:session:${organizationId}:collaborator-fixture`
+    );
+  }
+  if (slug === `seed-pr-state-open-${orgPrefix}`) {
+    return deterministicUuid(`artifact:branch:${organizationId}:pr-state-open`);
+  }
+  if (slug === `seed-pr-state-session-${orgPrefix}`) {
+    return deterministicUuid(
+      `artifact:session:${organizationId}:pr-state-fixture`
     );
   }
   if (slug === `seed-branch-${orgPrefix}`) {
@@ -470,15 +394,5 @@ function areSeedOwnedCustomFields(
   return (
     rows.length === count &&
     rows.every((row) => SEED_CUSTOM_FIELD_NAMES.has(row.name ?? ""))
-  );
-}
-
-function areSeedOwnedArtifactEvaluations(
-  rows: readonly SeedOwnedEvaluationRow[],
-  count: number
-): boolean {
-  return (
-    rows.length === count &&
-    rows.every((row) => row.reportId?.startsWith("seed-report-") === true)
   );
 }

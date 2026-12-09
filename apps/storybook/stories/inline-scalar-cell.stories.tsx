@@ -24,11 +24,6 @@ export const Default: Story = {
   render: (args) => <ControlledCell {...args} />,
 };
 
-/**
- * The state matrix. An empty editable cell is a real control named for what it
- * does ("Set Estimate"), not a decorated dash; an empty read-only cell is the
- * shared em-dash with no control at all.
- */
 export const States: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -47,24 +42,6 @@ export const States: Story = {
   ),
 };
 
-/**
- * The `date` variant, which is a `DatePickerPopover` and deliberately NOT an
- * `<input type="date">` — the native control ships the browser's own unstyled,
- * untokenized calendar, differently shaped on every platform and unreachable by
- * the design system.
- *
- * Its cancel semantics differ from the text branch's, and that is the point.
- * The text field needs an interlock because Escape reverts and then blurs out
- * through the commit path; a popover has no draft and no blur-commit, so
- * Escape, an outside click, and a re-focus write nothing by construction.
- * Clicking the day that is already selected is the picker's own single-mode
- * toggle and CLEARS the date — the same thing the documents grid's due-date
- * cell has always done on this popover, preserved rather than suppressed.
- *
- * `value` is an ISO `yyyy-MM-dd` calendar day, parsed and formatted in local
- * time — a UTC parse would render the 17th as the 16th anywhere west of
- * Greenwich, which is how a due date silently moves a day.
- */
 export const Dates: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -93,35 +70,10 @@ export const Dates: Story = {
   ),
 };
 
-/**
- * The choreography this component exists to own. Type into the field, then:
- *
- * - **Enter** commits exactly once and keeps focus on the field.
- * - **Tab / click away** commits.
- * - **Escape** reverts without writing anything.
- *
- * The log below records every `onCommit`, so a double or phantom commit is
- * visible rather than inferred.
- */
 export const CommitAndCancel: Story = {
   render: () => <CommitLog />,
 };
 
-/**
- * The two behaviours the docstring calls load-bearing, and the whole reason not
- * to hand-roll this.
- *
- * - **Rejected write.** The commit below always rejects. The field puts the
- *   previous value back rather than leaving the new one on screen looking
- *   saved.
- * - **Unparseable number.** Type `12e` into the numeric field. The browser
- *   blanks its own `value` for anything it cannot parse, which is
- *   indistinguishable from a deliberate clear — the cell reads `badInput`,
- *   declines to persist the erasure, keeps focus on Enter, and announces the
- *   adapter's `invalidMessage`, resolved by
- *   `INLINE_SCALAR_NUMBER_INVALID_MESSAGE` (ISS-9590) so this story shows the words
- *   production shows.
- */
 export const FailureModes: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -158,8 +110,6 @@ function ControlledCell({
     setValue(next);
     onCommit?.(next);
   };
-  // ISS-9590: a numeric cell cannot be given no words, so the story reaches the
-  // canonical resolver rather than the constant beneath it.
   if (type === "number") {
     return (
       <InlineScalarCell
@@ -186,8 +136,6 @@ function ControlledCell({
 }
 
 function CommitLog() {
-  // The same value can legitimately be committed twice, so each entry carries
-  // its own identity rather than borrowing its position in the list.
   const [commits, setCommits] = useState<{ id: number; value: string }[]>([]);
   return (
     <div className="flex w-96 flex-col gap-4">

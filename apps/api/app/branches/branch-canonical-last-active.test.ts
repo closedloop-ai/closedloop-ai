@@ -14,15 +14,11 @@ const ATOM_AT = "2026-08-01T00:00:00.000Z";
 const SESSION_AT = "2026-08-02T06:00:00.000Z";
 const REQUEST_BOUNDARY = new Date("2026-08-03T00:00:00.000Z");
 
-/**
- * ISS-11915: the cloud producer resolves Last active through the shared
- * definition (`resolveBranchLastActiveMetric`) Desktop uses, so a session-only
- * Branch reads its linked sessions' latest computed activity on both.
- */
 describe("cloud Branch Last active through the shared definition", () => {
   it("reads a session-only Branch's Last active from its linked sessions", () => {
     const row = cloudRow("session-only", ATOM_AT, 1);
     row.branch.activityAtoms = [];
+    row.branch.lastActivityAt = new Date(SESSION_AT);
     Object.assign(row.branch, {
       linkedSessionActivityAt: new Date(SESSION_AT),
     });

@@ -6,18 +6,6 @@ import {
 import { z } from "zod";
 import { openSnapshot } from "../../perf-import-desktop-snapshot-reads";
 
-/**
- * ISS-12017: the `activityMetrics` wire field for each golden session, read
- * from the store's `session_activity_metrics` rollup. The perf mapping predates
- * this field and does not send it, so without it the ingest fold never writes
- * `AgentSessionActivityMetrics`.
- *
- * Mirrors Desktop's own producer, `mapSyncedSessionActivityMetrics` in
- * `apps/desktop/src/main/database/sync-source-rollup-reads.ts` (not importable
- * across apps): a measure that is not usable is omitted rather than sent, and
- * the three spend tiers are sent whole or not at all.
- */
-
 const ACTIVITY_METRICS_SELECT = `
   SELECT
     session_id AS "sessionId",
@@ -33,10 +21,6 @@ const ACTIVITY_METRICS_SELECT = `
   FROM session_activity_metrics
 `;
 
-/**
- * Each measure parses to `null` when it is not usable, which the mapping below
- * turns into omission.
- */
 const usableCount = z
   .number()
   .int()
@@ -67,7 +51,6 @@ const activityMetricsRowSchema = z.object({
 
 type ActivityMetricsRow = z.infer<typeof activityMetricsRowSchema>;
 
-/** The mapped rollup per Desktop session id; sessions without a usable row are absent. */
 export function readActivityMetricsBySession(
   storePath: string
 ): ReadonlyMap<string, SyncedSessionActivityMetrics> {

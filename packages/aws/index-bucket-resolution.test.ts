@@ -57,8 +57,6 @@ vi.mock("./keys", () => ({
   keys: () => ({ AWS_REGION: "us-east-1" }),
 }));
 
-// s3-client copies the bucket names out of keys() at import time. Swapping its
-// `config` for a mutable object lets each describe set the configured bucket.
 vi.mock("./s3-client", async (importOriginal) => ({
   ...(await importOriginal<typeof S3ClientModule>()),
   config: bucketConfig,

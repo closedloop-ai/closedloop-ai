@@ -10,10 +10,6 @@ export type SessionUserContext = {
   clerkOrgId: string;
 };
 
-/**
- * Resolves the active Clerk browser session to an internal user record.
- * Returns null when no session is present or the resolved user is inactive.
- */
 export async function resolveSessionUser(): Promise<SessionUserContext | null> {
   const { userId: clerkUserId, orgId: clerkOrgId } = await auth();
   if (!(clerkUserId && clerkOrgId)) {

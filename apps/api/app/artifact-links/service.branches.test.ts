@@ -1,22 +1,3 @@
-/**
- * Branch-coverage pins for app/artifact-links/service.ts (ISS-11280),
- * targeting arms not already exercised by the sibling suites under
- * app/artifact-links/__tests__/:
- *  - the optional `linkType` filter arm on findSourceLinks / findTargetLinks
- *    / findResolvedLinksPage.
- *  - findResolvedLinksPage's nextCursor-present page-split arm.
- *  - deleteLink's full branch matrix (no matching row / non-BLOCKS edge /
- *    live BLOCKS edge) — every existing deleteLink reference mocks the
- *    service wholesale (blocks-edge-delete-wiring.test.ts), so the real
- *    function body has never run.
- *  - findLinksByDirection's Source-direction dispatch.
- *  - findDownstreamArtifactIds' getOtherSide "walked from the target side"
- *    arm, plus its own-artifact and duplicate dedup arms.
- *  - findResolvedLinkTreePage's cache-hit, empty-tree, and paginated (with
- *    snapshot) arms.
- *  - matchesArtifactLinkUniqueTarget's non-array P2002 target arm (a
- *    trust-boundary shape Prisma error adapters can produce).
- */
 import { randomUUID } from "node:crypto";
 import {
   type ArtifactLink,
@@ -24,10 +5,8 @@ import {
   LinkType,
 } from "@repo/api/src/types/artifact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactLinkWhere } from "@/lib/github/source-access";
 
-// PRODUCES admission reads the organization graph and placement state, which
-// this suite's database fake does not model; its own coverage is the
-// produces-cycle-admission integration suite.
 vi.mock("@/app/artifact-links/produces-link-admission", () => ({
   refuseProducesLinkCycle: vi.fn(async () => null),
   refuseProducesLinkDepth: vi.fn(async () => null),
@@ -45,7 +24,8 @@ const mocks = vi.hoisted(() => ({
   hydrateLinksWithEndpoints: vi.fn(),
 }));
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: mocks.withDb,
   Prisma: {
     DbNull: Symbol("DbNull"),
@@ -100,7 +80,6 @@ function makeLink(overrides: Partial<ArtifactLink> = {}): ArtifactLink {
   };
 }
 
-/** Minimal endpoint fixture: only the fields toArtifactLinkEndpoint reads. */
 function makeEndpoint(id: string) {
   return { id, subtype: null, branch: null };
 }
@@ -127,6 +106,7 @@ describe("findSourceLinks / findTargetLinks — linkType filter", () => {
           organizationId: ORG,
           targetId: "artifact-1",
           linkType: LinkType.Blocks,
+          ...sourceVisibleArtifactLinkWhere(ORG),
         },
       })
     );
@@ -148,6 +128,7 @@ describe("findSourceLinks / findTargetLinks — linkType filter", () => {
           organizationId: ORG,
           sourceId: "artifact-1",
           linkType: LinkType.Blocks,
+          ...sourceVisibleArtifactLinkWhere(ORG),
         },
       })
     );
@@ -175,8 +156,6 @@ describe("findResolvedLinksPage — linkType filter and pagination cursor", () =
   });
 
   it("returns a nextCursor when the peeked window exceeds one page", async () => {
-    // ARTIFACT_LINK_PAGE_SIZE is 1000; a peeked window of 1001 rows means one
-    // page (1000) plus a lookahead row, so splitPeekedPage must report a cursor.
     const peeked = Array.from({ length: 1001 }, (_, i) => ({
       ...makeLink({ id: `link-${i}` }),
       source: makeEndpoint("artifact-1"),
@@ -241,7 +220,6 @@ describe("deleteLink — full branch matrix", () => {
       linkType: LinkType.Produces,
     });
     const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
-    // The PRODUCES target is not a branch, so no evidence is derived.
     mocks.withDb.tx.mockImplementation((cb: (tx: unknown) => unknown) =>
       cb({
         artifactLink: { findFirst, deleteMany },
@@ -277,10 +255,6 @@ describe("deleteLink — full branch matrix", () => {
   });
 
   it("reports no candidates on a zero-count delete even when the pre-delete read found a live BLOCKS edge", async () => {
-    // Isolates the `count === 0` half of the `||`: if it did not short-circuit,
-    // `link.linkType !== LinkType.Blocks` here would be false too (the read DID
-    // find a Blocks edge), so a mutant that drops the count check would flip
-    // this to `{ unblockCandidateIds: ["dependent-1"] }`.
     const findFirst = vi.fn().mockResolvedValue({
       targetId: "dependent-1",
       linkType: LinkType.Blocks,
@@ -296,9 +270,6 @@ describe("deleteLink — full branch matrix", () => {
   });
 
   it("does not throw reading linkType off a null pre-delete read when the delete still matched a row", async () => {
-    // Isolates the optional-chaining on `link?.linkType`: a non-optional
-    // `link.linkType` would throw on this null `link`, since `count === 0`
-    // is false here and the right operand IS evaluated.
     const findFirst = vi.fn().mockResolvedValue(null);
     const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
     mocks.withDb.tx.mockImplementation((cb: (tx: unknown) => unknown) =>
@@ -324,7 +295,11 @@ describe("findLinksByDirection — Source direction dispatch", () => {
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { organizationId: ORG, targetId: "artifact-1" },
+        where: {
+          organizationId: ORG,
+          targetId: "artifact-1",
+          ...sourceVisibleArtifactLinkWhere(ORG),
+        },
       })
     );
   });
@@ -374,11 +349,6 @@ describe("findResolvedLinksPage — buildDirectionFilter's Source and Target arm
   });
 
   it("falls through both direction checks to the OR-of-both-sides filter for LinkDirection.Both", async () => {
-    // A mutant that forces either `direction === Source` or `direction ===
-    // Target` permanently true would make a Both-direction call fall into
-    // one of those single-sided branches instead of reaching this OR — the
-    // sibling nextCursor tests below never inspect `where`, so only this
-    // test's shape assertion catches it.
     const findMany = vi.fn().mockResolvedValue([]);
     withDbReturning({ artifactLink: { findMany } });
 
@@ -398,45 +368,6 @@ describe("findResolvedLinksPage — buildDirectionFilter's Source and Target arm
     ]);
     expect(call.where.sourceId).toBeUndefined();
     expect(call.where.targetId).toBeUndefined();
-  });
-});
-
-describe("findDownstreamArtifactIds — getOtherSide + dedup", () => {
-  it("resolves the other side when walking from a link's target, drops the start artifact and de-dupes repeats", async () => {
-    const startId = "root";
-    const linkFromSource = {
-      link: makeLink({ sourceId: startId, targetId: "child-1" }),
-      fromArtifactId: startId,
-    };
-    // Walked from the TARGET side (fromArtifactId === link.targetId): the
-    // false arm of the `sourceId === fromArtifactId` ternary.
-    const linkFromTarget = {
-      link: makeLink({ sourceId: "child-2", targetId: "child-1" }),
-      fromArtifactId: "child-1",
-    };
-    // Points back at the traversal's own start artifact — must be excluded.
-    const backToStart = {
-      link: makeLink({ sourceId: "child-2", targetId: startId }),
-      fromArtifactId: "child-2",
-    };
-    // A repeat of "child-1", already collected via linkFromSource — dedup arm.
-    const duplicate = {
-      link: makeLink({ sourceId: startId, targetId: "child-1" }),
-      fromArtifactId: startId,
-    };
-    mocks.traverseLinkTree.mockResolvedValue([
-      linkFromSource,
-      linkFromTarget,
-      backToStart,
-      duplicate,
-    ]);
-
-    const result = await artifactLinksService.findDownstreamArtifactIds(
-      ORG,
-      startId
-    );
-
-    expect(result).toEqual(["child-1", "child-2"]);
   });
 });
 
@@ -487,11 +418,6 @@ describe("findResolvedLinkTreePage — cache / empty-tree / paginated-with-snaps
 
   it("carries a snapshotId onto a paginated (non-final) tree page", async () => {
     mocks.readLinkTreePage.mockResolvedValue(null);
-    // findResolvedLinkTreePage slices `links.slice(skip, skip + take)` and
-    // hands that slice straight to splitPeekedPage — unlike
-    // findResolvedLinksPage, there's no "peek one extra row" here, so a
-    // cursor only appears when the slice itself exceeds
-    // ARTIFACT_LINK_PAGE_SIZE (1000). 1001 total links + take=1001 gets there.
     const annotated = Array.from({ length: 1001 }, (_, i) => ({
       link: makeLink({ id: `link-${i}` }),
       fromArtifactId: "artifact-1",

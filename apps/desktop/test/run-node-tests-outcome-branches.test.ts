@@ -24,8 +24,6 @@ describe("classifyRunnerOutcome fallbacks", () => {
   });
 
   it("a launch error without a message falls back to String(error)", () => {
-    // Pins current behavior; looks odd because a message-less plain object
-    // renders as "[object Object]", which names nothing about the failure.
     const outcome = classifyRunnerOutcome({
       error: { code: "EACCES" },
       signal: null,

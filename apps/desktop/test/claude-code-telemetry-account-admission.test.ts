@@ -41,6 +41,7 @@ const pendingSession: ClaudeCodeTelemetryPendingSession = {
   sessionId: "session-a",
   session,
   observedTo,
+  attributionDigest: "digest-a",
 };
 const dropCounter: DesktopClaudeCodeDropCounterInput = {
   harness: "claude",

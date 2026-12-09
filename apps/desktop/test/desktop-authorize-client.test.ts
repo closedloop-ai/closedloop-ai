@@ -22,7 +22,6 @@ const API_ORIGIN = "https://api.closedloop.test";
 const REDIRECT_URI = "http://127.0.0.1:49152/cb";
 const SAMPLE_PUBLIC_KEY_PEM =
   "-----BEGIN PUBLIC KEY-----\nk\n-----END PUBLIC KEY-----";
-// PEM characters (+, /, =, space, newline) a sign-in redirect hop can corrupt.
 const FRAGILE_CHARS_RE = /[+/= \n]/;
 
 const SAMPLE_TOKENS = {
@@ -79,7 +78,6 @@ function redeem(
   });
 }
 
-/** The required half of the authorize input; the provider hint is added per test. */
 function authorizeUrlInput() {
   return {
     webAppOrigin: "https://app.closedloop.test",
@@ -113,9 +111,6 @@ test("buildDesktopAuthorizeUrl targets the authorize path with snake_case params
     DESKTOP_BOOTSTRAP_SUPPORTED_TRUE
   );
 
-  // The device key is base64url-encoded so it round-trips through the sign-in
-  // redirect: the raw param carries no PEM spaces/newlines, and it decodes back
-  // to the exact PEM the web parser hands to the mint.
   const encodedKey = params.get(key.gatewayPublicKey) ?? "";
   assert.doesNotMatch(encodedKey, FRAGILE_CHARS_RE);
   assert.equal(
@@ -124,9 +119,6 @@ test("buildDesktopAuthorizeUrl targets the authorize path with snake_case params
   );
 });
 
-// ISS-5112 — omission is the contract for the provider hint: an older desktop
-// build sends none, and the web page's signed-out detour has to keep meaning
-// GitHub for it. A `provider=` present-but-empty param would not.
 test("buildDesktopAuthorizeUrl omits the provider param when none is picked", () => {
   const url = new URL(buildDesktopAuthorizeUrl(authorizeUrlInput()));
 
@@ -150,9 +142,6 @@ test("buildDesktopAuthorizeUrl carries the picked provider", () => {
   );
 });
 
-// ISS-5954 M2 — the email pick rides the SAME wire key. An older web build
-// treats the unrecognized value as absent (GitHub, today's behavior); a newer
-// one branches to the email form.
 test("buildDesktopAuthorizeUrl carries the email method on the provider key", () => {
   const url = new URL(
     buildDesktopAuthorizeUrl({
@@ -167,8 +156,6 @@ test("buildDesktopAuthorizeUrl carries the email method on the provider key", ()
   );
 });
 
-// ISS-5954 M5 — the prefill hint: base64url on the wire (plus-addressing must
-// survive Clerk's re-decode hop), omitted entirely when implausible.
 test("buildDesktopAuthorizeUrl carries a plausible email hint base64url-encoded", () => {
   const url = new URL(
     buildDesktopAuthorizeUrl({
@@ -198,8 +185,6 @@ test("buildDesktopAuthorizeUrl omits an implausible email hint entirely", () => 
   );
 });
 
-// ISS-5954 — the framing hint: carried verbatim when present, omitted entirely
-// when absent (never serialized as null/empty, per the absent-optional rule).
 test("buildDesktopAuthorizeUrl carries the framing when given and omits it otherwise", () => {
   const withFraming = new URL(
     buildDesktopAuthorizeUrl({

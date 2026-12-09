@@ -1,13 +1,3 @@
-/**
- * ISS-8752 — the web half of the surface-attributed analytics port.
- *
- * `AppSurfaceAnalyticsProvider` is the only place the web shell injects the
- * port's capture sink; this proves an event emitted through
- * `useSurfaceAnalytics()` reaches PostHog carrying `surface: "web"`, so the
- * adapter cannot silently stop forwarding (the FEA-1517 defect ISS-8752 fixed
- * was exactly a port nothing carried through to a destination).
- */
-
 import {
   Surface,
   SurfaceAnalyticsEvent,

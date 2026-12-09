@@ -1,13 +1,3 @@
-/**
- * ISS-5292 Packet C: branch coverage for `parse-claude.ts` — entry-, message-,
- * and session-level branches.
- *
- * Covers the branches left uncovered by the main test suite and the
- * feature-specific tests (hooks, model-switch, cache, delegations, etc.).
- * Tool-use and tool-result handling lives in the sibling
- * `parse-claude.tools.test.ts`. Every test asserts an observable behavioral
- * outcome — no source-text scans.
- */
 import { describe, expect, it } from "vitest";
 import { toIso } from "../parser-utils";
 import type { UsageDedupEntry } from "../usage-dedup";
@@ -20,13 +10,8 @@ import {
 } from "./parse-claude.test-fixtures";
 import { UNATTRIBUTED_SUBAGENT_ID } from "./parse-claude-subagents";
 
-// ---------------------------------------------------------------------------
-// toIso — number branch
-// ---------------------------------------------------------------------------
-
 describe("toIso", () => {
   it("converts an epoch number to an ISO string", () => {
-    // typeof ts === "number" → new Date(ts).toISOString()
     expect(toIso(0)).toBe("1970-01-01T00:00:00.000Z");
     expect(toIso(1_234_567_890_000)).toBe("2009-02-13T23:31:30.000Z");
   });
@@ -38,13 +23,8 @@ describe("toIso", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// captureCommonMetadata — session metadata fields
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — session metadata fields", () => {
   it("captures slug, gitBranch, version, entrypoint, and permissionMode from the first matching line", async () => {
-    // Branches 79[0], 81[0], 83[0], 85[0], 87[0]: each field's first-wins if-true path.
     const metaLine = JSON.stringify({
       type: "user",
       timestamp: "2026-07-09T12:00:00.000Z",
@@ -69,7 +49,6 @@ describe("parseClaudeTranscript — session metadata fields", () => {
   });
 
   it("captures teamName from entries that carry it", async () => {
-    // typeof entry.teamName === "string" → acc.teams.add(teamName).
     const teamLine = JSON.stringify({
       type: "user",
       timestamp: "2026-07-09T12:00:00.000Z",
@@ -86,13 +65,8 @@ describe("parseClaudeTranscript — session metadata fields", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// captureCommonMetadata — raw API error
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — raw API error message", () => {
   it("records a raw API error from entry.message.type === 'error'", async () => {
-    // rawMsg.type === "error" && rawMsg.error → push to apiErrors.
     const errorLine = JSON.stringify({
       type: "user",
       timestamp: "2026-07-09T12:00:00.000Z",
@@ -118,13 +92,8 @@ describe("parseClaudeTranscript — raw API error message", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// captureCommonMetadata — compaction with falsy uuid/timestamp
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — compaction with falsy uuid and timestamp", () => {
   it("stores null for uuid and timestamp when they are empty strings", async () => {
-    // Branches 66[1]/67[1]: (entry.uuid as string) || null → "" → null.
     const compactionLine = JSON.stringify({
       type: "user",
       isCompactSummary: true,
@@ -146,9 +115,6 @@ describe("parseClaudeTranscript — compaction with falsy uuid and timestamp", (
   });
 
   it("keeps a non-empty uuid and timestamp on the compaction record", async () => {
-    // Paired control for Branches 66[0]/67[0]: the `|| null` fallback must not
-    // fire for real values, so the nulls asserted above are caused by the empty
-    // strings and not by the field being dropped outright.
     const compactionLine = JSON.stringify({
       type: "user",
       isCompactSummary: true,
@@ -170,14 +136,8 @@ describe("parseClaudeTranscript — compaction with falsy uuid and timestamp", (
   });
 });
 
-// ---------------------------------------------------------------------------
-// handlePrLinkEntry — non-numeric prNumber
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — pr-link with non-number prNumber", () => {
   it("skips a pr-link whose prNumber is not a number", async () => {
-    // typeof entry.prNumber !== "number" → prNumber = null →
-    // !(prUrl && prNumber) → return early.
     const prLinkLine = JSON.stringify({
       type: "pr-link",
       timestamp: "2026-07-09T12:00:05.000Z",
@@ -191,18 +151,12 @@ describe("parseClaudeTranscript — pr-link with non-number prNumber", () => {
       { sessionId: "pr-link-nonnumber" }
     );
 
-    // The pr-link is ignored because prNumber is not a number.
     expect(session?.prLinks).toHaveLength(0);
   });
 });
 
-// ---------------------------------------------------------------------------
-// extractDedupedUsage — requestId branch and subagentIdOverride
-// ---------------------------------------------------------------------------
-
 describe("extractDedupedUsage", () => {
   it("includes the entry in the dedup map when requestId is a non-empty string", () => {
-    // typeof entry.requestId === "string" && length > 0 → truthy.
     const entry: Record<string, unknown> = {
       requestId: "req-abc123",
       message: {
@@ -219,8 +173,6 @@ describe("extractDedupedUsage", () => {
   });
 
   it("stamps subagentId from subagentIdOverride onto every dedup entry", () => {
-    // subagentIdOverride is defined → short-circuit
-    // (subagentIdOverride ?? deriveSidechainSubagentId) → uses the override.
     const entry: Record<string, unknown> = {
       message: {
         id: "msg-sub",
@@ -239,10 +191,6 @@ describe("extractDedupedUsage", () => {
   });
 
   it("leaves subagentId unset when no override is supplied", () => {
-    // Paired control: without an override the derivation runs,
-    // and a non-sidechain entry yields no subagent id. Pins that the assertion
-    // above is caused by the override rather than by a value the parser always
-    // produces.
     const entry: Record<string, unknown> = {
       message: {
         id: "msg-sub-2",
@@ -260,13 +208,8 @@ describe("extractDedupedUsage", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// handleAssistantBlock — thinking block
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — thinking block", () => {
   it("counts thinking blocks and emits an isThinking message for each", async () => {
-    // block.type === "thinking" → thinkingBlockCount++ + message push.
     const thinkingAssistantLine = assistantLine({}, [
       { type: "thinking", thinking: "Let me reason through this..." },
       { type: "text", text: "Here is my answer." },
@@ -285,10 +228,6 @@ describe("parseClaudeTranscript — thinking block", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// handleAttachmentEntry — hookEvent null / command null
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — attachment hook without hookEvent or command", () => {
   it("records hook.event as null when hookEvent is absent", async () => {
     const attachmentLine = JSON.stringify({
@@ -297,7 +236,6 @@ describe("parseClaudeTranscript — attachment hook without hookEvent or command
       attachment: {
         type: "hook_success",
         hookName: "PreToolUse:Bash",
-        // hookEvent deliberately absent → null
         toolUseID: "toolu_x1",
       },
     });
@@ -319,7 +257,6 @@ describe("parseClaudeTranscript — attachment hook without hookEvent or command
         type: "hook_success",
         hookName: "Stop:handler",
         hookEvent: "Stop",
-        // command deliberately absent → null
         toolUseID: "toolu_x2",
       },
     });
@@ -334,7 +271,6 @@ describe("parseClaudeTranscript — attachment hook without hookEvent or command
   });
 
   it("carries hookEvent and command through when both are present", async () => {
-    // Paired control for the two null arms above.
     const attachmentLine = JSON.stringify({
       type: "attachment",
       timestamp: "2026-07-09T12:00:02.000Z",
@@ -357,13 +293,8 @@ describe("parseClaudeTranscript — attachment hook without hookEvent or command
   });
 });
 
-// ---------------------------------------------------------------------------
-// isSyntheticUserEntry — isMeta and origin.kind paths
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — synthetic user entries are not counted as human", () => {
   it("skips isMeta=true entries (slash-command expansion turns)", async () => {
-    // Branch: entry.isMeta === true → isSyntheticUserEntry returns true.
     const metaUserLine = userLine({ isMeta: true }, "slash-command expansion");
 
     const session = await parseClaudeTranscript(
@@ -371,12 +302,10 @@ describe("parseClaudeTranscript — synthetic user entries are not counted as hu
       { sessionId: "meta-user-test" }
     );
 
-    // Only the real user turn is counted.
     expect(session?.userMessages).toBe(1);
   });
 
   it("skips entries whose origin.kind is a non-human value", async () => {
-    // Branch: typeof kind === "string" && kind !== "human" → isSyntheticUserEntry true.
     const notificationLine = userLine(
       { origin: { kind: "task-notification" } },
       "background task done"
@@ -391,8 +320,6 @@ describe("parseClaudeTranscript — synthetic user entries are not counted as hu
   });
 
   it("counts an origin.kind of 'human' as a real turn", async () => {
-    // Paired control: the same entry shape with kind === "human" takes the false
-    // arm and IS counted, so the two skips above are attributable to the value.
     const humanLine = userLine(
       { origin: { kind: "human" } },
       "a second real question"
@@ -406,10 +333,6 @@ describe("parseClaudeTranscript — synthetic user entries are not counted as hu
     expect(session?.userMessages).toBe(2);
   });
 });
-
-// ---------------------------------------------------------------------------
-// <synthetic> model — skips model/usage accumulation
-// ---------------------------------------------------------------------------
 
 describe("parseClaudeTranscript — <synthetic> model entries", () => {
   it("does not record a model or usage for an assistant entry with model='<synthetic>'", async () => {
@@ -429,17 +352,12 @@ describe("parseClaudeTranscript — <synthetic> model entries", () => {
       { sessionId: "synthetic-model-test" }
     );
 
-    // No real model set → session.model is null (or falls back to modelSwitchLabel).
     expect(session?.model).toBeNull();
-    // No usage recorded for <synthetic> → tokensByModel is empty.
     expect(Object.keys(session?.tokensByModel ?? {})).toHaveLength(0);
-    // No assistant turns counted (assistantMessages from dedup map, which stays empty).
     expect(session?.assistantMessages).toBe(0);
   });
 
   it("records model and usage for the same entry with a real model name", async () => {
-    // Paired control: identical shape, real model → all three assertions above
-    // flip, proving the skip is driven by the "<synthetic>" sentinel.
     const session = await parseClaudeTranscript([userLine(), assistantLine()], {
       sessionId: "real-model-test",
     });
@@ -450,13 +368,8 @@ describe("parseClaudeTranscript — <synthetic> model entries", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Unknown assistant block type (handleAssistantBlock fall-through)
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — unknown assistant block type", () => {
   it("ignores unknown block types without crashing", async () => {
-    // block.type !== "thinking" (also not text/tool_use) → fall-through.
     const unknownBlockLine = assistantLine({}, [
       { type: "redacted_thinking", data: "some opaque data" },
       { type: "text", text: "visible response" },
@@ -467,7 +380,6 @@ describe("parseClaudeTranscript — unknown assistant block type", () => {
       { sessionId: "unknown-block-type" }
     );
 
-    // The text block is still captured; the unknown block is ignored.
     const assistantMsg = session?.messages.find(
       (m) => m.role === "assistant" && m.text?.includes("visible response")
     );
@@ -476,13 +388,8 @@ describe("parseClaudeTranscript — unknown assistant block type", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Usage with service_tier, speed, and inference_geo
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — assistant usage tier fields", () => {
   it("records service_tier, speed, and a real inference_geo from the usage block", async () => {
-    // Branches 169[0], 170[0], 172[0]: each string field is added to its set.
     const tieredAssistantLine = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:01.000Z",
@@ -513,9 +420,6 @@ describe("parseClaudeTranscript — assistant usage tier fields", () => {
   });
 
   it("does not record inference_geo when the value is 'not_available'", async () => {
-    // inference_geo === "not_available" → skip (false arm of &&).
-    // service_tier is still carried, which pins that the entry WAS processed and
-    // only the geo was filtered.
     const notAvailableGeoLine = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:01.000Z",
@@ -544,7 +448,6 @@ describe("parseClaudeTranscript — assistant usage tier fields", () => {
   });
 
   it("records nothing in the tier sets when the usage block omits them", async () => {
-    // Paired control for the 169[1]/170[1] false arms.
     const session = await parseClaudeTranscript([userLine(), assistantLine()], {
       sessionId: "no-tier-fields",
     });
@@ -555,13 +458,8 @@ describe("parseClaudeTranscript — assistant usage tier fields", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// extractDedupedUsage — iso=null branch
-// ---------------------------------------------------------------------------
-
 describe("extractDedupedUsage — null iso timestamp", () => {
   it("uses empty string timestamp when iso is null", () => {
-    // iso ?? "" → iso is null → "" is used as timestamp.
     const entry: Record<string, unknown> = {
       message: {
         id: "msg-null-ts",
@@ -577,15 +475,11 @@ describe("extractDedupedUsage — null iso timestamp", () => {
 
     const map = extractDedupedUsage([{ entry, iso: null }]);
     expect(map.size).toBe(1);
-    // The `?? ""` fallback supplied `firstTs`, rather than the entry being
-    // dropped or stamped null.
     const dedupEntry = [...map.values()][0] as UsageDedupEntry | undefined;
     expect(dedupEntry?.firstTs).toBe("");
   });
 
   it("carries a real iso through to firstTs", () => {
-    // Paired control for the non-null arm, so the "" above is attributable to
-    // the fallback and not to the field never being populated.
     const entry: Record<string, unknown> = {
       message: {
         id: "msg-real-ts",
@@ -607,13 +501,8 @@ describe("extractDedupedUsage — null iso timestamp", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Duplicate pr-link — Branch for acc.seenPrLinks dedup
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — duplicate pr-link dedup", () => {
   it("records a pr-link entry only once when the same URL appears twice", async () => {
-    // Branch: acc.seenPrLinks.has(prUrl) → true → return early (dedup).
     const prLink1 = JSON.stringify({
       type: "pr-link",
       timestamp: "2026-07-09T12:00:05.000Z",
@@ -638,8 +527,6 @@ describe("parseClaudeTranscript — duplicate pr-link dedup", () => {
   });
 
   it("records two pr-links when the URLs differ", async () => {
-    // Paired control for the false arm of the seenPrLinks guard: the dedup above
-    // must be attributable to the repeated URL, not to a cap of one.
     const prLink1 = JSON.stringify({
       type: "pr-link",
       timestamp: "2026-07-09T12:00:05.000Z",
@@ -664,24 +551,12 @@ describe("parseClaudeTranscript — duplicate pr-link dedup", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Sidechain subagent — nativeId absent and existing update
-// ---------------------------------------------------------------------------
-
 describe("parseClaudeTranscript — sidechain subagent edge cases", () => {
   it("gives an unidentifiable sidechain entry the unattributed row its tokens are stamped with", async () => {
-    // `extractDedupedUsage` stamps this turn's token provenance with
-    // UNATTRIBUTED_SUBAGENT_ID via the shared `deriveSidechainSubagentId`, so a
-    // row under that id has to exist — otherwise the session reports tokens
-    // belonging to a subagent it does not list. The pre-rewrite core derived the
-    // id inline instead of through the shared helper and returned null here,
-    // producing exactly that orphan; FEA-3597 introduced the shared helper to
-    // make the two impossible to disagree.
     const noIdSidechainLine = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:02.000Z",
       isSidechain: true,
-      // No agentId, no uuid, no parentUuid, no sessionId
       message: {
         role: "assistant",
         model: "claude-opus-4",
@@ -704,7 +579,6 @@ describe("parseClaudeTranscript — sidechain subagent edge cases", () => {
 
     const rows = session?.subagents ?? [];
     expect(rows.map((agent) => agent.id)).toEqual([UNATTRIBUTED_SUBAGENT_ID]);
-    // The point of the row: every stamped provenance resolves to one.
     const stamped = new Set(
       (session?.tokenSeries ?? [])
         .map((point) => point.subagentId)
@@ -717,20 +591,12 @@ describe("parseClaudeTranscript — sidechain subagent edge cases", () => {
   });
 
   it("folds a repeated agentId into the existing subagent rather than a second record", async () => {
-    // the second entry resolves to the SAME id, so `existing` is
-    // found and `!existing.parentId` is true. What it assigns is null, by design:
-    // `parentId` is only read from `parentUuid` when the id came from `uuid`
-    // (`!providerAgentId && idFromUuid`), and here `agentId` supplies the
-    // identity. So the observable contract of this branch is the fold itself —
-    // one record, not two — and a `parentId` that stays null even though the
-    // second entry carries a `parentUuid`.
     const childAgentId = "cc11223344556677";
     const line1 = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:02.000Z",
       isSidechain: true,
       agentId: childAgentId,
-      // No uuid/parentUuid on first appearance → parentId = null
       message: {
         role: "assistant",
         model: "claude-opus-4",
@@ -745,7 +611,6 @@ describe("parseClaudeTranscript — sidechain subagent edge cases", () => {
       timestamp: "2026-07-09T12:00:03.000Z",
       isSidechain: true,
       agentId: childAgentId,
-      // Second appearance with same agentId (existing will be found)
       uuid: "second-uuid",
       parentUuid: "parent-of-second",
       message: {
@@ -763,18 +628,12 @@ describe("parseClaudeTranscript — sidechain subagent edge cases", () => {
     });
 
     const subagents = session?.subagents ?? [];
-    // One subagent, not two — the second entry folded into the existing record.
     expect(subagents).toHaveLength(1);
     const subagent = subagents.find((s) => s.id === `agent-${childAgentId}`);
     expect(subagent).toBeDefined();
-    // `parentUuid` is NOT promoted when `agentId` owns the identity.
     expect(subagent?.parentId).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// isApiErrorMessage — top-level error format (alternative path)
-// ---------------------------------------------------------------------------
 
 describe("parseClaudeTranscript — isApiErrorMessage error entries", () => {
   it("records an API error from an entry with isApiErrorMessage=true", async () => {
@@ -802,8 +661,6 @@ describe("parseClaudeTranscript — isApiErrorMessage error entries", () => {
   });
 
   it("does not record an API error for the same entry without the flag", async () => {
-    // Paired control: identical entry minus `isApiErrorMessage` is an ordinary
-    // user turn, so the assertion above is driven by the flag.
     const plainLine = JSON.stringify({
       type: "user",
       timestamp: "2026-07-09T12:00:00.000Z",

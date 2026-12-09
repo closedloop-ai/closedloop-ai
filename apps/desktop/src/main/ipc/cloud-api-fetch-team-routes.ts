@@ -1,5 +1,3 @@
-// Team writes exposed by the shared team dialog. IDs occupy exactly one UUID
-// segment; the API retains organization scope and existing role authorization.
 export function buildTeamWriteRoutes(uuidSegment: string) {
   return {
     POST: [

@@ -1,56 +1,32 @@
-/**
- * @file data-revision-rebuild-summary.ts
- * @description What one DATA_REVISION rebuild pass reports.
- *
- * Extracted from `data-revision-rebuild.ts` (ISS-8601), which had reached the
- * `noExcessiveLinesPerFile` ceiling. The shape, its zero value and its log line
- * are one concern and now sit beside `-summary-merge.ts`, which folds several of
- * them together — that module previously had to reach back into the whole
- * rebuild engine for the type it merges.
- */
-
 export type DataRevisionRebuildSummary = {
   staleTotal: number;
   rebuilt: number;
   deleted: number;
   skippedActive: number;
-  /**
-   * ISS-8601: rows admitted DESPITE being non-terminal, because they had been
-   * silent past the staleness bound. The receipt that the backstop fired — a
-   * pass that admits none is indistinguishable in the log from one that cannot.
-   */
   wedgedActiveAdmitted: number;
+  /**
+   * ISS-14772: the `skippedActive` rows parked at the maintenance sentinel
+   * (`DATA_REVISION_MAINTENANCE_STALE`). New activity reimports and re-stamps
+   * such a row; without it only the rebuild does, so each one is still owed a
+   * pass. Post-boot maintenance hands this to the owed live-capture recheck.
+   */
+  owedLiveCapture: number;
+  /**
+   * ISS-14772: epoch ms at which the earliest of those rows leaves the live
+   * window `classifyStaleRow` applies, or `null` when none has a readable
+   * activity anchor.
+   */
+  nextLiveCaptureAdmissionAtMs: number | null;
   raceSkipped: number;
   missingSource: number;
   unmatchedSource: number;
   parseErrors: number;
   errors: number;
   storageReset: boolean;
-  /**
-   * FEA-2641: missing-source sessions whose analytics rollup was recomputed
-   * from stored metadata (0 when the db hook is absent, when the recompute threw
-   * before committing anything, or when every chunk's primary transaction
-   * failed).
-   *
-   * ISS-5071: this is the PRIMARY `session_analytics` commit count, NOT the
-   * fully-repaired count — a session whose analytics transaction committed but
-   * whose secondary activity-metrics refresh failed is counted here AND leaves
-   * the revision stamp withheld. That is deliberate: this number exists so
-   * post-boot maintenance can decide whether rows changed out-of-band and the
-   * renderer's caches must be dropped, and rows DID change in that case.
-   */
   missingSourceRollupsRecomputed: number;
-  /**
-   * FEA-3659: ids of the sessions that were rebuilt AND whose re-derived payload
-   * actually changed (their `updated_at` sync watermark advanced). This is the
-   * explicit changed-set the runtime enqueues into the durable sync outbox so a
-   * DATA_REVISION bump propagates exactly these rows to the cloud — never the
-   * whole corpus and never a byte-identical no-op. A subset of `rebuilt`.
-   */
   changedSessionIds: string[];
 };
 
-/** A zero-valued summary: the accumulator every rebuild pass starts from. */
 export function createEmptyDataRevisionRebuildSummary(): DataRevisionRebuildSummary {
   return {
     staleTotal: 0,
@@ -58,6 +34,8 @@ export function createEmptyDataRevisionRebuildSummary(): DataRevisionRebuildSumm
     deleted: 0,
     skippedActive: 0,
     wedgedActiveAdmitted: 0,
+    owedLiveCapture: 0,
+    nextLiveCaptureAdmissionAtMs: null,
     raceSkipped: 0,
     missingSource: 0,
     unmatchedSource: 0,
@@ -75,6 +53,6 @@ export function logRebuildSummary(
   currentRevision: number
 ): void {
   log(
-    `data-revision rebuild complete (revision ${currentRevision}): stale=${summary.staleTotal} rebuilt=${summary.rebuilt} deleted=${summary.deleted} skippedActive=${summary.skippedActive} wedgedActiveAdmitted=${summary.wedgedActiveAdmitted} raceSkipped=${summary.raceSkipped} missingSource=${summary.missingSource} missingSourceRollupsRecomputed=${summary.missingSourceRollupsRecomputed} unmatchedSource=${summary.unmatchedSource} parseErrors=${summary.parseErrors} errors=${summary.errors} storageReset=${summary.storageReset}`
+    `data-revision rebuild complete (revision ${currentRevision}): stale=${summary.staleTotal} rebuilt=${summary.rebuilt} deleted=${summary.deleted} skippedActive=${summary.skippedActive} wedgedActiveAdmitted=${summary.wedgedActiveAdmitted} owedLiveCapture=${summary.owedLiveCapture} raceSkipped=${summary.raceSkipped} missingSource=${summary.missingSource} missingSourceRollupsRecomputed=${summary.missingSourceRollupsRecomputed} unmatchedSource=${summary.unmatchedSource} parseErrors=${summary.parseErrors} errors=${summary.errors} storageReset=${summary.storageReset}`
   );
 }

@@ -23,7 +23,6 @@ vi.mock("@vercel/functions", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteWaitUntilMock()
 );
-/** PostHog answers nothing for the organization's group. */
 vi.mock(
   "@/lib/feature-flags/server-feature-flag-evaluation",
   async (importOriginal) => ({
@@ -43,11 +42,6 @@ import { evaluateServerFeatureFlagForOrganization } from "@/lib/feature-flags/se
 const harness = createReceiptRouteHarness();
 const customFields = createDocumentCustomFieldTracker();
 
-/**
- * ISS-12552: an unavailable PostHog answer reads as off through the real
- * evaluation path, so an API-key PUT /documents/[id] takes main's shape (a
- * refused custom field half-applies) and records no receipt.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document update with the attribution flag unavailable",
   () => {

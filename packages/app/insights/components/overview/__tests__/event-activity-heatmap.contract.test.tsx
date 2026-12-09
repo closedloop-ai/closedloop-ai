@@ -107,16 +107,6 @@ describe("EventActivityHeatmap contract (FEA-2650)", () => {
     });
 
     it("renders the empty state (not a blank grid) when the day axis is populated but cells is empty", () => {
-      // The regression: the local insights engine derives the `days` axis
-      // independently of the turn buckets (`eachDay(trendStart, end)`), so it is
-      // fully populated whenever a window is selected — even when the windowed
-      // `session_turn_bucket` scan produced zero cells (un-backfilled corpus, or
-      // all activity outside the started_at window). Gating solely on
-      // `days.length` painted a full 24×N lattice of empty level-0 cells here,
-      // reading as a permanently blank Event Activity card while every sibling
-      // KPI (backed by sessions/events/tokens, not the bucket table) still
-      // showed data. With no cells there is nothing to plot, so the graceful
-      // empty state must win over the grid.
       const axisOnly: ActivityHeatmap = {
         days: ["2026-06-01", "2026-06-02", "2026-06-03"],
         cells: [],
@@ -124,7 +114,6 @@ describe("EventActivityHeatmap contract (FEA-2650)", () => {
       const { container } = render(<EventActivityHeatmap heatmap={axisOnly} />);
 
       expect(screen.getByText("No activity in range yet")).toBeInTheDocument();
-      // No lattice cells were rendered — the deceptive blank grid is gone.
       expect(container.querySelectorAll("[title]")).toHaveLength(0);
     });
   });
@@ -199,13 +188,7 @@ describe("EventActivityHeatmap contract (FEA-2650)", () => {
   });
 
   describe("day-axis label legibility (FEA-3261)", () => {
-    // FEA-2511 swapped the day-axis label class to `min-w-0 truncate`, which
-    // clipped each ~weekly `MM-DD` tick to its ~10px `minmax(0,1fr)` grid column
-    // and rendered it as an unreadable "0." on both surfaces. The label must
-    // stay on one line and be allowed to overflow its column; the grid clips at
-    // the card edge so a right-edge label can't widen the document.
     it("renders the day-axis label non-truncated (no `truncate`, wraps disabled)", () => {
-      // index 0 gets a label (`index % 7 === 0`); 07-14 is its MM-DD form.
       const fixture: ActivityHeatmap = {
         days: ["2026-07-14"],
         cells: [{ day: "2026-07-14", hour: 9, human: 1, agent: 1 }],

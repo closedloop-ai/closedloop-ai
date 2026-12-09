@@ -1,17 +1,9 @@
-/**
- * `githubService.disconnectInstallation`: the idempotent no-op, the org-scoped
- * GitHub uninstall on success and failure, and the local UNINSTALLED write.
- * Split out of `service.test.ts`, which owns the rest of the service surface.
- */
-
 import type * as GitHubModule from "@repo/github";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbAll } from "../../../__tests__/utils/db-helpers";
 
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  // Minimal `Prisma.sql`/`Prisma.join` so the set-based bulk-upsert path the
-  // service module pulls in builds its statement without the real client.
   Prisma: {
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
       strings,
@@ -69,7 +61,6 @@ vi.mock("@/app/integrations/github/public-repositories/service", () => ({
   publicRepositoryService: { getBranches: vi.fn() },
 }));
 
-// Import after mocks are set up
 import { GitHubInstallationStatus } from "@repo/database";
 import { deleteInstallation } from "@repo/github";
 import {
@@ -148,8 +139,6 @@ describe("githubService", () => {
 
       await githubService.disconnectInstallation(ORG_ID);
 
-      // Single write — only the UNINSTALLED status flip. orgId is preserved
-      // so a same-account reconnect can reuse this row in-place.
       expect(mockDb.gitHubInstallation.updateMany).toHaveBeenCalledTimes(1);
       expect(mockDb.gitHubInstallation.updateMany).toHaveBeenCalledWith({
         where: { id: INSTALLATION_ID, organizationId: ORG_ID },

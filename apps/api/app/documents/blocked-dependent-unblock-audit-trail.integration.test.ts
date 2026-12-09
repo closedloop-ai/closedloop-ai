@@ -17,26 +17,9 @@ import {
 } from "./__tests__/blocked-dependent-fixtures";
 import { blockedDependentUnblockService } from "./blocked-dependent-unblock-service";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin the audit rows the sweep emits, not the per-chunk commit boundary; the boundary itself, including the status-write/receipt atomicity this suite's own entry point relies on, is covered by the committed fixture in app/documents/blocked-dependent-unblock-chunk-boundary.integration.test.ts"
 );
-
-/**
- * ISS-9632 — the BACKFILL produces the same audit trail as the forward path
- * (whitlockk, ISS-9632 review).
- *
- * `reconcileStaleBlockedArtifacts` moved statuses without recording anything, so
- * a reader of an artifact's history saw it leave `BLOCKED` with no actor and no
- * event — indistinguishable from a bug, and on the one run where "who moved
- * this?" is most likely to be asked. This asserts the persisted rows, not that a
- * capture helper was called: the row IS the contract.
- */
 
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -131,7 +114,6 @@ describeIfDb("stale BLOCKED reconciliation — audit trail", () => {
       expect(outcome.scanned).toBe(1);
       expect(outcome.unblockedIds).toEqual([]);
       expect(await readStatus(heldDependentId)).toBe(IssueStatus.Blocked);
-      // An event here would claim a transition that never happened.
       expect(
         await readUnblockActivity(organizationId, [heldDependentId])
       ).toEqual([]);

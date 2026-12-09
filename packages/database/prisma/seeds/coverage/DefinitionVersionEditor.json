@@ -1,4 +1,4 @@
 {
-  "status": "seeded",
-  "stage": "definition-registry"
+  "status": "skipped",
+  "reason": "ISS-14298: written only by the Artifact canvas fork beside its authored revision row; the seed has no canvas forks, and syncing bytes no longer records an editor."
 }

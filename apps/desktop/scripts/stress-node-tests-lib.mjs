@@ -1,16 +1,6 @@
 // @ts-check
 
 /**
- * ISS-5303 — the pure half of `stress-node-tests.mjs`.
- *
- * The entrypoint cannot be imported by a test: at module scope it spawns the
- * configured test file up to 50 times and calls `process.exit(1)` on the first
- * failure. Its pure logic — reading a bounded positive integer out of the
- * environment, and choosing which runner an iteration spawns — lives here so
- * every branch can be driven.
- */
-
-/**
  * Positive-integer environment override, or `fallback`.
  *
  * `Number.parseInt` is deliberately lenient (it truncates and ignores trailing
@@ -31,7 +21,6 @@ export function positiveIntEnv(name, fallback, env = process.env) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-/** Which runner a stress iteration spawns. */
 export const StressLane = {
   NodeTest: "node:test",
   Vitest: "vitest",
@@ -72,11 +61,6 @@ export function stressLane(testFile, census) {
     : StressLane.NodeTest;
 }
 
-/**
- * The suites a stress run hunts in when `STRESS_FILE` is unset. ISS-6258 split
- * the boot-import cases out of `ingest-orchestrator.test.ts`, so both halves
- * are listed; the nightly would otherwise stop stressing ~40% of that suite.
- */
 export const DEFAULT_STRESS_FILES = [
   "test/ingest-orchestrator.test.ts",
   "test/ingest-orchestrator-boot-import.test.ts",

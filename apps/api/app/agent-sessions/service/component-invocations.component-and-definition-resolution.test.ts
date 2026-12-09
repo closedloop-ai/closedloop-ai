@@ -1,6 +1,7 @@
 import { computeDefinitionHash } from "@repo/api/src/definition-fingerprint";
 import {
   AgentComponentInvocationAttributionStatus,
+  AgentComponentInvocationEvidenceClass,
   AgentComponentInvocationKind,
 } from "@repo/api/src/types/agent-component-invocation";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,10 +83,6 @@ const OVER_BUDGET_COMPONENT_KEY = "k".repeat(3000);
 describe("agentComponentInvocationsService.ingestPart component and definition resolution", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // ISS-8736: the projection report is throttled per (org, compute target);
-    // without clearing it, whichever case below hits it first spends the
-    // window and every later projected-key case asserts against a suppressed
-    // emission.
     invocationIndexKeyProjectionGate.clear();
     mocks.ensureDefinitionVersion.mockResolvedValue("definition-version-1");
     mocks.recordDefinitionSourceOccurrence.mockResolvedValue(
@@ -201,9 +198,6 @@ describe("agentComponentInvocationsService.ingestPart component and definition r
       componentKey: "code-review",
       status: AgentComponentInvocationAttributionStatus.Unresolved,
     });
-    // The same physical row surfacing twice (a join duplicate the DB can
-    // legitimately produce) must dedupe to ONE id, not read as two
-    // candidates for the same key.
     const { db } = installStatefulDb({
       components: [
         {
@@ -239,9 +233,6 @@ describe("agentComponentInvocationsService.ingestPart component and definition r
       componentKey: OVER_BUDGET_COMPONENT_KEY,
       sequence: 0,
     });
-    // A second, ordinary key alongside the projected one so the
-    // legacy-recovery head-collection loop also walks a row it must SKIP
-    // (not every row it walks is unresolved/projected).
     const normalItem = buildItem({
       externalInvocationId: "normal-item",
       kind: AgentComponentInvocationKind.Tool,
@@ -288,7 +279,6 @@ describe("agentComponentInvocationsService.ingestPart component and definition r
           componentKey: "code-review",
         },
       ],
-      // No definitionVersions seeded: the claimed hash matches nothing.
     });
 
     const result = await ingest(buildPart({ allItems: [item] }));
@@ -346,8 +336,6 @@ describe("agentComponentInvocationsService.ingestPart component and definition r
     });
     const projectedKey = projectIndexKey(OVER_BUDGET_COMPONENT_KEY).value;
     const { db } = installStatefulDb({
-      // A component row already written under its projected key (created
-      // after ISS-8069), so the exact IN-list scan resolves it directly.
       components: [
         {
           id: "exact-match-component",
@@ -379,9 +367,6 @@ describe("agentComponentInvocationsService.ingestPart component and definition r
     const head = projectedIndexKeyHead(
       projectIndexKey(OVER_BUDGET_COMPONENT_KEY).value
     );
-    // Shares the retained head by construction, but is short enough that
-    // re-projecting it is a no-op — a false positive the prefix probe alone
-    // cannot rule out.
     const falsePositiveKey = `${head}-not-actually-legacy`;
     const { db } = installStatefulDb();
     db.agentComponent.findMany.mockImplementation(
@@ -405,5 +390,105 @@ describe("agentComponentInvocationsService.ingestPart component and definition r
     expect(
       resolutionUpdatesFrom(db.agentComponentInvocation.createMany)
     ).toEqual([expect.objectContaining({ agentComponentId: null })]);
+  });
+  describe("ISS-14281 whole-file revision binding on the wire", () => {
+    const body = "# Review\n\nReview carefully.\n";
+    const wholeFile = `---\nname: review\n---\n\n${body}`;
+    const skill = AgentComponentInvocationKind.Skill;
+    const components = [
+      { id: "component-skill-1", componentKind: skill, componentKey: "review" },
+    ];
+    const fingerprintOf = (content: string) =>
+      computeDefinitionHash({ frontmatter: "", body: content, kind: skill });
+
+    it("registers a bound invocation under its whole-file revision", async () => {
+      const whole = fingerprintOf(wholeFile);
+      const item = buildItem({
+        componentKey: "review",
+        status: AgentComponentInvocationAttributionStatus.Matched,
+        evidenceClass: AgentComponentInvocationEvidenceClass.TranscriptSnapshot,
+        definitionHash: whole.definitionHash,
+        normalizerContractVersion: whole.normalizerContractVersion,
+        definitionContent: wholeFile,
+      });
+      const { db } = installStatefulDb({ components });
+
+      const result = await ingest(buildPart({ allItems: [item] }));
+
+      expect(result.ok).toBe(true);
+      expect(mocks.ensureDefinitionVersion).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ content: wholeFile })
+      );
+      expect(
+        resolutionUpdatesFrom(db.agentComponentInvocation.createMany)
+      ).toEqual([
+        expect.objectContaining({
+          definitionHash: whole.definitionHash,
+          definitionVersionId: "definition-version-1",
+        }),
+      ]);
+    });
+
+    it("keeps an unversioned transcript snapshot unversioned", async () => {
+      const item = buildItem({
+        componentKey: "review",
+        status: AgentComponentInvocationAttributionStatus.Unresolved,
+        evidenceClass: AgentComponentInvocationEvidenceClass.TranscriptSnapshot,
+      });
+      const { db } = installStatefulDb({ components });
+
+      const result = await ingest(buildPart({ allItems: [item] }));
+
+      expect(result.ok).toBe(true);
+      expect(mocks.ensureDefinitionVersion).not.toHaveBeenCalled();
+      expect(
+        resolutionUpdatesFrom(db.agentComponentInvocation.createMany)
+      ).toEqual([
+        expect.objectContaining({
+          definitionHash: null,
+          definitionVersionId: null,
+        }),
+      ]);
+    });
+
+    it("never binds an older Desktop's body-digest payload to the whole-file revision", async () => {
+      const whole = fingerprintOf(wholeFile);
+      const bodyOnly = fingerprintOf(body);
+      const item = buildItem({
+        componentKey: "review",
+        status: AgentComponentInvocationAttributionStatus.Matched,
+        evidenceClass: AgentComponentInvocationEvidenceClass.TranscriptSnapshot,
+        definitionHash: bodyOnly.definitionHash,
+        normalizerContractVersion: bodyOnly.normalizerContractVersion,
+        definitionContent: body,
+      });
+      const { db } = installStatefulDb({
+        components,
+        definitionVersions: [
+          {
+            id: "whole-file-definition",
+            componentKind: skill,
+            definitionHash: whole.definitionHash,
+            normalizerContractVersion: whole.normalizerContractVersion,
+          },
+        ],
+      });
+
+      const result = await ingest(buildPart({ allItems: [item] }));
+
+      expect(result.ok).toBe(true);
+      const [update] = resolutionUpdatesFrom(
+        db.agentComponentInvocation.createMany
+      );
+      expect(update).toEqual(
+        expect.objectContaining({ definitionHash: bodyOnly.definitionHash })
+      );
+      expect(update).not.toEqual(
+        expect.objectContaining({
+          definitionVersionId: "whole-file-definition",
+        })
+      );
+    });
   });
 });

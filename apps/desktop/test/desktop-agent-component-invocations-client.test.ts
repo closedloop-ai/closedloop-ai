@@ -166,10 +166,6 @@ describe("desktop agent component invocations client", () => {
     });
   });
 
-  // ISS-9174: 400 is what the API answers when the shared schema rejects a part
-  // (a NUL, a lone surrogate, a below-floor timestamp). The older-desktop
-  // remediation claim rests on THIS mapping: 400 must class as the permanent
-  // `validation_failed` so the part dead-letters instead of retrying forever.
   for (const status of [400, 413]) {
     it(`maps a permanent HTTP ${status} validation failure to an exact rejected ack`, async () => {
       const client = createDesktopAgentComponentInvocationsClient({
@@ -196,11 +192,6 @@ describe("desktop agent component invocations client", () => {
     });
   }
 
-  // ISS-5789: THIS is the live cross-repo boundary for a rejection reason. A cloud
-  // newer than this desktop build can name a reason this build has never heard of,
-  // and `isRejectReason` is what keeps it from reaching the budget classifier. The
-  // required degradation is a plain retry: an unrecognized rejection is not one we
-  // can attribute to this part, so it must never become a permanent dead-letter.
   it("ISS-5789: degrades a rejection reason this build does not know to a retry", async () => {
     const client = createDesktopAgentComponentInvocationsClient({
       fetch: () =>
@@ -231,12 +222,6 @@ describe("desktop agent component invocations client", () => {
   });
 });
 
-/**
- * ISS-4976 (@whitlockk T5 / @closedloop-ai-stage T1): a telemetry-carrying part
- * declares v2, so an API that predates telemetry answers its EXISTING version
- * gate (501 `protocol_unsupported`) rather than a 400 the client would class as
- * a permanent `validation_failed` and dead-letter after five attempts.
- */
 describe("telemetry protocol version skew", () => {
   it("declares the part's own version on the envelope", async () => {
     const bodies: string[] = [];
@@ -273,8 +258,6 @@ describe("telemetry protocol version skew", () => {
 
     const result = await client.syncPart(telemetryPart());
 
-    // `unavailable` is held and retried; only an `ack` with a permanent reason
-    // ever reaches the dead-letter path.
     assert.equal(result.kind, "unavailable");
     assert.equal(result.status, 501);
   });
@@ -376,8 +359,6 @@ describe("ISS-11426 coded 403", () => {
   });
 
   it("leaves the code absent for an UNCODED 403 from an older server", async () => {
-    // Skew in the other direction: the pre-ISS-11426 API sends a bare 403, and
-    // absent must stay absent so the reason fold keeps the status behaviour.
     const result = await client(
       Response.json({ success: false, error: "Forbidden" }, { status: 403 })
     ).syncPart(part());

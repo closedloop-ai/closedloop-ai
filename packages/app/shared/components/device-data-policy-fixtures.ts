@@ -1,15 +1,3 @@
-/**
- * @file Fixtures for `DeviceDataPolicy` (ISS-12531), read by its stories and
- * the `data-controls-device-policy-web` prototype. No shipped render path
- * imports this module.
- *
- * Every device, organization and directory is fictional. Every string is a
- * placeholder named after its copy slot, never product wording. Placeholders
- * in design-only fixtures are allowed by operator ruling (Nerys, 2026-10-15),
- * thread th_Dc0RuSiAdyCvLQpC_X2G4, until the owner supplies the wording. The
- * proposed wording lives on the ISS-12531 ticket thread, not here.
- */
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import type {
   DeviceDataPolicyCopy,
@@ -60,7 +48,6 @@ export const FIXTURE_REPORTED_POLICY: DeviceReportedDataPolicy = {
   },
 };
 
-/** The level alone: a device that reported no directory count or list. */
 export const FIXTURE_LEVEL_ONLY_POLICY: DeviceReportedDataPolicy = {
   level: DataSyncLevel.Metadata,
 };

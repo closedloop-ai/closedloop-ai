@@ -1,29 +1,4 @@
-/**
- * ISS-5343: merge-queue preview schemas must be reaped before they accumulate.
- *
- * Three behaviors are pinned here, each of which fails against the pre-ISS-5343
- * service:
- *
- * 1. `gh-readonly-queue/*` schemas expire on their own short TTL (hours), not
- *    the 7-day branch-preview TTL, and are dropped by the uncapped `stale` path
- *    rather than depending on a remote branch-liveness check.
- * 2. Those schemas sit out the branch-aware pass entirely, so their normal
- *    steady state — a branch GitHub deleted minutes after the merge group —
- *    can no longer trip the mass-drop cap and disable the pass for ordinary
- *    feature branches.
- * 3. The sweep bounds its DROP work by wall clock and reports what it deferred,
- *    so a large backlog drain cannot outlive the serverless function and read
- *    as a cron failure.
- *
- * All DB interactions are mocked via vi.mock("@repo/database") — no real
- * database connections. Time is driven with fake timers, never the real clock.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Mocks — must be declared before imports
-// ---------------------------------------------------------------------------
 
 const {
   mockWithDb,
@@ -63,10 +38,6 @@ vi.mock("@repo/github", () => ({
   listAllBranchNames: mockListAllBranchNames,
 }));
 
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
 import {
   MERGE_QUEUE_REF_PREFIX,
   MERGE_QUEUE_SCHEMA_PREFIX,
@@ -100,10 +71,6 @@ const {
   mockWithMigratorClient
 );
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 const NOW = new Date("2026-08-06T06:17:00.000Z");
 const HOUR_MS = 60 * 60 * 1000;
 const DEFAULT_QUEUE_TTL_HOURS = 12;
@@ -111,12 +78,10 @@ const SET_LOCK_TIMEOUT_SQL = /^SET LOCAL lock_timeout/;
 const SET_STATEMENT_TIMEOUT_SQL = /^SET LOCAL statement_timeout/;
 const DROP_SCHEMA_SQL = /^DROP SCHEMA IF EXISTS/;
 
-/** A merge-group ref, in the exact shape GitHub generates. */
 function queueBranch(prNumber: number): string {
   return `${MERGE_QUEUE_REF_PREFIX}main/pr-${prNumber}-abc1234`;
 }
 
-/** The preview schema name a queue ref normalizes to. */
 function queueSchema(prNumber: number): string {
   return `${MERGE_QUEUE_SCHEMA_PREFIX}main_pr_${prNumber}_abc1234_0a1b2c3d`;
 }
@@ -125,11 +90,6 @@ function hoursAgo(hours: number): string {
   return new Date(NOW.getTime() - hours * HOUR_MS).toISOString();
 }
 
-/**
- * Restores `process.env[key]` to its exact prior state — removing the property
- * when it was originally unset, since assigning `undefined` would leave the
- * string "undefined" behind.
- */
 function setEnv(key: string, value: string | undefined): () => void {
   const had = Object.hasOwn(process.env, key);
   const previous = process.env[key];
@@ -147,15 +107,6 @@ function setEnv(key: string, value: string | undefined): () => void {
   };
 }
 
-/**
- * Every env var that can override a policy default these tests assert against.
- *
- * `__tests__/setup.ts` loads `.env.local` into `process.env` before the suite
- * runs, and `PREVIEW_QUEUE_SCHEMA_TTL_HOURS` is this feature's documented ops
- * rollback lever — so an operator who set it locally would otherwise silently
- * flip the default-path assertions to the wrong branch. Clearing them makes the
- * "falls back to the default" tests actually exercise the fallback.
- */
 const POLICY_ENV_KEYS = [
   "PREVIEW_QUEUE_SCHEMA_TTL_HOURS",
   "PREVIEW_SWEEP_BUDGET_MS",
@@ -176,17 +127,9 @@ function restorePolicyEnv(): void {
   policyEnvRestorers = [];
 }
 
-// ---------------------------------------------------------------------------
-// Queue-family TTL
-// ---------------------------------------------------------------------------
-
 describe("runDailySweep — merge-queue TTL", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     vi.useFakeTimers();
@@ -201,9 +144,6 @@ describe("runDailySweep — merge-queue TTL", () => {
   });
 
   it("drops a queue schema past the queue TTL even though its branch is still live", async () => {
-    // 13h old: inside the 7-day branch TTL that governed it before ISS-5343,
-    // past the 12h queue TTL. The branch is deliberately still on the remote so
-    // the drop cannot be attributed to the branch-aware path.
     const schemaName = queueSchema(4444);
     const branch = queueBranch(4444);
 
@@ -237,8 +177,6 @@ describe("runDailySweep — merge-queue TTL", () => {
   });
 
   it("leaves an ordinary branch preview of the same age alone", async () => {
-    // Same 13h age, non-queue family: the short TTL must not have become the
-    // global default.
     mockListSchemas(["preview_feat_add_widget_9f8e7d6c"]);
     mockGitHubBranches(["main", "feat/add-widget"]);
     mockRegistryRow({
@@ -254,9 +192,6 @@ describe("runDailySweep — merge-queue TTL", () => {
   });
 
   it("drops a queue schema whose registry branch is NULL, classified by name", async () => {
-    // `preview_schemas.branch` is nullable, so the derived schema name is the
-    // only queue signal for these rows. Asserted through to the drop, not just
-    // to classification.
     const schemaName = queueSchema(4446);
 
     mockListSchemas([schemaName]);
@@ -279,7 +214,6 @@ describe("runDailySweep — merge-queue TTL", () => {
 
       mockListSchemas([schemaName]);
       mockGitHubBranches(["main", branch]);
-      // 13h old — past the 12h default, inside the 48h override.
       mockRegistryRow({ last_seen_at: hoursAgo(13), branch });
       mockCleanupStaleObservationsSuccess();
 
@@ -325,17 +259,9 @@ describe("runDailySweep — merge-queue TTL", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// Branch-aware pass: queue schemas excluded
-// ---------------------------------------------------------------------------
-
 describe("runDailySweep — queue schemas and the mass-drop cap", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     vi.useFakeTimers();
@@ -350,13 +276,6 @@ describe("runDailySweep — queue schemas and the mass-drop cap", () => {
   });
 
   it("still reaps dead human branches when dead queue schemas outnumber them", async () => {
-    // 12 human-branch schemas, 5 of them branch-dead (5/12 is under the 0.5 cap),
-    // plus 30 branch-dead queue schemas young enough to still be `active`.
-    //
-    // Against the pre-ISS-5343 service the queue rows counted toward the cap:
-    // 35 dead of 42 candidates > 0.5, the whole pass was skipped, and every one
-    // of the 5 human drops was silently withheld. This is the merge queue's
-    // ordinary steady state, which is why the pass had been inert for months.
     const humanSchemas = Array.from(
       { length: 12 },
       (_unused, index) => `preview_human_${index.toString().padStart(2, "0")}`
@@ -372,14 +291,12 @@ describe("runDailySweep — queue schemas and the mass-drop cap", () => {
     mockListSchemas([...humanSchemas, ...queueSchemas]);
     mockGitHubBranches(["main", ...liveHumanBranches]);
 
-    // First 7 human schemas point at live branches; the last 5 are dead.
     for (let index = 0; index < humanSchemas.length; index += 1) {
       mockRegistryRow({
         last_seen_at: hoursAgo(24),
         branch: index < 7 ? `feat/live-${index}` : `feat/deleted-${index}`,
       });
     }
-    // Queue schemas: fresh enough to stay `active`, branches long since gone.
     for (let index = 0; index < queueSchemas.length; index += 1) {
       mockRegistryRow({
         last_seen_at: hoursAgo(2),
@@ -403,9 +320,6 @@ describe("runDailySweep — queue schemas and the mass-drop cap", () => {
   });
 
   it("never proposes a queue schema as an orphan-branch drop, cap or no cap", async () => {
-    // One live human branch and 4 dead-branch queue schemas: nowhere near the
-    // cap, so nothing is being withheld. The queue schemas must still be left
-    // to their TTL rather than dropped on a remote-liveness check.
     const queueSchemas = Array.from({ length: 4 }, (_unused, index) =>
       queueSchema(6000 + index)
     );
@@ -424,14 +338,10 @@ describe("runDailySweep — queue schemas and the mass-drop cap", () => {
     const result = await previewSchemaCleanupService.runDailySweep(7);
 
     expect(result.counters["orphan-branch"].dropped).toBe(0);
-    // 1 human + 4 queue previews, all preserved.
     expect(result.counters["ttl-expired"].kept).toBe(5);
   });
 
   it("excludes queue schemas from the cap denominator it reports", async () => {
-    // A genuinely human-dominated dead population (8 of 12) still trips the cap.
-    // The logged arithmetic must describe the human population only, and the
-    // withheld candidates must surface as orphan-branch.kept.
     const humanSchemas = Array.from(
       { length: 12 },
       (_unused, index) => `preview_human_${index.toString().padStart(2, "0")}`
@@ -466,7 +376,6 @@ describe("runDailySweep — queue schemas and the mass-drop cap", () => {
 
     expect(result.counters["orphan-branch"].dropped).toBe(0);
     expect(result.counters["orphan-branch"].kept).toBe(8);
-    // 4 live human + 3 queue previews preserved; the 8 withheld are NOT here.
     expect(result.counters["ttl-expired"].kept).toBe(7);
     expect(result.exitCode).toBe(0);
     expect(result.summary).toContain("orphan-branch[dropped=0 kept=8");
@@ -481,17 +390,9 @@ describe("runDailySweep — queue schemas and the mass-drop cap", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Sweep time budget
-// ---------------------------------------------------------------------------
-
 describe("runDailySweep — DROP time budget", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     vi.useFakeTimers();
@@ -505,21 +406,11 @@ describe("runDailySweep — DROP time budget", () => {
     vi.useRealTimers();
   });
 
-  /**
-   * Makes each successful DROP advance the fake clock, so the budget is
-   * exercised deterministically instead of against real elapsed time.
-   */
   function mockDropAdvancingClock(byMs: number): void {
-    // The re-verification read that clears the schema for dropping: an ancient
-    // `last_seen_at` means nothing re-registered it since classification.
     mockQueryRawOnce({
       last_seen_at: new Date(0).toISOString(),
       branch: null,
     });
-    // The DROP itself, which runs in a transaction and burns the clock.
-    // Only the DROP statement represents real elapsed work (BEGIN, the two
-    // `SET LOCAL` guards and COMMIT do not), so only it advances the clock —
-    // otherwise one drop would spend several times its budget.
     mockWithMigratorClient.mockImplementationOnce(
       (fn: (client: unknown) => unknown) =>
         fn({
@@ -546,8 +437,6 @@ describe("runDailySweep — DROP time budget", () => {
       for (const _schemaName of schemaNames) {
         mockRegistryRow({ last_seen_at: hoursAgo(10 * 24), branch: null });
       }
-      // Each drop burns 400ms: two fit inside the 1000ms budget, the third
-      // starts at 800ms, and by 1200ms the budget is spent.
       for (let index = 0; index < 3; index += 1) {
         mockDropAdvancingClock(400);
       }
@@ -557,7 +446,6 @@ describe("runDailySweep — DROP time budget", () => {
 
       expect(result.counters["ttl-expired"].dropped).toBe(3);
       expect(result.counters.deferredDrops).toBe(7);
-      // A deferred drop is not a failure — the next sweep resumes it.
       expect(result.exitCode).toBe(0);
       expect(result.summary).toContain("deferred=7");
     } finally {
@@ -566,9 +454,6 @@ describe("runDailySweep — DROP time budget", () => {
   });
 
   it("shares one budget across every drop path, not one per path", async () => {
-    // Budget is spent during the stale path; the orphan path that follows must
-    // issue zero DROPs and have its grace-elapsed candidates counted as
-    // deferred rather than silently dropped from the tally.
     const restore = setEnv("PREVIEW_SWEEP_BUDGET_MS", "500");
     try {
       const staleSchemas = ["preview_stale_a1b2c3d4", "preview_stale_e5f6a7b8"];
@@ -582,12 +467,7 @@ describe("runDailySweep — DROP time budget", () => {
       for (const _schemaName of orphanSchemas) {
         mockRegistryRow(null);
       }
-      // One drop exhausts the budget outright.
       mockDropAdvancingClock(600);
-      // Orphan bookkeeping still runs — first_observed_at is what starts the
-      // grace clock, so skipping it would strand orphans forever. It is
-      // set-based: one read and one upsert for the whole batch, so it stays
-      // bounded even though it is deliberately un-budgeted.
       mockObservationsBatch(
         orphanSchemas.map((schema_name) => ({
           schema_name,
@@ -603,7 +483,6 @@ describe("runDailySweep — DROP time budget", () => {
 
       expect(result.counters["ttl-expired"].dropped).toBe(1);
       expect(result.counters.orphan.dropped).toBe(0);
-      // 1 stale remainder + 2 grace-elapsed orphans never attempted.
       expect(result.counters.deferredDrops).toBe(3);
       expect(result.exitCode).toBe(0);
     } finally {
@@ -616,7 +495,6 @@ describe("runDailySweep — DROP time budget", () => {
     try {
       const schemaNames = ["preview_stale_aaaa1111", "preview_stale_bbbb2222"];
 
-      // First sweep: the single drop exhausts the budget.
       mockListSchemas(schemaNames);
       mockGitHubBranches(["main"]);
       for (const _schemaName of schemaNames) {
@@ -629,8 +507,6 @@ describe("runDailySweep — DROP time budget", () => {
       expect(first.counters["ttl-expired"].dropped).toBe(1);
       expect(first.counters.deferredDrops).toBe(1);
 
-      // Second sweep, fresh budget: the survivor is re-enumerated from
-      // pg_namespace and dropped. No state is carried between sweeps.
       mockListSchemas([schemaNames[1]]);
       mockGitHubBranches(["main"]);
       mockRegistryRow({ last_seen_at: hoursAgo(10 * 24), branch: null });
@@ -646,10 +522,6 @@ describe("runDailySweep — DROP time budget", () => {
   });
 
   it("defaults to a budget that leaves headroom under the cron's maxDuration", async () => {
-    // The budget exists so the sweep finishes before the platform kills the
-    // function; a drop already in flight cannot be preempted, so the default
-    // must leave room for one to finish. Asserted by driving the real default:
-    // a drop that lands just inside it proceeds, the next one does not.
     const restore = setEnv("PREVIEW_SWEEP_BUDGET_MS", undefined);
     try {
       const schemaNames = ["preview_stale_cccc3333", "preview_stale_dddd4444"];
@@ -659,7 +531,6 @@ describe("runDailySweep — DROP time budget", () => {
       for (const _schemaName of schemaNames) {
         mockRegistryRow({ last_seen_at: hoursAgo(10 * 24), branch: null });
       }
-      // Burn the whole default budget on the first drop.
       mockDropAdvancingClock(cronMaxDuration * 1000);
       mockCleanupStaleObservationsSuccess();
 
@@ -667,8 +538,6 @@ describe("runDailySweep — DROP time budget", () => {
 
       expect(result.counters["ttl-expired"].dropped).toBe(1);
       expect(result.counters.deferredDrops).toBe(1);
-      // The first drop ran, which proves the default budget is > 0 and the
-      // second was refused, which proves it is < the maxDuration it burned.
       expect(cronMaxDuration).toBe(300);
     } finally {
       restore();
@@ -676,17 +545,9 @@ describe("runDailySweep — DROP time budget", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Dry-run parity — runDryRun shares categorization and partitioning
-// ---------------------------------------------------------------------------
-
 describe("runDryRun — parity with the sweep", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     vi.useFakeTimers();
@@ -712,7 +573,6 @@ describe("runDryRun — parity with the sweep", () => {
 
     expect(result.wouldDropStale).toEqual([schemaName]);
     expect(result.wouldDropOrphanBranch).toEqual([]);
-    // listPreviewSchemas + one registry read. No DROP, no observation writes.
     expect(mockWithDb).toHaveBeenCalledTimes(2);
   });
 
@@ -761,8 +621,6 @@ describe("runDryRun — parity with the sweep", () => {
 
       const result = await previewSchemaCleanupService.runDryRun(7);
 
-      // The whole would-drop set is reported even with a 1ms budget: truncating
-      // the preview would understate the work a real sweep faces.
       expect(result.wouldDropStale).toHaveLength(6);
       expect(result.counters.deferredDrops).toBe(0);
     } finally {
@@ -770,10 +628,6 @@ describe("runDryRun — parity with the sweep", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Drop safety — PR #4499 review
-// ---------------------------------------------------------------------------
 
 describe("runDailySweep — drop safety", () => {
   beforeEach(() => {
@@ -792,17 +646,12 @@ describe("runDailySweep — drop safety", () => {
   });
 
   it("does not drop a schema that was re-registered between classification and the DROP", async () => {
-    // An ejected merge group requeued under the byte-identical branch name maps
-    // to the SAME schema: upsertSchemaRegistry refreshes last_seen_at and the
-    // migration pipeline starts writing. Dropping on the stale decision would
-    // delete the schema out from under a live build.
     const schemaName = queueSchema(9100);
     const branch = queueBranch(9100);
 
     mockListSchemas([schemaName]);
     mockGitHubBranches(["main", branch]);
-    mockRegistryRow({ last_seen_at: hoursAgo(13), branch }); // classified stale
-    // Re-verification finds a fresher timestamp — the requeue landed.
+    mockRegistryRow({ last_seen_at: hoursAgo(13), branch });
     mockDropBlockedByRevalidation(hoursAgo(0));
     mockCleanupStaleObservationsSuccess();
 
@@ -819,7 +668,7 @@ describe("runDailySweep — drop safety", () => {
 
     mockListSchemas([schemaName]);
     mockGitHubBranches(["main"]);
-    mockRegistryRow(null); // orphan at classification
+    mockRegistryRow(null);
     mockObservationsBatch([
       {
         schema_name: schemaName,
@@ -827,7 +676,6 @@ describe("runDailySweep — drop safety", () => {
       },
     ]);
     mockUpsertObservationsBatch();
-    // Re-verification finds a row — a deploy registered it in the meantime.
     mockRevalidateRegistry({ last_seen_at: hoursAgo(0), branch: "feat/new" });
     mockCleanupStaleObservationsSuccess();
 
@@ -845,7 +693,6 @@ describe("runDailySweep — drop safety", () => {
     mockListSchemas([schemaName]);
     mockGitHubBranches(["main", branch]);
     mockRegistryRow({ last_seen_at: hoursAgo(13), branch });
-    // The re-verification read itself fails.
     mockObservationReadFailure("connection reset during re-verification");
     mockCleanupStaleObservationsSuccess();
 
@@ -866,9 +713,6 @@ describe("runDailySweep — drop safety", () => {
   ] as const)(
     "treats a busy schema (SQLSTATE %s, %s error shape) as kept, not errored, so it cannot page",
     async (sqlState, shape) => {
-      // lock_timeout / statement_timeout mean the schema is in use — exactly
-      // the schema we must not drop. Routing it to `errored` would return 500
-      // and fire the Slack alert on the sweep behaving as designed.
       const schemaName = queueSchema(9102);
       const branch = queueBranch(9102);
 
@@ -887,18 +731,6 @@ describe("runDailySweep — drop safety", () => {
     }
   );
 
-  /**
-   * ISS-8139. The table above drives `dropSchemas`, which serves the
-   * `ttl-expired` and `orphan-branch` buckets. `processOrphansWithGrace` carries
-   * its OWN copy of the same contention fold, and nothing exercised it — so the
-   * `error.code`-vs-`meta.code` mutation (reading one envelope field instead of
-   * going through the extractor) was caught on one path and survived on the
-   * other.
-   *
-   * The consequence is the one the sibling exists to prevent, on a path that
-   * had no guard: a busy schema counted `errored` instead of `kept` turns
-   * exitCode 1 and pages on the sweep behaving exactly as designed.
-   */
   it.each([
     ["55P03", "adapter-pg"],
     ["57014", "adapter-pg"],
@@ -913,8 +745,7 @@ describe("runDailySweep — drop safety", () => {
 
       mockListSchemas([schemaName]);
       mockGitHubBranches(["main"]);
-      mockRegistryRow(null); // orphan at classification
-      // Observed past the 48h grace window, so the drop is actually attempted.
+      mockRegistryRow(null);
       mockObservationsBatch([
         { schema_name: schemaName, first_observed_at: hoursAgo(49) },
       ]);
@@ -924,10 +755,6 @@ describe("runDailySweep — drop safety", () => {
 
       const result = await previewSchemaCleanupService.runDailySweep(7);
 
-      // The DROP must actually have been ATTEMPTED. `kept` is also what the
-      // pre-drop revalidation reports when it decides the schema was
-      // re-registered since classification, so without this the case would pass
-      // having never reached the contention fold at all.
       expect(mockWithMigratorClient).toHaveBeenCalledOnce();
       expect(result.counters.orphan.dropped).toBe(0);
       expect(result.counters.orphan.errored).toBe(0);
@@ -958,9 +785,6 @@ describe("runDailySweep — drop safety", () => {
 
     await previewSchemaCleanupService.runDailySweep(7);
 
-    // Both guards must precede the DROP inside the one transaction — `SET
-    // LOCAL` outside a transaction would not bind to the DROP. And none of it
-    // may ride the runtime pool (ISS-5978).
     expect(statements).toEqual([
       "BEGIN",
       expect.stringMatching(SET_LOCK_TIMEOUT_SQL),
@@ -971,10 +795,6 @@ describe("runDailySweep — drop safety", () => {
     expect(mockWithDbTx).not.toHaveBeenCalled();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Budget ceiling — PR #4499 review
-// ---------------------------------------------------------------------------
 
 describe("sweep budget ceiling", () => {
   it("clamps an oversized override so the headroom cannot be erased", () => {
@@ -996,7 +816,6 @@ describe("sweep budget ceiling", () => {
   });
 
   it("keeps the ceiling strictly under the cron route's maxDuration", () => {
-    // The gap is headroom for one in-flight DROP that cannot be preempted.
     expect(SWEEP_BUDGET_CEILING_MS).toBeLessThan(cronMaxDuration * 1000);
   });
 });

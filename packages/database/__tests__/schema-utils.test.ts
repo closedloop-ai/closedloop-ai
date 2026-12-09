@@ -44,7 +44,6 @@ describe("normalizePreviewSchemaName", () => {
   it("non-ASCII characters are replaced with underscores", () => {
     const input = "café-branch";
     const result = normalizePreviewSchemaName(input);
-    // 'é' is non-ASCII, gets replaced; leading/trailing underscores stripped from base
     expect(result).toBe(`preview_caf_branch_${sha1Hex(input)}`);
   });
 
@@ -57,7 +56,6 @@ describe("normalizePreviewSchemaName", () => {
   it("empty string produces a valid schema name within 63 chars", () => {
     const input = "";
     const result = normalizePreviewSchemaName(input);
-    // Empty base → double underscore separator, but result still valid
     expect(result).toBe(`preview__${sha1Hex(input)}`);
     expect(result.length).toBeLessThanOrEqual(63);
   });
@@ -88,10 +86,8 @@ describe("normalizePreviewSchemaName", () => {
   });
 
   it("hash is computed from the original raw input, not the normalized base", () => {
-    // Two inputs that normalize to the same base must produce different hashes
     const a = normalizePreviewSchemaName("feat/foo");
     const b = normalizePreviewSchemaName("feat_foo");
-    // Both normalize base to "feat_foo", but raw inputs differ so hashes differ
     expect(a).not.toBe(b);
   });
 });

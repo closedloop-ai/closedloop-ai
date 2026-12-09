@@ -27,6 +27,7 @@ import {
   DS_SINGLE_ELEMENT_OVERRIDE,
   designSystemGroup,
   domainForFeature,
+  LABEL_OVERRIDE_BY_ID,
   resolveAgentsPackageDomain,
   SURFACE_OVERRIDE_BY_ID,
   V2_PLACEMENT_BY_ID,
@@ -50,8 +51,6 @@ const desktopComponentsRoot = path.join(
   "apps/desktop/src/renderer/components"
 );
 
-// See TAXONOMY.md. "Start Here" documents the system rather than being part
-// of it and is not one of the five levels. Patterns has only a v2.0 root.
 export const canonicalStorybookLevels = [
   "Foundations",
   "Primitives",
@@ -65,9 +64,7 @@ const designSystemOverridesById = {
   "grid-table": {
     note: "Superseded by Grid Table V2, which is the champion Gridview implementation (ISS-9289). Compose Grid Table V2 on new surfaces; the modules still rendering this one migrate on their own tickets. Its column primitives (GridTableColumn, ROW_ACTIONS_COLUMN) remain canonical and are shared by both.",
   },
-  // A variant, not a second champion: reached only through Inline Scalar
-  // Cell's `type="date"` (INLINE_EDIT_LEDGER, ISS-9347), so its stories live
-  // on that entry and this one points there instead of carrying a duplicate.
+
   "inline-date-cell": {
     note: 'The date variant of Inline Scalar Cell, reached through type="date". Its stories are on Composites/Shared/Artifact List/Inline Scalar Cell: Dates, Retained Date Save Failure and Date Write Rejects.',
   },
@@ -76,11 +73,6 @@ const designSystemOverridesById = {
   },
 };
 
-// Generic (not feature-bound) primitives that live in packages/app rather
-// than packages/design-system, cataloged the same as a design-system entry
-// because what they ARE doesn't depend on where the file sits (TAXONOMY.md,
-// "Where the code lives does not matter"). Most use the derived v1 placement;
-// entries with a current dedicated story supply explicit placement metadata.
 const appComponentSurfaces = [
   {
     id: "confirmation-dialog",
@@ -98,20 +90,24 @@ const appComponentSurfaces = [
     group: "Feedback & Status",
   },
   {
-    id: "list-surface-toolbar-v2",
+    id: "list-surface-toolbar",
     label: "Filtering and Sorting Model",
-    sourcePath: "packages/app/shared/components/list-surface-toolbar-v2.tsx",
+    sourcePath: "packages/app/shared/components/list-surface-toolbar.tsx",
     level: "Composites",
     group: "Shared/Artifact List",
     storyId: "filtering-and-sorting-model",
     storyTitle: "Composites/Shared/Artifact List/Filtering and Sorting Model",
   },
-  // SidebarNavLinkItem and SidebarSectionHeader are named exports inside the
-  // shared packages/design-system/components/ui/sidebar.tsx file rather than
-  // their own file, so buildDesignSystemEntries()'s file-stem walk never
-  // produces an entry for either id — the same "no entry from the walk" gap
-  // this table exists to cover, just from a design-system file instead of a
-  // packages/app one. Both already have their own story.
+  {
+    id: "list-surface",
+    label: "List Surface",
+    sourcePath: "packages/app/shared/components/list-surface/list-surface.tsx",
+    level: "Composites",
+    group: "Shared/Artifact List",
+    storyId: "v2-list-surface",
+    storyTitle: "Composites/Shared/Artifact List/List Surface",
+  },
+
   {
     id: "sidebar-nav-link-item",
     sourcePath: "packages/design-system/components/ui/sidebar.tsx",
@@ -124,16 +120,23 @@ const appComponentSurfaces = [
   },
 ];
 
-// `empty` is the private base `empty-state` composes; `pagination` is the
-// private base `table-pagination` composes. The three grid-table-v2 modules
-// are render functions only `grid-table-v2.tsx` calls (ISS-12910). None is
-// cataloged on its own.
+// session-replay wrapper the grid and card bodies share (ISS-13467).
+// `row-context-menu` is the hook the grid tables call
+// to mount their one row menu (ISS-14491); the Context Menu story draws the
+// menu itself. None is cataloged on its own.
 const designSystemPrivateSurfaceIds = new Set([
   "empty",
   "pagination",
+  "grid-table-card-list",
+  "grid-table-v2-compact-label",
+  "grid-table-v2-drag-feedback",
+  "grid-table-v2-flat-rows",
+  "grid-table-v2-frame",
   "grid-table-v2-grouped-rows",
   "grid-table-v2-row",
   "grid-table-v2-windowed-rows",
+  "replay-blocked-group",
+  "row-context-menu",
 ]);
 
 const wordOverrides = {
@@ -162,38 +165,25 @@ const camelCaseBoundaryRegex = /([a-z0-9])([A-Z])/g;
 const acronymBoundaryRegex = /([A-Z]+)([A-Z][a-z])/g;
 const splitWordsRegex = /[-_\s]+/;
 const uppercaseWordRegex = /^[A-Z0-9]+$/;
-// Anchor on `const meta` so the match skips any fixture/metadata array whose
-// nested `title:` would otherwise match first (mirrors validate-story-titles).
+
 export const metaTitleRegex = /const meta\b[\s\S]*?\btitle:\s*"([^"]+)"/;
 const metaStartRegex = /const meta\b/;
 const metaEndRegex = /\n\}/;
 const metaTagsRegex = /\btags:\s*\[([^\]]*)\]/;
 const quotedTagRegex = /"([^"]+)"/g;
-// Derived from `.storybook/main.ts`, never restated: a `.tsx`-only pattern here
-// made a `.stories.ts` file invisible to catalog:sync AND validate:catalog while
-// Storybook rendered and sidebar-listed it (review, PR #7510), and a
-// hand-widened copy of the list diverges again the next time that config gains
-// an extension (ISS-10399). This is the UNION across every glob, because it only
-// has to recognize and strip the suffix a collected file already carries; which
-// extensions are collectable UNDER A GIVEN ROOT is `storyExtensionsForDirectory`.
+
 const storyFileSuffixRegex = storyFileSuffixPattern(storyFileExtensions());
 
 function isStoryFileName(fileName) {
   return storyFileSuffixRegex.test(fileName);
 }
 
-/** A story file's id: its basename with the `.stories.<ext>` suffix removed. */
 export function storyStem(fullPath) {
   return path.basename(fullPath).replace(storyFileSuffixRegex, "");
 }
 const dsAliasImportRegex =
   /@(?:repo|closedloop-ai)\/design-system\/components\/ui\/([a-z0-9-]+)/g;
-// Fable review, PLN-2024 Phase B/C follow-up: the alias regex alone missed 71
-// of 150 design-system components, which import siblings with a relative
-// specifier (`from "./grid-table-v2-cell"`) instead of the `@repo/...` alias
-// — `grid-table-v2.tsx` alone imports 7 siblings this way. Those components
-// were landing as Primitives on a zero import count that was really just an
-// unmatched import style, not zero reuse.
+
 const relativeImportRegex = /from\s+["'](\.\.?\/[^"']+)["']/g;
 
 function toPosixPath(value) {
@@ -251,21 +241,9 @@ function titleCaseFromStem(stem) {
 }
 
 function collectStoryIds() {
-  // Fable review, PLN-2024 Phase B/C follow-up: this was a flat readdirSync,
-  // invisible to anything under a subdirectory — including
-  // stories/foundations/, where Motion already lives and where Colors/
-  // Typography/Spacing/Radius are the planned follow-up. A story there was
-  // reachable by Storybook's own glob (`../stories/**/*.stories.*`) but
-  // untouched by catalog:sync or validate:catalog. walkStoryFiles already
-  // recurses; reuse it instead of a second, narrower traversal.
   return new Set(collectRootStoryFiles().map(storyStem));
 }
 
-/**
- * The stories under `apps/storybook/stories`, at every extension `main.ts`
- * indexes there — five today, against the two its `packages/app` and
- * `apps/desktop` globs allow.
- */
 export function collectRootStoryFiles() {
   return walkStoryFiles(
     storybookStoriesRoot,
@@ -273,13 +251,6 @@ export function collectRootStoryFiles() {
   );
 }
 
-/**
- * Every story file under `dirPath` whose extension is in `acceptedExtensions`.
- *
- * The extension set is a REQUIRED argument rather than a default, so a caller
- * that forgets it fails loudly instead of silently inheriting a set that is
- * wrong for its root — the failure mode this walk already had, one layer down.
- */
 export function walkStoryFiles(dirPath, acceptedExtensions) {
   return walkStoryFilesMatching(
     dirPath,
@@ -305,8 +276,6 @@ function walkStoryFilesMatching(dirPath, suffixPattern) {
   return files;
 }
 
-// Collect colocated stories under packages/app/<feature>/components/, matching
-// the app-core stories globs in apps/storybook/.storybook/main.ts.
 export function collectAppCoreStoryFiles(
   packageRoot = appPackageRoot,
   mainPath = storybookMainPath
@@ -321,8 +290,7 @@ export function collectAppCoreStoryFiles(
     const featureDir = path.join(packageRoot, dirent.name);
     for (const componentsDir of [
       path.join(featureDir, "components"),
-      // Versioned-slice case (settings/v2/components/): nested one level
-      // deeper mid-migration.
+
       ...readdirSync(featureDir, { withFileTypes: true })
         .filter((d) => d.isDirectory())
         .map((d) => path.join(featureDir, d.name, "components")),
@@ -330,12 +298,7 @@ export function collectAppCoreStoryFiles(
       if (!isReadableDirectory(componentsDir)) {
         continue;
       }
-      // Resolved for the directory actually WALKED, not for `packageRoot`. Two
-      // `packages/app/*` globs can target different subtrees with different
-      // extensions, and the package root's answer is the union of both — which
-      // would collect, under `components/`, a file only a sibling glob indexes
-      // (review, PR #8006). Resolved outside the existence check above for the
-      // same reason `collectDesktopStoryFiles` resolves outside its catch.
+
       files.push(
         ...walkStoryFiles(
           componentsDir,
@@ -348,20 +311,10 @@ export function collectAppCoreStoryFiles(
   return [...new Set(files)];
 }
 
-// Collect the Electron-boundary stories under apps/desktop, matching the
-// third stories glob in apps/storybook/.storybook/main.ts.
 export function collectDesktopStoryFiles(
   componentsRoot = desktopComponentsRoot,
   mainPath = storybookMainPath
 ) {
-  // The extension set is resolved OUTSIDE the catch on purpose. That catch
-  // exists for one thing — a checkout with no desktop renderer tree, where
-  // `readdirSync` raises ENOENT — and `storyExtensionsForDirectory` throws
-  // deliberately when the config covers nothing here. Letting the catch absorb
-  // that throw would turn "the desktop glob was renamed, or main.ts is
-  // unreadable" into "there are no desktop stories", which then rewrites the
-  // catalog with all of them silently gone: the same false green this module
-  // exists to close, one layer over (review, ISS-10399).
   const acceptedExtensions = storyExtensionsForDirectory(
     componentsRoot,
     mainPath
@@ -374,7 +327,6 @@ export function collectDesktopStoryFiles(
   return walkStoryFiles(componentsRoot, acceptedExtensions);
 }
 
-/** Whether `dirPath` is a directory this process can enumerate. */
 function isReadableDirectory(dirPath) {
   try {
     readdirSync(dirPath);
@@ -388,10 +340,6 @@ function designSystemImportCount(sourcePath, selfId) {
   const src = readFileSync(sourcePath, "utf8");
   const aliasMatches = [...src.matchAll(dsAliasImportRegex)].map((m) => m[1]);
 
-  // A relative import only counts as a design-system import if it actually
-  // resolves to a file under packages/design-system/components/ui/ — this
-  // function also analyzes app-core/desktop sources, where a relative import
-  // almost always points at a sibling in that OTHER package, not this one.
   const dsRootWithSep = `${designSystemRoot}${path.sep}`;
   const relativeMatches = [];
   for (const match of src.matchAll(relativeImportRegex)) {
@@ -407,10 +355,6 @@ function designSystemImportCount(sourcePath, selfId) {
   return new Set(matches).size;
 }
 
-// A flat level (Surfaces is flat per TAXONOMY.md) has an empty pathSegments,
-// so the title is "<level>/<label>", not "<level>//<label>". Shared by every
-// build*Entries function so the empty-segments case can't be fixed in one
-// and left broken in the others.
 function buildStoryTitle(level, pathSegments, label, version) {
   const root = version
     ? storybookVersionedRoot(level, version)
@@ -420,13 +364,6 @@ function buildStoryTitle(level, pathSegments, label, version) {
     : `${root}/${label}`;
 }
 
-// The release a story file's lifecycle tag puts it in (`tags: ["stable"]`;
-// story-group-order.ts, ISS-12610): the current release for Stable, Preview
-// and Experimental, undefined for the Deprecated v1.0 baseline and an
-// untagged file. A Primitives or Composites story in the current release is
-// titled under the plain level root, a v1.0 one under "<Level> v1.0". Only the
-// meta object is read: a `tags` on one story further down belongs to that
-// story, not the file.
 export function storyFileVersion(source) {
   const start = source.search(metaStartRegex);
   if (start === -1) {
@@ -444,11 +381,6 @@ export function storyFileVersion(source) {
   }
 }
 
-// A v2.0 Composite or Pattern sits in the page tree, not in its v1.0
-// group: V2_PLACEMENT_BY_ID (taxonomy-classification.mjs) gives its level
-// and path. A Composite is titled "<root>/<path>/<Label>"; a Pattern is the
-// page's own layout, so its title is the page's path, "<root>/<path>".
-// `storyVersion` is the story file's own tag, before entryVersion narrows it.
 function placeV2Entry(id, storyVersion, entry) {
   if (storyVersion !== storybookNextVersion) {
     return entry;
@@ -475,8 +407,6 @@ function placeV2Entry(id, storyVersion, entry) {
   };
 }
 
-// The version an entry is titled under: a later release's tag on a level
-// that has versioned roots, else undefined (the level's own v1.0 root).
 function entryVersion(level, version) {
   return version && storybookVersionedLevels.includes(level)
     ? version
@@ -514,7 +444,6 @@ function buildDesignSystemEntries() {
       return !designSystemPrivateSurfaceIds.has(fileStem);
     })
     .filter((sourcePath) => {
-      // primitives/<name>.tsx is dropped when a root <name>.tsx supersedes it.
       const fileStem = path.basename(sourcePath, ".tsx");
       const relativePath = sourcePath.replace(
         "packages/design-system/components/ui/",
@@ -635,8 +564,7 @@ export function hasStory(entry: StorybookCatalogEntry) {
 }
 
 export function buildCatalogData() {
-  const designSystemEntries = [
-    ...buildDesignSystemEntries(),
+  const storiedEntries = [
     {
       id: "grid-table-v2-narrow-list",
       label: "Grid Table Grouped Sections",
@@ -652,9 +580,7 @@ export function buildCatalogData() {
         "v2.0"
       ),
     },
-    // The Figma Avatar (Nerys, 2026-10-22): `PersonAvatar`, the avatar every
-    // person gets, titled Avatar (was "Person Avatar"), beside the v1.0
-    // baseline entry `avatar.stories.tsx` keeps until the baseline is retired.
+
     {
       id: "avatar-primitive",
       label: "Avatar",
@@ -670,6 +596,34 @@ export function buildCatalogData() {
         "v2.0"
       ),
     },
+    {
+      id: "segmented-bar-primitive",
+      label: "Segmented Bar",
+      sourcePath:
+        "packages/design-system/components/ui/primitives/segmented-bar.tsx",
+      level: "Primitives",
+      pathSegments: ["Data Display"],
+      storyId: "segmented-bar-primitive",
+      version: "v2.0",
+      storyTitle: buildStoryTitle(
+        "Primitives",
+        ["Data Display"],
+        "Segmented Bar",
+        "v2.0"
+      ),
+    },
+  ];
+
+  const storiedSources = new Set(
+    storiedEntries.map((entry) => entry.sourcePath)
+  );
+  const designSystemEntries = [
+    ...buildDesignSystemEntries().filter(
+      (entry) =>
+        entry.storyStatus !== "catalog-only" ||
+        !storiedSources.has(entry.sourcePath)
+    ),
+    ...storiedEntries,
   ].sort((left, right) => {
     const leftKey = `${left.level}/${left.pathSegments.join("/")}`;
     const rightKey = `${right.level}/${right.pathSegments.join("/")}`;
@@ -687,7 +641,7 @@ export function buildCatalogData() {
       if (DOMAIN_OVERRIDE_BY_ID[id]) {
         return DOMAIN_OVERRIDE_BY_ID[id];
       }
-      const feature = relativePath.split("/")[2]; // packages/app/<feature>/...
+      const feature = relativePath.split("/")[2];
       const domain = domainForFeature(feature);
       if (domain === "Agents") {
         return resolveAgentsPackageDomain(relativePath);
@@ -698,15 +652,7 @@ export function buildCatalogData() {
   const desktopEntries = buildFeatureEntries({
     storyFiles: collectDesktopStoryFiles(),
     resolveDomain: () => [DESKTOP_DOMAIN],
-    // Every desktop renderer component is Electron-boundary-specific with no
-    // web equivalent, so the whole surface is one domain (DESKTOP_DOMAIN in
-    // taxonomy-classification.mjs) rather than something the App Core
-    // import-count/line-count heuristic gets to classify. Without this, a
-    // desktop story whose sibling `.tsx` happens to import no design-system
-    // component and stays under the line threshold falls through that
-    // heuristic to `Primitives/Data Display` instead of `Desktop Shell`
-    // (PR #7280 review, whitlockk). No entry moves today — all 21 already land in
-    // Desktop Shell — this closes the hole the next short wrapper would open.
+
     alwaysComposite: true,
   });
 
@@ -724,9 +670,6 @@ export function buildCatalogData() {
   };
 }
 
-// Level + pathSegments for one App Core / desktop component. Split out of
-// buildFeatureEntries so that function's own branching stays within biome's
-// cognitive-complexity budget.
 function classifyFeatureComponent({
   id,
   componentSourcePath,
@@ -734,9 +677,6 @@ function classifyFeatureComponent({
   relativePath,
   alwaysComposite,
 }) {
-  // Checked first: a Surface promotion overrides whatever level the import
-  // graph would otherwise compute. Surfaces is a hand-curated list, not a
-  // derived result (TAXONOMY.md) — see SURFACE_OVERRIDE_BY_ID.
   const surfaceOverride = SURFACE_OVERRIDE_BY_ID[id];
   if (surfaceOverride) {
     const [group, label] = Array.isArray(surfaceOverride)
@@ -764,25 +704,10 @@ function classifyFeatureComponent({
     };
   }
 
-  // Measure the component itself (sibling .tsx), not the story file — the
-  // classification thresholds in taxonomy-classification.mjs were derived
-  // against component source.
   const measuredPath = path.join(repoRoot, componentSourcePath);
   const hasSiblingComponent = existsSync(measuredPath);
 
   if (!hasSiblingComponent) {
-    // Fable review, PLN-2024 Phase B/C follow-up: a story with no `.tsx`
-    // matching its OWN filename either renders a component under a different
-    // name (`sidebar-account-footer.stories.tsx` renders `Sidebar` from
-    // `./Sidebar.tsx`) or is a genuine composite showcase for
-    // several files (`branch-cell-primitives.stories.tsx`). Measuring the
-    // story file's own line count/imports in this case was measuring the
-    // wrong file and defaulted two real desktop composites to
-    // Primitives/Data Display. Every actual primitive that lacks a
-    // same-named sibling is already named in
-    // APP_CORE_PRIMITIVE_ELEMENT_KIND above and returned before reaching
-    // here, so the safe default for everything else that gets this far is
-    // Composite.
     return {
       level: "Composites",
       pathSegments: resolveDomain(relativePath, id),
@@ -801,15 +726,10 @@ function classifyFeatureComponent({
     level: isComposite ? "Composites" : "Primitives",
     pathSegments: isComposite
       ? resolveDomain(relativePath, id)
-      : ["Data Display"], // rare fallback; every real case is in the override table above
+      : ["Data Display"],
   };
 }
 
-// Descriptive snapshot of the feature-slice stories that exist in
-// packages/app or apps/desktop. Unlike the Design System catalog, this does
-// not enforce that every component has a story — it mirrors the colocated
-// stories as written, classified into Primitive/element-kind or
-// Composite/domain per taxonomy-classification.mjs.
 function buildFeatureEntries({ storyFiles, resolveDomain, alwaysComposite }) {
   const entries = [];
 
@@ -820,21 +740,9 @@ function buildFeatureEntries({ storyFiles, resolveDomain, alwaysComposite }) {
       continue;
     }
 
-    // The title is COMPUTED here, not read from the file — this is the
-    // classifier, so a story's own on-disk `title:` is only ever CHECKED
-    // against this output (validate-story-titles.mjs), never trusted. The
-    // label is generated the same mechanical way a design-system entry's is,
-    // rather than parsed from whatever title a previous author hand-wrote,
-    // so a story doesn't need an already-correct title to be classified
-    // correctly.
     const id = storyStem(fullPath);
     const relativePath = toPosixPath(path.relative(repoRoot, fullPath));
 
-    // A 1:1 story derives its source by swapping `.stories.<ext> → .tsx`. A
-    // COMPOSITE story (one showcase for several component files, e.g.
-    // branch-cell-primitives) has no matching single `.tsx`, so that swap
-    // would point at a non-existent path — fall back to the story file
-    // itself, which always exists and is a valid navigation reference.
     const componentSourcePath = relativePath.replace(
       storyFileSuffixRegex,
       ".tsx"
@@ -851,11 +759,9 @@ function buildFeatureEntries({ storyFiles, resolveDomain, alwaysComposite }) {
       alwaysComposite,
     });
     const { level, pathSegments } = classification;
-    // Same mechanical derivation a design-system entry's label gets, unless
-    // the classifier supplied one (a Surface promotion's curated name, e.g.
-    // "branch-comments-workspace" -> "Comments Workspace" rather than the
-    // literal "Branch Comments Workspace").
-    const label = classification.label ?? titleCaseFromStem(id);
+
+    const label =
+      classification.label ?? LABEL_OVERRIDE_BY_ID[id] ?? titleCaseFromStem(id);
     const storyVersion = storyFileVersion(source);
     const version = entryVersion(level, storyVersion);
     const storyTitle = buildStoryTitle(level, pathSegments, label, version);

@@ -8,10 +8,8 @@ describe("setEditorMarkdown", () => {
 
     setEditorMarkdown(editor, "# Hello");
 
-    // Not called synchronously
     expect(setContent).not.toHaveBeenCalled();
 
-    // Flush microtask queue
     await Promise.resolve();
 
     expect(setContent).toHaveBeenCalledOnce();
@@ -21,7 +19,6 @@ describe("setEditorMarkdown", () => {
   });
 
   it("does nothing when editor is null", async () => {
-    // Should not throw
     setEditorMarkdown(null, "# Hello");
     await Promise.resolve();
   });
@@ -32,7 +29,6 @@ describe("setEditorMarkdown", () => {
 
     setEditorMarkdown(editor, "# Hello");
 
-    // Editor unmounts between the null-guard and the deferred flush.
     (editor as { isDestroyed: boolean }).isDestroyed = true;
 
     await Promise.resolve();

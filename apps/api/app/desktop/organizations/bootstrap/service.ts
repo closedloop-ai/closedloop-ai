@@ -108,8 +108,6 @@ export const desktopBootstrapOrganizationService = {
     if (recorded.count !== 1) {
       return Result.err("already_used");
     }
-    // Upload before issuing the session. A provider failure leaves the recorded
-    // organization available for the existing retry path, not a second create.
     if (logoFile) {
       await clerkService.updateOrganizationLogo({
         organizationId: clerkOrganization.id,
@@ -176,7 +174,6 @@ function recoverOrganization(
   if (row.organizationClerkId) {
     return clerkService.getOrganization(row.organizationClerkId);
   }
-  // PLN-2095 Slice 5: only a previously claimed attempt may recover an org.
   if (row.consumedAt) {
     return clerkService.findUserOrganizationBySlug(row.clerkUserId, slug);
   }

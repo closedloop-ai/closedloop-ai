@@ -6,7 +6,7 @@ import { desktopTelemetryService } from "./service";
 
 vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: {
-    findOwnedById: vi.fn(),
+    findOwnedDeviceById: vi.fn(),
   },
 }));
 
@@ -26,26 +26,24 @@ const RECEIVE_INPUT = {
 describe("desktopTelemetryService.receive", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(computeTargetsService.findOwnedById).mockResolvedValue({
+    vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValue({
       id: "target-1",
-    } as Awaited<ReturnType<typeof computeTargetsService.findOwnedById>>);
+    } as Awaited<ReturnType<typeof computeTargetsService.findOwnedDeviceById>>);
     vi.mocked(handleTelemetryEvent).mockReturnValue({ ok: true });
   });
 
-  // FEA-3425: the ownership check stands in for the socket path's
-  // per-connection hello binding — without it any authenticated caller could
-  // log telemetry under someone else's computeTargetId.
   it("rejects an unowned compute target before invoking the shared handler", async () => {
-    vi.mocked(computeTargetsService.findOwnedById).mockResolvedValueOnce(null);
+    vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValueOnce(
+      null
+    );
 
     const result = await desktopTelemetryService.receive(RECEIVE_INPUT);
 
     expect(result).toEqual({ ok: false, error: Status.Forbidden });
-    expect(computeTargetsService.findOwnedById).toHaveBeenCalledWith(
+    expect(computeTargetsService.findOwnedDeviceById).toHaveBeenCalledWith(
       "target-1",
       "org-1",
-      "user-1",
-      "clerk-user-1"
+      "user-1"
     );
     expect(handleTelemetryEvent).not.toHaveBeenCalled();
   });

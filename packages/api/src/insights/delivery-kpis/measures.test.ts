@@ -32,9 +32,6 @@ describe("prMeasures", () => {
   });
 
   it("mergeLatencyMs is null when a clock-skewed PR merges before creation", () => {
-    // A negative interval would otherwise flow straight into the TimeToMerge
-    // median (the pipeline drops only nulls, not negatives) — see the compute
-    // test asserting the negative is excluded from the median.
     expect(
       prMeasures.mergeLatencyMs(makePr({ createdAt: 350, mergedAt: 100 }))
     ).toBeNull();

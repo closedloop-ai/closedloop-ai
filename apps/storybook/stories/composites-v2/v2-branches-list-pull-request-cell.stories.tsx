@@ -4,12 +4,6 @@ import { expect, within } from "storybook/test";
 import { pr } from "../surfaces-v2/fixtures/branches-list-fixtures";
 import { BranchCellExamples, branchCellRow } from "./v2-branches-list-cells";
 
-// The Branches list's Pull request cell (`BranchPRBadge` through the list's
-// cell renderer): the branch's pull request, coloured by its state, linking to
-// GitHub. A number with no observed state says so in words (ISS-8422); a branch
-// with no pull request shows the empty value.
-// The finished list is Surfaces/Artifacts/Branches/Branches List.
-
 const PR_URL = "https://github.com/closedloop-ai/closedloop-ai/pull";
 
 const REPO = "closedloop-ai/closedloop-ai";

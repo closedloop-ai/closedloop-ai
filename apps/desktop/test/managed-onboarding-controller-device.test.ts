@@ -1,17 +1,3 @@
-/**
- * @file managed-onboarding-controller-device.test.ts
- * @description ISS-10308 coverage for the sign-in-driven flows of
- * `ManagedOnboardingController`: managed-key auto-provisioning (single-flight
- * guard, provisioned vs not), browser device onboarding (start failure,
- * verification-URL allowlist, the poll loop through errors, pending, approval,
- * denial, expiry and cancellation), and the launch-time onboarding reminder.
- *
- * Managed-key provision, device start/poll, trusted config and the onboarding
- * status fetch are faked at the module boundary — each is pinned by its own
- * suite. Trusted config defaults to a non-retryable failure so an approved
- * device session stops before any claim. Poll pacing runs on fake timers.
- * Pins current behavior; no source changes.
- */
 import assert from "node:assert/strict";
 import { DesktopDeviceSessionStatus } from "@repo/api/src/types/onboarding";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
@@ -170,7 +156,7 @@ describe("maybeAutoProvisionManagedKey — provisioning", () => {
       1
     );
     assert.equal(h.telemetryOrgProvider.warm.mock.calls.length, 1);
-    assert.equal(h.restartCloudSocket.mock.calls.length, 1);
+    assert.equal(h.restartCloudRegistration.mock.calls.length, 1);
   });
 
   test("a non-provisioned result stores nothing and releases the single-flight guard", async () => {
@@ -271,9 +257,6 @@ describe("startDesktopFirstDeviceOnboarding", () => {
     assert.equal(h.openExternalUrl.mock.calls.length, 0);
   });
 
-  // Pins current behavior; looks odd because the call reports "approved" even
-  // though the provisioning it hands off to then fails at the trusted-config
-  // step and stores no key.
   test("polls past an error and a pending decision to an approval, confirms the origin, and hands off to provisioning", async () => {
     useFakeClock();
     const h = makeController();
@@ -409,8 +392,6 @@ describe("startDesktopFirstDeviceOnboarding", () => {
     );
   });
 
-  // Pins current behavior; looks odd because a user-initiated cancel mid-poll
-  // is reported to the user as an EXPIRED browser session, not as a cancel.
   test("a user change during polling ends the loop and is reported as expired", async () => {
     useFakeClock();
     const h = makeController();

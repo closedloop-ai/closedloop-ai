@@ -6,7 +6,6 @@ import {
 } from "@repo/app/shared/components/product-grid-table-v2";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { GROUPED_ROW_LEAD_INSET_CLASS } from "@repo/design-system/components/ui/grid-table-v2-grouped-rows";
 import { GRID_TABLE_V2_FAVORITE_TRACK } from "@repo/design-system/lib/grid-table-v2-constants";
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -42,7 +41,7 @@ describe("ProductGridTableV2 shared favorite column", () => {
     const { container } = render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <ProductGridTableV2<SessionRow>
@@ -76,8 +75,6 @@ describe("ProductGridTableV2 shared favorite column", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]?.getAttribute("style")).toBe(rows[1]?.getAttribute("style"));
     for (const row of rows) {
-      // The inset targets the lead cell alone, so the row keeps the header's
-      // tracks and the band header (no lead cell) stays at the label edge.
       expect(row.closest('[role="rowgroup"]')).toHaveClass(
         GROUPED_ROW_LEAD_INSET_CLASS
       );
@@ -120,7 +117,7 @@ describe("ProductGridTableV2 shared favorite column", () => {
     const { container } = render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <ProductGridTableV2<BranchRow>
@@ -155,7 +152,7 @@ describe("ProductGridTableV2 shared favorite column", () => {
     const { container } = render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <ProductGridTableV2<BranchRow>
@@ -188,7 +185,7 @@ describe("ProductGridTableV2 shared favorite column", () => {
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <ProductGridTableV2<SessionRow>

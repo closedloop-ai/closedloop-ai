@@ -22,7 +22,6 @@ export type PersistLatestGitHubPRReviewInput = ReviewFetchProvenanceData & {
   submittedAt: Date;
 };
 
-/** Persists one reviewer's latest PR review without letting stale replay win. */
 export async function persistLatestGitHubPRReview(
   tx: TransactionClient,
   input: PersistLatestGitHubPRReviewInput

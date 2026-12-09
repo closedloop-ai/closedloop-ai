@@ -1,11 +1,3 @@
-/**
- * PLN-1775 M7 wiring: `githubService.getBranches` / `getPullRequests` reaching
- * the installation-free path for a verified observation-row id, and refusing to
- * reach it without a reader to attribute the read to. The behavior those calls
- * delegate to is covered by `service/observed-repository-read.test.ts`; this
- * file exists so deleting the call site cannot leave the suite green.
- */
-
 import type * as GitHubModule from "@repo/github";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbCall } from "../../../__tests__/utils/db-helpers";
@@ -13,7 +5,6 @@ import { mockWithDbCall } from "../../../__tests__/utils/db-helpers";
 const findVerifiedObservedRepositoryMock = vi.fn();
 const listVerifiedObservedRepositoriesMock = vi.fn();
 const readObservedRepositoryBranchesMock = vi.fn();
-const readObservedRepositoryPullRequestsMock = vi.fn();
 const publicGetBranchesMock = vi.fn();
 
 vi.mock("@repo/database", () => ({
@@ -66,7 +57,6 @@ vi.mock("./service/observed-repository-read", () => ({
   findVerifiedObservedRepository: findVerifiedObservedRepositoryMock,
   listVerifiedObservedRepositories: listVerifiedObservedRepositoriesMock,
   readObservedRepositoryBranches: readObservedRepositoryBranchesMock,
-  readObservedRepositoryPullRequests: readObservedRepositoryPullRequestsMock,
 }));
 
 const { githubService } = await import("./service");
@@ -86,8 +76,6 @@ const OBSERVED = {
 describe("githubService installation-free repository reads", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // No installation repository owns the id — the miss is what routes the read
-    // to the observation lane.
     mockWithDbCall({
       gitHubInstallationRepository: {
         findFirst: vi.fn().mockResolvedValue(null),
@@ -95,10 +83,6 @@ describe("githubService installation-free repository reads", () => {
     });
     findVerifiedObservedRepositoryMock.mockResolvedValue(OBSERVED);
     readObservedRepositoryBranchesMock.mockResolvedValue({ branches: [] });
-    readObservedRepositoryPullRequestsMock.mockResolvedValue({
-      pullRequests: [],
-      trackedPrUrls: [],
-    });
   });
 
   it("getObservedRepositories serves the org's verified observation rows", async () => {
@@ -111,7 +95,7 @@ describe("githubService installation-free repository reads", () => {
   });
 
   it("getBranches resolves an observation-row id as the requesting user", async () => {
-    await githubService.getBranches(OBSERVED_ID, ORG, 20, true, USER);
+    await githubService.getBranches(OBSERVED_ID, ORG, 20, USER);
 
     expect(findVerifiedObservedRepositoryMock).toHaveBeenCalledWith(
       OBSERVED_ID,
@@ -126,19 +110,11 @@ describe("githubService installation-free repository reads", () => {
     expect(publicGetBranchesMock).not.toHaveBeenCalled();
   });
 
-  it("getBranches serves an observation row even with the public fallback closed", async () => {
-    // The observation path is a SIBLING of the `public-github-repos` flag, not
-    // a widening of it: its rows are org-owned and verified, so the flag that
-    // gates the dark-launched public store must not gate them.
-    await expect(
-      githubService.getBranches(OBSERVED_ID, ORG, 20, false, USER)
-    ).resolves.toEqual({ branches: [] });
-    expect(readObservedRepositoryBranchesMock).toHaveBeenCalledTimes(1);
-  });
-
   it("getBranches never borrows a grant when the caller named no reader", async () => {
+    publicGetBranchesMock.mockRejectedValue(new Error("Repository not found"));
+
     await expect(
-      githubService.getBranches(OBSERVED_ID, ORG, 20, false)
+      githubService.getBranches(OBSERVED_ID, ORG, 20)
     ).rejects.toThrow("Repository not found");
     expect(findVerifiedObservedRepositoryMock).not.toHaveBeenCalled();
     expect(readObservedRepositoryBranchesMock).not.toHaveBeenCalled();
@@ -148,34 +124,8 @@ describe("githubService installation-free repository reads", () => {
     findVerifiedObservedRepositoryMock.mockResolvedValue(null);
     publicGetBranchesMock.mockResolvedValue({ branches: [] });
 
-    await githubService.getBranches("public-1", ORG, 20, true, USER);
+    await githubService.getBranches("public-1", ORG, 20, USER);
 
     expect(publicGetBranchesMock).toHaveBeenCalledWith("public-1", ORG, 20);
-  });
-
-  it("getPullRequests resolves an observation-row id as the requesting user", async () => {
-    await githubService.getPullRequests(
-      OBSERVED_ID,
-      ORG,
-      "project-1",
-      { limit: 30 },
-      undefined,
-      USER
-    );
-
-    expect(readObservedRepositoryPullRequestsMock).toHaveBeenCalledWith({
-      repository: OBSERVED,
-      organizationId: ORG,
-      userId: USER,
-      projectId: "project-1",
-      options: { limit: 30 },
-    });
-  });
-
-  it("getPullRequests never borrows a grant when the caller named no reader", async () => {
-    await expect(
-      githubService.getPullRequests(OBSERVED_ID, ORG, null)
-    ).rejects.toThrow("Repository not found");
-    expect(readObservedRepositoryPullRequestsMock).not.toHaveBeenCalled();
   });
 });

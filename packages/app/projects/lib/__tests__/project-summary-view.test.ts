@@ -29,12 +29,6 @@ import {
   UNOWNED_GROUP_KEY,
 } from "../project-summary-view";
 
-/**
- * ISS-10476 promoted this model out of `apps/prototypes`, where the deleted
- * `project-sort.test.ts` was its only coverage. The contract did not retire with
- * the prototype, so it is pinned here against the promoted module.
- */
-
 const DAY = 24 * 60 * 60 * 1000;
 
 describe("sortProjects keeps unknowns last in BOTH directions", () => {
@@ -87,9 +81,6 @@ describe("sortProjects keeps unknowns last in BOTH directions", () => {
 });
 
 describe("buildProjectGroups secondary bands", () => {
-  // Ada has an Urgent project and Grace does not. With "show empty subgroups"
-  // on, the Urgent band must still offer Grace as an empty band -- her
-  // definition cannot come from the band's own rows, because she has none there.
   const ROWS: ProjectSummaryRow[] = [
     makeProjectSummaryRow({
       id: "1",
@@ -308,7 +299,6 @@ describe("matchesProjectFilters", () => {
   });
 
   it("keeps every row for the custom preset, which has no cutoff", () => {
-    // pins current behavior; looks odd because a Custom date filter is ignored entirely
     expect(
       matches(UNOWNED, {
         date: {

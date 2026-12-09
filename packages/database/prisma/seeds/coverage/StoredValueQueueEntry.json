@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Drain-written queue of stored-value targets to recompute; operational state, not product data."
+}

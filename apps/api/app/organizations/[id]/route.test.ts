@@ -36,9 +36,6 @@ vi.mock("@/lib/auth/clerk-service", () => ({
   },
 }));
 
-// ISS-7200 moved the gate onto `getOrgAdminStatus`. Production's `isOrgAdmin`
-// IS `getOrgAdminStatus(...).isAdmin`, so this stub mirrors that instead of
-// adding a second lever: every `mocks.isOrgAdmin` use below still works.
 vi.mock("@/lib/auth/org-admin", () => ({
   getOrgAdminStatus: async (clerkOrgId: string, clerkUserId: string) => {
     const isAdmin = await mocks.isOrgAdmin(clerkOrgId, clerkUserId);
@@ -75,13 +72,6 @@ import { PUT } from "./route";
 
 const ORG_ID = "org-1";
 const CLERK_ORG_ID = "clerk-org-1";
-/**
- * A Clerk org that is NOT the authenticated caller's. Fixtures that use it as
- * the organization ROW's `clerkId` split the two values an admin gate could
- * read apart, so a test can tell which one the decision actually used. A
- * fixture where both are `CLERK_ORG_ID` cannot: it passes whichever source the
- * gate reads.
- */
 const FOREIGN_CLERK_ORG_ID = "clerk-org-2";
 const BASE_ORGANIZATION = {
   active: true,
@@ -234,11 +224,6 @@ describe("PUT /organizations/[id]", () => {
       name: "Updated Acme",
       settings: { theme: "dark" },
     });
-    // Consulted because this body carries `settings`, which ISS-7121 made
-    // admin-only (operator decision, 2026-08-19). The caller here is an admin,
-    // so the same-slug strip and the Clerk name sync this case exists to pin
-    // are unaffected. The peer cases whose bodies carry no admin-only field
-    // still assert the check is never reached.
     expect(mocks.isOrgAdmin).toHaveBeenCalledWith(
       "clerk-org-1",
       "clerk-user-1"
@@ -415,10 +400,6 @@ describe("PUT /organizations/[id]", () => {
     expect(waitUntil).toHaveBeenCalled();
   });
 
-  // ISS-8804: the `meta` shapes, not just the target values. adapter-pg — the
-  // driver this app actually runs on — populates `driverAdapterError` and
-  // leaves `target` UNSET, so before the fix only the legacy rows below could
-  // ever pass and the 409 was unreachable in production.
   it.each([
     {
       label: "adapter-pg index name",
@@ -535,8 +516,6 @@ describe("PUT /organizations/[id]", () => {
       );
     });
 
-    // Admin of the row's org, member of their own. Reading the row's clerkId
-    // admits; reading the authenticated context denies.
     function admitOnlyTheForeignOrg() {
       mocks.isOrgAdmin.mockImplementation((clerkOrgId: string) =>
         Promise.resolve(clerkOrgId === FOREIGN_CLERK_ORG_ID)

@@ -1,20 +1,9 @@
-/**
- * ISS-6409: the Agents summary LOC/$ card mounts at the DESKTOP host over the
- * bounded page-data read. The web twin is
- * `e2e/agents-summary-loc-per-dollar-fold.spec.ts`, which owns the union-of-
- * sessions fold figures; the local store holds no per-commit LOC (ISS-12709),
- * so none are producible here.
- *
- * What stays desktop-only is the process boundary: the fold once rode the IPC
- * inventory response as a function, Electron's structured clone rejected it,
- * and every Agents read failed. Only a launched app can see that.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { LOC_PER_DOLLAR_LABEL } from "@repo/api/src/utils/loc-per-dollar.ts";
+import { LIST_TOOLBAR_SEARCH_LABEL } from "@repo/app/shared/components/list-toolbar-copy.ts";
 import {
   gotoNav,
   launchDesktopApp,
@@ -27,19 +16,9 @@ import {
 } from "./helpers/seed-agent-component-usage-db";
 import { waitForAgentComponentsSchema } from "./helpers/seed-agent-components-db";
 
-/**
- * The desktop Labs key for the bounded page-data read, which is the path that
- * carries the fold. Spelled as a LITERAL rather than imported from
- * `../../src/shared/feature-flags`: that module's extension-less
- * `@repo/api/src/types/...` specifiers do not resolve under Playwright's ESM
- * loader, and a spec-level import failure aborts the WHOLE desktop-e2e suite at
- * load time. The copy is pinned against the canonical constant by
- * `apps/desktop/test/labs-setting-key-ledger.test.ts`, so a rename fails there
- * rather than leaving this spec seeding a key nothing reads.
- */
 const BOUNDED_PAGE_DATA_FLAG_KEY = "agents-bounded-page-data";
 
-const AGENTS_SEARCH_LABEL = "Search components";
+const AGENTS_SEARCH_LABEL = LIST_TOOLBAR_SEARCH_LABEL;
 const DESKTOP_VIEWPORT = { height: 900, width: 1380 };
 const MOUNT_TIMEOUT_MS = 30_000;
 
@@ -48,7 +27,6 @@ const ALPHA_SOLO_SESSION = "iss-6409-alpha-solo";
 const BRAVO_SOLO_SESSION = "iss-6409-bravo-solo";
 const ALPHA = "iss-6409-alpha";
 const BRAVO = "iss-6409-bravo";
-/** A non-verifiable kind in the population. */
 const NON_VERIFIABLE = "iss-6409-tool";
 const NON_VERIFIABLE_KIND = "tool";
 const NON_VERIFIABLE_SESSION = "iss-6409-tool-session";
@@ -107,28 +85,12 @@ function seededCorpus(): AgentComponentUsageCorpus {
   };
 }
 
-/**
- * Anchor on the summary card's own info trigger rather than the label text.
- * `AgentCard`'s narrow fallback also renders the bare label inside a
- * `data-slot="card"`, so a text filter is unique only while the grid path
- * renders — one container breakpoint away from resolving three elements, or
- * from silently matching alpha's ROW card, which would also pass
- * for the wrong reason. `About <label>` is emitted only by `MetricCard`. Same
- * anchor the web twin uses.
- */
 function locPerDollarCard(page: Page) {
   return page
     .getByRole("button", { name: `About ${LOC_PER_DOLLAR_LABEL}` })
     .locator("xpath=ancestor::*[@data-slot='card'][1]");
 }
 
-/**
- * Launch once to migrate the store, seed with the app DOWN, then relaunch and
- * run. A running app does not reliably observe a test-process write, while
- * reading the committed schema across processes is fine. The Labs flag is
- * seeded on BOTH launches because `seedE2eDesktopSettings` rewrites the
- * settings file each time.
- */
 async function withSeededDesktop(
   run: (page: Page) => Promise<void>
 ): Promise<void> {
@@ -178,14 +140,8 @@ async function withSeededDesktop(
 
 test.describe("Agents summary LOC/$ over the bounded read (ISS-6409)", () => {
   test("the card mounts over the bounded IPC read", async () => {
-    // Two full Electron launches per case (migrate, seed with the app down,
-    // relaunch) plus a schema wait, against a 60s config default. The house
-    // value for this shape; ~18 sibling call sites use it. Not masking a hang:
-    // the cases run in ~7s once mounted.
     test.setTimeout(180_000);
     await withSeededDesktop(async (page) => {
-      // The boot gate must settle BEFORE navigating, or the disabled-DB
-      // responder's empty list is cached and the workspace pins empty.
       await waitForLocalAgentComponentList(page);
       await gotoNav(page, "agents");
       await expect(page.getByLabel(AGENTS_SEARCH_LABEL)).toBeVisible({

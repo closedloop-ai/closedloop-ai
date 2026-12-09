@@ -1,9 +1,7 @@
 import type {
   BranchListResponse,
   BranchQueryFilters,
-  BranchRow,
 } from "@repo/api/src/types/branch";
-import type { BranchAnalyticsCohortRequest } from "@repo/api/src/types/branch-analytics-cohort";
 import {
   BranchListCohortScope,
   branchListCohortKey,
@@ -14,6 +12,7 @@ import {
   BranchListCapability,
   BranchListFacetAvailability,
   BranchListPageMode,
+  type BranchListServerPageSize,
   BranchListSortDirection,
   BranchListSortKey,
 } from "@repo/api/src/types/branch-list-contract";
@@ -25,6 +24,9 @@ import {
   BranchSortDir,
   BranchSortKey,
 } from "@repo/app/branches/lib/branch-sort-group";
+import { BRANCHES_LIST_LOADING_LABEL } from "@repo/app/branches/lib/branches-list-loading-labels";
+import { branchesRangeReadout } from "@repo/app/branches/lib/branches-range-readout";
+import { makeBranchServerPage } from "@repo/app/branches/test-fixtures/branch-server-page-fixture";
 import { AuthAdapterProvider } from "@repo/app/shared/auth/provider";
 import { createStaticAuthAdapter } from "@repo/app/shared/auth/static-auth-adapter";
 import { ARTIFACT_STATUS_ROOT_ORDER_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
@@ -39,8 +41,10 @@ import React, { type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BranchesPage from "../page";
 import {
-  cardText,
+  headlineCardLabel,
+  headlineCardText,
   makeBranchRow,
+  makeCompleteSummaryAnalytics,
   makeListResponse,
   pageDataResult,
   RECENT_ACTIVITY_AT,
@@ -48,37 +52,20 @@ import {
   renderHeaderMock,
 } from "./branches-page-fixtures";
 
-/**
- * ISS-4655: the Branches read is issued once, against the window the user keeps.
- *
- * Two independent defects made one page view paginate the whole corpus several
- * times, and this file covers the PAGE's half of each — the composition, not the
- * helpers, which are unit-covered in `packages/app`. Both assertions read the
- * arguments the page actually hands `useBranchesPageData`, so deleting either
- * wiring reds them:
- *
- *  - the window in the query key must be stable across mounts milliseconds apart
- *    (`getStableUtcDateWindowForRange`, not the ms-precision `getStartDateForRange`);
- *  - the read must not fire before the persisted view has restored (`enabled`).
- */
-
 const {
   apiPostMock,
   headerMock,
   navigationReplaceMock,
   searchParamsMock,
-  useBranchCohortAnalyticsMock,
   useBranchesPageDataMock,
 } = vi.hoisted(() => ({
   apiPostMock: vi.fn(),
   headerMock: vi.fn(),
   navigationReplaceMock: vi.fn(),
   searchParamsMock: vi.fn(),
-  useBranchCohortAnalyticsMock: vi.fn(),
   useBranchesPageDataMock: vi.fn(),
 }));
-const { cohortRefetchMock, invalidateQueriesMock } = vi.hoisted(() => ({
-  cohortRefetchMock: vi.fn(),
+const { invalidateQueriesMock } = vi.hoisted(() => ({
   invalidateQueriesMock: vi.fn(),
 }));
 const { cohortNoticeMock } = vi.hoisted(() => ({
@@ -99,29 +86,27 @@ vi.mock("@datadog/browser-rum", () => ({
 }));
 const RETRY_BUTTON_NAME_PATTERN = /retry/i;
 const ONE_ITEM_READOUT_PATTERN = /of 1/i;
-/**
- * `SUMMARY_CARD_STRETCH_CLASS`'s flex basis. Written out here rather than
- * imported so a change to it has to be made deliberately instead of silently
- * agreeing with itself, which is the convention the desktop strip tests already
- * follow.
- */
+
 const STRETCH_BASIS_CLASS = "basis-[var(--summary-card-min)]";
 
+vi.mock("@repo/app/branches/hooks/use-update-branch-priority", () => ({
+  useUpdateBranchPriority: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("@repo/app/branches/hooks/use-branches", () => ({
   branchesKeys: {
     all: ["branches"],
     analyticsRoot: () => ["branches", "analytics"],
-    cohortAnalyticsRoot: () => ["branches", "cohort-analytics"],
-    pageDataRoot: () => ["branches", "page-data"],
   },
-  useBranchCohortAnalytics: useBranchCohortAnalyticsMock,
   useBranchesPageData: useBranchesPageDataMock,
 }));
 
-// The shipped notice renders NOTHING for Complete, Partial, Unavailable, and
-// Hidden alike, so the model the page composed is not observable in the DOM.
-// Capture it at the mount site instead — the same technique the sibling
-// summary-card and toolbar suites use.
+vi.mock("@repo/app/branches/hooks/use-branches-server-groups", () => ({
+  useBranchesServerGroups: () => ({
+    isPending: false,
+    serverGroups: undefined,
+  }),
+}));
+
 vi.mock("@repo/app/branches/components/branch-cohort-notice", () => ({
   BranchCohortNotice: (props: { model: BranchCohortNoticeModel }) => {
     cohortNoticeMock(props);
@@ -149,6 +134,14 @@ vi.mock("@repo/navigation/use-navigation", () => ({
 
 vi.mock("@repo/navigation/use-path", () => ({
   usePath: () => "/acme/branches",
+}));
+
+vi.mock("@repo/navigation/provider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/navigation/provider")>()),
+  useNavigationAdapterOptional: () => ({
+    usePathValue: () => "/acme/branches",
+    useSearchParamsSnapshot: () => searchParamsMock(),
+  }),
 }));
 
 vi.mock("@repo/design-system/components/ui/select", () => ({
@@ -179,27 +172,21 @@ vi.mock("@repo/design-system/components/ui/select", () => ({
   SelectValue: () => null,
 }));
 
-// Stable identity, matching production: the page's backfill effect lists the
-// client in its deps, so a fresh object per render would re-run it every render.
 vi.mock("@repo/app/shared/api/use-api-client", () => {
   const client = { post: apiPostMock };
   return { useApiClient: () => client };
 });
 
 vi.mock("@repo/app/github/hooks/use-github-integration", () => ({
-  // ISS-7408: `usePostConnectBackfill` reads `backfill()` on every render, so a
-  // stub without it throws before any assertion in this file runs.
   githubKeys: { all: ["github"], backfill: () => ["github", "backfill"] },
-  // ISS-5958: the page reads the GitHub status to decide whether its gated CTA
-  // says connect or reconnect. This suite is about the Branch read's query keys,
-  // so the status stays unresolved — which the resolver reports as "unknown".
+
   useGitHubIntegrationStatus: () => ({ data: undefined, isPending: false }),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-query")>();
   const queryClient = { invalidateQueries: invalidateQueriesMock };
-  // ISS-7408: the backfill poll is covered by its hook suite; this page suite isolates its read.
+
   return {
     ...actual,
     useQueryClient: () => queryClient,
@@ -212,8 +199,6 @@ vi.mock("@/app/(authenticated)/components/header", () => ({
 }));
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port. Closed and ready, matching this suite's other gates.
   useFeatureFlagGateOptional: () => ({ enabled: false, isReady: true }),
   useFeatureFlagEnabled: () => false,
   useFeatureFlagEnabledOptional: (flag: string) => optionalFlagMock(flag),
@@ -229,12 +214,6 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useOrgSlug: () => "acme",
 }));
 
-// Midday on the fixture row's own UTC date. Anchored to the fixture (one day
-// before the REAL clock) rather than pinned to an ISO literal, so the row stays
-// inside the page's default window and the table actually renders it — a
-// hardcoded past date would put every row out of window and quietly reduce
-// these to assertions about an empty table. Midday rather than the raw fixture
-// instant so the two reads below cannot straddle UTC midnight.
 const fixtureActivity = new Date(RECENT_ACTIVITY_AT);
 const FIRST_READ = new Date(
   Date.UTC(
@@ -244,20 +223,14 @@ const FIRST_READ = new Date(
     12
   )
 );
-// 270ms later — the exact interval the RUM evidence caught issuing two
-// overlapping full paginations under two distinct `startDate` values.
+
 const SECOND_READ = new Date(FIRST_READ.getTime() + 270);
-// One UTC day later: the bucket the window must still follow.
+
 const NEXT_DAY_READ = new Date(FIRST_READ.getTime() + 86_400_000);
 
-// The server's own instant for the page, a row that settled one day AFTER it,
-// and a viewer whose system clock is a decade past both. On the server-page
-// path the client window filter is skipped entirely (`resolveBranchDisplayRows`),
-// so the skew cannot quietly empty the table.
 const SERVER_PAGE_NOW = "2026-08-19T12:00:00.000Z";
 const SERVER_PAGE_ROW_ACTIVITY = "2026-08-20T12:00:00.000Z";
-// A page whose corpus is larger than the rows it carries, so `completeCorpus`
-// is false and the producer cohort is the only source of exact counts.
+
 const BOUNDED_COHORT_BRANCH_NAME = "feature/bounded-cohort";
 const BOUNDED_COHORT_TOTAL = 3;
 const BOUNDED_COHORT_RETAINED = 1;
@@ -265,16 +238,10 @@ const ROWS_PER_PAGE_25_OPTION = "25 / page";
 const ROWS_PER_PAGE_100_OPTION = "100 / page";
 const ROWS_PER_PAGE_50_OPTION = "50 / page";
 
-// The saved-view key this page's `useBranchViewState("branches:web", true)`
-// resolves to. Both halves are module-local to their owning hooks (a page
-// module may not re-export them), so they are redeclared here exactly as the
-// e2e anchors in `page.tsx` are — a drift on either side reds the restore
-// assertion below rather than passing on a key nothing reads.
 const BRANCHES_SAVED_VIEW_KEY_PREFIX = "branches:saved-view:";
 const BRANCHES_WEB_APPROVED_VIEW_KEY = "branches:web:approved";
 const SAVED_VIEW_USER_ID = "user_alice";
-// Deliberately NOT the shared default: a saved view equal to the default cannot
-// distinguish a gated tag from an ungated one.
+
 const SAVED_VIEW_RANGE = "90d";
 
 type PageDataOptions = { enabled?: boolean };
@@ -294,27 +261,17 @@ function renderAt(now: Date, wrapper?: (node: ReactNode) => ReactNode) {
 }
 
 beforeEach(() => {
-  // Fake only `Date` so the window is deterministic while the async timers
-  // behind `act` — and the hook's auth deadline — keep the real clock.
   vi.useFakeTimers({ toFake: ["Date"] });
   headerMock.mockReset();
   apiPostMock.mockReset();
   searchParamsMock.mockReset();
   useBranchesPageDataMock.mockReset();
-  cohortRefetchMock.mockReset();
   navigationReplaceMock.mockReset();
   invalidateQueriesMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReset();
   cohortNoticeMock.mockReset();
   statusOrderingGateMock.mockReturnValue({ enabled: false, isReady: true });
   optionalFlagMock.mockReset();
   optionalFlagMock.mockReturnValue(false);
-  useBranchCohortAnalyticsMock.mockReturnValue({
-    data: null,
-    isError: false,
-    isPending: false,
-    refetch: cohortRefetchMock,
-  });
   headerMock.mockImplementation(renderHeaderMock);
   useBranchesPageDataMock.mockReturnValue(
     pageDataResult({ list: makeListResponse([makeBranchRow()]) })
@@ -330,13 +287,6 @@ afterEach(() => {
 });
 
 describe("BranchesPage query-key stability (ISS-4655 cause 1)", () => {
-  /**
-   * ISS-10301: the asserted `limit` moved from `BRANCH_LIST_SERVER_PAGE_SIZE`
-   * (20) to `BRANCH_PAGE_SIZE` (25) because the OPERAND changed, not because the
-   * expectation was weakened: the page used to select the fixed legacy size on
-   * the `grid-table-v2` OFF arm, and now reads `serverControls.pageSize`
-   * unconditionally. Still exactly one request, still page 0.
-   */
   it("waits for the rollout gate and requests exactly one fixed Product page", () => {
     const resolved = createStaticAuthAdapter({ userId: "user_alice" });
     const view = renderAt(FIRST_READ, (node) => (
@@ -364,21 +314,14 @@ describe("BranchesPage query-key stability (ISS-4655 cause 1)", () => {
     const secondFilters = pageDataCalls()[0][0];
     second.unmount();
 
-    // Not just deep-equal shapes: the query key is these values, so any drift
-    // here is a fresh cache entry and another full pagination.
     expect(secondFilters).toEqual(firstFilters);
-    // Stability alone is satisfied by a stably WRONG window, so pin which one:
-    // the first paint owes the shared default, composed through the canonical
-    // helper (whose arithmetic is pinned against literals in format-utils').
+
     expect(firstFilters.startDate).toBe(
       getStableUtcDateWindowForRange(DEFAULT_DATE_RANGE, FIRST_READ).startDate
     );
   });
 
   it("renders the fixture row inside the window it computes", () => {
-    // Guards the two window tests either side of this one: they read the
-    // filters the page emits, which it would emit just as happily with every
-    // row filtered out of the window and an empty table behind them.
     const view = renderAt(FIRST_READ);
     expect(screen.getByText("feature/web-branches")).toBeInTheDocument();
     view.unmount();
@@ -394,26 +337,61 @@ describe("BranchesPage query-key stability (ISS-4655 cause 1)", () => {
     const secondFilters = pageDataCalls()[0][0];
     second.unmount();
 
-    // A key that never changed would pin the list to a stale window instead of
-    // following the rolling lookback — the opposite failure to the one above.
     expect(secondFilters).not.toEqual(firstFilters);
+  });
+});
+
+describe("BranchesPage server-page offset repair", () => {
+  it("repairs a deep-linked page when the served page is empty", async () => {
+    searchParamsMock.mockReturnValue(new URLSearchParams("page=6"));
+    useBranchesPageDataMock.mockReturnValue(
+      pageDataResult({
+        list: makeBranchServerPage([]),
+        analytics: makeCompleteSummaryAnalytics(),
+      })
+    );
+
+    const view = renderAt(FIRST_READ);
+
+    await waitFor(() =>
+      expect(navigationReplaceMock).toHaveBeenLastCalledWith("/acme/branches", {
+        scroll: false,
+      })
+    );
+    view.unmount();
   });
 });
 
 describe("BranchesPage Grid Table v2 surface swap (ISS-7053)", () => {
   it("uses the shared page-size ladder without adding a Branches search box", async () => {
     searchParamsMock.mockReturnValue(new URLSearchParams("page=2"));
-    useBranchesPageDataMock.mockReturnValue(
-      pageDataResult({
-        list: makeListResponse(
-          Array.from({ length: 47 }, (_value, index) =>
-            makeBranchRow({
-              id: `branch-${index}`,
-              branchName: `feature/web-branches-${index}`,
-            })
-          )
-        ),
+
+    const rows = Array.from({ length: 47 }, (_value, index) =>
+      makeBranchRow({
+        id: `branch-${index}`,
+        branchName: `feature/web-branches-${index}`,
       })
+    );
+    useBranchesPageDataMock.mockImplementation(
+      (filters: { limit: BranchListServerPageSize; offset: number }) => {
+        const page = makeBranchServerPage(
+          rows.slice(filters.offset, filters.offset + filters.limit)
+        );
+        return pageDataResult({
+          list: {
+            ...page,
+            total: rows.length,
+            pageInfo: {
+              capability: BranchListCapability.ServerPaginationV1,
+              limit: filters.limit,
+              offset: filters.offset,
+              requestedOffset: filters.offset,
+              now: FIRST_READ.toISOString(),
+            },
+          },
+          analytics: makeCompleteSummaryAnalytics(),
+        });
+      }
     );
 
     const view = renderAt(FIRST_READ);
@@ -423,30 +401,15 @@ describe("BranchesPage Grid Table v2 surface swap (ISS-7053)", () => {
       offset: 25,
       pageMode: BranchListPageMode.Server,
     });
-    expect(screen.getByText("1–25 of 47")).toBeInTheDocument();
+    expect(screen.getByText("26–47 of 47")).toBeInTheDocument();
     const scrollRegion = screen.getByRole("region", { name: "Branches" });
     expect(scrollRegion).toHaveAttribute(
       "data-testid",
       "branches-scroll-container"
     );
     expect(scrollRegion).toHaveAttribute("tabindex", "0");
-    const summaryCardRow = screen
-      .getByText("Active branches")
-      .closest("[data-density]");
-    // #7544: the strip is ONE rank that STRETCHES to fill the band. The three
-    // classes below are what distinguish that from the two layouts it is not,
-    // and jsdom lays out no boxes, so this file asserts the emitted class list
-    // and nothing about the resulting geometry — that is measured on the
-    // launched shell by `expectMetricsCardsToSpanBandAtDesktopWidth`
-    // (`apps/desktop/test/e2e/branches-page.spec.ts`).
-    //
-    // `flex` + the host's `overflow-x-auto` is the fixed rank: a rank too wide
-    // for the band scrolls rather than wrapping, which is what keeps the band
-    // from taking a second rank out of the sibling table's `min-h-0 flex-1`
-    // scroll region. `grow` on the card is the stretch that the pre-#7544 strip
-    // lacked, and `shrink-0` beside `basis-[var(--summary-card-min)]` is what
-    // holds the published floor as a hard minimum rather than a suggestion.
-    // Counting cards cannot see any of this, so do not swap it for a count.
+    const summaryCardRow = headlineCardLabel().closest("[data-density]");
+
     expect(summaryCardRow).toHaveClass("flex", "overflow-x-auto");
     expect(summaryCardRow).not.toHaveClass("grid");
     const firstCard = summaryCardRow?.querySelector('[data-slot="card"]');
@@ -504,13 +467,20 @@ describe("BranchesPage Grid Table v2 surface swap (ISS-7053)", () => {
 
     const view = renderAt(FIRST_READ);
 
-    expect(screen.getByText("Loading branches…")).toBeInTheDocument();
+    expect(screen.getByText(BRANCHES_LIST_LOADING_LABEL)).toBeInTheDocument();
     const rowsPerPage = screen
       .getByRole("option", { name: ROWS_PER_PAGE_25_OPTION })
       .closest("select");
     expect(rowsPerPage).toBeDisabled();
     expect(screen.queryByText("feature/server-before-toggle")).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
+    // The selection announcement is independent of the range readout.
+    const announcements = screen
+      .getAllByRole("status")
+      .map((status) => status.textContent?.trim());
+    expect(announcements).toContain(BRANCHES_LIST_LOADING_LABEL);
+    expect(announcements).not.toContain(
+      branchesRangeReadout({ from: 1, to: 1 }, 1)
+    );
     view.unmount();
   });
 });
@@ -528,15 +498,20 @@ describe("BranchesPage server placeholder presentation (ISS-7197)", () => {
 
     renderAt(FIRST_READ);
 
-    expect(screen.getByText("Loading branches…")).toBeInTheDocument();
+    expect(screen.getByText(BRANCHES_LIST_LOADING_LABEL)).toBeInTheDocument();
     expect(
       screen.queryByText("feature/previous-window")
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("status", { name: ONE_ITEM_READOUT_PATTERN })
     ).not.toBeInTheDocument();
-    expect(cardText("Active branches")).toContain("—");
-    expect(cardText("Active branches")).not.toContain("1");
+
+    expect(
+      headlineCardLabel()
+        .closest('[data-slot="card"]')
+        ?.querySelector('[data-slot="card-title"] [data-slot="skeleton"]')
+    ).not.toBeNull();
+    expect(headlineCardText()).not.toContain("1");
   });
 
   it("shows error and Retry without restoring previous-key data", () => {
@@ -556,7 +531,9 @@ describe("BranchesPage server placeholder presentation (ISS-7197)", () => {
     expect(
       screen.getByRole("button", { name: RETRY_BUTTON_NAME_PATTERN })
     ).toBeInTheDocument();
-    expect(screen.queryByText("Loading branches…")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(BRANCHES_LIST_LOADING_LABEL)
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("feature/previous-window")
     ).not.toBeInTheDocument();
@@ -574,7 +551,7 @@ describe("BranchesPage server placeholder presentation (ISS-7197)", () => {
 
     renderAt(FIRST_READ);
 
-    expect(screen.getByText("Loading branches…")).toBeInTheDocument();
+    expect(screen.getByText(BRANCHES_LIST_LOADING_LABEL)).toBeInTheDocument();
     expect(
       screen.queryByText("feature/legacy-placeholder")
     ).not.toBeInTheDocument();
@@ -590,7 +567,7 @@ describe("BranchesPage server placeholder presentation (ISS-7197)", () => {
 
     renderAt(FIRST_READ);
 
-    expect(screen.getByText("Loading branches…")).toBeInTheDocument();
+    expect(screen.getByText(BRANCHES_LIST_LOADING_LABEL)).toBeInTheDocument();
     expect(
       screen.queryByText("feature/server-before-toggle")
     ).not.toBeInTheDocument();
@@ -611,22 +588,11 @@ describe("BranchesPage server placeholder presentation (ISS-7197)", () => {
     renderAt(FIRST_READ);
 
     expect(screen.getByText("feature/matching-cache")).toBeInTheDocument();
-    expect(screen.queryByText("Loading branches…")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(BRANCHES_LIST_LOADING_LABEL)
+    ).not.toBeInTheDocument();
   });
 
-  /**
-   * ISS-7125: the page must key the cohort comparison from the filter set it
-   * actually READ. `cohortKey` is a required parameter, so deleting it fails
-   * typecheck — but computing it from `filters`, a stale variable, or `{}`
-   * compiles, and no other case here can catch that: every other fixture omits
-   * `lastActiveCohort` and sets `total === items.length`, which makes
-   * `completeCorpus` true and short-circuits the comparison entirely.
-   *
-   * So this answers the read the way a producer does — keying the cohort on the
-   * request it was handed — over a bounded page (`total` > rows) so the
-   * comparison runs. A wrong argument names a different request, the equality
-   * gate rejects the cohort, and the model degrades to `Unavailable`.
-   */
   it("keys the cohort comparison from the filter set it read", () => {
     optionalFlagMock.mockImplementation(
       (flag) => flag === BRANCHES_COHORT_TRANSPARENCY_FLAG_KEY
@@ -637,8 +603,6 @@ describe("BranchesPage server placeholder presentation (ISS-7197)", () => {
 
     renderAt(FIRST_READ);
 
-    // Positive control: the page really presented this page, so the model below
-    // cannot be an unmounted notice in disguise.
     expect(screen.getByText(BOUNDED_COHORT_BRANCH_NAME)).toBeInTheDocument();
     expect(lastCohortNoticeModel()).toEqual({
       kind: BranchCohortNoticeKind.Complete,
@@ -649,18 +613,6 @@ describe("BranchesPage server placeholder presentation (ISS-7197)", () => {
   });
 });
 
-/**
- * ISS-10350: retiring the REQUEST clock must not take the RESPONSE clock with
- * it. The producer still stamps its evaluation instant on every page, and
- * `validTimestamp` drops any `lastActivityAt` past `now` — so presenting on the
- * viewer's clock makes a genuinely recent branch on a browser that trails the
- * API read as an em-dash and counts it against the cohort as unavailable.
- *
- * The page-level wiring is what regressed and what was unpinned: deleting
- * `now: evaluationNow` from the page's `adaptBranchRows` call left every suite
- * in this file green. These two cases move the row across the producer's own
- * instant and nothing else, so only the wired clock separates them.
- */
 describe("BranchesPage producer-clock presentation (ISS-10350)", () => {
   const PRODUCER_NOW = new Date(FIRST_READ.getTime() + 120_000).toISOString();
   const BEFORE_PRODUCER_NOW = new Date(
@@ -695,16 +647,12 @@ describe("BranchesPage producer-clock presentation (ISS-10350)", () => {
       })
     );
 
-    // The viewer's clock trails the producer's by two minutes in both cases.
     renderAt(FIRST_READ);
   }
 
   it("keeps a row the producer's clock says already settled", () => {
     renderRowSettledAt(BEFORE_PRODUCER_NOW);
 
-    // Positive control: the page really presented this page, so the Hidden
-    // model below cannot be an unmounted notice or a withheld window in
-    // disguise.
     expect(screen.getByText(CLOCK_BRANCH_NAME)).toBeInTheDocument();
     expect(lastCohortNoticeModel()).toEqual({
       kind: BranchCohortNoticeKind.Hidden,
@@ -734,8 +682,7 @@ describe("BranchesPage restore gating (ISS-4655 cause 2)", () => {
 
     const calls = pageDataCalls();
     expect(calls.length).toBeGreaterThan(0);
-    // Every render, not just the first: one enabled pass anywhere in here is a
-    // full corpus pagination against a window the restore is about to replace.
+
     for (const [, options] of calls) {
       expect(options.enabled).toBe(false);
     }
@@ -754,20 +701,6 @@ describe("BranchesPage restore gating (ISS-4655 cause 2)", () => {
   });
 });
 
-/**
- * ISS-9437 (marisolashgrove review on #6928): no row may exist before the order to
- * sort it in does.
- *
- * `useFeatureFlagEnabled` reads `false` while PostHog is still answering, which
- * is indistinguishable from a real "off". Acting on it let the client comparator
- * sort the corpus in vocabulary order and re-sort it under the reader when the
- * assignment landed — and `useBranchServedStatusOrderingReset` cannot catch that
- * one, because `servedStatusOrdering` is null on the combined path. The page
- * therefore folds the ordering key's READINESS into the read's `enabled`.
- *
- * The second case is the control: a gate that is ready must not hold the read,
- * or this would "pass" by never reading at all.
- */
 describe("BranchesPage status-ordering readiness (ISS-9437)", () => {
   it("does not read while the status-ordering flag is still unresolved", () => {
     statusOrderingGateMock.mockReturnValue({ enabled: false, isReady: false });
@@ -776,8 +709,7 @@ describe("BranchesPage status-ordering readiness (ISS-9437)", () => {
 
     const calls = pageDataCalls();
     expect(calls.length).toBeGreaterThan(0);
-    // Every render, not only the last: one enabled pass anywhere here is a
-    // corpus the comparator sorts before it knows which order to sort it in.
+
     for (const [, options] of calls) {
       expect(options.enabled).toBe(false);
     }
@@ -794,11 +726,6 @@ describe("BranchesPage status-ordering readiness (ISS-9437)", () => {
   });
 });
 
-/**
- * ISS-7250: proves THIS route reaches the shared telemetry hook. The hook's own
- * suite owns the range-CHANGE path; without this, deleting the `useRumViewRange`
- * call from the page would leave that suite green.
- */
 describe("BranchesPage RUM range attribute (ISS-7250)", () => {
   it("retags its view when the operator picks a different window", async () => {
     setViewContextProperty.mockReset();
@@ -807,25 +734,10 @@ describe("BranchesPage RUM range attribute (ISS-7250)", () => {
 
     await userEvent.click(screen.getByRole("radio", { name: "Last 90 days" }));
 
-    // The route must report the window it actually queried, not a constant: a
-    // page hardcoding the default would satisfy the first assertion alone.
     expect(setViewContextProperty).toHaveBeenCalledWith("range_days", "90");
     view.unmount();
   });
 
-  /**
-   * ISS-7250 (whitlockk review). The persisted view restores in a POST-MOUNT effect
-   * by design (FEA-4125), so a saved-90d viewer's first commit still holds the
-   * 7d default. Ungated, the tag wrote `7` to the live Datadog view and only
-   * corrected it after the restore — bucketing any view/update emitted in that
-   * window under a range the user never selected, which is precisely the
-   * cross-range averaging this attribute exists to remove.
-   *
-   * The whole call list, not a `not.toHaveBeenCalledWith`: the requirement is
-   * that NOTHING is written while the window is unknown, so an extra write of
-   * any value has to red this. A saved view equal to the default cannot
-   * reproduce it — it passes identically with and without the gate.
-   */
   it("writes no range at all until the saved 90d view has restored", () => {
     setViewContextProperty.mockReset();
     localStorage.setItem(
@@ -860,12 +772,6 @@ function lastCohortNoticeModel(): BranchCohortNoticeModel {
   return props.model;
 }
 
-/**
- * A bounded server page whose cohort is keyed on the request the producer was
- * handed — the same `branchListCohortKey(request)` the cloud list stamps.
- * `total` deliberately exceeds the row count, so `completeCorpus` is false and
- * the producer comparison actually runs.
- */
 function makeBoundedCohortPage(
   filters: BranchQueryFilters
 ): BranchListResponse {
@@ -899,9 +805,7 @@ function makeServerPageListResponse(branchName: string): BranchListResponse {
       requestedOffset: 0,
       now: SERVER_PAGE_NOW,
     },
-    // Required by the server-page boundary schema: without facets the envelope
-    // is not a valid server page, `serverPageActive` stays false, and the page
-    // silently drops onto the legacy path.
+
     facets: {
       names: emptyFacet,
       owners: emptyFacet,
@@ -914,110 +818,3 @@ function makeServerPageListResponse(branchName: string): BranchListResponse {
     },
   };
 }
-
-/**
- * ISS-8127: the cohort producer request must never describe a window the user
- * did not select.
- *
- * The persisted view restores in a POST-MOUNT effect (FEA-4125), so the first
- * commit of every mount still holds the 7d default. `enabled: isViewReady`
- * stops that commit from FETCHING, but a query is disabled, not blind: TanStack
- * returns whatever is already cached under the key, and on a back-navigation
- * the default window's key is populated — the first mount fetched under it
- * before the user picked a range. So the full corpus and the stale default
- * window co-occur for one commit, `resolveBranchDisplayRows` narrows the corpus
- * to whatever falls in the trailing 7 days, and the page POSTs that as the
- * exact pre-pagination cohort. The cards then read canonical spend for a
- * fraction of the branches the user is looking at.
- *
- * The assertion walks every request the page hands the cohort hook rather than
- * the last one: the narrowed request is transient and a final-state read cannot
- * see it — which is exactly why this shipped.
- */
-describe("BranchesPage cohort window integrity (ISS-8127)", () => {
-  const RECENT_ROW_COUNT = 3;
-  const STALE_ROW_COUNT = 9;
-
-  function cohortRequestsIssued(): BranchAnalyticsCohortRequest[] {
-    return (
-      useBranchCohortAnalyticsMock.mock.calls as [
-        BranchAnalyticsCohortRequest | null,
-        { enabled?: boolean } | undefined,
-        unknown,
-      ][]
-    )
-      .filter(([request, options]) => request !== null && options?.enabled)
-      .map(([request]) => request as BranchAnalyticsCohortRequest);
-  }
-
-  function windowSpanningCorpus(): BranchRow[] {
-    const dayMs = 86_400_000;
-    return [
-      ...Array.from({ length: RECENT_ROW_COUNT }, (_, index) =>
-        makeBranchRow({
-          branchName: `feature/recent-${index}`,
-          id: `branch-recent-${index}`,
-          lastActivityAt: new Date(
-            FIRST_READ.getTime() - (index + 1) * dayMs
-          ).toISOString(),
-          sessionIds: [`session-recent-${index}`],
-        })
-      ),
-      ...Array.from({ length: STALE_ROW_COUNT }, (_, index) =>
-        makeBranchRow({
-          branchName: `feature/stale-${index}`,
-          id: `branch-stale-${index}`,
-          lastActivityAt: new Date(
-            FIRST_READ.getTime() - (index + 40) * dayMs
-          ).toISOString(),
-          sessionIds: [`session-stale-${index}`],
-        })
-      ),
-    ];
-  }
-
-  it("never posts a cohort narrowed by the default window before the saved All-time view restores", () => {
-    const corpus = windowSpanningCorpus();
-    localStorage.setItem(
-      `${BRANCHES_SAVED_VIEW_KEY_PREFIX}${BRANCHES_WEB_APPROVED_VIEW_KEY}:u:${SAVED_VIEW_USER_ID}`,
-      JSON.stringify({
-        sortKey: BranchSortKey.LastActivity,
-        sortDir: BranchSortDir.Desc,
-        dateRange: "all",
-        hiddenColumns: [],
-        columnOrder: [],
-        columnWidths: {},
-      })
-    );
-    // A status facet is what makes the page build an exact-cohort request at
-    // all (`hasApprovedBranchFilters`), and it is what the e2e's own URL
-    // carries. Without it the surface stays on the unfiltered path and this
-    // suite would pass while proving nothing.
-    searchParamsMock.mockReturnValue(new URLSearchParams("status=open"));
-    // The mocked read returns the corpus regardless of `enabled`, which is
-    // precisely the production cache-hit this reproduces.
-    useBranchesPageDataMock.mockReturnValue(
-      pageDataResult({ list: makeListResponse(corpus) })
-    );
-    const resolved = createStaticAuthAdapter({ userId: SAVED_VIEW_USER_ID });
-
-    const view = renderAt(FIRST_READ, (node) => (
-      <AuthAdapterProvider adapter={resolved}>{node}</AuthAdapterProvider>
-    ));
-
-    const requests = cohortRequestsIssued();
-    expect(requests.length).toBeGreaterThan(0);
-    const allIds = corpus.map((row) => row.id).sort();
-    for (const request of requests) {
-      expect([...request.branchIds].sort()).toEqual(allIds);
-      // "All time" carries no bounds; a request that has them was built from a
-      // window the restore was about to discard.
-      expect(request.startDate).toBeUndefined();
-      expect(request.endDate).toBeUndefined();
-    }
-    view.unmount();
-  });
-});
-
-// The rendered form of SERVER_PAGE_ROW_ACTIVITY. Present only when the row is
-// classified as past activity, which is exactly the mutated reading.

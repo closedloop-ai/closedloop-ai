@@ -87,9 +87,6 @@ describe("useMyTasksCardPageBounds (ISS-4576)", () => {
   });
 
   it("does NOT clamp while the total is unknown, so a refetch cannot snap the page back", () => {
-    // The regression this guards: treating an unknown total as zero would reset
-    // an in-flight page 4 to page 1 on every refetch and request the wrong
-    // window.
     const setPage = vi.fn();
 
     renderHook(() =>
@@ -150,11 +147,6 @@ describe("useMyTasksCardPageBounds (ISS-4576)", () => {
   });
 
   it("caps the exposed page count so the last page's offset stays within the API ceiling (codex P2)", () => {
-    // A queue far larger than the offset ceiling can reach at this page size:
-    // ceil(total / pageSize) would advertise pages whose offset exceeds
-    // DOCUMENT_LIST_MAX_OFFSET, and clicking one 400s the read. The bounds hook
-    // must cap the count so the last advertised page is a request the server
-    // accepts.
     const hugeTotal = 1_000_000;
     const { result } = renderHook(() =>
       useMyTasksCardPageBounds({
@@ -168,7 +160,6 @@ describe("useMyTasksCardPageBounds (ISS-4576)", () => {
     const reportedPages = result.current;
     const lastPageOffset = (reportedPages - 1) * PAGE_SIZE;
     expect(lastPageOffset).toBeLessThanOrEqual(DOCUMENT_LIST_MAX_OFFSET);
-    // And it is exactly the ceiling-derived cap, not the raw total-derived count.
     expect(reportedPages).toBe(
       Math.floor(DOCUMENT_LIST_MAX_OFFSET / PAGE_SIZE) + 1
     );
@@ -194,9 +185,6 @@ describe("useMyTasksCardPageBounds (ISS-4576)", () => {
 
 describe("keepSamePageSizePlaceholder (ISS-4576, davetho review)", () => {
   it("reuses the previous page on an offset-only move within the same page size", () => {
-    // A page turn inside the card board: same `limit`, only the offset advances.
-    // The placeholder holds the previous page so the pagination control does not
-    // unmount under the cursor.
     const placeholder = keepSamePageSizePlaceholder(PAGE_SIZE);
     const previous = buildPage({
       limit: PAGE_SIZE,
@@ -211,10 +199,6 @@ describe("keepSamePageSizePlaceholder (ISS-4576, davetho review)", () => {
   });
 
   it("drops the wide list page when the card view requests a narrower page (crash guard)", () => {
-    // The held P1 this PR fixes: switching list (limit 500) → card (limit 50)
-    // must NOT reuse the 500-row envelope as placeholder, or the card branch
-    // transiently mounts all 500 draggable cards while the 50-row read is in
-    // flight. The card request's placeholder must reject the wider previous page.
     const cardPlaceholder = keepSamePageSizePlaceholder(PAGE_SIZE);
     const previousListPage = buildPage({
       limit: LIST_LIMIT,
@@ -229,8 +213,6 @@ describe("keepSamePageSizePlaceholder (ISS-4576, davetho review)", () => {
   });
 
   it("drops the narrow card page when the list view requests the wide page", () => {
-    // The reverse switch (card → list) is equally scoped: the list read must not
-    // inherit the 50-row card envelope as its placeholder.
     const listPlaceholder = keepSamePageSizePlaceholder(LIST_LIMIT);
     const previousCardPage = buildPage({ limit: PAGE_SIZE, total: 137 });
 
@@ -244,9 +226,6 @@ describe("keepSamePageSizePlaceholder (ISS-4576, davetho review)", () => {
   });
 
   it("compares against the server-clamped envelope limit, not the raw request", () => {
-    // The envelope carries the `limit` the server actually applied after
-    // clamping. A previous page the server narrowed to a different size must not
-    // be reused for a request at this size.
     const placeholder = keepSamePageSizePlaceholder(PAGE_SIZE);
     const previousDifferentlyClamped = buildPage({ limit: PAGE_SIZE + 1 });
 

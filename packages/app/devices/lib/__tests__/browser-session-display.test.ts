@@ -157,9 +157,6 @@ describe("describeBrowserSessionPage", () => {
   );
 
   it("still reconciles the largest total that has not lost precision", () => {
-    // The boundary itself is exact, so it is a real total and is reported.
-    // One past it is not the number the provider sent, and the case above
-    // withholds it rather than present a rounded total as measured.
     expect(
       describeBrowserSessionPage({
         sessions: [1, 2],
@@ -182,10 +179,6 @@ describe("describeBrowserSessionPage", () => {
       totalCount: 2,
     });
 
-    // The collapse this replaced: a boolean `isTruncated` answered false for
-    // both, so a consumer could not say "showing 2, total unknown" and
-    // rendered an unreconcilable page as the whole set. Folding the three
-    // members back into two makes these two answers equal and fails here.
     expect(unknown.completeness).toBe(BrowserSessionPageCompleteness.Unknown);
     expect(complete.completeness).toBe(BrowserSessionPageCompleteness.Complete);
     expect(unknown.completeness).not.toBe(complete.completeness);

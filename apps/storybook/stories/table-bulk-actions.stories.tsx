@@ -21,12 +21,6 @@ type Story = StoryObj<typeof meta>;
 const ROW_IDS = ["row-1", "row-2", "row-3"];
 const SELECTION = { clear: fn(), retain: fn() };
 
-/*
- * Every handler below is a spy, so none of these can hand anything back and
- * all three honestly declare `NotImplemented`. That is a fact about the stubs,
- * not about the actions they resemble: the Sessions favourite action declares
- * `Supported`, because it really does put an Undo on its toast.
- */
 const FAVORITE: TableBulkActionDescriptor = {
   icon: <StarIcon />,
   id: "favorite",
@@ -63,7 +57,6 @@ const ARCHIVE: TableBulkActionDescriptor = {
   onSelect: fn(),
 };
 
-/** The two kinds side by side: a command button and a searchable picker. */
 export const Default: Story = {
   args: { actions: [FAVORITE, TAG], rowIds: ROW_IDS, selection: SELECTION },
   render: (args) => (
@@ -74,7 +67,6 @@ export const Default: Story = {
   ),
 };
 
-/** Adding an operation is one more entry in the list — nothing else changes. */
 export const WithAnAddedAction: Story = {
   args: {
     actions: [FAVORITE, TAG, ARCHIVE],
@@ -89,10 +81,6 @@ export const WithAnAddedAction: Story = {
   ),
 };
 
-/**
- * An action whose OWN mutation is in flight reads as unavailable-for-now beside
- * its live siblings. An action the host cannot offer at all is absent instead.
- */
 export const WithAnActionInFlight: Story = {
   args: {
     actions: [{ ...FAVORITE, isPending: true }, TAG, ARCHIVE],

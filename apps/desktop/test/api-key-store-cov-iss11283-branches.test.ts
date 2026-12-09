@@ -1,10 +1,3 @@
-/**
- * @file api-key-store-cov-iss11283-branches.test.ts
- * @description ISS-11283 lane F — branch coverage for `ApiKeyStore`'s status,
- * diagnostic, and environment-variable fallback branches that had no
- * dedicated suite before this file (`ApiKeyStore` was previously exercised
- * only indirectly through IPC-handler tests).
- */
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";

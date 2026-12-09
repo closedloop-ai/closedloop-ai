@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { redactGatewaySessionId } from "../redact-correlation";
 import {
   DesktopShutdownTrigger,
@@ -16,7 +16,6 @@ import {
   OutboundNetworkDestinationClass,
   OutboundNetworkSurface,
 } from "../telemetry/outbound-network";
-import type { TelemetryTraceContext } from "../telemetry/schema";
 import {
   desktopTelemetryEventSchema,
   telemetryTraceContextSchema,
@@ -26,15 +25,9 @@ import {
   TelemetrySeverity,
 } from "../telemetry/telemetry-category";
 import { reportedDecisionTableVerification } from "./decision-table-verification-fixtures";
-import { importModuleWithFetch, parseFlushedBody } from "./test-helpers";
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
 
 const VALID_UUID_A = "166e7770-fd87-49aa-a09b-a91cd2c404c8";
 const VALID_UUID_B = "85c4e16f-43d1-4422-b017-e9a2b7073c15";
-// An installed Desktop build still sends this lifecycle command value.
 const OLD_DESKTOP_LIFECYCLE_COMMAND = "EXECUTE";
 
 const validTraceContext = {
@@ -60,10 +53,6 @@ const validDesktopWirePayload = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// telemetryTraceContextSchema
-// ---------------------------------------------------------------------------
-
 describe("telemetryTraceContextSchema", () => {
   it("accepts a valid trace context payload", () => {
     const result = telemetryTraceContextSchema.safeParse(validTraceContext);
@@ -76,10 +65,6 @@ describe("telemetryTraceContextSchema", () => {
     expect(result.success).toBe(true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// desktopTelemetryEventSchema — transform behavior
-// ---------------------------------------------------------------------------
 
 describe("desktopTelemetryEventSchema", () => {
   it("accepts a valid desktop wire payload", () => {
@@ -210,19 +195,16 @@ describe("desktopTelemetryEventSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("strips ackLatencyMs from desktop wire payloads (server-only field)", () => {
-    // telemetryDiagnosticsSchema (server emission) carries ackLatencyMs, but
-    // the desktop wire schema must not — otherwise desktop-origin payloads
-    // could masquerade as server ack-latency data. Zod's default .strip
-    // behavior drops the field at parse time.
+  it("accepts an installed Desktop's retired command category and strips its retired ackLatencyMs", () => {
     const result = desktopTelemetryEventSchema.safeParse({
       ...validDesktopWirePayload,
+      category: "command.timeout",
       diagnostics: { exitCode: 0, ackLatencyMs: 42 },
     });
     expect(result.success).toBe(true);
     if (result.success) {
+      expect(result.data.category).toBe("command.timeout");
       expect(result.data.diagnostics).toEqual({ exitCode: 0 });
-      expect(result.data.diagnostics).not.toHaveProperty("ackLatencyMs");
     }
   });
 
@@ -508,8 +490,6 @@ describe("desktopTelemetryEventSchema", () => {
     }
   });
 
-  // lifecycle back-compat: desktop clients that pre-date diagnostics.lifecycle
-  // must continue to be accepted unchanged (AC-001)
   it("lifecycle back-compat — accepts job.* payload with diagnostics fields present but lifecycle omitted", () => {
     const result = desktopTelemetryEventSchema.safeParse({
       ...validDesktopWirePayload,
@@ -530,8 +510,6 @@ describe("desktopTelemetryEventSchema", () => {
     }
   });
 
-  // ISS-12435: Desktop builds older than the Loops removal still attribute
-  // job.* events to a loop command; those payloads keep validating.
   it("lifecycle.command — accepts the loop command strings older Desktop builds send", () => {
     for (const command of OLD_DESKTOP_LOOP_COMMANDS) {
       const result = desktopTelemetryEventSchema.safeParse({
@@ -552,7 +530,6 @@ describe("desktopTelemetryEventSchema", () => {
     }
   });
 
-  // T-2.3: unknown/arbitrary command strings are accepted for forward-compat (AC-002, AC-004)
   it("lifecycle.command — accepts unknown/arbitrary string for forward-compat", () => {
     const result = desktopTelemetryEventSchema.safeParse({
       ...validDesktopWirePayload,
@@ -570,7 +547,6 @@ describe("desktopTelemetryEventSchema", () => {
     }
   });
 
-  // T-2.4: unknown sibling fields alongside command survive parsing via .passthrough() (AC-003, AC-004)
   it("lifecycle — preserves unknown sibling fields via passthrough", () => {
     const result = desktopTelemetryEventSchema.safeParse({
       ...validDesktopWirePayload,
@@ -593,8 +569,6 @@ describe("desktopTelemetryEventSchema", () => {
     }
   });
 
-  // T-2.5: round-trip fidelity — full payload with lifecycle.command parses
-  // and the complete output matches the expected transformed shape (AC-004)
   it("lifecycle — round-trip fidelity: complete payload with lifecycle.command survives schema parse without stripping", () => {
     const input = {
       schemaVersion: "1",
@@ -643,10 +617,6 @@ describe("desktopTelemetryEventSchema", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// buildDesktopTelemetryPayload — validation, sanitization, and transform
-// ---------------------------------------------------------------------------
 
 describe("buildDesktopTelemetryPayload", () => {
   it("returns validation_failed payload when input is invalid", () => {
@@ -711,8 +681,6 @@ describe("buildDesktopTelemetryPayload", () => {
     expect(result.schemaVersion).toBe("1");
     const trace = result.trace as Record<string, unknown>;
     expect(trace.loopSessionId).toBe(VALID_UUID_B);
-    // gatewaySessionId is redacted to a stable hash before this payload reaches
-    // the log sink; the raw token must never appear in the emitted trace.
     expect(trace.gatewaySessionId).toBe(redactGatewaySessionId(VALID_UUID_A));
     expect(trace.gatewaySessionId).not.toBe(VALID_UUID_A);
     expect(JSON.stringify(result)).not.toContain(VALID_UUID_A);
@@ -913,10 +881,6 @@ it("maps unknown desktop support upload reasons to a bounded value", () => {
   expect(JSON.stringify(result)).not.toContain("org-1/loops/loop-1");
 });
 
-// ---------------------------------------------------------------------------
-// sanitizeDesktopTelemetryDiagnostics
-// ---------------------------------------------------------------------------
-
 describe("sanitizeDesktopTelemetryDiagnostics", () => {
   it("returns undefined when diagnostics is undefined", () => {
     expect(sanitizeDesktopTelemetryDiagnostics(undefined)).toBeUndefined();
@@ -1008,13 +972,6 @@ describe("sanitizeDesktopTelemetryDiagnostics", () => {
   });
 
   it("truncates a long credential-free line before scanning it, and keeps it unredacted", () => {
-    // Repeated word/hyphen segments with no credential suffix are the ReDoS
-    // shape for CREDENTIAL_RE's nested quantifiers. The guard — pre-truncation
-    // plus the per-line cap in `sanitizeTextTail` — is directly observable: the
-    // scan sees only the first 4096 bytes, so the output is the truncated prefix
-    // and the line survives unredacted, which proves the regex input is bounded.
-    // The explicit 2 s budget (not vitest's 5 s default) is what a widened cap
-    // must beat; a budget is not an elapsed-time assertion.
     const pathological = `${"a-".repeat(200_000)}b`;
     const result = sanitizeDesktopTelemetryDiagnostics({
       logTail: pathological,
@@ -1192,9 +1149,6 @@ describe("sanitizeDesktopTelemetryDiagnostics", () => {
   });
 
   it("server-side fallback: collapses home-rooted paths in reported decisionTableVerification (version-skewed older client)", () => {
-    // An older Desktop build sends absolute, home-rooted paths that never went
-    // through the FEA-2702 producer relativization. The server must still strip
-    // the OS username before these egress to the sink.
     const result = sanitizeDesktopTelemetryDiagnostics({
       decisionTableVerification: {
         telemetryStatus: "reported",
@@ -1253,10 +1207,6 @@ describe("sanitizeDesktopTelemetryDiagnostics", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// buildValidationFailedPayload() cross-cutting guard
-// ---------------------------------------------------------------------------
-
 describe("buildValidationFailedPayload() cross-cutting guard", () => {
   it("(a) SafeZodIssue payload structure — issues contain only path/code/expected, category is TelemetryValidationFailed", () => {
     const issues = [
@@ -1269,12 +1219,14 @@ describe("buildValidationFailedPayload() cross-cutting guard", () => {
     ];
 
     const result = buildValidationFailedPayload(
-      TelemetryCategory.CommandQueued,
+      TelemetryCategory.ConnectionSocketAccepted,
       issues
     );
 
     expect(result.category).toBe(TelemetryCategory.TelemetryValidationFailed);
-    expect(result.failedCategory).toBe(TelemetryCategory.CommandQueued);
+    expect(result.failedCategory).toBe(
+      TelemetryCategory.ConnectionSocketAccepted
+    );
     expect(Array.isArray(result.issues)).toBe(true);
 
     for (const issue of result.issues as Record<string, unknown>[]) {
@@ -1283,7 +1235,6 @@ describe("buildValidationFailedPayload() cross-cutting guard", () => {
       expect(keys).toContain("code");
       expect(keys).not.toContain("message");
       expect(keys).not.toContain("received");
-      // "expected" may or may not be present but no other keys are allowed
       for (const key of keys) {
         expect(["path", "code", "expected"]).toContain(key);
       }
@@ -1291,20 +1242,16 @@ describe("buildValidationFailedPayload() cross-cutting guard", () => {
   });
 
   it("(b) SAFE_CATEGORY_RE edge cases — unsafe values produce undefined failedCategory", () => {
-    // Path traversal → rejected
     const resultTraversal = buildValidationFailedPayload("../etc/passwd", []);
     expect(resultTraversal.failedCategory).toBeUndefined();
 
-    // 65-char string → rejected (max is 64)
     const longStr = "a".repeat(65);
     const resultLong = buildValidationFailedPayload(longStr, []);
     expect(resultLong.failedCategory).toBeUndefined();
 
-    // null → rejected
     const resultNull = buildValidationFailedPayload(null, []);
     expect(resultNull.failedCategory).toBeUndefined();
 
-    // Valid dotted category → accepted
     const resultValid = buildValidationFailedPayload("custom.test", []);
     expect(resultValid.failedCategory).toBe("custom.test");
   });
@@ -1320,92 +1267,4 @@ describe("buildValidationFailedPayload() cross-cutting guard", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// emitCommandLifecycleEvent() validation failure paths
-// ---------------------------------------------------------------------------
-
-describe("emitCommandLifecycleEvent() validation failure paths", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
-
-  // Observe the validation-failed emission at the Datadog HTTP boundary. This
-  // exercises the full pipeline — emitter → log.warn → buildEntry → flush —
-  // and verifies severity routing (`level: "warn"`) alongside payload content.
-  // emitter.ts binds `log` at module load, so each test re-imports both
-  // emitter and log via importModuleWithFetch so they share the same fresh
-  // module graph.
-
-  it("(a) invalid trace — flushes validation_failed with level=warn and no secrets", async () => {
-    vi.stubEnv("DD_API_KEY", "test-key");
-    // Populate version + git_sha so log.ts's module-load fallback warnings
-    // do not enqueue and displace the validation_failed entry at body[0].
-    vi.stubEnv("RELEASE_VERSION", "1.0.0");
-    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "testsha");
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    const emitter = await importModuleWithFetch(
-      fetchMock,
-      () => import("../telemetry/emitter")
-    );
-    const { log: freshLog } = await import("../log");
-
-    emitter.emitCommandLifecycleEvent(
-      TelemetryCategory.CommandQueued,
-      {} as TelemetryTraceContext
-    );
-    await freshLog.flush();
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const body = parseFlushedBody<{ level: string; message: string }>(
-      fetchMock
-    );
-    expect(body[0].level).toBe("warn");
-
-    const parsed = JSON.parse(body[0].message) as Record<string, unknown>;
-    expect(parsed.category).toBe(TelemetryCategory.TelemetryValidationFailed);
-    expect(parsed.failedCategory).toBe(TelemetryCategory.CommandQueued);
-
-    const serialized = JSON.stringify(body[0]);
-    expect(serialized).not.toContain("sk_");
-    expect(serialized).not.toContain("password");
-    expect(serialized).not.toContain("token=");
-    expect(serialized).not.toContain("authorization");
-  });
-
-  it("(b) valid trace + invalid diagnostics — flushes validation_failed with failedCategory", async () => {
-    vi.stubEnv("DD_API_KEY", "test-key");
-    // Populate version + git_sha so log.ts's module-load fallback warnings
-    // do not enqueue and displace the validation_failed entry at body[0].
-    vi.stubEnv("RELEASE_VERSION", "1.0.0");
-    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "testsha");
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    const emitter = await importModuleWithFetch(
-      fetchMock,
-      () => import("../telemetry/emitter")
-    );
-    const { log: freshLog } = await import("../log");
-
-    const opts: Parameters<typeof emitter.emitCommandLifecycleEvent>[2] = {};
-    emitter.emitCommandLifecycleEvent(
-      TelemetryCategory.CommandQueued,
-      validTraceContext,
-      Object.assign(opts, { diagnostics: null })
-    );
-    await freshLog.flush();
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const body = parseFlushedBody<{ level: string; message: string }>(
-      fetchMock
-    );
-    expect(body[0].level).toBe("warn");
-
-    const parsed = JSON.parse(body[0].message) as Record<string, unknown>;
-    expect(parsed.category).toBe(TelemetryCategory.TelemetryValidationFailed);
-    expect(parsed.failedCategory).toBe(TelemetryCategory.CommandQueued);
-  });
-});
-
-/** Written out: these are values an older Desktop build put on the wire. */
 const OLD_DESKTOP_LOOP_COMMANDS = ["PLAN", "EXECUTE", "CHAT", "MANUAL"];

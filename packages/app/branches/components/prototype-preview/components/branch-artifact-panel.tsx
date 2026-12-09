@@ -10,7 +10,6 @@ import {
   BranchLeadTimeWaterfall,
 } from "./detail-panels";
 
-/** Branch-specific viewer content hosted by the generic Artifact tab. */
 export function BranchArtifactPanel({ detail }: { detail: BranchDetail }) {
   return (
     <section

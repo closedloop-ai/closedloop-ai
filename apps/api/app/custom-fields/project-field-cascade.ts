@@ -10,18 +10,14 @@ type CascadeInput = {
   input: AttachCustomFieldInput;
 };
 
-/** Maximum child settings written by one project-cascade statement. */
 export const CASCADE_CHILD_BATCH_SIZE = 1000;
 
-/** Transaction budget for the serial project child-setting cascade. */
 export const CASCADE_TX_TIMEOUT_MS = 30_000;
 
-/** Total attach attempts after retryable serialization conflicts. */
 export const ATTACH_TX_MAX_ATTEMPTS = 3;
 
 const PRISMA_WRITE_CONFLICT_CODE = "P2034";
 
-/** Owns the bounded, repeatable-read project custom-field cascade. */
 export const customFieldProjectCascade = {
   async runTransaction<T>(
     fn: (tx: Prisma.TransactionClient) => Promise<T>
@@ -44,7 +40,6 @@ export const customFieldProjectCascade = {
     }
   },
 
-  /** Cascade a project attachment to feature-typed document children only. */
   async attachToChildren(
     tx: Prisma.TransactionClient,
     { fieldId, organizationId, projectId, input }: CascadeInput

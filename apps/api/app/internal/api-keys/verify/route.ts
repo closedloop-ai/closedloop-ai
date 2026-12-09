@@ -6,7 +6,6 @@ import { waitUntil } from "@vercel/functions";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { apiKeysService } from "@/app/api-keys/service";
-import { usersService } from "@/app/users/service";
 import { env } from "@/env";
 import { ApiKeyVerificationStatus } from "@/lib/auth/api-key-verification";
 import { getDesktopManagedPopRequestFailure } from "@/lib/auth/desktop-managed-pop";
@@ -24,7 +23,6 @@ const verifyApiKeyValidator = z.object({
 });
 
 async function handlePost(request: Request) {
-  // Reject requests when INTERNAL_API_SECRET is not configured or header does not match
   const internalSecret = env.INTERNAL_API_SECRET;
   const headerSecret = request.headers.get("X-Internal-Secret");
   if (!(internalSecret && headerSecret)) {
@@ -54,11 +52,6 @@ async function handlePost(request: Request) {
       updateLastUsedAt: false,
     });
     if (outcome.status !== ApiKeyVerificationStatus.Ok) {
-      // ISS-4905: keep the refusal reason machine-readable. Both branches are
-      // a 401, but "the stored scope set is unresolvable" tells the caller to
-      // reissue the key, where a bare 401 sends it to revoke credentials that
-      // are not the problem. The `code` is additive — a client that ignores it
-      // still sees the same 401 it saw before.
       return unauthorizedResponse(
         outcome.status === ApiKeyVerificationStatus.UnresolvableScopes
           ? { code: API_KEY_SCOPES_UNRESOLVABLE_CODE }
@@ -67,14 +60,9 @@ async function handlePost(request: Request) {
     }
     const { context } = outcome;
 
-    const user = await usersService.findById(
-      context.userId,
-      context.organizationId
-    );
-
     if (shouldApplyDesktopManagedPop(body.desktopPopRequired, request)) {
       const popFailure = await getDesktopManagedPopRequestFailure({
-        keyContext: { ...context, clerkUserId: user?.clerkId },
+        keyContext: context,
         request,
       });
       if (popFailure) {
@@ -89,7 +77,7 @@ async function handlePost(request: Request) {
     return successResponse({
       userId: context.userId,
       organizationId: context.organizationId,
-      clerkUserId: user?.clerkId ?? null,
+      clerkUserId: context.clerkUserId,
       scopes: context.scopes,
     });
   } catch (error) {

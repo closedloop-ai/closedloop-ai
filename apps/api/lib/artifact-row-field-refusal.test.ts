@@ -52,7 +52,6 @@ describe("unsupportedRowFieldError (ISS-9485)", () => {
         priority: null,
         expectedPriority: null,
         projectId: null,
-        ownerUserId: null,
         surface: ArtifactStatusEditSurface.InlineCell,
       })
     ).toBeNull();
@@ -66,14 +65,11 @@ describe("unsupportedRowFieldError (ISS-9485)", () => {
       writableFields: SESSION_WRITABLE,
       useFields: {
         project: AgentSessionPatchField.ProjectId,
-        // ISS-12251 D-1: the Owner is the assignee, which `ownerUserId` writes.
-        assignee: AgentSessionPatchField.OwnerUserId,
       },
     });
   });
 
   it("refuses the recording user with no body key to point at", () => {
-    // ISS-12251 D-2: `user` is no longer the Owner, and nothing writes it.
     expect(sessionRefusal({ user: null })?.details).toEqual({
       unsupportedFields: ["user"],
       writableFields: SESSION_WRITABLE,
@@ -110,7 +106,6 @@ describe("unsupportedRowFieldError (ISS-9485)", () => {
       unsupportedFields: ["branchName"],
       writableFields: BRANCH_WRITABLE,
     });
-    // `status` is writable on a Session and derived on a Branch.
     expect(sessionRefusal({ status: SESSION_STATUS.ACTIVE })).toBeNull();
     expect(
       unsupportedRowFieldError(

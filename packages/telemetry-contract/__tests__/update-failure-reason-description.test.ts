@@ -3,17 +3,6 @@ import { UpdateEvent } from "../app";
 import { CompatibilityAttributeProducerMapping } from "../src/attribute-producer-mapping";
 import { TelemetryAttribute } from "../src/attributes";
 
-/**
- * ISS-7291: the published `update.failure_reason` description drifted from its
- * producer once already — it named two of the four events that carry the
- * attribute, so a consumer building the failure population dropped half the
- * fleet. Nothing pinned the prose, which is why the drift outlived review.
- *
- * These cases pin the two partitions a consumer actually reads off this
- * description, and nothing else about its wording.
- */
-
-/** The `update.event` values the desktop producer attaches a failure reason to. */
 const FAILURE_REASON_PRODUCING_EVENTS = [
   UpdateEvent.CheckFailed,
   UpdateEvent.DownloadFailed,
@@ -21,22 +10,12 @@ const FAILURE_REASON_PRODUCING_EVENTS = [
   UpdateEvent.RestartFailed,
 ] as const;
 
-/**
- * The events that can carry `permission`: hardcoded on `install_blocked`, and
- * read out of the updater's message by the ONE shared classifier that
- * `check_failed` and `download_failed` both call — so the transient arm is not
- * `download_failed` alone.
- */
 const PERMISSION_PRODUCING_EVENTS = [
   UpdateEvent.CheckFailed,
   UpdateEvent.DownloadFailed,
   UpdateEvent.InstallBlocked,
 ] as const;
 
-/**
- * Isolates the `permission` overload sentence from the enumeration above it, so
- * an event named only in the four-event list cannot satisfy the overload case.
- */
 const PERMISSION_OVERLOAD_SEGMENT = /`permission` is overloaded[\s\S]*$/;
 
 describe("update.failure_reason producer description", () => {

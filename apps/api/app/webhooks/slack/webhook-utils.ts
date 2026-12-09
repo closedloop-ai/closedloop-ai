@@ -22,7 +22,6 @@ export function slackVerifyWebhookSignature(
   signature: string,
   signingSecret: string
 ): boolean {
-  // Reject requests older than 5 minutes (300 seconds) to prevent replay attacks
   const parsedTimestamp = Number.parseInt(timestamp, 10);
   if (Number.isNaN(parsedTimestamp)) {
     return false;
@@ -32,14 +31,12 @@ export function slackVerifyWebhookSignature(
     return false;
   }
 
-  // Compute the expected HMAC-SHA256 signature
   const baseString = `v0:${timestamp}:${body}`;
   const hmac = createHmac("sha256", signingSecret)
     .update(baseString)
     .digest("hex");
   const expectedSignature = `v0=${hmac}`;
 
-  // Use timing-safe comparison to prevent timing attacks
   try {
     const expectedBuffer = Buffer.from(expectedSignature, "utf8");
     const actualBuffer = Buffer.from(signature, "utf8");

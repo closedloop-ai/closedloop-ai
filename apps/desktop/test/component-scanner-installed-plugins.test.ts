@@ -1,18 +1,3 @@
-/**
- * @file component-scanner-installed-plugins.test.ts
- * @description FEA-4094 behavioral coverage for `discoverInstalledPlugins`:
- * harness-native installed plugins are discovered straight from the on-disk
- * registry and materialized as one `component_kind='plugin'` `agent_components`
- * row per installed plugin — presence-based, independent of usage and of the
- * bundled-marketplace pack collapse.
- *
- * The bug this guards: multiple plugins were installed but invisible because
- * the only plugin-kind writer (`projectPacksToComponents`) collapses a bundled
- * marketplace (e.g. `closedloop-ai`) to ONE pack, folding its sub-plugins to
- * skills — so `code`, `code-review`, `judges`, … never surfaced as plugins.
- * Discovery must surface every installed plugin, including bundled sub-plugins
- * and plugins installed directly (no marketplace).
- */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -78,10 +63,6 @@ function readPluginRows(prisma: {
   );
 }
 
-// A bundled marketplace (folded to skills by the pack path), a per-plugin
-// marketplace, and a plugin installed directly into the harness (no `@`).
-// Install paths are synthetic relative examples — discovery only stores/compares
-// the string, so no real absolute home directory is needed.
 const REGISTRY = {
   "code@closedloop-ai": [
     {
@@ -136,8 +117,6 @@ test("discoverInstalledPlugins: surfaces every installed plugin, incl. bundled s
       assert.equal(summary.tombstoned, 0);
 
       const rows = await readPluginRows(prisma);
-      // Every installed plugin is its own plugin row — the bundled
-      // closedloop-ai sub-plugins are NOT collapsed to a single pack.
       assert.deepEqual(
         rows.map((r) => r.componentKey),
         ["code", "code-review", "direct-plugin", "pyright-lsp"]
@@ -148,10 +127,57 @@ test("discoverInstalledPlugins: surfaces every installed plugin, incl. bundled s
         assert.equal(row.uninstalledAt, null);
         assert.ok(row.installPath && row.installPath.length > 0);
       }
-      // Version is captured when present, null for the marketplace-less install.
       const byKey = new Map(rows.map((r) => [r.componentKey, r]));
       assert.equal(byKey.get("code")?.version, "1.14.7");
       assert.equal(byKey.get("direct-plugin")?.version, null);
+    } finally {
+      await close();
+    }
+  });
+});
+
+test("discoverInstalledPlugins: a plugin records its marketplace's source from the marketplace registry", async () => {
+  await withClaudeHome(async (claudeHome) => {
+    await writeRegistry(claudeHome, REGISTRY);
+    await writeFile(
+      path.join(claudeHome, "plugins", "known_marketplaces.json"),
+      JSON.stringify({
+        "closedloop-ai": {
+          source: { source: "github", repo: "closedloop-ai/claude-plugins" },
+        },
+      }),
+      "utf8"
+    );
+    const { prisma, close } = await openTestPrisma();
+    try {
+      await discoverInstalledPlugins(prisma);
+
+      const rows = await prisma.client.$queryRawUnsafe<
+        Array<{
+          componentKey: string;
+          version: string | null;
+          sourceUrl: string | null;
+        }>
+      >(
+        `SELECT component_key AS "componentKey", version, source_url AS "sourceUrl"
+         FROM agent_components WHERE component_kind = $1
+         ORDER BY component_key ASC`,
+        AgentComponentKind.Plugin
+      );
+      assert.deepEqual(rows, [
+        {
+          componentKey: "code",
+          version: "1.14.7",
+          sourceUrl: "https://github.com/closedloop-ai/claude-plugins",
+        },
+        {
+          componentKey: "code-review",
+          version: "3.7.0",
+          sourceUrl: "https://github.com/closedloop-ai/claude-plugins",
+        },
+        { componentKey: "direct-plugin", version: null, sourceUrl: null },
+        { componentKey: "pyright-lsp", version: "1.0.0", sourceUrl: null },
+      ]);
     } finally {
       await close();
     }
@@ -164,13 +190,11 @@ test("discoverInstalledPlugins: idempotent re-run and tombstones a removed plugi
     const { prisma, close } = await openTestPrisma();
     try {
       await discoverInstalledPlugins(prisma);
-      // Re-run against the same registry: idempotent, no new rows.
       const second = await discoverInstalledPlugins(prisma);
       assert.equal(second.discovered, 4);
       assert.equal(second.tombstoned, 0);
       assert.equal((await readPluginRows(prisma)).length, 4);
 
-      // Uninstall `code-review`: it should tombstone, the rest survive.
       const remaining = Object.fromEntries(
         Object.entries(REGISTRY).filter(
           ([ref]) => ref !== "code-review@closedloop-ai"
@@ -197,7 +221,6 @@ test("discoverInstalledPlugins: idempotent re-run and tombstones a removed plugi
 
 test("discoverInstalledPlugins: missing registry degrades to a no-op", async () => {
   await withClaudeHome(async () => {
-    // No installed_plugins.json written.
     const { prisma, close } = await openTestPrisma();
     try {
       const summary = await discoverInstalledPlugins(prisma);
@@ -228,7 +251,6 @@ test("discoverInstalledPlugins: a plugin installed under multiple scopes collaps
     const { prisma, close } = await openTestPrisma();
     try {
       const summary = await discoverInstalledPlugins(prisma);
-      // Both scope entries share one external_id → one distinct plugin row.
       assert.equal(summary.discovered, 1);
       const rows = await readPluginRows(prisma);
       assert.equal(rows.length, 1);
@@ -244,14 +266,10 @@ test("discoverInstalledPlugins: a corrupt registry is a no-op and does NOT tombs
     await writeRegistry(claudeHome, REGISTRY);
     const { prisma, close } = await openTestPrisma();
     try {
-      // Seed a healthy inventory from a valid registry.
       const seeded = await discoverInstalledPlugins(prisma);
       assert.equal(seeded.discovered, 4);
       assert.equal((await readPluginRows(prisma)).length, 4);
 
-      // The registry file is now unreadable (partial/corrupt JSON, e.g. a
-      // concurrent rewrite). Discovery must be a no-op: nothing discovered,
-      // nothing tombstoned — the existing plugins stay installed.
       await writeRawRegistry(claudeHome, '{"version":2,"plugins":{');
       const corrupt = await discoverInstalledPlugins(prisma);
       assert.deepEqual(corrupt, { discovered: 0, tombstoned: 0 });
@@ -274,21 +292,18 @@ test("discoverInstalledPlugins: a corrupt registry is a no-op and does NOT tombs
 test("discoverInstalledPlugins: gstack/bmad-method are owned by dedicated scanners and are not discovered here", async () => {
   await withClaudeHome(async (claudeHome) => {
     await writeRegistry(claudeHome, {
-      // Owned by the dedicated gstack scanner — via marketplace name.
       "some-plugin@gstack": [
         {
           scope: "user",
           installPath: "plugins/cache/gstack/some-plugin/1.0.0",
         },
       ],
-      // Owned by the dedicated bmad scanner — via plugin name.
       "bmad-method@claude-plugins-official": [
         {
           scope: "user",
           installPath: "plugins/cache/official/bmad-method/1.0.0",
         },
       ],
-      // A normal plugin that SHOULD be discovered.
       "pyright-lsp@claude-plugins-official": [
         {
           scope: "user",
@@ -330,9 +345,6 @@ test("discoverInstalledPlugins: component id is stable across an install-path ch
       assert.equal(before.length, 1);
       const originalId = before[0]?.id;
 
-      // Reinstall the SAME plugin to a NEW path (e.g. a version bump). The
-      // stable identity (external_id) is unchanged, so the row must be UPDATED
-      // in place — same id, new install_path — not duplicated under a new id.
       await writeRegistry(claudeHome, {
         "code@closedloop-ai": [
           {
@@ -373,7 +385,6 @@ test("discoverInstalledPlugins: a tombstone advances last_seen_at so the sync cu
       );
       assert.ok(codeReviewBefore?.lastSeenAt);
 
-      // Uninstall `code-review`, then discover again.
       const remaining = Object.fromEntries(
         Object.entries(REGISTRY).filter(
           ([ref]) => ref !== "code-review@closedloop-ai"
@@ -386,20 +397,12 @@ test("discoverInstalledPlugins: a tombstone advances last_seen_at so the sync cu
       const codeReviewAfter = (await readPluginRows(prisma)).find(
         (r) => r.componentKey === "code-review"
       );
-      // The component-sync cursor pages by (last_seen_at, id); a tombstone that
-      // left last_seen_at behind the watermark would never sync. It must move
-      // forward with the tombstone.
       assert.ok(codeReviewAfter?.uninstalledAt);
       assert.ok(
         codeReviewAfter?.lastSeenAt &&
           codeReviewAfter.lastSeenAt >= (codeReviewBefore?.lastSeenAt ?? ""),
         "tombstone must advance last_seen_at"
       );
-      // ISS-6881: the ordering key is deliberately NOT the scan instant any more.
-      // The cursor is a composite (timestamp, id), so a key equal to `now` ties
-      // with every sibling row this same scan wrote and loses on the id whenever
-      // the concurrent sync lane already acknowledged one of them. The key must
-      // therefore sort STRICTLY after the recorded uninstall instant.
       assert.ok(
         codeReviewAfter?.lastSeenAt &&
           codeReviewAfter?.uninstalledAt &&

@@ -47,7 +47,6 @@ vi.mock(
 
 import { branchCommentsService } from "./branch-comments-service";
 
-/** PLN-2122 Step 6: the stored rows, their freshness and the first-view reconcile. */
 describe("branchCommentsService stored rows", () => {
   beforeEach(() => {
     vi.clearAllMocks();

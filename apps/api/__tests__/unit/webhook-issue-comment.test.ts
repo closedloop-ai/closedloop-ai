@@ -1,10 +1,13 @@
 import type {
-  IssueComment,
-  IssueCommentCreatedEvent,
   IssueCommentDeletedEvent,
   IssueCommentEditedEvent,
 } from "@octokit/webhooks-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  makeIssue,
+  makeIssueComment,
+  makeIssueCommentEvent,
+} from "@/__tests__/support/comments/github-issue-webhook.test-fixtures";
 import { mockWithDbTx as setupMockWithDbTx } from "../utils/db-helpers";
 
 const { mockApplyExternal } = vi.hoisted(() => ({
@@ -53,12 +56,6 @@ import {
   persistGitHubBranchActivity,
 } from "@/app/webhooks/github/handlers/branch-activity-producer";
 import { handleIssueComment } from "@/app/webhooks/github/handlers/issue-comment-handler";
-import {
-  createInstallationLite,
-  createReactions,
-  createRepository,
-  createSender,
-} from "../fixtures/github-webhook-fixtures";
 import { makePrDetailRow } from "../utils/pr-detail-helpers";
 
 let mockTx: ReturnType<typeof createMockTx>;
@@ -78,7 +75,6 @@ describe("handleIssueComment", () => {
   });
 
   it("ignores non-PR issue comments before owner resolution", async () => {
-    // A plain issue's comment: GitHub sends the issue without `pull_request`.
     const { pull_request: _pullRequest, ...plainIssue } = makeIssue();
     const response = await handleIssueComment(
       makeIssueCommentEvent({ issue: plainIssue })
@@ -168,7 +164,8 @@ describe("handleIssueComment", () => {
             }),
           }),
         ],
-      })
+      }),
+      expect.any(Function)
     );
     expect(mockPersistGitHubBranchActivity).toHaveBeenCalledWith({
       eventName: GitHubBranchActivityEventName.IssueComment,
@@ -215,7 +212,8 @@ describe("handleIssueComment", () => {
             providerUpdatedAt: new Date("2026-02-10T12:07:00Z"),
           },
         ],
-      })
+      }),
+      expect.any(Function)
     );
     expect(mockPersistGitHubBranchActivity).toHaveBeenCalledOnce();
   });
@@ -236,7 +234,8 @@ describe("handleIssueComment", () => {
       expect.objectContaining({
         branchArtifactId: "branch-artifact-1",
         pullRequestDetailId: "pr-detail-1",
-      })
+      }),
+      expect.any(Function)
     );
     expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
   });
@@ -384,91 +383,6 @@ describe("handleIssueComment", () => {
     expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
   });
 });
-
-function makeIssueCommentEvent(
-  overrides: Partial<IssueCommentCreatedEvent> = {}
-): IssueCommentCreatedEvent {
-  return {
-    action: "created",
-    issue: makeIssue(),
-    comment: makeIssueComment(),
-    repository: createRepository(789),
-    sender: createSender({ login: "reviewer", id: 99_999 }),
-    installation: createInstallationLite(),
-    ...overrides,
-  };
-}
-
-/** A pull request's conversation, which GitHub delivers as an issue. */
-function makeIssue(
-  overrides: Partial<IssueCommentCreatedEvent["issue"]> = {}
-): IssueCommentCreatedEvent["issue"] {
-  const number = overrides.number ?? 42;
-  const apiUrl = `https://api.github.com/repos/owner/test-repo/issues/${number}`;
-  const htmlUrl = `https://github.com/owner/test-repo/pull/${number}`;
-  return {
-    url: apiUrl,
-    repository_url: "https://api.github.com/repos/owner/test-repo",
-    labels_url: `${apiUrl}/labels{/name}`,
-    comments_url: `${apiUrl}/comments`,
-    events_url: `${apiUrl}/events`,
-    html_url: htmlUrl,
-    id: 42,
-    node_id: "PR_42",
-    number,
-    title: "Test PR",
-    user: createSender(),
-    labels: [],
-    state: "open",
-    locked: false,
-    assignee: null,
-    assignees: [],
-    milestone: null,
-    comments: 1,
-    created_at: "2026-02-10T00:00:00Z",
-    updated_at: "2026-02-10T12:00:00Z",
-    closed_at: null,
-    author_association: "MEMBER",
-    active_lock_reason: null,
-    draft: false,
-    pull_request: {
-      url: `https://api.github.com/repos/owner/test-repo/pulls/${number}`,
-      html_url: htmlUrl,
-      diff_url: `${htmlUrl}.diff`,
-      patch_url: `${htmlUrl}.patch`,
-      merged_at: null,
-    },
-    body: null,
-    reactions: createReactions(apiUrl),
-    timeline_url: `${apiUrl}/timeline`,
-    state_reason: null,
-    ...overrides,
-  };
-}
-
-function makeIssueComment(overrides: Partial<IssueComment> = {}): IssueComment {
-  const id = overrides.id ?? 123_456;
-  const apiUrl = `https://api.github.com/repos/owner/test-repo/issues/comments/${id}`;
-  return {
-    url: apiUrl,
-    html_url: `https://github.com/owner/test-repo/pull/42#issuecomment-${id}`,
-    issue_url: "https://api.github.com/repos/owner/test-repo/issues/42",
-    id,
-    node_id: `IC_${id}`,
-    user: createSender({
-      login: "reviewer",
-      id: 99_999,
-      avatar_url: "https://example.com/avatar.png",
-    }),
-    created_at: "2026-02-10T12:00:00Z",
-    updated_at: "2026-02-10T12:00:00Z",
-    author_association: "CONTRIBUTOR",
-    body: "Conversation note",
-    reactions: createReactions(apiUrl),
-    performed_via_github_app: null,
-    ...overrides,
-  };
-}
 
 function mockOwnerResolutionSuccess(
   prDetail: ReturnType<typeof makePrDetailRow>

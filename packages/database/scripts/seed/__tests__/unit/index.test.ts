@@ -1,14 +1,3 @@
-/**
- * TS-U.8: Unit tests for seed/index.ts (runSeed orchestration)
- *
- * Covers:
- *  TS-U.8  runSeed invokes all domain seed modules (seedCoreEntities,
- *          seedIntegrationEntities, seedEvaluationEntities,
- *          seedCustomizationEntities) in dependency order inside a transaction
- *
- * Module dependencies are fully mocked so no database or real seed logic runs.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CustomizationSeedResult } from "../../customization";
 
@@ -30,7 +19,6 @@ const { customizationSeedResult } = vi.hoisted(() => {
   return { customizationSeedResult: result };
 });
 
-// Mock all domain seed modules BEFORE importing runSeed so vi.mock() hoisting works.
 vi.mock("../../core", () => ({
   seedCoreEntities: vi.fn().mockResolvedValue({
     teamId: "mock-team-id",
@@ -44,9 +32,6 @@ vi.mock("../../core", () => ({
 vi.mock("../../integrations", () => ({
   seedIntegrationEntities: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("../../evaluation", () => ({
-  seedEvaluationEntities: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("../../customization", () => ({
   seedCustomizationEntities: vi.fn().mockResolvedValue(customizationSeedResult),
 }));
@@ -56,7 +41,6 @@ vi.mock("../../extended", () => ({
 
 import { seedCoreEntities } from "../../core";
 import { seedCustomizationEntities } from "../../customization";
-import { seedEvaluationEntities } from "../../evaluation";
 import { seedExtendedEntities } from "../../extended";
 import { runSeed } from "../../index";
 import { seedIntegrationEntities } from "../../integrations";
@@ -69,15 +53,10 @@ import {
 import { baselineContext } from "../fixtures/baseline-org";
 import { createMockPrisma } from "../fixtures/mock-prisma";
 
-/**
- * Builds a mock PrismaClient with all count queries returning 1 so the
- * runSeed post-seed verification step does not throw.
- */
 function buildRunSeedMock() {
   const prisma = createMockPrisma();
   const p = vi.mocked(prisma, true);
 
-  // Every model in the summary section must have count() return >= 1.
   const countModels = [
     "team",
     "teamMember",
@@ -91,9 +70,6 @@ function buildRunSeedMock() {
     "pullRequestDetail",
     "gitHubPRReview",
     "slackIntegration",
-    "artifactEvaluation",
-    "judgeScore",
-    "judgeHumanScore",
     "customField",
     "customFieldEnumOption",
     "customFieldSetting",
@@ -105,7 +81,6 @@ function buildRunSeedMock() {
     "artifactLink",
     "artifactRating",
     "fileAttachment",
-    "prompt",
   ] as const;
 
   for (const model of countModels) {
@@ -124,11 +99,9 @@ function buildRunSeedMock() {
   return prisma;
 }
 
-// TS-U.8: runSeed orchestration
 describe("runSeed — orchestration order (TS-U.8)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Re-establish return values after clearAllMocks() resets implementations.
     vi.mocked(seedCoreEntities).mockResolvedValue({
       teamId: "mock-team-id",
       projectIds: ["mock-project-0", "mock-project-1"],
@@ -138,7 +111,6 @@ describe("runSeed — orchestration order (TS-U.8)", () => {
       branchArtifactId: "mock-branch-artifact",
     });
     vi.mocked(seedIntegrationEntities).mockResolvedValue(undefined);
-    vi.mocked(seedEvaluationEntities).mockResolvedValue(undefined);
     vi.mocked(seedCustomizationEntities).mockResolvedValue(
       customizationSeedResult
     );
@@ -154,12 +126,6 @@ describe("runSeed — orchestration order (TS-U.8)", () => {
     const prisma = buildRunSeedMock();
     await runSeed(prisma, baselineContext);
     expect(seedIntegrationEntities).toHaveBeenCalledOnce();
-  });
-
-  it("calls seedEvaluationEntities inside the transaction", async () => {
-    const prisma = buildRunSeedMock();
-    await runSeed(prisma, baselineContext);
-    expect(seedEvaluationEntities).toHaveBeenCalledOnce();
   });
 
   it("calls seedCustomizationEntities inside the transaction", async () => {
@@ -189,7 +155,6 @@ describe("runSeed — orchestration order (TS-U.8)", () => {
     const prisma = buildRunSeedMock();
     await runSeed(prisma, baselineContext);
 
-    // seedIntegrationEntities receives coreResult as its third argument
     const integrationCall = vi.mocked(seedIntegrationEntities).mock.calls[0];
     expect(integrationCall[2]).toEqual(mockCoreResult);
   });
@@ -206,7 +171,6 @@ describe("runSeed — orchestration order (TS-U.8)", () => {
 
     expect(vi.mocked(seedCoreEntities).mock.calls[0][2]).toEqual(plan);
     expect(vi.mocked(seedIntegrationEntities).mock.calls[0][3]).toEqual(plan);
-    expect(vi.mocked(seedEvaluationEntities).mock.calls[0][3]).toEqual(plan);
     expect(vi.mocked(seedCustomizationEntities).mock.calls[0][3]).toEqual(plan);
   });
 
@@ -234,10 +198,6 @@ describe("runSeed — orchestration order (TS-U.8)", () => {
   it("treats out-of-range counts as informational for IdempotentSeedOrg reruns", async () => {
     const prisma = buildRunSeedMock();
     const p = vi.mocked(prisma, true);
-    // Simulate rerunning the minimal profile against an org that still holds
-    // local-profile-sized rows from a previous seed: counts are far above
-    // minimal targetRanges, which would throw under CleanOrg but must be
-    // informational under IdempotentSeedOrg.
     p.project.count.mockResolvedValue(
       SEED_PROFILES[SeedProfileName.Local].projects
     );

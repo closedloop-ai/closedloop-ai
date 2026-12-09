@@ -46,9 +46,6 @@ export function createSessionsListSurfaceRenderers({
   return {
     renderGridCell: (columnId: string, row: SessionTableRow) =>
       renderSessionsCell(columnId, row, renderSessionGridCell),
-    // ISS-8718: the lead cell plus the owner's inline rename. The editor is
-    // mounted HERE and not inside the presentational rows module, for the
-    // reason the Priority cell is a seam: it writes through the data source.
     renderGridLead: (row: SessionTableRow, context: GridTableV2LeadContext) => (
       <SessionNameLeadCell
         getSessionHref={getSessionHref}

@@ -18,12 +18,12 @@ import { log } from "@repo/observability/log";
  * disarmed the stall detector that reads this exact column.
  *
  * `lastAgentSessionSyncAttemptAt` (ISS-4827) — the ATTEMPT watermark. Stamped on
- * EVERY accepted batch, INCLUDING the zero-row batches the landed-data watermark
- * deliberately ignores. This is the signal the stall detector was missing: an
+ * every accepted batch that CARRIES sessions, including one that lands none of
+ * them. A batch with no sessions at all is not an attempt to land data
+ * (ISS-14953): Desktop sends one when its local store is empty, and counting it
+ * paged an org with older history as stalled. This is the signal the stall detector was missing: an
  * old ingest watermark is ambiguous on its own, and the device heartbeat
- * (`lastSeenAt`) cannot disambiguate it, because registration / heartbeat /
- * online check-ins refresh that column on a ~30-90s cadence with no ingest
- * attempt behind them. The pair IS unambiguous — attempt fresh + ingest stale
+ * (`lastSeenAt`) cannot disambiguate it. The pair IS unambiguous — attempt fresh + ingest stale
  * means the fleet is reaching the cloud and its data is not landing (page); both
  * stale means nothing is even trying (an idle-but-open desktop; do not page).
  *
@@ -67,11 +67,10 @@ import { log } from "@repo/observability/log";
  * equal-revision replay is not foreign) and still advances the watermark,
  * exactly as before — that shape is NOT a no-op batch here.
  *
- * COMPATIBILITY: an empty batch is NOT rejected at the ingest boundary. An older
- * Desktop posting an empty resync keeps succeeding with the same response
- * contract — it simply no longer refreshes a clock it had no evidence to
- * refresh, while still proving that it is attempting. Nothing on the wire
- * changes.
+ * COMPATIBILITY: an empty batch is NOT rejected at the ingest boundary. A
+ * Desktop posting one keeps succeeding with the same response contract; it moves
+ * only the success watermark. An older Desktop's empty resync therefore no
+ * longer counts toward stall detection either. Nothing on the wire changes.
  */
 export async function stampIngestSyncWatermark(
   tx: TransactionClient,
@@ -79,8 +78,32 @@ export async function stampIngestSyncWatermark(
     computeTargetId: string;
     persistedSessionCount: number;
     syncTimestamp: Date;
+    /**
+     * ISS-14953 (PRD-856 A1.1): the batch finished without failing. Only then
+     * does the SUCCESS watermark move; the failure path leaves it unset, which
+     * the attempt watermark cannot express. A batch with no sessions counts.
+     */
+    succeeded?: boolean;
+    /** The request carried no sessions, so it is not an attempt to land data. */
+    emptyBatch?: boolean;
   }
 ): Promise<void> {
+  if (input.succeeded === true) {
+    await tx.computeTarget.updateMany({
+      where: {
+        id: input.computeTargetId,
+        OR: [
+          { lastAgentSessionSyncSucceededAt: null },
+          { lastAgentSessionSyncSucceededAt: { lt: input.syncTimestamp } },
+        ],
+      },
+      data: { lastAgentSessionSyncSucceededAt: input.syncTimestamp },
+    });
+  }
+
+  if (input.emptyBatch === true) {
+    return;
+  }
   const landed = input.persistedSessionCount > 0;
 
   await tx.computeTarget.updateMany({
@@ -109,37 +132,11 @@ export async function stampIngestSyncWatermark(
   });
 }
 
-/**
- * ISS-4827 (review, PR #4256): stamp the watermark for a batch that was
- * ACCEPTED and then failed inside one of its per-session transactions — class 2
- * above.
- *
- * The in-transaction stamp cannot cover this: it is the last statement in the
- * `withDb.tx`, so an `AGENT_SESSION_UPSERT_TX_TIMEOUT_MS` timeout or any
- * mid-transaction throw rolls it back with the data. Without this call the
- * attempt watermark ages in lockstep with the landed-data one, and a fleet whose
- * every batch times out crosses into QUIET at the same instant it stops being
- * ACTIVE — the classifier would read "nothing is even trying" for an outage in
- * which everything is trying. That is the coverage the heartbeat rule ISS-4827
- * replaced used to provide, restored here on POSITIVE attempt evidence instead
- * of on mere device presence.
- *
- * It runs OUTSIDE the failed transaction (its own `withDb`), so the stamp
- * survives the rollback. If no session rows landed, only the attempt watermark
- * is written. If earlier legacy multi-session slices committed, the landed-data
- * watermark moves too.
- *
- * BEST EFFORT, NEVER MASKING. The caller invokes this from the failure side of
- * a `finally`, so a throw here would replace the real ingest error with a
- * watermark-write error. It is caught and logged instead (a server-side log
- * wired to the existing API error monitoring, per the bad-data rule in
- * AGENTS.md); losing the stamp degrades to the non-paging QUIET side, which is
- * exactly where this org sat before this function existed.
- */
 export async function stampIngestWatermarkAfterFailedBatch(input: {
   computeTargetId: string;
   persistedSessionCount: number;
   syncTimestamp: Date;
+  emptyBatch?: boolean;
 }): Promise<void> {
   try {
     await withDb((db) =>
@@ -147,6 +144,7 @@ export async function stampIngestWatermarkAfterFailedBatch(input: {
         computeTargetId: input.computeTargetId,
         persistedSessionCount: input.persistedSessionCount,
         syncTimestamp: input.syncTimestamp,
+        emptyBatch: input.emptyBatch,
       })
     );
   } catch (error) {

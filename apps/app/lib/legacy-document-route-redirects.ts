@@ -5,17 +5,6 @@ import {
   RETIRED_ISSUES_ROUTE_SEGMENT,
 } from "@repo/api/src/types/document";
 
-/**
- * ISS-12855: the legacy per-type detail prefixes (`prds`,
- * `implementation-plans`, `issues`, `features`) redirect to `/documents/:slug`
- * in one hop; `/features/:slug` goes straight there, never via
- * `/issues/:slug`. `permanent` stays true only for the `/features` alias that
- * FEA-3955 specced as permanent; the `prds`/`implementation-plans`/`issues`
- * detail rewrites are temporary (the `RedirectStatus` default for a new
- * rewrite). Removing any of these redirects needs human approval.
- */
-
-/** Segments whose bare list (and anything else under them) is renamed to `/issues` (FEA-4137). */
 export const LEGACY_ISSUE_LIST_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   RETIRED_ISSUES_ROUTE_SEGMENT,
 ]);
@@ -52,10 +41,6 @@ export function resolveLegacyDocumentRouteRewrite(
   return null;
 }
 
-/**
- * Exactly one non-empty slug segment follows the route segment, optionally
- * followed by a single trailing empty segment (a trailing slash).
- */
 function isSingleSlugTail(
   segments: readonly string[],
   routeSegmentIndex: number

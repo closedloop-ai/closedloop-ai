@@ -26,8 +26,6 @@ const DETAIL: AgentComponentDetail = makeDetail({ slug: "agent::alpha" });
 
 type DesktopDb = DesktopApi["db"];
 
-// The port takes every member as optional (a preload may not have wired `db` at
-// all); this fake always builds one, so it says so and callers can assert on it.
 function fakeDesktopApi(
   overrides: Partial<DesktopDb> = {},
   onDbChanged?: DesktopApi["onDbChanged"]
@@ -72,14 +70,6 @@ describe("createLocalAgentComponentsDataSource", () => {
   });
 
   it("declares that it honors the date window, and PROVES it by forwarding both bounds", async () => {
-    // ISS-6888. The declaration is what the shared Agents list reads to decide
-    // whether to ask this source for a preceding-window baseline and an
-    // unwindowed facet universe, so asserting the boolean alone would be a
-    // restatement of the literal. The forwarding assertion is what makes it a
-    // claim about behavior: `list` hands the bounds to IPC verbatim, which is the
-    // renderer half of the path FEA-3196 wired end to end (the main process keeps
-    // them in `coerceAgentComponentFilters` and `toUsageWindow` puts both into
-    // the usage SQL). Before FEA-3196 the declaration would have been a lie.
     const api = fakeDesktopApi();
     const source = createLocalAgentComponentsDataSource(api);
 
@@ -139,8 +129,6 @@ describe("createLocalAgentComponentsDataSource", () => {
   it("classifies a db-host lifecycle failure as transient so the client retries", async () => {
     const source = createLocalAgentComponentsDataSource(
       fakeDesktopApi({
-        // The db-host child restarting mid-read: retryable, not the hard error
-        // card. `runSource` classifies on the RAW message before discarding it.
         listAgentComponents: vi.fn(() =>
           Promise.reject(new Error("db-host exited (code: 1)"))
         ),
@@ -155,11 +143,6 @@ describe("createLocalAgentComponentsDataSource", () => {
   });
 
   it("raises 501 when the preload exposes no agent-components IPC methods", async () => {
-    // A build that predates the main-process handlers: the methods are absent,
-    // not failing — the source must say so instead of an opaque TypeError. The
-    // capability check runs OUTSIDE `sanitize`, so it surfaces synchronously
-    // (React Query's queryFn wrapper turns that into a rejected query) and keeps
-    // its explicit 501 instead of being re-wrapped as a generic 500.
     const bare = createLocalAgentComponentsDataSource({ db: {} as DesktopDb });
 
     const listError = catchSync(() => bare.list({}));
@@ -177,13 +160,6 @@ describe("createLocalAgentComponentsDataSource", () => {
     expect(detailError.code).toBe(LOCAL_AGENT_COMPONENTS_UNAVAILABLE_CODE);
   });
 
-  // ISS-6882. `desktop:db:changed` carries `{ sessionId? }` — an agent-SESSION
-  // id. It is not a component identity in any shape, so the source must not
-  // forward it as one: a `{ componentId }` change makes the live bridge narrow
-  // its invalidation to a detail key nothing is registered under, and every open
-  // component detail then stays stale forever. Both payload shapes below carry a
-  // session id that is deliberately unlike any component slug or id in this
-  // suite, so a wrong mapping cannot pass by coincidence.
   it.each([
     ["a session-scoped payload", { sessionId: "session-9" }],
     ["an already-broad payload", {}],
@@ -228,22 +204,13 @@ describe("createLocalAgentComponentsDataSource", () => {
   });
 
   it("constructs against a preload with no db namespace at all", () => {
-    // ISS-6822. This factory runs for EVERY desktop app-core mount, not just the
-    // Agents route, so it is handed whatever the preload injected — including a
-    // bridge-absent `{}` on a build that never wired `db`. Probing the page-data
-    // capability must not dereference `db` unguarded: a throw here escapes the
-    // factory and takes the whole app-core stack down with it, blanking surfaces
-    // (guest chrome, the sidebar) that never asked for agent components.
     const source = createLocalAgentComponentsDataSource({});
 
     expect(source.scope).toBe("agent-components:local");
-    // No `db` means no page-data channel, so the port stays on the `list` path.
     expect(source.pageData).toBeUndefined();
   });
 
   it("still fails closed with 501, not a TypeError, when db is absent", () => {
-    // The absent-`db` build must degrade the same way an absent-METHOD build
-    // does — the sanitized capability error, never a raw preload TypeError.
     const source = createLocalAgentComponentsDataSource({});
 
     const listError = catchSync(() => source.list({}));
@@ -263,10 +230,6 @@ describe("withLocalDateWindowWithheld", () => {
     const withheld = withLocalDateWindowWithheld(source);
 
     expect(withheld.honorsDateWindow).toBe(false);
-    // Only the declaration is withheld. A gate that also dropped `subscribe` or
-    // `pageData` would silently take the live-refresh bridge or the bounded read
-    // away from every desktop user with the flag off — a far larger change than
-    // the one comparison it is meant to hold back.
     expect(withheld.scope).toBe(source.scope);
     expect(withheld.list).toBe(source.list);
     expect(withheld.detail).toBe(source.detail);
@@ -274,11 +237,6 @@ describe("withLocalDateWindowWithheld", () => {
   });
 
   it("cannot GRANT the capability to a source that does not have it", () => {
-    // The correctness half the retired scope check was protecting, kept on the
-    // new axis. A source that ignores the window answers the preceding query
-    // with the current window's rows, so a delta from it would be a fabricated
-    // 0%. This helper only ever writes `false`, so no rollout state can make
-    // such a source claim otherwise.
     const ignoresWindow = {
       ...createLocalAgentComponentsDataSource(fakeDesktopApi()),
       honorsDateWindow: false,
@@ -290,7 +248,6 @@ describe("withLocalDateWindowWithheld", () => {
   });
 });
 
-/** The error a synchronously-throwing call raised, for the capability guard. */
 function catchSync(run: () => unknown): unknown {
   try {
     run();

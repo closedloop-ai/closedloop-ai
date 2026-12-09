@@ -21,13 +21,6 @@ export type ColorPickerProps = {
   disabled?: boolean;
 };
 
-/**
- * The prop type says `color` is canonical, but a PERSISTED row can carry
- * anything — including the add-field dialog's Tailwind class from before
- * ISS-8215 — so the unknown-value fallback to grey is load-bearing rather than
- * defensive. Resolving such a value to the colour its author picked is the
- * caller's job (`storedOptionColor`), not this renderer's.
- */
 function getColorClass(color: ColorName | null): string {
   const known = color !== null && isCustomFieldOptionColor(color);
   return CUSTOM_FIELD_OPTION_COLOR_CLASSES[

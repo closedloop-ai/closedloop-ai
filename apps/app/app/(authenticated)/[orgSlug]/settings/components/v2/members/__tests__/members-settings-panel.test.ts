@@ -48,11 +48,6 @@ describe("MEMBERS_SETTINGS_PANEL", () => {
   });
 
   it("resolves UNAVAILABLE on desktop, never unknown", () => {
-    // The desktop renderer mounts no Clerk provider, so the embed behind this
-    // panel cannot mount there. `unknown` would render "that settings link
-    // doesn't point anywhere", accusing the user of following a stale link;
-    // "not part of the desktop app" is a different fact with a different
-    // remedy, and the workspace menu omits the entry to match.
     const resolution = resolveOn(SettingsPanelHost.Desktop);
 
     expect(resolution.status).toBe(SettingsPanelResolutionStatus.Unavailable);
@@ -61,12 +56,6 @@ describe("MEMBERS_SETTINGS_PANEL", () => {
   });
 
   it("keeps the desktop workspace-menu omission in step with its own host list", () => {
-    // One fact encoded in two places with no import edge between them: `hosts`
-    // decides whether Settings can resolve Members on a host, and
-    // `DESKTOP_OMITTED_WORKSPACE_MENU_ENTRIES` decides whether the workspace menu
-    // offers the link that leads here. Giving desktop the panel without taking
-    // Members off that list ships a reachable panel nothing points at; dropping
-    // it from the list alone points the menu at an `unavailable` screen.
     const panelOffersDesktop = MEMBERS_SETTINGS_PANEL.hosts.includes(
       SettingsPanelHost.Desktop
     );
@@ -106,9 +95,6 @@ describe("MEMBERS_SETTINGS_PANEL", () => {
   });
 
   it("satisfies the composition root's completeness assertion for its own id", () => {
-    // ISS-8370 owns the whole-registry assertion; this pins only that `members`
-    // is not among the ids it reports missing — which is what this issue
-    // unblocks.
     const registry = createSettingsPanelRegistry([MEMBERS_SETTINGS_PANEL]);
 
     expect(() => assertSettingsPanelRegistryComplete(registry)).toThrow(

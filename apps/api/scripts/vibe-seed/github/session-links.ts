@@ -12,17 +12,6 @@ import { pullRequestFactsLookup, readGoldenGitHubCorpus } from "./corpus";
 import { ensureSeededRepositories } from "./repositories";
 import { buildGoldenSessionRefs, type GoldenSessionRefs } from "./store-refs";
 
-/**
- * ISS-12017: link the golden sessions to the branches and pull requests they
- * worked on, through the production linking path. The golden import sends no
- * `artifactRefs`/`prRefs`, so this stage re-delivers every golden session that
- * has refs into a seeded repository with those refs attached, through the same
- * `ingestGoldenCorpus` → `handleDesktopAgentSessionsEvent` fold. The fold
- * materializes the BRANCH artifacts, `BranchDetail`, `PullRequestDetail`,
- * session links, desktop-parsed `CommitDetail` rows, and the org's
- * `GitHubObservedRepository` observations, exactly as a Desktop resync would.
- */
-
 export async function linkGoldenSessionsToBranches(
   context: VibeSeedContext
 ): Promise<void> {
@@ -62,10 +51,6 @@ export async function linkGoldenSessionsToBranches(
   );
 }
 
-/**
- * Keep only the batch's sessions that carry refs, attach those refs, and hand
- * the batch to the fold; a batch left empty is acknowledged without a call.
- */
 export function deliverWithRefs(
   payload: unknown,
   refsBySession: ReadonlyMap<string, GoldenSessionRefs>,

@@ -54,7 +54,6 @@ export function CommentActionMenu({
       .writeText(copyValue)
       .then(() => toast.success(copySuccessMessage))
       .catch(() => {
-        // Keep clipboard failure silent to match existing menu behavior.
       });
   }
 

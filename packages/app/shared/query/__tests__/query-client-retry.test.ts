@@ -1,11 +1,3 @@
-/**
- * Retry-policy contract for the shared query client (FEA-3940). An auth
- * failure (401/403) — or any error that carried an HTTP response — must fail
- * fast with zero retries so the degraded/re-auth surface takes over instead of
- * the client hammering a bricked API; only a bare network error retries, and
- * only up to a small cap with capped exponential backoff.
- */
-
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../api/api-error";
 import {
@@ -22,7 +14,6 @@ import {
   shouldRetryQuery,
 } from "../query-client";
 
-/** A non-ApiError that still carries an HTTP status (e.g. LivePrOverlayError). */
 class StatusBackedError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
@@ -32,11 +23,6 @@ class StatusBackedError extends Error {
 }
 
 describe("shouldRetryQuery", () => {
-  // ISS-5013: a client-deadline timeout carries no HTTP response, so it would
-  // otherwise look like a retryable transport blip. Retrying it means another
-  // full-length wait per attempt — minutes of a surface still claiming to load,
-  // which is exactly what the deadline exists to end. Pinned so the decision
-  // stays deliberate rather than an accident of `isResponseBackedError`.
   it("does not retry a client-deadline timeout", () => {
     const error = new ApiError(API_TIMEOUT_ERROR_MESSAGE, 0, {
       code: API_TIMEOUT_ERROR_CODE,
@@ -66,27 +52,20 @@ describe("shouldRetryQuery", () => {
   });
 
   it("does not retry a non-ApiError that carries an HTTP status", () => {
-    // A LivePrOverlayError-shaped 403 (or any response-backed error) already
-    // has the server's answer — it must fail fast just like an ApiError.
     expect(shouldRetryQuery(0, new StatusBackedError("Forbidden", 403))).toBe(
       false
     );
-    // A plain Error with a 401 status is likewise terminal.
     expect(shouldRetryQuery(0, new StatusBackedError("no token", 401))).toBe(
       false
     );
   });
 
   it("retries a status-zero transport error (no HTTP response)", () => {
-    // `status === 0` is the fetch "no response" sentinel — a genuine transport
-    // failure that stays retryable.
     const error = new StatusBackedError("network down", 0);
     expect(shouldRetryQuery(0, error)).toBe(true);
     expect(shouldRetryQuery(MAX_TRANSIENT_QUERY_RETRIES, error)).toBe(false);
   });
 
-  // ISS-5083: the error every `useApiClient` query actually rejects with when
-  // the network drops.
   it("retries the shared client's status-0 ApiError up to the cap", async () => {
     const error = await clientTransportError();
     expect(shouldRetryQuery(0, error)).toBe(true);
@@ -96,10 +75,8 @@ describe("shouldRetryQuery", () => {
 
   it("retries a bare network error up to the cap, then stops", () => {
     const error = new TypeError("Failed to fetch");
-    // Retries while under the cap...
     expect(shouldRetryQuery(0, error)).toBe(true);
     expect(shouldRetryQuery(MAX_TRANSIENT_QUERY_RETRIES - 1, error)).toBe(true);
-    // ...and stops once the cap is reached.
     expect(shouldRetryQuery(MAX_TRANSIENT_QUERY_RETRIES, error)).toBe(false);
     expect(shouldRetryQuery(MAX_TRANSIENT_QUERY_RETRIES + 1, error)).toBe(
       false
@@ -143,7 +120,6 @@ describe("queryRetryDelay", () => {
   });
 });
 
-/** What the shared client rejects with when its transport fails (ISS-5083). */
 async function clientTransportError(): Promise<ApiError> {
   const client = createApiClient({
     getToken: () => Promise.resolve(null),

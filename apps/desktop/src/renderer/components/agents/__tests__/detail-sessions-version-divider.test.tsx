@@ -1,28 +1,3 @@
-/**
- * FEA-4261 (cross-surface parity, whitlockk): the "impact since I changed it" payoff
- * on the agent-component detail Sessions tab must render on the Electron renderer
- * exactly as it does on the web app. `DetailSessionsTab` lives in the shared
- * `@repo/app` slice, so the version attribution is one implementation — but the
- * navigation port differs per surface (the renderer drives the hash-store
- * adapter, not the Next router).
- *
- * The shipped implementation surfaces per-session version impact as a trailing
- * "Version" column (`versionLabelBySession` → `Current` / `Rev N` / em-dash),
- * NOT as grouped section dividers. This mounts the REAL shared tab under the
- * desktop navigation adapter and asserts:
- *   1. the desktop navigation seam — a session-name link built from the real
- *      `desktopSessionDetailHref` helper renders a hash-prefixed anchor and a
- *      plain left-click navigates the internal path (the `#/…` shape the earlier
- *      revision used is a dead click the adapter's route guard drops, FEA-4051);
- *   2. the Version column renders the current + earlier revision labels when
- *      runs span ≥2 component versions, and no row is dropped;
- *   3. an unattributed session (no `usageSessions` entry) renders the em-dash
- *      "version unknown" cell rather than being omitted.
- *
- * JSDOM cannot compute layout, so this asserts on the rendered column text (and
- * that no row is dropped), not pixels.
- */
-
 import type {
   AgentComponent,
   AgentComponentDetail,
@@ -49,8 +24,6 @@ const CURRENT_VERSION_LABEL = "Current";
 const OLDER_VERSION_LABEL = "Rev 1";
 const UNATTRIBUTED_VERSION_CELL = "—";
 const VERSION_COLUMN_LABEL = "Version";
-// The agent-detail "Version" column renders as the shared table's trailing
-// `extra` column, tagged `data-column-id="extra"` on each cell.
 const VERSION_COLUMN_SELECTOR = '[data-column-id="extra"]';
 
 const stubComponent: AgentComponent = {
@@ -100,8 +73,6 @@ function makeUsageSessions(
   }));
 }
 
-// Minimal in-memory hash host so the desktop navigation adapter mounts without a
-// real window.location.hash (mirrors the desktop-adapter unit test).
 function createFakeHashHost(initialHash = ""): DesktopHashHost {
   let hash = initialHash;
   const listeners = new Set<() => void>();
@@ -149,24 +120,13 @@ describe("agent-detail Sessions tab version impact — desktop renderer (FEA-426
       navigation
     );
 
-    // The Version column header renders when usage attribution + a version
-    // history exist. `getByText` throws when absent, so a successful call is the
-    // assertion (the desktop renderer vitest config does not load jest-dom's
-    // `toBeInTheDocument`).
     expect(screen.getByText(VERSION_COLUMN_LABEL)).toBeTruthy();
-    // The current revision and the one earlier revision both surface a label.
     expect(screen.getAllByText(CURRENT_VERSION_LABEL).length).toBeGreaterThan(
       0
     );
     expect(screen.getAllByText(OLDER_VERSION_LABEL).length).toBeGreaterThan(0);
-    // No row dropped across the mixed-revision set.
     expect(screen.getAllByText(RE_SESSION_NAME)).toHaveLength(4);
 
-    // Desktop navigation seam: the session-name link uses the real
-    // `desktopSessionDetailHref` (unprefixed `/sessions/…`), so the port Link
-    // renders a hash-prefixed anchor and a plain left-click navigates the
-    // internal path through the adapter — the `#/…` shape the earlier revision
-    // fed in would be a dead click the route guard drops.
     const firstRow = screen.getByText("divider-session-0");
     expect(firstRow.getAttribute("href")).toBe("#/sessions/session-0");
     fireEvent.click(firstRow);
@@ -177,9 +137,6 @@ describe("agent-detail Sessions tab version impact — desktop renderer (FEA-426
     const navigation = createDesktopNavigation(
       createFakeHashHost("#/dashboard")
     );
-    // session-0 is attributed to the current version; session-1 has NO usage
-    // entry, so its version is unknown and the column must render the em-dash
-    // rather than dropping the row.
     const usageSessions: AgentComponentDetail["usageSessions"] = [
       { sessionId: "session-0", invocationCount: 1, versionHash: CURRENT_HASH },
     ];
@@ -194,16 +151,14 @@ describe("agent-detail Sessions tab version impact — desktop renderer (FEA-426
       navigation
     );
 
-    // The column still renders (one attributed session), and both rows survive.
     expect(screen.getByText(VERSION_COLUMN_LABEL)).toBeTruthy();
     expect(screen.getAllByText(RE_SESSION_NAME)).toHaveLength(2);
-    // The Version-column body cells: session-0 shows "Current"; the
-    // unattributed session-1 shows the em-dash "version unknown" cell rather
-    // than being dropped. (The first `extra` cell is the header.)
     const versionCells = [
       ...container.querySelectorAll(VERSION_COLUMN_SELECTOR),
     ].map((cell) => cell.textContent);
-    expect(versionCells).toContain(CURRENT_VERSION_LABEL);
+    expect(
+      versionCells.some((text) => text?.startsWith(CURRENT_VERSION_LABEL))
+    ).toBe(true);
     expect(versionCells).toContain(UNATTRIBUTED_VERSION_CELL);
   });
 

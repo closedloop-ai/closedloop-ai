@@ -1,22 +1,20 @@
-// The shell's trace mounts a ResizeObserver; this suite declares no setupFiles.
 import "../../../../../../../packages/typescript-config/vitest-jsdom-setup";
 import {
   BRANCH_DETAIL_TAB_PARAM,
   BranchDetailTabParam,
 } from "@repo/api/src/types/notification-routes";
-import {
-  completeSessionsTrace,
-  sessionsPanelDetail,
-} from "@repo/app/branches/components/detail/branch-sessions-panel-fixtures";
-import { BRANCH_TRACE_SESSION_LINKS_LABEL } from "@repo/app/branches/components/detail/branch-trace-session-links";
 import { BranchBackLabel } from "@repo/app/branches/lib/branch-back-href";
 import type { ApiAdapter } from "@repo/app/shared/api/api-adapter";
 import { ApiAdapterProvider } from "@repo/app/shared/api/provider";
 import { AuthAdapterProvider } from "@repo/app/shared/auth/provider";
 import { createStaticAuthAdapter } from "@repo/app/shared/auth/static-auth-adapter";
+import { TRACE_SESSION_LINKS_LABEL } from "@repo/app/shared/components/sessions-timeline/trace-session-links";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import {
+  completeSessionsTrace,
+  sessionsPanelDetail,
+} from "@repo/app/test/fixtures/sessions-timeline/panel-fixtures";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -38,8 +36,6 @@ const inertApiAdapter: ApiAdapter = {
   fetch: () => Promise.reject(new Error("no remote REST API in tests")),
 };
 
-// Ids `sessionDetailHref` must encode, so a generic `/sessions/${id}` builder
-// anywhere between this host and the link yields a different href.
 const ENCODED_IDS: Readonly<Record<string, string>> = {
   s1: "ses/1",
   s2: "ses/2",
@@ -127,17 +123,10 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "desktopApi");
 });
 
-/**
- * ISS-12210 — the DESKTOP host, unmocked from `BranchDetailView` down: its own
- * `getSessionHref` (`sessionDetailHref`) reaches the Sessions tab's trace
- * heading through the shared shell. Web twin:
- * `apps/app/app/(authenticated)/[orgSlug]/branches/[branchId]/__tests__/branch-session-links-mounted.test.tsx`.
- */
 describe("desktop Branch Sessions tab session links", () => {
   it("links each Session name to the desktop Session route", async () => {
     installDesktopApi();
-    renderDesktopHost([ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY]);
-    // ISS-12448: the links open from the heading's session count.
+    renderDesktopHost([]);
     fireEvent.click(
       await screen.findByRole("button", {
         expanded: false,
@@ -146,7 +135,7 @@ describe("desktop Branch Sessions tab session links", () => {
     );
 
     const nav = await screen.findByRole("navigation", {
-      name: BRANCH_TRACE_SESSION_LINKS_LABEL,
+      name: TRACE_SESSION_LINKS_LABEL,
     });
     expect(
       within(nav)
@@ -167,7 +156,7 @@ describe("desktop Branch Sessions tab session links", () => {
     ).toBeDefined();
     expect(
       screen.queryByRole("navigation", {
-        name: BRANCH_TRACE_SESSION_LINKS_LABEL,
+        name: TRACE_SESSION_LINKS_LABEL,
       })
     ).toBeNull();
   });

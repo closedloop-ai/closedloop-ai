@@ -57,7 +57,7 @@ describe("Branch activity evidence persistence", () => {
     expect(client.updateMany).not.toHaveBeenCalled();
   });
 
-  it("persists a Branch atom and advances the compatibility scalar monotonically", async () => {
+  it("persists a Branch atom and writes no Last-active scalar", async () => {
     const client = createClient();
 
     await expect(
@@ -78,7 +78,8 @@ describe("Branch activity evidence persistence", () => {
       ],
       skipDuplicates: true,
     });
-    expect(client.executeRaw).toHaveBeenCalledOnce();
+    expect(client.executeRaw).not.toHaveBeenCalled();
+    expect(client.updateMany).not.toHaveBeenCalled();
   });
 
   it("writes push evidence columns only for a push atom (ISS-10009)", async () => {
@@ -100,39 +101,12 @@ describe("Branch activity evidence persistence", () => {
       linesRemoved: 3,
     });
 
-    // The sibling half: a lane that carries no push evidence must not bind the
-    // columns at all, so its INSERT still runs against a database that has not
-    // taken the migration yet (the stage window packages/database AGENTS.md
-    // describes for an added column).
     const otherClient = createClient();
     await persistBranchActivityAtomInTransaction(otherClient.tx, input());
 
     expect(
       Object.keys(otherClient.createMany.mock.calls[0][0].data[0])
     ).not.toContain("beforeSha");
-  });
-
-  it("skips the Last-active recompute for a non-canonical source", async () => {
-    const pushClient = createClient();
-    await persistBranchActivityAtomInTransaction(pushClient.tx, {
-      ...input(),
-      atom: { ...branchAtom(), source: BranchActivitySource.PushLoc },
-      pushEvidence: {
-        beforeSha: BEFORE_SHA,
-        afterSha: AFTER_SHA,
-        lineDelta: { linesAdded: 1, linesRemoved: 0 },
-      },
-    });
-
-    // The recompute derives from canonical atoms only, so for push_loc it takes
-    // the branch row's lock and re-scans for a value it cannot move.
-    expect(pushClient.executeRaw).not.toHaveBeenCalled();
-
-    // Sibling positive: a canonical lane still recomputes.
-    const canonicalClient = createClient();
-    await persistBranchActivityAtomInTransaction(canonicalClient.tx, input());
-
-    expect(canonicalClient.executeRaw).toHaveBeenCalledOnce();
   });
 
   it("records an unknown push line delta as null, never as zero", async () => {
@@ -190,13 +164,14 @@ describe("Branch activity evidence persistence", () => {
     expect(client.createMany).not.toHaveBeenCalled();
   });
 
-  it("treats an exact duplicate as replay and heals only from the stored timestamp", async () => {
+  it("treats an exact duplicate as replay and writes no Last-active scalar", async () => {
     const client = createClient({ insertedCount: 0 });
 
     await expect(
       persistBranchActivityAtomInTransaction(client.tx, input())
     ).resolves.toEqual({ status: BranchActivityPersistStatus.Replayed });
-    expect(client.executeRaw).toHaveBeenCalledOnce();
+    expect(client.executeRaw).not.toHaveBeenCalled();
+    expect(client.updateMany).not.toHaveBeenCalled();
   });
 
   it("rejects a conflicting replay without using the incoming timestamp", async () => {
@@ -258,10 +233,9 @@ describe("Branch activity evidence persistence", () => {
         },
       })
     ).resolves.toEqual({ status: BranchActivityPersistStatus.Replayed });
-    expect(client.executeRaw).toHaveBeenCalledOnce();
   });
 
-  it("lets distinct older and equal-instant identities persist without weakening the scalar guard", async () => {
+  it("lets distinct older and equal-instant identities persist", async () => {
     const older = createClient();
     const equal = createClient();
 
@@ -281,7 +255,7 @@ describe("Branch activity evidence persistence", () => {
         atom: { ...branchAtom(), sourceEventId: "equal-delivery" },
       })
     ).resolves.toEqual({ status: BranchActivityPersistStatus.Inserted });
-    expect(older.executeRaw).toHaveBeenCalledOnce();
+    expect(older.createMany).toHaveBeenCalledOnce();
     expect(equal.createMany).toHaveBeenCalledOnce();
   });
 

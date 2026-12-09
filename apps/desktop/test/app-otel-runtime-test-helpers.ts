@@ -1,10 +1,3 @@
-/**
- * Shared fixtures for the `app-otel-runtime*` suites: runtime/transport doubles,
- * renderer bridge records, the manual activity-root timer, the tracked-runtime
- * factory with its teardown, and the resource attribute reconciliation used
- * across them. Extracted so each suite file carries its assertions, not its
- * scaffolding.
- */
 import {
   TelemetryAttribute,
   TelemetryServiceName,
@@ -15,6 +8,7 @@ import {
 } from "@closedloop-ai/telemetry-contract/span";
 import { metrics, trace } from "@opentelemetry/api";
 import { logs } from "@opentelemetry/api-logs";
+import type { DesktopTelemetryTransport } from "../src/main/telemetry/api-otlp-telemetry-transport.js";
 import {
   createDesktopOtelRuntime,
   type DesktopActivityRootTimerHandle,
@@ -22,7 +16,6 @@ import {
   type DesktopOtelRuntime,
 } from "../src/main/telemetry/app-otel-runtime.js";
 import type { DesktopAppLifecycleEvent } from "../src/main/telemetry/app-otel-runtime-lifecycle.js";
-import type { DesktopTelemetryTransport } from "../src/main/telemetry/relay-telemetry-transport.js";
 import {
   type DesktopOtelBufferedRecord,
   DesktopOtelSignal,
@@ -231,9 +224,6 @@ export function ipcInputAt(startTimeUnixMs: number) {
 }
 
 export function createManualTimers() {
-  // Keyed by the handle the runtime actually holds, so `set`/`clear` match the
-  // production `DesktopActivityRootTimerHandle` contract (the runtime calls
-  // `handle.unref?.()`) instead of a handle shape only this double understands.
   const timers = new Map<DesktopActivityRootTimerHandle, () => void>();
   let lastDelayMs = 0;
   return {
@@ -265,20 +255,11 @@ export function createManualTimers() {
   };
 }
 
-/**
- * A renderer trace record whose span identity is proven present, so callers can
- * chain a child off a parent's ids without re-narrowing the bridge-record union.
- */
 export type IdentifiedRendererTraceRecord = RendererOtelGenericBridgeRecord & {
   spanId: string;
   traceId: string;
 };
 
-/**
- * A runtime double that records the FULL lifecycle input (event plus resolved
- * organization id), for the org-attribution cases `createRecordingRuntime`'s
- * event-only callback cannot express.
- */
 export function createLifecycleInputRecordingRuntime(
   onEmit: (input: DesktopAppLifecycleEventInput) => void
 ): DesktopOtelRuntime {
@@ -288,15 +269,6 @@ export function createLifecycleInputRecordingRuntime(
   };
 }
 
-/**
- * A REAL `DesktopOtelRuntime` on the in-memory buffer transport, with the
- * defaults every suite here shares.
- *
- * Shared rather than duplicated because `pre-init-crash-capture.test.ts` needs
- * the same real runtime: its stub double cannot show that a queued record
- * survives schema validation, carries its capture timestamp through to the
- * span, or is dropped whole when the origin is not a contract member.
- */
 export function createRealTestRuntime(
   options: Partial<Parameters<typeof createDesktopOtelRuntime>[0]> = {}
 ): DesktopOtelRuntime {
@@ -312,19 +284,6 @@ export function createRealTestRuntime(
   });
 }
 
-/**
- * The runtime tracker every `app-otel-runtime*` suite needs: a factory that
- * remembers the runtime it last built, plus the teardown that shuts it down and
- * clears the OTel global providers.
- *
- * Shared rather than re-declared per suite because the teardown's two halves are
- * separable and only one of them is loud. Forgetting `runtime.shutdown()` leaks
- * a timer into the suite that forgot it; forgetting `trace/metrics/logs.disable()`
- * leaves a registered global provider behind, and node:test runs a file per
- * process while Vitest's node lane shares one across a fork — so the cost of a
- * half-copied teardown is the NEXT suite's first assertion, in a file that did
- * nothing wrong.
- */
 export function createTrackedRuntimeFactory(): {
   createTestRuntime: (
     options?: Parameters<typeof createRealTestRuntime>[0]
@@ -347,10 +306,6 @@ export function createTrackedRuntimeFactory(): {
   };
 }
 
-/**
- * A lifecycle `setIntervalFn` that hands back its callback instead of
- * scheduling it, so a heartbeat is driven by the test rather than by a clock.
- */
 export function manualHeartbeat() {
   const held: { callback: (() => void) | null } = { callback: null };
   return {

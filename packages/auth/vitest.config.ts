@@ -14,7 +14,6 @@ export default defineConfig({
   oxc: automaticJsx(),
   test: {
     reporters: pinnedReporters(),
-    // ISS-10902 — see resolveLaneWorkers for why a lane declares its width.
     maxWorkers: resolveLaneWorkers(),
     ...shardFromEnv(),
     globals: true,

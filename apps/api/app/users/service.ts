@@ -7,31 +7,9 @@ import type {
 import { type Prisma, withDb } from "@repo/database";
 import { refreshPeopleDisplayValuesForUser } from "@/app/custom-fields/people-display-refresh";
 
-/** A scalar column name on the `User` model (excludes every relation). */
 type UserScalarColumn =
   (typeof Prisma.UserScalarFieldEnum)[keyof typeof Prisma.UserScalarFieldEnum];
 
-/**
- * The exact column set the public `User` contract declares.
- *
- * Every read or write whose result is serialized to a client goes through this
- * select instead of returning the whole Prisma row. The `User` model carries
- * columns that appear in neither the shared `User` type nor the public OpenAPI
- * `User` schema (`USER_COLUMNS_WITHHELD_FROM_CLIENTS` below), and an unselected
- * query handed them to any read-scoped API key, for every user in the
- * organization (ISS-5195).
- *
- * `satisfies Record<keyof User, true>` is deliberately NOT intersected with
- * `Prisma.UserSelect`. The intersection looks stricter and is in fact weaker:
- * TypeScript treats a key as known when it appears in ANY constituent, and
- * `Prisma.UserSelect` declares every column plus every relation, so
- * `clerkUpdatedAt: true` would have compiled clean. Against the bare
- * `Record` the key set is closed to `keyof User`, so re-adding a withheld column
- * — or naming one that does not exist — is a compile error, and dropping a
- * contract field is one too. A NEW Prisma column cannot leak through here: it is
- * simply absent from this set, and `USER_COLUMNS_WITHHELD_FROM_CLIENTS` below is
- * what forces someone to classify it rather than let it drift in unnoticed.
- */
 export const USER_CONTRACT_SELECT = {
   id: true,
   clerkId: true,
@@ -50,39 +28,11 @@ export const USER_CONTRACT_SELECT = {
   updatedAt: true,
 } as const satisfies Record<keyof User, true>;
 
-/**
- * `User` columns deliberately kept off the wire (ISS-5195).
- *
- * The onboarding dismissal is per-user UI state owned by
- * `app/onboarding/service.ts`. The Claude-key and compute-preference columns are
- * `@ignore`d in the schema since ISS-12435 removed Loops, so the client cannot
- * select them at all. Together with
- * `USER_CONTRACT_SELECT` this partitions every scalar column on the model, which
- * is what lets the service test assert exhaustiveness against
- * `Prisma.UserScalarFieldEnum`: add a column to the schema and that test fails
- * until it is classified as exposed or withheld.
- *
- * Typed against the scalar-field enum rather than `keyof Prisma.UserSelect`,
- * which also admits every relation name — a withheld entry naming a relation
- * would compile while protecting nothing, and the partition claim above would
- * quietly stop being true.
- */
 export const USER_COLUMNS_WITHHELD_FROM_CLIENTS = [
-  // ISS-5991. Per-user onboarding UI state, served as the derived
-  // `checklistDismissed` boolean by GET /onboarding — the raw timestamp is not
-  // part of the public `User` contract.
   "onboardingChecklistDismissedAt",
-  // ISS-7132. Clerk's own `updated_at` from the last `user.*` payload mirrored
-  // into this row — the replay/ordering guard's bookkeeping, not a user-facing
-  // profile field. Serving it would also invite a client to read it as "when
-  // this profile last changed", which it is not: it moves only when a Clerk
-  // webhook writes, and `updatedAt` already answers that question.
   "clerkUpdatedAt",
 ] as const satisfies readonly UserScalarColumn[];
 
-/**
- * Users service - handles database operations for user management
- */
 export const usersService = {
   /**
    * Find all users in an organization
@@ -150,9 +100,6 @@ export const usersService = {
     );
   },
 
-  /**
-   * Create a new user
-   */
   create(input: CreateUserInput) {
     return withDb((db) =>
       db.user.create({
@@ -236,17 +183,6 @@ export const usersService = {
       return user;
     }
 
-    // Two statements because neither one alone can do this: `upsert` has no
-    // conditional update arm, and `updateMany` cannot create the row.
-    //
-    // Ensure-then-guard, in that order, and `withDb` is not a transaction so
-    // the order is what makes the pair safe. The upsert only creates a missing
-    // row and reactivates an existing one — it never writes profile columns
-    // over a row it did not create — so the guarded `updateMany` is always the
-    // statement that decides the profile, and it decides it last. Guarding
-    // first would lose the write outright when a concurrent membership delivery
-    // creates the row in between: the `updateMany` would match nothing and the
-    // upsert would then find a row it must not clobber.
     const user = await withDb(async (db) => {
       await db.user.upsert({
         where,
@@ -272,23 +208,10 @@ export const usersService = {
         select: USER_CONTRACT_SELECT,
       });
     });
-    // The profile write may have renamed this user; the cached PEOPLE sort
-    // keys naming them are re-derived (ISS-8970). Unconditional and diffed on
-    // purpose: a redelivery whose profile write the stamp guard refused still
-    // repairs a column an earlier attempt failed to rewrite.
     await refreshPeopleDisplayValuesForUser(user.id, input.organizationId);
     return user;
   },
 
-  /**
-   * Update an existing user by ID, scoped to their organization
-   * @note `organizationId` is in the `where` clause, not merely checked by the
-   *       caller. The route happens to pre-check via findById, but a service
-   *       method must not depend on that: org scoping belongs in the query so a
-   *       second caller cannot write across a tenant boundary by omitting it.
-   * @note Selects the public `User` contract columns only — PUT /users/:id
-   *       returns this row to the caller (ISS-5195).
-   */
   async update(
     id: string,
     organizationId: string,
@@ -342,10 +265,6 @@ export const usersService = {
         data: { ...input, clerkUpdatedAt },
       })
     );
-    // Every org row for this clerkId, not only the ones the guard advanced:
-    // each org's cached PEOPLE sort keys are re-derived from that org's own
-    // live row, and a redelivery after a failed refresh must still repair
-    // them even though its updateMany now matches nothing (ISS-8970).
     const rows = await withDb((db) =>
       db.user.findMany({
         where: { clerkId },
@@ -358,12 +277,6 @@ export const usersService = {
     return count;
   },
 
-  /**
-   * Deactivate a user by Clerk ID and organization (soft delete, org-scoped)
-   * @throws Prisma P2025 error if user not found in organization
-   * @note Uses composite unique constraint for precise targeting
-   * @note Throws if user doesn't exist - caller must handle this case
-   */
   deactivateByClerkIdAndOrg(clerkId: string, organizationId: string) {
     return withDb((db) =>
       db.user.update({
@@ -381,15 +294,17 @@ export const usersService = {
 
   /**
    * Deactivate all users across all organizations for a given Clerk ID (soft delete, global)
-   * @returns The id of every row deactivated, one per organization; empty if no users found (does not throw)
+   * @returns Every row deactivated, one per organization; empty if no users found (does not throw)
    * @note Use for Clerk webhooks that affect all user records across orgs
    */
-  deactivateAllByClerkId(clerkId: string): Promise<{ id: string }[]> {
+  deactivateAllByClerkId(
+    clerkId: string
+  ): Promise<{ id: string; organizationId: string }[]> {
     return withDb((db) =>
       db.user.updateManyAndReturn({
         where: { clerkId },
         data: { active: false },
-        select: { id: true },
+        select: { id: true, organizationId: true },
       })
     );
   },

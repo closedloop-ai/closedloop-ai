@@ -10,12 +10,6 @@ export const SERVICE_URL = "wss://realtime.example.test";
 export const CLIENT_VERSION = "test/1.0.0";
 export const TOKEN_TTL_MS = 600_000;
 
-/**
- * A client on fake sockets, before its first token fetch settles. Tokens are
- * numbered `token-1`, `token-2`, ... in fetch order and expire
- * `TOKEN_TTL_MS` after the fetch. `random` is 0.5, so every backoff delay is
- * its unjittered base. Needs fake timers.
- */
 export function createClient(
   overrides: Partial<SocketIoRealtimeClientOptions> = {}
 ) {
@@ -39,7 +33,6 @@ export function createClient(
   return { sockets, getToken, client };
 }
 
-/** `createClient`, once its first token fetch has created the socket. */
 export async function startClient(
   overrides: Partial<SocketIoRealtimeClientOptions> = {}
 ) {
@@ -52,12 +45,10 @@ export async function startClient(
   return { ...started, socket };
 }
 
-/** Lets pending token fetches settle. */
 export async function settle(): Promise<void> {
   await vi.advanceTimersByTimeAsync(0);
 }
 
-/** Completes a handshake and welcome; resolves with the auth presented. */
 export async function openConnection(socket: FakeSocket) {
   const auth = await socket.handshake();
   socket.accept();

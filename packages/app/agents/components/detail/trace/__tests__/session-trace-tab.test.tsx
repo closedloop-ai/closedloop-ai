@@ -84,7 +84,6 @@ const TELEMETRY = {
   footprintTokens: 40,
 };
 
-/** A measured orchestrator over a failed skill, one unplaced hook, two dropped. */
 function fullPage(): AgentComponentInvocationSessionTreePage {
   return {
     items: [
@@ -114,6 +113,8 @@ function fakeSource(
 ): AgentSessionsDataSource {
   const source: AgentSessionsDataSource = {
     scope: "test",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: vi.fn(),
     detail: vi.fn(),
     usage: vi.fn(),

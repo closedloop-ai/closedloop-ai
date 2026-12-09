@@ -9,28 +9,15 @@ import { flushSpans, isTracingActive, resetSpanFlushHook } from "../hooks";
 import { initTracing, resetTracingForTest } from "../provider";
 import { clearTracingEnv, stubEnabledTracingEnv } from "./tracing-env";
 
-// ---------------------------------------------------------------------------
-// tracing/provider.ts — fail-open behaviour (ISS-4659).
-//
-// Tracing is a diagnostic aid: it must never add latency to, or fail, a
-// request. These tests pin the two ways that promise could be broken — an
-// init that throws, and a flush that rejects when nothing was ever started.
-// ---------------------------------------------------------------------------
-
 const SAMPLED_OUT_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
 const SAMPLED_OUT_SPAN_ID = "00f067aa0ba902b7";
 
-// Both slots are process-wide (ISS-5857, ISS-6817), so a case asserting on the
-// unregistered state must establish it rather than rely on runner file
-// isolation or on a sibling file having reached its teardown.
 beforeEach(() => {
   resetSpanFlushHook();
   resetTraceContextProvider();
 });
 
 afterEach(async () => {
-  // Awaited: the provider drains asynchronously, and a later test's register()
-  // must not race a teardown still in flight.
   await resetTracingForTest();
   resetTraceContextProvider();
   vi.unstubAllEnvs();
@@ -53,7 +40,6 @@ describe("initTracing", () => {
 
     initTracing();
 
-    // The logger must emit exactly the pre-ISS-4659 shape when untraced.
     expect(getTraceContext()).toBeUndefined();
   });
 
@@ -74,11 +60,7 @@ describe("initTracing", () => {
     const result = initTracing();
 
     expect(result.enabled).toBe(true);
-    // The SDK-free seam now reports a live tracer — this is what
-    // `route-utils` gates its flush scheduling on.
     expect(isTracingActive()).toBe(true);
-    // A provider is now installed; with no span active it reports undefined
-    // rather than throwing, which is what keeps untraced log calls clean.
     expect(getTraceContext()).toBeUndefined();
   });
 
@@ -86,10 +68,6 @@ describe("initTracing", () => {
     stubEnabledTracingEnv();
     initTracing();
 
-    // `wrapSpanContext` yields a NonRecordingSpan — exactly what the sampler
-    // produces for a request it declined. It still has a real spanContext, so
-    // reading ids unconditionally would correlate logs to a trace that is
-    // never exported. At the default 10% rate that is most log lines.
     const sampledOut = trace.wrapSpanContext({
       traceId: SAMPLED_OUT_TRACE_ID,
       spanId: SAMPLED_OUT_SPAN_ID,
@@ -108,8 +86,6 @@ describe("initTracing", () => {
     clearTracingEnv();
 
     const first = initTracing();
-    // Re-resolving here would report "enabled" for a tracer that was never
-    // installed, and a caller logging that would describe a fiction.
     vi.stubEnv("DD_TRACING_ENABLED", "1");
     vi.stubEnv("DD_API_KEY", "dd-test-key");
     vi.stubEnv(

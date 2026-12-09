@@ -2,13 +2,9 @@ import type { ProjectTreeResponse } from "@repo/api/src/types/project-tree";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import { toRowItem } from "@repo/app/documents/components/table/document-tree";
 import { isDocumentRowItem } from "@repo/app/documents/components/table/row-type-registry";
+import type { DeleteRowCall } from "@repo/app/documents/hooks/use-delete-row-item";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
-
-/**
- * Pure helpers behind the documents-table row actions — move, bulk move,
- * bulk delete, and merge candidate resolution (FEA-1763 / PLN-874 Phase 3).
- * Extracted from the page-private `documents-view.tsx`.
- */
+import { deleteSelectedRows } from "@repo/app/shared/bulk-actions/delete-selected-rows";
 
 export type MovableEntity = { id: string; projectId?: string | null };
 
@@ -17,12 +13,6 @@ export type MoveResolution =
   | { kind: "single"; entity: MovableEntity }
   | { kind: "none" };
 
-/**
- * Resolve a move action for a single item. If the item is the root of a tree
- * with children, all entities (root + children) move together; the root's
- * projectId scopes the destination filter. Otherwise a single document/feature
- * is moved.
- */
 export function computeMoveEntities(
   item: DocumentRowItem,
   treeData: ProjectTreeResponse | null | undefined
@@ -44,11 +34,6 @@ export function computeMoveEntities(
   };
 }
 
-/**
- * Walk the tree starting at `rootId` and return every transitive descendant
- * id. Works whether `rootId` is a TreeNode root or any nested child — uses
- * the flat children list's `parentId` chain to traverse the subtree.
- */
 function collectDescendantIds(
   rootId: string,
   treeData: ProjectTreeResponse | null
@@ -90,31 +75,25 @@ export function collectBulkMoveEntities(
   return entities;
 }
 
-export async function runBulkDelete(
+export function runBulkDelete(
   pendingIds: Set<string>,
   documents: DocumentRowData[],
-  performDelete: (item: DocumentRowItem) => Promise<boolean>
-): Promise<boolean> {
-  const itemsToDelete: DocumentRowItem[] = [];
-  let hasMissing = false;
-  for (const id of pendingIds) {
-    const doc = documents.find((d) => d.id === id);
-    if (doc) {
-      itemsToDelete.push(toRowItem(doc));
-    } else {
-      hasMissing = true;
-    }
-  }
-  const results = await Promise.all(itemsToDelete.map(performDelete));
-  return !hasMissing && results.every(Boolean);
+  performDelete: RowDelete
+) {
+  const byId = new Map(documents.map((document) => [document.id, document]));
+  return deleteSelectedRows([...pendingIds], (id) => {
+    const document = byId.get(id);
+    return document
+      ? performDelete(toRowItem(document), { silent: true })
+      : Promise.resolve(false);
+  });
 }
 
-/**
- * Returns the pair of documents to merge when exactly two documents are
- * selected. Returns null otherwise. The merge service rejects Templates
- * server-side (`Cannot merge TEMPLATE artifacts`); other type combinations
- * including Features are allowed.
- */
+export type RowDelete = (
+  item: DocumentRowItem,
+  call?: DeleteRowCall
+) => Promise<boolean>;
+
 export function findMergeCandidates(
   selectedIds: Set<string>,
   documents: DocumentRowData[]

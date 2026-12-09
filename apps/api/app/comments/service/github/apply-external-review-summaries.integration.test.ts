@@ -1,10 +1,3 @@
-/**
- * ISS-11212 against a real Postgres: a review summary's key is `submitted_at`,
- * which every edit keeps, so its order comes from the delivery: a `submitted`
- * body never replaces an edit's, an edit that restores a blanked body brings
- * the summary back, and a list cleanup never deletes a summary written after
- * the list was read.
- */
 import { GitHubCommentThreadKind } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { GitHubProviderResultStatus } from "@repo/github/provider-result";
@@ -63,12 +56,10 @@ function summaryEvent(body: string): GitHubReviewSummaryUpsertEvent {
   };
 }
 
-/** The handler's `submitted` delivery. */
 function submitted(body: string): GitHubReviewSummaryUpsertEvent {
   return { ...summaryEvent(body), asSubmitted: true };
 }
 
-/** The handler's non-blank `edited` delivery. */
 function edited(body: string): GitHubReviewSummaryUpsertEvent {
   return { ...summaryEvent(body), reviveDeletedBefore: new Date() };
 }

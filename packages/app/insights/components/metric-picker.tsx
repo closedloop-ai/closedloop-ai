@@ -4,8 +4,6 @@ import {
   INSIGHTS_SECTION_OPTIONS,
   type InsightsSection,
 } from "@repo/api/src/types/insights";
-import { INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY } from "@repo/api/src/types/insights-loc-terminology-flag";
-import { INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { Button } from "@repo/design-system/components/ui/button";
 import {
   Dialog,
@@ -24,16 +22,14 @@ import {
   SelectValue,
 } from "@repo/design-system/components/ui/select";
 import { Switch } from "@repo/design-system/components/ui/switch";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { GitHubConnectTarget } from "../../github/lib/github-connect-target";
-import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
 import type { DashboardTileSettings } from "../hooks/use-dashboard-pins";
 import { SECTION_META } from "../lib/section-meta";
 import type { InsightsTileAvailability } from "../lib/tile-availability";
 import {
   getSectionTiles,
   getTile,
-  isTileEnabled,
   resolveTileVocabulary,
   type TileDescriptor,
   TileKind,
@@ -59,20 +55,9 @@ type MetricOption = {
   section: InsightsSection;
 };
 
-/**
- * The tile the settings dialog is editing, in the vocabulary the grid behind it
- * is rendering (ISS-8184).
- *
- * Prefers the already-resolved list, and falls back to the catalog for a tile
- * whose SECTION this shell cannot populate — that fallback is the behaviour
- * `metric-picker.test.tsx` pins, so the dialog still opens on a tile pinned from
- * a surface with more sections. Module-level rather than inline because
- * `MetricPicker` sits one point under the cognitive-complexity ceiling.
- */
 function resolveEditingTile(
   editingTileId: string | null | undefined,
-  tiles: readonly TileDescriptor[],
-  isFlagEnabled: (key: string) => boolean
+  tiles: readonly TileDescriptor[]
 ): TileDescriptor | undefined {
   if (!editingTileId) {
     return undefined;
@@ -82,9 +67,7 @@ function resolveEditingTile(
     return resolved;
   }
   const fromCatalog = getTile(editingTileId);
-  return fromCatalog
-    ? resolveTileVocabulary(fromCatalog, isFlagEnabled)
-    : undefined;
+  return fromCatalog ? resolveTileVocabulary(fromCatalog) : undefined;
 }
 
 const NO_GROUP_BY = "__none__";
@@ -105,6 +88,7 @@ export function MetricPicker({
   comparisonLabel,
   getTileAvailability,
   githubConnect,
+  loadingSections,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -125,34 +109,18 @@ export function MetricPicker({
   comparisonLabel?: string;
   getTileAvailability?: (tile: TileDescriptor) => InsightsTileAvailability;
   githubConnect?: GitHubConnectTarget;
+  loadingSections?: ReadonlySet<InsightsSection>;
 }) {
-  // ISS-4463: a flag-gated tile is not offered in the add list when its flag is
-  // off, so the picker can never advertise a metric the grid would refuse to
-  // render. Reading the one gated key directly keeps the hook call count stable.
-  const spendOutcomeEnabled = useFeatureFlagEnabledOptional(
-    INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY
-  );
-  const locTerminologyEnabled = useFeatureFlagEnabledOptional(
-    INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY
-  );
-  const isFlagEnabled = useCallback(
-    (key: string) =>
-      (key === INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY &&
-        spendOutcomeEnabled) ||
-      (key === INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY && locTerminologyEnabled),
-    [spendOutcomeEnabled, locTerminologyEnabled]
-  );
   const tiles = useMemo(
     () =>
       INSIGHTS_SECTION_OPTIONS.filter((section) =>
         availableSections.includes(section)
       )
         .flatMap((section) => getSectionTiles(section))
-        .filter((tile) => isTileEnabled(tile, isFlagEnabled))
-        .map((tile) => resolveTileVocabulary(tile, isFlagEnabled)),
-    [availableSections, isFlagEnabled]
+        .map(resolveTileVocabulary),
+    [availableSections]
   );
-  const editingTile = resolveEditingTile(editingTileId, tiles, isFlagEnabled);
+  const editingTile = resolveEditingTile(editingTileId, tiles);
   const metricOptions = useMemo(
     () =>
       buildMetricOptions(tiles, TOTAL_ESTIMATED_COST_METRIC_LABEL_OVERRIDES),
@@ -389,13 +357,6 @@ export function MetricPicker({
               <div
                 className={selectedTile.kind === TileKind.Kpi ? "h-36" : "h-64"}
               >
-                {/* FEA-4264 (whitlockk review): key the preview by the selected
-                    tile id so switching the picked metric remounts the chart.
-                    The interactive-legend hidden-series state lives in
-                    ChartContainer; without this key React reuses the same
-                    instance across a chart-identity change, so a series hidden
-                    in one metric's preview would carry over and hide an
-                    unrelated same-named bucket in the next. */}
                 <div className="group h-full" key={selectedTile.id}>
                   <InsightsTile
                     availability={getTileAvailability?.(selectedTile)}
@@ -406,6 +367,7 @@ export function MetricPicker({
                       selectedComparisonOverlay ? comparisonSections : undefined
                     }
                     githubConnect={githubConnect}
+                    loading={loadingSections?.has(selectedTile.section)}
                     pinned={isPinned(selectedTile.id)}
                     sections={sections}
                     tile={selectedTile}

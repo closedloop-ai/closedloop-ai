@@ -21,11 +21,13 @@ const mockLog = vi.hoisted(() => ({
   info: vi.fn(),
 }));
 
-vi.mock("@repo/observability/log", () => ({ log: mockLog }));
-
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
 }));
+
+vi.mock("@repo/observability/log", () => ({ log: mockLog }));
 
 vi.mock("@/app/documents/document-service", () => ({
   documentService: {
@@ -209,67 +211,26 @@ describe("POST /documents/:id/versions — resolution and room reset", () => {
     );
 
     expect(response.status).toBe(200);
-    // The stored content, not the request's: the service sanitizes it.
-    expect(mockResetDocumentRoom).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "FEA-42" }),
+    expect(mockCreateNewVersion).toHaveBeenCalledWith(
+      "FEA-42",
+      mockAuthContext.user.organizationId,
       mockAuthContext.user.id,
-      "Saved content"
+      "Plain update",
+      undefined,
+      { publishLatest: true }
+    );
+    expect(mockResetDocumentRoom).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "FEA-42" })
     );
     expect(mockLog.info).toHaveBeenCalledWith(
       "[document-room] Resetting room after version create",
       expect.objectContaining({ documentId: "FEA-42" })
     );
-    // The success envelope carries the document under `data`. The content-only
-    // path returns that document with no inlineImages/versionContent keys:
-    // shapeCreateDocumentVersionResponse adds them only when
-    // result.inlineImages is non-empty, which createContentOnlyVersion never
-    // produces.
     const json = await response.json();
     expect(json.success).toBe(true);
     expect(json.data).toMatchObject({ id: "FEA-42" });
     expect(json.data).not.toHaveProperty("inlineImages");
     expect(json.data).not.toHaveProperty("versionContent");
-  });
-
-  it("logs the message and keeps the response successful when resetDocumentRoom rejects with an Error", async () => {
-    mockResetDocumentRoom.mockRejectedValue(new Error("room reset boom"));
-
-    const response = await POST(
-      createMockRequest({
-        body: { content: "Plain update" },
-        method: "POST",
-        url: "http://localhost:3002/documents/FEA-42/versions",
-      }),
-      createMockRouteContext({ id: "FEA-42" })
-    );
-
-    expect(response.status).toBe(200);
-    expect(mockLog.error).toHaveBeenCalledWith(
-      "[document-room] Failed to reset room after version create",
-      expect.objectContaining({
-        documentId: "FEA-42",
-        error: "room reset boom",
-      })
-    );
-  });
-
-  it("stringifies a non-Error rejection from resetDocumentRoom rather than reading .message", async () => {
-    mockResetDocumentRoom.mockRejectedValue("plain string rejection");
-
-    const response = await POST(
-      createMockRequest({
-        body: { content: "Plain update" },
-        method: "POST",
-        url: "http://localhost:3002/documents/FEA-42/versions",
-      }),
-      createMockRouteContext({ id: "FEA-42" })
-    );
-
-    expect(response.status).toBe(200);
-    expect(mockLog.error).toHaveBeenCalledWith(
-      "[document-room] Failed to reset room after version create",
-      expect.objectContaining({ error: "plain string rejection" })
-    );
   });
 });
 
@@ -382,11 +343,6 @@ describe("POST /documents/:id/versions — error mapping", () => {
       success: false,
     });
     expect(json.error).toBe("Failed to create document version");
-    // pins current behavior: buildCreateDocumentVersionErrorDetails only
-    // carries over fields the upstream error actually set, so an error with
-    // just cleanupFailed/cleanupFailedCount must not also leak a
-    // placeholder/estimatedContentChars/maxContentChars/requestBodyBytes/
-    // maxBytes key.
     expect(json.details).toStrictEqual({
       cleanupFailed: true,
       cleanupFailedCount: 2,
@@ -420,8 +376,6 @@ describe("POST /documents/:id/versions — error mapping", () => {
       success: false,
     });
     expect(json.error).toBe("Inline image creation failed");
-    // pins current behavior: cleanupFailed/cleanupFailedCount are undefined
-    // on this error, so details must carry only the placeholder key.
     expect(json.details).toStrictEqual({ placeholder: "[[diagram]]" });
   });
 });

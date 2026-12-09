@@ -5,10 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { UPLOADS_STATE, UploadsPauseControl } from "../uploads-pause-control";
 import { UploadsPauseControlFixtureHost } from "../uploads-pause-control-fixtures";
 
-/**
- * ISS-12528. Every string here is a test fixture, not product copy: the
- * component takes all its text from its host.
- */
 const FIXTURE = {
   heading: "fixture-heading",
   uploadingSummary: "fixture-uploading-summary",
@@ -72,7 +68,6 @@ describe("UploadsPauseControl", () => {
     expect(
       screen.getByRole("status", { name: FIXTURE.pausedLabel })
     ).toHaveTextContent(FIXTURE.pausedLabel);
-    // Paused is its own axis, not a policy status (PR #8870 review).
     expect(screen.queryByTestId("policy-status-indicator")).toBeNull();
   });
 
@@ -85,8 +80,6 @@ describe("UploadsPauseControl", () => {
   });
 
   it("keeps focus on the same button when its label flips from pause to resume", () => {
-    // Showing paused on the click itself (Marisol's Q2 ruling) is the host's job,
-    // and belongs to the real host's test; the fixture host only drives it.
     render(
       <UploadsPauseControlFixtureHost
         heading={FIXTURE.heading}
@@ -122,7 +115,6 @@ describe("UploadsPauseControl", () => {
   });
 
   it("AC-003: pause and resume never use the destructive button", () => {
-    // The oracle is the class list Button itself renders for outline/sm.
     const outline = cn(buttonVariants({ variant: "outline", size: "sm" }));
     for (const renderState of [renderUploading, renderPaused]) {
       const { unmount } = renderState();

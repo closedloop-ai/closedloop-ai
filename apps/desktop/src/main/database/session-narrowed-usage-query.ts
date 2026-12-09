@@ -29,7 +29,6 @@ type PackedUsageRows = {
   invalid_token_session_id: string | null;
 };
 
-/** Materialize a narrowed quality cohort once for all five groups and bounds. */
 export async function readNarrowedUsageRows(
   reader: DesktopPrismaReader,
   clause: string,

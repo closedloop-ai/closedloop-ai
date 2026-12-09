@@ -1,10 +1,3 @@
-// Regression coverage for the electron-free hook-install core.
-// The outer agent-monitor-hooks.ts shell imports `electron`, which the
-// `tsx --test` runner cannot load. The core module owns the install/uninstall
-// logic in isolation so the behavior contract — idempotent install, in-place
-// self-heal of a moved handler path, and narrow-scope uninstall that leaves
-// foreign entries alone — can be exercised here without an Electron runtime.
-
 import assert from "node:assert/strict";
 import {
   copyFileSync,
@@ -138,7 +131,7 @@ test("Session Mesh install is idempotent and preserves a user's Claude hook", ()
   const second = installSessionMeshHooks(input);
   assert.equal(first.installed, SESSION_MESH_CLAUDE_HOOK_TYPES.length);
   assert.equal(second.installed, 0);
-  assert.equal(second.repaired, SESSION_MESH_CLAUDE_HOOK_TYPES.length);
+  assert.equal(second.repaired, 0);
 
   const settings = readJson(claudeFile) as {
     hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
@@ -190,7 +183,6 @@ test("applyHookInstall creates a fresh settings file with all hook types", () =>
 
 test("applyHookInstall is idempotent: re-running self-heals a moved handler path", () => {
   const file = join(tempRoot, "settings.json");
-  // First install with the original path.
   applyHookInstall({
     file,
     hookTypes: HOOK_TYPES,
@@ -198,9 +190,6 @@ test("applyHookInstall is idempotent: re-running self-heals a moved handler path
     makeEntry: (h) => makeClaudeHookEntry(FAKE_EXEC, CLAUDE_HANDLER, h),
   });
 
-  // Simulate the .app moving: re-install with a different handler path. The
-  // stale entry must be replaced in place (NOT appended) so the file does
-  // not grow unboundedly across upgrades.
   const newHandler = "/fake/userData2/agent-monitor/hook-handler.js";
   const result = applyHookInstall({
     file,
@@ -223,7 +212,6 @@ test("applyHookInstall is idempotent: re-running self-heals a moved handler path
 
 test("applyHookInstall preserves user-installed foreign entries", () => {
   const file = join(tempRoot, "settings.json");
-  // Pre-seed a foreign entry the user installed themselves.
   writeFileSync(
     file,
     JSON.stringify({
@@ -245,7 +233,6 @@ test("applyHookInstall preserves user-installed foreign entries", () => {
   const settings = readJson(file) as {
     hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
   };
-  // Foreign entry must still be present alongside ours.
   assert.equal(settings.hooks.PreToolUse.length, 2);
   assert.equal(
     settings.hooks.PreToolUse[0].hooks[0].command,
@@ -256,7 +243,6 @@ test("applyHookInstall preserves user-installed foreign entries", () => {
 
 test("applyHookUninstall removes only our entries and preserves foreign ones", () => {
   const file = join(tempRoot, "settings.json");
-  // Install ours, then add a foreign entry.
   applyHookInstall({
     file,
     hookTypes: HOOK_TYPES,
@@ -277,7 +263,6 @@ test("applyHookUninstall removes only our entries and preserves foreign ones", (
   const after = readJson(file) as {
     hooks?: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
   };
-  // The only surviving event is PreToolUse, with only the foreign entry.
   assert.deepEqual(Object.keys(after.hooks ?? {}), ["PreToolUse"]);
   assert.equal(after.hooks?.PreToolUse.length, 1);
   assert.equal(
@@ -313,8 +298,6 @@ test("applyHookUninstall is a no-op when the settings file does not exist", () =
 });
 
 test("applyHookUninstall removes only entries matched by isOurEntry", () => {
-  // Defensive check: the filename-boundary predicate must remove only our own
-  // handler entries and preserve any foreign entry that shares the file.
   const file = join(tempRoot, "settings.json");
   applyHookInstall({
     file,
@@ -322,7 +305,6 @@ test("applyHookUninstall removes only entries matched by isOurEntry", () => {
     isOurEntry: isClaudeEntry,
     makeEntry: (h) => makeClaudeHookEntry(FAKE_EXEC, CLAUDE_HANDLER, h),
   });
-  // Inject a foreign entry under PreToolUse that isClaudeEntry must not match.
   const settings = readJson(file) as { hooks: Record<string, unknown[]> };
   settings.hooks.PreToolUse.push({
     hooks: [{ type: "command", command: "/fake/other-handler.js" }],
@@ -498,9 +480,6 @@ test("syncAgentMonitorHooksOnBoot logs Codex warnings without throwing", () => {
   assert.equal(existsSync(getCodexConfigPath()), false);
 });
 
-// FEA-3729: kill switch off gates the Claude live hook path — the master toggle
-// reports disabled (so the collection mode resolves to "watcher"), enabling is
-// inert, and boot self-heals any previously-installed entries.
 test("FEA-3729: kill switch off reports disabled even when the user opted in", () => {
   const context = makeLifecycle({
     initialEnabled: true,
@@ -508,8 +487,6 @@ test("FEA-3729: kill switch off reports disabled even when the user opted in", (
   });
 
   assert.equal(context.lifecycle.isAgentMonitorHooksEnabled(), false);
-  // The persisted intent is left untouched so flipping the switch back on
-  // restores the user's configuration.
   assert.equal(context.getEnabled(), true);
 });
 
@@ -526,7 +503,6 @@ test("FEA-3729: kill switch off makes enabling inert (no install, no persist)", 
 });
 
 test("FEA-3729: boot uninstalls stale entries when the kill switch is off", () => {
-  // Simulate a prior build that installed hooks while the flag was persisted on.
   const seed = makeLifecycle({ receiverState: receiver });
   seed.lifecycle.setAgentMonitorHooksEnabled(true);
   const seeded = readJson(seed.claudeFile) as {

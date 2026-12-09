@@ -48,10 +48,6 @@ import {
 const harness = createReceiptRouteHarness();
 const FAVORITE_ROUTE = "/artifacts/[id]/favorite";
 
-/**
- * ISS-12552: an API-key favorite records a receipt in the
- * favorite's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 artifact favorite receipts",
   () => {

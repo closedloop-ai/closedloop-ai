@@ -43,7 +43,6 @@ import { Textarea } from "@repo/design-system/components/ui/textarea";
 import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import z from "zod";
-import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
 import {
   CREATABLE_FIELD_TYPES,
   ENTITY_TYPE_LABELS,
@@ -56,13 +55,11 @@ const formSchema = z.object({
   name: z.string().min(1, { message: "Name is required" }),
   description: z.string().optional(),
   fieldType: z.enum(CustomFieldType),
-  // Number-specific fields
   numberFormat: z.enum(NumberFormat).optional(),
   precision: z.number().optional(),
   currencyCode: z.string().optional(),
   customLabel: z.string().optional(),
   customLabelPosition: z.enum(LabelPosition).optional(),
-  // Enum options (create mode only)
   enumOptions: z
     .array(
       z.object({
@@ -73,9 +70,7 @@ const formSchema = z.object({
       })
     )
     .optional(),
-  // Entity types this field applies to
   entityTypes: z.array(z.enum(CustomFieldEntityType)),
-  // Display configuration
   showInTable: z.boolean(),
   isSearchable: z.boolean(),
   isSortable: z.boolean(),
@@ -124,7 +119,6 @@ export function CreateCustomFieldDialog({
     },
   });
 
-  // Pre-fill form with existing field data in edit mode, or reset on open/close
   useEffect(() => {
     if (open && field) {
       form.reset({
@@ -170,10 +164,6 @@ export function CreateCustomFieldDialog({
   const isPending = createCustomField.isPending || updateCustomField.isPending;
 
   const onSubmit = (values: FormValues) => {
-    // Fire-and-forget: react-hook-form's handleSubmit re-throws a rejected
-    // async onValid handler, which would surface as an unhandled rejection
-    // (React does not await it). The failure is already toasted by the global
-    // mutation onError handler, so close the dialog only on success.
     if (isEditMode && field) {
       updateCustomField.mutate(
         buildUpdatePayload(field.id, values, isNumberType),
@@ -307,19 +297,13 @@ export function CreateCustomFieldDialog({
   );
 }
 
-// Entity type selector sub-component
-
 function EntityTypeSelector({
   control,
 }: {
   control: ReturnType<typeof useForm<FormValues>>["control"];
 }) {
-  const sessionBranchEnabled = useFeatureFlagEnabledOptional(
-    CUSTOM_FIELD_SESSION_BRANCH_ENTITY_TYPES_FEATURE_FLAG_KEY
-  );
   const offeredEntityTypes = Object.values(CustomFieldEntityType).filter(
-    (entityType) =>
-      sessionBranchEnabled || !GATED_ENTITY_TYPES.includes(entityType)
+    (_entityType) => true
   );
 
   return (
@@ -363,8 +347,6 @@ function EntityTypeSelector({
   );
 }
 
-// Display configuration sub-component
-
 const DISPLAY_TOGGLES = [
   {
     name: "showInTable",
@@ -405,8 +387,6 @@ function DisplayConfigSection({
     </fieldset>
   );
 }
-
-// Payload builders
 
 function buildCreatePayload(
   values: FormValues,
@@ -460,22 +440,3 @@ function buildUpdatePayload(
     isSortable: values.isSortable,
   };
 }
-
-/**
- * ISS-7209 / ISS-4779 closed-by-default UI policy: the "Applies to" checkboxes
- * are derived from `CustomFieldEntityType`, so adding SESSION and BRANCH to the
- * enum would surface them here the moment the backend change lands. They stay
- * hidden until the Sessions and Branches v2 grids that consume the columns are
- * ready; the API accepts both regardless.
- *
- * Web-only gate: this dialog mounts on the `apps/app` org settings page and has
- * no desktop analogue, so there is no Labs toggle to hold in parity.
- */
-export const CUSTOM_FIELD_SESSION_BRANCH_ENTITY_TYPES_FEATURE_FLAG_KEY =
-  "custom-field-session-branch-entity-types" as const;
-
-/** Entity types the selector offers only when the flag above is on. */
-const GATED_ENTITY_TYPES: readonly CustomFieldEntityType[] = [
-  CustomFieldEntityType.Session,
-  CustomFieldEntityType.Branch,
-];

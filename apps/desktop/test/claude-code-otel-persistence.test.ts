@@ -276,9 +276,6 @@ test("OTel token usage overwrites transcript rows, including all-zero totals, an
       },
     ]);
 
-    // FEA-2345: getTokenAnalytics reads from token_events, not token_usage.
-    // OTel writes to token_usage only — token_events has no rows for this
-    // session, so the analytics payload is empty (the OTel transient gap).
     const analytics = await db.dashboard.getTokenAnalytics(new Date(NOW));
     assert.equal(analytics.totalInputTokens, 0);
     assert.equal(analytics.totalOutputTokens, 0);
@@ -379,11 +376,6 @@ test("Date.parse-parseable malformed timestamps are rejected before writes", asy
 });
 
 test("ISS-7352 items C and G: each new signal type round-trips through the persister", async () => {
-  // The normalizer narrows, but this Zod contract is what ADMITS a row, and it
-  // is a real boundary: the db-host receives whatever IPC hands it, where the
-  // TypeScript union guarantees nothing. Each of the six new types is driven
-  // through the persister directly, so a schema that silently stopped
-  // recognizing one would fail here rather than in production.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db, SESSION_ID);
@@ -422,10 +414,6 @@ test("ISS-7352 items C and G: each new signal type round-trips through the persi
 });
 
 test("ISS-7352 items C and G: a malformed value in a new signal type is rejected without writes", async () => {
-  // The negative sibling of the round-trip above, on the same six derivations.
-  // Each event is well-formed except for ONE field the contract must refuse:
-  // an absent required discriminator, an out-of-range status, a non-integer
-  // count, a bad timestamp, an empty required string, a wrong-typed flag.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db, SESSION_ID);
@@ -435,12 +423,8 @@ test("ISS-7352 items C and G: a malformed value in a new signal type is rejected
       {
         prisma: db.prisma,
         events: [
-          // `status` is required — a connection row that cannot say how the
-          // attempt ended carries nothing.
           makeMcpServerConnection({ status: "   " }),
           makeAuthEvent({ statusCode: 99_999 }),
-          // `lifecycle` is a closed set WE derive from the event name, not an
-          // external open taxonomy, so an unknown value is a bug not a skew.
           makePluginEvent({ lifecycle: "uninstalled" }),
           makeLinesOfCode({ lineCount: 1.5 }),
           makeSessionStart({ observedAt: "not-a-date" }),
@@ -531,9 +515,6 @@ test("accepted database batches use one prisma.write transaction", async () => {
     await seedSession(db, SESSION_ID);
     let writeCalls = 0;
     const transactions: TransactionContents[] = [];
-    // Counts the queue-serialized write and instruments `$transaction` on the
-    // REAL client: a structural stand-in cannot honestly satisfy the generated
-    // PrismaClient, so the batch runs for real and only the call is observed.
     const prisma: Pick<DesktopPrisma, "write"> = {
       write: (callback) => {
         writeCalls += 1;
@@ -557,12 +538,6 @@ test("accepted database batches use one prisma.write transaction", async () => {
     const [only] = transactions;
     const acceptedSignals = 2;
     assert.equal(only?.modelWrites, acceptedSignals);
-    // The rollup rides this SAME transaction on purpose, so a total always
-    // commits with the events it was computed from. Asserted by finding its
-    // statement rather than by a total count: the rollup now also advances the
-    // sync watermark through `advanceSessionSyncWatermark`, whose own statement
-    // count is that helper's business and not this contract's. `makeTokenUsage`
-    // carries no cost, so exactly one session is rolled up.
     const rollups = (only?.rawStatements ?? []).filter((sql) =>
       sql.includes("authoritative_cost_usd")
     );
@@ -575,12 +550,6 @@ test("accepted database batches use one prisma.write transaction", async () => {
 test("database transaction failure rolls back all accepted events", async () => {
   const { db, cleanup } = await openTestDatabase();
   try {
-    // SQLite is dynamically typed, so the legacy PG trigger (a numeric overflow
-    // on costUsd) no longer raises a DB error. Force an engine-agnostic
-    // transaction failure instead: pre-seed an api_request row whose primary key
-    // collides with the id the batch's api_request will generate, but with a
-    // different natural key so the upsert misses on its WHERE and takes the
-    // create path → primary-key violation → the whole batch must roll back.
     const collidingApiId = deterministicEventId(
       SESSION_ID,
       ClaudeCodeOtelTableName.ApiRequest,
@@ -618,8 +587,6 @@ test("database transaction failure rolls back all accepted events", async () => 
       )
     );
 
-    // The cost event must not survive, and the only api_request row is the
-    // pre-seeded one (the batch's insert rolled back).
     assert.equal(await countRows(db, ClaudeCodeOtelTableName.CostEvent), 0);
     assert.equal(await countRows(db, ClaudeCodeOtelTableName.ApiRequest), 1);
   } finally {
@@ -839,25 +806,11 @@ function makeTokenUsage(overrides: Record<string, unknown>) {
   };
 }
 
-/** What one instrumented `$transaction` was observed to execute. */
 type TransactionContents = {
-  /** Model-delegate writes — one per accepted signal. */
   modelWrites: number;
-  /** Raw SQL statements, verbatim, so a specific one can be looked for. */
   rawStatements: string[];
 };
 
-/**
- * `client` with `$transaction` instrumented: each call appends what it executed,
- * then delegates to the real client so the writes still land for real.
- *
- * It observes the transaction's CONTENTS rather than an argument's length,
- * because ISS-7229 moved this batch from the array form to the interactive one
- * — the rollup has to read the stored sync watermark before it can decide how
- * to advance it, which an array of prepared operations cannot express. The
- * contract being pinned is unchanged: one write, one transaction, carrying the
- * accepted signals AND their session rollup together.
- */
 function withTransactionCounter(
   client: PrismaClient,
   transactions: TransactionContents[]
@@ -891,10 +844,6 @@ function withTransactionCounter(
   });
 }
 
-/**
- * The interactive transaction client, recording every operation run on it: raw
- * statements verbatim, and one `modelWrites` tick per delegate method call.
- */
 function instrumentTransactionClient(
   tx: unknown,
   contents: TransactionContents

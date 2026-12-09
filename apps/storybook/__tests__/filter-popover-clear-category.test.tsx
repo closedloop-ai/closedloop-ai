@@ -1,13 +1,3 @@
-/**
- * Behavior tests for the Filter Popover demo's `clearCategoryFilter` switch.
- *
- * The classic `FilterPopover` never calls `clearCategoryFilter` itself (only
- * `ActiveFiltersBar` does), so the controller the demo hands the popover is
- * captured through a pass-through mock and each category is cleared directly.
- * Every case starts from a state where all seven categories are applied and
- * asserts that exactly one category went away, so a case falling through to
- * another arm fails.
- */
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus } from "@repo/api/src/types/document";
 import type {

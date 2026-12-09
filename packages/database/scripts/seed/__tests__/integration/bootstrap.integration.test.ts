@@ -1,13 +1,3 @@
-/**
- * Bootstrap integration tests (FEA-1332)
- *
- * Exercises `ensureBootstrapUser` against a real Postgres so the synthetic
- * user/org precondition is verified end-to-end (the unit test only asserts the
- * upsert call shapes). Confirms the rows are created, queryable, and that the
- * business-key upserts are idempotent (no duplicates on rerun).
- *
- * Skips gracefully when DATABASE_URL is unset.
- */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   BOOTSTRAP_ORG_ID,
@@ -30,9 +20,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     afterAll(async () => {
-      // The shared teardown only removes the baseline org; clean up the
-      // synthetic bootstrap rows this suite created. User first (User.org FK is
-      // Restrict on delete).
       await ctx.prisma.user.deleteMany({ where: { id: BOOTSTRAP_USER_ID } });
       await ctx.prisma.organization.deleteMany({
         where: { id: BOOTSTRAP_ORG_ID },

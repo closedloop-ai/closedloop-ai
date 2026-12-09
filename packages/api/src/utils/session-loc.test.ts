@@ -28,13 +28,11 @@ function committed(loc: number, branch = "feat/x"): SessionLocEntry {
 
 describe("sumSessionLocDedupedByBranch", () => {
   it("(a) N fallback sessions on ONE branch → branch total counted ONCE", () => {
-    // 3 authoring sessions each carry the branch's 500-line total.
     const entries = [
       fallback(500, "feat/shared"),
       fallback(500, "feat/shared"),
       fallback(500, "feat/shared"),
     ];
-    // Deduped: 500 (once), NOT 1500.
     expect(sumSessionLocDedupedByBranch(entries)).toBe(500);
   });
 
@@ -51,18 +49,14 @@ describe("sumSessionLocDedupedByBranch", () => {
 
   it("(d) mixed: some commit-enriched, some fallback → correct total", () => {
     const entries = [
-      // Fallback branch A shared by 2 sessions → 800 once.
       fallback(800, "feat/a"),
       fallback(800, "feat/a"),
-      // Fallback branch B shared by 3 sessions → 200 once.
       fallback(200, "feat/b"),
       fallback(200, "feat/b"),
       fallback(200, "feat/b"),
-      // Commit-sourced sessions → sum per-session.
       committed(150),
       committed(50),
     ];
-    // 800 + 200 + 150 + 50 = 1200.
     expect(sumSessionLocDedupedByBranch(entries)).toBe(1200);
   });
 
@@ -77,7 +71,6 @@ describe("sumSessionLocDedupedByBranch", () => {
 
   it("keeps the MAX when a shared branch's fallback total grew between syncs", () => {
     const entries = [fallback(500, "feat/grow"), fallback(650, "feat/grow")];
-    // Most complete observation of the one branch, never 1150, never 500.
     expect(sumSessionLocDedupedByBranch(entries)).toBe(650);
   });
 
@@ -96,7 +89,6 @@ describe("sumSessionLocDedupedByBranch", () => {
         branch: "main",
       },
     ];
-    // Different repos ⇒ different branches ⇒ both count.
     expect(sumSessionLocDedupedByBranch(entries)).toBe(800);
   });
 
@@ -110,13 +102,10 @@ describe("sumSessionLocDedupedByBranch", () => {
         branch: null,
       },
     ];
-    // Unkeyable fallbacks sum per-session (over-count at worst, never drop).
     expect(sumSessionLocDedupedByBranch(entries)).toBe(200);
   });
 
   it("does not dedup a git row and a fallback row that share a branch", () => {
-    // A commit-sourced session and a fallback session on the same branch: the
-    // authored-commit LOC is genuinely distinct work and must still sum.
     const entries = [
       committed(120, "feat/shared"),
       fallback(500, "feat/shared"),

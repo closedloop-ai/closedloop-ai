@@ -63,13 +63,6 @@ describe("AgentSessionActivityFeed", () => {
     );
   });
 
-  // FEA-4051 regression: the activity title was a raw `<a href>`, a dead click
-  // on the desktop renderer (its hash-store adapter does not intercept a raw
-  // anchor). The surface-agnostic `@repo/navigation` `Link` drives the active
-  // adapter on a plain left-click. A nested NavigationProvider (memory adapter)
-  // overrides the decorator's internal one so the navigation state is
-  // observable; AppCoreStoryProviders still supplies the api/query adapters the
-  // list hook needs.
   it("drives the navigation adapter when a session title is clicked (not a raw anchor)", async () => {
     const nav = createMemoryNavigation({ initialPath: "/agents" });
     render(

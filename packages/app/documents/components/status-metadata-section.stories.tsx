@@ -1,5 +1,6 @@
+import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import { DocumentStatus, DocumentType } from "@repo/api/src/types/document";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
 import type { Meta, StoryObj } from "@storybook/react";
 import { fn } from "storybook/test";
@@ -28,12 +29,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Current renderer retained byte-for-byte while the adoption gate is closed. */
 export const Legacy: Story = {};
 
-/** Canonical editor and labels after the universal adoption gate opens. */
 export const UniversalArtifactStatus: Story = {
   parameters: {
-    appCore: { enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY] },
+    appCore: { enabledFlags: [] },
   },
 };

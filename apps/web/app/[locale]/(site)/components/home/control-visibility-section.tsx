@@ -1,15 +1,3 @@
-/**
- * Static product screenshot for the marketing home page (plan editor).
- *
- * Mirrors the authenticated implementation-plan editor with generic data.
- * Structure sources (keep this mock in sync if the product changes):
- *   - Page shell:    apps/app/app/(authenticated)/implementation-plans/[slug]/plan-editor.tsx
- *   - Header:        apps/app/app/(authenticated)/implementation-plans/[slug]/components/plan-editor-header.tsx
- *   - Metadata bar:  apps/app/app/(authenticated)/implementation-plans/[slug]/components/plan-metadata-bar.tsx
- *
- * Colors use design-system semantic tokens so the mock tracks theme updates.
- */
-
 import { PriorityIcon } from "@repo/design-system/components/ui/priority-icon";
 import { StatusIcon } from "@repo/design-system/components/ui/status-icon";
 import {
@@ -93,7 +81,6 @@ const PlanEditorMock = () => {
   );
 };
 
-/* Header — mirrors plan-editor-header.tsx. Panel toggle (left), breadcrumbs, Actions / overflow / panel toggle (right). */
 const PlanHeader = () => {
   return (
     <header className="flex shrink-0 items-center justify-between gap-2 border-border border-b px-4 py-2">
@@ -148,7 +135,6 @@ const PlanTitle = () => (
   </h1>
 );
 
-/* Metadata bar — mirrors plan-metadata-bar.tsx, rendered as outline pills below the title. */
 const PlanMetadataBar = () => {
   return (
     <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -186,7 +172,6 @@ const PillButton = ({ children }: { children: React.ReactNode }) => (
   </span>
 );
 
-/* Body — mimics the rich-text plan content (headings + paragraphs + tasks). */
 const PlanBody = () => {
   return (
     <div className="mt-6">
@@ -288,7 +273,6 @@ const PlanStep = ({ detail, done = false, index, title }: PlanStepProps) => {
   );
 };
 
-/* Agent Review — mirrors the evaluation collapsible at the bottom of the plan editor. */
 const AgentReviewSection = () => {
   return (
     <div className="px-8 py-4 md:px-10">

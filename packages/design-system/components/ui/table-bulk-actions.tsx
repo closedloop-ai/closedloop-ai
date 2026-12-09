@@ -1,29 +1,37 @@
 "use client";
 
 import { cn } from "@closedloop-ai/design-system/lib/utils";
+import { useIsomorphicLayoutEffect } from "@closedloop-ai/design-system/hooks/use-isomorphic-layout-effect";
 import { PlusIcon } from "lucide-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useRef, useState } from "react";
 import { Input } from "./input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 import {
   TABLE_BULK_ACTION_BUTTON_CLASS_NAME,
   TableBulkActionButton,
 } from "./table-bulk-action-bar";
 
-/**
- * What a bulk action may do to the selection it just acted on. Handed to every
- * handler so an action added by a host can finish the interaction without
- * knowing which layer owns the selected rows.
- *
- * `retain` narrows rather than clears: a batch of independent per-row mutations
- * can partly succeed, and the reader must be left holding exactly the rows that
- * still need doing.
- */
+
+
+
+
+
+
+
+
+
 export type TableBulkSelectionControls = {
   clear: () => void;
-  /** Changes for reader/reset work, not an action removing its own completed rows. */
+  /** Identifies the selection an in-flight action is allowed to settle. */
   getGeneration?: () => number;
-  /** Reports per-row settlement when the descriptor owns the mutation response. */
+
   reportResult?: (result: TableBulkActionResult) => void;
   retain: (rowIds: readonly string[]) => void;
 };
@@ -31,65 +39,73 @@ export type TableBulkSelectionControls = {
 export type TableBulkActionContext = {
   rowIds: readonly string[];
   selection: TableBulkSelectionControls;
-  /** Route a custom picker's choice through its active descriptor handler. */
+
   selectOption: (option: TableBulkActionOption) => Promise<boolean>;
 };
 
 export type TableBulkActionOption = {
-  /** Replaces the rendered row body; `label` stays the name and match key. */
+
   content?: ReactNode;
   id: string;
+
+  value?: string | boolean | null;
   label: string;
 };
 
-/**
- * A picker's search field, as one value. Atomic on purpose: a placeholder is
- * not an accessible name, so a descriptor that could supply one without the
- * other could ship a textbox no screen reader can announce.
- */
+
+
+
+
+
 export type TableBulkPickerSearch = {
   label: string;
   placeholder: string;
 };
 
-/**
- * Ruled 2026-09-16 (ISS-10161): non-destructive actions are undoable,
- * destructive ones are not.
- */
+
+
+
+
 export const TableBulkActionUndo = {
   Supported: "supported",
-  /** Withheld on purpose — confirmed before it runs, not reversed after. */
+
   Unsupported: "unsupported",
-  /** A gap someone should close. Never collapse into `Unsupported`. */
+
   NotImplemented: "not_implemented",
 } as const;
 export type TableBulkActionUndo =
   (typeof TableBulkActionUndo)[keyof typeof TableBulkActionUndo];
 
 type TableBulkActionBase = {
-  /** Allows a remaining single-row selection to retry a partial batch. */
+
   canRetrySelection?: (
     rowIds: readonly string[],
     selection?: TableBulkSelectionControls
   ) => boolean;
-  /** Shared hosts report selection/lifetime changes even while the rail is hidden. */
+
   onLifecycle?: (event: TableBulkActionLifecycleEvent) => void;
   icon: ReactNode;
   id: string;
-  /**
-   * This action's OWN mutation is in flight — not "the host cannot offer it".
-   * An unavailable action is left out of the list entirely rather than rendered
-   * dead (PRD-695 principle 6).
-   */
+
+
+
+
+
   isPending?: boolean;
-  /** The control's accessible name. */
+
   label: string;
   undo: TableBulkActionUndo;
-  /**
-   * Chrome for THIS action, for a host whose bulk bar is not the rail. Omitted,
-   * the rail's own control renders it.
-   */
+
+
+
+
   render?: (context: TableBulkActionContext) => ReactNode;
+
+
+
+
+
+  railRender?: (context: TableBulkActionContext) => ReactNode;
 };
 
 export type TableBulkCommandDescriptor = TableBulkActionBase & {
@@ -105,78 +121,129 @@ export type TableBulkPickerDescriptor = TableBulkActionBase & {
   createOptionLabel?: (query: string) => string;
   emptyLabel: string;
   kind: "picker";
-  /**
-   * Resolving `true` means the action landed, which is what closes the picker.
-   * A rejection is the same answer as `false` here: this component decides
-   * whether to stay open, and only the descriptor knows how to report a domain
-   * failure to the reader.
-   */
+
+
+
+
+
+
   onCreateOption?: (
     query: string,
     rowIds: readonly string[],
     selection: TableBulkSelectionControls
   ) => Promise<boolean> | boolean;
-  /** @see onCreateOption for what the resolved value means. */
+
   onSelect: (
     rowIds: readonly string[],
     option: TableBulkActionOption,
     selection: TableBulkSelectionControls
   ) => Promise<boolean> | boolean;
   options: readonly TableBulkActionOption[];
-  /** Supplied, the picker grows a search field. Omitted, it has none. */
+
   search?: TableBulkPickerSearch;
 };
 
-/**
- * One bulk operation, as data. A surface takes an ORDERED list of these and the
- * rail renders them, so adding an operation is one more entry rather than a
- * change to this package or to the surface that hosts the bar.
- *
- * Deliberately domain-free: ids and labels are strings, the icon is a node, and
- * a handler is given the SELECTED ROW IDS. Nothing here can name a favourite, a
- * session, or a document.
- */
+
+
+
+
+
+
+
+
+
 export type TableBulkActionDescriptor =
   | TableBulkCommandDescriptor
   | TableBulkPickerDescriptor;
 
-/**
- * Renders the descriptors into a bulk bar's `actions` slot.
- *
- * `rowIds` is the selection, handed down; no action re-derives it. That is what
- * makes a bulk operation over a tree act on exactly the rows the grid painted
- * and the reader could see — a collapsed parent's hidden descendants are not in
- * the selection, so they are not in `rowIds`.
- */
+
+
+
+
+
+
+
+
 export function TableBulkActions({
   actions,
+  chrome = TableBulkActionChrome.Rail,
   rowIds,
-  selection,
+  selection: providedSelection,
 }: {
   actions: readonly TableBulkActionDescriptor[];
+
+  chrome?: TableBulkActionChrome;
   rowIds: readonly string[];
   selection: TableBulkSelectionControls;
 }) {
+  const selection = useTableBulkSelectionControls(rowIds, providedSelection);
   return (
     <>
-      {actions.map((action) => (
-        <Fragment key={action.id}>
-          {action.render
-            ? action.render({
-                rowIds,
-                selection,
-                selectOption: (option) =>
-                  Promise.resolve(
-                    action.kind === "picker"
-                      ? action.onSelect(rowIds, option, selection)
-                      : false
-                  ),
-              })
-            : renderRailBulkAction(action, rowIds, selection)}
-        </Fragment>
-      ))}
+      {actions.map((action) => {
+        const custom =
+          chrome === TableBulkActionChrome.Labeled
+            ? (action.render ?? action.railRender)
+            : action.railRender;
+        return (
+          <Fragment key={action.id}>
+            {custom
+              ? custom({
+                  rowIds,
+                  selection,
+                  selectOption: (option) =>
+                    Promise.resolve(
+                      action.kind === "picker"
+                        ? action.onSelect(rowIds, option, selection)
+                        : false
+                    ),
+                })
+              : renderRailBulkAction(action, rowIds, selection)}
+          </Fragment>
+        );
+      })}
     </>
   );
+}
+
+
+export function useTableBulkSelectionControls(
+  rowIds: readonly string[],
+  selection: TableBulkSelectionControls
+): TableBulkSelectionControls {
+  const key = bulkSelectionKey(rowIds);
+  const lifetime = useRef<{ key: string; generation: number; retainedKey?: string }>({
+    key,
+    generation: 0,
+  });
+  const ownerGetter = useRef(selection.getGeneration);
+  const ownerGeneration = useRef<number | undefined>(undefined);
+  ownerGetter.current = selection.getGeneration;
+  if (lifetime.current.key !== key) {
+    const { generation, retainedKey } = lifetime.current;
+    lifetime.current = { key, generation: retainedKey === key ? generation : generation + 1 };
+  }
+  useIsomorphicLayoutEffect(() => () => {
+    lifetime.current.generation += 1;
+  }, []);
+  const getGeneration = useCallback(() => {
+    const currentOwner = ownerGetter.current?.();
+    if (ownerGeneration.current !== currentOwner) {
+      ownerGeneration.current = currentOwner;
+      lifetime.current.generation += 1;
+    }
+    return lifetime.current.generation;
+  }, []);
+  const retain = (retainedIds: readonly string[]) => {
+    const retainedKey = bulkSelectionKey(retainedIds);
+    if (retainedKey !== lifetime.current.key) {
+      // Invalidate competing actions now. The retaining caller can capture
+      // the new generation before the matching rows make it through React.
+      lifetime.current.generation += 1;
+      lifetime.current.retainedKey = retainedKey;
+    }
+    selection.retain(retainedIds);
+  };
+  return { ...selection, getGeneration, retain };
 }
 
 function renderRailBulkAction(
@@ -249,17 +316,26 @@ function TableBulkActionPicker({
       }}
       open={open}
     >
-      <PopoverTrigger asChild>
-        <button
-          aria-label={action.label}
-          className={TABLE_BULK_ACTION_BUTTON_CLASS_NAME}
-          disabled={action.isPending}
-          type="button"
-        >
-          {action.icon}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="center" className="w-64 p-2">
+      <Tooltip>
+        <PopoverTrigger asChild>
+          <TooltipTrigger asChild>
+            <button
+              aria-label={action.label}
+              className={TABLE_BULK_ACTION_BUTTON_CLASS_NAME}
+              disabled={action.isPending}
+              type="button"
+            >
+              {action.icon}
+            </button>
+          </TooltipTrigger>
+        </PopoverTrigger>
+        <TooltipContent>{action.label}</TooltipContent>
+      </Tooltip>
+      <PopoverContent
+        align="center"
+        className="w-64 p-2"
+        data-preserve-artifact-selection=""
+      >
         {action.search ? (
           <Input
             aria-label={action.search.label}
@@ -275,7 +351,7 @@ function TableBulkActionPicker({
           {matchingOptions.map((option) => (
             <button
               aria-label={option.label}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+              className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
               key={option.id}
               onClick={() => choose(option)}
               type="button"
@@ -308,8 +384,8 @@ function canCreateBulkOption(
   action: TableBulkPickerDescriptor,
   normalizedQuery: string
 ): boolean {
-  // `createOptionLabel` is what NAMES the row, so a descriptor that omits it
-  // gets no row rather than an icon-only button with no accessible name.
+
+
   if (
     !(action.onCreateOption && action.createOptionLabel) ||
     normalizedQuery.length === 0
@@ -328,7 +404,7 @@ function settleWhenApplied(
   Promise.resolve(result).then(settle, () => settle(false));
 }
 
-/** UI lifetime is independent of an already submitted command or mutation cache. */
+
 export const TableBulkActionLifecycle = {
   Selection: "selection",
   Dispose: "dispose",
@@ -340,8 +416,95 @@ export type TableBulkActionLifecycleEvent = {
   selection: TableBulkSelectionControls;
 };
 
-/** Per-row settlement reported by a descriptor that owns its mutation response. */
+
 export type TableBulkActionResult = {
   appliedIds: readonly string[];
   failedIds: readonly string[];
 };
+
+
+
+
+
+
+export function TableBulkActionMenu({
+  disabled,
+  icon,
+  label,
+  options,
+  selectOption,
+}: {
+  disabled?: boolean;
+  icon: ReactNode;
+  label: string;
+  options: readonly TableBulkActionOption[];
+  selectOption: (option: TableBulkActionOption) => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const submitting = useRef(false);
+  const choose = async (option: TableBulkActionOption) => {
+    if (submitting.current) {
+      return;
+    }
+    submitting.current = true;
+    setPending(true);
+    try {
+      if (await selectOption(option)) {
+        setOpen(false);
+      }
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  };
+  return (
+    <DropdownMenu onOpenChange={setOpen} open={open}>
+      <Tooltip>
+        <DropdownMenuTrigger asChild>
+          <TooltipTrigger asChild>
+            <button
+              aria-label={label}
+              className={TABLE_BULK_ACTION_BUTTON_CLASS_NAME}
+              disabled={disabled}
+              type="button"
+            >
+              {icon}
+            </button>
+          </TooltipTrigger>
+        </DropdownMenuTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="center" data-preserve-artifact-selection="">
+        {options.map((option) => (
+          <DropdownMenuItem
+            className="group"
+            disabled={pending}
+            key={option.id}
+            onSelect={(event) => {
+              event.preventDefault();
+              choose(option);
+            }}
+          >
+            {option.content ?? option.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+
+
+
+
+export const TableBulkActionChrome = {
+  Labeled: "labeled",
+  Rail: "rail",
+} as const;
+export type TableBulkActionChrome =
+  (typeof TableBulkActionChrome)[keyof typeof TableBulkActionChrome];
+
+function bulkSelectionKey(rowIds: readonly string[]): string {
+  return JSON.stringify([...rowIds].sort());
+}

@@ -13,8 +13,6 @@ vi.mock("@/lib/github/github-client-resolver", () => ({
   getGitHubClient: mockGetGitHubClient,
 }));
 
-// Still mocked so the assertions below can prove it is never reached: the
-// installation fallback was removed, not merely bypassed (PRD-562 strictness).
 vi.mock("@repo/github/installation-auth", () => ({
   getInstallationOctokit: mockGetInstallationOctokit,
 }));
@@ -87,9 +85,6 @@ describe("resolveBranchViewReadClient", () => {
       const client = await resolveBranchViewReadClient(INPUT);
 
       expect(client).toEqual({ ok: false, error: { reason } });
-      // The core of the strictness change: an org member the resolver denied
-      // must not be served by a credential that can see repositories their own
-      // GitHub account cannot.
       expect(mockGetInstallationOctokit).not.toHaveBeenCalled();
     }
   );
@@ -159,8 +154,6 @@ describe("runBranchViewRead", () => {
   });
 
   it("classifies an unexpected upstream failure as unavailable rather than throwing", async () => {
-    // The route's contract is a typed denial; a 5xx must not escape as an
-    // uncaught throw and become a generic 500.
     const read = vi
       .fn()
       .mockRejectedValue(
@@ -177,9 +170,6 @@ describe("runBranchViewRead", () => {
   });
 
   it("turns a caller-flagged cloaked result into a denial instead of returning it", async () => {
-    // GitHub answers 404 (not 403) for a private repo the credential cannot
-    // see, so a lost-access read looks like an ordinary empty result. Returning
-    // it would render an empty diff and quietly lie about the file.
     const read = vi.fn().mockResolvedValue("cloaked-contents");
 
     const result = await runBranchViewRead(

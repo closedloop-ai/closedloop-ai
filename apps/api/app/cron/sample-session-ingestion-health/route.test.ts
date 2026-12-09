@@ -20,8 +20,6 @@ vi.mock("@/lib/slack-notifier", () => ({
   buildCorrelationId: mocks.buildCorrelationId,
 }));
 
-// route-utils schedules a real `waitUntil`/flush; stub the schedulers so the
-// route under test does not touch process-level flush timers.
 vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlush: vi.fn(),
   scheduleLogFlushAfter: vi.fn(),

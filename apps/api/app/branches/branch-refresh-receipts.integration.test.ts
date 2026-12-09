@@ -86,17 +86,13 @@ const ACTOR_BUCKET = "branch_refresh:actor";
 const ACTOR_BUCKET_LIMIT = 5;
 const budgetOrganizationIds: string[] = [];
 
-/**
- * ISS-12552: an API-key branch refresh records one receipt
- * inside the transaction that spends the caller's refresh budget. The GitHub
- * projections the refresh then writes record nothing.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 branch refresh receipts",
   () => {
     afterEach(async () => {
       await clearBudgets(budgetOrganizationIds.splice(0));
       await harness.cleanup();
+      await organizations.cleanup();
     });
 
     it("records exactly one field update naming the branch", async () => {
@@ -160,11 +156,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   }
 );
 
-/**
- * A listed branch (a session wrote it) on an active repository, carrying a
- * current pull request, so the refresh reaches its budget. The GitHub read
- * that follows is stubbed unavailable; it writes no receipt either way.
- */
 async function seedRefreshableBranch() {
   const { orgA, orgB } = await seedTwoOrgFixture();
   for (const org of [orgA, orgB]) {
@@ -254,7 +245,6 @@ async function exhaustActorBudget(world: World) {
   );
 }
 
-/** Both refresh buckets' rows: the caller's and the organization's. */
 function countBudgetRows(organizationId: string): Promise<number> {
   return withDb((db) =>
     db.oAuthRateLimit.count({
@@ -263,7 +253,6 @@ function countBudgetRows(organizationId: string): Promise<number> {
   );
 }
 
-/** Rate-limit rows carry no organization key, so the org delete leaves them. */
 async function clearBudgets(organizationIds: string[]) {
   for (const organizationId of organizationIds) {
     await withDb((db) =>

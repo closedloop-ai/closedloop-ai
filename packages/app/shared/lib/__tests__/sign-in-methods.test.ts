@@ -116,9 +116,6 @@ describe("deriveSignInMethods", () => {
   });
 
   it("never turns a blank email address into a detail", () => {
-    // Clerk types `emailAddress` as a non-optional string, so an account with
-    // none carries "". Rendering that as the detail would print a naked
-    // separator and claim the account is identified by nothing.
     const connections = deriveSignInMethods({
       accounts: [githubAccount({ emailAddress: "", username: undefined })],
       lastAuthenticationStrategy: null,
@@ -130,8 +127,6 @@ describe("deriveSignInMethods", () => {
   });
 
   it("returns a provider outside the known set instead of dropping it", () => {
-    // The omission defect: a section titled "Sign-in methods" that silently
-    // hides a real, verified way into the account is a UI lying by omission.
     const connections = deriveSignInMethods({
       accounts: [
         githubAccount(),
@@ -192,10 +187,6 @@ describe("deriveSignInMethods", () => {
   });
 
   it("drops the badge once the provider it names is disconnected", () => {
-    // `client.lastAuthenticationStrategy` is historical and a removal does not
-    // clear it, so an ungated read renders "Available" and "Current sign-in" on
-    // the same row — reachable right after disconnecting the provider the
-    // session was started with.
     const connections = deriveSignInMethods({
       accounts: [],
       lastAuthenticationStrategy: GITHUB_OAUTH_STRATEGY,
@@ -218,9 +209,6 @@ describe("deriveSignInMethods", () => {
   });
 
   it("badges nothing for a password sign-in, even with exactly one connected provider", () => {
-    // The tempting fallback — "badge the only verified account" — is wrong, not
-    // imprecise: this user signed in with a password and GitHub is not how they
-    // got here.
     const connections = deriveSignInMethods({
       accounts: [githubAccount()],
       lastAuthenticationStrategy: PASSWORD_STRATEGY,
@@ -248,8 +236,6 @@ describe("deriveSignInMethods", () => {
   });
 
   it("lets a verified duplicate win over a stale unverified one that arrived first", () => {
-    // First-wins would report the provider the user is actually signed in with
-    // as "Not finished" and offer to finish a connection that is already done.
     const connections = deriveSignInMethods({
       accounts: [
         githubAccount({ username: "stale", verificationStatus: UNVERIFIED }),

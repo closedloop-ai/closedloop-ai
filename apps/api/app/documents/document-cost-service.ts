@@ -1,37 +1,44 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
-import { DocumentType } from "@repo/api/src/types/document";
 import {
-  DOCUMENT_COST_BATCH_SIZE,
+  DOCUMENT_COST_SUBTYPES,
   type DocumentCost,
+  type DocumentCostScope,
   type DocumentCostsRequest,
   type DocumentCostsResponse,
+  type DocumentCostWindow,
   documentCostsResponseSchema,
 } from "@repo/api/src/types/document-costs";
+import { type Prisma, withDb } from "@repo/database";
 import {
-  DOCUMENT_METRIC_TREND_DAYS,
-  documentMetricTrendStart,
-} from "@repo/api/src/types/document-list-summary";
-import { RELATED_SESSION_ELIGIBLE_KINDS } from "@repo/api/src/types/provenance-relationship";
-import { TokenCostCompleteness } from "@repo/api/src/types/token-cost-provenance";
-import { Prisma, withDb } from "@repo/database";
-import { log } from "@repo/observability/log";
+  type ForeignOrganizationSession,
+  ForeignOrganizationSessionError,
+} from "@/app/agent-sessions/service/attribution/session-allocation-copies";
 import {
-  classifySessionLinkKind,
-  sessionProvenanceLinkWhere,
-} from "@/app/agent-sessions/service/provenance-eligibility";
-import { chunksOf } from "@/lib/chunks-of";
-import { toNumber } from "@/lib/prisma-number";
+  DOCUMENT_COST_ATTRIBUTION_CONTRACT_VERSION,
+  readDocumentWritingEvidence,
+  type SessionShares,
+} from "./document-cost-allocation";
 import {
   aggregateCostTrendlines,
+  type CopyShare,
+  costTrendlinesOf,
+  type DocumentCostCoverageSummary,
   type DocumentCostPopulation,
   foldDocumentCost,
   foldDocumentTrendline,
+  foldLogicalSessionShare,
   InvalidCostEvidenceReason,
+  reportInvalidCostEvidence,
   summarizeCostCoverage,
+  unknownTrendline,
 } from "./document-cost-coverage";
+import {
+  readScopedCostCensus,
+  readScopedCostDailyCensus,
+} from "./document-cost-scoped-statement";
+import { readStoredSessionShares } from "./document-cost-stored-shares";
 
 export const documentCostService = {
-  /** Costs for the requested document ids. */
   read(
     organizationId: string,
     request: Omit<DocumentCostsRequest, "scope">
@@ -39,10 +46,6 @@ export const documentCostService = {
     return readCostBatch(organizationId, request, new Date());
   },
 
-  /**
-   * ISS-12600: costs over a scoped population the caller resolved from the
-   * request's scope in one snapshot (`documentCostScopeService`).
-   */
   readPopulation(
     organizationId: string,
     request: DocumentCostsRequest,
@@ -51,168 +54,55 @@ export const documentCostService = {
   ): Promise<DocumentCostsResponse> {
     return readScopedCosts(organizationId, request, now, artifactIds);
   },
+
+  readSessionShares: readDocumentSessionShares,
+
+  readAggregate(
+    organizationId: string,
+    request: DocumentCostsRequest,
+    populationSql: Prisma.Sql,
+    now: Date
+  ): Promise<DocumentCostsResponse> {
+    return readAggregateCosts(organizationId, request, populationSql, now);
+  },
 };
 
-/** Every document id `where` matches, read in id-ordered pages. */
-export async function readDocumentCostPopulation(
-  where: Prisma.ArtifactWhereInput
-): Promise<string[]> {
-  const ids: string[] = [];
-  let afterId: string | undefined;
-  while (true) {
-    const page = await withDb((db) =>
-      db.artifact.findMany({
-        where,
-        select: { id: true },
-        orderBy: { id: "asc" },
-        take: DOCUMENT_COST_BATCH_SIZE,
-        ...(afterId ? { cursor: { id: afterId }, skip: 1 } : {}),
-      })
-    );
-    ids.push(...page.map((row) => row.id));
-    afterId = page.at(-1)?.id;
-    if (page.length < DOCUMENT_COST_BATCH_SIZE) {
-      return ids;
-    }
-  }
+export function aggregatesFromPredicate(
+  scope: DocumentCostScope | undefined
+): boolean {
+  return scope !== undefined && scope.artifactIds === undefined;
 }
 
-async function readCostBatch(
+async function readAggregateCosts(
   organizationId: string,
   request: DocumentCostsRequest,
+  populationSql: Prisma.Sql,
   now: Date
 ): Promise<DocumentCostsResponse> {
-  const evidence = await collectCostEvidence(organizationId, request, now);
-  foldDocuments(evidence);
+  const { summary, foreignWriterCount, foreignPointerCount } =
+    await readScopedCostCensus(organizationId, populationSql, request);
+  const days = await readScopedCostDailyCensus(
+    organizationId,
+    populationSql,
+    now
+  );
+  failOnForeignOrganization(organizationId, [
+    [InvalidCostEvidenceReason.ForeignOrganizationWriter, foreignWriterCount],
+    [
+      InvalidCostEvidenceReason.ForeignOrganizationCopyPointer,
+      foreignPointerCount,
+    ],
+  ]);
   return documentCostsResponseSchema.parse({
-    trendlines: aggregateEvidenceTrendlines(now, evidence),
-    sessionCosts: sessionCostRows(evidence),
-    artifacts: artifactCostRows(evidence),
+    artifacts: [],
+    attributionContractVersion: DOCUMENT_COST_ATTRIBUTION_CONTRACT_VERSION,
+    trendlines: costTrendlinesOf(now, days),
+    ...costSummaryResponseFields(summary),
   });
 }
 
-async function readSessionCosts(
-  organizationId: string,
-  sessionIds: string[],
-  window: DocumentCostsRequest,
-  evidence: CostEvidence,
-  now: Date
-) {
-  const where: Prisma.SessionDetailWhereInput = {
-    artifactId: { in: sessionIds },
-    artifact: { is: { organizationId } },
-  };
-  const sessions = await withDb((db) =>
-    db.sessionDetail.findMany({
-      where,
-      select: {
-        artifactId: true,
-        inputTokens: true,
-        outputTokens: true,
-        cacheReadTokens: true,
-        cacheWriteTokens: true,
-        estimatedCost: true,
-      },
-    })
-  );
-  const eventWhere: Prisma.AgentSessionTokenEventWhereInput = {
-    agentSessionId: { in: sessionIds },
-    session: { is: where },
-  };
-  // Lifetime counters establish coverage only. They never contribute dollars.
-  const coverage = await withDb((db) =>
-    db.agentSessionTokenEvent.groupBy({
-      by: ["agentSessionId"],
-      where: eventWhere,
-      _sum: {
-        inputTokens: true,
-        outputTokens: true,
-        cacheReadTokens: true,
-        cacheWriteTokens: true,
-      },
-    })
-  );
-  const windowed = await withDb((db) =>
-    db.agentSessionTokenEvent.groupBy({
-      by: ["agentSessionId", "costCompleteness"],
-      where: {
-        ...eventWhere,
-        eventCreatedAt: {
-          ...(window.startDate ? { gte: new Date(window.startDate) } : {}),
-          ...(window.endDate ? { lt: new Date(window.endDate) } : {}),
-        },
-      },
-      _sum: { estimatedCost: true },
-      _min: { estimatedCost: true },
-      _count: { _all: true, estimatedCost: true },
-    })
-  );
-  const coverageById = new Map(
-    coverage.map((row) => [row.agentSessionId, row._sum])
-  );
-  const windowCosts = foldWindowCosts(organizationId, windowed);
-  const daily = await readDailySessionCosts(organizationId, sessionIds, now);
-  for (const session of sessions) {
-    const hasCoverage = sessionHasCoverage(
-      organizationId,
-      session,
-      coverageById.get(session.artifactId)
-    );
-    evidence.trends.set(
-      session.artifactId,
-      sessionTrendline(hasCoverage, daily.get(session.artifactId))
-    );
-    if (hasCoverage) {
-      const cost = windowCosts.has(session.artifactId)
-        ? windowCosts.get(session.artifactId)
-        : 0;
-      evidence.costs.set(session.artifactId, cost);
-    } else {
-      evidence.costs.set(session.artifactId, undefined);
-    }
-  }
-}
-
-const TOKEN_COUNTERS = [
-  "inputTokens",
-  "outputTokens",
-  "cacheReadTokens",
-  "cacheWriteTokens",
-] as const;
-
-async function readScopedCosts(
-  organizationId: string,
-  request: DocumentCostsRequest,
-  now: Date,
-  artifactIds: readonly string[]
-): Promise<DocumentCostsResponse> {
-  const population = emptyCostEvidence([], new Map());
-  for (const pageIds of chunksOf(artifactIds, DOCUMENT_COST_BATCH_SIZE)) {
-    mergeCostEvidence(
-      population,
-      await collectCostEvidence(
-        organizationId,
-        {
-          artifactIds: pageIds,
-          startDate: request.startDate,
-          endDate: request.endDate,
-        },
-        now,
-        pageIds
-      )
-    );
-  }
-  // One fold over the merged pages, so a session re-read on a later page
-  // cannot leave documents folded from different evidence.
-  foldDocuments(population);
-  const summary = summarizeCostCoverage(
-    population,
-    (artifactId) => population.documentCosts.get(artifactId),
-    (sessionId) => population.costs.get(sessionId)
-  );
-  return documentCostsResponseSchema.parse({
-    ...exactCostEvidence(request, population),
-    trendlines: aggregateEvidenceTrendlines(now, population),
+function costSummaryResponseFields(summary: DocumentCostCoverageSummary) {
+  return {
     coverage: summary.coverage,
     ...optionalCost("totalEstimatedCost", summary.total),
     ...optionalCost("medianEstimatedCost", summary.median),
@@ -224,144 +114,56 @@ async function readScopedCosts(
       "measuredSubsetMedianEstimatedCost",
       summary.measuredSubsetMedian
     ),
-  });
-}
-
-/**
- * UTC event activity for the same sessions over the sparkline's own 14 days;
- * coverage is checked by the caller. The list's date window bounds the totals,
- * not this read, so no bin outside the window reads as a measured zero.
- */
-async function readDailySessionCosts(
-  organizationId: string,
-  sessionIds: string[],
-  now: Date
-) {
-  const start = documentMetricTrendStart(now);
-  const trends = new Map(sessionIds.map((id) => [id, zeroTrendline()]));
-  if (sessionIds.length === 0) {
-    return trends;
-  }
-  const bins = await withDb((db) =>
-    db.$queryRaw<DailyCostBin[]>(
-      dailySessionCostsSql(organizationId, sessionIds, start, now)
-    )
-  );
-  for (const bin of bins) {
-    addDailyCost(trends, bin, organizationId);
-  }
-  return trends;
-}
-
-function zeroTrendline(): (number | null)[] {
-  return new Array(DOCUMENT_METRIC_TREND_DAYS).fill(0);
-}
-
-function unknownTrendline(): (number | null)[] {
-  return new Array(DOCUMENT_METRIC_TREND_DAYS).fill(null);
-}
-
-function sessionTrendline(
-  covered: boolean,
-  daily: (number | null)[] | undefined
-) {
-  return covered ? (daily ?? zeroTrendline()) : unknownTrendline();
-}
-
-function addDailyCost(
-  trends: Map<string, (number | null)[]>,
-  bin: DailyCostBin,
-  organizationId: string
-) {
-  const values = trends.get(bin.agentSessionId);
-  if (!values || bin.day < 0 || bin.day >= values.length) {
-    return;
-  }
-  if (bin.invalidEventId !== null) {
-    reportInvalidCostEvidence(organizationId, {
-      tokenEventId: bin.invalidEventId,
-    });
-    values[bin.day] = null;
-    return;
-  }
-  if (!bin.measured || bin.cost === null) {
-    values[bin.day] = null;
-    return;
-  }
-  values[bin.day] = toNumber(bin.cost);
-}
-
-function exactCostEvidence(
-  request: DocumentCostsRequest,
-  evidence: CostEvidence
-) {
-  if (request.scope?.artifactIds === undefined) {
-    return { artifacts: [] };
-  }
-  return {
-    artifacts: artifactCostRows(evidence),
-    sessionCosts: sessionCostRows(evidence),
   };
 }
 
-type DailyCostBin = {
-  agentSessionId: string;
-  day: number;
-  cost: Prisma.Decimal | null;
-  measured: boolean;
-  invalidEventId: string | null;
-};
-
-/**
- * One row per session per UTC day. `measured` is false when any event that day
- * is not Complete or is unpriced; COALESCE keeps a NULL completeness from being
- * skipped by BOOL_AND. Org isolation enters through session_detail → artifacts,
- * as token events carry no organization of their own.
- */
-function dailySessionCostsSql(
+async function readCostBatch(
   organizationId: string,
-  sessionIds: string[],
-  start: Date,
+  request: DocumentCostsRequest,
   now: Date
-): Prisma.Sql {
-  const startAt = start.toISOString();
-  return Prisma.sql`
-    SELECT
-      e.agent_session_id::text AS "agentSessionId",
-      FLOOR(
-        EXTRACT(EPOCH FROM (e.event_created_at - ${startAt}::timestamp)) / 86400
-      )::int AS day,
-      SUM(e.estimated_cost) AS cost,
-      BOOL_AND(
-        COALESCE(
-          e.cost_completeness = ${TokenCostCompleteness.Complete}
-            AND e.estimated_cost IS NOT NULL,
-          false
-        )
-      ) AS measured,
-      MIN(e.id::text) FILTER (
-        WHERE e.cost_completeness = ${TokenCostCompleteness.Complete}
-          AND (
-            e.estimated_cost < 0
-            OR e.estimated_cost = 'NaN'::numeric
-          )
-      ) AS "invalidEventId"
-    FROM agent_session_token_events e
-    JOIN session_detail sd ON sd.artifact_id = e.agent_session_id
-    JOIN artifacts a
-      ON a.id = sd.artifact_id
-      AND a.organization_id = ${organizationId}::uuid
-    WHERE e.agent_session_id = ANY(${sessionIds}::uuid[])
-      AND e.event_created_at >= ${startAt}::timestamp
-      AND e.event_created_at < ${now.toISOString()}::timestamp
-    GROUP BY 1, 2
-  `;
+): Promise<DocumentCostsResponse> {
+  const evidence = await collectCostEvidence(organizationId, request);
+  await allocateWriters(organizationId, request, now, evidence);
+  foldDocuments(evidence);
+  return documentCostsResponseSchema.parse({
+    attributionContractVersion: DOCUMENT_COST_ATTRIBUTION_CONTRACT_VERSION,
+    trendlines: aggregateEvidenceTrendlines(now, evidence),
+    sessionCosts: legacySessionCostRows(evidence),
+    artifacts: artifactCostRows(evidence),
+    ...costSummaryFields(evidence),
+  });
+}
+
+async function readScopedCosts(
+  organizationId: string,
+  request: DocumentCostsRequest,
+  now: Date,
+  artifactIds: readonly string[]
+): Promise<DocumentCostsResponse> {
+  const ids = [...artifactIds];
+  const population = await collectCostEvidence(
+    organizationId,
+    {
+      artifactIds: ids,
+      startDate: request.startDate,
+      endDate: request.endDate,
+    },
+    ids
+  );
+  await allocateWriters(organizationId, request, now, population);
+  foldDocuments(population);
+  return documentCostsResponseSchema.parse({
+    artifacts: artifactCostRows(population),
+    sessionCosts: legacySessionCostRows(population),
+    attributionContractVersion: DOCUMENT_COST_ATTRIBUTION_CONTRACT_VERSION,
+    trendlines: aggregateEvidenceTrendlines(now, population),
+    ...costSummaryFields(population),
+  });
 }
 
 async function collectCostEvidence(
   organizationId: string,
   request: DocumentCostsRequest,
-  now: Date,
   scopedArtifactIds?: string[]
 ): Promise<CostEvidence> {
   const artifacts = scopedArtifactIds
@@ -372,195 +174,140 @@ async function collectCostEvidence(
             organizationId,
             id: { in: [...new Set(request.artifactIds)] },
             type: ArtifactType.Document,
-            subtype: {
-              in: [
-                DocumentType.Prd,
-                DocumentType.ImplementationPlan,
-                DocumentType.Doc,
-                DocumentType.Feature,
-              ],
-            },
+            subtype: { in: [...DOCUMENT_COST_SUBTYPES] },
           },
           select: { id: true },
         })
       );
   const artifactIds = artifacts.map((artifact) => artifact.id);
-  const links =
-    artifactIds.length === 0
-      ? []
-      : await withDb((db) =>
-          db.artifactLink.findMany({
-            where: sessionProvenanceLinkWhere(
-              organizationId,
-              artifactIds,
-              RELATED_SESSION_ELIGIBLE_KINDS
-            ),
-            select: {
-              sourceId: true,
-              targetId: true,
-              linkType: true,
-              branchParticipation: true,
-              metadata: true,
-            },
-          })
-        );
-  const sessionsByArtifact = new Map(
-    artifactIds.map((id) => [id, new Set<string>()])
+  const writing = await readWritingEvidenceOrReport(
+    organizationId,
+    artifactIds
   );
-  for (const link of links) {
-    if (
-      RELATED_SESSION_ELIGIBLE_KINDS.includes(classifySessionLinkKind(link))
-    ) {
-      sessionsByArtifact.get(link.targetId)?.add(link.sourceId);
-    }
-  }
-  const evidence = emptyCostEvidence(artifactIds, sessionsByArtifact);
-  // Serial chunks bound both the IN predicates and pool acquisition.
-  for (const chunk of chunksOf(
-    populationSessionIds(evidence),
-    DOCUMENT_COST_BATCH_SIZE
-  )) {
-    await readSessionCosts(organizationId, chunk, request, evidence, now);
+  const sessionsByArtifact = new Map(
+    artifactIds.map((id) => [
+      id,
+      writing.writersByArtifact.get(id) ?? new Set<string>(),
+    ])
+  );
+  const evidence = emptyCostEvidence(
+    artifactIds,
+    sessionsByArtifact,
+    writing.logicalSessionByRecord
+  );
+  for (const artifactId of writing.unattributedArtifactIds) {
+    evidence.unattributed.add(artifactId);
   }
   return evidence;
 }
 
-/** Folds each document's cost and daily spend once for every consumer. */
+async function allocateWriters(
+  organizationId: string,
+  window: DocumentCostWindow,
+  now: Date,
+  evidence: CostEvidence
+) {
+  evidence.shares = await readStoredSessionShares(
+    organizationId,
+    populationSessionIds(evidence),
+    evidence.artifactIds,
+    window,
+    now
+  );
+}
+
 function foldDocuments(evidence: CostEvidence) {
   for (const artifactId of evidence.artifactIds) {
-    const sessions = evidence.sessionsByArtifact.get(artifactId) ?? new Set();
+    const logicalSessions = logicalSessionRecords(evidence, artifactId);
+    const logicalShare = (
+      logicalId: string,
+      day: number | typeof WINDOW_TOTAL
+    ) =>
+      foldLogicalSessionShare(
+        (logicalSessions.get(logicalId) ?? []).map((record) =>
+          sessionShare(evidence, record, artifactId, day)
+        )
+      );
+    const unattributed = evidence.unattributed.has(artifactId);
     evidence.documentCosts.set(
       artifactId,
-      foldDocumentCost(sessions, (sessionId) => evidence.costs.get(sessionId))
+      unattributed
+        ? undefined
+        : foldDocumentCost(logicalSessions.keys(), (logicalId) =>
+            logicalShare(logicalId, WINDOW_TOTAL)
+          )
     );
     evidence.documentTrends.set(
       artifactId,
-      foldDocumentTrendline(sessions, evidence.trends)
+      unattributed
+        ? unknownTrendline()
+        : foldDocumentTrendline(logicalSessions.keys(), logicalShare)
     );
   }
 }
 
-function foldWindowCosts(
+function sessionShare(
+  evidence: CostEvidence,
+  sessionId: string,
+  artifactId: string,
+  day: number | typeof WINDOW_TOTAL
+): CopyShare {
+  const windows = evidence.shares.get(sessionId);
+  if (!windows) {
+    return;
+  }
+  const shares = windows[day === WINDOW_TOTAL ? 0 : day + 1];
+  const share = shares.get(artifactId);
+  return share === undefined ? 0 : share;
+}
+
+function failOnForeignOrganization(
   organizationId: string,
-  rows: WindowedCostRow[]
-): Map<string, number | undefined> {
-  const windowCosts = new Map<string, number | undefined>();
-  for (const row of rows) {
-    const complete = row.costCompleteness === TokenCostCompleteness.Complete;
-    const missingPrice = row._count.estimatedCost !== row._count._all;
-    const sum = toNumber(row._sum.estimatedCost);
-    // Checked over the priced events alone, so a missing price elsewhere in
-    // the window cannot hide a known-corrupt one; the total stays unknown.
-    const invalid =
-      complete &&
-      (!Number.isFinite(sum) || toNumber(row._min.estimatedCost) < 0);
-    if (invalid) {
+  counts: readonly (readonly [ForeignOrganizationSession, number])[]
+) {
+  for (const [reason, foreignRecordCount] of counts) {
+    if (foreignRecordCount > 0) {
+      reportInvalidCostEvidence(organizationId, { reason, foreignRecordCount });
+      throw new ForeignOrganizationSessionError(reason, foreignRecordCount);
+    }
+  }
+}
+
+async function readWritingEvidenceOrReport(
+  organizationId: string,
+  artifactIds: readonly string[]
+) {
+  try {
+    return await readDocumentWritingEvidence(organizationId, artifactIds);
+  } catch (error) {
+    if (error instanceof ForeignOrganizationSessionError) {
       reportInvalidCostEvidence(organizationId, {
-        agentSessionId: row.agentSessionId,
-        reason: InvalidCostEvidenceReason.WindowCost,
+        reason: error.reason,
+        foreignRecordCount: error.count,
       });
     }
-    if (
-      !complete ||
-      missingPrice ||
-      invalid ||
-      (windowCosts.has(row.agentSessionId) &&
-        windowCosts.get(row.agentSessionId) === undefined)
-    ) {
-      windowCosts.set(row.agentSessionId, undefined);
-    } else {
-      windowCosts.set(
-        row.agentSessionId,
-        (windowCosts.get(row.agentSessionId) ?? 0) + sum
-      );
-    }
+    throw error;
   }
-  return windowCosts;
-}
-
-function sessionHasCoverage(
-  organizationId: string,
-  session: SessionCounters & {
-    artifactId: string;
-    estimatedCost: Prisma.Decimal | null;
-  },
-  held: Partial<Record<TokenCounter, bigint | null>> | undefined
-): boolean {
-  const negative = TOKEN_COUNTERS.find(
-    (key) => session[key] < 0n || (held?.[key] ?? 0n) < 0n
-  );
-  if (negative !== undefined) {
-    reportInvalidCostEvidence(organizationId, {
-      agentSessionId: session.artifactId,
-      reason: InvalidCostEvidenceReason.NegativeTokenCounter,
-      tokenCounter: negative,
-    });
-    return false;
-  }
-  const covered = TOKEN_COUNTERS.every(
-    (key) => (held?.[key] ?? 0n) === session[key]
-  );
-  const noTokenEvidence =
-    held === undefined &&
-    (session.estimatedCost === null || toNumber(session.estimatedCost) > 0);
-  return covered && !noTokenEvidence;
-}
-
-/**
- * Routes impossible cost evidence to the existing monitored log event. Each
- * detecting read logs on its own, so one bad event can log from both the
- * window and the daily read.
- */
-function reportInvalidCostEvidence(
-  organizationId: string,
-  details:
-    | { tokenEventId: string }
-    | {
-        agentSessionId: string;
-        reason: InvalidCostEvidenceReason;
-        tokenCounter?: TokenCounter;
-      }
-) {
-  log.error("[document-cost] Invalid token-event cost", {
-    organizationId,
-    ...details,
-  });
 }
 
 function emptyCostEvidence(
   artifactIds: string[],
-  sessionsByArtifact: Map<string, Set<string>>
+  sessionsByArtifact: Map<string, Set<string>>,
+  logicalSessionByRecord: Map<string, string>
 ): CostEvidence {
   return {
     artifactIds,
     sessionsByArtifact,
-    costs: new Map(),
-    trends: new Map(),
+    logicalSessionByRecord,
+    unattributed: new Set(),
+    shares: new Map(),
     documentCosts: new Map(),
     documentTrends: new Map(),
   };
 }
 
-function mergeCostEvidence(target: CostEvidence, page: CostEvidence) {
-  target.artifactIds.push(...page.artifactIds);
-  for (const [artifactId, sessions] of page.sessionsByArtifact) {
-    target.sessionsByArtifact.set(artifactId, sessions);
-  }
-  for (const [sessionId, cost] of page.costs) {
-    target.costs.set(sessionId, cost);
-  }
-  for (const [sessionId, trend] of page.trends) {
-    target.trends.set(sessionId, trend);
-  }
-}
-
 function aggregateEvidenceTrendlines(now: Date, evidence: CostEvidence) {
-  return aggregateCostTrendlines(
-    now,
-    evidence,
-    evidence.trends,
-    evidence.documentTrends
-  );
+  return aggregateCostTrendlines(now, evidence, evidence.documentTrends);
 }
 
 function populationSessionIds(population: DocumentCostPopulation): string[] {
@@ -584,15 +331,14 @@ function artifactCostRows(evidence: CostEvidence): DocumentCost[] {
   });
 }
 
-function sessionCostRows(evidence: CostEvidence) {
-  return populationSessionIds(evidence).map((sessionId) => {
-    const totalEstimatedCost = evidence.costs.get(sessionId);
-    return {
-      sessionId,
-      trendline: evidence.trends.get(sessionId) ?? unknownTrendline(),
-      ...(totalEstimatedCost === undefined ? {} : { totalEstimatedCost }),
-    };
-  });
+function legacySessionCostRows(evidence: CostEvidence) {
+  return artifactCostRows(evidence).map((row) => ({
+    sessionId: row.artifactId,
+    trendline: row.trendline,
+    ...(row.totalEstimatedCost === undefined
+      ? {}
+      : { totalEstimatedCost: row.totalEstimatedCost }),
+  }));
 }
 
 function optionalCost<K extends OptionalCostKey>(
@@ -614,19 +360,66 @@ type OptionalCostKey =
   | "measuredSubsetMedianEstimatedCost";
 
 type CostEvidence = DocumentCostPopulation & {
-  costs: Map<string, number | undefined>;
-  trends: Map<string, (number | null)[]>;
+  logicalSessionByRecord: Map<string, string>;
+  unattributed: Set<string>;
+  shares: SessionShares;
   documentCosts: Map<string, number | undefined>;
   documentTrends: Map<string, (number | null)[]>;
 };
 
-type TokenCounter = (typeof TOKEN_COUNTERS)[number];
-type SessionCounters = Record<TokenCounter, bigint>;
+const WINDOW_TOTAL = "window";
 
-type WindowedCostRow = {
-  agentSessionId: string;
-  costCompleteness: string | null;
-  _sum: { estimatedCost: Prisma.Decimal | null };
-  _min: { estimatedCost: Prisma.Decimal | null };
-  _count: { _all: number; estimatedCost: number };
+function costSummaryFields(population: CostEvidence) {
+  return costSummaryResponseFields(
+    summarizeCostCoverage(population, (artifactId) =>
+      population.documentCosts.get(artifactId)
+    )
+  );
+}
+
+async function readDocumentSessionShares(
+  organizationId: string,
+  documentId: string
+): Promise<DocumentSessionShares | null> {
+  const now = new Date();
+  const evidence = await collectCostEvidence(organizationId, {
+    artifactIds: [documentId],
+  });
+  if (!evidence.artifactIds.includes(documentId)) {
+    return null;
+  }
+  await allocateWriters(organizationId, {}, now, evidence);
+  foldDocuments(evidence);
+  const records = evidence.sessionsByArtifact.get(documentId) ?? new Set();
+  return {
+    totalUsd: evidence.documentCosts.get(documentId),
+    shareByRecord: new Map(
+      [...records].map((record) => [
+        record,
+        sessionShare(evidence, record, documentId, WINDOW_TOTAL),
+      ])
+    ),
+  };
+}
+
+export type DocumentSessionShares = {
+  totalUsd: number | undefined;
+  shareByRecord: Map<string, CopyShare>;
 };
+
+function logicalSessionRecords(
+  evidence: CostEvidence,
+  artifactId: string
+): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const record of evidence.sessionsByArtifact.get(artifactId) ?? []) {
+    const logicalId = evidence.logicalSessionByRecord.get(record) ?? record;
+    const group = groups.get(logicalId);
+    if (group) {
+      group.push(record);
+    } else {
+      groups.set(logicalId, [record]);
+    }
+  }
+  return groups;
+}

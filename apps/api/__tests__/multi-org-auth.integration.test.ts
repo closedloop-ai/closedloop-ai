@@ -6,14 +6,12 @@ import {
   createTestOrganization,
 } from "./utils/db-helpers";
 
-// Skip integration tests if no DATABASE_URL is configured
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
 describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
   it("creates same clerkId user in two orgs with different user IDs", async () => {
     await autoRollbackTransaction(async () => {
-      // Create two test organizations
       const orgA = await createTestOrganization({
         clerkId: "org_multi_test_a",
         slug: "multi-org-a",
@@ -27,7 +25,6 @@ describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
 
       const sharedClerkId = "clerk_shared_user_123";
 
-      // Create same clerkId user in both orgs via upsertByClerkIdAndOrg
       const userInOrgA = await usersService.upsertByClerkIdAndOrg({
         clerkId: sharedClerkId,
         organizationId: orgA,
@@ -44,20 +41,16 @@ describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
         lastName: "User",
       });
 
-      // Verify different user IDs
       expect(userInOrgA.id).toBeDefined();
       expect(userInOrgB.id).toBeDefined();
       expect(userInOrgA.id).not.toBe(userInOrgB.id);
 
-      // Verify correct organizationId
       expect(userInOrgA.organizationId).toBe(orgA);
       expect(userInOrgB.organizationId).toBe(orgB);
 
-      // Verify both are active
       expect(userInOrgA.active).toBe(true);
       expect(userInOrgB.active).toBe(true);
 
-      // Verify can find each user by clerkId + org
       const foundA = await usersService.findByClerkIdAndOrg(
         sharedClerkId,
         orgA
@@ -74,7 +67,6 @@ describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
 
   it("deactivates user in one org without affecting other org", async () => {
     await autoRollbackTransaction(async () => {
-      // Create two test organizations
       const orgA = await createTestOrganization({
         clerkId: "org_deactivate_test_a",
         slug: "deactivate-org-a",
@@ -88,7 +80,6 @@ describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
 
       const sharedClerkId = "clerk_deactivate_test_456";
 
-      // Create same clerkId user in both orgs
       const userInOrgA = await usersService.upsertByClerkIdAndOrg({
         clerkId: sharedClerkId,
         organizationId: orgA,
@@ -105,21 +96,17 @@ describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
         lastName: "Test",
       });
 
-      // Verify both are initially active
       expect(userInOrgA.active).toBe(true);
       expect(userInOrgB.active).toBe(true);
 
-      // Deactivate user in org A only
       await usersService.deactivateByClerkIdAndOrg(sharedClerkId, orgA);
 
-      // Verify org A user is deactivated
       const foundA = await usersService.findByClerkIdAndOrg(
         sharedClerkId,
         orgA
       );
       expect(foundA?.active).toBe(false);
 
-      // Verify org B user remains active
       const foundB = await usersService.findByClerkIdAndOrg(
         sharedClerkId,
         orgB
@@ -138,7 +125,6 @@ describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
 
       const sharedClerkId = "clerk_concurrent_test_789";
 
-      // Run concurrent upserts via Promise.all
       const [user1, user2, user3] = await Promise.all([
         usersService.upsertByClerkIdAndOrg({
           clerkId: sharedClerkId,
@@ -163,7 +149,6 @@ describe.skipIf(!hasDatabase)("Multi-Organization Auth Integration", () => {
         }),
       ]);
 
-      // Verify all return same user ID (idempotency)
       expect(user1.id).toBe(user2.id);
       expect(user2.id).toBe(user3.id);
       expect(user1.organizationId).toBe(testOrgId);

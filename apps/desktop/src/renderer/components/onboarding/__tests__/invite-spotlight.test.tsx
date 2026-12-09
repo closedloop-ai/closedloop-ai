@@ -2,20 +2,32 @@
  * ISS-5489 (PLN-1694 M2): the invite spotlight, mounted in the real shell.
  *
  * `should-show-invite-spotlight.test.ts` owns the decision table; this suite
- * owns what the predicate cannot see — WHICH control the pop-up hangs off at
- * each breakpoint, that "Maybe later" is written to disk and therefore survives
- * a relaunch, and that "Invite your team" reaches the real dialog.
- *
- * The anchor assertions are structural rather than positional: jsdom has no
- * layout, so "anchored correctly" is checked as "the anchor element actually
- * contains the control it is supposed to point at". That is the property a
- * naive port breaks — pointing at the sidebar item below 768px, where the whole
- * sidebar is an unmounted offcanvas sheet.
+ * owns what the predicate cannot see — WHERE the nudge draws (ISS-14699: an
+ * inline card in the sidebar footer, never a floating pop-up over the topbar),
+ * that it waits unanswered while the sidebar is off screen, that "Maybe later"
+ * is written to disk and therefore survives a relaunch, that "Invite your
+ * team" reaches the real dialog, and that it never stacks under the Getting
+ * started card's own "Invite teammates" step.
  */
 
 import { SidebarProvider } from "@closedloop-ai/design-system/components/ui/sidebar";
-import { WORKSPACE_MENU_TRIGGER_LABEL } from "@repo/api/src/types/workspace-menu";
-import { WORKSPACE_MENU_INVITE_ENTRY_FLAG_KEY } from "@repo/api/src/types/workspace-menu-invite-entry-flag";
+import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
+import {
+  OnboardingRestoreOutcome,
+  serializeOnboardingState,
+} from "@repo/api/src/types/onboarding-persistence";
+import {
+  AccountStatus,
+  KnownFlag,
+  OnboardingPhase,
+  OrganizationMembership,
+  PendingOnboardingStep,
+} from "@repo/api/src/types/onboarding-phase";
+import { WorkspaceExperience } from "@repo/api/src/types/workspace-experience";
+import {
+  GETTING_STARTED_CARD_LABEL,
+  GETTING_STARTED_STEP_CONTENT,
+} from "@repo/app/onboarding/components/getting-started-card-shell";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
@@ -55,15 +67,46 @@ import {
   INVITE_SPOTLIGHT_BODY,
   INVITE_SPOTLIGHT_DISMISS_LABEL,
   INVITE_SPOTLIGHT_INVITE_LABEL,
+  INVITE_SPOTLIGHT_TITLE,
   InviteSpotlightProvider,
 } from "../invite-spotlight";
+
+/**
+ * The server's guided run, when a case supplies one. Unset, the real hook
+ * answers, which is what every case before ISS-14699's hide rule ran against.
+ * The real hook is always CALLED so hook order never depends on the case.
+ */
+const guidedRun = vi.hoisted(() => ({
+  snapshot: undefined as GuidedOnboardingSnapshot | undefined,
+}));
+
+vi.mock(
+  "@repo/app/onboarding/hooks/use-guided-onboarding",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@repo/app/onboarding/hooks/use-guided-onboarding")
+      >();
+    return {
+      ...actual,
+      useGuidedOnboardingSnapshot: (
+        ...args: Parameters<typeof actual.useGuidedOnboardingSnapshot>
+      ) => {
+        const result = actual.useGuidedOnboardingSnapshot(...args);
+        return guidedRun.snapshot
+          ? { ...result, data: guidedRun.snapshot, isLoading: false }
+          : result;
+      },
+    };
+  }
+);
 
 const ORG_ID = "org_acme";
 const USER_ID = "user_1";
 const INVITE_LABEL = "Invite your team";
 const SIDEBAR_TOGGLE_LABEL = /sidebar$/i;
-const ANCHOR_SELECTOR = '[data-slot="popover-anchor"]';
 const POPOVER_SELECTOR = '[data-slot="popover-content"]';
+const SIDEBAR_FOOTER_SELECTOR = '[data-sidebar="footer"]';
 const SIDEBAR_MENU_BUTTON_SELECTOR = '[data-sidebar="menu-button"]';
 const DESKTOP_WIDTH = 1280;
 const MOBILE_WIDTH = 500;
@@ -74,7 +117,6 @@ const CONSENTED: SyncConsentRecord = {
   tier: "metadata",
 };
 
-/** A pre-ISS-5489 answer, honored for every org — so a second identity is nudged too. */
 const UNBOUND_CONSENT: SyncConsentRecord = {
   bound: false,
   organizationId: null,
@@ -121,11 +163,6 @@ function setViewportWidth(width: number) {
   });
 }
 
-/**
- * Both reads are counted, not merely stubbed. They are the only settle signals
- * this shell has — an "it did not appear" assertion taken before the consent
- * record has been read proves nothing.
- */
 const bridge = {
   getDesktopAuthState: vi.fn(),
   getDesktopIdentity: vi.fn(),
@@ -133,14 +170,8 @@ const bridge = {
   onDesktopAuthStateChanged: vi.fn(),
 };
 
-/** The auth provider's push channel, captured so a test can switch identities. */
 let pushAuthState: ((state: unknown) => void) | null = null;
 
-/**
- * What `GET /desktop/identity` answers for the case being run. A case that wants
- * the UNREADABLE standing sets this to `null` before rendering; the default is a
- * readable identity, which is the `Ready` menu the ISS-10362 cases describe.
- */
 let identityResult: () => {
   organizationName: string | null;
   userName: string | null;
@@ -162,12 +193,7 @@ function stubBridge(
       userId: USER_ID,
     })
   );
-  // ISS-11247: a THIRD settle signal, and it decides which host the nudge hangs
-  // off. `useDesktopIdentity` settles an absent bridge read to
-  // `{identity: null, isResolved: true}`, which the workspace menu reads as
-  // `Error` — so without this the menu could never be `Ready`, the footer keeps
-  // its own invite row, and every case below would silently be asserting the
-  // footer-anchored shape while its name says workspace trigger.
+
   bridge.getDesktopIdentity = vi.fn(() => Promise.resolve(identityResult()));
   bridge.getSyncConsentRecord = vi.fn(
     readRecord ?? (() => Promise.resolve(record))
@@ -186,27 +212,22 @@ function stubBridge(
 }
 
 beforeEach(() => {
-  // Process-wide and keyed by user id, so one case's settled identity seeds the
-  // next case's FIRST render synchronously and an unreadable-identity case would
-  // pass or fail on run order.
   resetDesktopIdentityCacheForTests();
   identityResult = () => ({
     organizationName: "Closedloop",
     userName: "Ada Lovelace",
     email: "ada@closedloop.ai",
   });
-  // The renderer test env ships no real `localStorage`, and the dismissal flag
-  // is half the subject here — unbacked, `writeFlag` no-ops through its own
-  // null guard and the relaunch case would pass for the wrong reason.
+
   stubLocalStorage();
   setViewportWidth(DESKTOP_WIDTH);
   stubBridge();
+  guidedRun.snapshot = undefined;
 });
 
 afterEach(() => {
   cleanup();
-  // Module-level store: a case that leaves the takeover up would withhold the
-  // nudge from every case after it, in file order only.
+
   setBlockingOnboardingModalOpen(false);
   Reflect.deleteProperty(window, "desktopApi");
   if (innerWidthDescriptor) {
@@ -216,21 +237,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderShell({
-  sidebarOpen = true,
-  enabledFlags = [],
-}: {
-  /** `false` is the persisted collapsed-offcanvas state, not a mobile viewport. */
+type ShellProps = {
   sidebarOpen?: boolean;
-  /**
-   * Mounted INSIDE `DesktopAppCoreProvider`, whose own adapter is all-off — the
-   * nearer provider wins, which is how a case turns one key on without the real
-   * PostHog bridge.
-   */
+
   enabledFlags?: readonly string[];
-} = {}) {
+};
+
+function Shell({ sidebarOpen = true, enabledFlags = [] }: ShellProps) {
   const memoryNav = createMemoryNavigation({ initialPath: "/sessions" });
-  return render(
+  return (
     <DesktopAppCoreProvider>
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({ enabledFlags })}
@@ -248,25 +263,24 @@ function renderShell({
   );
 }
 
-/** The element Radix is positioning the pop-up against, or null. */
-function anchorElement(): HTMLElement | null {
-  return document.querySelector<HTMLElement>(ANCHOR_SELECTOR);
+function renderShell(props: ShellProps = {}) {
+  return render(<Shell {...props} />);
+}
+
+/** The inline nudge card, by its accessible name, or null. */
+function queryCard(): HTMLElement | null {
+  return screen.queryByRole("region", { name: INVITE_SPOTLIGHT_TITLE });
 }
 
 /**
- * The pop-up itself. Scoped rather than queried globally because its primary
- * action carries the SAME accessible name as the sidebar item it points at — a
- * bare `getByRole("button", { name: "Invite your team" })` matches both.
+ * The card itself. Scoped rather than queried globally because its primary
+ * action carries the SAME accessible name as the sidebar's own invite row — a
+ * bare `getByRole("button", { name: "Invite your team" })` can match both.
  */
-function spotlight(): HTMLElement {
-  const content = document.querySelector<HTMLElement>(POPOVER_SELECTOR);
-  if (!content) {
-    throw new Error("the invite spotlight is not on screen");
-  }
-  return content;
+async function findCard(): Promise<HTMLElement> {
+  return await screen.findByRole("region", { name: INVITE_SPOTLIGHT_TITLE });
 }
 
-/** The sidebar's own "Invite your team" nav item, or null when it is offcanvas. */
 function sidebarInviteItem(): HTMLElement | null {
   return (
     Array.from(
@@ -275,18 +289,18 @@ function sidebarInviteItem(): HTMLElement | null {
   );
 }
 
+/**
+ * Lets the consent, identity and auth reads settle, so an "it did not appear"
+ * assertion is taken after the nudge COULD have appeared, not before.
+ */
+async function settleReads() {
+  await waitFor(() => expect(bridge.getSyncConsentRecord).toHaveBeenCalled());
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 describe("invite spotlight (ISS-5489)", () => {
-  /**
-   * ISS-11315 Defect 5. The wizard's own Continue on the sync step records
-   * consent, which satisfies the last arm this predicate had — so the nudge
-   * opened UNDERNEATH the guided dialog while it advanced to its own invite
-   * step. Measured on the operator's 2026-09-27 recording: up at 109.875s
-   * behind the dialog, gone by 110.875s, never answered.
-   *
-   * Driven through `setBlockingOnboardingModalOpen`, which is the production
-   * signal — the guided dialog host's own `onOpenChange` — not a test-only
-   * switch.
-   */
   it("withholds the nudge while the guided onboarding takeover is up", async () => {
     renderShell();
     expect(await screen.findByText(INVITE_SPOTLIGHT_BODY)).toBeDefined();
@@ -297,14 +311,9 @@ describe("invite spotlight (ISS-5489)", () => {
 
     expect(getBlockingOnboardingModalOpen()).toBe(true);
     expect(screen.queryByText(INVITE_SPOTLIGHT_BODY)).toBeNull();
-    expect(anchorElement()).toBeNull();
+    expect(queryCard()).toBeNull();
   });
 
-  /**
-   * The positive half, and the one that keeps the case above from being
-   * satisfied by a nudge that never fires at all: the wizard closing releases
-   * it, on the same mount, with nothing to re-read.
-   */
   it("releases the nudge when the takeover closes", async () => {
     renderShell();
     expect(await screen.findByText(INVITE_SPOTLIGHT_BODY)).toBeDefined();
@@ -324,17 +333,11 @@ describe("invite spotlight (ISS-5489)", () => {
   /**
    * THE HALF THAT IS NOT COSMETIC.
    *
-   * `open`/`onOpenChange` are wired straight to Radix's `Popover`, and
-   * `onOpenChange(false)` is `answer()` — the write of
-   * `inviteSpotlightDismissedStorageKey`. Radix closes a popover on a
-   * focus-outside, and the wizard moves focus on every step change, so before
-   * this arm the auto-close ran `answer()` and permanently consumed the arrival
-   * nudge for that org: the reader never saw it, and it never returned on any
-   * launch. `answer()` is the single sink for a deliberate "Maybe later" and
-   * for an auto-close alike, so nothing downstream can tell them apart.
-   *
-   * A nudge that never OPENS cannot be auto-closed, which is why the arm is a
-   * withhold and not a delay or a CSS hide.
+   * While the nudge was a Radix `Popover` (until ISS-14699), any close was
+   * `answer()` — the write of `inviteSpotlightDismissedStorageKey` — and the
+   * wizard's focus moves auto-closed it, permanently consuming the arrival
+   * nudge for that org. The card has no auto-close, but the withhold must
+   * still spend nothing: the reader has not answered anything.
    */
   it("spends no dismissal when the takeover takes the nudge off screen", async () => {
     renderShell();
@@ -344,73 +347,147 @@ describe("invite spotlight (ISS-5489)", () => {
       setBlockingOnboardingModalOpen(true);
     });
 
-    // The withhold closes the Popover, and a Popover closing is exactly the
-    // event that used to run `answer()`. Nothing may be written: the reader has
-    // not answered anything.
+    // Nothing may be written: the reader has not answered anything.
     expect(
       localStorage.getItem(inviteSpotlightDismissedStorageKey(ORG_ID))
     ).toBeNull();
 
-    // And the proof the unspent nudge is still owed: it comes back the moment
-    // the wizard is out of the way, rather than being gone for good.
     act(() => {
       setBlockingOnboardingModalOpen(false);
     });
     expect(await screen.findByText(INVITE_SPOTLIGHT_BODY)).toBeDefined();
   });
 
-  it("anchors to the sidebar invite item on a wide window", async () => {
+  it("draws the nudge as an inline card in the sidebar footer, not a pop-up (ISS-14699)", async () => {
     renderShell();
 
-    expect(await screen.findByText(INVITE_SPOTLIGHT_BODY)).toBeDefined();
-    const anchor = anchorElement();
-    expect(anchor).not.toBeNull();
-    // The anchor must CONTAIN the invite control, not merely exist.
+    const card = await findCard();
+    expect(within(card).getByText(INVITE_SPOTLIGHT_BODY)).toBeDefined();
+    // In the footer's own flow, above the footer rows...
+    expect(card.closest(SIDEBAR_FOOTER_SELECTOR)).not.toBeNull();
+    // ...and nothing floating anywhere: no popover content to sit over the
+    // breadcrumb, the time range or Filters.
+    expect(document.querySelector(POPOVER_SELECTOR)).toBeNull();
+    // The topbar toggle is no longer pointed at, so it carries no ring.
     expect(
-      anchor?.querySelector(SIDEBAR_MENU_BUTTON_SELECTOR)?.textContent
-    ).toContain(INVITE_LABEL);
+      screen.getByRole("button", { name: SIDEBAR_TOGGLE_LABEL }).className
+    ).not.toContain("ring-primary/50");
   });
 
-  it("anchors to the topbar toggle below 768px, where the sidebar is offcanvas", async () => {
+  it("keeps both answers in the tab order", async () => {
+    renderShell();
+    const card = await findCard();
+
+    for (const name of [
+      INVITE_SPOTLIGHT_INVITE_LABEL,
+      INVITE_SPOTLIGHT_DISMISS_LABEL,
+    ]) {
+      const button = within(card).getByRole("button", { name });
+      expect(button.tabIndex).toBeGreaterThanOrEqual(0);
+      expect(button.closest("[inert], [aria-hidden='true']")).toBeNull();
+    }
+  });
+
+  /**
+   * Nerys, 2026-12-02 (PR #10285 review): the Getting started card directly
+   * above already offers "Invite teammates", so the invite card waits while
+   * that step is showing and spends nothing doing so.
+   */
+  it("withholds the card while the Getting started card is on its Invite teammates step", async () => {
+    guidedRun.snapshot = readyGuidedSnapshot({ teamInvited: false });
+    renderShell();
+
+    expect(
+      await screen.findByRole("button", { name: INVITE_TEAMMATES_LABEL })
+    ).toBeDefined();
+    await settleReads();
+    expect(queryCard()).toBeNull();
+    expect(
+      localStorage.getItem(inviteSpotlightDismissedStorageKey(ORG_ID))
+    ).toBeNull();
+  });
+
+  /**
+   * The release on the same fixture shape: with the invite step done the
+   * Getting started card is gone and the invite card is owed again.
+   */
+  it("shows the card once the Getting started card's invite step is done", async () => {
+    guidedRun.snapshot = readyGuidedSnapshot({
+      githubConnected: false,
+      teamInvited: true,
+    });
+    renderShell();
+
+    // The Getting started card is still up, on a different step.
+    expect(
+      await screen.findByRole("region", { name: GETTING_STARTED_CARD_LABEL })
+    ).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: INVITE_TEAMMATES_LABEL })
+    ).toBeNull();
+    expect(await findCard()).toBeDefined();
+  });
+
+  it("is not answered by Escape: only the two buttons answer an inline card (ISS-14699)", async () => {
+    renderShell();
+    const card = await findCard();
+
+    fireEvent.keyDown(
+      within(card).getByRole("button", {
+        name: INVITE_SPOTLIGHT_DISMISS_LABEL,
+      }),
+      { key: "Escape" }
+    );
+
+    expect(queryCard()).not.toBeNull();
+    expect(
+      localStorage.getItem(inviteSpotlightDismissedStorageKey(ORG_ID))
+    ).toBeNull();
+  });
+
+  it("waits, unanswered, below 768px until the offcanvas sheet opens", async () => {
     setViewportWidth(MOBILE_WIDTH);
 
     renderShell();
+    await settleReads();
 
-    expect(await screen.findByText(INVITE_SPOTLIGHT_BODY)).toBeDefined();
-    // The premise: the sidebar item the desktop anchor points at is not on
-    // screen at all here, so anchoring to it would point at nothing.
+    // The sheet is closed, so the sidebar — and the card in it — is not on
+    // screen. Nothing points at the topbar instead, and nothing is spent.
     expect(sidebarInviteItem()).toBeNull();
-    const anchor = anchorElement();
-    expect(anchor?.querySelector("button")?.getAttribute("aria-label")).toMatch(
-      SIDEBAR_TOGGLE_LABEL
-    );
+    expect(queryCard()).toBeNull();
+    expect(document.querySelector(POPOVER_SELECTOR)).toBeNull();
+    expect(
+      localStorage.getItem(inviteSpotlightDismissedStorageKey(ORG_ID))
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: SIDEBAR_TOGGLE_LABEL }));
+
+    expect(await findCard()).toBeDefined();
   });
 
-  it("anchors to the topbar when the desktop sidebar is collapsed offcanvas", async () => {
-    // A collapsed offcanvas sidebar is NOT unmounted like the mobile sheet — it
-    // is translated to negative x, so the invite item still exists and still
-    // measures. Anchoring to it renders the pop-up off screen with the ring
-    // highlighting a control nobody can see, and the collapsed state persists
-    // across launches, so it is not a transient the next run clears.
-    renderShell({ sidebarOpen: false });
+  it("waits, unanswered, while the desktop sidebar is collapsed offcanvas, and shows once it expands", async () => {
+    // is translated to negative x, so a card there would still be in the tab
+    // order with nobody able to see it. The collapsed state persists across
+    // launches, so it is not a transient the next run clears.
+    const view = renderShell({ sidebarOpen: false });
+    await settleReads();
 
-    expect(await screen.findByText(INVITE_SPOTLIGHT_BODY)).toBeDefined();
-    expect(anchorElement()?.querySelector("button")).toBe(
-      screen.getByRole("button", { name: SIDEBAR_TOGGLE_LABEL })
-    );
+    expect(queryCard()).toBeNull();
+    expect(document.querySelector(POPOVER_SELECTOR)).toBeNull();
+    expect(
+      localStorage.getItem(inviteSpotlightDismissedStorageKey(ORG_ID))
+    ).toBeNull();
+
+    view.rerender(<Shell sidebarOpen={true} />);
+
+    expect(await findCard()).toBeDefined();
   });
 
   it("discards a draft invitation when the signed-in identity changes", async () => {
-    // `InviteTeamDialog` keeps typed addresses across a dismissal — only a sent
-    // invitation clears them — and this provider outlives a sign-out. Without an
-    // identity-keyed instance, user A's draft was still sitting there for user B
-    // to send into B's organization.
     stubBridge(UNBOUND_CONSENT);
     renderShell();
-    await screen.findByText(INVITE_SPOTLIGHT_BODY);
-
     fireEvent.click(
-      within(spotlight()).getByRole("button", {
+      within(await findCard()).getByRole("button", {
         name: INVITE_SPOTLIGHT_INVITE_LABEL,
       })
     );
@@ -431,15 +508,12 @@ describe("invite spotlight (ISS-5489)", () => {
       })
     );
 
-    // Closed under the new identity — not merely re-keyed behind an open dialog.
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: INVITE_LABEL })).toBeNull()
     );
 
-    // And the draft is gone, not hidden: the next user opens an empty form.
-    await screen.findByText(INVITE_SPOTLIGHT_BODY);
     fireEvent.click(
-      within(spotlight()).getByRole("button", {
+      within(await findCard()).getByRole("button", {
         name: INVITE_SPOTLIGHT_INVITE_LABEL,
       })
     );
@@ -447,102 +521,38 @@ describe("invite spotlight (ISS-5489)", () => {
     expect(emailFieldValue(reopened)).toBe("");
   });
 
-  it("keeps the sidebar menu's children `li` while anchored to the workspace trigger (ISS-10362)", async () => {
-    // Once invite lives in the menu, the nudge points at the trigger that opens
-    // it — the menu is closed at rest, so the row itself is not on screen to be
-    // pointed at. `PopoverAnchor` renders a `Primitive.div`, so an anchor placed
-    // AROUND the `SidebarMenuItem` commits `ul > div > li` and destroys the list
-    // semantics screen readers rely on. Asserted with the pop-up OPEN, which is
-    // the only state in which that wrapper exists at all.
-    renderShell({ enabledFlags: [WORKSPACE_MENU_INVITE_ENTRY_FLAG_KEY] });
-
-    await screen.findByText(INVITE_SPOTLIGHT_BODY);
-    const anchor = anchorElement();
-    // The premise: the anchor is on the workspace trigger, not the footer item.
-    expect(anchor?.querySelector("button")?.getAttribute("aria-label")).toBe(
-      WORKSPACE_MENU_TRIGGER_LABEL
-    );
-
-    // Exactly one host claims this anchor: with the menu holding the entry the
-    // footer has surrendered its row, so the trigger is the only claimant.
-    expect(document.querySelectorAll(ANCHOR_SELECTOR)).toHaveLength(1);
-
-    const list = anchor?.closest("ul");
-    expect(list).not.toBeNull();
-    expect(
-      Array.from(list?.children ?? []).map((child) => child.tagName)
-    ).toEqual(["LI"]);
-  });
-
-  it("hangs the nudge off the footer row, and off nothing else, when the workspace menu cannot hold the entry (ISS-11247)", async () => {
-    // The footer keeps its invite row in any standing but `Ready`, and that row
-    // wraps the SAME `InviteSpotlightAnchor.Sidebar` the workspace trigger does.
-    // While the header slot decided on the key alone, both claimed it: two
-    // Popovers sharing one `onOpenChange`, and the nudge never rendered at all.
-    // `invite-spotlight.tsx` states "exactly one is on screen at a time" as an
-    // invariant and enforces it with nothing, so this case is the enforcement.
+  it("shows the card beside the footer's own invite row when the workspace menu cannot hold the entry (ISS-11247)", async () => {
+    // The footer keeps its invite row in any standing but `Ready`. The card is
+    // independent of where that row lives: it draws in the footer either way,
+    // and answering it leaves the row as the shell's invite affordance.
     identityResult = () => null;
 
-    renderShell({ enabledFlags: [WORKSPACE_MENU_INVITE_ENTRY_FLAG_KEY] });
+    renderShell({ enabledFlags: [] });
 
-    await screen.findByText(INVITE_SPOTLIGHT_BODY);
-    expect(document.querySelectorAll(ANCHOR_SELECTOR)).toHaveLength(1);
-    // ...and it is the footer row, not the trigger. Since ISS-11400 the trigger
-    // is NOT disabled here and does open a menu — but `ReadyWorkspaceMenu` is
-    // still the only body that holds an invite row and still does not mount in
-    // this standing, so an invite nudge pointing at that trigger would point at
-    // a menu with nothing to invite from.
-    expect(
-      anchorElement()?.querySelector("button")?.getAttribute("aria-label")
-    ).not.toBe(WORKSPACE_MENU_TRIGGER_LABEL);
+    const card = await findCard();
     expect(sidebarInviteItem()).not.toBeNull();
-  });
-
-  it("keeps the workspace trigger mounted when the nudge pointing at it is answered (ISS-10362)", async () => {
-    // Clicking the trigger this pop-up points at IS the outside-click that
-    // answers the nudge, so the answer and the menu opening land in the SAME
-    // tick. While `InviteSpotlightPopover` swapped between returning `children`
-    // bare and nesting them under `Popover > PopoverAnchor`, that answer moved
-    // the trigger's position in the tree, React remounted the subtree, and the
-    // menu's own `open` state went with it — the first click after an arrival
-    // nudge did nothing at all.
-    //
-    // DOM IDENTITY is the assertion because it is the thing that broke: a
-    // remount produces an equal-looking button that is a different node, which
-    // every by-name query would still find.
-    renderShell({ enabledFlags: [WORKSPACE_MENU_INVITE_ENTRY_FLAG_KEY] });
-    await screen.findByText(INVITE_SPOTLIGHT_BODY);
-
-    const triggerWhilePointed = screen.getByRole("button", {
-      name: WORKSPACE_MENU_TRIGGER_LABEL,
-    });
+    expect(card.contains(sidebarInviteItem())).toBe(false);
 
     fireEvent.click(
-      within(spotlight()).getByRole("button", {
+      within(card).getByRole("button", {
         name: INVITE_SPOTLIGHT_DISMISS_LABEL,
       })
     );
-
-    // The premise: the nudge really is gone, so this is the transition that
-    // used to remount rather than a render where nothing changed.
-    expect(screen.queryByText(INVITE_SPOTLIGHT_BODY)).toBeNull();
-    expect(
-      screen.getByRole("button", { name: WORKSPACE_MENU_TRIGGER_LABEL })
-    ).toBe(triggerWhilePointed);
+    expect(queryCard()).toBeNull();
+    expect(sidebarInviteItem()).not.toBeNull();
   });
 
   it("suppresses on relaunch once the user says Maybe later", async () => {
     const first = renderShell();
-    await screen.findByText(INVITE_SPOTLIGHT_BODY);
 
     fireEvent.click(
-      within(spotlight()).getByRole("button", {
+      within(await findCard()).getByRole("button", {
         name: INVITE_SPOTLIGHT_DISMISS_LABEL,
       })
     );
 
     expect(screen.queryByText(INVITE_SPOTLIGHT_BODY)).toBeNull();
-    // Persisted per device+org, so the next launch does not re-ask.
+
     expect(
       globalThis.localStorage.getItem(
         inviteSpotlightDismissedStorageKey(ORG_ID)
@@ -560,10 +570,9 @@ describe("invite spotlight (ISS-5489)", () => {
 
   it("opens the real invite dialog and answers the nudge", async () => {
     renderShell();
-    await screen.findByText(INVITE_SPOTLIGHT_BODY);
 
     fireEvent.click(
-      within(spotlight()).getByRole("button", {
+      within(await findCard()).getByRole("button", {
         name: INVITE_SPOTLIGHT_INVITE_LABEL,
       })
     );
@@ -571,8 +580,7 @@ describe("invite spotlight (ISS-5489)", () => {
     expect(
       await screen.findByRole("dialog", { name: INVITE_LABEL })
     ).toBeDefined();
-    // Taking the action answers it too — nobody who already opened the dialog
-    // from here should be asked again next launch.
+
     expect(
       globalThis.localStorage.getItem(
         inviteSpotlightDismissedStorageKey(ORG_ID)
@@ -580,3 +588,36 @@ describe("invite spotlight (ISS-5489)", () => {
     ).toBe("1");
   });
 });
+
+const INVITE_TEAMMATES_LABEL =
+  GETTING_STARTED_STEP_CONTENT[PendingOnboardingStep.InviteTeam].label;
+
+/** A settled (Ready) run for the signed-in org, with `context` overriding what is done. */
+function readyGuidedSnapshot(
+  context: Partial<GuidedOnboardingSnapshot["context"]>
+): GuidedOnboardingSnapshot {
+  return {
+    attemptId: "attempt-invite-spotlight",
+    context: {
+      accountProvider: null,
+      accountStatus: AccountStatus.Established,
+      desktopAppDownloaded: true,
+      githubConnected: true,
+      membership: OrganizationMembership.FirstUser,
+      organizationHasSyncedSessionData: KnownFlag.Yes,
+      teamInvited: true,
+      tourCompleted: true,
+      ...context,
+    },
+    experienceVariant: WorkspaceExperience.V2,
+    restoreOutcome: OnboardingRestoreOutcome.Restored,
+    revision: 1,
+    state: serializeOnboardingState({
+      accountProvider: null,
+      history: [OnboardingPhase.DashboardAvailable],
+      organizationEstablished: true,
+      phase: OnboardingPhase.Ready,
+      resuming: false,
+    }),
+  };
+}

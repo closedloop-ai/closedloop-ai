@@ -27,16 +27,6 @@ import {
 } from "../scripts/generate-docs-bundle-manifest-lib.mjs";
 import type { DocsBundle } from "../src/main/docs-help/docs-bundle-types.js";
 
-/**
- * ISS-5303 — behaviour tests for the docs-bundle generator's pure half, plus a
- * wiring proof that `generate-docs-bundle-manifest.mjs` actually consumes it.
- *
- * Everything filesystem-touching runs against a `mkdtemp` fixture, never the
- * checkout: the real `apps/web/content/docs` tree changes with every docs PR,
- * so a test anchored to it would assert today's content rather than the
- * generator's behaviour.
- */
-
 const BASE64_PARTS_RE =
   /DOCS_BUNDLE_BASE64_PARTS: readonly string\[\] = (\[[\s\S]*?\]);/;
 
@@ -53,14 +43,6 @@ const LIB_SOURCE = path.join(
 );
 const LIB_FILENAME = "generate-docs-bundle-manifest-lib.mjs";
 
-/**
- * The generator reads a handful of fixture `.mdx` files and writes one module;
- * anything approaching this is a hang, not a slow machine. node:test's own
- * `timeout` cannot interrupt `spawnSync` (it blocks this worker's event loop),
- * so the child needs its own deadline and the case needs a larger one — the
- * `test:node` slice gates the required `desktop` check and has no retry, so a
- * wedged child must fail the case rather than sit on the runner.
- */
 const SPAWN_TIMEOUT_MS = 30_000;
 const CASE_TIMEOUT_MS = 60_000;
 
@@ -78,7 +60,6 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-/** Materialize a `{ "a/b.mdx": "…" }` map under `root`, creating parents. */
 function writeTree(root: string, files: Record<string, string>): void {
   for (const [relative, content] of Object.entries(files)) {
     const full = path.join(root, ...relative.split("/"));
@@ -100,14 +81,6 @@ type GeneratorFixture = {
   outFile: string;
 };
 
-/**
- * A throwaway monorepo-shaped tree the REAL entrypoint can run against. The
- * entrypoint derives every path from `import.meta.url`
- * (`scripts/../../../apps/web/content/docs`), so the only way to point it at a
- * fixture is to place a byte copy of it at the same relative position inside a
- * temp root. Both script files are copied from disk at test time, so nothing
- * here can go stale against the sources it is proving.
- */
 function makeGeneratorFixture(docs: Record<string, string>): GeneratorFixture {
   const root = makeTempDir("iss5303-gen-");
   const scriptsDir = path.join(root, "apps", "desktop", "scripts");
@@ -133,10 +106,6 @@ function runGenerator(entrypoint: string): string {
     timeout: SPAWN_TIMEOUT_MS,
   });
 
-  // Preconditions, not assertions: `spawnSync` reports a launch failure — and a
-  // `timeout` kill — on `.error` rather than throwing, so without these a
-  // deadlined child surfaces as an empty stdout and a confusing null status
-  // several assertions later.
   if (result.error) {
     throw new Error(
       `the docs-bundle generator did not exit on its own: ${result.error.message}`
@@ -200,10 +169,6 @@ describe("ISS-5303: parseFrontmatter", () => {
   });
 
   test("a CRLF-delimited block is NOT recognized as frontmatter", () => {
-    // The delimiter pattern is LF-anchored. Every page under
-    // apps/web/content/docs is committed LF, so this is the documented edge:
-    // a CRLF page keeps its raw frontmatter as body text and falls back to the
-    // page id for its title rather than half-parsing into a wrong title.
     const raw = '---\r\ntitle: "CRLF page"\r\n---\r\nBody line\r\n';
 
     const parsed = parseFrontmatter(raw);
@@ -213,12 +178,6 @@ describe("ISS-5303: parseFrontmatter", () => {
   });
 
   test("a CR-terminated key line is dropped rather than kept with the CR", () => {
-    // Mixed endings (an LF-delimited block whose key lines end CRLF): the block
-    // itself IS recognized, so the body is stripped correctly, but `.` never
-    // matches a CR, so the key line does not match and the value is dropped.
-    // Silently dropping beats admitting `"Mixed\r"` as a title — a bare CR in a
-    // heading id or a search hit would be worse than falling back to the page
-    // id. Asserted so a future frontmatter change has to decide deliberately.
     const parsed = parseFrontmatter("---\ntitle: Mixed\r\n---\nbody");
 
     assert.deepEqual(parsed.frontmatter, {});
@@ -322,8 +281,6 @@ describe("ISS-5303: toRenderMarkdown", () => {
   });
 
   test("passes a fenced block through untouched, tags and comments included", () => {
-    // A `<Tag>` inside a code sample is content, not markup: stripping it would
-    // corrupt the very code the reader is meant to copy.
     const source = "Intro\n\n```tsx\n<Tag />\n<!-- kept -->\n```";
 
     assert.equal(toRenderMarkdown(source), source);
@@ -411,10 +368,6 @@ describe("ISS-5303: collectMdxFiles", () => {
   });
 
   test("deterministic docs ordering: the sorted set does not depend on creation order", () => {
-    // The entrypoint's page order is `collectMdxFiles(docsDir).sort()` for
-    // everything the nav does not reach, so the sorted set IS the shipped
-    // order. Creating the files in reverse alphabetical order proves the order
-    // comes from the sort and not from readdir's arrival order.
     const root = makeDocsRoot({
       "zz.mdx": "x",
       "m/n.mdx": "x",
@@ -563,7 +516,6 @@ describe("ISS-5303: buildGroupIndex", () => {
     const { groupByPage, orderedPageIds } = buildGroupIndex(root);
 
     assert.deepEqual(orderedPageIds, ["section", "section/child"]);
-    // The child folder has no title of its own, so it inherits the parent's.
     assert.equal(groupByPage.get("section/child"), "Docs");
   });
 
@@ -645,8 +597,6 @@ describe("ISS-5303: the real entrypoint's output is what the lib produces", () =
       ...allPageIds.filter((id) => !orderedPageIds.includes(id)),
     ];
 
-    // Pin the lib-derived oracle to a literal too: if buildGroupIndex silently
-    // returned nothing, the comparison above would pass vacuously.
     assert.deepEqual(orderedPageIds, [
       "index",
       "getting-started/install",
@@ -711,12 +661,6 @@ describe("ISS-5303: the real entrypoint's output is what the lib produces", () =
   });
 });
 
-/**
- * Re-exports the real lib, tagging each export the entrypoint imports. A tag
- * that does not reach the emitted bundle means the entrypoint is not sourcing
- * that helper from `./generate-docs-bundle-manifest-lib.mjs` — which is exactly
- * the hole a lib-only test leaves open.
- */
 function traceableLibSource(): string {
   const realLib = JSON.stringify(pathToFileURL(LIB_SOURCE).href);
   return [
@@ -788,16 +732,13 @@ describe("ISS-5303: the entrypoint sources every helper from the lib module", ()
     const bundle = readEmittedBundle(fixture.outFile);
     const intro = bundle.pages.find((page) => page.path === "id/intro");
 
-    // collectMdxFiles + toPageId + buildGroupIndex all feed page identity/order.
     assert.deepEqual(
       bundle.pages.map((page) => page.path),
       ["id/intro", "id/loose"]
     );
     assert.ok(intro, "the traced intro page is missing from the bundle");
-    // parseFrontmatter -> title, buildGroupIndex -> group.
     assert.equal(intro.title, "T:Intro");
     assert.equal(intro.group, "G:Docs");
-    // toPlainText -> body, toRenderMarkdown -> renderBody, extractHeadings.
     assert.ok(intro.body.startsWith("P:"), intro.body);
     assert.ok(intro.renderBody?.startsWith("R:"), intro.renderBody);
     assert.equal(intro.headings[0]?.text, "H:Section One");

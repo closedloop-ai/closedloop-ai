@@ -6,11 +6,6 @@ import {
   sessionHydrationWindows,
 } from "../src/main/session/session-hydration-window.js";
 
-/**
- * ISS-6895 — the two primitives that let a bounded read stop shortening its
- * answer. Both replace a truncation, so both are tested for the property the
- * truncation lacked: total coverage.
- */
 describe("sessionHydrationWindows", () => {
   test("covers every id exactly once, in order, in windows no larger than the size", () => {
     const ids = Array.from({ length: 250 }, (_, index) => `id-${index}`);
@@ -41,8 +36,6 @@ describe("sessionHydrationWindows", () => {
   test("clamps a zero, negative, or non-finite window instead of dropping ids", () => {
     const ids = ["a", "b", "c"];
 
-    // A zero or negative size would loop forever or slice nothing; NaN would
-    // slice nothing. All three must still emit every id.
     for (const size of [0, -10, Number.NaN]) {
       assert.deepEqual(
         [...sessionHydrationWindows(ids, size)].flat(),
@@ -106,7 +99,6 @@ describe("createOrderedPageIdWindow", () => {
       window.merge(candidates(50, `batch-${start}`));
     }
 
-    // Asking for far more than capacity can only return what is resident.
     assert.equal(window.pageIds(0, 1000).length, 25);
   });
 

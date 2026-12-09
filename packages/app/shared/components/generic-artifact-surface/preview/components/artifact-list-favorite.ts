@@ -2,11 +2,6 @@ import type { ProductGridFavoriteController } from "../../../product-grid-table-
 import type { GenericArtifact } from "../fixtures";
 import type { ArtifactListShellController } from "./artifact-list-shell-content";
 
-/**
- * The shared star for every artifact list mount, the flat grid and the project
- * tree alike, so neither can drop it or its unavailable and in-flight states
- * (tamsinb and marisolashgrove review on #9116).
- */
 export function artifactListFavorite(
   controller: Pick<
     ArtifactListShellController,

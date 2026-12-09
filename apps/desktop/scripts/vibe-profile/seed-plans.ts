@@ -32,15 +32,6 @@ type UpdatePlanRow = {
 
 const COMPLETED_STEP_STATUS = "completed";
 
-/**
- * Plans come from the one producer Desktop has: the `plans.backfill` sweep
- * over `<CLAUDE_HOME>/plans` (`extractPlansFromPlansDir` + `upsertPlans`),
- * which also runs on every launch. The plan text is real: the step lists the
- * corpus's Codex sessions published through `update_plan`, the first one
- * written as the plan file and the last one written over it, so a session
- * whose plan moved gets a second PlanVersion the same way an edited plan file
- * does.
- */
 export async function seedPlans(
   db: SqliteAgentDatabase,
   claudeHome: string

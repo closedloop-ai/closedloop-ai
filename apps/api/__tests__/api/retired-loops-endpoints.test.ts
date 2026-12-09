@@ -1,11 +1,3 @@
-/**
- * ISS-12435 (PRD-795) version skew: Loops are removed, but installed Desktop
- * builds, stale browser bundles and `sk_live_*` integrations still call these
- * routes. Each one answers every method it exported before with a 410 through
- * `goneResponse` (`apps/api/AGENTS.md`), so the caller gets a non-retryable
- * signal instead of a 404 or a 405.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const AUTH_CONTEXT = { user: { id: "user-1", organizationId: "org-1" } };
@@ -88,11 +80,6 @@ type RouteHandler = (
   context: { params: Promise<Record<string, string>> }
 ) => Promise<Response> | Response;
 
-/**
- * Every tombstone and method it kept. Each handler is a named import, so a
- * method dropped from a route fails to compile here instead of turning into a
- * 405 for an old caller.
- */
 const CASES: ReadonlyArray<{
   method: string;
   path: string;
@@ -300,8 +287,6 @@ describe("retired Loops endpoints (ISS-12435)", () => {
     }
   );
 
-  // Each tombstone keeps the wrapper and scopes the live route had, so a
-  // caller without credentials still gets the 401 it got before (PLN-2182 v3).
   it.each(CASES)(
     "keeps the $wrapper wrapper on $method $path",
     ({ handler, wrapper, scopes }) => {

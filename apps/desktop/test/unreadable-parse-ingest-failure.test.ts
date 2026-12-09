@@ -1,29 +1,3 @@
-/**
- * @file unreadable-parse-ingest-failure.test.ts
- * @description ISS-7625: `session_parse_unreadable` was silent on the exact case
- * it names — a transcript whose every line is malformed.
- *
- * Both parsers COMPUTED the parse-quality counts and then dropped them with a
- * `null` return, because no line yielded a usable timestamp. The collector shells
- * turned that `null` into `[]`, the manager skipped the per-session loop entirely
- * and sealed the source, and `observeSessionQuality` runs per imported SESSION — so
- * zero sessions meant zero calls and no `reportIngestFailure` was reachable at
- * all. The counters existed, the data existed, and it landed nowhere.
- *
- * Two things make a test here easy to get wrong, so they are pinned deliberately:
- *
- *  1. THE WORKER IS THE PRODUCTION PATH. A historical/boot import parses in the
- *     utility process, so a carry that only works in-process is dead on arrival.
- *     The first two tests call the worker's own entry point.
- *
- *  2. `sessions.length === 0` IS NOT A PROXY for this. A Codex child rollout with
- *     a present parent legitimately returns `[]` on every pass, so a counter
- *     keyed on the empty list would be dominated by healthy sources. The negative
- *     tests pin that a healthy zero stays silent.
- *
- * Fixtures are written with raw `writeFileSync`: `writeJsonl` JSON-stringifies
- * each element and so cannot produce a malformed line.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -45,7 +19,6 @@ import {
   parseHistoricalSource,
   resetWorkerCollectorsForTesting,
 } from "../src/main/collectors/engine/historical-parse-source.js";
-// ISS-8627 keeps worker response construction beside the protocol shapes.
 import {
   createHistoricalParseWorkerParsedResponse,
   HistoricalParseWorkerResponseType,
@@ -69,16 +42,10 @@ afterEach(async () => {
 const CLAUDE_SESSION_ID = "8f4c1c22-1111-4111-8111-111111111111";
 const PARENT_ROLLOUT_ID = "a1a1a1a1-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CHILD_ROLLOUT_ID = "b2b2b2b2-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-/** A third rollout, all-malformed, used to latch a value before a healthy parse. */
 const UNREADABLE_ROLLOUT_ID = "c3c3c3c3-cccc-4ccc-8ccc-cccccccccccc";
 
-/**
- * Three lines that are not JSON at all. Genuinely malformed rather than merely
- * unexpected: `JSON.parse` throws on each, which is what the parsers count.
- */
 const ALL_MALFORMED_BODY = '{"type":"user"\nnot json at all\n{"truncated":\n';
 
-/** Write an all-malformed Claude transcript and return its collector + path. */
 function claudeCollectorFor(body: string): {
   collector: HarnessCollector;
   source: string;
@@ -91,13 +58,11 @@ function claudeCollectorFor(body: string): {
   const collector = createClaudeCollector({
     listSources: () => [source],
     watchRoots: () => [root],
-    // Never touch the developer's real ~/Library Desktop history from a test.
     desktopSessionsDir: null,
   });
   return { collector, source };
 }
 
-/** One well-formed Codex rollout record line. */
 function rolloutMetaLine(id: string, forkedFromId?: string): string {
   return JSON.stringify({
     timestamp: "2026-06-28T10:00:00.000Z",
@@ -112,7 +77,6 @@ function rolloutMetaLine(id: string, forkedFromId?: string): string {
   });
 }
 
-/** Write Codex rollouts into a day-dir layout and return their collector. */
 function codexCollectorFor(bodies: { id: string; body: string }[]): {
   collector: HarnessCollector;
   sources: string[];
@@ -136,7 +100,6 @@ function codexCollectorFor(bodies: { id: string; body: string }[]): {
   return { collector, sources };
 }
 
-/** Collect every ingest-failure reason a parse quality warrants. */
 function reasonsFor(quality: NormalizedParseQuality): ImportIngestFailure[] {
   const reasons: ImportIngestFailure[] = [];
   reportUnreadableParseIngestFailures((reason) => {
@@ -147,9 +110,6 @@ function reasonsFor(quality: NormalizedParseQuality): ImportIngestFailure[] {
 
 test("ISS-7625: an all-malformed Claude transcript carries its counts out of the WORKER parse", async () => {
   const { collector, source } = claudeCollectorFor(ALL_MALFORMED_BODY);
-  // Swap the worker's own collector factory — this is the function that runs
-  // INSIDE the utility process, which is where production parses. Before this
-  // fix it returned bare sessions and the counts died at the `null`.
   resetWorkerCollectorsForTesting(() => collector);
 
   const parsed = await parseHistoricalSource(Harness.Claude, source);
@@ -201,15 +161,10 @@ test("ISS-7625: the counts survive the worker response schema round trip", async
   const quality = parsed.unreadableParseQuality;
   assert.ok(quality);
 
-  // The envelope the worker actually posts, through a structured-clone
-  // equivalent and the REAL boundary schema. The Parsed branch is a plain
-  // `z.object`, so a field the schema has not been taught is silently STRIPPED
-  // rather than rejected — no error, no retry, the signal simply never arrives.
   const response = createHistoricalParseWorkerParsedResponse(
     "req-round-trip",
     [],
     undefined,
-    // ISS-7696 inserted `resumeFromSessionIndex` ahead of the quality argument.
     undefined,
     quality
   );
@@ -235,8 +190,6 @@ test("ISS-7625: the counts survive the worker response schema round trip", async
 });
 
 test("ISS-7625: a pre-change worker payload still validates, and the field is OMITTED when absent", () => {
-  // Cross-version discipline: an older worker sends no such key, and a parse
-  // with nothing to report must not serialize `null` for it.
   const response = createHistoricalParseWorkerParsedResponse("req-empty", []);
   assert.ok(
     !("unreadableParseQuality" in response),
@@ -258,8 +211,6 @@ test("ISS-7625: a pre-change worker payload still validates, and the field is OM
 test("ISS-7625: the pass reports the failure on the worker path AND in process", async () => {
   const { collector, source } = claudeCollectorFor(ALL_MALFORMED_BODY);
 
-  // In-process: this collector instance is the one that parsed, so the pass
-  // drains it directly.
   const inProcess: ImportIngestFailure[] = [];
   const inProcessInvoker = resolveParseInvoker(
     collector,
@@ -274,8 +225,6 @@ test("ISS-7625: the pass reports the failure on the worker path AND in process",
     "the in-process pass must report exactly once"
   );
 
-  // Worker path: the main-process collector never parsed, so the value can only
-  // come off the wire. A runner that returns the counts is the whole contract.
   const viaWorker: ImportIngestFailure[] = [];
   const runner: HistoricalParseRunner = {
     parseSource: (): Promise<HistoricalParseResult> =>
@@ -304,9 +253,6 @@ test("ISS-7625: the pass reports the failure on the worker path AND in process",
 });
 
 test("ISS-7625: a readable transcript with no timestamp reports NOTHING", async () => {
-  // The control for the case above. Every line parses; the transcript simply
-  // carries no timestamp, so it is unimportable but not corrupt. A counter that
-  // fired here would be dominated by healthy sources.
   const readableNoTimestamp = `${JSON.stringify({
     type: "summary",
     summary: "no timestamp anywhere",
@@ -328,9 +274,6 @@ test("ISS-7625: a readable transcript with no timestamp reports NOTHING", async 
 });
 
 test("ISS-7625: a Codex child rollout with a present parent reports NOTHING", async () => {
-  // The reason `sessions.length === 0` was never a usable proxy: this source
-  // returns `[]` on EVERY pass, forever, and is perfectly healthy — its content
-  // is imported under the parent.
   const { collector, sources } = codexCollectorFor([
     { id: PARENT_ROLLOUT_ID, body: `${rolloutMetaLine(PARENT_ROLLOUT_ID)}\n` },
     {
@@ -341,12 +284,6 @@ test("ISS-7625: a Codex child rollout with a present parent reports NOTHING", as
   ]);
   const [, childSource, unreadableSource] = sources;
 
-  // Latch a value first, on the SAME instance, and deliberately do not drain it.
-  // Two production call sites parse through a collector without ever draining
-  // (`data-revision-rebuild.ts`, `post-boot-maintenance.ts`), so a stale value
-  // CAN be sitting in the slot when the next parse runs. Without the
-  // clear-before-parse at the top of `parse`, the healthy child below would
-  // inherit this one and report `session_parse_unreadable`.
   await collector.parse(unreadableSource ?? "");
 
   const sessions = await collector.parse(childSource ?? "");
@@ -364,9 +301,6 @@ test("ISS-7625: a Codex child rollout with a present parent reports NOTHING", as
 });
 
 test("ISS-7625: a CollectorManager pass reports the failure through onIngestFailure", async () => {
-  // The manager is what wires the reporter into the parse invoker. Without this
-  // test, deleting that argument at both call sites leaves every other test in
-  // this file green while production returns to the exact pre-ISS-7625 silence.
   const { collector, source } = claudeCollectorFor(ALL_MALFORMED_BODY);
   const reasons: ImportIngestFailure[] = [];
   const stateDir = path.join(path.dirname(source), "state");
@@ -400,9 +334,6 @@ test("ISS-7625: a CollectorManager pass reports the failure through onIngestFail
 });
 
 test("ISS-7625: a report from a SUPERSEDED pass is suppressed", () => {
-  // The generation gate, pinned directly on the reporter that owns it. A
-  // stop()/restart leaves the source unmarked, so it is re-parsed next pass and
-  // one transcript would otherwise be counted twice.
   const quality: NormalizedParseQuality = {
     totalLines: 3,
     malformedLines: 3,
@@ -428,10 +359,6 @@ test("ISS-7625: a report from a SUPERSEDED pass is suppressed", () => {
 });
 
 test("ISS-7625: a no-session parse never borrows a reason that claims a session parsed", () => {
-  // `session_parse_degraded` and `session_records_unrouted` both assert that a
-  // SESSION parsed and lost content. Neither is true of a source that imported
-  // nothing, so a partially-corrupt transcript with no timestamp stays silent
-  // rather than reporting one of them.
   const partiallyCorrupt: NormalizedParseQuality = {
     totalLines: 4,
     malformedLines: 1,
@@ -460,20 +387,7 @@ test("ISS-7625: a no-session parse never borrows a reason that claims a session 
 });
 
 test("ISS-8142: a THROWING onIngestFailure sink never reaches the import pipeline", async () => {
-  // `reportIngestFailure` wraps the sink in a bare try/catch, and every harness
-  // in both ingest-failure suites passes a sink that pushes to an array — so
-  // deleting that catch leaves the whole repo green while production loses an
-  // entire import pass to a diagnostic. That is the worst possible consequence
-  // for telemetry, and it is what this pins.
-  //
-  // Asserted on the DURABLE outcome rather than the counter: the pass completes,
-  // the healthy rollout listed AFTER the failing one is still imported, and both
-  // sources are still marked seen. A test that only checked "the sink threw and
-  // nothing crashed" would pass even if the pass aborted after the throw.
   const { collector, sources } = codexCollectorFor([
-    // The malformed source is FIRST, so the throw happens before the healthy
-    // rollout is reached. If the throw escaped, the neighbour below would never
-    // be imported and the assertion on `imported` would catch it.
     { id: UNREADABLE_ROLLOUT_ID, body: ALL_MALFORMED_BODY },
     { id: PARENT_ROLLOUT_ID, body: `${rolloutMetaLine(PARENT_ROLLOUT_ID)}\n` },
   ]);
@@ -510,8 +424,6 @@ test("ISS-8142: a THROWING onIngestFailure sink never reaches the import pipelin
     manager.start();
   });
 
-  // Positive control: without this the fixture could simply never have produced
-  // an ingest failure, and every assertion below would hold vacuously.
   assert.ok(
     sinkInvocations >= 1,
     "the throwing sink must actually have been invoked"
@@ -521,9 +433,6 @@ test("ISS-8142: a THROWING onIngestFailure sink never reaches the import pipelin
     `the healthy rollout after the failing one must still be imported: ${JSON.stringify(imported)}`
   );
 
-  // The catchup cache is the durable "this source was imported" record. A pass
-  // that died on the throw would leave it without either entry, and every source
-  // would be re-parsed on the next launch.
   const entries = ingestStores.catchupCache("codex").peek()?.entries ?? {};
   assert.ok(
     Object.hasOwn(entries, healthySource ?? ""),

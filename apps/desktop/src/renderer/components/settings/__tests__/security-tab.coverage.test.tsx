@@ -7,10 +7,6 @@ import {
   restoreDesktopApi,
 } from "./security-tab-desktop-api-fixture";
 
-// Covers the SecurityTab branches not exercised by the sibling API-key suites:
-// the blank-input guard on Set, the Enter-key submit path on the API-key field,
-// and the inline error rendering both with and without a failure.
-
 const NO_API_KEY_ERROR_RE = /failed to set api key/i;
 
 afterEach(restoreDesktopApi);
@@ -26,7 +22,6 @@ describe("SecurityTab — blank-input guard, Enter submit, and error rendering",
     });
     const setButton = screen.getByRole("button", { name: "Set" });
     expect((setButton as HTMLButtonElement).disabled).toBe(true);
-    // A disabled button never fires onClick; Enter reaches handleSetApiKey directly.
     fireEvent.keyDown(screen.getByLabelText("API key"), { key: "Enter" });
 
     expect(api.setApiKey).not.toHaveBeenCalled();

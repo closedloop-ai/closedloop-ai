@@ -1,29 +1,3 @@
-/**
- * @description ISS-7769 (codex P2 review): observe the JSON envelopes the
- * desktop ACTUALLY serializes onto the wire, rather than reading the members
- * their types declare.
- *
- * WHY A TYPE-LEVEL READ IS NOT ENOUGH. TypeScript checks ASSIGNABILITY, not the
- * absence of extra properties. Its excess-property check fires only on a fresh
- * object literal assigned straight to an annotated target, so an envelope built
- * by a spread or handed back by a helper can carry keys its declared type never
- * mentions and still compile — `desktop-components-client.ts` builds every
- * component chunk as `{ ...payload, componentCount, components }`, which is
- * exactly that shape. A ledger read off the AST is blind to those keys by
- * construction, and egress honesty is a claim about bytes that leave the
- * process, not about declarations.
- *
- * So each helper here drives the REAL production client with an injected
- * `fetch`, captures the request body handed to the network, and reports its
- * top-level keys. The envelope itself is built by production code in every
- * case: `resolvePendingChunkTransition` for the session batch, the invocations
- * client's own `syncPart` for the invocation batch, and `AgentComponentSyncLane`
- * for the component payload (whose result is then re-enveloped and serialized by
- * the real components client).
- *
- * Everything reachable from here is send-path only — no database, no Electron,
- * no real network. The injected `fetch` answers every request locally.
- */
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,
   AgentComponentInvocationAnchorKind,
@@ -51,14 +25,6 @@ const PROBE_TOKEN = "probe-token";
 const PROBE_COMPUTE_TARGET = "probe-compute-target";
 const PROBE_AT = "2026-01-01T00:00:00.000Z";
 
-/**
- * Top-level keys of the single JSON body a driver serialized.
- *
- * Throws rather than returning `[]` when nothing was captured or the body is
- * not a JSON object: an empty key list is indistinguishable from "this envelope
- * declares nothing", which would let the whole observed half of the audit pass
- * vacuously if a client ever short-circuited before its POST.
- */
 function soleSerializedEnvelopeKeys(bodies: string[], label: string): string[] {
   if (bodies.length === 0) {
     throw new Error(
@@ -74,7 +40,6 @@ function soleSerializedEnvelopeKeys(bodies: string[], label: string): string[] {
   return Object.keys(parsed);
 }
 
-/** A `fetch` that answers locally and records every string body sent through it. */
 function captureFetch(): { fetchImpl: typeof fetch; bodies: string[] } {
   const bodies: string[] = [];
   const fetchImpl = ((_input: unknown, init?: RequestInit) => {
@@ -92,12 +57,6 @@ function captureFetch(): { fetchImpl: typeof fetch; bodies: string[] } {
   return { fetchImpl, bodies };
 }
 
-/**
- * Lane 1 — `AgentSessionSyncBatch`. The batch is built by the production
- * `resolvePendingChunkTransition` (the same builder the drain path uses) and
- * serialized by the production sessions client. `compress: false` keeps the body
- * a JSON string rather than gzip bytes.
- */
 export async function observeAgentSessionSyncBatchKeys(
   session: SyncedAgentSession
 ): Promise<string[]> {
@@ -125,11 +84,6 @@ export async function observeAgentSessionSyncBatchKeys(
   return soleSerializedEnvelopeKeys(bodies, "AgentSessionSyncBatch");
 }
 
-/**
- * Lane 2 — `AgentComponentInvocationSyncBatch`. The client builds this envelope
- * itself inside `syncPart`, so what lands in the captured body is entirely
- * producer-owned.
- */
 export async function observeAgentComponentInvocationSyncBatchKeys(): Promise<
   string[]
 > {
@@ -146,30 +100,18 @@ export async function observeAgentComponentInvocationSyncBatchKeys(): Promise<
   );
 }
 
-/**
- * Lane 3 — `DesktopAgentComponentsPayload`. Two production stages, because
- * neither alone is the wire: `AgentComponentSyncLane` builds the payload, then
- * the components client re-envelopes it as `{ ...payload, componentCount,
- * components }` and serializes THAT. The spread in the second stage is the
- * concrete reason this lane is observed rather than read off the AST.
- */
 export async function observeDesktopAgentComponentsPayloadKeys(): Promise<
   string[]
 > {
   let produced: DesktopAgentComponentsPayload | null = null;
   const lane = new AgentComponentSyncLane(
     {
-      // A null source is the documented transient shape (`hydrateCursorFor`
-      // leaves the keyset alone and reports "not hydrated"), which leaves the
-      // lane at the epoch position and reads every row — what a first sync does.
       getSource: () => null,
       getSyncComputeTargetId: () => PROBE_COMPUTE_TARGET,
       listComponentCursorRows: () =>
         Promise.resolve([{ id: "probe-component", last_seen_at: PROBE_AT }]),
       loadComponentRows: () => Promise.resolve([buildProbeComponent()]),
-      onComponentSyncBatchTelemetry: () => {
-        // The lane's telemetry seam is not under test here.
-      },
+      onComponentSyncBatchTelemetry: () => {},
       sendComponents: (payload) => {
         produced = payload;
         return Promise.resolve({
@@ -197,7 +139,6 @@ export async function observeDesktopAgentComponentsPayloadKeys(): Promise<
   return soleSerializedEnvelopeKeys(bodies, "DesktopAgentComponentsPayload");
 }
 
-/** Minimal component row the lane can pack — only two fields are required. */
 function buildProbeComponent(): SyncedComponent {
   return {
     externalId: "probe-component",
@@ -206,7 +147,6 @@ function buildProbeComponent(): SyncedComponent {
   };
 }
 
-/** One wire part, shaped as the invocation preparer emits it. */
 function buildProbeInvocationPart(): AgentComponentInvocationSyncPart {
   return {
     protocolVersion: AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,

@@ -30,12 +30,6 @@ export function computeIncomplete({
   if (!selectedIds.has(primaryId)) {
     return true;
   }
-  // No global `isLoadingBranches` gate — the per-id `branchByRepoId` check
-  // below already returns "incomplete" while a fetch is in flight, and
-  // returns "complete" the instant a row's branch resolves (whether from
-  // the seed or the GitHub fetch). Using the global flag would needlessly
-  // block submit in the all-seeded case where every selected row already
-  // has a branch on first render.
   const poolIdSet = new Set(pool.map((r) => r.installationRepositoryId));
   for (const id of selectedIds) {
     if (!poolIdSet.has(id)) {

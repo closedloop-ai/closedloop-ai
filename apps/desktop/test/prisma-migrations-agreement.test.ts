@@ -1,19 +1,3 @@
-/**
- * @file prisma-migrations-agreement.test.ts
- * @description CI guard: asserts the committed migration history and
- * prisma/schema.prisma agree — the desktop equivalent of
- * `prisma migrate diff --from-migrations --to-schema --exit-code`, using an
- * on-disk libSQL database as the shadow so no external server is needed (the
- * desktop CI job has none).
- *
- * Post SQLite migration: the 14 Postgres incremental migrations collapsed into
- * a single SQLite `0001_init`, and the Postgres-only CHECK constraints / casts
- * are gone. The guard now compares the SQLite schema produced by the committed
- * migration chain against the one Prisma would emit from schema.prisma.
- *
- * Fails when someone edits schema.prisma without regenerating the migration, or
- * hand-edits the migration in a way that diverges from the datamodel.
- */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -91,7 +75,6 @@ async function generateSchemaSql(): Promise<string> {
     {
       cwd: APP_DIR,
       maxBuffer: 16 * 1024 * 1024,
-      // No telemetry/update probe from CI runners or sandboxes.
       env: { ...process.env, CHECKPOINT_DISABLE: "1" },
     }
   );
@@ -193,40 +176,10 @@ test("committed migration history stores canonical pricing source", async () => 
 
 const MIGRATION_DIR_PREFIX_RE = /^(\d+)_[a-z0-9][a-z0-9_]*$/;
 
-/**
- * A prose reference to a migration: the word, then the directory's numeric
- * prefix, optionally followed by the rest of the directory name.
- *
- * The 14-digit alternative comes first because the alternation is ordered: with
- * `\d{4}` first, "migration 20260916231500_foo" matches only "2026", which
- * answers to no directory and reports a live reference as stale (ISS-10416).
- *
- * The separator admits comment-continuation characters, not just whitespace,
- * because a full directory name is long enough to wrap — and the reference this
- * guard was written for wraps in two of its three files. A separator of plain
- * `\s+` reads the ` * ` or `// ` opening the next line as ordinary text and
- * matches nothing, which is a silent hole rather than a missed diagnostic.
- *
- * Written at module scope for `useTopLevelRegex`, and re-`exec`'d with a reset
- * `lastIndex` per file because the `g` flag makes the object stateful.
- */
 const MIGRATION_PROSE_REFERENCE_RE =
   /\bmigrations?[\s*/]{1,20}((?:\d{14}|\d{4})(?:_[a-z0-9][a-z0-9_]*)?)/g;
 const SOURCE_ROOTS = ["src", "test"] as const;
 const SOURCE_FILE_RE = /\.m?ts$/;
-/**
- * Names a prose reference is allowed to make that no directory answers, because
- * the reference is a FIXTURE rather than a claim about this repo's history:
- * `db-host-migration-refusal-roundtrip.test.ts` builds a store whose migration
- * the running build deliberately lacks, and the whole point of that string is
- * that it names something that does not exist.
- *
- * The second entry is load-bearing in the other direction: it is the 14-digit
- * example in this file's own regex docstring, and it is listed here because the
- * scan CAPTURED it. Narrow the alternation back to `\d{4}` and the same prose
- * yields `2026`, which is not a prefix any directory carries and is not in this
- * set — so the reference stops being exempt and this guard reddens (ISS-10416).
- */
 const SYNTHETIC_MIGRATION_REFERENCES: ReadonlySet<string> = new Set([
   "0099_from_the_future",
   "20260916231500_foo",
@@ -239,18 +192,8 @@ const ARTIFACTS_BRANCH_WHERE_RE = /WHERE kind = 'branch'/;
 const PULL_REQUESTS_BRANCH_TABLE_RE = /"pull_requests"/;
 const SESSIONS_UPDATED_AT_INDEX_TABLE_RE = /"sessions"/;
 const SESSIONS_UPDATED_AT_INDEX_COLUMNS_RE = /"updated_at" DESC, "id" DESC/;
-// `indexdef` is the raw sqlite_master SQL, so a partial index shows its own
-// `WHERE` clause here. The two regexes above both still match one, which is why
-// the "gained an unintended partial WHERE" claim below needs its own assertion.
 const SESSIONS_UPDATED_AT_INDEX_PARTIAL_RE = /\bWHERE\b/i;
 
-/**
- * Every `.ts`/`.mts` file under the given `apps/desktop` roots, recursively.
- *
- * `node_modules` and build output are skipped; nothing else is, because a stale
- * prose reference is exactly as misleading in a helper as in the module that
- * owns the migration.
- */
 function listSourceFiles(root: string): string[] {
   const found: string[] = [];
   const stack = [root];
@@ -273,7 +216,6 @@ function listSourceFiles(root: string): string[] {
   return found;
 }
 
-/** Every `migration NNNN[_slug]` reference in one file, with its line number. */
 function readMigrationReferences(
   file: string
 ): { reference: string; line: number }[] {
@@ -294,23 +236,6 @@ function readMigrationReferences(
   return found;
 }
 
-/**
- * ISS-7229. A prose reference to a migration by number goes stale the moment the
- * migration is renumbered, and the renumber is ROUTINE — unrelated migrations
- * land on `main` while a PR waits, and only the code constant gets updated. This
- * PR shipped five comments still naming `0075` after its own step moved to
- * `0077`, by which time `0075` had been taken by an unrelated feature: a reader
- * following the reference lands on genuine SQL about something else, which is
- * worse than a dangling one.
- *
- * WHAT THIS PINS, and what it deliberately does not. A reference that carries
- * the full directory name is checked EXACTLY, so a renumber reddens here — that
- * is the form new prose should use. A bare four-digit prefix can only be checked
- * for existence, which catches a reference past the end of the history but NOT
- * the shape above, where the number survives under a different owner. The five
- * references this case was written for were converted to the full-name form (or
- * to the module's own constant) for precisely that reason.
- */
 test("prose references to migrations name a migration that exists", () => {
   const dirNames = new Set(readMigrationDirNames());
   const prefixes = new Set(
@@ -340,17 +265,6 @@ test("prose references to migrations name a migration that exists", () => {
   );
 });
 
-/**
- * ISS-10416. The committed set obeys the two-scheme rule: the history keeps its
- * `000N_` names, everything after `lastContiguousMigrationDirName` is
- * timestamped, and the whole set still sorts strictly.
- *
- * The decision itself lives in `scripts/migration-order.mjs` so the same
- * function can be driven against synthetic sets — including the pair of
- * same-base PRs whose collision is the reason the scheme changed — in
- * `migration-dir-names.test.ts`. This case is the production wiring: it is the
- * only one that reads the real directory.
- */
 test("committed migration directories obey the desktop migration naming rule", () => {
   assert.deepEqual(
     findMigrationDirNameViolations(readMigrationDirNames()),
@@ -392,9 +306,6 @@ test("committed migration history uses a UserPromptSubmit partial index, not a b
 });
 
 test("committed migration history indexes branch_name for the propagateBranchPrLinks join", async () => {
-  // perf/0003: propagateBranchPrLinks joins artifacts(kind='branch') ->
-  // pull_requests on (repo_full_name, branch_name) on every import. These two
-  // indexes must exist in the applied schema to serve that join's predicates.
   const db = await openShadowDb();
   try {
     await db.exec(readMigrationChainSql());
@@ -465,8 +376,6 @@ async function assertTokenMetricColumnsAreBigint(db: SqliteDb): Promise<void> {
       "SELECT type FROM pragma_table_info($1) WHERE name = $2",
       [tableName, columnName]
     );
-    // SQLite stores INTEGER affinity as a 64-bit signed value regardless of the
-    // declared type; the migration declares these BIGINT to document the intent.
     if (result.rows[0]?.type !== "BIGINT") {
       throw new Error(`Expected ${label} to be declared BIGINT`);
     }
@@ -539,18 +448,6 @@ async function readTokenMetricCacheReadValues(
 }
 
 test("committed migration history indexes the sync cursor's updated_at sort key", async () => {
-  // ISS-6105 / migration 0056: the two sync-cursor reads in sync-source.ts
-  // (`listTopSessionCursorRows`, `listUpdatedSessionCursorRows`) both order by
-  // `updated_at DESC, id DESC`, and `sessions` carried no index on that column —
-  // so every sync tick full-scanned the table and sorted it in a temp B-tree.
-  //
-  // Pinned in BOTH directions on purpose. The column ORDER and the DESC sorts
-  // are what make the index cover the predicate, the tie-break and the selected
-  // columns; an index that silently lost its `id DESC` tail, or gained an
-  // unintended partial `WHERE`, would still exist under this name while the
-  // reads quietly went back to scanning. That regression is invisible to every
-  // other test in this repo — nothing else asserts a query plan — which is why
-  // the shape is asserted here rather than left to the migration's prose.
   const db = await openShadowDb();
   try {
     await db.exec(readMigrationChainSql());

@@ -5,11 +5,13 @@ import {
   ARTIFACT_STATUS_ROOT,
   DISPLAYED_ARTIFACT_STATUS,
 } from "@repo/api/src/types/artifact-status";
+import { UNASSIGNED_ASSIGNEE_LABEL } from "@repo/app/shared/lib/user-utils";
+import { ActiveFiltersBar } from "@repo/design-system/components/ui/active-filters-bar";
 import {
   TableDateFilterField,
   TableDatePreset,
 } from "@repo/design-system/components/ui/filter-popover";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   ArtifactKind,
@@ -17,6 +19,7 @@ import {
   type GenericArtifact,
   genericArtifacts,
 } from "../../fixtures";
+import { ARTIFACT_GROUP_NO_VALUE } from "../artifact-list-grouping";
 import {
   type ArtifactFilters,
   buildFilterController,
@@ -89,6 +92,80 @@ describe("buildFilterController", () => {
     expect(controller.activeChips).toEqual([
       { category: "assignee", label: "Owner: Sam Chen, Pascoe Birchall" },
     ]);
+  });
+
+  it("names a known owner in the chip and its remove control while keeping the ID", () => {
+    const viewModel = buildFilterViewModel([
+      { ...template, id: "row-sam", ownerId: "person-1", owner: "Sam Chen" },
+    ]);
+    const controller = buildFilterController(
+      { ...initialArtifactFilters, owners: ["person-1"] },
+      () => undefined,
+      false,
+      viewModel.teamMembers
+    );
+
+    expect(controller.filters.assigneeIds).toEqual(["person-1"]);
+    expect(controller.activeChips).toEqual([
+      { category: "assignee", label: "Owner: Sam Chen" },
+    ]);
+    render(<ActiveFiltersBar controller={controller} viewModel={viewModel} />);
+    expect(
+      screen.getByRole("button", { name: "Remove Owner: Sam Chen filter" })
+    ).toBeInTheDocument();
+  });
+
+  it("names multiple known owners and keeps unknown IDs as the fallback", () => {
+    const viewModel = buildFilterViewModel([
+      { ...template, id: "row-sam", ownerId: "person-1", owner: "Sam Chen" },
+      {
+        ...template,
+        id: "row-pascoe",
+        ownerId: "person-2",
+        owner: "Pascoe Birchall",
+      },
+    ]);
+    const controller = buildFilterController(
+      {
+        ...initialArtifactFilters,
+        owners: ["person-1", "person-2", "unknown-id"],
+      },
+      () => undefined,
+      false,
+      viewModel.teamMembers
+    );
+
+    expect(controller.filters.assigneeIds).toEqual([
+      "person-1",
+      "person-2",
+      "unknown-id",
+    ]);
+    expect(controller.activeChips).toEqual([
+      {
+        category: "assignee",
+        label: "Owner: Sam Chen, Pascoe Birchall, unknown-id",
+      },
+    ]);
+    render(<ActiveFiltersBar controller={controller} viewModel={viewModel} />);
+    expect(
+      screen.getByRole("button", {
+        name: "Remove Owner: Sam Chen, Pascoe Birchall, unknown-id filter",
+      })
+    ).toBeInTheDocument();
+  });
+
+  it("labels the paged empty-owner sentinel as Unassigned in its active chip", () => {
+    const controller = buildFilterController(
+      { ...initialArtifactFilters, owners: [ARTIFACT_GROUP_NO_VALUE] },
+      () => undefined
+    );
+    expect(controller.activeChips).toEqual([
+      {
+        category: "assignee",
+        label: `Owner: ${UNASSIGNED_ASSIGNEE_LABEL}`,
+      },
+    ]);
+    expect(controller.filters.assigneeIds).toEqual([ARTIFACT_GROUP_NO_VALUE]);
   });
 
   it("labels each status by its canonical display copy", () => {
@@ -165,7 +242,6 @@ describe("buildFilterController", () => {
     });
 
     controller().toggleHideCompletedItems();
-    // Status is the only completed-work control on this surface, so the hide-completed toggle writes nothing.
     expect(state.current()).toBe(cleared);
   });
 
@@ -177,7 +253,10 @@ describe("buildFilterController", () => {
     expect(state.current()).toEqual({ ...busyFilters, tags: [] });
 
     controller().clearAllFilters();
-    expect(state.current()).toEqual(initialArtifactFilters);
+    expect(state.current()).toEqual({
+      ...initialArtifactFilters,
+      hideCompleted: false,
+    });
   });
 });
 

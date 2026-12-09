@@ -31,6 +31,7 @@ import {
   generateVibeAuthMaterial,
   writeVibeAuthMaterial,
 } from "../scripts/vibe-profile/auth-material";
+import { MOCK_KEYCHAIN_ARG } from "../scripts/vibe-profile/keychain-mode";
 import { VibeOriginKind } from "../scripts/vibe-profile/origin-policy";
 import {
   VIBE_PROFILE_FILE,
@@ -148,4 +149,57 @@ describe("signInVibeProfile", () => {
     });
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("AC-1 AC-4 the sign-in helper launch (ISS-14026)", () => {
+  it.each([
+    ["darwin", true],
+    ["linux", false],
+  ] as const)(
+    "on %s, spawns the safe-storage helper with the mock keychain switch: %s",
+    async (platform, expected) => {
+      const profile = mkdtempSync(join(tmpdir(), "vibe-sign-in-"));
+      dirs.push(profile);
+      writeFileSync(vibeProfilePath(profile, VIBE_PROFILE_FILE.Store), "");
+      writeVibeAuthMaterial(profile, generateVibeAuthMaterial());
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(null, { status: 405 }))
+      );
+      mocks.signDesktopPopHeaders.mockResolvedValue({});
+      mocks.refreshDesktopSession.mockResolvedValue({
+        ok: true,
+        value: TOKENS,
+      });
+      mocks.spawn.mockImplementation(() => {
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+        });
+        process.nextTick(() => {
+          child.stdout.emit(
+            "data",
+            Buffer.from('{"session":"cipher","signingKey":"sealed"}\n')
+          );
+          child.emit("close", 0);
+        });
+        return child;
+      });
+      const original = Object.getOwnPropertyDescriptor(process, "platform");
+      Object.defineProperty(process, "platform", { value: platform });
+      try {
+        await signInVibeProfile(profile, ORIGINS, () => undefined);
+      } finally {
+        if (original) {
+          Object.defineProperty(process, "platform", original);
+        }
+      }
+
+      const helperArgs: string[] = mocks.spawn.mock.calls[0]?.[1] ?? [];
+      expect(
+        helperArgs.some((arg) => arg.endsWith("safe-storage-encrypt.mjs"))
+      ).toBe(true);
+      expect(helperArgs.includes(MOCK_KEYCHAIN_ARG)).toBe(expected);
+    }
+  );
 });

@@ -1,7 +1,12 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
+import {
+  ARTIFACT_DETAIL_TAB_LABELS,
+  ArtifactDetailTab,
+} from "@repo/app/shared/lib/artifact-detail-tab";
 import type {
   ArtifactLinkedRecord,
   LinkedArtifactTableGroup,
+  LinkedArtifactTableRow,
 } from "../components/artifact-linked-artifacts-table";
 import {
   LINKED_ARTIFACT_GROUP_ORDER,
@@ -29,37 +34,16 @@ import {
  * - Editability is shown the Asana way: every value is assumed editable, and
  *   the hover background and pointer cursor are the only cues. No pencil, no
  *   lock, no badge.
- * - Associated artifacts is a read-only list of direct links with a
- *   relationship column, one section per type (ISS-12403); an artifact may
- *   have several parents.
+ * - Associated artifacts is a read-only list of direct links, one section per
+ *   type (ISS-12403), with Status and Assignee columns and no relationship
+ *   column (ISS-14863); an artifact may have several parents.
  * - No version history and no activity: version history is a dropdown on
  *   the canvas, and Activity is its own tab.
  */
 
-/**
- * Fields the Details tab adds; the shipped ids are kept as they are. Beside ISS-12197's list,
- * these come from Kerensa's Details tab reconciliation (2026-10-07, "See also" on
- * ISS-12197):
- * - Session: the Properties-panel rows the live app shows today that the list
- *   left out (prompt source, cache write TTL, turns and steers from Work, and
- *   the Codex runtime rows, which his default is to keep).
- * - Branch: the candidates already on the branch-detail payload, which pass
- *   the design's rule ("any field the live app shows for that type today").
- * - Document: Current version only. Document type and Approver left the
- *   group with PRD-799 (ISS-12586): a document page shows no type and has no
- *   approval step.
- * - Repositories (ISS-12572): PRD-799 lists it with the artifact's own fields.
- *   It is the document's repository snapshot, so it is its own id, not a
- *   Session's or Branch's Repository, and no type group draws it twice.
- * - Issue (ISS-12586): the issue's own delivery fields. Issue status and
- *   Parent issue are their own ids, not the common Status and Parent, so the
- *   Issue group can hold them without the common group drawing them twice.
- */
 export const DetailsTabFieldId = {
   ...DetailsFieldId,
-  // Session. Sync and Lines changed left the shipped ids when ISS-12197 (#8585)
-  // dropped them from the shipped Session Details; the Details tab keeps both rows
-  // (Kerensa's reconciliation, approved by Nerys 2026-10-08).
+
   CacheWriteTtl: "cache-write-ttl",
   LinesChanged: "lines-changed",
   Sync: "sync",
@@ -70,7 +54,7 @@ export const DetailsTabFieldId = {
   RateLimitSecondary: "rate-limit-secondary",
   SteerCount: "steer-count",
   TurnCount: "turn-count",
-  // Branch
+
   BaseBranch: "base-branch",
   FilesChanged: "files-changed",
   HeadSha: "head-sha",
@@ -82,28 +66,28 @@ export const DetailsTabFieldId = {
   PrOpenedAt: "pr-opened-at",
   ReviewDecision: "review-decision",
   Reviewers: "reviewers",
-  // Document and Issue
+
   CurrentVersion: "current-version",
-  Repositories: "repositories",
-  // Issue
+
   ClosedReason: "closed-reason",
   ExternalLinks: "external-links",
   IssueStatus: "issue-status",
   ParentIssue: "parent-issue",
   SubIssues: "sub-issues",
+
+  AllowedTools: "allowed-tools",
+  ComponentType: "component-type",
+  Format: "format",
+  MaxConcurrency: "max-concurrency",
+  Orchestrates: "orchestrates",
+  ServerAuth: "server-auth",
+  ServerHealth: "server-health",
+  ServerUrl: "server-url",
+  Source: "source",
 } as const;
 export type DetailsTabFieldId =
   (typeof DetailsTabFieldId)[keyof typeof DetailsTabFieldId];
 
-/**
- * How a linked artifact relates to this one, read from the link's type and
- * which end this artifact is on:
- * - PRODUCES, this artifact is the target: a Parent (there may be several).
- * - PRODUCES, this artifact is the source: a Child.
- * - BLOCKS, this artifact is the target: Blocked by.
- * - BLOCKS, this artifact is the source: Blocking.
- * - RELATES_TO, either end: Related.
- */
 export const DetailsRelationship = {
   Parent: "parent",
   Child: "child",
@@ -114,19 +98,14 @@ export const DetailsRelationship = {
 export type DetailsRelationship =
   (typeof DetailsRelationship)[keyof typeof DetailsRelationship];
 
-/** The relationship column's words, and the list's order. */
-export const DETAILS_RELATIONSHIP_LABELS: Readonly<
-  Record<DetailsRelationship, string>
-> = {
-  parent: "Parent",
-  child: "Child",
-  "blocked-by": "Blocked by",
-  blocking: "Blocking",
-  related: "Related",
-};
-const RELATIONSHIP_ORDER = Object.keys(
-  DETAILS_RELATIONSHIP_LABELS
-) as DetailsRelationship[];
+/** The list's order; the list no longer draws the words (ISS-14863). */
+const RELATIONSHIP_ORDER: readonly DetailsRelationship[] = [
+  DetailsRelationship.Parent,
+  DetailsRelationship.Child,
+  DetailsRelationship.BlockedBy,
+  DetailsRelationship.Blocking,
+  DetailsRelationship.Related,
+];
 
 export const DetailsLinkType = {
   Produces: "PRODUCES",
@@ -136,7 +115,6 @@ export const DetailsLinkType = {
 export type DetailsLinkType =
   (typeof DetailsLinkType)[keyof typeof DetailsLinkType];
 
-/** Which end of the link this artifact is on. */
 export const DetailsLinkEnd = {
   Source: "source",
   Target: "target",
@@ -166,16 +144,20 @@ export function detailsRelationship(
   }
 }
 
-/** One direct link, as the Associated artifacts list draws it. */
+/**
+ * One direct link, as the Associated artifacts list draws it. The relationship
+ * orders the rows and finds the parents; the list does not draw it
+ * (ISS-14863).
+ */
 export type DetailsAssociatedRecord = Omit<
   ArtifactLinkedRecord,
   "relationship"
-> & {
-  href: string | null;
-  relationship: DetailsRelationship;
-};
+> &
+  Pick<LinkedArtifactTableRow, "assignee" | "status" | "statusView"> & {
+    href: string | null;
+    relationship: DetailsRelationship;
+  };
 
-/** Parents first, then children, blockers, blocked work and related peers. */
 export function sortAssociated(
   records: readonly DetailsAssociatedRecord[]
 ): DetailsAssociatedRecord[] {
@@ -186,13 +168,6 @@ export function sortAssociated(
   );
 }
 
-/**
- * ISS-12403 (Oct 9 sync, Ottilie): Associated artifacts is one section per
- * type, with any other type after them by name. A branch and its pull requests
- * share one section. The order and headings are production's grouped table's
- * (`LINKED_ARTIFACT_GROUP_ORDER`, ISS-12412), so this page cannot drift from
- * the live one; this maps a fixture record's kind onto those groups.
- */
 const ASSOCIATED_RECORD_TYPES: Readonly<Record<string, readonly string[]>> = {
   [ArtifactType.Document]: ["Document"],
   [ArtifactType.Session]: ["Session"],
@@ -206,11 +181,6 @@ const ASSOCIATED_GROUPS = LINKED_ARTIFACT_GROUP_ORDER.flatMap((key) => {
     : [];
 });
 
-/**
- * The records as production's grouped linked-artifacts table reads them: one
- * group per type (`ASSOCIATED_GROUPS`), rows in relationship order, and no
- * Type column, since the heading names it.
- */
 export function associatedTableGroups(
   records: readonly DetailsAssociatedRecord[]
 ): LinkedArtifactTableGroup[] {
@@ -231,51 +201,43 @@ export function associatedTableGroups(
       key: group.key,
       rows: sorted
         .filter((record) => group.types.includes(record.type))
-        .map((record) => ({
-          href: record.href,
-          icon: record.icon,
-          key: `${record.slug}:${record.relationship}`,
-          name: record.name,
-          relationship: DETAILS_RELATIONSHIP_LABELS[record.relationship],
-          slug: record.slug,
-        })),
+        .map(
+          (record): LinkedArtifactTableRow => ({
+            assignee: record.assignee,
+            href: record.href,
+            icon: record.icon,
+            key: `${record.slug}:${record.relationship}`,
+            name: record.name,
+            slug: record.slug,
+            status: record.status,
+            statusView: record.statusView,
+          })
+        ),
     }))
     .filter((group) => group.rows.length > 0);
 }
 
-/** A titled group of fields, in `fieldIds`' order. */
 export type DetailsTabGroup = {
   id: string;
   title: string;
   fieldIds: readonly string[];
 };
 
-/** The ids a section's `data-details-group` carries, for hosts and tests. */
 export const DetailsTabGroupId = {
   ArtifactDetails: "artifact-details",
+  AgentDetails: "agent-details",
   CustomFields: "custom-fields",
   Associated: "associated",
 } as const;
 
-/** A section's element, by its `DetailsTabGroupId`. */
 export function detailsTabGroupSelector(id: DetailsTabGroupId): string {
   return `[data-details-group="${id}"]`;
 }
 export type DetailsTabGroupId =
   (typeof DetailsTabGroupId)[keyof typeof DetailsTabGroupId];
 
-/** Every field section (Artifact details, "<Type> details", More). */
 export const DETAILS_TAB_FIELD_GROUPS_SELECTOR = `[data-details-group]:not(${detailsTabGroupSelector(DetailsTabGroupId.CustomFields)}):not(${detailsTabGroupSelector(DetailsTabGroupId.Associated)})`;
 
-/**
- * ISS-12403 (Oct 9 sync): every artifact type's Details tab has the same four
- * sections, in this order, mirroring the database (Ottilie: no made-up
- * groupings):
- * 1. "Artifact details": the artifact table's fields, the same on every type
- * 2. "<Type> details": the type table's fields, one section, no sub-headers
- * 3. Custom fields
- * 4. Associated artifacts
- */
 export const DETAILS_TAB_COMMON_GROUP: DetailsTabGroup = {
   id: DetailsTabGroupId.ArtifactDetails,
   title: "Artifact details",
@@ -284,7 +246,6 @@ export const DETAILS_TAB_COMMON_GROUP: DetailsTabGroup = {
     DetailsTabFieldId.Slug,
     DetailsTabFieldId.IssueId,
     DetailsTabFieldId.Owner,
-    DetailsTabFieldId.Assignee,
     DetailsTabFieldId.Collaborators,
     DetailsTabFieldId.Status,
     DetailsTabFieldId.Priority,
@@ -295,41 +256,26 @@ export const DETAILS_TAB_COMMON_GROUP: DetailsTabGroup = {
     DetailsTabFieldId.Project,
     DetailsTabFieldId.Parent,
     DetailsTabFieldId.Tags,
-    DetailsTabFieldId.Repositories,
   ],
 };
 
-/** The artifact types the Details tab mocks cover. */
 export const DetailsTabArtifactType = {
   Session: "session",
   Branch: "branch",
   Document: "document",
   Issue: "issue",
+  Agent: "agent",
 } as const;
 export type DetailsTabArtifactType =
   (typeof DetailsTabArtifactType)[keyof typeof DetailsTabArtifactType];
 
 const F = DetailsTabFieldId;
 
-/**
- * Each type's own fields: one "<Type> details" section after the common one.
- *
- * Session (ISS-12403): the old Usage rows are session attributes, so they sit
- * here with no sub-header, and so do the Codex runtime rows (only a Codex
- * session reports them). The old Code section is gone: Repository, the
- * working directory the session was launched in, is a session attribute;
- * Lines changed is the branch's and stays on the canvas; branches and pull
- * requests are only in Associated artifacts.
- *
- * Branch: by the same rule, the sessions that worked the branch are only in
- * Associated artifacts (and the Sessions tab), not a row here.
- *
- * Document (PRD-799): Current version only; no Document type, no Approver.
- *
- * Issue (ISS-12586): status and why it closed, where it sits in the issue
- * tree, the branch that implements it and links outside Closedloop. The
- * Linked branch row reuses the shipped Branch id.
- */
+export const DETAILS_TAB_AGENT_DETAILS_TITLE =
+  ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Details];
+
+export const DETAILS_TAB_DOCUMENT_DETAILS_TITLE = "Document details";
+
 export const DETAILS_TAB_TYPE_GROUPS: Readonly<
   Record<DetailsTabArtifactType, readonly DetailsTabGroup[]>
 > = {
@@ -344,7 +290,7 @@ export const DETAILS_TAB_TYPE_GROUPS: Readonly<
         F.Model,
         F.Repository,
         F.OtherRepositories,
-        // Launch attribution: production shows these behind its flag.
+
         F.Thread,
         F.AgentRole,
         F.FirstSkill,
@@ -405,7 +351,7 @@ export const DETAILS_TAB_TYPE_GROUPS: Readonly<
   document: [
     {
       id: "document-details",
-      title: "Document details",
+      title: DETAILS_TAB_DOCUMENT_DETAILS_TITLE,
       fieldIds: [F.CurrentVersion],
     },
   ],
@@ -423,13 +369,27 @@ export const DETAILS_TAB_TYPE_GROUPS: Readonly<
       ],
     },
   ],
+
+  agent: [
+    {
+      id: DetailsTabGroupId.AgentDetails,
+      title: DETAILS_TAB_AGENT_DETAILS_TITLE,
+      fieldIds: [
+        F.ComponentType,
+        F.Source,
+        F.Format,
+        F.Model,
+        F.AllowedTools,
+        F.MaxConcurrency,
+        F.Orchestrates,
+        F.ServerUrl,
+        F.ServerAuth,
+        F.ServerHealth,
+      ],
+    },
+  ],
 };
 
-/**
- * Rows a type's config may carry that its Details tab leaves out on purpose
- * (ISS-12403), so they do not fall into the "More" group: each is an
- * associated artifact, or another type's attribute.
- */
 export const DETAILS_TAB_LEFT_OUT: Readonly<
   Record<DetailsTabArtifactType, readonly string[]>
 > = {
@@ -437,29 +397,19 @@ export const DETAILS_TAB_LEFT_OUT: Readonly<
   branch: [F.LinkedSessions],
   document: [],
   issue: [],
+  agent: [],
 };
 
-/** The title of the group a field no group names lands in, so none is lost. */
 export const DETAILS_TAB_OTHER_GROUP_TITLE = "More";
 
-/** What the Details tab is handed: the shipped Details rows plus its additions. */
 export type DetailsTabConfig = {
   type: DetailsTabArtifactType;
-  /**
-   * The shipped Details rows; `core` may carry the ids the Details tab adds.
-   * `linked` (or `linkedUnavailable`) is Associated artifacts; `linkRows` is
-   * not drawn, since every link is a row of `linked`.
-   */
+
   base: Omit<DetailsConfig, "core"> & { core: readonly DetailsField[] };
-  /** Custom fields belong to a project; the section names it. */
+
   customFieldsProject: string | null;
 };
 
-/**
- * A production host's shipped `DetailsConfig` as the Details tab reads it.
- * Production's custom fields are not project-scoped (ISS-12302), so the
- * section names no project.
- */
 export function shippedDetailsTabConfig(
   type: DetailsTabArtifactType,
   base: DetailsConfig
@@ -473,16 +423,14 @@ export type DetailsTabResolvedGroup = {
   fields: DetailsField[];
 };
 
-/**
- * The config's core rows in their groups: common first, then the type's own,
- * then any row no group names. A group is in the result even when empty; the
- * renderer drops one with no drawn rows.
- */
 export function groupDetailsTabFields(
   config: DetailsTabConfig
 ): DetailsTabResolvedGroup[] {
   const groups = [
-    DETAILS_TAB_COMMON_GROUP,
+    {
+      ...DETAILS_TAB_COMMON_GROUP,
+      fieldIds: DETAILS_TAB_COMMON_FIELD_ORDER[config.type],
+    },
     ...DETAILS_TAB_TYPE_GROUPS[config.type],
   ];
   const placed = new Set([
@@ -505,11 +453,6 @@ export function groupDetailsTabFields(
     : resolved;
 }
 
-/**
- * The shipped `forViewer` for a Details tab config: a viewer who cannot edit right now
- * (offline, no permission) gets every editable row read-only, with the
- * host's reason.
- */
 export function forDetailsTabViewer(
   config: DetailsTabConfig,
   availability: DetailsAvailability
@@ -534,3 +477,38 @@ export function forDetailsTabViewer(
     },
   };
 }
+
+const PRD_799_DOCUMENT_FIELD_ORDER: readonly string[] = [
+  F.Name,
+  F.Slug,
+  F.Status,
+  F.Owner,
+  F.Collaborators,
+  F.Priority,
+  F.DueDate,
+  F.Project,
+  F.Tags,
+  F.CreatedBy,
+  F.CreatedAt,
+  F.Updated,
+];
+
+export const DETAILS_TAB_COMMON_FIELD_ORDER: Readonly<
+  Record<DetailsTabArtifactType, readonly string[]>
+> = {
+  session: DETAILS_TAB_COMMON_GROUP.fieldIds,
+  branch: DETAILS_TAB_COMMON_GROUP.fieldIds,
+  document: [
+    ...PRD_799_DOCUMENT_FIELD_ORDER,
+    ...DETAILS_TAB_COMMON_GROUP.fieldIds.filter(
+      (id) => !PRD_799_DOCUMENT_FIELD_ORDER.includes(id)
+    ),
+  ],
+  issue: DETAILS_TAB_COMMON_GROUP.fieldIds,
+  agent: DETAILS_TAB_COMMON_GROUP.fieldIds,
+};
+
+export type DetailsTabMockedArtifactType = Exclude<
+  DetailsTabArtifactType,
+  typeof DetailsTabArtifactType.Agent
+>;

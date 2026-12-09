@@ -33,7 +33,6 @@ import {
 } from "./selected-pull-request-checks-evidence.ts";
 import { SelectedPullRequestEvidenceUnavailableReason } from "./selected-pull-request-evidence.ts";
 
-/** Selection-dependent fields; sessions, commits and branch identity stay cached. */
 export type BranchSelectedPullRequestDetailResponse = Pick<
   BranchPageDetail,
   (typeof selectedPullRequestDetailFields)[number]
@@ -67,7 +66,6 @@ export function mergeBranchPullRequestDetail(
   branch: BranchPageDetail,
   selection: BranchSelectedPullRequestDetailResponse
 ): BranchPageDetail {
-  // Clear optional fields from the previous PR as well as replacing present ones.
   const { shared } = partitionBranchDetail(branch);
   const { canonicalSelection, ...selected } = selection;
   const result: BranchPageDetail = { ...shared, ...selected };
@@ -344,7 +342,6 @@ const selectedChecks = z.union([
   }),
 ]);
 
-/** Validate the new projection at the HTTP trust boundary before caching it. */
 export const branchSelectedPullRequestDetailResponseSchema = z.object({
   associatedPullRequests: z
     .object({

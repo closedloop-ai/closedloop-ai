@@ -24,22 +24,8 @@ import {
 type ConnectGitHubResponseBody = { data?: ConnectGitHubResponse };
 type ConnectGitHubFailureBody = { code?: string };
 
-/**
- * GET /api/integrations/github/callback
- *
- * Handles the return from the GitHub App INSTALL flow (`/installations/new`).
- * Validates CSRF state, then sends the installation ID to the API to claim
- * it for the org (PLN-1742 M5 — there is no OAuth code exchange anymore; the
- * API verifies the installation through the App's own JWT, and user
- * credentials come exclusively from Clerk linking).
- *
- * GitHub may still append an OAuth `code` while "Request user authorization
- * during installation" stays enabled on the App — it is ignored here.
- */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
-    // Read cookies before any branch can return so every callback clears stale
-    // OAuth state and Branch View return cookies consistently.
     const cookieStore = await cookies();
 
     const makeErrorRedirect = (code: GitHubErrorCode): NextResponse => {
@@ -57,7 +43,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     const { searchParams } = new URL(request.url);
 
-    // Check for OAuth errors from GitHub
     const error = searchParams.get("error");
     if (error) {
       const errorDescription = searchParams.get("error_description");
@@ -85,7 +70,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return makeErrorRedirect(GITHUB_ERROR_CODES.MISSING_PARAMS);
     }
 
-    // Verify state (CSRF protection)
     const storedState = cookieStore.get(GITHUB_OAUTH_STATE_COOKIE)?.value;
 
     if (!storedState) {
@@ -93,14 +77,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return makeErrorRedirect(GITHUB_ERROR_CODES.INVALID_STATE);
     }
 
-    // Timing-safe state comparison to prevent CSRF
     if (!timingSafeCompare(storedState, state)) {
       log.warn("[github/callback] State mismatch");
       return makeErrorRedirect(GITHUB_ERROR_CODES.INVALID_STATE);
     }
 
-    // `?? undefined` because the verifier reports "no valid return cookie" as
-    // `null` and the redirect helpers take an optional string.
     const returnTo =
       verifyGitHubOAuthReturnToCookie({
         cookieValue: cookieStore.get(GITHUB_OAUTH_RETURN_TO_COOKIE)?.value,
@@ -108,7 +89,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         state,
       }) ?? undefined;
 
-    // Send the installation to the API to claim it for the org.
     const clerkToken = await getToken();
     const apiResponse = await fetch(
       `${resolveApiOrigin(request)}/integrations/github/connect`,
@@ -124,7 +104,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     if (!apiResponse.ok) {
       const errorBody = await apiResponse.text();
-      // Redact sensitive data from error logs - only log status and truncated message
       log.error("[github/callback] Failed to connect GitHub", {
         status: apiResponse.status,
         error:
@@ -132,11 +111,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
             ? "Internal server error"
             : errorBody.slice(0, 200),
       });
-      // PLN-1742 M5: the App is installed by the time we get here, so a
-      // refusal the caller can actually fix must route to the fix. Linking
-      // is that fix, and the linking page finishes this same claim, so an
-      // install-before-connect user lands connected instead of on a generic
-      // "try again" they cannot act on.
       const failureCode = readConnectFailureCode(errorBody);
       const redirectUrl =
         failureCode === GitHubConnectErrorCode.LinkRequired
@@ -147,9 +121,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return errorResponse;
     }
 
-    // PLN-634: detect the different-account reconnect path so we can redirect
-    // to the settings page with a confirmation prompt rather than silently
-    // wiping repository configuration.
     const body = (await apiResponse.json()) as ConnectGitHubResponseBody;
     if (body.data && "status" in body.data) {
       log.info("[github/callback] Different-account reconnect detected", {
@@ -176,7 +147,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       orgId,
     });
 
-    // Clear cookies and redirect using response object pattern (Next.js App Router best practice)
     const response = NextResponse.redirect(getSuccessRedirectUrl(returnTo));
     clearGithubOAuthCookies(response);
     return response;
@@ -190,10 +160,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 }
 
-/**
- * The failure body is the API's `ApiResult` shape, but a proxy or a 5xx can
- * put anything on the wire — an unreadable body simply carries no code.
- */
 function readConnectFailureCode(body: string): string | null {
   try {
     const parsed = JSON.parse(body) as ConnectGitHubFailureBody;

@@ -1,35 +1,3 @@
-/**
- * ISS-8051: the desktop session-ingest lane enforces no PAYLOAD-SIZE string cap.
- *
- * `route.ts` safeParses the WHOLE batch, so a `z.string().max(N)` here is not a
- * truncation — one over-long value 400s up to 200 sessions with no per-item
- * salvage and keeps 400ing them on every retry. This suite pins the removal of
- * that class of bound.
- *
- * It does NOT pin the removal of every bound, and the counterweights are
- * asserted here on purpose so the distinction cannot quietly collapse in either
- * direction. A bound whose removal would make the failure WORSE is not a
- * payload-size cap and stays, in two shapes:
- *
- * - TRUNCATING or FOLDING, where a reader downstream holds a premise but the
- *   batch must still be admitted — `billingMode` (a usage-summary group-by key),
- *   `deviceTimeZone` (an IANA value domain), and a marker `label`. Each asserts
- *   both that the value is bounded AND that its batch still parses.
- *
- * The REJECTING shape used to have a third member — the component identity
- * fields, which were btree index keys with a 512-character `.max()`. ISS-8201
- * removed those caps and the last describe block now pins the opposite: an
- * over-long identity is ADMITTED, because ISS-8736 projects it to a byte budget
- * at the write. A character cap could never bound a byte-sized index tuple, and
- * keeping one only meant an ASCII identity 400'd where a multibyte one of the
- * same length was accepted and projected.
- *
- * The lengths below are written as literals ON PURPOSE and are NOT imported
- * from the schema or from any `*_MAX_CHARS` constant: a fixture that reads its
- * expectation from the thing it polices cannot detect the bound moving.
- * Every length used here exceeded the cap it is testing (512 for component
- * identity; 300 for the trace-source fields; 262,144 for component content).
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -44,16 +12,8 @@ import {
   syncedComponentSchema,
 } from "../desktop-agent-sessions-schema";
 
-/** Longer than every removed identity/label/title cap (max removed was 512). */
 const OVER_ANY_IDENTITY_CAP = 5000;
-/**
- * Longer than the removed 300-char trace-source cap, but small enough that the
- * three trace-source arrays stay under the 64,000-byte aggregate budget that
- * ISS-8051 did NOT touch — that budget is a payload-size guard on the whole
- * group, not a per-field string cap, and it must still bind.
- */
 const OVER_TRACE_SOURCE_CAP = 1000;
-/** Longer than the removed 262,144-char component-content cap. */
 const OVER_CONTENT_CAP = 300_000;
 
 const identityString = "x".repeat(OVER_ANY_IDENTITY_CAP);
@@ -92,7 +52,6 @@ function parseWithSessionFields(fields: Record<string, unknown>) {
   });
 }
 
-/** The parsed session, or a failure the assertion can name. */
 function parsedSession(fields: Record<string, unknown>) {
   const result = parseWithSessionFields(fields);
   if (!result.ok) {
@@ -103,29 +62,18 @@ function parsedSession(fields: Record<string, unknown>) {
 
 describe("ISS-8051: session-level strings carry no REJECTING length cap", () => {
   it("truncates an over-long billingMode instead of rejecting its batch", () => {
-    // ISS-8051 review (whitlockk): `billingMode` is a GROUP-BY key in the usage
-    // summary, not free text, so the STORED value stays bounded. The bound is a
-    // truncation, so the over-long value still costs its batch nothing — which
-    // is the only property ISS-8051 ever claimed.
     const session = parsedSession({ billingMode: identityString });
 
     expect(session.billingMode).toHaveLength(64);
   });
 
   it("folds an unresolvable deviceTimeZone to null instead of rejecting its batch", () => {
-    // ISS-8051 review (codex): `deviceTimeZone` is an IANA zone NAME, a value
-    // domain. An unresolvable value would otherwise be retained as a key in
-    // `getDateOnlyFormatter`'s process-global map forever while rendering as UTC
-    // regardless, so it folds to the `null` that already means "no device zone".
     const session = parsedSession({ deviceTimeZone: identityString });
 
     expect(session.deviceTimeZone).toBeNull();
   });
 
   it("preserves a resolvable deviceTimeZone, canonical or legacy alias", () => {
-    // The opposite state: the value-domain check must not discard a real zone.
-    // `US/Pacific` is a legacy alias absent from `Intl.supportedValuesOf`, which
-    // is why the check constructs rather than consulting that list.
     expect(
       parsedSession({ deviceTimeZone: "America/Chicago" }).deviceTimeZone
     ).toBe("America/Chicago");
@@ -135,8 +83,6 @@ describe("ISS-8051: session-level strings carry no REJECTING length cap", () => 
   });
 
   it("still rejects an EMPTY billingMode and deviceTimeZone", () => {
-    // The opposite state of the assertion above: removing the length cap must
-    // not have removed the min(1) emptiness rule on the same two fields.
     expect(parseWithSessionFields({ billingMode: "" }).ok).toBe(false);
     expect(parseWithSessionFields({ deviceTimeZone: "" }).ok).toBe(false);
   });
@@ -232,11 +178,6 @@ describe("ISS-8051: session-level strings carry no REJECTING length cap", () => 
     expect(session.span?.first).toHaveLength(OVER_ANY_IDENTITY_CAP);
     expect(session.span?.last).toHaveLength(OVER_ANY_IDENTITY_CAP);
     expect(session.markers?.[0]?.t).toHaveLength(OVER_ANY_IDENTITY_CAP);
-    // ISS-8051 review (davetho): the marker LABEL truncates rather than being
-    // left unbounded — `markers` is count-capped only and the
-    // `aggregatePayloadBytes` budget never covers it, so the desktop's
-    // `clampMarkerLabel` would otherwise be the only bound anywhere. Still no
-    // reject: the sibling `t` on the same marker is untouched at full length.
     expect(session.markers?.[0]?.label).toHaveLength(300);
     expect(session.throttles?.[0]?.t0).toHaveLength(OVER_ANY_IDENTITY_CAP);
     expect(session.throttles?.[0]?.t1).toHaveLength(OVER_ANY_IDENTITY_CAP);
@@ -330,9 +271,6 @@ describe("ISS-8051: session-level strings carry no REJECTING length cap", () => 
   });
 
   it("still rejects a trace-source group over the aggregate byte budget", () => {
-    // The opposite state of the assertion above. ISS-8051 removed the per-field
-    // string caps and deliberately left this whole-group byte guard in place,
-    // so an unbounded field must not have made the group unbounded.
     const huge = "y".repeat(70_000);
 
     expect(
@@ -369,7 +307,6 @@ describe("ISS-8051: non-indexed component strings carry no length cap", () => {
   });
 
   it("still rejects an externalId that is empty after trim", () => {
-    // The opposite state: the length cap is gone, the emptiness rule is not.
     expect(
       syncedComponentSchema.safeParse({
         externalId: "   ",
@@ -408,7 +345,6 @@ describe("ISS-8051: non-indexed component strings carry no length cap", () => {
   });
 
   it("still rejects a variant whose contentHash is empty after trim", () => {
-    // The opposite state on the same subject as the assertion above.
     expect(
       syncedComponentSchema.safeParse({
         externalId: "skill::my-skill",
@@ -419,27 +355,6 @@ describe("ISS-8051: non-indexed component strings carry no length cap", () => {
   });
 });
 
-/**
- * ISS-8201: the component identity fields are btree index keys, and they are
- * ADMITTED at any length.
- *
- * This block is the inversion of the ISS-8051 one it replaces, and the reason
- * is a unit mismatch rather than a change of mind about Postgres. The index
- * tuple limit is 2704 BYTES; the cap that used to sit here counted CHARACTERS.
- * So a 5000-character ASCII identity 400'd the batch and never reached
- * `toComponentIndexKeys`, while a 512-character multibyte one — up to 2048
- * bytes, three of them 6 KB — sailed past the same cap and WAS projected. Two
- * values a producer would call equivalent, two different outcomes, and the
- * ASCII one got a rejected batch with no telemetry to say why.
- *
- * The bound that actually holds is applied at the WRITE
- * (`apps/api/lib/index-key-projection.ts`, ISS-8736), which is where a byte
- * budget can be enforced and counted. Admission here is what lets it run:
- * `__tests__/integration/desktop-component-overlong-identity.integration.test.ts`
- * takes the value the first case below admits, drives it through the real
- * service against a real Postgres, and asserts both the projected row and the
- * `desktop.sync.index_key_projected` emission.
- */
 describe("ISS-8201: component index-key fields are admitted at any length", () => {
   it.each([
     ["externalId", { externalId: identityString, componentKind: "skill" }],
@@ -471,8 +386,6 @@ describe("ISS-8201: component index-key fields are admitted at any length", () =
   );
 
   it("still rejects an identity field that is empty after trim", () => {
-    // The opposite state: removing the LENGTH cap is not removing the field's
-    // identity requirement, which no projection can reconstruct.
     expect(
       syncedComponentSchema.safeParse({
         externalId: "   ",

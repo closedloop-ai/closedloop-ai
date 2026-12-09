@@ -19,9 +19,7 @@ export type DocSyncPrincipal = {
   userId: string;
   orgId: string;
   slug: string;
-  /** True when the token grants the document at `read` only (PLN-2186 AC-005). */
   readOnly: boolean;
-  /** The token's `iat`, epoch seconds: what a revoke binds. */
   tokenIssuedAt: number;
 };
 
@@ -30,10 +28,6 @@ export type DocSyncAuthErrorCode =
   | typeof RealtimeErrorCode.TokenExpired
   | typeof RealtimeErrorCode.Forbidden;
 
-/**
- * A refused connection. `reason` is what Hocuspocus 4.7 sends the client as
- * the authentication-failed reason; it reads `reason`, not `message`.
- */
 export class DocSyncAuthError extends Error {
   readonly code: DocSyncAuthErrorCode;
   readonly reason: DocSyncAuthErrorCode;
@@ -46,16 +40,6 @@ export class DocSyncAuthError extends Error {
   }
 }
 
-/**
- * Admits a connection to `documentName` only when `token` verifies and grants
- * that document's canonical address `document:{orgId}:{slug}` at `read`
- * (PLN-2099 E4). The document name must be the canonical room id
- * `{orgId}:artifact:{slug}`: the legacy namespace names the same document a
- * second way, and would fork it into a second Hocuspocus document. A token a
- * revoke binds (issued at or before it, PLN-2201 T-4.2) is refused
- * `forbidden`, so a client cannot reconnect with a token minted before the
- * revoke closed it.
- */
 export async function authorizeConnection(
   token: string,
   documentName: string,
@@ -103,12 +87,10 @@ async function verifiedClaims(
   }
 }
 
-/** True only for a canonical room id `{orgId}:artifact:{slug}`, the one name a document has. */
 export function isCanonicalDocumentName(documentName: string): boolean {
   return canonicalDocument(documentName) !== null;
 }
 
-/** The grant address of a canonical room id; null for any other name. */
 function canonicalDocument(
   documentName: string
 ): { address: string; slug: string } | null {
@@ -124,12 +106,10 @@ function canonicalDocument(
       slug,
     };
   } catch {
-    // Neither a room id nor an addressable org and slug.
     return null;
   }
 }
 
-/** The `document:{orgId}:{slug}` channel address of a canonical room id; null for any other name. */
 export function documentChannelAddress(documentName: string): string | null {
   return canonicalDocument(documentName)?.address ?? null;
 }

@@ -1,8 +1,3 @@
-/**
- * Pins pull_request webhook lifecycle writes and guarded actions. The sibling
- * linkage suite owns artifact references and upstream status isolation.
- */
-
 import {
   afterEach,
   beforeEach,
@@ -46,17 +41,12 @@ vi.mock("@/app/branches/branch-service", () => ({
       value: { id: "new-branch-artifact-id" },
     }),
   },
-  // PLN-1034: PR-lifecycle actions bump branch_detail.last_activity_at.
-  bumpBranchActivity: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/app/branches/pull-request-author-identity", () => ({
   ensurePullRequestAuthorIdentity: vi.fn(),
 }));
 
-// ISS-4664: the handler calls this AFTER the transaction commits, only for the
-// linkage actions. Mock it so the tests below can assert the caller wiring —
-// which action set triggers reconciliation and that it never fails the webhook.
 vi.mock(
   "@/app/webhooks/github/handlers/pull-request-label-reconciliation",
   () => ({
@@ -186,9 +176,6 @@ describe("handlePullRequest", () => {
         select: { id: true },
       });
 
-      // Merging a PR must NOT propagate status to upstream documents.
-      // A feature/plan can have many PRs, so merging one leaves the linked
-      // document untouched.
       expect(mockTx.artifact.update).not.toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: "artifact-doc-123" } })
       );
@@ -206,12 +193,6 @@ describe("handlePullRequest", () => {
     });
   });
 
-  // FEA-2732 regression: a desktop-synced row can already occupy this
-  // (repo, PR#) with repositoryId set but githubId still null (a session
-  // referenced an existing PR before any webhook fired). findPullRequestDetail
-  // matches it, so the repo-less adopt is skipped and the githubId is never
-  // stamped. Before the fix, applyPrAction's githubId-keyed update threw P2025
-  // ("record to update not found") and rolled back the entire webhook tx.
   describe("desktop-created row with a null githubId (FEA-2732)", () => {
     it("stamps githubId in place, keyed by the row id, before the action update", async () => {
       const repository = createRepository(789);
@@ -292,9 +273,6 @@ describe("handlePullRequest", () => {
 
       await handlePullRequest(event);
 
-      // The githubId-backfill stamp (its distinctive signature: id-keyed with a
-      // githubId-only data payload) must not fire — other id-keyed updates from
-      // the normal lifecycle are unrelated and allowed.
       expect(mockTx.pullRequestDetail.update).not.toHaveBeenCalledWith({
         where: { id: "pr-detail-app" },
         data: { githubId: String(pullRequest.id) },
@@ -355,8 +333,6 @@ describe("handlePullRequest", () => {
         select: { id: true },
       });
 
-      // Lifecycle status is owned by the closed action; current-PR
-      // relationship repair does not issue a duplicate artifact status write.
       expect(mockTx.artifact.update).toHaveBeenCalledTimes(1);
     });
   });
@@ -382,7 +358,6 @@ describe("handlePullRequest", () => {
         makePrDetailRow({
           artifactId: "artifact-pr-reopen",
           organizationId: "org-uuid-456",
-          // Already linked so linkage path is skipped
           linkedDoc: { id: "artifact-doc-reopen", slug: "plan-reopen" },
         })
       );
@@ -442,8 +417,6 @@ describe("handlePullRequest", () => {
         await handlePullRequest(buildLinkageEvent(action));
 
         expect(mockReconcileLabels).toHaveBeenCalledTimes(1);
-        // The repo id / full name / installation come straight from the webhook
-        // event payload (not the DB row), and the PR number identifies the PR.
         expect(mockReconcileLabels).toHaveBeenCalledWith({
           githubRepoId: "777",
           repositoryFullName: "owner/test-repo",
@@ -850,8 +823,6 @@ describe("handlePullRequest", () => {
 
       stubLinkedPlanMergeCascade(mockTx, "artifact-doc-tx");
 
-      // A producer double that never enters `withDb.tx` leaves the nested path
-      // unexercised, so the counts below would hold even if ambient joining broke.
       const readNestedTx = installNestedBranchActivityProducer(
         mockPersistGitHubBranchActivity,
         mockWithDbTx
@@ -859,9 +830,6 @@ describe("handlePullRequest", () => {
 
       await handlePullRequest(event);
 
-      // Atomicity is one top-level entry that every nested `withDb.tx` from a
-      // downstream service joins. A raw invocation count would assert mock
-      // plumbing instead, so pin the doubles themselves.
       expect(mockWithDbTx).toHaveBeenCalled();
       expect(readNestedTx()).toBe(mockTx);
       expect(topLevelTxDoubles).toHaveLength(1);

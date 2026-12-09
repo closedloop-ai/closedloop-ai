@@ -25,13 +25,6 @@ const batchMetaQueryValidator = z.object({
     .pipe(z.array(z.string()).min(1, "slugs must not be empty")),
 });
 
-/**
- * GET /artifacts/batch-meta?slugs=slug1,slug2,...
- * Returns a map of slug -> title for all provided slugs found in the organization.
- * Accepts a comma-separated list of artifact slugs (max 50).
- * Slugs not found in the org are omitted from the response.
- * Authentication required.
- */
 export const GET = withAnyAuth<DocumentMetaMap, "/documents/batch-meta">(
   async ({ user }, request) => {
     try {

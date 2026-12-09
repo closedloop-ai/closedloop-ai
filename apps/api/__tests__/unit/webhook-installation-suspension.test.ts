@@ -1,14 +1,3 @@
-/**
- * `handleInstallationSuspended` / `handleInstallationUnsuspended` — the GitHub
- * App suspension lifecycle: writing suspension metadata when an installation is
- * suspended, and restoring the pre-suspension status (ACTIVE for a claimed
- * install, PENDING_CLAIM for an unclaimed one, UNINSTALLED left alone) while
- * clearing that metadata on unsuspension. Split out of
- * `webhook-installation.test.ts`, which owns the create/delete handlers and the
- * `handleInstallation` orchestrator. Payload builders are shared through
- * `@/__tests__/support/webhooks/github/installation-handler.test-fixtures`.
- */
-
 import { GitHubInstallationStatus } from "@repo/database";
 import {
   afterEach,
@@ -25,7 +14,6 @@ import {
   createMockInstallation,
 } from "@/__tests__/support/webhooks/github/installation-handler.test-fixtures";
 
-// Mock modules before importing
 vi.mock("@repo/observability/log", () => ({
   log: {
     info: vi.fn(),
@@ -34,9 +22,6 @@ vi.mock("@repo/observability/log", () => ({
   },
 }));
 
-// The handler module imports `withDb` for the delete path only; the suspension
-// handlers route every write through `githubService.updateInstallationStatus`,
-// so the stub exists to satisfy module load, not to be called.
 vi.mock("@repo/database", () => ({
   GitHubInstallationStatus: {
     PENDING_CLAIM: "PENDING_CLAIM",
@@ -54,14 +39,12 @@ vi.mock("@/app/integrations/github/service", () => ({
   },
 }));
 
-// Import after mocking
 import { githubService } from "@/app/integrations/github/service";
 import {
   handleInstallationSuspended,
   handleInstallationUnsuspended,
 } from "@/app/webhooks/github/handlers/installation-handler";
 
-// Type aliases for mocked functions
 const mockFindInstallation =
   githubService.findInstallationByInstallationId as Mock;
 const mockUpdateInstallationStatus =

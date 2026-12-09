@@ -1,16 +1,3 @@
-/**
- * ISS-10737 — the errors-only lens keeps each failure's ANCESTORS, and nothing
- * else.
- *
- * `span.ancestry` holds COMPONENT KEYS, so the first implementation matched
- * those against invocation ids and then fell back to "any shallower span whose
- * componentKey appears in the ancestry". On a session where one component is
- * invoked in several branches — the normal case — that retained unrelated
- * occurrences and presented them as part of the failing call's hand-off chain.
- * Every case below distinguishes the two by giving the sibling branch the SAME
- * component keys as the failing one.
- */
-
 import {
   AgentComponentInvocationAttributionStatus,
   AgentComponentInvocationEvidenceClass,
@@ -49,13 +36,6 @@ function row(
   };
 }
 
-/**
- * Two branches with IDENTICAL component keys. Only the second fails, so an
- * ancestry match by NAME cannot tell them apart and an id walk can.
- *
- *   a1 Agent ── a2 Bash   (succeeded)
- *   b1 Agent ── b2 Bash   (FAILED)
- */
 function twoBranchesSharingNames(): readonly SessionTraceSpan[] {
   return flattenSpans(
     buildSessionTrace([
@@ -84,7 +64,6 @@ describe("applyLenses", () => {
       errorsOnly: true,
     });
 
-    // b2 failed; b1 is its real parent. a1/a2 share both names and never failed.
     expect(idsOf(kept)).toStrictEqual(["b1", "b2"]);
   });
 

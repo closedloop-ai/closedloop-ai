@@ -14,13 +14,6 @@ import {
   RENDER_UNATTRIBUTED,
 } from "../branch-row";
 
-/**
- * FEA-3560 / FEA-4003: the Branches list URL mirrors the active facet selections
- * (incl. linked-session presence and the LOC-change range) so a detail→back (or
- * reload / shared link) restores the filtered view. The generic codec is covered
- * in shared/lib/__tests__/facet-filter-params.test.ts; these pin the Branches
- * param mapping itself.
- */
 describe("branch facet filter URL params", () => {
   it("round-trips a one-based bookmark and repairs malformed pages to zero", () => {
     const params = new URLSearchParams();
@@ -51,7 +44,6 @@ describe("branch facet filter URL params", () => {
     );
 
     expect(reparsed).toEqual(filters);
-    // The GitHub connect-return param is owned by the page and passes through.
     expect(params.get("github")).toBe("connected");
   });
 
@@ -77,14 +69,10 @@ describe("branch facet filter URL params", () => {
   });
 
   it("drops a stale/unknown sessionPresence value at the URL boundary", () => {
-    // A hand-edited or stale `?sessionPresence=maybe` must not become an active
-    // selection no row can satisfy (which would blank the table + cards); it is
-    // filtered out, degrading to "all rows".
     const reparsed = parseBranchFilterParams(
       new URLSearchParams("sessionPresence=maybe")
     );
     expect(reparsed.sessionPresence).toEqual([]);
-    // Degrades to the default (empty) filter set — no active facet survives.
     expect(reparsed).toEqual(DEFAULT_BRANCH_FILTERS);
   });
 
@@ -96,7 +84,6 @@ describe("branch facet filter URL params", () => {
   });
 
   it("leaves the LOC bound UNSET for a blank URL value (no max-0 filter)", () => {
-    // `?locMax=` (empty) must not activate a spurious max-0 filter.
     const reparsed = parseBranchFilterParams(
       new URLSearchParams("locMin=&locMax=")
     );
@@ -122,7 +109,6 @@ describe("branch facet filter URL params", () => {
       ...DEFAULT_BRANCH_FILTERS,
       names: ["feature/ui"],
       owners: ["Alex", "github:alex"],
-      collaborators: ["github:kerensa"],
       repos: ["web", "acme/web", RENDER_MISSING],
       pullRequests: ["linked"],
       sessionPresence: [BranchSessionPresence.Has],
@@ -136,7 +122,6 @@ describe("branch facet filter URL params", () => {
     expect(normalizeBranchFiltersForMode(mixed, false)).toMatchObject({
       names: [],
       owners: ["Alex"],
-      collaborators: [],
       repos: ["web", RENDER_MISSING],
       pullRequests: [],
       sessionPresence: [BranchSessionPresence.Has],

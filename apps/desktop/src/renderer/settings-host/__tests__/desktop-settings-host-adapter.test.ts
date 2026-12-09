@@ -7,11 +7,8 @@ import {
 } from "@repo/api/src/types/settings-host-capabilities";
 import { describe, expect, it, vi } from "vitest";
 import { SyncObservabilityTier } from "../../../shared/contracts";
+import { __resetRuntimeStatusPollForTests } from "../../hooks/use-runtime-status-poll";
 import { createDesktopSettingsHostAdapter } from "../desktop-settings-host-adapter";
-
-// ISS-8379 (PRD-691): the consumer half of the Settings local-device contract.
-// Types do not constrain an IPC payload at runtime, so every malformed and
-// version-skewed shape below is genuinely reachable across that boundary.
 
 const VALID_PAYLOAD = {
   machineName: "workshop-mini",
@@ -30,6 +27,40 @@ describe("desktop settings host adapter (ISS-8379)", () => {
     expect(createDesktopSettingsHostAdapter(undefined).host).toBe("desktop");
   });
 
+  it("retries a failed target refresh and skips polls after it succeeds", async () => {
+    vi.useFakeTimers();
+    const getRuntimeStatus = vi.fn().mockResolvedValue({
+      cloudStatus: { state: "online", targetId: "original" },
+    });
+    vi.stubGlobal("desktopApi", { getRuntimeStatus });
+    const invalidate = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    const unsubscribe =
+      createDesktopSettingsHostAdapter(undefined).subscribeLocalDevice?.(
+        invalidate
+      );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(invalidate).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(invalidate).toHaveBeenCalledTimes(2);
+      getRuntimeStatus.mockResolvedValue({
+        cloudStatus: { state: "online", targetId: "numbered" },
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(invalidate).toHaveBeenCalledTimes(3);
+    } finally {
+      unsubscribe?.();
+      __resetRuntimeStatusPollForTests();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("degrades to unavailable when there is no bridge at all", async () => {
     const projection =
       await createDesktopSettingsHostAdapter(undefined).readLocalDevice();
@@ -41,9 +72,6 @@ describe("desktop settings host adapter (ISS-8379)", () => {
   });
 
   it("degrades to unavailable on an installed build whose preload predates the channel", async () => {
-    // The bridge object exists; this one method does not. Version skew, not a
-    // failure — and settled, so a panel never waits on a method that will never
-    // arrive.
     const projection = await createDesktopSettingsHostAdapter(
       {}
     ).readLocalDevice();
@@ -83,8 +111,6 @@ describe("desktop settings host adapter (ISS-8379)", () => {
   });
 
   it("reports a null payload as malformed, not as a failed read", async () => {
-    // `null` is a value a skewed main can resolve with; collapsing it into the
-    // rejection reason would lose which half of the boundary broke.
     const projection = await createDesktopSettingsHostAdapter({
       getSettingsLocalDevice: () => Promise.resolve(null),
     }).readLocalDevice();

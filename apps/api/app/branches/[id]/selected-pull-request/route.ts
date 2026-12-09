@@ -12,7 +12,6 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/** PR-dependent projection; the client retains the branch's shared detail cache. */
 export const GET = withAnyAuth<
   BranchSelectedPullRequestDetailResponse,
   "/branches/[id]/selected-pull-request"

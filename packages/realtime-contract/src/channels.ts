@@ -1,13 +1,9 @@
 export const ChannelKind = {
   Comments: "comments",
   Branches: "branches",
-  /**
-   * Document sync service grants (PLN-2099 E4). Never granted by
-   * `/realtime/token` and carries no signals.
-   */
   Document: "document",
-  /** `document-versions:{orgId}:{documentId}` (PLN-2190): a document's published versions. */
   DocumentVersions: "document-versions",
+  Notifications: "notifications",
 } as const;
 export type ChannelKind = (typeof ChannelKind)[keyof typeof ChannelKind];
 
@@ -21,11 +17,6 @@ export type ParsedChannelAddress = {
   scope: string[];
 };
 
-/**
- * Parses `{kind}:{orgId}:{…scope}` for ANY kind that fits the grammar. The
- * service is kind-opaque (PLN-2103 v3), so nothing here may branch on a kind
- * name. Returns null for a malformed address.
- */
 export function parseChannelAddress(
   address: string
 ): ParsedChannelAddress | null {
@@ -48,7 +39,6 @@ export function parseChannelAddress(
   return { kind, orgId, scope };
 }
 
-/** Throws when the result would not parse, so a producer cannot emit a malformed address. */
 export function formatChannelAddress(
   kind: ChannelKind,
   orgId: string,
@@ -70,8 +60,6 @@ export function isChannelOrgId(value: string): boolean {
 }
 
 const CHANNEL_KIND_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
-// Lowercase only: every channel has exactly one spelling, because two
-// spellings of one org would be two different socket.io rooms.
 const ORG_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SCOPE_SEGMENT_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;

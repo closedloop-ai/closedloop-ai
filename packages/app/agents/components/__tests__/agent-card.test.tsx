@@ -19,49 +19,6 @@ function buildAgent(overrides: Partial<SessionAgent> = {}): SessionAgent {
   };
 }
 
-describe("AgentCard icon and container by agent type", () => {
-  it("uses the primary Bot glyph for the main agent", () => {
-    const { container } = render(
-      <AgentCard agent={buildAgent({ type: "main" })} />
-    );
-
-    expect(container.querySelector(".bg-primary\\/12")).not.toBeNull();
-    expect(container.querySelector(".bg-violet-500\\/12")).toBeNull();
-  });
-
-  it("uses the violet GitBranch glyph for a subagent", () => {
-    const { container } = render(
-      <AgentCard agent={buildAgent({ type: "subagent" })} />
-    );
-
-    expect(container.querySelector(".bg-violet-500\\/12")).not.toBeNull();
-    expect(container.querySelector(".bg-primary\\/12")).toBeNull();
-  });
-});
-
-describe("AgentCard active state", () => {
-  it("applies the active ring treatment when active", () => {
-    const { container } = render(
-      <AgentCard active={true} agent={buildAgent()} />
-    );
-
-    expect(container.firstElementChild?.className).toContain("ring-primary/20");
-  });
-
-  it("applies the inactive hover treatment when not active", () => {
-    const { container } = render(
-      <AgentCard active={false} agent={buildAgent()} />
-    );
-
-    expect(container.firstElementChild?.className).not.toContain(
-      "ring-primary/20"
-    );
-    expect(container.firstElementChild?.className).toContain(
-      "hover:border-border"
-    );
-  });
-});
-
 describe("AgentCard optional fields", () => {
   it("renders a subagentType badge only when one is set", () => {
     const { rerender } = render(

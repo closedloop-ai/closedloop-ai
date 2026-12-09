@@ -3,24 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { FeatureFlagAdapterProvider } from "../../feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "../../feature-flags/static-feature-flag-adapter";
+import { useRetainedListPagination } from "../../hooks/use-retained-list-pagination";
 import { TABLE_PAGE_SIZE_LADDER_FEATURE_FLAG_KEY } from "../../lib/feature-flags";
 import { ListSurfacePaginationFooter } from "../list-surface-pagination-footer";
 
-/**
- * ISS-9225 — what the ONE footer decides for every v2 list surface, asserted
- * against what it renders rather than against the props a surface hands it.
- *
- * Sessions and Branches each rendered their own strip before this component, so
- * each of these decisions had two answers that agreed. The ladder here is
- * written out as literal option text rather than mapped from
- * `TABLE_PAGE_SIZE_OPTIONS`: a fixture that reads the constant it polices
- * cannot fail when a rung is dropped from it.
- */
-
-/**
- * `PaginationNext` renders an `<a>` with no `href`, which carries no implicit
- * link role — its accessible name is the only handle on it.
- */
 const NEXT_PAGE = "Go to next page";
 
 const RANGE_READOUT = (
@@ -47,7 +33,190 @@ function renderFooter(
   );
 }
 
+function heldReadout(): Element | null {
+  return screen.getByRole("status").firstElementChild;
+}
+
+function RetainedFooter({
+  cohortKey,
+  isKnownTotal,
+  ...props
+}: Parameters<typeof ListSurfacePaginationFooter>[0] & {
+  cohortKey: string;
+  isKnownTotal: boolean;
+}) {
+  const retained = useRetainedListPagination({
+    cohortKey,
+    isKnownTotal,
+    isPending: props.isPlaceholderPage,
+    isPlaceholderPage: props.isPlaceholderPage,
+    isReadError: false,
+    pageSize: props.pageSize,
+    showPagination: true,
+    total: props.total,
+    totalPages: props.totalPages,
+  });
+  return (
+    <ListSurfacePaginationFooter
+      {...props}
+      total={retained.total}
+      totalPages={retained.totalPages}
+    />
+  );
+}
+
 describe("ListSurfacePaginationFooter", () => {
+  it("AC-1 AC-2 AC-3 AC-8 retains known numbered destinations and focus during a same-cohort pending page", () => {
+    const props = {
+      cohortKey: "sessions:seven-days:500",
+      formatRange: RANGE_READOUT,
+      isKnownTotal: true,
+      isPlaceholderPage: false,
+      onPageChange: vi.fn(),
+      page: 0,
+      pageSize: 500,
+      rowsOnPage: 500,
+      total: 1191,
+      totalPages: 3,
+    };
+    const { rerender } = render(<RetainedFooter {...props} />);
+    const lastPage = screen.getByRole("link", { name: "3" });
+    lastPage.focus();
+
+    rerender(
+      <RetainedFooter
+        {...props}
+        isKnownTotal={false}
+        isPlaceholderPage
+        isRangeUnsettled
+        page={1}
+        total={500}
+        totalPages={2}
+      />
+    );
+
+    expect(screen.getByRole("link", { name: "3" })).toBe(lastPage);
+    expect(lastPage).toHaveFocus();
+    expect(lastPage).toHaveAttribute("aria-disabled", "true");
+    expect(heldReadout()).toHaveClass("invisible");
+
+    rerender(<RetainedFooter {...props} page={1} rowsOnPage={500} />);
+    expect(screen.getByRole("link", { name: "3" })).toBe(lastPage);
+    expect(screen.getByRole("status")).toHaveTextContent("501-1000 of 1191");
+  });
+
+  it.each([
+    { pageSize: 500, total: 1191, totalPages: 3 },
+    { pageSize: 25, total: 245, totalPages: 10 },
+  ])(
+    "AC-4 keeps $totalPages-page destinations over forward and reverse placeholder transitions",
+    ({ pageSize, total, totalPages }) => {
+      const props = {
+        cohortKey: `same:${pageSize}`,
+        formatRange: RANGE_READOUT,
+        isKnownTotal: true,
+        isPlaceholderPage: false,
+        onPageChange: vi.fn(),
+        page: 0,
+        pageSize,
+        rowsOnPage: pageSize,
+        total,
+        totalPages,
+      };
+      const { rerender } = render(<RetainedFooter {...props} />);
+      const lastPage = String(totalPages);
+
+      for (const page of [1, 2, 1, 0]) {
+        rerender(
+          <RetainedFooter
+            {...props}
+            isKnownTotal={false}
+            isPlaceholderPage
+            isRangeUnsettled
+            page={page}
+            total={0}
+            totalPages={1}
+          />
+        );
+        expect(
+          screen.getByRole("link", { name: lastPage })
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText(NEXT_PAGE)).toHaveAttribute(
+          "aria-disabled",
+          "true"
+        );
+        expect(heldReadout()).toHaveClass("invisible");
+
+        rerender(<RetainedFooter {...props} page={page} />);
+        expect(
+          screen.getByRole("link", { name: lastPage })
+        ).toBeInTheDocument();
+      }
+    }
+  );
+
+  it("AC-5 discards a prior page count for a changed cohort or page size", () => {
+    const props = {
+      cohortKey: "first-cohort",
+      formatRange: RANGE_READOUT,
+      isKnownTotal: true,
+      isPlaceholderPage: false,
+      onPageChange: vi.fn(),
+      page: 0,
+      pageSize: 25,
+      rowsOnPage: 25,
+      total: 245,
+      totalPages: 10,
+    };
+    const { rerender } = render(<RetainedFooter {...props} />);
+    rerender(
+      <RetainedFooter
+        {...props}
+        cohortKey="filtered-cohort"
+        isKnownTotal={false}
+        isPlaceholderPage
+        isRangeUnsettled
+        total={0}
+        totalPages={1}
+      />
+    );
+    expect(screen.queryByRole("link", { name: "10" })).not.toBeInTheDocument();
+    expect(heldReadout()).toHaveClass("invisible");
+
+    rerender(
+      <RetainedFooter
+        {...props}
+        isKnownTotal={false}
+        isPlaceholderPage
+        isRangeUnsettled
+        pageSize={100}
+        total={0}
+        totalPages={1}
+      />
+    );
+    expect(screen.queryByRole("link", { name: "10" })).not.toBeInTheDocument();
+  });
+
+  it("AC-5 keeps an initially unknown total unknown during pending", () => {
+    render(
+      <RetainedFooter
+        cohortKey="never-settled"
+        formatRange={RANGE_READOUT}
+        isKnownTotal={false}
+        isPlaceholderPage
+        isRangeUnsettled
+        onPageChange={() => undefined}
+        page={0}
+        pageSize={25}
+        rowsOnPage={0}
+        total={0}
+        totalPages={1}
+      />
+    );
+    expect(screen.queryByRole("link", { name: "3" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("offers one rows-per-page ladder, stated here and not by the surface", async () => {
     renderFooter();
 
@@ -70,12 +239,70 @@ describe("ListSurfacePaginationFooter", () => {
     renderFooter({ isPlaceholderPage: true });
 
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    // The footer keeps its height through the read — the pager is still here,
-    // and inert, which is the pair of facts a bare absence assertion cannot
-    // separate from an unmounted footer.
     expect(screen.getByLabelText(NEXT_PAGE)).toHaveAttribute(
       "aria-disabled",
       "true"
+    );
+  });
+
+  it("holds the last readout hidden through a placeholder page, so the pager keeps its place (ISS-13467 DT-32)", () => {
+    const view = renderFooter({ page: 0 });
+    const region = screen.getByRole("status");
+    expect(region).toHaveTextContent("1-25 of 47");
+
+    view.rerender(
+      <ListSurfacePaginationFooter
+        formatRange={RANGE_READOUT}
+        isPlaceholderPage
+        onPageChange={() => undefined}
+        onPageSizeChange={() => undefined}
+        page={1}
+        pageSize={25}
+        rowsOnPage={25}
+        total={47}
+        totalPages={2}
+      />
+    );
+
+    expect(screen.getByRole("status")).toBe(region);
+    expect(screen.getByText("1-25 of 47")).toHaveClass("invisible");
+    expect(screen.getByLabelText(NEXT_PAGE)).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+  });
+
+  it("keeps the page-number strip through a placeholder page that names the requested page (ISS-13467 DT-33)", () => {
+    const pageNumbers = () =>
+      screen
+        .getAllByRole("link")
+        .filter((link) => !link.hasAttribute("aria-label"))
+        .map((link) => link.textContent);
+    const props = {
+      formatRange: RANGE_READOUT,
+      onPageChange: () => undefined,
+      onPageSizeChange: () => undefined,
+      pageSize: 25,
+      rowsOnPage: 25,
+      total: 1704,
+      totalPages: 69,
+    };
+    const view = render(
+      <ListSurfacePaginationFooter
+        {...props}
+        isPlaceholderPage={false}
+        page={0}
+      />
+    );
+    expect(pageNumbers()).toEqual(["1", "2", "69"]);
+
+    view.rerender(
+      <ListSurfacePaginationFooter {...props} isPlaceholderPage page={1} />
+    );
+
+    expect(pageNumbers()).toEqual(["1", "2", "69"]);
+    expect(screen.getByRole("link", { current: "page" })).toHaveTextContent(
+      "2"
     );
   });
 
@@ -109,9 +336,6 @@ describe("ListSurfacePaginationFooter", () => {
   });
 
   it("lets the surface withhold its sentence on a page with no rows", () => {
-    // Branches' own wording: its empty state already says there is nothing, so
-    // a "0-0 of 0" beneath it would restate a non-fact. The footer must let a
-    // caller decline, which is only visible against one that does not.
     renderFooter({
       formatRange: (range, total) =>
         range.to === 0 ? null : RANGE_READOUT(range, total),
@@ -121,9 +345,6 @@ describe("ListSurfacePaginationFooter", () => {
     });
 
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    // The strip still renders; only the sentence is declined. The sibling case
-    // below states one from the SAME inputs, so this absence is the caller's
-    // choice and not a suppression rule firing.
     expect(screen.getByLabelText(NEXT_PAGE)).toBeInTheDocument();
   });
 
@@ -134,17 +355,6 @@ describe("ListSurfacePaginationFooter", () => {
   });
 });
 
-/**
- * ISS-9692 (davetho review) — WHICH ladder, asserted on the rendered options
- * of the one footer both list surfaces mount.
- *
- * ISS-9225 made the ladder this component's to state, so ISS-9692's gate belongs
- * here too. The case above pins the closed ladder; these pin that the gate is
- * what moves it, and that the rungs reach the CONTROL rather than only the
- * constant. Sessions and Branches both render this footer, so a surface that
- * offered a different set would have to stop rendering it to do so — which
- * `list-surface-pagination-ownership.test.ts` is what fails on.
- */
 describe("ListSurfacePaginationFooter rows-per-page ladder gate", () => {
   function renderGated(extendedLadderEnabled: boolean, pageSize: number) {
     return render(
@@ -200,9 +410,6 @@ describe("ListSurfacePaginationFooter rows-per-page ladder gate", () => {
   });
 
   it("selects a large rung the surface is already paging at", () => {
-    // A rendered `500 / page` proves the size the caller resolved is one this
-    // control can actually name — a blank trigger is what a ladder and a page
-    // size that disagree look like on screen.
     renderGated(true, 500);
 
     expect(

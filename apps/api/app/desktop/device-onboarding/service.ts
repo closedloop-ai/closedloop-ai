@@ -64,9 +64,6 @@ function createDeviceSecret(): string {
 }
 
 export const desktopDeviceOnboardingService = {
-  /**
-   * Persists a pending Desktop-first browser approval session.
-   */
   async start(
     input: DesktopDeviceSessionStartInput
   ): Promise<DesktopDeviceSessionStartOutcome> {
@@ -111,9 +108,6 @@ export const desktopDeviceOnboardingService = {
               status: DesktopDeviceSessionStatus.Pending,
               expiresAt,
             },
-            // The id is the whole answer: every other field of the started
-            // session is already in hand here, and an unnarrowed create would
-            // materialize the secret hash this method just wrote.
             select: { id: true },
           })
         );
@@ -142,9 +136,6 @@ export const desktopDeviceOnboardingService = {
     return withDb((db) =>
       db.desktopOnboardingDeviceSession.findUnique({
         where: { userCode },
-        // ISS-9268: both consumers answer the browser approval page out of this
-        // row, and neither reads a credential — an unnarrowed read carried
-        // `deviceSessionSecretHash` into process memory for no reader.
         select: DEVICE_SESSION_LOOKUP_SELECT,
       })
     );
@@ -198,10 +189,6 @@ export const desktopDeviceOnboardingService = {
         data: {
           onboardingAttemptId: attempt.onboardingAttemptId,
         },
-        // ISS-9195: a write's RETURNING is disclosure exactly as a read's is,
-        // and this row's is the approval response body. Unnarrowed it carried
-        // `deviceSessionSecretHash` into process memory for a payload of four
-        // presentation fields.
         select: DEVICE_SESSION_APPROVAL_SELECT,
       });
     });
@@ -264,29 +251,14 @@ export const desktopDeviceOnboardingService = {
           id: input.deviceSessionId,
           deviceSessionSecretHash: hashSecret(input.deviceSessionSecret),
         },
-        // Poll answers with a status word plus the approved-handoff triple; the
-        // secret hash it matched on is a predicate, never part of that answer.
         select: DEVICE_SESSION_POLL_SELECT,
       })
     );
     if (!row) {
       return null;
     }
-    // ISS-8132: expiry is reported off `expiresAt` ALONE, so poll and
-    // `/desktop/session/exchange` run one clock. Gating the report on
-    // `status === Pending` let an approved-but-expired row poll as `approved`
-    // while exchange refused the same row on `expiresAt` with a non-retryable
-    // 401 — poll said go, exchange said never. The persisted fold below stays
-    // scoped to Pending: flipping an Approved row to Expired would discard the
-    // approval record for no read that needs it, and approve()/deny() already
-    // refuse an expired row on `expiresAt` alone.
     if (row.expiresAt <= new Date()) {
       if (row.status === DesktopDeviceSessionStatus.Pending) {
-        // `updateMany` with the status in the WHERE, not `update` by id: the
-        // status above came from a stale read, and at the TTL boundary a
-        // browser approval can commit between the two. An unconditional write
-        // would stamp Expired over that Approved row and strand the onboarding
-        // attempt it just minted.
         await withDb((db) =>
           db.desktopOnboardingDeviceSession.updateMany({
             where: {
@@ -320,7 +292,6 @@ export const desktopDeviceOnboardingService = {
   },
 };
 
-/** The columns `approve` validates before it claims the row. */
 type DeviceSessionClaimRow = {
   id: string;
   status: string;
@@ -337,7 +308,6 @@ const DEVICE_SESSION_CLAIM_SELECT = {
   gatewayId: true,
 } as const satisfies Record<keyof DeviceSessionClaimRow, true>;
 
-/** The columns `poll` folds into its status answer. */
 type DeviceSessionPollRow = {
   id: string;
   status: string;
@@ -354,7 +324,6 @@ const DEVICE_SESSION_POLL_SELECT = {
   webAppOrigin: true,
 } as const satisfies Record<keyof DeviceSessionPollRow, true>;
 
-/** The columns `approve` answers the browser approval page with. */
 export type DeviceSessionApprovalRow = {
   status: string;
   machineName: string;
@@ -369,15 +338,6 @@ const DEVICE_SESSION_APPROVAL_SELECT = {
   webAppOrigin: true,
 } as const satisfies Record<keyof DeviceSessionApprovalRow, true>;
 
-/**
- * The columns the user-code lookup answers with — the union of what its two
- * consumers read, and nothing else. `deny` takes the four the approve route
- * serializes; the session route serializes those plus three more of its own.
- *
- * Narrowing the TYPE alongside the select is what makes this safe: this row is
- * returned verbatim, so a consumer reaching for a dropped column now fails
- * typecheck instead of silently reading `undefined`.
- */
 type DeviceSessionLookupRow = {
   userCode: string;
   machineName: string;

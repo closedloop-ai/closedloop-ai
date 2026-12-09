@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {
   branchCostEvidenceByteBudget,
   branchCostEvidenceFixedRowBytes,
-  branchCostEvidenceRowBudget,
 } from "@repo/api/src/types/branch-usage.js";
 import {
   TokenCostCompleteness,
@@ -11,38 +10,10 @@ import {
   TokenSourceIdentityUnavailableReason,
 } from "@repo/api/src/types/token-cost-provenance.js";
 import { describe, test } from "vitest";
-import {
-  type BranchUsageCostEvidenceKey,
-  readBoundedBranchUsageCostEvidence,
-} from "../src/main/database/branch-usage-cost-evidence-read.js";
+import { readBoundedBranchUsageCostEvidence } from "../src/main/database/branch-usage-cost-evidence-read.js";
 import type { DbHostPrisma } from "../src/main/database/prisma-client.js";
 
 describe("Desktop Branch bounded cost-evidence read", () => {
-  test("rejects row overflow before querying provenance", async () => {
-    let queryCount = 0;
-    const prisma = makePrisma(() => {
-      queryCount += 1;
-      return [];
-    });
-
-    const oversized = new Proxy<BranchUsageCostEvidenceKey[]>(
-      new Array(branchCostEvidenceRowBudget + 1),
-      {
-        get(target, property, receiver) {
-          if (property === "map") {
-            throw new Error("row cap must run before evidence allocation");
-          }
-          return Reflect.get(target, property, receiver);
-        },
-      }
-    );
-
-    const result = await readBoundedBranchUsageCostEvidence(prisma, oversized);
-
-    assert.deepEqual(result, { rows: [], exceeded: true });
-    assert.equal(queryCount, 0);
-  });
-
   test("counts every materialized variable payload plus the fixed allowance", async () => {
     let queryCount = 0;
     const prisma = makePrisma((sql) => {
@@ -76,6 +47,27 @@ describe("Desktop Branch bounded cost-evidence read", () => {
     ]);
 
     assert.deepEqual(result, { rows: [], exceeded: true });
+    assert.equal(queryCount, 1);
+  });
+
+  test("answers exceeded without querying once the fixed allowances alone spend the byte budget", async () => {
+    let queryCount = 0;
+    const prisma = makePrisma(() => {
+      queryCount += 1;
+      return [];
+    });
+    const rowsThatFit = Math.floor(
+      branchCostEvidenceByteBudget / branchCostEvidenceFixedRowBytes
+    );
+
+    const over = await readBoundedBranchUsageCostEvidence(
+      prisma,
+      evidenceKeys(rowsThatFit + 1)
+    );
+    assert.deepEqual(over, { rows: [], exceeded: true });
+    assert.equal(queryCount, 0);
+
+    await readBoundedBranchUsageCostEvidence(prisma, evidenceKeys(rowsThatFit));
     assert.equal(queryCount, 1);
   });
 
@@ -205,6 +197,13 @@ describe("Desktop Branch bounded cost-evidence read", () => {
     assert.deepEqual(result, { rows: [], exceeded: true });
   });
 });
+
+function evidenceKeys(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    eventRowId: String(index + 1),
+    eventFingerprint: `fingerprint-${index + 1}`,
+  }));
+}
 
 function makePrisma(query: (sql: string) => unknown[]): DbHostPrisma {
   return {

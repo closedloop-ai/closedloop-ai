@@ -2,24 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * PLN-1775 M0 (ISS-7403) — the two indexes and the foreign key that migration
- * 20260820220000 ships with `github_observed_repository`.
- *
- * The unique index IS the observation identity: `recordObservedRepositories`
- * upserts through `ON CONFLICT ("organization_id", "repository_full_name")`, so
- * a dropped, renamed, or reordered key list turns every re-observation into a
- * duplicate row instead of a weight bump. The composite index is what the
- * verifier's due query reads, and its leading `organization_id` is what keeps
- * one org's backlog off another's scan. The foreign key's ON DELETE CASCADE is
- * what stops a deleted org leaving orphaned discovery candidates behind.
- *
- * Each assertion is scoped to ONE parsed statement, so a clause satisfied
- * elsewhere in the file cannot stand in for the object under test.
- *
- * Reads declarative migration.sql DDL only — not implementation source.
- */
-
 const MIGRATION_NAME = "20260820220000_pln1775_github_observed_repository";
 const MIGRATION_SQL_PATH = join(
   import.meta.dirname,
@@ -31,7 +13,6 @@ const MIGRATION_SQL_PATH = join(
 );
 const TABLE = "github_observed_repository";
 
-/** PostgreSQL truncates identifiers past NAMEDATALEN-1, silently. */
 const MAX_IDENTIFIER_LENGTH = 63;
 
 const LINE_COMMENT_G = /--[^\n]*/g;
@@ -64,7 +45,6 @@ type ExpectedIndex = {
   name: string;
   keys: string;
   unique: boolean;
-  /** Why the shape is what it is — read this before changing an expectation. */
   rationale: string;
 };
 
@@ -92,9 +72,6 @@ const PARSED_FOREIGN_KEYS = parseForeignKeyStatements(MIGRATION_CODE);
 
 describe(`${MIGRATION_NAME} index DDL`, () => {
   it("creates exactly the two expected indexes and nothing else", () => {
-    // Two assertions, deliberately: the second proves the first is exhaustive.
-    // A statement the strict head regex cannot parse would otherwise be absent
-    // from PARSED_INDEXES and the name-equality check would still pass.
     expect(PARSED_INDEXES.map((index) => index.name)).toEqual(
       EXPECTED_INDEXES.map((expected) => expected.name)
     );
@@ -116,8 +93,6 @@ describe(`${MIGRATION_NAME} index DDL`, () => {
   it.each(EXPECTED_INDEXES)(
     "$name carries the uniqueness its role requires",
     (expected) => {
-      // UNIQUE on the identity index is a correctness constraint, not a plan hint:
-      // without it `ON CONFLICT` has no arbiter and the upsert fails outright.
       expect(requireParsedIndex(expected.name).unique).toBe(expected.unique);
     }
   );
@@ -125,10 +100,6 @@ describe(`${MIGRATION_NAME} index DDL`, () => {
   it.each(EXPECTED_INDEXES)(
     "$name is an IF NOT EXISTS build, as the index-lock exception requires",
     (expected) => {
-      // Both builds take ACCESS EXCLUSIVE, which is only safe because the table is
-      // created empty in this same migration; CONCURRENTLY cannot be mixed with
-      // that DDL. The reviewed exception in the destructive-migration allowlist is
-      // granted on the IF NOT EXISTS spelling, so a retry is idempotent.
       expect(requireParsedIndex(expected.name).ifNotExists).toBe(true);
     }
   );
@@ -136,9 +107,6 @@ describe(`${MIGRATION_NAME} index DDL`, () => {
   it.each(EXPECTED_INDEXES)(
     "$name fits PostgreSQL's identifier limit without silent truncation",
     (expected) => {
-      // Read the length off the PARSED name, not the expectation — asserting a
-      // constant against a constant would only ever fail if someone edited the
-      // expectation, which is not the object at risk of truncation.
       expect(requireParsedIndex(expected.name).name.length).toBeLessThanOrEqual(
         MAX_IDENTIFIER_LENGTH
       );
@@ -158,9 +126,6 @@ describe(`${MIGRATION_NAME} foreign key DDL`, () => {
   });
 
   it("cascades the delete so a removed org leaves no orphaned candidates", () => {
-    // A discovery candidate is meaningless without its org, and the verifier
-    // sweeps by organization_id: an orphan would be a row nothing can ever
-    // settle, drawing a credential for an org that no longer exists.
     expect(PARSED_FOREIGN_KEYS[0]?.actions).toContain("ON DELETE CASCADE");
   });
 });
@@ -179,11 +144,6 @@ function stripSqlComments(sql: string): string {
   return sql.replace(BLOCK_COMMENT_G, " ").replace(LINE_COMMENT_G, " ");
 }
 
-/**
- * Parse each `CREATE INDEX` statement into its own record. The key list is read
- * by matching parentheses rather than by regex so a function call inside it does
- * not terminate the capture early.
- */
 function parseCreateIndexStatements(code: string): ParsedIndex[] {
   const statements: ParsedIndex[] = [];
   CREATE_INDEX_HEAD_G.lastIndex = 0;
@@ -217,7 +177,6 @@ function parseForeignKeyStatements(code: string): ParsedForeignKey[] {
   return statements;
 }
 
-/** Index of the `)` closing the `(` that opened just before `start`. */
 function findMatchingParen(code: string, start: number): number {
   let depth = 1;
   for (let index = start; index < code.length; index += 1) {

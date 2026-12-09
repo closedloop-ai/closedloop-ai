@@ -18,8 +18,15 @@ const {
   mockEmitIntegrationTokensUnencrypted,
   mockEmitCrossOrgProjectAssignees,
   mockCheckCrossOrgProjectAssignees,
+  mockCheckSessionMeshImpactEvidence,
+  mockEmitSessionMeshImpactEvidenceCensus,
 } = vi.hoisted(() => ({
   mockWithDb: vi.fn(),
+  mockCheckSessionMeshImpactEvidence: vi.fn(async () => ({
+    count: 0,
+    sampleIds: [] as string[],
+  })),
+  mockEmitSessionMeshImpactEvidenceCensus: vi.fn(),
   mockEmitZeroCostSessions: vi.fn(),
   mockEmitZeroCostBranches: vi.fn(),
   mockEmitUnbranchedPrs: vi.fn(),
@@ -33,9 +40,6 @@ const {
   mockEmitOffVocabularyArtifactStatuses: vi.fn(),
   mockEmitIntegrationTokensUnencrypted: vi.fn(),
   mockEmitCrossOrgProjectAssignees: vi.fn(),
-  // ISS-10989: its raw SQL is exercised against a real database in
-  // `__tests__/integration/project-assignee-org-scope.test.ts`, so it is mocked
-  // here rather than appended to the positional `$queryRaw` chain below.
   mockCheckCrossOrgProjectAssignees: vi.fn(async () => ({
     count: 0,
     sampleIds: [] as string[],
@@ -70,6 +74,13 @@ vi.mock("./cross-org-project-assignees", () => ({
   checkCrossOrgProjectAssignees: mockCheckCrossOrgProjectAssignees,
 }));
 
+vi.mock("./session-mesh-impact-evidence", () => ({
+  checkSessionMeshImpactEvidence: mockCheckSessionMeshImpactEvidence,
+}));
+vi.mock("@/lib/observability/session-mesh-impact-evidence", () => ({
+  emitSessionMeshImpactEvidenceCensus: mockEmitSessionMeshImpactEvidenceCensus,
+}));
+
 import { IntegrationTokenOwner } from "@/lib/observability/integration-token-plaintext-telemetry";
 import {
   auditDataInvariants,
@@ -77,11 +88,6 @@ import {
   VIOLATION_CHECK_KEYS,
 } from "./service";
 
-/**
- * Call order the assertions below index into. `auditDataInvariants` runs its
- * checks in this sequence, so a reordering that broke a `mockResolvedValueOnce`
- * chain would surface as a failing count rather than a silently wrong one.
- */
 const SESSION_COUNT_CALLS = {
   zeroCostSessions: 0,
   zeroEstimateWithReportedCost: 1,
@@ -102,15 +108,8 @@ const makeDb = () => ({
     count: vi.fn().mockResolvedValue(0),
     findMany: vi.fn().mockResolvedValue([]),
   },
-  // ISS-7781 gauge 11: one count per table.
   googleIntegration: { count: vi.fn().mockResolvedValue(0) },
   linearIntegration: { count: vi.fn().mockResolvedValue(0) },
-  // zero-cost branches (rows) → dual ledger → cost divergence → enrichment →
-  // ISS-8515 gauge 9 (per-model breakdown, then the DISTINCT-session total) →
-  // ISS-9434 gauge 10 (the artifact status/type group-by).
-  // ORDERED: `auditDataInvariants` awaits its checks sequentially, so this chain
-  // is positional. Gauge 9 issues TWO raw queries; gauge 10 issues one and is
-  // appended LAST.
   $queryRaw: vi
     .fn()
     .mockResolvedValueOnce([])
@@ -160,6 +159,7 @@ describe("auditDataInvariants", () => {
     expect(mockEmitEnrichmentPendingPrs).toHaveBeenCalledWith(0);
     expect(mockEmitOffVocabularyArtifactStatuses).toHaveBeenCalledWith(0, []);
     expect(mockEmitCrossOrgProjectAssignees).toHaveBeenCalledWith(0, []);
+    expect(mockEmitSessionMeshImpactEvidenceCensus).toHaveBeenCalledWith(0, []);
   });
 
   it("counts cross-org project assignees as a violation named in the alert (ISS-10989)", async () => {
@@ -181,8 +181,23 @@ describe("auditDataInvariants", () => {
     ]);
   });
 
+  it("counts invalid Mesh evidence as a named violation and emits its census", async () => {
+    mockCheckSessionMeshImpactEvidence.mockResolvedValueOnce({
+      count: 2,
+      sampleIds: ["state-a", "state-b"],
+    });
+    const results = await auditDataInvariants();
+    expect(results.totalViolations).toBe(2);
+    expect(formatViolationCounts(results)).toContain(
+      "sessionMeshImpactEvidence=2"
+    );
+    expect(mockEmitSessionMeshImpactEvidenceCensus).toHaveBeenCalledWith(2, [
+      "state-a",
+      "state-b",
+    ]);
+  });
+
   it("counts off-vocabulary artifact statuses as a GAUGE, outside totalViolations (ISS-9434)", async () => {
-    // The group-by is the LAST raw query the audit issues; override just it.
     db.$queryRaw.mockReset();
     db.$queryRaw
       .mockResolvedValueOnce([])
@@ -217,10 +232,6 @@ describe("auditDataInvariants", () => {
         artifactCount: 1,
       },
     ]);
-    // The decision that makes this a gauge and not a violation: PLN-1978's
-    // census covered one org and a legacy `waiting` population is deliberately
-    // still live, so paging on a non-zero count would fire daily. Adding the key
-    // to VIOLATION_CHECK_KEYS reddens this line.
     expect(results.totalViolations).toBe(0);
     expect(VIOLATION_CHECK_KEYS).not.toContain("offVocabularyArtifactStatuses");
   });
@@ -258,8 +269,6 @@ describe("auditDataInvariants", () => {
       db.sessionDetail.count.mock.calls[
         SESSION_COUNT_CALLS.zeroCostSessions
       ][0];
-    // ANDed, not spread: the audit's own `billingMode`/`estimatedCost` keys sit
-    // beside the predicate rather than colliding with its `OR`.
     const orClauses = call.where.AND[0].OR;
 
     const fieldNames = orClauses.map(
@@ -296,10 +305,6 @@ describe("auditDataInvariants", () => {
   });
 
   it("never keys the unbranched-PR check on the vestigial artifactId column", async () => {
-    // Regression: `artifactId` was the table's PK before the branch-artifact
-    // migration and every current writer omits it, so NULL is the normal state
-    // of a healthy PR row. Keying here matched every newly ingested PR and
-    // would page Slack on a clean database.
     await auditDataInvariants();
 
     const call =
@@ -322,9 +327,6 @@ describe("auditDataInvariants", () => {
   });
 
   it("treats an unknown changedFiles as unknown, not as zero", async () => {
-    // Regression: `pullRequestLocData` is omission-preserving, so a provider
-    // payload with `additions` but no `changedFiles` leaves NULL meaning
-    // "unknown". Admitting NULL here alerted on valid partially-enriched rows.
     await auditDataInvariants();
 
     const call =
@@ -348,8 +350,6 @@ describe("auditDataInvariants", () => {
   });
 
   it("admits only a reported cost above zero, and now a zero OR UNKNOWN estimate", async () => {
-    // `authoritativeCostUsd` is nullable with no default; a stored 0 is a
-    // REPORTED zero and a real measurement, so neither shape is a violation.
     await auditDataInvariants();
 
     const call =
@@ -357,19 +357,6 @@ describe("auditDataInvariants", () => {
         SESSION_COUNT_CALLS.zeroEstimateWithReportedCost
       ][0];
     expect(call.where.authoritativeCostUsd.gt.toString()).toBe("0");
-    // ISS-8515 — DELIBERATE EXPECTATION CHANGE, not a repair. This asserted
-    // `call.where.estimatedCost.equals` and could not survive, because the cost
-    // side of check 5 is now an OR and an OR predicate has no `.equals`. Ruling 2
-    // changed the behaviour: a session where Claude reported real spend while our
-    // estimator produced NOTHING is a violation exactly as much as one it priced
-    // at $0, and leaving `= 0` here would have let that population fall out of
-    // both check 5 and check 7 (which requires `estimated_cost > 0`) as nulls
-    // became reachable. Asserted as the SHAPE so a revert to the zero-only
-    // predicate fails rather than passing quietly.
-    // Read from `AND[0]`, not the top level: the fragment is COMPOSED into `AND`
-    // rather than spread, so a sibling `OR` added to this filter later cannot
-    // clobber the cost predicate. Asserting the position is what stops a future
-    // edit from silently reverting to the spread.
     const costArms = (
       call.where.AND as Array<{ OR: Record<string, unknown>[] }>
     )[0].OR;
@@ -383,20 +370,12 @@ describe("auditDataInvariants", () => {
   });
 
   it("check 1 admits a NULL cost as well as a zero, at AND[1]", async () => {
-    // ISS-8515. Pinned as the SHAPE at a fixed index, not merely "the fragment
-    // exists somewhere": the count/findMany mocks return queued values regardless
-    // of predicate, so a behavioural assertion alone stays green under a full
-    // revert to the zero-only predicate. AND[0] must remain the priceable
-    // predicate — a sibling test reads `AND[0].OR` for its field names.
     await auditDataInvariants();
 
     const call =
       db.sessionDetail.count.mock.calls[
         SESSION_COUNT_CALLS.zeroCostSessions
       ][0];
-    // The old top-level key must be GONE. Left beside the AND array, Prisma
-    // implicitly ANDs it and the whole predicate collapses back to `= 0`,
-    // which would make this widening silently inert in production.
     expect(call.where).not.toHaveProperty("estimatedCost");
     const costArms = call.where.AND[1].OR as Record<string, unknown>[];
     expect(costArms[0]).toEqual({ estimatedCost: null });
@@ -408,10 +387,6 @@ describe("auditDataInvariants", () => {
   });
 
   it("check 2 widens BOTH raw queries, including the exact-count fallback", async () => {
-    // The fallback (service.ts) is a SECOND query that only runs when the page
-    // returns exactly MAX_SAMPLE_IDS. A one-row fixture passes with
-    // the page query widened while the fallback still says `= 0`, silently
-    // undercounting every population above ten — so this case forces it.
     const fullPage = Array.from({ length: 10 }, (_, index) => ({
       branch_artifact_id: `b${index}`,
       session_count: 1n,
@@ -425,20 +400,16 @@ describe("auditDataInvariants", () => {
       .mockResolvedValueOnce([{ count: 0n }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ total: 0n }])
-      // ISS-9434: gauge 10's group-by, appended last.
       .mockResolvedValueOnce([]);
 
     const results = await auditDataInvariants();
 
     expect(results.zeroCostBranches.count).toBe(42);
-    // Assert the SQL TEXT of both queries: the mock returns queued values
-    // whatever the predicate, so only the emitted SQL proves the widening.
     const [pageSql, fallbackSql] = db.$queryRaw.mock.calls.map(
       (call: unknown[]) => JSON.stringify(call)
     );
     expect(pageSql).toContain("IS NULL");
     expect(fallbackSql).toContain("IS NULL");
-    // ISS-12142: the error-ended exclusion reaches the count as well as the page.
     expect(pageSql).toContain(ERROR_ENDED_EXCLUSION_SQL);
     expect(fallbackSql).toContain(ERROR_ENDED_EXCLUSION_SQL);
   });
@@ -455,7 +426,6 @@ describe("auditDataInvariants", () => {
         { model: "gpt-5.6", session_count: 1n },
       ])
       .mockResolvedValueOnce([{ total: 3n }])
-      // ISS-9434: gauge 10's group-by, appended last.
       .mockResolvedValueOnce([]);
 
     const results = await auditDataInvariants();
@@ -465,22 +435,12 @@ describe("auditDataInvariants", () => {
       { model: "claude-opus-5", sessionCount: 2 },
       { model: "gpt-5.6", sessionCount: 1 },
     ]);
-    // A GAUGE: it must never page, so it stays out of the violation total even
-    // when non-zero.
     expect(results.totalViolations).toBe(0);
     expect(mockEmitUnpricedTokenSessions).toHaveBeenCalledWith(3, [
       { model: "claude-opus-5", sessionCount: 2 },
       { model: "gpt-5.6", sessionCount: 1 },
     ]);
 
-    // Assert the SQL TEXT, for the same reason the check-2 case above does: the
-    // mock returns the queued rows already sorted and already short, so the
-    // mapping assertions above pass with the LIMIT and the tie-break deleted.
-    //
-    // These are the Datadog label-cardinality control over a PRODUCER-SUPPLIED,
-    // open model set — docs/data-invariants.md states them as the control, so
-    // they need a test that fails when they go. DISTINCT belongs to the same
-    // contract: without it a multi-model session is counted once per model.
     const byModelSql = JSON.stringify(db.$queryRaw.mock.calls[4]);
     expect(byModelSql).toContain("COUNT(DISTINCT sd.artifact_id)");
     expect(byModelSql).toContain("ORDER BY session_count DESC, tu.model ASC");
@@ -488,9 +448,6 @@ describe("auditDataInvariants", () => {
   });
 
   it("emits gauge 9 even when the population is EMPTY", async () => {
-    // The contract is "always emitted, including 0". Without this case a future
-    // early-return on an empty result ships green and the Datadog monitor goes
-    // no-data — which reads as "healthy" rather than "the cron stopped".
     await auditDataInvariants();
 
     expect(mockEmitUnpricedTokenSessions).toHaveBeenCalledWith(0, []);
@@ -498,17 +455,12 @@ describe("auditDataInvariants", () => {
 
   it("sums totalViolations over exactly the violation checks", async () => {
     db.sessionDetail.count.mockResolvedValueOnce(1).mockResolvedValueOnce(7);
-    // Reset before queueing: `makeDb` already primed four values, so chaining
-    // would append behind them and this case would silently measure those.
     db.$queryRaw.mockReset();
     db.$queryRaw
       .mockResolvedValueOnce([{ branch_artifact_id: "b1", session_count: 1n }])
       .mockResolvedValueOnce([{ count: 0n }])
       .mockResolvedValueOnce([{ count: 0n }])
       .mockResolvedValueOnce([{ count: 0n }])
-      // ISS-8515: gauge 9's two raw queries, then ISS-9434's gauge 10 group-by,
-      // appended last so the ordered chain still lines up after this case
-      // re-primes it.
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ total: 0n }])
       .mockResolvedValueOnce([]);
@@ -534,9 +486,6 @@ describe("auditDataInvariants", () => {
       .mockResolvedValueOnce([{ count: 15n }])
       .mockResolvedValueOnce([{ count: 9n }])
       .mockResolvedValueOnce([{ count: 200n }])
-      // ISS-8515: gauge 9's two raw queries, then ISS-9434's gauge 10 group-by,
-      // appended last so the ordered chain still lines up after this case
-      // re-primes it.
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ total: 0n }])
       .mockResolvedValueOnce([]);
@@ -568,19 +517,12 @@ describe("formatViolationCounts", () => {
     for (const key of VIOLATION_CHECK_KEYS) {
       expect(rendered).toContain(`${key}=`);
     }
-    // The gauges must never appear: a non-zero gauge is normal operation, and
-    // naming one in the alert text is how the channel learns to ignore it.
     expect(rendered).not.toContain("dualLedgerBranches");
     expect(rendered).not.toContain("costEstimateDivergence");
     expect(rendered).not.toContain("enrichmentPending");
   });
 });
 
-/**
- * ISS-7781 gauge 11, re-pointed by ISS-11096: the rows with no access-token
- * ciphertext, which fail every read closed now that the plaintext columns are
- * dropped. Gauge 12 (`plaintext_retained`) is retired.
- */
 describe("auditDataInvariants — integration token encryption backlog", () => {
   let db: ReturnType<typeof makeDb>;
 
@@ -591,7 +533,6 @@ describe("auditDataInvariants — integration token encryption backlog", () => {
   });
 
   it("counts rows with no access-token ciphertext, per owner", async () => {
-    // Distinct values per owner, so a swapped owner cannot pass.
     db.googleIntegration.count.mockResolvedValueOnce(7);
     db.linearIntegration.count.mockResolvedValueOnce(2);
 
@@ -610,11 +551,6 @@ describe("auditDataInvariants — integration token encryption backlog", () => {
     ]);
   });
 
-  /**
-   * The predicate is the whole contract: keyed on a missing ciphertext alone,
-   * so a row whose only credential is legacy plaintext is counted. Missing is
-   * NULL or "", as the resolver reads it.
-   */
   it("keys each table's count on a missing access-token ciphertext only", async () => {
     await auditDataInvariants();
 
@@ -627,10 +563,6 @@ describe("auditDataInvariants — integration token encryption backlog", () => {
     expect(db.linearIntegration.count).toHaveBeenCalledWith({ where });
   });
 
-  /**
-   * Always emitted, including 0 — otherwise a stopped cron and a healthy table
-   * look identical to the monitor.
-   */
   it("emits the gauge when the backlog is empty", async () => {
     await auditDataInvariants();
 
@@ -640,10 +572,6 @@ describe("auditDataInvariants — integration token encryption backlog", () => {
     ]);
   });
 
-  /**
-   * A GAUGE, not a violation: adding the key to VIOLATION_CHECK_KEYS reddens
-   * this line.
-   */
   it("does not page: the backlog is a gauge, not a violation", async () => {
     db.googleIntegration.count.mockResolvedValueOnce(7);
 

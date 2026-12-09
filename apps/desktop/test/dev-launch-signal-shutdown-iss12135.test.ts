@@ -1,8 +1,3 @@
-/**
- * ISS-12135: the dev launcher's signal handler bounds how long it waits for
- * its servers to close. Unbounded, a close that never settled left the Desktop
- * browser bridge running through every SIGTERM `vibe down` sent.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLEANUP_TIMEOUT_MS,

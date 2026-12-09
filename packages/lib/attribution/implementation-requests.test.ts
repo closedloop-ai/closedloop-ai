@@ -13,8 +13,6 @@ import {
   RepositoryActivityKind,
 } from "./repository-write-claims";
 
-// ISS-12552: the write-to-commit join.
-
 let second = 0;
 function at(): string {
   second += 1;
@@ -24,7 +22,8 @@ function at(): string {
 function write(
   requestKey: string,
   paths: string[],
-  resultState: ToolResultState = ToolResultState.Present
+  resultState: ToolResultState = ToolResultState.Present,
+  listing: Pick<RepositoryActivity, "resultPersisted"> = {}
 ): RepositoryActivity {
   return {
     key: `claude:write:${requestKey}:${paths.join()}`,
@@ -33,13 +32,17 @@ function write(
     paths,
     resultState,
     invokedAt: at(),
+    ...listing,
   };
 }
 
 function commit(
   requestKey: string,
   branch: string,
-  listing: { changedPaths?: string[]; filesChanged?: number } = {},
+  listing: Pick<
+    RepositoryActivity,
+    "changedPaths" | "filesChanged" | "resultPersisted"
+  > = {},
   resultState: ToolResultState = ToolResultState.Present
 ): RepositoryActivity {
   return {
@@ -106,6 +109,57 @@ describe("implementationRequestsByBranch", () => {
         commit("req-c", "feat/x", {}, ToolResultState.Error),
       ])
     ).toEqual({});
+  });
+
+  it("proves every write since the last commit from a commit whose result was persisted", () => {
+    expect(
+      proven([
+        write("req-a", ["/repo/src/a.ts"]),
+        write("req-b", ["/repo/src/b.ts"]),
+        commit(
+          "req-c",
+          "feat/x",
+          {
+            changedPaths: ["src/a.ts"],
+            filesChanged: 1,
+            resultPersisted: true,
+          },
+          ToolResultState.SourceTruncated
+        ),
+      ])
+    ).toEqual({ "feat/x": ["req-a", "req-b", "req-c"] });
+  });
+
+  it("proves nothing from a commit whose result was elided in place", () => {
+    expect(
+      proven([
+        write("req-a", ["/repo/src/a.ts"]),
+        commit("req-c", "feat/x", {}, ToolResultState.SourceTruncated),
+      ])
+    ).toEqual({});
+  });
+
+  it.each([ToolResultState.Error, ToolResultState.Missing])(
+    "proves nothing from a commit whose result is %s",
+    (resultState) => {
+      expect(
+        proven([
+          write("req-a", ["/repo/src/a.ts"]),
+          commit("req-c", "feat/x", {}, resultState),
+        ])
+      ).toEqual({});
+    }
+  );
+
+  it("proves nothing from a file write whose result was persisted", () => {
+    expect(
+      proven([
+        write("req-a", ["/repo/src/a.ts"], ToolResultState.SourceTruncated, {
+          resultPersisted: true,
+        }),
+        commit("req-c", "feat/x"),
+      ])
+    ).toEqual({ "feat/x": ["req-c"] });
   });
 
   it("joins one request to each branch whose commit captured one of its writes", () => {

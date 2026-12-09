@@ -2,6 +2,7 @@ import { ArtifactType } from "@repo/api/src/types/artifact";
 import { ArtifactActivityAction } from "@repo/api/src/types/artifact-activity";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { IssueStatus } from "@repo/api/src/types/document";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import {
   ProjectArtifactBoardDropPosition,
   projectArtifactBoardMoveIntent,
@@ -15,6 +16,15 @@ import {
 import { Status } from "@repo/api/src/types/result";
 import { describe, expect, it, vi } from "vitest";
 import { mocks } from "@/__tests__/support/documents/project-artifact-placement-service.test-mocks";
+
+const ownership = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ownership-notifications", () => ({
+  dispatchOwnershipNotifications: ownership,
+  notificationActorKindForAuth: (authMethod: string) =>
+    authMethod === "api_key"
+      ? NotificationActorKind.Agent
+      : NotificationActorKind.User,
+}));
 
 vi.mock("@repo/database", async () => {
   const actual =
@@ -52,8 +62,6 @@ describe("placeProjectArtifactsWithLanePatch through the placement service", () 
       );
     });
     const version = await currentVersion();
-    // The request the board builds for a drop at the end of the Done lane,
-    // assembled the way the placement hook sends it.
     const intent = projectArtifactBoardMoveIntent({
       destinationProjectId: PROJECT_ID,
       laneField: ProjectArtifactPlacementGroupField.Status,
@@ -201,7 +209,6 @@ describe("placeProjectArtifactsWithLanePatch through the placement service", () 
 
 const BRANCH_ID = "00000000-0000-4000-8000-00000000000b";
 
-/** Add a Branch root that only an all-kind read returns, as Prisma would. */
 function withBranchRow() {
   const documentRows = mocks.artifactFindMany.getMockImplementation();
   mocks.artifactFindMany.mockImplementation(
@@ -233,3 +240,165 @@ function withBranchRow() {
     }
   );
 }
+
+describe("board lane ownership notification wiring", () => {
+  it("batches changed assignees only after commit and skips idempotency replay", async () => {
+    let committed = false;
+    const transaction = mocks.withDb.tx.getMockImplementation();
+    mocks.withDb.tx.mockImplementation(async (...args: unknown[]) => {
+      const value = await transaction?.(...args);
+      committed = true;
+      return value;
+    });
+    ownership.mockImplementation(() => expect(committed).toBe(true));
+    const input = request({
+      expectedProjectVersions: { [PROJECT_ID]: await currentVersion() },
+      lanePatch: {
+        field: ProjectArtifactPlacementGroupField.AssigneeId,
+        value: ACTOR_ID,
+      },
+    });
+    const result = await placeProjectArtifactsWithLanePatch(
+      PROJECT_ID,
+      ORG_ID,
+      input,
+      { authMethod: "session", userId: ACTOR_ID }
+    );
+    expect(result.ok).toBe(true);
+    expect(mocks.artifactUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { assigneeId: ACTOR_ID } })
+    );
+    expect(ownership).toHaveBeenCalledExactlyOnceWith(ORG_ID, [
+      {
+        artifactId: SOURCE_ID,
+        previousAssigneeId: null,
+        assigneeId: ACTOR_ID,
+        organizationId: ORG_ID,
+        actorId: ACTOR_ID,
+        actorKind: NotificationActorKind.User,
+      },
+    ]);
+    const replay = await placeProjectArtifactsWithLanePatch(
+      PROJECT_ID,
+      ORG_ID,
+      input,
+      { authMethod: "session", userId: ACTOR_ID }
+    );
+    expect(replay).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(ownership).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not notify when an assignee lane writes the existing owner", async () => {
+    const result = await placeProjectArtifactsWithLanePatch(
+      PROJECT_ID,
+      ORG_ID,
+      request({
+        expectedProjectVersions: { [PROJECT_ID]: await currentVersion() },
+        lanePatch: {
+          field: ProjectArtifactPlacementGroupField.AssigneeId,
+          value: null,
+        },
+      }),
+      { authMethod: "session", userId: ACTOR_ID }
+    );
+    expect(result.ok).toBe(true);
+    expect(ownership).not.toHaveBeenCalled();
+  });
+
+  it("does not notify when the receipt fails and the transaction rolls back", async () => {
+    const input = request({
+      expectedProjectVersions: { [PROJECT_ID]: await currentVersion() },
+      lanePatch: {
+        field: ProjectArtifactPlacementGroupField.AssigneeId,
+        value: ACTOR_ID,
+      },
+    });
+    await expect(
+      placeProjectArtifactsWithLanePatch(
+        PROJECT_ID,
+        ORG_ID,
+        input,
+        { authMethod: "session", userId: ACTOR_ID },
+        {
+          recordPlaced: () => Promise.reject(new Error("receipt failed")),
+        }
+      )
+    ).rejects.toThrow("receipt failed");
+    expect(ownership).not.toHaveBeenCalled();
+  });
+
+  it("emits the reversed owner change when Undo restores the lane", async () => {
+    let assigneeId: string | null = null;
+    const readRows = mocks.artifactFindMany.getMockImplementation();
+    mocks.artifactFindMany.mockImplementation(async (args: unknown) => {
+      const rows: Array<{ id: string; assigneeId: string | null }> =
+        (await readRows?.(args)) ?? [];
+      return rows.map((row) =>
+        row.id === TARGET_ID ? { ...row, assigneeId } : row
+      );
+    });
+    mocks.artifactUpdate.mockImplementation(
+      ({
+        data,
+        where,
+      }: {
+        data: { assigneeId?: string | null };
+        where: { id: string };
+      }) => {
+        if (where.id === TARGET_ID && data.assigneeId !== undefined) {
+          assigneeId = data.assigneeId;
+        }
+        return Promise.resolve({ id: where.id });
+      }
+    );
+    const result = await placeProjectArtifactsWithLanePatch(
+      PROJECT_ID,
+      ORG_ID,
+      request({
+        expectedProjectVersions: { [PROJECT_ID]: await currentVersion() },
+        sourceArtifactIds: [TARGET_ID],
+        targetArtifactId: undefined,
+        position: ProjectArtifactPlacementPosition.Root,
+        lanePatch: {
+          field: ProjectArtifactPlacementGroupField.AssigneeId,
+          value: ACTOR_ID,
+        },
+      }),
+      { authMethod: "session", userId: ACTOR_ID }
+    );
+    expect(result.ok).toBe(true);
+    const readReceipt = mocks.activityFindFirst.getMockImplementation();
+    mocks.activityFindFirst.mockImplementation(
+      (args: { where: { transactionId?: string } }) =>
+        args.where.transactionId ? readReceipt?.(args) : Promise.resolve(null)
+    );
+    mocks.activityFindMany.mockResolvedValue(
+      mocks.activityCreate.mock.calls.map(([args]) => args.data)
+    );
+    ownership.mockClear();
+    const undone = await placeProjectArtifactsWithLanePatch(
+      PROJECT_ID,
+      ORG_ID,
+      {
+        kind: ProjectArtifactPlacementKind.Undo,
+        expectedProjectVersions: { [PROJECT_ID]: await currentVersion() },
+        idempotencyKey: "board-owner-undo",
+        source: ProjectArtifactPlacementSource.Undo,
+        undoOfTransactionId: TRANSACTION_ID,
+      },
+      { authMethod: "session", userId: ACTOR_ID }
+    );
+    expect(undone.ok).toBe(true);
+    expect(assigneeId).toBeNull();
+    expect(ownership).toHaveBeenCalledExactlyOnceWith(ORG_ID, [
+      {
+        artifactId: TARGET_ID,
+        previousAssigneeId: ACTOR_ID,
+        assigneeId: null,
+        organizationId: ORG_ID,
+        actorId: ACTOR_ID,
+        actorKind: NotificationActorKind.User,
+      },
+    ]);
+  });
+});

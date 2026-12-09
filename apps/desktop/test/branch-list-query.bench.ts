@@ -1,19 +1,3 @@
-/**
- * PRD-721: latency and result size of the DESKTOP Branches list read, for the
- * same query sent as legacy params and as a canonical `listQuery`, at several
- * store sizes. The Branches sibling of `session-list-query.bench.ts`.
- *
- * A measurement, not a gate: nothing here asserts a duration. Each query runs
- * the path one Branches IPC read takes once the store is read: the request
- * coercion (`coerceSharedBranchesQuery`, which compiles `listQuery`), the
- * server-page query mapping, and the shared kernel
- * (`buildBranchServerPageSnapshot`) over synthetic projected rows. Both
- * spellings are measured so the compiler's share of the read is visible, and
- * each prints its latency statistics, the `total` and page size it returned,
- * and the bytes of the page as a JSON line.
- *
- * Run: pnpm -C apps/desktop exec vitest bench --run --config vitest.node.config.ts test/branch-list-query.bench.ts
- */
 import { BranchStatus } from "@repo/api/src/types/branch";
 import {
   BranchListPullRequestPresence,
@@ -35,7 +19,6 @@ const STORE_BRANCHES = { small: 500, medium: 5000, large: 20_000 } as const;
 const REPOSITORIES = ["acme/web", "acme/api", "acme/desktop", "acme/infra"];
 const STATUSES = Object.values(BranchStatus);
 
-/** The queries measured, each in its legacy server-page spelling. */
 const QUERIES = {
   unfiltered: branchServerPageQuery(),
   repoAndStatus: branchServerPageQuery({
@@ -91,7 +74,6 @@ test.for(Object.entries(STORE_BRANCHES))(
   }
 );
 
-/** `count` projected rows spread across repositories, statuses and ages. */
 function syntheticRows(count: number) {
   return Array.from({ length: count }, (_, index) =>
     branchRow({
@@ -109,10 +91,6 @@ function syntheticRows(count: number) {
   );
 }
 
-/**
- * One query's measurement, printed as a JSON line as soon as it is taken, so
- * a run stopped part-way still has every query it finished in its output.
- */
 function record(entry: Record<string, unknown>): void {
   console.info(JSON.stringify(entry));
 }

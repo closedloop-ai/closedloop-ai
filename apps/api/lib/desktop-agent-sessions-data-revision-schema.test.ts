@@ -1,26 +1,3 @@
-/**
- * FEA-3595 / ISS-8271: `dataRevision` is UNBOUNDED at the ingress and bounded
- * at the apply.
- *
- * Revision gating is forward-only (`chunk-revision-gating.ts`): a payload below
- * a session's committed/pending high-water mark is rejected as stale. That makes
- * the accepted revision an effectively IRREVERSIBLE, client-supplied high-water
- * mark — so an unbounded COMMIT is a per-session denial of service (FEA-3595).
- *
- * The bound originally lived here as `.min(1).max(...)`. ISS-8271 moved it:
- * schema rejection is batch-wide (one out-of-window value — a desktop sentinel
- * `-1`/`0`, or a newer build's revision — 400'd up to 200 sessions), the
- * rejection was deterministic, and the desktop's dead-letter plus the
- * signal-free reseal stranded the session permanently. The ingress now CARRIES
- * every integer intact and `resolveWireDataRevisionDisposition`
- * (`wire-data-revision.ts`, tests beside it) folds or holds out-of-window
- * values per session, so nothing outside `[1, MAX_SUPPORTED_DATA_REVISION]`
- * can reach the gate or the column. The tests below pin the carry: an ingress
- * rejection regression here would resurrect the batch-wide stranding.
- *
- * DB-free: exercises only `parseDesktopAgentSessionsPayload` (the pure ingress
- * contract).
- */
 import {
   AgentSessionSyncMode,
   MAX_SUPPORTED_DATA_REVISION,
@@ -30,7 +7,6 @@ import { parseDesktopAgentSessionsPayload } from "./desktop-agent-sessions-schem
 
 const AGENT_SESSION_SYNC_SCHEMA_VERSION = 2 as const;
 
-/** Postgres `int4` max — the value that permanently strands a session. */
 const POSTGRES_INT_MAX = 2_147_483_647;
 
 function buildPayload(sessionExtras: Record<string, unknown>): unknown {
@@ -69,8 +45,6 @@ describe("desktop sync schema — dataRevision bound (FEA-3595)", () => {
     const parsed = parseDesktopAgentSessionsPayload(buildPayload({}));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
-      // Absent (undefined), NOT null — the upsert must leave any stored value
-      // untouched rather than clearing it.
       expect(parsed.payload.sessions[0].dataRevision).toBeUndefined();
     }
   });
@@ -110,18 +84,11 @@ describe("desktop sync schema — dataRevision bound (FEA-3595)", () => {
   });
 
   it("keeps the ceiling clear of any reachable real revision", () => {
-    // Guards the headroom claim in MAX_SUPPORTED_DATA_REVISION's doc: the bound
-    // must stay far above the live desktop DATA_REVISION, so a legitimate bump
-    // can never be silently rejected as poison.
     expect(MAX_SUPPORTED_DATA_REVISION).toBeGreaterThan(1000);
     expect(MAX_SUPPORTED_DATA_REVISION).toBeLessThan(POSTGRES_INT_MAX);
   });
 
   it("carries both desktop sentinels intact — the apply folds 0 and holds -1", () => {
-    // ISS-8271: rejecting a sentinel here 400'd the WHOLE batch and permanently
-    // dead-lettered sessions the desktop legitimately parks at -1/0 mid-
-    // derivation. The disposition matrix lives in `wire-data-revision.test.ts`;
-    // the write-path consequences in `agent-session-revision-replace.test.ts`.
     for (const sentinel of [0, -1]) {
       const parsed = parseDesktopAgentSessionsPayload(
         buildPayload({ dataRevision: sentinel })

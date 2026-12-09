@@ -5,19 +5,16 @@ import {
   SESSION_DETAIL_LOADING_SLOT,
 } from "@repo/app/agents/lib/session-detail-slots";
 import { ApiError } from "@repo/app/shared/api/api-error";
+import { ArtifactDetailLoading } from "@repo/app/shared/components/artifact-detail-shell/artifact-detail-loading";
 import { PageHeading } from "@repo/app/shared/components/page-heading";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
-import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { Link } from "@repo/navigation/link";
 import { AlertCircleIcon, ArrowLeftIcon } from "lucide-react";
 import type { ReactNode } from "react";
-
-/**
- * Presentational loading / not-found / provider-error states for
- * AgentSessionDetailView, extracted out of the oversized detail body (FEA-3984)
- * so the states are testable in isolation and mirror the sibling
- * BranchDetailPage contract (NotPresent vs ProviderError).
- */
+import {
+  SESSION_ARTIFACT_ROUTE_CONFIG,
+  SESSION_ARTIFACT_TAB_LABELS,
+} from "./session-artifact-routing";
 
 export const SessionDetailErrorKind = {
   NotPresent: "not-present",
@@ -26,13 +23,6 @@ export const SessionDetailErrorKind = {
 export type SessionDetailErrorKind =
   (typeof SessionDetailErrorKind)[keyof typeof SessionDetailErrorKind];
 
-/**
- * Classify a session-detail read failure. A 404 (the missing, deleted, or
- * never-synced id both the HTTP and desktop local-DB sources reject with) is
- * NotPresent, a genuine "not found". Anything else (gateway down, db-host worker
- * died, 5xx) is a transient ProviderError we must not report as a missing
- * session. Mirrors `classifyBranchDetailError`.
- */
 export function classifySessionDetailError(
   error: unknown
 ): SessionDetailErrorKind {
@@ -45,15 +35,15 @@ export function classifySessionDetailError(
 export function SessionDetailLoading() {
   return (
     <div
-      className="flex min-h-0 flex-1 overflow-auto p-4 sm:p-6"
+      className="flex min-h-0 flex-1 flex-col"
       data-slot={SESSION_DETAIL_LOADING_SLOT}
     >
       <PageHeading>{SESSION_PAGE_HEADING}</PageHeading>
-      <Skeleton
-        aria-label={SESSION_DETAIL_LOADING_LABEL}
-        aria-live="polite"
-        className="h-[520px] w-full"
-        role="status"
+      <ArtifactDetailLoading
+        header={null}
+        label={SESSION_DETAIL_LOADING_LABEL}
+        route={SESSION_ARTIFACT_ROUTE_CONFIG}
+        tabLabels={SESSION_ARTIFACT_TAB_LABELS}
       />
     </div>
   );
@@ -96,16 +86,6 @@ function SessionDetailStateShell({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * The route's page heading for every state that is not a loaded session.
- *
- * The route opts out of the app shell's own page heading because the loaded
- * detail owns a visible `<h1>` — but that `h1` sits below the loading and both
- * error early-returns, so on first load, on a 404, and on a provider outage the
- * page shipped no heading at all (ISS-5008 review). Naming the subject here
- * keeps the heading outline independent of the read succeeding; the specific
- * state is already the EmptyState's own title.
- */
 const SESSION_PAGE_HEADING = "Session";
 
 function BackToSessionsLink({ backHref }: { backHref: string }) {

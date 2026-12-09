@@ -1,18 +1,3 @@
-/**
- * POST /documents/batch-move — the move, its selection lock, and its activity
- * receipt are ONE transaction.
- *
- * ISS-10993 put the move and its receipt in one transaction; ISS-9579 review
- * (whitlockk) found the selection resolving outside it. What each case here pins is
- * a different half of that: that the receipt runs inside the awaited
- * transaction callback, so a receipt that cannot be written refuses the move
- * rather than leaving a moved document with no feed entry; and that the lock
- * runs on that same transaction ahead of the service.
- *
- * It does NOT pin Postgres rolling back — `withDb.tx` is mocked here, so what is
- * observable is that the rejection propagates out of the transaction callback,
- * which is the condition under which Postgres rolls back.
- */
 import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
@@ -34,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   batchMove: vi.fn(),
   captureBatchMoveActivity: vi.fn(),
   emitBatchMoveSideEffects: vi.fn(),
-  findMany: vi.fn(),
+  selectionRead: vi.fn(),
   queryRaw: vi.fn(),
   tx: vi.fn(),
   withDb: vi.fn(),
@@ -77,10 +62,13 @@ function selectionRequest() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockAuthContext = createTestAuthContext();
-  mocks.findMany.mockResolvedValue([{ id: RESOLVED_A }, { id: RESOLVED_B }]);
+  mocks.selectionRead.mockResolvedValue([
+    { id: RESOLVED_A },
+    { id: RESOLVED_B },
+  ]);
   mocks.withDb.mockImplementation(
     async (callback: (db: unknown) => unknown) =>
-      await callback({ artifact: { findMany: mocks.findMany } })
+      await callback({ $queryRaw: mocks.selectionRead })
   );
   mocks.queryRaw.mockResolvedValue([{ id: RESOLVED_A }, { id: RESOLVED_B }]);
   mocks.tx.mockImplementation(
@@ -98,8 +86,6 @@ describe("POST /documents/batch-move over a query selection", () => {
 
     const response = await POST(selectionRequest(), createMockRouteContext({}));
 
-    // Not a 200: the receipt rejected INSIDE the awaited transaction callback,
-    // so the move it shares that transaction with cannot have committed.
     expect(response.status).toBe(500);
     expect(mocks.captureBatchMoveActivity).toHaveBeenCalledTimes(1);
     expect(mocks.emitBatchMoveSideEffects).not.toHaveBeenCalled();

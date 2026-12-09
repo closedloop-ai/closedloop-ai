@@ -1,9 +1,5 @@
 import { InsightsSection } from "@repo/api/src/types/insights";
-import {
-  INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY,
-  MERGED_LOC_LABEL,
-} from "@repo/api/src/types/insights-loc-terminology-flag";
-import { INSIGHTS_SPEND_OUTCOME_FLAG_KEY } from "@repo/api/src/types/insights-spend-outcome-flag";
+import { MERGED_LOC_LABEL } from "@repo/api/src/types/insights-loc-terminology-flag";
 import { TOTAL_ESTIMATED_COST_LABEL } from "@repo/api/src/types/total-estimated-cost-copy";
 import {
   InsightsKpiKey,
@@ -34,14 +30,6 @@ export type TileGroupBy = {
   label: string;
 };
 
-/**
- * ISS-9842: the grouping keys a consumer matches on by name. `key` is the
- * stable machine identifier (the label is free display copy), so a consumer
- * that keys a behavior on it reads it from here rather than restating the
- * literal — the donut's "Other" noun in `tile-content.tsx` is the one today.
- * Model and provider groupings are `UsageGrouping`, which the usage-graph
- * toggle owns; these two have no toggle.
- */
 export const TileGrouping = {
   Tool: "tool",
   EventType: "event-type",
@@ -58,75 +46,22 @@ type TileDescriptorBase = {
   unitLabel?: string;
   groupBy?: TileGroupBy;
   horizontal?: boolean;
-  // Render each category's value directly on the bar (in addition to the hover
-  // tooltip) so it's readable at a glance. Opt-in per tile; category-bar only.
   showValueLabels?: boolean;
   infoKey?: string;
-  /**
-   * Cross-surface feature-flag key this tile is gated behind, or undefined for
-   * an always-on tile. A gated tile is filtered out of BOTH reachable entry
-   * points when its flag is off — the metric picker (so it cannot be added) and
-   * the dashboard grid (so an already-pinned tile stops rendering) — via
-   * {@link isTileEnabled}. The catalog stays a pure data table; resolving the
-   * flag itself belongs to the components, which hold the flag adapter.
-   */
-  featureFlag?: string;
-  /**
-   * Fixed category-key → colour map for a tile whose categories are SEMANTIC,
-   * not merely categorical. The generic index palette assigns colour by
-   * position, which on a good/bad/unknown split paints meaning the data does not
-   * have (and can accidentally suggest the opposite). Undefined keeps the index
-   * palette, which is right for every open-ended dimension (models, repos,
-   * tools).
-   */
   colorByKey?: Readonly<Record<string, string>>;
-  /**
-   * Fixed category-key → texture map, adding a REDUNDANT non-colour channel for
-   * category identity (ISS-5362). Donut tiles only, and only where the tile's
-   * palette is SEMANTIC and therefore cannot be re-picked for colour-vision
-   * separation without giving up the meaning it carries — see
-   * {@link SPEND_OUTCOME_TEXTURES}. Undefined renders solid slices, which is
-   * right for every dimension whose palette is free to be CVD-safe on its own.
-   */
   textureByKey?: Readonly<Record<string, DonutSliceTexture>>;
-  /**
-   * Per-category override for the colour a texture's MARKS are drawn in
-   * (ISS-5362, #4514 review). Marks default to the card token so a texture
-   * reads as gaps punched in the slice; a category drawn faintly against that
-   * same card has no ink to give up and names a darker achromatic colour here
-   * instead — see {@link SPEND_OUTCOME_TEXTURE_MARK_COLORS}. Meaningless
-   * without {@link TileDescriptorBase.textureByKey}.
-   */
   textureMarkColorByKey?: Readonly<Record<string, string>>;
-  /**
-   * Print each slice's share of the whole in the legend. Donut tiles only, and
-   * only where the tile's question IS "what share?" — a ring has no on-screen
-   * denominator, so otherwise the reader is left estimating arcs.
-   */
   showSharePercent?: boolean;
-  /**
-   * Message for a MEASURED zero — the query ran, the period is real, and every
-   * bucket came back 0. Distinct from an ABSENT field (a peer that does not
-   * compute this chart), which keeps the generic "no data" empty state. Without
-   * this, "we looked and you spent nothing" and "we have nothing to show you"
-   * render identically. Undefined keeps the existing shared empty state.
-   */
   zeroStateMessage?: string;
   grid: { w: number; h: number };
 };
 
-/**
- * A KPI tile. `polarity` is REQUIRED here (not optional with a default) so the
- * delta chip's good/bad colour is always an explicit per-metric decision.
- */
 export type KpiTileDescriptor = TileDescriptorBase & {
   kind: typeof TileKind.Kpi;
-  /** Narrowed from the base `string`: a KPI tile's metric is a known KPI key. */
   metricKey: InsightsKpiKey;
   polarity: MetricPolarity;
 };
 
-/** A chart tile — no single period-over-period delta, so no polarity. */
 export type ChartTileDescriptor = TileDescriptorBase & {
   kind: Exclude<TileKind, typeof TileKind.Kpi>;
 };
@@ -170,7 +105,6 @@ function chartTile(
 }
 
 export const INSIGHTS_TILES: TileDescriptor[] = [
-  // Delivery & efficiency.
   kpiTile(
     InsightsSection.Delivery,
     InsightsKpiKey.Merged,
@@ -405,7 +339,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
     infoKey: "chart:branchLifespan",
   }),
 
-  // Utilization.
   kpiTile(InsightsSection.Utilization, InsightsKpiKey.Sessions, "Sessions"),
   kpiTile(InsightsSection.Utilization, InsightsKpiKey.Runtime, "Agent runtime"),
   kpiTile(
@@ -566,13 +499,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
     infoKey: "chart:reviewerLoad",
   }),
 
-  // Agents & tools.
-  // ISS-5004 (review thread): the CARD names its basis too, not just the chart.
-  // Retitling only the chart left the reconciliation one-sided — "All tokens by
-  // class" reads as a contrast only if you already know the card above it
-  // excludes cache, and nothing on the card said so (the info popover did, but
-  // that is a click away). With both named, the pair reconciles on first read,
-  // with "Cache saved" sitting between them as the difference.
   kpiTile(
     InsightsSection.Agents,
     InsightsKpiKey.Tokens,
@@ -583,13 +509,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
   kpiTile(InsightsSection.Agents, InsightsKpiKey.CacheTokens, "Cache saved"),
   kpiTile(InsightsSection.Agents, InsightsKpiKey.Models, "Models in use"),
   kpiTile(InsightsSection.Agents, InsightsKpiKey.ToolRuns, "Tool runs"),
-  // ISS-5004: titled for the population it actually decomposes, not "Token
-  // distribution". Sitting under the "Tokens" KPI, the old title read as that
-  // card's breakdown — but the card counts input + output while these slices add
-  // cache read and write, so the chart's population ran far wider than the number
-  // above it and neither said so. The card is the correct one (the desktop golden
-  // oracle pins `input + output == kpi:tokens`), so the chart names its own basis
-  // instead; the info copy reconciles the two explicitly.
   chartTile({
     id: "chart:tokenDistribution",
     section: InsightsSection.Agents,
@@ -604,8 +523,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
   chartTile({
     id: "chart:tokenDistribution:bar",
     section: InsightsSection.Agents,
-    // Same series, same basis — kept byte-identical to the donut's title so the
-    // two renderings of one chart can't drift into naming different populations.
     title: "All tokens by class",
     kind: TileKind.CategoryBar,
     dataKey: "tokenDistribution",
@@ -802,9 +719,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
     groupBy: { key: "model", label: "Model" },
     infoKey: "chart:modelBreakdown",
   }),
-  // ISS-4463 (TokenOps): spend split by the originating session's outcome.
-  // Sits in Agents beside "Spend by model" because it reads the SAME spend
-  // basis over the same window, so the two describe the same dollars.
   chartTile({
     id: "chart:spendByOutcome",
     section: InsightsSection.Agents,
@@ -817,7 +731,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
     horizontal: true,
     showValueLabels: true,
     infoKey: "chart:spendByOutcome",
-    featureFlag: INSIGHTS_SPEND_OUTCOME_FLAG_KEY,
     colorByKey: SPEND_OUTCOME_COLORS,
     zeroStateMessage: SPEND_OUTCOME_ZERO_MESSAGE,
   }),
@@ -831,7 +744,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
     metricLabel: "Spend",
     groupBy: { key: "outcome", label: "Session outcome" },
     infoKey: "chart:spendByOutcome",
-    featureFlag: INSIGHTS_SPEND_OUTCOME_FLAG_KEY,
     colorByKey: SPEND_OUTCOME_COLORS,
     textureByKey: SPEND_OUTCOME_TEXTURES,
     textureMarkColorByKey: SPEND_OUTCOME_TEXTURE_MARK_COLORS,
@@ -840,10 +752,6 @@ export const INSIGHTS_TILES: TileDescriptor[] = [
   }),
 ];
 
-/**
- * Narrows a catalog tile to a KPI tile, so a surface that renders KPI cards can
- * read the required `polarity` without a cast or an invented default.
- */
 export function isKpiTile(tile: TileDescriptor): tile is KpiTileDescriptor {
   return tile.kind === TileKind.Kpi;
 }
@@ -882,54 +790,14 @@ export const DEFAULT_DASHBOARD_TILE_IDS: string[] = [
   "chart:prByRepo",
 ];
 
-/**
- * Whether `tile` may be shown, given the caller's resolved flag state.
- *
- * An ungated tile is always enabled. A gated tile is enabled only when
- * `isFlagEnabled` returns true for its key — so it fails CLOSED under a caller
- * that cannot resolve flags (the ISS-4779 closed-by-default policy), rather than
- * leaking a dark-launched tile. Both reachable entry points (the metric picker's
- * add list and the dashboard grid's render list) filter through this one helper
- * so a gated tile can never be addable-but-unrenderable, or stay pinned on a
- * dashboard after its flag is turned back off.
- */
-export function isTileEnabled(
-  tile: TileDescriptor,
-  isFlagEnabled: (key: string) => boolean
-): boolean {
-  return tile.featureFlag === undefined || isFlagEnabled(tile.featureFlag);
-}
-
 function kpiTileId(key: InsightsKpiKey): string {
   return `kpi:${key}`;
 }
 
-/**
- * ISS-8184: the LOC-terminology shape of every tile whose heading names a volume
- * unit — the whole shape, not a word swap, because the flag changes the OPERAND
- * as well as the label.
- *
- * `dataKey` moves to the producers' raw-line twins (`loc`, `locTrend`), so the
- * number under "Merged LOC" is lines rather than the same figure relabelled. The
- * operator ruled the thousand-line factor deleted rather than disclosed, which
- * means the rendered value falls by 1000x on the volume tiles' inverse ratio and
- * rises by 1000x here.
- *
- * `unitLabel` goes away with the word: DOC-27 R4a settles that a value never
- * repeats a unit its label already carries, and "Merged LOC" carries it.
- *
- * Keyed by the EXISTING tile ids so a pinned dashboard survives the flag flip. A
- * parallel `kpi:loc` tile would have read as the pinned tile disappearing.
- */
 type TileVocabulary = {
   title: string;
   metricLabel: string;
   dataKey: string;
-  /**
-   * Moves with `dataKey`, ALWAYS. `buildMetricOptions` keys the picker by it,
-   * so a stale one splits the volume metric into two identically-labelled
-   * options.
-   */
   metricKey: InsightsKpiKey;
 };
 
@@ -960,22 +828,9 @@ const LOC_TERMINOLOGY_VOCABULARY: Readonly<Record<string, TileVocabulary>> = {
   },
 };
 
-/**
- * The tile as the reader should see it, given the flag adapter the grid and the
- * picker already hold.
- *
- * Sits beside {@link isTileEnabled} and is called the same way, for the same
- * reason: the catalog stays a pure data table and the components own the flag.
- */
-export function resolveTileVocabulary(
-  tile: TileDescriptor,
-  isFlagEnabled: (key: string) => boolean
-): TileDescriptor {
+export function resolveTileVocabulary(tile: TileDescriptor): TileDescriptor {
   const vocabulary = LOC_TERMINOLOGY_VOCABULARY[tile.id];
-  if (
-    vocabulary === undefined ||
-    !isFlagEnabled(INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY)
-  ) {
+  if (vocabulary === undefined) {
     return tile;
   }
   if (isKpiTile(tile)) {
@@ -985,10 +840,6 @@ export function resolveTileVocabulary(
       metricLabel: vocabulary.metricLabel,
       dataKey: vocabulary.dataKey,
       metricKey: vocabulary.metricKey,
-      // Derived, never carried: polarity is a property of the METRIC, and the
-      // swap changes which metric the tile reads. Both volume keys are
-      // higher-is-better today, so copying would be accidentally correct — and
-      // silently wrong for the next vocabulary entry.
       polarity: KPI_METRIC_POLARITY[vocabulary.metricKey],
       unitLabel: undefined,
     };
@@ -1002,23 +853,14 @@ export function resolveTileVocabulary(
   };
 }
 
-/** The Dashboard/Insights cost KPI tile, the one a dollar label names. */
 export const INSIGHTS_COST_KPI_TILE_ID = kpiTileId(InsightsKpiKey.Cost);
 
-/** The merged-PR GitHub-truth tiles a local source cannot measure. */
 export const INSIGHTS_MERGED_KPI_TILE_ID = kpiTileId(InsightsKpiKey.Merged);
 export const INSIGHTS_KLOC_KPI_TILE_ID = kpiTileId(InsightsKpiKey.Kloc);
 export const INSIGHTS_PR_SIZE_KPI_TILE_ID = kpiTileId(InsightsKpiKey.PrSize);
 export const INSIGHTS_PR_BY_REPO_CHART_TILE_ID = "chart:prByRepo";
 export const INSIGHTS_PR_BY_REPO_DONUT_TILE_ID = "chart:prByRepo:donut";
 
-/**
- * ISS-9971: metric-picker labels by `metricKey`. Puts the one dollar phrase on
- * the picker's option for the cost series, where "Cost" and "Spend" were two
- * words for one series (this file, the model-cost tiles beside the
- * spend-by-outcome ones). The chart TITLES ("Cost by model", "Spend by session
- * outcome") are not in this map and keep their catalog wording.
- */
 export const TOTAL_ESTIMATED_COST_METRIC_LABEL_OVERRIDES: Readonly<
   Record<string, string>
 > = { [InsightsKpiKey.Cost]: TOTAL_ESTIMATED_COST_LABEL };

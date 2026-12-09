@@ -8,10 +8,6 @@ import {
 } from "../github-utils";
 
 describe("GitHub OAuth return helpers", () => {
-  // ISS-5958: the desktop opener and this validator gate the same two-process
-  // contract. They read one list now, and this asserts THIS side honors every
-  // entry on it -- the desktop suite asserts the same list from its side, so a
-  // segment added to the list cannot reach production honored by only one.
   it.each(Object.values(GitHubConnectReturnSegment))(
     "honors the shared %s return segment, org-qualified or not",
     (segment) => {
@@ -54,9 +50,6 @@ describe("GitHub OAuth return helpers", () => {
     expect(
       getCanonicalBranchViewReturnPath("/agents", { orgSlug: "acme" })
     ).toBe("/acme/agents");
-    // ISS-5958 M4: desktop Settings → Account asks to come back to /settings
-    // after connecting. Both allowlists — the desktop opener's and this one —
-    // have to accept it, or the request degrades to Branches here instead.
     expect(getCanonicalBranchViewReturnPath("/acme/settings")).toBe(
       "/acme/settings"
     );
@@ -141,7 +134,6 @@ describe("getGitHubLinkRedirectUrl", () => {
   });
 
   it("drops a non-numeric installation id rather than echoing it", () => {
-    // The id arrives on a query string; only GitHub's own integer ids resume.
     expect(getGitHubLinkRedirectUrl("../evil")).toBe(
       "http://localhost:3000/connect/github/link"
     );

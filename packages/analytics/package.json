@@ -9,14 +9,16 @@
     "test:coverage": "NODE_ENV=test vitest run --coverage --coverage.reporter=json --coverage.reporter=json-summary --coverage.reportOnFailure '--coverage.include=**/*.{ts,tsx}'"
   },
   "dependencies": {
-    "@next/third-parties": "16.0.7",
-    "@posthog/next": "^0.1.0",
+    "@next/third-parties": "16.4.5",
+    "@posthog/next": "0.1.0",
     "@repo/api": "workspace:*",
     "@repo/auth": "workspace:*",
+    "@repo/design-system": "workspace:@closedloop-ai/design-system@*",
     "@t3-oss/env-nextjs": "^0.13.11",
     "@vercel/analytics": "^2.0.1",
     "next": "catalog:",
-    "posthog-js": "^1.372.6",
+    "posthog-js": "1.372.6",
+    "posthog-js-shipped": "npm:posthog-js@1.359.1",
     "posthog-node": "^5.32.1",
     "react": "19.2.9",
     "react-dom": "19.2.9",
@@ -32,6 +34,6 @@
     "@types/react-dom": "19.2.3",
     "jsdom": "^30.1.1",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

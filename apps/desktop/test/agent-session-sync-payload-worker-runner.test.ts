@@ -19,13 +19,8 @@ const WORKER_CIRCULAR_RE = /circular structure/;
 
 type WorkerListener = (arg: never) => void;
 
-// Minimal controllable stand-in for a node:worker_threads Worker. It records
-// postMessage/terminate/unref and lets a test drive the message/error/exit
-// events the runner subscribes to via `on`.
 class FakePayloadWorker {
-  readonly postMessage = vi.fn((_message: unknown) => {
-    // no-op: the runner only fires messages at us; it never reads a return.
-  });
+  readonly postMessage = vi.fn((_message: unknown) => {});
   readonly unref = vi.fn(() => this);
   readonly terminate = vi.fn(() => Promise.resolve(0));
   private readonly listeners = new Map<string, WorkerListener[]>();
@@ -70,12 +65,8 @@ function createPreparerWithFakeWorkers(
   return { preparer, createWorker, workers };
 }
 
-// Fire-and-forget a prepare call whose promise is intentionally left pending
-// (the test only cares about the worker-lifecycle side effects).
 function ignorePending(promise: Promise<unknown>): void {
-  promise.catch(() => {
-    // swallow: these requests are never settled by the test.
-  });
+  promise.catch(() => {});
 }
 
 afterEach(() => {
@@ -113,8 +104,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
     };
     assert.strictEqual(typeof message.requestId, "string");
     assert.strictEqual(message.maxBytes, 2048);
-    // FEA-2718 retired the syncMode option (its only consumer, the fragment
-    // builder, was removed), so the worker message must NOT carry it.
     assert.strictEqual(
       (message as { syncMode?: unknown }).syncMode,
       undefined,
@@ -145,12 +134,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: reconstructs a worker TypeError so serialization failures classify as local", async () => {
-    // The worker relays only error text + name across the boundary. A worker-side
-    // serialization failure (circular/bigint from JSON.stringify in prep) is a
-    // TypeError; the service's `isLocalSerializationError` classifies on
-    // `instanceof TypeError` to dead-letter it immediately. If the runner rebuilt
-    // every worker error as a plain Error, that deterministic bug would be
-    // misclassified as a transient socket fault and earn the retry budget instead.
     const { preparer, workers } = createPreparerWithFakeWorkers();
     const pending = preparer([], 1000);
     const worker = workers[0];
@@ -176,8 +159,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: a worker error without a relayed name falls back to a plain Error", async () => {
-    // Version-skew / non-Error throw: an omitted errorName must degrade to Error,
-    // never crash the reconstruction.
     const { preparer, workers } = createPreparerWithFakeWorkers();
     const pending = preparer([], 1000);
     const worker = workers[0];
@@ -206,7 +187,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
     const worker = workers[0];
     const realRequestId = worker.lastRequestId();
 
-    // A stray message for an id we never issued must be a silent no-op.
     assert.doesNotThrow(() =>
       worker.emit("message", {
         requestId: "not-a-real-request-id",
@@ -215,7 +195,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
       })
     );
 
-    // The genuine request still resolves normally afterward.
     const payloads: PreparedAgentSessionPayload[] = [];
     worker.emit("message", { requestId: realRequestId, ok: true, payloads });
     assert.strictEqual(await pending, payloads);
@@ -266,17 +245,11 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: a worker that never answers rejects with a timeout instead of hanging forever", async () => {
-    // Regression for the "hangs at 5/13, never completes" startup-sync stall: a
-    // wedged worker used to leave the prepare promise pending forever, which
-    // pinned the sync service's single-flight `syncing` guard and froze the
-    // whole queue. The bounded per-request timeout must now settle it.
     nodeTestTimers.enable(["setTimeout"]);
     try {
       const { preparer, workers } = createPreparerWithFakeWorkers();
       const pending = preparer([], 1000);
       const worker = workers[0];
-      // The request was dispatched but the fake worker deliberately emits no
-      // reply — the classic hang.
       assert.strictEqual(worker.postMessage.mock.calls.length, 1);
 
       nodeTestTimers.tick(PAYLOAD_WORKER_REQUEST_TIMEOUT_MS);
@@ -288,10 +261,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: a request timeout terminates the wedged worker so the next call spins up a fresh one", async () => {
-    // Regression: the timeout used to leave the (wedged) worker installed, so
-    // getWorker() handed the SAME unresponsive instance to every retry and later
-    // batch — turning a stall into queue-wide dead-lettering. The timeout must
-    // now terminate + null the worker so the next prepare recreates it.
     nodeTestTimers.enable(["setTimeout"]);
     try {
       const { preparer, createWorker, workers } =
@@ -308,7 +277,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
         "the timed-out worker is terminated, not left installed"
       );
 
-      // The next prepare must NOT reuse the wedged worker — it creates a fresh one.
       ignorePending(preparer([], 1000));
       assert.strictEqual(
         createWorker.mock.calls.length,
@@ -326,10 +294,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: a request timeout also rejects siblings still stuck on the wedged worker", async () => {
-    // Two requests share the wedged worker; the first request's timeout fires and
-    // invalidates the worker. The sibling can never be answered by a wedged loop,
-    // so it is rejected now (with the terminate reason) instead of dangling until
-    // its own timeout.
     nodeTestTimers.enable(["setTimeout"]);
     try {
       const { preparer, workers } = createPreparerWithFakeWorkers();
@@ -347,10 +311,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: cancels the request timer once the worker replies", async () => {
-    // Observably prove the timer is cleared (not merely that a stale timer is a
-    // harmless no-op): the reply resolves the request, and clearTimeout must be
-    // called for the resolved request's timer. If the clearTimeout on the reply
-    // path were removed this assertion fails.
     nodeTestTimers.enable(["setTimeout"]);
     const clearSpy = vi.spyOn(globalThis, "clearTimeout");
     try {
@@ -376,7 +336,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
         "the resolved request's timeout timer is cleared on reply"
       );
 
-      // And a subsequent tick past the (now-cleared) deadline is inert.
       assert.doesNotThrow(() => nodeTestTimers.tick(1000));
     } finally {
       clearSpy.mockRestore();
@@ -385,16 +344,12 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: the injected timeout fires at exactly the injected deadline, not before", async () => {
-    // Pin the deadline to the injected value: ticking one ms short must NOT
-    // reject, and ticking the final ms MUST. This fails if the injected
-    // requestTimeoutMs is ignored (e.g. the timer is hardcoded or removed).
     nodeTestTimers.enable(["setTimeout"]);
     try {
       const { preparer, workers } = createPreparerWithFakeWorkers(50);
       const pending = preparer([], 1000);
       assert.strictEqual(workers[0]?.postMessage.mock.calls.length, 1);
 
-      // 49ms: still inside the window — the request is not yet rejected.
       nodeTestTimers.tick(49);
       let settledEarly = false;
       pending.then(
@@ -412,7 +367,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
         "the request is still pending one ms before the injected deadline"
       );
 
-      // The final ms crosses the injected 50ms deadline — now it rejects.
       nodeTestTimers.tick(1);
       await assert.rejects(pending, WORKER_TIMEOUT_RE);
     } finally {
@@ -421,9 +375,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
   });
 
   test("FEA-4014: a synchronous dispatch failure rejects immediately and leaves no lingering pending entry", async () => {
-    // If spinning up or messaging the worker throws synchronously, the request
-    // must settle now (not hang until the timeout) AND its pending/timer state
-    // must be cleaned up so a later timeout callback cannot fire on it.
     nodeTestTimers.enable(["setTimeout"]);
     try {
       const workers: FakePayloadWorker[] = [];
@@ -440,8 +391,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
       const pending = preparer([], 1000);
       await assert.rejects(pending, WORKER_DISPATCH_RE);
 
-      // The pending entry was removed, so advancing past any deadline is a no-op
-      // (an un-cleaned entry would throw an unhandled rejection here).
       assert.doesNotThrow(() =>
         nodeTestTimers.tick(PAYLOAD_WORKER_REQUEST_TIMEOUT_MS)
       );
@@ -461,7 +410,6 @@ describe("createAgentSessionPayloadWorkerPreparer", () => {
     await assert.rejects(pending, WORKER_DISPOSED_RE);
     assert.strictEqual(worker.terminate.mock.calls.length, 1);
 
-    // After dispose the worker is nulled, so the next call spins up a fresh one.
     ignorePending(preparer([], 1000));
     assert.strictEqual(createWorker.mock.calls.length, 2);
   });

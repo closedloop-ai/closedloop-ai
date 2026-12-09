@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-10195 follow-up: the host must open on a run it is HANDED, with no server
- * snapshot behind it.
- *
- * This is the regression itself. A signed-out guest never fires
- * `useGuidedOnboardingSnapshot` (it gates on `userId !== null`), so `data` is
- * `undefined` and the host's `open` was false for want of a snapshot rather
- * than because of any phase. The first case below fails without the `run` seam;
- * the counterfactual beside it pins that the seam is what carries it, by
- * driving the SAME mount with the same absent server read and no run.
- */
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { OnboardingAccountMode } from "@repo/api/src/types/onboarding-analytics";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
@@ -48,7 +36,6 @@ const mockHostDeps = vi.hoisted(() => ({
   useGuidedOnboardingTransition: vi.fn(),
 }));
 
-// Behind `useDesktopAppRunning`: these suites mount the host with no provider.
 vi.mock("../../../compute/hooks/use-compute-targets", () => ({
   useComputeTargets: () => ({ data: undefined }),
 }));
@@ -83,7 +70,6 @@ vi.mock("../../../shared/settings-host/use-local-sync-policy", () => ({
   }),
 }));
 
-/** The desktop startup pass mid-import, as `useStartupReadiness` reports it. */
 const RUNNING_STARTUP_OVERRIDE = {
   active: true,
   analyzed: 2,
@@ -98,7 +84,6 @@ const WELCOME_HEADING = "Discover how you (and your team) build with AI.";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // The guest's actual server read: the query never fires, so there is no data.
   mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
     data: undefined,
     isLoading: false,
@@ -113,10 +98,6 @@ describe("GuidedOnboardingDialogHost guest run", () => {
   it("opens the welcome step from a supplied run when the server has no snapshot", () => {
     renderHost({ run: guestRun() });
 
-    // BY ROLE, not by text: ISS-11315 gave the dialog a polite live region
-    // carrying the step's own heading text, so that string is now in the
-    // document twice — the rendered `h2` and the sr-only announcement. The
-    // heading is what this case is about.
     expect(screen.getByRole("heading", { name: WELCOME_HEADING })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: DESKTOP_WELCOME_CTA_LABEL })
@@ -129,12 +110,6 @@ describe("GuidedOnboardingDialogHost guest run", () => {
     expect(screen.queryByRole("heading", { name: WELCOME_HEADING })).toBeNull();
   });
 
-  // ISS-10570: the dashboard mounts BEHIND this modal on both shells, and
-  // desktop's first-launch tour arm is phase-blind, so it cannot tell that the
-  // run it is about to spend is covered. This is the only thing that tells it.
-  // Both states, against the same reporter: a host that reported `true`
-  // unconditionally would satisfy the open half alone, and holding a tour
-  // unspendable forever is the one direction that cannot be recovered from.
   it("reports the takeover open while a blocking phase holds the modal up", () => {
     const onOpenChange = vi.fn();
 
@@ -178,10 +153,6 @@ describe("GuidedOnboardingDialogHost guest run", () => {
     ).toBe("40");
   });
 
-  // ISS-10950: the filed bug. The startup pass reported "545 / 7,974 source
-  // files" behind an unanswered Welcome modal whose own button says analysis has
-  // not started. The override is `active` — suppressing it by handing in an
-  // inactive one would prove nothing about the gate.
   it.each([OnboardingPhase.Welcome, OnboardingPhase.SessionDiscovery])(
     "suppresses the startup override on %s",
     (phase) => {
@@ -201,9 +172,6 @@ describe("GuidedOnboardingDialogHost guest run", () => {
     }
   );
 
-  // AC4's other half: the same override, one phase later, still renders. Without
-  // it the suppression above is satisfied by a gate that never opens. Session
-  // Discovery is the first phase after Start, which is the agreement (ISS-10890).
   it("renders the startup override after Continue leaves discovery", () => {
     renderHost({
       analysisBannerOverride: RUNNING_STARTUP_OVERRIDE,
@@ -345,11 +313,6 @@ describe("GuidedOnboardingDialogHost guest run", () => {
   });
 
   it("advances Session Discovery through the machine instead of just navigating", () => {
-    // The button fell through to `onComplete` -> `onDashboardAvailable()`, which
-    // navigated under a dialog whose phase never moved, so the modal stayed up
-    // and the click looked inert. Asserting the EVENT, not the absence of a
-    // navigation, because navigating is not itself wrong here — failing to
-    // advance the run is.
     const run = guestRun(OnboardingPhase.SessionDiscovery);
     renderHost({ run });
 
@@ -358,15 +321,11 @@ describe("GuidedOnboardingDialogHost guest run", () => {
     expect(run.postTransition).toHaveBeenCalledWith(
       run.snapshot,
       { type: OnboardingEvent.ContinueFromDiscovery },
-      // ISS-10502: an unmeasured discovery reports no counts, never zeros.
       { analytics: {} }
     );
   });
 
   it("routes the Account step's Sign in control to the host's sign-in", () => {
-    // It used to fall back to `onComplete`, which posts nothing unless the
-    // account is already Established — so for a guest it navigated beneath a
-    // dialog that stayed open, and desktop never called `beginSignIn`.
     const onSignIn = vi.fn();
     const run = guestRun(OnboardingPhase.Account);
     renderHost({ onSignIn, run });
@@ -377,8 +336,6 @@ describe("GuidedOnboardingDialogHost guest run", () => {
     expect(run.postTransition).not.toHaveBeenCalled();
   });
 
-  // ISS-10913: the desktop host observes the auth return and hands the folded
-  // facts down; the shared host attaches them to the account completion.
   it("attaches the host's account_mode to the account-step completion", () => {
     const run = establishedAccountRun();
     renderHost({
@@ -409,8 +366,6 @@ describe("GuidedOnboardingDialogHost guest run", () => {
   });
 
   it("posts the account completion with the original arity when no host observed an auth return", () => {
-    // Web: a run poster is an external contract, so a host with nothing to
-    // report must hand it the same two-argument call it always did.
     const run = establishedAccountRun();
     renderHost({ run });
 
@@ -462,7 +417,6 @@ function hostProps(
   };
 }
 
-/** A guest run held at `phase` with an explicit walked `history`. */
 function runAt(phase: OnboardingPhase, history: OnboardingPhase[]) {
   const snapshot = guestSnapshot(phase);
   return {
@@ -479,7 +433,6 @@ function runAt(phase: OnboardingPhase, history: OnboardingPhase[]) {
   };
 }
 
-/** A guest snapshot: no account, no attempt row, at `phase`. */
 function guestSnapshot(
   phase: OnboardingPhase = OnboardingPhase.Welcome
 ): GuidedOnboardingSnapshot {
@@ -506,13 +459,6 @@ function guestSnapshot(
   };
 }
 
-/**
- * The path a desktop guest actually walked to reach `phase`.
- *
- * Not decoration: a history that skips an edge restores as
- * `UnreachableState` and recovers to a fresh Welcome, so a fixture with a
- * plausible-looking history would silently test the wrong phase.
- */
 function historyFor(phase: OnboardingPhase): OnboardingPhase[] {
   if (phase === OnboardingPhase.Welcome) {
     return [];
@@ -531,10 +477,6 @@ function historyFor(phase: OnboardingPhase): OnboardingPhase[] {
   return [OnboardingPhase.Welcome, OnboardingPhase.SessionDiscovery];
 }
 
-/**
- * A run whose account is already ESTABLISHED at the Account step — the state in
- * which the step's own Continue control completes the step.
- */
 function establishedAccountRun() {
   const snapshot = guestSnapshot(OnboardingPhase.Account);
   return {

@@ -1,23 +1,3 @@
-/**
- * @file session-owner-claim-retry.test.ts
- * @description ISS-6168 (PR #4947 review, whitlockk + chatgpt-codex-connector): the
- * two halves of the post-open owner claim that no DB-level test can see.
- *
- * 1. `createSessionOwnerClaimTracker` — the db-host worker's retry policy. The
- *    reviewed defect was recording the identity transition BEFORE the async claim
- *    resolved while the catch swallowed the failure: one transient rejection then
- *    matched the suppression key on every later post and the corpus stayed
- *    unattributed for the life of the worker. The mutation these tests exist to
- *    fail under is "mark the identity before/regardless of the outcome".
- *
- * 2. `createAgentDashboardDbHostLifecycle` — that main actually PUSHES a
- *    late-resolving identity into the db host. `DbHostClient.setUserIdentity` had
- *    no production caller at all, so the child kept the null snapshot it opened
- *    with, every writer routed through `buildSessionIdentityInsert` wrote a NULL
- *    owner, and the boot claim had nothing to stamp — the receiving half was
- *    unreachable scaffolding. This drives the REAL lifecycle over a fake child
- *    and asserts the `SetUserIdentity` request reaches it.
- */
 import assert from "node:assert/strict";
 import { afterAll, beforeAll, describe, test } from "vitest";
 import type { createAgentDashboardDbHostLifecycle as CreateLifecycle } from "../src/main/dashboard/agent-dashboard-db-host-lifecycle.js";
@@ -42,9 +22,7 @@ const SIGNED_IN: DbHostUserIdentity = {
   userId: "u-marisol",
   organizationId: "org-closedloop",
 };
-/** The pre-open zombie reap shells out to `lsof`; give the boot leg real room. */
 const LIFECYCLE_BOOT_TIMEOUT_MS = 60_000;
-/** Poll cadence for {@link waitFor} — short enough to keep the suite quick. */
 const WAIT_POLL_INTERVAL_MS = 25;
 
 async function drainMicrotasks(turns = 50): Promise<void> {
@@ -78,8 +56,6 @@ describe("ISS-6168 db-host owner-claim retry policy", () => {
       "the failure must be reported through the worker log channel, not swallowed"
     );
 
-    // Main re-posts the SAME cached identity. Before the fix this was suppressed
-    // and the corpus stayed unattributed until the next app restart.
     tracker.onIdentity(SIGNED_IN);
     await drainMicrotasks();
     assert.equal(attempts.length, 2, "the same identity must be retried");
@@ -88,7 +64,6 @@ describe("ISS-6168 db-host owner-claim retry policy", () => {
       "the successful retry reports what it repaired"
     );
 
-    // Settled now — a third post must not re-scan the corpus.
     tracker.onIdentity(SIGNED_IN);
     await drainMicrotasks();
     assert.equal(attempts.length, 2, "a settled identity is not re-claimed");
@@ -99,13 +74,9 @@ describe("ISS-6168 db-host owner-claim retry policy", () => {
     const tracker = createSessionOwnerClaimTracker({
       claim: (identity) => {
         attempts.push(identity);
-        // Foreign owner present / nothing to claim: a settled answer that cannot
-        // change without a different identity arriving.
         return Promise.resolve({ claimed: 0 });
       },
-      log: () => {
-        // no assertion on logs here
-      },
+      log: () => {},
     });
 
     tracker.onIdentity(SIGNED_IN);
@@ -127,9 +98,7 @@ describe("ISS-6168 db-host owner-claim retry policy", () => {
         attempts.push(identity);
         return storeOpen ? Promise.resolve({ claimed: 1 }) : undefined;
       },
-      log: () => {
-        // no assertion on logs here
-      },
+      log: () => {},
     });
 
     tracker.onIdentity(null);
@@ -152,10 +121,6 @@ describe("ISS-6168 db-host owner-claim retry policy", () => {
   });
 });
 
-/**
- * A fake forked db-host child that captures the client's listeners so a test can
- * complete the Init handshake and then read what main posted afterwards.
- */
 function makeFakeChild() {
   const posted: { kind: string; id?: number; identity?: DbHostUserIdentity }[] =
     [];
@@ -178,9 +143,7 @@ function makeFakeChild() {
     }) {
       posted.push(message);
     },
-    kill() {
-      // no-op for the fake
-    },
+    kill() {},
   };
   return {
     child,
@@ -205,12 +168,6 @@ function runtimeOptions(
     isTrustedSender: () => false,
     userDataPath,
     getUserIdentity,
-    // ISS-6243 replaced this ticket's 5s poll with the production identity-change
-    // signal (the credential store + the `/me` resolver, fanned out by
-    // `createUserIdentityChangeSubscription`). The CONTRACT these legs assert is
-    // unchanged — a late-resolving identity must reach the child, a signed-out
-    // install must never be told it has an owner — only the trigger moved from a
-    // timer to the event the resolver now emits.
     subscribeUserIdentityChanged: (listener: () => void) => {
       identityListeners.add(listener);
       return () => {
@@ -225,8 +182,6 @@ describe("ISS-6168 db-host lifecycle identity push (behavioral)", () => {
   let createLifecycle: typeof CreateLifecycle;
 
   beforeAll(async () => {
-    // `agent-dashboard-runtime-paths.ts` imports `electron` at module scope,
-    // which throws under `tsx --test` — the ISS-4845 redirect mechanism.
     electronMock = registerElectronModuleMock();
     ({ createAgentDashboardDbHostLifecycle: createLifecycle } = await import(
       "../src/main/dashboard/agent-dashboard-db-host-lifecycle.js"
@@ -240,8 +195,6 @@ describe("ISS-6168 db-host lifecycle identity push (behavioral)", () => {
   test("an identity that resolves after the store opened is pushed to the db host", {
     timeout: LIFECYCLE_BOOT_TIMEOUT_MS,
   }, async () => {
-    // The production shape: main's resolver answers null on its first call
-    // (it only warms `/me` in the background) and non-null once warmed.
     let resolved: DbHostUserIdentity = null;
     const identityListeners = new Set<() => void>();
     const fake = makeFakeChild();
@@ -251,11 +204,8 @@ describe("ISS-6168 db-host lifecycle identity push (behavioral)", () => {
         () => resolved,
         identityListeners
       ),
-      log: () => {
-        // no assertion on logs here
-      },
+      log: () => {},
       getPackScanCoordinator: () => null,
-      getCatalogCoordinator: () => null,
       fork: () => fake.child,
     });
     try {
@@ -273,7 +223,6 @@ describe("ISS-6168 db-host lifecycle identity push (behavioral)", () => {
       fake.ready();
       await lifecycle.ready;
 
-      // The background `/me` lands: the resolver now answers, and announces it.
       resolved = SIGNED_IN;
       for (const listener of identityListeners) {
         listener();
@@ -299,11 +248,8 @@ describe("ISS-6168 db-host lifecycle identity push (behavioral)", () => {
         () => null,
         identityListeners
       ),
-      log: () => {
-        // no assertion on logs here
-      },
+      log: () => {},
       getPackScanCoordinator: () => null,
-      getCatalogCoordinator: () => null,
       fork: () => fake.child,
     });
     try {
@@ -312,10 +258,6 @@ describe("ISS-6168 db-host lifecycle identity push (behavioral)", () => {
       }
       fake.ready();
       await lifecycle.ready;
-      // Announce repeatedly. Each notification re-reads the provider, which keeps
-      // answering null — the same null the child opened with, so there is nothing
-      // to tell it. This is a stronger probe than waiting out a timer: it drives
-      // the publisher's decision path directly.
       for (let announcement = 0; announcement < 10; announcement++) {
         for (const listener of identityListeners) {
           listener();
@@ -335,7 +277,6 @@ describe("ISS-6168 db-host lifecycle identity push (behavioral)", () => {
   });
 });
 
-/** Poll until `read` returns a value, or fail loudly at the test's own bound. */
 async function waitFor<T>(
   read: () => T | undefined,
   budgetMs = 5000

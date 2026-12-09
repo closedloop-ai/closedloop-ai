@@ -1,18 +1,9 @@
-/**
- * Unit tests for installation_repositories webhook handlers.
- *
- * Tests the following functions:
- * - handleInstallationRepositoriesAdded: syncs repositories added to an installation
- * - handleInstallationRepositoriesRemoved: removes repositories from an installation
- */
-
 import type {
   InstallationRepositoriesAddedEvent,
   InstallationRepositoriesRemovedEvent,
 } from "@octokit/webhooks-types";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
-// Mock modules before importing
 vi.mock("@repo/observability/log", () => ({
   log: {
     debug: vi.fn(),
@@ -20,6 +11,10 @@ vi.mock("@repo/observability/log", () => ({
     warn: vi.fn(),
     error: vi.fn(),
   },
+}));
+
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubRepositoryEnrollment: vi.fn(),
 }));
 
 vi.mock("@/app/integrations/github/service", () => ({
@@ -30,8 +25,8 @@ vi.mock("@/app/integrations/github/service", () => ({
   },
 }));
 
-// Import after mocking
 import { log } from "@repo/observability/log";
+import { scheduleGitHubRepositoryEnrollment } from "@/app/integrations/github/issue-sync/schedule";
 import { githubService } from "@/app/integrations/github/service";
 import {
   handleInstallationRepositories,
@@ -39,15 +34,11 @@ import {
   handleInstallationRepositoriesRemoved,
 } from "@/app/webhooks/github/handlers/installation-repositories-handler";
 
-// Type aliases for mocked functions
 const mockFindInstallationByInstallationId =
   githubService.findInstallationByInstallationId as Mock;
 const mockAddRepositories = githubService.addRepositories as Mock;
 const mockRemoveRepositories = githubService.removeRepositories as Mock;
 
-/**
- * Helper to create minimal InstallationRepositoriesAddedEvent
- */
 function createInstallationRepositoriesAddedEvent(
   installationId: number,
   repositories: Array<{
@@ -129,9 +120,6 @@ function createInstallationRepositoriesAddedEvent(
   };
 }
 
-/**
- * Helper to create minimal InstallationRepositoriesRemovedEvent
- */
 function createInstallationRepositoriesRemovedEvent(
   installationId: number,
   repositories: Array<{
@@ -283,6 +271,9 @@ describe("handleInstallationRepositoriesAdded", () => {
         private: true,
       },
     ]);
+    expect(scheduleGitHubRepositoryEnrollment).toHaveBeenCalledWith(
+      "org-uuid-456"
+    );
   });
 
   it("handles repositories with owner extracted from full_name", async () => {
@@ -333,7 +324,6 @@ describe("handleInstallationRepositoriesAdded", () => {
     mockFindInstallationByInstallationId.mockResolvedValue(mockInstallation);
     mockAddRepositories.mockResolvedValue([]);
 
-    // Create an event with a malformed full_name (starts with slash, empty owner)
     const event = createInstallationRepositoriesAddedEvent(123_456, [
       {
         id: 301,
@@ -345,7 +335,6 @@ describe("handleInstallationRepositoriesAdded", () => {
 
     await handleInstallationRepositoriesAdded(event);
 
-    // Should use event.installation.account.login as fallback when split results in empty string
     expect(mockAddRepositories).toHaveBeenCalledWith("inst-uuid-123", [
       {
         githubRepoId: "301",
@@ -515,7 +504,6 @@ describe("handleInstallationRepositoriesRemoved", () => {
 
     await handleInstallationRepositoriesRemoved(event);
 
-    // Should pass only IDs, not full repository objects
     expect(mockRemoveRepositories).toHaveBeenCalledWith("inst-uuid-456", [
       "201",
       "202",
@@ -572,7 +560,6 @@ describe("integration scenarios", () => {
     mockAddRepositories.mockResolvedValue([]);
     mockRemoveRepositories.mockResolvedValue(undefined);
 
-    // First: add repositories
     const addEvent = createInstallationRepositoriesAddedEvent(999_999, [
       {
         id: 1001,
@@ -609,7 +596,6 @@ describe("integration scenarios", () => {
 
     vi.clearAllMocks();
 
-    // Then: remove repositories
     const removeEvent = createInstallationRepositoriesRemovedEvent(999_999, [
       {
         id: 1001,
@@ -630,7 +616,6 @@ describe("integration scenarios", () => {
   it("handles missing installation consistently across add and remove", async () => {
     mockFindInstallationByInstallationId.mockResolvedValue(null);
 
-    // Add event with missing installation
     const addEvent = createInstallationRepositoriesAddedEvent(111_111, [
       { id: 1, full_name: "owner/repo", name: "repo", private: false },
     ]);
@@ -645,7 +630,6 @@ describe("integration scenarios", () => {
 
     vi.clearAllMocks();
 
-    // Remove event with missing installation
     const removeEvent = createInstallationRepositoriesRemovedEvent(111_111, [
       { id: 1, full_name: "owner/repo", name: "repo", private: false },
     ]);

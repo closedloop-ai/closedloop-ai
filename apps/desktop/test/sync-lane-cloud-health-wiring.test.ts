@@ -1,19 +1,3 @@
-/**
- * @file sync-lane-cloud-health-wiring.test.ts
- * @description ISS-6338 — the PRODUCTION half of the per-lane cloud batch
- * health coverage. `sync-lane-cloud-health.test.ts` proves the records survive
- * the contract parse and reach the relay; this file proves each lane's own
- * production code path actually produces one.
- *
- * Three lanes, three separate drives — deliberately NOT one case parameterized
- * over a list, because a list that silently lost an entry would still pass.
- *
- * Every case carries a POSITIVE CONTROL asserting that the lane's transport was
- * genuinely exercised (the send was attempted, the failure was recorded, the
- * store write happened). Without it a test that emitted nothing because the lane
- * never ran would be indistinguishable from one that emitted nothing because the
- * wiring is gone.
- */
 import assert from "node:assert/strict";
 import { AppExceptionOrigin } from "@closedloop-ai/telemetry-contract/app-exception-origin";
 import { SyncLane, SyncReason } from "@closedloop-ai/telemetry-contract/sync";
@@ -50,6 +34,7 @@ import {
 import { RendererOtelExportFailureReason } from "../src/shared/renderer-otel-bridge-constants.js";
 import { flush, syncedFor } from "./agent-session-sync-component-test-utils.js";
 import {
+  failAfterTranscriptPlan,
   fakeExecutor,
   fakeStore,
   fingerprint,
@@ -66,7 +51,6 @@ afterEach(() => {
   gatewayLog.clear();
 });
 
-/** An OTel runtime double that records only what the sync lanes emit. */
 function recordingOtelRuntime(
   onEmit: (event: SyncLaneBatchEvent) => void,
   onException: (input: DesktopAppExceptionEventInput) => void = () => undefined
@@ -122,8 +106,6 @@ test("lane 3 (component inventory) emits a dead-lettered batch event with the ab
       Promise.resolve(ids.map((id) => syncedFor(id, rows[0].last_seen_at))),
     sendComponents: () => {
       sendAttempts++;
-      // A PERMANENT per-batch rejection is the only outcome that charges the
-      // poison budget — a `LaneFailure` deliberately never does.
       return Promise.resolve({
         outcome: ComponentSyncSendOutcome.BatchRejected,
         firstUnsentChunkIndex: 0,
@@ -151,9 +133,6 @@ test("lane 3 (component inventory) emits a dead-lettered batch event with the ab
   const laneEvents = laneEventsFor(events, SyncLane.ComponentInventory);
   service.stop();
 
-  // POSITIVE CONTROL: the lane genuinely tried to upload. Without this a broken
-  // gate that never called `sendComponents` would look identical to a lane that
-  // ran and emitted nothing.
   assert.ok(
     sendAttempts >= COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD,
     `expected the component lane to attempt at least ${COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD} sends, got ${sendAttempts}`
@@ -166,12 +145,10 @@ test("lane 3 (component inventory) emits a dead-lettered batch event with the ab
     "expected at least one dead_letter batch event from the component lane"
   );
   assert.equal(deadLetterEvents[0].reason, SyncReason.ValidationFailed);
-  // The threshold breach carries the count as a structured number.
   assert.ok(
     (deadLetterEvents[0].deadLetteredCount ?? 0) > 0,
     "expected the dead-letter event to carry a non-zero abandoned count"
   );
-  // And the ordinary pre-threshold failures did NOT carry one.
   const plainFailures = laneEvents.filter(
     (event) => event.outcome === DesktopSyncBatchOutcome.Failure
   );
@@ -193,8 +170,6 @@ test("lane 2 (invocation parts) emits through the composed sendPart closure", as
   let postAttempts = 0;
   globalThis.fetch = ((_input: RequestInfo | URL, _init?: RequestInit) => {
     postAttempts++;
-    // A 409 the server answered: a permanent per-part conflict, so the lane's
-    // own vocabulary (not a transport class) must reach the wire.
     return Promise.resolve(
       Response.json({
         success: true,
@@ -210,12 +185,7 @@ test("lane 2 (invocation parts) emits through the composed sendPart closure", as
     );
   }) as typeof fetch;
 
-  // Only the invocation members `resolveAgentComponentInvocationSyncSource`
-  // probes; the arities are spelled out rather than spread, because the fake's
-  // are narrower than the source contract's and a spread would forward extras.
   const syncSource: AgentSessionSyncSource = {
-    // The session-lane members are required by the contract but unreachable in
-    // this drive: only `agentComponentInvocationSync` is ticked.
     listAllSessionCursorRows: () => [],
     listUpdatedSessionCursorRows: () => [],
     loadSyncedSessions: () => [],
@@ -264,7 +234,6 @@ test("lane 2 (invocation parts) emits through the composed sendPart closure", as
 
   await lanes.agentComponentInvocationSync.syncOnce();
 
-  // POSITIVE CONTROL: the lane actually reached the network.
   assert.ok(postAttempts > 0, "expected the invocation lane to POST a part");
   const laneEvents = laneEventsFor(events, SyncLane.InvocationParts);
   assert.equal(laneEvents.length, 1);
@@ -376,8 +345,6 @@ test("ISS-7980: graceful db-host shutdown stays debug-only and still reschedules
 });
 
 test("lane 4 (transcript archive) emits success, retryable failure, and abandonment", async () => {
-  // Driven through the real `TranscriptSyncService`, not the drain queue alone,
-  // so the options→queue hop the production factory configures is covered too.
   const successEvents: SyncLaneBatchEvent[] = [];
   let successSyncCalls = 0;
   const success = makeService({
@@ -391,7 +358,6 @@ test("lane 4 (transcript archive) emits success, retryable failure, and abandonm
     emitSyncBatch: (event) => successEvents.push(event),
   });
   await success.service.drainOnce();
-  // POSITIVE CONTROL: the drain really claimed and attempted the row.
   assert.equal(successSyncCalls, 1);
   assert.deepEqual(laneEventsFor(successEvents, SyncLane.TranscriptArchive), [
     {
@@ -400,19 +366,15 @@ test("lane 4 (transcript archive) emits success, retryable failure, and abandonm
     },
   ]);
 
-  // A row well short of the ceiling: a throw here is retryable, not abandonment.
   const retryEvents: SyncLaneBatchEvent[] = [];
   const retry = makeService({
     store: fakeStore([fingerprint({ retryCount: 0 })]),
     executor: fakeExecutor({
-      syncFile: () => {
-        throw new Error("upload failed");
-      },
+      syncFile: failAfterTranscriptPlan(new Error("upload failed")),
     }),
     emitSyncBatch: (event) => retryEvents.push(event),
   });
   await retry.service.drainOnce();
-  // POSITIVE CONTROL: the failure really landed on the ledger.
   assert.equal(retry.store?.failures.length, 1);
   assert.equal(retry.store?.failures[0].dead, false);
   const retryLaneEvents = laneEventsFor(
@@ -422,20 +384,16 @@ test("lane 4 (transcript archive) emits success, retryable failure, and abandonm
   assert.equal(retryLaneEvents.length, 1);
   assert.equal(retryLaneEvents[0].outcome, DesktopSyncBatchOutcome.Failure);
 
-  // A row AT the ceiling whose terminal skip the cloud acknowledged: abandoned.
   const deadEvents: SyncLaneBatchEvent[] = [];
   const dead = makeService({
     store: fakeStore([fingerprint({ retryCount: 4 })]),
     executor: fakeExecutor({
-      syncFile: () => {
-        throw new Error("still failing");
-      },
+      syncFile: failAfterTranscriptPlan(new Error("still failing")),
       skipAck: true,
     }),
     emitSyncBatch: (event) => deadEvents.push(event),
   });
   await dead.service.drainOnce();
-  // POSITIVE CONTROL: the ledger really recorded the abandonment.
   assert.equal(dead.store?.failures[0].dead, true);
   const deadLaneEvents = laneEventsFor(deadEvents, SyncLane.TranscriptArchive);
   assert.equal(deadLaneEvents.length, 1);
@@ -483,11 +441,6 @@ test("lane 4 (transcript archive) does not report noop or transient skip attempt
 });
 
 test("lane 3's events are NOT re-tagged as lane 1, and never credit the session burn-down", async () => {
-  // The regression this exists for: `AgentComponentSyncLane` is constructed with
-  // the SAME options object as the session lane, so a shared telemetry callback
-  // would stamp `session_metadata` over the component lane's own tag AND tee its
-  // batches into `recordSessionBatch`. Two separate seams make both impossible —
-  // driven here through the real composition, the only place either could happen.
   const events: SyncLaneBatchEvent[] = [];
   const sessionBatches: { accepted: boolean; payloadBytes: number }[] = [];
   const { createDesktopSyncLanes } = await import(
@@ -546,12 +499,6 @@ test("lane 3's events are NOT re-tagged as lane 1, and never credit the session 
     "a component-lane batch must never be counted as session-lane work"
   );
 
-  // POSITIVE CONTROL: the session seam still tags lane 1 and still tees.
-  // ISS-7401: carries a real `durablyClearedRows` so the tee's forwarding of it
-  // is pinned here. This is the ONLY case that drives the actual composition —
-  // the reporter suites call `recordSessionBatch` directly — so without a
-  // non-zero count, deleting that line from the tee would leave every session
-  // stall reporting `queueRowsClearedSincePrevious: 0` with nothing objecting.
   seams.options.onSyncBatchTelemetry?.({
     outcome: DesktopSyncBatchOutcome.Success,
     payloadBytes: 42,
@@ -564,13 +511,6 @@ test("lane 3's events are NOT re-tagged as lane 1, and never credit the session 
   ]);
 });
 
-/**
- * ISS-11426 (whitlockk) — the SESSION lane's tee. Its 403 has been coded apart since
- * FEA-3425, and it is the lane a device with no invocation backlog is refused
- * on, so without this the machine in exactly the stuck state this ticket is
- * about gets no alert and no action. Driven through the real composition seam,
- * the only place the tee exists.
- */
 test("ISS-11426: a session-metadata ownership refusal reaches the link-block latch", async () => {
   const events: SyncLaneBatchEvent[] = [];
   const { createDesktopSyncLanes } = await import(
@@ -611,8 +551,6 @@ test("ISS-11426: a session-metadata ownership refusal reaches the link-block lat
     payloadBytes: 42,
   });
 
-  // POSITIVE CONTROL: the seam ran and still tags lane 1, so a null block below
-  // would mean the tee is missing rather than that nothing was emitted.
   assert.equal(events.length, 1);
   assert.equal(events[0].lane, SyncLane.SessionMetadata);
   assert.equal(
@@ -620,8 +558,6 @@ test("ISS-11426: a session-metadata ownership refusal reaches the link-block lat
     COMPUTE_TARGET
   );
 
-  // And an accepted session batch clears it — the same seam, the other
-  // direction, so a relinked user stops being told they have not.
   seams.options.onSyncBatchTelemetry?.({
     outcome: DesktopSyncBatchOutcome.Success,
     payloadBytes: 42,
@@ -629,21 +565,9 @@ test("ISS-11426: a session-metadata ownership refusal reaches the link-block lat
   assert.equal(computeTargetLinkBlock.read(), null);
 });
 
-/**
- * The two composition pass-throughs the behavioral cases above cannot reach:
- * the lane-4 transcript factory hands its lane the emitter it reads off the
- * dashboard runtime, and the runtime bootstrap is where that emitter is
- * assigned. Both construct real HTTP clients, so driving them end to end would
- * test the network rather than the wiring.
- *
- * Pinned on the resolved AST rather than a raw text scan (the repo's
- * `no-raw-text-source-scan` gate), so a reformat cannot break it and a comment
- * mentioning `emitSyncBatch` cannot satisfy it: the assertion is that a property
- * ASSIGNMENT with that name exists in each module.
- */
 const COMPOSITION_MODULES = [
   "src/main/transcript-sync/desktop-transcript-sync-factory.ts",
-  "src/main/dashboard/agent-dashboard-runtime-bootstrap.ts",
+  "src/main/dashboard/agent-capture-host-options.ts",
 ];
 
 test("each lane composition root still hands its lane the batch emitter", async () => {
@@ -675,7 +599,6 @@ test("each lane composition root still hands its lane the batch emitter", async 
   }
 });
 
-/** Signed out, so the identity-gated outbox adoption no-ops in these tests. */
 const SYNC_LANE_SESSION_MANAGER = {
   getAccessToken: () => Promise.resolve("token"),
   getAccountAdmission: () => null,
@@ -739,14 +662,6 @@ async function composeInvocationFailureLane(
   });
 }
 
-/**
- * ISS-11426 — the PRODUCER tee, which the latch's own suite and the
- * runtime-status payload test both stay green without. Deleting
- * `computeTargetLinkBlock.observe(...)` from the composed `sendPart` closure
- * leaves the block null forever, so the Settings alert never renders and the
- * user is never offered the relink — the whole defect, invisible to every other
- * suite. This drives the real closure against a real coded 403.
- */
 test("ISS-11426: a coded ownership 403 reaches the link-block latch through the composed sendPart", async () => {
   const { createDesktopSyncLanes } = await import(
     "../src/main/agent-sync/desktop-sync-lane-composition.js"
@@ -826,14 +741,10 @@ test("ISS-11426: a coded ownership 403 reaches the link-block latch through the 
 
   await lanes.agentComponentInvocationSync.syncOnce();
 
-  // POSITIVE CONTROL: the lane actually reached the network, so a zero below
-  // would mean the tee is missing rather than that nothing was sent.
   assert.ok(postAttempts > 0, "expected the invocation lane to POST a part");
   assert.equal(
     computeTargetLinkBlock.read()?.refusedComputeTargetId,
     COMPUTE_TARGET
   );
-  // The SAME composition returns the tracker it fed, so the accessor the
-  // application exposes to the runtime-status poll cannot be a second instance.
   assert.equal(lanes.computeTargetLinkBlock, computeTargetLinkBlock);
 });

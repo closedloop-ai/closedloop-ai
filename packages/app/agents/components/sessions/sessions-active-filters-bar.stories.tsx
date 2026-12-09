@@ -11,11 +11,8 @@ import {
 import { createAgentSessionUsageSummaryFixture } from "./session-list-fixtures";
 import { SessionsActiveFiltersBar } from "./sessions-active-filters-bar";
 
-// ISS-5355: the project the detail-page strip links into.
 const PROJECT_ID = "019f8008-1969-74f9-b056-99c13cca9a07";
 
-// A usage summary that names an Owner, several repos, and a couple of harnesses/
-// models so the wrap story renders human labels (not raw ids) across many chips.
 const usage = createAgentSessionUsageSummaryFixture(
   AgentSessionViewerScope.Organization,
   {
@@ -74,8 +71,6 @@ const usage = createAgentSessionUsageSummaryFixture(
   }
 );
 
-// The wrap/overflow story: many facets active at once, exercising the pinned
-// row's max-height scroll rather than an unbounded multi-line wrap.
 const MANY_FACET_FILTERS: SessionFacetFilters = {
   ...DEFAULT_SESSION_FACET_FILTERS,
   statuses: [SESSION_STATUS.INACTIVE, SESSION_STATUS.ERROR],
@@ -97,46 +92,23 @@ const meta = {
   component: SessionsActiveFiltersBar,
   tags: ["deprecated", "autodocs"],
   parameters: { layout: "padded" },
-  // The chip labels resolve owner names through an auth-aware hook, so this bar
-  // needs the app-core ports mounted. Without them every story in this file
-  // throws "Auth hooks require an <AuthAdapterProvider> ancestor" on mount.
   args: {
     filters: DEFAULT_SESSION_FACET_FILTERS,
     onFiltersChange: () => undefined,
     usage,
   },
   argTypes: {
-    // `filters` is the full `SessionFacetFilters` record (nine `string[]`
-    // facet arrays) — no single control edits that meaningfully, and every
-    // story already sets the exact combination it wants to demonstrate via
-    // `args`/`InteractiveBar`'s own remount-and-edit flow.
     filters: { control: false },
-    // `usage` is the `AgentSessionUsageSummary` fixture the chip labels
-    // resolve names from (owners/repos/harnesses/models/projects); it is
-    // fixture data wiring, not a value a reviewer would hand-edit.
     usage: { control: false },
-    // Callback args: this repo has no actions addon configured, so a
-    // function gets no usable widget — only the "Setup controls" placeholder
-    // — and each is already exercised through `InteractiveBar`'s real state.
     onFiltersChange: { control: false },
     onClearAll: { control: false },
     onRemoveScopeUser: { control: false },
-    // `scopeUserId` (`string | null`) and `includeProjectFilter` (`boolean`)
-    // are left un-overridden on purpose: both are genuine primitives, and
-    // Storybook already infers a real text / boolean widget for them — they
-    // are not part of this "no sensible control" bucket.
   },
 } satisfies Meta<typeof SessionsActiveFiltersBar>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * Seeds its local state from the `filters`/`includeProjectFilter` args it is
- * given rather than a literal closed over the render function, so editing
- * either in the Controls panel actually changes what mounts (remounted via
- * {@link remountKey}) while staying interactive in the canvas afterward.
- */
 function InteractiveBar({
   filters: initialFilters,
   includeProjectFilter,
@@ -169,10 +141,8 @@ function renderInteractiveBar(args: {
   );
 }
 
-// No active facets: the bar renders nothing, so the default toolbar stays clean.
 export const NoActiveFilters: Story = {};
 
-// A single active facet: one removable chip plus Clear all.
 export const SingleChip: Story = {
   args: {
     filters: {
@@ -183,7 +153,6 @@ export const SingleChip: Story = {
   render: renderInteractiveBar,
 };
 
-// Two facets: shows the facet-then-selection order and the per-facet remove.
 export const StatusAndOwner: Story = {
   args: {
     filters: {
@@ -195,16 +164,11 @@ export const StatusAndOwner: Story = {
   render: renderInteractiveBar,
 };
 
-// Many chips at once: the row caps its height and scrolls internally instead of
-// wrapping to several lines and eating the pinned toolbar's space.
 export const ManyChipsWrap: Story = {
   args: { filters: MANY_FACET_FILTERS },
   render: renderInteractiveBar,
 };
 
-// ISS-5355 — the Project facet, as it arrives from the project-detail strip's
-// link: `?project=<id>&status=active`. The chip names the project by name and
-// removes just that narrowing.
 export const ProjectFilterFromProjectDetail: Story = {
   args: {
     filters: {
@@ -217,9 +181,6 @@ export const ProjectFilterFromProjectDetail: Story = {
   render: renderInteractiveBar,
 };
 
-// A Project selection whose usage row dropped out of the active date window:
-// the option (and so the chip) survives on the raw id, so the filter that is
-// still narrowing the list stays nameable and removable.
 export const ProjectFilterOutOfRange: Story = {
   args: {
     filters: {
@@ -231,9 +192,6 @@ export const ProjectFilterOutOfRange: Story = {
   render: renderInteractiveBar,
 };
 
-// The surface that does not offer the facet (desktop, which cannot resolve
-// cloud projects): the same `projectIds` value produces no chip at all, because
-// no Project filter was ever applied there.
 export const ProjectFilterNotOfferedOnThisSurface: Story = {
   args: {
     filters: {

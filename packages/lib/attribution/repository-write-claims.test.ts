@@ -9,8 +9,6 @@ import {
   repositoryActivity,
 } from "./repository-write-claims";
 
-// ISS-12552: the facts the write-to-commit join reads.
-
 function tool(extra: Partial<NormalizedToolUse>): NormalizedToolUse {
   return {
     name: "Bash",
@@ -203,3 +201,337 @@ function bash(toolIndex: number, command: string, output: string) {
     agentId: null,
   };
 }
+
+describe("repositoryActivity branch tracking", () => {
+  function shell(
+    toolIndex: number,
+    command: string,
+    output: unknown,
+    id?: string
+  ) {
+    return {
+      tu: tool({ id, input: { command }, output }),
+      toolIndex,
+      agentId: null,
+    };
+  }
+  const commitBranches = (calls: ReturnType<typeof shell>[]) =>
+    repositoryActivity("claude", calls, []).map((claim) => claim.branch);
+
+  it("reads the new branch from each subcommand's own create flag", () => {
+    expect(
+      commitBranches([
+        shell(0, "git switch -c feat/new", ""),
+        shell(1, "git commit -q -m a", ""),
+      ])
+    ).toEqual(["feat/new"]);
+    expect(
+      commitBranches([
+        shell(0, "git checkout -c feat/new", ""),
+        shell(1, "git commit -q -m a", ""),
+      ])
+    ).toEqual([]);
+  });
+
+  it("reads a plain switch's first non-flag argument, but no checkout target", () => {
+    expect(
+      commitBranches([
+        shell(0, "git switch --quiet feat/plain", ""),
+        shell(1, "git commit -q -m a", ""),
+      ])
+    ).toEqual(["feat/plain"]);
+    expect(
+      commitBranches([
+        shell(0, "git checkout feat/plain", ""),
+        shell(1, "git commit -q -m a", ""),
+      ])
+    ).toEqual([]);
+  });
+
+  it("takes the branch rev-parse and branch --show-current report", () => {
+    expect(
+      commitBranches([
+        shell(0, "git rev-parse --abbrev-ref HEAD", "feat/read\n"),
+        shell(1, "git commit -q -m a", ""),
+      ])
+    ).toEqual(["feat/read"]);
+    expect(
+      commitBranches([
+        shell(0, "git branch --show-current", "feat/shown"),
+        shell(1, "git commit -q -m a", ""),
+      ])
+    ).toEqual(["feat/shown"]);
+    expect(
+      commitBranches([
+        shell(0, "git rev-parse HEAD", "abc1234"),
+        shell(1, "git commit -q -m a", ""),
+      ])
+    ).toEqual([]);
+  });
+
+  it("skips flags to find the subcommand", () => {
+    expect(
+      commitBranches([
+        shell(0, "git checkout -b feat/t", ""),
+        shell(1, "git --no-pager commit -q -m a", ""),
+      ])
+    ).toEqual(["feat/t"]);
+  });
+
+  it("records a commit's changed paths from its stat lines", () => {
+    const [claim] = repositoryActivity(
+      "claude",
+      [
+        shell(
+          0,
+          "git commit -m a",
+          "[feat/x abc1234] a\n src/a.ts | 2 +-\n 1 file changed"
+        ),
+      ],
+      []
+    );
+    expect(claim?.changedPaths).toEqual(["src/a.ts"]);
+  });
+
+  it("keys a call with no id by its ordinal and omits an absent timestamp", () => {
+    const [claim] = repositoryActivity(
+      "codex",
+      [
+        {
+          tu: tool({
+            name: "Write",
+            timestamp: "",
+            input: { file_path: "/r/a.ts" },
+          }),
+          toolIndex: 7,
+          agentId: null,
+        },
+      ],
+      []
+    );
+    expect(claim?.key).toBe("codex:write:ordinal:7");
+    expect(claim).not.toHaveProperty("invokedAt");
+  });
+
+  it("tracks a branch a persisted call switched to (ISS-14678)", () => {
+    const calls = [
+      {
+        tu: tool({
+          input: { command: "git checkout -b feat/x && git commit -m a" },
+          output: "<persisted-output>\nOutput too large",
+          resultState: ToolResultState.SourceTruncated,
+        }),
+        toolIndex: 0,
+        agentId: null,
+      },
+      {
+        tu: tool({ input: { command: "git commit -q -m b" } }),
+        toolIndex: 1,
+        agentId: null,
+      },
+    ];
+    expect(
+      repositoryActivity("claude", calls, []).map((claim) => claim.branch)
+    ).toEqual(["feat/x", "feat/x"]);
+  });
+
+  it("reads a persisted commit as truncated, and a persisted failed one as an error (ISS-14678)", () => {
+    const persisted = (isError: boolean) =>
+      repositoryActivity(
+        "claude",
+        [
+          {
+            tu: tool({ input: { command: "git switch -c feat/x" } }),
+            toolIndex: 0,
+            agentId: null,
+          },
+          {
+            tu: tool({
+              input: { command: "git commit -q -F -" },
+              output: "<persisted-output>\nOutput too large",
+              resultState: ToolResultState.SourceTruncated,
+              ...(isError ? { isError } : {}),
+            }),
+            toolIndex: 1,
+            agentId: null,
+          },
+        ],
+        []
+      ).map((claim) => [
+        claim.branch,
+        claim.resultState,
+        claim.resultPersisted,
+      ]);
+    expect(persisted(false)).toEqual([
+      ["feat/x", ToolResultState.SourceTruncated, true],
+    ]);
+    expect(persisted(true)).toEqual([
+      ["feat/x", ToolResultState.Error, undefined],
+    ]);
+  });
+});
+
+describe("fileWritePaths edge inputs", () => {
+  it("reads no path from a blank or non-string path, or a non-object input", () => {
+    expect(
+      fileWritePaths(tool({ name: "Write", input: { file_path: "" } }))
+    ).toEqual([]);
+    expect(
+      fileWritePaths(tool({ name: "Write", input: { file_path: 3 } }))
+    ).toEqual([]);
+    expect(fileWritePaths(tool({ name: "Write", input: "text" }))).toEqual([]);
+  });
+
+  it("reads a patch from either input field and none from neither", () => {
+    const patch = "*** Begin Patch\n*** Add File: src/c.ts\n+c\n*** End Patch";
+    expect(
+      fileWritePaths(tool({ name: "apply_patch", input: { patch } }))
+    ).toEqual(["src/c.ts"]);
+    expect(
+      fileWritePaths(tool({ name: "apply_patch", input: { input: patch } }))
+    ).toEqual(["src/c.ts"]);
+    expect(fileWritePaths(tool({ name: "apply_patch", input: {} }))).toEqual(
+      []
+    );
+  });
+});
+
+describe("commitListing output shapes", () => {
+  const stat = " 3 files changed";
+
+  it("walks arrays and objects down to their strings", () => {
+    expect(commitListing([stat]).filesChanged).toBe(3);
+    expect(commitListing({ stdout: stat }).filesChanged).toBe(3);
+    expect(commitListing({ nested: [{ stdout: stat }] }).filesChanged).toBe(3);
+  });
+
+  it.each([
+    ["null", null],
+    ["a number", 3],
+  ])("reads %s as no listing", (_label, output) => {
+    expect(commitListing(output)).toEqual({ changedPaths: [] });
+  });
+});
+
+describe("repositoryActivity command reading", () => {
+  function shell(toolIndex: number, command: string, output: unknown) {
+    return {
+      tu: tool({ input: { command }, output }),
+      toolIndex,
+      agentId: null,
+    };
+  }
+  const QUIET_COMMIT = "git commit -q -m a";
+  function branchAfter(command: string, output: unknown = "") {
+    return repositoryActivity(
+      "claude",
+      [shell(0, command, output), shell(1, QUIET_COMMIT, "")],
+      []
+    ).map((claim) => claim.branch);
+  }
+
+  it.each([
+    ["checkout -b with no output", "git checkout -b feat/q", ["feat/q"]],
+    ["checkout -B", "git checkout -B feat/q", ["feat/q"]],
+    ["switch -C", "git switch -C feat/q", ["feat/q"]],
+    [
+      "a flag after a positional",
+      "git switch origin/main -c feat/q",
+      ["feat/q"],
+    ],
+    ["a quoted branch", 'git checkout -b "feat/q"', ["feat/q"]],
+    ["a full path to git", "/usr/bin/git checkout -b feat/q", ["feat/q"]],
+    ["a global option", "git -C repo checkout -b feat/q", ["feat/q"]],
+    ["a later segment", "ls && git checkout -b feat/q", ["feat/q"]],
+    ["a trailing separator", "git checkout -b feat/q; ", ["feat/q"]],
+    ["another program", "echo git checkout -b feat/q", []],
+    ["a program ending in git", "mygit checkout -b feat/q", []],
+    ["another subcommand with the flag", "git log -b feat/q", []],
+  ])("reads %s", (_label, command, expected) => {
+    expect(branchAfter(command)).toEqual(expected);
+  });
+
+  it("only believes output from a command that reports the branch", () => {
+    expect(branchAfter("git status", "feat/printed")).toEqual([]);
+    expect(branchAfter("git branch", "feat/printed")).toEqual([]);
+    expect(branchAfter("git checkout feat/a", "feat/printed")).toEqual([
+      "feat/printed",
+    ]);
+    expect(branchAfter("git switch feat/a", "feat/printed")).toEqual([
+      "feat/printed",
+    ]);
+  });
+
+  it("reads a reported branch only from one clean line or a switch message", () => {
+    expect(
+      branchAfter("git checkout feat/a", "noise\nSwitched to branch 'feat/b'\n")
+    ).toEqual(["feat/b"]);
+    expect(branchAfter("git branch --show-current", "one\ntwo")).toEqual([]);
+    expect(branchAfter("git branch --show-current", "not a branch")).toEqual(
+      []
+    );
+    expect(branchAfter("git branch --show-current", "")).toEqual([]);
+  });
+
+  it("prefers the branch a commit's own summary names over the tracked one", () => {
+    const claims = repositoryActivity(
+      "claude",
+      [
+        shell(0, "git checkout -b feat/tracked", ""),
+        shell(1, "git commit -m a", "[feat/own abc1234] a\n"),
+        shell(2, QUIET_COMMIT, ""),
+      ],
+      []
+    );
+    expect(claims.map((claim) => claim.branch)).toEqual([
+      "feat/own",
+      "feat/tracked",
+    ]);
+  });
+
+  it("omits the listing fields a commit's output does not state", () => {
+    const [claim] = repositoryActivity(
+      "claude",
+      [shell(0, "git commit -m a", "[feat/x abc1234] a\n")],
+      []
+    );
+    expect(claim).not.toHaveProperty("changedPaths");
+    expect(claim).not.toHaveProperty("filesChanged");
+    expect(claim).not.toHaveProperty("requestKey");
+    expect(claim?.invokedAt).toBe("2026-10-20T12:00:00.000Z");
+  });
+});
+
+describe("file and commit listings", () => {
+  it("reads a MultiEdit path and names a repeated patch file once", () => {
+    expect(
+      fileWritePaths(
+        tool({ name: "MultiEdit", input: { file_path: "/r/m.ts" } })
+      )
+    ).toEqual(["/r/m.ts"]);
+    expect(
+      fileWritePaths(
+        tool({
+          name: "apply_patch",
+          input:
+            "*** Begin Patch\n*** Update File: a.ts\n@@\n-a\n+b\n*** Update File: a.ts\n@@\n-c\n+d\n*** End Patch",
+        })
+      )
+    ).toEqual(["a.ts"]);
+  });
+
+  it("reads renames and binary stat lines, and each array entry as its own line", () => {
+    expect(
+      commitListing(
+        " rename src/{a.ts => b.ts} (100%)\n img.png | Bin 0 -> 5 bytes"
+      ).changedPaths
+    ).toEqual(["src/{a.ts => b.ts}", "img.png"]);
+    expect(commitListing(["a.ts | 1 +", "b.ts | 2 +-"]).changedPaths).toEqual([
+      "a.ts",
+      "b.ts",
+    ]);
+    expect(
+      commitListing({ first: "a.ts | 1 +", second: "b.ts | 2 +-" }).changedPaths
+    ).toEqual(["a.ts", "b.ts"]);
+  });
+});

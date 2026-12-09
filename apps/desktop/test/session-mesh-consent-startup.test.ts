@@ -3,6 +3,7 @@ import { startAgentCaptureReceivers } from "../src/main/dashboard/agent-capture-
 import { createAgentDashboardRuntimeLifecycle } from "../src/main/dashboard/agent-dashboard-runtime-lifecycle.js";
 import { createSessionAnalysisConsentGate } from "../src/main/onboarding/session-analysis-consent-gate.js";
 import { createSessionMeshController } from "../src/main/session-mesh/session-mesh-composition.js";
+import { createDesktopSessionMeshController } from "../src/main/session-mesh/session-mesh-desktop-composition.js";
 import {
   DEFAULT_OTLP_RECEIVER_HOST,
   type OtlpReceiverState,
@@ -17,6 +18,7 @@ const mesh = vi.hoisted(() => ({
   stop: vi.fn(),
   handle: vi.fn(),
   install: vi.fn(),
+  desktopInstall: vi.fn(),
 }));
 vi.mock("../src/main/session-mesh/session-mesh-runtime.js", () => ({
   SessionMeshRuntime: class {
@@ -28,14 +30,14 @@ vi.mock("../src/main/session-mesh/session-mesh-runtime.js", () => ({
     handle = mesh.handle;
   },
 }));
-vi.mock("../src/main/session-mesh/session-mesh-hook-installer.js", () => ({
-  startSessionMeshHookInstallation: mesh.install,
-}));
 vi.mock("../src/main/session-mesh/session-mesh-local-auth.js", () => ({
   sessionMeshLocalToken: () => "local-token",
 }));
 vi.mock("../src/main/session-mesh/session-mesh-workspace.js", () => ({
   resolveSessionMeshWorkspace: vi.fn(),
+}));
+vi.mock("../src/main/session-mesh/session-mesh-hook-installer.js", () => ({
+  startSessionMeshHookInstallation: mesh.desktopInstall,
 }));
 
 beforeEach(() => vi.clearAllMocks());
@@ -176,6 +178,30 @@ describe("Mesh startup shares collection consent and listener readiness", () => 
   });
 });
 
+describe("Desktop's Mesh controller", () => {
+  it("reconciles the hooks when its runtime first starts", () => {
+    const controller = createDesktopSessionMeshController({
+      userDataPath: () => "/unused-mesh-fixture",
+      isEnabled: () => true,
+      sessionManager: () => ({
+        getIdentity: () => null,
+        getAccessToken: async () => null,
+        invalidateAccessToken: () => undefined,
+      }),
+      computeTargetId: () => null,
+      getApiOrigin: () => "https://api.example.test",
+      log: vi.fn(),
+    });
+    expect(mesh.desktopInstall).not.toHaveBeenCalled();
+    controller.start();
+    controller.start();
+    expect(mesh.start).toHaveBeenCalledTimes(1);
+    expect(mesh.desktopInstall).toHaveBeenCalledTimes(1);
+    expect(mesh.desktopInstall).toHaveBeenCalledWith(true);
+    controller.stop();
+  });
+});
+
 const event = {
   harness: "claude" as const,
   hookType: "SessionStart",
@@ -210,6 +236,7 @@ function fixture(golden = false) {
     invalidateAccessToken: () => undefined,
     getApiOrigin: () => "https://api.example.test",
     log,
+    installHooks: mesh.install,
   });
   const lifecycle = createAgentDashboardRuntimeLifecycle({
     beginClosing: () => undefined,

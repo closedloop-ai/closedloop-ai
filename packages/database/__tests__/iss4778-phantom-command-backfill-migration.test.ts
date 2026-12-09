@@ -1,17 +1,3 @@
-/**
- * ISS-4778 (Part 2 of ISS-4775) — behavioural coverage for the cloud data
- * migration `20260802180000_iss4778_backfill_phantom_command_components`.
- *
- * Runs the committed migration SQL verbatim against a REAL Postgres (the same
- * migrated database the CI `test-shard` job provisions), inside a transaction that is
- * always rolled back, so the suite seeds its own fixture and leaves nothing
- * behind. Only a real database can prove the two things that matter here: that
- * the usage merge does not trip the
- * `(agent_session_id, component_kind, component_key, git_branch)` unique index,
- * and that the FK-bearing re-point happens before the phantom is deleted.
- *
- * Skips when DATABASE_URL is unset (local runs without `docker compose up -d`).
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -81,14 +67,6 @@ const BRANCH_FEATURE = "feat/x";
 const BRANCH_OTHER = "feat/y";
 const AT = "2026-08-01T12:00:00.000Z";
 
-/**
- * The migration's statements, in file order, with `--` comment lines stripped.
- * Used to prove RETRY-IDEMPOTENCY after a PARTIAL application: apply a prefix,
- * then apply the whole file again and assert the result matches a single clean
- * run. Comments are removed first because prose contains `;`; no string literal
- * or body in `migration.sql` does, so splitting the remainder on the statement
- * terminator is exact.
- */
 const MIGRATION_STATEMENTS = MIGRATION_SQL.split("\n")
   .filter((line) => !line.trimStart().startsWith("--"))
   .join("\n")
@@ -154,10 +132,6 @@ describe.skipIf(!DATABASE_URL)(
 
       await client.query(MIGRATION_SQL);
 
-      // Every field in `INVOCATION_HASH_SELECT` that the migration could rewrite
-      // must be untouched — a rewrite here makes `completeGenerationIfReady`
-      // re-derive a different `external_generation_id` and reject the generation
-      // with `GenerationConflict` on every subsequent part, permanently.
       expect(await readStagedInvocationIdentities(client)).toEqual(before);
       expect(before).toEqual([
         {
@@ -172,9 +146,6 @@ describe.skipIf(!DATABASE_URL)(
     it("nulls the staged row's inventory FK without touching its hashed identity", async () => {
       await client.query(MIGRATION_SQL);
 
-      // `agent_component_id` is NOT part of the generation hash preimage, so the
-      // `ON DELETE SET NULL` from step 3b is safe: the staged generation still
-      // completes, and its re-resolution on completion re-derives the FK.
       const result = await client.query<{ agent_component_id: string | null }>(
         "SELECT agent_component_id FROM agent_component_invocations WHERE id = $1",
         [STAGED_PHANTOM_INVOCATION_ID]
@@ -254,12 +225,6 @@ describe.skipIf(!DATABASE_URL)(
       expect(await readComponentIds(client)).toEqual(firstComponents);
     });
 
-    // whitlockk (PR #4247): the count merge must survive a re-run after a PARTIAL
-    // application. Deploy recovery marks a failed migration rolled back and
-    // re-runs it, so summing the phantom's counts into the survivor in one
-    // statement and deleting the phantom bucket in the NEXT one would add the
-    // counts a second time. Apply everything through the merge, then apply the
-    // whole file again, and the result must match a single clean run.
     it("does not double-count when re-applied after a partial run", async () => {
       const throughMerge = MIGRATION_STATEMENTS.slice(
         0,
@@ -297,10 +262,6 @@ describe.skipIf(!DATABASE_URL)(
       ]);
     });
 
-    // whitlockk (PR #4247): a pre-existing skill bucket can legitimately carry a
-    // NULL `agent_component_id` (usage can be recorded before the inventory row
-    // syncs). Deleting the phantom bucket would otherwise throw away the only
-    // inventory link this session/branch had.
     it("fills a NULL agent_component_id on the surviving skill usage bucket", async () => {
       await client.query(
         "UPDATE agent_component_session_usage SET agent_component_id = NULL WHERE id = $1",
@@ -316,10 +277,6 @@ describe.skipIf(!DATABASE_URL)(
       expect(result.rows).toEqual([{ agent_component_id: SKILL_COMPONENT_ID }]);
     });
 
-    // whitlockk (PR #4247): picking the lowest component UUID does not resolve the
-    // install scope. When the same skill key is installed at more than one scope
-    // on one target the row does not identify WHICH install ran, so the repaired
-    // rows must keep a NULL link rather than be permanently attributed to one.
     it("keeps the inventory link NULL when the skill key is installed twice", async () => {
       await seedSecondResolvedSkill(client);
 
@@ -334,8 +291,6 @@ describe.skipIf(!DATABASE_URL)(
            FROM agent_component_invocations WHERE id = $1`,
         [PHANTOM_INVOCATION_ID]
       );
-      // The kind/key identity repair is unambiguous and still happens; only the
-      // install attribution is withheld.
       expect(invocation.rows).toEqual([
         {
           agent_component_id: null,
@@ -352,10 +307,6 @@ describe.skipIf(!DATABASE_URL)(
       expect(usage.rows).toEqual([{ agent_component_id: null }]);
     });
 
-    // whitlockk (PR #4247): matching by (kind, key) rather than by the phantom link
-    // converts a genuine RESOLVED `/review` command's rows too, whenever it
-    // shares the key with an older unresolved shadow on the same target. An
-    // unlinked row cannot prove which of the two it belongs to, so it is left.
     it("leaves an unlinked row alone when a genuine command shares the key", async () => {
       await seedResolvedSameKeyCommand(client);
       await seedUnlinkedPhantomKeyedRows(client);
@@ -382,13 +333,9 @@ describe.skipIf(!DATABASE_URL)(
           component_kind: AgentComponentKind.Command,
         },
       ]);
-      // The genuine command survives with its own rows intact…
       expect(await readComponentIds(client)).toContain(RESOLVED_COMMAND_ID);
     });
 
-    // …and the same unlinked row IS repaired when nothing else claims the key,
-    // which is the migration-window case step 1b exists for (an invocation that
-    // synced before its inventory row did carries a NULL link).
     it("repairs an unlinked row when the key is unambiguous on the target", async () => {
       await seedUnlinkedPhantomKeyedRows(client);
 
@@ -405,7 +352,6 @@ describe.skipIf(!DATABASE_URL)(
   }
 );
 
-/** The single statement that merges the phantom's counts and drops its bucket. */
 function mergeStatementIndex(): number {
   const index = MIGRATION_STATEMENTS.findIndex((statement) =>
     statement.includes("merged AS (")
@@ -486,9 +432,6 @@ async function seedInvocations(client: Client): Promise<void> {
      ) VALUES ($1, $2, 'generation-1', $3, 63, 1, 1, $3, $3, $3)`,
     [GENERATION_ID, SESSION_ID, AT]
   );
-  // A SECOND generation for the same session whose parts are still arriving
-  // (`active_at`/`completed_at` NULL). Its staged rows feed the content hash
-  // `completeGenerationIfReady` re-derives, so the migration must not touch them.
   await client.query(
     `INSERT INTO agent_component_invocation_generations (
        id, agent_session_id, external_generation_id, source_updated_at,
@@ -551,11 +494,6 @@ async function seedInvocations(client: Client): Promise<void> {
   );
 }
 
-/**
- * Four rollup rows: the skill on the default branch (the collision target), the
- * phantom on the SAME branch (must merge by summing), the phantom on a branch
- * with no skill row (must simply re-point), and a genuine command (untouched).
- */
 async function seedUsage(client: Client): Promise<void> {
   await client.query(
     `INSERT INTO agent_component_session_usage (
@@ -602,7 +540,6 @@ async function seedSearchDocuments(client: Client): Promise<void> {
   );
 }
 
-/** A SECOND resolved `review` skill on the same target — an ambiguous install. */
 async function seedSecondResolvedSkill(client: Client): Promise<void> {
   await client.query(
     `INSERT INTO agent_components (
@@ -621,7 +558,6 @@ async function seedSecondResolvedSkill(client: Client): Promise<void> {
   );
 }
 
-/** A GENUINE resolved `/review` command sharing the phantom's key on the target. */
 async function seedResolvedSameKeyCommand(client: Client): Promise<void> {
   await client.query(
     `INSERT INTO agent_components (
@@ -640,11 +576,6 @@ async function seedResolvedSameKeyCommand(client: Client): Promise<void> {
   );
 }
 
-/**
- * An invocation + usage bucket keyed `/review` whose inventory link is still
- * NULL — the migration-window shape produced when a row syncs before its
- * inventory row does.
- */
 async function seedUnlinkedPhantomKeyedRows(client: Client): Promise<void> {
   await client.query(
     `INSERT INTO agent_component_invocations (

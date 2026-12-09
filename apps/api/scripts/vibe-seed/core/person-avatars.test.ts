@@ -9,9 +9,6 @@ import {
   VIBE_SEED_TEAMMATES,
 } from "./seed-people";
 
-// ISS-12135, ISS-12406: retain source portrait/provenance coverage while the
-// product uses the compact raster copy mandated for collaboration auth.
-
 const WEBP_DATA_URI_PREFIX = "data:image/webp;base64,";
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const CC0_LICENSE = "https://creativecommons.org/publicdomain/zero/1.0/";

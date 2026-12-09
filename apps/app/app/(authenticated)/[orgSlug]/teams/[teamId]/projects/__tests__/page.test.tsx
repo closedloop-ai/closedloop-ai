@@ -1,16 +1,19 @@
 import { Priority } from "@repo/api/src/types/common";
 import { ProjectStatus } from "@repo/api/src/types/project";
-import { PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { PROJECTS_HEADING } from "@repo/app/projects/lib/project-archived-copy";
+import { STATUS_UPDATED_TOAST } from "@repo/app/shared/lib/status-updated-toast";
+import { createWrapper } from "@repo/app/shared/test-utils";
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import TeamProjectsPage from "../page";
 
-const columnVisibilityOptionsSpy = vi.hoisted(() => vi.fn());
-const portableSurfaceFlagMock = vi.hoisted(() => vi.fn());
 const updateTargetDateHookMock = vi.hoisted(() => vi.fn());
 
 const useTeamMock = vi.fn();
 const useProjectsByTeamMock = vi.fn();
+const useTeamProjectsReadMock = vi.fn();
+const readStateMock = vi.fn();
+const DATE_RANGE = { range: "30d", setRange: vi.fn() };
 const updateAssigneeMutateMock = vi.fn();
 const updateTargetDateMutateAsyncMock = vi.fn();
 const updatePriorityMutateMock = vi.fn();
@@ -20,10 +23,12 @@ const statusMutateMock = vi.fn();
 const navigateMock = vi.fn();
 const toastSuccessMock = vi.fn();
 
-type ProjectsTableTestProps = {
+type ProjectsPortableSurfaceTestProps = {
+  dateRange?: typeof DATE_RANGE;
+  isLoading?: boolean;
+  orgSlug: string;
   projects: unknown[];
   teamId: string;
-  visibleColumns: string[];
   onCreateProject: () => void;
   onDelete: (projectId: string) => Promise<boolean>;
   onUpdateAssignee: (projectId: string, assigneeId: string | null) => void;
@@ -40,24 +45,16 @@ type ProjectsTableTestProps = {
   ) => void;
 };
 
-type ProjectsPortableSurfaceTestProps = {
-  orgSlug: string;
-  projects: unknown[];
-  teamId: string;
-  onUpdateAssignee: (projectId: string, assigneeId: string | null) => void;
-  onUpdatePriority: (projectId: string, priority: string | null) => void;
-};
-
 type CreateProjectModalTestProps = {
   open: boolean;
   onCreateProject: (input: { name: string; teamId: string }) => Promise<void>;
 };
 
-function defaultProjectsTableProps(): ProjectsTableTestProps {
+function defaultPortableSurfaceProps(): ProjectsPortableSurfaceTestProps {
   return {
+    orgSlug: "",
     projects: [],
     teamId: "",
-    visibleColumns: [],
     onCreateProject: () => undefined,
     onDelete: () => Promise.resolve(false),
     onUpdateAssignee: () => undefined,
@@ -71,9 +68,8 @@ function defaultCreateProjectModalProps(): CreateProjectModalTestProps {
   return { open: false, onCreateProject: () => Promise.resolve() };
 }
 
-let latestProjectsTableProps: ProjectsTableTestProps =
-  defaultProjectsTableProps();
-let latestPortableSurfaceProps: ProjectsPortableSurfaceTestProps | null = null;
+let latestPortableSurfaceProps: ProjectsPortableSurfaceTestProps =
+  defaultPortableSurfaceProps();
 let latestCreateProjectModalProps: CreateProjectModalTestProps =
   defaultCreateProjectModalProps();
 
@@ -99,12 +95,26 @@ vi.mock("@repo/app/teams/hooks/use-teams", () => ({
 
 vi.mock("@repo/app/users/hooks/use-users", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/app/users/hooks/use-users")>()),
+  useCurrentUser: () => ({ data: undefined }),
   useOrganizationUsers: () => ({ data: undefined }),
 }));
 
+vi.mock("@repo/app/projects/hooks/use-team-projects-read", () => ({
+  useTeamProjectsRead: (...args: unknown[]) => {
+    useTeamProjectsReadMock(...args);
+    const projects = useProjectsByTeamMock();
+    return {
+      dateRange: DATE_RANGE,
+      isInitialLoading: projects.isLoading,
+      isRereading: false,
+      ownerRoster: projects.data ?? null,
+      projects,
+      ...readStateMock(),
+    };
+  },
+}));
+
 vi.mock("@repo/app/projects/hooks/use-projects", () => ({
-  useProjectsByTeam: () => useProjectsByTeamMock(),
-  // #9107's project bulk actions read favorites through these hooks.
   useFavoriteProject: () => ({ mutateAsync: vi.fn() }),
   useFavoriteProjects: () => ({ data: undefined }),
   useUnfavoriteProject: () => ({ mutateAsync: vi.fn() }),
@@ -124,22 +134,8 @@ vi.mock("@repo/app/projects/hooks/use-projects", () => ({
   }),
 }));
 
-vi.mock("@repo/app/shared/hooks/use-column-visibility", () => ({
-  PROJECT_DEFAULT_COLUMNS: ["priority", "assignee", "dueDate", "updated"],
-  useColumnVisibility: (options: { storageKey: string | null }) => {
-    columnVisibilityOptionsSpy(options);
-    return {
-      visibility: {},
-      userVisibility: { priority: false },
-      toggleColumn: vi.fn(),
-    };
-  },
-}));
-
-// ISS-9726 wiring: a sentinel namespace, so an assertion below fails if this
-// page ever addresses its raw base literal again instead of the namespaced key.
-vi.mock("@repo/app/shared/hooks/use-view-state-key", () => ({
-  useViewStateKey: (baseKey: string) => `ns::${baseKey}`,
+vi.mock("@repo/app/documents/hooks/use-documents", () => ({
+  useBatchUpdatePriority: () => ({ isPending: false, mutateAsync: vi.fn() }),
 }));
 
 vi.mock("sonner", () => ({
@@ -150,11 +146,16 @@ vi.mock("@/app/(authenticated)/components/header", () => ({
   Header: ({
     breadcrumbs,
     children,
+    suppressPageHeading,
   }: {
     breadcrumbs: { label: string }[];
     children?: React.ReactNode;
+    suppressPageHeading?: boolean;
   }) => (
-    <div data-testid="page-header">
+    <div
+      data-suppress-page-heading={String(Boolean(suppressPageHeading))}
+      data-testid="page-header"
+    >
       {breadcrumbs.map((crumb) => (
         <span key={crumb.label}>{crumb.label}</span>
       ))}
@@ -163,21 +164,10 @@ vi.mock("@/app/(authenticated)/components/header", () => ({
   ),
 }));
 
-vi.mock("@repo/app/documents/components/table/table-view-menu", () => ({
-  TableViewMenu: () => <div data-testid="table-view-menu" />,
-}));
-
 vi.mock("../components/create-project-modal", () => ({
   CreateProjectModal: (props: CreateProjectModalTestProps) => {
     latestCreateProjectModalProps = props;
     return <div data-testid="create-project-modal" />;
-  },
-}));
-
-vi.mock("../components/projects-table", () => ({
-  ProjectsTable: (props: ProjectsTableTestProps) => {
-    latestProjectsTableProps = props;
-    return <div data-testid="projects-table" />;
   },
 }));
 
@@ -188,27 +178,16 @@ vi.mock("../components/projects-portable-surface", () => ({
   },
 }));
 
-vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
-  useFeatureFlagEnabledOptional: (key: string) =>
-    portableSurfaceFlagMock(key) ?? false,
-}));
-
 const TEAM = { id: "team-1", name: "Platform" };
 const PROJECTS = [{ id: "project-1", name: "Apollo" }];
 
-/**
- * Every `describe` in this file primes its own mocks. A sibling block that
- * inherited them from an earlier block's `beforeEach` passes in file order and
- * crashes run alone — which is also how it would hide a regression.
- */
 function primePageMocks() {
   vi.clearAllMocks();
-  latestProjectsTableProps = defaultProjectsTableProps();
+  latestPortableSurfaceProps = defaultPortableSurfaceProps();
   latestCreateProjectModalProps = defaultCreateProjectModalProps();
-  latestPortableSurfaceProps = null;
-  portableSurfaceFlagMock.mockReturnValue(false);
 
   useTeamMock.mockReturnValue({ data: TEAM, isLoading: false, error: null });
+  readStateMock.mockReturnValue({});
   useProjectsByTeamMock.mockReturnValue({
     data: PROJECTS,
     isLoading: false,
@@ -222,31 +201,54 @@ function primePageMocks() {
 describe("TeamProjectsPage", () => {
   beforeEach(primePageMocks);
 
-  it("shows the loading spinner while the team query is in flight", () => {
+  it("keeps the surface up, loading, while the team query is in flight", () => {
     useTeamMock.mockReturnValue({
       data: undefined,
       isLoading: true,
       error: null,
     });
 
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    expect(screen.queryByTestId("page-header")).toBeNull();
-    expect(screen.queryByTestId("projects-table")).toBeNull();
+    expect(screen.getByTestId("page-header")).toHaveTextContent(
+      PROJECTS_HEADING
+    );
+    expect(screen.queryByTestId("create-project-modal")).toBeNull();
+    expect(screen.getByTestId("projects-portable-surface")).toBeInTheDocument();
+    expect(latestPortableSurfaceProps.isLoading).toBe(true);
     expect(screen.queryByText("Team not found")).toBeNull();
   });
 
-  it("shows the loading spinner while the projects query is in flight", () => {
+  it("keeps the surface up, loading, while the projects query is in flight", () => {
     useProjectsByTeamMock.mockReturnValue({
       data: undefined,
       isLoading: true,
       error: null,
     });
 
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    expect(screen.queryByTestId("page-header")).toBeNull();
-    expect(screen.queryByTestId("projects-table")).toBeNull();
+    expect(screen.getByTestId("page-header")).toBeInTheDocument();
+    expect(screen.getByTestId("projects-portable-surface")).toBeInTheDocument();
+    expect(latestPortableSurfaceProps.isLoading).toBe(true);
+  });
+
+  it("keeps the surface and the create action up while a window change re-reads", () => {
+    useProjectsByTeamMock.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      error: null,
+    });
+    readStateMock.mockReturnValue({
+      isInitialLoading: false,
+      isRereading: true,
+    });
+
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
+
+    expect(screen.getByTestId("projects-portable-surface")).toBeInTheDocument();
+    expect(latestPortableSurfaceProps.isLoading).toBe(true);
+    expect(screen.getByTestId("create-project-modal")).toBeInTheDocument();
   });
 
   it("shows the team query's own error message", () => {
@@ -256,12 +258,13 @@ describe("TeamProjectsPage", () => {
       error: new Error("Forbidden: not a member of this team"),
     });
 
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
     expect(
       screen.getByText("Forbidden: not a member of this team")
     ).toBeInTheDocument();
-    expect(screen.queryByTestId("page-header")).toBeNull();
+    expect(screen.getByTestId("page-header")).toBeInTheDocument();
+    expect(screen.queryByTestId("create-project-modal")).toBeNull();
   });
 
   it("shows the projects query's error message when the team read succeeds", () => {
@@ -271,9 +274,10 @@ describe("TeamProjectsPage", () => {
       error: new Error("Projects unavailable"),
     });
 
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
     expect(screen.getByText("Projects unavailable")).toBeInTheDocument();
+    expect(screen.queryByTestId("create-project-modal")).toBeNull();
   });
 
   it("falls back to 'Team not found' when both reads settle with no error and no team", () => {
@@ -283,37 +287,37 @@ describe("TeamProjectsPage", () => {
       error: null,
     });
 
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
     expect(screen.getByText("Team not found")).toBeInTheDocument();
-    expect(screen.queryByTestId("projects-table")).toBeNull();
+    expect(screen.getByTestId("page-header")).toBeInTheDocument();
+    expect(screen.queryByTestId("projects-portable-surface")).toBeNull();
   });
 
-  it("composes the header and table once both reads succeed", () => {
-    render(<TeamProjectsPage />);
+  it("composes the header and the projects surface once both reads succeed", () => {
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
     const header = screen.getByTestId("page-header");
     expect(header).toHaveTextContent("Platform");
-    expect(header).toHaveTextContent("Projects");
-    expect(screen.getByTestId("projects-table")).toBeInTheDocument();
-    expect(latestProjectsTableProps.projects).toEqual(PROJECTS);
-    expect(latestProjectsTableProps.teamId).toBe("team-1");
+    expect(header).toHaveTextContent(PROJECTS_HEADING);
+    expect(header).toHaveAttribute("data-suppress-page-heading", "false");
+    expect(screen.getByTestId("projects-portable-surface")).toBeInTheDocument();
+    expect(latestPortableSurfaceProps.projects).toEqual(PROJECTS);
+    expect(latestPortableSurfaceProps.teamId).toBe("team-1");
+    expect(latestPortableSurfaceProps.orgSlug).toBe("acme");
   });
 
-  it("excludes a column the user explicitly hid from visibleColumns", () => {
-    render(<TeamProjectsPage />);
+  it("reads the active list within its window and hands the window to the surface (ISS-14412)", () => {
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    expect(latestProjectsTableProps.visibleColumns).toEqual([
-      "assignee",
-      "dueDate",
-      "updated",
-    ]);
+    expect(useTeamProjectsReadMock).toHaveBeenCalledWith("team-1", false);
+    expect(latestPortableSurfaceProps.dateRange).toBe(DATE_RANGE);
   });
 
   it("wires assignee updates to the assignee mutation", () => {
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    latestProjectsTableProps.onUpdateAssignee("project-1", "user-2");
+    latestPortableSurfaceProps.onUpdateAssignee("project-1", "user-2");
 
     expect(updateAssigneeMutateMock).toHaveBeenCalledWith({
       projectId: "project-1",
@@ -322,13 +326,13 @@ describe("TeamProjectsPage", () => {
   });
 
   it("returns the target-date mutation settlement to the table", async () => {
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
     const targetDate = new Date("2026-01-01");
     const refusal = new Error("save refused");
     const recoverableErrorOwner = () => true;
     updateTargetDateMutateAsyncMock.mockRejectedValueOnce(refusal);
 
-    const settlement = latestProjectsTableProps.onUpdateTargetDate(
+    const settlement = latestPortableSurfaceProps.onUpdateTargetDate(
       "project-1",
       targetDate,
       recoverableErrorOwner
@@ -343,17 +347,15 @@ describe("TeamProjectsPage", () => {
   });
 
   it("leaves toast ownership to each attempt's feedback owner, not a flag read here", () => {
-    portableSurfaceFlagMock.mockImplementation(() => true);
-
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
     expect(updateTargetDateHookMock).toHaveBeenCalledWith();
   });
 
   it("wires priority updates to the priority mutation", () => {
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    latestProjectsTableProps.onUpdatePriority("project-1", Priority.High);
+    latestPortableSurfaceProps.onUpdatePriority("project-1", Priority.High);
 
     expect(updatePriorityMutateMock).toHaveBeenCalledWith({
       projectId: "project-1",
@@ -362,7 +364,7 @@ describe("TeamProjectsPage", () => {
   });
 
   it("creates a project and navigates to its detail route", async () => {
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
     await latestCreateProjectModalProps.onCreateProject({
       name: "New project",
@@ -379,9 +381,9 @@ describe("TeamProjectsPage", () => {
   });
 
   it("resolves a delete to the mutation's own `deleted` flag", async () => {
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    const result = await latestProjectsTableProps.onDelete("project-1");
+    const result = await latestPortableSurfaceProps.onDelete("project-1");
 
     expect(deleteProjectMutateAsyncMock).toHaveBeenCalledWith("project-1");
     expect(result).toBe(true);
@@ -389,17 +391,17 @@ describe("TeamProjectsPage", () => {
 
   it("defaults a delete result to false when the mutation omits `deleted`", async () => {
     deleteProjectMutateAsyncMock.mockResolvedValue({});
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    const result = await latestProjectsTableProps.onDelete("project-1");
+    const result = await latestPortableSurfaceProps.onDelete("project-1");
 
     expect(result).toBe(false);
   });
 
   it("archives a project and offers an undo that restores the previous status", () => {
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    latestProjectsTableProps.onUpdateStatus(
+    latestPortableSurfaceProps.onUpdateStatus(
       "project-1",
       ProjectStatus.Archived,
       ProjectStatus.InProgress
@@ -426,9 +428,9 @@ describe("TeamProjectsPage", () => {
   });
 
   it("unarchives a project with a plain success toast and no undo action", () => {
-    render(<TeamProjectsPage />);
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
-    latestProjectsTableProps.onUpdateStatus(
+    latestPortableSurfaceProps.onUpdateStatus(
       "project-1",
       ProjectStatus.InProgress,
       ProjectStatus.Archived
@@ -437,89 +439,38 @@ describe("TeamProjectsPage", () => {
     expect(toastSuccessMock).toHaveBeenCalledWith("Project unarchived");
   });
 
-  it("opens the create-project modal when the table's create action fires", () => {
-    render(<TeamProjectsPage />);
+  it("confirms a non-archive status change without the unarchive toast", () => {
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
+
+    latestPortableSurfaceProps.onUpdateStatus(
+      "project-1",
+      ProjectStatus.Completed,
+      ProjectStatus.NotStarted
+    );
+
+    expect(statusMutateMock).toHaveBeenCalledWith({
+      projectId: "project-1",
+      status: ProjectStatus.Completed,
+    });
+    expect(toastSuccessMock).toHaveBeenCalledExactlyOnceWith(
+      STATUS_UPDATED_TOAST
+    );
+  });
+
+  it("opens the create-project modal when the surface's create action fires", () => {
+    render(<TeamProjectsPage />, { wrapper: createWrapper() });
 
     expect(latestCreateProjectModalProps.open).toBe(false);
 
     act(() => {
-      latestProjectsTableProps.onCreateProject();
+      latestPortableSurfaceProps.onCreateProject();
     });
 
     expect(latestCreateProjectModalProps.open).toBe(true);
   });
 });
 
-describe("ISS-9726 persisted view-state wiring", () => {
-  beforeEach(primePageMocks);
-
-  it("addresses the identity-namespaced column key, not the raw base literal", () => {
-    render(<TeamProjectsPage />);
-
-    expect(columnVisibilityOptionsSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ storageKey: "ns::table:columns:team-projects" })
-    );
-  });
-});
-
-/**
- * ISS-10476 (ISS-4779 closed-by-default policy). This route is the flag's ONE
- * read, and it picks between two whole surfaces — so the thing worth pinning is
- * that each branch actually mounts, and that neither leaks the other's chrome.
- * The off-case asserts what is ABSENT alongside what is present, because a route
- * that rendered nothing at all would satisfy the absence on its own.
- */
-describe("the portable Projects surface gate", () => {
-  beforeEach(primePageMocks);
-
-  it("reads the closed-by-default key and mounts today's table while it is off", () => {
-    render(<TeamProjectsPage />);
-
-    expect(portableSurfaceFlagMock).toHaveBeenCalledWith(
-      PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY
-    );
-    expect(screen.getByTestId("projects-table")).toBeInTheDocument();
-    expect(screen.getByTestId("table-view-menu")).toBeInTheDocument();
-    expect(screen.queryByTestId("projects-portable-surface")).toBeNull();
-  });
-
-  it("mounts the portable surface instead once the key resolves on", () => {
-    portableSurfaceFlagMock.mockReturnValue(true);
-
-    render(<TeamProjectsPage />);
-
-    expect(screen.getByTestId("projects-portable-surface")).toBeInTheDocument();
-    expect(screen.queryByTestId("projects-table")).toBeNull();
-    // The portable surface owns its own column control, so the legacy
-    // `TableViewMenu` must not sit above it offering a second one.
-    expect(screen.queryByTestId("table-view-menu")).toBeNull();
-  });
-
-  it("hands the portable surface the same projects and the org-scoped route it links rows to", () => {
-    portableSurfaceFlagMock.mockReturnValue(true);
-
-    render(<TeamProjectsPage />);
-
-    expect(latestPortableSurfaceProps?.projects).toEqual(PROJECTS);
-    expect(latestPortableSurfaceProps?.teamId).toBe("team-1");
-    expect(latestPortableSurfaceProps?.orgSlug).toBe("acme");
-  });
-
-  it("routes a board regroup through the page's own project mutations", () => {
-    portableSurfaceFlagMock.mockReturnValue(true);
-
-    render(<TeamProjectsPage />);
-
-    act(() => {
-      latestPortableSurfaceProps?.onUpdatePriority("project-1", Priority.High);
-      latestPortableSurfaceProps?.onUpdateAssignee("project-1", "user-9");
-    });
-
-    expect(updatePriorityMutateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ priority: Priority.High })
-    );
-    expect(updateAssigneeMutateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ assigneeId: "user-9" })
-    );
-  });
+vi.mock("@repo/navigation/use-search-params-value", () => {
+  const params = new URLSearchParams();
+  return { useSearchParamsValue: () => params };
 });

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { Harness, HarnessValues } from "@repo/lib/harness/types";
-import { describe, test } from "vitest";
+import { afterEach, describe, test } from "vitest";
+import { publishDesktopMainFeatureFlagAssignmentStore } from "../src/main/auth/desktop-feature-flag-assignment.js";
 import { harnessScanRoots } from "../src/main/collectors/engine/harness-scan-roots.js";
+import { enableGrokSessionCollection } from "./grok-session-fixtures.js";
 
-// FEA-3639: the file-access probe must cover every harness collector-manager
-// boots — otherwise a TCC block on an uncovered harness (e.g. default-on Copilot)
-// reproduces the exact silent stall the banner exists to prevent. This backs the
-// compile-time exhaustiveness of the `Record<Harness, …>` registry with a runtime
-// check, so a new harness that skips the map fails here too.
+afterEach(() => {
+  publishDesktopMainFeatureFlagAssignmentStore(null);
+});
+
 describe("harnessScanRoots", () => {
   test("covers every harness so none silently escapes the probe", () => {
     const covered = new Set(harnessScanRoots().map((entry) => entry.harness));
@@ -20,16 +21,14 @@ describe("harnessScanRoots", () => {
     assert.equal(covered.size, HarnessValues.length);
   });
 
-  test("every harness resolves at least one scan root", () => {
+  test("every harness resolves at least one scan root", async () => {
+    await enableGrokSessionCollection();
     for (const { harness, roots } of harnessScanRoots()) {
       assert.ok(roots.length > 0, `harness has no scan roots: ${harness}`);
     }
   });
 
   test("skips harnesses the enabled predicate rejects", () => {
-    // FEA-3639 review: the probe must honor the per-tool collector-enabled
-    // snapshot so a disabled harness's root is never opened (CollectorManager
-    // skips its tool-home walk; the probe must not incidentally touch it).
     const roots = harnessScanRoots((harness) => harness !== Harness.Copilot);
     const covered = new Set(roots.map((entry) => entry.harness));
 

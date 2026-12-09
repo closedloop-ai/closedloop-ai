@@ -13,38 +13,11 @@ import {
   branchHasNoPullRequestWhere,
 } from "@/app/branches/branch-canonical-pull-request";
 
-/**
- * The two branch-population donut charts ("Check status", "Branch coverage")
- * for the Delivery insights section (ISS-4634). Extracted from `service.ts` so
- * the branch-population concern owns its own module rather than growing the
- * grandfathered composition root.
- *
- * Both charts window the branch POPULATION on the selected range but group by a
- * CURRENT-STATE attribute (checks status now, PR link now) — there is no per-day
- * history of either attribute, so windowing the attribute is not expressible and
- * would not be meaningful. The section reads "of the branches active in the last
- * N days, here is where they stand now".
- *
- * ISS-11915 (operator ruling, Marisol Ashgrove 2026-10-08): "We need the windowing
- * for 7 day, 30 day, 90 day to match what is on the branches listing page - so
- * that the Dashboard for 7 days has the same # of branches as the branches
- * listing page for 7 days." The population is therefore the Branches list's own
- * candidate read (`getBranchCandidateIds`): the same Product eligibility, the
- * same Last-active instant (atom, else linked sessions), and the same window
- * predicate, which keeps a Branch with no trustworthy or a future Last active
- * the way the list does. This supersedes the broader ISS-4634/ISS-8148
- * `branch_detail.last_activity_at` population and its flag-gated push-evidence
- * filter; the list's verified-publication gate now always applies.
- */
 export type DashboardBranchPopulationWindow = {
   period: InsightsPeriod;
   now: Date;
 };
 
-/**
- * The Branch ids the Branches list selects for this Dashboard period. The
- * bounds are the ones the list sends for the same range (`stableUtcListWindow`).
- */
 export function readDashboardBranchPopulationIds(
   organizationId: string,
   window: DashboardBranchPopulationWindow
@@ -60,12 +33,6 @@ export function readDashboardBranchPopulationIds(
   });
 }
 
-/**
- * The Branch ids the Branches list selects for one window, read through the
- * list's own candidate SQL (`getBranchCandidateIds`). The Org scope counts this
- * population exactly; `artifactScope` narrows the Me and Team scopes after it
- * is fixed.
- */
 export async function readBranchListPopulationIds(
   organizationId: string,
   window: { startDate?: Date; endDate?: Date; evaluationNow: Date }
@@ -79,7 +46,6 @@ export async function readBranchListPopulationIds(
   );
 }
 
-/** The check-status donut over the population {@link readDashboardBranchPopulationIds} read. */
 export async function fetchCheckStatusBuckets(
   organizationId: string,
   populationIds: readonly string[]
@@ -107,12 +73,6 @@ export async function fetchCheckStatusBuckets(
   }));
 }
 
-/**
- * The branch-coverage donut ("has a PR" vs "no PR") over the population
- * {@link readDashboardBranchPopulationIds} read. `artifactScope` is the caller-resolved artifact-relation scope
- * predicate (org-wide, or authored by the user) — resolved in the composition
- * root and passed in so this module stays free of the scope-context type.
- */
 export async function fetchBranchesWithoutPrBuckets(
   populationIds: readonly string[],
   artifactScope: Prisma.ArtifactWhereInput
@@ -121,8 +81,6 @@ export async function fetchBranchesWithoutPrBuckets(
   let withoutPr = 0;
   await withDb(async (db) => {
     for (const ids of chunkIds(populationIds)) {
-      // ISS-8153: "has a PR" keys on OWNED rows via the canonical predicates,
-      // never the pointer (see branchHasAnyPullRequestWhere).
       const [chunkWithPr, chunkWithoutPr] = await Promise.all([
         db.branchDetail.count({
           where: {
@@ -153,7 +111,6 @@ const CHECK_STATUS_LABELS: Record<ChecksStatus, string> = {
   [ChecksStatus.UNKNOWN]: "Unknown",
 };
 
-/** Bounded `IN` lists, well under PostgreSQL's bind-parameter limit. */
 const DASHBOARD_BRANCH_POPULATION_CHUNK_SIZE = 5000;
 
 function chunkIds(ids: readonly string[]): string[][] {

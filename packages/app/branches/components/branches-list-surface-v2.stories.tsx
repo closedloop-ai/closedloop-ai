@@ -1,3 +1,6 @@
+import { BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+import { ARTIFACT_STATUS_DETAIL } from "@repo/api/src/types/artifact-status";
+import { ARTIFACT_STATUS_DETAIL_LABELS } from "@repo/api/src/types/artifact-status-display";
 import { BranchDataState, BranchKpiState } from "@repo/api/src/types/branch";
 import {
   type BranchListMetricValue,
@@ -5,13 +8,13 @@ import {
   BranchMetricComparisonLabel,
   BranchMetricPeriod,
 } from "@repo/api/src/types/branch-metrics";
-import { BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY } from "@repo/api/src/types/branches-linked-session-chips-flag";
 import { BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY } from "@repo/api/src/types/branches-list-column-controls-flag";
 import {
   PROVENANCE_RELATIONSHIP_KIND_LABELS,
   ProvenanceRelationshipKind,
 } from "@repo/api/src/types/provenance-relationship";
 import { DISPLAYED_SESSION_STATUS } from "@repo/api/src/types/session-status";
+import { resolveTotalPages } from "@repo/api/src/utils/math";
 import {
   kpi,
   makeBranchAnalytics,
@@ -19,7 +22,6 @@ import {
 } from "@repo/app/branches/components/branch-analytics-fixtures";
 import { BranchesListSurfaceV2 } from "@repo/app/branches/components/branches-list-surface-v2";
 import type { BranchesToolbarProps } from "@repo/app/branches/components/branches-toolbar-model";
-import { useBranchFilterState } from "@repo/app/branches/hooks/use-branch-filter-state";
 import { useBranchViewState } from "@repo/app/branches/hooks/use-branch-view-state";
 import { BranchCohortNoticeKind } from "@repo/app/branches/lib/branch-cohort-transparency";
 import {
@@ -28,9 +30,12 @@ import {
 } from "@repo/app/branches/lib/branch-column-view-model";
 import { branchFiltersAreActive } from "@repo/app/branches/lib/branch-list-state";
 import {
+  type BranchFilters,
   type BranchRow,
   type BranchRowSession,
   BranchRowStatus,
+  DEFAULT_BRANCH_FILTERS,
+  filterBranchRows,
 } from "@repo/app/branches/lib/branch-row";
 import { BRANCH_SAMPLE_ROWS } from "@repo/app/branches/lib/branch-sample-data";
 import {
@@ -38,8 +43,9 @@ import {
   type BranchSortKey,
   sortBranchRows,
 } from "@repo/app/branches/lib/branch-sort-group";
-// ISS-10249: My Tasks owns the recency window's "Show all time" wording.
+import { BRANCHES_REMEMBERED_VIEW } from "@repo/app/branches/lib/branches-remembered-view";
 import { MY_TASKS_RECENCY_SHOW_ALL_LABEL } from "@repo/app/my-tasks/lib/my-tasks-recency-window";
+import { useRememberedView } from "@repo/app/shared/remembered-view/use-remembered-view";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import { CARD_FALLBACK_BREAKPOINT } from "@repo/design-system/lib/column-order";
@@ -48,11 +54,6 @@ import type { Decorator, Meta, StoryObj } from "@storybook/react";
 import { useMemo, useState } from "react";
 import { expect, screen, userEvent, within } from "storybook/test";
 
-// The header cell addressed by COLUMN ID, not accessible name (ISS-6065): the
-// v2 grid puts a resize handle and a column-options button inside the cell,
-// and before ISS-11837 their names were folded into the cell's name in a real
-// browser. The column id does not depend on the header's naming, which is what
-// keeps the absence assertion below able to fail.
 const REPOSITORY_HEADER_SELECTOR =
   '[role="columnheader"][data-column-id="repo"]';
 const STORY_ROW_COUNT = 36;
@@ -63,11 +64,13 @@ const STORY_ROWS = makeStoryRows();
 const SESSIONS_HEADER_SELECTOR = `[role="columnheader"][data-column-id="${BRANCH_SESSIONS_COLUMN_ID}"]`;
 const CONTRIBUTED_LABEL =
   PROVENANCE_RELATIONSHIP_KIND_LABELS[ProvenanceRelationshipKind.Contribution];
+const SESSION_RUNNING_LABEL =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionRunning];
 const SINGLE_CHIP_NAME = new RegExp(
-  `SES-9100 · Riley Demo · Active · ${CONTRIBUTED_LABEL}`
+  `SES-9100 · Riley Demo · ${SESSION_RUNNING_LABEL} · ${CONTRIBUTED_LABEL}`
 );
 const RELATED_CHIP_TITLE = new RegExp(
-  `SES-9101 · Avery Example · Active · ${CONTRIBUTED_LABEL}`
+  `SES-9101 · Avery Example · ${SESSION_RUNNING_LABEL} · ${CONTRIBUTED_LABEL}`
 );
 const SINGLE_ARTIFACT_ID = "0d9c7b5a-3e1f-4a2b-8c6d-4e2f0a8b6c4d";
 const CHIPS_ARTIFACT_ID = "5c1c0a2e-6d1a-4f5b-9c3e-8a1d2f3b4c5d";
@@ -77,9 +80,6 @@ const CAPPED_OVERFLOW_PILL = /^\+[23]$/;
 const LOCAL_ROW_COUNT_CHIP_NAME = /linked sessions for agent\/local-only/;
 const RELATED_SESSIONS_ROWS = makeRelatedSessionsRows();
 const EMPTY_ROW_SELECTOR = `[data-grid-row-id="${emptyRelatedSessionsRow().id}"]`;
-// Selected by the capped row's own id, not its position: the two-chip row's
-// pill also reads `+2` under jsdom, so a positional selector that drifted onto
-// it would pass without ever looking at the capped row.
 const CAPPED_ROW_SELECTOR = `[data-grid-row-id="${cappedRelatedSessionsRow().id}"]`;
 const STORY_ANALYTICS = makeBranchAnalytics({
   activeBranchCount: kpi(BranchKpiState.Available, 19),
@@ -93,9 +93,6 @@ const STORY_ANALYTICS = makeBranchAnalytics({
     },
     activeBranches: completeMetric(19),
     aiSpendUsd: completeMetric(1862),
-    // The field the ratio card selects since ISS-10636; the superseded
-    // `locPerDollar` reaches no tile, so a story setting only that one
-    // would render an absent ratio.
     canonicalLocPerDollar: completeMetric(42.7),
     medianPrSize: completeMetric(384),
     mergeRatePct: completeMetric(73),
@@ -116,13 +113,12 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
+  parameters: { storySweep: { coverageMs: 6000 } },
   render: () => <BranchesListSurfaceV2Story />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
-    await expect(canvas.getByRole("button", { name: "Filter" })).toBeVisible();
-    // The measured wide slot mounts Options alone; compact View appears only
-    // when this surface's content box crosses the card breakpoint.
+    await expect(canvas.getByRole("button", { name: "Filters" })).toBeVisible();
     const optionsTriggers = canvas.getAllByRole("button", {
       hidden: true,
       name: "Options",
@@ -134,19 +130,11 @@ export const Default: Story = {
       canvas.getByRole("combobox", { name: "Rows per page" })
     ).toHaveTextContent("25 / page");
     await expect(canvas.queryByRole("searchbox")).toBeNull();
-    // En dash, which is what BOTH production Branches hosts have always
-    // rendered. This story used to build its OWN readout with an ASCII hyphen —
-    // a sixth expression of the sentence, and the one this assertion was pinned
-    // to. The surface states it now, so the story reads the shipped glyph.
     await expect(canvas.getByRole("status")).toHaveTextContent("1–25 of 36");
     await expect(dataGridRows(canvasElement)).toHaveLength(25);
     await expect(canvas.getByText("agent/branches-v2-0")).toBeVisible();
     await expect(canvas.getByText("agent/branches-v2-1")).toBeVisible();
 
-    // Drive the menu rather than assert it renders: the story owns the real
-    // `useBranchViewState`, so hiding a column has to reach the TABLE for this
-    // to pass, and "Reset view" has to bring it back. That is what the v1
-    // "Columns" assertion used to stand for, on the control that replaced it.
     await expect(
       canvasElement.querySelector(REPOSITORY_HEADER_SELECTOR)
     ).not.toBeNull();
@@ -154,10 +142,6 @@ export const Default: Story = {
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Repository" })
     );
-    // Close the menu BEFORE reading the table. Radix's dropdown is modal and
-    // `aria-hidden`s the page behind it, so a columnheader query taken while it
-    // is open returns null whether or not the toggle ever reached the table —
-    // the assertion below would pass against a toolbar wired to nothing.
     await userEvent.keyboard("{Escape}");
     await expect(
       canvasElement.querySelector(REPOSITORY_HEADER_SELECTOR)
@@ -172,7 +156,6 @@ export const Default: Story = {
   },
 };
 
-/** Compact state: flag-off keeps captured-main cards below the measured boundary. */
 export const CompactWidth: Story = {
   decorators: [CompactWidthDecorator],
   render: () => <BranchesListSurfaceV2Story />,
@@ -205,7 +188,6 @@ export const CompactWidth: Story = {
   },
 };
 
-/** The exact 768px boundary keeps every selected field in a scrolling grid. */
 export const ExpandedAtBoundary: Story = {
   decorators: [ExpandedWidthDecorator],
   render: () => <BranchesListSurfaceV2Story />,
@@ -226,7 +208,6 @@ export const ExpandedAtBoundary: Story = {
   },
 };
 
-/** Grouped narrow rows keep one band open while another is collapsed. */
 export const CompactGrouped: Story = {
   decorators: [CompactWidthDecorator],
   parameters: {
@@ -280,7 +261,6 @@ export const CompactGrouped: Story = {
   },
 };
 
-/** Hidden Status is not promoted, and another hidden body field stays absent. */
 export const CompactHiddenColumns: Story = {
   decorators: [CompactWidthDecorator],
   render: () => <BranchesListSurfaceV2Story />,
@@ -327,12 +307,6 @@ export const Unavailable: Story = {
 
 export const NoBranches: Story = {
   render: () => <BranchesListSurfaceV2Story rows={[]} />,
-  // This mount owns the real `useBranchViewState`, which starts on the bounded
-  // default window — a NARROWING — so zero rows here is honestly "none in this
-  // window", and the story would otherwise be a second copy of `NoMatches`
-  // under a name promising the genuine zero. Reach the genuine zero the way a
-  // reader does: widen the window through the shipped control, which also pins
-  // that the range and the empty state stay in agreement.
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
@@ -350,17 +324,7 @@ export const NoMatches: Story = {
   render: () => <BranchesListSurfaceV2Story forceNoMatches />,
 };
 
-/**
- * ISS-10816 — the `sessions` column with canonical Wrote membership chips ON:
- * one member, several members, an empty population, a description-capped `+N`,
- * and a local row whose producer can state only the count.
- */
 export const RelatedSessions: Story = {
-  parameters: {
-    appCore: {
-      enabledFlags: [BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY],
-    },
-  },
   render: () => <BranchesListSurfaceV2Story rows={RELATED_SESSIONS_ROWS} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -382,10 +346,6 @@ export const RelatedSessions: Story = {
     const emptyValue = emptyRow.querySelector('[data-slot="grid-empty-value"]');
     await expect(emptyValue).toBeInTheDocument();
     await expect(emptyValue).not.toHaveAttribute("title");
-    // The capped row delivered one chip and withheld two. In a browser the
-    // chip fits beside the pill and the pill reads `+2`; under jsdom every
-    // width is 0, so the chip collapses into it and it reads `+3`. Either way
-    // the withheld two are counted, which is the claim.
     const cappedRow =
       canvasElement.querySelector<HTMLElement>(CAPPED_ROW_SELECTOR);
     if (!cappedRow) {
@@ -419,7 +379,7 @@ function BranchesListSurfaceV2Story({
     columnOrder,
     columnWidths,
     hiddenSummaryCards,
-    resetView,
+    remembered,
     setColumnOrder,
     setColumnWidth,
     setDateRange,
@@ -430,20 +390,26 @@ function BranchesListSurfaceV2Story({
     toggleSummaryCard,
     visibleColumns,
   } = useBranchViewState(undefined, true);
+  const { reset: resetView } = useRememberedView(BRANCHES_REMEMBERED_VIEW, {
+    store: remembered.store,
+  });
   const sortedRows = useMemo(
     () => sortBranchRows(rows, sortKey, sortDir),
     [rows, sortKey, sortDir]
   );
-  const {
-    filters,
-    filteredRows,
-    handleFiltersChange,
-    page,
-    pagedRows,
-    setPage,
-    total,
-    totalPages,
-  } = useBranchFilterState(sortedRows, pageSize, undefined, true, STORY_NOW_MS);
+  const [filters, setFilters] = useState<BranchFilters>(DEFAULT_BRANCH_FILTERS);
+  const [page, setPage] = useState(0);
+  const filteredRows = useMemo(
+    () => filterStoryRows(sortedRows, filters),
+    [sortedRows, filters]
+  );
+  const total = filteredRows.length;
+  const totalPages = resolveTotalPages(total, pageSize);
+  const pagedRows = filteredRows.slice(page * pageSize, (page + 1) * pageSize);
+  const handleFiltersChange = (nextFilters: BranchFilters) => {
+    setFilters(nextFilters);
+    setPage(0);
+  };
   const visibleRows = forceNoMatches ? [] : pagedRows;
   const visibleTotal = forceNoMatches ? 0 : total;
   const toolbarProps: BranchesToolbarProps = {
@@ -468,7 +434,6 @@ function BranchesListSurfaceV2Story({
     setSort(column as BranchSortKey, direction as BranchSortDir);
   const summaryBandProps = {
     cohortNotice: { kind: BranchCohortNoticeKind.Hidden, total: visibleTotal },
-    comparisonSuppressedByFilter: false,
     onSummaryRetry: () => undefined,
     summaryAnalyticsErrored: false,
     summaryCards: STORY_ANALYTICS,
@@ -544,11 +509,6 @@ function makeStoryRows(): BranchRow[] {
   });
 }
 
-/**
- * Five rows, one per state the flag-on cell distinguishes: a single chip, two
- * chips, the empty sentinel, a server-capped `+N`, and a local row with no
- * artifact id.
- */
 function makeRelatedSessionsRows(): BranchRow[] {
   const [single, chips, none, capped, local] = makeStoryRows();
   if (!(single && chips && none && capped && local)) {
@@ -634,13 +594,6 @@ function completeMetric(value: number): BranchListMetricValue {
   };
 }
 
-/**
- * The DATA rows of a rendered grid, excluding chrome.
- *
- * ISS-10245 made `navigableHeaderCells` unconditional, so `GridTableV2`'s chrome
- * header row carries `data-grid-row-id` alongside the real rows — as `rows[0]`
- * it has no data cells to click, and in a count it reads as one row too many.
- */
 function dataGridRows(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>("[data-grid-row-id]")].filter(
     (row) => !isGridChromeRowId(row.dataset.gridRowId ?? "")
@@ -689,4 +642,8 @@ function ExpandedWidthDecorator(Story: Parameters<Decorator>[0]) {
 
 function hasBrowserLayout(host: HTMLElement): boolean {
   return host.getBoundingClientRect().width > 0;
+}
+
+function filterStoryRows(rows: BranchRow[], filters: BranchFilters) {
+  return filterBranchRows(rows, filters, { approved: true, now: STORY_NOW_MS });
 }

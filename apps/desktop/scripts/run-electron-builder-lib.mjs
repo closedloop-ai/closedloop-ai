@@ -1,30 +1,5 @@
 // @ts-check
 
-/**
- * ISS-5303 — the macOS signing/notarization secret classification behind
- * `scripts/run-electron-builder.mjs`.
- *
- * The entrypoint stays a thin shell (stat the staged app, spawn
- * electron-builder, propagate the exit code — plus the single ISS-10381 retry
- * below). The decision it makes BEFORE spawning — is this a signed release
- * build, an unsigned local build, or a broken secret configuration we must
- * refuse — lives here, parameterized over an injected env object so it can be
- * driven without touching `process.env`. So does the decision it makes AFTER a
- * failed spawn: whether that failure is the one class worth a second attempt.
- *
- * Why it is a classification and not a boolean: "the signing secrets are all
- * here" and "I cannot tell whether they are here" must not collapse to the same
- * answer. Collapsing them is exactly the failure this guard was written for —
- * a referenced-but-unshared GitHub org secret expands to `""`, electron-builder
- * treats an empty `CSC_LINK` as a certificate path (and dies cryptically) or
- * silently SKIPS notarization, and CI goes green on a DMG Gatekeeper blocks.
- */
-
-/**
- * The five vars the release workflow sets together from org-level secrets.
- * Signing and notarization are one unit: a signed-but-un-notarized DMG is an
- * unusable build, so partial configuration is never "signable".
- */
 export const REQUIRED_MAC_SIGNING_ENV_VARS = Object.freeze([
   "CSC_LINK",
   "CSC_KEY_PASSWORD",
@@ -33,20 +8,6 @@ export const REQUIRED_MAC_SIGNING_ENV_VARS = Object.freeze([
   "APPLE_TEAM_ID",
 ]);
 
-/**
- * Outcome of {@link classifyMacSigningEnv}.
- *
- * - `signed` — all five present and non-empty; the release signing path.
- * - `unsigned` — none of the five defined; the local / ad-hoc build path, where
- *   electron-builder ad-hoc-signs and notarization is skipped BY DESIGN.
- * - `partial` — some defined and non-empty, others entirely absent. Not
- *   signable, and deliberately distinct from `signed`.
- * - `misconfigured` — at least one is defined but empty (or whitespace). This
- *   is the fail-closed case the entrypoint refuses to build on.
- *
- * `misconfigured` outranks the others: an empty-defined var is a broken secret
- * wiring no matter how many of its siblings look fine.
- */
 export const MacSigningMode = Object.freeze({
   Signed: "signed",
   Unsigned: "unsigned",
@@ -145,30 +106,6 @@ function macSigningMode(emptyDefined, absent, configured) {
   return MacSigningMode.Partial;
 }
 
-/**
- * ISS-10381 (PRD-707 FR2) — the transient macOS signing failures a second
- * packaging attempt actually clears.
- *
- * An ALLOWLIST, and that polarity is the whole design. A signing failure this
- * table does not recognise is treated as real and fails on its first, legible
- * error: a bad identity, a revoked certificate and an entitlement mismatch are
- * all permanent, and retrying one buys nothing but eight minutes and a second
- * copy of the same error above the one that matters. A denylist would invert
- * that and retry every failure nobody had thought of yet.
- *
- * The one member is evidenced, not guessed. Scheduled candidate run
- * 34992566918 (2026-09-15) died mid-`codesign --timestamp` on
- * `locale.pak: A timestamp was expected but was not found.` — Apple's timestamp
- * authority refusing for that one request, with the certificate, keychain and
- * entitlements all fine; the 08:00 run the same morning signed the same tree.
- *
- * NOT here, deliberately: the `security set-key-partition-list` keychain-import
- * class PRD-707 FR2 also names. This repo diagnosed its one occurrence
- * (ISS-9161) as a DETERMINISTIC macOS 26.6 behaviour change and fixed it in
- * `patches/app-builder-lib@26.15.3.patch`; `docs/runbooks/desktop-release-failure-triage.md`
- * records that re-dispatching does not clear it. Adding it is one row here if a
- * human decides otherwise.
- */
 const RETRYABLE_MAC_SIGNING_FAILURES = Object.freeze([
   Object.freeze({
     label: "Apple timestamp authority",

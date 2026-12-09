@@ -7,12 +7,6 @@ import {
   restoreDesktopApi,
 } from "./security-tab-desktop-api-fixture";
 
-// Behavioral replacement for the old renderer-logs-static source-text guard:
-// mount the real Desktop App panel, which is where the Security block ships,
-// and assert the
-// SecurityTab wires the desktop API-key IPC (getApiKeyStatus on mount,
-// setApiKey / clearApiKey on the Set / Clear controls).
-
 afterEach(restoreDesktopApi);
 
 describe("Settings Security block API-key controls", () => {

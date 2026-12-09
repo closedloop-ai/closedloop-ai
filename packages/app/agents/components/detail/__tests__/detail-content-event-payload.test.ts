@@ -23,20 +23,12 @@ describe("buildSessionDetailContent event payload serialization", () => {
       })
     );
 
-    // Pin the population FIRST. Without this the negative assertion below is
-    // satisfied by `groups === []`, so a regression that dropped events from
-    // `buildEventData` entirely — or a fixture change that stopped applying
-    // `events` — would leave this test green while the behavior it claims to
-    // pin was gone.
     const timelineEvents = content.eventData.groups.flatMap(
       (group) => group.events
     );
     expect(timelineEvents).toHaveLength(1);
     expect(timelineEvents[0]?.title).toBe("node");
 
-    // The timeline renders summary/metadata/detail only, so no event carries a
-    // pretty-printed copy of its payload — on desktop, where `data` is hydrated
-    // from local SQLite, that was a per-event string nothing read.
     expect(JSON.stringify(content.eventData.groups)).not.toContain(
       PAYLOAD_MARKER
     );

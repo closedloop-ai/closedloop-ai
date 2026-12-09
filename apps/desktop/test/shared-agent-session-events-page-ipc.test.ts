@@ -1,16 +1,3 @@
-/**
- * @file shared-agent-session-events-page-ipc.test.ts
- * @description ISS-9857: the `desktop:shared-agent-sessions:events` channel,
- * driven through the PRODUCTION registrar (`registerSharedSessionAndBranchIpcHandlers`)
- * and the production `withDb` wrapper, so the claims here are about the wiring
- * the renderer actually reaches — not a handler body built beside it.
- *
- * Two sources back the channel. A RECORDING fake pins what the handler hands
- * the source (the clamped limit, the decoded cursor) and what it refuses before
- * the source is reached (a malformed cursor, an untrusted sender, a source
- * without the method). A REAL SQLite store pins the served row shape against
- * the cloud route's mapping, which is the parity the shared panel relies on.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -40,7 +27,6 @@ vi.mock("electron", async () => {
 
 const CHANNEL = SHARED_AGENT_SESSIONS_IPC_CHANNELS.events;
 const SESSION_ID = "events-page-session";
-/** Generous, not a hidden hang: the setup imports the production module graph. */
 const SETUP_TIMEOUT_MS = 300_000;
 
 const CANNED_PAGE: AgentSessionEventsPage = {
@@ -58,7 +44,6 @@ const CANNED_PAGE: AgentSessionEventsPage = {
   nextCursor: "opaque-next",
 };
 
-/** The last row of a served prefix, as the client would mint its first cursor. */
 const PREFIX_TAIL = {
   createdAt: "2026-07-10T00:00:10.000Z",
   externalEventId: "e-10000",
@@ -93,11 +78,6 @@ beforeEach(() => {
   loadSessionEventPage.mockClear();
 });
 
-/**
- * One production registration pass over `syncSource`, returning the channel's
- * registered handler. The only doubles are the trust predicate (a real
- * discriminator over sender identity) and the database it would have reached.
- */
 function registerWith(
   syncSource: AgentSessionSyncSource
 ): IpcMainInvokeHandler {
@@ -140,9 +120,6 @@ describe("ISS-9857: desktop:shared-agent-sessions:events", () => {
 
     assert.deepEqual(page, CANNED_PAGE);
     assert.equal(loadSessionEventPage.mock.calls.length, 1);
-    // The bound reaches the SQL `LIMIT` already clamped to the SHARED ceiling,
-    // so a page is the same size whichever surface served it, and the cursor
-    // reaches the keyset already decoded into its two comparison keys.
     assert.deepEqual(loadSessionEventPage.mock.calls[0]?.[0], {
       sessionId: SESSION_ID,
       after: PREFIX_TAIL,
@@ -168,20 +145,12 @@ describe("ISS-9857: desktop:shared-agent-sessions:events", () => {
       handler(UNTRUSTED_EVENT, { id: SESSION_ID }) as Promise<unknown>
     ).rejects.toThrow(UNTRUSTED_SENDER_ERROR);
 
-    // The discriminator: hoist the handler call above the trust check and this
-    // is the assertion that fails. The positive sibling above, on the SAME spy,
-    // is what makes this zero mean something.
     assert.equal(loadSessionEventPage.mock.calls.length, 0);
   });
 
   test("a malformed cursor answers null without reaching the source", async () => {
     const handler = registerWith(recordingSource());
 
-    // Not base64url, and a decodable-but-partless string: both are cursors no
-    // producer minted, so paging on them would start from a place nobody asked
-    // for. `null` is the one fail-closed answer; the renderer's local source
-    // reads it as not-found (a 404 where the cloud answers 400 — see the
-    // rationale in `shared-agent-session-events-page-read.ts`).
     for (const cursor of ["not a cursor!", "bm9zZXBhcmF0b3I"]) {
       assert.equal(
         await handler(TRUSTED_EVENT, { id: SESSION_ID, cursor }),
@@ -202,8 +171,6 @@ describe("ISS-9857: desktop:shared-agent-sessions:events", () => {
   test("a source without the method answers null", async () => {
     const handler = registerWith({} as AgentSessionSyncSource);
 
-    // An older or fake source keeps its shape; the renderer reads this as "no
-    // continuation" and keeps the end-of-read note exactly as before.
     assert.equal(await handler(TRUSTED_EVENT, { id: SESSION_ID }), null);
   });
 
@@ -234,9 +201,6 @@ describe("ISS-9857: desktop:shared-agent-sessions:events", () => {
         limit: 2,
       })) as AgentSessionEventsPage;
 
-      // The cloud route selects exactly these five columns and maps them to the
-      // same names (`session-events-page-read.ts` in apps/api); the desktop adds
-      // the two local-only text fields the local trace renders from.
       const cloudShape = [
         "externalEventId",
         "agentExternalId",
@@ -279,7 +243,6 @@ describe("ISS-9857: desktop:shared-agent-sessions:events", () => {
         })
       );
 
-      // Replaying the served cursor through the same channel reaches the tail.
       const tail = (await handler(TRUSTED_EVENT, {
         id: SESSION_ID,
         cursor: page.nextCursor,

@@ -2,6 +2,7 @@ import { log } from "@repo/observability/log";
 import {
   DOC_SYNC_CALLBACK_MAX_EDITORS,
   type DocSyncChangeCallback,
+  type DocSyncMention,
 } from "@repo/realtime-contract/doc-sync-internal";
 import { errorCode } from "../storage/error-code";
 
@@ -20,18 +21,12 @@ const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
 const HTTP_PAYLOAD_TOO_LARGE = 413;
 
-/**
- * The API's answers a retry cannot change (PR #9147 review): a body it
- * refuses, and a document it does not have. A 401 is retried, since an STS
- * outage answers it, and so is a 5xx.
- */
 export const TERMINAL_CALLBACK_HTTP_STATUSES: ReadonlySet<number> = new Set([
   HTTP_BAD_REQUEST,
   HTTP_NOT_FOUND,
   HTTP_PAYLOAD_TOO_LARGE,
 ]);
 
-/** A refusal's HTTP status, or the code of what the send threw. */
 export type ChangeCallbackSendResult =
   | { ok: true }
   | { ok: false; httpStatus?: number; code?: string };
@@ -42,37 +37,16 @@ export type SendChangeCallback = (
 
 export type ChangeCallbackQueue = {
   enqueue(callback: DocSyncChangeCallback): void;
-  /**
-   * For shutdown: sends everything pending at once, with no further retries,
-   * and resolves when nothing is pending or in flight, or after `deadlineMs`.
-   * What is still pending or in flight then is logged as dropped.
-   */
   flush(deadlineMs: number): Promise<void>;
 };
 
 type Pending = {
   callback: DocSyncChangeCallback;
   attempts: number;
-  /** Epoch milliseconds before which it is not sent: its retry delay. */
   readyAt: number;
-  /**
-   * Changes that came after `callback` was first sent. A sent callback is
-   * never merged into, so each retry is the same body under the same
-   * `callbackId` (PR #9147 review); this goes out once it settles.
-   */
   successor?: DocSyncChangeCallback;
 };
 
-/**
- * PLN-2200 T-7.4. At most one pending entry per document: a newer callback
- * merges into an unsent one, or waits behind a sent one as its successor.
- * Delivery is FIFO with {@link CHANGE_CALLBACK_CONCURRENCY} sends in flight,
- * never two for one document. A failed send is retried after each of
- * `retryDelaysMs`, then logged; a status in
- * {@link TERMINAL_CALLBACK_HTTP_STATUSES} is logged at once. Past
- * `maxPending`, the oldest pending entry is dropped and logged.
- */
-// lc-debt: in-memory queue loses callbacks on a crash; upgrade path: an outbox table in the doc-sync database drained by this queue
 export function createChangeCallbackQueue({
   send,
   maxPending = DEFAULT_MAX_PENDING_CALLBACKS,
@@ -84,7 +58,6 @@ export function createChangeCallbackQueue({
   retryDelaysMs?: readonly number[];
   now?: () => number;
 }): ChangeCallbackQueue {
-  /** Insertion order is delivery order. */
   const pending = new Map<string, Pending>();
   const inFlight = new Set<string>();
   const idleWaiters = new Set<() => void>();
@@ -139,7 +112,6 @@ export function createChangeCallbackQueue({
         TERMINAL_CALLBACK_HTTP_STATUSES.has(result.httpStatus))
     );
 
-  /** `newer` is what was enqueued while `item` was in flight: never sent. */
   const retry = (
     documentName: string,
     item: Pending,
@@ -250,21 +222,18 @@ export function createChangeCallbackQueue({
   };
 }
 
-/**
- * `newer`'s id and mentions, with both callbacks' sources, editors and change
- * window. Only an unsent callback is merged into, so the id is never one the
- * API has seen.
- */
 function mergeCallbacks(
   older: DocSyncChangeCallback,
   newer: DocSyncChangeCallback
 ): DocSyncChangeCallback {
+  const editorUserIds = [
+    ...new Set([...older.editorUserIds, ...newer.editorUserIds]),
+  ].slice(0, DOC_SYNC_CALLBACK_MAX_EDITORS);
   return {
     ...newer,
+    mentions: remapMentionActors(older, newer, editorUserIds),
     sources: [...new Set([...older.sources, ...newer.sources])],
-    editorUserIds: [
-      ...new Set([...older.editorUserIds, ...newer.editorUserIds]),
-    ].slice(0, DOC_SYNC_CALLBACK_MAX_EDITORS),
+    editorUserIds,
     firstChangedAt:
       Date.parse(older.firstChangedAt) <= Date.parse(newer.firstChangedAt)
         ? older.firstChangedAt
@@ -276,10 +245,6 @@ function mergeCallbacks(
   };
 }
 
-/**
- * At error, except a 404: a document deleted in the app while its callback
- * was pending is a race, not a fault, so it is logged at warn.
- */
 function logFailure(
   documentName: string,
   attempts: number,
@@ -317,4 +282,28 @@ async function sendSafely(
   } catch (error) {
     return { ok: false, code: errorCode(error) };
   }
+}
+
+function remapMentionActors(
+  older: DocSyncChangeCallback,
+  newer: DocSyncChangeCallback,
+  editors: readonly string[]
+): DocSyncMention[] {
+  const actors = new Map<string, string>();
+  for (const callback of [newer, older]) {
+    for (const mention of callback.mentions) {
+      const actor =
+        mention.actorIndex === undefined
+          ? undefined
+          : callback.editorUserIds[mention.actorIndex];
+      if (actor !== undefined) {
+        actors.set(`${mention.kind}:${mention.id}`, actor);
+      }
+    }
+  }
+  return newer.mentions.map(({ actorIndex: _index, ...mention }) => {
+    const actor = actors.get(`${mention.kind}:${mention.id}`);
+    const actorIndex = actor === undefined ? -1 : editors.indexOf(actor);
+    return actorIndex < 0 ? mention : { ...mention, actorIndex };
+  });
 }

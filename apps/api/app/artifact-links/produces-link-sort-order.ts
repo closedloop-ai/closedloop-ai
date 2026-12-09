@@ -4,7 +4,6 @@ import { lockProjectRank } from "@/app/documents/document-sort-order";
 
 const PRODUCES_LINK_RANK_LOCK_NAMESPACE = 9000;
 
-/** Share the project rank lock with placement, then serialize sibling inserts before appending. */
 export async function nextProducesLinkSortOrder(
   tx: TransactionClient,
   organizationId: string,

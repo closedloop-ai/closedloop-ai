@@ -1,18 +1,3 @@
-/**
- * @file transcript-sync-options-coverage.test.ts
- * @description ISS-8730 coverage for `transcript-sync-options.ts`. That module
- * is almost entirely declarations (`Scheduler`, `TranscriptSyncServiceOptions`,
- * the renderer-facing re-exports) — `defaultScheduler` is the ONLY runtime
- * export. These tests pin its current behavior: a thin pass-through onto the
- * global timer functions, used by `TranscriptSyncService` whenever a caller
- * omits `options.scheduler`.
- *
- * Timers are driven with the shared `nodeTestTimers` fake-clock facade
- * (`test/support/node-test-fake-timers.ts`) rather than real waits, per the
- * repo's ban on timing-based assertions; the clock resets in `afterEach`
- * unconditionally, not at the tail of each case, so an assertion failure
- * mid-test can never leak a frozen clock into a later one.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "vitest";
 import { defaultScheduler } from "../src/main/transcript-sync/transcript-sync-options.js";

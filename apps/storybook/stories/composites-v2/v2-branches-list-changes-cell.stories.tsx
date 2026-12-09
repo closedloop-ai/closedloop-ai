@@ -2,11 +2,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 import { BranchCellExamples, branchCellRow } from "./v2-branches-list-cells";
 
-// The Branches list's Changes cell (`BranchChangesBar` through the list's cell
-// renderer): lines added and deleted on the branch, with a bar for their
-// balance. Lines GitHub has not reported show the unavailable value, never 0.
-// The finished list is Surfaces/Artifacts/Branches/Branches List.
-
 const EXAMPLES = [
   {
     state: "Additions and deletions",

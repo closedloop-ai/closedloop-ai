@@ -53,9 +53,6 @@ describe("buildLoopbackRedirectUrl account_created marker (ISS-10913)", () => {
   });
 
   it("omits the param when no creation was observed", () => {
-    // An absent optional field stays absent on the wire — a `0` would be a
-    // claim the page cannot make, and omission is also what an installed
-    // desktop build that predates the param already reads.
     const url = new URL(
       buildLoopbackRedirectUrl("http://127.0.0.1:49152/cb", "c", "s", false)
     );
@@ -102,9 +99,6 @@ describe("buildLoopbackCancelUrl", () => {
   });
 
   it("carries no code, which is what makes an older desktop build settle", () => {
-    // A desktop that predates the `error` param fails its own code-present
-    // check and ends the run as a state mismatch. Wrong wording, but it
-    // RESOLVES — where before it waited out the full sign-in timeout.
     const url = new URL(
       buildLoopbackCancelUrl("http://127.0.0.1:52100/cb", "state-1")
     );

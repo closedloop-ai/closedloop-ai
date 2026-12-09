@@ -11,7 +11,9 @@ import {
 } from "./project-artifact-placement-activity";
 import {
   applyPlacementPlan,
+  movedDescendantCount,
   type PlacementPlan,
+  verifiedArtifactIds,
 } from "./project-artifact-placement-persistence";
 import type { PlacementActivityReceipt } from "./project-artifact-placement-receipt";
 import {
@@ -26,7 +28,6 @@ import {
   snapshotRows,
 } from "./project-artifact-placement-service-support";
 
-/** Write hierarchy, root fields, and their reversible receipt on one transaction. */
 export async function commitProjectArtifactPlacement(
   tx: TransactionClient,
   params: {
@@ -97,8 +98,7 @@ export async function commitProjectArtifactPlacement(
     transactionId,
     affectedArtifactIds: plan.affectedArtifactIds,
     affectedProjectIds: plan.affectedProjectIds,
-    descendantCount:
-      plan.movedArtifactIds.length - plan.sourceArtifactIds.length,
+    descendantCount: movedDescendantCount(plan),
     projectVersions: after.projectVersions,
     placement: plan.placement,
     ...(input.kind === ProjectArtifactPlacementKind.Place
@@ -120,7 +120,7 @@ export async function commitProjectArtifactPlacement(
     },
     afterState: {
       version: 2,
-      rankRows: snapshotRows(new Set(plan.affectedArtifactIds), after),
+      rankRows: snapshotRows(new Set(verifiedArtifactIds(plan)), after),
       movedRootParents: parentIdsSnapshot(
         plan.resultParentIds,
         plan.sourceArtifactIds

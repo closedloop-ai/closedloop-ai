@@ -1,0 +1,28 @@
+[data-slot="skeleton"].paged-list-shimmer,
+.list-loading-shimmer [data-slot="skeleton"] {
+  background-image: linear-gradient(
+    90deg,
+    var(--accent),
+    var(--muted),
+    var(--accent)
+  );
+  background-size: 200% 100%;
+  animation: paged-list-shimmer 1.5s linear infinite;
+}
+
+@keyframes paged-list-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="skeleton"].paged-list-shimmer,
+  .list-loading-shimmer [data-slot="skeleton"] {
+    animation: none;
+  }
+}

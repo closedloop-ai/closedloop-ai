@@ -1,9 +1,13 @@
 import { BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY } from "@repo/api/src/types/branches-list-column-controls-flag";
+import { Priority } from "@repo/api/src/types/common";
 import { LIST_TOOLBAR_FILTER_LABEL } from "@repo/app/shared/components/list-toolbar-copy";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { isGridChromeRowId } from "@repo/design-system/lib/grid-table-v2-chrome-rows";
+import {
+  PRIORITY_LABEL_NONE,
+  PRIORITY_LABELS,
+} from "@repo/design-system/lib/priority-order";
 import {
   cleanup,
   fireEvent,
@@ -14,6 +18,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { openFilterFields } from "../../../shared/test-fixtures/toolbar-popover";
 import { stubResponsiveNarrowViewport } from "../../../test/mocks/responsive-narrow-viewport";
 import {
   BRANCH_NAME_COLUMN_ID,
@@ -24,19 +29,6 @@ import { type BranchRow, BranchRowStatus } from "../../lib/branch-row";
 import { BranchesListSurfaceV2 } from "../branches-list-surface-v2";
 import { branchesListSurfaceV2SummaryPropsFixture } from "./branches-list-surface-v2-props.fixtures";
 import { branchesToolbarPropsFixture } from "./branches-toolbar-props.fixtures";
-
-/**
- * The Branches list's Sort, Group and Filter controls come from its column view
- * model. Sort remains available when the grouping flag is off because the
- * narrow list projects only the Name column header.
- *
- * Every assertion drives the production mount and reads the rendered
- * affordance. Asserting the view model's flags against themselves would be
- * circular; what these prove is that the SHARED components behave differently
- * because of them — a column declaring `isSortable: false` is absent from the
- * Sort menu, the three declared grouping dimensions are the whole Group
- * vocabulary, and picking one actually partitions the rows on screen.
- */
 
 const ROWS: BranchRow[] = [
   branchFixture({
@@ -60,15 +52,11 @@ const ROWS: BranchRow[] = [
   }),
 ];
 
-const RE_ACTIVE_LAST_ACTIVITY_SORT = /^1\.\s*Last active/;
-const RE_SORTED_BY = /^Sorted by/;
+const RE_ACTIVE_STATUS_SORT = /^1\.\s*Status/;
 const RE_REPOSITORY_HEADER = /^Repository/;
 const RE_REPOSITORY_FACET = /repository/i;
 const RE_COLLABORATORS_FACET = /collaborators/i;
 const RE_LINKED_SESSIONS_FACET = /linked sessions/i;
-// Built from the view model, not from the word "Name": the point of the entry
-// is that the grid header and the Sort menu read ONE declaration, so a test
-// spelling the literal would keep passing after they diverged.
 const LEAD_COLUMN_LABEL = branchColumnLabel(BRANCH_NAME_COLUMN_ID);
 const RE_LEAD_HEADER = new RegExp(`^${LEAD_COLUMN_LABEL}`);
 
@@ -87,11 +75,17 @@ const RE_PRIORITY_FACET = new RegExp(PRIORITY_LABEL, "i");
 const COLLABORATORS_LABEL = branchColumnLabel("collaborators");
 const RE_COLLABORATORS_HEADER = new RegExp(`^${COLLABORATORS_LABEL}`);
 const GROUP_BUTTON_NAME = "Group";
-// Visible in the view state, so only the host opt-in can withhold it.
 const VISIBLE_COLUMNS_WITH_PRIORITY = new Set([
   ...VISIBLE_COLUMNS,
   BRANCH_PRIORITY_COLUMN_ID,
 ]);
+const PRIORITY_BANDS = [
+  PRIORITY_LABELS.URGENT,
+  PRIORITY_LABELS.HIGH,
+  PRIORITY_LABELS.LOW,
+  PRIORITY_LABEL_NONE,
+];
+const BAND_NAMES = new Set<string>(PRIORITY_BANDS);
 let restoreViewport: (() => void) | undefined;
 
 afterEach(() => {
@@ -122,19 +116,16 @@ describe.each([false, true])(
       expect(
         screen.getByRole("button", { name: RE_REPOSITORY_HEADER })
       ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: RE_SORTED_BY })
-      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sort" })).toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: GROUP_BUTTON_NAME }) !== null
       ).toBe(flagOn);
     });
 
-    it("keeps narrow-list Sort and gates only Group", async () => {
+    it("keeps Sort in the View menu below 768px and gates only Group", async () => {
       const user = userEvent.setup();
       renderSurface({ compact: true, flagOn });
 
-      expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "1");
       expect(screen.getByRole("button", { name: "View" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "View" }));
       expect(screen.getByText("Sorting", { exact: true })).toBeInTheDocument();
@@ -145,6 +136,18 @@ describe.each([false, true])(
   }
 );
 
+describe("narrow viewport with data columns selected (ISS-14200)", () => {
+  it("keeps every selected column in the grid instead of projecting to Name", () => {
+    renderSurface({ compact: true, flagOn: false });
+
+    const colCount = Number(
+      screen.getByRole("grid").getAttribute("aria-colcount")
+    );
+    expect(colCount).toBeGreaterThan(1);
+    expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(1);
+  });
+});
+
 describe("the Sort menu", () => {
   it("offers the declared sortable columns and withholds the rest", async () => {
     const user = userEvent.setup();
@@ -152,16 +155,12 @@ describe("the Sort menu", () => {
 
     await openCompactSortOptions(user);
 
-    // Present: declared `isSortable: true`.
     expect(
       await withinSortSubmenu().findByRole("menuitem", { name: "Repository" })
     ).toBeInTheDocument();
     expect(
       withinSortSubmenu().getByRole("menuitem", { name: "Linked sessions" })
     ).toBeInTheDocument();
-    // Absent: declared `isSortable: false`. Both are real columns the table
-    // renders and both carry a filter facet, so their absence here can only
-    // come from the sort flag.
     expect(
       withinSortSubmenu().queryByRole("menuitem", { name: COLLABORATORS_LABEL })
     ).toBeNull();
@@ -182,32 +181,34 @@ describe("the Sort menu", () => {
       await withinSortSubmenu().findByRole("menuitem", { name: "Status" })
     );
 
-    // Ascending because the shared menu is at its one-rule cap, so a pick
-    // REPLACES the ordering rather than adding a clause to it.
     expect(onSort).toHaveBeenCalledWith("status", "asc");
   });
 
   it("restores the default ordering when the sort is cleared", async () => {
     const user = userEvent.setup();
     const onSort = vi.fn();
-    renderSurface({ compact: true, flagOn: true, onSort });
+    renderSurface({
+      compact: true,
+      flagOn: true,
+      onSort,
+      sortBy: "status",
+      sortDir: "asc",
+    });
 
     await user.click(screen.getByRole("button", { name: "View" }));
     await user.hover(
-      screen.getByRole("menuitem", { name: RE_ACTIVE_LAST_ACTIVITY_SORT })
+      screen.getByRole("menuitem", { name: RE_ACTIVE_STATUS_SORT })
     );
     await user.click(
       await screen.findByRole("menuitem", { name: "Remove sort" })
     );
 
-    // Not "unsorted": the list is always ordered by something, so clearing
-    // returns to the default a fresh mount has.
     expect(onSort).toHaveBeenCalledWith("lastActivity", "desc");
   });
 });
 
 describe("the Group menu", () => {
-  it("offers exactly the operator's three grouping dimensions", async () => {
+  it("offers exactly the declared grouping dimensions", async () => {
     const user = userEvent.setup();
     renderSurface({ flagOn: true });
 
@@ -217,23 +218,23 @@ describe("the Group menu", () => {
     );
 
     expect(
-      await screen.findByRole("option", { name: "Author" })
+      await screen.findByRole("option", { name: "Owner" })
     ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Author" })).toBeNull();
     expect(
       screen.getByRole("option", { name: "Repository" })
     ).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Status" })).toBeInTheDocument();
     expect(
-      screen.getByRole("option", { name: "PR / review state" })
-    ).toBeInTheDocument();
-    // A column the view model does not declare groupable, and one that is
-    // sortable-and-filterable, so its absence is the group flag alone.
+      screen.queryByRole("option", { name: "PR / review state" })
+    ).toBeNull();
     expect(screen.queryByRole("option", { name: "Changes" })).toBeNull();
   });
 
   it.each([
-    ["Author", ["Alex Rivera", "Blake Chen"]],
+    ["Owner", ["Alex Rivera", "Blake Chen"]],
     ["Repository", ["web", "api"]],
-    ["PR / review state", ["Open", "Merged"]],
+    ["Status", ["Open", "Merged"]],
   ])("partitions the rows when grouped by %s", async (dimension, bands) => {
     renderSurface({ flagOn: true });
 
@@ -242,27 +243,111 @@ describe("the Group menu", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Groups: 1" })).toBeTruthy()
     );
-    // The band's collapse toggle, which only a rendered band emits — the owner
-    // and status CELLS carry the same words, so a text query would pass over an
-    // ungrouped table.
     for (const band of bands) {
       expect(
         screen.getByRole("button", { expanded: true, name: band })
       ).toBeInTheDocument();
     }
-    // Every row still renders: a band is an arrangement, never a filter.
-    // DATA rows only — ISS-10245 made `navigableHeaderCells` unconditional, so
-    // the chrome header and each band's header row carry `data-grid-row-id` too.
     expect(dataRowCount()).toBe(ROWS.length);
+  });
+
+  it("offers Owner, not Author, as a subgroup (ISS-13868)", async () => {
+    const user = userEvent.setup();
+    renderSurface({ flagOn: true });
+
+    await selectPrimaryGrouping("Repository");
+    await user.click(
+      await screen.findByRole("button", { name: "Add subgroup" })
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: "Owner" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Author" })).toBeNull();
+  });
+
+  it.each([false, true])(
+    "offers Priority as a grouping dimension only when the host opts in (%s)",
+    async (optIn) => {
+      const user = userEvent.setup();
+      renderSurface({ flagOn: true, includePriorityColumn: optIn });
+
+      await user.click(screen.getByRole("button", { name: GROUP_BUTTON_NAME }));
+      await user.click(
+        screen.getByRole("combobox", { name: "Primary grouping field" })
+      );
+
+      await screen.findByRole("option", { name: "Repository" });
+      expect(
+        screen.queryByRole("option", { name: PRIORITY_LABEL }) !== null
+      ).toBe(optIn);
+    }
+  );
+
+  it("bands the rows by Priority in rank order (ISS-13913)", async () => {
+    const rows = [
+      branchFixture({ id: "a", priority: Priority.Low }),
+      branchFixture({ id: "b", priority: null }),
+      branchFixture({ id: "c", priority: Priority.High }),
+      branchFixture({ id: "d", priority: Priority.Urgent }),
+    ];
+    renderSurface({
+      allRows: rows,
+      flagOn: true,
+      includePriorityColumn: true,
+      items: rows,
+    });
+
+    await selectPrimaryGrouping(PRIORITY_LABEL);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Groups: 1" })).toBeTruthy()
+    );
+    fireEvent.click(
+      screen.getByRole("combobox", { name: "Primary group order" })
+    );
+    fireEvent.click(await screen.findByRole("option", { name: "Ascending" }));
+
+    await waitFor(() => expect(bandToggleNames()).toEqual(PRIORITY_BANDS));
+    expect(dataRowCount()).toBe(rows.length);
+  });
+
+  it("offers Priority as a subgroup (ISS-13913)", async () => {
+    const user = userEvent.setup();
+    renderSurface({ flagOn: true, includePriorityColumn: true });
+
+    await selectPrimaryGrouping("Repository");
+    await user.click(
+      await screen.findByRole("button", { name: "Add subgroup" })
+    );
+
+    expect(
+      await screen.findByRole("menuitem", { name: PRIORITY_LABEL })
+    ).toBeInTheDocument();
+  });
+
+  it("selects the accessible Status dimension by keyboard", async () => {
+    const user = userEvent.setup();
+    renderSurface({ flagOn: true });
+
+    await user.click(screen.getByRole("button", { name: GROUP_BUTTON_NAME }));
+    screen.getByRole("combobox", { name: "Primary grouping field" }).focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("option", { name: "Status" })).toBeVisible();
+    await user.keyboard("{ArrowDown}{Enter}");
+
+    expect(
+      await screen.findByRole("button", { expanded: true, name: "Open" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { expanded: true, name: "Merged" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { expanded: true, name: "Alex Rivera" })
+    ).toBeNull();
   });
 });
 
 describe("the repository bands", () => {
-  // The repository CELL disambiguates its short name against the whole filtered
-  // corpus (`allRows`), so a band naming itself against the current page alone
-  // says "web" over rows whose own cells read "acme/web" (whitlockk review). The
-  // colliding repository is deliberately OFF this page: on it, the page and the
-  // corpus agree and the bug is invisible.
   it("names a band from the corpus the cells read, not the page in hand", async () => {
     const page = [branchFixture({ id: "a", repo: "acme/web" })];
     const corpus = [...page, branchFixture({ id: "z", repo: "other/web" })];
@@ -283,17 +368,11 @@ describe("the repository bands", () => {
 });
 
 describe("the group level's options", () => {
-  // Every Branches grouping dimension is cut FROM the rows being banded, so no
-  // band exists outside them for "Show empty groups" to reveal and
-  // `groupBranchRows` has nothing to materialize. Offering the action would
-  // flip a checked state the table can never answer (whitlockk review).
   it("withholds the empty-group action the resolver cannot honour", async () => {
     renderSurface({ flagOn: true });
 
-    await selectPrimaryGrouping("Author");
+    await selectPrimaryGrouping("Owner");
 
-    // The level editor IS rendered — so the absence below is the opt-out and
-    // not a group menu that never opened.
     expect(
       await screen.findByRole("combobox", { name: "Primary group order" })
     ).toBeInTheDocument();
@@ -304,8 +383,6 @@ describe("the group level's options", () => {
 });
 
 describe("the column headers", () => {
-  // The grid's own header contract reads the SAME declaration the toolbar does,
-  // so a column cannot be clickable in one place and absent from the other.
   it("makes a declared-sortable header clickable and leaves the rest inert", () => {
     renderSurface({ flagOn: false });
 
@@ -318,9 +395,6 @@ describe("the column headers", () => {
     expect(screen.getByText("Collaborators")).toBeInTheDocument();
   });
 
-  // The LEAD column is in the view model like any other (davetho review), so
-  // its header wording and its ordering come from the same entry the Sort menu
-  // reads rather than from a literal beside the grid's geometry.
   it("orders the lead header by the key its view-model entry declares", async () => {
     const user = userEvent.setup();
     const onSort = vi.fn();
@@ -328,8 +402,6 @@ describe("the column headers", () => {
 
     await user.click(screen.getByRole("button", { name: RE_LEAD_HEADER }));
 
-    // The KEY is the contract here; the direction is the grid's own toggle rule,
-    // which this entry does not own.
     expect(onSort.mock.calls[0]?.[0]).toBe(BRANCH_NAME_COLUMN_ID);
   });
 });
@@ -339,32 +411,21 @@ describe("the filter popover", () => {
     const user = userEvent.setup();
     renderSurface({ flagOn: true });
 
-    await user.click(
-      screen.getByRole("button", { name: LIST_TOOLBAR_FILTER_LABEL })
-    );
+    await openFilterFields(user, LIST_TOOLBAR_FILTER_LABEL);
 
     expect(
       await screen.findByRole("menuitem", { name: RE_REPOSITORY_FACET })
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("menuitem", { name: RE_COLLABORATORS_FACET })
-    ).toBeInTheDocument();
-    // `sessions` is the counterfactual for the DECLARATION: the Sort menu
-    // offers it above and the popover must not, because the column declares
-    // `isFilterable: false`. The admission RULE that reads that flag is
-    // exercised causally in `branch-column-view-model.test.ts`, which feeds it
-    // a facet no column declares.
+      screen.queryByRole("menuitem", { name: RE_COLLABORATORS_FACET })
+    ).toBe(null);
     expect(
       screen.queryByRole("menuitem", { name: RE_LINKED_SESSIONS_FACET })
     ).toBe(null);
   });
 });
 
-// ISS-10332 (#7762 review): a source that cannot write a `priority` (an older
-// Desktop build's local store) does not opt in, and must offer the column nowhere.
 describe("the Priority column", () => {
-  // Both flag states: with the column controls off, the Filter popover is not
-  // narrowed by the view model, so the facet's own withholding is what counts.
   it.each([false, true])(
     "is offered nowhere on a mount that does not opt in (column controls %s)",
     async (flagOn) => {
@@ -418,10 +479,6 @@ describe("the Priority column", () => {
   });
 });
 
-/**
- * Opens the Columns picker, the Filter popover and (when the column controls
- * render one) the Sort menu in turn, reporting whether each offers Priority.
- */
 async function priorityMenuEntries(
   user: ReturnType<typeof userEvent.setup>
 ): Promise<Record<string, boolean>> {
@@ -432,12 +489,11 @@ async function priorityMenuEntries(
     screen.queryByRole("menuitem", { name: PRIORITY_LABEL }) !== null;
   await user.keyboard("{Escape}");
 
-  await user.click(
-    screen.getByRole("button", { name: LIST_TOOLBAR_FILTER_LABEL })
-  );
+  await openFilterFields(user, LIST_TOOLBAR_FILTER_LABEL);
   await screen.findByRole("menuitem", { name: RE_REPOSITORY_FACET });
   entries.filterFacet =
     screen.queryByRole("menuitem", { name: RE_PRIORITY_FACET }) !== null;
+  await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
 
   return entries;
@@ -451,15 +507,11 @@ async function selectPrimaryGrouping(dimension: string): Promise<void> {
   fireEvent.click(await screen.findByRole("option", { name: dimension }));
 }
 
-/**
- * The wide cluster's Sort trigger, named for the ordering the list already has
- * — Branches is never unsorted, so the trigger never reads a bare "Sort".
- */
 async function openCompactSortOptions(
   user: ReturnType<typeof userEvent.setup>
 ): Promise<void> {
   await user.click(screen.getByRole("button", { name: "View" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Sort by" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Add sort" }));
 }
 
 function withinSortSubmenu() {
@@ -479,6 +531,8 @@ function renderSurface({
   includePriorityColumn,
   items = ROWS,
   onSort = () => undefined,
+  sortBy = "lastActivity",
+  sortDir = "desc",
   visibleColumns = VISIBLE_COLUMNS,
 }: {
   allRows?: BranchRow[];
@@ -487,6 +541,8 @@ function renderSurface({
   includePriorityColumn?: boolean;
   items?: BranchRow[];
   onSort?: (column: string, direction: "asc" | "desc") => void;
+  sortBy?: string;
+  sortDir?: "asc" | "desc";
   visibleColumns?: Set<string>;
 }) {
   if (compact) {
@@ -496,12 +552,7 @@ function renderSurface({
   return render(
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: flagOn
-          ? [
-              BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY,
-              GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-            ]
-          : [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+        enabledFlags: flagOn ? [BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY] : [],
       })}
     >
       <BranchesListSurfaceV2
@@ -520,8 +571,8 @@ function renderSurface({
         onSort={onSort}
         page={0}
         pageSize={25}
-        sortBy="lastActivity"
-        sortDir="desc"
+        sortBy={sortBy}
+        sortDir={sortDir}
         {...branchesListSurfaceV2SummaryPropsFixture()}
         toolbar={branchesToolbarPropsFixture({
           rows: allRows,
@@ -562,7 +613,13 @@ function branchFixture(over: Partial<BranchRow>): BranchRow {
   };
 }
 
-/** The DATA rows, excluding the grid's chrome header and band header rows. */
+function bandToggleNames(): string[] {
+  return screen
+    .getAllByRole("button", { expanded: true })
+    .map((button) => button.textContent?.trim() ?? "")
+    .filter((name) => BAND_NAMES.has(name));
+}
+
 function dataRowCount(): number {
   return [
     ...document.querySelectorAll<HTMLElement>("[data-grid-row-id]"),

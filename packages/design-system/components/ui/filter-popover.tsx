@@ -11,14 +11,18 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from "@closedloop-ai/design-system/components/ui/dropdown-menu";
 import { useHeldMenuOptions } from "@closedloop-ai/design-system/hooks/use-held-menu-options";
 import { cn } from "@closedloop-ai/design-system/lib/utils";
 import {
   CheckIcon,
-  SearchIcon,
-  XIcon,
+  ChevronDownIcon,
+  ListFilterIcon,
+  PlusIcon,
 } from "lucide-react";
+import { Button } from "@closedloop-ai/design-system/components/ui/button";
+import { Popover } from "@closedloop-ai/design-system/components/ui/popover";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import {
   getInitials,
@@ -30,7 +34,13 @@ import {
   FilterOptionContent,
   FilterRow,
 } from "./internal/filter-option-row";
-import { FilterPopoverTrigger } from "./internal/filter-popover-trigger";
+import {
+  FilterPanelSearch,
+  FilterTextSearch,
+  type QuickFilterChip,
+  QuickFilterChips,
+  SubMenuSearch,
+} from "./internal/filter-panel-parts";
 import {
   isFilterMenuGroupActive,
   RangeFilterContent,
@@ -38,6 +48,7 @@ import {
 } from "./filter-range-submenu";
 import {
   TABLE_DATE_PRESET_LABELS,
+  TABLE_FILTER_DEFAULT_LABELS,
   TableDateFilterField,
   TableDatePreset,
   type FilterMenuGroup,
@@ -48,8 +59,13 @@ import {
   type TableFiltersController,
   type TableFiltersViewModel,
 } from "./table-filters";
+import {
+  TableToolbarPopoverContent,
+  TableToolbarPopoverTrigger,
+} from "./table-toolbar-popover";
 
 export {
+  TABLE_FILTER_DEFAULT_LABELS,
   TableDateFilterField,
   TableDatePreset,
   type FilterMenuGroup,
@@ -65,23 +81,10 @@ type FilterPopoverProps<
 > = {
   controller: TableFiltersController<TStatus, TPriority>;
   viewModel: TableFiltersViewModel<TStatus, TPriority>;
-  /** Optional controlled open state, useful when a table header delegates into this menu. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /**
-   * Optional Asana-style clear action rendered beside the active trigger.
-   * Opt-in: supplying it is also what turns on the tinted active trigger, so a
-   * toolbar that does not ask for the affordance keeps the plain outline
-   * trigger it has today.
-   */
   onClear?: () => void;
-  /**
-   * Optional free-text filter rendered as a search field at the top of the
-   * menu. Filters the underlying table by text — independent of the facet
-   * filters below it.
-   */
   textFilter?: TableTextFilter;
-  /** Preserve a host's existing range-menu behavior while using this filter family. */
   renderRangeSubmenu?: (
     group: FilterRangeGroup,
     clearLabel: string
@@ -92,28 +95,6 @@ export type TableTextFilter = {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
-};
-
-const DEFAULT_LABELS: Required<TableFilterLabels> = {
-  filterButton: "Filter",
-  filterSearchPlaceholder: "Filter...",
-  clearAll: "Clear all",
-  clear: "Clear",
-  loading: "Loading...",
-  loadError: "Could not load members",
-  noTags: "No tags created yet",
-  addFilter: "Add filter",
-  assignToMe: "Assigned to me",
-  hideCompletedItems: "Hide completed items",
-  favoritesOnly: "My Favorites",
-  assignee: "Assignee",
-  status: "Status",
-  priority: "Priority",
-  dates: "Dates",
-  createdDate: "Date Created",
-  updatedDate: "Updated Date",
-  tags: "Tags",
-  unassigned: "Unassigned",
 };
 
 const DEFAULT_DATE_PRESETS: TableFilterDatePresetOption[] = [
@@ -145,11 +126,6 @@ export function FilterPopover<
     onOpenChange?.(nextOpen);
   };
   const labels = useLabels(viewModel.labels);
-  // Count of applied filters: when generic facet groups drive the menu, count
-  // the groups that are active (an options facet with a selection, or a range
-  // facet with either bound set); otherwise one per active facet category
-  // (activeChips mirrors isAnyFilterActive). Plus the in-menu text search when
-  // it has input.
   const facetFilterCount = viewModel.facetGroups
     ? viewModel.facetGroups.filter(isFilterMenuGroupActive).length
     : controller.activeChips.length;
@@ -161,19 +137,53 @@ export function FilterPopover<
     ((textFilter?.value ?? "").length > 0 ? 1 : 0);
 
   return (
-    <DropdownMenu onOpenChange={setOpen} open={open}>
-      <FilterPopoverTrigger
-        filterCount={filterCount}
-        label={labels.filterButton}
+    <Popover onOpenChange={setOpen} open={open}>
+      <TableToolbarPopoverTrigger
+        active={filterCount > 0}
+        aria-label={labels.filterButton}
+        count={filterCount}
+        clearLabel="Clear filters"
+        icon={<ListFilterIcon />}
         onClear={onClear}
-      />
-      <FilterMenuContent
-        controller={controller}
-        renderRangeSubmenu={renderRangeSubmenu}
-        textFilter={textFilter}
-        viewModel={viewModel}
-      />
-    </DropdownMenu>
+      >
+        {labels.filterButton}
+      </TableToolbarPopoverTrigger>
+      <TableToolbarPopoverContent
+        align="start"
+        clearLabel={labels.clear}
+        onClear={filterCount > 0 ? onClear : undefined}
+        title={labels.filterButton}
+      >
+        {textFilter ? (
+          <FilterPanelSearch
+            onChange={textFilter.onChange}
+            placeholder={textFilter.placeholder ?? labels.filterSearchPlaceholder}
+            value={textFilter.value}
+          />
+        ) : null}
+        <QuickFilterChips
+          chips={quickFilterChips(controller, viewModel, labels)}
+          heading={QUICK_FILTERS_HEADING}
+        />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button className="justify-start" size="sm" variant="ghost">
+              <PlusIcon />
+              {labels.addFilter}
+              <ChevronDownIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-52">
+            <FilterFieldItems
+              controller={controller}
+              labels={labels}
+              renderRangeSubmenu={renderRangeSubmenu}
+              viewModel={viewModel}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TableToolbarPopoverContent>
+    </Popover>
   );
 }
 
@@ -187,48 +197,9 @@ export function FilterMenuContent<
   renderRangeSubmenu,
 }: FilterPopoverProps<TStatus, TPriority>) {
   const labels = useLabels(viewModel.labels);
-  const {
-    filters,
-    toggleAssignee,
-    toggleAssignToMe,
-    toggleHideCompletedItems,
-    toggleFavoritesOnly,
-    toggleStatus,
-    togglePriority,
-    setDateFilter,
-    toggleTag,
-  } = controller;
-
-  const assigneeTotal = filters.assigneeIds.length;
-  const statusTotal = filters.statuses.length;
-  const priorityTotal = filters.priorities.length;
-  const datePresetOptions = viewModel.datePresets ?? DEFAULT_DATE_PRESETS;
-  const tagOptions = viewModel.tagOptions ?? [];
-  const showTags = viewModel.showTags ?? tagOptions.length > 0;
-
-  if (viewModel.facetGroups) {
-    return (
-      <DropdownMenuContent align="start" className="w-52">
-        {textFilter && (
-          <FilterTextSearch
-            onChange={textFilter.onChange}
-            placeholder={
-              textFilter.placeholder ?? labels.filterSearchPlaceholder
-            }
-            value={textFilter.value}
-          />
-        )}
-        <DropdownMenuGroup>
-          <FacetGroupItems
-            clearLabel={labels.clear}
-            groups={viewModel.facetGroups}
-            renderRangeSubmenu={renderRangeSubmenu}
-            searchPlaceholder={labels.filterSearchPlaceholder}
-          />
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    );
-  }
+  const quickChips = viewModel.facetGroups
+    ? []
+    : quickFilterChips(controller, viewModel, labels);
 
   return (
     <DropdownMenuContent align="start" className="w-52">
@@ -239,61 +210,72 @@ export function FilterMenuContent<
           value={textFilter.value}
         />
       )}
-      {!viewModel.hideQuickToggles && (
-      <>
+      {quickChips.length > 0 ? (
+        <>
+          <DropdownMenuGroup>
+            {quickChips.map((chip) => (
+              <DropdownMenuItem
+                key={chip.id}
+                onSelect={(event) => {
+                  event.preventDefault();
+                  chip.onToggle();
+                }}
+              >
+                {chip.leading}
+                <span className={cn(chip.pressed && "font-medium")}>
+                  {chip.label}
+                </span>
+                {chip.pressed && <CheckIcon className="ml-auto size-4" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+        </>
+      ) : null}
+      <FilterFieldItems
+        controller={controller}
+        labels={labels}
+        renderRangeSubmenu={renderRangeSubmenu}
+        viewModel={viewModel}
+      />
+    </DropdownMenuContent>
+  );
+}
+
+function FilterFieldItems<
+  TStatus extends string = string,
+  TPriority extends string = string,
+>({
+  controller,
+  labels,
+  renderRangeSubmenu,
+  viewModel,
+}: Pick<
+  FilterPopoverProps<TStatus, TPriority>,
+  "controller" | "renderRangeSubmenu" | "viewModel"
+> & {
+  labels: Required<TableFilterLabels>;
+}) {
+  const { filters, toggleStatus, togglePriority, toggleTag } = controller;
+  const datePresetOptions = viewModel.datePresets ?? DEFAULT_DATE_PRESETS;
+  const tagOptions = viewModel.tagOptions ?? [];
+  const showTags = viewModel.showTags ?? tagOptions.length > 0;
+
+  if (viewModel.facetGroups) {
+    return (
       <DropdownMenuGroup>
-        {!viewModel.hideAssignee && viewModel.currentUser && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault();
-              toggleAssignToMe();
-            }}
-          >
-            <PersonAvatar
-              avatarUrl={viewModel.currentUser.avatarUrl}
-              className="size-[18px] shrink-0"
-              fallbackClassName="text-[9px]"
-              initials={getInitials(viewModel.currentUser.name)}
-              name={viewModel.currentUser.name}
-            />
-            <span className={cn(filters.assignToMe && "font-medium")}>
-              {labels.assignToMe}
-            </span>
-            {filters.assignToMe && <CheckIcon className="ml-auto size-4" />}
-          </DropdownMenuItem>
-        )}
-        {!viewModel.hideCompletedToggle && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault();
-              toggleHideCompletedItems();
-            }}
-          >
-            <span className={cn(filters.hideCompletedItems && "font-medium")}>
-              {labels.hideCompletedItems}
-            </span>
-            {filters.hideCompletedItems && (
-              <CheckIcon className="ml-auto size-4" />
-            )}
-          </DropdownMenuItem>
-        )}
-        {!viewModel.hideFavoritesToggle && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault();
-              toggleFavoritesOnly();
-            }}
-          >
-            <span className={cn(filters.favoritesOnly && "font-medium")}>
-              {labels.favoritesOnly}
-            </span>
-            {filters.favoritesOnly && <CheckIcon className="ml-auto size-4" />}
-          </DropdownMenuItem>
-        )}
+        <FacetGroupItems
+          clearLabel={labels.clear}
+          groups={viewModel.facetGroups}
+          renderRangeSubmenu={renderRangeSubmenu}
+          searchPlaceholder={labels.filterSearchPlaceholder}
+        />
       </DropdownMenuGroup>
-      <DropdownMenuSeparator />
-      </>
-      )}
+    );
+  }
+
+  return (
+    <>
       <DropdownMenuGroup>
         {!viewModel.hideAssignee && (
           <AssigneeSubmenu
@@ -303,7 +285,7 @@ export function FilterMenuContent<
           />
         )}
         <OptionsSubmenu
-          count={statusTotal}
+          count={filters.statuses.length}
           label={labels.status}
           options={viewModel.statusOptions}
           searchPlaceholder={labels.filterSearchPlaceholder}
@@ -313,7 +295,7 @@ export function FilterMenuContent<
         />
         {!viewModel.hidePriority && (
           <OptionsSubmenu
-            count={priorityTotal}
+            count={filters.priorities.length}
             label={labels.priority}
             options={viewModel.priorityOptions}
             searchPlaceholder={labels.filterSearchPlaceholder}
@@ -349,7 +331,7 @@ export function FilterMenuContent<
           </DropdownMenuGroup>
         </>
       ) : null}
-    </DropdownMenuContent>
+    </>
   );
 }
 
@@ -596,18 +578,6 @@ export function OptionsFilterContent<TValue extends string>({
   const [search, setSearch] = useState("");
   const heldOptions = useHeldMenuOptions(options);
 
-  // A facet with zero options renders a disabled explanatory row instead of a
-  // bare search box, mirroring the built-in tags submenu — "nothing to filter
-  // by", not broken/loading. Only when the host supplied a message; otherwise
-  // keep the prior (empty) behavior for callers that never pass one.
-  //
-  // Gated on the LIVE list, not the held one: the held list is monotonic, so
-  // reading it here would make the empty row unreachable for the rest of an open
-  // session once any option had been seen, leaving a facet that genuinely
-  // emptied out showing stale rows that no longer exist. Holding rows through a
-  // narrowing list is the point; claiming a facet still has rows when it has
-  // none is the UI lying. This does not give the churn back — a live list that
-  // has gone empty has no row left worth protecting a click for.
   if (options.length === 0 && emptyLabel) {
     return <DropdownMenuItem disabled>{emptyLabel}</DropdownMenuItem>;
   }
@@ -650,10 +620,6 @@ export function OptionsFilterContent<TValue extends string>({
   );
 }
 
-/**
- * Direct controls for one host-defined facet. Used by column header menus,
- * where the surrounding Filter submenu is already provided by the grid.
- */
 export function FilterGroupContent({
   clearLabel = "Clear",
   group,
@@ -814,75 +780,10 @@ function TagsSubmenu({
   );
 }
 
-function FilterTextSearch({
-  value,
-  onChange,
-  placeholder,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-}) {
-  return (
-    <>
-      <div className="flex items-center gap-2 px-2 py-1.5">
-        <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <input
-          aria-label={placeholder || "Search"}
-          className="h-5 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => event.stopPropagation()}
-          placeholder={placeholder}
-          type="text"
-          value={value}
-        />
-        {value && (
-          <button
-            aria-label="Clear search"
-            className="-mr-1 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-            onClick={() => onChange("")}
-            type="button"
-          >
-            <XIcon className="size-4" />
-          </button>
-        )}
-      </div>
-      <DropdownMenuSeparator />
-    </>
-  );
-}
-
-function SubMenuSearch({
-  value,
-  onChange,
-  placeholder,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-}) {
-  return (
-    <>
-      <div className="px-2 pt-0.5 pb-1.5">
-        <input
-          aria-label={placeholder || "Search"}
-          className="h-6 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => event.stopPropagation()}
-          placeholder={placeholder}
-          type="text"
-          value={value}
-        />
-      </div>
-      <DropdownMenuSeparator className="mt-0 mb-1" />
-    </>
-  );
-}
-
 function useLabels(labels?: TableFilterLabels): Required<TableFilterLabels> {
   return useMemo(
     () => ({
-      ...DEFAULT_LABELS,
+      ...TABLE_FILTER_DEFAULT_LABELS,
       ...labels,
     }),
     [labels]
@@ -890,13 +791,6 @@ function useLabels(labels?: TableFilterLabels): Required<TableFilterLabels> {
 }
 
 
-/**
- * The tag rows, shared by the built-in Tags submenu and the standalone
- * `TagsFilterContent` chip popover so the hold cannot be wired into one and
- * forgotten in the other. Held for the same reason the facet options are: both
- * render portalled, keyed-by-id rows fed from the same churning query data, so
- * a tag leaving the live list mid-click detaches the row under the pointer.
- */
 function TagRows({
   emptyLabel,
   options,
@@ -910,7 +804,6 @@ function TagRows({
 }) {
   const heldOptions = useHeldMenuOptions(options);
 
-  // Live list, not the held one — see the note in `OptionsFilterContent`.
   if (options.length === 0) {
     return <DropdownMenuItem disabled>{emptyLabel}</DropdownMenuItem>;
   }
@@ -931,3 +824,55 @@ function TagRows({
     </>
   );
 }
+
+function quickFilterChips<
+  TStatus extends string = string,
+  TPriority extends string = string,
+>(
+  controller: TableFiltersController<TStatus, TPriority>,
+  viewModel: TableFiltersViewModel<TStatus, TPriority>,
+  labels: Required<TableFilterLabels>
+): QuickFilterChip[] {
+  if (viewModel.facetGroups || viewModel.hideQuickToggles) {
+    return [];
+  }
+  const { filters } = controller;
+  const chips: QuickFilterChip[] = [];
+  const currentUser = viewModel.currentUser;
+  if (!viewModel.hideAssignee && currentUser) {
+    chips.push({
+      id: "assign-to-me",
+      label: labels.assignToMe,
+      leading: (
+        <PersonAvatar
+          avatarUrl={currentUser.avatarUrl}
+          className="size-[18px] shrink-0"
+          fallbackClassName="text-[9px]"
+          initials={getInitials(currentUser.name)}
+          name={currentUser.name}
+        />
+      ),
+      onToggle: controller.toggleAssignToMe,
+      pressed: filters.assignToMe,
+    });
+  }
+  if (!viewModel.hideCompletedToggle) {
+    chips.push({
+      id: "hide-completed",
+      label: labels.hideCompletedItems,
+      onToggle: controller.toggleHideCompletedItems,
+      pressed: filters.hideCompletedItems,
+    });
+  }
+  if (!viewModel.hideFavoritesToggle) {
+    chips.push({
+      id: "favorites-only",
+      label: labels.favoritesOnly,
+      onToggle: controller.toggleFavoritesOnly,
+      pressed: filters.favoritesOnly,
+    });
+  }
+  return chips;
+}
+
+const QUICK_FILTERS_HEADING = "Quick filters";

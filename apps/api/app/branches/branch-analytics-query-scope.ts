@@ -19,6 +19,7 @@ type BranchAnalyticsQueryFieldScope =
 const BRANCH_ANALYTICS_QUERY_FIELD_SCOPES = {
   limit: BranchAnalyticsQueryFieldScope.NonScope,
   offset: BranchAnalyticsQueryFieldScope.NonScope,
+  offsetCursor: BranchAnalyticsQueryFieldScope.NonScope,
   pageMode: BranchAnalyticsQueryFieldScope.NonScope,
   startDate: BranchAnalyticsQueryFieldScope.DateWindow,
   endDate: BranchAnalyticsQueryFieldScope.DateWindow,
@@ -32,7 +33,6 @@ const BRANCH_ANALYTICS_QUERY_FIELD_SCOPES = {
   [BRANCH_SESSION_PRESENCE_PARAM]: BranchAnalyticsQueryFieldScope.NonScope,
   names: BranchAnalyticsQueryFieldScope.ProjectionFilter,
   owners: BranchAnalyticsQueryFieldScope.ProjectionFilter,
-  collaborators: BranchAnalyticsQueryFieldScope.ProjectionFilter,
   statuses: BranchAnalyticsQueryFieldScope.ProjectionFilter,
   pullRequests: BranchAnalyticsQueryFieldScope.ProjectionFilter,
   lastActiveRanges: BranchAnalyticsQueryFieldScope.ProjectionFilter,
@@ -43,9 +43,9 @@ const BRANCH_ANALYTICS_QUERY_FIELD_SCOPES = {
     BranchAnalyticsQueryFieldScope.RowDerivedProjectionFilter,
   [BRANCH_LOC_MAX_PARAM]:
     BranchAnalyticsQueryFieldScope.RowDerivedProjectionFilter,
-  // Summary-card analytics is order-insensitive; sort must not force row projection.
   sortKey: BranchAnalyticsQueryFieldScope.NonScope,
   sortDir: BranchAnalyticsQueryFieldScope.NonScope,
+  listSnapshot: BranchAnalyticsQueryFieldScope.NonScope,
 } satisfies Record<keyof BranchListQuery, BranchAnalyticsQueryFieldScope>;
 
 const SERVER_ANALYTICS_DIRECT_BLOCKING_SCOPES: ReadonlySet<BranchAnalyticsQueryFieldScope> =
@@ -58,7 +58,6 @@ const branchAnalyticsQueryFields = Object.keys(
   BRANCH_ANALYTICS_QUERY_FIELD_SCOPES
 ) as (keyof BranchListQuery)[];
 
-/** True when server analytics can use candidate order without row projection. */
 export function canUseCandidateOrderForServerAnalytics(
   query: BranchListQuery
 ): boolean {

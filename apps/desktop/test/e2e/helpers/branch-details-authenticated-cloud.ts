@@ -8,7 +8,10 @@ import {
 } from "node:http";
 import path from "node:path";
 import { type ElectronApplication, expect } from "@playwright/test";
-import { CollaboratorArtifactType } from "@repo/api/src/types/artifact-collaborators.ts";
+import {
+  type ArtifactCollaboratorBatchResponse,
+  CollaboratorArtifactType,
+} from "@repo/api/src/types/artifact-collaborators.ts";
 import type {
   BranchAnalytics,
   BranchListResponse,
@@ -46,7 +49,12 @@ import {
   HISTORICAL_PR,
   timingIncompleteDetailFor,
 } from "../../../../../e2e/helpers/branch-details-comprehensive-data";
+import { makeListResponse } from "../../../../../e2e/helpers/branches-surface-fixtures";
 import { evaluateElectronSynchronously } from "./evaluate-electron-synchronously";
+import {
+  type FakeComputeTargetRegister,
+  routeUnmodeledComputeTargetRegister,
+} from "./fake-compute-target-register";
 
 export const AUTHENTICATED_ACCESS_TOKEN = "desktop-branch-details-access-token";
 const REFRESH_TOKEN = "desktop-branch-details-refresh-token";
@@ -56,7 +64,7 @@ export const AUTHENTICATED_ORGANIZATION_ID =
   "desktop-branch-details-organization";
 const TOKEN_EXPIRY = "2027-08-07T00:00:00.000Z";
 export const AUTHENTICATED_GATEWAY_ID = "44734473-4473-4473-8473-447344734473";
-/** Closed fixture IDs used to prove a repeated-ID Cloud batch over the launched IPC bridge. */
+
 export const CLOUD_COLLABORATOR_ARTIFACT_IDS = [
   "55555555-5555-4555-8555-555555555551",
   "55555555-5555-4555-8555-555555555552",
@@ -76,36 +84,28 @@ export type AuthenticatedBranchCloudServer = {
 };
 
 type AuthenticatedBranchCloudServerOptions = {
-  /** Optional authenticated Branches analytics response for complete-page coverage. */
+  collaboratorsFactory?: (
+    artifactType: CollaboratorArtifactType,
+    artifactIds: readonly string[]
+  ) => ArtifactCollaboratorBatchResponse;
+
   analyticsFactory?: () => BranchAnalytics;
-  /** Overrides only successful detail payloads; timingIncomplete takes precedence. */
+
   detailFactory?: (pullRequestNumber: number) => BranchPageDetail;
-  /** Projects a successful detail after the selected fixture variant resolves. */
+
   detailProjector?: (detail: BranchPageDetail) => BranchPageDetail;
-  /** Optional authenticated Branches List response for launched-list coverage. */
+
   listFactory?: () => BranchListResponse;
-  /** Repositories exposed with complete default-branch authority. */
+
   repositoryFullNames?: readonly string[];
   timingIncomplete?: boolean;
   traceFactory?: () => BranchTraceResponse;
-  /**
-   * Routes the calling spec owns that are NOT the Branches surface — the tag
-   * reads and writes a Branches row's tag cell issues, for instance. Return
-   * `true` once the response has been written.
-   *
-   * Consulted after the session handshake and BEFORE the GET-only rejection
-   * below, because a spec asserting a mutation needs its POST/PATCH answered
-   * rather than 404'd. Keeping it here, instead of standing up a second server
-   * per spec, keeps ONE origin minting the session for
-   * {@link AUTHENTICATED_ACCESS_TOKEN} (see {@link routeDesktopSessionRefresh}).
-   */
+
   extraRoutes?: (request: IncomingMessage, response: ServerResponse) => boolean;
+
+  computeTargetRegister?: FakeComputeTargetRegister;
 };
 
-/**
- * Encrypts a first-party Desktop session with Electron safeStorage so the next
- * app launch restores through the production refresh-token/session lane.
- */
 export async function seedAuthenticatedDesktopSession(
   app: ElectronApplication,
   userDataDir: string
@@ -114,7 +114,7 @@ export async function seedAuthenticatedDesktopSession(
   const privateKeyPkcs8Pem = privateKey
     .export({ format: "pem", type: "pkcs8" })
     .toString();
-  // Settle the startup context before writing each encrypted fixture file once.
+
   let encrypted!: { session: string; signingKey: string };
   await expect(async () => {
     encrypted = await evaluateElectronSynchronously(
@@ -158,7 +158,6 @@ export async function seedAuthenticatedDesktopSession(
   );
 }
 
-/** Starts a bounded local stand-in for the authenticated cloud BFF routes. */
 export async function startAuthenticatedBranchCloudServer(
   options: AuthenticatedBranchCloudServerOptions = {}
 ): Promise<AuthenticatedBranchCloudServer> {
@@ -185,20 +184,10 @@ export async function startAuthenticatedBranchCloudServer(
   };
 }
 
-/**
- * Answer the first-party session refresh the restore lane calls on boot, and say
- * whether this request WAS that call.
- *
- * Exported because a spec whose cloud surface is not Branches still needs a
- * signed-in app: it stands up its own stand-in for the routes it asserts and
- * delegates the auth handshake here, so the token pair and the identity claims
- * this fixture mints stay stated in ONE place. Copying the payload into a second
- * server is how the two would drift into minting different sessions for the same
- * {@link AUTHENTICATED_ACCESS_TOKEN}.
- */
 export function routeDesktopSessionRefresh(
   request: IncomingMessage,
-  response: ServerResponse
+  response: ServerResponse,
+  organizationId = AUTHENTICATED_ORGANIZATION_ID
 ): boolean {
   const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
   if (!(request.method === "POST" && pathname === "/desktop/session/refresh")) {
@@ -210,7 +199,7 @@ export function routeDesktopSessionRefresh(
     refreshToken: ROTATED_REFRESH_TOKEN,
     refreshTokenExpiresAt: TOKEN_EXPIRY,
     userId: AUTHENTICATED_USER_ID,
-    organizationId: AUTHENTICATED_ORGANIZATION_ID,
+    organizationId,
   });
   return true;
 }
@@ -231,11 +220,16 @@ function routeRequest(
 ): void {
   const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
   const pathname = requestUrl.pathname;
-  if (routeDesktopSessionRefresh(request, response)) {
+  if (routeDesktopClientHandshake(request, response, options)) {
     return;
   }
   if (pathname === "/artifacts/collaborators") {
-    routeCollaborators(request, response, requestUrl);
+    routeCollaborators(
+      request,
+      response,
+      requestUrl,
+      options.collaboratorsFactory
+    );
     return;
   }
   if (
@@ -303,10 +297,24 @@ function routeRequest(
   rejectNotFound(response);
 }
 
+function routeDesktopClientHandshake(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: AuthenticatedBranchCloudServerOptions
+): boolean {
+  const routeRegister =
+    options.computeTargetRegister?.route ?? routeUnmodeledComputeTargetRegister;
+  return (
+    routeDesktopSessionRefresh(request, response) ||
+    routeRegister(request, response)
+  );
+}
+
 function routeCollaborators(
   request: IncomingMessage,
   response: ServerResponse,
-  url: URL
+  url: URL,
+  factory: AuthenticatedBranchCloudServerOptions["collaboratorsFactory"]
 ): void {
   if (
     request.headers.authorization !== `Bearer ${AUTHENTICATED_ACCESS_TOKEN}`
@@ -319,9 +327,16 @@ function routeCollaborators(
   if (
     request.method !== "GET" ||
     (artifactType !== CollaboratorArtifactType.Branch &&
-      artifactType !== CollaboratorArtifactType.Session) ||
-    ids.join() !== CLOUD_COLLABORATOR_ARTIFACT_IDS.join()
+      artifactType !== CollaboratorArtifactType.Session)
   ) {
+    rejectNotFound(response);
+    return;
+  }
+  if (factory) {
+    writeApiResult(response, factory(artifactType, ids));
+    return;
+  }
+  if (ids.join() !== CLOUD_COLLABORATOR_ARTIFACT_IDS.join()) {
     rejectNotFound(response);
     return;
   }
@@ -340,7 +355,6 @@ function projectDetail(
   return projector?.(detail) ?? detail;
 }
 
-/** The `{success, data}` envelope every cloud BFF route answers in. */
 export function writeApiResult(response: ServerResponse, data: unknown): void {
   writeJson(response, { success: true, data });
 }
@@ -350,19 +364,16 @@ function writeJson(response: ServerResponse, data: unknown): void {
   response.end(JSON.stringify(data));
 }
 
-/** 404 in that same envelope, for a path a stand-in deliberately does not model. */
 export function rejectNotFound(response: ServerResponse): void {
   response.statusCode = 404;
   writeApiResult(response, { error: "not found" });
 }
 
-/** 401 in that same envelope, for a read that arrived without the bearer token. */
 export function rejectUnauthorized(response: ServerResponse): void {
   response.statusCode = 401;
   writeApiResult(response, { error: "unauthorized" });
 }
 
-/** Closes a stand-in's listener, surfacing a close error rather than hanging. */
 export async function closeServer(server: Server): Promise<void> {
   await new Promise<void>((resolve, rejectClose) => {
     server.close((error) => {
@@ -410,10 +421,6 @@ function routeRepositoryAuthorityRequest(
     writeJson(response, { branches: [] });
     return true;
   }
-  if (repository && pathname.endsWith("/pull-requests")) {
-    writeJson(response, { pullRequests: [] });
-    return true;
-  }
   return false;
 }
 
@@ -424,7 +431,7 @@ function routeBranchListRequest(
   analyticsFactory: AuthenticatedBranchCloudServerOptions["analyticsFactory"]
 ): boolean {
   if (pathname === "/branches" && listFactory) {
-    writeApiResult(response, listFactory());
+    writeApiResult(response, asServerPage(listFactory()));
     return true;
   }
   if (pathname === "/branches/analytics" && analyticsFactory) {
@@ -473,13 +480,14 @@ const encryptedDesktopSeedSchema = z
   .object({ session: z.string().min(1), signingKey: z.string().min(1) })
   .strict();
 
-/** Canonical synthetic session claims reused by both authenticated fixture seed paths. */
-export function createAuthenticatedDesktopSessionRecord() {
+export function createAuthenticatedDesktopSessionRecord(
+  organizationId = AUTHENTICATED_ORGANIZATION_ID
+) {
   return {
     refreshToken: REFRESH_TOKEN,
     refreshTokenExpiresAt: TOKEN_EXPIRY,
     userId: AUTHENTICATED_USER_ID,
-    organizationId: AUTHENTICATED_ORGANIZATION_ID,
+    organizationId,
     gatewayId: AUTHENTICATED_GATEWAY_ID,
   };
 }
@@ -508,4 +516,14 @@ function completeRepositoryAuthority(
       observedAt: "2026-08-11T12:00:00.000Z",
     },
   };
+}
+
+function asServerPage(list: BranchListResponse): BranchListResponse {
+  if (list.pageInfo !== undefined) {
+    return list;
+  }
+  const { viewerScope: _viewerScope, ...page } = makeListResponse([
+    ...list.items,
+  ]);
+  return { ...list, ...page };
 }

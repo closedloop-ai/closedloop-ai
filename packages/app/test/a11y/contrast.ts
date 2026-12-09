@@ -25,40 +25,17 @@ const HEX_COLOR_PATTERN =
   /^#(?<short>[0-9a-f]{3,4})$|^#(?<long>[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const OKLCH_COLOR_PATTERN =
   /^oklch\(\s*(?<l>[\d.]+%?)\s+(?<c>[\d.]+)\s+(?<h>[\d.]+|none)(?:\s*\/\s*(?<alpha>[\d.]+%?))?\s*\)$/i;
-// Chromium resolves `color-mix(in oklab, …)` — what Tailwind's opacity modifier
-// (`bg-card/95`) compiles to — and serializes the computed value back out as
-// `oklab()`, so any element styled that way reaches this parser in OKLab form.
 const OKLAB_COLOR_PATTERN =
   /^oklab\(\s*(?<l>none|-?[\d.]+%?)\s+(?<a>none|-?[\d.]+%?)\s+(?<b>none|-?[\d.]+%?)(?:\s*\/\s*(?<alpha>none|[\d.]+%?))?\s*\)$/i;
-/**
- * CIE Lab — which is the form the PRODUCTION stylesheet actually delivers every
- * theme token in, so this is not an exotic case.
- *
- * `globals.css` authors the palette in `oklch()`, but Tailwind v4 runs the
- * bundle through Lightning CSS, which downlevels each token to a hex fallback
- * followed by a `lab()` declaration and emits no `oklch()` at all. A dev server
- * and Storybook serve the authored form, so a browser reading a computed token
- * THERE reports `oklch(0.989 0 0)` — while the same read against a `next build`,
- * which is what the Playwright suite runs, reports `lab(98.724 0 0)`. Both have
- * to parse, or a spec is green locally and red in CI (ISS-5365).
- *
- * Note the anchors: `oklab()`/`oklch()` are matched by their own patterns and
- * cannot fall through to this one.
- */
 const LAB_COLOR_PATTERN =
   /^lab\(\s*(?<l>none|-?[\d.]+%?)\s+(?<a>none|-?[\d.]+%?)\s+(?<b>none|-?[\d.]+%?)(?:\s*\/\s*(?<alpha>none|-?[\d.]+%?))?\s*\)$/i;
 const RGB_COLOR_PATTERN = /^rgba?\((?<body>.*)\)$/i;
 const WHITESPACE_PATTERN = /\s+/;
-/** CSS maps an OKLab `a`/`b` percentage of 100% onto 0.4. */
 const OKLAB_AXIS_PERCENT_REFERENCE = 0.4;
-/** CSS maps a CIE Lab lightness percentage of 100% onto 100. */
 const LAB_LIGHTNESS_PERCENT_REFERENCE = 100;
-/** CSS maps a CIE Lab `a`/`b` percentage of 100% onto 125. */
 const LAB_AXIS_PERCENT_REFERENCE = 125;
-/** The CIE standard's `κ` and `ε`, exact rather than rounded. */
 const LAB_KAPPA = 24_389 / 27;
 const LAB_EPSILON = 216 / 24_389;
-/** CSS resolves `lab()` against D50, not the D65 that sRGB is defined on. */
 const LAB_WHITE_POINT_X = 0.964_295_676_4;
 const LAB_WHITE_POINT_Z = 0.825_104_602_5;
 
@@ -123,14 +100,6 @@ export function themeForeground(theme: A11yTheme) {
   return themeTokenColor(theme, "--foreground");
 }
 
-/**
- * Flatten a translucent colour onto the surface behind it (ISS-5362).
- *
- * `contrastRatio` composites its own foreground, but a translucent BACKGROUND —
- * a donut slice drawn at partial alpha over the card, say — has to be resolved
- * before anything can claim a ratio against it, or the claim is made against a
- * colour nothing on screen is showing.
- */
 export function compositeColorOver(
   foreground: RgbColor,
   background: RgbColor
@@ -327,17 +296,6 @@ function oklabToRgb({
   };
 }
 
-/**
- * CIE Lab (D50, which is the white point CSS defines `lab()` on) → sRGB.
- *
- * Lab → XYZ is the CIE inverse transfer function; XYZ → linear sRGB is the one
- * matrix that folds the Bradford D50→D65 adaptation into the D65 XYZ →
- * linear-sRGB matrix, i.e. the standard ICC sRGB-D50 matrix.
- *
- * Checked against the hex fallbacks Lightning CSS emits for its OWN `lab()`
- * output, which makes the build itself the oracle: `lab(98.724% 0 0)` → `#fbfbfb`
- * and `lab(13.5333% .104085 -3.00337)` → `#212327`, both exact.
- */
 function labToRgb({
   a,
   alpha,
@@ -385,14 +343,6 @@ function parseCssNumberOrPercent(value: string): number {
   return value.endsWith("%") ? Number(value.slice(0, -1)) / 100 : Number(value);
 }
 
-/**
- * Resolves one Lab-family component, for both `oklab()` and CIE `lab()`. Each
- * axis has its own percentage reference — OKLab `a`/`b` at 100% = 0.4, CIE Lab
- * `a`/`b` at 100% = 125, CIE lightness at 100% = 100, OKLab lightness and both
- * alphas at 100% = 1 — so the caller supplies it. A missing component (`none`)
- * resolves to 0, which is CSS's own rule and keeps a `… / none` layer from being
- * composited as opaque.
- */
 function parseLabComponent(value: string, percentReference: number): number {
   if (value.toLowerCase() === "none") {
     return 0;
@@ -481,13 +431,6 @@ function clampAlpha(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-/**
- * The dichromacies WCAG colour choices most often fall down on (ISS-5362).
- *
- * Both collapse the red-green axis, and they collapse it DIFFERENTLY — a pair
- * that survives one can vanish under the other — so a palette claim is only
- * worth making when it has been checked against both.
- */
 export const ColorVisionDeficiency = {
   Protanopia: "protanopia",
   Deuteranopia: "deuteranopia",
@@ -496,18 +439,6 @@ export const ColorVisionDeficiency = {
 export type ColorVisionDeficiency =
   (typeof ColorVisionDeficiency)[keyof typeof ColorVisionDeficiency];
 
-/**
- * Re-render a colour as a dichromat sees it, so a contrast claim can be made
- * about the vision the claim is FOR rather than about typical vision.
- *
- * Brettel/Viénot (1999): convert to the LMS cone space, zero out the missing
- * cone by re-deriving its response from the two that remain, convert back. The
- * matrices are the published Viénot–Brettel–Mollon values.
- *
- * Alpha is carried through untouched — a deficiency changes which wavelengths
- * are resolved, not how much light gets through — so the result still composites
- * over its background exactly as the input would have.
- */
 export function simulateColorVisionDeficiency(
   color: RgbColor,
   deficiency: ColorVisionDeficiency
@@ -532,11 +463,6 @@ const LMS_TO_SRGB = [
   [-0.000_365_296_938, -0.004_121_614_69, 0.693_511_405],
 ];
 
-/**
- * Re-derives the absent cone's response from the two surviving ones. Protanopia
- * loses L, deuteranopia loses M, so each matrix rewrites exactly that row and
- * leaves the others as identity.
- */
 const CONE_COLLAPSE: Record<ColorVisionDeficiency, number[][]> = {
   [ColorVisionDeficiency.Protanopia]: [
     [0, 2.023_44, -2.525_81],
@@ -556,7 +482,6 @@ function applyMatrix(matrix: number[][], vector: number[]): number[] {
   );
 }
 
-/** The sRGB transfer function, inverted — the same curve `relativeLuminance` uses. */
 function byteToLinearSrgb(channel: number): number {
   const normalized = channel / 255;
   if (normalized <= 0.039_28) {
@@ -565,7 +490,6 @@ function byteToLinearSrgb(channel: number): number {
   return ((normalized + 0.055) / 1.055) ** 2.4;
 }
 
-/** Mirrors `packages/design-system/styles/globals.css` for the tokens tests assert on. */
 const themeTokens = {
   [A11yTheme.Light]: {
     "--background": "oklch(0.989 0 0)",
@@ -597,18 +521,6 @@ const VAR_REFERENCE_PATTERN = /^var\(\s*(?<token>--[\w-]+)\s*\)$/;
 const COLOR_MIX_PATTERN =
   /^color-mix\(\s*in\s+[\w-]+\s*,\s*(?<color>.+?)\s+(?<percent>[\d.]+)%\s*,\s*transparent\s*\)$/i;
 
-/**
- * Resolve a THEME-authored colour into something `parseCssColor` understands
- * (ISS-5362, #4514 review).
- *
- * The palettes under test are written the way a stylesheet writes them —
- * `var(--destructive)`, or a `color-mix(…, transparent)` that weakens a token
- * without inventing a bespoke value — so a test that wants to make a contrast
- * claim about a SHIPPED palette has to read the shipped strings rather than a
- * restated copy of their resolved values. Only the two forms the product
- * actually uses are handled; anything else falls through to `parseCssColor`,
- * which throws on input it does not recognise rather than guessing.
- */
 export function resolveThemeColor(theme: A11yTheme, value: string): RgbColor {
   const trimmed = value.trim();
 
@@ -625,9 +537,6 @@ export function resolveThemeColor(theme: A11yTheme, value: string): RgbColor {
 
   const mix = trimmed.match(COLOR_MIX_PATTERN)?.groups;
   if (mix) {
-    // Mixing toward `transparent` is alpha, not a hue shift: the result is the
-    // same colour at `percent` opacity, which is what the ring composites over
-    // the card.
     const base = resolveThemeColor(theme, mix.color);
     return { ...base, alpha: base.alpha * (Number(mix.percent) / 100) };
   }
@@ -642,17 +551,4 @@ function themeTokenColor(
   return themeTokens[theme][token];
 }
 
-/**
- * The light-theme grey `--sidebar-ring` carried before ISS-10057, and the
- * positive control both sidebar-ring suites measure: a floor nothing can fail
- * proves nothing.
- *
- * It lives HERE, in the converter both already import, rather than beside
- * either suite (ISS-10104, marisolashgrove on PR #7316). The independence that
- * matters is from the STYLESHEET — a control read out of `globals.css` moves
- * with the token it polices and can never fail — and this module is not the
- * stylesheet. Two copies bought nothing and could drift the one way that hides
- * a regression: retire a DIFFERENT grey later, update one copy, and the browser
- * control silently stops testing the value the ticket was about.
- */
 export const RETIRED_LIGHT_SIDEBAR_RING = "oklch(0.762 0 0)";

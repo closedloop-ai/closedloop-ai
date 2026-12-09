@@ -381,4 +381,42 @@ describe("readBranchContributorEvidence", () => {
     ).rejects.toThrow("author page unavailable");
     expect(authorFindMany).not.toHaveBeenCalled();
   });
+
+  it("keeps a deleted Branch's PR author only for a caller that includes deleted Branches", async () => {
+    const deletedBranch = {
+      artifactId: BRANCH_ID,
+      deletedAt: new Date("2026-10-01T00:00:00Z"),
+      pushCoverageAvailability: BranchIdentityAvailability.Complete,
+    };
+    branchFindMany.mockImplementation((args: { where: { deletedAt?: null } }) =>
+      Promise.resolve(
+        "deletedAt" in args.where && deletedBranch.deletedAt !== null
+          ? []
+          : [deletedBranch]
+      )
+    );
+    pullRequestFindMany.mockResolvedValue([
+      {
+        branchArtifactId: BRANCH_ID,
+        authorProviderUserId: "123",
+        authorActorType: GitHubActorType.User,
+        authorLogin: "bob",
+      },
+    ]);
+
+    const live = await readBranchContributorEvidence(db, ORGANIZATION_ID, [
+      BRANCH_ID,
+    ]);
+    const historical = await readBranchContributorEvidence(
+      db,
+      ORGANIZATION_ID,
+      [BRANCH_ID],
+      { includeDeleted: true }
+    );
+
+    expect(live.has(BRANCH_ID)).toBe(false);
+    expect(
+      historical.get(BRANCH_ID)?.authors.map((author) => author.person?.id)
+    ).toEqual(["123"]);
+  });
 });

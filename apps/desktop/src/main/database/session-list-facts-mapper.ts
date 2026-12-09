@@ -11,7 +11,6 @@ import {
   toSyncedSessionHead,
 } from "./sync-source-session-rows.js";
 
-/** Map compact persisted facts into the canonical in-memory list input. */
 export function mapSessionListFacts(input: {
   row: SqliteSessionRow;
   projection: SessionListTraceProjection;
@@ -50,7 +49,7 @@ export function mapSessionListFacts(input: {
   };
 }
 
-function mapListTokenUsage(row: SqliteTokenUsageRow) {
+export function mapListTokenUsage(row: SqliteTokenUsageRow) {
   const inputTokens = addStorageTokenCounts(
     row.input_tokens,
     row.baseline_input,

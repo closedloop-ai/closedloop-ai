@@ -41,7 +41,6 @@ test("responds 404 to non-callback paths without delivering a callback", async (
     assert.equal(res.status, 404);
     await res.text();
 
-    // The real callback still resolves afterwards.
     const waiting = listener.waitForCallback(new AbortController().signal);
     await fetch(`${listener.redirectUri}?code=c&state=s`).then((r) => r.text());
     assert.deepEqual(await waiting, {
@@ -114,11 +113,6 @@ test("close is idempotent and frees the port", async () => {
   await assert.rejects(fetch(`${origin}/cb`));
 });
 
-// ISS-10412 — the fallback for an OS that refuses the desktop's own activation.
-// Asserting the href against the app's REAL deny policy is the point: a link
-// carrying a path or query renders identically and is silently refused on
-// arrival, so a page that looks correct would still hand the user a dead
-// control.
 test("the callback page offers a link the deep-link policy accepts", async () => {
   const listener = await startDesktopLoopbackListener();
   try {
@@ -135,9 +129,6 @@ test("the callback page offers a link the deep-link policy accepts", async () =>
 });
 
 test("delivers an OAuth error callback so a cancel is not silence", async () => {
-  // The web consent screen reports a cancel by redirecting here with `error`
-  // and no `code`. Before this the listener dropped the param and the session
-  // manager could not tell a cancel from a browser that never came back.
   const listener = await startDesktopLoopbackListener();
   try {
     const controller = new AbortController();
@@ -176,9 +167,6 @@ test("reads the ISS-10913 account_created marker off the callback", async () => 
 });
 
 test("treats an unrecognized account_created value as no creation observed", async () => {
-  // The marker is a closed wire value: a stale spelling or a guess must not
-  // fabricate a creation. The REPEATED-key case is pinned separately below —
-  // this sentence used to claim it too, and did not test it (marisolashgrove).
   const listener = await startDesktopLoopbackListener();
   try {
     const waiting = listener.waitForCallback(new AbortController().signal);
@@ -193,10 +181,6 @@ test("treats an unrecognized account_created value as no creation observed", asy
 });
 
 test("reads the FIRST value of a repeated account_created key", async () => {
-  // `searchParams.get` takes the first, so an appended second copy cannot
-  // displace the real one — the same first-value rule the web-side resolvers
-  // follow, and the reason a smuggled `&account_created=1` cannot promote a
-  // callback that already said otherwise.
   const listener = await startDesktopLoopbackListener();
   try {
     const waiting = listener.waitForCallback(new AbortController().signal);
@@ -211,8 +195,6 @@ test("reads the FIRST value of a repeated account_created key", async () => {
 });
 
 test("reads a repeated key that leads with the marker as a creation", async () => {
-  // The other order, so the case pins first-value semantics rather than a
-  // coincidental false.
   const listener = await startDesktopLoopbackListener();
   try {
     const waiting = listener.waitForCallback(new AbortController().signal);

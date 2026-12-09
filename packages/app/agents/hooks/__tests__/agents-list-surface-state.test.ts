@@ -5,17 +5,6 @@ import {
   selectAgentsListSurfaceState,
 } from "../use-agents-list-surface-v2-view-model";
 
-/**
- * ISS-9398 — the state `AgentsListSurfaceV2` selects, asserted directly.
- *
- * `AgentsGroupedList` decided this inline in its render tree, so the only way to
- * ask "what does an in-flight read over an empty page resolve to?" was to mount
- * the component and read the sentence it drew. Two of these cases are the ones
- * `packages/app/AGENTS.md` -> "Loading ≠ unavailable ≠ not-applicable ≠ real
- * zero" is about, and both are invisible in rendered copy today because the
- * loading and empty branches are the same grey paragraph.
- */
-
 const SETTLED = { isError: false, isLoading: false } as const;
 
 describe("selectAgentsListSurfaceState", () => {
@@ -64,11 +53,6 @@ describe("selectAgentsListSurfaceState", () => {
     }
   });
 
-  /**
-   * The two empties, which are the whole reason the ladder is a named function.
-   * `GenuineEmpty` claims the underlying population is empty, so it is claimed
-   * ONLY where nothing narrows — where the read is the whole population.
-   */
   it("splits the settled empty on whether anything is narrowing the scope", () => {
     expect(
       selectAgentsListSurfaceState({
@@ -87,42 +71,30 @@ describe("selectAgentsListSurfaceState", () => {
   });
 });
 
-/**
- * ISS-9216 AC1/AC3 — the surface's single pagination rule, both halves pinned.
- *
- * Asserted here rather than only through a render because the two halves are
- * suppressed by different facts and a rendered case can only exercise one at a
- * time: an unresolved or rejected FIRST read has no rows, so `totalPages` is 1
- * and the page-count half alone hides the footer. The combination that needs the
- * `Ready` half is a rejected REFETCH, where the query retains the previous rows.
- */
 describe("isAgentsPaginationVisible", () => {
-  it("shows the footer only for a settled, multi-page population", () => {
+  it("shows the footer for a settled population with rows", () => {
     expect(
       isAgentsPaginationVisible({
         state: CompleteSurfaceState.Ready,
-        totalPages: 2,
+        total: 60,
       })
     ).toBe(true);
   });
 
-  it("hides it over a population that is not being shown, however many pages", () => {
+  it("hides it over a population that is not being shown, however many rows", () => {
     for (const state of [
       CompleteSurfaceState.Loading,
       CompleteSurfaceState.Error,
       CompleteSurfaceState.FilteredEmpty,
       CompleteSurfaceState.GenuineEmpty,
     ]) {
-      expect(isAgentsPaginationVisible({ state, totalPages: 2 })).toBe(false);
+      expect(isAgentsPaginationVisible({ state, total: 60 })).toBe(false);
     }
   });
 
-  it("hides it when there is one page to page through", () => {
+  it("shows it on a single page", () => {
     expect(
-      isAgentsPaginationVisible({
-        state: CompleteSurfaceState.Ready,
-        totalPages: 1,
-      })
-    ).toBe(false);
+      isAgentsPaginationVisible({ state: CompleteSurfaceState.Ready, total: 3 })
+    ).toBe(true);
   });
 });

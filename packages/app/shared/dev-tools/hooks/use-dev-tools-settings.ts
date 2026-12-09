@@ -19,12 +19,6 @@ export type DevToolsSettingsState = {
   resetAll: () => void;
 };
 
-/**
- * ISS-12048: one section's settings, persisted in this browser under
- * `storageKey`. `useLocalStorageState` also notifies this window's `storage`
- * listeners on write, which is how `@repo/analytics` picks up a flag override
- * without a reload.
- */
 export function useDevToolsSettings(storageKey: string): DevToolsSettingsState {
   const [settings, setSettings] = useLocalStorageState<DevToolsSettings>(
     storageKey,

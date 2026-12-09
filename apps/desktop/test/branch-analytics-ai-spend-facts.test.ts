@@ -41,11 +41,6 @@ vi.mock(
   }
 );
 
-/**
- * ISS-12361: the AI spend card is the SQL fold, so it does not stop at the
- * 900-session cap the contribution fold needed for SQLite's old parameter limit.
- */
-
 const OLD_SESSION_CAP = 900;
 const SESSION_COUNT = OLD_SESSION_CAP + 100;
 const EVENT_AT = "2026-06-01T12:00:00.000Z";
@@ -132,11 +127,6 @@ describe("Desktop Branches AI spend card", () => {
     });
   });
 
-  // The even-split divisor is the whole eligible set on BOTH shells, so
-  // narrowing the list must not move the figure: web reads it from
-  // `branchListQuerySchema.parse({})` (branch-cohort-cost-facts.ts), which no
-  // request filter reaches. A divisor that shrank with the filter would report
-  // the session's whole $10 against whichever branch survived it.
   it("keeps the shared-session split on the whole eligible set when a search narrows the list", async () => {
     await withAcDb(async (db) => {
       await seedSharedSessionAcrossBranches(db);
@@ -161,8 +151,6 @@ describe("Desktop Branches AI spend card", () => {
       expect(analytics.canonicalMetrics?.aiSpendUsd.current).toMatchObject({
         state: BranchMetricAvailability.Unavailable,
       });
-      // The rest of the payload survives: a failed cost read takes the spend
-      // card, never every other card with it.
       expect(analytics.canonicalMetrics?.activeBranches.current).toMatchObject({
         state: BranchMetricAvailability.Complete,
       });
@@ -170,7 +158,6 @@ describe("Desktop Branches AI spend card", () => {
   });
 });
 
-/** One session writing to two eligible branches, holding a single $10 event. */
 async function seedSharedSessionAcrossBranches(db: AcDb): Promise<void> {
   const seed = seeder(db);
   await seed.session("session-shared");

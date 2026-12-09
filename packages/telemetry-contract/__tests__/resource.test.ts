@@ -29,6 +29,7 @@ describe("ResourceTelemetrySchema", () => {
       "cursor",
       "copilot",
       "opencode",
+      "grok",
     ]) {
       expect(
         ResourceTelemetrySchema.safeParse({

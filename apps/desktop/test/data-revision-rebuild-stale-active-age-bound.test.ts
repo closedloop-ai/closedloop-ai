@@ -1,21 +1,3 @@
-/**
- * @file data-revision-rebuild-stale-active-age-bound.test.ts
- * @description ISS-8601 — a wedged non-terminal row reaches the rebuild and is
- * actually STAMPED, end to end.
- *
- * A NEW file rather than cases in `data-revision-rebuild.test.ts`, which is in
- * the shrink-only file-size grandfather list.
- *
- * The point of driving the whole pipeline here is that a selection-only check
- * cannot see the failure this ticket kept re-introducing: three separate
- * in-transaction guards re-read the row and refuse it, so "the row was selected"
- * and "the row was rebuilt" are different claims, and only the second one is the
- * feature. Every assertion below is on the stamp or on a counter, never on the
- * selection alone.
- *
- * The clock is `openTestDb`'s frozen `2026-06-07T12:00:00.000Z` throughout, and
- * fixture timestamps are expressed relative to THAT instant, not to `Date.now()`.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -30,7 +12,6 @@ import {
   makePopulatedSession as makeSession,
 } from "./normalized-session-test-utils.js";
 
-/** The instant `openTestDb` pins its store clock to. */
 const FROZEN_NOW_MS = Date.parse("2026-06-07T12:00:00.000Z");
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -56,8 +37,6 @@ describe("ISS-8601: the age bound admits a wedged row all the way to the stamp",
       const sid = "wedged-active";
       const session = makeSession({ sessionId: sid });
       await db.importer.importSession(session, "claude");
-      // Wedged by definition: non-terminal, and silent well past the bound
-      // measured against the store's own clock.
       await db.run(
         "UPDATE sessions SET data_revision = $1, status = 'active', last_activity_at = $2 WHERE id = $3",
         1,
@@ -84,8 +63,6 @@ describe("ISS-8601: the age bound admits a wedged row all the way to the stamp",
         "and NOT refused by the in-tx guard"
       );
       assert.equal(summary.rebuilt, 1);
-      // The assertion that matters: selection alone would satisfy every counter
-      // above except this one.
       assert.equal(
         await revisionOf(db, sid),
         effectiveDataRevision(),
@@ -137,10 +114,6 @@ describe("ISS-8601: the age bound admits a wedged row all the way to the stamp",
   });
 
   test("a row that REVIVES between selection and the transaction is refused", async () => {
-    // The second line of defence. The row is wedged at selection, so the bound
-    // admits it, and then goes live before the rebuild transaction opens. The
-    // in-tx guard re-reads `last_activity_at` and refuses it — which is what
-    // makes `activeRace` mean "came back to life" rather than "was non-terminal".
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss8601-revive-"));
     const db = await openTestDb(dir);
     try {
@@ -160,7 +133,6 @@ describe("ISS-8601: the age bound admits a wedged row all the way to the stamp",
             sources: ["/fake/revived.jsonl"],
             sessionIdForSource: () => sid,
             parse: async () => {
-              // The revival lands after the snapshot, before the tx.
               await db.run(
                 "UPDATE sessions SET last_activity_at = $1 WHERE id = $2",
                 new Date(FROZEN_NOW_MS).toISOString(),
@@ -186,12 +158,6 @@ describe("ISS-8601: the age bound admits a wedged row all the way to the stamp",
 
 describe("ISS-8601: the clock is read across the db-host process boundary", () => {
   test("a `now()` that resolves a PROMISE still admits a wedged row", async () => {
-    // In production `db` is the FEA-2038 forwarding proxy: every property answers
-    // and every call becomes an IPC `invoke`, so `now()` is a Promise. Reading it
-    // without awaiting yields `new Date(Promise)` -> Invalid Date -> NaN elapsed
-    // -> "not stale" for EVERY row, and the whole feature is inert in production
-    // while every in-process test stays green. This case is the only thing in the
-    // suite that exercises the production shape.
     let rebuilt = 0;
     const summary = await runDataRevisionRebuild({
       collectors: [
@@ -229,8 +195,6 @@ describe("ISS-8601: the clock is read across the db-host process boundary", () =
   });
 
   test("a db with NO clock falls back and still fails closed on a missing anchor", async () => {
-    // Every pre-existing double omits both the clock and the anchor. It must keep
-    // taking the same branch it always did.
     const summary = await runDataRevisionRebuild({
       collectors: [
         fakeCollector("claude", {
@@ -257,10 +221,6 @@ describe("ISS-8601: the clock is read across the db-host process boundary", () =
 
 describe("ISS-8601: an admitted wedged row is never DELETED, and never sealed", () => {
   test("a refused delete is not counted, not logged, and leaves the row stale", async () => {
-    // The burst-artifact path. The store refuses to delete a non-terminal row, and
-    // while that refusal was a `void` return the caller counted it in `deleted`,
-    // logged it as deleted, and dropped it from the pass — so the row stayed in
-    // the store, unstamped, and was re-selected on every subsequent boot.
     const logs: string[] = [];
     let deleteCalls = 0;
     const summary = await runDataRevisionRebuild({
@@ -269,8 +229,6 @@ describe("ISS-8601: an admitted wedged row is never DELETED, and never sealed", 
         fakeCollector("codex", {
           sources: ["/fake/burst.jsonl"],
           sessionIdForSource: () => "burst",
-          // The burst arm is the whole point of this case: it is the only branch
-          // that reaches a delete from an empty parse.
           isBurstArtifactSource: () => true,
           parse: () => Promise.resolve([]),
         }),
@@ -290,7 +248,6 @@ describe("ISS-8601: an admitted wedged row is never DELETED, and never sealed", 
           Promise.resolve({ rebuilt: true, activeRace: false }),
         deleteSessionRow: () => {
           deleteCalls++;
-          // What the real store does for a non-terminal row: refuse, and say so.
           return Promise.resolve(false);
         },
       },
@@ -307,10 +264,6 @@ describe("ISS-8601: an admitted wedged row is never DELETED, and never sealed", 
       0,
       "and not logged as a deletion"
     );
-    // The row keeps its stale revision as the durable retry marker, so a later
-    // pass re-selects it once it reaches a terminal status. What it must NOT do is
-    // reach the repair tail, whose stored-invocation bridge stamps
-    // `data_revision` unconditionally and would seal it at the current revision.
     assert.equal(
       summary.missingSource,
       0,
@@ -321,13 +274,6 @@ describe("ISS-8601: an admitted wedged row is never DELETED, and never sealed", 
 
 describe("ISS-8601: an in-flight import is never torn down", () => {
   test("a row still carrying the epoch DEFAULT is refused, not rebuilt", async () => {
-    // The seventh defect. The isolated import writes the session row in one
-    // write-queue group and recomputes `last_activity_at` in a LATER one, so
-    // between them (and durably for an import evicted in between) the row reads:
-    // non-terminal, stale revision, anchor = the schema default. Admitting it
-    // would tear the session down mid-import and stamp over the
-    // DATA_REVISION_IMPORT_PENDING sentinel that exists so an interrupted import
-    // re-heals instead of sealing with derived rows missing.
     let rebuilt = 0;
     const summary = await runDataRevisionRebuild({
       collectors: [
@@ -369,20 +315,10 @@ describe("ISS-8601: an in-flight import is never torn down", () => {
 
 describe("ISS-8601: a wedged row is never sealed by the repair tail", () => {
   test("a wedged row that reaches the repair tail is withheld from the stamp", async () => {
-    // The repair tail's stored-invocation bridge stamps `data_revision`
-    // unconditionally, and a stamped row is never selected again. A wedged row can
-    // reach that tail by several routes — a refused delete, a THROWN delete, an
-    // unmatched source — so the withholding is enforced on the admitted set at the
-    // tail itself rather than at each route.
     const stampedIds: string[] = [];
     const summary = await runDataRevisionRebuild({
       useStoredComponentInvocationRebuild: true,
-      collectors: [
-        // NO sources: the pending id is never matched by the source walk, so it
-        // defers to the repair tail as `missingSource` — which is exactly the
-        // cohort `runRepairTail` hands to the stamping bridge.
-        fakeCollector("claude", { sources: [] }),
-      ],
+      collectors: [fakeCollector("claude", { sources: [] })],
       db: {
         now: () => new Date(FROZEN_NOW_MS).toISOString(),
         listStaleRevisionSessions: () =>
@@ -397,9 +333,6 @@ describe("ISS-8601: a wedged row is never sealed by the repair tail", () => {
         rebuildSessionFromParse: () =>
           Promise.resolve({ rebuilt: true, activeRace: false }),
         deleteSessionRow: () => Promise.resolve(true),
-        // Present and CLEAN, so the repair tail reports every missing-source id
-        // as stamp-ready. Without this the tail withholds the whole cohort and
-        // the case would pass whether or not the guard exists.
         recomputeAnalyticsRollups: (sessionIds: string[]) =>
           Promise.resolve({
             attempted: sessionIds.length,

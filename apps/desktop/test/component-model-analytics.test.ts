@@ -1,15 +1,3 @@
-/**
- * @file component-model-analytics.test.ts
- * @description Unit tests for the desktop optimization analytics IPC handlers
- * (FEA-2923 / AC-022 / T-18.7). Seeds a temp libSQL store with
- * AgentComponent, AgentComponentSessionUsage, token_events, and
- * claude_code_api_request rows, then executes the same SQL the IPC handlers
- * use and asserts the expected per-(component,model) bucket shapes.
- *
- * No live DB is required — all tests run against an ephemeral on-disk SQLite
- * database created by the production migration runner (via openTestPrisma).
- */
-
 import assert from "node:assert/strict";
 import { normalizeComponentKey } from "@repo/api/src/types/agent-component-analytics";
 import { afterAll, test } from "vitest";
@@ -19,16 +7,8 @@ import { localDay } from "../src/main/database/db-helpers.js";
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
 
-// FEA-3006: the optimization-analytics Day axis buckets sessions by the user's
-// LOCAL day (localDay of the raw started_at), not the storage-only UTC
-// started_day column (FEA-2430). Pin a non-UTC timezone so these local-day
-// assertions are deterministic across machines/CI — mirrors
-// attribution-day-bucketing.test.ts.
 const originalTz = process.env.TZ;
 process.env.TZ = "America/Chicago";
-// Restore the exact previous TZ so a co-located runner mode (files sharing one
-// process) doesn't leak Chicago into later tests, per the root AGENTS.md Test
-// Practices rule (unset → delete the property, not assign "undefined").
 afterAll(() => {
   if (originalTz === undefined) {
     Reflect.deleteProperty(process.env, "TZ");
@@ -36,10 +16,6 @@ afterAll(() => {
     process.env.TZ = originalTz;
   }
 });
-
-// ---------------------------------------------------------------------------
-// Seed helpers
-// ---------------------------------------------------------------------------
 
 async function insertSession(
   prisma: DesktopPrisma,
@@ -149,10 +125,6 @@ async function insertApiRequest(
   );
 }
 
-// ---------------------------------------------------------------------------
-// The same SQL the IPC handlers use (extracted for testability without Electron)
-// ---------------------------------------------------------------------------
-
 type TokenRow = {
   day: string;
   model: string;
@@ -197,26 +169,14 @@ async function queryComponentModelTrend(
   modelFilter: string | null = null
 ): Promise<ComponentModelTrendPoint[]> {
   const modelFilter_ = modelFilter ? "AND te.model = ?" : "";
-  // The latency query joins claude_code_api_request (`car`), not token_events
-  // (`te`), so its model predicate must reference car.model. Mirrors the
-  // production query in agent-dashboard-design-system-runtime.ts.
   const latencyModelFilter_ = modelFilter ? "AND car.model = ?" : "";
   const modelArgs_ = modelFilter ? [modelFilter] : [];
 
-  // FEA-3264: mirrors production — `componentKey` arrives already normalized
-  // (the slug key half), so the raw stored keys that fold to it are resolved in
-  // JS and bound as an explicit key list, never compared with a case-sensitive
-  // `component_key = ?`.
   const keyIn = rawKeyInClause(
     await matchingUsageRawKeys(prisma, componentKind, componentKey),
     "acsu.component_key"
   );
 
-  // FEA-2999: mirrors the production queries in
-  // agent-dashboard-design-system-runtime.ts — day buckets are re-derived from
-  // the raw session timestamp in LOCAL time (strftime(..., 'localtime')) via a
-  // sessions join, never the storage-only UTC started_day column. started_day is
-  // kept only as the (UTC) window pre-filter.
   const tokenRows = await prisma.client.$queryRawUnsafe<TokenRow[]>(
     `SELECT
       ${localDay("s.started_at")} AS day,
@@ -344,14 +304,10 @@ async function querySubagentFrequency(
   subagentKey: string,
   cutoffDay: string
 ): Promise<SubagentFrequencyPoint[]> {
-  // FEA-3264: mirrors production — fold the raw keys in JS (see
-  // queryComponentModelTrend).
   const keyIn = rawKeyInClause(
     await matchingUsageRawKeys(prisma, "subagent", subagentKey),
     "acsu.component_key"
   );
-  // FEA-2999: mirrors production — LOCAL-day bucket via the sessions join, with
-  // the UTC started_day kept only as the window pre-filter.
   const rows = await prisma.client.$queryRawUnsafe<
     { day: string; session_count: bigint; invocations: bigint }[]
   >(
@@ -387,9 +343,6 @@ async function queryIsSkillLoaded(
   prisma: DesktopPrisma,
   skillKey: string
 ): Promise<SkillLoadedResult> {
-  // FEA-3264: mirrors production — both the inventory match and the usage
-  // aggregate fold the raw stored key in JS instead of comparing it to the
-  // already-normalized `skillKey` with a case-sensitive `=`.
   const keyIn = rawKeyInClause(
     await matchingUsageRawKeys(prisma, "skill", skillKey)
   );
@@ -423,27 +376,17 @@ async function queryIsSkillLoaded(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-// A stable past cutoff that includes all seeded data in the window.
 const CUTOFF_DAY = "2026-05-01";
 
 test("getComponentModelTrend: per-(command,model) buckets group correctly across two models", async () => {
-  // Seed: command "review" used in two sessions on different days, each with
-  // token events from two distinct models. The query must produce one point per
-  // (day × model) pair.
   const { prisma, close } = await openTestPrisma();
   try {
     await insertSession(prisma, "s-cmd-1", "2026-06-01T10:00:00.000Z");
     await insertSession(prisma, "s-cmd-2", "2026-06-02T10:00:00.000Z");
 
-    // Two usage rows — one per session day.
     await insertUsage(prisma, "s-cmd-1", "command", "review", 3, "2026-06-01");
     await insertUsage(prisma, "s-cmd-2", "command", "review", 5, "2026-06-02");
 
-    // Day 1: model-a and model-b.
     await insertTokenEvent(
       prisma,
       "s-cmd-1",
@@ -466,7 +409,6 @@ test("getComponentModelTrend: per-(command,model) buckets group correctly across
       0.005,
       "2026-06-01T10:02:00.000Z"
     );
-    // Day 2: only model-a.
     await insertTokenEvent(
       prisma,
       "s-cmd-2",
@@ -486,8 +428,6 @@ test("getComponentModelTrend: per-(command,model) buckets group correctly across
       CUTOFF_DAY
     );
 
-    // Expect three points: (2026-06-01, model-a), (2026-06-01, model-b),
-    // (2026-06-02, model-a) — ordered by day ASC, model ASC.
     assert.equal(points.length, 3, "three (day,model) buckets");
 
     const pt0 = points[0];
@@ -572,10 +512,6 @@ test("getComponentModelTrend: modelFilter restricts to a single model", async ()
 });
 
 test("getComponentModelTrend: cost column aggregates and compaction counts real compaction events", async () => {
-  // Three sessions on the same (day, model): two recorded an actual Compaction
-  // event, one did not. compactionCount must be 2 (COUNT DISTINCT session_id
-  // over sessions with a 'Compaction' event) — NOT 3. This proves the metric
-  // tracks real compaction events, not merely session count / cache writes.
   const { prisma, close } = await openTestPrisma();
   try {
     await insertSession(prisma, "s-trunc-a", "2026-06-15T10:00:00.000Z");
@@ -607,8 +543,6 @@ test("getComponentModelTrend: cost column aggregates and compaction counts real 
       "2026-06-15"
     );
 
-    // All three sessions use model-z with cache_write_tokens > 0 (the OLD proxy
-    // would have counted all 3). Only two record an actual Compaction event.
     await insertTokenEvent(
       prisma,
       "s-trunc-a",
@@ -643,7 +577,6 @@ test("getComponentModelTrend: cost column aggregates and compaction counts real 
       "2026-06-15T12:01:00.000Z"
     );
 
-    // Only sessions a and b actually compacted.
     await insertCompactionEvent(
       prisma,
       "s-trunc-a",
@@ -666,15 +599,12 @@ test("getComponentModelTrend: cost column aggregates and compaction counts real 
     const pt = points[0];
     assert.equal(pt.day, "2026-06-15");
     assert.equal(pt.model, "model-z");
-    // Tokens from all three sessions are summed.
     assert.equal(pt.inputTokens, 600);
     assert.equal(pt.outputTokens, 140);
-    // Cost should be approximately 0.006 (sum of 0.002 + 0.003 + 0.001).
     assert.ok(
       Math.abs((pt.estimatedCostUsd ?? 0) - 0.006) < 1e-9,
       `cost ≈ 0.006, got ${pt.estimatedCostUsd}`
     );
-    // Only two of three sessions recorded a Compaction event → compactionCount = 2.
     assert.equal(pt.compactionCount, 2, "two sessions actually compacted");
   } finally {
     await close();
@@ -686,7 +616,6 @@ test("getComponentModelTrend: latency columns populated from claude_code_api_req
   try {
     await insertSession(prisma, "s-lat-1", "2026-06-20T09:00:00.000Z");
     await insertUsage(prisma, "s-lat-1", "command", "build", 1, "2026-06-20");
-    // Token event provides the bucket.
     await insertTokenEvent(
       prisma,
       "s-lat-1",
@@ -698,7 +627,6 @@ test("getComponentModelTrend: latency columns populated from claude_code_api_req
       null,
       "2026-06-20T09:01:00.000Z"
     );
-    // API request provides the latency.
     await insertApiRequest(
       prisma,
       "req-lat-1",
@@ -719,7 +647,6 @@ test("getComponentModelTrend: latency columns populated from claude_code_api_req
     const pt = points[0];
     assert.ok(pt.latencyAvgMs !== null, "latencyAvgMs should be set");
     assert.ok(pt.latencyMaxMs !== null, "latencyMaxMs should be set");
-    // With a single request, AVG = MAX = 320.
     assert.equal(Math.round(pt.latencyAvgMs ?? 0), 320);
     assert.equal(pt.latencyMaxMs, 320);
   } finally {
@@ -730,8 +657,6 @@ test("getComponentModelTrend: latency columns populated from claude_code_api_req
 test("getComponentModelTrend: cutoff day excludes older buckets", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // Midday UTC so the LOCAL (Chicago) calendar day equals the UTC day the
-    // assertions below use — a T00:00:00Z seed would fall on the prior local day.
     await insertSession(prisma, "s-old-1", "2026-01-01T12:00:00.000Z");
     await insertSession(prisma, "s-new-1", "2026-06-25T12:00:00.000Z");
 
@@ -774,8 +699,6 @@ test("getComponentModelTrend: cutoff day excludes older buckets", async () => {
       "2026-06-25T01:00:00.000Z"
     );
 
-    // Only include data on or after the 2026-06-01 UTC window boundary
-    // (started_day pre-filter), so s-old-1 (started_day 2026-01-01) drops.
     const points = await queryComponentModelTrend(
       prisma,
       "command",
@@ -788,10 +711,6 @@ test("getComponentModelTrend: cutoff day excludes older buckets", async () => {
       1,
       "only the recent session survives the cutoff"
     );
-    // FEA-3006: s-new-1 started at 2026-06-25T12:00:00Z — midday UTC, so its
-    // LOCAL (Chicago) calendar day is still 2026-06-25. The Day axis buckets by
-    // that local day via localDay(s.started_at), not the storage-only UTC
-    // started_day column.
     assert.equal(points[0].day, "2026-06-25");
     assert.equal(points[0].inputTokens, 200);
   } finally {
@@ -800,14 +719,9 @@ test("getComponentModelTrend: cutoff day excludes older buckets", async () => {
 });
 
 test("getComponentModelTrend: buckets the Day axis in LOCAL time, not the stored UTC started_day (FEA-3006)", async () => {
-  // A late local-evening session: 2026-06-30T04:30Z is 2026-06-29 23:30 in
-  // Chicago (CDT, UTC-5). Its stored started_day is the UTC day 2026-06-30, but
-  // every other Insights view buckets it on the LOCAL day 2026-06-29. This panel
-  // must agree — reading the raw started_at in localtime, never started_day.
   const { prisma, close } = await openTestPrisma();
   try {
     await insertSession(prisma, "s-tz-1", "2026-06-30T04:30:00.000Z");
-    // started_day carries the UTC day, exactly as session-analytics-rollup.ts stores it.
     await insertUsage(prisma, "s-tz-1", "command", "review", 1, "2026-06-30");
     await insertTokenEvent(
       prisma,
@@ -840,8 +754,6 @@ test("getComponentModelTrend: buckets the Day axis in LOCAL time, not the stored
 });
 
 test("getSubagentFrequency: counts distinct sessions per startedDay", async () => {
-  // Two sessions on day-1, one on day-2. The query should return
-  // sessionCount=2 for day-1 and sessionCount=1 for day-2.
   const { prisma, close } = await openTestPrisma();
   try {
     await insertSession(prisma, "s-sa-1", "2026-06-10T10:00:00.000Z");
@@ -896,20 +808,11 @@ test("getSubagentFrequency: counts distinct sessions per startedDay", async () =
 });
 
 test("getSubagentFrequency: buckets by LOCAL calendar day, not stored UTC started_day (FEA-2999)", async () => {
-  // Regression for FEA-2999: a session that started just after midnight UTC but
-  // in the previous LOCAL day must land on its local calendar day, matching the
-  // rest of the desktop Insights dashboard (local-insights.ts). Two sessions
-  // share the SAME stored UTC started_day (2026-06-25) but straddle the local
-  // midnight in the pinned America/Chicago zone, so they split across two LOCAL
-  // days — a UTC started_day read would have collapsed them onto one.
   const { prisma, close } = await openTestPrisma();
   try {
-    // 2026-06-25T02:00:00Z → 2026-06-24 21:00 CDT → local day 2026-06-24.
     await insertSession(prisma, "s-tz-prev", "2026-06-25T02:00:00.000Z");
-    // 2026-06-25T18:00:00Z → 2026-06-25 13:00 CDT → local day 2026-06-25.
     await insertSession(prisma, "s-tz-same", "2026-06-25T18:00:00.000Z");
 
-    // Both usage rows carry the identical UTC started_day.
     await insertUsage(
       prisma,
       "s-tz-prev",
@@ -948,7 +851,6 @@ test("getSubagentFrequency: buckets by LOCAL calendar day, not stored UTC starte
 });
 
 test("getSubagentFrequency: kind filter excludes non-subagent rows", async () => {
-  // A skill row with the same key should NOT appear in subagent frequency.
   const { prisma, close } = await openTestPrisma();
   try {
     await insertSession(prisma, "s-kind-1", "2026-06-12T10:00:00.000Z");
@@ -977,9 +879,6 @@ test("getSubagentFrequency: kind filter excludes non-subagent rows", async () =>
 });
 
 test("isSkillLoaded: returns false for installed-but-zero-usage skill", async () => {
-  // A skill that exists in the inventory (agent_components) but has no usage
-  // rows should be flagged as existsInInventory=true, hasUsage=false. This is
-  // the "skill loaded or not" triage path (AC-022).
   const { prisma, close } = await openTestPrisma();
   try {
     await insertAgentComponent(
@@ -988,7 +887,6 @@ test("isSkillLoaded: returns false for installed-but-zero-usage skill", async ()
       "skill",
       "silent-skill"
     );
-    // No agent_component_session_usage rows for this skill.
 
     const result = await queryIsSkillLoaded(prisma, "silent-skill");
     assert.equal(result.existsInInventory, true, "inventory row present");
@@ -1032,7 +930,6 @@ test("isSkillLoaded: returns true for a skill with usage", async () => {
 });
 
 test("isSkillLoaded: returns false for a skill not in inventory", async () => {
-  // A skill that has never been discovered (no agent_components row).
   const { prisma, close } = await openTestPrisma();
   try {
     const result = await queryIsSkillLoaded(prisma, "ghost-skill");
@@ -1046,16 +943,10 @@ test("isSkillLoaded: returns false for a skill not in inventory", async () => {
 });
 
 test("getComponentModelTrend: a session running two commands attributes per-model tokens to both (session-granularity caveat)", async () => {
-  // This is the documented session-granularity attribution behavior: a session
-  // that exercised BOTH command-A and command-B will have its token_events
-  // attributed to BOTH commands (since the join is on session_id only).
-  // The test asserts this is the expected behavior (not a bug) per AC-022 /
-  // T-18.7 spec: "session-granularity attribution caveat is the asserted behavior."
   const { prisma, close } = await openTestPrisma();
   try {
     await insertSession(prisma, "s-dual-1", "2026-06-22T10:00:00.000Z");
 
-    // Same session has usage for two different commands.
     await insertUsage(
       prisma,
       "s-dual-1",
@@ -1073,7 +964,6 @@ test("getComponentModelTrend: a session running two commands attributes per-mode
       "2026-06-22"
     );
 
-    // One token event on this session.
     await insertTokenEvent(
       prisma,
       "s-dual-1",
@@ -1099,8 +989,6 @@ test("getComponentModelTrend: a session running two commands attributes per-mode
       CUTOFF_DAY
     );
 
-    // Both commands see the SAME token event — this is the session-granularity
-    // attribution behavior (each command claims the full session's tokens).
     assert.equal(alphaPoints.length, 1, "cmd-alpha has one point");
     assert.equal(betaPoints.length, 1, "cmd-beta has one point");
     assert.equal(alphaPoints[0].inputTokens, 1000);
@@ -1125,20 +1013,9 @@ test("getComponentModelTrend: empty result when component key has no usage rows"
   }
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3264: mixed-case stored keys
-// ---------------------------------------------------------------------------
-//
-// The panel is handed the org-identity slug key, which is already lowercased +
-// trimmed, while the usage table stores the RAW key. Every built-in Claude tool
-// is stored mixed-case (`Bash`, `Read`, `Edit`, `Task`), so a case-sensitive
-// `component_key = ?` returned nothing and the Optimization panel rendered 0
-// while the detail page above it showed real invocations.
-
 test("getComponentModelTrend: mixed-case and padded stored keys resolve for the normalized slug key (FEA-3264)", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // Two raw spellings of the same identity, in different sessions.
     await insertSession(prisma, "s-bash-1", "2026-06-01T12:00:00.000Z");
     await insertSession(prisma, "s-bash-2", "2026-06-01T13:00:00.000Z");
     await insertUsage(prisma, "s-bash-1", "tool", "Bash", 1, "2026-06-01");
@@ -1166,7 +1043,6 @@ test("getComponentModelTrend: mixed-case and padded stored keys resolve for the 
       "2026-06-01T13:00:00.000Z"
     );
 
-    // The renderer passes the normalized slug key, never the raw stored casing.
     const points = await queryComponentModelTrend(
       prisma,
       "tool",

@@ -1,28 +1,3 @@
-/**
- * @file parse-quarantine.ts
- * @description ISS-4444: a bounded, PERSISTED dead-letter store for transcript
- * sources whose historical parse keeps wedging (a catastrophic-regex-backtrack /
- * CPU-spin that never settles — see `bounded-parse.ts`). The manager records a
- * failed-this-pass attempt for such a source; after `maxAttempts` the source is
- * QUARANTINED so it is not re-parsed on every launch (which would re-wedge the
- * worker turn and re-peg a CPU core each boot). The store survives restarts
- * (ISS-9838: a best-effort row in the local SQLite store, mirroring
- * `catchup-cache.ts`), keyed by absolute source path, so a poison transcript is
- * quarantined ONCE, not every cold start.
- *
- * ISS-6115 added a SECOND stage to it, and ISS-12036 a second CAUSE for that
- * stage — so the file name now understates the store: it is every reason a
- * source stops being re-offered at full cost on every pass. The two stages are
- * {@link SourceTimeoutStage}; the causes, and each stage's exit, are
- * `collector-pending-sources.ts:settleSourceQuarantine`.
- *
- * This is deliberately a SEPARATE store from the catchup cache: the catchup cache
- * says "this file was successfully imported, skip it", whereas the quarantine says
- * "retrying this file at full cost is not converging, stop". A quarantined source
- * is never marked seen in the catchup cache, so if the persisted store is cleared
- * (or the transcript is edited so its identity changes) it is re-attempted from
- * scratch.
- */
 import { z } from "zod";
 import {
   type QuarantinedStageCounts,
@@ -33,125 +8,41 @@ import type {
   IngestStoreSnapshot,
 } from "./ingest-store-port.js";
 
-/**
- * Bump when the persisted quarantine format changes so a differently-shaped
- * snapshot from an older build is discarded wholesale rather than mis-parsed
- * (ISS-9837 R3: the version discriminates the STORE, never a row).
- */
 const PERSIST_VERSION = 1;
 
-/**
- * ISS-4444: conservative default number of wedging passes a source is tolerated
- * before it is quarantined. Small enough that a genuinely-poison transcript stops
- * pegging a core within a couple of launches, large enough that a one-off wedge
- * (e.g. the OS thrashing during a cold boot) does not permanently quarantine a
- * healthy transcript.
- */
 export const DEFAULT_PARSE_QUARANTINE_MAX_ATTEMPTS = 3;
 
-/**
- * ISS-4444 (codex P1): a cheap content-changed fingerprint for a source file
- * ({mtimeMs, size} — the same pair `catchup-cache.ts` uses). Stored with a
- * quarantine entry so that editing/replacing a corrected transcript at the same
- * path invalidates the entry and lets the source be re-attempted, rather than the
- * path-only key leaving `isQuarantined` true forever. `null` means "no
- * fingerprint available" (the stat failed); a null on either side is treated
- * conservatively as "cannot prove it changed" so a poison source stays quarantined.
- */
 export type QuarantineFingerprint = {
   mtimeMs: number;
   size: number;
 } | null;
 
-/**
- * ISS-6115 (whitlockk review): the two stages make different claims about a source,
- * so they need different exits. {@link SourceTimeoutStage.Parse} is a claim about
- * the transcript BYTES, and its only honest exit is the bytes changing — which is
- * exactly what the fingerprint keys on (ISS-4444). {@link SourceTimeoutStage.Import}
- * is a claim about the SINK: a wedged or restarting DB host produces it as readily
- * as an oversized transcript does, so keying its exit on the transcript's bytes
- * means a recovered host still skips an UNCHANGED healthy transcript forever. That
- * is the eventual-consistency violation `main/sync/AGENTS.md` forbids — a transient
- * failure must retain retry eligibility — so it also expires; see
- * {@link IMPORT_QUARANTINE_COOLDOWN_MS}. The vocabulary itself is shared with the
- * renderer (the copy differs by stage) and lives in the shared contract.
- */
 export const IMPORT_QUARANTINE_COOLDOWN_MS = 6 * 60 * 60_000;
 
 type QuarantineEntry = {
-  /** Failed attempts observed so far for this source, at any stage. */
   attempts: number;
-  /** True once `attempts >= maxAttempts` — the source is no longer retried. */
   quarantined: boolean;
-  /**
-   * ISS-4444 (codex P1): the source fingerprint at the last recorded failure. A
-   * later pass whose fingerprint DIFFERS means the file changed (a human fixed the
-   * transcript), so the stale entry is discarded and the source re-attempted.
-   */
   fingerprint: QuarantineFingerprint;
-  /**
-   * ISS-6115: which stage recorded the last failure. STICKY to `Parse` — a source
-   * that has ever wedged the PARSER keeps the durable, bytes-keyed quarantine even
-   * if a later import also stalls, because re-parsing it re-pegs a CPU core on
-   * every launch and no sink recovery makes that safe.
-   */
   stage: SourceTimeoutStage;
-  /** When the source crossed the threshold, for the import-stage cooldown. */
   quarantinedAt: number | null;
 };
 
 export type ParseQuarantine = {
-  /**
-   * True if the source has reached the quarantine threshold (skip parsing it).
-   * When `fingerprint` is supplied and DIFFERS from the entry's stored
-   * fingerprint, the source has changed since it was quarantined: the stale entry
-   * is cleared and this returns false so the corrected source is re-attempted.
-   */
   isQuarantined(source: string, fingerprint?: QuarantineFingerprint): boolean;
-  /**
-   * True if the store holds ANY entry (quarantined or merely failing) for this
-   * source. Lets a caller skip the per-source freshness `stat` for the common case
-   * of a source with no entry, since `isQuarantined` short-circuits to false there
-   * regardless of the fingerprint.
-   */
   hasEntry(source: string): boolean;
-  /**
-   * Record one failed attempt for a source — a wedging parse, or (ISS-6115 /
-   * ISS-12036) an import that burned its bound or never landed — and return
-   * whether it is NOW quarantined (attempts reached the threshold this call).
-   * Marks the store dirty.
-   * The optional `fingerprint` is stored so a later content change invalidates the
-   * entry; a fingerprint that differs from the stored one resets the attempt count
-   * (a changed file starts its wedge tally over).
-   */
   recordFailure(
     source: string,
     fingerprint?: QuarantineFingerprint,
     stage?: SourceTimeoutStage
   ): boolean;
-  /** Clear any recorded state for a source (e.g. it parsed cleanly at last). */
   clear(source: string): void;
-  /** Number of sources currently quarantined (surfaced to the FTUE UI). */
   quarantinedCount(): number;
-  /**
-   * ISS-6115 (whitlockk review): the same population SPLIT BY the stage that
-   * quarantined it, because the renderer copy differs — a parse wedge means the
-   * transcript could not be READ, an import stall means it was read and could not
-   * be SAVED, and only the latter can leave a session partly written.
-   */
   quarantinedCountsByStage(): QuarantinedStageCounts;
-  /** Persist the store (best-effort; no-op when not dirty / no store port). */
   flush(): void;
-  /** Drop entries whose source is no longer present in `currentPaths`. */
   pruneTo(currentPaths: string[]): void;
   readonly persisted: boolean;
 };
 
-/**
- * Zod validator for a persisted fingerprint ({mtimeMs, size}). `nullish` so a
- * missing/null value loads as absent (legacy pre-fingerprint entries) rather than
- * failing the whole entry.
- */
 const quarantineFingerprintSchema = z
   .object({
     mtimeMs: z.number(),
@@ -159,33 +50,15 @@ const quarantineFingerprintSchema = z
   })
   .nullish();
 
-/**
- * Zod validator for one persisted entry. This is unknown JSON at a persistence
- * boundary (whitlockk review, ISS-4444), so validate it with Zod per the root rule
- * rather than hand-rolled `typeof` checks. `attempts` is constrained to a
- * nonnegative integer so a hand-edited/corrupt `attempts: -100` cannot smuggle a
- * negative count past the threshold check and delay quarantine indefinitely;
- * `quarantined` is derived from the threshold at load time, so its persisted
- * value is intentionally ignored here.
- */
 const quarantineEntrySchema = z.object({
   attempts: z.number().int().nonnegative(),
-  // ISS-4444 (codex P1): optional so entries persisted before fingerprinting
-  // shipped load without a fingerprint (they behave as before until their next
-  // recorded failure stamps one) — additive, version-skew safe.
   fingerprint: quarantineFingerprintSchema,
-  // ISS-6115: additive for the same reason. Every entry written before this
-  // shipped is a PARSE quarantine (the import bound did not charge the store at
-  // all), so an absent stage loads as `parse` — the durable, bytes-keyed
-  // behaviour those entries already had. `quarantinedAt` is likewise absent on
-  // them, which the cooldown reads as "no expiry recorded" and leaves alone.
   stage: z
     .enum([SourceTimeoutStage.Parse, SourceTimeoutStage.Import])
     .nullish(),
   quarantinedAt: z.number().nullish(),
 });
 
-/** Parse one persisted entry defensively; unknown/invalid shapes are dropped. */
 function parseQuarantineEntry(value: unknown): QuarantineEntry | null {
   const parsed = quarantineEntrySchema.safeParse(value);
   if (!parsed.success) {
@@ -200,13 +73,6 @@ function parseQuarantineEntry(value: unknown): QuarantineEntry | null {
   };
 }
 
-/**
- * ISS-4444 (codex P1): do two fingerprints describe the SAME file content? Two
- * present fingerprints match iff both mtime and size agree. A null on either side
- * means we cannot prove the file changed, so we conservatively report "same" — a
- * poison source without a readable stat stays quarantined rather than re-wedging
- * the parser every boot.
- */
 function fingerprintsMatch(
   a: QuarantineFingerprint,
   b: QuarantineFingerprint
@@ -221,7 +87,6 @@ export function createParseQuarantine(
   options: {
     store?: IngestStorePort;
     maxAttempts?: number;
-    /** Injected so the import-stage cooldown is drivable from tests. */
     now?: () => number;
     cooldownMs?: number;
   } = {}
@@ -229,10 +94,6 @@ export function createParseQuarantine(
   const now = options.now ?? Date.now;
   const cooldownMs = options.cooldownMs ?? IMPORT_QUARANTINE_COOLDOWN_MS;
   const store = options.store ?? null;
-  // The attempt threshold is the conservative default; the injected `maxAttempts`
-  // option is the only override (the test seam). There is intentionally no
-  // environment knob — ISS-4444 requires quarantine after N attempts, not an
-  // operator-configurable threshold outside the documented environment contract.
   const maxAttempts = Math.max(
     1,
     Math.floor(options.maxAttempts ?? DEFAULT_PARSE_QUARANTINE_MAX_ATTEMPTS)
@@ -241,9 +102,6 @@ export function createParseQuarantine(
   const entries = new Map<string, QuarantineEntry>();
   let dirty = false;
 
-  // ISS-9837 R1: resolved before this constructor ran, so the load is
-  // synchronous. R3: a snapshot at a different PERSIST_VERSION is discarded
-  // WHOLE rather than partially retained.
   const hydrated = store?.hydrated ?? null;
   const persistedEntries =
     hydrated?.version === PERSIST_VERSION ? hydrated.entries : undefined;
@@ -251,9 +109,6 @@ export function createParseQuarantine(
     for (const [key, value] of Object.entries(persistedEntries)) {
       const entry = parseQuarantineEntry(value);
       if (entry) {
-        // Re-derive `quarantined` from the current threshold so lowering the
-        // env override can retire a borderline entry, and raising it can give
-        // a previously-quarantined source another attempt.
         entry.quarantined = entry.attempts >= maxAttempts;
         entries.set(key, entry);
       }
@@ -268,10 +123,6 @@ export function createParseQuarantine(
     if (entry?.quarantined !== true) {
       return false;
     }
-    // ISS-4444 (codex P1): the transcript at this path was corrected/replaced
-    // since it was quarantined — its fingerprint no longer matches. Discard the
-    // stale entry so the source is re-attempted from scratch rather than skipped
-    // forever behind a path-only key.
     if (
       fingerprint !== undefined &&
       !fingerprintsMatch(entry.fingerprint, fingerprint)
@@ -280,13 +131,6 @@ export function createParseQuarantine(
       dirty = true;
       return false;
     }
-    // ISS-6115 (whitlockk review): an IMPORT-stage quarantine is a claim about the
-    // SINK, so it must not be keyed on the transcript's bytes. Once its cooldown
-    // elapses the source is eligible again — a recovered DB host no longer skips
-    // an unchanged healthy transcript forever. The entry is kept (not deleted) at
-    // one below the threshold, so this is a single PROBE: if the source stalls
-    // again it re-quarantines on that one attempt instead of spending a whole
-    // fresh budget.
     if (importCooldownElapsed(entry)) {
       entry.attempts = Math.max(0, maxAttempts - 1);
       entry.quarantined = false;
@@ -297,7 +141,6 @@ export function createParseQuarantine(
     return true;
   }
 
-  /** Has an import-stage entry outlived its cooldown? */
   function importCooldownElapsed(entry: QuarantineEntry): boolean {
     return (
       entry.stage === SourceTimeoutStage.Import &&
@@ -316,9 +159,6 @@ export function createParseQuarantine(
     stage: SourceTimeoutStage = SourceTimeoutStage.Parse
   ): boolean {
     const existing = entries.get(source);
-    // A changed file starts its wedge tally over: if the fingerprint differs from
-    // the one on record, treat this as a fresh source rather than accreting onto a
-    // prior (now-stale) file's attempts.
     const carryOver =
       existing &&
       (fingerprint === undefined ||
@@ -336,8 +176,6 @@ export function createParseQuarantine(
     if (fingerprint !== undefined) {
       entry.fingerprint = fingerprint;
     }
-    // Sticky to Parse: a source that has ever wedged the parser keeps the durable
-    // bytes-keyed quarantine, whatever a later import does.
     if (entry.stage !== SourceTimeoutStage.Parse) {
       entry.stage = stage;
     }
@@ -383,16 +221,6 @@ export function createParseQuarantine(
     if (!(store && dirty)) {
       return;
     }
-    // davetho review (ISS-4444): a failed write must stay retryable on the
-    // next flush rather than no-oping — which would make the next launch discard
-    // every quarantine attempt and re-parse the poison sources this store exists
-    // to skip. whitlockk review (ISS-9838): the write is ASYNCHRONOUS now that the
-    // backing store is SQLite, so `save` RETURNING proves only that it was
-    // queued. `dirty` is therefore restored when the port reports the snapshot
-    // was not accepted, however late that lands. The temp-file-plus-rename dance
-    // the JSON writer needed for torn-write safety is gone with the file:
-    // ISS-9838 replaced it with a single-row upsert, so a reader always sees
-    // either the previous complete snapshot or the new one.
     const snapshot: IngestStoreSnapshot = {
       version: PERSIST_VERSION,
       entries: {},
@@ -431,11 +259,6 @@ export function createParseQuarantine(
   };
 }
 
-/**
- * ISS-6115: sources quarantined across every collector's store, split by the
- * stage that quarantined them. The renderer needs the split, not just the total,
- * because "couldn't be read" is only true of the parse-stage population.
- */
 export function quarantinedCountsByStage(
   stores: Iterable<ParseQuarantine>
 ): QuarantinedStageCounts {
@@ -449,7 +272,6 @@ export function quarantinedCountsByStage(
   return counts;
 }
 
-/** Total sources quarantined across every collector's store. */
 export function totalQuarantinedCount(
   stores: Iterable<ParseQuarantine>
 ): number {

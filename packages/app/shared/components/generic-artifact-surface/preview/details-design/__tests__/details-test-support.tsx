@@ -10,16 +10,11 @@ import {
   DetailsFieldId,
   type DetailsFieldValue,
   DetailsReadOnlyKind,
-  DetailsRowFlag,
   forViewer,
 } from "../details-design-model";
 import { DetailsSections } from "../details-sections";
 
-/** Shared helpers for the ISS-10792 Details harness suites. */
-export const ALL_ROW_FLAGS = [
-  DetailsRowFlag.LaunchAttribution,
-  DetailsRowFlag.SessionsTags,
-];
+export const ALL_ROW_FLAGS: readonly string[] = [];
 
 export function renderDetails(
   config: DetailsConfig,
@@ -42,7 +37,6 @@ export function renderDetails(
   );
 }
 
-/** Non-circular: the tests' own wording, not the fixtures'. */
 export const VIEWER_REASONS: DetailsConfig["viewerReasons"] = {
   "desktop-offline": "Test: offline.",
   "no-permission": "Test: no permission.",
@@ -66,7 +60,6 @@ export function configOf(
   };
 }
 
-/** One custom-field row with a spy save, so editor behaviour is isolated. */
 export function oneTextField(
   onSave: (next: DetailsFieldValue) => Promise<void>
 ) {
@@ -99,7 +92,6 @@ export function collaborators(
   ]);
 }
 
-/** A tags row whose writes the test settles by hand. */
 export function tagsField(onSave: (next: DetailsFieldValue) => Promise<void>) {
   return configOf([
     {
@@ -129,7 +121,6 @@ export const EDIT_BUTTON = /^Edit /;
 export const PRIORITY_TRIGGER = /^Priority: /;
 export const READ_ONLY_NAME = /^Fixture: Collaborators is read-only\. /;
 export const DURATION_EVIDENCE = "Fixture: first to last event";
-/** Production's source word for the reported figure (`SessionCostValue`). */
 export const CLAUDE_REPORTED = "Claude reported";
 export const RESEARCH_OPTION = /Research/;
 export const DESIGN_OPTION = /Design system/;

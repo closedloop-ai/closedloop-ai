@@ -4,11 +4,6 @@ import {
   TRANSACTION_WRAP_TRIGGER_G,
 } from "./test-helpers/migration-index-ddl";
 
-/**
- * ISS-11212 (PLN-2120 Step 6): the DDL of the cleanup migrations, statement by
- * statement. What they do to rows is in
- * `integration/iss11212-c8-cleanup-migrations.integration.test.ts`.
- */
 const ARTIFACT_REQUIRED =
   "20261006120100_iss11212_comment_thread_artifact_required";
 const DROP_BRIDGES = "20261006120300_iss11212_drop_comment_bridges";
@@ -16,7 +11,6 @@ const DROP_INDEX = "20261006120400_iss11212_drop_superseded_reconcile_index";
 
 const WHITESPACE_G = /\s+/g;
 
-/** The migration's statements, comments stripped and whitespace collapsed. */
 function statements(migration: string): string[] {
   return migrationDdl(migration)
     .split(";")
@@ -39,8 +33,6 @@ describe("comment_threads.artifact_id becomes NOT NULL", () => {
   });
 
   it("carries nothing that makes Prisma wrap the file in one transaction", () => {
-    // Split, each statement commits on its own, so the scan in VALIDATE does
-    // not run under the ACCESS EXCLUSIVE lock ADD CONSTRAINT takes.
     expect(
       migrationDdl(ARTIFACT_REQUIRED).match(TRANSACTION_WRAP_TRIGGER_G)
     ).toBeNull();

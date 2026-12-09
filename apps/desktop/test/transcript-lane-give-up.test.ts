@@ -1,15 +1,3 @@
-/**
- * @file transcript-lane-give-up.test.ts
- * @description ISS-9884 (PLN-1986 §4): the transcript lane's LANE give-up — what
- * stamps it, what it holds, what survives a relaunch, and what ends it.
- *
- * PLN-1961 §6's false-green warning is worse on this lane: its own staged backoff
- * already caps at 60 minutes, so "the next tick is quiet" is true of a merely
- * deferred lane and proves nothing about a give-up. Every hold below is asserted
- * against a transcript the backoff would NOT hold — one observed fresh, due at
- * once — or as silence outlasting the 60-minute cap, and the stamp is read back
- * off the durable column rather than off the object that wrote it.
- */
 import assert from "node:assert/strict";
 import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
 import { test } from "vitest";
@@ -29,14 +17,10 @@ import {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** A row whose lane-wide run is already a minute past the ceiling. */
 const PAST_CEILING_MS = START_MS - TRANSCRIPT_LANE_STALL_CEILING_MS - MINUTE_MS;
 
 test("ISS-9884: a crossing whose terminal skip the cloud answers Uploaded releases the give-up, so the next ready transcript attempts at once", async () => {
   await withLaneHarness(async (lane) => {
-    // The plan route is down lane-wide, so the row crosses the ceiling and the
-    // lane gives up; the skip route still answers, and what it answers is that a
-    // verified archive already exists.
     lane.cloud.mode = CloudMode.BucketUnset;
     lane.cloud.skipStatus = TranscriptUploadStatus.Uploaded;
     await lane.seedStalledRow("sess-a", PAST_CEILING_MS);
@@ -79,7 +63,6 @@ test("ISS-9884 AC2: a skip-refusing outage stamps the lane at the crossing, hold
       "the crossing stamps the durable column at the instant it was noticed"
     );
 
-    // Due immediately, so the row's own backoff cannot be what keeps it quiet.
     await lane.observeFresh("sess-b");
     const endMs = START_MS + 12 * 60 * MINUTE_MS;
     for (let ms = START_MS + 5 * MINUTE_MS; ms < endMs; ms += 5 * MINUTE_MS) {
@@ -128,7 +111,6 @@ test("ISS-9884: a re-arm buys ONE attempt — its failure re-stamps at once and 
     await lane.tickAt(START_MS);
     await lane.observeFresh("sess-b");
 
-    // The window arm opens five minutes after the first give-up.
     await lane.tickAt(START_MS + 5 * MINUTE_MS);
 
     assert.deepEqual(
@@ -142,7 +124,6 @@ test("ISS-9884: a re-arm buys ONE attempt — its failure re-stamps at once and 
       "and that attempt's failure re-stamps the lane at the failure"
     );
 
-    // sess-b's own floor makes it due at +10; the widened window reopens at +15.
     for (let minute = 6; minute < 15; minute += 1) {
       await lane.tickAt(START_MS + minute * MINUTE_MS);
     }

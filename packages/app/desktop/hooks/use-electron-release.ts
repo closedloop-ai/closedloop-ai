@@ -10,10 +10,6 @@ export const electronReleaseKeys = {
   latest: () => [...electronReleaseKeys.all, "latest"] as const,
 };
 
-/**
- * Returns the latest Desktop release after validating its download URL against
- * the shared Desktop allowlist. A non-null result is safe for UI download links.
- */
 export function useLatestElectronRelease(
   options?: Omit<
     UseQueryOptions<ElectronReleaseInfo | null>,

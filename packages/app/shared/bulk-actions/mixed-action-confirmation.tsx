@@ -1,17 +1,16 @@
 "use client";
 
 import { ConfirmationDialog } from "@repo/app/shared/components/confirmation-dialog";
+import { ARTIFACT_NOUN } from "@repo/app/shared/lib/artifact-noun";
 import { type CountNoun, pluralize } from "@repo/design-system/lib/count-noun";
 import { type ReactNode, useCallback, useId, useState } from "react";
 import type { ArtifactBulkActionPartition, ArtifactBulkRow } from "./registry";
 
-/** The action and selection snapshot held until a partial action is confirmed. */
 export type MixedBulkActionRequest = ArtifactBulkActionPartition & {
   actionLabel: string;
   execute: () => Promise<boolean>;
 };
 
-/** Approved confirmation words with an optional surface-specific Cancel override. */
 export type MixedBulkActionCopy = {
   title: string;
   body: string;
@@ -24,7 +23,6 @@ export type MixedBulkActionCopyProvider = (
   request: MixedBulkActionRequest
 ) => MixedBulkActionCopy;
 
-/** Hold a partial action for the shared confirmation dialog. */
 export function useMixedBulkActionConfirmation(
   copyProvider: MixedBulkActionCopyProvider = approvedMixedBulkActionCopy
 ): {
@@ -85,22 +83,21 @@ export function useMixedBulkActionConfirmation(
   return { requestConfirmation, confirmationDialog };
 }
 
-const ARTIFACT_COUNT_NOUN: CountNoun = {
-  one: "artifact",
-  other: "artifacts",
-};
-
-/** R-12916-MIXED v2 copy approved under Daveth's 2026-10-22 delegation. */
-export const approvedMixedBulkActionCopy: MixedBulkActionCopyProvider = (
-  request
-) => {
-  const selectedCount = request.selectedRows.length;
-  const inapplicableCount = request.inapplicableRows.length;
-  const applicableCount = request.applicableRows.length;
-  return {
-    title: `${request.actionLabel} isn't available for ${inapplicableCount} of ${selectedCount} selected ${pluralize(ARTIFACT_COUNT_NOUN, selectedCount)}`,
-    body: `Continue with the other ${applicableCount}?`,
-    formatInapplicableRow: (row) => `${row.label || row.id} (${row.kind})`,
-    proceedLabel: `${request.actionLabel} for ${applicableCount}`,
+export function mixedBulkActionCopy(
+  noun: CountNoun
+): MixedBulkActionCopyProvider {
+  return (request) => {
+    const selectedCount = request.selectedRows.length;
+    const inapplicableCount = request.inapplicableRows.length;
+    const applicableCount = request.applicableRows.length;
+    return {
+      title: `${request.actionLabel} isn't available for ${inapplicableCount} of ${selectedCount} selected ${pluralize(noun, selectedCount)}`,
+      body: `Continue with the other ${applicableCount}?`,
+      formatInapplicableRow: (row) => `${row.label || row.id} (${row.kind})`,
+      proceedLabel: `${request.actionLabel} for ${applicableCount}`,
+    };
   };
-};
+}
+
+export const approvedMixedBulkActionCopy: MixedBulkActionCopyProvider =
+  mixedBulkActionCopy(ARTIFACT_NOUN);

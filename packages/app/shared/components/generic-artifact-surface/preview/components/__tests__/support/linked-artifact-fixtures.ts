@@ -4,9 +4,8 @@ import type {
   LinkType,
   PullRequestDetail,
 } from "@repo/api/src/types/artifact";
-import { GitHubPRState } from "@repo/api/src/types/github";
+import { GitHubPRState } from "@repo/api/src/types/github.ts";
 
-/** A resolved-link endpoint as `/artifact-links/resolved` hydrates it. */
 export function linkEndpoint(
   overrides: Partial<ArtifactLinkEndpoint> &
     Pick<ArtifactLinkEndpoint, "id" | "type">

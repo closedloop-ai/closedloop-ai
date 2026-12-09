@@ -7,7 +7,7 @@ import { desktopAgentSessionsSyncService } from "./service";
 
 vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: {
-    findOwnedById: vi.fn(),
+    findOwnedDeviceById: vi.fn(),
   },
 }));
 
@@ -18,9 +18,9 @@ vi.mock("@/lib/desktop-agent-sessions-handler", () => ({
 describe("desktopAgentSessionsSyncService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(computeTargetsService.findOwnedById).mockResolvedValue({
+    vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValue({
       id: "target-1",
-    } as Awaited<ReturnType<typeof computeTargetsService.findOwnedById>>);
+    } as Awaited<ReturnType<typeof computeTargetsService.findOwnedDeviceById>>);
     vi.mocked(handleDesktopAgentSessionsEvent).mockResolvedValue({
       accepted: true,
     });
@@ -41,11 +41,10 @@ describe("desktopAgentSessionsSyncService", () => {
     });
 
     expect(result).toEqual({ ok: true, value: { synced: true } });
-    expect(computeTargetsService.findOwnedById).toHaveBeenCalledWith(
+    expect(computeTargetsService.findOwnedDeviceById).toHaveBeenCalledWith(
       "target-1",
       "org-1",
-      "user-1",
-      "clerk-user-1"
+      "user-1"
     );
     expect(handleDesktopAgentSessionsEvent).toHaveBeenCalledWith(payload, {
       clerkUserId: "clerk-user-1",
@@ -56,7 +55,9 @@ describe("desktopAgentSessionsSyncService", () => {
   });
 
   it("rejects targeted sync for compute targets the caller does not own", async () => {
-    vi.mocked(computeTargetsService.findOwnedById).mockResolvedValueOnce(null);
+    vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValueOnce(
+      null
+    );
 
     const result = await desktopAgentSessionsSyncService.sync({
       clerkUserId: "clerk-user-1",
@@ -90,9 +91,6 @@ describe("desktopAgentSessionsSyncService", () => {
     });
   });
 
-  // Goal stage 2: the handler's request-gated per-session ack echo must reach
-  // the success response value — it is what the desktop keys its atomic
-  // outbox clear on.
   it("passes the handler's acceptedSessionIds through the success value", async () => {
     vi.mocked(handleDesktopAgentSessionsEvent).mockResolvedValueOnce({
       accepted: true,
@@ -113,9 +111,6 @@ describe("desktopAgentSessionsSyncService", () => {
     });
   });
 
-  // Version skew: a handler ack with no echo (the batch did not opt in) must
-  // OMIT the key — installed desktops `.strict()`-parse the success response,
-  // so an unrequested extra field would reject a successful sync.
   it("omits acceptedSessionIds entirely when the handler sent none", async () => {
     const result = await desktopAgentSessionsSyncService.sync({
       clerkUserId: "clerk-user-1",
@@ -133,9 +128,6 @@ describe("desktopAgentSessionsSyncService", () => {
     expect(Object.hasOwn(result.value, "acceptedSessionIds")).toBe(false);
   });
 
-  // ISS-5090: an opaque `validation_failed` gave operators nothing to act on.
-  // The handler's stable field/path summary must survive to the route so the
-  // 400 can carry it back to the desktop.
   it("carries the handler's validation detail through the failure channel", async () => {
     vi.mocked(handleDesktopAgentSessionsEvent).mockResolvedValueOnce({
       accepted: false,
@@ -160,8 +152,6 @@ describe("desktopAgentSessionsSyncService", () => {
     });
   });
 
-  // Version skew: an ack with no detail must OMIT the key, never serialize an
-  // explicit `undefined`/`null` the failure contract does not declare.
   it("omits detail entirely when the handler sent none", async () => {
     vi.mocked(handleDesktopAgentSessionsEvent).mockResolvedValueOnce({
       accepted: false,

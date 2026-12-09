@@ -2,13 +2,28 @@
 
 import type { DocumentDetail } from "@repo/api/src/types/document";
 import {
+  DocumentDetailErrorBoundary,
+  type DocumentDetailExceptionReporter,
+  documentNotFound,
+} from "@repo/app/documents/components/document-detail-error-boundary";
+import {
+  useReadLatestKnownDocumentVersion,
+  useSeedLatestDocumentBySlug,
+} from "@repo/app/documents/hooks/use-document-version-cache";
+import {
+  type SelectVersion,
+  useDocumentVersionParam,
+} from "@repo/app/documents/hooks/use-document-version-param";
+import {
   useDocumentBySlug,
   useEnsureDocumentBySlug,
 } from "@repo/app/documents/hooks/use-documents";
+import { DOCUMENT_ARTIFACT_ROUTE_CONFIG } from "@repo/app/documents/lib/document-artifact-route-config";
 import { ApiError } from "@repo/app/shared/api/api-error";
-import { PageLoadingSpinner } from "@repo/app/shared/components/page-loading-spinner";
+import { ArtifactDetailLoading } from "@repo/app/shared/components/artifact-detail-shell/artifact-detail-loading";
+import { ARTIFACT_LOADING_TITLE } from "@repo/app/shared/components/artifact-detail-shell/artifact-tab";
 
-import { type ComponentType, useRef, useState } from "react";
+import { type ComponentType, useEffect, useRef } from "react";
 
 export type VersionedDocumentEditorProps = {
   currentVersion: number;
@@ -19,64 +34,105 @@ export type VersionedDocumentEditorProps = {
 type VersionedDocumentEditorContainerProps = {
   editor: ComponentType<VersionedDocumentEditorProps>;
   slug: string;
-  onNotFound: () => never;
-  version?: number;
+  reportException?: DocumentDetailExceptionReporter;
 };
 
 export function VersionedDocumentEditorContainer({
-  editor: Editor,
+  editor,
   slug,
-  onNotFound,
-  version: initialVersion,
+  reportException,
 }: Readonly<VersionedDocumentEditorContainerProps>) {
-  const [selectedVersion, setSelectedVersion] = useState<number | undefined>(
-    initialVersion
+  const { version: selectedVersion, selectVersion } = useDocumentVersionParam();
+  return (
+    <DocumentDetailErrorBoundary
+      reportException={reportException}
+      resetKey={selectedVersion}
+    >
+      <VersionedDocumentEditorContent
+        editor={editor}
+        selectedVersion={selectedVersion}
+        selectVersion={selectVersion}
+        slug={slug}
+      />
+    </DocumentDetailErrorBoundary>
   );
+}
+
+function VersionedDocumentEditorContent({
+  editor: Editor,
+  selectedVersion,
+  selectVersion,
+  slug,
+}: Readonly<{
+  editor: ComponentType<VersionedDocumentEditorProps>;
+  selectedVersion: number | undefined;
+  selectVersion: SelectVersion;
+  slug: string;
+}>) {
   const lastPickedVersionRef = useRef<number | undefined>(undefined);
+  const pushedVersionsRef = useRef<(number | undefined)[]>([]);
   const ensureDocumentBySlug = useEnsureDocumentBySlug();
+  const seedLatestDocumentBySlug = useSeedLatestDocumentBySlug();
+  const readLatestKnownVersion = useReadLatestKnownDocumentVersion();
   const {
     data: document,
     isLoading,
     error,
   } = useDocumentBySlug(slug, selectedVersion);
+  useEffect(() => {
+    const landedAt = pushedVersionsRef.current.indexOf(selectedVersion);
+    if (landedAt === -1) {
+      pushedVersionsRef.current = [];
+      lastPickedVersionRef.current = undefined;
+      return;
+    }
+    pushedVersionsRef.current = pushedVersionsRef.current.slice(landedAt + 1);
+  }, [selectedVersion]);
+  useEffect(
+    () => () => {
+      lastPickedVersionRef.current = undefined;
+    },
+    []
+  );
 
   if (isLoading) {
-    return <PageLoadingSpinner />;
+    return (
+      <ArtifactDetailLoading
+        label={ARTIFACT_LOADING_TITLE}
+        route={DOCUMENT_ARTIFACT_ROUTE_CONFIG}
+      />
+    );
   }
 
-  // An API 404 is "not found" even when a cached `document` is still held,
-  // e.g. one deleted elsewhere: Perrin Upcott, 2026-10-06 (ISS-12080 ruling 1).
   if (error instanceof ApiError && error.isNotFound()) {
-    return onNotFound();
+    return documentNotFound();
   }
 
-  // Any other failed background refetch keeps the cached `document` alongside
-  // `error`, so the artifact stays rendered (ISS-12080).
   if (!document) {
-    // A first-load failure goes to the `(authenticated)/error.tsx` boundary,
-    // whose "Try again" remounts this container and refetches: Perrin Upcott,
-    // 2026-10-06 (ISS-12080 AC4).
     if (error) {
       throw error;
     }
-    return onNotFound();
+    return documentNotFound();
   }
 
   const currentVersion = document.version.version;
-  // Switch only once the picked version is cached, so a failed fetch, a 404
-  // included, leaves the displayed version, and this state, where they were:
-  // Perrin Upcott, 2026-10-06 (ISS-12080 ruling 2, and "Keep current version").
-  // No shipped copy fits that failure, so it is silent. Only the latest pick may
-  // switch, so a slow earlier fetch cannot land after it.
   const handleVersionChange = (version: number) => {
     lastPickedVersionRef.current = version;
-    if (version === currentVersion) {
+    if (version === currentVersion && selectedVersion === undefined) {
       return;
     }
     ensureDocumentBySlug(slug, version).then(
-      () => {
-        if (lastPickedVersionRef.current === version) {
-          setSelectedVersion(version);
+      (resolved) => {
+        if (lastPickedVersionRef.current !== version) {
+          return;
+        }
+        const isLatest =
+          resolved.version.version === readLatestKnownVersion(slug);
+        if (isLatest) {
+          seedLatestDocumentBySlug(slug, resolved);
+        }
+        if (selectVersion(version, { isLatest })) {
+          pushedVersionsRef.current.push(isLatest ? undefined : version);
         }
       },
       () => undefined

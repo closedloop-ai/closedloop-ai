@@ -1,9 +1,3 @@
-/**
- * ISS-12222: main attaches the desktop access token to the renderer's replay
- * snapshot requests, and only to those, so the replay ingress can stamp a
- * signed-in install's replays with its user while the renderer holds no
- * credential.
- */
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
 import {
@@ -22,8 +16,6 @@ import {
   T0,
 } from "./helpers/desktop-session-manager-fixtures.js";
 
-// Literals, not the shared constants: the hosts and the path posthog-js posts
-// to are the contract under test.
 const PROD_API_ORIGIN = "https://api.closedloop.ai";
 const STAGE_API_ORIGIN = "https://api.stage.example";
 const SNAPSHOT_URL = `${PROD_API_ORIGIN}/r/s?compression=gzip-js&ip=0&_=1759838400000&ver=1.372.6`;
@@ -107,8 +99,6 @@ describe("authorizeDesktopReplayRequest", () => {
     ]);
   });
 
-  // whitlockk on #8564: applying another API profile keeps the session and its
-  // cached token, so the token must be bound to the origin that minted it.
   it("sends the cached stage token nowhere after a stage-to-prod profile switch, and prod's own token once prod mints one", async () => {
     let apiOrigin = STAGE_API_ORIGIN;
     let nowMs = T0;
@@ -213,7 +203,6 @@ describe("installDesktopReplayRequestAuth", () => {
     assert.deepEqual(response, { requestHeaders: RENDERER_HEADERS });
   });
 
-  // ISS-12257: a batch recorded under the other sign-in state never leaves.
   it("cancels a snapshot POST recorded under the other sign-in state", async () => {
     const { session, send } = fakeSession();
     installDesktopReplayRequestAuth({

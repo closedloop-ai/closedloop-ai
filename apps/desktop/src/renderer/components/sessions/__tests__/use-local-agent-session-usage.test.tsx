@@ -27,7 +27,6 @@ function restoreDesktopApi() {
 }
 
 function wrapper() {
-  // No retries so a rejected read settles to `isError` immediately.
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

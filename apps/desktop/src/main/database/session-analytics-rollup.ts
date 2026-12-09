@@ -1,28 +1,3 @@
-/**
- * @file session-analytics-rollup.ts
- * @description The session-analytics rollup WRITE primitives, extracted from
- * write-core.ts (ISS-4937) to shrink that file rather than grow it. This is the
- * Layer-A rollup core: it (re)computes `session_analytics` for one session or a
- * set of sessions (`upsertSessionAnalyticsRollup` /
- * `upsertSessionAnalyticsRollupBatch`) — doing every human/agent-turn,
- * is_human, and error-event classification ONCE
- * at ingest instead of on every dashboard read — and owns the memory-budget
- * chunking (`SESSION_ANALYTICS_BACKFILL_CHUNK`,
- * `SESSION_ANALYTICS_ROLLUP_METADATA_BUDGET_BYTES`,
- * `chunkSessionIdsByMetadataBudget`) that keeps each batch's `json_each` scan
- * inside the db-host worker's heap.
- *
- * Pure LEAF: imports only leaf modules (the SQL fragments from
- * ./session-analytics-sql.js, the packer from ./session-analytics-chunking.js,
- * `webSearchCostSql` + `updateSessionCostRollupBatch` from
- * ./token-cost-writes.js, and the component-usage /
- * turn-bucket materializers), never write-core.js / live-hook.js. Its consumers
- * import FROM here one-directionally — write-core's import phase
- * (`importPhaseDerivedRollups`), ./sqlite.js (the boot orchestrator's
- * maintenance chain), ./session-analytics-maintenance.js,
- * ./token-cost-maintenance.js, and ./billing-mode-heal.js — so there is no
- * cycle.
- */
 import { ensureStoredAgentComponentInvocations } from "./component-invocations.js";
 import { rebuildAgentComponentSessionUsageFromInvocations } from "./component-session-usage-rollup.js";
 import { toolInvocationPredicate } from "./db-helpers.js";
@@ -42,64 +17,21 @@ import {
 } from "./token-cost-writes.js";
 import { rebuildSessionTurnBuckets } from "./turn-buckets.js";
 
-/** Human-turn threshold for the session human/agent classification (mirrors
- * local-insights `HUMAN_TURN_THRESHOLD`). A session is "human" when it has >= this
- * many genuine human turns — counted transcript-first from the parser's own
- * `$.userMessages` count (ISS-8659; `role:"human"` rows in `$.messages` are the
- * fallback for older blobs), falling back to hook-captured user/prompt events
- * only when no parsed transcript exists (FEA-2641). Kept in sync with
- * local-insights by a guard test. */
 const SESSION_ANALYTICS_HUMAN_TURN_THRESHOLD = 2;
 
-/**
- * FEA-2038: (re)compute the per-session analytics rollup for one session from its
- * events / token_usage rows and upsert it into `session_analytics`. All
- * classification (human/agent turns, is_human, error events) happens HERE,
- * once, at ingest — mirroring the predicates the dashboard insights used to run
- * on every read. SQLite dialect.
- */
 export async function upsertSessionAnalyticsRollup(
   tx: Prisma.TransactionClient,
   sessionId: string,
   now: string,
   options: SessionAnalyticsRollupOptions
 ): Promise<void> {
-  // The single-session rollup is the one-element case of the set-based batch.
-  // Delegate so the (large) aggregate/classification SQL lives in ONE place and
-  // the import-time path and the boot backfill can never drift apart.
   await upsertSessionAnalyticsRollupBatch(tx, [sessionId], now, options);
 }
 
-/** Max session ids per rollup transaction. Bounds the placeholder/parameter
- * count of the set-based upsert and keeps each commit (one fsync) modest while
- * still collapsing N per-session transactions into ⌈N/CHUNK⌉.
- *
- * FEA-3056: this ALSO bounds peak memory. `upsertSessionAnalyticsRollupBatch`
- * runs a `json_each` scan over EVERY message of EVERY session in the batch
- * (metadata `$.messages`) to count human/agent turns. At 500, a batch of
- * sessions with large transcripts materialized a multi-GB intermediate in the
- * db-host worker and blew its `--max-old-space-size` ceiling (exit code 5 →
- * crash-loop → no data anywhere). Keep it small so the per-batch scan stays
- * bounded; the extra commits are cheap next to a worker OOM. */
 export const SESSION_ANALYTICS_BACKFILL_CHUNK = 25;
 
-// FEA-3132 (D6): summed-metadata byte budget per rollup chunk. The CHUNK count
-// above bounds the number of SESSIONS per rollup transaction, but
-// upsertSessionAnalyticsRollupBatch runs a json_each scan over EVERY message of
-// EVERY session in the chunk — so the intermediate materialization scales with
-// TOTAL messages, not session count. One ~12 MB transcript blob can balloon a
-// 25-session chunk past the db-host heap (exit code 5). Budgeting each chunk by
-// summed length(metadata) makes a single oversized session its own chunk and
-// caps every chunk's json_each scan regardless of transcript size. 8 MiB is a
-// generous per-chunk metadata budget that still packs many small sessions.
 export const SESSION_ANALYTICS_ROLLUP_METADATA_BUDGET_BYTES = 8 * 1024 * 1024;
 
-/**
- * FEA-3132 (D6): look up each session's metadata byte length (in bounded
- * sub-batches so the IN-list never grows unbounded) and pack the ids into
- * metadata-budgeted chunks via {@link packIdsByMetadataBudget}. Missing rows
- * default to 0 bytes. Order-preserving.
- */
 export async function chunkSessionIdsByMetadataBudget(
   prisma: DesktopPrisma,
   ids: string[],
@@ -114,10 +46,6 @@ export async function chunkSessionIdsByMetadataBudget(
     const rows = await prisma.client.$queryRawUnsafe<
       { id: string; n: number | bigint }[]
     >(
-      // `length(metadata)` on a TEXT column counts CHARACTERS, not bytes, so
-      // multi-byte (non-ASCII) metadata would under-report and let the packer
-      // exceed SESSION_ANALYTICS_ROLLUP_METADATA_BUDGET_BYTES. Cast to BLOB so
-      // `length` returns the true UTF-8 byte count the packer budgets against.
       `SELECT id, COALESCE(length(CAST(metadata AS BLOB)), 0) AS n FROM sessions WHERE id IN (${placeholders})`,
       ...batch
     );
@@ -129,51 +57,20 @@ export async function chunkSessionIdsByMetadataBudget(
   return packIdsByMetadataBudget(idBytes, maxBytes, maxCount);
 }
 
-/**
- * FEA-2038: set-based (re)compute of the analytics rollups for an explicit set
- * of session ids, in ONE transaction. Mirrors `upsertSessionAnalyticsRollup`
- * exactly — same SELECT/aggregate/classification SQL — but scopes the outer
- * `sessions` scan and the inner aggregate sub-selects to `s.id IN (…)` (the
- * inner sub-selects already `GROUP BY session_id`, so restricting them to the
- * chunk just bounds the scan; the `JOIN`/`GROUP BY` then yield one rollup row
- * per session). Behavior-preserving: identical rollup rows/values, far fewer
- * commits.
- */
 export async function upsertSessionAnalyticsRollupBatch(
   tx: Prisma.TransactionClient,
   sessionIds: string[],
   now: string,
-  /* ISS-5098: `log` reaches `ensureStoredAgentComponentInvocations` below, which
-     reports an agent reference the row writer had to drop. REQUIRED, not an
-     optional field defaulted to a no-op: this is the ONLY caller of the legacy
-     bootstrap, so an omittable `log` here re-opens one level up exactly the
-     silent path whitlockk (#4355) asked us to close at the writer. Every call site
-     already has a `log` in scope, so requiring it costs a threaded argument and
-     buys a compile-time guarantee that no rollup commits a drop in silence. */
   options: SessionAnalyticsRollupOptions
 ): Promise<void> {
   if (sessionIds.length === 0) {
     return;
   }
   const t = SESSION_ANALYTICS_HUMAN_TURN_THRESHOLD;
-  // session_analytics upsert: $1 = now; the session ids occupy $2..$(N+1). The
-  // IN list is repeated for the outer scan and each inner aggregate sub-select
-  // so SQLite bounds every scan to the chunk; reusing the same numbered params
-  // keeps a single bound array.
   const analyticsIdPlaceholders = sessionIds
     .map((_, i) => `$${i + 2}`)
     .join(", ");
   const analyticsParams: unknown[] = [now, ...sessionIds];
-  // FEA-2430: `session_analytics.started_day` is a stored UTC-day derivation —
-  // storage-only, zero DISPLAY readers. It must stay UTC: a stored LOCAL day
-  // would go stale when the user changes timezone or DST shifts, forcing
-  // full-table rebuilds. Any future DISPLAY read must re-bucket
-  // from the raw timestamp with strftime(..., 'localtime') (see
-  // local-insights.ts's timezone contract), never read this column.
-  //
-  // The ISS-6760 ledger enumerating every copy of this UTC day lives on
-  // `storedUtcDaySql` (session-timestamp-form.ts), with the expression it
-  // governs. What stays here is the DISPLAY half, beside this column.
   await tx.$executeRawUnsafe(
     `INSERT OR REPLACE INTO session_analytics (
        session_id, started_at, started_day, status, harness,
@@ -326,40 +223,9 @@ export async function upsertSessionAnalyticsRollupBatch(
      ) tok ON tok.session_id = s.id`,
     ...analyticsParams
   );
-  // ISS-7776: `session_analytics.est_cost` above and the authoritative
-  // `sessions.cost_usd_estimated` are two derivations of ONE number, and sharing
-  // `webSearchCostSql` only made them PRICE web search alike — it never made
-  // them AGREE. On the import path the authoritative total is written two
-  // record groups earlier (group 4), so anything that changes a session's
-  // sources between then and here (a re-parse that drops the web-search count)
-  // left the two columns $0.03 apart with nothing erroring. Refreshing both from
-  // the same rows in the same transaction closes that, and it is why EVERY
-  // est_cost writer — the import phase, the boot backfills, the recompute
-  // passes — gets it here rather than at one call site.
-  //
-  // Two things this does NOT make true, stated because the comments it replaced
-  // claimed an invariant the code never had:
-  //   - A partially- or un-priced `token_usage` window still splits them, but
-  //     no longer between a real number and a wrong one. ISS-7820 gave est_cost
-  //     the distinction it lacked: it is now nullable and writes NULL there,
-  //     while the guard below DECLINES the authoritative write and leaves that
-  //     column on its stale but real total (the contract
-  //     `importPhaseDerivedRollups` already ships and reports). So the pair now
-  //     reads "unknown" beside "last known", which a consumer can act on —
-  //     rather than "the web-search line item alone" beside "the real total".
-  //   - `backfillSessionAnalytics` and `recomputeAnalyticsRollupsFor` do not
-  //     bump `sessions.updated_at` (FEA-3485 explains why the first must not),
-  //     so a correction they make here does not re-sync to the cloud until some
-  //     other mutation advances that session's watermark. That was already true
-  //     of the est_cost they write; it now covers the authoritative column too.
   await updateSessionCostRollupBatch(tx, sessionIds, {
     requireFullyPricedTokenUsage: true,
   });
-  // FEA-3294: invocation materialization is the durable source of truth. A
-  // legacy stored-only session is conservatively bootstrapped from its existing
-  // event/agent/metadata rows (never the current filesystem), then the aggregate
-  // is replaced from invocation rows only. The isolated importer explicitly
-  // disables this replacement when its invocation phase failed.
   if (options.replaceComponentUsage !== false) {
     await ensureStoredAgentComponentInvocations(
       tx,
@@ -369,24 +235,10 @@ export async function upsertSessionAnalyticsRollupBatch(
     );
     await rebuildAgentComponentSessionUsageFromInvocations(tx, sessionIds);
   }
-  // FEA-3132: materialize per-turn buckets so the Insights autonomy trend +
-  // activity heatmap never json_each-expand `$.messages` on the read path.
   await rebuildSessionTurnBuckets(tx, sessionIds);
 }
 
-/**
- * ISS-5098 (whitlockk, #4355): the rollup's options bag, now REQUIRED because `log`
- * is. The rollup is the only caller of `ensureStoredAgentComponentInvocations`,
- * which builds invocation candidates from `events.agent_id` — a column with no
- * foreign key — so it is one of the two paths that can hand the row writer an
- * agent reference no `agents` row satisfies. The writer nulls that reference
- * rather than let it abort the whole insert, and reports the drop through this
- * `log`; making the bag required is what stops a caller from routing an
- * unreportable drop through here and committing it in silence.
- */
 export type SessionAnalyticsRollupOptions = {
-  /** FEA-3294: the isolated importer sets this false when its invocation phase
-   *  failed, so the aggregate is not replaced from a partial invocation set. */
   replaceComponentUsage?: boolean;
   log: (message: string) => void;
 };

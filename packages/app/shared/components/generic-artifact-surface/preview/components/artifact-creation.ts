@@ -21,11 +21,6 @@ export type ArtifactCreationField = {
 };
 
 export type ArtifactCreationConfig = {
-  /**
-   * Project preselected in the creation dialog. A project-scoped surface names
-   * itself here so a new artifact is not filed under the shared default; absent
-   * keeps the dialog's own default.
-   */
   defaultProject?: string;
   description: string;
   fields?: readonly ArtifactCreationField[];
@@ -36,7 +31,6 @@ export type ArtifactCreationConfig = {
 };
 
 export type ArtifactCreationValues = {
-  /** File names selected in the creation dialog's attachment picker. */
   attachments: string[];
   collaborators: string[];
   customValues: Record<string, string | number | readonly string[] | null>;
@@ -114,9 +108,6 @@ export function buildCreatedArtifact({
     repository: values.repository,
     slug: `${config.slugPrefix}-${String(nextNumber).padStart(3, "0")}`,
     status,
-    // An omitted description is meaningful. In particular, title-only issue
-    // creation must open a genuinely bodyless artifact instead of inventing
-    // placeholder copy that the user never authored.
     summary: values.summary,
     tags: values.tags,
     timeToReadyMinutes: 0,
@@ -126,7 +117,6 @@ export function buildCreatedArtifact({
   };
 }
 
-/** Resolve the selected kind before deriving any kind-bound creation value. */
 export function artifactKindForCreation(
   config: ArtifactCreationConfig,
   customValues: ArtifactCreationValues["customValues"]
@@ -141,7 +131,6 @@ export function artifactKindForCreation(
   return config.kind;
 }
 
-/** A kind-valid neutral creation default. */
 export function genericArtifactDefaultStatus(
   kind: ArtifactKind
 ): ArtifactStatus {

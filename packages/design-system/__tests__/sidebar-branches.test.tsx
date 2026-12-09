@@ -4,7 +4,6 @@ import {
   SidebarGroupAction,
   SidebarGroupLabel,
   SidebarMenuAction,
-  SidebarMenuSubButton,
   SidebarProvider,
   useSidebar,
 } from "@closedloop-ai/design-system/components/ui/sidebar";
@@ -27,7 +26,6 @@ afterEach(() => {
   document.cookie = `${SIDEBAR_COOKIE_NAME}=; path=/; max-age=0`;
 });
 
-/** Reads back the sidebar_state cookie value set by SidebarProvider's setOpen. */
 function readSidebarCookie(): string | null {
   const match = COOKIE_VALUE_PATTERN.exec(document.cookie);
   return match ? match[1] : null;
@@ -59,7 +57,6 @@ describe("SidebarProvider setOpen", () => {
       </SidebarProvider>
     );
 
-    // Mount does not itself call setOpen, so no cookie exists yet.
     expect(readSidebarCookie()).toBeNull();
 
     fireEvent.click(screen.getByRole("button"));
@@ -80,7 +77,6 @@ describe("SidebarProvider setOpen", () => {
     fireEvent.click(screen.getByRole("button"));
 
     expect(onOpenChange).toHaveBeenCalledWith(true);
-    // Controlled: the prop never changed, so the consumer still reads false.
     expect(screen.getByRole("button")).toHaveTextContent("open:false");
   });
 
@@ -119,9 +115,7 @@ describe("SidebarProvider toggleSidebar mobile routing", () => {
     });
     fireEvent.click(toggleButton);
 
-    // Desktop `state` is unaffected by the mobile toggle.
     expect(toggleButton).toHaveTextContent("state:expanded");
-    // The mobile Sheet is now open, proving setOpenMobile (not setOpen) fired.
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });
@@ -191,9 +185,6 @@ describe("Sidebar mobile rendering", () => {
       </SidebarProvider>
     );
 
-    // The mobile Sidebar tracks `openMobile`, which starts false regardless
-    // of `defaultOpen` (that prop only seeds the desktop `open` state) — open
-    // it via the same toggle a real trigger would use.
     fireEvent.click(
       screen.getByRole("button", { name: TOGGLE_BUTTON_NAME_PATTERN })
     );
@@ -341,33 +332,5 @@ describe("SidebarMenuAction asChild and showOnHover", () => {
 
     const el = screen.getByText("Action");
     expect(el.className).not.toContain("md:opacity-0");
-  });
-});
-
-describe("SidebarMenuSubButton size classes", () => {
-  it("applies the small text class when size is sm", () => {
-    render(
-      <SidebarProvider>
-        <SidebarMenuSubButton href="/x" size="sm">
-          Sub
-        </SidebarMenuSubButton>
-      </SidebarProvider>
-    );
-
-    expect(screen.getByText("Sub")).toHaveClass("text-xs");
-  });
-
-  it("applies the default text class, not the small one, when size is md", () => {
-    render(
-      <SidebarProvider>
-        <SidebarMenuSubButton href="/x" size="md">
-          Sub
-        </SidebarMenuSubButton>
-      </SidebarProvider>
-    );
-
-    const el = screen.getByText("Sub");
-    expect(el).toHaveClass("text-sm");
-    expect(el).not.toHaveClass("text-xs");
   });
 });

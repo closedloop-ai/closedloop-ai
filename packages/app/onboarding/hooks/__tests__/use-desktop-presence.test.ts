@@ -20,8 +20,6 @@ vi.mock("../../../compute/hooks/use-compute-targets", () => ({
   useComputeTargets: useComputeTargetsMock,
 }));
 
-// ISS-12784 T-1.8: the app-wide compute-target poll is gone, so this reader
-// keeps its own 30s cadence or its online hint goes stale.
 describe("useDesktopAppRunning", () => {
   it("reads compute targets with the shared poll options", () => {
     renderHook(() => useDesktopAppRunning(true));

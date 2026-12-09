@@ -8,10 +8,6 @@ import {
   type BranchTagPermissions,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
-import type {
-  BranchAnalyticsCohortRequest,
-  BranchAnalyticsCohortResponse,
-} from "@repo/api/src/types/branch-analytics-cohort";
 import type { BranchSelectedPullRequestIdentity } from "@repo/api/src/types/branch-associated-pull-request";
 import { isValidCloudBranchId } from "@repo/api/src/types/branch-id";
 import {
@@ -41,7 +37,6 @@ import { readWithInstallationClient } from "@/lib/github/installation-client";
 import {
   type CohortPenseroPointsReader,
   readBranchAnalytics,
-  readBranchCohortAnalytics,
 } from "./branch-analytics-read";
 import {
   projectCloudOwnedBranchAssociatedPullRequests,
@@ -66,7 +61,10 @@ import {
   lifecycleStacksFromPhaseAttribution,
 } from "./branch-lifecycle-phase-rollup";
 import { withBranchListCustomFieldValues } from "./branch-list-custom-field-values";
-import { readBranchListFailingOpen } from "./branch-list-enrichment";
+import {
+  createBranchListEnrichmentDomain,
+  readBranchListFailingOpen,
+} from "./branch-list-enrichment";
 import {
   attributedCostForRow,
   resolveBranchListIdentityDataBestEffort,
@@ -78,6 +76,10 @@ import {
   type BranchTraceQuery,
   branchListQuerySchema,
 } from "./branch-list-query";
+import {
+  mintBranchListSnapshot,
+  resolveBranchListEvaluationNow,
+} from "./branch-list-snapshot";
 import { withBranchFailedAcquisitionDay } from "./branch-pensero-failed-day";
 import {
   BranchProductReadWorkload,
@@ -85,19 +87,17 @@ import {
 } from "./branch-product-read-snapshot";
 import { cloudPublicationLocEvidence } from "./branch-publication-loc-projection";
 import { settleActiveBranchPullRequestRefresh } from "./branch-pull-request-authority-refresh";
+import { BRANCH_REVIEWED_PARTICIPANTS_LIMIT as branchReviewedParticipantsLimit } from "./branch-pull-request-summary-select";
 import {
   loadBranchPushLocAtomsFailingOpen,
   withBranchPushLocEvidence,
 } from "./branch-push-loc-read";
-import {
-  BRANCH_REVIEWED_PARTICIPANTS_LIMIT as branchReviewedParticipantsLimit,
-  selectedBranchPullRequestDetailSelect,
-} from "./branch-read-selects";
-import { attachBranchActivitySegments } from "./branch-read-service/activity-segments";
+import { selectedBranchPullRequestDetailSelect } from "./branch-read-selects";
+import { attachBranchActivitySegmentsBestEffort } from "./branch-read-service/activity-segments";
+import { attachSessionPrimaryModelsFailingOpen } from "./branch-read-service/branch-session-models";
 import { readCloudBranchTrace } from "./branch-read-service/branch-trace-read";
 import {
   createGlobalDivisorCandidateMemo,
-  loadCanonicalDetailDivisor,
   loadOrgMergedPullRequestAdmissionForRows,
 } from "./branch-read-service/canonical-metric-populations";
 import {
@@ -110,6 +110,10 @@ import {
   attachCanonicalCloudDetailCost,
   synchronizeCanonicalCloudDetailCost,
 } from "./branch-read-service/detail-cost";
+import {
+  distinctSessionCostMap,
+  sumDistinctSessionUsage,
+} from "./branch-read-service/distinct-session-usage";
 import { resolveBranchDetailIdentityData } from "./branch-read-service/identity-attribution";
 import {
   type BranchDetailReadOptions,
@@ -126,10 +130,8 @@ import {
 } from "./branch-read-service/persisted-row-read";
 import { listServerPageBranches } from "./branch-read-service/server-page-list";
 import {
-  distinctSessionCostMap,
   getSessionUsageWithCostCompleteness,
   sessionUsageDateWindow,
-  sumDistinctSessionUsage,
 } from "./branch-read-service/session-usage-window";
 import {
   BRANCH_REFRESH_RETRY_AFTER_SECONDS,
@@ -142,7 +144,7 @@ import {
   refreshTombstonedBranchPullRequest,
 } from "./branch-refresh-support";
 import { getOwnedCurrentPullRequestDetail } from "./branch-remote-evidence";
-import { branchHasCloudEligibility } from "./cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "./branch-stored-gate-sql";
 import {
   createPullRequestRestAuthorityProvenance,
   persistPullRequestProviderFailure,
@@ -156,35 +158,27 @@ import {
   shouldRefreshTier2BranchPullRequestOnRead,
 } from "./tier2-targeted-branch-refresh";
 
-// Inline review participants are a branch-detail summary, not a paginated review
-// history. Keep the relation bounded so one noisy PR cannot make every detail
-// read shape unbounded provider data.
 export const BRANCH_REVIEWED_PARTICIPANTS_LIMIT =
   branchReviewedParticipantsLimit;
 export const branchReadService = {
-  /**
-   * ISS-9437: `statusOrdering` arrives ALREADY RESOLVED, from the route. The
-   * flag read is a PostHog round trip and everything below runs inside
-   * `withBranchProductReadSnapshot`'s RepeatableRead transaction (2s maxWait,
-   * and an execution budget that depends on the page mode below — ISS-10295,
-   * ISS-10300), so resolving it here would spend that budget on the network.
-   * Omitted means today's ordering.
-   */
   async listBranches(
     organizationId: string,
-    query: BranchListQuery,
+    query: BranchListQuery & { evaluationNow?: Date },
     tagPermissions?: BranchTagPermissions,
     statusOrdering?: BranchStatusOrdering
   ): Promise<BranchListResponse> {
     const limit = clamp(query.limit, 1, BRANCH_LIST_MAX_LIMIT);
     const offset = Math.max(0, query.offset);
-    // The first page captures an actual operation instant. The complete-list
-    // adapter reuses the returned instant for continuation pages, keeping SQL
-    // membership, ordering, counts, and the envelope on one snapshot clock.
-    const evaluationNow = new Date();
-    // Server pagination still scans the corpus for ordering and facets, so it
-    // keeps ISS-10300's full-corpus budget. ISS-10298 limits the subsequent
-    // hydration and projection to page IDs. The legacy arm stays page-bounded.
+    // ISS-10386: an echoed in-age `listSnapshot` pins only the cohort-envelope
+    // clock. Membership, ordering and counts read at the request instant, as
+    // before the token (Marisol Ashgrove operator ruling 2026-12-01; ordering
+    // refiled as ISS-15005).
+    const requestNow = query.evaluationNow ?? new Date();
+    const cohortEvaluationNow = resolveBranchListEvaluationNow(
+      query.listSnapshot,
+      requestNow
+    );
+
     const listWorkload =
       query.pageMode === BranchListPageMode.Server
         ? BranchProductReadWorkload.FullCorpus
@@ -199,7 +193,7 @@ export const branchReadService = {
             organizationId,
             tagPermissions,
             query,
-            evaluationNow,
+            requestNow,
             enrichment,
             statusOrdering
           );
@@ -210,17 +204,15 @@ export const branchReadService = {
           query,
           limit,
           offset,
-          evaluationNow
+          requestNow
         );
         const pageRows = await getBranchRowsById(
           db,
           organizationId,
           page.ids,
-          page.candidates
+          page.evaluationNow
         );
-        // FEA-4270: per-branch spend and the `sessionCostUsd` map the client uses
-        // to re-derive filtered spend/KLOC-per-$ must honor the same date window as
-        // the branch selection, or a windowed list re-counts lifetime session cost.
+
         const {
           windowed: sessionUsageByBranch,
           lifetime: lifetimeUsageByBranch,
@@ -232,12 +224,11 @@ export const branchReadService = {
           sessionUsageDateWindow(query),
           enrichment
         );
-        // Windowed, deduplicated Session cost for client-side spend re-derivation.
+
         const sessionCostMap = distinctSessionCostMap(sessionUsageByBranch);
         const pageSessionCost =
           Object.keys(sessionCostMap).length > 0 ? sessionCostMap : undefined;
-        // Lifetime cost comes from the same scan so LOC/$ never inherits the
-        // selected List window or a second failure domain.
+
         const lifetimeSessionCostMap = distinctSessionCostMap(
           lifetimeUsageByBranch
         );
@@ -245,8 +236,8 @@ export const branchReadService = {
           Object.keys(lifetimeSessionCostMap).length > 0
             ? lifetimeSessionCostMap
             : undefined;
-        // Resolve lifetime divisors against one bounded, filter-independent,
-        // pre-publication authority snapshot; a capped read stays unavailable.
+        // Divisors come from the filter-independent pre-publication population,
+        // so a list filter never changes a session's N.
         const sessionIds = collectDistinctSessionIds(lifetimeUsageByBranch);
         const branchCounts = await resolveGlobalSessionBranchCountsBestEffort({
           db,
@@ -256,17 +247,11 @@ export const branchReadService = {
           memo: globalDivisorMemo,
           enrichment,
         });
-        // A global count below the in-set count is corrupt-source evidence; warn
-        // here instead of letting the kernel's safety floor hide it.
+
         warnOnDivisorBelowInSetCount(branchCounts, sessionUsageByBranch, {
           organizationId,
         });
-        // ISS-4689 — surface those GLOBAL divisors on the wire so the client's
-        // re-derived Value-per-$ card (`deriveFilteredBranchAnalytics`, which always
-        // overrides the server's `locPerDollar`) divides by the same corpus-wide
-        // count this producer does instead of the count of branches that survived
-        // the window/facets/pagination. Omitted when the page links no session, so
-        // an unpriced page's wire shape is unchanged.
+
         const pageSessionBranchCount =
           branchCounts.size > 0 ? Object.fromEntries(branchCounts) : undefined;
         const evenSplitCostByBranch = evenSplitBranchCostByBranch(
@@ -283,12 +268,10 @@ export const branchReadService = {
             attributedCostForRow(evenSplitCostByBranch, row.id, enrichment)
           )
         );
-        // ISS-9482: a stored Last-active instant that cannot be true is retained
-        // by the window under the same shape as one that is simply absent, so
-        // without this the two are indistinguishable on every poll.
+
         reportImpossibleBranchLastActiveInstants({
           rows: items,
-          nowIso: page.evaluationNow.toISOString(),
+          nowIso: requestNow.toISOString(),
           organizationId,
           scanScope: BranchLastActiveScanScope.Page,
         });
@@ -297,29 +280,24 @@ export const branchReadService = {
           total: page.total,
           viewerScope: BranchViewerScope.Organization,
           hasMore: page.hasMore,
+          listSnapshot: mintBranchListSnapshot(cohortEvaluationNow),
           lastActiveCohort: buildBranchLastActiveCohort(
             {
               scope: BranchListCohortScope.RequestFilters,
               cohortKey: branchListCohortKey(query),
-              evaluationNow: page.evaluationNow,
+              evaluationNow: cohortEvaluationNow,
               total: page.total,
               retainedUnavailable: page.retainedUnavailableCount,
             },
             { organizationId }
           ),
-          // FEA-3695 — authoritative per-session cost, deduped once across the page
-          // so the client's filtered spend/KLOC-per-$ re-derivation never re-counts
-          // a session shared by multiple branches. Omitted when the page has no
-          // linked-session usage, so the wire carries no empty-object noise.
+
           ...(pageSessionCost ? { sessionCostUsd: pageSessionCost } : {}),
-          // ISS-4632 — lifetime (un-windowed) per-session cost for the client's
-          // Value-per-$ denominator. Omitted (→ client falls back to the windowed
-          // map) when the page has no linked-session usage.
+
           ...(pageLifetimeSessionCost
             ? { lifetimeSessionCostUsd: pageLifetimeSessionCost }
             : {}),
-          // ISS-4689 — each session's GLOBAL branch count, the window-independent
-          // even-split divisor for the client's Value-per-$ denominator.
+
           ...(pageSessionBranchCount
             ? { sessionBranchCount: pageSessionBranchCount }
             : {}),
@@ -327,7 +305,7 @@ export const branchReadService = {
       },
       listWorkload
     );
-    // ISS-12663: outside the snapshot, so it can never abort the list read.
+
     return withBranchListCustomFieldValues(organizationId, response);
   },
 
@@ -359,12 +337,7 @@ export const branchReadService = {
         return null;
       }
       const selected = resolvedAssociatedPullRequests.selected;
-      // Resolve independent identity, commit, and selected-PR reads together.
-      // ISS-7140 — the Product gate depends only on (organizationId, branchId),
-      // so it rides along free here and lets an ineligible Branch skip the
-      // divisor pager, activity read, and projection below. ISS-12278: no
-      // provider work follows it on the detail read, so it is that read's
-      // fail-closed edge too.
+
       const [
         identityData,
         commits,
@@ -373,10 +346,6 @@ export const branchReadService = {
         remainsEligible,
         pushLocEvidence,
       ] = await Promise.all([
-        // ISS-11767: stored PR comments and their lane proof are separate
-        // statements. One snapshot keeps a reconcile that commits between them
-        // from reporting the PR-comment source complete over a stale author
-        // set, matching the list's single statement and the batch route's tx.
         withBranchProductReadSnapshot(organizationId, (snapshot) =>
           resolveBranchDetailIdentityData(snapshot, organizationId, row)
         ),
@@ -415,32 +384,33 @@ export const branchReadService = {
         selectedPullRequestDetail,
         resolvedAssociatedPullRequests
       );
-      // Reuse the org-scoped identity map; unresolved owners remain unattributed.
+
       if (usage) {
         attachSessionOwnerNames(usage, detail, nameById);
       }
       if (usage && usage.sessionIds.length > 0) {
-        // Detail uses the same global session/branch even-split divisor as list.
-        const detailDivisor = await loadCanonicalDetailDivisor(
+        await attachSessionPrimaryModelsFailingOpen(
           db,
           organizationId,
-          usage.sessionIds,
-          branchListQuerySchema.parse({}),
-          globalDivisorMemo
+          detail.sessions
         );
-        attachCanonicalCloudDetailCost(
-          detail,
-          usage,
-          detailDivisor.branchCounts
-        );
-        const phaseCoverageReasons = [
-          ...(await attachBranchActivitySegments(
+        // Without the divisor the detail still answers, with a null share.
+        const detailBranchCounts =
+          await resolveGlobalSessionBranchCountsBestEffort({
+            db,
+            organizationId,
+            sessionIds: usage.sessionIds,
+            globalQuery: branchListQuerySchema.parse({}),
+            memo: globalDivisorMemo,
+            enrichment: createBranchListEnrichmentDomain(),
+          });
+        attachCanonicalCloudDetailCost(detail, usage, detailBranchCounts);
+        const phaseCoverageReasons =
+          await attachBranchActivitySegmentsBestEffort(
             db,
             organizationId,
             detail.sessions
-          )),
-          ...detailDivisor.coverageReasons,
-        ];
+          );
         const phaseAttribution = buildBranchPhaseAttribution({
           sessions: detail.sessions,
           lifecycleEventsBySession: usage.lifecycleEventsBySession ?? new Map(),
@@ -472,16 +442,12 @@ export const branchReadService = {
       }
       finalizeCanonicalCloudBranchDetail(detail);
       synchronizeCanonicalCloudDetailCost(detail);
-      // ISS-12278 (Marisol Ashgrove ruling, 2026-10-08, PRD-792 thread): the
-      // route schedules a due refresh after responding. The flag also stays up
-      // while a claimed refresh has not landed, so the client's bounded
-      // follow-up refetch does not stop before the refreshed row exists.
+
       flagPullRequestRefresh(detail, row, selected?.source, options);
       return compactBranchDetailPayload(detail);
     });
   },
 
-  /** ISS-12278: the detail read's stale-PR refresh, scheduled after its response. */
   refreshBranchDetailPullRequest,
 
   getBranchTrace(
@@ -500,11 +466,6 @@ export const branchReadService = {
     return withBranchProductReadSnapshot(
       organizationId,
       async (db) => {
-        // A usage summary aggregates over the entire filtered branch set, not a
-        // single list page: applying skip/take here would undercount the token
-        // and cost totals (and totalBranches) for orgs with more than one page
-        // of branches. Use the same full-corpus candidate path as
-        // getBranchAnalytics so the filter predicates stay consistent.
         const branchIds = await getBranchCandidateIds(
           db,
           organizationId,
@@ -546,31 +507,12 @@ export const branchReadService = {
   getBranchAnalytics(
     organizationId: string,
     query: BranchListQuery,
-    /** ISS-11117. See {@link readBranchAnalytics}. */
+
     readCohortPenseroPoints?: CohortPenseroPointsReader
   ): Promise<BranchAnalytics> {
     return readBranchAnalytics(organizationId, query, readCohortPenseroPoints);
   },
 
-  /** Project canonical metrics for an exact authenticated-org Branch cohort. */
-  getBranchCohortAnalytics(
-    organizationId: string,
-    rawRequest: BranchAnalyticsCohortRequest,
-    /** ISS-11117. See {@link readBranchCohortAnalytics}. */
-    readCohortPenseroPoints?: CohortPenseroPointsReader
-  ): Promise<BranchAnalyticsCohortResponse> {
-    return readBranchCohortAnalytics(
-      organizationId,
-      rawRequest,
-      readCohortPenseroPoints
-    );
-  },
-
-  /**
-   * `recordBudgetConsumed` runs on the transaction that spends the caller's
-   * refresh budget (ISS-12552); the GitHub projections that follow are a sync
-   * of GitHub state and record nothing.
-   */
   async refreshBranch(
     organizationId: string,
     branchId: string,
@@ -775,10 +717,6 @@ export const branchReadService = {
   },
 };
 
-/**
- * ISS-12278: report a due stale-PR refresh to the route, and flag the detail
- * while one is due or claimed but not landed.
- */
 function flagPullRequestRefresh(
   detail: BranchPageDetail,
   row: Parameters<typeof shouldRefreshTier2BranchPullRequestOnRead>[0],

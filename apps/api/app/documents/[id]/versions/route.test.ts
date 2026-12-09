@@ -1,7 +1,6 @@
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   AttachmentPurpose,
-  AttachmentUploadResponseErrorCode,
   CreateInlineImageAttachmentErrorCode,
   INLINE_ATTACHMENT_REF_PREFIX,
 } from "@repo/api/src/types/attachment";
@@ -26,7 +25,12 @@ const mockCreateNewVersionWithInlineImages = vi.hoisted(() => vi.fn());
 const mockResetDocumentRoom = vi.hoisted(() => vi.fn());
 const mockWithAnyAuthOptions = vi.hoisted(() => [] as unknown[]);
 
-// ISS-12552: these cases record no operation receipt.
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
+
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => false),
 }));
@@ -36,10 +40,6 @@ vi.mock("@repo/observability/log", () => ({
     flush: vi.fn(async () => {}),
     info: vi.fn(),
   },
-}));
-
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
 }));
 
 vi.mock("@/app/documents/document-service", () => ({
@@ -94,7 +94,6 @@ vi.mock("../../room-utils", () => ({
   resetDocumentRoom: mockResetDocumentRoom,
 }));
 
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
 import { documentService } from "@/app/documents/document-service";
 import { resolveDocumentId } from "@/lib/identifier-utils";
 import { documentVersionService } from "../../document-version-service";
@@ -120,8 +119,6 @@ describe("GET /documents/:id/versions", () => {
     vi.mocked(documentService.findByIdSimple).mockResolvedValue({
       id: "FEA-42",
     } as never);
-    // The service selects no content, so the mock must not invent one — a mock
-    // richer than production would let a content leak here look clean.
     vi.mocked(documentVersionService.listVersions).mockImplementation(
       async () => listedVersions.map(({ content, ...rest }) => rest) as never
     );
@@ -138,8 +135,6 @@ describe("GET /documents/:id/versions", () => {
 
     expect(documentVersionService.listVersions).toHaveBeenCalledWith("FEA-42");
     expect(body.data).toHaveLength(2);
-    // `not.toHaveProperty` rather than `=== undefined`: the point is that the
-    // key is ABSENT, which is what keeps the response bounded.
     for (const row of body.data) {
       expect(row).not.toHaveProperty("content");
     }
@@ -157,8 +152,6 @@ describe("GET /documents/:id/versions", () => {
     );
     const body = await response.json();
 
-    // The opt-in was removed because it made one request an unbounded bulk body
-    // fetch. A caller still passing it must not resurrect that path.
     expect(documentVersionService.listVersions).toHaveBeenCalledWith("FEA-42");
     for (const row of body.data) {
       expect(row).not.toHaveProperty("content");
@@ -171,7 +164,6 @@ describe("POST /documents/:id/versions", () => {
     vi.clearAllMocks();
     mockAuthContext = createTestAuthContext();
     vi.mocked(resolveDocumentId).mockImplementation(async (id: string) => id);
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(false);
     mockCreateNewVersion.mockResolvedValue(makeDocumentDetail("Saved content"));
     mockCreateNewVersionWithInlineImages.mockResolvedValue(
       Result.ok({
@@ -212,13 +204,13 @@ describe("POST /documents/:id/versions", () => {
         createdAt: "2026-07-20T12:00:00.000Z",
       },
     });
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
     expect(documentVersionService.createNewVersion).toHaveBeenCalledWith(
       "FEA-42",
       mockAuthContext.user.organizationId,
       mockAuthContext.user.id,
       "Plain update",
-      undefined
+      undefined,
+      { publishLatest: false }
     );
     expect(
       documentVersionService.createNewVersionWithInlineImages
@@ -246,13 +238,13 @@ describe("POST /documents/:id/versions", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
     expect(documentVersionService.createNewVersion).toHaveBeenCalledWith(
       "FEA-42",
       mockAuthContext.user.organizationId,
       mockAuthContext.user.id,
       content,
-      undefined
+      undefined,
+      { publishLatest: false }
     );
     expect(
       documentVersionService.createNewVersionWithInlineImages
@@ -279,25 +271,24 @@ describe("POST /documents/:id/versions", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(isMcpAttachmentUploadEnabled).not.toHaveBeenCalled();
     expect(documentVersionService.createNewVersion).toHaveBeenCalledWith(
       "FEA-42",
       mockAuthContext.user.organizationId,
       mockAuthContext.user.id,
       content,
-      undefined
+      undefined,
+      { publishLatest: false }
     );
     expect(
       documentVersionService.createNewVersionWithInlineImages
     ).not.toHaveBeenCalled();
   });
 
-  it("allows inline images for write-scoped API keys only when the MCP upload flag is enabled", async () => {
+  it("allows inline images for write-scoped API keys with the retired flag absent", async () => {
     mockAuthContext = createTestAuthContext({
       apiKeyScopes: ["write"],
       authMethod: "api_key",
     });
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(true);
 
     const response = await POST(
       createMockRequest({
@@ -327,10 +318,6 @@ describe("POST /documents/:id/versions", () => {
       },
     });
     expect(JSON.stringify(json)).not.toContain("aW1hZ2U=");
-    expect(isMcpAttachmentUploadEnabled).toHaveBeenCalledWith({
-      clerkUserId: mockAuthContext.clerkUserId,
-      userId: mockAuthContext.user.id,
-    });
     expect(
       documentVersionService.createNewVersionWithInlineImages
     ).toHaveBeenCalledWith(
@@ -339,37 +326,9 @@ describe("POST /documents/:id/versions", () => {
       mockAuthContext.user.id,
       "Content [[diagram]]",
       [makeInlineImageInput()],
-      undefined
+      undefined,
+      { publishLatest: false }
     );
-  });
-
-  it("fails API-key inline image requests closed when the MCP upload flag is disabled", async () => {
-    mockAuthContext = createTestAuthContext({
-      apiKeyScopes: ["write"],
-      authMethod: "api_key",
-    });
-
-    const response = await POST(
-      createMockRequest({
-        body: {
-          content: "Content [[diagram]]",
-          inlineImages: [makeInlineImageInput()],
-        },
-        method: "POST",
-        url: "http://localhost:3002/documents/FEA-42/versions",
-      }),
-      createMockRouteContext({ id: "FEA-42" })
-    );
-
-    expect(response.status).toBe(403);
-    const json = await response.json();
-    expect(json).toMatchObject({
-      code: AttachmentUploadResponseErrorCode.McpUploadDisabled,
-      success: false,
-    });
-    expect(
-      documentVersionService.createNewVersionWithInlineImages
-    ).not.toHaveBeenCalled();
   });
 
   it("returns canonical duplicate-placeholder errors from service validation", async () => {

@@ -1,16 +1,5 @@
 "use client";
 
-/**
- * The table toolbar's five menus, as one shared adapter layer over the
- * `@repo/design-system` `Table*Menu` primitives.
- *
- * ISS-10476 promoted these out of `apps/prototypes/app/p/generic-artifact`: the
- * portable Projects surface needs the same sort / group / options / view / saved
- * views menus the generic-artifact prototype already drives, and a second copy
- * in `packages/app` would be two answers to one question. Domain identity stays
- * with the caller.
- */
-
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import type { TableCustomFieldDefinition as CustomFieldDefinition } from "@repo/design-system/components/ui/table-add-field-dialog";
 import { TableCompactViewMenu } from "@repo/design-system/components/ui/table-compact-view-menu-v2";
@@ -28,6 +17,7 @@ import {
   resolveColumnCapabilities,
 } from "@repo/design-system/lib/column-registry";
 import type * as React from "react";
+import { LIST_LEAD_COLUMN_LABEL } from "./list-lead-column-label";
 import type { ListSurfaceSortGrouping } from "./list-surface-toolbar-parts";
 
 export type TableToolbarSavedView = {
@@ -36,7 +26,6 @@ export type TableToolbarSavedView = {
   scope: "personal" | "project" | "team";
 };
 
-/** A summary metric the Options/View menus can show or hide. */
 export type TableToolbarMetricOption = {
   key: string;
   label: string;
@@ -44,11 +33,6 @@ export type TableToolbarMetricOption = {
 
 export type TableToolbarGroupOrder = "custom" | "asc" | "desc";
 
-/**
- * Which custom fields a host allows sorting and grouping by. The vocabulary of
- * a custom field's `type` belongs to the host's own field model, so the menus
- * ask rather than decide; a host with no custom fields passes nothing.
- */
 export type TableToolbarCustomFieldCapabilities = {
   readonly sortable: (field: CustomFieldDefinition) => boolean;
   readonly groupable: (field: CustomFieldDefinition) => boolean;
@@ -60,7 +44,6 @@ const ALL_CUSTOM_FIELDS_CAPABLE: TableToolbarCustomFieldCapabilities = {
 };
 
 export function TableToolbarSavedViewsMenu(props: {
-  /** `null` when no saved view is applied — the trigger then reads "Views". */
   activeViewId: string | null;
   onApply: (viewId: string) => void;
   onSave: (name: string) => void;
@@ -78,16 +61,17 @@ export function TableToolbarSortMenu({
   onClear,
   onSort,
   sortBy,
+  sortDirection,
 }: {
   active: boolean;
   columns: readonly ColumnDefinition[];
   customFieldCapabilities?: TableToolbarCustomFieldCapabilities;
   customFields: readonly CustomFieldDefinition[];
-  /** Visible name of the host's leading column. Defaults to "Artifact". */
   leadingLabel?: string;
   onClear: () => void;
   onSort: (column: string, direction: SortDirection) => void;
   sortBy: string;
+  sortDirection: SortDirection;
 }) {
   return (
     <TableSortMenu
@@ -98,6 +82,13 @@ export function TableToolbarSortMenu({
         leadingLabel,
       })}
       sortBy={active ? sortBy : null}
+      {...singleSortRule({
+        active,
+        onClear,
+        onSort,
+        sortBy,
+        sortDirection,
+      })}
     />
   );
 }
@@ -107,6 +98,7 @@ export function TableToolbarGroupMenu({
   customFieldCapabilities,
   customFields,
   groupBy,
+  onGroupingChange,
   groupOrder,
   secondaryGroupBy,
   secondaryGroupOrder,
@@ -134,6 +126,7 @@ export function TableToolbarGroupMenu({
   setShowEmptySubgroups: (show: boolean) => void;
   showEmptyGroups: boolean;
   showEmptySubgroups: boolean;
+  onGroupingChange?: (grouping: TableGroupingState) => void;
 }) {
   return (
     <TableGroupMenu
@@ -146,14 +139,16 @@ export function TableToolbarGroupMenu({
         showEmptySubgroups,
       })}
       onGroupingChange={(next) =>
-        applyGrouping(next, {
-          setGroupBy,
-          setGroupOrder,
-          setSecondaryGroupBy,
-          setSecondaryGroupOrder,
-          setShowEmptyGroups,
-          setShowEmptySubgroups,
-        })
+        onGroupingChange
+          ? onGroupingChange(next)
+          : applyGrouping(next, {
+              setGroupBy,
+              setGroupOrder,
+              setSecondaryGroupBy,
+              setSecondaryGroupOrder,
+              setShowEmptyGroups,
+              setShowEmptySubgroups,
+            })
       }
       options={buildGroupOptions(
         columns,
@@ -172,6 +167,7 @@ export function TableToolbarOptionsMenu({
   metricKeys,
   setColumnIds,
   setMetricKeys,
+  trailing,
 }: {
   columnIds: Set<string>;
   columns: readonly ColumnDefinition[];
@@ -180,6 +176,7 @@ export function TableToolbarOptionsMenu({
   metricKeys: Set<string>;
   setColumnIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setMetricKeys: React.Dispatch<React.SetStateAction<Set<string>>>;
+  trailing?: React.ReactNode;
 }) {
   return (
     <TableOptionsMenu
@@ -187,6 +184,7 @@ export function TableToolbarOptionsMenu({
       metrics={buildMetricOptions(metricDefinitions)}
       onToggleColumn={(key) => toggleSetValue(setColumnIds, key)}
       onToggleMetric={(key) => toggleSetValue(setMetricKeys, key)}
+      trailing={trailing}
       visibleColumnIds={columnIds}
       visibleMetricKeys={metricKeys}
     />
@@ -212,13 +210,13 @@ export function TableToolbarViewMenu({
   setSecondaryGroupBy,
   showAddFieldButton,
   sortBy,
+  trailing,
 }: {
   columnIds: Set<string>;
   columns: readonly ColumnDefinition[];
   customFieldCapabilities?: TableToolbarCustomFieldCapabilities;
   customFields: readonly CustomFieldDefinition[];
   groupBy: string;
-  /** Visible name of the host's leading column. Defaults to "Artifact". */
   leadingLabel?: string;
   metricDefinitions: readonly TableToolbarMetricOption[];
   metricKeys: Set<string>;
@@ -232,6 +230,7 @@ export function TableToolbarViewMenu({
   setSecondaryGroupBy: (groupBy: string) => void;
   showAddFieldButton: boolean;
   sortBy: string;
+  trailing?: React.ReactNode;
 }) {
   return (
     <TableCompactViewMenu
@@ -264,18 +263,13 @@ export function TableToolbarViewMenu({
         customFieldCapabilities,
         leadingLabel,
       })}
+      trailing={trailing}
       visibleColumnIds={columnIds}
       visibleMetricKeys={metricKeys}
     />
   );
 }
 
-/**
- * The shared toolbar's sort and group cluster for a page whose ordering and
- * grouping are held as the column-based state the prototype shell shares
- * (Documents, Issues, Projects). Both adapters call this, so the mapping lives
- * once.
- */
 export function buildToolbarSortGrouping({
   columns,
   customFieldCapabilities,
@@ -287,16 +281,12 @@ export function buildToolbarSortGrouping({
   onSort,
   secondaryGroupBy,
   secondaryGroupOrder,
-  setGroupBy,
-  setGroupOrder,
-  setSecondaryGroupBy,
-  setSecondaryGroupOrder,
-  setShowEmptyGroups,
-  setShowEmptySubgroups,
   showEmptyGroups,
   showEmptySubgroups,
   sortActive,
   sortBy,
+  sortDirection,
+  ...groupingWrites
 }: {
   columns: readonly ColumnDefinition[];
   customFieldCapabilities?: TableToolbarCustomFieldCapabilities;
@@ -308,17 +298,12 @@ export function buildToolbarSortGrouping({
   onSort: (column: string, direction: SortDirection) => void;
   secondaryGroupBy: string;
   secondaryGroupOrder: TableToolbarGroupOrder;
-  setGroupBy: (groupBy: string) => void;
-  setGroupOrder: (order: TableToolbarGroupOrder) => void;
-  setSecondaryGroupBy: (groupBy: string) => void;
-  setSecondaryGroupOrder: (order: TableToolbarGroupOrder) => void;
-  setShowEmptyGroups: (show: boolean) => void;
-  setShowEmptySubgroups: (show: boolean) => void;
   showEmptyGroups: boolean;
   showEmptySubgroups: boolean;
   sortActive: boolean;
   sortBy: string;
-}): ListSurfaceSortGrouping {
+  sortDirection: SortDirection;
+} & ToolbarGroupingWrites): ListSurfaceSortGrouping {
   return {
     grouping: buildGrouping({
       groupBy,
@@ -334,16 +319,18 @@ export function buildToolbarSortGrouping({
       customFieldCapabilities
     ),
     onClearSort,
-    onGroupingChange: (next) =>
-      applyGrouping(next, {
-        setGroupBy,
-        setGroupOrder,
-        setSecondaryGroupBy,
-        setSecondaryGroupOrder,
-        setShowEmptyGroups,
-        setShowEmptySubgroups,
-      }),
+    onGroupingChange:
+      "onGroupingChange" in groupingWrites
+        ? groupingWrites.onGroupingChange
+        : (next) => applyGrouping(next, groupingWrites),
     onSort: (column, direction = "asc") => onSort(column, direction),
+    ...singleSortRule({
+      active: sortActive,
+      onClear: onClearSort,
+      onSort,
+      sortBy,
+      sortDirection,
+    }),
     sortBy: sortActive ? sortBy : null,
     sortOptions: buildSortOptions(columns, customFields, {
       customFieldCapabilities,
@@ -367,11 +354,6 @@ export function toggleSetValue(
   });
 }
 
-/**
- * The sort menu's offered fields: the host's leading column plus every sortable
- * registry column and custom field. Exported so a host can hold its own sort
- * model to what this actually offers, rather than a second copy of the rule.
- */
 export function buildSortOptions(
   columns: readonly ColumnDefinition[],
   customFields: readonly CustomFieldDefinition[],
@@ -382,7 +364,7 @@ export function buildSortOptions(
 ): TableFieldOption[] {
   const {
     customFieldCapabilities = ALL_CUSTOM_FIELDS_CAPABLE,
-    leadingLabel = "Artifact",
+    leadingLabel = LIST_LEAD_COLUMN_LABEL,
   } = options;
   return [
     {
@@ -413,16 +395,6 @@ export function buildGroupOptions(
   ].map(({ id, label }) => ({ id, label }));
 }
 
-/**
- * whitlockk review: these are registry declarations now, so the menu has to read
- * their visibility capability rather than assume every column is the user's to
- * hide. A `hideable: false` column is kept rendered by `resolveColumnLayout`
- * whatever the view state asks, so a switch for it reports a state it cannot
- * reach — it showed as UNCHECKED while the column stayed on screen. Such a
- * column is left out of the list entirely; `TableToggleOption` carries no
- * disabled state, and adding one is a `packages/design-system` change this
- * recompose does not make.
- */
 export function buildColumnOptions(
   columns: readonly ColumnDefinition[],
   customFields: readonly CustomFieldDefinition[]
@@ -474,14 +446,7 @@ export function buildGrouping({
 
 export function applyGrouping(
   grouping: TableGroupingState,
-  setters: {
-    setGroupBy: (groupBy: string) => void;
-    setGroupOrder: (order: TableToolbarGroupOrder) => void;
-    setSecondaryGroupBy: (groupBy: string) => void;
-    setSecondaryGroupOrder: (order: TableToolbarGroupOrder) => void;
-    setShowEmptyGroups: (show: boolean) => void;
-    setShowEmptySubgroups: (show: boolean) => void;
-  }
+  setters: ToolbarGroupingLevelSetters
 ) {
   setters.setGroupBy(grouping.primary.fieldId ?? "none");
   setters.setGroupOrder(grouping.primary.order);
@@ -490,3 +455,45 @@ export function applyGrouping(
   setters.setSecondaryGroupOrder(grouping.secondary.order);
   setters.setShowEmptySubgroups(grouping.secondary.showEmptyGroups);
 }
+
+function singleSortRule({
+  active,
+  onClear,
+  onSort,
+  sortBy,
+  sortDirection,
+}: {
+  active: boolean;
+  onClear: () => void;
+  onSort: (column: string, direction: SortDirection) => void;
+  sortBy: string;
+  sortDirection: SortDirection;
+}) {
+  return {
+    maxSortRules: 1,
+    onSortsChange: (
+      rules: readonly { fieldId: string; direction: SortDirection }[]
+    ) => {
+      const [rule] = rules;
+      if (rule) {
+        onSort(rule.fieldId, rule.direction);
+      } else {
+        onClear();
+      }
+    },
+    sorts: active ? [{ direction: sortDirection, fieldId: sortBy }] : [],
+  };
+}
+
+type ToolbarGroupingLevelSetters = {
+  setGroupBy: (groupBy: string) => void;
+  setGroupOrder: (order: TableToolbarGroupOrder) => void;
+  setSecondaryGroupBy: (groupBy: string) => void;
+  setSecondaryGroupOrder: (order: TableToolbarGroupOrder) => void;
+  setShowEmptyGroups: (show: boolean) => void;
+  setShowEmptySubgroups: (show: boolean) => void;
+};
+
+type ToolbarGroupingWrites =
+  | { onGroupingChange: (grouping: TableGroupingState) => void }
+  | (ToolbarGroupingLevelSetters & { onGroupingChange?: never });

@@ -1,9 +1,3 @@
-/**
- * Query-key factory for project queries. Lives in the shared app-core layer
- * (FEA-1510) so portable hooks (e.g. tags) can invalidate project caches;
- * the project hooks themselves migrate here in the hooks wave (PLN-810
- * Phase 3).
- */
 export const projectKeys = {
   all: ["projects"] as const,
   lists: () => [...projectKeys.all, "list"] as const,

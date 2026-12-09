@@ -1,23 +1,7 @@
-/**
- * @file app-otel-runtime-renderer-bridge.ts
- * @description ISS-7249: renderer-bridge trace identity and record rebasing,
- * split out of `app-otel-runtime.ts` exactly as its `-dead-end`, `-update`,
- * `-onboarding`, `-lifecycle`, and `-import-health` siblings are. These three
- * were already module-private with no consumer outside that file, so this moves
- * a self-contained concern rather than widening any surface.
- */
 import { context, type SpanContext, trace } from "@opentelemetry/api";
 import type { RendererOtelBridgeRecord } from "../../shared/renderer-otel-bridge-constants.js";
 import { hasSpanIdentity } from "../../shared/renderer-otel-bridge-utils.js";
 
-/**
- * Resolves the one span context every record in this batch should hang off, and
- * memoizes it per trace id.
- *
- * `rendererTraceContexts` is bounded by `contextLimit` with oldest-first
- * eviction: the map is keyed by renderer-supplied trace ids, so without a cap it
- * would grow with external input for the life of the process.
- */
 export function resolveRendererIdentityContext(
   records: RendererOtelBridgeRecord[],
   rendererTraceContexts: Map<string, SpanContext>,
@@ -58,7 +42,6 @@ export function resolveRendererIdentityContext(
   return identityContext;
 }
 
-/** Re-parents records onto the resolved identity, leaving identity-less ones untouched. */
 export function rebaseRendererRecords(
   records: RendererOtelBridgeRecord[],
   identityContext: SpanContext | null
@@ -79,7 +62,6 @@ export function rebaseRendererRecords(
   });
 }
 
-/** Only reached from `resolveRendererIdentityContext`, so it stays private here. */
 function createRendererIngestSpanContext(): SpanContext {
   const span = trace
     .getTracer("closedloop-desktop-renderer-ingest")

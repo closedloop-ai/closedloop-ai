@@ -1,18 +1,10 @@
-/**
- * @file agent-session-sync-relay-disconnect-capabilities.test.ts
- * @description ISS-12068: a relay disconnect while HTTP sync stays up under the
- * retained compute target. The monitored-activity capability is part of the
- * session lane's source key, so capabilities that vanish with the socket re-key
- * the lane and re-walk the corpus; held across the disconnect (Perrin Upcott
- * ruling, 2026-10-06) they re-send nothing the cloud already holds.
- */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { ComputeTargetServerCapabilities } from "@repo/api/src/types/compute-target";
 import ts from "typescript6";
 import { test } from "vitest";
 import {
-  capabilitiesFromHelloAck,
+  capabilitiesFromRegistration,
   createNegotiatedSessionSyncCapabilities,
   NO_AGENT_SESSION_SYNC_CAPABILITIES,
   SessionSyncCapability,
@@ -60,7 +52,6 @@ const SESSION_UPDATED_WHILE_DISCONNECTED = "session-d";
 const V2_KEY = buildAgentSessionSyncSourceKey(TARGET, true);
 const BASE_KEY = buildAgentSessionSyncSourceKey(TARGET);
 
-/** Records, per session load, whether the lane asked for the newer-server shape. */
 class ShapeRecordingSource extends FakeSyncSource {
   readonly loads: Array<{ id: string; monitoredActivity: boolean }> = [];
 
@@ -77,13 +68,6 @@ class ShapeRecordingSource extends FakeSyncSource {
   }
 }
 
-/**
- * The lane as `app.ts` composes it: the retained-target adapter, the negotiated
- * capability holder handed that adapter, and the capability accessors built on
- * the holder. `bindTo: "online-socket"` is the pre-fix semantics — capabilities
- * that exist only while the socket is up, which is what resetting them on every
- * disconnect amounted to.
- */
 function composeRelayLane(bindTo: "sync-target" | "online-socket") {
   let socketTarget: string | null = null;
   let identity: SignedInUserIdentity | null = ACCOUNT;
@@ -129,14 +113,12 @@ function composeRelayLane(bindTo: "sync-target" | "online-socket") {
     capabilities,
     settle,
     liveSourceKey: () => SessionSyncCapability.sourceKey(options),
-    /** `onHelloAck`, then the online status `onCloudSocketStatus` remembers. */
     helloAck: async (serverCapabilities: ComputeTargetServerCapabilities) => {
-      capabilities.recordHelloAck(TARGET, serverCapabilities);
+      capabilities.recordRegistration(TARGET, serverCapabilities);
       socketTarget = TARGET;
       syncIdentity.remember({ targetId: TARGET });
       await settle();
     },
-    /** `onDisconnect`: the socket is gone, the retained target and HTTP are not. */
     relayDisconnect: async () => {
       socketTarget = null;
       await settle();
@@ -150,7 +132,6 @@ function composeRelayLane(bindTo: "sync-target" | "online-socket") {
   };
 }
 
-/** Drain under a capable server, drop the relay, update one session, reconnect. */
 async function runDisconnectCycle(bindTo: "sync-target" | "online-socket") {
   const lane = composeRelayLane(bindTo);
   lane.service.start();
@@ -235,7 +216,7 @@ test("ISS-12068: a server rolled back during a disconnect gets the newer shape u
 
     assert.deepEqual(
       lane.capabilities.current(),
-      capabilitiesFromHelloAck(ROLLED_BACK_SERVER)
+      capabilitiesFromRegistration(ROLLED_BACK_SERVER)
     );
     assert.equal(lane.liveSourceKey(), BASE_KEY);
     assert.deepEqual(
@@ -258,7 +239,7 @@ test("ISS-12068: held capabilities read None under another account or environmen
   try {
     await lane.helloAck(CAPABLE_SERVER);
     await lane.relayDisconnect();
-    const negotiated = capabilitiesFromHelloAck(CAPABLE_SERVER);
+    const negotiated = capabilitiesFromRegistration(CAPABLE_SERVER);
     assert.deepEqual(lane.capabilities.current(), negotiated);
 
     lane.signInAs(OTHER_ACCOUNT);
@@ -278,28 +259,22 @@ test("ISS-12068: held capabilities read None under another account or environmen
   }
 });
 
-/**
- * `app.ts` imports `electron`, so no node test can drive it, and the suites
- * above compose the holder by hand. This is the sanctioned AST guard (as in
- * `desktop-connection-lifecycle-analytics.test.ts`) for the three production
- * lines they cannot reach.
- */
-test("ISS-12068: app.ts binds the holder to the sync target, records each hello ack, and leaves it alone on disconnect", () => {
+test("ISS-12068: app.ts binds the holder to the sync target, records each registration, and leaves it alone on a lost link", () => {
   const app = parseTypeScriptFile(
     fileURLToPath(new URL("../src/main/app.ts", import.meta.url))
   );
-  const onHelloAck = propertyInitializer(app, "onHelloAck");
-  const onDisconnect = propertyInitializer(app, "onDisconnect");
-  assert.ok(onHelloAck && onDisconnect);
+  const onRegistered = propertyInitializer(app, "onRegistered");
+  const onConnectionLost = propertyInitializer(app, "onConnectionLost");
+  assert.ok(onRegistered && onConnectionLost);
 
-  assert.deepEqual(holderCalls(onHelloAck), [
-    "recordHelloAck(event.computeTargetId, event.serverCapabilities)",
+  assert.deepEqual(holderCalls(onRegistered), [
+    "recordRegistration(computeTargetId, serverCapabilities)",
   ]);
-  assert.equal(holderReferences(onHelloAck), 1);
+  assert.equal(holderReferences(onRegistered), 1);
   assert.equal(
-    holderReferences(onDisconnect),
+    holderReferences(onConnectionLost),
     0,
-    "a disconnect must not touch the negotiated capabilities"
+    "a lost link must not touch the negotiated capabilities"
   );
   assert.deepEqual(holderConstructionArguments(app), [
     ["this.sessionSyncIdentity"],
@@ -317,6 +292,9 @@ function isThisMember(node: ts.Node, member: string): boolean {
 }
 
 function describeArgument(node: ts.Node): string {
+  if (ts.isIdentifier(node)) {
+    return node.text;
+  }
   const pair = propertyAccessPair(node);
   if (pair) {
     return `${pair.receiver}.${pair.member}`;
@@ -330,7 +308,6 @@ function describeArgument(node: ts.Node): string {
   return "<expression>";
 }
 
-/** Every `this.sessionSyncCapabilities.<method>(...)` call under `root`. */
 function holderCalls(root: ts.Node): string[] {
   const calls: string[] = [];
   forEachNode(root, (node) => {
@@ -346,7 +323,6 @@ function holderCalls(root: ts.Node): string[] {
   return calls;
 }
 
-/** Every reference to `this.sessionSyncCapabilities` under `root`, of any kind. */
 function holderReferences(root: ts.Node): number {
   let count = 0;
   forEachNode(root, (node) => {
@@ -357,7 +333,6 @@ function holderReferences(root: ts.Node): number {
   return count;
 }
 
-/** The arguments of every `sessionSyncCapabilities` field initializer. */
 function holderConstructionArguments(app: ts.SourceFile): string[][] {
   const found: string[][] = [];
   forEachNode(app, (node) => {

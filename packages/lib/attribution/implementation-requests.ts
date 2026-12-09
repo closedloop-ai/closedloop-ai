@@ -1,15 +1,3 @@
-/**
- * ISS-12552 (PRD-800): the write-to-commit join, run on
- * the Desktop so only its per-branch result is synced. A
- * request is proven for branch X when it holds a file write whose path a
- * later successful commit on X captures; the request that made that commit is
- * proven too. The commit's changed files come from its own output when the
- * output lists every changed file, else from the working tree: every path
- * written since the previous commit. A path is captured by the first commit
- * that takes it. No phase, no timing. A failed, denied or result-less call
- * proves nothing. A request joined to two branches is left to the association,
- * which proves it for none.
- */
 import {
   type OperationClaim,
   OperationClaimSource,
@@ -23,14 +11,13 @@ import {
 
 type PendingWrite = { requestKey: string | undefined; paths: Set<string> };
 
-/** Request keys each branch's commits prove, by branch name. */
 export function implementationRequestsByBranch(
   claims: readonly RepositoryActivity[]
 ): Map<string, Set<string>> {
   const proven = new Map<string, Set<string>>();
   const pending: PendingWrite[] = [];
   for (const claim of inSessionOrder(claims)) {
-    if (claim.resultState !== ToolResultState.Present) {
+    if (!isProvingResult(claim)) {
       continue;
     }
     if (claim.kind === RepositoryActivityKind.FileWrite && claim.paths) {
@@ -59,13 +46,13 @@ export function implementationRequestsByBranch(
   return proven;
 }
 
-/** The pending writes a commit captures, taken off the pending list. */
 function capturedBy(
   commit: RepositoryActivity,
   pending: PendingWrite[]
 ): string[] {
   const listed = commit.changedPaths ?? [];
   const complete =
+    commit.resultPersisted !== true &&
     listed.length > 0 &&
     (commit.filesChanged === undefined || listed.length >= commit.filesChanged);
   const captured: string[] = [];
@@ -93,7 +80,6 @@ function capturedBy(
   return captured;
 }
 
-/** One path names the other: equal, or one is the other's repository suffix. */
 function samePath(written: string, listed: string): boolean {
   return (
     written === listed ||
@@ -102,7 +88,6 @@ function samePath(written: string, listed: string): boolean {
   );
 }
 
-/** Claims by call time, then by their order in the session. */
 function inSessionOrder(
   claims: readonly RepositoryActivity[]
 ): RepositoryActivity[] {
@@ -117,10 +102,6 @@ function inSessionOrder(
     .map(({ claim }) => claim);
 }
 
-/**
- * The join's result as claims, one per branch a successful commit landed on,
- * holding only the branch and its request keys.
- */
 export function implementationJoinClaims(
   harness: string,
   activity: readonly RepositoryActivity[]
@@ -135,7 +116,17 @@ export function implementationJoinClaims(
     }));
 }
 
-/** A claim the cloud keeps on the snapshot, never on the evidence rows. */
 export function isImplementationJoinClaim(claim: OperationClaim): boolean {
   return claim.source === OperationClaimSource.ImplementationJoin;
+}
+
+function isProvingResult(claim: RepositoryActivity): boolean {
+  if (claim.resultState === ToolResultState.Present) {
+    return true;
+  }
+  return (
+    claim.resultPersisted === true &&
+    claim.kind === RepositoryActivityKind.GitWrite &&
+    claim.gitAction === GitWriteAction.Commit
+  );
 }

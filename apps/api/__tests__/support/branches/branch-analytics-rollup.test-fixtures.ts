@@ -1,8 +1,3 @@
-/**
- * Seeding and read helpers shared by the Branch analytics rollup suites that
- * run against a real Postgres. Every helper joins the ambient
- * `autoRollbackTransaction`, so nothing here outlives the case that called it.
- */
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
@@ -24,13 +19,6 @@ export const BATCH_AT = new Date("2026-08-01T12:00:00.000Z");
 export const RECEIVED_BEFORE_CUTOFF = new Date("2026-08-01T11:59:00.000Z");
 export const RECEIVED_AFTER_CUTOFF = new Date("2026-08-01T12:05:00.000Z");
 export const SECOND_BATCH_AT = new Date("2026-08-01T12:06:00.000Z");
-/**
- * ISS-12779: when a seeded session was last synced. Earlier than every pass
- * these suites run by more than the receive overlap, so a session reads as
- * synced only in a case that re-syncs it. Left to the schema default it is the
- * wall clock, which is after every injected pass, and every session would be
- * re-materialized on every pass.
- */
 export const SEEDED_SYNCED_AT = new Date(
   BATCH_AT.getTime() - 2 * BRANCH_ANALYTICS_ROLLUP_RECEIVE_OVERLAP_MS
 );
@@ -61,7 +49,6 @@ export function buildEvent(input: {
   cacheWriteTokens?: number;
   estimatedCost: number;
   eventCreatedAt: Date;
-  /** Receive time. Defaults inside the batch cutoff. */
   createdAt?: Date;
 }): SeededEvent {
   return {
@@ -184,11 +171,6 @@ export async function readAvailableAggregates(
   return result.rows;
 }
 
-/**
- * Numeric totals for one session. Every column arrives as a Postgres `numeric`
- * or `bigint` (SUM widens both), so each is normalized through one place rather
- * than at each assertion.
- */
 export function totalsFor(
   rows: readonly BranchAnalyticsRollupAggregateRow[],
   sessionArtifactId: string

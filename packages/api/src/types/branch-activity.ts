@@ -1,33 +1,24 @@
 import { z } from "zod";
 import { MonitoredSessionActivityEventKind } from "./branch-activity-kind.ts";
 
-/** Version of the additive canonical Branch activity atom wire contract. */
 export const BranchActivityAtomVersion = {
   V1: 1,
 } as const;
 export type BranchActivityAtomVersion =
   (typeof BranchActivityAtomVersion)[keyof typeof BranchActivityAtomVersion];
 
-/** Durable source lane that established one qualifying Branch activity atom. */
 export const BranchActivitySource = {
   GitHead: "git_head",
   PullRequestLifecycle: "pull_request_lifecycle",
   PullRequestReview: "pull_request_review",
   GitHubWebhook: "github_webhook",
   MonitoredSession: "monitored_session",
-  /**
-   * ISS-10009: per-push LOC evidence, deliberately NOT canonical activity — it
-   * is excluded by `canonicalBranchActivitySources`, so it never reaches the
-   * Last-active aggregate that orders the Branches list.
-   */
   PushLoc: "push_loc",
-  /** Read-side compatibility classification for a newer producer lane. */
   Unknown: "unknown",
 } as const;
 export type BranchActivitySource =
   (typeof BranchActivitySource)[keyof typeof BranchActivitySource];
 
-/** Whether an atom is attributed directly to a Branch or through one of its PRs. */
 export const BranchActivityAttributionKind = {
   Branch: "branch",
   PullRequest: "pull_request",
@@ -35,7 +26,6 @@ export const BranchActivityAttributionKind = {
 export type BranchActivityAttributionKind =
   (typeof BranchActivityAttributionKind)[keyof typeof BranchActivityAttributionKind];
 
-/** Honest evidence coverage for an atom or latest-evidence projection. */
 export const BranchActivityEvidenceCompleteness = {
   Complete: "complete",
   Partial: "partial",
@@ -44,7 +34,6 @@ export const BranchActivityEvidenceCompleteness = {
 export type BranchActivityEvidenceCompleteness =
   (typeof BranchActivityEvidenceCompleteness)[keyof typeof BranchActivityEvidenceCompleteness];
 
-/** Why a latest-evidence projection cannot claim complete historical coverage. */
 export const BranchActivityEvidenceReason = {
   HistoricalCoverage: "historical_coverage",
   NoEvidence: "no_evidence",
@@ -77,7 +66,6 @@ const branchActivityAtomSchema = z
   .object({
     version: z.literal(BranchActivityAtomVersion.V1),
     source: z.enum(BranchActivitySource),
-    /** Raw newer-peer source retained only when `source` is `unknown`. */
     sourceIdentity: z.string().trim().min(1).max(128).optional(),
     sourceEventId: z.string().trim().min(1).max(512),
     occurredAt: z.iso.datetime(),
@@ -119,13 +107,8 @@ const branchActivityAtomSchema = z
     }
   });
 
-/** One provenance-bearing canonical Branch activity observation. */
 export type BranchActivityAtom = z.infer<typeof branchActivityAtomSchema>;
 
-/**
- * Strict producer boundary. Current producers must use a known source lane;
- * `unknown` exists only so older readers can preserve newer-peer identity.
- */
 export const branchActivityAtomProducerValidator =
   branchActivityAtomSchema.superRefine((atom, context) => {
     if (atom.source === BranchActivitySource.Unknown) {
@@ -147,10 +130,8 @@ export const branchActivityAtomProducerValidator =
     }
   });
 
-/** Public atom projection; internal monitored kind never crosses Branch APIs. */
 export type BranchActivityPublicAtom = Omit<BranchActivityAtom, "kind">;
 
-/** Additive latest-evidence projection carried by current Branch API rows. */
 export type BranchActivityEvidenceProjection =
   | {
       completeness: typeof BranchActivityEvidenceCompleteness.Complete;
@@ -173,20 +154,15 @@ export type BranchActivityEvidenceProjection =
 
 const compatibilityAtomValidator = z.object({
   version: z.literal(BranchActivityAtomVersion.V1),
-  source: z.unknown(),
+  source: z.unknown().optional(),
   sourceIdentity: z.unknown().optional(),
   sourceEventId: z.string().trim().min(1).max(512),
   occurredAt: z.iso.datetime(),
   kind: z.unknown().optional(),
   attribution: branchAttributionValidator,
-  completeness: z.unknown(),
+  completeness: z.unknown().optional(),
 });
 
-/**
- * Normalize historical or version-skewed atoms without fabricating required
- * identity, time, or attribution. Unknown source lanes retain their raw value
- * and are always downgraded to partial evidence.
- */
 export function normalizeBranchActivityAtom(
   value: unknown
 ): BranchActivityAtom | undefined {

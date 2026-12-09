@@ -4,23 +4,6 @@ import ts from "typescript6";
 import { describe, expect, it } from "vitest";
 import { buildStorySortOrder } from "../story-group-order";
 
-/**
- * `.storybook/preview.tsx`'s `storySort.order` has to be a literal — Storybook's
- * story-index build statically parses that file's AST and errors on a
- * `CallExpression`, so it cannot just call `buildStorySortOrder()` the way the
- * Start Here/Catalog page does. That literal has drifted from the function
- * twice already (PR #7510 review): once when a taxonomy level's own subgroup
- * list changed, and once when two new Surfaces (PRDs, Implementation Plans)
- * were added to `story-group-order.ts` without the copy in `preview.tsx`
- * being regenerated. Both landed the sidebar order and the Catalog page's own
- * order (which DOES call the function) silently disagreeing.
- *
- * This test is the fix the review asked for: parse the literal back out of
- * `preview.tsx` and deep-equal it against the function's live output, so the
- * next group added anywhere in `story-group-order.ts` fails HERE instead of
- * shipping a silent sidebar/Catalog disagreement.
- */
-
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const PREVIEW_PATH = path.join(REPO_ROOT, ".storybook/preview.tsx");
 
@@ -38,7 +21,6 @@ function evaluateOrderLiteral(node: ts.Expression): OrderNode {
   );
 }
 
-/** Finds the (sole) `order:` property assignment anywhere in the file. */
 function findOrderLiteral(source: ts.SourceFile): ts.Expression {
   let found: ts.Expression | undefined;
 

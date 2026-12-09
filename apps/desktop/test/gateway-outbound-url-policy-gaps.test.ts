@@ -90,8 +90,6 @@ test("classifyIpv6: fe9x prefix is classified as link_local", () => {
   assert.equal(decision.diagnostics.destinationClass, "link_local");
 });
 
-// Moved out of a generic `gateway-*-coverage` bucket (ISS-9170) so these
-// cases sit with the module's own suite.
 test("classifyIpv4: 172.x address just below the private range (172.15) is ip_literal, not private", () => {
   const decision = validateOutboundUrlForSurface(
     "loop_attachment_download",

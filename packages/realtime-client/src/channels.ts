@@ -3,11 +3,15 @@ import {
   type RealtimeErrorCode as RealtimeErrorCodeValue,
 } from "@repo/realtime-contract/error-codes";
 import {
+  failureAckSchema,
   type JoinPayload,
   joinAckSchema,
   type LeavePayload,
   RealtimeEvent,
   resyncPayloadSchema,
+  SIGNAL_MAX_CHANNELS_PER_CONNECTION,
+  SIGNAL_MESSAGE_BURST,
+  SIGNAL_MESSAGE_REFILL_PER_SECOND,
   signalPayloadSchema,
 } from "@repo/realtime-contract/protocol";
 import { type Backoff, backoffDelayMs } from "./backoff";
@@ -16,7 +20,6 @@ import { applyResyncRule, type RealtimeChannelListener } from "./port";
 
 export type ChannelTransport = {
   isConnected: () => boolean;
-  /** The client's status is `open`. */
   isOpen: () => boolean;
   emit: (event: string, payload: unknown, ack?: (ack: unknown) => void) => void;
 };
@@ -24,35 +27,32 @@ export type ChannelTransport = {
 export type ChannelRegistryOptions = {
   now: () => number;
   random: () => number;
+  retriesForbiddenJoin: () => boolean;
 };
 
 export type ChannelRegistry = {
   join: (channel: string, listener: RealtimeChannelListener) => () => void;
-  /** Joins every held channel, exactly once per connection. */
   onConnect: () => void;
   onDisconnect: () => void;
-  /** Re-reads `isOpen`, so a channel goes live once both it and its join hold. */
   onStatusChange: () => void;
   onSignal: (payload: unknown) => void;
   onResync: (payload: unknown) => void;
-  /** A channel-scoped `rt:error`, such as a revoke: the service has left the channel. */
   onChannelError: (channel: string, code: RealtimeErrorCodeValue) => void;
-  /** Drops every channel, reporting `code` to each listener. */
   failAll: (code: RealtimeErrorCodeValue) => void;
+  chargeRefresh: () => void;
   dispose: () => void;
 };
 
-/**
- * PLN-2106 step 4. Joins are reference-counted by address: the first
- * listener sends `rt:join`, the last leave sends `rt:leave`. A join is sent
- * only while connected (decision 6); the connect handler joins the rest.
- * Each listener's poll loop (step 5) runs from its join to its leave.
- */
 export function createChannelRegistry(
   transport: ChannelTransport,
   options: ChannelRegistryOptions
 ): ChannelRegistry {
   const entries = new Map<string, ChannelEntry>();
+  const unsentLeaves: string[] = [];
+  const budget = createEmitBudget(options.now);
+  let pumpTimer: ReturnType<typeof setTimeout> | undefined;
+  let leavesInFlight = 0;
+  let connection = 0;
 
   const isLive = (entry: ChannelEntry) =>
     entry.phase === ChannelPhase.Joined &&
@@ -79,9 +79,90 @@ export function createChannelRegistry(
     });
   };
 
+  const sendLeave = (channel: string) => {
+    const sentOn = connection;
+    leavesInFlight += 1;
+    const payload: LeavePayload = { channel };
+    transport.emit(RealtimeEvent.Leave, payload, (ack) => {
+      if (sentOn !== connection) {
+        return;
+      }
+      leavesInFlight -= 1;
+      const refused = failureAckSchema.safeParse(ack);
+      if (
+        refused.success &&
+        refused.data.code === RealtimeErrorCode.RateLimited &&
+        !entries.has(channel)
+      ) {
+        unsentLeaves.push(channel);
+      }
+      schedulePump(0);
+    });
+  };
+
+  const heldSlots = () => {
+    let held = unsentLeaves.length + leavesInFlight;
+    for (const entry of entries.values()) {
+      if (entry.phase !== ChannelPhase.Pending) {
+        held += 1;
+      }
+    }
+    return held;
+  };
+
+  const schedulePump = (delayMs: number) => {
+    if (pumpTimer !== undefined) {
+      return;
+    }
+    pumpTimer = setTimeout(() => {
+      pumpTimer = undefined;
+      pump();
+    }, delayMs);
+  };
+
+  const resetSends = () => {
+    if (pumpTimer !== undefined) {
+      clearTimeout(pumpTimer);
+      pumpTimer = undefined;
+    }
+    unsentLeaves.length = 0;
+    leavesInFlight = 0;
+    connection += 1;
+  };
+
+  const pump = () => {
+    if (!transport.isConnected()) {
+      return;
+    }
+    for (const channel of [...unsentLeaves]) {
+      if (!budget.take()) {
+        schedulePump(MS_PER_EMIT_TOKEN);
+        return;
+      }
+      unsentLeaves.shift();
+      sendLeave(channel);
+    }
+    let held = heldSlots();
+    for (const entry of entries.values()) {
+      if (held >= SIGNAL_MAX_CHANNELS_PER_CONNECTION) {
+        return;
+      }
+      if (entry.phase !== ChannelPhase.Pending) {
+        continue;
+      }
+      if (!budget.take()) {
+        schedulePump(MS_PER_EMIT_TOKEN);
+        return;
+      }
+      sendJoin(entry);
+      held += 1;
+    }
+  };
+
   const drop = (entry: ChannelEntry, code: RealtimeErrorCodeValue) => {
     retire(entries, entry);
     updateLiveness(entry);
+    schedulePump(0);
     for (const subscription of [...entry.subscriptions]) {
       subscription.listener.onError?.(code);
     }
@@ -112,10 +193,16 @@ export function createChannelRegistry(
       entry.retryAttempt += 1;
       entry.retryTimer = setTimeout(() => {
         entry.retryTimer = undefined;
-        if (transport.isConnected()) {
-          sendJoin(entry);
-        }
+        entry.phase = ChannelPhase.Pending;
+        pump();
       }, delayMs);
+      return;
+    }
+    if (
+      ack.code === RealtimeErrorCode.Forbidden &&
+      options.retriesForbiddenJoin()
+    ) {
+      entry.phase = ChannelPhase.Pending;
       return;
     }
     drop(entry, ack.code);
@@ -134,9 +221,13 @@ export function createChannelRegistry(
       entry.phase === ChannelPhase.Joined;
     retire(entries, entry);
     if (wasSent && transport.isConnected()) {
-      const payload: LeavePayload = { channel: entry.channel };
-      transport.emit(RealtimeEvent.Leave, payload);
+      if (budget.take()) {
+        sendLeave(entry.channel);
+      } else {
+        unsentLeaves.push(entry.channel);
+      }
     }
+    schedulePump(0);
   };
 
   return {
@@ -147,12 +238,9 @@ export function createChannelRegistry(
         entry = createEntry(channel);
         entries.set(channel, entry);
         entry.subscriptions.add(subscription);
-        if (transport.isConnected()) {
-          sendJoin(entry);
-        }
+        pump();
       } else {
         entry.subscriptions.add(subscription);
-        // A listener added to a live channel hears signals only from now on.
         if (entry.phase === ChannelPhase.Joined) {
           applyResyncRule(listener, options.now());
         }
@@ -162,11 +250,11 @@ export function createChannelRegistry(
       return () => leave(joined, subscription);
     },
     onConnect() {
-      for (const entry of entries.values()) {
-        sendJoin(entry);
-      }
+      budget.reset();
+      pump();
     },
     onDisconnect() {
+      resetSends();
       for (const entry of entries.values()) {
         clearRetry(entry);
         entry.phase = ChannelPhase.Pending;
@@ -219,7 +307,11 @@ export function createChannelRegistry(
         drop(entry, code);
       }
     },
+    chargeRefresh() {
+      budget.spend();
+    },
     dispose() {
+      resetSends();
       for (const entry of [...entries.values()]) {
         retire(entries, entry);
         updateLiveness(entry);
@@ -229,16 +321,13 @@ export function createChannelRegistry(
 }
 
 const ChannelPhase = {
-  /** Held while disconnected; the connect handler joins it. */
   Pending: "pending",
   Joining: "joining",
   Joined: "joined",
-  /** Refused `rate_limited`; a retry is scheduled. */
   RetryWait: "retry_wait",
 } as const;
 type ChannelPhase = (typeof ChannelPhase)[keyof typeof ChannelPhase];
 
-/** One per `join` call, so one listener joined twice needs two leaves. */
 type Subscription = {
   listener: RealtimeChannelListener;
   poll?: PollLoop;
@@ -248,7 +337,6 @@ type ChannelEntry = {
   channel: string;
   subscriptions: Set<Subscription>;
   phase: ChannelPhase;
-  /** Bumped per join sent and per disconnect, so a stale ack is ignored. */
   sequence: number;
   retryAttempt: number;
   retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -280,9 +368,47 @@ function clearRetry(entry: ChannelEntry): void {
   }
 }
 
-/** "2 s doubling to 30 s", jittered like the reconnect backoff. */
 const JOIN_RETRY_BACKOFF: Backoff = {
   minMs: 2000,
   maxMs: 30_000,
   randomizationFactor: 0.5,
 };
+
+const MS_PER_SECOND = 1000;
+
+const MS_PER_EMIT_TOKEN = MS_PER_SECOND / SIGNAL_MESSAGE_REFILL_PER_SECOND;
+
+const REFRESH_TOKEN_RESERVE = 1;
+
+function createEmitBudget(now: () => number) {
+  let tokens = SIGNAL_MESSAGE_BURST;
+  let refilledAt = now();
+  const refill = () => {
+    const at = now();
+    tokens = Math.min(
+      SIGNAL_MESSAGE_BURST,
+      tokens +
+        (Math.max(0, at - refilledAt) * SIGNAL_MESSAGE_REFILL_PER_SECOND) /
+          MS_PER_SECOND
+    );
+    refilledAt = at;
+  };
+  return {
+    reset() {
+      tokens = SIGNAL_MESSAGE_BURST;
+      refilledAt = now();
+    },
+    take(): boolean {
+      refill();
+      if (tokens < 1 + REFRESH_TOKEN_RESERVE) {
+        return false;
+      }
+      tokens -= 1;
+      return true;
+    },
+    spend() {
+      refill();
+      tokens -= 1;
+    },
+  };
+}

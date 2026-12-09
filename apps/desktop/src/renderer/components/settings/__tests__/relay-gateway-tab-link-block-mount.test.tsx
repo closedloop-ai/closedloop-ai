@@ -1,14 +1,3 @@
-/**
- * ISS-11426 — the MOUNT, which the alert's own suite stays green without.
- *
- * `compute-target-link-block-alert.test.tsx` renders the component directly, so
- * deleting the element from Settings → Relay / Gateway leaves it passing while
- * the surface shows nothing and the user is never offered the relink. This
- * drives the real block, through its shipped panel, against a runtime-status
- * payload carrying the refusal, with no feature-flag adapter installed: the
- * alert is ungated per the operator ruling "ISS-11426 - this should not be
- * behind a FF" (2026-10-05).
- */
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { __resetRuntimeStatusPollForTests } from "../../../hooks/use-runtime-status-poll";
@@ -85,15 +74,11 @@ describe("Settings → Relay / Gateway compute-target link block", () => {
 
     renderRelayGatewayTab();
 
-    // The tab is subscribed and its own payload is still held. Red here means
-    // the shared poll replayed an earlier case's status into this mount.
     await waitFor(() =>
       expect(window.desktopApi.getRuntimeStatus).toHaveBeenCalled()
     );
     expect(screen.queryByText(COMPUTE_TARGET_LINK_BLOCK_TITLE)).toBeNull();
 
-    // Await this case's own payload, not just the call, so the assertion is
-    // about the null block rather than about render timing.
     await act(async () => {
       releaseFirstPoll();
       await vi.mocked(window.desktopApi.getRuntimeStatus).mock.results[0]
@@ -103,10 +88,6 @@ describe("Settings → Relay / Gateway compute-target link block", () => {
   });
 
   it("RAISES the alert on a block that latches while the panel is already open", async () => {
-    // The mount-time `runtime` snapshot this replaced could not: the block
-    // latches at sync time, so a tab opened before the first refusal would
-    // never show one (codex review). The payload starts clean and turns
-    // blocked, with no remount.
     let linkBlock: unknown = null;
     installDesktopApi(() => linkBlock);
 
@@ -128,9 +109,6 @@ describe("Settings → Relay / Gateway compute-target link block", () => {
   });
 
   it("DROPS the alert once the block clears, without waiting for a remount", async () => {
-    // The other half of the same defect: a user who relinks must stop being told
-    // they have not. A stale alert here is the UI lying about state on the one
-    // surface whose job is to report it.
     let linkBlock: unknown = BLOCK;
     installDesktopApi(() => linkBlock);
 

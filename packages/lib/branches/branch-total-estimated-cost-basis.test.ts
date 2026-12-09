@@ -1,46 +1,3 @@
-/**
- * @file branch-total-estimated-cost-basis.test.ts
- * @description ISS-9970 — every Branches dollar, and every dollar used as a
- * denominator, is TOTAL ESTIMATED COST. Lifecycle phase is not a dimension of
- * the dollar.
- *
- * The retired behavior scoped the Branches AI-spend derivation, and the LOC/$
- * denominator behind it, to cost evidence that carried a Build/Review/Rework
- * classification: `calculateAiSpend` required `contribution.phase !== null` and
- * `allocatedCostGroupIsReadable` required the same, so a Session whose cost the
- * phase classifier could not place was silently dropped from both the headline
- * figure and the ratio it divides by.
- *
- * WHAT THESE TESTS PIN. The two downstream halves, and only those:
- *
- *   1. KERNEL: a contribution carrying only the fields the cost contract
- *      declares reaches `aiSpendUsd` whole AND lands in the LOC/$ denominator
- *      whole. Reinstating either phase requirement drops it and turns both
- *      assertions red.
- *   2. PRODUCER SHAPE: `branchMetricCostContributions` emits no `phase` key, so
- *      no downstream filter can reintroduce the classification requirement
- *      without first re-adding the field the producer deliberately stopped
- *      carrying. Restoring `phase: segment.phase` in the producer turns this
- *      red.
- *
- * WHAT THEY DO NOT PIN. They do not establish ISS-9970 AC-3 ("a Session whose
- * cost sits outside Build/Review/Rework still counts"), and nothing here should
- * be read as evidence for it. That Session's cost never reaches this module:
- * the shared projector discards a segment it has ALREADY PROVEN PRICED whenever
- * it cannot assign a phase (`branch-phase-attribution.ts`, `projectSegment` —
- * the `if (!phase) return null` that follows the `costUsd === null` early
- * return), so the cost events it carried are dropped on BOTH the cloud and
- * Desktop paths before any contribution is built. The inputs below are
- * constructed in memory, so they cannot observe that drop. Delivering AC-3
- * means changing that projector and the non-nullable
- * `BranchPhaseAttributionSegment.phase` contract, which in turn decides whether
- * unplaceable priced spend joins the total while belonging to no phase rollup,
- * and whether coverage may still read Complete — a product question, and
- * deliberately not settled here.
- *
- * These tests drive the real kernel and the real producer, never a
- * re-implementation of their arithmetic.
- */
 import {
   BranchMetricAvailability,
   BranchMetricPeriod,
@@ -92,13 +49,6 @@ function locContribution(): BranchMetricLocContribution {
   };
 }
 
-/**
- * One branch, two cost facts from two Sessions, each carrying exactly the
- * fields the cost contract declares and nothing that says which phase produced
- * it. This is a KERNEL input, hand-built: it pins that nothing downstream
- * filters on phase. It is NOT the unplaceable Session of AC-3 — see the file
- * docstring for why that cost never reaches this module at all.
- */
 function inputWithUnclassifiableSessionCost(): BranchListMetricInput {
   return {
     cohortSize: 1,

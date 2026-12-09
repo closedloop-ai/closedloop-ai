@@ -17,9 +17,6 @@ vi.mock("@/lib/auth/with-auth", () => ({
     async (request: unknown, context: { params: Promise<unknown> }) =>
       handler(mockAuthContext, request, context.params),
 }));
-// GET /teams is `withAnyAuth` (ISS-6966); POST is still `withAuth`. Which
-// wrapper each verb actually uses is asserted in teams-route-auth.test.ts —
-// this stub only supplies an authenticated context to the handler bodies.
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
     (handler: (...args: unknown[]) => Promise<Response>) =>
@@ -262,7 +259,6 @@ describe("POST /teams", () => {
     const json = await response.json();
     expect(json.success).toBe(false);
     expect(json.error).toBe(TEAM_SLUG_CONFLICT_MESSAGE);
-    // The conflict short-circuits before the read-back.
     expect(teamsService.findById).not.toHaveBeenCalled();
   });
 

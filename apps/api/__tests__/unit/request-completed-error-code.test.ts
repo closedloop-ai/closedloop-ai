@@ -1,16 +1,3 @@
-/**
- * ISS-12168. A 4xx `request_completed` line carries the response's contract
- * `error_code`, so the per-route denial monitors can tell an expected per-item
- * refusal from an authorization regression. ISS-12274: the same line's `path`
- * is the matched route template.
- *
- * Driven through the production wrappers: `POST /session-mesh/feedback` under
- * its real `withSessionMeshAuth` → `withAnyAuth` → `withDesktopSessionAuth`
- * chain (the 2026-10-07 storm's route and caller), and each wrapper that
- * emits `request_completed` on its own, so deleting the read from any one of
- * them turns a case here red. The only doubles are the identity, flag and
- * service lookups behind them.
- */
 import { failure } from "@repo/api/src/types/common";
 import { LoopsEndpointRemoval } from "@repo/api/src/types/endpoint-removal";
 import { Status } from "@repo/api/src/types/result";
@@ -79,7 +66,6 @@ import {
   REQUEST_COMPLETED_EVENT,
   unauthorizedResponse,
 } from "@/lib/route-utils";
-import { SSE_CONTENT_TYPE } from "@/lib/sse-stream";
 
 const ORGANIZATION_ID = "0190f6a1-5b2c-7d3e-8f40-6a7b8c9d0e1f";
 const USER_ID = "019c2500-1f4c-7a10-9d33-6b0f2c8e41aa";
@@ -177,7 +163,6 @@ function forbiddenWithCode() {
   );
 }
 
-/** Every wrapper that calls `logRequestCompleted` from its own `finally`. */
 const EMITTING_WRAPPERS: Record<
   string,
   (request: NextRequest, context: typeof ROUTE_CONTEXT) => Promise<Response>
@@ -208,7 +193,6 @@ describe("request_completed error_code (ISS-12168)", () => {
       status_code: 403,
       [ERROR_CODE_FIELD]: SessionMeshForbiddenCode.FeedbackForbidden,
     });
-    // The code was read from a clone: the caller still receives the body.
     await expect(response.json()).resolves.toMatchObject({
       code: SessionMeshForbiddenCode.FeedbackForbidden,
     });
@@ -249,8 +233,6 @@ describe("request_completed error_code (ISS-12168)", () => {
     }
   );
 
-  // ISS-12274: `path` is the `@path` tag of `api.requests.latency.app`, so
-  // every wrapper must stamp the route template, not the record id.
   it.each(Object.entries(EMITTING_WRAPPERS))(
     "%s tags path with the route template, not the record id",
     async (_name, route) => {
@@ -272,15 +254,6 @@ describe("request_completed error_code (ISS-12168)", () => {
     {
       label: "a thrown handler",
       handler: () => Promise.reject(new Error("boom")),
-    },
-    {
-      label: "an SSE stream",
-      handler: () =>
-        Promise.resolve(
-          new Response("data: {}\n\n", {
-            headers: { "content-type": SSE_CONTENT_TYPE },
-          })
-        ),
     },
   ])(
     "withRequestCompleted tags $label with the route template",

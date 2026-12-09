@@ -14,8 +14,6 @@ const AUTONOMY: TimeSeries = {
   ],
 };
 
-// A gap-filled series with no measured days (no sessions in range) — every
-// point is null, mirroring the desktop `gapFilledSeries(..., null)` output.
 const EMPTY_AUTONOMY: TimeSeries = {
   series: [{ key: "autonomy", label: "Autonomy" }],
   points: [

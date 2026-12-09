@@ -1,12 +1,3 @@
-/**
- * Behavior tests for the generic artifact table's column-options menu.
- *
- * These drive the real Radix menu (and its "Move column" submenu) rather than
- * calling the demo's handlers directly, so each case asserts the observable
- * result — the rendered column order, the grouped sections, the surviving rows.
- * The move cases assert the WHOLE order array, so a `moveColumn` that lands the
- * column in the wrong slot fails even when the moved column itself is correct.
- */
 import { composeStory } from "@storybook/react";
 import { fireEvent, userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -21,10 +12,6 @@ const FILTER_ITEM = "Filter";
 const OWNER_COLUMN = "Owner";
 const PRIORITY_COLUMN = "Priority";
 
-/**
- * The data columns in their default order. "Artifact" is the leading column and
- * is not reorderable, so it is deliberately absent.
- */
 const DEFAULT_ORDER = [
   "Owner",
   "Priority",
@@ -53,7 +40,6 @@ async function renderTable() {
   return within(document.body);
 }
 
-/** The rendered data-column order, read off the header's per-column menus. */
 function columnOrder() {
   return within(document.body)
     .getAllByLabelText(COLUMN_OPTIONS_PATTERN)
@@ -89,7 +75,6 @@ async function moveStatus(direction: string) {
   await userEvent.click(menuItem(direction));
 }
 
-/** `DEFAULT_ORDER` with "Status" lifted out and re-inserted at `index`. */
 function orderWithStatusAt(index: number) {
   const rest = DEFAULT_ORDER.filter((label) => label !== STATUS_COLUMN);
   return [...rest.slice(0, index), STATUS_COLUMN, ...rest.slice(index)];
@@ -231,7 +216,6 @@ async function groupByColumn(label: string) {
   await userEvent.click(menuItem(GROUP_ITEM));
 }
 
-/** Each rendered group as `{ label, rowIds }`, in render order. */
 function groupsSnapshot() {
   return Array.from(document.querySelectorAll('[role="rowgroup"]')).map(
     (group) => ({
@@ -244,15 +228,10 @@ function groupsSnapshot() {
   );
 }
 
-/** The label of the group currently holding `rowId`. */
 function groupOf(rowId: string) {
   return groupsSnapshot().find((group) => group.rowIds.includes(rowId))?.label;
 }
 
-/**
- * Drag `rowId` onto the group at `targetIndex`. The grid reads the dragged row
- * off `dataTransfer`, so the stub only has to answer `getData`.
- */
 function dropRowOnGroup(rowId: string, targetIndex: number) {
   const target = document.querySelectorAll('[role="rowgroup"]')[targetIndex];
   const dataTransfer = {

@@ -4,7 +4,6 @@ import { reportTokenCostPricingMiss } from "../cost/token-cost-pricing-miss.js";
 import { nullableNumber, tokenCountValue } from "./db-helpers.js";
 import { addActivityBucketModelCost } from "./session-trace-activity-bucket.js";
 
-/** Fold one token event into a trace bucket using the canonical cost rules. */
 export function addTraceTokenEventToBucket(
   bucket: ActivityBucket,
   tokenEvent: {
@@ -45,11 +44,15 @@ export function addTraceTokenEventToBucket(
     tokenEvent.cache_write_tokens,
     "timeline.cache_write"
   );
+  const cacheCreationFoldedIntoInput =
+    storedCacheCreationCost == null &&
+    storedInputCost != null &&
+    storedCacheReadCost != null;
   const fallbackInput =
-    storedInputCost == null &&
-    storedOutputCost == null &&
-    storedCacheReadCost == null &&
-    storedCacheCreationCost == null
+    storedInputCost == null ||
+    storedOutputCost == null ||
+    storedCacheReadCost == null ||
+    (storedCacheCreationCost == null && !cacheCreationFoldedIntoInput)
       ? {
           model: tokenEvent.model,
           inputTokens,
@@ -71,10 +74,10 @@ export function addTraceTokenEventToBucket(
   const inputCost = storedInputCost ?? fallbackCost?.inputCostUsd ?? 0;
   const outputCost = storedOutputCost ?? fallbackCost?.outputCostUsd ?? 0;
   const cacheCost =
-    (storedCacheReadCost ?? 0) +
-    (storedCacheCreationCost ?? 0) +
-    (fallbackCost?.cacheReadCostUsd ?? 0) +
-    (fallbackCost?.cacheWriteCostUsd ?? 0);
+    (storedCacheReadCost ?? fallbackCost?.cacheReadCostUsd ?? 0) +
+    (storedCacheCreationCost ??
+      (cacheCreationFoldedIntoInput ? 0 : fallbackCost?.cacheWriteCostUsd) ??
+      0);
   bucket.cIn += inputCost;
   bucket.cOut += outputCost;
   bucket.cCache += cacheCost;

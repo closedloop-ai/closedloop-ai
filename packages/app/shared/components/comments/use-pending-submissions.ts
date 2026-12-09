@@ -5,7 +5,6 @@ import type { CommentsPaneDraft } from "./comments-pane-model";
 
 export type CommentsPaneWriteError = {
   error: unknown;
-  /** The draft or action key that failed, e.g. `new-thread`, `resolve:<threadId>`. */
   key: string;
 };
 
@@ -16,21 +15,9 @@ export type SubmitWrite = (
 ) => void;
 
 type SubmitOptions = {
-  /** Clear the composer draft under `key` once the write lands. */
   clearDraft?: boolean;
 };
 
-/**
- * Runs each write once at a time per key. The ref, not the state, is the
- * guard: two clicks in one tick both read the same render's state. Writes
- * that settle after `identity` changed are dropped, so one entity's success
- * can never clear the next entity's draft.
- *
- * "Changed" is a generation, not a value: every identity change starts a new
- * pending set, and a write settles only into the set it started in. Comparing
- * identity values would let A → B → A revive a write from the first visit to
- * A and clear the draft typed on the second.
- */
 export function usePendingSubmissions({
   externalPending,
   identity,
@@ -76,7 +63,6 @@ export function usePendingSubmissions({
         return true;
       };
       const fail = (error: unknown) => {
-        // A failed write keeps the draft for the retry, and the host hears about it.
         if (settle()) {
           onWriteError?.({ error, key });
         }

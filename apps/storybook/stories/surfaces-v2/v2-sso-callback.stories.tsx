@@ -17,14 +17,6 @@ import {
 } from "@/lib/github-connect-redirect";
 import { AuthPage, withFastForward } from "./auth-page";
 
-// ISS-11361 Target sidebar: SSO Callback (Sign-in & connect flow).
-// The live `/sso-callback` route: `SsoCallbackClient` with the props
-// `sso-callback/page.tsx` derives from the query `/connect/github` sends
-// (`provider`, `redirect_url`), inside the live auth layout. The screen holds
-// a "finishing sign-in" panel while Clerk completes the OAuth handshake, then
-// offers a way out once it stalls and again once the request goes unanswered;
-// those two states are reached by firing the screen's own timers at once.
-
 type Search = Record<string, string>;
 
 const GITHUB_SEARCH: Search = {
@@ -32,7 +24,6 @@ const GITHUB_SEARCH: Search = {
   [GITHUB_CONNECT_REDIRECT_PARAM]: "/org-test/dashboard",
 };
 
-/** What `sso-callback/page.tsx` hands its client for this query. */
 function SsoCallbackPage({ search }: { search: Search }) {
   const fallbackRedirectUrl = resolveGitHubConnectRedirectFromSearchParams(
     search,
@@ -67,7 +58,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** The GitHub handshake is in flight. */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -77,14 +67,12 @@ export const Default: Story = {
   },
 };
 
-/** The same, for a Google sign-in. */
 export const Google: Story = {
   parameters: {
     search: { ...GITHUB_SEARCH, provider: DesktopSignInProvider.Google },
   },
 };
 
-/** The handshake has taken longer than expected: a way out appears. */
 export const Stalled: Story = {
   decorators: [withFastForward([AUTH_TRANSITION_TIMEOUT_MS])],
   play: async ({ canvasElement }) => {
@@ -93,7 +81,6 @@ export const Stalled: Story = {
   },
 };
 
-/** The handshake never answered: the screen says it failed. */
 export const Unanswered: Story = {
   decorators: [
     withFastForward([AUTH_TRANSITION_TIMEOUT_MS, DEFAULT_API_TIMEOUT_MS]),

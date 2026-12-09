@@ -73,9 +73,6 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
-  // The card's GitHub mark (FEA-3570) reads the OPTIONAL hook. Pinned closed
-  // rather than shared with the mock above, so this suite keeps asserting the
-  // shipped default and no unrelated flag fixture can flip the logo.
   useFeatureFlagEnabledOptional: () => false,
 }));
 
@@ -134,8 +131,6 @@ describe("GitHubIntegrationCard", () => {
     expect(
       screen.getByRole("button", { name: INSTALL_APP_BUTTON_NAME })
     ).toBeEnabled();
-    // PLN-1742 M5: useGitHubAuthorizeHref is a pure alias again, so both
-    // modes flow through the URL builder.
     expect(mockUseGetGitHubConnectUrl).toHaveBeenCalledWith("install");
     expect(mockUseGetGitHubConnectUrl).toHaveBeenCalledWith("authorize", {});
   });
@@ -150,10 +145,6 @@ describe("GitHubIntegrationCard", () => {
     expect(mockLocationAssign).toHaveBeenCalledWith("/connect/github/link");
   });
 
-  // ISS-5958 M5: this card gates on the ORG's App installation (D3), and the row
-  // beside the button says "Not connected" about that installation. So the verb
-  // stays the first-time one even for a user whose own grant broke — a button
-  // reading "Reconnect GitHub" next to "Not connected" argues with its own row.
   it("keeps the first-time verb when the user's own grant was revoked", () => {
     mockUseGitHubIntegrationStatus.mockReturnValue({
       data: {

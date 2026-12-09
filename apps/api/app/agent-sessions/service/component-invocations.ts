@@ -13,6 +13,7 @@ import {
 import { Result } from "@repo/api/src/types/result";
 import { Prisma, type TransactionClient, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
+import { acquireTwinReferenceWriterLock } from "@/app/agent-components/twin-revision-sweep/twin-reference-lock";
 import {
   ensureDefinitionVersion,
   recordDefinitionSourceOccurrence,
@@ -26,6 +27,7 @@ import {
   type RecordWriteInTransaction,
   writeInShape,
 } from "@/lib/record-write-in-transaction";
+import { acquireSessionInvocationWritersAdvisoryLock } from "./advisory-locks";
 import {
   type ActivationDelta,
   activateGeneration,
@@ -100,13 +102,11 @@ export type IngestAgentComponentInvocationPartOutcome = {
   state: SyncAckState;
 };
 
-/** What one committed ingest transaction answered, accepted or refused. */
 export type IngestAgentComponentInvocationPartResult = Result<
   IngestAgentComponentInvocationPartOutcome,
   SyncRejectReason
 >;
 
-/** What one ingest reports once its transaction commits. */
 type IngestTelemetry = {
   projectedIndexKeys: number;
   activation: ActivationDelta | null;
@@ -167,18 +167,6 @@ export const agentComponentInvocationsService = {
     }
   },
 
-  /**
-   * Repair active invocation rows after component inventory arrives later.
-   * The SQL links only a unique exact `(kind, componentKey)` match inside the
-   * authenticated org + compute target; ambiguous inventory is never guessed.
-   *
-   * ISS-12872: the `component_key_normalized` predicate never changes which
-   * rows match. The fold trigger (migration 20260820140000) keeps that column
-   * equal to `lower(component_key)`, so the exact key equality already implies
-   * it. It is there so each inventory row's probe seeks
-   * `idx_aci_kind_key_normalized_unattributed` on kind AND key. On kind alone
-   * the probe read every unattributed row of that kind, once per component.
-   */
   relinkActiveForComputeTarget(input: {
     organizationId: string;
     computeTargetId: string;
@@ -244,11 +232,17 @@ async function ingestPartInTx(
   if (!session) {
     return Result.err(AgentComponentInvocationSyncRejectReason.SessionMissing);
   }
-  // Replay from a migrated machine belongs to the original session's inventory
-  // and source locations, not the sending machine's component catalog.
+
   const sessionInput = { ...input, computeTargetId: session.computeTargetId };
 
+  // PRD-536 D12 old-then-new: pods still on the build before this advisory key
+  // hold this row FOR UPDATE instead. FOR KEY SHARE waits for them and they for
+  // it, while the session slice's row update still goes through. Retired by
+  // ISS-14928.
   await lockSessionDetail(tx, session.artifactId);
+  await acquireSessionInvocationWritersAdvisoryLock(tx, session.artifactId);
+
+  await acquireTwinReferenceWriterLock(tx, input.organizationId);
   const activeGeneration = await loadActiveGeneration(tx, session.artifactId);
   const activeFreshnessComparison = activeGeneration
     ? comparePartFreshness(part, activeGeneration)
@@ -314,8 +308,7 @@ async function ingestPartInTx(
       AgentComponentInvocationSyncRejectReason.GenerationConflict
     );
   }
-  // Every part, whether its items wait on the ledger row or (staged by an
-  // older build) as invocation rows, records its item count here.
+
   const stagedTotals = await tx.agentComponentInvocationPart.aggregate({
     where: { generationId: generation.id },
     _sum: { payloadBytes: true, itemCount: true },
@@ -370,7 +363,7 @@ async function completeGenerationIfReady(
   if (!hasEveryPart(ledger, generation.expectedPartCount)) {
     return Result.ok({ state: AgentComponentInvocationSyncAckState.Staged });
   }
-  // Staged items are the payload, so they are read once, when every part is in.
+
   const parts = await tx.agentComponentInvocationPart.findMany({
     where: { generationId: generation.id },
     orderBy: { partIndex: "asc" },
@@ -459,12 +452,6 @@ async function resolveGenerationInvocations(
   tx: TransactionClient,
   input: ResolutionInput
 ): Promise<ResolutionResult> {
-  // ISS-4923: re-point skill-shadowed phantom `command` rows at the skill they
-  // shadowed BEFORE resolution (so component lookup lands on the skill inventory
-  // row) but AFTER the caller's generation-hash check — this function only ever
-  // runs from `completeGenerationIfReady`, past that check. See the module
-  // header for why the drop-at-ingest shape the other two lanes use is unsafe
-  // here.
   const normalization = await normalizeSkillShadowedInvocations(
     tx,
     input.computeTargetId,
@@ -726,25 +713,6 @@ async function loadComponentMap(
   return result;
 }
 
-/**
- * ISS-8736 (review: whitlockk): recover the components a projected key can no longer
- * match by equality.
- *
- * `componentKey` on a staged row is now PROJECTED, but an `agent_components` row
- * written before ISS-8069 bounded that column can still hold the RAW
- * 513–2704-byte value — long enough to project, short enough for the btree to
- * have accepted it. The `IN` list above is built from projected keys, so it
- * misses that row and the invocation resolves to `none` FOREVER: nothing
- * re-derives it, and the desktop has no signal that attribution silently stopped.
- *
- * A projection cannot be inverted, so the probe is by retained HEAD — which the
- * raw value shares byte-for-byte — and every candidate is then re-projected and
- * compared IN FULL. The head alone is not a match: it is a prefix two distinct
- * keys can share, which is the whole reason the digest tail exists.
- *
- * Runs only for projected keys the exact lookup already failed to resolve, so a
- * fleet that has never seen an over-budget key never issues this query.
- */
 async function attachLegacyRawComponents(
   tx: TransactionClient,
   args: {
@@ -790,7 +758,7 @@ async function attachLegacyRawComponents(
     if (component.componentKey === null) {
       continue;
     }
-    // Re-project and compare in full: the head is a prefix, never an identity.
+
     const projection = projectIndexKey(component.componentKey);
     if (!projection.projected) {
       continue;
@@ -832,9 +800,10 @@ async function loadDefinitionMap(
  * native upsert arbitrates `ON CONFLICT ("agent_session_id")` — the partial
  * index — instead of the five-column identity named in `where`, and Postgres
  * rejects that with 42P10 on every call. Read-then-write is race-free here:
- * `lockSessionDetail` holds the session row FOR UPDATE before any generation
- * write in this transaction, and the identity leads with `agentSessionId`, so
- * writers for other sessions cannot collide on it.
+ * `acquireSessionInvocationWritersAdvisoryLock` serializes this session's
+ * invocation writers before any generation read in this transaction, and the
+ * identity leads with `agentSessionId`, so writers for other sessions cannot
+ * collide on it.
  */
 async function upsertGeneration(
   tx: TransactionClient,
@@ -873,11 +842,10 @@ async function lockSessionDetail(
     SELECT artifact_id
     FROM session_detail
     WHERE artifact_id = ${agentSessionId}::uuid
-    FOR UPDATE
+    FOR KEY SHARE
   `);
 }
 
-/** The generation a part belongs to, by its full wire identity. */
 function generationIdentityWhere(
   agentSessionId: string,
   part: AgentComponentInvocationSyncPart
@@ -894,26 +862,6 @@ function generationIdentityWhere(
   };
 }
 
-/**
- * ISS-6883. The in-flight cap bounds how many generations one session may have
- * OPEN at once, so it is charged when a generation is created and never when a
- * later part of an already-admitted one arrives. Charging it on every part made
- * the incoming generation count against itself: at the cap, part 0 was admitted
- * and part 1 of that same generation was then rejected, stranding a generation
- * that can never complete. Desktop treats `validation_failed` as a permanent
- * rejection, so that part dead-letters and its data never reaches the cloud.
- *
- * The load therefore has to precede the count: only an identity with no row yet
- * is a new generation.
- *
- * The caller answers a true cap with `rate_limited`, not `validation_failed`.
- * Which generations are open is a property of the SESSION, never of the part
- * being charged, so `main/sync/AGENTS.md` invariant 4 forbids spending that
- * row's permanent budget on it — and `validation_failed` is exactly that spend.
- * `rate_limited` is the lane-wide reason Desktop already classifies as
- * transient, so the part defers and retries until capacity frees instead of
- * dead-lettering into a lane that has no dead-letter recovery.
- */
 async function shouldDeferNewGeneration(
   tx: TransactionClient,
   agentSessionId: string,
@@ -934,7 +882,6 @@ async function shouldDeferNewGeneration(
   );
 }
 
-/** The resolution `resolveGenerationInvocations` produced for one staged row. */
 function resolvedUpdate(
   updateById: ReadonlyMap<string, ResolutionUpdate>,
   rowId: string

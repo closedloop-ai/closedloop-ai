@@ -86,7 +86,6 @@ describe("precomputeDocgen", () => {
 
     expect(transform(docgen)("x", file("packages/app/no-docs.tsx"))).toBeNull();
     expect(transform(docgen)("x", file("packages/app/failed.tsx"))).toBe("x");
-    // Matched by the filter but not a program root (written after buildStart).
     expect(transform(docgen)("x", file("apps/app/page.tsx"))).toBe("x");
     expect(
       transform(docgen)("x", file("apps/storybook/demo.stories.tsx"))

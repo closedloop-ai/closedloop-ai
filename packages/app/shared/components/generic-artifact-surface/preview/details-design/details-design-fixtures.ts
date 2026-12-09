@@ -24,8 +24,10 @@ import { ArtifactTypeIcons } from "../components/artifact-icons";
 import type {
   ArtifactLinkedRecord,
   LinkedArtifactTableGroup,
+  LinkedArtifactTableRow,
 } from "../components/artifact-linked-artifacts-table";
 import {
+  type GroupedArtifactType,
   LINKED_ARTIFACT_GROUP_HEADINGS,
   LINKED_ARTIFACT_RELATIONSHIP_LABELS,
   LinkEnd,
@@ -48,19 +50,7 @@ import {
   type DetailsFieldValue,
   DetailsReadOnlyKind,
   type DetailsReadOnlyValue,
-  DetailsRowFlag,
 } from "./details-design-model";
-
-/**
- * ISS-10792 harness fixtures: what each type's host would hand the renderer.
- *
- * Session and Branch carry ISS-12197's field set in its order — the generic
- * artifact rows first, then the type's own — under its labels, verbatim
- * (decision 4, 2026-10-07), so the harness and the production hosts share one
- * order. A read-only row with no value is left in the config and hidden by
- * the renderer's empty-row rule; a flag-gated row ships behind its flag, read
- * at the row. Every id is fake, and fixture wording is labelled "Fixture:".
- */
 
 export const FIXTURE_REPOSITORY = "fixture-org/fixture-repo";
 export const FIXTURE_SESSION_ID = "00000000-0000-4000-8000-00000000a001";
@@ -78,10 +68,8 @@ export const FIXTURE_VIEWER_REASONS: DetailsConfig["viewerReasons"] = {
   "no-permission": "Fixture: You can view these details but not change them.",
 };
 
-/** Shipped wording, reused (`org-policy-toggle-state.ts`). */
 export const SAVE_ERROR_LABEL = INLINE_EDIT_SAVE_ERROR_MESSAGE;
 
-/** Fixture wording for every not-editable reason; a real host supplies its own. */
 export const FIXTURE_REASONS = {
   derivedPeople:
     "Fixture: Everyone who commented here, on its sessions or its pull request. Bots are left out.",
@@ -106,17 +94,13 @@ export const FROM_HARNESS = notEditable(FIXTURE_REASONS.fromHarness);
 export const FROM_RUN = notEditable(FIXTURE_REASONS.fromRun);
 export const SYSTEM_ID = notEditable(FIXTURE_REASONS.systemId);
 export const DERIVED_PEOPLE = notEditable(FIXTURE_REASONS.derivedPeople);
-/** The tab stays read-only (ISS-10796 ruling); the writes are ISS-10995's. */
 export const NOT_YET_WRITABLE = notEditable(FIXTURE_REASONS.notYetWritable);
 export const FIXTURE_INCOMPLETE_NOTE = "Fixture: some sources not read yet";
-/** Fixture wording for a read-only row's accessible name. */
 export const fixtureReadOnlyName = (label: string, reason: string) =>
   `Fixture: ${label} is read-only. ${reason}`;
 
 const fakeSave = (next: DetailsFieldValue) =>
   new Promise<void>((resolve) => {
-    // A design-harness stand-in for ISS-10995's write; it only pauses so the
-    // saving state is visible.
     setTimeout(resolve, 600, next);
   });
 
@@ -145,11 +129,9 @@ export const row = (
   id: DetailsFieldId,
   label: string,
   value: DetailsEditableValue,
-  edit: DetailsFieldEdit,
-  flag?: DetailsRowFlag
-): DetailsField<DetailsFieldId> => ({ edit, flag, id, label, value });
+  edit: DetailsFieldEdit
+): DetailsField<DetailsFieldId> => ({ edit, id, label, value });
 
-/** A row whose value kind can never be edited. */
 export const readRow = (
   id: DetailsFieldId,
   label: string,
@@ -157,7 +139,6 @@ export const readRow = (
   edit: ReadOnlyEdit
 ): DetailsField<DetailsFieldId> => ({ edit, id, label, value });
 
-/** Production writes priority on all three types (ISS-10332 for two). */
 export const priorityRow = (
   surface: ArtifactPrioritySurface,
   priority: Priority | null
@@ -169,13 +150,8 @@ export const priorityRow = (
     editable()
   );
 
-/**
- * Tags are editable on all three types. Branch and Issue tags are written in
- * production; Session tags are editable in the new Details (Nerys,
- * 2026-10-02), through `/entity-tags`, and ISS-10995 delivers that write.
- */
-export const tagsRow = (tags: readonly string[], flag?: DetailsRowFlag) =>
-  row(DetailsFieldId.Tags, "Tags", { kind: "tags", tags }, editable(), flag);
+export const tagsRow = (tags: readonly string[]) =>
+  row(DetailsFieldId.Tags, "Tags", { kind: "tags", tags }, editable());
 
 export const copyRow = (id: DetailsFieldId, label: string, value: string) =>
   readRow(
@@ -280,24 +256,23 @@ const fixtureTitled = (records: readonly DetailsLinkedRecord[]) =>
     name: `Fixture: ${record.type.toLowerCase()} title`,
   }));
 
-/** The fixture records under the production heading for their type. */
 const linkedGroup = (
-  type: ArtifactType,
+  type: GroupedArtifactType,
   records: readonly DetailsLinkedRecord[]
 ): LinkedArtifactTableGroup => ({
   heading: LINKED_ARTIFACT_GROUP_HEADINGS[type],
   key: type,
-  rows: records.map(({ href, icon, name, relationship, slug }) => ({
-    href,
-    icon,
-    key: `${slug}:${relationship}`,
-    name,
-    relationship,
-    slug,
-  })),
+  rows: records.map(
+    ({ href, icon, name, relationship, slug }): LinkedArtifactTableRow => ({
+      href,
+      icon,
+      key: `${slug}:${relationship}`,
+      name,
+      slug,
+    })
+  ),
 });
 
-/** Session and Issue edit custom field values in production; Branch has none. */
 export const customFields = (): readonly DetailsField[] => [
   {
     edit: editable(),
@@ -313,10 +288,6 @@ export const customFields = (): readonly DetailsField[] => [
   },
 ];
 
-/**
- * Session collaborators as ISS-10992 will supply them through the host:
- * people plus the producer's evidence state. One fixture per state.
- */
 export const SESSION_COLLABORATOR_FIXTURES: Readonly<
   Record<
     BranchIdentityAvailability,
@@ -343,7 +314,6 @@ export const SESSION_COLLABORATOR_FIXTURES: Readonly<
   },
 };
 
-/** ISS-12197's Session field set, in its order; see the order test. */
 export function sessionDetailsConfig(
   host: DetailsDesignHost,
   collaborators = SESSION_COLLABORATOR_FIXTURES.incomplete
@@ -358,7 +328,6 @@ export function sessionDetailsConfig(
         FROM_RUN
       ),
       copyRow(F.Slug, "Slug", "SES-0001"),
-      // The artifact's assignee, not the session's user (decision 2026-10-07).
       row(F.Owner, "Owner", person("Alex Rivera"), NOT_YET_WRITABLE),
       readRow(F.Collaborators, "Collaborators", collaborators, DERIVED_PEOPLE),
       row(
@@ -376,7 +345,6 @@ export function sessionDetailsConfig(
         FROM_RUN
       ),
       priorityRow(ArtifactPrioritySurface.Session, "MEDIUM"),
-      // Unset, and read-only: the empty-row rule leaves it out.
       row(
         F.DueDate,
         "Due date",
@@ -397,8 +365,7 @@ export function sessionDetailsConfig(
         SYSTEM_ID
       ),
       row(F.Project, "Project", text("Fixture: project"), FROM_RUN),
-      // The Sessions grid's Tags column ships behind its flag.
-      tagsRow(["Design system"], DetailsRowFlag.SessionsTags),
+      tagsRow(["Design system"]),
       copyRow(F.SessionId, "Session ID", FIXTURE_SESSION_ID),
       row(F.Autonomy, "Autonomy", text("Fixture: 82%"), FROM_HARNESS),
       row(F.Harness, "Harness", text("Claude Code"), FROM_HARNESS),
@@ -433,7 +400,6 @@ export function sessionDetailsConfig(
         ),
         FROM_HARNESS
       ),
-      // One counter per row (PLN-2169 M2 builds the production value).
       row(F.InputTokens, "Input tokens", text("12,400"), FROM_HARNESS),
       row(F.OutputTokens, "Output tokens", text("3,180"), FROM_HARNESS),
       row(F.CacheReadTokens, "Cache read tokens", text("41,000"), FROM_HARNESS),
@@ -478,8 +444,6 @@ export function sessionDetailsConfig(
       ),
     ],
     customFields: customFields(),
-    // The Linked artifacts section is separate from the core rows (decision
-    // 1, 2026-10-07); production draws a Session's links as a pill row.
     linkRows: [
       pillsRow(
         F.LinkedArtifacts,
@@ -501,7 +465,6 @@ export function sessionDetailsConfig(
   };
 }
 
-/** ISS-12197's Branch field set, in its order; see the order test. */
 export function branchDetailsConfig(host: DetailsDesignHost): DetailsConfig {
   const F = DetailsFieldId;
   const loc =
@@ -514,10 +477,7 @@ export function branchDetailsConfig(host: DetailsDesignHost): DetailsConfig {
         text("fixture/graduate-row-range-drag", true),
         FROM_GIT
       ),
-      // Branch artifacts carry no slug today: read-only and blank, so the
-      // empty-row rule leaves it out.
       row(F.Slug, "Slug", text(""), SYSTEM_ID),
-      // The artifact's assignee, not the push actor (decision 2026-10-07).
       row(F.Owner, "Owner", person("Sam Lee"), NOT_YET_WRITABLE),
       readRow(
         F.Collaborators,
@@ -578,17 +538,14 @@ export function branchDetailsConfig(host: DetailsDesignHost): DetailsConfig {
         ),
         SYSTEM_ID
       ),
-      // No tags yet: the empty, editable affordance.
       tagsRow([]),
       row(F.Repository, "Repository", text(FIXTURE_REPOSITORY, true), FROM_GIT),
-      // Text placeholder until a composite cell exists (PLN-2169 M4).
       row(
         F.PullRequests,
         "Pull Request",
         text("#201 Fixture: pull request title · open"),
         FROM_GIT
       ),
-      // The Branches grid's checks rollup (`branches-table.tsx`, "N/N passing").
       row(F.ChecksStatus, "Checks status", text("8/9 passing"), FROM_GIT),
       readRow(
         F.Changes,
@@ -604,13 +561,7 @@ export function branchDetailsConfig(host: DetailsDesignHost): DetailsConfig {
         FROM_GIT
       ),
       row(F.Cost, "Estimated cost", text("$12.40"), FROM_SESSIONS),
-      {
-        ...row(F.LocPerDollar, "LOC / $", text("120", true), FROM_SESSIONS),
-        flaggedLabel: {
-          flag: DetailsRowFlag.OneLabelPerMetric,
-          label: loc.canonicalLabel,
-        },
-      },
+      row(F.LocPerDollar, loc.canonicalLabel, text("120", true), FROM_SESSIONS),
       countRow(
         F.LinkedSessions,
         "Sessions",
@@ -621,9 +572,6 @@ export function branchDetailsConfig(host: DetailsDesignHost): DetailsConfig {
     ],
     customFields: [],
     linkRows: [],
-    // The branch's resolved links: its documents and every linked session;
-    // its pull request is the Pull Request field, never a row (Kerensa Whitlock
-    // 2026-10-09, PLN-2175 M3).
     linked: [
       linkedGroup(
         ArtifactType.Document,
@@ -660,12 +608,6 @@ export function branchDetailsConfig(host: DetailsDesignHost): DetailsConfig {
   };
 }
 
-/**
- * Reuse check: an Issue fills the same blocks only with fields the Issue page
- * has today (title, metadata bar, project, the artifacts grid's due date, and
- * its Plan / Context / Build sections), each editable where production
- * already writes it. Not a proposal for the Issue page itself.
- */
 export function issueDetailsConfig(host: DetailsDesignHost): DetailsConfig {
   const F = DetailsFieldId;
   return {
@@ -687,7 +629,6 @@ export function issueDetailsConfig(host: DetailsDesignHost): DetailsConfig {
       ),
       priorityRow(ArtifactPrioritySurface.Artifact, "HIGH"),
       row(F.Assignee, "Assignee", person("Taylor Morgan"), editable()),
-      // Written in production ("Move to project" on the issue header).
       row(F.Project, "Project", text("Fixture: project"), editable()),
       copyRow(F.IssueId, "Issue ID", "ISS-0005"),
       row(F.DueDate, "Due date", { date: null, kind: "date" }, editable()),

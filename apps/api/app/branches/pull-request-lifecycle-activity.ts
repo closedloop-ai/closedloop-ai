@@ -21,10 +21,6 @@ import {
   persistBranchActivityAtomsInTransaction,
 } from "./branch-activity-evidence-batch";
 
-/**
- * The three real-world PR transitions the immutable ledger records, and the
- * only vocabulary an occurrence-derived atom identity is built from.
- */
 export const PullRequestLifecycleOccurrence = {
   Opened: "opened",
   Merged: "merged",
@@ -42,13 +38,11 @@ export type PersistPullRequestLifecycleActivityInput = {
   closedAt: Date | null;
 };
 
-/** Persisted identity and evidence fields used to reconcile lifecycle replay. */
 export type PersistedPullRequestLifecycleActivityAtom =
   PersistedBranchActivityAtom & {
     branchArtifactId: string;
   };
 
-/** Rejecting canonical atom outcomes that must abort an enclosing PR writer. */
 export class PullRequestLifecycleActivityPersistenceError extends Error {
   readonly statuses: readonly BranchActivityPersistStatus[];
 
@@ -59,10 +53,6 @@ export class PullRequestLifecycleActivityPersistenceError extends Error {
   }
 }
 
-/**
- * Persist authoritative PR lifecycle observations with the caller's transaction.
- * Opened is independent; merged takes precedence over closed for terminal state.
- */
 export async function persistPullRequestLifecycleActivityInTransaction(
   tx: TransactionClient,
   input: PersistPullRequestLifecycleActivityInput
@@ -73,7 +63,6 @@ export async function persistPullRequestLifecycleActivityInTransaction(
   });
 }
 
-/** Build stable canonical atom records from authoritative PR timestamps. */
 export function buildPullRequestLifecycleActivityRecords(
   input: PersistPullRequestLifecycleActivityInput
 ): BranchActivityAtomBatchRecord[] {
@@ -107,23 +96,6 @@ export function buildPullRequestLifecycleActivityRecords(
   return records;
 }
 
-/**
- * Build the one canonical atom every lane must emit for a PR lifecycle
- * occurrence.
- *
- * The identity is derived from the occurrence itself — never from the
- * transport that observed it — so the GitHub webhook lane and the non-webhook
- * lanes (App backfill, tombstoned-repository settlement) converge on a single
- * immutable row per real-world event instead of one row per identity space.
- * Closes carry the occurrence time because a PR can be closed, reopened, and
- * closed again; opens and merges happen at most once.
- *
- * Forward-only: rows the webhook lane already wrote under a delivery identity
- * stay where they are. Nothing in an atom records which occurrence a delivery
- * reported, so healing them would mean re-deriving that from the PR's current
- * timestamps — a separate migration over the immutable ledger, not part of
- * closing the identity split.
- */
 export function pullRequestLifecycleActivityAtom(input: {
   pullRequestDetailId: string;
   occurrence: PullRequestLifecycleOccurrence;
@@ -146,7 +118,6 @@ export function pullRequestLifecycleActivityAtom(input: {
   } satisfies BranchActivityAtom;
 }
 
-/** Persist a bounded set of PR lifecycle records and reject unsafe outcomes. */
 export async function persistPullRequestLifecycleActivityRecordsInTransaction(
   tx: TransactionClient,
   input: {
@@ -180,11 +151,6 @@ export async function persistPullRequestLifecycleActivityRecordsInTransaction(
   }
 }
 
-/**
- * Reuse a matching legacy `:closed` atom while assigning new closes an
- * occurrence-specific identity, so old evidence replays without collapsing a
- * later close after reopen.
- */
 export function resolvePullRequestLifecycleActivityRecordIdentities(
   records: readonly BranchActivityAtomBatchRecord[],
   persistedAtoms: readonly PersistedPullRequestLifecycleActivityAtom[]

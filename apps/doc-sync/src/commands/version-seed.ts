@@ -5,20 +5,9 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { updateYFragment } from "@tiptap/y-tiptap";
 import type { Doc } from "yjs";
 
-/**
- * A top-level map only seed-version writes. Editors never read it: their
- * `Collaboration` extension binds {@link DOCUMENT_FRAGMENT_FIELD} alone.
- */
 export const DOC_SYNC_META_MAP = "docSyncMeta";
 export const SEEDED_VERSION_KEY = "seededVersion";
 
-/**
- * Applies `content` to the document fragment as a diff, unless the document
- * already holds a newer seeded version. An equal version applies only in
- * `Reset` mode, so a seed of the latest version resets the draft to it while
- * a retried publish is a no-op. Call it inside one transaction, so the check
- * and the write are atomic.
- */
 export function applyVersionSeed(
   document: Doc,
   content: ProseMirrorNode,
@@ -46,13 +35,6 @@ export function applyVersionSeed(
   return { applied: true };
 }
 
-/**
- * Undoes every client connection's write to {@link DOC_SYNC_META_MAP}, so the
- * seeded version is only ever one a seed wrote. Nothing else filters client
- * updates: without this, an editor with a write token could raise it and make
- * every later publish skip as stale (PR #8998 review). The revert lands after
- * the client's write, so it wins on every peer.
- */
 export function revertClientMetaWrites(document: Doc): void {
   const meta = document.getMap<number>(DOC_SYNC_META_MAP);
   meta.observe((event) => {
@@ -75,12 +57,6 @@ export function revertClientMetaWrites(document: Doc): void {
 
 const META_REVERT_ORIGIN = { source: "local" } as const;
 
-/**
- * ISS-12508: a first-open seed may apply only to a document `neverStored`
- * says was loaded from an empty fetch and not changed since, whose fragment is
- * empty and which holds no seeded version. Read it inside the seed's
- * transaction, so the check and the write are atomic.
- */
 export function isFirstOpenSeedable(
   document: Document,
   neverStored: { has: (documentName: string) => boolean }
@@ -95,11 +71,6 @@ export function isFirstOpenSeedable(
 
 export type MeasuredSeed = { applied: boolean; updateBytes: number };
 
-/**
- * Runs `seed` inside `transact`; `updateBytes` sums the document's `update`
- * events during the transaction, so an identical seed counts none. Throws
- * when the transaction never ran.
- */
 export async function measuredSeed(
   document: Document,
   transact: (edit: () => void) => unknown,

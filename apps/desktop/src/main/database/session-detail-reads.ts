@@ -1,23 +1,3 @@
-/**
- * @file session-detail-reads.ts
- * @description The session-detail reads the bounded hydration cannot answer:
- * the WHOLE-RUN event counts (ISS-5407), the per-event token cost points the
- * detail attributes to its turns, and the session's agent-component invocation
- * tree (ISS-10737).
- *
- * Split out of `sync-source.ts` (a grandfathered over-ceiling module) by
- * ISS-9857, which composed a third session-scoped read
- * (`session-event-page-read.ts`) into that source. Same composition pattern as
- * `createSessionDetailLinkReaders`: the wiring stays in `sync-source.ts`, the
- * reads live here.
- *
- * ISS-10737 renamed this from `session-detail-event-reads.ts` when it composed
- * the invocation-tree read in: the module composes session-detail reads, and
- * `event` in the name had stopped being true. Composing here rather than adding
- * a second spread in `sync-source.ts` is also what keeps that grandfathered file
- * shrink-only.
- */
-
 import type { TokenEventCostPoint } from "@repo/api/src/types/agent-session";
 import type { SessionEventCounts } from "../agent-sync/agent-session-sync-source.js";
 import type { DesktopPrisma } from "./prisma-client.js";
@@ -46,10 +26,6 @@ export function createSessionDetailReaders(prisma: DesktopPrisma): {
   };
 }
 
-/**
- * One session's token events as cost points, oldest first. A row whose
- * `created_at` does not parse is dropped rather than plotted at `NaN`.
- */
 async function readSessionTokenCostPoints(
   prisma: DesktopPrisma,
   sessionId: string

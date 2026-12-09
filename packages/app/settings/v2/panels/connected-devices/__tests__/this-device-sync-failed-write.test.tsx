@@ -13,15 +13,6 @@ import { SettingsHostAdapterProvider } from "../../../../../shared/settings-host
 import type { SettingsHostAdapter } from "../../../../../shared/settings-host/settings-host-adapter";
 import { ThisDeviceSyncSection } from "../this-device-sync-section";
 
-/**
- * A failed write must not take the panel with it (ISS-8366, whitlockk #6767).
- *
- * The write's answer used to replace the read state outright, and the read state
- * is what decides whether the picker renders at all — so one transient IPC
- * failure swapped the control for an error message with no retry and no re-read,
- * and the panel stayed unusable until it remounted.
- */
-
 function failingWriteHost(): SettingsHostAdapter {
   return {
     host: SettingsPanelHost.Desktop,
@@ -61,8 +52,6 @@ describe("ThisDeviceSyncSection after a write that failed", () => {
         document.querySelector('[data-this-device-sync-write="error"]')
       ).not.toBeNull()
     );
-    // The control the user would retry with is still there, still usable, and
-    // still carrying the user's staged retry value beside the failed-save state.
     expect(metadata).toBeInTheDocument();
     expect(metadata).not.toBeDisabled();
     expect(metadata).toBeChecked();

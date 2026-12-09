@@ -25,13 +25,6 @@ export type DesktopRealtimeIpcDeps = {
   host: Pick<DesktopRealtimeHost, "join" | "leave" | "release">;
 };
 
-/**
- * PLN-2162 M4: `realtime:join` and `realtime:leave` for the renderer's port,
- * gated on sender trust like every sibling handler. A payload that fails its
- * schema is dropped. A renderer's holds are released when its `webContents`
- * is destroyed, its process goes, or its main frame starts a cross-document
- * navigation, which a reload is.
- */
 export function registerDesktopRealtimeIpcHandlers(
   ipcMain: IpcMainLike,
   deps: DesktopRealtimeIpcDeps

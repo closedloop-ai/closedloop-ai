@@ -6,19 +6,6 @@ import { GitHubPRState } from "@repo/api/src/types/github";
 import { GitHubReadModelSource } from "@repo/api/src/types/github-read-model";
 import type { GitHubBackfillPullRequestMetadata } from "@/app/integrations/github/backfill-projection-contract";
 
-/**
- * Shared fixtures for the GitHub backfill projection writer.
- *
- * Extracted (ISS-5291) so the write-path suite and the diff-counter suite build
- * their rows from ONE shape. The counters under test compare an incoming
- * provider payload field-by-field against a persisted row, so two hand-kept
- * copies of these shapes would let a suite pass while comparing against a row
- * the other half of the module never produces.
- *
- * Every factory returns a fresh object: callers mutate them to express drift.
- */
-
-/** A provider read-model PR that matches {@link existingPullRequest} exactly. */
 export function readModelPullRequest() {
   return {
     githubId: "4242",
@@ -46,7 +33,6 @@ export function readModelPullRequest() {
   };
 }
 
-/** The persisted PR row a fully-projected {@link readModelPullRequest} produces. */
 export function existingPullRequest() {
   return {
     id: "11111111-1111-4111-8111-111111111113",
@@ -61,9 +47,6 @@ export function existingPullRequest() {
     deletions: 0,
     changedFiles: 1,
     reviewDecision: ReviewDecision.Approved,
-    // FEA-3552: a fully-projected existing row carries the GitHub PR createdAt
-    // (= the read model's openedAt), so an unchanged re-projection detects no
-    // drift on this field.
     githubCreatedAt: new Date("2026-07-05T00:00:00.000Z"),
     closedAt: null,
     mergedAt: null,
@@ -176,11 +159,6 @@ export function pullRequestMetadata(): GitHubBackfillPullRequestMetadata {
   };
 }
 
-/**
- * The persisted comment-thread row that the single fixture review comment
- * projects to — i.e. the row for which `reviewThreadProjectionWouldChange`
- * answers false. Tests express drift by overriding one field.
- */
 export function existingReviewThreadProjectionRow(
   over: Record<string, unknown> = {}
 ) {
@@ -197,19 +175,12 @@ export function existingReviewThreadProjectionRow(
     commitSha: "abc123",
     htmlUrl:
       "https://github.com/closedloop-ai/closedloop-ai/pull/42#discussion_r2001",
-    // `review_thread_is_resolved: true` maps to the LEGACY comment state
-    // ADDRESSED — not `ThreadStatus.RESOLVED`, which is the other vocabulary
-    // this row carries elsewhere.
     legacyState: "ADDRESSED",
     deletedAt: null,
     ...over,
   };
 }
 
-/**
- * The persisted review row the single fixture review projects to — the shape
- * `reviewProjectionWouldChange` compares against.
- */
 export function existingReviewRow(over: Record<string, unknown> = {}) {
   return {
     authorLogin: "reviewer",
@@ -224,15 +195,8 @@ export function existingReviewRow(over: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * The persisted per-check row the single fixture rollup check projects to — the
- * shape `statusCheckWouldChange` compares against.
- */
 export function existingStatusCheckRow(over: Record<string, unknown> = {}) {
   return {
-    // The row is matched to an incoming check by `providerKey` = the check's
-    // `id`. Omitting it makes every check read as both an insert and a stale
-    // delete, which is a 2x over-count rather than a miss.
     providerKey: "check-1",
     kind: "check_run",
     providerNodeId: "check-node-1",

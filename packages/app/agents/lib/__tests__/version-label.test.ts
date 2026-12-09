@@ -29,7 +29,6 @@ const versions: ComponentVersion[] = [
 describe("versionLabelForHash", () => {
   it("labels the current revision 'Current' and older ones 'Rev N'", () => {
     expect(versionLabelForHash("hashcurrent000", versions)).toBe("Current");
-    // Two revisions total, older one is index 1 → Rev (2 - 1) = Rev 1.
     expect(versionLabelForHash("hasholder1111", versions)).toBe("Rev 1");
   });
 
@@ -42,13 +41,7 @@ describe("versionLabelForHash", () => {
     expect(versionLabelForHash(undefined, versions)).toBeNull();
   });
 
-  // FEA-3520 regression: the DTO types `hash` as `string`, but a malformed /
-  // differently-shaped record (the stage Skill-component crash) can deliver a
-  // non-string. Calling `.slice` on it threw and took the detail page down.
-  // Every shape must resolve without throwing (same class as the #3208
-  // `sessionStartedAt` fix).
   it("never throws on a non-string hash and coerces numbers to a #prefix", () => {
-    // A numeric hash is coerced to its string form → usable #prefix.
     expect(() =>
       versionLabelForHash(12_345_678 as unknown as string, versions)
     ).not.toThrow();
@@ -56,7 +49,6 @@ describe("versionLabelForHash", () => {
       "#1234567"
     );
 
-    // Object / array / boolean-false collapse to "no hash" → null, never a throw.
     for (const bad of [
       {} as unknown as string,
       [] as unknown as string,

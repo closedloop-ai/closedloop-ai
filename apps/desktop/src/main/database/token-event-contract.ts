@@ -1,9 +1,3 @@
-/**
- * @file token-event-contract.ts
- * @description Provider-neutral token-event persistence contract. Owns stable
- * transport identity, legacy provenance/completeness defaults, storage-boundary
- * validation, boot replacement, and replay-safe live append behavior.
- */
 import { createHash } from "node:crypto";
 import { stableStringify } from "@closedloop-ai/loops-api/stable-stringify";
 import {
@@ -35,15 +29,16 @@ import {
   buildReusableTokenEventTransportIds,
   consumeLegacyTokenEventIdentity,
   consumeReusableTokenEventTransportId,
+  generatedTransportId,
   normalizeTokenEventRecord,
   nullableTokenCount,
   type ReusableTokenEventTransportIds,
   type StoredTokenEventIdentityRow,
+  transportIdBasis,
 } from "./token-event-identity.js";
 
 export type TokenEventRecord = NormalizedTokenRecord;
 
-/** A record after its internal identity and legacy source default are fixed. */
 export type PersistedTokenEventRecord = Omit<
   TokenEventRecord,
   "transportId" | "sourceIdentity"
@@ -69,13 +64,6 @@ type PersistedReplayRowWithTransportId = PersistedReplayRow & {
   transport_id: string;
 };
 
-/**
- * ISS-7448: which text form BOTH sides of an append's high-water-mark
- * comparison are expressed in. `token_events.created_at` is TEXT outside
- * `HEALED_COLUMNS`, so `MAX` and the JS `<`/`===` below it are all byte
- * compares, and byte order is instant order only when every operand carries the
- * same fixed-width canonical spelling.
- */
 const TokenEventTimestampForm = {
   Canonical: "canonical",
   Stored: "stored",
@@ -95,11 +83,6 @@ type TokenEventHighWaterMarkRow = {
   stored_form: string;
 };
 
-/**
- * Replace a session's complete token-event derivation. Generated fallback IDs
- * include the stable array occurrence, so equal-content records stay distinct
- * and a replay of the same normalized series produces the same IDs.
- */
 export async function replaceTokenEvents(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -128,25 +111,17 @@ export async function replaceTokenEvents(
   return persistedRecords;
 }
 
-/**
- * Append live records newer than the stored high-water mark. Equal-timestamp
- * rows are admitted and the persisted transport identity—not content—decides
- * replay. A reused ID with different immutable usage fails loudly.
- *
- * The mark and the two comparisons below it share ONE text form — see
- * {@link loadTokenEventHighWaterMark}.
- */
 export async function appendTokenEvents(
   tx: Prisma.TransactionClient,
   sessionId: string,
   records: readonly TokenEventRecord[],
   ownerAttribution: boolean = effectiveParsePolicy().attributionEvidence
 ): Promise<PersistedTokenEventRecord[]> {
-  const persistedRecords = materializeTokenEventRecords(sessionId, records);
-  const hwm = await loadTokenEventHighWaterMark(
-    tx,
+  const hwm = await loadTokenEventHighWaterMark(tx, sessionId, records);
+  const persistedRecords = materializeTokenEventRecords(
     sessionId,
-    persistedRecords
+    records,
+    await loadReusableTokenEventTransportIdsAtMark(tx, sessionId, hwm.value)
   );
   const replayRowsByTransportId = await loadOlderExplicitReplayRows(
     tx,
@@ -201,12 +176,6 @@ export async function appendTokenEvents(
   return insertedRecords;
 }
 
-/**
- * Preserve an explicit producer summary. Otherwise a local estimate is Partial
- * evidence in the API-estimated lane and a missing estimate is Unavailable.
- * Explicit identity failures use their canonical completeness reason, while
- * omitted or legacy-default identity preserves legacy compatibility.
- */
 export function resolveTokenEventCostSummary(
   record: TokenEventRecord,
   estimatedCostUsd: number | undefined
@@ -237,7 +206,6 @@ export function resolveTokenEventCostSummary(
   return unavailableCostSummary(reason);
 }
 
-/** Parse persisted source evidence, degrading corrupt/future shapes safely. */
 export function parseStoredTokenSourceIdentity(
   value: unknown
 ): TokenSourceIdentity | undefined {
@@ -260,7 +228,6 @@ export function parseStoredTokenSourceIdentity(
       );
 }
 
-/** Parse persisted cost evidence, degrading corrupt/future shapes safely. */
 export function parseStoredTokenCostSummary(
   value: unknown
 ): TokenCostSummary | undefined {
@@ -287,7 +254,6 @@ export function parseStoredTokenCostSummary(
       );
 }
 
-/** Identify local cost evidence without conflating it with producer evidence. */
 export function isLocallyDerivedStoredTokenCostSummary(
   value: unknown
 ): boolean {
@@ -301,7 +267,6 @@ export function isLocallyDerivedStoredTokenCostSummary(
   );
 }
 
-/** Serialize producer evidence directly and tag locally derived fallbacks. */
 export function serializeTokenEventCostSummary(
   record: TokenEventRecord,
   estimatedCostUsd: number | undefined
@@ -326,7 +291,17 @@ function materializeTokenEventRecords(
   }
 ): PersistedTokenEventRecord[] {
   const seenTransportIds = new Set<string>();
+  const sourceOccurrences = new Map<string, number>();
   return records.map((record, occurrence) => {
+    const sourceIdentity = tokenSourceIdentitySchema.parse(
+      record.sourceIdentity ?? legacyUnavailableSourceIdentity()
+    );
+    const basis = transportIdBasis(
+      record,
+      sourceIdentity,
+      occurrence,
+      sourceOccurrences
+    );
     const reusableTransportId = consumeReusableTokenEventTransportId(
       reusableTransportIds,
       record,
@@ -335,7 +310,7 @@ function materializeTokenEventRecords(
     const transportId = tokenEventTransportIdSchema.parse(
       reusableTransportId ??
         record.transportId ??
-        generatedTransportId(sessionId, record, occurrence)
+        generatedTransportId(sessionId, record, basis)
     );
     if (seenTransportIds.has(transportId)) {
       throw new Error(
@@ -343,9 +318,6 @@ function materializeTokenEventRecords(
       );
     }
     seenTransportIds.add(transportId);
-    const sourceIdentity = tokenSourceIdentitySchema.parse(
-      record.sourceIdentity ?? legacyUnavailableSourceIdentity()
-    );
     return {
       ...record,
       transportId,
@@ -372,16 +344,6 @@ async function loadReusableTokenEventTransportIds(
   return buildReusableTokenEventTransportIds(sessionId, rows);
 }
 
-/**
- * ISS-7448: the pre-0043 content identities, keyed in the SAME text form the
- * mark is. The identity hash covers `created_at`, so in canonical mode a legacy
- * row still spelled `…T06:59:00Z` would not match today's `…T06:59:00.000Z`
- * re-derivation of the same event — and, having moved out of the `<` branch when
- * the mark canonicalized, would be re-inserted on every hook event. The stored
- * form is unchanged and so is the pre-0043 sync id built from it
- * (`buildReusableTokenEventTransportIds`); only this count map's bucket key
- * moves.
- */
 async function loadLegacyTokenEventIdentityCounts(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -402,59 +364,10 @@ async function loadLegacyTokenEventIdentityCounts(
   return buildLegacyTokenEventIdentityCounts(sessionId, rows);
 }
 
-/**
- * ISS-7448: the session's newest stored instant, plus the text form it and the
- * caller's comparisons are expressed in. Two modes, never mixed — ISS-5497's
- * rule, and load-bearing here rather than conservative.
- *
- * CANONICAL requires both sides to be canonical already: every stored
- * `created_at` re-expressible by `canonicalizeHealableTimestampSql` (the SSOT
- * for what a stored timestamp's text form means), AND every incoming record
- * already carrying the canonical spelling. Then `MAX` returns the true latest
- * instant and the caller's `<`/`===` over the records' own text are exact.
- * Requiring the incoming side to be canonical rather than canonicalizing it is
- * what keeps the comparison single-reader: no JS timestamp parser is involved,
- * so the ISS-5496 zone-less disagreement between `Date.parse` and SQLite's
- * default parse cannot reach this decision. It also keeps a record whose
- * spelling drifted from its stored row on the STORED-form path, where its own
- * byte-equal `===` still finds the legacy identity.
- *
- * The stored side has a SECOND requirement, and it is the one that keeps this
- * mode from trading a silent drop for a duplicate (whitlockk review): every
- * noncanonical row must be a pre-0043 `transport_id IS NULL` row. Healing the
- * mark moves such a row's re-presentation off the `<` branch and onto the
- * insert path, so something has to recognize it there. For a NULL-transport row
- * {@link loadLegacyTokenEventIdentityCounts} does, by re-deriving its content
- * hash from the SAME canonicalized `created_at`. For a row carrying a GENERATED
- * id nothing can: that id hashes the record's array `occurrence`, which is not a
- * column, so a stored row's generated id is unrecoverable from the row — and a
- * re-presentation spelled canonically hashes to a DIFFERENT id, which the
- * partial unique index on `(session_id, transport_id)` then reads as a new
- * event and inserts alongside the old one. Declining the mode is not a widening
- * of the guard; it is this function's own rule applied to the dissenter that
- * has no stable identity across the heal.
- *
- * Any dissenter on either side yields STORED — `MAX(created_at)` verbatim, which
- * cannot regress anything because it is what shipped. Dropping the dissenting
- * operand instead of the whole mode is the OTHER half of ISS-5497's rule, and it
- * is the one that bites here: `MAX(canonical)` ignores the NULL a declined shape
- * yields, so the row that could have won is exactly the row it discards.
- *
- * KNOWN COST, accepted. The old `MAX(created_at)` was a single index seek; this
- * walks the session's entries in the same covering index
- * (`idx_token_events_session_created` — `EXPLAIN QUERY PLAN` reports
- * `SEARCH … USING COVERING INDEX … (session_id=?)` for both), two GLOBs per row
- * on the common all-canonical store. Measured on the bundled engine at 1,000
- * rows: 1.3us seek -> 4.0ms scan. That is not a new asymptotic class — the live
- * hook re-presents the WHOLE series on every event, so `appendTokenEvents` was
- * already linear per call, and its `generatedTransportId` hashing alone measures
- * 7.5ms at the same width. The derived table keeps the canonicalization to one
- * evaluation per row rather than one per aggregate.
- */
 async function loadTokenEventHighWaterMark(
   tx: Prisma.TransactionClient,
   sessionId: string,
-  records: readonly PersistedTokenEventRecord[]
+  records: readonly TokenEventRecord[]
 ): Promise<TokenEventHighWaterMark> {
   const rows = await tx.$queryRawUnsafe<TokenEventHighWaterMarkRow[]>(
     `SELECT MAX(created_at) AS stored_hwm,
@@ -490,29 +403,6 @@ async function loadTokenEventHighWaterMark(
     form: TokenEventTimestampForm.Stored,
     value: row?.stored_hwm ?? null,
   };
-}
-
-function generatedTransportId(
-  sessionId: string,
-  record: TokenEventRecord,
-  occurrence: number
-): string {
-  const digest = createHash("sha256")
-    .update(
-      stableStringify({
-        sessionId,
-        occurrence,
-        timestamp: record.timestamp,
-        model: record.model,
-        input: record.input,
-        output: record.output,
-        cacheRead: record.cacheRead,
-        cacheWrite: record.cacheWrite,
-        cacheWriteTtl: record.cacheWriteTtl ?? null,
-      })
-    )
-    .digest("hex");
-  return `token-event-${digest}`;
 }
 
 async function insertTokenEventsBatched(
@@ -580,8 +470,6 @@ function tokenEventInsertRow(
         record.costSummary ?? legacyUnavailableCostSummary()
       )
     ),
-    // ISS-12552: NULL is the main agent, and every owner with the attribution
-    // policy off (PRD-800 "Rollout"), as before PRD-800.
     ownerAttribution ? (record.subagentId ?? null) : null,
   ];
 }
@@ -663,10 +551,6 @@ async function reconcileTokenEventReplayOptional(
   );
 }
 
-/**
- * Accept an exact replay or persist an ordered provenance-prefix extension.
- * Immutable usage and cost fields must match before provenance can grow.
- */
 async function reconcileTokenEventReplay(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -809,42 +693,10 @@ function unavailableCostSummary(
   };
 }
 
-/** Discriminant of the persisted local-cost envelope. Exported so a fixture
- *  cannot re-declare the raw `"local"` and go on passing after a rename. */
 export const StoredTokenCostSummaryOrigin = {
   Local: "local",
 } as const;
 
-/**
- * ISS-7822: the persisted local-cost envelope, and it is deliberately
- * `.passthrough()` where every sibling schema in this file is `.strict()`.
- *
- * Which side of the `.strict()`-boundary rule this sits on is the whole
- * decision. A strict schema is right at a TRUST boundary — a wire payload, an
- * IPC/worker message, a cross-repo contract — where an unknown key is evidence
- * that the peer is speaking a shape this build cannot honour and the loud
- * rejection is the point. The inner {@link tokenCostSummarySchema} is exactly
- * that and stays strict.
- *
- * This envelope is not that. It is a SELF-AUTHORED local cache: the only writer
- * is {@link serializeTokenEventCostSummary} a few lines up, in this same
- * codebase, and the only reader is this build reading its own SQLite file. The
- * sole way an unknown key gets here is a NEWER build of this same program
- * adding one — version skew against ourselves — and strictness against that
- * buys nothing while costing everything: the parse fails, both fallbacks below
- * it fail, and a real locally-computed cost sitting inside the envelope's own
- * `summary` is reported as `Unavailable`/`Unknown` instead. That degraded value
- * then reaches the cloud through `token-event-sync.ts`, AND stops the row
- * reading as locally derived, so `producerCostSummary`
- * (`token-cost-maintenance.ts`) treats it as authoritative producer evidence
- * and the reprice sweep built to reheal it can no longer see the row.
- *
- * So: do not "re-harden" this to `.strict()`. Tolerating an additive key from a
- * future build is what lets an older reader keep the cost it already has. The
- * discriminant (`origin`) and the payload (`summary`) are still validated, so a
- * blob that is not this envelope is still rejected here and falls through to the
- * producer-shape parse exactly as before.
- */
 const storedLocalTokenCostSummarySchema = z
   .object({
     origin: z.literal(StoredTokenCostSummaryOrigin.Local),
@@ -876,3 +728,43 @@ function transportIdDiagnostic(transportId: string): string {
 const TOKEN_EVENT_INSERT_COLUMNS =
   "session_id, transport_id, model, created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, source_identity, cost_summary, agent_id";
 const TOKEN_EVENT_INSERT_COLUMN_COUNT = 13;
+
+async function loadReusableTokenEventTransportIdsAtMark(
+  tx: Prisma.TransactionClient,
+  sessionId: string,
+  mark: string | null
+): Promise<ReusableTokenEventTransportIds> {
+  if (mark === null) {
+    return buildReusableTokenEventTransportIds(sessionId, []);
+  }
+  const rows = await tx.$queryRawUnsafe<
+    (StoredTokenEventIdentityRow & { source_identity: unknown })[]
+  >(
+    `SELECT transport_id, model, created_at, input_tokens, output_tokens,
+            cache_read_tokens, cache_write_tokens, cache_write_5m_tokens,
+            cache_write_1h_tokens, source_identity
+       FROM token_events
+      WHERE session_id = $1 AND created_at = $2 AND transport_id IS NOT NULL`,
+    sessionId,
+    mark
+  );
+  const storedSources = new Map(
+    rows.map((row) => [
+      row.transport_id,
+      parseStoredTokenSourceIdentity(row.source_identity),
+    ])
+  );
+  return {
+    ...buildReusableTokenEventTransportIds(sessionId, rows),
+    replays: (transportId, record) => {
+      const stored = storedSources.get(transportId);
+      const incoming = tokenSourceIdentitySchema.parse(
+        record.sourceIdentity ?? legacyUnavailableSourceIdentity()
+      );
+      return (
+        sourceIdentityMatchesReplay(stored, incoming) ||
+        isOrderedSourceIdentityExtension(stored, incoming)
+      );
+    },
+  };
+}

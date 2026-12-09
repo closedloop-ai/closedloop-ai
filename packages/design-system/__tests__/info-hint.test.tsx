@@ -2,22 +2,6 @@ import { InfoHint } from "@closedloop-ai/design-system/components/ui/primitives/
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-7349. `InfoHint` folds three independent open reasons — hover, focus, and
- * a pinned click — into one popover, and the interesting behavior is entirely
- * in how they interact. Two rules the component's own docs call out:
- *
- *  - focus opens it ONLY on a genuine keyboard focus. A modal's focus trap
- *    moving focus onto the trigger would otherwise pop the hint open unbidden
- *    and, being a dismissable layer, swallow the enclosing modal's Escape.
- *  - a touch pointer never opens on hover, because a tap has no hover — the
- *    click it produces owns activation, so a tap opens and closes in one
- *    gesture instead of pinning then immediately unpinning.
- *
- * Neither is reachable from a story, and both fail silently (a hint that pops
- * open on its own; a tap that appears to do nothing).
- */
-
 function renderHint() {
   render(
     <InfoHint label="About sessions">
@@ -43,7 +27,6 @@ describe("InfoHint resting state", () => {
   });
 
   it("carries no aria-controls while closed", () => {
-    // Pointing at content that is not in the tree is a broken reference.
     expect(renderHint()).not.toHaveAttribute("aria-controls");
   });
 });
@@ -68,7 +51,6 @@ describe("InfoHint hover", () => {
   });
 
   it("does not open on a touch pointer", () => {
-    // A tap has no hover; the click it produces owns activation.
     const trigger = renderHint();
 
     fireEvent.pointerEnter(trigger, { pointerType: "touch" });
@@ -105,7 +87,6 @@ describe("InfoHint focus modality", () => {
   });
 
   it("stays closed on a focus that follows a pointer interaction", () => {
-    // Stands in for a modal's focus trap moving focus onto the trigger.
     const trigger = renderHint();
 
     fireEvent.keyDown(globalThis.document, { key: "Tab" });
@@ -158,8 +139,6 @@ describe("InfoHint pinning", () => {
   });
 
   it("unpins on a second click", () => {
-    // The pointerdown captures the already-pinned state so the click that
-    // follows toggles correctly even after Radix dismisses the layer.
     const trigger = renderHint();
     fireEvent.pointerDown(trigger);
     fireEvent.click(trigger);

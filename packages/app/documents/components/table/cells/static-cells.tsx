@@ -13,18 +13,6 @@ import { useOrgPath } from "@repo/navigation/use-org-path";
 import type { MouseEvent } from "react";
 import { useContext } from "react";
 
-/**
- * Read-only column cells: Type label, Parent link, Project link, and Updated
- * timestamp (FEA-1763 / PLN-874 Phase 3; extracted from document-row.tsx).
- */
-
-/**
- * Type column: a plain colored text label, not a filled badge (FEA-3947).
- * Per the design discipline, a filled badge is reserved for genuine status
- * emphasis; type is low-emphasis metadata, so it reads as a plain colored
- * string. The color comes from the row-type registry's `labelClassName`,
- * which derives from the same canonical type-color source the badge used.
- */
 export function TypeCell({ item }: { item: DocumentRowItem }) {
   const cells = useDocumentCellClasses();
   const config = getRowTypeConfig(item);

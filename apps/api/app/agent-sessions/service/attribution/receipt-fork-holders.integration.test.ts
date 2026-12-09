@@ -1,7 +1,3 @@
-/**
- * ISS-12552: who keeps a receipt that two of an organization's sessions claim,
- * at sync, at receipt write and in the backfill, against a real Postgres.
- */
 import {
   OperationEvidenceOutcome,
   OperationKind,
@@ -27,7 +23,6 @@ import {
 import { bindAwaitingClaimForReceipt } from "@/lib/operation-receipts/bind-awaiting-claim";
 import { runAttributionBackfill } from "./attribution-backfill";
 
-/** The organization's attribution flag is on. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => true),
@@ -35,10 +30,8 @@ vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
 
 const tracker = createCommittedTestOrganizationTracker();
 const organizationIds: string[] = [];
-/** The fixture's own session starts here (createTestSessionDetail's default). */
 const SAME_START = new Date("2026-05-15T00:00:00Z");
 const LATER_START = new Date("2026-05-15T01:00:00Z");
-/** Within a day of the claims, so the backfill finalizes nothing. */
 const BACKFILL_NOW = new Date("2026-10-16T13:00:00Z");
 
 describe.skipIf(!keys().DATABASE_URL)(
@@ -62,7 +55,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       });
       const claim = updateClaim("toolu_shared", fixture.documentId);
       await syncClaims(theirs, fixture.organizationId, [claim]);
-      // Only data drift binds a receipt to another member's session.
       await withDb((db) =>
         db.agentSessionOperationEvidence.updateMany({
           where: { agentSessionId: theirs },
@@ -217,7 +209,6 @@ async function seed(): Promise<EvidenceFixture> {
   return fixture;
 }
 
-/** The claims with a read added, so the resync carries a new digest. */
 function grown(fixture: EvidenceFixture, label: string) {
   return [
     updateClaim("toolu_shared", fixture.documentId),
@@ -228,7 +219,6 @@ function grown(fixture: EvidenceFixture, label: string) {
   ];
 }
 
-/** Each session's write claim, as its receipt binding reads. */
 async function claimRows(...sessionIds: string[]) {
   const rows: {
     receiptId: string | null;

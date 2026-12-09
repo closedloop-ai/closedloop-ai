@@ -10,13 +10,6 @@ import { seedDeliveryId } from "./branch-activity";
 import type { SeededBranch } from "./seeded-branches";
 import type { BranchWork, WorkPullRequest } from "./store-work";
 
-/**
- * ISS-12017: deliver each golden pull request's latest `pull_request` webhook
- * payload to `writeExistingWebhookPullRequestProjection`, the write the
- * `pull_request` handler makes for a PR it already holds. The Desktop ingest
- * created the row from the session's refs; this fills what only GitHub knows:
- * the author, head commit, body, and opened/merged times.
- */
 export async function replayPullRequestWebhooks(
   context: VibeSeedContext,
   branch: SeededBranch,
@@ -79,11 +72,6 @@ export async function replayPullRequestWebhooks(
   }
 }
 
-/**
- * The subset of a GitHub `pull_request` payload the projection reads. A
- * webhook's object carries ~60 more fields (labels, assignees, links) that no
- * column takes, so the literal is typed to the payload by assertion.
- */
 function webhookPullRequest(
   branch: SeededBranch,
   work: BranchWork,
@@ -128,10 +116,6 @@ function webhookPullRequest(
   } as PullRequest;
 }
 
-/**
- * ISS-12135: the body the corpus session wrote for the branch's pull request
- * (`vibe-seed-corpus-topics.ts`), else the first commit's body.
- */
 export function pullRequestBody(work: BranchWork): string {
   const topic = vibeSeedPullRequestTopic(work.branchName);
   if (topic !== undefined) {

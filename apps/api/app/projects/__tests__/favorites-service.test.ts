@@ -1,11 +1,6 @@
-/**
- * Unit tests for projectsService favorite methods:
- * addFavorite, removeFavorite, findFavoritesByUser
- */
 import { ProjectStatus } from "@repo/api/src/types/project";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
-// Mock modules before importing the service
 vi.mock("@repo/database", () => ({
   withDb: vi.fn(),
   ArtifactType: {
@@ -15,9 +10,9 @@ vi.mock("@repo/database", () => ({
   },
 }));
 
-// Import after mocking
 import { withDb } from "@repo/database";
 import { createHostileOrderedFindMany } from "@/__tests__/utils/hostile-order-planner.test-helpers";
+import { sourceVisibleProjectWhere } from "@/lib/github/source-access";
 import { projectsService } from "../service";
 
 const mockWithDb = withDb as unknown as Mock;
@@ -155,6 +150,7 @@ describe("projectsService.findFavoritesByUser", () => {
         userId: TEST_USER_ID,
         project: {
           organizationId: TEST_ORG_ID,
+          AND: [sourceVisibleProjectWhere(TEST_ORG_ID)],
           status: { not: ProjectStatus.Archived },
         },
       },
@@ -199,13 +195,6 @@ describe("projectsService.findFavoritesByUser", () => {
     expect(result[0].id).toBe("project-1");
   });
 
-  // ISS-9780: the query-shape case above proves the service ASKS for a total
-  // order; it cannot prove the order it SERVES, because its fake returns `[]`.
-  // This one hands the read a population that is entirely tied on `createdAt` —
-  // the favorites a user stars in one burst share it — through a fake that
-  // applies the requested ordering and permutes tied rows between calls. Strip
-  // the terminal key and the two identical reads hand the user two different
-  // orders.
   it("serves the same favorite sequence twice when every row is tied on createdAt", async () => {
     const TIED_AT = new Date("2026-09-01T00:00:00.000Z");
     const favoriteRows = [
@@ -242,8 +231,6 @@ describe("projectsService.findFavoritesByUser", () => {
       TEST_ORG_ID
     );
 
-    // The terminal key is the favorite row's own `id`, ascending, so the served
-    // sequence is not merely stable — it is this one.
     expect(first.map((project) => project.id)).toEqual([
       "project-a",
       "project-b",

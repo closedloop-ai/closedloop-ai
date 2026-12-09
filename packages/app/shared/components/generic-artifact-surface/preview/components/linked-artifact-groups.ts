@@ -6,7 +6,10 @@ import {
   LinkType,
   type PullRequestDetail,
 } from "@repo/api/src/types/artifact";
+import { isSyncOwnedArtifactLink } from "@repo/api/src/types/artifact-link-ownership";
+import { ArtifactStatusVocabulary } from "@repo/api/src/types/artifact-status-contract";
 import { normalizeRepoFullName } from "@repo/api/src/types/branch-repository";
+import { artifactStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import type { LucideIcon } from "lucide-react";
 import { ArtifactTypeIcons, GenericArtifactIcon } from "./artifact-icons";
 import type {
@@ -14,7 +17,6 @@ import type {
   LinkedArtifactTableRow,
 } from "./artifact-linked-artifacts-table";
 
-/** Which end of a link the page's own artifact sits on. */
 export const LinkEnd = {
   Source: "source",
   Target: "target",
@@ -22,8 +24,9 @@ export const LinkEnd = {
 export type LinkEnd = (typeof LinkEnd)[keyof typeof LinkEnd];
 
 /**
- * The Relationship column, read as "This [page artifact] [label] [row]"
- * (Kerensa Whitlock 2026-10-09, PLN-2175 requirement 7).
+ * A link's relationship, read as "This [page artifact] [label] [row]" (Kerensa
+ * Whitlock 2026-10-09, PLN-2175 requirement 7). The add control's choices; the
+ * table no longer draws it (ISS-14863).
  */
 export const LINKED_ARTIFACT_RELATIONSHIP_LABELS: Readonly<
   Record<LinkType, Readonly<Record<LinkEnd, string>>>
@@ -42,9 +45,13 @@ export const LINKED_ARTIFACT_RELATIONSHIP_LABELS: Readonly<
   },
 };
 
-/** One heading per far-endpoint type (Kerensa Whitlock 2026-10-09, PLN-2175 campaign). */
+export type GroupedArtifactType = Exclude<
+  ArtifactType,
+  typeof ArtifactType.StorybookStory
+>;
+
 export const LINKED_ARTIFACT_GROUP_HEADINGS: Readonly<
-  Record<ArtifactType, string>
+  Record<GroupedArtifactType, string>
 > = {
   [ArtifactType.Document]: "Documents",
   [ArtifactType.Branch]: "Branches & pull requests",
@@ -52,11 +59,6 @@ export const LINKED_ARTIFACT_GROUP_HEADINGS: Readonly<
   [ArtifactType.Deployment]: "Deployments",
 };
 
-/**
- * Issues are Documents on the wire (subtype FEATURE), but the Details tab lists
- * them under their own heading (ISS-12412: Documents, Sessions, Issues,
- * Branches & pull requests).
- */
 export const LINKED_ARTIFACT_ISSUES_GROUP = {
   heading: "Issues",
   key: "issue",
@@ -65,13 +67,13 @@ export const LINKED_ARTIFACT_ISSUES_GROUP = {
 /**
  * A pull request the host knows of beside the resolved links. It draws under
  * the Branch group unless a linked branch already draws it as its current pull
- * request; it states no relationship, because no link row stands behind it.
+ * request.
  */
 export type LinkedArtifactExtraPullRequest = {
   number: string;
-  /** Compared only when the linked pull request names one too. */
+
   repositoryFullName: string | null;
-  /** `""` when the pull request has no subject of its own. */
+
   title: string;
   status: string | null;
   href: string | null;
@@ -80,23 +82,33 @@ export type LinkedArtifactExtraPullRequest = {
 /**
  * The page's resolved links as grouped rows (PLN-2175 M1).
  *
- * The far endpoint is whichever end is not the page. Rows collapse on (far
- * artifact, link type, page end), because one artifact commonly holds several
- * link rows to the same branch. A Branch whose current pull request is known is
- * drawn as that pull request. A link type or far type this build does not know
- * still draws: the first with a blank relationship, the second under its own
- * wire type. Rows keep the order the links arrived in; `extraPullRequests`
- * follow the Branch group's resolved rows. The host supplies each destination
- * and each pull request's state label.
+ * The far endpoint is whichever end is not the page. Each far artifact draws
+ * one row, however many links join it to the page and whatever their types or
+ * ends (Nerys Applethwaite 2026-12-01, ISS-14863), keyed by the far artifact's id. A
+ * Branch whose current pull request is known is
+ * drawn as that pull request, its lifecycle in the Status column. A Document
+ * (an issue included) states its own status and assignee (ISS-14863); every
+ * other row leaves both blank. A far type this build does not know still
+ * draws, under its own wire type. Rows keep the order the links arrived in;
+ * `extraPullRequests` follow the Branch group's resolved rows. The host
+ * supplies each destination and each pull request's state label, except a
+ * Deployment's, which opens its preview URL.
+ *
+ * A row carries the id of every link it stands for, so its Unlink removes them
+ * all. A row any of whose links a sync would re-create carries none and offers
+ * no Unlink (Q-004 ruling, Kerensa Whitlock, 2026-10-21; ISS-12860), because removing
+ * the others would leave the row drawn (Nerys Applethwaite 2026-12-02, ISS-14863).
  */
 export function linkedArtifactGroups({
   extraPullRequests = [],
+  extraRows = [],
   hrefFor,
   links,
   pageArtifactId,
   pullRequestStatus,
 }: {
   extraPullRequests?: readonly LinkedArtifactExtraPullRequest[];
+  extraRows?: readonly LinkedArtifactExtraRow[];
   hrefFor: (endpoint: ArtifactLinkEndpoint) => string | null;
   links: readonly ArtifactLinkWithEndpoints[];
   pageArtifactId: string;
@@ -111,7 +123,8 @@ export function linkedArtifactGroups({
       rowsByType.set(type, [row]);
     }
   };
-  const seen = new Set<string>();
+  const seen = new Map<string, LinkedArtifactTableRow>();
+  const syncOwned = syncOwnedFarIds(links, pageArtifactId);
   const drawn: PullRequestDetail[] = [];
   for (const link of links) {
     const end = pageEnd(link, pageArtifactId);
@@ -119,21 +132,30 @@ export function linkedArtifactGroups({
       continue;
     }
     const far = end === LinkEnd.Source ? link.target : link.source;
-    const key = `${far.id}:${link.linkType}:${end}`;
-    if (seen.has(key)) {
+    if (far.type === ArtifactType.StorybookStory) {
       continue;
     }
-    seen.add(key);
+    const key = far.id;
+    const merged = seen.get(key);
+    if (merged) {
+      merged.linkIds = rowLinkIds(merged.linkIds, link.id, syncOwned.has(key));
+      continue;
+    }
     const pullRequest = currentPullRequest(far);
     if (pullRequest) {
       drawn.push(pullRequest);
     }
-    add(groupKey(far), {
+    const row: LinkedArtifactTableRow = {
       ...endpointIdentity(far, pullRequest, pullRequestStatus),
-      href: hrefFor(far),
+      href: endpointHref(far, hrefFor),
       key,
-      relationship: relationshipLabel(link.linkType, end),
-    });
+      linkIds: rowLinkIds([], link.id, syncOwned.has(key)),
+    };
+    seen.set(key, row);
+    add(linkedArtifactGroupKey(far), row);
+  }
+  for (const extra of extraRows) {
+    add(extra.group, extra.row);
   }
   for (const row of extraPullRequestRows(extraPullRequests, drawn)) {
     add(ArtifactType.Branch, row);
@@ -147,14 +169,16 @@ export function linkedArtifactGroups({
     .sort(compareGroups);
 }
 
-function groupKey(far: Pick<ArtifactLinkEndpoint, "subtype" | "type">) {
+/** The group an artifact of this type and subtype draws under. */
+export function linkedArtifactGroupKey(
+  far: Pick<ArtifactLinkEndpoint, "subtype" | "type">
+): string {
   return far.type === ArtifactType.Document &&
     far.subtype === ArtifactSubtype.Feature
     ? LINKED_ARTIFACT_ISSUES_GROUP.key
     : far.type;
 }
 
-/** A group key's heading: production's word, or the wire type itself. */
 export function linkedArtifactGroupHeading(key: string): string {
   if (key === LINKED_ARTIFACT_ISSUES_GROUP.key) {
     return LINKED_ARTIFACT_ISSUES_GROUP.heading;
@@ -170,6 +194,30 @@ function currentPullRequest(
     : null;
 }
 
+/** Each far artifact at least one of whose links to the page a sync re-creates. */
+function syncOwnedFarIds(
+  links: readonly ArtifactLinkWithEndpoints[],
+  pageArtifactId: string
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const link of links) {
+    const end = pageEnd(link, pageArtifactId);
+    if (end !== null && isSyncOwnedArtifactLink(link)) {
+      ids.add((end === LinkEnd.Source ? link.target : link.source).id);
+    }
+  }
+  return ids;
+}
+
+/** A row's removable links with `linkId` added, or none when a sync owns any. */
+function rowLinkIds(
+  previous: readonly string[] | undefined,
+  linkId: string,
+  syncOwned: boolean
+): readonly string[] {
+  return syncOwned ? [] : [...(previous ?? []), linkId];
+}
+
 function pageEnd(
   link: ArtifactLinkWithEndpoints,
   pageArtifactId: string
@@ -180,17 +228,14 @@ function pageEnd(
   return link.targetId === pageArtifactId ? LinkEnd.Target : null;
 }
 
-function relationshipLabel(linkType: string, end: LinkEnd): string | null {
-  return isLinkType(linkType)
-    ? LINKED_ARTIFACT_RELATIONSHIP_LABELS[linkType][end]
-    : null;
-}
-
 function endpointIdentity(
   far: ArtifactLinkEndpoint,
   pullRequest: PullRequestDetail | null,
   pullRequestStatus: (pullRequest: PullRequestDetail) => string | null
-): Pick<LinkedArtifactTableRow, "icon" | "name" | "slug" | "status"> {
+): Pick<
+  LinkedArtifactTableRow,
+  "assignee" | "icon" | "name" | "slug" | "status" | "statusView"
+> {
   if (pullRequest) {
     return pullRequestIdentity(
       pullRequest.number,
@@ -199,15 +244,40 @@ function endpointIdentity(
     );
   }
   return {
-    icon: endpointIcon(far),
+    icon: linkedArtifactIcon(far),
     name:
       (far.type === ArtifactType.Branch ? far.branch?.branchName : null) ||
       far.name,
     slug: far.slug,
+    ...documentColumns(far),
   };
 }
 
-function endpointIcon(
+/**
+ * A Document's (an issue's too) own status, in its vocabulary, and its
+ * assignee; nothing for any other type. An API build from before ISS-7732
+ * omits the assignee, which stays a blank cell rather than reading as
+ * Unassigned.
+ */
+function documentColumns(
+  far: ArtifactLinkEndpoint
+): Pick<LinkedArtifactTableRow, "assignee" | "statusView"> {
+  if (far.type !== ArtifactType.Document) {
+    return {};
+  }
+  return {
+    assignee: far.assignee,
+    statusView: artifactStatusView(
+      far.id,
+      far.subtype === ArtifactSubtype.Feature
+        ? ArtifactStatusVocabulary.Issue
+        : ArtifactStatusVocabulary.Document,
+      far.status
+    ),
+  };
+}
+
+export function linkedArtifactIcon(
   far: Pick<ArtifactLinkEndpoint, "subtype" | "type">
 ): LucideIcon {
   switch (far.type) {
@@ -224,7 +294,6 @@ function endpointIcon(
   }
 }
 
-/** Known types in heading order, then unknown ones by their wire type. */
 function compareGroups(
   a: LinkedArtifactTableGroup,
   b: LinkedArtifactTableGroup
@@ -237,10 +306,9 @@ function compareGroups(
 }
 
 type LinkedArtifactGroupKey =
-  | ArtifactType
+  | GroupedArtifactType
   | typeof LINKED_ARTIFACT_ISSUES_GROUP.key;
 
-/** The Details tab's order (ISS-12412), then Deployments. */
 const GROUP_RANK: Readonly<Record<LinkedArtifactGroupKey, number>> = {
   [ArtifactType.Document]: 0,
   [ArtifactType.Session]: 1,
@@ -250,20 +318,14 @@ const GROUP_RANK: Readonly<Record<LinkedArtifactGroupKey, number>> = {
 };
 const UNKNOWN_GROUP_RANK = Object.keys(GROUP_RANK).length;
 
-/** Every known group key, in the order the table draws them. */
 export const LINKED_ARTIFACT_GROUP_ORDER = (
   Object.keys(GROUP_RANK) as LinkedArtifactGroupKey[]
 ).sort((a, b) => GROUP_RANK[a] - GROUP_RANK[b]);
 
-function isArtifactType(value: string): value is ArtifactType {
+function isArtifactType(value: string): value is GroupedArtifactType {
   return Object.hasOwn(LINKED_ARTIFACT_GROUP_HEADINGS, value);
 }
 
-function isLinkType(value: string): value is LinkType {
-  return Object.hasOwn(LINKED_ARTIFACT_RELATIONSHIP_LABELS, value);
-}
-
-/** One row shape for a pull request, whether a linked branch or the host draws it. */
 function pullRequestIdentity(
   number: number | string,
   name: string,
@@ -294,18 +356,12 @@ function extraPullRequestRows(
       ...pullRequestIdentity(extra.number, extra.title, extra.status),
       href: extra.href,
       key,
-      relationship: null,
+      linkIds: [],
     });
   }
   return rows;
 }
 
-/**
- * Same number, then the canonical URL when both sides carry one, else the
- * repository when both name one. With neither, the two are not proven to be
- * one pull request, so both rows stay: an App-backed row can arrive with a null
- * repository and must not hide another repository's PR of the same number.
- */
 function isSamePullRequest(
   current: PullRequestDetail,
   extra: LinkedArtifactExtraPullRequest
@@ -335,3 +391,26 @@ function normalizePullRequestUrl(url: string): string {
 }
 
 const PULL_REQUEST_URL_SUFFIX = /\/*(?:[?#].*)?$/;
+
+export const ABSOLUTE_HTTP_HREF = /^https?:\/\//i;
+
+function endpointHref(
+  far: ArtifactLinkEndpoint,
+  hrefFor: (endpoint: ArtifactLinkEndpoint) => string | null
+): string | null {
+  if (far.type !== ArtifactType.Deployment) {
+    return hrefFor(far);
+  }
+  return far.externalUrl && ABSOLUTE_HTTP_HREF.test(far.externalUrl)
+    ? far.externalUrl
+    : null;
+}
+
+/**
+ * A row the host builds itself, with no link row behind it, drawn under
+ * `group` (a {@link linkedArtifactGroupKey}) after that group's resolved rows.
+ */
+export type LinkedArtifactExtraRow = {
+  group: string;
+  row: LinkedArtifactTableRow;
+};

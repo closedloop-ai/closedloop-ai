@@ -1,23 +1,6 @@
-/**
- * Domain-specific integration tests: TS-I.8, TS-I.9, TS-I.10, TS-I.11, TS-I.12,
- * TS-I.13
- *
- * Covers:
- *   TS-I.8   ArtifactEvaluation per EvaluationReportType with JudgeScore/JudgeHumanScore (AC-010)
- *   TS-I.9   CustomField for all 6 CustomFieldType values with enum options (AC-011)
- *   TS-I.10  CustomFieldSetting/CustomFieldValue with type-specific columns (AC-014)
- *   TS-I.11  CommentThread sources (NATIVE, LIVEBLOCKS, GITHUB) with reactions/attachments (AC-015)
- *   TS-I.12  ArtifactLink covers all LinkType values (AC-016)
- *   TS-I.13  GitHub entities (Installation, Repo, UserConnection, PRReview, ActionRun) (AC-017)
- *
- * TS-I.14 (Linear entities) was removed in PLN-787 — seedLinearEntities depended
- * on workstreamId and was deleted alongside the workstream concept.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   CustomFieldType,
-  EvaluationReportType,
   LinkType,
   ThreadSource,
 } from "../../../../generated/client";
@@ -36,7 +19,7 @@ import {
 const DATABASE_URL_SET = Boolean(process.env.DATABASE_URL);
 
 describe.skipIf(!DATABASE_URL_SET)(
-  "Domain seed integration tests (TS-I.8 through TS-I.13)",
+  "Domain seed integration tests (TS-I.9 through TS-I.13)",
   () => {
     let ctx: EphemeralDbContext;
 
@@ -48,69 +31,6 @@ describe.skipIf(!DATABASE_URL_SET)(
     afterAll(async () => {
       await teardownEphemeralDb(ctx);
     });
-
-    // -------------------------------------------------------------------------
-    // TS-I.8: ArtifactEvaluation per EvaluationReportType with JudgeScore/JudgeHumanScore (AC-010)
-    // -------------------------------------------------------------------------
-
-    describe("TS-I.8 — ArtifactEvaluation per EvaluationReportType with JudgeScore and JudgeHumanScore (AC-010)", () => {
-      it("seeds one ArtifactEvaluation per EvaluationReportType value", async () => {
-        const evaluations = await ctx.prisma.artifactEvaluation.findMany({
-          where: { organizationId: BASELINE_ORG_ID },
-          select: { reportType: true },
-        });
-
-        const seededTypes = new Set(evaluations.map((e) => e.reportType));
-        for (const reportType of Object.values(EvaluationReportType)) {
-          expect(
-            seededTypes.has(reportType),
-            `Expected ArtifactEvaluation with reportType=${reportType}`
-          ).toBe(true);
-        }
-      });
-
-      it("seeds at least one JudgeScore for each ArtifactEvaluation", async () => {
-        const evaluations = await ctx.prisma.artifactEvaluation.findMany({
-          where: { organizationId: BASELINE_ORG_ID },
-          include: { judgeScores: true },
-        });
-
-        for (const evaluation of evaluations) {
-          expect(
-            evaluation.judgeScores.length,
-            `ArtifactEvaluation ${evaluation.id} (${evaluation.reportType}) should have at least one JudgeScore`
-          ).toBeGreaterThanOrEqual(1);
-        }
-      });
-
-      it("seeds at least one JudgeHumanScore attributed to the seed user", async () => {
-        const humanScores = await ctx.prisma.judgeHumanScore.findMany({
-          where: {
-            organizationId: BASELINE_ORG_ID,
-            userId: BASELINE_USER_ID,
-          },
-        });
-        expect(humanScores.length).toBeGreaterThanOrEqual(1);
-      });
-
-      it("seeds JudgeHumanScore rows linked to JudgeScore via judgeScoreId", async () => {
-        const humanScores = await ctx.prisma.judgeHumanScore.findMany({
-          where: { organizationId: BASELINE_ORG_ID },
-          select: { judgeScoreId: true },
-        });
-
-        for (const hs of humanScores) {
-          const judgeScore = await ctx.prisma.judgeScore.findUnique({
-            where: { id: hs.judgeScoreId },
-          });
-          expect(judgeScore).not.toBeNull();
-        }
-      });
-    });
-
-    // -------------------------------------------------------------------------
-    // TS-I.9: CustomField for every CustomFieldType value, with enum options (AC-011)
-    // -------------------------------------------------------------------------
 
     describe("TS-I.9 — CustomField for every CustomFieldType value, with enum options (AC-011)", () => {
       it("seeds a CustomField for each CustomFieldType value", async () => {
@@ -173,10 +93,6 @@ describe.skipIf(!DATABASE_URL_SET)(
         }
       });
     });
-
-    // -------------------------------------------------------------------------
-    // TS-I.10: CustomFieldSetting/CustomFieldValue with type-specific columns (AC-014)
-    // -------------------------------------------------------------------------
 
     describe("TS-I.10 — CustomFieldSetting and CustomFieldValue with type-specific columns populated (AC-014)", () => {
       it("seeds at least one CustomFieldSetting scoped to the organization", async () => {
@@ -335,10 +251,6 @@ describe.skipIf(!DATABASE_URL_SET)(
       });
     });
 
-    // -------------------------------------------------------------------------
-    // TS-I.11: CommentThread sources (NATIVE, LIVEBLOCKS, GITHUB) with reactions/attachments (AC-015)
-    // -------------------------------------------------------------------------
-
     describe("TS-I.11 — CommentThread sources with reactions and attachments (AC-015)", () => {
       it("seeds a CommentThread for each ThreadSource value", async () => {
         const threads = await ctx.prisma.commentThread.findMany({
@@ -411,10 +323,6 @@ describe.skipIf(!DATABASE_URL_SET)(
       });
     });
 
-    // -------------------------------------------------------------------------
-    // TS-I.12: ArtifactLink covers all LinkType values (AC-016)
-    // -------------------------------------------------------------------------
-
     describe("TS-I.12 — ArtifactLink covers all LinkType values (AC-016)", () => {
       it("seeds at least one ArtifactLink per LinkType value", async () => {
         const links = await ctx.prisma.artifactLink.findMany({
@@ -456,10 +364,6 @@ describe.skipIf(!DATABASE_URL_SET)(
         }
       });
     });
-
-    // -------------------------------------------------------------------------
-    // TS-I.13: GitHub entities (AC-017)
-    // -------------------------------------------------------------------------
 
     describe("TS-I.13 — GitHub entities seeded (AC-017)", () => {
       it("seeds at least one GitHubInstallation for the organization", async () => {
@@ -511,9 +415,5 @@ describe.skipIf(!DATABASE_URL_SET)(
         expect(count).toBeGreaterThanOrEqual(1);
       });
     });
-
-    // TS-I.14 (Linear entities) was removed alongside the workstream concept
-    // in PLN-787 — seedLinearEntities was deleted because LinearIssue depended
-    // on workstreamId and LinearSubtask's coverage matrix was workstream-keyed.
   }
 );

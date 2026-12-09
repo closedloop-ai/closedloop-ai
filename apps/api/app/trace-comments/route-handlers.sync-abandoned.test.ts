@@ -1,14 +1,3 @@
-/**
- * ISS-10382: the HTTP layer of the trace-comment dead-letter lifecycle.
- *
- * Its own file because it is the only place the four new routes' URL→VERB and
- * URL→TARGET bindings exist — driven through their own `POST` exports, so
- * wiring one route to the wrong factory or the wrong target type is a RED here. `service.sync-abandoned.test.ts` calls the service methods directly and
- * the e2e spec intercepts the URL before Next routes it, so without these cases
- * inverting the ternary in `createTraceCommentSyncStateHandler` — making the
- * author's recovery door DEAD-LETTER their own comment — leaves the whole suite
- * green.
- */
 import { CommentSurface, CommentTargetType } from "@repo/api/src/types/comment";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,8 +20,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       ),
 }));
 
-// DISTINCT spies, which is the whole point: a shared spy could not tell which
-// verb the route reached.
 vi.mock("./service", () => ({
   traceCommentsService: {
     retrySync: mocks.retrySync,
@@ -74,21 +61,12 @@ beforeEach(() => {
   mocks.markSyncAbandoned.mockResolvedValue({ ok: true, value: [] });
 });
 
-/**
- * Driven through the FOUR route modules' own `POST` exports rather than through
- * the factories they call, because the binding is the thing under test: the
- * factories are correct either way, and wiring `retry-sync/route.ts` to the
- * abandon factory (or a Session route to `CommentTargetType.Branch`) is
- * invisible to a case that calls the factory itself.
- */
 describe("the four routes reach the verb and target their URL names (ISS-10382)", () => {
   it("POST .../agent-sessions/.../retry-sync clears the marker and never dead-letters", async () => {
     const response = await sessionRetryPost(retryRequest(), sessionContext());
 
     expect(response.status).toBe(200);
     expect(mocks.retrySync).toHaveBeenCalledTimes(1);
-    // The assertion that survives an inverted ternary. Without it, the recovery
-    // door abandons the very comment the author is trying to rescue.
     expect(mocks.markSyncAbandoned).not.toHaveBeenCalled();
     expect(mocks.retrySync).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -120,8 +98,6 @@ describe("the four routes reach the verb and target their URL names (ISS-10382)"
   });
 
   it("POST .../branches/.../retry-sync carries the Branch target, not a copy-pasted Session one", async () => {
-    // The four route.ts files differ only by this identifier, so a copy-paste
-    // between them is otherwise invisible to the whole suite.
     const response = await branchRetryPost(retryRequest(), sessionContext());
 
     expect(response.status).toBe(200);
@@ -155,11 +131,6 @@ describe("the four routes reach the verb and target their URL names (ISS-10382)"
   });
 });
 
-// ISS-11449 removed the describe that stood here. It pinned which of these two
-// routes the org session-sync policy gated — the recovery door outranked it, the
-// dead-letter producer did not — and the policy is gone, so neither is gated any
-// more. The Session happy paths those cases were the foils for are already
-// covered by the four-routes describe above.
 describe("service refusals become the right status", () => {
   it("maps forbidden to 403, so a non-author cannot clear somebody else's state", async () => {
     mocks.retrySync.mockResolvedValue({ ok: false, reason: "forbidden" });
@@ -192,9 +163,6 @@ describe("service refusals become the right status", () => {
   });
 });
 
-// ISS-11190: `comment.id` is `@db.Uuid`, and Postgres raises on a non-UUID
-// there, so a malformed path segment reached the service and answered 500. It
-// now answers the route's existing not-found response before the service runs.
 describe("a non-UUID commentId is not found, not a server error", () => {
   const malformedContext = () => ({
     params: Promise.resolve({ id: "session-1", commentId: "x" }),

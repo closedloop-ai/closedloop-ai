@@ -1,10 +1,3 @@
-/**
- * FEA-2274 (PRD-488): unit tests for the pure offline linguistic-distillation
- * modules — residual selection, the deterministic linguistic labeler, and the
- * coverage-uplift report core. These pin the measurement's semantics (what counts
- * as residual, which prose yields which candidate phase, and that the report is a
- * reproducible upper-bound uplift) independently of the corpus harness.
- */
 import assert from "node:assert/strict";
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import { AutonomyBand } from "@repo/api/src/types/session-activity-metrics";
@@ -47,14 +40,11 @@ function cohort(): SessionCohort {
   };
 }
 
-// ── cohort signals (closed-set matching) ──────────────────────────────────────
-
 function sessionWithTools(tools: NormalizedToolUse[]): NormalizedSession {
   return createNormalizedSession({ sessionId: "cohort-test", toolUses: tools });
 }
 
 test("hasClosedloopSignal detects both the mcp__ prefix and Codex's mcpServer field", () => {
-  // Claude-style: the `mcp__closedloop__` name prefix.
   assert.equal(
     hasClosedloopSignal(
       sessionWithTools([
@@ -63,7 +53,6 @@ test("hasClosedloopSignal detects both the mcp__ prefix and Codex's mcpServer fi
     ),
     true
   );
-  // Codex-style: the name carries NO `mcp__` prefix; the server is on mcpServer.
   assert.equal(
     hasClosedloopSignal(
       sessionWithTools([
@@ -72,8 +61,6 @@ test("hasClosedloopSignal detects both the mcp__ prefix and Codex's mcpServer fi
     ),
     true
   );
-  // A name that merely CONTAINS "closedloop" (no prefix, no mcpServer) must not
-  // match — closed-set discrimination per apps/desktop/AGENTS.md.
   assert.equal(
     hasClosedloopSignal(
       sessionWithTools([{ name: "team_closedloop_sync", timestamp: null }])
@@ -81,8 +68,6 @@ test("hasClosedloopSignal detects both the mcp__ prefix and Codex's mcpServer fi
     false
   );
 });
-
-// ── residual-selector ─────────────────────────────────────────────────────────
 
 test("isResidualSegment: `other` is always residual, `idle` never is", () => {
   assert.equal(
@@ -96,7 +81,6 @@ test("isResidualSegment: `other` is always residual, `idle` never is", () => {
 });
 
 test("isResidualSegment: an active phase is residual only below the confident floor", () => {
-  // Confident floor is `medium` = confidence ≥ 0.5 (Q-003 cut-points).
   assert.equal(
     isResidualSegment({ phase: ACTIVITY_PHASE.Implement, confidence: 0.9 }),
     false
@@ -123,8 +107,6 @@ test("selectResidualSegments preserves order and keeps caller fields", () => {
     ["b", "c"]
   );
 });
-
-// ── linguistic-features ───────────────────────────────────────────────────────
 
 test("detectLinguisticSignal maps representative prose to the expected phase", () => {
   const cases: [string, string][] = [
@@ -153,18 +135,13 @@ test("detectLinguisticSignal returns null for prose with no activity cue", () =>
 });
 
 test("detectLinguisticSignal is order-deterministic (first rule wins)", () => {
-  // Validation precedes rework in LINGUISTIC_RULES, so a phrase carrying both
-  // cues resolves to `validate` every time.
   assert.equal(
     detectLinguisticSignal("run the tests, then fix the bug")?.phase,
     ACTIVITY_PHASE.Validate
   );
-  // Every rule id is unique (no silent shadowing).
   const ids = LINGUISTIC_RULES.map((r) => r.id);
   assert.equal(new Set(ids).size, ids.length);
 });
-
-// ── distill-report ────────────────────────────────────────────────────────────
 
 function corpus(): DistillSessionInput[] {
   return [
@@ -173,14 +150,12 @@ function corpus(): DistillSessionInput[] {
       cohort: cohort(),
       gapSpendUsd: 0,
       segments: [
-        // Covered baseline (implement, high confidence).
         {
           state: ACTIVITY_PHASE.Implement,
           confidence: 0.9,
           spendUsd: 10,
           prose: "",
         },
-        // Residual `other` with planning prose → matched → relabel to plan.
         {
           state: ACTIVITY_PHASE.Other,
           confidence: 0,
@@ -194,14 +169,12 @@ function corpus(): DistillSessionInput[] {
       cohort: cohort(),
       gapSpendUsd: 0,
       segments: [
-        // Residual (review, low confidence) with neutral prose → no signal.
         {
           state: ACTIVITY_PHASE.Review,
           confidence: 0.3,
           spendUsd: 5,
           prose: "the weather is nice today",
         },
-        // NON-residual (implement, high) whose prose WOULD match → must be ignored.
         {
           state: ACTIVITY_PHASE.Implement,
           confidence: 0.9,
@@ -216,22 +189,17 @@ function corpus(): DistillSessionInput[] {
 test("buildDistillationReport: matched residual prose raises coverage (upper bound)", () => {
   const report = buildDistillationReport(corpus());
 
-  // Baseline covered = implement(10, s1) + implement(5, s2) = 15 of 30 total.
   assert.ok(approx(report.before.overall.coverage, 15 / 30), "before coverage");
-  // After: the s1 `other`(10) is relabeled to plan → covered = 25 of 30.
   assert.ok(approx(report.after.overall.coverage, 25 / 30), "after coverage");
   assert.ok(approx(report.overallCoverageUplift, 10 / 30), "uplift");
 
   assert.equal(report.totalSpendUsd, 30);
-  // Residual = s1 `other`(10) + s2 low-confidence `review`(5); the two confident
-  // `implement` segments are covered, not residual.
   assert.equal(report.residualSpendUsd, 15);
   assert.equal(report.residualSegmentCount, 2);
 });
 
 test("buildDistillationReport: the non-residual matching segment is not relabeled", () => {
   const report = buildDistillationReport(corpus());
-  // Exactly one proposed rule (plan.cue), driven ONLY by the s1 residual segment.
   assert.equal(report.proposedRules.length, 1);
   const rule = report.proposedRules[0];
   assert.equal(rule.ruleId, "plan.cue");
@@ -239,7 +207,6 @@ test("buildDistillationReport: the non-residual matching segment is not relabele
   assert.equal(rule.sessions, 1);
   assert.equal(rule.segments, 1);
   assert.equal(rule.residualSpendUsd, 10);
-  // s2's neutral-prose review residual carried spend but matched nothing.
   assert.equal(report.matchedResidualSpendUsd, 10);
 });
 

@@ -3,35 +3,53 @@ import {
   ArtifactType,
   LinkType,
 } from "@repo/api/src/types/artifact";
+import { CONTINUOUS_SCROLL_LISTS_FLAG_KEY } from "@repo/api/src/types/continuous-scroll-lists-flag";
 import { IssueStatus } from "@repo/api/src/types/document";
-import { MANUAL_ARTIFACT_ORDERING_FLAG_KEY } from "@repo/api/src/types/manual-artifact-ordering-flag";
-import type { ProjectArtifactBoardPageResponse } from "@repo/api/src/types/project-artifact-board-page";
 import {
   HierarchyAvailability,
+  PROJECT_TREE_CATEGORY_PARAM,
   PROJECT_TREE_CONTRACT_VERSION,
   PROJECT_TREE_MAX_VISIBLE_LEVELS,
+  PROJECT_TREE_ROOT_CURSOR_PARAM,
+  ProjectTreeCategory,
   type ProjectTreeDetailsResponse,
+  type TreeNode,
 } from "@repo/api/src/types/project-tree";
+import { PROJECT_LOADING_LABEL } from "@repo/app/projects/lib/project-artifact-list-copy";
 import { ARTIFACT_BOARD_LABEL } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-model";
-import {
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-  PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { ARTIFACT_LIST_RESULTS_ATTRIBUTE } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-results-attribute";
+import { SELECTION_ROW_MENU_LABELS } from "@repo/app/shared/components/selection-row-context-menu";
+import { ARTIFACT_LIST_SUMMARY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { MANUAL_REORDER_HANDLE_NAME_PATTERN } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
+import { NARROW_STORY_VIEWPORT } from "@repo/app/shared/storybook/narrow-story-viewport";
+import {
+  getByRoleInOwnParent,
+  queryByRoleInOwnParent,
+} from "@repo/app/shared/storybook/scoped-role-query";
+import { DEFAULT_TABLE_PAGE_SIZE } from "@repo/design-system/components/ui/table-page-size-select";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
+import { MINIMAL_VIEWPORTS } from "storybook/viewport";
 import ProjectDetailPage from "@/app/(authenticated)/[orgSlug]/teams/[teamId]/projects/[projectId]/page";
+import { scrollStoryResultsToEnd } from "../support/grid-table-list-surface-story-fixtures";
+import { rightClickRow } from "../support/row-context-menu-pointer";
 import {
   completedProjectTreeFixture,
+  emptyProjectTreeFixture,
   PROJECTS_PATH,
   PROJECTS_TEAM_ID,
+  projectDetailBoardPageFixture,
   projectDetailFixture,
   projectsApiRoutes,
   projectsRoutes,
   projectsTeamFixture,
   projectTreeFixture,
 } from "./fixtures/projects-fixtures";
+import {
+  expectMenuItems,
+  openSelectedRowsMenu,
+} from "./fixtures/row-menu-plays";
 import { LivePage } from "./live-page";
 import {
   expectActiveNavItem,
@@ -39,13 +57,6 @@ import {
   narrowStoryViewport,
   withLiveRoute,
 } from "./live-route";
-
-// ISS-11361 Target sidebar, entry 19 of 62: Project Detail (Tabbed artifact detail).
-// The live route's own page
-// (`apps/app/.../teams/[teamId]/projects/[projectId]/page.tsx`: the header
-// with Actions, the Overview / All Artifacts / PRDs / Issues / Plans /
-// Branches tab bar, filters and the artifact table) in the app frame. Each
-// story is one state the live page reaches from its reads or its `?tab=`.
 
 const PROJECT_PATH = `/${LIVE_ORG_SLUG}${PROJECTS_PATH}/${projectDetailFixture.id}`;
 const PROJECT_PARAMS = {
@@ -67,7 +78,11 @@ const meta = {
     layout: "fullscreen",
     controls: { disable: true },
     liveRoute: { path: PROJECT_PATH, params: PROJECT_PARAMS },
-    appCore: { apiRoutes: projectsApiRoutes },
+
+    appCore: {
+      apiRoutes: projectsApiRoutes,
+      enabledFlags: [ARTIFACT_LIST_SUMMARY_FEATURE_FLAG_KEY],
+    },
   },
 } satisfies Meta;
 
@@ -94,7 +109,7 @@ function withRead(
           path,
           respond,
           status,
-          // The API's own message, which this page prints.
+
           error: "Internal server error",
         },
         ...projectsApiRoutes,
@@ -119,15 +134,46 @@ export const Default: Story = {
   },
 };
 
-/** The project read is still in flight. */
 export const Loading: Story = {
   parameters: withRead(
     `/projects/${projectDetailFixture.id}`,
     () => new Promise(() => undefined)
   ),
+
+  play: async ({ canvasElement }) => {
+    await waitFor(() => {
+      const statuses = within(canvasElement)
+        .queryAllByRole("status")
+        .filter((status) => status.textContent === PROJECT_LOADING_LABEL);
+      expect(statuses).toHaveLength(1);
+    });
+
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByRole("radiogroup", { name: "Filter by artifact type" })
+    ).toBeVisible();
+    const loading = canvas.getByTestId("project-page-loading");
+    await expect(
+      loading.querySelector("[style*='grid-template-columns']")
+    ).not.toBeNull();
+  },
 };
 
-/** Every artifact is finished, so the default "Hide completed" hides them all. */
+export const Empty: Story = {
+  parameters: {
+    appCore: {
+      apiRoutes: [
+        {
+          method: "GET",
+          path: `/projects/${projectDetailFixture.id}`,
+          respond: () => ({ ...projectDetailFixture, completionPercentage: 0 }),
+        },
+        ...projectsRoutes(undefined, undefined, emptyProjectTreeFixture),
+      ],
+    },
+  },
+};
+
 export const NoMatches: Story = {
   parameters: {
     appCore: {
@@ -140,21 +186,79 @@ export const NoMatches: Story = {
   },
 };
 
-/** The project read failed. */
 export const ErrorState: Story = {
   name: "Error",
   parameters: withRead(`/projects/${projectDetailFixture.id}`, () => null, 500),
+};
+
+/**
+ * A right-click on an Issue in the project opens its row menu (ISS-14491):
+ * Mark complete, Add sub-issue, the row's links, Move to Project and Delete.
+ */
+export const RowMenu: Story = {
+  parameters: onTab("issues"),
+  play: async ({ canvasElement }) => {
+    const titles = await within(canvasElement).findAllByText(
+      "Wire session lanes into the branch trace",
+      {},
+      { timeout: 10_000 }
+    );
+    const row = titles
+      .map((title) => title.closest<HTMLElement>("[data-grid-row]"))
+      .find((candidate) => candidate !== null);
+    if (!row) {
+      throw new Error("Expected the Issue's grid row");
+    }
+    await rightClickRow(row);
+    const body = within(canvasElement.ownerDocument.body);
+    for (const name of [
+      "Mark complete",
+      "Add sub-issue",
+      "Open detail",
+      "Copy link",
+      "Move to Project",
+      "Delete",
+    ]) {
+      await expect(await body.findByRole("menuitem", { name })).toBeVisible();
+    }
+  },
+};
+
+/**
+ * Two open Issues in the project are selected, and a right-click on one opens
+ * the menu for the selection (ISS-14491): Mark complete, Copy links and Delete.
+ */
+export const RowsSelected: Story = {
+  parameters: onTab("issues"),
+  play: async ({ canvasElement }) => {
+    const menu = await openSelectedRowsMenu(canvasElement, [
+      "Wire session lanes into the branch trace",
+      "Timeline zoom presets",
+    ]);
+    await expectMenuItems(menu, [
+      SELECTION_ROW_MENU_LABELS.markComplete,
+      SELECTION_ROW_MENU_LABELS.copyLinks,
+      SELECTION_ROW_MENU_LABELS.delete,
+    ]);
+  },
 };
 
 export const Narrow: Story = {
   beforeEach: narrowStoryViewport,
   globals: { viewport: { value: "390-844" } },
   parameters: {
+    liveRoute: {
+      path: `${PROJECT_PATH}?columns=name`,
+      params: PROJECT_PARAMS,
+    },
     appCore: {
-      enabledFlags: [
-        GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-        PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY,
-      ],
+      enabledFlags: [ARTIFACT_LIST_SUMMARY_FEATURE_FLAG_KEY],
+    },
+    viewport: {
+      options: {
+        ...MINIMAL_VIEWPORTS,
+        "390-844": NARROW_STORY_VIEWPORT,
+      },
     },
   },
   play: async ({ canvasElement }) => {
@@ -193,29 +297,6 @@ export const Narrow: Story = {
   },
 };
 
-export const LegacyNarrow: Story = {
-  beforeEach: narrowStoryViewport,
-  globals: { viewport: { value: "390-844" } },
-  parameters: {
-    appCore: { enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY] },
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(
-      await canvas.findByRole(
-        "columnheader",
-        { name: "Name" },
-        { timeout: 10_000 }
-      )
-    ).toBeVisible();
-    await expect(canvas.getAllByRole("columnheader")).toHaveLength(1);
-    await expect(
-      await canvas.findByText("Trace timeline rollout notes")
-    ).toBeVisible();
-  },
-};
-
-/** The production project route on its default All Artifacts tab with manual hierarchy ordering enabled. */
 export const ManualOrdering: Story = {
   parameters: {
     liveRoute: {
@@ -240,8 +321,9 @@ export const ManualOrdering: Story = {
         },
         ...projectsApiRoutes,
       ] satisfies FixtureRoute[],
-      enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY],
     },
+
+    storySweep: { coverageMs: 6000 },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -269,8 +351,20 @@ export const ManualOrdering: Story = {
     const hierarchyRows = Array.from(
       canvas
         .getByRole("treegrid")
-        .querySelectorAll<HTMLElement>("[data-grid-row]")
+        .querySelectorAll<HTMLElement>(
+          "[data-grid-row]:not([data-inline-create-row])"
+        )
     );
+    const inlineIssueRow = canvas
+      .getByRole("treegrid")
+      .querySelector<HTMLElement>("[data-inline-create-row]");
+    await expect(inlineIssueRow).not.toBeNull();
+    if (!inlineIssueRow) {
+      throw new Error("Expected the inline Add issue row");
+    }
+    await expect(
+      within(inlineIssueRow).getByRole("button", { name: "Add issue" })
+    ).toBeVisible();
     const handles = within(canvasElement).getAllByRole("button", {
       name: MANUAL_REORDER_HANDLE_NAME_PATTERN,
     });
@@ -278,35 +372,105 @@ export const ManualOrdering: Story = {
       '[data-grid-row] [role="checkbox"]'
     );
     await expect(handles.length).toBe(hierarchyRows.length);
-    // Tree rows name their artifact by ID as well as by title.
+
     const rootSlug = projectHierarchyTreeFixture.nodes[0]?.root.slug ?? "";
     await expect(
       within(canvas.getByRole("treegrid")).getAllByText(rootSlug).length
     ).toBeGreaterThan(0);
-    // ISS-13007 R-IDENTICAL-LISTS: no persistent row checkbox, as Documents.
+
     await expect(checkboxes.length).toBe(0);
   },
 };
 
-/** Opened on Overview (`?tab=overview`). */
 export const OverviewTab: Story = { parameters: onTab("overview") };
 
-/** Opened on PRDs (`?tab=documents`). */
 export const PRDsTab: Story = {
   name: "PRDs Tab",
   parameters: onTab("documents"),
 };
 
-/** Opened on Issues (`?tab=issues`). */
 export const IssuesTab: Story = { parameters: onTab("issues") };
 
-/** Opened on Plans (`?tab=plans`). */
 export const PlansTab: Story = { parameters: onTab("plans") };
 
-/** Opened on Branches (`?tab=branches`). */
 export const BranchesTab: Story = { parameters: onTab("branches") };
 
-/** The legacy Project Detail route opened in Board view. */
+// Preview: continuous-scroll-lists is off in production
+/** ISS-14439: both tabs walk their own root pages. */
+export const ContinuousScroll: Story = {
+  tags: ["!stable", "preview"],
+  parameters: {
+    ...onTab("all"),
+    storySweep: { timeoutMs: 14_000 },
+    appCore: {
+      apiRoutes: [
+        {
+          method: "GET",
+          path: `/projects/${projectDetailFixture.id}/tree`,
+          respond: ({ searchParams }) =>
+            continuousProjectPage(
+              searchParams.get(PROJECT_TREE_CATEGORY_PARAM) ===
+                ProjectTreeCategory.Features,
+              searchParams.get(PROJECT_TREE_ROOT_CURSOR_PARAM)
+            ),
+        },
+        ...projectsApiRoutes,
+      ] satisfies FixtureRoute[],
+      enabledFlags: [
+        ARTIFACT_LIST_SUMMARY_FEATURE_FLAG_KEY,
+        CONTINUOUS_SCROLL_LISTS_FLAG_KEY,
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const [firstRoot, secondRoot] = projectHierarchyTreeFixture.nodes;
+    const [firstChild, firstIssue, , secondIssue] = firstRoot?.children ?? [];
+    if (!(firstRoot && secondRoot && firstChild && firstIssue && secondIssue)) {
+      throw new Error("Expected two Project Detail pages per tab");
+    }
+    const append = async (
+      first: string,
+      second: string,
+      expandedChild?: string
+    ) => {
+      const scroller = await waitFor(() => {
+        const results = canvasElement.querySelector<HTMLElement>(
+          `[${ARTIFACT_LIST_RESULTS_ATTRIBUTE}]`
+        );
+        if (!results) {
+          throw new Error("Expected Project Detail results");
+        }
+        expect(within(results).getByText(first)).toBeVisible();
+        // After a tab switch the previous tab's rows, which hold `second`, are
+        // still mounted until the new tab's first page replaces them.
+        expect(within(results).queryByText(second)).toBeNull();
+        return results;
+      });
+      const rows = within(scroller);
+      if (expandedChild) {
+        await openHierarchyRow(canvasElement, first);
+        await expect(await rows.findByText(expandedChild)).toBeVisible();
+      }
+      scrollStoryResultsToEnd(scroller);
+      await expect(await rows.findByText(second)).toBeVisible();
+      await expect(rows.getByText(first)).toBeVisible();
+      if (expandedChild) {
+        await expect(rows.getByText(expandedChild)).toBeVisible();
+      }
+      await expect(
+        queryByRoleInOwnParent(canvasElement, "link", "Go to next page")
+      ).toBeNull();
+    };
+    await append(firstRoot.root.name, secondRoot.root.name, firstChild.name);
+    await userEvent.click(
+      getByRoleInOwnParent(canvasElement, "radio", "Issues")
+    );
+    await append(firstIssue.name, secondIssue.name);
+    await expect(canvas.queryByText(secondRoot.root.name)).toBeNull();
+  },
+};
+
 export const BoardView: Story = {
   parameters: {
     appCore: {
@@ -314,11 +478,10 @@ export const BoardView: Story = {
         {
           method: "GET",
           path: `/projects/${projectDetailFixture.id}/artifacts/board`,
-          respond: () => BOARD_PAGE_FIXTURE,
+          respond: () => projectDetailBoardPageFixture,
         },
         ...projectsApiRoutes,
       ],
-      enabledFlags: [MANUAL_ARTIFACT_ORDERING_FLAG_KEY],
     },
     liveRoute: {
       params: PROJECT_PARAMS,
@@ -339,46 +502,6 @@ export const BoardView: Story = {
     await expect(canvas.getByRole("button", { name: "Options" })).toBeVisible();
   },
 };
-
-const BOARD_ARTIFACT_ID = "11111111-1111-7111-8111-111111111111";
-const BOARD_PROJECT_ID = "22222222-2222-7222-8222-222222222222";
-const BOARD_ORGANIZATION_ID = "33333333-3333-7333-8333-333333333333";
-const BOARD_PAGE_FIXTURE = {
-  lanes: [
-    {
-      cards: [
-        {
-          artifact: {
-            assignee: null,
-            assigneeId: null,
-            createdAt: new Date("2026-10-19T00:00:00.000Z"),
-            createdById: null,
-            dueDate: null,
-            externalUrl: null,
-            id: BOARD_ARTIFACT_ID,
-            name: "Wire session lanes into the branch trace",
-            organizationId: BOARD_ORGANIZATION_ID,
-            priority: null,
-            projectId: BOARD_PROJECT_ID,
-            slug: "ISS-11402",
-            sortOrder: 0,
-            status: IssueStatus.InProgress,
-            subtype: ArtifactSubtype.Feature,
-            type: ArtifactType.Document,
-            updatedAt: new Date("2026-10-19T00:00:00.000Z"),
-          },
-          descendantCount: 0,
-        },
-      ],
-      complete: true,
-      count: 1,
-      id: IssueStatus.InProgress,
-      label: "In Progress",
-    },
-  ],
-  populationRevision: "a".repeat(64),
-  rootIds: [BOARD_ARTIFACT_ID],
-} satisfies ProjectArtifactBoardPageResponse;
 
 function buildProjectHierarchyTreeFixture(): ProjectTreeDetailsResponse {
   const rootNode = projectTreeFixture.nodes[0];
@@ -480,6 +603,58 @@ function projectHierarchyState(childCount: number, hierarchyPath: string[]) {
   };
 }
 
+function continuousProjectPage(
+  issues: boolean,
+  cursor: string | null
+): ProjectTreeDetailsResponse {
+  const [first, second] = projectHierarchyTreeFixture.nodes;
+  const [, firstIssue, , secondIssue] = first?.children ?? [];
+  const scope = issues ? ProjectTreeCategory.Features : "all";
+  const nextCursor = `story-${scope}-next`;
+  if (cursor !== null && cursor !== nextCursor) {
+    throw new Error("Project Detail reused a cursor from another tab");
+  }
+  const initial = cursor === null;
+  const issue = initial ? firstIssue : secondIssue;
+  const hierarchyNode = initial ? first : second;
+  const issueNode = issue
+    ? {
+        root: issue,
+        children: [],
+        hierarchy: projectHierarchyState(0, [issue.id]),
+      }
+    : undefined;
+  const node = issues ? issueNode : hierarchyNode;
+  const hierarchy = projectHierarchyTreeFixture.hierarchy;
+  if (!(node && hierarchy)) {
+    throw new Error("Expected a project cursor page fixture");
+  }
+  return {
+    ...projectHierarchyTreeFixture,
+    hierarchy: {
+      ...hierarchy,
+      ...(cursor === null && { rootNextCursor: nextCursor }),
+    },
+    nodes: initial
+      ? [node, ...continuousProjectFirstPageFill(node, scope)]
+      : [node],
+  };
+}
+
+function continuousProjectFirstPageFill(
+  node: TreeNode,
+  scope: string
+): TreeNode[] {
+  return Array.from({ length: CONTINUOUS_FIRST_PAGE_ROOTS - 1 }, (_, index) => {
+    const id = `story-project-${scope}-${index}`;
+    return {
+      root: { ...node.root, id, name: `Project artifact ${index + 1}` },
+      children: [],
+      hierarchy: projectHierarchyState(0, [id]),
+    };
+  });
+}
+
 async function openHierarchyRow(
   canvasElement: HTMLElement,
   title: string
@@ -498,3 +673,13 @@ async function openHierarchyRow(
     await userEvent.click(disclosure);
   }
 }
+
+/**
+ * At rest a continuous list keeps reading until
+ * `CONTINUOUS_SCROLL_REST_LOOKAHEAD_VIEWPORTS` (ISS-14526, list-near-end.ts)
+ * viewports of rows lie past the visible ones, so in a real browser a 25-row
+ * first page pulls in the next page before any scroll. 50 rows outlast that
+ * at the browser lane's 1280x720 viewport, so the next page waits for the
+ * play's scroll.
+ */
+const CONTINUOUS_FIRST_PAGE_ROOTS = 2 * DEFAULT_TABLE_PAGE_SIZE;

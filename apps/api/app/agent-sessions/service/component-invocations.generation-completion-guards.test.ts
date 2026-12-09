@@ -73,11 +73,6 @@ function ingest(part: AgentComponentInvocationSyncPart) {
   });
 }
 
-/**
- * A part carrying its own explicit identity rather than one `buildPart`
- * derives from `allItems`, so a fixture can seed a generation row under an
- * arbitrary identity and then send a matching part for it directly.
- */
 function buildCustomIdentityPart(input: {
   externalGenerationId: string;
   partIndex: number;
@@ -120,9 +115,6 @@ describe("agentComponentInvocationsService.ingestPart generation-completion guar
       });
 
     expect(count).toBe(0);
-    // The stub's default `$queryRaw` resolves `[]` regardless of args, so a
-    // bare zero-count assertion can't tell a correctly org/target-scoped
-    // no-match apart from a query that never bound either scope at all.
     expect(db.$queryRaw).toHaveBeenCalledOnce();
     const statement = db.$queryRaw.mock.calls[0]?.[0] as { values: unknown[] };
     expect(statement.values).toEqual(
@@ -191,9 +183,6 @@ describe("agentComponentInvocationsService.ingestPart generation-completion guar
     const { parts, invocations } = installStatefulDb({
       generations: [corruptGeneration],
     });
-    // Directly seed the part ledger and TWO invocation rows for a part that
-    // only ever declared itemCount 1 — storage corruption a defensive
-    // re-check catches, never a shape `ingestPart` itself can produce.
     parts.push({
       id: "corrupt-part",
       generationId: "corrupt-generation",
@@ -243,8 +232,6 @@ describe("agentComponentInvocationsService.ingestPart generation-completion guar
     const { parts } = installStatefulDb({
       generations: [capGeneration],
     });
-    // ISS-12781: a part's items are staged on its ledger row, so the cap reads
-    // the ledger's item counts — seed one part already holding the cap.
     parts.push({
       id: "cap-part-0",
       generationId: "cap-generation",

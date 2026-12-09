@@ -17,10 +17,6 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set(
   Object.values(RealtimeErrorCode)
 );
 
-/**
- * A peer on a newer protocol may send a code this build does not know; it is
- * read as the generic `internal` rather than rejected (PLN-2103).
- */
 export function toRealtimeErrorCode(value: string): RealtimeErrorCode {
   return isRealtimeErrorCode(value) ? value : RealtimeErrorCode.Internal;
 }

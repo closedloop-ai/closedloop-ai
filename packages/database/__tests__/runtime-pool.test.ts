@@ -12,6 +12,8 @@ import {
   DB_POOL_ACQUIRE_TIMEOUT_MS,
   DB_POOL_MAX_DATABASE_URL_DEFAULT,
   DB_POOL_MAX_IAM,
+  DB_POOL_UNREACHABLE_RETRY_DELAY_MS,
+  DB_QUERY_TIMEOUT_MS,
 } from "../pool-config";
 import {
   createSchemaUrlMinter,
@@ -32,13 +34,18 @@ const ENV_KEYS = [
 
 const mocks = vi.hoisted(() => {
   const poolConfigs: unknown[] = [];
+  const connectFailures: Error[] = [];
 
-  // Exposes `on`/`connect`/`options` because getPool() now instruments the pool
-  // (FEA-3300): it binds acquire/release/remove listeners and wraps `connect`.
-  // A plain class would throw "pool.on is not a function" and fail every case in
-  // this file, including the TLS assertions below.
+  // this file, including the TLS assertions below. `Client` is pg-pool's client
+  // class, which the unreachable retry extends to see handshakes (ISS-10819).
   class MockPool {
     options: { max: number };
+
+    Client = class {
+      connect(): void {
+        // This mock hands out clients from `connect` without a handshake.
+      }
+    };
 
     totalCount = 0;
 
@@ -48,8 +55,7 @@ const mocks = vi.hoisted(() => {
 
     constructor(config: unknown) {
       poolConfigs.push(config);
-      // Mirrors pg-pool's own default resolution (`max || poolSize || 10`), so
-      // the DATABASE_URL branch reports 10 and the IAM branch its explicit 20.
+
       const max = (config as { max?: number } | undefined)?.max;
       this.options = { max: max || 10 };
     }
@@ -59,6 +65,10 @@ const mocks = vi.hoisted(() => {
     }
 
     connect(cb?: (err: unknown, client: unknown, done: () => void) => void) {
+      const failure = connectFailures.shift();
+      if (failure && typeof cb !== "function") {
+        return Promise.reject(failure);
+      }
       const client = { release: () => undefined };
       if (typeof cb === "function") {
         cb(null, client, () => undefined);
@@ -87,14 +97,13 @@ const mocks = vi.hoisted(() => {
     }
   }
 
-  // Distinguishable secrets, so an assertion cannot be satisfied by "the other
-  // source happened to resolve too".
   const oidcCredentials = { accessKeyId: "AKIA-OIDC-ONLY" };
   const chainCredentials = { accessKeyId: "AKIA-CHAIN-ONLY" };
 
   return {
     getAuthToken: vi.fn(async () => "iam-token"),
     poolConfigs,
+    connectFailures,
     signerConfigs: [] as { credentials: () => Promise<unknown> }[],
     oidcCredentials,
     chainCredentials,
@@ -152,6 +161,9 @@ describe("withDb runtime pool TLS policy", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    mocks.connectFailures.length = 0;
     for (const key of ENV_KEYS) {
       const value = savedEnv[key];
       if (value === undefined) {
@@ -273,14 +285,6 @@ describe("withDb runtime pool TLS policy", () => {
     });
   });
 
-  // FEA-3315: both branches must pass an explicit ceiling and an explicit
-  // acquire timeout. Deleting either option from getPool() fails here, which is
-  // what stops the DATABASE_URL branch from silently returning to an untimed
-  // queue — the shape `pool-acquire-timeout.test.ts` proves is an infinite wait.
-  // ISS-9108: dropping AWS_ROLE_ARN from getSigner()'s guard is what lets a
-  // containerized runtime -- no OIDC identity and no role to assume -- reach the
-  // database at all. Every other IAM case in this file sets the variable, so
-  // putting it back into that condition would leave all of them green.
   it("builds the IAM pool when AWS_ROLE_ARN is not set", async () => {
     Reflect.deleteProperty(process.env, "DATABASE_URL");
     Reflect.deleteProperty(process.env, "ALLOW_INSECURE_SSL");
@@ -308,10 +312,6 @@ describe("withDb runtime pool TLS policy", () => {
     );
   });
 
-  // ISS-9122: the pool and `readIamAuthConfig` read the same environment, so
-  // they must agree that it is configured AND sign with the same credential
-  // source. Before, an ECS task (no AWS_ROLE_ARN) got a working pool while the
-  // predicate reported "not configured".
   it("agrees with readIamAuthConfig on the ECS task-role shape: no AWS_ROLE_ARN, chain credentials", async () => {
     setIamEnv();
     Reflect.deleteProperty(process.env, "AWS_ROLE_ARN");
@@ -324,8 +324,6 @@ describe("withDb runtime pool TLS policy", () => {
     expect(mocks.awsCredentialsProvider).not.toHaveBeenCalled();
   });
 
-  // The Vercel shape must be untouched by ISS-9122: with an ARN present, both
-  // sides still assume it through OIDC and never reach the chain.
   it("agrees with readIamAuthConfig on the Vercel shape: AWS_ROLE_ARN assumed through OIDC", async () => {
     setIamEnv();
     process.env.AWS_ROLE_ARN = "arn:aws:iam::123456789012:role/test";
@@ -357,6 +355,7 @@ describe("withDb runtime pool TLS policy", () => {
       expect.objectContaining({
         max: DB_POOL_MAX_DATABASE_URL_DEFAULT,
         connectionTimeoutMillis: DB_POOL_ACQUIRE_TIMEOUT_MS,
+        query_timeout: DB_QUERY_TIMEOUT_MS,
       })
     );
   });
@@ -379,10 +378,56 @@ describe("withDb runtime pool TLS policy", () => {
         max: DB_POOL_MAX_IAM,
         connectionTimeoutMillis: DB_POOL_ACQUIRE_TIMEOUT_MS,
         idleTimeoutMillis: 120_000,
+        query_timeout: DB_QUERY_TIMEOUT_MS,
       })
     );
   });
+
+  // ISS-10819: getPool installs the unreachable retry beneath the gate, and
+  // only the IAM branch treats 28000 as the auth proxy not answering yet.
+  it("retries a 28000 handshake failure on the IAM pool", async () => {
+    setIamEnv();
+    vi.useFakeTimers();
+    // The midpoint of the jittered pause is the measured delay itself.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    await withDb(() => null);
+    mocks.connectFailures.push(authFailure());
+
+    const acquired = builtPool().connect();
+    await vi.advanceTimersByTimeAsync(DB_POOL_UNREACHABLE_RETRY_DELAY_MS);
+
+    await expect(acquired).resolves.toEqual(
+      expect.objectContaining({ release: expect.any(Function) })
+    );
+    expect(mocks.connectFailures).toHaveLength(0);
+  });
+
+  it("fails a 28000 handshake failure at once on the DATABASE_URL pool", async () => {
+    process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/app";
+    Reflect.deleteProperty(process.env, "ALLOW_INSECURE_SSL");
+    vi.useFakeTimers();
+    await withDb(() => null);
+    mocks.connectFailures.push(authFailure());
+
+    await expect(builtPool().connect()).rejects.toMatchObject({
+      code: "28000",
+    });
+  });
 });
+
+function builtPool(): { connect: () => unknown } {
+  const pool = (globalThis as typeof globalThis & { pool?: unknown }).pool;
+  if (!(pool instanceof mocks.MockPool)) {
+    throw new Error("expected getPool to have built a pool");
+  }
+  return pool;
+}
+
+function authFailure(): Error {
+  return Object.assign(new Error('PAM authentication failed for user "app"'), {
+    code: "28000",
+  });
+}
 
 function resetDatabaseGlobals() {
   const globals = globalThis as typeof globalThis & {
@@ -405,11 +450,6 @@ function setIamEnv() {
   process.env.PGUSER = "app_user";
 }
 
-/**
- * Builds the runtime pool and, from the same environment, the minter
- * `readIamAuthConfig` feeds, and returns the credentials provider each one's
- * Signer was given. Throws if the predicate reports "not configured".
- */
 async function signerCredentialsForPoolAndPredicate() {
   await withDb(() => null);
   const config = readIamAuthConfig(process.env);

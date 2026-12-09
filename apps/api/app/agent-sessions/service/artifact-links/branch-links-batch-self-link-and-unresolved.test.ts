@@ -1,14 +1,3 @@
-/**
- * ISS-11280: three arms of the batch entry point
- * `persistSessionBranchArtifactLinks` that the existing push-gate /
- * materialization-budget suites never exercise:
- *  - a branch resolving to the SESSION's own artifact id (self-link skip),
- *  - priority seeding on a freshly materialized branch, and
- *  - `isUnresolvedBranchRef`'s runtime type guard over a session's own
- *    stored `_unresolvedBranchRefs`, a trust-boundary read (persisted JSON,
- *    not a type-checked in-process value).
- */
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { Priority } from "@repo/api/src/types/common";
 import {
@@ -42,7 +31,6 @@ describe("persistSessionBranchArtifactLinks — self-link and priority-seed arms
     await persistSessionBranchArtifactLinks(
       double.tx,
       ORG,
-      null,
       SESSION_ARTIFACT_ID,
       [
         {
@@ -58,8 +46,6 @@ describe("persistSessionBranchArtifactLinks — self-link and priority-seed arms
     );
 
     expect(double.linkRow).not.toHaveBeenCalled();
-    // The branch already exists (as the session's own artifact) — nothing new
-    // to create either.
     expect(double.artifactCreateMany).not.toHaveBeenCalled();
   });
 
@@ -75,7 +61,6 @@ describe("persistSessionBranchArtifactLinks — self-link and priority-seed arms
     await persistSessionBranchArtifactLinks(
       double.tx,
       ORG,
-      null,
       SESSION_ARTIFACT_ID,
       [
         {
@@ -129,13 +114,9 @@ describe("persistSessionBranchArtifactLinks — self-link and priority-seed arms
       metadata: { _unresolvedBranchRefs: existingUnresolved },
     });
 
-    // "main" is the repository's default branch (branchAuthorityMap), which
-    // `isCloudBranchEligible` rejects — a non-retryable cause, so it lands in
-    // `_unresolvedBranchRefs`.
     await persistSessionBranchArtifactLinks(
       double.tx,
       ORG,
-      null,
       SESSION_ARTIFACT_ID,
       [
         {

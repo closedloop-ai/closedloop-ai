@@ -1,21 +1,3 @@
-/**
- * @file sync-attribution-resolution-coverage.test.ts
- * @description ISS-8730 coverage for `database/sync-attribution-resolution.ts` —
- * the per-session repo attribution tiering (live -> stored -> ISS-4431 branch
- * provenance) and its durable write-back.
- *
- * `resolveSyncAttributions` calls the REAL live-cwd resolver
- * (`resolveSessionAttributionWithSourceAsync`), which spawns real `git`. Rather
- * than mock that non-DB dependency, this suite drives it with real hermetic git
- * fixtures (`attribution-test-helpers.ts`, already used by
- * `attribution-path-memo.test.ts`) so every assertion exercises the production
- * code path end to end: a plain (non-git) temp dir is a genuine "no live repo"
- * case, and a fixture repo with a real `origin` remote is a genuine "live repo
- * resolved" case. `persistResolvedRepoFullNames` (the one actual DB dependency)
- * is covered with a simple recording Prisma mock.
- *
- * Pins CURRENT behavior; does not fix source.
- */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -50,8 +32,6 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  // Skip the (cached, but potentially slow on a cold run) login-shell binary
-  // resolution entirely — same convention as attribution-path-memo.test.ts.
   configureBinaryPathsResolver(() => ({ git: realGitPath }));
 });
 
@@ -172,14 +152,9 @@ describe("resolveSyncAttributions", () => {
 
     const result = await resolveSyncAttributions(rows, cache(), new Map());
 
-    // The live resolution still carries a non-null attribution (worktreePath
-    // alone is a truthy field), so the stored fallback is spread ONTO it
-    // rather than synthesizing a fresh repo-only object.
     assert.deepEqual(result.bySessionId.get("s1"), {
       repositoryFullName: "stored/repo",
       worktreePath: cwd,
-      sourceArtifactId: null,
-      baseBranch: null,
     });
     assert.deepEqual(result.writeBacks, []);
   });
@@ -259,15 +234,9 @@ describe("resolveSyncAttributions", () => {
 
     const result = await resolveSyncAttributions(rows, cache(), new Map());
 
-    // Falls through every tier to whatever the live resolver produced. A live
-    // resolution against a real (if repo-less) path is NOT null -- `buildAttribution`
-    // treats a truthy `worktreePath` alone as "some attribution", so the row keeps
-    // that bare worktree-only object rather than collapsing to null.
     assert.deepEqual(result.bySessionId.get("s1"), {
       repositoryFullName: null,
       worktreePath: cwd,
-      sourceArtifactId: null,
-      baseBranch: null,
     });
     assert.deepEqual(result.writeBacks, []);
   });
@@ -327,14 +296,9 @@ describe("resolveSyncAttributions", () => {
   test("ISS-5272 C3: an unproven cached write-back candidate is revalidated live before it is queued", async () => {
     const cwd = await makeGitRepoWithRemote("acme/real");
     const seededCache = cache();
-    // Simulate a memo/per-call cache hit for this cwd, which the resolver marks
-    // as NOT provenly live (repoSource !== "live") -- so it must be revalidated
-    // before a differing value is trusted for the durable write-back.
     seededCache.attributionByCwd.set(cwd, {
       repositoryFullName: "stale-memo/name",
       worktreePath: cwd,
-      sourceArtifactId: null,
-      baseBranch: null,
     });
     const rows = [
       makeSessionRow({ id: "s1", cwd, repo_full_name: "stored/name" }),
@@ -342,7 +306,6 @@ describe("resolveSyncAttributions", () => {
 
     const result = await resolveSyncAttributions(rows, seededCache, new Map());
 
-    // The revalidated (real) value wins, not the stale cached one.
     assert.equal(result.bySessionId.get("s1")?.repositoryFullName, "acme/real");
     assert.deepEqual(result.writeBacks, [
       { id: "s1", repoFullName: "acme/real" },
@@ -355,8 +318,6 @@ describe("resolveSyncAttributions", () => {
     seededCache.attributionByCwd.set(cwd, {
       repositoryFullName: "stale-memo/name",
       worktreePath: cwd,
-      sourceArtifactId: null,
-      baseBranch: null,
     });
     const rows = [
       makeSessionRow({ id: "s1", cwd, repo_full_name: "stored/name" }),

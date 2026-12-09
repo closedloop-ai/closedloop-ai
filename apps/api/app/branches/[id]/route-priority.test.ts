@@ -37,9 +37,6 @@ const mocks = vi.hoisted(() => ({
 
 import { MOCK_TRANSACTION_CLIENT } from "@/__tests__/utils/mock-with-db";
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -84,7 +81,6 @@ vi.mock("@/app/documents/artifact-bulk-priority-service", () => ({
   artifactBulkPriorityService: { updatePriority: mocks.updatePriority },
 }));
 
-// The GET/DELETE collaborators pull Prisma and PostHog into a route unit test.
 vi.mock("@/app/branches/branch-read-service", () => ({
   branchReadService: {},
 }));
@@ -260,7 +256,6 @@ describe("PATCH /branches/[id] (ISS-10332)", () => {
       { priority: "CRITICAL" },
       { priority: Priority.Low, status: "open" },
       { priority: Priority.Low, name: "renamed" },
-      // A bulk receipt through a one-row route (PLN-2086 Milestone 2).
       { priority: Priority.Low, surface: ArtifactStatusEditSurface.Bulk },
     ]) {
       const response = await PATCH(request(body), context(BRANCH_ID));
@@ -269,7 +264,6 @@ describe("PATCH /branches/[id] (ISS-10332)", () => {
     expect(mocks.updatePriority).not.toHaveBeenCalled();
   });
 
-  // PLN-2086 Milestone 2: the analytics event the #7723 review deferred.
   it("attributes the analytics event to the surface the body names, and re-projects the search row", async () => {
     mocks.updatePriority.mockResolvedValue(
       Result.ok({ changed: true, beforePriority: null })
@@ -283,7 +277,6 @@ describe("PATCH /branches/[id] (ISS-10332)", () => {
     );
 
     expect(response.status).toBe(200);
-    // Provenance only: the writer never sees it.
     expect(mocks.updatePriority).toHaveBeenCalledWith({
       artifactId: BRANCH_ID,
       artifactType: ArtifactType.BRANCH,
@@ -323,9 +316,6 @@ describe("PATCH /branches/[id] (ISS-10332)", () => {
 describe("PATCH /branches/[id] row fields (ISS-9485)", () => {
   const refused = refusedRowFields(BRANCH_ROW_FIELD_EDIT);
 
-  // The body is `.strict()`, so without the refusal these keys still 400 — as
-  // a generic `unrecognized_keys` with no code — which is why every assertion
-  // is on the CODE, not only the status.
   it("refuses each row field it does not write with unsupported_field, before the write", async () => {
     expect(refused).toEqual(
       expect.arrayContaining([

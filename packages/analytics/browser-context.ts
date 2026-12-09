@@ -9,7 +9,6 @@ export type BrowserAnalyticsContext = Readonly<{
   environment: AppEnvironment;
 }>;
 
-/** Entrypoints pass deployment metadata; no persisted person/tab value is used. */
 export function resolveBrowserAnalyticsContext(
   inputs: EnvironmentInputs
 ): BrowserAnalyticsContext {

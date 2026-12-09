@@ -1,43 +1,20 @@
-/* Liveblocks comments styling overrides */
-
-/* Mention suggestion dropdown must appear above floating comments */
-.lb-composer-suggestions,
-.lb-composer-mention-suggestions,
-.lb-tiptap-suggestions,
-.lb-tiptap-mention-suggestions {
-  z-index: 70;
+:where(.lb-tiptap-thread-mark:not([data-orphan="true"], [data-hidden])) {
+  color: var(--foreground);
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, var(--foreground) 40%, transparent);
+  text-underline-offset: 2px;
+  outline: none;
+  font-weight: 500;
 }
 
-.lb-collab-floating-composer,
-.lb-tiptap-floating-composer {
-  width: 320px;
-  max-width: min(360px, calc(100vw - 32px));
+.lb-tiptap-thread-mark {
+  scroll-margin-block: 1em;
 }
 
-@media (max-width: 768px) {
-  .lb-collab-floating-composer,
-  .lb-tiptap-floating-composer {
-    width: calc(100vw - 32px);
-    max-width: calc(100vw - 32px);
-  }
-}
-
-/* Thread mark — the inline highlight painted onto commented text.
- * Uses the design-system `--highlight` token (brand blue at 20% alpha),
- * which reads consistently in both light and dark mode. */
 .lb-tiptap-thread-mark:not([data-orphan="true"], [data-hidden]) {
   background: var(--highlight);
 }
 
-/* Transient scroll-to-anchor highlight (FEA-1122).
- *
- * Applied when `useScrollToAnchor()` sets `data-scroll-highlight="true"`
- * on a thread mark after scrolling it into view. The cue pairs a brief
- * background pulse with an outline ring so it is conveyed by both color
- * AND shape — satisfies WCAG 2.1 AA "not by color alone".
- *
- * Reduced-motion users get a static outline (no animation, no flashing)
- * — still a non-color cue, just immediate. */
 .lb-tiptap-thread-mark[data-scroll-highlight="true"] {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -45,8 +22,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* The pulse fill mixes `--primary`, not the focus token: dark `--ring` is a
-     light blue (ISS-9063) that would halve the comment text's contrast here. */
   @keyframes lb-tiptap-thread-scroll-highlight {
     0% {
       background: var(--highlight);
@@ -68,41 +43,5 @@
 
   .lb-tiptap-thread-mark[data-scroll-highlight="true"] {
     animation: lb-tiptap-thread-scroll-highlight 1.6s ease-out 1;
-  }
-}
-
-/* Transient permalink highlight on a Feed-tab comment card (FEA-1123).
- *
- * Applied when `useThreadPermalinkScroll()` sets
- * `data-permalink-highlight="true"` on a card after scrolling it into
- * view. Pairs a background tint with a ring so the cue is not
- * color-alone. Reduced-motion users get the static ring only. */
-[data-permalink-highlight="true"] {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  @keyframes lb-comment-card-permalink-highlight {
-    0% {
-      background: var(--card);
-      outline-color: transparent;
-    }
-    20% {
-      background: color-mix(in oklch, var(--ring) 18%, var(--card));
-      outline-color: var(--ring);
-    }
-    60% {
-      background: color-mix(in oklch, var(--ring) 18%, var(--card));
-      outline-color: var(--ring);
-    }
-    100% {
-      background: var(--card);
-      outline-color: transparent;
-    }
-  }
-
-  [data-permalink-highlight="true"] {
-    animation: lb-comment-card-permalink-highlight 1.6s ease-out 1;
   }
 }

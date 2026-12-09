@@ -8,6 +8,7 @@ import {
   ProjectArtifactBoardKind,
   ProjectArtifactBoardStatusMatch,
 } from "@repo/api/src/types/project-artifact-board-page";
+import { PRIORITY_UNSET_VALUE } from "@repo/api/src/types/search-query";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { documentCustomFieldColumnId } from "@repo/app/documents/components/documents-prototype-custom-fields";
 import {
@@ -18,12 +19,13 @@ import {
   genericArtifactStatusMatchesAny,
   genericArtifactStatusOptions,
 } from "@repo/app/shared/components/generic-artifact-surface/generic-artifact-status";
+import { ARTIFACT_GROUP_NO_VALUE } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import {
   initialArtifactFilters,
   RELATED_SESSIONS_COLUMN_ID,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-model";
 import { UNASSIGNED_ASSIGNEE_LABEL } from "@repo/app/shared/lib/user-utils";
-import { TableDatePreset } from "@repo/design-system/components/ui/table-filters-v2";
+import { TableDatePreset } from "@repo/design-system/components/ui/table-filters";
 import { describe, expect, it } from "vitest";
 import {
   boardKindStatuses,
@@ -40,7 +42,6 @@ const TOOLBAR: ProjectBoardListToolbar = {
   dateDimension: { present: false },
   extensionFilters: {},
   filters: initialArtifactFilters,
-  search: "",
 };
 
 const BOARD_KIND_BY_GENERIC: Partial<
@@ -53,7 +54,6 @@ const BOARD_KIND_BY_GENERIC: Partial<
   [GenericArtifactKind.Session]: ProjectArtifactBoardKind.Session,
 };
 
-/** Stored statuses per kind, plus off-vocabulary ones a row can still hold. */
 const RAW_SAMPLES: Record<ProjectArtifactBoardKind, readonly string[]> = {
   [ProjectArtifactBoardKind.Branch]: [...Object.values(BranchStatus), "WEIRD"],
   [ProjectArtifactBoardKind.Deployment]: ["READY", "ERROR"],
@@ -74,7 +74,6 @@ const RAW_SAMPLES: Record<ProjectArtifactBoardKind, readonly string[]> = {
   ],
 };
 
-/** Every key the status facet can hold: roots, details and a legacy word. */
 const STATUS_KEYS = [
   ...new Set([
     ...Object.values(ARTIFACT_STATUS_ROOT),
@@ -120,9 +119,52 @@ describe("ISS-12929 portable board status facet", () => {
   }
 });
 
+describe("ISS-14768 board Document parents", () => {
+  const onlyStatuses = (key: string, kind: ProjectArtifactBoardKind) =>
+    boardKindStatuses([key]).find((entry) => entry.kind === kind);
+
+  it("sends Done as Approved and Executed for documents", () => {
+    expect(
+      onlyStatuses(ARTIFACT_STATUS_ROOT.Done, ProjectArtifactBoardKind.Document)
+    ).toEqual({
+      kind: ProjectArtifactBoardKind.Document,
+      match: ProjectArtifactBoardStatusMatch.Only,
+      statuses: [DocumentStatus.Approved, DocumentStatus.Executed],
+    });
+  });
+
+  it("keeps an Issue root exact: In progress is not Blocked", () => {
+    expect(
+      onlyStatuses(
+        ARTIFACT_STATUS_ROOT.InProgress,
+        ProjectArtifactBoardKind.Issue
+      )?.statuses
+    ).toEqual([IssueStatus.InProgress]);
+  });
+});
+
 describe("ISS-12929 portable board toolbar filters", () => {
   it("narrows nothing when the toolbar is clear", () => {
     expect(projectBoardListFilters(TOOLBAR, NOW)).toBeUndefined();
+  });
+
+  it("ISS-13389: carries the No priority pick as the unset priority", () => {
+    const priorityFilters = (selectedValues: string[]) =>
+      projectBoardListFilters(
+        {
+          ...TOOLBAR,
+          extensionFilters: {
+            [PROJECT_LIST_PRIORITY_COLUMN_ID]: { selectedValues },
+          },
+        },
+        NOW
+      );
+    expect(priorityFilters([ARTIFACT_GROUP_NO_VALUE])).toEqual({
+      anyKindPriorities: [PRIORITY_UNSET_VALUE],
+    });
+    expect(priorityFilters([ARTIFACT_GROUP_NO_VALUE, Priority.High])).toEqual({
+      anyKindPriorities: [Priority.High, PRIORITY_UNSET_VALUE],
+    });
   });
 
   it("carries each toolbar facet in the list's own meaning", () => {
@@ -145,7 +187,6 @@ describe("ISS-12929 portable board toolbar filters", () => {
             tags: ["tag-1"],
             updatedPreset: TableDatePreset.Last7d,
           },
-          search: "  apollo ",
         },
         NOW
       )
@@ -153,7 +194,6 @@ describe("ISS-12929 portable board toolbar filters", () => {
       anyKindPriorities: [Priority.High],
       anyKindTagIds: ["tag-1"],
       assigneeIds: ["user-1", PROJECT_ARTIFACT_BOARD_UNASSIGNED_FILTER],
-      // The stricter of the Updated filter and the range control.
       dateWindow: {
         field: ArtifactDateField.UpdatedAt,
         from: new Date("2026-10-15T12:00:00.000Z"),
@@ -162,7 +202,6 @@ describe("ISS-12929 portable board toolbar filters", () => {
       favoritesOnly: true,
       kinds: [ProjectArtifactBoardKind.Issue, ProjectArtifactBoardKind.Session],
       mineOnly: true,
-      slugOrTitle: "apollo",
     });
   });
 
@@ -179,7 +218,6 @@ describe("ISS-12929 portable board toolbar filters", () => {
             },
             [PROJECT_LIST_PARENT_COLUMN_ID]: { selectedValues: ["parent-1"] },
             [RELATED_SESSIONS_COLUMN_ID]: { selectedValues: ["session-1"] },
-            // A range column reads its bounds only, as the list does.
             [rangeColumn]: { max: 5, selectedValues: ["8"] },
           },
         },
@@ -191,6 +229,18 @@ describe("ISS-12929 portable board toolbar filters", () => {
       parentIds: ["parent-1"],
       relatedSessionIds: ["session-1"],
     });
+  });
+
+  it("ISS-13096 carries Hide completed items as the board's own hide-completed filter", () => {
+    expect(
+      projectBoardListFilters(
+        {
+          ...TOOLBAR,
+          filters: { ...initialArtifactFilters, hideCompleted: true },
+        },
+        NOW
+      )
+    ).toEqual({ hideCompletedItems: true });
   });
 
   it("keeps nothing for a kind selection the board cannot express", () => {

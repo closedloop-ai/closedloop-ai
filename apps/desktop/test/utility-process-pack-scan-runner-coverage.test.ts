@@ -10,12 +10,12 @@ import {
   createUtilityProcessPackScanRunner,
   type PackScanRunner,
 } from "../src/main/packs/utility-process-pack-scan-runner.js";
+import {
+  installFakeElectron,
+  uninstallFakeElectron,
+} from "./helpers/node-utility-process-test-fork.js";
 
-const electronFork = vi.hoisted(() => vi.fn());
-
-vi.mock("electron", () => ({
-  default: { utilityProcess: { fork: electronFork } },
-}));
+const electronFork = vi.fn();
 
 const WORKER_PATH_SUFFIX = /pack-scan-worker\.js$/;
 const INVALID_REQUEST = /invalid pack scan request/;
@@ -55,6 +55,7 @@ afterEach(() => {
   }
   runners.length = 0;
   electronFork.mockReset();
+  uninstallFakeElectron();
 });
 
 function makeHarness(configure?: (child: FakeWorker) => void): Harness {
@@ -109,6 +110,7 @@ describe("createUtilityProcessPackScanRunner defaults", () => {
   it("forks through electron.utilityProcess when no forkWorker is injected", async () => {
     const child = new FakeWorker();
     electronFork.mockReturnValue(child);
+    installFakeElectron({ fork: electronFork });
     const runner = createUtilityProcessPackScanRunner();
     runners.push(runner);
 
@@ -188,7 +190,6 @@ describe("dispatch", () => {
     const child = children[0];
     expect(child?.killCount).toBe(0);
 
-    // The failed send does not detach the child: the next request reuses it.
     if (child) {
       child.postError = null;
     }
@@ -351,7 +352,6 @@ describe("response handling", () => {
     expect(children[0]?.killCount).toBe(1);
     expect(logs).toEqual(["worker corrupted: heap"]);
 
-    // The killed child is detached: the next request forks a fresh one.
     runner.computeScan([]).catch(() => undefined);
     expect(children).toHaveLength(2);
   });

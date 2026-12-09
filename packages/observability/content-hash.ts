@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 
-/** Returns a short stable SHA-256 digest for diagnostics without logging content. */
 export function shortContentHash(
   value: string | undefined | null
 ): string | null {

@@ -1,31 +1,5 @@
-/**
- * Tests for session_meta, turn_context, and session-level metadata branches
- * in parse-codex.ts that are NOT covered by the main test suite.
- *
- * Targets:
- *  - applySessionMeta:
- *    Branch 196[1] (forked_from_id present but p has parent_thread_id → skip),
- *    Branch 197[1] (forked_from_id absent/empty → skip), Branch 198[0] (workdir
- *    fallback for cwd), Branch 205[1] (originator), Branch 206[1] (asStr null),
- *    Branch 207[0] (git object branch/ref), Branch 208-210 (git.ref fallback,
- *    git_branch string), Branch 209[0] (git.branch), Branch 212[0-1] (model
- *    exclusion for codex-auto-review), Branch 213[0-1] (asStr null model)
- *  - applyTurnContext:
- *    Branch 214[1] (model is codex-auto-review → skipped from acc.model but
- *    currentTurnModel still set), Branch 216[1] (no model at all), Branch 217[0]
- *    (cwd from turn_context), Branch 218[0-1] (isMeaningfulCwd)
- *  - filterInjectedUserMessages:
- *    Branch 219[1] (emUserCount=0 → early return), Branch 220[0-1]/221[0-1]
- *    (pending count decrement), Branch 222[0-1] (injected.size > 0)
- *  - parseCodexRollout: Branch 260[0] (null when no firstTimestamp → null return)
- *  - codexForkedFromId surface on the parsed session (FEA-3708)
- *  - originator surfaced on the parsed session (FEA-2641)
- */
-
 import { describe, expect, it } from "vitest";
 import { parseCodexRollout } from "./parse-codex";
-
-// ── Shared builders ─────────────────────────────────────────────────────────
 
 function sessionMeta(
   fields: Record<string, unknown>,
@@ -63,8 +37,6 @@ function tokenCount(ts = "2026-08-01T10:00:10.000Z"): string {
   });
 }
 
-// ── parseCodexRollout — returns null when no timestamp (Branch 260[0]) ────────
-
 describe("parseCodexRollout — returns null when no timestamp anywhere (Branch 260[0])", () => {
   it("returns null when all records lack timestamps", async () => {
     const lines = [
@@ -75,8 +47,6 @@ describe("parseCodexRollout — returns null when no timestamp anywhere (Branch 
     expect(session).toBeNull();
   });
 });
-
-// ── applySessionMeta — workdir fallback for cwd (Branch 198[0]) ──────────────
 
 describe("applySessionMeta — workdir field as cwd fallback (Branch 198[0])", () => {
   it("uses workdir as cwd when cwd is absent", async () => {
@@ -102,8 +72,6 @@ describe("applySessionMeta — workdir field as cwd fallback (Branch 198[0])", (
     expect(session?.cwd).toBe("/preferred");
   });
 });
-
-// ── applySessionMeta — originator field (Branch 205[1], 206[1]) ───────────────
 
 describe("applySessionMeta — originator as session entrypoint (Branch 205[1])", () => {
   it("uses originator as the session entrypoint", async () => {
@@ -145,8 +113,6 @@ describe("applySessionMeta — originator as session entrypoint (Branch 205[1])"
     expect(session?.entrypoint).toBe("codex-tui");
   });
 });
-
-// ── applySessionMeta — git branch extraction (Branches 207-210) ──────────────
 
 describe("applySessionMeta — git branch extraction", () => {
   it("reads branch from git.branch object field (Branch 207[0], 209[0])", async () => {
@@ -208,11 +174,8 @@ describe("applySessionMeta — git branch extraction", () => {
   });
 });
 
-// ── applySessionMeta — model exclusion (Branches 212-213) ────────────────────
-
 describe("applySessionMeta — codex-auto-review model exclusion (Branches 212-213)", () => {
   it("does not set session model when session_meta.model is codex-auto-review (Branch 212[0])", async () => {
-    // codex-auto-review in session_meta.model must be excluded
     const lines = [
       sessionMeta({ cwd: "/work", model: "codex-auto-review" }),
       tokenCount(),
@@ -221,7 +184,6 @@ describe("applySessionMeta — codex-auto-review model exclusion (Branches 212-2
       sessionId: "session-meta-auto-review",
     });
     expect(session).not.toBeNull();
-    // model should be null (or fall back to CODEX_FALLBACK_MODEL via buildTokensByModel)
     expect(session?.model).not.toBe("codex-auto-review");
   });
 
@@ -236,8 +198,6 @@ describe("applySessionMeta — codex-auto-review model exclusion (Branches 212-2
     expect(session?.model).toBe("gpt-4o");
   });
 });
-
-// ── applySessionMeta — version field (Branch 205[0]) ────────────────────────
 
 describe("applySessionMeta — version field extraction", () => {
   it("reads version from cli_version field", async () => {
@@ -265,8 +225,6 @@ describe("applySessionMeta — version field extraction", () => {
   });
 });
 
-// ── applySessionMeta — forked_from_id (Branches 196-197) ─────────────────────
-
 describe("applySessionMeta — forked_from_id lineage pointer (FEA-3708) (Branches 196-197)", () => {
   it("captures forked_from_id when no parent_thread_id is present (Branch 196[0])", async () => {
     const lines = [
@@ -280,8 +238,6 @@ describe("applySessionMeta — forked_from_id lineage pointer (FEA-3708) (Branch
   });
 
   it("skips forked_from_id when parent_thread_id is present (subagent spawn, not fork) (Branch 196[1])", async () => {
-    // A subagent-spawn rollout: forked_from_id == parent_thread_id (spawn link, not a fork).
-    // codexParentThreadId sees the parent_thread_id → skip the forked_from_id capture.
     const lines = [
       sessionMeta({
         cwd: "/work",
@@ -294,7 +250,6 @@ describe("applySessionMeta — forked_from_id lineage pointer (FEA-3708) (Branch
     const session = await parseCodexRollout(lines, {
       sessionId: "subagent-spawn",
     });
-    // The spawn link is skipped; codexForkedFromId stays absent
     expect(session?.codexForkedFromId).toBeUndefined();
   });
 
@@ -335,12 +290,8 @@ describe("applySessionMeta — forked_from_id lineage pointer (FEA-3708) (Branch
   });
 });
 
-// ── applyTurnContext — codex-auto-review exclusion (Branches 214, 216) ────────
-
 describe("applyTurnContext — codex-auto-review exclusion (Branch 214[1], 216[1])", () => {
   it("does not set acc.model but still sets currentTurnModel for codex-auto-review (Branch 214[1])", async () => {
-    // If the only turn_context model is codex-auto-review, session.model stays null.
-    // Token events under this label are remapped to the fallback in buildTokensByModel.
     const lines = [
       sessionMeta({ cwd: "/work" }),
       JSON.stringify({
@@ -355,7 +306,6 @@ describe("applyTurnContext — codex-auto-review exclusion (Branch 214[1], 216[1
     });
     expect(session).not.toBeNull();
     expect(session?.model).not.toBe("codex-auto-review");
-    // Tokens recorded under the label are remapped to CODEX_FALLBACK_MODEL
     expect(session?.tokensByModel["codex-auto-review"]).toBeUndefined();
   });
 
@@ -373,18 +323,13 @@ describe("applyTurnContext — codex-auto-review exclusion (Branch 214[1], 216[1
       sessionId: "tc-no-model",
     });
     expect(session).not.toBeNull();
-    // model comes from token event's fallback; null without a real model
-    // The session.model may be null or from fallback
     expect(session?.model).toBeNull();
   });
 });
 
-// ── applyTurnContext — cwd from turn_context (Branches 217-218) ──────────────
-
 describe("applyTurnContext — cwd from turn_context (Branches 217-218)", () => {
   it("sets cwd from turn_context when session_meta did not provide it (Branch 217[0])", async () => {
     const lines = [
-      // session_meta with no cwd
       sessionMeta({ cli_version: "1.0" }),
       JSON.stringify({
         type: "turn_context",
@@ -415,12 +360,8 @@ describe("applyTurnContext — cwd from turn_context (Branches 217-218)", () => 
   });
 });
 
-// ── filterInjectedUserMessages — emUserCount=0 early return (Branch 219[1]) ───
-
 describe("filterInjectedUserMessages — early return when no user_message events (Branch 219[1])", () => {
   it("keeps all response_item user messages when no user_message events were seen", async () => {
-    // When emUserCount=0, filterInjectedUserMessages returns immediately — all
-    // response_item user messages survive unchanged.
     const lines = [
       sessionMeta({ cwd: "/work" }),
       turnCtx("gpt-5"),
@@ -443,26 +384,21 @@ describe("filterInjectedUserMessages — early return when no user_message event
   });
 });
 
-// ── filterInjectedUserMessages — injected set removal (Branches 220-222) ─────
-
 describe("filterInjectedUserMessages — injected context removal (Branches 220-222)", () => {
   it("removes injected context messages not matched by a user_message event (Branch 222[0])", async () => {
     const lines = [
       sessionMeta({ cwd: "/work" }),
       turnCtx("gpt-5"),
-      // One real user_message event with text "hello"
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-08-01T10:00:02.000Z",
         payload: { type: "user_message", message: "hello" },
       }),
-      // response_item matching event → real, kept
       JSON.stringify({
         type: "response_item",
         timestamp: "2026-08-01T10:00:02.100Z",
         payload: { type: "message", role: "user", content: "hello" },
       }),
-      // response_item NOT matching any event → injected, removed
       JSON.stringify({
         type: "response_item",
         timestamp: "2026-08-01T10:00:02.200Z",
@@ -478,7 +414,6 @@ describe("filterInjectedUserMessages — injected context removal (Branches 220-
       sessionId: "injected-rm",
     });
     const userMsgs = session?.messages.filter((m) => m.role === "human");
-    // Only the real "hello" survives
     expect(userMsgs).toHaveLength(1);
     expect(userMsgs?.[0]?.text).toBe("hello");
   });
@@ -497,7 +432,6 @@ describe("filterInjectedUserMessages — injected context removal (Branches 220-
         timestamp: "2026-08-01T10:00:02.100Z",
         payload: { type: "message", role: "user", content: "question" },
       }),
-      // Injected context adds an extra response_item user message
       JSON.stringify({
         type: "response_item",
         timestamp: "2026-08-01T10:00:02.200Z",
@@ -512,7 +446,6 @@ describe("filterInjectedUserMessages — injected context removal (Branches 220-
     const session = await parseCodexRollout(lines, {
       sessionId: "user-count-norm",
     });
-    // emUserCount = 1 (the event), userMessageCount normalised to 1
     expect(session?.userMessages).toBe(1);
   });
 });

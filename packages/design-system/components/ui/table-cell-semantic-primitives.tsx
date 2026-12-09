@@ -18,10 +18,6 @@ import {
 import { cn } from "@closedloop-ai/design-system/lib/utils";
 import { FolderGit2Icon } from "lucide-react";
 
-/**
- * Named accessors, spelled alphabetically — so this object's iteration order is
- * NOT semantic order. Read `PRIORITY_VALUES_HIGHEST_FIRST` for that.
- */
 export const TablePriority = {
   High: "HIGH",
   Low: "LOW",

@@ -5,28 +5,16 @@ import { recordListenReconnect } from "../telemetry/spans";
 import { LISTEN_STATEMENT, type ListenOnlyClient } from "./listen-only-client";
 
 export type SignalListenerOptions = {
-  /** A new, unconnected client per attempt. */
   openClient: () => ListenOnlyClient;
-  /** Each `realtime_signal` notification's raw payload. */
   onSignal: (payload: string) => void;
-  /** Once LISTEN is in place; `resumed` when it replaces a lost listener. */
   onListening: (resumed: boolean) => void;
-  /** An established listener was lost; reconnection has begun. */
   onLost: (cause: string) => void;
-  /** Uniform in [0, 1). */
   random?: () => number;
   now?: () => number;
 };
 
 export type SignalListener = { stop(): Promise<void> };
 
-/**
- * PLN-2105 step 1 and decision 1: every instance holds one dedicated
- * connection running `LISTEN realtime_signal`. Losing it (`error` or `end`)
- * reports the loss, then reconnects with jittered exponential backoff and
- * runs LISTEN again; the caller resyncs its channels when `onListening`
- * reports `resumed`, because notifications sent in the gap are gone.
- */
 export function startSignalListener(
   options: SignalListenerOptions
 ): SignalListener {
@@ -54,8 +42,6 @@ export function startSignalListener(
     client.end().catch(() => undefined);
     if (listening === client) {
       listening = undefined;
-      // A backend that accepts LISTEN and then drops it keeps backing off, so
-      // a flapping connection cannot resync every socket several times a second.
       if (now() - listeningSince >= LISTEN_STABLE_MS) {
         backoff = 0;
       }
@@ -156,7 +142,6 @@ export function reconnectDelayMs(
 
 export const RECONNECT_BASE_MS = 250;
 export const RECONNECT_CAP_MS = 10_000;
-/** How long a listener must hold before its loss restarts the backoff. */
 export const LISTEN_STABLE_MS = 30_000;
 
 export const LISTEN_CONNECTION_ENDED = "connection_ended";

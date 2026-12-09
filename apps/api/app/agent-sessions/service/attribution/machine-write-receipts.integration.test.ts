@@ -1,11 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Writes made outside the Closedloop MCP"): an
- * API-key write with no artifact target records a receipt named for what it
- * wrote. The backfill binds nothing to it and makes no evidence from it, and
- * the comparison report counts it with the other API-key writes, by route.
- * The receipts come from the real routes, so the route each one is counted
- * under is the one the recorder stamped.
- */
 import {
   OperationKind,
   OperationReceiptOutcome,
@@ -134,7 +126,6 @@ function postGridPreference() {
   );
 }
 
-/** A committed receipt for a write that targets no artifact. */
 function machineReceipt(operationKind: OperationKind, route: string) {
   return {
     operationKind,

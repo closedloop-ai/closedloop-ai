@@ -1,10 +1,3 @@
-/**
- * FEA-3425: the shared session-only cloud-credential policy. Behavioral
- * coverage of each consumer lane lives with that lane's tests (components
- * client, trace-comment CRUD, parent-session post); this file pins the policy
- * itself so the "session token, thrown-read-is-no-session" rule has exactly one
- * owner. Session-only since PLN-1437 Phase 4a (the static-key fallback is gone).
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { resolveDesktopCloudCredential } from "../src/main/auth/desktop-cloud-credential.js";

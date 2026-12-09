@@ -1,10 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): the evidence-link writer reads
- * `attribution-evidence-policy` for the session's organization, a company
- * group flag, so every member's sessions and every reader in the organization
- * get the same answer. Links written while the flag was on stay when it is
- * turned off.
- */
 import {
   AttributionRelationshipKind,
   OperationEvidenceOutcome,
@@ -68,8 +61,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       flag.onClerkOrganizationIds.add(fixture.clerkOrganizationId);
       await writeLinks(fixture);
       flag.onClerkOrganizationIds.clear();
-      // The organization's answer is memoized for a TTL; turning the flag
-      // off takes effect once it lapses.
       clearAttributionEvidenceGateMemo();
       await withDb((db) =>
         db.agentSessionOperationEvidence.deleteMany({

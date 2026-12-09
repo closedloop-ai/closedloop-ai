@@ -1,11 +1,3 @@
-/**
- * Hand-written declarations for the perf-qa dataset-prep CLI (a plain-JS
- * `.mjs` so it runs without a build step), added when ISS-5142 brought
- * `test/**` under typecheck. Keep in sync with the implementation's exported
- * signatures — `test/profiling-prepare-dataset.test.ts` exercises every one of
- * these at runtime, so a drifted shape fails there before it can mislead the
- * compiler for long.
- */
 type SpawnProbeResult = {
   status: number | null;
   error?: Error;
@@ -29,13 +21,8 @@ export function toSandboxSettings(
   settings: Record<string, unknown>
 ): Record<string, unknown>;
 
-/** Returns the snapshot's size in bytes. */
 export function snapshotDatabase(sourceDb: string, targetDb: string): number;
 
-/**
- * Session population of a prepared snapshot. `null` on either field means the
- * value could not be read — deliberately distinct from a count of zero.
- */
 export type SessionStats = {
   sessionCount: number | null;
   newestLastActivityAt: string | null;
@@ -43,14 +30,12 @@ export type SessionStats = {
 
 export function readSessionStats(dbPath: string): SessionStats;
 
-/** Returns the number of transcript files copied. */
 export function copyTranscripts(
   sourceClaudeHome: string,
   sandboxClaudeHome: string,
   limit: number
 ): number;
 
-/** `null` means "could not probe", deliberately distinct from `false`. */
 export function isDesktopRunning(
   runProbe?: () => SpawnProbeResult
 ): boolean | null;

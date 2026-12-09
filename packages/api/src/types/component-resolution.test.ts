@@ -1,10 +1,3 @@
-/**
- * FEA-3704: regression coverage for the shared resolution DISPLAY model. Locks
- * the honest state derivation the AC enumerates: resolved/unresolved transitions,
- * definition-hash changes (stale), unknown normalizer contract (contract
- * mismatch), unavailable (inaccessible vs missing kept distinct upstream but both
- * honest), malformed, and older-client optional-field compatibility.
- */
 import { describe, expect, it } from "vitest";
 import { NORMALIZER_CONTRACT_VERSION } from "../definition-fingerprint.js";
 import { ComponentResolvedState } from "./agent-component.js";
@@ -85,8 +78,6 @@ describe("deriveResolutionDisplay", () => {
       deriveResolutionDisplay({
         resolvedState: ComponentResolvedState.Resolved,
         normalizerContractVersion: NORMALIZER_CONTRACT_VERSION + 1,
-        // Even with a hash mismatch present, the unknown contract wins — the
-        // fingerprint can't be trusted for the comparison.
         observedDefinitionHash: "aaa",
         currentDefinitionHash: "bbb",
       })
@@ -94,7 +85,6 @@ describe("deriveResolutionDisplay", () => {
   });
 
   it("does NOT upgrade a non-resolved raw state via fingerprint inputs", () => {
-    // A missing row with fingerprint noise stays unavailable, not stale/resolved.
     expect(
       deriveResolutionDisplay({
         resolvedState: ComponentResolvedState.Missing,
@@ -106,13 +96,11 @@ describe("deriveResolutionDisplay", () => {
   });
 
   it("older-client optional-field compat: resolved with NO fingerprint fields stays resolved", () => {
-    // An older desktop client omits observed/current hash + contract version.
     expect(
       deriveResolutionDisplay({
         resolvedState: ComponentResolvedState.Resolved,
       })
     ).toBe(ComponentResolutionDisplayState.Resolved);
-    // A partial fingerprint (only one hash) is not enough to claim stale.
     expect(
       deriveResolutionDisplay({
         resolvedState: ComponentResolvedState.Resolved,
@@ -140,11 +128,6 @@ describe("labels", () => {
   });
 
   it("every display state has a UNIQUE visible label (no two states collapse)", () => {
-    // The disambiguation this model exists to protect is only real if the labels
-    // are pairwise distinct across the WHOLE display-state set. A regression that
-    // relabeled e.g. Unresolved → "Resolved" would let the honest "unresolved"
-    // and the honest "resolved" render identical text; that must fail HERE, at
-    // the SSOT, not silently pass a component test that reads the same map.
     const states = Object.values(ComponentResolutionDisplayState);
     const labels = states.map((s) => COMPONENT_RESOLUTION_LABELS[s].label);
     expect(new Set(labels).size).toBe(states.length);

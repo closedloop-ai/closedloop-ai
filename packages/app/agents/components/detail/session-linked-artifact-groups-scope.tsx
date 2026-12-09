@@ -1,7 +1,5 @@
 "use client";
 
-// Sessions -> documents: the documents slice owns the resolved-links read and
-// the one reader both Details hosts share (PLN-2175).
 import {
   type LinkedArtifactGroupsRender,
   ResolvedLinkedArtifactGroupsScope,
@@ -14,6 +12,7 @@ import { useAgentSessionsDataSourceOptional } from "../../data-source/provider";
 import {
   type SessionLinkedArtifactHosts,
   sessionLinkedArtifactGroups,
+  sessionLocalLinkedArtifactGroups,
 } from "./session-linked-artifact-groups";
 
 /**
@@ -21,7 +20,7 @@ import {
  * Session artifact's UUID on the cloud read (`projections.ts` serves
  * `record.artifactId`), which `/artifact-links/resolved` accepts. The read runs
  * only under the cloud Sessions source, the shape `SessionShellCustomFieldRows`
- * uses.
+ * uses; any other read draws the table from the session payload (ISS-13145).
  */
 export function SessionLinkedArtifactGroupsScope({
   children,
@@ -41,6 +40,7 @@ export function SessionLinkedArtifactGroupsScope({
   return (
     <ResolvedLinkedArtifactGroupsScope
       artifactId={hosts.session.id}
+      fallbackGroups={() => sessionLocalLinkedArtifactGroups(hosts)}
       readsCloud={readsCloud}
       toGroups={(links) => sessionLinkedArtifactGroups(hosts, links)}
     >

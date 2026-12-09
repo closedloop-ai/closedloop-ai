@@ -14,12 +14,6 @@ import {
   toBranchCostContribution,
 } from "./branch-cost-evidence";
 
-// ISS-9713 branch coverage for the pure cost-evidence projection helpers.
-// branch-cost-evidence-null-cost.test.ts already covers the lifetime-cost
-// null/malformed distinction; this file targets the persisted-cost-summary
-// classification tree in `toBranchCostContribution` and the remaining
-// `applyCloudLifetimeCoverage` branches that suite never reaches.
-
 function event(
   overrides: Partial<CloudCostEvidenceEvent> = {}
 ): CloudCostEvidenceEvent {
@@ -42,9 +36,6 @@ function event(
 
 describe("applyCloudLifetimeCoverage token-totals parameter", () => {
   it("uses an explicitly supplied token-totals map instead of deriving one from events", () => {
-    // fallbackSubtotalUsd makes this contribution report a subtotal, so
-    // hasEventSubtotal is true and the early-return path is genuinely gated
-    // on tokensMatch — the branch this test targets.
     const contributions: BranchCostEvidenceContribution[] = [
       { fallbackSubtotalUsd: 1.5 },
     ];
@@ -59,12 +50,6 @@ describe("applyCloudLifetimeCoverage token-totals parameter", () => {
         cacheWriteTokens: 0,
       },
     ];
-    // Deliberately wrong: accumulateCloudEventTokenTotals(events) would derive
-    // 15n for "s1" from the event above (which matches the session's own
-    // lifetime total and would take the early-return "fully reconciled"
-    // path). This explicit map instead claims 999n, forcing a mismatch the
-    // derived default would not have produced — proving the parameter is used
-    // rather than silently recomputed.
     const wrongTotals = new Map([["s1", 999n]]);
 
     applyCloudLifetimeCoverage(sessions, events, contributions, wrongTotals);
@@ -92,8 +77,6 @@ describe("applyCloudLifetimeCoverage out-of-range contribution index", () => {
       applyCloudLifetimeCoverage(sessions, events, contributions)
     ).not.toThrow();
 
-    // markCoverageIncomplete silently skips the missing slot rather than
-    // throwing on the hole; the mismatch still surfaces via a pushed fallback.
     expect(contributions).toHaveLength(1);
     expect(contributions[0].coverageIncomplete).toBe(true);
   });

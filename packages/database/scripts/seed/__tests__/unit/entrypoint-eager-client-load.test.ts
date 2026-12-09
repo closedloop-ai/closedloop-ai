@@ -1,17 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// Dedicated regression guard for the 2026-06-05 api-stage deploy failure: the
-// seed entrypoint's CLI-parse + production-guard path MUST NOT import the
-// generated Prisma client. The client is mocked to throw on import; a malformed
-// invocation must still be rejected by the guard with its reason. If any
-// guard-path module (seed.ts, cli.ts, profiles.ts, …) re-adds a static
-// value-import of the client, importing seed.ts throws here and this test fails
-// — catching exactly the silent regression tamsinb flagged in review.
-//
-// This file deliberately does NOT statically import cli.ts/profiles.ts, so they
-// load fresh under the throwing client mock (vitest caches a module's mocked
-// result once loaded, which would otherwise mask a guard-path regression).
-
 const runSeed = vi.fn();
 
 vi.mock("../../../../generated/client", () => {

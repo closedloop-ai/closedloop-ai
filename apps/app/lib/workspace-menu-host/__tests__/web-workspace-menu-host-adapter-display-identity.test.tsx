@@ -15,14 +15,6 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { withWebFeatureFlagProvider } from "@/__tests__/helpers/web-feature-flag-provider";
 
-/**
- * ISS-12135: which names the web workspace menu shows. A `just vibe-up` stack
- * names the seeded org and owner through the local-trusted display overrides,
- * every other local-trusted lane keeps the fixed defaults, and a Clerk session
- * shows the product's own record of the active org (the seeded Vercel preview
- * binds a real Clerk org to the seeded org row without renaming it).
- */
-
 type ClerkOrganization = {
   id: string;
   name: string;
@@ -81,6 +73,9 @@ vi.mock("../use-active-organization-record-name", () => ({
   },
 }));
 
+vi.mock("@repo/app/onboarding/hooks/use-desktop-presence", () => ({
+  useDesktopAppPresence: () => ({ loading: false, running: false }),
+}));
 vi.mock("@repo/app/desktop/hooks/use-electron-release", () => ({
   useLatestElectronRelease: () => ({
     isPending: false,

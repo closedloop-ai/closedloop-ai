@@ -16,25 +16,15 @@ export type BranchDefaultEligibilityCandidateRow = {
   hasLocalPublication?: boolean;
 };
 
-/**
- * One immutable eligibility result reused across a complete product read.
- *
- * Desktop holds no repository-default authority, so a non-empty snapshot is
- * never authoritative: every candidate that passes the local publication gate
- * is admitted, default branches included, and each cohort report discloses the
- * missing enrichment through `authoritative` and `coverageComplete` (ISS-10864).
- */
 export type BranchDefaultEligibilitySnapshot = {
   eligibleBranchIds: ReadonlySet<string>;
   denominatorEligibleBranchIds: ReadonlySet<string>;
   authoritative: boolean;
   coverageComplete: boolean;
   pullRequestCoverageComplete: boolean;
-  /** Main-process-only context for the cohort read that rejects this snapshot. */
   diagnostic?: BranchDefaultEligibilityDiagnostic;
 };
 
-/** Resolve Product membership, which requires local publication (ISS-8148). */
 export function resolveBranchProductEligibilitySnapshot(
   rows: readonly BranchDefaultEligibilityCandidateRow[]
 ): BranchDefaultEligibilitySnapshot {
@@ -64,7 +54,6 @@ export function resolveBranchProductEligibilitySnapshot(
   };
 }
 
-/** Filter keyed evidence with the exact snapshot resolved for its operation. */
 export function filterEligibleBranchRows<
   Row extends BranchDefaultEligibilityCandidateRow,
 >(rows: readonly Row[], snapshot: BranchDefaultEligibilitySnapshot): Row[] {
@@ -73,13 +62,6 @@ export function filterEligibleBranchRows<
   );
 }
 
-/**
- * Assert the read can carry a COHORT NUMBER, which is strictly more than the
- * list needs. `getSharedBranchUsage` is the one caller, and it publishes
- * concrete token and cost totals over the survivors, so the same cohort the KPI
- * band reports as Unavailable must not arrive somewhere else as a measured
- * total (whitlockk review).
- */
 export function assertBranchDefaultEligibilityCoverageComplete(
   snapshot: BranchDefaultEligibilitySnapshot
 ): void {
@@ -90,14 +72,12 @@ export function assertBranchDefaultEligibilityCoverageComplete(
   }
 }
 
-/** Whether every candidate selected into one requested cohort was decided. */
 export function isEligibilityCoverageCompleteForCohort(
   snapshot: BranchDefaultEligibilitySnapshot
 ): boolean {
   return snapshot.authoritative && snapshot.coverageComplete;
 }
 
-/** Return each eligible repository/branch key once in deterministic order. */
 export function eligibleBranchKeys(
   rows: readonly BranchDefaultEligibilityCandidateRow[],
   snapshot: BranchDefaultEligibilitySnapshot
@@ -105,7 +85,6 @@ export function eligibleBranchKeys(
   return uniqueCandidates(filterEligibleBranchRows(rows, snapshot));
 }
 
-/** Return the publication-gated divisor keys (ISS-8148: same gate as Product). */
 export function denominatorEligibleBranchKeys(
   snapshot: BranchDefaultEligibilitySnapshot
 ): BranchDefaultEligibilityCandidateRow[] {

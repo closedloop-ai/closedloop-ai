@@ -71,12 +71,6 @@ export const Empty: Story = {
   render: (args) => <WorkspaceStory args={args} />,
 };
 
-/**
- * Read {@link Loading}, {@link Unavailable}, and {@link Empty} together: three
- * states one heading has to keep apart. A read in flight leaves the count slot
- * to a skeleton and says "Loading comments…" once; only a failed read is
- * allowed to put the word "Unavailable" where a count normally sits (ISS-7370).
- */
 export const Loading: Story = {
   args: makeArgs({ comments: [], composerTarget: null, isLoading: true }),
   render: (args) => <WorkspaceStory args={args} />,
@@ -87,12 +81,6 @@ export const Unavailable: Story = {
   render: (args) => <WorkspaceStory args={args} />,
 };
 
-/**
- * The longer "Session Comments" title moves the skeleton's x position, and a
- * coverage note is the busiest that header row ever gets — "N shown" is the
- * widest thing the count slot holds, so this is where the skeleton's width has
- * to still read as the missing count rather than as a chip.
- */
 export const LoadingSessionsWithCoverageNote: Story = {
   args: makeArgs({
     activeTab: BranchCommentsTab.Sessions,
@@ -105,11 +93,6 @@ export const LoadingSessionsWithCoverageNote: Story = {
   render: (args) => <WorkspaceStory args={args} />,
 };
 
-/**
- * A refresh reloading over comments already on screen. Both flags are set and
- * neither is allowed to speak: the real count stays, no skeleton appears, and
- * the threads keep painting.
- */
 export const RefreshOverVisibleComments: Story = {
   args: makeArgs({ hasError: true, isLoading: true }),
   render: (args) => <WorkspaceStory args={args} />,

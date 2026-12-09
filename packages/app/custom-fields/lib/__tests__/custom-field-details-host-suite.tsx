@@ -16,13 +16,6 @@ import {
   customFieldDetailsRoutes,
 } from "./custom-field-details-host-routes";
 
-/**
- * ISS-12302 / PLN-2173 M3 and M4: the save triggers a Details host must
- * round-trip, run against the real host, its real data source and the real
- * write path, with only the transport faked. Shared so the Session and Branch
- * hosts are held to one list.
- */
-
 export function customFieldsSection(): HTMLElement {
   const section = document.querySelector<HTMLElement>(
     detailsTabGroupSelector(DetailsTabGroupId.CustomFields)
@@ -33,10 +26,6 @@ export function customFieldsSection(): HTMLElement {
   return section;
 }
 
-/**
- * The save triggers ISS-12302 decides, each round-tripped through `PUT
- * {entityPath}/custom-field-values/{fieldId}`.
- */
 export function describeCustomFieldDetailsSaveTriggers({
   entityPath,
   entityType,
@@ -50,6 +39,10 @@ export function describeCustomFieldDetailsSaveTriggers({
 }) {
   const valuePath = (fieldId: string) =>
     `${entityPath}/custom-field-values/${fieldId}`;
+  // The champion choice cell names its trigger for the field, the row and the
+  // value it holds: "Set ..." while empty, "Edit ..., currently ..." once set.
+  const labelsTrigger = `Set Labels for ${itemLabel}`;
+  const severityTrigger = `Edit Severity for ${itemLabel}, currently High`;
 
   function setup(refuse?: CustomFieldWithOptions) {
     const { definitions, labels, values } =
@@ -83,7 +76,7 @@ export function describeCustomFieldDetailsSaveTriggers({
       }
       expect(
         within(section).getByRole("button", {
-          name: `Edit Labels for ${itemLabel}`,
+          name: labelsTrigger,
         })
       ).toBeInTheDocument();
       expect(api.requests).toContainEqual({
@@ -162,8 +155,6 @@ export function describeCustomFieldDetailsSaveTriggers({
       await userEvent.keyboard("{Escape}");
       expect(input).toHaveValue("high");
       await userEvent.tab();
-      // A later write is the barrier: once it has landed, a write the Escape
-      // and its blur had made would have landed before it.
       const notes = await textbox("Notes");
       await userEvent.type(notes, "after");
       await userEvent.tab();
@@ -189,7 +180,7 @@ export function describeCustomFieldDetailsSaveTriggers({
 
       await userEvent.click(
         await screen.findByRole("button", {
-          name: `Edit Severity for ${itemLabel}`,
+          name: severityTrigger,
         })
       );
       await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
@@ -215,7 +206,7 @@ export function describeCustomFieldDetailsSaveTriggers({
 
       await userEvent.click(
         await screen.findByRole("button", {
-          name: `Edit Labels for ${itemLabel}`,
+          name: labelsTrigger,
         })
       );
       await userEvent.click(
@@ -254,7 +245,7 @@ export function describeCustomFieldDetailsSaveTriggers({
 
       await userEvent.click(
         await screen.findByRole("button", {
-          name: `Edit Severity for ${itemLabel}`,
+          name: severityTrigger,
         })
       );
       await userEvent.click(
@@ -279,14 +270,13 @@ export function describeCustomFieldDetailsSaveTriggers({
 
       await userEvent.click(
         await screen.findByRole("button", {
-          name: `Edit Labels for ${itemLabel}`,
+          name: labelsTrigger,
         })
       );
       await userEvent.click(
         screen.getByRole("menuitemcheckbox", { name: "Alpha" })
       );
 
-      // Optimistic while the write is in flight.
       await waitFor(() =>
         expect(
           screen.getByRole("menuitemcheckbox", { name: "Alpha" })

@@ -70,7 +70,6 @@ type ListDesktopReleasePage = (
 ) => Promise<DesktopRelease[]>;
 
 const GitHubReleasePageSize = 100;
-/** The rolling channels that legitimately appear in the release list untagged. */
 const MutableDesktopReleaseChannels: ReadonlySet<string> = new Set<string>([
   DesktopReleaseChannel,
   DesktopReleaseCandidateChannel,
@@ -87,10 +86,6 @@ export type DesktopReleaseAssetRedirectResponse = {
   headers: Record<string, string | number | string[] | undefined>;
 };
 
-/**
- * Fetches the latest complete Desktop release from the Desktop-specific
- * closedloop-ai feed contract. Repo-global latest releases are ignored.
- */
 export async function getLatestElectronRelease(): Promise<ElectronReleaseInfo | null> {
   try {
     const octokit = await getAuthenticatedOctokit();
@@ -139,16 +134,6 @@ export async function getLatestElectronRelease(): Promise<ElectronReleaseInfo | 
   }
 }
 
-/**
- * Fetches the raw Electron updater feed from the first mutable Desktop channel
- * that has one, in the given preference order.
- *
- * `channels` is required and never defaulted (ISS-9165): the channels differ
- * only in which build they carry, so a caller that forgot the argument would be
- * served a real feed for the wrong ring and nothing downstream could tell. The
- * order comes from `desktopReleaseChannelsForRing`, which is what keeps the
- * fallback one-way.
- */
 export async function getLatestElectronUpdaterFeed(
   channels: readonly DesktopReleaseChannelName[],
   metadataAssetName: DesktopUpdaterMetadataAssetName = DesktopReleaseUpdaterMetadataAssetName
@@ -208,10 +193,6 @@ async function loadUpdaterFeedForChannel(
   );
 }
 
-/**
- * Resolves the short-lived GitHub object redirect for an updater ZIP or, since
- * ISS-10424, that ZIP's blockmap.
- */
 export async function getElectronUpdaterAssetRedirectUrl(
   assetName: string,
   channels: readonly DesktopReleaseChannelName[]
@@ -370,8 +351,6 @@ export async function resolveElectronUpdaterAssetRedirectUrl(
     );
   }
 
-  // A blockmap is served from wherever its ZIP is, so every decision below is
-  // taken on the ZIP's name and only the final asset lookup uses `assetName`.
   const zipAssetName = getDesktopReleaseUpdaterZipAssetNameForAsset(assetName);
   if (release === null || release.draft || zipAssetName === null) {
     return null;
@@ -406,10 +385,6 @@ export async function resolveElectronUpdaterAssetRedirectUrl(
   );
 }
 
-/**
- * Pages through repo releases until the Desktop-specific release contract is
- * found, so unrelated closedloop-ai releases cannot hide Desktop downloads.
- */
 export async function selectLatestDesktopReleaseFromPages(
   listReleasePage: ListDesktopReleasePage,
   loadReleaseAssetText: LoadReleaseAssetText
@@ -433,10 +408,6 @@ export async function selectLatestDesktopReleaseFromPages(
   }
 }
 
-/**
- * Selects the first complete Desktop release from a GitHub release list.
- * A release with no Desktop metadata is treated as a non-Desktop release.
- */
 export async function selectLatestDesktopRelease(
   releases: DesktopRelease[],
   loadReleaseAssetText: LoadReleaseAssetText
@@ -451,13 +422,6 @@ export async function selectLatestDesktopRelease(
     }
 
     if (!isVersionedDesktopReleaseTag(release.tagName)) {
-      // This is the whole reason a candidate carries no versioned release
-      // (ISS-9165): `desktop-candidate` sits in this list carrying complete
-      // metadata, and is skipped here, so the download page can only ever offer
-      // a PROMOTED build. Debug rather than warn for the two rolling channels —
-      // both are expected members of the list and this route is polled, so
-      // warning on them would be noise on every request. An unversioned tag that
-      // is neither still warns.
       const skipMessage =
         "[github/electron-release] Skipping non-versioned Desktop release feed";
       if (MutableDesktopReleaseChannels.has(release.tagName)) {
@@ -472,8 +436,6 @@ export async function selectLatestDesktopRelease(
       log.warn("[github/electron-release] Desktop release is draft", {
         tag: release.tagName,
       });
-      // Fail closed rather than falling back to an older release while the
-      // latest Desktop release may still be publishing.
       return null;
     }
 
@@ -486,8 +448,6 @@ export async function selectLatestDesktopRelease(
       log.warn("[github/electron-release] Desktop release metadata malformed", {
         tag: release.tagName,
       });
-      // Malformed metadata on the newest Desktop release is treated as a broken
-      // release contract, not permission to surface an older installer.
       return null;
     }
 
@@ -496,8 +456,6 @@ export async function selectLatestDesktopRelease(
         tag: release.tagName,
         assets: release.assets.map((asset) => asset.name),
       });
-      // Incomplete assets can mean a publish is mid-flight; keep clients from
-      // silently downgrading to a stale release.
       return null;
     }
 
@@ -511,9 +469,6 @@ export async function selectLatestDesktopRelease(
   return null;
 }
 
-/**
- * Parses and validates the Desktop release metadata asset.
- */
 export function parseDesktopReleaseMetadata(
   metadataText: string
 ): DesktopReleaseMetadata | null {
@@ -542,12 +497,6 @@ function isCompleteDesktopRelease(
     return false;
   }
 
-  // Accept both the current "Closedloop-*" asset names and the pre-rename
-  // "ClosedLoop-*" names during the brand-rename transition (FEA-2101). Without
-  // this, the still-published legacy release on `desktop-latest` fails the
-  // completeness check the moment this server code deploys — dropping the whole
-  // release so existing installs cannot update or download until the next
-  // desktop release publishes. Reverted to the current name only in FEA-2107.
   if (
     !isAcceptedDesktopReleaseDmgAssetName(metadata.assets.dmg, metadata.version)
   ) {
@@ -578,8 +527,6 @@ function isCompleteDesktopRelease(
     return false;
   }
 
-  // Shared with the release preflight's completeness check — see the helper's
-  // doc comment for why downloadUrl may legitimately point at another repo.
   return isDesktopReleaseDownloadUrlForRelease(
     metadata.downloadUrl,
     dmgAsset.browserDownloadUrl,
@@ -892,14 +839,6 @@ function isLinuxOnlyDesktopArchive(
   ].every((name) => findAsset(release.assets, name) !== undefined);
 }
 
-/**
- * ISS-12173: a publish deletes the live feed and then renames the staged one
- * over it. Between the two only the staged copy exists, and a read that listed
- * the live feed can find it deleted; the staged asset keeps its id through the
- * rename, so it answers in both cases. A listing taken before the staged
- * upload holds only the live id, so a 404 on the last listed feed re-lists the
- * channel once and reads from that.
- */
 async function loadChannelFeedText(
   release: DesktopRelease,
   loadReleaseAssetText: LoadReleaseAssetText,
@@ -939,24 +878,6 @@ async function loadChannelFeedText(
   return null;
 }
 
-/**
- * ISS-12175: each GitHub call the updater feed makes is retried once,
- * immediately, on a 5xx; a 4xx is GitHub's answer and is rethrown.
- * @octokit/request 10 raises a network failure as status 500.
- *
- * Basis, Datadog APM `service:cl-api env:prod @http.host:api.github.com`,
- * 2026-09-09 to 10-08: 46 calls answered 5xx, and none was followed by another
- * 5xx before GitHub next succeeded. The 12 on the calls this feed makes
- * (release asset, installation lookup) were each followed by a 200 from the
- * same URL. 8 of the 46 saw a success within 0.3 s, so nothing measured
- * supports waiting before the retry, or retrying twice.
- *
- * Bounds: the slowest failed feed call took 48.3 s (installation lookup 503,
- * 2026-10-03) and a served feed is 1.8 s at p99 (27,925 requests, 30 days), so
- * a failure plus its retry is about 50 s. That fits electron-updater 6.8.7's
- * 60 s request timeout (builder-util-runtime 9.6.2 `httpExecutor.js`) and the
- * route's 300 s limit (api-prod `functionTimeout`).
- */
 async function retryOnGitHubServerError<T>(read: () => Promise<T>): Promise<T> {
   try {
     return await read();

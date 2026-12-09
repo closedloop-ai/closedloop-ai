@@ -1,11 +1,3 @@
-/**
- * @file dashboard-skill-sql-coverage.test.ts
- * @description ISS-8730 coverage for `src/main/database/dashboard-skill-sql.ts`
- * — the `SKILL_SUMMARY_SQL` read behind `getSkills`. Pins CURRENT behavior of
- * the exported constant and the `SqliteSkillRow` shape it produces; no
- * internal helper (`skillDataTextExpr`, `sqlNonEmptyText`) is exported, so
- * they are exercised only through the public query.
- */
 import assert from "node:assert/strict";
 import { afterAll, test } from "vitest";
 import {
@@ -15,15 +7,9 @@ import {
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
 
-// Same mixed-format trio `component-usage-invoked-at-mixed-format.test.ts`
-// pins for the usage rollup — reused here (not imported, that file's
-// constants are private) to prove this query's independent wiring of the
-// same canonical-ranking helper.
-const OFFSET_FORM_LATEST = "2026-06-22T09:00:00-05:30"; // 14:30Z, true latest
-const WHOLE_SECOND_EARLIEST = "2026-06-22T10:00:00Z"; // 10:00Z, true earliest
+const OFFSET_FORM_LATEST = "2026-06-22T09:00:00-05:30";
+const WHOLE_SECOND_EARLIEST = "2026-06-22T10:00:00Z";
 const SUBSECOND_MIDDLE = "2026-06-22T10:00:00.500Z";
-// SQLite cannot parse this BASIC-format offset, so it never canonicalizes and
-// drops its whole group back to the raw byte-wise MAX.
 const UNPARSEABLE_OFFSET = "2026-06-22T21:00:00.000+0530";
 
 const openStores: Array<() => Promise<void>> = [];
@@ -259,7 +245,6 @@ test("groups by (harness, name), counting invocations and picking last_used_at f
   const row = byNameAndHarness(rows, "recency-skill", "unknown");
   assert.ok(row);
   assert.equal(row?.invocation_count, 3);
-  // Bare column beside MAX(last_used_sort): the RAW text of the winning row.
   assert.equal(row?.last_used_at, OFFSET_FORM_LATEST);
 });
 
@@ -298,8 +283,6 @@ test("one un-canonicalizable event drops its (harness, name) group back to the r
   const rows = await runSkillSummary(prisma);
   const row = byNameAndHarness(rows, "dissent-skill", "unknown");
   assert.ok(row);
-  // Byte-wise winner among all four RAW strings — the pre-canonicalization
-  // expression, verbatim, because one operand could not be canonicalized.
   assert.equal(row?.last_used_at, UNPARSEABLE_OFFSET);
   assert.equal(row?.description, "desc-for-unparseable");
 });

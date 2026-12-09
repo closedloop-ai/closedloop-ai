@@ -5,11 +5,8 @@ import { isRecord } from "../scripts/collector-codegen-common";
 import { CollectorTailSamplingPath } from "../scripts/generate-collector-tail-sampling";
 
 export type VerificationEndpoints = {
-  /** OTLP/HTTP receiver port (container-internal). */
   readonly otlpHttpPort: number;
-  /** Prometheus internal-telemetry port (container-internal). */
   readonly metricsPort: number;
-  /** Absolute container path the file exporter writes retained traces to. */
   readonly exportFilePath: string;
 };
 
@@ -19,12 +16,6 @@ export const DEFAULT_VERIFICATION_ENDPOINTS: VerificationEndpoints = {
   exportFilePath: "/output/traces.json",
 };
 
-/**
- * Flush cadence pinned on the `file` exporter. otelcol's default is a full
- * second of buffering, which the runner would have to out-wait blindly; pinning
- * it here is what makes the runner's settle window a multiple of a value we set
- * rather than of an unstated collector default (ISS-9913).
- */
 export const VERIFICATION_EXPORT_FLUSH_INTERVAL_MS = 100;
 
 function readCommittedFragment(): string {
@@ -35,7 +26,6 @@ function readCommittedFragment(): string {
   return readFileSync(fileURLToPath(fragmentUrl), "utf-8");
 }
 
-/** Extract the `tail_sampling` processor block from a committed fragment source. */
 export function parseTailSamplingProcessor(
   fragmentSource: string
 ): Record<string, unknown> {
@@ -49,10 +39,6 @@ export function parseTailSamplingProcessor(
   return block;
 }
 
-/**
- * Render the full verification collector config as YAML. Pure in its inputs
- * (fragment source + endpoints) so it is unit-testable without disk.
- */
 export function renderVerificationCollectorConfig(
   fragmentSource: string,
   endpoints: VerificationEndpoints = DEFAULT_VERIFICATION_ENDPOINTS
@@ -79,8 +65,6 @@ export function renderVerificationCollectorConfig(
     service: {
       telemetry: {
         metrics: {
-          // Prometheus pull endpoint exposing the collector's own internal
-          // metrics, including otelcol_processor_tail_sampling_* counters.
           readers: [
             {
               pull: {
@@ -108,7 +92,6 @@ export function renderVerificationCollectorConfig(
   return YAML.stringify(config, { indent: 2 });
 }
 
-/** Convenience: render the config from the committed fragment on disk. */
 export function buildVerificationCollectorConfig(
   endpoints: VerificationEndpoints = DEFAULT_VERIFICATION_ENDPOINTS
 ): string {

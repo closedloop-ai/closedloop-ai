@@ -1,30 +1,3 @@
-/**
- * @file activity-metrics-started-day-axis.test.ts
- * @description ISS-6760 — `session_activity_metrics.started_day` is STORAGE-ONLY
- * and must never be offered as a day/group-by axis.
- *
- * The column copies `session_analytics.started_day` forward, and that is a
- * stored UTC day FEA-2430 declared storage-only: "any future DISPLAY read must
- * re-bucket from the raw timestamp with strftime(..., 'localtime') ... never
- * read this column" (session-analytics-rollup.ts). Every other desktop Insights
- * day series buckets in the user's LOCAL calendar (the timezone contract in
- * local-insights.ts, via `localDay()` in db-helpers.ts), so a coverage-over-time
- * chart grouped on the copy would put non-UTC users' activity on the wrong day.
- * That is not hypothetical: FEA-2999 had to rewrite exactly this read in
- * optimization-analytics-queries.ts. Migration 0060 dropped the copy's index so
- * nothing here reads as an endorsement of a UTC axis.
- *
- * Asserted over indexed COLUMNS rather than index NAMES, so a re-add under a
- * different name (Prisma's default `session_activity_metrics_started_day_idx`
- * from a bare `@@index([startedDay])`) fails this too. The column itself is
- * asserted to survive and stay WRITTEN: dropping it would put the bare name
- * `started_day` into the migration runner's `laterDroppedColumns` heal set,
- * where two surviving columns still use it (`session_analytics`,
- * `agent_component_session_usage`) — see 0060's note.
- *
- * Lives in its own file because `activity-metrics.test.ts` is at 962 lines and
- * the repo ceiling is 1,000 (cf. activity-metrics-unrepresentable-span.test.ts).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -35,7 +8,6 @@ import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
 const NOW = "2026-07-01T12:00:00.000Z";
 const SESSION_ID = "s-iss6760-day-axis";
-/** The UTC day the rollup derives from NOW — what the storage-only copy holds. */
 const STARTED_DAY = "2026-07-01";
 
 test("ISS-6760: started_day is stored but carries no index, on any name", async () => {
@@ -68,12 +40,8 @@ test("ISS-6760: started_day is stored but carries no index, on any name", async 
       false,
       "an index on started_day reads as an endorsement of a UTC group-by axis"
     );
-    // The surviving harness index proves the probes above see this table's real
-    // indexes, so the absence assertion cannot pass on an empty result.
     assert.ok(indexedColumns.includes("harness"));
 
-    // The column stays, and stays WRITTEN — it is storage, not an axis, so it
-    // must still hold the rollup's UTC day rather than quietly becoming NULL.
     await db.run(
       `INSERT INTO sessions (id, name, status, started_at, updated_at, last_activity_at, harness, user_id, organization_id)
        VALUES ($1, $1, 'completed', $2, $2, $2, 'claude_code', 'user-1', NULL)`,

@@ -28,9 +28,6 @@ describe("attachHttpServerErrorLogging", () => {
       code: "ECONNRESET",
     });
 
-    // Baseline: EventEmitter re-throws an "error" with no listener registered.
-    // This is the production failure mode the listener exists to prevent, so
-    // asserting it here keeps the test below from passing vacuously.
     expect(() => server.emit("error", failure)).toThrow("read ECONNRESET");
 
     attachHttpServerErrorLogging(server as unknown as HttpServer);

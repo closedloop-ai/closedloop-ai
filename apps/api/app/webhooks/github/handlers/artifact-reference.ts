@@ -4,11 +4,6 @@ import {
   parseArtifactReferences,
 } from "@repo/github/artifact-reference-parser";
 
-/**
- * Pick the reference that owns PR/branch linkage. Plans win because they
- * semantically produce implementation PRs; otherwise the first feature ref is
- * the branch owner.
- */
 export function pickPrimaryArtifactReference(
   refs: ArtifactReference[]
 ): ArtifactReference | undefined {
@@ -21,10 +16,6 @@ export function pickPrimaryArtifactReference(
   return refs.find((ref) => ref.docType === DocumentType.Feature);
 }
 
-/**
- * The reference a pull request's title and body name for linkage, or
- * undefined when they name none, in which case the delivery links nothing.
- */
 export function pickPullRequestArtifactReference(pullRequest: {
   title?: string | null;
   body?: string | null;

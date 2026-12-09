@@ -19,7 +19,6 @@ import type { BranchContributorEvidence } from "./collaborator-source-evidence";
 
 type PlatformComment = { authorId: string };
 
-/** Platform comment row shape selected by the page-wide identity read. */
 export type PagePlatformComment = PlatformComment & {
   createdAt: Date;
   id: string;
@@ -43,7 +42,6 @@ type GitHubComment = {
   } | null;
 };
 
-/** Stored people and acquisition gaps; a canonical proof cannot erase read caps. */
 export type BranchCommentEvidence = {
   branchComments: PlatformComment[];
   sessionComments: PlatformComment[];
@@ -51,7 +49,6 @@ export type BranchCommentEvidence = {
   branchCapped: boolean;
   sessionCapped: boolean;
   githubCapped: boolean;
-  /** The reader's per-PR lane proof (`pull-request-comment-proof-sql.ts`). */
   pullRequestAvailability: BranchIdentityAvailability;
 };
 
@@ -64,7 +61,6 @@ export type NativeUser = {
   avatarUrl: string | null;
 };
 
-/** Merge existing comment and Owner evidence with PR authors and pushers. */
 export function projectBranchCollaborators(input: {
   associatedPullRequestCount: number;
   ownerIdentity: BranchOwnerIdentity;
@@ -183,7 +179,7 @@ function githubCandidates(
   });
 }
 
-function reconcileVerifiedProviderIdentity(
+export function reconcileVerifiedProviderIdentity(
   candidate: BranchPersonCandidate,
   verifiedUserIds: ReadonlyMap<string, string>
 ): BranchPersonCandidate {
@@ -195,7 +191,6 @@ function reconcileVerifiedProviderIdentity(
   return userId ? { ...candidate, person: { ...person, userId } } : candidate;
 }
 
-/** Acquisition proof never overrides a capped read or an unresolved comment identity. */
 function pullRequestCommentAvailability(
   associatedPullRequestCount: number,
   evidence: BranchCommentEvidence | undefined,

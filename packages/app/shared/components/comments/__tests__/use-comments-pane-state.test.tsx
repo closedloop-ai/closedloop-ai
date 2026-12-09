@@ -11,7 +11,6 @@ import {
 
 const SESSION = CommentsPaneOpenKey.Session;
 
-/** A pane's view of the state, ending its transient on unmount as the panes do. */
 function usePane(key: CommentsPaneOpenKey, identity: string | null = "a") {
   useEndCommentsPaneTransient(key, identity);
   return useCommentsPaneVisibility(key);

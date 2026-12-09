@@ -1,18 +1,3 @@
-/**
- * The per-item status batch behind `POST /documents/batch-update-status/v2`
- * (ISS-9464), with the database faked the way the v1 service suite fakes it.
- *
- * What is proved here is the half v1 cannot have: that one bad id no longer
- * refuses the good ones, that each id is classified by the SAME collectors and
- * in the same precedence v1 applies its sets, and that the single `updateMany`
- * covers the eligible rows that actually move and nothing else. The row lock's
- * own statement is stubbed here, so it is pinned by
- * `batch-write-preconditions.test.ts`, which reads the SQL this service sends
- * alongside v1's.
- *
- * Request order is deliberately not asserted here — it is the route's contract,
- * restored by `orderBatchResults`, and pinned in that helper's own suite.
- */
 import {
   BATCH_ITEM_APPLIED_STATUS,
   BatchItemFailureCode,
@@ -25,14 +10,23 @@ import {
   statusOptionsForSubtype,
 } from "@repo/api/src/types/document";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
 
 const mocks = vi.hoisted(() => ({
+  resolveMapped: vi.fn(),
+  enqueueMapped: vi.fn(),
   artifactUpdateMany: vi.fn(),
   indexDocumentProjection: vi.fn(),
   queryRaw: vi.fn(),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
 }));
 
+vi.mock("@/app/integrations/github/issue-sync/status-mapping-service", () => ({
+  githubIssueStatusMappingService: {
+    resolveNativeBatch: mocks.resolveMapped,
+    enqueueResolvedNativeBatch: mocks.enqueueMapped,
+  },
+}));
 vi.mock("@repo/database", () => ({
   ArtifactType: { DOCUMENT: "DOCUMENT" },
   Prisma: {
@@ -70,7 +64,6 @@ function makeTx() {
   };
 }
 
-/** The locked read answers in id order, which is never the request order. */
 function lockedRows(
   rows: Array<{ id: string; status: string; subtype: string }>
 ) {
@@ -81,6 +74,12 @@ function lockedRows(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.resolveMapped.mockResolvedValue({
+    targets: [],
+    failures: new Map(),
+    writableStatuses: new Map(),
+  });
+  mocks.enqueueMapped.mockResolvedValue({ ok: true, value: undefined });
   const tx = makeTx();
   mocks.withDb.tx.mockImplementation((handler: (db: typeof tx) => unknown) =>
     handler(tx)
@@ -125,8 +124,6 @@ describe("documentStatusBatchItemService.batchUpdateStatus", () => {
       TARGET,
       ORG_ID,
       {
-        // The row that is BOTH invalid for its subtype and stale: v1 reports
-        // its invalid set first, and so must this.
         [INVALID_AND_STALE_ID]: DocumentStatus.Approved,
         [STALE_ID]: IssueStatus.Todo,
       }
@@ -191,6 +188,7 @@ describe("documentStatusBatchItemService.batchUpdateStatus", () => {
         id: { in: [ELIGIBLE_ID] },
         organizationId: ORG_ID,
         type: "DOCUMENT",
+        AND: [sourceVisibleArtifactWhere(ORG_ID)],
       },
     });
   });
@@ -254,4 +252,37 @@ describe("ISS-9486 ruling 2 — a row already at the target is never stale", () 
     });
     expect(result.changedIds).toEqual([]);
   });
+});
+
+it("preserves per-item mapping failures and queues the eligible subset once", async () => {
+  lockedRows([
+    {
+      id: ELIGIBLE_ID,
+      status: IssueStatus.Todo,
+      subtype: DocumentType.Feature,
+    },
+    { id: STALE_ID, status: IssueStatus.Todo, subtype: DocumentType.Feature },
+  ]);
+  mocks.resolveMapped.mockResolvedValue({
+    targets: [],
+    failures: new Map([[STALE_ID, 400]]),
+    writableStatuses: new Map(),
+  });
+  const result = await documentStatusBatchItemService.batchUpdateStatus(
+    [ELIGIBLE_ID, STALE_ID],
+    TARGET,
+    ORG_ID,
+    undefined,
+    "original-actor"
+  );
+  expect(result.resultsById.get(STALE_ID)).toMatchObject({
+    code: BatchItemFailureCode.GitHubStatusMappingUnavailable,
+  });
+  expect(result.changedIds).toEqual([ELIGIBLE_ID]);
+  expect(mocks.resolveMapped).toHaveBeenCalledTimes(1);
+  expect(mocks.enqueueMapped).toHaveBeenCalledWith(
+    ORG_ID,
+    "original-actor",
+    []
+  );
 });

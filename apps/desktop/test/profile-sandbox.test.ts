@@ -13,14 +13,6 @@ import {
 } from "../src/main/settings/api-key-store.js";
 import { SettingsStore } from "../src/main/settings/settings-store.js";
 
-/**
- * FEA-4005: the per-profile sandbox base directory. Covers the store round-trip
- * (persist on save, apply → global scope root, absent → global fallback), the
- * shared FEA-3641 risky-root rejection at this new edit point, and the IPC
- * re-seed side effect firing only when applying/saving a profile actually
- * changed the global sandbox.
- */
-
 const SAFE_SANDBOX = "/workspace/projects";
 const OTHER_SAFE_SANDBOX = "/workspace/other-repos";
 const GLOBAL_SANDBOX = "/workspace/global";
@@ -71,8 +63,7 @@ type IpcHandler = (event: unknown, payload?: unknown) => unknown;
 
 function registerHandlers(
   settingsStore: SettingsStore,
-  apiKeyStore: ApiKeyStore,
-  seededSandboxes: string[]
+  apiKeyStore: ApiKeyStore
 ): Map<string, IpcHandler> {
   const handlers = new Map<string, IpcHandler>();
   registerProfileConfigIpcHandlers(
@@ -89,18 +80,12 @@ function registerHandlers(
       cancelManagedOnboardingForUserChange: () => {},
       onActiveConfigDeleted: () => {},
       onConfigDeleted: () => {},
-      restartCloudSocket: () => {},
+      restartCloudRegistration: () => {},
       isEncryptionAvailable: () => true,
-      seedReposConfig: (sandboxBaseDirectory) => {
-        seededSandboxes.push(sandboxBaseDirectory);
-        return Promise.resolve();
-      },
     }
   );
   return handlers;
 }
-
-// --- store: saveConfig / updateConfigConnection round-trip ---
 
 test("saveConfig persists a valid per-profile sandbox base directory", () => {
   const store = makeSettings(makeTempDir("profile-sandbox-save-"));
@@ -160,11 +145,8 @@ test("updateConfigConnection persists a valid sandbox and rejects a risky root",
       }),
     RISKY_ROOT_RE
   );
-  // The rejected update must not have overwritten the previously-saved value.
   assert.equal(store.listConfigs()[0].sandboxBaseDirectory, SAFE_SANDBOX);
 });
-
-// --- store: applyConfig sandbox precedence ---
 
 test("applyConfig applies a profile's sandbox to the global scope root", () => {
   const store = makeSettings(makeTempDir("profile-sandbox-apply-"));
@@ -181,7 +163,6 @@ test("applyConfig applies a profile's sandbox to the global scope root", () => {
 test("applyConfig leaves the global sandbox untouched when the profile omits one", () => {
   const store = makeSettings(makeTempDir("profile-sandbox-apply-fallback-"));
   store.setSandboxBaseDirectory(GLOBAL_SANDBOX);
-  // Older profile persisted before the per-profile field existed.
   const config = store.saveConfig("Legacy");
 
   store.applyConfig(config.id);
@@ -191,25 +172,18 @@ test("applyConfig leaves the global sandbox untouched when the profile omits one
 
 test("ensureActiveConfigForCurrentOrigins does not clobber the global sandbox with a reused profile's sandbox", () => {
   const store = makeSettings(makeTempDir("profile-sandbox-reconcile-"));
-  // A pre-existing profile matching the current origins that carries an old
-  // per-profile sandbox.
-  store.setRelayOrigin("https://relay.test");
   store.setApiOrigin("https://api.test");
   store.setWebAppOrigin("https://app.test");
   store.saveConfig("Existing", { sandboxBaseDirectory: OTHER_SAFE_SANDBOX });
   store.setActiveConfigId(null);
-  // Onboarding/settings has just persisted the user's chosen global sandbox.
   store.setSandboxBaseDirectory(GLOBAL_SANDBOX);
 
   store.ensureActiveConfigForCurrentOrigins();
 
-  // Origin reconciliation must not overwrite the freshly-set global sandbox.
   assert.equal(store.getSandboxBaseDirectory(), GLOBAL_SANDBOX);
 });
 
-// --- IPC: re-seed side effect on sandbox change ---
-
-test("applyConfig IPC re-seeds repos when the applied sandbox differs", () => {
+test("applyConfig IPC applies the profile sandbox as the global scope root", () => {
   const tmpDir = makeTempDir("profile-sandbox-ipc-apply-seed-");
   const store = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
@@ -217,55 +191,31 @@ test("applyConfig IPC re-seeds repos when the applied sandbox differs", () => {
   const config = store.saveConfig("Production", {
     sandboxBaseDirectory: OTHER_SAFE_SANDBOX,
   });
-  const seeded: string[] = [];
-  const handlers = registerHandlers(store, apiKeyStore, seeded);
+  const handlers = registerHandlers(store, apiKeyStore);
   const applyConfig = handlers.get(ProfileConfigIpcChannel.ApplyConfig);
   assert.ok(applyConfig);
 
   applyConfig(null, { id: config.id });
 
-  assert.deepEqual(seeded, [OTHER_SAFE_SANDBOX]);
   assert.equal(store.getSandboxBaseDirectory(), OTHER_SAFE_SANDBOX);
 });
 
-test("applyConfig IPC does not re-seed when the sandbox is unchanged", () => {
-  const tmpDir = makeTempDir("profile-sandbox-ipc-apply-noop-");
-  const store = makeSettings(tmpDir);
-  const apiKeyStore = makeApiKeyStore(tmpDir);
-  store.setSandboxBaseDirectory(SAFE_SANDBOX);
-  // Profile carries the same sandbox already active globally.
-  const config = store.saveConfig("Production", {
-    sandboxBaseDirectory: SAFE_SANDBOX,
-  });
-  const seeded: string[] = [];
-  const handlers = registerHandlers(store, apiKeyStore, seeded);
-  const applyConfig = handlers.get(ProfileConfigIpcChannel.ApplyConfig);
-  assert.ok(applyConfig);
-
-  applyConfig(null, { id: config.id });
-
-  assert.deepEqual(seeded, [], "no re-seed when the sandbox did not change");
-});
-
-test("saveConfig IPC re-seeds repos when creating+activating a profile with a new sandbox", () => {
+test("saveConfig IPC applies the sandbox when creating+activating a profile", () => {
   const tmpDir = makeTempDir("profile-sandbox-ipc-save-seed-");
   const store = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
   store.setSandboxBaseDirectory(GLOBAL_SANDBOX);
-  const seeded: string[] = [];
-  const handlers = registerHandlers(store, apiKeyStore, seeded);
+  const handlers = registerHandlers(store, apiKeyStore);
   const saveConfig = handlers.get(ProfileConfigIpcChannel.SaveConfig);
   assert.ok(saveConfig);
 
   saveConfig(null, {
     name: "Production",
-    relayOrigin: "https://relay.test",
     apiOrigin: "https://api.test",
     webAppOrigin: "https://app.test",
     sandboxBaseDirectory: OTHER_SAFE_SANDBOX,
   });
 
-  assert.deepEqual(seeded, [OTHER_SAFE_SANDBOX]);
   assert.equal(store.getSandboxBaseDirectory(), OTHER_SAFE_SANDBOX);
 });
 
@@ -273,8 +223,7 @@ test("saveConfig IPC rejects a risky-root sandbox before persisting", () => {
   const tmpDir = makeTempDir("profile-sandbox-ipc-risky-");
   const store = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
-  const seeded: string[] = [];
-  const handlers = registerHandlers(store, apiKeyStore, seeded);
+  const handlers = registerHandlers(store, apiKeyStore);
   const saveConfig = handlers.get(ProfileConfigIpcChannel.SaveConfig);
   assert.ok(saveConfig);
 
@@ -282,7 +231,6 @@ test("saveConfig IPC rejects a risky-root sandbox before persisting", () => {
     () =>
       saveConfig(null, {
         name: "Production",
-        relayOrigin: "https://relay.test",
         apiOrigin: "https://api.test",
         webAppOrigin: "https://app.test",
         sandboxBaseDirectory: "/Users/me",
@@ -290,30 +238,22 @@ test("saveConfig IPC rejects a risky-root sandbox before persisting", () => {
     RISKY_ROOT_RE
   );
   assert.deepEqual(store.listConfigs(), []);
-  assert.deepEqual(seeded, []);
 });
 test("saveConfig IPC drops a non-string sandbox instead of coercing it", () => {
-  // FEA-4005 thread-10: a malformed IPC value (number/object/null) must NOT be
-  // String()-coerced into a cwd-relative path and persisted as a valid sandbox.
   const tmpDir = makeTempDir("profile-sandbox-ipc-nonstring-");
   const store = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
-  const seeded: string[] = [];
-  const handlers = registerHandlers(store, apiKeyStore, seeded);
+  const handlers = registerHandlers(store, apiKeyStore);
   const saveConfig = handlers.get(ProfileConfigIpcChannel.SaveConfig);
   assert.ok(saveConfig);
 
   saveConfig(null, {
     name: "Production",
-    relayOrigin: "https://relay.test",
     apiOrigin: "https://api.test",
     webAppOrigin: "https://app.test",
-    // A number would String()-coerce to "42" and resolve under cwd.
     sandboxBaseDirectory: 42,
   });
 
   const persisted = store.listConfigs()[0];
   assert.equal("sandboxBaseDirectory" in persisted, false);
-  // No sandbox change => nothing re-seeded.
-  assert.deepEqual(seeded, []);
 });

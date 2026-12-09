@@ -1,62 +1,54 @@
-import type { Prisma } from "@repo/database";
+import type { Prisma as PrismaNamespace } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The read is the only thing under test, so the client is mocked down to the
-// three delegates it may call — which is also what makes the round-trip count
-// observable (ISS-7655).
-const artifactLinkFindMany = vi.fn<(args: unknown) => Promise<unknown[]>>(() =>
-  Promise.resolve([])
-);
-const sessionDetailFindMany = vi.fn<(args: unknown) => Promise<unknown[]>>(() =>
-  Promise.resolve([])
-);
+const queryRaw = vi.fn<(sql: PrismaNamespace.Sql) => Promise<unknown[]>>();
 const artifactFindMany = vi.fn<(args: unknown) => Promise<unknown[]>>(() =>
   Promise.resolve([])
 );
 
-vi.mock("@repo/database", () => ({
-  withDb: (
-    fn: (db: {
-      artifact: { findMany: typeof artifactFindMany };
-      artifactLink: { findMany: typeof artifactLinkFindMany };
-      sessionDetail: { findMany: typeof sessionDetailFindMany };
-    }) => unknown
-  ) =>
-    fn({
-      artifact: { findMany: artifactFindMany },
-      artifactLink: { findMany: artifactLinkFindMany },
-      sessionDetail: { findMany: sessionDetailFindMany },
-    }),
-}));
+vi.mock("@repo/database", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@repo/database")>();
+  return {
+    Prisma: actual.Prisma,
+    withDb: (
+      fn: (db: {
+        $queryRaw: typeof queryRaw;
+        artifact: { findMany: typeof artifactFindMany };
+      }) => unknown
+    ) => fn({ $queryRaw: queryRaw, artifact: { findMany: artifactFindMany } }),
+  };
+});
 
-const { readSessionAttributionRecords } = await import(
-  "./agent-session-attribution-read"
-);
-const { SessionPrLinkAudience, sessionPrLinkFromSessions, sessionPrLinkWhere } =
-  await import("./session-pr-links");
+const { Prisma } = await import("@repo/database");
+const { readSessionAttributionBranchIds, readSessionAttributionRecords } =
+  await import("./agent-session-attribution-read");
+const { metricSessionPrLinkSql } = await import("./session-pr-links-sql");
 const { LINK_BRANCH_QUERY_CHUNK_SIZE } = await import(
   "./session-pr-links-chunking"
 );
 
 const ORG = "org-1";
-const WHERE = { userId: "user-1" } as Prisma.SessionDetailWhereInput;
+const POPULATION = {
+  fromSql: Prisma.sql`session_detail sd`,
+  whereSql: Prisma.sql`cohort_marker(sd.artifact_id, ${"user-1"})`,
+};
+const POPULATION_IDS_SQL =
+  "IN (SELECT sd.artifact_id FROM session_detail sd WHERE cohort_marker(sd.artifact_id, ?))";
 
-// Measured against this repo's Postgres on 2026-08-22: a 32,764-id `in:` list is
-// the largest that reaches the server, and 32,765 is refused by the client with
-// "The query parameter limit supported by your database is exceeded" — Prisma's
-// Postgres driver counts parameters in a SIGNED i16. The documented 65,535 wire
-// limit is twice the ceiling that actually applies here, so a fix sized against
-// it would still fail at half the assumed headroom.
 const DRIVER_PARAMETER_CEILING = 32_767;
 const POPULATION_OVER_THE_CEILING = 40_000;
 
+let linkRows: unknown[] = [];
+let sessionRows: unknown[] = [];
+
 describe("readSessionAttributionRecords (ISS-7655)", () => {
-  // mockReset, not mockClear: an early-returning case leaves its unconsumed
-  // `mockResolvedValueOnce` queued, and the next case then reads that stale
-  // value instead of its own (this suite's config sets no global reset).
   beforeEach(() => {
-    artifactLinkFindMany.mockReset();
-    sessionDetailFindMany.mockReset();
+    linkRows = [];
+    sessionRows = [];
+    queryRaw.mockReset();
+    queryRaw.mockImplementation((sql) =>
+      Promise.resolve(isSessionRead(sql) ? sessionRows : linkRows)
+    );
     artifactFindMany.mockReset();
   });
 
@@ -65,17 +57,11 @@ describe("readSessionAttributionRecords (ISS-7655)", () => {
     async (sessionCount) => {
       seed(sessionCount);
 
-      const records = await readSessionAttributionRecords(ORG, WHERE);
+      const records = await readSessionAttributionRecords(ORG, POPULATION);
 
       expect(records).toHaveLength(sessionCount);
-      // The count must not scale with the population. The keyset pager this
-      // replaced issued ceil(n / 200) session reads, each dragging its nested
-      // relation levels along, so 500 sessions cost three pages of ~10 queries
-      // instead of the two here.
-      expect(artifactLinkFindMany).toHaveBeenCalledTimes(1);
-      expect(sessionDetailFindMany).toHaveBeenCalledTimes(1);
-      // The target read is the one that chunks, and only over DISTINCT branches
-      // — a far smaller population than the sessions that link to them.
+      expect(linkReads()).toHaveLength(1);
+      expect(sessionReads()).toHaveLength(1);
       expect(artifactFindMany).toHaveBeenCalledTimes(
         Math.ceil(sessionCount / LINK_BRANCH_QUERY_CHUNK_SIZE)
       );
@@ -83,106 +69,88 @@ describe("readSessionAttributionRecords (ISS-7655)", () => {
   );
 
   it("never emits a bind list that scales with the matched population", async () => {
+    seed(1);
+    await readSessionAttributionRecords(ORG, POPULATION);
+    const bindsForOne = rawBindCounts();
+    queryRaw.mockClear();
+    artifactFindMany.mockReset();
+
     seed(POPULATION_OVER_THE_CEILING);
+    await readSessionAttributionRecords(ORG, POPULATION);
 
-    await readSessionAttributionRecords(ORG, WHERE);
-
-    // The session read states the link predicate instead of listing the source
-    // ids the link read returned, so it spends no bind per matched session.
-    // Listing them here is what a population this size would refuse to send.
-    expect(longestInList(sessionDetailFindMany)).toBe(0);
-    // The one surviving `in:` list is the target read's, capped by the chunk.
+    expect(rawBindCounts()).toEqual(bindsForOne);
+    const [sessionRead] = sessionReads();
+    expect(boundAfter(sessionRead, "sd.artifact_id = ANY(")).toHaveLength(
+      POPULATION_OVER_THE_CEILING
+    );
     expect(longestInList(artifactFindMany)).toBe(LINK_BRANCH_QUERY_CHUNK_SIZE);
     expect(LINK_BRANCH_QUERY_CHUNK_SIZE).toBeLessThan(DRIVER_PARAMETER_CEILING);
   });
 
   it("scopes all three reads, and looks targets up once each", async () => {
-    artifactLinkFindMany.mockResolvedValueOnce([
+    linkRows = [
       { sourceId: "session-1", targetId: "branch-a", metadata: null },
       { sourceId: "session-2", targetId: "branch-a", metadata: null },
+      { sourceId: "session-1", targetId: "branch-b", metadata: null },
+    ];
+    sessionRows = [sessionRow("session-1"), sessionRow("session-2")];
+    artifactFindMany.mockResolvedValueOnce([
+      targetRow("branch-a"),
+      targetRow("branch-b"),
     ]);
-    sessionDetailFindMany.mockResolvedValueOnce([
-      sessionRow("session-1"),
-      sessionRow("session-2"),
+
+    await readSessionAttributionRecords(ORG, POPULATION);
+
+    const [linkRead] = linkReads();
+    expect(boundAfter(linkRead, "al.organization_id = ")).toBe(ORG);
+    expect(linkRead?.sql).toContain(metricSessionPrLinkSql(Prisma.sql`al`).sql);
+    expect(linkRead?.sql).toContain(`al.source_id ${POPULATION_IDS_SQL}`);
+    expect(linkRead?.values).toContain("user-1");
+    expect(linkRead?.sql).toContain("ORDER BY al.created_at ASC, al.id ASC");
+
+    const [sessionRead] = sessionReads();
+    expect(boundAfter(sessionRead, "sd.organization_id = ")).toBe(ORG);
+    expect(boundAfter(sessionRead, "a.organization_id = ")).toBe(ORG);
+    expect(boundAfter(sessionRead, "sd.artifact_id = ANY(")).toEqual([
+      "session-1",
+      "session-2",
     ]);
-    artifactFindMany.mockResolvedValueOnce([targetRow("branch-a")]);
-
-    await readSessionAttributionRecords(ORG, WHERE);
-
-    // ISS-4549: an unlinked session contributes nothing to the lenses, and a
-    // surplus target row is dropped by the stitch, so no output assertion can
-    // catch a widened scan — guard the predicates themselves.
-    // A LITERAL organizationId, not one reached through a nested relation
-    // filter: every `artifact_links` index leads with it, so dropping it costs
-    // the index and turns this into a cross-tenant scan.
-    expect(artifactLinkFindMany.mock.calls[0]?.[0]).toMatchObject({
-      where: { organizationId: ORG, ...sessionPrLinkFromSessions(WHERE) },
-      // Load-bearing, not cosmetic: `sessionPrIdentityKey` normalizes a
-      // repository name, so when two links declare one PR under different
-      // spellings the surviving literal is decided by link order. `createdAt`
-      // alone does not decide it — links written in one transaction share its
-      // timestamp — so the total order needs the `id` tie-break.
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    });
-    // Bounded by the SAME link predicate, not by an `in:` list of the source
-    // ids the link read returned: an id list spends one bind per matched
-    // session, and this read is deliberately uncapped.
-    expect(sessionDetailFindMany.mock.calls[0]?.[0]).toMatchObject({
-      where: {
-        AND: [
-          WHERE,
-          {
-            artifact: {
-              organizationId: ORG,
-              sourceLinks: {
-                some: sessionPrLinkWhere(SessionPrLinkAudience.Metric),
-              },
-            },
-          },
-        ],
-      },
-      orderBy: { artifactId: "asc" },
-    });
-    // A keyed, org-scoped lookup of the DISTINCT targets — two links on one
-    // branch must not become two ids, nor an unfiltered artifact scan.
+    expect(sessionRead?.sql).toContain("ORDER BY sd.artifact_id ASC");
     expect(artifactFindMany.mock.calls[0]?.[0]).toMatchObject({
-      where: { organizationId: ORG, id: { in: ["branch-a"] } },
+      where: { organizationId: ORG, id: { in: ["branch-a", "branch-b"] } },
     });
   });
 
   it("skips the session and target reads when no link matches", async () => {
     seed(0);
 
-    const records = await readSessionAttributionRecords(ORG, WHERE);
+    const records = await readSessionAttributionRecords(ORG, POPULATION);
 
     expect(records).toEqual([]);
-    expect(artifactLinkFindMany).toHaveBeenCalledTimes(1);
-    expect(sessionDetailFindMany).not.toHaveBeenCalled();
+    expect(linkReads()).toHaveLength(1);
+    expect(sessionReads()).toHaveLength(0);
     expect(artifactFindMany).not.toHaveBeenCalled();
   });
 
   it("attaches each link to its own session, in link order", async () => {
-    artifactLinkFindMany.mockResolvedValueOnce([
+    linkRows = [
       { sourceId: "session-1", targetId: "branch-a", metadata: { seq: 1 } },
       { sourceId: "session-1", targetId: "branch-b", metadata: { seq: 2 } },
       { sourceId: "session-2", targetId: "branch-a", metadata: { seq: 3 } },
       { sourceId: "session-3", targetId: "branch-gone", metadata: { seq: 4 } },
-    ]);
-    sessionDetailFindMany.mockResolvedValueOnce([
+    ];
+    sessionRows = [
       sessionRow("session-1"),
       sessionRow("session-2"),
       sessionRow("session-3"),
-    ]);
+    ];
     artifactFindMany.mockResolvedValueOnce([
       targetRow("branch-a"),
       targetRow("branch-b"),
     ]);
 
-    const records = await readSessionAttributionRecords(ORG, WHERE);
+    const records = await readSessionAttributionRecords(ORG, POPULATION);
 
-    // `metadata` rides along per link and is what the fold parses into PR
-    // identity and purpose, so a stitch that pairs the right target with the
-    // wrong metadata would misclassify PRs while the totals still added up.
     expect(
       records.map((record) => [
         record.artifactId,
@@ -200,7 +168,6 @@ describe("readSessionAttributionRecords (ISS-7655)", () => {
         ],
       ],
       ["session-2", [["branch-a", { seq: 3 }]]],
-      // A link whose target row is absent is dropped, not stitched as a hole.
       ["session-3", []],
     ]);
     expect(records[0]?.artifact.sourceLinks[0]?.target.branch?.branchName).toBe(
@@ -210,25 +177,70 @@ describe("readSessionAttributionRecords (ISS-7655)", () => {
   });
 });
 
+describe("readSessionAttributionBranchIds (ISS-12284)", () => {
+  beforeEach(() => {
+    queryRaw.mockReset();
+    queryRaw.mockResolvedValue([{ id: "branch-a" }]);
+  });
+
+  it("probes each link's source session and binds the org on every table it reads", async () => {
+    const ids = await readSessionAttributionBranchIds(ORG, POPULATION);
+
+    expect(ids).toEqual(["branch-a"]);
+    const [statement] = queryRaw.mock.calls.map(([sql]) => sql);
+    expect(statement?.sql).toContain(`al.source_id ${POPULATION_IDS_SQL}`);
+    expect(statement?.values).toContain("user-1");
+    expect(boundAfter(statement, "al.organization_id = ")).toBe(ORG);
+    expect(boundAfter(statement, "sa.organization_id = ")).toBe(ORG);
+    expect(boundAfter(statement, "t.organization_id = ")).toBe(ORG);
+    expect(boundAfter(statement, "b.organization_id = ")).toBe(ORG);
+    expect(statement?.sql).toContain(
+      metricSessionPrLinkSql(Prisma.sql`al`).sql
+    );
+    expect(statement?.sql).toContain(
+      "JOIN branch_detail b ON b.artifact_id = al.target_id"
+    );
+  });
+});
+
 function seed(sessionCount: number) {
-  artifactLinkFindMany.mockResolvedValueOnce(
-    Array.from({ length: sessionCount }, (_, index) => ({
-      sourceId: `session-${index}`,
-      targetId: `branch-${index}`,
-      metadata: null,
-    }))
+  linkRows = Array.from({ length: sessionCount }, (_, index) => ({
+    sourceId: `session-${index}`,
+    targetId: `branch-${index}`,
+    metadata: null,
+  }));
+  sessionRows = Array.from({ length: sessionCount }, (_, index) =>
+    sessionRow(`session-${index}`)
   );
-  sessionDetailFindMany.mockResolvedValueOnce(
-    Array.from({ length: sessionCount }, (_, index) =>
-      sessionRow(`session-${index}`)
-    )
-  );
-  // The target read is chunked, so it is answered per chunk from the ids that
-  // chunk actually asked for. A single queued result would starve every call
-  // after the first and hide the chunking entirely.
   artifactFindMany.mockImplementation((args) =>
     Promise.resolve(requestedIds(args).map(targetRow))
   );
+}
+
+function isSessionRead(sql: PrismaNamespace.Sql): boolean {
+  return sql.sql.includes('a.organization_id AS "organizationId"');
+}
+
+function linkReads(): PrismaNamespace.Sql[] {
+  return queryRaw.mock.calls
+    .map(([sql]) => sql)
+    .filter((sql) => !isSessionRead(sql));
+}
+
+function sessionReads(): PrismaNamespace.Sql[] {
+  return queryRaw.mock.calls.map(([sql]) => sql).filter(isSessionRead);
+}
+
+function rawBindCounts(): number[] {
+  return queryRaw.mock.calls.map(([sql]) => sql.values.length);
+}
+
+function boundAfter(
+  sql: PrismaNamespace.Sql | undefined,
+  fragment: string
+): unknown {
+  const index = sql?.strings.findIndex((part) => part.endsWith(fragment));
+  return index === undefined || index < 0 ? undefined : sql?.values[index];
 }
 
 function requestedIds(args: unknown): string[] {
@@ -238,10 +250,6 @@ function requestedIds(args: unknown): string[] {
   );
 }
 
-/**
- * The longest `in:` list this delegate emitted — one bind each, and what the
- * driver's i16 parameter counter actually sees.
- */
 function longestInList(delegate: { mock: { calls: unknown[][] } }): number {
   let longest = 0;
   const walk = (node: unknown, isBindList: boolean) => {
@@ -274,7 +282,7 @@ function sessionRow(artifactId: string) {
     cacheReadTokens: 0n,
     cacheWriteTokens: 0n,
     estimatedCost: 1,
-    artifact: { organizationId: "org-1" },
+    organizationId: "org-1",
   };
 }
 

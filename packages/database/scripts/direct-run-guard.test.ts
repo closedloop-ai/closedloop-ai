@@ -17,19 +17,16 @@ const SCRIPTS = [
     path: resolve(import.meta.dirname, "backfill-definition-versions.ts"),
     errorTag: "[backfill-definition-versions]",
   },
-  {
-    name: "backfill-pack-definition-versions",
-    path: resolve(import.meta.dirname, "backfill-pack-definition-versions.ts"),
-    errorTag: "[backfill-pack-definition-versions]",
-  },
 ] as const;
 
-const UNROUTABLE_DB =
-  "postgresql://localhost:19999/nonexistent?connect_timeout=2";
+// An out-of-range port fails env validation inside main(), before any connect.
+// A refused connect would not end main() in time: since ISS-10819 the pool
+// retries it, and these scripts' 30s `maxWait` outlasts the 15s spawn timeout.
+const UNPARSEABLE_DB = "postgresql://localhost:99999/nonexistent";
 
 const ENV = {
   ...process.env,
-  DATABASE_URL: UNROUTABLE_DB,
+  DATABASE_URL: UNPARSEABLE_DB,
   NODE_NO_WARNINGS: "1",
 };
 
@@ -43,9 +40,6 @@ afterEach(() => {
   rmSync(tempDir, { recursive: true, force: true });
 });
 
-// The react-server condition resolves `import "server-only"` to its empty
-// export, so the two scripts that carry it reach the guard instead of throwing
-// at import time. The script's own error tag then proves main() ran.
 function run(scriptPath: string) {
   return spawnSync(TSX, ["--conditions=react-server", scriptPath], {
     encoding: "utf-8",

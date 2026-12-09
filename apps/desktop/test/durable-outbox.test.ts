@@ -1,14 +1,3 @@
-/**
- * @file durable-outbox.test.ts
- * @description Unit coverage for the shared durable-outbox mechanics (PLN-1562
- * WS1) — the crash-correct discipline the per-session and invocation-parts lanes
- * both compose. Each test asserts a specific invariant the two lanes previously
- * carried by copy-paste plus review vigilance.
- *
- * The per-lane suites remain the behavioral-invariance oracle for the adoption
- * itself; these pin the shared substrate directly so a future lane inherits
- * tested mechanics rather than re-deriving them.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { AgentComponentInvocationSyncLocalError } from "../src/main/agent-sync/agent-component-invocation-sync-constants.js";
@@ -40,12 +29,7 @@ describe("sync-lane contract: OutboxStatus", () => {
   test("narrows every member and rejects anything else", () => {
     assert.equal(asOutboxStatus("pending"), OutboxStatus.Pending);
     assert.equal(asOutboxStatus("dead_lettered"), OutboxStatus.DeadLettered);
-    // ISS-7246: a withheld row is classified, not unknown — a build that read it
-    // as unknown would count a not-owed session as unaccounted work.
     assert.equal(asOutboxStatus("withheld"), OutboxStatus.Withheld);
-    // The column is unconstrained TEXT in both outbox tables, so a value written
-    // by a skewed build must surface as "unknown" rather than silently passing
-    // through as a status the caller will mislabel.
     assert.equal(asOutboxStatus("uploading"), null);
     assert.equal(asOutboxStatus(""), null);
   });
@@ -54,12 +38,8 @@ describe("sync-lane contract: OutboxStatus", () => {
 describe("readyOutboxWhere", () => {
   test("scopes to the sourceKey, pending only, and past-due backoff", () => {
     const where = readyOutboxWhere("agent_sessions:target-1", NOW_ISO);
-    // sourceKey scoping is the invariant that stops one account/machine from
-    // draining another's queue — it is not optional and must always be present.
     assert.equal(where.sourceKey, "agent_sessions:target-1");
     assert.equal(where.status, OutboxStatus.Pending);
-    // A never-deferred row (null deadline) is ready; a deferred one is ready only
-    // once its deadline has elapsed.
     assert.deepEqual(where.OR, [
       { nextAttemptAt: null },
       { nextAttemptAt: { lte: NOW_ISO } },
@@ -76,9 +56,7 @@ describe("outboxDeadLetterFields", () => {
     });
     assert.equal(fields.status, OutboxStatus.DeadLettered);
     assert.equal(fields.lastError, "validation_failed");
-    // A dead-lettered row is no longer awaiting a scheduled retry.
     assert.equal(fields.nextAttemptAt, null);
-    // FEA-3659: the real burned budget, not a misleading 0.
     assert.equal(fields.attemptCount, 4);
     assert.equal(fields.updatedAt, NOW_ISO);
   });
@@ -88,9 +66,6 @@ describe("outboxDeadLetterFields", () => {
       reason: "invalid_persisted_payload",
       nowIso: NOW_ISO,
     });
-    // The invocation lane's payload-parse quarantine is not a delivery attempt.
-    // Writing `attemptCount: undefined` would blank the persisted count; the key
-    // must be absent so the column is left untouched.
     assert.equal("attemptCount" in fields, false);
   });
 });
@@ -103,8 +78,6 @@ describe("outboxRetryFields", () => {
       reason: "ingestion_failed",
       nowIso: NOW_ISO,
     });
-    // FEA-3659: the omission IS the invariant. If `status` were present this
-    // write would flip a dead_lettered row back to pending behind the lane's back.
     assert.equal("status" in fields, false);
     assert.deepEqual(fields, {
       attemptCount: 2,
@@ -236,7 +209,6 @@ describe("decideOutboxFailure", () => {
     assert.equal(delayAt(0), BASE_MS);
     assert.equal(delayAt(1), BASE_MS * 2);
     assert.equal(delayAt(2), BASE_MS * 4);
-    // Pinned at the cap rather than growing without bound.
     assert.equal(delayAt(40), MAX_MS);
   });
 
@@ -250,7 +222,6 @@ describe("decideOutboxFailure", () => {
       maxMs: MAX_MS,
     });
     assert.equal(decision.outcome, OutboxFailureOutcome.DeadLetter);
-    // Post-increment: the count persisted alongside the dead-letter.
     assert.equal(decision.attemptCount, 5);
   });
 
@@ -268,9 +239,6 @@ describe("decideOutboxFailure", () => {
   });
 
   test("a TRANSIENT failure never dead-letters, however many attempts it burned", () => {
-    // The load-bearing case: a lane-wide outage (auth loss, transport error, 5xx)
-    // must not walk healthy rows into the dead-letter set. Without the `permanent`
-    // guard this input would dead-letter — that regression is what this pins.
     const decision = decideOutboxFailure({
       attemptCount: 99,
       maxAttempts: 5,

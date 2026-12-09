@@ -8,24 +8,10 @@ import {
   BranchMetricPeriod,
 } from "@repo/api/src/types/branch-metrics";
 
-/**
- * Shared `BranchAnalytics` fixture builders for the branches summary-card
- * tests. Both the app-side `branches-summary-cards.test.tsx` and the desktop
- * `metric-stability-mid-import.test.tsx` mount `BranchesSummaryCards` over an
- * analytics payload, so the `kpi` cell builder and the full-analytics builder
- * live here once instead of being redefined verbatim in each suite.
- */
-
-/** A single KPI cell with a chosen state/value; deltas default to null. */
 export function kpi(state: BranchKpiState, value: number | null): BranchKpi {
   return { value, state, baseline30d: null, deltaPct: null };
 }
 
-/**
- * A full `BranchAnalytics` payload where every card is inert (Unavailable /
- * Gated with null values) by default. Callers override just the KPI(s) their
- * test exercises, e.g. `makeBranchAnalytics({ activeBranchCount: kpi(...) })`.
- */
 export function makeBranchAnalytics(
   overrides: Partial<BranchAnalytics> = {}
 ): BranchAnalytics {
@@ -49,11 +35,6 @@ export function makeBranchAnalytics(
   };
 }
 
-/**
- * A canonical PRD-601 List metric bundle with every numeric card unavailable.
- * Tests override only the canonical values they exercise so renderer fixtures
- * cannot accidentally assert legacy KPI fields against the approved renderer.
- */
 export function makeBranchListMetrics(
   overrides: Partial<BranchListMetricBundle> = {}
 ): BranchListMetricBundle {

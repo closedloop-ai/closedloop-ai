@@ -16,10 +16,6 @@ type ManagedKeyHintIpcDeps = {
   settingsStore: SettingsStore;
 };
 
-/**
- * Build the persisted "dismissed" state for the managed-key hint. Provenance is
- * sourced from the main-process apiKeyStore only — never from renderer IPC args.
- */
 function buildDismissState(apiKeyStore: ApiKeyStore): {
   dismissedAt: string;
   lastSeenProvenance: "DESKTOP_MANAGED" | "USER_CREATED";
@@ -50,7 +46,6 @@ export function registerManagedKeyHintIpcHandlers(
         );
         return { provenance, shouldShow };
       } catch {
-        // Fail-closed: return safe default if apiKeyStore or settingsStore throws.
         return { shouldShow: false, provenance: null };
       }
     }
@@ -59,8 +54,6 @@ export function registerManagedKeyHintIpcHandlers(
     ManagedKeyHintIpcChannel.DismissManagedKeyHint,
     (): { success: boolean } => {
       try {
-        // Security: provenance is sourced from main-process apiKeyStore only —
-        // renderer is untrusted; we must never accept provenance from IPC event args.
         const { dismissedAt, lastSeenProvenance } = buildDismissState(
           deps.apiKeyStore
         );

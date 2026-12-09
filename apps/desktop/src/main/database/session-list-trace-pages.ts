@@ -28,7 +28,6 @@ const TOKEN_EVENT_PAGE_SELECT = `SELECT rowid AS scan_rowid, session_id,
   cache_creation_cost_usd_estimated
 FROM token_events`;
 
-/** Page event rows by their persisted stable order without retaining a session. */
 export async function* eventPages(
   reader: DesktopPrismaReader,
   sessionId: string
@@ -48,7 +47,6 @@ export async function* eventPages(
   }
 }
 
-/** Page events in the canonical trace timeline order. */
 export async function* timelineEventPages(
   reader: DesktopPrismaReader,
   sessionId: string
@@ -100,7 +98,6 @@ export async function* timelineEventPages(
   }
 }
 
-/** Page token events by the canonical stable order with `rowid` as a final tie. */
 export async function* tokenEventPages(
   reader: DesktopPrismaReader,
   sessionId: string
@@ -130,7 +127,6 @@ export async function* tokenEventPages(
   }
 }
 
-/** Page every token event by rowid for bounded timestamp validation. */
 export async function* tokenEventScanPages(
   reader: DesktopPrismaReader,
   sessionId: string
@@ -178,7 +174,6 @@ export async function* tokenEventScanPages(
   }
 }
 
-/** Read the exceptional malformed-timestamp path in legacy stable order. */
 export function readLegacyTokenEvents(
   reader: DesktopPrismaReader,
   sessionId: string
@@ -335,11 +330,6 @@ async function readTokenEventPage(
   return page;
 }
 
-/**
- * Build disjoint continuation seeks in canonical token order. Splitting each
- * lexicographic arm lets SQLite seek the matching index prefix, including the
- * implicit rowid tie-break, instead of rescanning earlier arms of an OR ladder.
- */
 export function tokenEventPageStatements(
   sessionId: string,
   cursor: TokenEventPageCursor | null

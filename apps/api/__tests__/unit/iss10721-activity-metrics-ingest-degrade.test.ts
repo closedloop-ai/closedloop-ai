@@ -1,21 +1,3 @@
-/**
- * ISS-10721 review: one malformed optional rollup must not reject the batch it
- * rode in on.
- *
- * `parseDesktopAgentSessionsPayload` validates the WHOLE envelope, so a bound
- * that rejects rather than degrades takes up to `MAX_SESSIONS_PER_BATCH`
- * otherwise-valid sessions down with the one bad measure — and the desktop
- * retries the same poison value forever. Every bound on
- * `syncedSessionActivityMetricsSchema` therefore carries `.catch(null)`, which
- * maps an impossible value onto the "SENT and judged impossible" side of the
- * omitted-vs-sent distinction `persistSessionActivityMetrics` acts on, rather
- * than onto a parse failure.
- *
- * The omission half is asserted alongside it: `.catch()` must NOT materialize a
- * key the producer never sent, because that would collapse the same distinction
- * from the other direction and let a skewed producer erase measures it merely
- * stopped reporting.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -87,8 +69,6 @@ describe("ISS-10721 activity-metrics ingest bounds degrade, never reject", () =>
       expect(result.payload.sessions).toHaveLength(2);
       const metrics = result.payload.sessions[1]?.activityMetrics;
       expect(metrics?.[poisonedKey as keyof typeof metrics]).toBeNull();
-      // The sibling measure the same payload carried is untouched, so the
-      // degrade is per-measure and not a blanket wipe of the rollup.
       const survivors = Object.entries(activityMetrics).filter(
         ([key]) => key !== poisonedKey
       );

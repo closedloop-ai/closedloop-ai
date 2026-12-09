@@ -1,11 +1,3 @@
-/**
- * @file copilot-token-fields.ts
- * @description Token-count field helpers shared by the Copilot chat/CLI
- * parsers. `TokenFields` is the canonical fresh-shape token bundle
- * (input/output/cacheRead/cacheWrite); the helpers read it off a raw usage
- * payload and accumulate/merge it. Extracted from `copilot-parser.ts` to keep
- * that file under its size ceiling.
- */
 import {
   addStorageTokenCounts,
   readStorageTokenCountAlias,
@@ -18,10 +10,6 @@ export type TokenFields = {
   cacheWrite: number;
 };
 
-// Canonical fresh shape (see NormalizedTokenCounts): Copilot reports `input`
-// as FRESH/uncached with cache_read/cache_write as separate additive fields
-// (confirmed by fixtures where cache_read far exceeds input — impossible under
-// an inclusive total), so they are read verbatim — no subtraction.
 export function readCopilotUsage(
   usage: Record<string, unknown>,
   context: string
@@ -35,12 +23,6 @@ export function readCopilotUsage(
       "output_tokens",
       "completion_tokens",
     ]),
-    // FEA-3728: `reasoning_tokens` is reasoning counted SEPARATELY from output,
-    // so folding it in is correct. `reasoning_output_tokens` is deliberately
-    // EXCLUDED — it is the OpenAI/Codex field FEA-3126/FEA-3527 proved is a
-    // SUBSET of `output_tokens` (already inside the output figure above), so an
-    // OpenAI-backed Copilot payload that reports it would double-count reasoning
-    // into output if it were folded here.
     readStorageTokenCountAlias(usage, `${context}.reasoning`, [
       "reasoning_tokens",
     ]),

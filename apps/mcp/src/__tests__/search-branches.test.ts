@@ -50,8 +50,6 @@ async function runUnified(hit: Record<string, unknown>) {
 
 describe("search unified hit routing fallbacks", () => {
   it("falls back to the UUID deep link, org-prefixed, when a document hit has no Phase-2 route and no server deepLink", async () => {
-    // No entitySubtype/slug means searchHitRoute returns null; no deepLink
-    // means the last resort is the shared UUID-only locator.
     const payload = await runUnified({
       entityType: SearchEntityType.Document,
       entityId: ENTITY_ID,
@@ -147,7 +145,6 @@ describe("search response envelope fallbacks", () => {
       await handler({ q: "auth", mode: SearchMode.Prefix })
     ) as UnifiedPayload;
 
-    // Strict: an absent limit/cursor must not be sent as an undefined key.
     expect(get.mock.calls[0]?.[1]).toStrictEqual({
       q: "auth",
       mode: SearchMode.Prefix,

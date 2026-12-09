@@ -20,12 +20,6 @@ type AgentPipelineRow = {
   weight: number | null;
 };
 
-/**
- * Agent-pipeline graph over the selected session window. The SQL first narrows
- * each session's `agents` JSON into one materialized row set, then derives nodes
- * and edges from that set. This avoids the previous per-session agents x agents
- * cross product before the parent-id filter could apply.
- */
 export async function fetchAgentPipelineGraph(
   scopeSql: Prisma.Sql,
   start: Date,

@@ -39,8 +39,6 @@ function renderVerdict(initial: Props) {
         period: WEEK,
         readAllTime: () => readAllTime(allTime),
         sessionsTotal,
-        // The hook reads only these fields; the full observer result is not
-        // needed to exercise it.
         utilization: query as unknown as Parameters<
           typeof useLocalWindowSessionVerdict
         >[0]["utilization"],
@@ -72,8 +70,6 @@ describe("useLocalWindowSessionVerdict (ISS-11927 settled zero)", () => {
   });
 
   it("finds nothing outside the window when the windowed cohort is empty over all time", async () => {
-    // The ISS-11927 e2e race: the session list already counts a session the
-    // windowed cohort cannot place yet, so the list total is no evidence.
     const { result } = renderVerdict({
       enabled: true,
       allTime: 0,

@@ -12,13 +12,6 @@ import {
 
 const INSTALLATION_ID = "0190f6a1-5b2c-7d3e-8f40-6a7b8c9d0e1f";
 
-/**
- * The published wire names, written out rather than read off the const the
- * module exports. Comparing the map to itself would pin nothing, and these two
- * strings are a cross-process contract: a Desktop build in the field keeps
- * sending the old spelling long after a rename here, so the rename has to fail
- * a test rather than silently stop matching.
- */
 describe("DesktopClientAttributionHeader", () => {
   it("exports the exact published header names", () => {
     expect(DesktopClientAttributionHeader).toEqual({
@@ -89,12 +82,6 @@ describe("parseDesktopClientAttributionHeaders", () => {
     });
   });
 
-  /**
-   * The version-skew case: an older Desktop build sends neither header. The
-   * result must be an EMPTY object, not one carrying explicit `undefined`
-   * members — the span emitter reads field presence, and a declared-but-
-   * undefined key is a different fact from an absent one.
-   */
   it("returns an empty attribution for a client that sends neither header", () => {
     const attribution = parseDesktopClientAttributionHeaders(new Headers());
 
@@ -124,13 +111,6 @@ describe("parseDesktopClientAttributionHeaders", () => {
     }
   });
 
-  /**
-   * A suffix must be identifiers, not punctuation. The earlier
-   * `[0-9A-Za-z.-]+` suffix class admitted every value on the left, none of
-   * which any Desktop resolver emits — they are a caller putting junk in the
-   * `app.client.version` facet. The right-hand cases are the real pre-release
-   * and build shapes and must survive the narrowing.
-   */
   it("refuses a punctuation-only version suffix but keeps real ones", () => {
     for (const junk of ["1.2.3+.", "1.2.3+-", "1.2.3-", "1.2.3-a..b"]) {
       expect(
@@ -162,10 +142,6 @@ describe("parseDesktopClientAttributionHeaders", () => {
     ).toEqual({ installationId: INSTALLATION_ID });
   });
 
-  /**
-   * Positive control. Without it, every omission assertion above would still
-   * pass against a parser that returned `{}` unconditionally.
-   */
   it("actually reads a header rather than always returning empty", () => {
     expect(
       parseDesktopClientAttributionHeaders(
@@ -175,12 +151,6 @@ describe("parseDesktopClientAttributionHeaders", () => {
   });
 });
 
-/**
- * The ISS-9164 updater wire, pinned the same way and for the same reason: an
- * installed build keeps sending these spellings for as long as it is installed,
- * so a rename here has to fail rather than silently stop matching. Written out,
- * never read off the module.
- */
 const COMPUTE_TARGET_ID_HEADER = "x-desktop-compute-target-id";
 const COMPUTE_TARGET_ID = "01a06a86-56fa-7213-ae2d-3f5fe0932ec5";
 
@@ -262,17 +232,6 @@ describe("parseDesktopUpdaterComputeTargetId", () => {
   });
 });
 
-/**
- * ISS-9790 — `autoUpdater.requestHeaders` is one property read by the feed check
- * and again by the asset download, which 302s cross-origin to the release host.
- * The pinned `builder-util-runtime@9.6.2` replays every header onto the new
- * origin except `authorization`, so what protects a first-party value is that it
- * is not on the property when the download starts.
- *
- * What the REAL dependency does on a real two-origin hop is executed in
- * `apps/desktop/test/updater-redirect-header-leak.test.ts`; this file owns the
- * classification itself.
- */
 describe("narrowDesktopUpdaterHeadersForRedirect", () => {
   it("keeps the client version, which the asset URL already spells", () => {
     expect(
@@ -283,8 +242,6 @@ describe("narrowDesktopUpdaterHeadersForRedirect", () => {
   });
 
   it("drops the compute-target id and keeps its sibling in one pass", () => {
-    // Both in, one out: a narrowing that returned {} would satisfy the drop
-    // assertion alone while silently un-attributing every download.
     expect(
       narrowDesktopUpdaterHeadersForRedirect({
         "x-desktop-compute-target-id": COMPUTE_TARGET_ID,
@@ -294,9 +251,6 @@ describe("narrowDesktopUpdaterHeadersForRedirect", () => {
   });
 
   it("drops a header nothing classified rather than passing it through", () => {
-    // Fail-closed is the whole mechanism: a header stamped straight onto the
-    // singleton never reaches the exhaustive Record, so the only safe default
-    // for an unrecognised name is to drop it.
     expect(
       narrowDesktopUpdaterHeadersForRedirect({
         "x-desktop-future-header": "whatever-the-next-person-adds",
@@ -324,8 +278,6 @@ describe("narrowDesktopUpdaterHeadersForRedirect", () => {
   });
 
   it("narrows exactly what the builder stamps on a fully attributed check", () => {
-    // The production pairing, so the two functions cannot drift apart: whatever
-    // the check stamps is what the download leg narrows.
     const stamped = buildDesktopUpdaterRequestHeaders({
       computeTargetId: COMPUTE_TARGET_ID,
       clientVersion: "1.24.3",

@@ -1,18 +1,3 @@
-/**
- * Drift guard (ISS-7461) for the published `GET /tags` parameter list.
- *
- * `apps/web/content/docs/api-reference/openapi.json` documents this endpoint by
- * hand, and `content/docs/api-reference/tags/listTags.mdx` is generated from it,
- * so the spec IS the public contract a generated client compiles against. Before
- * ISS-7461 the endpoint took no query params at all; it now takes six, one of
- * which (`projectId`) is accepted and then ignored purely so an already-deployed
- * client is not rejected. Lint and typecheck only prove the spec parses.
- *
- * Every expectation here comes from the validator module, never from the
- * document under test — `openapi-agent-sessions-params.test.ts` records what
- * happens otherwise: a guard that reads its own expectation out of the file it
- * is checking goes green on exactly the drift it exists to catch.
- */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -39,10 +24,6 @@ type DocumentedParameter = {
 const IGNORED_PATTERN = /IGNORED/;
 const OFFSET_REQUIRES_LIMIT_PATTERN = /without a limit is rejected/i;
 const SEARCH_REQUIRES_LIMIT_PATTERN = /search without a limit is rejected/i;
-// Both halves, deliberately. The refine is `includeTotal` requires limit OR
-// name, and `?name=…&includeTotal=true` is the exact call the MCP mutation path
-// makes — a pattern that matched only the `limit` half let the spec document
-// that call as a 400 while the server answered it (caught in review).
 const INCLUDE_TOTAL_REQUIRES_LIMIT_PATTERN = /requires `limit` OR `name`/;
 const NAME_EXCLUSIVE_PATTERN = /[Cc]annot be combined/;
 
@@ -85,8 +66,6 @@ describe("openapi GET /tags parameters", () => {
   });
 
   it("pins the documented limit and offset bounds to the shared constants", () => {
-    // A spec that advertises a wider bound than the route enforces compiles a
-    // client that 400s at runtime.
     expect(documentedParameter("limit").schema?.maximum).toBe(
       TAG_LIST_MAX_LIMIT
     );
@@ -98,26 +77,15 @@ describe("openapi GET /tags parameters", () => {
   });
 
   it("marks projectId deprecated and says it is ignored", () => {
-    // apps/web/AGENTS.md: a public input the runtime accepts must appear in the
-    // schema even when it normalizes to something else internally. It is
-    // accepted only so installed pre-PRD-797 Desktop builds (whose Audit Bot
-    // filed through crewd's client) keep working; presenting it as a live
-    // filter would be a lie.
     const projectId = documentedParameter("projectId");
     expect(projectId.deprecated).toBe(true);
     expect(projectId.description).toMatch(IGNORED_PATTERN);
   });
 
   it("documents the pairing rules the validator enforces", () => {
-    // These are refine-level 400s, which JSON Schema cannot express, so the
-    // /documents precedent encodes them in the parameter prose. If the prose
-    // drops them a client author cannot learn the rule from the spec at all.
     expect(documentedParameter("offset").description).toMatch(
       OFFSET_REQUIRES_LIMIT_PATTERN
     );
-    // `search` is unindexed, so an unbounded one is the org-wide scan this
-    // ticket exists to kill. A spec that still advertises it as optional-with-
-    // limit compiles a client that 400s on its first search.
     expect(documentedParameter("search").description).toMatch(
       SEARCH_REQUIRES_LIMIT_PATTERN
     );
@@ -143,8 +111,6 @@ describe("openapi GET /tags parameters", () => {
       }
     ).content["application/json"].schema.properties.data;
 
-    // The bare array is the default and the envelope is opt-in; a spec that
-    // showed only one of them would generate a client that mishandles the other.
     expect(data.oneOf).toHaveLength(2);
     expect(spec.components.schemas.TagListPage).toBeDefined();
     expect(operation.responses?.["400"]).toBeDefined();

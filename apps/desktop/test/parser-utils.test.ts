@@ -1,11 +1,3 @@
-/**
- * @file parser-utils.test.ts
- * @description Unit tests for the FEA-1554 helpers added to
- * src/main/collectors/parser-utils.ts: truncateText, computeLineDelta,
- * computeUnifiedDiffDelta, countDiffFiles, extractRepoFromCwd,
- * extractPrReferences, extractIssueReferences, isSyntheticModelKey,
- * and collectArtifacts.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -25,10 +17,6 @@ import {
   truncateText,
 } from "../src/main/collectors/parsing/parser-utils.js";
 import type { NormalizedToolUse } from "../src/main/collectors/types.js";
-
-// ---------------------------------------------------------------------------
-// truncateText
-// ---------------------------------------------------------------------------
 
 test("truncateText returns null for null", () => {
   assert.equal(truncateText(null), null);
@@ -54,27 +42,21 @@ test("truncateText truncates strings exceeding 4096 bytes", () => {
 });
 
 test("truncateText handles multi-byte UTF-8 correctly", () => {
-  // Each emoji is 4 bytes in UTF-8
-  const emoji = "\u{1F600}"; // 😀
+  const emoji = "\u{1F600}";
   assert.equal(Buffer.byteLength(emoji, "utf8"), 4);
-  // Build a string of emojis that exceeds a small byte limit
-  const text = emoji.repeat(10); // 40 bytes
+  const text = emoji.repeat(10);
   const result = truncateText(text, 16);
   assert.ok(result !== null);
   assert.ok(Buffer.byteLength(result, "utf8") <= 16);
 });
 
 test("truncateText respects custom maxBytes", () => {
-  const text = "abcdefghij"; // 10 bytes ASCII
+  const text = "abcdefghij";
   const result = truncateText(text, 5);
   assert.ok(result !== null);
   assert.equal(Buffer.byteLength(result, "utf8"), 5);
   assert.equal(result, "abcde");
 });
-
-// ---------------------------------------------------------------------------
-// computeLineDelta
-// ---------------------------------------------------------------------------
 
 test("computeLineDelta returns {add:0, del:0} for null inputs", () => {
   assert.deepEqual(computeLineDelta(null, null), { add: 0, del: 0 });
@@ -95,11 +77,9 @@ test("computeLineDelta computes del when old has more lines", () => {
 });
 
 test("computeLineDelta handles mixed add/del via set-based comparison", () => {
-  // old {a,b,c} -> new {x,y,z,w,v}: all 3 old lines removed, all 5 new lines added
   const result = computeLineDelta("a\nb\nc", "x\ny\nz\nw\nv");
   assert.deepEqual(result, { add: 5, del: 3 });
 
-  // old {a,b,c,d,e} -> new {x,y}: all 5 old removed, 2 new added
   const result2 = computeLineDelta("a\nb\nc\nd\ne", "x\ny");
   assert.deepEqual(result2, { add: 2, del: 5 });
 });
@@ -108,10 +88,6 @@ test("computeLineDelta with one null side", () => {
   assert.deepEqual(computeLineDelta(null, "a\nb"), { add: 2, del: 0 });
   assert.deepEqual(computeLineDelta("a\nb\nc", null), { add: 0, del: 3 });
 });
-
-// ---------------------------------------------------------------------------
-// computeUnifiedDiffDelta
-// ---------------------------------------------------------------------------
 
 test("computeUnifiedDiffDelta counts + lines excluding +++ header", () => {
   const patch = [
@@ -163,10 +139,6 @@ test("computeUnifiedDiffDelta handles mixed adds and deletes", () => {
   assert.equal(result.del, 2);
 });
 
-// ---------------------------------------------------------------------------
-// countDiffFiles
-// ---------------------------------------------------------------------------
-
 test("countDiffFiles counts --- headers in unified diff", () => {
   const patch = [
     "--- a/file1.ts",
@@ -191,10 +163,6 @@ test("countDiffFiles returns 0 for patch with no --- headers", () => {
   assert.equal(countDiffFiles("+added\n context"), 0);
 });
 
-// ---------------------------------------------------------------------------
-// extractRepoFromCwd
-// ---------------------------------------------------------------------------
-
 test("extractRepoFromCwd returns last path component", () => {
   assert.equal(
     extractRepoFromCwd("/home/user/Workspace/closedloop-ai"),
@@ -218,10 +186,6 @@ test("extractRepoFromCwd strips trailing slashes", () => {
   assert.equal(extractRepoFromCwd("/home/user/project/"), "project");
   assert.equal(extractRepoFromCwd("/home/user/project///"), "project");
 });
-
-// ---------------------------------------------------------------------------
-// extractPrReferences
-// ---------------------------------------------------------------------------
 
 test("extractPrReferences finds PR from create_pull_request tool", () => {
   const refs = extractPrReferences("create_pull_request", {
@@ -271,10 +235,6 @@ test("extractPrReferences records pending when head is missing", () => {
   assert.equal(refs.length, 1);
   assert.equal(refs[0].number, "pending");
 });
-
-// ---------------------------------------------------------------------------
-// extractIssueReferences
-// ---------------------------------------------------------------------------
 
 test("extractIssueReferences finds ENG-NNN pattern in text fields", () => {
   const refs = extractIssueReferences("Bash", {
@@ -334,10 +294,6 @@ test("extractIssueReferences returns empty for unrelated input", () => {
   assert.deepEqual(extractIssueReferences("Read", { file: "foo.ts" }), []);
 });
 
-// ---------------------------------------------------------------------------
-// isSyntheticModelKey
-// ---------------------------------------------------------------------------
-
 test("isSyntheticModelKey returns true for *-default patterns", () => {
   assert.equal(isSyntheticModelKey("claude-default"), true);
   assert.equal(isSyntheticModelKey("o3-default"), true);
@@ -349,17 +305,9 @@ test("isSyntheticModelKey returns false for real model IDs", () => {
   assert.equal(isSyntheticModelKey("claude-sonnet-4-20250514"), false);
   assert.equal(isSyntheticModelKey("gpt-4o"), false);
   assert.equal(isSyntheticModelKey("o3-mini"), false);
-  // FEA-2085: the Codex fallback is now the real, priceable gpt-5-codex, and the
-  // old unpriceable "gpt-codex" placeholder is no longer emitted — neither is a
-  // synthetic *key* anymore. The "guessed attribution" signal moved to the
-  // token-row `inferred` flag.
   assert.equal(isSyntheticModelKey("gpt-5-codex"), false);
   assert.equal(isSyntheticModelKey("gpt-codex"), false);
 });
-
-// ---------------------------------------------------------------------------
-// collectArtifacts
-// ---------------------------------------------------------------------------
 
 test("collectArtifacts combines PR and issue refs from multiple tool uses", () => {
   const toolUses = [
@@ -459,11 +407,6 @@ test("collectArtifacts handles empty tool uses", () => {
   assert.equal(result.repo, null);
 });
 
-// ---------------------------------------------------------------------------
-// shellCommandArgv (FEA-2791): exposes the argv array shellCommand would join,
-// or null for non-argv shapes, so callers can respect argument boundaries.
-// ---------------------------------------------------------------------------
-
 const toolWith = (input: unknown): NormalizedToolUse =>
   ({ name: "Bash", input }) as unknown as NormalizedToolUse;
 
@@ -499,17 +442,11 @@ test("shellCommandArgv returns null for missing/empty input", () => {
 });
 
 test("shellCommandArgv coerces null/undefined elements to '' like Array.join", () => {
-  // shellCommand flattens via `argv.join(" ")`, which renders null/undefined as
-  // "". shellCommandArgv must match so callers' offset math stays aligned.
   assert.deepEqual(
     shellCommandArgv(toolWith({ command: ["git", null, undefined, "push"] })),
     ["git", "", "", "push"]
   );
 });
-
-// ---------------------------------------------------------------------------
-// collectJsonlFiles (shared walker behind collectRolloutFiles/collectTranscriptFiles)
-// ---------------------------------------------------------------------------
 
 function touchFile(p: string): string {
   mkdirSync(path.dirname(p), { recursive: true });
@@ -528,7 +465,7 @@ test("collectJsonlFiles returns [] for empty/falsy root", () => {
 test("collectJsonlFiles collects only nested .jsonl files, is depth-bounded", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "collect-jsonl-"));
   const nested = touchFile(path.join(root, "2026", "06", "24", "a.jsonl"));
-  touchFile(path.join(root, "b", "notes.txt")); // non-jsonl is ignored
+  touchFile(path.join(root, "b", "notes.txt"));
   const tooDeep = touchFile(path.join(root, "a", "b", "c", "d", "deep.jsonl"));
 
   const found = collectJsonlFiles(root, { maxDepth: 3 });

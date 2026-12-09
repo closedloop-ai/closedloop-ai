@@ -8,25 +8,9 @@ import { Lock } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { useFileAccessBlocks } from "../../hooks/use-file-access-blocks";
 
-/**
- * FEA-3639: when a harness's local transcript root exists but the OS is blocking
- * reads (a denied macOS file-access prompt), the import silently under-populates
- * and the Sessions list looks empty with no explanation. This pinned prompt says
- * so explicitly — which root is blocked and what to do — instead of leaving the
- * user staring at a stalled list. It renders nothing when nothing is blocked, and
- * clears on the next runtime-status poll once access is granted.
- *
- * Recovery: granting the permission unblocks the reads, but the boot import that
- * already skipped those files must re-run to backfill them. `Reload` triggers the
- * idempotent re-import over IPC, so the user recovers without an app restart.
- */
 export function SessionsFileAccessBanner(): ReactNode {
   const blocks = useFileAccessBlocks(true);
   const [reloading, setReloading] = useState(false);
-  // Older preload builds (version skew) don't expose the in-place re-import. We
-  // must not render an enabled button that silently does nothing — so when it's
-  // absent, drop the button and tell the user to restart the app instead (a
-  // renderer `location.reload()` wouldn't re-run the main-process boot import).
   const canReload =
     typeof window.desktopApi?.reimportAgentSessions === "function";
 

@@ -1,7 +1,10 @@
-import { screen } from "@testing-library/react";
+import { ArtifactType } from "@repo/api/src/types/artifact";
+import { LINKED_ARTIFACT_GROUP_HEADINGS } from "@repo/app/shared/components/generic-artifact-surface/preview/components/linked-artifact-groups";
+import { screen, within } from "@testing-library/react";
 
 /**
- * What the session-detail Properties pane's Branch row was at one commit.
+ * What the session Details tab's row for one branch, in the linked-artifacts
+ * table's Branch group, was at one commit.
  *
  * Tri-state on purpose. `absent` and `text` both answer "no href", and
  * collapsing them is how a pane that never rendered at all passes for a row that
@@ -81,17 +84,17 @@ export function stopBranchRowWatchers(): void {
  * and merely takes an interim `href` mid-batch. That is not a retraction, and
  * the final value it settles on is sampled either way.
  */
-export function watchBranchRow(labelPattern: RegExp): BranchRowWatcher {
+export function watchBranchRow(branchName: string): BranchRowWatcher {
   const recorded: BranchRowSample[] = [];
   let seenAnchor: Element | null = null;
   let anchorCount = 0;
   const record = () => {
-    const element = currentAnchor(labelPattern);
+    const element = branchRowAnchor(branchName);
     if (element !== null && element !== seenAnchor) {
       anchorCount += 1;
     }
     seenAnchor = element;
-    const next = sampleBranchRow(labelPattern, anchorCount);
+    const next = sampleBranchRow(branchName, anchorCount);
     const previous = recorded.at(-1);
     if (!(previous && isSameSample(previous, next))) {
       recorded.push(next);
@@ -119,34 +122,38 @@ export function watchBranchRow(labelPattern: RegExp): BranchRowWatcher {
   };
 }
 
-function sampleBranchRow(
-  labelPattern: RegExp,
-  anchor: number
-): BranchRowSample {
-  const row = currentRow(labelPattern);
-  if (!row) {
+function sampleBranchRow(branchName: string, anchor: number): BranchRowSample {
+  if (!branchRowName(branchName)) {
     return { kind: "absent" };
   }
-  const href = currentAnchor(labelPattern)?.getAttribute("href");
+  const href = branchRowAnchor(branchName)?.getAttribute("href");
   return href === undefined || href === null
     ? { kind: "text" }
     : { anchor, href, kind: "link" };
 }
 
-function currentRow(labelPattern: RegExp): Element | null {
-  // `queryAllByText` rather than `queryByText`: the single-match variant THROWS
-  // on a duplicate, and a throw inside the observer callback is swallowed by the
+/** The branch's name in the Branch group, or null while that row is not drawn. */
+export function branchRowName(branchName: string): Element | null {
+  // `queryAll*` rather than `query*`: the single-match variant THROWS on a
+  // duplicate, and a throw inside the observer callback is swallowed by the
   // microtask that runs it, which would silently stop the recording.
-  const [label] = screen.queryAllByText(labelPattern);
-  return label?.closest("div") ?? null;
+  const [group] = screen.queryAllByRole("region", {
+    name: LINKED_ARTIFACT_GROUP_HEADINGS[ArtifactType.Branch],
+  });
+  if (!group) {
+    return null;
+  }
+  const [name] = within(group as HTMLElement).queryAllByText(branchName);
+  return name ?? null;
 }
 
 /**
  * `a[href]` is what `getByRole("link")` resolves to, so this agrees with the
- * suite's own `branchRowHref` reader about what counts as a link.
+ * suite's own `branchRowHref` reader about what counts as a link. A linked row
+ * is the anchor itself; an inert row has none around its name.
  */
-function currentAnchor(labelPattern: RegExp): Element | null {
-  return currentRow(labelPattern)?.querySelector("a[href]") ?? null;
+export function branchRowAnchor(branchName: string): Element | null {
+  return branchRowName(branchName)?.closest("a[href]") ?? null;
 }
 
 function isSameSample(left: BranchRowSample, right: BranchRowSample): boolean {

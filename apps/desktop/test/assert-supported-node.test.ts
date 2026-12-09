@@ -1,33 +1,3 @@
-/**
- * @file assert-supported-node.test.ts
- * @description ISS-7074: `pnpm --filter desktop test` could not complete on a
- * machine running an odd-numbered Node line, because `test:preflight`'s
- * `assert:design-system-boundary` step shells out to `depcruise` and
- * dependency-cruiser refuses any Node outside its own `engines.node`. Two
- * separate lanes lost time to it, and because it is the FIRST failing step of
- * preflight, `test:node` and `test:renderer` never ran — a lane could believe
- * it had tested the desktop app when the whole suite was skipped.
- *
- * Four things are pinned here:
- *
- *   1. The guard's verdict function, including its fail-open contract. The
- *      guard exists to improve a message, so it must never be able to refuse an
- *      environment depcruise would have accepted — and, because the boundary
- *      script is `node …assert-supported-node.mjs && node …assert-design-system-boundary.mjs`,
- *      it must not THROW either: a non-zero guard takes the cruise out of the run.
- *   2. The wiring — that the guard runs BEFORE the cruise and that the cruise is
- *      STILL invoked. The cheap "fix" for this ticket was to drop the boundary
- *      check, which trades a gate that fails loudly for one that is silently
- *      absent; this test fails if anyone does that. ISS-7240 moved the cruise
- *      itself behind `assert-design-system-boundary.mjs` (which additionally
- *      refuses a cruise that inspected nothing); depcruise is still what runs,
- *      one process further down.
- *   3. The shipped entrypoint, driven as a real subprocess. Naming the pinned
- *      version is the whole capability this guard buys over dependency-cruiser's
- *      own refusal, and it depends on argv/realpath wiring and a repo-root
- *      derivation that the exported functions do not expose.
- *   4. That `.nvmrc` pins a Node dependency-cruiser will actually run on.
- */
 import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
@@ -53,17 +23,10 @@ const desktopDirectory = path.resolve(testDirectory, "..");
 const desktopScriptsDirectory = path.join(desktopDirectory, "scripts");
 const repoRoot = path.resolve(desktopDirectory, "..", "..");
 
-// The exact range dependency-cruiser 18 ships, and the exact Node this ticket
-// was filed from. Kept literal so the regression case stays legible.
 const DEPCRUISE_RANGE_AT_FILING = "^22||^24||>=26";
 const UNSUPPORTED_NODE_AT_FILING = "25.9.0";
 const BOUNDARY_SCRIPT_NAME = "assert:design-system-boundary";
 const GUARD_COMMAND = "node scripts/assert-supported-node.mjs";
-// ISS-7240 moved the cruise behind a wrapper that asserts the graph was
-// actually inspected; the bare `depcruise src --config …` this used to name is
-// now spawned by that wrapper rather than by the package script. The assertion
-// below is unchanged in intent — the Node guard must still run FIRST, and the
-// cruise must still run — only the command that carries the cruise moved.
 const CRUISE_COMMAND = "node scripts/assert-design-system-boundary.mjs";
 
 function readJson(filePath: string): Record<string, unknown> {
@@ -96,14 +59,6 @@ afterEach(() => {
   }
 });
 
-/**
- * A monorepo-shaped throwaway tree: `<root>/.nvmrc` plus
- * `<root>/apps/desktop/{scripts,node_modules/dependency-cruiser}`. The guard
- * derives both of those locations from its own directory, so a fixture that
- * reproduces the shape is the only way to drive those paths without touching
- * the real `node_modules` (which no test may mutate, and which cannot be
- * re-installed on this machine).
- */
 function scratchTree(manifestBody: string | null, pinned: string) {
   const root = mkdtempSync(path.join(tmpdir(), "iss7074-"));
   scratchRoots.push(root);
@@ -156,8 +111,6 @@ describe("ISS-7074: evaluateNodeSupport decides only what it can prove", () => {
     expect(evaluateNodeSupport("24.18.1", "^24.18.0")).toBe("supported");
   });
 
-  // The fail-open contract. The guard is a message, not a policy: anything it
-  // cannot evaluate must reach depcruise unchanged.
   it("is undecidable when an unmatched range contains a term it cannot parse", () => {
     expect(evaluateNodeSupport("25.9.0", "^22||~24||>=26")).toBe("undecidable");
   });
@@ -179,14 +132,6 @@ describe("ISS-7074: evaluateNodeSupport decides only what it can prove", () => {
     );
   });
 
-  // A prerelease is the case where the tuple and depcruise disagree. depcruise
-  // asks `semver.satisfies` with no `includePrerelease`, which admits a
-  // prerelease only against a comparator carrying a prerelease on the same
-  // major.minor.patch — so EVERY prerelease fails a range of bare `^`/`>=`
-  // terms, including one whose base version sits squarely inside a term.
-  // Reading the tuple alone reported these `supported`, which left the guard
-  // silent and handed the author back the bare remedy-free depcruise error
-  // this file exists to replace.
   it.each([
     ["24.18.1-rc.0", DEPCRUISE_RANGE_AT_FILING],
     ["26.0.0-rc.1", DEPCRUISE_RANGE_AT_FILING],
@@ -199,10 +144,6 @@ describe("ISS-7074: evaluateNodeSupport decides only what it can prove", () => {
     expect(evaluateNodeSupport(version, range)).toBe("unsupported");
   });
 
-  // The other half of semver's prerelease rule: a comparator that DOES carry a
-  // prerelease can admit one, and which way it falls depends on the exact
-  // tuple. That grammar is outside RANGE_TERM_PATTERN, so it must fail open
-  // rather than be decided on a guess.
   it.each(["^24.18.1-rc.0", ">=24.0.0-rc.0", "^22||>=26.0.0-rc.1"])(
     "is undecidable for a prerelease against the term %s",
     (range) => {
@@ -210,15 +151,12 @@ describe("ISS-7074: evaluateNodeSupport decides only what it can prove", () => {
     }
   );
 
-  // Build metadata is not a prerelease; semver ignores it when testing a range.
   it("still accepts a release carrying build metadata", () => {
     expect(
       evaluateNodeSupport("24.18.1+build.1", DEPCRUISE_RANGE_AT_FILING)
     ).toBe("supported");
   });
 
-  // The version pattern is anchored at both ends, so trailing junk no longer
-  // truncates to a version the guard would then assert something about.
   it("is undecidable for a version with unparseable trailing text", () => {
     expect(
       evaluateNodeSupport("24.18.1garbage", DEPCRUISE_RANGE_AT_FILING)
@@ -264,10 +202,6 @@ describe("ISS-7074: checkPreflightNode reads the real installed toolchain", () =
     expect(result.message).toBeNull();
   });
 
-  // A guard that THROWS exits non-zero, and `assert:design-system-boundary` is
-  // `node scripts/assert-supported-node.mjs && depcruise …` — so an unhandled
-  // throw here does not just misreport, it removes the boundary gate from the
-  // run. Each unreadable manifest shape gets its own case for that reason.
   it.each([
     ["malformed JSON", "{ not json"],
     ["no engines block", '{"name":"dependency-cruiser"}'],
@@ -300,8 +234,6 @@ describe("ISS-7074: checkPreflightNode reads the real installed toolchain", () =
         repoRoot: root,
       }).verdict
     ).toBe("supported");
-    // The same Node the real dependency-cruiser accepts is refused here, which
-    // it could not be if the range were hardcoded in the guard.
     expect(
       checkPreflightNode({
         nodeVersion: "24.18.1",
@@ -323,12 +255,6 @@ describe("ISS-7074: the shipped entrypoint wiring", () => {
     ).not.toThrow();
   });
 
-  // Driven as a real subprocess against a copy of the script, because the CLI
-  // block reads `process.argv[1]`, `import.meta.url` and `process.versions.node`
-  // — none of which the exported functions expose. `mkdtemp` sits under a
-  // symlinked path on macOS (/var -> /private/var), so this ALSO pins the
-  // realpath comparison in isCliInvocation: with a plain string compare the
-  // guard silently no-ops and the unsupported case below exits 0.
   it("exits 1 and names the pinned version when the manifest refuses this Node", () => {
     const { root, scripts } = scratchTree(
       '{"engines":{"node":"^1"}}',
@@ -397,18 +323,6 @@ describe("ISS-7074: the boundary gate is diagnosed, never removed", () => {
   });
 });
 
-// `.nvmrc` is what CI installs (~28 workflows read it through
-// `node-version-file`), so a pin dependency-cruiser refuses would break the
-// desktop boundary gate for EVERYONE rather than only for a developer whose
-// shell is off-pin. That is the version relationship worth holding.
-//
-// Deliberately NOT asserted here: that root `engines.node` excludes the Node
-// majors dependency-cruiser refuses. It does not — `">=24"` admits 25 — and
-// correcting it is a one-line change that pnpm turns into an `[WARN]
-// Unsupported engine` line on the STDOUT of every pnpm invocation, which
-// breaks callers that parse that stdout as JSON (`parseTurboDryRun` in
-// scripts/lint/turbo-dry-run.ts finds the `{` inside the warning itself). CI never sees it, because CI is always on-pin. See ISS-7074's
-// findings: that is a human's call, not this ticket's.
 describe("ISS-7074: the pinned Node must be one the desktop toolchain accepts", () => {
   it("pins an .nvmrc version dependency-cruiser will run on", () => {
     const pinned = readFileSync(path.join(repoRoot, ".nvmrc"), "utf8").trim();

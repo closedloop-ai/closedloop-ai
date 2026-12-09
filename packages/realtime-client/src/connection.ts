@@ -3,6 +3,7 @@ import {
   type RealtimeErrorCode as RealtimeErrorCodeValue,
   toRealtimeErrorCode,
 } from "@repo/realtime-contract/error-codes";
+import { isHeldTokenUsable } from "@repo/realtime-contract/held-token";
 import {
   drainPayloadSchema,
   errorPayloadSchema,
@@ -12,6 +13,7 @@ import {
   type RefreshPayload,
   realtimeServiceUrlSchema,
   refreshAckSchema,
+  SIGNAL_FLOOD_WINDOW_MS,
 } from "@repo/realtime-contract/protocol";
 import { io } from "socket.io-client";
 import { z } from "zod";
@@ -30,36 +32,18 @@ import { createStatusStore } from "./status";
 import { createTokenRefresher, type TokenLifetime } from "./token-refresh";
 
 export type SocketIoRealtimeClientOptions = {
-  /**
-   * The service URL to use when a token names none and the client is on no
-   * URL yet, e.g.
-   * `wss://realtime.example.com`. Only its origin is used: socket.io's path is
-   * fixed by the contract.
-   */
   url?: string;
-  /** `POST /realtime/token`, through the host's own API client. */
   getToken: () => Promise<IssuedRealtimeToken>;
   clientVersion: string;
-  /** Defaults to socket.io-client's `io`. */
   createSocket?: CreateRealtimeSocket;
-  /** Epoch milliseconds; defaults to `Date.now`. */
   now?: () => number;
-  /** Defaults to `Math.random`. */
   random?: () => number;
 };
 
 export type RealtimeClient = RealtimeClientPort & {
-  /** Disconnects for good and reports `closed`. */
   close: () => void;
 };
 
-/**
- * PLN-2106 step 2. One socket at a time, bound to the URL the latest token
- * names (ISS-11210 ask 3), else to the URL it is already on, else to `url`.
- * socket.io reconnects a dropped transport by itself; the reconnects it leaves
- * to the caller (a refused handshake, a server-initiated disconnect, a drain
- * hint, an expired token) are scheduled here.
- */
 export function createSocketIoRealtimeClient(
   options: SocketIoRealtimeClientOptions
 ): RealtimeClient {
@@ -70,24 +54,24 @@ export function createSocketIoRealtimeClient(
   const status = createStatusStore();
 
   let closed = false;
-  // What a join after close hears; a host's own close() reads as internal.
   let closedWith: RealtimeErrorCodeValue = RealtimeErrorCode.Internal;
   let everOpen = false;
   let unauthorizedStreak = 0;
   let reconnectAttempt = 0;
+  let connectedAt: number | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let fetchAttempt = 0;
   let handshakeLifetime: TokenLifetime | undefined;
   let socket: RealtimeSocket | undefined;
   let socketUrl: string | undefined;
-  // A token fetched to choose a new socket's URL, presented by that socket's
-  // first handshake instead of fetching another.
-  let prefetched: FetchedToken | undefined;
+  let held: FetchedToken | undefined;
+  let heldOpenedSocket = false;
+  let unpresented: FetchedToken | undefined;
+  let claimsFromHeld = false;
 
   const fetchToken = (): Promise<FetchedToken> =>
     options.getToken().then((issued) => ({ issued, receivedAt: now() }));
 
-  /** Bumps the attempt, so a fetch an earlier attempt started is ignored. */
   const nextFetchAttempt = (): (() => boolean) => {
     fetchAttempt += 1;
     const attempt = fetchAttempt;
@@ -99,6 +83,9 @@ export function createSocketIoRealtimeClient(
     fetched: FetchedToken,
     callback: Parameters<SocketAuth>[0]
   ) => {
+    heldOpenedSocket = false;
+    claimsFromHeld = fetched !== unpresented;
+    unpresented = undefined;
     handshakeLifetime = {
       expiresAt: fetched.issued.expiresAt,
       receivedAt: fetched.receivedAt,
@@ -110,11 +97,6 @@ export function createSocketIoRealtimeClient(
     });
   };
 
-  /**
-   * Fetches a token and the URL to use with it: the token's, else the one the
-   * socket is already on, else the configured one. With none of the three
-   * there is nowhere to connect.
-   */
   const fetchEndpoint = (
     onResolved: (url: string, fetched: FetchedToken) => void,
     onFailed: () => void
@@ -125,8 +107,9 @@ export function createSocketIoRealtimeClient(
         if (!isCurrent()) {
           return;
         }
-        const url =
-          toServiceUrl(fetched.issued.url) ?? socketUrl ?? fallbackUrl;
+        held = fetched;
+        unpresented = fetched;
+        const url = endpointOf(fetched);
         if (url === undefined) {
           failWithoutUrl();
         } else {
@@ -141,25 +124,43 @@ export function createSocketIoRealtimeClient(
     );
   };
 
-  const auth: SocketAuth = (callback) => {
-    if (prefetched !== undefined) {
-      const fetched = prefetched;
-      prefetched = undefined;
+  const endpointOf = (fetched: FetchedToken): string | undefined =>
+    toServiceUrl(fetched.issued.url) ?? socketUrl ?? fallbackUrl;
+
+  const presentAt = (
+    url: string,
+    fetched: FetchedToken,
+    callback: Parameters<SocketAuth>[0]
+  ) => {
+    if (url === socketUrl) {
       present(fetched, callback);
+    } else {
+      openSocket(url, fetched);
+    }
+  };
+
+  const discardHeld = () => {
+    held = undefined;
+    heldOpenedSocket = false;
+  };
+
+  const auth: SocketAuth = (callback) => {
+    const reusable = held;
+    if (
+      reusable !== undefined &&
+      (heldOpenedSocket || isHeldTokenUsable(reusable.issued, now()))
+    ) {
+      const url = endpointOf(reusable);
+      if (url === undefined) {
+        failWithoutUrl();
+      } else {
+        presentAt(url, reusable, callback);
+      }
       return;
     }
     fetchEndpoint(
-      (url, fetched) => {
-        if (url === socketUrl) {
-          present(fetched, callback);
-        } else {
-          // socket.io binds the URL at creation, so a new URL is a new socket.
-          openSocket(url, fetched);
-        }
-      },
+      (url, fetched) => presentAt(url, fetched, callback),
       () => {
-        // The handshake waits on this callback forever, so abandon the
-        // attempt and retry rather than present no token.
         socket?.disconnect();
         reconnectWithBackoff();
       }
@@ -167,6 +168,16 @@ export function createSocketIoRealtimeClient(
   };
 
   const start = () => fetchEndpoint(openSocket, reconnectWithBackoff);
+
+  const retriesForbiddenJoin = (): boolean => {
+    if (!claimsFromHeld) {
+      return false;
+    }
+    discardHeld();
+    socket?.disconnect();
+    reconnectAfter(0);
+    return true;
+  };
 
   const channels = createChannelRegistry(
     {
@@ -178,17 +189,24 @@ export function createSocketIoRealtimeClient(
         }
       },
     },
-    { now, random }
+    { now, random, retriesForbiddenJoin }
   );
   status.subscribe(channels.onStatusChange);
 
   const refresher = createTokenRefresher({
     getToken: options.getToken,
     now,
+    random,
+    onRenewed: (renewed) => {
+      held = renewed;
+      heldOpenedSocket = false;
+      claimsFromHeld = false;
+    },
     sendRefresh: (token, onAck) => {
       if (!socket?.connected) {
         return;
       }
+      channels.chargeRefresh();
       const payload: RefreshPayload = { token };
       socket.emit(RealtimeEvent.Refresh, payload, (raw: unknown) => {
         const ack = refreshAckSchema.safeParse(raw);
@@ -238,22 +256,24 @@ export function createSocketIoRealtimeClient(
     status.set(RealtimeStatus.Closed);
   };
 
-  /** Closes for good, reporting `code` to every channel. */
   const closeFor = (code: RealtimeErrorCodeValue) => {
     closedWith = code;
     channels.failAll(code);
     close();
   };
 
-  // A token with no usable URL and no fallback: there is nowhere to connect.
   const failWithoutUrl = () => closeFor(RealtimeErrorCode.Internal);
 
   const onConnectError = (code: RealtimeErrorCodeValue | undefined) => {
-    // At the handshake the service sends `unknown_kind` only for a protocol
-    // it does not speak (PLN-2104 decision 2), which no retry can change.
     if (code === RealtimeErrorCode.UnknownKind) {
       closeFor(code);
       return;
+    }
+    if (
+      code === RealtimeErrorCode.Unauthorized ||
+      code === RealtimeErrorCode.TokenExpired
+    ) {
+      discardHeld();
     }
     if (code === RealtimeErrorCode.Unauthorized) {
       unauthorizedStreak += 1;
@@ -264,9 +284,6 @@ export function createSocketIoRealtimeClient(
     } else {
       unauthorizedStreak = 0;
     }
-    // A refusal with a code came from the service's middleware, after which
-    // socket.io does not reconnect by itself; a transport failure carries no
-    // code and socket.io retries it. The next handshake fetches a fresh token.
     if (code !== undefined) {
       reconnectWithBackoff();
     }
@@ -283,6 +300,7 @@ export function createSocketIoRealtimeClient(
       return;
     }
     if (code === RealtimeErrorCode.TokenExpired) {
+      discardHeld();
       socket?.disconnect();
       reconnectAfter(0);
     }
@@ -290,7 +308,7 @@ export function createSocketIoRealtimeClient(
 
   const onConnect = () => {
     unauthorizedStreak = 0;
-    reconnectAttempt = 0;
+    connectedAt = now();
     clearReconnect();
     channels.onConnect();
     if (handshakeLifetime !== undefined) {
@@ -299,13 +317,19 @@ export function createSocketIoRealtimeClient(
   };
 
   const onDisconnect = (reason: unknown) => {
+    if (
+      connectedAt !== undefined &&
+      now() - connectedAt >= SIGNAL_FLOOD_WINDOW_MS
+    ) {
+      reconnectAttempt = 0;
+    }
+    connectedAt = undefined;
     refresher.stop();
     channels.onDisconnect();
     if (closed) {
       return;
     }
     status.set(everOpen ? RealtimeStatus.Degraded : RealtimeStatus.Connecting);
-    // socket.io never reconnects after the server disconnects it.
     if (reason === SERVER_DISCONNECT_REASON) {
       reconnectWithBackoff();
     }
@@ -316,13 +340,10 @@ export function createSocketIoRealtimeClient(
     if (closed || !parsed.success) {
       return;
     }
-    // Close before reopening, so the service's per-user and per-org
-    // connection caps never count this client twice.
     socket?.disconnect();
     reconnectAfter(parsed.data.afterMs);
   };
 
-  /** Handlers ignore a socket once another has replaced it. */
   const attach = (owned: RealtimeSocket) => {
     const on = (event: string, handler: (...args: unknown[]) => void) => {
       owned.on(event, (...args) => {
@@ -358,7 +379,8 @@ export function createSocketIoRealtimeClient(
     socket = undefined;
     previous?.disconnect();
     clearReconnect();
-    prefetched = fetched;
+    held = fetched;
+    heldOpenedSocket = true;
     socketUrl = url;
     const created = createSocket(url, realtimeSocketOptions(auth));
     socket = created;
@@ -385,7 +407,6 @@ export function createSocketIoRealtimeClient(
 
 type FetchedToken = {
   issued: IssuedRealtimeToken;
-  /** The client's clock when `getToken` resolved. */
   receivedAt: number;
 };
 
@@ -393,16 +414,10 @@ const MAX_UNAUTHORIZED_STREAK = 2;
 
 const SERVER_DISCONNECT_REASON = "io server disconnect";
 
-/**
- * A well-formed service URL as its origin, else undefined. A token's missing
- * or malformed `url` reads as absent: the field is newer than some APIs a
- * client may talk to.
- */
 function toServiceUrl(value: unknown): string | undefined {
   const parsed = realtimeServiceUrlSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
-/** socket.io-client hands the middleware's `data` to `connect_error` as `error.data`. */
 const handshakeErrorSchema = z.object({
   data: z.object({ code: z.string().min(1) }),
 });

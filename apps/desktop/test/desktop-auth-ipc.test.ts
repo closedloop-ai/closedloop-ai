@@ -33,7 +33,6 @@ function createManagerStub(overrides: Partial<DesktopAuthManagerPort> = {}): {
   manager: DesktopAuthManagerPort;
   calls: {
     begin: number;
-    /** What the handler actually forwarded on the LAST begin call. */
     beginProvider: DesktopSignInMethod | undefined;
     beginEmailHint: string | undefined;
     beginFraming: DesktopSignInFraming | undefined;
@@ -112,9 +111,6 @@ test("registers exactly the six desktop-auth channels", () => {
     [...handlers.keys()].sort(),
     [...DESKTOP_AUTH_IPC_CHANNELS].sort()
   );
-  // No access-token channel: the credential has no renderer IPC path at all
-  // (PLN-1138 D-G); cloud requests are authenticated in the main process by
-  // the cloud-api-fetch bridge.
   assert.equal(DESKTOP_AUTH_IPC_CHANNELS.length, 6);
   assert.equal(handlers.has("desktop:get-desktop-access-token"), false);
 });
@@ -165,7 +161,6 @@ test("every handler rejects an untrusted sender before touching the manager", ()
       `channel ${channel} must reject untrusted senders`
     );
   }
-  // No manager method ran for any rejected call, and nothing was forwarded.
   assert.deepEqual(calls, {
     begin: 0,
     beginProvider: undefined,
@@ -192,10 +187,6 @@ test("a missing sender is treated as untrusted", () => {
   assert.deepEqual(seen, [undefined]);
 });
 
-// ISS-5112 — the provider hint's whole value is that it ARRIVES. Every other
-// test on this channel only counts calls, so deleting the forward or breaking
-// the parse would leave them all green while every user landed back on the
-// chooser the hint exists to skip.
 test("begin-sign-in forwards a recognized provider to the manager", async () => {
   const { manager, calls } = createManagerStub();
   const handlers = register(manager);
@@ -209,9 +200,6 @@ test("begin-sign-in forwards a recognized provider to the manager", async () => 
   assert.equal(calls.beginProvider, DesktopSignInProvider.Google);
 });
 
-// ISS-5954 M2 — `email` is a first-class hint value now. Before the widening,
-// the schema rejected it and every email pick degraded to the GitHub default;
-// this pins that it survives the IPC parse and reaches the manager.
 test("begin-sign-in forwards the email method to the manager", async () => {
   const { manager, calls } = createManagerStub();
   const handlers = register(manager);
@@ -225,8 +213,6 @@ test("begin-sign-in forwards the email method to the manager", async () => {
   assert.equal(calls.beginProvider, DesktopSignInMethod.Email);
 });
 
-// ISS-5954 M5 — the typed-address hint crosses the boundary alongside the
-// method; a non-string value is dropped, never an error.
 test("begin-sign-in forwards the email hint and drops a malformed one", async () => {
   const { manager, calls } = createManagerStub();
   const handlers = register(manager);
@@ -247,9 +233,6 @@ test("begin-sign-in forwards the email hint and drops a malformed one", async ()
   assert.equal(calls.beginEmailHint, undefined);
 });
 
-// ISS-5954 — the door framing crosses alongside the method and hint; an
-// unknown or malformed value degrades to `undefined` (the web side then
-// renders its sign-up default), never a rejected sign-in.
 test("begin-sign-in forwards the framing and degrades an unknown one", async () => {
   const { manager, calls } = createManagerStub();
   const handlers = register(manager);
@@ -273,9 +256,6 @@ test("begin-sign-in forwards the framing and degrades an unknown one", async () 
 });
 
 test("begin-sign-in from a renderer that sends no provider stays valid", async () => {
-  // The version-skew case: an older renderer invokes this channel with no
-  // argument at all. That must remain a normal sign-in with no hint, not a
-  // rejected payload.
   const { manager, calls } = createManagerStub();
   const handlers = register(manager);
 
@@ -288,9 +268,6 @@ test("begin-sign-in from a renderer that sends no provider stays valid", async (
   assert.equal(calls.beginProvider, undefined);
 });
 
-// ISS-10412 — the browser leg ends on a page telling the person to return to
-// the desktop, and nothing brought it back: they dismissed tabs, landed on
-// Slack, and reached the signed-in app by hand. This is the handback.
 test("a successful sign-in brings the desktop window to the front", async () => {
   const { manager } = createManagerStub();
   let brought = 0;
@@ -307,10 +284,6 @@ test("a successful sign-in brings the desktop window to the front", async () => 
   assert.equal(brought, 1);
 });
 
-// The other half, and the one that keeps the case above honest: a sign-in that
-// did not authorize must leave the foreground alone. A cancel already settles
-// in the renderer the person is looking at, and a timeout means they walked
-// away — popping the window into whatever they moved on to is not a handback.
 test("a sign-in that did not authorize leaves the window alone", async () => {
   const { manager } = createManagerStub({
     beginBrowserSignIn: () =>
@@ -337,9 +310,6 @@ test("a sign-in that did not authorize leaves the window alone", async () => {
 });
 
 test("begin-sign-in degrades an unknown provider to no hint", async () => {
-  // A NEWER renderer naming a provider this build has never heard of. The
-  // sign-in must still start — the web page then shows its normal chooser —
-  // rather than failing because one optional hint did not parse.
   const { manager, calls } = createManagerStub();
   const handlers = register(manager);
 
@@ -353,9 +323,6 @@ test("begin-sign-in degrades an unknown provider to no hint", async () => {
   assert.equal(calls.beginProvider, undefined);
 });
 
-// ISS-11345 — `confirmAccount` is what makes the manager hold the redeemed
-// session for the user. Dropping it at this parse would sign the connect CTA in
-// with no prompt again while every manager test stayed green.
 test("begin-sign-in turns confirmAccount into a confirmation that raises the window", async () => {
   const { manager, calls } = createManagerStub();
   let brought = 0;

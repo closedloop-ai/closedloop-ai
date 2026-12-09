@@ -1,11 +1,3 @@
-/**
- * @file live-hook-coverage-2.test.ts
- * @description ISS-10514: pins how a live `SubagentStop` resolves and reads a
- * native subagent sidecar transcript. Each refusal case builds a sidecar that
- * WOULD be ingested if that guard were missing, so the absence of the sidecar's
- * tool event is the guard's effect, not an empty fixture. The first case is the
- * positive control that proves the fixture ingests when nothing refuses it.
- */
 import {
   chmod,
   mkdir,
@@ -82,7 +74,6 @@ function current(): LiveHookHarness {
   return harness;
 }
 
-/** Writes `<parentDir>/<stem>.jsonl` and its `<stem>/subagents/<native>.jsonl` sidecar. */
 async function writeParentAndSidecar(
   parentDir: string,
   stem: string
@@ -151,8 +142,6 @@ describe("live SubagentStop sidecar resolution", () => {
     await writeParentAndSidecar(projectDir, SESSION_ID);
     await spawnNativeSubagent();
 
-    // The hook body is JSON from the local listener, so a numeric path is
-    // reachable at runtime even though HookData types it as a string.
     const data: HookData = JSON.parse(
       JSON.stringify({
         session_id: SESSION_ID,
@@ -168,9 +157,6 @@ describe("live SubagentStop sidecar resolution", () => {
 
   it("refuses a relative transcript path that only resolves into a subagents directory", async () => {
     const cwd = path.join(projectDir, "cwd");
-    // Resolved against the faked cwd this is <cwd>/subagents/session.jsonl: an
-    // admitted file with a readable sidecar, so only the resolved-path
-    // subagents check stands between it and ingest.
     await writeParentAndSidecar(path.join(cwd, "subagents"), SESSION_ID);
     await spawnNativeSubagent();
     vi.spyOn(process, "cwd").mockReturnValue(cwd);
@@ -200,8 +186,6 @@ describe("live SubagentStop sidecar resolution", () => {
     expect(await sidecarToolEvents()).toEqual([]);
   });
 
-  // chmod 000 does not stop root from reading, so the unreadable-file fixture
-  // cannot be built under uid 0.
   it("keeps the stop when the sidecar scan itself fails", {
     skip: IS_ROOT,
   }, async () => {

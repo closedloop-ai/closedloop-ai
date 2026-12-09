@@ -1,38 +1,21 @@
-import { LinkType } from "@repo/api/src/types/artifact";
+import {
+  type ArtifactLinkOrigin,
+  LinkType,
+} from "@repo/api/src/types/artifact";
 import type { PullRequestArtifactLinkResult } from "@repo/api/src/types/pull-request-artifact-link";
 import type { TransactionClient } from "@repo/database";
 import { deriveImplementationEvidence } from "@/app/agent-sessions/service/attribution/derive-implementation-evidence";
+import { stampArtifactLinkOrigin } from "@/app/artifact-links/link-origin-stamp";
 import { nextProducesLinkSortOrder } from "@/app/artifact-links/produces-link-sort-order";
 import { isAttributionEvidenceReadOnForOrganization } from "@/lib/attribution-evidence-policy-feature";
 
-/**
- * The PRODUCES edge from a source document to the branch artifact a write just
- * committed, and the OBSERVATION of it that the write response reports.
- *
- * Split out of `branch-service.ts` for ISS-10169. The edge used to be written
- * there and then echoed by the caller straight from its own REQUEST — so the
- * response asserted a relationship whose write it had never looked at. Owning
- * the write and its read-back together is what makes the echo an observation;
- * they are one responsibility and they belong in one module.
- */
-
 export type BranchSourceLinkInput = {
   organizationId: string;
-  /** The link owner. `null` means no link was requested, not a failed one. */
   sourceArtifactId: string | null;
   branchArtifactId: string;
+  origin?: ArtifactLinkOrigin;
 };
 
-/**
- * Write the requested PRODUCES edge, and return what was written.
- *
- * An empty array means no link was REQUESTED. It never means a requested link
- * silently failed to land: the upsert below either commits a row and yields its
- * id, or throws and rolls the enclosing transaction back. That is the property
- * the response contract depends on — a caller reading `linkedArtifacts: []`
- * beside a link it asked for would be reading the exact false-completeness
- * ISS-10169 is about, so there must be no third outcome.
- */
 export async function writeBranchSourceLink(
   tx: TransactionClient,
   input: BranchSourceLinkInput
@@ -64,12 +47,14 @@ export async function writeBranchSourceLink(
     update: {},
     select: { id: true },
   });
-  // ISS-12552: a session that already wrote to this branch
-  // now has the document that produced it as its implementation row's
-  // associated artifact. Only while the attribution flag
-  // is on for the organization (PRD-800 "Rollout"), as the request read it
-  // before this transaction opened; a caller that did not read it derives
-  // nothing here.
+  if (input.origin) {
+    await stampArtifactLinkOrigin(
+      tx,
+      input.organizationId,
+      link.id,
+      input.origin
+    );
+  }
   if (isAttributionEvidenceReadOnForOrganization(input.organizationId)) {
     await deriveImplementationEvidence(tx, {
       organizationId: input.organizationId,

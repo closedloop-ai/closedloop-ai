@@ -7,12 +7,9 @@ The cloud half of the desktop sync contract. The producer is `apps/desktop/src/m
 > What is true here and NOT derivable from that table:
 >
 > - **Writes ACCEPT more than the three lifecycle values** — narrowing what is accepted is a breaking change. Accept-and-fold is the pattern; accept-and-store was the defect.
-> - **Two write paths fold, and both preserve the `awaitingInputSince` anchor**: the main ingest write in `service/upsert-session-slice.ts` (ISS-5981, folding every incoming status and every terminal-wins persisted one) and `service/session-reopen.ts` (ISS-5974). The anchor matters because it is the awaiting-input signal's only durable form once the word is folded away.
-> - **No NEW row can carry a non-lifecycle status**, because that ingest fold returns `SessionStatus`. Rows written before ISS-5981 were not backfilled and still can, which is why reads stay tolerant.
-> - **ONE fold metric**, `service/status-fold-telemetry.ts`, batch-aggregated. ISS-5592 deleted `RetiredStatusFolded` (ISS-4654's gate-3 drain signal) along with the fold it measured, so a retired spelling now counts under the same counter as any other unmodelled one and producer skew stays visible in one place rather than two.
-> - **Reads emit display-only values by contract.** `projectDisplayedSessionStatus` (`service/session-status-projection.ts`) derives them per read (ISS-4997/ISS-4998); collapsing any of them breaks the filter-input contract.
-> - **The awaiting-input branch runs AHEAD of that derivation**, and excludes only spellings the fold recognises as terminal — so an UNRECOGNISED status carrying the anchor projects `waiting`, not `unknown` (whitlockk, #5075). A finished run can therefore read as awaiting input. Deliberate: closing it means recognising the spellings ISS-5592 removed.
-> - **`AgentSessionState`** (derived in `service/projections.ts`) is a **different axis**. Keep them separate.
+> - **Both folding write paths preserve `awaitingInputSince`**: `service/session-slice-gating.ts` and `service/session-reopen.ts`.
+> - **One fold metric**, `service/status-fold-telemetry.ts`, batch-aggregated; do not add a second.
+> - **Reads derive the displayed status** per row via `projectDisplayedSessionStatus` (`service/session-status-projection.ts`); the Status filter uses the raw persisted column, while the Status sort ranks each row by the label of its folded status (`sessionStatusLabelRank`, ISS-13971).
 >
 > Consolidation: ISS-5592. Why the retired spellings went, and the evidence behind it: `docs/session-status-vocabulary.md`.
 

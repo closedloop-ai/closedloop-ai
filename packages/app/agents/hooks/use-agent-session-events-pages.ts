@@ -2,6 +2,7 @@
 
 import type { AgentSessionEventsPage } from "@repo/api/src/types/agent-session-events-page";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { shouldRetryQuery } from "../../shared/query/query-client";
 import { useAgentSessionsDataSource } from "../data-source/provider";
 import {
@@ -15,10 +16,14 @@ import {
 import { agentSessionKeys } from "./agent-session-keys";
 
 /**
- * ISS-9857: the pages of a session's event stream past the detail prefix,
- * fetched ON DEMAND — `enabled: false`, and every page (the first included)
- * lands through `fetchNextPage`. Nothing is read until the reader asks, so a
- * detail open costs what it cost before.
+ * ISS-9857: the pages of a session's event stream past the detail prefix.
+ * Every page (the first included) lands through `fetchNextPage`, never a
+ * query refetch.
+ *
+ * ISS-14591: with `walk` set, the next page is requested as soon as the last
+ * one lands, so the stream fills in behind a detail that is already on screen.
+ * The walk stops at the last page and after a failed page; `loadMore` resumes
+ * it.
  *
  * Two consequences of the manual shape, both deliberate:
  *  - `hasNextPage` is `false` before the first fetch (there is no page to derive
@@ -34,9 +39,10 @@ export function useAgentSessionEventsPages(input: {
   sessionId: string;
   firstCursor: string;
   limit?: number;
+  walk: boolean;
 }) {
   const dataSource = useAgentSessionsDataSource();
-  const { sessionId, firstCursor, limit } = input;
+  const { sessionId, firstCursor, limit, walk } = input;
 
   const query = useInfiniteQuery({
     queryKey: agentSessionKeys.eventsPages(
@@ -60,31 +66,37 @@ export function useAgentSessionEventsPages(input: {
     },
     getNextPageParam: (lastPage, _pages, _lastParam, allParams) =>
       nextSessionEventsPageParam(lastPage, allParams),
-    // The walk's own refusals are deterministic: retrying re-fetches the same
-    // page and fails the same way, so they are the errors this query does not
-    // retry. Everything else keeps the app-wide policy.
+
     retry: (failureCount, error) =>
       !isSessionEventsWalkRefusal(error) &&
       shouldRetryQuery(failureCount, error),
     enabled: false,
   });
 
+  const { data, hasNextPage, fetchNextPage, isFetching, isError } = query;
+
+  // loaded yet" is "more to load", never "done". No pages at all is the same
+  // state: the live bridge reopens a one-page exhausted walk to that.
+  const hasMore = data === undefined || data.pages.length === 0 || hasNextPage;
+  // Keyed on `data`, not only the fetching flag: a page can land without any
+  // render having seen it in flight, and `data` changes with every page.
+  useEffect(() => {
+    const more = data === undefined || data.pages.length === 0 || hasNextPage;
+    if (walk && more && !isFetching && !isError) {
+      fetchNextPage({ cancelRefetch: false });
+    }
+  }, [walk, data, hasNextPage, isFetching, isError, fetchNextPage]);
+
   return {
-    pages: query.data?.pages ?? NO_PAGES,
-    // Before the first fetch there is no page to derive `hasNextPage` from, and
-    // the caller only mounts this walk for a truncated prefix — so "nothing
-    // loaded yet" is "more to load", never "done".
-    hasMore: query.data === undefined || query.hasNextPage,
+    pages: data?.pages ?? NO_PAGES,
+    hasMore,
     isLoading: query.isFetching,
     isError: query.isError,
-    // `cancelRefetch: false`: a click that lands while a page is in flight is a
-    // no-op rather than a restart, so one page is asked for exactly once.
+
     loadMore: () => {
       query.fetchNextPage({ cancelRefetch: false });
     },
   };
 }
 
-// One shared empty array, so a walk nobody has started hands its consumer the
-// same `pages` identity on every render instead of a fresh literal.
 const NO_PAGES: readonly AgentSessionEventsPage[] = [];

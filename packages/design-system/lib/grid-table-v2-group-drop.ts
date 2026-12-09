@@ -1,13 +1,5 @@
 "use client";
 
-/**
- * Drag-and-drop wiring for one of `GridTableV2`'s group bands (ISS-8296).
- *
- * Extracted from `grid-table-v2.tsx` for the reason its `grid-table-v2-rows`
- * and `grid-table-v2-chrome-rows` siblings were: the component is held against
- * a hard 1,000-line ceiling, and the accept/refuse decision here is a self-
- * contained unit that neither reads nor writes the grid's render state.
- */
 
 import {
   isInteractiveRowClickTarget,
@@ -36,29 +28,13 @@ export type GridGroupDropHandlers = {
   onDrop?: (event: DragEvent<HTMLElement>) => void;
 };
 
-const GRID_ROW_DRAG_HANDLE_SELECTOR = "[data-grid-row-drag-handle]";
+export const GRID_ROW_DRAG_HANDLE_SELECTOR = "[data-grid-row-drag-handle]";
 
-/**
- * Handlers for one band, given the grid's drop callback and its row lookup.
- *
- * Both arms `stopPropagation`, and that is load-bearing in both directions,
- * because a subgroup `rowgroup` is nested INSIDE its parent's:
- *
- * - Without it on the ACCEPTING arm, a drop into a live subgroup bubbles to a
- *   refusing parent, which overwrites `dropEffect` to `"none"` and cancels the
- *   drag — so a legal drop silently never happens.
- * - Without it on the REFUSING arm, the refusal is only an omission, and the
- *   parent's handlers claim the event instead — moving the row on the PRIMARY
- *   field after the drag told the reader the drop was illegal.
- *
- * A refusal must therefore be an ACTIVE pair rather than the absence of one,
- * and it deliberately does not `preventDefault` the dragover: that call is
- * exactly what marks an element a drop target.
- */
 export function createGroupDropHandlers<T>({
   canDropOnGroup,
   findItemByDragEvent,
   onGroupDrop,
+  onGroupTargetOver,
 }: {
   canDropOnGroup?: (
     item: T,
@@ -72,6 +48,7 @@ export function createGroupDropHandlers<T>({
     subgroup?: GridTableV2Group<T>,
     placement?: "start" | "end"
   ) => void;
+  onGroupTargetOver?: (band: HTMLElement) => void;
 }) {
   return (
     group: GridTableV2Group<T>,
@@ -80,8 +57,6 @@ export function createGroupDropHandlers<T>({
     if (!onGroupDrop) {
       return {};
     }
-    // The most specific band under the pointer owns the decision, matching how
-    // the host resolves which field a drop is actually against.
     const destination = subgroup ?? group;
     if (destination.droppable === false) {
       return {
@@ -138,6 +113,7 @@ export function createGroupDropHandlers<T>({
         if (hasGridInteractionContract(event.currentTarget)) {
           setExclusiveGridDragOverState(event.currentTarget);
         }
+        onGroupTargetOver?.(event.currentTarget);
         event.preventDefault();
         event.stopPropagation();
         event.dataTransfer.dropEffect = "move";
@@ -155,17 +131,8 @@ export function createGroupDropHandlers<T>({
   };
 }
 
-/** The `DataTransfer` type a row drag carries its row id under. */
 export const GRID_ROW_DRAG_TYPE = "text/grid-row-id";
 
-/**
- * A draggable row's `dragstart`; true when it became a row drag. A drag that
- * starts INSIDE a text field is the user dragging text they selected there
- * (ISS-9490), and it is cancelled rather than claimed: as a row drag it would
- * move the row to whichever band it lands on, and left native, every band
- * would accept it as a "move" and the browser would delete the dragged text
- * out of the field.
- */
 export function startGridRowDrag(
   event: DragEvent<HTMLElement>,
   rowId: string
@@ -193,7 +160,6 @@ export function startGridRowDrag(
   return true;
 }
 
-/** Resolves whether a pointer origin is eligible for native row dragging. */
 export function canStartGridRowDragFromTarget(
   target: EventTarget | null
 ): boolean {

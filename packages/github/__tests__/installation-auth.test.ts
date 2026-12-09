@@ -16,9 +16,6 @@ vi.mock("@octokit/auth-app", () => ({
 }));
 
 vi.mock("@octokit/rest", () => ({
-  // Must be constructible (`new Octokit(...)`), so a function expression
-  // rather than an arrow; returning an object gives each construction its own
-  // identity while exposing the `request` handed to the app auth strategy.
   Octokit: vi.fn(function octokitMock() {
     return { request: mockAppRequest };
   }),
@@ -49,8 +46,6 @@ describe("installation auth", () => {
     expect(createAppAuth).toHaveBeenCalledWith({
       appId: "123",
       privateKey: "private-key",
-      // The token exchange runs through a client built with the bounded fetch,
-      // so a hung token endpoint cannot outlive the caller's own deadline.
       request: mockAppRequest,
     });
     expect(mockAuth).toHaveBeenCalledWith({
@@ -142,10 +137,6 @@ describe("installation auth", () => {
   });
 });
 
-/**
- * Installation-authenticated client constructions, excluding the single
- * unauthenticated client whose `request` bounds the app-auth token exchange.
- */
 function installationClientConstructions(): number {
   return vi.mocked(Octokit).mock.calls.filter((call) => Boolean(call[0]?.auth))
     .length;

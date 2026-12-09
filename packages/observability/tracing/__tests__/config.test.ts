@@ -1,27 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteEnvForTest } from "../../__tests__/test-helpers";
+import { keys } from "../../keys";
 import {
   resolveSampleRate,
   resolveTracingConfig,
   TracingDisabledReason,
 } from "../config";
 
-// ---------------------------------------------------------------------------
-// tracing/config.ts — enable/disable precedence and sampling bounds (ISS-4659).
-//
-// The precedence tests each clear the higher-priority inputs they are not
-// exercising, so an inherited local or CI value cannot satisfy an earlier
-// branch and make the assertion pass for the wrong reason.
-// ---------------------------------------------------------------------------
-
 const ENDPOINT = "https://otlp.example.test/v1/traces";
 const LOOPBACK_ENDPOINT = "http://localhost:4318/v1/traces";
+const GENERIC_ENDPOINT = "https://otlp-gateway.example.test/otlp/v1/traces";
+// `Basic <base64("123:token")>`, percent-encoded the way the OpenTelemetry
+// headers format requires.
+const GENERIC_HEADERS = "Authorization=Basic%20MTIzOnRva2Vu";
+const GENERIC_AUTHORIZATION = "Basic MTIzOnRva2Vu";
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/** Clear every input this module reads, so each test starts from a known floor. */
 function clearTracingEnv(): void {
   deleteEnvForTest(
     "DD_TRACING_DISABLED",
@@ -29,11 +26,13 @@ function clearTracingEnv(): void {
     "DD_API_KEY",
     "DD_OTLP_TRACES_ENDPOINT",
     "DD_TRACE_SAMPLE_RATE",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+    "OTEL_EXPORTER_OTLP_HEADERS",
     "VERCEL"
   );
 }
 
-/** The fully-configured, deployed happy path. */
 function stubEnabledEnv(): void {
   clearTracingEnv();
   vi.stubEnv("VERCEL", "1");
@@ -49,8 +48,6 @@ describe("resolveTracingConfig — disabled precedence", () => {
 
     const config = resolveTracingConfig();
 
-    // This is the guard that stops CI test workers — which set DD_API_KEY for
-    // dd-trace Test Optimization — from exporting spans.
     expect(config).toEqual({
       enabled: false,
       reason: TracingDisabledReason.NotDeployed,
@@ -93,8 +90,6 @@ describe("resolveTracingConfig — disabled precedence", () => {
     vi.stubEnv("VERCEL", "1");
     vi.stubEnv("DD_API_KEY", "dd-test-key");
 
-    // A guessed endpoint would not fail loudly — it would black-hole spans
-    // while the service looked instrumented.
     expect(resolveTracingConfig()).toEqual({
       enabled: false,
       reason: TracingDisabledReason.MissingEndpoint,
@@ -129,8 +124,9 @@ describe("resolveTracingConfig — enabled", () => {
     expect(config).toMatchObject({
       enabled: true,
       endpoint: LOOPBACK_ENDPOINT,
-      apiKey: undefined,
     });
+    // Equality, not a subset match: `{}` inside toMatchObject accepts any headers.
+    expect(config).toHaveProperty("headers", {});
   });
 
   it("sends no key to a loopback collector even when DD_API_KEY is set", () => {
@@ -142,8 +138,9 @@ describe("resolveTracingConfig — enabled", () => {
     expect(resolveTracingConfig()).toMatchObject({
       enabled: true,
       endpoint: LOOPBACK_ENDPOINT,
-      apiKey: undefined,
     });
+    // Equality, not a subset match: `{}` inside toMatchObject accepts any headers.
+    expect(resolveTracingConfig()).toHaveProperty("headers", {});
   });
 
   it("opts a non-Vercel runtime in explicitly", () => {
@@ -188,7 +185,6 @@ describe("resolveSampleRate", () => {
     clearTracingEnv();
     vi.stubEnv("DD_TRACE_SAMPLE_RATE", "aggressive");
 
-    // Not 0 (blind) and not 1 (unbounded bill) — a typo should be survivable.
     expect(resolveSampleRate()).toBe(0.1);
   });
 
@@ -196,9 +192,6 @@ describe("resolveSampleRate", () => {
     clearTracingEnv();
     vi.stubEnv("DD_TRACE_SAMPLE_RATE", "1oops");
 
-    // `parseFloat("1oops")` is 1 — a typo would silently switch the service to
-    // 100% sampling, the opposite of the malformed-value fallback and an
-    // expensive way to find out. The whole string has to parse.
     expect(resolveSampleRate()).toBe(0.1);
   });
 
@@ -207,5 +200,205 @@ describe("resolveSampleRate", () => {
     vi.stubEnv("DD_TRACE_SAMPLE_RATE", "0.5%");
 
     expect(resolveSampleRate()).toBe(0.1);
+  });
+});
+
+describe("resolveTracingConfig — generic OTLP destination (ISS-14430)", () => {
+  it("exports to the generic endpoint with its headers, never the Datadog key", () => {
+    stubEnabledEnv();
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", GENERIC_HEADERS);
+
+    expect(resolveTracingConfig()).toMatchObject({
+      enabled: true,
+      endpoint: GENERIC_ENDPOINT,
+    });
+    // Strict: a `dd-api-key` beside the Authorization header would hand the
+    // Datadog key to another vendor.
+    expect(resolveTracingConfig()).toHaveProperty("headers", {
+      Authorization: GENERIC_AUTHORIZATION,
+    });
+  });
+
+  it("splits several headers and percent-decodes each value", () => {
+    stubEnabledEnv();
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+    vi.stubEnv(
+      "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+      `${GENERIC_HEADERS}, X-Scope-OrgID = tenant%2Fa`
+    );
+
+    expect(resolveTracingConfig()).toHaveProperty("headers", {
+      Authorization: GENERIC_AUTHORIZATION,
+      "X-Scope-OrgID": "tenant/a",
+    });
+  });
+
+  it("keeps the Datadog destination when neither generic variable is set", () => {
+    stubEnabledEnv();
+
+    expect(resolveTracingConfig()).toMatchObject({
+      enabled: true,
+      endpoint: ENDPOINT,
+      headers: { "dd-api-key": "dd-test-key" },
+    });
+  });
+
+  it("is still switched off by DD_TRACING_DISABLED", () => {
+    stubEnabledEnv();
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", GENERIC_HEADERS);
+    vi.stubEnv("DD_TRACING_DISABLED", "1");
+
+    expect(resolveTracingConfig()).toEqual({
+      enabled: false,
+      reason: TracingDisabledReason.ExplicitlyDisabled,
+    });
+  });
+
+  it("stays off outside a deployed runtime", () => {
+    clearTracingEnv();
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", GENERIC_HEADERS);
+
+    expect(resolveTracingConfig()).toEqual({
+      enabled: false,
+      reason: TracingDisabledReason.NotDeployed,
+    });
+  });
+
+  it("refuses a remote generic endpoint with no headers, even with DD_API_KEY set", () => {
+    stubEnabledEnv();
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+
+    expect(resolveTracingConfig()).toEqual({
+      enabled: false,
+      reason: TracingDisabledReason.MissingApiKey,
+    });
+  });
+
+  it("sends nothing to a generic loopback collector given no headers", () => {
+    clearTracingEnv();
+    vi.stubEnv("DD_TRACING_ENABLED", "1");
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", LOOPBACK_ENDPOINT);
+
+    expect(resolveTracingConfig()).toMatchObject({
+      enabled: true,
+      endpoint: LOOPBACK_ENDPOINT,
+    });
+    // Equality, not a subset match: `{}` inside toMatchObject accepts any headers.
+    expect(resolveTracingConfig()).toHaveProperty("headers", {});
+  });
+
+  it.each([
+    [
+      "an endpoint that is not a URL",
+      "otlp-gateway.example.test",
+      GENERIC_HEADERS,
+    ],
+    [
+      "an endpoint that is not http(s)",
+      "ftp://otlp.example.test/v1/traces",
+      GENERIC_HEADERS,
+    ],
+    ["a header with no value", GENERIC_ENDPOINT, "Authorization="],
+    ["a header with no separator", GENERIC_ENDPOINT, "Authorization"],
+    ["a header with no name", GENERIC_ENDPOINT, "=Basic%20MTIzOnRva2Vu"],
+    ["a header name that is not a token", GENERIC_ENDPOINT, "Auth orization=x"],
+    ["a broken percent-encoding", GENERIC_ENDPOINT, "Authorization=Basic%2"],
+    [
+      "a value that decodes to a line break",
+      GENERIC_ENDPOINT,
+      "Authorization=Basic%0D%0Ax",
+    ],
+    ["an empty pair", GENERIC_ENDPOINT, `${GENERIC_HEADERS},`],
+    ["headers with no endpoint", undefined, GENERIC_HEADERS],
+  ])("refuses %s rather than repairing it", (_label, endpoint, headers) => {
+    stubEnabledEnv();
+    if (endpoint !== undefined) {
+      vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint);
+    }
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", headers);
+
+    expect(resolveTracingConfig()).toEqual({
+      enabled: false,
+      reason: TracingDisabledReason.InvalidConfig,
+    });
+  });
+
+  it("refuses OTEL_EXPORTER_OTLP_HEADERS without a traces endpoint, so it never reaches the Datadog intake", () => {
+    stubEnabledEnv();
+    vi.stubEnv(
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "https://otlp-gateway.example.test/otlp"
+    );
+    vi.stubEnv("OTEL_EXPORTER_OTLP_HEADERS", GENERIC_HEADERS);
+
+    expect(resolveTracingConfig()).toEqual({
+      enabled: false,
+      reason: TracingDisabledReason.InvalidConfig,
+    });
+  });
+
+  it("counts OTEL_EXPORTER_OTLP_HEADERS as the credential, under the traces headers", () => {
+    stubEnabledEnv();
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_HEADERS", GENERIC_HEADERS);
+
+    expect(resolveTracingConfig()).toMatchObject({
+      enabled: true,
+      endpoint: GENERIC_ENDPOINT,
+    });
+    expect(resolveTracingConfig()).toHaveProperty("headers", {
+      Authorization: GENERIC_AUTHORIZATION,
+    });
+
+    vi.stubEnv(
+      "OTEL_EXPORTER_OTLP_HEADERS",
+      "Authorization=Basic%20c2hhcmVk, X-Scope-OrgID=tenant-a"
+    );
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", GENERIC_HEADERS);
+    expect(resolveTracingConfig()).toHaveProperty("headers", {
+      Authorization: GENERIC_AUTHORIZATION,
+      "X-Scope-OrgID": "tenant-a",
+    });
+  });
+
+  it("refuses a malformed OTEL_EXPORTER_OTLP_HEADERS beside a valid traces pair", () => {
+    stubEnabledEnv();
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", GENERIC_HEADERS);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=");
+
+    expect(resolveTracingConfig()).toEqual({
+      enabled: false,
+      reason: TracingDisabledReason.InvalidConfig,
+    });
+  });
+
+  it("rejects the same values in the env schema the apps extend", () => {
+    clearTracingEnv();
+    deleteEnvForTest("SKIP_ENV_VALIDATION");
+    vi.spyOn(console, "error").mockImplementation(() => {
+      // createEnv prints each rejection before throwing it
+    });
+    for (const [key, value] of [
+      ["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "otlp-gateway.example.test"],
+      ["OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization="],
+      ["OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Authorization"],
+    ]) {
+      vi.stubEnv(key, value);
+      expect(() => keys(), `${key}=${value}`).toThrow();
+      vi.unstubAllEnvs();
+    }
+
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", GENERIC_ENDPOINT);
+    vi.stubEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", GENERIC_HEADERS);
+    expect(keys()).toMatchObject({
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: GENERIC_ENDPOINT,
+      OTEL_EXPORTER_OTLP_TRACES_HEADERS: {
+        Authorization: GENERIC_AUTHORIZATION,
+      },
+    });
   });
 });

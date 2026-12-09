@@ -1,15 +1,19 @@
+import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import {
   BranchDataState,
   BranchTagAvailability,
 } from "@repo/api/src/types/branch";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { BranchesListToolbarV2 } from "@repo/app/branches/components/branches-list-toolbar-v2";
 import { BranchesTable } from "@repo/app/branches/components/branches-table";
-import { useBranchFilterState } from "@repo/app/branches/hooks/use-branch-filter-state";
 import { useBranchViewState } from "@repo/app/branches/hooks/use-branch-view-state";
+import { BRANCH_PAGE_SIZE } from "@repo/app/branches/lib/branch-filter-params";
 import {
+  type BranchFilters,
   type BranchRow,
   BranchRowStatus,
+  DEFAULT_BRANCH_FILTERS,
+  filterBranchRows,
   RENDER_MISSING,
   RENDER_UNATTRIBUTED,
 } from "@repo/app/branches/lib/branch-row";
@@ -21,14 +25,8 @@ import {
 } from "@repo/app/branches/lib/branch-sort-group";
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import type { Meta, StoryObj } from "@storybook/react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
-/**
- * Presentational branches table shared by the web `/branches` page and the
- * desktop Branches view. Callers supply display-ready `BranchRow` items;
- * `BranchesListToolbarV2` drives Filter (status/owner/repository) and Columns
- * (show/hide), and column headers drive sorting.
- */
 const meta = {
   title: "Composites v1.0/Branches/Branches Table",
   component: BranchesTable,
@@ -51,11 +49,10 @@ export const Default: Story = {
   ),
 };
 
-/** Enabled adoption: each row renders the canonical Branch status champion. */
 export const UniversalArtifactStatus: Story = {
   args: { items: BRANCH_SAMPLE_ROWS },
   parameters: {
-    appCore: { enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY] },
+    appCore: { enabledFlags: [] },
   },
   render: (args) => (
     <main className="h-[400px] overflow-auto">
@@ -148,8 +145,6 @@ export const ApprovedTagsReadOnly: Story = {
   },
 };
 
-// A net-new local branch with no GitHub enrichment: repo identity, PR, checks,
-// behind/ahead, and changes all degrade to the empty-value affordance (never 0).
 const NET_NEW_LOCAL_ROW: BranchRow = {
   id: "local::wip-no-github",
   branchName: "wip/no-github-enrichment",
@@ -182,7 +177,6 @@ export const MissingGitHubData: Story = {
   ),
 };
 
-/** Table driven by the shared `BranchesListToolbarV2` (Filter + Columns) + header sort. */
 export const WithToolbar: Story = {
   args: { items: BRANCH_SAMPLE_ROWS },
   render: () => <WithToolbarStory />,
@@ -202,8 +196,11 @@ function WithToolbarStory() {
     () => sortBranchRows(BRANCH_SAMPLE_ROWS, sortKey, sortDir),
     [sortKey, sortDir]
   );
-  const { filters, pagedRows, handleFiltersChange } =
-    useBranchFilterState(sortedRows);
+  const [filters, setFilters] = useState<BranchFilters>(DEFAULT_BRANCH_FILTERS);
+  const pagedRows = useMemo(
+    () => filterBranchRows(sortedRows, filters).slice(0, BRANCH_PAGE_SIZE),
+    [sortedRows, filters]
+  );
 
   const handleSort = (column: string, direction: SortDirection) =>
     setSort(column as BranchSortKey, direction as BranchSortDir);
@@ -214,7 +211,7 @@ function WithToolbarStory() {
         dateRange={dateRange}
         filters={filters}
         onDateRangeChange={setDateRange}
-        onFiltersChange={handleFiltersChange}
+        onFiltersChange={setFilters}
         onToggleColumn={toggleColumn}
         rows={BRANCH_SAMPLE_ROWS}
         visibleColumns={visibleColumns}

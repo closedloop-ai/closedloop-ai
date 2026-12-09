@@ -1,12 +1,3 @@
-/**
- * @file token-usage-event-conservation.test.ts
- * @description FEA-3232: Conservation of token_usage.cost_usd_estimated to the
- * sum of per-request token_events prices. Pre-fix, one aggregate calcPrice call
- * landed tiered models in the long-context tier for the whole session even when
- * no individual request crossed it. These tests prove the fix is correct at every
- * layer: import path, live-hook two-append path, fail-closed branches, and the
- * boot heal pass.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -20,22 +11,14 @@ import { makeSession } from "./normalized-session-test-utils.js";
 
 type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
-// Fixed db clock so sessions.updated_at is a known value before the heal bumps
-// it to real-wall-clock time (healTokenUsageEventConservation uses new Date()).
 const DB_NOW = "2026-06-21T12:00:00.000Z";
 
-// Token counts used across scenarios. 100K uncached input per event puts each
-// gpt-5.4 request below the 272K grand-total threshold (base tier). Three such
-// events aggregate to 300K, which crosses into tier-2 — the overpricing FEA-3232
-// corrects.
 const PER_EVENT = {
   input: 100_000,
   output: 100,
   cacheRead: 0,
   cacheWrite: 0,
 } as const;
-
-// ── helpers ──────────────────────────────────────────────────────────────────
 
 async function openTempDb(opts?: {
   extractTranscript?: Parameters<
@@ -101,8 +84,6 @@ async function sessionUpdatedAt(
   return rows[0]?.updated_at ?? null;
 }
 
-/** Sum of token_events.cost_usd_estimated for a session — what the conservation
- * SQL reads when choosing whether to override the aggregate estimate. */
 async function tokenEventSum(db: SqliteDb, sessionId: string): Promise<number> {
   const rows = await db.prisma.client.$queryRawUnsafe<
     { event_sum: number | null }[]
@@ -133,8 +114,6 @@ function price(
   return result.costUsd;
 }
 
-// ── scenario 1 ───────────────────────────────────────────────────────────────
-
 test("tiered multi-event import: conservation uses Σ(per-event base-tier prices), not aggregate tier-2 price", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -144,7 +123,6 @@ test("tiered multi-event import: conservation uses Σ(per-event base-tier prices
     const perEventCostUsd = price(model, PER_EVENT.input, PER_EVENT.output);
     const aggregateCostUsd = price(model, 300_000, 300);
 
-    // Test must be meaningful: aggregate crosses into tier-2 and exceeds event sum.
     assert.ok(
       3 * perEventCostUsd < aggregateCostUsd,
       `Expected 3×perEventCost (${3 * perEventCostUsd}) < aggregate (${aggregateCostUsd})`
@@ -177,7 +155,6 @@ test("tiered multi-event import: conservation uses Σ(per-event base-tier prices
 
     await db.importer.importSession(session, Harness.Claude);
 
-    // Conservation must store the event-series sum, not the aggregate price.
     const dbEventSum = await tokenEventSum(db, sessionId);
     const storedCost = await tokenUsageCost(db, sessionId, model);
     assert.ok(storedCost !== null, "token_usage.cost must be set");
@@ -196,7 +173,6 @@ test("tiered multi-event import: conservation uses Σ(per-event base-tier prices
       `token_usage.cost (${storedCost}) must be less than aggregate tier-2 (${aggregateCostUsd})`
     );
 
-    // Both cost snapshots must cascade to the conserved value.
     const sess = await sessionCost(db, sessionId);
     assert.equal(
       sess,
@@ -215,16 +191,12 @@ test("tiered multi-event import: conservation uses Σ(per-event base-tier prices
   }
 });
 
-// ── scenario 2 ───────────────────────────────────────────────────────────────
-
 test("single event over 272K: event sum equals aggregate (both tier-2), conservation trivially satisfied", async () => {
   const { db, dir } = await openTempDb();
   try {
     const sessionId = "sess-single-large-event";
     const model = "gpt-5.4";
 
-    // 280K grand total puts a single request in tier-2. Conservation holds
-    // trivially because the one event IS the full series — sum === aggregate.
     const expectedCostUsd = price(model, 280_000, 100);
 
     const session = makeSession({
@@ -255,7 +227,6 @@ test("single event over 272K: event sum equals aggregate (both tier-2), conserva
     const storedCost = await tokenUsageCost(db, sessionId, model);
     assert.equal(storedCost, expectedCostUsd);
 
-    // Event sum and stored cost must agree (no divergence to conserve away).
     const dbEventSum = await tokenEventSum(db, sessionId);
     assert.equal(storedCost, dbEventSum);
   } finally {
@@ -264,20 +235,15 @@ test("single event over 272K: event sum equals aggregate (both tier-2), conserva
   }
 });
 
-// ── scenario 3 ───────────────────────────────────────────────────────────────
-
 test("flat-rate model: Σ(events) equals aggregate within epsilon, conservation keeps aggregate unchanged", async () => {
   const { db, dir } = await openTempDb();
   try {
     const sessionId = "sess-flat-rate-codex";
     const model = "gpt-5-codex";
 
-    // gpt-5-codex has linear (non-tiered) pricing: Σ(2×100K) = cost(200K).
-    // The conservation epsilon check sees |sum - aggregate| ≤ eps → keeps aggregate.
     const aggregateCostUsd = price(model, 200_000, 200);
     const perEventCostUsd = price(model, 100_000, 100);
 
-    // Confirm the two values are within the conservation epsilon (1e-9 × max).
     const eps =
       1e-9 *
       Math.max(1, Math.abs(aggregateCostUsd), Math.abs(2 * perEventCostUsd));
@@ -314,7 +280,6 @@ test("flat-rate model: Σ(events) equals aggregate within epsilon, conservation 
 
     await db.importer.importSession(session, Harness.Claude);
 
-    // The epsilon fallback keeps the aggregate estimate bit-for-bit unchanged.
     const storedCost = await tokenUsageCost(db, sessionId, model);
     assert.equal(
       storedCost,
@@ -327,19 +292,11 @@ test("flat-rate model: Σ(events) equals aggregate within epsilon, conservation 
   }
 });
 
-// ── scenario 4 ───────────────────────────────────────────────────────────────
-
 test("live-hook two-append: second append reads full persisted event series, not just the newly appended subset", async () => {
-  // `processEvent` is the CLAUDE-ONLY hook path (`HookHarness` is the literal
-  // "claude"; Codex hooks were removed in PRD-431), so the session is attributed
-  // to Claude. Pricing is per-MODEL and billing mode is fixed to "api" here, so
-  // the harness label does not participate in the conservation math under test.
   const model = "gpt-5.4";
   const T1 = "2026-06-20T08:00:00.000Z";
   const T2 = "2026-06-20T08:01:00.000Z";
 
-  // 150K per event keeps each request below the 272K threshold (base tier).
-  // Two events aggregate to 300K which crosses into tier-2.
   const perEventCostUsd = price(model, 150_000, 100);
   const aggregateCostUsd = price(model, 300_000, 200);
 
@@ -348,8 +305,6 @@ test("live-hook two-append: second append reads full persisted event series, not
     `Expected 2×perEventCost (${2 * perEventCostUsd}) < aggregate tier-2 (${aggregateCostUsd})`
   );
 
-  // Mutable records array: the extractTranscript closure reads its current
-  // state on each call, so processEvent sees the accumulated records.
   const records: {
     timestamp: string;
     model: string;
@@ -397,8 +352,6 @@ test("live-hook two-append: second append reads full persisted event series, not
   try {
     const sessionId = "sess-two-append";
 
-    // First append: 1 event at 150K. aggregate(150K) ≈ event_sum(150K) → within
-    // epsilon for this single-event case → aggregate kept (base tier).
     await db.processEvent(
       "PostToolUse",
       {
@@ -414,9 +367,6 @@ test("live-hook two-append: second append reads full persisted event series, not
     const costAfterFirst = await tokenUsageCost(db, sessionId, model);
     assert.ok(costAfterFirst !== null, "cost must be set after first append");
 
-    // Second append: push a new event (T2 > T1 so HWM filter admits it).
-    // appendTokenEvents inserts only T2; persistImportedTokenCosts receives
-    // only [T2], but selectTokenEventConservationSums reads T1+T2 from the store.
     records.push({
       timestamp: T2,
       model,
@@ -439,9 +389,6 @@ test("live-hook two-append: second append reads full persisted event series, not
       Harness.Claude
     );
 
-    // Conservation must apply against the FULL two-event series, yielding
-    // 2×base-tier price — NOT the aggregate tier-2 price that a naive reprice
-    // of the 300K effective total would produce.
     const costAfterSecond = await tokenUsageCost(db, sessionId, model);
     const dbEventSum = await tokenEventSum(db, sessionId);
 
@@ -466,13 +413,10 @@ test("live-hook two-append: second append reads full persisted event series, not
   }
 });
 
-// ── scenario 5 ───────────────────────────────────────────────────────────────
-
 test("fail-closed branches: unpriced event, count mismatch, and OTel source each prevent heal", async () => {
   const model = "gpt-5.4";
   const aggregateCostUsd = price(model, 300_000, 300);
 
-  // ── 5a: one event with NULL cost → heal skips (unpriced events in series) ──
   {
     const { db, dir } = await openTempDb();
     try {
@@ -508,8 +452,6 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
       });
       await db.importer.importSession(session, Harness.Claude);
 
-      // Revert token_usage to a "pre-fix" aggregate cost so the heal WOULD
-      // trigger — but can't because we also NULL one event's price.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           "UPDATE token_usage SET cost_usd_estimated = $1 WHERE session_id = $2 AND model = $3",
@@ -529,7 +471,6 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
       const logs: string[] = [];
       await healTokenUsageEventConservation(db.prisma, (m) => logs.push(m));
 
-      // Heal must skip: unpriced event → e.unpriced = 1 → QUALIFIES predicate fails.
       assert.equal(
         await tokenUsageCost(db, sessionId, model),
         aggregateCostUsd,
@@ -542,14 +483,10 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
     }
   }
 
-  // ── 5b: baseline_input > 0 creates count mismatch → heal skips ──
   {
     const { db, dir } = await openTempDb();
     try {
       const sessionId = "sess-baseline-mismatch";
-      // Import a single-event session (100K). After import conservation is
-      // trivially satisfied (one event = aggregate). Then bump baseline_input
-      // so effective = 300K while events only cover 100K.
       const session = makeSession({
         sessionId,
         model,
@@ -571,9 +508,6 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
       });
       await db.importer.importSession(session, Harness.Claude);
 
-      // Set baseline_input so effective = 300K (> 272K → tier-2 aggregate),
-      // then store the tier-2 aggregate so there is a divergence to potentially
-      // heal — except the count mismatch blocks it.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           `UPDATE token_usage
@@ -589,8 +523,6 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
       const logs: string[] = [];
       await healTokenUsageEventConservation(db.prisma, (m) => logs.push(m));
 
-      // Heal must skip: e.i (100K events) ≠ u.input_tokens + u.baseline_input
-      // (100K + 200K = 300K) → QUALIFIES predicate fails.
       assert.equal(
         await tokenUsageCost(db, sessionId, model),
         aggregateCostUsd,
@@ -603,14 +535,10 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
     }
   }
 
-  // ── 5c: OTel-sourced row is excluded from parity filter → heal skips ──
   {
     const { db, dir } = await openTempDb();
     try {
       const sessionId = "sess-otel-source";
-      // Import a 3-event session so the token_events table is fully priced,
-      // then flip usage_source to 'otel_log_payload' and store the aggregate
-      // as the token_usage cost. The heal excludes OTel rows entirely.
       const session = makeSession({
         sessionId,
         model,
@@ -645,8 +573,6 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
       const logs: string[] = [];
       await healTokenUsageEventConservation(db.prisma, (m) => logs.push(m));
 
-      // Heal must skip: TOKEN_USAGE_EVENT_PARITY_SOURCE_FILTER excludes
-      // otel_log_payload rows from the candidate JOIN.
       assert.equal(
         await tokenUsageCost(db, sessionId, model),
         aggregateCostUsd,
@@ -659,8 +585,6 @@ test("fail-closed branches: unpriced event, count mismatch, and OTel source each
     }
   }
 });
-
-// ── scenario 6 + 7 ───────────────────────────────────────────────────────────
 
 test("boot heal corrects divergent rows, cascades to sessions and session_analytics, and is idempotent", async () => {
   const { db, dir } = await openTempDb();
@@ -687,12 +611,9 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
 
     await db.importer.importSession(session, Harness.Claude);
 
-    // Capture the event-sum from the DB — this is what the heal must restore.
     const dbEventSum = await tokenEventSum(db, sessionId);
     assert.ok(dbEventSum > 0, "event sum must be positive after import");
 
-    // Simulate the pre-fix state: revert both cost snapshots to the aggregate
-    // tier-2 value so the heal has something to correct.
     await db.prisma.write((client) =>
       client.$executeRawUnsafe(
         "UPDATE token_usage SET cost_usd_estimated = $1 WHERE session_id = $2 AND model = $3",
@@ -708,9 +629,6 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
         sessionId
       )
     );
-    // (session_analytics.est_cost also needs resetting so the cascade assertion
-    // is meaningful — leave it at its post-import value to make the cascade
-    // unconditionally clear: after heal it must match the event sum.)
 
     const preHealUpdatedAt = await sessionUpdatedAt(db, sessionId);
     assert.ok(preHealUpdatedAt, "sessions.updated_at must be set before heal");
@@ -718,7 +636,6 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
     const logs: string[] = [];
     await healTokenUsageEventConservation(db.prisma, (m) => logs.push(m));
 
-    // ── conservation applied ──
     const storedCost = await tokenUsageCost(db, sessionId, model);
     assert.equal(
       storedCost,
@@ -735,7 +652,6 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
       "healed cost must be less than aggregate tier-2"
     );
 
-    // ── cascade: sessions and session_analytics ──
     const sessAfterHeal = await sessionCost(db, sessionId);
     assert.equal(
       sessAfterHeal,
@@ -749,7 +665,6 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
       "session_analytics.est_cost must cascade to event sum"
     );
 
-    // ── scenario 7: tokenUsage.getBySession also sees the corrected cost ──
     const usageRows = await db.prisma.client.$queryRawUnsafe<
       { cost_usd_estimated: number | null }[]
     >(
@@ -763,7 +678,6 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
       "direct token_usage read must see the corrected conservation value"
     );
 
-    // ── sessions.updated_at bumped in ISO 'T' form ──
     const postHealUpdatedAt1 = await sessionUpdatedAt(db, sessionId);
     assert.ok(
       postHealUpdatedAt1?.includes("T"),
@@ -774,13 +688,11 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
       `sessions.updated_at (${postHealUpdatedAt1}) must be > pre-heal value (${preHealUpdatedAt})`
     );
 
-    // ── heal log emitted ──
     assert.ok(
       logs.some((m) => m.includes("cost-conservation heal")),
       `expected heal log, got: ${logs.join(" | ")}`
     );
 
-    // ── idempotency: second run finds no divergent rows → no changes ──
     const logs2: string[] = [];
     await healTokenUsageEventConservation(db.prisma, (m) => logs2.push(m));
 
@@ -802,16 +714,7 @@ test("boot heal corrects divergent rows, cascades to sessions and session_analyt
   }
 });
 
-// ── twin-predicate agreement (review: marisolashgrove) ─────────────────────────
-
 test("SQL QUALIFIES predicate (heal) and chooseConservedUsageCost (reprice) agree branch-for-branch", async () => {
-  // Each fixture runs the SAME stored state through BOTH deciders:
-  // JS twin — NULL the usage cost and let repriceUnpricedTokenUsage decide;
-  // SQL twin — reset the usage cost to a wrong sentinel and let the heal decide.
-  // CONSERVE fixtures must land both deciders on Σ(events) (within the shared
-  // epsilon); SKIP fixtures must leave the JS decider on the aggregate and the
-  // SQL decider on the untouched sentinel. A future edit that changes one twin
-  // but not the other breaks a row here long before it surfaces as golden drift.
   const model = "gpt-5.4";
   const flatModel = "gpt-5-codex";
   const SENTINEL = 999;
@@ -873,7 +776,6 @@ test("SQL QUALIFIES predicate (heal) and chooseConservedUsageCost (reprice) agre
       const eventSum = await tokenEventSum(db, sessionId);
       const eps = 1e-9 * Math.max(1, eventSum, SENTINEL);
 
-      // JS twin via the reprice path.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           "UPDATE token_usage SET cost_usd_estimated = NULL WHERE session_id = $1",
@@ -887,7 +789,6 @@ test("SQL QUALIFIES predicate (heal) and chooseConservedUsageCost (reprice) agre
       const jsValue = await tokenUsageCost(db, sessionId, fixture.fixtureModel);
       assert.ok(jsValue !== null, `${fixture.name}: JS decider must price`);
 
-      // SQL twin via the heal path.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           "UPDATE token_usage SET cost_usd_estimated = $1 WHERE session_id = $2",

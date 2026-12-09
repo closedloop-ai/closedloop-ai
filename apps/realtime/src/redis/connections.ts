@@ -1,13 +1,8 @@
+import { withDeadline } from "@repo/http-service/deadline";
 import { describeCause } from "@repo/http-service/describe-cause";
 import { log } from "@repo/observability/log";
 import type { Admission, ConnectionAdmitter } from "../edge/admission";
-import { withDeadline } from "../lifecycle/deadline";
 
-/**
- * The ioredis commands the counter uses. Every call touches one key, so
- * nothing here raises CROSSSLOT on a cluster-mode endpoint (PLN-2105
- * decision 4 on ElastiCache Serverless).
- */
 export type CounterRedis = {
   readonly status: string;
   hincrby(key: string, field: string, increment: number): Promise<number>;
@@ -32,7 +27,6 @@ export type HeartbeatOutcome = { ok: true } | { ok: false; cause: string };
 
 export type ConnectionCounterOptions = {
   redis: CounterRedis;
-  /** Unique per process; the field this instance writes in every count. */
   instanceId: string;
   caps: ConnectionCaps;
   onHeartbeat: (outcome: HeartbeatOutcome) => void;
@@ -40,31 +34,10 @@ export type ConnectionCounterOptions = {
 };
 
 export type ConnectionCounter = ConnectionAdmitter & {
-  /**
-   * One heartbeat now, unless the client has not started connecting;
-   * concurrent calls join the one in flight.
-   */
   heartbeat(): Promise<void>;
-  /** Beats now and every {@link HEARTBEAT_INTERVAL_MS}; returns the stop. */
   startHeartbeat(): () => void;
 };
 
-/**
- * PLN-2104 step 7. `rt:conn:user:{sub}` and `rt:conn:org:{org}` are hashes
- * with one field per instance, holding that instance's live connections. A
- * total counts only the fields of instances whose heartbeat in
- * `rt:conn:instances` is current, so a crashed instance's connections stop
- * counting within {@link INSTANCE_TTL_MS}; the next heartbeat of an instance
- * that has reached Redis for a full TTL then deletes its fields through the
- * per-instance key set, which drops a key once this instance holds nothing
- * under it.
- *
- * Admission increments first and checks the total after, so two concurrent
- * handshakes at the cap can both be refused but never both admitted.
- *
- * While Redis is unreachable a connection is admitted uncounted: losing
- * Redis degrades the instance (PLN-2104 step 8), it does not refuse clients.
- */
 export function createConnectionCounter(
   options: ConnectionCounterOptions
 ): ConnectionCounter {
@@ -77,10 +50,6 @@ export function createConnectionCounter(
   let uncountedSinceHeartbeat = false;
   let reachableSince: number | undefined;
   const unreleased = new Map<string, number>();
-  // Increments this instance has issued per key and not yet released. Only
-  // this instance writes its own field and key set, and every command on one
-  // key goes out in the order issued, so the SREM at zero is issued before any
-  // later admission's SADD and after any earlier one's.
   const held = new Map<string, number>();
   const claimedUnswept = new Set<string>();
 
@@ -122,9 +91,6 @@ export function createConnectionCounter(
   };
 
   const take = async (key: string, cap: number): Promise<boolean> => {
-    // Recorded before the increment, so a crash between the two leaves no
-    // field the sweep cannot find. A failed write keeps its hold: the
-    // increment may have landed, so the key stays where the sweep finds it.
     hold(key);
     await redis.sadd(ownKeysKey, key);
     await redis.hincrby(key, instanceId, 1);
@@ -180,13 +146,6 @@ export function createConnectionCounter(
   };
 
   const sweep = async (deadInstanceId: string): Promise<void> => {
-    // The lapse is rechecked and the lease removed in one step, so a peer
-    // that beat after the snapshot keeps its lease and its fields, and only
-    // one instance sweeps each lapse. A claimed sweep that fails is retried
-    // by this instance.
-    // lc-debt: a sweeper that exits between the claim and the deletes leaves
-    // that instance's fields in place, uncounted; a claim lease that expires
-    // would let a peer finish it.
     if (!claimedUnswept.has(deadInstanceId)) {
       const claimed = await redis.eval(
         CLAIM_LAPSED_SCRIPT,
@@ -249,8 +208,6 @@ export function createConnectionCounter(
   };
 
   const heartbeat = (): Promise<void> => {
-    // A client that has not started connecting, as an IAM connection waits
-    // for its first token, would queue each beat until it does.
     if (redis.status === REDIS_WAIT_STATUS) {
       return Promise.resolve();
     }
@@ -261,11 +218,7 @@ export function createConnectionCounter(
           uncountedSinceHeartbeat = false;
           retryUnreleased();
           options.onHeartbeat({ ok: true });
-          // A Redis outage stops every peer's heartbeat too, so a lapse is
-          // proof of a crash only once this instance has reached Redis for a
-          // full TTL, long enough for a live peer to have beaten again.
           if (at - reachableSince >= INSTANCE_TTL_MS) {
-            // Outside the deadline: a large sweep is slow, not a sign Redis is lost.
             sweepDead(dead).catch(() => undefined);
           }
         },
@@ -289,7 +242,6 @@ export function createConnectionCounter(
       try {
         return await withDeadline(pending, ADMISSION_TIMEOUT_MS);
       } catch (error) {
-        // A take that lands after the deadline is given back when it does.
         pending.then(
           (admission) => {
             if (admission.admitted) {
@@ -313,10 +265,6 @@ export function createConnectionCounter(
   };
 }
 
-/**
- * Counts the fields of live instances. A field that is not a nonnegative
- * integer is corrupt: it is logged and not counted, never read as a number.
- */
 function liveTotal(
   fields: Record<string, string>,
   liveInstances: ReadonlySet<string>,
@@ -348,19 +296,12 @@ export function orgConnectionsKey(org: string): string {
   return `rt:conn:org:${org}`;
 }
 
-/** Every count key an instance holds a field in, for its sweep. */
 export function instanceKeysKey(instanceId: string): string {
   return `rt:conn:keys:${instanceId}`;
 }
 
-/** Scored by the time each instance's heartbeat lapses. */
 export const INSTANCES_KEY = "rt:conn:instances";
 
-/**
- * Decrements one instance's field and deletes it at zero, atomically, so a
- * concurrent increment is never deleted with it. Never goes below zero: a
- * field the sweep already removed stays removed.
- */
 export const RELEASE_SCRIPT = `local count = tonumber(redis.call("HGET", KEYS[1], ARGV[1]) or "0")
 if count <= 1 then
   redis.call("HDEL", KEYS[1], ARGV[1])
@@ -368,10 +309,6 @@ if count <= 1 then
 end
 return redis.call("HINCRBY", KEYS[1], ARGV[1], -1)`;
 
-/**
- * Removes an instance's lease only if it has lapsed by `ARGV[2]`, returning 1
- * when it did. One key, so it runs on a cluster-mode endpoint.
- */
 export const CLAIM_LAPSED_SCRIPT = `local lease = redis.call("ZSCORE", KEYS[1], ARGV[1])
 if lease and tonumber(lease) < tonumber(ARGV[2]) then
   redis.call("ZREM", KEYS[1], ARGV[1])
@@ -380,7 +317,7 @@ end
 return 0`;
 
 const REFUSED: Admission = { admitted: false };
-const REDIS_READY_STATUS = "ready";
+export const REDIS_READY_STATUS = "ready";
 const REDIS_WAIT_STATUS = "wait";
 const UNCOUNTED_NOT_CONNECTED = "not_connected";
 

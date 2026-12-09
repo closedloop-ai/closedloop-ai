@@ -1,16 +1,6 @@
 import { AttachmentUploadError } from "@repo/api/src/types/attachment";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * No test file previously covered this rate limiter at all — every test here
- * targets a race-recovery or error-classification arm that only a
- * fixed-window limiter with concurrent writers actually reaches: a lost
- * update race that turns out to be an expired window (reset), a lost RESET
- * race that has to re-read (and possibly recurse), the limiter row vanishing
- * out from under a caller, and the first-window unique-constraint race
- * recovering in a fresh transaction after the original poisons.
- */
-
 const withDbMock = vi.hoisted(() => vi.fn());
 const withDbTx = vi.hoisted(() => vi.fn());
 const getPrismaErrorCode = vi.hoisted(() => vi.fn());
@@ -27,7 +17,10 @@ vi.mock("@repo/database", async (importOriginal) => ({
 vi.mock("@/lib/db-utils", () => ({ getPrismaErrorCode }));
 vi.mock("@repo/observability/log", () => ({ log: mockLog }));
 
-import { consumeAttachmentUploadLimit } from "./attachment-upload-rate-limit";
+import {
+  consumeAttachmentUploadLimit,
+  consumeAttachmentUploadLimitThen,
+} from "./attachment-upload-rate-limit";
 
 const ORG = "org-1";
 const DOC = "doc-1";
@@ -123,13 +116,11 @@ describe("consumeAttachmentUploadLimit — lost update race", () => {
   it("throws when the limiter row vanishes after losing the increment race", async () => {
     const findUnique = vi
       .fn()
-      // Initial read inside the transaction: an active, non-expired window.
       .mockResolvedValueOnce({
         id: "row-1",
         requestCount: 5,
         windowExpiresAt: FUTURE,
       })
-      // Re-read after the lost race: the row is gone.
       .mockResolvedValueOnce(null);
     const updateMany = vi.fn().mockResolvedValue({ count: 0 });
     withDbTx.mockImplementation((fn: (db: unknown) => unknown) =>
@@ -139,8 +130,6 @@ describe("consumeAttachmentUploadLimit — lost update race", () => {
     await expect(consumeAttachmentUploadLimit(ORG, DOC)).rejects.toThrow(
       "Attachment upload limiter row disappeared"
     );
-    // The re-read is scoped to this exact (org, document) subject, not a
-    // canned read that would answer for any caller's row.
     expect(findUnique).toHaveBeenCalledWith({
       where: {
         bucket_subject: {
@@ -160,9 +149,6 @@ describe("consumeAttachmentUploadLimit — lost update race", () => {
         requestCount: 60,
         windowExpiresAt: FUTURE,
       })
-      // Re-read: a concurrent writer already advanced this row past FUTURE.
-      // Exactly NOW, not PAST — the guard is `<= now`, and only a value
-      // exactly on the boundary can tell that apart from `< now`.
       .mockResolvedValueOnce({
         id: "row-1",
         requestCount: 60,
@@ -170,9 +156,7 @@ describe("consumeAttachmentUploadLimit — lost update race", () => {
       });
     const updateMany = vi
       .fn()
-      // The increment attempt loses (row no longer matches the guard).
       .mockResolvedValueOnce({ count: 0 })
-      // The reset succeeds.
       .mockResolvedValueOnce({ count: 1 });
     withDbTx.mockImplementation((fn: (db: unknown) => unknown) =>
       fn(makeDb({ findUnique, updateMany }))
@@ -251,10 +235,6 @@ describe("consumeAttachmentUploadLimit — lost reset race", () => {
         requestCount: 3,
         windowExpiresAt: PAST,
       })
-      // Lost reset race re-read: still expired (another writer's reset also
-      // lost, or reset a different window) — must recurse, not give up.
-      // Exactly NOW, not PAST — the guard is `<= now`, and only a value
-      // exactly on the boundary can tell that apart from `< now`.
       .mockResolvedValueOnce({
         id: "row-1",
         requestCount: 3,
@@ -263,7 +243,6 @@ describe("consumeAttachmentUploadLimit — lost reset race", () => {
     const updateMany = vi
       .fn()
       .mockResolvedValueOnce({ count: 0 })
-      // The recursive reset attempt succeeds.
       .mockResolvedValueOnce({ count: 1 });
     withDbTx.mockImplementation((fn: (db: unknown) => unknown) =>
       fn(makeDb({ findUnique, updateMany }))
@@ -273,10 +252,6 @@ describe("consumeAttachmentUploadLimit — lost reset race", () => {
 
     expect(result.ok).toBe(true);
     expect(updateMany).toHaveBeenCalledTimes(2);
-    // The RESET shape specifically (requestCount reinitialized to 1), not
-    // consumeExistingWindow's increment shape — proves the recursion actually
-    // reached resetExpiredWindow again rather than falling through to the
-    // sibling branch, which would also happen to call updateMany twice.
     expect(updateMany.mock.calls[1][0]).toMatchObject({
       where: { id: "row-1", windowExpiresAt: { lte: NOW } },
       data: { requestCount: 1 },
@@ -291,8 +266,6 @@ describe("consumeAttachmentUploadLimit — lost reset race", () => {
         requestCount: 3,
         windowExpiresAt: PAST,
       })
-      // Re-read: a concurrent writer already reset this row to a fresh,
-      // still-active window.
       .mockResolvedValueOnce({
         id: "row-1",
         requestCount: 1,
@@ -301,7 +274,6 @@ describe("consumeAttachmentUploadLimit — lost reset race", () => {
     const updateMany = vi
       .fn()
       .mockResolvedValueOnce({ count: 0 })
-      // consumeExistingWindow's own increment, against the fresh window.
       .mockResolvedValueOnce({ count: 1 });
     withDbTx.mockImplementation((fn: (db: unknown) => unknown) =>
       fn(makeDb({ findUnique, updateMany }))
@@ -373,8 +345,6 @@ describe("consumeAttachmentUploadLimit — first-window create race", () => {
       .mockImplementationOnce((fn: (db: unknown) => unknown) =>
         fn(
           makeDb({
-            // Exactly NOW, not PAST — the guard is `<= now`, and only a
-            // value exactly on the boundary can tell that apart from `< now`.
             findUnique: vi.fn().mockResolvedValue({
               id: "row-1",
               requestCount: 1,
@@ -393,5 +363,38 @@ describe("consumeAttachmentUploadLimit — first-window create race", () => {
         where: { id: "row-1", windowExpiresAt: { lte: NOW } },
       })
     );
+  });
+});
+
+describe("consumeAttachmentUploadLimitThen — a unique-key failure in the write", () => {
+  beforeEach(() => {
+    withDbMock.mockImplementation((fn: (db: unknown) => unknown) =>
+      fn(makeDb({}))
+    );
+  });
+
+  it("propagates a P2002 the write throws without retrying the write", async () => {
+    const writeError = Object.assign(new Error("unique violation"), {
+      code: "P2002",
+    });
+    getPrismaErrorCode.mockReturnValue("P2002");
+    const admittedDb = () =>
+      makeDb({
+        findUnique: vi.fn().mockResolvedValue({
+          id: "row-1",
+          requestCount: 1,
+          windowExpiresAt: FUTURE,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      });
+    withDbTx.mockImplementation((fn: (db: unknown) => unknown) =>
+      fn(admittedDb())
+    );
+    const write = vi.fn().mockRejectedValue(writeError);
+
+    await expect(
+      consumeAttachmentUploadLimitThen(ORG, DOC, write)
+    ).rejects.toThrow(writeError);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });

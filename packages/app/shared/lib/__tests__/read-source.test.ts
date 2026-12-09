@@ -15,7 +15,6 @@ describe("withReadSource", () => {
 
   it("preserves a more specific value the boundary already reported", () => {
     const response = { items: [], readSource: ReadSource.Fallback };
-    // Returns the SAME object (no copy) so an authoritative value is untouched.
     expect(withReadSource(response, ReadSource.Local)).toBe(response);
   });
 });

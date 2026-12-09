@@ -12,16 +12,6 @@ import {
   isAnalyticsCount,
 } from "../../../shared/observability/analytics-performance-sample";
 
-/**
- * ISS-9531: the Sessions v2 list's success, failure and settle-time measures,
- * through the shell-owned surface-analytics port so both hosts share one
- * catalog. Exposure is `useSharedComponentRenderedEvent` on the same mount.
- *
- * `loaded` fires once per mount, at the first settled, error-free read; its
- * duration runs from mount, or from the retry after a failed read, so it covers
- * the query and the first render.
- * `load_failure` fires on each transition into a read error.
- */
 export function useSessionsListAnalytics({
   isError,
   isPending,
@@ -48,9 +38,6 @@ export function useSessionsListAnalytics({
     }
     wasError.current = isError;
     if (!isError) {
-      // Leaving an error is the retry starting: time the load from here, not
-      // from mount, so the failure and the wait before retry are not counted
-      // as a slow successful load (tamsinb review, #9123).
       startedAt.current = globalThis.performance.now();
       return;
     }

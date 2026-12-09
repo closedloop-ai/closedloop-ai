@@ -9,10 +9,6 @@ import type {
   TiptapEditor,
 } from "./types";
 
-/**
- * ISS-8387. Written out here rather than imported from the module that builds
- * the ref, so a change to that builder cannot move this expectation with it.
- */
 const BARE_ATTACHMENT_SCHEME = "attachment://";
 
 const ATTACHMENT_ID = "00000000-0000-4000-8000-000000000001";
@@ -60,7 +56,6 @@ function placeholderIn(container: HTMLElement): HTMLElement | null {
   return container.querySelector<HTMLElement>(".inline-image-placeholder");
 }
 
-/** Every `src`/`href` the rendered subtree actually hands to the browser. */
 function renderedUrlAttributes(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll("[src], [href]")).flatMap(
     (element) =>
@@ -72,8 +67,6 @@ function renderedUrlAttributes(container: HTMLElement): string[] {
 
 describe("inline image attachment refs never reach the browser", () => {
   it("renders a placeholder instead of a bare attachment ref when the resolver is unavailable, and the same document renders an image once a resolver returns one", async () => {
-    // Resolver-unavailable branch: the authoring flag is off, or its PostHog
-    // evaluation failed closed, so the host passes no resolver at all.
     const withoutResolver = renderDocument(undefined);
 
     await waitFor(() =>
@@ -95,8 +88,6 @@ describe("inline image attachment refs never reach the browser", () => {
 
     withoutResolver.view.unmount();
 
-    // Positive sibling — without it the assertions above would also pass for a
-    // component that renders nothing at all.
     const resolve: InlineImageResolver = vi
       .fn()
       .mockResolvedValue({ images: [resolvedImage()] });
@@ -110,14 +101,6 @@ describe("inline image attachment refs never reach the browser", () => {
     ).toBeNull();
   });
 
-  // ISS-9795. Both renders above start from a FRESH editor, so neither
-  // exercises the case the fix is for: the editor is constructed once, before
-  // the host's gate has settled, and the node views mounted in that window have
-  // to follow the resolver afterwards. Nothing short of the DOM proves that —
-  // an assertion on the channel itself passes for a channel nothing re-reads.
-  // Both directions are pinned, and flag-off is the one that matters more,
-  // because an image left on screen after reading is withdrawn is the failure
-  // that looks like nothing happened.
   it("follows the resolver on already-mounted node views, in both directions", async () => {
     const resolve: InlineImageResolver = vi
       .fn()
@@ -154,21 +137,12 @@ describe("inline image attachment refs never reach the browser", () => {
     await waitFor(() => expect(getEditor()).not.toBeNull());
     const html = getEditor()?.getHTML() ?? "";
 
-    // `renderHTML` feeds ProseMirror's DOM serializer (clipboard, drag,
-    // `getHTML`), which builds real elements — an `<img src="attachment://…">`
-    // there is a CSP `img-src` violation, not a picture.
     expect(html.includes(`src="${BARE_ATTACHMENT_SCHEME}`)).toBe(false);
     expect(html.includes("<img")).toBe(false);
 
-    // Positive sibling: the ref itself is still carried, so the node is not
-    // simply being dropped on the floor.
     expect(html.includes(ATTACHMENT_SRC)).toBe(true);
     expect(getEditor()?.getMarkdown()).toBe(DOCUMENT_MARKDOWN);
 
-    // Feeding the serializer's own output back is what pins the serializer and
-    // the parser to the SAME attribute name. Copy and drag inside a document go
-    // exactly this way, so a read side that does not match the write side drops
-    // the image silently.
     getEditor()?.commands.setContent(html);
     expect(getEditor()?.getMarkdown()).toBe(DOCUMENT_MARKDOWN);
   });
@@ -185,8 +159,6 @@ describe("inline image attachment refs never reach the browser", () => {
     );
     const { view } = renderDocument(resolve);
 
-    // In flight: the placeholder is the accessible name a reader gets INSTEAD
-    // of the image, so it has to carry the alt text.
     const pending = await waitFor(() => {
       const element = view.container.querySelector<HTMLElement>(
         ".inline-image-placeholder"
@@ -221,9 +193,6 @@ describe("inline image attachment refs never reach the browser", () => {
     await waitFor(() => expect(getEditor()).not.toBeNull());
     vi.mocked(resolve).mockClear();
 
-    // `span[data-inline-image]` carries no value predicate, and the src
-    // attribute prefers that attribute over a sibling `src` whichever rule
-    // matched — so a pasted node can put anything here.
     getEditor()?.commands.setContent(
       '<p>a</p><span data-inline-image="javascript:alert(1)"></span>' +
         `<img data-inline-image="https://evil.example/x" src="${ATTACHMENT_SRC}">` +
@@ -236,17 +205,11 @@ describe("inline image attachment refs never reach the browser", () => {
       ).not.toBeNull()
     );
     expect(resolve).not.toHaveBeenCalled();
-    // `img[src]`, not `img`: a paragraph ending in inline atoms makes
-    // ProseMirror insert its own `<img class="ProseMirror-separator" alt="">`,
-    // which carries no URL. The claim under test is that no image element is
-    // handed one.
     expect(view.container.querySelector("img[src]")).toBeNull();
     for (const url of renderedUrlAttributes(view.container)) {
       expect(url).not.toBe("javascript:alert(1)");
       expect(url).not.toBe("https://evil.example/x");
     }
-    // Neither value survives into stored markdown: `renderMarkdown` drops a ref
-    // that is not an attachment ref.
     const markdown = getEditor()?.getMarkdown() ?? "";
     expect(markdown.includes("javascript:")).toBe(false);
     expect(markdown.includes("evil.example")).toBe(false);
@@ -279,7 +242,6 @@ describe("inline image attachment refs never reach the browser", () => {
     expect(
       image.closest(".inline-image-wrapper")?.getAttribute("data-layout")
     ).toBe("wrap-left");
-    // Read-only documents render the layout without the editing controls.
     expect(screen.queryByRole("button", { name: "Wrap left" })).toBeNull();
     expect(getEditor()?.getMarkdown()).toBe(sizedMarkdown);
 

@@ -1,14 +1,3 @@
-/**
- * @file local-priority-ipc.test.ts
- * @description ISS-10332 / PLN-2086 Milestone 3 step 16 — the PRODUCTION
- * WIRING of the local priority write, across the renderer→main boundary.
- *
- * The store's own suite proves what a write does; none of it proves a
- * renderer's request REACHES the writer, or that a request that must not reach
- * it does not. So this drives the real registrar behind the real `withDb` trust
- * gate through the recording Electron stub, and asserts on what actually crossed
- * to the db-host child and what was pushed back to the renderer.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -104,7 +93,6 @@ function registerWithStoreOp(
   invokeStoreOp: InvokeStoreOp,
   sends: SendCall[]
 ): void {
-  // The REAL wrapper, so the trust gate under test is the production one.
   const { withDb } = createDbIpcHandlerWrappers({
     getAgentDatabase: () => Promise.resolve({} as DbHostAgentDatabase),
     options: {
@@ -240,15 +228,10 @@ describe("ISS-10332: the local priority write channels", () => {
         "claude"
       );
       const sends: SendCall[] = [];
-      // Main's `invokeStoreOp` is `routeStoreOp` over a `rawStoreOp` that
-      // prefixes the name and invokes the db-host, which dispatches it here
-      // (`agent-dashboard-db-host-lifecycle.ts` forks a real child, so its
-      // one-line prefixing closure is restated rather than imported).
       registerWithStoreOp(
         (name, args = []) =>
           routeStoreOp(name, args, {
             packScanCoordinator: null,
-            catalogCoordinator: null,
             rawStoreOp: (storeKey, storeArgs = []) =>
               dispatchDbHostStoreOp(
                 {},

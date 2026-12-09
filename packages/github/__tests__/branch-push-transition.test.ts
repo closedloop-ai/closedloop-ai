@@ -62,18 +62,16 @@ describe("verifyBranchPushTransition", () => {
       })
     ).resolves.toBe(BranchPushTransitionState.NoNewCommits);
     expect(get).toHaveBeenCalledTimes(2);
-    expect(compareCommitsWithBasehead).toHaveBeenNthCalledWith(1, {
+    const baseheadCompare = {
       owner: input.owner,
       repo: input.repo,
       basehead: `main...${AFTER_SHA}`,
       per_page: 1,
-    });
-    expect(compareCommitsWithBasehead).toHaveBeenNthCalledWith(2, {
-      owner: input.owner,
-      repo: input.repo,
-      basehead: `main...${AFTER_SHA}`,
-      per_page: 1,
-    });
+    };
+    expect(compareCommitsWithBasehead.mock.calls).toEqual([
+      [baseheadCompare],
+      [baseheadCompare],
+    ]);
   });
 
   it("refuses deletion or no-op without comparing", async () => {

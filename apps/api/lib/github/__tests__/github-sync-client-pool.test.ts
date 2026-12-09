@@ -74,10 +74,6 @@ const mockClerkClient = clerkClient as unknown as ReturnType<typeof vi.fn>;
 const mockFindCoveringInstallation =
   findCoveringInstallation as unknown as ReturnType<typeof vi.fn>;
 
-// Selection and draw: tier-1 installation short-circuit, pool qualification,
-// ordering, and the CAS draw claim. The write-back half (rate-limit windows,
-// backoff, 401 revocation, lazy access discovery) is covered by
-// github-sync-pool-observations.test.ts.
 describe("getGitHubSyncClient (selection and draw)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -100,25 +96,16 @@ describe("getGitHubSyncClient (selection and draw)", () => {
     if (result.ok) {
       expect(result.value.kind).toBe(GitHubCredentialKind.Installation);
       expect(result.value.actingAs).toEqual({ installationId: "install-77" });
-      // ISS-6578: the tier-1 probe is the index-servable lookup, given the
-      // target's `owner/repo` verbatim for the reader to normalize.
       expect(mockFindCoveringInstallation).toHaveBeenCalledWith(
         "org-1",
         "Acme/Widgets"
       );
-      // Pool state is a property of user tokens — installation-lane
-      // observations are deliberate no-ops.
       await result.value.recordRateLimit({
         cost: 5,
         remaining: 4000,
         resetAt: null,
       });
       await result.value.recordRepoAccess(GitHubSyncRepoAccessOutcome.Ok);
-      // ISS-5093 made NoAccess reachable on this lane (the reconciler now
-      // records it on a repo-level denial), so pin that it stays a no-op too.
-      // Installation reach is governed by the installation's repository list,
-      // not by per-credential verdicts — writing one here would invent a
-      // verdict against a credential no user owns.
       await result.value.recordRepoAccess(GitHubSyncRepoAccessOutcome.NoAccess);
     }
     expect(db.gitHubUserConnection.findMany).not.toHaveBeenCalled();
@@ -143,8 +130,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
       ok: false,
       error: { reason: GitHubAccessDenialReason.Unavailable },
     });
-    // A covering installation's outage is a definitive transient denial —
-    // it must not demote to the user-token pool.
     expect(db.gitHubUserConnection.findMany).not.toHaveBeenCalled();
   });
 
@@ -185,7 +170,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
       data: { lastUsedAt: NOW },
     });
 
-    // After alice's draw is stamped, the same tick draws bob next.
     older.lastUsedAt = NOW;
     const second = await getGitHubSyncClient(POOL_INPUT, { now: NOW });
     expect(drawnLogin(second)).toBe("bob");
@@ -319,8 +303,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
   });
 
   it("reports insufficient_scope for a pool of scope-deficient OAuth tokens", async () => {
-    // Non-empty scopes missing `repo` = the OAuth family needing a
-    // scope-widening reconnect — NOT a revoked connection.
     const scopeShort = poolConnectionFixture({
       id: "a",
       login: "alice",
@@ -380,7 +362,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
       lastUsedAt: new Date("2026-07-30T11:00:00.000Z"),
     });
     const db = makePoolDb([first, second]);
-    // Alice's CAS claim loses (count 0) — another sweep drew her; Bob's wins.
     db.gitHubUserConnection.updateMany
       .mockResolvedValueOnce({ count: 0 })
       .mockResolvedValueOnce({ count: 1 });
@@ -404,8 +385,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
 
     const result = await getGitHubSyncClient(POOL_INPUT, { now: NOW });
 
-    // The credential was served — only the LRU claim was lost — so the one
-    // reason that would re-tier the repo is the one reason this cannot be.
     expect(result).toEqual({
       ok: false,
       error: { reason: GitHubAccessDenialReason.Contention },
@@ -420,8 +399,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
         lastUsedAt: new Date("2026-07-30T10:00:00.000Z"),
       }),
     ]);
-    // The CAS these sweeps race: the first claim moves `lastUsedAt`, so every
-    // later claim against the same snapshot matches zero rows.
     let claims = 0;
     db.gitHubUserConnection.updateMany.mockImplementation(() => {
       claims += 1;
@@ -468,8 +445,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
 
     const result = await getGitHubSyncClient(POOL_INPUT, { now: NOW });
 
-    // Alice's owner could not be served; Bob's could, and a peer sweep took
-    // him. A live credential exists, so the answer is timing, not an outage.
     expect(result).toEqual({
       ok: false,
       error: { reason: GitHubAccessDenialReason.Contention },
@@ -509,8 +484,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
   });
 
   it("ignores verdict rows earned by the other credential family", async () => {
-    // A stale OAuth-family denial must not exclude the connection now that
-    // its stored scopes derive the App family.
     const flipped = poolConnectionFixture({
       id: "a",
       login: "alice",
@@ -529,9 +502,6 @@ describe("getGitHubSyncClient (selection and draw)", () => {
   });
 });
 
-// PLN-1742: TOKEN ACQUISITION is Clerk's alone since the M5 tail removed the
-// stored fallback. Candidate selection, ranking, the CAS draw claim and the
-// budget policy are untouched by where the bytes come from.
 describe("getGitHubSyncClient (Clerk token acquisition)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -549,9 +519,6 @@ describe("getGitHubSyncClient (Clerk token acquisition)", () => {
   }
 
   it("draws a registry row once Clerk can serve its owner", async () => {
-    // The row the in-house OAuth flow never wrote. Before the Clerk source it
-    // had no token to decrypt and could never be drawn; that is precisely the
-    // pool starvation the Clerk source removes.
     const registryOnly = poolConnectionFixture({
       id: "a",
       login: "alice",
@@ -569,7 +536,6 @@ describe("getGitHubSyncClient (Clerk token acquisition)", () => {
     const result = await getGitHubSyncClient(POOL_INPUT, { now: NOW });
 
     expect(drawnLogin(result)).toBe("alice");
-    // The draw claim is unchanged — still CAS'd on the ranked LRU snapshot.
     expect(db.gitHubUserConnection.updateMany).toHaveBeenCalledWith({
       where: { id: "a", organizationId: "org-1", lastUsedAt: null },
       data: { lastUsedAt: NOW },
@@ -577,9 +543,6 @@ describe("getGitHubSyncClient (Clerk token acquisition)", () => {
   });
 
   it("reports not_connected when Clerk can serve none of the candidates", async () => {
-    // Rows exist, so this is not an empty pool — but none of them can produce
-    // a token, and telling the caller "revoked" would send them to reconnect
-    // a credential we never held.
     const db = makePoolDb([
       poolConnectionFixture({ id: "a", login: "alice" }),
       poolConnectionFixture({ id: "b", login: "bob" }),
@@ -596,9 +559,6 @@ describe("getGitHubSyncClient (Clerk token acquisition)", () => {
   });
 
   it("reports unavailable — not not_connected — when Clerk is down for every candidate", async () => {
-    // The reconcile cron backs off on `unavailable` but RE-TIERS the repo on
-    // `not_connected`, so collapsing a Clerk outage into the durable reason
-    // demotes every repo in the org over a transient 503.
     const db = makePoolDb([
       poolConnectionFixture({ id: "a", login: "alice" }),
       poolConnectionFixture({ id: "b", login: "bob" }),

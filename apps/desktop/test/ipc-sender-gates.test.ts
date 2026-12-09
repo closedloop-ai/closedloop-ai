@@ -11,17 +11,8 @@ import {
 import { AgentMonitorIpcChannel } from "../src/shared/agent-monitor-ipc-channel.js";
 import { RuntimeInfoIpcChannel } from "../src/shared/runtime-info-ipc-channel.js";
 
-// FEA-3639 review: both new IPC gates (GetRuntimeStatus, which exposes
-// file-access-block paths; ReimportAgentSessions, which restarts collectors)
-// must reject an untrusted sender BEFORE reaching their side effect, per
-// apps/desktop/AGENTS.md ("IPC handlers rejecting untrusted senders" → behavioral
-// test: invoke the handler and assert the effect). These registrars are now
-// electron-free (their app/hooks deps are injected), so they load under
-// test:node and their gates can be driven directly.
-
 type IpcHandler = (event: unknown, payload?: unknown) => unknown;
 
-// An IPC event whose `sender` the module's predicate will reject.
 const UNTRUSTED_EVENT = { sender: {} };
 const UNTRUSTED_SENDER_ERROR = /untrusted sender/;
 
@@ -39,9 +30,6 @@ function registerHandler(
   return handlers;
 }
 
-// Only `isTrustedSender` + the asserted side-effect deps matter on the untrusted
-// path — the gate throws before the rest are read. A partial fixture cast fills
-// the remainder (AGENTS.md sanctions `as` on impractical-to-build test shapes).
 function makeRuntimeInfoDeps(
   overrides: Partial<RuntimeInfoIpcDeps>
 ): RuntimeInfoIpcDeps {
@@ -70,8 +58,6 @@ describe("runtime-info IPC sender gate (FEA-3639)", () => {
 
     const handler = handlers.get(RuntimeInfoIpcChannel.GetRuntimeStatus);
     assert.ok(handler, "GetRuntimeStatus handler must be registered");
-    // If the gate were removed the handler would build the payload (calling
-    // getFileAccessBlocks) instead of throwing the untrusted-sender error.
     assert.throws(() => handler(UNTRUSTED_EVENT), UNTRUSTED_SENDER_ERROR);
     assert.equal(getFileAccessBlocks.mock.calls.length, 0);
     assert.equal(getAppVersion.mock.calls.length, 0);
@@ -134,8 +120,6 @@ describe("agent-monitor IPC sender gate (FEA-3639)", () => {
   });
 
   test("ReimportAgentSessions restarts collectors for a trusted sender", () => {
-    // Positive control so the gate test cannot pass vacuously: a trusted sender
-    // reaches the side effect and its returned promise flows back through invoke.
     const restartCollectors = vi.fn(() => Promise.resolve());
     const handlers = registerHandler((registrar) =>
       registerAgentMonitorIpcHandlers(

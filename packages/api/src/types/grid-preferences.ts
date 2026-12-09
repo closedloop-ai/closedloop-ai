@@ -7,7 +7,6 @@ export const GRID_PREFERENCE_CONTRACT_VERSION = 1 as const;
 
 export const GRID_PREFERENCE_VALUE_MAX_BYTES = 65_536;
 
-/** Highest revision value that can be stored in PostgreSQL INTEGER columns. */
 export const GRID_PREFERENCE_REVISION_MAX = 2_147_483_647;
 
 export const GridPreferenceGridKey = {
@@ -115,7 +114,6 @@ export type GridPreferenceUpsertResponse = {
   status: typeof GridPreferenceWriteStatus.Stored;
   preference: GridPreference;
   contractVersion: typeof GRID_PREFERENCE_CONTRACT_VERSION;
-  /** ISS-12552: present only on an API-key write that recorded a receipt. */
   operationReceipt?: OperationReceipt;
 };
 
@@ -129,14 +127,12 @@ export type GridPreferenceResetResponse =
       selector: GridPreferenceSelector;
       previousRevision: number;
       contractVersion: typeof GRID_PREFERENCE_CONTRACT_VERSION;
-      /** ISS-12552: present only on an API-key write that recorded a receipt. */
       operationReceipt?: OperationReceipt;
     }
   | {
       status: typeof GridPreferenceResetStatus.Missing;
       selector: GridPreferenceSelector;
       contractVersion: typeof GRID_PREFERENCE_CONTRACT_VERSION;
-      /** ISS-12552: present only on an API-key write that recorded a receipt. */
       operationReceipt?: OperationReceipt;
     };
 
@@ -171,17 +167,12 @@ export function isGridPreferenceScopeKey(
   );
 }
 
-/** Isolate Project Artifact view preferences to one project row. */
 export function projectGridPreferenceScopeKey(
   projectId: string
 ): ProjectGridPreferenceScopeKey {
   return `${PROJECT_GRID_PREFERENCE_SCOPE_PREFIX}${projectId}`;
 }
 
-/**
- * `approved` is reserved for the Branches approved-row projection; other grids
- * use `default` until a later adoption ticket adds an explicit scope.
- */
 export function isSupportedGridPreferenceSelector(
   selector: GridPreferenceSelector
 ): boolean {

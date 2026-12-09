@@ -35,7 +35,7 @@ test("first-window cleanup records bytes delivered after exit and before close",
   } as unknown as ElectronApplication;
   try {
     await assert.rejects(
-      launchSoakApp(profile, { apiOrigin: "", relayOrigin: "" }, {}, logPath, {
+      launchSoakApp(profile, { apiOrigin: "" }, {}, logPath, {
         launchElectron: () => Promise.resolve(app),
       }),
       (error: unknown) => {

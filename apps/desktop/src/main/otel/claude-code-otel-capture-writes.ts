@@ -1,19 +1,3 @@
-/**
- * @file The upsert operations for ISS-7352 capture list C (MCP / auth / plugin
- * lifecycle), G (the counters we approximated but did not carry natively),
- * D's GA half (`active_time.total`) and F's identity half
- * (`claude_code_session_identity`).
- *
- * Split from `claude-code-persistence.ts` for the same reason the normalizer was
- * split when list A/B/E landed: six more tables would have pushed that file past
- * the 1,000-line ceiling. It keeps the persister owning validation and dispatch,
- * and gives the newly-captured tables one place that says how each row is keyed.
- *
- * Every operation here is an UPSERT on the table's natural key, because an OTLP
- * exporter retries a batch it did not see ACKed and the same export must not
- * produce a second row.
- */
-
 import { effectiveDataRevision } from "../collectors/engine/effective-data-revision.js";
 import { deterministicEventId } from "../database/deterministic-event-id.js";
 import type { Prisma } from "../database/generated/client.js";
@@ -35,16 +19,6 @@ import {
   toolResultKeyOf,
 } from "./claude-code-otel-signal-contract.js";
 
-/**
- * The client every write below is built against.
- *
- * `Prisma.TransactionClient` rather than `PrismaClient` because the persister
- * runs these inside an interactive `$transaction`, alongside the session-level
- * rollup — which needs to READ before it decides, so it cannot be expressed as
- * an operation in a batch array. `PrismaClient` is assignable to this (the type
- * is an `Omit` of it), so nothing that already held a full client is narrowed by
- * the change.
- */
 type ClaudeCodeOtelWriteClient = Prisma.TransactionClient;
 
 export function createMcpServerConnectionOperation(
@@ -191,13 +165,6 @@ export function createPluginEventOperation(
   });
 }
 
-/**
- * ISS-7352 item G — a lines-of-code delta point.
- *
- * The write REPLACES rather than adds, like every other operation here: delta
- * points that share this key are summed by the normalizer before they arrive,
- * so adding here as well would double-count a re-delivered export.
- */
 export function createLinesOfCodeOperation(
   client: ClaudeCodeOtelWriteClient,
   event: ClaudeCodeLinesOfCodeSignal,
@@ -273,13 +240,6 @@ export function createSessionStartOperation(
   });
 }
 
-/**
- * ISS-7352 item D — an active-time delta point.
- *
- * REPLACES rather than adds, for the same reason as the other delta writes: the
- * normalizer has already summed the points sharing this key, so adding here too
- * would double-count a re-delivered export.
- */
 export function createActiveTimeOperation(
   client: ClaudeCodeOtelWriteClient,
   event: ClaudeCodeActiveTimeSignal,
@@ -365,28 +325,6 @@ export function createToolResultOperation(
   });
 }
 
-/**
- * ISS-7352 item F — the one row that says WHOSE session this is.
- *
- * Keyed on `session_id` alone, unlike every other write here: identity is a
- * property of the session, not of an event it emitted.
- *
- * RAW `ON CONFLICT` rather than a Prisma `upsert`, because the conflict clause
- * has to say COALESCE and Prisma's `update` cannot. Every identity column is
- * FILL-ONLY: a later export supplies a column the row has not resolved yet and
- * can never rewrite one it has. That covers two different mistakes with one
- * rule. An absent identifier stays absent — a batch that saw no
- * `organization.id` must not NULL out one an earlier export did resolve — and a
- * PRESENT but DISAGREEING identifier cannot re-attribute a session either
- * (whitlockk/davetho on #7131); `mergeSessionIdentity` states the same
- * first-populated-wins rule in-batch, so the two halves of the merge agree.
- *
- * `observed_at` is fill-only for a related but distinct reason: it makes the
- * column first-ARRIVAL-wins. A re-delivered export cannot move it forward, and
- * an export that arrives later carrying an EARLIER instant cannot move it back
- * either — so the column means "first seen by this receiver", not the earliest
- * instant the producer ever stamped.
- */
 export function createSessionIdentityOperation(
   client: ClaudeCodeOtelWriteClient,
   event: ClaudeCodeSessionIdentitySignal,
@@ -408,16 +346,6 @@ export function createSessionIdentityOperation(
   );
 }
 
-/**
- * The measured columns of `claude_code_llm_request`, field → column.
- *
- * TOTAL over the persisted row: `LlmRequestRow` is derived from this map, so a
- * column added to the table without an entry here fails typecheck at the
- * `detail` literal below, and every entry joins the identical-row predicate in
- * {@link createLlmRequestOperation}. A hand-kept predicate is the shape the
- * in-batch collision guard already had to fix once (tamsinb, whitlockk, ISS-7352
- * review): the field it omits is the one two spans can differ on unnoticed.
- */
 const LLM_REQUEST_COLUMNS = {
   sessionId: "session_id",
   parentSpanId: "parent_span_id",
@@ -449,12 +377,6 @@ const LLM_REQUEST_COLUMNS = {
 
 type LlmRequestField = keyof typeof LLM_REQUEST_COLUMNS;
 
-/**
- * What SQLite is handed for each measured column. Booleans are bound as `0`/`1`
- * because the column's affinity is INTEGER and the predicate compares the bound
- * value against the stored one with `IS`; a driver that bound `true` as text
- * would read every retry as a conflict.
- */
 type LlmRequestRow = Record<LlmRequestField, string | number | null>;
 
 const LLM_REQUEST_FIELDS = Object.keys(
@@ -490,34 +412,6 @@ function sqliteBoolean(value: boolean | undefined): number | null {
   return value ? 1 : 0;
 }
 
-/**
- * ISS-7352 item D — one beta `claude_code.llm_request` span. Resolves to the
- * number of rows written: `1` when the span was inserted or an identical row
- * was already stored, `0` when a DIFFERENT row holds the same key and was
- * preserved.
- *
- * Keyed on `(trace_id, span_id)` alone, unlike its siblings here: a span id is
- * unique within its trace by the OTel spec, so the producer has already given
- * the row an identity and no session/timestamp/occurrence tuple has to stand in
- * for one. A retried export therefore lands on the same row.
- *
- * The in-batch collision guard (`sameLlmRequestMeasurements`) only sees two
- * spans that arrive in ONE export. A later POST carrying the same key with a
- * different `ttft_ms` or finish reason reaches this write alone, and a plain
- * upsert would let it rewrite the stored observation (whitlockk, ISS-7352 review).
- * So the DO UPDATE is guarded: it fires only when every measured column of the
- * stored row IS the incoming one — an exact retry, which stays idempotent — and
- * a row that differs on any of them is left as it was, reported through the
- * `0` so the persister can count it rather than let the table silently lie
- * about which observation it holds. First write wins because neither export
- * carries anything that says which one is right.
- *
- * RAW (named blocker: conditional ON CONFLICT DO UPDATE): a DO-UPDATE predicate
- * over the stored row has no typed Prisma `upsert` form.
- *
- * Every measured column is written `?? null`, because the tier is beta and an
- * attribute it stops stamping must cost that column rather than the whole row.
- */
 export function createLlmRequestOperation(
   client: ClaudeCodeOtelWriteClient,
   event: ClaudeCodeLlmRequestSignal,

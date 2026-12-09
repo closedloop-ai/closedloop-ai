@@ -1,23 +1,3 @@
-/**
- * @file agent-session-sync-dead-letter-cap.test.ts
- * @description ISS-7564 coverage for `enforceDeadLetterCap` — the third exit.
- *
- * The cap bounds both the in-memory `deadLetteredIds` Map and the
- * `dead_lettered_ids` JSON that `persistCursorIfCaughtUp` serializes from its
- * keys. It evicts OLDEST-FIRST by Map insertion order and must drop the id from
- * all four per-id maps: a missed map is a slow leak plus a stale counter later
- * charged to a recycled id.
- *
- * ISS-7216 (#5708) made this exit confirmation-gated. It is the only door that
- * REMOVES an id rather than re-queueing it, so the durable outbox row is the
- * only record left once it acts — and an id is therefore released only after
- * `recordOutboxReEnqueue` resolves `true`, which is the source reading the row
- * back rather than the mere absence of a throw. That makes eviction
- * ASYNCHRONOUS, so every assertion here settles the hand-offs first; asserting
- * on the synchronous return would read the set before any eviction could have
- * happened and pass for the wrong reason.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { MAX_DEAD_LETTERED_IDS } from "../src/main/agent-sync/agent-session-sync-backoff-policy.js";
@@ -89,7 +69,6 @@ test("enforceDeadLetterCap evicts oldest-first for an overflow greater than one"
 test("a re-set id keeps its original insertion slot, so eviction still targets the longest-ago dead-letter", async () => {
   const harness = makeHarness();
   seedDeadLetters(harness, MAX_DEAD_LETTERED_IDS);
-  // Re-stamping the oldest id must NOT move it to the back of the queue.
   harness.deps.deadLetteredIds.set("dl-0", Number.POSITIVE_INFINITY);
   harness.deps.deadLetteredIds.set("dl-newest", Number.POSITIVE_INFINITY);
 
@@ -162,10 +141,6 @@ test("a hand-off that throws is folded into unconfirmed rather than escaping", a
 
 test("a stranded hand-off warns, naming how many of the batch stayed behind", async () => {
   const harness = makeHarness();
-  // Three evicted, ONE stranded: an asymmetric batch. A symmetric one (1 of 2)
-  // cannot tell the stranded tally from its own complement, so a counter that
-  // filtered on confirmed-instead-of-stranded would report the same number and
-  // the alarm would name the wrong sessions.
   seedDeadLetters(harness, MAX_DEAD_LETTERED_IDS + 3);
   harness.handoff.respond = (id) => Promise.resolve(id !== "dl-0");
 
@@ -190,10 +165,6 @@ test("a fully-confirmed eviction raises no stranded alarm", async () => {
   await settleHandoffs();
 
   assert.equal(harness.deps.deadLetteredIds.size, MAX_DEAD_LETTERED_IDS);
-  // Exactly one WARN — the "requested" line. The stranded line is an alarm on a
-  // monitored log, so raising it on every clean eviction would train the reader
-  // to ignore the case it exists to report. Counted rather than pattern-matched
-  // so this does not become an assertion about log prose.
   assert.equal(
     harness.warnings.length,
     1,
@@ -230,9 +201,6 @@ test("an in-flight hand-off is not requested a second time by an overlapping pas
 
   enforceDeadLetterCap(harness.deps);
   await settleHandoffs();
-  // The first hand-off is still open, so the set is legitimately over the cap.
-  // A second pass must recognize the id as already leaving rather than start a
-  // duplicate durable write against a stalled ledger.
   enforceDeadLetterCap(harness.deps);
   await settleHandoffs();
 
@@ -259,11 +227,6 @@ test("a later pass walks past the ids already in flight to the next unclaimed on
   await settleHandoffs();
   assert.deepEqual(harness.outboxReEnqueues, ["dl-0", "dl-1"]);
 
-  // A third id goes over the cap while the first two hand-offs are still open,
-  // so this pass has real work to do — `starting` is 1, not 0. That is what
-  // puts the two in-flight ids in front of the walk: skipping them is the only
-  // thing standing between a stalled ledger and duplicate durable writes for
-  // the same session.
   harness.deps.deadLetteredIds.set("dl-late", Number.POSITIVE_INFINITY);
   enforceDeadLetterCap(harness.deps);
   await settleHandoffs();

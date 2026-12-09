@@ -28,7 +28,6 @@ function makeBoot(options: {
   const boot = new SessionLimitsBoot({
     isGoldenMode: () => options.goldenMode === true,
     isUsageCaptureEnabled: () => options.usageCaptureEnabled === true,
-    // Injected so no Electron-dependent module is ever loaded by these tests.
     loadStatuslineCaptureModule: () =>
       Promise.resolve({
         statuslineSnapshotPath: () => "/tmp/statusline-snapshot.json",
@@ -90,10 +89,8 @@ test("golden mode starts NOTHING — no settings write, no credential read", asy
 test("a failing statusline capture does not stop the /usage producer", async () => {
   const { boot, calls } = makeBoot({ syncThrows: true, readerThrows: true });
   await assert.doesNotReject(() => boot.start());
-  // Both earlier producers were attempted and failed…
   assert.equal(calls.syncCapture, 1);
   assert.equal(calls.readerStarts, 1);
-  // …and the AUTHORITATIVE producer still started.
   assert.equal(calls.usageStarts, 1);
 });
 
@@ -121,17 +118,12 @@ test("start() is idempotent — producers are constructed once and reused", asyn
   const { boot, calls } = makeBoot({});
   await boot.start();
   await boot.start();
-  // start() is called again on the SAME instances, but only one of each exists,
-  // so stop() still releases exactly one reader and one service.
   boot.stop();
   assert.equal(calls.readerStops, 1);
   assert.equal(calls.usageDisposes, 1);
 });
 
 test("the Labs gate is threaded into the /usage producer, not swallowed", async () => {
-  // The boot seam still CONSTRUCTS and starts the producer; the producer itself
-  // is what declines to read a credential. This asserts the gate value actually
-  // reaches it rather than being dropped on the way through.
   let seenGate: (() => boolean) | null = null;
   const boot = new SessionLimitsBoot({
     isGoldenMode: () => false,

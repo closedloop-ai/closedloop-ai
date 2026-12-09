@@ -6,7 +6,7 @@ import {
   type GenericArtifact,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
 import { MetricPolarity } from "@repo/design-system/components/ui/primitives/metric-polarity";
-import { sessionRows } from "../../../../../agents/components/sessions/web-master-legacy-preview/mock"; // Cross-slice: preview shell hosts the Sessions preview (ISS-12938).
+import { sessionRows } from "../../../../../agents/components/sessions/web-master-legacy-preview/mock";
 import {
   agentColumns,
   agentSummaryMetricDefinitions,
@@ -57,18 +57,6 @@ export function creationConfigForKind(
           label: "Priority",
           options: ["P0", "P1", "P2", "P3"],
           required: true,
-          type: "select",
-        },
-        {
-          id: "sprint",
-          label: "Sprint",
-          options: ["Current sprint", "August strategic", "Backlog"],
-          type: "select",
-        },
-        {
-          id: "estimate",
-          label: "Estimate",
-          options: ["1 point", "2 points", "3 points", "5 points", "8 points"],
           type: "select",
         },
         {
@@ -274,8 +262,6 @@ const defaultVisibleColumns = {
     "currentVersion",
     "tags",
     "priority",
-    "sprint",
-    "estimate",
     "dependencies",
   ],
   sessions: [
@@ -411,9 +397,6 @@ const specializedMetricDefinitions = {
   ],
 } as const;
 
-// Polarity defaults to Neutral: for an inventory count a rise is neither a win
-// nor a loss, and the metric card must not claim a verdict the metric does not
-// carry. Cost metrics pass LowerIsBetter explicitly.
 export function summaryDefinition(
   key: string,
   label: string,
@@ -425,7 +408,6 @@ export function summaryDefinition(
   return { delta, deltaPolarity, info: { how, what }, key, label };
 }
 
-/** Median of a numeric series; 0 for an empty one. */
 export function middle(values: readonly number[]): number {
   if (values.length === 0) {
     return 0;

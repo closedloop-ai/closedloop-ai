@@ -44,7 +44,6 @@ describe("Desktop bootstrap staged upload", () => {
     expect(authorize[1]?.method).toBe("PUT");
     expect(String(authorize[1]?.body).length).toBeLessThan(1024);
     expect(upload[0]).toBe(uploadUrl);
-    // A deep toEqual over two 10 MiB Buffers exhausts the ~2 GB V8 heap on macOS runners (ISS-12249).
     const uploadedBody = upload[1]?.body;
     expect(Buffer.isBuffer(uploadedBody)).toBe(true);
     expect(Buffer.compare(uploadedBody as Buffer, bytes)).toBe(0);

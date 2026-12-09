@@ -60,9 +60,6 @@ export function CustomFieldsSettingsTab() {
 
   const columns = buildCustomFieldColumns(userMap);
 
-  // Only block the whole tab on an initial-load failure. When fields are
-  // already cached, a background refetch error keeps the editable rows visible
-  // (TanStack retains `data` and sets `isError`), so gate on `isLoadingError`.
   if (isLoadingError) {
     return (
       <div role="alert">

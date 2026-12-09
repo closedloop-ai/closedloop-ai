@@ -32,8 +32,6 @@ describe("GET /teams/:teamId/members", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 
@@ -149,8 +147,6 @@ describe("POST /teams/:teamId/members", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 
@@ -249,10 +245,6 @@ describe("POST /teams/:teamId/members", () => {
     const response = await POST(request, routeContext);
 
     expect(response.status).toBe(404);
-    // This route has a SECOND 404 (`notFoundResponse("User")`) further down, so
-    // asserting the status alone would stay green even if the guard's response
-    // were computed and dropped. The body plus the not-called set is what pins
-    // which 404 this is.
     const json = await response.json();
     expect(json.error).toBe("Team not found");
     expect(teamsService.hasRole).not.toHaveBeenCalled();

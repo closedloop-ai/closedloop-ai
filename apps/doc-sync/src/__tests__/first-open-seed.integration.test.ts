@@ -35,7 +35,11 @@ import {
 import { loadDocumentState } from "../storage/document-state";
 import { pgDocumentStorage } from "../storage/document-storage";
 import { MIGRATIONS_DIR, runMigrations } from "../storage/migrate";
-import { DOCUMENT_NAME, documentToken, PUBLIC_KEYS } from "./auth/test-tokens";
+import {
+  DOCUMENT_NAME,
+  documentToken,
+  PUBLIC_KEYS,
+} from "../test-support/test-tokens";
 import { integrationPg } from "./integration/integration-env";
 import {
   createTestSchema,
@@ -64,7 +68,6 @@ const SEED_BODY = JSON.stringify({
   markdown: `# Plan\n\n${SEEDED_TEXT}`,
   version: 4,
 });
-/** `SEED_VERSION_MAX_BODY_BYTES` as PLN-2229 T-5.3 states it, not read from the constant under test. */
 const FIVE_MIB = 5 * 1024 * 1024;
 
 type Started = {

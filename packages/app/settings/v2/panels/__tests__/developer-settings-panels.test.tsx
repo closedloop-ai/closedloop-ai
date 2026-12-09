@@ -6,18 +6,8 @@ import { describe, expect, it } from "vitest";
 import { createSettingsPanelRegistry } from "../../lib/settings-panel-registry";
 import { DEVELOPER_SETTINGS_PANELS } from "../developer-settings-panels";
 
-// The three ids this package owns, written out rather than derived from the
-// module under test — deriving them would keep this green if a panel were
-// dropped from the registration list.
 const OWNED_PANEL_IDS = ["plugins", "api-keys", "other-labs"] as const;
 
-/**
- * ISS-10244 retired `settings-developer-panels`. The cases that used to pin the
- * gate — closed by default, opened by exactly that PostHog key, closed with no
- * provider mounted — are gone with the contract they described. What survives is
- * the registration set itself and the host declarations, which are what the
- * shell actually resolves against.
- */
 describe("DEVELOPER_SETTINGS_PANELS", () => {
   it("registers exactly the three panels this package owns, unconditionally", () => {
     const registry = createSettingsPanelRegistry(DEVELOPER_SETTINGS_PANELS);

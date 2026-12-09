@@ -12,30 +12,10 @@ import { refreshTier2BranchPullRequestOnRead } from "../tier2-targeted-branch-re
 import { findBranchArtifact } from "./persisted-row-read";
 
 export type BranchDetailReadOptions = {
-  /**
-   * ISS-9814: this branch's Pensero points, read by the ROUTE.
-   *
-   * Passed in rather than fetched here because `readPenseroBranchDeliveryPoints`
-   * opens its own `RepeatableRead` transaction and `withDb.tx` throws rather
-   * than join the ambient one `getBranchDetail` is already inside. Resolving it
-   * at the route also keeps the org-membership proof at the boundary that owns
-   * it — see `branch-pensero-numerator.ts`. ISS-12278: the route may pass the
-   * still-pending read so it overlaps the detail read instead of preceding it.
-   *
-   * Absent or `null` means no Pensero numerator, and the detail bundle then
-   * publishes no `penseroPointsPerDollar` at all, so the card renders LOC/$.
-   * `getBranchDetail` adds the failed-day flag once it has projected the
-   * branch's activity window (ISS-10653).
-   */
   penseroPoints?:
     | BranchPenseroAttributedPoints
     | null
     | Promise<BranchPenseroAttributedPoints | null>;
-  /**
-   * ISS-12278: called when the read finds a stale-PR refresh due. The route
-   * schedules `refreshBranchDetailPullRequest` after the read returns, outside
-   * its `withDb` scope.
-   */
   onPullRequestRefreshDue?: () => void;
 };
 
@@ -46,12 +26,6 @@ export type BranchDetailPullRequestRefreshInput = {
   requestedPullRequest?: BranchSelectedPullRequestIdentity;
 };
 
-/**
- * The stale-PR tier-2 refresh a Branch detail read triggers. ISS-12278 (Marisol
- * Ashgrove ruling, 2026-10-08, PRD-792 open question 2): it runs after the
- * response, so the read answers from the database and never waits on GitHub.
- * Fails open: a refresh that cannot run leaves the persisted row as it was.
- */
 export async function refreshBranchDetailPullRequest(
   input: BranchDetailPullRequestRefreshInput
 ): Promise<void> {

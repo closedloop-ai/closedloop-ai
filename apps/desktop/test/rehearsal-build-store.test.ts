@@ -1,24 +1,14 @@
-/**
- * @file rehearsal-build-store.test.ts
- * @description ISS-5303 — behaviour coverage for the reachable helpers of
- * `scripts/rehearsal-build-store.ts` (ISS-5104 Phase A of the DATA_REVISION
- * rebuild rehearsal).
- *
- * Scope, deliberately: the transcript-selection, guard and store-probe helpers,
- * plus `injectMissingSourceFixture` against a real (empty) store — the fixture's
- * subject IS what it writes and re-writes, and no counter can stand in for that.
- * `runBootImport` and `main` are still not driven here: they stage the whole
- * frozen corpus through a CollectorManager, which is a rehearsal, not a unit
- * test. Importing the module is safe: `main()` sits behind the
- * `process.argv[1] === import.meta.url` guard the file's own header promises,
- * so nothing runs on import.
- *
- * Nothing in this file writes outside a `mkdtemp` directory.
- */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   AgentComponentInvocationAnchorKind,
   AgentComponentInvocationKind,
@@ -38,43 +28,26 @@ import {
   REHEARSAL_NOW_ISO,
   REHEARSAL_UNOWNED_SESSION_PREDICATE,
   runRehearsalBackfills,
+  stageCorpusIntoTemp,
 } from "../scripts/rehearsal-build-store.js";
+import { sessionIdFromRolloutPath } from "../src/main/collectors/codex/codex-home.js";
+import { listDossierDirs } from "../src/main/collectors/golden/corpus-layout.js";
 import { DESKTOP_AGENT_STATUS } from "../src/main/database/db-constants.js";
 import { UNOWNED_SESSION_PREDICATE } from "../src/main/database/session-owner-identity.js";
 import type { SqliteAgentDatabase } from "../src/main/database/sqlite.js";
 import { insertInvocations } from "./agent-components-test-fixtures.js";
 import { openTestDb } from "./agent-db-test-utils.js";
 
-/** Fragment of the table-existence probe `collectSessionStates` issues first. */
 const SQLITE_MASTER_PROBE = "sqlite_master";
-/** The correlated COUNT the session query uses when the table is present. */
 const INVOCATION_SUBQUERY = "FROM agent_component_invocations i";
-/** The literal the session query falls back to on an old merge-base store. */
 const ZERO_INVOCATION_FALLBACK = "0 AS invocationCount";
 const INVOCATION_TABLE = "agent_component_invocations";
-/** ISS-9284: the two tables the Branches view's per-session count joins. */
 const BRANCH_LINK_TABLE = "session_artifact_links";
 const ARTIFACT_TABLE = "artifacts";
-/**
- * The join that makes the branch count a BRANCH count. Without the
- * `kind = 'branch'` predicate the query would count every artifact link —
- * commits, PRs and ClosedLoop docs included — and a lost branch would hide
- * inside a total that barely moved.
- */
 const BRANCH_ARTIFACT_JOIN = "art.kind = 'branch'";
-/** The literal the branch count falls back to when the link tables are absent. */
 const ZERO_BRANCH_FALLBACK = "0 AS branchCount";
-/**
- * Both owner identity columns, summed. A single-column probe would call a
- * session that kept `user_id` and lost `organization_id` preserved.
- */
 const OWNER_IDENTITY_EXPRESSION =
   "((s.user_id IS NOT NULL) + (s.organization_id IS NOT NULL))";
-/**
- * The unowned predicate the claim copies from `UNOWNED_SESSION_PREDICATE`. The
- * failure must name it: it is the thing that stops selecting when the claim
- * silently reaches nothing. Hoisted per ultracite's useTopLevelRegex.
- */
 const RE_UNOWNED_PREDICATE = /user_id IS NULL AND organization_id IS NULL/;
 
 const tempDirs: string[] = [];
@@ -91,7 +64,6 @@ function makeStagingDir(): string {
   return dir;
 }
 
-/** Write one staged dossier: `<stagingDir>/<sessionId>/<file>` for each file. */
 function writeDossier(
   stagingDir: string,
   sessionId: string,
@@ -104,11 +76,6 @@ function writeDossier(
   }
 }
 
-/**
- * A database stand-in for the two helpers that only read through
- * `db.prisma.client.$queryRawUnsafe`. Records every SQL string so a test can
- * assert which shape of query was actually issued, not merely that one was.
- */
 function fakeDb(respond: (sql: string) => unknown[]): {
   db: SqliteAgentDatabase;
   queries: string[];
@@ -128,10 +95,6 @@ function fakeDb(respond: (sql: string) => unknown[]): {
 
 describe("listStagedClaudeMains", () => {
   test("returns the Claude mains and skips codex, opencode and scaffolding", () => {
-    // The two transcript backfills take ONE set of harness adapters per call,
-    // so each harness needs its own list and its own pass (ISS-5466 added the
-    // codex one). A codex rollout in this list would be handed the Claude id
-    // extractor and resolve to no session at all.
     const stagingDir = makeStagingDir();
     writeDossier(stagingDir, "aaa", ["aaa.jsonl"]);
     writeDossier(stagingDir, "bbb", ["rollout-2026-01-01T00-00-00-bbb.jsonl"]);
@@ -148,9 +111,6 @@ describe("listStagedClaudeMains", () => {
   });
 
   test("fails loudly on a dossier with no recognizable transcript", () => {
-    // An incomplete dossier must abort the rehearsal, never be silently
-    // dropped: a skipped dossier is a store that quietly disagrees with the
-    // corpus, and Phase B would then compare against a manifest missing it.
     const stagingDir = makeStagingDir();
     writeDossier(stagingDir, "ddd", ["notes.txt"]);
 
@@ -185,6 +145,35 @@ describe("listStagedCodexRollouts", () => {
       join(stagingDir, "bbb", "rollout-2026-01-01T00-00-01-bbb-child.jsonl"),
     ]);
   });
+
+  test("the codex id extractor resolves each staged dossier's rollout, where the claude one resolves none", () => {
+    const stagingDir = stageCorpusIntoTemp();
+    tempDirs.push(stagingDir);
+    const rollouts = listStagedCodexRollouts(stagingDir);
+    const rolloutDirs = new Set(rollouts.map((r) => dirname(r)));
+    const codexDossierIds = new Set(
+      listDossierDirs(stagingDir)
+        .filter((d) => rolloutDirs.has(d.dir))
+        .map((d) => d.sessionId)
+    );
+    assert.ok(
+      codexDossierIds.size > 0,
+      "the frozen corpus must carry codex dossiers or this harness is untested"
+    );
+
+    const codexResolved = new Set(rollouts.map(sessionIdFromRolloutPath));
+    const naiveResolved = new Set(rollouts.map((r) => basename(r, ".jsonl")));
+    for (const id of codexDossierIds) {
+      assert.ok(
+        codexResolved.has(id),
+        `codex extractor resolved no staged rollout to dossier ${id}`
+      );
+      assert.ok(
+        !naiveResolved.has(id),
+        `the naive claude extractor resolved dossier ${id} — this test can no longer tell the two apart`
+      );
+    }
+  });
 });
 
 describe("assertHarnessCaptured", () => {
@@ -198,12 +187,6 @@ describe("assertHarnessCaptured", () => {
   });
 
   test("fires on scanned=0, the shape total id drift actually produces", () => {
-    // The regression this test exists for: the guard first read
-    // `scanned > 0 && captured === 0`, which can NEVER hold for its own subject.
-    // Both backfills do `skipped++; continue;` for a transcript whose extracted
-    // session id is not in `existingSessionIds` — BEFORE `scanned++` — so a
-    // codex extractor that resolves nothing yields scanned=0, captured=0, and
-    // the guard was inert.
     assert.throws(
       () =>
         assertHarnessCaptured(
@@ -233,10 +216,6 @@ describe("assertHarnessCaptured", () => {
   });
 
   test("fires on an artifact-link pass that scanned everything and captured nothing", () => {
-    // ISS-5466 review: the shape a silent artifact-ref extraction regression
-    // produces. Segments still tile (every transcript whose id resolves
-    // re-tiles), so guarding segments alone left this green — while the frozen
-    // corpus's real codex result is captured=28.
     assert.throws(
       () =>
         assertHarnessCaptured(REHEARSAL_BACKFILL.ArtifactLinks, "codex", 11, {
@@ -250,9 +229,6 @@ describe("assertHarnessCaptured", () => {
   });
 
   test("the two backfills are guarded independently", () => {
-    // Neither counter may stand in for the other: a run where links captured in
-    // bulk and segments captured nothing must still fail, and vice versa. The
-    // labels are what make the failure say which one.
     assert.doesNotThrow(() =>
       assertHarnessCaptured(REHEARSAL_BACKFILL.ArtifactLinks, "claude", 16, {
         scanned: 16,
@@ -274,12 +250,40 @@ describe("assertHarnessCaptured", () => {
   });
 });
 
+describe("stageCorpusIntoTemp", () => {
+  test("stages the real frozen corpus and yields exactly its Claude mains", () => {
+    const stagingDir = stageCorpusIntoTemp();
+    tempDirs.push(stagingDir);
+
+    const dossiers = listDossierDirs(stagingDir);
+    const mains = listStagedClaudeMains(stagingDir);
+    const expected = dossiers
+      .filter(({ sessionId, dir }) => {
+        const files = readdirSync(dir);
+        return (
+          files.includes(`${sessionId}.jsonl`) &&
+          !files.some((file) => file.endsWith(".db")) &&
+          !files.some((file) => file.startsWith("rollout-"))
+        );
+      })
+      .map(({ sessionId, dir }) => join(dir, `${sessionId}.jsonl`));
+
+    assert.ok(dossiers.length > 0, "the staged corpus has no dossiers at all");
+    assert.ok(mains.length > 0, "the staged corpus has no Claude dossiers");
+    assert.ok(
+      mains.length < dossiers.length,
+      "the frozen corpus holds codex and opencode dossiers that must be filtered out; if that is no longer true, this assertion is the thing to revisit"
+    );
+    assert.deepEqual(mains, expected);
+    for (const main of mains) {
+      assert.ok(existsSync(main), `staged main ${main} does not exist`);
+      assert.equal(basename(main), `${basename(dirname(main))}.jsonl`);
+    }
+  });
+});
+
 describe("runRehearsalBackfills", () => {
   test("refuses to run over an empty file list, without touching the store", () => {
-    // Both backfills swallow per-file failures into a counter instead of
-    // throwing, so a run over zero files reports zero errors and passes
-    // vacuously. The guard has to fire BEFORE any database work, or a
-    // rehearsal against a corpus with no Claude dossiers looks green.
     const stagingDir = makeStagingDir();
     writeDossier(stagingDir, "cdx", ["rollout-2026-01-01T00-00-00-cdx.jsonl"]);
     let databaseTouched = false;
@@ -318,24 +322,12 @@ describe("assertBackfillsClean", () => {
   });
 
   test("does not treat a zero-scan run as an error", () => {
-    // Vacuity is runRehearsalBackfills' guard, not this one's — this helper
-    // only ever speaks to the error counter, and conflating the two would make
-    // the caller's own empty-list message unreachable.
     assert.doesNotThrow(() => assertBackfillsClean({ errors: 0, scanned: 0 }));
   });
 });
 
 describe("collectSessionStates", () => {
   test("ISS-9284: snapshots a count for every consuming view, per session", async () => {
-    // COUNT(*) comes back from SQLite as a BigInt; the manifest is JSON, so an
-    // uncoerced count would serialize-fail or land as a string and make Phase
-    // B's before/after comparison meaningless. deepEqual is strict, so 52n
-    // would not satisfy 52 here.
-    //
-    // The expected shape is written out rather than derived from
-    // REHEARSAL_PROJECTION_TARGET: this is the assertion that fails when a view
-    // stops being snapshotted, which is the whole ISS-9284 defect. A fixture
-    // built from that const would agree with any mutation of it.
     const { db, queries } = fakeDb((sql) =>
       sql.includes(SQLITE_MASTER_PROBE)
         ? [
@@ -396,9 +388,6 @@ describe("collectSessionStates", () => {
   });
 
   test("reports zero invocations against a store predating the table", async () => {
-    // An old merge-base store has no `agent_component_invocations`. Selecting
-    // from it anyway would abort Phase A with a SQL error instead of building
-    // the store the rehearsal exists to build.
     const { db, queries } = fakeDb((sql) =>
       sql.includes(SQLITE_MASTER_PROBE)
         ? [{ name: BRANCH_LINK_TABLE }, { name: ARTIFACT_TABLE }]
@@ -439,8 +428,6 @@ describe("collectSessionStates", () => {
   });
 
   test("ISS-9284: reports zero branch links against a store predating the link tables", async () => {
-    // The Branches view's join spans two tables; an old merge-base store may
-    // have neither, and Phase A must still produce a manifest.
     const { db, queries } = fakeDb((sql) =>
       sql.includes(SQLITE_MASTER_PROBE)
         ? [{ name: INVOCATION_TABLE }]
@@ -477,12 +464,6 @@ describe("collectSessionStates", () => {
   });
 
   test("ISS-9284: ONE of the two branch tables present is still a zero, not a join", async () => {
-    // The boundary case, and the only one that distinguishes `&&` from `||` in
-    // the branch expression's guard: with both tables present or both absent the
-    // two operators agree, so the sibling tests above cannot catch a flipped
-    // one. Joining a table this store does not have would abort Phase A with a
-    // SQL error instead of producing a manifest — the exact outcome the
-    // table-existence probe exists to prevent.
     const { db, queries } = fakeDb((sql) =>
       sql.includes(SQLITE_MASTER_PROBE)
         ? [{ name: INVOCATION_TABLE }, { name: BRANCH_LINK_TABLE }]
@@ -533,23 +514,17 @@ describe("collectSessionStates", () => {
 
 describe("REHEARSAL_NOW_ISO", () => {
   test("is a canonical UTC instant", () => {
-    // Handed straight to `openSqliteAgentDatabase({ now })` in both rehearsal
-    // phases. A local-offset or non-canonical string would still parse but
-    // would put the two phases on different clocks, and the fixed clock is the
-    // whole reason a rerun is byte-reproducible.
     assert.equal(new Date(REHEARSAL_NOW_ISO).toISOString(), REHEARSAL_NOW_ISO);
     assert.ok(REHEARSAL_NOW_ISO.endsWith("Z"));
   });
 });
 
-/** A temp dir for a real store, cleaned up with the rest. */
 function makeStoreDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "iss5466-rehearsal-store-"));
   tempDirs.push(dir);
   return dir;
 }
 
-/** The fixture's row in the manifest snapshot Phase B compares against. */
 async function fixtureState(db: SqliteAgentDatabase, sessionId: string) {
   const state = (await collectSessionStates(db)).find(
     (s) => s.id === sessionId
@@ -562,19 +537,8 @@ async function fixtureState(db: SqliteAgentDatabase, sessionId: string) {
 
 describe("injectMissingSourceFixture", () => {
   test("a reused --out store comes back to the same zero-derived pre-state", async () => {
-    // The reused-store retry, in miniature. The documented usage is
-    // `--out <dir>`, and a second run against an existing dir re-opens the
-    // store: boot maintenance materializes invocation and analytics rows for
-    // the fixture out of the events the first run left behind, and the
-    // source-row upserts never reach them. Phase B's positive control requires
-    // a ZERO invocation pre-state (`storedRowBridgeViolations`), so a retry
-    // that kept those rows would make the rehearsal reject its own control as
-    // vacuous. Measured on a real second `--out` run before this fix:
-    // invocationCount 3, analyticsCount 1.
     const db = await openTestDb(makeStoreDir());
     try {
-      // Settle the boot chain BEFORE injecting, exactly as `main()` does, so
-      // maintenance cannot race the assertions below.
       await db.whenBootMaintenanceSettled();
       const sessionId = await injectMissingSourceFixture(db);
       await insertInvocations(db.prisma, [
@@ -614,12 +578,6 @@ describe("injectMissingSourceFixture", () => {
   });
 
   test("writes the canonical value on both persisted status axes", async () => {
-    // `sessions.status` and `agents.status` are different vocabularies:
-    // the session lifecycle set, and DESKTOP_AGENT_STATUS. A lifecycle value in
-    // the agent column would give the fixture an agent state no importer can
-    // produce, so repair or rollup logic keyed on agent terminality would
-    // behave differently here than on imported data — and the fixture is only
-    // worth anything while it is production-shaped.
     const db = await openTestDb(makeStoreDir());
     try {
       await db.whenBootMaintenanceSettled();
@@ -648,13 +606,6 @@ describe("injectMissingSourceFixture", () => {
 
 describe("ISS-9284 REHEARSAL_UNOWNED_SESSION_PREDICATE", () => {
   test("still equals the canonical UNOWNED_SESSION_PREDICATE it copies", () => {
-    // The compensating guard for a deliberate copy. `rehearsal-build-store.ts`
-    // runs inside a merge-base worktree and may not import
-    // `session-owner-identity.ts`, so the predicate is duplicated there — but
-    // THIS file runs in the PR checkout under no such constraint, so it can hold
-    // the copy to the original. Widen the canonical predicate (a third identity
-    // column, say) and the rehearsal would otherwise go on claiming under the
-    // stale, narrower definition while its own comment claimed parity.
     assert.equal(
       REHEARSAL_UNOWNED_SESSION_PREDICATE,
       UNOWNED_SESSION_PREDICATE
@@ -662,8 +613,6 @@ describe("ISS-9284 REHEARSAL_UNOWNED_SESSION_PREDICATE", () => {
   });
 
   test("is the predicate the claim's UPDATE actually uses", () => {
-    // Equality above is worthless if the constant is not what reaches the SQL.
-    // Written as an independent literal, not built from the constant.
     assert.equal(
       REHEARSAL_UNOWNED_SESSION_PREDICATE,
       "user_id IS NULL AND organization_id IS NULL"
@@ -673,9 +622,6 @@ describe("ISS-9284 REHEARSAL_UNOWNED_SESSION_PREDICATE", () => {
 
 describe("ISS-9284 claimRehearsalOwnerIdentity", () => {
   test("takes an unowned store's Owner projection from empty to populated", async () => {
-    // Measured on the frozen corpus: 0 of 35 sessions carried either identity
-    // column, because nothing in a rehearsal signs in. Without the claim the
-    // Owner view has nothing to lose and its check can never fail.
     const db = await openTestDb(makeStoreDir());
     try {
       await db.whenBootMaintenanceSettled();
@@ -702,8 +648,6 @@ describe("ISS-9284 claimRehearsalOwnerIdentity", () => {
   });
 
   test("is idempotent: a second claim matches nothing and changes nothing", async () => {
-    // The documented usage is `--out <dir>`, and a reused dir re-runs Phase A
-    // over a store whose sessions are already claimed.
     const db = await openTestDb(makeStoreDir());
     try {
       await db.whenBootMaintenanceSettled();
@@ -724,22 +668,8 @@ describe("ISS-9284 claimRehearsalOwnerIdentity", () => {
   });
 });
 
-/**
- * PR #6728 review (whitlockk): the Branches count must be the population the
- * BRANCHES SURFACE reads, and `branch-reads.ts` admits only
- * `BRANCH_WRITE_METHOD_VALUES`. A link method the surface ignores must not be
- * countable here, or a rebuild that swaps a Wrote link for a workspace one keeps
- * the count flat while the surface loses the session.
- *
- * Driven against a REAL store rather than the SQL-shape `fakeDb` above: the
- * defect is which ROWS the query admits, and a test that only asserts the
- * fragment appears in the SQL string would pass against a predicate that never
- * matched anything.
- */
 describe("ISS-9284 collectSessionStates — Branches method qualification", () => {
-  /** A method the branch-ref extractor emits that is NOT write evidence. */
   const WORKSPACE_METHOD = "git_checkout";
-  /** A method the Branches read admits (`BRANCH_WRITE_METHOD_VALUES`). */
   const WRITE_METHOD = "git_commit";
 
   async function seedBranchLink(
@@ -778,9 +708,6 @@ describe("ISS-9284 collectSessionStates — Branches method qualification", () =
         "a write-evidence link must be counted, or the assertion below is vacuous"
       );
 
-      // The reviewer's exact scenario: the rebuild replaces the Wrote link with
-      // a workspace one. Same branch artifact, same session, one link either
-      // way — so a count over EVERY link to that artifact never moves.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           "DELETE FROM session_artifact_links WHERE session_id = $1",
@@ -800,11 +727,6 @@ describe("ISS-9284 collectSessionStates — Branches method qualification", () =
   });
 });
 
-/**
- * PR #6728 review (whitlockk): the Owner projection's count answers blanking only,
- * so the manifest must also carry the pair's actual VALUES. Phase B's
- * reattribution check has nothing to compare without them.
- */
 describe("ISS-9284 collectSessionStates — owner identity pair", () => {
   test("snapshots the claimed pair, not only how many columns are non-null", async () => {
     const db = await openTestDb(makeStoreDir());
@@ -819,8 +741,6 @@ describe("ISS-9284 collectSessionStates — owner identity pair", () => {
         "both identity values must reach the manifest"
       );
 
-      // Reattribution: a DIFFERENT non-null pair. The count is unchanged at 2,
-      // which is exactly why the count cannot adjudicate this.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           "UPDATE sessions SET user_id = 'someone-else', organization_id = 'other-org' WHERE id = $1",
@@ -881,10 +801,6 @@ describe("ISS-9284 assertOwnerIdentityClaimed", () => {
   });
 
   test("gates on the resulting population, not on what THIS run stamped", () => {
-    // The reused `--out` retry: every session was claimed by the previous run,
-    // so the claim's UPDATE legitimately matches zero rows while the store is
-    // fully owned. A guard keyed on the update count would abort exactly the
-    // retry the rest of this file works to support.
     assert.doesNotThrow(() =>
       assertOwnerIdentityClaimed([
         {
@@ -898,9 +814,6 @@ describe("ISS-9284 assertOwnerIdentityClaimed", () => {
   });
 
   test("fires when NO session carries an owner, naming the predicate", () => {
-    // The outcome a renamed column or a predicate that stopped selecting
-    // produces. Phase B would also reject the resulting manifest, but it would
-    // blame the manifest rather than the step that produced it.
     assert.throws(
       () =>
         assertOwnerIdentityClaimed([

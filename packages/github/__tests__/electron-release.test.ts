@@ -39,17 +39,10 @@ vi.mock("@repo/observability/log", () => ({
 }));
 
 const STALE_ZIP_ASSET = "Closedloop-0.15.114-universal-mac.zip";
-// The login-free public mirror URL the release workflow writes into
-// downloadUrl once the DMG is mirrored (FEA-3372).
 const MIRROR_DOWNLOAD_URL = getPublicDesktopReleaseDownloadUrl(VERSION);
 
 describe("selectLatestDesktopRelease public mirror (FEA-3372)", () => {
   it("resolves a release whose downloadUrl points at the public mirror", async () => {
-    // The keystone case. The DMG asset still lives on this (private) release, but
-    // downloadUrl now points at the public mirror so the public can download it
-    // without a GitHub account. The completeness check used to require those two
-    // to be equal, so this returned null — 404ing the download for EVERYONE,
-    // team included. Fails on main before the isCompleteDesktopRelease change.
     const release = await selectLatestDesktopRelease(
       [makeDesktopRelease()],
       () =>
@@ -69,10 +62,6 @@ describe("selectLatestDesktopRelease public mirror (FEA-3372)", () => {
   });
 
   it("still resolves the private asset URL when the mirror failed", async () => {
-    // NFR-2 fallback: a failed mirror leaves downloadUrl on the private repo and
-    // the release must still resolve. Asserted explicitly rather than leaning on
-    // the pre-existing happy-path test, so a future tightening of the mirror arm
-    // cannot silently drop this path.
     const release = await selectLatestDesktopRelease(
       [makeDesktopRelease()],
       loadMetadata
@@ -86,8 +75,6 @@ describe("selectLatestDesktopRelease public mirror (FEA-3372)", () => {
   });
 
   it("returns null when the mirror downloadUrl is for a different version", async () => {
-    // The relaxed equality must not become "any allowlisted URL rides on any
-    // release" — a cross-version swap is still a mismatch.
     const release = await selectLatestDesktopRelease(
       [makeDesktopRelease()],
       () =>
@@ -138,15 +125,6 @@ describe("selectLatestDesktopRelease", () => {
     expect(loadMetadataSpy).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * ISS-9165 AC — the public download page never lists a candidate.
-   *
-   * The candidate release carries COMPLETE desktop metadata and is newer than
-   * the promoted one, so the only thing keeping it off the download page is that
-   * its tag is the rolling channel name rather than a `desktop-v*` version. That
-   * is the load-bearing half of "candidate assets live only on the rolling
-   * release", and it is asserted here rather than assumed.
-   */
   it("skips the desktop-candidate release and picks the promoted versioned one", async () => {
     const loadMetadataSpy = vi.fn(loadMetadata);
 
@@ -166,8 +144,6 @@ describe("selectLatestDesktopRelease", () => {
       version: VERSION,
       releaseNotes: "Desktop release notes",
     });
-    // The candidate's metadata is never even read, so a candidate cannot fail
-    // the release closed the way a malformed promoted release does.
     expect(loadMetadataSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -287,10 +263,6 @@ describe("selectLatestDesktopRelease", () => {
   });
 
   it("accepts a pre-rename ClosedLoop-* release end-to-end during the brand transition (FEA-2101)", async () => {
-    // Regression guard for the dead-code gap: isCompleteDesktopRelease must
-    // accept the legacy DMG/ZIP names, otherwise the still-published legacy
-    // release on desktop-latest is dropped and existing installs cannot update
-    // until the next desktop release publishes.
     const legacyDmg = `ClosedLoop-${VERSION}-universal.dmg`;
     const legacyZip = `ClosedLoop-${VERSION}-universal-mac.zip`;
     const legacyDownloadUrl = `https://github.com/${DesktopReleaseOwner}/${DesktopReleaseRepo}/releases/download/${TAG}/${legacyDmg}`;
@@ -345,8 +317,6 @@ describe("selectLatestDesktopRelease", () => {
   });
 
   it("rejects a ZIP asset name published for another version", async () => {
-    // The stale ZIP is attached to the release, so the later asset-presence
-    // check cannot be what rejects this — only the name/version guard can.
     await expect(
       selectLatestDesktopRelease(
         [
@@ -391,8 +361,6 @@ describe("selectLatestDesktopReleaseFromPages", () => {
   });
 
   it("stops paging on the first short page and returns null", async () => {
-    // A full first page must not end the walk (that is the page-size boundary);
-    // the short second page is what proves there is nothing left to read.
     const fullPage = Array.from({ length: 100 }, (_, index) =>
       makeNonDesktopRelease(`deploy-2026-06-07-${index}`)
     );
@@ -901,8 +869,6 @@ describe("selectLatestDesktopRelease skipped feeds", () => {
 });
 
 describe("resolveElectronUpdaterAssetRedirectUrl staleness ordering", () => {
-  // The channel names only a version (no ZIP), so staleness is decided purely
-  // by comparing the requested ZIP's version against the feed version.
   it.each([
     ["major", "1.0.0", "0.15.114", true],
     ["major", "0.15.115", "1.0.0", false],

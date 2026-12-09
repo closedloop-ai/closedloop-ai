@@ -1,12 +1,3 @@
-/**
- * ISS-11243 — the pure half of the auth-handoff asset generator, plus a check
- * that `generate-auth-handoff-assets.mjs` writes exactly the lib's output.
- *
- * The entrypoint rewrites `src/shared/auth-handoff-assets.generated.ts` at
- * module scope, and `src/main/auth/desktop-handoff-page.ts` imports that file,
- * so the real entrypoint is never run here. The wiring case runs a byte copy of
- * it inside a temp tree against fixture design-system files.
- */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -43,18 +34,12 @@ const REAL_DESIGN_SYSTEM_DIR = path.join(
   "packages",
   "design-system"
 );
-/** The static Geist face the page bundled before ISS-12591; the control case. */
 const STATIC_GEIST_FONT_PATH =
   "node_modules/geist/dist/fonts/geist-sans/Geist-Regular.woff2";
 const WEIGHT_AXIS_TAG = "wght";
 const ENTRYPOINT_FILENAME = "generate-auth-handoff-assets.mjs";
 const LIB_FILENAME = "generate-auth-handoff-assets-lib.mjs";
 
-/**
- * The generator reads four small fixture files and writes one module; anything
- * near this is a hang. `spawnSync` blocks the worker, so the child carries its
- * own deadline and the case a larger one.
- */
 const SPAWN_TIMEOUT_MS = 30_000;
 const CASE_TIMEOUT_MS = 60_000;
 
@@ -295,12 +280,6 @@ function parseDataUrl(url: string): { mime: string; bytes: Buffer } | null {
 
 type GeneratorFixture = { entrypoint: string; outFile: string };
 
-/**
- * The entrypoint resolves the design system and its output off
- * `import.meta.url`, so a byte copy placed at the same relative position in a
- * temp root runs against fixtures. Both scripts are copied from disk at test
- * time, so the copy cannot drift from the source.
- */
 function makeGeneratorFixture(files: Map<string, Buffer>): GeneratorFixture {
   const root = mkdtempSync(path.join(tmpdir(), "iss11243-gen-"));
   tempDirs.push(root);

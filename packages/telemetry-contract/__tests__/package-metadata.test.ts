@@ -56,12 +56,6 @@ describe("package metadata", () => {
     for (const exportPath of CODE_EXPORT_PATHS) {
       const entry = packageJson.exports[exportPath];
 
-      // Dual-mode types: each subpath must serve correctly-typed bundles
-      // to both ESM (import) and CJS (require) consumers under
-      // moduleResolution: node16 / nodenext. Top-level "types" is not
-      // sufficient — the type declaration must be conditioned the same
-      // way the JS module is, or CJS callers get module-format mismatch
-      // errors against an ESM .d.ts.
       expect(entry.import.types).toMatch(IMPORT_TYPES_PATTERN);
       expect(entry.import.types).not.toContain("./src/");
       expect(entry.import.default).toMatch(IMPORT_DEFAULT_PATTERN);

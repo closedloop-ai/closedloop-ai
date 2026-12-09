@@ -1,19 +1,3 @@
-/**
- * @file transcript-lane-give-up-harness.ts
- * @description ISS-9884: one transcript archive lane over a REAL libSQL store,
- * driven by a movable clock against a stub cloud whose answers a case can change
- * mid-run — shared by the give-up and recovery-door suites.
- *
- * Real wherever the give-up's behaviour is decided: the store (the revival, the
- * durable `sync_state` stamp, every settle), the control client (so each failure
- * the drain classifies is a real `TranscriptSyncClientError`), the drain and the
- * service. A stateful fake of either half would decide the answer under test
- * itself. The executor is a fake only in what it SKIPS — reading bytes off disk
- * — and hands its upload settle to the same batch collector production uses.
- * Its terminal skip is the production `notifyPermanentSkip`: the double it
- * replaced sent every skip under `ct-1` whatever it was asked, so it could not
- * observe which target a pause was acknowledged under, or whether one was sent.
- */
 import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
 import type { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import type { DesktopPrisma } from "../../src/main/database/prisma-client.js";
@@ -39,18 +23,12 @@ export const MINUTE_MS = 60_000;
 export const COMPUTE_TARGET = "ct-1";
 export const SYNC_PLAN_PATH = "/desktop/transcripts/sync-plan";
 export const SKIP_PATH = "/desktop/transcripts/skip";
-/** The offset a healthy plan reports holding, i.e. the transcript uploaded. */
 export const UPLOADED_OFFSET = 500;
 
-/** How the stub cloud answers right now. A case may change it mid-run. */
 export const CloudMode = {
-  /** 401 on every control route, the skip included — nothing can ack. */
   Unauthorized: "unauthorized",
-  /** 503 on the plan while the skip answers: `TRANSCRIPTS_BUCKET` unset. */
   BucketUnset: "bucketUnset",
-  /** 409 on the plan — an answer judged against the row. */
   Conflict: "conflict",
-  /** The plan answers `noop` at the file's end: the transcript uploads. */
   Healthy: "healthy",
 } as const;
 export type CloudMode = (typeof CloudMode)[keyof typeof CloudMode];
@@ -59,7 +37,6 @@ export type ControlPost = {
   path: string;
   atMs: number;
   externalSessionId: string | null;
-  /** The target the request body names — what the cloud was told, not the live one. */
   computeTargetId: string | null;
 };
 
@@ -69,42 +46,24 @@ export type LaneHarness = {
   clock: { ms: number };
   cloud: {
     mode: CloudMode;
-    /**
-     * What the skip route says it RECORDED. Fixed by the case and never the
-     * requested reason echoed back, so a caller persisting the request instead
-     * of the answer is distinguishable.
-     */
     recordedSkipReason: TranscriptSkipReason | null;
-    /**
-     * The terminal status the skip route answers with. `Uploaded` is the cloud
-     * refusing the skip because it already holds a verified archive.
-     */
     skipStatus: TranscriptUploadStatus;
-    /** Awaited before a session's plan is sent, so a case can order failures. */
     beforePlan: Map<string, Promise<void>>;
-    /** Called as a session's plan request reaches the cloud, mid-attempt. */
     onPlan: (externalSessionId: string | null) => void;
-    /** Called once the skip route has answered for a session. */
     onSkip: (externalSessionId: string | null) => void;
   };
   target: { id: string | null };
   posts: ControlPost[];
   logs: string[];
-  /** The live service — replaced by {@link LaneHarness.relaunch}. */
   service: TranscriptSyncService;
-  /** A new process over the same database: nothing in memory survives. */
   relaunch: () => void;
-  /** Move the clock to `atMs` and run one drain pass. */
   tickAt: (atMs: number) => Promise<void>;
-  /** A row mid-way through a lane-wide run that opened at `stalledSinceMs`. */
   seedStalledRow: (
     externalSessionId: string,
     stalledSinceMs: number
   ) => Promise<void>;
-  /** A transcript observed now: queued and due immediately. */
   observeFresh: (externalSessionId: string) => Promise<void>;
   laneGaveUpAt: (computeTargetId?: string) => Promise<string | null>;
-  /** The raw persisted column, so a NULL is told apart from a known label. */
   terminalSkipReason: (externalSessionId: string) => Promise<string | null>;
   planPostsFor: (externalSessionId: string) => ControlPost[];
 };

@@ -69,20 +69,15 @@ describe.skipIf(!keys().DATABASE_URL)(
           0, 1000, 2000, 3000,
         ]);
 
-        const off = await projectTreeService.getProjectTree(
-          projectId,
-          organizationId
-        );
         const on = await projectTreeService.getManuallyOrderedProjectTree(
           projectId,
           organizationId
         );
-        const childrenOf = (tree: typeof off) =>
+        const childrenOf = (tree: typeof on) =>
           tree.nodes
             .find((node) => node.root.id === parentId)
             ?.children.map((child) => child.id);
-        expect(childrenOf(off)).toEqual(childIds);
-        expect(childrenOf(on)).toEqual(childrenOf(off));
+        expect(childrenOf(on)).toEqual(childIds);
       });
     });
   }

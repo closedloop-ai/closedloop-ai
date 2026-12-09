@@ -9,10 +9,8 @@ export const BATCH_TAG_REMOVE_UNRESOLVED_IDS_REASON =
 
 const unresolvedIdsEvent = createThrottledMonitoredEvent();
 
-/** Exposed for deterministic reset by the owning telemetry tests. */
 export const batchTagRemoveUnresolvedIdsThrottle = unresolvedIdsEvent.throttle;
 
-/** Reports a refused batch without exposing unresolved identities. */
 export function reportUnresolvedBatchTagRemoveIds(
   organizationId: string,
   fields: {

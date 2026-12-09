@@ -1,14 +1,3 @@
-/**
- * ISS-11283 lane B — branch coverage for
- * `src/main/branch/branch-canonical-metric-projection.ts`.
- *
- * `branch-canonical-metric-projection.test.ts` drives the full
- * `projectDesktopCanonicalMetrics` aggregation extensively but never sets a
- * `SharedBranchesQuery` owner/search/loc filter, never calls
- * `selectExactBranchCohort` with an empty id list, and never calls
- * `attachDesktopCanonicalDetailMetrics` with a missing detail field or a
- * malformed PR row ahead of the real match.
- */
 import { BranchStatus } from "@repo/api/src/types/branch";
 import {
   BranchAssociatedPullRequestCompletenessState,
@@ -22,33 +11,11 @@ import { describe, expect, it } from "vitest";
 import {
   attachDesktopCanonicalDetailMetrics,
   filterCanonicalDesktopCohort,
-  selectExactBranchCohort,
 } from "../src/main/branch/branch-canonical-metric-projection.js";
 import {
   makeBranchPrRowFixture,
   makeBranchRowFixture,
 } from "./shared-branches-test-helpers.js";
-
-describe("selectExactBranchCohort with no requested ids", () => {
-  it("returns an empty cohort rather than the fail-open full list", () => {
-    const items = [makeBranchRowFixture({ id: "a" })];
-
-    expect(selectExactBranchCohort(items, [])).toEqual([]);
-    // A list of only empty-string ids is the same "nothing requested" case.
-    expect(selectExactBranchCohort(items, ["", ""])).toEqual([]);
-  });
-
-  it("positive control: returns the matching item when ids are actually requested", () => {
-    const items = [
-      makeBranchRowFixture({ id: "a" }),
-      makeBranchRowFixture({ id: "b" }),
-    ];
-
-    expect(
-      selectExactBranchCohort(items, ["b"]).map((item) => item.id)
-    ).toEqual(["b"]);
-  });
-});
 
 describe("filterCanonicalDesktopCohort owner filter", () => {
   it("keeps only branches owned by the requested owner", () => {
@@ -88,9 +55,6 @@ describe("filterCanonicalDesktopCohort repo and status filters", () => {
       status: BranchStatus.Open,
     });
 
-    // A 3-segment repoFullName distinguishes the real `.at(-1)` (last
-    // segment, "web") from a mutated `.at(1)` (second segment, "team") or a
-    // `.split("")` (last CHARACTER, "b") — only the real derivation matches.
     expect(filtered.map((item) => item.id)).toEqual(["matches-short-repo"]);
   });
 
@@ -122,10 +86,6 @@ describe("filterCanonicalDesktopCohort free-text search", () => {
         repoFullName: "acme/zzz-marker-repo",
       }),
       makeBranchRowFixture({
-        // ISS-12719 counterfactual: the desktop store holds no PR title, so a
-        // row whose ONLY hit is `prTitle` is excluded. A row like this is
-        // unreachable in production (`BranchPrRow.title` maps to null); it
-        // exists here so re-adding a prTitle search arm fails this case.
         id: "pr-title-only-is-excluded",
         branchName: "feature/unrelated-2",
         repoFullName: "acme/other2",
@@ -184,9 +144,6 @@ describe("filterCanonicalDesktopCohort LOC range filter", () => {
       locMax: 5,
     });
 
-    // Both "additions-only" and "deletions-only" compute loc=5 (the null side
-    // contributes 0, not something else), so both pass an exact [5,5] window;
-    // the too-small/too-large/no-loc rows are all excluded.
     expect(filtered.map((item) => item.id).sort()).toEqual([
       "additions-only",
       "deletions-only",
@@ -200,9 +157,6 @@ describe("filterCanonicalDesktopCohort LOC range filter", () => {
       deletions: null,
     });
 
-    // At locMin:0, a genuine loc of 0 would pass (0 >= 0); unavailable loc
-    // (null) must still be excluded — proving the `loc !== null` guard is
-    // real, not a `true &&` that lets `null >= 0` sneak through.
     expect(filterCanonicalDesktopCohort([noLocRow], { locMin: 0 })).toEqual([]);
     expect(filterCanonicalDesktopCohort([noLocRow], { locMax: 0 })).toEqual([]);
   });
@@ -270,15 +224,10 @@ describe("attachDesktopCanonicalDetailMetrics with incomplete detail input", () 
     const malformedRow = {
       ...makeBranchPrRowFixture(),
       repoFullName: null,
-      // Deliberately different LOC from the real row, so a wrong match (or a
-      // crash inside the guard) would change locPerDollar's value below.
       linesAdded: 999,
       linesRemoved: 999,
     };
     const decoyValidRow = {
-      // Valid identity (passes the guard) but the WRONG PR number, ordered
-      // BEFORE the real row: a mutated equality check that always matches
-      // would stop here and use this LOC instead of the real row's.
       ...makeBranchPrRowFixture(),
       prNumber: 999,
       linesAdded: 777,
@@ -297,7 +246,6 @@ describe("attachDesktopCanonicalDetailMetrics with incomplete detail input", () 
       realRow,
     ]);
 
-    // additions(50) + deletions(50) over attributedCostUsd(10) = 10.
     expect(detail.canonicalMetrics?.locPerDollar).toEqual({
       state: BranchMetricAvailability.Complete,
       value: 10,

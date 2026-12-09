@@ -17,30 +17,6 @@ import {
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-/**
- * PLN-1148 Phase 1 contract test for the branch-SCOPED detail reads. These prove
- * the new `…ForBranch` / `…ForSessions` variants return EXACTLY what the global
- * read-then-filter path returns for one branch — the equivalence the rewired
- * `getSharedBranchDetail` relies on — against a real libSQL DB seeded with a
- * MULTI-branch corpus (so a regression that leaks another branch's rows, or that
- * scans/attributes the wrong set, fails here).
- *
- * It also pins the two behaviours most at risk under scoping:
- * - FEA-2032 even-split: a multi-branch session's tokens still divide by its FULL
- *   branch count even though only the target branch is read.
- * - Null-repo matching: a repo-less branch is matched null-safely
- *   (`IS NOT DISTINCT FROM ?` with a bound NULL) and never leaks the repo'd
- *   branches.
- */
-
-/**
- * Seed a multi-branch corpus:
- * - acme/web · feature/alpha   (art-ba)   ← target of the equivalence test
- * - acme/web · feature/beta    (art-bb)
- * - (null repo) · local-only   (art-bl)   ← target of the null-repo test
- * - one commit (art-c) reached by alpha via TWO of its sessions (dedup path)
- * Sessions: s1 (alpha+beta, multi-branch), s2 (alpha only), s3 (local-only).
- */
 async function seedCorpus(
   db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>
 ) {
@@ -57,7 +33,6 @@ async function seedCorpus(
     );
   }
 
-  // Branch artifacts (alpha, beta share a repo; local-only has a NULL repo).
   await db.run(
     `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
      VALUES ('art-ba', 'ik-ba', 'branch', 'acme/web', 'feature/alpha', $1, $1)`,
@@ -73,18 +48,12 @@ async function seedCorpus(
      VALUES ('art-bl', 'ik-bl', 'branch', NULL, 'local-only', $1, $1)`,
     "2026-06-01T00:00:00.000Z"
   );
-  // Commit artifact reached by alpha's sessions.
   await db.run(
     `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, sha, committed_at, title, created_at, last_seen_at)
      VALUES ('art-c', 'ik-c', 'commit', 'acme/web', 'c0ffee1', $1, 'Do the thing', $1, $1)`,
     "2026-06-01T00:30:00.000Z"
   );
 
-  // Links: s1→alpha,beta ; s2→alpha ; s3→local-only ; commit reached via s1 & s2.
-  // FEA-2531: branch links are `git_push` (write + push evidence) so all three
-  // branches pass the display gate and are active-write; commit links are
-  // `git_commit`. `relation: "workspace"` keeps the pre-reparse shape (the reads
-  // are method-based and ignore relation).
   const link = async (
     id: string,
     sessionId: string,
@@ -111,8 +80,6 @@ async function seedCorpus(
   await link("l5", "s1", "art-c", "git_commit", 0, "2026-06-01T00:32:00.000Z");
   await link("l6", "s3", "art-bl", "git_push", 1, "2026-06-03T00:30:00.000Z");
 
-  // token_usage: s1 input/cost 400/$80 (split alpha/beta), s2 100/$20
-  // (alpha), s3 50/$0 (priced zero).
   await db.run(
     "INSERT INTO token_usage (session_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_estimated) VALUES ('s1', 'm1', 400, 40, 4, 2, 80)"
   );
@@ -123,8 +90,6 @@ async function seedCorpus(
     "INSERT INTO token_usage (session_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_estimated) VALUES ('s3', 'm1', 50, 5, 0, 0, 0)"
   );
 
-  // PRs (one per repo'd branch). The global read EXISTS-scopes via the branch
-  // artifact, which both have.
   await db.run(
     `INSERT INTO pull_requests (id, pr_url, pr_number, repo_full_name, branch_name, observed_at, created_at)
      VALUES ('pr-a', 'https://gh/acme/web/pull/1', 1, 'acme/web', 'feature/alpha', $1, $1)`,
@@ -137,7 +102,6 @@ async function seedCorpus(
   );
 }
 
-/** Filter global rows to one branch the same way the OLD detail path did. */
 function onBranch<
   T extends { repoFullName: string | null; branchName: string },
 >(rows: T[], key: BranchKeyRow): T[] {
@@ -173,7 +137,6 @@ const ALPHA: BranchKeyRow = {
 
 test("PLN-1148: scoped reads equal global-read-then-filter for a branch", async () => {
   await withSeededDb(async (prisma) => {
-    // Links.
     const scopedLinks = await readLocalBranchLinkRowsForBranch(prisma, ALPHA);
     const globalLinks = onBranch(await readLocalBranchLinkRows(prisma), ALPHA);
     const bySession = (a: { sessionId: string }, b: { sessionId: string }) =>
@@ -189,14 +152,12 @@ test("PLN-1148: scoped reads equal global-read-then-filter for a branch", async 
       "alpha's sessions are s1 and s2"
     );
 
-    // PRs.
     const scopedPrs = await readLocalBranchPrRowsForBranch(prisma, ALPHA);
     const globalPrs = onBranch(await readLocalBranchPrRows(prisma), ALPHA);
     assert.deepEqual(scopedPrs, globalPrs, "scoped PRs equal global filtered");
     assert.equal(scopedPrs.length, 1);
     assert.equal(scopedPrs[0].prNumber, 1);
 
-    // Commits (scoped by the branch's session set).
     const sessionIds = [...new Set(scopedLinks.map((l) => l.sessionId))];
     const scopedCommits = await readBranchCommitRowsForSessions(
       prisma,
@@ -220,7 +181,6 @@ test("PLN-1148: scoped reads equal global-read-then-filter for a branch", async 
       "commit reached via s1 & s2 → one row"
     );
 
-    // Token aggregate.
     const scopedTokens = await readBranchTokenAggregateRowsForBranch(
       prisma,
       ALPHA
@@ -243,10 +203,6 @@ test("PLN-1148: scoped token aggregate keeps the FEA-2032 even-split denominator
     assert.equal(rows.length, 1, "one (model) row for alpha");
     const row = rows[0];
     assert.equal(row.model, "m1");
-    // FEA-2531: the divisor counts a session's ACTIVE-WRITE branches. s1 pushed
-    // alpha+beta → 400/2 = 200; s2 pushed alpha only → 100. The denominator stays
-    // GLOBAL (counts both of s1's active-write branches) even though only alpha
-    // was read.
     assert.equal(row.inputTokens, 300, "200 (s1 split) + 100 (s2 whole)");
     assert.equal(row.outputTokens, 30, "20 (s1 split) + 10 (s2)");
     assert.equal(row.cacheReadTokens, 2, "4/2 (s1) + 0 (s2)");
@@ -254,7 +210,6 @@ test("PLN-1148: scoped token aggregate keeps the FEA-2032 even-split denominator
     assert.equal(row.rawCostUsdEstimated, 100, "raw = s1 $80 + s2 $20");
     assert.equal(row.costUsdEstimated, 60, "attributed = s1 $40 + s2 $20");
 
-    // Cross-check: beta gets exactly s1's other half, and the two sum to s1+s2.
     const beta = await readBranchTokenAggregateRowsForBranch(prisma, {
       repoFullName: "acme/web",
       branchName: "feature/beta",
@@ -277,7 +232,6 @@ test("PLN-1148: null-repo branch is matched null-safely and never leaks repo'd b
       branchName: "local-only",
     };
 
-    // Links: only s3, and never the acme branches' sessions.
     const links = await readLocalBranchLinkRowsForBranch(prisma, localKey);
     assert.deepEqual(
       links.map((l) => l.sessionId),
@@ -286,8 +240,6 @@ test("PLN-1148: null-repo branch is matched null-safely and never leaks repo'd b
     );
     assert.equal(links[0].repoFullName, null);
 
-    // Token aggregate: the `IS NOT DISTINCT FROM ?` NULL bind returns this
-    // branch's row (input 50) and nothing from acme/web.
     const tokens = await readBranchTokenAggregateRowsForBranch(
       prisma,
       localKey
@@ -299,7 +251,6 @@ test("PLN-1148: null-repo branch is matched null-safely and never leaks repo'd b
     assert.equal(tokens[0].rawCostUsdEstimated, 0);
     assert.equal(tokens[0].costUsdEstimated, 0);
 
-    // And it equals the global read filtered the old way.
     assert.deepEqual(
       tokens,
       onBranch(await readBranchTokenAggregateRows(prisma), localKey)

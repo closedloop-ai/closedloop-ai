@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { LIST_LEAD_COLUMN_LABEL } from "@repo/app/shared/components/list-lead-column-label";
 import { buildSortOptions } from "@repo/app/shared/components/table-toolbar-controls";
 import {
   type TableCustomFieldDefinition,
@@ -68,7 +69,6 @@ const ARTIFACT_CAPABILITIES = {
 const METRICS = genericSummaryMetricDefinitions.slice(0, 2);
 const [firstMetric, secondMetric] = METRICS;
 
-/** The most recently opened submenu. */
 function openSubmenu() {
   const submenu = screen.getAllByRole("menu").at(-1);
   if (!submenu) {
@@ -90,7 +90,7 @@ describe("buildSortOptions", () => {
         customFieldCapabilities: ARTIFACT_CAPABILITIES,
       }).map(({ id, label }) => [id, label])
     ).toEqual([
-      ["name", "Artifact"],
+      ["name", LIST_LEAD_COLUMN_LABEL],
       ["owner", "Owner"],
       ["status", "Status"],
       ["comments", "Comments"],
@@ -141,6 +141,7 @@ describe("ArtifactSortMenu", () => {
         onClear={onClear}
         onSort={onSort}
         sortBy="status"
+        sortDirection="asc"
       />
     );
     return { onClear, onSort };
@@ -161,7 +162,7 @@ describe("ArtifactSortMenu", () => {
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent)
     ).toEqual([
-      "Artifact",
+      LIST_LEAD_COLUMN_LABEL,
       "Owner",
       "Status",
       "Comments",
@@ -278,6 +279,26 @@ describe("ArtifactGroupMenu", () => {
       showEmptyGroups: true,
       showEmptySubgroups: true,
     });
+  });
+
+  it("ISS-13115 writes the whole next grouping in one call when given onGroupingChange, and no level setter", () => {
+    const onGroupingChange = vi.fn();
+    const setters = renderGroup({
+      onGroupingChange,
+      secondaryGroupBy: "owner",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Groups: 2" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove secondary group" })
+    );
+    expect(onGroupingChange).toHaveBeenCalledTimes(1);
+    expect(onGroupingChange.mock.lastCall?.[0]).toMatchObject({
+      primary: { fieldId: "status", order: "desc" },
+      secondary: { fieldId: null },
+    });
+    for (const setter of Object.values(setters)) {
+      expect(setter).not.toHaveBeenCalled();
+    }
   });
 
   it("removes the secondary level to none", () => {

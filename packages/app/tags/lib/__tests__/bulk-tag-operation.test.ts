@@ -25,6 +25,60 @@ const LOWERCASE_UUID = "01932b3a-7e4d-7c8f-9a1b-2c3d4e5f6a7b";
 const UPPERCASE_UUID = LOWERCASE_UUID.toUpperCase();
 
 describe("confirmed bulk tag outcomes", () => {
+  it("collects only newly added memberships across chunks with pre-existing tags", async () => {
+    const ids = Array.from(
+      { length: BATCH_MUTATION_ENTITY_LIMIT + 1 },
+      (_, index) => `artifact-${index}`
+    );
+    const newlyAdded = new Set([ids[0], ids[BATCH_MUTATION_ENTITY_LIMIT]]);
+    const result = await performBulkTagMutation({
+      targets: ids.map((id) => ({ artifactId: id, rowId: id, canApply: true })),
+      applyBatch: async (chunk) => ({
+        results: chunk.map((id) =>
+          batchItemAppliedWithOutcome(
+            id,
+            newlyAdded.has(id)
+              ? BatchItemAppliedOutcome.Added
+              : BatchItemAppliedOutcome.AlreadyPresent
+          )
+        ),
+        appliedCount: chunk.filter((id) => newlyAdded.has(id)).length,
+      }),
+      isCurrent: () => true,
+      operation: BulkTagMutation.Add,
+    });
+    expect(result.changedArtifactIds).toEqual([...newlyAdded]);
+    expect(result.appliedCount).toBe(2);
+    expect(result.failedIds).toEqual([]);
+  });
+
+  it("excludes pre-existing and failed rows from the Add Tag inverse", async () => {
+    const result = await performBulkTagMutation({
+      targets: [
+        ...TARGETS,
+        { artifactId: "artifact-c", rowId: "branch-c", canApply: true },
+      ],
+      applyBatch: async () => ({
+        results: [
+          batchItemAppliedWithOutcome(
+            "artifact-a",
+            BatchItemAppliedOutcome.AlreadyPresent
+          ),
+          batchItemAppliedWithOutcome(
+            "artifact-b",
+            BatchItemAppliedOutcome.Added
+          ),
+          batchItemFailed("artifact-c", BatchItemFailureCode.ArtifactsNotFound),
+        ],
+        appliedCount: 1,
+      }),
+      isCurrent: () => true,
+      operation: BulkTagMutation.Add,
+    });
+    expect(result.changedArtifactIds).toEqual(["artifact-b"]);
+    expect(result.failedIds).toEqual(["branch-c"]);
+  });
+
   it("separates removed and not-present row receipts for ISS-10686", () => {
     expect(
       resolveBulkTagOutcome(
@@ -269,4 +323,49 @@ describe("bounded tag operation", () => {
     });
     expect(applyBatch).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("ISS-13808 changed artifacts for Undo", () => {
+  it("names the artifacts a removal reports it removed, never the not-present ones", async () => {
+    const result = await performBulkTagMutation({
+      targets: TARGETS,
+      applyBatch: async () => ({
+        results: [
+          batchItemAppliedWithOutcome(
+            "artifact-a",
+            BatchItemAppliedOutcome.Removed
+          ),
+          batchItemAppliedWithOutcome(
+            "artifact-b",
+            BatchItemAppliedOutcome.NotPresent
+          ),
+        ],
+      }),
+      isCurrent: () => true,
+      operation: BulkTagMutation.Remove,
+    });
+
+    expect(result.changedArtifactIds).toEqual(["artifact-a"]);
+  });
+
+  it.each([
+    { appliedCount: 2, changed: ["artifact-a", "artifact-b"] },
+    { appliedCount: 1, changed: undefined },
+    { appliedCount: undefined, changed: undefined },
+  ])(
+    "knows an apply changed set only when the insert count $appliedCount covers every applied artifact",
+    async ({ appliedCount, changed }) => {
+      const result = await performBulkTagMutation({
+        targets: TARGETS,
+        applyBatch: async (ids) => ({
+          results: ids.map(batchItemApplied),
+          ...(appliedCount === undefined ? {} : { appliedCount }),
+        }),
+        isCurrent: () => true,
+        operation: BulkTagMutation.Add,
+      });
+
+      expect(result.changedArtifactIds).toEqual(changed);
+    }
+  );
 });

@@ -3,7 +3,6 @@ import {
   BranchCommentsFailureReason,
   BranchCommentsState,
   type BranchPrComment,
-  BranchPrCommentKind,
   type BranchPrCommentsResponse,
 } from "@repo/api/src/types/branch";
 import {
@@ -14,10 +13,12 @@ import {
   fitBranchPrCommentsResponseBudget,
   trimBranchPrCommentBody,
 } from "@repo/api/src/types/branch-comments-budget";
-import { CommentSyncProvider } from "@repo/api/src/types/comment-thread-dto";
+import {
+  CommentSyncProvider,
+  UNKNOWN_PROVIDER_COMMENT_LOGIN,
+} from "@repo/api/src/types/comment-thread-dto";
 import { GitHubAccessDenialReason } from "@repo/api/src/types/github";
 import {
-  GitHubCommentThreadKind,
   type Prisma,
   ThreadSource,
   ThreadStatus,
@@ -29,6 +30,7 @@ import {
   githubCommentExternalAuthorSelect,
   toBranchPrCommentAuthor,
 } from "@/app/comments/github-author-provider-detail";
+import { githubCommentKind } from "@/app/comments/service/github/github-comment-kind";
 import { reconcilePullRequestCommentsOnView } from "@/app/comments/service/github/github-comment-on-demand-reconcile";
 import {
   type GitHubCommentReconcileResult,
@@ -209,21 +211,19 @@ function toProjectedComment(
     id: row.id,
     providerNodeId: null,
     providerCommentId: projection?.githubCommentId ?? null,
-    kind: projectedCommentKind(
+    kind: githubCommentKind(
       threadProjection?.threadKind,
       projection?.githubInReplyToCommentId ?? null
     ),
     threadId: row.thread.id,
     inReplyToId: projection?.githubInReplyToCommentId ?? null,
     path: threadProjection?.path ?? null,
-    // The backfill stored an outdated comment's original line in `line` until
-    // ISS-11212 gave it `originalLine`; keep showing that line for its rows.
     line: threadProjection?.line ?? threadProjection?.originalLine ?? null,
     resolved: row.thread.status === ThreadStatus.RESOLVED,
     author: projection?.externalAuthor
       ? toBranchPrCommentAuthor(projection.externalAuthor)
       : {
-          login: "unknown",
+          login: UNKNOWN_PROVIDER_COMMENT_LOGIN,
           displayName: null,
           avatarUrl: null,
           profileUrl: null,
@@ -303,32 +303,8 @@ function commentBody(
   return "";
 }
 
-function projectedCommentKind(
-  threadKind: GitHubCommentThreadKind | null | undefined,
-  inReplyToId: string | null
-): BranchPrCommentKind {
-  if (isIssueCommentThreadKind(threadKind)) {
-    return BranchPrCommentKind.Issue;
-  }
-  if (inReplyToId) {
-    return BranchPrCommentKind.ReviewReply;
-  }
-  return BranchPrCommentKind.Review;
-}
-
-function isIssueCommentThreadKind(
-  threadKind: GitHubCommentThreadKind | null | undefined
-): boolean {
-  return threadKind === GitHubCommentThreadKind.ISSUE_COMMENT;
-}
-
 type BranchCommentsResponseState = Parameters<typeof buildResponse>[2];
 
-/**
- * PLN-2122 decision 5: a pull request no complete reconcile has covered is
- * reconciled on first view, within the budget, unless a reconcile was attempted
- * within the cron's freshness floor (Kerensa, 2026-10-02).
- */
 async function reconcileOnFirstView(
   organizationId: string,
   pullRequestDetailId: string
@@ -356,7 +332,6 @@ async function reconcileOnFirstView(
   };
 }
 
-/** PLN-2122 decision 9: stored rows first, then the reconcile's evidence. */
 function storedCommentsState(
   comments: readonly BranchPrComment[],
   marker: PullRequestCommentsReconcileMarker | null,
@@ -384,8 +359,6 @@ function storedCommentsState(
   if (failure) {
     return providerErrorState(reconcileFailureReason(failure.errorCode));
   }
-  // The failed attempt's own code is not persisted, so a later view inside the
-  // freshness floor reports the generic one.
   if (marker?.latestAttemptFailed) {
     return providerErrorState(BranchCommentsFailureReason.ProviderError);
   }
@@ -426,11 +399,6 @@ function reconcileFailureReason(
     : BranchCommentsFailureReason.ProviderUnavailable;
 }
 
-/**
- * ISS-11212 operator correction (Kerensa, 2026-10-05): a repository the sync lane
- * has no credential for keeps the UnsyncedUnknown the read showed before, even
- * once an attempt has failed for want of one.
- */
 async function readableStoredCommentsState(
   organizationId: string,
   context: BranchCommentsContext,

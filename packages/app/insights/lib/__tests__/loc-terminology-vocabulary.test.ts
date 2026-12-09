@@ -1,15 +1,6 @@
-import { INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY } from "@repo/api/src/types/insights-loc-terminology-flag";
 import { describe, expect, it } from "vitest";
 import { getMetricInfo, LOC_TERMINOLOGY_METRIC_INFO } from "../metric-info";
 import { getTile, resolveTileVocabulary } from "../tile-catalog";
-
-/**
- * ISS-8184. Every expected string here is a LITERAL rather than the constant it
- * guards: a fixture that imports `LOC_TERMINOLOGY_VOCABULARY` agrees with any
- * future edit to it, so it could not fail on the rename it exists to pin.
- */
-const ON = (key: string) => key === INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY;
-const OFF = () => false;
 
 function tile(id: string) {
   const found = getTile(id);
@@ -20,50 +11,35 @@ function tile(id: string) {
 }
 
 describe("resolveTileVocabulary", () => {
-  it("leaves every tile alone when the flag is off", () => {
-    const kpi = resolveTileVocabulary(tile("kpi:kloc"), OFF);
-
-    expect(kpi.title).toBe("KLOC merged");
-    expect(kpi.metricLabel).toBe("KLOC merged");
-    expect(kpi.dataKey).toBe("kloc");
-    expect(kpi.unitLabel).toBe("KLOC");
-  });
-
   it("swaps the volume KPI onto the raw-line label AND the raw-line operand", () => {
-    const kpi = resolveTileVocabulary(tile("kpi:kloc"), ON);
+    const kpi = resolveTileVocabulary(tile("kpi:kloc"));
 
     expect(kpi.title).toBe("Merged LOC");
     expect(kpi.metricLabel).toBe("Merged LOC");
-    // The operand moves with the word. A relabel alone would put a thousands
-    // figure under a label that says lines.
     expect(kpi.dataKey).toBe("loc");
     expect(kpi.metricKey).toBe("loc");
-    // DOC-27 R4a: the label already carries the unit, so the value does not
-    // repeat it.
     expect(kpi.unitLabel).toBeUndefined();
   });
 
-  it("keeps the tile id, so a pinned dashboard survives the flag flip", () => {
-    expect(resolveTileVocabulary(tile("kpi:kloc"), ON).id).toBe("kpi:kloc");
+  it("keeps the tile id, so a pinned dashboard keeps its tile", () => {
+    expect(resolveTileVocabulary(tile("kpi:kloc")).id).toBe("kpi:kloc");
   });
 
   it.each([
-    ["chart:klocTrend", "KLOC merged over time", "Merged LOC over time"],
-    ["chart:klocTrend:bar", "KLOC merged by day", "Merged LOC by day"],
-    ["chart:klocTrend:heatmap", "KLOC merged heatmap", "Merged LOC heatmap"],
-  ])("swaps %s from %s to %s", (id, off, on) => {
-    expect(resolveTileVocabulary(tile(id), OFF).title).toBe(off);
-
-    const flagged = resolveTileVocabulary(tile(id), ON);
-    expect(flagged.title).toBe(on);
-    expect(flagged.metricLabel).toBe("Merged LOC");
-    expect(flagged.dataKey).toBe("locTrend");
+    ["chart:klocTrend", "Merged LOC over time"],
+    ["chart:klocTrend:bar", "Merged LOC by day"],
+    ["chart:klocTrend:heatmap", "Merged LOC heatmap"],
+  ])("resolves %s to %s on the raw-line operand", (id, title) => {
+    const resolved = resolveTileVocabulary(tile(id));
+    expect(resolved.title).toBe(title);
+    expect(resolved.metricLabel).toBe("Merged LOC");
+    expect(resolved.dataKey).toBe("locTrend");
   });
 
   it("does not touch a tile outside the volume vocabulary", () => {
     const cost = tile("kpi:cost");
 
-    expect(resolveTileVocabulary(cost, ON)).toBe(cost);
+    expect(resolveTileVocabulary(cost)).toBe(cost);
   });
 });
 
@@ -77,7 +53,7 @@ describe("LOC terminology metric info", () => {
     expect(flagged?.how).not.toContain("divided by 1,000");
   });
 
-  it("leaves the shipped registry on the KLOC wording", () => {
+  it("retains the raw registry for compatibility", () => {
     expect(getMetricInfo("kpi:kloc")?.what).toContain("KLOC merged");
   });
 

@@ -14,20 +14,12 @@ import {
 import { waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-12599 on the web shell: the shared Documents cost cards render every
- * coverage state from the same cloud response, with no per-shell calculation.
- * The client is faked so the real cost hook parses each body.
- */
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
   useApiClient: () => api,
 }));
 
-const LABELS = [
-  DOCUMENT_COST_CARD_LABELS.total,
-  DOCUMENT_COST_CARD_LABELS.median,
-];
+const LABELS = [DOCUMENT_COST_CARD_LABELS.total];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -37,7 +29,7 @@ beforeEach(() => {
 describe("web Documents cost cards", () => {
   it.each(DOCUMENT_COST_CARD_CASES)(
     "renders the $name state",
-    async ({ body, total, caption, median, marker }) => {
+    async ({ body, total, caption }) => {
       api.post.mockResolvedValue(body);
       mountDocumentCostCards();
       const totalCard = await settledDocumentCostCard(
@@ -47,20 +39,10 @@ describe("web Documents cost cards", () => {
       if (caption) {
         expect(within(totalCard).getByText(caption)).toBeTruthy();
       }
-      const medianCard = await settledDocumentCostCard(
-        DOCUMENT_COST_CARD_LABELS.median
-      );
-      expect(within(medianCard).getByText(median)).toBeTruthy();
-      const markers = within(medianCard).queryAllByTestId(
-        "measured-subset-marker"
-      );
-      expect(markers.map((element) => element.textContent)).toEqual(
-        marker ? [`*${marker}`] : []
-      );
     }
   );
 
-  it("skeletons both cards while the cost read is in flight", async () => {
+  it("skeletons the cost card while the cost read is in flight", async () => {
     api.post.mockReturnValue(new Promise(() => undefined));
     mountDocumentCostCards();
     await waitFor(() => expect(api.post).toHaveBeenCalled());
@@ -69,7 +51,7 @@ describe("web Documents cost cards", () => {
     }
   });
 
-  it("states a failed cost read on both cards", async () => {
+  it("states a failed cost read on the cost card", async () => {
     api.post.mockRejectedValue(new Error("boom"));
     mountDocumentCostCards();
     const failed =

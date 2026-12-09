@@ -20,12 +20,16 @@ surface can import a label without pulling in the folds — keep copy out of the
 values module. The three-value lifecycle rule itself is in the root `AGENTS.md`
 ("Session State") because it binds every surface.
 
-**Pick the vocabulary by what the value is FOR, not by which one compiles.** ISS-5592 split them so the choice is a type error rather than a judgment call:
+Any other state word is legacy or a display word — say so rather than adopting it. Filter facets use the three persisted values.
+
+**Pick the vocabulary by what the value is FOR:**
 
 - **`SESSION_STATUS` / `SessionStatus`** — the LIFECYCLE set, `active` / `inactive` / `error`. The whole set a row may STORE. A value headed for a column is typed `SessionStatus`; a fourth member here is a value a producer can write, so there is no fourth member.
-- **`DISPLAYED_SESSION_STATUS` / `DisplayedSessionStatus`** — what a RENDER or a FILTER FACET speaks: the lifecycle set (spread in, so the shared values cannot drift) plus three words no producer originates and no new code writes.
-  - `waiting` — the awaiting-input sub-state, projected per read from the `session_detail.awaitingInputSince` timestamp. The signal is the timestamp; the word is only how it renders and how the Status facet asks for it. **No CLOUD write path can store it** (ISS-5981): the main ingest and the reopen arm both fold an incoming `waiting` to `active`, each preserving the anchor so the fold loses nothing. The desktop's own SQLite is a separate store and is NOT covered by that — see below. Rows written before that landed were not backfilled and can still carry it, which is why reads stay tolerant.
-  - `unknown`, `stale` — derivations computed per render by `resolveDisplayedSessionStatus`. Current and load-bearing, NOT legacy: they stop an unparseable or reaper-silent run from badging "Running". Never fold them into `active` on a display surface.
+- **`DISPLAYED_SESSION_STATUS`** — what a RENDER speaks. Since ISS-10364 (operator ruling, 2026-09-23/24) this is `SESSION_STATUS` exactly, kept as its own const/type so a render call site still reads as a display derivation. Use it only where a value is derived for presentation, never for a write. Not a filter-facet vocabulary.
+  - `waiting`, `unknown`, `stale` are RETIRED as display members: nothing projects, labels, sorts or badges them. Do not reintroduce one.
+  - `waiting` survives only as an INCOMING wire value (`LEGACY_WAITING_WIRE_STATUS`): ingest and the reopen arm fold it to `active` keeping the `awaitingInputSince` anchor, and legacy stored rows carrying it fold the same way on read. `session_detail.awaitingInputSince` is still written and read — it just has no display word.
+  - `isSessionDisplayStale`/`STALE_SESSION_DISPLAY_THRESHOLD_HOURS` survive only for the desktop collector's `data-revision.ts`.
+  - `RETIRED_DISPLAY_FACET_SPELLINGS` holds the three as FACET spellings a bookmark or saved view can still request; both `resolvePersistedStatusFilter` (`apps/api`) and `dedupeSessionStatusFacetValues` (`@repo/app`) read that one constant to refuse them.
 
 `completed` and `abandoned` are RETIRED (ISS-4654) and belong to NEITHER set. **ISS-5592 removed the last of their tolerance**, which WAS a compatibility break and was taken deliberately (Cosimo, 2026-08-14) on two pieces of evidence: no row stores either spelling (`SELECT count(*) FROM artifacts WHERE type='SESSION' AND status IN ('completed','abandoned')` returned 0), and the total ingest fold makes the value unwritable going forward. Do not re-add them to the fold to "restore tolerance" — that decision has been made. For what the fold does with them *now*, read `normalizeSessionStatus`; this file deliberately no longer says, because saying it here is what let the two disagree (ISS-6581). ISS-5592 then removed the last aliases (`running`, `failed`), authorized separately by Cosimo on 2026-08-15 ("there are no records that say `running`") and on DIFFERENT evidence, because the count above does not reach them: it queries the cloud `artifacts` table, while the `running` arm lived in the desktop SQLite store on user machines, which no production query covers. What retired it there is repository history — no commit has ever written the value, and across every historical `INSERT INTO sessions` in all five files that have carried one (the retired PGlite-era module included) not one omits `status`, so the `DEFAULT 'running'` has never fired. Do not cite the artifacts count as evidence for these two.
 
@@ -42,6 +46,20 @@ Why the vocabulary is shaped this way, which tickets moved it, and the open defe
 ## Const-Object Enums
 
 Treat nested structured payload values such as `error.result.subcode` as contract values too. When they cross apps, packages, repos, or processes, define them in this package and import the const members everywhere, including fixtures and assertions.
+
+- Const objects like `DocumentType` need `import { DocumentType }`, not `import type` — a runtime value cannot use a type-only import.
+- Adding a `DocumentType` value means checking every hand-maintained consumer, not just the const. The route map behind `isNavigableDocument` and `getDocumentRoute` (`packages/app/documents/lib/document-navigation.ts`) is an exhaustive `Record<DocumentType, …>`, so `pnpm typecheck` fails until the new type gets a route or an explicit `null`; other switches over the type are still checked by hand.
+- `DocumentStatus` has four synchronized layers. Adding a value means the Prisma schema AND the TypeScript const (`packages/api/src/types/document.ts`), which `packages/database/__tests__/document-status-parity.test.ts` pins to each other under `pnpm typecheck`; the Zod validator and the status dropdown auto-derive from the const, and the exhaustive `Record<DocumentStatus, string>` maps in `status-badge.tsx` and `packages/app/shared/lib/artifact-status-labels.ts` fail `tsc` until they are updated.
+
+## Label maps and sanitizers
+
+This package owns the canonical label maps; these rules bind every surface that renders from them.
+
+- When user-facing labels or reasons already have a canonical map, fallback display code must read from that map instead of duplicating the label string at the call site.
+- When fallback display text is intentionally different from a canonical label map entry for the same status, keep the status and label derived by one helper so parallel switches cannot drift.
+- When expanding a canonical error/status label map to new UI surfaces, keep badge styling and fallback behavior in the same change. Add a regression test for at least one newly covered or otherwise unmapped code so missing style coverage cannot silently render an unstyled state.
+- Redaction and sanitizer helpers must emit redaction markers only when non-empty sensitive content was actually matched. Cover both the redaction path and the no-body/no-marker path when the sanitizer output crosses logs, Slack, API, or artifact boundaries.
+- When redaction or sanitizer helpers protect only a derived sink while raw upstream output is still logged, stored, or emitted elsewhere, state that protected sink or boundary near the helper so callers do not mistake copy-paste-safe summaries for complete source-log redaction.
 
 ## Zod Validators
 
@@ -63,9 +81,10 @@ Session Trace derivation helpers that collapse repeated source records must pres
 
 ## Notable Modules
 
-- **Deterministic JSON serialization**: `stableStringify` no longer lives here — it moved to `@closedloop-ai/loops-api/stable-stringify` so the desktop main process can import it at runtime (it cannot load `@repo/api` JS). Import it from there when order-stable output is required for hashing/comparison.
-- **`constants.ts`**: Package-level numeric constants (judge thresholds, radar metrics). Add new cross-cutting numeric constants here rather than inline in consuming files.
-- **`desktop-api-namespace.ts`**: Path recognition utilities for the current `/api/gateway/` namespace. The stale `/api/engineer/` namespace is intentionally unsupported; do not add fallback rewrites or probes for it.
+- **Order-stable JSON:** `@repo/loops-api/stable-stringify` (not in this package).
+- **`constants.ts`**: Package-level numeric constants. Add new cross-cutting numeric constants here rather than inline in consuming files.
+- **`src/types/pensero-points-per-dollar-flag.ts`** documents an ACCEPTED desktop/web divergence (ISS-9929) and open ones (ISS-10698); read it before treating any per-dollar divergence as accepted or changing a consumer of its key.
+- **`desktop-api-namespace.ts`**: `DESKTOP_API_NAMESPACE_CAPABILITY_KEY`, the compute-target capability key installed Desktops still send; `apps/api` keeps accepting it.
 
 ## Forward Compatibility
 
@@ -75,4 +94,4 @@ When replacing or bundling GitHub REST pull-request data with GraphQL data, pres
 
 ## Domain Glossary
 
-Team, Project, Loop, Workflow, Document, Artifact, Engineer Feature, Desktop Gateway, Relay, MCP — see `docs/domain-glossary.md`.
+Team, Project, Workflow, Document, Artifact, Desktop Gateway, Relay, MCP — see `docs/domain-glossary.md`.

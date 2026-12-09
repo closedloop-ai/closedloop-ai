@@ -3,25 +3,20 @@ import {
   type TableGridHeaderV2Actions,
   type TableGridHeaderV2Column,
 } from "@closedloop-ai/design-system/components/ui/table-grid-header-v2";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-
-/**
- * ISS-11837: the v2 header label's cursor and the column menu's separator, on
- * a header whose columns are wired for reorder.
- *
- * Reorder is what gives every ordered column the options menu (with "Move
- * column") and the "Drag to reorder column" tooltip, so each case renders the
- * header the way the documents index, My Tasks, Sessions and Branches do.
- */
 
 const COLUMN_ID = "tags";
 const COLUMN_LABEL = "Tags";
 const OPTIONS_NAME = `${COLUMN_LABEL} column options`;
 
-const noop = () => {
-  // onSort is required; these cases never sort.
-};
+const noop = () => {};
 
 function renderReorderableHeader(
   column: Partial<TableGridHeaderV2Column>,
@@ -92,9 +87,6 @@ describe("TableGridHeaderV2 column menu separator (ISS-11837)", () => {
   });
 
   it("renders no separator when the filter callback supplies no content", async () => {
-    // `filterable` is a capability and `getFilterContent` may return nothing for
-    // a column, in which case no Filter item renders and nothing precedes Move
-    // column.
     renderReorderableHeader(
       { filterable: true, sortable: false },
       { getFilterContent: () => null }
@@ -127,8 +119,6 @@ describe("TableGridHeaderV2 column menu separator (ISS-11837)", () => {
   });
 
   it("renders no separator when Group is a capability the host did not wire", async () => {
-    // `groupable` without `actions.onGroup` renders no Group item, so nothing
-    // precedes Move column.
     renderReorderableHeader({ groupable: true, sortable: false }, {});
 
     const menu = await openColumnMenu();
@@ -139,9 +129,6 @@ describe("TableGridHeaderV2 column menu separator (ISS-11837)", () => {
 
 describe("TableGridHeaderV2 draggable label cursor (ISS-11837)", () => {
   it("shows the grab cursor, not the pointer, on a reorder-only label", () => {
-    // Reorder supplies the "Drag to reorder column" tooltip. A click on the
-    // label does nothing, so the pointer cursor promised an action that is not
-    // there; the grab cursor is the drag the label really offers.
     renderReorderableHeader({ sortable: false });
 
     const label = screen.getByText(COLUMN_LABEL);
@@ -186,10 +173,6 @@ describe("TableGridHeaderV2 draggable label cursor (ISS-11837)", () => {
   });
 });
 
-/**
- * ISS-11931 names the lead header by its label when it renders the options
- * menu; this guards that the menu itself keeps today's Sort items.
- */
 describe("TableGridHeaderV2 lead column menu (ISS-11931)", () => {
   it("keeps the Sort items in the lead column's menu", async () => {
     render(
@@ -217,5 +200,69 @@ describe("TableGridHeaderV2 lead column menu (ISS-11931)", () => {
         .getAllByRole("menuitem")
         .map((item) => item.textContent)
     ).toEqual(["Sort ascending", "Sort descending"]);
+  });
+});
+
+describe("TableGridHeaderV2 Filter submenu open state (ISS-13707)", () => {
+  it("tells the host when a column's Filter submenu opens and when the column menu closes", async () => {
+    const onFilterOpenChange = vi.fn();
+    render(
+      <TableGridHeaderV2
+        actions={{
+          getFilterContent: () => <span>Only mine</span>,
+          onFilterOpenChange,
+        }}
+        columns={[{ id: "owner", label: "Owner", filterable: true }]}
+        gridTemplateColumns="200px 160px"
+        onSort={noop}
+        sortBy={null}
+        sortDir="asc"
+      />
+    );
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Owner column options" }),
+      { button: 0, ctrlKey: false }
+    );
+    const filterItem = await screen.findByRole("menuitem", { name: "Filter" });
+    expect(onFilterOpenChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(filterItem, { key: "ArrowRight" });
+    await screen.findByText("Only mine");
+    expect(onFilterOpenChange).toHaveBeenLastCalledWith("owner", true);
+    fireEvent.keyDown(screen.getByText("Only mine"), { key: "Escape" });
+    await waitFor(() =>
+      expect(onFilterOpenChange).toHaveBeenLastCalledWith("owner", false)
+    );
+  });
+
+  it("reports the Filter submenu closed when the header unmounts while it is open, so the host's flag returns to false", async () => {
+    const hostFilterOpen = { current: false };
+    const onFilterOpenChange = vi.fn((_columnId: string, open: boolean) => {
+      hostFilterOpen.current = open;
+    });
+    const { unmount } = render(
+      <TableGridHeaderV2
+        actions={{
+          getFilterContent: () => <span>Only mine</span>,
+          onFilterOpenChange,
+        }}
+        columns={[{ id: "owner", label: "Owner", filterable: true }]}
+        gridTemplateColumns="200px 160px"
+        onSort={noop}
+        sortBy={null}
+        sortDir="asc"
+      />
+    );
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "Owner column options" }),
+      { button: 0, ctrlKey: false }
+    );
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Filter" }), {
+      key: "ArrowRight",
+    });
+    await screen.findByText("Only mine");
+    expect(hostFilterOpen.current).toBe(true);
+    unmount();
+    expect(onFilterOpenChange).toHaveBeenLastCalledWith("owner", false);
+    expect(hostFilterOpen.current).toBe(false);
   });
 });

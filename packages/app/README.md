@@ -36,27 +36,12 @@ ported to `@repo/app`:
   versa.
 - `lib/navigation/next-adapter.tsx` — the FEA-1509 navigation adapter (stays by
   design; the shell mounts it).
-- `hooks/queries/use-public-keys.ts` — command signing (security-critical,
-  local-only).
-- Compute-target code — `hooks/queries/use-compute-targets`. Managing compute
-  targets is a web-app/control-plane concern: the desktop app *is* a compute
-  target, so it never enumerates or selects them. Web-only by nature, not
-  deferred.
 
-### Excluded — removed with the Engineer/Desktop surface
+### Excluded
 
-Slated for deletion alongside the Engineer feature, so **not worth porting**.
-Per the FEA-1510 directive: do not port anything in (or coupled to) an
-`engineer/` tree.
-
-- `lib/engineer/*` — Engineer feature (security-critical, local FS/process).
-- `lib/git/*` — Engineer-feature subtree.
-- `lib/diff-viewer-theme.ts` — Engineer-coupled.
-- `lib/desktop-installer-script.ts` and `lib/desktop-provisioning-platform.ts`:
-  surface-agnostic and individually portable (each has colocated tests), **but** consumed only by Desktop
-  onboarding/provisioning flows that go away with the Desktop surface. Deferred
-  as throwaway risk; revisit only if Desktop onboarding outlives the Engineer
-  removal.
+- `lib/desktop-installer-script.ts`: surface-agnostic and individually portable
+  (it has colocated tests), but consumed only by the web shell's Desktop
+  onboarding flow, so it stays in `apps/app`.
 
 ### Deferred — portable, but each needs a deliberate decision (tackle last)
 
@@ -117,9 +102,8 @@ and injects the second.
 - **`<Feature>Card` renderers** — each table exports a companion card that lays
   one row out as a stacked card: `SessionCard` (`agents/components/sessions/
   sessions-table`), `BranchCard` (`branches/components/branches-table`),
-  `AgentCard` (`agents/components/workspace/agents-table`), `DocumentCard`
-  (`documents/components/table/document-row`). These are what RN renders per row
-  in a native list — RN never mounts the CSS-grid path.
+  `AgentCard` (`agents/components/workspace/agents-table`). These are what RN
+  renders per row in a native list — RN never mounts the CSS-grid path.
 - **Query hooks** — the `use-*` data hooks, which already consume the injected
   API/query ports rather than talking to a transport directly.
 - **The adaptation contract type** — `shared/lib/adaptive-props.ts` exports

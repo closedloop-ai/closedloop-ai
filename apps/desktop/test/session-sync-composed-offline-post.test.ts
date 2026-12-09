@@ -1,44 +1,3 @@
-/**
- * @file session-sync-composed-offline-post.test.ts
- * @description ISS-8691 (davetho, #6351) — the COMPOSED half of the retained
- * compute-target coverage.
- *
- * `session-sync-identity-adapter.test.ts` drives the sync service with a
- * `sendBatch` double, so it proves the service drains while offline but never
- * reaches the closure this change actually edited
- * (`desktop-sync-lane-composition.ts`) or the real HTTP client under it. That
- * suite would stay green if the retained target were never threaded into the
- * production wiring at all — the false-green shape AGENTS.md names.
- *
- * So this file composes the lane the way `app.ts` does, with the socket down,
- * and asserts against the intercepted REQUEST: the retained id has to arrive on
- * `POST /desktop/agent-sessions/sync` as its `computeTargetId`, because that
- * query parameter is the only thing that tells the server which target the batch
- * is for. The counterfactual is the strict-online wiring this change replaced,
- * which must reach the network zero times under identical conditions.
- *
- * The second acceptance criterion is the rejection this new send can earn. Its
- * two halves were already pinned separately —
- * `desktop-agent-sessions-client.test.ts` maps a coded/uncoded 403 to
- * `TargetNotOwned`, and `agent-session-sync-service.test.ts` folds that ack with
- * budgets intact — but neither reaches the case ISS-8691 CREATED, which is a
- * stale id being sent at all while the socket is down. Before this change an
- * offline lane sent nothing, so nothing offline could be refused. The last test
- * below joins them: the retained id goes out mid-reconnect, the server refuses
- * it, and the row survives past every per-reason dead-letter budget.
- *
- * ISS-9859 (review: davetho, #7113) reuses the same composed flow for the
- * PR-list pagination capability, which crosses four hops before it reaches the
- * producer: composition → service → runner → worker. The helper suites each pin
- * one hop; only this flow fails if a hop drops the argument, because a dropped
- * capability leaves a PR-heavy session on the replicated path, where it
- * dead-letters.
- *
- * ISS-10602 reuses the offline flow for the ordinary disconnection: the POST
- * itself fails at the network. Only the composed lane runs the real client that
- * types that throw, so only it fails if the type is dropped on the way to the
- * fold that defers the lane on it.
- */
 import assert from "node:assert/strict";
 import type { Worker } from "node:worker_threads";
 import { SyncLane } from "@closedloop-ai/telemetry-contract/sync";
@@ -82,20 +41,6 @@ import {
 import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 import { withParsePolicy } from "./support/attribution-parse-policy.js";
 
-/**
- * The ONE thing this file replaces, and only because it cannot be reached from a
- * test: payload preparation is offloaded to a `worker_threads` Worker whose
- * entry is a BUILT artifact (`vite.main.config.ts` emits
- * `agent-session-sync-payload-worker.js`), so off a packaged app the composed
- * lane throws `Cannot find module` before it ever reaches the network.
- *
- * The substitute keeps the REAL runner and hands it an in-process worker that
- * answers with the worker's own exported request → producer hop, so the real
- * `prepareAgentSessionPayload` still produces the body and the runner's
- * serialization of every request field is still under test. Only the thread
- * boundary is gone; the composition closure this change edited and the real
- * HTTP client underneath it are untouched, which is the whole point of the file.
- */
 vi.mock(
   "../src/main/agent-sync/agent-session-sync-payload-worker-runner.js",
   async (importOriginal) => {
@@ -107,8 +52,6 @@ vi.mock(
       "../src/main/agent-sync/agent-session-sync-payload-worker.js"
     );
     const { EventEmitter } = await import("node:events");
-    // Replies on a later microtask, as a real worker replies on a later turn,
-    // so the runner's pending-request bookkeeping runs exactly as in production.
     class InProcessPayloadWorker extends EventEmitter {
       postMessage(message: PayloadWorkerRequest): void {
         const response = preparePayloadWorkerResponse(message);
@@ -139,18 +82,8 @@ const ACCOUNT: SignedInUserIdentity = {
   userId: "user-1",
 };
 
-/** How many drain turns to pump before declaring the lane wedged. */
 const DRAIN_TURNS = 200;
 
-/**
- * Every case here pumps real event-loop turns against a composed lane, so a
- * wedged drain has to fail as THIS scenario rather than as an unbounded runner
- * default. The longest case spends up to TWO `DRAIN_TURNS` pumps per round for
- * {@link ROUNDS_PAST_EVERY_FAILURE_BUDGET} rounds, plus one more of each for the
- * recovery: `requireNoResendBeforeBackoff` burns its whole bound
- * unconditionally, where the positive pump exits at the first new request. That
- * still measures ~3s for the whole file, so this only ever fires on a hang.
- */
 const COMPOSED_LANE_TEST_TIMEOUT_MS = 30_000;
 
 const originalFetch = globalThis.fetch;
@@ -159,7 +92,6 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-/** A telemetry sink that records nothing — this file asserts on the wire. */
 function silentOtelRuntime(): DesktopOtelRuntime {
   return {
     start: () => Promise.resolve(),
@@ -186,16 +118,9 @@ function silentOtelRuntime(): DesktopOtelRuntime {
   };
 }
 
-/** The accepted envelope the sync route's `.strict()` validator requires. */
 const acceptedSyncResponse = () =>
   Response.json({ success: true, data: { synced: true } });
 
-/**
- * Intercept every request the composed lane makes, answering the sync route
- * through `respondToSync` and everything else (the org-policy identity read)
- * with a benign empty body. Sync bodies are recorded too: the lane never
- * negotiates compression here, so each one is the batch's plain JSON.
- */
 function interceptSyncRequests(respondToSync: () => Response): {
   requested: URL[];
   syncBatches: AgentSessionSyncBatch[];
@@ -214,12 +139,6 @@ function interceptSyncRequests(respondToSync: () => Response): {
   return { requested, syncBatches };
 }
 
-/**
- * Compose the session lane exactly as `app.ts` does and drain it, returning the
- * sync requests that reached the network. `getSyncComputeTargetId` and
- * `isHttpAgentSessionSyncReady` are the two deps this change rewired, so a
- * caller supplies both and nothing else differs between the arms below.
- */
 async function drainComposedLane(wiring: {
   getSyncComputeTargetId: () => string | null;
   isHttpAgentSessionSyncReady: () => boolean;
@@ -238,11 +157,6 @@ async function drainComposedLane(wiring: {
   return lane.syncRequests();
 }
 
-/**
- * Compose the lane and hand back the service plus the intercepted requests.
- * `prLane` swaps in the queued session and the PR-list capability for the
- * ISS-9859 cases; omitted, the lane is exactly the ISS-8691 one.
- */
 function composeLane(
   wiring: {
     getSyncComputeTargetId: () => string | null;
@@ -253,11 +167,8 @@ function composeLane(
   prLane: {
     session?: SyncedAgentSession;
     prRefChunkingSupported?: boolean;
-    /** ISS-12552: whether the server accepts token-event owners. */
     tokenEventOwnerSupported?: boolean;
-    /** ISS-11427: a source whose own oversize scan abandons every candidate. */
     source?: AgentSessionSyncSource;
-    /** ISS-11427: a recording telemetry sink, for the lane-1 span assertions. */
     appOtelRuntime?: DesktopOtelRuntime;
   } = {}
 ) {
@@ -282,8 +193,6 @@ function composeLane(
     getApiKey: () => null,
     getApiOrigin: () => API_ORIGIN,
     getDataSyncLevel: () => DataSyncLevel.Full,
-    // The component lanes stay strict-online, and the socket is DOWN, so any
-    // request this test sees belongs to the session lane.
     getTranscriptComputeTargetId: () => null,
     getSyncComputeTargetId: wiring.getSyncComputeTargetId,
     getComputeTargetRefusal: () => null,
@@ -307,7 +216,6 @@ function composeLane(
   return {
     service: lanes.agentSessionSync,
     syncRequests: () => requested.filter((url) => url.pathname === SYNC_PATH),
-    /** Every session part the sync POSTs carried, in send order. */
     postedSessions: () => syncBatches.flatMap((batch) => batch.sessions),
   };
 }
@@ -354,7 +262,6 @@ test(
 
 type ComposedLane = ReturnType<typeof composeLane>;
 
-/** An adapter holding a target bound to {@link ACCOUNT} with the socket down. */
 function offlineAdapterWithRetainedTarget() {
   let onlineTargetId: string | null = RETAINED_TARGET;
   const adapter = createSessionSyncIdentityAdapter({
@@ -370,7 +277,6 @@ function offlineAdapterWithRetainedTarget() {
   onlineTargetId = null;
   return {
     adapter,
-    /** The strict-online arm reads THIS, which is null once the socket drops. */
     onlineTargetId: () => onlineTargetId,
   };
 }
@@ -389,9 +295,6 @@ test(
       requests.length > 0,
       "the composed lane must POST the queued session while the socket is down"
     );
-    // Every request, not just the first: the drain loop stops at the first one it
-    // sees, but a tick already in flight can land a second, and a test that read
-    // only `[0]` would not notice a retry addressed somewhere else.
     assert.deepEqual(
       [
         ...new Set(
@@ -414,7 +317,6 @@ test(
   async () => {
     const { onlineTargetId } = offlineAdapterWithRetainedTarget();
 
-    // The pre-fix composition: both deps derived strictly from socket liveness.
     const requests = await drainComposedLane({
       getSyncComputeTargetId: onlineTargetId,
       isHttpAgentSessionSyncReady: () => onlineTargetId() !== null,
@@ -429,7 +331,6 @@ test(
   COMPOSED_LANE_TEST_TIMEOUT_MS
 );
 
-/** The coded 403 the route returns when the sent target is not the caller's. */
 const targetNotOwnedResponse = () =>
   Response.json(
     {
@@ -440,11 +341,6 @@ const targetNotOwnedResponse = () =>
     { status: 403 }
   );
 
-/**
- * Pump until `expected` sync requests have landed. Throws rather than falling
- * through, so a lane that stops re-sending fails here with its own count instead
- * of surviving to a later assertion that reads a stale one.
- */
 async function pumpUntilSyncRequests(
   syncRequests: () => URL[],
   expected: number
@@ -463,19 +359,6 @@ async function pumpUntilSyncRequests(
   }
 }
 
-/**
- * The negative half of the deferral, paired with the positive one below it: the
- * SAME refresh-and-pump that produces the next attempt once the clock has moved
- * past the current rung must produce none while it has not. Without it
- * `pumpUntilSyncRequests` is satisfied by any count at or above the one it waits
- * for, so a lane that re-sent immediately after the 403 would clear every round
- * of the loop with the deferral never taken.
- *
- * Pumps the same `DRAIN_TURNS` bound the positive arm is allowed, so the arms
- * differ only by the clock. Throws rather than asserting, matching
- * {@link pumpUntilSyncRequests} — an assertion outside a `test()` body trips
- * Biome's `noMisplacedAssertion`.
- */
 async function requireNoResendBeforeBackoff(
   lane: ComposedLane,
   sent: number
@@ -510,9 +393,6 @@ test(
       lane.service.start();
       try {
         await pumpUntilSyncRequests(lane.syncRequests, 1);
-        // Settle the pass before counting: `requested` is pushed when the request
-        // is ISSUED, so without this the 403 may not be folded into the backoff
-        // yet and an exact count would be racing the fold rather than pinning it.
         await lane.service.whenSessionSyncSettled();
         assert.equal(lane.syncRequests().length, 1);
         for (
@@ -521,11 +401,6 @@ test(
           round += 1
         ) {
           await requireNoResendBeforeBackoff(lane, round - 1);
-          // ISS-8610 CHANGED THIS ADVANCE, deliberately: a 403 is now a staged
-          // LANE-wide environmental run rather than a flat 30s per-row defer, so
-          // clearing "one more rung" means advancing past the ladder's per-delay
-          // cap. The deferral being TAKEN is still pinned, by the negative half
-          // on the line above.
           advance(PAST_ANY_LANE_ENVIRONMENTAL_RUNG_MS);
           lane.service.refresh();
           await pumpUntilSyncRequests(lane.syncRequests, round);
@@ -543,9 +418,6 @@ test(
           "a refused row is still owed: it must not read as caught up"
         );
 
-        // The stale id is what actually went on the wire every time — without
-        // this the rounds above could be a lane retrying under some other target,
-        // which is not the case ISS-8691 created.
         assert.deepEqual(
           [
             ...new Set(
@@ -563,17 +435,11 @@ test(
           "target_not_owned must burn no budget: the id is wrong, not the row"
         );
 
-        // The last refusal's deferral is owed the same negative half every
-        // round above got: without it the recovery below could be a lane that
-        // never deferred at all, since `pumpUntilSyncRequests` is satisfied by a
-        // send that arrived before the clock moved.
         await requireNoResendBeforeBackoff(
           lane,
           ROUNDS_PAST_EVERY_FAILURE_BUDGET
         );
 
-        // Identity re-resolves (a fresh hello, or the target re-owned): the batch
-        // was queued the whole time, so it drains. A dead-lettered row could not.
         targetOwned = true;
         advance(PAST_ANY_LANE_ENVIRONMENTAL_RUNG_MS);
         lane.service.refresh();
@@ -581,11 +447,6 @@ test(
           lane.syncRequests,
           ROUNDS_PAST_EVERY_FAILURE_BUDGET + 1
         );
-        // `pumpUntilSyncRequests` returns on the request being ISSUED, with the
-        // 2xx still in flight, so the recovery has to be awaited before it can be
-        // asserted — and it is asserted POSITIVELY. `deadLetteredSessions` was
-        // already 0 on every line above, so a broken accepted-ack path leaves it
-        // 0 too; only the queue actually draining distinguishes them.
         await lane.service.whenSessionSyncSettled();
         assert.equal(
           lane.service.getSyncProgress().caughtUp,
@@ -630,8 +491,6 @@ test(
           round <= ROUNDS_PAST_EVERY_FAILURE_BUDGET;
           round += 1
         ) {
-          // The per-row budget this throw used to spend re-sent on the very
-          // next tick; the lane gate holds until its rung elapses.
           await requireNoResendBeforeBackoff(lane, round - 1);
           advance(PAST_ANY_LANE_ENVIRONMENTAL_RUNG_MS);
           lane.service.refresh();
@@ -674,8 +533,6 @@ test(
       prRefChunkingSupported: true,
     });
 
-    // Read before `stop()`, which clears the dead-letter set with the rest of
-    // the source state.
     let deadLettered = Number.NaN;
     lane.service.start();
     try {
@@ -758,7 +615,6 @@ test(
   COMPOSED_LANE_TEST_TIMEOUT_MS
 );
 
-/** Wiring with a live target, so every difference below is the capability. */
 const PR_LANE_WIRING = {
   getSyncComputeTargetId: () => "iss9859-composed-target",
   isHttpAgentSessionSyncReady: () => true,
@@ -766,13 +622,8 @@ const PR_LANE_WIRING = {
 
 const PR_HEAVY_SESSION_ID = "iss9859-composed-pr-heavy";
 
-/**
- * Enough PRs that each list alone spans more than one part at the real content
- * cap, so the two lists replicated whole into every part can never fit.
- */
 const OVERFLOWING_PR_COUNT = Math.ceil(SESSION_PAYLOAD_CONTENT_BYTE_CAP / 50);
 
-/** Production shape: the producer emits `prs` beside `prRefs`, both uncapped. */
 function sessionWithOverflowingPrLists(): SyncedAgentSession {
   return {
     ...makeSyncedSession(PR_HEAVY_SESSION_ID, "2026-08-31T13:00:00.000Z"),
@@ -804,11 +655,6 @@ function finalPartPosted(parts: SyncedAgentSession[]): boolean {
   );
 }
 
-/**
- * Pump until `done` holds. Throws rather than falling through, so a lane that
- * stalls fails here with what it never did instead of at a later assertion
- * reading a stale snapshot.
- */
 async function pumpUntil(done: () => boolean, what: string): Promise<void> {
   for (let turn = 0; turn < DRAIN_TURNS && !done(); turn++) {
     await pumpSyncDrainTurn();
@@ -818,14 +664,6 @@ async function pumpUntil(done: () => boolean, what: string): Promise<void> {
   }
 }
 
-/**
- * `FakeSyncSource` runs its pre-hydrate oversize probe over the WHOLE session,
- * relations included. Production probes a relation-free projection
- * (`buildMinimalSyncSession`: no events, agents, token usage or PR lists), so
- * the fake would dead-letter a PR-heavy session before hydration that
- * production hydrates and hands to the capability-aware prepare. This source
- * probes that same projection, so the verdict under test is the producer's.
- */
 class RelationFreeProbeSource extends FakeSyncSource {
   private readonly probed: Map<string, SyncedAgentSession>;
 
@@ -857,17 +695,6 @@ class RelationFreeProbeSource extends FakeSyncSource {
   }
 }
 
-/**
- * ISS-11427: the composed lane-1 telemetry adapter must put the lane's own DLQ
- * depth on a dead-letter span.
- *
- * Driven through the SAME composition `app.ts` builds (not the service alone),
- * because the adapter that reads the depth lives in
- * `desktop-sync-lane-composition.ts` and a service-level drive would not reach
- * it. The one-pass dead-letter is the local oversize scan: a source method in
- * production, overridden on the fake here, with the service, the disposition,
- * the composed adapter and the `sessionMetadataBatchEvent` mapper all real.
- */
 class OversizedScanSource extends FakeSyncSource {
   scanCalls = 0;
   override findLocallyOversizedSessions(ids: string[]) {
@@ -905,8 +732,6 @@ test(
     }
     lane.service.stop();
 
-    // POSITIVE CONTROL: an empty event list below would otherwise be
-    // indistinguishable from a lane that never ran.
     assert.ok(
       source.scanCalls > 0,
       "the composed lane must run the oversize scan"
@@ -917,9 +742,6 @@ test(
         event.outcome === DesktopSyncBatchOutcome.DeadLetter
     );
     assert.ok(deadLetters.length > 0, "expected a lane-1 dead-letter span");
-    // The wiring this ticket adds. Before it, every lane-1 arm emitted none —
-    // which is why `@sync.dead_lettered_count` was unpopulated on the only lane
-    // that was abandoning sessions.
     assert.equal(deadLetters[0].deadLetteredCount, 1);
   },
   COMPOSED_LANE_TEST_TIMEOUT_MS
@@ -961,7 +783,6 @@ test(
 
     assert.deepEqual(await postedOwners(true), [PARENT_AGENT_EXTERNAL_ID]);
     assert.deepEqual(await postedOwners(false), [undefined]);
-    // PRD-800: with the attribution policy off not even the parent marker.
     assert.deepEqual(
       await withParsePolicy(PARSE_POLICY_BASE, () => postedOwners(true)),
       [undefined]

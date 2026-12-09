@@ -1,12 +1,3 @@
-/**
- * @file segment-work-item-ref-store.test.ts
- * @description FEA-2272 (PLN-1197) end-to-end store tests: the REAL importer and
- * both backfills stamp `session_activity_segments.work_item_ref` from a session's
- * persisted artifact links WITHOUT altering the tiling. Proves the core FR-9
- * contract (a linked and an unlinked session tile identically — only the optional
- * column differs), idempotency, stale-ref clearing on link re-derivation, and
- * re-stamping during the activity-segment backfill.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -43,7 +34,6 @@ function turn(timestamp: string, input: number): NormalizedTokenRecord {
   };
 }
 
-/** A session with a 19-minute idle gap → tiles into ["other","idle","other"]. */
 function gappedSession(
   sessionId: string,
   overrides: Partial<NormalizedSession> = {}
@@ -101,18 +91,6 @@ async function readSegments(db: Db, sessionId: string): Promise<SegmentRow[]> {
   }));
 }
 
-/**
- * The ref each segment is EXPECTED to carry for a session-level label: `value` on
- * every active segment, `null` on every idle one.
- *
- * FEA-4010 (AA-10) supersedes AC-006.3's "the detected slug labels every segment
- * (idle included)". The audit's complaint about this column quotes that criterion
- * verbatim — labelling a multi-hour gap asserts work that did not happen — and the
- * rule is about what a segment can honestly claim, not about how its label was
- * derived, so it binds the session-level fan-out exactly as it binds the
- * occurrence path. Geometry is untouched either way (PLN-1196): the idle segment
- * still exists, it just names no work item.
- */
 function expectedRefs(
   segments: SegmentRow[],
   value: string | null
@@ -120,7 +98,6 @@ function expectedRefs(
   return segments.map((s) => (s.phase === ACTIVITY_PHASE.Idle ? null : value));
 }
 
-/** The tiling shape only — phase + span, ignoring the optional ref column. */
 function geometry(segments: SegmentRow[]): string[] {
   return segments.map((s) => `${s.phase}:${s.startMs}-${s.endMs}`);
 }
@@ -152,8 +129,6 @@ async function writeDummyTranscript(sessionId: string): Promise<{
 test("FR-9: a linked and an unlinked session tile identically — only work_item_ref differs", async () => {
   const { db, cleanup } = await openDb();
   try {
-    // Identical activity; one session's branch carries a ClosedLoop slug, the
-    // other's does not. The slug link is the ONLY difference.
     await db.importer.importSession(
       gappedSession("wir-linked", { gitBranch: "feature/FEA-4242" }),
       "claude"
@@ -232,8 +207,6 @@ test("AC-006.5: artifact-link re-derivation clears a stale ref back to NULL with
       "precondition: the slug is stamped"
     );
 
-    // Re-derive links from a transcript whose session no longer carries the slug
-    // (branch is now `main`); the backfill DELETEs the slug link and re-stamps.
     await backfillArtifactLinksFromTranscripts(db.prisma, {
       listTranscriptFiles: () => [transcript.filePath],
       sessionIdFromPath: () => "wir-clear",
@@ -262,7 +235,6 @@ test("the activity-segment backfill re-stamps re-tiled segments from persisted l
   const { db, cleanup } = await openDb();
   const transcript = await writeDummyTranscript("wir-restamp");
   try {
-    // Import with no slug (branch `main`) → segments exist, work_item_ref NULL.
     await db.importer.importSession(
       gappedSession("wir-restamp", { gitBranch: "main" }),
       "claude"
@@ -273,7 +245,6 @@ test("the activity-segment backfill re-stamps re-tiled segments from persisted l
       "precondition: no ref before a link exists"
     );
 
-    // Seed a ClosedLoop-slug link directly (as the artifact-link lane would).
     await db.prisma.write((client) =>
       client.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(
@@ -290,8 +261,6 @@ test("the activity-segment backfill re-stamps re-tiled segments from persisted l
       })
     );
 
-    // A classifier-version bump re-tiles segments (work_item_ref → NULL); the
-    // backfill must re-stamp them from the now-present link.
     const result = await backfillActivitySegmentsFromTranscripts(db.prisma, {
       listTranscriptFiles: () => [transcript.filePath],
       sessionIdFromPath: () => "wir-restamp",
@@ -339,11 +308,6 @@ test("FEA-3568: an artifact-link re-derivation that CHANGES work_item_ref dirty-
       "precondition: the slug is stamped"
     );
 
-    // Re-derive links from a transcript that no longer carries the slug (branch is
-    // now `main`): the backfill clears work_item_ref (FEA-4242 → NULL). Because
-    // that ref rides the cloud sync wire and this path writes NO session row, the
-    // fix must advance sessions.updated_at so the metadata sync lane re-enqueues
-    // the session — otherwise the stale cloud ref would persist forever.
     await backfillArtifactLinksFromTranscripts(db.prisma, {
       listTranscriptFiles: () => [transcript.filePath],
       sessionIdFromPath: () => "wir-dirty",
@@ -378,10 +342,6 @@ test("FEA-3568: a re-derivation that leaves work_item_ref UNCHANGED does not bum
     );
     const before = await readSessionUpdatedAt(db, "wir-stable");
 
-    // Re-derive from a transcript carrying the SAME slug: the stamp resolves the
-    // identical FEA-4242 for every segment, so no ref actually changes. The
-    // dirty-mark must NOT fire — otherwise every artifact-link re-scan would
-    // needlessly re-enqueue unchanged sessions to the cloud.
     await backfillArtifactLinksFromTranscripts(db.prisma, {
       listTranscriptFiles: () => [transcript.filePath],
       sessionIdFromPath: () => "wir-stable",

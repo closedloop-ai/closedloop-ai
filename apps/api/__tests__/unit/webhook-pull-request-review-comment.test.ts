@@ -1,14 +1,3 @@
-/**
- * Unit tests for GitHub pull_request_review_comment webhook handler.
- *
- * Tests the handlePullRequestReviewComment function which processes review comment events:
- * - created / edited → one review-thread upsert event through applyExternal
- * - created with null reviewId → Handles missing pull_request_review_id
- * - deleted → one comment-delete event through applyExternal
- * - Unknown repository/PR → Graceful early exit
- * - Unsupported actions → Skips before DB queries
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deliverGitHubWebhook } from "../support/webhooks/github/github-webhook-route-delivery.test-helpers";
 import { mockWithDbTx as setupMockWithDbTx } from "../utils/db-helpers";
@@ -20,9 +9,6 @@ const { mockApplyExternal, nextHeaders } = vi.hoisted(() => ({
 
 vi.mock("next/headers", () => ({ headers: nextHeaders }));
 
-// Mock modules before importing
-// The real enums: the unsupported-action and null-review-id cases go through
-// the route, whose import graph reaches every handler's enums.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   withDb: vi.fn(),
@@ -42,7 +28,6 @@ vi.mock("@/app/webhooks/github/handlers/branch-activity-producer", () => ({
   }),
 }));
 
-// Import after mocking
 import { CommentSyncProvider } from "@repo/api/src/types/comment-thread-dto";
 import {
   ApplyExternalOutcome,
@@ -64,7 +49,6 @@ import {
 } from "../fixtures/github-webhook-fixtures";
 import { makePrDetailRow } from "../utils/pr-detail-helpers";
 
-// Mock database transaction client
 let mockTx: ReturnType<typeof createReviewCommentTx>;
 const mockPersistGitHubBranchActivity =
   persistGitHubBranchActivity as ReturnType<typeof vi.fn>;
@@ -75,9 +59,6 @@ const REVIEWER_USER = {
   avatar_url: "https://example.com/avatar.png",
 };
 
-// This handler's sender is the reviewer commenting on the PR, not the PR
-// author. The fixture default sender is "test-user" (the PR author), so
-// override with the reviewer identity at every call site.
 function createSender() {
   return createUserSender(REVIEWER_USER);
 }
@@ -88,12 +69,10 @@ describe("handlePullRequestReviewComment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    // Set up transaction mock
     mockTx = createReviewCommentTx();
     mockExternalAuthorResolution();
     mockApplyExternal.mockResolvedValue(applied(ApplyExternalOutcome.Applied));
 
-    // Mock withDb.tx — all reads and writes happen in a single transaction
     setupMockWithDbTx(mockTx);
   });
 
@@ -133,7 +112,6 @@ describe("handlePullRequestReviewComment", () => {
         prDetail,
       });
 
-      // Mock event creation
       mockTx.workstreamEvent.create.mockResolvedValue({});
 
       await handlePullRequestReviewComment(event, {
@@ -176,7 +154,8 @@ describe("handlePullRequestReviewComment", () => {
           organizationId: "org-uuid-123",
           branchArtifactId: "artifact-pr-456",
           pullRequestDetailId: "artifact-pr-456",
-        })
+        }),
+        expect.any(Function)
       );
       expect(appliedEvent()).not.toHaveProperty("threadFieldsFromReply");
       expect(appliedEvent()).not.toHaveProperty("legacyState");
@@ -447,7 +426,8 @@ describe("handlePullRequestReviewComment", () => {
         expect.objectContaining({
           branchArtifactId: "branch-artifact-1",
           pullRequestDetailId: "pr-detail-current",
-        })
+        }),
+        expect.any(Function)
       );
       expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
     });
@@ -481,8 +461,6 @@ describe("handlePullRequestReviewComment", () => {
       });
       mockTx.workstreamEvent.create.mockResolvedValue({});
 
-      // GitHub's REST schema declares the review id nullable; the Octokit type
-      // does not, so the null arrives through the route's raw body.
       await deliverGitHubWebhook(nextHeaders, {
         eventType: "pull_request_review_comment",
         payload: {
@@ -548,7 +526,6 @@ describe("handlePullRequestReviewComment", () => {
         })
       );
 
-      // No workstream event is created for edited action
       expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
     });
 
@@ -638,7 +615,6 @@ describe("handlePullRequestReviewComment", () => {
         })
       );
 
-      // No workstream event is created for deleted action
       expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
     });
   });
@@ -672,7 +648,6 @@ describe("handlePullRequestReviewComment", () => {
 
       await handlePullRequestReviewComment(event);
 
-      // Should not attempt to find PR or create comment
       expect(mockTx.pullRequestDetail.findMany).not.toHaveBeenCalled();
       expect(mockTx.pullRequestDetail.findUnique).not.toHaveBeenCalled();
       expect(mockApplyExternal).not.toHaveBeenCalled();
@@ -746,7 +721,6 @@ describe("handlePullRequestReviewComment", () => {
 
       await handlePullRequestReviewComment(event);
 
-      // Should not attempt to create comment or event
       expect(mockTx.pullRequestDetail.findUnique).not.toHaveBeenCalled();
       expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
     });
@@ -764,8 +738,6 @@ describe("handlePullRequestReviewComment", () => {
         body: "Test comment",
       });
 
-      // An action outside the handler's event type, so it arrives the way any
-      // delivery does: through the route, which takes the raw body.
       const response = await deliverGitHubWebhook(nextHeaders, {
         eventType: "pull_request_review_comment",
         payload: {
@@ -777,14 +749,11 @@ describe("handlePullRequestReviewComment", () => {
         },
       });
 
-      // The handler's own skip answer, so a delivery the route refused cannot
-      // pass the absence assertions below.
       await expect(response.json()).resolves.toEqual({
         message:
           "Ignoring unhandled pull_request_review_comment action: resolved",
         ok: true,
       });
-      // Should not query DB at all
       expect(mockTx.gitHubInstallation.findMany).not.toHaveBeenCalled();
       expect(
         mockTx.gitHubInstallationRepository.findMany
@@ -906,7 +875,6 @@ function applied(outcome: ApplyExternalOutcome) {
   };
 }
 
-/** The first event the handler handed to `applyExternal`. */
 function appliedEvent() {
   return mockApplyExternal.mock.calls[0]?.[0].events[0];
 }

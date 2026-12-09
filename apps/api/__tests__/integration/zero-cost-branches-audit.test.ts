@@ -18,15 +18,6 @@ import {
   seedOwner,
 } from "./zero-cost-audit.test-helpers";
 
-/**
- * ISS-12142 — the zero-cost BRANCHES audit applies ISS-10833's exclusion: a
- * branch whose only zero-cost metered sessions recorded no token usage and
- * ended on a recorded provider error stops counting; every other zero-cost
- * metered session still makes its branch count.
- *
- * The audit counts the whole table, so each case reads the count before and
- * after seeding inside one rolled-back transaction and asserts the delta.
- */
 describe.skipIf(!HAS_DATABASE)("zero-cost branches audit", () => {
   it("leaves out a branch whose only zero-cost session is error-ended with no usage, and counts one with a non-error zero-cost session", async () => {
     await autoRollbackTransaction(async () => {

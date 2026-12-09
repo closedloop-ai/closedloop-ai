@@ -1,9 +1,5 @@
 import { missingIntegrationDependencies } from "./integration-env";
 
-/**
- * Vitest global setup: a skipped integration suite is announced, never silent
- * (PLN-2104 Tests, CI dependency).
- */
 export default function announceSkips(): void {
   const missing = missingIntegrationDependencies();
   if (missing.length === 0) {

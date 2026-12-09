@@ -1,136 +1,157 @@
-/**
- * ISS-12552 (AC-020, PRD-800 "Proving usage"): the token events of
- * a session that another session of the same owner holds.
- *
- * Copies: records with the same owner, harness and external session id are
- * one session synced from several compute targets, never a lineage. They are
- * matched by external event id, which the Desktop derives from the
- * transcript's session id and the event's content, so it is the same from
- * every machine whatever identity the event carries or lacks. Every id both
- * copies hold belongs to the copy whose compute target id sorts first; an id
- * only one copy holds stays with that copy. Copies never tie and are never
- * ordered by time.
- *
- * Forks: a headless Claude fork copies its parent's transcript entries, uuids
- * included; a Desktop from before DATA REVISION 113 syncs that copied usage as
- * the fork's own. A fork is a different session, so its event ids differ, and
- * it is matched by Claude entry uuid instead, among the owner's sessions. The
- * session that started strictly earlier owns a shared usage. Such a Desktop
- * dates the fork from its earliest copied entry, so a fork can start at the
- * same instant as its parent; nothing synced says which one is the copy, so an
- * exact tie is returned as ambiguous rather than settled by the order the two
- * synced.
- */
-import { withDb } from "@repo/database";
-import {
-  crossSessionSourceKey,
-  sessionCopySourceKey,
-} from "@repo/lib/attribution/allocation-inputs";
+import { Prisma, withDb } from "@repo/database";
+import { crossSessionSourceKey } from "@repo/lib/attribution/allocation-inputs";
 import { readInIdChunks } from "@/lib/session-pr-links-chunking";
+import { storedIsAVersionOfIncomingSql } from "../token-event-source-identity";
 
-export type UsageOwnedElsewhere = {
-  /** Usage an earlier fork parent, or a canonical copy, of the same owner holds. */
-  owned: Set<string>;
-  /** Usage a fork of the same owner that started at the same instant holds. */
-  ambiguous: Set<string>;
-};
-
-type OwnedUsageEvent = { sourceIdentity: unknown; externalEventId: string };
-
-export async function readUsageOwnedElsewhere(
-  session: { organizationId: string; agentSessionId: string },
-  events: readonly OwnedUsageEvent[]
-): Promise<UsageOwnedElsewhere> {
+export async function readIdentitySharingSiblingIds(session: {
+  organizationId: string;
+  agentSessionId: string;
+}): Promise<string[]> {
+  const siblings = new Set<string>();
   const identities = new Set<string>();
-  for (const event of events) {
-    if (crossSessionSourceKey(event.sourceIdentity) !== null) {
-      identities.add(JSON.stringify(event.sourceIdentity));
+  for (const row of await readCopiesAndIdentities(session)) {
+    if (row.sessionId !== null) {
+      siblings.add(row.sessionId);
+    }
+    if (crossSessionSourceKey(row.sourceIdentity) !== null) {
+      identities.add(JSON.stringify([row.sourceIdentity, row.eventCreatedAt]));
     }
   }
-  // Sequential, not concurrent: each read fans out over id chunks on its own.
-  const copied = await readInIdChunks(
-    events.map((event) => event.externalEventId),
-    (chunk) => readCanonicalCopyEventIds(session, chunk)
-  );
-  const forked = await readInIdChunks([...identities], (chunk) =>
-    readForkRows(session, chunk)
-  );
-  const owned = new Set(copied.map((row) => sessionCopySourceKey(row)));
-  const tied = new Set<string>();
-  for (const row of forked) {
-    const key = crossSessionSourceKey(row.sourceIdentity);
-    if (key === null) {
-      continue;
-    }
-    (row.earlier ? owned : tied).add(key);
+  for (const row of await readInIdChunks([...identities], (chunk) =>
+    readForkSiblingIds(session, chunk)
+  )) {
+    siblings.add(row.sessionId);
   }
-  return {
-    owned,
-    ambiguous: new Set([...tied].filter((key) => !owned.has(key))),
-  };
+  return [...siblings];
 }
 
-/** The event ids a canonical copy of this session (a lower compute target) holds. */
-function readCanonicalCopyEventIds(
-  session: { organizationId: string; agentSessionId: string },
-  eventIds: readonly string[]
-): Promise<{ externalEventId: string }[]> {
+function readCopiesAndIdentities(session: {
+  organizationId: string;
+  agentSessionId: string;
+}): Promise<
+  {
+    sessionId: string | null;
+    sourceIdentity: unknown;
+    eventCreatedAt: Date | null;
+  }[]
+> {
   return withDb(
-    (db) => db.$queryRaw<{ externalEventId: string }[]>`
-      SELECT DISTINCT other.external_event_id AS "externalEventId"
-      FROM agent_session_token_events AS other
-      JOIN session_detail AS other_session
-        ON other_session.artifact_id = other.agent_session_id
-      JOIN artifacts AS other_artifact
-        ON other_artifact.id = other.agent_session_id
-      JOIN session_detail AS own
-        ON own.artifact_id = ${session.agentSessionId}::uuid
-      JOIN artifacts AS own_artifact
-        ON own_artifact.id = own.artifact_id
-      WHERE other.external_event_id = ANY(${eventIds}::text[])
-        AND other.agent_session_id <> own.artifact_id
-        AND other_artifact.organization_id = ${session.organizationId}::uuid
+    (db) => db.$queryRaw<
+      {
+        sessionId: string | null;
+        sourceIdentity: unknown;
+        eventCreatedAt: Date | null;
+      }[]
+    >`
+      SELECT other.artifact_id AS "sessionId",
+             NULL::jsonb AS "sourceIdentity",
+             NULL::timestamp(3) AS "eventCreatedAt"
+      FROM session_detail AS own
+      JOIN artifacts AS own_artifact ON own_artifact.id = own.artifact_id
+      JOIN session_detail AS other
+        ON other.harness = own.harness
+       AND other.external_session_id = own.external_session_id
+       AND other.artifact_id <> own.artifact_id
+      JOIN artifacts AS other_artifact ON other_artifact.id = other.artifact_id
+      WHERE own.artifact_id = ${session.agentSessionId}::uuid
         AND own_artifact.organization_id = ${session.organizationId}::uuid
+        AND other_artifact.organization_id = ${session.organizationId}::uuid
         -- A NULL owner matches nothing, so a session with no owner has no copy.
         AND other_artifact.created_by_id = own_artifact.created_by_id
-        AND other_session.harness = own.harness
-        AND other_session.external_session_id = own.external_session_id
-        AND other_session.compute_target_id < own.compute_target_id
+      UNION ALL
+      SELECT NULL::uuid, identities.source_identity, identities.event_created_at
+      FROM (
+        SELECT DISTINCT event.source_identity, event.event_created_at
+        FROM agent_session_token_events AS event
+        JOIN artifacts AS own_artifact
+          ON own_artifact.id = event.agent_session_id
+        WHERE event.agent_session_id = ${session.agentSessionId}::uuid
+          AND own_artifact.organization_id = ${session.organizationId}::uuid
+          AND event.source_identity IS NOT NULL
+      ) AS identities
     `
   );
 }
 
-/** Another of the owner's sessions, not a copy, holding the same Claude entry. */
-function readForkRows(
+function readForkSiblingIds(
   session: { organizationId: string; agentSessionId: string },
   identities: readonly string[]
-): Promise<{ sourceIdentity: unknown; earlier: boolean }[]> {
+): Promise<{ sessionId: string }[]> {
   return withDb(
-    (db) => db.$queryRaw<{ sourceIdentity: unknown; earlier: boolean }[]>`
-      SELECT DISTINCT other.source_identity AS "sourceIdentity",
-        other_session.session_started_at < own.session_started_at AS earlier
-      FROM agent_session_token_events AS other
-      JOIN session_detail AS other_session
-        ON other_session.artifact_id = other.agent_session_id
-      JOIN artifacts AS other_artifact
-        ON other_artifact.id = other.agent_session_id
+    (db) => db.$queryRaw<{ sessionId: string }[]>`
+      SELECT DISTINCT other.artifact_id AS "sessionId"
+      FROM (
+        SELECT pair -> 0 AS source_identity,
+               (pair ->> 1)::timestamp(3) AS event_created_at
+        FROM jsonb_array_elements(${`[${identities.join(",")}]`}::jsonb) AS pair
+      ) AS incoming
+      JOIN agent_session_token_events AS other_event
+        ON other_event.source_identity = incoming.source_identity
+        OR ${storedIsAVersionOfIncomingSql(Prisma.raw("other_event"), Prisma.raw("incoming"))}
+      JOIN session_detail AS other
+        ON other.artifact_id = other_event.agent_session_id
+      JOIN artifacts AS other_artifact ON other_artifact.id = other.artifact_id
       JOIN session_detail AS own
         ON own.artifact_id = ${session.agentSessionId}::uuid
-      JOIN artifacts AS own_artifact
-        ON own_artifact.id = own.artifact_id
-      WHERE other.source_identity = ANY(${identities}::jsonb[])
-        AND other.agent_session_id <> own.artifact_id
+      JOIN artifacts AS own_artifact ON own_artifact.id = own.artifact_id
+      WHERE other_event.agent_session_id <> own.artifact_id
         AND other_artifact.organization_id = ${session.organizationId}::uuid
         AND own_artifact.organization_id = ${session.organizationId}::uuid
-        -- A NULL owner matches nothing here, so a session with no owner is
-        -- never deduped: no owner proves no fork pair, and the dedupe is
-        -- owner-scoped (PRD-800, ISS-12744).
         AND other_artifact.created_by_id = own_artifact.created_by_id
         AND NOT (
-          other_session.harness = own.harness
-          AND other_session.external_session_id = own.external_session_id
+          other.harness = own.harness
+          AND other.external_session_id = own.external_session_id
         )
-        AND other_session.session_started_at <= own.session_started_at
     `
   );
+}
+
+export function lowerComputeTargetCopySql(
+  organizationId: string,
+  aliases: {
+    other: Prisma.Sql;
+    otherArtifact: Prisma.Sql;
+    own: Prisma.Sql;
+    ownArtifact: Prisma.Sql;
+  }
+): Prisma.Sql {
+  const { other, otherArtifact, own, ownArtifact } = aliases;
+  return Prisma.sql`${otherArtifact}.organization_id = ${organizationId}::uuid
+        AND ${ownArtifact}.organization_id = ${organizationId}::uuid
+        -- A NULL owner matches nothing, so a session with no owner has no copy.
+        AND ${otherArtifact}.created_by_id = ${ownArtifact}.created_by_id
+        AND ${other}.harness = ${own}.harness
+        AND ${other}.external_session_id = ${own}.external_session_id
+        AND ${other}.compute_target_id < ${own}.compute_target_id`;
+}
+
+/**
+ * ISS-12552's owned-usage rule as a predicate: `event`, held by the
+ * `session_detail` row `record` (with its `artifacts` row `recordArtifact`),
+ * counts for that record only when no copy on a lower compute target holds the
+ * same event. A record with no copy owns all its events.
+ */
+export function ownedTokenEventSql(
+  organizationId: string,
+  aliases: {
+    record: Prisma.Sql;
+    recordArtifact: Prisma.Sql;
+    event: Prisma.Sql;
+  }
+): Prisma.Sql {
+  return Prisma.sql`NOT EXISTS (
+        SELECT 1
+        FROM session_detail AS lower_copy
+        JOIN artifacts AS lower_artifact
+          ON lower_artifact.id = lower_copy.artifact_id
+        JOIN agent_session_token_events AS held
+          ON held.agent_session_id = lower_copy.artifact_id
+         AND held.external_event_id = ${aliases.event}.external_event_id
+        WHERE ${lowerComputeTargetCopySql(organizationId, {
+          other: Prisma.sql`lower_copy`,
+          otherArtifact: Prisma.sql`lower_artifact`,
+          own: aliases.record,
+          ownArtifact: aliases.recordArtifact,
+        })}
+      )`;
 }

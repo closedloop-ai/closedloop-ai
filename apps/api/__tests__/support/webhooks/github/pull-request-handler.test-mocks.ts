@@ -1,18 +1,10 @@
-/**
- * Shared Prisma transaction-client stub for the GitHub `pull_request` webhook
- * unit tests. `handlePullRequest` performs every read and write inside a single
- * `withDb.tx` callback, so both `webhook-pull-request.test.ts` (lifecycle
- * actions, repository isolation, transaction behavior) and
- * `webhook-pull-request-linkage.test.ts` (artifact-reference linkage) need the
- * identical delegate surface. This is the one copy of it.
- */
-
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DocumentStatus, DocumentType } from "@repo/api/src/types/document";
 import { type Mock, vi } from "vitest";
 
 export type PullRequestWebhookTx = {
   $executeRaw: Mock;
+  $queryRaw: Mock;
   gitHubInstallationRepository: { findFirst: Mock };
   repositoryDefaultObservationReceipt: { createMany: Mock };
   pullRequestDetail: {
@@ -41,17 +33,11 @@ export type PullRequestWebhookTx = {
   };
 };
 
-/**
- * Fresh per-test stub of the transaction client. Delegates the handler reads
- * before deciding whether to write default to the "nothing found" answer so a
- * test only has to state the rows it cares about.
- */
 export function createPullRequestWebhookTx(): PullRequestWebhookTx {
   const pullRequestDetailFindUnique = vi.fn();
   return {
-    // PRODUCES link creation serializes sibling ranks; this is distinct from
-    // the reverted FEA-3658 auto-advance's per-document lock.
     $executeRaw: vi.fn().mockResolvedValue(1),
+    $queryRaw: vi.fn().mockResolvedValue([]),
     gitHubInstallationRepository: {
       findFirst: vi.fn(),
     },
@@ -157,11 +143,6 @@ export function createPullRequestWebhookTx(): PullRequestWebhookTx {
   };
 }
 
-/**
- * Models transaction entry semantics while preserving each test's configured
- * delegate behavior. Nested entries receive the ambient client; separate
- * top-level entries receive distinct doubles.
- */
 export function installPullRequestTransactionMock(
   mockWithDbTx: Mock,
   initialTx: PullRequestWebhookTx
@@ -218,11 +199,6 @@ function delegateMockCalls(target: object, source: object): void {
   }
 }
 
-/**
- * Every mutation the webhook can perform, for the "this event must not write
- * anything" assertions. `branchArtifactUpsert` is the mocked
- * `branchService.upsertBranchArtifact`, which writes outside `tx`.
- */
 export function pullRequestWebhookWriteMocks(
   tx: PullRequestWebhookTx,
   branchArtifactUpsert: Mock
@@ -241,13 +217,6 @@ export function pullRequestWebhookWriteMocks(
   ];
 }
 
-/**
- * A `persistGitHubBranchActivity` double that enters `withDb.tx` the way the
- * real writer does, so the ambient-join path is exercised instead of mocked
- * away. Every caller awaits the writer and discards its value, so resolving
- * `undefined` is faithful. Returns a reader for the transaction the nested
- * entry received.
- */
 export function installNestedBranchActivityProducer(
   mockPersist: Mock,
   mockWithDbTx: Mock
@@ -262,7 +231,6 @@ export function installNestedBranchActivityProducer(
   return () => nestedTransaction;
 }
 
-/** The linked-plan lookup the merge cascade performs inside the transaction. */
 export function stubLinkedPlanMergeCascade(
   tx: PullRequestWebhookTx,
   planArtifactId: string

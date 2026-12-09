@@ -24,15 +24,10 @@ type PullRequestLifecycleSource = {
   state?: GitHubPRState | null;
 };
 
-/**
- * Derive the user-visible PR lifecycle with terminal states taking precedence
- * over draft, while Draft still replaces the underlying OPEN state.
- */
 export function getPullRequestLifecycle(
-  pullRequest: PullRequestLifecycleSource | null,
-  fallbackState?: string | null
+  pullRequest: PullRequestLifecycleSource | null
 ): PullRequestLifecycle | null {
-  const state = pullRequest?.state ?? pullRequest?.prState ?? fallbackState;
+  const state = pullRequest?.state ?? pullRequest?.prState;
   switch (state) {
     case GitHubPRState.Merged:
       return PullRequestLifecycle.Merged;

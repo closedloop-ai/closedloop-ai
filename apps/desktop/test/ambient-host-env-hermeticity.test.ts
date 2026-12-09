@@ -1,23 +1,3 @@
-/**
- * ISS-5114 regression coverage — the desktop suite must not read its result off
- * the ambient host environment.
- *
- * Two independent defects, covered here in the same order the ticket names them.
- *
- * 1. THE COUPLING. Claude Code exports `CLAUDE_CODE_ENABLE_TELEMETRY=1` into the
- *    shell it spawns agents in, and `claude` itself is installed at an absolute
- *    known location. Tests asserting those are ABSENT inherited that precondition
- *    from the host instead of establishing it, so they failed for every developer
- *    running Claude Code and passed in CI only because CI happens to lack both.
- *
- * 2. THE PROPAGATION. When the whole-runner wall-clock cap fired, the runner
- *    script reported it as "failed to launch test runner" and printed the entire
- *    ~600-entry argv, while the unrun tail appeared as a large `cancelled` count.
- *    The operator saw "suite broken", not "one run hit its 12-minute cap".
- *
- * Both are exercised against the real production helpers, with an explicit env
- * object where possible so this file does not itself become host-coupled.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -54,7 +34,6 @@ test("omitClaudeCodeOtelEnv strips every OTel key and keeps the rest", () => {
     assert.equal(Object.hasOwn(cleaned, key), false, `${key} must be removed`);
   }
   assert.equal(cleaned.PATH, "/usr/bin");
-  // The source object is the caller's — it must not be mutated.
   assert.equal(source[ClaudeCodeOtelEnvVar.EnableTelemetry], "1");
 });
 
@@ -62,7 +41,6 @@ test("stripAmbientClaudeCodeOtelEnv removes a set var and restores its value", (
   const key = ClaudeCodeOtelEnvVar.EnableTelemetry;
   const preexisting = process.env[key];
   try {
-    // Reproduce the exact host condition Claude Code creates.
     process.env[key] = "1";
 
     const restore = stripAmbientClaudeCodeOtelEnv();
@@ -76,8 +54,6 @@ test("stripAmbientClaudeCodeOtelEnv removes a set var and restores its value", (
     restore();
     assert.equal(process.env[key], "1", "the exact prior value must come back");
   } finally {
-    // A failing assertion above must not leave this process dirtier than it
-    // started — that would be the very coupling this file exists to remove.
     restoreEnvVar(key, preexisting);
   }
 });
@@ -91,9 +67,6 @@ test("stripAmbientClaudeCodeOtelEnv restores an originally-unset var as ABSENT",
     const restore = stripAmbientClaudeCodeOtelEnv();
     restore();
 
-    // The repo rule this pins: assigning `undefined` to a process.env key
-    // stores the STRING "undefined", which would leave the host dirtier than
-    // it started.
     assert.equal(Object.hasOwn(process.env, key), false);
     assert.notEqual(process.env[key], "undefined");
   } finally {
@@ -102,9 +75,6 @@ test("stripAmbientClaudeCodeOtelEnv restores an originally-unset var as ABSENT",
 });
 
 test("a whole-runner timeout is reported as a timeout, not a launch failure", () => {
-  // The exact shape Node produces: spawnSync's timeout sets BOTH an ETIMEDOUT
-  // error and a SIGTERM signal, which is how the old error-first branch
-  // swallowed it.
   const outcome = classifyRunnerOutcome({
     error: { code: "ETIMEDOUT", message: "spawnSync pnpm ETIMEDOUT" },
     signal: "SIGTERM",
@@ -190,11 +160,6 @@ test("a clean run forwards the child's exit status and prints nothing", () => {
   assert.equal(failing.exitCode, 1);
 });
 
-/**
- * Put one `process.env` key back to `priorValue`, removing it entirely when it
- * was originally unset — assigning `undefined` would store the string
- * "undefined" (AGENTS.md → Test Practices).
- */
 function restoreEnvVar(key: string, priorValue: string | undefined): void {
   if (priorValue === undefined) {
     Reflect.deleteProperty(process.env, key);

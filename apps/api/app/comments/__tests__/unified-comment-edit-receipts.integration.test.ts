@@ -40,9 +40,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/search/search-index-service")>();
@@ -59,7 +56,6 @@ vi.mock("@/app/search/search-index-service", async (importOriginal) => {
 import {
   DOCUMENT_THREAD_ANCHOR,
   seedReceiptThread,
-  switchDocumentComments,
 } from "@/__tests__/support/comments/comment-receipt-route.test-fixtures";
 import {
   PUT as react,
@@ -74,12 +70,6 @@ const harness = createReceiptRouteHarness();
 const EMOJI = CommentReactionEmoji.ThumbsUp;
 const REACTION_ROUTE = "/comments/[commentId]/reactions/[emoji]";
 
-/**
- * ISS-12552: an API-key comment edit, delete or reaction
- * records its receipt in the comment command's own transaction. These routes
- * have no catch of their own, so a failed receipt rejects the handler, which
- * `withAnyAuth` answers with 500 in production.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 unified comment edit, delete and reaction receipts",
   () => {
@@ -87,7 +77,6 @@ describe.skipIf(!keys().DATABASE_URL)(
 
     async function seedDocumentComment() {
       const world = await harness.seedWorld();
-      await switchDocumentComments(world.organizationId);
       const documentId = await harness.seedDocument(world, "Commented");
       const { rootCommentId } = await seedReceiptThread(
         world,

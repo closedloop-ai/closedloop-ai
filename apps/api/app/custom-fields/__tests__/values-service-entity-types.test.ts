@@ -1,13 +1,3 @@
-/**
- * ISS-7209 — SESSION and BRANCH as custom-field entity types.
- *
- * DOCUMENT, SESSION and BRANCH all address the same `artifacts` table by id, so
- * the suite drives `artifact.findFirst` against a real three-row table with
- * Prisma's own optional-filter semantics (`where.type === undefined` matches
- * every row). Dropping the type predicate from `verifyEntityExists` therefore
- * turns the cross-type rejections below red while leaving the accept cases
- * green — which is the point of them.
- */
 import {
   afterEach,
   beforeEach,
@@ -74,7 +64,6 @@ type ArtifactRow = {
   subtype: string | null;
 };
 
-/** One artifact of each kind, all in the same org and all reachable by id. */
 const ARTIFACT_TABLE: ArtifactRow[] = [
   {
     id: DOCUMENT_ID,
@@ -109,11 +98,6 @@ type ArtifactWhere = {
   subtype?: string;
 };
 
-/**
- * Applies a `where` the way Prisma does: a key the caller omitted is not a
- * filter. That is what makes a missing type predicate observable here instead
- * of failing every lookup.
- */
 function matchesWhere(row: ArtifactRow, where: ArtifactWhere): boolean {
   return (
     (where.id === undefined || row.id === where.id) &&
@@ -125,12 +109,9 @@ function matchesWhere(row: ArtifactRow, where: ArtifactWhere): boolean {
   );
 }
 
-/** Installs the shared db harness with `artifact.findFirst` backed by the table. */
 function installWithArtifactTable(overrides: Partial<DbMocks> = {}): DbMocks {
   return installDb(mockWithDb, {
     artifactFindFirst: vi.fn(({ where }: { where: ArtifactWhere }) =>
-      // `?? null` because that is what Prisma returns on a miss, and the
-      // service's own `record !== null` check reads it literally.
       Promise.resolve(
         ARTIFACT_TABLE.find((row) => matchesWhere(row, where)) ?? null
       )
@@ -142,11 +123,6 @@ function installWithArtifactTable(overrides: Partial<DbMocks> = {}): DbMocks {
   });
 }
 
-/**
- * Installs a `withDb.tx` double whose cascade scan reads the same artifact
- * table, so which children the cascade covers is decided by the service's own
- * predicate rather than by a canned page.
- */
 function installAttachTxOverTable() {
   const create = vi.fn().mockResolvedValue({
     id: "setting-1",
@@ -200,10 +176,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-// ---------------------------------------------------------------------------
-// Cross-type confusion — the load-bearing guard
-// ---------------------------------------------------------------------------
 
 describe("verifyEntityExists — cross-type artifact confusion", () => {
   const crossTypeCases = [
@@ -273,10 +245,6 @@ describe("verifyEntityExists — cross-type artifact confusion", () => {
   it("scopes a value clear by entityType, so a cross-type clear cannot reach another kind's row", async () => {
     const mocks = installWithArtifactTable();
 
-    // `clearValue` deliberately does NOT call verifyEntityExists — it is a
-    // keyed deleteMany. What protects it is the entityType IN the WHERE, so
-    // that is what this asserts: drop `entityType` from the predicate and a
-    // SESSION-scoped clear would delete the DOCUMENT-typed row sharing the id.
     await customFieldValuesService.clearValue(
       TEST_FIELD_ID,
       CustomFieldEntityType.Session,
@@ -294,10 +262,6 @@ describe("verifyEntityExists — cross-type artifact confusion", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// AC-1 — a field can be attached to and valued on a Session and a Branch
-// ---------------------------------------------------------------------------
 
 describe("custom fields on SESSION and BRANCH entities", () => {
   const entityCases = [
@@ -367,10 +331,6 @@ describe("custom fields on SESSION and BRANCH entities", () => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// AC-3 — the project cascade decision for unparented Sessions/Branches
-// ---------------------------------------------------------------------------
-
 describe("cascadeProjectFieldToChildren — SESSION and BRANCH are excluded", () => {
   it("cascades a project attach to feature documents only, never to a project's sessions or branches", async () => {
     installWithArtifactTable({
@@ -386,8 +346,6 @@ describe("cascadeProjectFieldToChildren — SESSION and BRANCH are excluded", ()
       { customFieldId: TEST_FIELD_ID }
     );
 
-    // The session and the branch in ARTIFACT_TABLE carry this same projectId, so
-    // a cascade that stopped discriminating on artifact type would pick them up.
     expect(cascadedSettings).toEqual([
       expect.objectContaining({
         entityId: DOCUMENT_ID,
@@ -396,11 +354,6 @@ describe("cascadeProjectFieldToChildren — SESSION and BRANCH are excluded", ()
     ]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// FEA-4222 (davetho review cid 3884188153) — a value may only be written for
-// an entity type the field's own definition declares.
-// ---------------------------------------------------------------------------
 
 describe("setValueForEntity — entity applicability", () => {
   it("rejects a Session value for a Document-only field", async () => {
@@ -423,16 +376,10 @@ describe("setValueForEntity — entity applicability", () => {
       )
     ).rejects.toThrow(InvalidFieldValueError);
 
-    // Rejected BEFORE the write, not merely reported after it. A guard that
-    // threw on the way out would still have persisted the inapplicable row,
-    // which is the value that later becomes visible when an admin attaches the
-    // field to Sessions — the whole defect.
     expect(mocks.valueUpsert).not.toHaveBeenCalled();
   });
 
   it("accepts a value for a field that declares this entity type alongside others", async () => {
-    // The positive control: the guard must reject on APPLICABILITY, not on the
-    // field being scoped at all.
     const mocks = installWithArtifactTable({
       customFieldFindFirst: vi.fn().mockResolvedValue(
         buildFieldRow({
@@ -457,10 +404,6 @@ describe("setValueForEntity — entity applicability", () => {
   });
 
   it("accepts a legacy field whose entityTypes was never populated", async () => {
-    // `entityTypes` is `@default([])`, so every field created before entity
-    // scoping existed carries an empty one. Rejecting those would turn this
-    // hardening into a breaking change for Document and Project writes that
-    // work today, so empty reads as "unscoped", not as "applies to nothing".
     const mocks = installWithArtifactTable({
       customFieldFindFirst: vi
         .fn()

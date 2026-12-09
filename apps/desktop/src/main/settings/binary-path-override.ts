@@ -10,20 +10,8 @@ import {
 import type { BinaryPathPatch } from "../ipc/binary-paths-ipc.js";
 import type { SettingsStore } from "./settings-store.js";
 
-/** Leading `~` in a user-entered override path, expanded to the home directory. */
 const LEADING_TILDE = /^~/;
 
-/**
- * Persist a renderer-supplied CLI binary-path override patch and invalidate the
- * caches that memoize a resolved binary.
- *
- * Each non-null value is `~`-expanded, required to be absolute, resolved through
- * `realpath` to its canonical target, and checked for the execute bit BEFORE it
- * is persisted — so a later swap of an intermediate symlink cannot redirect
- * future spawns, and a compromised renderer cannot point current tools at a
- * non-executable or unintended path. Throws (rejecting the whole patch) on the
- * first invalid entry.
- */
 export function applyBinaryPathPatchAndInvalidateCaches(
   settingsStore: SettingsStore,
   patch: BinaryPathPatch
@@ -54,10 +42,6 @@ export function applyBinaryPathPatchAndInvalidateCaches(
   return updated;
 }
 
-/**
- * Canonicalize one override value, or throw a message naming the offending tool.
- * The renderer surfaces the thrown message directly.
- */
 function resolveExecutableOverride(key: string, value: string): string {
   const expanded = value.replace(LEADING_TILDE, os.homedir());
   if (!path.isAbsolute(expanded)) {

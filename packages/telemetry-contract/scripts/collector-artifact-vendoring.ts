@@ -41,21 +41,6 @@ export const CollectorArtifactVendoring = {
 export type CollectorArtifactVendoring =
   (typeof CollectorArtifactVendoring)[keyof typeof CollectorArtifactVendoring];
 
-/**
- * The standing warning each state earns, or `undefined` for the states that are
- * settled and say nothing on a run.
- *
- * Exhaustive by construction: a `Record` keyed on the state union cannot be
- * written without naming every member, so adding a fifth state fails `tsc` here
- * rather than falling through to a silent default. A `Set` of the states that
- * warn would compile unchanged and quietly treat the new one as clean.
- *
- * `pending` and `unknown` get DIFFERENT wording because they are different
- * claims. For `pending` a human established the artifact is not deployed, so
- * saying the processor does nothing in production is a fact. For `unknown`
- * nobody has looked, and asserting the same thing would report an unmeasured
- * value as a measurement — the exact false-confidence this guard exists to stop.
- */
 const STANDING_WARNING: Record<
   CollectorArtifactVendoring,
   ((path: string) => string) | undefined
@@ -96,7 +81,6 @@ const REGISTRY_HINT = `Add it to \`CollectorArtifact\` in scripts/collector-arti
 const DECLARE_HINT = `Declare it in "${LEDGER_FIELD}" in ${CollectorVendoringLedgerPath} as one of: ${VENDORING_VALUES.join(", ")}.`;
 
 export type CollectorArtifactVendoringInput = {
-  /** Every generated file present in `collector/`, as package-relative paths. */
   presentPaths: readonly string[];
   ledgerSource: string;
 };
@@ -113,16 +97,6 @@ export function evaluateCollectorArtifactVendoring(
   return findings;
 }
 
-/**
- * The disk half: the generated set on disk must be exactly the registry.
- *
- * Both directions matter and they catch different regressions. An extra file is
- * a generator that started emitting an artifact nobody registered, so it is
- * unguarded and unvendored while every check stays green — the ISS-9220 shape,
- * one artifact later. A missing file is a rename or deletion, which is the
- * failure mode this repo has shipped more than once: a guard that reads a path
- * nothing writes any more checks nothing and exits 0.
- */
 function diskFindings(
   presentPaths: readonly string[]
 ): CollectorGuardFinding[] {
@@ -141,15 +115,6 @@ function diskFindings(
   );
 }
 
-/**
- * The ledger half, diffed against every path the ledger MENTIONS rather than
- * every path it declares validly.
- *
- * An artifact declared with an unrecognized state is already reported by the
- * parser. Diffing against the valid-only map would report it a second time as
- * undeclared, which is false — it IS declared, just wrongly — and sends the
- * reader to add an entry that already exists.
- */
 function ledgerFindings(
   mentionedPaths: ReadonlySet<string>
 ): CollectorGuardFinding[] {
@@ -167,9 +132,7 @@ function ledgerFindings(
 }
 
 type ParsedArtifactVendoring = {
-  /** Only the entries carrying a recognized state. */
   declared: ReadonlyMap<string, CollectorArtifactVendoring>;
-  /** Every key the ledger names, valid state or not. */
   mentionedPaths: ReadonlySet<string>;
 };
 
@@ -221,15 +184,6 @@ function isVendoringState(value: unknown): value is CollectorArtifactVendoring {
   return VENDORING_VALUES.includes(value as CollectorArtifactVendoring);
 }
 
-/**
- * The standing warnings, which are the point rather than decoration.
- *
- * A `pending` or `unknown` artifact silences the failing finding by design, so
- * without a line on every run the guard's output for "everything vendored" and
- * "the identity transform has been dark for ten weeks" would be identical —
- * which is exactly the pre-ISS-9221 silence with a JSON key added to it. A diff
- * is read once; an artifact can sit undeployed for months.
- */
 export function collectorArtifactVendoringWarnings(
   ledgerSource: string
 ): string[] {
@@ -246,15 +200,6 @@ export function collectorArtifactVendoringWarnings(
     });
 }
 
-/**
- * One artifact's declared state, or `undefined` when the ledger does not name it
- * or names it with a value outside the union.
- *
- * Parse findings are discarded rather than surfaced: every one of them is
- * already reported by `evaluateCollectorArtifactVendoring` on the same run, and
- * repeating them here would be the same double-report `ledgerFindings` exists to
- * avoid.
- */
 export function declaredArtifactVendoring(
   ledgerSource: string,
   artifact: CollectorArtifact
@@ -262,15 +207,6 @@ export function declaredArtifactVendoring(
   return parseArtifactVendoring(ledgerSource, [])?.declared.get(artifact);
 }
 
-/**
- * Whether the artifact dimension is readable at all.
- *
- * `declaredArtifactVendoring` returns `undefined` both for an artifact the
- * ledger does not name and for one it cannot name because the whole field is
- * malformed. A caller resolving a subject against this dimension needs the two
- * apart: the second is already reported here, so treating it as "not declared"
- * would blame the caller's own entry for a defect one field over.
- */
 export function artifactVendoringDeclared(ledgerSource: string): boolean {
   return parseArtifactVendoring(ledgerSource, []) !== undefined;
 }
@@ -281,14 +217,6 @@ export function isRegisteredArtifact(
   return (REGISTRY_PATHS as readonly string[]).includes(value);
 }
 
-/**
- * The remediation line, with the destination resolved for THIS artifact.
- *
- * The warnings iterate every validly-stated ledger entry, which includes one
- * naming a path no generator emits — already reported as stale by
- * `ledgerFindings`, so the hint says that rather than inventing a destination
- * for a file that does not exist.
- */
 function vendorHint(path: string): string {
   const target = isRegisteredArtifact(path)
     ? VENDOR_TARGET[path]

@@ -5,46 +5,11 @@ import { evaluateServerFeatureFlagForDistinctId } from "@/lib/feature-flags/serv
 import type { GrantSuppression } from "@/lib/feature-flags/server-feature-flag-suppression";
 import type { RegisteredServerFeatureFlag } from "@/lib/feature-flags/server-feature-flags";
 
-/**
- * Request principal for a server-side, per-user feature-flag check. The Clerk
- * user id is the principal's PostHog distinct id; the internal user id is
- * carried only so a principal that has no Clerk id still resolves something.
- */
 export type FeatureFlagIdentity = {
   userId: string;
   clerkUserId?: string | null;
 };
 
-/**
- * The PostHog distinct id(s) a rollout is evaluated against for a request
- * principal: the Clerk user id when the principal has one, and the internal
- * user id ONLY as a fallback for a principal that does not (an API key whose
- * owner carries no `clerkId`), which would otherwise resolve no flags at all.
- *
- * ISS-8196: this used to return BOTH ids and the evaluator ORed their verdicts.
- * The browser identifies PostHog with the Clerk id alone
- * (`packages/analytics/hooks/use-identify-user.ts`), so on a PERCENTAGE rollout
- * — which buckets on a hash of the distinct id — the second id was an
- * independent second draw: a user bucketed OUT on the Clerk id, and therefore
- * seeing the feature off everywhere the browser renders it, could still be
- * bucketed IN on the internal id and get a server-side `true`. Two reviewers
- * raised it independently on PR #5989.
- *
- * The docstring this replaces justified the OR with "a rollout may be targeted
- * at either distinct-id namespace". The internal namespace is not targetable:
- * every `identify` call in the repo — the browser hook above and the Clerk
- * webhook handlers in `apps/api/app/webhooks/auth/auth-hooks.ts`, which pass
- * the Clerk `UserJSON.id` — establishes the CLERK id. PostHog therefore holds
- * no person, no properties and no cohort membership under an internal user id,
- * so a property- or cohort-based release condition can only ever match the
- * Clerk id, and a percentage rollout matches an internal id by coin flip rather
- * than by intent.
- *
- * Returns a list rather than one id because the empty case is real (a principal
- * carrying neither id resolves nothing, and the caller must not evaluate) and
- * because it keeps the per-id failure isolation in
- * {@link evaluateFeatureFlagForAnyIdentity} intact.
- */
 export function resolveDistinctIdsForIdentity(
   identity: FeatureFlagIdentity
 ): string[] {
@@ -114,14 +79,6 @@ export async function evaluateFeatureFlagForAnyIdentity(
 ): Promise<boolean | null> {
   let evaluated = false;
   for (const distinctId of resolveDistinctIdsForIdentity(identity)) {
-    // ISS-8196: the resolver now yields AT MOST ONE id, so this runs zero or
-    // one times and the loop exists only to make the no-id principal fall
-    // through to the `null` below. The per-id try/catch shape is ISS-4556's and
-    // is kept rather than hoisted: a catch around the loop would report
-    // UNAVAILABLE for a definite answer PostHog had already given, and
-    // UNAVAILABLE tells a memoizing caller to HOLD its previous decision — so a
-    // viewer whose flag was genuinely just turned OFF would keep being served
-    // the stale ON.
     let result: boolean | null = null;
     try {
       result = await evaluateServerFeatureFlagForDistinctId(
@@ -139,8 +96,6 @@ export async function evaluateFeatureFlagForAnyIdentity(
     if (result === true) {
       return true;
     }
-    // `null` means no analytics client answered for this id; only a real
-    // `false` counts as an evaluation that came back negative.
     evaluated = evaluated || result !== null;
   }
   return evaluated ? false : null;
@@ -172,8 +127,6 @@ export async function getAllFeatureFlagsForAnyIdentity(
   logKey: string
 ): Promise<Record<string, boolean> | null> {
   const distinctIds = resolveDistinctIdsForIdentity(identity);
-  // `allSettled` keeps the per-id isolation the per-key sibling's try/catch
-  // exists for: one id's rejection cannot discard another's answer.
   const settled = await Promise.allSettled(
     distinctIds.map((distinctId) => getAllFeatureFlagsForDistinctId(distinctId))
   );
@@ -184,9 +137,6 @@ export async function getAllFeatureFlagsForAnyIdentity(
   for (const [index, outcome] of settled.entries()) {
     if (outcome.status === "rejected") {
       log.warn(logKey, {
-        // WHICH namespace failed, never the id itself: the value is a Clerk or
-        // internal user id, and nothing here needs a user identifier to fail
-        // closed. The per-key sibling above logs no identifier either.
         distinctIdKind: distinctIdKindOf(distinctIds[index], identity),
         error: parseError(outcome.reason),
       });
@@ -204,10 +154,6 @@ export async function getAllFeatureFlagsForAnyIdentity(
   return answered ? { ...merged } : null;
 }
 
-/**
- * Which PostHog distinct-id namespace a flag-read failure was for, as logged by
- * {@link getAllFeatureFlagsForAnyIdentity}.
- */
 export const DistinctIdKind = {
   Clerk: "clerk",
   Internal: "internal",
@@ -215,13 +161,6 @@ export const DistinctIdKind = {
 export type DistinctIdKind =
   (typeof DistinctIdKind)[keyof typeof DistinctIdKind];
 
-/**
- * ISS-8196: this replaced a positional `distinctIdIndex`, which named the
- * namespace only while {@link resolveDistinctIdsForIdentity} always returned
- * clerk-then-internal. That resolver now yields at most ONE id whose namespace
- * depends on whether the principal carries a Clerk id, so the index became a
- * constant `0` identifying nothing.
- */
 function distinctIdKindOf(
   distinctId: string | undefined,
   identity: FeatureFlagIdentity

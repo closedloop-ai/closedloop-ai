@@ -1,8 +1,3 @@
-/**
- * The fixture connection's resolution rule, which is what keeps the ISS-5978
- * two-role split OPT-IN: with no `MIGRATE_DATABASE_URL` every fixture in the
- * tier must land on exactly the connection it used before this module existed.
- */
 import type { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,9 +9,6 @@ import {
   withRolledBackFixtureTransaction,
 } from "@/__tests__/utils/fixture-db";
 
-// `pg` is stubbed rather than reached: the contract under test here is the
-// statement ORDER the helper issues, which a real connection would not make
-// any easier to observe.
 const pgStub = vi.hoisted(() => ({
   queries: [] as string[],
   failOn: null as string | null,
@@ -42,8 +34,6 @@ vi.mock("pg", () => ({
 const RUNTIME_URL = "postgresql://runtime@localhost:5432/app";
 const MIGRATOR_URL = "postgresql://migrator@localhost:5432/app";
 const AUDIT_LEDGER_PURPOSE = "the audit-ledger fixture";
-// `ProcessEnv` requires `NODE_ENV` once `next typegen` has run, and this suite
-// builds its environments as literals rather than mutating `process.env`.
 const BASE_ENV = { NODE_ENV: "test" } as const;
 const AUDIT_LEDGER_PURPOSE_RE = /the audit-ledger fixture/;
 const SAME_HOST_AND_DATABASE_RE = /same host and database/;
@@ -86,9 +76,6 @@ describe("fixtureDatabaseUrl", () => {
   });
 
   it("reads a blank migrator connection as unset, not as a connection", () => {
-    // The `||`/`??` distinction, and the reason it is `||`: a `.env` file
-    // carrying `MIGRATE_DATABASE_URL=` must behave like a commented-out line,
-    // not send every fixture at the empty string.
     expect(
       fixtureDatabaseUrl({
         ...BASE_ENV,
@@ -122,8 +109,6 @@ describe("requireFixtureDatabaseUrl", () => {
 
 describe("requireFixtureDatabaseUrl cluster guard", () => {
   it("refuses a migrator connection on a different host", () => {
-    // The destructive half of what this connection carries — TRUNCATE, DROP
-    // INDEX, VACUUM FULL — is why a typo here is refused rather than connected.
     expect(() =>
       requireFixtureDatabaseUrl("a fixture", {
         ...BASE_ENV,
@@ -163,9 +148,6 @@ describe("requireFixtureDatabaseUrl cluster guard", () => {
   });
 
   it("accepts a pair that spells the default port on only one side", () => {
-    // `pg` dials 5432 for both spellings, so these name one backend. Compared
-    // as `URL.host` they do not match, and the whole tier would be refused
-    // before it started over a difference that does not exist.
     expect(
       requireFixtureDatabaseUrl("a fixture", {
         ...BASE_ENV,
@@ -204,10 +186,6 @@ describe("analyzeOnSeedingConnection", () => {
   });
 
   it("refuses, naming the unowned table, instead of letting Postgres skip it", async () => {
-    // TWO tables with only one unowned: a check that asked about the set as a
-    // whole would pass this case. Under the ISS-5978 split Postgres reports the
-    // skipped ANALYZE as a success, so nothing downstream can fail on it and
-    // the guard goes on costing its plan from whatever statistics were there.
     const calls: QueryCall[] = [];
 
     await expect(
@@ -244,8 +222,6 @@ describe("asFixtureRawClient", () => {
   });
 
   it("reports a statement that affects no rows as 0, never as null", async () => {
-    // `ANALYZE` and every other utility statement come back with a null
-    // `rowCount`, and the Prisma surface this stands in for is typed `number`.
     const client = asFixtureRawClient(
       fakeClient({ rows: [], rowCount: null }, [])
     );
@@ -264,8 +240,6 @@ describe("withRolledBackFixtureTransaction", () => {
     vi.stubEnv("MIGRATE_DATABASE_URL", MIGRATOR_URL);
   });
 
-  // Unconditional, so a throwing case cannot leak a stubbed connection string
-  // into every later file this worker runs.
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -289,9 +263,6 @@ describe("withRolledBackFixtureTransaction", () => {
   });
 
   it("keeps the body's error when the ROLLBACK also fails", async () => {
-    // The body's error is the 42501 this module exists to surface; an aborted
-    // transaction is also the likeliest reason the ROLLBACK is unhappy, so
-    // letting it win would report the symptom and discard the diagnosis.
     pgStub.failOn = "ROLLBACK";
 
     await expect(
@@ -302,8 +273,6 @@ describe("withRolledBackFixtureTransaction", () => {
   });
 
   it("raises a failing ROLLBACK when the body succeeded", async () => {
-    // Nothing else would say the dropped index is still dropped, and the
-    // integration tier shares one database with every later suite.
     pgStub.failOn = "ROLLBACK";
 
     await expect(
@@ -314,10 +283,6 @@ describe("withRolledBackFixtureTransaction", () => {
   });
 });
 
-/**
- * A raw client whose ownership probe answers with `unowned`, recording every
- * statement so a test can assert that the ANALYZEs were NOT issued.
- */
 function probeClient(
   unowned: { tableName: string }[],
   calls: QueryCall[]

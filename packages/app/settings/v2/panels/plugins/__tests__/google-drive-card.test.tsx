@@ -108,7 +108,6 @@ describe("GoogleDriveCard", () => {
     render(<GoogleDriveCard />);
 
     expect(screen.getByText("Not connected")).toBeInTheDocument();
-    // Pinned as a literal: this is the API route the browser is sent to.
     expect(
       screen.getByRole("link", { name: CONNECT_GOOGLE_LINK_NAME })
     ).toHaveAttribute("href", "/api/integrations/google");

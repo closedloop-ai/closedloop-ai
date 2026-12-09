@@ -3,17 +3,12 @@ import type { RepositoryDefaultSource } from "@repo/api/src/types/repository-def
 import { type TransactionClient, withDb } from "@repo/database";
 import type { RepositoryInput } from "@/app/integrations/github/service/repository-sync";
 
-/** Durable authority targets that consume webhook deliveries independently. */
 export const RepositoryDefaultObservationTargetKind = {
   GitHubInstallationRepository: "github_installation_repository",
   PublicRepository: "public_repository",
   PullRequestDetail: "pull_request_detail",
 } as const;
 
-/**
- * Claims one exact webhook delivery for one authority target. Callers must run
- * this in the same transaction as the corresponding authority mutation.
- */
 export async function claimRepositoryDefaultObservationReceipt(
   tx: {
     repositoryDefaultObservationReceipt: Pick<
@@ -37,11 +32,6 @@ export async function claimRepositoryDefaultObservationReceipt(
   return result.count === 1;
 }
 
-/**
- * Retain only installation-repository webhook observations whose delivery was
- * newly claimed. Unclaimed installations keep legacy metadata writes but omit
- * authority until an organization-scoped receipt can be recorded safely.
- */
 export async function filterUnclaimedRepositoryWebhookObservations(
   tx: Pick<
     TransactionClient,
@@ -140,21 +130,8 @@ function repositoryReceiptClaimKey(
   return `${targetId}\0${source}\0${observationKey}`;
 }
 
-/**
- * ISS-12780: how long a receipt is kept. GitHub redelivers a webhook delivery
- * only within 3 days of it ("You can redeliver webhook deliveries that occurred
- * in the past 3 days", docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks,
- * read 2026-10-20), and every receipt is claimed while its delivery is being
- * handled, so `createdAt` is never earlier than the delivery it records.
- * Unverified: whether a redelivery can itself be redelivered for another 3
- * days. A redelivery keeps the original GUID, so its duplicate claim leaves
- * `createdAt` at the first attempt, and a chain of redeliveries could outlive
- * the receipt. ISS-12841 tracks confirming that or refreshing the window on a
- * duplicate claim.
- */
 export const REPOSITORY_DEFAULT_OBSERVATION_RECEIPT_RETENTION_MS = 259_200_000;
 
-/** Deletes receipts older than the retention window, for the daily cron. */
 export async function sweepExpiredRepositoryDefaultObservationReceipts(
   now: number = Date.now()
 ): Promise<{ deleted: number; cutoff: string }> {

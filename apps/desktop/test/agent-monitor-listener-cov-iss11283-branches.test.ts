@@ -1,12 +1,3 @@
-/**
- * @file ISS-11283 branch coverage for agent-monitor/agent-monitor-listener.ts
- * paths the existing suites never exercise: the default-port fallback, the
- * getUrl()/start()/stop() idempotency guards, the unmatched-route 404, the
- * Session Mesh origin/CSRF rejection, the `data` field omitted from either
- * hook envelope, the Session Mesh "unavailable" skip and provider-hint guard,
- * and both failure-callback ternaries (Error vs non-Error thrown/rejected
- * values) on the Claude hook route and the Session Mesh route.
- */
 import assert from "node:assert/strict";
 import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +9,6 @@ import type { HookData } from "../src/main/dashboard/agent-dashboard-db-types.js
 import { AGENT_MONITOR_PORT } from "../src/shared/contracts.js";
 
 const GENERIC_BIND_ERROR_PREFIX = "Agent hook listener error: ";
-// The listener's private HOST constant; not exported by the module.
 const LISTENER_HOST = "127.0.0.1";
 
 type HttpResult = { status: number; body: unknown };
@@ -113,9 +103,6 @@ describe("AgentHookListener: port defaulting and idempotent start/stop", () => {
   });
 
   it("listens on AGENT_MONITOR_PORT when no port override is given", async () => {
-    // listen() is stubbed so the real 4820 is never bound (see
-    // loopback-port-isolation.test.ts). The stub never binds, so address() is
-    // null and getUrl() falls back to the configured port.
     const listenArgs = stubListen((server) => {
       queueMicrotask(() => server.emit("listening"));
     });
@@ -453,9 +440,6 @@ describe("AgentHookListener: Session Mesh route branches", () => {
   });
 });
 
-/** Replaces the next http.createServer() with a real, never-bound server whose
- *  listen() records its (port, host) and runs `onListen` instead of binding.
- *  Returns the recorded listen arguments. */
 function stubListen(
   onListen: (server: http.Server) => void
 ): [unknown, unknown][] {

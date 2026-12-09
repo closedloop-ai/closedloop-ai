@@ -9,9 +9,6 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { CommandSeparator } from "cmdk";
 
-/**
- * Fast, composable, unstyled command menu for React.
- */
 const meta = {
   title: "Primitives v1.0/Inputs/Command",
   component: Command,
@@ -48,7 +45,4 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the command.
- */
 export const Default: Story = {};

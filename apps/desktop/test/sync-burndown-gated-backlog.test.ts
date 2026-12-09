@@ -1,26 +1,3 @@
-/**
- * @file sync-burndown-gated-backlog.test.ts
- * @description ISS-8768 — a lane whose gate is SHUT while the machine is
- * consented to deliver must be reported, and the backlog it is sitting on must
- * be counted honestly while it sits there.
- *
- * The two halves are one defect, which is why they are one file. On the install
- * that prompted this, cloud ingest was dark for three weeks while
- * `dataSyncLevel` said `full`: the invocation lane held 3,031 `pending` rows at
- * `attempt_count = 0` with `last_error = NULL`, and BOTH existing stall
- * detectors are blind to that by construction — `detectCursorStall` needs work
- * completed > 0, and `detectNoProgressStall` needs the lane RUNNING. Nothing had
- * failed, so nothing spoke.
- *
- * Closing only the detector half would have shipped a false green: with no
- * compute target the burn-down's own invocation read returned all-zeros, so the
- * new detector would have been measuring a fabricated `0` and could never have
- * fired on the very install it was written for.
- *
- * A new file rather than an addition to `sync-burndown-store.test.ts` (1,004
- * lines) or `sync-burndown-reporter-stalls.test.ts`, per the ISS-7401 split
- * precedent and the 1,000-line ceiling.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -47,10 +24,6 @@ const COMPONENT_SOURCE_KEY = "agent_components:v3:ct-1";
 const SAMPLE_NOW = "2026-08-06T12:00:00.000Z";
 const GATE_SHUT_RE = /LANE GATE SHUT/;
 
-/**
- * The unpaired shape: `invocationSourceKey` null because no compute target has
- * ever been negotiated. Everything else is a normally-configured machine.
- */
 function unpairedBurndownQuery() {
   return {
     sessionSourceKey: SESSION_SOURCE_KEY,
@@ -81,15 +54,11 @@ test("ISS-8768: an unpaired machine reports the template backlog it owes, not ze
       assert.ok(readSyncBurndown, "the sync source exposes the burn-down read");
       const sample = await readSyncBurndown(unpairedBurndownQuery());
 
-      // The whole point: before this, a null delivery key short-circuited to
-      // all-zeros and this read answered `0` on a real backlog.
       assert.equal(
         sample.invocationOutbox.pendingTemplateSessions,
         owedSessions,
         `an unpaired machine owes its WHOLE template backlog (${owedSessions}), and reporting 0 is what hid three weeks of undelivered work`
       );
-      // Delivery-scoped counts stay honestly zero: nothing has been promoted,
-      // which is a different fact from "nothing is owed".
       assert.equal(
         sample.invocationOutbox.pending,
         0,
@@ -115,8 +84,6 @@ test("ISS-8768: a paired-but-OFFLINE machine does not report an inflated backlog
       for (let index = 0; index < 7; index += 1) {
         await seedOwedTemplateSession(db, `tmpl-${index}`);
       }
-      // The distinguishing fact: this machine HAS promoted before, so a null
-      // delivery key here means offline, not unpaired.
       await db.run(
         `INSERT INTO agent_component_invocation_sync_cursors
            (source_key, external_session_id, external_generation_id,
@@ -132,17 +99,11 @@ test("ISS-8768: a paired-but-OFFLINE machine does not report an inflated backlog
       assert.ok(readSyncBurndown, "the sync source exposes the burn-down read");
       const sample = await readSyncBurndown(unpairedBurndownQuery());
 
-      // Without the real delivery key the probe cannot evaluate its
-      // already-delivered half, so counting would report every template session
-      // as owed — a fabricated number in the other direction, and one that would
-      // page a healthy machine over a three-minute connectivity blip.
       assert.equal(
         sample.invocationOutbox.pendingTemplateSessions,
         0,
         "an offline machine's backlog is not computable without its target, and a guess would page on a blip"
       );
-      // ISS-10082: and the zeros say so. This is the branch that shares its null
-      // key with the never-promoted one above and differs on everything else.
       assert.equal(
         sample.invocationOutbox.remainderBasis,
         SyncLaneRemainderBasis.Unqueried,
@@ -169,9 +130,6 @@ test("ISS-8768 (davetho review): a never-paired identity's backlog is not suppre
       for (let index = 0; index < owedSessions; index += 1) {
         await seedOwedTemplateSession(db, `tmpl-${index}`);
       }
-      // Account A previously signed into THIS machine, paired to `ct-A`, and
-      // promoted — leaving a durable cursor row behind that survives the
-      // account switch.
       await db.run(
         `INSERT INTO agent_component_invocation_sync_cursors
            (source_key, external_session_id, external_generation_id,
@@ -185,9 +143,6 @@ test("ISS-8768 (davetho review): a never-paired identity's backlog is not suppre
 
       const readSyncBurndown = db.syncSource.readSyncBurndown;
       assert.ok(readSyncBurndown, "the sync source exposes the burn-down read");
-      // Account B is signed in now, consented, offline, and has NEVER paired to
-      // any target of its own — `sessionSourceKey` null is the identity-bound
-      // signal for that, distinct from account A's leftover cursor.
       const sample = await readSyncBurndown({
         ...unpairedBurndownQuery(),
         sessionSourceKey: null,
@@ -206,13 +161,6 @@ test("ISS-8768 (davetho review): a never-paired identity's backlog is not suppre
   }
 });
 
-/**
- * ISS-10082. The store's OWN derivation, pinned against real SQLite — without
- * this, replacing every `SyncLaneRemainderBasis.Unqueried` in
- * `sync-burndown-store.ts` with `Counted` leaves the whole suite green: the
- * reporter cases hand-set the field on a fake store, and the case above asserts
- * only the `Counted` branch.
- */
 test("ISS-10082: the store labels every short-circuited lane read as unqueried", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss10082-unqueried-"));
   try {
@@ -240,9 +188,6 @@ test("ISS-10082: the store labels every short-circuited lane read as unqueried",
         SyncLaneRemainderBasis.Unqueried,
         "`readComponentInventoryCounts` returns before touching the cursor row"
       );
-      // The counter-case in the same read, so this cannot pass by labelling
-      // everything unqueried: the transcript ledger is target-independent and
-      // genuinely measures on the very same sample.
       assert.equal(
         sample.transcript.unmeasuredRows,
         0,
@@ -267,15 +212,7 @@ test("ISS-10082: the store labels every short-circuited lane read as unqueried",
   }
 });
 
-/**
- * The reporter half. `detectGatedBacklogStall` is unit-tested as a pure function
- * next door in `sync-burndown-contract.test.ts`; the consecutive-sample tally,
- * the per-episode latch, the consent discriminator, and the `onLaneStall`
- * emission all live HERE — without these cases, deleting `maybeWarnGatedBacklog`
- * outright would leave the whole suite green.
- */
 describe("SyncBurndownReporter — gate-shut backlog (ISS-8768)", () => {
-  /** A consented machine whose session lane is gated off with work owed. */
   function gatedSessionSample() {
     const sample = emptySample();
     sample.sessionOutbox = {
@@ -347,21 +284,12 @@ describe("SyncBurndownReporter — gate-shut backlog (ISS-8768)", () => {
     assert.doesNotMatch(messages(harness.lines), GATE_SHUT_RE);
   });
 
-  /**
-   * The lanes do not share ONE consent axis, and a machine-wide predicate is
-   * wrong rather than merely coarse. `metadata` tier permits session metadata
-   * while deliberately keeping transcripts local, so answering the transcript
-   * lane from the session-metadata tier pages a metadata-tier user for the
-   * configuration they chose — the exact noise the consent check exists to
-   * prevent. Caught in review; this pins it.
-   */
   it("does not page a metadata-tier machine for its deliberately-local transcripts", async () => {
     const sample = gatedSessionSample();
     sample.transcript.inFlightFiles = 12;
     const harness = buildHarness({
       sample,
       running: false,
-      // Exactly what `laneDeliveryConsented` computes on `metadata` tier.
       consentedLanes: (lane) => lane !== SyncLaneId.TranscriptArchive,
     });
     harness.reporter.start();
@@ -412,15 +340,6 @@ describe("SyncBurndownReporter — gate-shut backlog (ISS-8768)", () => {
     );
   });
 
-  /**
-   * ISS-8768 (marisolashgrove review): a component lane's `rowsRemaining` is
-   * `null` whenever it has no compute target to probe against — the flapping
-   * case, not evidence the outage cleared. `maybeWarnNoProgress` already keeps
-   * an exempted sample from clearing its episode latch; `maybeWarnGatedBacklog`
-   * used to clear both on ANY non-gated-looking sample, including this one,
-   * which re-armed the latch mid-outage and paged again for a backlog that
-   * never actually recovered.
-   */
   function gatedComponentSample(rowsRemaining: number | null) {
     const sample = emptySample();
     sample.componentInventory = {
@@ -456,14 +375,9 @@ describe("SyncBurndownReporter — gate-shut backlog (ISS-8768)", () => {
       "the first episode crosses the threshold and reports"
     );
 
-    // A flap: the compute target the component probe needs is briefly gone, so
-    // the backlog is UNMEASURABLE this sample — the lane is still gated and
-    // still consented, nothing about this sample says the outage ended.
     harness.setSample(gatedComponentSample(null));
     await harness.reporter.sampleOnce();
 
-    // The outage never actually cleared. Once the backlog is measurable again
-    // it re-crosses the sample threshold, but this is the SAME unbroken episode.
     harness.setSample(gatedComponentSample(412));
     for (let pass = 0; pass < 3; pass += 1) {
       await harness.reporter.sampleOnce();
@@ -477,23 +391,11 @@ describe("SyncBurndownReporter — gate-shut backlog (ISS-8768)", () => {
     );
   });
 
-  /**
-   * ISS-8768 (marisolashgrove review, operator decision): `NeverStarted` is
-   * PERMANENT for an unpaired machine, so unlike the no-progress sibling
-   * (which requires `Draining` and stops logging on its own once the lane
-   * either drains or leaves that state), this WARN log would otherwise repeat
-   * every sample forever. It must throttle to the first occurrence plus an
-   * hourly cadence, and the monitored `onLaneStall` alert (already deduped
-   * per episode) must be unaffected.
-   */
   it("throttles the recurring gate-shut WARN log to hourly after the first occurrence", async () => {
     const harness = buildHarness({
       sample: gatedSessionSample(),
       running: false,
       consented: true,
-      // 3 samples per throttle window (3,600,000ms / 1,200,000ms), so the
-      // test observes the throttle in a handful of passes instead of the
-      // 60+ the real 60s default would need.
       intervalMs: 20 * 60 * 1000,
     });
     harness.reporter.start();
@@ -519,21 +421,6 @@ describe("SyncBurndownReporter — gate-shut backlog (ISS-8768)", () => {
   });
 });
 
-/**
- * ISS-10082. The join neither half of this file made before: the REAL store's
- * never-promoted sample, carried through the REAL reporter, to the alert.
- *
- * Both designs rejected for ISS-10082 gated the remainder on
- * `deadLetteredBasis === Unmeasured`, which is set from the source key and is
- * therefore true for BOTH of `readInvocationCounts`' null-key branches. The
- * never-promoted branch is not a placeholder — it runs the bounded template
- * probe above — so gating on that field nulls a measured backlog and makes
- * `detectGatedBacklogStall` unable to fire, retiring the very alert this file
- * exists for. Neither existing half could see it: the store cases stop at the
- * counts, and the reporter cases stub the counts through a harness that lets a
- * suite set the source key and the template count independently, so the coupling
- * the real store enforces was never exercised. This case is that coupling.
- */
 test("ISS-10082: a never-promoted install's REAL backlog still raises the gate-shut alert", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss10082-never-promoted-"));
   try {
@@ -551,8 +438,6 @@ test("ISS-10082: a never-promoted install's REAL backlog still raises the gate-s
       assert.ok(readSyncBurndown, "the sync source exposes the burn-down read");
       const sample = await readSyncBurndown(unpairedBurndownQuery());
 
-      // The store's own answer, which no reporter-side derivation can reach: it
-      // queried, so the remainder beside it is a count and not a placeholder.
       assert.equal(
         sample.invocationOutbox.remainderBasis,
         SyncLaneRemainderBasis.Counted,
@@ -564,9 +449,6 @@ test("ISS-10082: a never-promoted install's REAL backlog still raises the gate-s
         running: false,
         consented: true,
       });
-      // The same null delivery key the store just read under. It drives
-      // `deadLetteredBasisFor` to `Unmeasured` — true of the dead letters, and
-      // NOT a statement about the remainder the probe counted.
       harness.setSourceKeys({ invocation: null });
       harness.reporter.start();
       for (let pass = 0; pass < 4; pass += 1) {

@@ -1,24 +1,3 @@
-/**
- * @file sync-source-pr-correlation-lifecycle.test.ts
- * @description FEA-4379 — a `created` session→PR link minted by the commit-SHA
- * correlation maintenance pass (`method='commit_sha_correlation'`) carries a
- * boot-time `observed_at`, NOT a real PR-raised instant. The sync source must
- * therefore stamp the PrRaised lifecycle event with the canonical GitHub open
- * time (`pull_requests.opened_at`) when known, and emit NO instant when it is
- * unknown — never Desktop wall-clock time. Genuine transcript-derived PR links
- * keep their real tool-use `observed_at`.
- *
- * ISS-11106 adds the third case: the projection's correlated aggregate over
- * `pull_requests.opened_at` must pick the earliest INSTANT, not the lowest BYTES.
- * `pull_requests` holds one row per (harness, session, pr_url), so one PR can
- * carry several rows, and the column is TEXT with no live writer left in this
- * repo — PLN-1535 deleted the GitHub enrichment lane that wrote it, so an
- * installed DB holds whatever some earlier release stored and nothing constrains
- * its width.
- *
- * Drives the real SQLite → `loadSyncedSessions` boundary, mirroring
- * sync-source-commit-refs.test.ts.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -33,37 +12,17 @@ const REPO = "acme/repo";
 const BOOT_TIME = "2026-07-28T09:00:00.000Z";
 const PR_OPENED_AT = "2026-07-01T08:15:00.000Z";
 
-// ISS-11106: two stored forms of the SAME half-second window, chosen so LEXICAL
-// and TEMPORAL order DISAGREE. `Z` is 0x5A and `.` is 0x2E, so byte-wise
-// `…08:15:00.500Z` sorts BELOW `…08:15:00Z` — a bare `MIN(pr.opened_at)` returns
-// the fractional one, which is the LATER instant by 500ms. A fixture whose two
-// orderings agreed would pass either implementation and prove nothing.
 const PR_OPENED_AT_WHOLE_SECOND = "2026-07-01T08:15:00Z";
 const PR_OPENED_AT_HALF_SECOND_LATER = "2026-07-01T08:15:00.500Z";
-// What the whole-second form canonicalizes to, and therefore the earliest
-// instant the ranked aggregate must name.
 const PR_OPENED_AT_EARLIEST_CANONICAL = "2026-07-01T08:15:00.000Z";
 
-// A form `canonicalizeHealableTimestampSql` deliberately declines: the SQLite
-// space separator matches neither its T-form glob nor its exact-10-character
-// date-only glob, so its canonical arm is NULL. It is also the byte-wise
-// earliest of the three, which is what makes it the fold's proof — the
-// all-or-nothing fold must drop the WHOLE group to the raw column and return
-// this value verbatim. Ranking on the canonical key alone would DROP this row
-// from the aggregate and name a later instant than even the byte-wise MIN.
 const PR_OPENED_AT_UNCANONICALIZABLE = "2026-06-22 10:00:00";
 
-// A BLANK stored value, which is ABSENT rather than un-canonicalizable. Without
-// the `NULLIF(TRIM(...), '')` normalization it is counted as present but never
-// canonicalizes, so it drops the whole group to the raw arm AND then wins the
-// byte-wise MIN (the empty string sorts below everything under BINARY
-// collation) — discarding a real measured instant from the sibling row.
 const PR_OPENED_AT_BLANK = "   ";
 
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -83,8 +42,6 @@ async function seedCorrelatedPrLink(
     REPO,
     opts.prNumber
   );
-  // The correlation-minted link: observed_at is the maintenance pass's boot-time
-  // wall clock, NOT a real raise instant.
   await db.run(
     `INSERT INTO session_artifact_links
        (id, session_id, artifact_id, relation, method, evidence, extractor_version, observed_at, created_at)
@@ -96,8 +53,6 @@ async function seedCorrelatedPrLink(
     BOOT_TIME,
     BOOT_TIME
   );
-  // The canonical PR-opened instant lives on pull_requests.opened_at, which the
-  // projection joins as pr_opened_at. Absent when openedAt is null.
   if (opts.openedAt !== null) {
     await db.run(
       `INSERT INTO pull_requests
@@ -114,7 +69,6 @@ async function seedCorrelatedPrLink(
   }
 }
 
-/** A SECOND `pull_requests` row for the same PR, as a different session's read. */
 async function seedExtraPullRequestRow(
   db: DbRun,
   opts: { sessionId: string; prNumber: number; openedAt: string }
@@ -250,7 +204,6 @@ test("ISS-11106: pr_opened_at names the EARLIEST instant across mixed-width stor
         prNumber: 103,
         openedAt: PR_OPENED_AT_WHOLE_SECOND,
       });
-      // A second row for the SAME PR, 500ms LATER but LOWER byte-wise.
       await seedExtraPullRequestRow(db, {
         sessionId: "s3-other",
         prNumber: 103,

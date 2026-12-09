@@ -36,11 +36,6 @@ describe("collectLegacyAgentTurnUnits (ISS-9864 — the cloud fallback's row set
   });
 
   it("promotes a HEADLESS session's human prompts to agent units (FEA-2641)", () => {
-    // The disjunct the cloud's `agentLegacyMessageRowsSql` carries: on a
-    // headless session the injected `human` prompts are programmatic and land
-    // in the Agent half, because `collectHumanTurnUnits` suppresses them on the
-    // human side. Drop it and those rows leave the grid entirely.
-    // A `tool` or `system` row is promoted by NOTHING: only the human role is.
     const messages = [
       HUMAN(ISO(1)),
       ASSISTANT(ISO(2)),
@@ -57,8 +52,6 @@ describe("collectLegacyAgentTurnUnits (ISS-9864 — the cloud fallback's row set
   });
 
   it("skips a numeric timestamp rather than stringifying it", () => {
-    // Matches the cloud's `jsonb_typeof(m -> 'timestamp') = 'string'`. Only
-    // the human arm takes numbers (FEA-3597 froze that half byte-identical).
     expect(
       collectLegacyAgentTurnUnits(
         [ASSISTANT(1_750_000_000_000), ASSISTANT(ISO(1))],
@@ -93,9 +86,6 @@ describe("collectLegacyAgentTurnUnits (ISS-9864 — the cloud fallback's row set
 
 describe("deriveAgentTurnTimestamps (whole-or-absent)", () => {
   it("carries every agent turn past the 100-message compaction cap", () => {
-    // THE BUG: `messages` reaches the cloud capped at 100, so the cloud's
-    // legacy arm could never see turn 101. The key is derived from the full
-    // local array and must carry all of them.
     const messages = Array.from({ length: 250 }, (_, i) => ASSISTANT(ISO(i)));
     const derived = deriveAgentTurnTimestamps({ messages });
     expect(derived).toHaveLength(250);
@@ -104,8 +94,6 @@ describe("deriveAgentTurnTimestamps (whole-or-absent)", () => {
   });
 
   it("derives exactly the units the collector yields, unit for unit", () => {
-    // The identity the desktop bucket derivation and the cloud key rest on:
-    // one predicate, one list. A filter added to either side alone forks them.
     const messages = [
       ...Array.from({ length: 40 }, (_, i) => ASSISTANT(ISO(i))),
       ...Array.from({ length: 7 }, (_, i) => HUMAN(ISO(100 + i))),
@@ -121,8 +109,6 @@ describe("deriveAgentTurnTimestamps (whole-or-absent)", () => {
   });
 
   it("returns null when ONE unit is outside the grammar", () => {
-    // A partial array would be read as authoritative and report fewer turns
-    // than the `$.messages` fallback it displaces.
     expect(
       deriveAgentTurnTimestamps({
         messages: [ASSISTANT(ISO(1)), ASSISTANT("20260615"), ASSISTANT(ISO(2))],
@@ -158,9 +144,6 @@ describe("deriveAgentTurnTimestamps (whole-or-absent)", () => {
   });
 
   it("returns an EMPTY array for an interactive all-human session, not null", () => {
-    // `[]` and `null` diverge downstream: the cloud takes a present array as
-    // authoritative (zero agent turns, matching the desktop's zero agent rows)
-    // and falls back on an absent one.
     expect(
       deriveAgentTurnTimestamps({
         entrypoint: "cli",
@@ -193,8 +176,6 @@ describe("deriveAgentTurnTimestamps (whole-or-absent)", () => {
   });
 
   it("ships an offset-bearing turn in UTC, so both readers bucket the same day", () => {
-    // Today's raw read discards the offset (Postgres `::timestamp`), bucketing
-    // the 15th; the key arm gets the true instant on the 16th.
     expect(
       deriveAgentTurnTimestamps({
         messages: [ASSISTANT("2026-06-15T23:30:00-05:00")],
@@ -211,8 +192,6 @@ describe("deriveAgentTurnTimestamps (whole-or-absent)", () => {
   });
 
   it("skips a numeric timestamp rather than refusing the whole key", () => {
-    // The collector never yields a number (the cloud fallback never counts
-    // one either), so it is not an uncarriable unit — it is not a unit at all.
     expect(
       deriveAgentTurnTimestamps({
         messages: [ASSISTANT(1_750_000_000_000), ASSISTANT(ISO(1))],

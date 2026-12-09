@@ -8,7 +8,7 @@ import {
   TRACE_COMMENT_METADATA_KIND,
 } from "@repo/api/src/types/comment";
 import { ArtifactType, Prisma, type PrismaClient } from "@repo/database";
-import { cloudBranchProductEligibilitySql } from "@/app/branches/cloud-branch-eligibility";
+import { cloudBranchProductEligibilitySql } from "@/app/branches/branch-stored-gate-sql";
 import { isUuid } from "@/lib/is-uuid";
 
 type TraceCommentProductReadClient = Pick<
@@ -23,7 +23,6 @@ export type AggregateTraceCommentFilters = {
   sessionId?: string;
 };
 
-/** Build the defensive ORM hydration filter for an aggregate candidate page. */
 export function buildAggregateTraceCommentWhere(
   organizationId: string,
   filters: AggregateTraceCommentFilters
@@ -51,7 +50,6 @@ export function buildAggregateTraceCommentWhere(
   };
 }
 
-/** Resolve one organization-owned Branch target inside its Product read snapshot. */
 export async function resolveProductBranchArtifactId(
   db: TraceCommentProductReadClient,
   input: {
@@ -59,8 +57,6 @@ export async function resolveProductBranchArtifactId(
     targetId: string;
   }
 ): Promise<string | null> {
-  // ISS-11190: `artifact_id` is `@db.Uuid` and Postgres raises on a non-UUID,
-  // so an `encodeBranchId` id must skip this probe to reach `decodeBranchId`.
   const byArtifactId = isUuid(input.targetId)
     ? await db.branchDetail.findFirst({
         where: {
@@ -101,7 +97,6 @@ export async function resolveProductBranchArtifactId(
   return branch?.artifactId ?? null;
 }
 
-/** Select one eligible aggregate page and exact total on one MVCC snapshot. */
 export async function getAggregateTraceCommentCandidatePage(
   db: TraceCommentProductReadClient,
   organizationId: string,
@@ -142,7 +137,6 @@ export async function getAggregateTraceCommentCandidatePage(
   };
 }
 
-/** Recheck all Branch targets after hydration/projection without N+1 reads. */
 export async function getEligibleProductBranchIds(
   db: TraceCommentProductReadClient,
   organizationId: string,

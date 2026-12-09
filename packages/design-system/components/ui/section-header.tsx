@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@closedloop-ai/design-system/lib/utils";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -23,7 +24,10 @@ export function SectionHeader({
       {showToggle ? (
         <button
           aria-expanded={isOpen}
-          className="flex shrink-0 items-center gap-2"
+          className={cn(
+            "flex shrink-0 items-center gap-2",
+            SECTION_HEADER_TOGGLE_CLASS
+          )}
           onClick={onToggle}
           type="button"
         >
@@ -44,3 +48,6 @@ export function SectionHeader({
     </div>
   );
 }
+
+export const SECTION_HEADER_TOGGLE_CLASS =
+  "-mx-1.5 -my-1 rounded-sm px-1.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";

@@ -12,7 +12,6 @@ import type {
   ListQuerySource,
 } from "@repo/api/src/types/list-query-observability";
 
-/** Instrumented Agent Dashboard IPC handlers carrying perf wide events (FEA-1997). */
 export const DesktopIpcOperation = {
   List: "list",
   Detail: "detail",
@@ -25,33 +24,19 @@ export type DesktopIpcOperation =
 
 export type DesktopIpcPerfEventInput = {
   operation: DesktopIpcOperation;
-  /** Wall-clock span start (epoch ms); span duration is exactly `durationMs`. */
   startTimeUnixMs: number;
-  /** Measured handler duration in whole milliseconds (already rounded). */
   durationMs: number;
   payloadBytes: number;
   resultCount: number;
-  /** Rows matching the query before pagination; omitted when not measured. */
   matchedCount?: number;
-  /** Rows inspected in memory; SQL-only paths omit unknown database scans. */
   scannedCount?: number;
-  /**
-   * ISS-8773: OMITTED when the COUNT could not run. An errored call still emits
-   * — its `errorType` is the dimension that failure is worth recording under —
-   * and a dimension nobody measured is absent rather than fabricated or null.
-   */
   sessionCount?: number;
-  /** Set only when the handler threw; marks the span ERROR for tail retention. */
   errorType?: string;
-  /** Bounded query vocabulary; omitted when absent or unknown. */
   source?: ListQuerySource;
-  /** Bounded execution path; omitted when absent or unknown. */
   execution?: ListQueryExecution;
-  /** Bounded refusal code; present only when a canonical query is refused. */
   refusal?: IpcQueryRefusal;
 };
 
-/** Validate and project one IPC performance input onto the telemetry contract. */
 export function buildDesktopIpcPerfAttributes(
   input: DesktopIpcPerfEventInput
 ): Attributes {

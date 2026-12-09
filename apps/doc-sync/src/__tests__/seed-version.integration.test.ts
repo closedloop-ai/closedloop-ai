@@ -36,7 +36,7 @@ import {
   documentToken,
   ORG,
   PUBLIC_KEYS,
-} from "./auth/test-tokens";
+} from "../test-support/test-tokens";
 import { integrationPg } from "./integration/integration-env";
 import {
   createTestSchema,
@@ -134,7 +134,6 @@ function seed(
   });
 }
 
-/** A seed body of exactly `bytes` bytes: its markdown pads the envelope. */
 function seedBodyOfSize(bytes: number, version = 1): string {
   const envelope = JSON.stringify({ markdown: "", version });
   return JSON.stringify({
@@ -143,7 +142,6 @@ function seedBodyOfSize(bytes: number, version = 1): string {
   });
 }
 
-/** `SEED_VERSION_MAX_BODY_BYTES` as AC-018 states it, not read from the constant under test. */
 const FIVE_MIB = 5 * 1024 * 1024;
 
 function textOf(doc: Doc): string {
@@ -286,8 +284,6 @@ describe.skipIf(!integrationPg)("the seed-version route", () => {
     const aboveSeedCap = await call(port, "POST", path, {
       body: seedBodyOfSize(FIVE_MIB + 1, 0),
     });
-    // Version 0 fails the schema, so a body at the bound is answered after
-    // the cap admits it, without parsing 5 MiB of markdown.
     const atFiveMib = await call(port, "POST", path, {
       body: seedBodyOfSize(FIVE_MIB, 0),
     });

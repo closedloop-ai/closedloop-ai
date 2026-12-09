@@ -1,18 +1,3 @@
-/**
- * ISS-12017: CLI for the vibe seed. Prints ONE JSON summary on stdout
- * (`{ ok, organizationId, userId, stages, rowCounts, error? }`), progress on
- * stderr, and exits 1 on any refusal or failure.
- *
- * Usage (from `apps/api`; refuses anything but a local control_* database):
- *   pnpm vibe:seed --database-url postgresql://…@localhost:5432/control_x \
- *     [--desktop-store <agent-dashboard.sqlite>] [--desktop-auth <auth.json>] \
- *     [--now <ISO-8601>] [--api-key-out <path>] \
- *     [--only-stages <a,b>] [--skip-base]
- *
- * Runs under `--conditions=react-server` for the same reason as
- * `perf:import-desktop-snapshot`: it reaches deep into service graphs where one
- * new `import "server-only"` edge would otherwise throw at load.
- */
 import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -48,7 +33,6 @@ const argsSchema = z.object({
 
 const STAGE_LIST_SEPARATOR = ",";
 
-/** Parse argv into run options; throws with a message naming the bad flag. */
 export function parseVibeSeedArgs(
   argv: readonly string[]
 ): Omit<VibeSeedOptions, "log"> {
@@ -77,8 +61,6 @@ export function parseVibeSeedArgs(
 
 export async function main(argv: readonly string[]): Promise<number> {
   const writeResult = process.stdout.write.bind(process.stdout);
-  // Producers deep in the service graph log through console; stdout carries
-  // only the JSON summary, so everything else is sent to stderr.
   process.stdout.write = process.stderr.write.bind(process.stderr);
   const log = (message: string) =>
     process.stderr.write(`[vibe-seed] ${message}\n`);

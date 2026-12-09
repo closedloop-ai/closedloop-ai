@@ -1,23 +1,3 @@
-/**
- * @file sync-source-branch-name-bound.test.ts
- * @description ISS-8529 Section 2 — the desktop sync source must not emit a
- * branch-kind or commit-kind `artifactRefs` entry whose stored `branch_name`
- * exceeds `BRANCH_NAME_MAX_LENGTH`.
- *
- * `branchName` is a REQUIRED `.max(300)` field on both wire schemas and the
- * cloud validates a whole batch (up to 200 sessions) with ONE parse, so a single
- * oversized name rejects every session in the batch — deterministically, so each
- * retry re-fails. `isValidBranchName` now bounds fresh extraction, but rows
- * written before that bound landed are already in SQLite; these emitter guards
- * are what stops a stored row from wedging sync, and only a test that drives the
- * real SQLite → `loadSyncedSessions` projection can pin them. The
- * branch-validation suite exercises extraction only and stays green if either
- * guard here is deleted.
- *
- * The exactly-at-the-bound fixture is load-bearing in the other direction: it is
- * the case that fails if the comparison is tightened to `<` or the bound is
- * swapped for a smaller literal.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -27,20 +7,16 @@ import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-// A session cwd of NULL short-circuits attribution resolution.
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
 
 const BRANCH_PREFIX = "feat/";
-/** Exactly at the bound — must still sync. */
 const AT_BOUND_BRANCH =
   BRANCH_PREFIX + "a".repeat(BRANCH_NAME_MAX_LENGTH - BRANCH_PREFIX.length);
-/** One character past the bound — must be dropped. */
 const OVER_BOUND_BRANCH = "z".repeat(BRANCH_NAME_MAX_LENGTH + 1);
 const SHORT_BRANCH = "feat/ok";
 
@@ -147,9 +123,6 @@ test("ISS-8529: a stored over-bound branch_name drops only its own ref, branch a
         "the commit ref observing an over-bound branch is dropped whole, its sibling kept"
       );
 
-      // The drop is the point, so prove no surviving ref carries the bad name —
-      // an emitter that truncated instead of dropping would pass the two
-      // assertions above with a name the local store never observed.
       assert.equal(
         refs.some(
           (ref) =>

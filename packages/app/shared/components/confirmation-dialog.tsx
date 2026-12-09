@@ -34,21 +34,14 @@ export function ConfirmationDialog({
   isPending = false,
   variant = "default",
 }: Readonly<ConfirmationDialogProps>) {
-  // Dialog on desktop, bottom Sheet below `sm` — one markup tree, the hook
-  // swaps the catalog primitive family and keeps focus trap / Escape / a11y.
   const { Root, Content, Header, Footer, Title, Description } =
     useResponsiveModal();
 
   const handleConfirm = async () => {
     try {
       await onConfirm();
-      // Only close on success: keep onOpenChange inside the try so a rejected
-      // onConfirm leaves the dialog open for retry.
       onOpenChange(false);
-    } catch {
-      // The failure is already surfaced by the global mutation onError handler;
-      // swallow it here so the unawaited onClick promise never rejects.
-    }
+    } catch {}
   };
 
   return (

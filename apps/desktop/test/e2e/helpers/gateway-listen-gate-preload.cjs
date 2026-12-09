@@ -1,11 +1,5 @@
 "use strict";
 
-/**
- * Test-only shared gateway policy. Match the production candidate before
- * rewriting it, so unrelated port-zero listeners never enter the updater gate.
- * The real server still binds and reports its assigned port; only its profile
- * discovery write and optional ISS-10291 bind timing are isolated here.
- */
 const fs = require("node:fs/promises");
 const net = require("node:net");
 const os = require("node:os");
@@ -34,7 +28,6 @@ if (portsJson) {
   installGatewayPolicy(configurationSchema.parse(JSON.parse(portsJson)));
 }
 
-/** Prior array metadata retains its original held-bind behavior. */
 function installGatewayPolicy(configuration) {
   const ports = new Set(configuration.ports);
   const parked = [];
@@ -76,7 +69,6 @@ function installGatewayPolicy(configuration) {
   };
 }
 
-/** Redirect the default file write; the original directory mkdir stays intact. */
 function isolateDiscoveryWrites(userDataDir) {
   const originalDirectory = path.join(os.homedir(), ".closedloop-ai");
   const originalFile = path.join(originalDirectory, "electron-port");

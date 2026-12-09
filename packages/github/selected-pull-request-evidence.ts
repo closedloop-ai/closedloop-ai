@@ -53,13 +53,6 @@ const partialReasonOrder = [
   SelectedPullRequestFilePartialReason.MalformedFile,
 ] as const;
 
-/**
- * Acquire one PR's immutable revision and PR-scoped file evidence with the
- * caller's already-authorized Octokit. Metadata is read before and after file
- * pagination so a moving PR can never be reported as one stable comparison.
- * An optional caller signal is composed with the provider-owned deadline;
- * caller cancellation rejects while only the internal deadline is classified.
- */
 export async function getSelectedPullRequestEvidence(
   octokit: SelectedPullRequestOctokit,
   owner: string,

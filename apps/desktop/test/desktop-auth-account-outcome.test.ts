@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { DesktopAuthStatus } from "../src/shared/contracts.js";
 import { desktopAuthAccountOutcome } from "../src/shared/desktop-auth-account-outcome.js";
 
-/**
- * ISS-10913. The main process composes ONE outcome from the auth status it is
- * settling into plus whether the loopback callback reported a creation.
- */
 describe("desktopAuthAccountOutcome", () => {
   it("reports a created account that authenticated", () => {
     expect(
@@ -15,8 +11,6 @@ describe("desktopAuthAccountOutcome", () => {
   });
 
   it("reports a created account whose exchange left no session", () => {
-    // The redeem can fail after the account exists; the creation is still the
-    // only record of what the auth return did.
     expect(desktopAuthAccountOutcome(DesktopAuthStatus.SignedOut, true)).toBe(
       OnboardingAccountOutcome.CreatedLoggedOut
     );
@@ -46,8 +40,6 @@ describe("desktopAuthAccountOutcome", () => {
     DesktopAuthStatus.AwaitingRedirect,
     DesktopAuthStatus.Exchanging,
   ])("reports %s as unknown, because no auth return has settled", (status) => {
-    // Answering `logged_out` here would state an outcome for a browser round
-    // trip that is still open.
     expect(desktopAuthAccountOutcome(status, false)).toBe(
       OnboardingAccountOutcome.Unknown
     );

@@ -1,17 +1,9 @@
-/**
- * ISS-5307 — the project tree's optional `limit` bound, and the total ordering
- * that makes bounding it safe.
- *
- * Two properties are under test, and they only hold together:
- *  - a bounded read returns a PREFIX of the root ordering plus an explicit
- *    truncation, and an unbounded read is byte-for-byte what it always was;
- *  - that ordering is TOTAL, so the same prefix comes back every time. Without
- *    a unique tiebreaker, two roots tied on rank AND timestamp could swap
- *    places between reads, and the bound would then drop one root on one read
- *    and the other root on the next — a row skipped or served twice.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/app/artifacts/project-tree-service/enrichment-reads", () => ({
+  readBranchCanonicalStatusesBestEffort: vi.fn(async () => new Map()),
+  readCommentCountsBestEffort: vi.fn(async () => new Map()),
+}));
 
 vi.mock("@repo/database", async () => {
   const { createDatabaseMockModule } = await import(
@@ -24,6 +16,9 @@ vi.mock("@/app/tags/tag-projection-select", () => ({
   mapTagRelations: vi.fn(() => []),
 }));
 
+vi.mock("@/app/documents/project-artifact-placement-state", () => ({
+  readProjectPlacementVersion: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/db-utils", () => ({
   basicUserSelect: { select: { id: true, name: true } },
 }));
@@ -63,7 +58,6 @@ function makeArtifact(id: string, sortOrder: number | null) {
   };
 }
 
-/** Ten unlinked roots, each its own component, ranked 0..9. */
 function tenRoots() {
   return Array.from({ length: 10 }, (_unused, i) =>
     makeArtifact(`root-${String(i).padStart(2, "0")}`, i)
@@ -87,19 +81,17 @@ describe("project tree — bounded root read (ISS-5307)", () => {
   });
 
   it("returns every root and NO truncation field when no limit is given", async () => {
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );
 
     expect(result.nodes).toHaveLength(10);
-    // Absence is the contract's claim of completeness — the key must not be
-    // present at all, not present-and-undefined.
     expect(Object.hasOwn(result, "truncation")).toBe(false);
   });
 
   it("bounds the response to the requested number of roots", async () => {
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 4 }
@@ -115,7 +107,7 @@ describe("project tree — bounded root read (ISS-5307)", () => {
   });
 
   it("states how much it served and how much matched when the bound bites", async () => {
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 4 }
@@ -129,7 +121,7 @@ describe("project tree — bounded root read (ISS-5307)", () => {
   });
 
   it("does not claim truncation when the project fits inside the bound", async () => {
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 50 }
@@ -140,19 +132,17 @@ describe("project tree — bounded root read (ISS-5307)", () => {
   });
 
   it("serves consecutive, non-overlapping prefixes as the bound widens", async () => {
-    const four = await projectTreeService.getProjectTree(
+    const four = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 4 }
     );
-    const eight = await projectTreeService.getProjectTree(
+    const eight = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 8 }
     );
 
-    // A wider bound must EXTEND the narrower one, never reshuffle it — that is
-    // what makes paging over this ordering safe.
     expect(rootIds(eight.nodes).slice(0, 4)).toEqual(rootIds(four.nodes));
   });
 
@@ -160,7 +150,6 @@ describe("project tree — bounded root read (ISS-5307)", () => {
     const externalParentId = "99999999-9999-7999-8999-999999999999";
     mockDb.artifact.findMany.mockResolvedValue(tenRoots());
     mockDb.artifactLink.findMany.mockResolvedValue([
-      // Parent lives outside the project; child `root-09` is past a limit of 4.
       {
         linkType: LinkType.Produces,
         sourceId: externalParentId,
@@ -168,14 +157,12 @@ describe("project tree — bounded root read (ISS-5307)", () => {
       },
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 4 }
     );
 
-    // The contract promises every `childId` is present in `nodes`; an entry
-    // pointing at a bounded-away row would break that promise.
     const returnedRootIds = new Set(rootIds(result.nodes));
     for (const entry of result.externalParents) {
       expect(returnedRootIds.has(entry.childId)).toBe(true);
@@ -183,11 +170,12 @@ describe("project tree — bounded root read (ISS-5307)", () => {
   });
 
   it("bounds the detailed (`?include=details`) tree the same way", async () => {
-    const result = await projectTreeService.getProjectTreeWithDetails(
-      projectId,
-      organizationId,
-      { limit: 3 }
-    );
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId,
+        { limit: 3 }
+      );
 
     expect(result.nodes).toHaveLength(3);
     expect(result.truncation?.anchorsIncluded).toBe(3);
@@ -195,25 +183,16 @@ describe("project tree — bounded root read (ISS-5307)", () => {
   });
 
   it("omits truncation from the detailed tree on a complete read", async () => {
-    const result = await projectTreeService.getProjectTreeWithDetails(
-      projectId,
-      organizationId
-    );
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId
+      );
 
     expect(Object.hasOwn(result, "truncation")).toBe(false);
   });
 });
 
-/**
- * ISS-5307's contract — two reads of one project name the same roots in the same
- * order, so a bounded slice cannot skip a row on one read and serve it twice on
- * the next — survives ISS-5732 even though the mechanism under it changed.
- *
- * ISS-5307 secured it by making a single-root ELECTION deterministic. There is
- * no election now: `A -> C <- B` yields BOTH A and B as roots, because each is an
- * artifact nothing parents. What has to stay order-independent is therefore the
- * root SET and the hierarchy beneath it, which is what these cases assert.
- */
 describe("project tree — roots are order-independent (ISS-5307, ISS-5732)", () => {
   const rootA = "aaaaaaaa-1111-7111-8111-111111111111";
   const rootB = "bbbbbbbb-1111-7111-8111-111111111111";
@@ -227,7 +206,6 @@ describe("project tree — roots are order-independent (ISS-5307, ISS-5732)", ()
     mockWithDbCall(mockDb);
   });
 
-  /** A and B are both parentless and created in the same millisecond. */
   function tiedDiamond() {
     return [
       makeArtifact(rootA, null),
@@ -249,7 +227,10 @@ describe("project tree — roots are order-independent (ISS-5307, ISS-5732)", ()
   ) {
     mockDb.artifact.findMany.mockResolvedValue(artifacts);
     mockDb.artifactLink.findMany.mockResolvedValue(links);
-    return await projectTreeService.getProjectTree(projectId, organizationId);
+    return await projectTreeService.getManuallyOrderedProjectTree(
+      projectId,
+      organizationId
+    );
   }
 
   it("names the same roots and hierarchy whichever order the rows and links arrive in", async () => {
@@ -259,10 +240,8 @@ describe("project tree — roots are order-independent (ISS-5307, ISS-5732)", ()
       [...producesLinks()].reverse()
     );
 
-    // A and B are both parentless, so both are roots.
     expect(rootIds(forward.nodes)).toEqual([rootA, rootB]);
     expect(rootIds(reversed.nodes)).toEqual(rootIds(forward.nodes));
-    // Arrival order must not move the shared child between the two roots.
     expect(parentageOf(reversed.nodes)).toEqual(parentageOf(forward.nodes));
   });
 });
@@ -276,8 +255,6 @@ describe("compareByStackRank — total order (ISS-5307 / FEA-4329)", () => {
     const a = node("aaaa", 5, SAME_INSTANT);
     const b = node("bbbb", 5, SAME_INSTANT);
 
-    // A 0 here would leave the pair in driver order, which differs per read —
-    // and a bounded slice over an unstable order skips or duplicates rows.
     expect(compareByStackRank(a as never, b as never)).toBeLessThan(0);
     expect(compareByStackRank(b as never, a as never)).toBeGreaterThan(0);
   });
@@ -302,7 +279,6 @@ describe("compareByStackRank — total order (ISS-5307 / FEA-4329)", () => {
       compareByStackRank(lowRank as never, highRank as never)
     ).toBeLessThan(0);
 
-    // Same rank: newer first (createdAt DESC), whatever the ids say.
     const newer = node("zzz", 3, SAME_INSTANT);
     const stale = node("aaa", 3, older);
     expect(compareByStackRank(newer as never, stale as never)).toBeLessThan(0);
@@ -318,21 +294,6 @@ describe("compareByStackRank — total order (ISS-5307 / FEA-4329)", () => {
   });
 });
 
-/**
- * ISS-5732 — a `parentId` the tree emits must name a real direct PRODUCES edge.
- *
- * The multi-parent shape `A -> C <- B` is one weakly-connected component, and the
- * old projection collapsed it under a single elected root: every member the
- * root's DFS could not reach was emitted with a hardcoded `{depth: 1, parentId:
- * rootId}`. For `PRD-513 -> FEA-3730 <- PRD-602` that rendered PRD-602 and its
- * entire branch as children of PRD-513, a relationship no `artifact_link` row
- * asserts.
- *
- * The projection now assigns each child ONE canonical parent from its own
- * declared edges, so a root is simply an artifact no surviving edge parents.
- * `parentIdsAreRealEdges` is the invariant that makes that structural rather
- * than incidental; it fails on every fabricated row.
- */
 describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)", () => {
   const prdA = "aaaaaaaa-5732-7111-8111-111111111111";
   const prdB = "bbbbbbbb-5732-7111-8111-111111111111";
@@ -349,11 +310,6 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
     mockWithDbCall(mockDb);
   });
 
-  /**
-   * `PRD-513 -> FEA-3730 <- PRD-602` with a private descendant under each PRD and
-   * a descendant under the shared child, so a collapsed component is visibly
-   * wrong rather than merely differently-rooted.
-   */
   function multiParentArtifacts() {
     return [
       makeArtifact(prdA, null),
@@ -370,8 +326,6 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
       makeLink("link-1", prdA, shared, 1000),
       makeLink("link-2", prdA, onlyA, 2000),
       makeLink("link-3", prdB, onlyB, 3000),
-      // Later than link-1, so `shared` stays under prdA — mirroring the live
-      // rows, where PRD-513's edge predates PRD-602's.
       makeLink("link-4", prdB, shared, 4000),
       makeLink("link-5", shared, grandchild, 5000),
     ];
@@ -383,7 +337,10 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
   ) {
     mockDb.artifact.findMany.mockResolvedValue(artifacts);
     mockDb.artifactLink.findMany.mockResolvedValue(links);
-    return await projectTreeService.getProjectTree(projectId, organizationId);
+    return await projectTreeService.getManuallyOrderedProjectTree(
+      projectId,
+      organizationId
+    );
   }
 
   it("never nests one true root, or its branch, under another", async () => {
@@ -407,8 +364,6 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
   it("nests a shared child under the parent whose link came first", async () => {
     const result = await readTree(multiParentArtifacts(), multiParentLinks());
 
-    // Mirrors the live rows behind the ticket: PRD-513's edge to FEA-3730
-    // predates PRD-602's, so the shared child belongs to PRD-513.
     expect(parentageOf(result.nodes).get(shared)).toBe(prdA);
   });
 
@@ -419,8 +374,6 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
         : link
     );
 
-    // Both candidate edges now share a millisecond, which this repo treats as
-    // routine rather than exotic; `link-1` (prdA) sorts below `link-4` (prdB).
     const forward = await readTree(multiParentArtifacts(), tied);
     const reversed = await readTree(
       multiParentArtifacts(),
@@ -432,22 +385,19 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
   });
 
   it("bounds and reports truncation over roots that multi-parent lineage split", async () => {
-    // The bound has only ever been exercised over UNLINKED roots. This is the
-    // interaction ISS-5732 creates: a component that used to collapse to one
-    // root now yields two, so a project that read complete can cross the bound.
     const artifacts = multiParentArtifacts();
     const links = multiParentLinks();
     mockDb.artifact.findMany.mockResolvedValue(artifacts);
     mockDb.artifactLink.findMany.mockResolvedValue(links);
 
-    const complete = await projectTreeService.getProjectTree(
+    const complete = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );
     expect(rootIds(complete.nodes)).toHaveLength(2);
     expect(Object.hasOwn(complete, "truncation")).toBe(false);
 
-    const bounded = await projectTreeService.getProjectTree(
+    const bounded = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 1 }
@@ -459,9 +409,7 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
       TreeTruncationReason.AnchorCap,
     ]);
 
-    // The slice must be a stable prefix, or a repeated read serves one root
-    // twice and drops the other.
-    const repeated = await projectTreeService.getProjectTree(
+    const repeated = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { limit: 1 }
@@ -481,16 +429,12 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
       makeLink("link-ext", externalParentId, shared, 6000),
     ];
 
-    // Two DISTINCT answers: the project query, then the external-parent lookup.
-    // A single `mockResolvedValue` would leave the parent unresolvable, so
-    // `externalParents` would come back empty and any assertion over it would
-    // pass without ever running.
     mockDb.artifact.findMany
       .mockResolvedValueOnce(multiParentArtifacts())
       .mockResolvedValueOnce([externalParent]);
     mockDb.artifactLink.findMany.mockResolvedValue(links);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );
@@ -498,8 +442,6 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
     expect(result.externalParents).toHaveLength(1);
     expect(result.externalParents[0]?.childId).toBe(shared);
     expect(result.externalParents[0]?.parent.id).toBe(externalParentId);
-    // The cross-project edge is surfaced, never nested: `shared` keeps the
-    // in-project canonical parent, and the external parent is not a root.
     expect(parentageOf(result.nodes).get(shared)).toBe(prdA);
     expect(rootIds(result.nodes)).not.toContain(externalParentId);
   });
@@ -520,17 +462,6 @@ describe("project tree — parentId always names a real PRODUCES edge (ISS-5732)
   });
 });
 
-/**
- * ISS-5732 — `artifact_links` is user-writable, so it can hold a cycle, and the
- * projection must survive one without dropping rows or inventing lineage.
- *
- * The failure mode being guarded is specific: if a cycle goes UNDETECTED every
- * member acquires a canonical parent, so no member qualifies as a root, and
- * because children are only ever reached by walking DOWN from a root the entire
- * component disappears from the response. Silently missing rows are worse than
- * the misattributed ones ISS-5732 set out to fix, which is why the guard is
- * exact rather than depth-capped.
- */
 describe("project tree — cyclic PRODUCES links (ISS-5732)", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -550,7 +481,10 @@ describe("project tree — cyclic PRODUCES links (ISS-5732)", () => {
   ) {
     mockDb.artifact.findMany.mockResolvedValue(artifacts);
     mockDb.artifactLink.findMany.mockResolvedValue(links);
-    return await projectTreeService.getProjectTree(projectId, organizationId);
+    return await projectTreeService.getManuallyOrderedProjectTree(
+      projectId,
+      organizationId
+    );
   }
 
   it("keeps a two-cycle and its tail whole, naming the same root either way", async () => {
@@ -574,10 +508,6 @@ describe("project tree — cyclic PRODUCES links (ISS-5732)", () => {
       [...links].reverse()
     );
 
-    // `a -> b` is adopted first, so `b -> a` would close the cycle and is
-    // rejected, leaving `a` the only unparented member. Asserting WHICH member
-    // roots the component is the point: merely counting roots would pass even if
-    // arrival order decided the answer.
     expect(rootIds(forward.nodes)).toEqual([a]);
     expect(rootIds(reversed.nodes)).toEqual([a]);
     expect(parentageOf(reversed.nodes)).toEqual(parentageOf(forward.nodes));
@@ -585,9 +515,6 @@ describe("project tree — cyclic PRODUCES links (ISS-5732)", () => {
   });
 
   it("does not lose a cycle longer than the assignee tree's depth cap", async () => {
-    // 25 members: longer than MAX_CHAIN_DEPTH (20), the bound the assignee-scoped
-    // tree's own guard stops at. A capped guard would miss the closing edge here,
-    // parent every member, and drop all 25 rows.
     const size = 25;
     const ids = Array.from({ length: size }, (_unused, i) => cycleId(i + 10));
     const artifacts = ids.map((id) => makeArtifact(id, null));
@@ -618,7 +545,6 @@ describe("project tree — cyclic PRODUCES links (ISS-5732)", () => {
   });
 });
 
-/** Flat `childId -> parentId` view of a whole response, for order comparisons. */
 function parentageOf(
   nodes: { children: { id: string; parentId: string }[] }[]
 ): Map<string, string> {
@@ -631,7 +557,6 @@ function parentageOf(
   return parentage;
 }
 
-/** Ids directly beneath `rootId`'s node, at any depth. */
 function childIdsOf(
   nodes: { root: { id: string }; children: { id: string }[] }[],
   rootId: string
@@ -640,10 +565,6 @@ function childIdsOf(
   return node ? node.children.map((child) => child.id) : [];
 }
 
-/**
- * Every emitted `(parentId -> child)` pair that no PRODUCES link declares.
- * Returns the offending pairs rather than a boolean so a failure names them.
- */
 function fabricatedEdges(
   nodes: {
     root: { id: string };

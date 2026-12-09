@@ -1,20 +1,3 @@
-/**
- * @file parse-claude-unreadable-timestamps.test.ts
- * @description ISS-6738 (whitlockk review): a record whose `timestamp` carries a
- * NON-EMPTY value no `Date` can read must be reported, not dropped in silence.
- *
- * The silence is what costs something. A transcript with no usable timestamp
- * anywhere is not importable as a session — `parseClaudeTranscript` returns null
- * — so the pass reports zero sessions, the catchup cache marks the file seen,
- * and the orphan self-heal readmits it because no session row exists. That is an
- * unbounded rework loop whose only outward sign is a file that never imports, and
- * it looks exactly like an empty transcript.
- *
- * Before ISS-6738 the Claude path had its own normalizer that echoed unparseable
- * text back, so `startedAt` was truthy and such a session still imported (with a
- * garbage timestamp). Collapsing to one `toIso` routes that input into the drop
- * for the first time, which is why the signal belongs in the same change.
- */
 import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript, scanTranscriptLines } from "./parse-claude";
 import { createSessionAccumulator } from "./parse-claude-accumulator";
@@ -58,8 +41,6 @@ describe("unreadable Claude timestamps are reported (ISS-6738)", () => {
   });
 
   it("says so when NO timestamp survived, because the whole import is lost", async () => {
-    // The case the loop turns on: the session cannot be built at all, so the
-    // report is the only trace the transcript was ever seen.
     const messages = await report([unreadableLine("not-a-date")]);
 
     const line = messages.find((message) =>
@@ -70,8 +51,6 @@ describe("unreadable Claude timestamps are reported (ISS-6738)", () => {
   });
 
   it("stays silent when every timestamp reads", async () => {
-    // The report is a drift signal, so a healthy transcript must not emit one —
-    // otherwise the line is noise and stops being read.
     const messages = await report([READABLE_LINE]);
     expect(
       messages.some((message) => message.startsWith("Unreadable timestamps:"))
@@ -79,8 +58,6 @@ describe("unreadable Claude timestamps are reported (ISS-6738)", () => {
   });
 
   it("does not count a record that simply carries NO timestamp", async () => {
-    // Absent is not malformed. Counting it would fire the signal on ordinary
-    // records that never carried one, which is how a diagnostic becomes ignored.
     const noTimestamp = JSON.stringify({
       type: "user",
       cwd: "/workspace/project",
@@ -93,9 +70,6 @@ describe("unreadable Claude timestamps are reported (ISS-6738)", () => {
   });
 
   it("the all-unreadable transcript really does yield no session", async () => {
-    // Pins the consequence the report describes, not just the wording: if this
-    // ever starts returning a session, the "whole import is lost" half of the
-    // message above is wrong and the loop it warns about no longer exists.
     const session = await parseClaudeTranscript(
       [unreadableLine("not-a-date")],
       { sessionId: "s-unreadable" }

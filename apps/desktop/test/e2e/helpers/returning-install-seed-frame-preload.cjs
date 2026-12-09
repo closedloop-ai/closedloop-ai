@@ -8,8 +8,6 @@ if (
   location.protocol === "app:" &&
   ipcRenderer.sendSync(seedChannel) === true
 ) {
-  // The production main window is unsandboxed; require the existing writer only
-  // after main authorizes this exact first frame. The sidecar keeps its own preload.
   let seed = {};
   let error;
   try {
@@ -23,7 +21,6 @@ if (
   } catch (failure) {
     error = String(failure);
   }
-  // A synchronous receipt survives renderer mutations and failed-launch cleanup.
   ipcRenderer.sendSync(seedChannel, {
     url: location.href,
     readyState: document.readyState,

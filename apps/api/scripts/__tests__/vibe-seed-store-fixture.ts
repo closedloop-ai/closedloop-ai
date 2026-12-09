@@ -1,15 +1,6 @@
-/**
- * The two-session Desktop store the ISS-12017 vibe seed tests run against: the
- * perf import's snapshot fixture plus the two store columns the vibe seed reads
- * that the perf import does not (`sessions.last_activity_at`, which anchors the
- * corpus shift, and the `session_activity_metrics` rollup).
- *
- * Not a `*.test.ts`, so the runner never collects it as a suite.
- */
 import type { DatabaseSync } from "node:sqlite";
 import { seedRichSession, withSnapshot } from "./perf-import-snapshot-fixture";
 
-/** The older session: one month before the newer one. */
 export const OLDER_SESSION = {
   id: "older",
   startedAt: "2026-07-01T09:00:00.000Z",
@@ -17,16 +8,11 @@ export const OLDER_SESSION = {
   lastActivityAt: "2026-07-01T09:30:00.000Z",
 } as const;
 
-/** The newer session; its last activity is the corpus's newest instant. */
 export const NEWER_SESSION = {
   id: "newer",
   lastActivityAt: "2026-08-01T11:30:00.000Z",
 } as const;
 
-/**
- * A bookkeeping timestamp the Desktop store builder stamps with its own fixed
- * clock (`REHEARSAL_NOW_ISO`), later than any corpus instant.
- */
 export const BUILDER_CLOCK_ISO = "2027-01-01T00:00:00.001Z";
 
 export const NEWER_ACTIVITY_METRICS_ROW = {
@@ -41,7 +27,6 @@ export const NEWER_ACTIVITY_METRICS_ROW = {
   metricVersion: 1,
 } as const;
 
-/** Build the two-session store on disk and hand its path to `run`. */
 export function withTwoSessionStore<T>(
   run: (path: string) => Promise<T> | T
 ): Promise<T> {

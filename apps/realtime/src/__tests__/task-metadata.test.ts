@@ -31,11 +31,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/**
- * What Fargate's metadata endpoint answered on stage through a whole
- * deregistration delay (ISS-12194): the agent's `DesiredStatus` stays RUNNING
- * until SIGTERM.
- */
 function taskResponse(desiredStatus = "RUNNING"): Response {
   return Response.json({
     Cluster: CLUSTER_ARN,
@@ -124,7 +119,6 @@ describe("watchTaskStopping", () => {
       describeDesiredStatus,
     });
 
-    // fail at 5 s, fail at 15 s, RUNNING at 25 s, fail at 30 s, STOPPED at 40 s.
     await vi.advanceTimersByTimeAsync(40_000);
 
     expect(onStopping).toHaveBeenCalledOnce();

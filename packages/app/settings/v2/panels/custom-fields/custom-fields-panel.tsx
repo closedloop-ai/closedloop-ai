@@ -35,37 +35,13 @@ import {
 
 const CUSTOM_FIELDS_SUBJECT = "custom fields";
 
-/**
- * Here the admin wording is EARNED: `POST`/`PUT`/`DELETE /custom-fields` all
- * call `isOrgAdmin`, so a 403 on this domain really does mean an admin is
- * needed. Panels whose routes carry no such gate keep the alert's neutral
- * default rather than inventing a policy (ISS-8367 review, bha_p0_f3).
- */
 const CUSTOM_FIELDS_FORBIDDEN_MESSAGE =
   "That change needs an organization admin. Nothing was changed.";
 
-/**
- * Settings v2 → Labs → **Custom Fields** (ISS-8367).
- *
- * READ IS OPEN TO EVERY MEMBER and that is the policy speaking, not a loosening
- * invented here: `SETTINGS_DOMAIN_ACCESS_POLICY[CustomFields]` grants `read` to
- * every role because `GET /custom-fields` does, and grants `edit` to admins and
- * owners because `POST`/`PUT`/`DELETE` all call `isOrgAdmin`. The legacy tab
- * hides the whole surface behind one browser-side `isAdmin`, which withholds a
- * read the server has always allowed.
- *
- * The write controls therefore gate on the `admin` rung INSIDE the body, which
- * is where a per-control gate belongs — a member sees the fields their
- * organization uses and is offered no button whose route would answer 403.
- * Hiding a control is not the boundary; the route is.
- */
 export function CustomFieldsPanel() {
   const fields = useCustomFields();
   const users = useOrganizationUsers();
   const access = useSettingsDomainAccess(SettingsDomainId.CustomFields);
-  // Own alert, so the shared client's generic toast would double up on the same
-  // outcome. See the Tags panel for the same trade and the obligation it
-  // carries: every failed write still gets exactly one sentence.
   const deleteCustomField = useDeleteCustomField({
     suppressDefaultErrorToast: true,
   });
@@ -86,13 +62,6 @@ export function CustomFieldsPanel() {
     isPending: fields.isPending,
   });
 
-  // `edit`, not `admin`. They coincide for this domain today —
-  // `SETTINGS_DOMAIN_ACCESS_POLICY[CustomFields].edit` is ADMIN_AND_OWNER — but
-  // `edit` is the DOMAIN's rung while `admin` is a role fact that merely tracks
-  // it, so loosening that policy row to follow a route change would move Tags
-  // and leave this panel behind. A pending or errored capability read yields no
-  // write controls, and the errored case says so below rather than passing for
-  // a denial.
   const canManage = access.status === "settled" && access.grants.edit;
 
   const openCreate = () => {
@@ -122,9 +91,6 @@ export function CustomFieldsPanel() {
     try {
       await deleteCustomField.mutateAsync(deleteTarget.id);
     } catch (error) {
-      // A rejected delete must not close silently as though the field were
-      // gone. The dialog closes either way; the outcome alert is what tells
-      // the user which of the two happened.
       setWriteOutcome(classifySettingsPanelError(error));
     }
     setDeleteTarget(null);
@@ -192,12 +158,6 @@ export function CustomFieldsPanel() {
         )}
       </div>
 
-      {/*
-        Both dialogs are gated on `canManage` as well as their own open state:
-        an access refetch that fails or loses `edit` while one is open would
-        otherwise leave a live submit path standing under an alert saying no
-        editing controls are offered.
-      */}
       <CreateCustomFieldDialog
         field={editField ?? undefined}
         onOpenChange={handleDialogOpenChange}
@@ -222,11 +182,6 @@ export function CustomFieldsPanel() {
   );
 }
 
-/**
- * Which author outcome the org-users read licenses. The fields list can land
- * first, so the table often renders while this read is still in flight — and a
- * read in flight must not be drawn as an authorless field.
- */
 function authorLookupOf(
   users: Readonly<{ isPending: boolean; isError: boolean }>
 ): CustomFieldAuthorLookup {

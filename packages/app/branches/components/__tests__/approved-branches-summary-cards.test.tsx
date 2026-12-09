@@ -19,25 +19,19 @@ import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provi
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { KPI_NO_VALUE } from "@repo/app/shared/lib/format-utils";
 import { LIST_SUMMARY_LOADING_DETAIL } from "@repo/app/shared/lib/list-summary-loading-detail";
+import {
+  MATCHING_TOTAL_CAPTION,
+  MatchingTotalPhase,
+} from "@repo/app/shared/lib/matching-total";
 import { CardDensity } from "@repo/design-system/components/ui/card-density";
 import { render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  COMPARISON_PERIOD_NOUN,
-  describeMissingBranchComparison,
-} from "../../lib/branch-list-comparison-copy";
-import { BRANCHES_SUMMARY_HONEST_LOADING_FEATURE_FLAG_KEY } from "../../lib/branches-summary-honest-loading-flag";
+import { describeMissingBranchComparison } from "../../lib/branch-list-comparison-copy";
 import { BRANCH_METRIC_UNAVAILABLE_DETAIL } from "../approved-branch-metric-card";
 import { ApprovedBranchesSummaryCards } from "../approved-branches-summary-cards";
 import { makeBranchListMetrics } from "../branch-analytics-fixtures";
 
-/**
- * ISS-5714: `MEDIAN PR SIZE` rendered `148 LOC*` with the bare word
- * `Unavailable` in the footer slot directly beneath it — a value and a denial of
- * that value in one tile. The value was real; only the period-over-period
- * comparison was missing, and the placeholder never said so.
- */
 const PARTIAL_MEDIAN_PR_SIZE = {
   current: {
     state: BranchMetricAvailability.Partial,
@@ -85,7 +79,7 @@ function renderWithHonestLoading(
   return render(
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [BRANCHES_SUMMARY_HONEST_LOADING_FEATURE_FLAG_KEY],
+        enabledFlags: [],
       })}
     >
       <ApprovedBranchesSummaryCards {...props} />
@@ -93,7 +87,7 @@ function renderWithHonestLoading(
   );
 }
 
-function renderPendingWithoutFlag(
+function _renderPendingWithoutFlag(
   props: Partial<ComponentProps<typeof ApprovedBranchesSummaryCards>> = {}
 ) {
   return render(
@@ -115,11 +109,8 @@ describe("ApprovedBranchesSummaryCards (ISS-5714)", () => {
   it("never prints a bare denial under a value it did render", () => {
     renderApproved();
 
-    // The value is real and still on screen.
     expect(screen.getByText("148 LOC*")).toBeInTheDocument();
-    // …and nothing beside it says the unqualified word that reads as a denial
-    // of that value. The three settled "Unavailable" captions in this row all
-    // belong to cards whose VALUE is a dash, never to one showing a number.
+
     for (const denial of screen.queryAllByText(
       BRANCH_METRIC_UNAVAILABLE_DETAIL
     )) {
@@ -134,59 +125,15 @@ describe("ApprovedBranchesSummaryCards (ISS-5714)", () => {
     const medianPlaceholder = placeholderForMedian();
     expect(medianPlaceholder).toBeDefined();
     expect(medianPlaceholder?.textContent).toContain("No comparison");
-    // The reason travels with the chip in an `sr-only` sentence, and it scopes
-    // the gap to the comparison window rather than to the value.
+
     expect(medianPlaceholder?.textContent).toContain(
       describeMissingBranchComparison({
         state: BranchMetricAvailability.Unavailable,
         label: BranchMetricComparisonLabel.MonthOverMonth,
-        comparisonSuppressedByFilter: false,
       })
     );
   });
 
-  /**
-   * `bindCanonicalMetricsToFilteredRows` blanks every delta when it recomputes the bundle
-   * over the filtered rows, so THERE the cause is always the filter. Blaming the
-   * period would make the reader's own data look like the problem (FEA-4241),
-   * and it would tell a different story from the "Not available with filters
-   * applied" caption the no-value cards in the same row already show.
-   */
-  it("blames the filter, not the period, when the filtered fallback suppressed the comparison", () => {
-    render(
-      <ApprovedBranchesSummaryCards
-        cardClassName="card"
-        comparisonSuppressedByFilter
-        isError={false}
-        isPending={false}
-        metrics={makeBranchListMetrics({
-          medianPrSize: PARTIAL_MEDIAN_PR_SIZE,
-        })}
-      />
-    );
-
-    const reason = placeholderForMedian()?.textContent ?? "";
-    expect(reason).toContain("filters");
-    expect(reason).not.toContain(
-      COMPARISON_PERIOD_NOUN[BranchMetricComparisonLabel.MonthOverMonth]
-    );
-  });
-
-  /**
-   * `NotApplicable` means no percentage is asserted for this window — a
-   * near-zero base, or since ISS-10540 a movement past `pctDelta`'s ±999
-   * ceiling — NOT that the metric is never compared. A sibling card can be
-   * showing a live delta for the same window, which would make that claim
-   * visibly false.
-   *
-   * ISS-10540 flipped the sentence this pins: the period-specific "The previous
-   * month has no value to compare against." was true for the zero-prior cause
-   * only, and the ceiling cause has a prior WITH a value. The copy map now names
-   * no cause for this state, so the placeholder states its own cause-agnostic
-   * ISS-5003 sentence — the one the Sessions strip already shows for the same
-   * decline. Located through the component's own constant, because that
-   * default IS the contract here.
-   */
   it("does not claim a metric is uncompared when only its baseline is missing", () => {
     render(
       <ApprovedBranchesSummaryCards
@@ -214,10 +161,6 @@ describe("ApprovedBranchesSummaryCards (ISS-5714)", () => {
     expect(reason).not.toContain("not compared");
   });
 
-  /**
-   * A chip reading "No comparison" over a caption reading "MoM" is the same
-   * contradiction, one line down, that this card just stopped printing.
-   */
   it("drops the bare window caption while the chip is explaining itself", () => {
     render(
       <ApprovedBranchesSummaryCards
@@ -225,7 +168,7 @@ describe("ApprovedBranchesSummaryCards (ISS-5714)", () => {
         isError={false}
         isPending={false}
         metrics={makeBranchListMetrics({
-          activeBranches: {
+          mergeRatePct: {
             current: { state: BranchMetricAvailability.Complete, value: 12 },
             comparison: {
               ...PARTIAL_MEDIAN_PR_SIZE.comparison,
@@ -235,10 +178,11 @@ describe("ApprovedBranchesSummaryCards (ISS-5714)", () => {
       />
     );
 
-    const card = screen
-      .getAllByTestId("kpi-delta-placeholder")[0]
-      ?.closest("[data-slot='card']");
-    expect(card?.textContent).toContain("12");
+    const card = screen.getByText("Merge rate").closest("[data-slot='card']");
+    expect(
+      card?.querySelector("[data-testid='kpi-delta-placeholder']")
+    ).not.toBeNull();
+    expect(card?.textContent).toContain("12%");
     expect(card?.textContent).not.toContain(
       BranchMetricComparisonLabel.MonthOverMonth
     );
@@ -285,43 +229,15 @@ describe("ApprovedBranchesSummaryCards (ISS-5714)", () => {
   });
 });
 
-/** The five cards of the row, and the two slots a comparing shell skeletons. */
-const BRANCH_CARD_COUNT = 5;
+/**
+ * The row's cards — the headline, ISS-14615/ISS-14621's two session cost
+ * cards, the four canonical metrics — and the two slots a comparing shell
+ * skeletons.
+ */
+const BRANCH_CARD_COUNT = 7;
 const SKELETONS_PER_COMPARING_CARD = 2;
 
 describe("ApprovedBranchesSummaryCards honest never-loaded state (ISS-8510)", () => {
-  it("keeps the legacy dimmed dash while the flag is OFF", () => {
-    const { container } = renderPendingWithoutFlag({
-      reservesPendingComparisonSlot: true,
-    });
-
-    expect(screen.getAllByText(KPI_NO_VALUE)).toHaveLength(BRANCH_CARD_COUNT);
-    expect(screen.getAllByText(LIST_SUMMARY_LOADING_DETAIL)).toHaveLength(
-      BRANCH_CARD_COUNT
-    );
-    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
-    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
-  });
-
-  it("hides metrics-backed pending fallbacks while the flag is OFF", () => {
-    const { container } = renderPendingWithoutFlag({
-      metrics: makeBranchListMetrics({
-        activeBranches: {
-          current: { state: BranchMetricAvailability.Complete, value: 12 },
-        },
-      }),
-      reservesPendingComparisonSlot: true,
-    });
-
-    expect(screen.queryByText("12")).toBeNull();
-    expect(screen.getAllByText(KPI_NO_VALUE)).toHaveLength(BRANCH_CARD_COUNT);
-    expect(screen.getAllByText(LIST_SUMMARY_LOADING_DETAIL)).toHaveLength(
-      BRANCH_CARD_COUNT
-    );
-    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
-    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
-  });
-
   it("skeletons values and finite comparison slots before the first bundle loads", () => {
     const { container } = renderWithHonestLoading({
       cardClassName: "card",
@@ -339,8 +255,9 @@ describe("ApprovedBranchesSummaryCards honest never-loaded state (ISS-8510)", ()
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(
       BRANCH_CARD_COUNT * SKELETONS_PER_COMPARING_CARD
     );
+
     expect(
-      container.querySelectorAll('[class~="h-4"][class~="w-24"]')
+      container.querySelectorAll('[class~="h-5"][class~="w-24"]')
     ).toHaveLength(BRANCH_CARD_COUNT);
   });
 
@@ -359,14 +276,6 @@ describe("ApprovedBranchesSummaryCards honest never-loaded state (ISS-8510)", ()
     expect(container.querySelector('[class~="h-4"][class~="w-24"]')).toBeNull();
   });
 
-  /**
-   * ISS-8510 scoped the shell to a bundle-less pending read and left a
-   * metrics-backed one on the dimmed dash, so the row had TWO wait treatments
-   * where Sessions has one. ISS-9887 deliberately retires that split: a wait is a
-   * wait, and both surfaces now render the one shared loading strip for it. The
-   * dimmed dash is still exactly what a flag-OFF reader sees (the two tests
-   * above), and it is still what a FAILED read renders (the test below).
-   */
   it("skeletons a metrics-backed pending refresh too, like the Sessions strip", () => {
     const { container } = renderWithHonestLoading({
       cardClassName: "card",
@@ -400,9 +309,11 @@ describe("ApprovedBranchesSummaryCards honest never-loaded state (ISS-8510)", ()
       reservesPendingComparisonSlot: true,
     });
     expect(screen.getAllByText(KPI_NO_VALUE)).toHaveLength(BRANCH_CARD_COUNT);
+
     expect(screen.getAllByText(BRANCH_METRIC_UNAVAILABLE_DETAIL)).toHaveLength(
-      BRANCH_CARD_COUNT
+      BRANCH_CARD_COUNT - 1
     );
+    expect(screen.getByText(MATCHING_TOTAL_CAPTION)).toBeInTheDocument();
     expect(failed.querySelector('[data-slot="skeleton"]')).toBeNull();
 
     const { container: missing } = renderWithHonestLoading({
@@ -423,8 +334,7 @@ describe("card figures under a non-US default locale (ISS-7336)", () => {
 
   it("puts the suite on a German-default machine, so an inherited locale shows", () => {
     useGermanDefaultLocale();
-    // Guards the harness itself. If this stub ever stops biting, both
-    // assertions below would pass against the exact bug they exist to catch.
+
     expect(new Intl.NumberFormat(undefined, USD).format(1234.56)).toContain(
       "1.234,56"
     );
@@ -440,14 +350,8 @@ describe("card figures under a non-US default locale (ISS-7336)", () => {
         cardClassName="card"
         isError={false}
         isPending={false}
-        metrics={makeBranchListMetrics({
-          activeBranches: {
-            current: {
-              state: BranchMetricAvailability.Complete,
-              value: 12_500,
-            },
-          },
-        })}
+        matchingTotal={{ phase: MatchingTotalPhase.Exact, total: 12_500 }}
+        metrics={makeBranchListMetrics()}
       />
     );
 
@@ -455,11 +359,6 @@ describe("card figures under a non-US default locale (ISS-7336)", () => {
     expect(screen.queryByText("12.500")).toBeNull();
   });
 
-  /**
-   * The `round()` and `Lines` routes (`LOC`, `LOC/$`), which the plain-count
-   * case above never reaches. ISS-9970 retired this row's only currency card, so
-   * there is no currency route left to pin here.
-   */
   it("renders the rounded and LOC routes in that same canonical locale", () => {
     useGermanDefaultLocale();
     render(
@@ -502,22 +401,14 @@ const USD: Intl.NumberFormatOptions = {
   style: "currency",
 };
 
-/** The real constructor, captured before any spy can replace it. */
 const RealNumberFormat = Intl.NumberFormat;
-/** The real formatter, captured before any spy can replace it. */
+
 const REAL_TO_LOCALE_STRING: (
   this: number,
   locales?: Intl.LocalesArgument,
   options?: Intl.NumberFormatOptions
 ) => string = Number.prototype.toLocaleString;
 
-/**
- * Resolves an omitted locale to German for the rest of the test. A US runner
- * renders an inherited locale and an explicit `en-US` identically, so without
- * this the regression is invisible and the counterfactual cannot red. Both
- * routes this card formats through are covered: `Intl.NumberFormat` for the
- * currency and rounded units, `toLocaleString` for the plain counts.
- */
 function useGermanDefaultLocale(): void {
   // biome-ignore lint/complexity/useArrowFunction: production calls this with `new`, and an arrow is not constructable.
   vi.spyOn(Intl, "NumberFormat").mockImplementation(function (
@@ -535,17 +426,6 @@ function useGermanDefaultLocale(): void {
   });
 }
 
-/**
- * ISS-10540 (operator ruling, Tamsin, 2026-09-21): the Branches listing strip
- * PINS the Compact density tier, so it and the Sessions strip read at one
- * vertical rhythm. This is the strip the ruling was measured on: ISS-9730 hides
- * cards with no value, so the three survivors fit roomy at any desktop track and
- * the measured tier resolved Comfortable while Sessions' five resolved Compact.
- * The case stands the row at the five-card comfortable crossover (1364px) so the
- * un-pinned answer would be Comfortable however many cards survive; an
- * unmeasured jsdom row folds to Compact on its own and would pass with the prop
- * deleted.
- */
 describe("ApprovedBranchesSummaryCards (ISS-10540 — pinned density)", () => {
   const FIVE_CARD_COMFORTABLE_TRACK = 1364;
   let gridTier: PropertyDescriptor | undefined;

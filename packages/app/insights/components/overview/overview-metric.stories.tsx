@@ -1,19 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { OverviewMetric } from "./overview-metric";
 
-/**
- * `OverviewMetric` was a private piece of `AiImpactCard`'s markup until it was
- * promoted to a shared module, which is the moment `packages/app/AGENTS.md`
- * says a prop-driven component owes its own story: its states stop being
- * covered by the parent's single-shape fixture.
- *
- * The contract that is genuinely this component's own is what happens when the
- * value does not fit. It commits to ONE line — `truncate` with the full string
- * on `title` — because a metric that wraps to two lines breaks the baseline it
- * shares with every sibling in the grid. These stories are how that gets
- * checked, since a test asserting the class name proves nothing about whether
- * the row still reads as a row.
- */
 const meta: Meta<typeof OverviewMetric> = {
   title: "Primitives v1.0/Data Display/Overview Metric",
   component: OverviewMetric,
@@ -32,7 +19,6 @@ export const Default: Story = {
   },
 };
 
-/** The honest no-value glyph. Never a fabricated `0` — the caller decides. */
 export const NoValue: Story = {
   args: {
     label: "Cost per merged PR",
@@ -41,11 +27,6 @@ export const NoValue: Story = {
   },
 };
 
-/**
- * The overflow case this component exists to handle: a top-model or repo name
- * far wider than its column. It must stay one line and keep the grid's
- * baseline, with the full string reachable on hover via `title`.
- */
 export const LongValueTruncates: Story = {
   args: {
     label: "Top model",
@@ -54,7 +35,6 @@ export const LongValueTruncates: Story = {
   },
 };
 
-/** A label long enough to wrap tests the uppercase eyebrow's own rhythm. */
 export const LongLabel: Story = {
   args: {
     label: "Merged lines per non-subscription dollar",
@@ -63,11 +43,6 @@ export const LongLabel: Story = {
   },
 };
 
-/**
- * `detail` is a `ReactNode`, so a caller can emphasize part of the caption.
- * Worth pinning: it is the one prop that is not a plain string, and a two-line
- * caption changes the card's height.
- */
 export const RichDetail: Story = {
   args: {
     label: "Merged lines per dollar",
@@ -81,7 +56,6 @@ export const RichDetail: Story = {
   },
 };
 
-/** Three in a row — the real arrangement, where any drift shows up. */
 export const InAGrid: Story = {
   render: () => (
     <div className="grid grid-cols-3 gap-6">

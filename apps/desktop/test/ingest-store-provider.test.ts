@@ -1,11 +1,3 @@
-/**
- * @file ingest-store-provider.test.ts
- * @description ISS-9838: coverage for the SQLite-backed ingest-store seam — the
- * `collector_ingest_stores` table itself (against a real libSQL database built
- * by the production migration runner), the runtime provider that hydrates every
- * store BEFORE the collectors are constructed (ISS-9837 R1), and the production
- * wiring that hands those ports to `CollectorManager` and `defaultCollectors`.
- */
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { createCatchupCache } from "../src/main/collectors/engine/catchup-cache.js";
@@ -32,10 +24,6 @@ type IngestStoreRow = {
   payload: string;
 };
 
-/**
- * A database fake that records every save, and whose `loadAll` answers with
- * each store's latest row — the seeded one until a save replaces it.
- */
 function recordingDatabase(rows: IngestStoreRow[] = []): IngestStoreDatabase & {
   saves: IngestStoreRow[];
 } {
@@ -54,9 +42,7 @@ function recordingDatabase(rows: IngestStoreRow[] = []): IngestStoreDatabase & {
   };
 }
 
-const silentLog = (): void => {
-  // The provider's degrade paths log; the assertions are on behaviour.
-};
+const silentLog = (): void => {};
 
 test("ISS-9838: the table round-trips a store snapshot and replaces it wholesale", async () => {
   const { prisma, close } = await openTestPrisma();
@@ -81,8 +67,6 @@ test("ISS-9838: the table round-trips a store snapshot and replaces it wholesale
       },
     ]);
 
-    // A second save REPLACES rather than merges — these stores flush their whole
-    // map, so a merge would resurrect entries the store deliberately pruned.
     await saveCollectorIngestStore(
       prisma,
       "catchup-cache:claude",
@@ -97,7 +81,6 @@ test("ISS-9838: the table round-trips a store snapshot and replaces it wholesale
       },
     ]);
 
-    // Two stores are independent rows keyed by store, never by entry.
     await saveCollectorIngestStore(prisma, "codex-linkage", 1, "{}");
     const keys = (await loadCollectorIngestStores(prisma))
       .map((row) => row.storeKey)
@@ -139,8 +122,6 @@ test("ISS-9837 R1: the provider hydrates every store before any constructor runs
     version: 1,
     entries: {},
   });
-  // A store with no persisted row hydrates as absent, never as an empty
-  // snapshot at the reader's own version — that would claim "nothing to import".
   assert.equal(provider.catchupCache("cursor").hydrated, null);
 });
 
@@ -206,7 +187,6 @@ test("ISS-9838: a rejected save never rejects into the caller's synchronous flus
         settled = undefined;
       });
   }, "a rejected write must not reject into the synchronous flush");
-  // The rejection is settled on a microtask, so drain before asserting.
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(
     settled,
@@ -257,7 +237,6 @@ test("ISS-12021: an accepted save retires the boot snapshot without decoding a c
     parse.mockRestore();
   }
   assert.equal(accepted, true);
-  // davetho review (ISS-9838): never the pre-write snapshot after a write.
   assert.equal(provider.catchupCache("claude").hydrated, null);
 });
 
@@ -309,9 +288,6 @@ test("ISS-9838: a store rebuilt after a save reads what it landed, from the data
     }),
     true
   );
-  // A rebuild re-resolves the provider, so it reads the row back rather than
-  // a copy this process kept — and sees exactly what the column kept, without
-  // the `undefined` member `JSON.stringify` dropped.
   const rebuilt = await resolveIngestStoreProvider({
     database,
     log: silentLog,
@@ -359,7 +335,6 @@ for (const [label, payload] of [
   });
 }
 
-/** A provider that records which stores production actually opened. */
 function recordingProvider(): IngestStoreProvider & { opened: string[] } {
   const opened: string[] = [];
   const port = (): IngestStorePort => ({
@@ -396,7 +371,6 @@ test("ISS-9838: CollectorManager opens a catchup and quarantine port per collect
     catchupPollMs: null,
     collectors: [
       fakeCollector("claude", { sources: [] }),
-      // A BATCH collector has no catchup cache but still owns a quarantine.
       fakeCollector("opencode", { batch: true, sources: [] }),
     ],
   });

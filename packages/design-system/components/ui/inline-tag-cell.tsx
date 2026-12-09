@@ -15,43 +15,6 @@ import { Popover, PopoverTrigger } from "./popover";
 import { sameOrderedValues, useCommitLedger } from "./use-commit-ledger";
 import { useSerializedCommit } from "./use-serialized-commit";
 
-/**
- * The shared grid cell for an OPEN list of labels: tags the user picks from
- * what exists or creates by typing one that does not.
- *
- * ## Why it is not the multi-select
- *
- * `InlineMultiSelectCell` is a closed list: every value it can commit is an
- * option it was handed, and a value it does not know is marked unknown. A tag
- * set is the opposite. Typing a label nobody has used is how a tag comes to
- * exist, so this cell offers a create action for any query no option matches,
- * and a value no option carries is just a tag, not an error.
- *
- * ## Refusal is the load-bearing part
- *
- * Same promise as every other champion: `onCommit` receives the whole next
- * set, and a refusal (a rejected promise or thenable, or a synchronous throw)
- * puts back the newest set that was not refused, through the same
- * {@link useCommitLedger} the scalar and select cells read. Commits are
- * dispatched one behind the other ({@link useSerializedCommit}), so two quick
- * toggles reach the server in the order they were made.
- *
- * ## Domain-free
- *
- * The design system holds none of the words and none of the tag identity. The
- * caller renders the committed set (`renderValues`), each chip in the editor
- * header (`renderSelected`), each option (`InlineTagOption.content`), and what
- * follows a create (`createdContent`, a colour picker in the app); it supplies
- * every string through `search`. The trigger is named the way the select cells
- * name theirs: "Edit {label}, currently {values}", or "Set {label}" when the
- * set is empty.
- *
- * Built on `Popover` and `Command` through {@link InlinePickerContent}, the
- * picker the reference cell and the searchable multi-select open too, so the
- * search box, arrow-key movement, Enter to choose and Escape to dismiss are the
- * catalog's, not this file's.
- * Dismissal writes nothing: a pick or a create IS the write.
- */
 export function InlineTagCell({
   values,
   options,
@@ -72,9 +35,6 @@ export function InlineTagCell({
   const [shown, setShown] = useState<readonly string[]>(values);
   const ledger = useCommitLedger<readonly string[]>(values, sameOrderedValues);
   const dispatch = useSerializedCommit(onCommit);
-  // The committed set by VALUE, adjusted during render, for the reason
-  // `InlineMultiSelectCell` gives: a caller rebuilding the array each render
-  // must not reset the ledger and throw away a pick in flight.
   const committedKey = JSON.stringify(values);
   const [seenKey, setSeenKey] = useState(committedKey);
   if (seenKey !== committedKey) {
@@ -178,68 +138,33 @@ export function InlineTagCell({
 }
 
 export type InlineTagOption = {
-  /** The stored value. */
   value: string;
-  /** What the option reads as, in the trigger's name and in search. */
   label: string;
-  /** Rendered in the list in place of the plain label: a coloured chip. */
   content?: ReactNode;
 };
 
-/** Every word the editor shows. The design system holds none of them. */
 export type InlineTagSearch = {
-  /** Names the search box. */
   label: string;
   placeholder: string;
-  /** The create action for a query no option matches. */
   createLabel: (query: string) => ReactNode;
-  /** Shown when there is no option and nothing typed. */
   emptyMessage: ReactNode;
 };
 
 export type InlineTagCellProps = {
-  /** The committed set, in the order it renders. */
   values: readonly string[];
-  /** The labels that exist. A value none of them carries is still a tag. */
   options: readonly InlineTagOption[];
-  /**
-   * Called with the whole next set on every toggle and create. Signal a
-   * refusal with a rejected promise or thenable, or a synchronous throw, and
-   * the previous set is put back.
-   */
   onCommit: (next: readonly string[]) => Promise<unknown> | void;
-  /** What is being set ("tags"). Names the control. */
   label: string;
-  /** The trigger's content for a non-empty set: the caller's chips. */
   renderValues: (values: readonly string[]) => ReactNode;
-  /**
-   * One applied value in the editor's header, with the action that removes
-   * it. Omitted, the header is not rendered and a value is removed from the
-   * list instead.
-   */
   renderSelected?: (value: string, remove: () => void) => ReactNode;
   search: InlineTagSearch;
-  /**
-   * Called before a created value is committed, so the host can register the
-   * new label (and, in the app, give it a colour).
-   */
   onCreate?: (value: string) => void;
-  /**
-   * Replaces the list after a create until `finish` is called or the editor
-   * closes: where the host asks what the new label looks like.
-   */
   createdContent?: (value: string, finish: () => void) => ReactNode;
   readOnly?: boolean;
-  /** Marks the trigger as this grid cell's keyboard entry target. */
   primaryEditor?: boolean;
   className?: string;
 };
 
-/**
- * The options, the applied values no option carries, and the create action,
- * narrowed to the query. Matching trims and ignores case, so "  plat " finds
- * "Platform" and "design" never offers to create "Design" twice.
- */
 function TagOptionList({
   onCreate,
   onToggle,
@@ -304,11 +229,6 @@ function optionLabel(options: readonly InlineTagOption[], value: string) {
   return options.find((option) => option.value === value)?.label ?? value;
 }
 
-/**
- * The create item's cmdk identity. A NUL can never be typed into the search
- * box, so it cannot collide with a stored value.
- */
 const CREATE_ITEM_VALUE = "\u0000create:";
 
-/** The select cells' trigger box with the chip-row gap. */
 const TRIGGER_CLASS = cn(INLINE_CELL_TRIGGER_CLASS, "gap-1");

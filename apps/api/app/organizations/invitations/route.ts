@@ -26,22 +26,6 @@ import { invitationAdminService } from "./invitation-admin-service";
 import { recordInvitationReceipt } from "./invitation-receipt";
 import { invitationsService } from "./service";
 
-/**
- * GET /organizations/invitations
- *
- * The caller's organization's PENDING invitations, sourced from Clerk
- * (ISS-9083), for ISS-8368's Members panel.
- *
- * Open to any authenticated member of the organization, for the same reason the
- * sibling roster read is — see `../members/route.ts`. The POST below is the
- * gated half of this file, and the two authorization postures on one route file
- * are deliberate: reads follow `SETTINGS_DOMAIN_ACCESS_POLICY`'s
- * `read: EVERY_ROLE`, writes follow its `edit: ADMIN_AND_OWNER`.
- *
- * Org scoping is structural: the organization handed to Clerk is `clerkOrgId`
- * off the authenticated context, and this route accepts no organization
- * parameter.
- */
 export const GET = withAnyAuth<
   PendingInvitationsPage,
   "/organizations/invitations"
@@ -70,20 +54,6 @@ export const GET = withAnyAuth<
   return successResponse(result.value);
 });
 
-/**
- * POST /organizations/invitations
- *
- * "Invite your team" (PRD-532 §5.4). Mints real Clerk organization invitations
- * for the caller's own organization. On accept, Clerk's
- * `organizationMembership.created` webhook syncs a durable MEMBER into the
- * existing org (`handleOrganizationMembershipCreated`) — the invitee joins the
- * caller's org, not a new org-of-one.
- *
- * Org-scoping: the target org is derived from the authenticated caller's
- * session (`user.organizationId`), never from the request body, and the caller
- * must be an org admin/owner. This forecloses inviting into an org the caller
- * does not administer.
- */
 export const POST = withAnyAuth<
   InviteMembersResponse,
   "/organizations/invitations"
@@ -100,8 +70,6 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        // Resolve the caller's org to its Clerk id — the invitation is always
-        // scoped to the caller's own organization.
         const organization = await organizationsService.findById(
           user.organizationId
         );
@@ -109,10 +77,6 @@ export const POST = withAnyAuth<
           return notFoundResponse("Organization");
         }
 
-        // Only org admins/owners may invite. Both the authorization decision and
-        // the org it authorizes read `clerkOrgId` off the authenticated context —
-        // never the org row's own `clerkId`, which is caller-influenced input the
-        // moment any future path resolves the row from a caller-supplied id.
         const denial = await requireSettingsCommand({
           clerkOrgId,
           clerkUserId: user.clerkId,

@@ -1,13 +1,3 @@
-/**
- * ISS-12517 — `CheckboxTree`: tri-state derivation, the toggle rule, the
- * WAI-ARIA APG tree keys, and locked rows.
- *
- * Every expectation below is written out by hand from the fixture, never derived
- * from the module under test, and every focus assertion names WHICH row holds
- * focus — each destination differs from the other rows reachable from the same
- * origin, so a key that resolves to the wrong neighbour is red.
- */
-
 import {
   CheckboxTree,
   type CheckboxTreeNode,
@@ -106,10 +96,7 @@ describe("CheckboxTree tri-state", () => {
     const parent = item("~/code/acme-web");
 
     fireEvent.keyDown(parent, { key: " " });
-    // `.secrets` would be checked by `acme-web`, so the widest ids that leave
-    // it alone are written: `src` (which absorbs `app`) and `readme`.
     expect(onCheckedChange).toHaveBeenLastCalledWith(["src", "readme"]);
-    // `.secrets` is read-only and unchecked, so the parent stays mixed.
     expect(parent).toHaveAttribute("aria-checked", "mixed");
 
     fireEvent.keyDown(parent, { key: " " });
@@ -229,8 +216,6 @@ describe("CheckboxTree pointer and layout", () => {
         ]}
       />
     );
-    // The top-level `dup` claims the id first, so `p` is left with no
-    // children: it must not offer a chevron the model says it does not have.
     expect(item("p")).not.toHaveAttribute("aria-expanded");
     expect(item("outer")).toHaveAttribute("aria-checked", "false");
   });

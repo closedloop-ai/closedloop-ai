@@ -2,15 +2,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import OrgRootPage from "../page";
 
-/**
- * `/{orgSlug}` lands on Dashboard for EVERY workspace.
- *
- * This used to branch on `WorkspaceExperience`: a legacy (or unresolved)
- * workspace was forwarded to My Tasks and only an enrolled v2 workspace reached
- * Dashboard — which is why the app still opened on My Tasks long after Dashboard
- * became the canonical landing route. ISS-10195 removed the gate entirely; this
- * pins that the landing stayed unconditional rather than acquiring a new split.
- */
 const DASHBOARD_HREF = "/acme/dashboard";
 
 const redirectHrefs = vi.hoisted((): string[] => []);

@@ -1,12 +1,3 @@
-/**
- * @file persisted-cursor-hydration-coverage.test.ts
- * @description ISS-8730 coverage for `hydratePersistedCursor`
- * (`src/main/agent-sync/persisted-cursor-hydration.ts`) — the once-per-identity
- * hydration: adopt stranded outbox rows, load the durable cursor, apply it, and
- * resume the un-acked outbox prefix and its retry counters. Exercised directly
- * against a mocked `PersistedCursorHydrationDeps` rather than through
- * `AgentSessionSyncService`. Pins CURRENT behavior only; does not fix source.
- */
 import assert from "node:assert/strict";
 import {
   LaneGiveUpSource,
@@ -40,7 +31,6 @@ const NO_CAPABILITIES: SyncContractCapabilities = {
 
 const SYNC_STATE_UNAVAILABLE_ERROR = /sync_state unavailable/;
 
-/** A mutable field with call recording, so CAS discards can be asserted precisely. */
 function makeField(initial: string | null) {
   let value = initial;
   const calls: (string | null)[] = [];
@@ -55,12 +45,6 @@ function makeField(initial: string | null) {
   };
 }
 
-/**
- * A call-counted `isCurrentSourceState` gate: true for the first `trueForCalls`
- * calls, false afterward. `onFirstFalse` fires exactly once, at the moment the
- * gate first flips false — used to simulate a superseding pass writing its own
- * marker in the window between the guard check and the discard it triggers.
- */
 function makeGate(trueForCalls: number, onFirstFalse?: () => void) {
   let calls = 0;
   let fired = false;
@@ -136,7 +120,6 @@ type Harness = {
   feedIntoBackfillQueueCalls: string[][];
   onDurableWorkQueuedCalls: { count: number };
   dispositionIsCurrentSourceState: { value: boolean };
-  /** PLN-2028: every lane-run record the hydration handed the lane. */
   adoptLaneRunCalls: (PersistedLaneRunRead | null | undefined)[];
 };
 
@@ -168,6 +151,7 @@ function makeHarness(overrides: HarnessOverrides = {}): Harness {
 
   const dispositionDeps: SessionDispositionDeps = {
     nextRetryAfterMs: new Map(),
+    noteSentinelDeferred: () => undefined,
     clearFailureStateForId: () => undefined,
     markDeadLettered: () => undefined,
     dequeue: () => undefined,
@@ -238,8 +222,6 @@ function makeHarness(overrides: HarnessOverrides = {}): Harness {
   };
 }
 
-// --- entry guard --------------------------------------------------------------
-
 test("hydratePersistedCursor: a sourceKey already hydrated is a full no-op", async () => {
   let adoptCalled = false;
   const source = makeSource({
@@ -267,8 +249,6 @@ test("hydratePersistedCursor: a sourceKey already hydrated is a full no-op", asy
   assert.equal(h.clearSourceDerivedStateCalls.count, 0);
 });
 
-// --- identity-change derived state clearing --------------------------------
-
 test("hydratePersistedCursor: an identity change clears derived state carried by a different prior key", async () => {
   const h = makeHarness({
     hydratedOnEntry: null,
@@ -292,8 +272,6 @@ test("hydratePersistedCursor: a first-ever hydration (no prior derived state) ne
 
   assert.equal(h.clearSourceDerivedStateCalls.count, 0);
 });
-
-// --- stranded-outbox adoption -----------------------------------------------
 
 test("hydratePersistedCursor: adopts stranded outbox rows under the resolved sourceKey before hydrating", async () => {
   const adoptCalls: Array<{ sourceKey: string; envKey: string | null }> = [];
@@ -326,8 +304,6 @@ test("hydratePersistedCursor: adopts stranded outbox rows under the resolved sou
   assert.deepEqual(adoptCalls[0], { sourceKey: "key-A", envKey: "env-1" });
 });
 
-// --- ISS-8116/ISS-7988: pass-guard discard right after adopt ----------------
-
 test("hydratePersistedCursor: a pass superseded right after adopt discards and retracts its inherited marker", async () => {
   const h = makeHarness({
     hydratedOnEntry: "old-key",
@@ -351,8 +327,6 @@ test("hydratePersistedCursor: a discard right after adopt never clobbers a newer
     derivedStateOnEntry: "old-key",
     resolveLiveSourceKey: () => "new-key",
     isCurrentSourceState: makeGate(0, () => {
-      // Simulate a superseding pass writing ITS OWN marker in the window
-      // between this pass's guard check and its discard.
       h.hydratedField.write("key-B");
     }),
   });
@@ -366,12 +340,7 @@ test("hydratePersistedCursor: a discard right after adopt never clobbers a newer
   );
 });
 
-// --- no identity / no persistence delegate ----------------------------------
-
 test("hydratePersistedCursor: no sourceKey yet hydrates in-memory-only with null", async () => {
-  // hydratedOnEntry must differ from the resolved (null) sourceKey, or the
-  // top-of-function equality guard short-circuits before this branch runs —
-  // e.g. a sign-out that drops a previously hydrated identity back to none.
   const h = makeHarness({
     hydratedOnEntry: "old-key",
     resolveLiveSourceKey: () => null,
@@ -386,7 +355,7 @@ test("hydratePersistedCursor: no sourceKey yet hydrates in-memory-only with null
 test("hydratePersistedCursor: a sourceKey with no loadSyncState delegate hydrates in-memory-only with the real key", async () => {
   const h = makeHarness({
     resolveLiveSourceKey: () => "key-A",
-    source: makeSource(), // no loadSyncState wired
+    source: makeSource(),
   });
 
   await hydratePersistedCursor(h.deps);
@@ -394,8 +363,6 @@ test("hydratePersistedCursor: a sourceKey with no loadSyncState delegate hydrate
   assert.deepEqual(h.hydratedField.calls, ["key-A"]);
   assert.equal(h.derivedField.current(), "key-A");
 });
-
-// --- loadSyncState success paths --------------------------------------------
 
 test("hydratePersistedCursor: a persisted cursor with a top watermark seeds the resumed cursor and dead-letters", async () => {
   const source = makeSource({
@@ -451,13 +418,7 @@ test("hydratePersistedCursor: no persisted cursor (fresh device) still completes
   assert.deepEqual(h.hydratedField.calls, ["key-A"]);
 });
 
-// --- PLN-2028 durable lane run -----------------------------------------------
-
 test("hydratePersistedCursor: hands ALL FOUR persisted lane-run fields to the lane", async () => {
-  // The relaunch half of ISS-10053 and ISS-9963. The give-up alone is what
-  // ISS-9418 adopted, and it is not enough: without the ORIGIN the 24h ceiling
-  // restarts on every launch, and without the cause and the producer the resumed
-  // give-up cannot say why it is held or whether it is lane-wide.
   const laneRun = {
     laneStalledSince: "2026-08-02T12:00:00.000Z",
     laneGaveUpAt: "2026-08-03T12:00:00.000Z",
@@ -486,10 +447,6 @@ test("hydratePersistedCursor: hands ALL FOUR persisted lane-run fields to the la
 });
 
 test("hydratePersistedCursor: adopts a row with NO lane run too, rather than skipping", async () => {
-  // Not a pedantic case. "Nothing on record" is what makes the lane's
-  // change-detection able to suppress the clear a healthy lane's first accepted
-  // batch issues — a hydration that skipped this would leave the belief unknown
-  // and buy a redundant SQLite write on every boot.
   const source = makeSource({
     loadSyncState: () =>
       Promise.resolve({
@@ -511,12 +468,6 @@ test("hydratePersistedCursor: adopts a row with NO lane run too, rather than ski
 });
 
 test("hydratePersistedCursor: a rejecting loadSyncState propagates and leaves hydratedSourceKey unchanged", async () => {
-  // Pinning CURRENT behavior: the await here is NOT wrapped in its own
-  // try/catch, so a throw propagates out of this function. The module
-  // docstring's "the next sync tick retries" story depends on a caller catching
-  // it — hydratePersistedCursor itself does not. What the ISS-9823 re-review
-  // added sits in `hydratePersistedCursorForPass`, which REPORTS the throw and
-  // rethrows it unchanged, so this expectation is untouched by that fix.
   const source = makeSource({
     loadSyncState: () => Promise.reject(new Error("sync_state unavailable")),
   });
@@ -533,8 +484,6 @@ test("hydratePersistedCursor: a rejecting loadSyncState propagates and leaves hy
   assert.equal(h.hydratedField.current(), null);
 });
 
-// --- ISS-8116/ISS-7988: pass-guard discard right after loadSyncState -------
-
 test("hydratePersistedCursor: a pass superseded right after loadSyncState discards without marking hydrated", async () => {
   const source = makeSource({
     loadSyncState: () =>
@@ -548,7 +497,7 @@ test("hydratePersistedCursor: a pass superseded right after loadSyncState discar
     source,
     hydratedOnEntry: null,
     resolveLiveSourceKey: () => "key-A",
-    isCurrentSourceState: makeGate(1), // true for the adopt-check, false after
+    isCurrentSourceState: makeGate(1),
   });
 
   await hydratePersistedCursor(h.deps);
@@ -581,8 +530,6 @@ test("hydratePersistedCursor: dead-letter ids already tracked are not reset to a
     "an already-tracked id keeps its existing deadline"
   );
 });
-
-// --- resumeDurableOutboxState: outbox resume --------------------------------
 
 test("resumeDurableOutboxState: no loadPendingOutboxIds delegate completes hydration without erroring", async () => {
   const source = makeSource({ loadSyncState: () => Promise.resolve(null) });
@@ -620,22 +567,10 @@ test("resumeDurableOutboxState: a discarded outbox resume re-arms the marker and
     },
   });
   const h = makeHarness({ source, resolveLiveSourceKey: () => "key-A" });
-  // Isolate the discard to the DISPOSITION-level guard the resume read checks
-  // (`requeueResumeOutboxIds`'s own `deps.isCurrentSourceState`), leaving the
-  // outer PersistedCursorHydrationDeps guard true throughout.
   h.dispositionIsCurrentSourceState.value = false;
 
   const hydrated = await hydratePersistedCursor(h.deps);
 
-  // ISS-8594 CHANGED this arm rather than restating it. The harness flips only
-  // the disposition-level guard, leaving the outer `PersistedCursorHydrationDeps`
-  // guard true, so `isCurrentSourceState()` at the service call site still reads
-  // true and the old code carried this pass on to selection. A non-`Seeded`
-  // outcome abandons it.
-  //
-  // ISS-9823 narrowed the assertion from `false` to WHICH non-`Seeded` answer:
-  // this arm is a superseded identity, so it must be `Discarded`. Answering
-  // `ReadFailed` here would report a resume-blocked lane on every account switch.
   assert.equal(hydrated, OutboxResumeOutcome.Discarded);
   assert.equal(
     h.hydratedField.current(),
@@ -648,8 +583,6 @@ test("resumeDurableOutboxState: a discarded outbox resume re-arms the marker and
     "retry-state seeding must not run for a discarded identity"
   );
 });
-
-// --- resumeDurableOutboxState: retry-state seeding --------------------------
 
 test("resumeDurableOutboxState: no loadPendingSessionOutboxEngineState delegate completes without seeding counters", async () => {
   const source = makeSource({
@@ -757,8 +690,6 @@ test("resumeDurableOutboxState: retry-state seeding rehydrates the real per-reas
     Date.parse("2026-01-01T00:05:00.000Z")
   );
   assert.equal(h.hydratedField.current(), "key-A", "hydration still completes");
-  // ISS-8594's positive sibling at this seam: a landed read answers `Seeded`, so
-  // the two failure arms above cannot pass against a hydration hard-wired off.
   assert.equal(
     hydrated,
     OutboxResumeOutcome.Seeded,
@@ -798,8 +729,6 @@ test("resumeDurableOutboxState: dead-lettered rows seed only recovery and ack-om
     h.deps.retryCounters.deadLetterRecoveryCountById.get("sess-dead"),
     3
   );
-  // ISS-9182: a set-aside row the idle promotion will re-drive resumes the
-  // cycles it already spent, or this process would grant it a fresh allowance.
   assert.equal(h.deps.retryCounters.ackOmittedCycleById.get("sess-dead"), 2);
   assert.equal(
     h.deps.retryCounters.ingestionFailed.has("sess-dead"),
@@ -830,15 +759,6 @@ test("resumeDurableOutboxState: a retry read that THROWS re-arms the marker and 
 
   const hydrated = await hydratePersistedCursor(h.deps);
 
-  // ISS-8594. The marker was WRITTEN by this pass (the cursor load succeeded),
-  // so re-arming it is a genuine retraction, not a no-op — and a non-`Seeded`
-  // answer is what makes the service abandon the pass. Un-hydrating alone left
-  // the identity unchanged, so nothing else abandoned it and it uploaded on
-  // empty budgets.
-  //
-  // ISS-9823: `ReadFailed` specifically, not merely not-`Seeded`. This is the
-  // fault half of the split — the half that is allowed to set the resume-blocked
-  // level — and a `Discarded` here would silently un-report the whole condition.
   assert.equal(
     hydrated,
     OutboxResumeOutcome.ReadFailed,
@@ -851,9 +771,6 @@ test("resumeDurableOutboxState: a retry read that THROWS re-arms the marker and 
 
 test("resumeDurableOutboxState: an UNREADABLE retry reply re-arms the marker and fails the hydration", async () => {
   const source = makeSource({
-    // The arm that never throws: the peer answers, and the shape is one this
-    // build cannot parse. Before ISS-8594 the boundary flattened it to `[]`,
-    // which is indistinguishable from a healthy outbox with nothing owed.
     loadPendingSessionOutboxEngineState: () =>
       Promise.resolve({ rows: [] } as unknown as SessionOutboxEngineState[]),
     loadSyncState: () => Promise.resolve(null),
@@ -863,9 +780,6 @@ test("resumeDurableOutboxState: an UNREADABLE retry reply re-arms the marker and
 
   const hydrated = await hydratePersistedCursor(h.deps);
 
-  // ISS-9823: the second door into the FAULT class, and it must answer the same
-  // as the throwing one — a reply this build cannot parse is a read that did not
-  // happen, not a superseded identity.
   assert.equal(
     hydrated,
     OutboxResumeOutcome.ReadFailed,
@@ -894,8 +808,6 @@ test("resumeDurableOutboxState: a pass superseded only at the final check re-arm
   const h = makeHarness({
     source,
     resolveLiveSourceKey: () => "key-A",
-    // true for: adopt-check(1), loadSyncState-check(2), the inner
-    // resumeSessionOutboxEngineState gate(3) — false only on the outer final check(4).
     isCurrentSourceState: makeGate(3),
   });
 

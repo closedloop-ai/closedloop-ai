@@ -96,9 +96,6 @@ describe("agent component invocation sync payload", () => {
   });
 
   it("canonicalizes equivalent ISO timestamp spellings before hashing", () => {
-    // Provenance timestamps only belong on a kind that can carry provenance —
-    // the shared boundary the producer now runs rejects them on tool/MCP/
-    // orchestration rows, exactly as the cloud always has.
     const item = {
       ...invocation("offset-date", 0),
       kind: AgentComponentInvocationKind.Skill,
@@ -133,17 +130,7 @@ describe("agent component invocation sync payload", () => {
     assert.ok(parts.every((part) => part.partCount === 2));
   });
 
-  // FEA-4425: `partitionItems` now tracks the in-progress part's serialized byte
-  // size with a running total instead of re-serializing the whole growing
-  // candidate part per item (which was O(N²) in JSON.stringify work). These
-  // tests pin that the incremental total yields the SAME byte-driven part
-  // boundaries as full serialization would: each emitted part stays within the
-  // cap, AND the boundary is tight — the first item of the next part could not
-  // have been appended to the previous part without exceeding the cap.
   it("splits by serialized bytes at boundaries identical to full serialization", () => {
-    // Large per-item definition content (kept — exactly at the omission cap) so
-    // only a handful of items fit one part by BYTES, well before the 500-item
-    // cap. This exercises the byte-driven branch, not the count-driven one.
     const items = Array.from({ length: 40 }, (_, index) =>
       largeInvocation(index)
     );
@@ -162,16 +149,12 @@ describe("agent component invocation sync payload", () => {
         part.items.length <= AGENT_COMPONENT_INVOCATION_SYNC_MAX_PART_ITEMS
       );
     }
-    // Reassembly is loss-free and canonical order is preserved.
     assert.deepEqual(
       parts.flatMap((part) =>
         part.items.map((item) => item.externalInvocationId)
       ),
       items.map((item) => item.externalInvocationId)
     );
-    // Boundaries are TIGHT: dropping the first item of part k+1 onto part k
-    // would have pushed part k past the byte cap — i.e. the greedy pack filled
-    // each part as full as full-serialization sizing allows.
     for (let k = 0; k < parts.length - 1; k += 1) {
       const merged = {
         ...parts[k],
@@ -194,9 +177,6 @@ describe("agent component invocation sync payload", () => {
     const parts = prepareAgentComponentInvocationSyncParts(generation);
     const canonicalItems = parts.flatMap((part) => part.items);
 
-    // Independently re-derive the boundaries with the NAIVE full-serialization
-    // greedy pack the incremental running-total replaced, and assert identical
-    // per-part item counts.
     const expected = referencePartitionSizes(generation, canonicalItems);
     assert.deepEqual(
       parts.map((part) => part.items.length),
@@ -275,7 +255,6 @@ describe("ISS-4965: definition content is secret-redacted at egress", () => {
     const raw = `${"x".repeat(
       AGENT_COMPONENT_INVOCATION_DEFINITION_CONTENT_MAX_BYTES - tail.length
     )}${tail}`;
-    // Inside the cap raw; the marker outgrows the token and pushes it past.
     assert.equal(
       new TextEncoder().encode(raw).byteLength,
       AGENT_COMPONENT_INVOCATION_DEFINITION_CONTENT_MAX_BYTES
@@ -338,9 +317,6 @@ function completeGeneration(
   };
 }
 
-// A kept-content invocation whose serialized size is a large fraction of the
-// per-part byte cap, so only a few fit one part by bytes (before the 500-item
-// cap), forcing the byte-driven `partitionItems` branch.
 function largeInvocation(index: number): AgentComponentInvocationSyncItem {
   return {
     ...invocation(`large-${String(index).padStart(3, "0")}`, index),
@@ -349,7 +325,6 @@ function largeInvocation(index: number): AgentComponentInvocationSyncItem {
     evidenceClass: AgentComponentInvocationEvidenceClass.TranscriptSnapshot,
     definitionHash: "a".repeat(64),
     normalizerContractVersion: 1,
-    // Exactly at the omission cap so the content is retained (not stripped).
     definitionContent: "x".repeat(
       AGENT_COMPONENT_INVOCATION_DEFINITION_CONTENT_MAX_BYTES
     ),
@@ -360,9 +335,6 @@ function serializedByteLength(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
 
-// Naive full-serialization greedy pack — the O(N²) reference `partitionItems`
-// replaced with an incremental running byte total. Re-serializes the whole
-// growing candidate part per item; asserted to yield the SAME per-part sizes.
 function referencePartitionSizes(
   generation: AgentComponentInvocationCompleteGeneration,
   items: AgentComponentInvocationSyncItem[]
@@ -404,13 +376,6 @@ function referencePartBytes(
   });
 }
 
-/**
- * ISS-4976 (@whitlockk T5 / @closedloop-ai-stage T1): a Desktop build shipping
- * ahead of the API must not have its telemetry-carrying generations
- * dead-lettered. The producer declares the version per part, so an older API
- * answers the retryable `protocol_unsupported` for a telemetry part while a
- * telemetry-free part is still accepted on v1 exactly as before.
- */
 describe("invocation sync part protocol version", () => {
   it("declares the telemetry-free version when no item carries telemetry", () => {
     const parts = prepareAgentComponentInvocationSyncParts(
@@ -436,9 +401,6 @@ describe("invocation sync part protocol version", () => {
       ])
     );
 
-    // ISS-7795: telemetry now always carries its measurement label, and the
-    // label is a field an API predating it rejects as an unknown key — so the
-    // part must clear a version gate that API already has, not v2's.
     assert.equal(
       parts[0]?.protocolVersion,
       AGENT_COMPONENT_INVOCATION_SYNC_MEASUREMENT_PROTOCOL_VERSION
@@ -453,19 +415,11 @@ describe("invocation sync part protocol version", () => {
     assert.equal(JSON.parse(JSON.stringify(part)).protocolVersion, 1);
   });
 
-  /**
-   * ISS-4976 (@whitlockk T4): the producer runs the SAME shared ingest boundary the
-   * cloud runs, so a part the cloud would 400 is rejected here instead of being
-   * queued for five identical round trips ending in a dead-letter.
-   */
   it("rejects a part the shared ingest boundary would reject", () => {
     assert.throws(
       () =>
         prepareAgentComponentInvocationSyncParts(
           completeGeneration([
-            // Subagent-only usage on a tool invocation: forbidden by both Prisma
-            // schemas and by the shared boundary. ISS-7795 supplies the
-            // measurement label so the kind gate stays the only rule tripped.
             {
               ...invocation("invocation-1", 0),
               inputTokens: 10,
@@ -479,14 +433,6 @@ describe("invocation sync part protocol version", () => {
   });
 });
 
-/**
- * ISS-6889. The shared wire schema TRIMS every contract string, so a padded
- * field is hashed by the producer BEFORE the trim and by the API AFTER it. The
- * two hashes are then over different bytes, `hasValidPartHash` can never agree,
- * and the whole generation dead-letters as a permanent `validation_failed`.
- * These drive the real producer and the real ingest schema the route parses
- * with, so nothing here can pass by hashing both sides with one helper.
- */
 describe("invocation sync hash canonicalization", () => {
   it("hashes the bytes the API verifies when an item field carries padding", () => {
     const [part] = prepareAgentComponentInvocationSyncParts(
@@ -542,12 +488,6 @@ describe("invocation sync hash canonicalization", () => {
     assert.notEqual(padded.externalGenerationId, other.externalGenerationId);
   });
 
-  /**
-   * The one rejection the producer CURES. The item schema refuses oversized
-   * `definitionContent`, so canonicalizing before `omitOversizedDefinitionContent`
-   * left exactly these items untrimmed while the very next step made them valid
-   * — a part that ships and can never verify.
-   */
   it("hashes the bytes the API verifies when oversized content is omitted", () => {
     const [part] = prepareAgentComponentInvocationSyncParts(
       completeGeneration([omittedContentInvocation()])
@@ -560,11 +500,6 @@ describe("invocation sync hash canonicalization", () => {
     assert.equal(verified.generationId, part.externalGenerationId);
   });
 
-  /**
-   * A string the boundary rejects outright is returned uncanonicalized on
-   * purpose, so the producer's own contract check still names the real field
-   * instead of a canonicalization error that names nothing.
-   */
   it("reports the failing field for a value canonicalization cannot rescue", () => {
     assert.throws(
       () =>
@@ -580,8 +515,6 @@ describe("invocation sync hash canonicalization", () => {
   });
 
   it("ISS-9174: rejects a NUL the cloud write would refuse, naming the field", () => {
-    // Before the shared boundary carried this refine, the part shipped, failed
-    // inside the cloud transaction, and came back as a transient retry forever.
     assert.throws(
       () =>
         prepareAgentComponentInvocationSyncParts(
@@ -596,12 +529,6 @@ describe("invocation sync hash canonicalization", () => {
   });
 });
 
-/**
- * Re-derive both hashes from the object the API actually verifies: the batch the
- * Desktop client POSTs, parsed by the shared ingest schema exactly as
- * `/desktop/agent-sessions/invocations/sync` parses it, then hashed with the
- * same shared preimages `hasValidPartHash` and the generation reconciliation use.
- */
 function hashesTheApiVerifies(part: AgentComponentInvocationSyncPart): {
   partHash: string;
   generationId: string;
@@ -629,12 +556,6 @@ function hashesTheApiVerifies(part: AgentComponentInvocationSyncPart): {
   };
 }
 
-/**
- * A Copilot-shaped tool name that reaches the producer with surrounding
- * whitespace. Padding is spread across a required field, an optional one, and a
- * nested anchor field, because every one of them is the same trimming
- * `nonEmptyStringSchema` and any single one of them re-breaks the hash.
- */
 function paddedInvocation(
   externalInvocationId: string,
   sequence: number
@@ -651,7 +572,6 @@ function paddedInvocation(
   };
 }
 
-/** Padded strings on an item whose oversized definition content is stripped before the wire. */
 function omittedContentInvocation(): AgentComponentInvocationSyncItem {
   return {
     ...paddedInvocation("omitted-content", 0),

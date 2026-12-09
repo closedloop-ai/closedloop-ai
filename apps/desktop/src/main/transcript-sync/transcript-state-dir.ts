@@ -1,8 +1,7 @@
 import path from "node:path";
-import { app } from "electron";
 
 const TRANSCRIPT_STATE_DIR_NAME = "agent-dashboard-ingest";
 
-export function resolveDesktopTranscriptStateDir(): string {
-  return path.join(app.getPath("userData"), TRANSCRIPT_STATE_DIR_NAME);
+export function resolveDesktopTranscriptStateDir(userDataPath: string): string {
+  return path.join(userDataPath, TRANSCRIPT_STATE_DIR_NAME);
 }

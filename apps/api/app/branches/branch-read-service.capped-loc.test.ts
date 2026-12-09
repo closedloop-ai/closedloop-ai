@@ -30,13 +30,6 @@ import {
 import { mockWithDbCall, mockWithDbTx } from "../../__tests__/utils/db-helpers";
 import { branchReadService } from "./branch-read-service";
 
-/**
- * ISS-6127: `toBranchAnalyticsMetrics` is the THIRD `currentFileTotals` call
- * site and the highest-stakes one — it feeds Median PR Size and the LOC/$ pair.
- * It was wired to pass `fileCacheCapped` but nothing pinned it, so deleting the
- * argument left the whole suite green. These live in a sibling file because
- * `branch-read-service.test.ts` is grandfathered and shrink-only.
- */
 describe("branchReadService analytics with a capped file cache", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -74,9 +67,6 @@ describe("branchReadService analytics with a capped file cache", () => {
       { limit: 10, offset: 0 }
     );
 
-    // Ungated this cache sums to 20 — a confident, short number off a
-    // truncated read. Dropping the `fileCacheCapped` argument at the call site
-    // turns this assertion red; the control below stays green.
     expect(response.medianPrSize.value).toBeNull();
   });
 

@@ -8,16 +8,12 @@ import {
 
 const mocks = vi.hoisted(() => ({
   childPages: vi.fn(),
-  enabled: vi.fn(),
   merge: vi.fn(),
   parents: vi.fn(),
   rendered: vi.fn(),
   states: vi.fn(),
 }));
 
-vi.mock("@repo/app/shared/feature-flags/use-manual-artifact-ordering", () => ({
-  useManualArtifactOrderingEnabled: () => mocks.enabled(),
-}));
 vi.mock(
   "@repo/app/projects/hooks/use-project-tree",
   async (importOriginal) => ({
@@ -50,15 +46,9 @@ const FLAT_CATEGORY_TREE = {
   externalParents: [],
 } as ProjectTreeDetailsResponse;
 
-function Harness({
-  tree,
-  expandedArtifactIds,
-}: {
-  tree: ProjectTreeDetailsResponse;
-  expandedArtifactIds: ReadonlySet<string>;
-}) {
+function Harness({ tree }: { tree: ProjectTreeDetailsResponse }) {
   const { childLoadByParentId, expandedTree, expansionLoader } =
-    useProjectTreeExpansionState("project-1", tree, expandedArtifactIds);
+    useProjectTreeExpansionState("project-1", tree);
   mocks.rendered(expandedTree);
   mocks.states(childLoadByParentId);
   return <>{expansionLoader}</>;
@@ -66,7 +56,6 @@ function Harness({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.enabled.mockReturnValue(true);
   mocks.parents.mockImplementation((tree: ProjectTreeDetailsResponse) =>
     tree === ROOT_TREE ? ["parent-1"] : []
   );
@@ -76,34 +65,34 @@ beforeEach(() => {
 
 describe("bounded project child pages", () => {
   it("does not merge stale hierarchy children into a flat category tab", () => {
-    const { rerender } = render(
-      <Harness expandedArtifactIds={new Set(["parent-1"])} tree={ROOT_TREE} />
-    );
+    const { rerender } = render(<Harness tree={ROOT_TREE} />);
     expect(mocks.rendered).toHaveBeenLastCalledWith(MERGED_TREE);
     expect(mocks.merge).toHaveBeenCalledWith(ROOT_TREE, [[CHILD_PAGE]]);
 
-    rerender(
-      <Harness expandedArtifactIds={new Set()} tree={FLAT_CATEGORY_TREE} />
-    );
+    rerender(<Harness tree={FLAT_CATEGORY_TREE} />);
     expect(mocks.rendered).toHaveBeenLastCalledWith(FLAT_CATEGORY_TREE);
     expect(mocks.merge).toHaveBeenCalledTimes(1);
+  });
+
+  it("ISS-13631 asks for the remaining pages of every parent, opened or not", () => {
+    render(<Harness tree={ROOT_TREE} />);
+    const isExpanded = mocks.parents.mock.calls[0]?.[1] as (
+      id: string
+    ) => boolean;
+    expect(isExpanded("never-opened-parent")).toBe(true);
   });
 
   it("retains the affected parent's loading, failure, and retry without inventing empty children", () => {
     const refetch = vi.fn();
     mocks.childPages.mockReturnValue([{ isPending: true, refetch }]);
-    const { rerender } = render(
-      <Harness expandedArtifactIds={new Set(["parent-1"])} tree={ROOT_TREE} />
-    );
+    const { rerender } = render(<Harness tree={ROOT_TREE} />);
     expect(mocks.rendered).toHaveBeenLastCalledWith(ROOT_TREE);
     expect(mocks.states.mock.lastCall?.[0].get("parent-1").state).toBe(
       ProjectTreeChildLoadState.Loading
     );
 
     mocks.childPages.mockReturnValue([{ isError: true, refetch }]);
-    rerender(
-      <Harness expandedArtifactIds={new Set(["parent-1"])} tree={ROOT_TREE} />
-    );
+    rerender(<Harness tree={ROOT_TREE} />);
     expect(mocks.rendered).toHaveBeenLastCalledWith(ROOT_TREE);
     const failed = mocks.states.mock.lastCall?.[0].get("parent-1");
     expect(failed.state).toBe(ProjectTreeChildLoadState.Error);

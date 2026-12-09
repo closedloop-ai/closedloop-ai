@@ -1,17 +1,3 @@
-/**
- * @file iss7820-session-analytics-est-cost-nullable-migration.test.ts
- * @description ISS-7820 review (davetho): behavioural coverage for desktop
- * migration `0072_iss7820_session_analytics_est_cost_nullable`, applied to a
- * POPULATED 0071 store.
- *
- * The migration-agreement and baseline-equivalence checks both start from an
- * empty schema, so they compare DDL and would stay green through a copied-column
- * regression that silently reordered the INSERT ... SELECT column lists, dropped
- * a column, coerced a real legacy `0` into `NULL`, or lost
- * `idx_session_analytics_started_day` with the dropped table. This applies every
- * predecessor, seeds rows the migration must carry across VERBATIM, then applies
- * 0072 and asserts the data — which is the half no DDL comparison can see.
- */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -37,7 +23,6 @@ test("0072 carries every seeded session_analytics row across verbatim", async ()
     await db.exec(readMigrationSql());
 
     assert.deepEqual(await readAnalyticsRows(db), before);
-    // Named explicitly so a silent row loss cannot pass as "both sides equal".
     assert.equal(before.length, 3);
     assert.deepEqual(
       before.map((row) => [row.session_id, row.est_cost]),
@@ -111,7 +96,6 @@ async function openTestDatabase(label: string): Promise<{ db: SqliteDb }> {
   return { db };
 }
 
-/** Everything that sorts strictly BEFORE 0072, so 0072's effect is isolated. */
 async function applyPredecessors(db: SqliteDb): Promise<void> {
   const sql = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
     .filter(
@@ -135,12 +119,6 @@ function readMigrationSql(): string {
   );
 }
 
-/**
- * Three legacy rows spanning the values the migration must not reinterpret: a
- * genuine `0`, the web-search-line-item-alone `0.03` the ticket measured, and an
- * ordinary total. Every other column carries a distinct value so a reordered
- * INSERT ... SELECT column list cannot land back on itself.
- */
 async function seedFixture(db: SqliteDb): Promise<void> {
   await db.query(
     `INSERT INTO session_analytics (
@@ -173,12 +151,6 @@ type AnalyticsRowSnapshot = {
   columns: string;
 };
 
-/**
- * Every column, stringified in one deterministic order, so an assertion over the
- * snapshot fails on a reordered or dropped column rather than only on the one
- * value the test happens to name. BigInt counts are normalized so the comparison
- * is by value and not by storage class.
- */
 async function readAnalyticsRows(
   db: SqliteDb
 ): Promise<AnalyticsRowSnapshot[]> {

@@ -20,16 +20,6 @@ import {
 import { GITHUB_CONNECT_PATHNAME } from "@/lib/github-connect-redirect";
 import proxy from "@/proxy";
 
-/**
- * Wiring gate for the PLN-2118 desktop authorize run carry: the proxy writes
- * the run cookie on every authorize-page response and bounces a signed-in page
- * navigation back to the pending run. `lib/__tests__/desktop-authorize-run.test.ts`
- * proves the codec; this file proves the proxy calls it on the right requests.
- *
- * Only Clerk's `authMiddleware` wrapper is replaced, following the sibling
- * `proxy-github-connect-deep-link.test.ts`.
- */
-
 vi.mock("@repo/auth/proxy", () => ({
   authMiddleware: (handler: ProxyHandler) => handler,
 }));
@@ -310,9 +300,6 @@ describe("apps/app/proxy.ts — desktop authorize run writer (PLN-2118 M2)", () 
   });
 });
 
-// No proxy redirect other than the bounce uses 307 (`RedirectStatus` is 302 and
-// 308), so the status alone tells a bounce apart from the org-slug redirect a
-// bare authorize request still gets.
 describe("apps/app/proxy.ts — desktop authorize run bounce (PLN-2118 M2)", () => {
   it("sends a signed-in request with an org and a pending run back to the authorize page", async () => {
     const response = await runProxy(
@@ -327,8 +314,6 @@ describe("apps/app/proxy.ts — desktop authorize run bounce (PLN-2118 M2)", () 
     );
   });
 
-  // Onboarding completion navigates to the dashboard with a client soft
-  // navigation, which reaches the proxy as an RSC request.
   it("bounces an RSC soft navigation", async () => {
     const response = await runProxy(
       signedInWithOrg,
@@ -424,6 +409,15 @@ describe("apps/app/proxy.ts — desktop authorize run bounce (PLN-2118 M2)", () 
     );
 
     expect(response.status).not.toBe(DESKTOP_AUTHORIZE_RUN_BOUNCE_STATUS);
+    expect(response.cookies.get(DESKTOP_AUTHORIZE_RUN_COOKIE)).toBeUndefined();
+  });
+
+  it("does not claim an unclaimed run on a PostHog request", async () => {
+    const response = await runProxy(
+      signedInWithoutOrg,
+      appRequest("/ingest/array/phc_test/config", { cookie: runCookie() })
+    );
+
     expect(response.cookies.get(DESKTOP_AUTHORIZE_RUN_COOKIE)).toBeUndefined();
   });
 

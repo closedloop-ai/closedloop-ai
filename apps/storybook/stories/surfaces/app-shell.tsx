@@ -28,22 +28,6 @@ import { SidebarCountBadge } from "@repo/design-system/components/ui/sidebar-cou
 import { SearchIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
-/**
- * The web app's authenticated shell, assembled the way
- * `apps/app/app/(authenticated)` assembles it: inset sidebar, search field,
- * the canonical nav split into its two visual groups, and a breadcrumb
- * header over the page body.
- *
- * The nav rows come from `PRIMARY_NAV_DESTINATIONS` — the same source of
- * truth the real sidebar and the mobile bottom nav both derive from — rather
- * than a hand-copied list. A destination added, renamed or reordered there
- * shows up here too, so these screens cannot quietly drift into showing
- * navigation the product no longer has.
- *
- * Feature-flagged destinations are rendered here regardless of flag state:
- * this is a design reference, and a designer looking at the shell wants to
- * see the full destination set rather than one org's rollout.
- */
 const TOP_LEVEL = PRIMARY_NAV_DESTINATIONS.filter(
   (destination) => destination.group === PrimaryNavGroup.TopLevel
 );
@@ -51,8 +35,6 @@ const ARTIFACTS = PRIMARY_NAV_DESTINATIONS.filter(
   (destination) => destination.group === PrimaryNavGroup.Artifact
 );
 
-/** The org slug every Surface story renders under, so hrefs across the
- * Surfaces layer resolve to one consistent org rather than drifting. */
 export const ORG_SLUG = "closedloop";
 
 export function AppScreenShell({
@@ -61,28 +43,14 @@ export function AppScreenShell({
   hideHeader = false,
   children,
 }: Readonly<{
-  /** Org-relative path of the current destination, e.g. "/dashboard". */
   activePath: string;
   breadcrumbs?: readonly string[];
-  /**
-   * Skip this shell's own breadcrumb header. A Surface sets this when the real
-   * content it mounts already renders the production page's own header —
-   * the Document editor's `Header` (with its `SidebarTrigger`, breadcrumb, and
-   * page actions) is real and needs this shell's `SidebarProvider` context,
-   * but must not sit beside a second, redundant breadcrumb bar this shell
-   * would otherwise draw. Every other Surface leaves this off and gets the
-   * shell's own breadcrumb bar exactly as before.
-   */
   hideHeader?: boolean;
   children: ReactNode;
 }>) {
   return (
     <SidebarProvider>
       <Sidebar variant="inset">
-        {/* A real <form>, so it needs a submit handler: without one, Enter in
-            the field navigates and reloads the Storybook canvas instead of
-            doing nothing. This surface has no search backend to open, so the
-            submit is swallowed rather than faked. */}
         <form
           className="flex items-center px-2 pt-2.5"
           onSubmit={(event) => event.preventDefault()}

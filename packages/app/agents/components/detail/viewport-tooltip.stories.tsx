@@ -8,35 +8,6 @@ import {
   ViewportTooltipPortal,
 } from "./viewport-tooltip";
 
-/**
- * ISS-5698: the shared viewport-anchored tooltip infrastructure, isolated.
- *
- * This module exports no component of its own — it exports a hook, a portal, and
- * two anchor readers — so the subject on the canvas is {@link ViewportTooltipDemo},
- * a thin harness that mounts the REAL `useViewportTooltipStyle` and the REAL
- * `ViewportTooltipPortal` and prints back what they resolved. Nothing about the
- * positioning is reimplemented here; the readout beside each card is the hook's
- * own `placement` and `style`, so a story cannot claim a placement the hook did
- * not produce.
- *
- * The reason this needs stories at all: the flip and the clamps are decided
- * against the LIVE viewport, so they are the one part of this module a unit test
- * cannot see. jsdom reports a zero-sized rect for every element, which means a
- * test measures a tooltip of height 0 and gets "above" for nearly every anchor —
- * the near-top flip, the edge clamps, and the over-tall card only become
- * distinguishable in a real browser, on a real canvas, which is what these are.
- *
- * No `autodocs`: every card portals to `document.body` at `position: fixed`, so a
- * docs page rendering the whole file at once would stack all seven at the same
- * viewport coordinates and none of them would be legible.
- * `activity-bucket-tooltip.stories.tsx` — the first consumer of this hook — omits
- * the tag for exactly the same reason.
- */
-
-/** Where the stand-in control sits, expressed relative to the LIVE viewport
- *  rather than as fixed pixels: "near the right edge" is a statement about the
- *  window, and a hardcoded `left` would mean something different on every canvas
- *  size the story is opened at. */
 const TooltipAnchorPreset = {
   LeftEdge: "leftEdge",
   RightEdge: "rightEdge",
@@ -46,14 +17,9 @@ const TooltipAnchorPreset = {
 type TooltipAnchorPreset =
   (typeof TooltipAnchorPreset)[keyof typeof TooltipAnchorPreset];
 
-/** The stand-in control's size — a Session Timeline cost bar. */
 const BAR_WIDTH = 18;
 const BAR_HEIGHT = 64;
 
-/** The single render before {@link ViewportTooltipDemo} has read the viewport.
- *  The hook renders the card hidden until it has measured itself anyway, so this
- *  is the same pre-measurement frame the real strip passes through — not a
- *  placeholder a reader ever sees. */
 const UNMEASURED_ANCHOR: TooltipAnchor = {
   bottom: 0,
   height: 0,
@@ -63,7 +29,6 @@ const UNMEASURED_ANCHOR: TooltipAnchor = {
   width: 0,
 };
 
-/** A rect from a top-left origin, in the shape `getBoundingClientRect` returns. */
 function barAnchor(left: number, top: number): TooltipAnchor {
   return {
     bottom: top + BAR_HEIGHT,
@@ -75,8 +40,6 @@ function barAnchor(left: number, top: number): TooltipAnchor {
   };
 }
 
-/** Exhaustive by construction: a new preset fails typecheck here rather than
- *  silently falling through to a default anchor. */
 const ANCHOR_PRESETS: Readonly<
   Record<TooltipAnchorPreset, (width: number, height: number) => TooltipAnchor>
 > = {
@@ -90,30 +53,16 @@ const ANCHOR_PRESETS: Readonly<
     barAnchor(Math.round(width / 2 - BAR_WIDTH / 2), 8),
 };
 
-/** The readout cells, queried by the `play` functions. Attributes rather than
- *  text: "above" and "below" are ordinary words that appear in card copy too. */
 const PLACEMENT_READOUT = "[data-readout='placement']";
 const VISIBILITY_READOUT = "[data-readout='visibility']";
 
-/** An ordinary card body — a couple of lines, the size the shipped
- *  `ActivityBucketTooltip` renders at. */
 const SHORT_ROWS = ["claude-opus-4  ·  $6.75", "claude-sonnet-4  ·  $0.46"];
 
-/** A body tall enough to exceed the viewport, so the card's own
- *  `maxHeight: calc(100vh - 24px)` and the top clamp both engage. */
 const TALL_ROWS = Array.from(
   { length: 40 },
   (_entry, index) => `bucket ${String(index).padStart(2, "0")}  ·  $0.0${index}`
 );
 
-/**
- * The harness: a stand-in control outlined where the anchor says it is, the real
- * portalled card hanging off it, and a readout of what the hook decided.
- *
- * The outline matters. A card floating alone proves nothing — "flipped above"
- * only means something next to the thing it flipped above — so the anchor rect
- * is drawn at the same fixed coordinates the hook was handed.
- */
 function ViewportTooltipDemo({
   attached = true,
   caption,
@@ -121,12 +70,6 @@ function ViewportTooltipDemo({
   preset,
   rows = SHORT_ROWS,
 }: Readonly<{
-  /**
-   * Whether the hook's `ref` reaches the card. Detached, `ref.current` stays
-   * null, the layout effect returns before measuring, and the hook holds its
-   * initial hidden style — the honest way to pin the pre-measurement frame with
-   * the real hook rather than restating `getHiddenTooltipStyle` in a story.
-   */
   attached?: boolean;
   caption: string;
   label: string;
@@ -195,11 +138,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default outcome, and the one nearly every hover produces: there is room
- * over the control, so the card hangs ABOVE it and never covers the strip the
- * pointer is moving along.
- */
 export const AbovePreferred: Story = {
   args: {
     caption:
@@ -214,14 +152,6 @@ export const AbovePreferred: Story = {
   },
 };
 
-/**
- * The flip. The control is 8px from the top of the window, so the preferred
- * placement would put the card off screen entirely — it goes BELOW instead.
- *
- * This is the branch a unit test cannot pin honestly: the decision reads the
- * card's measured height, and in jsdom that is 0, so a test agrees with this
- * story for the wrong reason. Read it in the browser.
- */
 export const BelowNearTopEdge: Story = {
   args: {
     caption:
@@ -236,12 +166,6 @@ export const BelowNearTopEdge: Story = {
   },
 };
 
-/**
- * The horizontal clamp, left. The card centres on its control, so a control at
- * `left: 0` would put half the card past the window edge. It is clamped to a
- * 12px gutter instead and stops centring — the card is deliberately allowed to
- * sit off-centre rather than be cut off.
- */
 export const ClampedToLeftEdge: Story = {
   args: {
     caption:
@@ -251,11 +175,6 @@ export const ClampedToLeftEdge: Story = {
   },
 };
 
-/**
- * The same clamp, mirrored. This is the edge that actually bites in production —
- * the Session Timeline's last bucket sits at the right of the strip, and it is
- * the widest cards (a multi-model decomposition) that overhang furthest.
- */
 export const ClampedToRightEdge: Story = {
   args: {
     caption:
@@ -265,15 +184,6 @@ export const ClampedToRightEdge: Story = {
   },
 };
 
-/**
- * A card taller than the window. Two guards engage together: the top clamp keeps
- * the card's head on screen, and its own `maxHeight: calc(100vh - 24px)` makes
- * the body scroll rather than run off the bottom.
- *
- * Reachable in production — a bucket with many models, or a grouped cut with
- * many segments, produces exactly this — and it is the case where getting it
- * wrong silently hides the total the reader came for.
- */
 export const TallerThanViewport: Story = {
   args: {
     caption:
@@ -284,15 +194,6 @@ export const TallerThanViewport: Story = {
   },
 };
 
-/**
- * The frame before measurement. The hook renders the card HIDDEN and only
- * reveals it once it has measured itself — without that, a card would paint one
- * frame at the wrong coordinates and visibly jump into place on every hover.
- *
- * Pinned by withholding the hook's `ref` from the card, which freezes the real
- * hook in its initial state rather than restating that state in the story. On
- * the canvas: the anchor outline is there, the card is not.
- */
 export const HiddenBeforeMeasurement: Story = {
   args: {
     attached: false,
@@ -308,19 +209,6 @@ export const HiddenBeforeMeasurement: Story = {
   },
 };
 
-/**
- * ISS-5548's column hit target, which is the other anchor reader this module
- * exports. A `.reach` bar's clickable and outlined region is its `::before` — the
- * whole column — but `getBoundingClientRect()` reports only the element's own
- * border box, so anchoring to that box parks the readout at the column floor
- * while the outline lights up well above it.
- *
- * {@link ReachAnchorStage} lays out a short bar inside a padded, bottom-aligned
- * strip and measures it with {@link getTimelineTooltipAnchor}: the outline on the
- * canvas should cover the whole COLUMN, not the 18px stub at its foot. The
- * helper falls back to the bar's own rect when the strip has no geometry, which
- * is what keeps it safe in jsdom and in the frame before first layout.
- */
 export const ReachColumnAnchor: Story = {
   args: {
     caption:
@@ -336,20 +224,11 @@ export const ReachColumnAnchor: Story = {
   ),
 };
 
-/** The strip's inner height and padding, mirroring the shipped `.sd3-bars2`
- *  geometry the real `::before` hit box resolves against. */
 const STRIP_HEIGHT = 120;
 const STRIP_PADDING_TOP = 16;
 
-/** A deliberately short bar — the quiet bucket ISS-5548 exists for, where the
- *  column and the bar are furthest apart. */
 const SHORT_BAR_HEIGHT = 14;
 
-/**
- * Lays out a real bottom-aligned strip, measures the short bar inside it with
- * {@link getTimelineTooltipAnchor}, and hands the resulting rect to the same
- * hidden-then-measured card path every other story uses.
- */
 function ReachAnchorStage({
   caption,
   label,

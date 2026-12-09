@@ -1,9 +1,11 @@
-/** Branch Detail shows the locally selected PR, with Checks Unavailable. */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import {
+  ARTIFACT_DETAIL_TAB_LABELS,
+  ArtifactDetailTab,
+} from "@repo/app/shared/lib/artifact-detail-tab.ts";
 import {
   gotoNav,
   launchDesktopApp,
@@ -67,11 +69,12 @@ test("shows the locally selected PR 7 with Checks Unavailable in Branch Detail",
       await expect(branchLink).toBeVisible({ timeout: 30_000 });
       await branchLink.click();
       await expect(
-        page.getByRole("tab", { name: "Branch details" })
+        page.getByRole("tab", {
+          exact: true,
+          name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Artifact],
+        })
       ).toBeVisible({ timeout: 30_000 });
 
-      const selector = page.getByRole("combobox", { name: "Pull request" });
-      await expect(selector).toContainText("#7");
       const selectedPullRequest = page.locator(".bq-ctx-pr");
       await expect(
         selectedPullRequest.getByText("#7", { exact: true })

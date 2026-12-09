@@ -12,10 +12,6 @@ export type MermaidInitializeConfig = Parameters<typeof mermaid.initialize>[0];
 
 const RE_SVG_OPEN_TAG = /<svg\b([^>]*)>/;
 
-/**
- * Build a fresh Mermaid initialization config for the requested editor theme.
- * Hard-coded colors keep exported SVG readable outside the app CSS runtime.
- */
 export function getMermaidConfig(
   mode: MermaidThemeMode
 ): MermaidInitializeConfig {
@@ -31,10 +27,6 @@ export function getMermaidConfig(
   };
 }
 
-/**
- * Embed theme CSS in Mermaid's generated SVG so labels remain readable after
- * sanitization, export, and standalone browser rendering.
- */
 export function applyMermaidSvgTheme(
   svg: string,
   mode: MermaidThemeMode

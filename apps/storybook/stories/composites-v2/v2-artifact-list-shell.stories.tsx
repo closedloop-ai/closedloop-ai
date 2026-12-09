@@ -5,8 +5,13 @@ import {
 } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-model";
 import { GenericArtifactListShell } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-shells";
 import { genericArtifacts } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
+import {
+  NARROW_STORY_VIEWPORT,
+  NARROW_STORY_VIEWPORT_ID,
+  NARROW_STORY_VIEWPORT_WIDTH,
+} from "@repo/app/shared/storybook/narrow-story-viewport";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, fireEvent, screen, within } from "storybook/test";
+import { expect, fireEvent, fn, screen, within } from "storybook/test";
 
 const STORY_ARTIFACTS = genericArtifacts.slice(0, 3);
 const STORY_CURRENT_USER = { id: "story-user", name: "Story User" };
@@ -17,6 +22,7 @@ if (!OWNER_COLUMN) {
   throw new Error("Expected the canonical artifact Owner column");
 }
 const FIRST_OWNER_PATTERN = new RegExp(FIRST.owner);
+const UPDATED_COLUMN_ID = "updated";
 const NO_SELECTION = "No artifacts selected";
 const ONE_ARTIFACT_SELECTED = selectionSentence(1);
 const TWO_ARTIFACTS_SELECTED = selectionSentence(2);
@@ -47,21 +53,24 @@ export const Default: Story = {
   args: {
     artifacts: STORY_ARTIFACTS,
     currentUser: STORY_CURRENT_USER,
-    onOpenArtifact: () => undefined,
+    onOpenArtifact: fn(),
   },
 };
 
 export const SelectionReconciliation: Story = {
+  parameters: { storySweep: { coverageMs: 6000 } },
   args: {
     artifacts: STORY_ARTIFACTS,
     controlledFavoriteIds: new Set<string>(),
     currentUser: STORY_CURRENT_USER,
-    onOpenArtifact: () => undefined,
+    defaultVisibleColumnIds: [OWNER_COLUMN.id, UPDATED_COLUMN_ID],
+    onOpenArtifact: fn(),
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     openMenu(
       canvas.getByRole("button", {
+        expanded: false,
         name: `${OWNER_COLUMN.label} column options`,
       })
     );
@@ -76,15 +85,12 @@ export const SelectionReconciliation: Story = {
         name: TWO_ARTIFACTS_SELECTED,
       })
     ).toBeInTheDocument();
-    await fireEvent.click(groupToggle(canvas, FIRST_OWNER_PATTERN));
+    await fireEvent.click(groupToggle(canvasElement, FIRST_OWNER_PATTERN));
     await expect(selectionStatus(canvasElement)).toHaveTextContent(
       ONE_ARTIFACT_SELECTED
     );
 
-    openMenu(canvas.getAllByRole("button", { name: "Filters" })[0]!);
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: CREATED_BY_ME_PATTERN })
-    );
+    toggleCreatedByMe(canvasElement);
     closeMenu(canvasElement);
     await expect(selectionStatus(canvasElement)).toHaveTextContent(
       NO_SELECTION
@@ -93,12 +99,9 @@ export const SelectionReconciliation: Story = {
     await expect(
       canvas.queryByRole("button", { name: "Favorite" })
     ).not.toBeInTheDocument();
-    openMenu(canvas.getAllByRole("button", { name: "Filters" })[0]!);
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: CREATED_BY_ME_PATTERN })
-    );
+    toggleCreatedByMe(canvasElement);
     closeMenu(canvasElement);
-    await fireEvent.click(groupToggle(canvas, FIRST_OWNER_PATTERN));
+    await fireEvent.click(groupToggle(canvasElement, FIRST_OWNER_PATTERN));
 
     await fireEvent.keyDown(artifactCell(canvasElement, FIRST.id), {
       ctrlKey: true,
@@ -130,9 +133,37 @@ async function selectRow(
   await fireEvent.click(cell, modifiers);
 }
 
+export const Narrow: Story = {
+  args: {
+    artifacts: STORY_ARTIFACTS,
+    currentUser: STORY_CURRENT_USER,
+    onOpenArtifact: fn(),
+  },
+  globals: { viewport: { value: NARROW_STORY_VIEWPORT_ID } },
+  parameters: {
+    viewport: {
+      options: { [NARROW_STORY_VIEWPORT_ID]: NARROW_STORY_VIEWPORT },
+    },
+  },
+  tags: ["!test"],
+  play: async ({ canvasElement }) => {
+    const page = canvasElement.ownerDocument.documentElement;
+    await expect(page.getBoundingClientRect().width).toBeLessThanOrEqual(
+      NARROW_STORY_VIEWPORT_WIDTH
+    );
+    await expect(page.scrollWidth).toBeLessThanOrEqual(page.clientWidth);
+    const canvas = within(canvasElement);
+    const rowsPerPage = canvas.getByRole("combobox", { name: "Rows per page" });
+    const pager = canvas.getByRole("navigation", { name: "pagination" });
+    await expect(pager.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      rowsPerPage.getBoundingClientRect().bottom
+    );
+  },
+};
+
 function artifactCell(canvasElement: HTMLElement, rowId: string): HTMLElement {
   const cell = canvasElement.querySelector<HTMLElement>(
-    `[data-grid-row-id="${rowId}"] [data-column-id="updated"]`
+    `[data-grid-row-id="${rowId}"] [data-column-id="${UPDATED_COLUMN_ID}"]`
   );
   if (!cell) {
     throw new Error(`Expected selectable row ${rowId}`);
@@ -148,6 +179,23 @@ function openMenu(trigger: HTMLElement): void {
   });
 }
 
+function toggleCreatedByMe(canvasElement: HTMLElement): void {
+  const trigger = within(canvasElement).getAllByRole("button", {
+    expanded: false,
+    name: "Filters",
+  })[0]!;
+  fireEvent.click(trigger);
+  const panel = canvasElement.ownerDocument.getElementById(
+    trigger.getAttribute("aria-controls") ?? ""
+  );
+  if (!panel) {
+    throw new Error("Expected the Filters panel to open");
+  }
+  fireEvent.click(
+    within(panel).getByRole("button", { name: CREATED_BY_ME_PATTERN })
+  );
+}
+
 function closeMenu(canvasElement: HTMLElement): void {
   const target = canvasElement.ownerDocument.activeElement ?? canvasElement;
   fireEvent.keyDown(target, { key: "Escape" });
@@ -161,12 +209,11 @@ function selectionStatus(canvasElement: HTMLElement): HTMLElement {
   return status;
 }
 
-function groupToggle(
-  canvas: ReturnType<typeof within>,
-  name: RegExp
-): HTMLElement {
-  const toggle = canvas
-    .getAllByRole("button", { name })
+function groupToggle(canvasElement: HTMLElement, name: RegExp): HTMLElement {
+  const toggle = Array.from(
+    canvasElement.querySelectorAll<HTMLElement>("[data-grid-group-header]")
+  )
+    .flatMap((header) => within(header).queryAllByRole("button", { name }))
     .find((candidate) => candidate.hasAttribute("aria-expanded"));
   if (!toggle) {
     throw new Error(`Expected group toggle ${name.source}`);

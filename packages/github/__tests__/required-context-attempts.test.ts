@@ -1,13 +1,3 @@
-// ISS-6018 — the BRANCH-PROTECTION axis this module added on top of the
-// matcher it inherited from the stall cron's derivation.
-//
-// The moved half (`requiredKey`, `liveAttempts`, `failed`, the ambiguity rules)
-// keeps its coverage through the cron's own suites, which exercise it end to
-// end. `RequiredAttemptState` is new here and nothing in those suites reads it,
-// so without this file `SATISFYING_CHECK_CONCLUSIONS` — whose whole design note
-// is "allow-list, never a denylist" — could be turned into a denylist, or lose
-// `SKIPPED`, with this package's suite fully green.
-
 import { describe, expect, it } from "vitest";
 import {
   type RequiredContext,
@@ -26,7 +16,6 @@ import {
   unreportedRequiredContexts,
 } from "../required-context-attempts.ts";
 
-/** SYNTHETIC. Production reads the real ids live from the branch ruleset. */
 const ACTIONS_INTEGRATION_ID = 15_368;
 const VERCEL_INTEGRATION_ID = 8329;
 
@@ -96,24 +85,25 @@ describe("RequiredAttemptState for a CheckRun", () => {
     }
   );
 
-  it.each(["CANCELLED", "ACTION_REQUIRED"])(
-    "treats %s as not satisfying even though it is not a queue-ejection failure",
-    (conclusion) => {
-      // Both are deliberately absent from TERMINAL_CHECK_CONCLUSIONS, which is
-      // the EJECTION classification. Reading "not a terminal failure" as
-      // "passed" is the false-green the allow-list exists to prevent.
-      expect(stateOfCheckRun(conclusion)).toBe(
-        RequiredAttemptState.NotSatisfied
-      );
-      expect(liveAttempts([checkRun(conclusion)], REQUIRED).at(0)?.failed).toBe(
-        false
-      );
-    }
-  );
+  it("treats ACTION_REQUIRED as a terminal failure (ISS-5835)", () => {
+    expect(stateOfCheckRun("ACTION_REQUIRED")).toBe(
+      RequiredAttemptState.NotSatisfied
+    );
+    expect(
+      liveAttempts([checkRun("ACTION_REQUIRED")], REQUIRED).at(0)?.failed
+    ).toBe(true);
+  });
+
+  it("treats CANCELLED as not satisfying even though it is not a queue-ejection failure", () => {
+    expect(stateOfCheckRun("CANCELLED")).toBe(
+      RequiredAttemptState.NotSatisfied
+    );
+    expect(liveAttempts([checkRun("CANCELLED")], REQUIRED).at(0)?.failed).toBe(
+      false
+    );
+  });
 
   it("treats a conclusion GitHub has not shipped yet as not satisfying", () => {
-    // The set is an allow-list precisely so a future enum member cannot arrive
-    // and be read as green.
     expect(stateOfCheckRun("SOME_FUTURE_CONCLUSION")).toBe(
       RequiredAttemptState.NotSatisfied
     );
@@ -137,7 +127,6 @@ describe("RequiredAttemptState for a StatusContext", () => {
 });
 
 describe("attempt ordering for a re-run", () => {
-  /** A completed attempt: the one a re-run supersedes. */
   function completedAttempt(
     conclusion: string,
     completedAt: string
@@ -155,11 +144,6 @@ describe("attempt ordering for a re-run", () => {
     };
   }
 
-  /**
-   * A re-run GitHub has dispatched but not started: no `completedAt`, no
-   * `startedAt`, and `CheckRun` carries no `createdAt` of its own — the suite's
-   * is the only time it has.
-   */
   function queuedAttempt(suiteCreatedAt: string | null): RollupContextNode {
     return {
       __typename: "CheckRun",
@@ -175,9 +159,6 @@ describe("attempt ordering for a re-run", () => {
   }
 
   it("lets a queued re-run supersede the completed SUCCESS it re-ran", () => {
-    // Without the suite's creation time the queued attempt sorts to -Infinity,
-    // loses to the older SUCCESS, and the PR is reported ready while branch
-    // protection is still waiting on the re-run.
     const attempt = liveAttempts(
       [
         completedAttempt("SUCCESS", "2026-08-13T10:00:00Z"),
@@ -190,9 +171,6 @@ describe("attempt ordering for a re-run", () => {
   });
 
   it("keeps a later SUCCESS ahead of an older attempt that never scheduled", () => {
-    // The inverse, and this module's own subject (ISS-6011): a run that never
-    // scheduled is permanently timestamp-less too, and must NOT pin the context
-    // pending forever. Ordering on dispatch time is what separates the two.
     const attempt = liveAttempts(
       [
         queuedAttempt("2026-08-13T09:00:00Z"),
@@ -219,16 +197,12 @@ describe("attempt ordering for a re-run", () => {
 
 describe("the shared rollup selection", () => {
   it("asks for the check suite's creation time", () => {
-    // The ordering fallback above is unreachable if the field is not selected,
-    // and the schema tolerates it being absent — so nothing else would fail.
     expect(ROLLUP_CONTEXT_FIELDS).toContain("checkSuite { createdAt");
   });
 });
 
 describe("reading a context off either arm of the rollup union", () => {
   it("takes the name off a CheckRun and the context off a StatusContext", () => {
-    // Deliberately different values: identical fixtures would let a swapped
-    // ternary pass in one direction.
     expect(contextNameOf(checkRunNode({ name: SHARED_CONTEXT }))).toBe(
       SHARED_CONTEXT
     );
@@ -240,8 +214,6 @@ describe("reading a context off either arm of the rollup union", () => {
   it("counts SKIPPED only on a CheckRun that concluded it", () => {
     expect(isSkippedNode(checkRunNode({ conclusion: "SKIPPED" }))).toBe(true);
     expect(isSkippedNode(checkRunNode({ conclusion: "SUCCESS" }))).toBe(false);
-    // A StatusContext has no `conclusion` at all, so the typename test is what
-    // keeps a field the node does not carry from being read off it.
     expect(isSkippedNode(statusContextNode({ state: "SUCCESS" }))).toBe(false);
   });
 });
@@ -257,8 +229,6 @@ describe("matching an attempt to the required RULE", () => {
   });
 
   it("drops a same-named check run posted under a different integration", () => {
-    // The impostor case the module header names: matching on the name alone
-    // would let this red stand in for the required rule that never reported.
     expect(
       liveAttempts(
         [
@@ -325,8 +295,6 @@ describe("matching an attempt to the required RULE", () => {
   });
 
   it("skips a node the boundary schema could not read, without shifting positions", () => {
-    // Position is a tiebreaker in `beats`, so renumbering the survivors over a
-    // hole would silently reorder a timestamp tie.
     const attempts = liveAttempts(
       [
         null,
@@ -456,8 +424,6 @@ describe("statuses whose poster GitHub did not name", () => {
   });
 
   it("treats a creatorless status as unambiguous when its rule names no integration", () => {
-    // A name-only rule constrains nothing but the context, so a readable Bot
-    // poster could not have changed the answer.
     expect(
       ambiguousStatusCandidates(
         [
@@ -484,8 +450,6 @@ describe("narrowing the ambiguity to the rules it could flip", () => {
   });
 
   it("does not defer a rule whose only attempt is a passing status with no readable poster", () => {
-    // Both readable-poster worlds answer "not failing" (ISS-6399), so there is
-    // no question left to defer.
     expect(
       ambiguousPosterKeys(
         [statusContextNode({ state: "SUCCESS", creator: null })],
@@ -511,8 +475,6 @@ describe("narrowing the ambiguity to the rules it could flip", () => {
   });
 
   it("holds the readable verdict when the unreadable poster is older than the incumbent", () => {
-    // An older attempt can never retire a newer one under `beats`, so this
-    // creatorless red could not be the live attempt for its rule.
     expect(
       ambiguousPosterKeys(
         [
@@ -574,8 +536,6 @@ describe("confirming a failure against the deferred rules", () => {
   });
 
   it("confirms a failing attempt that matched no required rule at all", () => {
-    // pins current behavior; looks odd because `liveAttempts` can never hand
-    // one over — the collapse drops an unmatched attempt before this point.
     expect(
       isConfirmedFailure(
         failedAttempt({ requiredKey: null }),
@@ -585,8 +545,6 @@ describe("confirming a failure against the deferred rules", () => {
   });
 
   it("keeps a confirmed red reported while another rule's poster is unreadable", () => {
-    // The point of scoping the deferral to a rule (ISS-5386): the creatorless
-    // status can only have retired its OWN rule's failure.
     const nodes = [
       checkRunNode({ conclusion: "FAILURE", completedAt: NEWER_TIMESTAMP }),
       statusContextNode({
@@ -632,15 +590,10 @@ describe("required rules with nothing reported against them", () => {
   });
 });
 
-/** A required rule spelled without an `integration_id`, matched by name alone. */
 const NAME_ONLY_REQUIRED: RequiredContext[] = [
   { context: CHECK_NAME, integrationId: null },
 ];
 
-/**
- * A context both arms of the rollup union can report, so one required rule can
- * collect a CheckRun and a StatusContext and force the source-priority tie.
- */
 const SHARED_CONTEXT = "e2e-gate";
 const SHARED_REQUIRED: RequiredContext[] = [
   { context: SHARED_CONTEXT, integrationId: null },
@@ -651,10 +604,8 @@ const STATUS_RULE_KEY = `${STATUS_NAME}\u0000${VERCEL_INTEGRATION_ID}`;
 
 const OLDER_TIMESTAMP = "2026-08-13T09:00:00Z";
 const NEWER_TIMESTAMP = "2026-08-13T11:00:00Z";
-/** `Date.parse` answers NaN here, which is a different hole from `null`. */
 const UNPARSEABLE_TIMESTAMP = "whenever";
 
-/** An `Actor.__typename` that is a readable poster but not an integration. */
 const HUMAN_ACTOR_TYPENAME = "User";
 
 type CheckRunNode = Extract<RollupContextNode, { __typename: "CheckRun" }>;
@@ -715,11 +666,6 @@ function statusContextNode(
   };
 }
 
-/**
- * `isConfirmedFailure` takes a bare `ContextAttempt`, so its inputs are built
- * rather than derived: one shape it must answer for — a failing attempt that
- * matched no rule — is unreachable through `liveAttempts`.
- */
 function contextAttempt(
   overrides: Partial<ContextAttempt> = {}
 ): ContextAttempt {

@@ -6,19 +6,9 @@ import {
   artifactListPatternMeta,
 } from "./artifact-list-pattern-stories";
 
-/**
- * Patterns: the Documents list page's layout, the artifact list layout every v2
- * list shares (`artifact-list-layout.tsx`, ISS-12171).
- *
- * The live page already renders it: the Documents index lays out on
- * `GridTableListSurface`. The finished page is
- * Surfaces/Labs/Documents/Documents List.
- *
- * Controls are disabled: every story is a fixed layout state.
- */
 const meta = {
   ...artifactListPatternMeta,
-  title: "Patterns/Labs/Documents/Documents List",
+  title: "Patterns/Artifacts/Documents/Documents List",
   tags: ["preview"],
 } satisfies Meta;
 export default meta;

@@ -2,17 +2,6 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DeleteConfirmationDialog } from "../delete-confirmation-dialog";
 
-/**
- * ISS-12537 (AC-003): the deletion scope review EXTENDS the shared delete
- * confirmation dialog, so every existing caller (documents, artifacts, teams,
- * projects) must render exactly what it rendered before. Those callers' own
- * tests mock this dialog away, so this pins its legacy render directly: the
- * props every caller passes today, and nothing else.
- *
- * This file was run green against origin/main's dialog BEFORE the extension
- * landed, then again after it, so it describes the shipped render rather than
- * the new one.
- */
 function renderLegacy(description?: string) {
   return render(
     <DeleteConfirmationDialog

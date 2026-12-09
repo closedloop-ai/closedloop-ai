@@ -1,4 +1,3 @@
-// ISS-10249: My Tasks owns the recency window's "Show all time" wording.
 import { MY_TASKS_RECENCY_SHOW_ALL_LABEL } from "@repo/app/my-tasks/lib/my-tasks-recency-window";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -19,7 +18,6 @@ describe("BranchesEmptyState (#3663)", () => {
         "Branches appear here once they're synced from your connected provider."
       )
     ).toBeInTheDocument();
-    // Onboarding is not an actionable state — no reset button.
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -52,7 +50,6 @@ describe("BranchesEmptyState (#3663)", () => {
         "No branches match the current filters. Try clearing a filter."
       )
     ).toBeInTheDocument();
-    // No date window to widen → no "Show all time" action.
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -66,13 +63,10 @@ describe("BranchesEmptyState (#3663)", () => {
     );
 
     expect(screen.getByText("Couldn't load branches")).toBeInTheDocument();
-    // review cid 3653690778: names the failure plainly — no "…or they're still
-    // syncing" hedge (this variant is only ever reached on a real errored read).
     expect(
       screen.getByText("Something went wrong loading your branches.")
     ).toBeInTheDocument();
     expect(screen.queryByText(STILL_SYNCING_REGEX)).not.toBeInTheDocument();
-    // Must NOT masquerade as a genuine or filtered empty.
     expect(screen.queryByText("No branches yet")).not.toBeInTheDocument();
     expect(screen.queryByText("No matching branches")).not.toBeInTheDocument();
 

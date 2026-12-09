@@ -12,52 +12,19 @@ import {
 import { log } from "@repo/observability/log";
 import { v7 as uuidv7 } from "uuid";
 
-/**
- * The repository fields the installation-repository upsert writes. This is the
- * canonical repo-input shape for the GitHub integration: it lives in this leaf
- * module (per `apps/api/AGENTS.md`, the composition root `service.ts` may import
- * its siblings but not vice-versa) and `service.ts` imports it from here rather
- * than redeclaring a structural duplicate.
- */
 export type RepositoryInput = {
   githubRepoId: string;
   fullName: string;
   name: string;
   owner: string;
   private: boolean;
-  /** Omitted by legacy producers so their writes preserve stored authority. */
   defaultAuthority?: RepositoryDefaultAuthority;
 };
 
-// Postgres binds a 16-bit parameter count (max 65,535 per statement). The
-// Authority adds 12 nullable values to the prior 7 per-row binds. Keep the
-// chunk at 3,000 rows (57,000 row binds) under Postgres's 65,535 limit.
 export const REPO_UPSERT_CHUNK_SIZE = 3000;
 
-// Id-only filters (the tombstone `updateMany` and the post-upsert lookup) bind
-// one parameter per github_repo_id plus the constant installation_id, so an
-// unbounded `in`/`notIn` list overflows the same 65,535 Bind ceiling as the
-// upsert. These carry ~1 param/row, so they can run much wider than the 19-bind
-// upsert rows — 20,000 ids = ~20,001 params, comfortably under the ceiling
-// (ISS-4618 CR: davetho).
 const REPO_ID_FILTER_CHUNK_SIZE = 20_000;
 
-/**
- * Bulk-upsert installation repositories inside the caller's transaction as one
- * set-based `INSERT ... ON CONFLICT` per chunk. Shared by `addRepositories` and
- * `syncRepositories` so both write paths stay a bounded number of round trips
- * (not one per repo) and cannot P2028-time-out on a large webhook/OAuth batch —
- * the per-row `Promise.all(upsert)` loop they replaced serialized N round trips
- * on the transaction's single pinned connection inside Prisma's 5s window.
- *
- * Dedupes by `githubRepoId` using observed time, available-over-poorer
- * precedence, equal-time conflict detection, and deterministic key ordering
- * because a single multi-row
- * `ON CONFLICT` errors if the same conflict key appears twice in one VALUES
- * list — the previous per-row loop tolerated a repeated repo in the batch. The
- * update clears `removed_at`, reviving a repo tombstoned by a prior disconnect
- * (PLN-634). Chunked to stay under the 65,535 bind-parameter ceiling.
- */
 export async function bulkUpsertInstallationRepositories(
   tx: TransactionClient,
   installationId: string,
@@ -240,15 +207,6 @@ export async function bulkUpsertInstallationRepositories(
   }
 }
 
-/**
- * Fetch the installation's repository rows for `githubRepoIds`, chunking the
- * `in` filter under the 65,535 bind-parameter ceiling. Used by `addRepositories`
- * to read back the rows it just upserted; a single `in: [...ids]` findMany binds
- * one parameter per id and would overflow the Bind message on a large
- * `installation_repositories` webhook batch (ISS-4618). Ids are deduped first so
- * disjoint chunks never return the same row twice, making the chunked union
- * observably identical to the single-statement `in` query it replaces.
- */
 export async function findInstallationRepositoriesByIds(
   tx: TransactionClient,
   installationId: string,
@@ -266,17 +224,6 @@ export async function findInstallationRepositoriesByIds(
   return rows;
 }
 
-/**
- * Tombstone (set `removed_at`) exactly the installation's currently non-removed
- * repositories whose `githubRepoId` is absent from `incomingRepoIds`, matching
- * the semantics of a single `notIn: [...incomingRepoIds]` updateMany. Reads the
- * current non-removed id set (bound only to `installation_id`), diffs it in
- * memory, then updates the difference by explicit id in chunks — so no statement
- * binds one parameter per incoming id, which would overflow Postgres's 65,535
- * bind-parameter ceiling on a large sync grant (ISS-4618). Only the delta is
- * written, so a steady-state re-sync issues no update at all. All incoming
- * repos are (re)vived by the caller's subsequent bulk upsert.
- */
 export async function tombstoneRepositoriesAbsentFrom(
   tx: TransactionClient,
   installationId: string,
@@ -607,9 +554,6 @@ async function emitRepositoryAuthorityWriteDiagnostics(
     }
     const incomingObservedAt = new Date(authority.provenance.observedAt);
     if (row.defaultBranchObservedAt > incomingObservedAt) {
-      // `observedAt` is our own receipt clock, so concurrent deliveries for one
-      // repository make this ordinary: the later-received one legitimately won
-      // and this write was correctly rejected. Not an integrity failure.
       log.info("github_repository_default_authority_stale_rejected", {
         githubRepoId: repository.githubRepoId,
         repositoryFullName: repository.fullName,

@@ -1,28 +1,3 @@
-/**
- * ISS-11670 launched-app regression: a successful send from the guided
- * onboarding Invite step, in the Desktop shell.
- *
- * `GuidedOnboardingDialogHost` is shared with the web shell and the web half of
- * this flow is `e2e/guided-onboarding-required-phase-sequence.spec.ts`. This
- * spec drives the same step through the real built Electron app, the desktop
- * auth restore lane and the desktop API transport, against a local cloud
- * stand-in: the reader types two addresses and sends, the step confirms the
- * server's tally, advances on its own with exactly one `send_invitations`, and
- * a return to the step lists the addresses the server reported `invited`.
- *
- * Would fail before the change: a clean send never advanced on its own, so the
- * GitHub step below never appears without a Continue click.
- *
- * The run is SEEDED at the invite step through the guided snapshot, the way
- * `guided-onboarding-settings-sync.spec.ts` seeds its run: an email account with
- * no GitHub connection, so the step after invitations is the GitHub prompt,
- * which has the Back control the return leg needs.
- *
- * Prerequisites:
- *   - Build first: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`
- *   - Run via: CODEX_HOME="$(mktemp -d)" pnpm -C apps/desktop test:e2e
- */
-
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -63,7 +38,9 @@ import {
   INVITE_DIALOG_NAME,
   INVITE_EMAILS_FIELD_LABEL,
   INVITE_SENT_DIALOG_NAME,
+  SEND_INVITE_NAME,
   SEND_TWO_INVITES_NAME,
+  SKIP_FOR_NOW_NAME,
   TWO_INVITATIONS_SENT_TITLE,
 } from "../../../../e2e/helpers/guided-onboarding-step-copy";
 import {
@@ -96,11 +73,6 @@ declare global {
   }
 }
 
-/**
- * The GitHub step's heading. Re-typed rather than imported for the reason
- * `guided-onboarding-github-connect-refusal.spec.ts` states: the component
- * module's extension-less imports abort the whole desktop-e2e suite at load.
- */
 const GITHUB_STEP_HEADING = "Connect GitHub to finish setup";
 
 const INVITED_EMAILS = [
@@ -130,22 +102,22 @@ test("ISS-11670: a successful invite send advances once and lists the invited ad
   });
 
   try {
-    const { page, pageErrors, cleanup } = await launchAuthenticatedDesktopApp({
-      sameProcessSessionSeed: createAuthenticatedDesktopSessionRecord(),
-      beforeLaunch: (launchUserDataDir) => {
-        seedDesktopSettings(launchUserDataDir, {
-          ...cloudProfileSettings(server.origin),
-          cloudCommandsPaused: false,
-        });
-      },
-      cloudReadReadiness: drainedCloudReadReadiness(),
-      env: {
-        CL_AUTH_API_ORIGIN: server.origin,
-        CLAUDE_HOME: claudeHome,
-        CODEX_HOME: codexHome,
-      },
-      userDataDir,
-    });
+    const { app, page, pageErrors, cleanup } =
+      await launchAuthenticatedDesktopApp({
+        sameProcessSessionSeed: createAuthenticatedDesktopSessionRecord(),
+        beforeLaunch: (launchUserDataDir) => {
+          seedDesktopSettings(launchUserDataDir, {
+            ...cloudProfileSettings(server.origin),
+          });
+        },
+        cloudReadReadiness: drainedCloudReadReadiness(),
+        env: {
+          CL_AUTH_API_ORIGIN: server.origin,
+          CLAUDE_HOME: claudeHome,
+          CODEX_HOME: codexHome,
+        },
+        userDataDir,
+      });
 
     try {
       await expect
@@ -165,6 +137,44 @@ test("ISS-11670: a successful invite send advances once and lists the invited ad
       });
       await expect(inviteDialog).toBeVisible({ timeout: STEP_BUDGET_MS });
 
+      for (const size of [
+        { width: 1440, height: 900 },
+        { width: 720, height: 450 },
+      ]) {
+        await app.evaluate(({ BrowserWindow }, contentSize) => {
+          BrowserWindow.getAllWindows()[0]?.setContentSize(
+            contentSize.width,
+            contentSize.height
+          );
+        }, size);
+        for (const name of [
+          SEND_INVITE_NAME,
+          SKIP_FOR_NOW_NAME,
+          GUIDED_ONBOARDING_BACK_NAME,
+        ]) {
+          await expect(
+            inviteDialog.getByRole("button", { name, exact: true })
+          ).toBeInViewport({ ratio: 1 });
+        }
+        await page.screenshot({
+          path: test
+            .info()
+            .outputPath(`invite-${size.width}-${size.height}.png`),
+        });
+      }
+
+      const longEmail = `${"long-address".repeat(5)}@example-corporation.test`;
+      const emailField = inviteDialog.getByLabel(INVITE_EMAILS_FIELD_LABEL);
+      await emailField.fill(longEmail);
+      await emailField.press("Enter");
+      const removeEmail = inviteDialog.getByRole("button", {
+        name: `Remove ${longEmail}`,
+        exact: true,
+      });
+      await expect(removeEmail).toBeInViewport({ ratio: 1 });
+      await removeEmail.click();
+      await expect(removeEmail).toBeHidden();
+
       // The trailing separator commits both addresses as chips, so the submit
       // label below counts two recipients rather than one plus a draft.
       await inviteDialog
@@ -174,7 +184,6 @@ test("ISS-11670: a successful invite send advances once and lists the invited ad
         .getByRole("button", { name: SEND_TWO_INVITES_NAME })
         .click();
 
-      // The confirmation states the server's tally on the sent-state dialog.
       const sentDialog = page.getByRole("dialog", {
         name: INVITE_SENT_DIALOG_NAME,
       });
@@ -184,7 +193,6 @@ test("ISS-11670: a successful invite send advances once and lists the invited ad
           .filter({ hasText: TWO_INVITATIONS_SENT_TITLE })
       ).toBeVisible({ timeout: STEP_BUDGET_MS });
 
-      // The paced advance, with no Continue pressed.
       const githubHeading = page.getByRole("heading", {
         name: GITHUB_STEP_HEADING,
       });
@@ -196,8 +204,6 @@ test("ISS-11670: a successful invite send advances once and lists the invited ad
         { type: OnboardingEvent.SendInvitations },
       ] satisfies OnboardingEventInput[]);
 
-      // Back to the step: the confirmation is retired and the sent state lists
-      // the addresses this run's send invited.
       await page
         .getByRole("button", { name: GUIDED_ONBOARDING_BACK_NAME })
         .click();
@@ -236,13 +242,6 @@ type InviteStepCloud = {
   route: (request: IncomingMessage, response: ServerResponse) => boolean;
 };
 
-/**
- * The cloud routes the invite step reads and writes, stateful over one run.
- * The guided pair keeps the server's two acceptance checks (the `revision`
- * compare-and-swap and a restorable posted state) and stores the client's
- * state verbatim, as `guided-onboarding-settings-sync.spec.ts` argues; the
- * invitations route answers a clean send, every address `invited`.
- */
 function createInviteStepCloud(): InviteStepCloud {
   let snapshot = inviteStepSnapshot();
   const inviteRequests: InviteMembersInput[] = [];
@@ -366,11 +365,6 @@ function readRequestBody(request: IncomingMessage): Promise<string> {
   });
 }
 
-/**
- * A Desktop run parked on the invite step, after the ISS-10890 order
- * (organization, then sync policy, then invitations). An email account with no
- * GitHub connection, so `send_invitations` lands on the GitHub step.
- */
 function inviteStepSnapshot(): GuidedOnboardingSnapshot {
   return {
     attemptId: "attempt-iss-11670-desktop",
@@ -414,7 +408,6 @@ function cloudProfileSettings(origin: string): Record<string, unknown> {
         gatewayId: AUTHENTICATED_GATEWAY_ID,
         id: CLOUD_PROFILE_ID,
         name: "ISS-11670 Cloud E2E",
-        relayOrigin: "http://127.0.0.1:9",
         webAppOrigin: "http://127.0.0.1:3000",
       },
     ],

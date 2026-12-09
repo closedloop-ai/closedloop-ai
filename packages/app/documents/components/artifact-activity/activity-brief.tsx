@@ -18,16 +18,6 @@ import {
   type ActivityTimelineRow,
 } from "./activity-timeline";
 
-/**
- * ISS-12579 (DI-09): the Activity brief, the short history at the foot of an
- * issue's Artifact tab, under its "Activity summary" heading, below the
- * Branch section (Ottilie, 2026-10-21, ISS-12576). It is not a second
- * Activity tab: it shows how the issue started, one fold for everything in
- * between that opens the Activity tab, and what happened last
- * (`foldActivityBrief`). Rows are the shared `ActivityTimeline` rows, so an
- * event reads the same here and on the Activity tab. It is a bordered group,
- * like the linked work card above it (Nerys, 2026-10-21, ISS-12576).
- */
 export function ActivityBrief({
   rows,
   edge = ACTIVITY_BRIEF_EDGE,
@@ -38,17 +28,12 @@ export function ActivityBrief({
   now,
   className,
 }: Readonly<{
-  /** The issue's history in reading order, oldest first. */
   rows: readonly ActivityTimelineRow[];
-  /** Rows kept at each end before the middle folds. */
   edge?: number;
-  /** Opens the Activity tab; every fold row calls it. */
   onShowActivity: () => void;
   artifactKind?: ActivityArtifactKind;
-  /** The artifact's subtype, for "created this issue" and its statuses. */
   documentType?: DocumentType;
   links?: ActivityLinkLookups;
-  /** The clock relative times are measured against (stories pin it). */
   now?: Date | number;
   className?: string;
 }>) {
@@ -110,7 +95,6 @@ type BriefGroup =
       rows: ActivityTimelineRow[];
     };
 
-/** Consecutive rows share one timeline list; each fold sits between lists. */
 function groupRuns(items: readonly ActivityBriefItem[]): BriefGroup[] {
   const groups: BriefGroup[] = [];
   for (const item of items) {

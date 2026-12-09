@@ -2,11 +2,6 @@ import type { ArtifactStatusProvenance } from "@repo/api/src/types/artifact-stat
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import { CustomFieldEntityType } from "@repo/api/src/types/custom-field";
 import type { Document, DocumentDetail } from "@repo/api/src/types/document";
-import {
-  getNotificationEntityPath,
-  NotificationEntityKind,
-} from "@repo/api/src/types/notification-routes";
-import { AssignmentEntityType } from "@repo/collaboration/server/inbox-notifications";
 import { withDb } from "@repo/database";
 import type { NextRequest } from "next/server";
 import { userAuditActor } from "@/app/audit/audit-emit-service";
@@ -17,6 +12,7 @@ import {
   emitDocumentLegacyChangeAnalytics,
   emitDocumentRefusalAnalytics,
 } from "@/app/documents/document-field-edit-analytics";
+import { documentFrozenTemplateService } from "@/app/documents/document-frozen-template-service";
 import { dispatchDocumentMutationAudits } from "@/app/documents/document-mutation-side-effects";
 import {
   documentService,
@@ -27,12 +23,14 @@ import {
   withDocumentStatusMutation,
 } from "@/app/documents/document-status-mutation-capability";
 import { documentStatusMutationService } from "@/app/documents/document-status-mutation-service";
+import { githubIssueMutationService } from "@/app/integrations/github/issue-sync/issue-mutation-service";
+import { githubNativeProjectMembershipService } from "@/app/integrations/github/issue-sync/native-project-membership-service";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import {
   type ActivityActor,
   captureArtifactUpdate,
 } from "@/lib/artifact-activity-capture";
 import { createArtifactFieldEditAnalyticsContext } from "@/lib/artifact-field-edit-analytics-context";
-import { dispatchAssignmentNotification } from "@/lib/assignment-notifications";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import type {
   AuthContext,
@@ -48,6 +46,10 @@ import {
   withOperationReceipt,
   withOperationReceipts,
 } from "@/lib/operation-receipts/operation-receipt-recorder";
+import {
+  dispatchOwnershipNotification,
+  notificationActorKindForAuth,
+} from "@/lib/ownership-notifications";
 import {
   type FollowOnWriteStep,
   followOnWrite,
@@ -98,12 +100,8 @@ export const GET = withAnyAuth<DocumentDetail, "/documents/[id]">(
         return notFoundResponse("Artifact");
       }
 
-      // ISS-7224: the span's `artifact.type` comes off the loaded ROW. The path
-      // is `/documents/{id}` and carries no type, so a path- or body-derived
-      // value would be a guess; this one is what the artifact actually is.
       recordRequestArtifact(artifact);
 
-      // Fetch a specific version's content, or latest by default
       const parsedVersion = parseVersionParam(request);
       if (parsedVersion.ok === false) {
         return parsedVersion.response;
@@ -166,6 +164,14 @@ async function updateDocumentResponse(
     if (!resolvedId) {
       return notFoundResponse("Artifact");
     }
+    if (
+      await documentFrozenTemplateService.isFrozenTemplateTarget(
+        resolvedId,
+        user.organizationId
+      )
+    ) {
+      return notFoundResponse("Artifact");
+    }
 
     const { body, errorResponse: parseError } = await parseBody(
       request,
@@ -175,14 +181,8 @@ async function updateDocumentResponse(
       return parseError;
     }
 
-    // `surface` is provenance for the activity receipt and the unified
-    // artifact_field_edit_result event, NOT an artifact column — split it off so it
-    // can never reach `documentStatusMutationService.updateDocument`, which
-    // spreads what it is given straight at Prisma.
     const { customFields, surface, ...artifactInput } = body;
 
-    // Resolve trusted provenance once for the transaction-owned receipt and
-    // every post-commit outcome emitted for this write.
     const provenance = createArtifactFieldEditAnalyticsContext({
       organizationId: user.organizationId,
       userId: user.id,
@@ -209,22 +209,8 @@ async function updateDocumentResponse(
       return notFoundResponse("Artifact");
     }
 
-    // ISS-7224: stamped from the ALREADY-LOADED row before the write, so a
-    // `documentService.update` that throws still produces a 5xx span carrying
-    // `artifact.type` — otherwise a Prisma failure on an IMPLEMENTATION_PLAN
-    // update is invisible to an `artifact.type:IMPLEMENTATION_PLAN` query,
-    // which is exactly the population that needs to see it. The subtype never
-    // changes on update, so the pre-write type is the post-write type; only
-    // the status can move, and the success path below overwrites it. It also
-    // stamps the custom-field preflight's 400 below, which returns before any
-    // write and would otherwise carry no `artifact.type` either.
     recordRequestArtifact(existing);
 
-    // Ahead of the document write, so a bad value is refused before the write
-    // transaction opens. A value that turns invalid after this check (say a
-    // reference target deleted meanwhile) is refused where the fields apply:
-    // inside that transaction when the request records, rolling the whole
-    // update back (ISS-12552), otherwise after the commit, as on main.
     const customFieldsPreflight = await customFieldsPreflightResponse(
       customFields,
       resolvedId,
@@ -243,8 +229,6 @@ async function updateDocumentResponse(
     }
 
     const actor = { userId: user.id, authMethod };
-    // Recording, the custom fields join the document's transaction; otherwise
-    // they apply after the document's post-commit work, as on main.
     const applyCustomFields: FollowOnWriteStep<string[]> = (deferEffect) =>
       customFields
         ? applyArtifactCustomFieldsInTransaction(
@@ -303,17 +287,10 @@ async function updateDocumentResponse(
     }
     const { document: artifact, previous, written } = updateResult.value;
 
-    // The POST-UPDATE row, so an edit that changed the status is counted
-    // under the status it now has rather than the one it left.
     recordRequestArtifact(artifact);
 
-    // Here, not inside `updateDocumentWithReceipt`, because this route owns
-    // the transaction the write joins (ISS-10993) and the projection is a
-    // post-commit contract: the work this schedules issues `withDb` calls of
-    // its own, and under an ambient transaction they land on that
-    // transaction's client instead of a pooled connection. Skipped when the
-    // guarded retry wrote nothing (ISS-9486): there is no new projection.
     if (written) {
+      scheduleGitHubIssueSync(user.organizationId);
       indexDocumentProjection(artifact, undefined);
     }
 
@@ -344,12 +321,6 @@ async function updateDocumentResponse(
       artifact,
     });
 
-    // ISS-9632: if this write moved the artifact to a terminal status, clear
-    // every dependent it was blocking whose blockers have now all resolved.
-    // Guarded on the same real-transition condition as the ledger emit above
-    // — an artifact re-saved at the status it already had did not transition
-    // and must not re-trigger a sweep. Awaited (never fire-and-forget) but
-    // internally best-effort: it cannot fail a write that already committed.
     if (artifact.status !== previous.status) {
       await blockedDependentUnblockService.resolveBlocksForChangedArtifacts({
         organizationId: user.organizationId,
@@ -357,28 +328,22 @@ async function updateDocumentResponse(
       });
     }
 
-    dispatchAssignmentNotification({
-      previousAssigneeId: previous.assigneeId,
-      newAssigneeId: artifactInput.assigneeId,
-      actorUserId: user.id,
-      organizationId: user.organizationId,
-      entityType: AssignmentEntityType.Artifact,
-      entityTitle: artifact.title,
-      entityUrl: getNotificationEntityPath({
-        kind: NotificationEntityKind.Artifact,
-        slug: artifact.slug,
-        subtype: artifact.type,
-      }),
-      subjectId: artifact.id,
-    });
+    if (artifactInput.assigneeId !== undefined) {
+      dispatchOwnershipNotification({
+        organizationId: user.organizationId,
+        artifactId: artifact.id,
+        previousAssigneeId: previous.assigneeId ?? null,
+        assigneeId: artifactInput.assigneeId,
+        actorId: user.id,
+        actorKind: notificationActorKindForAuth(authMethod),
+      });
+    }
 
-    // Not recording: main's place for the custom fields, after the document
-    // committed and its effects fired, so a refusal here answers 400 with the
-    // document and any earlier field already stored (ISS-12552 flag-off
-    // parity).
     const customFieldsRefusal = await customFieldRefusalResponse(
       update.customFields.afterCommit,
-      emitCustomFieldRefusal
+      emitCustomFieldRefusal,
+      user.organizationId,
+      Boolean(customFields)
     );
     if (customFieldsRefusal) {
       return customFieldsRefusal;
@@ -400,7 +365,7 @@ export const DELETE = withAnyAuth<{ deleted: true }, "/documents/[id]">(
         if (!resolvedId) {
           return notFoundResponse("Artifact");
         }
-        await documentService.delete(
+        const deletion = await documentService.delete(
           resolvedId,
           user.organizationId,
           userAuditActor(user.id),
@@ -408,6 +373,9 @@ export const DELETE = withAnyAuth<{ deleted: true }, "/documents/[id]">(
             receipts.record(tx, documentDeleteReceiptWrite(documentId))
           )
         );
+        if (deletion.refusedFrozenTemplate) {
+          return notFoundResponse("Artifact");
+        }
         return deleteResponse(receipts.receipt);
       } catch (error) {
         return errorResponse("Failed to delete artifact", error);
@@ -417,18 +385,6 @@ export const DELETE = withAnyAuth<{ deleted: true }, "/documents/[id]">(
   { requiredScopes: ["delete"] }
 );
 
-/**
- * The document write and its activity and operation receipts in ONE
- * transaction (ISS-10993, ISS-12552), with its custom fields when the request
- * records (`recordUpdate` is set). Otherwise the returned `customFields` runs
- * them from `afterCommit`, where the route calls it, as on main. `withDb.tx` joins an ambient
- * transaction, so the mutation service's own database work runs on this one;
- * a receipt that cannot be written, or a custom field value refused mid-apply
- * (`CustomFieldsRefusedError`), rolls the whole edit back.
- *
- * Extracted rather than inlined so the handler's cognitive complexity does not
- * grow by the closure.
- */
 async function updateDocumentWithReceipt(params: {
   resolvedId: string;
   organizationId: string;
@@ -436,7 +392,6 @@ async function updateDocumentWithReceipt(params: {
     typeof documentStatusMutationService.updateDocument
   >[2];
   applyCustomFields: FollowOnWriteStep<string[]>;
-  /** Records the update's receipt with every field it moved. */
   recordUpdate: RecordWriteInTransaction<string[]> | undefined;
   actor: ActivityActor;
   provenance: ArtifactStatusProvenance | undefined;
@@ -454,12 +409,27 @@ async function updateDocumentWithReceipt(params: {
     const written = await documentStatusMutationService.updateDocument(
       params.resolvedId,
       params.organizationId,
-      params.artifactInput
+      params.artifactInput,
+      params.actor.userId
     );
     if (!written.ok) {
       return written;
     }
     const { document: artifact, previous } = written.value;
+    if (written.value.written) {
+      await githubIssueMutationService.enqueue(
+        params.organizationId,
+        artifact.id,
+        params.actor.userId
+      );
+      if (previous.projectId !== artifact.projectId) {
+        await githubNativeProjectMembershipService.enqueue(
+          params.organizationId,
+          params.actor.userId,
+          artifact.id
+        );
+      }
+    }
     await captureArtifactUpdate({
       tx,
       organizationId: params.organizationId,
@@ -487,7 +457,6 @@ async function updateDocumentWithReceipt(params: {
         ? {}
         : { provenance: params.provenance }),
     });
-    // A guarded retry that wrote nothing changed nothing (ISS-9486).
     documentChanges = written.value.written
       ? changedDocumentFields(params.artifactInput, previous, artifact)
       : [];
@@ -500,23 +469,24 @@ async function updateDocumentWithReceipt(params: {
   return { result, customFields };
 }
 
-/**
- * Runs a custom field write and maps a refusal the caller caused to its 400,
- * or null when it was stored or nothing ran. Any other failure propagates.
- */
 async function customFieldRefusalResponse(
   write: () => Promise<unknown>,
-  onRefused: () => void
+  onRefused: () => void,
+  organizationId: string,
+  hasCustomFields: boolean
 ) {
+  let refusal: ReturnType<typeof customFieldWriteErrorResponse> = null;
   try {
     await write();
-    return null;
   } catch (error) {
-    const refusal = customFieldWriteErrorResponse(error);
+    refusal = customFieldWriteErrorResponse(error);
     if (!refusal) {
       throw error;
     }
     onRefused();
-    return refusal;
   }
+  if (hasCustomFields) {
+    scheduleGitHubIssueSync(organizationId);
+  }
+  return refusal;
 }

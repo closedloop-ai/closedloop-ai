@@ -1,26 +1,3 @@
-/**
- * ISS-8999 — DDL coverage for
- * `20260903150000_iss8999_project_rank_events`.
- *
- * The service suites in `apps/api` exercise this table through Prisma, so they
- * see the unique key (a duplicate claim is refused) and nothing else. They would
- * stay green if the array column lost `NOT NULL`, if either index were dropped
- * or reordered into a form that cannot serve its lookup, or if the project
- * foreign key stopped cascading — none of those change a Prisma call's result on
- * the happy path, and the last one only shows up as orphan rows long after a
- * project is deleted.
- *
- * ASSERTED ON THE CATALOG, not on timing or on a seeded delete. `confdeltype`
- * IS the referential action Postgres executes and `attnotnull` IS the
- * constraint it enforces, so reading them tests the object rather than a
- * symptom of it — the same posture as
- * `iss8496-project-cascade-fk-indexes.integration.test.ts`. A catalog read also
- * fails for any route by which the object could be lost (dropped, renamed,
- * redefined by a later migration), which a grep over the committed SQL cannot.
- *
- * Skips when DATABASE_URL is unset (local runs without `docker compose up -d`).
- */
-
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -33,7 +10,6 @@ const UNIQUE_INDEX =
 const READ_INDEX = "project_rank_events_project_id_created_at_idx";
 const PROJECT_FK = "project_rank_events_project_id_fkey";
 
-/** Postgres' `pg_constraint.confdeltype` / `confupdtype` code for CASCADE. */
 const CASCADE_ACTION = "c";
 
 type ColumnRow = { notNull: boolean; udtName: string };
@@ -58,20 +34,12 @@ describe.skipIf(!DATABASE_URL)("ISS-8999 project_rank_events DDL", () => {
   });
 
   it("requires the committed order on every row", async () => {
-    // Prisma types `orderedArtifactIds` as a non-optional `String[]` but emits
-    // array columns without the constraint, so without this the persisted
-    // schema and the runtime contract disagree: a NULL would read back through
-    // a `string[]` annotation and replay an empty order.
     const column = await readColumn(client, ARRAY_COLUMN);
 
     expect(column).toEqual<ColumnRow>({ notNull: true, udtName: "_uuid" });
   });
 
   it("keys the replay claim on organization, project, and idempotency key", async () => {
-    // This index is not an optimization: it is the ON CONFLICT DO NOTHING
-    // target that decides a single winner between concurrent claimants. A
-    // narrower key would collide across organizations; a wider or non-unique
-    // one would admit both.
     const index = await readIndex(client, UNIQUE_INDEX);
 
     expect(index).toEqual<IndexRow>({
@@ -90,8 +58,6 @@ describe.skipIf(!DATABASE_URL)("ISS-8999 project_rank_events DDL", () => {
   });
 
   it("cascades event rows away with their project", async () => {
-    // Without CASCADE the FK is RESTRICT by default, which turns every project
-    // delete into an error once the project has ever been bulk-ranked.
     const foreignKey = await readForeignKey(client, PROJECT_FK);
 
     expect(foreignKey).toEqual<ForeignKeyRow>({

@@ -52,9 +52,6 @@ describe("persistSessionActivityMetrics", () => {
     expect((call.update.spendMediumConfUsd as Prisma.Decimal).toNumber()).toBe(
       2
     );
-    // The CREATE branch is the one that runs on a session's first-ever sync, so
-    // a create carrying only the primary key would publish nothing for every
-    // session while every `update` assertion above stayed green.
     expect(call.create).toEqual({
       agentSessionId: ARTIFACT_ID,
       ...call.update,
@@ -64,9 +61,6 @@ describe("persistSessionActivityMetrics", () => {
   });
 
   it("writes ONLY the measures the payload carried, never the ones it omitted", async () => {
-    // Omission is the wire's way of saying "this producer computed nothing
-    // here" — a version-skewed or partial rollup. Nulling the column for it
-    // would erase a value the cloud legitimately measured on an earlier sync.
     const { tx, upsert } = makeTx();
     await persistSessionActivityMetrics(
       tx,
@@ -83,9 +77,6 @@ describe("persistSessionActivityMetrics", () => {
   });
 
   it("clears a superseded rollup in place rather than leaving the stale one", async () => {
-    // Every measure this payload CARRIED is impossible, so the stored row is no
-    // longer current and must stop being published — via an update-only write,
-    // so no all-NULL row is created for a session that never had one.
     const { tx, upsert, updateMany } = makeTx();
     const wrote = await persistSessionActivityMetrics(
       tx,
@@ -108,22 +99,12 @@ describe("persistSessionActivityMetrics", () => {
     expect(await persistSessionActivityMetrics(tx, ARTIFACT_ID, {}, true)).toBe(
       false
     );
-    // An absent rollup must leave any stored one untouched, so the lane may not
-    // reach the table at all — a clearing update would be the same defect as a
-    // zeroed row.
     expect(upsert).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
     expect(deleteMany).not.toHaveBeenCalled();
   });
 
   it("RETRACTS the stored rollup on an explicit null", async () => {
-    // Behavior change (ISS-10721 review, whitlockk): `null` used to be folded into
-    // the omission arm. The desktop table is a pure function of the session's
-    // segments, so a re-tile to zero segments DELETES the local row and the
-    // child-row fingerprint requeues the session; with `null` reading as
-    // leave-it-alone, the cloud went on publishing a band, a coverage and a
-    // spend split for a tiling that no longer existed, with no later sync able
-    // to correct it. `null` now means the producer holds no rollup.
     const { tx, upsert, updateMany, deleteMany } = makeTx();
     const wrote = await persistSessionActivityMetrics(
       tx,
@@ -140,10 +121,6 @@ describe("persistSessionActivityMetrics", () => {
   });
 
   it("withholds the whole spend split when the producer carried only part of it", async () => {
-    // A producer that sent ONE tier makes the normalizer withhold the split, so
-    // entering the spend branch on `||` would write all three columns NULL and
-    // erase a split the cloud legitimately measured earlier. Carrying fewer than
-    // three says nothing about the partition, so nothing about it is written.
     const { tx, upsert } = makeTx();
     await persistSessionActivityMetrics(
       tx,
@@ -159,9 +136,6 @@ describe("persistSessionActivityMetrics", () => {
   });
 
   it("writes nothing when the freshness watermark refuses the payload", async () => {
-    // A reordered delivery the chunk gate still admits (an equal revision, which
-    // a formula-only rebuild keeps) must not regress the rollup past what the
-    // other guarded columns accepted.
     const { tx, upsert, updateMany, deleteMany } = makeTx();
     expect(
       await persistSessionActivityMetrics(
@@ -185,9 +159,6 @@ describe("persistSessionActivityMetrics", () => {
   });
 
   it("creates NO row for a session that never had one, when nothing is valid", async () => {
-    // `updateMany` matches nothing, so the table is left without a row: an
-    // all-NULL row would be indistinguishable from a rollup that ran and
-    // measured nothing, while absence is already the contract's unknown.
     const { tx, upsert, updateMany } = makeTx(0);
     const wrote = await persistSessionActivityMetrics(
       tx,

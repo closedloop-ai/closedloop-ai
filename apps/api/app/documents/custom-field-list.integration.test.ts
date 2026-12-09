@@ -19,22 +19,6 @@ import {
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
 
-/**
- * DB-backed coverage for custom-field filtering and sorting in the document
- * list query (ISS-7211). Real Postgres via `withDb`; self-skips when
- * DATABASE_URL is unset.
- *
- * The cases here are the ones a unit test cannot honestly make: whether a
- * `count()` returns an ENTITY count when entities carry several values, where
- * Postgres actually puts NULLs when the direction flips, and whether the
- * capability flags stop a crafted request at the ROUTE rather than in the
- * toolbar. Each names the wrong behavior it exists to catch.
- *
- * Fixtures are created outside a rollback transaction and torn down explicitly,
- * because the route under test opens its own `RepeatableRead` transaction and
- * would not see uncommitted rows.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -55,28 +39,14 @@ type Fixture = {
   user: User;
   artifactIds: string[];
   enumFieldId: string;
-  /** Option ids in DECLARED (sortOrder) order, which is not id order. */
   optionIdsInDeclaredOrder: string[];
   textFieldId: string;
   unsortableFieldId: string;
   unsearchableFieldId: string;
-  /** A REFERENCE field granted `isSortable`, to prove the type-level refusal. */
   sortableReferenceFieldId: string;
   noiseFieldIds: string[];
 };
 
-/**
- * Seed one organization whose artifacts each carry SEVERAL custom-field values.
- *
- * The several-values-per-entity shape is the point: it is what makes a join
- * against the tall value table report one entity as many rows, so a fixture with
- * one value per entity would let the multiplication bug pass unnoticed.
- *
- * The ENUM options are created so that their DECLARED order disagrees with their
- * id order — "Zulu" is inserted first (so it has the lowest `uuid(7)`) but is
- * declared third. A test whose option order happened to match id order would
- * pass whether the sort read `sort_order` or `enum_value_id`, and prove nothing.
- */
 async function seedFixture(): Promise<Fixture> {
   const organizationId = await createTestOrganization();
   const user = await createTestUser(organizationId);
@@ -112,9 +82,6 @@ async function seedFixture(): Promise<Fixture> {
     isSortable: true,
     isSearchable: false,
   });
-  // `isSortable: true` DELIBERATELY. A reference has no column to order by, so
-  // the type-level refusal must hold even when an admin has granted the flag —
-  // which is exactly the case a flag-only gate would let through.
   const sortableReference = await withDb((db) =>
     db.customField.create({
       data: {
@@ -130,13 +97,11 @@ async function seedFixture(): Promise<Fixture> {
       select: { id: true },
     })
   );
-  // Extra fields exist only so each artifact carries MORE THAN ONE value row.
   const noise = await Promise.all([
     makeField("Noise A", CustomFieldType.Text, enabled),
     makeField("Noise B", CustomFieldType.Number, enabled),
   ]);
 
-  // Insert in an order that deliberately disagrees with the declared order.
   const zulu = await createOption(enumField.id, "Zulu", 3);
   const alpha = await createOption(enumField.id, "Alpha", 1);
   const marisol = await createOption(enumField.id, "Marisol", 2);
@@ -159,14 +124,10 @@ async function seedFixture(): Promise<Fixture> {
     artifactIds.push(artifact.id);
   }
 
-  // Artifacts 0..2 get an ENUM value; artifact 3 deliberately gets NONE, so the
-  // null-ordering and "is empty" cases have a subject.
   await setEnumValue(enumField.id, organizationId, artifactIds[0], zulu);
   await setEnumValue(enumField.id, organizationId, artifactIds[1], alpha);
   await setEnumValue(enumField.id, organizationId, artifactIds[2], marisol);
 
-  // Every artifact also carries values on the text and noise fields, so each
-  // entity has FOUR value rows in total.
   for (const [index, artifactId] of artifactIds.entries()) {
     await setTextValue(
       textField.id,
@@ -218,11 +179,6 @@ async function createOption(
   return option.id;
 }
 
-/**
- * `multiEnumValueIds` and `peopleValueIds` are NOT NULL with no database
- * default, so every insert must state them even when the field's type does not
- * use them. Centralized here so a fixture cannot forget one.
- */
 const EMPTY_SET_COLUMNS: {
   multiEnumValueIds: string[];
   peopleValueIds: string[];
@@ -286,7 +242,6 @@ async function dropFixture(organizationId: string): Promise<void> {
   });
 }
 
-/** Drive the real `GET /documents` handler with the given query string. */
 async function callDocumentsRoute(
   query: Record<string, string>
 ): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -316,11 +271,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
 
   describe("totals and pagination", () => {
     it("reports the ENTITY count, not the value-row count, when a filtered entity carries several values", async () => {
-      // Every artifact in this fixture carries FOUR custom-field value rows. A
-      // list query that filters by joining the tall value table would count
-      // those rows, and the single matching artifact would be reported as a
-      // total of 4 (or 2 after the field predicate). Expressing the facet as a
-      // constraint on `Artifact.id` is what keeps the count an entity count.
       const { status, body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -341,9 +291,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
     });
 
     it("returns each entity exactly once when sorting a list whose entities carry several values", async () => {
-      // The join-multiplication trap in the SORT path: the value join must pin
-      // custom_field_id (and entity_type), or each artifact joins to all four of
-      // its value rows and appears four times in one page.
       const { status, body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -388,7 +335,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
       expect(first.total).toBe(4);
       expect(first.hasMore).toBe(true);
       expect(second.hasMore).toBe(false);
-      // The two pages must partition the set — no row served twice, none lost.
       const seen = [...first.items, ...second.items].map((item) => item.id);
       expect(new Set(seen).size).toBe(4);
     });
@@ -396,10 +342,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
 
   describe("ENUM ordering", () => {
     it("orders by the option's declared order, not by the option id", async () => {
-      // The fixture's options were INSERTED Zulu, Alpha, Marisol (so that is their
-      // uuid(7) order) but DECLARED Alpha(1), Marisol(2), Zulu(3). Sorting by
-      // `enum_value_id` would yield Zulu, Alpha, Marisol; only reading the option's
-      // `sort_order` yields the declared order asserted here.
       const { body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -412,9 +354,9 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
         .filter((id) => id !== fixture.artifactIds[3]);
 
       expect(valued).toEqual([
-        fixture.artifactIds[1], // Alpha, declared first, inserted second
-        fixture.artifactIds[2], // Marisol, declared second, inserted third
-        fixture.artifactIds[0], // Zulu, declared third, inserted FIRST
+        fixture.artifactIds[1],
+        fixture.artifactIds[2],
+        fixture.artifactIds[0],
       ]);
     });
   });
@@ -434,10 +376,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
     });
 
     it("STILL puts the value-less entity last when descending", async () => {
-      // This is the case an unpinned ordering gets wrong. Postgres defaults to
-      // NULLS FIRST for DESC, so without the explicit `NULLS LAST` the empty row
-      // would jump to the TOP the moment the user flips the direction — and the
-      // ascending test above would still pass, hiding it.
       const { body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -448,15 +386,12 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
         (item) => item.id
       );
       expect(ids.at(-1)).toBe(fixture.artifactIds[3]);
-      // And the direction genuinely reversed the VALUED rows.
       expect(ids[0]).toBe(fixture.artifactIds[0]);
     });
   });
 
   describe("emptiness facets", () => {
     it("matches the entity that never had a value row for the field", async () => {
-      // Artifact 3 has no ENUM value row at all. A predicate that looked for
-      // rows whose column IS NULL would find nothing and return an empty list.
       const { body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -509,13 +444,11 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
         ]),
       });
       const page = body.data as { items: { id: string }[]; total: number };
-      // owner-3 has no enum value, so only owner-0 survives both facets.
       expect(page.total).toBe(1);
       expect(page.items[0].id).toBe(fixture.artifactIds[0]);
     });
 
     it("returns an empty page when a facet matches nothing, not the whole list", async () => {
-      // An empty include set must not be collapsed to "no filter".
       const { body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -535,9 +468,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
 
   describe("capability flags are enforced server-side", () => {
     it("refuses to sort by a field whose isSortable is false", async () => {
-      // The toolbar never offers this column, but the toolbar is not the only
-      // thing that can send the request. Driving the real route with a crafted
-      // `customFieldSortId` is the point of this case.
       const { status, body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -549,12 +479,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
     });
 
     it("refuses to sort by a REFERENCE field even when isSortable is true", async () => {
-      // The regression this pins: a reference caches no display string
-      // (ISS-7214) and keeps its targets in a side table, so there is no column
-      // to order by. Serving the request would ORDER BY a value that is empty
-      // for every reference row — 200 OK, rows back, creation order under the
-      // user's chosen column. Refusing is the only honest answer until a target
-      // attribute and a multi-value reduction are actually chosen.
       const { status, body } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -581,8 +505,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
     });
 
     it("still allows the sortable-but-unfilterable field to be SORTED", async () => {
-      // Guards the opposite error: refusing everything would also pass the two
-      // rejection tests above while breaking the feature.
       const { status } = await callDocumentsRoute({
         includeTotal: "true",
         limit: "25",
@@ -593,8 +515,6 @@ describeIfDb("custom-field list queries (ISS-7211)", () => {
     });
 
     it("refuses a field belonging to another organization as unknown", async () => {
-      // Org scoping: a cross-org field id must be indistinguishable from a
-      // nonexistent one, never leak that it exists, and never be sortable.
       const otherOrgId = await createTestOrganization();
       const foreignField = await withDb((db) =>
         db.customField.create({

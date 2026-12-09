@@ -8,16 +8,6 @@ import { createAttributionYieldCadence } from "../agent-sync/attribution-path-me
 import { cwdExists } from "../enrichment/repo-identity.js";
 import { nullableNumber, tokenCountValue } from "./db-helpers.js";
 
-/**
- * FEA-2038 / FEA-4299: resolve a cwd to its repository identity using the SAME
- * resolver the hydrate/sync path uses (`resolveSessionAttributionAsync` over the
- * shared `cache`), returning the resolved Git remote `repositoryFullName` or
- * `null` when no remote has resolved. This matches `buildAnalytics`'s repository
- * fold (`sessionRepositoryName`) and the rendered Repository column exactly, so
- * the SQL-aggregate facet never invents a `worktreePath`/`cwd`/"unknown" folder
- * option that no row displays and the filter cannot honor. A `null` identity is
- * dropped from the facet by the caller. Cached per cwd by the resolver cache.
- */
 async function resolveCwdRepositoryFullName(
   cwd: string | null,
   cache: SessionAttributionResolverCache
@@ -26,36 +16,6 @@ async function resolveCwdRepositoryFullName(
   return attribution?.repositoryFullName ?? null;
 }
 
-/**
- * ISS-5271: resolve a (cwd, stored repo_full_name) pair to its repository
- * identity STORED-FIRST. The durable stored `repo_full_name` wins outright; the
- * live cwd git-remote resolution runs only for a row with no stored name whose
- * cwd still exists on disk. This precedence was ruled by ISS-5271 (2026-08-07):
- * the read path must not spawn `git remote get-url origin` per cwd — on a real
- * corpus that was ~1,024 serial spawns per aggregation, almost all for cwds
- * deleted long ago, costing 8-122s per Sessions page turn. The accepted trade:
- * a repo renamed on the remote shows its stored name until the SYNC lane
- * (`resolveSyncAttributions`, which stays live-first as the producer of stored
- * values) writes the fresh name back.
- *
- * Every read consumer shares this helper — the usage aggregate's facet fold,
- * the analytics fold, and the Repository-filter row scan — so the facet's
- * option identity and the filter's row identity cannot drift. Note: the
- * LIST/render hydration path (`resolveSyncAttributions`) stays live-first as
- * the freshness producer, so a row's rendered repo can temporarily differ
- * from its stored-first facet identity until the write-back converges them.
- * Returns `null` only when the stored name is absent AND the live resolution is
- * unavailable (cwd null, deleted, or not a git repo) — such a row renders
- * "Unknown" and is not a facet option, exactly as before.
- *
- * A gone cwd is settled by an existence probe (µs) instead of a doomed spawn,
- * and the verdict is memoized in the per-request `cache` so per-row consumers
- * pay one probe per distinct cwd. When a live resolution succeeds for a row
- * with no stored name, the (cwd → repo) pair is recorded in `fillBackIntents`
- * so the caller can durably fill `sessions.repo_full_name` (fill-only, never
- * overwriting a non-empty stored value) once its read transaction has closed —
- * after which this row never needs live resolution again.
- */
 async function resolveRepositoryFullNameStoredFirst(
   cwd: string | null,
   storedRepoFullName: string | null,
@@ -74,8 +34,6 @@ async function resolveRepositoryFullNameStoredFirst(
     return cached?.repositoryFullName ?? null;
   }
   if (!(await cwdExists(cwd))) {
-    // Gone cwd → null identity at existence-probe cost (µs, no spawn). Seeding
-    // the attribution cache makes later rows with this cwd skip the probe too.
     cache.attributionByCwd.set(cwd, null);
     return null;
   }
@@ -86,15 +44,6 @@ async function resolveRepositoryFullNameStoredFirst(
   return live;
 }
 
-/**
- * FEA-2038: resolve each per-cwd repository row to its `repositoryFullName`,
- * then merge cwds that resolve to one identity — summing the same fields the JS
- * `buildAnalytics`'s repository fold accumulates. Cost is folded from the
- * per-(cwd, model) cost rollup exactly as `aggregateSqliteUsage` does (stored
- * priced cost + `resolveTokenUsageCostUsd` over the unpriced token sums per
- * model), so a row with a null `cost_usd_estimated` is priced via model pricing
- * identically to the hydrate loader's per-row `resolveTokenUsageCostUsd`.
- */
 async function resolveAnalyticsRepositoryGroups(
   repoRows: {
     cwd: string | null;
@@ -137,11 +86,6 @@ async function resolveAnalyticsRepositoryGroups(
     return created;
   };
 
-  // ISS-5272 (M3/C5): both folds below tick a cooperative-yield cadence at the
-  // TOP of the body. The shared path memo removes the per-row `execFile` await
-  // that used to hand the db-host loop back to libuv, and the rows that
-  // `continue` on a null repository are precisely the ones it makes
-  // microtask-only — a tail-positioned bump would skip them entirely.
   const repoYieldTick = createAttributionYieldCadence();
   for (const row of repoRows) {
     await repoYieldTick();
@@ -150,9 +94,6 @@ async function resolveAnalyticsRepositoryGroups(
       row.repo_full_name,
       cache
     );
-    // FEA-4299: a row that resolves to no repo either way (no live remote AND no
-    // stored repo_full_name) renders "Unknown", not a facet option, so skip it
-    // rather than bucket it under a folder name.
     if (repositoryFullName === null) {
       continue;
     }

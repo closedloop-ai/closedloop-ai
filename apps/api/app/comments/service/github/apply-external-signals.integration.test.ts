@@ -1,10 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 Steps 3 and 5): every GitHub write signals each thread it
- * changed exactly once, through a real Postgres `LISTEN` — one per webhook
- * call, one per changed thread per reconcile chunk, none for a write that
- * changed nothing. A sentinel committed after the write arrives after anything
- * the write delivered, since Postgres delivers notifications in commit order.
- */
 import { randomUUID } from "node:crypto";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -72,7 +65,6 @@ describeIfDb("applyExternal: realtime signals", () => {
     await tracker.cleanup();
   });
 
-  /** Every signal on the branch's comments channel since the previous call. */
   async function drainSignals(): Promise<Signal[]> {
     const channel = formatChannelAddress(
       ChannelKind.Comments,
@@ -162,8 +154,6 @@ describeIfDb("applyExternal: realtime signals", () => {
       providerUpdatedAt: at(2),
     });
 
-    // Two events land on the one thread: the first creates it, the second
-    // writes the reply into it.
     const result = await applyExternal(
       applyInput(scope, [
         reviewThreadEvent(201, { comments: [root] }),
@@ -215,8 +205,6 @@ describeIfDb("applyExternal: realtime signals", () => {
     });
 
     const signals = await drainSignals();
-    // The three new issue-comment threads; the complete lists' cleanup also
-    // deletes the comments earlier cases stored and this list no longer holds.
     expect(
       signals.filter(
         (signal) => signal.type === CommentSignalType.ThreadCreated

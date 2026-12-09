@@ -21,7 +21,6 @@ type ReceiptArtifactType =
   | typeof ArtifactType.Session
   | typeof ArtifactType.Branch;
 
-/** Narrow artifact kinds whose field edits have activity receipts. */
 export function isReceiptArtifactType(
   type: ArtifactType | null
 ): type is ReceiptArtifactType {
@@ -32,7 +31,6 @@ export function isReceiptArtifactType(
   );
 }
 
-/** Persist one tag transition on the mutation's transaction. */
 export async function captureSingleTagReceipt(params: {
   tx: TransactionClient;
   organizationId: string;
@@ -56,7 +54,6 @@ export async function captureSingleTagReceipt(params: {
   });
 }
 
-/** Emit one value-safe tag outcome after the mutation resolves. */
 export function emitSingleTagAnalytics(params: {
   organizationId: string;
   actor: ActivityActor;

@@ -46,9 +46,6 @@ export const POST = withAuth<CreateApiKeyResponse, "/api-keys">(
         input
       );
 
-      // Record the key mint on the tamper-evident audit ledger (FEA-3862).
-      // Non-blocking/best-effort; the plaintext key is never included in the
-      // detail — only the key id and its non-secret name.
       dispatchAuditEvent({
         organizationId: user.organizationId,
         actor: userAuditActor(user.id),

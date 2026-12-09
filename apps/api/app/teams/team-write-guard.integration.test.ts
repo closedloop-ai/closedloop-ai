@@ -12,13 +12,6 @@ import {
   TeamScopeAuthorization,
 } from "@/lib/team-scope-policy";
 
-/**
- * ISS-12644 AC-004: the team write routes, driven through their real guard
- * (`requireTeamRole`), real `teamsService` and a real database, for each actor
- * the AC names. Only the session wrapper (which supplies the caller) and the
- * Clerk role provider are replaced. Every refusal also asserts that nothing was
- * written. The read half drives `authorizeTeamScopeRead` against the same rows.
- */
 const mocks = vi.hoisted(() => {
   const caller = { id: "", organizationId: "" };
   return {

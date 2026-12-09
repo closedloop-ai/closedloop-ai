@@ -17,13 +17,12 @@ const mocks = vi.hoisted(() => {
     vi.fn((fn: (client: typeof db) => unknown) => fn(db)),
     { tx: vi.fn((fn: (client: typeof db) => unknown) => fn(db)) }
   );
-  // Minimal Prisma.sql stand-in (see service.test.ts, which asserts the SQL).
   const Prisma = {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       text: strings.join(""),
     }),
   };
-  return { db, withDb, Prisma, findOwnedById: vi.fn() };
+  return { db, withDb, Prisma, findOwnedDeviceById: vi.fn() };
 });
 
 vi.mock("@repo/database", () => ({
@@ -44,7 +43,7 @@ vi.mock("@repo/observability/log", () => ({
   log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("@/app/compute-targets/service", () => ({
-  computeTargetsService: { findOwnedById: mocks.findOwnedById },
+  computeTargetsService: { findOwnedDeviceById: mocks.findOwnedDeviceById },
 }));
 
 import {
@@ -59,18 +58,9 @@ import {
 import { transcriptSyncService } from "./service";
 import { TranscriptSyncErrorReason } from "./transcript-sync-error-reason";
 
-/**
- * `markPermanentlySkipped` behavior (FEA-3476 / ISS-4621). Split out of
- * `service.test.ts` (which owns plan/complete plus the cross-path lock suite) so
- * neither file exceeds the file-size ceiling. The
- * `vi.hoisted`/`vi.mock` header mirrors that file — vitest hoists module mocks
- * per test module, so only the pure fixtures are shared
- * (`service.test-fixtures.ts`).
- */
-
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.findOwnedById.mockResolvedValue({ id: CT });
+  mocks.findOwnedDeviceById.mockResolvedValue({ id: CT });
   mocks.db.sessionTranscript.findUnique.mockResolvedValue(null);
   mocks.db.sessionDetail.findUnique.mockResolvedValue(null);
   mocks.db.sessionTranscript.upsert.mockResolvedValue({});
@@ -91,7 +81,7 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
   }
 
   it("rejects a non-owned compute target (org scoping)", async () => {
-    mocks.findOwnedById.mockResolvedValue(null);
+    mocks.findOwnedDeviceById.mockResolvedValue(null);
     const result = await transcriptSyncService.markPermanentlySkipped({
       ...auth,
       request: skipRequest(),
@@ -101,7 +91,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
       ok: false,
       error: TranscriptSyncErrorReason.Forbidden,
     });
-    // No DB write is attempted for an unauthorized caller.
     expect(mocks.db.sessionTranscript.upsert).not.toHaveBeenCalled();
   });
 
@@ -141,10 +130,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
   });
 
   it("persists the retries_exhausted reason end-to-end (ISS-4621)", async () => {
-    // The generic consecutive-failure dead-letter emits this reason. Pin that
-    // it reaches the upsert and is echoed back, so contract drift between the
-    // desktop's ack-gate and this service cannot leave exhausted rows
-    // retrying forever while the desktop unit suites stay green.
     mocks.db.sessionDetail.findUnique.mockResolvedValue({
       artifactId: "art-1",
     });
@@ -181,6 +166,7 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
         uploadStatus: TranscriptUploadStatus.Uploaded,
         rawSha256: STORED_SHA,
         sessionDetailId: "art-1",
+        syncedByteOffset: 4096n,
       })
     );
     const result = await transcriptSyncService.markPermanentlySkipped({
@@ -188,18 +174,40 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
       request: skipRequest(),
       deps: baseDeps(s3Port()),
     });
-    // Reports the still-uploaded state; the skip does not overwrite it.
-    // ISS-4695: the desktop consumer depends on THIS exact `uploaded`
-    // discriminant to avoid dead-lettering a transcript the cloud still holds.
     expect(result).toEqual({
       ok: true,
       value: {
         status: TranscriptUploadStatus.Uploaded,
         permanentFailureReason: TranscriptSkipReason.TooLarge,
         sessionDetailId: "art-1",
+        // ISS-14763: where the verified archive ends, and which content it holds.
+        syncedByteOffset: 4096,
+        rawSha256: STORED_SHA,
       },
     });
     expect(mocks.db.sessionTranscript.upsert).not.toHaveBeenCalled();
+  });
+
+  it("PLN-2317 AC-6 omits the archive sha256 on an uploaded answer when the row recorded none", async () => {
+    mocks.db.sessionTranscript.findUnique.mockResolvedValue(
+      transcriptRow({
+        uploadStatus: TranscriptUploadStatus.Uploaded,
+        rawSha256: null,
+        sessionDetailId: "art-1",
+        syncedByteOffset: 4096n,
+      })
+    );
+    const result = await transcriptSyncService.markPermanentlySkipped({
+      ...auth,
+      request: skipRequest(),
+      deps: baseDeps(s3Port()),
+    });
+    expect(result.ok && result.value).toEqual({
+      status: TranscriptUploadStatus.Uploaded,
+      permanentFailureReason: TranscriptSkipReason.TooLarge,
+      sessionDetailId: "art-1",
+      syncedByteOffset: 4096,
+    });
   });
 
   it("is idempotent on an already-skipped row (re-send just refreshes the reason)", async () => {
@@ -223,20 +231,10 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
         sessionDetailId: "art-1",
       },
     });
-    // A skipped row is upserted (not uploaded), so the write path still runs.
     expect(mocks.db.sessionTranscript.upsert).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * ISS-4820 item 2 — reason PRECEDENCE. The desktop releases its per-file lock
-   * after a 30s abort, so a changed projection can requeue and settle a NEWER
-   * hard reason while a stale in-flight recoverable request is still finishing.
-   * Last-writer-wins let that late write clobber the hard reason and resurrect a
-   * dead row into a `syncing` disposition — "still uploading" forever, with
-   * nothing on any queue.
-   */
   describe("ISS-4820: hard-reason precedence", () => {
-    /** A recoverable skip arriving from a materialized (opencode) source. */
     function recoverableRequest() {
       return skipRequest({
         sourceHarness: "opencode",
@@ -263,8 +261,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
       expect(call[0].update.permanentFailureReason).toBe(
         TranscriptSkipReason.TooLarge
       );
-      // The response must report what was PERSISTED — echoing the requested
-      // recoverable reason would tell the desktop the row can still sync.
       expect(result).toEqual({
         ok: true,
         value: {
@@ -306,10 +302,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
     });
 
     it("does NOT let a late environment_unavailable overwrite an existing HARD reason (ISS-9884: ranked weakest, deliberately)", async () => {
-      // The new recoverable reason inherits the ISS-4820 rank, and that is the
-      // wanted answer even though an outage is arguably the newer truth: a file
-      // that is genuinely `too_large` must not be relabelled by a later outage,
-      // and re-ranking it reopens the resurrection bug this rule exists to stop.
       mocks.db.sessionTranscript.findUnique.mockResolvedValue(
         transcriptRow({
           uploadStatus: TranscriptUploadStatus.Skipped,
@@ -364,8 +356,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
     });
 
     it("does not defend a row that is not already terminally skipped", async () => {
-      // A `failed` row carrying a stale hard reason is still retryable, so the
-      // recoverable reason is the newer truth and must land.
       mocks.db.sessionTranscript.findUnique.mockResolvedValue(
         transcriptRow({
           uploadStatus: TranscriptUploadStatus.Failed,
@@ -387,12 +377,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
     });
 
     it("PRESERVES an UNKNOWN persisted reason rather than overwriting it (API rolled back behind a newer desktop)", async () => {
-      // codex review: every read path normalizes an unrecognized label to `null`
-      // and maps that to the HARD `failedPermanent`, so overwriting it with the
-      // recoverable reason would flip a row this build treats as dead back to
-      // `syncing` — the same resurrection the precedence rule exists to stop,
-      // just via a label this build cannot name. Treat unknown as hard, and keep
-      // the label verbatim so the newer build that wrote it can still read it.
       mocks.db.sessionTranscript.findUnique.mockResolvedValue(
         transcriptRow({
           uploadStatus: TranscriptUploadStatus.Skipped,
@@ -409,10 +393,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
 
       const [call] = mocks.db.sessionTranscript.upsert.mock.calls;
       expect(call[0].update.permanentFailureReason).toBe("some_future_reason");
-      // The WIRE echo is narrowed to the shared enum: an unnameable reason
-      // degrades to `null` (which every read path classifies as the conservative
-      // hard `failedPermanent`) rather than shipping a free string a client older
-      // than the label would reject outright.
       expect(result).toEqual({
         ok: true,
         value: {
@@ -424,9 +404,6 @@ describe("transcriptSyncService.markPermanentlySkipped (FEA-3476)", () => {
     });
 
     it("still lets the requested reason land when NO reason was recorded at all", async () => {
-      // The empty case must stay distinguishable from the unknown-label case
-      // above: with nothing recorded, the requested reason is strictly more
-      // information, so it wins.
       mocks.db.sessionTranscript.findUnique.mockResolvedValue(
         transcriptRow({
           uploadStatus: TranscriptUploadStatus.Skipped,

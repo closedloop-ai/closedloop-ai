@@ -37,7 +37,6 @@ export function buildBatch(
   };
 }
 
-/** A batch from a client that never opted into the row-level echo. */
 export function legacyPayload(
   ids: readonly string[]
 ): DesktopAgentSessionsPayload {
@@ -46,14 +45,12 @@ export function legacyPayload(
   );
 }
 
-/** A batch on the row-level-ack path, where a partial result is expressible. */
 export function rowLevelAckPayload(
   ids: readonly string[]
 ): DesktopAgentSessionsPayload {
   return { ...legacyPayload(ids), wantsAcceptedSessionIds: true };
 }
 
-/** `sessionCount` sessions with ids `ext-0` .. `ext-<sessionCount - 1>`. */
 export function buildPayload(
   sessionCount: number
 ): DesktopAgentSessionsPayload {

@@ -1,12 +1,10 @@
+import languine from "@repo/internationalization/languine.json" with {
+  type: "json",
+};
 import type { NextConfig } from "next";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { buildDocsRedirects } from "@/lib/docs-redirects";
 
-/**
- * `next.config.ts` decorates whatever `@repo/next-config` hands it, so what it
- * does depends entirely on the shape of the base config's existing `rewrites`.
- * Stubbing that base is the only way to reach the three shapes it branches on
- * (array / object / absent) — the real one returns just one of them.
- */
 const mocks = vi.hoisted(() => ({
   baseConfig: {} as NextConfig,
   env: {} as { ANALYZE?: string },
@@ -50,55 +48,10 @@ afterEach(() => {
 });
 
 describe("the /ib-claude-training rewrite", () => {
-  test("is the only rewrite when the base config declares none", async () => {
+  test("is the only rewrite, and runs before the [locale] segment", async () => {
     const config = await loadConfig();
 
     await expect(resolveRewrites(config)).resolves.toEqual({
-      beforeFiles: [TRAINING_REWRITE],
-    });
-  });
-
-  test("keeps an array of base rewrites, demoted to afterFiles", async () => {
-    const existing = { source: "/old", destination: "/new" };
-    mocks.baseConfig = { rewrites: () => Promise.resolve([existing]) };
-    const config = await loadConfig();
-
-    // The training rewrite has to win the race against the `[locale]` dynamic
-    // segment, so it must be `beforeFiles` and the base rewrites `afterFiles`.
-    // Swapping the two lets `/ib-claude-training` be read as a locale.
-    await expect(resolveRewrites(config)).resolves.toEqual({
-      beforeFiles: [TRAINING_REWRITE],
-      afterFiles: [existing],
-    });
-  });
-
-  test("goes in front of base rewrites that are already beforeFiles", async () => {
-    const existing = { source: "/old", destination: "/new" };
-    mocks.baseConfig = {
-      rewrites: () => Promise.resolve({ beforeFiles: [existing] }),
-    };
-    const config = await loadConfig();
-
-    const resolved = await resolveRewrites(config);
-
-    expect(resolved).toEqual({ beforeFiles: [TRAINING_REWRITE, existing] });
-    // Order, not just membership: appended instead of prepended, the base
-    // rewrite matches first.
-    expect((resolved as { beforeFiles: unknown[] }).beforeFiles[0]).toEqual(
-      TRAINING_REWRITE
-    );
-  });
-
-  test("preserves the other keys of a rewrite object that has no beforeFiles", async () => {
-    const existing = { source: "/old", destination: "/new" };
-    mocks.baseConfig = {
-      rewrites: () => Promise.resolve({ afterFiles: [existing] }),
-    };
-    const config = await loadConfig();
-
-    // `?? []` — spreading an absent `beforeFiles` must not drop `afterFiles`.
-    await expect(resolveRewrites(config)).resolves.toEqual({
-      afterFiles: [existing],
       beforeFiles: [TRAINING_REWRITE],
     });
   });
@@ -111,6 +64,10 @@ describe("production-only redirects", () => {
 
     await expect(config.redirects?.()).resolves.toEqual([
       { source: "/legal", destination: "/legal/privacy", statusCode: 301 },
+      ...buildDocsRedirects([
+        languine.locale.source,
+        ...languine.locale.targets,
+      ]),
     ]);
   });
 

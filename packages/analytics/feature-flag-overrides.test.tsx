@@ -20,8 +20,6 @@ const OVERRIDDEN_FLAG = "overridden-flag";
 const UNTOUCHED_FLAG = "untouched-flag";
 
 beforeEach(() => {
-  // Precedence cases: clear every higher- and lower-priority input not under
-  // test so ambient storage cannot satisfy a branch.
   clearFlagStorage();
 });
 
@@ -45,10 +43,14 @@ describe("resolveFeatureFlagOverride", () => {
   });
 
   it("never overrides a restriction flag", () => {
-    const overrides = { "compute-target-signing": false };
+    const overrides = { "web-guided-onboarding-required-phases": false };
 
     expect(
-      resolveFeatureFlagOverride(true, overrides, "compute-target-signing")
+      resolveFeatureFlagOverride(
+        true,
+        overrides,
+        "web-guided-onboarding-required-phases"
+      )
     ).toBeUndefined();
   });
 
@@ -90,8 +92,6 @@ describe("useFeatureFlag with Dev Tools overrides (PostHog key present)", () => 
 
     const read = await loadReader({ postHogKey: true });
 
-    // Two keys, one overridden: a global "Dev Mode forces off" bug would turn
-    // the untouched key off too.
     expect(read(OVERRIDDEN_FLAG, true)).toMatchObject({ enabled: false });
     expect(read(UNTOUCHED_FLAG, true)).toMatchObject({ enabled: true });
   });
@@ -387,12 +387,6 @@ function overridesWrapper(Provider: OverridesProvider, active: boolean) {
   );
 }
 
-/**
- * Load `client` and `feature-flag-overrides` from ONE fresh module registry.
- * `client` binds its PostHog or fallback reader at module scope from the key,
- * and reads the overrides context object of that same registry, so a provider
- * imported from the outer registry would make every assertion vacuous.
- */
 async function loadModules({ postHogKey }: { postHogKey: boolean }) {
   const original = process.env.NEXT_PUBLIC_POSTHOG_KEY;
   if (postHogKey) {

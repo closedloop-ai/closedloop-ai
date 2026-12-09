@@ -34,7 +34,6 @@ import {
   normalizeBranchRefAggregatePrRefs,
 } from "./branch-ref-aggregate";
 
-/** Internal lifecycle values; these never participate in Product reads. */
 export const BranchMaterializationRetryState = {
   Pending: "pending",
   Claimed: "claimed",
@@ -68,7 +67,6 @@ export type BranchMaterializationRetryClaim = {
   attempts: number;
   claimGeneration: number;
   createdAt: Date;
-  projectId: string | null;
   validationReason: BranchMaterializationRetryTerminalReason | null;
 };
 
@@ -78,7 +76,7 @@ export type BranchMaterializationRetryFence = Pick<
 >;
 
 export type BranchMaterializationRetryWriteGuardResult =
-  | { status: "current"; branchRef: unknown; projectId: string | null }
+  | { status: "current"; branchRef: unknown }
   | { status: "stale_claim" }
   | {
       status: "terminal";
@@ -111,7 +109,6 @@ export async function enqueueBranchMaterializationRetriesTx(
   );
 }
 
-/** Atomically validate and enqueue one full-fidelity Branch ref aggregate. */
 export async function enqueueBranchMaterializationRetryTx(
   tx: TransactionClient,
   input: EnqueueBranchMaterializationRetryInput,
@@ -239,7 +236,6 @@ function prepareBranchRetryEnqueueInputs(input: {
   return { entries: [...entriesByKey.values()], resultKeys };
 }
 
-/** Claim due and expired rows under one monotonic generation fence. */
 export async function claimDueBranchMaterializationRetries(
   tx: TransactionClient,
   now: Date,
@@ -300,7 +296,6 @@ export async function claimDueBranchMaterializationRetries(
       claimed.attempts,
       claimed.claim_generation AS "claimGeneration",
       claimed.created_at AS "createdAt",
-      source_artifacts.project_id AS "projectId",
       CASE
         WHEN source_artifacts.id IS NULL
           THEN ${BranchMaterializationRetryTerminalReason.SourceMissing}
@@ -316,7 +311,6 @@ export async function claimDueBranchMaterializationRetries(
   `);
 }
 
-/** Delete the exact successfully materialized claim. */
 export async function settleSuccessfulBranchMaterializationRetry(
   tx: TransactionClient,
   fence: BranchMaterializationRetryFence
@@ -331,7 +325,6 @@ export async function settleSuccessfulBranchMaterializationRetry(
   return count === 1 ? "settled" : "stale_claim";
 }
 
-/** Revalidate the exact claim and source artifact before a Product write. */
 export async function revalidateCurrentBranchMaterializationRetryClaim(
   tx: TransactionClient,
   claim: BranchMaterializationRetryClaim
@@ -351,8 +344,7 @@ export async function revalidateCurrentBranchMaterializationRetryClaim(
         WHEN source_artifacts.type::text IS DISTINCT FROM ${ArtifactType.Session}
           THEN ${BranchMaterializationRetryTerminalReason.CorruptState}
         ELSE NULL
-      END AS "validationReason",
-      source_artifacts.project_id AS "projectId"
+      END AS "validationReason"
     FROM branch_materialization_retries retries
     LEFT JOIN artifacts source_artifacts
       ON source_artifacts.id = retries.source_artifact_id
@@ -369,14 +361,9 @@ export async function revalidateCurrentBranchMaterializationRetryClaim(
   if (row.validationReason) {
     return { status: "terminal", reason: row.validationReason };
   }
-  return {
-    status: "current",
-    branchRef: row.branchRef,
-    projectId: row.projectId,
-  };
+  return { status: "current", branchRef: row.branchRef };
 }
 
-/** Return the exact claim to pending without touching a newer generation. */
 export async function rescheduleBranchMaterializationRetry(
   tx: TransactionClient,
   fence: BranchMaterializationRetryFence,
@@ -398,7 +385,6 @@ export async function rescheduleBranchMaterializationRetry(
   return count === 1 ? "settled" : "stale_claim";
 }
 
-/** Settle one terminal or dead-letter state under the exact claim fence. */
 export async function settleTerminalBranchMaterializationRetry(
   tx: TransactionClient,
   fence: BranchMaterializationRetryFence,
@@ -423,28 +409,6 @@ export async function settleTerminalBranchMaterializationRetry(
   return count === 1 ? "settled" : "stale_claim";
 }
 
-/** Drop stale retry evidence after a direct ingest has written the canonical link. */
-export async function deleteBranchMaterializationRetryForMaterializedAggregateTx(
-  tx: TransactionClient,
-  input: {
-    organizationId: string;
-    sourceArtifactId: string;
-    aggregate: BranchRefAggregate;
-  }
-): Promise<number> {
-  if (!validAggregateIdentity(input.aggregate)) {
-    return 0;
-  }
-  await lockBranchRetryIdentityWithExecute(tx, input);
-  return await tx.$executeRaw(Prisma.sql`
-    DELETE FROM branch_materialization_retries
-    WHERE organization_id = CAST(${input.organizationId} AS UUID)
-      AND source_artifact_id = CAST(${input.sourceArtifactId} AS UUID)
-      AND repository_full_name = ${input.aggregate.repositoryFullName}
-      AND branch_name = ${input.aggregate.branchName}
-  `);
-}
-
 export function parseBranchMaterializationRetryAggregate(
   value: unknown
 ): BranchRefAggregate | null {
@@ -457,11 +421,6 @@ export function isRetryableBranchMaterializationCause(
 ): boolean {
   return (
     cause === CloudBranchNonMaterializationKind.AuthorityUnavailable ||
-    // ISS-8148: a branch deferred for want of push evidence must be RETRIED
-    // from this durable payload, not from whatever the next sync happens to
-    // replay. The Desktop caps a session's non-commit refs, so a push that
-    // lands after the cap has evicted the branch ref would otherwise never
-    // reach this lane again and the deferral would become a silent drop.
     cause === CloudBranchNonMaterializationKind.NotPushed
   );
 }
@@ -498,21 +457,14 @@ export async function lockBranchRetryIdentities(
   if (inputs.length === 0) {
     return;
   }
-  // Sort before chunking so every transaction takes the same global key order.
-  const ordered = [...inputs].sort(compareBranchRetryIdentity);
-  for (const chunk of chunksOf(ordered, BRANCH_RETRY_IDENTITY_CHUNK_SIZE)) {
-    await lockBranchRetryIdentityChunk(tx, chunk);
-  }
-}
-
-async function lockBranchRetryIdentityChunk(
-  tx: TransactionClient,
-  inputs: readonly EnqueueBranchMaterializationRetryInput[]
-): Promise<void> {
-  const values = inputs.map((input) => branchRetryIdentityValue(input));
   await tx.$queryRaw<Array<{ locked: boolean }>>(Prisma.sql`
     WITH identities(organization_id, source_artifact_id, repository_full_name, branch_name) AS (
-      VALUES ${Prisma.join(values)}
+      SELECT * FROM unnest(
+        ${inputs.map((input) => input.organizationId)}::uuid[],
+        ${inputs.map((input) => input.sourceArtifactId)}::uuid[],
+        ${inputs.map((input) => input.aggregate.repositoryFullName)}::text[],
+        ${inputs.map((input) => input.aggregate.branchName)}::text[]
+      )
     ),
     ordered_identities AS (
       SELECT *
@@ -540,30 +492,6 @@ async function lockBranchRetryIdentityChunk(
     )
     SELECT TRUE AS locked
     FROM acquired
-  `);
-}
-
-async function lockBranchRetryIdentityWithExecute(
-  tx: TransactionClient,
-  input: {
-    organizationId: string;
-    sourceArtifactId: string;
-    aggregate: BranchRefAggregate;
-  }
-): Promise<void> {
-  await tx.$executeRaw(Prisma.sql`
-    SELECT pg_advisory_xact_lock(
-      hashtextextended(
-        CONCAT_WS(
-          ':',
-          CAST(${input.organizationId} AS TEXT),
-          CAST(${input.sourceArtifactId} AS TEXT),
-          CAST(${input.aggregate.repositoryFullName} AS TEXT),
-          CAST(${input.aggregate.branchName} AS TEXT)
-        ),
-        0
-      )
-    )
   `);
 }
 
@@ -743,12 +671,6 @@ function buildBranchRetryBulkWriteRow(
   const terminal =
     existing?.state === BranchMaterializationRetryState.Terminal ||
     existing?.state === BranchMaterializationRetryState.DeadLetter;
-  // ISS-8229: ISS-8186's per-session budget routes an accepted session's whole
-  // branch tail through this store instead of the inline path, which re-judged
-  // fresh authority every sync. So a reason recorded once at drain time now
-  // decides the identity forever, and a reason that only ever described the
-  // WORLD must not outlive the condition it named. Condition-terminal rows
-  // revive on the next payload; identity-terminal rows stay refused.
   const canRevive =
     terminal &&
     isRevivableBranchMaterializationTerminalReason(existing?.reason);
@@ -767,11 +689,6 @@ function buildBranchRetryBulkWriteRow(
     aggregate,
     outcome,
     attempts: canRevive || !existing ? 0 : existing.attempts,
-    // The retry horizon is the SECOND budget, and resetting only `attempts`
-    // leaves it spent: `nextRetryAt` measures MaxHorizonMs from `created_at`, so
-    // a revived row older than the horizon dead-letters on its first retryable
-    // drain result. A revival starts a new scheduling lifetime, so it restarts
-    // both. Every other write echoes the stored anchor back unchanged.
     createdAt: canRevive || !existing ? now : existing.createdAt,
     nextAttemptAt: invalidatesClaim
       ? nextInitialAttemptAt(now)
@@ -906,17 +823,8 @@ const branchMaterializationRetryPayloadSchema = z.object({
   ]),
   observedAt: branchMaterializationRetryTimestampSchema.optional(),
   pushedAt: branchMaterializationRetryTimestampSchema.optional(),
-  // ISS-8148: the push-EVIDENCE bit, independent of the push-TIME above.
-  // Optional so a row enqueued before this field existed still parses; absent
-  // reads as "no push observed", which is the pre-ISS-8148 behavior.
   pushObserved: z.boolean().optional(),
-  // ISS-8186: the same-batch PR vouch, persisted so a deferred identity reaches
-  // the drain with the evidence that made it eligible. Optional for the same
-  // reason `pushObserved` is — a row enqueued before this field existed still
-  // parses, and absent reads as "no PR named this branch", the prior behaviour.
   pullRequestObserved: z.boolean().optional(),
-  // Optional for version-skewed rows; PR-head-only retries use false so the
-  // drain does not rewrite them as independent Branch evidence.
   branchRefObserved: z.boolean().optional(),
   prRefs: z.array(persistedSessionPrRefSchema).optional(),
   branchLifecycleEvents: z
@@ -942,8 +850,6 @@ const branchMaterializationRetryPayloadSchema = z.object({
   directParticipationMethod: z.string().min(1).max(200).optional(),
   directParticipationObservedAt:
     branchMaterializationRetryTimestampSchema.optional(),
-  // ISS-10332: an unreadable stored priority degrades to no claim rather than
-  // failing the whole row as corrupt, which would drop the branch itself.
   priority: syncedPrioritySchema,
 });
 
@@ -992,39 +898,13 @@ type EnqueueRow = {
 type WriteGuardRow = {
   validationReason: BranchMaterializationRetryTerminalReason | null;
   branchRef: unknown;
-  projectId: string | null;
 };
 
-/** ISS-8186: chunk retry writes under the conservative Postgres bind ceiling. */
 const BRANCH_RETRY_IDENTITY_BINDS_PER_ROW = 4;
 const BRANCH_RETRY_WRITE_BINDS_PER_ROW = 15;
 const BRANCH_RETRY_IDENTITY_CHUNK_SIZE = Math.floor(
   POSTGRES_MAX_BIND_PARAMETERS / BRANCH_RETRY_IDENTITY_BINDS_PER_ROW / 2
 );
-/**
- * Exported so a test can size a fixture at "more than one statement" from the
- * real chunk width instead of restating the arithmetic — a fixture that silently
- * stopped spanning statements would otherwise keep asserting nothing.
- */
 export const BRANCH_RETRY_WRITE_CHUNK_SIZE = Math.floor(
   POSTGRES_MAX_BIND_PARAMETERS / BRANCH_RETRY_WRITE_BINDS_PER_ROW / 2
 );
-
-/**
- * Total order over the advisory-lock identity, matching the column order the
- * lock statement's own `ORDER BY` uses. See {@link lockBranchRetryIdentities}
- * for why the sort has to span the whole set rather than each chunk.
- */
-function compareBranchRetryIdentity(
-  left: EnqueueBranchMaterializationRetryInput,
-  right: EnqueueBranchMaterializationRetryInput
-): number {
-  return (
-    left.organizationId.localeCompare(right.organizationId) ||
-    left.sourceArtifactId.localeCompare(right.sourceArtifactId) ||
-    left.aggregate.repositoryFullName.localeCompare(
-      right.aggregate.repositoryFullName
-    ) ||
-    left.aggregate.branchName.localeCompare(right.aggregate.branchName)
-  );
-}

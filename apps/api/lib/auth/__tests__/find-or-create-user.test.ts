@@ -1,10 +1,3 @@
-/**
- * ISS-10335: the miss path fetches the user from Clerk, and a fresh
- * deployment's first burst of parallel requests all miss the same row at once —
- * measured at 10 to 14 identical Clerk reads against an allowance shared by
- * every caller. These cases pin the single-flight that collapses them, and that
- * a failure is never what the next caller inherits.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -74,8 +67,6 @@ describe("findOrCreateUser", () => {
 
     expect(mocks.getUser).toHaveBeenCalledTimes(1);
     expect(mocks.upsertByClerkIdAndOrg).toHaveBeenCalledTimes(1);
-    // Every waiter gets the upserted row, not a null the loser of a race would
-    // have returned.
     expect(burst).toEqual([
       upsertedUser,
       upsertedUser,
@@ -97,8 +88,6 @@ describe("findOrCreateUser", () => {
     await expect(burst).rejects.toBe(outage);
     expect(mocks.getUser).toHaveBeenCalledTimes(1);
 
-    // The failed entry must not stick: a later caller asks Clerk again rather
-    // than inheriting the rejection.
     await expect(
       findOrCreateUser(CLERK_USER_ID, CLERK_ORG_ID)
     ).resolves.toEqual(upsertedUser);
@@ -114,11 +103,9 @@ describe("findOrCreateUser", () => {
     ]);
 
     expect(hits).toEqual([existingUser, existingUser]);
-    // Each hit does its own lookup — neither was served by an in-flight entry.
     expect(mocks.findByClerkIdAndOrg).toHaveBeenCalledTimes(2);
     expect(mocks.getUser).not.toHaveBeenCalled();
 
-    // And a hit left nothing behind that a following miss would be served from.
     mocks.findByClerkIdAndOrg.mockResolvedValue(null);
     await expect(
       findOrCreateUser(CLERK_USER_ID, CLERK_ORG_ID)
@@ -137,14 +124,10 @@ describe("findOrCreateUser", () => {
       findOrCreateUser(CLERK_USER_ID, "org_other"),
     ]);
 
-    // One user in two organizations needs two rows, so the burst must not be
-    // collapsed onto the Clerk id alone.
     expect(mocks.upsertByClerkIdAndOrg).toHaveBeenCalledTimes(2);
   });
   it("caps the in-flight map, so a burst of distinct misses past the bound evicts the oldest", async () => {
     mocks.findByClerkIdAndOrg.mockResolvedValue(null);
-    // Every Clerk read stays open until released, so the whole burst is in
-    // flight at once and nothing settles out of the map on its own.
     const release: Array<() => void> = [];
     mocks.getUser.mockImplementation(
       () =>
@@ -162,9 +145,6 @@ describe("findOrCreateUser", () => {
       expect(mocks.getUser).toHaveBeenCalledTimes(burstSize)
     );
 
-    // The oldest key was evicted to admit the one past the cap, so a second
-    // caller for it starts its own Clerk read; the newest key is still held,
-    // so a second caller for it joins the read already in flight.
     const evictedAgain = findOrCreateUser(userId(0), CLERK_ORG_ID);
     const heldAgain = findOrCreateUser(userId(burstSize - 1), CLERK_ORG_ID);
     await vi.waitFor(() =>

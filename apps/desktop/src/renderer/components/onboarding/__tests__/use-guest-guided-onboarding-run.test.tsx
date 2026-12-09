@@ -1,13 +1,3 @@
-/**
- * ISS-10195 follow-up: the locally-governed guided onboarding run a signed-out
- * guest gets, because the server cannot answer for one.
- *
- * The folds under test are the ones that decide whether the modal is reachable
- * at all. An absent or unreadable record must mean NO RUN YET and never
- * "already finished" — the second would hide the modal from exactly the reader
- * this exists to reach, and would do it silently.
- */
-
 import {
   OnboardingAnalyticsEvent,
   OnboardingAnalyticsProperty,
@@ -38,10 +28,6 @@ import {
 } from "../../dashboard/dashboard-storage-keys";
 import { useGuestGuidedOnboardingRun } from "../use-guest-guided-onboarding-run";
 
-// The production read reaches `globalThis.localStorage` through
-// `dashboard-storage-keys`, so the store is stubbed there rather than behind a
-// module seam — a seam would let this suite pass against a reader that never
-// touches storage at all. Same reasoning as `guest-tour-record.test.ts`.
 beforeEach(() => {
   stubLocalStorage();
 });
@@ -70,13 +56,9 @@ describe("useGuestGuidedOnboardingRun", () => {
     const { result } = renderRun();
     const context = result.current?.snapshot?.context;
 
-    // `Unknown` never grants a skip; a `false` here would assert a measurement
-    // nobody took, which is what the snapshot service refuses to do.
     expect(context?.organizationHasSyncedSessionData).toBe(KnownFlag.Unknown);
     expect(context?.githubConnected).toBe(false);
-    // Directly observable: this code is executing inside the desktop app.
     expect(context?.desktopAppDownloaded).toBe(true);
-    // ISS-11480: the account is outstanding, which is what lets it be resumed.
     expect(context?.accountStatus).toBe(AccountStatus.Skipped);
   });
 
@@ -127,7 +109,6 @@ describe("useGuestGuidedOnboardingRun", () => {
     const snapshot = result.current?.snapshot;
 
     act(() => {
-      // Not allowed from Welcome; the machine rejects it.
       result.current?.postTransition(snapshot!, {
         type: OnboardingEvent.ContinueFromDiscovery,
       });
@@ -140,8 +121,6 @@ describe("useGuestGuidedOnboardingRun", () => {
     ).toBeNull();
   });
 
-  // ISS-10502 (PRD-736 D4): a guest transition never reaches the server
-  // poster's capture site, so the guest run must capture at its own acceptance.
   it("captures the funnel events for an accepted guest transition, carrying the outcome", () => {
     resetOnboardingFlowSessionForTests();
     const capture = vi.fn<SurfaceAnalyticsCapture>();
@@ -179,7 +158,6 @@ describe("useGuestGuidedOnboardingRun", () => {
     const { result } = renderRun({}, capture);
 
     act(() => {
-      // Not allowed from Welcome; the machine rejects it.
       result.current?.postTransition(result.current.snapshot!, {
         type: OnboardingEvent.ContinueFromDiscovery,
       });
@@ -197,7 +175,6 @@ describe("useGuestGuidedOnboardingRun", () => {
     it("hands a returning guest with no record the closed dashboard, unpersisted", () => {
       const { result } = renderRun();
 
-      // ISS-10195: never a Welcome takeover for a returning install.
       expect(phaseOf(result.current)).toBe(OnboardingPhase.DashboardAvailable);
       expect(result.current?.snapshot?.revision).toBe(0);
       expect(
@@ -248,7 +225,6 @@ describe("useGuestGuidedOnboardingRun", () => {
         resuming: true,
       });
       expect(state && isReachableOnboardingState(state)).toBe(true);
-      // One accepted transition, one write: the fold is not persisted.
       expect(result.current?.snapshot?.revision).toBe(before + 1);
       expect(
         localStorage.getItem(desktopGuestGuidedOnboardingStorageKey)
@@ -273,8 +249,6 @@ describe("useGuestGuidedOnboardingRun", () => {
 
     it("reads the tour record at the transition, not at mount", () => {
       const { result } = renderRun();
-      // The run sits on the non-blocking Dashboard, so the tour can finish
-      // after this mount read the record.
       localStorage.setItem(dashboardTourSeenStorageKey, "1");
 
       act(() => {
@@ -333,7 +307,6 @@ describe("useGuestGuidedOnboardingRun", () => {
     const { result } = renderRun({ onDashboardAvailable });
 
     act(() => {
-      // Desktop-only, and the guest's exit without an account.
       result.current?.postTransition(result.current.snapshot!, {
         type: OnboardingEvent.SkipAccount,
       });

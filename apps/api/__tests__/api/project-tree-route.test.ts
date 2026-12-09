@@ -36,7 +36,6 @@ import {
 } from "../utils/auth-helpers";
 
 let mockAuthContext: AuthContext;
-const mockIsManualArtifactOrderingEnabled = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
@@ -47,9 +46,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 vi.mock("@/app/artifacts/project-tree-service");
 vi.mock("@/app/projects/project-hierarchy-compatibility-service");
 vi.mock("@/app/projects/service");
-vi.mock("@/lib/manual-artifact-ordering-feature", () => ({
-  isManualArtifactOrderingEnabled: mockIsManualArtifactOrderingEnabled,
-}));
 
 const PROJECT_ID = "11111111-1111-7111-8111-111111111111";
 const CONTRIBUTOR_USER_ID = "22222222-2222-7222-8222-222222222222";
@@ -77,14 +73,15 @@ function bridgeProjectTreeResultMocks() {
 describe("GET /projects/[id]/tree", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockIsManualArtifactOrderingEnabled.mockResolvedValue(false);
     mockAuthContext = createTestAuthContext({
       user: { ...createTestAuthContext().user, organizationId: "test-org-id" },
     });
     vi.mocked(projectsService.findById).mockResolvedValue(
       makeProject({ id: PROJECT_ID })
     );
-    vi.mocked(projectTreeService.getProjectTree).mockResolvedValue(mockTree);
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).mockResolvedValue(mockTree);
     bridgeProjectTreeResultMocks();
   });
 
@@ -98,12 +95,16 @@ describe("GET /projects/[id]/tree", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.data).toEqual(mockTree);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ contributorUserId: undefined })
     );
-    expect(projectTreeService.getProjectTreeWithDetails).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).not.toHaveBeenCalled();
   });
 
   it("returns the opt-in hierarchy revision beside the ordinary tree version", async () => {
@@ -111,7 +112,9 @@ describe("GET /projects/[id]/tree", () => {
       .spyOn(withDb, "tx")
       .mockImplementation(async (run) => run({} as never));
     try {
-      vi.mocked(projectTreeService.getProjectTree).mockResolvedValue({
+      vi.mocked(
+        projectTreeService.getManuallyOrderedProjectTree
+      ).mockResolvedValue({
         ...mockTree,
         projectVersion: "document-version",
       });
@@ -146,6 +149,132 @@ describe("GET /projects/[id]/tree", () => {
     }
   });
 
+  it("reads comment counts and Branch status after the revision transaction, not inside it (ISS-13742)", async () => {
+    const events: string[] = [];
+    const transaction = vi
+      .spyOn(withDb, "tx")
+      .mockImplementation(async (run) => {
+        events.push("tx-begin");
+        const result = await run({} as never);
+        events.push("tx-end");
+        return result;
+      });
+    try {
+      const deferredTree: ProjectTreeDetailsResponse = {
+        ...mockTree,
+        projectVersion: "document-version",
+      };
+      vi.mocked(
+        projectTreeService.getManuallyOrderedProjectTreeWithDetails
+      ).mockImplementation(() => {
+        events.push("tree-read");
+        return Promise.resolve(deferredTree);
+      });
+      vi.mocked(
+        projectHierarchyCompatibilityService.getRevision
+      ).mockResolvedValue({
+        projectId: PROJECT_ID,
+        revision: "rendered-hierarchy-version",
+      });
+      vi.mocked(projectTreeService.addBestEffortViewDetails).mockImplementation(
+        (tree) => {
+          events.push("best-effort");
+          return Promise.resolve({
+            ...tree,
+            projectVersion: "completed-version",
+          });
+        }
+      );
+      const response = await GET(
+        createMockRequest({
+          url: `http://localhost:3002/api/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}&${PROJECT_TREE_HIERARCHY_REVISION_PARAM}=true`,
+        }),
+        createMockRouteContext({ id: PROJECT_ID })
+      );
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).data).toMatchObject({
+        projectVersion: "completed-version",
+        hierarchyRevision: "rendered-hierarchy-version",
+      });
+      expect(events).toEqual([
+        "tx-begin",
+        "tree-read",
+        "tx-end",
+        "best-effort",
+      ]);
+      expect(
+        projectTreeService.getManuallyOrderedProjectTreeWithDetails
+      ).toHaveBeenCalledWith(PROJECT_ID, "test-org-id", expect.anything(), {
+        deferBestEffort: true,
+      });
+      expect(projectTreeService.addBestEffortViewDetails).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hierarchyRevision: "rendered-hierarchy-version",
+        }),
+        "test-org-id"
+      );
+    } finally {
+      transaction.mockRestore();
+    }
+  });
+
+  it("defers the best-effort details for a manually ordered project too (ISS-13742)", async () => {
+    const transaction = vi
+      .spyOn(withDb, "tx")
+      .mockImplementation((run) => run({} as never));
+    try {
+      vi.mocked(
+        projectTreeService.getManuallyOrderedProjectTreeWithDetails
+      ).mockResolvedValue(mockTree);
+      vi.mocked(
+        projectHierarchyCompatibilityService.getRevision
+      ).mockResolvedValue({ projectId: PROJECT_ID, revision: "revision" });
+      vi.mocked(projectTreeService.addBestEffortViewDetails).mockResolvedValue(
+        mockTree
+      );
+      const response = await GET(
+        createMockRequest({
+          url: `http://localhost:3002/api/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}&${PROJECT_TREE_HIERARCHY_REVISION_PARAM}=true`,
+        }),
+        createMockRouteContext({ id: PROJECT_ID })
+      );
+
+      expect(response.status).toBe(200);
+      expect(
+        projectTreeService.getManuallyOrderedProjectTreeWithDetails
+      ).toHaveBeenCalledWith(PROJECT_ID, "test-org-id", expect.anything(), {
+        deferBestEffort: true,
+      });
+      expect(projectTreeService.addBestEffortViewDetails).toHaveBeenCalledWith(
+        expect.objectContaining({ hierarchyRevision: "revision" }),
+        "test-org-id"
+      );
+    } finally {
+      transaction.mockRestore();
+    }
+  });
+
+  it("reads the best-effort details inside the single read when no revision is requested", async () => {
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).mockResolvedValue(mockTree);
+    const response = await GET(
+      createMockRequest({
+        url: `http://localhost:3002/api/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}`,
+      }),
+      createMockRouteContext({ id: PROJECT_ID })
+    );
+
+    expect(response.status).toBe(200);
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).toHaveBeenCalledWith(PROJECT_ID, "test-org-id", expect.anything(), {
+      deferBestEffort: false,
+    });
+    expect(projectTreeService.addBestEffortViewDetails).not.toHaveBeenCalled();
+  });
+
   it("passes a contributor user filter to the plain tree service", async () => {
     const request = createMockRequest({
       url: `http://localhost:3002/api/projects/${PROJECT_ID}/tree?${PROJECT_TREE_CONTRIBUTOR_USER_ID_PARAM}=${CONTRIBUTOR_USER_ID}`,
@@ -154,16 +283,19 @@ describe("GET /projects/[id]/tree", () => {
     const response = await GET(request, routeContext);
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ contributorUserId: CONTRIBUTOR_USER_ID })
     );
-    expect(projectTreeService.getProjectTreeWithDetails).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).not.toHaveBeenCalled();
   });
 
-  it("enables ranked tree output only for viewers in the rollout", async () => {
-    mockIsManualArtifactOrderingEnabled.mockResolvedValue(true);
+  it("returns the ranked tree", async () => {
     vi.mocked(
       projectTreeService.getManuallyOrderedProjectTree
     ).mockResolvedValue(mockTree);
@@ -199,9 +331,9 @@ describe("GET /projects/[id]/tree", () => {
       ],
       externalParents: [],
     };
-    vi.mocked(projectTreeService.getProjectTreeWithDetails).mockResolvedValue(
-      detailedTree
-    );
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).mockResolvedValue(detailedTree);
 
     const request = createMockRequest({
       url: `http://localhost:3002/api/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}`,
@@ -212,12 +344,17 @@ describe("GET /projects/[id]/tree", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.data).toEqual(toWireJson(detailedTree));
-    expect(projectTreeService.getProjectTreeWithDetails).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
-      expect.objectContaining({ contributorUserId: undefined })
+      expect.objectContaining({ contributorUserId: undefined }),
+      { deferBestEffort: false }
     );
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
   });
 
   it("passes a contributor user filter to the detail-enriched tree service", async () => {
@@ -225,9 +362,9 @@ describe("GET /projects/[id]/tree", () => {
       nodes: [],
       externalParents: [],
     };
-    vi.mocked(projectTreeService.getProjectTreeWithDetails).mockResolvedValue(
-      detailedTree
-    );
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).mockResolvedValue(detailedTree);
 
     const request = createMockRequest({
       url: `http://localhost:3002/api/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}&${PROJECT_TREE_CONTRIBUTOR_USER_ID_PARAM}=${CONTRIBUTOR_USER_ID}`,
@@ -236,12 +373,17 @@ describe("GET /projects/[id]/tree", () => {
     const response = await GET(request, routeContext);
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTreeWithDetails).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
-      expect.objectContaining({ contributorUserId: CONTRIBUTOR_USER_ID })
+      expect.objectContaining({ contributorUserId: CONTRIBUTOR_USER_ID }),
+      { deferBestEffort: false }
     );
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid contributor user filter before reading the tree", async () => {
@@ -252,8 +394,12 @@ describe("GET /projects/[id]/tree", () => {
     const response = await GET(request, routeContext);
 
     expect(response.status).toBe(400);
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
-    expect(projectTreeService.getProjectTreeWithDetails).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).not.toHaveBeenCalled();
   });
 
   it("returns 404 for a project outside the org", async () => {
@@ -266,24 +412,27 @@ describe("GET /projects/[id]/tree", () => {
     const response = await GET(request, routeContext);
 
     expect(response.status).toBe(404);
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
   });
 });
 
 describe("GET /projects/[id]/tree — root bound (ISS-5307)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockIsManualArtifactOrderingEnabled.mockResolvedValue(false);
     mockAuthContext = createTestAuthContext({
       user: { ...createTestAuthContext().user, organizationId: "test-org-id" },
     });
     vi.mocked(projectsService.findById).mockResolvedValue(
       makeProject({ id: PROJECT_ID })
     );
-    vi.mocked(projectTreeService.getProjectTree).mockResolvedValue(mockTree);
-    vi.mocked(projectTreeService.getProjectTreeWithDetails).mockResolvedValue(
-      mockTree
-    );
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).mockResolvedValue(mockTree);
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).mockResolvedValue(mockTree);
     bridgeProjectTreeResultMocks();
   });
 
@@ -298,7 +447,9 @@ describe("GET /projects/[id]/tree — root bound (ISS-5307)", () => {
     const response = await getTree("");
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ limit: undefined })
@@ -309,7 +460,9 @@ describe("GET /projects/[id]/tree — root bound (ISS-5307)", () => {
     const response = await getTree(`?${PROJECT_TREE_LIMIT_PARAM}=25`);
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ limit: 25 })
@@ -322,10 +475,13 @@ describe("GET /projects/[id]/tree — root bound (ISS-5307)", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTreeWithDetails).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
-      expect.objectContaining({ limit: 10 })
+      expect.objectContaining({ limit: 10 }),
+      { deferBestEffort: false }
     );
   });
 
@@ -335,7 +491,9 @@ describe("GET /projects/[id]/tree — root bound (ISS-5307)", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ limit: PROJECT_TREE_MAX_ROOT_LIMIT })
@@ -344,15 +502,19 @@ describe("GET /projects/[id]/tree — root bound (ISS-5307)", () => {
 
   it("floors a zero or negative bound at one root, never an empty page", async () => {
     await getTree(`?${PROJECT_TREE_LIMIT_PARAM}=0`);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ limit: 1 })
     );
 
-    vi.mocked(projectTreeService.getProjectTree).mockClear();
+    vi.mocked(projectTreeService.getManuallyOrderedProjectTree).mockClear();
     await getTree(`?${PROJECT_TREE_LIMIT_PARAM}=-5`);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ limit: 1 })
@@ -362,41 +524,46 @@ describe("GET /projects/[id]/tree — root bound (ISS-5307)", () => {
   it("rejects a non-numeric bound rather than silently reading unbounded", async () => {
     const response = await getTree(`?${PROJECT_TREE_LIMIT_PARAM}=all`);
 
-    // Answering the whole project to a client that asked to be bounded would
-    // leave that client's footer describing a bound the server never applied.
     expect(response.status).toBe(400);
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects an empty bound rather than coercing it to zero", async () => {
     const response = await getTree(`?${PROJECT_TREE_LIMIT_PARAM}=`);
 
     expect(response.status).toBe(400);
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects a fractional bound", async () => {
     const response = await getTree(`?${PROJECT_TREE_LIMIT_PARAM}=12.5`);
 
     expect(response.status).toBe(400);
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
   });
 });
 
 describe("GET /projects/[id]/tree — category filter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockIsManualArtifactOrderingEnabled.mockResolvedValue(false);
     mockAuthContext = createTestAuthContext({
       user: { ...createTestAuthContext().user, organizationId: "test-org-id" },
     });
     vi.mocked(projectsService.findById).mockResolvedValue(
       makeProject({ id: PROJECT_ID })
     );
-    vi.mocked(projectTreeService.getProjectTree).mockResolvedValue(mockTree);
-    vi.mocked(projectTreeService.getProjectTreeWithDetails).mockResolvedValue(
-      mockTree
-    );
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).mockResolvedValue(mockTree);
+    vi.mocked(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).mockResolvedValue(mockTree);
     bridgeProjectTreeResultMocks();
   });
 
@@ -413,7 +580,9 @@ describe("GET /projects/[id]/tree — category filter", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ category: ProjectTreeCategory.Prds })
@@ -426,10 +595,13 @@ describe("GET /projects/[id]/tree — category filter", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTreeWithDetails).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTreeWithDetails
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
-      expect.objectContaining({ category: ProjectTreeCategory.Branches })
+      expect.objectContaining({ category: ProjectTreeCategory.Branches }),
+      { deferBestEffort: false }
     );
   });
 
@@ -437,7 +609,9 @@ describe("GET /projects/[id]/tree — category filter", () => {
     const response = await getTree("");
 
     expect(response.status).toBe(200);
-    expect(projectTreeService.getProjectTree).toHaveBeenCalledWith(
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).toHaveBeenCalledWith(
       PROJECT_ID,
       "test-org-id",
       expect.objectContaining({ category: undefined })
@@ -447,11 +621,10 @@ describe("GET /projects/[id]/tree — category filter", () => {
   it("rejects an unknown category rather than silently reading unfiltered", async () => {
     const response = await getTree(`?${PROJECT_TREE_CATEGORY_PARAM}=sessions`);
 
-    // Answering the whole project to a client that asked for one category
-    // would leave that client paging and counting a population its tab does
-    // not render — the exact defect the parameter exists to fix.
     expect(response.status).toBe(400);
-    expect(projectTreeService.getProjectTree).not.toHaveBeenCalled();
+    expect(
+      projectTreeService.getManuallyOrderedProjectTree
+    ).not.toHaveBeenCalled();
   });
 });
 

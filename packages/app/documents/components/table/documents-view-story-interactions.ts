@@ -1,8 +1,10 @@
+import { ARTIFACT_PLACEMENT_FAILED_MESSAGE } from "@repo/app/projects/lib/artifact-placement-copy";
+import { MANUAL_REORDER_HANDLE_NAME_PATTERN } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import { expect, userEvent, within } from "storybook/test";
 
 const TITLE_AWARE_DRAG_ANNOUNCEMENT =
   /^Draggable item Test PRD was moved over droppable area .+\.$/;
-export const DRAG_REORDER_PATTERN = /^Drag to reorder /;
+export const DRAG_REORDER_PATTERN = MANUAL_REORDER_HANDLE_NAME_PATTERN;
 
 export async function showPlacementFailure({
   canvasElement,
@@ -16,9 +18,11 @@ export async function showPlacementFailure({
   handle?.focus();
   await userEvent.keyboard("{Control>}{ArrowDown}{/Control}");
   const messages = await within(canvasElement.ownerDocument.body).findAllByText(
-    "Failed to move items. Please try again."
+    ARTIFACT_PLACEMENT_FAILED_MESSAGE
   );
-  await expect(messages.length).toBeGreaterThan(0);
+  await expect(
+    messages.find((message) => message.closest(SONNER_TOAST_SELECTOR))
+  ).toBeVisible();
 }
 
 export async function assertPlacementControlsHidden({
@@ -29,7 +33,6 @@ export async function assertPlacementControlsHidden({
   await expect(
     canvas.queryByRole("button", { name: DRAG_REORDER_PATTERN })
   ).toBeNull();
-  await expect(canvas.queryByRole("checkbox")).toBeNull();
 }
 
 export async function assertTitleAwareDragAnnouncement(
@@ -43,32 +46,6 @@ export async function assertTitleAwareDragAnnouncement(
   for (const id of documentIds) {
     await expect(status).not.toHaveTextContent(id);
   }
-}
-
-export async function beginPointerDrag(source: HTMLElement) {
-  await userEvent.pointer([
-    { keys: "[MouseLeft>]", target: source },
-    { coords: { clientX: 8, clientY: 24 }, target: source },
-  ]);
-}
-
-export async function beginPointerDragOver(
-  source: HTMLElement,
-  target: HTMLElement
-) {
-  layOutPointerRows(source);
-  const targetRect = target.getBoundingClientRect();
-  await userEvent.pointer([
-    { keys: "[MouseLeft>]", target: source },
-    { coords: { clientX: 8, clientY: 24 }, target: source },
-    {
-      coords: {
-        clientX: targetRect.left + targetRect.width / 2,
-        clientY: targetRect.bottom,
-      },
-      target,
-    },
-  ]);
 }
 
 export function layOutPointerRows(source: HTMLElement) {
@@ -115,25 +92,6 @@ export function layOutPointerRows(source: HTMLElement) {
       handle.getBoundingClientRect = () => box(top, 48);
     }
   }
-}
-
-export async function commitPointerDrag(
-  source: HTMLElement,
-  target: HTMLElement
-) {
-  const targetRect = target.getBoundingClientRect();
-  await userEvent.pointer([
-    { keys: "[MouseLeft>]", target: source },
-    { coords: { clientX: 8, clientY: 24 }, target: source },
-    {
-      coords: {
-        clientX: targetRect.left + targetRect.width / 2,
-        clientY: targetRect.bottom,
-      },
-      target,
-    },
-    { keys: "[/MouseLeft]", target },
-  ]);
 }
 
 export async function assertPlacementAnnounced(canvasElement: HTMLElement) {
@@ -197,29 +155,33 @@ export async function openStoryRow(
   }
 }
 
-/** The column dividers a row draws: every `border-l` box inside it. */
 export function columnDividerCount(row: HTMLElement): number {
   return [row, ...row.querySelectorAll<HTMLElement>("*")].filter((element) =>
     element.classList.contains("border-l")
   ).length;
 }
 
-/**
- * At phone width the page and its container do not scroll sideways, and the
- * grid draws cards with no column header.
- */
-export async function assertNarrowCardLayout(canvasElement: HTMLElement) {
+export async function assertNarrowHierarchyGrid(
+  canvasElement: HTMLElement,
+  container: HTMLElement | null
+) {
   const page = canvasElement.ownerDocument.documentElement;
   await expect(page.scrollWidth).toBeLessThanOrEqual(page.clientWidth);
-  const container = canvasElement.querySelector<HTMLElement>(
-    "[data-testid='narrow-scroll-container']"
-  );
   await expect(container?.scrollWidth ?? 0).toBeLessThanOrEqual(
     container?.clientWidth ?? 0
   );
-  if ((container?.clientWidth ?? 0) > 0) {
-    const cards = canvasElement.querySelectorAll('[data-slot="card"]');
-    await expect(cards.length).toBeGreaterThan(0);
-    await expect(within(canvasElement).queryByRole("columnheader")).toBeNull();
+  if ((container?.clientWidth ?? 0) === 0) {
+    return;
   }
+  await expect(
+    canvasElement.querySelectorAll('[data-slot="card"]')
+  ).toHaveLength(0);
+  const [header] = within(canvasElement).getAllByRole("columnheader");
+  const band = header?.closest<HTMLElement>(".overflow-x-auto") ?? null;
+  await expect(band).not.toBeNull();
+  await expect(band).not.toBe(container);
+  await expect(container?.contains(band)).toBe(true);
+  await expect(band?.scrollWidth ?? 0).toBeGreaterThan(band?.clientWidth ?? 0);
 }
+
+const SONNER_TOAST_SELECTOR = "[data-sonner-toast]";

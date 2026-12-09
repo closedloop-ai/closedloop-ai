@@ -2,18 +2,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { TablePagination } from "../components/ui/table-pagination-v2";
 
-/**
- * ISS-11412: the v2 pager's `disabled` input, approved by the Gridview owner so
- * `TablePaginationFooter` can compose v2 without losing the lock it applies
- * while a placeholder page is on screen (ISS-9216). The contract is v1's: every
- * control announces `aria-disabled="true"` and none of them reports a page.
- */
-
 const PREVIOUS = "Go to previous page";
 const NEXT = "Go to next page";
 const PAGE_NUMBER = /^\d+$/;
 
-/** Page 3 of 5: both boundaries and three numbered links are live. */
 function renderMiddlePage(props: { disabled?: boolean } = {}) {
   const onPageChange = vi.fn();
   render(
@@ -27,10 +19,6 @@ function renderMiddlePage(props: { disabled?: boolean } = {}) {
   return onPageChange;
 }
 
-/**
- * The numbered page anchors. They carry no `href`, so they have no `link` role
- * to query by; the shared `PaginationLink` slot is the stable hook.
- */
 function numberedPageLinks(): HTMLElement[] {
   return Array.from(
     screen
@@ -78,6 +66,38 @@ describe("TablePagination (v2) disabled", () => {
     expect(
       screen.getByRole("combobox", { name: "Rows per page" })
     ).toBeDisabled();
+  });
+
+  it("DT-34 dims each ellipsis of a locked strip as it dims the page numbers, and only while locked", () => {
+    const pager = (disabled: boolean) => (
+      <TablePagination
+        disabled={disabled}
+        onPageChange={vi.fn()}
+        page={3}
+        totalPages={10}
+      />
+    );
+    const view = render(pager(true));
+    const ellipses = () =>
+      Array.from(
+        screen
+          .getByRole("navigation", { name: "pagination" })
+          .querySelectorAll('[data-slot="pagination-ellipsis"]')
+      );
+    expect(ellipses()).toHaveLength(2);
+    for (const ellipsis of ellipses()) {
+      expect(ellipsis).toHaveClass("opacity-50");
+    }
+    for (const link of numberedPageLinks()) {
+      expect(link).toHaveClass("opacity-50");
+    }
+
+    view.rerender(pager(false));
+
+    expect(ellipses()).toHaveLength(2);
+    for (const ellipsis of ellipses()) {
+      expect(ellipsis).not.toHaveClass("opacity-50");
+    }
   });
 
   it("keeps every control live when not disabled", () => {

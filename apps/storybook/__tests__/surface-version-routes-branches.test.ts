@@ -1,9 +1,3 @@
-/**
- * Branch tests for the versioned-document fixture routes that the Document
- * Detail, PRD Detail and Implementation Plan Detail stories register in their
- * `appCore` parameters. Each route is exercised through the story's own
- * parameters, calling its `respond` the way the fixture transport does.
- */
 import type {
   FixtureRequestContext,
   FixtureRoute,

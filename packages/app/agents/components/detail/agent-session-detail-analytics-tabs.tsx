@@ -34,12 +34,6 @@ export function AgentSessionDetailAnalyticsTabs({
   defaultTab,
   events,
 }: AgentSessionDetailAnalyticsTabsProps) {
-  // FEA-3557: durable permalink for the analytics sub-tab. A dedicated `?view=`
-  // param (NOT `tab`) is used so this sub-view never collides with any
-  // top-level tab param on the enclosing session-detail page. Refresh /
-  // back-forward / copy-link all preserve the sub-tab; the default is omitted
-  // from the URL and an invalid `?view=` falls back to the default. Keeps the
-  // caller-supplied `defaultTab` as the fallback default.
   const { activeTab, setActiveTab } = useTabParam<AgentSessionAnalyticsTab>({
     defaultTab: defaultTab ?? AgentSessionAnalyticsTab.Orchestration,
     paramName: "view",
@@ -112,7 +106,6 @@ export const AgentSessionAnalyticsTab = {
 export type AgentSessionAnalyticsTab =
   (typeof AgentSessionAnalyticsTab)[keyof typeof AgentSessionAnalyticsTab];
 
-/** Valid `?view=` values for the analytics sub-tab permalink (FEA-3557). */
 const ANALYTICS_TABS: readonly AgentSessionAnalyticsTab[] = [
   AgentSessionAnalyticsTab.Effectiveness,
   AgentSessionAnalyticsTab.Orchestration,

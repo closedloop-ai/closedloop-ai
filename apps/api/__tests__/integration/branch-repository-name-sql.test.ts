@@ -6,12 +6,6 @@ import { normalizedRepositoryFullNameSql } from "@/app/branches/branch-repositor
 
 const hasDatabase = !!keys().DATABASE_URL;
 
-/**
- * The SQL normalizer runs inside Postgres, so its regex escaping is only
- * decidable against a real server: a single backslash in the `Prisma.sql`
- * template is eaten by the tagged-template cook step and Postgres receives
- * `.git$`, which silently matches any character.
- */
 function normalizeInPostgres(fullName: string): Promise<string> {
   return withDb((db) =>
     db.$queryRaw<{ normalized: string }[]>(

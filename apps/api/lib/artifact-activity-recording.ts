@@ -25,11 +25,6 @@ type ArtifactActivityChange = Pick<
   "action" | "before" | "after"
 > & { field?: ArtifactFieldEditField };
 
-/**
- * Persist field receipts on the caller's transaction and report failures.
- * Sequential writes keep a rejected receipt from leaving sibling statements
- * queued on an interactive transaction that must roll back.
- */
 export async function recordArtifactActivityChanges(params: {
   tx: TransactionClient;
   organizationId: string;
@@ -97,7 +92,6 @@ export async function recordArtifactActivityChanges(params: {
   }
 }
 
-/** Record a net lifecycle transition committed by a System Session writer. */
 export async function captureSystemSessionStatusChange(params: {
   tx: TransactionClient;
   organizationId: string;
@@ -128,7 +122,6 @@ export async function captureSystemSessionStatusChange(params: {
   });
 }
 
-/** Record a net System Session field change on its writer's transaction. */
 export async function captureSystemSessionMetadataChange(params: {
   tx: TransactionClient;
   organizationId: string;

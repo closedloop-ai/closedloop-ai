@@ -7,11 +7,6 @@ import {
   RELATED_SESSION_ELIGIBLE_KINDS,
 } from "../provenance-relationship";
 
-/**
- * ISS-7234 AC1. The expected values are hand-written literals on purpose: a
- * test that derived them by iterating the const under test would stay green
- * when a kind is deleted, which is the one regression it exists to catch.
- */
 describe("ProvenanceRelationshipKind (ISS-7234 AC1)", () => {
   it("distinguishes exactly the six eligibility kinds", () => {
     expect([...Object.values(ProvenanceRelationshipKind)].sort()).toEqual([

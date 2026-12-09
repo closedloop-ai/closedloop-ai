@@ -1,11 +1,12 @@
+import { useSharedDateRange } from "@repo/app/shared/hooks/use-shared-date-range";
 import { DateRange } from "@repo/app/shared/lib/format-utils";
+import { sharedWindowRecordKey } from "@repo/app/shared/remembered-view/testing/shared-window-record-key";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useDashboardRange } from "../use-dashboard-range";
 
 const SHARED_KEY = "shared:date-range:web";
-const LEGACY_KEY = "insights:dashboard-range:web";
-const DESKTOP_SHARED_KEY = "shared:date-range:desktop";
+const DESKTOP_WINDOW_KEY = sharedWindowRecordKey("desktop");
 
 afterEach(() => {
   localStorage.clear();
@@ -21,8 +22,8 @@ describe("useDashboardRange", () => {
     expect(result.current.periodLabel).toBe("Last 7 days");
   });
 
-  it("migrates and restores a valid legacy persisted selection", () => {
-    localStorage.setItem(LEGACY_KEY, "90d");
+  it("restores a valid persisted selection", () => {
+    localStorage.setItem(SHARED_KEY, JSON.stringify("90d"));
 
     const { result } = renderHook(() => useDashboardRange("web"));
 
@@ -66,17 +67,10 @@ describe("useDashboardRange", () => {
     expect(result.current.periodLabel).toBe("Last 90 days (max)");
   });
 
-  /**
-   * SessionsView, branches-view and first-launch-dashboard all resolve
-   * `shared:date-range:desktop`, so a 60d list pick is a value the dashboard
-   * reads and has no `InsightsPeriod` for. One shared key with 7d as the
-   * answer is the ruling (Cosimo Corrigan, 2026-10-19), not a dashboard key of
-   * its own.
-   */
   it("renders the 7d default for a 60d list pick it cannot answer", () => {
     localStorage.setItem(
-      DESKTOP_SHARED_KEY,
-      JSON.stringify(DateRange.Last60Days)
+      DESKTOP_WINDOW_KEY,
+      JSON.stringify({ dateRange: DateRange.Last60Days })
     );
 
     const { result } = renderHook(() => useDashboardRange("desktop"));
@@ -88,24 +82,27 @@ describe("useDashboardRange", () => {
 
   it("leaves the shared 60d value stored, so the lists keep it", () => {
     localStorage.setItem(
-      DESKTOP_SHARED_KEY,
-      JSON.stringify(DateRange.Last60Days)
+      DESKTOP_WINDOW_KEY,
+      JSON.stringify({ dateRange: DateRange.Last60Days })
     );
 
     renderHook(() => useDashboardRange("desktop"));
 
-    expect(JSON.parse(localStorage.getItem(DESKTOP_SHARED_KEY)!)).toBe("60d");
+    expect(
+      JSON.parse(localStorage.getItem(DESKTOP_WINDOW_KEY)!).dateRange
+    ).toBe(DateRange.Last60Days);
   });
 
   it("moves the lists off 60d once the dashboard itself picks a range", () => {
     localStorage.setItem(
-      DESKTOP_SHARED_KEY,
-      JSON.stringify(DateRange.Last60Days)
+      DESKTOP_WINDOW_KEY,
+      JSON.stringify({ dateRange: DateRange.Last60Days })
     );
     const { result } = renderHook(() => useDashboardRange("desktop"));
 
     act(() => result.current.setDateRange("30d"));
 
-    expect(JSON.parse(localStorage.getItem(DESKTOP_SHARED_KEY)!)).toBe("30d");
+    const lists = renderHook(() => useSharedDateRange("desktop"));
+    expect(lists.result.current.dateRange).toBe(DateRange.Last30Days);
   });
 });

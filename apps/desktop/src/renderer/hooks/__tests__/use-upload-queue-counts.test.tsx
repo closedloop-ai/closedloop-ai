@@ -6,8 +6,6 @@ import {
   useUploadQueueCounts,
 } from "../use-cloud-sync-progress";
 
-// ISS-12529 AC-003: the upload queue view's counts ride the existing shared
-// runtime-status poll. No second getRuntimeStatus round-trip per interval.
 const CLOUD_SYNC: CloudSyncProgress = {
   identified: true,
   pendingBackfillSessions: 6,
@@ -45,7 +43,6 @@ describe("useUploadQueueCounts", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(result.current).toEqual({ queued: 4, inFlight: 3, failed: 2 });
-    // Two hooks, one poll.
     expect(getRuntimeStatus).toHaveBeenCalledTimes(1);
 
     await act(async () => {

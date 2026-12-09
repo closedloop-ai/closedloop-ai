@@ -14,18 +14,11 @@ import type {
   BranchPrRow,
 } from "../database/branch-reads.js";
 
-/** One operation-scoped canonical Last-active result per encoded Branch id. */
 export type DesktopBranchLastActiveProjection = ReadonlyMap<
   string,
   BranchMetricResult<string>
 >;
 
-/**
- * Combine persisted monitored activity, commits, and PR lifecycle instants, and
- * resolve them through the shared Branch Last-active definition, which falls
- * back to linked Session last activity (ISS-11915). Link/import/request/passive
- * update times stay excluded.
- */
 export function projectDesktopBranchLastActive(
   branchIds: readonly string[],
   activityRows: readonly BranchCanonicalActivityRow[],
@@ -89,7 +82,6 @@ export function projectDesktopBranchLastActive(
   );
 }
 
-/** Project cohort Last-active evidence from the exact row results. */
 export function canonicalLastActiveEvidenceFromRows(
   rows: readonly BranchRow[]
 ): {

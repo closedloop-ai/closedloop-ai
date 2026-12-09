@@ -1,7 +1,6 @@
 "use client";
 
-// Prototype-local session presentation pending a separate Sessions review.
-
+import { formatMinutesOfDayClock } from "@repo/app/shared/lib/date-utils";
 import { formatCostPrecise } from "@repo/app/shared/lib/format-utils";
 import {
   Tooltip,
@@ -61,16 +60,6 @@ const COST_TOOLTIP_CLASS =
   "w-[260px] max-w-[calc(100vw-48px)] overflow-auto border border-border bg-popover px-3 py-2.5 text-left text-popover-foreground shadow-sm [text-wrap:wrap]";
 const EVENT_TOOLTIP_CLASS =
   "w-[min(480px,calc(100vw-48px))] max-w-[calc(100vw-48px)] overflow-auto border border-border bg-popover px-3 py-2.5 text-left text-popover-foreground shadow-sm [text-wrap:wrap]";
-
-export function clockLabel(totalMinutes: number): string {
-  const wholeMinutes = Math.floor(totalMinutes);
-  const wrapped = ((wholeMinutes % 1440) + 1440) % 1440;
-  const hours24 = Math.floor(wrapped / 60);
-  const minutes = wrapped % 60;
-  const period = hours24 < 12 ? "AM" : "PM";
-  const hours12 = hours24 % 12 || 12;
-  return `${hours12}:${String(minutes).padStart(2, "0")} ${period}`;
-}
 
 export function bucketCost(bucket: TimelineBucket): number {
   return bucket.cIn + bucket.cOut + bucket.cCache;
@@ -346,7 +335,9 @@ export function MarkerGroupDot({
               key={`${event.kind}-${event.atMinutes}-${event.traceRow}`}
             >
               <span className="whitespace-nowrap font-mono text-muted-foreground tabular-nums">
-                {clockLabel(timelineStartMinutes + event.atMinutes)}
+                {formatMinutesOfDayClock(
+                  timelineStartMinutes + event.atMinutes
+                )}
               </span>
               <span className="whitespace-nowrap rounded-sm border px-1.5 text-muted-foreground uppercase tracking-wide">
                 {event.kind}

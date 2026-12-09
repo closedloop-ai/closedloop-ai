@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { listenerEnvSchema } from "../env";
 
-/** `REALTIME_PG_AUTH` (PLN-2105 decision 3); ISS-11210 picks production's. */
 export const ListenerAuth = {
   Password: "password",
   Iam: "iam",
@@ -20,11 +19,6 @@ export type ListenerConnectionConfig = {
 
 export const DEFAULT_REALTIME_PG_PORT = 5432;
 
-/**
- * Builds the listener from env values already read one key at a time.
- * Undefined when no REALTIME_PG_* key is set; otherwise the auth mode's schema
- * decides, and each key it still needs is an issue on that key.
- */
 export function listenerConfigFromEnv(
   env: Readonly<Record<string, unknown>>
 ): z.ZodSafeParseResult<ListenerConnectionConfig> | undefined {
@@ -36,11 +30,6 @@ export function listenerConfigFromEnv(
     : passwordListenerSchema.safeParse(env);
 }
 
-/**
- * Setting any of these configures the listener. AWS_REGION is not one: ECS
- * sets it on every task whether or not the listener uses IAM. Keyed by the
- * env schema's shape, so a key added there fails tsc until it is listed here.
- */
 const LISTENER_KEYS: Record<
   Exclude<keyof typeof listenerEnvSchema.shape, "AWS_REGION">,
   true
@@ -68,7 +57,6 @@ const endpointShape = {
   REALTIME_PG_DATABASE: requiredOnceConfigured("REALTIME_PG_DATABASE"),
 };
 
-/** Also the schema for an unset REALTIME_PG_AUTH, so its issues name every key password auth needs. */
 const passwordListenerSchema = z
   .object({
     REALTIME_PG_AUTH: authOnceConfigured(ListenerAuth.Password),

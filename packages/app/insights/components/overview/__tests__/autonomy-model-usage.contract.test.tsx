@@ -18,10 +18,6 @@ let lastTimeSeriesProps: {
   emptyMessage?: string;
 } | null = null;
 
-// Monotonic mount counter: each fresh mount of the mocked chart claims the next
-// id via a mount-time ref. Reusing the SAME <AreaChart> instance across a
-// re-render (the FEA-3623 bug) keeps the id stable; a key-driven remount bumps
-// it. The test reads `data-mount-id` to prove the metric toggle remounts.
 let nextChartMountId = 0;
 
 vi.mock(
@@ -86,14 +82,9 @@ vi.mock("@repo/design-system/components/ui/skeleton", () => ({
   ),
 }));
 
-// The chart now renders TWO toggle groups (metric $/# and grouping model/provider).
-// Route each item's click to its OWN group's onValueChange via context so the two
-// groups don't clobber a single shared handler.
 vi.mock("@repo/design-system/components/ui/toggle-group", async () => {
   const React = await vi.importActual<typeof import("react")>("react");
-  const HandlerContext = React.createContext<(v: string) => void>(() => {
-    // no-op default
-  });
+  const HandlerContext = React.createContext<(v: string) => void>(() => {});
   return {
     ToggleGroup: ({
       children,
@@ -151,7 +142,6 @@ const goldenModelUsage = goldenFixture.sections.agents.charts
   .modelUsageOverTime as TimeSeries;
 
 describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
-  // FEA-3238: fully-manual day (autonomy=0) is distinct from no-activity (null)
   it("FEA-3238: fully-manual day renders 0, no-activity day renders null", () => {
     const series: TimeSeries = {
       series: [{ key: "autonomy", label: "Autonomy" }],
@@ -172,7 +162,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
     );
   });
 
-  // undefined → skeleton vs data → chart
   describe("AutonomyTrendChart skeleton vs chart", () => {
     it("renders skeleton when series is undefined", () => {
       render(<AutonomyTrendChart series={undefined} />);
@@ -226,15 +215,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
     });
   });
 
-  // providerOf regroup
-  //
-  // providerOf matching rules (from model-usage-chart.tsx):
-  //   - includes("claude")         → Anthropic
-  //   - includes("gpt") | includes("codex") | startsWith("o1") | startsWith("o3") → OpenAI
-  //   - includes("gemini")         → Google
-  //   - everything else            → Other
-  //
-  // groupByProvider sums model values per provider per point.
   describe("providerOf regroup", () => {
     const series: TimeSeries = {
       series: [
@@ -351,7 +331,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
     });
   });
 
-  // providerOf — unit-level matching rules
   describe("providerOf matching rules (exercised through provider-mode render)", () => {
     it("maps codex models to OpenAI", () => {
       const series: TimeSeries = {
@@ -402,7 +381,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
     });
   });
 
-  // Currency wiring
   it("passes a currency formatter ($ prefix) to the chart", () => {
     const series: TimeSeries = {
       series: [{ key: "claude-opus-4-8", label: "claude-opus-4-8" }],
@@ -420,7 +398,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
     expect(formatter!(1500)).toMatch(DOLLAR_PREFIX_REGEX);
   });
 
-  // FEA-3497: $ / # metric toggle
   describe("metric toggle ($ spend vs # tokens)", () => {
     const spend: TimeSeries = {
       series: [{ key: "claude-opus-4-8", label: "claude-opus-4-8" }],
@@ -457,7 +434,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
       expect(
         screen.getByTestId("val-2026-07-01-claude-opus-4-8")
       ).toHaveAttribute("data-value", "1500000");
-      // Token counts are whole integers → no fractional ticks, no "$" prefix.
       expect(lastTimeSeriesProps!.allowDecimals).toBe(false);
       const formatted = lastTimeSeriesProps!.valueFormatter!(1_500_000);
       expect(formatted).not.toMatch(DOLLAR_PREFIX_REGEX);
@@ -465,11 +441,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
     });
 
     it("remounts the chart when the metric flips so the plot re-renders (FEA-3623)", () => {
-      // Regression: spend and token series share the same model keys/colors, so
-      // without a metric-scoped key React reconciles the same <AreaChart> in
-      // place and Recharts keeps its cached scale/paths — the plot stays on the
-      // old metric even though `points` changed. A fresh mount id proves the
-      // chart actually remounted (and thus re-rendered) on toggle.
       render(<ModelUsageChart series={spend} tokenSeries={tokens} />);
 
       const spendMountId = screen
@@ -491,8 +462,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
         .getAttribute("data-mount-id");
 
       expect(spendMountId).not.toBeNull();
-      // Each metric flip yields a distinct chart instance (not an in-place
-      // reconcile of the stale one).
       expect(tokensMountId).not.toBe(spendMountId);
       expect(backToSpendMountId).not.toBe(tokensMountId);
     });
@@ -529,10 +498,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
       );
     });
 
-    // FEA-3699: an absent optional token series is a *completed* result once
-    // spend has loaded, not a permanent loading state. The # view must resolve
-    // to the chart's own empty-state (never a stuck skeleton), and it must NOT
-    // borrow the spend series (different quantity — that would be a lying UI).
     it("resolves the # view to an unavailable empty-state (not skeleton) when the token series is absent", () => {
       lastTimeSeriesProps = null;
       render(<ModelUsageChart series={spend} tokenSeries={undefined} />);
@@ -541,20 +506,16 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
         screen.getByTestId("toggle-tokens").click();
       });
 
-      // Not stuck on the skeleton...
       expect(screen.queryByTestId("skeleton")).not.toBeInTheDocument();
-      // ...the chart renders its empty-state (no series/points)...
       expect(
         screen.getByTestId("mock-time-series-area-chart")
       ).toBeInTheDocument();
       expect(lastTimeSeriesProps).not.toBeNull();
       expect(lastTimeSeriesProps!.series).toEqual([]);
       expect(lastTimeSeriesProps!.points).toEqual([]);
-      // ...with explicit "unavailable" copy, distinct from "no usage in range".
       expect(lastTimeSeriesProps!.emptyMessage).toBe(
         "Token usage wasn't recorded for this range"
       );
-      // ...and it must not leak the spend series' 1.5 value into the # view.
       expect(screen.queryByTestId("val-2026-07-01-claude-opus-4-8")).toBeNull();
     });
 
@@ -582,7 +543,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
       act(() => {
         screen.getByTestId("toggle-cost").click();
       });
-      // Spend view: real chart, no skeleton.
       expect(screen.queryByTestId("skeleton")).not.toBeInTheDocument();
       expect(
         screen.getByTestId("val-2026-07-01-claude-opus-4-8")
@@ -591,7 +551,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
       act(() => {
         screen.getByTestId("toggle-tokens").click();
       });
-      // Back on tokens: still the empty-state, still not a skeleton.
       expect(screen.queryByTestId("skeleton")).not.toBeInTheDocument();
       expect(
         screen.getByTestId("mock-time-series-area-chart")
@@ -608,7 +567,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
       });
 
       expect(screen.queryByTestId("skeleton")).not.toBeInTheDocument();
-      // A measured-but-empty series is "no usage in range", NOT "unavailable".
       expect(lastTimeSeriesProps!.emptyMessage).toBe(
         "No model usage in range yet"
       );
@@ -635,19 +593,12 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
       expect(container.innerHTML).not.toMatch(UNDEFINED_REGEX);
     });
 
-    // NOTE: the chart is mocked here, so this test does NOT exercise the real
-    // missing-key→0 defaulting (that lives in time-series-area-chart.tsx and is
-    // covered by the companion test below). What it verifies is narrower but
-    // still worth pinning: ModelUsageChart's OWN passthrough of a malformed
-    // token series (a series key declared but absent from a bucket) does not
-    // inject NaN/undefined into its output and keeps the present value intact.
     it("passes a malformed token series (missing per-bucket keys) through without NaN/undefined", () => {
       const malformed: TimeSeries = {
         series: [
           { key: "claude-opus-4-8", label: "claude-opus-4-8" },
           { key: "gpt-5", label: "gpt-5" },
         ],
-        // gpt-5 declared as a series but absent from the bucket values.
         points: [{ date: "2026-07-01", values: { "claude-opus-4-8": 10 } }],
       };
       const { container } = render(
@@ -667,7 +618,6 @@ describe("AutonomyTrendChart / ModelUsageChart render contracts", () => {
     });
   });
 
-  // Golden fixture sanity
   describe("golden fixture sanity", () => {
     it("AutonomyTrendChart renders golden autonomyTrend without NaN or undefined in DOM", () => {
       const { container } = render(

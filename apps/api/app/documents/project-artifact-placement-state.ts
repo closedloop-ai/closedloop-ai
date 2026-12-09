@@ -10,7 +10,6 @@ type ProjectPlacementState = {
   canPlaceArtifacts: boolean;
 };
 
-/** Read hierarchy state through placement authorization in a new stable snapshot. */
 export function getProjectPlacementState(
   projectId: string,
   organizationId: string,
@@ -30,7 +29,6 @@ export function getProjectPlacementState(
   );
 }
 
-/** Join the caller's already-open snapshot; never request nested isolation. */
 export function getProjectPlacementStateInCurrentTransaction(
   projectId: string,
   organizationId: string,
@@ -77,11 +75,6 @@ async function readAuthorizedPlacementState(
     : null;
 }
 
-/**
- * The project's placement fence, for a read that renders a tree from a cohort
- * narrower than the project (a contributor filter drops Branch rows), so the
- * version it reports still matches what a placement POST checks.
- */
 export async function readProjectPlacementVersion(
   projectId: string,
   organizationId: string

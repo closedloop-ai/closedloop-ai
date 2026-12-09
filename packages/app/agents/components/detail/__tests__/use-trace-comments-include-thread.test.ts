@@ -4,10 +4,6 @@ import type { TraceCommentsDataSource } from "../../../data-source/trace-comment
 import { useTraceComments } from "../use-trace-comments";
 import { createTraceCommentsWrapper } from "./trace-comments-test-helpers";
 
-/**
- * ISS-11004 (whitlockk, PR #8562): an Activity link can name a thread past the
- * rail's collection cap, so the rail's read asks for that thread by name.
- */
 const THREAD_ID = "00000000-0000-7000-8000-0000000000aa";
 
 function sourceWithList() {

@@ -1,21 +1,3 @@
-/**
- * ISS-9465 against a real Postgres.
- *
- * Three things have no fake that could answer them. Whether the new
- * `artifact_activity_events.transaction_id` column actually persists and the
- * rows of one batch can be LISTED by it — the acceptance criterion is a
- * correctness property (the rows carry a shared, queryable value), and ruling 5
- * deliberately left it unindexed, so an unindexed scan IS the access path under
- * test. Whether the hash chain still verifies once `detail` carries the id,
- * since `detail` participates in `AuditHashInput` and a serialization change
- * there would break every entry silently. And whether the tag pre-read really
- * separates "already tagged" from "gained the tag", which is a property of
- * `createMany({ skipDuplicates })` over a real unique index.
- *
- * TWO TABLES and TWO ROUTES' worth of rows throughout: ruling 3 is a per-table
- * contract and ruling 6 a per-route one, and a single-table or single-route
- * fixture passes against an implementation that stamps one global id.
- */
 import { randomUUID } from "node:crypto";
 import { AuditActorType } from "@repo/api/src/types/audit";
 import { IssueStatus } from "@repo/api/src/types/document";
@@ -30,11 +12,6 @@ import { createTestOrganization, createTestUser } from "../utils/db-helpers";
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 
-/**
- * Literals, never the `AuditAction` const: the ledger's values are hashed into
- * an append-only chain, so a fixture that reads them from the same constant the
- * production path reads agrees with any mistake in it.
- */
 const ARTIFACT_TAG_APPLIED = "artifact.tag_applied";
 const DOCUMENT_PRIORITY_CHANGED = "document.priority_changed";
 const ARTIFACT_OBJECT_TYPE = "artifact";
@@ -113,8 +90,6 @@ describe.skipIf(!hasDatabase)("bulk mutation transaction identity", () => {
         after: { field: "priority", value: "HIGH" },
       })),
     });
-    // A SECOND batch, so the read below is proven to select rather than to
-    // return everything this organization ever wrote.
     await artifactActivityService.recordActivityEvents({
       organizationId: world.organizationId,
       transactionId: otherBatchId,
@@ -171,9 +146,6 @@ describe.skipIf(!hasDatabase)("bulk mutation transaction identity", () => {
     ]);
     const transactionId = randomUUID();
 
-    // Two ROUTES' vocabulary on one chain, because ruling 6 put every bulk
-    // route on the ledger and a one-action fixture cannot tell that apart from
-    // a single path that happens to work.
     await auditLedgerService.append({
       organizationId: world.organizationId,
       action: ARTIFACT_TAG_APPLIED,
@@ -235,9 +207,6 @@ describe.skipIf(!hasDatabase)("bulk mutation transaction identity", () => {
     if (!result.ok) {
       return;
     }
-    // Both items are `applied` on the wire — the caller's intent held for both
-    // — and only ONE of them changed anything, which is the split ruling 1
-    // exists for and the one `createMany`'s count cannot express.
     expect(result.value.results.get(alreadyTagged)).toMatchObject({
       status: 200,
     });

@@ -1,20 +1,3 @@
-/**
- * @file schema-snapshot.ts
- * @description Shared structural-introspection helper for the desktop Prisma
- * schema guards (baseline equivalence + migrations/schema agreement). Captures
- * everything that defines the shape of the SQLite schema: tables, columns
- * (type/nullability/default), index definitions, and foreign keys.
- *
- * Foreign keys are compared so the consolidated hand-written SQLite DDL can't
- * silently drop or drift an FK relative to schema.prisma while the guard still
- * passes (the SQLite collapse carries no CHECK constraints, so FKs are the
- * remaining table-level constraint to verify).
- *
- * Post SQLite migration: introspection reads the SQLite catalog
- * (`sqlite_master` + `pragma_table_info` + `pragma_foreign_key_list`) over a
- * libSQL handle rather than the Postgres `information_schema`/`pg_*` catalogs
- * SQLite exposed.
- */
 import type { SqliteExecutor } from "../../src/main/database/migration/migration-executor.js";
 
 export type SchemaSnapshot = {
@@ -24,11 +7,6 @@ export type SchemaSnapshot = {
   foreignKeys: Record<string, unknown>[];
 };
 
-// PSL cannot express EXPRESSION indexes (partial ones it can, via the
-// `partialIndexes` preview feature), so those stay hand-carried in migration SQL
-// and are excluded from the schema↔migrations comparison. Name each one here
-// beside the test that covers its fidelity. Empty since ISS-12709 dropped the
-// two `substr(<sha column>, 1, 7)` artifact indexes.
 const PSL_INEXPRESSIBLE_INDEXES = new Set<string>();
 
 export async function snapshotSchema(
@@ -66,8 +44,6 @@ export async function snapshotSchema(
     }
   }
 
-  // The auto-created index for a unique/primary key shows up as
-  // `sqlite_autoindex_*`; compare only the named indexes the DDL declares.
   const indexRows = await db.query<{ name: string; sql: string | null }>(
     `SELECT name, sql
      FROM sqlite_master
@@ -105,7 +81,6 @@ export async function snapshotSchema(
       });
     }
   }
-  // Order-independent: pragma row order isn't a schema property.
   foreignKeys.sort((a, b) =>
     JSON.stringify(a).localeCompare(JSON.stringify(b))
   );
@@ -113,12 +88,6 @@ export async function snapshotSchema(
   return { tables, columns, indexes, foreignKeys };
 }
 
-/**
- * Expression / partial indexes that PSL cannot express are hand-carried in
- * migration SQL. Guards comparing schema.prisma output against migration output
- * must exclude them; fidelity of the hand-carried artifacts is covered by
- * focused migration source tests.
- */
 export function withoutPslInexpressibleArtifacts(
   snapshot: SchemaSnapshot
 ): SchemaSnapshot {
@@ -130,7 +99,6 @@ export function withoutPslInexpressibleArtifacts(
   };
 }
 
-/** Collapse whitespace in index DDL so cosmetic formatting never causes drift. */
 function normalizeSql(sql: string | null): string {
   if (!sql) {
     return "";

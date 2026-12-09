@@ -26,38 +26,17 @@ import {
 } from "@repo/api/src/types/priority-filter";
 import { PRIORITY_VALUES } from "@repo/api/src/types/search-query";
 import { Prisma } from "@repo/database";
+import { rankCaseSql } from "@/lib/rank-case-sql";
 import { toSqlContainsPattern } from "@/lib/sql-like";
 
-/**
- * The ICU root collation, which orders byte-identically to the kernel's
- * `compareListQueryText(…, Collated)` — measured against an adversarial set
- * covering case, accents, `-`/`_`/`/` and digit runs. The database's libc
- * default and `C` both order differently, so every string comparison the Branch
- * list kernel collates names this explicitly.
- *
- * ISS-9585 took the literal out: `LIST_QUERY_TEXT_COLLATION` is where the two
- * mirrors agree on the name, so this one cannot be retuned without the
- * comparator following.
- */
 export function branchListTextCollationSql(): Prisma.Sql {
   return Prisma.raw(
     `COLLATE "${LIST_QUERY_TEXT_COLLATION[ListQueryTextOrdering.Collated]}"`
   );
 }
 
-/**
- * `matchesDateWindow`, mirrored. Whether a branch with no trustworthy
- * last-active instant survives the window is declared by
- * `BRANCH_LIST_DATE_WINDOW_VALUE_SEMANTICS`, not decided here.
- *
- * `branchListLastActiveAtSql` has already folded both row-value cases into one
- * NULL by the time this predicate runs, so it reads the FOLDED disposition: this
- * mirror cannot select different rows for the two cases, and a declaration that
- * asked it to is refused rather than half-applied. The kernel, which holds the
- * metric's availability state, does tell them apart.
- */
 export function branchListDateWindowSql(
-  query: BranchServerPageQuery,
+  query: Pick<BranchServerPageQuery, "endDate" | "startDate">,
   lastActiveAt: Prisma.Sql = Prisma.sql`dims.last_active_at`
 ): Prisma.Sql {
   if (!(query.startDate || query.endDate)) {
@@ -88,29 +67,17 @@ export function branchListDateWindowSql(
   )`;
 }
 
-/**
- * PRD-721: the free-text term, mirrored from `matchesSearch`. A scope like the
- * date window rather than a facet: it narrows the cohort every facet count is
- * read over, so a count never offers an option the term has already removed.
- * Branch name and repository, the two fields Desktop also carries.
- */
 export function branchListSearchSql(query: BranchServerPageQuery): Prisma.Sql {
   const term = query.search?.trim();
   if (!term) {
     return Prisma.sql`TRUE`;
   }
-  const pattern = toSqlContainsPattern(term);
-  return Prisma.sql`(
-    dims.branch_name ILIKE ${pattern} ESCAPE '\\'
-    OR dims.repository ILIKE ${pattern} ESCAPE '\\'
-  )`;
+  return branchListSearchTermSql(term, {
+    branchName: Prisma.sql`dims.branch_name`,
+    repository: Prisma.sql`dims.repository`,
+  });
 }
 
-/**
- * One boolean column per filter facet, so a facet's own cross-filtered count
- * can drop exactly its own predicate and keep the other eight. `matchesFilters`
- * omits one facet at a time for the same reason.
- */
 export function branchListFilterFlagsSql(
   query: BranchServerPageQuery
 ): Prisma.Sql {
@@ -123,17 +90,14 @@ export function branchListFilterFlagsSql(
   return Prisma.join(flags, ",\n      ");
 }
 
-/** The pass-column name for one facet, shared by the writer and the readers. */
 export function branchListPassColumn(facet: BranchListFilterFacet): string {
   return `pass_${facet.replace(UPPERCASE_RUN, "_$1").toLowerCase()}`;
 }
 
-/** Every pass column ANDed — the fully filtered cohort the page is cut from. */
 export function branchListAllPassSql(): Prisma.Sql {
   return branchListPassSql(undefined);
 }
 
-/** Every pass column except `omitted`, which is a facet's counted population. */
 export function branchListPassSql(
   omitted: BranchListFilterFacet | undefined
 ): Prisma.Sql {
@@ -143,13 +107,6 @@ export function branchListPassSql(
   return Prisma.join(columns, " AND ");
 }
 
-/**
- * `sortValue` plus the `compareAvailable`/`compareMissing` pair: a row the key
- * cannot rank resolves BEFORE the direction sign is applied, so the side it
- * lands on is the same in both directions and is declared by
- * `BRANCH_LIST_SORT_VALUE_SEMANTICS`. `canonicalIdentity` breaks ties ascending
- * whichever way the column is sorted.
- */
 export function branchListOrderBySql(
   query: BranchServerPageQuery,
   ordering: BranchStatusOrdering
@@ -181,10 +138,6 @@ function branchListSortNullSql(
   return Prisma.sql`${first ?? Prisma.sql`NULL`} IS NULL`;
 }
 
-/**
- * The Pull-request key is a PAIR — repository then number — and the repository
- * half is the BRANCH's, un-normalized, exactly as `repositoryFor` reads it.
- */
 function branchListSortExpressionsSql(
   sortKey: BranchListSortKey,
   ordering: BranchStatusOrdering
@@ -218,35 +171,31 @@ function branchListSortExpressionsSql(
   }
 }
 
-/** A sort key added to the union without an expression here fails `tsc`. */
 function unsupportedSortKey(sortKey: never): Prisma.Sql[] {
   throw new TypeError(`Unsupported Branch list sort key: ${String(sortKey)}`);
 }
 
-/**
- * ISS-10332: the kernel's `priorityOrdinal`, ranked off the same low→high
- * member list rather than the Postgres enum's declaration order, so the page
- * cannot order differently from a client re-sort. No priority ranks nowhere
- * and falls to the unavailable arm — last in both directions.
- */
-function branchListPriorityRankSql(): Prisma.Sql {
+export function branchListPriorityRankSql(
+  priority: Prisma.Sql = Prisma.sql`flagged.priority`
+): Prisma.Sql {
   return Prisma.sql`array_position(
     ${textArraySql(PRIORITY_VALUES)},
-    flagged.priority::text
+    ${priority}::text
   )`;
 }
 
-/**
- * ISS-9437: the rank comes from the RESOLVED ordering the page is built with,
- * so the order rows sort in is the order the Status filter menu lists. A status
- * the ordering does not name ranks nowhere and falls to the unavailable arm.
- */
-function branchListStatusRankSql(ordering: BranchStatusOrdering): Prisma.Sql {
-  const members = ordering.order.map((status) => Prisma.sql`${status}`);
-  return Prisma.sql`array_position(
-    ARRAY[${Prisma.join(members)}]::text[],
-    flagged.status
-  )`;
+export function branchListStatusRankSql(
+  ordering: BranchStatusOrdering,
+  status: Prisma.Sql = Prisma.sql`flagged.status`
+): Prisma.Sql {
+  const ranks = new Map<string, number>();
+  for (const status of ordering.order) {
+    const rank = ordering.rank(status);
+    if (rank !== null) {
+      ranks.set(status, rank);
+    }
+  }
+  return rankCaseSql(status, ranks, null);
 }
 
 function branchListFacetPredicateSql(
@@ -258,11 +207,6 @@ function branchListFacetPredicateSql(
       return includesSql(Prisma.sql`dims.branch_name`, query.names);
     case BranchListFilterFacet.Owner:
       return includesSql(Prisma.sql`dims.owner_key`, query.owners);
-    case BranchListFilterFacet.Collaborators:
-      return overlapsSql(
-        Prisma.sql`dims.collaborator_keys`,
-        query.collaborators
-      );
     case BranchListFilterFacet.Status:
       return includesSql(Prisma.sql`dims.status`, query.statuses);
     case BranchListFilterFacet.PullRequest:
@@ -271,8 +215,6 @@ function branchListFacetPredicateSql(
         query.pullRequests
       );
     case BranchListFilterFacet.LastActive:
-      // `?? ""` in the kernel: a row with no range can never match a non-empty
-      // selection, and the empty string is not an offered option.
       return includesSql(
         Prisma.sql`COALESCE(dims.last_active_range, '')`,
         query.lastActiveRanges
@@ -290,33 +232,23 @@ function branchListFacetPredicateSql(
   }
 }
 
-/** A facet added to the union without a predicate here fails `tsc`, not a page. */
 function unsupportedFilterFacet(facet: never): Prisma.Sql {
   throw new TypeError(`Unsupported Branch list filter facet: ${String(facet)}`);
 }
 
-/**
- * `matchesLocRange`, mirrored. Whether a branch with no change count survives
- * an active bound is declared by the Changes facet.
- *
- * Both arms are explicit. Leaving the retaining arm as bare comparisons would
- * read as "no cut" and still drop the row: `NULL >= n` is NULL, not TRUE, and
- * `branchListPassSql` ANDs the result.
- *
- * Folded, like the kernel's `matchesLocRange`: `dims.loc_change` is one nullable
- * column with no availability state beside it, so a Changes declaration naming
- * two different answers is refused rather than half-applied.
- */
-function branchListLocRangeSql(query: BranchServerPageQuery): Prisma.Sql {
+export function branchListLocRangeSql(
+  query: Pick<BranchServerPageQuery, "locMax" | "locMin">,
+  locChange: Prisma.Sql = Prisma.sql`dims.loc_change`
+): Prisma.Sql {
   if (query.locMin === undefined && query.locMax === undefined) {
     return Prisma.sql`TRUE`;
   }
   const bounds: Prisma.Sql[] = [];
   if (query.locMin !== undefined) {
-    bounds.push(Prisma.sql`dims.loc_change >= ${query.locMin}`);
+    bounds.push(Prisma.sql`${locChange} >= ${query.locMin}`);
   }
   if (query.locMax !== undefined) {
-    bounds.push(Prisma.sql`dims.loc_change <= ${query.locMax}`);
+    bounds.push(Prisma.sql`${locChange} <= ${query.locMax}`);
   }
   const bounded = Prisma.sql`(${Prisma.join(bounds, " AND ")})`;
   if (
@@ -326,15 +258,11 @@ function branchListLocRangeSql(query: BranchServerPageQuery): Prisma.Sql {
       )
     )
   ) {
-    return Prisma.sql`(dims.loc_change IS NULL OR ${bounded})`;
+    return Prisma.sql`(${locChange} IS NULL OR ${bounded})`;
   }
-  return Prisma.sql`(dims.loc_change IS NOT NULL AND ${bounded})`;
+  return Prisma.sql`(${locChange} IS NOT NULL AND ${bounded})`;
 }
 
-/**
- * `matchesPriorityFilter`: the unset arm is `IS NULL`, which no `= ANY(...)`
- * list can express, so the two arms are ORed.
- */
 function branchListPriorityFilterSql(
   selected: readonly PriorityFilterValue[] | undefined
 ): Prisma.Sql {
@@ -378,3 +306,31 @@ function textArraySql(values: readonly string[]): Prisma.Sql {
 }
 
 const UPPERCASE_RUN = /([A-Z])/g;
+
+export function branchListFlaggedCtesSql(
+  dims: Prisma.Sql,
+  query: BranchServerPageQuery
+): Prisma.Sql {
+  return Prisma.sql`dims AS (
+      ${dims}
+    ),
+    flagged AS (
+      SELECT
+        dims.*,
+        ${branchListFilterFlagsSql(query)}
+      FROM dims
+      WHERE ${branchListDateWindowSql(query)}
+        AND ${branchListSearchSql(query)}
+    )`;
+}
+
+export function branchListSearchTermSql(
+  term: string,
+  columns: { branchName: Prisma.Sql; repository: Prisma.Sql }
+): Prisma.Sql {
+  const pattern = toSqlContainsPattern(term);
+  return Prisma.sql`(
+    ${columns.branchName} ILIKE ${pattern} ESCAPE '\\'
+    OR ${columns.repository} ILIKE ${pattern} ESCAPE '\\'
+  )`;
+}

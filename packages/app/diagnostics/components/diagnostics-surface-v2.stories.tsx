@@ -12,14 +12,6 @@ import {
   DiagnosticsSurfaceV2,
 } from "./diagnostics-surface-v2";
 
-/**
- * ISS-10004: one story per state of the Diagnostics ladder.
- *
- * Three of them look alike in a DOM assertion and nothing alike to a reader — a
- * probe still running, a probe that failed, and a probe that answered with
- * something this build cannot read. Conflating any two is how a diagnostics page
- * starts lying about the machine it was opened to explain.
- */
 const meta = {
   component: DiagnosticsSurfaceV2,
   tags: ["deprecated", "autodocs"],
@@ -86,7 +78,6 @@ function source(overrides: Partial<DiagnosticsSource> = {}): DiagnosticsSource {
   };
 }
 
-/** Built by REMOVING the key, so the fixture is the shape a skewed producer sends. */
 function withoutLinkTotals(payload: DiagnosticsPayload): DiagnosticsPayload {
   const skewed = { ...payload };
   Reflect.deleteProperty(skewed, "linkTotals");
@@ -117,32 +108,23 @@ function story(overrides: Partial<DiagnosticsSource> = {}) {
 
 export const Ready = story();
 
-/** The first probe has not come back: a skeleton, and no claim about anything. */
 export const Loading = story({
   payload: null,
   refresh: { busy: true, run: () => undefined },
   status: DiagnosticsTransportStatus.Loading,
 });
 
-/** The probe failed. The notice carries the host's cleaned message, never a channel name. */
 export const ProbeFailed = story({
   errorMessage: "Diagnostics store is locked by another process",
   payload: null,
   status: DiagnosticsTransportStatus.Unavailable,
 });
 
-/** A failed refresh over a payload already on screen: the reading stays. */
 export const ProbeFailedOverLastReading = story({
   errorMessage: "Diagnostics store is locked by another process",
   status: DiagnosticsTransportStatus.Unavailable,
 });
 
-/**
- * ISS-10004 AC2: Links alone refuses, the rest is untouched — the whole
- * difference between degrading and crashing. The `play` is load-bearing: the
- * surface opens on Repos, so without it this story shows a healthy table and the
- * one piece of UI this ticket adds is invisible to visual review.
- */
 export const MalformedSection = {
   ...story({ payload: withoutLinkTotals(HEALTHY_PAYLOAD) }),
   play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
@@ -152,11 +134,6 @@ export const MalformedSection = {
   },
 };
 
-/**
- * Both local-collector sections on — the widest the strip gets — at phone width,
- * because six `whitespace-nowrap` triggers beside the action row is where this
- * page crowds first.
- */
 export const AllSectionsOffered = {
   ...story({
     availableSections: [
@@ -171,11 +148,6 @@ export const AllSectionsOffered = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
 };
 
-/**
- * ISS-6758: Coverage selected before a probe that asked for it has settled. A
- * skeleton, never the section's "could not measure" claim — that would report a
- * measurement failure about a load still in progress.
- */
 export const OptionalReadPending = {
   ...story({
     availableSections: [DiagnosticsSectionId.Coverage],
@@ -188,10 +160,6 @@ export const OptionalReadPending = {
   },
 };
 
-/**
- * No local log reader and no polling loop — the shape a cloud shell would mount.
- * Neither control is offered, rather than offered and inert.
- */
 export const WithoutHostLocalRuntime = {
   render: () => (
     <DiagnosticsSurfaceV2
@@ -204,15 +172,6 @@ export const WithoutHostLocalRuntime = {
   ),
 };
 
-/**
- * ISS-10006 — the browser host. Not "the probe failed": there is no probe here,
- * because it is a local read over the machine that runs the agents.
- *
- * Every section body says so in its own name, because the alternative renders
- * are all lies on this host — an empty Repos list reads as a measured zero, and
- * a skeleton promises a read that will never arrive. Refresh is gone for the
- * same reason, so nothing on the page offers an action it cannot perform.
- */
 export const HostCannotServe = {
   play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     const canvas = within(canvasElement);
@@ -231,9 +190,6 @@ export const HostCannotServe = {
     <DiagnosticsSurfaceV2
       coverageAxisLabels={AXIS_LABELS}
       description="What the desktop app collects about the machine that runs your agents."
-      // The SIXTH tab, which the web host really ships: it is the only section
-      // whose treatment differs, so a five-tab story would show neither it nor
-      // the fact that both treatments now read the same way.
       logs={
         <EmptyState
           description="The gateway writes them to disk on the machine that runs your agents. Nothing reaches this browser."

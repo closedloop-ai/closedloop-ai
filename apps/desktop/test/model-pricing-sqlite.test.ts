@@ -217,11 +217,6 @@ test("FEA-4183: OpenCode session with only message-level tokens (zero session co
     const [session] = loadSessionsFromDb(opencodeDbPath);
     assert.ok(session, "expected parsed OpenCode session");
 
-    // The parser attributes the message-level usage to the synthetic default
-    // key in tokensByModel — the SOLE source importPhaseTokenUsage writes
-    // token_usage (and the session cost rollup) from. Before FEA-4183 this was
-    // empty (session columns zero) so no token_usage row was written and the
-    // session cost stayed null.
     assert.deepEqual(session.tokensByModel, {
       [OpencodeDefaultModel]: {
         input: 200,
@@ -234,11 +229,6 @@ test("FEA-4183: OpenCode session with only message-level tokens (zero session co
 
     await db.importer.importSession(session, Harness.OpenCode);
 
-    // opencode-default is unpriceable by genai-prices, so the FEA-3546
-    // Opus-standard fallback supplies a real, non-zero cost at import time.
-    // ISS-7762: the COST is unchanged (FEA-3546 intact) but the provenance is
-    // now `fallback_tier_v1` — the library never supplied this rate, and the
-    // row must not claim it did.
     const usageCost = expectedFallbackCost({
       inputTokens: 200,
       outputTokens: 40,
@@ -253,8 +243,6 @@ test("FEA-4183: OpenCode session with only message-level tokens (zero session co
         cost_source: ModelPricingSource.FallbackTierV1,
       },
     ]);
-    // The end-to-end assertion the reviewer asked for: the authoritative
-    // sessions.cost_usd_estimated rollup is NON-NULL and positive.
     const sessionCost = await selectSessionCost(db, session.sessionId);
     assert.deepEqual(sessionCost, {
       cost_usd_estimated: usageCost.costUsd,
@@ -283,14 +271,6 @@ test("FEA-3546: an unknown model is priced at the Opus-standard fallback (never 
     await db.importer.importSession(session, Harness.OpenCode);
     await db.importer.importSession(session, Harness.OpenCode);
 
-    // genai-prices cannot price `opencode-default` (no_match), so the FEA-3546
-    // Opus-standard fallback supplies the cost at import time — the row is
-    // written with a real cost and USD, not left null. Replay is idempotent
-    // (one aggregate row, not doubled).
-    // ISS-7762: this row used to be stamped `genai_prices_v1` — the SAME source
-    // the library-priced path writes — which is what made a parity floor
-    // indistinguishable from a verified rate. It is now `fallback_tier_v1`; the
-    // dollar value is unchanged.
     const usageCost = expectedFallbackCost({
       inputTokens: 200,
       outputTokens: 40,
@@ -320,7 +300,6 @@ test("FEA-3546: an unknown model is priced at the Opus-standard fallback (never 
       synced[0].tokenUsageByModel[0].estimatedCostUsd,
       usageCost.costUsd
     );
-    // Activity buckets carry the per-event fallback split, no longer zeroed.
     assert.equal(
       synced[0].activityBuckets?.[0].cIn,
       sumEventCost(eventRows, "input_cost_usd_estimated")
@@ -334,7 +313,6 @@ test("FEA-3546: an unknown model is priced at the Opus-standard fallback (never 
       eventRows,
       "opencode-fallback"
     );
-    // The parity floor is a real, non-zero dollar figure.
     assert.ok((usageCost.costUsd ?? 0) > 0);
   } finally {
     await db.close();
@@ -343,10 +321,6 @@ test("FEA-3546: an unknown model is priced at the Opus-standard fallback (never 
 });
 
 test("Claude import persists genai-prices estimated costs (no harness gate)", async () => {
-  // FEA-2134: with the FEA-1845 harness gate removed, Claude flows through the
-  // same persistImportedTokenCosts path as Codex/OpenCode, so genai-prices
-  // estimates are written into the cost columns at import time (previously
-  // null, with cost derived only on read).
   const { db, dir } = await openTempDb();
   try {
     const session = makeSession({
@@ -797,7 +771,6 @@ async function linkClosedloopArtifact(
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -837,12 +810,6 @@ function expectedCost(
   });
 }
 
-/**
- * The cost the FEA-3546 Opus-standard unknown-model fallback assigns to a model
- * genai-prices cannot price (e.g. `opencode-default`). Routes through the same
- * production `estimateTokenCost` the importer uses, so the fixture stays coupled
- * to the real pricing path rather than a hard-coded literal.
- */
 function expectedFallbackCost(counts: {
   inputTokens: number;
   outputTokens: number;
@@ -941,12 +908,6 @@ function createOpenCodeDb(input: {
   return dbPath;
 }
 
-/**
- * FEA-4183: an `opencode.db` whose session-row token columns are all ZERO and
- * whose session carries no model/agent — the only usage lives in the assistant
- * message's `data.tokens`, with NO resolvable model. This is the shape that used
- * to record zero tokens and a null session cost.
- */
 function createOpenCodeDbNoSessionColumns(input: {
   dir: string;
   sessionId: string;
@@ -971,7 +932,6 @@ function createOpenCodeDbNoSessionColumns(input: {
       time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL
     );
   `);
-  // Session columns and model/agent all empty — no aggregate usage source.
   db.prepare(`
     INSERT INTO session (
       id, slug, directory, title, version, agent, model, permission,
@@ -1004,7 +964,6 @@ function createOpenCodeDbNoSessionColumns(input: {
     1_780_830_000_000,
     JSON.stringify({ role: "user", time: { created: 1_780_830_000_000 } })
   );
-  // Assistant message WITH message-level tokens but NO model.
   db.prepare(
     "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)"
   ).run(

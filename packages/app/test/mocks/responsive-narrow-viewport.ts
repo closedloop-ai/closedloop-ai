@@ -1,12 +1,10 @@
 import { vi } from "vitest";
 
-/** Test control for the PRD-727 viewport-width narrow-grid media query. */
 export type ResponsiveNarrowViewportStub = {
   restore: () => void;
   setNarrow: (narrow: boolean) => void;
 };
 
-/** Installs controllable viewport and media-query results for narrow-grid tests. */
 export function stubResponsiveNarrowViewport(
   initialNarrow: boolean
 ): ResponsiveNarrowViewportStub {

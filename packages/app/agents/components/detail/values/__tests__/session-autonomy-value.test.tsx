@@ -17,33 +17,9 @@ import {
 
 vi.mock("@repo/design-system/components/ui/tooltip", () => tooltipMockModule);
 
-/**
- * ISS-5565: the session-detail Properties panel coerced absent counts to `0`.
- * PLN-2169 M2 moved the Autonomy value out of the row, so the behaviour is
- * pinned on the value here and the row's test proves only that it mounts it.
- *
- * The headline case had a WITNESS: the Sessions list already rendered the
- * shared empty affordance for `autonomy == null` (`session-detail-table.tsx`), while
- * the detail rendered `getAutonomyLabel(session.autonomy)` next to
- * `session.autonomy ?? 0`, i.e. "Unknown autonomy | 0/100". One record, two
- * surfaces, two different claims — and the surface a reader reaches by clicking
- * the dash is the one that lied.
- *
- * The parity spec below therefore renders BOTH surfaces from ONE record in ONE
- * tree and compares them to each other. Checking each independently against a
- * constant would keep passing if the two drifted apart again in the same
- * direction, which is precisely the failure mode being fixed.
- */
-
-/** Wide enough that no list column folds out of the assertions. */
 const NATURAL_LAYOUT_CONTAINER_PX = 4000;
 const EM_DASH = "—";
 
-/**
- * The class signature the shared sentinel actually renders with, read from the
- * component rather than hardcoded — so "both surfaces agree" cannot be
- * satisfied by both drifting onto the same bespoke dash.
- */
 function sharedEmptyGlyphClassName(): string {
   const { container, unmount } = render(<GridEmptyValue />);
   const span = container.querySelector("span");
@@ -55,14 +31,7 @@ function sharedEmptyGlyphClassName(): string {
   return className;
 }
 
-/**
- * The list's AUTONOMY cell specifically, not just any empty cell in the row:
- * on this fixture branch/model/duration are all empty too, so the first dash
- * anywhere in the table proves nothing about the field under test.
- * `GridBodyCell` surfaces its owning column via `data-column-id`.
- */
 function listAutonomyCell(list: HTMLElement): HTMLElement {
-  // `role="cell"` excludes the `role="columnheader"` of the same column.
   const cell = list.querySelector<HTMLElement>(
     `[role="cell"][data-column-id="${SESSIONS_AUTONOMY_COLUMN_ID}"]`
   );
@@ -88,10 +57,6 @@ function renderName(row: SessionTableRow, className: string) {
 }
 
 function listRowFor(autonomy: number | null): SessionTableRow {
-  // ISS-5697: one shared row shape (`session-list-fixtures`). Most fields are
-  // stated here not because the assertions read them but to keep every OTHER
-  // column empty, so the em-dash this test counts can only have come from the
-  // autonomy cell. `harness` is the only value left at the shared default.
   return createSessionTableRowFixture({
     autonomy,
     branch: null,
@@ -127,8 +92,6 @@ describe("ISS-5565: list and detail agree about an unrecorded autonomy", () => {
     const session = createAgentSessionDetailFixture({ autonomy: null });
     const shared = sharedEmptyGlyphClassName();
 
-    // ONE tree, ONE record, both surfaces. The comparison that matters is
-    // list-vs-detail, not each-vs-a-constant.
     const { container } = render(
       <>
         <div data-testid="list-surface">
@@ -150,21 +113,16 @@ describe("ISS-5565: list and detail agree about an unrecorded autonomy", () => {
     const detailGlyphs = emptyGlyphElements(detail);
     const listGlyphs = emptyGlyphElements(listAutonomyCell(list));
 
-    // The detail says "nothing recorded" at all, rather than a tier word
-    // beside a floor number.
     expect(detailGlyphs).toHaveLength(1);
     expect(detail.textContent).not.toContain("0/100");
     expect(detail.textContent).not.toContain("Unknown autonomy");
 
-    // ...and it is the SAME glyph the list already used for THIS field.
     expect(listGlyphs).toHaveLength(1);
     expect(detailGlyphs[0].className).toBe(listGlyphs[0].className);
     expect(detailGlyphs[0].className).toBe(shared);
   });
 
   it("still renders a measured autonomy on both surfaces, including a real zero", () => {
-    // The guard against over-correcting: 0 is a MEASURED score, not an absent
-    // one, and must keep its tier word and its number on the detail.
     const session = createAgentSessionDetailFixture({ autonomy: 0 });
     const { container } = render(
       <>
@@ -197,14 +155,6 @@ describe("ISS-5565: list and detail agree about an unrecorded autonomy", () => {
   });
 });
 
-/**
- * ISS-5636: ISS-5565 taught the value to tell a measured `0` from an unknown,
- * but the desktop's bounded detail read (ISS-5407) leaves a THIRD state —
- * counted, but only over the events the producer could read. The qualifier
- * rides `autonomyTruncated`, NOT `eventsTruncated`: the cloud detail serves a
- * truncated `events` relation too, while reading autonomy off a persisted
- * column the cap never touches.
- */
 describe("resolveSessionAutonomyExplanation: the value's one sentence", () => {
   it("says an unrecorded score was never recorded", () => {
     expect(resolveSessionAutonomyExplanation({ autonomy: null })).toBe(
@@ -222,8 +172,6 @@ describe("resolveSessionAutonomyExplanation: the value's one sentence", () => {
   });
 
   it("keeps saying an unrecorded score was never recorded, not that it was cut short", () => {
-    // A score the producer never emitted has no prefix count to describe, so
-    // the two sentences are mutually exclusive rather than stacked.
     const sentence = resolveSessionAutonomyExplanation({
       autonomy: null,
       autonomyTruncated: true,
@@ -233,9 +181,6 @@ describe("resolveSessionAutonomyExplanation: the value's one sentence", () => {
   });
 
   it("has nothing to say about a whole-run score, even when the raw-event read was cut", () => {
-    // The cloud producer never sets `autonomyTruncated`, so its numbers must not
-    // become hedges — absence is the flag's only encoding of "whole run", and a
-    // bounded raw-event read does not make a persisted score a prefix count.
     expect(resolveSessionAutonomyExplanation({ autonomy: 41 })).toBeUndefined();
     expect(
       resolveSessionAutonomyExplanation({

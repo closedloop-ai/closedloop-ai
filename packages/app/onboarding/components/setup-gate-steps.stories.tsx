@@ -11,11 +11,6 @@ import {
 } from "./getting-started-card-shell";
 import { SetupGateStepList, SyncPolicyGateNotice } from "./setup-gate-steps";
 
-/**
- * ISS-12363's PROPOSED wording (pending Kaito/Ottilie review), the same words the
- * web-master prototype passes. The components take copy as a prop because none
- * of it is approved yet.
- */
 const PROPOSED_COPY = {
   downloaded: "Desktop downloaded. One more step: choose what syncs.",
   explanation:
@@ -25,21 +20,11 @@ const PROPOSED_COPY = {
   stepIncomplete: "Not done yet",
 } as const;
 
-/**
- * ISS-12363: the Web setup gate's two steps — download Desktop, then choose a
- * sync policy — in each state the gate can reach. The first user in an
- * organization sees them in the blocking modal; everyone after them sees the
- * same rows in the Getting started card.
- *
- * An explicit Off finishes the sync step; only an unset policy leaves it open.
- */
 const meta = {
   title: "Composites/Onboarding/Setup Gate Steps",
   tags: ["experimental"],
   component: SetupGateStepList,
   parameters: { layout: "padded" },
-  // The gate itself is a resolved fixture per story (one per state the gate can
-  // reach), so the only free control is whether finished steps alone show.
   argTypes: {
     completedOnly: { control: "boolean" },
     copy: { control: false },
@@ -58,7 +43,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** Desktop downloaded, no policy chosen: the sync step is next. */
 export const Default: Story = {
   args: {
     copy: PROPOSED_COPY,
@@ -70,7 +54,6 @@ export const Default: Story = {
   },
 };
 
-/** Nothing done yet: the download is next. */
 export const NotDownloaded: Story = {
   args: {
     copy: PROPOSED_COPY,
@@ -82,7 +65,6 @@ export const NotDownloaded: Story = {
   },
 };
 
-/** Both done, with Off chosen. Off is a finished choice, not an unset one. */
 export const OffChosen: Story = {
   args: {
     copy: PROPOSED_COPY,
@@ -94,11 +76,6 @@ export const OffChosen: Story = {
   },
 };
 
-/**
- * What the first user sees above the sync-policy picker in the blocking modal:
- * the finished download, the open sync step, and why sessions can be on
- * Desktop but not yet on the web.
- */
 export const ModalNotice: Story = {
   args: Default.args,
   render: (args) => (
@@ -106,11 +83,6 @@ export const ModalNotice: Story = {
   ),
 };
 
-/**
- * A later teammate is never blocked. The bottom-left Getting started card
- * lists what is done and offers the open step as its action, so the open step
- * is named once.
- */
 export const InGettingStartedCard: Story = {
   args: {
     copy: PROPOSED_COPY,

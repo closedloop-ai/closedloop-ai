@@ -1,7 +1,6 @@
 import { DOCUMENT_FRAGMENT_FIELD } from "@repo/document-schema/collaboration-field";
 import { Doc, encodeStateAsUpdate, XmlElement, XmlText } from "yjs";
 
-/** Appends one paragraph holding `text` to `doc`'s document fragment. */
 export function appendParagraph(doc: Doc, text: string): void {
   const fragment = doc.getXmlFragment(DOCUMENT_FRAGMENT_FIELD);
   doc.transact(() => {
@@ -13,7 +12,6 @@ export function appendParagraph(doc: Doc, text: string): void {
   });
 }
 
-/** A stored document state with one paragraph per entry of `paragraphs`. */
 export function documentState(...paragraphs: string[]): Uint8Array {
   const doc = new Doc();
   for (const text of paragraphs) {

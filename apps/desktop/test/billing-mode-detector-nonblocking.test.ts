@@ -1,9 +1,3 @@
-/**
- * ISS-12120: the main-thread billing-mode detector. It answers synchronously
- * when the Keychain needs no subprocess, returns a promise only when the probe
- * must run, and resolves a batch of rows once per distinct (stored mode,
- * harness, model) combination while keeping every row's answer in row order.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
 import { resetKeychainCredentialCache } from "../src/main/cost/anthropic-keychain.js";
@@ -38,7 +32,6 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const LOST_ALIGNMENT = /billing-mode batch lost row alignment at row 1 of 1/;
 
-/** Arguments per `security` invocation the fake records. */
 const ARGS_PER_LOOKUP = 5;
 
 beforeEach(() => {
@@ -58,8 +51,6 @@ afterEach(async () => {
 });
 
 describe("the billing-mode engine", () => {
-  // The non-blocking detector answers the engine's Keychain question with one
-  // probe result; a second question would need a second probe.
   test("asks the Keychain at most once per detection, for every harness", () => {
     const harnesses = ["claude", "codex", "cursor", "copilot", "opencode"];
     const models = [null, "claude-sonnet-4-5", "gpt-5"];

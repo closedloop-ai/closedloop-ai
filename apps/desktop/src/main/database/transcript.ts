@@ -31,60 +31,28 @@ type CacheEntry = {
   compactionCount: number;
   latestApiErrorTs: string | null;
   latestAssistantTs: string | null;
-  /** The fork skip this entry was read with; another one re-reads. */
   forkSkip: TranscriptForkSkip | undefined;
 };
 
-/**
- * ISS-12552 (PRD-800 "Rollout"): what the extraction skips of a fork's
- * inherited history, under the attribution policy only. `replayed` is the
- * entries a headless fork copied (`resolveClaudeForkLineage`). Absent, nothing
- * is skipped, as before PRD-800.
- */
 export type TranscriptForkSkip = {
   readonly replayed: ReadonlySet<string> | undefined;
 };
 
-/**
- * Per-model token totals extracted from a single Claude hook transcript file
- * (the hook path is Claude-only — Codex hooks were removed, PRD-431).
- * Values are the CUMULATIVE sum across every usage-bearing line in the
- * file as it exists right now. Hook transcripts are append-only (compaction
- * appends a summary line rather than rewriting the file), so the latest
- * derivation is authoritative and the token-usage store plain-overwrites
- * (FEA-1459 / PR #1511 review).
- *
- * This parses the absolute `transcript_path` supplied on a hook payload. It is
- * intentionally separate from the harness result parser in
- * `src/main/cost/token-usage.ts`, which resolves a harness run output directory
- * (`claude-output*.jsonl`) rather than an arbitrary hook transcript path.
- *
- * FEA-1459: Token usage is now deduped by (message.id, requestId) to prevent
- * 2.8-68x inflation from Claude Code's one-line-per-content-block format.
- * Also returns per-key records for the live-hook path to insert token_events.
- */
 export type TranscriptTokenCounts = {
   input: number;
   output: number;
   cacheRead: number;
   cacheWrite: number;
-  /** FEA-3419: per-model cache-write TTL subdivision; absent = never reported. */
   cacheWriteTtl?: CacheWriteTtl;
 };
 
-/** FEA-1459: Per-dedup-key record for token_events insertion (Fix 5). */
 export type TranscriptTokenRecord = NormalizedTokenRecord;
 
 export type TranscriptExtract = {
-  /** model id -> summed token counts across the transcript. */
   tokensByModel: Map<string, TranscriptTokenCounts>;
-  /** Most recent non-synthetic model id seen, for session model sync. */
   latestModel: string | null;
-  /** Count of compaction-summary lines seen (drives compaction analytics later). */
   compactionCount: number;
-  /** FEA-1459: Per-dedup-key records for token_events insertion. */
   records: TranscriptTokenRecord[];
-  /** FEA-2930: True when the transcript ends on an unrecovered API error. */
   hasTrailingApiError: boolean;
 };
 
@@ -93,7 +61,6 @@ type UsageRecord = {
   output_tokens?: unknown;
   cache_read_input_tokens?: unknown;
   cache_creation_input_tokens?: unknown;
-  /** FEA-3419: nested ephemeral-TTL breakdown object (when reported). */
   cache_creation?: unknown;
 };
 
@@ -104,26 +71,10 @@ function asUsage(value: unknown): UsageRecord | null {
   return value as UsageRecord;
 }
 
-/**
- * Read and parse a transcript JSONL file, accumulating per-model token usage.
- * Returns `null` when the file is missing/unreadable so callers can no-op.
- * Malformed lines are skipped. A model id of `<synthetic>` (Claude's
- * placeholder for non-API turns) is ignored.
- *
- * FEA-1459: Uses the shared usage-dedup module for the canonical dedup key
- * formula and (message.id, requestId) dedup to prevent inflation from
- * repeated usage blocks across content-block lines.
- */
 export function extractTranscriptTokens(
   transcriptPath: string,
   forkSkip?: TranscriptForkSkip
 ): TranscriptExtract | null {
-  // FEA-3132 (B1): size-admission before buffering the whole transcript.
-  // `readFileSync` + `split("\n")` materializes the entire file (and its line
-  // array) into the db-host heap at once — a cold-path OOM contributor for a
-  // pathologically large file. Real transcripts are a few MB, so skipping token
-  // extraction above LARGE_FILE_SIZE_BYTES only ever fires on a runaway file and
-  // trades that one file's token stats for not OOM-ing the whole worker.
   try {
     if (statSync(transcriptPath).size > LARGE_FILE_SIZE_BYTES) {
       return null;
@@ -212,10 +163,6 @@ function buildExtractFromDedupMap(
   };
 }
 
-/**
- * Read a byte range from a file synchronously.
- * Uses low-level `readSync` to avoid materialising the entire file as a string.
- */
 function readFileRangeSync(path: string, start: number, end: number): string {
   const fd = openSync(path, "r");
   try {
@@ -235,10 +182,6 @@ function readFileRangeSync(path: string, start: number, end: number): string {
   }
 }
 
-/**
- * Process raw JSONL content into an existing dedup map.
- * Returns the updated latestModel and compactionCount.
- */
 function processLinesIntoMap(
   content: string,
   dedupMap: Map<string, UsageDedupEntry>,
@@ -282,12 +225,6 @@ function processLinesIntoMap(
       entry.isApiErrorMessage === true ||
       (message.type === "error" && message.error != null)
     ) {
-      // ISS-6417: the canonical reader, matching `subagent-scanner.ts`. The copy
-      // this replaced called `toISOString` on any number, which THROWS for one no
-      // `Date` can represent — a nanosecond epoch, `NaN`, the `Infinity`
-      // `JSON.parse` yields for an overflowing literal. Thrown from here it
-      // escaped `extractTranscriptTokens` to the caller, costing every other
-      // record in the file.
       const ts = toIso(entry.timestamp);
       if (ts && (!apiErrorTs || ts > apiErrorTs)) {
         apiErrorTs = ts;
@@ -324,9 +261,6 @@ function processLinesIntoMap(
       messageId,
       lineUuid: entry.uuid,
       requestId,
-      // `recordUsageLine` takes a non-nullable stamp and falls back to
-      // `messageId ?? lineUuid` when it is empty, which is what an absent stamp
-      // already produced here.
       timestamp: ts ?? "",
       model,
       input: readUsageCount(usage.input_tokens, "input_tokens"),
@@ -351,20 +285,6 @@ function processLinesIntoMap(
   };
 }
 
-/**
- * Create a cached version of the transcript token extractor.
- *
- * Maintains an LRU cache (default 200 entries) keyed by file path. Each
- * entry stores the parsed dedup map together with the file's mtime and size
- * at last read. On the next call:
- *   - stat unchanged → reconstruct result from cached dedup map (no I/O)
- *   - file grew (same mtime, larger size) → incremental read of new bytes
- *   - mtime or size changed without growth → full re-read (compaction rewrite)
- *   - cache miss → full re-read
- *
- * The returned function has the same signature as `extractTranscriptTokens`
- * so it can be injected directly into `deps.extractTranscript`.
- */
 export function createTranscriptCache(): (
   path: string,
   forkSkip?: TranscriptForkSkip
@@ -383,14 +303,6 @@ export function createTranscriptCache(): (
     const cached =
       hit && sameForkSkip(hit.forkSkip, forkSkip) ? hit : undefined;
 
-    // FEA-3132 (B1): size-admission caps EVERY path, not just the cold full
-    // read. A 200MB+ file buffers/accumulates more than the db-host heap can
-    // safely materialize. Enforcing this before the branch dispatch below also
-    // covers the warm incremental-growth branch — a cached file that grows past
-    // the cap is evicted and skipped, instead of reading the appended range and
-    // letting the dedup map grow unbounded. (An oversized file is never admitted
-    // into the cache, so the exact-hit rebuild below never legitimately fires
-    // for one.) Skips instead of only warning and reading anyway (prior behavior).
     if (st.size > LARGE_FILE_SIZE_BYTES) {
       if (hit) {
         cache.delete(path);
@@ -491,11 +403,6 @@ function readUsageCount(value: unknown, fieldName: string): number {
   return readStorageTokenCount(value, `transcript.${fieldName}`);
 }
 
-/**
- * ISS-12552 (AC-020): a fork's inherited history is the parent's usage, so the
- * hook path skips it exactly as the collector does: a stamped `forkedFrom`
- * replay, or an entry a headless fork copied. Only under a fork skip.
- */
 function isReplayedEntry(
   entry: Record<string, unknown>,
   forkSkip: TranscriptForkSkip | undefined

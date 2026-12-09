@@ -3,12 +3,6 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { VIBE_PROFILE_FILE, vibeProfilePath } from "./profile-layout";
 
-/**
- * The part of the auth material the web seed reads (`VibeDesktopAuthMaterial`
- * in apps/api/scripts/vibe-seed/stage.ts): the refresh token the API stores
- * hashed, the SPKI it binds the session to, and the gateway id the Desktop
- * signs as. The private key never enters this file.
- */
 export const vibeDesktopAuthMaterialSchema = z
   .object({
     refreshToken: z.string().min(32),
@@ -25,14 +19,8 @@ export type GeneratedAuthMaterial = {
   readonly privateKeyPkcs8Pem: string;
 };
 
-/** Owner read/write only: both files are credentials. */
 export const AUTH_FILE_MODE = 0o600;
 
-/**
- * Fresh material for one profile. The refresh token has the production shape
- * (`generateRefreshToken` in apps/api/app/desktop/session/service.ts: 32 random
- * bytes, base64url) and the key is Ed25519, the only kind PoP accepts.
- */
 export function generateVibeAuthMaterial(): GeneratedAuthMaterial {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   return {

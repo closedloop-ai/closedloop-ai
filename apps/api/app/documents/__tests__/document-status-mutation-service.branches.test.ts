@@ -7,6 +7,7 @@ import {
 import { DocumentStatusMutationErrorCode } from "@repo/api/src/types/document-status-mutation";
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
 
 const mocks = vi.hoisted(() => ({
   artifactFindUnique: vi.fn(),
@@ -44,10 +45,8 @@ import {
   makeTx,
   ORG_ID,
 } from "@/__tests__/support/documents/document-single-update.test-fixtures";
-import {
-  documentStatusMutationService,
-  lockDocumentRows,
-} from "../document-status-mutation-service";
+import { lockDocumentRows } from "../document-row-lock";
+import { documentStatusMutationService } from "../document-status-mutation-service";
 
 describe("documentStatusMutationService branch coverage", () => {
   beforeEach(() => {
@@ -102,8 +101,6 @@ describe("documentStatusMutationService branch coverage", () => {
         status: IssueStatus.Done,
       })
     ).rejects.toThrow(unrelatedError);
-    // A non-P2025 failure is not a compare-and-set miss, so classification
-    // never re-reads the row to look for a stale guard.
     expect(tx.artifact.findUnique).toHaveBeenCalledTimes(1);
   });
 
@@ -204,8 +201,6 @@ describe("documentStatusMutationService branch coverage", () => {
 
     expect(result.ok).toBe(false);
     expect(tx.artifact.update).not.toHaveBeenCalled();
-    // The membership check is scoped to THIS organization, not a global user
-    // lookup — a different org's assigneeId must not resolve here either.
     expect(tx.user.findFirst).toHaveBeenCalledWith({
       where: {
         id: "00000000-0000-0000-0000-000000000099",
@@ -331,11 +326,6 @@ describe("documentStatusMutationService branch coverage", () => {
     expect(tx.artifact.update).toHaveBeenCalled();
   });
 
-  // Every per-field compare-and-set guard admits "no change requested" as well
-  // as "already the target" (ISS-9486 ruling 2, ISS-9440, ISS-11198). This
-  // pins the simple `{field: expected}` shape each guard returns on that path,
-  // as opposed to the two-value OR/AND shape asserted by the sibling tests
-  // above where the requested value actually differs from the guard.
   it("emits the plain compare-and-set predicate for every guard whose requested value is unchanged", async () => {
     const tx = makeTx(mocks);
     mocks.withDb.mockImplementation((handler: (db: typeof tx) => unknown) =>
@@ -365,14 +355,10 @@ describe("documentStatusMutationService branch coverage", () => {
         expectedPriority: Priority.Medium,
         expectedTitle: "Stable title",
         expectedAssigneeId: null,
-        // fileName is not one of the four guarded fields, so this is a real
-        // change and the write proceeds instead of short-circuiting as a
-        // guarded retry.
         fileName: "changed.md",
       }
     );
 
-    // `written` is what PUT /documents/[id] gates indexDocumentProjection on.
     expect(result).toMatchObject({ ok: true, value: { written: true } });
     expect(tx.artifact.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -388,8 +374,7 @@ describe("documentStatusMutationService branch coverage", () => {
       })
     );
     const where = tx.artifact.update.mock.calls[0][0].where;
-    // The unchanged-value path never introduces the two-sided OR/AND shape.
     expect(where).not.toHaveProperty("OR");
-    expect(where).not.toHaveProperty("AND");
+    expect(where.AND).toEqual([sourceVisibleArtifactWhere(ORG_ID)]);
   });
 });

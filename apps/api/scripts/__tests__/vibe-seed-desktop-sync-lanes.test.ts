@@ -1,8 +1,3 @@
-/**
- * ISS-12017: the vibe seed's Desktop component and invocation lanes, driven
- * against a real SQLite store with the API services mocked at their module
- * boundaries, so each case asserts what the service is actually handed.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +31,18 @@ vi.mock("@/app/desktop/components/sync/service", () => ({
 vi.mock("@/app/desktop/agent-sessions/invocations/sync/service", () => ({
   desktopAgentComponentInvocationsSyncService: { sync: mocks.invocationsSync },
 }));
+vi.mock("@/lib/desktop-agent-components-parse", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/lib/desktop-agent-components-parse")
+    >();
+  return {
+    ...actual,
+    parseDesktopAgentComponentsPayload: vi.fn(
+      actual.parseDesktopAgentComponentsPayload
+    ),
+  };
+});
 vi.mock("../perf-import-desktop-snapshot", () => ({
   ensurePerfComputeTarget: mocks.ensureTarget,
 }));
@@ -50,7 +57,12 @@ import {
   hasValidPartHash,
   sha256Hex,
 } from "@/app/agent-sessions/service/component-invocation-helpers";
-import { syncGoldenComponents } from "../vibe-seed/desktop-sync/components";
+import { parseDesktopAgentComponentsPayload } from "@/lib/desktop-agent-components-parse";
+import {
+  ENVELOPE_HEADROOM_BYTES,
+  ROUTE_MAX_BYTES,
+  syncGoldenComponents,
+} from "../vibe-seed/desktop-sync/components";
 import { syncGoldenInvocations } from "../vibe-seed/desktop-sync/invocations";
 import type { VibeSeedContext } from "../vibe-seed/stage";
 
@@ -110,6 +122,30 @@ describe("syncGoldenComponents", () => {
       variantsTruncated: false,
     });
     expect(byKey.get("dataviz")).toMatchObject({ variants: [] });
+  });
+
+  it("packs three components per request where a fourth fits the route cap but not the envelope headroom, each request body under the cap", async () => {
+    const contentBytes = Math.floor(
+      (ROUTE_MAX_BYTES - ENVELOPE_HEADROOM_BYTES / 2) / 4
+    );
+    writeLargeComponentStore(storePath, 8, contentBytes);
+    mocks.componentsSync.mockResolvedValue(Result.ok({ synced: true }));
+
+    await syncGoldenComponents(context(storePath));
+
+    const batchSizes = mocks.componentsSync.mock.calls.map(
+      ([input]) => input.payload.components.length
+    );
+    expect(batchSizes).toStrictEqual([3, 3, 2]);
+    const bodies = vi
+      .mocked(parseDesktopAgentComponentsPayload)
+      .mock.calls.map(([body]) => body);
+    expect(bodies).toHaveLength(3);
+    for (const body of bodies) {
+      expect(
+        Buffer.byteLength(JSON.stringify(body), "utf8")
+      ).toBeLessThanOrEqual(ROUTE_MAX_BYTES);
+    }
   });
 
   it("fails loudly when the service refuses the batch", async () => {
@@ -234,6 +270,45 @@ function context(desktopStorePath: string): VibeSeedContext {
   };
 }
 
+function writeLargeComponentStore(
+  path: string,
+  count: number,
+  contentBytes: number
+): void {
+  const db = new DatabaseSync(path);
+  db.exec(`
+    CREATE TABLE agent_components (
+      id TEXT PRIMARY KEY, component_kind TEXT, external_id TEXT,
+      component_key TEXT, name TEXT, version TEXT, harness TEXT,
+      description TEXT, source_url TEXT, install_path TEXT, pack_id TEXT,
+      scope TEXT, project_path TEXT, metadata TEXT, content TEXT,
+      content_hash TEXT, resolved_state TEXT, first_seen_at TEXT,
+      last_seen_at TEXT, uninstalled_at TEXT
+    );
+    CREATE TABLE agent_component_versions (
+      component_kind TEXT, component_key TEXT, content_hash TEXT,
+      content TEXT, format TEXT, first_seen_at TEXT, last_seen_at TEXT
+    );
+  `);
+  const insert = db.prepare(
+    `INSERT INTO agent_components (id, component_kind, external_id, component_key,
+       content, resolved_state, first_seen_at, last_seen_at)
+     VALUES (?, ?, ?, ?, ?, 'unresolved', ?, ?)`
+  );
+  for (let index = 0; index < count; index++) {
+    insert.run(
+      `big-${index}`,
+      AgentComponentKind.Skill,
+      `big-${index}`,
+      `big-${index}`,
+      "x".repeat(contentBytes),
+      "2026-08-01T00:00:00.000Z",
+      "2026-08-02T00:00:00.000Z"
+    );
+  }
+  db.close();
+}
+
 function writeComponentStore(path: string): void {
   const db = new DatabaseSync(path);
   db.exec(`
@@ -319,7 +394,6 @@ function item(
   };
 }
 
-/** One outbox generation whose parts carry `partItems`, in part order. */
 function writeOutboxStore(
   path: string,
   partItems: readonly (readonly (

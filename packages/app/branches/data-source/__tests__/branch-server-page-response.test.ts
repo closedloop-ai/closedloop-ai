@@ -19,10 +19,7 @@ import {
 import { buildBranchServerPage } from "@repo/lib/branches/branch-list-page";
 import { describe, expect, it } from "vitest";
 import { adaptBranchRows } from "../../lib/branch-row-adapter";
-import {
-  hasBranchServerPageCapability,
-  parseBranchServerPageResponse,
-} from "../branch-server-page-response";
+import { parseBranchServerPageResponse } from "../branch-server-page-response";
 
 const NOW = "2026-08-18T18:00:00.000Z";
 const ARTIFACT_ID = "0199d0a4-0000-7000-8000-000000000001";
@@ -33,12 +30,78 @@ describe("branch server-page response boundary", () => {
     expect(parseBranchServerPageResponse(response)).toEqual(response);
   });
 
-  // This fixture used to carry the base `total: 1` with one row at `offset: 50`
-  // — a page whose rows reach position 51 of a 1-row population, which ISS-9668
-  // made a validation failure. The EXPECTATION here is unchanged (Grid Table v2
-  // page sizes are accepted, a misaligned offset is not); only the fixture was
-  // repaired to a page a producer could actually emit: the last page of a
-  // 51-row cohort at limit 50.
+  it.each([null, "bad", "v1:broken"])(
+    "keeps numbered rows when the producer returns unusable cursor %j",
+    (nextCursor) => {
+      const page = serverPage();
+      const pageInfo = { ...page.pageInfo, continuation: { nextCursor } };
+      const parsed = parseBranchServerPageResponse({ ...page, pageInfo });
+
+      expect(parsed.items).toEqual(page.items);
+      expect(parsed.pageInfo).toMatchObject({
+        limit: page.pageInfo.limit,
+        offset: page.pageInfo.offset,
+        now: page.pageInfo.now,
+      });
+      expect(parsed.pageInfo?.continuation).toBeUndefined();
+      expect(() =>
+        parseBranchServerPageResponse({
+          ...page,
+          pageInfo: { ...pageInfo, now: null },
+        })
+      ).toThrow();
+    }
+  );
+
+  it("retains a well-formed offset cursor and explicit end-of-list metadata", () => {
+    const page = serverPage();
+    const nextCursor = `v1:${"a".repeat(64)}:25:1791900000000`;
+    for (const continuation of [{ nextCursor }, {}]) {
+      expect(
+        parseBranchServerPageResponse({
+          ...page,
+          pageInfo: { ...page.pageInfo, continuation },
+        }).pageInfo?.continuation
+      ).toEqual(continuation);
+    }
+  });
+
+  it("keeps the numbered fallback if the producer omits a cursor with more rows available", () => {
+    const page = serverPage();
+    const parsed = parseBranchServerPageResponse({
+      ...page,
+      hasMore: true,
+      items: rows(BRANCH_LIST_SERVER_PAGE_SIZE),
+      pageInfo: { ...page.pageInfo, continuation: {} },
+      total: BRANCH_LIST_SERVER_PAGE_SIZE + 1,
+    });
+
+    expect(parsed.pageInfo?.continuation).toBeUndefined();
+    expect(parsed.items).toHaveLength(BRANCH_LIST_SERVER_PAGE_SIZE);
+    expect(parsed.hasMore).toBe(true);
+  });
+
+  it("accepts the retired Collaborators facet and a pre-change page that counted it", () => {
+    const current = serverPage();
+    expect(current.facets.collaborators).toEqual({
+      availability: "unavailable",
+      options: [],
+    });
+    expect(parseBranchServerPageResponse(current)).toEqual(current);
+
+    const preChange = {
+      ...current,
+      facets: {
+        ...current.facets,
+        collaborators: {
+          availability: "complete",
+          options: [{ id: "github:9", label: "reviewer", count: 1 }],
+        },
+      },
+    };
+    expect(parseBranchServerPageResponse(preChange)).toEqual(preChange);
+  });
+
   it("accepts Grid Table v2 page-size metadata when offsets align to that size", () => {
     const response = {
       ...serverPage(),
@@ -60,11 +123,6 @@ describe("branch server-page response boundary", () => {
     ).toThrow();
   });
 
-  // ISS-9668: `items` was bounded from ABOVE only, so a page could declare
-  // itself the LAST page while rows still counted in `total` had never been
-  // delivered — the exact shape that renders a prefix as the whole population.
-  // Literals are pinned here rather than derived from the schema's own
-  // arithmetic, so the implementation cannot move the goalposts.
   it("rejects a truncated page that claims no rows remain", () => {
     const truncated = {
       ...serverPage(),
@@ -74,7 +132,6 @@ describe("branch server-page response boundary", () => {
       pageInfo: { ...serverPage().pageInfo, limit: 20, offset: 0 },
     };
 
-    expect(hasBranchServerPageCapability(truncated)).toBe(true);
     expect(() => parseBranchServerPageResponse(truncated)).toThrow();
   });
 
@@ -118,9 +175,6 @@ describe("branch server-page response boundary", () => {
     expect(() => parseBranchServerPageResponse(overreaching)).toThrow();
   });
 
-  // Version skew: a producer that never sends `hasMore` makes no completeness
-  // claim for the schema to contradict, so a short page from one stays valid —
-  // the surface still reads its own `total` and keeps paging.
   it("keeps accepting a short page from a producer that omits hasMore", () => {
     const { hasMore: _hasMore, ...withoutHasMore } = {
       ...serverPage(),
@@ -133,11 +187,20 @@ describe("branch server-page response boundary", () => {
     expect(parseBranchServerPageResponse(withoutHasMore).items).toHaveLength(5);
   });
 
-  // The load-bearing regression: a population LARGER THAN ONE PAGE must fully
-  // arrive, and the boundary must accept every page of it. Driven through the
-  // real producer rather than hand-built envelopes, so a rule that a conformant
-  // page cannot satisfy fails here — which is exactly how the first draft of
-  // this validator was caught rejecting legitimate short pages.
+  it("keeps numbered paging when an empty continuation omits hasMore with rows outstanding", () => {
+    const page = serverPage();
+    const parsed = parseBranchServerPageResponse({
+      ...page,
+      items: rows(20),
+      total: 60,
+      hasMore: undefined,
+      pageInfo: { ...page.pageInfo, continuation: {} },
+    });
+
+    expect(parsed.items).toHaveLength(20);
+    expect(parsed.pageInfo?.continuation).toBeUndefined();
+  });
+
   it("carries a population larger than one page across pages with no rows lost", () => {
     const population = 45;
     const pageSize = 20;
@@ -203,7 +266,6 @@ describe("branch server-page response boundary", () => {
       },
     };
 
-    expect(hasBranchServerPageCapability(response)).toBe(true);
     expect(() => parseBranchServerPageResponse(response)).toThrow();
   });
 
@@ -242,15 +304,9 @@ describe("branch server-page response boundary", () => {
     ],
   ])("rejects a capability-bearing envelope with %s", (_name, mutate) => {
     const malformed = mutate(serverPage());
-    expect(hasBranchServerPageCapability(malformed)).toBe(true);
     expect(() => parseBranchServerPageResponse(malformed)).toThrow();
   });
 
-  // Behavior change (ISS-7356): "invalid cohort metadata" used to sit in the
-  // reject table above. Rejecting the envelope errored the whole Branches page
-  // over one optional field AND threw away `pageInfo.now`, so the clock fix
-  // could never be reached on the path that needed it most. The expectation
-  // moved because the contract did — the cohort is now dropped, not fatal.
   it.each([
     [
       "an unparseable evaluation instant",
@@ -275,17 +331,12 @@ describe("branch server-page response boundary", () => {
 
     const parsed = parseBranchServerPageResponse(malformed);
 
-    // Absent, not present-but-empty: an empty object would still be "supplied"
-    // and could shadow the envelope clock below.
     expect(parsed.lastActiveCohort).toBeUndefined();
-    // The rest of the page survives intact — that is the whole point.
+
     expect(parsed.items).toEqual(response.items);
     expect(parsed.pageInfo?.now).toBe(NOW);
   });
 
-  // ISS-8884: every nested object used to be `.strict()`, so one additive
-  // producer field anywhere inside it failed the whole envelope and errored the
-  // Branches page. One row per formerly-strict object.
   it.each<{
     name: string;
     skew: (page: ServerPage) => ServerPage;
@@ -344,10 +395,6 @@ describe("branch server-page response boundary", () => {
     expect(parsed.items).toEqual(skewed.items);
   });
 
-  // ISS-9456 version skew: a desktop built before a server starts sending a
-  // row key it has never heard of must keep rendering the list. The row schema
-  // stays open, and the key an artifact-keyed read needs is validated on the
-  // way through.
   it("keeps a row key this build does not know and still adapts the row", () => {
     const page = serverPage();
     const newerRow = {
@@ -366,8 +413,6 @@ describe("branch server-page response boundary", () => {
     expect(adapted?.sessionCount).toBe(newerRow.sessionIds.length);
   });
 
-  // A local or legacy producer omits the key; it must stay omitted, not
-  // arrive as a present-but-undefined key.
   it("preserves an omitted artifactId as omitted", () => {
     const parsed = parseBranchServerPageResponse(serverPage());
 
@@ -376,9 +421,6 @@ describe("branch server-page response boundary", () => {
     ).toBe(true);
   });
 
-  // A producer that sends something other than a non-empty string for
-  // artifactId must not take the page down (a strict field would fail the
-  // whole envelope), and must not hand that value to an artifact-keyed read.
   it.each([
     ["a number", 7],
     ["null", null],
@@ -400,9 +442,22 @@ describe("branch server-page response boundary", () => {
     }
   );
 
-  it("leaves a capability-absent legacy response eligible for fallback", () => {
+  it.each(["awaiting_robot_review", null])(
+    "keeps a row whose status is %s",
+    (status) => {
+      const page = serverPage();
+      const parsed = parseBranchServerPageResponse({
+        ...page,
+        items: page.items.map((item) => ({ ...item, status })),
+      });
+
+      expect(parsed.items.map((item) => item.status)).toEqual([status]);
+    }
+  );
+
+  it("rejects a capability-absent complete-list response", () => {
     const { pageInfo: _pageInfo, facets: _facets, ...legacy } = serverPage();
-    expect(hasBranchServerPageCapability(legacy)).toBe(false);
+    expect(() => parseBranchServerPageResponse(legacy)).toThrow();
   });
 });
 

@@ -3,17 +3,11 @@ import { type GitHubCommentThreadKind, ThreadSource } from "@repo/database";
 export const GitHubProjectionNoWriteCode = {
   AmbiguousThreadProjection: "ambiguous_thread_projection",
   ExternalIdConflict: "external_id_conflict",
-  /** The comment is soft-deleted and the write is not a revival. */
   DeletedComment: "deleted_comment",
 } as const;
 export type GitHubProjectionNoWriteCode =
   (typeof GitHubProjectionNoWriteCode)[keyof typeof GitHubProjectionNoWriteCode];
 
-/**
- * Typed projection preflight failure raised before mutating any unified comment
- * rows. Producer paths catch this when a GitHub remote id cannot be mapped to a
- * single organization/branch/current-PR scoped projection.
- */
 export class GitHubProjectionNoWriteError extends Error {
   readonly code: GitHubProjectionNoWriteCode;
   readonly details: Record<string, string | number | null>;
@@ -38,14 +32,6 @@ export class GitHubCommentProjectionScopeCollisionError extends GitHubProjection
   }
 }
 
-/**
- * The org/branch/current-PR scope every GitHub thread-projection query narrows
- * to before it is allowed to match a row. Shared with
- * `github-projection-review-thread-read.ts`, which asks the same scoping
- * question of the same rows from the read-only webhook path — two spellings of
- * this predicate is how a resolution sync starts matching a thread the write
- * path would refuse.
- */
 export function scopedThreadProjectionWhere(input: {
   organizationId: string;
   branchArtifactId: string;

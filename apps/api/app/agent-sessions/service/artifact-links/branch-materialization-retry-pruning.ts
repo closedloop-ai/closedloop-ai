@@ -27,10 +27,6 @@ type RetryRewrite = {
 
 const RETRY_PRUNING_PAGE_SIZE = 250;
 
-/**
- * Keep PR-head retry rows in sync with the fresh PR replacement set that owns
- * them. Independent Branch evidence survives; stale PR identity does not.
- */
 export async function pruneStalePullRequestHeadBranchRetriesTx(
   tx: TransactionClient,
   input: {
@@ -222,8 +218,6 @@ function retryRewriteClaimGeneration(state: string): number {
   return state === BranchMaterializationRetryState.Claimed ? 1 : 0;
 }
 
-// One DELETE and one UPDATE per page keeps the write count inside the
-// session-ingest transaction bounded by page count, not by row count.
 function planRetryPageWrites(
   rows: readonly RetryRow[],
   retainedByIdentity: ReadonlyMap<string, PersistedSessionPrRef>

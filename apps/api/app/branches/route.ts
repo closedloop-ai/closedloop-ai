@@ -1,6 +1,20 @@
 import type { BranchListResponse } from "@repo/api/src/types/branch";
+import {
+  type BranchKeysetListPage,
+  BranchListPageMode,
+} from "@repo/api/src/types/branch-list-contract";
+import {
+  type ListPageGroups,
+  ListPageMode,
+} from "@repo/api/src/types/list-page-contract";
 import { LIST_QUERY_EXPRESSION_PARAM } from "@repo/api/src/types/list-query-expression";
 import { ListQuerySource } from "@repo/api/src/types/list-query-observability";
+import { keys } from "@repo/auth/keys";
+import {
+  branchListCursorKey,
+  branchListOffsetRead,
+  withBranchListOffsetContinuation,
+} from "@repo/lib/branches/branch-list-offset-page";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { listQueryRefusalMetadata } from "@/lib/list-query-param";
 import {
@@ -8,10 +22,15 @@ import {
   recordRequestListQuerySource,
 } from "@/lib/observability/request-span-attribution";
 import {
+  badRequestResponse,
   errorResponse,
   parseQueryParams,
   successResponse,
 } from "@/lib/route-utils";
+import {
+  BRANCH_LIST_PAGE_MODE_PARAM,
+  respondBranchListKeyset,
+} from "./branch-list-keyset-route";
 import {
   type BranchListQuery,
   branchListQuerySchema,
@@ -20,14 +39,23 @@ import { branchReadService } from "./branch-read-service";
 import { resolveBranchStatusOrdering } from "./branch-status-ordering";
 import { branchTagPermissionsForAuth } from "./branch-tag-projection";
 
-export const GET = withAnyAuth<BranchListResponse, "/branches">(
+export const GET = withAnyAuth<
+  BranchListResponse | BranchKeysetListPage | ListPageGroups,
+  "/branches"
+>(
   async (authContext, request) => {
     const { user } = authContext;
+    const { searchParams } = new URL(request.url);
+    const isKeyset =
+      searchParams.get(BRANCH_LIST_PAGE_MODE_PARAM) === ListPageMode.Keyset;
     recordRequestListQuerySource(
-      new URL(request.url).searchParams.has(LIST_QUERY_EXPRESSION_PARAM)
+      isKeyset || searchParams.has(LIST_QUERY_EXPRESSION_PARAM)
         ? ListQuerySource.Canonical
         : ListQuerySource.Legacy
     );
+    if (isKeyset) {
+      return await respondBranchListKeyset(authContext, request);
+    }
     const { params, errorResponse: parseErrorResponse } = parseQueryParams(
       request,
       branchListQuerySchema,
@@ -37,17 +65,31 @@ export const GET = withAnyAuth<BranchListResponse, "/branches">(
       return parseErrorResponse;
     }
     try {
-      // ISS-9437: resolved HERE, above the service, because the service's read
-      // runs inside a RepeatableRead transaction and a PostHog round trip must
-      // not spend that transaction's budget. What goes down is a whole resolved
-      // ordering — never the identity, and never the boolean.
       const statusOrdering = await resolveBranchStatusOrdering({
         userId: user.id,
         clerkUserId: user.clerkId,
       });
+      const query = params as BranchListQuery;
+      const continuation =
+        query.pageMode === BranchListPageMode.Server
+          ? await branchListOffsetRead(
+              query,
+              [user.organizationId, user.id, statusOrdering.name],
+              await branchListCursorKey(keys().CLERK_SECRET_KEY)
+            )
+          : undefined;
+      if (continuation === null) {
+        return badRequestResponse("Invalid Branches continuation cursor");
+      }
       const response = await branchReadService.listBranches(
         user.organizationId,
-        params as BranchListQuery,
+        query.offsetCursor && continuation
+          ? {
+              ...query,
+              offset: continuation.offset,
+              evaluationNow: continuation.evaluationNow,
+            }
+          : query,
         branchTagPermissionsForAuth(authContext),
         statusOrdering
       );
@@ -55,7 +97,15 @@ export const GET = withAnyAuth<BranchListResponse, "/branches">(
         matchedCount: response.total,
         resultCount: response.items.length,
       });
-      return successResponse(response);
+      return successResponse(
+        continuation
+          ? await withBranchListOffsetContinuation(
+              response,
+              continuation,
+              query.offsetCursor !== undefined
+            )
+          : response
+      );
     } catch (error) {
       return errorResponse("Failed to fetch branches", error);
     }

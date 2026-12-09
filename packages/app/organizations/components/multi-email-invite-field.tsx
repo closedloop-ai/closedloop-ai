@@ -10,38 +10,23 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
+  type ReactNode,
   useId,
   useState,
 } from "react";
 import { collectEmails } from "../lib/email";
 
-/**
- * Reusable multi-email invite composer (ISS-8348). Owned by the organizations
- * slice, with no onboarding dependency, so Settings can consume it without
- * importing the onboarding modal.
- *
- * `pending` and `submissionError` are optional: a host that does not report the
- * send's progress gets exactly the previous rendering.
- */
 export function MultiEmailInviteField({
+  children,
   onSubmit,
   pending = false,
   submissionError,
 }: {
+  children?: (fields: ReactNode, submitButton: ReactNode) => ReactNode;
   onSubmit: (emails: readonly string[]) => void;
-  /** A submit is in flight. Blocks re-submission of the same batch. */
   pending?: boolean;
-  /**
-   * Why the last submit failed. Rendered in its OWN live region: a send that
-   * the server rejected is not an input-validation error, so it must not mark
-   * valid addresses invalid or speak through the parser's message.
-   */
   submissionError?: string;
 }) {
-  // Ids must be per-instance. They were module-global constants, so two
-  // composers on one page (an onboarding modal over a Settings panel, or two
-  // Settings sections) produced duplicate ids and pointed both labels at
-  // whichever input mounted first.
   const fieldId = useId();
   const helpId = `${fieldId}-help`;
   const errorId = `${fieldId}-error`;
@@ -133,7 +118,7 @@ export function MultiEmailInviteField({
   const recipientCount = emails.length;
   const hasRecipient = recipientCount > 0 || draft.trim().length > 0;
 
-  return (
+  const fields = (
     <div className="space-y-3">
       <Label htmlFor={fieldId}>Work emails</Label>
       <div
@@ -195,15 +180,26 @@ export function MultiEmailInviteField({
       >
         {submissionError ?? null}
       </p>
-      <Button
-        className="w-full"
-        disabled={pending || !hasRecipient || invalidEmails.length > 0}
-        onClick={handleSubmit}
-        size="lg"
-        type="button"
-      >
-        {getSubmitLabel(recipientCount, pending)}
-      </Button>
+    </div>
+  );
+  const submitButton = (
+    <Button
+      className="w-full"
+      disabled={pending || !hasRecipient || invalidEmails.length > 0}
+      onClick={handleSubmit}
+      size="lg"
+      type="button"
+    >
+      {getSubmitLabel(recipientCount, pending)}
+    </Button>
+  );
+
+  return children ? (
+    children(fields, submitButton)
+  ) : (
+    <div className="space-y-3">
+      {fields}
+      {submitButton}
     </div>
   );
 }

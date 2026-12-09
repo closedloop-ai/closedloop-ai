@@ -1,22 +1,3 @@
-/**
- * @file artifact-link-persistence-repo-bound.test.ts
- * @description ISS-8882: `normalizeRepoFullName` now returns null for a slug
- * past the wire bound, and `resolveRefRepo` cannot tell that from an unresolved
- * BARE name — which it null-scopes on purpose (FEA-2866). Persisting an
- * over-bound ref under that null scope would collapse refs from DIFFERENT
- * repositories onto one `branch::<name>` artifact and set `droppedBareRepo`,
- * holding the session unseen for a resolver sweep that can never recover a slug
- * this long. So the ref is refused before it is prepared, counted out of the
- * denominator, and reported through the logger the file already threads for
- * exactly this class of silent drop. The at-bound slug is the over-rejection
- * guard.
- *
- * The second case drives `backfillArtifactLinksFromTranscripts` end to end,
- * because the completeness check that has to subtract those refusals lives
- * THERE, not in `persistArtifactLinks` — comparing this function's own
- * `captured` against its own `droppedPastWireBound` is a tautology that cannot
- * fail (PR #6627 review, marisolashgrove).
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,8 +19,6 @@ const SHORT_REPO = "acme/repo";
 const OWNER = "acme/";
 const AT_BOUND_REPO =
   OWNER + "a".repeat(REPOSITORY_FULL_NAME_MAX_LENGTH - OWNER.length);
-// Two DISTINCT repositories, both past the bound. Under the null-scoping this
-// test exists to prevent, both would key to the same `branch::main` artifact.
 const OVER_BOUND_REPO_A = `${AT_BOUND_REPO}a`;
 const OVER_BOUND_REPO_B = `${AT_BOUND_REPO}b`;
 
@@ -141,12 +120,6 @@ test("ISS-8882: the backfill sweep completes and stamps a session whose over-bou
     await insertSession(db, "s-8882-backfill");
     const logs: string[] = [];
 
-    // The push mints two refs: the branch (over-bound slug, refused) and the
-    // ISS slug read out of the branch name (no repo scope, persists). So the
-    // sweep sees captured 1 of 2 expected. Without the `- droppedPastWireBound`
-    // subtraction in the backfill's completeness check, that reads as a partial
-    // persistence, throws, and rolls the transaction back — leaving the session
-    // unseen and re-throwing on every boot for as long as the transcript lives.
     const result = await backfillArtifactLinksFromTranscripts(db.prisma, {
       listTranscriptFiles: () => [transcriptPath],
       sessionIdFromPath: () => "s-8882-backfill",

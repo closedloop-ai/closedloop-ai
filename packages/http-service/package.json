@@ -6,14 +6,19 @@
   "exports": {
     "./internal-oidc": "./src/internal-oidc.ts",
     "./internal-auth": "./src/internal-auth.ts",
+    "./internal-sts": "./src/internal-sts.ts",
+    "./sts-caller-identity": "./src/sts-caller-identity.ts",
     "./errors": "./src/errors.ts",
     "./body-limit": "./src/body-limit.ts",
     "./rate-limit": "./src/rate-limit.ts",
     "./token-bucket": "./src/token-bucket.ts",
     "./json-body": "./src/json-body.ts",
+    "./deadline": "./src/deadline.ts",
     "./describe-cause": "./src/describe-cause.ts",
     "./node-listener": "./src/node-listener.ts",
-    "./test-support/oidc-fixture": "./src/test-support/oidc-fixture.ts"
+    "./redis-sts-replay-cache": "./src/redis-sts-replay-cache.ts",
+    "./test-support/oidc-fixture": "./src/test-support/oidc-fixture.ts",
+    "./test-support/sts-fixture": "./src/test-support/sts-fixture.ts"
   },
   "scripts": {
     "clean": "git clean -xdf .cache .turbo dist *.tsbuildinfo node_modules",
@@ -22,9 +27,13 @@
     "test:coverage": "vitest run --coverage --coverage.reporter=json --coverage.reporter=json-summary --coverage.reportOnFailure '--coverage.include=src/**/*.{ts,tsx}'"
   },
   "dependencies": {
+    "@aws-sdk/credential-provider-node": "^3.972.18",
+    "@aws-sdk/util-format-url": "^3.972.62",
     "@hono/node-server": "catalog:",
     "@repo/observability": "workspace:*",
     "@repo/realtime-contract": "workspace:*",
+    "@smithy/hash-node": "^4.2.11",
+    "@smithy/signature-v4": "^5.3.11",
     "hono": "catalog:",
     "jose": "^6.2.12",
     "zod": "catalog:"
@@ -34,6 +43,6 @@
     "@repo/vitest-config": "workspace:*",
     "@types/node": "^25.3.5",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

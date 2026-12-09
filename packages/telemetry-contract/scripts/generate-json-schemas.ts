@@ -15,11 +15,6 @@ const SCHEMA_DIRECTORY = "dist/schemas";
 const NO_CONTROL_CHARACTERS_JSON_PATTERN = "^[^\\u0000-\\u001f\\u007f]+$";
 const URL_PATH_JSON_PATTERN =
   "^(?!//)(?!/[^/?#]*:[^/?#]*@)(?!.*://)(?!.*[?#])/[^\\u0000-\\u001f\\u007f]*$";
-// ISS-7217/ISS-7224: these mirror `ERROR_TYPE_PATTERN` and
-// `ARTIFACT_TOKEN_PATTERN` in `src/span.ts`. The Zod refinement and the
-// published JSON Schema must reject the same strings — an off-contract consumer
-// validating against the JSON Schema alone is exactly who the narrow shape is
-// protecting.
 const ERROR_TYPE_JSON_PATTERN = "^[A-Za-z_$][A-Za-z0-9_$.]*$";
 const ARTIFACT_TOKEN_JSON_PATTERN = "^[A-Z][A-Z0-9_]*$";
 
@@ -31,10 +26,6 @@ const ToJSONSchemaOutputShape = z
 
 type JsonSchema = z.infer<typeof ToJSONSchemaOutputShape>;
 
-// Keyed by SchemaPath, so a path in one list and not the other fails `tsc`:
-// a manifest entry with no Zod schema is a missing key, and a Zod schema with
-// no manifest entry — which would silently never be generated — is an excess
-// one. The two lists cannot drift apart without CI going red.
 const zodSchemaByPath: Record<SchemaPath, z.ZodType> = {
   "dist/schemas/app.schema.json": AppTelemetrySchema,
   "dist/schemas/resource.schema.json": ResourceTelemetrySchema,
@@ -187,9 +178,6 @@ function addContractPatterns(path: string, schema: JsonSchema): JsonSchema {
       TelemetryAttribute.GenAiResponseId,
       TelemetryTextMaxLength.GenAiResponseId
     );
-    // ISS-11347: the published `samples/validate-perf-jsonl.sh` reads this
-    // schema and accepts only type, bound and pattern keywords, so the closed
-    // set is spelled as an anchored pattern rather than `enum`.
     schema.properties[TelemetryAttribute.GenAiOperationName] = {
       type: "string",
       pattern: `^(${Object.values(GenAiOperationName).join("|")})$`,

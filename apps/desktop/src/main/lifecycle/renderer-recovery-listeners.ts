@@ -1,6 +1,5 @@
 import { app, powerMonitor } from "electron";
 
-/** Own the process-wide recovery listeners for exactly one renderer generation. */
 export class RendererRecoveryListeners {
   private resumeHandler: (() => void) | null = null;
   private childProcessGoneHandler:

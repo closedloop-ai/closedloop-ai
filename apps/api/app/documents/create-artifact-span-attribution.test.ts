@@ -1,15 +1,3 @@
-/**
- * ISS-7224: `POST /documents` must stamp the span with the CREATED row's
- * subtype and status, so the create-vs-edit mix is sliceable by type.
- *
- * A sibling file rather than an addition to `route.test.ts`, which is already
- * well past the 500-line smell; this concern is cohesive on its own and its
- * harness is a fraction of that file's.
- *
- * Its two halves live elsewhere: `[id]/artifact-span-attribution.test.ts` covers
- * the read/edit routes, and `__tests__/unit/request-span-attribution.test.ts`
- * proves what the recorder is handed actually reaches the emitted span.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { Priority } from "@repo/api/src/types/common";
 import {
@@ -31,27 +19,14 @@ const mockCreate = vi.hoisted(() => vi.fn());
 const mockCreateWithInlineImages = vi.hoisted(() => vi.fn());
 const mockRecordRequestArtifact = vi.hoisted(() => vi.fn());
 
-// ISS-8643: the route's activity-feed capture is fire-and-forget
-// (`waitUntil(recordChanges(...))`), so left unmocked it opens a pg pool
-// against the unit lane's placeholder DATABASE_URL and logs its failure AFTER
-// this file's tests have resolved — a console write with no live test task,
-// which fails the whole run on `Closing rpc while "onUserConsoleLog" was
-// pending` when it lands during worker teardown. The seam's own wiring is
-// pinned by `create-artifact-activity-capture.test.ts`; here it is replaced
-// purely for isolation.
 vi.mock("@/lib/artifact-activity-capture", () => ({
   captureArtifactCreation: vi.fn(),
-}));
-
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(async () => true),
 }));
 
 vi.mock("@/app/documents/document-service", () => ({
   documentService: {
     create: mockCreate,
     createWithInlineImages: mockCreateWithInlineImages,
-    findAllWithCustomFields: vi.fn(),
   },
 }));
 
@@ -75,9 +50,6 @@ vi.mock("@/lib/identifier-utils", async (importOriginal) => ({
   resolveProjectId: vi.fn(async (id: string) => id),
 }));
 
-// Spread the real module: `route-utils` also imports the error-cause recorder
-// and the emitter's reader from here, so a wholesale replacement would leave
-// those undefined on any path that returns an `errorResponse`.
 vi.mock(
   "@/lib/observability/request-span-attribution",
   async (importOriginal) => ({
@@ -151,10 +123,6 @@ beforeEach(() => {
 });
 
 describe("POST /documents artifact span attribution", () => {
-  /**
-   * Both create paths, because instrumenting only the plain one would
-   * under-count exactly the subtypes that carry inline images.
-   */
   it("stamps the created artifact's subtype and status on the content-only path", async () => {
     const response = await postDocuments(createRequestBody());
 
@@ -200,7 +168,6 @@ describe("POST /documents artifact span attribution", () => {
     const response = await postDocuments(createRequestBody());
 
     expect(response.status).toBe(400);
-    // No row exists, so there is nothing to attribute the request to.
     expect(mockRecordRequestArtifact).not.toHaveBeenCalled();
   });
 });

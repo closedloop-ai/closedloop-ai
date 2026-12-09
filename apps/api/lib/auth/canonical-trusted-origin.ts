@@ -2,10 +2,6 @@ import "server-only";
 
 import { isTrustedOrigin } from "@/lib/trusted-origins";
 
-/**
- * Returns a canonical trusted origin string or null when the input is untrusted
- * or not already in bare origin form.
- */
 export function canonicalizeTrustedOrigin(origin: string): string | null {
   let parsed: URL;
   try {

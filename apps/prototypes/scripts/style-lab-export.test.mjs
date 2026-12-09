@@ -8,9 +8,6 @@ import {
   validatePayload,
 } from "./style-lab-export.mjs";
 
-// A stand-in for packages/design-system/styles/globals.css. The apply core takes
-// the stylesheet as a string, so every guard below is exercised against this
-// fixture and the real design-system file is never touched by the suite.
 const GLOBALS_FIXTURE = `@import "tailwindcss";
 
 :root {
@@ -73,7 +70,6 @@ describe("validatePayload", () => {
     ]);
   });
 
-  // Guard 1: target file.
   it("rejects an export aimed at any file other than the design-system globals", () => {
     expect(() =>
       validatePayload(payloadWith({ targetFile: "packages/database/.env" }))
@@ -83,7 +79,6 @@ describe("validatePayload", () => {
     ).toThrow(UNEXPECTED_FILE);
   });
 
-  // Guard 2: token name.
   it.each([
     ["a path traversal", "../../etc/passwd"],
     ["a CSS escape", "radius: red; --other"],
@@ -95,7 +90,6 @@ describe("validatePayload", () => {
     );
   });
 
-  // Guard 3: previousValue present.
   it.each([
     ["absent", undefined],
     ["blank", "   "],
@@ -106,7 +100,6 @@ describe("validatePayload", () => {
     );
   });
 
-  // Guard 4: scope.
   it("rejects an unsupported scope", () => {
     expect(() => validatePayload(payloadWith({}, { scope: "html" }))).toThrow(
       UNSUPPORTED_SCOPE
@@ -133,9 +126,6 @@ describe("validatePayload", () => {
     );
   });
 
-  // T2: CSS comment delimiters. `red /*` passes the [;{}] delimiter check and
-  // would be written as `--radius: red /*;`, commenting out the remainder of
-  // globals.css.
   it.each([
     ["an opener", "red /*"],
     ["a closer", "red */"],
@@ -272,7 +262,6 @@ describe("applyTokenEdits", () => {
     expect(next).toContain("--background: oklch(1 0 0);");
   });
 
-  // Guard 5: the token must exist in the addressed block.
   it("rejects a token that is absent from the addressed block", () => {
     const tokens = validatePayload(
       payloadWith({}, { name: "not-a-real-token", previousValue: "1rem" })
@@ -291,7 +280,6 @@ describe("applyTokenEdits", () => {
     );
   });
 
-  // Guard 6: the on-disk value must still match what the export was taken from.
   it("rejects a stale export whose previousValue no longer matches the file", () => {
     const tokens = validatePayload(
       payloadWith({}, { previousValue: "0.5rem" })

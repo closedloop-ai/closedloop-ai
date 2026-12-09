@@ -6,10 +6,6 @@ import type { ReactNode } from "react";
 import { describe, expect, test } from "vitest";
 import { TabHistoryMode, useTabParam } from "../use-tab-param";
 
-/**
- * Navigation-port coverage for the migrated app-core hook (FEA-1510),
- * exercising the surface-agnostic memory adapter the desktop renderer uses.
- */
 const VALID_TABS = ["overview", "activity", "settings"] as const;
 type TestTab = (typeof VALID_TABS)[number];
 
@@ -29,7 +25,6 @@ function renderTabParam(initialPath: string) {
   return { nav, ...view };
 }
 
-// FEA-4137: a legacy tab value maps to a canonical tab via `tabAliases`.
 const ALIASED_VALID_TABS = ["overview", "issues"] as const;
 type AliasedTab = (typeof ALIASED_VALID_TABS)[number];
 
@@ -184,9 +179,6 @@ describe("useTabParam (navigation port)", () => {
     expect(nav.getHistory()).toEqual([initial]);
   });
 
-  // FEA-4137: a legacy `?tab=features` deep-link must resolve to the canonical
-  // `issues` tab so old project-page links (breadcrumbs, bookmarks) keep working
-  // after the Feature → Issue rename.
   test("resolves a legacy alias param to its canonical tab", () => {
     const { result } = renderAliasedTabParam("/project?tab=features");
 

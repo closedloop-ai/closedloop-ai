@@ -48,7 +48,6 @@ async function runEntrypoint(gatePasses: boolean): Promise<void> {
     shutdown: vi.fn(),
     readiness: {},
   });
-  // The entrypoint's SIGTERM/SIGINT handlers must not attach to the test worker.
   vi.spyOn(process, "once").mockReturnValue(process);
   vi.resetModules();
   await import("../index");

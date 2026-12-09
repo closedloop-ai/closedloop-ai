@@ -1,14 +1,3 @@
-/**
- * Seed a desktop branch with one linked PR row the local store has no
- * lifecycle for (no state, merge instant or draft flag, ISS-12709), so the
- * branch derives its unobserved status.
- *
- * It lives beside `seed-branches-db.ts` rather than inside it because that file
- * is already at the edge of the 1000-line ceiling; the branch row itself is
- * seeded by composing its `seedNoPullRequestBranch`, so there is one definition
- * of what a seeded branch row is.
- */
-
 import { createClient } from "@libsql/client";
 import {
   applyDesktopSeedPragmas,
@@ -18,19 +7,13 @@ import {
 import { branchArtifactId, seedNoPullRequestBranch } from "./seed-branches-db";
 
 export type UnobservedPrBranchSeed = {
-  /** GitHub-style "owner/repo" stored on the branch artifact. */
   repoFullName: string;
-  /** The branch name (NOT a default branch — those are hidden by the read). */
   branchName: string;
-  /** External session id the branch is linked through. */
   sessionId: string;
-  /** The linked session activity instant that drives the Branches row age. */
   activityAt: string;
-  /** `pull_requests.pr_number`, unique per seeded branch. */
   prNumber: number;
 };
 
-/** Seed one branch carrying a single PR row with no observed lifecycle. */
 export async function seedBranchWithUnobservedPullRequest(
   userDataDir: string,
   seed: UnobservedPrBranchSeed,
@@ -61,7 +44,6 @@ export async function seedBranchWithUnobservedPullRequest(
   }
 }
 
-/** The `artifacts.id` the seeded branch is keyed by, for detail navigation. */
 export function seededBranchArtifactId(sessionId: string): string {
   return branchArtifactId(sessionId);
 }

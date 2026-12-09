@@ -13,9 +13,8 @@ import {
   RepositoryDefaultSource,
 } from "@repo/api/src/types/repository-default-identity";
 import type { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
-import { ArtifactType, GitHubInstallationStatus, Prisma } from "@repo/database";
+import { GitHubInstallationStatus, Prisma } from "@repo/database";
 import { GitHubObservedRepositoryVerificationState } from "@/lib/github/observed-repository-store";
-import { branchProductWroteExistsSql } from "./branch-contribution-sql";
 import { normalizedRepositoryFullNameSql } from "./branch-repository-name-sql";
 
 export type CloudBranchRepositoryIdentity = {
@@ -30,21 +29,12 @@ export type CloudBranchEligibilityInput = {
   authorities: readonly NormalizedPersistedRepositoryDefaultAuthority[];
 };
 
-type CloudBranchEligibilityClient = {
-  $queryRaw: <T>(query: Prisma.Sql) => Promise<T>;
-};
-
 type LatestAuthority = {
   authority: NormalizedPersistedRepositoryDefaultAuthority;
   eventAt: number | null;
   observedAt: number;
 };
 
-/**
- * Canonical fail-closed cloud Branch decision over provider-qualified default
- * authority. The newest observation wins; invalid newest evidence is never
- * replaced by an older plausible value, and tied observations must agree.
- */
 export function isCloudBranchEligible(
   input: CloudBranchEligibilityInput
 ): boolean {
@@ -58,10 +48,7 @@ export function isCloudBranchEligible(
   if (matchingAuthorities.length === 0) {
     return false;
   }
-  // An all-null migration-era group is absence, not an observation that can
-  // outrank fresh provider evidence. It still fails closed when it is the only
-  // matching source. Partially populated or corrupt undated groups are kept so
-  // they cannot be rescued by an older plausible value.
+
   const observedAuthorities = matchingAuthorities.filter(
     (authority) => !isLegacyAuthorityAbsence(authority)
   );
@@ -100,20 +87,6 @@ export function isCloudBranchEligible(
   return input.branchName !== first.evidence.defaultBranch;
 }
 
-/**
- * Correlated SQL twin of `isCloudBranchEligible`. Callers must alias Artifact as
- * `a` and BranchDetail as `b`; all authority sources remain organization scoped.
- *
- * "Twin" is a contract, not a description: this CTE's arms must be the same SET
- * of authority sources the pure function is fed by `readLockedAuthorityRows`.
- * PLN-1775 M4 added the observed-repository source to the write side only, and
- * an installation-free org — whose verified observation is its ONLY authority —
- * got a `branch_detail` row that every Product surface then filtered out, since
- * this predicate gates the Branches read, the metric denominator, trace
- * comments and the project tree (#5551). A source added to one side and not the
- * other does not degrade; it makes the two halves disagree about whether a
- * branch exists.
- */
 export function cloudBranchEligibilitySql(): Prisma.Sql {
   return Prisma.sql`EXISTS (
     WITH repository_default_authorities AS (
@@ -408,36 +381,6 @@ export function cloudBranchEligibilitySql(): Prisma.Sql {
   )`;
 }
 
-/**
- * Shared Product Branch gate. Both candidate and by-id reads call this exact
- * composition so publication, Wrote, repository authority, and default-Branch
- * behavior cannot drift across Product surfaces.
- */
-export function cloudBranchProductEligibilitySql(): Prisma.Sql {
-  return Prisma.sql`(
-    ${branchProductWroteExistsSql()}
-    AND ${verifiedBranchPublicationSql()}
-    AND ${cloudBranchEligibilitySql()}
-  )`;
-}
-
-/**
- * Metric-denominator authority. ISS-8148 (PRD-683 Ruling 2 + D7, Kerensa ruling
- * 2026-08-26: D7 supersedes PRD-600 COMMON-023 for the no-push-evidence
- * population): a Branch without verified publication no longer counts in ANY
- * metric denominator — the session write gate stops new local-only rows from
- * materializing, and a legacy no-evidence row is excluded (never deleted) so
- * it heals into every population when push evidence arrives. Until ISS-8148
- * this composition deliberately admitted pre-publication rows (COMMON-023's
- * "session cost remains eligible before a push/PR"). The composition is now
- * identical to `cloudBranchProductEligibilitySql`; the two names stay
- * separate so the surfaces can diverge again deliberately, never by drift.
- */
-export function cloudBranchMetricDenominatorEligibilitySql(): Prisma.Sql {
-  return cloudBranchProductEligibilitySql();
-}
-
-/** Verified publication through a successful push or provider-bound PR head. */
 export function verifiedBranchPublicationSql(): Prisma.Sql {
   return Prisma.sql`(
     (
@@ -489,25 +432,6 @@ export function verifiedBranchPublicationSql(): Prisma.Sql {
         )
     )
   )`;
-}
-
-/** One by-id eligibility snapshot shared by detail and every subresource. */
-export async function branchHasCloudEligibility(
-  db: CloudBranchEligibilityClient,
-  organizationId: string,
-  branchId: string
-): Promise<boolean> {
-  const rows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
-    SELECT a.id
-    FROM artifacts a
-    INNER JOIN branch_detail b ON b.artifact_id = a.id
-    WHERE a.id = ${branchId}::uuid
-      AND a.organization_id = ${organizationId}::uuid
-      AND a.type = ${ArtifactType.BRANCH}::"ArtifactType"
-      AND ${cloudBranchProductEligibilitySql()}
-    LIMIT 1
-  `);
-  return rows.length > 0;
 }
 
 function toDatedAuthority(
@@ -671,10 +595,8 @@ export function knownCredentialTypes(): string[] {
 
 /**
  * Which `BranchPushSource` values count as VERIFIED push evidence. Exhaustive
- * over the enum so a new source fails `tsc` until it is deliberately mapped;
- * the derived list feeds both the raw-SQL predicate here
- * (`verifiedBranchPublicationSql`) and the Prisma-shape
- * `branchPushEvidenceWhere`, so the two cannot drift (ISS-8148 review).
+ * over the enum so a new source fails `tsc` until it is deliberately mapped
+ * into `verifiedBranchPublicationSql` (ISS-8148 review).
  */
 const BRANCH_PUSH_SOURCE_IS_VERIFIED: Record<BranchPushSource, boolean> = {
   [BranchPushSource.Session]: true,

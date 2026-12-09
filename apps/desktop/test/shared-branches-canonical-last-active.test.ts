@@ -7,13 +7,12 @@ import {
 } from "@repo/api/src/types/branch-metrics.js";
 import { describe, test, vi } from "vitest";
 import { getSharedBranchAnalytics } from "../src/main/branch/branch-analytics-read.js";
-import { getSharedBranchCohortAnalytics } from "../src/main/branch/branch-cohort-analytics.js";
 import { projectDesktopBranchLastActive } from "../src/main/branch/branch-last-active-projection.js";
 import {
   type BranchSyncSource,
   getSharedBranchDetail,
   getSharedBranches,
-  getSharedBranchesPageData,
+  getSharedBranchesServerPage,
   getSharedBranchUsage,
 } from "../src/main/branch/shared-branches-api.js";
 import type {
@@ -262,14 +261,10 @@ describe("Desktop canonical Branch Last active", () => {
     );
   });
 
-  test("shares the row result with page analytics and exact cohort analytics", async () => {
+  test("page analytics agree with the page's row result", async () => {
     const recentId = encodeBranchId({
       repoFullName: "acme/web",
       branchName: "recent",
-    });
-    const oldId = encodeBranchId({
-      repoFullName: "acme/web",
-      branchName: "old",
     });
     const unavailableId = encodeBranchId({
       repoFullName: "acme/web",
@@ -301,27 +296,15 @@ describe("Desktop canonical Branch Last active", () => {
       endDate: "2026-07-01T00:00:00.000Z",
     };
 
-    const page = await getSharedBranchesPageData(source, request);
-    const cohort = await getSharedBranchCohortAnalytics(source, {
-      branchIds: [recentId, oldId, unavailableId],
-      ...request,
-    });
-    const recentResult = page.list.items[0]?.canonicalLastActiveAt;
+    const page = await getSharedBranchesServerPage(source, request);
+    const analytics = await getSharedBranchAnalytics(source, request);
+    const recentResult = page.items[0]?.canonicalLastActiveAt;
 
     assert.deepEqual(
-      page.list.items.map((item) => item.id),
+      page.items.map((item) => item.id),
       [recentId, unavailableId]
     );
-    assert.deepEqual(
-      page.analytics?.canonicalMetrics?.lastActiveAt,
-      recentResult
-    );
-    assert.deepEqual(cohort?.canonicalMetrics.lastActiveAt, recentResult);
-    assert.deepEqual(cohort?.matchedBranchIds, [
-      recentId,
-      oldId,
-      unavailableId,
-    ]);
+    assert.deepEqual(analytics.canonicalMetrics?.lastActiveAt, recentResult);
   });
 
   test("uses canonical activity for usage and analytics window membership", async () => {

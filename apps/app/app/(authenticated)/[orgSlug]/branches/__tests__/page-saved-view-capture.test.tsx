@@ -11,27 +11,12 @@ import {
   renderHeaderMock,
 } from "./branches-page-fixtures";
 
-/**
- * ISS-9447 M5 — the WEB host's half of the saved-view CAPTURE.
- *
- * Both shells read the rows-per-page from `useBranchViewState` and assemble
- * their own snapshot object, and the desktop half is pinned in
- * `apps/desktop/src/renderer/components/branches/__tests__/branches-view.test.tsx`.
- * This is the web half, and it exists because the compiler cannot cover it: the
- * page holds TWO numbers named for a page size — `savedPageSize` (the reader's
- * stored choice) and `branchPageSize` (that choice resolved against the ladder
- * flag and the v2 rollout) — and `pageSize: number` accepts either. Capturing the
- * resolved one would write a size the reader never picked into a durable record,
- * silently, on a surface where nothing renders the difference.
- */
-
 const {
   apiPostMock,
   headerMock,
   navigationReplaceMock,
   searchParamsMock,
   savedViewsSnapshotMock,
-  useBranchCohortAnalyticsMock,
   useBranchesPageDataMock,
 } = vi.hoisted(() => ({
   apiPostMock: vi.fn(),
@@ -39,22 +24,16 @@ const {
   navigationReplaceMock: vi.fn(),
   searchParamsMock: vi.fn(),
   savedViewsSnapshotMock: vi.fn(),
-  useBranchCohortAnalyticsMock: vi.fn(),
   useBranchesPageDataMock: vi.fn(),
 }));
-const { cohortRefetchMock, invalidateQueriesMock } = vi.hoisted(() => ({
-  cohortRefetchMock: vi.fn(),
+const { invalidateQueriesMock } = vi.hoisted(() => ({
   invalidateQueriesMock: vi.fn(),
 }));
 vi.mock("@datadog/browser-rum", () => ({
   datadogRum: { setViewContextProperty: vi.fn() },
 }));
 
-// The store itself is covered by its own suite; what this file needs is the
-// snapshot the PAGE hands it.
 vi.mock("@repo/app/branches/hooks/use-branch-saved-views", () => ({
-  // The page now restores the collection one hook earlier so the read gate can
-  // see it (ISS-9447 review); this file still only cares about the snapshot.
   useBranchSavedViewsStore: () => ({ isArrangementSettled: true }),
   useBranchSavedViews: (_store: unknown, snapshot: unknown) => {
     savedViewsSnapshotMock(snapshot);
@@ -72,15 +51,22 @@ vi.mock("@repo/app/branches/hooks/use-branch-saved-views", () => ({
   },
 }));
 
+vi.mock("@repo/app/branches/hooks/use-update-branch-priority", () => ({
+  useUpdateBranchPriority: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("@repo/app/branches/hooks/use-branches", () => ({
   branchesKeys: {
     all: ["branches"],
     analyticsRoot: () => ["branches", "analytics"],
-    cohortAnalyticsRoot: () => ["branches", "cohort-analytics"],
-    pageDataRoot: () => ["branches", "page-data"],
   },
-  useBranchCohortAnalytics: useBranchCohortAnalyticsMock,
   useBranchesPageData: useBranchesPageDataMock,
+}));
+
+vi.mock("@repo/app/branches/hooks/use-branches-server-groups", () => ({
+  useBranchesServerGroups: () => ({
+    isPending: false,
+    serverGroups: undefined,
+  }),
 }));
 
 vi.mock("@repo/navigation/link", () => ({
@@ -140,9 +126,6 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useOrgSlug: () => "acme",
 }));
 
-// The link states a rows-per-page the reader's saved view does not: the surface
-// PAGES by this one, and the two capture candidates are observably different
-// numbers for as long as the case runs.
 const LINKED_PAGE_SIZE = 50;
 const ROWS = [makeBranchRow({ branchName: "feature/a", id: "branch-a" })];
 
@@ -157,15 +140,7 @@ beforeEach(() => {
   );
   navigationReplaceMock.mockReset();
   invalidateQueriesMock.mockReset();
-  cohortRefetchMock.mockReset();
   savedViewsSnapshotMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReturnValue({
-    data: null,
-    isError: false,
-    isPending: false,
-    refetch: cohortRefetchMock,
-  });
   useBranchesPageDataMock.mockReset();
   useBranchesPageDataMock.mockReturnValue(
     pageDataResult({ list: makeListResponse(ROWS) })

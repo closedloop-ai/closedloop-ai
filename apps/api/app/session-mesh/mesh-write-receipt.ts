@@ -7,16 +7,6 @@ import type { OperationReceiptWrite } from "@/lib/operation-receipts/operation-r
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 import type { SessionMeshWrite } from "./service";
 
-/**
- * ISS-12552: a Session Mesh message, presence, delivery state,
- * subscription or feedback names no artifact. A replayed publish or feedback
- * key, or an acknowledgement or disposition that matched no open delivery,
- * changes nothing and is a no-op.
- *
- * Routes wrap `withOperationReceipts` INSIDE `withSessionMeshAuth`, so a
- * request its budget or rollout flag refuses never reaches the recorder and
- * records nothing.
- */
 export function sessionMeshReceiptWrite(
   written: SessionMeshWrite
 ): OperationReceiptWrite {
@@ -28,11 +18,6 @@ export function sessionMeshReceiptWrite(
   };
 }
 
-/**
- * The service callback that records a mesh write's receipt in its transaction,
- * or undefined when the request records nothing, so the service runs its
- * write as it did before receipts.
- */
 export function recordSessionMeshWrite(
   receipts: OperationReceiptRecorder
 ): RecordWriteInTransaction<SessionMeshWrite> | undefined {

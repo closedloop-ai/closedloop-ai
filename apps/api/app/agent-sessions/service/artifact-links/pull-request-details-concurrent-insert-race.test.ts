@@ -1,13 +1,3 @@
-/**
- * ISS-11280 branch coverage: the conflict-safe insert's fallback read, for a PR
- * whose repository has no resolved `repositoryId` (a public/observed
- * repository with no GitHub App installation). The existing sibling suites
- * (`pull-request-details.test.ts`, `.branches.test.ts`) cover the
- * repositoryId-present fallback shape and the "no row to read back" throw;
- * neither exercises the repositoryId-absent `where` shape, nor the case where
- * the fallback read actually FINDS the concurrent winner instead of throwing.
- */
-
 import { normalizePersistedRepositoryDefaultAuthority } from "@repo/api/src/types/repository-default-identity";
 import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
 import { describe, expect, it, vi } from "vitest";
@@ -58,11 +48,8 @@ describe("insertDesktopPrDetailConflictSafe fallback read (repositoryId absent)"
     const resolved = await persistSessionPullRequestDetails(
       tx as never,
       ORGANIZATION_ID,
-      null,
       "session-artifact-1",
       [prDetailRef({ branchName: "feat/x" })],
-      // No `repositoryId` on this authority — a public/observed repository
-      // with no GitHub App installation on it.
       new Map([
         [
           "acme/web",

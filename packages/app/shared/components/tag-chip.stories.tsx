@@ -3,10 +3,6 @@ import { TagColor } from "@repo/api/src/types/tag";
 import type { Meta, StoryObj } from "@storybook/react";
 import { TagChip, TagChips } from "./tag-chip";
 
-/**
- * Shared app-core component story (FEA-1510 / AC-001.4): renders under
- * the AppCoreStoryProviders harness — no Next.js, no Clerk, no live API.
- */
 const meta: Meta<typeof TagChip> = {
   title: "Composites v1.0/Tags/Tag Chip",
   component: TagChip,

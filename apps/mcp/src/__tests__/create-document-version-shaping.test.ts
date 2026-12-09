@@ -1,13 +1,3 @@
-/**
- * Branch coverage for the private shaping functions inside
- * create-document-version.ts.  All shaping logic is private, so we drive it
- * through the public `registerCreateDocumentVersion` handler using the shared
- * tool-harness fixture.
- *
- * Each test controls what `apiClient.post` returns and asserts on the
- * parsed output — key presence, key absence, and value correctness.
- */
-
 import {
   AttachmentPurpose,
   INLINE_ATTACHMENT_REF_PREFIX,
@@ -41,10 +31,6 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// readNullableStringProp — null / missing arms
-// ---------------------------------------------------------------------------
-
 describe("readNullableStringProp", () => {
   it("includes the key with null when the API returns an explicit null", async () => {
     mockPost.mockResolvedValueOnce({ projectId: null, assigneeId: null });
@@ -59,7 +45,6 @@ describe("readNullableStringProp", () => {
   });
 
   it("omits the key when the API value is absent (undefined)", async () => {
-    // Returning an empty object means all nullable-string keys are absent
     mockPost.mockResolvedValueOnce({});
 
     const output = parseToolPayload(await handler(BASE_INPUT)) as Record<
@@ -72,17 +57,8 @@ describe("readNullableStringProp", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// priority — ISS-9665: unset, set, and absent are three different answers
-// ---------------------------------------------------------------------------
-
 describe("priority (ISS-9665)", () => {
   it("reports an UNSET priority as an explicit null, not an omitted key", async () => {
-    // `Document.priority` is a REQUIRED response field that widened to
-    // `Priority | null`. Dropping the key for the null would tell the caller
-    // "this server sent no priority" — the pre-ISS-9665 build — when what the
-    // artifact actually holds is "no priority". The two are different claims,
-    // and collapsing them is the exact fold this change removes.
     mockPost.mockResolvedValueOnce({ priority: null });
 
     const output = parseToolPayload(await handler(BASE_INPUT)) as Record<
@@ -105,8 +81,6 @@ describe("priority (ISS-9665)", () => {
   });
 
   it("omits priority entirely when the server sent none at all", async () => {
-    // The third state, and the one the null must stay distinguishable from: a
-    // response with no `priority` key (an older API, or an unrecognized shape).
     mockPost.mockResolvedValueOnce({ id: "doc-1" });
 
     const output = parseToolPayload(await handler(BASE_INPUT)) as Record<
@@ -117,10 +91,6 @@ describe("priority (ISS-9665)", () => {
     expect(output).not.toHaveProperty("priority");
   });
 });
-
-// ---------------------------------------------------------------------------
-// readNullableNumberProp — null / missing arms
-// ---------------------------------------------------------------------------
 
 describe("readNullableNumberProp (sortOrder)", () => {
   it("includes sortOrder as null when the API returns null", async () => {
@@ -145,10 +115,6 @@ describe("readNullableNumberProp (sortOrder)", () => {
     expect(output).not.toHaveProperty("sortOrder");
   });
 });
-
-// ---------------------------------------------------------------------------
-// readOptionalUnknownProp — present / absent arms
-// ---------------------------------------------------------------------------
 
 describe("readOptionalUnknownProp (createdBy, assignee, approver)", () => {
   it("includes the key when the API value is present (even as an object)", async () => {
@@ -179,10 +145,6 @@ describe("readOptionalUnknownProp (createdBy, assignee, approver)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// readOptionalUnknownArrayProp — array / non-array arms
-// ---------------------------------------------------------------------------
-
 describe("readOptionalUnknownArrayProp (customFields, tags)", () => {
   it("includes customFields when the API returns an array", async () => {
     mockPost.mockResolvedValueOnce({ customFields: [{ key: "priority" }] });
@@ -207,10 +169,6 @@ describe("readOptionalUnknownArrayProp (customFields, tags)", () => {
     expect(output).not.toHaveProperty("tags");
   });
 });
-
-// ---------------------------------------------------------------------------
-// readNullableString / versionContent / latestVersionContent
-// ---------------------------------------------------------------------------
 
 describe("versionContent and latestVersionContent", () => {
   it("includes versionContent from the primary field when present", async () => {
@@ -272,10 +230,6 @@ describe("versionContent and latestVersionContent", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// shapeDocumentVersion — empty vs non-empty
-// ---------------------------------------------------------------------------
-
 describe("shapeDocumentVersion (version field)", () => {
   it("includes version when the API returns a non-empty version object", async () => {
     mockPost.mockResolvedValueOnce({
@@ -317,10 +271,6 @@ describe("shapeDocumentVersion (version field)", () => {
     expect((output.version as Record<string, unknown>).content).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// shapeCreatedInlineImages — non-array / array
-// ---------------------------------------------------------------------------
 
 describe("shapeCreatedInlineImages (inlineImages field)", () => {
   it("omits inlineImages when the API does not return an array", async () => {
@@ -368,10 +318,6 @@ describe("shapeCreatedInlineImages (inlineImages field)", () => {
     expect(images[0]?.attachmentId).toBe("att-1");
   });
 });
-
-// ---------------------------------------------------------------------------
-// resolveAttachmentRef — prefix present / prefix missing
-// ---------------------------------------------------------------------------
 
 describe("resolveAttachmentRef (inlineImages attachmentRef)", () => {
   it("keeps the API attachmentRef when it already carries the attachment:// prefix", async () => {
@@ -440,10 +386,6 @@ describe("resolveAttachmentRef (inlineImages attachmentRef)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// readImageMimeType — valid / invalid
-// ---------------------------------------------------------------------------
-
 describe("readImageMimeType (inlineImages attachment.mimeType)", () => {
   it("uses the API mimeType when it is a supported image MIME type", async () => {
     mockPost.mockResolvedValueOnce({
@@ -509,10 +451,6 @@ describe("readImageMimeType (inlineImages attachment.mimeType)", () => {
     expect(att.mimeType).toBe("image/png");
   });
 });
-
-// ---------------------------------------------------------------------------
-// readAttachmentPurpose — context / default-inline arms
-// ---------------------------------------------------------------------------
 
 describe("readAttachmentPurpose (inlineImages attachment.purpose)", () => {
   it("returns AttachmentPurpose.Context when the API returns 'context'", async () => {

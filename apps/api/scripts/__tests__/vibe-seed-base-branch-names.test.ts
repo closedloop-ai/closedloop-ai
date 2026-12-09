@@ -1,8 +1,4 @@
-/**
- * ISS-12135: the base seed's relabel renames its two branches to their Acme
- * names from the base seed's own names, and from the names a database seeded
- * before the topic-prefix rename holds, so a rerun over it still finds them.
- */
+import { ArtifactType } from "@repo/api/src/types/artifact";
 import type { PrismaClient } from "@repo/database";
 import {
   PullRequestCommentProofFixture,
@@ -29,7 +25,6 @@ vi.mock("@/app/branches/branch-owner-seed/branch-owner-seed", () => ({
 }));
 
 const ORGANIZATION_ID = "org-1";
-/** The signed-in person's handle when such a database was seeded, as its rows hold it. */
 const HANDLE = "jordanavery";
 
 describe("relabelBaseSeedGitHub branch names", () => {
@@ -49,6 +44,83 @@ describe("relabelBaseSeedGitHub branch names", () => {
       ACME_COLLABORATOR_BRANCH,
     ]);
   });
+});
+
+it("AC-3 relabels the base deployment and refreshes its URL on a relabel rerun", async () => {
+  const deployment: {
+    organizationId: string;
+    type: typeof ArtifactType.Deployment;
+    name: string;
+    slug: string | null;
+    externalUrl: string | null;
+  } = {
+    organizationId: ORGANIZATION_ID,
+    type: ArtifactType.Deployment,
+    name: "Preview Deployment (seed)",
+    slug: "seed-deployment-org-1",
+    externalUrl: null,
+  };
+  const artifact = {
+    findMany: () => Promise.resolve([]),
+    findFirst: () => Promise.resolve(null),
+    updateMany: ({
+      where,
+      data,
+    }: {
+      where: {
+        organizationId: string;
+        type?: ArtifactType;
+        name?: string | { in: string[] };
+      };
+      data: { name?: string; slug?: string | null; externalUrl?: string };
+    }) => {
+      if (
+        where.organizationId === deployment.organizationId &&
+        where.type === deployment.type &&
+        typeof where.name === "object" &&
+        where.name.in.includes(deployment.name)
+      ) {
+        deployment.name = data.name ?? deployment.name;
+        if (data.slug !== undefined) {
+          deployment.slug = data.slug;
+        }
+        deployment.externalUrl = data.externalUrl ?? deployment.externalUrl;
+        return Promise.resolve({ count: 1 });
+      }
+      return Promise.resolve({ count: 0 });
+    },
+  };
+  const empty = new Proxy(
+    {},
+    { get: (_target, method) => () => Promise.resolve(nothingFor(method)) }
+  );
+  const prisma = new Proxy(
+    {},
+    { get: (_target, delegate) => (delegate === "artifact" ? artifact : empty) }
+  ) as unknown as PrismaClient;
+  const seedContext = {
+    prisma,
+    organizationId: ORGANIZATION_ID,
+  } as unknown as VibeSeedContext;
+
+  await relabelBaseSeedGitHub(seedContext);
+  expect(deployment).toEqual({
+    organizationId: ORGANIZATION_ID,
+    type: ArtifactType.Deployment,
+    name: "Preview: feat/saved-project-filters",
+    slug: null,
+    externalUrl:
+      "https://preview.example.com/acme-web/feat/saved-project-filters",
+  });
+
+  deployment.externalUrl =
+    "https://preview.example.com/seed-repo/seed-feature-branch";
+  await relabelBaseSeedGitHub(seedContext);
+  expect(deployment.name).toBe("Preview: feat/saved-project-filters");
+  expect(deployment.slug).toBeNull();
+  expect(deployment.externalUrl).toBe(
+    "https://preview.example.com/acme-web/feat/saved-project-filters"
+  );
 });
 
 it("relabels additive proof identities, attributes their push sessions, and keeps reruns stable", async () => {
@@ -238,8 +310,6 @@ it("relabels additive proof identities, attributes their push sessions, and keep
     identities.map((row) => row.branchName)
   );
   expect(vi.mocked(generateSlug)).toHaveBeenCalledTimes(2);
-  // ISS-12998: Owner is the assignee the product's Owner seed stamps
-  // (ISS-12463), and no product write path visits a base-seed branch.
   const ownerSeeds = vi
     .mocked(seedBranchOwners)
     .mock.calls.filter(([, , ids]) =>
@@ -253,11 +323,6 @@ it("relabels additive proof identities, attributes their push sessions, and keep
   expect(vi.mocked(generateSlug)).toHaveBeenCalledTimes(2);
 });
 
-/**
- * A context whose `branchDetail.updateMany` renames the given rows by exact
- * name, as Prisma would; every other read finds nothing and every other write
- * changes nothing.
- */
 function context(branches: { branchName: string }[]): VibeSeedContext {
   const branchDetail = {
     updateMany: ({

@@ -1,26 +1,3 @@
-/**
- * ISS-8069 — an over-long value on an INDEXED column must not poison the batch
- * carrying it, proved against a real Postgres.
- *
- * This case cannot be made with mocks. The failure is Postgres's own: a btree
- * index tuple may not exceed 2704 bytes, so an over-long value on an indexed
- * column does not store badly, it makes the write THROW. Only the real engine
- * raises that, and the mocked batch/service suites stay green through every
- * mutation of this behaviour because their fake `upsert` accepts any string.
- *
- * NOT wrapped in `autoRollbackTransaction`, deliberately, unlike its neighbours.
- * The harm under test IS partial commit: the desktop-sync ingest gives each
- * session its own transaction and the component fan-out is not a transaction at
- * all, and wrapping the whole case in one outer transaction would erase exactly
- * the boundary the sibling-survival assertion is about. Isolation is by
- * per-test organization plus a cascading delete.
- *
- * The fixtures are literal byte counts and the assertions are against
- * POSTGRES's 2704, never against `INDEX_KEY_MAX_BYTES` — a test that sized its
- * input or its expectation from the constant under test would move with the bug
- * instead of catching it.
- */
-
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -50,11 +27,6 @@ const HEALTHY_COMPONENT_ID = "skill::healthy-sibling";
 const HEALTHY_COMPONENT_HASH =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-// The production entry points open their OWN transaction boundaries (one per
-// session slice; none at all across the component fan-out), which is precisely
-// what the sibling-survival assertion is about — so this suite commits for real
-// and tears the graph down afterwards instead of wrapping everything in one
-// rollback that would erase that boundary.
 const organizations = createCommittedTestOrganizationTracker();
 
 function createFixture() {
@@ -129,7 +101,6 @@ function readComponents(computeTargetId: string) {
   );
 }
 
-/** The stored byte length of every index-key column on this row. */
 function indexKeyByteLengths(row: {
   externalSessionId: string;
   harness: string;
@@ -151,9 +122,6 @@ describeIfDb(
     it("persists a session whose harness, model, repository and id all exceed the btree tuple limit, and leaves its batch sibling durable", async () => {
       const fixture = await createFixture();
 
-      // The healthy sibling goes FIRST so it has already COMMITTED its own
-      // transaction by the time the poison session is applied. That ordering is
-      // what makes this a partial-commit case rather than a plain rejection.
       await agentSessionsService.upsertSessions(
         {
           organizationId: fixture.organizationId,
@@ -179,28 +147,20 @@ describeIfDb(
 
       const rows = await readSessions(fixture.computeTargetId);
 
-      // Both landed: the batch completed AND the poison row is retrievable.
       expect(rows).toHaveLength(2);
 
-      // The sibling is untouched — the assertion the whole ticket turns on. An
-      // error-free result on the poison row alone would miss a partial commit
-      // entirely.
       const sibling = rows.find(
         (row) => row.externalSessionId === HEALTHY_SESSION_ID
       );
       expect(sibling?.harness).toBe(HEALTHY_HARNESS);
       expect(sibling?.model).toBe("claude-opus");
 
-      // The poison row is present and every one of its index keys is small
-      // enough for the engine to have indexed it.
       const poison = rows.find(
         (row) => row.externalSessionId !== HEALTHY_SESSION_ID
       );
       expect(poison).toBeDefined();
       expect(poison?.harness).not.toBe("");
       expect(poison?.repositoryFullName).not.toBeNull();
-      // All four landed small enough for the engine to have indexed them, and
-      // none landed EMPTY — a bound key still identifies its row.
       const storedKeyBytes = poison ? indexKeyByteLengths(poison) : [];
       expect(storedKeyBytes).toHaveLength(4);
       for (const byteLength of storedKeyBytes) {
@@ -230,19 +190,12 @@ describeIfDb(
         buildSessionsPayload([poison])
       );
 
-      // The projected key is a pure function of the original, so the second
-      // delivery is an UPDATE of the first row. A non-deterministic bound would
-      // show up here as two rows for one session.
       expect(await readSessions(fixture.computeTargetId)).toHaveLength(1);
     });
 
     it("keeps two DIFFERENT over-long session ids on two different rows", async () => {
       const fixture = await createFixture();
 
-      // The positive sibling of the idempotence case above, and the failure a
-      // plain truncation would produce: these two ids differ only past the point
-      // any prefix-only bound would keep, so folding them together would silently
-      // merge two distinct sessions into one row.
       await agentSessionsService.upsertSessions(
         {
           organizationId: fixture.organizationId,
@@ -265,10 +218,6 @@ describeIfDb(
     it("syncs a component inventory whose content hash exceeds the tuple limit, and leaves its batch sibling durable", async () => {
       const fixture = await createFixture();
 
-      // The component fan-out is fail-fast and NOT a transaction, so on the
-      // unfixed path the over-long hash aborts the request after siblings have
-      // already committed — the poison batch this ticket names, retried whole and
-      // forever by the desktop.
       const result = await desktopComponentsSyncService.sync({
         clerkUserId: null,
         computeTargetId: fixture.computeTargetId,
@@ -302,36 +251,15 @@ describeIfDb(
       expect(Buffer.byteLength(poison?.contentHash ?? "", "utf8")).toBeLessThan(
         BTREE_INDEX_TUPLE_MAX_BYTES
       );
-      // The definition text is NOT indexed and must survive whole — bounding the
-      // hash must not cost the content it describes.
       expect(poison?.content).toBe("# poison");
     });
   }
 );
 
-/**
- * ISS-8254 — the projected namespace, proved reserved against a real Postgres.
- *
- * The unit suite proves `projectIndexKey` is injective. This proves the thing
- * that actually matters: that two distinct identities reach two distinct ROWS
- * under the live `@@unique([computeTargetId, externalSessionId])` btree, through
- * the production ingest, with no mock in the path deciding the answer.
- *
- * It is a same-scope attack, not a cross-tenant one, and the fixture says so by
- * construction: both deliveries run against ONE `computeTargetId`. Both the
- * unique constraint and the transcript S3 object key are prefixed by
- * `organizationId` and `computeTargetId`, which are server-derived from the
- * authenticated caller, so the tenant boundary was never the thing at risk — the
- * merge of two sessions inside one compute target was.
- */
 describeIfDb("ISS-8254 — the projected index-key namespace is reserved", () => {
   it("keeps a long session id and a replay of its projected key on two different rows", async () => {
     const fixture = await createFixture();
 
-    // What an attacker submits: the exact string the ingest stores for the long
-    // identity, read back and replayed as a raw `externalSessionId`. Derived
-    // from the production projection rather than hand-written, so it tracks the
-    // real stored format instead of a guess about it.
     const longSessionId = `ext-poison-${OVER_LIMIT_VALUE}`;
     const replayedProjectedKey = projectIndexKey(longSessionId).value;
 
@@ -349,17 +277,9 @@ describeIfDb("ISS-8254 — the projected index-key namespace is reserved", () =>
 
     const rows = await readSessions(fixture.computeTargetId);
 
-    // Two sessions in, two rows out. On the unfixed path the second delivery
-    // projected to itself, hit the first row's unique key and UPDATED it: one
-    // row, two identities merged. This asserts the STORED-ROW collision only —
-    // the transcript S3 object key is derived from the RAW `externalSessionId`
-    // (`resolveTranscriptObjectKey`), so the two identities always addressed
-    // different objects and there is no S3 collision to demonstrate here.
     expect(rows).toHaveLength(2);
     expect(new Set(rows.map((row) => row.externalSessionId)).size).toBe(2);
 
-    // The long identity keeps the key ISS-8069 gave it. Reserving the namespace
-    // must not re-key rows that were already being projected correctly.
     expect(
       rows.some((row) => row.externalSessionId === replayedProjectedKey)
     ).toBe(true);
@@ -375,10 +295,6 @@ describeIfDb("ISS-8254 — the projected index-key namespace is reserved", () =>
     const longSessionId = `ext-poison-${OVER_LIMIT_VALUE}`;
     const replayedProjectedKey = projectIndexKey(longSessionId).value;
 
-    // Long identity FIRST, so its row is already committed under the replayed
-    // key by the time the attacker's delivery arrives. This is the read-side
-    // half of the fix: the candidate list must not offer the replayed value's
-    // own raw form back and route this write onto the row above.
     await agentSessionsService.upsertSessions(
       context,
       buildSessionsPayload([buildSession({ externalSessionId: longSessionId })])
@@ -396,8 +312,6 @@ describeIfDb("ISS-8254 — the projected index-key namespace is reserved", () =>
       ])
     );
 
-    // Three deliveries, two identities, two rows — and the repeat delivery is
-    // still idempotent for the attacker's own identity.
     expect(await readSessions(fixture.computeTargetId)).toHaveLength(2);
   });
 });

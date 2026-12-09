@@ -1,12 +1,3 @@
-/**
- * @file sync-burndown-cursor-stall-steady-drain.test.ts
- * @description ISS-10429 — `detectCursorStall` treats cleared outbox rows as
- * durable progress only while the row holding the watermark (the session
- * lane's in-memory cursor boundary) moves forward. Rulings by Perrin Upcott,
- * 2026-09-16. PR #5915 removed an earlier suppression that trusted the cleared
- * count alone. The service side of the boundary is pinned in
- * `agent-session-sync-cursor-prefix-restart.test.ts`.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { SessionCursorBoundary } from "../src/main/agent-sync/agent-session-sync-cursor-prefix.js";
@@ -28,15 +19,11 @@ import {
   SESSION_KEY,
 } from "./sync-burndown-reporter-harness.js";
 
-/** A session lane that completed work since the previous sample. */
 function stallLane(overrides: Partial<SyncLaneBurndown>): SyncLaneBurndown {
   return burndownLane({ workCompletedSincePrevious: 5, ...overrides });
 }
 
 describe("detectCursorStall — ISS-10429: cleared rows count only while the cursor boundary moves", () => {
-  // The steady drain: depth flat at 120, cursor value unchanged, 40 rows
-  // deleted in the window. The table's oldest row moved forward in every case
-  // below, so the verdict turns on the boundary alone.
   const previous = stallLane({
     itemsRemaining: 120,
     workCompletedSincePrevious: 0,
@@ -61,8 +48,6 @@ describe("detectCursorStall — ISS-10429: cleared rows count only while the cur
   });
 
   it("still stalls when rows cleared and the table moved but the boundary did not", () => {
-    // The gap: the row holding the watermark has no table row, so the table
-    // minimum moves past it while it stays stuck.
     const current = steadyDrain({
       cursorBoundaryValue: "2026-08-06T10:00:00.000Z",
     });
@@ -77,7 +62,6 @@ describe("detectCursorStall — ISS-10429: cleared rows count only while the cur
   });
 
   it("still stalls when the boundary moved BACKWARDS", () => {
-    // An older row joined the queues; the row that was waiting may still be.
     const current = steadyDrain({
       cursorBoundaryValue: "2026-08-06T09:59:00.000Z",
     });
@@ -184,8 +168,6 @@ describe("detectCursorStall — ISS-10429: cleared rows count only while the cur
   });
 
   it("treats a queue that emptied as progress, and an already-empty one as not", () => {
-    // N → 0 reaches `false` through the shrinking-queue check. With nothing
-    // owed there is no boundary, so 0 → 0 cannot suppress on the count alone.
     const empty = {
       itemsRemaining: 0,
       oldestPendingSinceIso: null,
@@ -209,10 +191,6 @@ describe("detectCursorStall — ISS-10429: cleared rows count only while the cur
 
 describe("SyncBurndownReporter — ISS-10429: the session lane's cursor boundary", () => {
   it("ISS-10429: stays silent while the cursor boundary moves, then alerts when it sticks", async () => {
-    // Same flat depth and parked cursor as above. The table's oldest row moves
-    // forward on every sample; only the in-memory boundary decides. It moves
-    // between the first two samples, then stops while the table keeps moving,
-    // which is a stuck row with no table row (a lost enqueue write).
     let boundary: SessionCursorBoundary | null = {
       sourceKey: SESSION_KEY,
       value: "2026-08-06T10:00:00.000Z",
@@ -264,7 +242,6 @@ describe("SyncBurndownReporter — ISS-10429: the session lane's cursor boundary
     const B1 = "2026-08-06T10:01:00.000Z";
     const OLDER = "2026-08-06T09:59:00.000Z";
 
-    /** One pass per boundary value: 40 rows cleared, depth and cursor flat. */
     async function alertsAfter(boundaries: string[]): Promise<number> {
       let boundary: SessionCursorBoundary | null = null;
       const harness = buildHarness({
@@ -288,15 +265,10 @@ describe("SyncBurndownReporter — ISS-10429: the session lane's cursor boundary
     }
 
     it("pages again when a DIFFERENT row sticks after the paged one left", async () => {
-      // B0 sticks and pages; the boundary passes it (the paged row left);
-      // then B1 sticks. That is a new stuck row and must page.
       assert.equal(await alertsAfter([B0, B0, B1, B1]), 2);
     });
 
     it("does not re-page when the boundary only returns to the paged row", async () => {
-      // B0 sticks and pages; an older row joins (the boundary drops); it drains
-      // and the boundary returns to B0 and sticks there. B0 may never have
-      // left, so this is the same episode.
       assert.equal(await alertsAfter([B0, B0, OLDER, B0, B0]), 1);
     });
 
@@ -340,8 +312,6 @@ describe("SyncBurndownReporter — ISS-10429: the session lane's cursor boundary
   });
 
   it("ISS-10429: ignores a boundary read under another identity", async () => {
-    // The boundary moves, but it belongs to a different source key from the
-    // one this sample counted, so it is unknown and cannot suppress.
     let boundary: SessionCursorBoundary | null = {
       sourceKey: "agent_sessions:ct-other",
       value: "2026-08-06T10:00:00.000Z",
@@ -381,8 +351,6 @@ describe("SyncBurndownReporter — ISS-10429: the session lane's cursor boundary
 
 describe("createDesktopSyncLanes — ISS-10429: the reporter reads the session service's boundary", () => {
   it("publishes the boundary the composed session service names", async () => {
-    // `SESSION_KEY` is `agent_sessions:ct-1`, the key this composition derives
-    // for compute target `ct-1`.
     const source = {
       readSyncBurndown: () => Promise.resolve(emptySample()),
     } as unknown as AgentSessionSyncSource;

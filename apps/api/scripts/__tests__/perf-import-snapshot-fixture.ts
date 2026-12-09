@@ -1,14 +1,3 @@
-/**
- * The SQLite snapshot fixture the ISS-5288 import tests are driven from.
- *
- * A real on-disk database built with the desktop schema's own PHYSICAL column
- * names, because the mapping's whole job is to agree with those names — a
- * hand-shaped object fixture would agree with itself and prove nothing. Kept out
- * of the test file so the suite reads as assertions rather than DDL, and so a
- * future integration suite can seed an identical snapshot.
- *
- * Not a `*.test.ts`, so the runner never collects it as a suite.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,11 +12,6 @@ import {
   readSnapshotSessionIds,
 } from "../perf-import-desktop-snapshot-reads";
 
-/**
- * The desktop tables this importer reads, with the PHYSICAL column names from
- * `apps/desktop/prisma/schema.prisma`. A drift here is exactly the failure the
- * mapping tests exist to catch, so the DDL is spelled out rather than derived.
- */
 export const SNAPSHOT_DDL = [
   `CREATE TABLE sessions (
      id TEXT PRIMARY KEY, name TEXT, status TEXT NOT NULL, cwd TEXT, model TEXT,
@@ -95,7 +79,6 @@ export type SessionSeed = {
   status?: string;
 };
 
-/** Build a real snapshot database on disk and hand its path to `run`. */
 export async function withSnapshot<T>(
   seed: (db: DatabaseSync) => void,
   run: (path: string) => Promise<T> | T
@@ -144,7 +127,6 @@ export function insertSession(db: DatabaseSync, seed: SessionSeed): void {
   );
 }
 
-/** A fully-populated session: every related table carries a row. */
 export function seedRichSession(db: DatabaseSync, id: string): void {
   insertSession(db, { id });
   db.prepare(
@@ -276,11 +258,6 @@ export function seedRichSession(db: DatabaseSync, id: string): void {
   );
 }
 
-/**
- * Map every session in a snapshot, returning the payload objects and the skip
- * tally — the reads + mapping pair exactly as `importSnapshot` drives it, so a
- * caller asserts against the production path rather than the mapper alone.
- */
 export function mapSnapshot(path: string): {
   sessions: Record<string, unknown>[];
   skips: SkipTally;

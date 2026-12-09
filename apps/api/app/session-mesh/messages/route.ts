@@ -1,5 +1,8 @@
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
+import { Status } from "@repo/api/src/types/result";
 import {
+  SESSION_MESH_PUBLISH_KEY_REUSED_CODE,
+  SESSION_MESH_PUBLISH_KEY_REUSED_MESSAGE,
   SessionMeshForbiddenCode,
   sessionMeshPublishValidator,
 } from "@repo/api/src/types/session-mesh";
@@ -9,6 +12,7 @@ import {
 } from "@/lib/operation-receipts/operation-receipt-recorder";
 import {
   badRequestResponse,
+  conflictResponse,
   errorResponse,
   forbiddenResponse,
   notFoundResponse,
@@ -40,6 +44,11 @@ export const POST = withSessionMeshAuth(
           recordSessionMeshWrite(receipts)
         );
         if (!result.ok) {
+          if (result.error === Status.Conflict) {
+            return conflictResponse(SESSION_MESH_PUBLISH_KEY_REUSED_MESSAGE, {
+              code: SESSION_MESH_PUBLISH_KEY_REUSED_CODE,
+            });
+          }
           return forbiddenResponse({
             code: SessionMeshForbiddenCode.PublishForbidden,
           });

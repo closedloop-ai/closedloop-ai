@@ -44,8 +44,6 @@ describe("list-users tool registration", () => {
     expect(registeredName).toBe("list-users");
   });
 
-  // Users have no slug form, so a caller told otherwise would keep passing
-  // slugs to assigneeId and getting opaque server errors.
   it("says users are addressable by UUID only", () => {
     expect(registeredConfig.description).toContain("UUID only");
   });
@@ -76,16 +74,11 @@ describe("list-users tool registration", () => {
   });
 
   it("rejects a fractional offset", () => {
-    // A fractional offset would slice the array at a non-integer index and
-    // report fractional pagination metadata back to the caller.
     expect(firstIssue(registeredConfig.inputSchema.offset, 0.5)?.code).toBe(
       "invalid_type"
     );
   });
 
-  // Asserted against the whole registered object, not the handler: the handler
-  // never applies inputSchema, so a default-paging test alone stays green with
-  // `.optional()` deleted while every real no-argument call fails validation.
   it("accepts a call that supplies neither limit nor offset", () => {
     expect(registeredSchema.safeParse({}).success).toBe(true);
   });
@@ -97,9 +90,6 @@ describe("list-users MCP tool", () => {
   });
 
   it("reads GET /users with no query params even when paging is requested", async () => {
-    // The endpoint takes no paging params; buildPaginatedPayload slices
-    // client-side. Asserting a request shape here would pin one that the
-    // production call never sends.
     apiClient.get.mockResolvedValue([userRow()]);
 
     await handler({ limit: 5, offset: 2 });
@@ -109,8 +99,6 @@ describe("list-users MCP tool", () => {
   });
 
   it("shapes each user down to the fields a caller assigns by", async () => {
-    // Fed fields the tool omits on purpose: against a bare row this assertion
-    // stays green with the shaper replaced by a raw passthrough.
     apiClient.get.mockResolvedValue([
       userRow({
         avatarUrl: "https://img.example/avatar.png",

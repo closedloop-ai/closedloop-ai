@@ -1,26 +1,3 @@
-/**
- * ISS-7265 — DB ROUND-TRIP for the tiling-strip signal.
- *
- * The desktop's bounded old-server fallback ships a session WITHOUT its
- * activity-segment tiling so the rest of it can sync. It omits the key, and a
- * session that simply has no tiling omits the same key, so the two arrived as
- * the same bytes and the server took the same no-op for both — the strip was
- * undetectable by construction. PR #5456 stamped `activitySegmentRowsStripped`
- * on the wire; this closes the other half by proving the cloud actually records
- * it, and records the ABSENCE of it just as faithfully.
- *
- * Every case here has a sibling it must be distinguishable from, because the
- * defect is precisely that they were not:
- *   - a stripped payload persists TRUE, a tiling-carrying one persists FALSE;
- *   - a payload from a desktop that does not report leaves the column NULL,
- *     which is a third state and not a quiet `false`;
- *   - a later chunk that reports nothing does not clear a recorded strip, and a
- *     tiling that later arrives in full does.
- *
- * Both skew directions are covered: a NEW desktop's flag reaching this server
- * (the cases below), and an OLD desktop's flagless payload leaving the column
- * untouched rather than being read as a negative claim.
- */
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -79,12 +56,6 @@ function tilingRow() {
   };
 }
 
-/**
- * A tiling the persistence sanity validator rejects for OVERLAP. Each row is
- * individually well-formed, so this passes the wire schema and is turned away
- * later, by `validateActivityTiling` — which is the reachable shape that matters
- * here: rows on the wire, nothing persisted.
- */
 function overlappingTiling() {
   return [
     { ...tilingRow(), startMs: 0, endMs: 1000 },
@@ -92,11 +63,6 @@ function overlappingTiling() {
   ];
 }
 
-/**
- * One ingest-shaped session payload. `activitySegmentRows` and
- * `activitySegmentRowsStripped` are spread only when the caller supplies them,
- * so an "old desktop" payload really OMITS the keys rather than sending nulls.
- */
 function sessionPayload(
   args: {
     activitySegmentRows?: ReturnType<typeof tilingRow>[];
@@ -126,11 +92,6 @@ function sessionPayload(
   };
 }
 
-/**
- * Validate one payload through the REAL cloud ingress contract, then ingest it.
- * Returns the parse reason on a contract failure (null on success) so the test
- * body owns the assertion (biome's noMisplacedAssertion forbids asserting here).
- */
 async function ingestOnePayload(
   ctx: Ctx,
   session: ReturnType<typeof sessionPayload>
@@ -156,7 +117,6 @@ async function ingestOnePayload(
   return null;
 }
 
-/** The persisted three-valued strip column: true, false, or null. */
 function readBackStrip(ctx: Ctx): Promise<boolean | null> {
   return withDb((db) =>
     db.sessionDetail
@@ -196,10 +156,6 @@ describeIfDb("ISS-7265: the cloud records a stripped activity tiling", () => {
   });
 
   it("leaves NULL for a first payload that carried its tiling", async () => {
-    // THE SIBLING of the case above, and the reason the column is worth having:
-    // before it, these two payloads produced identical stored state. NULL, not
-    // `false`, because nothing was ever stripped — the column records a strip
-    // and its repair, not a per-sync "tiling is fine" heartbeat.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const ctx = await newCtx();
 
@@ -214,10 +170,6 @@ describeIfDb("ISS-7265: the cloud records a stripped activity tiling", () => {
   });
 
   it("does NOT clear the strip when the arriving tiling is rejected", async () => {
-    // The distinction the clear now turns on: these rows are on the wire but
-    // fail sanity validation, so `persistSessionActivitySegments` writes none of
-    // them. Reading wire-presence as arrival would reset a real strip on a
-    // payload whose tiling the receiver threw away.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const ctx = await newCtx();
 
@@ -236,9 +188,6 @@ describeIfDb("ISS-7265: the cloud records a stripped activity tiling", () => {
   });
 
   it("leaves NULL for an old desktop that does not report at all", async () => {
-    // Old desktop -> new server skew. Absent must stay a third state: reading it
-    // as `false` would put a confident "this session's tiling is intact" on
-    // every row synced by a build that has no opinion on the question.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const ctx = await newCtx();
 
@@ -248,9 +197,6 @@ describeIfDb("ISS-7265: the cloud records a stripped activity tiling", () => {
   });
 
   it("does not let a later flagless payload clear a recorded strip", async () => {
-    // The fallback splits a stripped session across chunks, and an events-only
-    // chunk reports neither the flag nor any rows. Clearing on that would erase
-    // the strip its own first part recorded.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const ctx = await newCtx();
 
@@ -264,11 +210,6 @@ describeIfDb("ISS-7265: the cloud records a stripped activity tiling", () => {
   });
 
   it("does not let a STALE payload overwrite the recorded strip", async () => {
-    // The column is a session-level derived fact, so it rides the same watermark
-    // that guards `endsWithError`. A delayed retry of an older batch — or a
-    // stale chunk of an abandoned sequence whose `(dataRevision, total)` collides
-    // with the live one — must not win the column by arrival order. Ungated,
-    // this payload's rows would clear a real strip.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const ctx = await newCtx();
 
@@ -290,9 +231,6 @@ describeIfDb("ISS-7265: the cloud records a stripped activity tiling", () => {
   });
 
   it("clears the strip once the tiling actually arrives", async () => {
-    // The paired positive for the case above: the latch is not permanent. A
-    // resync that carries the tiling is positive evidence and must clear it, or
-    // the row would claim a loss that has since been repaired.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const ctx = await newCtx();
 

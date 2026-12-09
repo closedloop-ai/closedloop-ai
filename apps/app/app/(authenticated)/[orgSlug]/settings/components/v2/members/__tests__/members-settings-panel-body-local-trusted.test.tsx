@@ -7,12 +7,9 @@ const api = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("@repo/auth/client", () => ({
   OrganizationProfile: () => null,
   useAuth: () => ({ userId: null }),
-  // What the local-trusted hooks answer: no Clerk organization (ISS-12054).
   useOrganization: () => ({ isLoaded: true, organization: null }),
 }));
 
-// The roster hook, the identity provider and the panel's error boundary are
-// the real ones; only the HTTP client is stubbed.
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
   useApiClient: () => api,
 }));
@@ -30,13 +27,6 @@ import {
 import { LocalTrustedIdentityProvider } from "@repo/auth/local-trusted-client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MembersSettingsPanelBody } from "../members-settings-panel-body";
-
-/**
- * ISS-12135 bug 8: Settings > Members on a `pnpm vibe up` stack listed nobody
- * ("No workspace selected"), because that stack has no Clerk and the panel's
- * body is Clerk's embed. It now lists the seeded roster from the API, with the
- * owner and the signed-in admin marked.
- */
 
 const DEFAULT_IDENTITY: LocalTrustedIdentity = {
   orgId: LOCAL_TRUSTED_ORG_ID,

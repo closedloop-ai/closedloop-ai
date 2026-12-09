@@ -1,21 +1,3 @@
-/**
- * @file invocation-sync-validation-redrive.test.ts
- * @description ISS-6909: the one-shot re-drive of delivery rows ISS-6883's
- * pre-fix ingest dead-lettered with `validation_failed`.
- *
- * The load-bearing case is NOT "the row was re-driven" — a naive re-admission
- * that flips the dead-lettered row back to `pending` in place passes that, and
- * recovers nothing. `session_missing` is budgeted by ROW AGE from `created_at`,
- * so a stranded row is by definition already past its horizon: re-pended in
- * place it is instantly `Outlived` and terminalizes on its first ack. The test
- * that decides this ticket therefore evaluates the horizon of the row the lane
- * will actually send, at the instant it is re-admitted.
- *
- * Real SQLite throughout, for the reason the sibling promotion suite gives: the
- * decision is unit-testable, the ROW is not — and every claim here is about what
- * a persisted row carries after a real promotion transaction.
- */
-
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { AgentComponentInvocationSyncRejectReason } from "@repo/api/src/types/agent-component-invocation";
@@ -46,10 +28,8 @@ import {
   skillSession,
 } from "./helpers/invocation-sync-fixtures.js";
 
-/** The attempt count ISS-6883's defect burned before the row was parked. */
 const EXHAUSTED_ATTEMPTS = 5;
 
-/** The tally line `prepareInvocationSyncTarget` emits for this pass (ISS-9626). */
 const REDRIVE_TALLY = /invocation sync validation re-drive \(ISS-6909\)/;
 
 type DeliveryRow = {
@@ -87,15 +67,6 @@ function readAllCreatedAt(
   );
 }
 
-/**
- * Park every delivery row of `sessionId` exactly as the lane parks one, then AGE
- * it past the `session_missing` horizon.
- *
- * The ageing is a SEED — it reproduces the stranded row this ticket exists for,
- * a row that has been sitting since long before the ingest was fixed. It is
- * written relative to the real clock so the row is genuinely beyond the horizon
- * at the moment the re-drive runs, whatever day the suite runs on.
- */
 async function strandSession(
   db: Db,
   sourceKey: string,
@@ -140,11 +111,6 @@ async function strandSession(
   return strandedCreatedAt;
 }
 
-/**
- * Give `sessionId`'s generation a sibling part parked for a DIFFERENT cause —
- * the realistic mixed shape, seeded by copying the row the fixture already
- * produced. A session carrying one of these is declined rather than re-driven.
- */
 function addSiblingPartWithCause(
   db: Db,
   sourceKey: string,
@@ -171,16 +137,6 @@ function addSiblingPartWithCause(
   );
 }
 
-/**
- * Clear the one-shot sentinel, modelling a store that upgraded INTO this build
- * with rows already stranded.
- *
- * The suite has to materialize its delivery rows through a real promotion, and
- * that same promotion is what runs the re-drive — so without this the pass would
- * always have fired on an empty store before the fixture could strand anything.
- * On a real install the ordering is the other way round: the stranded rows are
- * already on disk when the upgraded build first prepares.
- */
 async function resetRedriveSentinel(db: Db): Promise<void> {
   await db.prisma.write((client) =>
     client.$executeRawUnsafe(
@@ -272,11 +228,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
     }
   });
 
-  // THE case. A re-driven row that keeps the stranded row's `created_at` is
-  // `Outlived` the moment it is re-admitted, so the very next ack terminalizes
-  // it again and the whole pass recovers nothing. Both classifications are taken
-  // at ONE instant — the moment of re-admission — so the assertion is about the
-  // rows and not about how long the test took to run.
   test("the re-driven row is INSIDE the session_missing horizon at the instant it is re-admitted", async () => {
     const dir = await makeInvocationSyncDir("aci-redrive-clock-");
     const db = await openDb(dir);
@@ -304,8 +255,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
       );
       await resetRedriveSentinel(db);
 
-      // The instant recovery begins, captured OUTSIDE the rows so neither
-      // classification below can be derived from the row it is judging.
       const recoveryStartedAtMs = Date.now();
       await prepare(target, AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY, 10);
 
@@ -320,8 +269,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
         );
         assert.equal(row.last_error, null);
       }
-      // Setup sanity, true under every implementation: the row this ticket is
-      // about had already spent its whole horizon when recovery began.
       assert.equal(
         classifySessionMissingRetryHorizon(
           strandedCreatedAt,
@@ -330,8 +277,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
         SessionMissingRetryHorizon.Outlived
       );
       for (const row of rows) {
-        // THE assertion. A re-admission that keeps the stranded `created_at`
-        // reads `outlived` here and dead-letters again on its first ack.
         assert.equal(
           classifySessionMissingRetryHorizon(
             row.created_at,
@@ -346,7 +291,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
           "the replacement is derived from the template, not the parked row"
         );
       }
-      // And it is genuinely back on the wire, not merely re-shaped in the store.
       const ready = await load(target, new Date().toISOString(), 10);
       assert.deepEqual(
         ready.map((entry) => entry.part.externalSessionId),
@@ -358,12 +302,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
     }
   });
 
-  // The pass is a SWEEP, and every other case here has exactly one candidate —
-  // which is a count of 1 whether the fold walked its whole population or
-  // stopped at the first entry it found. Two sessions across two delivery
-  // queues (two compute targets sharing one store) is what makes "all of them"
-  // separable from "the first one", and it exercises the per-source-key map the
-  // apply step iterates.
   test("every qualifying session is re-driven, across delivery queues", async () => {
     const dir = await makeInvocationSyncDir("aci-redrive-many-");
     const db = await openDb(dir);
@@ -406,8 +344,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
         await prepare(target, AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY, 10);
       }
 
-      // The count alone cannot tell a dropped candidate from a processed one,
-      // so every identity is checked on its own row.
       for (const [target, sessionId] of stranded) {
         const rows = await readDeliveryRows(db, target, sessionId);
         assert.ok(rows.length > 0, `${target}/${sessionId} lost its rows`);
@@ -425,11 +361,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
     }
   });
 
-  // The pass runs inside the lane's single write transaction, so it is paged:
-  // ISS-6883 was a systemic ingest defect and the stranded population is not
-  // guaranteed small. Paging is only worth having if the cursor actually
-  // RESUMES — a cursor that failed to advance would hand back the same page
-  // forever, and one that jumped would strand the tail silently.
   test("the pass pages over a population larger than one page, then completes", async () => {
     const dir = await makeInvocationSyncDir("aci-redrive-page-");
     const db = await openDb(dir);
@@ -465,8 +396,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
         REDRIVE_SESSION_PAGE,
         "one pass takes at most a page"
       );
-      // Nothing has retired these rows, so a cursor that did not advance would
-      // hand back the identical page here.
       const secondPage = await redriveValidationFailedInvocationParts(
         db.prisma
       );
@@ -486,9 +415,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
     }
   });
 
-  // `created_at` is the evidence of how long a row has been trying, and the only
-  // input to the `session_missing` budget. The re-drive earns its clock from the
-  // clone, so it must not touch a single stored timestamp itself.
   test("the re-drive pass rewrites no created_at", async () => {
     const dir = await makeInvocationSyncDir("aci-redrive-createdat-");
     const db = await openDb(dir);
@@ -512,8 +438,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
 
       const before = await readAllCreatedAt(db);
       assert.ok(before.length > 0);
-      // The pass ALONE — no promotion after it, so nothing but this code has
-      // written to the table between the two reads.
       const result = await redriveValidationFailedInvocationParts(db.prisma);
       assert.deepEqual(result, {
         redrivenSessions: 1,
@@ -530,9 +454,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
     }
   });
 
-  // One-shot means one shot. Without the sentinel this pass would clear a
-  // per-session cursor on every prepare, re-materializing sessions forever and
-  // resetting the bounded budget invariant 5 requires to stay reachable.
   test("a second run does not re-drive a newly dead-lettered validation_failed row", async () => {
     const dir = await makeInvocationSyncDir("aci-redrive-once-");
     const db = await openDb(dir);
@@ -560,9 +481,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
       );
       await prepare(target, AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY, 10);
 
-      // A row parked AFTER the pass ran is the sharp case: it is exactly what
-      // the selection would pick up, so anything green here is green because the
-      // sentinel held and not because there was nothing to find.
       const strandedAgain = await strandSession(
         db,
         target,
@@ -592,12 +510,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
     }
   });
 
-  // Everything ISS-6909 does NOT authorize. Promotion re-materializes a session
-  // WHOLE, so a session that also carries another terminal cause would have that
-  // cause re-driven as a side effect — which is ISS-5855's undecided general
-  // recovery, not this ticket. Both shapes are covered: a session with no
-  // `validation_failed` at all (never a candidate) and a MIXED one (a candidate
-  // that is deliberately declined).
   test("rows dead-lettered for another cause are left alone", async () => {
     const dir = await makeInvocationSyncDir("aci-redrive-other-");
     const db = await openDb(dir);
@@ -669,11 +581,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
     }
   });
 
-  // ISS-9626: the pass returns a tally the production caller used to discard, so
-  // a declined mixed-cause session — the pass's own statement that it left
-  // recoverable rows parked — was observable only from a test holding the return
-  // value. Driven through `prepareInvocationSyncTarget` rather than the pass, so
-  // dropping the tally or the `log` argument again fails here.
   test("the promotion step reports the re-drive tally on the diagnostic sink", async () => {
     const dir = await makeInvocationSyncDir("aci-redrive-count-");
     const logged: string[] = [];
@@ -689,18 +596,11 @@ describe("ISS-6909 validation_failed re-drive", () => {
       const prepare = db.syncSource.prepareInvocationSyncTarget;
       assert.ok(prepare);
       await prepare(target, AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY, 10);
-      // The materializing prepare ran the pass against a store with nothing
-      // stranded. A tally line here would mean the report fires on every tick
-      // rather than on an actual re-drive.
       assert.deepEqual(
         logged.filter((m) => REDRIVE_TALLY.test(m)),
         []
       );
 
-      // Each half of the report's `||` is exercised ALONE. A run where both
-      // counts are nonzero cannot tell the guard from an `&&`, so a re-driven
-      // population with nothing declined comes first, and a declined population
-      // with nothing re-driven second.
       await strandSession(
         db,
         target,
@@ -718,8 +618,6 @@ describe("ISS-6909 validation_failed re-drive", () => {
         "a re-drive with nothing declined still reports"
       );
 
-      // `session-count-ok` is pending again after that pass, so it is no longer
-      // a candidate and this run's only finding is the declined one.
       await strandSession(
         db,
         target,

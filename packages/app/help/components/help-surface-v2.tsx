@@ -21,18 +21,6 @@ import {
 import type { HelpSurfaceV2Props } from "./help-surface-v2-props";
 import { ViewOnlineAction } from "./help-view-online-action";
 
-/**
- * Master Help, complete (ISS-10005, PRD-730 `wave-fs-3-desktop-to-web`).
- *
- * Owns the navigation, the two-pane layout, search within the docs, the
- * loading / unavailable / not-found / malformed ladder and its own action
- * feedback. The host owns the TRANSPORT: on desktop, read-only IPC over a docs
- * snapshot shipped inside the app — the OS/local-runtime bridge PRD-730 leaves
- * with the shell. No docs index is declared here; the host loads PRD-555's.
- *
- * Closed by default behind ONE PostHog key, read once at each host's mount site.
- * This surface does not know that gate exists.
- */
 export function HelpSurfaceV2({
   corpusCopy,
   source,
@@ -70,9 +58,6 @@ export function HelpSurfaceV2({
     );
   }
 
-  // AC2: the tree is READ, never believed. What was refused travels with what
-  // survived — a tree shortened by a refusal is `Partial`, and rendering it as
-  // `Ready` tells the reader the docs do not cover what they cannot find.
   const nav = readNavGroups(source.navGroups);
 
   return (
@@ -138,9 +123,6 @@ function HelpSurfaceReaderPane({
   if (page.kind === "idle") {
     return null;
   }
-  // AC2: `renderBody ?? body` reaches the markdown pipeline directly — a
-  // non-nullish non-string throws there, and a nullish one draws a blank page
-  // that reads as "this doc is empty".
   const readable = readReaderPage(page.page);
   if (readable === null) {
     return <HelpReaderMalformed docsSiteUrl={docsSiteUrl} />;
@@ -156,10 +138,6 @@ function HelpSurfaceReaderPane({
   );
 }
 
-/**
- * No snapshot in this build. Exported because both flag branches render it, and
- * two copies of a sentence is how the branches start telling different stories.
- */
 export function HelpBundleUnavailable({
   detail,
   docsSiteUrl,

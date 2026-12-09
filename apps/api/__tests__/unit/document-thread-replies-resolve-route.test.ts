@@ -1,8 +1,15 @@
+import {
+  GitHubCommentThreadKind,
+  PullRequestCommentLane,
+  PullRequestCommentLaneStatus,
+} from "@repo/database/generated/enums";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// --- Mocks (must come before imports) ---
-
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  GitHubCommentThreadKind,
+  PullRequestCommentLane,
+  PullRequestCommentLaneStatus,
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   Prisma: { JsonNull: "DbNull" },
 }));
@@ -28,19 +35,22 @@ vi.mock("@/app/documents/document-service", () => ({
   },
 }));
 
-vi.mock("@/app/comments/service", () => ({
-  commentsService: {
-    replyToDocumentThread: vi.fn(),
-    resolveDocumentThread: vi.fn(),
-    reopenDocumentThreadAsAuthor: vi.fn(),
-  },
-}));
-
-// --- Imports (after mocks) ---
+vi.mock(
+  "@/app/comments/service/legacy-document-thread-adapter",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    documentThreadAdapter: {
+      replyToThread: vi.fn(),
+      resolveThread: vi.fn(),
+      reopenThread: vi.fn(),
+    },
+  })
+);
 
 import { ThreadStatus } from "@repo/api/src/types/comment";
-import { Status } from "@repo/api/src/types/result";
-import { commentsService } from "@/app/comments/service";
+import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
+import { Result } from "@repo/api/src/types/result";
+import { documentThreadAdapter } from "@/app/comments/service/legacy-document-thread-adapter";
 import { POST as REPLY_POST } from "@/app/documents/[id]/threads/[threadId]/replies/route";
 import { POST as RESOLVE_POST } from "@/app/documents/[id]/threads/[threadId]/resolve/route";
 import { POST as UNRESOLVE_POST } from "@/app/documents/[id]/threads/[threadId]/unresolve/route";
@@ -84,10 +94,9 @@ describe("POST /documents/:id/threads/:threadId/replies", () => {
 
   it("creates a reply for anyone with view access and returns threadId/commentId", async () => {
     stubResolvableArtifact();
-    vi.mocked(commentsService.replyToDocumentThread).mockResolvedValue({
-      ok: true,
-      value: { threadId: "th_1", commentId: "cm_reply" },
-    });
+    vi.mocked(documentThreadAdapter.replyToThread).mockResolvedValue(
+      Result.ok({ threadId: "th_1", commentId: "cm_reply" })
+    );
 
     const response = await REPLY_POST(
       replyRequest({ body: "A reply" }),
@@ -100,14 +109,14 @@ describe("POST /documents/:id/threads/:threadId/replies", () => {
       success: true,
       data: { threadId: "th_1", commentId: "cm_reply" },
     });
-    expect(commentsService.replyToDocumentThread).toHaveBeenCalledWith(
-      "org-1",
-      "artifact-uuid",
-      "th_1",
-      "user-1",
-      "A reply",
-      undefined
-    );
+    expect(
+      vi.mocked(documentThreadAdapter.replyToThread).mock.calls[0]?.[0]
+    ).toEqual({
+      viewer: { organizationId: "org-1", userId: "user-1" },
+      artifactId: "artifact-uuid",
+      threadId: "th_1",
+      body: "A reply",
+    });
   });
 
   it("returns 404 when the document does not resolve in the caller's org", async () => {
@@ -119,15 +128,14 @@ describe("POST /documents/:id/threads/:threadId/replies", () => {
     );
 
     expect(response.status).toBe(404);
-    expect(commentsService.replyToDocumentThread).not.toHaveBeenCalled();
+    expect(documentThreadAdapter.replyToThread).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the thread is not on this document (cross-doc/cross-org)", async () => {
     stubResolvableArtifact();
-    vi.mocked(commentsService.replyToDocumentThread).mockResolvedValue({
-      ok: false,
-      error: Status.NotFound,
-    });
+    vi.mocked(documentThreadAdapter.replyToThread).mockResolvedValue(
+      Result.err(CommentErrorCode.NotFound)
+    );
 
     const response = await REPLY_POST(
       replyRequest({ body: "A reply" }),
@@ -143,7 +151,7 @@ describe("POST /documents/:id/threads/:threadId/replies", () => {
     const response = await REPLY_POST(replyRequest({ body: "" }), makeParams());
 
     expect(response.status).toBe(400);
-    expect(commentsService.replyToDocumentThread).not.toHaveBeenCalled();
+    expect(documentThreadAdapter.replyToThread).not.toHaveBeenCalled();
   });
 });
 
@@ -152,12 +160,11 @@ describe("POST /documents/:id/threads/:threadId/resolve (participant-resolve)", 
     vi.clearAllMocks();
   });
 
-  it("resolves when the service permits the caller (author or participant)", async () => {
+  it("resolves when the adapter permits the caller (author or participant)", async () => {
     stubResolvableArtifact();
-    vi.mocked(commentsService.resolveDocumentThread).mockResolvedValue({
-      ok: true,
-      value: { status: ThreadStatus.Resolved },
-    });
+    vi.mocked(documentThreadAdapter.resolveThread).mockResolvedValue(
+      Result.ok({ status: ThreadStatus.Resolved })
+    );
 
     const response = await RESOLVE_POST(emptyRequest(), makeParams());
     const json = await response.json();
@@ -167,22 +174,20 @@ describe("POST /documents/:id/threads/:threadId/resolve (participant-resolve)", 
       success: true,
       data: { status: ThreadStatus.Resolved },
     });
-    expect(commentsService.resolveDocumentThread).toHaveBeenCalledWith(
-      "org-1",
-      "artifact-uuid",
-      "th_1",
-      "user-1",
-      expect.any(Date),
-      undefined
-    );
+    expect(
+      vi.mocked(documentThreadAdapter.resolveThread).mock.calls[0]?.[0]
+    ).toEqual({
+      viewer: { organizationId: "org-1", userId: "user-1" },
+      artifactId: "artifact-uuid",
+      threadId: "th_1",
+    });
   });
 
-  it("returns 403 when the service forbids the caller (non-participant)", async () => {
+  it("returns 403 when the adapter forbids the caller (non-participant)", async () => {
     stubResolvableArtifact();
-    vi.mocked(commentsService.resolveDocumentThread).mockResolvedValue({
-      ok: false,
-      error: Status.Forbidden,
-    });
+    vi.mocked(documentThreadAdapter.resolveThread).mockResolvedValue(
+      Result.err(CommentErrorCode.CapabilityDenied)
+    );
 
     const response = await RESOLVE_POST(emptyRequest(), makeParams());
     const json = await response.json();
@@ -193,10 +198,9 @@ describe("POST /documents/:id/threads/:threadId/resolve (participant-resolve)", 
 
   it("returns 404 when the thread is not on this document", async () => {
     stubResolvableArtifact();
-    vi.mocked(commentsService.resolveDocumentThread).mockResolvedValue({
-      ok: false,
-      error: Status.NotFound,
-    });
+    vi.mocked(documentThreadAdapter.resolveThread).mockResolvedValue(
+      Result.err(CommentErrorCode.NotFound)
+    );
 
     const response = await RESOLVE_POST(emptyRequest(), makeParams());
 
@@ -204,17 +208,16 @@ describe("POST /documents/:id/threads/:threadId/resolve (participant-resolve)", 
   });
 });
 
-describe("POST /documents/:id/threads/:threadId/unresolve (author-only reopen)", () => {
+describe("POST /documents/:id/threads/:threadId/unresolve", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   it("reopens when the caller is the thread author", async () => {
     stubResolvableArtifact();
-    vi.mocked(commentsService.reopenDocumentThreadAsAuthor).mockResolvedValue({
-      ok: true,
-      value: { status: ThreadStatus.Open },
-    });
+    vi.mocked(documentThreadAdapter.reopenThread).mockResolvedValue(
+      Result.ok({ status: ThreadStatus.Open })
+    );
 
     const response = await UNRESOLVE_POST(emptyRequest(), makeParams());
     const json = await response.json();
@@ -224,21 +227,20 @@ describe("POST /documents/:id/threads/:threadId/unresolve (author-only reopen)",
       success: true,
       data: { status: ThreadStatus.Open },
     });
-    expect(commentsService.reopenDocumentThreadAsAuthor).toHaveBeenCalledWith(
-      "org-1",
-      "artifact-uuid",
-      "th_1",
-      "user-1",
-      undefined
-    );
+    expect(
+      vi.mocked(documentThreadAdapter.reopenThread).mock.calls[0]?.[0]
+    ).toEqual({
+      viewer: { organizationId: "org-1", userId: "user-1" },
+      artifactId: "artifact-uuid",
+      threadId: "th_1",
+    });
   });
 
-  it("returns 403 when a non-author tries to reopen", async () => {
+  it("returns 403 when the adapter denies the reopen capability", async () => {
     stubResolvableArtifact();
-    vi.mocked(commentsService.reopenDocumentThreadAsAuthor).mockResolvedValue({
-      ok: false,
-      error: Status.Forbidden,
-    });
+    vi.mocked(documentThreadAdapter.reopenThread).mockResolvedValue(
+      Result.err(CommentErrorCode.CapabilityDenied)
+    );
 
     const response = await UNRESOLVE_POST(emptyRequest(), makeParams());
 

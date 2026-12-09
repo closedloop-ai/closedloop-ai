@@ -115,10 +115,6 @@ describe("sync burn-down lane classification", () => {
   });
 
   it("never reports an UNMEASURABLE remainder as caught up", () => {
-    // The ISS-5387 review case: a gate-open cursor sweep mid-backfill reported
-    // `null` remaining, `null` collapsed to zero, and the lane landed in
-    // `drained` — which is what let ALL LANES FULLY SYNCED print during a first
-    // backfill. Unknown is not zero.
     const state = classifyLaneDrainState({
       started: true,
       gateOpen: true,
@@ -147,13 +143,6 @@ describe("sync burn-down lane classification", () => {
   });
 
   it("never claims the queue emptied while the resume is blocked, for any settled count", () => {
-    // ISS-9823. The cheap alternative this rejected — having the reporter pass
-    // `itemsRemaining: null` for a blocked session lane — answers correctly for
-    // a clean empty queue and gets the dead-letter row wrong: the dead-letter
-    // check runs BEFORE the null-remainder check, so a device that also gave up
-    // on some sessions would still report `drained_with_dead_letters`, which
-    // claims the queue emptied. Reading the flag ahead of EVERY branch that
-    // makes that claim is what makes the answer uniform.
     const counts: {
       itemsRemaining: number | null;
       deadLetteredCount: number;
@@ -180,13 +169,6 @@ describe("sync burn-down lane classification", () => {
   });
 
   it("keeps a blocked lane with a MEASURED backlog answering draining", () => {
-    // ISS-9823 review: the position of the blocked-resume check is what this
-    // pins, and reading it ahead of this count is the regression. `draining` on
-    // both samples is the whole precondition of `detectNoProgressStall` and of
-    // the reporter's `zeroWorkSamples` tally, so a wedged device still holding
-    // rows must keep reporting `draining` — otherwise the monitored
-    // `sync.durable_cursor.stalled` error that already covers it can never fire
-    // again, and this ticket costs an alert instead of adding one.
     for (const deadLetteredCount of [0, 3]) {
       assert.equal(
         classifyLaneDrainState({
@@ -205,10 +187,6 @@ describe("sync burn-down lane classification", () => {
   });
 
   it("leaves a shut gate answering idle_not_running even with a blocked resume", () => {
-    // The ordering the cases above must not have disturbed: liveness still
-    // decides first, and a lane that has stopped trying reports that it stopped
-    // rather than that its resume is wedged. Without this, moving the new check
-    // one line earlier would go unnoticed.
     assert.equal(
       classifyLaneDrainState({
         started: true,
@@ -224,7 +202,6 @@ describe("sync burn-down lane classification", () => {
   });
 
   it("still reports a fully measured, empty, gate-open lane as drained", () => {
-    // The guard above must not swallow the one state that means caught up.
     assert.equal(
       classifyLaneDrainState({
         started: true,
@@ -249,7 +226,6 @@ describe("sync burn-down bounded-probe honesty", () => {
         itemsRemainingIsLowerBound: true,
       })
     );
-    // A 3,500-session backlog must not read as `items=200`.
     assert.match(line, LOWER_BOUND_ITEMS_RE);
     assert.equal(EXACT_200_ITEMS_RE.test(line), false);
   });
@@ -280,11 +256,6 @@ describe("sync burn-down cursor-stall detection", () => {
   }
 
   it("does NOT cry stall while the lane's own queue is draining", () => {
-    // The session lane holds its watermark at the acked-contiguous prefix
-    // boundary, and during a historical backfill the watermark is already parked
-    // at the corpus maximum (FEA-3473) — which ISS-8041's never-move-backwards
-    // refusal keeps it at. Accepted batches there cannot move it, so a motionless
-    // cursor beside a SHRINKING queue is normal progress, not the ISS-5347 freeze.
     const previous = stallLane({
       itemsRemaining: 400,
       workCompletedSincePrevious: 0,
@@ -303,10 +274,6 @@ describe("sync burn-down cursor-stall detection", () => {
   });
 
   it("cries stall when the cursor is REWRITTEN at the same stale position", () => {
-    // `sqliteAdvanceSyncState` stamps `updated_at` on every call whether or not
-    // the watermark moved, so a fresh write timestamp is evidence of an ATTEMPT,
-    // not of recorded progress. Keying on it would miss a lane re-persisting the
-    // same position forever.
     const previous = stallLane({
       itemsRemaining: 0,
       workCompletedSincePrevious: 0,
@@ -322,10 +289,6 @@ describe("sync burn-down cursor-stall detection", () => {
   });
 
   it("ISS-7401: a cleared-row count ALONE does NOT suppress the stall", () => {
-    // PR #5915 removed a suppression that trusted this count on its own. Under
-    // ISS-10429 the count suppresses only when the cursor boundary moved
-    // forward too, and this fixture names no boundary on either side, so every
-    // count here still stalls.
     const previous = stallLane({
       itemsRemaining: 120,
       workCompletedSincePrevious: 0,
@@ -344,9 +307,6 @@ describe("sync burn-down cursor-stall detection", () => {
   });
 
   it("ISS-7401: a genuine drain still suppresses, on the store-read depth", () => {
-    // The distinction the case above turns on: net depth actually shrinking IS
-    // independent evidence, and still silences the detector. Without this, the
-    // change above could be satisfied by a detector that never suppresses.
     const previous = stallLane({
       itemsRemaining: 120,
       workCompletedSincePrevious: 0,
@@ -409,8 +369,6 @@ describe("sync burn-down all-lanes verdict", () => {
 
 describe("sync burn-down cursor-stall detection", () => {
   it("flags a lane completing work while its durable cursor stands still", () => {
-    // The ISS-5347 shape: uploads keep succeeding, the persisted cursor does not
-    // move, and nothing else in the lane reports a failure.
     const frozen = {
       durableCursorValue: "2026-08-03T20:56:53.196Z",
       durableCursorWrittenAtIso: "2026-08-03T20:57:50.000Z",
@@ -449,8 +407,6 @@ describe("sync burn-down cursor-stall detection", () => {
   });
 
   it("flags a lane doing work that has NEVER persisted a cursor", () => {
-    // `buildComponentCursorPersist(null)` returning undefined: not a frozen
-    // cursor, an absent one — and just as invisible.
     const previous = lane({
       durableCursorValue: null,
       durableCursorWrittenAtIso: null,
@@ -465,9 +421,6 @@ describe("sync burn-down cursor-stall detection", () => {
   });
 
   it("does not flag a lane that keeps no durable cursor by design", () => {
-    // The invocation-parts and transcript lanes hold their durable position
-    // elsewhere. Reading their permanent absence of a `sync_state` row as a
-    // stall would fire on every drain and train operators to ignore the alert.
     const shape = {
       lane: SyncLaneId.TranscriptArchive,
       tracksDurableCursor: false,
@@ -497,10 +450,6 @@ describe("sync burn-down unmeasured inputs", () => {
   };
 
   it("does not cry stall when the pass reported NO work count at all", () => {
-    // `workCompletedSincePrevious: null` is "not measured", not "did work".
-    // Reading an unmeasured pass as activity would fire the stall warning on
-    // every sampler gap — beside a cursor that is legitimately standing still
-    // because nothing happened.
     const previous = lane({
       ...FROZEN_CURSOR,
       workCompletedSincePrevious: null,
@@ -513,9 +462,6 @@ describe("sync burn-down unmeasured inputs", () => {
   });
 
   it("does not read an UNKNOWN queue depth as a drain, so a frozen cursor still cries stall", () => {
-    // `itemsRemaining: null` means the bounded probe could not answer, not that
-    // the queue shrank. Treating unknown as progress would silence the warning
-    // on exactly the mid-backfill passes where the depth probe gives up.
     const previousUnknown = lane({
       ...FROZEN_CURSOR,
       itemsRemaining: null,
@@ -545,9 +491,6 @@ describe("sync burn-down unmeasured inputs", () => {
   });
 
   it("names an ABSENT cursor as none on the stall line", () => {
-    // The `buildComponentCursorPersist(null)` lane: it has never written a
-    // position at all. The line has to say so in words an operator can act on,
-    // not leak the nullish value into the persisted gateway log.
     const line = formatCursorStallLine(
       lane({ durableCursorValue: null, workCompletedSincePrevious: 12 })
     );
@@ -556,15 +499,6 @@ describe("sync burn-down unmeasured inputs", () => {
   });
 });
 
-/**
- * ISS-5973: the no-progress detector — a lane that is RUNNING with a live
- * backlog and completing nothing.
- *
- * The fixture carries the STALLING condition on purpose: a `Draining` lane (which
- * by construction means running, with items still owed) reporting zero completed
- * work, sampled repeatedly. A healthy-queue fixture passes against the unfixed
- * code and proves nothing.
- */
 describe("ISS-5973 no-progress lane stall", () => {
   const draining = (overrides: Partial<SyncLaneBurndown> = {}) =>
     lane({
@@ -610,8 +544,6 @@ describe("ISS-5973 no-progress lane stall", () => {
   });
 
   it("does not fire for a lane that is gated off rather than stalled", () => {
-    // `idle_not_running` is a CLOSED GATE — a different defect with a different
-    // owner. Reporting it here would bury the real no-progress signal in noise.
     assert.equal(
       detectNoProgressStall({
         previous: draining({ state: SyncLaneDrainState.IdleNotRunning }),
@@ -634,10 +566,6 @@ describe("ISS-5973 no-progress lane stall", () => {
   });
 
   it("does not fire when the whole backlog is inside its backoff window", () => {
-    // `protocol_unavailable` defers invocation parts for five minutes and the
-    // reporter samples every minute, so a routine outage clears the three-sample
-    // threshold on its own. Nothing is ELIGIBLE, so completing nothing is the
-    // schedule working — not a lane refusing to work a live queue.
     assert.equal(
       detectNoProgressStall({
         previous: draining({ readyItemsRemaining: 0 }),
@@ -649,8 +577,6 @@ describe("ISS-5973 no-progress lane stall", () => {
   });
 
   it("still fires when the backlog is eligible and simply not being worked", () => {
-    // The measured incident: 2,928 rows with `next_attempt_at` NULL — every one
-    // of them ready — and not a single attempt across two days.
     assert.equal(
       detectNoProgressStall({
         previous: draining({ readyItemsRemaining: 2928 }),
@@ -662,11 +588,6 @@ describe("ISS-5973 no-progress lane stall", () => {
   });
 
   it("treats a shrinking durable byte remainder as progress", () => {
-    // The transcript lane: an archive upload advances `synced_byte_offset` on a
-    // file that is STILL in flight, so the in-flight FILE count — and with it
-    // this lane's `workCompletedSincePrevious` — does not move while megabytes
-    // are landing. Alerting here says "local data is not reaching the cloud"
-    // about the delivery in progress.
     assert.equal(
       detectNoProgressStall({
         previous: draining({
@@ -695,10 +616,6 @@ describe("ISS-5973 no-progress lane stall", () => {
   });
 
   it("still fires when bytes went on the wire but the durable remainder did not move", () => {
-    // Re-send amplification: one growing session uploaded whole, over and over.
-    // Bytes on the WIRE are not progress — nothing was retired — so reading
-    // `bytesSentSincePrevious` instead of the remainder would suppress the exact
-    // failure this detector exists for.
     assert.equal(
       detectNoProgressStall({
         previous: draining({ bytesRemaining: 8_000_000 }),
@@ -739,7 +656,6 @@ describe("ISS-7096 parked-partition visibility", () => {
       formatLaneBurndownLine(lane({ parkedCount: 0 })),
       PARKED_ANY_RE
     );
-    // Absent (an older main process): unknown is not zero, and not printed.
     assert.doesNotMatch(formatLaneBurndownLine(lane({})), PARKED_ANY_RE);
   });
 });
@@ -765,18 +681,11 @@ describe("ISS-7246 withheld visibility", () => {
     const line = formatLaneBurndownLine(
       lane({ itemsRemaining: 2, withheldCount: 3 })
     );
-    // The whole point of the split: a phantom-heavy install stays legible
-    // WITHOUT its phantoms being counted as work anyone is waiting on.
     assert.match(line, ITEMS_TWO_RE);
     assert.match(line, WITHHELD_THREE_RE);
   });
 });
 
-/**
- * ISS-8768: the detector for a lane whose gate is SHUT while the machine is
- * consented to deliver — the case {@link detectNoProgressStall} names as "a
- * different defect with a different owner" and deliberately does not cover.
- */
 describe("detectGatedBacklogStall (ISS-8768)", () => {
   const gated = (overrides: Partial<SyncLaneBurndown> = {}) =>
     lane({

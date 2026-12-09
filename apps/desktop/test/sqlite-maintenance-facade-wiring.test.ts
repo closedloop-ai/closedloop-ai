@@ -1,33 +1,3 @@
-/**
- * @file sqlite-maintenance-facade-wiring.test.ts
- * @description ISS-5400: proves each method on the extracted maintenance facade
- * is bound to its OWN implementation.
- *
- * Why this exists, specifically. Three of the extracted methods share an
- * identical signature and an identical argument list:
- *
- *   propagateAllBranchPrLinks():       Promise<number>
- *   removeUnauthoredBranchPrLinks():   Promise<number>
- *   normalizeStoredTimestampFormats(): Promise<number>
- *
- * (A fourth, remediateMisattributedPrBranches, was removed with the
- * `artifacts.enrichment_state` column its WHERE clause selected on.)
- *
- * They were moved out of `sqlite.ts` as one contiguous block, so a copy/paste
- * TRANSPOSITION between any two of them would compile cleanly (same type) and
- * pass every existing suite (nothing calls them through the facade). The facade's
- * annotated return type guarantees each key is PRESENT; nothing guaranteed each
- * key reached the right function. That is the hole this file closes.
- *
- * The test is behavioral, not structural: it seeds a store in which exactly ONE
- * of the three has work to do, then asserts that method reports the work AND its
- * two same-signature siblings report zero on that same store. A transposition
- * involving the seeded method flips both halves of that assertion.
- *
- * Fixture shape is borrowed from `maintenance-branch-pr-propagation.test.ts`,
- * which owns the propagation gate's own semantics — this file asserts only the
- * WIRING, so it deliberately does not re-test FEA-4377's evidence rules.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { type OpenTestPrisma, openTestPrisma } from "./prisma-test-utils.js";
@@ -42,12 +12,6 @@ const BRANCH_ARTIFACT_ID = "art-branch-1";
 const PR_ARTIFACT_ID = "art-pr-1";
 const SESSION_ID = "authored-session";
 
-/**
- * Seed the ONE scenario `propagateAllBranchPrLinks` acts on: a session whose
- * branch-link carries authoring evidence (relation='created', method='git_push')
- * plus a `pull_requests` row whose head ref is that branch. None of the other
- * two same-signature passes has anything to do on this store.
- */
 async function seedPropagationWork(store: Store): Promise<void> {
   await store.query(
     "INSERT INTO sessions (id, status, updated_at, last_activity_at, data_revision) VALUES ($1, 'active', $2, $2, 1)",
@@ -107,9 +71,6 @@ test("ISS-5400: propagateAllBranchPrLinks is bound to the propagation pass, not 
     await seedPropagationWork(store);
     const facade = maintenanceFacadeFor(prisma);
 
-    // The two siblings run FIRST, on a store seeded only with propagation
-    // work. Each must find nothing. If any of them were transposed onto the
-    // propagation implementation it would consume the work and report 1 here.
     assert.equal(
       await facade.removeUnauthoredBranchPrLinks(),
       0,
@@ -120,11 +81,8 @@ test("ISS-5400: propagateAllBranchPrLinks is bound to the propagation pass, not 
       0,
       "normalizeStoredTimestampFormats acted on propagation-only fixture data"
     );
-    // The link must still be unmade at this point — proving neither of the two
-    // siblings quietly did the propagation pass's job.
     assert.equal(await countSessionPrLinks(store), 0);
 
-    // Only the correctly-bound method does the work.
     assert.equal(
       await facade.propagateAllBranchPrLinks(),
       1,
@@ -142,9 +100,6 @@ test("ISS-5400: removeUnauthoredBranchPrLinks is bound to the unauthored sweep",
     await seedPropagationWork(store);
     const facade = maintenanceFacadeFor(prisma);
 
-    // Mint the PR link the sweep operates on, then downgrade the branch-link to
-    // workspace/start_branch so the link is retroactively unauthored — the ONE
-    // state `removeUnauthoredBranchPrLinks` acts on.
     assert.equal(await facade.propagateAllBranchPrLinks(), 1);
     await store.query(
       "UPDATE session_artifact_links SET relation = 'workspace', method = 'start_branch' WHERE artifact_id = $1",
@@ -162,12 +117,6 @@ test("ISS-5400: removeUnauthoredBranchPrLinks is bound to the unauthored sweep",
   }
 });
 
-/**
- * The annotated return type already makes a MISSING key a compile error, so this
- * asserts the weaker runtime property that survives type erasure: every declared
- * member is actually a callable on the built object. It is cheap insurance
- * against a future refactor that satisfies the type with a non-function value.
- */
 test("ISS-5400: every maintenance-facade member is callable", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
@@ -183,8 +132,6 @@ test("ISS-5400: every maintenance-facade member is callable", async () => {
       "rebuildSessionFromParse",
       "recomputeAnalyticsRollups",
       "recordCollectionModeViolation",
-      "recordPackInstallRunEnd",
-      "recordPackInstallRunStart",
       "removeUnauthoredBranchPrLinks",
       "runHistoricalBackfill",
     ]) {

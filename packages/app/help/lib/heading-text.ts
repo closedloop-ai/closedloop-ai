@@ -1,12 +1,5 @@
 import type { ReactNode } from "react";
 
-/**
- * Flatten a react-markdown heading's children to plain text, so a heading id can
- * be slugged from what the reader actually shows.
- *
- * The FLATTENING is generic and lives here; the SLUG is not, and stays in
- * `apps/desktop` beside the parity test that pins it to the bundle generator.
- */
 export function getTextContent(children: ReactNode): string {
   if (typeof children === "string" || typeof children === "number") {
     return String(children);

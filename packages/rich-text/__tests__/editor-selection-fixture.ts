@@ -19,7 +19,6 @@ const schema = new Schema({
   },
 });
 
-/** Real ProseMirror view with independently controllable native and model selection. */
 export function createEditorSelectionFixture(props: Partial<EditorProps> = {}) {
   const host = globalThis.document.createElement("div");
   globalThis.document.body.append(host);

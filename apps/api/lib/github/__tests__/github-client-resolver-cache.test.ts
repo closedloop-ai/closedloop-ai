@@ -18,8 +18,6 @@ vi.mock("@repo/github/installation-auth", () => ({
   getInstallationOctokit: vi.fn(),
 }));
 
-// PLN-1742 M5: Clerk is consulted for every org, so these stored-credential
-// cases wire it to a stated "no linked account" denial (see beforeEach).
 vi.mock("@repo/auth/server", () => ({
   clerkClient: vi.fn(),
 }));
@@ -46,10 +44,6 @@ import {
 const mockWithDb = withDb as unknown as WithDbMock;
 const mockClerkClient = clerkClient as unknown as ReturnType<typeof vi.fn>;
 
-// Verdict-cache READ semantics: when a stored capability row may answer for
-// the credential without a probe, and when it must be treated as a miss.
-// Probe outcomes and verdict persistence live in
-// github-client-resolver-probe.test.ts.
 describe("getGitHubClient (verdict-cache reads)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -126,7 +120,6 @@ describe("getGitHubClient (verdict-cache reads)", () => {
       capabilities: [
         {
           credentialKind: GitHubCredentialKind.OauthUser,
-          // A newer writer cached a code this build does not know.
           denialReason: "quota_exceeded_v9",
           installationId: null,
           checkedAt: new Date("2026-07-30T11:58:00.000Z"),
@@ -147,9 +140,6 @@ describe("getGitHubClient (verdict-cache reads)", () => {
   });
 
   it("reprobes when the cached verdict belongs to the other credential family", async () => {
-    // Verdict rows outlive a credential-family change (an App-family token's
-    // rows survive on a row Clerk now serves an OAuth grant for) — a stale
-    // App-family denial must not bind the OAuth-family credential.
     const db = makeResolverDb({
       ...APP_USER_CONNECTION,
       lastUsedAt: NOW,
@@ -176,8 +166,6 @@ describe("getGitHubClient (verdict-cache reads)", () => {
   });
 
   it("treats a sync-written negative older than the 5m negative TTL as a miss", async () => {
-    // The sync lane persists 6h expiries into shared repo-level rows; the
-    // interactive lane must still re-check negatives at its own short TTL.
     const db = makeResolverDb({
       ...APP_USER_CONNECTION,
       lastUsedAt: NOW,

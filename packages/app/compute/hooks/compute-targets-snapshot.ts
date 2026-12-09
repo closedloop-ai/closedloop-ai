@@ -5,7 +5,6 @@ import type { useApiClient } from "../../shared/api/use-api-client";
 
 type ApiClient = ReturnType<typeof useApiClient>;
 
-/** The narrow read port {@link fetchComputeTargetsSnapshot} needs. */
 export type ComputeTargetsSnapshotClient = Pick<ApiClient, "get">;
 
 type ComputeTargetWire = Omit<
@@ -26,7 +25,6 @@ function toComputeTarget(target: ComputeTargetWire): ComputeTarget {
   };
 }
 
-/** Fetches and materializes a full compute-target snapshot. */
 export async function fetchComputeTargetsSnapshot(
   apiClient: ComputeTargetsSnapshotClient
 ): Promise<ComputeTarget[]> {

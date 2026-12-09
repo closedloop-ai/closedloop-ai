@@ -8,9 +8,6 @@ import {
 } from "@repo/api/src/types/branch-trace.js";
 import { describe, test } from "vitest";
 import { getSharedBranchTrace } from "../src/main/branch/shared-branch-trace.js";
-// Imported rather than re-typed: the reporter owns this name, so a rename moves
-// the producer and this assertion together instead of leaving the test green
-// against a category nothing emits.
 import {
   BRANCH_TRACE_ITEMS_UNREADABLE_CATEGORY,
   resetBranchTraceItemsUnreadableReport,
@@ -29,7 +26,6 @@ const branchId = encodeBranchId({
 });
 const PRIVATE_IPC_DETAIL_RE = /private IPC detail/;
 
-/** One tool call, as the local sync lane persists it. */
 function toolEvent(
   externalEventId: string,
   toolName: string,
@@ -71,10 +67,6 @@ describe("getSharedBranchTrace", () => {
   });
 
   test("ISS-9723: keeps a Session's readable items when one item cannot be parsed", async () => {
-    // The producer bug this ruling is about: a tool run whose LAST call carries
-    // an unparseable stamp, so the projection's `endMs` folds to `NaN` and the
-    // merged-trace contract refuses that item. It used to take the Session with
-    // it.
     const source = makeSource({
       links: [link({ session_id: "s1" }), link({ session_id: "s2" })],
       sessions: [
@@ -105,8 +97,6 @@ describe("getSharedBranchTrace", () => {
         : null,
       1
     );
-    // Its readable evidence survives, and the unparseable item is gone rather
-    // than repaired into a plausible extent.
     assert.ok(
       result.items.some(
         (item) => item.type === "sessionstart" && item.sessionId === "s1"
@@ -146,12 +136,6 @@ describe("getSharedBranchTrace", () => {
     );
   });
 
-  /**
-   * ISS-9723 (#6884 review, codex): the drop must not be silent OFF this
-   * machine. Driven through the real `Observability` emit path — the test's own
-   * sink is the transport — rather than by asserting a mocked reporter was
-   * called, so deleting the call site in `resultFromHydrations` reddens this.
-   */
   test("ISS-9723: a dropped item reaches the monitored desktop diagnostic", async () => {
     const events = await captureTelemetry(() =>
       getSharedBranchTrace(sourceWithUnparseableToolStamp(), branchId)
@@ -169,11 +153,6 @@ describe("getSharedBranchTrace", () => {
     );
   });
 
-  /**
-   * The silence half, and the reason the arm above cannot be satisfied by a
-   * reporter that fires on every read: a trace whose every item parses is the
-   * overwhelmingly common case and must never page anyone.
-   */
   test("ISS-9723: a trace that dropped nothing raises no diagnostic at all", async () => {
     const events = await captureTelemetry(() =>
       getSharedBranchTrace(
@@ -194,11 +173,6 @@ describe("getSharedBranchTrace", () => {
     assert.deepEqual(events, [], "a clean read must emit nothing");
   });
 
-  /**
-   * Branch detail is a POLLED read path, so the cadence is the load-bearing half
-   * of the reporter: without the latch, one corrupt Session bills a line per
-   * navigation for as long as the window stays open.
-   */
   test("ISS-9723: repeated reads of one corrupt branch raise one alert, not one each", async () => {
     const events = await captureTelemetry(async () => {
       await getSharedBranchTrace(sourceWithUnparseableToolStamp(), branchId);
@@ -410,14 +384,6 @@ describe("getSharedBranchTrace", () => {
   });
 });
 
-/**
- * The producer defect ISS-9723 is about: a tool run whose LAST call carries an
- * unparseable stamp, so the projection's `endMs` folds to `NaN` and the
- * merged-trace contract refuses that one item while the Session survives.
- *
- * A factory rather than a shared constant because `makeSource` is stateful per
- * read, and the latch case needs two independent reads of the same defect.
- */
 function sourceWithUnparseableToolStamp(): ReturnType<typeof makeSource> {
   return makeSource({
     links: [link({ session_id: "s1" })],
@@ -434,16 +400,6 @@ function sourceWithUnparseableToolStamp(): ReturnType<typeof makeSource> {
   });
 }
 
-/**
- * Run `body` with the desktop telemetry transport pointed at a local array, and
- * return every event it emitted.
- *
- * `deliverable` is the lane's send gate, held CLOSED by default so the
- * reporter's once-per-process latch never sets and each case stays independent
- * — the emit itself happens either way, because the latch is gated on
- * acceptance and not on the attempt. The explicit reset covers the one case that
- * opens the gate on purpose.
- */
 async function captureTelemetry(
   body: () => Promise<unknown>,
   deliverable = false

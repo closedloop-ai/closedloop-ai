@@ -1,14 +1,3 @@
-/**
- * @file maintenance-branch-pr-propagation.test.ts
- * @description Electron-free coverage for the FEA-4377 branch→PR
- * authoring-evidence gate shared by the three propagators
- * (`propagateBranchPrLinks` per-import, `propagateAllBranchPrLinks` boot
- * maintenance, `linkBranchSessionsToPr` enrichment) and the
- * `removeUnauthoredBranchPrLinks` upgrade sweep. Split out of
- * maintenance-write-txs.test.ts (which owns the sweep/heal write-tx tests) to
- * keep each file under the size ceiling. Runs over the shared
- * {@link openTestPrisma} harness so it runs locally and in CI.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -25,11 +14,8 @@ import { type OpenTestPrisma, openTestPrisma } from "./prisma-test-utils.js";
 
 const NOW = "2026-06-22T12:00:00.000Z";
 type Store = OpenTestPrisma["db"];
-const noopLog = () => {
-  /* no log output expected */
-};
+const noopLog = () => {};
 
-// Seed a completed session row the propagation gate can attach to.
 async function seedSession(
   store: Store,
   id: string,
@@ -41,13 +27,6 @@ async function seedSession(
     [id, status, updatedAt, 1]
   );
 }
-
-// --- FEA-4377: branch→PR propagation must gate on authoring evidence ---
-// A session whose branch-link carries only relation='workspace' (the stale CWD
-// gitBranch captured at session start, method='start_branch') must NOT be
-// attributed to a PR whose head ref happens to equal that branch — the FEA-2531
-// invariant that gitBranch is not attribution data. Only a relation='created'
-// branch-link (git_push / git_commit / gh_pr_create) may drive the join.
 
 const REPO = "closedloop-ai/closedloop-ai";
 const BRANCH = "fix/desktop-sessions-loading-stall";
@@ -61,24 +40,16 @@ async function seedBranchPrFixture(
   sessionId: string,
   linkRelation: string,
   linkMethod: string,
-  // FEA-4377 (whitlockk review): the branch-link's extractor_version. Defaults to the
-  // post-v7 world (7) where authored links carry relation='created'. A pre-v7
-  // value (<7) exercises the source-gone compat fallback: those authored links
-  // were stored as relation='workspace' and can no longer be re-derived once the
-  // transcript is gone, so a write-method workspace row must still attribute.
   extractorVersion = 7,
   branchName = BRANCH
 ): Promise<void> {
   await seedSession(store, sessionId, "active", NOW);
-  // Branch artifact for the session's CWD branch.
   await store.query(
     `INSERT INTO artifacts
        (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
      VALUES ($1, $2, 'branch', $3, $4, $5, $5)`,
     [BRANCH_ARTIFACT_ID, `branch:${REPO}#${branchName}`, REPO, branchName, NOW]
   );
-  // Session→branch link: relation/method decide whether it is authoring
-  // evidence ('created') or a mere workspace read ('workspace'/'start_branch').
   await store.query(
     `INSERT INTO session_artifact_links
        (id, session_id, artifact_id, relation, method, evidence, is_primary,
@@ -94,7 +65,6 @@ async function seedBranchPrFixture(
       NOW,
     ]
   );
-  // pull_requests lifecycle row: the head-ref==branch mapping the join follows.
   await store.query(
     `INSERT INTO pull_requests (id, pr_url, pr_number, repo_full_name, branch_name)
      VALUES ($1, $2, $3, $4, $5)`,
@@ -138,8 +108,6 @@ test("propagateAllBranchPrLinks does NOT link a workspace/start_branch branch-li
 
     const linked = await propagateAllBranchPrLinks(prisma, noopLog);
 
-    // The workspace link carries no authoring evidence, so the session must not
-    // be attributed to the PR.
     assert.equal(linked, 0);
     assert.equal(await countSessionPrLinks(store, "workspace-only"), 0);
   } finally {
@@ -154,7 +122,6 @@ test("propagateAllBranchPrLinks links a created/git_push branch-link to its PR (
 
     const linked = await propagateAllBranchPrLinks(prisma, noopLog);
 
-    // The created link IS authoring evidence, so the session is linked to the PR.
     assert.equal(linked, 1);
     assert.equal(await countSessionPrLinks(store, "authored"), 1);
   } finally {
@@ -162,10 +129,6 @@ test("propagateAllBranchPrLinks links a created/git_push branch-link to its PR (
   }
 });
 
-// Seed the stale-link shape an OLD propagation pass minted BEFORE the gate: a
-// `branch_pr_association` workspace link from the session to the PR artifact,
-// which the artifact-link backfill preserves (NON_REDERIVED_LINK_METHODS) and so
-// no other pass removes. `removeUnauthoredBranchPrLinks` is the upgrade sweep.
 async function seedStaleBranchPrLink(
   store: Store,
   sessionId: string
@@ -183,19 +146,15 @@ async function seedStaleBranchPrLink(
 test("removeUnauthoredBranchPrLinks deletes a pre-gate link when the session has no authoring branch link (FEA-4377)", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // Workspace-only branch link (no authoring evidence) PLUS a stale
-    // branch_pr_association PR link an older pass minted before the gate.
     await seedBranchPrFixture(store, "upgraded", "workspace", "start_branch");
     await seedStaleBranchPrLink(store, "upgraded");
     assert.equal(await countSessionPrLinks(store, "upgraded"), 1);
 
     const removed = await removeUnauthoredBranchPrLinks(prisma, noopLog);
 
-    // No authoring branch link exists, so the false attribution is swept.
     assert.equal(removed, 1);
     assert.equal(await countSessionPrLinks(store, "upgraded"), 0);
 
-    // Idempotent: a second pass finds nothing.
     assert.equal(await removeUnauthoredBranchPrLinks(prisma, noopLog), 0);
   } finally {
     await close();
@@ -205,8 +164,6 @@ test("removeUnauthoredBranchPrLinks deletes a pre-gate link when the session has
 test("removeUnauthoredBranchPrLinks preserves a pre-gate link backed by an authoring branch link (FEA-4377)", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // The session DID author the branch (created/git_push), so its PR link is
-    // real evidence and must survive the sweep.
     await seedBranchPrFixture(store, "real-author", "created", "git_push");
     await seedStaleBranchPrLink(store, "real-author");
 
@@ -218,13 +175,6 @@ test("removeUnauthoredBranchPrLinks preserves a pre-gate link backed by an autho
     await close();
   }
 });
-
-// --- FEA-4377 (whitlockk review): the PER-IMPORT propagator gates identically ---
-// The three propagators share one gate (branchAuthoringEvidenceSql). The boot
-// maintenance copy (propagateAllBranchPrLinks) is covered above; drive the
-// per-import copy (propagateBranchPrLinks, called inside the import tx from
-// persistArtifactLinks) with BOTH relations so the shared predicate can't drift
-// in one propagator without a regression here.
 
 async function runPropagateBranchPrLinks(
   prisma: OpenTestPrisma["prisma"],
@@ -291,30 +241,14 @@ test("both propagators preserve links for default-looking observed branch eviden
   }
 });
 
-// --- FEA-4377 (whitlockk review): pre-v7 source-gone compat fallback ------------
-// Before EXTRACTOR_VERSION 7 (FEA-2531) authored branch links (git_push /
-// git_commit / gh_pr_create) were stored as relation='workspace' — there was no
-// 'created' relation. The artifact-link backfill rewrites those to 'created'
-// once the extractor version bumps, but ONLY while the source transcript still
-// exists. A session whose transcript is gone keeps its frozen pre-v7 row, so a
-// strict relation='created'-only gate would silently drop a legitimately-
-// authored old session if its PR mapping arrives later. The
-// version-and-method-qualified fallback (extractor_version < 7 AND a write
-// method) keeps them attributable across all three propagators + the sweep,
-// WITHOUT re-admitting pre-v7 READ links (git_checkout / start_branch).
-
 test("pre-v7 write-method workspace link IS attributed across all propagators (source-gone fallback, FEA-4377)", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // v6 authored row: relation='workspace' (no 'created' existed pre-v7),
-    // method='git_push' (a write method), extractor_version=6.
     await seedBranchPrFixture(store, "v6-authored", "workspace", "git_push", 6);
 
-    // Boot maintenance propagator links it.
     assert.equal(await propagateAllBranchPrLinks(prisma, noopLog), 1);
     assert.equal(await countSessionPrLinks(store, "v6-authored"), 1);
 
-    // The upgrade sweep must PRESERVE it (backed by pre-v7 authoring evidence).
     assert.equal(await removeUnauthoredBranchPrLinks(prisma, noopLog), 0);
     assert.equal(await countSessionPrLinks(store, "v6-authored"), 1);
   } finally {
@@ -344,9 +278,6 @@ test("pre-v7 write-method workspace link IS attributed by the per-import propaga
 test("pre-v7 READ-method workspace link is NOT attributed (fallback stays method-qualified, FEA-4377)", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // v6 READ row: relation='workspace', method='git_checkout' (NOT a write
-    // method). The stale-CWD mis-attribution FEA-2531 closes must stay closed
-    // even for old rows — the fallback admits only write methods.
     await seedBranchPrFixture(store, "v6-read", "workspace", "git_checkout", 6);
 
     assert.equal(await propagateAllBranchPrLinks(prisma, noopLog), 0);
@@ -356,17 +287,6 @@ test("pre-v7 READ-method workspace link is NOT attributed (fallback stays method
   }
 });
 
-/**
- * ISS-6321 (batch 5/6): the `sessionArtifactLink.upsert` inside
- * `linkBranchSessionsToPr` discards its row, so it RETURNINGs the link's
- * primary key instead of all 13 columns. Asserted here rather than in a new
- * suite because the branch/PR authoring fixture this needs already lives in
- * this file.
- *
- * It stays an `upsert`: Prisma ships no `upsertMany`, and the create branch is
- * what mints a link for a session the PR did not yet have. `SessionArtifactLink`
- * is one of only three desktop models with a real `id` column.
- */
 test("ISS-6321: the branch→PR link upsert RETURNINGs only the link id", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
@@ -380,9 +300,6 @@ test("ISS-6321: the branch→PR link upsert RETURNINGs only the link id", async 
       REPO
     );
 
-    // `linkBranchSessionsToPr` derives the PR artifact id from the identity key
-    // rather than reusing the fixture's `art-pr-1`, so count the link by the
-    // method it stamps instead of by artifact id.
     const minted = await store.query<{ n: number }>(
       `SELECT COUNT(*) AS n FROM session_artifact_links
        WHERE session_id = $1 AND method = 'branch_pr_association'`,

@@ -1,5 +1,6 @@
 import type { MergedTraceItem } from "@repo/api/src/types/branch-trace";
 import { ActorTurnSide } from "@repo/app/shared/lib/actor-color-domain";
+import { buildActorColorDomain } from "@repo/app/shared/lib/sessions-timeline/timeline-actor-domain";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { render, screen } from "@testing-library/react";
@@ -10,7 +11,6 @@ import {
   makeBranchDetail,
   makeBranchSession,
 } from "../../__tests__/branch-fixtures";
-import { buildActorColorDomain } from "../../lib/branch-actor-domain";
 import { BranchPrSessionSwimlane } from "../branch-pr-session-swimlane";
 
 function withNav(node: ReactNode): ReactNode {
@@ -51,7 +51,6 @@ function start(
   };
 }
 
-// s1 = alice (idle gap → resumption); s2 = CI; ordered by start time.
 const mergedTrace: MergedTraceItem[] = [
   start("s1", "2026-06-10T10:00:00.000Z", "alice"),
   say("s1", "2026-06-10T10:00:00.000Z"),
@@ -130,9 +129,6 @@ describe("BranchPrSessionSwimlane (E4)", () => {
   });
 
   it("positions the playhead on the injected shared range, not its internal axis", () => {
-    // The internal session-extent axis is 10:00–11:00 (→ 10:30 ≈ 50%). Injecting
-    // the wider page range 10:00–12:00 must drive positioning instead (→ 25%),
-    // so the swimlane lines up with the E1 timeline/playhead above it.
     const start = Date.parse("2026-06-10T10:00:00.000Z");
     const end = Date.parse("2026-06-10T12:00:00.000Z");
     const { container } = render(
@@ -171,15 +167,11 @@ describe("BranchPrSessionSwimlane (E4)", () => {
         />
       )
     );
-    // The whole identity cluster (icon + name + sub) is one anchor, whose
-    // accessible name is its visible text (no aria-label), so the link resolves
-    // by the lane's visible name and contains the `.bq-lane-name` span.
     const aliceLink = screen.getByRole("link", { name: ALICE_LANE_RE });
     const ciLink = screen.getByRole("link", { name: CI_LANE_RE });
     expect(aliceLink).toHaveAttribute("href", "/acme/sessions/s1");
     expect(ciLink).toHaveAttribute("href", "/acme/sessions/s2");
     expect(aliceLink.querySelector(".bq-lane-name")?.textContent).toBe("alice");
-    // Both anchors are the identity cluster, never a bare one-word name anchor.
     expect(container.querySelectorAll("a.bq-lane-link")).toHaveLength(2);
   });
 

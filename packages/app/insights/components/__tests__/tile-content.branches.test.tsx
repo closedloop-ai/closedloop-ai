@@ -283,10 +283,6 @@ describe("InsightsChartContent data-key dispatch", () => {
     "chart:toolRunsOverTime:bar",
     "chart:toolRunsOverTime:heatmap",
   ])(
-    // pins current behavior; looks odd because an all-zero series is a
-    // measured result, yet it renders the same "No data yet" state as an
-    // absent or uncomputed window (insights/AGENTS.md says the two must be
-    // visibly distinct). ISS-10515 pins main; a fix changes the source first.
     "shows the empty state for %s when every value is null or zero",
     (tileId) => {
       const tile = requireTile(tileId);
@@ -514,10 +510,6 @@ describe("InsightsChartContent selection and edge cases", () => {
     );
   });
 
-  // pins current behavior; looks odd because a negative bucket is corrupt
-  // input, not a legitimate zero denominator, yet the share renders as a
-  // plausible "0%" rather than routing to an unavailable state.
-  // ISS-10515 pins main; a fix changes the source first.
   it("reports a 0% share instead of dividing by a zero repo total", () => {
     render(
       contentTree({

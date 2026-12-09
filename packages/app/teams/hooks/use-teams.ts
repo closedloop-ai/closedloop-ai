@@ -17,7 +17,6 @@ import {
 } from "@tanstack/react-query";
 import { useApiClient } from "../../shared/api/use-api-client";
 
-// Query keys
 export const teamKeys = {
   all: ["teams"] as const,
   lists: () => [...teamKeys.all, "list"] as const,
@@ -30,7 +29,6 @@ export const teamKeys = {
     [...teamKeys.detail(teamId), "repositories"] as const,
 };
 
-// Queries
 export function useTeams(
   options?: Omit<UseQueryOptions<TeamWithCounts[]>, "queryKey" | "queryFn">
 ) {
@@ -71,7 +69,6 @@ export function useTeamMembers(
   });
 }
 
-// Mutations
 export function useCreateTeam() {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
@@ -119,7 +116,6 @@ export function useDeleteTeam() {
   });
 }
 
-// Team Member Mutations
 export function useAddTeamMember() {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
@@ -193,7 +189,6 @@ export function useRemoveTeamMember() {
   });
 }
 
-// Team Repository Queries
 export function useTeamRepositories(
   teamId: string,
   options?: Omit<UseQueryOptions<TeamRepository[]>, "queryKey" | "queryFn">
@@ -209,7 +204,6 @@ export function useTeamRepositories(
   });
 }
 
-// Team Repository Mutations
 export function useAddTeamRepository() {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();

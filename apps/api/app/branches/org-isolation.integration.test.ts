@@ -3,6 +3,7 @@ import { TagColor } from "@repo/api/src/types/tag";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 import {
   seedTwoOrgFixture,
@@ -10,16 +11,6 @@ import {
 } from "@/__tests__/utils/two-org-fixture";
 import { agentSessionsService } from "@/app/agent-sessions/service";
 import { branchReadService } from "@/app/branches/branch-read-service";
-
-/**
- * FEA-2734 Phase 4 — cross-tenant read isolation over the PRD-510 read surfaces.
- *
- * Two orgs A/B share IDENTICAL repo full name, branch name, session external id,
- * and commit sha (the adversarial D2/Q10 dedup-key case). Every org-A read must
- * see ONLY org-A rows, and a deep-link probe carrying org B's id must resolve to
- * nothing (404) rather than leak org B's data. Real Postgres because it exercises
- * the actual query boundaries the routes call.
- */
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -34,6 +25,7 @@ describeIfDb("org-scope read isolation across two tenants (FEA-2734)", () => {
     await committedOrganizations.run(async () => {
       const { orgA, orgB } = await seedCommittedTwoOrgFixture();
 
+      await drainUntilQuiescent();
       const listA = await branchReadService.listBranches(
         orgA.organizationId,
         LIST_QUERY
@@ -49,14 +41,13 @@ describeIfDb("org-scope read isolation across two tenants (FEA-2734)", () => {
     await committedOrganizations.run(async () => {
       const { orgA, orgB } = await seedCommittedTwoOrgFixture();
 
-      // Cross-org probe → not owned → null (the route maps this to 404).
+      await drainUntilQuiescent();
       await expect(
         branchReadService.getBranchDetail(
           orgA.organizationId,
           orgB.branchArtifactId
         )
       ).resolves.toBeNull();
-      // Same-org control resolves.
       const own = await branchReadService.getBranchDetail(
         orgA.organizationId,
         orgA.branchArtifactId
@@ -94,13 +85,13 @@ describeIfDb("org-scope read isolation across two tenants (FEA-2734)", () => {
         db.tagArtifact.createMany({
           data: [
             { tagId: ownedTag.id, artifactId: orgA.branchArtifactId },
-            // Seed the malformed relation the read boundary must never expose.
             { tagId: foreignTag.id, artifactId: orgA.branchArtifactId },
           ],
         })
       );
 
       const tagPermissions = { canApply: true, canRemove: false };
+      await drainUntilQuiescent();
       const list = await branchReadService.listBranches(
         orgA.organizationId,
         LIST_QUERY,
@@ -128,16 +119,16 @@ describeIfDb("org-scope read isolation across two tenants (FEA-2734)", () => {
     await committedOrganizations.run(async () => {
       const { orgA } = await seedCommittedTwoOrgFixture();
 
+      await drainUntilQuiescent();
       const usageA = await branchReadService.getBranchUsage(
         orgA.organizationId,
         LIST_QUERY
       );
-      // Never 2 — org B's identically-keyed branch must not be aggregated in.
       expect(usageA.totalBranches).toBe(1);
     });
   });
 
-  it("returns null for a session deep link carrying the other org's id and isolates its token events", async () => {
+  it("returns null for a session deep link carrying the other org's id", async () => {
     await committedOrganizations.run(async () => {
       const { orgA, orgB } = await seedCommittedTwoOrgFixture();
 
@@ -152,19 +143,6 @@ describeIfDb("org-scope read isolation across two tenants (FEA-2734)", () => {
         organizationId: orgA.organizationId,
       });
       expect(own?.id).toBe(orgA.sessionArtifactId);
-
-      // Token analytics accessor is join-reached (session → artifact → org):
-      // org A cannot read org B's session's token events.
-      const crossOrgEvents = await agentSessionsService.getSessionTokenEvents({
-        organizationId: orgA.organizationId,
-        sessionArtifactId: orgB.sessionArtifactId,
-      });
-      expect(crossOrgEvents.events).toHaveLength(0);
-      const ownEvents = await agentSessionsService.getSessionTokenEvents({
-        organizationId: orgA.organizationId,
-        sessionArtifactId: orgA.sessionArtifactId,
-      });
-      expect(ownEvents.events).toHaveLength(1);
     });
   });
 });

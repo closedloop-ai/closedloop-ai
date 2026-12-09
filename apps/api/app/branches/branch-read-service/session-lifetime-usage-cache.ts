@@ -41,7 +41,6 @@ const BRANCH_LIFETIME_USAGE_CACHE_MIN_BRANCHES = 1500;
 
 const lifetimeUsageCache = new Map<string, CacheEntry>();
 
-/** Share identical large Branch lifetime-usage reads across split list/cards. */
 export function readCachedBranchLifetimeUsage({
   organizationId,
   branchIds,

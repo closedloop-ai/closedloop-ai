@@ -21,31 +21,7 @@ import {
   session,
 } from "./shared-agent-sessions-test-helpers.js";
 
-/**
- * ISS-6895 — the windowed reads must be bounded by CARDINALITY, not by rows.
- *
- * The point of folding one hydration window at a time is that a corpus larger
- * than the window is COUNTED in full without being RETAINED in full. That
- * guarantee is only as good as the accumulators behind it: a single row-keyed
- * collection anywhere in the fold — a `Set` of session id per dimension, a cache
- * keyed by a per-session path — silently restores the corpus-sized residency the
- * windowing exists to remove, while every total stays correct and every existing
- * test stays green.
- *
- * These tests pin the bound itself rather than the totals, so the residency
- * regression is caught on its own terms. Each is written to DIVERGE with the
- * population: same dimensional cardinality, ten times the rows.
- */
 describe("session folds — bounded accumulators (ISS-6895)", () => {
-  /**
-   * Every entry retained anywhere inside a fold accumulator.
-   *
-   * Deep-counts the Map/Set/array entries reachable from the accumulator, which
-   * is the property under test stated directly: "bounded by the corpus's
-   * cardinality, never by its row count" means this number does not move when
-   * only the row count moves. A `Set` of session id shows up here as one entry
-   * per row; a counter shows up as nothing at all.
-   */
   function retainedEntryCount(
     value: unknown,
     seen = new Set<object>()
@@ -81,12 +57,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
     return total;
   }
 
-  /**
-   * `count` sessions of IDENTICAL dimensionality — one harness, one model, one
-   * tool, no repository — so every dimension the folds key on has cardinality 1
-   * no matter how many rows are folded. Only the session id varies, which is
-   * exactly the axis a row-keyed accumulator would retain.
-   */
   function uniformSessions(count: number): SyncedAgentSession[] {
     const sessions: SyncedAgentSession[] = [];
     for (let index = 0; index < count; index++) {
@@ -112,8 +82,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
       retainedEntryCount(foldSmall),
       `the usage accumulator retained ${retainedEntryCount(foldLarge)} entries for 2000 rows but ${retainedEntryCount(foldSmall)} for 200 of the SAME one harness / one model — it is sized by rows, not by dimensions`
     );
-    // The bound must not have been bought by miscounting: both folds still
-    // report their full population on the single dimension they share.
     assert.equal(finishUsageSummaryFold(foldLarge).totalSessions, 2000);
     assert.equal(
       finishUsageSummaryFold(foldSmall).byHarness[0].sessionCount,
@@ -143,9 +111,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
   test("a session using one tool many times counts once for that tool", () => {
     const fold = createAnalyticsFold();
     const repeated = session({ id: "repeat-tool" });
-    // Three invocations of the same tool inside ONE session: the per-tool
-    // session count is a DISTINCT-session count, so replacing the id set with a
-    // counter must still deduplicate within the session.
     repeated.events = [
       {
         externalEventId: "repeat-tool-1",
@@ -180,8 +145,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
   test("a session billing the same model twice counts once for that model", () => {
     const fold = createUsageSummaryFold();
     const repeated = session({ id: "repeat-model" });
-    // Two usage rows for the SAME model on one session — the shape the former
-    // `sessionIds` set absorbed silently.
     repeated.tokenUsageByModel = [
       {
         model: "gpt-test",
@@ -203,10 +166,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
     addSessionToUsageSummaryFold(fold, repeated);
 
     const finished = finishUsageSummaryFold(fold);
-    // ISS-8554 made `byModel` OPTIONAL on the contract, because the SQL producer
-    // does not compute it. The DESKTOP fold under test still does, and asserting
-    // that is the point — a narrowing that let undefined through would turn this
-    // into a test that cannot fail.
     assert.ok(finished.byModel, "the desktop fold still produces byModel");
     const [model] = finished.byModel;
     assert.equal(
@@ -214,8 +173,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
       1,
       "one session billing a model twice is ONE session for that model"
     );
-    // Totals still sum EVERY usage row — the deduplication is of identity, not
-    // of tokens.
     assert.equal(model.inputTokens, 11);
     assert.equal(model.outputTokens, 22);
   });
@@ -227,9 +184,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
     for (let index = 0; index < overWindow; index++) {
       const id = `match-${String(index).padStart(6, "0")}`;
       cursorRows.push(cursor(id));
-      // A DISTINCT cwd per session — a worktree-per-task layout, where the
-      // "bounded by distinct working directories" argument stops bounding
-      // anything because distinct cwds scale with the corpus.
       sessions[id] = session({ id, cwd: `/tmp/match/${id}` });
     }
     const base = createFakeSource({ cursorRows, sessions });
@@ -238,8 +192,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
       ...base,
       async loadSyncedSessions(ids, cache, loadOptions) {
         const loaded = await base.loadSyncedSessions(ids, cache, loadOptions);
-        // Model the real source: resolving a session's attribution memoizes one
-        // entry per cwd into the caller-owned cache.
         for (const loadedSession of loaded) {
           if (loadedSession.cwd) {
             cache.attributionByCwd.set(
@@ -253,9 +205,6 @@ describe("session folds — bounded accumulators (ISS-6895)", () => {
       },
     };
 
-    // This source exposes neither `loadUsageSessions` nor `aggregateUsage`, so
-    // the summary lands on `streamWorkingSessions` — the hydrating fallback that
-    // walks the whole matched set one window at a time.
     const usage = await getSharedAgentSessionUsage(source, { search: "match" });
 
     assert.equal(

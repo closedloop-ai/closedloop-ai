@@ -16,7 +16,7 @@ import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
 import { GitHubActorType } from "@repo/api/src/types/github-actor";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { Prisma, withDb } from "@repo/database";
+import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -24,10 +24,6 @@ import {
   createTestUser,
   linkValidSessionToBranch,
 } from "@/__tests__/utils/db-helpers";
-import {
-  branchCollaboratorIdentityCtesSql,
-  branchCollaboratorIdentityJoinSql,
-} from "@/app/branches/branch-list-sql/branch-list-identity-sql";
 import { BRANCH_CONTRIBUTOR_SOURCE_PAGE_LIMIT } from "@/app/branches/branch-read-service/collaborator-source-evidence";
 import { resolveBranchDetailIdentityData } from "@/app/branches/branch-read-service/identity-attribution";
 import { githubShadowClerkId } from "@/app/comments/github-shadow-identity";
@@ -99,6 +95,7 @@ describe.skipIf(!keys().DATABASE_URL)(
           });
           await db.sessionDetail.createMany({
             data: chunk.map(({ id, index }) => ({
+              organizationId,
               artifactId: id,
               computeTargetId,
               externalSessionId: `page-session-${index}`,
@@ -172,13 +169,9 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(
         detail.identityByBranch.get(laterBranchId)?.collaborators.people
       ).toEqual(result.results[1]?.collaborators.people);
-      const sql = await readSqlIdentity(organizationId, laterBranchId);
-      expect(sql.collaboratorKeys).toEqual([
-        `${BranchPersonProvider.ClosedLoop}:${commenter.id}`,
-      ]);
     });
 
-    it("retains later PR authors and pushers with per-Branch SQL parity", async () => {
+    it("retains later PR authors and pushers with per-Branch detail parity", async () => {
       const organizationId = await tracker.create();
       const branchOneName = "feature/authors-first";
       const branchTwoName = "feature/authors-later";
@@ -250,9 +243,14 @@ describe.skipIf(!keys().DATABASE_URL)(
         }
       );
       const later = batch.results[1];
-      expect(later?.collaborators.people.map((person) => person.id)).toEqual([
-        "456",
-        "999",
+      expect(
+        later?.collaborators.people.map((person) => [
+          person.provider,
+          person.id,
+        ])
+      ).toEqual([
+        [BranchPersonProvider.GitHub, "456"],
+        [BranchPersonProvider.GitHub, "999"],
       ]);
       expect(later?.collaborators.sources).toMatchObject({
         [BranchCollaboratorSource.PullRequestAuthors]:
@@ -270,17 +268,9 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(
         detail.identityByBranch.get(laterBranchId)?.collaborators.people
       ).toEqual(later?.collaborators.people);
-      const sql = await readSqlIdentity(organizationId, laterBranchId);
-      expect(sql.collaboratorKeys.sort()).toEqual([
-        `${BranchPersonProvider.GitHub}:456`,
-        `${BranchPersonProvider.GitHub}:999`,
-      ]);
-      expect(sql.collaboratorAvailability).toBe(
-        later?.collaborators.availability
-      );
     });
 
-    it("leaves known shadow comment actors unclassified in batch, detail, and SQL", async () => {
+    it("leaves known shadow comment actors unclassified in batch and detail", async () => {
       const organizationId = await tracker.create();
       const owner = await createTestUser(organizationId);
       const shadow = await createTestUser(organizationId);
@@ -333,6 +323,9 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
       const collaborators = batch.results[0]?.collaborators;
       expect(collaborators?.people).toEqual([]);
+      expect(collaborators?.availability).toBe(
+        BranchIdentityAvailability.Incomplete
+      );
       expect(collaborators?.sources).toMatchObject({
         [BranchCollaboratorSource.BranchComments]:
           BranchIdentityAvailability.Incomplete,
@@ -349,11 +342,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
       expect(detail.identityByBranch.get(branchId)?.collaborators).toEqual(
         collaborators
-      );
-      const sql = await readSqlIdentity(organizationId, branchId);
-      expect(sql.collaboratorKeys).toEqual([]);
-      expect(sql.collaboratorAvailability).toBe(
-        BranchIdentityAvailability.Incomplete
       );
     });
   }
@@ -384,27 +372,4 @@ function seedBranch(
     });
     return artifact.id;
   });
-}
-
-async function readSqlIdentity(organizationId: string, branchId: string) {
-  const rows = await withDb((db) =>
-    db.$queryRaw<
-      { collaboratorKeys: string[]; collaboratorAvailability: string }[]
-    >(Prisma.sql`
-      WITH ${branchCollaboratorIdentityCtesSql(Prisma.sql`SELECT ${branchId}::uuid AS id`)}
-      SELECT branch_collaborator_identity.collaborator_keys AS "collaboratorKeys",
-        branch_collaborator_identity.collaborator_availability AS "collaboratorAvailability"
-      FROM artifacts a
-      JOIN branch_detail b ON b.artifact_id = a.id
-      ${branchCollaboratorIdentityJoinSql()}
-      WHERE a.organization_id = ${organizationId}::uuid
-        AND a.id = ${branchId}::uuid
-        AND a.type = ${ArtifactType.Branch}::"ArtifactType"
-    `)
-  );
-  const row = rows[0];
-  if (!row) {
-    throw new Error("Branch SQL identity row was not found");
-  }
-  return row;
 }

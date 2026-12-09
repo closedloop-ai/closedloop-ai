@@ -16,19 +16,18 @@ import {
 } from "@repo/api/src/types/batch-mutation-result";
 import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
 import { isPriority } from "@repo/api/src/types/priority-contract";
+import type { UndoCommandValue } from "@repo/api/src/types/undo-command";
 
-/** One selected row, already classified by its owning surface. */
 export type ArtifactBulkRow = {
   id: string;
   kind: ArtifactBulkKindValue;
-  /** The owning surface's row name, retained for partial-action confirmation. */
   label?: string;
+  prior?: Partial<Record<ArtifactBulkActionValue, UndoCommandValue>>;
 };
 
 export type ArtifactBulkExecution = {
   results: BatchItemResult[];
   transactionIds: string[];
-  /** A request-level refusal already classified by its owning action. */
   failureMessage?: string;
 };
 
@@ -40,15 +39,11 @@ export type ArtifactBulkExecutor = (
 export type ArtifactBulkHost = {
   post: (route: string, body: unknown) => Promise<BatchMutationResponse>;
   canPerform?: (action: ArtifactBulkActionValue) => boolean;
-  /** Optional row-level eligibility after the canonical kind check. */
   canApply?: (action: ArtifactBulkActionValue, row: ArtifactBulkRow) => boolean;
-  /** Kinds the page can display, independent of the current selection. */
   pageKinds?: readonly ArtifactBulkKindValue[];
-  /** Surface-specific semantics stay here until a shared route exists. */
   executors?: Partial<Record<ArtifactBulkActionValue, ArtifactBulkExecutor>>;
 };
 
-/** Keep the complete selection beside the rows one action may mutate. */
 export type ArtifactBulkActionPartition = {
   selectedRows: readonly ArtifactBulkRow[];
   applicableRows: readonly ArtifactBulkRow[];
@@ -62,7 +57,6 @@ export type ArtifactBulkActionEntry = {
   execute: (value: string | boolean | null) => Promise<ArtifactBulkExecution>;
 };
 
-/** Build actions from the contract, keeping host-specific extras unchanged. */
 export function createArtifactBulkActionRegistry(input: {
   rows: readonly ArtifactBulkRow[];
   host: ArtifactBulkHost;
@@ -87,6 +81,13 @@ export function createArtifactBulkActionRegistry(input: {
         ARTIFACT_BULK_ACTION_KINDS[action][row.kind] &&
         host.canApply?.(action, row) !== false
     );
+    if (
+      action === ArtifactBulkAction.ChangeOwner &&
+      applicableRows.length === 0 &&
+      rows.some((row) => row.kind === ArtifactBulkKind.Session)
+    ) {
+      return [];
+    }
     const applicableIds = new Set(applicableRows.map((row) => row.id));
     const inapplicableRows = rows.filter((row) => !applicableIds.has(row.id));
     const executor = host.executors?.[action];
@@ -122,7 +123,6 @@ export function createArtifactBulkActionRegistry(input: {
   return [...actions, ...(input.extras ?? [])];
 }
 
-/** Execute the shared owner/favorite routes and merge their item receipts. */
 export async function executeSharedArtifactBulkAction(
   host: ArtifactBulkHost,
   action: ArtifactBulkActionValue,
@@ -191,7 +191,7 @@ function routeGroups(
   }
   if (action === ArtifactBulkAction.ChangePriority) {
     assertDocumentRows(rows, action);
-    if (!isPriority(value)) {
+    if (value !== null && !isPriority(value)) {
       throw new TypeError("Priority bulk action requires a priority");
     }
     return [
@@ -224,41 +224,19 @@ function routeGroups(
     if (value !== null && typeof value !== "string") {
       throw new TypeError("Owner bulk action requires a user ID or null");
     }
-    const documents = rows.filter(
-      (row) =>
-        row.kind === ArtifactBulkKind.Document ||
-        row.kind === ArtifactBulkKind.Issue
-    );
-    const sessions = rows.filter(
-      (row) => row.kind === ArtifactBulkKind.Session
-    );
-    return [
-      ...(documents.length
-        ? [
-            {
-              route: BatchMutationRoute.DocumentsUpdateAssignee,
-              body: {
-                documentIds: documents.map((row) => row.id),
-                assigneeId: value,
-              },
-              ids: documents.map((row) => row.id),
+    const documents = rows.filter(isDocumentRow);
+    return documents.length
+      ? [
+          {
+            route: BatchMutationRoute.DocumentsUpdateAssignee,
+            body: {
+              documentIds: documents.map((row) => row.id),
+              assigneeId: value,
             },
-          ]
-        : []),
-      ...(sessions.length
-        ? [
-            {
-              route: `${BatchMutationRoute.AgentSessionsAssign}/v2`,
-              body: {
-                sessionIds: sessions.map((row) => row.id),
-                field: AgentSessionBulkAssignField.Owner,
-                value,
-              },
-              ids: sessions.map((row) => row.id),
-            },
-          ]
-        : []),
-    ];
+            ids: documents.map((row) => row.id),
+          },
+        ]
+      : [];
   }
   if (action === ArtifactBulkAction.ChangeProject) {
     return [sessionProjectRouteGroup(rows, value)];

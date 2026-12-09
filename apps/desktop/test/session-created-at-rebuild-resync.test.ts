@@ -1,12 +1,3 @@
-/**
- * @file session-created-at-rebuild-resync.test.ts
- * @description ISS-12251: a DATA_REVISION rebuild that fills or lowers only
- * `sessions.created_at` leaves `updated_at` alone, writes the row's outbox entry
- * in the row's own transaction, and still reports the row as owing a sync, so
- * it is re-sent carrying `createdAt` — also when the pass is interrupted before
- * its after-pass hand-off. Drives the real SQLite store, the real rebuild, the
- * real rebuild-to-outbox hand-off and the real sync lane with a fake transport.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -33,7 +24,6 @@ const COMPUTE_TARGET_ID = "target-iss12251-rebuild-resync";
 const SOURCE_KEY = buildAgentSessionSyncSourceKey(COMPUTE_TARGET_ID);
 const STALE_REVISION = effectiveDataRevision() - 1;
 const IMPORT_ENDED_AT = "2026-06-07T10:05:00.000Z";
-/** The watermark the earlier build already advanced past every row. */
 const STALE_WATERMARK = "2026-06-07T11:00:00.000Z";
 const REBUILD_CLOCK = "2026-06-07T12:00:00.000Z";
 const FILE_CREATED_AT = "2026-06-01T09:00:00.000Z";
@@ -50,12 +40,6 @@ function parsed(sessionId: string): NormalizedSession {
   });
 }
 
-/**
- * Import each session, then make it look like a row an earlier build left: a
- * stale revision, the watermark it was last synced at, and the given
- * `created_at`. A session-lane cursor at the current revision is already past
- * every row.
- */
 async function withPriorBuildRows(
   storedCreatedAt: Record<string, string | null>,
   run: (db: Db) => Promise<void>
@@ -86,7 +70,6 @@ async function withPriorBuildRows(
   }
 }
 
-/** The rebuild, then the post-boot hand-off of its changed set to the outbox. */
 async function rebuildAndEnqueue(
   db: Db,
   ids: readonly string[]
@@ -105,9 +88,7 @@ async function rebuildAndEnqueue(
     resolveLiveComputeTargetId: () => COMPUTE_TARGET_ID,
     injectSyncBackfillIds: undefined,
     shouldContinue: () => true,
-    log: () => {
-      // discarded: no case asserts on hand-off log output
-    },
+    log: () => {},
   });
   return summary;
 }

@@ -1,16 +1,3 @@
-/**
- * Branch-coverage top-up for `provenance-eligibility.ts` (ISS-11280):
- * `sessionProvenanceLinkWhere`'s array-of-ids scope, the multi-target raw-SQL
- * reader's empty-input short circuit and count conversion,
- * `readSessionProvenanceEvidence`'s over-cap throw and invocation-only skip of
- * the link read, the default `kinds` param on both list helpers, and
- * `selectLatestEligibleContributions`'s latest-wins/tie-break reduction.
- *
- * `provenance-eligibility.test.ts` (sibling file) already drives the
- * org-isolation and classification fixtures through
- * `listEligibleSessionArtifactIds`; this file targets the arms that fixture
- * never reaches.
- */
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import {
   ProvenanceRelationshipKind,
@@ -27,7 +14,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@repo/database", async () => ({
   withDb: mocks.withDb,
-  // The evidence read composes its CTEs with the real `Prisma.sql`.
   Prisma: (
     await vi.importActual<typeof import("@repo/database")>("@repo/database")
   ).Prisma,
@@ -156,10 +142,6 @@ describe("readLatestRelatedSessionContributionsForTargets", () => {
     expect(page.totalByTarget.get(ARTIFACT_A)).toBe(3);
     expect(page.totalByTarget.get(ARTIFACT_B)).toBe(1);
 
-    // The bound params that carry the caller's actual input (org, the deduped
-    // target ids, and the row-limit floor) must reach the query — not just
-    // that some canned rows came back regardless of what was asked.
-    // The CTEs arrive as one composed fragment; read its bound values too.
     const boundValues = (mocks.queryRaw.mock.calls[0]?.slice(1) ?? []).flatMap(
       (value: unknown) =>
         value instanceof Prisma.Sql ? [value, ...value.values] : [value]
@@ -219,9 +201,6 @@ describe("listEligibleSessionArtifactIds / listEligibleSessionContributions — 
     });
 
     expect(ids).toEqual([SESSION_CONTRIBUTOR, SESSION_COMMENTER]);
-    // The org predicate AND the link-type filter the omitted `kinds` resolves
-    // to — proving the default actually reached the query, not just that some
-    // canned rows came back regardless of it.
     expect(mocks.artifactLinkFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -246,9 +225,6 @@ describe("listEligibleSessionArtifactIds / listEligibleSessionContributions — 
       artifactId: ARTIFACT_A,
     });
 
-    // Both fixture rows share one `createdAt`, so `listEligibleSessionContributions`
-    // (unlike the plain id-list helper above) re-sorts them by session id as its
-    // tie-break rather than preserving read order.
     expect(contributions.map((row) => row.sessionArtifactId)).toEqual([
       SESSION_COMMENTER,
       SESSION_CONTRIBUTOR,
@@ -282,15 +258,11 @@ describe("selectLatestEligibleContributions", () => {
           kind: ProvenanceRelationshipKind.Contribution,
           occurredAt: newer,
         },
-        // Seen AFTER s1's newer row: older still, so it must not replace the
-        // held newer entry (the "neither operand is true" outcome).
         {
           sessionArtifactId: "s1",
           kind: ProvenanceRelationshipKind.Contribution,
           occurredAt: oldest,
         },
-        // Reference is outside RELATED_SESSION_ELIGIBLE_KINDS and must be
-        // dropped before it can ever become "the latest" for s2.
         {
           sessionArtifactId: "s2",
           kind: ProvenanceRelationshipKind.Reference,
@@ -305,8 +277,6 @@ describe("selectLatestEligibleContributions", () => {
       RELATED_SESSION_ELIGIBLE_KINDS
     );
 
-    // s1 settles on its newer row (not the oldest one seen last), and the tie
-    // between s1 and s2 at the same `newer` timestamp breaks on session id.
     expect(result).toEqual([
       {
         sessionArtifactId: "s1",
@@ -340,8 +310,6 @@ describe("selectLatestEligibleContributions", () => {
       RELATED_SESSION_ELIGIBLE_KINDS
     );
 
-    // "s-a" would sort first by id, but its timestamp is older, so the time
-    // comparison alone must decide this order.
     expect(result.map((row) => row.sessionArtifactId)).toEqual(["s-b", "s-a"]);
   });
 });

@@ -1,5 +1,13 @@
-import { fitGridTemplateToWholeColumns } from "@closedloop-ai/design-system/lib/column-fold";
-import { CARD_FALLBACK_BREAKPOINT } from "@closedloop-ai/design-system/lib/column-order";
+import { ROW_ACTIONS_COLUMN_ID } from "@closedloop-ai/design-system/components/ui/grid-table";
+import {
+  fitGridTemplateToWholeColumns,
+  parseGridTrackMinWidthsPx,
+  splitGridTracks,
+} from "@closedloop-ai/design-system/lib/column-fold";
+import {
+  CARD_FALLBACK_BREAKPOINT,
+  MIN_COLUMN_WIDTH_PX,
+} from "@closedloop-ai/design-system/lib/column-order";
 import { resolveGridColumnTracks } from "@closedloop-ai/design-system/lib/grid-table-aria";
 import {
   PINNED_LEAD_UTILITY_TRACK_WIDTH,
@@ -10,31 +18,41 @@ import type {
   GridTableV2Mode,
 } from "@closedloop-ai/design-system/lib/grid-table-v2-types";
 
-/** The single flexible track used by the canonical phone-width list. */
+
 export const GRID_TABLE_V2_NARROW_TEMPLATE = "minmax(0, 1fr)";
-/** Largest CSS viewport width painted as the canonical one-column list. */
+
 export const GRID_TABLE_V2_NARROW_VIEWPORT_MAX_WIDTH =
   CARD_FALLBACK_BREAKPOINT - 1;
-/** Asana's List view switches from columns using the viewport, not a pane. */
+
 export const GRID_TABLE_V2_NARROW_VIEWPORT_QUERY = `(max-width: ${GRID_TABLE_V2_NARROW_VIEWPORT_MAX_WIDTH}px)`;
 
-/** Resolves the explicit layout override before the viewport-aware default. */
+
+
+
+
+
+
 export function isGridTableV2NarrowMode(
   mode: GridTableV2Mode,
-  isNarrowViewport: boolean
+  isNarrowViewport: boolean,
+  dataColumnCount: number
 ): boolean {
-  return mode === "compact" || (mode === "auto" && isNarrowViewport);
+  return (
+    dataColumnCount === 0 &&
+    (mode === "compact" || (mode === "auto" && isNarrowViewport))
+  );
 }
 
-/**
- * Resolves the one layout description consumed by both the header and rows.
- * Narrow mode removes every non-identity track instead of mounting a second
- * renderer, keeping the grid's focus, grouping, hierarchy, and ARIA model.
- */
-export function resolveGridTableV2Layout<TColumn>({
+
+
+
+
+
+export function resolveGridTableV2Layout<TColumn extends { id: string }>({
   bodyHasLeadingUtility,
   bodyUtilityInWide = true,
   columns,
+  containerWidth,
   foldFitWidth,
   gridTemplateColumns,
   hasTrailingTrack,
@@ -48,6 +66,7 @@ export function resolveGridTableV2Layout<TColumn>({
   bodyHasLeadingUtility: boolean;
   bodyUtilityInWide?: boolean;
   columns: readonly TColumn[];
+  containerWidth: number;
   foldFitWidth: number;
   gridTemplateColumns: string;
   hasTrailingTrack: boolean;
@@ -58,20 +77,21 @@ export function resolveGridTableV2Layout<TColumn>({
   pinLeadColumn: boolean;
   snapFoldToColumns: boolean;
 }) {
-  const isNarrow = isGridTableV2NarrowMode(mode, isNarrowViewport);
+  const dataColumnCount = gridTableV2NarrowDataColumnCount(columns);
+  const isNarrow = isGridTableV2NarrowMode(mode, isNarrowViewport, dataColumnCount);
   const renderedColumns = isNarrow ? [] : columns;
   const paintsBodyUtility =
     bodyHasLeadingUtility && (isNarrow || bodyUtilityInWide);
   const paintsHeaderUtility = !isNarrow && headerHasLeadingUtility;
-  // A phone row keeps its utility inside the Name cell so the ARIA projection
-  // remains one column while controls such as Favorite stay reachable.
+
+
   const hasLeadingUtilityTrack =
     !isNarrow && (paintsBodyUtility || headerHasLeadingUtility);
   const rendersTrailingTrack = !isNarrow && hasTrailingTrack;
-  // ISS-9564: resolve the leading tracks once and hand the same description to
-  // the header and every row. Deriving indices from the nodes each half happens
-  // to render lets header and body disagree when a utility cell is present in
-  // only one of them, so their ARIA column indices would describe two grids.
+
+
+
+
   const tracks = resolveGridColumnTracks({
     dataColumnCount: renderedColumns.length,
     hasLeadingUtility: hasLeadingUtilityTrack,
@@ -81,8 +101,8 @@ export function resolveGridTableV2Layout<TColumn>({
     ? `${PINNED_LEAD_UTILITY_TRACK_WIDTH} ${GRID_TABLE_V2_NARROW_TEMPLATE}`
     : GRID_TABLE_V2_NARROW_TEMPLATE;
   if (!isNarrow) {
-    // ISS-4889 widens the identity track so the resting fold lands on a whole
-    // column. It runs only after a real measurement to avoid an SSR correction.
+
+
     renderedGridTemplateColumns =
       snapFoldToColumns && isContainerMeasured
         ? fitGridTemplateToWholeColumns(
@@ -94,13 +114,29 @@ export function resolveGridTableV2Layout<TColumn>({
   }
   const pinsLeadColumn = !isNarrow && pinLeadColumn;
   const utilityColumnPinned = pinsLeadColumn && paintsBodyUtility;
+  const uncappedGridTemplateColumns = renderedGridTemplateColumns;
+  if (
+    pinsLeadColumn &&
+    isNarrowViewport &&
+    isContainerMeasured &&
+    dataColumnCount > 0
+  ) {
+    renderedGridTemplateColumns = capPinnedIdentityTrack(
+      renderedGridTemplateColumns,
+      containerWidth,
+      hasLeadingUtilityTrack ? 1 : 0,
+      dataColumnCount
+    );
+  }
   return {
+    hasCappedIdentityTrack:
+      renderedGridTemplateColumns !== uncappedGridTemplateColumns,
     hasLeadingUtilityTrack,
     isNarrow,
     paintsBodyUtility,
     paintsHeaderUtility,
-    // ISS-9223: the utility owns left:0; the identity starts after its rendered
-    // track so neither a gap nor an overlap can expose scrolling columns.
+
+
     pinnedIdentityLeft: utilityColumnPinned
       ? resolveLeadingUtilityPinOffset(renderedGridTemplateColumns)
       : undefined,
@@ -113,11 +149,11 @@ export function resolveGridTableV2Layout<TColumn>({
   } as const;
 }
 
-/**
- * Whether the current data population contains a selected row, including rows
- * hidden by a collapsed group or tree disclosure. Touch tap selection must stay
- * active while those rows are hidden without becoming a reconciliation owner.
- */
+
+
+
+
+
 export function hasSelectedGridTableV2Row<T>({
   getChildren,
   getRowId,
@@ -157,7 +193,7 @@ export function hasSelectedGridTableV2Row<T>({
   return false;
 }
 
-/** Finds a row in the current flat, grouped, or nested population by identity. */
+
 export function findGridTableV2Row<T>({
   getChildren,
   getRowId,
@@ -208,4 +244,68 @@ function collectGroupItems<T>(groups: readonly GridTableV2Group<T>[]): T[] {
     }
   }
   return result;
+}
+
+
+export function gridTableV2NarrowDataColumnCount(
+  columns: readonly { id: string }[]
+): number {
+  // The shared row actions column is not data: the narrow row never hides it
+  // as a column it could not show (ISS-14200).
+  return columns.filter((column) => column.id !== ROW_ACTIONS_COLUMN_ID).length;
+}
+
+// The 844px Issues layout leaves a readable 112px strip beside pinned Name.
+const PINNED_IDENTITY_DATA_WINDOW_PX = 112;
+const CALCULATED_FLEXIBLE_TRACK = /^minmax\((calc\(.+\)),\s*1fr\)$/;
+
+/** ISS-14493 IL-20: make room for data without writing the saved Name width. */
+function capPinnedIdentityTrack(
+  template: string,
+  containerWidth: number,
+  identityIndex: number,
+  dataColumnCount: number
+): string {
+  const tracks = splitGridTracks(template);
+  const identityTrack = tracks[identityIndex];
+  const utilityWidth =
+    identityIndex > 0 ? parseGridTrackMinWidthsPx(tracks[0] ?? "")?.[0] : 0;
+  const dataWidths = parseGridTrackMinWidthsPx(
+    tracks.slice(identityIndex + 1, identityIndex + 1 + dataColumnCount).join(" ")
+  );
+  if (!identityTrack || utilityWidth === undefined || !dataWidths) {
+    return template;
+  }
+  const available = Math.floor(containerWidth - utilityWidth);
+  const reserve = Math.min(
+    dataWidths.reduce((sum, width) => sum + width, 0),
+    PINNED_IDENTITY_DATA_WINDOW_PX,
+    available - MIN_COLUMN_WIDTH_PX
+  );
+  const limit = available - reserve;
+  const identityWidth = parseGridTrackMinWidthsPx(identityTrack)?.[0];
+  if (reserve <= 0 || (identityWidth !== undefined && identityWidth <= limit)) {
+    return template;
+  }
+  const capped =
+    identityWidth === undefined
+      ? capCalculatedIdentityTrack(identityTrack, limit)
+      : `${limit}px`;
+  if (capped === undefined) {
+    return template;
+  }
+  tracks[identityIndex] = capped;
+  return tracks.join(" ");
+}
+
+/** Preserve hierarchy sizing when the browser must resolve the track's minimum. */
+function capCalculatedIdentityTrack(
+  track: string,
+  limit: number
+): string | undefined {
+  const flexibleMinimum = track.match(CALCULATED_FLEXIBLE_TRACK)?.[1];
+  if (flexibleMinimum) {
+    return `minmax(min(${flexibleMinimum}, ${limit}px), ${limit}px)`;
+  }
+  return track.startsWith("calc(") ? `min(${track}, ${limit}px)` : undefined;
 }

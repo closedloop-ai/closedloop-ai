@@ -18,17 +18,16 @@ const maxBytes = 32 * 1024 * 1024;
 const ttlMs = 60_000;
 const entries = new Map<string, CacheEntry>();
 
-/** ISS-12281: optional acceleration; every miss rebuilds from authorized inputs. */
 export async function readCachedBranchTrace(
   organizationId: string,
-  branchId: string,
+  scopeId: string,
   sessions: readonly QualifyingBranchTraceSession[],
   build: () => Promise<BranchTraceResult>,
   signal?: AbortSignal
 ): Promise<TraceSnapshot> {
   signal?.throwIfAborted();
   prune();
-  const key = JSON.stringify([organizationId, branchId]);
+  const key = JSON.stringify([organizationId, scopeId]);
   const revision = JSON.stringify(sessions);
   const cached = entries.get(key);
   if (cached?.revision === revision) {
@@ -36,7 +35,6 @@ export async function readCachedBranchTrace(
     entries.set(key, cached);
     return cached;
   }
-  // An older population must never be served after a failed rebuild.
   entries.delete(key);
   const trace = await build();
   signal?.throwIfAborted();

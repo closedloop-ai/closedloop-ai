@@ -1,20 +1,3 @@
-/**
- * ISS-12288 — `virtualizeRows`: the body paints a window of its rows.
- *
- * The cases split along the two things that must BOTH hold. The window has to
- * be real (fewer rows committed than the page holds, and the rows the offset
- * reaches), and nothing a reader can reach may change: the unpainted rows'
- * height is still in the scroll range, select-all still speaks about the whole
- * population, the grid still has a tab stop, and a row-wise keyboard move still
- * reaches rows the window has not painted.
- *
- * jsdom has no layout, so the scroller's viewport height and scroll offset are
- * supplied by the fixture. That is also why the whole-population branches are
- * worth their own cases: an unmeasurable viewport is the DEFAULT here, and a
- * test asserting a bounded window would pass against a seam that had simply
- * stopped windowing at all.
- */
-
 import { GridTableV2 } from "@closedloop-ai/design-system/components/ui/grid-table-v2";
 import {
   GRID_ROW_SPACER_GAP,
@@ -39,16 +22,11 @@ const ROWS: Row[] = Array.from({ length: ROW_COUNT }, (_, index) => ({
   name: `Row ${index}`,
 }));
 const COLUMNS = [{ id: "status", label: "Status" }];
-/**
- * The inline-create row's own label, reused rather than restated: these cases
- * locate that row by `data-grid-row-id`, never by its copy.
- */
 const CREATE_ROW_LABEL = "Add session";
 const ONE_BAND: GridTableV2Group<Row>[] = [
   { items: ROWS, key: "band", label: "Band" },
 ];
 
-/** Set by the one case that stubs layout, so a thrown assertion cannot leak it. */
 let restoreRect: (() => void) | null = null;
 
 afterEach(() => {
@@ -57,10 +35,6 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-/**
- * A scroll container the grid can find and measure. `viewportHeightPx` of
- * `null` leaves `clientHeight` at jsdom's 0 — the unmeasured case.
- */
 function mountScroller({
   scrolls = true,
   viewportHeightPx = VIEWPORT_HEIGHT_PX,
@@ -76,9 +50,6 @@ function mountScroller({
       value: viewportHeightPx,
     });
   }
-  // jsdom does not scroll, so the offset is held here and read back the way a
-  // real scroller's would be — which is also what lets a case assert the offset
-  // the grid ASKED for when it revealed a row.
   let offset = 0;
   Object.defineProperty(scroller, "scrollTop", {
     configurable: true,
@@ -134,9 +105,7 @@ function renderGrid({
   );
 }
 
-function noop() {
-  // The create row's callbacks are not what these cases exercise.
-}
+function noop() {}
 
 function paintedRowIds(scroller: HTMLElement): string[] {
   return Array.from(
@@ -151,12 +120,6 @@ function spacerHeightPx(scroller: HTMLElement, spacer: string): number {
   return element ? Number.parseFloat(element.style.height || "0") : 0;
 }
 
-/**
- * Drive the scroller the way a browser does, then let the frame the hook
- * coalesces onto actually run — it updates the window inside
- * `requestAnimationFrame`, so a synchronous assertion would read the window
- * from before the scroll and pass against a hook that never updated at all.
- */
 async function scrollTo(
   scroller: HTMLElement,
   offsetPx: number
@@ -186,12 +149,6 @@ function firstCellOf(rowId: string): HTMLElement {
 
 describe("GridTableV2 virtualizeRows", () => {
   it("never builds the whole population at mount", () => {
-    // The window cannot be measured until its anchor is in the DOM, so the first
-    // render precedes any window and has to paint something. Painting the whole
-    // population there made a 500-row mount do 1,022 row renders and insert 500
-    // rows to remove 478 — the window's cost at the one moment it buys nothing.
-    // A seed corrected by the layout effect, before paint, is what makes mount
-    // cheaper than not windowing at all rather than twice as expensive.
     let leadRenders = 0;
     const scroller = mountScroller();
     render(
@@ -262,10 +219,6 @@ describe("GridTableV2 virtualizeRows", () => {
   });
 
   it("counts in the row height it MEASURES, not the default-font constant", () => {
-    // `h-11` is 2.75rem, so a reader whose root font size is not 16px gets rows
-    // that are not GRID_TABLE_ROW_HEIGHT_PX tall. jsdom lays nothing out, so the
-    // taller row is supplied here — and if the window counted in the constant
-    // instead, the pads would claim a content height the rows do not have.
     const measuredRowHeightPx = 60;
     const original = Element.prototype.getBoundingClientRect;
     restoreRect = () => {
@@ -275,17 +228,7 @@ describe("GridTableV2 virtualizeRows", () => {
       this: Element
     ) {
       const height = this.matches("[data-grid-row]") ? measuredRowHeightPx : 0;
-      return {
-        bottom: height,
-        height,
-        left: 0,
-        right: 0,
-        toJSON: () => ({}),
-        top: 0,
-        width: 0,
-        x: 0,
-        y: 0,
-      } as DOMRect;
+      return rectOfHeight(height);
     };
 
     const scroller = mountScroller();
@@ -298,20 +241,53 @@ describe("GridTableV2 virtualizeRows", () => {
     );
   });
 
-  it("puts the leading spacer directly after the sticky header row", () => {
+  it("puts the leading spacer first in the row container, directly after the sticky header row", () => {
     const scroller = mountScroller();
     renderGrid({ scroller });
 
-    // The sticky inset the keyboard scroll subtracts is measured by walking the
-    // spacer's PRECEDING siblings for stuck ones, so this adjacency is what
-    // makes the measurement find the header at all. A node inserted between the
-    // two silently returns the inset to 0 and lands a focused row back under
-    // the header, with nothing else to notice it.
     const spacer = scroller.querySelector(
       `[data-grid-row-spacer="${GRID_ROW_SPACER_LEADING}"]`
     );
-    expect(spacer?.previousElementSibling).toHaveAttribute("role", "row");
-    expect(spacer?.previousElementSibling).toHaveClass("sticky");
+    expect(spacer).not.toBeNull();
+    expect(spacer?.previousElementSibling).toBeNull();
+    const rowContainer = spacer?.parentElement;
+    expect(rowContainer?.parentElement).toHaveAttribute("data-grid-body");
+    expect(rowContainer?.previousElementSibling).toHaveAttribute("role", "row");
+    expect(rowContainer?.previousElementSibling).toHaveClass("sticky");
+  });
+
+  it("lands a row revealed upward below the sticky header across the row container (ISS-13467)", async () => {
+    const stickyHeaderHeightPx = 35;
+    const isStickyHeader = (element: Element) =>
+      element.matches('[role="row"].sticky');
+    const originalStyle = globalThis.getComputedStyle;
+    const stickyStyle = document.createElement("div").style;
+    stickyStyle.position = "sticky";
+    const styleSpy = vi
+      .spyOn(globalThis, "getComputedStyle")
+      .mockImplementation((element, pseudo) =>
+        isStickyHeader(element) ? stickyStyle : originalStyle(element, pseudo)
+      );
+    const originalRect = Element.prototype.getBoundingClientRect;
+    restoreRect = () => {
+      Element.prototype.getBoundingClientRect = originalRect;
+      styleSpy.mockRestore();
+    };
+    Element.prototype.getBoundingClientRect = function headerRect(
+      this: Element
+    ) {
+      const height = isStickyHeader(this) ? stickyHeaderHeightPx : 0;
+      return rectOfHeight(height);
+    };
+    const scroller = mountScroller();
+    renderGrid({ scroller });
+    await scrollTo(scroller, 40 * GRID_TABLE_ROW_HEIGHT_PX);
+
+    fireEvent.keyDown(firstCellOf("row-40"), { key: "ArrowUp" });
+
+    expect(scroller.scrollTop).toBe(
+      39 * GRID_TABLE_ROW_HEIGHT_PX - stickyHeaderHeightPx
+    );
   });
 
   it("reports the whole population to select-all, not the painted slice", () => {
@@ -330,8 +306,6 @@ describe("GridTableV2 virtualizeRows", () => {
     renderGrid({ scroller });
 
     fireEvent.keyDown(firstCellOf("row-0"), { ctrlKey: true, key: "End" });
-    // The grid asks the scroller to reveal the row; jsdom dispatches no scroll
-    // event of its own, so the fixture delivers the one the browser would.
     expect(scroller.scrollTop).toBe(
       ROW_COUNT * GRID_TABLE_ROW_HEIGHT_PX - VIEWPORT_HEIGHT_PX
     );
@@ -379,25 +353,10 @@ describe("GridTableV2 virtualizeRows", () => {
 
     expect(paintedRowIds(scroller)).toHaveLength(ROW_COUNT);
     expect(spacerHeightPx(scroller, GRID_ROW_SPACER_TRAILING)).toBe(0);
-    // The tab stop is what the window's bookkeeping can break without changing
-    // the row count: the roving key set is built from the PAINTED rows, so a
-    // body that paints every row through the other branch must still register
-    // them — otherwise no data cell is in the tab order and a keyboard user
-    // cannot enter the grid at all.
     expect(rovingTabStop()?.closest("[data-grid-row]")).not.toBeNull();
   });
 });
 
-/**
- * ISS-12288, marisolashgrove review — the row holding the roving tab stop is
- * painted even once the window has scrolled past it.
- *
- * Every case here has to make the row genuinely leave the WINDOW, or it proves
- * nothing: a fixture that scrolls a few rows leaves the destination inside the
- * overscan band, where the row would still be painted with no retention at all.
- * The guard is `paintedSliceExcludes`, which reads the gap spacer the retention
- * itself emits — present only when the retained row sits outside the slice.
- */
 describe("GridTableV2 virtualizeRows focus retention", () => {
   const FAR_SCROLL_ROW = 300;
 
@@ -410,7 +369,6 @@ describe("GridTableV2 virtualizeRows focus retention", () => {
     return cell;
   }
 
-  /** Whether the retained row is outside the window's own slice. */
   function paintedSliceExcludes(scroller: HTMLElement): boolean {
     return (
       scroller.querySelector(
@@ -426,8 +384,6 @@ describe("GridTableV2 virtualizeRows focus retention", () => {
 
     await scrollTo(scroller, FAR_SCROLL_ROW * GRID_TABLE_ROW_HEIGHT_PX);
 
-    // The window really moved off row 2 — without this the case would pass
-    // against a grid that simply never dropped a row.
     expect(paintedRowIds(scroller)).toContain(`row-${FAR_SCROLL_ROW}`);
     expect(paintedSliceExcludes(scroller)).toBe(true);
     expect(paintedRowIds(scroller)).toContain("row-2");
@@ -466,8 +422,6 @@ describe("GridTableV2 virtualizeRows focus retention", () => {
   });
 
   it("paints no gap once the window catches up with the retained row", async () => {
-    // The control for the three above: the retention must be CONDITIONAL on the
-    // row being outside the slice, not a third spacer the body always emits.
     const scroller = mountScroller();
     renderGrid({ scroller });
     focusFirstCellOf("row-2");
@@ -479,14 +433,6 @@ describe("GridTableV2 virtualizeRows focus retention", () => {
   });
 });
 
-/**
- * ISS-12288, whitlockk and marisolashgrove review — row-wise navigation resolves
- * against the grid's WHOLE row sequence, chrome rows included.
- *
- * The two ends are one model, so each case names the row it must reach by
- * `data-grid-row-id` rather than by position: the header and the create row are
- * the two rows a data-row-only population cannot see at all.
- */
 describe("GridTableV2 virtualizeRows full navigation model", () => {
   function focusedRowId(): string | undefined {
     return document.activeElement?.closest<HTMLElement>("[data-grid-row]")
@@ -512,7 +458,6 @@ describe("GridTableV2 virtualizeRows full navigation model", () => {
     });
     await scrollTo(scroller, scroller.scrollTop);
 
-    // Not the last PAINTED row, which is what the DOM walk answered with.
     expect(focusedRowId()).toBe(`row-${ROW_COUNT - 1}`);
   });
 
@@ -530,8 +475,6 @@ describe("GridTableV2 virtualizeRows full navigation model", () => {
     const scroller = mountScroller();
     renderGrid({ scroller, withCreateRow: true });
     await scrollTo(scroller, 460 * GRID_TABLE_ROW_HEIGHT_PX);
-    // The window is nowhere near row 0, which is the whole point: the DOM walk
-    // answered this with the first row the body happened to paint.
     expect(paintedRowIds(scroller)).not.toContain("row-0");
 
     fireEvent.keyDown(firstCellOf(AFTER_ROWS_ROW_ID), {
@@ -544,8 +487,6 @@ describe("GridTableV2 virtualizeRows full navigation model", () => {
   });
 
   it("steps from the first data row up onto the header", () => {
-    // The step half of the same model: ArrowUp off row 0 is a move, not an edge,
-    // once the header is a row of the population.
     const scroller = mountScroller();
     renderGrid({ navigableHeaderCells: true, scroller });
 
@@ -555,28 +496,17 @@ describe("GridTableV2 virtualizeRows full navigation model", () => {
   });
 
   it("leaves ArrowUp alone at the real top of the sequence", () => {
-    // The control: the model must still report an EDGE, or the key would be
-    // swallowed where the browser should keep it.
     const scroller = mountScroller();
     renderGrid({ navigableHeaderCells: true, scroller });
     const headerCell = firstCellOf(HEADER_ROW_ID);
 
     const claimed = fireEvent.keyDown(headerCell, { key: "ArrowUp" });
 
-    // `fireEvent` returns false when a handler called `preventDefault`.
     expect(claimed).toBe(true);
     expect(document.activeElement).not.toBe(headerCell);
   });
 });
 
-/**
- * ISS-12288, whitlockk review — a windowed grid publishes the row lattice.
- *
- * WCAG 1.3.1 via ARIA 1.2: without `aria-rowcount` and an ABSOLUTE
- * `aria-rowindex`, assistive technology reads the painted slice as the whole
- * table. The last case is the counterweight: ISS-8921 deliberately left the
- * unwindowed grid without a declared lattice, and that line still holds.
- */
 describe("GridTableV2 virtualizeRows ARIA row lattice", () => {
   function rowIndexOf(rowId: string): string | null {
     return (
@@ -602,15 +532,11 @@ describe("GridTableV2 virtualizeRows ARIA row lattice", () => {
     await scrollTo(scroller, 100 * GRID_TABLE_ROW_HEIGHT_PX);
 
     expect(rowIndexOf(HEADER_ROW_ID)).toBe("1");
-    // Row 100 is the 102nd row of the table: the header, then rows 0..99.
     expect(rowIndexOf("row-100")).toBe("102");
-    // The create row is last, after every data row — painted or not.
     expect(rowIndexOf(AFTER_ROWS_ROW_ID)).toBe(String(ROW_COUNT + 2));
   });
 
   it("declares no lattice on a body that paints every row", () => {
-    // ISS-8921's line: a grid whose rows are all in the DOM gains nothing from a
-    // declared index and would owe a second source of truth to keep in step.
     const scroller = mountScroller();
     render(
       <GridTableV2<Row>
@@ -631,3 +557,7 @@ describe("GridTableV2 virtualizeRows ARIA row lattice", () => {
     expect(rowIndexOf("row-0")).toBeNull();
   });
 });
+
+function rectOfHeight(height: number): DOMRect {
+  return DOMRect.fromRect({ height, width: 0, x: 0, y: 0 });
+}

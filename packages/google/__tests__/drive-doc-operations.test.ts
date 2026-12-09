@@ -1,14 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * The two per-document Drive calls: `exportDocAsMarkdown`, which produces the
- * body an import writes, and `getDocName`, which labels it.
- *
- * They disagree on failure — export rethrows, name-lookup swallows — and that
- * asymmetry is what the import service is written against, so both halves are
- * pinned here rather than assumed.
- */
-
 const { mockFilesExport, mockFilesGet, mockDrive } = vi.hoisted(() => {
   const filesExport = vi.fn();
   const filesGet = vi.fn();
@@ -70,8 +61,6 @@ describe("exportDocAsMarkdown", () => {
 
     const [params, options] = mockFilesExport.mock.calls[0] ?? [];
     expect(params).toEqual({ fileId: DOC_ID, mimeType: "text/markdown" });
-    // Without responseType "text" googleapis would parse the body as JSON and
-    // the markdown would come back mangled.
     expect(options).toEqual({ responseType: "text" });
   });
 
@@ -131,8 +120,6 @@ describe("getDocName", () => {
   it("returns null rather than throwing when the lookup fails", async () => {
     mockFilesGet.mockRejectedValue(new Error("Request failed with 403"));
 
-    // Unlike every sibling in this module, a name lookup is advisory: the
-    // import proceeds with a fallback label rather than aborting the document.
     await expect(getDocName(DOC_ID, ACCESS_TOKEN)).resolves.toBeNull();
     expect(logMock.error).toHaveBeenCalledTimes(1);
   });
@@ -140,8 +127,6 @@ describe("getDocName", () => {
 
 describe("GOOGLE_DOCS_MIME_TYPE", () => {
   it("is the Drive mime type consumers filter folder listings on", () => {
-    // Exported so callers filter on the same constant listDocsInFolder queries
-    // with; a drift here silently empties every folder listing.
     expect(GOOGLE_DOCS_MIME_TYPE).toBe("application/vnd.google-apps.document");
   });
 });

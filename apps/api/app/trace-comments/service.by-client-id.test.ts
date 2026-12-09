@@ -18,16 +18,6 @@ vi.mock("@/app/compute-targets/service", () => ({
 import { getMockWithDb } from "../../__tests__/utils/db-helpers";
 import { traceCommentsService } from "./service";
 
-/**
- * ISS-11113: the by-client-id read is the target's list narrowed to the thread
- * the create's `clientId` was filed under.
- *
- * The thread fake applies the `where` it is HANDED, with Prisma's semantics — a
- * key the service leaves out constrains nothing — so dropping the `externalId`
- * narrowing answers with the sibling thread too, and dropping the org predicate
- * answers with the other org's thread filed under the same key.
- */
-
 const mockWithDb = getMockWithDb();
 
 const ARTIFACT_ID = "session-artifact-1";

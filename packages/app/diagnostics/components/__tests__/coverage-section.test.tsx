@@ -6,12 +6,6 @@ import type {
 } from "../../lib/diagnostics-payload";
 import { CoverageSection } from "../coverage-section";
 
-/**
- * The host's axis vocabulary, pinned here as a LITERAL rather than imported from
- * the desktop shell's map: this suite asserts that a labelled axis renders its
- * label, which is a claim about this component and must not be read off the same
- * object the component is handed by production.
- */
 const AXIS_LABELS = { harness: "Harness" } as const;
 
 const NOTHING_ROLLED_UP_RE = /No session has been rolled up yet/;
@@ -73,7 +67,6 @@ describe("CoverageSection", () => {
     expect(screen.getByText("90.0%")).toBeDefined();
     expect(screen.getByText("codex")).toBeDefined();
     expect(screen.getByText("10.0%")).toBeDefined();
-    // Low sample is a caveat on a shown value, so the number must still render.
     expect(screen.getByText("Low sample")).toBeDefined();
   });
 
@@ -88,8 +81,6 @@ describe("CoverageSection", () => {
         }}
       />
     );
-    // Uncaveated, the headline reads as a trustworthy measurement while the
-    // rows below — the same sessions — are badged thin.
     expect(screen.getAllByText("Low sample").length).toBeGreaterThan(0);
   });
 
@@ -97,7 +88,6 @@ describe("CoverageSection", () => {
     render(<CoverageSection axisLabels={AXIS_LABELS} coverage={undefined} />);
 
     expect(screen.getByText("Coverage unavailable")).toBeDefined();
-    // The failure mode this guards: a missing payload rendered as a measured 0%.
     expect(screen.queryByText("0.0%")).toBeNull();
     expect(screen.queryByText("Overall coverage")).toBeNull();
   });
@@ -156,8 +146,6 @@ describe("CoverageSection", () => {
       />
     );
 
-    // "No session has been rolled up yet" would contradict the same payload's
-    // own claim that three sessions are rolled up and awaiting re-derivation.
     expect(screen.queryByText(NOTHING_ROLLED_UP_RE)).toBeNull();
     expect(screen.getByText(DIFFERENT_FORMULA_RE)).toBeDefined();
   });
@@ -208,8 +196,6 @@ describe("CoverageSection stale disclosure (ISS-6758)", () => {
         coverage={{ ...data, staleSessionCount: 3 }}
       />
     );
-    // The card shows only what was COUNTED, so calling it "rolled up" would
-    // contradict the alert beneath it reporting 3 more that are.
     expect(screen.queryByText("Sessions rolled up")).toBeNull();
     expect(screen.getByText("Sessions counted")).toBeDefined();
   });
@@ -221,8 +207,6 @@ describe("CoverageSection stale disclosure (ISS-6758)", () => {
         coverage={{ ...data, unrecognizedFormulaSessionCount: 5 }}
       />
     );
-    // The backfill only re-selects rows that are BEHIND, so the stale copy's
-    // "re-derived on the next app start" would never come true for these.
     expect(screen.getByText(NEWER_BUILD_RE)).toBeDefined();
     expect(screen.queryByText(REDERIVED_RE)).toBeNull();
   });

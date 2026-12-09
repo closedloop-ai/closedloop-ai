@@ -67,7 +67,6 @@ function Surface() {
     />
   );
 }
-// Every flag on, so no gate anywhere can be what keeps a control off this bar.
 function Fixture() {
   return (
     <FeatureFlagAdapterProvider adapter={{ useFeatureFlagEnabled: () => true }}>
@@ -84,23 +83,14 @@ describe("useStartupReadiness — the banner's rendered progress surface", () =>
       await vi.advanceTimersByTimeAsync(350);
     });
 
-    // The bar itself: the prototype's label while parsing (ISS-11668), the
-    // `X / Y` counter, and a determinate, sweeping `<Progress>` line.
     expect(screen.getByText("Analyzing session records")).toBeTruthy();
     expect(screen.getByText("261 / 270")).toBeTruthy();
     const bar = screen.getByRole("progressbar", {
       name: "Session analysis status",
     });
     expect(bar.getAttribute("aria-valuenow")).toBe("97");
-    // Nothing can hold the bar any more, so it always sweeps.
     expect(bar.querySelector('[data-slot="progress-sheen"]')).not.toBeNull();
 
-    // ISS-10940, the removal. Queried by ROLE ALONE: the pause label is deleted
-    // copy, so an absence assertion that named it would be satisfied by a
-    // locator that has simply stopped matching anything. Sat beside the four
-    // positive assertions above, which prove this render produced the bar.
-    // ISS-11862: the bar is informational only (ISS-11668 expectation 4), so no
-    // dismiss either, on a pass parked on `ProcessingHistory` with every flag on.
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 });

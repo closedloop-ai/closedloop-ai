@@ -5,8 +5,6 @@ import type { BranchKeyRow } from "../src/main/database/branch-reads.js";
 import { BRANCH_WRITE_METHOD_VALUES } from "../src/main/database/db-constants.js";
 import { type AcDb, seeder, withAcDb } from "./branch-reads-ac-test-helpers.js";
 
-/** ISS-12361: AI spend per window in SQLite, checked against an array oracle. */
-
 const WRITE = BRANCH_WRITE_METHOD_VALUES[0];
 const NOT_A_WRITE = "read-only-method";
 const REPO = "acme/web";
@@ -28,7 +26,6 @@ type OracleEvent = {
   at: string;
   cost: number | null;
   tokens?: number;
-  /** A legacy row with no transport id, which no unique key keeps single. */
   legacy?: boolean;
 };
 type OracleSession = {
@@ -326,8 +323,6 @@ describe("readBranchCostMetricFacts", () => {
         windows: WINDOWS,
       });
 
-      // s-web whole ($1) + s-both split across the two repositories ($6); the
-      // api-only session is another repository's and never counts.
       expect(facts.windows.get("current")?.spendUsd).toBeCloseTo(7, 12);
     });
   });

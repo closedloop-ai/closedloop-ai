@@ -1,90 +1,62 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { SessionMeshHarness } from "@repo/api/src/types/session-mesh-harness";
 import { z } from "zod";
 import { AGENT_MONITOR_PORT } from "../../shared/contracts.js";
 import type {
   HookData,
   HookHarness,
 } from "../dashboard/agent-dashboard-db-types.js";
-import type { SessionMeshHookSink } from "../session-mesh/session-mesh-hook-contract.js";
-
-// CLOSEDLOOP-TICKET FEA-1500: remove legacy HTTP hook listener on 4820 after
-// transport migration (FEA-1497 breaking-change discipline contract #1). The hook
-// commands baked into ~/.claude/settings.json POST to
-// 127.0.0.1:4820/api/hooks/event; this in-process listener replaces the vendor
-// sidecar that previously owned that port. The contract (port, path, payload
-// envelope) MUST stay backward-compatible until all installs self-heal to a
-// lighter transport.
+import {
+  SessionMeshCommandRejection,
+  type SessionMeshHookSink,
+} from "../session-mesh/session-mesh-hook-contract.js";
 
 const HOST = "127.0.0.1";
-/** The variable the hook handlers in `resources/hooks` read for this port. */
 export const AGENT_MONITOR_PORT_ENV = "CLAUDE_DASHBOARD_PORT";
-const MAX_BODY_BYTES = 8 * 1024 * 1024; // hook payloads (incl. large tool_input) cap
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const CLAUDE_HOOK_EVENT_PATH = "/api/hooks/event";
-const SESSION_MESH_HOOK_EVENT_PATH = "/api/session-mesh/hook";
+export const SESSION_MESH_HOOK_EVENT_PATH = "/api/session-mesh/hook";
 const CODEX_SESSION_MESH_HOOK_EVENT_PATH = "/api/session-mesh/codex-hook";
+const GROK_SESSION_MESH_HOOK_EVENT_PATH = "/api/session-mesh/grok-hook";
+const SESSION_MESH_HOOK_HARNESS_BY_PATH: ReadonlyMap<
+  string | undefined,
+  SessionMeshHarness
+> = new Map([
+  [SESSION_MESH_HOOK_EVENT_PATH, SessionMeshHarness.Claude],
+  [CODEX_SESSION_MESH_HOOK_EVENT_PATH, SessionMeshHarness.Codex],
+  [GROK_SESSION_MESH_HOOK_EVENT_PATH, SessionMeshHarness.Grok],
+]);
 const PROVIDER_HINT_FIELD = "__provider";
-// `HookHarness` (the route-owned "claude" attribution) is the canonical hook
-// contract; it now lives beside `HookData` in agent-dashboard-db-types.ts so the
-// DB write path can share it without depending on this listener. Codex hooks were
-// removed (PRD-431).
 
 export type AgentHookLifecycle = {
   processEvent(
     hookType: string,
     data: HookData,
-    // Route-owned (the listener passes the value tied to the request path), so
-    // it is statically narrow — callers never have to cast a bare string.
     harness: HookHarness
   ): boolean | Promise<boolean>;
 };
 
 export type { SessionMeshHookEvent } from "../session-mesh/session-mesh-hook-contract.js";
 
-/** The `{ hook_type, data }` envelope every hook handler POSTs. */
 const HookEnvelopeSchema = z.object({
   hook_type: z.string(),
   data: z.record(z.string(), z.unknown()).optional(),
 });
 
 const SessionMeshHookEnvelopeSchema = HookEnvelopeSchema.extend({
-  harness: z.enum(["claude", "codex"]),
+  harness: z.enum(SessionMeshHarness),
 });
 
 export type AgentHookListenerOptions = {
-  /** The lifecycle processor that owns all DB writes. */
   lifecycle: AgentHookLifecycle;
-  /**
-   * Session Mesh receives a distinct route so its always-on coordination hooks
-   * never opt a user into Agent Monitor capture. The consumer must resolve
-   * canonical IDs from the provider payload; aliases are intentionally absent.
-   */
   onSessionMeshHookEvent?: SessionMeshHookSink;
-  /** Key-free diagnostic sink (gatewayLog). */
   log?: (message: string) => void;
-  /**
-   * Called when the listener cannot bind its port (e.g. EADDRINUSE from a stale
-   * process). Lets the host surface a degraded indicator; capture stays off for
-   * the session rather than crashing boot.
-   */
   onBindError?: (reason: string) => void;
-  /** Override for tests; defaults to AGENT_MONITOR_PORT (4820). */
   port?: number;
 };
 
-/**
- * First-party in-process replacement for the vendor agent-monitor sidecar's
- * HTTP receiver. Binds `127.0.0.1:4820` and accepts the unchanged hook payload
- * contract:
- *   - `GET  /api/health`      → 200 `{ ok: true }`
- *   - `POST /api/hooks/event` → Claude `{ hook_type, data }`
- *
- * Every request responds 200 fail-soft so a hook never blocks an agent turn.
- * Local import is ungated — all hook events are written to the local DB
- * regardless of the sandbox directory. Payload-level provider hints are
- * rejected as spoofable data before lifecycle writes or live DB-change emits.
- */
 export class AgentHookListener {
   private readonly options: AgentHookListenerOptions;
   private readonly port: number;
@@ -107,11 +79,6 @@ export class AgentHookListener {
       : null;
   }
 
-  /**
-   * Start the listener. Fire-and-forget: a bind failure (e.g. EADDRINUSE from a
-   * stale process) is logged and degrades to "no listener" rather than blocking
-   * boot or throwing.
-   */
   start(): Promise<void> {
     if (this.server) {
       return Promise.resolve();
@@ -143,13 +110,6 @@ export class AgentHookListener {
     });
   }
 
-  /**
-   * ISS-12135: after an ephemeral bind (`loopback-port-isolation.ts`), put the
-   * bound port in `env` as {@link AGENT_MONITOR_PORT_ENV}. The agents this app
-   * spawns inherit it, so the hooks it installed for them post here rather than
-   * to the installed app holding `AGENT_MONITOR_PORT`. A listener on its fixed
-   * port, or one that never bound, changes nothing.
-   */
   publishEphemeralPort(env: NodeJS.ProcessEnv = process.env): void {
     if (
       !this.ready ||
@@ -183,19 +143,19 @@ export class AgentHookListener {
       this.json(res, 200, { ok: true });
       return;
     }
-    if (req.method === "POST" && req.url === CLAUDE_HOOK_EVENT_PATH) {
+    const isHookPost =
+      req.method === "POST" &&
+      (req.url === CLAUDE_HOOK_EVENT_PATH ||
+        SESSION_MESH_HOOK_HARNESS_BY_PATH.has(req.url));
+    if (isHookPost && (req.headers.origin || req.headers["sec-fetch-site"])) {
+      this.json(res, 403, { ok: false });
+      return;
+    }
+    if (isHookPost && req.url === CLAUDE_HOOK_EVENT_PATH) {
       this.handleHookEvent(req, res);
       return;
     }
-    if (
-      req.method === "POST" &&
-      (req.url === SESSION_MESH_HOOK_EVENT_PATH ||
-        req.url === CODEX_SESSION_MESH_HOOK_EVENT_PATH)
-    ) {
-      if (req.headers.origin || req.headers["sec-fetch-site"]) {
-        this.json(res, 403, { ok: false });
-        return;
-      }
+    if (isHookPost) {
       this.handleSessionMeshHookEvent(req, res);
       return;
     }
@@ -208,16 +168,12 @@ export class AgentHookListener {
         try {
           const parsed = HookEnvelopeSchema.safeParse(JSON.parse(body));
           if (!parsed.success) {
-            // Unknown shape: ack so the hook does not block, but do not write.
             this.json(res, 200, { ok: true, skipped: "invalid" });
             return;
           }
           const { hook_type: hookType, data: rawData } = parsed.data;
           const data = (rawData ?? {}) as HookData;
 
-          // Provider selection must not be attacker-controlled hook JSON. The
-          // harness is route-owned, so any payload-level provider hint is
-          // spoofable and rejected before lifecycle writes.
           if (Object.hasOwn(data, PROVIDER_HINT_FIELD)) {
             this.json(res, 200, { ok: true, skipped: "invalid-provider-hint" });
             return;
@@ -234,7 +190,6 @@ export class AgentHookListener {
               this.json(res, 200, { ok: false });
             });
         } catch (error) {
-          // Malformed JSON or unexpected error: ack 200 (fail-soft) + log.
           this.log(
             `agent hook listener: failed to handle event: ${error instanceof Error ? error.message : String(error)}`
           );
@@ -250,13 +205,28 @@ export class AgentHookListener {
     req: IncomingMessage,
     res: ServerResponse
   ): void {
+    let asked: { hookType: string; session: string } | undefined;
+    res.on("close", () => {
+      if (asked && !res.writableFinished) {
+        this.log(
+          `session mesh hook listener: the handler abandoned ${asked.hookType} for session ${asked.session} before Desktop answered`
+        );
+      }
+    });
     readBody(req, MAX_BODY_BYTES)
       .then((body) => {
         const parsed = SessionMeshHookEnvelopeSchema.safeParse(
           JSON.parse(body)
         );
         const harness =
-          req.url === CODEX_SESSION_MESH_HOOK_EVENT_PATH ? "codex" : "claude";
+          SESSION_MESH_HOOK_HARNESS_BY_PATH.get(req.url) ??
+          SessionMeshHarness.Claude;
+        if (parsed.success) {
+          asked = {
+            hookType: parsed.data.hook_type.slice(0, 100),
+            session: hookSessionOf(parsed.data.data),
+          };
+        }
         if (
           !parsed.success ||
           parsed.data.harness !== harness ||
@@ -266,8 +236,6 @@ export class AgentHookListener {
           return;
         }
         const data = (parsed.data.data ?? {}) as HookData;
-        // A provider payload cannot choose an attribution source. Session Mesh
-        // owns canonical identity resolution from session_id/agent_id upstream.
         if (Object.hasOwn(data, PROVIDER_HINT_FIELD)) {
           this.json(res, 200, { ok: true, skipped: "invalid-provider-hint" });
           return;
@@ -288,7 +256,13 @@ export class AgentHookListener {
             this.log(
               `session mesh hook listener: failed to process event: ${error instanceof Error ? error.message : String(error)}`
             );
-            this.json(res, 200, { ok: false });
+            this.json(
+              res,
+              200,
+              error instanceof SessionMeshCommandRejection
+                ? { ok: false, error: error.message }
+                : { ok: false }
+            );
           });
       })
       .catch(() => this.json(res, 200, { ok: false }));
@@ -301,7 +275,6 @@ export class AgentHookListener {
   }
 }
 
-/** Read a request body to a string, rejecting payloads over `maxBytes`. */
 function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -327,4 +300,9 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
     });
     req.on("error", reject);
   });
+}
+
+function hookSessionOf(data: Record<string, unknown> | undefined): string {
+  const id = data?.session_id ?? data?.sessionId;
+  return typeof id === "string" && id ? id.slice(0, 200) : "unknown";
 }

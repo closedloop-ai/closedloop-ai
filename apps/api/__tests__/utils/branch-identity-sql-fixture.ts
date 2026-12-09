@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import {
@@ -26,12 +27,8 @@ import {
   branchListOwnerColumnsSql,
   branchListOwnerJoinSql,
 } from "@/app/branches/branch-list-sql/branch-list-dimension-sql";
-import {
-  branchCollaboratorIdentityCtesSql,
-  branchCollaboratorIdentityJoinSql,
-} from "@/app/branches/branch-list-sql/branch-list-identity-sql";
 import { seedBranchOwners } from "@/app/branches/branch-owner-seed/branch-owner-seed";
-import { branchPullRequestDetailOrderBy } from "@/app/branches/branch-read-selects";
+import { branchPullRequestDetailOrderBy } from "@/app/branches/branch-pull-request-summary-select";
 import {
   type BranchIdentityProjection,
   identityInputs,
@@ -43,12 +40,12 @@ import {
 } from "@/app/branches/branch-read-service/session-usage-window";
 
 /**
- * ISS-10298 — the shared corpus/oracle harness behind the two Branches-list
- * identity SQL suites (`branch-list-identity-sql.integration.test.ts` for the
- * owner half, `branch-list-identity-collaborators.integration.test.ts` for the
- * collaborator half).
+ * ISS-10298 — the shared corpus/oracle harness behind the Branches-list owner
+ * identity SQL suite (`branch-list-identity-sql.integration.test.ts`), and the
+ * seeders behind the JS-only GitHub comment-author Collaborator suite
+ * (`branch-list-identity-collaborators.integration.test.ts`).
  *
- * `readIdentityProjections` is the oracle: it reads the SQL projection and the
+ * `readIdentityProjections` is the oracle: it reads the SQL owner columns and the
  * production JavaScript projector (`resolveBranchIdentities`) over the same
  * seeded branch, so a case asserts the two AGREE rather than restating a
  * hand-written expectation that could agree with a shared mistake.
@@ -58,11 +55,6 @@ import {
  * case seeded, so the owner cases still name the person that evidence names.
  */
 
-/**
- * Each suite derives its own `describeIfDb` from this rather than importing a
- * ready-made one: a `describe | describe.skip` union cannot be exported from a
- * module (TS4023 — vitest's `SuiteCollectorCallable` is not nameable here).
- */
 export const HAS_DATABASE = Boolean(keys().DATABASE_URL);
 
 export const FIRST_PUSHED_AT = new Date("2026-07-01T00:00:00.000Z");
@@ -70,20 +62,17 @@ export const LATER_PUSHED_AT = new Date("2026-07-02T00:00:00.000Z");
 export const [GIT_PUSH_METHOD] = BRANCH_PUSH_METHOD_VALUES;
 export const NON_PUSH_METHOD = "git_command";
 
-export type IdentitySqlRow = {
+type IdentitySqlRow = {
   ownerKey: string | null;
   ownerLabel: string | null;
   ownerAvailability: string;
-  collaboratorKeys: string[];
-  collaboratorLabels: string[];
-  collaboratorAvailability: string;
 };
 
 export function closedloopKey(userId: string): string {
   return `${BranchPersonProvider.ClosedLoop}:${userId}`;
 }
 
-/** The single display string the SQL projects as `*_label`. */
+/** The single display string the SQL projects as `owner_label`. */
 function personLabel(person: BranchPerson): string | null {
   return person.displayName ?? person.login ?? null;
 }
@@ -165,32 +154,6 @@ export async function seedEvidenceLink(params: {
   return sessionArtifactId;
 }
 
-export async function seedNativeComment(params: {
-  organizationId: string;
-  artifactId: string;
-  authorId: string;
-}): Promise<void> {
-  await withDb(async (db) => {
-    const thread = await db.commentThread.create({
-      data: {
-        organizationId: params.organizationId,
-        artifactId: params.artifactId,
-        source: ThreadSource.Native,
-      },
-      select: { id: true },
-    });
-    await db.comment.create({
-      data: {
-        threadId: thread.id,
-        authorId: params.authorId,
-        body: {},
-        bodyFormat: CommentBodyFormat.RichV1,
-      },
-      select: { id: true },
-    });
-  });
-}
-
 export async function seedPullRequestDetail(
   organizationId: string,
   branchId: string,
@@ -212,13 +175,6 @@ export async function seedPullRequestDetail(
   });
 }
 
-/**
- * ISS-11765 — a commit on the branch, for the owner chain's commit-author rung.
- *
- * `committedAt` is nullable on purpose: the undated commit is the case
- * `committed_at ASC NULLS LAST` exists to order, so a case has to be able to
- * seed one.
- */
 export async function seedCommit(params: {
   organizationId: string;
   branchId: string;
@@ -242,7 +198,6 @@ export async function seedCommit(params: {
   );
 }
 
-/** ISS-11765 — the `github_user_connections` row both inferred rungs resolve through. */
 export async function seedGitHubConnection(params: {
   organizationId: string;
   userId: string;
@@ -266,18 +221,17 @@ export async function seedGitHubComment(params: {
   organizationId: string;
   branchId: string;
   label: string;
+  /** Comments seeded on the one thread, all by `author`; defaults to 1. */
+  commentCount?: number;
+  /** Every seeded comment's `createdAt`; the column default when unset. */
+  createdAt?: Date;
   author: {
     userId: string;
     providerUserId: string;
     providerLogin: string;
     displayName: string;
     providerDetail: Prisma.InputJsonObject | null;
-    /**
-     * The tenant the author row is filed under, when it is NOT the branch's.
-     * `github_comment_projections` has no `organization_id`, so its
-     * `external_author_id` FK is single-column and the database accepts this
-     * cross-tenant pairing — which is the whole point of the case that uses it.
-     */
+
     organizationId?: string;
   };
 }): Promise<void> {
@@ -319,23 +273,26 @@ export async function seedGitHubComment(params: {
       },
       select: { threadId: true },
     });
-    const comment = await db.comment.create({
-      data: {
+    const commentIds = Array.from({ length: params.commentCount ?? 1 }, () =>
+      randomUUID()
+    );
+    await db.comment.createMany({
+      data: commentIds.map((id) => ({
+        id,
         threadId: thread.id,
         authorId: params.author.userId,
         body: {},
         bodyFormat: CommentBodyFormat.Markdown,
-      },
-      select: { id: true },
+        ...(params.createdAt ? { createdAt: params.createdAt } : {}),
+      })),
     });
-    await db.gitHubCommentProjection.create({
-      data: {
-        commentId: comment.id,
+    await db.gitHubCommentProjection.createMany({
+      data: commentIds.map((commentId, index) => ({
+        commentId,
         threadId: thread.id,
         externalAuthorId: externalAuthor.id,
-        githubCommentId: `gh-comment-${params.label}`,
-      },
-      select: { commentId: true },
+        githubCommentId: `gh-comment-${params.label}-${index}`,
+      })),
     });
   });
 }
@@ -346,20 +303,15 @@ function readIdentitySql(
 ): Promise<IdentitySqlRow[]> {
   return withDb((db) =>
     db.$queryRaw<IdentitySqlRow[]>(Prisma.sql`
-      WITH ${branchCollaboratorIdentityCtesSql(Prisma.sql`SELECT ${branchId}::uuid AS id`)}
       SELECT
         list_owner.owner_key AS "ownerKey",
         list_owner.owner_label AS "ownerLabel",
-        list_owner.owner_availability AS "ownerAvailability",
-        branch_collaborator_identity.collaborator_keys AS "collaboratorKeys",
-        branch_collaborator_identity.collaborator_labels AS "collaboratorLabels",
-        branch_collaborator_identity.collaborator_availability AS "collaboratorAvailability"
+        list_owner.owner_availability AS "ownerAvailability"
       FROM artifacts a
       INNER JOIN branch_detail b
         ON b.artifact_id = a.id
       ${branchListOwnerJoinSql()}
       CROSS JOIN LATERAL (SELECT ${branchListOwnerColumnsSql()}) list_owner
-      ${branchCollaboratorIdentityJoinSql()}
       WHERE a.organization_id = ${organizationId}::uuid
         AND a.id = ${branchId}::uuid
         AND a.type = ${ArtifactType.BRANCH}::"ArtifactType"
@@ -381,9 +333,7 @@ function readIdentityJs(
       select: {
         assigneeId: true,
         branch: { select: { firstPushedAt: true } },
-        // The PR AUTHORS, in the production read's own PR order
-        // (`branchPullRequestDetailOrderBy`) — the PR-author Collaborator
-        // candidates cannot be exercised from a PR list with no `authorLogin`.
+
         pullRequestDetails: {
           select: { id: true, authorLogin: true },
           orderBy: branchPullRequestDetailOrderBy,
@@ -393,9 +343,7 @@ function readIdentityJs(
     const projections = await resolveBranchIdentities(
       db,
       organizationId,
-      // Production's own input mapper, not a restatement of it: the PR-author
-      // rung reads `pullRequestAuthorLogins`, which only `identityInputs`
-      // derives (and which drops `''`, ISS-8155).
+
       identityInputs([
         {
           id: branchId,
@@ -410,18 +358,12 @@ function readIdentityJs(
   });
 }
 
-/** The JS projection rendered in the SQL projection's own shape. */
 function expectedSqlRow(js: BranchIdentityProjection): IdentitySqlRow {
   const owner = js.ownerIdentity.person;
   return {
     ownerKey: owner ? branchPersonKey(owner) : BRANCH_OWNER_UNATTRIBUTED_LABEL,
     ownerLabel: owner ? personLabel(owner) : BRANCH_OWNER_UNATTRIBUTED_LABEL,
     ownerAvailability: js.ownerIdentity.availability,
-    collaboratorKeys: js.collaborators.people.map(branchPersonKey),
-    collaboratorLabels: js.collaborators.people.map(
-      (person) => personLabel(person) ?? ""
-    ),
-    collaboratorAvailability: js.collaborators.availability,
   };
 }
 

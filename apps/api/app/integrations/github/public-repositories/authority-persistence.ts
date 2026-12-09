@@ -8,7 +8,6 @@ import { Prisma, type TransactionClient, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
 import { repositoryDefaultAuthorityPersistenceData } from "@/lib/github/repository-default-authority";
 
-/** Atomically refresh an existing public-repository authority snapshot. */
 export async function refreshExistingPublicRepositoryAuthority(
   organizationId: string,
   githubRepoId: string,
@@ -27,7 +26,6 @@ export async function refreshExistingPublicRepositoryAuthority(
   );
 }
 
-/** Exported for tests, which drive it with a hand-rolled transaction client. */
 export async function refreshExistingPublicRepositoryAuthorityInTransaction(
   tx: TransactionClient,
   organizationId: string,
@@ -53,8 +51,6 @@ export async function refreshExistingPublicRepositoryAuthorityInTransaction(
     AND ${data.defaultBranchObservedAt} =
       "public_repositories"."default_branch_observed_at"
   `;
-  // `laterPoorer` may also satisfy this predicate; the ordered CASE expressions
-  // below intentionally retain the known branch and mark it stale first.
   const incomingWins = Prisma.sql`
     ${data.defaultBranchObservationKey} IS DISTINCT FROM
       "public_repositories"."default_branch_observation_key"
@@ -148,8 +144,6 @@ export async function refreshExistingPublicRepositoryAuthorityInTransaction(
     current?.defaultBranchObservedAt &&
     current.defaultBranchObservedAt > data.defaultBranchObservedAt
   ) {
-    // Ordinary loser of a concurrent-observation race, not an integrity
-    // failure: a delivery we received later already won the row.
     log.info("github_repository_default_authority_stale_rejected", {
       githubRepoId,
       repositoryFullName: current.fullName,

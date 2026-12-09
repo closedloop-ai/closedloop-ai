@@ -15,6 +15,7 @@ import {
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -22,36 +23,8 @@ import {
 } from "@/__tests__/utils/db-helpers";
 import { branchSelectedPullRequestLateralSql } from "@/app/branches/branch-associated-pull-request-sql";
 import type { BranchListOperationQuery } from "@/app/branches/branch-list-query";
-import { branchListDimensionCteSql } from "@/app/branches/branch-list-sql/branch-list-dimension-sql";
-
-/**
- * ISS-10298 (davetho review on #7545) — `branch_detail.repository_id` and
- * `pull_request_detail.repository_id` are single-column FKs to
- * `github_installation_repositories`, which carries no `organization_id`, so no
- * constraint ties the row they select to the artifact's tenant. Resolving one by
- * id alone let a corrupt cross-tenant pointer hand a FOREIGN `full_name` to
- * pull-request selection and to the Branch list's Repository facet.
- *
- * TWO organizations, because one cannot tell a scoped join from an unscoped one:
- * the leaking pointer must reference a repository row that genuinely exists and
- * genuinely belongs to somebody else.
- *
- * What each branch pins:
- *
- * - `feat/relation-control` — the tenant's OWN pointer, whose repository row
- *   names a repository its `branch_detail` column does NOT. Ownership resolves
- *   through the relation, so an ownership predicate that rejected every row
- *   would fall back to the stale column and red this case. It is the positive
- *   control for both absences below.
- * - `feat/adopts-own-pull-request` — a FOREIGN pointer with the tenant's own
- *   pull request. The fallback must keep the branch's own repository, so the
- *   pull request stays selected: degrade, never drop.
- * - `feat/adopts-foreign-pull-request` — the leak itself. The foreign row used
- *   to establish ownership, so this branch adopted a pull request in the other
- *   tenant's repository.
- * - `feat/faceted` — the only eligible branch, so the Repository facet is
- *   reachable. Its control is the same relation-over-column precedence.
- */
+import { branchListStoredDimensionCteSql } from "@/app/branches/branch-list-sql/branch-list-stored-dimension-sql";
+import { toBranchServerPageQuery } from "@/app/branches/branch-server-page-query";
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -60,18 +33,9 @@ const committedOrganizations = createCommittedTestOrganizationTracker();
 afterEach(() => committedOrganizations.cleanup());
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
-/**
- * The tenant's repository row keeps the provider's casing while `branch_detail`
- * stores the lowercased copy. Eligibility compares them case-insensitively, so
- * they agree there, while the Repository facet is deliberately un-normalized —
- * which is what makes "resolved through the relation" observable rather than
- * coincidental.
- */
 const TENANT_REPOSITORY_DISPLAY_NAME = "Acme/Widgets";
 const TENANT_REPOSITORY = "acme/widgets";
-/** A name only the `branch_detail` COLUMN carries, never the repository row. */
 const TENANT_STALE_REPOSITORY = "acme/widgets-before-rename";
-/** The other tenant's repository. No query in this file may surface it. */
 const FOREIGN_REPOSITORY = "evil-org/secret-repo";
 const TENANT_GITHUB_REPO_ID = "github-repo-acme-widgets";
 
@@ -89,17 +53,15 @@ function operationQuery(): BranchListOperationQuery {
   } as BranchListOperationQuery;
 }
 
-/** The Repository facet's own column, read straight off the dimension CTE. */
 function readDimensionRows(organizationId: string): Promise<DimensionRow[]> {
   return withDb((db) =>
     db.$queryRaw<DimensionRow[]>(Prisma.sql`
       SELECT dims.id::text AS id, dims.repository
-      FROM (${branchListDimensionCteSql(organizationId, operationQuery(), NOW)}) dims
+      FROM (${branchListStoredDimensionCteSql(organizationId, operationQuery(), NOW, toBranchServerPageQuery(operationQuery()))}) dims
     `)
   );
 }
 
-/** Pull-request selection, which the status and Pull-request facets read. */
 function readSelectedPullRequest(
   branchArtifactId: string
 ): Promise<SelectedPullRequestRow[]> {
@@ -115,12 +77,6 @@ function readSelectedPullRequest(
   );
 }
 
-/**
- * An ACTIVE installation owned by `organizationId` plus one repository row on
- * it. The foreign organization's installation is a real, CLAIMED one — a
- * pointer into an unclaimed install would be rejected by the nullable
- * `organization_id` for a second reason and would not prove the scoping.
- */
 async function createInstallationRepository(params: {
   organizationId: string;
   fullName: string;
@@ -157,12 +113,6 @@ async function createInstallationRepository(params: {
   });
 }
 
-/**
- * The second authority arm `cloudBranchEligibilitySql` reads. It must agree
- * with the installation repository on both the provider id and the lowercased
- * name, or no branch is an eligible list row and the facet assertion below
- * would be vacuous.
- */
 async function seedRepositoryAuthority(organizationId: string) {
   await withDb((db) =>
     db.publicRepository.create({
@@ -234,6 +184,7 @@ async function seedBranch(params: {
     userId: params.userId,
     label: params.branchName,
   });
+  await drainUntilQuiescent();
   return artifactId;
 }
 
@@ -324,25 +275,14 @@ describeIfDb(
         dimensionRows.map((row) => [row.id, row.repository])
       );
 
-      // POSITIVE CONTROLS, asserted first. Ownership reads the branch's own
-      // repository RELATION ahead of its denormalized column, and the Repository
-      // facet shows the repository ROW's casing rather than the lowercased copy
-      // — so a predicate that resolved nothing for anybody reds here before it
-      // could satisfy either absence below.
       expect(relationControl[0]?.number).toBe(1);
       expect(faceted[0]?.number).toBe(4);
       expect(repositoryById.get(facetedBranchId)).toBe(
         TENANT_REPOSITORY_DISPLAY_NAME
       );
 
-      // A foreign pointer establishes no ownership, so it resolves to nothing
-      // and ownership falls back to the branch's own repository column. Its own
-      // pull request is still SELECTED — degrade, never drop.
       expect(adoptsOwn[0]?.number).toBe(2);
 
-      // The leak: the foreign repository row used to supply the name ownership
-      // was tested against, so this branch adopted a pull request that lives in
-      // the other tenant's repository.
       expect(adoptsForeign[0]?.number).toBeNull();
       expect([...repositoryById.values()]).not.toContain(FOREIGN_REPOSITORY);
     });

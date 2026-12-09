@@ -82,8 +82,6 @@ test("session rebuild preserves PR provenance, removes stale rows, and converges
     now = "2026-07-16T13:00:00.000Z";
     assert.deepEqual(
       await db.rebuildSessionFromParse(rebuilt, Harness.Claude),
-      // FEA-3659: the re-derived payload differs (PR observation timestamp), so
-      // the rebuild reports needsResync=true (updated_at bumped; enqueued for sync).
       { rebuilt: true, activeRace: false, needsResync: true }
     );
     assert.deepEqual(await readSessionPullRequests(db, REBUILD_SESSION_ID), [

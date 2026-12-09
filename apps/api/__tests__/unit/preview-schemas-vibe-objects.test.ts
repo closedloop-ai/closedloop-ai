@@ -1,14 +1,3 @@
-/**
- * ISS-12056: a vibe environment's S3 objects (everything under
- * `vibe-environments/<schema>/` in the shared buckets) are deleted with its
- * schema, on the branch drop path and by the daily sweep, and an S3 failure
- * never turns a completed DROP into a failed one.
- *
- * S3 is a small in-memory fake behind the mocked `@repo/aws` helpers, with
- * key-ordered continuation tokens like S3's, so the assertions read which
- * objects are left in each bucket rather than which calls were made.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -59,7 +48,6 @@ vi.mock("@repo/github", () => ({
 
 vi.mock("@repo/aws", () => awsMocks);
 
-// A two-key page forces the multi-page and page-cap paths with small fixtures.
 vi.mock("@repo/aws/s3-client", () => ({
   config: bucketConfig,
   S3_BATCH_DELETE_MAX_KEYS: 2,
@@ -104,7 +92,6 @@ const OTHER_PREFIX = vibeEnvironmentKeyPrefix(OTHER_SCHEMA);
 const STAGE_KEY = "attachments/org/doc/file";
 const NEVER_EXHAUSTED = { isExhausted: () => false };
 
-/** Bucket name to its keys. */
 const store = new Map<string, Set<string>>();
 
 function seed(bucket: string, keys: string[]): void {
@@ -167,7 +154,6 @@ function installFakeS3(): void {
   );
 }
 
-/** The `pg_namespace` lookup of the sweep's orphan pass, one per bucket. */
 function mockExistingSchemasOnce(existing: string[]): { queries: unknown[] } {
   const queries: unknown[] = [];
   mockWithDb.mockImplementationOnce((fn: (db: unknown) => unknown) =>

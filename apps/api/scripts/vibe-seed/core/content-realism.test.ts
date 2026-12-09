@@ -12,7 +12,6 @@ const NOW = new Date("2026-10-07T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OWNER = "owner";
 
-/** The shape the pre-ISS-12135 seed left: one author, one minute, one priority. */
 function oldSeedRows(): ContentRealismRows {
   return {
     projects: [

@@ -6,7 +6,6 @@ import {
 } from "./onboarding.ts";
 import { onboardingStatusSchema } from "./onboarding-schema.ts";
 
-/** An id this bundle does not know: a checklist row a newer server added. */
 const UNKNOWN_CHECKLIST_ITEM_ID = "FUTURE_CHECKLIST_ITEM";
 
 describe("onboardingStatusSchema", () => {

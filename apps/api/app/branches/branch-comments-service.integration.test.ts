@@ -36,8 +36,6 @@ describeIfDb("branch comment author organization isolation (ISS-10643)", () => {
           repositoryFullName: SHARED_REPO_FULL_NAME,
           number: 1,
           title: "Comment author isolation",
-          // Reconciled, so the read serves the seeded rows without a first-view
-          // reconcile reaching GitHub.
           commentsReconcileAttemptedAt: new Date("2026-09-01T00:00:00.000Z"),
           commentsReconciledAt: new Date("2026-09-01T00:00:01.000Z"),
         },
@@ -45,8 +43,6 @@ describeIfDb("branch comment author organization isolation (ISS-10643)", () => {
       })
     );
     const local = await seedProjectedComment(orgA, orgA, pullRequest.id, "ada");
-    // The projection has no organization_id/composite author FK: this malformed
-    // pairing is accepted by Postgres, not simulated by a mocked query result.
     const foreign = await seedProjectedComment(
       orgA,
       orgB,

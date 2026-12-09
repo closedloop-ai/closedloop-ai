@@ -1,14 +1,3 @@
-/**
- * @file codex-subagent-rollouts.test.ts
- * @description FEA-2849 — cycle-guard and dedup coverage for the Codex rollout
- * graph helpers. Existing collector/discovery tests only walk acyclic
- * root→child→grandchild chains, so the cycle guards in `walkCodexRootLinkage`
- * and `findCodexDescendants`, the `mapCodexRolloutsById` dedup, and the
- * orphan-parent return of `findCodexParentSource` were entirely unasserted. A
- * malformed/adversarial rollout that claims an ancestor as its parent (a→b→a)
- * relies on those `seen`-set branches to avoid an infinite loop; these tests
- * prove they terminate.
- */
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -38,9 +27,6 @@ test("walkCodexRootLinkage terminates on a cyclic parent chain (a->b->a)", () =>
     ["b", b],
   ]);
 
-  // Without the `seen.has(parent.rolloutId)` break this walk would loop forever:
-  // a claims b as parent, b claims a. The walk visits b, then sees a already in
-  // `seen` and stops there rather than re-entering the cycle.
   const root = walkCodexRootLinkage(a, byId);
 
   assert.equal(root.rolloutId, "b");
@@ -65,8 +51,6 @@ test("findCodexDescendants terminates on a cyclic descendant graph (a->b->a)", (
     ["b", b],
   ]);
 
-  // From root `a`: visit child `b`, whose only child is `a` — already in `seen`,
-  // so the `seen.has(child.rolloutId)` skip prevents an unbounded BFS.
   const descendants = findCodexDescendants(
     "",
     [],
@@ -83,7 +67,6 @@ test("findCodexDescendants terminates on a cyclic descendant graph (a->b->a)", (
 
 test("findCodexDescendants returns descendants sorted by ascending depth", () => {
   const root = linkage("root", null, 0);
-  // Insertion order deliberately differs from depth order to prove the sort.
   const deep = linkage("deep", "root", 3);
   const shallow = linkage("shallow", "root", 1);
   const mid = linkage("mid", "root", 2);
@@ -130,8 +113,6 @@ test("findCodexParentSource resolves the parent source path when present", () =>
     "/codex/parent.jsonl"
   );
 });
-
-// ── FEA-2928: fork/resume linkage tests ───────────────────────────────────
 
 test("effectiveParentId returns parentThreadId when set", () => {
   const l = linkage("child", "parent");

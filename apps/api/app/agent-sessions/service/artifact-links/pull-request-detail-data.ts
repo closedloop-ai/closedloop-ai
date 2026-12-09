@@ -5,7 +5,6 @@ import { log } from "@repo/observability/log";
 import type { DesktopPullRequestDetailData } from "@/lib/desktop-pull-request-facts";
 import { createdPullRequestBaseRef } from "./pull-request-base-branch";
 
-/** Map a `pull_request` ref's optional facts onto PullRequestDetail columns. */
 export function pullRequestRefDetailData(
   ref: SyncedPullRequestArtifactRef
 ): DesktopPullRequestDetailData {
@@ -19,7 +18,6 @@ export function pullRequestRefDetailData(
   if (ref.title !== undefined) {
     data.title = ref.title;
   }
-  // Derive the href server-side so a compromised producer cannot plant an arbitrary PR URL.
   data.htmlUrl = `https://github.com/${normalizeRepoFullName(ref.repositoryFullName)}/pull/${ref.prNumber}`;
   if (ref.additions !== undefined) {
     data.additions = ref.additions;
@@ -48,7 +46,6 @@ function reportTerminalStateWithoutTimestamp(
   ref: SyncedPullRequestArtifactRef,
   data: DesktopPullRequestDetailData
 ): void {
-  // This event tells operators the producer saw a terminal PR state but did not supply the matching terminal timestamp.
   const missing =
     data.prState === GitHubPRState.Merged && data.mergedAt === undefined;
   if (!missing) {

@@ -1,16 +1,3 @@
-/**
- * ISS-9859: the evidence-tier table for the cross-page PR-identity fold.
- *
- * `mergePersistedSessionPrRefs` has no dedicated suite of its own, so this file
- * pins the whole table rather than only the arm ISS-9859 adds — the `method`
- * precedence it already gets right is as load-bearing as the `relationTypes`
- * rule layered on top, and a regression in either is silent.
- *
- * Both arrival orders are asserted for every mixed-tier case. The rule is stated
- * per-identity precisely so it cannot depend on which part landed first, and an
- * implementation that special-cased one direction would pass half of these.
- */
-import { MAX_SESSION_SYNC_CHUNKS } from "@repo/api/src/types/agent-session";
 import {
   ArtifactRefMethod,
   ArtifactRefRelation,
@@ -71,9 +58,6 @@ describe("mergeSessionPrRefsAcrossPages evidence tiers", () => {
   });
 
   it("drops a prose contribution when a strong ref claims the identity, stored-prose-first", () => {
-    // Page 0 minted the prose twin because the command-derived ref shipped on a
-    // later part. Whole delivery never emits that `REFERENCED`, so neither may
-    // the paginated one.
     const merged = mergeSessionPrRefsAcrossPages(
       [proseRef(42)],
       [strongRef(42, [SessionPrRelationType.Created])]
@@ -84,8 +68,6 @@ describe("mergeSessionPrRefsAcrossPages evidence tiers", () => {
   });
 
   it("drops a prose contribution when a strong ref claims the identity, stored-strong-first", () => {
-    // The dominant direction: `artifactRefs` ride every part whole, so the LATER
-    // part carries the prose twin for a PR the earlier part already claimed.
     const merged = mergeSessionPrRefsAcrossPages(
       [strongRef(42, [SessionPrRelationType.Created])],
       [proseRef(42)]
@@ -160,9 +142,6 @@ describe("relationTypesFromPrRefs", () => {
   });
 
   it("withholds a relation that only a dropped prose twin carried", () => {
-    // The end-to-end point of the fold: deriving the link-level field from the
-    // FOLDED refs is what keeps the prose `REFERENCED` off the link. Deriving it
-    // from the stored column instead would re-import exactly this.
     const folded = mergeSessionPrRefsAcrossPages(
       [proseRef(42)],
       [strongRef(42, [SessionPrRelationType.Created])]
@@ -177,12 +156,10 @@ describe("relationTypesFromPrRefs", () => {
 describe("isPrRefContinuationPart", () => {
   it.each([
     { label: "a marked non-first part", chunk: { index: 1, total: 3 } },
+    // ISS-14597: a sequence had at most 100 parts.
     {
-      label: "the last part of a longest-allowed sequence",
-      chunk: {
-        index: MAX_SESSION_SYNC_CHUNKS - 1,
-        total: MAX_SESSION_SYNC_CHUNKS,
-      },
+      label: "a part of a sequence longer than 100 parts",
+      chunk: { index: 1, total: 101 },
     },
   ])("is true for $label", ({ chunk }) => {
     expect(isPrRefContinuationPart({ prRefsPaginated: true, chunk })).toBe(
@@ -190,14 +167,8 @@ describe("isPrRefContinuationPart", () => {
     );
   });
 
-  // Each of these is a marked part whose chunk position no real sequence has.
-  // All fall back to Replace, which retracts, so none can accumulate links.
   it.each([
     { label: "chunk 0", chunk: { index: 0, total: 3 } },
-    {
-      label: "a total past the chunk ceiling",
-      chunk: { index: 1, total: MAX_SESSION_SYNC_CHUNKS + 1 },
-    },
     { label: "an index equal to its total", chunk: { index: 3, total: 3 } },
     { label: "an index past its total", chunk: { index: 4, total: 3 } },
     { label: "a fractional index", chunk: { index: 1.5, total: 3 } },
@@ -232,11 +203,8 @@ describe("isPaginatedPrListPageZero", () => {
     { label: "chunk 0, which page 0 may be", chunk: { index: 0, total: 3 } },
     { label: "a later chunk", chunk: { index: 2, total: 3 } },
     {
-      label: "the last part of a longest-allowed sequence",
-      chunk: {
-        index: MAX_SESSION_SYNC_CHUNKS - 1,
-        total: MAX_SESSION_SYNC_CHUNKS,
-      },
+      label: "a part of a sequence longer than 100 parts",
+      chunk: { index: 0, total: 101 },
     },
   ])("is true for an explicit false marker on $label", ({ chunk }) => {
     expect(isPaginatedPrListPageZero({ prRefsPaginated: false, chunk })).toBe(
@@ -244,13 +212,7 @@ describe("isPaginatedPrListPageZero", () => {
     );
   });
 
-  // A page-0 marker on a position no real sequence has is handled as a plain
-  // whole-set payload, so the ISS-4946 tie rule decides it.
   it.each([
-    {
-      label: "a total past the chunk ceiling",
-      chunk: { index: 1, total: MAX_SESSION_SYNC_CHUNKS + 1 },
-    },
     { label: "an index equal to its total", chunk: { index: 3, total: 3 } },
     { label: "a fractional index", chunk: { index: 0.5, total: 3 } },
     { label: "a fractional total", chunk: { index: 0, total: 2.5 } },
@@ -282,8 +244,6 @@ describe("isPaginatedPrListPageZero", () => {
 
 describe("foldBranchAssociationIntoBranchRef", () => {
   it("lets the association's strong ref drop a prose twin's REFERENCED", () => {
-    // Page 0 of a sequence whose strong ref for PR 42 rides a later page: this
-    // part holds only the prose twin, and the PR-head association claims 42.
     const ref = branchRefWith(
       [proseRef(42)],
       pullRequestHeadAssociation(42, ArtifactRefRelation.Created)
@@ -314,8 +274,6 @@ describe("foldBranchAssociationIntoBranchRef", () => {
   });
 
   it("leaves the refs alone for an association the branch-link writer ignores", () => {
-    // `hasPullRequestHeadPrIdentity` is false without an observed PR, and the
-    // writer then merges none of the association's refs, so neither may this.
     const ref = branchRefWith([proseRef(42)], {
       ...pullRequestHeadAssociation(42, ArtifactRefRelation.Created),
       pullRequestObserved: false,
@@ -357,7 +315,6 @@ function branchRefWith(
   };
 }
 
-/** Built by the production builder, so its refs have the shape the writer sees. */
 function pullRequestHeadAssociation(
   prNumber: number,
   relation: ArtifactRefRelation

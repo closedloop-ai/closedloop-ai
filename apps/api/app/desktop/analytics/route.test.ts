@@ -22,8 +22,6 @@ const mocks = vi.hoisted(() => ({
   resolveDesktopSession: vi.fn(),
 }));
 
-// ISS-11883: only the auth decision is mocked. The real `withAnyAuth` →
-// `withDesktopSessionAuth` wrapper runs, so its `request_completed` is tested.
 vi.mock("@/lib/auth/desktop-session-auth", () => ({
   resolveDesktopSessionContext: mocks.resolveDesktopSession,
 }));
@@ -34,9 +32,6 @@ vi.mock("./service", () => ({
   },
 }));
 
-// ISS-10503: the pre-auth branch bypasses the service (there is no compute
-// target to own) and calls the shared handler with the real capture sink —
-// mocked here so the route test asserts the PostHog-bound shape.
 vi.mock("@/lib/desktop-analytics-capture", () => ({
   aliasDesktopAnalytics: vi.fn(),
   captureDesktopAnalytics: mocks.preAuthCapture,
@@ -109,8 +104,6 @@ describe("POST /desktop/analytics", () => {
     expect(mocks.capture).not.toHaveBeenCalled();
   });
 
-  // ISS-8734: `ComputeTarget.id` is `@db.Uuid`; a malformed id used to reach
-  // the ownership lookup as a P2023 and come back as a 500.
   it("rejects a malformed computeTargetId as a 400 before invoking the service", async () => {
     const response = await POST(
       new NextRequest(
@@ -187,12 +180,6 @@ describe("POST /desktop/analytics", () => {
     });
   });
 
-  // FEA-3425: an ownership rejection stays coded — skewed desktop builds
-  // dispatch on code + status, and `target_not_owned` must keep reading as a
-  // wrong/stale computeTargetId, never as a latching capability verdict.
-  // PRD-736 P1 removed the `feature_disabled` 403 / `analytics_unavailable`
-  // 503 emissions with the retired relay flag, so this is the route's only
-  // remaining coded 403.
   it("maps target-ownership rejections to a coded forbidden", async () => {
     mocks.capture.mockResolvedValueOnce(Result.err(Status.Forbidden));
 
@@ -221,7 +208,6 @@ describe("POST /desktop/analytics", () => {
       error: "Rate limited",
       code: DesktopAnalyticsRestErrorCode.RateLimited,
     });
-    // ISS-10014: every desktop 429 states the same limiter-derived wait.
     expect(response.headers.get("Retry-After")).toBe(
       String(FIXED_WINDOW_RATE_LIMIT_RETRY_AFTER_SECONDS)
     );
@@ -278,14 +264,10 @@ describe("POST /desktop/analytics", () => {
     ]);
   });
 
-  // FEA-3425: the desktop lane aborts at 10s; the function must outlive it so
-  // a slow-but-successful capture commits server-side.
   it("declares an explicit function duration ceiling above the client timeout", () => {
     expect(maxDuration).toBe(15);
   });
 
-  // ISS-10503 (PRD-736 D5): the pre-auth mode. Mode selection is the PRESENCE
-  // of the Authorization header, so these fixtures deliberately omit it.
   describe("pre-auth mode", () => {
     it("captures an unauthenticated event under the client-supplied distinct id and never touches the service", async () => {
       const response = await POST(
@@ -306,7 +288,6 @@ describe("POST /desktop/analytics", () => {
           origin: "desktop",
         }),
       });
-      // No authenticated-context enrichment exists to stamp: absent, not null.
       const properties = mocks.preAuthCapture.mock.calls[0]?.[0]?.properties;
       expect(properties).not.toHaveProperty("organization_id");
       expect(properties).not.toHaveProperty("compute_target_id");
@@ -349,8 +330,6 @@ describe("POST /desktop/analytics", () => {
       const response = await POST(
         preAuthRequest({
           ...preAuthPayload(),
-          // Version nibble 1: a well-formed UUID, but not v4 — the injection
-          // control is the v4 shape, not mere UUID-ness.
           distinctId: "11111111-1111-1111-8111-111111111111",
         }),
         routeContext()
@@ -406,8 +385,6 @@ function request(body: unknown, headers?: Record<string, string>): NextRequest {
     `https://api.example.test/desktop/analytics?computeTargetId=${COMPUTE_TARGET_ID}`,
     {
       body: JSON.stringify(body),
-      // ISS-10503: mode selection reads the Authorization header — the desktop
-      // authenticated lane always presents a bearer, so these fixtures do too.
       headers: { ...AUTHORIZED_HEADERS, ...headers },
       method: "POST",
     }
@@ -418,7 +395,6 @@ function routeContext(): { params: Promise<Record<string, string>> } {
   return { params: Promise.resolve({}) };
 }
 
-/** `request_completed` lines at either level: a 5xx is logged at error. */
 function requestCompletedLines(): unknown[] {
   return [...vi.mocked(log.info).mock.calls, ...vi.mocked(log.error).mock.calls]
     .filter(([message]) => message === REQUEST_COMPLETED_EVENT)

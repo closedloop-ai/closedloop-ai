@@ -25,14 +25,12 @@ vi.mock("@/app/api-keys/service", () => ({
 
 vi.mock("@/app/organizations/service", () => ({
   organizationsService: {
-    findById: vi.fn(),
     findByClerkId: vi.fn(),
   },
 }));
 
 vi.mock("@/app/users/service", () => ({
   usersService: {
-    findById: vi.fn(),
     findByClerkIdAndOrg: vi.fn(),
   },
 }));
@@ -71,9 +69,6 @@ import {
   resolveApiKeyTokenContext,
 } from "@/lib/auth/resolve-any-auth-context";
 
-// Captured before any suite mutates it, so the restore below puts back the
-// exact prior state — including "was never set", which an `= undefined`
-// assignment would turn into the string "undefined".
 const originalClerkSecretKey = process.env.CLERK_SECRET_KEY;
 
 afterEach(() => {
@@ -203,6 +198,8 @@ describe("resolveApiKeyTokenContext — scope shorthand and rejection paths", ()
   it("accepts an array of required scopes as shorthand for the options object and rejects a key missing one", async () => {
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
       apiKeyId: "api-key-1",
+      clerkUserId: "clerk_user_1",
+      organizationClerkId: "clerk_org_1",
       userId: "user_db_1",
       organizationId: "org_db_1",
       scopes: ["read"],
@@ -214,12 +211,14 @@ describe("resolveApiKeyTokenContext — scope shorthand and rejection paths", ()
     await expect(
       resolveApiKeyTokenContext("test-token", ["write"])
     ).resolves.toBeNull();
-    expect(usersService.findById).not.toHaveBeenCalled();
+    expect(apiKeysService.touchLastUsedAt).not.toHaveBeenCalled();
   });
 
   it("falls back to the read scope and resolves a full context when no options are given", async () => {
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
       apiKeyId: "api-key-1",
+      clerkUserId: "clerk_user_1",
+      organizationClerkId: "clerk_org_1",
       userId: "user_db_1",
       organizationId: "org_db_1",
       scopes: ["read"],
@@ -227,14 +226,6 @@ describe("resolveApiKeyTokenContext — scope shorthand and rejection paths", ()
       gatewayId: null,
       boundPublicKey: null,
     } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_1",
-      active: true,
-      clerkId: "clerk_user_1",
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-    vi.mocked(organizationsService.findById).mockResolvedValue({
-      id: "org_db_1",
-    } as Awaited<ReturnType<typeof organizationsService.findById>>);
 
     await expect(resolveApiKeyTokenContext("test-token")).resolves.toEqual({
       organizationId: "org_db_1",
@@ -249,52 +240,13 @@ describe("resolveApiKeyTokenContext — scope shorthand and rejection paths", ()
       resolveApiKeyTokenContext("test-token", { requiredScopes: ["read"] })
     ).resolves.toBeNull();
   });
-
-  it("returns null when the resolved user is missing or inactive", async () => {
-    vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
-      apiKeyId: "api-key-1",
-      userId: "user_db_1",
-      organizationId: "org_db_1",
-      scopes: ["read"],
-      source: ApiKeySource.USER_CREATED,
-      gatewayId: null,
-      boundPublicKey: null,
-    } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue(null);
-
-    await expect(
-      resolveApiKeyTokenContext("test-token", { requiredScopes: ["read"] })
-    ).resolves.toBeNull();
-  });
-
-  it("returns null when the key's organization no longer exists", async () => {
-    vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
-      apiKeyId: "api-key-1",
-      userId: "user_db_1",
-      organizationId: "org_db_1",
-      scopes: ["read"],
-      source: ApiKeySource.USER_CREATED,
-      gatewayId: null,
-      boundPublicKey: null,
-    } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_1",
-      active: true,
-      clerkId: "clerk_user_1",
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-    vi.mocked(organizationsService.findById).mockResolvedValue(null);
-
-    await expect(
-      resolveApiKeyTokenContext("test-token", { requiredScopes: ["read"] })
-    ).resolves.toBeNull();
-  });
 });
 
-// ISS-11792: `[].every(...)` is true, so an empty required list would admit a
-// key holding any scope. The type forbids it; these cover untyped callers.
 describe("resolveApiKeyTokenContext — refuses an empty requiredScopes", () => {
   const readOnlyKey = {
     apiKeyId: "api-key-1",
+    clerkUserId: "clerk_user_1",
+    organizationClerkId: "clerk_org_1",
     userId: "user_db_1",
     organizationId: "org_db_1",
     scopes: [ApiKeyScope.Read],
@@ -308,14 +260,6 @@ describe("resolveApiKeyTokenContext — refuses an empty requiredScopes", () => 
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue(
       readOnlyKey
     );
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_1",
-      active: true,
-      clerkId: "clerk_user_1",
-    } as Awaited<ReturnType<typeof usersService.findById>>);
-    vi.mocked(organizationsService.findById).mockResolvedValue({
-      id: "org_db_1",
-    } as Awaited<ReturnType<typeof organizationsService.findById>>);
   });
 
   it("rejects an empty array shorthand", async () => {
@@ -364,6 +308,8 @@ describe("resolveApiKeyTokenContext — desktop-managed PoP without a request", 
   function mockDesktopManagedKey() {
     vi.mocked(apiKeysService.verifyKeyWithMetadata).mockResolvedValue({
       apiKeyId: "api-key-bound",
+      clerkUserId: "clerk_user_1",
+      organizationClerkId: "clerk_org_1",
       userId: "user_db_1",
       organizationId: "org_db_1",
       scopes: ["read"],
@@ -371,11 +317,6 @@ describe("resolveApiKeyTokenContext — desktop-managed PoP without a request", 
       gatewayId: "gateway-1",
       boundPublicKey: "pem-public-key",
     } as Awaited<ReturnType<typeof apiKeysService.verifyKeyWithMetadata>>);
-    vi.mocked(usersService.findById).mockResolvedValue({
-      id: "user_db_1",
-      active: true,
-      clerkId: "clerk_user_1",
-    } as Awaited<ReturnType<typeof usersService.findById>>);
   }
 
   it("rejects when PoP mode is enforced and no request is available to prove possession", async () => {
@@ -392,9 +333,6 @@ describe("resolveApiKeyTokenContext — desktop-managed PoP without a request", 
   it("accepts the key without a request when PoP mode is monitor-only", async () => {
     mockDesktopManagedKey();
     vi.mocked(resolveDesktopManagedPopMode).mockResolvedValue("monitor");
-    vi.mocked(organizationsService.findById).mockResolvedValue({
-      id: "org_db_1",
-    } as Awaited<ReturnType<typeof organizationsService.findById>>);
 
     await expect(
       resolveApiKeyTokenContext("test-token", { requiredScopes: ["read"] })

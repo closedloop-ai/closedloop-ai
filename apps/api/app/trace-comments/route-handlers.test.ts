@@ -5,8 +5,6 @@ import {
 } from "@repo/api/src/types/comment";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// --- Mocks (must come before imports) ---
-
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
@@ -25,8 +23,6 @@ vi.mock("./service", () => ({
     delete: vi.fn(),
   },
 }));
-
-// --- Imports (after mocks) ---
 
 import {
   createMockRequest,
@@ -233,7 +229,6 @@ describe("Branch mutation surface", () => {
     expect(traceCommentsService.delete).not.toHaveBeenCalled();
   });
 
-  // ISS-11190: the non-UUID commentId 404 must not outrank the surface 400.
   it("rejects an invalid surface before a malformed commentId", async () => {
     const query = `surface=${CommentSurface.SessionDetail}`;
     const context = createMockRouteContext({ id: BRANCH_ID, commentId: "x" });
@@ -270,8 +265,6 @@ describe("Branch mutation surface", () => {
   });
 });
 
-// Access gating (traceCommentAccessError) is covered in route-handlers.access.test.ts.
-
 describe("getComputeTargetId", () => {
   const requestFor = (query: string): Request =>
     new Request(`https://example.com/branches/branch-1/trace-comments${query}`);
@@ -301,7 +294,6 @@ describe("getComputeTargetId", () => {
 });
 
 describe("PATCH handler error-status mapping", () => {
-  // Branch target keeps access open so the test isolates result-status mapping.
   const handler = createTraceCommentsPatchHandler(CommentTargetType.Branch);
 
   function invokePatch() {
@@ -417,8 +409,6 @@ describe("DELETE handler error-status mapping", () => {
   });
 });
 
-// ISS-11190: `comment.id` is `@db.Uuid`, and Postgres raises on a non-UUID
-// there, so a malformed path segment reached the service and answered 500.
 describe("a non-UUID commentId answers 404 before the service runs", () => {
   const malformedContext = () =>
     createMockRouteContext({ id: BRANCH_ID, commentId: "x" });
@@ -471,12 +461,6 @@ describe("a non-UUID commentId answers 404 before the service runs", () => {
   });
 });
 
-// ISS-11449 retired the org session-sync policy, which used to gate every
-// Session-targeted mutation on this route (create / update / reply) ahead of
-// everything else. These two cases are what survived
-// `route-handlers.sync-policy.test.ts`: a Session mutation now reaches the
-// service with nothing in front of it, and the ISS-11190 malformed-commentId 404
-// that the gate used to outrank is now the first answer a Session PATCH gives.
 describe("a Session-targeted mutation has no gate in front of it", () => {
   const SESSION_ID = "session-1";
 

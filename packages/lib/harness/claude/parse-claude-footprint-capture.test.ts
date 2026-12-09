@@ -1,25 +1,9 @@
-/**
- * @file parse-claude-footprint-capture.test.ts
- * @description ISS-10736: the parser is where a component's CONTEXT FOOTPRINT
- * has to be counted, because it is the last place the whole injected text still
- * exists. `toolUse.output` is byte-capped at 4096 by `truncateText`, and a hook's
- * stdout never crosses the worker boundary at all, so a count taken downstream
- * would under-state the real injection systematically rather than sample it.
- *
- * These cases exist because nothing else executes these three lines: every suite
- * below the parser injects the counts into its own fixture, so deleting the
- * production assignments would restore the zero-footprint bug with the rest of
- * the suite green.
- */
-
 import { estimateAgentComponentFootprintTokens } from "@repo/api/src/types/agent-component-footprint";
 import { describe, expect, it } from "vitest";
 import { parseCursorTranscript } from "../cursor/parse-cursor";
 import { parseClaudeTranscript } from "./parse-claude";
 
 const TS = "2026-09-23T12:00:00.000Z";
-/* Comfortably past `truncateText`'s 4096-byte cap, so the stored `output` is a
-   strict prefix and a count over it cannot equal the count over the whole. */
 const HUGE_RESULT = "x".repeat(20_000);
 
 function lines(...records: unknown[]): string[] {
@@ -73,8 +57,6 @@ describe("ISS-10736 parse-time footprint capture", () => {
     expect(toolUse?.outputFootprintTokens).toBe(
       estimateAgentComponentFootprintTokens(HUGE_RESULT)
     );
-    // The stored payload is a capped prefix, so a count over it is strictly
-    // smaller — which is exactly the under-statement this field exists to avoid.
     const stored = String(toolUse?.output ?? "");
     expect(stored.length).toBeLessThan(HUGE_RESULT.length);
     expect(estimateAgentComponentFootprintTokens(stored)).toBeLessThan(
@@ -152,13 +134,6 @@ describe("ISS-10736 parse-time footprint capture", () => {
   });
 });
 
-/**
- * The Cursor lane counts the same way and at the same seam, and is a second
- * harness rather than a second code path worth trusting on the Claude lane's
- * coverage: `parse-cursor.ts` has its own `truncateText` call, so its footprint
- * is under-stated by exactly the same mechanism if the count is not taken above
- * the cap.
- */
 describe("ISS-10736 parse-time footprint capture, Cursor lane", () => {
   it("counts a cursor tool result over the WHOLE payload", async () => {
     const session = await parseCursorTranscript(

@@ -31,10 +31,6 @@ export type BootstrapClaimResult =
       error: string;
     };
 
-/**
- * Returns whether a failed managed-key claim should be retried by Desktop.
- * An explicit contract `retryable` value from the server wins over status-code fallback.
- */
 export function isRetryableBootstrapClaimFailure(
   result: BootstrapClaimResult
 ): boolean {
@@ -58,9 +54,6 @@ export type ClaimDesktopManagedApiKeyOptions = {
   onDiagnostic?: (diagnostic: BootstrapClaimDiagnostic) => void;
 };
 
-/**
- * Builds the exact Phase A bootstrap claim body required for Phase B-capable Desktop.
- */
 export function buildBootstrapClaimPayload(
   input: BootstrapClaimPayload
 ): BootstrapClaimPayload {
@@ -85,9 +78,6 @@ export function buildBootstrapClaimPayload(
   return payload;
 }
 
-/**
- * Claims a Desktop-managed API key, or returns manual fallback before any network call if PoP is unavailable.
- */
 export async function claimDesktopManagedApiKey(
   options: ClaimDesktopManagedApiKeyOptions
 ): Promise<BootstrapClaimResult> {

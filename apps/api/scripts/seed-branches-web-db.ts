@@ -1,15 +1,3 @@
-/**
- * Seed a small local-trusted Branches corpus into the web/API Postgres database.
- *
- * Usage from the repo root after starting/migrating the target Docker database:
- *   pnpm -C apps/api seed:branches-web -- --database-name symphony
- *   pnpm -C apps/api seed:branches-web -- \
- *     --database-url postgresql://postgres:postgres@localhost:5432/symphony
- *
- * The target is intentionally explicit. Ambient DATABASE_URL supplies only the
- * connection base for --database-name so concurrent worktrees cannot silently
- * seed the wrong local database.
- */
 import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -330,11 +318,9 @@ async function ensureBranchesWebSeedIdentity(
       machineName: COMPUTE_TARGET_MACHINE_NAME,
       platform: "darwin",
       isOnline: true,
-      selectedHarness: "codex",
     },
     update: {
       isOnline: true,
-      selectedHarness: "codex",
     },
     select: { id: true },
   });
@@ -429,11 +415,6 @@ function readLocalTrustedOrganization(db: TransactionClient) {
   });
 }
 
-/**
- * Upserts the `PublicRepository` row that gives an org default-branch authority
- * for one repository without a GitHub lookup. The ISS-12017 vibe seed reuses it
- * for the repositories its golden sessions worked in.
- */
 export async function ensureRepositoryAuthority(
   db: TransactionClient,
   organizationId: string,
@@ -555,7 +536,6 @@ function buildBranchesWebSeedRows(
       headSha,
       headShaSource: "branches_web_vqa_seed",
       headShaObservedAt: activityAt,
-      lastActivityAt: activityAt,
       firstPushedAt,
       pushSource: BranchPushSource.Session,
     });
@@ -573,6 +553,7 @@ function buildBranchesWebSeedRows(
       updatedAt: sessionEndedAt,
     });
     sessionDetails.push({
+      organizationId: identity.organizationId,
       artifactId: sessionId,
       computeTargetId: identity.computeTargetId,
       externalSessionId: `${BRANCHES_WEB_SEED_ARTIFACT_SLUG_PREFIX}-${branchNumber}`,
@@ -583,10 +564,6 @@ function buildBranchesWebSeedRows(
       sessionUpdatedAt: sessionEndedAt,
       lastActivityAt: sessionEndedAt,
       sessionEndedAt,
-      // ISS-8515: named explicitly, because the column lost its `DEFAULT 0` in
-      // this same change. This seed creates no token rows, so 0 is the honest
-      // value and keeps the fixture rendering the cost it always has; omitting
-      // it would now seed NULL and flip the surface to "unavailable".
       estimatedCost: 0,
       metadata: {},
     });

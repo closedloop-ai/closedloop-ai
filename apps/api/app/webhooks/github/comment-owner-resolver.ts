@@ -58,13 +58,6 @@ function isActiveOwnedInstallation(
   );
 }
 
-/**
- * Resolve the persisted owner for PR comment webhooks using the authoritative
- * GitHub delivery identity: installation id, repository id, and pull number.
- *
- * The optional callback is a no-write guard for callers and tests: it is
- * invoked only after all owner checks succeed, never for `ok:false` results.
- */
 export async function resolveGitHubCommentOwner(
   tx: TransactionClient,
   input: GitHubCommentOwnerInput,

@@ -12,13 +12,6 @@ import {
   getGoogleCallbackUrl,
 } from "./google-utils";
 
-/**
- * GET /api/integrations/google
- *
- * Initiates Google OAuth flow by redirecting to Google's authorization page.
- * Uses Clerk auth directly; the app and this route share a domain, so no
- * cross-domain token handoff is involved.
- */
 export async function GET(): Promise<NextResponse> {
   try {
     const { userId, orgId } = await auth();
@@ -30,7 +23,6 @@ export async function GET(): Promise<NextResponse> {
       );
     }
 
-    // Check if Google is configured
     if (!env.GOOGLE_CLIENT_ID) {
       log.warn("[google/oauth] Google not configured");
       return NextResponse.redirect(
@@ -38,28 +30,24 @@ export async function GET(): Promise<NextResponse> {
       );
     }
 
-    // Generate CSRF state and PKCE challenge
     const state = crypto.randomUUID();
     const pkce = await generatePKCE();
 
-    // Build callback URL (points to this app)
     const callbackUrl = getGoogleCallbackUrl();
 
-    // Store state and verifier in secure cookies
     const cookieStore = await cookies();
     const isProduction = process.env.NODE_ENV === "production";
     const cookieOptions = {
       httpOnly: true,
       secure: isProduction,
       sameSite: "lax" as const,
-      maxAge: 60 * 10, // 10 minutes
+      maxAge: 60 * 10,
       path: "/",
     };
 
     cookieStore.set(GOOGLE_STATE_COOKIE, state, cookieOptions);
     cookieStore.set(GOOGLE_VERIFIER_COOKIE, pkce.codeVerifier, cookieOptions);
 
-    // Build Google OAuth URL
     const googleUrl = buildGoogleAuthUrl(
       state,
       pkce.codeChallenge,

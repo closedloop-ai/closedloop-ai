@@ -41,9 +41,7 @@ export const GET = async (request: Request): Promise<Response> => {
         route: "reconcile-stale-sessions:hourly",
         message: `Stale session reconciliation failed: ${message}`,
         correlationId: buildCorrelationId(),
-      }).catch(() => {
-        // Notification failed, but does not block the cron response.
-      })
+      }).catch(() => {})
     );
 
     return new Response("reconcile-stale-sessions failed", {

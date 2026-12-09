@@ -17,12 +17,12 @@ describe("artifact bulk action kind capabilities", () => {
     }
   });
 
-  it("keeps owner immutable on branches and absent on deployments", () => {
+  it("keeps owner immutable on sessions and branches and absent on deployments", () => {
     expect(ARTIFACT_BULK_ACTION_KINDS[ArtifactBulkAction.ChangeOwner]).toEqual({
       [ArtifactBulkKind.Project]: true,
       [ArtifactBulkKind.Document]: true,
       [ArtifactBulkKind.Issue]: true,
-      [ArtifactBulkKind.Session]: true,
+      [ArtifactBulkKind.Session]: false,
       [ArtifactBulkKind.Branch]: false,
       [ArtifactBulkKind.Deployment]: false,
     });
@@ -57,7 +57,7 @@ describe("artifact bulk action kind capabilities", () => {
     ).toEqual({
       [ArtifactBulkAction.ChangeFavorite]: true,
       [ArtifactBulkAction.ChangeStatus]: true,
-      [ArtifactBulkAction.ChangePriority]: false,
+      [ArtifactBulkAction.ChangePriority]: true,
       [ArtifactBulkAction.AddTag]: false,
       [ArtifactBulkAction.RemoveTag]: false,
       [ArtifactBulkAction.ChangeOwner]: true,

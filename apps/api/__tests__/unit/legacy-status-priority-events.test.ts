@@ -1,11 +1,3 @@
-/**
- * PRD-722 AC6: #8967 removed the shipped `artifact_status_changed` (ISS-9436)
- * and `artifact_priority_changed` (ISS-9443) PostHog events with no ruling.
- * These cases drive every production emitter that sent them before #8967 and
- * pin the event name and property set each one hands to PostHog. The names are
- * spelled literally: they are wire values dashboards read, and a fixture built
- * from our own constant would agree with a renamed constant.
- */
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { Priority } from "@repo/api/src/types/common";
 import { IssueStatus } from "@repo/api/src/types/document";

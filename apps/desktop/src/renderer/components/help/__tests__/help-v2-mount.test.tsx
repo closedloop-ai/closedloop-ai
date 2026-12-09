@@ -1,12 +1,3 @@
-/**
- * ISS-10005 AC1 — the desktop Help route reaches `HelpSurfaceV2`, and every deep
- * link and anchor PRD-555 shipped still lands.
- *
- * The superseded body composes the SAME `HelpNavPane` and `HelpReader`, so a
- * test that merely finds "Loops" on screen passes against the code this ticket
- * replaces. Every assertion is scoped INSIDE the surface's own root, and the
- * flag-OFF case pins that the root is absent for the shell's own composition.
- */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -30,8 +21,6 @@ vi.mock("@repo/navigation/use-search-params-value", () => ({
   useSearchParamsValue: () => searchParamsMock.current,
 }));
 
-// Render the body as plain text, stamping the caller's heading `id` so the
-// anchor assertions below exercise the real slug the reader computes.
 const H2_LINE_RE = /^## (.+)$/m;
 vi.mock(
   "@closedloop-ai/design-system/components/ui/primitives/markdown-content",
@@ -66,13 +55,6 @@ const flagMock = vi.mocked(useFeatureFlagEnabled);
 const SURFACE_TEST_ID = HELP_SURFACE_V2_TEST_ID;
 const SPEC_SURFACE_TEST_ID_RE = /const SURFACE_TEST_ID = "([^"]+)";/;
 
-/**
- * THE ENUMERATION IS AC1. Written as literal hrefs, independent of
- * `HELP_PAGE_PARAM` / `HELP_HEADING_PARAM` and of `helpPageHref`'s own
- * construction: a test that built its expectation from those constants would
- * still pass after they were renamed, and every command-palette Docs pick and
- * every bookmarked `#/help?...` in the wild carries these exact spellings.
- */
 const PRESERVED_DEEP_LINKS = [
   {
     expectedHref: "/help?page=concepts%2Floops",
@@ -145,7 +127,6 @@ function installDocsHelp(overrides: Record<string, unknown> = {}) {
   return api;
 }
 
-/** Both PRD-555 destination gates ON; ISS-10005's own key per the argument. */
 function setFlags({ completeSurface }: { completeSurface: boolean }): void {
   flagMock.mockImplementation((key: string) =>
     key === HELP_COMPLETE_SURFACE_FEATURE_FLAG_KEY ? completeSurface : true
@@ -193,11 +174,6 @@ afterEach(() => {
 
 describe("the spellings the desktop E2E hard-codes", () => {
   it("matches the test id the surface actually emits", () => {
-    // The spec cannot import `@repo/app` (Playwright's loader), so it hard-codes
-    // the id. This reads that literal back OUT of the spec rather than retyping
-    // it — a third hand-typed copy would drift from the other two in silence.
-    // Resolved from the vitest root (`apps/desktop`), because this file is
-    // transformed rather than loaded from disk and has no usable `import.meta.url`.
     const spec = readFileSync(
       resolve(process.cwd(), "test/e2e/help-surface-v2.spec.ts"),
       "utf8"
@@ -225,8 +201,6 @@ describe("desktop Help deep links survive the move to HelpSurfaceV2 (AC1)", () =
       render(<HelpView />);
 
       const surface = await screen.findByTestId(SURFACE_TEST_ID);
-      // Scoped to the surface root — this is the assertion the superseded body
-      // cannot satisfy, and the only reason this test is about ISS-10005.
       await waitFor(() =>
         expect(
           within(surface).getByRole("heading", { level: 1, name: "Loops" })
@@ -252,8 +226,6 @@ describe("desktop Help deep links survive the move to HelpSurfaceV2 (AC1)", () =
   });
 
   it("does not scroll when the deep link names no anchor", async () => {
-    // The positive sibling's counterpart: without it, a reader that scrolled to
-    // the first heading on every page would satisfy the assertion above.
     setFlags({ completeSurface: true });
     installDocsHelp();
     searchParamsMock.current = new URLSearchParams("page=concepts%2Floops");
@@ -293,16 +265,9 @@ describe("the help-complete-surface gate picks the body (AC1)", () => {
 
     render(<HelpView />);
 
-    // The deep link still works — that is what "default OFF changes nothing"
-    // means — but it is NOT the shared surface serving it.
     expect(
       await screen.findByRole("heading", { level: 1, name: "Loops" })
     ).toBeTruthy();
     expect(screen.queryByTestId(SURFACE_TEST_ID)).toBeNull();
   });
-
-  // ISS-9731: the PRD-555 DESTINATION gate is no longer read here — the shell
-  // withdraws the route instead, so a direct #/help hash never mounts this view
-  // while the gate is closed. Asserted in
-  // `renderer/__tests__/labs-route-withdrawal.test.tsx`.
 });

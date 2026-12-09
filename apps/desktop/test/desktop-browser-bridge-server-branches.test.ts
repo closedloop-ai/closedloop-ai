@@ -1,9 +1,3 @@
-/**
- * ISS-11105 — broker paths `desktop-browser-bridge-server.test.ts` does not
- * drive: origin validation at start, an unknown role, a request with no host,
- * a late-joining client, malformed host responses, host callbacks, and a
- * `null` request envelope.
- */
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { io, type Socket } from "socket.io-client";

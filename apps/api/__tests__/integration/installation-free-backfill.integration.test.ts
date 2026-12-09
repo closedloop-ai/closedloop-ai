@@ -1,17 +1,3 @@
-/**
- * ISS-7721 M2 + M3 regression fixture, retained after PRD-683 P0-C retired the
- * observed-repository fallback from post-connect backfill.
- *
- * The unit suites mock the database, so every repo-less predicate in this lane
- * is only as true as a `where` object a double accepted. That is the exact
- * shape of the bug this milestone fixes: the query ran, matched nothing, and
- * reported a zero that read as "this org has no repositories". Here the
- * candidate selection, the self-heal target discovery, and the projection write
- * are all the real thing, and only GitHub is faked.
- *
- * Reintroducing the observed fallback fails this on `repositoryCount` and the
- * provider call assertions below.
- */
 import {
   GitHubCredentialKind,
   GitHubPRState,
@@ -126,8 +112,6 @@ async function seedInstallationFreeOrg(credentialOwnerId: string) {
         branch: {
           create: {
             organizationId,
-            // The repo-less identity: no installation-repo surrogate exists
-            // for this org, so every predicate must key on the full name.
             repositoryFullName: REPOSITORY,
             branchName: HEAD_BRANCH,
           },
@@ -171,7 +155,6 @@ beforeEach(() => {
     truncated: false,
     pageInfo: null,
     stopReason: null,
-    missingTargetNumbers: [],
   });
   asMock(queryBundledPullRequestsWithProviderResult).mockResolvedValue({
     status: GitHubProviderResultStatus.Success,

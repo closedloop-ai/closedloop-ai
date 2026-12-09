@@ -60,8 +60,6 @@ describe("describeApiKeyStatus", () => {
   });
 
   it("treats an expiry exactly at `now` as already expired", () => {
-    // Pinning current behavior: the comparison is `<=`, so the exact expiry
-    // instant reads as expired rather than as the last still-active moment.
     const key = makeKey({ expiresAt: new Date(NOW.getTime()) });
     expect(describeApiKeyStatus(key, NOW)).toBe(ApiKeyStatus.Expired);
   });
@@ -89,8 +87,6 @@ describe("formatApiKeyDate", () => {
   });
 
   it("formats a Date object using the shared date formatter", () => {
-    // Built from local date-time components, not a UTC ISO string, so the
-    // expectation does not depend on the test runner's time zone.
     const date = new Date(2026, 0, 14, 15, 30);
     expect(formatApiKeyDate(date)).toBe("Jan 14, 2026");
   });

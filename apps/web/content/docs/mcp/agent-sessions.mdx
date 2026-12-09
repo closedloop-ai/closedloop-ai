@@ -1,47 +1,58 @@
 ---
 title: Agent Session Reporting
-description: 'Read agent-session usage and analytics programmatically'
+description: 'List agent sessions, read their transcripts and trace comments, and pull usage and analytics'
 ---
 
 ## Overview
 
-Agent-session reporting tools expose the same usage and analytics data that powers the Closedloop dashboard, so AI clients can pull cost, token, and activity metrics programmatically.
+An agent session is one AI agent run: a Claude Code, Codex, or other harness session that Closedloop collected. These tools let an MCP client enumerate sessions, read a session's archived transcript files and trace comments, and pull the same usage and analytics aggregates the Sessions page shows.
 
-These tools are **read-only** and operate across the sessions you are authorized to see. `list-agent-sessions` enumerates individual session rows, while `get-agent-session-usage` and `get-agent-session-analytics` return aggregated reporting data. The API enforces viewer scoping (self / team / organization) server-side, so you only ever receive data your account is permitted to view.
+| Tool | Purpose |
+|------|---------|
+| `list-agent-sessions` | List individual sessions with harness, model, repository, tokens, cost, and status |
+| `get-agent-session-transcript` | Get short-lived signed URLs to a session's archived transcript files |
+| `get-agent-session-usage` | Aggregated usage: session count, tokens, estimated cost, and breakdowns |
+| `get-agent-session-analytics` | Breakdowns by tool, agent type, repository, and project |
+| `list-session-comments` | List the trace comments on one session |
+
+**Scope**: every tool on this page requires the `read` scope. A session whose credential lacks `read` is not offered these tools.
+
+All five tools are read-only. The API scopes every read to your organization and to the viewer scope (`self`, `team`, or `organization`) you are authorized for. Requesting `viewerScope: "team"` for a team you may not read returns a `403`.
+
+**Errors**: a failed call returns an MCP tool result with `isError: true` whose text gives a title, a description, any remediation steps, and the error's `code`, `message`, and `timestamp`. Input that fails the parameter schema is rejected by the MCP SDK before any API call.
+
+---
+
+## Shared reporting filters
+
+`get-agent-session-usage` and `get-agent-session-analytics` take the same optional filters. `list-agent-sessions` takes these plus `status`, `userId`, `limit`, and `offset`.
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `startDate` | string | No | ISO 8601 date or timestamp (e.g. `2026-07-01`). Keeps sessions whose `lastActivityAt` is on or after it. |
+| `endDate` | string | No | ISO 8601 date or timestamp. Keeps sessions whose `lastActivityAt` is on or before it. |
+| `harness` | string | No | A single agent harness, e.g. `"claude-code"` or `"codex"`. |
+| `quality` | `"substantive"` \| `"idle"` \| `"all"` | No | Defaults to `"substantive"`, which hides idle sessions (0 turns, 0 tokens, and 0 tool uses). `"all"` includes them; `"idle"` returns only idle sessions. |
+| `viewerScope` | `"self"` \| `"organization"` \| `"team"` | No | Visibility scope. Defaults to the widest scope you are authorized for. |
+| `teamId` | string (UUID) | Conditional | Required when `viewerScope` is `"team"`; must be omitted for any other scope. |
 
 <Callout>
-  Agent-session tools also require monitoring access. If monitoring is disabled for your account or organization, the API returns 403 even when the MCP token has read scope.
+  `startDate` and `endDate` are an **activity window on `lastActivityAt`**, not a start-date filter. A session that started before `startDate` is included when its last activity falls inside the window. A session that was active inside the window and again after `endDate` is excluded, because only its final `lastActivityAt` is tested.
+</Callout>
+
+<Callout>
+  The MCP tools send `quality: "substantive"` when you omit it. The REST API's own default is `all`, so a direct API call without `quality` counts idle sessions that these tools hide.
 </Callout>
 
 ---
 
-## Shared Filters
-
-The two reporting tools (`get-agent-session-usage` and `get-agent-session-analytics`) accept the same optional filters. Omit them to aggregate over every **substantive** session in the widest scope you are authorized for — idle sessions (0 turns, 0 tokens, and 0 tool uses) are excluded by default; pass `quality: "all"` to include them, or `quality: "idle"` to aggregate only idle sessions. `list-agent-sessions` accepts a superset of these filters (see its section below).
-
-```
-startDate?: string     // ISO 8601 — analytics: sessions STARTED on/after; usage: sessions ACTIVE on/after (e.g. 2026-07-01)
-endDate?: string       // ISO 8601 — analytics: sessions STARTED on/before; usage: sessions ACTIVE on/before (e.g. 2026-07-31)
-harness?: string       // Single agent harness (e.g. "claude-code", "codex")
-quality?: string       // "substantive" | "idle" | "all" — defaults to "substantive" (excludes idle 0-turn/0-token/0-tool sessions)
-viewerScope?: string   // "self" | "organization" | "team"
-teamId?: string        // UUID — required when viewerScope is "team", must be omitted otherwise
-```
-
-<Callout>
-  `teamId` is coupled to `viewerScope`: it is **required** when `viewerScope` is `"team"` (aggregating over that team), and **must be omitted** for any other scope. Passing `viewerScope: "team"` without a `teamId`, or a `teamId` with a non-team scope, returns a server validation error.
-</Callout>
-
----
-
-## Tool Reference
-
-### List Agent Sessions
+## List Agent Sessions
 
 **Tool**: `list-agent-sessions`
+**Scope**: `read`
 **Underlying API**: `GET /agent-sessions`
 
-Enumerates individual agent sessions — one AI agent run each — with harness, model, repository, token usage, cost, and status. It accepts the shared filters plus several list-specific ones:
+Lists individual sessions. The API applies `limit` and `offset` and sorts by most recent activity.
 
 ```
 list-agent-sessions(
@@ -53,75 +64,92 @@ list-agent-sessions(
   quality?: string,      // "substantive" | "idle" | "all" — defaults to "substantive" (hides idle 0-turn/0-token/0-tool sessions)
   viewerScope?: string,  // "self" | "organization" | "team"
   teamId?: string,       // UUID — required when viewerScope is "team", omit otherwise
-  limit?: number,        // Maximum sessions to return
+  limit?: number,        // Maximum sessions to return (1-100)
   offset?: number        // Starting offset for pagination (0-10000, default 0)
 )
 ```
 
-<Callout>
-  `startDate`/`endDate` here are an **activity window** on `lastActivityAt`, not a session start-date filter: it keeps the sessions whose `lastActivityAt` falls within the window. So a session that started before `startDate` is still included if its last activity landed inside the window — but one that was active during the window and then active again after `endDate` is excluded, because only that final `lastActivityAt` is tested. `get-agent-session-usage` windows on that same basis, but it accepts neither `status` nor `userId` — only the shared filters — so its totals reconcile with this list only when the list is narrowed by the shared filters alone. Narrow the list by `status` or `userId` and the usage totals still include the rows the list filtered out. Only `get-agent-session-analytics` is a session start-date filter (on `sessionStartedAt`).
-</Callout>
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `startDate`, `endDate`, `harness`, `quality`, `viewerScope`, `teamId` | | No | See [Shared reporting filters](#shared-reporting-filters). |
+| `status` | string | No | One session status to filter on. Use `"inactive"` to find finished runs. |
+| `userId` | string (UUID) | No | Only sessions whose Owner (assignee) is this user. |
+| `limit` | integer | No | 1–100. When omitted, the API returns 25. |
+| `offset` | integer | No | 0–10000. Default 0. |
 
-<Callout>
-  The `status` values above are what you may **send** as a filter. A returned session's `status` is not simply the raw stored value: the server derives it at read time, so a run stored as `active` can come back as `waiting` (awaiting user input on a run that has not ended) or as `stale` (silent past the display staleness cutoff), and a stored value the server does not recognize generally comes back as `unknown` — the awaiting-input derivation runs first, so even an unrecognized row can surface as `waiting`. Where no derivation applies the stored value passes through unchanged. A retired `completed`/`abandoned` from a not-yet-migrated row is no longer recognized (ISS-5592), so it comes back as `unknown` like any other unrecognized spelling. `waiting`, `stale` and `unknown` are read-back spellings only — ISS-10629 retired them as filter values, so sending one selects nothing. So do not assume a returned `status` is one of the filter values above, nor that re-sending a returned value as a filter always finds the row that carried it.
-</Callout>
+`status` is a free string so that an older client sending a retired value gets an empty page rather than a validation error. A value outside the three listed matches nothing.
 
-### Get Agent-Session Usage
+The `status` on a returned row is derived when it is read, so it is not limited to the filter values. It can be `waiting`, `stale`, or `unknown`, and a value this build does not recognize comes back as `unknown` (or `waiting` when the row carries an awaiting-input marker and has not ended). Do not assume every returned status is one of the filter values.
 
-**Tool**: `get-agent-session-usage`
-**Underlying API**: `GET /agent-sessions/usage`
-
-```
-get-agent-session-usage(
-  startDate?: string,    // ISO 8601 — activity window on lastActivityAt (last active on or after), same basis as list-agent-sessions; tests the final lastActivityAt, not any activity in the window
-  endDate?: string,      // ISO 8601 — activity window on lastActivityAt (last active on or before)
-  harness?: string,
-  quality?: string,      // "substantive" | "idle" | "all" — defaults to "substantive" (excludes idle 0-turn/0-token/0-tool sessions)
-  viewerScope?: string,
-  teamId?: string        // UUID — required when viewerScope is "team", omit otherwise
-)
-```
-
-Returns an aggregated usage summary: total session count, input/output/cache token totals, estimated cost split into subscription-covered vs. API-key compute, and breakdowns by Owner (the session's assignee), model, harness, and repository.
-
-### Get Agent-Session Analytics
-
-**Tool**: `get-agent-session-analytics`
-**Underlying API**: `GET /agent-sessions/analytics`
-
-```
-get-agent-session-analytics(
-  startDate?: string,    // ISO 8601 — session start window on sessionStartedAt (started on or after)
-  endDate?: string,      // ISO 8601 — session start window on sessionStartedAt (started on or before)
-  harness?: string,
-  quality?: string,      // "substantive" | "idle" | "all" — defaults to "substantive" (excludes idle 0-turn/0-token/0-tool sessions)
-  viewerScope?: string,
-  teamId?: string        // UUID — required when viewerScope is "team", omit otherwise
-)
-```
-
-Returns analytics breakdowns by tool, agent type, repository, and project.
-
-### Get Agent-Session Transcript
-
-**Tool**: `get-agent-session-transcript`
-**Underlying API**: `GET /agent-sessions/{sessionId}/transcript`
-
-Get read access to an agent session's archived transcript files — the main run file plus any subagent sidechain files. Read-only.
-
-```
-get-agent-session-transcript(
-  sessionId: string   // UUID — the `id` field returned by list-agent-sessions (NOT the SES-* slug)
-)
-```
-
-The `sessionId` must be the artifact `id` UUID (the `id` field on a `list-agent-sessions` row), not the human-facing `SES-*` slug — the slug is not accepted here.
-
-The response returns one descriptor per transcript file:
+**Returns**:
 
 ```json
 {
-  "sessionId": "...",
+  "items": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "slug": "SES-812",
+      "externalSessionId": "c0ffee00-...",
+      "name": "Fix the login redirect",
+      "status": "inactive",
+      "harness": "claude-code",
+      "model": "claude-opus-4-1",
+      "repositoryFullName": "acme/web",
+      "baseBranch": null,
+      "startedAt": "2026-07-01T09:12:00.000Z",
+      "lastActivityAt": "2026-07-01T10:02:00.000Z",
+      "endedAt": "2026-07-01T10:02:00.000Z",
+      "estimatedCost": 1.84,
+      "inputTokens": 120400,
+      "outputTokens": 18200,
+      "cacheReadTokens": 950000,
+      "cacheWriteTokens": 40100,
+      "agentCount": 2,
+      "toolUseCount": 64,
+      "errorCount": 0,
+      "sourceArtifactId": null,
+      "sourceLoopId": null,
+      "user": { "id": "...", "email": "dev@acme.com", "firstName": "Dana", "lastName": "Lee" },
+      "assignee": { "id": "...", "email": "dev@acme.com", "firstName": "Dana", "lastName": "Lee" }
+    }
+  ],
+  "returned": 1,
+  "total": 214,
+  "viewerScope": "organization"
+}
+```
+
+- `id` is the session's artifact UUID. Pass it to `get-agent-session-transcript` and `list-session-comments`.
+- `total` is the count of all matching sessions, not just this page. Page with `offset` until `offset + returned` reaches `total`.
+- `baseBranch` and `sourceArtifactId` are always `null`. They are kept so existing clients that read them do not break.
+- `assignee` is the session's Owner. `user` repeats the Owner for clients that read it under that name. `assignee` is omitted when the API row omits it.
+- A field the API did not send, or sent with the wrong type, comes back as `null`.
+
+**Example**:
+
+```
+list-agent-sessions(status: "inactive", harness: "codex", limit: 10)
+```
+
+---
+
+## Get Agent-Session Transcript
+
+**Tool**: `get-agent-session-transcript`
+**Scope**: `read`
+**Underlying API**: `GET /agent-sessions/{sessionId}/transcript`
+
+Returns read access to a session's archived transcript files: the main run file plus any subagent sidechain files.
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `sessionId` | string (UUID) | Yes | The `id` from `list-agent-sessions`. The `SES-*` slug is not accepted. |
+
+**Returns** one descriptor per transcript file:
+
+```json
+{
+  "sessionId": "11111111-1111-4111-8111-111111111111",
   "files": [
     {
       "fileKey": "main",
@@ -137,126 +165,184 @@ The response returns one descriptor per transcript file:
 }
 ```
 
-<Callout>
-  `fileKey` is `main` for the primary run file or `subagent:{fileId}` for a subagent sidechain. The signed `url` is a **short-lived** S3 GET (expires in ~5 minutes) and is non-null only when `availability` is `available` or `stale`; for other states (`uploadPending`, `uploadFailed`, `permanentlyUnavailable`, `missing`) it is `null`. Fetch the `url` directly to read the raw JSONL trajectory, and mint a fresh call if the URL expires before you finish.
-</Callout>
+| Field | Meaning |
+|-------|---------|
+| `fileKey` | `main` for the primary run file, or `subagent:{fileId}` for a subagent sidechain. |
+| `availability` | `available`, `stale`, `uploadPending`, `uploadFailed`, `permanentlyUnavailable`, or `missing`. |
+| `url` | A signed S3 GET URL that expires about 5 minutes after it is issued. Non-null only when `availability` is `available` or `stale`. |
+| `byteSize`, `rawSha256`, `uploadedAt` | `null` until an upload has completed. |
+| `lastObservedAt` | When the file was last observed; `null` for a `missing` file. |
+| `permanentFailureReason` | Why a `permanentlyUnavailable` file was skipped (for example `too_large`); `null` otherwise. |
 
-### List Session Comments
+Fetch each non-null `url` directly to read the raw JSONL. If a URL expires before you finish, call the tool again for fresh ones.
+
+**Errors**: `404` when no session with that id exists in your organization.
+
+**Example**:
+
+```
+get-agent-session-transcript(sessionId: "11111111-1111-4111-8111-111111111111")
+```
+
+---
+
+## Get Agent-Session Usage
+
+**Tool**: `get-agent-session-usage`
+**Scope**: `read`
+**Underlying API**: `GET /agent-sessions/usage`
+
+Takes only the [shared reporting filters](#shared-reporting-filters). Returns an aggregated usage summary over the matching sessions. Main fields:
+
+| Field | Meaning |
+|-------|---------|
+| `viewerScope` | The scope the aggregate was computed for. |
+| `totalSessions` | Number of matching sessions. |
+| `earliestSessionAt`, `latestSessionAt` | Earliest and latest session start among matches; `null` when nothing matches. |
+| `totalInputTokens`, `totalOutputTokens`, `totalCacheReadTokens`, `totalCacheWriteTokens` | Token totals. |
+| `totalEstimatedCost`, `subscriptionEstimatedCost`, `apiEstimatedCost` | Estimated cost, split into subscription-covered and API-key compute. |
+| `byUser` | Breakdown by Owner (the session's assignee). |
+| `byHarness`, `byRepository` | Breakdowns by harness and repository. |
+| `byModel`, `byProject` | Optional breakdowns, present when the API computes them. |
+
+The response can carry further optional delivery fields (such as `mergedPrCount` and `medianPrSize`) when the API computes them. The tool returns the API's summary unchanged.
+
+Because this tool takes neither `status` nor `userId`, its totals match `list-agent-sessions` only when the list is narrowed by the shared filters alone.
+
+**Example**:
+
+```
+get-agent-session-usage(startDate: "2026-07-01", endDate: "2026-07-31", viewerScope: "organization")
+```
+
+---
+
+## Get Agent-Session Analytics
+
+**Tool**: `get-agent-session-analytics`
+**Scope**: `read`
+**Underlying API**: `GET /agent-sessions/analytics`
+
+Takes only the [shared reporting filters](#shared-reporting-filters). Returns the API's analytics object unchanged:
+
+| Field | Meaning |
+|-------|---------|
+| `viewerScope` | The scope the analytics were computed for. |
+| `byTool` | Breakdown by tool. |
+| `byAgentType` | Breakdown by agent type. |
+| `agentRosterIncomplete` | Present only when `byAgentType` is a lower bound because some session's agent roster could not be fully read. Its absence means the breakdown is complete. |
+| `byRepository`, `byProject` | Breakdowns by repository and project. |
+| `byBranch`, `byPr` | Optional breakdowns by branch and pull request. |
+
+**Example**:
+
+```
+get-agent-session-analytics(harness: "claude-code", quality: "all")
+```
+
+---
+
+## List Session Comments
 
 **Tool**: `list-session-comments`
-**Underlying API**: `GET /agent-sessions/{sessionId}/trace-comments`
+**Scope**: `read`
+**Underlying API**: `GET /artifacts/{sessionId}/comments?surface=session_detail`
 
-List read-only trace comments for one agent session. The tool uses the same session visibility and organization authorization as the other Agent Sessions tools.
+Lists the trace comments on one session, each with its replies. The tool reads every page of the session's comments (100 threads per request), keeps only threads anchored to the trace, and then applies your `limit` and `offset`. It does not create, edit, resolve, or delete comments.
 
-```
-list-session-comments(
-  sessionId?: string,        // UUID — the `id` from list-agent-sessions; SES-* slugs are not accepted
-  sessionUrl?: string,       // canonical Closedloop URL ending in /sessions/{uuid}; use instead of sessionId
-  computeTargetId?: string,  // optional UUID for desktop-local session resolution
-  status?: string,           // "OPEN" | "RESOLVED"
-  limit?: number,            // maximum comments to return
-  offset?: number            // starting offset for pagination (default 0)
-)
-```
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `sessionId` | string, 1–500 characters | One of `sessionId` or `sessionUrl` | The session's artifact UUID from `list-agent-sessions`, or the desktop-local external session id for a session with no cloud artifact. Slugs such as `SES-123` are rejected, as is a value with leading or trailing whitespace. |
+| `sessionUrl` | string (URL) | One of `sessionId` or `sessionUrl` | A Closedloop session URL whose path ends in exactly one `/sessions/{uuid}`. |
+| `computeTargetId` | string (UUID) | No | Scopes an external `sessionId` to one of your devices. Omit it unless you have the right UUID: a wrong one returns `404` instead of searching across your sessions. |
+| `status` | `"OPEN"` \| `"RESOLVED"` | No | Thread-state filter. |
+| `limit` | integer | No | 1–100. Default 25. |
+| `offset` | integer | No | 0 or more. Default 0. |
 
-Provide exactly one of `sessionId` or `sessionUrl`. The tool is read-only: it does not create, edit, resolve, delete, notify, or mutate comments.
+Provide exactly one of `sessionId` or `sessionUrl`; passing both or neither is an error.
+
+**Returns** a paginated envelope:
 
 ```json
 {
-  "total": 1,
+  "total": 3,
   "offset": 0,
   "limit": 25,
-  "returned": 1,
+  "returned": 3,
   "hasMore": false,
   "nextOffset": null,
   "items": [
     {
-      "id": "comment-1",
-      "threadId": "thread-1",
-      "body": "Check this trace span.",
-      "status": "RESOLVED",
-      "resolvedAt": "2026-07-20T10:00:00.000Z",
-      "resolvedById": "user-resolver",
-      "resolvedByName": "Resolver User",
+      "id": "root-comment-id",
+      "threadId": "thread-id",
+      "body": "This retry loop never backs off.",
+      "status": "OPEN",
+      "resolvedAt": null,
+      "resolvedById": null,
+      "resolvedByName": null,
       "resolvedByAvatarUrl": null,
       "target": { "type": "session", "id": "11111111-1111-4111-8111-111111111111" },
       "artifactId": "11111111-1111-4111-8111-111111111111",
       "anchor": {
         "anchorType": "text",
-        "traceId": "trace-1",
-        "turnId": "turn-1",
-        "row": 3,
-        "selectedText": "selected text",
-        "sourceText": "source selected text",
-        "startOffset": 7,
-        "endOffset": 20,
-        "sessionId": "11111111-1111-4111-8111-111111111111",
-        "actor": { "name": "codex", "human": null }
+        "traceId": "...",
+        "turnId": "...",
+        "row": 42,
+        "selectedText": "retry()",
+        "sourceText": "...",
+        "startOffset": 10,
+        "endOffset": 17,
+        "sessionId": "...",
+        "actor": null
       },
-      "createdAt": "2026-07-20T09:00:00.000Z",
-      "updatedAt": "2026-07-20T09:01:00.000Z",
+      "createdAt": "2026-07-01T10:05:00.000Z",
+      "updatedAt": "2026-07-01T10:05:00.000Z",
       "editedAt": null,
-      "authorId": "user-author",
-      "authorName": "Author User",
+      "authorId": "...",
+      "authorName": "Dana Lee",
       "authorAvatarUrl": null,
-      "replies": [
-        {
-          "id": "reply-1",
-          "threadId": "thread-1",
-          "body": "Follow-up note.",
-          "createdAt": "2026-07-20T09:02:00.000Z",
-          "updatedAt": "2026-07-20T09:03:00.000Z",
-          "editedAt": null,
-          "authorId": "user-reply",
-          "authorName": "Reply User",
-          "authorAvatarUrl": null
-        }
-      ]
+      "replies": []
     }
   ]
 }
 ```
 
-`resolvedAt`, `resolvedById`, `resolvedByName`, and `resolvedByAvatarUrl` are nullable; open threads and older rows without resolver metadata return `null`. `anchor.anchorType` is always `"text"` today because trace comments use text-selection anchors.
+Each item is a thread's root comment; `replies` holds the rest of the thread with the same author and timestamp fields. `total` counts every trace thread on the session that matched `status`.
 
-Pagination is offset-based over a fresh authorized API read for each call. Ordering is deterministic while the source set is unchanged; if comments change between calls and you need a complete refreshed traversal, restart at `offset: 0`.
+**Errors**: a validation message for a missing, duplicated, or malformed `sessionId`/`sessionUrl`; the API's error when it cannot resolve the session; an error if the comment pages do not end within 100 requests.
 
----
-
-## Example
+**Example**:
 
 ```
-# Usage for July 2026, organization-wide
-get-agent-session-usage(
-  startDate: "2026-07-01",
-  endDate: "2026-07-31",
-  viewerScope: "organization"
-)
+list-session-comments(sessionId: "11111111-1111-4111-8111-111111111111", status: "OPEN")
 
-# Tool/agent-type analytics for a single harness
-get-agent-session-analytics(harness: "claude-code")
-
-# Usage for a single team (viewerScope "team" requires teamId)
-get-agent-session-usage(
-  viewerScope: "team",
-  teamId: "00000000-0000-0000-0000-000000000000"
-)
-
-# Pull one run's transcript files (pass the row `id`, not the SES-* slug)
-list-agent-sessions(limit: 1)
-  → take the first item's `id`
-get-agent-session-transcript(sessionId: "<id-from-list-agent-sessions>")
-  → fetch each non-null `url` directly to read the raw JSONL trajectory
-
-# Read open trace comments for one run
-list-session-comments(
-  sessionId: "<id-from-list-agent-sessions>",
-  status: "OPEN",
-  limit: 25
-)
-
-# Equivalent URL form
 list-session-comments(
   sessionUrl: "https://app.closedloop.ai/acme/sessions/11111111-1111-4111-8111-111111111111"
 )
 ```
+
+---
+
+## Workflow example
+
+```
+# 1. Find recent finished Codex runs
+list-agent-sessions(status: "inactive", harness: "codex", limit: 5)
+
+# 2. Take a row's `id` and read its transcript files
+get-agent-session-transcript(sessionId: "<id>")
+  → fetch each non-null `url` to read the raw JSONL
+
+# 3. Read the open review comments on that run
+list-session-comments(sessionId: "<id>", status: "OPEN")
+
+# 4. Usage for one team in July
+get-agent-session-usage(
+  startDate: "2026-07-01",
+  endDate: "2026-07-31",
+  viewerScope: "team",
+  teamId: "00000000-0000-0000-0000-000000000000"
+)
+```
+
+For the components (skills, subagents, commands, and others) these sessions invoke, see [Agent Components](/docs/mcp/agent-components).

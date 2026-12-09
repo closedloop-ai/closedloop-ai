@@ -17,7 +17,6 @@ import {
   type BulkTagMutation as BulkTagMutationValue,
 } from "./bulk-tag-mutation";
 
-/** Feature adapters provide canonical cloud identities and projected write permission. */
 export type BulkTagTarget = {
   artifactId?: string;
   canApply: boolean;
@@ -30,12 +29,6 @@ const bulkTagOptionSchema = z.object({
   color: z.enum(TagColor),
 });
 
-/**
- * The picker consumes only the existing tag-summary projection. Each row is
- * parsed on its own, so one entry this build cannot read (a color added on a
- * newer server) is dropped instead of failing the whole catalog on an
- * installed Desktop build. A body that is not a list at all still throws.
- */
 export function parseBulkTagOptions(data: unknown): TagSummary[] {
   return z
     .array(z.unknown())
@@ -46,14 +39,28 @@ export function parseBulkTagOptions(data: unknown): TagSummary[] {
     });
 }
 
-/** Canonicalizes UUID identities while preserving non-UUID host row keys. */
 export function canonicalizeBulkTagArtifactId(artifactId: string) {
   return z.uuid().safeParse(artifactId).success
     ? artifactId.toLowerCase()
     : artifactId;
 }
 
-/** Only an unambiguous applied receipt for a requested artifact confirms a row. */
+export function artifactIdsOf(
+  targets: readonly BulkTagTarget[],
+  rowIds: readonly string[]
+): string[] {
+  const rows = new Set(rowIds);
+  return [
+    ...new Set(
+      targets.flatMap((target) =>
+        rows.has(target.rowId) && target.artifactId
+          ? [canonicalizeBulkTagArtifactId(target.artifactId)]
+          : []
+      )
+    ),
+  ];
+}
+
 export function resolveBulkTagOutcome(
   targets: readonly BulkTagTarget[],
   response: BatchMutationResponse,
@@ -102,12 +109,6 @@ export function resolveBulkTagOutcome(
   };
 }
 
-/**
- * The v2 parser accepts failure codes this build has never seen. Narrowed here,
- * at the wire boundary, so every consumer reads the canonical response: an
- * unknown code, or a code on an applied status, is an unknown outcome for that
- * item and never a success.
- */
 export function toBatchMutationResponse(
   wire: ReturnType<typeof batchMutationResponseSchema.parse>
 ): BatchMutationResponse {

@@ -3,19 +3,6 @@ import { chunksOf } from "@/lib/chunks-of";
 import { GitHubObservedRepositoryVerificationState } from "@/lib/github/observed-repository-store";
 import type { AgentSessionUpsertTx } from "../records";
 
-/**
- * The locked reads behind `resolveSessionRepositoryIdentity`, split out of `shared.ts` so
- * that file keeps the RECONCILIATION of repository authority and this one keeps
- * where the rows come from. Four sources answer the same question — what does
- * the server itself know about this repository — and they only differ in which
- * table holds the answer, so they belong together and away from the precedence
- * rules that judge them.
- */
-
-/**
- * Names per `IN (...)` list. Bounds one statement's parameter count on a path
- * that runs inside the sync write transaction.
- */
 export const REPOSITORY_NAME_QUERY_CHUNK_SIZE = 100;
 
 export type SessionRepositoryAuthorityRow = {
@@ -42,47 +29,13 @@ export type SessionAuthoritySourceRow = {
   source: RepositoryIdentitySource;
 };
 
-/** Repository identity with no default-branch authority columns. */
 export type SessionRepositoryIdentityRow = {
-  /**
-   * The installation row's id. Only that source carries one, so every other
-   * identity source leaves it null and contributes `githubRepoId` alone.
-   */
   repositoryId: string | null;
   githubRepoId: string | null;
   fullName: string;
-  /**
-   * Which table answered. Two of the four sources are records of a repository
-   * the organization can reach for itself and two are not, and `githubRepoId`
-   * alone cannot tell them apart — see `serverRepositoryFetchAuthority`.
-   */
   source: RepositoryIdentitySource;
 };
 
-/**
- * Whether the server holds ANY identity of its own for these names, without the
- * default-branch authority columns `readLockedAuthorityRows` also reads.
- *
- * ISS-9181: this was the installation lookup ALONE, which was sound while an
- * unanswered name only cost a retry. It now decides an acknowledgement that
- * discards the desktop's evidence for good, so it has to ask every source that
- * can hold an identity — an organization reaching a repository through a public
- * row, a PR head, or a verified observation holds identity for it with no
- * active installation anywhere.
- *
- * The other three sources are read only for the names the installation lookup
- * left unanswered, so an installed repository still costs exactly one statement
- * per chunk.
- *
- * The PR-head arm's per-name cost is NOT the whole-history filter #5103
- * recorded: ISS-6452 (migration `20260815120000`) added
- * `pull_request_detail_org_lower_head_repo_full_name_idx` on
- * `(organization_id, lower(head_repository_full_name))
- * WHERE head_repository_full_name IS NOT NULL`, and the arm below queries
- * exactly that predicate. The migration's own EXPLAIN records the arm moving
- * from "Rows Removed by Filter" over the org's PR partition to an Index Cond
- * carrying both columns, so the cost is O(names requested).
- */
 export async function readLockedIdentityRows(
   tx: Pick<AgentSessionUpsertTx, "$queryRaw">,
   organizationId: string,
@@ -141,18 +94,6 @@ async function readLockedInstallationIdentityRows(
   return rows;
 }
 
-/**
- * The three identity sources that carry no `repositoryId`, read only for the
- * names no installation row answered.
- *
- * `DISTINCT` and no `FOR SHARE`, unlike the installation read above: none of
- * these ids is written back as a foreign key, and a share lock cannot stop the
- * only change that would matter here — a row appearing AFTER the read, which no
- * lock Postgres offers prevents. A row vanishing under the read can only turn a
- * held identity into none, and holding is already the answer that keeps the
- * evidence. The PR-head arm would otherwise return one row per pull request on
- * the repository, so it is deduplicated in the database rather than in memory.
- */
 async function readNonInstallationIdentityRows(
   tx: Pick<AgentSessionUpsertTx, "$queryRaw">,
   organizationId: string,
@@ -333,18 +274,6 @@ export async function readLockedAuthorityRows(
           OR candidate.authority_at = candidate.latest_authority_at
         FOR SHARE OF pull_request
       `),
-        // PLN-1775 M4 (ISS-7403): the fourth source, and the only one not
-        // downstream of a GitHub App read. `verification_state = 'verified'`
-        // means a `repos.get` through the org's own credential returned this
-        // repository, which is what supplies the provider id and default-branch
-        // group; a `pending` row is still just the desktop's claim and a
-        // `denied` one is a settled negative, so neither may reach authority.
-        //
-        // Matched by EQUALITY, unlike the `LOWER(...)` siblings: this column's
-        // only writer normalizes it through `normalizeRepoFullName` on the way
-        // in, exactly as `normalizedNames` was, so the unique index on
-        // `(organization_id, repository_full_name)` serves the lookup instead of
-        // being defeated by an expression the index does not carry.
         tx.$queryRaw<SessionRepositoryAuthorityRow[]>(Prisma.sql`
         SELECT
           repository.id,
@@ -376,8 +305,6 @@ export async function readLockedAuthorityRows(
     observedRepositories.push(...observedChunk);
   }
   return [
-    // Installation rows lead because they are the only source that carries a
-    // `repositoryId`, and `reconcileAuthorityRows` takes the first one it sees.
     ...installationRepositories.map((repository) => ({
       repository,
       repositoryId: repository.id,
@@ -393,9 +320,6 @@ export async function readLockedAuthorityRows(
       repositoryId: null,
       source: RepositoryIdentitySource.PullRequestHead,
     })),
-    // Appended last so the three established sources keep their relative order:
-    // this source ADDS a candidate for repositories that had none, it does not
-    // re-rank the ones that did.
     ...observedRepositories.map((repository) => ({
       repository,
       repositoryId: null,
@@ -404,17 +328,6 @@ export async function readLockedAuthorityRows(
   ];
 }
 
-/**
- * The four tables an identity can come from, carried forward so a consumer can
- * ask WHICH one answered rather than only whether one did.
- *
- * PLN-2061 M1: only `Installation` and `Public` are records of a repository
- * this organization reaches through a credential. An observed row is a
- * repository a session was seen touching, verified only far enough to pin its
- * provider id; a PR-head row is weaker still, naming a repository the provider
- * mentioned inside an answer about the BASE repository and that nothing here
- * ever read.
- */
 export const RepositoryIdentitySource = {
   Installation: "installation",
   Public: "public",
@@ -424,7 +337,6 @@ export const RepositoryIdentitySource = {
 export type RepositoryIdentitySource =
   (typeof RepositoryIdentitySource)[keyof typeof RepositoryIdentitySource];
 
-/** The columns an identity read selects; its `source` is attached by the reader. */
 type SessionRepositoryIdentityColumns = Omit<
   SessionRepositoryIdentityRow,
   "source"

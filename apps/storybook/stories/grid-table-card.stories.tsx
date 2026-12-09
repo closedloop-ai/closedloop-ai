@@ -7,17 +7,6 @@ import {
 } from "@repo/design-system/components/ui/grid-table-card";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * The card a `GridTable` renders per row on narrow surfaces, and the home of
- * the shared empty-value sentinel both halves of the table read.
- *
- * The sentinel is the contract worth seeing (ISS-6385). `GridEmptyValue` is not
- * just an em-dash — it is the one em-dash `isEmptyCellValue` can recognise, and
- * that recognition is what lets the card drop a field instead of stacking a
- * blank "Model —" line under it. A surface that invents its own empty
- * affordance gets neither behaviour, so the em-dash you can see and the
- * em-dash the card can act on must be the same component.
- */
 const meta = {
   title: "Composites v1.0/Data Display/Tables/Grid Table Card",
   component: GridTableCard,
@@ -47,12 +36,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * The same field list, with three columns the row has no value for. The card
- * shows the two it has and drops the rest — stacked vertically, a run of
- * "Model —", "PR —", "Cost —" reads as a broken card rather than as absent
- * data, which is why the narrow surface drops what the wide one dashes.
- */
 export const EmptyFieldsDropped: Story = {
   args: {
     header: HEADER,
@@ -70,10 +53,6 @@ export const EmptyFieldsDropped: Story = {
   },
 };
 
-/**
- * A row with nothing but its header keeps its header and grows no empty body —
- * no stray divider, no blank two-column grid.
- */
 export const AllFieldsEmpty: Story = {
   args: {
     header: HEADER,
@@ -84,19 +63,8 @@ export const AllFieldsEmpty: Story = {
   },
 };
 
-/**
- * Satisfies the story's `args` type. The story renders through its own
- * `LabelledStates` harness, so nothing reads this at runtime.
- */
 const EMPTY_VALUE_SENTINEL_ARGS = { header: HEADER, fields: [] };
 
-/**
- * The sentinel itself, in the three shapes it ships in. All three are the same
- * component, so all three are recognised as empty; the `alignEnd` variant is
- * grid-only, where it sits under the digits of a right-aligned numeric column,
- * and the `title` variant is for a caller that knows *why* the value is
- * missing and can say so on hover.
- */
 export const EmptyValueSentinel: Story = {
   args: EMPTY_VALUE_SENTINEL_ARGS,
   render: () => (
@@ -121,18 +89,6 @@ export const EmptyValueSentinel: Story = {
   ),
 };
 
-/**
- * A card whose header PROMOTES two attributes above the body — and names them
- * (ISS-5532).
- *
- * A card has no column header row, so a value lifted into the header arrives
- * with nothing identifying it: the Agents card opened `Tool —`, a type word and
- * a dash. `GridTableCardHeaderFields` pairs each promoted value with its own
- * column's label in the same `dt`/`dd` relationship the body already uses, so
- * the pairing is announced rather than implied by proximity, and an empty value
- * leaves with its label rather than stranding a labelled dash on the first line
- * of the card.
- */
 export const NamedHeaderAttributes: Story = {
   args: {
     header: (
@@ -143,9 +99,6 @@ export const NamedHeaderAttributes: Story = {
             {
               key: "type",
               label: "Type",
-              // Production promotes a LOW-emphasis type treatment here, not a
-              // filled badge. A badge would show a term/value contrast the real
-              // card does not have, which is the whole thing worth seeing.
               value: (
                 <span className="font-medium text-muted-foreground text-xs">
                   Tool

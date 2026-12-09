@@ -17,14 +17,9 @@ type AtomBarrierFixture = {
 const BARRIER_WAIT_TIMEOUT_MS = 10_000;
 const BARRIER_POLL_INTERVAL_MS = 10;
 
-/** Coordinate a competing lifecycle insert at the production transaction boundary. */
 export async function installPullRequestLifecycleAtomInsertBarrier(
   branchArtifactId: string
 ) {
-  // Both connections below are FIXTURE connections: installing the barrier
-  // creates a function and a trigger on `branch_activity_atoms`, which is the
-  // migrator's work under the ISS-5978 role split. The production insert it
-  // parks still arrives on `DATABASE_URL`.
   const databaseUrl = requireFixtureDatabaseUrl("the advisory-lock barrier");
   const suffix = randomUUID().replaceAll("-", "");
   const functionName = `iss_6421_atom_barrier_${suffix}`;

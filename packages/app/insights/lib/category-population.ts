@@ -3,20 +3,6 @@ import type {
   CategoryPopulation,
 } from "@closedloop-ai/loops-api/insights";
 
-/**
- * The population a capped category breakdown is a prefix of (ISS-9842), or
- * `undefined` when the buckets carry none or carry one that cannot be true.
- *
- * Every bucket must carry the same `population`, every count — both population
- * fields and each bucket's value — must be a non-negative safe integer, and the
- * pair must be consistent with the prefix it rides on: at least as many
- * categories as buckets; when every category is
- * present the total IS the slice sum; when some are omitted the total exceeds
- * the slice sum by at least one unit per omitted category. Anything else is
- * treated as unknown rather than rendered — a wrong denominator is the defect
- * this helper exists to remove, and a fabricated one is no better. Browser
- * code, so the bad value is dropped, not logged.
- */
 export function categoryPopulation(
   buckets: readonly CategoryBucket[]
 ): CategoryPopulation | undefined {

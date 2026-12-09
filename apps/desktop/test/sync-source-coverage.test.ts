@@ -1,10 +1,3 @@
-/**
- * ISS-10514: branch coverage for `src/main/database/sync-source.ts`, driven
- * through a real migrated SQLite store. Pins what the sync source does today
- * for the arms no neighbouring suite reaches: the default diagnostic sink, the
- * analytics failure, the chunked usage load, unpriced models, and the optional
- * fields a link or token row omits.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -31,10 +24,7 @@ import { SYNCED_SESSION_HYDRATE_CHUNK_SIZE } from "../src/main/database/synced-s
 type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 const NOW = "2026-09-17T12:00:00.000Z";
-// An unknown-but-named model is priced by the FEA-3546 Opus fallback, so the
-// only model id `computeHarnessCost` leaves unpriced is the empty one.
 const UNPRICED_MODEL = "";
-// A named model the price table lacks; the fallback would price it.
 const FALLBACK_PRICED_MODEL = "no-such-vendor/unknown-model";
 const PRICED_MODEL = "claude-opus-4-5";
 const REPO = "acme/widgets";
@@ -255,8 +245,6 @@ describe("loadUsageSessions", () => {
     expect(loaded?.[0]?.attribution).toEqual({
       repositoryFullName: REPO,
       worktreePath: null,
-      sourceArtifactId: null,
-      baseBranch: null,
     });
     expect(loaded?.[1]?.attribution).toBeUndefined();
   });
@@ -318,8 +306,6 @@ describe("loadSyncedSessions link projection", () => {
     }
     expect(ref.relation).toBe(ArtifactRefRelation.Workspace);
     expect(Object.hasOwn(ref, "observedAt")).toBe(false);
-    // Every relation the default can land on maps to a lifecycle kind, so a
-    // branch ref always carries one boundary event.
     expect(ref.branchLifecycleEvents?.map((event) => event.kind)).toEqual([
       BranchLifecycleBoundaryKind.ReadOnlyReference,
     ]);
@@ -362,7 +348,6 @@ describe("loadSyncedSessions link projection", () => {
     expect(ref.branchName).toBe("feat/head");
     expect(ref.monitoredSessionActivity).toEqual(carrier);
     expect(Object.hasOwn(ref, "observedAt")).toBe(false);
-    // A referenced PR raises no lifecycle boundary, so the key is omitted.
     expect(Object.hasOwn(ref, "branchLifecycleEvents")).toBe(false);
     expect(session?.prRefs).toStrictEqual([
       {
@@ -548,8 +533,6 @@ describe("loadSyncedSessions token projection", () => {
 
   it("emits the cache-write TTL split and omits the cost of an unpriced model", async () => {
     await insertSession("s-ttl");
-    // The 1h write count exceeds the total write count, so the harness pricer
-    // refuses the row even for a fallback-priceable model.
     await insertToken("s-ttl", FALLBACK_PRICED_MODEL, {
       input: 100,
       cost: null,

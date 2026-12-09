@@ -1,20 +1,3 @@
-/**
- * ISS-9831 — resolving a `/branches` date window against DAILY rollup buckets.
- *
- * The rollup used to be grained per session LIFETIME, so the read refused every
- * window outright: a lifetime total cannot be apportioned to a window that cuts
- * through a session. `upsertBranchAnalyticsSessionRollups` now groups by
- * `date_trunc('day', event_created_at)`, so a window is answerable as the whole
- * daily buckets it covers plus, for the days it only partly covers, a bounded
- * read of the source events themselves.
- *
- * Measured over 7 days of production (2026-09-11): of 743 windowed `GET
- * /branches` requests, 742 carry `startDate=…T00:00:00.000Z` and
- * `endDate=…T23:59:59.999Z`, which land exactly on daily bucket edges and need
- * NO source read. The partial-day arms exist for
- * `packages/app/branches/lib/approved-branch-cohort.ts`, which builds its bounds
- * from an arbitrary instant.
- */
 import { Prisma } from "@repo/database";
 import {
   BRANCH_ANALYTICS_ROLLUP_SOURCE,
@@ -23,26 +6,12 @@ import {
 import { branchSessionTokenEventInScopeSql } from "./branch-analytics-rollup-sql";
 
 export type BranchAnalyticsRollupWindowPlan = {
-  /** Inclusive floor on `bucket_start`. Null leaves the window open below. */
   wholeBucketStart: Date | null;
-  /** Exclusive ceiling on `bucket_start`. Null leaves the window open above. */
   wholeBucketEndExclusive: Date | null;
-  /** The part of the first day the window starts inside of, if any. */
   headRange: { startInclusive: Date; endExclusive: Date } | null;
-  /** The part of the last day the window ends inside of, if any. */
   tailRange: { startInclusive: Date; endInclusive: Date } | null;
 };
 
-/**
- * Split a requested window into whole daily buckets plus its partial edge days.
- *
- * Returns `undefined` when the rollup cannot beat the fallback: an inverted
- * window, or one so narrow that no whole day sits inside it. Answering that case
- * from here would run the fallback's own aggregate and report it as a rollup
- * hit, so the caller refuses instead and the real fallback runs. `undefined`
- * rather than `null` so it is the same absent-plan the unwindowed read passes
- * on, and one guard in the caller covers both.
- */
 export function planBranchAnalyticsRollupWindow(
   dateWindow: BranchAnalyticsRollupDateWindow
 ): BranchAnalyticsRollupWindowPlan | undefined {
@@ -67,13 +36,6 @@ export function planBranchAnalyticsRollupWindow(
   };
 }
 
-/**
- * The deduplicated per-bucket rows a windowed or unwindowed read aggregates.
- *
- * One rollup row exists per (session x branch x participation x source) and all
- * of them carry the same session totals for their bucket, so the inner grouping
- * collapses them to one row per (session, bucket) before anything is summed.
- */
 export function branchAnalyticsRollupBucketPartsSql(
   organizationId: string,
   plan: BranchAnalyticsRollupWindowPlan | undefined
@@ -112,17 +74,6 @@ export function branchAnalyticsRollupBucketPartsSql(
   `;
 }
 
-/**
- * The partial edge days, aggregated straight from the source events.
- *
- * Pinned to the rollup's own `asOf` through the shared in-scope predicate, so
- * the two halves of one answer describe a single instant. Without that the edge
- * days would carry events newer than every whole bucket and the total would
- * reconcile against no clock at all.
- *
- * Bounded by construction: at most two ranges of under a day each, and the
- * `(agent_session_id, event_created_at)` index serves both as range scans.
- */
 export function branchAnalyticsRollupEdgePartsSql(
   organizationId: string,
   plan: BranchAnalyticsRollupWindowPlan,
@@ -225,16 +176,4 @@ function utcNextDay(dayFloor: Date): Date {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/**
- * The smallest gap `agent_session_token_events.event_created_at` can represent.
- * The column is `TIMESTAMP(3)` and a JS `Date` bound is millisecond-precision
- * too, so `…T23:59:59.999Z` IS the last instant of its day and that day's whole
- * bucket answers the window exactly.
- *
- * This is the ONE place the column's precision is assumed, and the direction of
- * a wrong assumption is an OVER-count — a wider column would put events between
- * `.999` and midnight inside the bucket while the caller's `<= endDate` excludes
- * them. `branch-analytics-rollup.integration.test.ts` pins it against a real
- * Postgres by writing an event at a sub-millisecond offset.
- */
 const EVENT_CREATED_AT_TICK_MS = 1;

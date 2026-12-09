@@ -10,7 +10,6 @@ describe("claimGitHubInstallationValidator", () => {
   });
 
   it("strips a stale deploy's OAuth code instead of rejecting it", () => {
-    // Cross-repo/deploy skew: an older apps/app callback still POSTs `code`.
     const result = claimGitHubInstallationValidator.safeParse({
       code: "abc123",
       installationId: "12345",

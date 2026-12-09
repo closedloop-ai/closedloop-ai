@@ -7,25 +7,6 @@ import {
   ActivityTimelineRowKind,
 } from "./activity-timeline";
 
-/**
- * ISS-12579 (DI-09): the Activity brief on an issue's Artifact tab, folded
- * from the issue's history (rulings on ISS-12570, Nerys 2026-10-19):
- *
- * - the first `edge` rows (who created the issue, its first events) and the
- *   last `edge` rows (what happened last) always show;
- * - everything between folds into one row that counts and names what it hides
- *   ("Show 10 events: changed project, status, assignee") and opens the
- *   Activity tab, never an inline expand;
- * - comments in the middle fold with the events (Nerys, 2026-10-21, ISS-12576):
- *   they live in the comments rail, so the brief does not repeat them; they
- *   are counted with the events that name no field;
- * - a fold of a single event shows that event instead, since folding it saves
- *   nothing.
- *
- * Branch and pull request state is not a row here: the linked work card above
- * the brief (DI-10) shows it live.
- */
-
 export const ActivityBriefItemKind = {
   Row: "row",
   Fold: "fold",
@@ -35,27 +16,14 @@ export type ActivityBriefItem =
   | { kind: typeof ActivityBriefItemKind.Row; row: ActivityTimelineRow }
   | {
       kind: typeof ActivityBriefItemKind.Fold;
-      /** A stable key: the first folded row's id. */
       key: string;
       count: number;
-      /** What the folded events changed, first-seen order, no repeats. */
       changed: readonly string[];
-      /**
-       * Folded rows that name no field (a comment, a projection such as a new
-       * version, or a change whose snapshot was never written). Counted,
-       * never guessed.
-       */
       unnamed: number;
     };
 
-/** How many rows the brief keeps at each end by default. */
 export const ACTIVITY_BRIEF_EDGE = 2;
 
-/**
- * The fold's sentence, e.g. "Show 10 events: changed project, status". Events
- * that name no field are counted after the named ones ("…, and 3 more"), so
- * the sentence never reads as if every event were one of the named changes.
- */
 export function activityBriefFoldLabel(
   item: Extract<ActivityBriefItem, { kind: typeof ActivityBriefItemKind.Fold }>
 ): string {
@@ -67,9 +35,6 @@ export function activityBriefFoldLabel(
   return item.unnamed > 0 ? `${named}, and ${item.unnamed} more` : named;
 }
 
-/**
- * Folds rows given in reading order (oldest first) into the brief's items.
- */
 export function foldActivityBrief(
   rows: readonly ActivityTimelineRow[],
   edge: number = ACTIVITY_BRIEF_EDGE
@@ -105,11 +70,6 @@ function foldRun(run: readonly ActivityTimelineRow[]): ActivityBriefItem[] {
   ];
 }
 
-/**
- * What one folded event changed, in the feed's own field words
- * (`fieldLabel`). An assignment whose role was recorded names it ("assignee",
- * "owner"); one without a role reads "assignment", which claims no role.
- */
 function changedLabel(row: ActivityTimelineRow): string | null {
   if (row.kind !== ActivityTimelineRowKind.Activity) {
     return null;

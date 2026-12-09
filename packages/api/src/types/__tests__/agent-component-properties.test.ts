@@ -60,7 +60,6 @@ describe("buildComponentProperties", () => {
         metadata: { server },
       }).server
     ).toEqual(server);
-    // Not mcp → server ignored.
     expect(
       buildComponentProperties({
         kind: "skill",
@@ -68,7 +67,6 @@ describe("buildComponentProperties", () => {
         metadata: { server },
       }).server
     ).toBeUndefined();
-    // Malformed server object → ignored, no fake fields.
     expect(
       buildComponentProperties({
         kind: "mcp",

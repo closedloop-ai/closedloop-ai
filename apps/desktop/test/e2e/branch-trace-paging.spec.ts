@@ -2,6 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import {
+  ARTIFACT_DETAIL_TAB_LABELS,
+  ArtifactDetailTab,
+} from "@repo/app/shared/lib/artifact-detail-tab.ts";
 import { BRANCH_ID } from "../../../../e2e/helpers/branch-details-comprehensive-data";
 import {
   createPagedTraceFixture,
@@ -75,7 +79,6 @@ for (const failsLaterPage of [false, true]) {
                   name: "Branch trace paging",
                   apiOrigin: server.origin,
                   gatewayId: AUTHENTICATED_GATEWAY_ID,
-                  relayOrigin: "http://127.0.0.1:9",
                   webAppOrigin: "http://127.0.0.1:3000",
                 },
               ],
@@ -91,7 +94,12 @@ for (const failsLaterPage of [false, true]) {
               organizationId: AUTHENTICATED_ORGANIZATION_ID,
             });
           await gotoHash(page, `/branches/${BRANCH_ID}`);
-          await page.getByRole("tab", { name: "Sessions & timeline" }).click();
+          await page
+            .getByRole("tab", {
+              exact: true,
+              name: ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions],
+            })
+            .click();
           await expect(
             page.getByText("Paged trace row 1", { exact: true })
           ).toBeVisible();

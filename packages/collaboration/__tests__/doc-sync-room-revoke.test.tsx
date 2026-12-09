@@ -32,7 +32,6 @@ const SLUG = "PRD-1";
 const ROOM_ID = generateDocumentRoomId(ORG, SLUG);
 const CHANNEL = formatChannelAddress(ChannelKind.Document, ORG, [SLUG]);
 const USER = "user-1";
-/** Past the room's first 1 s re-authentication backoff. */
 const WAIT = { timeout: 8000 };
 
 let server: Server | undefined;
@@ -53,8 +52,6 @@ describe("DocSyncRoom after an org revoke", () => {
     const url = await startRevokingServer(revocations);
     const revokedAt = Date.now();
     const revokedSecond = Math.floor(revokedAt / 1000);
-    // The API's clock: the first token predates the revoke, the reconnect's
-    // is minted in the revoke's own second, and the next one after it.
     const issuedAt = [revokedSecond - 5, revokedSecond, revokedSecond + 1];
     const fetchToken = vi.fn(() =>
       Promise.resolve<IssuedRealtimeToken>({
@@ -86,11 +83,6 @@ describe("DocSyncRoom after an org revoke", () => {
   }, 20_000);
 });
 
-/**
- * A Hocuspocus server that refuses, `forbidden`, a token a revoke binds, and
- * closes a revoke's connections in-band and then their sockets, as doc-sync
- * does (`apps/doc-sync/src/commands/connection-control.ts`).
- */
 async function startRevokingServer(revocations: Revocations): Promise<string> {
   server = new Server({
     port: 0,

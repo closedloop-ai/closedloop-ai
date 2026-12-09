@@ -1,5 +1,3 @@
-/** ISS-4656 E2: direct legacy-versus-server Desktop page-data workload. */
-
 import fs from "node:fs";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -30,7 +28,7 @@ import {
 
 const WORKLOAD_TIMEOUT_MS = 5 * 60_000;
 const STEP_TIMEOUT_MS = 60_000;
-const BRANCHES_PAGE_DATA_CHANNEL = "desktop:shared-branches:page-data";
+const BRANCHES_LIST_CHANNEL = "desktop:shared-branches:list";
 
 test("ISS-4656 Desktop Branches producer workload", async () => {
   test.setTimeout(WORKLOAD_TIMEOUT_MS);
@@ -60,7 +58,7 @@ test("ISS-4656 Desktop Branches producer workload", async () => {
     await waitForHeader(launched.page, "Dashboard");
     await waitForLocalAgentComponentList(launched.page, STEP_TIMEOUT_MS);
     await measure(runDir, "iss-4656-producer-server-page", async () => {
-      const response = await invokePageData(launched.page, {
+      const response = await invokeList(launched.page, {
         pageMode: "server",
         limit: 20,
         offset: 0,
@@ -71,7 +69,7 @@ test("ISS-4656 Desktop Branches producer workload", async () => {
       expect(response.capability).toBe("server_pagination_v1");
     });
     await measure(runDir, "iss-4656-producer-legacy-complete", async () => {
-      const response = await invokePageData(launched.page, {});
+      const response = await invokeList(launched.page, {});
       expect(response.items).toBe(response.total);
       expect(response.capability).toBeNull();
     });
@@ -86,28 +84,26 @@ test("ISS-4656 Desktop Branches producer workload", async () => {
   assertArtifacts(runDir);
 });
 
-function invokePageData(page: Page, request: Record<string, unknown>) {
+function invokeList(page: Page, request: Record<string, unknown>) {
   return page.evaluate(async (query) => {
     const api = (
       globalThis as unknown as {
         desktopApi: {
           branchesApi: {
-            pageData: (value: unknown) => Promise<{
-              list: {
-                items: unknown[];
-                total: number;
-                pageInfo?: { capability?: string };
-              };
+            list: (value: unknown) => Promise<{
+              items: unknown[];
+              total: number;
+              pageInfo?: { capability?: string };
             }>;
           };
         };
       }
     ).desktopApi;
-    const response = await api.branchesApi.pageData(query);
+    const response = await api.branchesApi.list(query);
     return {
-      items: response.list.items.length,
-      total: response.list.total,
-      capability: response.list.pageInfo?.capability ?? null,
+      items: response.items.length,
+      total: response.total,
+      capability: response.pageInfo?.capability ?? null,
     };
   }, request);
 }
@@ -150,13 +146,11 @@ function assertArtifacts(runDir: string): void {
     expect(fs.existsSync(filePath), `${fileName} missing`).toBe(true);
     expect(fs.statSync(filePath).size, `${fileName} empty`).toBeGreaterThan(0);
   }
-  const pageDataRows = fs
+  const listRows = fs
     .readFileSync(path.join(runDir, ProfilingArtifactFile.Ipc), "utf8")
     .split("\n")
-    .filter((line) =>
-      line.includes(`"channel":"${BRANCHES_PAGE_DATA_CHANNEL}"`)
-    );
-  expect(pageDataRows).toHaveLength(2);
+    .filter((line) => line.includes(`"channel":"${BRANCHES_LIST_CHANNEL}"`));
+  expect(listRows).toHaveLength(2);
 }
 
 function requireDatabase(userDataDir: string): void {

@@ -226,10 +226,6 @@ export function SpecializedArtifactPage({
                           : artifact
                       )
                     );
-                    // A project-scoped artifact is not in this collection, so the
-                    // write above only changes the collection's identity, which
-                    // reruns the route restore below and would load the project
-                    // fixture's original title back over the rename.
                     setProjectArtifactTitle(selected, title);
                     setSelected((current) =>
                       current ? { ...current, title } : current
@@ -390,6 +386,11 @@ export function SpecializedArtifactPage({
         relatedSessionsForArtifact={(artifact) =>
           detailSpecializationForKind(kind, artifact).sessionTrace
         }
+        retiredColumnIds={
+          kind === "issues" || kind === "issues-v2"
+            ? RETIRED_ISSUE_COLUMN_IDS
+            : undefined
+        }
         selectionNoun={{
           plural: kind === "issues-v2" ? "issues" : config.label.toLowerCase(),
           singular: config.singular,
@@ -474,3 +475,5 @@ export function getSpecializedArtifactTrace(
 }
 
 export type { SpecializedArtifactKind } from "./specialized-artifact-kinds";
+
+const RETIRED_ISSUE_COLUMN_IDS = ["sprint", "estimate"] as const;

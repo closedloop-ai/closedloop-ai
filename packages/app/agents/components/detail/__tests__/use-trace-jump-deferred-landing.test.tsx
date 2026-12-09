@@ -1,3 +1,4 @@
+import type { SessionTraceHandle } from "@repo/app/shared/components/session-trace/trace-contract";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TraceRowTranslators } from "../../../lib/timeline-row-space";
@@ -6,16 +7,7 @@ import {
   TRACE_SCROLL_OUTCOME_MESSAGE,
   TraceScrollOutcome,
 } from "../../../lib/trace-scroll-target";
-import type { SessionTraceHandle } from "../session-trace-contract";
 import { useTraceJump } from "../use-trace-jump";
-
-/**
- * ISS-12276 review: a jump into a group outside the windowed trace lands frames
- * after the call. The reader's position (ISS-5843), the arrival flash and the
- * outcome toast must follow the landing that actually ran, and the pending
- * landing must neither fight the reader's own scroll nor leave the scroll
- * handler's ignore flag armed for a scroll that never happened.
- */
 
 const { mockToastInfo } = vi.hoisted(() => ({ mockToastInfo: vi.fn() }));
 
@@ -27,13 +19,9 @@ const TARGET_ROW = 1500;
 const NEARBY_ROW = 1460;
 const PARKED_SCROLL_TOP_PX = 4000;
 const REVEALED_SCROLL_TOP_PX = 90_000;
-/** `TRACE_REVEAL_MAX_FRAMES` in the hook. */
 const REVEAL_FRAME_BUDGET = 60;
-/** Where the target row sits in the scroller's content once it mounts. */
 const TARGET_CONTENT_TOP_PX = 90_400;
-/** The same row after the rows above it are measured shorter on the way in. */
 const SHIFTED_CONTENT_TOP_PX = 90_064;
-/** `TRACE_STICKY_CLEARANCE_PX`: no sticky head in this harness, only the gap. */
 const STICKY_CLEARANCE_PX = 14;
 
 let frames = new Map<number, FrameRequestCallback>();
@@ -49,7 +37,6 @@ function runNextFrame() {
   });
 }
 
-/** A scroller whose `scrollTop` round-trips, which jsdom's does not. */
 function makeScroller(): HTMLElement {
   const scroller = document.createElement("div");
   let top = PARKED_SCROLL_TOP_PX;
@@ -74,10 +61,6 @@ function mountAnchor(scroller: HTMLElement, row: number): HTMLElement {
   return anchor;
 }
 
-/**
- * A mounted anchor with layout: its viewport top follows the scroller, and
- * `layout.contentTop` can move under it, as measuring the rows above does.
- */
 function mountLaidOutAnchor(scroller: HTMLElement, row: number) {
   const anchor = mountAnchor(scroller, row);
   const layout = { contentTop: TARGET_CONTENT_TOP_PX };
@@ -90,7 +73,6 @@ function setup() {
   const scroller = makeScroller();
   const onActiveRowChange = vi.fn();
   const ignoreNextTraceScrollRef = { current: false };
-  // An unmounted group: each reveal moves the scroller to its estimate.
   const revealRow = vi.fn<(row: number) => boolean>(() => {
     scroller.scrollTop = REVEALED_SCROLL_TOP_PX;
     return false;
@@ -150,7 +132,6 @@ describe("useTraceJump deferred landing (ISS-12276)", () => {
 
     const { anchor: target } = mountLaidOutAnchor(scroller, TARGET_ROW);
     revealRow.mockReturnValue(true);
-    // The frame the row mounts corrects onto it; the next confirms it held.
     runNextFrame();
     expect(onActiveRowChange).not.toHaveBeenCalled();
     runNextFrame();
@@ -171,8 +152,6 @@ describe("useTraceJump deferred landing (ISS-12276)", () => {
     revealRow.mockReturnValue(true);
     runNextFrame();
 
-    // Rows above measure shorter than their estimate and pull the target up,
-    // under the sticky header. Committing here was the ISS-12276 defect.
     layout.contentTop = SHIFTED_CONTENT_TOP_PX;
     runNextFrame();
     expect(onActiveRowChange).not.toHaveBeenCalled();
@@ -241,18 +220,15 @@ describe("useTraceJump deferred landing (ISS-12276)", () => {
 
   it("arms the ignore flag for every reveal that scrolls, and for none that does not", () => {
     const { ignoreNextTraceScrollRef, result, revealRow, scroller } = setup();
-    // First reveal: the virtualizer has no offset yet, so nothing moves.
     revealRow.mockImplementationOnce(() => false);
 
     act(() => result.current.jumpToTimelineRow(TARGET_ROW));
     expect(ignoreNextTraceScrollRef.current).toBe(false);
 
-    // A later reveal does move the scroller.
     runNextFrame();
     expect(scroller.scrollTop).toBe(REVEALED_SCROLL_TOP_PX);
     expect(ignoreNextTraceScrollRef.current).toBe(true);
 
-    // The scroll handler consumes it; the next reveal that moves re-arms it.
     ignoreNextTraceScrollRef.current = false;
     scroller.scrollTop = PARKED_SCROLL_TOP_PX;
     runNextFrame();

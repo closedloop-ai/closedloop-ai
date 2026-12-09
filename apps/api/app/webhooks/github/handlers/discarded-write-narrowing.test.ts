@@ -7,36 +7,12 @@ import {
   type HandledPullRequestEvent,
 } from "./pull-request-action-application";
 
-/**
- * ISS-6319 (batch 3/6). Two independent contracts per site, and both are
- * required:
- *
- * PARITY — the write still targets the same row with the same data, and an
- * ABSENT row still rejects with P2025 rather than resolving as a silent no-op.
- * These hold on unmodified `main` and after the conversion; they are what
- * proves `select:` narrowing did not become an `updateMany` in disguise.
- *
- * NARROWING — every discarded write carries an explicit `select`, so Postgres
- * RETURNINGs one primary-key cell instead of every column. ISS-6227 measured
- * that shape at ~620 B/row + ~270 B per CELL, so a wide row costs real memory
- * even when every column is short or NULL. This fails on `main` by design.
- *
- * The P2025 cases are not ceremony here. `pull-request-handler.ts` documents
- * (FEA-2732) that a `githubId`-keyed update throwing "record to update not
- * found" is what rolls the whole webhook transaction back; that rollback is the
- * repair path for a desktop-synced row whose `githubId` was never stamped.
- * Converting any of these ten sites to `updateMany` would commit the Artifact
- * status change while silently skipping its PullRequestDetail half, leaving a
- * half-applied projection that no retry repairs.
- */
-
 const PR_ARTIFACT_ID = "77777777-7777-4777-8777-777777777777";
 const GITHUB_PR_ID = 6319;
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 
 const NARROWING_METHODS = new Set(["create", "update", "upsert"]);
 
-/** Every action whose branch drives an Artifact + PullRequestDetail write pair. */
 const PAIRED_ACTIONS = [
   "opened",
   "edited",
@@ -60,14 +36,6 @@ describe("applyPullRequestAction discarded writes", () => {
 
       const detailUpdate = tx.only("pullRequestDetail", "update");
       expect(detailUpdate.where).toEqual({ githubId: String(GITHUB_PR_ID) });
-      // ISS-8243: this expectation CHANGED, and the BEHAVIOR changed with it. It
-      // read `{ number: 4242 }` — a mapped column standing in for "the payload
-      // reached the write". The webhook lane no longer writes `number` on UPDATE:
-      // with the column present the ISS-6421 atom-barrier cases blocked until
-      // their concurrent FK writers timed out, and they pass without it. Why the
-      // lock behaves that way is still contested — see ISS-8243. `title` is the
-      // same fixture's payload through the same builder, so the parity contract
-      // this test owns is unchanged; only the column carrying it moved.
       expect(detailUpdate.data).toMatchObject({ title: "ISS-6319 fixture" });
       expect(detailUpdate.data).not.toHaveProperty("number");
     }
@@ -84,7 +52,6 @@ describe("applyPullRequestAction discarded writes", () => {
         applyPullRequestAction(tx.client, prEvent(action), existingPr())
       ).rejects.toMatchObject({ code: "P2025" });
 
-      // The throw aborts the slice, so the dependent detail write never runs.
       expect(tx.calls("pullRequestDetail", "update")).toHaveLength(0);
     }
   );
@@ -110,8 +77,6 @@ describe("applyPullRequestAction discarded writes", () => {
       await applyPullRequestAction(tx.client, prEvent(action), existingPr());
 
       expect(tx.only("artifact", "update").select).toEqual({ id: true });
-      // PullRequestDetail is keyed on `id`, NOT `artifactId` — it is the one
-      // `*Detail` table that is not class-table-inheritance keyed.
       expect(tx.only("pullRequestDetail", "update").select).toEqual({
         id: true,
       });
@@ -141,10 +106,6 @@ describe("applyPullRequestAction discarded writes", () => {
       existingPr()
     );
 
-    // Deliberate on `main`: the headSha write reads `.count` to decide whether
-    // to invalidate status checks, so a missing row genuinely is acceptable. It
-    // stays a batch write and must not be "narrowed" into a throwing update.
-    // (`stampBranchFirstPush` issues the second, unrelated `updateMany`.)
     const headShaWrites = tx
       .calls("branchDetail", "updateMany")
       .filter((call) => hasKey(call.data, "headSha"));
@@ -166,12 +127,6 @@ type RecordingTxOptions = {
   reject?: { model: string; method: string; code?: string };
 };
 
-/**
- * A delegate-shaped recorder. Reads resolve to the "row absent" answer so the
- * production path takes its create branch, and every write records the exact
- * argument object the caller handed Prisma — which is the only thing this
- * ticket changes.
- */
 function createRecordingTx(options: RecordingTxOptions = {}) {
   const recorded: RecordedCall[] = [];
   const client = new Proxy(
@@ -203,7 +158,6 @@ function createRecordingTx(options: RecordingTxOptions = {}) {
     recorded.filter((call) => call.model === model && call.method === method);
 
   return {
-    // Single cast at the fake/production seam; the Proxy answers every delegate.
     client: client as Parameters<typeof applyPullRequestAction>[0],
     all: () => recorded,
     calls,
@@ -248,10 +202,6 @@ function resolveDelegateCall(
   return Promise.resolve({ id: PR_ARTIFACT_ID });
 }
 
-/**
- * The blanket contract, so a write added to this path later cannot quietly
- * reintroduce `RETURNING *` while the per-site assertions above stay green.
- */
 function wideWrites(tx: { all: () => RecordedCall[] }): string[] {
   return tx
     .all()

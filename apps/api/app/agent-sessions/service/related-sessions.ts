@@ -13,6 +13,10 @@ import {
   strongestContributionsBySession,
 } from "./evidence-provenance";
 import {
+  expandToLogicalSessionCopyIds,
+  foldRowsToLogicalSessions,
+} from "./logical-session-fold";
+import {
   readLatestRelatedSessionContributionsForTargets,
   readSessionProvenanceEvidence,
   type SessionProvenanceContribution,
@@ -21,46 +25,33 @@ import {
 } from "./provenance-eligibility";
 import { projectDisplayedSessionStatus } from "./session-status-projection";
 
-/**
- * ISS-7234 / ISS-7235 — the Related Sessions read: sessions that wrote,
- * revised, or commented on an artifact, newest contribution first.
- *
- * Eligibility comes from the shared provenance classifier in
- * `provenance-eligibility`, batched across the page's target artifacts. The
- * session projection stays org-scoped and intentionally narrow: it hydrates only
- * the display fields this cross-artifact read returns.
- *
- * ISS-7235 changed what this returns. It used to hand back raw
- * `AgentSessionListItem` rows in `SESSION_DEFAULT_ORDER_BY` — the session's own
- * recency. That is a different fact from the one the field states: a session
- * that opened months ago and last ran an hour ago would have sorted above one
- * that revised THIS artifact this morning, and the field would have presented
- * that as the newest contribution. So the read now returns the dated,
- * contribution-ordered rows the field renders, and the projection is used for
- * the per-session display fields only, joined back onto the contribution order.
- */
 export async function listRelatedSessions(
   organizationId: string,
   artifactId: string,
   limit: number = RELATED_SESSIONS_DISPLAY_CAP
 ): Promise<RelatedSessionsResult> {
-  // ISS-12552 (PRD-800 "Rollout"): the organization's answer.
   const evidence = (await isAttributionEvidenceEnabledForOrganization(
     organizationId
   ))
     ? strongestContributionsBySession(
-        await readEvidenceProvenanceContributions({
+        await foldRowsToLogicalSessions(
           organizationId,
-          artifactIds: [artifactId],
-          kinds: RELATED_SESSION_ELIGIBLE_KINDS,
-        }),
+          await readEvidenceProvenanceContributions({
+            organizationId,
+            artifactIds: [artifactId],
+            kinds: RELATED_SESSION_ELIGIBLE_KINDS,
+          })
+        ),
         RELATED_SESSION_ELIGIBLE_KINDS
       )
-    : await readSessionProvenanceEvidence({
+    : await foldRowsToLogicalSessions(
         organizationId,
-        artifactId,
-        kinds: RELATED_SESSION_ELIGIBLE_KINDS,
-      });
+        await readSessionProvenanceEvidence({
+          organizationId,
+          artifactId,
+          kinds: RELATED_SESSION_ELIGIBLE_KINDS,
+        })
+      );
   const contributions = selectLatestEligibleContributions(
     evidence,
     RELATED_SESSION_ELIGIBLE_KINDS
@@ -77,13 +68,6 @@ export async function listRelatedSessions(
   return buildRelatedSessionsResult(contributions.length, shown, sessionById);
 }
 
-/**
- * Page-shaped Related Sessions read for a bounded set of artifacts.
- *
- * Every artifact id passed here is assumed to have already passed the route's
- * org/type gate. The service still org-scopes both the provenance and session
- * projection reads so the result cannot be assembled from cross-tenant edges.
- */
 export async function listRelatedSessionsForArtifacts(
   organizationId: string,
   artifactIds: readonly string[],
@@ -100,12 +84,16 @@ export async function listRelatedSessionsForArtifacts(
   const filter = {
     ...(options?.sessionArtifactIds === undefined
       ? {}
-      : { sessionArtifactIds: options.sessionArtifactIds }),
+      : {
+          sessionArtifactIds: await expandToLogicalSessionCopyIds(
+            organizationId,
+            options.sessionArtifactIds
+          ),
+        }),
     ...(options?.sessionSearch === undefined
       ? {}
       : { sessionSearch: options.sessionSearch }),
   };
-  // ISS-12552 (PRD-800 "Rollout"): the organization's answer.
   const page = (await isAttributionEvidenceEnabledForOrganization(
     organizationId
   ))
@@ -158,6 +146,7 @@ const relatedSessionSummarySelect = {
   awaitingInputSince: true,
   sessionEndedAt: true,
   lastActivityAt: true,
+  mergedLastActivityAt: true,
   sessionStartedAt: true,
   endsWithError: true,
   artifact: {
@@ -165,7 +154,6 @@ const relatedSessionSummarySelect = {
       slug: true,
       name: true,
       status: true,
-      // ISS-12251 D-1: a session's Owner is its artifact's assignee.
       assignee: {
         select: {
           id: true,
@@ -192,10 +180,6 @@ function buildRelatedSessionsResult(
 
   for (const contribution of shown) {
     const session = sessionById.get(contribution.sessionArtifactId);
-    // A contribution whose session the org-scoped projection did not return is
-    // DROPPED, not rendered from the edge alone. The projection is the second
-    // org check on this path; emitting a bare id past it would turn a filtered
-    // row into a visible one.
     if (session === undefined) {
       dropped++;
       continue;
@@ -208,7 +192,7 @@ function buildRelatedSessionsResult(
         status: session.artifact.status,
         awaitingInputSince: session.awaitingInputSince,
         sessionEndedAt: session.sessionEndedAt,
-        lastActivityAt: session.lastActivityAt,
+        lastActivityAt: session.mergedLastActivityAt ?? session.lastActivityAt,
         sessionStartedAt: session.sessionStartedAt,
         endsWithError: session.endsWithError,
       }),
@@ -225,13 +209,6 @@ function buildRelatedSessionsResult(
     });
   }
 
-  // `total` must describe sessions the reader could REACH, not edges we read.
-  // Subtracting the drops is what keeps it that way: a row discarded inside the
-  // cap would otherwise leave `total > items.length` for a reason the cap did
-  // not cause, and the field renders that difference as "+N more" — an offer to
-  // reveal sessions that are not there. Drops BEYOND the cap are unknowable
-  // without fetching them, so `total` stays an upper bound there, never an
-  // overstatement caused by something we already observed.
   return { items, total: total - dropped };
 }
 
@@ -270,7 +247,6 @@ function groupContributionsByArtifact(
   return grouped;
 }
 
-/** Narrows a Related Sessions read to some sessions, or to a search. */
 export type RelatedSessionFilter = {
   sessionArtifactIds?: readonly string[];
   sessionSearch?: string;

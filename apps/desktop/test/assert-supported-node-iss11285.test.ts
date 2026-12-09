@@ -1,8 +1,3 @@
-/**
- * ISS-11285: the module's own CLI block, which runs the preflight on import
- * when `process.argv[1]` names this script. Each case re-imports the module
- * with `argv[1]` pointed at it so the top-level guard runs in-process.
- */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

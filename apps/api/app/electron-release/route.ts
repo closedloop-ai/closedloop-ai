@@ -7,10 +7,6 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/**
- * GET /electron-release
- * Returns the latest Electron app release info: .dmg download URL, version tag, and release notes.
- */
 export const GET = withAnyAuth<ElectronReleaseInfo, "/electron-release">(
   async () => {
     try {

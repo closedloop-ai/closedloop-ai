@@ -9,19 +9,17 @@ describe("PRD-721 AC-RM-02 Storybook 3.4.0 history", () => {
   it("preserves merged history and records the merged-tree footprint", async () => {
     await composeStory(VersionHistory, meta).run();
 
-    // Located by text, not by position: every later release goes on top, so
-    // a fixed index would break on the next version bump.
     const releaseHeadings = screen.getAllByRole("heading", { level: 2 });
     const headingTexts = releaseHeadings.map((heading) => heading.textContent);
-    const merged = headingTexts.indexOf("v6.0.0");
+    const merged = headingTexts.indexOf("v3.10.0");
     expect(headingTexts.slice(merged, merged + 8)).toEqual([
-      "v6.0.0",
-      "v5.0.0",
-      "v4.1.0",
-      "v4.0.3",
-      "v4.0.2",
-      "v4.0.1",
-      "v4.0.0",
+      "v3.10.0",
+      "v3.9.0",
+      "v3.8.0",
+      "v3.7.0",
+      "v3.6.0",
+      "v3.5.0",
+      "v3.4.8",
       "v3.4.7",
     ]);
     const gridviewRelease = releaseHeadings[merged]?.closest("section");
@@ -40,7 +38,7 @@ describe("PRD-721 AC-RM-02 Storybook 3.4.0 history", () => {
       })
     ).toBeVisible();
     const prd725Release =
-      releaseHeadings[headingTexts.indexOf("v4.0.1")]?.closest("section");
+      releaseHeadings[headingTexts.indexOf("v3.5.0")]?.closest("section");
     expect(prd725Release).not.toBeNull();
     if (!prd725Release) {
       throw new Error("PRD-725 Storybook release section was not rendered");
@@ -66,7 +64,7 @@ describe("PRD-721 AC-RM-02 Storybook 3.4.0 history", () => {
     ).toBeVisible();
     expect(prd725Release).toHaveTextContent("Manual Ordering");
     expect(
-      releaseHeadings[headingTexts.indexOf("v4.1.0")]?.closest("section")
+      releaseHeadings[headingTexts.indexOf("v3.8.0")]?.closest("section")
     ).toHaveTextContent("pointer, cursor and hover contract");
 
     const mainRelease = releaseHeadings[start]?.closest("section");

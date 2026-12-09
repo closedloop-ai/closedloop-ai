@@ -1,17 +1,3 @@
-/**
- * @file transcript-sync-executor-size-cap.test.ts
- * @description The transcript executor's FILE-SIZE policy, end to end: the
- * oversize dead-letter (and its retryable unacked-skip path), the FEA-3489
- * `bypassSizeCap` override and resume-in-progress drain, the shared
- * dead-letter reason prefix the force-revive matches on, and the FEA-3583
- * raised cap plus its runaway backstop.
- *
- * #4150: split out of `transcript-sync-executor.test.ts` so the size-cap
- * policy has one owner and that suite
- * finishes below its pinned base instead of growing with the ISS-4647
- * source-recovery cluster. Shares the executor fakes with its siblings via
- * `./helpers/transcript-sync-executor-fixtures.js`.
- */
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
@@ -42,20 +28,14 @@ test("an oversize file is dead-lettered before any read or upload", async () => 
     client,
     getComputeTargetId: () => "ct-1",
     now: () => NOW,
-    // Report an oversize file without allocating it. The expensive newline scan
-    // and full-window checksum MUST NOT run — they'd throw here if reached.
     statFile: () => Promise.resolve({ size: oversize, mtimeMs: 1000 }),
     prepareUploadWindow: () => {
       throw new Error("must not prepare upload window for an oversize file");
-    },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan an oversize file");
     },
   });
 
   const result = await executor.syncFile(fingerprint());
   assert.deepEqual(result, { kind: "skipped", reason: "file too large" });
-  // Claimed the row, then dead-lettered it — no plan, no bytes uploaded.
   assert.equal(store.uploadingMarks.length, 1);
   assert.equal(store.dead.length, 1);
   assert.equal(store.dead[0].id, "sess-1");
@@ -70,8 +50,6 @@ test("an oversize file is dead-lettered before any read or upload", async () => 
   assert.equal(client.puts.length, 0);
   assert.equal(client.parts.length, 0);
   assert.equal(store.idled.length, 0);
-  // FEA-3476: the terminal skip is mirrored to the cloud so the read path can
-  // derive `failedPermanent` — identity + reason only, no bytes/checksums.
   assert.equal(client.skipRequests.length, 1);
   assert.deepEqual(client.skipRequests[0], {
     computeTargetId: "ct-1",
@@ -99,15 +77,9 @@ test("ISS-4621: an oversize file stays retryable when the cloud skip is NOT ackn
     prepareUploadWindow: () => {
       throw new Error("must not prepare upload window for an oversize file");
     },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan an oversize file");
-    },
   });
 
   const result = await executor.syncFile(fingerprint());
-  // NOT dead: an unchanged oversized file never re-observes a dead row, so a
-  // lost skip POST would strand the cloud on `syncing`. The row backs off and
-  // the whole cap transition (skip, then dead) re-runs on the next drain.
   assert.deepEqual(result, { kind: "skipped", reason: "file too large" });
   assert.equal(store.dead.length, 0);
   assert.equal(store.failures.length, 1);
@@ -122,8 +94,6 @@ test("ISS-4695: an oversize file the cloud already holds (status uploaded) settl
     { mode: "noop", syncedByteOffset: 0, storedEtag: null },
     0
   );
-  // The server refused to mask a verified archive with a late skip and answered
-  // `uploaded` — the cloud STILL holds readable bytes for this file.
   client.skip = (request: unknown) => {
     client.skipRequests.push(request);
     return Promise.resolve({
@@ -142,27 +112,16 @@ test("ISS-4695: an oversize file the cloud already holds (status uploaded) settl
     prepareUploadWindow: () => {
       throw new Error("must not prepare upload window for an oversize file");
     },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan an oversize file");
-    },
   });
 
   const result = await executor.syncFile(fingerprint());
 
-  // The skip WAS emitted, but the row must NOT be dead-lettered — the cloud
-  // truth is that the file is uploaded, so marking it `dead` would project
-  // `failedPermanent` for a synced transcript (the ISS-4695 lie). Settle
-  // readable — and, per ISS-4815, through the DURABLE cloud-uploaded terminal
-  // rather than a bare `idle` the stranded-blob recovery would re-arm on the
-  // next launch.
   assert.deepEqual(result, { kind: "skipped", reason: "file too large" });
   assert.equal(client.skipRequests.length, 1);
   assert.equal(store.dead.length, 0);
   assert.deepEqual(store.cloudUploaded, ["sess-1:main"]);
   assert.deepEqual(store.idled, []);
   assert.equal(store.failures.length, 0);
-  // Non-permanent: no `permanent: true` flag, so the force-archive path does not
-  // surface a terminal dead end for a file the cloud actually holds.
   assert.equal((result as { permanent?: boolean }).permanent, undefined);
 });
 
@@ -172,8 +131,6 @@ test("ISS-4695: an oversize file the cloud recorded as skipped IS dead-lettered 
     { mode: "noop", syncedByteOffset: 0, storedEtag: null },
     0
   );
-  // Server RECORDED the terminal skip -> the cloud agrees the file is
-  // permanently absent, so the local row goes `dead` as before.
   client.skip = (request: unknown) => {
     client.skipRequests.push(request);
     return Promise.resolve({
@@ -192,9 +149,6 @@ test("ISS-4695: an oversize file the cloud recorded as skipped IS dead-lettered 
     prepareUploadWindow: () => {
       throw new Error("must not prepare upload window for an oversize file");
     },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan an oversize file");
-    },
   });
 
   const result = await executor.syncFile(fingerprint());
@@ -211,9 +165,6 @@ test("ISS-4695: an unknown skip status (version-skewed server) leaves the row re
     { mode: "noop", syncedByteOffset: 0, storedEtag: null },
     0
   );
-  // A newer/older server answered a non-terminal status the desktop did not
-  // expect for a skip (`pending`). That is NOT a permanent skip signal, so the
-  // row must stay on the retry ladder rather than dead-letter on ambiguity.
   client.skip = (request: unknown) => {
     client.skipRequests.push(request);
     return Promise.resolve({
@@ -232,16 +183,11 @@ test("ISS-4695: an unknown skip status (version-skewed server) leaves the row re
     prepareUploadWindow: () => {
       throw new Error("must not prepare upload window for an oversize file");
     },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan an oversize file");
-    },
   });
 
   const result = await executor.syncFile(fingerprint());
   assert.deepEqual(result, { kind: "skipped", reason: "file too large" });
   assert.equal(client.skipRequests.length, 1);
-  // Neither dead nor idled: recorded as a retryable failure so the transition
-  // re-runs on the next drain instead of committing to a permanent state.
   assert.equal(store.dead.length, 0);
   assert.equal(store.idled.length, 0);
   assert.equal(store.failures.length, 1);
@@ -261,33 +207,25 @@ test("FEA-3489: bypassSizeCap uploads an oversize file instead of dead-lettering
     },
     500
   );
-  // A file that WOULD trip the automatic size-cap dead-letter above.
   const oversizeBytes = Buffer.alloc(500, 1);
   const executor = createTranscriptSyncExecutor({
     store,
     client,
     getComputeTargetId: () => "ct-1",
     now: () => NOW,
-    // Report the file's size as over the cap, but serve only 500 bytes for the
-    // window (the cap gate keys off `statFile`, not the streamed length).
     statFile: () =>
       Promise.resolve({
         size: TRANSCRIPT_SYNC_MAX_FILE_BYTES + 1,
         mtimeMs: 1000,
       }),
     prepareUploadWindow: () => Promise.resolve(fakeUploadWindow(oversizeBytes)),
-    findNewlineBoundary: (_path: string, maxOffset: number) =>
-      Promise.resolve(maxOffset),
   });
 
-  // The user-initiated override waives the file-size gate for THIS call.
   const result = await executor.syncFile(fingerprint(), {
     bypassSizeCap: true,
   });
 
   assert.deepEqual(result, { kind: "uploaded", caughtUp: true });
-  // The oversize backstop did NOT fire: the row was not dead-lettered and no
-  // terminal skip was emitted — the bytes uploaded through the normal lane.
   assert.equal(store.dead.length, 0);
   assert.equal(client.skipRequests.length, 0);
   assert.equal(client.puts.length, 1);
@@ -313,12 +251,8 @@ test("FEA-3489: without bypassSizeCap an oversize file still dead-letters (defau
     prepareUploadWindow: () => {
       throw new Error("must not prepare upload window without bypass");
     },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan without bypass");
-    },
   });
 
-  // Same file, but no override (and an explicit `false`): the cap backstop wins.
   const result = await executor.syncFile(fingerprint(), {
     bypassSizeCap: false,
   });
@@ -351,13 +285,8 @@ test("FEA-3489: an oversize RESUME IN PROGRESS (syncedByteOffset > 0) is finishe
         mtimeMs: 1000,
       }),
     prepareUploadWindow: () => Promise.resolve(fakeUploadWindow(bytes)),
-    findNewlineBoundary: (_path: string, maxOffset: number) =>
-      Promise.resolve(maxOffset),
   });
 
-  // NO bypass option — this is the ordinary drain. Because a prior forced window
-  // already committed bytes to the cloud (syncedByteOffset > 0), the cap must be
-  // waived so the resume completes instead of stranding the partial upload.
   const result = await executor.syncFile(
     fingerprint({ syncedByteOffset: 200, syncedSha256: "prefix-sha" })
   );
@@ -388,9 +317,6 @@ test("FEA-3489: the oversize dead-letter reason carries the shared cap prefix so
     prepareUploadWindow: () => {
       throw new Error("must not prepare upload window for an oversize file");
     },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan an oversize file");
-    },
   });
 
   await executor.syncFile(fingerprint());
@@ -401,13 +327,8 @@ test("FEA-3489: the oversize dead-letter reason carries the shared cap prefix so
 });
 
 test("FEA-3583: a large main transcript (over the old 25 MiB cap) is synced, not dropped", async () => {
-  // Regression for the large-session symptom: the main `<sessionId>.jsonl` of a
-  // long session is tens of MB and used to be dead-lettered (`too_large`) while
-  // its small subagent sidechains synced — leaving the session detail with
-  // subagent transcripts but no primary trace. With the raised cap the main file
-  // now streams through plan -> upload -> complete like any other file.
   const OLD_CAP = 25 * 1024 * 1024;
-  const largeMainSize = OLD_CAP * 4; // ~100 MiB main transcript
+  const largeMainSize = OLD_CAP * 4;
   assert.ok(
     largeMainSize < TRANSCRIPT_SYNC_MAX_FILE_BYTES,
     "a realistic large main transcript must be under the pathological backstop"
@@ -431,8 +352,6 @@ test("FEA-3583: a large main transcript (over the old 25 MiB cap) is synced, not
     client,
     getComputeTargetId: () => "ct-1",
     now: () => NOW,
-    // Report a large main transcript without allocating ~100 MiB: the streamed
-    // upload/checksum/newline deps ignore the reported size and stream empty.
     statFile: () => Promise.resolve({ size: largeMainSize, mtimeMs: 1000 }),
     prepareUploadWindow: (_path: string, rawEndOffset: number) =>
       Promise.resolve({
@@ -445,24 +364,18 @@ test("FEA-3583: a large main transcript (over the old 25 MiB cap) is synced, not
         openRangeStream: () => Readable.from([]),
         dispose: () => Promise.resolve(),
       }),
-    findNewlineBoundary: (_path: string, maxOffset: number) =>
-      Promise.resolve(maxOffset),
   });
 
   const result = await executor.syncFile(fingerprint());
-  // Uploaded, not skipped/dead-lettered.
   assert.equal(result.kind, "uploaded");
   assert.equal(store.dead.length, 0);
   assert.equal(client.skipRequests.length, 0);
-  // It really went through the sync plan + multipart upload + complete path.
   assert.equal(client.planRequests.length, 1);
   assert.equal(client.parts.length, 1);
   assert.equal(client.completeRequests.length, 1);
 });
 
 test("FEA-3583: a pathological runaway file above the backstop is still dead-lettered", async () => {
-  // The cap is retained as a backstop only. A file beyond any realistic session
-  // still terminally skips before any read/upload.
   const store = recordingStore();
   const client = recordingClient(
     { mode: "noop", syncedByteOffset: 0, storedEtag: null },
@@ -480,9 +393,6 @@ test("FEA-3583: a pathological runaway file above the backstop is still dead-let
       }),
     prepareUploadWindow: () => {
       throw new Error("must not prepare a pathological file");
-    },
-    findNewlineBoundary: () => {
-      throw new Error("must not scan a pathological file");
     },
   });
 

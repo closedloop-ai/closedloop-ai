@@ -1,4 +1,3 @@
-/** Minimal MDX input for the real Fumadocs loader in docs-routing.test.ts. */
 export const docs = {
   toFumadocsSource: () => ({
     files: [

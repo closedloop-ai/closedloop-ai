@@ -1,15 +1,3 @@
-/**
- * @file local-invocation-read-ancestry.test.ts
- * @description ISS-10714: the DESKTOP-LOCAL read publishes the reconstructed
- * call chain, so LocalElectron does not drop the depth the cloud read carries
- * for the same record (whitlockk review).
- *
- * The prisma double answers the reader's three statements by SQL shape, which is
- * what lets a page assert the EDGE query actually ran and what it was scoped to
- * — a double that returned the same rows whatever it was asked would prove
- * nothing about the session scoping below.
- */
-
 import assert from "node:assert/strict";
 import {
   AgentComponentInvocationAnchorKind,
@@ -100,9 +88,6 @@ async function readRows(rows: ReturnType<typeof localRow>[], edges: Edge[]) {
 }
 
 test("desktop local read publishes the off-page ancestor chain and its depth", async () => {
-  // Only the leaf is on the page; `mid` and `root` are two hops away and live in
-  // the session's edge set, which is exactly the case a component-scoped read
-  // cannot answer from the page alone.
   const { items, edgeQueries } = await readRows(
     [localRow("row-leaf", "leaf", "mid")],
     [
@@ -133,8 +118,6 @@ test("desktop local read publishes the off-page ancestor chain and its depth", a
 });
 
 test("desktop local read keeps two sessions apart when they reuse one invocation id", async () => {
-  // `shared` exists in both sessions with DIFFERENT parents. A session-agnostic
-  // edge index resolves one session's chain through the other's row.
   const { items } = await readRows(
     [
       localRow("row-a", "shared", "one-root", KIND, "session-1"),
@@ -174,8 +157,6 @@ test("desktop local read keeps two sessions apart when they reuse one invocation
 });
 
 test("desktop local read omits ancestry for a kind no parent linker runs for", async () => {
-  // The edge row EXISTS, so a walk would have resolved. The refusal has to come
-  // from the kind: a `0` depth on a skill row is a confident false root.
   const { items, edgeQueries } = await readRows(
     [
       localRow(

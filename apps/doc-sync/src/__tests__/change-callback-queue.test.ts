@@ -1,7 +1,9 @@
 import { log } from "@repo/observability/log";
 import {
+  DOC_SYNC_CALLBACK_MAX_EDITORS,
   type DocSyncChangeCallback,
   DocSyncChangeSource,
+  DocSyncMentionKind,
 } from "@repo/realtime-contract/doc-sync-internal";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -41,7 +43,6 @@ type Call = {
   settle: (result: ChangeCallbackSendResult) => void;
 };
 
-/** A `send` whose every call waits until the test settles it. */
 function heldSend() {
   const calls: Call[] = [];
   const send = vi.fn(
@@ -75,7 +76,6 @@ describe("createChangeCallbackQueue", () => {
     for (let index = 0; index < CHANGE_CALLBACK_CONCURRENCY; index++) {
       queue.enqueue(callback(`busy-${index}`));
     }
-    // Every send slot is taken, so these two wait and merge.
     queue.enqueue(
       callback("later", {
         sources: [DocSyncChangeSource.Clear],
@@ -323,3 +323,157 @@ describe("createChangeCallbackQueue", () => {
     expect(flushed).toBe(true);
   });
 });
+
+it("remaps and preserves mention actors when pending callbacks merge", async () => {
+  const { send, calls } = heldSend();
+  const queue = createChangeCallbackQueue({ send });
+  for (let index = 0; index < CHANGE_CALLBACK_CONCURRENCY; index++) {
+    queue.enqueue(callback(`busy-${index}`));
+  }
+  queue.enqueue(
+    callback("merged", {
+      editorUserIds: ["actor-a"],
+      mentions: [
+        { kind: DocSyncMentionKind.User, id: "recipient-a", actorIndex: 0 },
+      ],
+    })
+  );
+  queue.enqueue(
+    callback("merged", {
+      editorUserIds: ["actor-b"],
+      mentions: [
+        { kind: DocSyncMentionKind.User, id: "recipient-a" },
+        { kind: DocSyncMentionKind.User, id: "recipient-b", actorIndex: 0 },
+      ],
+    })
+  );
+  calls[0]?.settle(OK);
+  await vi.runAllTimersAsync();
+  const merged = calls.find(
+    (call) => call.callback.documentName === "merged"
+  )?.callback;
+  expect(merged).toMatchObject({
+    editorUserIds: ["actor-a", "actor-b"],
+    mentions: [
+      { kind: DocSyncMentionKind.User, id: "recipient-a", actorIndex: 0 },
+      { kind: DocSyncMentionKind.User, id: "recipient-b", actorIndex: 1 },
+    ],
+  });
+  for (const call of calls) {
+    call.settle(OK);
+  }
+  await queue.flush(Date.now() + 1000);
+});
+
+describe("createChangeCallbackQueue edges", () => {
+  it("merges what came during a retry's send into the successor that follows it", async () => {
+    const { send, calls } = heldSend();
+    vi.spyOn(log, "error").mockImplementation(() => undefined);
+    const queue = createChangeCallbackQueue({
+      send,
+      retryDelaysMs: RETRY_DELAYS_MS,
+    });
+    queue.enqueue(callback("doc", { editorUserIds: ["user-a"] }));
+    calls[0]?.settle(REFUSED);
+    await vi.advanceTimersByTimeAsync(0);
+    queue.enqueue(callback("doc", { editorUserIds: ["user-b"] }));
+    await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]);
+    expect(send).toHaveBeenCalledTimes(2);
+
+    queue.enqueue(callback("doc", { editorUserIds: ["user-c"] }));
+    calls[1]?.settle(OK);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(calls[2]?.callback.editorUserIds).toEqual(["user-b", "user-c"]);
+  });
+
+  it("keeps the earliest first change and the latest last change when callbacks merge out of order", async () => {
+    const merged = await mergedCallback(
+      callback("doc", {
+        firstChangedAt: "2026-10-22T10:00:05.000Z",
+        lastChangedAt: "2026-10-22T10:00:09.000Z",
+      }),
+      callback("doc", {
+        firstChangedAt: "2026-10-22T10:00:01.000Z",
+        lastChangedAt: "2026-10-22T10:00:02.000Z",
+      })
+    );
+
+    expect(merged).toMatchObject({
+      firstChangedAt: "2026-10-22T10:00:01.000Z",
+      lastChangedAt: "2026-10-22T10:00:09.000Z",
+    });
+  });
+
+  it("drops a mention's actor when no merged callback names one, and when the actor is cut from the editor list", async () => {
+    const olderEditors = Array.from(
+      { length: DOC_SYNC_CALLBACK_MAX_EDITORS },
+      (_, index) => `editor-${index}`
+    );
+
+    const merged = await mergedCallback(
+      callback("doc", { editorUserIds: olderEditors }),
+      callback("doc", {
+        editorUserIds: ["late-editor"],
+        mentions: [
+          { kind: DocSyncMentionKind.User, id: "cut", actorIndex: 0 },
+          { kind: DocSyncMentionKind.User, id: "bad-index", actorIndex: 7 },
+          { kind: DocSyncMentionKind.User, id: "none" },
+        ],
+      })
+    );
+
+    expect(merged.editorUserIds).toEqual(olderEditors);
+    expect(merged.mentions).toEqual([
+      { kind: DocSyncMentionKind.User, id: "cut" },
+      { kind: DocSyncMentionKind.User, id: "bad-index" },
+      { kind: DocSyncMentionKind.User, id: "none" },
+    ]);
+  });
+
+  it("logs a send that throws by its error code, with no http status", async () => {
+    const error = vi.spyOn(log, "error").mockImplementation(() => undefined);
+    const thrown = Object.assign(new Error("socket hang up"), {
+      code: "ECONNRESET",
+    });
+    const send = vi.fn(() => Promise.reject(thrown));
+    const queue = createChangeCallbackQueue({ send, retryDelaysMs: [] });
+
+    queue.enqueue(callback("doc"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(error).toHaveBeenCalledWith(expect.any(String), {
+      event: DOC_SYNC_CHANGE_CALLBACK_FAILED_EVENT,
+      documentName: "doc",
+      attempts: 1,
+      code: "ECONNRESET",
+    });
+  });
+});
+
+async function mergedCallback(
+  older: DocSyncChangeCallback,
+  newer: DocSyncChangeCallback
+): Promise<DocSyncChangeCallback> {
+  const { send, calls } = heldSend();
+  const queue = createChangeCallbackQueue({ send });
+  for (let index = 0; index < CHANGE_CALLBACK_CONCURRENCY; index++) {
+    queue.enqueue(callback(`busy-${index}`));
+  }
+  queue.enqueue(older);
+  queue.enqueue(newer);
+  calls[0]?.settle(OK);
+  await vi.advanceTimersByTimeAsync(0);
+  const sent = calls.find(
+    (call) => call.callback.documentName === older.documentName
+  );
+  for (const call of calls) {
+    call.settle(OK);
+  }
+  await queue.flush(1000);
+  if (sent === undefined) {
+    throw new Error("merged callback was never sent");
+  }
+  return sent.callback;
+}

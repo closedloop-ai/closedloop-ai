@@ -8,9 +8,6 @@ import { parseDesktopAuthorizeParams } from "../desktop-authorize-params";
 
 const LOOPBACK = "http://127.0.0.1:49152/cb";
 
-// A realistic multi-line SPKI PEM: header/footer spaces + inter-line newlines.
-// The desktop transmits it base64url-encoded (see encodeDesktopGatewayPublicKey);
-// the parser decodes it back to this exact PEM.
 const SAMPLE_PUBLIC_KEY_PEM =
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAabc123+/def==\n-----END PUBLIC KEY-----";
 
@@ -77,9 +74,6 @@ describe("parseDesktopAuthorizeParams", () => {
   );
 
   it("decodes the base64url device key back to its spaces-and-newlines PEM", () => {
-    // Regression: a raw multi-line PEM in the query param is corrupted by the
-    // signed-out sign-in redirect (newlines stripped, spaces mangled), so the
-    // key is base64url-encoded on the wire and must decode back byte-for-byte.
     const result = parseDesktopAuthorizeParams(validParams());
 
     expect(result.ok).toBe(true);
@@ -123,8 +117,6 @@ describe("parseDesktopAuthorizeParams", () => {
   });
 
   it("preserves an opaque state value byte-for-byte (no trimming)", () => {
-    // OAuth state must round-trip to the desktop verbatim; a padded value like
-    // `state=%20abc%20` must not be silently trimmed to `abc`.
     const result = parseDesktopAuthorizeParams(validParams({ state: " abc " }));
 
     expect(result.ok).toBe(true);

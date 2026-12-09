@@ -19,16 +19,6 @@ import {
 } from "@/lib/route-utils";
 import { vibeInventoryService } from "./service";
 
-/**
- * ISS-12216 (PRD-783 FR9): read-only. With `branch`, whether that vibe
- * branch's schema still exists, which decides whether a branch deletion was a
- * discard (release the pins) or an engineering merge (keep them). Without it,
- * every vibe, prototype and functional-prototype environment the
- * registry knows (ISS-12414), for the weekly inventory. GitHub
- * OIDC like the sibling routes, with its own audience pinned to
- * `prototype-pin-alias.yml` on main.
- */
-
 const inventoryQueryValidator = z
   .object({
     branch: repoBranchSchema

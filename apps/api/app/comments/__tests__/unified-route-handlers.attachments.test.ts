@@ -1,10 +1,3 @@
-/**
- * PLN-2187 T-2.3 (production wiring): the upload route validates its body,
- * resolves the comment's artifact and starts the upload, answering a spent
- * upload budget with the document attachment routes' 429. The command and the
- * target resolver are mocked; the route, its handler and the service's request
- * adapter are real.
- */
 import {
   AttachmentUploadError,
   AttachmentUploadResponseErrorCode,

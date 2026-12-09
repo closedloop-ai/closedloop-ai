@@ -19,12 +19,6 @@ import { reportDocSyncCallerRefusal } from "./caller-refusal-telemetry";
 import { docSyncChangeService } from "./change-service";
 import { verifyDocSyncCaller } from "./verify-caller";
 
-/**
- * PLN-2200 T-7.8: POST /doc-sync/changes. Not user-authenticated: the caller
- * is verified as the doc-sync task role through STS (Q-001 default A), and
- * the route answers 503 while `DOC_SYNC_CALLBACK_ROLE_ARN` is unset. A valid
- * callback for an existing document is handed to `receive` and answered 202.
- */
 export function createDocSyncChangesHandler({
   verify = verifyDocSyncCaller,
 }: {

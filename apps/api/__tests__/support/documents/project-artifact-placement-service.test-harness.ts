@@ -154,7 +154,6 @@ export function mockArtifactRows(includeSecondParent = false) {
   );
 }
 
-/** Register the shared fixture defaults every placement service case starts from. */
 export function installPlacementHarness() {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -1,12 +1,3 @@
-/**
- * The empty-value contract shared by the grid and its narrow-surface card
- * (ISS-6385). `isEmptyCellValue` is what makes a card drop a field instead of
- * stacking a blank "Model —" line, so it has to recognise the shared sentinel
- * in every shape it ships in — and it recognises nothing else, which is why a
- * surface that invents a second empty affordance has to teach this function
- * about it in the same change.
- */
-
 import {
   buildGridTableCardHeaderFields,
   GridEmptyValue,
@@ -99,15 +90,6 @@ describe("isEmptyCellValue — the sentinel, and only the sentinel", () => {
   });
 });
 
-/**
- * ISS-5532 — a value a card promotes into its HEADER carries its own label.
- *
- * The card has no column header row, so a promoted value arrives anonymous; the
- * Agents card opened `Tool —`. These cover the primitive's half of that: the
- * pairing is a real `dt`/`dd` relationship (announced to assistive tech, WCAG
- * 1.3.1) rather than two adjacent spans, and the builder takes its terms from
- * the columns so a caller cannot restate a label that then drifts.
- */
 describe("GridTableCardHeaderFields — promoted values are named", () => {
   it("pairs each value with its label as dt/dd", () => {
     const { container } = render(
@@ -118,8 +100,6 @@ describe("GridTableCardHeaderFields — promoted values are named", () => {
 
     const term = screen.getByText("Type");
     expect(term.tagName).toBe("DT");
-    // The pairing, not merely the presence of both strings: two adjacent spans
-    // would satisfy a `getByText` pair while announcing nothing.
     expect(term.nextElementSibling?.tagName).toBe("DD");
     expect(term.nextElementSibling).toHaveTextContent("Tool");
     expect(container.querySelector("dl")).not.toBeNull();
@@ -136,18 +116,11 @@ describe("GridTableCardHeaderFields — promoted values are named", () => {
     );
 
     expect(screen.queryByText("LOC / $")).not.toBeInTheDocument();
-    // Positive sibling for that absence: the list did render, and kept the
-    // populated pair, so the miss is the empty field's own rather than an
-    // unrendered component satisfying the query vacuously.
     expect(container.querySelector("dl")).not.toBeNull();
     expect(screen.getByText("Type")).toBeInTheDocument();
   });
 
   it("drops a field with no label, whose value the header could not name", () => {
-    // The one place this DIFFERS from the card body, which tolerates a blank
-    // term. Naming is this component's whole job, so a `<dt></dt>` pair would
-    // ship the anonymous value ISS-5532 exists to remove — and ship it announced
-    // as a term/value pair, which is worse than not pairing it at all.
     const { container } = render(
       <GridTableCardHeaderFields
         fields={[
@@ -159,8 +132,6 @@ describe("GridTableCardHeaderFields — promoted values are named", () => {
 
     expect(screen.queryByText("menu")).not.toBeInTheDocument();
     expect(container.querySelectorAll("dt")).toHaveLength(1);
-    // Positive sibling: the labelled pair beside it did render, so the drop is
-    // the blank term's own and not an unrendered component.
     expect(screen.getByText("Type")).toBeInTheDocument();
   });
 
@@ -198,8 +169,6 @@ describe("buildGridTableCardHeaderFields — terms come from the columns", () =>
   });
 
   it("skips an id the surviving column set no longer carries", () => {
-    // A column the grid dropped must not resurface on the card, which stacks
-    // and therefore never had the width problem that dropped it.
     const fields = buildGridTableCardHeaderFields(
       [{ id: "type", label: "Type" }],
       ["type", "metric"],

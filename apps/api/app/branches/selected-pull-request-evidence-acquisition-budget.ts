@@ -10,7 +10,6 @@ export const SELECTED_PULL_REQUEST_CONTENT_MAX_STARTS = 16;
 export const SELECTED_PULL_REQUEST_ACQUISITION_MAX_ENTRIES = 10_000;
 const CONTENT_CONCURRENCY_RETRY_AFTER_MS = 1000;
 
-/** Stable authenticated principal and GitHub PR resource for one budget. */
 export type SelectedPullRequestAcquisitionKey = {
   organizationId: string;
   userId: string;
@@ -18,7 +17,6 @@ export type SelectedPullRequestAcquisitionKey = {
   pullRequestNumber: number;
 };
 
-/** Precise admission failures that callers can project into a typed response. */
 export const SelectedPullRequestAcquisitionDenialReason = {
   EvidenceBudgetExhausted: "evidence_budget_exhausted",
   EvidenceRetiring: "evidence_retiring",
@@ -72,20 +70,6 @@ type AcquisitionEntry<Evidence> = {
   evidenceFlight?: EvidenceFlight<Evidence>;
 };
 
-/**
- * Best-effort process-local protection for selected-PR evidence and content.
- *
- * Evidence callers sharing a principal and PR join one in-flight provider
- * observation. Subscriber cancellation is local until the final subscriber
- * leaves, at which point the shared provider signal is aborted. Completed
- * evidence is never retained, so this is single-flight coalescing rather than
- * a freshness cache. Fixed-window starts, active content permits, idle expiry,
- * and a hard entry cap bound work and memory on each serverless instance.
- * Under hard memory pressure, the oldest entry with no flight or content
- * permit may be reclaimed before its window expires. That can forget
- * best-effort process-local accounting, but active provider work is never
- * evicted or detached.
- */
 export class SelectedPullRequestEvidenceAcquisitionBudget<Evidence> {
   private readonly contentMaxActive: number;
   private readonly contentMaxStarts: number;
@@ -112,7 +96,6 @@ export class SelectedPullRequestEvidenceAcquisitionBudget<Evidence> {
       options.windowMs ?? SELECTED_PULL_REQUEST_ACQUISITION_WINDOW_MS;
   }
 
-  /** Join or start the key's evidence observation without retaining its result. */
   acquireEvidence(
     key: SelectedPullRequestAcquisitionKey,
     signal: AbortSignal,
@@ -158,7 +141,6 @@ export class SelectedPullRequestEvidenceAcquisitionBudget<Evidence> {
     return this.subscribe(entry, flight, signal);
   }
 
-  /** Acquire one content permit; release is safe to call repeatedly. */
   acquireContent(
     key: SelectedPullRequestAcquisitionKey
   ): SelectedPullRequestContentAdmission {
@@ -313,7 +295,6 @@ export class SelectedPullRequestEvidenceAcquisitionBudget<Evidence> {
     return { admitted: true, value: entry };
   }
 
-  /** Reclaim one settled/released entry without ever disrupting active work. */
   private evictOldestReclaimableIdleEntry(): void {
     for (const [mapKey, entry] of this.entries) {
       if (!entry.evidenceFlight && entry.activeContent === 0) {
@@ -345,7 +326,6 @@ export class SelectedPullRequestEvidenceAcquisitionBudget<Evidence> {
   }
 }
 
-/** Production process-local budget; callers must not treat it as fleet-global. */
 export const selectedPullRequestEvidenceAcquisitionBudget =
   new SelectedPullRequestEvidenceAcquisitionBudget<SelectedPullRequestEvidenceResult>();
 

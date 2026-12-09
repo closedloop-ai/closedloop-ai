@@ -15,12 +15,6 @@ import { DELIVERY_KPI_REGISTRY, DeliveryKpiKey } from "./registry.ts";
 
 const DERIVED_REF_RE = /references derived KPI/;
 
-/**
- * Fetches a public KPI, asserting it is present. Since `DeliveryKpis` is a
- * `Partial<Record<...>>` (internal keys are omitted at runtime), this both
- * type-narrows away `undefined` and fails loudly if a key expected to be public
- * is missing.
- */
 function getKpi(kpis: DeliveryKpis, key: DeliveryKpiKey): DeliveryKpi {
   const found = kpis[key];
   if (found === undefined) {
@@ -31,7 +25,6 @@ function getKpi(kpis: DeliveryKpis, key: DeliveryKpiKey): DeliveryKpi {
 
 describe("computeDeliveryKpis — merge rate (decided denominator)", () => {
   it("merge rate = merged / (merged + closed) as a percent", () => {
-    // 3 merged, 1 closed → 3/4 = 75%. Open PRs must NOT enter the denominator.
     const rows = makeRows({
       prs: [
         makePr({ state: NormalizedPrState.Merged, mergedAt: 100 }),
@@ -60,12 +53,7 @@ describe("computeDeliveryKpis — merge rate (decided denominator)", () => {
 });
 
 describe("computeDeliveryKpis — PR size (median, enriched-only)", () => {
-  // PRD-522 R4.1 mutation-sanity guard: dropping `onlyEnriched` from PrSize would
-  // fold the un-enriched 999-line row into the median (→ 160), so pinning it to 20
-  // fails if the enriched-only filter regresses.
   it("uses the MEDIAN not the mean, over enriched merged PRs only", () => {
-    // enriched line-totals: 10, 20, 300 → median 20 (mean would be 110).
-    // The un-enriched 999-line row must be excluded.
     const rows = makeRows({
       prs: [
         makePr({ additions: 10, deletions: 0, enriched: true }),
@@ -90,12 +78,7 @@ describe("computeDeliveryKpis — PR size (median, enriched-only)", () => {
 });
 
 describe("computeDeliveryKpis — merged volume (sum gross lines)", () => {
-  // ISS-8184 ruling 4: this base sums raw lines rather than thousands-at-1dp,
-  // so every expectation here is the raw line sum. The compensating `scale` on
-  // `MergedLocPerDollar` went with the old divide-by-1000; that ratio's value is
-  // unchanged and is pinned by its own counterfactual below.
   it("sums gross lines over merged PRs, unscaled", () => {
-    // (500+250) + (300+0) = 1050, where this used to read 1.1
     const rows = makeRows({
       prs: [
         makePr({ additions: 500, deletions: 250 }),
@@ -148,9 +131,6 @@ describe("computeDeliveryKpis — cost and derived cost/tokens", () => {
   });
 
   it("tokens per LOC = total tokens ÷ merged lines", () => {
-    // ISS-8184 rulings 4+5: the base carries raw lines, so 1000 lines and 5000
-    // tokens read 5 tokens per line where this pinned 5000 per thousand. The 1000x
-    // drop is the ruling.
     const rows = makeRows({
       prs: [makePr({ additions: 1000, deletions: 0 })],
       sessions: [makeSession({ tokens: 5000 })],
@@ -161,13 +141,6 @@ describe("computeDeliveryKpis — cost and derived cost/tokens", () => {
   });
 
   it("a ratio divides the RAW base, not the display-rounded one", () => {
-    // The engine contract this file has always pinned, retargeted by ISS-8184
-    // ruling 4. It used to ride the thousands base, whose `round: 1` collapsed
-    // 0.04 to 0.0 —
-    // but a raw line count is an integer, so `round: 0` no longer rounds
-    // anything and that base can no longer demonstrate it. `Cost` still can:
-    // `round: 2` displays a sub-cent total as 0.00, and a ratio dividing THAT
-    // would blow up instead of returning a real number.
     const rows = makeRows({
       prs: [makePr({ additions: 40, deletions: 0 })],
       sessions: [makeSession({ costUsd: 0.004, tokens: 8000 })],
@@ -175,19 +148,12 @@ describe("computeDeliveryKpis — cost and derived cost/tokens", () => {
     const kpis = computeDeliveryKpis(rows);
 
     expect(getKpi(kpis, DeliveryKpiKey.Cost).value).toBe(0);
-    // 40 lines ÷ $0.004 = 10,000 — computed off the raw cost, not the shown 0.
     expect(getKpi(kpis, DeliveryKpiKey.MergedLocPerDollar).value).toBe(10_000);
-    // And the raw-line base displays its integer unrounded.
     expect(getKpi(kpis, DeliveryKpiKey.Loc).value).toBe(40);
     expect(getKpi(kpis, DeliveryKpiKey.TokensPerLoc).value).toBe(200);
   });
 
   it("ISS-8184 ruling 4: dropping the transform AND the scale leaves LOC/$ unmoved", () => {
-    // The counterfactual the ruling requires. Before: base = lines/1000, then
-    // `scale: LINES_PER_KLOC_SCALE` multiplied the thousands back. After:
-    // neither. The two cancelled, so this value is byte-for-byte what ISS-4667
-    // shipped — 3,000 gross lines over $2.00 is 1,500 LOC/$ either way. A test
-    // that only checked the new LABELS would not catch a broken cancellation.
     const rows = makeRows({
       prs: [makePr({ additions: 2000, deletions: 1000 })],
       sessions: [makeSession({ costUsd: 2 })],
@@ -195,7 +161,6 @@ describe("computeDeliveryKpis — cost and derived cost/tokens", () => {
     const kpis = computeDeliveryKpis(rows);
 
     expect(getKpi(kpis, DeliveryKpiKey.MergedLocPerDollar).value).toBe(1500);
-    // The base it divides is now raw lines, which is the half that changed.
     expect(getKpi(kpis, DeliveryKpiKey.Loc).value).toBe(3000);
   });
 });
@@ -215,9 +180,6 @@ describe("computeDeliveryKpis — time to merge (median latency)", () => {
   });
 
   it("excludes a clock-skewed negative interval from the median", () => {
-    // The third PR merged before its recorded creation (clock skew). Its
-    // negative latency must NOT fold into the distribution — the median is over
-    // {100, 300} → 200, not over {100, 300, -400} → 100.
     const rows = makeRows({
       prs: [
         makePr({ createdAt: 0, mergedAt: 100 }),
@@ -295,14 +257,11 @@ describe("computeDeliveryKpiResult — internal-inclusive values", () => {
     });
     const { kpis, values } = computeDeliveryKpiResult(rows);
 
-    // Internal keys are absent from the public map (the honest-type behavior)...
     expect(kpis[DeliveryKpiKey.DecidedCount]).toBeUndefined();
     expect(kpis[DeliveryKpiKey.SessionTokensTotal]).toBeUndefined();
 
-    // ...but their raw values are retained for parity checks.
     expect(values.get(DeliveryKpiKey.DecidedCount)).toBe(2);
     expect(values.get(DeliveryKpiKey.SessionTokensTotal)).toBe(4000);
-    // Public KPIs are present in both.
     expect(values.get(DeliveryKpiKey.MergedCount)).toBe(1);
   });
 });
@@ -313,11 +272,6 @@ describe("computeDeliveryKpiResult — population memoization (FEA-2978)", () =>
   });
 
   it("filters each population exactly once per pass, no matter how many KPIs reference it", () => {
-    // mergedPrs feeds 4 KPIs (MergedCount, PrSize, TimeToMerge, Loc) AND the
-    // decidedPrs arm; closedPrs feeds the other decidedPrs arm; sessions feeds 3
-    // KPIs (SessionsCount, Cost, SessionTokensTotal). Before memoization these
-    // re-scanned their source rows once per referencing KPI; now each underlying
-    // population selector runs exactly once for the whole compute pass.
     const rows = makeRows({
       prs: [
         makePr({ state: NormalizedPrState.Merged, mergedAt: 100 }),
@@ -341,8 +295,6 @@ describe("computeDeliveryKpiResult — population memoization (FEA-2978)", () =>
   });
 
   it("preserves the decided union (merged ∪ closed) while reusing memoized arms", () => {
-    // Reusing the cached mergedPrs/closedPrs arms must not change decidedPrs's
-    // result: 2 merged + 1 closed → DecidedCount 3.
     const rows = makeRows({
       prs: [
         makePr({ state: NormalizedPrState.Merged, mergedAt: 100 }),
@@ -369,8 +321,6 @@ describe("validateDerivedReferencesBase — derived-of-derived guard", () => {
   });
 
   it("throws when a derived KPI references another derived KPI", () => {
-    // MergeRate (derived) referencing CostPerMergedPr (also derived) is the
-    // exact latent hazard the guard exists to catch.
     const badRegistry: DeliveryKpiDefinition[] = [
       {
         key: DeliveryKpiKey.CostPerMergedPr,
@@ -388,7 +338,6 @@ describe("validateDerivedReferencesBase — derived-of-derived guard", () => {
         source: "derived",
         derived: {
           numeratorKpi: DeliveryKpiKey.MergedCount,
-          // ← references a DERIVED KPI, which is illegal.
           denominatorKpi: DeliveryKpiKey.CostPerMergedPr,
         },
         label: "Merge rate",

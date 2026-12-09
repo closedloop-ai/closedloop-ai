@@ -15,16 +15,10 @@ import {
 } from "@/__tests__/utils/db-helpers";
 import { createDocumentRecord } from "@/app/documents/document-service";
 
-/**
- * ISS-12552: shared setup for route tests proving a write and its receipt
- * commit or roll back together. Pair with the module mocks in
- * `operation-receipt-route.test-mocks.ts`.
- */
 export function createReceiptRouteHarness() {
   const organizations = createCommittedTestOrganizationTracker();
   const organizationIds: string[] = [];
   return {
-    /** One org, an API-key caller in it, and a project. */
     async seedWorld() {
       const organizationId = await organizations.create();
       organizationIds.push(organizationId);
@@ -38,7 +32,6 @@ export function createReceiptRouteHarness() {
       });
       return { organizationId, userId: user.id, projectId };
     },
-    /** A PRD in the world's project, written without a receipt. */
     async seedDocument(
       world: { organizationId: string; userId: string; projectId: string },
       title: string
@@ -67,7 +60,6 @@ export function createReceiptRouteHarness() {
       receiptRouteState.attributionFlagOn = true;
       receiptRouteState.attributionFlagEvaluations = 0;
       const orgIds = organizationIds.splice(0);
-      // Receipts carry no foreign key, so the organization delete leaves them.
       await withDb((db) =>
         db.artifactOperationReceipt.deleteMany({
           where: { organizationId: { in: orgIds } },
@@ -78,20 +70,14 @@ export function createReceiptRouteHarness() {
   };
 }
 
-/** Every write the route makes from here on has its receipt insert fail. */
 export function failReceiptInserts(): void {
   receiptRouteState.failReceiptInsert = true;
 }
 
-/**
- * How many receipt inserts the forced failure broke, so a test can tell a
- * rollback the receipt caused from an unrelated 500.
- */
 export function forcedReceiptFailures(): number {
   return receiptRouteState.forcedFailures;
 }
 
-/** A request an MCP client sent with an API key. */
 export function receiptRouteRequest(
   method: string,
   path: string,
@@ -120,30 +106,22 @@ export function countReceipts(organizationId: string): Promise<number> {
   );
 }
 
-/** Every rejected receipt the route records from here on fails to store. */
 export function failRejectedReceiptInserts(): void {
   receiptRouteState.failRejectedReceiptInsert = true;
 }
 
-/** How many rejected-receipt inserts the forced failure broke. */
 export function forcedRejectedReceiptFailures(): number {
   return receiptRouteState.forcedRejectedFailures;
 }
 
-/**
- * Turn `attribution-evidence-policy` off for the rest of the case. Needs the
- * module mock from `receiptRouteFlagMock`; cleanup turns it back on.
- */
 export function turnAttributionFlagOff(): void {
   receiptRouteState.attributionFlagOn = false;
 }
 
-/** Turn `attribution-evidence-policy` back on for the rest of the case. */
 export function turnAttributionFlagOn(): void {
   receiptRouteState.attributionFlagOn = true;
 }
 
-/** A request sent with an API key outside MCP, from a shell or script. */
 export function apiKeyRouteRequest(
   method: string,
   path: string,
@@ -156,7 +134,6 @@ export function apiKeyRouteRequest(
   });
 }
 
-/** Every receipt the organization holds, oldest first. */
 export function readReceipts(organizationId: string) {
   return withDb((db) =>
     db.artifactOperationReceipt.findMany({

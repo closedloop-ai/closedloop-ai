@@ -4,21 +4,12 @@ import { MigrateGateOutcome } from "../../scripts/migrate-telemetry";
 import type { SerializeLockContendedMode } from "../../scripts/migration-lock";
 import type { MigrationPipelineDeps } from "../../scripts/migration-pipeline";
 
-/**
- * Full mock dependency set for runMigrationPipeline. The serialize gate mock
- * actually invokes its callback so prestamp + migrate run inside it (as they do
- * in production), and withRetry runs its callback once. All collaborators are
- * injected so no real DB/prisma/fs is touched.
- */
 export function makePipelineDeps(opts_: {
   isNew?: boolean;
   atHead?: boolean;
   reset?: boolean;
   cloneOk?: boolean;
-  /** ISS-8039: whether the direct SQL replay claims the migrate. Default false
-   *  keeps every pre-existing case on the `runMigrate` path it was written for. */
   replayed?: boolean;
-  /** ISS-8039: the FEA-3065 gate's outcome; default `acquired`. */
   gateOutcome?: MigrateGateOutcome;
 }): Mocked<MigrationPipelineDeps> {
   const opts = opts_;
@@ -33,10 +24,6 @@ export function makePipelineDeps(opts_: {
     probePreviewSchemaAtHead: vi.fn<
       MigrationPipelineDeps["probePreviewSchemaAtHead"]
     >(() => Promise.resolve(opts.atHead ?? false)),
-    // Invokes its callback (prestamp + migrate run inside) as production does,
-    // and REPORTS ITS OUTCOME first — the real gate always does, and ISS-8039's
-    // replay reads it, so a mock that stays silent would model a permanently
-    // fail-open gate and quietly disable the path under test.
     withMigrationSerializeLock: vi.fn<
       MigrationPipelineDeps["withMigrationSerializeLock"]
     >(

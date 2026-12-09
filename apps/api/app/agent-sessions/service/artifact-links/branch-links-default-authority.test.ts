@@ -27,7 +27,7 @@ import {
   BranchMaterializationStatus,
   materializeSessionBranchAggregate,
 } from "./branch-links";
-import { resolveSessionRepositoryIdentity } from "./shared";
+import { resolveSessionRepositoryIdentity } from "./repository-authority";
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
@@ -43,11 +43,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   return telemetryModuleMock();
 });
 
-/**
- * ISS-8148: this file's subject is repository AUTHORITY, not push evidence, so
- * the shared ref carries a push method — otherwise every materialization case
- * here would be deferred by the push gate for a reason the test is not about.
- */
 const [GIT_PUSH_METHOD] = BRANCH_PUSH_METHOD_VALUES;
 
 const FEATURE_REF: SyncedArtifactRef = {
@@ -88,8 +83,10 @@ describe("Session branch materialization default authority", () => {
     expect(m.artifactCreateMany).toHaveBeenCalledTimes(1);
     expect(m.artifactCreateMany.mock.calls[0][0].data[0]).toMatchObject({
       organizationId: "org-1",
-      projectId: "project-1",
     });
+    expect(m.artifactCreateMany.mock.calls[0][0].data[0]).not.toHaveProperty(
+      "projectId"
+    );
     expect(m.branchCreateMany.mock.calls[0][0].data[0]).toMatchObject({
       artifactId: m.artifactCreateMany.mock.calls[0][0].data[0].id,
       organizationId: "org-1",
@@ -106,9 +103,6 @@ describe("Session branch materialization default authority", () => {
   });
 
   it("materializes a branch from a verified observation for an org with no installation (PLN-1775 M4)", async () => {
-    // The ISS-7403 gap end to end: no installation row, no public row, no PR
-    // history — every pre-existing authority source is downstream of a GitHub
-    // App read, so this ref used to return AuthorityUnavailable forever.
     const sourceArtifactId = "22222222-2222-4222-8222-222222222222";
     const m = installBranchIngestDb({
       installation: null,
@@ -125,7 +119,6 @@ describe("Session branch materialization default authority", () => {
     expect(m.artifactCreateMany).toHaveBeenCalledTimes(1);
     expect(m.branchCreateMany.mock.calls[0][0].data[0]).toMatchObject({
       organizationId: "org-1",
-      // Observation authority is not an installation repository FK.
       repositoryId: null,
       repositoryFullName: "acme/web",
       branchName: "feat/x",
@@ -142,10 +135,6 @@ describe("Session branch materialization default authority", () => {
   });
 
   it("reads observations only in the verified state and only with a provider id (PLN-1775 M4)", async () => {
-    // A pending row is still the desktop's unverified claim and a denied one is
-    // a settled negative; an identity-less row cannot produce authority at all
-    // (`normalizeSessionAuthority` returns nothing without a provider id). All
-    // three are excluded in the predicate, which is the only place they can be.
     const m = installBranchIngestDb({ installation: null, repos: [] });
 
     await syncBranchRefs([FEATURE_REF]);
@@ -237,7 +226,6 @@ describe("Session branch materialization default authority", () => {
 
     const result = await materializeSessionBranchAggregate(tx, {
       organizationId: "org-1",
-      projectId: "project-1",
       sessionArtifactId: "session-1",
       repositoryAuthority: {
         repositoryId: null,
@@ -251,11 +239,6 @@ describe("Session branch materialization default authority", () => {
         method: "git_commit",
         relation: ArtifactRefRelation.Created,
         observedAt: "2026-08-25T12:34:00.000Z",
-        // ISS-8148: the queued aggregate must carry push evidence to be
-        // replayable at all. `method` stays `git_commit` because the elected
-        // method follows relation RANK (Created outranks the push ref's Output),
-        // while `pushObserved` is the separate evidence bit — exactly the shape
-        // a session that committed and then pushed folds into.
         pushObserved: true,
         branchLifecycleEvents: [],
         directParticipation: BranchParticipationKind.Wrote,
@@ -265,6 +248,8 @@ describe("Session branch materialization default authority", () => {
     });
 
     expect(result.status).toBe(BranchMaterializationStatus.Materialized);
+    expect(artifactCreate).toHaveBeenCalledTimes(1);
+    expect(artifactCreate.mock.calls[0][0].data).not.toHaveProperty("project");
     const linkWrite = artifactLinkUpsert.mock.calls[0][0];
     expect(linkWrite.create.metadata).toMatchObject({
       branchRepositoryFullName: "acme/web",
@@ -300,8 +285,6 @@ describe("Session branch materialization default authority", () => {
   });
 
   it("fails closed when an observation's identity disagrees with PR-head authority (PLN-1775 M4)", async () => {
-    // Two server-owned answers for one name is an unresolvable identity, and a
-    // fourth source must not become a way to pick one of them.
     const m = installBranchIngestDb({
       installation: null,
       repos: [],
@@ -586,26 +569,12 @@ describe("Session branch materialization default authority", () => {
       ]
     );
 
-    // The PR lane skips this ref, so without the binding no name is collected,
-    // no query runs at all, and the monitored lane has no repositoryId —
-    // falling back to the unindexed org-wide identity.
     expect(queryRaw.mock.calls.length).toBeGreaterThan(0);
     for (const [query] of queryRaw.mock.calls) {
       expect(query.values).toContain("acme/monitored-only");
     }
   });
 
-  /**
-   * ISS-9181 code review: the identity lane used to be the installation lookup
-   * ALONE, and this case pinned that. It is not a lookup that can answer "the
-   * organization holds no identity for this repository", which is now an
-   * ACKNOWLEDGEMENT that discards the desktop's evidence — an org reaching a
-   * repo through a public row, a PR head, or a verified observation holds
-   * identity for it with no installation anywhere. What stays true, and is what
-   * these two cases now pin, is that the monitored-only name never costs a
-   * default-branch AUTHORITY query, and that it costs the other identity
-   * sources only when the installation lookup did not already answer it.
-   */
   it("resolves a monitored-only PR ref's repo on the installation lookup alone when that answers", async () => {
     const queryRaw = vi.fn().mockResolvedValue([
       {
@@ -663,8 +632,6 @@ describe("Session branch materialization default authority", () => {
       ]
     );
 
-    // The default-branch group is what the monitored-only name has no use for,
-    // and every authority query selects it. Identity is a different question.
     const authorityQueries = queryRaw.mock.calls.filter(([query]) =>
       query.strings.join("").includes("default_branch_name")
     );
@@ -673,8 +640,6 @@ describe("Session branch materialization default authority", () => {
       expect(query.values).toContain("acme/web");
       expect(query.values).not.toContain("acme/monitored-only");
     }
-    // The installation lookup came back empty for it, so the three sources that
-    // could still hold an identity are asked — for that name and no other.
     const identityFallbacks = queryRaw.mock.calls.filter(
       ([query]) =>
         !query.strings.join("").includes("default_branch_name") &&
@@ -703,14 +668,8 @@ describe("Session branch materialization default authority", () => {
 
     await resolveSessionRepositoryIdentity(tx, "org-1", sessions);
 
-    // 200 sessions x 500 refs = 1000 name chunks, x4 authority sources
-    // (PLN-1775 M4 added the fourth). The point of the case is the CHUNK bound
-    // below, which no added source may loosen.
     expect(queryRaw).toHaveBeenCalledTimes(4000);
     for (const [query] of queryRaw.mock.calls) {
-      // Installed queries bind org + status + at most 100 names; public and
-      // PR-head queries bind org + at most 100 names; the observation query
-      // binds org + at most 100 names + the verification state.
       expect(query.values.length).toBeLessThanOrEqual(102);
     }
   }, 20_000);
@@ -750,7 +709,6 @@ describe("Session branch materialization default authority", () => {
 
     const result = await materializeSessionBranchAggregate(tx, {
       organizationId: "org-1",
-      projectId: "project-1",
       sessionArtifactId: "session-1",
       repositoryAuthority: {
         repositoryId: null,

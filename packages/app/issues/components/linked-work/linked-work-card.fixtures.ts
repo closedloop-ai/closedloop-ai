@@ -3,19 +3,12 @@ import { ChecksStatus } from "@repo/api/src/types/branch-checks";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import type { LinkedWorkBranch } from "./linked-work-card";
 
-/**
- * ISS-12580 (DI-10) fixtures: one branch per state the card shows, with
- * fixture names and addresses (story data of a design-only component, exempt
- * from the no-placeholder rule, 2026-10-15).
- */
-
 const NO_CHECKS = {
   checksPassed: null,
   checksStatus: null,
   checksTotal: null,
 } as const;
 
-/** A branch with no pull request yet. */
 export const BRANCH_IN_PROGRESS: LinkedWorkBranch = {
   ...NO_CHECKS,
   key: "branch-in-progress",
@@ -27,7 +20,6 @@ export const BRANCH_IN_PROGRESS: LinkedWorkBranch = {
   deletions: 12,
 };
 
-/** A branch whose pull request is open. */
 export const BRANCH_IN_REVIEW: LinkedWorkBranch = {
   key: "branch-in-review",
   name: "iss-12572-details-fields",
@@ -46,7 +38,6 @@ export const BRANCH_IN_REVIEW: LinkedWorkBranch = {
   deletions: 1,
 };
 
-/** A branch whose pull request merged. */
 export const BRANCH_MERGED: LinkedWorkBranch = {
   key: "branch-merged",
   name: "iss-12586-doc-issue-page-shells",
@@ -65,7 +56,6 @@ export const BRANCH_MERGED: LinkedWorkBranch = {
   deletions: 310,
 };
 
-/** A branch whose pull request nobody has observed: a number, no state. */
 export const BRANCH_UNCONFIRMED: LinkedWorkBranch = {
   ...BRANCH_MERGED,
   key: "branch-unconfirmed",
@@ -78,7 +68,6 @@ export const BRANCH_UNCONFIRMED: LinkedWorkBranch = {
   },
 };
 
-/** A branch whose pull request closed without merging. */
 export const BRANCH_CLOSED: LinkedWorkBranch = {
   key: "branch-closed",
   name: "iss-12580-first-attempt",
@@ -97,7 +86,6 @@ export const BRANCH_CLOSED: LinkedWorkBranch = {
   deletions: 40,
 };
 
-/** A branch that implements a sub-issue of this issue. */
 export const BRANCH_ON_SUB_ISSUE: LinkedWorkBranch = {
   ...BRANCH_IN_REVIEW,
   key: "branch-sub-issue",

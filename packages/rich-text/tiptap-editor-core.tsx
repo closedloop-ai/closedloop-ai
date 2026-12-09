@@ -28,9 +28,8 @@ export function TiptapEditorCore({
   onEditorReady,
   readOnly = false,
   className,
-  liveblocksExtension,
-  liveblocksIsReady,
-  skipEmptyRoomSeed = false,
+  ariaLabel,
+  collaborationExtension,
   scrollMode = "inner",
   externalToolbar = false,
   toolbarMode = "always",
@@ -40,9 +39,6 @@ export function TiptapEditorCore({
   validateInlineImageFile,
   onInlineImageUploadError,
 }: Readonly<RichTextEditorProps>) {
-  const hasSeededContent = useRef(false);
-  // Capture initial content on first render to avoid it being cleared by onChange
-  const initialContentRef = useRef(value);
   const editorRef = useRef<TiptapEditor | null>(null);
   const isOuterScroll = scrollMode === "outer";
 
@@ -102,15 +98,19 @@ export function TiptapEditorCore({
   );
 
   const editor = useEditor({
-    extensions: createEditorExtensions({ placeholder, liveblocksExtension }),
-    // When using Liveblocks, don't set initial content here
-    // The Liveblocks extension will handle syncing
-    ...(!liveblocksExtension && { content: value, contentType: "markdown" }),
+    extensions: createEditorExtensions({ placeholder, collaborationExtension }),
+    ...(!collaborationExtension && { content: value, contentType: "markdown" }),
     editable: !readOnly,
-    // Prevent SSR hydration mismatches
     immediatelyRender: false,
     editorProps: {
       attributes: {
+        ...(ariaLabel
+          ? {
+              "aria-label": ariaLabel,
+              "aria-multiline": "true",
+              role: "textbox",
+            }
+          : {}),
         class: cn(
           "prose prose-sm sm:prose-base dark:prose-invert min-h-[200px] max-w-none px-5 pt-8 pb-8 focus:outline-none",
           className
@@ -201,58 +201,20 @@ export function TiptapEditorCore({
     [editor, readOnly]
   );
 
-  // Sync content when not using Liveblocks.
   useEffect(
     function trackValueChanges() {
-      if (!editor || liveblocksExtension) {
+      if (!editor || collaborationExtension) {
         return;
       }
       if (value !== editor.getMarkdown()) {
         setMarkdownContent(value);
       }
     },
-    [editor, liveblocksExtension, setMarkdownContent, value]
-  );
-
-  useEffect(
-    function maybeSeedLiveblocksRoom() {
-      const initialContent = initialContentRef.current;
-
-      if (
-        skipEmptyRoomSeed ||
-        !(
-          editor &&
-          liveblocksExtension &&
-          liveblocksIsReady &&
-          initialContent
-        ) ||
-        hasSeededContent.current
-      ) {
-        return;
-      }
-
-      if (!editor.getText().trim()) {
-        // The passed in value has content, and the liveblocks room is empty.
-        // Seed the liveblocks room with the initial content.
-        setMarkdownContent(initialContent);
-      }
-
-      hasSeededContent.current = true;
-    },
-    [
-      editor,
-      liveblocksExtension,
-      liveblocksIsReady,
-      setMarkdownContent,
-      skipEmptyRoomSeed,
-    ]
+    [editor, collaborationExtension, setMarkdownContent, value]
   );
 
   return (
-    <div
-      className="group flex min-h-0 flex-1 flex-col"
-      data-liveblocks-editor-boundary
-    >
+    <div className="group flex min-h-0 flex-1 flex-col">
       {!(readOnly || externalToolbar) && (
         <div
           className={
@@ -263,7 +225,6 @@ export function TiptapEditorCore({
         >
           <RichTextToolbar
             editor={editor}
-            hasLiveblocksExtension={!!liveblocksExtension}
             onPasteMarkdown={setMarkdownContent}
             readOnly={readOnly}
           />

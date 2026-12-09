@@ -13,10 +13,6 @@ type ToggleTarget = Readonly<{
   toggleRef?: RefObject<HTMLButtonElement | null>;
 }>;
 
-/**
- * ISS-12300 D3: the header's show/hide button for the pane saved under
- * `openKey`. Renders nothing on a tab without a comments pane.
- */
 export function CommentsPaneToggle({
   openKey,
   paneOnTab,
@@ -39,7 +35,9 @@ export function CommentsPaneToggleButton({
   toggleRef,
 }: ToggleTarget &
   Readonly<{ onOpenChange: (open: boolean) => void; open: boolean }>) {
-  const label = open ? "Hide comments rail" : "Show comments rail";
+  const label = open
+    ? CommentsPaneToggleLabel.Hide
+    : CommentsPaneToggleLabel.Show;
 
   return (
     <Button
@@ -58,3 +56,10 @@ export function CommentsPaneToggleButton({
     </Button>
   );
 }
+
+export const CommentsPaneToggleLabel = {
+  Hide: "Hide comments rail",
+  Show: "Show comments rail",
+} as const;
+export type CommentsPaneToggleLabel =
+  (typeof CommentsPaneToggleLabel)[keyof typeof CommentsPaneToggleLabel];

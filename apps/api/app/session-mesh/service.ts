@@ -3,14 +3,18 @@ import {
   type Result as ResultType,
   Status,
 } from "@repo/api/src/types/result";
-import type {
-  SessionMeshDeliveryAckInput,
-  SessionMeshFeedbackKind,
-  SessionMeshInsights,
-  SessionMeshPresenceInput,
-  SessionMeshPublishInput,
-  SessionMeshWorkspace,
+import {
+  SESSION_MESH_DIRECT_LIFETIME_SECONDS,
+  SESSION_MESH_ROUTED_LIFETIME_SECONDS,
+  type SessionMeshClaimWithdrawalInput,
+  type SessionMeshDeliveryAckInput,
+  type SessionMeshFeedbackKind,
+  type SessionMeshInsights,
+  type SessionMeshPresenceInput,
+  type SessionMeshPublishInput,
+  type SessionMeshWorkspace,
 } from "@repo/api/src/types/session-mesh";
+import { isAnotherUsersPersonAgentId } from "@repo/api/src/types/session-mesh-local";
 import { type Prisma, withDb } from "@repo/database";
 import {
   type RecordWriteInTransaction,
@@ -18,128 +22,116 @@ import {
 } from "@/lib/record-write-in-transaction";
 import { sanitizeMeshContext, sanitizeMeshText } from "./content-safety";
 import { FEEDBACK_EVENT_TYPE } from "./feedback-event-type";
-import { boundedMeshPage } from "./service/bounded-page";
+import { reportDroppedPresenceLabels } from "./presence-label-telemetry";
+import { readAuthoredClaims, withdrawAuthoredClaims } from "./service/claims";
+import {
+  enqueueMeshCommunication,
+  enqueueMeshDisposition,
+} from "./service/coordination-enqueue";
+import { MeshCoordinationEvidenceKind } from "./service/coordination-evidence";
+import { logSessionMeshDeliveryOutcome } from "./service/delivery-outcome-log";
 import { readDeliveryHistoryPage } from "./service/history";
+import { readInboxPage } from "./service/inbox";
 import { readSessionMeshInsights } from "./service/insights";
+import { captureMeshSessionIdentity } from "./service/mesh-session-identity";
+import { writePresenceBatch } from "./service/presence-batch";
+import { isSessionMeshPresenceCurrent } from "./service/presence-refresh";
+import {
+  isMeshPublicationReplay,
+  logSessionMeshNamedPublish,
+  type MeshRecipientOutcome,
+  meshPublishCandidateWhere,
+  meshPublishDeliveries,
+  meshRecipientOutcomes,
+  storedMeshRecipientOutcomes,
+} from "./service/publish-recipients";
+import { readAuthoredMessageStatus } from "./service/publish-status";
 import { resolvePullRequestHeadBranch } from "./service/pull-request-head-branch";
+import { meshRelevanceFor, meshStringArray } from "./service/relevance";
 import { readRosterPage } from "./service/roster";
+import { readPendingWakes } from "./service/wake";
 
 const NOW = () => new Date();
 type MeshPublishResult = {
   message: { id: string };
   deliveries: number;
   idempotent: boolean;
+  recipients?: MeshRecipientOutcome[];
 };
 
 function json(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
 }
 
-/**
- * Relevance is deliberately conservative: repository identity is required,
- * then direct path/symbol/branch evidence upgrades a peer to interrupt-worthy. All matching
- * peers remain discoverable through the roster, but only those returned here
- * receive an immediate durable delivery.
- */
-function stringArray(value: Prisma.JsonValue): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string")
-    : [];
-}
-
-function lineageValue(
-  value: Prisma.JsonValue,
-  key: string
-): string | undefined {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
+async function mayPublish(
+  tx: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    userId: string;
+    message: SessionMeshPublishInput;
   }
-  const candidate = (value as Record<string, unknown>)[key];
-  return typeof candidate === "string" ? candidate : undefined;
-}
-
-function lineageStrings(value: Prisma.JsonValue, key: string): string[] {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return [];
+): Promise<{ harness?: string; lineage?: unknown } | null> {
+  const author = await tx.sessionMeshPresence.findFirst({
+    where: {
+      organizationId: input.organizationId,
+      userId: input.userId,
+      agentId: input.message.authorAgentId,
+      expiresAt: { gt: NOW() },
+    },
+  });
+  if (!author) {
+    return null;
   }
-  const candidate = (value as Record<string, unknown>)[key];
-  return Array.isArray(candidate)
-    ? candidate.filter((item): item is string => typeof item === "string")
-    : [];
+  if (!input.message.replyToMessageId) {
+    return author;
+  }
+  const replyTarget = await tx.sessionMeshDelivery.findFirst({
+    where: {
+      organizationId: input.organizationId,
+      messageId: input.message.replyToMessageId,
+      recipientUserId: input.userId,
+      recipientAgentId: input.message.authorAgentId,
+    },
+    select: { id: true },
+  });
+  return replyTarget === null ? null : author;
 }
 
-function relevanceFor(
-  workspace: SessionMeshWorkspace,
-  candidate: Pick<SessionMeshWorkspace, "paths" | "symbols"> & {
-    lineage: Prisma.JsonValue;
-  },
-  lineage: Prisma.JsonValue,
-  /** The named PR's head branch, from `resolvePullRequestHeadBranch`. */
-  pullRequestHeadBranch?: string
-): Record<string, unknown> | null {
-  const pathOverlap = workspace.paths.filter((path) =>
-    candidate.paths.includes(path)
-  );
-  const symbolOverlap = workspace.symbols.filter((symbol) =>
-    candidate.symbols.includes(symbol)
-  );
-  const branch = lineageValue(lineage, "branch");
-  const candidateBranch = lineageValue(candidate.lineage, "branch");
-  const pullRequest = lineageValue(lineage, "pullRequest");
-  const candidatePullRequest = lineageValue(candidate.lineage, "pullRequest");
-  const artifactOverlap = lineageStrings(lineage, "artifactIds").filter((id) =>
-    lineageStrings(candidate.lineage, "artifactIds").includes(id)
-  );
-  const blocksArtifacts = lineageStrings(lineage, "blocksArtifactIds").filter(
-    (id) => lineageStrings(candidate.lineage, "artifactIds").includes(id)
-  );
-  const blockedByArtifacts = lineageStrings(
-    candidate.lineage,
-    "blocksArtifactIds"
-  ).filter((id) => lineageStrings(lineage, "artifactIds").includes(id));
-  // JSON lineage is persisted as evidence, so matching branch/PR remains
-  // deterministic even when two engineers have different local revisions.
-  const sameBranch = branch !== undefined && branch === candidateBranch;
-  // A peer ON the PR's head branch is on that PR even when its own presence
-  // never named the number, which is the author's usual case (#8592).
-  const samePullRequest =
-    (pullRequest !== undefined && pullRequest === candidatePullRequest) ||
-    (pullRequestHeadBranch !== undefined &&
-      pullRequestHeadBranch === candidateBranch);
+async function readPublishReplay(
+  tx: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    message: Parameters<typeof isMeshPublicationReplay>[0] & { id: string };
+    incoming: Parameters<typeof isMeshPublicationReplay>[1];
+    strictReplay: boolean;
+  }
+): Promise<{ deliveries: number; recipients?: MeshRecipientOutcome[] } | null> {
   if (
-    pathOverlap.length === 0 &&
-    symbolOverlap.length === 0 &&
-    !sameBranch &&
-    !samePullRequest &&
-    artifactOverlap.length === 0 &&
-    blocksArtifacts.length === 0 &&
-    blockedByArtifacts.length === 0
+    !isMeshPublicationReplay(input.message, input.incoming, input.strictReplay)
   ) {
     return null;
   }
-  let rank = "shared_artifact";
-  if (sameBranch || samePullRequest) {
-    rank = "branch_or_pull_request";
-  }
-  if (pathOverlap.length || symbolOverlap.length) {
-    rank = "overlap";
-  }
-  if (blocksArtifacts.length || blockedByArtifacts.length) {
-    rank = "explicit_dependency";
-  }
+  const [existing, published] = await Promise.all([
+    tx.sessionMeshDelivery.findMany({
+      where: {
+        organizationId: input.organizationId,
+        messageId: input.message.id,
+      },
+      select: { id: true },
+    }),
+    tx.sessionMeshMetricEvent.findFirst({
+      where: {
+        organizationId: input.organizationId,
+        messageId: input.message.id,
+        eventType: "message_published",
+      },
+      select: { metadata: true },
+    }),
+  ]);
+  const recipients = storedMeshRecipientOutcomes(published?.metadata);
   return {
-    rank,
-    // Relevance is a bounded explanation, not a second copy of the message.
-    // Keep exact counts so large overlaps are never represented as complete samples.
-    pathOverlap: pathOverlap.slice(0, 8),
-    pathOverlapCount: pathOverlap.length,
-    symbolOverlap: symbolOverlap.slice(0, 8),
-    symbolOverlapCount: symbolOverlap.length,
-    sameBranch,
-    samePullRequest,
-    artifactOverlap,
-    blocksArtifacts,
-    blockedByArtifacts,
+    deliveries: existing.length,
+    ...(recipients ? { recipients } : {}),
   };
 }
 
@@ -187,6 +179,7 @@ export const sessionMeshService = {
       organizationId: string;
       userId: string;
       presence: SessionMeshPresenceInput;
+      droppedLabels?: string[];
     },
     recordWrite?: RecordWriteInTransaction<SessionMeshWrite>
   ) {
@@ -198,10 +191,17 @@ export const sessionMeshService = {
       async (
         db
       ): Promise<ResultType<{ userId: string }, typeof Status.Forbidden>> => {
+        if (isAnotherUsersPersonAgentId(input.presence.agentId, input.userId)) {
+          return Result.err(Status.Forbidden);
+        }
         const data = {
           organizationId: input.organizationId,
           userId: input.userId,
           agentId: input.presence.agentId,
+          label:
+            input.presence.label === undefined
+              ? null
+              : sanitizeMeshText(input.presence.label),
           repository: workspace.repository,
           revision: workspace.revision,
           dirtyStateHash: workspace.dirtyStateHash,
@@ -214,8 +214,36 @@ export const sessionMeshService = {
           symbols: json(workspace.symbols),
           expiresAt,
         };
-        // Conditional update is the ownership gate. A competing org member can
-        // never take a live canonical id by winning a read-then-upsert race.
+        const stored = await db.sessionMeshPresence.findFirst({
+          where: {
+            organizationId: input.organizationId,
+            agentId: input.presence.agentId,
+          },
+        });
+        if (
+          input.presence.labelRejected &&
+          (!stored || (stored.userId === input.userId && stored.label !== null))
+        ) {
+          if (input.droppedLabels) {
+            input.droppedLabels.push(input.presence.agentId);
+          } else {
+            reportDroppedPresenceLabels(input.organizationId, [
+              input.presence.agentId,
+            ]);
+          }
+        }
+        if (
+          stored?.userId === input.userId &&
+          isSessionMeshPresenceCurrent({
+            stored,
+            next: data,
+            now: NOW().getTime(),
+            lifetimeMs: input.presence.expiresInSeconds * 1000,
+          })
+        ) {
+          await recordWrite?.(db, { changed: false });
+          return Result.ok(stored);
+        }
         let updated = await db.sessionMeshPresence.updateMany({
           where: {
             organizationId: input.organizationId,
@@ -313,8 +341,6 @@ export const sessionMeshService = {
     },
     recordWrite?: RecordWriteInTransaction<SessionMeshWrite>
   ) {
-    // Retain canonical ownership for durable replies while removing it from
-    // live discovery immediately. The retention sweep removes old identities.
     return writeRecorded(
       recordWrite,
       () =>
@@ -337,49 +363,42 @@ export const sessionMeshService = {
     },
     recordWrite?: RecordWriteInTransaction<SessionMeshWrite>
   ) {
-    const expiresAt = new Date(
-      NOW().getTime() + input.message.expiresInSeconds * 1000
-    );
+    const lifetimeSeconds =
+      input.message.expiresInSeconds ??
+      (input.message.recipientAgentIds.length > 0
+        ? SESSION_MESH_DIRECT_LIFETIME_SECONDS
+        : SESSION_MESH_ROUTED_LIFETIME_SECONDS);
+    const expiresAt = new Date(NOW().getTime() + lifetimeSeconds * 1000);
     const workspace = input.message.workspace;
     const pullRequestHeadBranch = await resolvePullRequestHeadBranch({
       organizationId: input.organizationId,
       repository: workspace.repository,
       lineage: input.message.lineage,
     });
-    return withDb.tx(
+    const written = withDb.tx(
       async (
         tx
-      ): Promise<ResultType<MeshPublishResult, typeof Status.Forbidden>> => {
-        const author = await tx.sessionMeshPresence.findFirst({
-          where: {
-            organizationId: input.organizationId,
-            userId: input.userId,
-            agentId: input.message.authorAgentId,
-            expiresAt: { gt: NOW() },
-          },
-        });
+      ): Promise<
+        ResultType<
+          MeshPublishResult,
+          typeof Status.Forbidden | typeof Status.Conflict
+        >
+      > => {
+        const author = await mayPublish(tx, input);
         if (!author) {
           return Result.err(Status.Forbidden);
-        }
-        if (input.message.replyToMessageId) {
-          const replyTarget = await tx.sessionMeshDelivery.findFirst({
-            where: {
-              organizationId: input.organizationId,
-              messageId: input.message.replyToMessageId,
-              recipientUserId: input.userId,
-              recipientAgentId: input.message.authorAgentId,
-            },
-            select: { id: true },
-          });
-          if (!replyTarget) {
-            return Result.err(Status.Forbidden);
-          }
         }
         const messageData = {
           id: input.message.messageId ?? crypto.randomUUID(),
           organizationId: input.organizationId,
           authorUserId: input.userId,
           authorAgentId: input.message.authorAgentId,
+          authorIdentity: captureMeshSessionIdentity({
+            userId: input.userId,
+            agentId: input.message.authorAgentId,
+            harness: author.harness,
+            lineage: author.lineage,
+          }),
           idempotencyKey: input.message.idempotencyKey,
           recipientAgentIds: json(input.message.recipientAgentIds),
           replyToMessageId: input.message.replyToMessageId,
@@ -396,8 +415,6 @@ export const sessionMeshService = {
           sensitivity: input.message.sensitivity,
           expiresAt,
         };
-        // PostgreSQL ON CONFLICT is the retry boundary; a raced second request
-        // reads the winning immutable message and never recreates deliveries.
         const inserted = await tx.sessionMeshMessage.createMany({
           data: messageData,
           skipDuplicates: true,
@@ -414,21 +431,31 @@ export const sessionMeshService = {
           return Result.err(Status.Forbidden);
         }
         if (!inserted.count) {
+          const replay = await readPublishReplay(tx, {
+            organizationId: input.organizationId,
+            message,
+            incoming: messageData,
+            strictReplay: input.message.strictReplay === true,
+          });
+          if (!replay) {
+            throw new SessionMeshReplayRefused(
+              input.message.strictReplay === true
+                ? Status.Conflict
+                : Status.Forbidden
+            );
+          }
           await recordWrite?.(tx, { changed: false });
-          return Result.ok({ message, deliveries: 0, idempotent: true });
+          return Result.ok({ message, idempotent: true, ...replay });
         }
+        const now = NOW();
         const peers = await tx.sessionMeshPresence.findMany({
-          where: {
+          where: meshPublishCandidateWhere({
             organizationId: input.organizationId,
             repository: workspace.repository,
-            OR: [
-              { expiresAt: { gt: NOW() } },
-              { agentId: { in: input.message.recipientAgentIds } },
-            ],
-            ...(input.message.authorAgentId
-              ? { agentId: { not: input.message.authorAgentId } }
-              : {}),
-          },
+            authorAgentId: input.message.authorAgentId,
+            recipientAgentIds: input.message.recipientAgentIds,
+            now,
+          }),
         });
         const subscriptions = await tx.sessionMeshSubscription.findMany({
           where: {
@@ -447,53 +474,60 @@ export const sessionMeshService = {
             .filter((subscription) => subscription.digestOnly)
             .map((subscription) => subscription.userId)
         );
-        const deliveries = peers.flatMap((peer) => {
-          if (muted.has(peer.userId)) {
-            return [];
-          }
-          const explicit = input.message.recipientAgentIds.includes(
-            peer.agentId
-          );
-          // Restricted context is intentionally never discovered/broadcast.
-          // It only reaches a deliberate canonical agent target.
-          if (input.message.sensitivity === "restricted" && !explicit) {
-            return [];
-          }
-          const relevance = explicit
-            ? { explicit: true }
-            : relevanceFor(
-                workspace,
-                {
-                  paths: stringArray(peer.paths),
-                  symbols: stringArray(peer.symbols),
-                  lineage: peer.lineage,
-                },
-                input.message.lineage as Prisma.JsonValue,
-                pullRequestHeadBranch
-              );
-          return relevance
-            ? [
-                {
-                  organizationId: input.organizationId,
-                  messageId: message.id,
-                  recipientUserId: peer.userId,
-                  recipientAgentId: peer.agentId,
-                  relevance: json(relevance),
-                  status:
-                    digestOnly.has(peer.userId) ||
-                    relevance.rank === "shared_artifact"
-                      ? "held"
-                      : "queued",
-                },
-              ]
-            : [];
+        const drafts = meshPublishDeliveries({
+          authorUserId: input.userId,
+          author: {
+            agentId: input.message.authorAgentId,
+            userId: input.userId,
+            harness: author.harness,
+            lineage: author.lineage,
+          },
+          now,
+          message: input.message,
+          peers,
+          mutedUserIds: muted,
+          digestOnlyUserIds: digestOnly,
+          relevanceFor: (peer) =>
+            meshRelevanceFor(
+              workspace,
+              {
+                paths: meshStringArray(peer.paths),
+                symbols: meshStringArray(peer.symbols),
+                lineage: peer.lineage,
+              },
+              input.message.lineage as Prisma.JsonValue,
+              pullRequestHeadBranch
+            ),
         });
+        const deliveries = drafts.map((draft) => ({
+          ...draft,
+          organizationId: input.organizationId,
+          messageId: message.id,
+          relevance: json(draft.relevance),
+        }));
         if (deliveries.length > 0) {
           await tx.sessionMeshDelivery.createMany({
             data: deliveries,
             skipDuplicates: true,
           });
         }
+        const recipients = meshRecipientOutcomes({
+          recipientAgentIds: input.message.recipientAgentIds,
+          authorAgentId: input.message.authorAgentId,
+          peers,
+          deliveryStatusByAgentId: new Map(
+            deliveries.map((delivery) => [
+              delivery.recipientAgentId,
+              delivery.status,
+            ])
+          ),
+          wakeAgentIds: new Set(
+            drafts
+              .filter((draft) => draft.relevance.wake === true)
+              .map((draft) => draft.recipientAgentId)
+          ),
+          now,
+        });
         await tx.sessionMeshMetricEvent.create({
           data: {
             organizationId: input.organizationId,
@@ -504,53 +538,78 @@ export const sessionMeshService = {
             metadata: json({
               kind: input.message.kind,
               recipients: deliveries.length,
+              recipientOutcomes: recipients,
             }),
           },
           select: { id: true },
         });
+        if (input.message.replyToMessageId) {
+          await enqueueMeshCommunication(tx, {
+            organizationId: input.organizationId,
+            userId: input.userId,
+            agentId: input.message.authorAgentId,
+            messageIds: [input.message.replyToMessageId],
+            kind: MeshCoordinationEvidenceKind.Reply,
+            observedAt: message.createdAt,
+            evidenceMessageId: message.id,
+            recipientIdentity: messageData.authorIdentity,
+          });
+        }
         await recordWrite?.(tx, { changed: true });
         return Result.ok({
           message,
           deliveries: deliveries.length,
           idempotent: false,
+          recipients,
         });
       }
     );
+    const result = await written.catch(sessionMeshReplayRefusal);
+    if (result.ok) {
+      logSessionMeshNamedPublish({
+        organizationId: input.organizationId,
+        authorAgentId: input.message.authorAgentId,
+        messageId: result.value.message.id,
+        deliveries: result.value.deliveries,
+        idempotent: result.value.idempotent,
+        recipients: result.value.recipients,
+      });
+    }
+    return result;
   },
 
   inbox(input: { organizationId: string; userId: string; agentId: string }) {
-    return withDb(async (db) => {
-      const muted = new Set(
-        (
-          await db.sessionMeshSubscription.findMany({
-            where: {
+    return readInboxPage(input).then((page) => page.messages);
+  },
+
+  inboxPage: readInboxPage,
+
+  authoredMessageStatus: readAuthoredMessageStatus,
+  pendingWakes: readPendingWakes,
+
+  async upsertPresenceBatch(
+    input: { organizationId: string; userId: string; presences: unknown[] },
+    recordWrite?: RecordWriteInTransaction<SessionMeshWrite>
+  ) {
+    const droppedLabels: string[] = [];
+    try {
+      return await writePresenceBatch(
+        input,
+        (presence, record): Promise<{ ok: boolean }> =>
+          sessionMeshService.upsertPresence(
+            {
               organizationId: input.organizationId,
               userId: input.userId,
-              muted: true,
+              presence,
+              droppedLabels,
             },
-            select: { repository: true },
-          })
-        ).map((row) => row.repository)
+            record
+          ),
+        recordWrite
       );
-      const rows = await db.sessionMeshDelivery.findMany({
-        where: {
-          organizationId: input.organizationId,
-          recipientUserId: input.userId,
-          recipientAgentId: input.agentId,
-          // Held digest work remains in human history; it must not interrupt a
-          // native turn until the recipient elects to consume the digest.
-          status: { in: ["queued", "attempted"] },
-          message: {
-            expiresAt: { gt: NOW() },
-            repository: { notIn: [...muted] },
-          },
-        },
-        include: { message: true },
-        orderBy: { queuedAt: "asc" },
-        take: 200,
-      });
-      return boundedMeshPage(rows, 200);
-    });
+    } finally {
+      reportDroppedPresenceLabels(input.organizationId, droppedLabels);
+    }
   },
 
   deliveryHistory(input: {
@@ -597,7 +656,7 @@ export const sessionMeshService = {
     );
   },
 
-  acknowledge(
+  async acknowledge(
     input: {
       organizationId: string;
       userId: string;
@@ -605,26 +664,41 @@ export const sessionMeshService = {
     },
     recordWrite?: RecordWriteInTransaction<SessionMeshWrite>
   ) {
-    return writeRecorded(
-      recordWrite,
-      () =>
-        withDb((db) =>
-          db.sessionMeshDelivery.updateMany({
-            where: {
-              organizationId: input.organizationId,
-              recipientUserId: input.userId,
-              recipientAgentId: input.ack.agentId,
-              messageId: { in: input.ack.messageIds },
-              status: { in: ["queued", "attempted", "held", "delivered"] },
-            },
-            data: { acknowledgedAt: NOW(), status: "acknowledged" },
-          })
-        ),
-      (result) => ({ changed: result.count > 0 })
+    const now = NOW();
+    const result = await withDb.tx(async (db) => {
+      const deliveries = await db.sessionMeshDelivery.updateManyAndReturn({
+        where: {
+          organizationId: input.organizationId,
+          recipientUserId: input.userId,
+          recipientAgentId: input.ack.agentId,
+          messageId: { in: input.ack.messageIds },
+          status: { in: ["queued", "attempted", "held", "delivered"] },
+        },
+        data: { acknowledgedAt: now, status: "acknowledged" },
+        select: { id: true },
+      });
+      if (deliveries.length > 0) {
+        await enqueueMeshCommunication(db, {
+          organizationId: input.organizationId,
+          userId: input.userId,
+          agentId: input.ack.agentId,
+          deliveryIds: deliveries.map((delivery) => delivery.id),
+          kind: MeshCoordinationEvidenceKind.Acknowledged,
+          observedAt: now,
+        });
+      }
+      await recordWrite?.(db, { changed: deliveries.length > 0 });
+      return { count: deliveries.length };
+    });
+    logSessionMeshDeliveryOutcome(
+      input.organizationId,
+      "acknowledged",
+      result.count
     );
+    return result;
   },
 
-  disposition(
+  async disposition(
     input: {
       organizationId: string;
       userId: string;
@@ -642,7 +716,7 @@ export const sessionMeshService = {
     } else if (input.status === "acknowledged") {
       eligibleStatuses = ["delivered", "held", "queued", "attempted"];
     }
-    return withDb.tx(async (db) => {
+    const updated = await withDb.tx(async (db) => {
       const result = await db.sessionMeshDelivery.updateMany({
         where: {
           organizationId: input.organizationId,
@@ -664,17 +738,13 @@ export const sessionMeshService = {
           ...(input.status === "held" ? { heldAt: now } : {}),
           ...(input.status === "refused" ? { refusedAt: now } : {}),
           ...(input.status === "dismissed" ? { dismissedAt: now } : {}),
-          // `failureReason` is a FAILURE field, and the engagement disposition
-          // (ISS-11435) carries evidence on a successful `acknowledged`. Writing
-          // it here made every acknowledged delivery report that sentence as a
-          // failure reason through the inbox and history responses. The reason is
-          // still retained on the metric event below for every status.
           ...(input.reason === undefined || input.status === "acknowledged"
             ? {}
             : { failureReason: input.reason }),
         },
       });
       if (result.count > 0) {
+        await enqueueMeshDisposition(db, input, now);
         await db.sessionMeshMetricEvent.create({
           data: {
             organizationId: input.organizationId,
@@ -692,6 +762,12 @@ export const sessionMeshService = {
       await recordWrite?.(db, { changed: result.count > 0 });
       return result;
     });
+    logSessionMeshDeliveryOutcome(
+      input.organizationId,
+      input.status,
+      updated.count
+    );
+    return updated;
   },
 
   insights(
@@ -700,6 +776,22 @@ export const sessionMeshService = {
     userId?: string
   ): Promise<SessionMeshInsights> {
     return readSessionMeshInsights(organizationId, requestedWindow, userId);
+  },
+
+  authoredClaims: readAuthoredClaims,
+
+  withdrawClaims(
+    input: {
+      organizationId: string;
+      userId: string;
+    } & SessionMeshClaimWithdrawalInput,
+    recordWrite?: RecordWriteInTransaction<SessionMeshWrite>
+  ) {
+    return writeRecorded(
+      recordWrite,
+      () => withdrawAuthoredClaims(input),
+      (result) => ({ changed: result.count > 0 })
+    );
   },
 
   upsertSubscription(
@@ -732,7 +824,7 @@ export const sessionMeshService = {
     );
   },
 
-  recordFeedback(
+  async recordFeedback(
     input: {
       organizationId: string;
       userId: string;
@@ -747,7 +839,8 @@ export const sessionMeshService = {
     },
     recordWrite?: RecordWriteInTransaction<SessionMeshWrite>
   ) {
-    return withDb.tx(
+    let recorded = 0;
+    const result = await withDb.tx(
       async (
         db
       ): Promise<ResultType<{ id: string }, typeof Status.Forbidden>> => {
@@ -801,11 +894,31 @@ export const sessionMeshService = {
           return Result.err(Status.Forbidden);
         }
         await recordWrite?.(db, { changed: created.count > 0 });
+        recorded = created.count;
         return Result.ok(event);
       }
     );
+    logSessionMeshDeliveryOutcome(input.organizationId, input.kind, recorded);
+    return result;
   },
 };
 
-/** What a Session Mesh write changed, for its receipt (ISS-12552). */
 export type SessionMeshWrite = { changed: boolean };
+
+class SessionMeshReplayRefused extends Error {
+  readonly status: typeof Status.Forbidden | typeof Status.Conflict;
+
+  constructor(status: typeof Status.Forbidden | typeof Status.Conflict) {
+    super("Session Mesh publish replay refused");
+    this.status = status;
+  }
+}
+
+function sessionMeshReplayRefusal(
+  error: unknown
+): ResultType<never, typeof Status.Forbidden | typeof Status.Conflict> {
+  if (error instanceof SessionMeshReplayRefused) {
+    return Result.err(error.status);
+  }
+  throw error;
+}

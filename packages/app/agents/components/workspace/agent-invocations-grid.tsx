@@ -3,6 +3,7 @@
 import type { AgentComponentDetail } from "@repo/api/src/types/agent-component";
 import { SESSION_LIST_MAX_OFFSET } from "@repo/api/src/types/agent-session-list-limits";
 import { ReadSource } from "@repo/api/src/types/read-source";
+import { SESSION_DURATION_TICK_MS } from "@repo/app/shared/lib/session-trace/timeline-duration";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { toast } from "@repo/design-system/components/ui/sonner";
 import {
@@ -30,7 +31,6 @@ import {
   adaptAgentComponentSessions,
   type SessionHrefTarget,
 } from "../../lib/agent-component-session-adapter";
-import { SESSION_DURATION_TICK_MS } from "../../lib/session-duration";
 import { DEFAULT_SESSION_FACET_FILTERS } from "../../lib/session-filter-adapter";
 import { toSessionSortRuleParams } from "../../lib/session-sort-group";
 import { SessionsListReadState } from "../../lib/sessions-list-read-state";
@@ -46,7 +46,6 @@ import {
 import { SESSIONS_SUMMARY_CARD_IDS } from "../sessions/sessions-summary-card-visibility";
 import { AgentDetailPagedSessions } from "./agent-detail-pagination";
 
-/** Uses the complete server cohort; a cursor page never becomes a filter universe. */
 export function AgentInvocationsGrid(props: AgentInvocationsGridProps) {
   const source = useAgentSessionsDataSourceOptional();
   const auth = useOptionalAuthSnapshot();
@@ -267,7 +266,7 @@ const invocationViewsSchema = z.object({
     z.object({
       id: z.string(),
       name: z.string().min(1),
-      arrangement: z.unknown(),
+      arrangement: z.unknown().optional(),
     })
   ),
 });

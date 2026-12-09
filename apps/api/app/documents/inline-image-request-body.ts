@@ -2,12 +2,6 @@ export type InlineImageAwareRequestTextResult =
   | { ok: true; requestBodyBytes: number; value: string }
   | { ok: false; requestBodyBytes: number };
 
-/**
- * Read JSON text while enforcing a byte cap only after a top-level non-empty
- * `inlineImages` array is observed. Legacy content-only document requests can
- * be large, but image-bearing requests need an early cap before base64
- * payloads consume unbounded memory.
- */
 export async function readInlineImageAwareRequestText(
   request: Request,
   maxBytes: number
@@ -57,7 +51,6 @@ export async function readInlineImageAwareRequestText(
   }
 }
 
-/** Return true when a parsed top-level body contains one or more inline images. */
 export function hasInlineImageInputs(value: unknown): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return false;

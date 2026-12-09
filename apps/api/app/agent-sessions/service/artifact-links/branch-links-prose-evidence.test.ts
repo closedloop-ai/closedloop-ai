@@ -1,21 +1,3 @@
-/**
- * @file branch-links-prose-evidence.test.ts
- * @description ISS-5764 (review, tamsinb #4723) — cloud-side coverage for
- * `branchRefEvidenceRank`, the guard that stops a PROSE branch mention
- * re-labelling the aggregate a COMMAND established.
- *
- * The regression this pins is the one `branchRefEvidenceRank`'s own docstring
- * describes and nothing executed: `BRANCH_RELATION_PRECEDENCE` ranks
- * `referenced` (3) ABOVE `workspace` (4), which is correct while both are
- * command evidence. The desktop now also mints `referenced` branch refs from
- * prose, so a session that ran `git checkout feat/x` AND wrote "I checked out
- * branch feat/x" had its session→branch link rewritten from
- * `workspace`/`git_checkout` to `referenced`/`branch_mention_in_prose` — a
- * mention overwriting the record of a command the session actually ran.
- *
- * These live in their own file rather than in `branch-links.test.ts` because
- * that file is in the shrink-only grandfather list in `biome.jsonc`.
- */
 import {
   ArtifactRefMethod,
   ArtifactRefRelation,
@@ -43,12 +25,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
 
 const REPO_FULL_NAME = "acme/web";
 const BRANCH_NAME = "feat/x";
-/**
- * The desktop extractor's checkout method. It is a producer-local string with
- * no member in the shared `ArtifactRefMethod` const (the wire field is a
- * free-form `z.string()`), so the literal is the contract here — exactly as the
- * sibling `branch-links.test.ts` spells it.
- */
 const GIT_CHECKOUT_METHOD = "git_checkout";
 
 function installOneBranch() {
@@ -101,8 +77,6 @@ describe("branchRefEvidenceRank (ISS-5764 prose demotion)", () => {
     const arg = m.linkRow.mock.calls[0]?.[0];
     expect(arg.metadata.method).toBe(GIT_CHECKOUT_METHOD);
     expect(arg.metadata.relation).toBe(ArtifactRefRelation.Workspace);
-    // Recency is a separate axis and still advances — only the evidence
-    // election is pinned, so this cannot pass by the merge doing nothing.
     expect(arg.metadata.observedAt).toBe("2026-05-20T17:05:00.000Z");
   });
 
@@ -119,8 +93,6 @@ describe("branchRefEvidenceRank (ISS-5764 prose demotion)", () => {
     expect(arg.metadata.relation).toBe(ArtifactRefRelation.Workspace);
   });
 
-  // The other direction: the demotion must not silence prose entirely, or the
-  // feature would be inert for a branch the session only ever talked about.
   it("still establishes an aggregate a prose mention is the only evidence for", async () => {
     const m = installOneBranch();
 
@@ -131,9 +103,6 @@ describe("branchRefEvidenceRank (ISS-5764 prose demotion)", () => {
     expect(arg.metadata.relation).toBe(ArtifactRefRelation.Referenced);
   });
 
-  // `referenced` outranking `workspace` is deliberate for COMMAND evidence and
-  // must survive the prose demotion — otherwise the fix would have been to
-  // reorder BRANCH_RELATION_PRECEDENCE, which would regress FEA-2729.
   it("keeps a command-derived `referenced` ref outranking `workspace`", async () => {
     const m = installOneBranch();
 

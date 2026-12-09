@@ -14,12 +14,11 @@ import { STAFF_EMAIL_DOMAIN } from "@repo/api/src/types/staff-email";
 import { ArtifactType, withDb } from "@repo/database";
 import { NextRequest } from "next/server";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   type createCommittedTestOrganizationTracker,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
-
-/** Seeds and helpers for the legacy trace-comment route byte-compat suite. */
 
 const ORIGIN = "http://localhost:3002";
 export const ACTIVITY_AT = new Date("2026-07-01T00:00:00.000Z");
@@ -61,7 +60,6 @@ export function callLegacyRoute(
   return handler(request, { params: Promise.resolve(params) });
 }
 
-/** Ids and timestamps are generated per run; every other byte is compared. */
 export function normalizeTranscript(lines: string[]): string {
   const ids = new Map<string, string>();
   return `${lines
@@ -110,7 +108,7 @@ export async function seedLegacyRouteFixture(
     email: `staff+${runSuffix}${STAFF_EMAIL_DOMAIN}`,
   });
   const externalSessionId = `ext-session-c3fix-${runSuffix}`;
-  return withDb(async (db) => {
+  const fixture = await withDb(async (db) => {
     const session = await createLegacySession(db, organizationId, staff.id, {
       name: "Legacy route session",
       externalSessionId,
@@ -131,6 +129,8 @@ export async function seedLegacyRouteFixture(
       branchArtifactId,
     };
   });
+  await drainUntilQuiescent();
+  return fixture;
 }
 
 export async function createLegacySession(
@@ -159,6 +159,7 @@ export async function createLegacySession(
   });
   await db.sessionDetail.create({
     data: {
+      organizationId,
       artifactId: artifact.id,
       computeTargetId: computeTarget.id,
       externalSessionId: input.externalSessionId,
@@ -172,7 +173,6 @@ export async function createLegacySession(
   return { artifactId: artifact.id, computeTargetId: computeTarget.id };
 }
 
-/** A Branch that passes the cloud product-eligibility gate. */
 export async function createEligibleBranch(
   db: TestDb,
   organizationId: string,

@@ -1,7 +1,6 @@
 import { SECRET_VALUE_REPLACE_PATTERN } from "@closedloop-ai/loops-api/secret-value-pattern";
 import { z } from "zod";
 
-/** Diagnostic log fields only; never use these identifiers as metric tags. */
 export const invocationSyncDiagnosticIdSchema = z
   .string()
   .transform((value) => {
@@ -15,17 +14,6 @@ export const invocationSyncDiagnosticIdSchema = z
     return value;
   });
 
-/**
- * The parent session's state in the desktop outbox, as the diagnostic read found
- * it.
- *
- * `Absent` is deliberately NOT "never queued". The verified-ack clear deletes the
- * outbox row (`sqliteClearOutboxEntries`), so a parent the cloud acked and then
- * lost reads exactly like one that was never enqueued, and nothing durable on the
- * desktop separates them — which is the very case this diagnostic exists to tell
- * apart from the rest. The name says only what the read can prove: no row under
- * this source key.
- */
 export const InvocationSyncParentStatus = {
   Pending: "pending",
   DeadLettered: "dead_lettered",
@@ -48,7 +36,6 @@ export const invocationSyncParentSchema = z
     externalSessionId: invocationSyncDiagnosticIdSchema,
     sessionPresent: z.boolean(),
     outboxStatus: parentStatusSchema,
-    // A diagnostic read must not assert that an absent outbox row was delivered.
     attemptCount: z
       .number()
       .int()
@@ -56,10 +43,6 @@ export const invocationSyncParentSchema = z
       .max(Number.MAX_SAFE_INTEGER)
       .optional(),
     lastError: invocationSyncDiagnosticIdSchema.optional(),
-    // Same treatment as `createdAt` on the part side, for the same reason: one
-    // unreadable stored timestamp must not reject the whole ten-parent read and
-    // send every parent to `parentReadFailed`. The flag says the column held
-    // something, and that it could not be read.
     nextAttemptAt: z.iso.datetime().optional(),
     nextAttemptAtInvalid: z.boolean().optional(),
   })
@@ -83,13 +66,6 @@ export const invocationSyncMissingParentsSchema = z
               .nonnegative()
               .max(Number.MAX_SAFE_INTEGER),
             partHash: invocationSyncDiagnosticIdSchema,
-            // Both durable ladders exactly as the row carries them. A
-            // `session_missing` rejection past the retry age horizon, or with an
-            // unreadable `created_at`, advances `permanent_attempt_count` and
-            // leaves `attempt_count` alone — and old rows past the horizon are
-            // the spike population this diagnostic is for, so a derived
-            // "attempts including this send" would report a number that is on
-            // neither row.
             attemptCount: z
               .number()
               .int()

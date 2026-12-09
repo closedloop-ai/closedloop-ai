@@ -77,8 +77,6 @@ describe("authenticated invocation diagnostic boundary", () => {
     expect(parsed.parts[0]?.externalSessionId).toBe("[redacted]");
   });
 
-  // Both ladders, not just the first: the two counters carry the same bound, and
-  // a one-key fixture cannot tell a per-field validator from a global one.
   it.each(
     IMPOSSIBLE_COUNTS.flatMap((count) =>
       ATTEMPT_COUNT_FIELDS.map((field) => [field, count] as const)
@@ -126,9 +124,7 @@ describe("authenticated invocation diagnostic boundary", () => {
   });
 });
 
-/** The two durable attempt ladders a part carries, which share one bound. */
 const ATTEMPT_COUNT_FIELDS = ["attemptCount", "permanentAttemptCount"] as const;
-/** Values no attempt ladder can hold. */
 const IMPOSSIBLE_COUNTS = [
   -1,
   0.5,

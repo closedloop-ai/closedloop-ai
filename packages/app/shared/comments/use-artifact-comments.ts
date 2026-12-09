@@ -29,42 +29,40 @@ import {
   createHttpCommentsDataSource,
 } from "./comments-data-source";
 import {
+  type ArtifactCommentItemWrites,
   type ArtifactCommentWrites,
   useArtifactCommentWrites,
 } from "./use-artifact-comment-writes";
+import {
+  type AttachmentPreviewUrl,
+  useCommentAttachmentPreviews,
+} from "./use-comment-attachment-previews";
 
 export type UseArtifactCommentsOptions = {
   dataSource: CommentsDataSource;
-  /** The viewer's organization, for the realtime channel; the host reads it. */
   organizationId: string | null | undefined;
   enabled?: boolean;
 };
 
 export type ArtifactComments = {
-  /** The resolved artifact; null until the first read names it. */
   artifactId: string | null;
-  /** Null until the first read lands. */
   capabilities: CollectionCapabilities | null;
   threads: readonly CommentThreadDto[];
   loadState: CommentsPaneLoadState;
-  /** Pane keys with a write in flight, for the pane's `pendingDraftKeys`. */
+  readFailed: boolean;
   pendingDraftKeys: readonly string[];
   onRetryLoad: () => void;
-} & ArtifactCommentWrites;
+  attachmentPreviewUrl: AttachmentPreviewUrl;
+} & ArtifactCommentWrites &
+  ArtifactCommentItemWrites;
 
 const NO_THREADS: readonly CommentThreadDto[] = [];
 
-/** The HTTP source over this shell's API client: web and desktop alike (PLN-2162 M2.2). */
 export function useHttpCommentsDataSource(): CommentsDataSource {
   const api = useApiClient();
   return useMemo(() => createHttpCommentsDataSource(api), [api]);
 }
 
-/**
- * PLN-2162 M2.3: one artifact's comments on one surface, read through every
- * page, kept current by realtime signals and, while the channel is not live,
- * by the poll fallback.
- */
 export function useArtifactComments(
   target: ArtifactCommentsTarget,
   { dataSource, organizationId, enabled = true }: UseArtifactCommentsOptions
@@ -76,7 +74,6 @@ export function useArtifactComments(
     [id, surface]
   );
   const queryKey = artifactCommentKeys.target(stableTarget);
-  // Markers belong to one collection; a new target starts with none.
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by the target on purpose.
   const markers = useMemo(() => createCommentRaceMarkers(), [stableTarget]);
   const store = useMemo(
@@ -131,7 +128,6 @@ export function useArtifactComments(
       }
       inFlightRevisions.current.set(threadId, threadRevision);
       refreshThread(dataSource, store, threadId)
-        // A thread that could not be re-read is caught up by a full reload.
         .catch(() => refetch())
         .catch(() => undefined)
         .finally(() => {
@@ -166,20 +162,29 @@ export function useArtifactComments(
     artifactId,
   });
 
+  const threads = query.data?.threads ?? NO_THREADS;
+  const attachmentPreviewUrl = useCommentAttachmentPreviews({
+    artifactId,
+    dataSource,
+    enabled,
+    threads,
+  });
+
   return {
     artifactId,
     capabilities: query.data?.capabilities ?? null,
-    threads: query.data?.threads ?? NO_THREADS,
+    threads,
     loadState: loadStateOf(query),
+    readFailed: query.isError,
     pendingDraftKeys: pendingKeys,
     onRetryLoad: () => {
       refetch().catch(() => undefined);
     },
+    attachmentPreviewUrl,
     ...writes,
   };
 }
 
-/** A failed read is an error, never an empty list (ISS-11213 AC6). */
 function loadStateOf(query: {
   data: unknown;
   isError: boolean;
@@ -192,10 +197,6 @@ function loadStateOf(query: {
     : { status: CommentsPaneLoadStatus.Loading };
 }
 
-/**
- * What a pane offers before the first read names the collection's
- * capabilities, or when there is no collection to read: nothing.
- */
 export const NO_COLLECTION_CAPABILITIES: CollectionCapabilities = {
   anchorKinds: [],
   attach: false,

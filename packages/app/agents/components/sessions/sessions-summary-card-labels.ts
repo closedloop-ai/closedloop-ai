@@ -1,3 +1,5 @@
+import { TOTAL_TOKENS_LABEL } from "@repo/api/src/types/total-tokens-copy";
+
 /**
  * The Sessions summary strip's fixed card labels.
  *
@@ -28,15 +30,5 @@
  */
 
 export const SESSIONS_METRIC_CARD_LABEL = "Sessions";
-/**
- * ISS-7175: the word is unchanged, but what it names was wrong until then. The
- * tile summed `input + output` only — DOC-15's `Uncached Tokens per Session` —
- * while calling itself "Total", so on a cache-heavy harness it understated by
- * roughly an order of magnitude and disagreed with the Session-detail row that
- * prints all four counters. The COMPUTATION moved to match the label rather than
- * the label to match the computation (`sessions-summary-cards.tsx`, plus the
- * server-side delta basis); this constant is the label both surfaces now share
- * with `SESSION_TOKENS_PROPERTY_LABEL` in `../detail/session-property-labels`.
- */
-export const TOTAL_TOKENS_METRIC_CARD_LABEL = "Total Tokens";
+export const TOTAL_TOKENS_METRIC_CARD_LABEL = TOTAL_TOKENS_LABEL;
 export const PRS_SHIPPED_METRIC_CARD_LABEL = "PRs Shipped";

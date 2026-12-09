@@ -1,13 +1,3 @@
-/**
- * ISS-12552: how the comparison report's bound
- * receipts were joined to their claims, so the fingerprint fallback is counted
- * apart from the call-id join. Read from each bound row and its
- * receipt: the claim's call id is the receipt's; else a shell claim, or a
- * claim whose fingerprint is not the receipt's, bound by an operation id it
- * printed or was returned; else the fingerprint matched. An MCP claim bound by
- * a returned operation id whose fingerprint also matched cannot be told apart
- * from a fingerprint bind, so it is counted as one.
- */
 import { OperationSource } from "@repo/api/src/types/attribution-evidence";
 import { Prisma, withDb } from "@repo/database";
 
@@ -25,7 +15,6 @@ export async function countReceiptBinds(
   organizationId: string,
   sections: readonly { receiptBinds: ReceiptBindCounts }[]
 ): Promise<void> {
-  // COALESCE: a null id compares as unknown, and NOT unknown filters nothing.
   const callIdMatch = Prisma.sql`COALESCE(
     e.provider_call_id = r.client_call_id, false)`;
   const fingerprintMatch = Prisma.sql`COALESCE(

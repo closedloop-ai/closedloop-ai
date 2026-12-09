@@ -33,8 +33,6 @@ vi.mock("./search-fts-service", async () => {
 
 import { GET } from "./route";
 
-// The mocked withAnyAuth returns a single-arg handler; the real generic types
-// GET as (req, ctx). Narrow to the mocked runtime shape for the test.
 const invoke = GET as unknown as (req: Request) => Promise<Response>;
 
 function get(url: string): Promise<Response> {
@@ -59,9 +57,6 @@ describe("GET /search — legacy contract preserved", () => {
   });
 
   it("keeps a bare ?q=<slug> on the legacy path so q-only callers get the GlobalSearchResponse shape", async () => {
-    // Regression: `q=FEA-123` with no FTS opt-in must NOT flip the response
-    // envelope to UnifiedSearchResponse — the mobile overlay and MCP default
-    // search read documents/projects and would otherwise show zero results.
     const res = await get("https://x/search?q=FEA-123");
     expect(res.status).toBe(200);
     expect(mocks.legacySearch).toHaveBeenCalledWith("org-1", "FEA-123");
@@ -142,7 +137,6 @@ describe("GET /search — unified FTS contract", () => {
       SearchEntityType.Document,
       SearchEntityType.Loop,
     ]);
-    // The inline type: tokens are stripped from the FTS text.
     expect(params.query).toBe("acme");
   });
 
@@ -151,8 +145,6 @@ describe("GET /search — unified FTS contract", () => {
       "https://x/search?q=acme%20type:document&types=loop&types=document"
     );
     const params = mocks.searchUnified.mock.calls[0][0];
-    // Inline kinds first (first-seen), then the alias's new kind; the duplicate
-    // `types=document` is dropped.
     expect(params.types).toEqual([
       SearchEntityType.Document,
       SearchEntityType.Loop,
@@ -160,10 +152,6 @@ describe("GET /search — unified FTS contract", () => {
   });
 
   it("rejects an unknown inline type: value with 400 on the unified path (never silently dropped)", async () => {
-    // The real search UI always opts into the unified path via `mode`, so a
-    // malformed inline filter surfaces as a 400 there. (A bare q-only request
-    // with no FTS opt-in and no VALID structured filter stays on the legacy
-    // substring path by contract — the errored token can't divert it.)
     const res = await get(
       "https://x/search?q=acme%20type:widget&mode=fulltext"
     );
@@ -201,17 +189,12 @@ describe("GET /search — unified FTS contract", () => {
   });
 
   it("forwards idLookup on a slug query once the unified path is opted into", async () => {
-    // A bare `?q=FEA-123` stays legacy (see the legacy-contract suite); the
-    // exact-lookup boost reaches the unified path only when the caller opts in
-    // (here via `mode`), matching how the real search UI (`useUnifiedSearch`)
-    // always sends `mode`.
     const res = await get("https://x/search?q=FEA-123&mode=fulltext");
     expect(res.status).toBe(200);
     expect(mocks.searchUnified).toHaveBeenCalledTimes(1);
     expect(mocks.legacySearch).not.toHaveBeenCalled();
     const params = mocks.searchUnified.mock.calls[0][0];
     expect(params.idLookup).toEqual({ slug: "FEA-123" });
-    // The slug token is lifted out of the FTS text.
     expect(params.query).toBe("");
   });
 

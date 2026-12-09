@@ -5,17 +5,12 @@
  * signatures in step with the `@ts-check` JSDoc on the implementation.
  */
 
-/**
- * Positive-integer environment override, or `fallback` when the variable is
- * unset or does not parse to a positive integer.
- */
 export declare function positiveIntEnv(
   name: string,
   fallback: number,
   env?: NodeJS.ProcessEnv
 ): number;
 
-/** Which runner a stress iteration spawns. */
 export declare const StressLane: {
   NodeTest: "node:test";
   Vitest: "vitest";
@@ -23,20 +18,11 @@ export declare const StressLane: {
 
 export type StressLane = (typeof StressLane)[keyof typeof StressLane];
 
-/**
- * The lane one stress iteration should run on, taken from the census
- * (ISS-4934) rather than always `tsx --test`.
- */
 export declare function stressLane(
   testFile: string,
   census: { vitest: string[] }
 ): StressLane;
 
-/** The suites a stress run hunts in when `STRESS_FILE` is unset (ISS-6258). */
 export declare const DEFAULT_STRESS_FILES: string[];
 
-/**
- * `STRESS_FILE` as a comma-separated list; unset or blank means
- * {@link DEFAULT_STRESS_FILES}.
- */
 export declare function stressFiles(value: string | undefined): string[];

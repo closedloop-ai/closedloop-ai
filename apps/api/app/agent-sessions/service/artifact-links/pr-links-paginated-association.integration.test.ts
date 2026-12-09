@@ -1,17 +1,3 @@
-/**
- * ISS-9859 (review, davetho): paginated PR links on a branch with a PR-head
- * association, against real Postgres.
- *
- * The association's refs carry no `method`, so the branch-link writer reads
- * them as strong and unions them into the link. Each ordering case writes the
- * same evidence twice, once as a paginated sequence and once as one whole
- * payload, and asserts the two links agree. Whole delivery is the reference
- * because pagination is a transport detail: it may not change what a link
- * says.
- *
- * Also here: an empty strong-ref page merges without deleting anything, with
- * the Replace counterfactual beside it.
- */
 import {
   ArtifactRefMethod,
   ArtifactRefRelation,
@@ -40,9 +26,6 @@ describeIfDb(
   "ISS-9859: paginated PR links with a branch association (real Postgres)",
   () => {
     it("prose twin on page 0, strong ref on a later page: the link matches whole delivery", () => {
-      // Page 0's twin met the association in the Replace arm, where the writer's
-      // union promoted the twin's REFERENCED to strong evidence that no later
-      // page could withhold. Whole delivery never has the twin.
       return autoRollbackTransaction(async () => {
         const paged = await seedFixture("iss9859-assoc-prose-first", 2);
         await persistSessionPrLinks(
@@ -70,10 +53,6 @@ describeIfDb(
     });
 
     it("strong ref on page 0, prose twin on a later page: the link matches whole delivery", () => {
-      // The order the review described. The association is built from the
-      // provider-verifiable PR artifact ref, never from a prose one, so it carries
-      // the same relation on every page and the paged link agrees with the whole
-      // one here with or without the association fold.
       return autoRollbackTransaction(async () => {
         const paged = await seedFixture("iss9859-assoc-strong-first", 1);
         await persistSessionPrLinks(
@@ -120,8 +99,6 @@ describeIfDb(
     });
 
     it("COUNTERFACTUAL: the same empty page under Replace retracts every link", () => {
-      // Proves the case above can fail: the rows it keeps are rows Replace
-      // deletes.
       return autoRollbackTransaction(async () => {
         const fixture = await seedSessionPrLinkFixture(
           "iss9859-empty-replace",
@@ -149,7 +126,6 @@ describeIfDb(
   }
 );
 
-/** One branch-1 PR whose detail carries a PR-head association, as production resolves it. */
 async function seedFixture(
   label: string,
   prNumber: number
@@ -181,7 +157,6 @@ async function seedFixture(
   return { ...fixture, detailMap };
 }
 
-/** What `withProseDerivedPrRefs` mints for a PR mentioned in prose. */
 function proseTwin(prNumber: number) {
   return {
     ...prRef(prNumber, SessionPrRelationType.Referenced),

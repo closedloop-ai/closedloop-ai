@@ -8,7 +8,7 @@ import {
 } from "./token-counts";
 
 const FIELD = "branch_usage.input_tokens";
-const UNSAFE_INTEGER_STRING = "9007199254740992"; // 2^53, past MAX_SAFE_INTEGER
+const UNSAFE_INTEGER_STRING = "9007199254740992";
 
 describe("clampStorageTokenCount (FEA-4280 lenient read)", () => {
   it("passes valid safe non-negative counts through unchanged, not clamped", () => {
@@ -20,7 +20,6 @@ describe("clampStorageTokenCount (FEA-4280 lenient read)", () => {
       value: 42,
       clamped: false,
     });
-    // decimal-string and bigint driver shapes are still valid inputs.
     expect(clampStorageTokenCount("123", FIELD)).toEqual({
       value: 123,
       clamped: false,
@@ -29,7 +28,6 @@ describe("clampStorageTokenCount (FEA-4280 lenient read)", () => {
       value: 7,
       clamped: false,
     });
-    // null → 0 via readStorageTokenCount's missing-value contract, not a clamp.
     expect(clampStorageTokenCount(null, FIELD)).toEqual({
       value: 0,
       clamped: false,
@@ -71,7 +69,6 @@ describe("write-path validators stay strict (must not be weakened)", () => {
 
 describe("readStorageTokenCountAlias", () => {
   it("returns 0 when none of the candidate keys is present in the record", () => {
-    // Exercises the `return 0` fallback when every key is absent or null.
     expect(
       readStorageTokenCountAlias({ foo: null, bar: undefined }, FIELD, [
         "foo",

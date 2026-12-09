@@ -18,7 +18,6 @@ const gridRowDragPointerIntents = new WeakMap<
 const canceledGridRowDragPointers = new WeakSet<HTMLElement>();
 const capturedGridRowDragPointers = new WeakMap<HTMLElement, number>();
 
-/** Records an eligible potential row drag without taking pointer ownership. */
 export function beginGridRowDragPointerIntent(
   event: GridRowDragPointerEvent,
   canStartRowDrag: boolean
@@ -40,7 +39,6 @@ export function beginGridRowDragPointerIntent(
   });
 }
 
-/** Cancels the matching pointer stream and releases any accepted drag capture. */
 export function cancelGridRowDragPointerIntent(
   element: HTMLElement,
   pointerId?: number
@@ -67,7 +65,6 @@ export function cancelGridRowDragPointerIntent(
   }
 }
 
-/** Consumes the originating target and cancellation result for native dragstart. */
 export function consumeGridRowDragPointerIntent(
   element: HTMLElement
 ):
@@ -84,7 +81,6 @@ export function consumeGridRowDragPointerIntent(
   return { canceled: false, pointerId: intent.pointerId, target: intent.target };
 }
 
-/** Acquires capture only after an accepted native dragstart crosses the platform threshold. */
 export function captureGridRowDragPointerIntent(
   element: HTMLElement,
   pointerId: number | undefined

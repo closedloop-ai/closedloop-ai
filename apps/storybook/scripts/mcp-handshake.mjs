@@ -1,47 +1,13 @@
 #!/usr/bin/env node
-/**
- * ISS-10397 — the dev-server handshake for `@storybook/addon-mcp`'s `/mcp`.
- *
- * `storybook build` is a static export, so no build lane can see a dev-only
- * route: before this script the MCP endpoint shipped with no automated check
- * at all (review on PR #7270, whitlockk). This boots a real `storybook dev`, speaks
- * MCP to `/mcp` the way an agent does, and fails unless:
- *
- *   1. `tools/list` advertises every tool in REQUIRED_TOOLS — including
- *      `test-run`, which addon-mcp only advertises while `toolsets.test` is on
- *      in `.storybook/main.ts`;
- *   2. `docs-list` / `docs-show` answer from the components manifest
- *      (`features.componentsManifest`): the list carries the probe component
- *      and its stories, and showing it returns that component's docs;
- *   3. `test-run` really runs one of those stories through the browser-mode
- *      `storybookTest` project in `vitest.config.ts` and reports it passing —
- *      a tool that is advertised but cannot run is the state ISS-10397 was
- *      filed against.
- *
- * Ids are read from `docs-list`, never hard-coded: a story's id moves with its
- * title (taxonomy re-homes, version roots), and a stale literal would fail this
- * check for a reason that has nothing to do with `/mcp`.
- *
- * Usage: `pnpm --filter storybook test:mcp`. Set `STORYBOOK_MCP_URL` to check
- * a dev server that is already running instead of booting one; the script then
- * leaves that server alone. The Storybook Browser Nightly workflow runs it.
- */
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/**
- * Not 6006: a developer's own `pnpm dev` usually holds that one, and
- * `--exact-port` makes a taken port a loud failure rather than a silent hop to
- * the next free port that this script would then never connect to.
- */
 const DEFAULT_PORT = 6116;
 
-/** Cold `storybook dev` on this corpus: docgen plus the first preview compile. */
 const BOOT_TIMEOUT_MS = 10 * 60_000;
-/** One story through Vitest browser mode, including its first Vite optimize. */
 const TEST_RUN_TIMEOUT_MS = 10 * 60_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 
@@ -53,11 +19,8 @@ const REQUIRED_TOOLS = [
   "test-run",
 ];
 
-/** The design-system Button: documented in every Storybook revision. */
 const PROBE_COMPONENT = "Button";
-/** `- Button (<component id>): …` in `docs-list`. */
 const COMPONENT_LINE = /^- Button \(([\w-]+)\)/;
-/** `  - Default (<story id>)` under it, with `withStoryIds: true`. */
 const STORY_LINE = /^ {2}- .+ \(([\w-]+--[\w-]+)\)$/;
 const PASSING_HEADING = /^## Passing Stories$/m;
 const FAILING_HEADING = /^## (Failing|Errored)/m;
@@ -69,11 +32,6 @@ function fail(message) {
   throw new HandshakeError(message);
 }
 
-/**
- * One JSON-RPC reply from a Streamable-HTTP response body: the body itself
- * when it is JSON, or the last SSE `data:` line when the server answered as
- * an event stream. `undefined` for an empty body (a notification's 202).
- */
 export function parseRpcReply(text, contentType) {
   const payload = contentType.includes("text/event-stream")
     ? text
@@ -86,10 +44,6 @@ export function parseRpcReply(text, contentType) {
   return payload ? JSON.parse(payload) : undefined;
 }
 
-/**
- * Streamable-HTTP MCP client, just enough for a handshake: one session, each
- * JSON-RPC request answered as JSON or as one SSE `message` event.
- */
 function createClient(endpoint) {
   let sessionId;
   let nextId = 1;
@@ -152,7 +106,6 @@ async function callTool(client, name, args, timeoutMs) {
   return text;
 }
 
-/** The probe component's id and its first story id, read from `docs-list`. */
 export function findProbeIds(list) {
   const lines = list.split("\n");
   const start = lines.findIndex((line) => COMPONENT_LINE.test(line));
@@ -222,9 +175,6 @@ async function runHandshake(baseUrl, log = console.log) {
 async function waitForServer(baseUrl, child) {
   const deadline = Date.now() + BOOT_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    // A child killed by a signal (an OOM kill on a cold compile, say) keeps
-    // `exitCode` null and sets `signalCode`, so both are checked: otherwise
-    // this would poll a dead server for the whole boot timeout.
     if (child.exitCode !== null || child.signalCode !== null) {
       fail(
         `storybook dev exited (${child.signalCode ?? `code ${child.exitCode}`}) before answering`
@@ -237,9 +187,7 @@ async function waitForServer(baseUrl, child) {
       if (response.ok) {
         return;
       }
-    } catch {
-      // Not listening yet.
-    }
+    } catch {}
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   fail(
@@ -263,8 +211,6 @@ function startStorybook(port) {
     {
       cwd: PACKAGE_DIR,
       stdio: ["ignore", "inherit", "inherit"],
-      // Its own process group, so stopping it also stops storybook's children:
-      // addon-vitest's Vitest process and the Chromium it drives.
       detached: true,
     }
   );
@@ -272,9 +218,7 @@ function startStorybook(port) {
     if (child.exitCode === null && child.signalCode === null) {
       try {
         process.kill(-child.pid, "SIGTERM");
-      } catch {
-        // Already gone.
-      }
+      } catch {}
     }
   };
   process.on("exit", stop);

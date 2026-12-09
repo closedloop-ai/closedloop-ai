@@ -1,8 +1,3 @@
-/**
- * ISS-12552: a SESSION row's `sessionEvidence` passes through
- * `list-artifact-links` field for field. Absent or unreadable evidence stays
- * absent, and keys a newer API adds survive.
- */
 import { LinkType } from "@repo/api/src/types/artifact.js";
 import {
   ATTRIBUTION_CONTRACT_VERSION,

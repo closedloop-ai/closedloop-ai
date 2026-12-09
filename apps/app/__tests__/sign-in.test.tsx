@@ -1,26 +1,29 @@
-import { render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import Page, {
   generateMetadata,
 } from "../app/(unauthenticated)/sign-in/[[...sign-in]]/page";
+import { SignInPageContent } from "../app/(unauthenticated)/sign-in/sign-in-page-content";
 
 vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: () => undefined }),
   headers: () => Promise.resolve(new Headers({ host: "app.closedloop.ai" })),
+}));
+vi.mock("@repo/auth/server", () => ({
+  auth: () => Promise.resolve({ getToken: () => Promise.resolve(null) }),
 }));
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("Sign In Page", () => {
-  const { container } = render(<Page />);
-  expect(container).toBeDefined();
+test("Sign In Page resolves server data before rendering shared content", async () => {
+  const page = await Page();
+  expect(page.type).toBe(SignInPageContent);
+  expect(page.props.browserRun).toBeNull();
 });
 
-test("generateMetadata resolves document metadata from redirect_url", async () => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-    Response.json({ title: "My PRD", type: "PRD" })
-  );
+test("generateMetadata gives a sessionless redirect_url visitor the generic metadata", async () => {
+  const fetchSpy = vi.spyOn(globalThis, "fetch");
 
   const metadata = await generateMetadata({
     searchParams: Promise.resolve({
@@ -28,7 +31,8 @@ test("generateMetadata resolves document metadata from redirect_url", async () =
     }),
   });
 
-  expect(metadata.title).toBe("My PRD | Closedloop.ai");
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(metadata.title).toBe("Closedloop.ai");
 });
 
 test("generateMetadata falls back to sign-in metadata without redirect_url", async () => {

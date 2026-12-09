@@ -3,23 +3,13 @@ import { Button } from "@closedloop-ai/design-system/components/ui/button";
 import { Input } from "@closedloop-ai/design-system/components/ui/input";
 import { Pencil, Trash2 } from "lucide-react";
 
-/**
- * A saved gateway profile as projected onto the Settings → Relay/Gateway
- * profiles list. Extracted from SettingsPanel.tsx (FEA-4005) so that
- * file trends smaller per the repo file-size discipline.
- */
 export type GatewayProfileRowData = {
   id: string;
   name: string;
-  relayOrigin: string;
   apiOrigin: string;
   webAppOrigin: string;
   hasCloudApiKey?: boolean;
   apiKeySource?: string;
-  /**
-   * FEA-4005: per-profile sandbox scope root. Absent on profiles saved before
-   * this field existed — those fall back to the global sandbox on apply.
-   */
   sandboxBaseDirectory?: string;
 };
 
@@ -107,9 +97,6 @@ export function GatewayProfileRow({
               )}
             </div>
           )}
-          <p className="mt-0.5 truncate font-mono text-[var(--muted-foreground)] text-xs">
-            {profile.relayOrigin}
-          </p>
           <p className="mt-0.5 truncate font-mono text-[var(--muted-foreground)] text-xs">
             {profile.apiOrigin} - {profile.webAppOrigin}
           </p>
@@ -218,7 +205,4 @@ export function GatewayProfileRow({
   );
 }
 
-// A stable handle for the row element. Tests need to scope a query to ONE
-// profile's row, and the only other anchor is this element's Tailwind classes —
-// which makes a spacing tweak fail a suite that has nothing to do with spacing.
 export const GATEWAY_PROFILE_ROW_TEST_ID = "gateway-profile-row";

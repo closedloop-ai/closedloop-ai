@@ -24,13 +24,6 @@ import { branchMetricFactWindows } from "./branch-pull-request-metrics";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const END = new Date("2026-08-20T23:59:59.999Z");
 
-/**
- * The 2026-08-20 Branches sweep, transcribed. Four ranges over ONE org: the
- * pagination footer reported 220 / 238 / 305 / 307 Branches and the same API's
- * own windowed count reported 201 / 206 / 206 / 207 open — while the ACTIVE
- * BRANCHES tile printed 207 in all four. Every literal below is hand-written
- * from that capture rather than derived from the code under test.
- */
 const SWEEP = {
   sevenDay: { cohort: 220, open: 201 },
   thirtyDay: { cohort: 238, open: 206 },
@@ -38,13 +31,8 @@ const SWEEP = {
   lifetime: { cohort: 307, open: 207 },
 } as const;
 
-/** The bit-identical 90d and All AI SPEND figure from the same capture. */
 const SWEEP_AI_SPEND_USD = 20.390_182_633_333_34;
 
-/**
- * Bands of the same cohort by age, sized so the four cumulative totals above
- * fall out exactly. `openCount` is likewise hand-written per band.
- */
 const COHORT_BANDS = [
   { daysAgo: 1, size: 220, openCount: 201 },
   { daysAgo: 15, size: 18, openCount: 5 },
@@ -68,10 +56,6 @@ describe("ISS-7363: ACTIVE BRANCHES against the range the reader selected", () =
     const ninetyDay = projectSweep(90);
     const lifetime = projectSweep(null);
 
-    // The defect, still exactly reproducible on the unwindowed field: one number,
-    // every range, over a population none of the finite ranges describe. ISS-12309
-    // moved the CARD off this field; the field itself is unchanged and still
-    // answers for the lifetime cohort, which is what these literals pin.
     expect([
       sevenDay.activeBranches.current.value,
       thirtyDay.activeBranches.current.value,
@@ -84,9 +68,6 @@ describe("ISS-7363: ACTIVE BRANCHES against the range the reader selected", () =
       SWEEP.lifetime.open,
     ]);
 
-    // The range-scoped field moves with the range, and lands on the count the
-    // sweep took from the API's own windowed figure. Since ISS-12309 this is what
-    // the Active branches card renders.
     expect([
       sevenDay.windowScoped?.activeBranches.current.value,
       thirtyDay.windowScoped?.activeBranches.current.value,
@@ -111,7 +92,6 @@ describe("ISS-7363: ACTIVE BRANCHES against the range the reader selected", () =
       expect(scoped).not.toBeNull();
       expect(scoped as number).toBeLessThanOrEqual(cohort);
     }
-    // Positive sibling: the bound above is not satisfied by an absent tile.
     expect(projectSweep(7).windowScoped?.activeBranches.current.state).toBe(
       BranchMetricAvailability.Complete
     );
@@ -143,7 +123,6 @@ describe("ISS-7363: ACTIVE BRANCHES against the range the reader selected", () =
         evaluationNow
       )
     ).toBe(true);
-    // The one arm that must exclude, or the predicate admits everything.
     expect(
       branchIsInMetricCohortWindow(
         "2026-07-01T00:00:00.000Z",
@@ -159,9 +138,6 @@ describe("ISS-7364: a knowable zero is not an unknown", () => {
     const thirtyDay = projectSpendSweep(30);
     const ninetyDay = projectSpendSweep(90);
 
-    // ISS-12346: the shipped field and the range-scoped one read the same facts,
-    // so the 30-day range no longer collapses to Unavailable while the companion
-    // shows a zero. The cohort holds cost, none of it in range: a knowable zero.
     const settledZero = {
       state: BranchMetricAvailability.Complete,
       value: 0,
@@ -172,7 +148,6 @@ describe("ISS-7364: a knowable zero is not an unknown", () => {
     expect(ninetyDay.windowScoped?.aiSpendUsd.current.value).toBe(
       SWEEP_AI_SPEND_USD
     );
-    // A subset range cannot exceed its superset.
     expect(
       thirtyDay.windowScoped?.aiSpendUsd.current.value as number
     ).toBeLessThanOrEqual(
@@ -191,8 +166,6 @@ describe("ISS-7364: a knowable zero is not an unknown", () => {
   });
 
   it("leaves LOC per $ unknown when the range holds no cost to divide by", () => {
-    // A ratio over an unknown denominator is not a zero, so LOC per $ has NO
-    // range-scoped companion and the shipped field stays the honest answer.
     expect(projectSpendSweep(30).windowScoped).not.toHaveProperty(
       "locPerDollar"
     );
@@ -200,15 +173,12 @@ describe("ISS-7364: a knowable zero is not an unknown", () => {
       state: BranchMetricAvailability.Unavailable,
       value: null,
     });
-    // Positive sibling: the same tile does resolve where the range has cost.
     expect(projectSpendSweep(90).locPerDollar.current.state).toBe(
       BranchMetricAvailability.Partial
     );
   });
 
   it("keeps in-range cost it could not READ as unknown, not as zero", () => {
-    // `included === 0` also covers evidence that DID land in the range and was
-    // unreadable. Summing that to $0.00 would be the same collapse, reversed.
     const unreadable = projectCanonicalBranchListMetrics({
       branches: sweepCohort(),
       pullRequests: [],
@@ -224,15 +194,11 @@ describe("ISS-7364: a knowable zero is not an unknown", () => {
       ...rangeFor(30),
       now: END,
     });
-    // ISS-12346 C6 and operator ruling 2026-10-14: publish the spend that could
-    // be read, starred, never Unavailable because one record is unusable.
     expect(unreadable.windowScoped?.aiSpendUsd.current).toEqual({
       state: BranchMetricAvailability.Partial,
       value: 0,
       disclosure: BranchMetricDisclosure.CostIncomplete,
     });
-    // Positive sibling: the SAME range publishes the zero once the only
-    // qualifying evidence is readable and simply sits outside it.
     expect(projectSpendSweep(30).windowScoped?.aiSpendUsd.current.value).toBe(
       0
     );
@@ -244,10 +210,6 @@ describe("ISS-7364: a knowable zero is not an unknown", () => {
   ])(
     "keeps cost carrying $label as unknown, not as a knowable zero",
     ({ occurredAt }) => {
-      // Evidence whose instant cannot be READ never reaches the window filter,
-      // so "none of it landed in this range" is not a fact the cohort supports:
-      // the contribution may well be in the range. Absence of evidence and
-      // evidence that cannot be placed are different answers.
       const unplaceable = projectCanonicalBranchListMetrics({
         branches: sweepCohort(),
         pullRequests: [],
@@ -261,14 +223,11 @@ describe("ISS-7364: a knowable zero is not an unknown", () => {
         ...rangeFor(30),
         now: END,
       });
-      // ISS-12346 C6 and operator ruling 2026-10-14: an undatable event stars
-      // the figure; it does not withhold it.
       expect(unplaceable.windowScoped?.aiSpendUsd.current).toEqual({
         state: BranchMetricAvailability.Partial,
         value: 0,
         disclosure: BranchMetricDisclosure.CostIncomplete,
       });
-      // The state it must NOT take: the $0.00* a placeable contribution earns.
       expect(unplaceable.windowScoped?.aiSpendUsd.current).not.toEqual({
         state: BranchMetricAvailability.Complete,
         value: 0,
@@ -304,9 +263,6 @@ describe("range-scoped cohort membership through the production projection", () 
       ...rangeFor(7),
       now: END,
     });
-    // The list SQL retains a future Last active and drops the stale row, so the
-    // tile counts exactly one. This fails if the projection stops handing the
-    // metric its evaluation instant.
     expect(future.windowScoped?.activeBranches.current.value).toBe(1);
   });
 
@@ -335,9 +291,6 @@ describe("range-scoped cohort membership through the production projection", () 
       },
       windows
     );
-    // 3 active now vs 2 in the prior 7 days: +50%. Comparing the range against
-    // itself instead reads the current rows' null `priorActive` and goes
-    // Unavailable.
     expect(result.windowScoped?.activeBranches.comparison?.deltaPct).toEqual({
       state: BranchMetricAvailability.Complete,
       value: 50,
@@ -346,15 +299,11 @@ describe("range-scoped cohort membership through the production projection", () 
   });
 
   it("never claims a prior-range zero from a cohort with no prior evidence", () => {
-    // Production never supplies `priorActive`, so every comparison must stay
-    // unknown — including when the prior range's scoped subset is EMPTY, where
-    // `[].some()` would otherwise skip the fail-closed guard.
     const sevenDay = projectSweep(7);
     expect(sevenDay.windowScoped?.activeBranches.comparison?.deltaPct).toEqual({
       state: BranchMetricAvailability.Unavailable,
       value: null,
     });
-    // Positive sibling: the current range on the same bundle DID resolve.
     expect(sevenDay.windowScoped?.activeBranches.current.state).toBe(
       BranchMetricAvailability.Complete
     );
@@ -390,8 +339,6 @@ function projectSpendSweep(days: number | null) {
     branches: sweepCohort(),
     pullRequests: [],
     pullRequestCoverageComplete: true,
-    // One priced contribution, 60 days old: inside 90d, outside 30d. Coverage is
-    // incomplete because only one of the cohort's Branches has complete cost.
     costContributions: [spendContribution(60)],
     costCompleteBranchIds: ["cost-branch"],
     aiSpendFacts: spendFacts([spendContribution(60)], days),
@@ -421,7 +368,6 @@ function projectNoTelemetry(days: number | null) {
   });
 }
 
-/** What a producer folds for the range: spend per window from its cost events. */
 function spendFacts(
   contributions: readonly BranchMetricCostContribution[],
   days: number | null

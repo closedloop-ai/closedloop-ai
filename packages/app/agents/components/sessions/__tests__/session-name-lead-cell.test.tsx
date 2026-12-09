@@ -18,29 +18,6 @@ import { agentSessionKeys } from "../../../hooks/agent-session-keys";
 import { createSessionTableRowFixture } from "../session-list-fixtures";
 import { SessionNameLeadCell } from "../session-name-lead-cell";
 
-/**
- * ISS-8718: the Sessions lead cell over the REAL write path — the ownership
- * gate, the data-source port, and `PATCH /agent-sessions/[id]` with the rename
- * keys ALONE plus the guard. Asserted from the test body on what the transport
- * received, not inside the fixture.
- *
- * A rejected draft stays in the field beside its alert (PRD-722). Source
- * capability and ownership remain the affordance gates.
- *
- * Every negative case asserts the LINK still renders beside the missing
- * control: this cell is the row's only route into the session, so a gate that
- * took the name with it would be a worse bug than the one it was gating.
- *
- * ## Why the viewer is SEEDED and not served
- *
- * The viewer arrives from `GET /me`, so a cell asked about ownership renders
- * the plain link for one beat before the answer lands. An absence asserted in
- * that beat passes whatever the gate does — this suite's first draft had
- * exactly that false green, and deleting the ownership check left it on. Seeding
- * `userKeys.currentUser()` makes the viewer synchronous, so every "no control"
- * assertion below is one the gate is genuinely load-bearing for.
- */
-
 const VIEWER_ID = "11111111-1111-4111-8111-111111111111";
 const SESSION_ID = "55555555-5555-4555-8555-555555555551";
 const SESSION_NAME = "agent/refactor-auth-guard";
@@ -91,7 +68,6 @@ describe("SessionNameLeadCell", () => {
   });
 
   it("offers no edit control where no data source can write", () => {
-    // No providers at all: no source, no query client. The bare table render.
     render(<SessionNameLeadCell row={OWNED_ROW} />);
 
     expect(screen.getByText(SESSION_NAME)).toBeInTheDocument();
@@ -147,8 +123,6 @@ describe("SessionNameLeadCell", () => {
 
     await waitFor(() => expect(received).toHaveLength(1));
     expect(received[0].path).toBe(`/agent-sessions/${SESSION_ID}`);
-    // The rename keys ALONE: the route refuses a body pairing them with a
-    // priority or a grouping field, so a stray key here is a 400 in production.
     expect(received[0].body).toEqual({
       name: "auth guard rewrite",
       expectedName: SESSION_NAME,
@@ -157,9 +131,6 @@ describe("SessionNameLeadCell", () => {
   });
 
   it("keeps the owner's typing in one field instead of re-selecting it per keystroke", async () => {
-    // The callback ref is stable for this reason: an inline arrow is detached
-    // and re-attached every render, and the remount's select() would make each
-    // new character replace the whole draft — so this would read "e".
     render(
       <AppCoreStoryProviders
         apiRoutes={[renameRoute([])]}
@@ -195,7 +166,6 @@ describe("SessionNameLeadCell", () => {
     await user.clear(field);
     await user.type(field, "discarded{Escape}");
 
-    // The field is gone, the name is back, and nothing was written.
     await waitFor(() =>
       expect(screen.queryByRole("textbox", EDIT_CONTROL)).toBeNull()
     );
@@ -204,11 +174,6 @@ describe("SessionNameLeadCell", () => {
   });
 
   it("does not seed the next edit with typing Escape discarded", async () => {
-    // The outcome above holds because Escape UNMOUNTS the field and React fires
-    // no blur for a removed node — so it stays green even with the draft revert
-    // deleted, and on its own it pins nothing about that revert. This is the
-    // case the revert is load-bearing for: re-opening must offer the committed
-    // name, never the name the owner just threw away.
     render(
       <AppCoreStoryProviders
         apiRoutes={[renameRoute([])]}
@@ -248,8 +213,6 @@ describe("SessionNameLeadCell", () => {
     await user.clear(field);
     await user.type(field, "   {Enter}");
 
-    // The route refuses a blank name, so a request here buys a 400 and a flash
-    // of a name the row never held.
     expect(received).toHaveLength(0);
     expect(screen.getByText(SESSION_NAME)).toBeInTheDocument();
   });
@@ -425,10 +388,6 @@ describe("SessionNameLeadCell owner is the assignee (ISS-12251 T-4.5)", () => {
 
 describe("SessionNameLeadCell grid wiring", () => {
   it("declares the rename control as the cell's grid entry target", () => {
-    // The cell holds the session LINK and this button. `grid-cell-keyboard.ts`
-    // enters a cell at its declared `data-grid-primary-editor`, else at the
-    // first operable node — the link — so without the marker Enter on a focused
-    // lead cell navigates instead of opening the editor.
     render(
       <AppCoreStoryProviders
         apiRoutes={[renameRoute([])]}
@@ -440,10 +399,6 @@ describe("SessionNameLeadCell grid wiring", () => {
 
     const control = screen.getByRole("button", EDIT_CONTROL);
     expect(control).toHaveAttribute("data-grid-primary-editor");
-    // And it must be the ONLY one in the cell: two markers reintroduce exactly
-    // the DOM-order ambiguity the attribute exists to remove.
-    // `parentElement` is the reveal wrapper itself, so this stays pinned to the
-    // cell rather than to whichever element name the wrapper happens to use.
     expect(
       control.parentElement?.querySelectorAll("[data-grid-primary-editor]")
     ).toHaveLength(1);

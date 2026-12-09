@@ -1,22 +1,3 @@
-/**
- * @file session-owner-identity.test.ts
- * @description ISS-6168 DB-backed regression coverage for session owner
- * attribution.
- *
- * Three writers can CREATE a `sessions` row. The live hook bound
- * `user_id`/`organization_id`; the transcript importer and the Codex OTel batch
- * writer did not — so on a machine whose sessions all come from the importer
- * (the normal case) every row persisted a NULL owner and the Owner column, Owner
- * facet, Branches Owner column and `byUser` rollup were blank for the whole
- * corpus, while web resolved the same sessions fine.
- *
- * These tests drive the REAL `createSqliteImporter.importSession`, the REAL
- * `persistCodexOtelBatch`, and the REAL boot wiring inside
- * `openSqliteAgentDatabase` against a live libSQL store, and assert the
- * PERSISTED row — not a call on a mock. The fix is a column that reaches disk or
- * it is nothing, and the boot claim is only a fix if the boot path actually runs
- * it.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -39,7 +20,6 @@ import { type OpenTestPrisma, openTestPrisma } from "./prisma-test-utils.js";
 const NOW = "2026-08-12T12:00:00.000Z";
 const STARTED_AT = "2026-08-12T11:00:00.000Z";
 const ENDED_AT = "2026-08-12T11:30:00.000Z";
-/** Well before RECENT_ACTIVITY_MS of NOW, so the import resolves as terminal. */
 const OLD_FILE_MTIME_MS = Date.parse("2026-08-11T00:00:00.000Z");
 
 const SIGNED_IN: SessionIdentity = {
@@ -61,9 +41,7 @@ function importerFor(
     detectBillingMode: () => "metered_api",
     getUserIdentity,
     now: () => NOW,
-    log: () => {
-      // discarded — no test here asserts on import log output
-    },
+    log: () => {},
   });
 }
 
@@ -124,6 +102,36 @@ test("ISS-6168: the transcript importer stamps the signed-in owner on the sessio
       SIGNED_IN.organizationId,
       "the imported session persists the signed-in organization_id"
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("an owner fixed when the import was decided outlives a later identity change", async () => {
+  const h = await openTestPrisma();
+  try {
+    const decidedOwner = {
+      userId: "user-decided",
+      organizationId: "org-decided",
+    };
+    const importer = importerFor(h, () => null);
+    await importer.importSession(
+      {
+        ...makeSession({
+          sessionId: "imported-decided",
+          cwd: "/sandbox/project",
+          startedAt: STARTED_AT,
+          endedAt: ENDED_AT,
+          fileModifiedAt: OLD_FILE_MTIME_MS,
+        }),
+        importOwner: decidedOwner,
+      } as Parameters<typeof importer.importSession>[0],
+      "claude"
+    );
+
+    const row = await readOwner(h, "imported-decided");
+    assert.equal(row?.user_id, decidedOwner.userId);
+    assert.equal(row?.organization_id, decidedOwner.organizationId);
   } finally {
     await h.close();
   }
@@ -262,13 +270,6 @@ test("ISS-6168: the boot claim re-runs safely against a store this user already 
   }
 });
 
-/**
- * Opens a REAL store through the production entry point, so the assertions below
- * cover the boot WIRING (`openSqliteAgentDatabase` invoking the claim), not just
- * the claim helper in isolation. `seed` runs against the same file BEFORE the
- * store opens, which is the only way to present the boot pass with rows that
- * already exist — exactly the pre-fix corpus this ticket repairs.
- */
 async function withBootedStore(
   getUserIdentity: (() => SessionIdentity | null) | undefined,
   seed: (dataDir: string) => Promise<void>,
@@ -293,7 +294,6 @@ async function withBootedStore(
   }
 }
 
-/** Insert an unowned session into a store that is not currently open. */
 async function seedUnownedSessionAt(
   dataDir: string,
   sessionId: string,
@@ -417,12 +417,6 @@ test("ISS-6168: the Codex OTel writer stamps the owner on the session row it cre
   }
 });
 
-/**
- * `session_activity_metrics.closedloop_user` is materialized from the identity
- * columns, at the CURRENT classifier version — so `backfillActivityMetrics`,
- * which only re-selects missing or version-stale rows, will never revisit it.
- * Seeded here at that current version, which is the only case that matters.
- */
 function seedActivityMetricsRow(
   h: OpenTestPrisma,
   sessionId: string,
@@ -456,9 +450,6 @@ async function readClosedloopUser(
 test("ISS-6168: a session that already knows its organization is never claimed or blanked", async () => {
   const h = await openTestPrisma();
   try {
-    // The reviewed defect (PR #4947, whitlockk): `organization_id <> $2` is NULL —
-    // never true — when the signed-in identity carries no organization, so this
-    // row passed the foreign-owner guard and the UPDATE then erased its org.
     await seedUnownedSession(h, "org-only", null, "org-other");
     await seedUnownedSession(h, "fully-unowned");
 
@@ -555,14 +546,6 @@ test("ISS-6168: a refused claim leaves the metrics cohort untouched", async () =
 test("ISS-6168: the DATA_REVISION rebuild's re-INSERT path stamps the signed-in owner", async () => {
   const h = await openTestPrisma();
   try {
-    // PR #4947 review (tamsinb): the rebuild reaches `importSessionWithTx`
-    // through its own deps bag, and today the session row always survives the
-    // teardown so the UPDATE arm — which deliberately leaves the identity
-    // columns alone — always wins. That is a runtime fact, not a type-enforced
-    // one. Driving the transaction against an ABSENT row exercises the
-    // re-INSERT branch a future teardown change would expose, and proves the
-    // rebuild carries an owner into it rather than depending on the existing
-    // row to supply one.
     const session = makeSession({
       sessionId: "rebuilt-session",
       cwd: "/sandbox/project",
@@ -580,9 +563,7 @@ test("ISS-6168: the DATA_REVISION rebuild's re-INSERT path stamps the signed-in 
           tokenUsage: createSqliteTokenUsageStore(h.prisma),
           detectBillingMode: () => "metered_api",
           getUserIdentity: () => SIGNED_IN,
-          log: () => {
-            // discarded — no test here asserts on rebuild log output
-          },
+          log: () => {},
           now: () => NOW,
         })
       )
@@ -596,20 +577,9 @@ test("ISS-6168: the DATA_REVISION rebuild's re-INSERT path stamps the signed-in 
   }
 });
 
-// ---------------------------------------------------------------------------
-// ISS-11843 — the guest window on a store that has served two accounts.
-//
-// Operator ruling (Marisol Ashgrove, 2026-10-01): "all guest since last user get
-// stamped with the newly logged in person", and its other half, "I don't want to
-// re-stamp user 1's sessions with user 2 and sync them". The blanket
-// ForeignOwnerPresent bail honored the second and broke the first: a guest
-// session on a two-account machine could never be attributed to anyone.
-// ---------------------------------------------------------------------------
-
 const EARLIER = "2026-08-12T09:00:00.000Z";
 const LATER = "2026-08-12T13:00:00.000Z";
 
-/** Seed a row with an explicit `started_at`, so a test can place it in time. */
 function seedSessionAt(
   h: OpenTestPrisma,
   sessionId: string,
@@ -648,11 +618,6 @@ test("ISS-11843: guest sessions recorded after another account's last session ar
   }
 });
 
-// Pins the operator's second requirement on the real scenario. Note what it
-// does NOT prove: the window's `user_id IS NULL` clause is redundant while the
-// boundary is `MAX(started_at)` over owned rows, so deleting that clause leaves
-// this green. The timestamp is what excludes user 1 here. See the predicate's
-// own comment — the clause stays as belt to that brace, unproven by design.
 test("ISS-11843: the other account's own sessions survive a guest-window claim untouched", async () => {
   const h = await openTestPrisma();
   try {
@@ -676,8 +641,6 @@ test("ISS-11843: the other account's own sessions survive a guest-window claim u
 test("ISS-11843: a guest session recorded BEFORE the other account's last session stays unattributed", async () => {
   const h = await openTestPrisma();
   try {
-    // Ambiguous by construction: this guest row could belong to either account,
-    // and the claim must not guess. Only the window AFTER the boundary is proof.
     await seedSessionAt(h, "guest-before-user-one", EARLIER);
     await seedSessionAt(h, "user-one-work", LATER, "u-someone-else", "org-x");
 
@@ -711,12 +674,6 @@ test("ISS-11843: a guest session with no started_at cannot be placed, so it stay
   }
 });
 
-// Mixed ISO forms, which is the whole reason the boundary ranks on
-// `canonicalStartedAtRankingKey` rather than the raw column. Byte-wise
-// `…T13:00:00Z` sorts ABOVE `…T13:00:00.500Z` (`Z` 0x5A beats `.` 0x2E) while
-// being the EARLIER instant, so swapping the ranking key back to raw
-// `started_at` claims this guest row — it is chronologically BEFORE the other
-// account's last session and must stay unattributed.
 const OWNED_SUBSECOND = "2026-08-12T13:00:00.500Z";
 const GUEST_WHOLE_SECOND = "2026-08-12T13:00:00Z";
 
@@ -745,9 +702,6 @@ test("ISS-11843: the boundary is chronological, not byte-wise, across mixed time
   }
 });
 
-// The all-or-nothing arm: `MAX` ignores NULL keys, so one unplaceable OWNED row
-// lowers the boundary and opens the window over rows that may predate the other
-// account. Deleting the `owned !== placeable` check claims the guest row here.
 test("ISS-11843: one owned row that cannot be placed in time refuses the whole claim", async () => {
   const h = await openTestPrisma();
   try {
@@ -774,9 +728,6 @@ test("ISS-11843: one owned row that cannot be placed in time refuses the whole c
   }
 });
 
-// The guest arm re-stamps the derived cohort too. Without that call the claimed
-// rows keep the `closedloop_user` their NULL owner implied, and
-// `backfillActivityMetrics` never revisits a current-version row.
 test("ISS-11843: a guest-window claim re-stamps the ClosedLoop-user cohort", async () => {
   const h = await openTestPrisma();
   try {

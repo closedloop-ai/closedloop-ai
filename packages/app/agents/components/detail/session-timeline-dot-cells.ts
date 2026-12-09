@@ -2,8 +2,8 @@ import { clamp } from "@repo/api/src/utils/math";
 import {
   type DotColor,
   getMarkerDotColor,
-} from "@repo/app/agents/components/detail/activity-dot-rendering";
-import type { ActivityMarker } from "./session-timeline-axis";
+} from "@repo/app/shared/components/session-trace/activity-dot-rendering";
+import type { ActivityMarker } from "@repo/app/shared/components/session-trace/timeline-axis";
 import type { TimelineDotEvent } from "./session-timeline-strip-parts";
 
 export function buildDotCells(
@@ -21,7 +21,6 @@ export function buildDotCells(
   return laned.map(buildDotCell);
 }
 
-/** Both marker sources in ONE pass, tagged with the lane each one belongs to. */
 function collectLaneMarkers(
   markers: readonly ActivityMarker[],
   limitDotEvents: readonly ActivityMarker[]
@@ -39,32 +38,10 @@ function collectLaneMarkers(
   return laned;
 }
 
-/** Each of the cell's three lanes, ordered and reduced to what the strip renders. */
 function buildDotCell(cell: MarkerCell): DotCell {
   return { b: orderLane(cell.b), g: orderLane(cell.g), r: orderLane(cell.r) };
 }
 
-/**
- * One lane, ordered so its first member is that bucket's FIRST event.
- *
- * ISS-8657: the limit dots used to be appended to the trouble lane in a SECOND
- * pass, so the lane's order was KIND PRIORITY — every failure, then every limit
- * — and answered to nothing else. `getDotJumpRow` takes the lane's first member,
- * the event the rail's click targets, so a bucket holding a 09:01 limit and a
- * 09:04 failure resolved to the failure.
- *
- * ISS-8721: ordering by plotted `x` alone could not answer that, because `x` is
- * not one scale on every path. It is clock-derived on the projected path
- * (`projectSessionTimeline` re-derives both sources through `resolveMarkerMs`)
- * and on the persisted-marker path, but NOT on the fallback path, where
- * `buildTurnMarker` derives `x` from a turn's ORDINAL while the limit dots carry
- * a window fraction — so a later limit could sort ahead of an earlier failure
- * and the click jumped to the wrong row. Both producers now carry the marker's
- * ABSOLUTE instant (`atMs`), which is one scale by construction, so a lane keys
- * on that whenever every one of ITS OWN members has one.
- *
- * Sorting is stable, so markers sharing a key keep the source order they had.
- */
 function orderLane(lane: readonly ActivityMarker[]): TimelineDotEvent[] {
   const keys = resolveLaneSortKeys(lane);
   return lane
@@ -78,27 +55,6 @@ function orderLane(lane: readonly ActivityMarker[]): TimelineDotEvent[] {
     }));
 }
 
-/**
- * The sort key for each member of ONE lane, parallel to `lane`: every marker's
- * `atMs` when every marker in that lane has a finite one, and otherwise every
- * marker's `x`.
- *
- * Returning one array rather than a comparator is what makes the choice a single
- * decision over the lane instead of a per-comparison one — a comparator that
- * reached for `atMs` only when BOTH sides carried it would not be transitive, so
- * the order it produced would depend on the source order it was meant to
- * replace. A key mixing milliseconds with percentages is not an order at all.
- *
- * SCOPED TO THE LANE, which is the unit `getDotJumpRow` actually reads. Deciding
- * this over the whole session instead (the shape this replaced) let ONE limit dot
- * whose instant falls outside the window — `withLimitDotInstant` withholds
- * `atMs` there, and the window is derived from transcript rows and the phase
- * span, never from a throttle's own timestamp — drop every OTHER bucket back
- * onto the mixed-scale comparison this exists to remove, including buckets whose
- * own members all carried an instant. A lane that genuinely has no common key
- * keeps the plotted-position order it already had, and no lane pays for a
- * different lane's missing instant.
- */
 function resolveLaneSortKeys(lane: readonly ActivityMarker[]): number[] {
   const instants: number[] = [];
   for (const marker of lane) {
@@ -126,7 +82,6 @@ function createMarkerCell(): MarkerCell {
 
 export type DotCell = Record<DotColor, TimelineDotEvent[]>;
 
-/** A cell mid-build: the markers each lane caught, before they are ordered. */
 type MarkerCell = Record<DotColor, ActivityMarker[]>;
 
 type LanedMarker = { color: DotColor; marker: ActivityMarker };

@@ -1,26 +1,3 @@
-/**
- * ISS-10903: Settings → Relay/Gateway "Gateway Profiles" (ISS-7043). The card
- * owns four independent IPC actions over one list — apply, rename, delete, and
- * save (for a new profile and for the selected one) — each with its own busy
- * flag and its own error slot, plus the selection effect that keeps a valid
- * profile selected as the list changes underneath it.
- *
- * What makes the error slots worth pinning is that they are keyed BY PROFILE
- * ID: a failed apply on one row must not paint an error on its sibling. Every
- * failure case here therefore asserts both that the error appears on its own
- * row and that the sibling row stays clean.
- *
- * Scoping matters here and is deliberate. The card can render the profile
- * connection form TWICE at once (the selected-profile editor and the
- * New-profile dialog), so a bare `screen.getByLabelText("Profile Name")` is
- * ambiguous by construction — every form query below is scoped to the dialog or
- * to the editor, and every row query to that row, so a case can never assert
- * against the wrong copy of the same control.
- *
- * Each case drives the rendered control and asserts the resulting IPC payload
- * or the resulting sentence — never that a mock was merely reached.
- */
-
 import {
   act,
   cleanup,
@@ -43,7 +20,6 @@ import {
 const PROFILE_A: GatewayProfileRowData = {
   id: "profile-a",
   name: "Production",
-  relayOrigin: "https://relay.prod.test",
   apiOrigin: "https://api.prod.test",
   webAppOrigin: "https://app.prod.test",
   hasCloudApiKey: true,
@@ -52,7 +28,6 @@ const PROFILE_A: GatewayProfileRowData = {
 const PROFILE_B: GatewayProfileRowData = {
   id: "profile-b",
   name: "Staging",
-  relayOrigin: "https://relay.stage.test",
   apiOrigin: "https://api.stage.test",
   webAppOrigin: "https://app.stage.test",
 };
@@ -69,7 +44,7 @@ const RENAME_CONTROL_LABEL = "Rename profile";
 const DELETE_CONTROL_LABEL = "Delete profile";
 const PROFILE_NAME_LABEL = "Profile Name";
 const TOKEN_LABEL = "Authentication Token";
-const RELAY_LABEL = "Relay URI";
+const API_URI_LABEL = "API URI";
 const SANDBOX_LABEL = "Sandbox Directory";
 const SAVED_TOKEN_PLACEHOLDER = "Leave blank to keep saved token";
 const NEW_TOKEN_PLACEHOLDER = "sk_live_...";
@@ -123,7 +98,6 @@ describe("GatewayProfilesCard — the list and its selection", () => {
     );
 
     expect(editor().getByText(PROFILE_A.name)).toBeTruthy();
-    // With no active profile, BOTH rows are appliable.
     expect(rowFor(PROFILE_A).getByText(APPLY_LABEL)).toBeTruthy();
     expect(rowFor(PROFILE_B).getByText(APPLY_LABEL)).toBeTruthy();
   });
@@ -135,7 +109,6 @@ describe("GatewayProfilesCard — the list and its selection", () => {
     fireEvent.click(rowFor(PROFILE_B).getByText(SELECT_LABEL));
 
     expect(editor().getByText(PROFILE_B.name)).toBeTruthy();
-    // The newly selected row no longer offers Select; the other one now does.
     expect(rowFor(PROFILE_B).queryByText(SELECT_LABEL)).toBeNull();
     expect(rowFor(PROFILE_A).getByText(SELECT_LABEL)).toBeTruthy();
   });
@@ -150,8 +123,7 @@ describe("GatewayProfilesCard — the list and its selection", () => {
       <GatewayProfilesCard settings={settings({ savedConfigs: [PROFILE_A] })} />
     );
 
-    // Staging is gone; the active profile takes the selection rather than none.
-    expect(screen.queryByText(PROFILE_B.relayOrigin)).toBeNull();
+    expect(screen.queryByText(rowOriginsText(PROFILE_B))).toBeNull();
     expect(editor().getByText(PROFILE_A.name)).toBeTruthy();
   });
 
@@ -478,9 +450,8 @@ describe("GatewayProfilesCard — saving a new profile", () => {
     openDialog();
 
     expect(
-      (dialog().getByLabelText(RELAY_LABEL) as HTMLInputElement).value
-    ).toBe("https://relay.prod.test");
-    // The sandbox seeds BLANK (inherit) rather than pinning today's global.
+      (dialog().getByLabelText(API_URI_LABEL) as HTMLInputElement).value
+    ).toBe("https://api.prod.test");
     expect(
       (dialog().getByLabelText(SANDBOX_LABEL) as HTMLInputElement).value
     ).toBe("");
@@ -639,7 +610,7 @@ describe("GatewayProfilesCard — saving the selected profile", () => {
         .disabled
     ).toBe(false);
 
-    fireEvent.change(editor().getByLabelText(RELAY_LABEL), {
+    fireEvent.change(editor().getByLabelText(API_URI_LABEL), {
       target: { value: "  " },
     });
 
@@ -672,8 +643,8 @@ describe("GatewayProfilesCard — saving the selected profile", () => {
     });
     expect(editor().getByText("token rejected")).toBeTruthy();
 
-    fireEvent.change(editor().getByLabelText(RELAY_LABEL), {
-      target: { value: "https://relay.new.test" },
+    fireEvent.change(editor().getByLabelText(API_URI_LABEL), {
+      target: { value: "https://api.new.test" },
     });
 
     expect(editor().queryByText("token rejected")).toBeNull();
@@ -684,19 +655,23 @@ describe("GatewayProfilesCard — saving the selected profile", () => {
     installDesktopApi({ saveConfig });
     render(<GatewayProfilesCard settings={settings()} />);
 
-    fireEvent.change(editor().getByLabelText(RELAY_LABEL), {
+    fireEvent.change(editor().getByLabelText(API_URI_LABEL), {
       target: { value: "" },
     });
     await actOn(() => {
-      fireEvent.keyDown(editor().getByLabelText(RELAY_LABEL), { key: "Enter" });
+      fireEvent.keyDown(editor().getByLabelText(API_URI_LABEL), {
+        key: "Enter",
+      });
     });
     expect(saveConfig).not.toHaveBeenCalled();
 
-    fireEvent.change(editor().getByLabelText(RELAY_LABEL), {
-      target: { value: "https://relay.new.test" },
+    fireEvent.change(editor().getByLabelText(API_URI_LABEL), {
+      target: { value: "https://api.new.test" },
     });
     await actOn(() => {
-      fireEvent.keyDown(editor().getByLabelText(RELAY_LABEL), { key: "Enter" });
+      fireEvent.keyDown(editor().getByLabelText(API_URI_LABEL), {
+        key: "Enter",
+      });
     });
 
     expect(saveConfig).toHaveBeenCalledTimes(1);
@@ -706,29 +681,23 @@ describe("GatewayProfilesCard — saving the selected profile", () => {
     installDesktopApi();
     render(<GatewayProfilesCard settings={settings()} />);
     expect(
-      (editor().getByLabelText(RELAY_LABEL) as HTMLInputElement).value
-    ).toBe(PROFILE_A.relayOrigin);
+      (editor().getByLabelText(API_URI_LABEL) as HTMLInputElement).value
+    ).toBe(PROFILE_A.apiOrigin);
 
     fireEvent.click(rowFor(PROFILE_B).getByText(SELECT_LABEL));
 
     expect(
-      (editor().getByLabelText(RELAY_LABEL) as HTMLInputElement).value
-    ).toBe(PROFILE_B.relayOrigin);
+      (editor().getByLabelText(API_URI_LABEL) as HTMLInputElement).value
+    ).toBe(PROFILE_B.apiOrigin);
   });
 });
 
-/** What `saveConfig` receives: the card builds it field by field. */
 type SaveConfigPayload = Record<string, unknown>;
 
 function savedConfigMock(id = "profile-c") {
   return vi.fn(async (_payload: SaveConfigPayload) => ({ id }));
 }
 
-/**
- * The payload of the FIRST saveConfig call, failing loudly when there was no
- * call at all — so a case asserting on payload fields can never pass because
- * the save never happened.
- */
 function firstPayload(
   mock: ReturnType<typeof savedConfigMock>
 ): SaveConfigPayload {
@@ -739,12 +708,10 @@ function firstPayload(
   return call[0];
 }
 
-/** The settings object the card projects, overridable per case. */
 function settings(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
   return {
-    relayOrigin: "https://relay.prod.test",
     apiOrigin: "https://api.prod.test",
     webAppOrigin: "https://app.prod.test",
     sandboxBaseDirectory: GLOBAL_SANDBOX,
@@ -754,14 +721,9 @@ function settings(
   };
 }
 
-/**
- * Scope to one profile's row. Keyed on `relayOrigin` because it is unique per
- * profile and appears only in the row — the profile NAME also renders in the
- * selected-profile editor, which would make the lookup ambiguous.
- */
 function rowFor(profile: GatewayProfileRowData) {
   const row = screen
-    .getByText(profile.relayOrigin)
+    .getByText(rowOriginsText(profile))
     .closest(`[data-testid="${GATEWAY_PROFILE_ROW_TEST_ID}"]`);
   if (!row) {
     throw new Error(`no profile row rendered for ${profile.name}`);
@@ -769,7 +731,6 @@ function rowFor(profile: GatewayProfileRowData) {
   return within(row as HTMLElement);
 }
 
-/** Scope to the selected-profile editor beneath the list. */
 function editor() {
   const container = screen
     .getByText(SELECTED_PROFILE_COPY)
@@ -780,7 +741,6 @@ function editor() {
   return within(container as HTMLElement);
 }
 
-/** Scope to the New-profile dialog. */
 function dialog() {
   return within(screen.getByRole("dialog"));
 }
@@ -832,14 +792,12 @@ function installDesktopApi(
   });
 }
 
-// React closes an `act` scope as soon as its callback settles. The mocked IPC
-// resolves or rejects on a later microtask, so a synchronous callback closes
-// the scope before the component's catch/finally state updates land, and React
-// reports those as updates "not wrapped in act". Awaiting inside the scope
-// holds it open across that turn, so the updates are flushed before the
-// caller's assertions read the DOM.
 async function actOn(fire: () => void | Promise<void>) {
   await act(async () => {
     await fire();
   });
+}
+
+function rowOriginsText(profile: GatewayProfileRowData): string {
+  return `${profile.apiOrigin} - ${profile.webAppOrigin}`;
 }

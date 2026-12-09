@@ -15,6 +15,10 @@ import {
   ArtifactStatusReadOnlyReason as ReadOnlyReason,
 } from "@repo/api/src/types/artifact-status-contract";
 import { ARTIFACT_STATUS_DISPLAY_LABELS } from "@repo/api/src/types/artifact-status-display";
+import {
+  pickMenuItemByShortcut,
+  ShortcutNumber,
+} from "@repo/app/shared/components/shortcut-number";
 import { resolveArtifactStatusMark } from "@repo/app/shared/lib/artifact-status-appearance";
 import { groupArtifactStatusTargets } from "@repo/app/shared/lib/artifact-status-targets";
 import type {
@@ -39,7 +43,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@repo/design-system/components/ui/tooltip";
-import { useRef } from "react";
+import { cn } from "@repo/design-system/lib/utils";
+import { useContext, useRef } from "react";
+import { ArtifactStatusCellTruncation } from "./artifact-status-cell-truncation";
 import {
   ArtifactStatusDisplayMark,
   ArtifactStatusMark,
@@ -50,24 +56,17 @@ import {
   useArtifactStatusPresentation,
 } from "./artifact-status-presentation";
 
-/**
- * The one variant that WRITES.
- *
- * Editability is read from `capability` and never from whether `onCommit` was
- * passed (UAS-024). A read-only row therefore renders the mark plus the REASON
- * and no interactive control at all, which is the state the handler-presence
- * inference could not express: "editable but refused" and "read-only because
- * provider-derived" were the same absent handler.
- */
 export function ArtifactStatusEditor<
   S extends ArtifactStatusSingleSubjectEditSurface,
 >(props: ArtifactStatusEditorProps<S>) {
   const {
     ariaLabel,
     capability,
+    numberShortcuts,
     onCancel,
     onCommit,
     surface,
+    triggerClassName,
     triggerId,
     triggerVariant,
     view,
@@ -78,9 +77,11 @@ export function ArtifactStatusEditor<
       <EditableArtifactStatus
         allowedTargets={capability.allowedTargets}
         ariaLabel={ariaLabel}
+        numberShortcuts={numberShortcuts}
         onCancel={onCancel}
         onCommit={onCommit}
         surface={surface}
+        triggerClassName={triggerClassName}
         triggerId={triggerId}
         triggerVariant={triggerVariant}
         view={view}
@@ -100,11 +101,6 @@ export function ArtifactStatusEditor<
   );
 }
 
-/**
- * What each refusal says, in the reader's terms. Exhaustive `Record`, so a fifth
- * reason fails `tsc` here rather than reaching {@link READ_ONLY_FALLBACK_COPY}.
- *
- */
 const ARTIFACT_STATUS_READ_ONLY_COPY: Readonly<
   Record<
     Exclude<
@@ -121,13 +117,8 @@ const ARTIFACT_STATUS_READ_ONLY_COPY: Readonly<
     "You do not have permission to change this status.",
 });
 
-/** For a reason a version-skewed producer invented: refuse, and say only that. */
 const READ_ONLY_FALLBACK_COPY = "This status cannot be changed here.";
 
-/**
- * An empty `allowedTargets` is honest and is NOT a refusal: the control exists
- * and opens, and states that nothing is a legal move right now.
- */
 const NO_ALLOWED_TARGETS_COPY = "No status change is available right now.";
 
 function ReadOnlyArtifactStatus({
@@ -146,6 +137,7 @@ function ReadOnlyArtifactStatus({
   view: ArtifactStatusView;
 }>) {
   const presentation = useArtifactStatusPresentation(view);
+  const truncating = useContext(ArtifactStatusCellTruncation);
 
   if (triggerVariant === ArtifactStatusVariant.Icon) {
     const refusalCopy = artifactStatusReadOnlyReasonCopy(reason);
@@ -214,7 +206,10 @@ function ReadOnlyArtifactStatus({
         aria-label={
           ariaLabel ?? `${artifactStatusFullLabel(view)}. ${refusalCopy}`
         }
-        className="m-0 inline-flex min-w-0 flex-col items-start justify-center gap-y-0.5 border-0 p-0 max-md:max-w-full"
+        className={cn(
+          "m-0 inline-flex min-w-0 flex-col items-start justify-center gap-y-0.5 border-0 px-1.5 py-0",
+          truncating ? "max-w-full" : "max-md:max-w-full"
+        )}
         id={triggerId}
         title={refusalCopy}
       >
@@ -222,7 +217,14 @@ function ReadOnlyArtifactStatus({
           variant={ArtifactStatusVariant.CompactCell}
           view={view}
         />
-        <span className="whitespace-nowrap text-muted-foreground text-xs leading-tight max-md:whitespace-normal">
+        <span
+          className={cn(
+            "text-muted-foreground text-xs leading-tight",
+            truncating
+              ? "max-w-full truncate"
+              : "whitespace-nowrap max-md:whitespace-normal"
+          )}
+        >
           {refusalCopy}
         </span>
       </fieldset>
@@ -247,29 +249,42 @@ function EditableArtifactStatus<
   allowedTargets,
   ariaLabel,
   onCancel,
+  numberShortcuts = false,
   onCommit,
   surface,
+  triggerClassName,
   triggerId,
   triggerVariant,
   view,
 }: Readonly<{
   allowedTargets: readonly ArtifactStatusRawValue[];
   ariaLabel?: string;
+  numberShortcuts?: boolean;
   onCancel?: () => void;
   onCommit: (commit: ArtifactStatusCommitFor<S>) => void;
   surface: S;
+  triggerClassName?: string;
   triggerId?: string;
   triggerVariant?: typeof ArtifactStatusVariant.Icon;
   view: ArtifactStatusView;
 }>) {
   const { accessibleName } = useArtifactStatusPresentation(view);
+  const truncating = useContext(ArtifactStatusCellTruncation);
   const targetGroups = groupArtifactStatusTargets(
     allowedTargets,
     view.vocabulary
   );
-  // Whether THIS opening ended in a commit. `onCancel` is the other exit, and
-  // Radix reports both as the same close.
   const committed = useRef(false);
+  const ordered = targetGroups.flatMap((group) => [
+    ...group.parents.map(({ target }) => target),
+    ...group.children.map(({ target }) => target),
+  ]);
+  const commit = (target: ArtifactStatusRawValue) => {
+    committed.current = true;
+    onCommit(buildSingleSubjectCommit(view, surface, target));
+  };
+  const shortcutOf = (target: ArtifactStatusRawValue) =>
+    numberShortcuts ? ordered.indexOf(target) + 1 : undefined;
 
   return (
     <DropdownMenu
@@ -287,9 +302,8 @@ function EditableArtifactStatus<
         <button
           aria-label={ariaLabel ?? accessibleName}
           className={
-            triggerVariant === ArtifactStatusVariant.Icon
-              ? `flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-muted ${CHIP_FOCUS_RING_CLASS}`
-              : "inline-flex items-center rounded-md px-1.5 py-0.5 hover:bg-muted"
+            triggerClassName ??
+            editableTriggerClassName(triggerVariant, truncating)
           }
           id={triggerId}
           type="button"
@@ -309,7 +323,10 @@ function EditableArtifactStatus<
           )}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      <DropdownMenuContent
+        align="start"
+        onKeyDown={numberShortcuts ? pickMenuItemByShortcut : undefined}
+      >
         {targetGroups.length > 0 ? (
           targetGroups.map((group) => (
             <DropdownMenuGroup
@@ -321,10 +338,8 @@ function EditableArtifactStatus<
                   <ArtifactStatusTargetItem
                     key={target}
                     normalized={normalized}
-                    onSelect={() => {
-                      committed.current = true;
-                      onCommit(buildSingleSubjectCommit(view, surface, target));
-                    }}
+                    onSelect={() => commit(target)}
+                    shortcut={shortcutOf(target)}
                     target={target}
                     vocabulary={view.vocabulary}
                   />
@@ -339,10 +354,8 @@ function EditableArtifactStatus<
                 <ArtifactStatusTargetItem
                   key={target}
                   normalized={normalized}
-                  onSelect={() => {
-                    committed.current = true;
-                    onCommit(buildSingleSubjectCommit(view, surface, target));
-                  }}
+                  onSelect={() => commit(target)}
+                  shortcut={shortcutOf(target)}
                   target={target}
                   vocabulary={view.vocabulary}
                 />
@@ -362,11 +375,13 @@ function EditableArtifactStatus<
 function ArtifactStatusTargetItem({
   normalized,
   onSelect,
+  shortcut,
   target,
   vocabulary,
 }: Readonly<{
   normalized: NormalizedArtifactStatus;
   onSelect: () => void;
+  shortcut?: number;
   target: ArtifactStatusRawValue;
   vocabulary: ArtifactStatusVocabulary;
 }>) {
@@ -384,6 +399,7 @@ function ArtifactStatusTargetItem({
       className={normalized.detail ? "ml-3 border-l pl-3" : undefined}
       onSelect={onSelect}
     >
+      {shortcut ? <ShortcutNumber value={shortcut} /> : null}
       {!normalized.detail && (
         <StatusAppearanceIcon
           appearance={resolveArtifactStatusMark(facet).appearance}
@@ -397,7 +413,6 @@ function ArtifactStatusTargetItem({
   );
 }
 
-/** Canonical user-facing explanation for one status write refusal. */
 export function artifactStatusReadOnlyReasonCopy(
   reason: ArtifactStatusReadOnlyReason
 ): string {
@@ -410,13 +425,6 @@ export function artifactStatusReadOnlyReasonCopy(
   return READ_ONLY_FALLBACK_COPY;
 }
 
-/**
- * `ArtifactStatusCommitFor<S>` is a conditional type, and `S` is still a naked
- * type parameter here, so `tsc` defers it and cannot see that
- * `ArtifactStatusSingleSubjectEditSurface` only ever selects the non-grouped
- * arm. The one assertion in this file is contained here rather than repeated at
- * each call site.
- */
 function buildSingleSubjectCommit<
   S extends ArtifactStatusSingleSubjectEditSurface,
 >(
@@ -452,4 +460,16 @@ function ArtifactStatusTargetParentLabel({
       {ARTIFACT_STATUS_DISPLAY_LABELS[root]}
     </DropdownMenuLabel>
   );
+}
+
+function editableTriggerClassName(
+  triggerVariant: typeof ArtifactStatusVariant.Icon | undefined,
+  truncating: boolean
+): string {
+  return triggerVariant === ArtifactStatusVariant.Icon
+    ? `flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-muted ${CHIP_FOCUS_RING_CLASS}`
+    : cn(
+        "inline-flex items-center rounded-md px-1.5 py-0.5 hover:bg-muted",
+        truncating && "min-w-0 max-w-full"
+      );
 }

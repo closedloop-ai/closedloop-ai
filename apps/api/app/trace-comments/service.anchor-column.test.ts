@@ -1,7 +1,3 @@
-/**
- * ISS-11212 (PLN-2120 Step 3): trace anchors are written to and read from the
- * `CommentThread.anchor` column, and every native write stamps `bodyFormat`.
- */
 import { CommentTargetType, ThreadStatus } from "@repo/api/src/types/comment";
 import { CommentAnchorState } from "@repo/api/src/types/comment-anchor";
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
@@ -25,6 +21,11 @@ vi.mock("@repo/database", async () => {
     ArtifactType: { SESSION: "SESSION", BRANCH: "BRANCH" },
   });
 });
+
+vi.mock(
+  "@/app/integrations/github/issue-sync/comment-publication-service",
+  () => ({ publicationService: { enqueue: vi.fn() } })
+);
 
 vi.mock("@repo/observability/log", () => ({
   log: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
@@ -157,7 +158,6 @@ describe("trace comment reads", () => {
 
     const comments = await traceCommentsService.list(input);
 
-    // Byte-compatible with the anchor the legacy routes served from metadata.
     expect(JSON.stringify(comments?.[0]?.anchor)).toBe(
       JSON.stringify(sessionTraceAnchor)
     );

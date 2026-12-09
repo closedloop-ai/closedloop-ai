@@ -1,7 +1,13 @@
 import {
   ArtifactActivityAction,
   ArtifactActivityActorType,
+  buildStatusChangeSnapshots,
 } from "@repo/api/src/types/artifact-activity";
+import {
+  ArtifactFieldEditField,
+  buildArtifactFieldEditSnapshots,
+} from "@repo/api/src/types/artifact-field-edit-receipt";
+import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
 import {
   PROJECT_ARTIFACT_LANE_POLICY_VERSION,
@@ -256,6 +262,12 @@ describe("PRD-724 board lane write inside canonical placement", () => {
       null,
     ],
     [
+      "Session ownership",
+      ArtifactType.SESSION,
+      ProjectArtifactPlacementGroupField.AssigneeId,
+      null,
+    ],
+    [
       "Deployment priority",
       ArtifactType.DEPLOYMENT,
       ProjectArtifactPlacementGroupField.Priority,
@@ -368,6 +380,90 @@ describe("PRD-724 board lane write inside canonical placement", () => {
     expect(captureArtifactUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ undoOfTransactionId: TRANSACTION_ID })
     );
+  });
+
+  it("restores the lane from a board-attributed status receipt envelope", async () => {
+    const tx = mockDeep<TransactionClient>();
+    const snapshots = buildStatusChangeSnapshots({
+      before: IssueStatus.Todo,
+      after: IssueStatus.InProgress,
+      provenance: {
+        surface: ArtifactStatusEditSurface.Board,
+        commitGroupId: TRANSACTION_ID,
+      },
+    });
+    tx.artifactActivityEvent.findMany.mockResolvedValue([
+      {
+        ...activityEvent(IssueStatus.Todo, IssueStatus.InProgress),
+        after: snapshots.after,
+        before: snapshots.before,
+      },
+    ]);
+    tx.artifact.findMany.mockResolvedValue([artifact(IssueStatus.InProgress)]);
+    tx.artifact.update.mockResolvedValue(artifact(IssueStatus.Todo));
+    const prepared = await prepareProjectArtifactPlacementLaneWrite({
+      actor: ACTOR,
+      destinationProjectId: PROJECT_ID,
+      organizationId: ORGANIZATION_ID,
+      placement: {
+        expectedProjectVersions: { [PROJECT_ID]: "version-2" },
+        idempotencyKey: "undo-envelope",
+        kind: ProjectArtifactPlacementKind.Undo,
+        source: ProjectArtifactPlacementSource.Undo,
+        undoOfTransactionId: TRANSACTION_ID,
+      },
+      policy: null,
+      sourceArtifactIds: [ROOT_ID],
+      state: placementState(),
+      tx,
+    });
+    if (!prepared.ok) {
+      throw new Error(prepared.error.message);
+    }
+
+    await applyPreparedProjectArtifactPlacementLaneWrite({
+      organizationId: ORGANIZATION_ID,
+      prepared: prepared.value,
+      transactionId: "88888888-8888-7888-8888-888888888888",
+      tx,
+    });
+
+    expect(tx.artifact.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: IssueStatus.Todo } })
+    );
+  });
+
+  it.each([
+    { field: "priority", value: IssueStatus.Todo },
+    { field: ArtifactFieldEditField.Status, value: null },
+  ])("refuses Undo when a status receipt is malformed: %j", async (before) => {
+    const tx = mockDeep<TransactionClient>();
+    tx.artifactActivityEvent.findMany.mockResolvedValue([
+      {
+        ...activityEvent(IssueStatus.Todo, IssueStatus.InProgress),
+        before,
+      },
+    ]);
+    tx.artifact.findMany.mockResolvedValue([artifact(IssueStatus.InProgress)]);
+    const prepared = await prepareProjectArtifactPlacementLaneWrite({
+      actor: ACTOR,
+      destinationProjectId: PROJECT_ID,
+      organizationId: ORGANIZATION_ID,
+      placement: {
+        expectedProjectVersions: { [PROJECT_ID]: "version-2" },
+        idempotencyKey: "undo-malformed",
+        kind: ProjectArtifactPlacementKind.Undo,
+        source: ProjectArtifactPlacementSource.Undo,
+        undoOfTransactionId: TRANSACTION_ID,
+      },
+      policy: null,
+      sourceArtifactIds: [ROOT_ID],
+      state: placementState(),
+      tx,
+    });
+
+    expect(prepared.ok).toBe(false);
+    expect(tx.artifact.update).not.toHaveBeenCalled();
   });
 
   it("restores distinct selected raw statuses from one placement receipt", async () => {
@@ -516,3 +612,46 @@ function placementState(): PlacementState {
     projectVersions: { [PROJECT_ID]: "version-1" },
   };
 }
+
+it.each([42, {}, ["owner"]])(
+  "rejects malformed owner values in additive Undo receipts: %j",
+  async (value) => {
+    const tx = mockDeep<TransactionClient>();
+    const snapshots = buildArtifactFieldEditSnapshots({
+      field: ArtifactFieldEditField.AssigneeId,
+      before: null,
+      after: ROOT_ID,
+    });
+    tx.artifactActivityEvent.findMany.mockResolvedValue([
+      {
+        ...activityEvent(IssueStatus.Todo, IssueStatus.Todo),
+        action: ArtifactActivityAction.Assignment,
+        before: snapshots.before,
+        after: { ...snapshots.after, value },
+      },
+    ]);
+    const result = await prepareProjectArtifactPlacementLaneWrite({
+      actor: ACTOR,
+      destinationProjectId: PROJECT_ID,
+      organizationId: ORGANIZATION_ID,
+      placement: {
+        kind: ProjectArtifactPlacementKind.Undo,
+        expectedProjectVersions: { [PROJECT_ID]: "version-2" },
+        idempotencyKey: "undo-invalid-owner",
+        source: ProjectArtifactPlacementSource.Undo,
+        undoOfTransactionId: TRANSACTION_ID,
+      },
+      policy: null,
+      sourceArtifactIds: [ROOT_ID],
+      state: placementState(),
+      tx,
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        detail: { reason: ProjectArtifactPlacementErrorReason.StaleVersion },
+      },
+    });
+    expect(tx.artifact.update).not.toHaveBeenCalled();
+  }
+);

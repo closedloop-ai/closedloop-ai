@@ -34,9 +34,6 @@ function humanActorFor(
   return result.current.context.humanActor;
 }
 
-// ISS-12585: the transcript's human turns are the session creator's, matching
-// the server trace; the deprecated `user` field (now the assignee) stands in
-// only for an API that predates `createdBy`.
 describe("useTranscriptTraceItems human actor", () => {
   it("names the creator, not the deprecated user alias", () => {
     expect(humanActorFor({ createdBy: CREATOR, user: ALIAS })).toEqual({

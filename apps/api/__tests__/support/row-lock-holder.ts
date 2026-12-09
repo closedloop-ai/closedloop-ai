@@ -1,27 +1,12 @@
 import { type TransactionClient, withDb } from "@repo/database";
 
-/** Bounded so a lock wait that never happens fails the case, not the suite. */
 const LOCK_POLL_DEADLINE_MS = 2000;
 
 export type RowLockHolder = {
-  /**
-   * Resolve true once exactly `count` backends wait behind the holder, directly
-   * or behind another waiter in its queue. False when the deadline passes.
-   */
   waitForWaiters(count: number): Promise<boolean>;
-  /** Commit the holder's transaction, releasing its locks. */
   release(): Promise<void>;
 };
 
-/**
- * Open a transaction, run `lock` in it, and keep it open until `release()`.
- *
- * Waiters are counted from THIS holder's backend pid, never database-wide: the
- * integration tier runs files in parallel on one database, so a lock wait in
- * another file must not satisfy or fail this one. A second writer on the same
- * row waits on the first writer's tuple lock, not on the holder, so the count
- * follows `pg_blocking_pids` transitively.
- */
 export async function holdRowLock(
   lock: (tx: TransactionClient) => Promise<unknown>
 ): Promise<RowLockHolder> {

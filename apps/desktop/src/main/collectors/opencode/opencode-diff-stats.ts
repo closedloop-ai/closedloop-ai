@@ -1,30 +1,3 @@
-/**
- * @file opencode-diff-stats.ts
- * @description Build a session's aggregate `diffStats`, preferring the
- * `session` table's `summary_*` columns and falling back to patch-part
- * accumulation. Extracted from `opencode-parser.ts` (under the root AGENTS.md
- * line-count contract) when ISS-5238 F5 added the
- * validation this path never had.
- *
- * ISS-5238 (F5): the summary columns used to be read with a bare
- * `Number(cell || 0)`. A non-numeric TEXT/BLOB cell yields `NaN` and `"-3"`
- * yields `-3`, and neither was validated, clamped, or floored — in sharp
- * contrast to the token path, which routes every counter through
- * `readStorageTokenCount` and THROWS on exactly these values. A `NaN` reached
- * `buildOpencodeSessionRecord`, `JSON.stringify(NaN)` emitted `null`, and the
- * cloud reader's `diffStatsSchema` (`z.number()`) rejected the session HEADER
- * line — so `parse-opencode.ts` discarded the ENTIRE session, every valid
- * message/tool/token line with it. The desktop write "succeeded", so the
- * materializer fingerprint advanced and the projection froze in a state the
- * cloud can never render.
- *
- * So the summary columns are now validated through the SAME canonical reader the
- * token path uses. A column that is present but is not a non-negative safe
- * integer makes the whole summary triple untrustworthy: it is reported on the
- * monitored channel and the read falls through to the patch-part accumulation,
- * which is an independently derived value rather than a fabricated one. Nothing
- * non-finite or negative can be emitted from here.
- */
 import { clampStorageTokenCount } from "../../cost/token-counts.js";
 import {
   computeUnifiedDiffDelta,
@@ -33,17 +6,14 @@ import {
 import type { NormalizedDiffStats } from "../types.js";
 import { describeOpencodeCell } from "./opencode-parse-failure.js";
 
-/** A raw `session` row as read back from the foreign `opencode.db`. */
 type DiffStatsSourceRow = Record<string, unknown>;
 
-/** Patch-part accumulated diff counters, the fallback source. */
 export type OpencodePatchDiffTotals = {
   added: number;
   removed: number;
   filesChanged: number;
 };
 
-/** The validated `summary_additions` / `summary_deletions` / `summary_files` triple. */
 type SummaryCounts = {
   adds: number;
   dels: number;
@@ -82,11 +52,6 @@ function readSummaryCount(
   return read.value;
 }
 
-/**
- * Validate the whole summary triple, returning `null` when ANY column is
- * unusable. Partial trust is not on the table: a session whose additions parsed
- * but whose deletions did not would otherwise publish a half-real diff.
- */
 function readSummaryCounts(
   sessionRow: DiffStatsSourceRow,
   report: (message: string) => void
@@ -112,12 +77,6 @@ function readSummaryCounts(
   return { adds, dels, files };
 }
 
-/**
- * Resolve the summary-column branch, or `null` to fall through to the patch
- * accumulation. `summary_diffs` (unified diff TEXT) supplies line counts only
- * where the explicit columns are zeroed out; the explicit columns stay
- * authoritative when they carry data.
- */
 function diffStatsFromSummary(
   sessionRow: DiffStatsSourceRow,
   summary: SummaryCounts
@@ -148,10 +107,6 @@ function diffStatsFromSummary(
   return null;
 }
 
-/**
- * CR-4/CR-9: build aggregate `diffStats`. Prefers the session row's validated
- * `summary_*` columns and falls back to patch-part accumulation.
- */
 export function resolveOpencodeDiffStats(
   sessionRow: DiffStatsSourceRow,
   hasSummaryCols: boolean,

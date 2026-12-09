@@ -3,10 +3,6 @@ import {
   normalizeGitHubActorType,
 } from "@repo/api/src/types/github-actor";
 
-/**
- * Stable subset of a GitHub user payload used by PR comment sync and webhook
- * projection. `id` is the numeric GitHub database id when REST provides it.
- */
 export type GitHubCommentAuthor = {
   id: number | null;
   login: string;
@@ -15,9 +11,6 @@ export type GitHubCommentAuthor = {
   actorType?: GitHubActorType;
 };
 
-/**
- * REST issue-comment shape normalized for PR conversation comments.
- */
 export type GitHubPullRequestIssueComment = {
   id: number;
   node_id: string | null;
@@ -32,10 +25,6 @@ export type GitHubPullRequestIssueComment = {
   is_updated: boolean;
 };
 
-/**
- * REST review-comment shape normalized for inline PR comments, enriched with a
- * GraphQL review-thread node id and resolved state when available.
- */
 export type GitHubPullRequestReviewComment = {
   id: number;
   node_id: string | null;
@@ -62,7 +51,6 @@ export type GitHubPullRequestReviewComment = {
   is_updated: boolean;
 };
 
-/** Stable subset of a pull request review returned by the GitHub REST reviews list. */
 export type GitHubPullRequestReview = {
   id: number;
   user: Pick<GitHubCommentAuthor, "login" | "avatar_url" | "actorType"> | null;
@@ -80,10 +68,6 @@ type GitHubCommentAuthorPayload = {
   type?: unknown;
 } | null;
 
-/**
- * Normalize optional GitHub REST author payloads into the app's stable comment
- * author shape.
- */
 export function mapGitHubCommentAuthor(
   user: GitHubCommentAuthorPayload
 ): GitHubCommentAuthor | null {
@@ -102,7 +86,6 @@ export function mapGitHubCommentAuthor(
   };
 }
 
-/** Normalize a review-body author without widening the established review DTO. */
 function mapGitHubPullRequestReviewAuthor(
   user: GitHubCommentAuthorPayload
 ): GitHubPullRequestReview["user"] {
@@ -117,9 +100,6 @@ function mapGitHubPullRequestReviewAuthor(
   };
 }
 
-/**
- * Normalize a GitHub issue comment from the PR conversation tab.
- */
 export function mapPullRequestIssueComment(comment: {
   id: number;
   node_id?: string | null;
@@ -145,10 +125,6 @@ export function mapPullRequestIssueComment(comment: {
   };
 }
 
-/**
- * Normalize a GitHub inline review comment and attach its review-thread node id
- * when GraphQL lookup data is available.
- */
 export function mapPullRequestReviewComment(
   comment: {
     id: number;

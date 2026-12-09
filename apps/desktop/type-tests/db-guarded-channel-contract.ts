@@ -18,23 +18,23 @@
  * `@ts-expect-error` below FAILS THE BUILD if the guard ever stops rejecting
  * that channel.
  */
+import { CoachingIpcChannel } from "../src/shared/coaching-ipc-channel.js";
+import { CostReconciliationIpcChannel } from "../src/shared/cost-reconciliation-ipc-channel.js";
 import type { NotDbGuarded } from "../src/shared/db-host-shutdown-contract.js";
 import { SHARED_AGENT_COMPONENTS_IPC_CHANNELS } from "../src/shared/shared-agent-components-contract.js";
 import { SHARED_AGENT_SESSIONS_IPC_CHANNELS } from "../src/shared/shared-agent-sessions-contract.js";
 import { SHARED_BRANCHES_IPC_CHANNELS } from "../src/shared/shared-branches-contract.js";
 
-/** Stands in for the preload's unguarded `invoke` (identical constraint). */
 declare function invokeUnguarded<TChannel extends string>(
   channel: TChannel & NotDbGuarded<TChannel>,
   ...args: unknown[]
 ): Promise<unknown>;
 
-/** A channel with no `withDb` handler behind it stays perfectly usable. */
 export const unguardedChannelsStillCompile: Promise<unknown>[] = [
   invokeUnguarded("desktop:get-settings"),
   invokeUnguarded("desktop:get-runtime-status"),
-  invokeUnguarded("desktop:pack:get-analytics", "pack-id"),
-  invokeUnguarded("desktop:coaching:install", "distribution-id"),
+  invokeUnguarded(CoachingIpcChannel.InstallPack, "source-dir"),
+  invokeUnguarded(CostReconciliationIpcChannel.ListCostReconciliation),
 ];
 
 /**
@@ -51,6 +51,5 @@ export const guardedChannelsAreCompileErrors: Promise<unknown>[] = [
   // @ts-expect-error — the agent-components channels live under desktop:db:*.
   invokeUnguarded(SHARED_AGENT_COMPONENTS_IPC_CHANNELS.list),
   // @ts-expect-error — ISS-6822's page-data channel is withDb-backed like its
-  // siblings, so it must be unreachable through the unguarded invoke too.
   invokeUnguarded(SHARED_AGENT_COMPONENTS_IPC_CHANNELS.pageData),
 ];

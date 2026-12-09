@@ -35,12 +35,6 @@ describe("TableBulkActionBar", () => {
   });
 
   it("states the selection ONCE in the accessibility tree — named, not live", () => {
-    // ISS-9574 moved the live region off this bar because every host mounts it
-    // conditionally. The NAME has to stay: it is what a reader who Tabs in is
-    // told the toolbar acts on. Both halves are pinned, because putting
-    // `aria-live` back would announce the same sentence twice alongside
-    // `TableSelectionAnnouncer`, and dropping the name would delete the only
-    // statement this bar makes.
     render(
       <TableBulkActionBar actionLabel="3 artifacts selected" actions={null} />
     );
@@ -71,9 +65,6 @@ describe("TableSelectionAnnouncer source precondition (ISS-9460)", () => {
   });
 
   it("stays mounted at zero and says so — the emptying IS the announcement", () => {
-    // The moment the conditionally-mounted bar cannot cover: a filter drops the
-    // selection below the host's threshold, the rail unmounts, and a live
-    // region that unmounted with it announces nothing.
     render(<TableSelectionAnnouncer count={0} noun={ARTIFACT_NOUN} />);
 
     expect(

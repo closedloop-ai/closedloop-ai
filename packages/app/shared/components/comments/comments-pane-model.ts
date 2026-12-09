@@ -10,18 +10,13 @@ import {
 } from "@repo/api/src/types/comment-anchor";
 import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
 import type { CollectionCapabilities } from "@repo/api/src/types/comment-capabilities";
+import type { MentionRange } from "@repo/api/src/types/comment-mention-range";
 import {
   type CommentDto,
   CommentSyncStatus,
   type CommentThreadDto,
 } from "@repo/api/src/types/comment-thread-dto";
 import { clamp } from "@repo/api/src/utils/math";
-
-/**
- * Pure model for the canonical comments pane (ISS-11209). The pane renders the
- * unified thread shape (`CommentThreadDto`, PLN-2096) as it is served, so this
- * module never redeclares a thread, comment, anchor or capability type.
- */
 
 export const CommentsPaneLoadStatus = {
   Loading: "loading",
@@ -40,19 +35,10 @@ export type CommentsPaneLoadState =
 
 export type CommentsPaneDraft = {
   body: string;
-  /** Only the new-thread composer carries a kind (the staff parsing-bug flag). */
   kind?: CollectionCapabilities["commentKinds"][number];
-  /**
-   * Edit drafts only: the comment's revision when editing started. Save sends
-   * it as `expectedRevision`, so a refetch that moves the comment on while the
-   * draft is open makes the save conflict instead of overwriting that edit.
-   */
   baseRevision?: number;
-  /**
-   * The members picked in a mention composer, kept with the text so a
-   * remounted composer still sends the mentions its "@Name" tokens name.
-   */
   mentions?: TraceCommentMentions;
+  mentionRanges?: MentionRange[];
 };
 
 export type CommentsPaneDrafts = Readonly<Record<string, CommentsPaneDraft>>;
@@ -67,7 +53,6 @@ export function editDraftKey(commentId: string): string {
   return `edit:${commentId}`;
 }
 
-/** Pending keys of the actions that carry no draft. */
 export function deleteActionKey(commentId: string): string {
   return `delete:${commentId}`;
 }
@@ -84,17 +69,11 @@ export function retrySyncActionKey(threadId: string): string {
   return `retry:${threadId}`;
 }
 
-/** Where a new thread would land; `label` is the host's preview of the anchor. */
 export type CommentsPaneComposerTarget = {
   anchor: CommentAnchor;
   label?: string;
 };
 
-/**
- * What Branch detail hands its comments today (ISS-10794 review, 2026-09-23):
- * the selected PR, the Sessions on screen with their coverage note, and which
- * tab the scope describes.
- */
 export type CommentsPaneBranchScope = {
   coverageNote?: string | null;
   renderedSessionIds: readonly string[];
@@ -115,10 +94,6 @@ export type CommentsPaneCommentAffordances = {
   edit: boolean;
 };
 
-/**
- * An affordance needs the collection capability AND the item permission; the
- * host's callback is checked by the caller, which owns it.
- */
 export function threadAffordances(
   capabilities: CollectionCapabilities,
   thread: CommentThreadDto
@@ -135,8 +110,6 @@ export function threadAffordances(
     reopen: !open && capabilities.reopen && thread.permissions.canReopen,
     reply: open && capabilities.reply,
     resolve: open && capabilities.resolve && thread.permissions.canResolve,
-    // ISS-10827: only the author is told their delivery failed, so only the
-    // author is offered the retry door beside that wording.
     retrySync:
       syncFailed &&
       capabilities.retrySync &&
@@ -166,7 +139,6 @@ export function canCreateThread(
   );
 }
 
-/** A thread's anchor is revealable when the server still places it and this surface can show its kind. */
 export function isAnchorRevealable(
   thread: CommentThreadDto,
   revealableAnchorKinds: readonly CommentAnchorKind[]
@@ -183,7 +155,6 @@ export function isAnchorRevealable(
   return revealableAnchorKinds.includes(thread.anchor.kind);
 }
 
-/** The quoted text a thread's anchor previews, read from the anchor itself. */
 export function anchorPreviewText(anchor: CommentAnchor | null): string | null {
   if (!anchor) {
     return null;
@@ -196,7 +167,6 @@ export function anchorPreviewText(anchor: CommentAnchor | null): string | null {
     case CommentAnchorKind.Text:
       return anchor.quote.exact;
     case CommentAnchorKind.Code:
-      // Same `path:line` shape the Branch card prints for provider comments.
       return anchor.endLine === null
         ? anchor.path
         : `${anchor.path}:${anchor.endLine}`;
@@ -207,7 +177,6 @@ export function anchorPreviewText(anchor: CommentAnchor | null): string | null {
   }
 }
 
-/** Same placement, compared by each kind's identity fields; geometry and quotes are not identity. */
 export function isSameAnchor(
   left: CommentAnchor | null | undefined,
   right: CommentAnchor | null | undefined
@@ -261,13 +230,11 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled comment anchor: ${JSON.stringify(value)}`);
 }
 
-/** Anchor states other than ANCHORED; each one needs a host decision about its wording. */
 export type CommentsPaneAnchorStateLabels = Record<
   Exclude<CommentAnchorState, typeof CommentAnchorState.Anchored>,
   string | null
 >;
 
-/** The honest default until design approves wording: no label, only the non-text cue. */
 export const NO_ANCHOR_STATE_LABELS: CommentsPaneAnchorStateLabels = {
   [CommentAnchorState.Moved]: null,
   [CommentAnchorState.Outdated]: null,
@@ -276,7 +243,6 @@ export const NO_ANCHOR_STATE_LABELS: CommentsPaneAnchorStateLabels = {
 
 export type CommentsPaneFilter = "all" | "open" | CommentAnchorKind;
 
-/** All and Open always; an anchor-kind filter only when the source mixes kinds. */
 export function commentsPaneFilters(
   capabilities: CollectionCapabilities
 ): CommentsPaneFilter[] {
@@ -299,7 +265,6 @@ export function threadMatchesFilter(
   return (thread.anchor?.kind ?? CommentAnchorKind.Artifact) === filter;
 }
 
-/** Labels reused verbatim from the generic artifact rail's filter menu. */
 export function commentsPaneFilterLabel(
   filter: CommentsPaneFilter,
   compact = false
@@ -317,12 +282,6 @@ export function commentsPaneFilterLabel(
   return compact ? label : `${label} comments`;
 }
 
-/**
- * Branch scoping the DTO can express: a trace thread from a Session that is
- * not rendered is out of scope, and provider threads need a selected PR and
- * belong to it by whichever of its number and repository they name (an older
- * server names neither, or only the number).
- */
 export function threadInBranchScope(
   thread: CommentThreadDto,
   scope: CommentsPaneBranchScope | undefined
@@ -352,10 +311,6 @@ export function threadInBranchScope(
 
 export const COMMENTS_COUNT_UNAVAILABLE_LABEL = "Unavailable";
 
-/**
- * A failed read says "Unavailable" where the count sits and a read in flight
- * leaves the slot empty, so neither can read as zero comments.
- */
 export function commentsPaneCountLabel(
   loadState: CommentsPaneLoadState,
   count: number
@@ -372,7 +327,6 @@ export function commentsPaneCountLabel(
   }
 }
 
-/** Branch's screen-reader scope announcement, shared so both say it the same way. */
 export function commentsScopeAnnouncement(
   scope: CommentsPaneBranchScope
 ): string {
@@ -384,7 +338,6 @@ export function commentsScopeAnnouncement(
   return `Comments updated for Sessions and timeline. ${scope.renderedSessionIds.length} rendered Sessions included.`;
 }
 
-/** Branch's production breakpoints, chosen over the prototype's 1100/640 (ISS-11209). */
 export const COMMENTS_NARROW_MAX_WIDTH = 1024;
 export const COMMENTS_MOBILE_MAX_WIDTH = 639;
 export const COMMENTS_RAIL_MIN_WIDTH = 280;
@@ -399,10 +352,6 @@ export const CommentsPaneLayout = {
 export type CommentsPaneLayout =
   (typeof CommentsPaneLayout)[keyof typeof CommentsPaneLayout];
 
-/**
- * The rail's width bounds. A container narrower than the minimum caps both
- * ends at what is available, so neither pointer nor keyboard can overflow it.
- */
 export function commentsRailWidthBounds(availableWidth?: number): {
   max: number;
   min: number;
@@ -429,7 +378,6 @@ export type PullRequestKeySelection = {
   repository: string;
 };
 
-/** Reads Branch detail's selected-PR key, `<repository>#<number>`; null when it is not one. */
 export function parsePullRequestKey(
   pullRequestKey: string | null | undefined
 ): PullRequestKeySelection | null {
@@ -466,5 +414,26 @@ function providerThreadOnSelectedPullRequest(
   );
 }
 
+export const COMMENTS_PANE_TITLE = "Comments";
+
+export const COMMENTS_PANE_LOAD_FAILED =
+  "Comments are unavailable in this view.";
+
 export const TRACE_COMMENT_SELECTION_GUIDANCE =
   "Select an eligible trace row or range to add a comment.";
+
+export function reactionActionKey(commentId: string, emoji: string): string {
+  return `react:${commentId}:${emoji}`;
+}
+
+export function attachActionKey(commentId: string, batch: number): string {
+  return `attach:${commentId}:${batch}`;
+}
+
+export function removeAttachmentActionKey(attachmentId: string): string {
+  return `remove-attachment:${attachmentId}`;
+}
+
+export function openAttachmentActionKey(attachmentId: string): string {
+  return `open-attachment:${attachmentId}`;
+}

@@ -14,11 +14,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * Register the upload-attachment tool on the given MCP server. The tool only
- * requests an API-owned presigned upload URL; clients still PUT the bytes to
- * S3 using the returned URL and declared metadata.
- */
 export function registerUploadAttachment(
   server: McpServer,
   apiClient: ApiClient
@@ -39,12 +34,6 @@ export function registerUploadAttachment(
           .string()
           .min(1)
           .describe("MIME type that the S3 PUT must use exactly"),
-        // ISS-10415: bounded by the LARGER of the two ceilings, because a tool
-        // schema is per field and cannot see `mimeType` to narrow per type.
-        // Capping at the document ceiling here made the media path unreachable
-        // through MCP entirely; the API's own validator still refuses a
-        // non-media file over `MAX_ATTACHMENT_FILE_SIZE_BYTES`, so the narrower
-        // limit is enforced, it is just enforced by its owner.
         sizeBytes: z
           .number()
           .int()

@@ -6,7 +6,8 @@
     "./base.json": "./base.json",
     "./nextjs.json": "./nextjs.json",
     "./node-next.json": "./node-next.json",
-    "./react-library.json": "./react-library.json"
+    "./react-library.json": "./react-library.json",
+    "./vitest-jsdom-setup": "./vitest-jsdom-setup.ts"
   },
   "scripts": {
     "clean": "git clean -xdf .cache .turbo dist node_modules"

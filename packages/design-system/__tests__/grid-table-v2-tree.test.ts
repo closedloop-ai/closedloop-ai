@@ -1,14 +1,7 @@
-/**
- * The pure half of `GridTableV2`'s parent/child row lineage (ISS-8921):
- * flattening a sibling set into the rows a body paints, the ARIA those rows
- * declare, and the bound on the expansion set.
- *
- * These are asserted without rendering because they are where the contract
- * actually lives — a rendered assertion could pass while the helper produced the
- * wrong `aria-setsize` for a set the fixture happened not to exercise.
- */
-
-import { buildTreeIndentStyle } from "@closedloop-ai/design-system/components/ui/grid-table-v2-tree-lead";
+import {
+  buildTreeIndentStyle,
+  TreeIndentStep,
+} from "@closedloop-ai/design-system/components/ui/grid-table-v2-tree-lead";
 import { collectRenderedGroupItems } from "@closedloop-ai/design-system/lib/grid-table-v2-rows";
 import {
   collectExpandableRowIds,
@@ -26,11 +19,6 @@ type Node = { id: string; children?: Node[] };
 const getRowId = (node: Node) => node.id;
 const getChildren = (node: Node) => node.children;
 
-/**
- * Two roots. The first owns three children so `aria-setsize` has a value that
- * differs from the root set's — a fixture where both sets were the same size
- * could not tell "siblings" from "every row".
- */
 const TREE: Node[] = [
   {
     id: "a",
@@ -57,8 +45,6 @@ describe("flattenRenderRows without a child accessor", () => {
     const rows = flattenRenderRows({ getRowId, items: TREE });
 
     expect(rows.map((row) => row.rowId)).toEqual(["a", "b"]);
-    // `null` is what makes flatness inert downstream: there is no metadata for
-    // an ARIA derivation to emit, rather than metadata a guard has to suppress.
     expect(rows.map((row) => row.tree)).toEqual([null, null]);
   });
 
@@ -110,8 +96,6 @@ describe("flattenRenderRows with a child accessor", () => {
   });
 
   it("reports a row as expanded only while it owns children", () => {
-    // "b" is a leaf. An expansion id naming it must not make it read as open,
-    // or a leaf would announce a disclosure that does not exist.
     expect(flatten(["b"]).map((row) => row.tree?.isExpanded)).toEqual([
       false,
       false,
@@ -119,9 +103,6 @@ describe("flattenRenderRows with a child accessor", () => {
   });
 
   it("numbers a set by the siblings it PAINTED, not the ones it was given", () => {
-    // `dup` was already painted under "a", so the guard drops it here. If the
-    // set arithmetic still counted it, the two survivors would announce "1 of 3"
-    // and "3 of 3" — a set with a member no navigation can ever reach.
     const shared: Node = { id: "dup" };
     const rows = flattenRenderRows({
       expandedRowIds: new Set(["a", "z"]),
@@ -157,15 +138,6 @@ describe("flattenRenderRows with a child accessor", () => {
   });
 });
 
-/**
- * whitlockk review: the guard has to span a body assembled from more than one list.
- *
- * A grouped body flattens a band at a time, and a bare `flattenRenderRows`
- * guards for one call, so the repeat-paints-once contract stopped at the band
- * boundary. Both halves are pinned here — that one flattener carries the guard
- * across its calls, and that a NEW one starts clean — because a factory that got
- * the second half wrong would paint an empty card fallback beside a full grid.
- */
 describe("createSiblingFlattener", () => {
   const REPEATED: Node = { id: "shared" };
 
@@ -237,8 +209,6 @@ describe("treeRowAriaProps", () => {
 
 describe("collectExpandableRowIds", () => {
   it("reaches ids inside subtrees the user has closed", () => {
-    // "a2" is only reachable through "a". Missing it is what would make the
-    // expansion bound forget a grandchild's open state on the next toggle.
     expect(
       collectExpandableRowIds({ getChildren, getRowId, items: TREE })
     ).toEqual(new Set(["a", "a2"]));
@@ -280,8 +250,6 @@ describe("nextExpandedRowIds", () => {
   });
 
   it("drops ids the current tree can no longer expand", () => {
-    // The bound. Without it the set keeps an id for every row ever opened
-    // across every page and filter the session walked through.
     expect(
       nextExpandedRowIds({
         expandableRowIds,
@@ -328,21 +296,12 @@ describe("collectRenderedGroupItems with lineage", () => {
   });
 });
 
-/**
- * The indent is the SIGHTED half of depth — `aria-level` is the other half, and
- * the two are independent renderings of the same fact. Without this, deleting
- * the indent entirely would leave every ARIA assertion green while the table
- * painted every level flush left.
- */
 describe("buildTreeIndentStyle", () => {
   it("declares no indentation at all for a root row", () => {
     expect(buildTreeIndentStyle(FIRST_TREE_LEVEL)).toBeUndefined();
   });
 
   it("indents one full control track per level below the root", () => {
-    // The disclosure box plus the gap beside it, read from the same tokens that
-    // lay that track out — sizing it to the GLYPH instead lands a child's
-    // chevron inside its parent's gap, aligned with nothing.
     expect(buildTreeIndentStyle(FIRST_TREE_LEVEL + 1)).toEqual({
       paddingInlineStart: "calc((var(--icon-lg) + var(--density-cozy)) * 1)",
     });
@@ -351,6 +310,14 @@ describe("buildTreeIndentStyle", () => {
   it("scales the indent with depth", () => {
     expect(buildTreeIndentStyle(FIRST_TREE_LEVEL + 3)).toEqual({
       paddingInlineStart: "calc((var(--icon-lg) + var(--density-cozy)) * 3)",
+    });
+  });
+
+  it("indents a compact row one control per level so a child never starts left of its parent", () => {
+    expect(
+      buildTreeIndentStyle(FIRST_TREE_LEVEL + 2, TreeIndentStep.Control)
+    ).toEqual({
+      paddingInlineStart: "calc(var(--icon-lg) * 2)",
     });
   });
 });

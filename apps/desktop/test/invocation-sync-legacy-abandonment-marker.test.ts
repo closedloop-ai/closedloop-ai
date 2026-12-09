@@ -1,23 +1,3 @@
-/**
- * @file invocation-sync-legacy-abandonment-marker.test.ts
- * @description ISS-5855 (codex review) — the abandonment marker this ticket
- * introduced is a RENAME of a durable value, so the population that matters most
- * is the one written before the rename.
- *
- * Every Desktop build before this one parked an outlived part with the cloud's ack
- * reason as its `last_error`. An installation that upgrades therefore carries dead
- * letters marked `session_missing` that are the same permanent loss under the
- * previous name, and this lane neither recovers nor deletes them — so an allow-list
- * that recognised only the new marker would omit exactly the installs that already
- * suffered the loss, forever. AGENTS.md ("Cross-Repo Compatibility Requirements")
- * requires the previous value stay ACCEPTED.
- *
- * The negative cases are the load-bearing half. `session_missing` is also carried by
- * every row still healthily deferring inside its horizon, so an alias keyed on that
- * value could just as easily turn the ordinary ordering race into a monitored
- * data-loss alert. What keeps it honest is that the alias is reachable only from the
- * `dead_lettered` branch of the scan.
- */
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { AgentComponentInvocationSyncRejectReason } from "@repo/api/src/types/agent-component-invocation";
@@ -37,20 +17,9 @@ import {
   openDb,
 } from "./helpers/invocation-sync-fixtures.js";
 
-/** The monitored issue category a permanently-lost part must reach. */
 const ABANDONED_CATEGORY = "abandoned_invocation_sync_outbox_part";
 
 describe("ISS-5855 a legacy abandonment marker is still reported", () => {
-  /**
-   * The upgrade case. The row is seeded directly rather than driven through the
-   * lane because the lane on THIS branch can no longer produce it — that is the
-   * point: only an earlier build wrote this value, and the rows it wrote outlive
-   * the build that wrote them.
-   *
-   * Counterfactual: drop the `session_missing` entry from
-   * `DEAD_LETTER_CAUSE_FINDINGS` and this case fails with zero abandoned rows and
-   * no issue, which is the state every upgraded install would have shipped in.
-   */
   test("a part parked by an earlier build raises the abandoned-part issue", async () => {
     const dir = await makeInvocationSyncDir("aci-legacy-marker-");
     const db = await openDb(dir);
@@ -92,17 +61,6 @@ describe("ISS-5855 a legacy abandonment marker is still reported", () => {
     }
   });
 
-  /**
-   * The alias's whole risk, in one case. `session_missing` is what the cloud says
-   * on EVERY attempt while a parent is merely late, so a row still deferring
-   * inside its horizon carries the identical `last_error`. Accepting the value
-   * unconditionally would fire the monitored data-loss event on the ordinary,
-   * self-healing ordering race — the exact reflex ISS-5855's marker exists to
-   * avoid training.
-   *
-   * Counterfactual: move the alias lookup ahead of the status branch in
-   * `classifyScannedOutboxRow` and this case reports a loss that has not happened.
-   */
   test("a part still deferring under the same ack reason raises nothing", async () => {
     const dir = await makeInvocationSyncDir("aci-legacy-deferring-");
     const db = await openDb(dir);
@@ -138,12 +96,6 @@ describe("ISS-5855 a legacy abandonment marker is still reported", () => {
     }
   });
 
-  /**
-   * The other way an alias widens too far: the allow-list must stay an allow-list.
-   * `validation_failed` is a dead letter the cloud attributed to this row's own
-   * content, which is attributable and terminal by design; reporting it would fire
-   * the monitored event on ordinary rejection traffic.
-   */
   test("a content-rejected dead letter is still outside the reported set", async () => {
     const dir = await makeInvocationSyncDir("aci-legacy-content-");
     const db = await openDb(dir);
@@ -170,11 +122,6 @@ describe("ISS-5855 a legacy abandonment marker is still reported", () => {
     }
   });
 
-  /**
-   * Both names describe one finding, so an install mid-upgrade — holding rows from
-   * the previous build alongside rows this one parked — must count them together
-   * rather than let either name shadow the other.
-   */
   test("legacy and current markers are counted as one population", async () => {
     const dir = await makeInvocationSyncDir("aci-legacy-mixed-");
     const db = await openDb(dir);
@@ -216,13 +163,6 @@ describe("ISS-5855 a legacy abandonment marker is still reported", () => {
   });
 });
 
-/**
- * One delivery row in a chosen terminal state, written directly.
- *
- * `created_at` is READABLE on purpose: a parked row's finding is the lane's own
- * conclusion recorded in `last_error`, and the scan must be reading that marker
- * rather than re-deriving corruption from the timestamp.
- */
 function seedParkedRow(
   db: Db,
   row: {

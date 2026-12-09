@@ -3,6 +3,7 @@ import { IssueStatus } from "@repo/api/src/types/document";
 import { DocumentFieldMutationErrorCode } from "@repo/api/src/types/document-field-mutation";
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
 
 const mocks = vi.hoisted(() => ({
   artifactFindUnique: vi.fn(),
@@ -45,8 +46,6 @@ import { documentStatusMutationService } from "../document-status-mutation-servi
 const USER_ID = "00000000-0000-0000-0000-000000000014";
 const OTHER_USER_ID = "00000000-0000-0000-0000-000000000015";
 
-// ISS-11198: the title and assignee guards, which ride the same compare-and-set
-// as status and priority.
 describe("documentStatusMutationService title and assignee guards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -56,8 +55,6 @@ describe("documentStatusMutationService title and assignee guards", () => {
     mocks.withDb.mockImplementation((handler: (db: unknown) => unknown) =>
       handler(makeTx(mocks))
     );
-    // A write that should have been refused must reach the assertion that
-    // says so, not crash on an unset mock.
     mocks.artifactUpdate.mockResolvedValue(
       artifactRow({ status: IssueStatus.InProgress })
     );
@@ -107,13 +104,12 @@ describe("documentStatusMutationService title and assignee guards", () => {
 
     expect(result.ok).toBe(true);
     const { where, data } = mocks.artifactUpdate.mock.calls[0][0];
-    // Ruling 2: the stored title OR the one being written, so a retry of a
-    // committed rename is not refused by its own result.
     expect(where).toEqual({
       id: DOC_ID,
       organizationId: ORG_ID,
       name: { in: ["Ticket", "Renamed"] },
       type: "DOCUMENT",
+      AND: [sourceVisibleArtifactWhere(ORG_ID)],
     });
     expect(data).toEqual({ name: "Renamed" });
     expect(mocks.queryRaw.mock.calls[0][0].sql).toContain("FOR NO KEY UPDATE");
@@ -138,6 +134,7 @@ describe("documentStatusMutationService title and assignee guards", () => {
       id: DOC_ID,
       organizationId: ORG_ID,
       type: "DOCUMENT",
+      AND: [sourceVisibleArtifactWhere(ORG_ID)],
     });
     expect(mocks.withDb.tx).not.toHaveBeenCalled();
     expect(mocks.queryRaw).not.toHaveBeenCalled();
@@ -161,7 +158,10 @@ describe("documentStatusMutationService title and assignee guards", () => {
     expect(mocks.artifactUpdate.mock.calls[0][0].where).toEqual({
       id: DOC_ID,
       organizationId: ORG_ID,
-      AND: [{ OR: [{ assigneeId: null }, { assigneeId: USER_ID }] }],
+      AND: [
+        { OR: [{ assigneeId: null }, { assigneeId: USER_ID }] },
+        sourceVisibleArtifactWhere(ORG_ID),
+      ],
       type: "DOCUMENT",
     });
 
@@ -221,7 +221,10 @@ describe("documentStatusMutationService title and assignee guards", () => {
       id: DOC_ID,
       organizationId: ORG_ID,
       OR: [{ priority: Priority.Low }, { priority: Priority.High }],
-      AND: [{ OR: [{ assigneeId: USER_ID }, { assigneeId: null }] }],
+      AND: [
+        { OR: [{ assigneeId: USER_ID }, { assigneeId: null }] },
+        sourceVisibleArtifactWhere(ORG_ID),
+      ],
       type: "DOCUMENT",
     });
   });

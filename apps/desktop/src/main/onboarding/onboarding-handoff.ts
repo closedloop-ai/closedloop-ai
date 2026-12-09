@@ -14,10 +14,6 @@ export type PendingOnboardingHandoff = {
   createdAt: string;
 };
 
-/**
- * Coalesces canonical handoff file-open events that arrive before boot or while
- * Desktop is still processing a previous handoff.
- */
 export class OnboardingHandoffQueue {
   private pendingCanonicalOpenFile = false;
 
@@ -50,9 +46,6 @@ export type OnboardingHandoffFailureReason =
   | "stale"
   | "delete_failed";
 
-/**
- * Returns the product-specified macOS handoff path used by the installer.
- */
 export function getCanonicalOnboardingHandoffPath(
   homeDir = os.homedir()
 ): string {
@@ -65,9 +58,6 @@ export function getCanonicalOnboardingHandoffPath(
   );
 }
 
-/**
- * Compares an OS-delivered file path with the canonical handoff path.
- */
 export function isCanonicalOnboardingHandoffPath(
   candidatePath: string,
   canonicalPath = getCanonicalOnboardingHandoffPath()
@@ -75,10 +65,6 @@ export function isCanonicalOnboardingHandoffPath(
   return path.resolve(candidatePath) === path.resolve(canonicalPath);
 }
 
-/**
- * Parses the one-time installer handoff and rejects unexpected fields so the
- * trust boundary stays narrow and auditable.
- */
 export function parsePendingOnboardingHandoff(
   raw: unknown,
   now = new Date()
@@ -152,9 +138,6 @@ export function parsePendingOnboardingHandoff(
   };
 }
 
-/**
- * Reads, validates, and deletes a pending handoff when it exists.
- */
 export async function readPendingOnboardingHandoff(
   filePath = getCanonicalOnboardingHandoffPath(),
   now = new Date()

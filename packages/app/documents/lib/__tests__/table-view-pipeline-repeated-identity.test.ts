@@ -9,17 +9,6 @@ import {
 import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-12462 (PRD-720, DT-05/08/09): an identity can be a CHILD in an earlier
- * band and a ROOT in a later one. The grid paints it once, at its first
- * occurrence. Two projections read that body and must not be confused:
- *
- * - column collapse and select-all (`buildCollapseVisibleItems`, ISS-12640
- *   AC-3) follow what is PAINTED, so a descendant that only the unpainted later
- *   occurrence carries cannot keep a column visible or be selected;
- * - the logical population (`buildRenderedItems`) is the view's whole tree,
- *   including bands the reader closed.
- */
 const SHARED_ID = "shared";
 const EARLIER_ROOT_ID = "earlier-root";
 const HIDDEN_URGENT_ID = "hidden-urgent";
@@ -44,10 +33,6 @@ function band(key: string, items: DocumentRowItem[]): DocumentGridGroup {
   };
 }
 
-/**
- * `shared` sits under `earlier-root` in the first band with no subtree of its
- * own there, and roots the second band carrying an Urgent descendant.
- */
 const GRID_GROUPS = [
   band("earlier", [item(EARLIER_ROOT_ID, { children: [item(SHARED_ID)] })]),
   band("later", [
@@ -93,7 +78,6 @@ describe("grouped projections over a repeated identity (ISS-12462)", () => {
   });
 
   it("keeps the later root's logical subtree in the logical population", () => {
-    // The logical population takes no band-collapse input at all.
     const logical = buildRenderedItems(ARGS);
 
     expect(ids(logical)).toEqual([

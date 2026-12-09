@@ -12,18 +12,6 @@ import {
 import { systemAuditActor } from "@/app/audit/audit-emit-service";
 import { documentService } from "@/app/documents/document-service";
 
-/**
- * DB-backed coverage for the document store's stack-rank move and its
- * repository-snapshot resolution. Real Postgres via `withDb` (self-skips when
- * DATABASE_URL is unset), each case in an auto-rollback transaction.
- *
- * `moveArtifact` is worth this much attention because every one of its failure
- * modes is a DISTINCT 4xx the route maps — a caller that asks to move a
- * document before a reference that does not exist must get a 404 naming the
- * reference, not a silent no-op or a 500 — and because the ordering it produces
- * is what the Documents list renders.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -34,7 +22,6 @@ type Seeded = {
   ids: string[];
 };
 
-/** Seed `count` sibling documents in one project, in stack-rank order. */
 async function seedProjectWithDocuments(count: number): Promise<Seeded> {
   const organizationId = await createTestOrganization();
   const user = await createTestUser(organizationId);
@@ -53,23 +40,10 @@ async function seedProjectWithDocuments(count: number): Promise<Seeded> {
     }
     ids.push(doc.id);
   }
-  // Read the ids back in RENDERED order rather than assuming creation order is
-  // it: the store tiebreaks equal sortOrders on `createdAt: desc`, so the two
-  // are not the same. A test that assumed otherwise would be asserting the
-  // fixture, not the move.
   const seeded = { organizationId, userId: user.id, projectId, ids };
   return { ...seeded, ids: await orderedIds(seeded) };
 }
 
-/**
- * The project's documents in STACK-RANK order.
- *
- * `findAll` returns rows ordered by `createdAt desc` and carries each row's
- * `sortOrder` on the wire; the client is what orders by stack rank (see
- * `packages/app/projects/hooks/use-project-tree.ts` — "the canonical sortOrder
- * values from the server win"). So the rank `moveArtifact` writes is asserted by
- * sorting on that field, not by trusting the list's own row order.
- */
 async function orderedIds(seeded: Seeded): Promise<string[]> {
   const docs = await documentService.findAll({
     organizationId: seeded.organizationId,
@@ -241,8 +215,6 @@ describeIfDb("documentService.moveArtifact — rejections", () => {
 
       expect(result.ok).toBe(false);
       expect(!result.ok && result.error.status).toBe(Status.NotFound);
-      // The message must name the REFERENCE, not the artifact being moved —
-      // otherwise the caller cannot tell which id was the bad one.
       expect(!result.ok && result.error.message).toContain(other.ids[0]);
     });
   });
@@ -277,7 +249,6 @@ describeIfDb("documentService.moveArtifact — rejections", () => {
         { artifactId: seeded.ids[0], position: MovePosition.Top }
       );
 
-      // Org scoping is in the query, so the artifact simply is not visible.
       expect(result.ok).toBe(false);
       expect(!result.ok && result.error.status).toBe(Status.NotFound);
     });
@@ -285,42 +256,27 @@ describeIfDb("documentService.moveArtifact — rejections", () => {
 });
 
 describeIfDb("documentService.create — repository snapshot resolution", () => {
-  it("gives an org-level template an empty snapshot", async () => {
-    await autoRollbackTransaction(async () => {
-      const organizationId = await createTestOrganization();
-      const user = await createTestUser(organizationId);
-
-      const doc = await documentService.create(organizationId, user.id, {
-        title: "A template",
-        type: DocumentType.Template,
-        status: DocumentStatus.Draft,
-      } as Parameters<typeof documentService.create>[2]);
-
-      expect(doc).not.toBeNull();
-      const stored = await documentService.findById(
-        doc?.id ?? "",
-        organizationId
-      );
-      expect(stored?.repositorySnapshot?.repositories ?? []).toEqual([]);
-    });
-  });
-
-  it("refuses to attach a template to a project", async () => {
+  it("refuses to create a template, with or without a project, and stores nothing", async () => {
     await autoRollbackTransaction(async () => {
       const organizationId = await createTestOrganization();
       const user = await createTestUser(organizationId);
       const projectId = await createTestProject(organizationId, user.id);
 
-      // Templates are organization-level; being handed a project is a caller
-      // error, and the store raises rather than silently dropping the project.
-      await expect(
-        documentService.create(organizationId, user.id, {
-          projectId,
-          title: "Bad template",
+      for (const withProject of [false, true]) {
+        const doc = await documentService.create(organizationId, user.id, {
+          ...(withProject ? { projectId } : {}),
+          title: "A template",
           type: DocumentType.Template,
           status: DocumentStatus.Draft,
-        } as Parameters<typeof documentService.create>[2])
-      ).rejects.toThrow();
+        } as Parameters<typeof documentService.create>[2]);
+
+        expect(doc).toBeNull();
+      }
+      const stored = await documentService.findAll({
+        organizationId,
+        type: DocumentType.Template,
+      });
+      expect(stored).toEqual([]);
     });
   });
 
@@ -410,7 +366,6 @@ describeIfDb("documentService — org scoping on reads and delete", () => {
       expect(
         await documentService.findById(seeded.ids[0], seeded.organizationId)
       ).toBeNull();
-      // The sibling survives — a delete must not take the project with it.
       expect(
         await documentService.findById(seeded.ids[1], seeded.organizationId)
       ).not.toBeNull();
@@ -418,17 +373,6 @@ describeIfDb("documentService — org scoping on reads and delete", () => {
   });
 });
 
-/**
- * ISS-8728 — the optional expected-order precondition, through the production
- * entry point.
- *
- * `checkExpectedOrder` has its own pure suite. What that suite cannot show is
- * that `moveArtifact` CONSULTS it, inside the same transaction as the write —
- * delete the call and every pure case stays green. These cases assert the
- * observable consequence instead: on a stale precondition the stored ordering is
- * byte-identical afterwards, so the refusal is a refusal and not a partial
- * apply.
- */
 describeIfDb(
   "documentService.moveArtifact — expected-order precondition",
   () => {
@@ -436,8 +380,6 @@ describeIfDb(
       await autoRollbackTransaction(async () => {
         const seeded = await seedProjectWithDocuments(3);
         const before = await orderedIds(seeded);
-        // The caller believes the first two are swapped — the shape a concurrent
-        // reorder produces, and the one a SET comparison would wave through.
         const staleOrder = [before[1], before[0], before[2]];
 
         const result = await documentService.moveArtifact(
@@ -455,8 +397,6 @@ describeIfDb(
           throw new Error("expected a conflict");
         }
         expect(result.error.status).toBe(Status.Conflict);
-        // The whole point: nothing moved. Under a client-side re-read this move
-        // would have landed and silently overwritten the other writer's edit.
         expect(await orderedIds(seeded)).toEqual(before);
       });
     });
@@ -476,8 +416,6 @@ describeIfDb(
           }
         );
 
-        // The positive control. Without it a precondition that refused
-        // unconditionally would satisfy the case above.
         expect(result.ok).toBe(true);
         expect((await orderedIds(seeded))[0]).toBe(before[2]);
       });
@@ -494,7 +432,6 @@ describeIfDb(
           { artifactId: before[2], position: MovePosition.Top }
         );
 
-        // The compatibility branch every shipped caller takes.
         expect(result.ok).toBe(true);
         expect((await orderedIds(seeded))[0]).toBe(before[2]);
       });
@@ -520,9 +457,6 @@ describeIfDb(
         if (result.ok) {
           throw new Error("expected a conflict");
         }
-        // 409, not 404. Both are true of this request, and only one of them names
-        // the cause: the caller's whole read is stale, so "that artifact is not in
-        // the project" would send them to fix the wrong thing.
         expect(result.error.status).toBe(Status.Conflict);
       });
     });

@@ -25,46 +25,47 @@ export const projectArtifactBoardPageKeys = {
     projectId: string,
     groupBy: ProjectArtifactBoardGroup,
     filters?: ProjectArtifactBoardFilters,
-    sort?: ProjectArtifactBoardPageSort
+    sort?: ProjectArtifactBoardPageSort,
+    groupFieldId?: string
   ) =>
     [
       ...projectArtifactBoardPageKeys.project(projectId),
       groupBy,
       filters ?? null,
       sort ?? null,
+      ...(groupFieldId ? [groupFieldId] : []),
     ] as const,
 };
 
 type BoardCursor = string | null;
 
-/** A board column sort, as the route reads it. */
 export type ProjectArtifactBoardPageSort = {
   by: ProjectArtifactBoardSort;
   direction: ProjectArtifactBoardSortDirection;
 };
 
-/** Cross-surface infinite query for deterministic per-lane Project board pages. */
 export function useProjectArtifactBoardPage(
   projectId: string,
   groupBy: ProjectArtifactBoardGroup,
   options?: {
     enabled?: boolean;
-    /** ISS-12929 (724-F5): applied by the server, page by page. */
     filters?: ProjectArtifactBoardFilters;
     pageSize?: number;
-    /** ISS-12929 (724-F5): the page's column sort; omitted is stack rank. */
     sort?: ProjectArtifactBoardPageSort;
+    groupFieldId?: string;
   }
 ) {
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const filters = options?.filters;
   const sort = options?.sort;
+  const groupFieldId = options?.groupFieldId;
   const queryKey = projectArtifactBoardPageKeys.detail(
     projectId,
     groupBy,
     filters,
-    sort
+    sort,
+    groupFieldId
   );
   const query = useInfiniteQuery({
     queryKey,
@@ -75,6 +76,7 @@ export function useProjectArtifactBoardPage(
             ...(pageParam ? { cursor: pageParam } : {}),
             ...(filters ? { filters } : {}),
             ...(sort ? { sortBy: sort.by, sortDir: sort.direction } : {}),
+            ...(groupFieldId ? { groupFieldId } : {}),
             groupBy,
             pageSize:
               options?.pageSize ?? PROJECT_ARTIFACT_BOARD_PAGE_DEFAULT_SIZE,
@@ -124,6 +126,9 @@ export function mergeProjectArtifactBoardPages(
     }
   }
   return {
+    ...(first?.appliedGroupFieldId === undefined
+      ? {}
+      : { appliedGroupFieldId: first.appliedGroupFieldId }),
     ...(first?.lanePolicy ? { lanePolicy: first.lanePolicy } : {}),
     lanes: [...laneById.values()],
     populationRevision: revision,

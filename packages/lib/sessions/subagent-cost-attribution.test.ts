@@ -315,8 +315,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       ...baseInput,
       timeline: [],
       agents,
-      // No token events at all → no attributed cost, so cost stays null and the
-      // collapsed box shows duration only (never a fabricated session total).
     });
 
     const sub = items[0]!;
@@ -344,8 +342,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       ...baseInput,
       timeline: [],
       agents,
-      // Ownerless events (no agentExternalId) — a lone sub-agent trusts its
-      // timestamp delta.
       tokenEvents: [
         { tMs: sub1Start + 30_000, costUsd: 0.1 },
         { tMs: sub1Start + 90_000, costUsd: 0.2 },
@@ -362,7 +358,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
   });
 
   it("meters overlapping sub-agents by ownership so neither wears the other's spend", () => {
-    // A and B overlap in time. Ownership-tagged events price each to its owner.
     const start = Date.parse("2026-06-17T00:00:00.000Z");
     const agents: SyncedAgentSessionAgent[] = [
       agent({
@@ -389,10 +384,8 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       timeline: [],
       agents,
       tokenEvents: [
-        // A's own spend, some of it inside B's window.
         { tMs: start + 30_000, costUsd: 0.1, agentExternalId: "sub-A" },
         { tMs: start + 120_000, costUsd: 0.2, agentExternalId: "sub-A" },
-        // B's own spend.
         { tMs: start + 130_000, costUsd: 0.5, agentExternalId: "sub-B" },
       ],
     });
@@ -406,8 +399,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
     if (subA?.type !== "subagent" || subB?.type !== "subagent") {
       throw new Error("expected both subagent turns");
     }
-    // Metered by ownership: A carries exactly its own 0.1 + 0.2, B its own 0.5 —
-    // no timestamp bleed even though the spans overlap.
     expect(subA.cost).toBe("$0.30");
     expect(subB.cost).toBe("$0.50");
   });
@@ -438,8 +429,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       ...baseInput,
       timeline: [],
       agents,
-      // Ownerless events during the overlap — attribution is ambiguous, so the
-      // label is omitted rather than mis-attributed to whichever started later.
       tokenEvents: [
         { tMs: start + 30_000, costUsd: 0.1 },
         { tMs: start + 130_000, costUsd: 0.5 },
@@ -503,7 +492,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
     expect(sub1.costDelta).toBe(0.1);
     expect(sub2.costDelta).toBe(0.2);
     expect(sub2.cum).toBeCloseTo(0.3, 10);
-    // Non-overlapping spans + ownerless events → each trusts its timestamp delta.
     expect(sub1.cost).toBe("$0.10");
     expect(sub2.cost).toBe("$0.20");
     expect(sub1.tokens).toBeNull();
@@ -527,8 +515,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       ...baseInput,
       timeline: [],
       agents,
-      // Under $0.005: fixed-2dp would floor this to "$0.00", making a real cost
-      // indistinguishable from "no data". The precise formatter shows it instead.
       tokenEvents: [{ tMs: subStart + 10_000, costUsd: 0.004 }],
     });
 
@@ -536,9 +522,7 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
     if (sub.type !== "subagent") {
       throw new Error("expected subagent turn");
     }
-    // costDelta records the real attributed spend...
     expect(sub.costDelta).toBe(0.004);
-    // ...and the label shows it precisely (4dp), a distinct state from null.
     expect(sub.cost).toBe("$0.004");
     expect(sub.tokens).toBeNull();
   });
@@ -559,7 +543,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       ...baseInput,
       timeline: [],
       agents,
-      // No cost-bearing events land on this sub-agent → genuinely absent.
       tokenEvents: [],
     });
 
@@ -567,26 +550,11 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
     if (sub.type !== "subagent") {
       throw new Error("expected subagent turn");
     }
-    // No attributed spend is "no data", which stays null — never a lying "$0.00".
     expect(sub.cost).toBeNull();
     expect(sub.tokens).toBeNull();
   });
 
   it("sets cost to null for a null-externalAgentId subagent when the only owned event has zero cost", () => {
-    // Claims ONE branch: labelSubagentCosts' `delta > 0 ? format : null` FALSE
-    // arm — every token event is zero-cost so the timestamp delta is 0, and a
-    // non-positive delta must NOT render as "$0.00". Inverting that ternary
-    // yields "$0.00" and fails the assertion.
-    //
-    // It deliberately does NOT claim two branches it happens to execute:
-    //   - ownedCostByAgent's `if (costUsd === 0) continue`. This subagent's
-    //     externalAgentId is null, so the owned map is never consulted for it;
-    //     letting the zero-cost event into the map changes nothing here. The
-    //     pair below covers that guard where it IS observable.
-    //   - labelSubagentCosts' `owner == null ? undefined : get(owner)`. A null
-    //     key is a map miss anyway, so the null-check is behaviorally
-    //     indistinguishable from omitting it.
-
     const nulledAgent: SyncedAgentSessionAgent = {
       externalAgentId: "",
       name: "Nulled",
@@ -595,7 +563,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       startedAt: "2026-06-17T00:00:00.000Z",
       endedAt: "2026-06-17T00:01:00.000Z",
     };
-    // Force null into the typed string field to exercise the null-owner branch.
     const agents: SyncedAgentSessionAgent[] = [
       Object.assign(nulledAgent, { externalAgentId: null }),
     ];
@@ -603,10 +570,6 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
       ...baseInput,
       timeline: [],
       agents,
-      // A non-empty tokenEvents array so attributeTokenEventCosts runs fully
-      // and calls labelSubagentCosts. The event has agentExternalId so it
-      // passes the `!owner` guard in ownedCostByAgent, but costUsd=0 triggers
-      // the zero-cost skip before the agent is added to the owned map.
       tokenEvents: [
         {
           tMs: Date.parse("2026-06-17T00:00:30.000Z"),
@@ -620,15 +583,9 @@ describe("attributeTokenEventCosts — sub-agent cost label (FEA-4178)", () => {
     if (sub.type !== "subagent") {
       throw new Error("expected subagent turn");
     }
-    // Null owner → no ownership-metered cost. Lone span (no overlap). Zero delta
-    // → cost stays null, not "$0.00".
     expect(sub.cost).toBeNull();
   });
 
-  // The pair below is where `ownedCostByAgent`'s `if (costUsd === 0) continue`
-  // IS observable: the subagent's own externalAgentId matches the event, so the
-  // owned map is actually consulted for it. Dropping the zero-cost skip would
-  // put `sub-zero` in the map with 0 and render "$0.00" instead of null.
   const ownedCostAgents = (): SyncedAgentSessionAgent[] => [
     agent({
       externalAgentId: "sub-zero",

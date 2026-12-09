@@ -1,14 +1,3 @@
-/**
- * The desktop local Sessions read's SQL-aggregate query shapes: whether a
- * count-only read can be answered by `COUNT(*)`, and the filter objects the
- * count and usage aggregates take.
- *
- * Moved out of `shared-agent-sessions-api.ts` unchanged (ISS-9555, continuing the
- * ISS-4771 shrink-only discipline that already took `shared-agent-sessions-list-bounds.ts`
- * out of it): the count-only fast path is where this change mints its `pageInfo`
- * echo, and an over-ceiling file must come back smaller than the edit found it.
- */
-
 import type {
   SharedAgentSessionsListRequest,
   SharedAgentSessionsQuery,
@@ -20,17 +9,6 @@ import type {
 import { hasNoLocalFacetFilters } from "./session-read-fast-paths.js";
 import type { SanitizedQuery } from "./shared-agent-sessions-query.js";
 
-/**
- * FEA-4142: whether a count-only list read reduces to a SQLite
- * `COUNT(*)`. The count SQL (`source.countSessions`) covers status/statuses (via
- * the shared `buildUsageStatusPredicate`, identical to `matchesStatusFilter`),
- * ownership, the `startDate`/`endDate` window (on the read's
- * `dateWindowField`, threaded through `buildCountFilters`), and the `completedAfter`
- * completion bound — so those may be present. It CANNOT express a free-text
- * search, the repository facet, the in-memory-only local facets, an explicit-id
- * set, so those force the hydrated fold. Quality uses the shared SQLite
- * predicate over metadata, token, event and invocation signals.
- */
 export function canAnswerWithCount(
   request: SharedAgentSessionsListRequest,
   query: SanitizedQuery
@@ -44,11 +22,6 @@ export function canAnswerWithCount(
   );
 }
 
-/**
- * FEA-4142: the count filters for a count-only read — the shared aggregate
- * filters (status/ownership/started-window) plus the FEA-3009 completion bound
- * (`ended_at >= completedAfter`) serialized to the ISO string the SQL compares.
- */
 export function buildCountFilters(
   query: SanitizedQuery
 ): AgentSessionCountFilters {
@@ -84,15 +57,10 @@ export function buildAggregateFilters(
       : {}),
     ...(query.startDate ? { startDate: query.startDate } : {}),
     ...(query.endDate ? { endDate: query.endDate } : {}),
-    // ISS-5443: carry the read's window basis into the SQL aggregate so the
-    // fast path and the hydrated fold bound on the same timestamp. Always set —
-    // `sanitizeQuery` requires it — so the aggregate never falls back to a
-    // default the JS fold did not use.
     dateWindowField: query.dateWindowField,
   };
 }
 
-/** Restrict grouped usage/analytics reads to filters their SQL can express. */
 export function canUseAggregateSessionFilters(
   request: SharedAgentSessionsQuery,
   query: SanitizedQuery
@@ -100,13 +68,11 @@ export function canUseAggregateSessionFilters(
   return (
     !Object.hasOwn(request, "ids") &&
     query.search === null &&
-    // FEA-3009: completion-time bounds are not in the usage/analytics SQL.
     query.completedAfter === null &&
     hasNoLocalFacetFilters({ ...query, harnesses: [], models: [] })
   );
 }
 
-/** Older DB hosts must not claim compact support for these filter dimensions. */
 export function needsVersionedCompactFilters(query: SanitizedQuery): boolean {
   return (
     query.quality !== "all" ||

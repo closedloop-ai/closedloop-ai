@@ -21,10 +21,6 @@ function secretBytes(secret = TEST_SECRET): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
-/**
- * Craft a token with arbitrary header/claim overrides so each negative test can
- * isolate exactly one mismatch (issuer, audience, typ, signature, expiry).
- */
 function craftToken(opts: {
   issuer?: string;
   audience?: string;
@@ -145,7 +141,6 @@ describe("desktop-session-jwt", () => {
   });
 
   it("rejects a desktop-shaped token signed with a different secret", async () => {
-    // Correct iss/aud/typ but signed with foreign key material -> must fail.
     const token = await craftToken({
       secret: "a-totally-different-secret-of-32+chars",
     });
@@ -219,8 +214,6 @@ describe("isDesktopSessionToken", () => {
   });
 
   it("classifies by `typ` alone — a desktop-typ token with the wrong issuer/audience is still routed to the desktop verifier", async () => {
-    // Classification must be `typ`-only so a desktop-typed token with a bad
-    // iss/aud is REJECTED by the verifier rather than falling through to Clerk.
     const token = await craftToken({
       issuer: "evil-issuer",
       audience: "closedloop-runner",
@@ -344,11 +337,6 @@ const MISSING_CLAIM_CASES: Array<{
   },
 ];
 
-/**
- * Sign a desktop-typ token with the configured secret, issuer and audience but
- * without the named standard claims, so each verifier guard is reached on its
- * own after `jwtVerify` accepts the signature.
- */
 function craftTokenOmitting(
   omit: StandardClaim[],
   payload: Record<string, unknown>

@@ -9,15 +9,6 @@ import {
 } from "./session-activity-metrics";
 import { normalizeSessionActivityMetrics } from "./session-activity-metrics-normalize";
 
-/**
- * The band and tier members written out as NON-CIRCULAR literals.
- *
- * Building this list from `Object.values(AutonomyBand)` would agree with the
- * const under every mutation it exists to catch: deleting a member, renaming
- * one, or adding one nobody specified all stay green. The duplication IS the
- * test — these are the desktop's stored `session_activity_metrics.autonomy_band`
- * values, and changing one is a data migration, not an edit.
- */
 const EXPECTED_AUTONOMY_BANDS = ["human_steered", "mixed", "agentic"];
 const EXPECTED_SPEND_CONFIDENCE_TIERS = ["low", "medium", "high"];
 
@@ -38,10 +29,8 @@ describe("autonomy band vocabulary", () => {
     const lower = AUTONOMY_BAND_CUTPOINTS.humanSteeredMaxExclusive;
     const upper = AUTONOMY_BAND_CUTPOINTS.agenticMinInclusive;
     expect(autonomyBandFor(lower - 1)).toBe(AutonomyBand.HumanSteered);
-    // Exclusive lower bound: the cut-point value itself is already `mixed`.
     expect(autonomyBandFor(lower)).toBe(AutonomyBand.Mixed);
     expect(autonomyBandFor(upper - 1)).toBe(AutonomyBand.Mixed);
-    // Inclusive upper bound: the cut-point value itself is already `agentic`.
     expect(autonomyBandFor(upper)).toBe(AutonomyBand.Agentic);
   });
 
@@ -56,8 +45,6 @@ describe("unknown is never zero", () => {
   it("reads an absent rollup as null throughout, never as a measurement", () => {
     const metrics = normalizeSessionActivityMetrics(null);
     expect(metrics).toEqual(UNKNOWN_SESSION_ACTIVITY_METRICS);
-    // Stated separately from the object comparison: these three are the values
-    // an unmeasured session would be LIBELLED with if a default leaked in.
     expect(metrics.coverage).toBeNull();
     expect(metrics.segmentCount).toBeNull();
     expect(metrics.autonomyBand).toBeNull();
@@ -80,8 +67,6 @@ describe("unknown is never zero", () => {
 
 describe("the validity predicate covers the whole impossible set", () => {
   it("refuses a blank string rather than measuring it as zero", () => {
-    // `Number("")` is 0, so a coerce-first predicate reports a confident
-    // 0% coverage for a field that carried nothing.
     const metrics = normalizeSessionActivityMetrics({
       coverage: "",
       segmentCount: "",
@@ -135,10 +120,6 @@ describe("the validity predicate covers the whole impossible set", () => {
   });
 
   it("withholds the WHOLE spend split when one tier is impossible", () => {
-    // Publishing the surviving two would not narrow the sample — a reader
-    // summing them gets an understated attributed total and every share drawn
-    // from it reads larger than it is. The band and the counts are unaffected,
-    // because their shortfall would narrow rather than bias.
     const metrics = normalizeSessionActivityMetrics({
       autonomyBand: AutonomyBand.Mixed,
       segmentCount: 9,

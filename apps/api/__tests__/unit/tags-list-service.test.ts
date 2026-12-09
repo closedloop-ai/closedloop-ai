@@ -1,14 +1,3 @@
-/**
- * ISS-7461: unit coverage for the three new `tagService` org-tag reads —
- * `findManyByOrg` (filtered/bounded array), `findPageByOrg` (page + real
- * total, opened as one `RepeatableRead` transaction), and `findByExactName`
- * (the raw-SQL case-insensitive single-row lookup behind the MCP tag tools).
- *
- * Mirrors the mocking style of the sibling `tags-service.test.ts`
- * (`mockWithDbCall`/`getMockWithDb`) and the `Prisma.sql` capture style of
- * `apps/api/app/insights/agents-spend.test.ts` / `search-fts-service.test.ts`.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", async (importOriginal) => ({
@@ -24,8 +13,6 @@ vi.mock("@repo/database", async (importOriginal) => ({
   },
 }));
 
-// The mutation paths on this service converge GitHub PR labels; mocked here so
-// loading `tagService` doesn't reach that module. It has its own suite.
 vi.mock("@/lib/github/artifact-tag-label-reconciliation", () => ({
   reconcileLinkedPullRequestLabelsForArtifact: vi.fn(),
   reconcileLinkedPullRequestLabelsForArtifacts: vi.fn(),
@@ -83,8 +70,6 @@ describe("tagService — ISS-7461 org list reads", () => {
       const mockDb = { tag: { findMany: vi.fn().mockResolvedValue([]) } };
       mockWithDbCall(mockDb);
 
-      // The route cannot produce this call — `search requires limit` rejects it
-      // with a 400 — so this pins the service's own floor for a direct caller.
       await tagService.findManyByOrg(ORG_ID, { search: "bug" });
 
       expect(mockDb.tag.findMany).toHaveBeenCalledWith(
@@ -113,16 +98,6 @@ describe("tagService — ISS-7461 org list reads", () => {
   });
 
   describe("findPageByOrg", () => {
-    /**
-     * Wire the pooled `withDb` and the transactional `withDb.tx` to DISTINCT
-     * fake clients, mimicking the real `withDb`'s AsyncLocalStorage routing
-     * (packages/database/index.ts): while a `withDb.tx()` callback is active,
-     * a bare `withDb()` call routes to the SAME tx client rather than the
-     * pool. `findPageByOrg`'s inner `findMany`/`count` calls are bare
-     * `withDb()` calls (not `tx.tag...`), so this is the only way a read that
-     * escaped the transaction's snapshot becomes observable — see
-     * `org-population-snapshot.test.ts` for the same shape.
-     */
     function installSeparateDbDoubles() {
       const pooled = {
         tag: {

@@ -27,35 +27,6 @@ import {
   webUtilization,
 } from "./dashboard-suite-fixtures";
 
-/**
- * The web Dashboard's Me / Organization control, added by operator instruction
- * (Marisol Ashgrove, 2026-09-30: "We need to also do [PR #8213] this for web; add
- * it in. We can do it as a separate PR") mirroring what PR #8213 restored on
- * desktop for ISS-10929.
- *
- * Three contracts, all of which the desktop suites assert against the desktop
- * shell and none of which that proves for this one, because the two shells mount
- * `useDashboardScope` from different hosts:
- *
- *  - THE GATE: the control renders only where the source advertises `org`
- *    (Marisol Ashgrove, 2026-09-30: "the selector of course should only appear on
- *    desktop if I'm logged in and have 'org' data to display -- otherwise it's
- *    hidden and just shows my local").
- *  - THE CLAMP: with `org` unavailable the effective scope is `Me` whatever the
- *    host asked to start on, so no `org` read leaves a source that cannot serve
- *    one.
- *  - THE DEFAULT: the route mounts this with no `scope`, and personal scope is
- *    what it must then read — on both shells, by operator ruling (Marisol
- *    Ashgrove, 2026-09-30: "both should default to 'Me'"). This route hardcoded
- *    `Org` before that ruling, so the case has to fail if the default drifts
- *    back.
- *
- * Every case asserts the AGENT-SESSIONS read's `viewerScope` alongside the three
- * insights reads, because Recent Sessions follows the same selection through a
- * separate derivation (FEA-3534, `viewerScope` in the component). A regression
- * that unhooked that derivation would leave a KPI-only assertion green — which
- * is the bug FEA-3534 was itself filed to fix.
- */
 const hooks = vi.hoisted(() => ({
   useDeliveryInsights: vi.fn(),
   useUtilizationInsights: vi.fn(),
@@ -132,7 +103,6 @@ function renderDashboard({
 const scopeControl = () =>
   screen.queryByRole("radiogroup", { name: DASHBOARD_SCOPE_LABEL });
 
-/** The scope every insights query was last driven with (all three share it). */
 function lastQueriedScopes() {
   return [
     hooks.useDeliveryInsights,
@@ -141,16 +111,6 @@ function lastQueriedScopes() {
   ].map((hook) => hook.mock.calls.at(-1)?.[1]);
 }
 
-/**
- * The two `useAgentSessions` reads this component issues, told apart by their
- * params rather than by call order.
- *
- * `at(-1)` is NOT the Recent Sessions read: `useOrgSessionHistory` calls the
- * same hook after it, so the last call is always the `countOnly` existence
- * probe. Both derive `viewerScope` from the same selection, so an order-based
- * assertion passes while pinning the wrong read — and Recent Sessions is the one
- * FEA-3534 is about.
- */
 function lastSessionsRead(kind: "recent" | "orgHistory") {
   const wantsCountOnly = kind === "orgHistory";
   return [...hooks.useAgentSessions.mock.calls]
@@ -158,7 +118,6 @@ function lastSessionsRead(kind: "recent" | "orgHistory") {
     .find((call) => Boolean(call[0]?.countOnly) === wantsCountOnly)?.[0];
 }
 
-/** The label of the segment for a scope, read from the canonical option list. */
 function segmentLabel(scope: InsightsScope) {
   const option = SCOPE_TOGGLE_OPTIONS.find((entry) => entry.value === scope);
   if (!option) {
@@ -257,24 +216,12 @@ describe("web Dashboard scope control", () => {
     });
   });
 
-  /**
-   * whitlockk, review of #8221: "This is below both early returns, so a user with no
-   * personal sessions never gets the switch to Organization even when org data
-   * is available. Move the header controls above those returns and cover the
-   * Me-empty case."
-   *
-   * With both shells defaulting to `Me` this is the first-load path for every
-   * new or light user, so the empty body is where the control matters MOST.
-   * Each case proves the empty (or failed) body is the one rendered before it
-   * asserts the control's presence, so a populated page cannot satisfy it.
-   */
   it("offers the scope control on the empty body, and switching it reads the org", () => {
     hooks.useAgentSessions.mockReturnValue(sessions(0));
     renderDashboard({
       availableScopes: [InsightsScope.Me, InsightsScope.Org],
     });
 
-    // The empty body is what is drawn, and personal scope is what emptied it.
     expect(screen.getByText(NO_SESSIONS_RE)).toBeInTheDocument();
     expect(lastQueriedScopes()).toEqual([
       InsightsScope.Me,
@@ -319,7 +266,6 @@ describe("web Dashboard scope control", () => {
       availableScopes: [InsightsScope.Me, InsightsScope.Org],
     });
 
-    // The degraded body is what is drawn, not the rows and not the empty state.
     expect(screen.getByText(DEGRADED_RE)).toBeInTheDocument();
     expect(screen.queryByText(NO_SESSIONS_RE)).toBeNull();
     expect(scopeControl()).not.toBeNull();

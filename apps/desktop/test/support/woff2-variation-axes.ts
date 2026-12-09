@@ -1,10 +1,3 @@
-/**
- * Reads the variation axes (the `fvar` table) out of a WOFF2 font, so a test
- * can pin that a bundled font is a variable face and which weight range it
- * covers. Implements only what that needs from the W3C WOFF2 spec: the header,
- * the table directory, and the Brotli-compressed table stream. Font
- * collections are rejected.
- */
 import { brotliDecompressSync } from "node:zlib";
 
 export type FontVariationAxis = {
@@ -22,9 +15,7 @@ const HEADER_SIZE = 48;
 const NUM_TABLES_OFFSET = 12;
 const COMPRESSED_SIZE_OFFSET = 20;
 const ARBITRARY_TAG_INDEX = 63;
-/** A flags byte holds the tag index in its low six bits and the transform version in its top two. */
 const TAG_INDEX_RANGE = 64;
-/** A UIntBase128 byte carries seven value bits; the high bit means another byte follows. */
 const BASE128_DIGIT_RANGE = 128;
 const BASE128_MAX_BYTES = 5;
 const FIXED_POINT_ONE = 65_536;
@@ -33,7 +24,6 @@ const FVAR_AXES_OFFSET = 4;
 const FVAR_AXIS_COUNT_OFFSET = 8;
 const FVAR_AXIS_SIZE_OFFSET = 10;
 
-/** WOFF2 "known table tags", indexed by the low six bits of an entry's flags. */
 const KNOWN_TABLE_TAGS = [
   "cmap",
   "head",
@@ -100,7 +90,6 @@ const KNOWN_TABLE_TAGS = [
   "Sill",
 ] as const;
 
-/** Returns the font's variation axes, or an empty list for a static face. */
 export function readWoff2VariationAxes(bytes: Uint8Array): FontVariationAxis[] {
   const font = Buffer.from(bytes);
   if (font.toString("latin1", 0, 4) !== WOFF2_SIGNATURE) {
@@ -160,7 +149,6 @@ function readTableDirectory(font: Buffer): {
   return { tables, streamOffset: cursor.offset };
 }
 
-/** `glyf` and `loca` use version 0 for their transform; every other table uses 0 for none. */
 function isTransformed(tag: string, transformVersion: number): boolean {
   if (tag === "glyf" || tag === "loca") {
     return transformVersion === 0;

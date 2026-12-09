@@ -2,12 +2,6 @@ import { Priority } from "@repo/api/src/types/common";
 import { DocumentType, SnapshotSource } from "@repo/api/src/types/document";
 import type { Mock } from "vitest";
 
-/**
- * The single-document write fixtures shared by the `documentStatusMutationService`
- * suites. Each suite hoists its own mocks (a `vi.mock` factory is per file) and
- * hands them to {@link makeTx}.
- */
-
 export const ORG_ID = "00000000-0000-0000-0000-000000000010";
 export const DOC_ID = "00000000-0000-0000-0000-000000000011";
 const PROJECT_ID = "00000000-0000-0000-0000-000000000013";

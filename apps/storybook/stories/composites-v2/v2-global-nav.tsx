@@ -19,9 +19,7 @@ import { SidebarCollapsibleSection } from "@repo/design-system/components/ui/sid
 import { SidebarCountBadge } from "@repo/design-system/components/ui/sidebar-count-badge";
 import { Link } from "@repo/navigation/link";
 import {
-  BarChart3,
   BotIcon,
-  CoinsIcon,
   CopyCheckIcon,
   FileTextIcon,
   GitBranchIcon,
@@ -29,24 +27,12 @@ import {
   InboxIcon,
   LayoutDashboardIcon,
   type LucideIcon,
-  PackageIcon,
   PlusIcon,
   SearchIcon,
-  TimerOffIcon,
+  SquareCheckIcon,
   UsersIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-
-// The Global Nav of Composites/Shared/Navigation/Sidebar, shared by its
-// story and by every Surfaces page, which renders inside V2AppFrame
-// (Nerys, 2026-10-06: Surfaces use this sidebar, not the live GlobalSidebar).
-//
-// Mirrors the live web sidebar (app.closedloop.ai, 2026-09-29): the
-// GlobalSidebar in apps/app/app/(authenticated)/components/sidebar.tsx with
-// the labs-nav-section rollout on. Workspace menu in the header, Dashboard,
-// then the Artifacts, Labs and Your Teams sections. Issues and Judges are
-// left out because the live app does not show them (their flags
-// are off).
 
 type NavItem = {
   title: string;
@@ -56,30 +42,21 @@ type NavItem = {
 
 const TOP_LEVEL_ITEMS: NavItem[] = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboardIcon },
+  { title: "Inbox", href: "/inbox", icon: InboxIcon },
 ];
 
 const ARTIFACT_ITEMS: NavItem[] = [
+  { title: "Documents", href: "/documents", icon: FileTextIcon },
+  { title: "Issues", href: "/issues", icon: SquareCheckIcon },
   { title: "Sessions", href: "/sessions", icon: HistoryIcon },
   { title: "Branches", href: "/branches", icon: GitBranchIcon },
 ];
 
 const LABS_ITEMS: NavItem[] = [
-  { title: "Inbox", href: "/inbox", icon: InboxIcon },
-  { title: "My Tasks", href: "/my-tasks", icon: CopyCheckIcon },
-  { title: "Documents", href: "/documents", icon: FileTextIcon },
+  { title: "My Tasks", href: "/my-artifacts", icon: CopyCheckIcon },
   { title: "Agents", href: "/agents", icon: BotIcon },
-  { title: "Insights", href: "/insights", icon: BarChart3 },
-  { title: "Lost work", href: "/insights/lost-work", icon: TimerOffIcon },
-  {
-    title: "TokenOps waste",
-    href: "/insights/tokenops-waste",
-    icon: CoinsIcon,
-  },
-  { title: "Packs", href: "/packs", icon: PackageIcon },
 ];
 
-// A sample count above the cap, so the badge renders the capped "9+" the
-// live sidebar shows.
 const AGENTS_BADGE_SAMPLE_COUNT = 12;
 
 type TeamEntry = {
@@ -100,12 +77,20 @@ function isNavItemActive(pathname: string, href: string): boolean {
   return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
 }
 
+export type NavCounts = Readonly<Partial<Record<string, number>>>;
+
+export type NavItemReplacements = Readonly<
+  Partial<Record<string, Pick<NavItem, "href" | "title">>>
+>;
+
 function NavItemList({
   items,
   activePath,
+  counts = {},
 }: {
   items: NavItem[];
   activePath: string;
+  counts?: NavCounts;
 }) {
   return (
     <SidebarMenu className="gap-0">
@@ -118,22 +103,39 @@ function NavItemList({
           key={item.title}
           title={item.title}
           tooltip={item.title}
-          trailing={
-            item.href === "/agents" ? (
-              <SidebarCountBadge
-                count={AGENTS_BADGE_SAMPLE_COUNT}
-                max={AGENTS_NAV_BADGE_MAX}
-              />
-            ) : undefined
-          }
+          trailing={navItemTrailing(item.href, counts)}
         />
       ))}
     </SidebarMenu>
   );
 }
 
-/** The Global Nav sidebar, with `activePath` as the current view. */
-export function V2GlobalNav({ activePath }: { activePath: string }) {
+function navItemTrailing(href: string, counts: NavCounts) {
+  if (href === "/agents") {
+    return (
+      <SidebarCountBadge
+        count={AGENTS_BADGE_SAMPLE_COUNT}
+        max={AGENTS_NAV_BADGE_MAX}
+      />
+    );
+  }
+  const count = counts[href];
+  return count ? <SidebarCountBadge count={count} /> : undefined;
+}
+
+export function V2GlobalNav({
+  activePath,
+  counts,
+  replacements = {},
+}: {
+  activePath: string;
+  counts?: NavCounts;
+  replacements?: NavItemReplacements;
+}) {
+  const labsItems = LABS_ITEMS.map((item) => ({
+    ...item,
+    ...replacements[item.href],
+  }));
   return (
     <Sidebar variant="inset">
       <SidebarHeader className="pb-0">
@@ -149,29 +151,15 @@ export function V2GlobalNav({ activePath }: { activePath: string }) {
       </SidebarHeader>
       <SidebarContent className="gap-1 pt-2">
         <SidebarGroup className="p-1">
-          <NavItemList activePath={activePath} items={TOP_LEVEL_ITEMS} />
+          <NavItemList
+            activePath={activePath}
+            counts={counts}
+            items={TOP_LEVEL_ITEMS}
+          />
         </SidebarGroup>
 
         <SidebarCollapsibleSection title="Artifacts">
           <NavItemList activePath={activePath} items={ARTIFACT_ITEMS} />
-        </SidebarCollapsibleSection>
-
-        <SidebarCollapsibleSection title="Labs">
-          <form className="flex items-center px-1 pb-1">
-            <div className="relative w-full">
-              <SearchIcon
-                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
-                size={14}
-              />
-              <Input
-                className="h-8 rounded-full border-input-border bg-transparent py-1.5 pr-3 pl-8 text-xs shadow-none focus-visible:bg-background"
-                name="q"
-                placeholder="Search"
-                type="text"
-              />
-            </div>
-          </form>
-          <NavItemList activePath={activePath} items={LABS_ITEMS} />
         </SidebarCollapsibleSection>
 
         <SidebarCollapsibleSection
@@ -204,25 +192,51 @@ export function V2GlobalNav({ activePath }: { activePath: string }) {
             ))}
           </SidebarMenu>
         </SidebarCollapsibleSection>
+
+        <SidebarCollapsibleSection title="Labs">
+          <form className="flex items-center px-1 pb-1">
+            <div className="relative w-full">
+              <SearchIcon
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+                size={14}
+              />
+              <Input
+                className="h-8 rounded-full border-input-border bg-transparent py-1.5 pr-3 pl-8 text-xs shadow-none focus-visible:bg-background"
+                name="q"
+                placeholder="Search"
+                type="text"
+              />
+            </div>
+          </form>
+          <NavItemList
+            activePath={activePath}
+            counts={counts}
+            items={labsItems}
+          />
+        </SidebarCollapsibleSection>
       </SidebarContent>
     </Sidebar>
   );
 }
 
-/**
- * The app frame every Surfaces page renders in: the Global Nav and the
- * page in the inset beside it.
- */
 export function V2AppFrame({
   activePath,
   children,
+  counts,
+  replacements,
 }: {
   activePath: string;
   children: ReactNode;
+  counts?: NavCounts;
+  replacements?: NavItemReplacements;
 }) {
   return (
     <SidebarProvider>
-      <V2GlobalNav activePath={activePath} />
+      <V2GlobalNav
+        activePath={activePath}
+        counts={counts}
+        replacements={replacements}
+      />
       <SidebarInset>{children}</SidebarInset>
     </SidebarProvider>
   );

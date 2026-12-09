@@ -64,12 +64,6 @@ vi.mock("@repo/observability/log", () => ({
 import { GET } from "./route";
 
 const CLERK_ORG_ID = "clerk-org-1";
-/**
- * A Clerk org that is NOT the authenticated caller's. Supplied as a request
- * value so a test can tell WHICH org the code read: a route that honored it
- * would reach Clerk with this id. The sibling invitations POST suite uses the
- * same split for the same reason.
- */
 const FOREIGN_CLERK_ORG_ID = "clerk-org-2";
 const CREATED_MS = 1_788_460_403_425;
 const UPDATED_MS = 1_788_470_403_425;
@@ -195,8 +189,6 @@ describe("GET /organizations/members", () => {
   });
 
   it("reports the unreadable timestamps once for the page, naming the rows", async () => {
-    // One line per PAGE, not per row: any authenticated member can request a
-    // full page, so a per-row log would be an amplification vector.
     mocks.listOrganizationMemberships.mockResolvedValue({
       data: [
         membership({ id: "orgmem_bad", createdAt: Number.NaN }),
@@ -257,9 +249,6 @@ describe("GET /organizations/members", () => {
 });
 
 describe("GET /organizations/members — page bounds", () => {
-  // Clerk answers an out-of-range limit with 200 and its own default page
-  // rather than an error, so these pin the clamp itself: without it the caller
-  // receives a short page that reads as the complete roster.
   it.each([
     ["?limit=0", 1],
     ["?limit=-1", 1],
@@ -292,11 +281,6 @@ describe("GET /organizations/members — page bounds", () => {
     );
   });
 
-  // Rejected, NOT clamped. A clamped offset aliases every page past the
-  // ceiling onto the ceiling's own page, which still reports `hasMore: true`
-  // and echoes no offset the client could check — so a paging client loops on
-  // it forever. The limit above clamps because the largest legal page is a
-  // truthful answer; there is no page here to be truthful about.
   it("rejects an offset past the ceiling rather than aliasing it onto the last page", async () => {
     const response = await call(
       `?offset=${ORGANIZATION_MEMBERS_OFFSET_MAX + 1}`
@@ -366,8 +350,6 @@ describe("GET /organizations/members — provider failures", () => {
   });
 });
 
-// ISS-12135: a seeded vibe preview binds a real Clerk organization, so its
-// roster is read from the seeded rows instead of from Clerk.
 describe("GET /organizations/members on a seeded vibe preview", () => {
   const SEEDED = [
     membership({ id: "orgmem_a", userId: "user_maya", role: "org:owner" }),
@@ -427,8 +409,6 @@ describe("GET /organizations/members on a seeded vibe preview", () => {
   });
 });
 
-// ISS-12135: the Members panel decides what to mount from the `source` on a
-// one-row page, a request every API version accepts.
 describe("GET /organizations/members?limit=1", () => {
   it("makes at most one Clerk call, for one row, and answers clerk off a seeded preview", async () => {
     mocks.listOrganizationMemberships.mockResolvedValue({

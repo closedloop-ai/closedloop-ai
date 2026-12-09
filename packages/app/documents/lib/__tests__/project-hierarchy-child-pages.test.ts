@@ -84,6 +84,48 @@ describe("project hierarchy child pages", () => {
     expect(hierarchyExpansionParentIds(merged, () => false)).toEqual([]);
   });
 
+  it("gives a paged-in non-root parent the merged child state", () => {
+    const base = tree(rootId, [
+      {
+        ...child(childAId, rootId),
+        hierarchy: {
+          availability: HierarchyAvailability.Partial,
+          childCount: 1,
+          nextCursor: "more",
+        },
+      },
+    ]);
+    const page: ProjectTreeDetailsResponse = {
+      ...tree(childBId, []),
+      nodes: [{ children: [], root: artifact(childBId) }],
+      hierarchy: {
+        capabilities: {
+          childPaging: true,
+          exactPlacement: true,
+          maxVisibleLevels: 4,
+          mutationVersion: "version-1",
+          rootPaging: true,
+        },
+        childCount: 1,
+        contractVersion: 1,
+        diagnostics: [],
+        diagnosticsComplete: true,
+        parentArtifactId: childAId,
+      },
+    };
+
+    const merged = mergeProjectTreeExpansionPages(base, [[page]]);
+    const mergedChild = merged.nodes[0]?.children.find(
+      (entry) => entry.id === childAId
+    );
+
+    expect(mergedChild?.hierarchy).toMatchObject({
+      availability: HierarchyAvailability.Complete,
+      childCount: 1,
+    });
+    expect(mergedChild?.hierarchy?.nextCursor).toBeUndefined();
+  });
+
   it("returns authoritative ids only for a fully loaded hierarchy", () => {
     const complete = tree(rootId, [
       {

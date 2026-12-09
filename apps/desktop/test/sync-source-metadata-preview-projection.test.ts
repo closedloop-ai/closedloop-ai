@@ -1,33 +1,3 @@
-/**
- * ISS-6119: a hydration whose caller provably discards the
- * `OMITTED_METADATA_KEYS` metadata keys reads `sessions.metadata` WITHOUT them,
- * stripped in SQL before the driver materializes the column.
- *
- * `tokenSeries` — the sole member of that set — is 52.5% of the real 2.1 GB
- * snapshot's 132.7 MB of `sessions.metadata` (69.6 MB), and 2.59 MB of the
- * heaviest single session's 2.83 MB. Parsing it into an object graph so that
- * `compactMetadataForPreview` can drop it again was the largest wasted metadata
- * term on the hydration path.
- *
- * The bar this file exists to clear is PARITY, not the heap number: a streamed
- * or narrowed read that silently drops content looks exactly like a large memory
- * win. So the assertions drive the real SQLite -> `loadSyncedSessions` boundary,
- * load the SAME rows twice (once each way), and compare the artifact each opted-in
- * caller actually consumes:
- *
- *   - the cloud-sync drain consumes
- *     `sanitizeSessionForSync(session, contentPolicy)` — the policy is REQUIRED
- *     since ISS-7775, so the parity comparison below states one explicitly
- *     rather than leaning on a default;
- *   - the list/analytics folds consume every field EXCEPT `metadata` (they read
- *     `metadata.messages` only through the assembled trace fields, which are
- *     compared here as part of the whole object).
- *
- * Boundary rows are seeded deliberately: `json_remove` RAISES on malformed JSON
- * rather than returning NULL, so a corrupt or absent blob must reach the
- * `json_valid` guard and pass through untouched instead of aborting the read for
- * every session in the chunk.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -53,12 +23,10 @@ import { mapListItem } from "../src/main/session/shared-agent-sessions-api.js";
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
 
-/** The shape the opted-in callers use: sync drain / list fold. */
 const NARROWED = {
   omitEventData: true,
   includeComponentUsage: true,
@@ -66,11 +34,6 @@ const NARROWED = {
 };
 const FULL = { omitEventData: true, includeComponentUsage: true };
 
-/**
- * A metadata blob whose dropped key dwarfs everything the preview keeps — the
- * real corpus's shape, so a read that failed to strip it is visible by size as
- * well as by identity.
- */
 function metadataBlob(messageCount: number): string {
   return JSON.stringify({
     slug: "iss-6119",
@@ -81,8 +44,6 @@ function metadataBlob(messageCount: number): string {
       model: "model-a",
       text: `turn ${index} ${"y".repeat(64)}`,
     })),
-    // Numbers and a deep nested object: `json_remove` re-serializes, so these
-    // pin that it preserves number literals and structure verbatim.
     usageExtras: {
       web_search_requests: 3,
       ratio: 1.5,
@@ -107,12 +68,6 @@ function metadataAtKeyCap(): string {
   return JSON.stringify(Object.fromEntries(entries));
 }
 
-/**
- * ISS-7775: a metadata blob whose bytes are almost all `messages[].text` — the
- * one class the producer withholds below the `full` level. Everything else in it
- * is structural and survives at every level, so the difference between the two
- * policies' byte estimates is this text and nothing else.
- */
 function turnTextHeavyBlob(): string {
   return JSON.stringify({
     slug: "iss-7775",
@@ -126,11 +81,6 @@ function turnTextHeavyBlob(): string {
   });
 }
 
-/**
- * The same blob {@link turnTextHeavyBlob} seeds, as the shape the hydrator hands
- * the producer — so the two policies' byte estimates can be computed in-process
- * without re-reading the row.
- */
 function turnTextHeavySession(): SyncedAgentSession {
   return {
     externalSessionId: "turn-text-heavy",
@@ -201,15 +151,10 @@ async function withSeededDb<T>(
       now: () => "2026-07-10T06:00:00.000Z",
     });
     try {
-      // Zero / one / many relations, plus the two blobs `json_remove` cannot
-      // narrow (NULL and malformed) and one that never carried the dropped key.
       await seedSession(db, "many", metadataBlob(40), 6);
       await seedSession(db, "one", metadataBlob(1), 1);
       await seedSession(db, "none", metadataBlob(0), 0);
       await seedSession(db, "null-metadata", null, 1);
-      // ISS-7775: a session whose bulk is ENTIRELY turn text — the class the
-      // producer now withholds below `full`. Sized under `Retain` it is far
-      // over the cap used below; sized under `Omit` it is far under it.
       await seedSession(db, "turn-text-heavy", turnTextHeavyBlob(), 0);
       await seedSession(db, "malformed-metadata", "{not json", 1);
       await seedSession(
@@ -219,10 +164,6 @@ async function withSeededDb<T>(
         1
       );
       await seedSession(db, "key-cap", metadataAtKeyCap(), 0);
-      // ISS-9864: a token-event-less session WITH assistant rows, the shape the
-      // cloud counts on its `$.messages` fallback and the producer carries as
-      // the derived agent key. (Every other seed with messages also seeds
-      // `token_events`, on which the key is deliberately absent.)
       await seedSession(db, "legacy-agent", metadataBlob(40), 0);
       return await run(db);
     } finally {
@@ -233,10 +174,8 @@ async function withSeededDb<T>(
   }
 }
 
-/** The two halves of the opted-in projection the expression test pins. */
 const JSON_VALID_GUARD = /json_valid\(metadata\)/;
 const JSON_REPLACE_CALL = /json_replace\(metadata, '\$\.tokenSeries', 0\)/;
-/** Any metadata projection, used to pin that the SIZING read grew none. */
 const JSON_REPLACE_ANY = /json_replace\(/;
 const SIZING_BARE_METADATA_SQL = /LENGTH\(CAST\(s\.metadata AS BLOB\)\)/;
 
@@ -277,8 +216,6 @@ test("ISS-6119: the narrowed hydration strips exactly the omitted key values", a
       );
     }
 
-    // Everything else survives byte-for-byte. This is the assertion that fails
-    // if the SQL projection ever removes more than it was asked to.
     const expected = { ...fullMetadata };
     for (const key of OMITTED_METADATA_KEYS) {
       expected[key] = 0;
@@ -330,9 +267,6 @@ test("ISS-6119: the cloud-sync payload is byte-identical across both arms", asyn
     );
     assert.equal(full.length, ALL_IDS.length, "every seeded session hydrated");
 
-    // The payload — not the hydration — is what the sync drain ships, and it is
-    // the artifact whose equivalence the revert of the previous attempt at this
-    // seam turned on.
     for (const [index, fullSession] of full.entries()) {
       const narrowSession = narrow[index];
       assert.equal(
@@ -358,13 +292,6 @@ test("ISS-6119: the cloud-sync payload is byte-identical across both arms", asyn
 });
 
 test("ISS-9864: the agent-turn key resolves identically on the drain's projection and the regen script's", async () => {
-  // The producer gates the key on `session.tokenEvents` (D2), a session-row
-  // fact hydrated whole on BOTH projections — not on `metadata.tokenSeries`,
-  // which the narrowed read replaces with a sentinel. A blob-side gate would
-  // emit the key on the golden regen path (FULL) and never on the real drain
-  // (NARROWED), and the fixtures would describe a payload production never
-  // sends. `many`/`one`/`no-dropped-key` seed `token_events` rows;
-  // `none`/`legacy-agent` do not.
   await withSeededDb(async (db) => {
     const ids = ["many", "one", "no-dropped-key", "none", "legacy-agent"];
     const [full, narrow] = await Promise.all([
@@ -390,7 +317,6 @@ test("ISS-9864: the agent-turn key resolves identically on the drain's projectio
       }
     }
     assert.deepEqual(keyOn(full[3]), [], "`none` seeds zero messages");
-    // 40 alternating human/assistant rows: the 20 assistant ones, and only them.
     assert.equal((keyOn(full[4]) as string[]).length, 20);
   });
 });
@@ -408,9 +334,6 @@ test("ISS-6119: every field the list fold reads is identical across both arms", 
       NARROWED
     );
     for (const [index, fullSession] of full.entries()) {
-      // `metadata` is the ONE field allowed to differ; the trace/timeline fields
-      // assembled FROM `metadata.messages` are compared with everything else, so
-      // a strip that reached `messages` fails here.
       assert.deepEqual(
         withoutMetadata(narrow[index]),
         withoutMetadata(fullSession),
@@ -422,11 +345,6 @@ test("ISS-6119: every field the list fold reads is identical across both arms", 
 
 test("ISS-6119: the rendered list row is identical across both arms", async () => {
   await withSeededDb(async (db) => {
-    // The test above compares the hydrated fields; this one runs the actual
-    // production fold over them. That distinction is the whole risk: if
-    // `mapListItem` (or anything it calls) ever starts reading a dropped key,
-    // a field-level comparison that excludes `metadata` stays green while the
-    // RENDERED row moves.
     const full = await db.syncSource.loadSyncedSessions(
       ALL_IDS,
       emptyAttributionCache(),
@@ -449,9 +367,6 @@ test("ISS-6119: the rendered list row is identical across both arms", async () =
 
 test("ISS-6119: a NULL or malformed metadata blob passes through instead of aborting the read", async () => {
   await withSeededDb(async (db) => {
-    // `json_replace` raises on malformed JSON. Without the `json_valid` guard this
-    // read throws and takes every session in the chunk with it, so the assertion
-    // is that the WHOLE chunk still hydrates and the two rows keep their values.
     const narrow = await db.syncSource.loadSyncedSessions(
       ["null-metadata", "malformed-metadata", "many"],
       emptyAttributionCache(),
@@ -478,12 +393,6 @@ test("ISS-6119: a NULL or malformed metadata blob passes through instead of abor
 
 test("ISS-6119: the oversized-session probe sizes the same payload it always did", async () => {
   await withSeededDb(async (db) => {
-    // The probe decides whether a session is dead-lettered as locally oversized,
-    // so a narrowing that moved its byte estimate would change WHICH sessions
-    // sync at all. It now reads the narrowed column; the estimate must not move,
-    // because its own `sanitizeSessionForSync` step already dropped those keys.
-    // A cap of 1 byte makes every session oversized, so the assertion is on the
-    // reported `payloadBytes` rather than on an empty list.
     const probe = db.syncSource.findLocallyOversizedSessions;
     assert.ok(probe, "the sync source exposes the oversized probe");
     const oversized = await probe(ALL_IDS, 1);
@@ -498,8 +407,6 @@ test("ISS-6119: the oversized-session probe sizes the same payload it always did
         `${entry.id}: the probe reports a real byte estimate`
       );
     }
-    // The heavy session's dropped key is ~10x everything else in its blob; if the
-    // probe were sizing the RAW row its estimate would dwarf the compacted one.
     const many = oversized.find((entry) => entry.id === "many");
     const none = oversized.find((entry) => entry.id === "none");
     assert.ok(many && none, "both cohorts were probed");
@@ -512,9 +419,6 @@ test("ISS-6119: the oversized-session probe sizes the same payload it always did
 
 test("ISS-6119: the detail/branch-trace shape keeps the full blob", async () => {
   await withSeededDb(async (db) => {
-    // The option is opt-in. A caller that does not pass it — the session detail
-    // and the branch merged trace, which hand the blob to the renderer — must
-    // still see every key.
     const [detail] = await db.syncSource.loadSyncedSessions(
       ["many"],
       emptyAttributionCache()
@@ -530,11 +434,6 @@ test("ISS-6119: the detail/branch-trace shape keeps the full blob", async () => 
 });
 
 test("ISS-6119: the SIZING read never pays for the narrowing it does not benefit from", async () => {
-  // Measured on the real 2,972-session corpus: applying this projection to the
-  // sizing read costs 283ms against 93ms — ~190ms of extra SYNCHRONOUS db-host
-  // CPU per sweep — to compute bytes that are thrown away once a chunk boundary
-  // is picked. The bare column over-estimates instead, which can only make a
-  // chunk smaller. This pins the decision so the cost cannot come back silently.
   const statements: string[] = [];
   const reader = {
     read: (
@@ -586,7 +485,6 @@ test("ISS-6119: the SQL projection is opt-in and degrades to the bare column", (
   );
 });
 
-/** The one field the narrowed read is allowed to change. */
 function withoutMetadata(session: Record<string, unknown>): unknown {
   const { metadata, ...rest } = session;
   return rest;
@@ -594,18 +492,6 @@ function withoutMetadata(session: Record<string, unknown>): unknown {
 
 test("ISS-7775: the oversized probe is a LOWER bound at every tier, not the widest one", async () => {
   await withSeededDb(async (db) => {
-    // The probe's ONLY consumer DEAD-LETTERS on `payloadBytes > maxBytes`
-    // (`selectHydratableCandidateIds` -> `deadLetterOversizedLocalSession`),
-    // before hydration and before any send. So over-stating the size discards a
-    // session that would have synced fine — the exact failure this function's
-    // docstring forbids, and the one the tier split newly made possible: the
-    // drain now emits far fewer bytes below `full` than the widest policy does.
-    //
-    // The seeded session's bulk is entirely turn text. The cap below sits
-    // BETWEEN the two policies' estimates, so a probe sizing at `Retain` reports
-    // it oversized (and it is dead-lettered) while a probe sizing at `Omit` —
-    // the narrowest the producer can emit, and therefore a true lower bound at
-    // every level — does not.
     const probe = db.syncSource.findLocallyOversizedSessions;
     assert.ok(probe, "the sync source exposes the oversized probe");
 
@@ -618,7 +504,6 @@ test("ISS-7775: the oversized probe is a LOWER bound at every tier, not the wide
         MetadataContentPolicy.Retain
       )
     );
-    // Anti-vacuity: the cap only discriminates while the two policies disagree.
     assert.ok(
       wideBytes > narrowBytes,
       "the two policies size this session identically, so the cap below cannot tell them apart and the assertion proves nothing"
@@ -632,9 +517,6 @@ test("ISS-7775: the oversized probe is a LOWER bound at every tier, not the wide
       "a turn-text-heavy session was reported locally oversized at a cap its real below-full payload fits — the probe is sizing at the widest policy, so it dead-letters sessions that sync fine"
     );
 
-    // POSITIVE CONTROL on the same call: the probe must still be able to report
-    // an oversize, or the assertion above passes against a probe that reports
-    // nothing at all.
     const alwaysOversized = await probe(["turn-text-heavy"], 1);
     assert.equal(
       alwaysOversized.length,

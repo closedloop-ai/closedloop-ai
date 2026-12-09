@@ -1,9 +1,3 @@
-/**
- * The resolved-binary path maps persisted under `binaryPaths`, plus pure
- * helpers for preserving or deleting legacy persisted keys while exposing only
- * current tools to Settings surfaces.
- */
-
 import type {
   CurrentBinaryPaths as FilteredBinaryPaths,
   BinaryPaths as PersistedBinaryPaths,
@@ -20,11 +14,6 @@ export type {
   CurrentBinaryPaths,
 } from "../../shared/cli-binary-tools.js";
 
-/**
- * Applies a current-tool `path | null` patch onto the persisted binary-path map.
- * Legacy persisted keys are preserved and may be deleted, but cannot be added or
- * changed here.
- */
 export function mergeBinaryPaths(
   current: PersistedBinaryPaths,
   patch: Record<string, string | null | undefined>

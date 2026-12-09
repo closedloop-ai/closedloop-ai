@@ -11,18 +11,8 @@ import { PackagedUpdateInstallBlockedReason } from "../../../shared/packaged-upd
 import { UpdateBanner } from "../UpdateBanner";
 import { UPDATE_BANNER_READY_TEST_ID } from "../update-banner-state";
 
-// Behavioral replacement for the old renderer-logs-static source-text guard:
-// mount the real UpdateBanner, drive it through the IPC-bridged window events it
-// subscribes to (desktop:update-status / desktop:update-available), and assert
-// the apply action calls window.desktopApi.applyUpdate. The pure visibility/apply
-// reducers are separately unit-tested in test/update-banner-state.test.ts.
-
-// Module-scoped so the matcher isn't recompiled per assertion (useTopLevelRegex).
 const MOVE_AND_UPDATE_LABEL = /Move & Update/i;
 const MOVE_FAILED_MESSAGE = /Couldn't move automatically/i;
-// ISS-5367 review: the relaunch action is a Button inside the strip, not the
-// strip itself, so its accessible name is the verb alone. Anchored, so the
-// absence assertions below cannot be satisfied by an unrelated longer label.
 const RELAUNCH_LABEL = /^Relaunch$/i;
 const NEW_VERSION_MESSAGE = /A new version is available\./i;
 const UPDATE_ERROR_PREFIX = /Update error:/i;
@@ -250,9 +240,6 @@ describe("UpdateBanner banner weight (ISS-5367)", () => {
       readyToInstall: true,
       version: "1.2.3",
     });
-    // Scoped to each render's own container: the two banners below are mounted
-    // side by side in one body and BOTH strips now carry `role="status"`, which
-    // is the point of the assertion.
     const relaunchPaint = paintOf(
       within(relaunch.container).getByTestId(UPDATE_BANNER_READY_TEST_ID)
     );
@@ -266,28 +253,15 @@ describe("UpdateBanner banner weight (ISS-5367)", () => {
       within(informational.container).getByRole("status")
     );
 
-    // Neither side is spelled out here. The defect was that ONE state of this
-    // component was painted at full saturation while every other state in the
-    // same file used a tint over a hairline rule, so the assertion that has to
-    // hold is that they agree — re-solidify the relaunch bar and the two paints
-    // diverge, whatever utilities either one happens to use. The extraction
-    // includes the line's justification for the same reason: the relaunch state
-    // was the one strip in the stack laying its line out from the left edge.
     expect(relaunchPaint).toEqual(informationalPaint);
 
-    // …and the comparison cannot pass by both sides extracting nothing.
     expect(relaunchPaint.background).not.toBeNull();
     expect(relaunchPaint.textColor).not.toBeNull();
     expect(relaunchPaint.justification).not.toBeNull();
     expect(relaunchPaint.hasBottomRule).toBe(true);
 
-    // The specific thing "full saturation" meant: an untinted surface colour.
-    // A tint carries an opacity modifier; `bg-[var(--primary)]` does not.
     expect(relaunchPaint.background).toContain("/");
 
-    // Contrast moves with the surface. `--primary-foreground` is chosen to sit
-    // on SOLID primary; left behind on a 10% wash it is near-invisible against
-    // the app background, so the relaunch state must not still be asking for it.
     expect(relaunchPaint.textColor).not.toContain("primary-foreground");
   });
 
@@ -304,19 +278,11 @@ describe("UpdateBanner banner weight (ISS-5367)", () => {
     const strip = getByTestId(UPDATE_BANNER_READY_TEST_ID);
     const relaunch = getByRole("button", { name: RELAUNCH_LABEL });
 
-    // The review that produced this shape: once the strip dropped to a 10% wash
-    // over a hairline, a whole-bar button was rendered identically to the
-    // passive informational strip in the same component, and the ONLY thing
-    // left saying "this quits and reinstalls the app" was a 14px icon. So the
-    // strip is a status line and the action is a discrete control within it.
-    // Re-absorb the action into the bar and the strip is a <button> again.
     expect(strip.tagName).toBe("DIV");
     expect(strip.getAttribute("role")).toBe("status");
     expect(relaunch).not.toBe(strip);
     expect(strip.contains(relaunch)).toBe(true);
 
-    // The copy splits with the target: the sentence states the condition and
-    // the control names the verb, rather than one label doing both jobs.
     expect(strip.textContent).toMatch(NEW_VERSION_MESSAGE);
   });
 
@@ -332,10 +298,6 @@ describe("UpdateBanner banner weight (ISS-5367)", () => {
 
     fireEvent.click(getByRole("button", { name: RELAUNCH_LABEL }));
 
-    // Splitting the copy moved the transient onto the control. The strip must
-    // still state the condition it is describing — the update has not stopped
-    // being available because the relaunch started — and the control must stop
-    // accepting clicks, which the whole-bar `disabled` used to cover.
     await waitFor(() =>
       expect(
         (getByRole("button", { name: RESTARTING_LABEL }) as HTMLButtonElement)
@@ -352,8 +314,6 @@ describe("UpdateBanner banner weight (ISS-5367)", () => {
 });
 
 const RESTARTING_LABEL = /^Restarting\.\.\.$/i;
-// Matches a background utility only at a class boundary, so the `hover:` variant
-// on the same element is not mistaken for the resting surface.
 const BACKGROUND_UTILITY = /(?:^|\s)(bg-\S+)/;
 const THEME_TEXT_COLOUR_UTILITY = /(?:^|\s)(text-\[var\(--[^\])]+\)\])/;
 const BOTTOM_RULE_UTILITY = /(?:^|\s)border-b(?:\s|$)/;
@@ -366,12 +326,6 @@ type BannerPaint = {
   hasBottomRule: boolean;
 };
 
-/**
- * The rendered surface treatment of a banner state, read off the element rather
- * than asserted as a literal. Used to compare two states against each other:
- * this component's states are supposed to share one idiom, and that is a claim
- * about their relationship, not about any particular utility name.
- */
 function paintOf(element: Element): BannerPaint {
   const className = element.className;
   return {

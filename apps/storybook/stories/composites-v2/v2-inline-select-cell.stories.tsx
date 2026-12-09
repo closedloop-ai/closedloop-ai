@@ -1,10 +1,3 @@
-// Composites copy of stories/inline-select-cell.stories.tsx (Composites
-// v1.0/Data Display/Inline Select Cell), so the current Storybook can change
-// without touching v1.0. The Documents, Sessions and generic artifact lists all
-// mount it, so it sits under Shared/Artifact List (TAXONOMY.md, "The page
-// tree"). Empty, Read Only and Dark are new here (ISS-12642, moved out of v1.0
-// by ISS-12914).
-
 import {
   Avatar,
   AvatarFallback,
@@ -61,22 +54,6 @@ const LABELS: InlineSelectOption[] = [
   { value: "docs", label: "Docs" },
 ];
 
-/**
- * The closed-list grid editor: one value (`InlineSelectCell`) or a set
- * (`InlineMultiSelectCell`). A pick IS the write, so there is no draft, and a
- * refused write puts the previous option back.
- *
- * States that do not apply, and why:
- *
- * - **Hover and focus-visible** are CSS only (the trigger's hover fill and the
- *   shared focus ring); the plays drive the trigger the way a keyboard or
- *   pointer user does.
- * - **Loading** has no state of its own: the pick shows at once and the ledger
- *   settles it.
- * - **Retained failure** does not apply: with no draft there is nothing to
- *   keep, so a refusal always restores the confirmed option (Write Rejects).
- * - **Disabled and no permission** are both `readOnly` (Read Only).
- */
 const meta = {
   title: "Composites/Shared/Artifact List/Inline Select Cell",
   component: InlineSelectCell,
@@ -84,15 +61,10 @@ const meta = {
   parameters: { layout: "centered" },
   argTypes: {
     label: { control: "text" },
-    // The closed list itself, including a value no option carries, the case
-    // the cell must not hide. Driving it from the panel is how a reader sees
-    // the unknown chip without editing the story.
     value: {
       control: "select",
       options: ["urgent", "high", "medium", "low", "", "archived"],
     },
-    // A fixture: the options carry `ReactNode` adornments, which the panel
-    // cannot author.
     options: { control: false },
     readOnly: { control: "boolean" },
     className: { control: false },
@@ -108,7 +80,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A priority-style single select. Picking an option commits it. */
 export const Default: Story = {
   render: (args) => <ControlledSelect {...args} />,
   play: async ({ args, canvasElement }) => {
@@ -128,7 +99,6 @@ export const Default: Story = {
   },
 };
 
-/** No value: the trigger is named for the action ("Set Priority"). */
 export const Empty: Story = {
   args: { value: "" },
   render: (args) => <ControlledSelect {...args} />,
@@ -146,10 +116,6 @@ export const Empty: Story = {
   },
 };
 
-/**
- * Read-only, which is also how a viewer without write permission sees the
- * cell: the option as it renders at rest, with no menu to open.
- */
 export const ReadOnly: Story = {
   args: { readOnly: true, value: "high" },
   render: (args) => <ControlledSelect {...args} />,
@@ -160,12 +126,6 @@ export const ReadOnly: Story = {
   },
 };
 
-/**
- * One component, three fields. A priority is a coloured chip, an owner is an
- * avatar beside a name, a plain enum is text, and the difference is entirely
- * the caller's `adornment` / `chipClassName`, which is what keeps the menu out
- * of the domain's business and the domain out of the design system's.
- */
 export const Variants: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -199,7 +159,6 @@ export const Variants: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    // A multi-select stays open across picks, so each one is its own commit.
     await userEvent.click(
       canvas.getByRole("button", { name: "Edit Labels, currently Infra, UX" })
     );
@@ -215,18 +174,6 @@ export const Variants: Story = {
   },
 };
 
-/**
- * The two things a closed list gets wrong, side by side.
- *
- * A stored value the option list does not carry (a deleted option, a
- * half-loaded list) is SHOWN as unknown rather than filtered out. Filtering
- * it renders an empty cell over a value the server is still holding, and the
- * next toggle would re-submit it with nothing on screen having said so.
- *
- * And a set wider than its column collapses to `+N` at the measured width
- * rather than spilling into the neighbouring cell: the chips are `shrink-0`,
- * so nothing else stops them.
- */
 export const UnknownAndOverflow: Story = {
   tags: ["!manifest"],
   play: async ({ canvasElement }) => {
@@ -268,13 +215,6 @@ export const UnknownAndOverflow: Story = {
   ),
 };
 
-/**
- * The behaviour that is the whole reason not to hand-roll this: the commit
- * below always rejects, and the cell puts the previous option back rather than
- * leaving the new one on screen looking saved. Every hand-rolled copy this
- * component replaced offered an "Undo" toast instead, which rolls back when the
- * USER asks and never when the SERVER refuses.
- */
 export const WriteRejects: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -311,7 +251,6 @@ export const WriteRejects: Story = {
   },
 };
 
-/** Every variant in the dark theme. */
 export const Dark: Story = {
   ...Variants,
   globals: { theme: "dark" },
@@ -334,9 +273,6 @@ function ControlledSelect({
   value: string;
 }) {
   const [value, setValue] = useState(initialValue);
-  // The Controls panel is a second author of this value, so the arg outranks
-  // what the story has picked. Without this the initializer runs once and the
-  // `value` control silently does nothing.
   useEffect(() => setValue(initialValue), [initialValue]);
   return (
     <InlineSelectCell

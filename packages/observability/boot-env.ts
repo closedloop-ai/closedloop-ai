@@ -4,7 +4,6 @@ import { flushLogsWithDeadline } from "./shutdown";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
-/** Names the key and never echoes the value, since most are secrets. */
 export type EnvIssue = { key: string; message: string };
 
 export class EnvValidationError extends Error {
@@ -19,7 +18,6 @@ export class EnvValidationError extends Error {
   }
 }
 
-/** Keys each schema issue by the env variable at the root of its path. */
 export function envIssuesFrom(
   issues: readonly { path: readonly PropertyKey[]; message: string }[]
 ): EnvIssue[] {
@@ -36,10 +34,6 @@ export type FatalExitDeps = {
 
 export type EnvInvalidLog = { message: string; event: string };
 
-/**
- * Boot entry: a parse that throws logs a structured fatal (`event`,
- * `fatal: true`, `issues`), flushes, then exits 1.
- */
 export async function loadEnvOrExit<T>(
   parse: () => T,
   invalid: EnvInvalidLog,
@@ -62,15 +56,9 @@ export async function loadEnvOrExit<T>(
   }
 }
 
-/** A blank value is read as unset, the convention every env schema in this repo follows. */
 export const blankAsUndefined = (value: unknown): unknown =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
 
-/**
- * A comma-separated list of exact browser origins (`scheme://host[:port]`).
- * Blank entries are dropped and an unset value is an empty list; an entry that
- * is not a bare origin is an issue naming `key`.
- */
 export const exactOriginListSchema = (key: string) =>
   z
     .preprocess(blankAsUndefined, z.string().optional())

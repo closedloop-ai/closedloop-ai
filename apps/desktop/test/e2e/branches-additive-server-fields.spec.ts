@@ -1,15 +1,3 @@
-/**
- * ISS-8884 regression, launched Desktop — the shared Branches server-page
- * boundary schema used to be `.strict()` on every nested object, so an
- * already-installed Desktop meeting a NEWER page producer (one additive field
- * inside `facets`, a facet result, a facet option, or `pageInfo`) errored the
- * whole Branches page. The renderer and the main process ship in one build, so
- * the skew is staged by the page-data gate preload: it adds those keys to each
- * real IPC response before it crosses to the renderer.
- *
- * On `origin/main` this spec fails: the seeded branch never renders.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

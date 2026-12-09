@@ -1,11 +1,11 @@
 import { TelemetryAttribute } from "@closedloop-ai/telemetry-contract/attributes";
 import type { AgentMonitorRuntimeStatusKind } from "../../shared/agent-monitor-status.js";
+import type { KeylessTelemetryTransportDiagnostics } from "./api-otlp-telemetry-transport.js";
 import type { DesktopOtelRuntime } from "./app-otel-runtime.js";
 import {
   type ProcessExceptionTelemetryBridge,
   processExceptionTelemetryBridge,
 } from "./process-exception-telemetry-bridge.js";
-import type { RelayTelemetryTransportDiagnostics } from "./relay-telemetry-transport.js";
 import { raceShutdownDeadline } from "./shutdown-deadline.js";
 
 export const DesktopAppLifecycleEvent = {
@@ -45,25 +45,8 @@ export type DesktopAppLifecycleTimerHandle = {
 export type CreateDesktopAppLifecycleTelemetryOptions = {
   runtime: DesktopOtelRuntime;
   getOperatingMode: () => DesktopAppOperatingMode;
-  /**
-   * Resolves the authenticated organization id for multiplayer org attribution
-   * (FEA-1996). Returns `undefined` in single-player, so lifecycle events emit
-   * no org identity unless authenticated. Optional: when omitted, no org is
-   * attached.
-   */
   getOrganizationId?: () => string | undefined;
-  /**
-   * ISS-9082: the live Agent Monitor capture-runtime verdict, read at each
-   * heartbeat so a runtime that fails after boot is reported by the next tick.
-   * Optional: when omitted the heartbeat carries no status rather than an
-   * invented one, which is what an older build already looks like downstream.
-   */
   getAgentMonitorRuntimeStatus?: () => AgentMonitorRuntimeStatusKind;
-  /**
-   * ISS-11866 (R4): the keyless relay transport's drop and sent counters, read
-   * at each heartbeat. Optional: a build with no relay transport omits them rather than
-   * reporting zeros it never measured.
-   */
   getTelemetryExportCounts?: () => DesktopTelemetryExportCounts;
   heartbeatIntervalMs?: number;
   setIntervalFn?: (
@@ -74,13 +57,6 @@ export type CreateDesktopAppLifecycleTelemetryOptions = {
   logWarning: DesktopOtelRuntimeWarningLogger;
 };
 
-/**
- * Start the runtime for this boot and report whether it came up.
- *
- * ISS-7247's reconciler counts the boots an upgrade has survived; a boot with no
- * telemetry can report nothing, so it must not count either — otherwise a
- * transient bootstrap failure looks like a crash on the new build.
- */
 export async function startDesktopOtelRuntimeForBoot({
   runtime,
   logWarning,
@@ -88,11 +64,6 @@ export async function startDesktopOtelRuntimeForBoot({
 }: {
   runtime: DesktopOtelRuntime;
   logWarning: DesktopOtelRuntimeWarningLogger;
-  /**
-   * Injected like `logWarning` beside it, so this stays a function of its
-   * arguments rather than of module state — the pre-init window it closes is
-   * one-way, and a test driving the real singleton could not reopen it.
-   */
   exceptionBridge?: ProcessExceptionTelemetryBridge;
 }): Promise<boolean> {
   try {
@@ -101,12 +72,6 @@ export async function startDesktopOtelRuntimeForBoot({
     logWarning("otel", formatDesktopOtelRuntimeWarning("bootstrap", error));
     return false;
   }
-  // ISS-6330: the first moment a crash captured before OTel existed has
-  // somewhere to go. Composition binds the runtime long before this, but the
-  // runtime discards every emit until `start()` resolves, so this — not
-  // `bindRuntime` — closes the pre-init window. Skipped when start failed
-  // (the `return` above): there is no started runtime to drain into, and the
-  // window stays open so the records survive for a later attempt.
   exceptionBridge.markRuntimeStarted();
   return true;
 }
@@ -119,13 +84,6 @@ export async function shutdownDesktopOtelRuntime({
   logWarning: DesktopOtelRuntimeWarningLogger;
 }): Promise<void> {
   try {
-    // ISS-4585: `runtime.shutdown()` awaits the OTel SDK/exporter flush, which
-    // can wedge on an unreachable collector / a stuck keepalive socket (the
-    // keyless `collector_unavailable` path). This runs in `app.ts` shutdown()
-    // BEFORE `runShutdownSequence`, so its per-phase bound does not cover it —
-    // an unbounded flush here force-killed `desktop-dev` with SIGKILL (137).
-    // Bound it with the same hard deadline so a hung exporter can never wedge
-    // exit; the flush is best-effort on shutdown, so abandoning it is safe.
     await raceShutdownDeadline(runtime.shutdown());
   } catch (error) {
     logWarning("otel", formatDesktopOtelRuntimeWarning("shutdown", error));
@@ -185,15 +143,10 @@ export function createDesktopAppLifecycleTelemetry({
         event,
         operatingMode: getOperatingMode(),
         organizationId: getOrganizationId?.(),
-        // Heartbeat only. `start` fires before the capture runtime has a
-        // verdict, so its status is always `starting` — a value that says
-        // nothing and reads downstream like a stuck runtime.
         agentMonitorRuntimeStatus:
           event === DesktopAppLifecycleEvent.Heartbeat
             ? getAgentMonitorRuntimeStatus?.()
             : undefined,
-        // Heartbeat only: it is a LOG record, so it is never tail-sampled,
-        // while start and shutdown are spans the collector samples.
         telemetryExportCounts:
           event === DesktopAppLifecycleEvent.Heartbeat
             ? getTelemetryExportCounts?.()
@@ -241,9 +194,8 @@ function formatDesktopAppLifecycleWarning(
   return "OpenTelemetry app lifecycle shutdown emit failed; continuing Desktop shutdown.";
 }
 
-/** The relay transport's per-cause drop counters and sent counter (ISS-11866, R4). */
 export type DesktopTelemetryExportCounts = Pick<
-  RelayTelemetryTransportDiagnostics,
+  KeylessTelemetryTransportDiagnostics,
   | "sent"
   | "droppedOversize"
   | "droppedNoSession"
@@ -252,7 +204,6 @@ export type DesktopTelemetryExportCounts = Pick<
   | "droppedInvalid"
 >;
 
-/** Project the export counters onto their contract attribute names. */
 export function telemetryExportCountAttributes(
   counts: DesktopTelemetryExportCounts
 ): Record<string, number> {

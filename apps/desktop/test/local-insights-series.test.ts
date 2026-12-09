@@ -15,18 +15,11 @@ const range: Range = {
   trendStartIso: localNoonIso(19),
   priorStartIso: localNoonIso(17),
   priorEndIso: localNoonIso(19),
-  // These cases shape an already-fetched series; the basis only decides which
-  // rows a query returned, so it cannot reach them. Named as the surface field
-  // because ISS-10541 left that the only value an insights range carries.
   dateWindowField: SESSIONS_SURFACE_DATE_WINDOW_FIELD,
   sessionsWindow: { startDate: localNoonIso(19), endDate: localNoonIso(21) },
 };
 
 describe('local Insights series shaping — a model named "other" (ISS-8564)', () => {
-  // The desktop fold mirrors the cloud `modelUsageSeries`, so it carried the
-  // identical sentinel collision. Fixing only the cloud would leave the two
-  // surfaces charting the same org differently, which is precisely the local-vs-
-  // cloud divergence the repo guidelines say to check for when touching one.
   const sevenModels = [
     ["m-a", 120],
     ["m-b", 90],
@@ -154,16 +147,6 @@ describe("local Insights series shaping", () => {
     });
   });
 
-  // ISS-8234 — `r.model` is the model string as the local SQLite stored it,
-  // transcript-controlled and never allow-listed, so it reaches the per-day
-  // accumulator as a key. On the plain `{}` this used to build, `"__proto__"`
-  // and `"constructor"` read back as INHERITED members, so the `?? 0` first-write
-  // check never fired. Each name then fails differently, which is why they get a
-  // case each rather than a loop: `"__proto__"` assigns through the prototype
-  // setter and the day's spend and tokens vanish from the chart entirely, while
-  // `"constructor"` reads back the `Object` FUNCTION and `Object + 1.5`
-  // string-concatenates, putting "function Object() { [native code] }1.5" into a
-  // field the renderer charts as a number.
   const PROTO_KEY = "__proto__";
 
   test("keeps a __proto__ model's spend and tokens in the series", () => {
@@ -191,8 +174,6 @@ describe("local Insights series shaping", () => {
 
     const spendValues = result.spend.points[1]?.values ?? {};
     const tokenValues = result.tokens.points[1]?.values ?? {};
-    // Type, not just value: the pre-fix defect emitted a STRING here, which
-    // charts as a number-shaped nothing rather than failing loudly.
     assert.equal(typeof spendValues.constructor, "number");
     assert.equal(typeof tokenValues.constructor, "number");
     assert.equal(spendValues.constructor, 1.5);
@@ -209,8 +190,6 @@ describe("local Insights series shaping", () => {
       range
     );
 
-    // Reconciliation: every row's dollars and tokens present exactly once, and
-    // the repeat row proves the accumulator's UPDATE path as well as its create.
     const spendValues = result.spend.points[1]?.values ?? {};
     const tokenValues = result.tokens.points[1]?.values ?? {};
     assert.deepEqual(Object.keys(spendValues).sort(), [PROTO_KEY, "model-a"]);
@@ -221,10 +200,6 @@ describe("local Insights series shaping", () => {
   });
 
   test("emits normally-prototyped value objects on the wire", () => {
-    // The accumulator is null-prototype; the emit boundary must not be. The
-    // spend half gets that from `allocateRoundedUsdValues`; assert the token
-    // half's spread does the same, so no consumer receives a prototype-less
-    // object where it always had a plain one.
     const result = buildModelSeries(
       [{ day: "2026-08-20", model: "model-a", value: 1, tokens: 2 }],
       range
@@ -279,27 +254,8 @@ describe("local Insights series shaping", () => {
   });
 });
 
-/**
- * ISS-10583: every day axis must stop at the instant the window has ELAPSED,
- * never at its declared end.
- *
- * The declared end is the in-progress UTC day's last instant, so it is ahead of
- * the clock. A reader east of UTC is already on the NEXT local day at that
- * instant, so an axis walked to `endIso` paints one trailing column for a day
- * that has not begun anywhere on earth — permanently empty, under a caption
- * that says "Last 7 days".
- *
- * This case exists because nothing else in the repo can see it. The fixture
- * above sets `elapsedEndIso` equal to `endIso`, which makes the two bounds
- * indistinguishable, and the Layer-3 golden runs only in UTC and
- * America/Chicago — both at or west of UTC, where the two bounds floor to the
- * same local day. The bug this pins survived exactly there.
- */
 describe("local Insights series day axis stops at the elapsed clock (ISS-10583)", () => {
   const ORIGINAL_TZ = process.env.TZ;
-  // A positive UTC offset, which is the whole point: at 12:00Z on the 20th,
-  // Tokyo (UTC+9) is already 21:00 on the 20th, and the window's declared end
-  // (23:59:59.999Z on the 20th) is 08:59 on the 21st there.
   const TOKYO = "Asia/Tokyo";
   const eastOfUtcRange: Range = {
     startIso: "2026-08-14T00:00:00.000Z",
@@ -308,9 +264,6 @@ describe("local Insights series day axis stops at the elapsed clock (ISS-10583)"
     trendStartIso: "2026-08-14T00:00:00.000Z",
     priorStartIso: "2026-08-07T00:00:00.000Z",
     priorEndIso: "2026-08-13T12:00:00.000Z",
-    // Irrelevant here for the same reason as the fixture above: this case walks
-    // an axis over rows already handed to it, so the column the query bounded on
-    // cannot reach it.
     dateWindowField: SESSIONS_SURFACE_DATE_WINDOW_FIELD,
     sessionsWindow: {
       startDate: "2026-08-14T00:00:00.000Z",
@@ -335,14 +288,10 @@ describe("local Insights series day axis stops at the elapsed clock (ISS-10583)"
       key: "events",
       label: "Events",
     }).points;
-    // 2026-08-21 is the local day the DECLARED end falls in, and it has not
-    // started at the elapsed instant — it must not be a column.
     assert.equal(
       points.some((p) => p.date === "2026-08-21"),
       false
     );
-    // The positive twin: the local day the clock IS in must be the last column,
-    // so this is pinning the right edge rather than an axis that stops early.
     assert.equal(points.at(-1)?.date, "2026-08-20");
   });
 
@@ -352,8 +301,6 @@ describe("local Insights series day axis stops at the elapsed clock (ISS-10583)"
     assert.equal(pr.points.at(-1)?.date, "2026-08-20");
     assert.equal(model.spend.points.at(-1)?.date, "2026-08-20");
     assert.equal(model.tokens.points.at(-1)?.date, "2026-08-20");
-    // All three axes are one length, so no two charts in one response can
-    // describe the same window over a different number of days.
     assert.equal(pr.points.length, model.spend.points.length);
   });
 });

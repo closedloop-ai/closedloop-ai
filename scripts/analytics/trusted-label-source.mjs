@@ -57,7 +57,9 @@ export function sourceResolver(root, read = readFileSync) {
     return (
       EXTENSIONS.map((extension) => base + extension).find(
         (file) =>
-          isProductLabelSource(file) && existsSync(file) && path.extname(file)
+          isProductLabelSource(file, root) &&
+          existsSync(file) &&
+          path.extname(file)
       ) ?? null
     );
   }
@@ -219,8 +221,6 @@ export function sourceResolver(root, read = readFileSync) {
         next
       );
     }
-    // A filter preserves provenance only when its callback cannot mutate or
-    // expose its elements to unknown code.
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -302,8 +302,6 @@ export function sourceResolver(root, read = readFileSync) {
         (item) => ts.isIdentifier(item.name) && item.name.text === name
       );
       if (declaration) {
-        // Exported aggregate values can be mutated by other modules. Primitive
-        // literal exports are immutable; aggregates fail closed.
         const initializer = declaration.initializer;
         return initializer && literalValues(unwrap(initializer)) !== undefined
           ? initializer
@@ -465,8 +463,10 @@ function literalValues(node) {
   return undefined;
 }
 
-export function isProductLabelSource(file) {
-  return !EXCLUDED_SOURCE.test(file.replaceAll(path.sep, "/"));
+export function isProductLabelSource(file, root) {
+  return !EXCLUDED_SOURCE.test(
+    path.relative(root, file).replaceAll(path.sep, "/")
+  );
 }
 
 function unwrap(input) {
@@ -492,9 +492,6 @@ function safeArrayCallback(call) {
   );
 }
 
-// A const binding does not make its objects immutable. Reject writes, aliases,
-// exports and unknown calls anywhere in the binding's file (including closures).
-// This deliberately fails closed on shadowed names rather than guessing identity.
 function safeReferences(bindingName, scope) {
   const names = new Set(boundNames(bindingName));
   let safe = true;
@@ -571,8 +568,6 @@ function safeReference(node) {
 }
 
 function safeReadContext(use) {
-  // Filter consumes predicate results as booleans; returning a nested object
-  // here cannot expose it outside the callback as a map/ordinary return can.
   if (
     ts.isArrowFunction(use) &&
     ts.isCallExpression(use.parent) &&
@@ -581,8 +576,6 @@ function safeReadContext(use) {
   ) {
     return true;
   }
-  // Reads inside JSX and predicates are safe. Passing even a property to an
-  // unknown function may expose a nested object, so aliases/arguments fail closed.
   return !(
     ts.isCallExpression(use) ||
     ts.isNewExpression(use) ||

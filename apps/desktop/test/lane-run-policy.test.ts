@@ -1,25 +1,3 @@
-/**
- * @file lane-run-policy.test.ts
- * @description PLN-2028 (ISS-10043, ISS-9963): the lane-run READER and the
- * producer policy — what the four persisted columns mean once they are read back,
- * and which producer's give-up a relaunch may resume into a lane's gate.
- *
- * These are the decisions a corrupt or legacy row is decided by, and every one of
- * them is reachable only on a relaunch — the moment nothing in the process
- * remembers what the row means. That is why they are pinned here as pure
- * functions rather than only through a lane: a lane test that happened to seed a
- * well-formed row would exercise none of them.
- *
- * The producer VOCABULARY is not asserted here either, and since PLN-2028 D7 it
- * cannot be: `LaneGiveUpSource` is imported from the contract package the cloud
- * wire schema derives its own `z.enum` from, so there is no second copy left for
- * a test to hold against the first (tamsinb review).
- *
- * The exhaustiveness of `LANE_RUN_POLICY` and `LANE_RUN_LEGACY_SOURCE` is NOT
- * asserted here. Both are `Record`s over closed unions, so a new lane or producer
- * fails `tsc`; a runtime test re-stating today's members would pass against
- * exactly the omission the type already prevents.
- */
 import {
   LaneGiveUpSource,
   SyncLane,
@@ -74,10 +52,6 @@ describe("readLaneRunRecord: a well-formed row", () => {
 
 describe("readLaneRunRecord: D6, a bad value degrades its own field", () => {
   it("adopts NO origin from an unreadable one, and still reads the give-up", () => {
-    // An unreadable origin is not evidence that anything waited, so the lane
-    // opens a fresh run rather than giving up on a duration it cannot
-    // substantiate. The give-up beside it is untouched: degrading the pair
-    // together would lose a terminal state to a single corrupt column.
     const read = readLaneRunRecord(
       { laneStalledSince: "not-a-date", laneGaveUpAt: GAVE_UP_AT },
       SyncLane.ComponentInventory,
@@ -90,10 +64,6 @@ describe("readLaneRunRecord: D6, a bad value degrades its own field", () => {
   });
 
   it("CLAMPS a future instant and keeps what the column holds, so the row can be repaired", () => {
-    // A backwards clock jump or a corrupt row. Adopted verbatim, every elapsed
-    // reading measures zero forever and the widening recovery door never opens.
-    // `storedMs` diverging from `atMs` is what makes the repair write a genuine
-    // change rather than an equality-gated no-op.
     const futureMs = NOW_MS + 90 * 24 * 60 * MINUTE_MS;
     const read = readLaneRunRecord(
       {
@@ -114,11 +84,6 @@ describe("readLaneRunRecord: D6, a bad value degrades its own field", () => {
   it.each(["0", "2000", "2026-08-03"])(
     "refuses %j as an instant rather than letting `Date.parse` invent one",
     (corrupt) => {
-      // `Date.parse` accepts far more than the store writes: `"0"` reads back as
-      // the year 2000. Adopted as a run ORIGIN that is a lane already 26 years
-      // past its 24h ceiling, so the next failure gives up on the spot — the
-      // worst outcome this ceiling can produce (whitlockk review). The accepted
-      // domain is the column's own, the one the write refuses against.
       const read = readLaneRunRecord(
         { laneStalledSince: corrupt, laneGaveUpAt: corrupt },
         SyncLane.ComponentInventory,
@@ -140,15 +105,10 @@ describe("readLaneRunRecord: D6, a bad value degrades its own field", () => {
     );
 
     expect(read.reason).toBe(null);
-    // The give-up itself survives: the lane is still terminal, it just cannot
-    // say why — which is exactly what a resumed give-up already reports.
     expect(read.giveUp.atMs).toBe(GAVE_UP_MS);
   });
 
   it("drops `lane_gave_up` as a CAUSE, because it is the outcome's own name", () => {
-    // Answering "why did this lane give up?" with "it gave up" sends an operator
-    // after a precondition that was never the problem. This is the one member of
-    // the closed reason set that is refused here.
     const read = readLaneRunRecord(
       { laneGaveUpAt: GAVE_UP_AT, laneGaveUpReason: SyncReason.LaneGaveUp },
       SyncLane.ComponentInventory,
@@ -159,8 +119,6 @@ describe("readLaneRunRecord: D6, a bad value degrades its own field", () => {
   });
 
   it("forces the reason and producer to null when there is no give-up to attach them to", () => {
-    // A cause with no give-up is a contradiction, not a partial record. Carried
-    // through, it would let a lane announce a give-up it is not holding.
     const read = readLaneRunRecord(
       {
         laneStalledSince: OPENED_AT,
@@ -175,15 +133,12 @@ describe("readLaneRunRecord: D6, a bad value degrades its own field", () => {
     expect(read.giveUp.atMs).toBe(null);
     expect(read.reason).toBe(null);
     expect(read.source).toBe(null);
-    // The origin is independent and survives, so the lane resumes its run.
     expect(read.origin.atMs).toBe(OPENED_MS);
   });
 });
 
 describe("readLaneRunRecord: D3, a stamp with no recorded producer", () => {
   it("resolves a NULL producer to the only one that lane had", () => {
-    // Every row written before migration 0091 reads this way, so this is the
-    // ordinary path at upgrade and not a repair.
     const component = readLaneRunRecord(
       { laneGaveUpAt: GAVE_UP_AT },
       SyncLane.ComponentInventory,
@@ -196,18 +151,10 @@ describe("readLaneRunRecord: D3, a stamp with no recorded producer", () => {
     );
 
     expect(component.source).toBe(LaneGiveUpSource.EnvironmentalGate);
-    // The asymmetry is the point: the session lane's only producer before
-    // ISS-8610 was the row ceiling, and reading such a stamp as a GATE give-up
-    // is the ISS-10043 bounce that holds a healthy lane.
     expect(session.source).toBe(LaneGiveUpSource.RowCeiling);
   });
 
   it("resolves an UNRECOGNISED producer to NONE, not to the lane's legacy answer", () => {
-    // Only an ABSENT producer is a legacy row. A value present but unknown was
-    // written by a build that had a producer this one does not, and sharing the
-    // fallback makes it whatever that lane used to write — on the component lane,
-    // the gate, which resumes a LANE-WIDE hold for a producer that may never have
-    // been allowed one (whitlockk review).
     const component = readLaneRunRecord(
       { laneGaveUpAt: GAVE_UP_AT, laneGaveUpSource: "some_future_producer" },
       SyncLane.ComponentInventory,
@@ -218,14 +165,10 @@ describe("readLaneRunRecord: D3, a stamp with no recorded producer", () => {
     expect(
       laneRunResumesHold(SyncLane.ComponentInventory, component.source)
     ).toBe(false);
-    // The give-up itself still survives on the row: unattributable is not corrupt,
-    // and the lane keeps the instant it cannot attribute.
     expect(component.giveUp.atMs).toBe(GAVE_UP_MS);
   });
 
   it("adopts NO producer for a lane that writes no give-up", () => {
-    // Inventing one would make a corrupt row look like a give-up the lane never
-    // had, on a lane with no terminal path at all.
     const read = readLaneRunRecord(
       { laneGaveUpAt: GAVE_UP_AT },
       SyncLane.TraceComments,
@@ -253,16 +196,9 @@ describe("LANE_RUN_POLICY: who may resume a hold", () => {
   });
 
   it("answers NO for a row-ceiling give-up on the session lane (ISS-10043)", () => {
-    // The bounce. A per-row ceiling says enough individual rows exhausted their
-    // own budgets; resuming it as a LANE-wide terminal hold stops a lane that is
-    // not lane-wide broken, and it stays stopped across every later relaunch.
-    // This pins the POLICY's answer. The component lane already consults it
-    // (`ComponentLaneGiveUp.adoptPersisted`); the session lane joins in M4.
     expect(
       laneRunResumesHold(SyncLane.SessionMetadata, LaneGiveUpSource.RowCeiling)
     ).toBe(false);
-    // ...while the lane still genuinely HAS that producer, so the record it
-    // writes is not a corrupt one to be discarded.
     expect(
       LANE_RUN_POLICY[SyncLane.SessionMetadata][LaneGiveUpSource.RowCeiling]
         .produces
@@ -274,11 +210,6 @@ describe("LANE_RUN_POLICY: who may resume a hold", () => {
   });
 
   it("attributes a GATE give-up only on a lane that produces one", () => {
-    // The write half of the same table. A lane naming the producer itself would
-    // leave the `Record` exhaustive on the read path only, so a lane wired with
-    // `produces: false` could still stamp a gate give-up and typecheck clean
-    // (marisolashgrove review). `null` is the fail-safe answer: an unattributed
-    // stamp resumes no hold anywhere it is read.
     expect(laneGateGiveUpSource(SyncLane.ComponentInventory)).toBe(
       LaneGiveUpSource.EnvironmentalGate
     );

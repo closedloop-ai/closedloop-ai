@@ -1,55 +1,123 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import {
+  cancelPendingHistoryScrollPosition,
+  hasWebStoredScrollPosition,
+  type PendingHistoryScrollSave,
+  queueHistoryScrollPosition,
+  readHistoryScrollPosition,
+  writeHistoryScrollPosition,
+} from "@repo/app/shared/lib/history-entry-scroll-position";
+import {
+  clampScrollRestoreTarget,
+  computeMaxScrollTop,
+  SESSIONS_SCROLL_RESTORE_MAX_ATTEMPTS,
+} from "@repo/app/shared/lib/sessions-scroll-contract";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useViewStatePersistence } from "./use-view-state-persistence";
 
 const DEBOUNCE_MS = 300;
 
+export type ScrollRestoreContinuation = {
+  hasMore: boolean;
+  isFetching: boolean;
+  isReady: boolean;
+  loadedVersion: number;
+  loadMore: () => void;
+};
+
+export type ScrollRestoreOptions = {
+  restoreWhen?: boolean;
+  historyStateKey?: string;
+};
+
+type RestoredFor = { container: HTMLElement; key: string | null };
+
+type ContinuedRestoreRequest = {
+  container: HTMLElement;
+  key: string | null;
+  version: number;
+};
+
 export function useScrollRestore(
   key: string | null,
-  container: HTMLElement | null
+  container: HTMLElement | null,
+  continuation?: ScrollRestoreContinuation,
+  options?: ScrollRestoreOptions
 ) {
+  const historyStateKey = options?.historyStateKey;
+  const historyScrollKey = historyStateKey === undefined ? null : key;
   const [savedPosition, setSavedPosition, clearPosition] =
-    useViewStatePersistence<number>(key, 0);
+    useViewStatePersistence<number>(
+      historyStateKey === undefined ? key : null,
+      0
+    );
+  const ownSaveRef = useRef<OwnSave | null>(null);
+  const savePosition = useCallback(
+    (position: number, from: HTMLElement) => {
+      ownSaveRef.current = { container: from, key, position };
+      setSavedPosition(position);
+    },
+    [key, setSavedPosition]
+  );
+  const cancelPendingSave = useSaveOnScroll({
+    container,
+    historyStateKey,
+    historyScrollKey,
+    savePosition,
+  });
+  useRestoreScroll({
+    key,
+    container,
+    continuation,
+    historyStateKey,
+    ownSaveRef,
+    restoreWhen: options?.restoreWhen ?? true,
+    viewStatePosition: savedPosition,
+  });
 
+  const clearScrollState = useCallback(() => {
+    cancelPendingSave();
+    if (historyStateKey !== undefined && historyScrollKey !== null) {
+      writeHistoryScrollPosition({
+        stateKey: historyStateKey,
+        scrollKey: historyScrollKey,
+        scrollTop: 0,
+      });
+    }
+    clearPosition();
+  }, [cancelPendingSave, clearPosition, historyStateKey, historyScrollKey]);
+
+  return { clearPosition: clearScrollState };
+}
+
+function useSaveOnScroll({
+  container,
+  historyStateKey,
+  historyScrollKey,
+  savePosition,
+}: {
+  container: HTMLElement | null;
+  historyStateKey: string | undefined;
+  historyScrollKey: string | null;
+  savePosition: (position: number, from: HTMLElement) => void;
+}) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /**
-   * The container the saved position was last restored INTO, not a bare "have
-   * we restored yet" flag.
-   *
-   * A host can swap the scroll container out and back while the hook stays
-   * mounted — the Documents index unmounts it for its no-results state and
-   * remounts it when the search is cleared (davetho review, cid 3955792554).
-   * Against a boolean the replacement container arrived after the one allowed
-   * restore had already been spent, so the reader's position was silently
-   * dropped. Keyed on the element, each container gets restored into exactly
-   * once, which is what "restore once" was always meant to say.
-   *
-   * DO NOT "fix" this by keeping the host's container mounted around its empty
-   * state instead. That looks like the smaller change and it destroys the
-   * position outright: when the rows unmount inside a still-mounted container,
-   * `scrollHeight` collapses, the browser clamps `scrollTop` to 0 and fires a
-   * `scroll` event, and {@link DEBOUNCE_MS} later this hook persists that 0 —
-   * before the reader has even cleared the search. Unmounting the container is
-   * the case that survives, because the effect cleanup saves the last real
-   * position and no clamp event fires; re-arming per element is what makes it
-   * come back.
-   *
-   * ISS-9726: the element is only half the identity. The KEY can change under a
-   * container that never unmounts — an organization switch renames every
-   * namespaced key, and the flag resolving moves a surface off its held `null`
-   * onto the real one. Against the element alone the one allowed restore was
-   * already spent by the previous key, so the new key's stored offset was never
-   * applied and the reader was left wherever the old key had put them. Both
-   * halves are tracked, so a restore is armed once per (container, key) pair.
-   */
-  const restoredForRef = useRef<HTMLElement | null>(null);
-  const restoredKeyRef = useRef<string | null>(null);
   const lastScrollTopRef = useRef(0);
-  const frameRef = useRef<number | null>(null);
+  const pendingHistorySaveRef = useRef<PendingHistoryScrollSave | null>(null);
 
   const handleScroll = useCallback(() => {
     if (!container) {
+      return;
+    }
+    if (historyStateKey !== undefined) {
+      if (historyScrollKey !== null) {
+        queueHistoryScrollPosition(pendingHistorySaveRef, {
+          stateKey: historyStateKey,
+          scrollKey: historyScrollKey,
+          scrollTop: container.scrollTop,
+        });
+      }
       return;
     }
     lastScrollTopRef.current = container.scrollTop;
@@ -57,10 +125,10 @@ export function useScrollRestore(
       clearTimeout(timerRef.current);
     }
     timerRef.current = setTimeout(() => {
-      setSavedPosition(lastScrollTopRef.current);
+      savePosition(lastScrollTopRef.current, container);
       timerRef.current = null;
     }, DEBOUNCE_MS);
-  }, [container, setSavedPosition]);
+  }, [container, historyStateKey, historyScrollKey, savePosition]);
 
   useEffect(() => {
     if (!container) {
@@ -69,61 +137,282 @@ export function useScrollRestore(
     container.addEventListener("scroll", handleScroll, { passive: true });
     return () => {
       container.removeEventListener("scroll", handleScroll);
-      if (timerRef.current !== null) {
+      if (historyStateKey !== undefined) {
+        cancelPendingHistoryScrollPosition(pendingHistorySaveRef);
+      } else if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
-        setSavedPosition(lastScrollTopRef.current);
+        savePosition(lastScrollTopRef.current, container);
       }
     };
-  }, [container, handleScroll, setSavedPosition]);
+  }, [container, handleScroll, historyStateKey, savePosition]);
+
+  return useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    cancelPendingHistoryScrollPosition(pendingHistorySaveRef);
+  }, []);
+}
+
+function useRestoreScroll({
+  key,
+  container,
+  continuation,
+  historyStateKey,
+  ownSaveRef,
+  restoreWhen,
+  viewStatePosition,
+}: {
+  key: string | null;
+  container: HTMLElement | null;
+  continuation: ScrollRestoreContinuation | undefined;
+  historyStateKey: string | undefined;
+  ownSaveRef: { current: OwnSave | null };
+  restoreWhen: boolean;
+  viewStatePosition: number;
+}) {
+  const stableContinuation = useStableContinuation(continuation);
+  const restoredRef = useRef<RestoredFor | null>(null);
+  const activeKeyRef = useRef(key);
+  const frameRef = useRef<number | null>(null);
+  const requestedAtRef = useRef<ContinuedRestoreRequest | null>(null);
+  const pendingTargetRef = useRef<PendingTarget | null>(null);
+
+  if (activeKeyRef.current !== key) {
+    activeKeyRef.current = key;
+    if (historyStateKey !== undefined) {
+      restoredRef.current = null;
+    }
+  }
 
   useEffect(() => {
     const target = container;
-    const targetKey = key;
-    function alreadyRestored() {
-      return (
-        restoredForRef.current === target &&
-        restoredKeyRef.current === targetKey
-      );
-    }
-    if (savedPosition === 0 || !target || alreadyRestored()) {
+    if (!(target && restoreWhen)) {
       return;
     }
-    let attempts = 0;
-    const maxAttempts = 30;
-
-    function tryRestore() {
-      if (!target || alreadyRestored() || attempts >= maxAttempts) {
-        return;
-      }
-      attempts++;
-      if (target.scrollHeight > target.clientHeight) {
-        target.scrollTop = Math.min(
-          savedPosition,
-          target.scrollHeight - target.clientHeight
-        );
-        restoredForRef.current = target;
-        restoredKeyRef.current = targetKey;
-      } else {
-        frameRef.current = requestAnimationFrame(tryRestore);
-      }
+    const keyedOnly = historyStateKey !== undefined;
+    const isRestored = () => {
+      const restored = restoredRef.current;
+      return (
+        restored?.key === key && (keyedOnly || restored.container === target)
+      );
+    };
+    if (isRestored()) {
+      return;
     }
-
-    frameRef.current = requestAnimationFrame(tryRestore);
+    const markRestored = () => {
+      restoredRef.current = { container: target, key };
+    };
+    const position = positionToRestore(historyStateKey, key, viewStatePosition);
+    if (position === null) {
+      if (keyedOnly) {
+        markRestored();
+      }
+      return;
+    }
+    const ownSaveCheck = {
+      key,
+      ownSaveRef,
+      pendingTargetRef,
+      position,
+      target,
+    };
+    recordPendingTarget(ownSaveCheck);
+    if (settlesOnOwnSave(ownSaveCheck)) {
+      markRestored();
+      return;
+    }
+    if (stableContinuation && !stableContinuation.isReady) {
+      return;
+    }
+    if (stableContinuation) {
+      frameRef.current = requestAnimationFrame(() => {
+        frameRef.current = null;
+        if (
+          restoreContinuedPosition(
+            target,
+            key,
+            position,
+            stableContinuation,
+            requestedAtRef
+          )
+        ) {
+          markRestored();
+        }
+      });
+    } else {
+      scheduleBoundedRestore({
+        target,
+        position,
+        frameRef,
+        isRestored,
+        markRestored,
+        settlesOnGiveUp: keyedOnly,
+      });
+    }
     return () => {
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
       }
     };
-  }, [container, savedPosition, key]);
+  }, [
+    container,
+    historyStateKey,
+    key,
+    ownSaveRef,
+    restoreWhen,
+    stableContinuation,
+    viewStatePosition,
+  ]);
+}
 
-  const clearScrollState = useCallback(() => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
+function useStableContinuation(
+  continuation: ScrollRestoreContinuation | undefined
+): ScrollRestoreContinuation | undefined {
+  const hasMore = continuation?.hasMore ?? false;
+  const isFetching = continuation?.isFetching ?? false;
+  const isReady = continuation?.isReady ?? false;
+  const loadedVersion = continuation?.loadedVersion ?? 0;
+  const loadMore = continuation?.loadMore;
+  return useMemo(
+    () =>
+      loadMore === undefined
+        ? undefined
+        : { hasMore, isFetching, isReady, loadedVersion, loadMore },
+    [hasMore, isFetching, isReady, loadedVersion, loadMore]
+  );
+}
+
+function positionToRestore(
+  historyStateKey: string | undefined,
+  key: string | null,
+  viewStatePosition: number
+): number | null {
+  if (historyStateKey === undefined) {
+    return viewStatePosition === 0 ? null : viewStatePosition;
+  }
+  const stored =
+    key === null ? null : readHistoryScrollPosition(historyStateKey, key);
+  return hasWebStoredScrollPosition(stored) ? stored : null;
+}
+
+function scheduleBoundedRestore({
+  target,
+  position,
+  frameRef,
+  isRestored,
+  markRestored,
+  settlesOnGiveUp,
+}: {
+  target: HTMLElement;
+  position: number;
+  frameRef: { current: number | null };
+  isRestored: () => boolean;
+  markRestored: () => void;
+  settlesOnGiveUp: boolean;
+}) {
+  let attempts = 0;
+
+  function tryRestore() {
+    if (isRestored()) {
+      return;
     }
-    clearPosition();
-  }, [clearPosition]);
+    attempts++;
+    const maxScrollTop = computeMaxScrollTop(
+      target.scrollHeight,
+      target.clientHeight
+    );
+    if (maxScrollTop > 0) {
+      target.scrollTop = clampScrollRestoreTarget(position, maxScrollTop);
+      markRestored();
+      return;
+    }
+    if (attempts >= SESSIONS_SCROLL_RESTORE_MAX_ATTEMPTS) {
+      if (settlesOnGiveUp) {
+        markRestored();
+      }
+      return;
+    }
+    frameRef.current = requestAnimationFrame(tryRestore);
+  }
 
-  return { clearPosition: clearScrollState };
+  frameRef.current = requestAnimationFrame(tryRestore);
+}
+
+function restoreContinuedPosition(
+  target: HTMLElement,
+  key: string | null,
+  savedPosition: number,
+  continuation: ScrollRestoreContinuation,
+  requestedAtRef: { current: ContinuedRestoreRequest | null }
+): boolean {
+  const available = Math.max(0, target.scrollHeight - target.clientHeight);
+  if (
+    !continuation.isFetching &&
+    (available >= savedPosition || !continuation.hasMore)
+  ) {
+    target.scrollTop = Math.min(savedPosition, available);
+    return true;
+  }
+  const requested = requestedAtRef.current;
+  if (
+    !continuation.isFetching &&
+    (requested?.container !== target ||
+      requested.key !== key ||
+      requested.version !== continuation.loadedVersion)
+  ) {
+    requestedAtRef.current = {
+      container: target,
+      key,
+      version: continuation.loadedVersion,
+    };
+    continuation.loadMore();
+  }
+  return false;
+}
+
+type OwnSave = { container: HTMLElement; key: string | null; position: number };
+
+type PendingTarget = { key: string | null; position: number };
+
+type OwnSaveCheck = {
+  key: string | null;
+  ownSaveRef: { current: OwnSave | null };
+  pendingTargetRef: { current: PendingTarget | null };
+  position: number;
+  target: HTMLElement;
+};
+
+function isOwnSaveTarget({
+  key,
+  ownSaveRef,
+  position,
+  target,
+}: OwnSaveCheck): boolean {
+  const ownSave = ownSaveRef.current;
+  return (
+    ownSave !== null &&
+    ownSave.key === key &&
+    ownSave.container === target &&
+    ownSave.position === position
+  );
+}
+
+function recordPendingTarget(check: OwnSaveCheck): void {
+  if (!isOwnSaveTarget(check)) {
+    check.pendingTargetRef.current = {
+      key: check.key,
+      position: check.position,
+    };
+  }
+}
+
+function settlesOnOwnSave(check: OwnSaveCheck): boolean {
+  if (!isOwnSaveTarget(check)) {
+    return false;
+  }
+  const pending = check.pendingTargetRef.current;
+  return !(pending?.key === check.key && pending.position === check.position);
 }

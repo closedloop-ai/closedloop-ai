@@ -1,3 +1,4 @@
+import { ARTIFACT_LINK_BACKFILL_STORE_OP } from "../../database/artifact-link-backfill-contract.js";
 import {
   type BackfillResult,
   backfillChangedSessionProjection,
@@ -13,22 +14,11 @@ export type ArtifactLinkBackfillRuntimeBoundaryOptions = {
   getWindow: () => DbChangedWindow | null;
 };
 
-/**
- * Runs the runtime-facing DB-host backfill op and applies the renderer
- * invalidation decision from its summary: a marker-touch-only repair still
- * invalidates session projections.
- *
- * PLN-1535 M5: this also used to request an enrichment sweep when the backfill
- * captured artifacts. Its only production caller passed a `() =>
- * Promise.resolve()` stub, so the request reached nothing; D6 deleted the sweep
- * and this hook with it. GitHub fields on captured artifacts are filled by the
- * cloud projection.
- */
 export async function runArtifactLinkBackfillRuntimeBoundary(
   options: ArtifactLinkBackfillRuntimeBoundaryOptions
 ): Promise<BackfillResult | null> {
   const backfillSummary = (await options.invokeStoreOp(
-    "artifactLinks.backfill"
+    ARTIFACT_LINK_BACKFILL_STORE_OP
   )) as BackfillResult;
   if (!options.shouldContinue()) {
     return null;

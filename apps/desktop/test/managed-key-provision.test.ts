@@ -66,12 +66,6 @@ describe("provisionManagedKey", () => {
     assert.equal(body.gatewayPublicKeyPem, DEVICE_PEM);
   });
 
-  /**
-   * ISS-8749: managed-key provisioning is a first-party cl-api POST that builds
-   * its own `RequestInit`, so it stamps itself — the read chokepoint
-   * (`fetchJsonAndParse`) cannot cover it. Untouched, this lane's authenticated
-   * request span was indistinguishable from one made by an old Desktop build.
-   */
   test("stamps the published Desktop client attribution", async () => {
     resetDesktopClientAttribution();
     setDesktopClientAttributionResolver(() => ({
@@ -109,7 +103,6 @@ describe("provisionManagedKey", () => {
       headers.get(DesktopClientAttributionHeader.ClientVersion),
       "1.24.3"
     );
-    // The PoP headers this lane authenticates with must survive the merge.
     assert.equal(headers.get("X-Desktop-Signature"), "sig");
     resetDesktopClientAttribution();
   });

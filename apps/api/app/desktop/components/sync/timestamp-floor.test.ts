@@ -1,4 +1,3 @@
-/** ISS-8735: unit coverage for the Postgres timestamp-floor pre-pass. */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { describe, expect, it } from "vitest";
 import {
@@ -75,7 +74,6 @@ describe("degradeUnstorableComponentTimestamps", () => {
     expect(variant).not.toHaveProperty("firstSeenAt");
     expect(variant).not.toHaveProperty("lastSeenAt");
     expect(variant.contentHash).toBe("hash-a");
-    // The component's own timestamps are untouched by a variant degrade.
     expect(component.lastSeenAt).toBe(HEALTHY);
     expect(result.degraded).toEqual({
       [ComponentTimestampField.VariantFirstSeenAt]: 1,

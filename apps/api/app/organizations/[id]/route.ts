@@ -17,7 +17,6 @@ export const GET = withAnyAuth<Organization, "/organizations/[id]">(
     try {
       const { id } = await params;
 
-      // Users can only fetch their own organization
       if (id !== user.organizationId) {
         return forbiddenResponse();
       }
@@ -40,7 +39,6 @@ export const PUT = withAuth<Organization, "/organizations/[id]">(
     try {
       const { id } = await params;
 
-      // Users can only update their own organization
       if (id !== user.organizationId) {
         return forbiddenResponse();
       }

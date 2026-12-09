@@ -74,9 +74,6 @@ describe("historical parse worker pr-link number boundary (ISS-7970)", () => {
       ],
     });
 
-    // This boundary is `.strict()`: a field the producer emits but the schema
-    // does not know rejects the WHOLE payload, silently dropping the session on
-    // every retry. Assert the counter survives, not merely that the parse ran.
     assert.equal(response.success, true);
     assert.equal(
       response.success &&

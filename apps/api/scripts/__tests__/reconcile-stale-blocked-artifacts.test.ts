@@ -6,25 +6,6 @@ import {
   type ScriptWritable,
 } from "../script-progress-output";
 
-/**
- * ISS-9632 — the operator-facing half of the reconciliation sweep.
- *
- * Two things are pinned here, both because getting them wrong is a data
- * incident rather than a cosmetic bug:
- *
- *  1. PREVIEW IS THE DEFAULT AND PREVIEW WRITES NOTHING. If the `apply` branch
- *     were ever inverted, a plain `npx tsx scripts/reconcile-stale-blocked-artifacts.ts`
- *     — documented as safe and read-only — would mutate every org's artifacts.
- *     The assertions demand that the OTHER function was never called, not just
- *     that the right one was.
- *  2. THE REPORT MAY NOT OVERSTATE WHAT IT MOVED. Applying reports the WRITTEN
- *     set (`unblockedIds`), never the resolved set (`resolvedIds`), which can
- *     be larger when a concurrent write moved a row out of `BLOCKED` and the
- *     update's guard declined it. This script's whole purpose is to be the
- *     evidence that the defect was real; a count that overstates it is worse
- *     than no count. Same failure mode as ISS-8463 on the sibling backfill.
- */
-
 const reconcileStaleBlockedArtifacts = vi.hoisted(() => vi.fn());
 const previewStaleBlockedArtifacts = vi.hoisted(() => vi.fn());
 
@@ -132,8 +113,6 @@ describe("runReconciliation — apply mode", () => {
   });
 
   it("reports the WRITTEN count, not the resolved count, and says so when they differ", async () => {
-    // Three rows resolved; the guarded update landed one. The other two were
-    // moved out of BLOCKED by a concurrent write.
     reconcileStaleBlockedArtifacts.mockResolvedValue(
       outcome(ORG_A, 9, ["a", "b", "c"], ["a"])
     );

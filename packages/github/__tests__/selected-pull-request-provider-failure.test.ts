@@ -9,13 +9,6 @@ import {
   SelectedPullRequestProviderOperation,
 } from "../selected-pull-request-provider-failure";
 
-/**
- * ISS-6655: the classifier every Branches provider failure flows through. Every
- * branch returns the same `{status, reason}` shape, so these assert the `reason`
- * discriminant per input — a `status === Unavailable` assertion is satisfied by
- * all of them and by a bug collapsing 401 into the generic `ProviderFailure`.
- */
-
 const PROVIDER_SECRET = "ghs_supersecrettokenvalue";
 
 function abortError(): Error {
@@ -226,14 +219,6 @@ describe("classifySelectedPullRequestProviderError", () => {
     ).toBe(SelectedPullRequestEvidenceUnavailableReason.ProviderFailure);
   });
 
-  /**
-   * An authoritative 401 is the provider's verdict on the credential; rate-limit
-   * evidence is a heuristic over message text. Reading the heuristic first told
-   * consumers to back off and retry a credential that will never succeed again,
-   * instead of prompting reauthentication. 403 is the opposite case: GitHub
-   * really does report secondary rate limits as 403, so there the heuristic must
-   * still win over the insufficient-scope reading.
-   */
   it("lets an authoritative 401 outrank rate-limit evidence, while a 403 still yields to it", () => {
     const rateLimitEvidence = {
       headers: { "retry-after": "12" },
@@ -269,9 +254,6 @@ describe("classifySelectedPullRequestProviderError", () => {
         SelectedPullRequestProviderOperation.PullRequest
       );
 
-      // `failure()` omits `retryAfterSeconds` when undefined, so
-      // `toBeUndefined()` would also pass for a non-rate-limited failure and for
-      // a rate limit whose retry metadata was dropped. Assert the key exists.
       expect(Object.keys(result).sort()).toEqual([
         "reason",
         "retryAfterSeconds",

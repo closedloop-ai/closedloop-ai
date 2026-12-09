@@ -1,0 +1,23 @@
+.lb-tiptap-mention {
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--primary);
+  box-decoration-break: clone;
+  cursor: default;
+  padding: 0.1em 0.3em;
+  font-weight: 500;
+}
+
+.lb-tiptap-mention::selection,
+.lb-tiptap-mention ::selection {
+  background: transparent;
+}
+
+.lb-mention-selected {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.lb-mention-symbol {
+  display: contents;
+}

@@ -1,14 +1,12 @@
 "use client";
 
 import type { InsightsSection } from "@repo/api/src/types/insights";
-import { INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY } from "@repo/api/src/types/insights-loc-terminology-flag";
 import { useMetricCardHideUnavailable } from "@repo/app/shared/feature-flags/use-metric-card-hide-unavailable";
-import { INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { hiddenMetricCardIds } from "@repo/app/shared/lib/metric-card-hide-policy";
 import { Button } from "@repo/design-system/components/ui/button";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
 import { LayoutDashboardIcon } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 import {
   type Layout,
   type LayoutItem,
@@ -18,12 +16,10 @@ import {
   verticalCompactor,
 } from "react-grid-layout";
 import type { GitHubConnectTarget } from "../../github/lib/github-connect-target";
-import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
 import type { DashboardPins, GridPosition } from "../hooks/use-dashboard-pins";
 import type { InsightsTileAvailability } from "../lib/tile-availability";
 import {
   getTile,
-  isTileEnabled,
   resolveTileVocabulary,
   type TileDescriptor,
   TileKind,
@@ -47,6 +43,7 @@ export function DashboardGrid({
   availableSections,
   getTileAvailability,
   githubConnect,
+  loadingSections,
 }: {
   pins: DashboardPins;
   sections: InsightsSectionData;
@@ -57,47 +54,21 @@ export function DashboardGrid({
   availableSections: readonly InsightsSection[];
   getTileAvailability?: (tile: TileDescriptor) => InsightsTileAvailability;
   githubConnect?: GitHubConnectTarget;
+  loadingSections?: ReadonlySet<InsightsSection>;
 }) {
-  // ISS-4463: a flag-gated tile stops rendering when its flag is off, even if it
-  // is still pinned on the saved dashboard from when the flag was on. Reading the
-  // one gated key here (rather than a generic resolver) keeps the hook call count
-  // stable across renders, which the rules of hooks require.
-  const spendOutcomeEnabled = useFeatureFlagEnabledOptional(
-    INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY
-  );
   const hideUnavailable = useMetricCardHideUnavailable();
-  const locTerminologyEnabled = useFeatureFlagEnabledOptional(
-    INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY
-  );
-  const isFlagEnabled = useCallback(
-    (key: string) =>
-      (key === INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY &&
-        spendOutcomeEnabled) ||
-      (key === INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY && locTerminologyEnabled),
-    [spendOutcomeEnabled, locTerminologyEnabled]
-  );
 
-  // Only render pinned tiles whose section this shell can populate — a tile
-  // pinned on a surface that supports more sections is silently skipped here.
   const pinnedTiles = useMemo(
     () =>
       pins.tiles
         .map((id) => getTile(id))
         .filter(
           (tile): tile is TileDescriptor =>
-            tile !== undefined &&
-            availableSections.includes(tile.section) &&
-            isTileEnabled(tile, isFlagEnabled)
+            tile !== undefined && availableSections.includes(tile.section)
         )
-        .map((tile) => resolveTileVocabulary(tile, isFlagEnabled)),
-    [pins.tiles, availableSections, isFlagEnabled]
+        .map(resolveTileVocabulary),
+    [pins.tiles, availableSections]
   );
-  // ISS-9749: the gate is spent BEFORE the layout is built, not inside the tile.
-  // A `KpiMetricTile` that returns null still leaves this grid a keyed, sized,
-  // draggable cell — a resizable hole where a card used to be (whitlockk review on
-  // #6914) — and `buildLayout` would keep reserving its track. Same all-or-
-  // nothing policy every metric row spends, so a dashboard whose every tile is
-  // absent keeps its tiles rather than collapsing to a bare canvas.
   const hiddenTileIds = useMemo(
     () =>
       hiddenMetricCardIds({
@@ -130,35 +101,16 @@ export function DashboardGrid({
     [tiles, pins.layout]
   );
   const layout = layouts.lg;
-  // v2 replaces the WidthProvider HOC with a hook: it observes the container
-  // ref's width and gates the grid on `mounted` (measureBeforeMount) so the
-  // first paint uses the real width instead of the 1280px fallback.
   const {
     width: containerWidth,
     containerRef,
     mounted,
   } = useContainerWidth({ measureBeforeMount: true });
   const persistLayout = (allLayouts: ResponsiveLayouts) => {
-    // The stored layout is the canonical 12-column (lg) layout; md/sm are
-    // derived, read-only collapse views. react-grid-layout keeps a layout per
-    // visited breakpoint, and `allLayouts.lg` only changes when the user edits
-    // at lg — editing in the md/sm views leaves it untouched. Persisting
-    // `allLayouts.lg` therefore ignores collapsed-view edits that would
-    // otherwise rewrite the dashboard into a single-column stack. This is
-    // breakpoint-agnostic, so it stays correct even on a first load below
-    // 1200px, where react-grid-layout never fires onBreakpointChange and a
-    // breakpoint ref would still read its "lg" default.
     const lgLayout = allLayouts.lg;
     if (!lgLayout) {
       return;
     }
-    // whitlockk (#4282): the grid only lays out VISIBLE tiles, so `toPositions` sees
-    // nothing for a tile that is still pinned but currently hidden — a
-    // flag-gated tile whose flag went off, or a tile whose section this shell
-    // cannot populate. Replacing the saved map wholesale would delete those
-    // saved positions on the next drag or resize, silently moving the tile when
-    // it comes back. Merge instead, keeping saved entries for IDs that are STILL
-    // PINNED (an unpinned tile's position is meant to be dropped).
     const next = mergeVisiblePositions(
       pins.layout,
       toPositions(lgLayout),
@@ -205,11 +157,6 @@ export function DashboardGrid({
           rowHeight={ROW_HEIGHT}
           width={containerWidth}
         >
-          {/* ISS-6849: the grid CELL, not the tile's `[data-slot="card"]`, is
-              what holds a KPI tile's control cluster — `KpiMetricTile` renders
-              the info/pin/edit overlay as a SIBLING of its `MetricCard`, so a
-              locator scoped to the card can never reach the info button. Name
-              the cell so a test can address one tile whole. */}
           {tiles.map((tile) => (
             <div
               className="group relative h-full"
@@ -225,6 +172,7 @@ export function DashboardGrid({
                     : undefined
                 }
                 githubConnect={githubConnect}
+                loading={loadingSections?.has(tile.section)}
                 onEditTile={onEditTile}
                 onResizeWidth={(tileId, width) =>
                   pins.setLayout(
@@ -259,12 +207,6 @@ function buildLayout(
   stored: Record<string, GridPosition>,
   cols: number
 ): Layout {
-  // The single-column collapse can't rely on scaling the stored 12-col x/y:
-  // two tiles that sit side-by-side at lg (same y, different x) both scale to
-  // x:0/y:0 here, so the vertical compactor stacks them in pin (array) order,
-  // not the lg reading order the user laid out. Build this breakpoint from the
-  // canonical lg layout sorted top-to-bottom, left-to-right, then give each
-  // tile its own row so the stack always reads in that order.
   if (cols === SMALL_GRID_COLS) {
     return buildSingleColumnLayout(tiles, stored);
   }
@@ -312,12 +254,6 @@ function scaleWidthToCols(
   return clampWidth(Math.round((width / fromCols) * toCols), toCols);
 }
 
-// Re-base a tile position from one column count onto another: scale the width,
-// scale x, then clamp x so the tile stays fully on-grid. Both directions share
-// this logic — deriving a collapsed-breakpoint layout from the canonical
-// 12-column store (fromCols = GRID_COLS) and folding an edited layout back into
-// canonical storage (toCols = GRID_COLS). The canonical → canonical case
-// (fromCols === toCols === GRID_COLS) reduces to a plain clamp.
 function scalePosition(
   position: GridPosition,
   fromCols: number,
@@ -368,17 +304,8 @@ function positionsEqual(
   return true;
 }
 
-// Minimum tile height (in grid rows) at the single-column breakpoint. Charts
-// default to h:4 in the catalog, but a heatmap or Sankey collapsed to one
-// column loses its horizontal room, so we floor every tile at 3 rows
-// (~216px + margins at ROW_HEIGHT 72) so it stays readable at 360px. KPI tiles
-// keep their smaller authored height since a single stat needs no floor.
 const SINGLE_COLUMN_MIN_ROWS = 3;
 
-// Stack every tile full-width in lg reading order (top-to-bottom, then
-// left-to-right for tiles that shared a row). A stored position drives the
-// sort; an un-pinned tile falls back to its catalog default so a first render
-// without a saved layout still stacks in the catalog's authored order.
 function buildSingleColumnLayout(
   tiles: TileDescriptor[],
   stored: Record<string, GridPosition>
@@ -389,8 +316,6 @@ function buildSingleColumnLayout(
       const authoredHeight = Math.max(1, saved?.h ?? tile.grid.h);
       return {
         tile,
-        // Ties (same y and x) fall back to the tile's original array index so
-        // the stack order stays stable and deterministic.
         index,
         x: saved?.x ?? 0,
         y: saved?.y ?? 0,
@@ -410,16 +335,6 @@ function buildSingleColumnLayout(
   });
 }
 
-/**
- * Fold the positions of the currently-rendered tiles back into the saved map,
- * preserving the saved position of any tile that is still pinned but was not
- * rendered this pass (hidden by a feature flag, or belonging to a section this
- * shell cannot populate).
- *
- * Positions for tiles that are no longer pinned at all are dropped — unpinning
- * is exactly when a saved position SHOULD be forgotten, so the map cannot grow
- * without bound as tiles come and go.
- */
 function mergeVisiblePositions(
   saved: Record<string, GridPosition>,
   visible: Record<string, GridPosition>,

@@ -20,8 +20,6 @@ vi.mock("@repo/observability/log", async () => {
   return createLogMockModule();
 });
 
-// apps/api sets no global mock reset, so the module-scoped log spy accumulates
-// across every case in this file.
 beforeEach(() => {
   vi.mocked(log.warn).mockReset();
 });
@@ -45,12 +43,6 @@ const validPayload = {
 };
 
 describe("handleDesktopAnalyticsEvent", () => {
-  // PRD-736 P1: the `desktop-server-analytics-relay` flag is retired, so the
-  // lane is always on. A valid event with only a capture sink is accepted with
-  // NO feature-flag arrangement — in the pre-P1 handler this exact call went
-  // through the default PostHog evaluator, which resolves `null` in this
-  // unconfigured test environment and rejected the event with
-  // `analytics_unavailable`, so this case fails if the flag read comes back.
   it("captures a valid event with no feature-flag dependency (always on)", async () => {
     const capture = vi.fn();
 
@@ -291,8 +283,6 @@ describe("handleDesktopAnalyticsEvent", () => {
       handleDesktopAnalyticsEvent(validPayload, baseContext, acceptedDeps)
     ).resolves.toEqual(rateLimited);
 
-    // The database userId is not part of the key: the same gateway owner
-    // shares the exhausted bucket.
     await expect(
       handleDesktopAnalyticsEvent(
         validPayload,
@@ -335,8 +325,6 @@ describe("handleDesktopAnalyticsEvent", () => {
   });
 });
 
-// ISS-10503 (PRD-736 D5, invariant 5): the alias handshake on the
-// authenticated lane.
 describe("handleDesktopAnalyticsEvent alias handshake (ISS-10503)", () => {
   const ONBOARDING_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -356,7 +344,6 @@ describe("handleDesktopAnalyticsEvent alias handshake (ISS-10503)", () => {
       distinctId: "clerk_user_1",
       alias: ONBOARDING_ID,
     });
-    // The envelope id is the alias trigger, never the capture identity.
     expect(capture).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ distinctId: "clerk_user_1" })
     );
@@ -387,13 +374,9 @@ describe("handleDesktopAnalyticsEvent alias handshake (ISS-10503)", () => {
           capture,
         }
       )
-      // PR #7768 review: the ack must SAY the alias failed, or the client
-      // clears its pending-alias latch on a capture that never merged.
     ).resolves.toEqual({ accepted: true, aliased: false });
 
     expect(capture).toHaveBeenCalledTimes(1);
-    // No-logging rule (PRD-736 decision #13): the warn names the event, never
-    // the onboarding id.
     expect(log.warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(vi.mocked(log.warn).mock.calls[0])).not.toContain(
       ONBOARDING_ID
@@ -415,7 +398,6 @@ describe("handleDesktopAnalyticsEvent alias handshake (ISS-10503)", () => {
   });
 });
 
-// ISS-10503 (PRD-736 D5): the pre-auth mode.
 describe("handleDesktopAnalyticsPreAuthEvent (ISS-10503)", () => {
   const PRE_AUTH_ID = "33333333-3333-4333-9333-333333333333";
   const preAuthPayload = {
@@ -482,9 +464,6 @@ describe("handleDesktopAnalyticsPreAuthEvent (ISS-10503)", () => {
     expect(capture).not.toHaveBeenCalled();
   });
 
-  // PR #7768 review: a per-id window alone is no flood bound — minted ids each
-  // open a new window — so a per-instance GLOBAL window backstops it (the edge
-  // rate limit is per IP; deny rule off). Two DIFFERENT ids share this budget.
   it("bounds pre-auth spend across all distinct ids with the global window", async () => {
     const globalRateLimiter = new DesktopAnalyticsRateLimiter({
       maxRequests: 1,
@@ -508,9 +487,6 @@ describe("handleDesktopAnalyticsPreAuthEvent (ISS-10503)", () => {
     expect(deps.capture).toHaveBeenCalledTimes(1);
   });
 
-  // If the budget were global (or keyed on anything but the distinct id), the
-  // second id's first event would be refused here — the two-key fixture is
-  // what tells a per-id window from a shared one.
   it("rate-limits per distinct id, not globally", async () => {
     const rateLimiter = new DesktopAnalyticsRateLimiter({
       maxRequests: 1,

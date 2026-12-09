@@ -40,8 +40,6 @@ describe("MCP tool path safety", () => {
   });
 
   it("rejects dot segments that URI-encoding cannot neutralize", () => {
-    // `encodeURIComponent` leaves "." and ".." untouched, and `new URL()`
-    // resolves them away — proving the hazard the guard exists for.
     for (const dotSegment of [".", ".."]) {
       expect(encodeURIComponent(dotSegment)).toBe(dotSegment);
       expect(() => encodePathSegment(dotSegment)).toThrow(

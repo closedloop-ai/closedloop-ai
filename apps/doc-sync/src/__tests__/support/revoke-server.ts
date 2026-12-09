@@ -22,8 +22,14 @@ import { DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS } from "../../env";
 import {
   createDocSyncServer,
   DOC_SYNC_INTERNAL_OIDC_JWKS_UNAVAILABLE_EVENT,
+  type DocSyncServerDeps,
 } from "../../server";
-import { ORG, OTHER_ORG, PUBLIC_KEYS, signToken } from "../auth/test-tokens";
+import {
+  ORG,
+  OTHER_ORG,
+  PUBLIC_KEYS,
+  signToken,
+} from "../../test-support/test-tokens";
 import { waitFor } from "../integration/test-schema";
 import { memoryStorage } from "./memory-storage";
 
@@ -46,12 +52,12 @@ export type Client = {
   authentications: { authenticated: boolean; reason?: string }[];
 };
 
-/**
- * A real doc-sync server on an ephemeral port per test, with the internal
- * OIDC check served by a fixture, an injectable clock, and storage whose
- * fetch a test can hold to keep a document mid-load.
- */
-export function revokeServerPerTest() {
+export function revokeServerPerTest(
+  revocationDeps: () => Pick<
+    DocSyncServerDeps,
+    "bootRevocations" | "revocationLog"
+  > = () => ({})
+) {
   let fixture: OidcFixture | undefined;
   let started: ReturnType<typeof createDocSyncServer> | undefined;
   let port = 0;
@@ -92,6 +98,7 @@ export function revokeServerPerTest() {
         }),
         flushLogs: () => Promise.resolve(),
         now: () => clock(),
+        ...revocationDeps(),
       }
     );
     await started.server.listen();
@@ -117,7 +124,6 @@ export function revokeServerPerTest() {
     return fixture;
   }
 
-  /** A provider on its own socket, as `DocSyncRoom` builds one; `token` runs on every authentication. */
   function open(name: string, token: () => Promise<string> | string): Client {
     const doc = new Doc();
     const provider = new HocuspocusProvider({
@@ -173,7 +179,6 @@ export function revokeServerPerTest() {
     });
   }
 
-  /** The user ids connected to `name` on the server, sorted. */
   function usersOn(name: string): string[] {
     const document = started?.server.hocuspocus.documents.get(name);
     return (document?.getConnections() ?? [])
@@ -198,7 +203,6 @@ export function revokeServerPerTest() {
     setClock: (next: () => number) => {
       clock = next;
     },
-    /** Holds every storage fetch until the returned function runs. */
     holdLoads: (): (() => void) => {
       fetchHeld = new Promise((resolve) => {
         releaseFetch = resolve;
@@ -231,7 +235,6 @@ export function revokeServerPerTest() {
   };
 }
 
-/** A token granting `slug`'s document at write, issued to `sub` in `org`, now. */
 export function tokenFor(
   sub: string,
   org: string,
@@ -249,7 +252,6 @@ export function tokenFor(
   });
 }
 
-/** The same token, issued at `issuedAtMs`. */
 export async function tokenIssuedAt(
   issuedAtMs: number,
   sub: string,

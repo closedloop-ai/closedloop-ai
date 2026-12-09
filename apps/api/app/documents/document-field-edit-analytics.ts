@@ -43,7 +43,6 @@ type RequestedDocumentField = {
   after?: string | null;
 };
 
-/** Emit one bounded post-commit outcome for every requested document field. */
 export function emitDocumentFieldEditAnalytics(params: {
   organizationId: string;
   userId: string;
@@ -72,7 +71,6 @@ export function emitDocumentFieldEditAnalytics(params: {
   }
 }
 
-/** Emit only the field named by the service's canonical refusal code. */
 export function emitDocumentRefusalAnalytics(params: {
   organizationId: string;
   userId: string;
@@ -104,7 +102,6 @@ export function emitDocumentRefusalAnalytics(params: {
   });
 }
 
-/** Emit one bounded refusal for a composite custom-field payload. */
 export function emitDocumentCustomFieldValidationAnalytics(params: {
   organizationId: string;
   userId: string;
@@ -242,15 +239,6 @@ function documentFieldValue(
   }
 }
 
-/**
- * The shipped `artifact_status_changed` (ISS-9436) and `artifact_priority_changed`
- * (ISS-9443) events for a single document PUT, restored after #8967 removed
- * them without a ruling (PRD-722 AC6). Each event fires only when this request
- * asked for that field, so a concurrent writer's change between the read and
- * the write is never attributed here. Status also needs trusted provenance;
- * priority needs a priority surface and a non-API-key caller. Neither fires on
- * a no-op.
- */
 export function emitDocumentLegacyChangeAnalytics(params: {
   organizationId: string;
   userId: string;
@@ -277,9 +265,7 @@ export function emitDocumentLegacyChangeAnalytics(params: {
         to: artifact.status,
         artifactCount: 1,
       });
-    } catch {
-      // Swallowed by design: analytics must never fail the write.
-    }
+    } catch {}
   }
   if (
     surface === undefined ||
@@ -300,7 +286,5 @@ export function emitDocumentLegacyChangeAnalytics(params: {
       to: artifact.priority,
       artifactCount: 1,
     });
-  } catch {
-    // Swallowed by design: telemetry must never fail the write.
-  }
+  } catch {}
 }

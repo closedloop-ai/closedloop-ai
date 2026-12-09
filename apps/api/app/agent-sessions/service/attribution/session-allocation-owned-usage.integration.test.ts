@@ -1,13 +1,6 @@
-/**
- * ISS-12552 (AC-020): a headless Claude fork copies its parent's transcript
- * entries, uuids included, and a Desktop from before DATA REVISION 113 syncs
- * that copied usage as the fork's own. Allocation counts each Claude source
- * usage once among one owner's sessions, for the session that started first,
- * and reports a tie as ambiguous instead of settling it by sync order.
- */
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { ReconciliationFailureKind } from "@repo/lib/allocation/allocate-usage";
+import { ReconciliationFailureKind } from "@repo/lib/allocation/allocation-contract";
 import { claudeTranscriptEntryUuidScheme } from "@repo/lib/harness/usage-dedup";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {

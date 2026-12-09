@@ -11,19 +11,8 @@ import {
   shapeAgentSessionListItem,
 } from "../tools/agent-session-read.js";
 
-/**
- * Every double-quoted value the scanned text mentions — deliberately any
- * non-quote run rather than a `[a-z_]+` token, so an off-vocabulary spelling
- * (say, a hyphenated "future-status") is parsed and fails the set comparison
- * instead of being silently skipped by a stricter pattern.
- */
 const QUOTED_VALUE_PATTERN = /"([^"]+)"/g;
 
-/**
- * The PUBLISHED reference for this tool — the page an external agent reads
- * instead of the wire description (ISS-5641). It is `.mdx`, so nothing
- * typechecks it; the guard below is the only thing holding it to the SSOT.
- */
 const DOCS_PAGE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -38,19 +27,9 @@ const DOCS_PAGE_PATH = join(
   "agent-sessions.mdx"
 );
 
-/**
- * The `list-agent-sessions(...)` signature block on that page. Tolerates CRLF
- * line endings and trailing whitespace after the closing `)` so a checkout with
- * `core.autocrlf=true` cannot fail the guard on an unmodified tree.
- */
 const LIST_TOOL_SIGNATURE_PATTERN =
   /\r?\nlist-agent-sessions\(\r?\n([\s\S]*?)\r?\n\)[ \t]*\r?\n/;
 
-/**
- * Separates the documented `status` union from the prose gloss after it. The
- * gloss quotes a member name of its own, so the union must be sliced off ahead
- * of the quoted-value scan — see `documentedStatusFilterLine`.
- */
 const UNION_GLOSS_SEPARATOR = "—";
 
 describe("buildAgentSessionListQuery", () => {
@@ -73,7 +52,6 @@ describe("buildAgentSessionListQuery", () => {
       viewerScope: "organization",
       limit: "50",
       offset: "25",
-      // FEA-3345: omitted quality → explicit `substantive` (see below).
       quality: "substantive",
     });
   });
@@ -109,9 +87,6 @@ describe("buildAgentSessionListQuery", () => {
     });
   });
 
-  // ISS-8528: the tool's own bound, not just the server's. Without `.max()` here
-  // the agent-facing schema accepts an offset the API answers with a 400, and the
-  // agent has no way to learn the ceiling from the tool description either.
   it("rejects an offset above the shared ceiling and accepts one at it", () => {
     const offsetSchema = agentSessionListInputSchema.offset;
 
@@ -128,10 +103,6 @@ describe("buildAgentSessionListQuery", () => {
     );
   });
 
-  // FEA-3345: the server default is now fail-open `all`, but this MCP read tool
-  // keeps its documented `substantive` default by sending it explicitly, so an
-  // agent that omits `quality` still hides idle sessions (its `.describe()`
-  // contract) rather than silently inheriting the server's `all`.
   it("defaults quality to substantive when the agent omits it", () => {
     expect(buildAgentSessionListQuery({ harness: "codex" })).toEqual({
       harness: "codex",
@@ -173,7 +144,6 @@ describe("shapeAgentSessionListItem", () => {
         lastName: "Eloper",
         avatarUrl: "https://example.com/a.png",
       },
-      // Fields intentionally omitted from the compact projection.
       events: [{ type: "noise" }],
     });
 
@@ -186,7 +156,7 @@ describe("shapeAgentSessionListItem", () => {
       harness: "claude-code",
       model: "claude-opus-4",
       repositoryFullName: "closedloop-ai/closedloop-ai",
-      baseBranch: "main",
+      baseBranch: null,
       startedAt: "2026-07-10T00:00:00.000Z",
       lastActivityAt: "2026-07-10T01:00:00.000Z",
       endedAt: "2026-07-10T01:05:00.000Z",
@@ -198,7 +168,7 @@ describe("shapeAgentSessionListItem", () => {
       agentCount: 2,
       toolUseCount: 9,
       errorCount: 0,
-      sourceArtifactId: "44444444-4444-4444-4444-444444444444",
+      sourceArtifactId: null,
       sourceLoopId: "55555555-5555-5555-5555-555555555555",
       user: {
         id: "66666666-6666-6666-6666-666666666666",
@@ -224,7 +194,6 @@ describe("shapeAgentSessionListItem", () => {
     expect(shaped.user).toBeNull();
   });
 
-  // ISS-12585: the Owner rides beside the deprecated `user`.
   it("carries the assignee beside the user alias", () => {
     const person = (id: string, firstName: string) => ({
       id,
@@ -268,20 +237,6 @@ describe("list-agent-sessions status filter contract (ISS-4858)", () => {
   const description = agentSessionListInputSchema.status.description ?? "";
 
   it("advertises exactly the canonical Status-facet vocabulary", () => {
-    // Every quoted value in the description must be a canonical facet value, and
-    // every canonical value must appear. ISS-4586 collapsed `completed`/
-    // `abandoned` into `inactive`, so advertising a retired value would put a
-    // word the product no longer uses in front of an agent instead of the one
-    // working value.
-    //
-    // ISS-4985 removed the ROW-level consequence that used to be the sharper
-    // half of this rule: a retired spelling no longer "reaches only
-    // not-yet-migrated legacy rows", because `buildStatusFacetPredicate` now
-    // resolves it to the same population `inactive` returns. Sending one is safe;
-    // it is simply not advertised, so that ONE vocabulary reaches agents. The
-    // assertion is unchanged — it is the advertised SET that is pinned here, and
-    // pinning it against the SSOT is what keeps this description count-agnostic
-    // as that set grows.
     const quoted = [...description.matchAll(QUOTED_VALUE_PATTERN)].map(
       (match) => match[1]
     );
@@ -290,10 +245,6 @@ describe("list-agent-sessions status filter contract (ISS-4858)", () => {
   });
 
   it("publishes the same vocabulary in the MCP reference docs", () => {
-    // ISS-5641: the tool renders its description from the SSOT, but the
-    // published page hand-typed the union and kept the pre-ISS-5366 four —
-    // `stale` and `unknown` were filterable and undiscoverable. Nothing
-    // typechecks an `.mdx`, so this is the guard that keeps the two agreeing.
     const documented = [
       ...documentedStatusFilterLine().matchAll(QUOTED_VALUE_PATTERN),
     ].map((match) => match[1]);
@@ -302,12 +253,6 @@ describe("list-agent-sessions status filter contract (ISS-4858)", () => {
   });
 });
 
-/**
- * The `status` line of the published `list-agent-sessions(...)` signature.
- * Throws rather than returning nothing when the block cannot be found, so a
- * renamed tool or a restructured code fence fails loudly instead of quietly
- * turning the guard above into a no-op.
- */
 function documentedStatusFilterLine(): string {
   const page = readFileSync(DOCS_PAGE_PATH, "utf8");
   const signature = LIST_TOOL_SIGNATURE_PATTERN.exec(page)?.[1];
@@ -322,12 +267,6 @@ function documentedStatusFilterLine(): string {
   if (!statusLine) {
     throw new Error(`no status filter documented in ${DOCS_PAGE_PATH}`);
   }
-  // Scan the UNION only, never the gloss that follows it. That gloss names
-  // `"inactive"` in its own double quotes, so scanning the whole line let a
-  // union which had DROPPED `"inactive"` still satisfy the set comparison —
-  // the guard went green on precisely the drift it exists to catch, for the
-  // one value the page emphasises most. Require the separator so a reworded
-  // line fails loudly rather than silently widening what is scanned again.
   const [union] = statusLine.split(UNION_GLOSS_SEPARATOR);
   if (union === statusLine) {
     throw new Error(
@@ -336,12 +275,6 @@ function documentedStatusFilterLine(): string {
   }
   return union;
 }
-
-// ---------------------------------------------------------------------------
-// Registered-handler coverage: the list-agent-sessions tool handler logic
-// (items array fallback, total fallback) is only reached through the registered
-// handler — pure function tests above never exercise it.
-// ---------------------------------------------------------------------------
 
 const listSessionsRegisterTool = vi.fn();
 const listSessionsApiClient = { get: vi.fn() };
@@ -388,7 +321,6 @@ describe("list-agent-sessions registered tool", () => {
   });
 
   it("shapes items from an array response and echoes the numeric total", async () => {
-    // Covers the true arm of Array.isArray(record.items) and the left arm of ?? items.length.
     listSessionsApiClient.get.mockResolvedValue({
       items: [MINIMAL_SESSION_ROW],
       total: 7,
@@ -410,7 +342,6 @@ describe("list-agent-sessions registered tool", () => {
   });
 
   it("falls back to an empty items array when the API response has no items field", async () => {
-    // Covers the false arm of Array.isArray(record.items).
     listSessionsApiClient.get.mockResolvedValue({ total: 0, hasMore: false });
 
     const result = await listSessionsHandler()({});
@@ -421,7 +352,6 @@ describe("list-agent-sessions registered tool", () => {
   });
 
   it("falls back to items.length for total when the API response total is not a number", async () => {
-    // Covers the right arm of readNumber(record.total) ?? items.length.
     listSessionsApiClient.get.mockResolvedValue({
       items: [MINIMAL_SESSION_ROW],
       hasMore: false,

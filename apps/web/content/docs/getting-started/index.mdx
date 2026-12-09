@@ -1,42 +1,28 @@
 ---
 title: "Getting Started"
-description: "The shortest path to a usable install, onboarding, and first completed loop."
+description: "Go from zero to your first analyzed sessions, your team invited, and GitHub connected."
 ---
 
-Closedloop.ai works best when the initial setup is treated as system configuration, not as a one-time demo.
+Closedloop has two apps that work together:
 
-There are three things to install before you can run a loop end-to-end:
+- the **Desktop app** analyzes the AI coding sessions on your machine, and
+- the **web app** is where your team shares what's working.
 
-1. The **Claude Code plugins** — the agents, skills, and orchestration that power the closed loop.
-2. The **desktop client** — the localhost gateway that lets the web app drive local tools safely.
-3. A **connected repository** with at least one scoped artifact worth executing against.
+Most people start with the Desktop app. Follow these steps in order — each one tells you which app it happens in.
 
-## Recommended path
-
-<CardGroup>
-  <Card title="Prerequisites" href="/getting-started/prerequisites">
-    The exact versions of Node, pnpm, Python, Claude Code, and system tools you need before you install anything.
-  </Card>
-
-  <Card title="Install the plugins" href="/getting-started/install-plugins">
-    One-line install for the six Claude Code plugins, plus interactive and development install paths.
-  </Card>
-
-  <Card title="Install the desktop client" href="/getting-started/install-desktop">
-    Install, launch, and authenticate the desktop client and its localhost gateway.
-  </Card>
-
-  <Card title="Prepare your repo and targets" href="/getting-started/prepare-your-repo-and-targets">
-    Make local execution predictable before you scale up docs or code generation.
-  </Card>
-</CardGroup>
+1. **Check the prerequisites.** [Prerequisites](/docs/getting-started/prerequisites) lists what to have installed first.
+2. **Install the Desktop app.** [Install the Desktop app](/docs/getting-started/install-desktop) — macOS and Linux.
+3. **Finish guided onboarding.** [Your first run](/docs/getting-started/first-run) walks through every onboarding step in the Desktop app and the web app.
+4. **Connect GitHub.** [Connect GitHub](/docs/getting-started/connect-github), if you skipped it during onboarding.
+5. **Invite your team.** [Invite your team](/docs/getting-started/invite-your-team) from the web app.
+6. **Add the Claude Code plugins.** [Install the plugins](/docs/getting-started/install-plugins) in your terminal.
+7. **Prepare your repository.** [Prepare your repo](/docs/getting-started/prepare-your-repo-and-targets) so agents can work in it.
 
 ## What success looks like
 
-By the end of this section you should have:
+- The Desktop app is running and your **Dashboard** shows your sessions.
+- Your teammates have their invites.
+- GitHub is connected, so pull requests and branches show up next to your sessions.
+- The Closedloop plugins are installed in `~/.claude/plugins/cache/closedloop-ai/`.
 
-- the six Closedloop Claude Code plugins installed in `~/.claude/plugins/cache/closedloop-ai/`
-- the desktop client running, with its tray icon reporting `ready` and a registered compute target
-- a sandbox directory configured, an API key stored, and a connected repository
-
-Once that path works once, it works repeatably. Everything after is tuning.
+Stuck on something? See [Troubleshooting](/docs/resources/troubleshooting).

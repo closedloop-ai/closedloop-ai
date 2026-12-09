@@ -76,8 +76,6 @@ describe("ISS-12197 / ISS-12251: the Artifact row's ownership fields on the sess
       })
     );
 
-    // `null`, not omitted: omission is reserved for a producer that did not
-    // read the column, and this one did.
     expect(item).toHaveProperty("assignee", null);
     expect(item).toHaveProperty("createdBy", null);
     expect(item).toHaveProperty("dueDate", null);
@@ -97,10 +95,6 @@ describe("ISS-12197 / ISS-12251: the Artifact row's ownership fields on the sess
 const ORG_ID = "org-ownership";
 const OWNERSHIP_KEYS = ["createdAt", "createdBy", "dueDate"];
 
-// The columns are projected on the DETAIL selects only: `createdBy` is a user
-// join no list cell renders. Asserted on the
-// org-scoped builders the production reads hand Prisma as well as the base
-// constants, because those builders replace `artifact` wholesale.
 describe("ISS-12197: the ownership columns ride the detail select, never the list", () => {
   it.each([
     ["agentSessionListSelect", agentSessionListSelect],
@@ -131,8 +125,6 @@ describe("ISS-12197: the ownership columns ride the detail select, never the lis
   });
 });
 
-// ISS-12251: the Owner column is a grid cell, so the assignee rides the list
-// select as well as the detail ones.
 describe("ISS-12251: the assignee rides the list and the detail selects", () => {
   it.each([
     ["agentSessionListSelect", agentSessionListSelect],
@@ -154,12 +146,9 @@ describe("ISS-12251: the assignee rides the list and the detail selects", () => 
   });
 });
 
-// ISS-12585: the recording user (`session_detail.user_id`) is retired. The wire
-// `user` field stays as a deprecated alias of the assignee.
 describe("ISS-12585: the deprecated `user` alias carries the assignee", () => {
   it("serves the assignee as `user` and colours from it", () => {
     const record = buildSessionListRecord({
-      // A recording user a stale fixture might still carry is never read.
       user: CREATOR,
       artifact: {
         ...(buildSessionListRecord().artifact as Record<string, unknown>),

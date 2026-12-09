@@ -39,8 +39,6 @@ function mockGitHubApiResponse(
   } as Response);
 }
 
-// `fetch` resolves as soon as the headers arrive, so a body read can fail on a
-// response that already reported 200 OK.
 function mockGitHubApiBodyFailure(
   bodyError: unknown
 ): ReturnType<typeof global.fetch> {
@@ -107,8 +105,6 @@ const GITHUB_REPO_RESPONSE = {
 describe("publicRepositoryService.addPublicRepository", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default: no usable user credential — the resolver denies and the service
-    // falls back to the unauthenticated read (behavior-preserving path).
     mockGetGitHubClient.mockResolvedValue({
       ok: false,
       error: { reason: GitHubAccessDenialReason.NotConnected },
@@ -294,8 +290,6 @@ describe("publicRepositoryService.addPublicRepository", () => {
           Accept: "application/vnd.github+json",
           "X-GitHub-Api-Version": "2026-03-10",
         },
-        // boundedFetch bounds the unauthenticated lookup at
-        // GITHUB_REQUEST_TIMEOUT_MS so a hung github.com cannot stall the route.
         signal: expect.any(AbortSignal),
       }
     );
@@ -345,7 +339,6 @@ describe("publicRepositoryService.addPublicRepository", () => {
       repo: "my-repo",
       headers: { "X-GitHub-Api-Version": "2026-03-10" },
     });
-    // The authenticated path never touches the unauthenticated 60/hr budget.
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -388,8 +381,6 @@ describe("publicRepositoryService.addPublicRepository", () => {
       "https://github.com/acme/secret-repo"
     );
 
-    // Distinct from the unparseable-URL failure above: the URL was fine, the
-    // repository was not.
     expect(result).toEqual({
       ok: false,
       error: AddPublicRepositoryErrorCode.RepositoryNotPublic,
@@ -544,8 +535,6 @@ describe("publicRepositoryService.getBranches", () => {
         },
       ],
     });
-    // GitHub reported no further pages, so the exhaustive read carries neither
-    // marker — an older client reads exactly the shape it reads today.
     expect(result.hasMore).toBeUndefined();
     expect(result.truncated).toBeUndefined();
   });
@@ -592,8 +581,6 @@ describe("publicRepositoryService.getBranches", () => {
       1
     );
 
-    // A bounded read that returned everything the caller asked for is not
-    // truncated, even though GitHub still has pages behind it.
     expect(result.hasMore).toBe(true);
     expect(result.truncated).toBeUndefined();
     expect(result.branches).toHaveLength(1);
@@ -688,14 +675,11 @@ describe("publicRepositoryService.getBranches", () => {
       committedDate: "2026-05-01T10:00:00.000Z",
       isDefault: true,
     });
-    // Paged to exhaustion: the last page reported no more, so neither marker.
     expect(result.hasMore).toBeUndefined();
     expect(result.truncated).toBeUndefined();
   });
 
   it("stops scraping at the page cap when GitHub keeps reporting more pages", async () => {
-    // Every page repeats the same branch name, so the collected list never
-    // grows toward `limit` and only the page cap can end the loop.
     const runawayPageCount = PUBLIC_BRANCHES_MAX_PAGES * 2;
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     fetchSpy.mockImplementation(() =>
@@ -731,7 +715,6 @@ describe("publicRepositoryService.getBranches", () => {
     const result = await publicRepositoryService.getBranches(REPO_ID, ORG_ID);
 
     expect(fetchSpy).toHaveBeenCalledTimes(PUBLIC_BRANCHES_MAX_PAGES);
-    // The loop paged forward and stopped on the ceiling, not on a repeated read.
     expect(fetchSpy).toHaveBeenLastCalledWith(
       `https://github.com/acme/my-repo/branches/active?page=${PUBLIC_BRANCHES_MAX_PAGES}`,
       {
@@ -741,8 +724,6 @@ describe("publicRepositoryService.getBranches", () => {
         signal: expect.any(AbortSignal),
       }
     );
-    // The capped read must not present itself as an ordinary complete result:
-    // one branch out of a requested 20 while GitHub still reports more pages.
     expect(result).toEqual({
       branches: [
         {

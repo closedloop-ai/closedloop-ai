@@ -1,28 +1,12 @@
-/**
- * The helper exists because two copies of this fold had already drifted —
- * `Date.parse` in one, raw string comparison in the other. A test that only
- * compares `Z` timestamps cannot tell those two implementations apart, so the
- * mixed-offset cases below are the ones that actually pin the contract.
- */
-
 import { describe, expect, it } from "vitest";
 import { earliestTimestamp, latestTimestamp } from "./iso-timestamp-bounds";
 
-// Instant 2025-12-31T22:00:00Z, one hour BEFORE the Z timestamp it is paired
-// with — but lexically GREATER than it, because "2026" sorts after "2025".
-// Raw string comparison and instant comparison give opposite answers here.
 const OFFSET_EARLIER = "2026-01-01T00:00:00+02:00";
 const Z_LATER = "2025-12-31T23:00:00Z";
 
 const FIRST = "2026-01-01T00:00:00.000Z";
 const SECOND = "2026-06-01T00:00:00.000Z";
 const UNPARSEABLE = "not-a-timestamp";
-// Only the garbage-on-the-LEFT direction is pinned below. With garbage on the
-// right, `Date.parse` yields `NaN`, every comparison is false, and the garbage
-// is returned — contradicting this helper's docstring ("a defined timestamp is
-// preferred over a garbage one"). That asymmetry is a defect, not a contract,
-// so it is deliberately left unasserted: pinning it would mean the eventual fix
-// has to fight this suite first (whitlockk, PR #5767).
 
 describe("earliestTimestamp", () => {
   it("returns the other side when one is absent", () => {
@@ -51,8 +35,6 @@ describe("earliestTimestamp", () => {
   it("compares the instant, not the spelling, across a non-Z offset", () => {
     expect(earliestTimestamp(OFFSET_EARLIER, Z_LATER)).toBe(OFFSET_EARLIER);
     expect(earliestTimestamp(Z_LATER, OFFSET_EARLIER)).toBe(OFFSET_EARLIER);
-    // Guards the guard: raw string comparison would answer the other way, so a
-    // regression back to string compare cannot pass the two assertions above.
     expect([OFFSET_EARLIER, Z_LATER].sort()[0]).toBe(Z_LATER);
   });
 

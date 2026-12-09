@@ -1,19 +1,8 @@
-/**
- * @file post-boot-maintenance-coverage.test.ts
- * @description ISS-10514: the cancellation, failure, and renderer-invalidation
- * arms of the post-boot maintenance chain, driven through
- * `createPostBootMaintenance` over a recording double of the db-host database,
- * the store-op dispatch, and the renderer window. Also covers both arms of
- * `rebuildParseSource`.
- *
- * The rebuild itself runs for real (`runDataRevisionRebuild`). The double either
- * returns no stale rows, throws (plain or as a db-host exit), or returns one
- * stale row wired so exactly one of rebuilt / deleted / rollups-recomputed is
- * non-zero, which is what isolates each arm of the invalidation condition.
- */
+import { ImportIngestFailure } from "@closedloop-ai/telemetry-contract/app";
 import type { BrowserWindow, WebContents, WebFrameMain } from "electron";
 import { describe, expect, it } from "vitest";
 import type { HistoricalParseRunner } from "../src/main/collectors/engine/historical-parse-runner.js";
+import { HistoricalParseWorkerFailureError } from "../src/main/collectors/engine/historical-parse-worker-protocol.js";
 import {
   type BatchHarnessCollector,
   CollectorParseScope,
@@ -25,6 +14,7 @@ import {
   createPostBootMaintenance,
   rebuildParseSource,
 } from "../src/main/dashboard/post-boot-maintenance.js";
+import { DEFINITION_WRITE_BACKFILL_STORE_OP } from "../src/main/database/definition-write-backfill-contract.js";
 import { SESSION_LIST_TRACE_BACKFILL_STORE_OP } from "../src/main/database/session-list-trace-maintenance-contract.js";
 import { SKILL_SHADOW_INVENTORY_REPAIR_OP } from "../src/main/database/skill-shadow-inventory-repair-boundary.js";
 import type { DbHostAgentDatabase } from "../src/main/database/sqlite.js";
@@ -61,11 +51,11 @@ type ChainOptions = {
   resolveComputeTarget?: (cancel: () => void) => string | null;
   artifactBackfill?: (cancel: () => void) => Promise<unknown>;
   activityBackfill?: (cancel: () => void) => Promise<unknown>;
+  definitionWriteBackfill?: (cancel: () => void) => Promise<unknown>;
   prLinkCounts?: [number, number];
   cancelAfterPrStep?: 0 | 1;
 };
 
-/** The slice of the db-host database the maintenance chain touches. */
 type MaintenanceDatabaseDouble = Pick<
   DbHostAgentDatabase,
   | "listStaleRevisionSessions"
@@ -78,7 +68,6 @@ type MaintenanceDatabaseDouble = Pick<
   >;
 };
 
-/** The rebuild-only members a case can supply to drive a non-empty summary. */
 type RebuildDatabaseDouble = Partial<
   Pick<
     DbHostAgentDatabase,
@@ -89,7 +78,6 @@ type RebuildDatabaseDouble = Partial<
   >
 >;
 
-/** The slice of a BrowserWindow `sendToRendererWindow` reads. */
 type RendererWindowDouble = Pick<BrowserWindow, "isDestroyed"> & {
   webContents: Pick<WebContents, "isDestroyed" | "send"> & {
     mainFrame: Pick<WebFrameMain, "isDestroyed">;
@@ -185,6 +173,12 @@ function buildChain(options: ChainOptions = {}): ChainHarness {
     if (name === ACTIVITY_SEGMENTS_OP && options.activityBackfill) {
       return options.activityBackfill(cancel);
     }
+    if (
+      name === DEFINITION_WRITE_BACKFILL_STORE_OP &&
+      options.definitionWriteBackfill
+    ) {
+      return options.definitionWriteBackfill(cancel);
+    }
     return Promise.resolve({ captured: 0 });
   };
 
@@ -239,6 +233,7 @@ describe("post-boot maintenance chain", () => {
       "propagateAllBranchPrLinks",
       SESSION_LIST_TRACE_BACKFILL_STORE_OP,
       ACTIVITY_SEGMENTS_OP,
+      DEFINITION_WRITE_BACKFILL_STORE_OP,
     ]);
     expect(chain.phases).toEqual([
       MaintenancePhase.Rebuild,
@@ -455,6 +450,25 @@ describe("post-boot maintenance artifact-link and activity-segment passes", () =
     await chain.run();
     expect(chain.logs).toEqual([]);
   });
+
+  it("a generation cancelled during the activity-segment backfill skips the definition-write backfill", async () => {
+    const chain = buildChain({
+      activityBackfill: (cancel) => {
+        cancel();
+        return Promise.resolve({ captured: 0 });
+      },
+    });
+    await chain.run();
+    expect(chain.calls).not.toContain(DEFINITION_WRITE_BACKFILL_STORE_OP);
+  });
+
+  it("a failed definition-write backfill is logged", async () => {
+    const chain = buildChain({
+      definitionWriteBackfill: () => Promise.reject(new Error("walk boom")),
+    });
+    await chain.run();
+    expect(chain.logs).toEqual(["definition-write backfill failed: walk boom"]);
+  });
 });
 
 describe("rebuildParseSource", () => {
@@ -656,4 +670,41 @@ describe("post-boot maintenance rebuild hand-off", () => {
     expect(chain.invalidations()).toBe(1);
     expect(chain.sends).toEqual([DB_CHANGED]);
   });
+});
+
+it("ISS-14810 rebuild parser-output failures reach the existing ingest-failure report and remain errors", async () => {
+  const error = new HistoricalParseWorkerFailureError(
+    "invalid parser output",
+    "parser_output_validation"
+  );
+  const reports: ImportIngestFailure[] = [];
+  const collector: Pick<FileHarnessCollector, "key" | "parse"> = {
+    key: Harness.Claude,
+    parse: () => Promise.reject(error),
+  };
+  const parse = rebuildParseSource(
+    () => null,
+    (reason) => reports.push(reason)
+  );
+  await expect(
+    parse(collector as FileHarnessCollector, "/src/invalid.jsonl")
+  ).rejects.toBe(error);
+  expect(reports).toEqual([ImportIngestFailure.SourceParseThrew]);
+});
+
+it("ISS-14810 runtime parse failures do not report a deterministic parser-output defect", async () => {
+  const error = new Error("temporarily unreadable");
+  const reports: ImportIngestFailure[] = [];
+  const collector: Pick<FileHarnessCollector, "key" | "parse"> = {
+    key: Harness.Claude,
+    parse: () => Promise.reject(error),
+  };
+  const parse = rebuildParseSource(
+    () => null,
+    (reason) => reports.push(reason)
+  );
+  await expect(
+    parse(collector as FileHarnessCollector, "/src/retry.jsonl")
+  ).rejects.toBe(error);
+  expect(reports).toEqual([]);
 });

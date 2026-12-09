@@ -8,12 +8,12 @@ import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  findOwnedById: vi.fn(),
+  findOwnedDeviceById: vi.fn(),
   ingestPart: vi.fn(),
 }));
 
 vi.mock("@/app/compute-targets/service", () => ({
-  computeTargetsService: { findOwnedById: mocks.findOwnedById },
+  computeTargetsService: { findOwnedDeviceById: mocks.findOwnedDeviceById },
 }));
 
 vi.mock("@/app/agent-sessions/service/component-invocations", () => ({
@@ -25,7 +25,7 @@ import { desktopAgentComponentInvocationsSyncService } from "./service";
 describe("desktopAgentComponentInvocationsSyncService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.findOwnedById.mockResolvedValue({ id: "target-1" });
+    mocks.findOwnedDeviceById.mockResolvedValue({ id: "target-1" });
     mocks.ingestPart.mockResolvedValue(
       Result.ok({ state: AgentComponentInvocationSyncAckState.Activated })
     );
@@ -48,10 +48,8 @@ describe("desktopAgentComponentInvocationsSyncService", () => {
     );
   });
 
-  // ISS-11449: target ownership is now the ONLY refusal this service returns;
-  // the org session-sync policy denial (ISS-11426's `FeatureDisabled`) is gone.
   it("returns target_not_owned without ingesting for an unowned target", async () => {
-    mocks.findOwnedById.mockResolvedValueOnce(null);
+    mocks.findOwnedDeviceById.mockResolvedValueOnce(null);
 
     const result = await desktopAgentComponentInvocationsSyncService.sync(
       input()

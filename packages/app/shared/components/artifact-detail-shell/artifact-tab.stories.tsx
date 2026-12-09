@@ -11,25 +11,6 @@ import {
   type ArtifactTabProps,
 } from "./artifact-tab";
 
-/**
- * The Artifact tab (ISS-10791): the shell's `artifact` panel. It owns the
- * canvas framing, the scroll container and the canvas states; the canvas is
- * whatever the type's adapter passes. Every canvas here is story-local
- * fixture content -- real Session/Branch canvases are ISS-10796/10797's.
- *
- * Controls table:
- * | Prop | Control | Why |
- * |---|---|---|
- * | state | select | the five canvas states, visually distinct |
- * | frame | inline-radio | framed card vs flush canvas |
- * | label | text | the region's accessible name, a real string prop |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | canvas | ReactNode supplied by the type adapter |
- * | scrollRef | a ref, exercised by the ScrollToRow story |
- * | stateContent | per-state wording object; the Error story shows it with an action |
- */
 const meta = {
   title: "Composites/Shared/Artifact Detail/Artifact Tab",
   component: ArtifactTabStory,
@@ -146,10 +127,6 @@ export const ErrorWithRetryNarrow: Story = {
   globals: { viewport: { value: "390-844" } },
 };
 
-/**
- * Distinct from Empty: a lock and the host's own wording, never "nothing
- * here". The wording below is story fixture text; the tab ships none.
- */
 export const Permission: Story = {
   args: {
     state: "permission",
@@ -182,7 +159,6 @@ export const PermissionNarrow: Story = {
 
 export const DarkTheme: Story = { globals: { theme: "dark" } };
 
-/** The flush frame: no card, the canvas fills the tab and scrolls itself. */
 export const Flush: Story = {
   args: { canvas: <TimelineCanvas />, frame: "flush" },
   play: async ({ canvasElement }) => {
@@ -311,9 +287,6 @@ export const ScrollToRow: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Jump to row 40" })
     );
-    // The canvas found row 40 through the tab's scroll container. The
-    // scroll itself needs real layout, so the story sweep (jsdom) checks the
-    // ref reached the container; the browser shows the jump.
     await expect(canvas.getByRole("status")).toHaveTextContent(
       "Scrolled to row 40"
     );
@@ -365,7 +338,6 @@ function ScrollToRowHarness() {
             const row =
               container?.querySelector<HTMLElement>('[data-row="40"]');
             if (container && row) {
-              // The card is the row's offsetParent (it is `relative`).
               container.scrollTop = row.offsetTop;
               setJumpedTo(40);
             }
@@ -429,12 +401,6 @@ function TimelineCanvas() {
   );
 }
 
-/**
- * `ArtifactTabProps` is discriminated on `frame`, and CSF cannot build one args
- * type (or one controls table) from a union -- it infers `never`. The stories
- * drive the tab through this flat wrapper and narrow on `frame`, which is the
- * same discrimination the component's own props enforce (ISS-10791 review).
- */
 type ArtifactTabStoryArgs = Omit<ArtifactTabProps, "frame" | "scrollRef"> & {
   frame?: ArtifactTabFrame;
   scrollRef?: Ref<HTMLElement>;

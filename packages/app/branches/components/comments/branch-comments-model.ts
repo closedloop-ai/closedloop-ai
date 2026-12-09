@@ -4,21 +4,23 @@ import type {
 } from "@repo/api/src/types/branch";
 import {
   type BranchTraceCommentCollectionQuery,
+  CommentSurface,
+  CommentTargetType,
   ThreadSource,
   type TraceCommentTarget,
-  type TraceTextAnchor,
 } from "@repo/api/src/types/comment";
+import type {
+  LabeledTraceAnchor,
+  TraceCommentDraftTarget,
+  TraceCommentRouting,
+} from "@repo/app/shared/components/comments/sessions/comments-scope-model";
 import {
   CommentsPaneOpenKey,
   CommentsPaneWidthKey,
 } from "@repo/app/shared/components/comments/use-comments-pane-state";
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import { formatRelativeTimeOrFallback } from "@repo/app/shared/lib/date-utils";
-/*
-  BranchTraceCommentCollectionQuery,
-  TraceCommentTarget,
-  TraceTextAnchor,
-*/
+
 import type { ReactNode, RefObject } from "react";
 
 export const BranchCommentsTab = {
@@ -37,12 +39,6 @@ export const BranchCommentSource = {
 export type BranchCommentSource =
   (typeof BranchCommentSource)[keyof typeof BranchCommentSource];
 
-export type BranchCommentAnchor = {
-  id: string;
-  label: string;
-  trace: TraceTextAnchor;
-};
-
 export type BranchCommentAuthor = {
   avatarUrl?: string | null;
   id: string;
@@ -58,7 +54,6 @@ export type BranchCommentReply = {
   provider?: BranchProviderCommentProvenance | null;
 };
 
-/** Presentation-safe GitHub evidence carried by provider roots and replies. */
 export type BranchProviderCommentProvenance = {
   bodyTruncated: boolean;
   inReplyToId: string | null;
@@ -72,7 +67,6 @@ export type BranchProviderCommentProvenance = {
   threadId: string | null;
 };
 
-/** Independent bounded-availability facts for the selected provider result. */
 export type BranchProviderCommentsAvailability = {
   bodyTruncatedCount: number;
   mixedProjection: boolean;
@@ -84,7 +78,7 @@ export type BranchProviderCommentsAvailability = {
 };
 
 type BranchCommentThreadBase = {
-  anchor?: BranchCommentAnchor | null;
+  anchor?: LabeledTraceAnchor | null;
   author: BranchCommentAuthor;
   body: string;
   canDeleteThread: boolean;
@@ -96,54 +90,28 @@ type BranchCommentThreadBase = {
   pullRequestKey?: string | null;
   replies: readonly BranchCommentReply[];
   source: BranchCommentSource;
-  /**
-   * ISS-10383: whether THIS row's source can re-pend it — per COLLECTION, not per
-   * source, so it is resolved once where the source lives. A surface asking only
-   * whether `retrySync` exists renders a door that throws on a Branch-timeline
-   * row.
-   */
+
   canRetrySync?: boolean;
-  /**
-   * ISS-10383: this comment's cloud delivery was permanently rejected. Only the
-   * flag-gated terminal write sets it, so its presence IS the gate and this
-   * surface reads no key (ISS-8597, ruling 2026-09-16). Absent and `false` both
-   * mean "not abandoned" — `packages/api/src/types/comment.ts` forbids a third
-   * "unknown" reading.
-   */
+
   syncAbandoned?: boolean;
   tab: BranchCommentsTab;
 };
 
-type BranchCommentRouting = {
-  collectionQuery?: BranchTraceCommentCollectionQuery;
-  target: TraceCommentTarget;
-};
+export type BranchCommentThread = BranchCommentThreadBase & TraceCommentRouting;
 
-export type BranchCommentThread = BranchCommentThreadBase &
-  BranchCommentRouting;
-
-export type BranchCommentDraftTarget = BranchCommentRouting & {
-  anchor: BranchCommentAnchor;
-};
-
-/** Integration contract for the shared Branch comments workspace. */
 export type BranchCommentsWorkspaceProps = {
   activeTab: BranchCommentsTab;
   branchId: string;
   comments: readonly BranchCommentThread[];
-  composerTarget?: BranchCommentDraftTarget | null;
+  composerTarget?: TraceCommentDraftTarget | null;
   coverageNote?: string | null;
   hasError?: boolean;
   isLoading?: boolean;
-  /**
-   * ISS-12597: the Branch comment read failed outright (not a partial or
-   * GitHub-only failure). With nothing visible, the rail then names the read
-   * failure and withholds creation.
-   */
+
   readFailed?: boolean;
   onClose: () => void;
   onCreate?: (input: {
-    anchor: BranchCommentAnchor;
+    anchor: LabeledTraceAnchor;
     body: string;
     collectionQuery?: BranchTraceCommentCollectionQuery;
     tab: BranchCommentsTab;
@@ -165,14 +133,14 @@ export type BranchCommentsWorkspaceProps = {
     collectionQuery: BranchTraceCommentCollectionQuery | undefined,
     body: string
   ) => Promise<void> | void;
-  onJump?: (anchor: BranchCommentAnchor, target: TraceCommentTarget) => void;
+  onJump?: (anchor: LabeledTraceAnchor, target: TraceCommentTarget) => void;
   onReply?: (
     threadId: string,
     target: TraceCommentTarget,
     collectionQuery: BranchTraceCommentCollectionQuery | undefined,
     body: string
   ) => Promise<void> | void;
-  /** ISS-10383: re-pend a comment this surface's source dead-lettered. */
+
   onRetrySync?: (
     threadId: string,
     target: TraceCommentTarget,
@@ -189,23 +157,10 @@ export type BranchCommentsWorkspaceProps = {
   width: number;
 };
 
-/**
- * The timestamp label for a branch comment, native or provider-mirrored.
- *
- * Both readers render the same rail, so the fallback wording is part of that
- * rail's contract rather than either module's private business — it had been
- * declared identically in both, one edit away from the two halves of one list
- * disagreeing about what a missing timestamp is called.
- */
 export function formatBranchCommentTime(value: string): string {
   return formatRelativeTimeOrFallback(value, { fallback: "Unknown time" });
 }
 
-/**
- * What the comments rail can truthfully claim about the read behind it. The
- * heading's count slot and the panel body below it both switch on this one
- * value, so they cannot state different things about the same read (ISS-7370).
- */
 export const BranchCommentsPanelState = {
   Error: "error",
   Loading: "loading",
@@ -215,12 +170,6 @@ export const BranchCommentsPanelState = {
 export type BranchCommentsPanelState =
   (typeof BranchCommentsPanelState)[keyof typeof BranchCommentsPanelState];
 
-/**
- * A read still in flight is `Loading`, never `Error`: an in-flight read has not
- * failed, and announcing failure over a panel that is about to paint trains
- * readers to stop waiting. Comments already on screen outrank both flags —
- * whatever a background refresh is doing, the rail is showing real content.
- */
 export function resolveBranchCommentsPanelState({
   hasError,
   hasVisibleComments,
@@ -242,17 +191,6 @@ export function resolveBranchCommentsPanelState({
   return BranchCommentsPanelState.Ready;
 }
 
-export const DEFAULT_COMMENTS_WIDTH = 340;
-
-/** The Sessions the timeline rendered, which scope the Sessions tab's comments. */
-export type BranchRenderedSessions = {
-  coverageNote: string | null;
-  sessionIds: readonly string[];
-};
-
-export const BRANCH_COMMENTS_CONTROLS_ID = "branch-comments-workspace";
-
-/** The tab's pane scope; null on a tab that has no pane. */
 export function branchCommentsScopeForTab(
   tab: ArtifactDetailTab
 ): BranchCommentsTab | null {
@@ -262,7 +200,6 @@ export function branchCommentsScopeForTab(
   return tab === ArtifactDetailTab.Sessions ? BranchCommentsTab.Sessions : null;
 }
 
-/** ISS-12300 D1: the Artifact and Sessions tabs each keep their own pane state. */
 export const BRANCH_COMMENTS_PANE_KEYS = {
   [BranchCommentsTab.Details]: {
     open: CommentsPaneOpenKey.BranchArtifact,
@@ -277,8 +214,13 @@ export const BRANCH_COMMENTS_PANE_KEYS = {
   { open: CommentsPaneOpenKey; width: CommentsPaneWidthKey }
 >;
 
-/**
- * ISS-12597: a failed read names the read failure, and the operator chose this
- * existing string for both the thrown error and the rail notice.
- */
 export const BRANCH_COMMENTS_READ_FAILED = "Branch comments could not be read.";
+
+export function branchTimelineCommentTarget(
+  branchId: string
+): TraceCommentRouting {
+  return {
+    collectionQuery: { surface: CommentSurface.BranchTimeline },
+    target: { type: CommentTargetType.Branch, id: branchId },
+  };
+}

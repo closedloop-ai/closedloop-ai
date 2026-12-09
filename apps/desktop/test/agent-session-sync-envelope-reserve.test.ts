@@ -1,11 +1,3 @@
-/**
- * ISS-8327 — the sync batch envelope reserve, measured against the envelope the
- * production builder actually emits.
- *
- * Every case here fails against the pre-fix arithmetic (a hand-written literal
- * that reserved 126 bytes for a 200-byte envelope), which is the point: the
- * defect was silent because nothing on the desktop side ever compared the two.
- */
 import assert from "node:assert/strict";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import {
@@ -33,7 +25,6 @@ import {
 } from "../src/main/agent-sync/agent-session-sync-payload.js";
 
 const BATCH_ID = "11111111-2222-4333-8444-555555555555";
-/** Enough tool-use events that the session cannot ship in one part. */
 const EVENT_HEAVY_COUNT = 4000;
 
 describe("ISS-8327: the reserve is derived from the emitted envelope", () => {
@@ -58,8 +49,6 @@ describe("ISS-8327: the reserve is derived from the emitted envelope", () => {
   });
 
   test("the reserve is the WIDEST such envelope, not a padded guess", () => {
-    // Without this the case above is satisfied by any arbitrarily large reserve,
-    // which would silently spend session budget nothing needs.
     const widest = Math.max(
       ...everyEnvelopeShape().map((input) =>
         estimateAgentSessionSyncBatchBytes(buildAgentSessionSyncBatch(input))
@@ -69,12 +58,6 @@ describe("ISS-8327: the reserve is derived from the emitted envelope", () => {
   });
 
   test("a legacy-shaped envelope — no encoding, no level — is covered too", () => {
-    // Version skew: an older desktop omits `encoding` and `dataSyncLevel`
-    // entirely, and this build still emits that exact shape whenever gzip was not
-    // negotiated and no level is wired. The reserve is a MAX over the domain, so
-    // the narrow shape under-fills rather than over-fills — and the absent fields
-    // stay OMITTED rather than serialized as `null`, which is what a server
-    // predating them expects.
     const legacy = buildAgentSessionSyncBatch({
       batchId: BATCH_ID,
       syncMode: AgentSessionSyncMode.Incremental,
@@ -126,14 +109,6 @@ describe("ISS-8327: the content budget is exact at the route cap", () => {
 });
 
 describe("ISS-8327: the session sync lane's parts fit the route cap", () => {
-  /**
-   * Lane wiring, NOT the boundary proof. A packer fills to within one event of
-   * its budget, so where the last part lands inside that ~79-byte granularity is
-   * a property of the fixture — an under-reserve narrower than one event can
-   * escape this case. The deterministic proof that the budget is right is the
-   * exact-bytes pair above; this pins that the lane packs against that budget
-   * and that what it emits is wrappable.
-   */
   test("every chunk of an oversized session fits once wrapped", () => {
     const prepared = prepareAgentSessionPayload(
       eventHeavySession(),
@@ -145,8 +120,6 @@ describe("ISS-8327: the session sync lane's parts fit the route cap", () => {
     );
     const parts = [prepared.firstChunk, ...prepared.remainingChunks];
 
-    // POSITIVE CONTROL. Without it a packer emitting tiny parts would satisfy
-    // "everything fits" while proving nothing about the boundary.
     const partContentBytes = parts.map((part) =>
       estimateSessionPayloadBytes(part)
     );
@@ -168,9 +141,6 @@ describe("ISS-8327: the session sync lane's parts fit the route cap", () => {
   });
 
   test("the shared content cap is what the reserve leaves behind", () => {
-    // Production wiring: `SESSION_PAYLOAD_CONTENT_BYTE_CAP` is the number both
-    // the bulk lane and the trace-comment recovery lane pack against, so a fix
-    // that only corrected the local constant would leave it wrong.
     assert.equal(
       SESSION_PAYLOAD_CONTENT_BYTE_CAP,
       SESSION_PAYLOAD_BYTE_CAP - AGENT_SESSION_SYNC_BATCH_ENVELOPE_BYTES
@@ -178,10 +148,6 @@ describe("ISS-8327: the session sync lane's parts fit the route cap", () => {
   });
 });
 
-/**
- * The widest serialized batch `session` can produce, over every envelope shape —
- * the number the route actually judges.
- */
 function widestWrappedBytes(session: SyncedAgentSession): number {
   return Math.max(
     ...everyEnvelopeShape().map((input) =>
@@ -192,7 +158,6 @@ function widestWrappedBytes(session: SyncedAgentSession): number {
   );
 }
 
-/** Every envelope shape the builder can emit, with no sessions inside. */
 function everyEnvelopeShape(): AgentSessionSyncBatchInput[] {
   const levels: (DataSyncLevel | undefined)[] = [
     undefined,
@@ -237,11 +202,6 @@ function eventHeavySession(): SyncedAgentSession {
   };
 }
 
-/**
- * A session whose serialized size is EXACTLY `targetBytes`, grown by padding
- * `name` — one ASCII character is one serialized byte, so the padding length is
- * the shortfall.
- */
 function sessionOfExactBytes(targetBytes: number): SyncedAgentSession {
   const withName: SyncedAgentSession = { ...baseSession(), name: "" };
   const shortfall = targetBytes - estimateSessionPayloadBytes(withName);

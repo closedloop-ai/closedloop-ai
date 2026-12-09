@@ -44,7 +44,6 @@ describe("buildActivitySegments", () => {
     const events = [
       event(10, { costUsd: 2, inputTokens: 200, outputTokens: 20 }),
       event(150, { costUsd: 5, inputTokens: 500, outputTokens: 50 }),
-      // endMs is exclusive: an event exactly at the boundary belongs to the next span.
       event(100, { costUsd: 3, inputTokens: 300, outputTokens: 30 }),
     ];
 
@@ -99,9 +98,9 @@ describe("buildActivitySegments", () => {
   it("accrues events falling in a gap / outside the tiling to the honest `other` remainder", () => {
     const rows = [row({ phase: "implement", startMs: 100, endMs: 200 })];
     const events = [
-      event(150, { costUsd: 4 }), // inside implement
-      event(10, { costUsd: 1 }), // before the tiling → other
-      event(500, { costUsd: 2 }), // after the tiling → other
+      event(150, { costUsd: 4 }),
+      event(10, { costUsd: 1 }),
+      event(500, { costUsd: 2 }),
     ];
 
     const segments = buildActivitySegments(rows, events);
@@ -109,7 +108,6 @@ describe("buildActivitySegments", () => {
     expect(other).toBeDefined();
     expect(other.isUnclassified).toBe(true);
     expect(other.costUsd).toBe(3);
-    // Synthesized-only remainder has no span, so zero duration and no provenance.
     expect(other.durationMs).toBe(0);
     expect(other.source).toBeNull();
     expect(other.confidence).toBeNull();
@@ -125,10 +123,7 @@ describe("buildActivitySegments", () => {
         evidenceLayers: [],
       }),
     ];
-    const events = [
-      event(220, { costUsd: 1 }), // inside the real other row
-      event(9000, { costUsd: 2 }), // outside → merges into the same other segment
-    ];
+    const events = [event(220, { costUsd: 1 }), event(9000, { costUsd: 2 })];
 
     const segments = buildActivitySegments(rows, events);
     const others = segments.filter((s) => s.key === OTHER_PHASE_KEY);
@@ -145,7 +140,6 @@ describe("buildActivitySegments", () => {
     ];
     const segments = buildActivitySegments(rows, []);
     const implement = segments.find((s) => s.key === "implement")!;
-    // (0.4*100 + 1*200) / 300 = 0.8
     expect(implement.confidence).toBeCloseTo(0.8, 10);
     expect(implement.durationMs).toBe(300);
   });
@@ -181,7 +175,6 @@ describe("buildActivitySegments", () => {
 
   it("resolves a phase's source by which provenance covers more wall-time (declared wins ties)", () => {
     const rows = [
-      // Same phase, split across a short declared window and a longer inferred one.
       row({
         phase: "review",
         startMs: 0,
@@ -196,7 +189,6 @@ describe("buildActivitySegments", () => {
       }),
     ];
     const segments = buildActivitySegments(rows, []);
-    // inferred 200ms > declared 50ms → loop_perf
     expect(segments.find((s) => s.key === "review")!.source).toBe("loop_perf");
   });
 
@@ -205,7 +197,6 @@ describe("buildActivitySegments", () => {
       row({ phase: "implement", startMs: 300, endMs: 400 }),
       row({ phase: "plan", startMs: 0, endMs: 100 }),
     ];
-    // An event in the gap [100,300) creates a synthesized `other` with no span.
     const segments = buildActivitySegments(rows, [event(200)]);
     expect(segments.map((s) => s.key)).toEqual([
       "plan",
@@ -231,9 +222,6 @@ describe("buildActivitySegments", () => {
       }),
     ];
     const segments = buildActivitySegments(rows, []);
-    // ISS-4790: the WIRE label is the same canonical string the UI renders, so
-    // an API consumer of `ActivitySegment.label` names the bucket exactly as the
-    // product UI does. A divergent literal in `phaseLabel` fails here.
     expect(segments.find((s) => s.key === "implement")!.label).toBe(
       ACTIVITY_PHASE_LABEL.implement
     );
@@ -243,7 +231,6 @@ describe("buildActivitySegments", () => {
     expect(segments.find((s) => s.key === OTHER_PHASE_KEY)!.label).toBe(
       ACTIVITY_PHASE_LABEL.other
     );
-    // Only `other` carries the unclassified flag; idle does not.
     expect(
       segments.find((s) => s.key === IDLE_PHASE_KEY)!.isUnclassified
     ).toBeUndefined();
@@ -252,7 +239,7 @@ describe("buildActivitySegments", () => {
   it("guards against non-finite inputs (NaN timestamps skipped, NaN counts coerced to 0)", () => {
     const rows = [row({ phase: "implement", startMs: 0, endMs: 100 })];
     const events = [
-      event(Number.NaN, { costUsd: 99 }), // skipped entirely
+      event(Number.NaN, { costUsd: 99 }),
       event(50, {
         costUsd: Number.NaN,
         inputTokens: Number.NaN,
@@ -268,20 +255,12 @@ describe("buildActivitySegments", () => {
 });
 
 describe("buildActivitySegments — edge cases for internal helpers", () => {
-  // -------------------------------------------------------------------
-  // clamp01: confidence values outside [0,1] must be clamped.
-  // These reach clamp01() via normalizeSpans() which is called per-row.
-  // -------------------------------------------------------------------
-
   it("clamps NaN confidence to 0 (confidenceWeight stays 0, confidence is null)", () => {
     const rows = [
       row({ phase: "plan", startMs: 0, endMs: 100, confidence: Number.NaN }),
     ];
     const segments = buildActivitySegments(rows, []);
     const plan = segments.find((s) => s.key === "plan")!;
-    // clamp01(NaN) → 0; with 0 confidence the weighted-mean denominator is
-    // still non-zero (durationMs = 100 > 0), so weightedConfidence = 0×100 = 0
-    // and confidence = 0/100 = 0 (not null).
     expect(plan.confidence).toBe(0);
     expect(plan.durationMs).toBe(100);
   });
@@ -304,16 +283,6 @@ describe("buildActivitySegments — edge cases for internal helpers", () => {
     expect(plan.confidence).toBe(1);
   });
 
-  // -------------------------------------------------------------------
-  // Zero-duration row: confidence is null rather than 0 or 0.8.
-  //
-  // This pins the `confidenceWeight > 0 ? weighted / weight : null` ternary
-  // ONLY. It deliberately does not claim the `span.durationMs > 0` guard: a
-  // zero-duration row contributes `0.8 x 0 = 0` to the numerator and `0` to the
-  // denominator, so forcing that guard true leaves confidenceWeight at 0 and the
-  // result at null. No input can distinguish that guard's arms here.
-  // -------------------------------------------------------------------
-
   it("produces null confidence for a row whose startMs equals endMs (zero duration)", () => {
     const rows = [
       row({ phase: "plan", startMs: 100, endMs: 100, confidence: 0.8 }),
@@ -321,16 +290,10 @@ describe("buildActivitySegments — edge cases for internal helpers", () => {
     const segments = buildActivitySegments(rows, []);
     const plan = segments.find((s) => s.key === "plan")!;
     expect(plan.durationMs).toBe(0);
-    // null, not 0 and not 0.8 — negating the ternary yields NaN here.
     expect(plan.confidence).toBeNull();
   });
 
-  // -------------------------------------------------------------------
-  // normalizeSpans: a non-array evidenceLayers must be treated as [].
-  // -------------------------------------------------------------------
-
   it("treats a non-array evidenceLayers as empty (no source, no declared flag)", () => {
-    // Force null into the typed field to exercise the Array.isArray guard.
     const rows = [
       Object.assign(row({ phase: "plan", startMs: 0, endMs: 100 }), {
         evidenceLayers: null,
@@ -338,14 +301,8 @@ describe("buildActivitySegments — edge cases for internal helpers", () => {
     ];
     const segments = buildActivitySegments(rows, []);
     const plan = segments.find((s) => s.key === "plan")!;
-    // Empty evidence → hasEvidence = false → source = null.
     expect(plan.source).toBeNull();
   });
-
-  // -------------------------------------------------------------------
-  // byChronology: when two phases share the same minStartMs the sort
-  // falls back to lexicographic key order.
-  // -------------------------------------------------------------------
 
   it("sorts phases with equal earliest start by phase key alphabetically", () => {
     const rows = [
@@ -354,7 +311,6 @@ describe("buildActivitySegments — edge cases for internal helpers", () => {
       row({ phase: "m-phase", startMs: 0, endMs: 50 }),
     ];
     const segments = buildActivitySegments(rows, []);
-    // All three have minStartMs = 0 → byChronology resolves by key string.
     expect(segments.map((s) => s.key)).toEqual([
       "a-phase",
       "m-phase",
@@ -362,13 +318,7 @@ describe("buildActivitySegments — edge cases for internal helpers", () => {
     ]);
   });
 
-  // -------------------------------------------------------------------
-  // phaseLabel: a key whose labelize() returns "" (only separators)
-  // must fall back to UNKNOWN_ACTIVITY_PHASE_LABEL, not an empty string.
-  // -------------------------------------------------------------------
-
   it("labels a separator-only phase key with the canonical unknown label", () => {
-    // "-" splits on [-_:] to [] → labelize returns "" (falsy)
     const rows = [row({ phase: "-", startMs: 0, endMs: 100 })];
     const segments = buildActivitySegments(rows, []);
     const seg = segments.find((s) => s.key === "-")!;
@@ -379,7 +329,6 @@ describe("buildActivitySegments — edge cases for internal helpers", () => {
     const rows = [row({ phase: "auto_review", startMs: 0, endMs: 100 })];
     const segments = buildActivitySegments(rows, []);
     const seg = segments.find((s) => s.key === "auto_review")!;
-    // "auto_review" → labelize → "Auto Review"
     expect(seg.label).toBe("Auto Review");
   });
 });
@@ -420,12 +369,10 @@ describe("toActivitySegmentTokenEvents", () => {
     ]);
     expect(mapped[0]!.costUsd).toBe(0);
     expect(Number.isNaN(mapped[1]!.tMs)).toBe(true);
-    // The NaN-timestamp event is dropped by the aggregator's finite guard.
     const rows: SyncedActivitySegmentRow[] = [
       row({ phase: "implement", startMs: 0, endMs: 10 ** 13 }),
     ];
     const segments = buildActivitySegments(rows, mapped);
-    // Only the first event (cost 0, but valid ts) lands; second is skipped.
     expect(segments.find((s) => s.key === "implement")!.inputTokens).toBe(100);
   });
 });

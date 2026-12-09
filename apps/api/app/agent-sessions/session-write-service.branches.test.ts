@@ -1,15 +1,3 @@
-/**
- * Branch-coverage top-up for `session-write-service.ts` (ISS-11280): the
- * ISS-9486 optimistic guards in `applyGuards`/`withoutUnchangedFields`, the
- * `createSession` optional-field and `startedAt` arms, the post-write
- * list-projection miss on both `createSession` and `updateSession`, the
- * empty-patch existence check, and `runSessionWrite`'s non-refusal rethrow.
- *
- * Shares the transaction double at
- * `@/__tests__/support/agent-sessions/session-write-service.test-mocks`; see
- * that file for the guard-lock (`lockedArtifactRowById`) fake this suite
- * relies on.
- */
 import { AgentSessionFieldMutationErrorCode } from "@repo/api/src/types/agent-session-field-mutation";
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import {
@@ -27,7 +15,6 @@ import {
   mocks,
   ORG_ID,
   OTHER_PROJECT_ID,
-  OWNER_ID,
   PROJECT_ID,
   resetSessionWriteMocks,
   SESSION_A,
@@ -232,10 +219,6 @@ describe("updateSession — ISS-9486 optimistic guards (applyGuards)", () => {
   });
 
   it("does not refuse a retried write whose requested value already equals the current stored value, even though `expected` is stale", async () => {
-    // ISS-9486 ruling 2: a first attempt already moved the stored status to
-    // INACTIVE; a retry that still carries the ORIGINAL `expectedStatus`
-    // (ACTIVE, now stale) but requests the SAME INACTIVE value it already
-    // achieved must not 409 against its own earlier success.
     mocks.lockedArtifactRowById.set(SESSION_A, {
       status: SESSION_STATUS.INACTIVE,
       projectId: null,
@@ -250,8 +233,6 @@ describe("updateSession — ISS-9486 optimistic guards (applyGuards)", () => {
     });
 
     expect(result.ok).toBe(true);
-    // The requested status already equals the locked value, so it is dropped
-    // as a no-op write (`withoutUnchangedFields`) rather than reapplied.
     expect(mocks.artifactUpdateMany).not.toHaveBeenCalled();
     expect(emitSessionGroupingAnalytics).toHaveBeenCalledWith({
       organizationId: ORG_ID,
@@ -271,7 +252,6 @@ describe("updateSession — ISS-9486 optimistic guards (applyGuards)", () => {
       status: SESSION_STATUS.ACTIVE,
       projectId: null,
     });
-    mocks.ownerIdBySession.set(SESSION_A, null);
 
     const result = await sessionWriteService.updateSession({
       organizationId: ORG_ID,
@@ -279,26 +259,20 @@ describe("updateSession — ISS-9486 optimistic guards (applyGuards)", () => {
       actor: { userId: "test-actor", authMethod: "session" },
       status: SESSION_STATUS.ACTIVE,
       projectId: null,
-      ownerUserId: null,
       expectedStatus: SESSION_STATUS.ACTIVE,
       expectedProjectId: null,
-      expectedOwnerUserId: null,
     });
 
     expect(result.ok).toBe(true);
     expect(mocks.artifactUpdateMany).not.toHaveBeenCalled();
-    // The owner folded too: it is compared against the locked assignee.
     expect(captureSessionGroupingChanges).toHaveBeenCalledWith(
       expect.objectContaining({
         after: {
           status: undefined,
           projectId: undefined,
-          ownerUserId: undefined,
         },
       })
     );
-    // Every field folded to a no-op, so the write falls to the empty-patch
-    // existence check, scoped to the caller's org and to SESSION artifacts.
     expect(mocks.artifactFindFirst).toHaveBeenCalledWith({
       where: {
         id: SESSION_A,
@@ -319,19 +293,6 @@ describe("updateSession — ISS-9486 optimistic guards (applyGuards)", () => {
     });
 
     expect(result).toEqual({ ok: false, error: Status.NotFound });
-  });
-
-  it("404s a guarded owner write when the artifact lock finds no row for the session", async () => {
-    const result = await sessionWriteService.updateSession({
-      organizationId: ORG_ID,
-      sessionId: DELETED_SESSION,
-      actor: { userId: "test-actor", authMethod: "session" },
-      ownerUserId: OWNER_ID,
-      expectedOwnerUserId: null,
-    });
-
-    expect(result).toEqual({ ok: false, error: Status.NotFound });
-    expect(mocks.artifactUpdateMany).not.toHaveBeenCalled();
   });
 
   it("keeps a requested project id that differs from the locked value when the guard is not stale", async () => {
@@ -382,60 +343,10 @@ describe("updateSession — ISS-9486 optimistic guards (applyGuards)", () => {
     });
     expect(mocks.artifactUpdateMany).not.toHaveBeenCalled();
   });
-
-  it("refuses with the stale-owner conflict when the expected owner no longer matches, and requested differs from current", async () => {
-    // The current Owner is the locked artifact's assignee (ISS-12251 D-1).
-    mocks.ownerIdBySession.set(SESSION_A, ACTOR_ID);
-
-    const result = await sessionWriteService.updateSession({
-      organizationId: ORG_ID,
-      sessionId: SESSION_A,
-      actor: { userId: "test-actor", authMethod: "session" },
-      ownerUserId: null,
-      expectedOwnerUserId: OWNER_ID,
-    });
-
-    expect(result.ok).toBe(false);
-    if (result.ok) {
-      throw new Error("expected a conflict");
-    }
-    expect(result.error).toMatchObject({
-      status: Status.Conflict,
-      code: AgentSessionFieldMutationErrorCode.StaleOwnerUserId,
-      details: {
-        staleOwnerUserIds: [
-          {
-            documentId: SESSION_A,
-            currentOwnerUserId: ACTOR_ID,
-            expectedOwnerUserId: OWNER_ID,
-          },
-        ],
-      },
-    });
-    expect(mocks.artifactUpdateMany).not.toHaveBeenCalled();
-  });
-
-  it("guards the owner alone against the locked assignee and writes it to the artifact", async () => {
-    const result = await sessionWriteService.updateSession({
-      organizationId: ORG_ID,
-      sessionId: SESSION_A,
-      actor: { userId: "test-actor", authMethod: "session" },
-      ownerUserId: OWNER_ID,
-      expectedOwnerUserId: null,
-    });
-
-    expect(result.ok).toBe(true);
-    expect(mocks.artifactUpdateMany).toHaveBeenCalledTimes(1);
-    expect(mocks.artifactUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { assigneeId: OWNER_ID } })
-    );
-  });
 });
 
 describe("updateSession — empty-patch existence check", () => {
   it("404s an empty patch on a deleted or cross-org id at the existence check", async () => {
-    // Unguarded on purpose: a guarded no-op on these ids is refused by the
-    // guard lock first and never reaches the existence check.
     for (const sessionId of [DELETED_SESSION, FOREIGN_SESSION]) {
       mocks.artifactFindFirst.mockClear();
 

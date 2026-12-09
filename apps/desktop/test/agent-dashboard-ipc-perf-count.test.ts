@@ -123,7 +123,6 @@ test("records no user read the renderer cancelled, and emits no span for it", as
   await assert.rejects(fail(new DesktopReadCancelledError()));
   await assert.rejects(fail(new Error("handler failed")));
 
-  // Only the real failure: one errored span, one rate record.
   assert.equal(emitted.length, 1);
   assert.deepEqual(vi.mocked(recordIpcCall).mock.calls, [
     [DesktopIpcOperation.PageData],

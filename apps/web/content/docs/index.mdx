@@ -9,26 +9,19 @@ Closedloop.ai is a platform for team-based agentic software development. It comb
 
 This documentation is organized so both humans and AI agents can use it as ground truth:
 
-- **Getting started** — the fastest path from install to a first completed loop.
-- **Mechanisms** — how the control plane, desktop gateway, runtime, loops, judges, and self-learning actually work.
-- **Concepts** — the mental models behind the product and the philosophy of spec-driven AI-first delivery.
-- **Workflows** — the delivery paths from PRD to PR, including parallel features, code review, and cross-repo coordination.
-- **Resources** — troubleshooting, FAQs, reference tables, comparisons, and templates.
-- **Glossary** — precise, reusable definitions of every first-class concept.
+- **Getting Started** — the fastest path from install to a first completed loop.
+- **Guides** — the Dashboard, Sessions, and Branches screens.
+- **Reference** — the Sessions screen and the Desktop gateway.
+- **Workflows** — how-to guides for bootstrapping a repo, planning, code review, and sharing learnings.
+- **MCP Server** — the tools AI agents use to work with Closedloop over the Model Context Protocol.
+- **Resources** — troubleshooting, templates, and a comparison with chat-based workflows.
+- **API Reference** — the REST API: authentication, errors, pagination, and endpoints for documents, comment threads, artifact links, projects, tags, users, search, and agent sessions.
 
 ## Start here
 
 <CardGroup>
-  <Card title="Install and onboard" href="/getting-started/index">
-    Install the desktop client, install the Claude Code plugins, and prepare your environment for your first loop.
-  </Card>
-
-  <Card title="Understand the control plane" href="/concepts/control-plane">
-    Learn why Closedloop.ai treats coordination, artifacts, and execution as one coherent system.
-  </Card>
-
-  <Card title="Run the canonical workflow" href="/workflows/planning-with-codex">
-    Walk through the PRD → plan → critics → implementation → judges → PR path.
+  <Card title="Install and onboard" href="/docs/getting-started">
+    Install the Desktop app, install the Claude Code plugins, and prepare your environment for your first loop.
   </Card>
 </CardGroup>
 
@@ -36,40 +29,14 @@ This documentation is organized so both humans and AI agents can use it as groun
 
 | Surface | What it does |
 | --- | --- |
-| **Web app (control plane)** | Defines work, stores artifacts, coordinates teams, surfaces approvals, renders activity. |
-| **Desktop client** | Electron app that exposes a signed localhost HTTP gateway and a cloud relay so the control plane can safely drive local git, filesystem, code review, and AI coding sessions. |
-| **Claude Code plugins** | Six installable plugins — `bootstrap`, `code`, `code-review`, `judges`, `platform`, `self-learning` — that ship the multi-agent orchestration used by loops. |
-| **Runtime** | The execution layer (your machine plus cloud-assisted orchestration) that runs loops inside a sandbox and returns reviewable output. |
-| **Artifacts** | PRDs, implementation plans, critic reviews, judge reports, code maps, learnings, and code review findings — stored per-session and per-org. |
-
-## Why Closedloop.ai exists
-
-LLMs are extraordinary at generating content. They are unreliable at being repeatably correct.
-
-Closedloop.ai closes that gap by attaching every loop to a durable artifact, gating every phase with deterministic validation, and grading every output with LLM-as-judge evaluators that score against the original intent.
-
-The result is a system where tickets _are_ the work (not just tracking the work that's done elsewhere), context is captured, the progress of work across a team is immediately visible to everyone, and sprints of scope can land in a few PRs with minimal revisions.
+| **Web app (control plane)** | Defines work, stores artifacts, coordinates teams, renders activity. |
+| **Desktop app** | Electron app that exposes a localhost HTTP gateway. |
+| **Claude Code plugins** | The plugins the installer adds — `code`, `code-review`, `platform`, `self-learning` — that ship the multi-agent orchestration used by loops. |
 
 ## Read this next
 
 <CardGroup>
-  <Card title="Spec-driven, AI-first delivery" href="/concepts/spec-driven-ai-first-delivery">
-    The philosophical foundation for how Closedloop.ai works and why.
-  </Card>
-
-  <Card title="The closed loop" href="/concepts/closed-loop-sdlc">
-    How phased, artifact-bound gates replace ad-hoc chat workflows.
-  </Card>
-
-  <Card title="Commands reference" href="/resources/commands-reference">
-    Every slash command exposed by the Claude Code plugins.
-  </Card>
-
   <Card title="Sessions" href="/docs/mechanisms/sessions">
-    The list, detail, and trace of every AI coding run Closedloop.ai observes, plus the filters, status model, cost buckets, and PR/branch attribution behind it.
-  </Card>
-
-  <Card title="Agent components" href="/docs/mechanisms/agent-components">
-    The catalog of agentic building blocks — sub-agents, commands, skills, tools, and more — that each session uses.
+    The list and detail page of every AI coding run Closedloop.ai observes, plus its filters, cost buckets, and status model.
   </Card>
 </CardGroup>

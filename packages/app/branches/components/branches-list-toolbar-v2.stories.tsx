@@ -13,7 +13,7 @@ import { useState } from "react";
 
 /**
  * ISS-9225 — the Branches Grid Table v2 toolbar, over the same
- * `ListSurfaceToolbarV2` the Sessions v2 toolbar renders.
+ * `ListSurfaceToolbar` the Sessions v2 toolbar renders.
  *
  * The narrow story is the one that earns its keep: `GridTableToolbar` swaps its
  * wide cluster for a folded one at `md`, and this surface's fold is the Options
@@ -59,12 +59,10 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** The shipped cluster: time window, Filter, Options — nothing else. */
 export const Default: Story = {
   render: (args) => <ToolbarHarness {...args} />,
 };
 
-/** At phone width the row wraps and the Options menu becomes the folded one. */
 export const Narrow: Story = {
   globals: { viewport: { value: "360-720" } },
   render: (args) => <ToolbarHarness {...args} />,

@@ -1,8 +1,3 @@
-/**
- * ISS-12552: resolve the artifact each claim names, by UUID or slug, within
- * the session's organization, in one query. A name that resolves to nothing in
- * the organization stays observed text with no artifact.
- */
 import {
   type OperationClaim,
   OperationClaimSource,
@@ -17,7 +12,6 @@ export type TargetResolver = {
 
 type ClaimName = { uuid?: string; slug?: string };
 
-/** Only a UUID-shaped value reaches the UUID column; anything else is text. */
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -63,10 +57,6 @@ export async function resolveClaimTargets(
   };
 }
 
-/**
- * The artifact a claim names: a reference's slug; otherwise the first
- * designated target parameter, then the record the response root names.
- */
 function claimName(claim: OperationClaim): ClaimName {
   if (claim.source === OperationClaimSource.Reference) {
     return claim.referenceSlug ? { slug: claim.referenceSlug } : {};

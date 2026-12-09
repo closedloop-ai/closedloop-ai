@@ -79,16 +79,6 @@ describe("GitHub provider error shapes", () => {
   });
 
   describe("classifyRepositoryAccessFailure via queryBundledPullRequestsWithProviderResult (ISS-5093)", () => {
-    // Cases 1-5 drive the REAL PRODUCTION SEAM: queryBundledPullRequestsWithProviderResult
-    // calls resolveBundledPullRequestsPageFailure which calls
-    // classifyRepositoryAccessFailure. Testing through this seam ensures a
-    // deleted call site in index.ts makes the suite go red — a direct helper-only
-    // test stays green after the call site is removed.
-    //
-    // All error objects are production-shaped GraphqlResponseError values: they carry
-    // `errors` and `data` but NO `status` key, because octokit's graphql() throws
-    // after a successful HTTP 200 once it sees errors in the response body.
-
     it("seam: root NOT_FOUND GraphQL error resolves to ProviderRepoNotFound", async () => {
       const error = {
         errors: [
@@ -117,11 +107,6 @@ describe("GitHub provider error shapes", () => {
       );
     });
 
-    // The blocker this status exists for: a 403 on a LATER page cannot be a
-    // repo-level denial, because page 1 already reached the repo. Before the
-    // split, both this and a guarded root FORBIDDEN surfaced as
-    // ProviderPermissionFiltered, so the reconciler recorded a 6h no-access
-    // verdict against a healthy credential and demoted the repo to unsyncable.
     it("seam: an HTTP 403 on page 2 stays ProviderPermissionFiltered, never a repo verdict", async () => {
       const firstPage = {
         rateLimit: { cost: 1, remaining: 4999, resetAt: null },

@@ -7,14 +7,11 @@ import {
   KEYLESS_TELEMETRY_RETRY_AFTER_SECONDS,
   KeylessTelemetrySignal,
 } from "@repo/shared-platform/keyless-telemetry";
-import { afterEach, describe, it, vi } from "vitest";
-import { createApiOtlpTelemetryTransport } from "../src/main/telemetry/api-otlp-telemetry-transport.js";
-import type {
-  RelayTelemetrySignal,
-  RelayTelemetryTransportDiagnostics,
-  RelayTelemetryTransportHandle,
-  TelemetrySessionContext,
-} from "../src/main/telemetry/relay-telemetry-transport.js";
+import { afterEach, beforeEach, describe, it, vi } from "vitest";
+import {
+  createApiOtlpTelemetryTransport,
+  type TelemetrySessionContext,
+} from "../src/main/telemetry/api-otlp-telemetry-transport.js";
 
 const API_ORIGIN = "https://api.example.test";
 const CONTEXT: TelemetrySessionContext = {
@@ -53,51 +50,14 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
     });
     assert.deepEqual(request.init.body, BODY);
     assert.equal(harness.transport.getDiagnostics().sent, 1);
-    assert.equal(harness.fallback.started.length, 0);
-  });
-
-  it("switches to the relay lane on a 404 and stays there for the process", async () => {
-    const harness = createHarness([200, 404]);
-    harness.transport.start(CONTEXT);
-
-    assert.equal(
-      await harness.transport.export(KeylessTelemetrySignal.Logs, BODY),
-      true
-    );
-    assert.equal(
-      await harness.transport.export(KeylessTelemetrySignal.Metrics, BODY),
-      true
-    );
-    assert.equal(
-      await harness.transport.export(KeylessTelemetrySignal.Traces, BODY),
-      false
-    );
-
-    assert.equal(
-      harness.requests.length,
-      2,
-      "nothing after the 404 hits the route"
-    );
-    assert.deepEqual(harness.fallback.started, [CONTEXT]);
-    assert.deepEqual(harness.fallback.exports, [
-      KeylessTelemetrySignal.Metrics,
-      KeylessTelemetrySignal.Traces,
-    ]);
-    const diagnostics = harness.transport.getDiagnostics();
-    assert.equal(
-      diagnostics.sent,
-      2,
-      "one through the route, one through the relay"
-    );
-    assert.equal(diagnostics.droppedCollectorUnavailable, 1);
-    assert.equal(diagnostics.connected, true);
   });
 
   it.each([
     [429, "droppedRateLimited"],
     [503, "droppedCollectorUnavailable"],
+    [404, "droppedCollectorUnavailable"],
   ] as const)(
-    "counts a %i as %s and cools down for the Retry-After it names",
+    "counts a %i, and the exports its cooldown refuses, as %s",
     async (status, counter) => {
       let now = 0;
       const harness = createHarness([status, 200], {
@@ -118,7 +78,13 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
         2,
         "the cooled-down export never left"
       );
-      assert.equal(diagnostics[counter], status === 429 ? 2 : 1);
+      assert.equal(diagnostics[counter], 2);
+      assert.equal(
+        diagnostics.droppedRateLimited +
+          diagnostics.droppedCollectorUnavailable,
+        2,
+        "a cooldown refusal is counted against the answer that started it"
+      );
       assert.equal(diagnostics.sent, 1);
     }
   );
@@ -136,8 +102,8 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
     await harness.transport.export(KeylessTelemetrySignal.Traces, BODY);
 
     const diagnostics = harness.transport.getDiagnostics();
-    assert.equal(diagnostics.droppedCollectorUnavailable, 1);
-    assert.equal(diagnostics.droppedRateLimited, 1);
+    assert.equal(diagnostics.droppedCollectorUnavailable, 2);
+    assert.equal(diagnostics.droppedRateLimited, 0);
     assert.equal(diagnostics.droppedNoSession, 0);
     assert.equal(harness.requests.length, 1);
   });
@@ -157,12 +123,24 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
     assert.equal(harness.requests.length, 2);
   });
 
+  it("counts an origin the policy refuses as no session, without a request", async () => {
+    const harness = createHarness([200], { apiOrigin: "not a url" });
+    harness.transport.start(CONTEXT);
+
+    assert.equal(
+      await harness.transport.export(KeylessTelemetrySignal.Traces, BODY),
+      false
+    );
+
+    assert.equal(harness.transport.getDiagnostics().droppedNoSession, 1);
+    assert.equal(harness.requests.length, 0);
+  });
+
   it("keeps the later cooldown when in-flight exports answer out of order", async () => {
     let now = 0;
     const answers: ((response: Response) => void)[] = [];
     const transport = createApiOtlpTelemetryTransport({
       getApiOrigin: () => API_ORIGIN,
-      fallback: createFallback(),
       fetchFn: (() =>
         new Promise<Response>((resolve) => {
           answers.push(resolve);
@@ -188,6 +166,11 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
     const cooled = transport.export(KeylessTelemetrySignal.Traces, BODY);
     assert.equal(answers.length, 2, "the 429's 60 s window still holds");
     assert.equal(await cooled, false);
+    assert.equal(
+      transport.getDiagnostics().droppedRateLimited,
+      2,
+      "the refusal is counted against the 429 that set the later deadline"
+    );
     now = 60_000;
     const resumed = transport.export(KeylessTelemetrySignal.Traces, BODY);
     assert.equal(answers.length, 3);
@@ -207,7 +190,6 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
       const diagnostics = harness.transport.getDiagnostics();
       assert.equal(diagnostics.droppedInvalid, 1);
       assert.equal(diagnostics.sent, 1);
-      assert.equal(harness.fallback.started.length, 0);
     }
   );
 
@@ -227,8 +209,8 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
     assert.equal(harness.requests.length, 0);
   });
 
-  it("sends nothing before start or after stop, and stops the relay lane it started", async () => {
-    const harness = createHarness([404]);
+  it("sends nothing before start or after stop", async () => {
+    const harness = createHarness([200]);
 
     assert.equal(
       await harness.transport.export(KeylessTelemetrySignal.Traces, BODY),
@@ -243,7 +225,73 @@ describe("api OTLP telemetry transport (ISS-12211)", () => {
       false
     );
     assert.equal(harness.requests.length, 1);
-    assert.equal(harness.fallback.stopped, 1);
+  });
+});
+
+describe("api OTLP telemetry transport bounded drain (ISS-6328)", () => {
+  const SHUTDOWN_DRAIN_MS = 1500;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("flush() waits for an in-flight export and leaves the transport usable", async () => {
+    const { transport, answers } = createHeldHarness(SHUTDOWN_DRAIN_MS);
+    transport.start(CONTEXT);
+    const crashExport = transport.export(KeylessTelemetrySignal.Logs, BODY);
+
+    const sentWhenFlushed = transport
+      .flush()
+      .then(() => transport.getDiagnostics().sent);
+    answers[0](new Response(null, { status: 200 }));
+
+    assert.equal(await sentWhenFlushed, 1);
+    assert.equal(await crashExport, true);
+    const later = transport.export(KeylessTelemetrySignal.Logs, BODY);
+    assert.equal(answers.length, 2, "the export after flush() left");
+    answers[1](new Response(null, { status: 200 }));
+    assert.equal(await later, true);
+  });
+
+  it("stop() waits for an in-flight export before it resolves", async () => {
+    const { transport, answers } = createHeldHarness(SHUTDOWN_DRAIN_MS);
+    transport.start(CONTEXT);
+    const shutdownExport = transport.export(KeylessTelemetrySignal.Logs, BODY);
+
+    let stopped = false;
+    const stopping = Promise.resolve(transport.stop()).then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(SHUTDOWN_DRAIN_MS - 1);
+    assert.equal(stopped, false, "stop() resolved with the export in flight");
+    answers[0](new Response(null, { status: 200 }));
+    await stopping;
+
+    assert.equal(await shutdownExport, true);
+    assert.equal(transport.getDiagnostics().sent, 1);
+  });
+
+  it("flush() gives up on a never-answered export at the drain cap", async () => {
+    const { transport, answers } = createHeldHarness(SHUTDOWN_DRAIN_MS);
+    transport.start(CONTEXT);
+    const unanswered = transport.export(KeylessTelemetrySignal.Logs, BODY);
+    assert.equal(answers.length, 1);
+
+    let flushed = false;
+    const flushing = transport.flush().then(() => {
+      flushed = true;
+    });
+    await vi.advanceTimersByTimeAsync(SHUTDOWN_DRAIN_MS - 1);
+    assert.equal(flushed, false);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushing;
+    assert.equal(flushed, true);
+    answers[0](new Response(null, { status: 200 }));
+    assert.equal(await unanswered, true, "flush() left the export running");
   });
 });
 
@@ -251,7 +299,7 @@ type ScriptedResponse = number | "network" | "timeout";
 
 function createHarness(
   script: ScriptedResponse[],
-  options: { now?: () => number; retryAfter?: string } = {}
+  options: { now?: () => number; retryAfter?: string; apiOrigin?: string } = {}
 ) {
   const requests: { url: string; init: RequestInit }[] = [];
   const fetchFn = (url: string | URL | Request, init?: RequestInit) => {
@@ -272,61 +320,24 @@ function createHarness(
       })
     );
   };
-  const fallback = createFallback();
   const transport = createApiOtlpTelemetryTransport({
-    getApiOrigin: () => API_ORIGIN,
-    fallback,
+    getApiOrigin: () => options.apiOrigin ?? API_ORIGIN,
     fetchFn: fetchFn as typeof fetch,
     now: options.now,
     shutdownDrainMs: 0,
   });
-  return { transport, requests, fallback };
+  return { transport, requests };
 }
 
-/**
- * Accepts the first relayed export and drops the rest as collector
- * unavailable, so the summed diagnostics can tell its counters from the
- * route's.
- */
-function createFallback(): RelayTelemetryTransportHandle & {
-  started: TelemetrySessionContext[];
-  exports: RelayTelemetrySignal[];
-  stopped: number;
-} {
-  const diagnostics: RelayTelemetryTransportDiagnostics = {
-    connected: true,
-    hasSession: true,
-    inCooldown: false,
-    warmUpQueueDepth: 0,
-    sent: 0,
-    droppedOversize: 0,
-    droppedNoSession: 0,
-    droppedRateLimited: 0,
-    droppedCollectorUnavailable: 0,
-    droppedInvalid: 0,
-  };
-  const fallback = {
-    started: [] as TelemetrySessionContext[],
-    exports: [] as RelayTelemetrySignal[],
-    stopped: 0,
-    start: (context: TelemetrySessionContext) => {
-      fallback.started.push(context);
-    },
-    stop: () => {
-      fallback.stopped += 1;
-      return Promise.resolve();
-    },
-    flush: () => Promise.resolve(),
-    export: (signal: RelayTelemetrySignal) => {
-      fallback.exports.push(signal);
-      if (diagnostics.sent === 0) {
-        diagnostics.sent += 1;
-        return Promise.resolve(true);
-      }
-      diagnostics.droppedCollectorUnavailable += 1;
-      return Promise.resolve(false);
-    },
-    getDiagnostics: () => ({ ...diagnostics }),
-  };
-  return fallback;
+function createHeldHarness(shutdownDrainMs: number) {
+  const answers: ((response: Response) => void)[] = [];
+  const transport = createApiOtlpTelemetryTransport({
+    getApiOrigin: () => API_ORIGIN,
+    fetchFn: (() =>
+      new Promise<Response>((resolve) => {
+        answers.push(resolve);
+      })) as typeof fetch,
+    shutdownDrainMs,
+  });
+  return { transport, answers };
 }

@@ -297,10 +297,6 @@ describe("POST /desktop/session/revoke", () => {
   });
 });
 
-// These three run BEFORE any auth, so an unauthenticated caller decides what
-// gets buffered. The refusal STATUS cannot prove the cap — each `.strict()`
-// schema returns the same 400 for a malformed body — so the assertion is on the
-// only thing the cap changes: how much of the stream the route pulls.
 describe.each([
   ["exchange", exchangePOST],
   ["refresh", refreshPOST],
@@ -327,18 +323,10 @@ const validExchangeBody = {
   deviceSessionSecret: "secret",
 };
 
-/**
- * ISS-6343. Each row drives ONE rejection branch of the production handler and
- * pins the reason it reports. The four service-error rows matter most: they
- * sit behind one `switch`, so a mis-mapped case would otherwise report a
- * neighbouring branch's reason with nothing to catch it.
- */
 const exchangeRejectionBranches = [
   {
     name: "the body fails schema validation",
-    arrange: () => {
-      // no service behavior needed — the route rejects before calling it
-    },
+    arrange: () => {},
     body: { deviceSessionId: "not-a-uuid" },
     status: 400,
     reason: "INVALID_DESKTOP_SESSION_EXCHANGE",
@@ -417,7 +405,6 @@ describe("POST /desktop/session/exchange rejection telemetry", () => {
 
       const response = await exchangePOST(jsonRequest("exchange", body));
 
-      // Pins that the intended branch ran, not some other rejection.
       expect(response.status).toBe(status);
       expect(readDesktopConnectRejection(mocks.log.warn)).toEqual(
         oneDesktopConnectRejection({ reason, stage: "session_exchange" })
@@ -440,14 +427,6 @@ describe("POST /desktop/session/exchange rejection telemetry", () => {
   });
 });
 
-/**
- * ISS-6343 (#5535 review, whitlockk). `/desktop/session/exchange` rejects a
- * malformed body on the Zod branch, before `desktopSessionService.exchange` —
- * which owns the rate limiting — is ever called, and the route is
- * unauthenticated. Without a bound at the choke point one anonymous caller can
- * therefore mint one Datadog warning per request, for as many requests as it
- * cares to send. These drive that exact loop.
- */
 describe("POST /desktop/session/exchange rejection emission bound", () => {
   const BURST = 25;
 
@@ -470,8 +449,6 @@ describe("POST /desktop/session/exchange rejection emission bound", () => {
       responses.push(await exchangePOST(malformedExchange()));
     }
 
-    // The observability fix must be invisible on the wire: every request in the
-    // burst gets the same status and body as the first, suppressed or not.
     for (const response of responses) {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({
@@ -480,7 +457,6 @@ describe("POST /desktop/session/exchange rejection emission bound", () => {
       });
     }
 
-    // 25 requests, one line. Unbounded emission would be 25.
     expect(mocks.log.warn).toHaveBeenCalledTimes(1);
     expect(mocks.log.warn).toHaveBeenCalledWith(
       "desktop_connect_rejected",
@@ -501,8 +477,6 @@ describe("POST /desktop/session/exchange rejection emission bound", () => {
     }
     expect(mocks.log.warn).toHaveBeenCalledTimes(1);
 
-    // Past the window: the next occurrence on the same key opens a fresh one
-    // and carries the three suppressed occurrences out as an aggregate.
     vi.setSystemTime(new Date("2026-08-22T00:01:00.001Z"));
     await exchangePOST(malformedExchange());
 
@@ -515,7 +489,6 @@ describe("POST /desktop/session/exchange rejection emission bound", () => {
         flushedBy: "window",
       })
     );
-    // The rollup plus the new window's own first occurrence.
     expect(mocks.log.warn).toHaveBeenCalledTimes(3);
   });
 
@@ -528,9 +501,6 @@ describe("POST /desktop/session/exchange rejection emission bound", () => {
     }
     vi.clearAllMocks();
 
-    // The attacker never comes back on that key. A rejection on a DIFFERENT
-    // key must still flush what the abandoned window suppressed — otherwise the
-    // count sits in memory until the process freezes and is lost outright.
     vi.setSystemTime(new Date("2026-08-22T00:01:00.001Z"));
     mocks.desktopSessionService.exchange.mockResolvedValue({
       ok: false,

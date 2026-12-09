@@ -7,18 +7,6 @@ import {
 } from "@closedloop-ai/design-system/components/ui/card";
 import type { ReactNode } from "react";
 
-// Shared styling for every desktop metric/KPI card — the dashboard stats row
-// plus the Sessions/Branches/Analytics/PRs/CoreFeatures summary cards. The one
-// deliberate tweak is bumping the headline value to `text-3xl`; applied here so
-// every card matches.
-//
-// NOTE: `@repo/app/insights/components/overview/dashboard-card` holds the
-// canonical copy of this primitive for the shared web dashboard + row renderer.
-// We deliberately keep a local copy here rather than re-exporting it: this file
-// is loaded by desktop node `--test` suites (e.g. catalog-card-keyboard) whose
-// loader can't statically re-export named bindings across the `@repo/app`
-// package boundary (CJS interop). Keeping page-shell free of `@repo/app` imports
-// keeps those tests green. The two copies are intentionally identical.
 export const DASHBOARD_METRIC_CARD_CLASS_NAME =
   "h-full [&_[data-slot='card-title']]:text-3xl";
 
@@ -41,18 +29,7 @@ export function PageShell({
   title?: string;
   description?: string;
   children: ReactNode;
-  /**
-   * Span the full content area instead of the centered `max-w-[1500px]`
-   * column, and use a 16px horizontal gutter (`px-4`) rather than `p-6`. Used
-   * by the table-led Sessions/Branches views so their cards sit at a 16px
-   * gutter while a child table can break out (`-mx-4`) to touch the edges —
-   * matching the web `/sessions` and `/branches` pages.
-   */
   fullWidth?: boolean;
-  /**
-   * Optional header content rendered on the same row as the title, aligned to
-   * the right (e.g. status chips, a Tour button). Wraps below on narrow widths.
-   */
   actions?: ReactNode;
 }) {
   return (
@@ -86,8 +63,6 @@ export function PageShell({
   );
 }
 
-// Canonical copy lives in @repo/app/insights/components/overview/dashboard-card;
-// kept local here on purpose — see the note on DASHBOARD_METRIC_CARD_CLASS_NAME.
 export function DashboardCard({
   title,
   description,
@@ -122,15 +97,5 @@ export function DashboardCard({
         {children}
       </CardContent>
     </Card>
-  );
-}
-
-export function LoadingState({ label }: { label: string }) {
-  return (
-    <div className="flex h-full items-center justify-center">
-      <p className="text-[var(--muted-foreground)] text-sm">
-        Loading {label}...
-      </p>
-    </div>
   );
 }

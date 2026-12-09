@@ -13,7 +13,6 @@ describe("dateValueAsDate", () => {
   });
 
   it("parses an in-range string the reviver left alone", () => {
-    // The wire type says Date; a string is what an unrevived value looks like.
     expect(
       dateValueAsDate(wireValue("2026-08-07T00:00:00.000Z"))?.toISOString()
     ).toBe("2026-08-07T00:00:00.000Z");
@@ -40,7 +39,6 @@ describe("dateValueAsDate", () => {
   });
 });
 
-/** A value as it arrives on the wire, before the reviver has typed it. */
 function wireValue(dateValue: unknown): { dateValue: Date } {
   return { dateValue } as unknown as { dateValue: Date };
 }

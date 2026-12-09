@@ -12,17 +12,6 @@ import {
 } from "@/lib/analytics/format";
 import { WidgetUnavailable } from "@/lib/analytics/unavailable";
 
-/**
- * What the loss came from, kept in two separate columns under two separate
- * headings. Merging them into one ranked list would put "usage limit" and
- * "abandoned mid-run" on the same axis, which is exactly the misattribution
- * this screen is built to prevent.
- *
- * Each column is ranked against ITS OWN class total, so a percentage here reads
- * as "share of systemic loss" or "share of coachable loss" and never as a share
- * of one merged failure number.
- */
-
 export const SYSTEMIC_CAUSES_UNAVAILABLE_REASON =
   "The throttle-source rollup did not load for this range, so platform causes are unavailable rather than absent.";
 
@@ -31,25 +20,13 @@ export const BEHAVIORAL_CAUSES_UNAVAILABLE_REASON =
 
 const SKELETON_BAR_COUNT = 3;
 
-/**
- * Said out loud whenever a column's percentages are ranked against the rows on
- * screen instead of the class total.
- *
- * The two denominators mean different things — "share of systemic loss" vs
- * "share of the causes listed here" — and the fallback set always sums to 100%,
- * which is exactly what makes it look complete when it is not. Swapping the
- * basis silently is the same defect as a fabricated zero: the number is not
- * wrong, it is answering a different question than the reader thinks.
- */
 export const CAUSE_FALLBACK_BASIS_NOTE =
   "Shares are of the causes listed here — the class total did not load, so they do not reconcile with the totals above.";
 
 type LossCausesProps = {
   readonly loading: boolean;
-  /** `null` when that column's rollup settled without a value. */
   readonly systemicCauses: readonly LostWorkCauseRow[] | null;
   readonly behavioralCauses: readonly LostWorkCauseRow[] | null;
-  /** Class totals from the totals rollup, or `null` when it did not load. */
   readonly systemicClassMinutes: number | null;
   readonly behavioralClassMinutes: number | null;
 };
@@ -141,18 +118,6 @@ function CauseList({
   );
 }
 
-/**
- * The class total this column is ranked against. Prefer the totals rollup so a
- * share here reconciles with the strip at the top of the screen; when that
- * rollup did not load, fall back to the sum of the rows on screen so the
- * percentages still add up to what the reader can see rather than to a
- * denominator that is not there.
- *
- * The fallback is DISCLOSED at the render site ({@link CAUSE_FALLBACK_BASIS_NOTE}),
- * because the two denominators answer different questions and the fallback set
- * always sums to 100%. A silent swap leaves every percentage in the column
- * meaning something other than what the section heading claims.
- */
 function resolveDenominator(
   rows: readonly LostWorkCauseRow[],
   classMinutes: number | null

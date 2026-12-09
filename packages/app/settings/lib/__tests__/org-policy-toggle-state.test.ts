@@ -36,8 +36,6 @@ describe("resolveOrgPolicyFieldState", () => {
   });
 
   it("maps an absent field to Unavailable rather than Disabled", () => {
-    // The old/stripped-field shape: a previous-generation API omits the field
-    // entirely. Collapsing that to `false` would misreport a privacy gate.
     expect(resolveOrgPolicyFieldState(undefined)).toBe(
       OrgPolicyFieldState.Unavailable
     );
@@ -133,8 +131,6 @@ describe("resolveOrgPolicySaveOutcome", () => {
   });
 
   it("accepts a follow-up read that agrees with the request as confirmation", () => {
-    // A stale replica can answer the write without the field even though the
-    // write landed; the refetched org is the authority that clears it.
     expect(
       resolveOrgPolicySaveOutcome({
         ...IDLE_SAVE,
@@ -188,9 +184,6 @@ describe("canonical presentation maps", () => {
   });
 
   it("styles a badge only for the Unavailable state", () => {
-    // Outline, not warning: amber is reserved for the NotConfirmed save alert
-    // (an action that may not have taken), so the status chip stays a neutral
-    // label rather than spending the tab's loudest accent on a non-action.
     expect(
       ORG_POLICY_FIELD_STATE_BADGES[OrgPolicyFieldState.Unavailable]
     ).toEqual({ label: "Status unknown", variant: "outline" });
@@ -203,8 +196,6 @@ describe("canonical presentation maps", () => {
   });
 
   it("carries a message for both failure outcomes and none for the rest", () => {
-    // A request that blew up is an error; a 200 we cannot vouch for is a
-    // warning. Same card, different truths, so different weights.
     expect(
       ORG_POLICY_SAVE_OUTCOME_ALERTS[OrgPolicySaveOutcome.RequestFailed]
     ).toMatchObject({ variant: "error" });

@@ -11,12 +11,10 @@ import {
   API_TIMEOUT_ERROR_CODE,
   API_TIMEOUT_ERROR_MESSAGE,
 } from "@repo/app/shared/api/api-timeout";
+import { COMMENTS_READ_CONCURRENCY } from "@repo/app/shared/components/comments/sessions/comments-scope-model";
 import type { TraceCommentsDataSource } from "@repo/app/shared/trace-comments/trace-comments-data-source";
 import { describe, expect, it, vi } from "vitest";
-import {
-  BRANCH_COMMENTS_READ_CONCURRENCY,
-  readBranchCommentCollections,
-} from "../branch-comments-collection-reader";
+import { readBranchCommentCollections } from "../branch-comments-collection-reader";
 
 describe("readBranchCommentCollections", () => {
   it("bounds Session reads and retains successful peers when one target fails", async () => {
@@ -44,7 +42,7 @@ describe("readBranchCommentCollections", () => {
 
     const results = await readBranchCommentCollections(source, collections);
 
-    expect(peak).toBeLessThanOrEqual(BRANCH_COMMENTS_READ_CONCURRENCY);
+    expect(peak).toBeLessThanOrEqual(COMMENTS_READ_CONCURRENCY);
     expect(results).toHaveLength(9);
     expect(results[3]?.error).toBeInstanceOf(Error);
     expect(
@@ -83,8 +81,6 @@ describe("readBranchCommentCollections", () => {
       })
     ).rejects.toMatchObject({ name: "AbortError" });
 
-    // Only the read that aborted was issued: no chunk peer and no later chunk
-    // got as far as the data source.
     expect(list).toHaveBeenCalledTimes(1);
   });
 

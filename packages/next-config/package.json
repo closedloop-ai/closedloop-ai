@@ -12,7 +12,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@next/bundle-analyzer": "16.2.10",
+    "@next/bundle-analyzer": "16.4.5",
     "@t3-oss/env-core": "^0.13.11",
     "@t3-oss/env-nextjs": "^0.13.11",
     "babel-plugin-react-compiler": "^1.0.0",

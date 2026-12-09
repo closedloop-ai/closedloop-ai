@@ -1,8 +1,3 @@
-/**
- * ISS-12017: the Claude Code telemetry delivery the vibe seed builds for one
- * ingested session, checked against the lane's own request schema and the
- * values Desktop's OTel rollup would report for the same components.
- */
 import {
   AgentComponentKind,
   Harness,

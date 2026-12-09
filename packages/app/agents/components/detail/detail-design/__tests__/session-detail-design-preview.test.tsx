@@ -1,3 +1,6 @@
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
+import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
+import { sessionStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import { expectCriticalAxeClean } from "@repo/app/test/a11y/axe";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,10 +8,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SESSION_DESIGN_ARTIFACT } from "../session-detail-design-fixtures";
 import { SessionDetailDesignPreview } from "../session-detail-design-preview";
 
-// The Activity tab's rows resolve people, projects and tags through the org
-// directories; seed them as a settled read with the example rows' records
-// (activity-catalog.fixtures.ts), the way the stories do. Hoisted, so the
-// records are declared here rather than imported.
 const directory = vi.hoisted(() => {
   const settled = <T,>(data: T[]) => ({
     data,
@@ -59,10 +58,6 @@ vi.mock("@repo/app/tags/hooks/use-tags", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useTags: () => directory.tags,
 }));
-// A person's name links to their profile through the app's navigation port,
-// which this harness has no provider for.
-// Comment rows and linked values on the Activity tab are navigation-port
-// links too; a plain anchor keeps their link semantics without a provider.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({
     href,
@@ -96,8 +91,6 @@ describe("SessionDetailDesignPreview", () => {
   it("shows Session, Details and Activity: no Artifact tab (ISS-12167)", () => {
     render(<SessionDetailDesignPreview />);
 
-    // A Session hides the generic Artifact tab and reads its Sessions tab
-    // singular; Activity stays the third (Activity kept, 2026-10-06).
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Session",
       "Details",
@@ -114,14 +107,16 @@ describe("SessionDetailDesignPreview", () => {
       "true"
     );
     const list = screen.getByRole("list", { name: "Activity" });
-    // Newest first: a System status row leads (ISS-12117 example timeline,
-    // C07), in the Session status words and with no cause it cannot prove.
     const [first] = within(list).getAllByRole("listitem");
     expect(first).toHaveTextContent("System");
-    expect(first).toHaveTextContent("changed status from Active to Failed");
+    expect(first).toHaveTextContent(
+      `changed status from ${SESSION_ACTIVE_LABEL} to ${SESSION_ERROR_LABEL}`
+    );
     expect(first).not.toHaveTextContent("inactive too long");
     expect(first).not.toHaveTextContent("from desktop sync");
-    expect(list).toHaveTextContent("changed status from Active to Inactive");
+    expect(list).toHaveTextContent(
+      `changed status from ${SESSION_ACTIVE_LABEL} to ${SESSION_INACTIVE_LABEL}`
+    );
   });
 
   it("keeps Refresh and the session overflow on every tab", async () => {
@@ -156,7 +151,6 @@ describe("SessionDetailDesignPreview", () => {
   });
 
   it("scrolls the Artifact panel's container to the trace row on a jump", async () => {
-    // jsdom has no element scrollTo; the trace calls it when it exists.
     const scrollTo = vi.fn();
     Object.defineProperty(HTMLElement.prototype, "scrollTo", {
       configurable: true,
@@ -175,8 +169,6 @@ describe("SessionDetailDesignPreview", () => {
     expect(scrollTo).toHaveBeenCalled();
     expect(scrollTo.mock.contexts).toContain(container);
   });
-  // ISS-10798 AC4: no critical WCAG 2.2 AA violations on any tab; icon-only
-  // controls are named and the tab list carries its label.
   it.each(["Session", "Details", "Activity"])(
     "has no critical axe violations on the %s tab",
     async (tab) => {
@@ -217,9 +209,6 @@ describe("SessionDetailDesignPreview", () => {
 
     for (const tab of ["Session", "Details", "Activity"]) {
       await user.click(screen.getByRole("tab", { name: tab }));
-      // ISS-12273: the shared widget makes ONE accessibility statement — the
-      // wrapper names every collaborator — so each name is asserted inside
-      // that one label rather than on an avatar of its own.
       for (const name of SESSION_DESIGN_ARTIFACT.collaborators) {
         expect(
           screen.getAllByRole("img", { name: new RegExp(name) }).length
@@ -228,3 +217,13 @@ describe("SessionDetailDesignPreview", () => {
     }
   });
 });
+
+const SESSION_ACTIVE_LABEL = artifactStatusLabel(
+  sessionStatusView("status-label", SESSION_STATUS.ACTIVE)
+);
+const SESSION_INACTIVE_LABEL = artifactStatusLabel(
+  sessionStatusView("status-label", SESSION_STATUS.INACTIVE)
+);
+const SESSION_ERROR_LABEL = artifactStatusLabel(
+  sessionStatusView("status-label", SESSION_STATUS.ERROR)
+);

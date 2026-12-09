@@ -25,11 +25,6 @@ function renderWithFlag(requestedPageSize: number, enabled: boolean) {
   });
 }
 
-/**
- * An adapter that has not answered yet — the state PostHog is in for the first
- * frames after mount, and the one the static adapter above cannot express
- * (implementing no `useFeatureFlagResolved`, it reads as permanently resolved).
- */
 function renderUnresolved(requestedPageSize: number) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <FeatureFlagAdapterProvider
@@ -69,29 +64,16 @@ describe("useTablePageSizeOptions", () => {
   });
 
   it("degrades a stale large page size to a legal one once the flag is off", () => {
-    // The failure this prevents: a 500 persisted while the flag was on, sent as
-    // a `limit` after it is turned off, answered with a 400 by Sessions.
     const { result } = renderWithFlag(500, false);
 
     expect(result.current.pageSize).toBe(100);
     expect(result.current.options).toContain(result.current.pageSize);
   });
 
-  /**
-   * ISS-9692 (whitlockk review) — an UNRESOLVED flag is not a flag that said no.
-   *
-   * This value keys the Sessions and Branches list reads. Reading the bare
-   * `useFeatureFlagEnabledOptional`, an enabled viewer holding 500 resolved to
-   * 100 for the first frames and every caller happily fetched that page before
-   * refetching at 500. `isReady` is the distinction the callers gate on; without
-   * it there is nothing in the hook's contract for them to wait for.
-   */
   it("reports the flag as not yet ready while it is still resolving", () => {
     const { result } = renderUnresolved(500);
 
     expect(result.current.isReady).toBe(false);
-    // And it still answers with a SAFE size meanwhile — a caller that ignores
-    // readiness must never be handed a rung the closed ladder cannot serve.
     expect(result.current.pageSize).toBe(100);
   });
 
@@ -101,8 +83,6 @@ describe("useTablePageSizeOptions", () => {
   });
 
   it("resolves to a size the offered ladder actually contains", () => {
-    // Whatever a corrupt store hands over, the number the caller requests with
-    // is always one the select beside it can display.
     for (const stored of [0, 7, 42, 137, 999, Number.NaN]) {
       const { result } = renderWithFlag(stored, false);
       expect(result.current.options).toContain(result.current.pageSize);

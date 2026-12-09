@@ -1,6 +1,5 @@
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import {
-  type BranchesPageData,
   type BranchListResponse,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
@@ -10,6 +9,7 @@ import type { BranchesDataSource } from "@repo/app/branches/data-source/branches
 import { BranchesDataSourceProvider } from "@repo/app/branches/data-source/provider";
 import { branchesKeys } from "@repo/app/branches/hooks/use-branches";
 import { useUpdateBranchPriority } from "@repo/app/branches/hooks/use-update-branch-priority";
+import { projectTreeKeys } from "@repo/app/projects/hooks/project-tree-keys";
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import {
   QueryClient,
@@ -19,14 +19,6 @@ import {
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-
-/**
- * ISS-9491 — the Branches binding of the shared priority engine writes into
- * the Branch-only client the provider injects (Desktop's `BranchesLiveBridge`
- * host passes one), not the ambient one. Bound to the wrong client, the pick
- * never paints and neither the rollback nor the re-read reaches the rows the
- * grid renders, while every assertion against the engine alone stays green.
- */
 
 const ID = "66666666-6666-4666-8666-666666669491";
 const SCOPE = "iss9491-scope";
@@ -40,17 +32,19 @@ function newClient(): QueryClient {
 }
 
 describe("useUpdateBranchPriority", () => {
-  it("patches and invalidates the injected Branch client's list, page data and detail, and leaves the ambient client alone", async () => {
+  it("patches and invalidates the Branch reads in the injected client and the project tree in the ambient client", async () => {
     const branchClient = newClient();
     const ambientClient = newClient();
-    // Each read in the shape it is cached under: the list response, the page
-    // data that nests it under `list`, and the detail, which is the row itself.
+    const tree: [QueryKey, (priority: Priority) => unknown] = [
+      projectTreeKeys.withDetails("project-1"),
+      (priority) => ({
+        nodes: [{ root: { id: ID, priority }, children: [] }],
+        externalParents: [],
+      }),
+    ];
     const carried: [QueryKey, (priority: Priority) => unknown][] = [
+      tree,
       [branchesKeys.list(SCOPE, {}), listResponse],
-      [
-        branchesKeys.pageData(SCOPE, {}),
-        (priority): BranchesPageData => ({ list: listResponse(priority) }),
-      ],
       [
         branchesKeys.detail(SCOPE, ID),
         (priority) => makeBranchDetail({ id: ID, priority }),
@@ -91,10 +85,14 @@ describe("useUpdateBranchPriority", () => {
       surface: ArtifactStatusEditSurface.InlineCell,
     });
     for (const [key, cached] of carried) {
-      expect(branchClient.getQueryData(key)).toEqual(cached(Priority.High));
-      expect(branchClient.getQueryState(key)?.isInvalidated).toBe(true);
-      expect(ambientClient.getQueryData(key)).toEqual(cached(Priority.Low));
-      expect(ambientClient.getQueryState(key)?.isInvalidated).toBe(false);
+      const [written, untouched] =
+        key === tree[0]
+          ? [ambientClient, branchClient]
+          : [branchClient, ambientClient];
+      expect(written.getQueryData(key)).toEqual(cached(Priority.High));
+      expect(written.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(untouched.getQueryData(key)).toEqual(cached(Priority.Low));
+      expect(untouched.getQueryState(key)?.isInvalidated).toBe(false);
     }
   });
 });

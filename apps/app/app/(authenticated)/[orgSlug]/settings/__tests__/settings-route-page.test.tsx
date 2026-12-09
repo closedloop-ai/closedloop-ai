@@ -45,11 +45,6 @@ async function renderRoute(
   return routeRootMock.mock.calls[0]?.[0];
 }
 
-/**
- * ISS-8370 D3 — what the server computes for the v2 tree, executed through the
- * real route module. The legacy `initialTab` contract beside it is pinned by
- * `page.test.tsx`, unchanged; these cases assert the additive half.
- */
 describe("SettingsRoutePage", () => {
   beforeEach(() => {
     authMock.mockReset();
@@ -80,7 +75,6 @@ describe("SettingsRoutePage", () => {
     expect(props.v2.routeParams.panel).toBe(
       SettingsPanelId.OrganizationGeneral
     );
-    // ...while the legacy half still lands on its own tab for the same request.
     expect(props.initialTab).toBe(SettingsTab.Organization);
   });
 

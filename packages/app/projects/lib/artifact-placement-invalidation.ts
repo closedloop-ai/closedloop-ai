@@ -8,15 +8,17 @@ export type ArtifactPlacementInvalidationReceipt = {
   affectedProjectIds: readonly string[];
 };
 
-/** Refresh every artifact view affected by a foreground or background placement settlement. */
 export function invalidateArtifactPlacementViews(
   queryClient: QueryClient,
   receipt: ArtifactPlacementInvalidationReceipt
 ): void {
+  const bulkCoversTrees = Boolean(receipt.affectedArtifactIds?.length);
   for (const projectId of new Set(receipt.affectedProjectIds)) {
-    queryClient.invalidateQueries({
-      queryKey: projectTreeKeys.detail(projectId),
-    });
+    if (!bulkCoversTrees) {
+      queryClient.invalidateQueries({
+        queryKey: projectTreeKeys.detail(projectId),
+      });
+    }
     queryClient.invalidateQueries({
       queryKey: projectArtifactBoardPageKeys.project(projectId),
     });

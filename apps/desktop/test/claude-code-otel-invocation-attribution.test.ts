@@ -1,12 +1,3 @@
-/**
- * ISS-10720 — the join from Claude Code's own OTel component attribution
- * (ISS-7352 item E) onto this device's invocation rows.
- *
- * Every fixture below carries TWO components whose outcomes DIFFER, because a
- * single-component fixture cannot tell a scoped join from one that stamps
- * everything it is handed.
- */
-
 import assert from "node:assert/strict";
 import {
   AgentComponentInvocationAttributionSource,
@@ -55,7 +46,6 @@ function costRow(
 }
 
 test("stamps every invocation of an attributed component and leaves an unattributed sibling alone", () => {
-  // `alpha` runs twice, `beta` once; only `alpha` is named by a counter.
   const alphaFirst = invocation(AgentComponentInvocationKind.Subagent, "alpha");
   const alphaSecond = invocation(
     AgentComponentInvocationKind.Subagent,
@@ -80,15 +70,10 @@ test("stamps every invocation of an attributed component and leaves an unattribu
     alphaSecond.attributionSource,
     AgentComponentInvocationAttributionSource.HarnessOtel
   );
-  // Both alpha rows already held transcript evidence, so the DEFINITION axis
-  // is untouched — recording who attributed a row must not restate where its
-  // definition came from.
   assert.equal(
     alphaFirst.evidenceClass,
     AgentComponentInvocationEvidenceClass.TranscriptSnapshot
   );
-  // The sibling keeps both axes: the join is scoped to the names the harness
-  // actually stamped, not applied to the session wholesale.
   assert.equal(beta.attributionSource, null);
   assert.equal(
     beta.evidenceClass,
@@ -96,17 +81,12 @@ test("stamps every invocation of an attributed component and leaves an unattribu
   );
   assert.equal(tally.matchedAttributions, 1);
   assert.equal(tally.stampedInvocations, 2);
-  // `gamma` is attribution with no invocation behind it — the unresolved half
-  // of the figure, counted rather than dropped.
   assert.equal(tally.unmatchedAttributions, 1);
   assert.equal(tally.ambiguousAttributions, 0);
   assert.equal(tally.attributedCostEventRows, 3);
 });
 
 test("refuses a name two invocation kinds claim, and counts it ambiguous", () => {
-  // `skill.name` is one key space for skills and slash commands, so a session
-  // running both a `foo` skill and a `/foo` command gives the harness's tuple
-  // two different components to mean.
   const skill = invocation(AgentComponentInvocationKind.Skill, "foo");
   const command = invocation(AgentComponentInvocationKind.Command, "/foo");
   const unambiguous = invocation(AgentComponentInvocationKind.Skill, "bar");
@@ -118,8 +98,6 @@ test("refuses a name two invocation kinds claim, and counts it ambiguous", () =>
 
   assert.equal(skill.attributionSource, null);
   assert.equal(command.attributionSource, null);
-  // The unambiguous name in the SAME pass still lands, so the refusal above is
-  // the collision being detected rather than the whole pass giving up.
   assert.equal(
     unambiguous.attributionSource,
     AgentComponentInvocationAttributionSource.HarnessOtel
@@ -130,9 +108,6 @@ test("refuses a name two invocation kinds claim, and counts it ambiguous", () =>
 });
 
 test("counts attribution on dimensions no invocation kind may carry evidence for", () => {
-  // An MCP tool invocation is pinned to `none` by the wire boundary
-  // (`non_definition_kind_has_provenance_evidence`), so this attribution is
-  // real and unseatable — a different fact from an unmatched name.
   const mcp = invocation(
     AgentComponentInvocationKind.Mcp,
     "search",
@@ -173,8 +148,6 @@ test("an unattributed counter stamps nothing and reports nothing", () => {
     ]
   );
 
-  // The source column decides, not the presence of a name: a row the harness
-  // did not attribute cannot become evidence just because a column is filled.
   assert.equal(subagent.attributionSource, null);
   assert.equal(tally.attributedCostEventRows, 0);
   assert.equal(tally.costEventRows, 1);
@@ -183,21 +156,11 @@ test("an unattributed counter stamps nothing and reports nothing", () => {
 });
 
 test("recording the harness attribution does not delete the row's definition provenance", () => {
-  // THE GUARD AGAINST RE-COLLAPSING THE TWO AXES. `genuineSourceOccurrence`
-  // (apps/api/.../component-invocation-helpers.ts) emits the component-detail
-  // surface's on-disk `local` source pointer ONLY when evidenceClass is
-  // `collectorSnapshot`. The first cut of this change wrote `otelCounter` into
-  // that column on every joined row and silently deleted the pointer — a
-  // capability nobody would have filed a bug about, because a pointer that is
-  // no longer rendered leaves no trace.
   const collector = invocation(
     AgentComponentInvocationKind.Skill,
     "alpha",
     AgentComponentInvocationEvidenceClass.CollectorSnapshot
   );
-  // A row with NO definition evidence is the one place the class may move —
-  // there is nothing to displace, so the enum member the ticket asks for is
-  // genuinely emitted.
   const bare = invocation(
     AgentComponentInvocationKind.Subagent,
     "beta",
@@ -229,10 +192,6 @@ test("recording the harness attribution does not delete the row's definition pro
 });
 
 test("a query_source-only row is attributed but names no component", () => {
-  // `attributionSourceOf` stamps `harness_otel` for ANY identity field, and
-  // `query_source` is one of them while naming no component — the ordinary
-  // main-loop point. Counting it as component attribution made every tuple
-  // counter read 0 on a report that still fired.
   const subagent = invocation(AgentComponentInvocationKind.Subagent, "alpha");
 
   const tally = applyOtelInvocationAttribution(
@@ -243,8 +202,6 @@ test("a query_source-only row is attributed but names no component", () => {
   assert.equal(tally.attributedCostEventRows, 1);
   assert.equal(tally.nonComponentAttributedRows, 1);
   assert.equal(tally.costEventRows, 2);
-  // The tuple counters are drawn from the component-attributed population, so
-  // the two halves reconcile instead of one inflating the other.
   assert.equal(
     tally.matchedAttributions +
       tally.ambiguousAttributions +
@@ -267,8 +224,6 @@ test("reports the unresolved half even when nothing matched", () => {
 });
 
 test("SEATS an invocation for a component the transcript missed, and records that OTel is why the row exists", () => {
-  // `alpha` the transcript found; `gamma` it never saw. Two components whose
-  // outcomes differ, so a seat that fired on everything would fail here.
   const alpha = invocation(AgentComponentInvocationKind.Subagent, "alpha");
   const invocations: OtelAttributableInvocation[] = [alpha];
 
@@ -284,19 +239,15 @@ test("SEATS an invocation for a component the transcript missed, and records tha
   );
 
   assert.equal(tally.seatedInvocations, 1);
-  // The whole point of the branch: `gamma` was NOT merely counted.
   assert.equal(tally.unmatchedAttributions, 0);
   assert.equal(invocations.length, 2);
   const seated = invocations[1];
   assert.equal(seated.componentKind, AgentComponentInvocationKind.Subagent);
-  // Folded, so the seat carries the name this join compares on, not the
-  // harness's casing.
   assert.equal(seated.normalizedName, "gamma");
   assert.equal(
     seated.attributionSource,
     AgentComponentInvocationAttributionSource.HarnessOtel
   );
-  // Both the seated row and the corroborated one count as stamped.
   assert.equal(tally.stampedInvocations, 2);
   assert.equal(
     alpha.attributionSource,
@@ -305,8 +256,6 @@ test("SEATS an invocation for a component the transcript missed, and records tha
 });
 
 test("refuses to seat a skill tuple, because one harness key names both a skill and a /command", () => {
-  // The transcript found neither `deploy` nor anything else, so nothing is
-  // corroborated; the skill tuple must stay a counter rather than guess a kind.
   const invocations: OtelAttributableInvocation[] = [];
   let seatCalls = 0;
 

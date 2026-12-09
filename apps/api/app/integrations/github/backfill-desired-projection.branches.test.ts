@@ -18,14 +18,6 @@ import {
   reviewThreadIdentity,
 } from "./backfill-desired-projection";
 
-/**
- * ISS-11280: direct coverage of the pure mappers the backfill writer and diff
- * counter share. These run over raw GitHub REST payloads, so the malformed
- * shapes below (no thread node id, unknown review state, missing author, an
- * unparseable timestamp) are reachable provider input, not type-forbidden
- * values.
- */
-
 describe("reviewThreadIdentity", () => {
   it("prefers the GraphQL review-thread node id", () => {
     expect(
@@ -99,7 +91,6 @@ describe("desiredReviewThreadProjection", () => {
       reviewThreadId: null,
       rootCommentId: "2001",
       reviewId: null,
-      // Only the exact upper-case wire values survive normalization.
       side: null,
       startLine: 8,
       startSide: GitHubDiffSide.LEFT,
@@ -108,8 +99,6 @@ describe("desiredReviewThreadProjection", () => {
   });
 
   it("treats a zero review id as absent", () => {
-    // pins current behavior; looks odd because the truthiness check drops a
-    // numeric id of 0 rather than only null (GitHub never issues id 0).
     expect(
       desiredReviewThreadProjection(
         fixtureReviewComment({ pull_request_review_id: 0 })
@@ -185,7 +174,6 @@ describe("keepLatestReviewPerAuthor", () => {
       user: { login: "", avatar_url: "https://x" },
     });
     const latest = keepLatestReviewPerAuthor([
-      // `PENDING` is a real GitHub review state with no projection mapping.
       fixtureReview({ id: 10, state: "PENDING" }),
       fixtureReview({ id: 11, submitted_at: null }),
       fixtureReview({ id: 12, user: null }),
@@ -198,8 +186,6 @@ describe("keepLatestReviewPerAuthor", () => {
   it("stores a null avatar when the provider omits avatar_url", () => {
     const review = fixtureReview();
     if (review.user) {
-      // The REST payload is not runtime-validated, so a user object without
-      // `avatar_url` reaches this mapper.
       Reflect.deleteProperty(review.user, "avatar_url");
     }
 
@@ -244,8 +230,6 @@ describe("keepLatestReviewPerAuthor", () => {
 
     const kept = keepLatestReviewPerAuthor([garbled, valid]).get("reviewer");
 
-    // pins current behavior; looks odd because an Invalid Date compares false
-    // against everything, so the first garbled row is never replaced.
     expect(kept?.githubReviewId).toBe("40");
     expect(Number.isNaN(kept?.submittedAt.getTime())).toBe(true);
   });

@@ -46,7 +46,7 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import { useState } from "react";
-import { sessionRows } from "../../../../../agents/components/sessions/web-master-legacy-preview/mock"; // Cross-slice: preview shell hosts the Sessions preview (ISS-12938).
+import { sessionRows } from "../../../../../agents/components/sessions/web-master-legacy-preview/mock";
 import { ArtifactTypeIcons } from "../shared/artifact-icons";
 import {
   type AgentComponentRecord,
@@ -129,9 +129,6 @@ export const agentSummaryMetricDefinitions = [
   ),
 ] as const;
 
-// Polarity defaults to Neutral: a rise in an inventory count is neither a win
-// nor a loss, and the metric card must not claim a verdict the metric does not
-// carry. Metrics with a real direction pass it explicitly.
 function metricDefinition(
   key: string,
   label: string,
@@ -195,8 +192,6 @@ export const agentColumns: readonly ArtifactListColumnExtension[] = [
     ColumnFieldKind.Choice,
     true
   ),
-  // The four counts below are host-rendered and grouped by their rendered
-  // string, which `Number` refuses; `Custom` is the registry's escape hatch.
   column(
     "invocations",
     "Invocations",
@@ -573,10 +568,6 @@ function AgentInvocationSessionsTable({
   );
 }
 
-/**
- * Neither `cost` nor `duration` is grouped here, so neither needs the `Custom`
- * escape hatch that the groupable columns above do.
- */
 const INVOCATION_COLUMN_KINDS = {
   cost: ColumnFieldKind.Number,
   duration: ColumnFieldKind.Text,
@@ -590,8 +581,6 @@ function invocationColumn(
   sessions: ReadonlyMap<string, InvocationSession>
 ): ArtifactListColumnExtension {
   return {
-    // `Number`'s kind default would right-align a header the preserved baseline
-    // renders start-aligned.
     ...(id === "cost" ? { align: ColumnAlignment.Start } : {}),
     filterValues: (artifact) => {
       const value = sessions.get(artifact.id)?.[id];

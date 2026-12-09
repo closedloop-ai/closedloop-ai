@@ -9,11 +9,6 @@ import {
 const TARGET_ID = "anthropic-api-key";
 const ROUTE_FRAGMENT = "/org/settings?panel=api-keys";
 
-/**
- * A focusable target with its own `scrollIntoView` spy. jsdom does not
- * implement `scrollIntoView`, so the stub lives on the instance and leaves the
- * shared prototype untouched.
- */
 function createTarget(id: string = TARGET_ID): {
   target: HTMLElement;
   scrollIntoView: ReturnType<typeof vi.fn>;
@@ -63,8 +58,6 @@ describe("useSettingsFragmentScroll", () => {
   });
 
   it("ignores a route fragment even when an element carries that id", () => {
-    // The desktop renderer keeps its route in the hash. An element whose id
-    // matches it proves the hook skipped the fragment rather than missed it.
     globalThis.history.replaceState(null, "", `/settings#${ROUTE_FRAGMENT}`);
     const { target, scrollIntoView } = createTarget(ROUTE_FRAGMENT);
     document.body.append(target);

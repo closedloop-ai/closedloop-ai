@@ -2,12 +2,6 @@ import { InlineScalarCell } from "@closedloop-ai/design-system/components/ui/inl
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * PRD-722: a host whose storage stops at a day (a custom-field date stops at
- * 9999-12-31) bounds the picker through `maxDate`, the bound a native date
- * input's `max` used to carry. Two days either side of the bound pin that the
- * cut falls on it rather than on the month.
- */
 describe("InlineScalarCell (date) maxDate", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });

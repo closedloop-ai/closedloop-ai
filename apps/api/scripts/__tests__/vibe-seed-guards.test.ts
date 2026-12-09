@@ -1,9 +1,3 @@
-/**
- * ISS-12017: the vibe seed accepts only a local `control_*` database, and
- * refuses everything else before it creates any database client. `withDb` and
- * the identity writer are mocked at their module boundaries so the suite can
- * prove neither was reached on a refusal.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({

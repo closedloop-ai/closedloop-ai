@@ -7,7 +7,6 @@ export type SourceLinkedPlanLockIdentity = {
   sourceId: string;
 };
 
-/** Acquire the opt-in source-linked Implementation Plan creation lock. */
 export async function acquireSourceLinkedPlanLockInTransaction(
   tx: Pick<TransactionClient, "$executeRaw">,
   identity: SourceLinkedPlanLockIdentity

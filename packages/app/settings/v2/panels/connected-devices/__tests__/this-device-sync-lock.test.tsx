@@ -13,16 +13,6 @@ import { SettingsHostAdapterProvider } from "../../../../../shared/settings-host
 import type { SettingsHostAdapter } from "../../../../../shared/settings-host/settings-host-adapter";
 import { ThisDeviceSyncSection } from "../this-device-sync-section";
 
-/**
- * The in-flight lock on the sync picker (ISS-8366).
- *
- * The section used to hold the control with `pointer-events-none` alone, which
- * stops a mouse and lets an arrow key straight through Radix's roving-tabindex
- * group. This asserts the RENDERED control, so deleting the `disabled` prop the
- * section passes fails here rather than shipping a lock that is real for one
- * input mode and decorative for the other.
- */
-
 function gatedSyncHost(): {
   adapter: SettingsHostAdapter;
   settleWrite: () => void;
@@ -71,8 +61,6 @@ describe("ThisDeviceSyncSection while a write is in flight", () => {
 
     await waitFor(() => expect(metadata).toBeDisabled());
 
-    // ...and released when the host answers, or the control would be inert for
-    // the rest of the session.
     settleWrite();
     await waitFor(() => expect(metadata).not.toBeDisabled());
   });

@@ -2,14 +2,6 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 
-/**
- * `next/link` and a raw `<a>` both render as an anchor, so static markup cannot
- * tell the two nav branches apart on its own. Tagging the Link with a data
- * attribute is what makes `if (link.hardNavigate)` observable: the hard-navigate
- * arm must NOT carry it, which is the whole point of that branch (it exists so
- * /docs is a real navigation and fumadocs' CSS reset never enters the marketing
- * DOM via client-side routing).
- */
 vi.mock("next/link", () => ({
   default: ({
     children,
@@ -21,12 +13,6 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-/**
- * Radix renders `SheetContent` only while the sheet is open, and `MobileNav`
- * owns that state internally with no way in from a static render. These stubs
- * drop the open/close machinery — which belongs to the design system, not here
- * — so the nav-link branches this file is about actually execute.
- */
 vi.mock("@repo/design-system/components/ui/sheet", () => ({
   Sheet: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   SheetContent: ({ children }: { children: ReactNode }) => (
@@ -100,8 +86,6 @@ describe("MobileNav", () => {
     expect(github).toContain('rel="noopener noreferrer"');
     expect(github).toContain('target="_blank"');
 
-    // An internal link must not be handed `target="_blank"`, which would drop
-    // the user out of the site.
     for (const href of [DOCS_HREF, RESOURCES_HREF]) {
       expect(anchorFor(html, href)).not.toContain("rel=");
       expect(anchorFor(html, href)).not.toContain("target=");
@@ -147,7 +131,6 @@ describe("SiteFooter", () => {
   });
 });
 
-/** The opening tag of the first anchor carrying `href`, attributes included. */
 function anchorFor(html: string, href: string): string {
   const marker = `href="${href}"`;
   const at = html.indexOf(marker);

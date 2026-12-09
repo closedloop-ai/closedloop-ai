@@ -14,10 +14,6 @@ vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: { findOwnedById: vi.fn() },
 }));
 
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
-
 import { mockWithDbAll } from "../../__tests__/utils/db-helpers";
 import { traceCommentsService } from "./service";
 

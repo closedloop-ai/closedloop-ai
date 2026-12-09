@@ -6,19 +6,8 @@ import { currentUserFixture } from "./fixtures/live-app-fixtures";
 import { userProfileApiRoutes } from "./fixtures/user-profile-fixtures";
 import { LivePage } from "./live-page";
 
-// ISS-11361 Target sidebar: User Profile (Record detail).
-// The live route's own page (`apps/app/.../users/[userId]/page.tsx`, a client
-// page that unwraps its route params) for the signed-in user, in the app frame.
-// Each story is one state the page reaches from its reads.
-
 const ROUTE_PARAMS = { orgSlug: "org-test", userId: currentUserFixture.id };
 
-/**
- * The route params the server hands the page, as an already-settled promise.
- * React's `use()` reads a thenable's `status`/`value` synchronously when they
- * are set, so the page renders on the first pass instead of suspending the
- * whole story root (which never resumes under the jsdom sweep).
- */
 const PARAMS = Object.assign(Promise.resolve(ROUTE_PARAMS), {
   status: "fulfilled",
   value: ROUTE_PARAMS,
@@ -30,7 +19,6 @@ function withRoutes(overrides: FixtureRoute[]) {
   return { appCore: { apiRoutes: [...overrides, ...userProfileApiRoutes] } };
 }
 
-/** The four stats reads, all answering `status`. */
 function failing(status: number): FixtureRoute[] {
   return ["stats/headline", "contributions", "standing", "milestones"].map(
     (part) => ({
@@ -71,7 +59,6 @@ export const Default: Story = {
   },
 };
 
-/** The user read is still in flight. */
 export const Loading: Story = {
   parameters: withRoutes([
     {
@@ -82,7 +69,6 @@ export const Loading: Story = {
   ]),
 };
 
-/** No user answers to this id, so none of its reads do either. */
 export const NotFound: Story = {
   parameters: withRoutes([
     { method: "GET", path: USER_PATH, respond: () => null, status: 404 },
@@ -90,7 +76,6 @@ export const NotFound: Story = {
   ]),
 };
 
-/** The stats reads failed; the profile header still renders. */
 export const StatsUnavailable: Story = {
   parameters: withRoutes(failing(500)),
 };

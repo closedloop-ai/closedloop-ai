@@ -1,4 +1,4 @@
 {
-  "status": "seeded",
-  "stage": "desktop-profile"
+  "status": "skipped",
+  "reason": "The removed Packs install screen no longer reads install runs; Agents reads agent_packs and skills."
 }

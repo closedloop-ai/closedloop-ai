@@ -1,3 +1,4 @@
+import { ROW_ACTIONS_COLUMN_ID } from "@closedloop-ai/design-system/components/ui/grid-table";
 import {
   GRID_TABLE_V2_NARROW_LEADING_LABEL,
   GridTableV2,
@@ -7,15 +8,20 @@ import {
 import { GRID_TABLE_V2_LONG_PRESS_MS } from "@closedloop-ai/design-system/lib/grid-table-v2-constants";
 import {
   GRID_TABLE_V2_NARROW_TEMPLATE,
+  GRID_TABLE_V2_NARROW_VIEWPORT_MAX_WIDTH,
+  gridTableV2NarrowDataColumnCount,
   isGridTableV2NarrowMode,
   resolveGridTableV2Layout,
 } from "@closedloop-ai/design-system/lib/grid-table-v2-responsive";
+import { LEADING_COLUMN_DATA_ID } from "@closedloop-ai/design-system/lib/grid-table-v2-rows";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { stubContainerWidthPx } from "./fixtures/container-width";
 
 const ACTIVE_GROUP_NAME_PATTERN = /Active/;
 const ADA_GROUP_NAME_PATTERN = /Ada/;
 const ARCHIVED_GROUP_NAME_PATTERN = /Archived/;
+const CALCULATED_LEAD = "calc(280px + (16px + 8px) * 2)";
 
 type Row = {
   children?: Row[];
@@ -47,6 +53,9 @@ const COLUMNS: GridTableV2Column[] = [
 ];
 const GRID_TEMPLATE = "minmax(200px, 1fr) 120px 160px";
 
+const NAME_ONLY_COLUMNS: GridTableV2Column[] = [];
+const NAME_ONLY_TEMPLATE = "minmax(200px, 1fr)";
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -62,10 +71,10 @@ function renderGrid({
 } & Partial<React.ComponentProps<typeof GridTableV2<Row>>> = {}) {
   return render(
     <GridTableV2<Row>
-      columns={COLUMNS}
+      columns={NAME_ONLY_COLUMNS}
       getChildren={(row) => row.children}
       getRowId={(row) => row.id}
-      gridTemplateColumns={GRID_TEMPLATE}
+      gridTemplateColumns={NAME_ONLY_TEMPLATE}
       groups={groups}
       items={groups ? [] : ROWS}
       leadingLabel="Artifact"
@@ -79,18 +88,35 @@ function renderGrid({
 
 describe("[DT-01][DT-02][DT-05] responsive narrow-list resolution", () => {
   it("resolves compact explicitly and auto below the canonical breakpoint", () => {
-    expect(isGridTableV2NarrowMode("compact", false)).toBe(true);
-    expect(isGridTableV2NarrowMode("auto", true)).toBe(true);
-    expect(isGridTableV2NarrowMode("auto", false)).toBe(false);
-    expect(isGridTableV2NarrowMode("expanded", true)).toBe(false);
+    expect(isGridTableV2NarrowMode("compact", false, 0)).toBe(true);
+    expect(isGridTableV2NarrowMode("auto", true, 0)).toBe(true);
+    expect(isGridTableV2NarrowMode("auto", false, 0)).toBe(false);
+    expect(isGridTableV2NarrowMode("expanded", true, 0)).toBe(false);
+  });
+
+  it("ISS-14200 never projects away a selected data column", () => {
+    expect(isGridTableV2NarrowMode("compact", false, 2)).toBe(false);
+    expect(isGridTableV2NarrowMode("auto", true, 1)).toBe(false);
+  });
+
+  it("ISS-14200 does not count the shared row-actions column as data", () => {
+    const status = { id: "status" };
+    const hostActions = { id: "rowActions" };
+    const sharedActions = { id: ROW_ACTIONS_COLUMN_ID };
+    expect(gridTableV2NarrowDataColumnCount([hostActions])).toBe(1);
+    expect(gridTableV2NarrowDataColumnCount([])).toBe(0);
+    // The shared actions column is never data.
+    expect(gridTableV2NarrowDataColumnCount([sharedActions])).toBe(0);
+    expect(gridTableV2NarrowDataColumnCount([status, sharedActions])).toBe(1);
   });
 
   it("removes non-name tracks, pins, and trailing chrome while retaining row utilities in the Name cell", () => {
     const narrow = resolveGridTableV2Layout({
       bodyHasLeadingUtility: true,
-      columns: COLUMNS,
+      columns: NAME_ONLY_COLUMNS,
+      containerWidth: 400,
       foldFitWidth: 400,
-      gridTemplateColumns: GRID_TEMPLATE,
+      gridTemplateColumns: NAME_ONLY_TEMPLATE,
       hasTrailingTrack: true,
       headerHasLeadingUtility: true,
       isContainerMeasured: true,
@@ -113,6 +139,7 @@ describe("[DT-01][DT-02][DT-05] responsive narrow-list resolution", () => {
     const wide = resolveGridTableV2Layout({
       bodyHasLeadingUtility: true,
       columns: COLUMNS,
+      containerWidth: 900,
       foldFitWidth: 900,
       gridTemplateColumns: GRID_TEMPLATE,
       hasTrailingTrack: true,
@@ -138,6 +165,7 @@ describe("[DT-01][DT-02][DT-05] responsive narrow-list resolution", () => {
       bodyHasLeadingUtility: true,
       bodyUtilityInWide: false,
       columns: COLUMNS,
+      containerWidth: 900,
       foldFitWidth: 900,
       gridTemplateColumns: GRID_TEMPLATE,
       hasTrailingTrack: false,
@@ -155,6 +183,36 @@ describe("[DT-01][DT-02][DT-05] responsive narrow-list resolution", () => {
       renderedGridTemplateColumns: GRID_TEMPLATE,
     });
   });
+
+  it.each([
+    { viewport: 390, width: 390, pins: false, expected: "376px" },
+    { viewport: 640, width: 625, pins: true, expected: "376px" },
+    { viewport: 844, width: 572, pins: true, expected: "376px" },
+    { viewport: 240, width: 240, pins: true, expected: "60px" },
+  ])(
+    "IL-20 resolves the identity track at viewport $viewport and pin=$pins",
+    ({ viewport, width, pins, expected }) => {
+      expect(
+        resolveGridTableV2Layout({
+          bodyHasLeadingUtility: true,
+          columns: COLUMNS,
+          containerWidth: width,
+          foldFitWidth: width,
+          gridTemplateColumns: "84px 376px 120px 160px",
+          hasTrailingTrack: false,
+          headerHasLeadingUtility: true,
+          isContainerMeasured: true,
+          isNarrowViewport: viewport <= GRID_TABLE_V2_NARROW_VIEWPORT_MAX_WIDTH,
+          mode: "auto",
+          pinLeadColumn: pins,
+          snapFoldToColumns: false,
+        })
+      ).toMatchObject({
+        pinsLeadColumn: pins,
+        renderedGridTemplateColumns: `84px ${expected} 120px 160px`,
+      });
+    }
+  );
 });
 
 describe("[DT-02][DT-03][DT-04] canonical one-column projection", () => {
@@ -222,41 +280,6 @@ describe("[DT-02][DT-03][DT-04] canonical one-column projection", () => {
     expect(onSelectAll).toHaveBeenCalledWith(true);
   });
 
-  it("places an optional trailing action after the narrow lead and utility only", () => {
-    const onAction = vi.fn();
-    const { rerender } = renderGrid({
-      renderLeadingUtility: (row) => <span>{`Utility ${row.id}`}</span>,
-      renderNarrowTrailingAction: (row) => (
-        <button onClick={() => onAction(row.id)} type="button">
-          {`More ${row.id}`}
-        </button>
-      ),
-    });
-    const row = document.querySelector<HTMLElement>('[data-grid-row-id="1"]');
-    if (!row) {
-      throw new Error("Missing grid row 1");
-    }
-    const lead = within(row).getByRole("gridcell");
-    expect(lead.textContent?.startsWith("AlphaUtility 1More 1")).toBe(true);
-    fireEvent.click(within(row).getByRole("button", { name: "More 1" }));
-    expect(onAction).toHaveBeenCalledWith("1");
-
-    rerender(
-      <GridTableV2<Row>
-        columns={COLUMNS}
-        getRowId={(item) => item.id}
-        gridTemplateColumns={GRID_TEMPLATE}
-        items={ROWS}
-        leadingLabel="Artifact"
-        mode="expanded"
-        renderCell={(columnId, item) => item[columnId as "owner" | "status"]}
-        renderLead={(item) => item.name}
-        renderNarrowTrailingAction={(item) => <span>{`More ${item.id}`}</span>}
-      />
-    );
-    expect(screen.queryByText("More 1")).toBeNull();
-  });
-
   it("routes a coarse touch hold through narrow-row selection exactly once", () => {
     vi.useFakeTimers();
     const onRowClick = vi.fn();
@@ -284,9 +307,151 @@ describe("[DT-02][DT-03][DT-04] canonical one-column projection", () => {
     expect(onRowClick).not.toHaveBeenCalled();
   });
 
+  it("ISS-14200 keeps every selected column reachable below the breakpoint", () => {
+    stubNarrowViewport(true);
+    renderGrid({
+      columns: COLUMNS,
+      gridTemplateColumns: GRID_TEMPLATE,
+      mode: "auto",
+    });
+
+    const grid = screen.getByRole("treegrid");
+    expect(grid).toHaveAttribute("aria-colcount", "3");
+    expect(grid).toHaveClass("min-w-fit");
+    expect(screen.getByRole("columnheader", { name: "Status" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Owner" })).toBeVisible();
+    expect(screen.getByText("Ada")).toBeVisible();
+  });
+
+  it.each([
+    { lead: "minmax(376px, 1fr)", cap: "194px", mode: "auto" },
+    {
+      lead: `minmax(${CALCULATED_LEAD}, 1fr)`,
+      cap: `minmax(min(${CALCULATED_LEAD}, 194px), 194px)`,
+      mode: "auto",
+    },
+    {
+      lead: CALCULATED_LEAD,
+      cap: `min(${CALCULATED_LEAD}, 194px)`,
+      mode: "expanded",
+    },
+  ] as const)(
+    "ISS-14493 IL-20 caps the pinned Name track $lead on both header and rows",
+    ({ lead, cap, mode }) => {
+      stubNarrowViewport(true);
+      const onLeadingColumnWidthChange = vi.fn();
+      const restoreWidth = stubContainerWidthPx(390);
+      try {
+        renderGrid({
+          columns: COLUMNS,
+          gridTemplateColumns: `84px ${lead} 120px 160px`,
+          leadingColumnWidth: 376,
+          mode,
+          onLeadingColumnWidthChange,
+          pinLeadColumn: true,
+          renderLeadingUtility: () => <span>Favorite</span>,
+          renderLeadingUtilityInWide: true,
+        });
+        const header = screen.getByRole("columnheader", { name: "Artifact" });
+        const row = screen.getByText("Alpha").closest("[data-grid-row]");
+        const template = `84px ${cap} 120px 160px`;
+
+        expect(header).toHaveClass("sticky");
+        const trackStyle = expect.stringContaining(
+          `grid-template-columns: ${template};`
+        );
+        expect(header.closest('[role="row"]')).toHaveAttribute(
+          "style",
+          trackStyle
+        );
+        expect(row).toHaveAttribute("style", trackStyle);
+        expect(onLeadingColumnWidthChange).not.toHaveBeenCalled();
+        expect(
+          screen.getByRole("columnheader", { name: "Status" })
+        ).toBeVisible();
+      } finally {
+        restoreWidth();
+      }
+    }
+  );
+
+  it.each([
+    { narrow: true, track: "minmax(376px, 1fr)", rendered: 194, startsAt: 194 },
+    {
+      narrow: true,
+      track: "calc(140px + (16px + 8px) * 2)",
+      rendered: 188,
+      startsAt: 188,
+    },
+    {
+      narrow: false,
+      track: "minmax(376px, 1fr)",
+      rendered: 400,
+      startsAt: 376,
+    },
+  ])(
+    "announces the lead width and starts a drag from $startsAt px",
+    ({ narrow, track, rendered, startsAt }) => {
+      stubNarrowViewport(narrow);
+      const restoreWidth = stubContainerWidthPx(390);
+      const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+      rect.mockImplementation(function (this: HTMLElement) {
+        const width =
+          this.dataset.columnId === LEADING_COLUMN_DATA_ID ? rendered : 0;
+        return new DOMRect(0, 0, width, 0);
+      });
+      try {
+        const onLeadingColumnWidthChange = vi.fn();
+        renderGrid({
+          columns: COLUMNS,
+          gridTemplateColumns: `84px ${track} 120px 160px`,
+          leadingColumnWidth: 376,
+          onLeadingColumnWidthChange,
+          pinLeadColumn: true,
+          renderLeadingUtility: () => <span>Favorite</span>,
+          renderLeadingUtilityInWide: true,
+        });
+        const handle = within(
+          screen.getByRole("columnheader", { name: "Artifact" })
+        ).getByRole("button");
+        expect
+          .soft(handle)
+          .toHaveAccessibleName(
+            `Resize Artifact column, ${startsAt} pixels wide, use arrow keys`
+          );
+
+        fireEvent.pointerDown(handle, {
+          button: 0,
+          clientX: 300,
+          pointerId: 1,
+        });
+        fireEvent.pointerUp(handle, { pointerId: 1 });
+        expect(onLeadingColumnWidthChange).toHaveBeenLastCalledWith(376);
+
+        fireEvent.pointerDown(handle, {
+          button: 0,
+          clientX: 300,
+          pointerId: 1,
+        });
+        fireEvent.pointerMove(handle, { clientX: 280, pointerId: 1 });
+        fireEvent.pointerUp(handle, { pointerId: 1 });
+        expect(onLeadingColumnWidthChange).toHaveBeenLastCalledWith(
+          startsAt - 20
+        );
+      } finally {
+        rect.mockRestore();
+        restoreWidth();
+      }
+    }
+  );
+
   it("preserves the full column lattice outside the narrow viewport", () => {
     stubNarrowViewport(false);
-    renderGrid({ mode: "auto" });
+    renderGrid({
+      columns: COLUMNS,
+      gridTemplateColumns: GRID_TEMPLATE,
+      mode: "auto",
+    });
 
     const grid = screen.getByRole("treegrid");
     expect(grid).toHaveAttribute("aria-colcount", "3");
@@ -298,6 +463,37 @@ describe("[DT-02][DT-03][DT-04] canonical one-column projection", () => {
     expect(screen.getByRole("columnheader", { name: "Status" })).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "Owner" })).toBeVisible();
     expect(screen.getByText("Ada")).toBeVisible();
+  });
+});
+
+describe("ISS-14493 IL-3 one-column row insets", () => {
+  function leadCell(id: string): HTMLElement {
+    const cell = document.querySelector<HTMLElement>(
+      `[data-grid-row-id="${id}"] [data-grid-lead-cell]`
+    );
+    if (!cell) {
+      throw new Error(`Missing lead cell ${id}`);
+    }
+    return cell;
+  }
+
+  it("pads the one-column row 16px on both sides", () => {
+    renderGrid();
+    const id = ROWS[0]?.id ?? "";
+    expect(leadCell(id)).toHaveClass("pl-4", "pr-4");
+    expect(leadCell(id)).not.toHaveClass("pr-3");
+  });
+
+  it("keeps the column layout's 12px right padding", () => {
+    stubNarrowViewport(false);
+    renderGrid({
+      columns: COLUMNS,
+      gridTemplateColumns: GRID_TEMPLATE,
+      mode: "auto",
+    });
+    const id = ROWS[0]?.id ?? "";
+    expect(leadCell(id)).toHaveClass("pl-4", "pr-3");
+    expect(leadCell(id)).not.toHaveClass("pr-4");
   });
 });
 

@@ -29,18 +29,6 @@ import type * as ReconcileModule from "@/app/comments/service/github/github-comm
 import type * as CandidatesModule from "./backfill-candidates";
 import type * as TrackedPullRequestsModule from "./tracked-pull-requests";
 
-/**
- * ISS-11280: the sweep branches `backfill-service.test.ts` does not reach — a
- * failed bundled read (with and without owner approval), a pooled-token owner
- * on the provenance, a low provider budget, a rejected per-PR metadata task,
- * a PR with no head SHA, failed review/rollup reads, a branch artifact with no
- * branch detail, and a missing organization row on the status surface.
- *
- * Mocked one layer closer than the sibling suite — at the run gate, the
- * settings writer, the candidate reads, and the sync-client feedback — so each
- * case can assert the exact call the sweep makes to its collaborator.
- */
-
 const claimOrganizationRunMock = vi.fn();
 const releaseOrganizationRunMock = vi.fn();
 const isOrganizationRunInFlightMock = vi.fn();
@@ -100,7 +88,6 @@ vi.mock("./backfill-candidates", async (importOriginal) => ({
   readBackfillRepositoryListCounts: readBackfillRepositoryListCountsMock,
 }));
 
-// PLN-2122: the sweep reads complete comment and review lists.
 vi.mock("@repo/github/pull-request-comment-lists", () => ({
   listAllPullRequestIssueComments: listIssueCommentsMock,
   listAllPullRequestReviewComments: listReviewCommentsMock,
@@ -204,7 +191,7 @@ describe("githubBackfillService sweep branches", () => {
     queryStatusCheckRollupMock.mockResolvedValue(backfillStatusCheckRollup());
     projectionDiffMock.mockResolvedValue(backfillProjectionDiff());
     projectionWriteMock.mockResolvedValue(backfillProjectionDiff());
-    // Pass-through spy: the real extractor, observable only for its input.
+
     extractTrackedPullRequestNumbersMock.mockImplementation(
       actualTrackedPullRequests.extractTrackedPullRequestNumbers
     );
@@ -223,7 +210,7 @@ describe("githubBackfillService sweep branches", () => {
       `${REPOSITORY_FULL_NAME}:${GitHubProviderResultStatus.ProviderRateLimit}`,
     ]);
     expect(summary.status).toBe(GitHubBackfillStatus.Degraded);
-    // The list counts still land; the projection never ran, so its counts stay 0.
+
     expect(summary.branchCount).toBe(3);
     expect(summary.pullRequestCount).toBe(4);
     expect(summary.pullRequestProjectionChangeCount).toBe(0);
@@ -233,7 +220,7 @@ describe("githubBackfillService sweep branches", () => {
       repositoryFullName: REPOSITORY_FULL_NAME,
       pullRequestNumbers: [],
       result: failedRead,
-      // Exact: an installation client has no owner, so no credentialOwnerId key.
+
       provenance: {
         source: RepositoryDefaultSource.PullRequestGraphql,
         mechanism: GitHubFetchMechanism.Graphql,
@@ -436,14 +423,13 @@ describe("githubBackfillService sweep branches", () => {
     });
 
     expect(summary.failures).toEqual([]);
-    // The orphan contributes nothing to the URL list — not even an entry the
-    // extractor would later discard.
+
     expect(extractTrackedPullRequestNumbersMock).toHaveBeenCalledWith(
       REPOSITORY_FULL_NAME,
       ["https://github.com/closedloop-ai/closedloop-ai/pull/150"]
     );
-    // The installation lane selects by repository id on BOTH the branch and its
-    // PR candidates, always inside the organization.
+    // The installation lane selects the branch by repository id and its PR
+    // candidates by ownership (ISS-10173), always inside the organization.
     expect(artifactFindManyMock).toHaveBeenCalledWith({
       where: {
         organizationId: ORGANIZATION_ID,
@@ -461,7 +447,13 @@ describe("githubBackfillService sweep branches", () => {
           },
         },
         pullRequestDetails: {
-          where: { repositoryId: "repo-1" },
+          where: {
+            organizationId: ORGANIZATION_ID,
+            OR: [
+              { repositoryId: "repo-1" },
+              { repositoryId: null, repositoryFullName: REPOSITORY_FULL_NAME },
+            ],
+          },
           select: cloudBranchCanonicalPullRequestSelect,
         },
       },

@@ -174,12 +174,10 @@ describe("createShutdown", () => {
 
     const done = shutdown();
     await vi.advanceTimersByTimeAsync(DESTROY_MS);
-    // The close gets a zero-length race: no budget left, but it still starts.
     await vi.runAllTimersAsync();
     await done;
 
     expect(closeStorage).toHaveBeenCalledTimes(1);
-    // The flush is handed exactly what is left, and still has time to run.
     const elapsedMs = Date.now() - startedAt;
     expect(flushLogs).toHaveBeenCalledWith(DEADLINE_MS - elapsedMs);
     expect(elapsedMs).toBeLessThan(DEADLINE_MS);
@@ -251,5 +249,48 @@ describe("createShutdown", () => {
     await first;
     expect(shutdown()).toBe(first);
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the owner draining before destroy(), and never makes destroy() wait on leaving the target group", async () => {
+    const order: string[] = [];
+    const error = vi.spyOn(log, "error").mockImplementation(() => undefined);
+    const flushCallbacks = vi.fn((_remainingMs: number) => Promise.resolve());
+    const flushLogs = vi.fn(() => Promise.resolve());
+    const shutdown = createShutdown({
+      drainOwner: () => {
+        order.push("drainOwner");
+        return Promise.resolve();
+      },
+      leaveOwnerTargets: () => {
+        order.push("leaveOwnerTargets");
+        return new Promise<void>(() => undefined);
+      },
+      destroy: () => {
+        order.push("destroy");
+        return Promise.resolve();
+      },
+      flushCallbacks,
+      deadlineMs: DEADLINE_MS,
+      flushLogs,
+    });
+
+    const done = shutdown();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(order).toEqual(["drainOwner", "leaveOwnerTargets", "destroy"]);
+    expect(flushCallbacks).toHaveBeenCalledWith(DESTROY_MS);
+    expect(flushLogs).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(DESTROY_MS);
+    await done;
+
+    expect(flushLogs).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      "Doc sync shutdown deadline exceeded",
+      expect.objectContaining({
+        event: SHUTDOWN_DEADLINE_EXCEEDED_EVENT,
+        step: ShutdownStep.LeaveOwnerTargets,
+      })
+    );
   });
 });

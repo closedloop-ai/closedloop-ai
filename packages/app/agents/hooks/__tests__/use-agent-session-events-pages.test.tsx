@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import type { AgentSessionsDataSource } from "../../data-source/agent-sessions-data-source";
 import { AgentSessionsDataSourceProvider } from "../../data-source/provider";
+import { SessionEventsCursorLoopError } from "../../lib/session-events-pages";
 import { useAgentSessionEventsPages } from "../use-agent-session-events-pages";
 
 const SESSION_ID = "session-1";
@@ -15,6 +16,8 @@ function source(
 ): AgentSessionsDataSource {
   return {
     scope: "source",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: vi.fn().mockRejectedValue(new Error("list unused")),
     detail: vi.fn().mockRejectedValue(new Error("detail unused")),
     usage: vi.fn().mockRejectedValue(new Error("usage unused")),
@@ -35,7 +38,7 @@ function createDataSourceWrapper(dataSource: AgentSessionsDataSource) {
 }
 
 describe("useAgentSessionEventsPages (ISS-9857)", () => {
-  it("fetches nothing until asked, then follows the cursor and stops without one", async () => {
+  it("without walk, fetches nothing until asked, then follows the cursor and stops without one", async () => {
     const pages: Record<string, AgentSessionEventsPage> = {
       [FIRST_CURSOR]: { events: [], nextCursor: "second" },
       second: { events: [] },
@@ -49,11 +52,11 @@ describe("useAgentSessionEventsPages (ISS-9857)", () => {
         useAgentSessionEventsPages({
           sessionId: SESSION_ID,
           firstCursor: FIRST_CURSOR,
+          walk: false,
         }),
       { wrapper: createDataSourceWrapper(source(eventsPage)) }
     );
 
-    // Nothing loaded yet is "more to load", never "done".
     expect(result.current.hasMore).toBe(true);
     expect(result.current.pages).toEqual([]);
     expect(eventsPage).not.toHaveBeenCalled();
@@ -90,6 +93,7 @@ describe("useAgentSessionEventsPages (ISS-9857)", () => {
         useAgentSessionEventsPages({
           sessionId: SESSION_ID,
           firstCursor: FIRST_CURSOR,
+          walk: false,
         }),
       { wrapper: createDataSourceWrapper(source(eventsPage)) }
     );
@@ -97,7 +101,6 @@ describe("useAgentSessionEventsPages (ISS-9857)", () => {
     await waitFor(() => expect(result.current.pages).toHaveLength(1));
     act(() => result.current.loadMore());
     await waitFor(() => expect(result.current.isError).toBe(true));
-    // The echoed cursor was refused before it reached the source.
     expect(eventsPage).toHaveBeenCalledTimes(1);
     expect(result.current.pages).toHaveLength(1);
   });
@@ -108,10 +111,75 @@ describe("useAgentSessionEventsPages (ISS-9857)", () => {
         useAgentSessionEventsPages({
           sessionId: SESSION_ID,
           firstCursor: FIRST_CURSOR,
+          walk: false,
         }),
       { wrapper: createDataSourceWrapper(source(undefined)) }
     );
     act(() => result.current.loadMore());
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+
+  it("with walk, follows every cursor unasked and stops at the last page", async () => {
+    const pages: Record<string, AgentSessionEventsPage> = {
+      [FIRST_CURSOR]: { events: [], nextCursor: "second" },
+      second: { events: [], nextCursor: "third" },
+      third: { events: [] },
+    };
+    const eventsPage = vi.fn(
+      async (request: { cursor?: string }) =>
+        pages[request.cursor ?? ""] ?? { events: [] }
+    );
+    const { result } = renderHook(
+      () =>
+        useAgentSessionEventsPages({
+          sessionId: SESSION_ID,
+          firstCursor: FIRST_CURSOR,
+          walk: true,
+        }),
+      { wrapper: createDataSourceWrapper(source(eventsPage)) }
+    );
+
+    await waitFor(() => expect(result.current.hasMore).toBe(false));
+    expect(result.current.pages).toHaveLength(3);
+    expect(eventsPage.mock.calls.map(([request]) => request.cursor)).toEqual([
+      FIRST_CURSOR,
+      "second",
+      "third",
+    ]);
+  });
+
+  it("with walk, stops at a failed page and resumes from loadMore", async () => {
+    let failing = true;
+    const eventsPage = vi.fn(
+      (request: { cursor?: string }): Promise<AgentSessionEventsPage> => {
+        if (request.cursor === "second" && failing) {
+          return Promise.reject(new SessionEventsCursorLoopError());
+        }
+        return Promise.resolve(
+          request.cursor === FIRST_CURSOR
+            ? { events: [], nextCursor: "second" }
+            : { events: [] }
+        );
+      }
+    );
+    const { result } = renderHook(
+      () =>
+        useAgentSessionEventsPages({
+          sessionId: SESSION_ID,
+          firstCursor: FIRST_CURSOR,
+          walk: true,
+        }),
+      { wrapper: createDataSourceWrapper(source(eventsPage)) }
+    );
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    const attempts = eventsPage.mock.calls.length;
+    expect(result.current.pages).toHaveLength(1);
+
+    failing = false;
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.hasMore).toBe(false));
+    expect(eventsPage).toHaveBeenCalledTimes(attempts + 1);
+    expect(result.current.pages).toHaveLength(2);
   });
 });

@@ -4,6 +4,7 @@ import {
   buildAgentSessionDbMock,
   installDb,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
+import { sessionSummarySqlMock } from "@/__tests__/support/agent-sessions/session-summary-sql.test-mocks";
 import { aggregateSessionAttributionLenses } from "@/lib/agent-session-attribution";
 import { readSessionAttributionBranchIds } from "@/lib/agent-session-attribution-read";
 import { agentSessionsService } from "../service";
@@ -54,8 +55,9 @@ describe("usage attribution projection (ISS-11204)", () => {
     vi.mocked(aggregateSessionAttributionLenses).mockResolvedValue(attribution);
     vi.mocked(readSessionAttributionBranchIds).mockResolvedValue(["branch-1"]);
     installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        aggregate: vi.fn().mockResolvedValue({
+      sessionDetail: buildAgentSessionDbMock(),
+      $queryRaw: sessionSummarySqlMock({
+        totals: {
           _count: { _all: 10 },
           _sum: {
             inputTokens: 100,
@@ -66,10 +68,8 @@ describe("usage attribution projection (ISS-11204)", () => {
           },
           _min: { sessionStartedAt: new Date("2026-09-01") },
           _max: { sessionStartedAt: new Date("2026-09-02") },
-        }),
-        groupBy: vi.fn().mockResolvedValue([]),
+        },
       }),
-      agentSessionTokenUsage: { groupBy: vi.fn().mockResolvedValue([]) },
       computeTarget: { findMany: vi.fn().mockResolvedValue([]) },
       user: { findMany: vi.fn().mockResolvedValue([]) },
       loop: { findMany: vi.fn().mockResolvedValue([]) },
@@ -88,7 +88,6 @@ describe("usage attribution projection (ISS-11204)", () => {
       organizationId: "org-1",
       filters: { attribution: AgentSessionUsageAttribution.Omit },
     });
-    // ISS-12284: no reader, so no attribution read of any kind.
     expect(aggregateSessionAttributionLenses).not.toHaveBeenCalled();
     expect(readSessionAttributionBranchIds).not.toHaveBeenCalled();
     const { byBranch: _byBranch, byPr: _byPr, ...expected } = full;
@@ -97,11 +96,6 @@ describe("usage attribution projection (ISS-11204)", () => {
   });
 
   it("reads only the branch set for the Pensero reader, and still omits the lenses", async () => {
-    // ISS-11117 x ISS-11204, PR #7863. The ONE client that sends
-    // `attribution=omit` is the Sessions listing (`withUsageQuery`), which is
-    // the surface the points card renders on, so the numerator still needs the
-    // branch set. ISS-12284: it reads that set alone; the lenses it would
-    // withhold are never hydrated.
     const readPensero = vi.fn().mockResolvedValue(4.2);
 
     const listing = await agentSessionsService.getUsageSummary(
@@ -116,8 +110,6 @@ describe("usage attribution projection (ISS-11204)", () => {
     expect(readSessionAttributionBranchIds).toHaveBeenCalledOnce();
     expect(readPensero).toHaveBeenCalledWith(["branch-1"], expect.any(Number));
     expect(listing.penseroPointsPerDollar).toBe(4.2);
-    // Absence paired with the presence above, on the same response: the lens is
-    // read and still withheld from the payload.
     expect(listing.byBranch).toBeUndefined();
     expect(listing.byPr).toBeUndefined();
   });

@@ -1,3 +1,7 @@
+import {
+  ArtifactSubtype,
+  ArtifactSubtypeAlias,
+} from "@repo/api/src/types/artifact";
 import { ArtifactDateField } from "@repo/api/src/types/artifact-date-filter";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
@@ -14,9 +18,7 @@ const mocks = vi.hoisted(() => ({
     id: "22222222-2222-7222-8222-222222222222",
     organizationId: "11111111-1111-7111-8111-111111111111",
   },
-  getAssignedArtifactTree: vi.fn(),
   getManuallyOrderedAssignedArtifactTree: vi.fn(),
-  manualOrderingEnabled: false,
 }));
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
@@ -28,16 +30,9 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 
 vi.mock("../assigned-artifact-tree-service", () => ({
   assignedArtifactTreeService: {
-    getAssignedArtifactTree: mocks.getAssignedArtifactTree,
     getManuallyOrderedAssignedArtifactTree:
       mocks.getManuallyOrderedAssignedArtifactTree,
   },
-}));
-
-vi.mock("@/lib/manual-artifact-ordering-feature", () => ({
-  isManualArtifactOrderingEnabled: vi.fn(
-    async () => mocks.manualOrderingEnabled
-  ),
 }));
 
 import { GET, MAX_PROJECT_FILTER_VALUES } from "../assigned-tree/route";
@@ -64,7 +59,6 @@ function routeContext() {
 describe("GET /artifacts/assigned-tree", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.manualOrderingEnabled = false;
   });
 
   it("returns the merged tree for the requested assignee in one request", async () => {
@@ -77,7 +71,7 @@ describe("GET /artifacts/assigned-tree", () => {
       ],
       externalParents: [],
     };
-    mocks.getAssignedArtifactTree.mockResolvedValue(tree);
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue(tree);
 
     const response = await GET(
       request(`${ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM}=${ASSIGNEE_ID}`),
@@ -87,13 +81,13 @@ describe("GET /artifacts/assigned-tree", () => {
 
     expect(response.status).toBe(200);
     expect(body.data).toEqual(tree);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledTimes(1);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledTimes(
+      1
+    );
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       mocks.user.id,
-      // ISS-10471: no facet occurrence narrows nothing, and the service is told
-      // so explicitly rather than being handed a default set.
       {
         dateWindow: undefined,
         favoritesOnly: undefined,
@@ -106,8 +100,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
   });
 
-  it("enables shared rank ordering only for viewers in the rollout", async () => {
-    mocks.manualOrderingEnabled = true;
+  it("serves the shared rank ordering", async () => {
     mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
@@ -133,11 +126,10 @@ describe("GET /artifacts/assigned-tree", () => {
         tagIds: undefined,
       }
     );
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("scopes to the authenticated caller's organization, never a caller-supplied one", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -149,10 +141,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // The unsupported `organizationId` param is rejected outright rather than
-    // accepted and quietly dropped.
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects an unsupported filter param instead of silently ignoring it", async () => {
@@ -164,14 +154,14 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects a missing assigneeId", async () => {
     const response = await GET(request(""), routeContext());
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects a non-uuid assigneeId", async () => {
@@ -181,11 +171,96 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
+  });
+
+  it("passes a type occurrence through as the persisted subtype filter", async () => {
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
+      nodes: [],
+      externalParents: [],
+    });
+
+    const response = await GET(
+      request(
+        `${ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM}=${ASSIGNEE_ID}&type=${ArtifactSubtype.Prd}`
+      ),
+      routeContext()
+    );
+
+    expect(response.status).toBe(200);
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTree.mock.calls[0][3].subtypes
+    ).toEqual([ArtifactSubtype.Prd]);
+  });
+
+  it("accepts /documents' spellings `types` and `tagIds` and merges them with the tree's own (ISS-12756)", async () => {
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
+      nodes: [],
+      externalParents: [],
+    });
+
+    const response = await GET(
+      request(
+        `${ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM}=${ASSIGNEE_ID}&type=${ArtifactSubtype.Prd}&types=${ArtifactSubtype.Doc}&tagId=${TAG_ID}&tagIds=${OTHER_TAG_ID}`
+      ),
+      routeContext()
+    );
+
+    expect(response.status).toBe(200);
+    const filters =
+      mocks.getManuallyOrderedAssignedArtifactTree.mock.calls[0][3];
+    expect(filters.subtypes).toEqual([
+      ArtifactSubtype.Prd,
+      ArtifactSubtype.Doc,
+    ]);
+    expect(filters.tagIds).toEqual([TAG_ID, OTHER_TAG_ID]);
+  });
+
+  it("normalizes the ISSUE alias to the subtype a row can actually hold", async () => {
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
+      nodes: [],
+      externalParents: [],
+    });
+
+    const response = await GET(
+      request(
+        `${ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM}=${ASSIGNEE_ID}&type=${ArtifactSubtypeAlias.Issue}`
+      ),
+      routeContext()
+    );
+
+    expect(response.status).toBe(200);
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTree.mock.calls[0][3].subtypes
+    ).toEqual([ArtifactSubtype.Feature]);
+  });
+
+  it("rejects a type outside the accepted vocabulary", async () => {
+    const response = await GET(
+      request(
+        `${ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM}=${ASSIGNEE_ID}&type=NOVEL`
+      ),
+      routeContext()
+    );
+
+    expect(response.status).toBe(400);
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
+  });
+
+  it("rejects a blank type occurrence instead of reading it as no filter", async () => {
+    const response = await GET(
+      request(
+        `${ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM}=${ASSIGNEE_ID}&type=`
+      ),
+      routeContext()
+    );
+
+    expect(response.status).toBe(400);
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("passes one status occurrence as a single-element filter", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -198,7 +273,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -231,14 +306,12 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // Rejected WHOLE rather than truncated (ISS-9073): a silently trimmed list
-    // answers a narrower question than the caller asked and says nothing.
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("dedupes a repeated value before the cap is applied", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -254,12 +327,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // ISS-7271: the cap bounds DISTINCT values, so one value repeated past it
-    // parses rather than 400ing. This is also why the status and priority caps
-    // are unreachable — both vocabularies are closed and smaller than their cap,
-    // so no request can present more distinct members than the cap allows.
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       expect.anything(),
       expect.anything(),
@@ -268,7 +337,7 @@ describe("GET /artifacts/assigned-tree", () => {
   });
 
   it("keeps EVERY occurrence of a repeated status", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -281,10 +350,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    // The defect this shape exists to prevent: a reader that keeps one value per
-    // key answers `?status=TODO&status=IN_PROGRESS` with IN_PROGRESS alone and
-    // never says TODO was dropped.
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -301,7 +367,7 @@ describe("GET /artifacts/assigned-tree", () => {
   });
 
   it("accepts a document-vocabulary status, which no artifact type restricts", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -313,11 +379,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // An off-vocabulary row (a FEATURE carrying OBSOLETE) exists in production,
-    // so refusing the combination would make exactly those rows unreachable
-    // through the filter that exists to find them.
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -342,7 +405,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects a blank status occurrence instead of reading it as no filter", async () => {
@@ -353,10 +416,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // Widening to the whole population behind a parameter the caller believes
-    // narrowed it is the same lie a page-scoped filter tells.
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects one bad element among otherwise valid occurrences", async () => {
@@ -368,11 +429,11 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("passes the unset priority token through to the service", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -384,10 +445,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // "No priority" is a value the facet selects, so the token has to survive
-    // the boundary rather than being read as an absent filter (ISS-9665).
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -404,7 +463,7 @@ describe("GET /artifacts/assigned-tree", () => {
   });
 
   it("keeps every occurrence of a repeated priority", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -417,7 +476,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -434,7 +493,7 @@ describe("GET /artifacts/assigned-tree", () => {
   });
 
   it("carries both facets when both are requested", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -447,7 +506,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -472,7 +531,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects a blank priority occurrence instead of reading it as no filter", async () => {
@@ -484,11 +543,11 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("passes repeated tagId occurrences through as a list", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -501,7 +560,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -526,7 +585,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects a blank tagId occurrence instead of reading it as no filter", async () => {
@@ -538,11 +597,11 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("passes repeated projectId occurrences through as a list", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -555,7 +614,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -571,10 +630,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // The route takes ids, not user-facing slugs: accepting a slug it cannot
-    // resolve would narrow to nothing while the caller believed it had filtered.
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects a blank projectId occurrence instead of reading it as no filter", async () => {
@@ -586,11 +643,11 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("passes favoritesOnly=true through to the service", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -603,18 +660,16 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
-      // The viewer identity the favorites predicate scopes to comes from the
-      // authenticated caller, never from the query string.
       mocks.user.id,
       expect.objectContaining({ favoritesOnly: true })
     );
   });
 
   it("passes favoritesOnly=false through as false, not as omitted", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -627,7 +682,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -643,14 +698,12 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // Reject-don't-guess: coercing "1" to a falsy default would switch the chip
-    // off behind the caller's back.
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("passes hideCompletedItems=true through to the service", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -663,7 +716,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -672,7 +725,7 @@ describe("GET /artifacts/assigned-tree", () => {
   });
 
   it("passes hideCompletedItems=false through as false, not as omitted", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -685,7 +738,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -702,11 +755,11 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("passes a complete date window through as instants", async () => {
-    mocks.getAssignedArtifactTree.mockResolvedValue({
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue({
       nodes: [],
       externalParents: [],
     });
@@ -719,7 +772,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledWith(
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledWith(
       ASSIGNEE_ID,
       mocks.user.organizationId,
       expect.anything(),
@@ -741,11 +794,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // Honouring a lone `from` would answer a question the caller did not ask;
-    // dropping it would return the whole population behind a filter the UI
-    // still shows as active.
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects an inverted date window", async () => {
@@ -757,7 +807,7 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects a datetime with no timezone offset", async () => {
@@ -768,10 +818,8 @@ describe("GET /artifacts/assigned-tree", () => {
       routeContext()
     );
 
-    // A bare local timestamp names a different instant per reader, which defeats
-    // the reason the window is resolved before it reaches the wire.
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("rejects an unknown dateField", async () => {
@@ -783,11 +831,13 @@ describe("GET /artifacts/assigned-tree", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("returns a 500 envelope when the service throws", async () => {
-    mocks.getAssignedArtifactTree.mockRejectedValue(new Error("boom"));
+    mocks.getManuallyOrderedAssignedArtifactTree.mockRejectedValue(
+      new Error("boom")
+    );
 
     const response = await GET(
       request(`${ASSIGNED_ARTIFACT_TREE_ASSIGNEE_ID_PARAM}=${ASSIGNEE_ID}`),

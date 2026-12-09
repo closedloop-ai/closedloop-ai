@@ -1,21 +1,3 @@
-/**
- * ISS-12781 real-Postgres proof that activating a generation rewrites only the
- * invocation rows that changed, and that every reader still gets what the old
- * full replacement produced.
- *
- * Two users each own a session with the same external id. The DELTA session
- * receives generation 1 and then generation 2; the BASELINE session receives
- * only generation 2, which is exactly the row set a full replacement would have
- * left. The two must agree on every persisted column and on the session tree
- * read, while the delta session's unchanged row keeps its id.
- *
- * Self-skips when DATABASE_URL is unset. Run explicitly:
- *
- *   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app \
- *     pnpm --filter api exec vitest run \
- *     __tests__/integration/component-invocations-delta-activation-realdb.test.ts \
- *     --config vitest.config.integration.mts
- */
 import { randomUUID } from "node:crypto";
 import {
   AgentComponentInvocationKind,
@@ -25,7 +7,7 @@ import {
   AgentComponentInvocationSyncRejectReason,
   AgentComponentInvocationUsageMeasurement,
 } from "@repo/api/src/types/agent-component-invocation";
-import { withDb } from "@repo/database";
+import { Prisma, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -33,6 +15,7 @@ import {
   buildPart,
   EXTERNAL_SESSION_ID,
 } from "@/__tests__/support/agent-sessions/service/component-invocations.test-db";
+import { definitionContentDigest } from "@/app/agent-sessions/service/component-invocation-activation";
 import { mapInvocationCreate } from "@/app/agent-sessions/service/component-invocation-wire-row";
 import { agentComponentInvocationsService } from "@/app/agent-sessions/service/component-invocations";
 import { loadAgentSessionInvocationTree } from "@/app/agent-sessions/service/session-invocation-tree-read";
@@ -61,7 +44,34 @@ const CONFLICT = {
   targetId: randomUUID(),
   sessionId: randomUUID(),
 };
+const PRE_DIGEST = {
+  userId: randomUUID(),
+  targetId: randomUUID(),
+  sessionId: randomUUID(),
+};
+const SHIFTED = {
+  userId: randomUUID(),
+  targetId: randomUUID(),
+  sessionId: randomUUID(),
+};
+const SHIFTED_BASELINE = {
+  userId: randomUUID(),
+  targetId: randomUUID(),
+  sessionId: randomUUID(),
+};
 type Owner = typeof DELTA;
+const OWNERS = [
+  DELTA,
+  BASELINE,
+  LEGACY,
+  CONFLICT,
+  PRE_DIGEST,
+  SHIFTED,
+  SHIFTED_BASELINE,
+];
+
+const SHA256_OF_ABC =
+  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
 const GENERATION_1_AT = "2026-07-22T12:00:00.000Z";
 const GENERATION_2_AT = "2026-07-22T12:05:00.000Z";
@@ -69,6 +79,7 @@ const GENERATION_2_AT = "2026-07-22T12:05:00.000Z";
 const unchanged = buildItem({
   externalInvocationId: "invocation-a",
   sequence: 0,
+  definitionContent: "# Code review\n\nReview the diff. Ünïcode 日本 🚀",
   invokedAt: "2026-07-22T11:59:00.123Z",
   anchor: { kind: "event", eventId: "event-a" },
   model: "claude-opus",
@@ -82,6 +93,7 @@ const changedBefore = buildItem({
   externalInvocationId: "invocation-b",
   sequence: 1,
   rawName: "before",
+  definitionContent: "# Deploy\n\nShip it.",
 });
 const changedAfter = { ...changedBefore, rawName: "after" };
 const removed = buildItem({
@@ -100,7 +112,6 @@ const added = buildItem({
 const generation1Items = [unchanged, changedBefore, removed];
 const generation2Items = [unchanged, changedAfter, added];
 
-/** Generation 1 puts the surviving row in its LAST part, which generation 2 drops. */
 const generation1Parts = [[changedBefore], [removed], [unchanged]].map(
   (items, partIndex) =>
     buildPart({
@@ -141,7 +152,6 @@ async function ingestAll(
   return last;
 }
 
-/** Every persisted column except the surrogate keys and write timestamps. */
 function activeRows(sessionId: string) {
   return withDb(async (db) => {
     const rows = await db.agentComponentInvocation.findMany({
@@ -216,6 +226,7 @@ async function seedOwner(
   });
   await db.sessionDetail.create({
     data: {
+      organizationId: ORG_ID,
       artifactId: owner.sessionId,
       computeTargetId: owner.targetId,
       externalSessionId: EXTERNAL_SESSION_ID,
@@ -242,7 +253,7 @@ describe.skipIf(!hasDatabase)(
           },
           select: { id: true },
         });
-        for (const owner of [DELTA, BASELINE, LEGACY, CONFLICT]) {
+        for (const owner of OWNERS) {
           await seedOwner(db, owner);
         }
       });
@@ -252,9 +263,7 @@ describe.skipIf(!hasDatabase)(
       await withDb(async (db) => {
         await db.sessionDetail.deleteMany({
           where: {
-            computeTargetId: {
-              in: [DELTA, BASELINE, LEGACY, CONFLICT].map((o) => o.targetId),
-            },
+            computeTargetId: { in: OWNERS.map((o) => o.targetId) },
           },
         });
         await db.artifact.deleteMany({ where: { organizationId: ORG_ID } });
@@ -278,9 +287,7 @@ describe.skipIf(!hasDatabase)(
       expect(await ingestAll(BASELINE, generation2Parts)).toEqual(activated);
 
       const idsAfter = await rowIds(DELTA.sessionId);
-      // The unchanged invocation was neither deleted nor re-inserted.
       expect(idsAfter.get("invocation-a")).toBe(idsBefore.get("invocation-a"));
-      // The changed one was rewritten, the removed one deleted, the new one added.
       expect(idsAfter.get("invocation-b")).not.toBe(
         idsBefore.get("invocation-b")
       );
@@ -416,5 +423,184 @@ describe.skipIf(!hasDatabase)(
       );
       expect(staged).toEqual([{ partIndex: 0 }]);
     });
+
+    it("compares a row written before the digest trigger by its content", async () => {
+      const activated = {
+        ok: true,
+        value: { state: AgentComponentInvocationSyncAckState.Activated },
+      };
+      expect(await ingestAll(PRE_DIGEST, generation1Parts)).toEqual(activated);
+      await withDb.tx(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.$executeRaw`
+          UPDATE agent_component_invocations SET definition_content_digest = NULL
+          WHERE generation_id IN (
+            SELECT id FROM agent_component_invocation_generations
+            WHERE agent_session_id = ${PRE_DIGEST.sessionId}::uuid
+          )`;
+      });
+      const idsBefore = await rowIds(PRE_DIGEST.sessionId);
+
+      expect(await ingestAll(PRE_DIGEST, generation2Parts)).toEqual(activated);
+
+      const idsAfter = await rowIds(PRE_DIGEST.sessionId);
+      expect(idsAfter.get("invocation-a")).toBe(idsBefore.get("invocation-a"));
+      expect(idsAfter.get("invocation-b")).not.toBe(
+        idsBefore.get("invocation-b")
+      );
+      const withoutDigest = (rows: Awaited<ReturnType<typeof activeRows>>) =>
+        rows.map(({ definitionContentDigest: _digest, ...row }) => row);
+      expect(withoutDigest(await activeRows(PRE_DIGEST.sessionId))).toEqual(
+        withoutDigest(await activeRows(BASELINE.sessionId))
+      );
+    });
+
+    it("derives the digest in the trigger whenever a write names the content", async () => {
+      const rows = await withDb((db) =>
+        db.agentComponentInvocation.findMany({
+          where: { generation: { agentSessionId: DELTA.sessionId } },
+          select: {
+            generationId: true,
+            partId: true,
+            definitionContent: true,
+            definitionContentDigest: true,
+          },
+        })
+      );
+      expect(rows.map((row) => row.definitionContent === null).sort()).toEqual([
+        false,
+        false,
+        true,
+      ]);
+      expect(rows.map((row) => hex(row.definitionContentDigest))).toEqual(
+        rows.map((row) => hex(definitionContentDigest(row.definitionContent)))
+      );
+
+      const [row] = rows;
+      if (!row) {
+        throw new Error("The DELTA session holds no invocation row");
+      }
+      const probe = await withDb((db) =>
+        db.agentComponentInvocation.create({
+          data: mapInvocationCreate(
+            row.generationId,
+            row.partId,
+            buildItem({
+              externalInvocationId: "digest-probe",
+              sequence: 9,
+              definitionContent: "abc",
+            })
+          ),
+          select: { id: true, definitionContentDigest: true },
+        })
+      );
+      expect(hex(probe.definitionContentDigest)).toBe(SHA256_OF_ABC);
+      const where = Prisma.sql`WHERE id = ${probe.id}::uuid`;
+      const storedDigest = async () =>
+        hex(
+          (
+            await withDb((db) =>
+              db.agentComponentInvocation.findUniqueOrThrow({
+                where: { id: probe.id },
+                select: { definitionContentDigest: true },
+              })
+            )
+          ).definitionContentDigest
+        );
+
+      await withDb(
+        (db) =>
+          db.$executeRaw`UPDATE agent_component_invocations SET definition_content = NULL ${where}`
+      );
+      expect(await storedDigest()).toBe("");
+      await withDb(
+        (db) =>
+          db.$executeRaw`UPDATE agent_component_invocations SET definition_content_digest = decode('ff', 'hex') ${where}`
+      );
+      expect(await storedDigest()).toBe("");
+      await withDb.tx(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.$executeRaw`UPDATE agent_component_invocations SET definition_content_digest = decode('ff', 'hex') ${where}`;
+      });
+      await withDb(
+        (db) =>
+          db.$executeRaw`UPDATE agent_component_invocations SET attribution_status = attribution_status ${where}`
+      );
+      expect(await storedDigest()).toBe("ff");
+    });
+
+    it("moves the rows a shifted generation renumbered without re-inserting them", async () => {
+      const activated = {
+        ok: true,
+        value: { state: AgentComponentInvocationSyncAckState.Activated },
+      };
+      const partOf = (
+        items: AgentComponentInvocationSyncItem[],
+        sourceUpdatedAt: string
+      ) => buildPart({ allItems: items, sourceUpdatedAt });
+      expect(
+        await ingest(SHIFTED, partOf(beforeShift, GENERATION_1_AT))
+      ).toEqual(activated);
+      const idsBefore = await rowIds(SHIFTED.sessionId);
+
+      expect(
+        await ingest(SHIFTED, partOf(afterShift, GENERATION_2_AT))
+      ).toEqual(activated);
+      expect(
+        await ingest(SHIFTED_BASELINE, partOf(afterShift, GENERATION_2_AT))
+      ).toEqual(activated);
+
+      const idsAfter = await rowIds(SHIFTED.sessionId);
+      for (const item of beforeShift) {
+        expect(idsAfter.get(item.externalInvocationId)).toBe(
+          idsBefore.get(item.externalInvocationId)
+        );
+      }
+      const baselineRows = await activeRows(SHIFTED_BASELINE.sessionId);
+      expect(
+        baselineRows.map(({ externalInvocationId, sequence }) => ({
+          externalInvocationId,
+          sequence,
+        }))
+      ).toEqual(
+        afterShift
+          .map(({ externalInvocationId, sequence }) => ({
+            externalInvocationId,
+            sequence,
+          }))
+          .sort((left, right) =>
+            left.externalInvocationId.localeCompare(right.externalInvocationId)
+          )
+      );
+      expect(await activeRows(SHIFTED.sessionId)).toEqual(baselineRows);
+      const baselineTree = await sessionTree(SHIFTED_BASELINE.sessionId);
+      expect(baselineTree).toHaveLength(afterShift.length);
+      expect(await sessionTree(SHIFTED.sessionId)).toEqual(baselineTree);
+    });
   }
 );
+
+function hex(digest: Uint8Array | null): string | null {
+  return digest === null ? null : Buffer.from(digest).toString("hex");
+}
+
+const beforeShift = ["first", "second", "third"].map((id, sequence) =>
+  buildItem({
+    externalInvocationId: `shift-${id}`,
+    sequence,
+    definitionContent: `# ${id}\n\nBody.`,
+  })
+);
+const landedEarly = buildItem({
+  externalInvocationId: "shift-landed",
+  kind: AgentComponentInvocationKind.Tool,
+  componentKey: "Read",
+  sequence: 1,
+});
+const afterShift = [
+  beforeShift[0] as AgentComponentInvocationSyncItem,
+  landedEarly,
+  ...beforeShift
+    .slice(1)
+    .map((item) => ({ ...item, sequence: item.sequence + 1 })),
+];

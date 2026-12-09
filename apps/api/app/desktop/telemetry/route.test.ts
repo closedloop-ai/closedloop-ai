@@ -81,8 +81,6 @@ describe("POST /desktop/telemetry", () => {
     expect(mocks.receive).not.toHaveBeenCalled();
   });
 
-  // ISS-8734: `ComputeTarget.id` is `@db.Uuid`; a malformed id used to reach
-  // the ownership lookup as a P2023 and come back as a 500.
   it("rejects a malformed computeTargetId as a 400 before invoking the service", async () => {
     const response = await POST(
       new NextRequest(
@@ -183,7 +181,6 @@ describe("POST /desktop/telemetry", () => {
     });
   });
 
-  // FEA-3425: the desktop client aborts at 10s; the function must outlive it.
   it("declares an explicit function duration ceiling above the client timeout", () => {
     expect(maxDuration).toBe(15);
   });

@@ -1,9 +1,3 @@
-/**
- * ISS-9479 — the desktop `listQuery` compiler at the Sessions IPC request
- * boundary. Driven through `coerceSharedAgentSessionsListRequest`, the
- * coercion every Sessions read channel runs, so each case is the request main
- * actually hands the read.
- */
 import {
   SESSION_UNKNOWN_COST_BUCKET_ID,
   SessionChangePresenceId,
@@ -70,9 +64,6 @@ const BLANK_DROPPING_FIELDS = [
 ];
 
 describe("renderer listQuery round trip (ISS-12938)", () => {
-  // The Sessions grid builds its IPC read with buildSessionListQueryIpcRequest
-  // (local-agent-sessions-data-source.ts); main compiles it back. Every filter,
-  // the sort and the search must survive, or the list stops filtering.
   it("hands main every filter, the sort and the search the renderer chose", () => {
     const legacy = {
       readInitiator: ReadInitiator.User,
@@ -97,16 +88,12 @@ describe("renderer listQuery round trip (ISS-12938)", () => {
 
     expect(sent).not.toBeNull();
     expect(sent).toMatchObject({ search: "Failed Session" });
-    // Pinned first: a request that failed to parse would coerce to {} on both
-    // sides and make the equality below vacuous.
     expect(readQuery(legacy)).toMatchObject({
       search: "Failed Session",
       statuses: [SESSION_STATUS.ACTIVE],
       userIds: [OWNER_A],
       sortBy: SessionListField.LastActivity,
     });
-    // Main lowers the sort to `sorts`, which the read resolves exactly as the
-    // legacy `sortBy`/`sortDir` pair, so the comparison is of what is read.
     expect(readQuery(sent)).toEqual(readQuery(legacy));
   });
 });
@@ -194,7 +181,6 @@ describe("compileSessionListQueryRequest (ISS-9479)", () => {
       projectId: "project-1",
       countOnly: true,
       ids: ["session-1"],
-      // Undefined is absent: a renderer spreading its filters sends these.
       statuses: undefined,
       sortBy: undefined,
     });
@@ -246,19 +232,20 @@ describe("compileSessionListQueryRequest (ISS-9479)", () => {
       "a sort the local read cannot order by",
       requestOf(
         [],
-        [{ field: SessionListField.Autonomy, direction: ListSortDirection.Asc }]
+        [{ field: SessionListField.Assignee, direction: ListSortDirection.Asc }]
       ),
       refused(ListQueryRefusal.UnsupportedField, {
-        field: SessionListField.Autonomy,
+        field: SessionListField.Assignee,
       }),
     ],
     [
-      "a second sort rule",
+      "a third sort rule",
       requestOf(
         [],
         [
           LAST_ACTIVITY_DESC,
           { field: SessionListField.Started, direction: ListSortDirection.Asc },
+          { field: SessionListField.Repo, direction: ListSortDirection.Asc },
         ]
       ),
       refused(ListQueryRefusal.TooManySortRules),
@@ -389,7 +376,6 @@ function anyOf(field: string, values: string[]): ListFilterClause {
   return { field, operator: ListFilterOperator.IsAnyOf, values };
 }
 
-/** Untyped, as the IPC payload is: the table sends shapes the type refuses. */
 function expressionOf(
   filters: unknown[],
   sorts: ListSortRule[] = []
@@ -423,7 +409,6 @@ function refusalOf(compile: () => unknown): ListQueryRefused | null {
   }
 }
 
-/** What the local read runs for one renderer request, after IPC coercion. */
 function readQuery(request: unknown) {
   return sanitizeQuery(
     coerceSharedAgentSessionsListRequest(request),

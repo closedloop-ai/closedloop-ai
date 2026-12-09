@@ -7,35 +7,25 @@ import {
   AvatarStatus,
   avatarInitial,
 } from "./avatar";
-import type { ComponentProps } from "react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
+import type { ComponentProps, ReactNode } from "react";
 
 type PersonAvatarBaseProps = Omit<
   ComponentProps<typeof Avatar>,
   "aria-hidden" | "aria-label" | "children" | "name" | "role"
 > & {
-  /** The full identity used for the default initials fallback. */
   name: string;
-  /** Image source; an absent or failed image leaves the fallback visible. */
   avatarUrl?: string | null;
-  /** A consumer's own initials; the avatar draws their first letter (one initial on every avatar, Nerys 2026-10-22). */
   initials?: string;
-  /**
-   * Caller-owned shape and placement. Size it with `size` (2xs-2xl, the Figma
-   * sizes), which also sets the letter's type; a size class here is the
-   * legacy route and yields to `size`.
-   */
+  fallback?: ReactNode;
   className?: string;
-  /** Shows the online status dot, bottom right. */
   online?: boolean;
-  /** Caller-owned image crop or fit treatment. */
   imageClassName?: string;
-  /** Caller-owned fallback type size and shape; colours are the shared avatar pair. */
   fallbackClassName?: string;
-  /** The image alt text for callers with an existing image announcement contract. */
   imageAlt?: string;
+  nameTooltip?: boolean;
 };
 
-/** The avatar either names itself or leaves naming to an adjacent element. */
 export type PersonAvatarProps = PersonAvatarBaseProps &
   (
     | { ariaLabel: string; decorative?: false; role?: "img" }
@@ -43,39 +33,50 @@ export type PersonAvatarProps = PersonAvatarBaseProps &
     | { ariaLabel?: never; decorative?: false; role?: never }
   );
 
-/** Shared photo-first person avatar with initials on absent or failed images. */
 export function PersonAvatar({
   name,
   avatarUrl,
   initials,
+  fallback,
   className,
   imageClassName,
   fallbackClassName,
   imageAlt = "",
   online = false,
+  nameTooltip = true,
   ariaLabel,
   role,
   decorative,
   ...avatarProps
 }: Readonly<PersonAvatarProps>) {
-  return (
+  const avatar = (
     <Avatar
       className={className}
+      data-slot="avatar"
       {...avatarProps}
       {...avatarAccessibilityProps(decorative, ariaLabel, role)}
     >
-      {/* ISS-8972: an absent source must not unmount the image; Radix tracks the
-          transition back to initials when the source changes. */}
       <AvatarImage
         alt={imageAlt}
         className={imageClassName}
         src={avatarUrl ?? undefined}
       />
       <AvatarFallback className={fallbackClassName}>
-        {avatarInitial(initials ?? name)}
+        {fallback ?? avatarInitial(initials ?? name)}
       </AvatarFallback>
       {online ? <AvatarStatus /> : null}
     </Avatar>
+  );
+
+  if (!nameTooltip || name.trim() === "") {
+    return avatar;
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{avatar}</TooltipTrigger>
+      <TooltipContent>{name}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -94,9 +95,68 @@ function avatarAccessibilityProps(
 }
 
 
-/**
- * The type size table and Branches person cells use. Colours are the shared
- * avatar pair on every person avatar (Nerys, 2026-10-22), so this no longer
- * carries any.
- */
 export const PERSON_AVATAR_PRIMARY_FALLBACK_CLASS_NAME = "text-[10px]";
+
+export function personNameList(
+  people: readonly Readonly<{ name: string }>[]
+): string {
+  return people.map((person) => person.name).join(", ");
+}
+
+export const PersonOverflowChipAccessibility = {
+  Named: "named",
+  Decorative: "decorative",
+  Unlabelled: "unlabelled",
+} as const;
+export type PersonOverflowChipAccessibility =
+  (typeof PersonOverflowChipAccessibility)[keyof typeof PersonOverflowChipAccessibility];
+
+export function PersonOverflowChip({
+  accessibility,
+  className,
+  people,
+}: Readonly<{
+  accessibility: PersonOverflowChipAccessibility;
+  className?: string;
+  people: readonly Readonly<{ name: string }>[];
+}>) {
+  if (people.length === 0) {
+    return null;
+  }
+  const names = personNameList(people);
+  return (
+    <Tooltip delayDuration={PERSON_OVERFLOW_TOOLTIP_DELAY_MS}>
+      <TooltipTrigger asChild>
+        <span
+          className={className}
+          {...overflowChipAccessibilityProps(accessibility, names)}
+        >
+          +{people.length}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent align="center" side="bottom">
+        {names}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+const PERSON_OVERFLOW_TOOLTIP_DELAY_MS = 150;
+
+function overflowChipAccessibilityProps(
+  accessibility: PersonOverflowChipAccessibility,
+  names: string
+) {
+  switch (accessibility) {
+    case PersonOverflowChipAccessibility.Named:
+      return { "aria-label": names, role: "img" as const };
+    case PersonOverflowChipAccessibility.Decorative:
+      return { "aria-hidden": true as const };
+    case PersonOverflowChipAccessibility.Unlabelled:
+      return {};
+    default: {
+      const unhandled: never = accessibility;
+      return unhandled;
+    }
+  }
+}

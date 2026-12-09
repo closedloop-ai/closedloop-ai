@@ -1,13 +1,16 @@
+import { AGENT_OPS_COMPLETE_SURFACE_FEATURE_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
+import { AGENTS_REMEMBERED_VIEW } from "@repo/app/agents/lib/agents-remembered-view";
 import { KIND_META } from "@repo/app/agents/lib/component-meta";
+import { LIST_TOOLBAR_SEARCH_LABEL } from "@repo/app/shared/components/list-toolbar-copy";
 import {
-  AGENT_OPS_COMPLETE_SURFACE_FEATURE_FLAG_KEY,
   AGENTS_NAV_FEATURE_FLAG_KEY,
   AGENTS_SURFACE_HONESTY_FEATURE_FLAG_KEY,
 } from "@repo/app/shared/lib/feature-flags";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import AgentsPage from "@/app/(authenticated)/[orgSlug]/agents/page";
 import {
   agentComponentsFixture,
@@ -15,32 +18,22 @@ import {
   agentsListRoute,
 } from "./fixtures/agents-fixtures";
 import { LivePage } from "./live-page";
+import { LIVE_ORG_SLUG, withLiveRoute } from "./live-route";
 
-// ISS-11361 Target sidebar, entry 11 of 62: Agents List (Artifact list).
-// The live route's own page (`apps/app/.../agents/page.tsx`: the route gate,
-// Header and `AgentsListHost`) in the app frame. The route is gated on
-// `agentsNav` and the host mounts `AgentsListSurfaceV2` behind
-// `agent-ops-complete-surface` (100% rollout, 2026-09-24); both are on here, as
-// in the live app. Each story is one state the page reaches from its reads.
-
-const LIVE_FLAGS = [
-  AGENTS_NAV_FEATURE_FLAG_KEY,
-  AGENT_OPS_COMPLETE_SURFACE_FEATURE_FLAG_KEY,
-];
+const LIVE_FLAGS = [AGENTS_NAV_FEATURE_FLAG_KEY];
 
 function withRoutes(overrides: FixtureRoute[]): FixtureRoute[] {
   return [...overrides, ...agentsApiRoutes];
 }
 
-/** A term no fixture name contains, so the search narrows to nothing. */
 const NO_MATCH_TERM = "zzz-nothing-matches";
 
-/** The Agents sidebar item; its accessible name also carries the count badge. */
 const AGENTS_NAV_LINK = /^Agents/;
 
 const meta = {
   title: "Surfaces/Labs/Agents/Agents List",
   tags: ["preview"],
+  decorators: [withLiveRoute],
   render: () => (
     <LivePage activePath="/agents">
       <AgentsPage />
@@ -50,6 +43,7 @@ const meta = {
     layout: "fullscreen",
     controls: { disable: true },
     appCore: { apiRoutes: agentsApiRoutes, enabledFlags: LIVE_FLAGS },
+    liveRoute: { path: `/${LIVE_ORG_SLUG}${AGENTS_REMEMBERED_VIEW.route}` },
   },
 } satisfies Meta;
 
@@ -72,7 +66,6 @@ export const Default: Story = {
   },
 };
 
-/** The inventory read is still in flight. */
 export const Loading: Story = {
   parameters: {
     appCore: {
@@ -88,7 +81,6 @@ export const Loading: Story = {
   },
 };
 
-/** A workspace with no agent components recorded yet. */
 export const Empty: Story = {
   parameters: {
     appCore: {
@@ -98,15 +90,20 @@ export const Empty: Story = {
   },
 };
 
-/** A search that matches nothing. */
 export const NoMatches: Story = {
   play: async ({ canvasElement }) => {
     const main = within(await within(canvasElement).findByRole("main"));
-    await userEvent.type(await main.findByRole("searchbox"), NO_MATCH_TERM);
+    const rowName = agentComponentsFixture[0]?.name ?? "";
+    await expect(await main.findAllByText(rowName)).not.toHaveLength(0);
+    const search = await main.findByRole("textbox", {
+      name: LIST_TOOLBAR_SEARCH_LABEL,
+    });
+    await userEvent.type(search, NO_MATCH_TERM);
+    await expect(search).toHaveValue(NO_MATCH_TERM);
+    await waitFor(() => expect(main.queryAllByText(rowName)).toHaveLength(0));
   },
 };
 
-/** The inventory read failed. */
 export const ErrorState: Story = {
   name: "Error",
   parameters: {
@@ -124,7 +121,6 @@ export const ErrorState: Story = {
   },
 };
 
-/** The Plugins tab of a workspace with no plugins installed. */
 export const PluginsInventoryEmpty: Story = {
   parameters: {
     appCore: {
@@ -146,7 +142,6 @@ export const PluginsInventoryEmpty: Story = {
   },
 };
 
-/** `agents-surface-honesty` on: the KPI strip pinned above the scroll plane. */
 export const MetricsPinned: Story = {
   parameters: {
     appCore: {
@@ -156,12 +151,6 @@ export const MetricsPinned: Story = {
   },
 };
 
-/**
- * `MetricsPinned` at phone width (ISS-9282): the strip is one rank that scrolls
- * sideways in its own band, so the rows below keep the column. It used to pair
- * the cards two-up, and two ranks of cards pinned above the rows took the
- * height the rows needed.
- */
 export const MetricsPinnedNarrow: Story = {
   ...MetricsPinned,
   globals: { viewport: { value: "390-844" } },

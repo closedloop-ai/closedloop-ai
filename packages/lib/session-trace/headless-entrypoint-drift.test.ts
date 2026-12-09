@@ -13,8 +13,6 @@ describe("ISS-7260: unrecognized entrypoints are reported, not silently defaulte
   });
 
   it("stays silent for a decided value and for a headless one", () => {
-    // The positive sibling above is what makes this negative meaningful: the
-    // reporter can fire, so silence here is a decision rather than a dead call.
     const reporter = createUnrecognizedEntrypointReporter();
     expect(reporter.note("cli")).toBeUndefined();
     expect(reporter.note("codex_sdk_ts")).toBeUndefined();
@@ -23,8 +21,6 @@ describe("ISS-7260: unrecognized entrypoints are reported, not silently defaulte
   });
 
   it("stays silent for an absent entrypoint", () => {
-    // An unstated entrypoint is a parser/harness gap, not harness drift, and
-    // every legacy row has one — reporting it would drown the real signal.
     const reporter = createUnrecognizedEntrypointReporter();
     expect(reporter.note(null)).toBeUndefined();
     expect(reporter.note(undefined)).toBeUndefined();
@@ -36,7 +32,6 @@ describe("ISS-7260: unrecognized entrypoints are reported, not silently defaulte
     expect(reporter.note("Amp-CLI")).toBeDefined();
     expect(reporter.note("amp-cli")).toBeUndefined();
     expect(reporter.note("AMP-CLI")).toBeUndefined();
-    // A different unrecognized value is still reported after the first.
     expect(reporter.note("goose")).toBeDefined();
   });
 
@@ -46,11 +41,8 @@ describe("ISS-7260: unrecognized entrypoints are reported, not silently defaulte
     expect(reporter.note("two")).toBeDefined();
     const overflow = reporter.note("three");
     expect(overflow).toContain("past the 2-value cap");
-    // Past the cap the reporter is silent — including for the value that
-    // triggered the overflow line, which must not be reported twice.
     expect(reporter.note("three")).toBeUndefined();
     expect(reporter.note("four")).toBeUndefined();
-    // A value already reported before the cap still does not repeat.
     expect(reporter.note("one")).toBeUndefined();
   });
 
@@ -69,11 +61,6 @@ describe("ISS-7260: unrecognized entrypoints are reported, not silently defaulte
     expect((line ?? "").length).toBeLessThan(400);
   });
 
-  // whitlockk review: `entrypoint` is harness-controlled and this line lands in the
-  // PERSISTENT desktop main.log, so a malformed transcript stamping a credential
-  // into the field would durably write it to disk. Escaping and capping do not
-  // remove a secret, so these pin the canonical redactor being applied — and the
-  // no-match sibling pins that a clean value emits NO marker.
   const GITHUB_TOKEN_BODY = "1A2b3C4d5E6f7G8h9I0j1K2l3M4n5O6p";
 
   it("redacts a GitHub token shaped entrypoint instead of logging it", () => {
@@ -93,10 +80,6 @@ describe("ISS-7260: unrecognized entrypoints are reported, not silently defaulte
   });
 
   it("redacts BEFORE lowercasing, so an uppercase-cased family still matches", () => {
-    // `AKIA…` is matched at its documented uppercase casing, as are `AIza…`,
-    // `SG.…` and the `eyJ` JWT prefix. Lowercasing the value before redacting it
-    // — the obvious way to write this, since the dedupe key is lowercased —
-    // silently defeats every one of them, so the ordering gets its own case.
     const reporter = createUnrecognizedEntrypointReporter();
     const line = reporter.note("AKIAIOSFODNN7EXAMPLE");
     expect(line).toBeDefined();
@@ -106,10 +89,6 @@ describe("ISS-7260: unrecognized entrypoints are reported, not silently defaulte
   });
 
   it("emits NO redaction marker for a value carrying no secret", () => {
-    // The repo contract on redaction helpers: a marker means sensitive content
-    // actually matched. Without this, a redactor that replaced everything would
-    // pass all three cases above while destroying the drift report's only
-    // payload — the value that drifted.
     const reporter = createUnrecognizedEntrypointReporter();
     const line = reporter.note("iss7260-clean-harness");
     expect(line).toBeDefined();

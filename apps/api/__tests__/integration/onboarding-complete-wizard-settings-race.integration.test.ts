@@ -1,32 +1,3 @@
-/**
- * ISS-7092 — `onboardingService.completeWizard` must not clobber a concurrent
- * write to a DIFFERENT `Organization.settings` key.
- *
- * The defect was an unguarded read-modify-write of the whole `settings` JSON
- * blob: read it, merge the wizard state in JS, write the whole object back.
- * Anything committed by another writer between that read and that write was
- * silently lost — no error, no conflict, nothing in a log.
- *
- * A SEQUENTIAL test proves nothing here: two writes one after the other pass
- * under the broken implementation too. The FIRST TWO cases therefore INTERLEAVE
- * the two writers deterministically, with no sleeps — a statement-level
- * advisory-lock barrier parks the production UPDATE, the competing key is
- * committed inside that window, and only then is the production UPDATE let
- * through. That ordering is exactly the one the old code lost data on, and it
- * is reproduced on every run rather than raced for. Those two are the
- * concurrency proof; measured, they are the cases that go red against the
- * unguarded read-modify-write.
- *
- * The remaining four cases are deliberately sequential and are NOT concurrency
- * evidence — they pin the semantics the atomic rewrite has to preserve: the
- * sub-key `||` merge, the `jsonb_typeof` tolerance for a malformed blob, the
- * cross-tenant scoping of the `WHERE` (ISS-7122, the only case here that seeds
- * a SECOND organization), and the zero-rows-affected guard. Each dies under a
- * mutation of its own target; none of them would catch the race.
- *
- * The competing writer is `frustration-setting-service`'s atomic `jsonb_set`
- * shape, so a lost key can only be attributed to `completeWizard`'s own write.
- */
 import type { OnboardingStatus } from "@repo/api/src/types/onboarding";
 import { SESSION_FRUSTRATION_SETTING_KEY } from "@repo/api/src/types/settings";
 import { withDb } from "@repo/database";
@@ -44,23 +15,9 @@ const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const NOT_PERSISTED_PATTERN = /not persisted/;
 
-/** A settings key no service under test writes, so only a clobber can change it. */
 const SIBLING_SETTING_KEY = "siblingSetting";
 const SIBLING_SETTING_VALUE = "kept";
 
-/**
- * ISS-7122: the settings blob of an organization the wizard is NOT run against.
- *
- * Written as a standalone literal on purpose — it imports nothing from the
- * service under test, so removing or renaming a key there cannot quietly
- * reshape what this fixture claims to guard. It deliberately carries an
- * `onboarding` object of its own, with values no run of `completeWizard` would
- * ever produce, so a write that reaches this row corrupts something observable
- * rather than landing on an absent key. That `onboarding` value is a well-formed
- * object on purpose, which does mean this row only ever exercises the
- * preserve-and-merge arm of the statement's `jsonb_typeof` guard — the malformed
- * arm is pinned by its own (single-org) case below.
- */
 const SIBLING_ORG_SETTINGS = {
   onboarding: {
     wizardCompletedAt: "2026-03-04T05:06:07.890Z",
@@ -101,10 +58,6 @@ describeIfDb("completeWizard settings write (ISS-7092)", () => {
     await tracker.cleanup();
   });
 
-  /**
-   * Park `completeWizard`'s organization UPDATE, commit `write` inside that
-   * window, then let the UPDATE through. Resolves with the persisted settings.
-   */
   async function interleave(
     organizationId: string,
     userId: string,
@@ -116,19 +69,11 @@ describeIfDb("completeWizard settings write (ISS-7092)", () => {
     barrier = active;
 
     const wizard = onboardingService.completeWizard(organizationId, userId);
-    // Under the OLD read-modify-write this returns only after the settings read
-    // has already happened, since that read precedes the UPDATE being parked —
-    // which is precisely the window the competing write has to land in.
     await active.waitUntilBlocked();
     await write(active);
     await active.release();
     const status = await wizard;
 
-    // Both the raw column AND the public read path, on purpose. Asserting only
-    // the JSON would miss a patched shape that `onboardingStateSchema` rejects:
-    // `getOnboardingState` swallows a parse failure into the all-null default,
-    // so a bad round-trip would surface as `wizardCompleted: false` here and
-    // nowhere else.
     return { settings: await readSettings(organizationId), status };
   }
 
@@ -167,11 +112,9 @@ describeIfDb("completeWizard settings write (ISS-7092)", () => {
         )
     );
 
-    // BOTH survive. The old blob write dropped the frustration opt-in entirely.
     expect(settings[SESSION_FRUSTRATION_SETTING_KEY]).toBe(true);
     expect(settings.onboarding?.wizardCompletedBy).toBe(userId);
     expect(settings.onboarding?.wizardCompletedAt).toEqual(expect.any(String));
-    // The surviving blob still deserializes into a completed wizard.
     expect(status.wizardCompleted).toBe(true);
   });
 
@@ -196,8 +139,6 @@ describeIfDb("completeWizard settings write (ISS-7092)", () => {
         )
     );
 
-    // The pre-existing key rides through the atomic patch untouched, and the
-    // concurrently-written one is not clobbered either.
     expect(settings[SIBLING_SETTING_KEY]).toBe(SIBLING_SETTING_VALUE);
     expect(settings[SESSION_FRUSTRATION_SETTING_KEY]).toBe(true);
     expect(settings.onboarding?.wizardCompletedBy).toBe(userId);
@@ -229,7 +170,6 @@ describeIfDb("completeWizard settings write (ISS-7092)", () => {
       wizardCompletedBy: userId,
       createdTeamId: "team-7092",
       createdProjectId: "project-7092",
-      // Legacy sub-key this call never sets — merged, not replaced.
       checklistDismissedAt: legacyDismissedAt,
     });
   });
@@ -273,23 +213,9 @@ describeIfDb("completeWizard settings write (ISS-7092)", () => {
 
     await onboardingService.completeWizard(organizationId, userId);
 
-    // Not the contract — an anti-vacuity guard. Without it a `completeWizard`
-    // that wrote nothing at all would leave the sibling untouched and pass.
     const mutated = await readSettings(organizationId);
     expect(mutated.onboarding?.wizardCompletedBy).toBe(userId);
 
-    // THE assertion. Org scoping observed as data, not as SQL text: every other
-    // case in this file instantiates exactly one organization, so a `WHERE`
-    // widened to match every row — whether it REPLACES the equality
-    // (`WHERE "id" IS NOT NULL`) or ADDS to it (`… ::uuid OR TRUE`, which keeps
-    // the org id bound and is the shape a substring check on the predicate lets
-    // through) — produces an identical result in all of them and the whole
-    // suite stays green. A second row has to exist for the widening to have
-    // anything to corrupt.
-    //
-    // Compared whole rather than key by key: a widening merges the wizard patch
-    // into this row's `onboarding` object, and a per-key check would have to
-    // guess in advance which sub-key the corruption lands on.
     expect(await readSettings(otherOrganizationId)).toEqual(
       SIBLING_ORG_SETTINGS
     );

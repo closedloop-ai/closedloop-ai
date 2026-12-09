@@ -8,8 +8,6 @@ type ShellProps = ComponentProps<typeof GenericArtifactDetailShell>;
 export const shellArtifact = genericArtifacts[0]!;
 export const otherShellArtifact = genericArtifacts[1]!;
 
-// The fourth tab is Activity (ISS-10789; renamed from Trace/Revisions by
-// ISS-10843 v11 and ISS-10790).
 export const ACTIVITY_PANEL = "Activity panel";
 
 export const lightPanels = {
@@ -18,7 +16,6 @@ export const lightPanels = {
   activity: <p>{ACTIVITY_PANEL}</p>,
 };
 
-/** Owns `commentsOpen` the way a host surface does, with a button to reopen the rail. */
 export function ShellHarness({
   initialOpen = false,
   onCommentsOpenChange,
@@ -53,11 +50,8 @@ export function commentsRail() {
 }
 
 export function commentsLayoutMode() {
-  return (
-    screen
-      // `hidden`: an open narrow-layout Sheet makes the page behind it inert.
-      .getByRole("tablist", { hidden: true, name: "Artifact detail sections" })
-      .closest("[data-comments-layout]")
-      ?.getAttribute("data-comments-layout")
-  );
+  return screen
+    .getByRole("tablist", { hidden: true, name: "Artifact detail sections" })
+    .closest("[data-comments-layout]")
+    ?.getAttribute("data-comments-layout");
 }

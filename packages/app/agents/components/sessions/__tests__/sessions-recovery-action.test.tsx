@@ -1,18 +1,7 @@
-/**
- * @file sessions-recovery-action.test.tsx
- * @description ISS-4534 (whitlockk) regression coverage for the shared Sessions
- * error-recovery affordance. A PLAIN primary click clears the host's filters (the
- * honest "reload") and navigates to the clean list root; a MODIFIED / non-primary
- * click (Cmd/Ctrl/Shift/Alt or middle-button — the browser opening the href in a
- * new tab/window) must NOT run the clear side effect, so the scope in the current
- * tab is preserved.
- */
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// Stub the surface-agnostic navigation Link as a plain anchor so it mounts
-// without a NavigationProvider ancestor while preserving click semantics.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({
     href,
@@ -54,8 +43,6 @@ describe("SessionsRecoveryAction (ISS-4534)", () => {
     expect(onClearFilters).toHaveBeenCalledTimes(1);
   });
 
-  // whitlockk: a Cmd/Ctrl-click opens the clean URL in a NEW tab — it must not also
-  // wipe the filters in the tab the user meant to keep.
   it.each([
     ["metaKey", { metaKey: true }],
     ["ctrlKey", { ctrlKey: true }],

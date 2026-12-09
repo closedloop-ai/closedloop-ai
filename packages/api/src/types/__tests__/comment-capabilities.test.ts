@@ -9,18 +9,14 @@ import {
   type ItemPermissions,
 } from "../comment-capabilities";
 
-// ISS-11212 requirement 9 and PLN-2120's parity table, column order:
-// native_session, native_branch, github_branch, native_document. Session
-// Resolve/Reopen moved from None to Any by ISS-12516.
-const { Any, Author, Mirrored, None, Own, Participant, Staff } =
-  CapabilityGrant;
+const { Any, Author, Mirrored, None, Own, Staff } = CapabilityGrant;
 const PARITY: Record<CommentCapability, readonly CapabilityGrant[]> = {
   [CommentCapability.CreateThread]: [Any, Any, None, Any],
   [CommentCapability.Reply]: [Any, Any, None, Any],
   [CommentCapability.Edit]: [Own, Own, None, Own],
   [CommentCapability.Delete]: [Own, Own, None, Own],
-  [CommentCapability.Resolve]: [Any, None, Mirrored, Participant],
-  [CommentCapability.Reopen]: [Any, None, Mirrored, Author],
+  [CommentCapability.Resolve]: [Any, None, Mirrored, Any],
+  [CommentCapability.Reopen]: [Any, None, Mirrored, Any],
   [CommentCapability.React]: [None, None, None, Any],
   [CommentCapability.Attach]: [None, None, None, Any],
   [CommentCapability.Mention]: [Any, Any, None, Any],

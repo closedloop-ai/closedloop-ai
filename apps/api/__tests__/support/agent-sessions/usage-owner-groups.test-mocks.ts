@@ -1,58 +1,46 @@
 import { type Mock, vi } from "vitest";
 import { z } from "zod";
 
-/** One Owner's sums, as `readUsageGroupsByAssignee` reads them. */
 export type UsageOwnerGroupFixture = {
   userId: string;
   _count: { _all: number };
   _sum: Record<string, number | null>;
 };
 
-const perAssigneeWhereSchema = z.object({
-  where: z.object({
-    AND: z.tuple([
-      z.unknown(),
-      z.object({
-        artifact: z.object({ is: z.object({ assigneeId: z.string() }) }),
-      }),
-    ]),
-  }),
-});
+const OWNER_SUMS_GROUP_BY = "GROUP BY a.assignee_id";
 
-/**
- * ISS-12251: mocks for the usage summary's Owner breakdown, which lists the
- * population's assignees with `artifact.groupBy` and then reads each one's sums
- * with a `sessionDetail.aggregate` scoped to that assignee. `aggregate`
- * answers those per-assignee calls from `groups`, and hands every other call
- * (the headline totals, a prior period) to `otherCalls`.
- */
+const sqlTextSchema = z.object({ strings: z.array(z.string()) });
+
 export function usageOwnerGroupMocks(
-  otherCalls: (args: unknown) => unknown,
-  groups: readonly UsageOwnerGroupFixture[]
-): {
-  artifactGroupBy: Mock;
-  aggregate: Mock<(args: unknown) => Promise<unknown>>;
-} {
-  const byAssignee = new Map(groups.map((group) => [group.userId, group]));
+  groups: readonly UsageOwnerGroupFixture[],
+  others: { queryRaw?: (sql: unknown) => unknown } = {}
+): { queryRaw: Mock<(sql: unknown) => Promise<unknown>> } {
   return {
-    artifactGroupBy: vi
-      .fn()
-      .mockResolvedValue(groups.map((group) => ({ assigneeId: group.userId }))),
-    aggregate: vi.fn((args: unknown) => {
-      const assigneeId = perAssigneeAggregateOwner(args);
-      const group =
-        assigneeId === undefined ? undefined : byAssignee.get(assigneeId);
-      return group
-        ? Promise.resolve({ _count: group._count, _sum: group._sum })
-        : Promise.resolve(otherCalls(args));
-    }),
+    queryRaw: vi.fn((sql: unknown) =>
+      Promise.resolve(
+        isOwnerSumsQuery(sql)
+          ? groups.map(toOwnerSumsRow)
+          : (others.queryRaw?.(sql) ?? [])
+      )
+    ),
   };
 }
 
-/** The assignee a per-Owner `sessionDetail.aggregate` call is scoped to, if it is one. */
-export function perAssigneeAggregateOwner(args: unknown): string | undefined {
-  const parsed = perAssigneeWhereSchema.safeParse(args);
-  return parsed.success
-    ? parsed.data.where.AND[1].artifact.is.assigneeId
-    : undefined;
+export function isOwnerSumsQuery(sql: unknown): boolean {
+  const parsed = sqlTextSchema.safeParse(sql);
+  return (
+    parsed.success && parsed.data.strings.join("").includes(OWNER_SUMS_GROUP_BY)
+  );
+}
+
+function toOwnerSumsRow(group: UsageOwnerGroupFixture) {
+  return {
+    assigneeId: group.userId,
+    sessionCount: group._count._all,
+    inputTokens: group._sum.inputTokens ?? null,
+    outputTokens: group._sum.outputTokens ?? null,
+    cacheReadTokens: group._sum.cacheReadTokens ?? null,
+    cacheWriteTokens: group._sum.cacheWriteTokens ?? null,
+    estimatedCost: group._sum.estimatedCost ?? null,
+  };
 }

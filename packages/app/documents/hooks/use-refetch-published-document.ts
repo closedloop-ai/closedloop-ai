@@ -1,28 +1,22 @@
 "use client";
 
+import type { ArtifactActivityFeedResult } from "@repo/api/src/types/artifact-activity-feed";
 import type { DocumentDetail } from "@repo/api/src/types/document";
+import { useApiClient } from "@repo/app/shared/api/use-api-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
+import {
+  artifactActivityFeedPath,
+  refreshArtifactActivityFeed,
+} from "./use-artifact-activity-feed";
 import { invalidateDocumentDetailCaches, useDocument } from "./use-documents";
 
-/**
- * Refetches the document after another client published a version, and hands
- * the result to `onRemoteVersionPublished`. Shared by the Liveblocks room
- * event and the `version.published` realtime signal.
- *
- * Refetching goes through `useDocument(..., { enabled: false }).refetch()`
- * rather than a hand-rolled `fetchQuery`: it reuses the canonical queryFn
- * defined in `use-documents.ts` and `refetch()` always hits the network,
- * sidestepping the global `staleTime: 60s` that would otherwise hand back
- * stale pre-publish content.
- */
 export function useRefetchPublishedDocument(
   documentId: string,
   onRemoteVersionPublished: (updated: DocumentDetail) => void
 ): () => Promise<void> {
   const queryClient = useQueryClient();
-  // Passive observer: enabled:false means this hook never triggers the
-  // initial fetch (the parent page's useDocument already does that).
+  const apiClient = useApiClient();
   const { refetch: refetchDocument } = useDocument(documentId, undefined, {
     enabled: false,
   });
@@ -33,6 +27,17 @@ export function useRefetchPublishedDocument(
       return;
     }
     invalidateDocumentDetailCaches(queryClient, documentId, result.data.slug);
+    refreshArtifactActivityFeed(queryClient, documentId, () =>
+      apiClient.get<ArtifactActivityFeedResult>(
+        artifactActivityFeedPath(documentId, null)
+      )
+    ).catch(() => undefined);
     onRemoteVersionPublished(result.data);
-  }, [documentId, onRemoteVersionPublished, queryClient, refetchDocument]);
+  }, [
+    apiClient,
+    documentId,
+    onRemoteVersionPublished,
+    queryClient,
+    refetchDocument,
+  ]);
 }

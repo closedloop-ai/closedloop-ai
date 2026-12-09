@@ -10,7 +10,7 @@ import {
   type SessionRow,
   SessionStatus,
   sessionRows,
-} from "../../../../../agents/components/sessions/web-master-legacy-preview/mock"; // Cross-slice: preview shell hosts the Sessions preview (ISS-12938).
+} from "../../../../../agents/components/sessions/web-master-legacy-preview/mock";
 import { agentArtifacts } from "./agent-artifact-model";
 import { prototypeArtifacts } from "./prototype-artifact-specialization";
 import type { SpecializedArtifactKind } from "./specialized-artifact-kinds";
@@ -109,15 +109,6 @@ function buildExpandedArtifacts(
     return base;
   }
   const updates = [4, 8, 13, 21, 52, 88];
-  // Index 3 is kind-specific. The issues board keys its leading lane on Triage
-  // and counts Active toward the active-work metric, so an issue row here must
-  // not join "In progress" just because it lost its former status; documents
-  // have no Triage lane and keep Active.
-  //
-  // Index 4 is kind-specific for the same reason at the other end of the board:
-  // documents land `Completed` in their "Published" lane, while the issues
-  // board's end lane is "Done", keyed on `Approved`. A shared `Completed` put
-  // every sixth issue in a lane that board does not declare.
   const statuses = [
     ArtifactStatus.InReview,
     ArtifactStatus.Approved,
@@ -190,8 +181,6 @@ function sessionToArtifact(row: SessionRow): GenericArtifact {
   };
 }
 
-// Exhaustive over the three-value session lifecycle so a future member fails
-// typecheck here instead of yielding `undefined` at the call site.
 const SESSION_ARTIFACT_STATUS: Record<SessionStatus, ArtifactStatus> = {
   [SessionStatus.Active]: ArtifactStatus.Active,
   [SessionStatus.Inactive]: ArtifactStatus.Completed,

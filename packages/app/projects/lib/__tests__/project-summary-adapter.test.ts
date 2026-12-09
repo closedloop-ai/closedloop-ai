@@ -1,17 +1,13 @@
 import { Priority } from "@repo/api/src/types/common";
-import type { ProjectWithDetails } from "@repo/api/src/types/project";
+import {
+  ProjectStatus,
+  type ProjectWithDetails,
+} from "@repo/api/src/types/project";
 import { describe, expect, it } from "vitest";
 import {
   PROJECT_COMPLETION_POPULATION_LABEL,
   toProjectSummaryRow,
 } from "../project-summary-adapter";
-
-/**
- * ISS-10476: the one mapping between the product's project record and the
- * portable row the promoted surface renders. Its whole job is not to publish a
- * measured-looking number the record does not support — `completionPercentage` is
- * always a number on the wire, including for a project with nothing to count.
- */
 
 const UPDATED_AT = new Date("2026-09-01T12:00:00.000Z");
 const NOW = new Date("2026-09-03T12:00:00.000Z");
@@ -49,6 +45,14 @@ describe("toProjectSummaryRow", () => {
 
     expect(row.completionPercentage).toBeNull();
     expect(row.childTaskCount).toBe(0);
+  });
+
+  it("carries the project's status onto the row (ISS-13814)", () => {
+    for (const status of Object.values(ProjectStatus)) {
+      expect(
+        toProjectSummaryRow(project({ status }), { now: NOW }).status
+      ).toBe(status);
+    }
   });
 
   it("drops a priority the artifact vocabulary does not contain", () => {

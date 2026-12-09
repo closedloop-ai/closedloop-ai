@@ -29,7 +29,6 @@ type PullRequestArtifactRefFacts = Partial<
   Pick<SyncedPullRequestArtifactRef, "title" | "closedAt" | "baseRef">
 >;
 
-/** Return a non-empty string within its wire bound. */
 export function boundedWireString(
   value: string | null,
   max: number
@@ -39,7 +38,6 @@ export function boundedWireString(
     : undefined;
 }
 
-/** Build bounded optional PR facts without letting one bad row reject a batch. */
 export function buildPullRequestArtifactRefFacts(
   link: SqliteArtifactLinkRow,
   lifecycle: SqlitePullRequestLifecycleRow | undefined
@@ -53,9 +51,6 @@ export function buildPullRequestArtifactRefFacts(
   if (closedAt !== undefined) {
     facts.closedAt = closedAt;
   }
-  // ISS-8175. Bounded to the wire's own `.max(300)` so an oversized local value
-  // is OMITTED here rather than failing the batch parse for every session in the
-  // tick — the same discipline the other bounded facts above follow.
   const baseRef = boundedWireString(link.base_ref, 300);
   if (baseRef !== undefined) {
     facts.baseRef = baseRef;
@@ -67,7 +62,6 @@ function validTimestamp(value: string | null): string | undefined {
   return validIso(value) ?? undefined;
 }
 
-/** Build the canonical bounded session-to-PR association from one local link. */
 export function buildSyncedSessionPrRef(
   link: SqliteArtifactLinkRow
 ): SyncedSessionPrRef | null {

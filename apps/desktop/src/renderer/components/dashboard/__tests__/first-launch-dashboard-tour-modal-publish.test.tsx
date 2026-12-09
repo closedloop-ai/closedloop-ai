@@ -1,20 +1,3 @@
-// ISS-10570 (review, thread 4047849542): the host -> store -> dashboard chain,
-// end to end, with nothing between them stubbed.
-//
-// The sibling suite (first-launch-dashboard-tour-behind-modal.test.tsx) drives
-// the store by hand and stands a bare `Dialog` in for the takeover, so it pins
-// what the ARM does with an answer it is handed and says nothing about how that
-// answer arrives. The arrival is its own defect: `blockingModalOpen` reaches the
-// arm as a RENDER-TIME snapshot of a store in another component tree, so a
-// commit in which the host's `open` flips to `true` alongside anything that
-// re-renders the dashboard leaves the arm holding the previous `false`. On the
-// `Done` standing that path writes `dashboardOnboardedStorageKey`
-// SYNCHRONOUSLY — no delay to be superseded, no cleanup to cancel it — and the
-// store update that follows cannot take it back.
-//
-// So this file mounts the REAL `GuidedOnboardingDialogHost` reporting through
-// the REAL module store into the REAL dashboard, and drives both orders.
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { InsightsScope, InsightsSection } from "@repo/api/src/types/insights";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
@@ -84,11 +67,6 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
     signOut: vi.fn(),
   }),
 }));
-// Behind `useDesktopAppRunning`, which the host calls unconditionally so hook
-// order cannot vary. Its read reaches `useApiClient` -> `useAuthSnapshot`, which
-// throws without an `<AuthAdapterProvider>`; production mounts one at the
-// renderer root (`DesktopAppCoreProvider` -> `DesktopAuthProvider`), this suite
-// mounts the host bare. Same stub the `packages/app` host suites take.
 vi.mock("@repo/app/compute/hooks/use-compute-targets", () => ({
   useComputeTargets: () => ({ data: undefined }),
 }));
@@ -162,9 +140,6 @@ vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", async () => {
   );
   return guidedOnboardingStubModule();
 });
-// The host's own collaborators. Not the subject: what is under test is the one
-// `open` the dialog is given reaching the arm, so everything the dialog needs to
-// decide that is real and everything it needs to RENDER is stubbed thin.
 vi.mock("@repo/app/onboarding/hooks/use-onboarding-invite-team", () => ({
   useOnboardingInviteTeam: () => ({
     invite: vi.fn(),
@@ -230,10 +205,6 @@ function allInsightsLoaded() {
         charts: {
           modelBreakdown: [],
           autonomyTrend: { series: [], points: [] },
-          agentPipeline: {
-            nodes: [{ id: "researcher", label: "researcher", value: 4 }],
-            edges: [],
-          },
         },
       },
     })
@@ -291,11 +262,6 @@ function createInsightsSource(): InsightsDataSource {
 
 describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-10570)", () => {
   let rerenderPage: (runActive: boolean) => void;
-  /**
-   * Whether the host is rendered before the dashboard, as `Sidebar.tsx` does.
-   * A knob rather than a constant because that order is exactly what a PASSIVE
-   * publish depended on — see the ordering case below.
-   */
   let hostFirst: boolean;
 
   beforeEach(() => {
@@ -306,8 +272,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     setBlockingOnboardingModalOpen(false);
     authState.status = DesktopAuthStatus.SignedOut;
     resetGuidedOnboardingStub();
-    // Reduced motion, so `tick` starts at 100 and the reveal scan is not part of
-    // what this file is timing.
     vi.stubGlobal(
       "matchMedia",
       vi.fn().mockReturnValue({
@@ -336,12 +300,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     Reflect.deleteProperty(document, "visibilityState");
   });
 
-  /**
-   * The production shape: the real host first (it is rendered before the shell
-   * in `Sidebar.tsx`), the real dashboard second, and the real module store
-   * between them. `run` supplies the snapshot so `open` is decided by the phase
-   * rather than by a server read this suite does not stand up.
-   */
   function page(runActive: boolean) {
     const host = (
       <GuidedOnboardingDialogHost
@@ -379,7 +337,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     return result;
   }
 
-  /** Feed consecutive no-growth session polls so the backfill settles. */
   function driveToSettled(runActive: boolean) {
     for (let dataUpdatedAt = 2; dataUpdatedAt <= 4; dataUpdatedAt++) {
       hooks.useAgentSessions.mockReturnValue(sessionsResult(dataUpdatedAt));
@@ -389,24 +346,9 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     }
   }
 
-  /**
-   * The commit that first makes the page armable IS the commit the host's
-   * takeover opens in — what a snapshot landing alongside an insights
-   * resolution looks like. The host's report is correct and the store ends up
-   * correct; what the arm holds is the value its own render read, one commit
-   * stale.
-   *
-   * `Done` is the standing that cannot survive it: it writes the permanent
-   * latch synchronously, with no delay for a later store update to supersede.
-   */
   function driveWarmButUnarmed(): string | null {
     localStorage.setItem(dashboardTourSeenStorageKey, "1");
 
-    // Insights held unresolved through the warm-up, so `analyticsLoaded` keeps
-    // the arm shut while the backfill settles. Without this the page arms during
-    // the polls below — correctly, the modal really is down there — and the
-    // commit under test never gets to be the first armable one. Returned rather
-    // than asserted here so the precondition is pinned inside each case.
     allInsightsPending();
     hooks.useAgentSessions.mockReturnValue({
       ...sessionsResult(1),
@@ -416,7 +358,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     return localStorage.getItem(dashboardOnboardedStorageKey);
   }
 
-  /** Resolve insights and open the takeover in ONE commit. */
   function openTakeoverOnTheArmingCommit() {
     hooks.useAgentSessions.mockReturnValue(sessionsResult(2));
     allInsightsLoaded();
@@ -425,10 +366,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     });
   }
 
-  // THE RACE, on the shipped tree order. Caught by the live store read every
-  // irreversible write takes: the host's passive publish happens to run before
-  // the dashboard's arm here, so the store is already right by the time the arm
-  // asks it.
   it("does not spend the permanent latch when the host's takeover opens in the same commit that makes the page armable", () => {
     expect(driveWarmButUnarmed()).toBeNull();
 
@@ -437,13 +374,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     expect(localStorage.getItem(dashboardOnboardedStorageKey)).toBeNull();
   });
 
-  // THE SAME RACE with the two siblings swapped — the order `Sidebar.tsx` does
-  // not use today, and the one the publish must not silently depend on. Passive
-  // effects flush in tree order, so a passive publish reaches the store AFTER
-  // the arm here and the live read above is asking a store nobody has written
-  // yet. A layout-timed publish runs before every passive effect in the commit
-  // whichever way round they are rendered, which is what this case pins and the
-  // case above cannot.
   it("does not spend the permanent latch on that same commit when the dashboard is rendered before the host", () => {
     hostFirst = false;
 
@@ -454,13 +384,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     expect(localStorage.getItem(dashboardOnboardedStorageKey)).toBeNull();
   });
 
-  // The publish, on the INITIAL mount: the host and the dashboard mount
-  // together, so the dashboard's first render reads the store before the host
-  // has reported anything into it. This one holds without either half of the
-  // fix — the dashboard is not armable on that first commit, and by the commit
-  // that is, the store has been told — and it is here because "the page does
-  // not arm behind the takeover" is the behaviour, not "the page did not arm on
-  // the commit we happened to look at".
   it("does not spend the permanent latch when host and dashboard mount together under an open takeover", () => {
     localStorage.setItem(dashboardTourSeenStorageKey, "1");
 
@@ -470,10 +393,6 @@ describe("FirstLaunchDashboard tour arming against the real takeover host (ISS-1
     expect(localStorage.getItem(dashboardOnboardedStorageKey)).toBeNull();
   });
 
-  // The counterfactual: with no run holding the modal up, the real host reports
-  // `false` through the real store and the arm commits exactly as it always did.
-  // Without this, both cases above would pass against an arm that had simply
-  // stopped writing the latch.
   it("spends the latch through the real host when no takeover is up", () => {
     localStorage.setItem(dashboardTourSeenStorageKey, "1");
 

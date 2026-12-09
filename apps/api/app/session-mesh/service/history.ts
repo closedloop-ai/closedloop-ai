@@ -18,7 +18,6 @@ export async function readDeliveryHistoryPage(input: {
         ...(input.cursor ? { id: { lt: input.cursor } } : {}),
       },
       include: { message: true },
-      // UUIDv7 is insertion ordered and immutable, unlike delivery disposition.
       orderBy: { id: "desc" },
       take: 201,
     })

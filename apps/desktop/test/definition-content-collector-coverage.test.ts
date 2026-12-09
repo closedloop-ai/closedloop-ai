@@ -1,13 +1,3 @@
-/**
- * @file definition-content-collector-coverage.test.ts
- * @description Branch coverage for `definition-content-collector.ts` that the
- * sibling suites do not reach: the focused-capture default roots and clock,
- * invocation grouping and window filtering, candidate-path dedup and the
- * skill-root-is-the-skill-dir shape, the name-mismatch and invalid-timestamp
- * refusals, trailing-separator scope roots, and the best-effort error paths
- * of `applyDiscoveredDefinitions`.
- */
-
 import {
   mkdirSync,
   mkdtempSync,
@@ -38,8 +28,6 @@ import { type OpenTestPrisma, openTestPrisma } from "./prisma-test-utils.js";
 const DEFINITION_MTIME = new Date("2026-07-22T10:00:00.000Z");
 const CAPTURED_AT = "2026-07-22T10:00:20.000Z";
 const LOG_SOURCE = "definition-content-collector";
-// Unlikely to collide with anything in the real `~/.agents/skills`, which the
-// default focused roots always include.
 const UNIQUE_SKILL = "iss10514-l7b-coverage-skill";
 const UNIQUE_COMMAND = "iss10514-l7b-coverage-command";
 
@@ -88,7 +76,6 @@ describe("deriveComponentScope with trailing-separator roots", () => {
         [root]
       )
     ).toBeNull();
-    // The same sibling-prefix boundary when the root has NO trailing separator.
     expect(
       deriveComponentScope(
         path.join(path.sep, "cfg", "opencode-other", "agents", "a.md"),
@@ -389,10 +376,6 @@ describe("captureInvocationDefinitionEvidence invocation handling", () => {
       "---\nname: review\n---\nBody\n"
     );
 
-    // pins current behavior; looks odd because the group's latest is chosen by
-    // STRING order of the raw timestamps, so an offset timestamp that is
-    // numerically later (11:00:10Z) sorts before 10:00:15Z. The per-member
-    // numeric window check is what keeps it out.
     const evidence = captureInvocationDefinitionEvidence(
       createNormalizedSession({
         sessionId: "offset",
@@ -458,7 +441,6 @@ describe("captureInvocationDefinitionEvidence invocation handling", () => {
       skills: [{ name: "review", timestamp: "2026-07-22T10:00:01.000Z" }],
     });
 
-    // Control: the symlinked skill dir as its own root contains the file.
     expect(
       captureInvocationDefinitionEvidence(session, {
         importMode: HarnessImportMode.LiveWatcher,
@@ -466,8 +448,6 @@ describe("captureInvocationDefinitionEvidence invocation handling", () => {
         now: fixedNow,
       })
     ).toHaveLength(1);
-    // The same candidate path is first derived from `skills`, whose real path
-    // does not contain the symlink target, so it is refused.
     expect(
       captureInvocationDefinitionEvidence(session, {
         importMode: HarnessImportMode.LiveWatcher,
@@ -584,7 +564,6 @@ describe("captureInvocationDefinitionEvidence invocation handling", () => {
     const skillsDir = path.join(root, "skills");
     const claudeDir = path.join(root, ".claude");
 
-    // Controls: each fixture is found through its own field.
     expect(
       captureInvocationDefinitionEvidence(session, {
         importMode: HarnessImportMode.LiveWatcher,
@@ -600,8 +579,6 @@ describe("captureInvocationDefinitionEvidence invocation handling", () => {
       }).map((row) => row.kind)
     ).toEqual([NormalizedDefinitionKind.Command]);
 
-    // Swapped: the skill's own root rides claudeRoots and the command's own
-    // root rides skillRoots, so a fallback to the other field would find it.
     expect(
       captureInvocationDefinitionEvidence(session, {
         importMode: HarnessImportMode.LiveWatcher,

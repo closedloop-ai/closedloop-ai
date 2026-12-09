@@ -9,12 +9,6 @@ import {
 } from "../docs-anchor-context";
 import { NavId } from "../route-table";
 
-// Mounts a screen through useDocsAnchor and records every resolved anchor it
-// saw, tagged with the render index. The render-count trail is the regression
-// signal: the FEA-3846 loop was caused by `publish` being recreated on every
-// anchorsByNav change, which re-triggered the useDocsAnchor effect's cleanup
-// (clear) + re-publish forever — an unbounded render count instead of a stable
-// resolved anchor.
 function Harness({
   navId,
   anchor,
@@ -49,12 +43,6 @@ describe("DocsAnchorProvider / useDocsAnchor", () => {
   });
 
   it("settles to a stable resolved anchor without an update loop", async () => {
-    // Regression: an unstable `publish` recreated on every anchorsByNav change
-    // invalidated the useDocsAnchor effect, whose cleanup cleared the anchor and
-    // re-published it — an endless re-render while the screen stayed mounted. A
-    // looping publish never reaches a fixpoint: the resolved value oscillates
-    // anchor→null→anchor and the render trail grows without bound. With the
-    // stable `publish` the effect commits once and the anchor stays put.
     const anchor: DocsAnchor = {
       page: "desktop-app/gateway",
       heading: "authentication",
@@ -72,23 +60,12 @@ describe("DocsAnchorProvider / useDocsAnchor", () => {
     await waitFor(() => {
       expect(seen.at(-1)).toEqual(anchor);
     });
-    // The publish effect adds at most one commit past mount; a looping publish
-    // would drive this far higher (and never stabilize on the anchor above).
     expect(seen.length).toBeLessThanOrEqual(3);
-    // And it never oscillated back to null after resolving (the loop's tell).
     const firstResolvedIndex = seen.findIndex((a) => a !== null);
     expect(firstResolvedIndex).toBeGreaterThanOrEqual(0);
     expect(seen.slice(firstResolvedIndex).every((a) => a !== null)).toBe(true);
   });
 });
-
-/**
- * ISS-5301: resolution and withdrawal, the half the FEA-3846 loop regression
- * above does not reach. Keep-alive is what makes these load-bearing — non-active
- * screens stay mounted and publishing, so the resolver must read ONLY the active
- * nav id's entry or a hidden screen's anchor lands on another screen's "Help on
- * this" button.
- */
 
 const BRANCHES_ANCHOR: DocsAnchor = { page: "surfaces/branches" };
 const SESSIONS_ANCHOR: DocsAnchor = {
@@ -111,8 +88,6 @@ describe("useResolvedDocsAnchor — static defaults", () => {
   });
 
   it("resolves nothing for a screen with no static anchor", () => {
-    // Branches has no dedicated docs page yet, so the affordance self-hides
-    // rather than pointing at a generic page.
     const { result } = renderHook(() => useResolvedDocsAnchor(NavId.Branches), {
       wrapper,
     });
@@ -151,7 +126,6 @@ describe("useDocsAnchor — overriding and withdrawing", () => {
   });
 
   it("publishes nothing for a null anchor, leaving the static default in force", () => {
-    // Passing null adds no runtime anchor; it does not SUPPRESS the default.
     const { result } = renderHook(
       () => {
         useDocsAnchor(NavId.Diagnostics, null);
@@ -166,8 +140,6 @@ describe("useDocsAnchor — overriding and withdrawing", () => {
   it("does not leak a hidden keep-alive screen's anchor onto the active screen", () => {
     const { result } = renderHook(
       () => {
-        // Sessions publishes first; Branches publishes LAST so a single-slot
-        // implementation would leave BRANCHES_ANCHOR as the winner.
         useDocsAnchor(NavId.Sessions, SESSIONS_ANCHOR);
         useDocsAnchor(NavId.Branches, BRANCHES_ANCHOR);
         return useResolvedDocsAnchor(NavId.Sessions);
@@ -179,9 +151,6 @@ describe("useDocsAnchor — overriding and withdrawing", () => {
   });
 
   it("clears its screen's entry on unmount", () => {
-    // Observed through a SIBLING consumer inside the SAME provider, which
-    // outlives the publisher. Mounting a fresh provider after unmount instead
-    // would start from empty state and stay green with the cleanup deleted.
     function Publisher() {
       useDocsAnchor(NavId.Branches, BRANCHES_ANCHOR);
       return null;
@@ -205,8 +174,6 @@ describe("useDocsAnchor — overriding and withdrawing", () => {
 
     rerender(<Tree publishing={false} />);
 
-    // The publisher unmounted; its cleanup withdrew the entry from the provider
-    // the consumer is still reading.
     expect(seen.at(-1)).toBeNull();
   });
 

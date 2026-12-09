@@ -1,8 +1,3 @@
-/**
- * ISS-7089 F4: the checklist card shows its completed state and is removed
- * only by the dismiss control — it must not delete itself the instant the last
- * row ticks, disappearing mid-session under the user.
- */
 import {
   ChecklistItemId,
   type OnboardingChecklistItem,
@@ -86,15 +81,6 @@ describe("useOnboardingChecklist visibility", () => {
   });
 });
 
-/**
- * ISS-7089 F5 / ISS-5490 FR-6: five rows, and six wherever the `google-drive`
- * flag is on (PRD-795 removed the Anthropic key row). The server emits all six
- * (pinned in the API's
- * checklist-derivation test); this filter is what decides the count the reader
- * sees, so both counts are pinned here. Built from every declared
- * `ChecklistItemId` so adding a row fails these numbers instead of quietly
- * changing what FR-6 promises.
- */
 describe("useOnboardingChecklist row count", () => {
   beforeEach(() => {
     mocks.googleDriveEnabled = false;

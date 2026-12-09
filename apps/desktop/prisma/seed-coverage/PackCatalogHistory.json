@@ -1,4 +1,4 @@
 {
-  "status": "seeded",
-  "stage": "desktop-profile"
+  "status": "skipped",
+  "reason": "The removed Packs catalog screen no longer reads this history; Agents reads agent_packs and skills."
 }

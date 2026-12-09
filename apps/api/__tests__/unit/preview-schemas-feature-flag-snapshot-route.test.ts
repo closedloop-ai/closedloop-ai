@@ -44,11 +44,6 @@ function snapshotRequest(
   ) as Parameters<typeof POST>[0];
 }
 
-/**
- * ISS-12048. The snapshot route is the seed route's sibling: GitHub OIDC with
- * its own caller, the same fail-closed host invariant, preview schemas only.
- * The write itself is a single upsert on the migrator connection, captured here.
- */
 describe("preview schema feature flag snapshot route", () => {
   beforeEach(() => {
     mockValidateGitHubOidcToken.mockResolvedValue(null);

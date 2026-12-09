@@ -5,19 +5,10 @@ import { openSnapshot } from "../../perf-import-desktop-snapshot-reads";
 import type { CorpusShift } from "../core/corpus-shift";
 import type { VibeSeedContext } from "../stage";
 
-/**
- * ISS-12017: the device every Desktop sync lane in the vibe seed reports from.
- *
- * It is the compute target the golden ingest attributed the sessions to, so a
- * lane that resolves a session by `(computeTargetId, externalSessionId)` (the
- * invocation, telemetry, and transcript lanes all do) finds the ingested row,
- * exactly as it would for the signed-in Desktop that uploaded those sessions.
- */
 export type DesktopSyncTarget = {
   readonly organizationId: string;
   readonly userId: string;
   readonly computeTargetId: string;
-  /** The local-trusted user signs in without Clerk. */
   readonly clerkUserId: null;
   readonly storePath: string;
   readonly shift: CorpusShift;
@@ -50,18 +41,10 @@ export async function resolveDesktopSyncTarget(
   };
 }
 
-/** A machine's sync target with the golden sessions the import put on it. */
 export type OwnedDesktopSyncTarget = DesktopSyncTarget & {
   readonly externalSessionIds: ReadonlySet<string>;
 };
 
-/**
- * ISS-12135: every machine the golden import put the store's sessions on (the
- * signed-in person's and each teammate's, never a machine holding only the
- * base seed's own sessions), for the lanes whose rows belong to a session:
- * a session's transcript, telemetry and invocations sync from the machine the
- * session ran on, as each person's own Desktop would send them.
- */
 export async function resolveDesktopSyncTargets(
   context: VibeSeedContext,
   stageName: string
@@ -101,7 +84,6 @@ export async function resolveDesktopSyncTargets(
   });
 }
 
-/** The Desktop store's session ids: the golden sessions, not the base seed's own. */
 function readStoreSessionIds(storePath: string): ReadonlySet<string> {
   const db = openSnapshot(storePath);
   try {

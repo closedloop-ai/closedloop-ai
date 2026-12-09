@@ -1,18 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-11149 row 2: on web the Dashboard tour never stacks with the blocking
- * modal, and begins only after the modal exits (PRD-689).
- *
- * Web has no arbiter between the two — it relies on the two answers being
- * disjoint over the whole phase set. The nearest existing case
- * (`dashboard-tour-completion.test.ts`, "does not ask from a phase the blocking
- * flow still owns") drives ONE phase through ONE predicate, so a phase newly
- * made tour-owed, or newly dropped out of the blocking set, changes nothing it
- * asserts. This drives BOTH production hooks off ONE snapshot, at EVERY phase,
- * which is the claim itself rather than a sample of it.
- */
-
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import {
   OnboardingRestoreOutcome,
@@ -65,8 +52,6 @@ describe("web blocking modal and Dashboard tour", () => {
   });
 
   it("opens the modal on the phases the blocking flow owns", () => {
-    // Positive control for the first case, which an always-false pair of hooks
-    // would satisfy. Every blocking phase must really open the modal.
     const opened = EVERY_PHASE.filter((phase) => readBothAt(phase).modalOpen);
 
     expect(opened).toEqual([
@@ -83,8 +68,6 @@ describe("web blocking modal and Dashboard tour", () => {
   });
 
   it("asks for the tour only once the modal has let go", () => {
-    // The other half of the control: the tour is really requested somewhere, and
-    // only from phases the first case proved the modal does not own.
     const requested = EVERY_PHASE.filter(
       (phase) => readBothAt(phase).tourRequested
     );
@@ -96,7 +79,6 @@ describe("web blocking modal and Dashboard tour", () => {
   });
 });
 
-/** Both production answers for one phase, from one snapshot. */
 function readBothAt(phase: OnboardingPhase): {
   modalOpen: boolean;
   tourRequested: boolean;
@@ -130,7 +112,6 @@ function readBothAt(phase: OnboardingPhase): {
   return answers;
 }
 
-/** A stored web run sitting at `phase`, with the tour not yet taken. */
 function webSnapshot(phase: OnboardingPhase): GuidedOnboardingSnapshot {
   return {
     attemptId: ATTEMPT_ID,

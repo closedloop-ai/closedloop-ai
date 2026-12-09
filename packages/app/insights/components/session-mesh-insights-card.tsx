@@ -1,7 +1,6 @@
 "use client";
 
 import type { SessionMeshInsights } from "@repo/api/src/types/session-mesh";
-// Reuse the existing session-data unavailable treatment across Insights shells.
 import { DegradedState } from "@repo/app/agents/components/shared/degraded-state";
 import {
   Card,
@@ -15,24 +14,6 @@ import { OverviewMetric } from "./overview/overview-metric";
 
 const UNKNOWN = "—";
 
-/**
- * Delivery, engagement and value are THREE facts and this card keeps them three
- * (ISS-11435).
- *
- * The card's own footer has always promised "Missing attribution is unknown,
- * never zero", and it honored that for the two savings estimates while rendering
- * `useful`, `conflictsResolved` and `acknowledged` through `String(...)` — so an
- * absent signal read as a confident `0`. In production that made the shipped card
- * say "4,061 delivered, nothing useful, 133 min of overhead" about a feature
- * whose value signal had no producer at all. Every count that depends on an
- * opt-in or version-dependent producer now renders `—` when nothing was recorded,
- * and every one of them states its denominator, because "0 useful" and "0 judged
- * of 4,061 delivered" are different sentences and only the second is true.
- *
- * No cost-per-value ratio is rendered, deliberately: overhead is emitted
- * automatically and every value rating is opt-in, so any such ratio is
- * structurally biased toward cost until the value side has a live producer.
- */
 export function SessionMeshInsightsCard({
   data,
   isError,
@@ -52,7 +33,6 @@ export function SessionMeshInsightsCard({
   }
   const { deliveries } = data;
   const judged = deliveries.judged;
-  /** A non-zero `judged` is the only evidence that any value producer fired. */
   const judgementObserved = (judged ?? 0) > 0;
   return (
     <Card>
@@ -180,14 +160,6 @@ export function SessionMeshInsightsCard({
   );
 }
 
-/**
- * A count whose producer is opt-in or version-dependent.
- *
- * `undefined` is a server that does not report this signal at all; `0` is a
- * signal with no recorded events. NEITHER is a measured zero-value outcome, so
- * both render as unknown and the denominator sentence carries what is actually
- * known.
- */
 function reportedCount(
   value: number | undefined,
   producerObserved?: boolean
@@ -195,27 +167,18 @@ function reportedCount(
   if (value === undefined) {
     return UNKNOWN;
   }
-  // A ZERO IS UNKNOWN ONLY WHILE ITS OWN PRODUCER IS SILENT. A non-zero `judged`
-  // proves the value producer fired, so `0 not useful of 10 judged` is a MEASURED
-  // outcome and rendering it as unknown would delete a computed value — this
-  // card's own defect, inverted. Nothing proves the engagement or
-  // conflict-resolved producers fired, so their zero stays unknown: a delivered
-  // count is not evidence about a different producer.
   if (value === 0 && !producerObserved) {
     return UNKNOWN;
   }
   return value.toLocaleString();
 }
 
-/** "0 judged of 4,061 delivered" — never a bare "0". */
 function countSentence(
   value: number | undefined,
   total: number | undefined,
   noun: string,
   totalNoun: string
 ): string {
-  // The denominator is never dropped. An absent total says so, because a bare
-  // "0 useful" is the exact sentence this card exists to stop rendering.
   const of =
     total === undefined
       ? ` of an unreported ${totalNoun} count`

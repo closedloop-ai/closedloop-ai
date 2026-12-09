@@ -13,19 +13,6 @@ import {
 } from "@closedloop-ai/design-system/lib/column-registry";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-9446. The registry is the DECLARATION layer above `GridTableV2Column`,
- * and its whole job is refusing declaration sets that would render a broken
- * table — a duplicate id that makes persisted view state ambiguous, an unnamed
- * header, a width floor below the one the resize handles clamp to, a grouping
- * capability on a continuous value.
- *
- * The kind and policy tables below are written as LITERALS on purpose. Deriving
- * the expectation from `ColumnFieldKind` or `COLUMN_KIND_POLICY` would make this
- * file agree with whatever the module currently says, so deleting a kind or
- * flipping a policy row could never fail it. The duplication is the test.
- */
-
 const EXPECTED_KINDS = [
   "text",
   "number",
@@ -53,17 +40,8 @@ const EXPECTED_POLICY: Record<
   custom: { groupable: true, defaultAlign: "start" },
 };
 
-/**
- * The shared resize floor, restated rather than imported. There is only ONE
- * such constant — the registry clamps against the same `MIN_COLUMN_WIDTH_PX`
- * the resize handles use — so this literal is not guarding against two values
- * drifting apart. What it buys is a tripwire: changing the shared floor has to
- * be a deliberate edit here too, rather than silently redefining what every
- * assertion below means.
- */
 const RESIZE_FLOOR_PX = 60;
 
-/** The message `createColumnRegistry` throws for a repeated column id. */
 const DUPLICATE_ID_MESSAGE = /name.*declared more than once/;
 
 function textColumn(
@@ -89,8 +67,6 @@ describe("column kind and policy vocabulary", () => {
   });
 
   it("carries a policy row for every kind, matching the contract", () => {
-    // Read through a string-keyed view so the expectations above can stay
-    // literals rather than being typed by the union under test.
     const policyByKind: Record<
       string,
       { groupable: boolean; defaultAlign: string }
@@ -151,8 +127,6 @@ describe("validateColumnDefinitions", () => {
     const twice = duplicatesIn([textColumn(), textColumn({ label: "Again" })]);
     expect(twice).toHaveLength(1);
     expect(twice[0].columnId).toBe("name");
-    // Three copies are two repeats, not one — the first declaration is the
-    // keeper and every later one is its own problem to fix.
     expect(
       duplicatesIn([textColumn(), textColumn(), textColumn()])
     ).toHaveLength(2);
@@ -162,8 +136,6 @@ describe("validateColumnDefinitions", () => {
     expect(codesFrom([textColumn({ id: " name" })])).toContain("blank-id");
     expect(codesFrom([textColumn({ id: "name " })])).toContain("blank-id");
     expect(codesFrom([textColumn({ id: "name" })])).toEqual([]);
-    // The defect the rule exists for: without it these two are distinct ids
-    // that no reader and no persisted `columnOrder` entry would tell apart.
     const issues = validateColumnDefinitions([
       textColumn(),
       textColumn({ id: " name" }),
@@ -266,8 +238,6 @@ describe("validateColumnDefinitions", () => {
   });
 
   it("refuses a magnitude past the safe integer range", () => {
-    // Finite AND an integer, so neither the finiteness gate nor
-    // `Number.isInteger` refuses it — only a safe-integer check does.
     const unsafe = Number.MAX_SAFE_INTEGER + 1;
     expect(Number.isFinite(unsafe) && Number.isInteger(unsafe)).toBe(true);
     for (const width of [
@@ -325,8 +295,6 @@ describe("validateColumnDefinitions", () => {
         "unsupported-capability",
       ].sort()
     );
-    // Every issue from one column names that column the same way, so a reader
-    // fixing a blank-id column is not sent looking for a second, unnamed one.
     expect([...new Set(issues.map((issue) => issue.columnId))]).toEqual(["#0"]);
   });
 
@@ -335,9 +303,6 @@ describe("validateColumnDefinitions", () => {
       textColumn({ id: "" }),
       textColumn({ id: "" }),
     ]);
-    // The second blank column is both blank and a repeat. Reporting the repeat
-    // under an empty columnId would send a reader hunting for a third, unnamed
-    // column and render the throw message as a bare ": ".
     expect([...new Set(issues.map((issue) => issue.columnId))].sort()).toEqual([
       "#0",
       "#1",
@@ -382,17 +347,12 @@ describe("createColumnRegistry", () => {
     const source = textColumn({ width: { min: 80, default: 120 } });
     const registry = createColumnRegistry([source]);
 
-    // Mutating the caller's own literal must not reach the registry: `byId` was
-    // keyed at construction, so a live alias would answer to "name" while
-    // toGridColumns() rendered "renamed".
     source.id = "renamed";
     source.label = "Renamed";
     expect(registry.get("name")?.label).toBe("Name");
     expect(registry.get("renamed")).toBeUndefined();
     expect(registry.toGridColumns()[0].id).toBe("name");
 
-    // And the copy it hands back refuses the write outright rather than
-    // silently forking the registry from itself.
     const held = registry.get("name");
     expect(() => {
       (held as ColumnDefinition).id = "renamed";
@@ -419,10 +379,6 @@ describe("createColumnRegistry", () => {
         movable: false,
       },
     ]);
-    // `align` is carried and RESOLVED (ISS-9313): this column declares none, so
-    // the adapter emits its kind's default rather than passing `undefined` on
-    // for the renderer to guess at. `width`, `priority`, `pinnable` and
-    // `movable` stay declaration-only — the render prop has nowhere to put them.
     expect(registry.toGridColumns()).toEqual([
       {
         id: "loc",
@@ -439,9 +395,6 @@ describe("createColumnRegistry", () => {
   });
 
   it("carries the accessible name of a blank-label column through the adapter", () => {
-    // The validator ACCEPTS this column because it declares an ariaLabel. If
-    // the adapter dropped that field the set would still validate clean while
-    // rendering the exact unnamed columnheader MissingAccessibleName refuses.
     const registry = createColumnRegistry([
       {
         id: "actions",
@@ -489,10 +442,6 @@ describe("resolveColumnDefaultWidth", () => {
 
   it("falls back to the shared floor, and never returns below it", () => {
     expect(resolveColumnDefaultWidth(textColumn())).toBe(RESIZE_FLOOR_PX);
-    // Below-floor bounds are a validation error, but this resolver is exported
-    // and takes a plain definition, so a caller can reach it without having run
-    // the validator first. This case pins the SHARED floor only; the column's
-    // own declared min and max are pinned by the next test.
     expect(
       resolveColumnDefaultWidth(textColumn({ width: { default: 10 } }))
     ).toBe(RESIZE_FLOOR_PX);
@@ -505,9 +454,6 @@ describe("resolveColumnDefaultWidth", () => {
   });
 
   it("clamps to the column's own bounds, not only the shared floor", () => {
-    // Both sets are validation errors, and both are reachable here: the
-    // resolver is exported and takes a plain definition, so a caller can hand
-    // it a declaration the validator never saw.
     expect(
       resolveColumnDefaultWidth(
         textColumn({ width: { min: 100, default: 400, max: 300 } })
@@ -518,14 +464,11 @@ describe("resolveColumnDefaultWidth", () => {
         textColumn({ width: { min: 200, default: 100 } })
       )
     ).toBe(200);
-    // The declared floor is applied last, so an inverted set resolves at least
-    // as wide as its own minimum rather than narrower than it.
     expect(
       resolveColumnDefaultWidth(
         textColumn({ width: { min: 200, default: 150, max: 100 } })
       )
     ).toBe(200);
-    // A valid set is untouched by either bound.
     expect(
       resolveColumnDefaultWidth(
         textColumn({ width: { min: 80, default: 120, max: 240 } })
@@ -537,8 +480,6 @@ describe("resolveColumnDefaultWidth", () => {
 describe("resolveColumnCapabilities", () => {
   it("applies the documented defaults, which three fields invert when read raw", () => {
     const definition = textColumn();
-    // The defect this resolver exists for: the raw fields are `undefined`, so
-    // every truthiness read gives the inverse of the documented default.
     expect(definition.hideable).toBeUndefined();
     expect(resolveColumnCapabilities(definition)).toEqual({
       hideable: true,
@@ -567,8 +508,6 @@ describe("resolveColumnCapabilities", () => {
   });
 
   it("is the same answer the unreachable-column rule acts on", () => {
-    // The internal rule and the exported resolver must not drift: a column is
-    // unreachable exactly when it starts hidden and resolves hideable:false.
     const stuck = textColumn({ defaultHidden: true, hideable: false });
     expect(resolveColumnCapabilities(stuck).hideable).toBe(false);
     expect(codesFrom([stuck])).toContain("unreachable-column");

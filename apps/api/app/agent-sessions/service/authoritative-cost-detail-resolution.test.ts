@@ -1,8 +1,3 @@
-/**
- * ISS-7229 / ISS-12435: the session-detail read serves the stored
- * `session_detail.authoritative_cost_usd` column, and only a figure the column
- * could hold honestly.
- */
 import { Prisma } from "@repo/database";
 import { describe, expect, it } from "vitest";
 import { readStoredAuthoritativeCostUsd } from "./authoritative-cost";

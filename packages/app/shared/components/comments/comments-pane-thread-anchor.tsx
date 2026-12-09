@@ -12,11 +12,6 @@ import {
   type CommentsPaneAnchorStateLabels,
 } from "./comments-pane-model";
 
-/**
- * The non-text cue each non-ANCHORED state carries, so the state reads
- * without wording: MOVED is dashed-underlined (still revealable), OUTDATED
- * is muted, ORPHANED is muted and struck through.
- */
 const ANCHOR_STATE_CUE: Record<keyof CommentsPaneAnchorStateLabels, string> = {
   [CommentAnchorState.Moved]:
     "underline decoration-warning decoration-dashed underline-offset-2",

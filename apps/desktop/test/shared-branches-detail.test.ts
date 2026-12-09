@@ -43,16 +43,6 @@ import {
   throwingSource,
 } from "./shared-branches-test-helpers.js";
 
-/**
- * `getSharedBranchDetail` — the Epic C detail projection and its D1 enrichment
- * (cloud hydration overlay, lifecycle-phase stacks, per-session usage).
- *
- * Split out of `shared-branches-api.test.ts` (ISS-4941), which is grandfathered
- * at the noExcessiveLinesPerFile ceiling: the detail op is the one read whose
- * coverage is fully self-contained, so it moves whole rather than being sliced.
- * Shares the same canned-row helpers, so the seams are unchanged.
- */
-
 describe("getSharedBranchDetail (Epic C detail projection)", () => {
   test("null for a missing source, a non-string id, or an empty id", async () => {
     assert.equal(await getSharedBranchDetail(null, "x"), null);
@@ -75,8 +65,6 @@ describe("getSharedBranchDetail (Epic C detail projection)", () => {
       branchName: "does-not-exist",
     });
     assert.equal(await getSharedBranchDetail(source, missingId), null);
-    // PLN-1148: the scoped link read returns no rows for an unknown branch, so
-    // the detail 404s WITHOUT issuing the PR / token / commit reads.
     assert.deepEqual(reads, ["links"]);
   });
 
@@ -111,13 +99,10 @@ describe("getSharedBranchDetail (Epic C detail projection)", () => {
     assert.ok(detail, "expected a non-null detail");
     assert.equal(detail.id, id);
     assert.equal(detail.branchName, "feature/x");
-    // The local store persists no GitHub state: the PR stays visible by
-    // identity, unobserved, and the branch reads as Open.
     assert.equal(detail.prNumber, 42);
-    assert.equal(detail.status, BranchStatus.Open);
+    assert.equal(detail.status, BranchStatus.Draft);
     assert.deepEqual(detail.linkedPrNumbers, [42]);
     assert.equal(detail.mergedAt, null);
-    // Sessions spine: every linked session, primary flag preserved.
     assert.deepEqual(
       detail.sessions.map((session) => session.sessionId).sort(),
       ["s1", "s2"]
@@ -126,7 +111,6 @@ describe("getSharedBranchDetail (Epic C detail projection)", () => {
       detail.sessions.find((session) => session.sessionId === "s1")?.isPrimary,
       true
     );
-    // Deferred enrichment degrades to null/[]/0 — never fabricated.
     assert.equal(detail.prBody, null);
     assert.equal(detail.headSha, null);
     assert.equal(detail.mergeCommitSha, null);
@@ -138,7 +122,6 @@ describe("getSharedBranchDetail (Epic C detail projection)", () => {
   test("detail exposes commits[] (oldest-first) + openedAt (PRD-486)", async () => {
     const source = makeSource({
       links: [link({ branch_name: "feature/x", session_id: "s1" })],
-      // Returned newest-first by the fake; the projection must re-sort ascending.
       commits: [
         commit({
           sha: "newsha9999999",
@@ -258,7 +241,6 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
     );
     assert.equal(s2?.harness, "codex");
     assert.equal(s2?.inputTokens, 200);
-    // Single PR across both sessions → one linked PR number, no warning.
     assert.equal(detail.multiPrWarning, false);
   });
 
@@ -286,8 +268,6 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
     for (const segment of detail.phaseAttribution?.segments ?? []) {
       assert.equal(Object.hasOwn(segment, "costEvents"), false);
     }
-    // The PR lifecycle is unobserved on Desktop, so attribution is honestly
-    // partial: only Build is attributable, not the Review/Rework split.
     assert.equal(
       detail.canonicalMetrics?.phaseCostUsd.build.state,
       BranchMetricAvailability.Partial
@@ -314,7 +294,6 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
       sessions: [
         syncedSession({
           externalSessionId: "s1",
-          // A prose/MCP mention of an UNRELATED artifact — must NOT become a link.
           artifactRefs: [
             {
               kind: ArtifactRefTargetKind.ClosedloopArtifact,
@@ -328,7 +307,6 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
     });
     const detail = await getSharedBranchDetail(source, id);
     assert.ok(detail, "expected a non-null detail");
-    // Only the branch's own slug (uppercased), not the prose-mentioned PLN-988.
     assert.deepEqual(detail.linkedArtifacts, [
       {
         slug: "FEA-1952",
@@ -378,8 +356,6 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
     });
     const detail = await getSharedBranchDetail(source, idFeatureX);
     const s1 = detail?.sessions.find((session) => session.sessionId === "s1");
-    // genai-prices can't price `totally-unknown-model` (no_match); the FEA-3546
-    // Opus-standard fallback prices it instead of collapsing to null.
     const fallback = estimateTokenCost({
       model: "totally-unknown-model",
       inputTokens: 42,
@@ -463,7 +439,6 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
               eventType: "user",
               createdAt: "2026-06-10T10:00:00.000Z",
             },
-            // 5-minute gap (>= the 120s idle threshold) → one idle span.
             {
               externalEventId: "e2",
               eventType: "assistant",
@@ -475,10 +450,7 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
     });
     const detail = await getSharedBranchDetail(source, idFeatureX);
     assert.ok(detail);
-    // The events-heavy trace is NOT shipped by the detail anymore.
     assert.deepEqual(detail.mergedTrace, []);
-    // The lightweight lead-time summary IS — derived from the event instants
-    // (which survive the light `omitEventData` hydration).
     assert.equal(detail.leadTime.firstActivityT, "2026-06-10T10:00:00.000Z");
     assert.equal(detail.leadTime.lastActivityT, "2026-06-10T10:05:00.000Z");
     assert.equal(detail.leadTime.idleSpans.length, 1);
@@ -491,7 +463,6 @@ describe("getSharedBranchDetail (D1 enrichment)", () => {
         link({ branch_name: "feature/x", session_id: "s1" }),
         link({ branch_name: "feature/x", session_id: "s-missing" }),
       ],
-      // Only s1 hydrates; s-missing is absent from the loader result.
       sessions: [
         syncedSession({
           externalSessionId: "s1",

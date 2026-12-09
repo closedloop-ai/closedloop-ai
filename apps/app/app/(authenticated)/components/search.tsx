@@ -1,6 +1,7 @@
 "use client";
 
 import { SearchTypeahead } from "@repo/app/search/components/search-typeahead";
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { useOrgPath } from "@repo/navigation/use-org-path";
 import { usePath } from "@repo/navigation/use-path";
@@ -10,10 +11,6 @@ import { useNavOrgSlug } from "@/hooks/use-org-slug";
 
 export const Search = () => {
   const orgSlug = useNavOrgSlug();
-  // Targets that carry no payload — the no-JS form action, the reset — may take
-  // the builder's org-relative form and let `apps/app/proxy.ts` resolve it to
-  // the active org. A target carrying the user's QUERY does not: see the held
-  // submit below.
   const buildOrgPath = useOrgPath();
   const navigation = useNavigation();
   const pathname = usePath();
@@ -23,11 +20,6 @@ export const Search = () => {
 
   const activeQuery = searchParams.get(WEB_SEARCH_QUERY_PARAM) ?? "";
   const activeTagId = searchParams.get("tagId") ?? "";
-  // Matched by SHAPE rather than against a built path: an equality check against
-  // the built path reads the search page as a non-search route during the
-  // unresolved window, blanking the query the user is looking at. Still anchored
-  // to one optional leading segment, so a document slugged "search"
-  // (`/{org}/issues/search`) is not mistaken for the search route.
   const isSearchRoute = SEARCH_ROUTE_PATTERN.test(pathname);
   const hasActiveSearch = isSearchRoute && (!!activeQuery || !!activeTagId);
   const showClear = !!value || hasActiveSearch;
@@ -41,11 +33,6 @@ export const Search = () => {
     setValue("");
   }, [activeQuery, isSearchRoute]);
 
-  // ISS-7344: the shell paints before Clerk resolves the active org, and this box
-  // is submit-on-Enter — a keypress is one-shot, so a submit dropped in that
-  // window is dropped for good and the box reads as broken. HOLD the query
-  // instead and send it the moment the org is known, so it reaches its org-scoped
-  // destination in exactly one navigation rather than through a redirect hop.
   useEffect(() => {
     if (!(orgSlug && pendingQuery)) {
       return;
@@ -60,7 +47,9 @@ export const Search = () => {
     setPendingQuery("");
 
     if (hasActiveSearch) {
-      navigation.replace(buildOrgPath(MY_TASKS_PATH), { scroll: false });
+      navigation.replace(buildOrgPath(MY_ARTIFACTS_NAV_PATH), {
+        scroll: false,
+      });
     }
   };
 
@@ -96,9 +85,7 @@ export const Search = () => {
 
 const WEB_SEARCH_QUERY_PARAM = "q";
 const SEARCH_PATH = "/search";
-// `/{orgSlug}/search`, and the org-relative `/search` the proxy resolves to it.
 const SEARCH_ROUTE_PATTERN = /^(?:\/[^/]+)?\/search$/;
-const MY_TASKS_PATH = "/my-tasks";
 
 function searchHref(orgSlug: string, query: string): string {
   const params = new URLSearchParams({ [WEB_SEARCH_QUERY_PARAM]: query });

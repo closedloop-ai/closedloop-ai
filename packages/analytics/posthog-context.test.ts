@@ -41,7 +41,6 @@ function createClient() {
   if (!client) {
     throw new Error("PostHog did not initialize");
   }
-  // vitest.config.ts resolves posthog-js through @posthog/next; tsc sees the direct dependency.
   return client as unknown as Parameters<
     typeof installBrowserAnalyticsContext
   >[0];
@@ -127,6 +126,18 @@ describe("capture-time context against the shipped PostHog SDK", () => {
     expect(sink).not.toHaveBeenCalled();
     remove();
   });
+
+  it("passes a dropped event through as null instead of stamping it", () => {
+    const client = createClient();
+    installBrowserAnalyticsContext(client, MARKETING);
+    const stamp = [client.config.before_send].flat().at(-1);
+    if (typeof stamp !== "function") {
+      throw new Error(
+        "installBrowserAnalyticsContext installed no before_send"
+      );
+    }
+    expect(stamp(null)).toBeNull();
+  });
 });
 
 function captureEvent(
@@ -134,7 +145,6 @@ function captureEvent(
   event: string,
   properties: Record<string, unknown>
 ) {
-  // The harness is typed against the direct dependency; both resolve to the shipped SDK in Vitest.
   return captureHarnessEvent(
     client as unknown as Parameters<typeof captureHarnessEvent>[0],
     event,

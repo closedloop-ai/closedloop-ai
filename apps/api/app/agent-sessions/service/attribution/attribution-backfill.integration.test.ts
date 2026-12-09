@@ -1,12 +1,3 @@
-/**
- * ISS-12552: the historical backfill against a real
- * Postgres. A late receipt binds, an owner's document version corroborates a
- * pre-receipt write while another user's does not, a session with no synced
- * evidence is counted, a second run changes nothing, and a run interrupted
- * mid-cursor resumes to the same result. Each test walks only its own
- * organization.
- */
-
 import { randomUUID } from "node:crypto";
 import {
   AttributionRelationshipKind,
@@ -42,10 +33,6 @@ import { syncSessionEvidenceLinks } from "./session-evidence-links";
 
 const flag = vi.hoisted(() => ({ linksOn: false }));
 
-/**
- * The backfill's evidence is flag-independent; the link sync needs an answer:
- * off unless a case turns it on.
- */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => false),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => flag.linksOn),
@@ -56,7 +43,6 @@ const organizationIds: string[] = [];
 const START = Date.parse("2026-10-01T12:00:00.000Z");
 const SECOND = 1000;
 const HOUR = 60 * 60 * SECOND;
-/** The fixture's claims are an hour old unless a case says otherwise. */
 const NOW = new Date(START + HOUR);
 
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 attribution backfill", () => {
@@ -432,7 +418,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 attribution backfill", () => {
   });
 
   it("keeps a write finalized without a receipt finalized through later syncs", async () => {
-    // With the flag off the links digest stays stale, so a resync rebuilds.
     flag.linksOn = true;
     const fixture = await seed();
     const session = await sessionWithEvidence(fixture, [
@@ -487,6 +472,35 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 attribution backfill", () => {
     expect(await outcomesOf(interrupted.sessions)).toEqual(
       await outcomesOf(whole.sessions)
     );
+  });
+
+  it("queues the session it changed, and only that one, when deferring the recompute (ISS-13719)", async () => {
+    flag.linksOn = true;
+    const fixture = await seed();
+    const session = await sessionWithEvidence(fixture, [
+      awaitingRow("toolu_late", fixture.documentId, 0),
+    ]);
+    await createTestSessionDetail({
+      organizationId: fixture.organizationId,
+      userId: fixture.ownerId,
+      label: "no-evidence",
+    });
+    await receipt(fixture, "toolu_late", 1);
+
+    await runAttributionBackfill({
+      organizationId: fixture.organizationId,
+      now: NOW,
+      deferAllocationRecompute: true,
+    });
+
+    expect(
+      await withDb((db) =>
+        db.sessionAllocationRecomputeRequest.findMany({
+          where: { organizationId: fixture.organizationId },
+          select: { sessionArtifactId: true, implementationPending: true },
+        })
+      )
+    ).toEqual([{ sessionArtifactId: session, implementationPending: false }]);
   });
 });
 
@@ -647,7 +661,6 @@ async function versions(
   );
 }
 
-/** Three sessions in one organization: a late receipt, no evidence, a version. */
 async function seedThreeSessions(): Promise<{
   organizationId: string;
   sessions: string[];
@@ -702,7 +715,6 @@ async function evidenceRows(agentSessionId: string) {
   }));
 }
 
-/** Per-session evidence with ids and times dropped, for comparing two orgs. */
 function outcomesOf(sessions: readonly string[]) {
   return Promise.all(
     sessions.map(async (session) =>
@@ -730,10 +742,6 @@ function writeClaim(
   };
 }
 
-/**
- * A sync of the session's evidence snapshot through the ingest persist step,
- * then the link sync ingest runs after the slice commits.
- */
 async function resync(
   fixture: Fixture,
   agentSessionId: string,
@@ -777,11 +785,6 @@ async function evidenceIds(agentSessionId: string): Promise<string[]> {
   return found.map((row) => row.id);
 }
 
-/**
- * Two records of one session (PRD-800), each awaiting a receipt for
- * the same call. The record the walk reaches first (the smaller artifact id)
- * is given the compute target that sorts last, so it is not the canonical copy.
- */
 async function copiesOfOneSession(
   fixture: Fixture,
   callId: string

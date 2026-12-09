@@ -20,7 +20,6 @@ import {
   FIRST_PUSHED_AT,
   personKey,
   REPOSITORY,
-  readSql,
   seedBranch,
   seedExternalAuthor,
   seedPullRequest,
@@ -40,7 +39,7 @@ const BRANCH_NAME = "feature/shared";
 const HISTORICAL_PUSH_AT = new Date("2026-01-01T00:00:00.000Z");
 
 describe.skipIf(!keys().DATABASE_URL)(
-  "ISS-10992 Branch list author and pusher parity",
+  "ISS-10992 Branch author and pusher attribution",
   () => {
     afterEach(() => tracker.cleanup());
 
@@ -142,13 +141,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(
         js.get(laterBranchId)?.collaborators.people.map(personKey)
       ).toEqual([closedloopKey(laterAuthor.id)]);
-      const sql = await readSql(organizationId, laterBranchId);
-      expect(sql.collaboratorKeys).toEqual(
-        js.get(laterBranchId)?.collaborators.people.map(personKey)
-      );
-      expect(sql.collaboratorAvailability).toBe(
-        js.get(laterBranchId)?.collaborators.availability
-      );
     });
 
     it.each([
@@ -272,13 +264,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         expect(
           js.get(laterBranchId)?.collaborators.sources[commentSource]
         ).toBe(BranchIdentityAvailability.Complete);
-        const sql = await readSql(organizationId, laterBranchId);
-        expect(sql.collaboratorKeys).toEqual(
-          js.get(laterBranchId)?.collaborators.people.map(personKey)
-        );
-        expect(sql.collaboratorAvailability).toBe(
-          js.get(laterBranchId)?.collaborators.availability
-        );
         expect(js.get(hotBranchId)?.collaborators.sources[commentSource]).toBe(
           BranchIdentityAvailability.Incomplete
         );
@@ -360,8 +345,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(js.get(branchId)?.collaborators.people.map(personKey)).toEqual([
         closedloopKey(linkedUser.id),
       ]);
-      const sql = await readSql(organizationId, branchId);
-      expect(sql.collaboratorKeys).toEqual([closedloopKey(linkedUser.id)]);
       const persisted = await withDb((db) =>
         db.externalCommentAuthor.findFirstOrThrow({
           where: { organizationId, providerUserId: "123" },
@@ -407,13 +390,10 @@ describe.skipIf(!keys().DATABASE_URL)(
         expect(read.get(branchId)?.collaborators.people.map(personKey)).toEqual(
           expected
         );
-        expect(
-          (await readSql(organizationId, branchId)).collaboratorKeys
-        ).toEqual(expected);
       }
     });
 
-    it("matches detail across PR authors, historical and force-push actors, Owner, bot, another Branch, and another org", async () => {
+    it("resolves collaborators across PR authors, historical and force-push actors, Owner, bot, another Branch, and another org", async () => {
       const organizationId = await tracker.create();
       const foreignOrganizationId = await tracker.create();
       const owner = await createTestUser(organizationId);
@@ -538,7 +518,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         "push-foreign"
       );
 
-      const sql = await readSql(organizationId, branchId);
       const js = await withDb((db) =>
         resolveBranchIdentities(
           db,
@@ -563,11 +542,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
       const people = js.get(branchId)?.collaborators.people ?? [];
       const expectedKeys = people.map(personKey);
-      expect(sql.collaboratorKeys).toEqual(expectedKeys);
-      expect(sql.collaboratorLabels).toEqual(
-        people.map((person) => person.displayName ?? person.login ?? "")
-      );
-      expect(sql.collaboratorAvailability).toBe(
+      expect(js.get(branchId)?.collaborators.availability).toBe(
         BranchIdentityAvailability.Incomplete
       );
       expect(new Set(expectedKeys)).toEqual(
@@ -598,7 +573,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         { observedAt: HISTORICAL_PUSH_AT }
       );
 
-      const sql = await readSql(organizationId, branchId);
       const js = await withDb((db) =>
         resolveBranchIdentities(
           db,
@@ -615,11 +589,10 @@ describe.skipIf(!keys().DATABASE_URL)(
         )
       );
 
-      expect(sql.collaboratorKeys).toEqual([closedloopKey(pusher.id)]);
-      expect(sql.collaboratorKeys).toEqual(
-        js.get(branchId)?.collaborators.people.map(personKey)
-      );
-      expect(sql.collaboratorAvailability).toBe(
+      expect(js.get(branchId)?.collaborators.people.map(personKey)).toEqual([
+        closedloopKey(pusher.id),
+      ]);
+      expect(js.get(branchId)?.collaborators.availability).toBe(
         BranchIdentityAvailability.Incomplete
       );
       expect(
@@ -672,7 +645,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         })
       );
 
-      const sql = await readSql(organizationId, branchId);
       const detail = await withDb((db) =>
         resolveBranchIdentities(
           db,
@@ -695,8 +667,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(
         people.map((person) => person.displayName ?? person.login)
       ).toEqual(["sameperson", "sameperson"]);
-      expect(sql.collaboratorKeys).toEqual(people.map(personKey));
-      expect(sql.collaboratorLabels).toEqual(["sameperson", "sameperson"]);
     });
 
     it("keeps an old Branch with no pusher observations incomplete", async () => {
@@ -705,7 +675,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         pushCoverageAvailability: null,
       });
 
-      const sql = await readSql(organizationId, branchId);
       const js = await withDb((db) =>
         resolveBranchIdentities(
           db,
@@ -722,12 +691,9 @@ describe.skipIf(!keys().DATABASE_URL)(
         )
       );
 
-      expect(sql.collaboratorKeys).toEqual([]);
-      expect(sql.collaboratorAvailability).toBe(
+      expect(js.get(branchId)?.collaborators.people).toEqual([]);
+      expect(js.get(branchId)?.collaborators.availability).toBe(
         BranchIdentityAvailability.Incomplete
-      );
-      expect(sql.collaboratorAvailability).toBe(
-        js.get(branchId)?.collaborators.availability
       );
       expect(
         js.get(branchId)?.collaborators.sources[BranchCollaboratorSource.Pushes]
@@ -745,7 +711,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         }
       );
 
-      const sql = await readSql(organizationId, branchId);
       const js = await withDb((db) =>
         resolveBranchIdentities(
           db,
@@ -762,12 +727,9 @@ describe.skipIf(!keys().DATABASE_URL)(
         )
       );
 
-      expect(sql.collaboratorKeys).toEqual([]);
-      expect(sql.collaboratorAvailability).toBe(
+      expect(js.get(branchId)?.collaborators.people).toEqual([]);
+      expect(js.get(branchId)?.collaborators.availability).toBe(
         BranchIdentityAvailability.Incomplete
-      );
-      expect(sql.collaboratorAvailability).toBe(
-        js.get(branchId)?.collaborators.availability
       );
       expect(
         js.get(branchId)?.collaborators.sources[BranchCollaboratorSource.Pushes]

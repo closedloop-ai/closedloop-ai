@@ -7,8 +7,6 @@ import { expectIssue, UUID_REJECTION } from "./fixtures/zod-issues.js";
 
 const VALID_UUID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
-// createToolHarnessWithMock calls registerCreateProject synchronously, so
-// mock.calls[0] is populated before any `it` block runs.
 const { registerTool } = createToolHarnessWithMock(registerCreateProject, {
   post: vi.fn(),
 } as unknown as ApiClient);
@@ -43,16 +41,11 @@ describe("create-project tool registration", () => {
   });
 
   it("description names the team requirement and the 400-that-lists-teams discovery mechanism", () => {
-    // Substance check: fails if team guidance is stripped, survives harmless copy edits.
     expect(registeredDescription.toLowerCase()).toContain("team");
-    // Discovery mechanism: the 400 is what tells an agent which teams to retry with.
     expect(registeredDescription).toContain("400");
   });
 
   it("description points at list-teams for the complete team set", () => {
-    // ISS-6966: the 400's roster is character-bounded, so the description has
-    // to name the tool that is not — otherwise an agent whose team was omitted
-    // has no next move.
     expect(registeredDescription).toContain("list-teams");
   });
 });

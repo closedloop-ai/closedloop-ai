@@ -1,16 +1,3 @@
-/**
- * error-listener-wiring.test.ts
- *
- * Proves index.ts actually registers the error listeners in production wiring —
- * deleting a call site must red these, not just the unit tests in
- * error-listeners.test.ts.
- *
- *  • HTTP server keeps an "error" listener AFTER the bind promise resolves
- *    (startRelayServer drops its one-shot rejecting listener in onListening)
- *  • io.engine gets a "connection_error" listener
- *  • each /desktop-gateway socket gets an "error" listener on connect
- */
-
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createGatewayHarness,
@@ -98,8 +85,6 @@ describe("relay HTTP server error listener", () => {
       Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })
     );
 
-    // On the pre-fix code startRelayServer's onListening called
-    // server.off("error", onError), leaving zero listeners here.
     expect(listenersRun).toBeGreaterThan(0);
     expect(logError).toHaveBeenCalledWith(
       "Relay HTTP server error",

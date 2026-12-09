@@ -3,7 +3,7 @@ import type {
   TurnItem,
 } from "@repo/api/src/types/agent-session";
 import type { TranscriptFileDescriptor } from "@repo/api/src/types/desktop-transcripts";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../../shared/storybook/decorators";
 import type { FixtureRoute } from "../../../../shared/storybook/fixture-fetch";
@@ -11,7 +11,6 @@ import {
   type TranscriptBytesTransport,
   TranscriptBytesTransportProvider,
 } from "../../../data-source/transcript-bytes-transport";
-import { TRANSCRIPT_DOWNLOAD_PROGRESS_FLAG } from "../../../hooks/use-session-transcript";
 import { withTranscriptFileParam } from "../../../lib/session-transcript-href";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
 import { SessionTranscriptPanel } from "../session-transcript-panel";
@@ -49,10 +48,6 @@ const REDACTED_TRANSCRIPT_BODY = transcriptBodyWithText(
   `cloud ${SECRET_PLACEHOLDER} hello`
 );
 
-// A Claude transcript whose FIRST assistant turn carries a fractional token
-// counter (trips `InvalidTokenCountError`) followed by a good turn. The Claude
-// parser now DROPS the bad snapshot and keeps parsing (mirrors the Codex fix),
-// so the whole transcript still renders instead of blanking on one bad token.
 const BAD_TOKEN_GRACEFUL_BODY = `${JSON.stringify({
   type: "user",
   timestamp: "2026-07-09T12:00:00.000Z",
@@ -132,8 +127,6 @@ function session(
   return createAgentSessionDetailFixture({
     id: SESSION_ID,
     harness: "claude",
-    // A cloud-backed detail carries the FR8 availability summary — its presence
-    // is what enables the cloud transcript read (desktop-local detail omits it).
     transcripts: [
       {
         fileKey: "main",
@@ -200,7 +193,6 @@ describe("SessionTranscriptPanel", () => {
 
     expect(await screen.findByText("cloud hello")).toBeInTheDocument();
     expect(screen.getByText("cloud reply")).toBeInTheDocument();
-    // Cloud is preferred: the DB fallback never renders.
     expect(screen.queryByText("db prompt")).not.toBeInTheDocument();
   });
 
@@ -287,16 +279,10 @@ describe("SessionTranscriptPanel", () => {
     expect(
       await screen.findByText("Transcript not archived")
     ).toBeInTheDocument();
-    // Explains WHY (over the size limit) and the way out (sync from the machine),
-    // and never offers a Retry (terminal for the automatic lane).
     expect(screen.getByText(SIZE_LIMIT_NOTICE)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: RETRY_BUTTON_NAME })
     ).not.toBeInTheDocument();
-    // FEA-3489 web gating: the default web transport has no
-    // `forceArchiveOversized`, so the override renders NOTHING here (no dead
-    // chrome) — the description alone tells the user to sync from the machine
-    // where the session ran (PRD-536: the web surface does not offer the action).
     expect(
       screen.queryByRole("button", { name: FORCE_ARCHIVE_BUTTON_NAME })
     ).not.toBeInTheDocument();
@@ -324,14 +310,10 @@ describe("SessionTranscriptPanel", () => {
     expect(
       await screen.findByText("Transcript not archived")
     ).toBeInTheDocument();
-    // Terminal dead end mirroring the too_large sibling: it explains WHY (the
-    // local source was removed before archival) and never offers a Retry.
     expect(screen.getByText(SOURCE_GONE_NOTICE)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: RETRY_BUTTON_NAME })
     ).not.toBeInTheDocument();
-    // FEA-3489: a source_gone file has nothing left to upload, so the force-archive
-    // override is NOT offered (only the size-cap reason gets it).
     expect(
       screen.queryByRole("button", { name: FORCE_ARCHIVE_BUTTON_NAME })
     ).not.toBeInTheDocument();
@@ -362,8 +344,6 @@ describe("SessionTranscriptPanel", () => {
       fallbackItems: [dbPrompt("db prompt")],
     });
 
-    // The actionable oversized gate preempts the stale DB trace, so QA can still
-    // reach "Load full transcript" instead of it being buried.
     expect(await screen.findByText("Large transcript")).toBeInTheDocument();
     expect(screen.queryByText("db prompt")).not.toBeInTheDocument();
     expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -377,8 +357,6 @@ describe("SessionTranscriptPanel", () => {
       fallbackItems: [dbPrompt("db prompt")],
     });
 
-    // A readable fetch/parse failure preempts the DB trace so Retry stays
-    // reachable rather than hidden behind stale content.
     expect(
       await screen.findByText("Couldn't load transcript")
     ).toBeInTheDocument();
@@ -389,10 +367,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   it("renders the whole transcript when one Claude turn has a bad token value (graceful degradation)", async () => {
-    // A single fractional token counter used to trip `InvalidTokenCountError`
-    // and blank the entire transcript. The Claude parser now drops that turn's
-    // usage and keeps parsing, so both turns render and the NEXT good turn's
-    // usage is still counted — no "Couldn't parse transcript" error.
     stubBytes(200, BAD_TOKEN_GRACEFUL_BODY);
     renderPanel({
       routes: [
@@ -405,14 +379,9 @@ describe("SessionTranscriptPanel", () => {
 
     expect(await screen.findByText("good token reply")).toBeInTheDocument();
     expect(screen.getByText("bad token reply")).toBeInTheDocument();
-    // The parse succeeded — neither the parse-specific nor the generic error.
     expect(screen.queryByText("Couldn't parse transcript")).toBeNull();
     expect(screen.queryByText("Couldn't load transcript")).toBeNull();
   });
-
-  // The `missing` availability state (FEA-3634 — "Transcript hasn't synced
-  // yet", including the web DB-fallback suppression this test used to cover)
-  // lives in `session-transcript-panel-missing.test.tsx`.
 
   it("shows a distinct unavailable state for an unsupported harness (no web DB fallback)", async () => {
     stubBytes();
@@ -422,8 +391,6 @@ describe("SessionTranscriptPanel", () => {
       fallbackItems: [dbPrompt("cursor db prompt")],
     });
 
-    // FEA-2718: no web DB fallback. An unsupported harness gets a distinct
-    // "rendering unavailable" state rather than the DB/local trace.
     expect(
       await screen.findByText("Transcript rendering unavailable")
     ).toBeInTheDocument();
@@ -449,8 +416,6 @@ describe("SessionTranscriptPanel", () => {
       >
         <SessionTranscriptPanel
           fallbackItems={[dbPrompt("desktop local prompt")]}
-          // Desktop-local detail: no `transcripts` summary → cloud read is gated
-          // off, so the inert desktop transport is never invoked.
           session={createAgentSessionDetailFixture({
             id: SESSION_ID,
             harness: "claude",
@@ -465,12 +430,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   it("reads the on-disk transcript from the detail summary when the cloud route is inert (desktop-local gating fix)", async () => {
-    // #2977 local-gating fix: on the desktop-local surface the cloud descriptor
-    // route is inert (empty files), but the detail now carries a `transcripts`
-    // availability summary for the on-disk `.jsonl`. That summary enables the
-    // hook and seeds a LOCAL read descriptor, so the desktop transport serves the
-    // on-disk copy (source "local") — the trace renders instead of the projected
-    // `fallbackItems`, and the "showing your local copy" notice is shown.
     const localAppUrl = `app://renderer/transcripts/${"d".repeat(64)}.jsonl`;
     vi.stubGlobal(
       "fetch",
@@ -491,7 +450,6 @@ describe("SessionTranscriptPanel", () => {
           {
             method: "GET",
             path: `/agent-sessions/${SESSION_ID}/transcript`,
-            // Inert desktop-local cloud route: no files.
             respond: () => ({ sessionId: SESSION_ID, files: [] }),
           },
         ]}
@@ -508,7 +466,6 @@ describe("SessionTranscriptPanel", () => {
     expect(await screen.findByText("cloud hello")).toBeInTheDocument();
     expect(screen.getByText("cloud reply")).toBeInTheDocument();
     expect(screen.getByText(LOCAL_COPY_NOTICE)).toBeInTheDocument();
-    // The parsed local trace wins over the projected fallback.
     expect(screen.queryByText("desktop local prompt")).not.toBeInTheDocument();
   });
 
@@ -552,12 +509,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   it("degrades to the projected local trace when a present on-disk file parses to no content (desktop-local)", async () => {
-    // Thread P2 (session-transcript-panel:165): the detail carries a `transcripts`
-    // summary (so `hasTranscriptContext` is true) but the on-disk `.jsonl` parses
-    // to an EMPTY session (no turns). Suppression must key on *produced content*,
-    // not mere context — otherwise the pane blanks to "No transcript" even though
-    // a projected `fallbackItems` trace is available. Here the empty parse yields
-    // no `cloudItems`, so the projected fallback renders instead of blanking.
     const localAppUrl = `app://renderer/transcripts/${"e".repeat(64)}.jsonl`;
     vi.stubGlobal(
       "fetch",
@@ -578,7 +529,6 @@ describe("SessionTranscriptPanel", () => {
           {
             method: "GET",
             path: `/agent-sessions/${SESSION_ID}/transcript`,
-            // Inert desktop-local cloud route: no files.
             respond: () => ({ sessionId: SESSION_ID, files: [] }),
           },
         ]}
@@ -592,7 +542,6 @@ describe("SessionTranscriptPanel", () => {
       </AppCoreStoryProviders>
     );
 
-    // The projected local trace renders; the pane does NOT blank to "No transcript".
     expect(await screen.findByText("desktop local prompt")).toBeInTheDocument();
     expect(screen.queryByText(NO_TRANSCRIPT_NOTICE)).not.toBeInTheDocument();
   });
@@ -644,10 +593,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   it("shows the 'local copy' indicator and the trace when main falls back to the local file (desktop)", async () => {
-    // Desktop transport: cloud descriptor is not readable (null url/sha), but a
-    // local copy is served over `app://` with source "local". The panel renders
-    // the conversation AND a subtle "showing your local copy" notice instead of
-    // the dead/empty state.
     const localAppUrl = `app://renderer/transcripts/${"c".repeat(64)}.jsonl`;
     vi.stubGlobal(
       "fetch",
@@ -687,10 +632,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   it("shows the FR8 'still syncing' state (not a hard error) when a desktop local fallback fails on an uploadPending file", async () => {
-    // On desktop, `isReadable` is set by the static supportsLocalFallback
-    // capability, so an uploadPending file still runs the parse — and when the
-    // local fallback comes up empty the parse errors. That error must NOT mask
-    // the informative FR8 "still syncing" state (the pre-fallback behavior).
     const failingLocalTransport: TranscriptBytesTransport = {
       supportsLocalFallback: true,
       resolveFetchUrl: () =>
@@ -719,7 +660,6 @@ describe("SessionTranscriptPanel", () => {
     expect(
       await screen.findByText("Transcript still syncing")
     ).toBeInTheDocument();
-    // The generic hard error must NOT be shown for a not-yet-uploaded file.
     expect(screen.queryByText("Couldn't load transcript")).toBeNull();
   });
 
@@ -756,9 +696,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   it("still shows the generic retryable error for an actually-readable file whose fetch fails", async () => {
-    // Regression guard for the reorder: the FR8 precedence must NOT swallow a
-    // genuine fetch/parse failure on an `available`/`stale` file — that is a real
-    // error worth the Retry affordance.
     const failingTransport: TranscriptBytesTransport = {
       supportsLocalFallback: true,
       resolveFetchUrl: () => Promise.reject(new Error("network down")),
@@ -777,9 +714,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   it("shows the 'Load full transcript' gate for an oversized LOCAL fallback file", async () => {
-    // The cloud descriptor is not readable AND carries no byteSize (not yet
-    // uploaded); the desktop transport reports the on-disk file is over the cap.
-    // The panel must show the explicit-load gate (not auto-parse the big file).
     const localTransport: TranscriptBytesTransport = {
       supportsLocalFallback: true,
       resolveFetchUrl: () =>
@@ -905,8 +839,6 @@ describe("SessionTranscriptPanel", () => {
   });
 
   describe("download progress (FEA-3447)", () => {
-    // A stream that emits one chunk then stays open, so a deferred download is
-    // observably in flight; the returned `finish` closes it to let the parse run.
     function stubStreamingBytes(body = TRANSCRIPT_BODY) {
       const bytes = new TextEncoder().encode(body);
       const mid = Math.floor(bytes.length / 2);
@@ -941,7 +873,7 @@ describe("SessionTranscriptPanel", () => {
     it("shows streaming progress + a cancel while an oversized load downloads, then renders the transcript", async () => {
       const stream = stubStreamingBytes();
       renderPanel({
-        enabledFlags: [TRANSCRIPT_DOWNLOAD_PROGRESS_FLAG],
+        enabledFlags: [],
         routes: [transcriptRoute(descriptor({ byteSize: 40 * 1024 * 1024 }))],
         session: session(),
       });
@@ -950,7 +882,6 @@ describe("SessionTranscriptPanel", () => {
         await screen.findByRole("button", { name: LOAD_FULL_BUTTON_NAME })
       );
 
-      // The download is in flight: progress indicator + a Cancel affordance.
       expect(
         await screen.findByText("Downloading transcript…")
       ).toBeInTheDocument();
@@ -958,7 +889,6 @@ describe("SessionTranscriptPanel", () => {
         screen.getByRole("button", { name: CANCEL_BUTTON_NAME })
       ).toBeInTheDocument();
 
-      // Let the stream complete — the parsed transcript replaces the indicator.
       stream.finish();
       expect(await screen.findByText("cloud hello")).toBeInTheDocument();
       expect(
@@ -969,7 +899,7 @@ describe("SessionTranscriptPanel", () => {
     it("cancels an in-flight oversized download and returns to the load gate", async () => {
       stubStreamingBytes();
       renderPanel({
-        enabledFlags: [TRANSCRIPT_DOWNLOAD_PROGRESS_FLAG],
+        enabledFlags: [],
         routes: [transcriptRoute(descriptor({ byteSize: 40 * 1024 * 1024 }))],
         session: session(),
       });
@@ -981,35 +911,10 @@ describe("SessionTranscriptPanel", () => {
         await screen.findByRole("button", { name: CANCEL_BUTTON_NAME })
       );
 
-      // Back to the oversized gate — the user can retry the load.
       expect(await screen.findByText("Large transcript")).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: LOAD_FULL_BUTTON_NAME })
       ).toBeInTheDocument();
-    });
-
-    it("keeps the bare skeleton (no progress UI) when the flag is off", async () => {
-      const stream = stubStreamingBytes();
-      const { container } = renderPanel({
-        routes: [transcriptRoute(descriptor({ byteSize: 40 * 1024 * 1024 }))],
-        session: session(),
-      });
-
-      fireEvent.click(
-        await screen.findByRole("button", { name: LOAD_FULL_BUTTON_NAME })
-      );
-
-      // The skeleton renders (aria-busy) but no progress text / cancel button.
-      await waitFor(() =>
-        expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
-      );
-      expect(
-        screen.queryByText("Downloading transcript…")
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: CANCEL_BUTTON_NAME })
-      ).not.toBeInTheDocument();
-      stream.finish();
     });
   });
 });

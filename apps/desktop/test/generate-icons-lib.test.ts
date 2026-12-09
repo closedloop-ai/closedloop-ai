@@ -1,17 +1,3 @@
-/**
- * ISS-5303 — `scripts/generate-icons-lib.cjs`, driven against the REAL tray
- * source.
- *
- * `generate-icons.cjs` rasterizes at module scope through `sharp` and writes
- * into `resources/`, so it can neither be imported nor subprocess-driven here.
- * Two things therefore have to be proven structurally instead: that the shipped
- * `resources/trayIconTemplate.svg` is the input this lib is actually correct
- * for, and that the entrypoint still routes through the lib to build it.
- *
- * The sizes are read out of the entrypoint's own AST rather than restated, so
- * "every size the entrypoint uses" stays true when the entrypoint changes: a
- * new size fails the expectation table below until it is given one.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,7 +25,6 @@ const TRAY_SVG_PATH = path.join(
 const ENTRYPOINT = "generate-icons.cjs";
 const LIB_MODULE = "./generate-icons-lib.cjs";
 
-/** Hoisted per Ultracite's `useTopLevelRegex` rule. */
 const NO_PATH_ELEMENTS_MESSAGE = /no <path .*\/> elements/;
 const TRAY_VIEWBOX_RE = /viewBox="(\d+) (\d+) (\d+) (\d+)"/;
 const PATH_OPEN_TAG_RE = /<path\b/g;
@@ -47,21 +32,11 @@ const PATH_OPEN_TAG_RE = /<path\b/g;
 const REAL_TRAY_SVG = readFileSync(TRAY_SVG_PATH, "utf8");
 const REAL_TRAY_PATHS = extractTrayPaths(REAL_TRAY_SVG);
 
-/**
- * The sizes `generate-icons.cjs` hands `makeSquareTray`, read from the
- * entrypoint itself. Today: 72 (rasterized down to the 18x18 tray icon) and 144
- * (down to the 36x36 @2x icon).
- */
 const ENTRYPOINT_TRAY_SIZES = numericArgumentsOf(
   parseDesktopScript(ENTRYPOINT),
   "makeSquareTray"
 ).flat();
 
-/**
- * The transform each of those sizes must produce, byte-checked against the
- * pre-extraction implementation. A drift in either number moves the mark inside
- * the tray slot without failing anything else.
- */
 const EXPECTED_TRANSFORMS = new Map<number, string>([
   [72, "translate(2.6776859504132204, 0) scale(0.5950413223140496)"],
   [144, "translate(5.355371900826441, 0) scale(1.1900826446280992)"],
@@ -75,11 +50,6 @@ function trayDocument(size: number, transform: string, paths: string): string {
 </svg>`;
 }
 
-/**
- * `[width, height]` of the real tray source's own viewBox. Throws rather than
- * asserting: this is a precondition of the case below, not one of its claims,
- * and a fixture that cannot be read must not read as a normal failed assertion.
- */
 function realTrayViewBox(): [number, number] {
   const match = TRAY_VIEWBOX_RE.exec(REAL_TRAY_SVG);
   if (!match) {
@@ -90,10 +60,6 @@ function realTrayViewBox(): [number, number] {
 
 describe("ISS-5303: the real tray source is the input this lib assumes", () => {
   test("every path element in resources/trayIconTemplate.svg is taken", () => {
-    // The real mark is two multi-line <path .../> elements wrapped in an <svg>
-    // with a <title>. A single-line stub cannot show any of that: a pattern
-    // without `[\s\S]` matches the stub and silently truncates this file, and a
-    // pattern that took every element would swallow the <title> too.
     const occurrences = REAL_TRAY_SVG.match(PATH_OPEN_TAG_RE) ?? [];
     assert.equal(occurrences.length, 2);
 
@@ -106,8 +72,6 @@ describe("ISS-5303: the real tray source is the input this lib assumes", () => {
   });
 
   test("the extracted paths carry the artwork verbatim, newlines included", () => {
-    // The `d` attribute is split across five lines in the source. Anything that
-    // normalized or re-wrapped it would change the rasterized geometry.
     assert.ok(
       REAL_TRAY_PATHS.includes(
         'd="M 50.5000 23.2031\n       A 39.5000 39.5000 0 1 0 93.7969 66.5000'
@@ -128,15 +92,9 @@ describe("ISS-5303: the real tray source is the input this lib assumes", () => {
   });
 
   test("the lib's geometry constants match that source's own viewBox", () => {
-    // 112 wide in a 121 box. The lib hardcodes both, so a redraw that changed
-    // the viewBox without updating them would off-centre the tray mark on every
-    // machine — silently, because the rasterizer accepts any transform.
     const [markWidth, extent] = realTrayViewBox();
 
     assert.deepEqual([markWidth, extent], [112, 121]);
-    // At the source extent the transform must degenerate to scale 1 and half
-    // the leftover width. This is the geometry contract stated in terms the SVG
-    // itself supplies, not in terms of the lib's private constants.
     assert.equal(
       makeSquareTray(extent, REAL_TRAY_PATHS),
       trayDocument(
@@ -150,8 +108,6 @@ describe("ISS-5303: the real tray source is the input this lib assumes", () => {
 
 describe("ISS-5303: the tray documents generate-icons.cjs rasterizes", () => {
   test("the entrypoint builds trays at exactly the expected sizes", () => {
-    // Guards the table below from going stale: a third `makeSquareTray(...)`
-    // call in the entrypoint fails here rather than going uncovered.
     assert.deepEqual(ENTRYPOINT_TRAY_SIZES, [...EXPECTED_TRANSFORMS.keys()]);
   });
 
@@ -168,8 +124,6 @@ describe("ISS-5303: the tray documents generate-icons.cjs rasterizes", () => {
   }
 
   test("size parameterizes the canvas, the scale and the centring together", () => {
-    // Anything that hardcoded one of the three passes both sizes above by
-    // coincidence.
     assert.notEqual(
       makeSquareTray(72, REAL_TRAY_PATHS),
       makeSquareTray(144, REAL_TRAY_PATHS)
@@ -177,9 +131,6 @@ describe("ISS-5303: the tray documents generate-icons.cjs rasterizes", () => {
   });
 });
 
-// The branches below are unreachable from the real tray source: it always has
-// paths, has no <rect> or nested <g>, and is read once. Stubs are the only way
-// to exercise them.
 const STUB_PATH = '<path d="M0 0h1v1z"/>';
 
 describe("ISS-5303: tray-path extraction branches the real SVG cannot reach", () => {
@@ -193,17 +144,12 @@ describe("ISS-5303: tray-path extraction branches the real SVG cannot reach", ()
   });
 
   test("is not stateful across calls", () => {
-    // The pattern is a module-level /g regex. String#match resets lastIndex, but
-    // a future switch to exec/test would not — and a half-empty tray icon is the
-    // kind of defect that ships.
     const svg = '<svg><path d="a"/><path d="b"/></svg>';
 
     assert.equal(extractTrayPaths(svg), extractTrayPaths(svg));
   });
 
   test("refuses a tray SVG with no path at all", () => {
-    // A blank tray icon reads as a broken app, so this must fail the generator
-    // rather than quietly rasterize 18x18 of nothing.
     assert.throws(
       () => extractTrayPaths('<svg><rect x="0" y="0"/></svg>'),
       NO_PATH_ELEMENTS_MESSAGE
@@ -220,10 +166,6 @@ describe("ISS-5303: tray-path extraction branches the real SVG cannot reach", ()
 
 describe("ISS-5303: generate-icons.cjs is wired to the lib", () => {
   test("requires exactly the two helpers the lib exports for it", () => {
-    // CommonJS, so the binding is a destructured `require(...)` and
-    // `namedImportsFrom` would see nothing. Without this, re-inlining
-    // `makeSquareTray` into the entrypoint leaves every case above green while
-    // the shipped icons come from an untested second copy.
     const entrypoint = parseDesktopScript(ENTRYPOINT);
 
     assert.deepEqual(requiredNamesFrom(entrypoint, LIB_MODULE), [

@@ -45,11 +45,9 @@ const RELEASE_TAG = getDesktopReleaseTag(VERSION);
 const DMG_ASSET = getDesktopReleaseDmgAssetName(VERSION);
 const ZIP_ASSET = getDesktopReleaseZipAssetName(VERSION);
 const VALID_DOWNLOAD_URL = `https://github.com/${DesktopReleaseOwner}/${DesktopReleaseRepo}/releases/download/${RELEASE_TAG}/${DMG_ASSET}`;
-// Pre-rename (FEA-2101) asset basenames, still present on desktop-latest.
 const LEGACY_DMG_ASSET = getDesktopReleaseLegacyDmgAssetName(VERSION);
 const LEGACY_ZIP_ASSET = getDesktopReleaseLegacyZipAssetName(VERSION);
 const LEGACY_DOWNLOAD_URL = `https://github.com/${DesktopReleaseOwner}/${DesktopReleaseRepo}/releases/download/${RELEASE_TAG}/${LEGACY_DMG_ASSET}`;
-// Public mirror of the signed DMG — the login-free download URL (FEA-3372).
 const MIRROR_DOWNLOAD_URL = `https://github.com/${DesktopReleaseOwner}/${DesktopPublicMirrorRepo}/releases/download/${RELEASE_TAG}/${DMG_ASSET}`;
 
 describe("isDesktopReleaseUpdaterZipAssetName", () => {
@@ -324,9 +322,6 @@ describe("isAllowedDesktopReleaseDownloadUrl", () => {
   });
 
   it("allows a pre-rename ClosedLoop-* asset name on the public mirror", () => {
-    // The asset-name guard is casing-blind, so this URL shape validates even
-    // though the mirror only ever publishes current-cased assets. Pinned so a
-    // future FEA-2101 cleanup sees the behavior rather than discovering it.
     expect(
       isAllowedDesktopReleaseDownloadUrl(
         `https://github.com/${DesktopReleaseOwner}/${DesktopPublicMirrorRepo}/releases/download/${RELEASE_TAG}/${LEGACY_DMG_ASSET}`
@@ -478,7 +473,6 @@ describe("getHighestDesktopReleaseVersion", () => {
     expect(
       getHighestDesktopReleaseVersion(["0.16.10", "0.16.41", "0.16.14"])
     ).toBe("0.16.41");
-    // Compares across series, not lexically: 0.16.9 < 0.16.41 and 0.17.0 wins.
     expect(
       getHighestDesktopReleaseVersion(["0.16.9", "0.16.41", "0.17.0"])
     ).toBe("0.17.0");
@@ -505,7 +499,6 @@ describe("resolveDesktopReleaseVersion", () => {
   });
 
   it("increments contiguously from the max patch in the series", () => {
-    // Out-of-order, lower-series, and malformed entries must not perturb the max.
     expect(
       resolveDesktopReleaseVersion({
         seriesVersion: "0.16.0",
@@ -561,9 +554,6 @@ describe("resolveDesktopReleaseVersion", () => {
   });
 
   it("floors the next patch at the anchor patch when the ledger is behind (FEA-2156)", () => {
-    // The manifest patch (0.16.71) is a deliberate floor above the ledger
-    // (which only reached 0.16.52), so the next version is 0.16.71 — never a
-    // number an earlier main commit already carried in package.json.
     expect(
       resolveDesktopReleaseVersion({
         seriesVersion: "0.16.71",
@@ -574,7 +564,6 @@ describe("resolveDesktopReleaseVersion", () => {
   });
 
   it("lets the ledger lead once it passes the anchor-patch floor", () => {
-    // Floor 0.16.71 but the ledger already reached 0.16.75 → contiguous +1 wins.
     expect(
       resolveDesktopReleaseVersion({
         seriesVersion: "0.16.71",
@@ -587,9 +576,6 @@ describe("resolveDesktopReleaseVersion", () => {
 
 describe("commit-status validation contexts (FEA-3902, FEA-4224)", () => {
   it("pins every backstop context and keeps them pairwise distinct", () => {
-    // SSOT for each producing workflow and for the per-episode alerter that
-    // consumes them. All three write verdicts for the SAME `main` SHAs, so any
-    // two sharing a spelling merges their verdicts and their episode state.
     expect(DesktopPackagingValidationContext).toBe(
       "desktop-packaging/validated"
     );
@@ -608,10 +594,6 @@ describe("commit-status validation contexts (FEA-3902, FEA-4224)", () => {
 });
 
 describe("isSafeDesktopReleaseAssetBasename", () => {
-  // Exported for ISS-9637 so every per-platform asset-name guard composes ONE
-  // traversal check instead of each platform's pattern being trusted to imply
-  // it. Covered directly here, at its owning module, because it is now public
-  // surface rather than an implementation detail of the macOS ZIP guard.
   it.each([
     ["current DMG", DMG_ASSET],
     ["current updater ZIP", ZIP_ASSET],
@@ -642,10 +624,6 @@ describe("desktopReleaseChannelsForRing (ISS-9165)", () => {
   });
 
   it("never offers the candidate to the general ring, at any position", () => {
-    // The load-bearing asymmetry. The internal list falls back to the promoted
-    // channel because no candidate is published before the candidate workflow's
-    // first run; the general list must have NO such second entry, or a missing
-    // or re-pointed candidate would walk a customer onto one.
     expect(desktopReleaseChannelsForRing(DesktopReleaseRing.General)).toEqual([
       DesktopReleaseChannel,
     ]);
@@ -661,9 +639,6 @@ describe("desktopReleaseChannelsForRing (ISS-9165)", () => {
   });
 
   it("keeps the two channels distinct wire strings", () => {
-    // The whole mechanism is one string picking one GitHub release. If these
-    // ever collapsed to the same literal every assertion above would still pass
-    // and the internal ring would silently be the general ring.
     expect(DesktopReleaseCandidateChannel).toBe("desktop-candidate");
     expect(DesktopReleaseCandidateChannel).not.toBe(DesktopReleaseChannel);
   });
@@ -704,9 +679,6 @@ describe("desktopReleaseChannelsForRing (ISS-9165)", () => {
   });
 });
 
-// ISS-10424. Every name is written out rather than built from the module's own
-// suffix or pattern: a fixture derived from the predicate agrees with it by
-// construction, so these rows could not fail.
 describe("updater blockmap asset names (ISS-10424)", () => {
   it.each([
     [
@@ -742,7 +714,6 @@ describe("updater blockmap asset names (ISS-10424)", () => {
   });
 
   it.each([
-    // electron-builder writes one, but the macOS updater never asks for it.
     ["a DMG blockmap", "Closedloop-0.17.20-universal.dmg.blockmap"],
     ["a feed blockmap", "latest-mac.yml.blockmap"],
     ["a metadata blockmap", "desktop-release.json.blockmap"],

@@ -3,18 +3,12 @@ import type { Priority } from "@repo/api/src/types/common";
 import { withBulkTransaction } from "@/lib/bulk-mutation-transaction";
 import type { AuditEmitInput } from "./audit-emit-service";
 
-/** A transaction-owned before/after fact for one committed field mutation. */
 type AuditTransition<Value> = {
   objectId: string;
   before: Value;
   after: Value;
 };
 
-/**
- * A committed artifact mutation expressed in the audit ledger's canonical
- * vocabulary. Bulk and single producers both feed this contract so the
- * action, object type, and domain detail cannot drift by entry path.
- */
 export type ArtifactMutationAuditChange =
   | ({
       action: typeof AuditAction.DocumentPriorityChanged;
@@ -39,7 +33,6 @@ type ArtifactMutationAuditEvent = Omit<AuditEmitInput, "detail"> & {
     | { tagId: string };
 };
 
-/** Builds the shared undecorated event consumed by single and bulk adapters. */
 export function buildArtifactMutationAuditEvent(input: {
   organizationId: string;
   actor: AuditEmitInput["actor"];
@@ -87,7 +80,6 @@ export function buildArtifactMutationAuditEvent(input: {
   }
 }
 
-/** Builds bulk events and owns their `transactionId` detail decoration. */
 export function buildBulkArtifactMutationAuditEvents(input: {
   organizationId: string;
   actor: AuditEmitInput["actor"];

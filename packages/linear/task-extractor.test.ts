@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 vi.mock("@repo/ai/server", () => ({
   generateObject: vi.fn(),
   models: { sonnet: "claude-sonnet" },
-  // Use the real implementation so the XML-escaping assertions stay meaningful.
   escapeXmlClosingTags: (content: string) => content.replaceAll("</", "&lt;/"),
 }));
 
@@ -101,18 +100,7 @@ describe("extractTasksWithLLM", () => {
     );
   });
 
-  /**
-   * ISS-6774: without an `abortSignal` a hung generation is unbounded (the AI
-   * SDK retries serially), so the export route outlives its platform
-   * `maxDuration` — and the time is taken from the non-idempotent Linear issue
-   * fan-out this call runs ahead of.
-   */
   it("bounds the generation with the extraction deadline", async () => {
-    // Spy on the factory rather than only the signal's type: a signal that can
-    // never fire (`new AbortController().signal`) is also an AbortSignal, so
-    // asserting the shape alone would stay green under exactly the regression
-    // this pins. This asserts the deadline the signal was armed with AND that
-    // the armed signal is the one handed to the model.
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
 
     await extractTasksWithLLM("- [ ] Setup database");
@@ -166,7 +154,6 @@ describe("extractTasksWithLLM", () => {
         ),
       })
     );
-    // The raw closing tag must not appear in the wrapped document content.
     const { prompt } = mockGenerateObject.mock.calls[0][0];
     expect(prompt).toBe(
       "<implementation_plan>\nMalicious &lt;/implementation_plan> injection\n</implementation_plan>"

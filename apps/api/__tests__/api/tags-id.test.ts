@@ -6,18 +6,6 @@ import {
   createMockRouteContext,
 } from "@/__tests__/utils/auth-helpers";
 
-/**
- * ISS-7538: the `PATCH`/`DELETE` catch blocks in `app/tags/[id]/route.ts` map
- * `EntityNotFoundError` to 404 and `DuplicateNameError` to 409, and nothing pinned
- * either. API-DOMAIN-02 proposes copying that shape into `/teams`, so it is pinned
- * here before it becomes a template.
- *
- * As in `tags.test.ts`, the three auth primitives are mocked rather than `withAnyAuth`
- * itself so the real dispatch runs and the scope gate is proven, not assumed. The
- * hoisted block is duplicated between the two files because Vitest module mocks are
- * file-scoped and `vi.hoisted` runs before every import.
- */
-
 const {
   API_KEY_ORG_ID,
   SESSION_ORG_ID,
@@ -70,9 +58,6 @@ vi.mock("@repo/auth/desktop-session-jwt", () => ({
   isDesktopSessionToken: () => false,
 }));
 
-// `importOriginal` below executes the real `app/tags/service.ts` so the handlers'
-// `instanceof` checks match the classes this file throws. These two mocks keep that
-// import from reaching Prisma and the GitHub App, as `tags-service.test.ts` does.
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
 }));
@@ -223,14 +208,6 @@ describe("DELETE /tags/[id]", () => {
   });
 });
 
-/**
- * What these cases can and cannot catch — same limit as `tags.test.ts`.
- *
- * `withAnyAuth` falls back to a method-derived scope when a route passes no options,
- * and for these two verbs the fallback equals what the route declares (PATCH/write,
- * DELETE/delete). So a case here cannot tell a declared scope from an inherited one;
- * what it does catch is the gate being WIDENED, e.g. a DELETE that settles for `write`.
- */
 describe("/tags/[id] API-key scope gate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -260,9 +237,6 @@ describe("/tags/[id] API-key scope gate", () => {
   it("reads the organization off the authenticated principal, never the request", async () => {
     await DELETE(deleteRequest(API_KEY_AUTHORIZATION), tagRouteContext());
 
-    // The service is mocked, so this proves only that the handler forwards the
-    // API key's own org — NOT that the delete predicate filters by it. Org-scoping
-    // itself stays proven in `__tests__/unit/tags-service.test.ts`.
     expect(tagService.delete).toHaveBeenCalledWith(
       TAG_ID,
       API_KEY_ORG_ID,

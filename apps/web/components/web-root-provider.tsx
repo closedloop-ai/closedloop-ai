@@ -18,9 +18,6 @@ const FrameworkLink = Link as Framework["Link"];
 function usePublicPathname(): string {
   const pathname = usePathname();
 
-  // `rewriteDefault` prerenders the source route under its locale prefix, while the
-  // browser hydrates its public, unprefixed URL. Fumadocs uses this value for
-  // active navigation and footer neighbours, so both passes need one pathname.
   return publicPathname(pathname);
 }
 

@@ -1,4 +1,3 @@
-/** Signal-cancellable timeout used by the native browser-sign-in callback race. */
 export function defaultDesktopSessionTimeout(
   ms: number,
   signal: AbortSignal

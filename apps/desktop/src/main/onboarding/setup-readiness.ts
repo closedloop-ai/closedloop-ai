@@ -8,13 +8,6 @@ export type DesktopSetupReadinessInput = Pick<
   hasApiKey: boolean;
 };
 
-/**
- * Returns true when Desktop can accept commands without first-run setup.
- *
- * Existing users may predate the persisted onboarding flag. Treat those
- * profiles as ready when they already have both required runtime inputs:
- * an API key and a scoped workspace directory.
- */
 export function isDesktopSetupCompleteFromState(
   input: DesktopSetupReadinessInput
 ): boolean {

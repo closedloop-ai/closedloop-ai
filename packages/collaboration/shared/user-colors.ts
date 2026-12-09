@@ -1,16 +1,9 @@
-/**
- * Get a consistent color for a user based on their ID
- * Same user ID will always return the same color
- */
 export function getConsistentColor(userId: string): string {
   const hash = hashString(userId);
   const index = hash % COLORS.length;
   return COLORS[index];
 }
 
-/**
- * Simple hash function to convert string to number
- */
 function hashString(str: string): number {
   let hash = 0;
   for (let i = 0; i < str.length; i++) {
@@ -18,7 +11,7 @@ function hashString(str: string): number {
     // biome-ignore lint/suspicious/noBitwiseOperators: Intentional use of bitwise operators for hash function
     hash = (hash << 5) - hash + char;
     // biome-ignore lint/suspicious/noBitwiseOperators: Intentional use of bitwise operators for hash function
-    hash &= hash; // Convert to 32-bit integer
+    hash &= hash;
   }
   return Math.abs(hash);
 }

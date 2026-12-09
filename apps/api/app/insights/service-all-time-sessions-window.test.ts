@@ -1,14 +1,3 @@
-/**
- * ISS-12263 — the cloud service hands the list-ruled session reads the
- * Sessions-list window, and every other read keeps `start..end`.
- *
- * `period-sessions-window-parity.test.ts` pins what `resolvePeriodRange`
- * returns and `session-rollup-population.integration.test.ts` pins what the
- * reads count against a real database. Neither sees which bounds `service.ts`
- * actually passes, so passing `range.start, range.end` to the Sessions KPI or
- * the cost again would leave both green. This file is that link.
- */
-
 import { InsightsPeriod, InsightsScope } from "@repo/api/src/types/insights";
 import { describe, expect, it, vi } from "vitest";
 import type * as SessionQueries from "./service/session-queries";

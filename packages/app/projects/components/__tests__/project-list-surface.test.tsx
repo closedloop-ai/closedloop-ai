@@ -1,8 +1,11 @@
 import { Priority } from "@repo/api/src/types/common";
+import { ProjectStatus } from "@repo/api/src/types/project";
 import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { LIST_LEAD_COLUMN_LABEL } from "../../../shared/components/list-lead-column-label";
+import { render } from "../../../shared/test-fixtures/render-with-nav";
 import type { ProjectSummaryRow } from "../../lib/project-summary-row";
 import { ProjectList } from "../project-list";
 
@@ -23,6 +26,7 @@ function row(
     dueDateMs: null,
     owner: null,
     priority: null,
+    status: ProjectStatus.InProgress,
     updatedAtMs: 0,
     updatedLabel: "just now",
     ...overrides,
@@ -42,8 +46,6 @@ describe("ProjectList empty state reaches every layout", () => {
         rows={[]}
       />
     );
-    // The toolbar renders a desktop and a mobile copy; either reaches the
-    // same layout state, so drive the first.
     await userEvent.click(
       screen.getAllByRole("radio", { name: "Board view" })[0]
     );
@@ -68,7 +70,7 @@ describe("ProjectList header sort state", () => {
   function projectHeader() {
     return screen
       .getAllByRole("columnheader")
-      .find((header) => header.textContent?.includes("Project"));
+      .find((header) => header.textContent?.includes(LIST_LEAD_COLUMN_LABEL));
   }
 
   it("starts with no column claiming a sort", () => {
@@ -76,14 +78,16 @@ describe("ProjectList header sort state", () => {
     expect(projectHeader()).not.toHaveAttribute("aria-sort", "ascending");
   });
 
-  it("stops claiming Project is ascending after Clear sort", async () => {
+  it("stops claiming the lead column is ascending after Clear sort", async () => {
     render(<ProjectList rows={ROWS} />);
     const user = userEvent.setup();
     const openSortMenu = async () => {
       await user.click(screen.getAllByRole("button", { name: SORT_BUTTON })[0]);
     };
     await openSortMenu();
-    await user.click(await screen.findByRole("menuitem", { name: "Project" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: LIST_LEAD_COLUMN_LABEL })
+    );
     expect(projectHeader()).toHaveAttribute("aria-sort", "ascending");
 
     await user.click(screen.getAllByRole("button", { name: "Clear sort" })[0]);

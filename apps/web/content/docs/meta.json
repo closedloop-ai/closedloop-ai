@@ -3,15 +3,11 @@
   "pages": [
     "index",
     "getting-started",
-    "concepts",
+    "guides",
     "mechanisms",
-    "mcp",
     "workflows",
-    "integrations",
-    "collaboration",
     "mcp",
-    "api-reference",
     "resources",
-    "glossary"
+    "api-reference"
   ]
 }

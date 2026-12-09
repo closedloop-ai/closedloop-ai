@@ -13,6 +13,7 @@ import {
   withOperationReceipt,
   withOperationReceipts,
 } from "@/lib/operation-receipts/operation-receipt-recorder";
+import { notificationActorKindForAuth } from "@/lib/ownership-notifications";
 import {
   badRequestResponse,
   errorResponse,
@@ -21,6 +22,8 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 import { customFieldValuesService } from "../custom-fields/values-service";
+import { resolveDocumentListRecencyDays } from "../documents/document-list-query";
+import { LIST_RECENCY_DAYS_QUERY_SCHEMA } from "../documents/document-list-validators";
 import { parseProjectStatuses } from "./project-route-helpers";
 import {
   InvalidProjectTeamsError,
@@ -34,15 +37,6 @@ import {
 } from "./team-requirement";
 import { createProjectValidator } from "./validators";
 
-/**
- * GET /projects - List all projects
- * Accepts API key authentication (sk_live_) or Clerk session authentication.
- * Query params:
- *   - teamId: Filter by team
- *   - limit: Maximum number of projects to return (1-100, only applies when teamId is provided)
- *   - status: Optional project status filter (comma-delimited)
- *   - excludeStatus: Optional excluded project status filter (comma-delimited)
- */
 export const GET = withAnyAuth<ProjectWithDetails[], "/projects">(
   async ({ user }, request) => {
     try {
@@ -52,6 +46,7 @@ export const GET = withAnyAuth<ProjectWithDetails[], "/projects">(
           limit: z.coerce.number().int().positive().max(100).optional(),
           status: z.string().optional(),
           excludeStatus: z.string().optional(),
+          recencyDays: LIST_RECENCY_DAYS_QUERY_SCHEMA.optional(),
         })
         .strict();
 
@@ -63,7 +58,8 @@ export const GET = withAnyAuth<ProjectWithDetails[], "/projects">(
         return queryError;
       }
 
-      const { teamId, limit, status, excludeStatus } = params;
+      const { teamId, limit, status, excludeStatus, recencyDays } = params;
+      const updatedWithinDays = resolveDocumentListRecencyDays({ recencyDays });
       const statusFilter = parseProjectStatuses(status);
       const excludeStatusFilter = parseProjectStatuses(excludeStatus);
 
@@ -74,6 +70,7 @@ export const GET = withAnyAuth<ProjectWithDetails[], "/projects">(
         : [ProjectStatusValues.Archived];
       const listOptions = {
         ...(limit ? { limit } : {}),
+        ...(updatedWithinDays === undefined ? {} : { updatedWithinDays }),
         ...(statusFilter ? { status: statusFilter } : {}),
         ...(excludeStatusFilter ? { excludeStatus: excludeStatusFilter } : {}),
         ...(defaultExcludeStatus
@@ -81,7 +78,6 @@ export const GET = withAnyAuth<ProjectWithDetails[], "/projects">(
           : {}),
       };
 
-      // Determine which service method to call based on parameters
       const projects = teamId
         ? await projectsService.findByTeam(
             teamId,
@@ -93,7 +89,6 @@ export const GET = withAnyAuth<ProjectWithDetails[], "/projects">(
             listOptions
           );
 
-      // Batch-load custom field values for all projects in a single query
       const projectIds = projects.map((p) => p.id);
       const allValues =
         projectIds.length > 0
@@ -126,13 +121,10 @@ export const GET = withAnyAuth<ProjectWithDetails[], "/projects">(
   }
 );
 
-/**
- * POST /projects - Create a new project
- */
 export const POST = withAnyAuth<ProjectWithDetails, "/projects">(
   withOperationReceipts(
     OperationKind.ProjectWrite,
-    async ({ user }, request, _params, receipts) => {
+    async ({ user, authMethod }, request, _params, receipts) => {
       try {
         const {
           body,
@@ -160,14 +152,14 @@ export const POST = withAnyAuth<ProjectWithDetails, "/projects">(
               operationKind: OperationKind.ProjectWrite,
               outcome: OperationReceiptOutcome.Committed,
             })
-          )
+          ),
+          notificationActorKindForAuth(authMethod)
         );
         if (!created.ok) {
           return badRequestResponse(created.error.message);
         }
         const project = created.value;
 
-        // Fetch the full project with details
         const projectWithDetails = await projectsService.findById(
           project.id,
           user.organizationId
@@ -185,8 +177,6 @@ export const POST = withAnyAuth<ProjectWithDetails, "/projects">(
         );
       } catch (error) {
         if (error instanceof InvalidProjectTeamsError) {
-          // Only the unresolved reason is fixable by picking a different team;
-          // the over-cap refusal gets no roster, since more teams cannot fix it.
           if (error.reason === InvalidProjectTeamsReason.Unresolved) {
             return await unresolvedTeamErrorResponse({
               message: error.message,

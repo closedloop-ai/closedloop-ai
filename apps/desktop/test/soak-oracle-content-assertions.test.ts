@@ -1,23 +1,3 @@
-/**
- * @file soak-oracle-content-assertions.test.ts
- * @description Counterfactual coverage for what the mock cloud RETAINED of a
- * payload — ISS-6099, the oracle that never inspected payload CONTENT. The
- * ISS-6100 page-read and ISS-6098 baseline-membership cases live in
- * `soak-oracle-page-read-assertions.test.ts`; shared fixtures live in
- * `soak/soak-oracle-test-support.ts`.
- *
- * This is MEASUREMENT code, so every test here induces the failure the
- * assertion exists to catch and proves the oracle reports it. A soak battery
- * that goes green because its assertions cannot fire is worse than no battery —
- * and an assertion that fires on a legitimate retry is just as useless, so the
- * repeat/idempotency cases are driven in BOTH directions.
- *
- * The cases drive the REAL mock-cloud HTTP entry point
- * (`POST /desktop/agent-sessions/sync`) and the REAL read-back route, not the
- * accounting helpers in isolation, so deleting the wiring inside
- * `recordSyncBatch` would fail these tests rather than leave them green.
- */
-
 import assert from "node:assert/strict";
 import { AGENT_SESSION_SYNC_SCHEMA_VERSION } from "@repo/api/src/types/agent-session";
 import { afterAll, beforeAll, describe, test } from "vitest";
@@ -72,7 +52,6 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
     assert.equal(entry.relations.agents, 1);
     assert.equal(entry.deliveries, 1);
     assert.ok(entry.contentDigest.length === 64);
-    // The read-back sample carries real bodies, bounded.
     assert.equal(readBack.sample.length, 1);
     assert.ok(readBack.sampleBytes > 0);
   });
@@ -83,8 +62,6 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
 
     const readBack = await fetchReadBack(mock);
     assert.equal(readBack.index[0].relations.events, 0);
-    // Envelope bookkeeping is UNCHANGED — this is precisely the blindness the
-    // ticket describes: the old oracle saw an identical clean delivery.
     assert.deepEqual(mock.stats().syncedSessionIds, ["session-a"]);
   });
 
@@ -146,10 +123,7 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
         [
           sessionFixture({
             externalSessionId: "replicated",
-            // `chunkOversizedSession` partitions the event stream...
             events: [{ id: `e${index}` }],
-            // ...and spreads the rest of the session into EVERY chunk. One
-            // agent on a 3-chunk session is one agent, not three.
             agents: [{ id: "a1" }],
             tokenUsageByModel: [{ model: "sonnet" }],
             prs: [{ id: "pr1" }],
@@ -168,8 +142,6 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
     assert.equal(entry.relations.agents, 1, "agents must not be multiplied");
     assert.equal(entry.relations.tokenUsageByModel, 1);
     assert.equal(entry.relations.prs, 1);
-    // The partitioned stream is still summed — the fix must not flatten the
-    // fields that genuinely do accumulate across chunks.
     assert.equal(entry.relations.events, total);
     const record = recordFor(mock.stats(), { readBackFrom: mock });
     assert.equal(record.invariants.contentIntact, true);
@@ -185,9 +157,6 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
           sessionFixture({
             externalSessionId: "replicated-divergent",
             events: [{ id: `e${index}` }],
-            // The producer spreads the same session into every chunk, so a
-            // count that changes underneath is a real inconsistency. Taking the
-            // first value must not mean ignoring the disagreement.
             agents: index === 0 ? [{ id: "a1" }] : [{ id: "a1" }, { id: "a2" }],
             chunk: { index, total },
           }),
@@ -213,10 +182,7 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
       events: [{ id: "e1" }],
       chunk: { index: 0, total: 2 },
     });
-    // Cycle 1: chunk 0 lands, then the app is killed mid-sequence.
     await postBatch(mock, [chunkZero], "batch-before-kill");
-    // Cycle 2: the durable session is still queued, so the relaunched service
-    // legitimately restarts the sequence at index 0 with the same content.
     await postBatch(mock, [chunkZero], "batch-after-relaunch");
     await postBatch(
       mock,
@@ -239,9 +205,6 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
       `an idempotent retry must not score as corruption, got ${JSON.stringify(record.content.violationSample)}`
     );
     assert.equal(record.invariants.contentIntact, true);
-    // The sequence still assembles, and the replayed chunk is NOT counted twice
-    // into the relation totals — suppressing the false positive must not
-    // silently inflate the content it was suppressing.
     const readBack = await fetchReadBack(mock);
     const entry = readBack.index.find(
       (row) => row.externalSessionId === "retry-chunk"
@@ -269,8 +232,6 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
       [
         sessionFixture({
           externalSessionId: "dup-chunk",
-          // Same index, content changed underneath: a real divergence, not a
-          // retry. Tolerating repeats by index alone would lose exactly this.
           events: [{ id: "MUTATED" }],
           chunk: { index: 0, total: 2 },
         }),
@@ -342,7 +303,6 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
       [
         sessionFixture({
           externalSessionId: "diverge",
-          // The strict-boundary trap: a retry re-emits the unit with a field gone.
           events: [{ id: "e1" }],
         }),
       ],
@@ -366,9 +326,7 @@ describe("ISS-6099: the mock cloud retains and reconciles payload CONTENT", () =
     await postBatch(mock, many);
 
     const readBack = await fetchReadBack(mock);
-    // Every session is INDEXED (counts + digest, O(1) each)…
     assert.equal(readBack.index.length, 60);
-    // …but only a bounded handful retain full bodies.
     assert.ok(
       readBack.sample.length <= 25,
       `sample retained ${readBack.sample.length} bodies`
@@ -396,9 +354,6 @@ describe("ISS-6099: read-back completeness is an invariant, not an assumption", 
       stats: statsFixture({ syncedSessionIds: ["session-a"] }),
       readBack: null,
     });
-    // The mock still holds whatever it recorded; those violations just never
-    // crossed the wire. Claiming the content was intact on the strength of
-    // having looked at none of it is the vacuity this whole PR is about.
     assert.equal(record.invariants.contentIntact, false);
   });
 
@@ -407,10 +362,6 @@ describe("ISS-6099: read-back completeness is an invariant, not an assumption", 
       stats: statsFixture({ syncedSessionIds: ["session-a"] }),
       readBack: null,
     });
-    // `{} as RelationCounts` satisfies the compiler and then serializes into the
-    // JSONL row as `{}`, so every field the type promises reads back
-    // `undefined`. A consumer summing `relationTotals.events` across cycles
-    // would get NaN from a single failed read-back.
     assert.deepEqual(record.content.relationTotals, {
       events: 0,
       tokenEvents: 0,
@@ -432,7 +383,6 @@ describe("ISS-6099: read-back completeness is an invariant, not an assumption", 
     });
     assert.equal(record.content.relationTotals.events, 5);
     assert.equal(record.content.relationTotals.agents, 2);
-    // A relation no entry carried is a real zero, present in the shape.
     assert.equal(record.content.relationTotals.prs, 0);
   });
 
@@ -468,7 +418,6 @@ describe("ISS-6099: read-back completeness is an invariant, not an assumption", 
   test("the same session arriving WITH its events is clean — the cross-check is one-directional, so a producer cap cannot trip it", () => {
     const record = buildRecord({
       stats: statsFixture({ syncedSessionIds: ["session-a"] }),
-      // A cap SHRINKS a relation; it never zeroes it. One row still passes.
       readBack: readBackFixture([readBackEntry("session-a", { events: 1 })]),
       localSessionsWithEvents: ["session-a"],
     });
@@ -491,7 +440,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
   test("COUNTERFACTUAL — tracking more concurrent chunk sequences than the cap is reported, not silently tracked", async () => {
     mock.resetStats();
-    // One chunk 0 of 2 per session: every sequence stays open.
     const overflowBy = 3;
     for (
       let batch = 0;
@@ -534,7 +482,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          // A version-skewed client: the mock stays tolerant like the real cloud.
           schemaVersion: 99,
           batchId: "skewed",
           syncMode: "backfill",
@@ -563,9 +510,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
   test("COUNTERFACTUAL — a batch that omits schemaVersion ENTIRELY is a violation, not a no-op", async () => {
     mock.resetStats();
-    // The producer regression the numeric-mismatch check could never see: the
-    // field is gone, so there is no number to compare. Production pins it with
-    // `z.literal(AGENT_SESSION_SYNC_SCHEMA_VERSION)` and rejects this outright.
     const status = await postRawBatch(mock, {
       batchId: "no-schema-version",
       syncMode: "backfill",
@@ -613,8 +557,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
   test("COUNTERFACTUAL — a batch whose sessionCount disagrees with the sessions it carries is a violation", async () => {
     mock.resetStats();
-    // Production refines this with `session_count_mismatch` and rejects the
-    // batch. The mock ignored the field entirely and drained cleanly.
     const status = await postRawBatch(mock, {
       schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
       batchId: "count-mismatch",
@@ -636,8 +578,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
   test("COUNTERFACTUAL — a batch that omits sessionCount ENTIRELY is a violation", async () => {
     mock.resetStats();
-    // `sessionCount` is a required `z.number().int().nonnegative()` upstream, so
-    // absence is a rejection there, not a tolerated omission.
     const status = await postRawBatch(mock, {
       schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
       batchId: "count-absent",
@@ -675,7 +615,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
   test("an EMPTY batch declaring sessionCount 0 is legitimate, not a mismatch", async () => {
     mock.resetStats();
-    // The other direction for the absent-vs-zero pattern: 0 is a real count.
     const status = await postRawBatch(mock, {
       schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
       batchId: "empty-batch",
@@ -724,10 +663,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
         `expected a missing-required-relation violation for '${relation}', got ${JSON.stringify(record.content.violationSample)}`
       );
       assert.equal(record.invariants.contentIntact, false);
-      // The envelope path is UNCHANGED — the mock still acknowledged and still
-      // counts the session as delivered. That is precisely why the count-based
-      // check could not see this: `countRelations` folds the absent key to 0,
-      // which is indistinguishable from a legitimately empty array.
       assert.deepEqual(mock.stats().syncedSessionIds, ["session-a"]);
     });
 
@@ -756,9 +691,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
   test("the optional relation arrays may be absent without scoring a violation", async () => {
     mock.resetStats();
-    // `tokenEvents`, `activityBuckets`, `activitySegmentRows` and `prs` are
-    // `.optional()`/`.nullish()` upstream, so their absence is contract-legal
-    // and must NOT be swept into the required-relation check.
     const lean = sessionFixture({
       agents: [{ id: "a1" }],
       events: [{ id: "e1" }],
@@ -782,8 +714,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
     const readBack = mock.readBack();
     assert.equal(readBack.index.length, READBACK_SAMPLE_SESSIONS + 20);
-    // Sampling ACTUALLY happened and stopped exactly at the cap — an upper
-    // bound alone would also pass if sampling were broken and retained nothing.
     assert.equal(readBack.sample.length, READBACK_SAMPLE_SESSIONS);
     assert.equal(readBack.sampleTruncated, true);
     assert.ok(readBack.sampleBytes <= READBACK_SAMPLE_MAX_BYTES);
@@ -794,7 +724,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
     const result = await readBackFromCloud(
       {
         apiOrigin: mock.apiOrigin,
-        // A path the mock 404s: the real failure mode of a version-skewed mock.
         readBackPath: "/desktop/agent-sessions/no-such-readback",
       } as unknown as MockCloudServer,
       notes
@@ -810,7 +739,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
     const notes: string[] = [];
     const result = await readBackFromCloud(
       {
-        // Port 1 is reserved and refuses immediately.
         apiOrigin: "http://127.0.0.1:1",
         readBackPath: READ_BACK_PATH,
       } as unknown as MockCloudServer,
@@ -825,9 +753,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
 
   test("COUNTERFACTUAL — a violation storm is capped as it is RECORDED, not just as it is serialized", async () => {
     mock.resetStats();
-    // A retry storm records violations for the whole cycle. If the cap only
-    // bound at serialization, every one of these would already be resident in
-    // the mock's memory by the time the read-back trimmed the list.
     const storm = READBACK_MAX_VIOLATIONS + 60;
     for (let index = 0; index < storm; index += 20) {
       const batch: TestSession[] = [];
@@ -843,8 +768,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
     }
 
     const readBack = mock.readBack();
-    // Truncating the detail must not make the cycle look cleaner: the exact
-    // total is still reported, and still fails the cycle.
     assert.equal(readBack.violationCount, storm);
     assert.ok(readBack.violations.length <= READBACK_MAX_VIOLATIONS);
     const record = recordFor(mock.stats(), { readBackFrom: mock });
@@ -853,9 +776,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
   });
 
   test("COUNTERFACTUAL — a TRUNCATED violation list still reports the exact count", () => {
-    // The read-back caps its violation list but always reports the true total.
-    // Scoring must use the total, or a violation storm would look cleaner than
-    // a handful of violations.
     const record = buildRecord({
       stats: statsFixture({ syncedSessionIds: ["session-a"] }),
       readBack: readBackFixture([readBackEntry("session-a")], {
@@ -883,8 +803,6 @@ describe("ISS-6099: bounds and version skew are asserted, not assumed", () => {
       baseline: [],
       localSessionIds: [],
     });
-    // Nothing is "missing" from an empty set, so without the non-empty guard
-    // this would report a complete read-back of a corpus that never moved.
     assert.equal(record.invariants.readBackComplete, false);
     assert.ok(
       record.failReasons.some((reason) =>

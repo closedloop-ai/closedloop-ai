@@ -47,22 +47,83 @@ describe("normalizedSearch", () => {
 });
 
 describe("harnessMatchesFacet", () => {
+  const facetRow = (harness: Harness, harnesses?: Harness[]) =>
+    harnesses ? { harness, harnesses } : { harness };
+
   it("matches a row whose harness is selected", () => {
-    expect(harnessMatchesFacet(Harness.Codex, [Harness.Codex])).toBe(true);
-    expect(harnessMatchesFacet(Harness.Both, [Harness.Both])).toBe(true);
+    expect(harnessMatchesFacet(facetRow(Harness.Codex), [Harness.Codex])).toBe(
+      true
+    );
+    expect(harnessMatchesFacet(facetRow(Harness.Both), [Harness.Both])).toBe(
+      true
+    );
   });
 
-  it("matches a Both row under any individual harness", () => {
-    expect(harnessMatchesFacet(Harness.Both, [Harness.Opencode])).toBe(true);
+  it("ISS-14341: matches a Both row only under the harnesses it ran in", () => {
+    const claudeOpencode = facetRow(Harness.Both, [
+      Harness.Claude,
+      Harness.Opencode,
+    ]);
+    expect(harnessMatchesFacet(claudeOpencode, [Harness.Opencode])).toBe(true);
+    expect(harnessMatchesFacet(claudeOpencode, [Harness.Claude])).toBe(true);
+    expect(harnessMatchesFacet(claudeOpencode, [Harness.Codex])).toBe(false);
+    expect(harnessMatchesFacet(claudeOpencode, [Harness.Both])).toBe(true);
+  });
+
+  it("keeps matching a Both row without a ran-in set under any harness (older producers)", () => {
+    expect(
+      harnessMatchesFacet(facetRow(Harness.Both), [Harness.Opencode])
+    ).toBe(true);
+    expect(
+      harnessMatchesFacet(facetRow(Harness.Both, []), [Harness.Codex])
+    ).toBe(true);
   });
 
   it("does not match a Both row with no individual selection", () => {
-    expect(harnessMatchesFacet(Harness.Both, [])).toBe(false);
+    expect(harnessMatchesFacet(facetRow(Harness.Both), [])).toBe(false);
   });
 
   it("does not match a single-harness row outside the selection", () => {
-    expect(harnessMatchesFacet(Harness.Claude, [Harness.Codex])).toBe(false);
-    expect(harnessMatchesFacet(Harness.Claude, [Harness.Both])).toBe(false);
+    expect(harnessMatchesFacet(facetRow(Harness.Claude), [Harness.Codex])).toBe(
+      false
+    );
+    expect(harnessMatchesFacet(facetRow(Harness.Claude), [Harness.Both])).toBe(
+      false
+    );
+  });
+});
+
+describe("ISS-14341: harness facet counts follow the ran-in set", () => {
+  it("counts a Both row only under the harnesses it ran in", () => {
+    const rows = [
+      row({
+        id: "cc",
+        harness: Harness.Both,
+        harnesses: [Harness.Claude, Harness.Codex],
+      }),
+      row({
+        id: "co",
+        harness: Harness.Both,
+        harnesses: [Harness.Claude, Harness.Opencode],
+      }),
+      row({ id: "x", harness: Harness.Codex }),
+    ];
+    const counts = Object.fromEntries(
+      countFacetValues(rows, rows, filters({})).harnesses.map((o) => [
+        o.id,
+        o.count,
+      ])
+    );
+    expect(counts).toEqual({
+      [Harness.Claude]: 2,
+      [Harness.Codex]: 2,
+      [Harness.Opencode]: 1,
+    });
+    for (const harness of [Harness.Claude, Harness.Codex, Harness.Opencode]) {
+      expect(
+        filterAgentComponentRows(rows, filters({ harnesses: [harness] }))
+      ).toHaveLength(counts[harness]);
+    }
   });
 });
 
@@ -210,11 +271,9 @@ describe("sortAgentComponentRows", () => {
 
   it.each([
     [AgentComponentSortKey.Name, ["2", "1", "3"]],
-    // Agents < Commands < Skills (plural labels, not raw kinds).
     [AgentComponentSortKey.Type, ["2", "3", "1"]],
     [AgentComponentSortKey.Source, ["3", "2", "1"]],
     [AgentComponentSortKey.Harness, ["2", "1", "3"]],
-    // null sorts as -Infinity.
     [AgentComponentSortKey.Metric, ["2", "3", "1"]],
     [AgentComponentSortKey.Invocations, ["2", "3", "1"]],
     [AgentComponentSortKey.Sessions, ["1", "2", "3"]],

@@ -1,11 +1,3 @@
-// ISS-9477: the `listQuery` boundary for the five Sessions read routes. Proves
-// the ROUTE wiring — `errorMetadata: listQueryRefusalMetadata` is actually
-// passed to `parseQueryParams`, a refusal is a clean 400 with the refusal code
-// and no service call, a valid expression reaches the service lowered to the
-// same legacy filters a hand-written request would produce, and the mixing
-// rule (ISS-9477 ruling) refuses a request naming both spellings of one axis.
-// `list-query-lowering.test.ts` covers the lowering and refusal logic in
-// isolation; this file covers only what changes at the HTTP boundary.
 import {
   type AgentSessionListItem,
   AgentSessionViewerScope,
@@ -13,6 +5,10 @@ import {
 import { AgentSessionListCapability } from "@repo/api/src/types/agent-session-list-contract";
 import { AgentSessionUsageAttribution } from "@repo/api/src/types/agent-session-usage-attribution";
 import { AgentSessionComparisonMode } from "@repo/api/src/types/agent-session-usage-comparison";
+import {
+  LIST_PAGE_CAPABILITY,
+  ListPageMode,
+} from "@repo/api/src/types/list-page-contract";
 import {
   LIST_QUERY_EXPRESSION_PARAM,
   ListFilterOperator,
@@ -72,17 +68,21 @@ vi.mock("./service", () => ({
   },
 }));
 
-// ISS-8858: the counts route reaches its service module directly, bypassing
-// `./service` — see `team-scope-routes.test.ts` for why this needs its own mock.
 vi.mock("./service/status-counts", () => ({
   buildAgentSessionStatusCounts: vi.fn(),
+}));
+
+vi.mock("./service/session-list-compiled-read", () => ({
+  readSessionListKeyset: vi.fn(),
 }));
 
 import { GET as getAnalytics } from "./analytics/route";
 import { GET as getExport } from "./export/route";
 import { GET as getList } from "./route";
 import { agentSessionsService } from "./service";
+import { readSessionListKeyset } from "./service/session-list-compiled-read";
 import { buildAgentSessionStatusCounts } from "./service/status-counts";
+import { SESSION_LIST_PAGE_MODE_PARAM } from "./session-list-keyset-route";
 import { GET as getStatusCounts } from "./status-counts/route";
 import { GET as getUsage } from "./usage/route";
 
@@ -119,7 +119,6 @@ const ROUTES = [
   },
 ] as const;
 
-/** As in `team-scope-routes.test.ts`: the list route alone gets tag capabilities. */
 function extraServiceInputFor(
   name: (typeof ROUTES)[number]["name"]
 ): Record<string, unknown> {
@@ -132,7 +131,6 @@ function request(path: string) {
   return createMockRequest({ url: `http://localhost:3002${path}` });
 }
 
-/** Builds a request URL carrying `listQuery` as its serialized JSON text, plus any legacy params. */
 function withListQuery(
   path: string,
   expression: unknown,
@@ -231,9 +229,6 @@ describe("agent-session listQuery route boundaries (ISS-9477)", () => {
       total: 0,
       viewerScope: AgentSessionViewerScope.Organization,
     });
-    // ISS-10364 retired the waiting/stale/unknown buckets this mock used to
-    // also carry (always null) — `AgentSessionStatusCounts` now has exactly
-    // the three lifecycle keys.
     vi.mocked(buildAgentSessionStatusCounts).mockResolvedValue({
       countsByStatus: {
         [SESSION_STATUS.ACTIVE]: 0,
@@ -329,6 +324,58 @@ describe("agent-session listQuery route boundaries (ISS-9477)", () => {
     });
   });
 
+  it.each([
+    [
+      "with a listQuery",
+      () =>
+        withListQuery("/agent-sessions", HARNESS_EXPRESSION, {
+          [SESSION_LIST_PAGE_MODE_PARAM]: ListPageMode.Keyset,
+          limit: "10",
+        }),
+    ],
+    [
+      "with no listQuery (a default first page)",
+      () =>
+        request(
+          `/agent-sessions?${SESSION_LIST_PAGE_MODE_PARAM}=${ListPageMode.Keyset}&limit=10`
+        ),
+    ],
+  ])(
+    "ISS-13034 records canonical source and returned population on the keyset arm %s",
+    async (_, keysetRequest) => {
+      vi.mocked(readSessionListKeyset).mockResolvedValue({
+        ok: true,
+        body: {
+          items: [],
+          total: 4,
+          hasMore: false,
+          pageInfo: {
+            capability: LIST_PAGE_CAPABILITY,
+            limit: 10,
+            now: "2026-10-31T00:00:00.000Z",
+          },
+        },
+      });
+      let fields: Record<string, string | number> = {};
+      await runWithRequestSpanAttribution(async () => {
+        const response = await getList(
+          keysetRequest(),
+          createMockRouteContext({})
+        );
+        expect(response.status).toBe(200);
+        fields = getRequestListQueryLogFields();
+      });
+
+      expect(readSessionListKeyset).toHaveBeenCalledTimes(1);
+      expect(agentSessionsService.findSessions).not.toHaveBeenCalled();
+      expect(fields).toEqual({
+        list_query_source: ListQuerySource.Canonical,
+        list_query_matched_count: 4,
+        list_query_result_count: 0,
+      });
+    }
+  );
+
   it("PRD-721 AC-5 / DT-FS-14 records a version-skew refusal without the serialized query", async () => {
     let fields: Record<string, string | number> = {};
     await runWithRequestSpanAttribution(async () => {
@@ -359,8 +406,6 @@ describe("agent-session listQuery route boundaries (ISS-9477)", () => {
       );
 
       expect(response.status).toBe(400);
-      // Would stay a bare 400 with no `code` key if the route dropped
-      // `errorMetadata: listQueryRefusalMetadata` from its `parseQueryParams` call.
       expect(await errorBodyOf(response)).toEqual({
         success: false,
         error: expect.any(String),
@@ -417,10 +462,6 @@ describe("agent-session listQuery route boundaries (ISS-9477)", () => {
 
       expect(response.status).toBe(200);
       expect(service()).toHaveBeenCalled();
-      // Asserted on the FIRST argument rather than the whole call: this table
-      // is about the lowered filters, and `getUsageSummary` also takes a
-      // trailing Pensero reader (ISS-11117) that `toHaveBeenCalledWith` would
-      // make every route in the table account for. Same matcher, same object.
       const [[callArgs]] = vi.mocked(service()).mock.calls;
       expect(callArgs).toEqual(
         expect.objectContaining({
@@ -491,7 +532,6 @@ describe("agent-session listQuery route boundaries (ISS-9477)", () => {
 
     expect(response.status).toBe(200);
     expect(agentSessionsService.getUsageSummary).toHaveBeenCalled();
-    // First argument only — see the lowering table above for why.
     expect(
       vi.mocked(agentSessionsService.getUsageSummary).mock.calls[0][0]
     ).toEqual(

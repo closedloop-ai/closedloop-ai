@@ -37,6 +37,7 @@ import {
   type WriterFixture,
   wireClerkGitHubToken,
 } from "../support/integrations/github/pr-lifecycle-writer.test-fixtures";
+import { drainUntilQuiescent } from "../support/stored-values/drain-until-quiescent";
 
 vi.mock("@repo/github", async () => {
   const actual =
@@ -51,9 +52,6 @@ vi.mock("@repo/github/user-token-auth", () => ({
   getUserTokenOctokit: vi.fn(),
 }));
 
-// The user lane reads its token from Clerk (PLN-1742 M5 tail), so the suite
-// stands up a Clerk that serves one — without it every write under test denies
-// with `no_credential` before reaching the writer it is meant to exercise.
 vi.mock("@repo/auth/server", () => ({
   clerkClient: vi.fn(),
 }));
@@ -86,9 +84,9 @@ describe.skipIf(!hasDatabase)(
         const input = backfillInput(fixture);
 
         await githubBackfillProjectionWriter.write(input);
-        const first = await readWriterState(fixture);
+        const first = await readSettledWriterState(fixture);
         await githubBackfillProjectionWriter.write(input);
-        const replay = await readWriterState(fixture);
+        const replay = await readSettledWriterState(fixture);
 
         expect(first.atoms).toEqual([
           expect.objectContaining({
@@ -135,7 +133,7 @@ describe.skipIf(!hasDatabase)(
           backfillInput(fixture, closedPullRequest(secondClosedAt))
         );
 
-        const state = await readWriterState(fixture);
+        const state = await readSettledWriterState(fixture);
         expect(closeOccurrences(state)).toEqual(
           closeOccurrenceExpectations(state, [firstClosedAt, secondClosedAt])
         );
@@ -177,7 +175,7 @@ describe.skipIf(!hasDatabase)(
           lifecycleAtomProjectionChangeCount: 2,
           branchLastActivityProjectionChangeCount: 1,
         });
-        const state = await readWriterState(fixture);
+        const state = await readSettledWriterState(fixture);
         expect(state.atoms).toHaveLength(2);
         expect(state.branch.lastActivityAt).toEqual(new Date(mergedAt));
       } finally {
@@ -216,12 +214,12 @@ describe.skipIf(!hasDatabase)(
           status: GitHubServerSyncStatus.Refreshed,
           reason: GitHubSyncResultReason.Success,
         });
-        const first = await readWriterState(fixture);
+        const first = await readSettledWriterState(fixture);
         await expect(refreshTombstoned(fixture, 31_000)).resolves.toEqual({
           status: GitHubServerSyncStatus.Refreshed,
           reason: GitHubSyncResultReason.Success,
         });
-        const replay = await readWriterState(fixture);
+        const replay = await readSettledWriterState(fixture);
 
         expect(first.atoms).toEqual([
           expect.objectContaining({
@@ -277,7 +275,7 @@ describe.skipIf(!hasDatabase)(
           }
         );
 
-        const state = await readWriterState(fixture);
+        const state = await readSettledWriterState(fixture);
         expect(closeOccurrences(state)).toEqual(
           closeOccurrenceExpectations(state, [firstClosedAt, secondClosedAt])
         );
@@ -550,6 +548,11 @@ function seedReplacementPullRequest(fixture: WriterFixture): Promise<string> {
     });
     return replacement.id;
   });
+}
+
+async function readSettledWriterState(fixture: WriterFixture) {
+  await drainUntilQuiescent();
+  return readWriterState(fixture);
 }
 
 function readWriterState(fixture: WriterFixture) {

@@ -1,7 +1,3 @@
-/**
- * ISS-11589: the Branches card's Median PR size over twinned pull-request rows,
- * and the star that has to say which shortfall it is describing.
- */
 import {
   BranchMetricAvailability,
   BranchMetricDisclosure,
@@ -21,10 +17,6 @@ const BEFORE_WINDOW = "2026-06-01T00:00:00.000Z";
 
 describe("calculateMedianPrSize — twinned pull-request rows", () => {
   it("keeps a pull request whose App row is sized and whose twin is not", () => {
-    // The population before the tie-break held only PR #3: #1 and #2 were each
-    // claimed by two rows that disagreed, and both rows of each pair were
-    // dropped. The median was then taken over a third of the pull requests the
-    // card had actually read.
     const result = medianFor([
       pullRequest("acme/web#1", { additions: 500, githubId: "PR_1" }),
       pullRequest("acme/web#1", { additions: null, deletions: null }),
@@ -72,8 +64,6 @@ describe("calculateMedianPrSize — the star names its own cause", () => {
   });
 
   it("names the coverage gap, not sizes, when every merged PR is sized", () => {
-    // The observed defect: sizing coverage was PERFECT and the card still told
-    // the reader that qualifying pull request sizes were unavailable.
     const input = baseInput([pullRequest("acme/web#1", { additions: 100 })]);
     input.pullRequestCoverageComplete = false;
 
@@ -98,9 +88,6 @@ describe("calculateMedianPrSize — the star names its own cause", () => {
   });
 
   it("claims no coverage pair when a gap and an unsized PR coexist", () => {
-    // `merged.length` is itself an undercount under a gap, so printing it as
-    // the total would assert exact coverage of a population this fold cannot
-    // see — the same refusal the merge-rate sibling makes.
     const input = baseInput([
       pullRequest("acme/web#1", { additions: 100 }),
       pullRequest("acme/web#2", { additions: null, deletions: null }),
@@ -117,9 +104,6 @@ describe("calculateMedianPrSize — the star names its own cause", () => {
 
 describe("calculateMedianPrSize — a twin disagreement the tie-break cannot settle", () => {
   it("drops a pull request whose twins disagree about when it merged", () => {
-    // The tie-break ranks diff stats and nothing else, so it confers no
-    // authority here: letting the sized row carry a merge instant its twin
-    // contradicts would publish a population decided by arrival order.
     const input = baseInput([
       pullRequest("acme/web#1", { additions: 100 }),
       pullRequest("acme/web#2", { additions: 500 }),
@@ -147,11 +131,6 @@ describe("calculateMedianPrSize — a twin disagreement the tie-break cannot set
   });
 
   it("stars a figure whose twin pair was decided by arrival order", () => {
-    // tamsinb review on #8237: desktop never writes a `githubId`, so two sized
-    // repo-less rows disagreeing about #2 leave arrival order holding the
-    // answer. That pair carried `conflicted` before the tie-break existed, and
-    // publishing the winner as Complete would hide a stale `linesAdded` behind
-    // an unstarred number.
     const input = baseInput([
       pullRequest("acme/web#1", { additions: 100 }),
       pullRequest("acme/web#2", { additions: 500 }),

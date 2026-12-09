@@ -1,14 +1,3 @@
-/**
- * A chart tile's heading is the catalog title on every surface (ISS-12638,
- * operator ruling: titles are the same in single-user and logged-in mode).
- *
- * The desktop producer labels its KLOC series and KPI with the captured-PR noun
- * while the catalog says "KLOC merged". These drive the real `InsightsTile` with
- * those conflicting labels and assert the heading, the expand control, the
- * modal's accessible name and the heatmap's grid name all stay on the catalog
- * title, so a card never renames itself from the response it is given.
- */
-
 import type {
   DeliveryInsightsResponse,
   KpiStat,
@@ -22,9 +11,6 @@ import { getTile, type TileDescriptor } from "../../lib/tile-catalog";
 import { InsightsTile } from "../insights-tile";
 import type { InsightsSectionData } from "../tile-content";
 
-// Recharts measures a container jsdom gives no size, so the real area/bar charts
-// render nothing useful and only add noise. The heatmap is NOT mocked — its
-// sr-only grid label is one of the strings under test.
 vi.mock("@repo/design-system/components/ui/time-series-area-chart", () => ({
   TimeSeriesAreaChart: () => <div data-testid="area-chart" />,
 }));
@@ -51,7 +37,6 @@ describe("chart tile headings follow the catalog, not the response (ISS-12638)",
     expect(
       screen.queryByText(`${PRODUCER_METRIC_LABEL} over time`)
     ).not.toBeInTheDocument();
-    // The expand control and the modal it opens name the same chart.
     await user.click(
       screen.getByRole("button", { name: `Expand ${catalogTitle}` })
     );
@@ -117,10 +102,6 @@ function tile(tileId: string): TileDescriptor {
   return descriptor;
 }
 
-/**
- * The card's own heading. Scoped to the header because the heatmap's sr-only
- * grid label carries the same resolved string in the card body.
- */
 function cardHeading(text: string) {
   return screen.getByText(text, {
     selector: '[data-slot="card-header"] span',

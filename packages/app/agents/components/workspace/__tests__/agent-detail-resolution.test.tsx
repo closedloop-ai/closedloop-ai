@@ -1,26 +1,3 @@
-/**
- * ISS-4495: Regression coverage for the resolution badge AS THE PRODUCT WIRES
- * IT — through the real `AgentDetail` call path, not a synthetic prop bundle.
- *
- * `AgentDetail` is the ONLY production caller of `ResolutionBadge`, and it wires
- * exactly two inputs into the badge:
- *   - `resolvedState={data.resolvedState}` (the org-folded honest state), and
- *   - `normalizerContractVersion={currentVersion?.normalizerContractVersion}`
- *     (the contract the CURRENT revision's fingerprint was produced under).
- * It never passes `observedDefinitionHash` / `currentDefinitionHash`, so the
- * two fingerprint-diff states (`stale-definition`) are unreachable from this
- * surface by design — a component's current revision IS the current definition,
- * so there is no second hash to diff at the header. That pure-fingerprint
- * derivation is covered where it actually lives, in the model-owned
- * `packages/api/src/types/component-resolution.test.ts`.
- *
- * These tests therefore assert the states the product genuinely constructs:
- *  - resolved / unresolved / unavailable derive from `resolvedState` through the
- *    real detail render, and
- *  - `contract-mismatch` IS reachable via the real wiring when the current
- *    revision carries an unknown `normalizerContractVersion`.
- */
-
 import { NORMALIZER_CONTRACT_VERSION } from "@repo/api/src/definition-fingerprint";
 import {
   type AgentComponentDetail,
@@ -87,8 +64,6 @@ function makeDetail(
     tokenEfficiencyDelta: null,
     efficiencyTrend: [],
     mergedPrs: null,
-    qualityScore: null,
-    qualityDelta: null,
     ...overrides,
   };
 }
@@ -128,8 +103,6 @@ function renderDetail(detail: AgentComponentDetail) {
   );
 }
 
-// A current revision carrying a fingerprint under the KNOWN contract, so the
-// badge's `normalizerContractVersion` input is well-formed.
 function currentRevision(normalizerContractVersion: number) {
   return {
     hash: "aaaaaaa0000",
@@ -175,11 +148,6 @@ describe("AgentDetail — resolution badge derives from the real production wiri
   });
 
   it("renders 'Contract mismatch' via the real wiring when the CURRENT revision's normalizer contract is unknown", async () => {
-    // This is the fingerprint-refined state the product genuinely reaches: the
-    // detail passes `currentVersion.normalizerContractVersion` into the badge,
-    // so a current revision produced under a FUTURE contract the client can't
-    // interpret surfaces as contract-mismatch through the real call path — not a
-    // synthetic prop combination.
     renderDetail(
       makeDetail({
         resolvedState: ComponentResolvedState.Resolved,
@@ -189,16 +157,11 @@ describe("AgentDetail — resolution badge derives from the real production wiri
     expect(
       await screen.findByText(CONTRACT_MISMATCH.label)
     ).toBeInTheDocument();
-    // Not silently downgraded to a plain 'Resolved'.
     expect(screen.queryByText(RESOLVED.label)).not.toBeInTheDocument();
-    // The fingerprint-diff state is NOT reachable from this surface (no observed
-    // hash is wired), so it must never appear here.
     expect(screen.queryByText(STALE.label)).not.toBeInTheDocument();
   });
 
   it("stays 'Resolved' (older-client compat) when the current revision carries no normalizer contract", async () => {
-    // A version-skewed detail omits `normalizerContractVersion`; the badge must
-    // degrade to the honest base state, not invent a mismatch.
     renderDetail(
       makeDetail({
         resolvedState: ComponentResolvedState.Resolved,

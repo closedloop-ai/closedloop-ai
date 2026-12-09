@@ -51,7 +51,6 @@ function installDesktopApi(
   });
 }
 
-/** Let the in-flight read resolve without advancing the clock. */
 async function flush(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -105,7 +104,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     const { result } = renderHook(() => useOnboardingLocalState(true));
     await flush();
 
-    // Nothing to retry toward — this must settle, not climb the ladder.
     expect(result.current.state).toBe("bridge-absent");
   });
 
@@ -124,7 +122,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     expect(result.current.state).toBe("forbidden");
 
     await advance(ONBOARDING_LOCAL_STATE_POLL_MS * 10);
-    // Asking a settled authorization question again, forever, is the defect.
     expect(getState).toHaveBeenCalledTimes(1);
   });
 
@@ -140,7 +137,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     const { result } = renderHook(() => useOnboardingLocalState(true));
     await flush();
 
-    // ISS-8776: a teardown race is a DIFFERENT FACT from an auth refusal.
     expect(result.current.state).toBe("window-gone");
   });
 
@@ -166,8 +162,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     let calls = 0;
     installDesktopApi(() => {
       calls += 1;
-      // Second reply carries an OLDER inventory revision than the first: a late
-      // answer from a sweep that has already been superseded.
       return Promise.resolve(
         snapshot({
           analysisEta: {
@@ -190,7 +184,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     if (result.current.state !== "ready") {
       return;
     }
-    // The held snapshot stays at the newer revision.
     expect(result.current.snapshot.analysisEta.inventoryRevision).toBe(7);
   });
 
@@ -198,9 +191,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     let calls = 0;
     installDesktopApi(() => {
       calls += 1;
-      // Main reads the CURRENT identity every time, so a sign-in mid-onboarding
-      // legitimately changes this. Rejecting it would freeze the hook for the
-      // rest of the session.
       return Promise.resolve(
         snapshot({ computeTargetId: calls === 1 ? "ct-01" : "ct-99" })
       );
@@ -228,7 +218,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     );
     await flush();
 
-    // The echo disagreed with what we asked for, so this answer is not ours.
     expect(result.current.state).toBe("loading");
   });
 
@@ -239,8 +228,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     const { result } = renderHook(() => useOnboardingLocalState(true));
     await flush();
 
-    // Onboarding genuinely runs before sign-in, so the identity is legitimately
-    // absent and the payload must still be usable.
     expect(result.current.state).toBe("ready");
   });
 
@@ -277,8 +264,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
     );
 
     const { result, unmount } = renderHook(() => useOnboardingLocalState(true));
-    // Captured BEFORE unmount: after it, `result.current` stops tracking, so
-    // comparing against a post-unmount read would prove nothing.
     expect(result.current.state).toBe("loading");
     unmount();
 
@@ -287,9 +272,6 @@ describe("useOnboardingLocalState (ISS-8376)", () => {
       await Promise.resolve();
     });
 
-    // The load never settled into `ready`, which is what the post-await
-    // `cancelled` check buys. Delete that guard and React logs a setState on an
-    // unmounted component and this value moves.
     expect(result.current.state).toBe("loading");
   });
 });

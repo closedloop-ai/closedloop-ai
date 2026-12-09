@@ -1,4 +1,3 @@
-/** REST list fixtures shared by the pull request comment list suites. */
 export function makeIssueComments(count: number) {
   return Array.from({ length: count }, (_, index) => ({
     id: index + 1,
@@ -46,7 +45,6 @@ export function makeReviews(count: number) {
   }));
 }
 
-/** A paginated GitHub list endpoint over `rows`, honoring `page` and `per_page`. */
 export function servePages<T>(rows: T[]) {
   return ({ page, per_page: perPage }: { page: number; per_page: number }) =>
     Promise.resolve({

@@ -1,10 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { env } from "@/env";
 
-/**
- * Validate the x-internal-secret header using constant-time comparison.
- * Returns true if the header matches the configured INTERNAL_API_SECRET.
- */
 export function validateInternalSecret(request: Request): boolean {
   const internalSecret = env.INTERNAL_API_SECRET;
   const headerSecret = request.headers.get("x-internal-secret");

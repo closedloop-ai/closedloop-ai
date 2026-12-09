@@ -6,8 +6,6 @@ import {
   deriveDefinitionAbsence,
 } from "../definition-absence";
 
-// NORMALIZER_CONTRACT_VERSION is 1 — any other value forces a contract-mismatch
-// refinement of the `resolved` raw state.
 const MISMATCHED_CONTRACT_VERSION = 2;
 
 describe("deriveDefinitionAbsence", () => {
@@ -128,8 +126,6 @@ describe("deriveDefinitionAbsence", () => {
   });
 
   it("never upgrades an unresolved raw state to CapturedEmpty, even with a captured body", () => {
-    // The carve-out is scoped to the `resolved` family — an unresolved name-only
-    // component stays NeverRecorded regardless of `bodyCaptured`.
     const resolution: ComponentResolutionInput = {
       resolvedState: ComponentResolvedState.Unresolved,
     };

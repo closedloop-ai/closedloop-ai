@@ -1,7 +1,7 @@
 import { TeamRole } from "@repo/api/src/types/teams";
+import { useTeamModal } from "@repo/app/teams/components/use-team-modal";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useTeamModal } from "../use-team-modal";
 import {
   addMemberMutation,
   addRepoMutation,
@@ -9,7 +9,6 @@ import {
   createTeamMutation,
   deleteTeamMutation,
   fakeSubmitEvent,
-  mockNavigate,
   mockUseCurrentUser,
   mockUseOrganizationUsers,
   mockUseTeamMembers,
@@ -22,14 +21,6 @@ import {
   updateRoleMutation,
   updateTeamMutation,
 } from "./support/use-team-modal-mocks";
-
-vi.mock("@repo/navigation/use-navigation", () => ({
-  useNavigation: () => ({ navigate: mockNavigate }),
-}));
-
-vi.mock("@/hooks/use-org-slug", () => ({
-  useOrgSlug: () => "acme",
-}));
 
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useCurrentUser: () => mockUseCurrentUser(),
@@ -87,11 +78,6 @@ describe("useTeamModal — create mode", () => {
     expect(result.current.isCreateOwnerPending).toBe(false);
   });
 
-  // ISS-9794. `/me` settling with no user is a finished read, not a slow one: the shared
-  // query client fails a response-backed error without retrying, and nothing
-  // re-runs the read until the user asks (ISS-11068). The two owner flags must
-  // therefore disagree here — a pending flag that stayed true is what let the
-  // members panel claim to be loading forever.
   it("reports the owner unavailable, not pending, once /me settles with no user", () => {
     mockUseCurrentUser.mockReturnValue({ data: undefined, isPending: false });
     const onClose = vi.fn();
@@ -107,11 +93,6 @@ describe("useTeamModal — create mode", () => {
     expect(result.current.disableSubmit).toBe(true);
   });
 
-  // ISS-11068. Retry re-reads `/me`, and TanStack puts a query with no data
-  // back to `pending` while it does, keeping `errorUpdatedAt` — the harness
-  // models that. The retry stays
-  // in the failed state (so the panel keeps its Retry button) and only a
-  // resolved user makes the dialog submittable.
   it("re-reads /me on retry and becomes submittable once the owner resolves", () => {
     const refetch = vi.fn();
     mockUseCurrentUser.mockReturnValue({
@@ -199,9 +180,6 @@ describe("useTeamModal — create mode", () => {
     expect(result.current.disableSubmit).toBe(true);
   });
 
-  // Review on #7850: a focus or reconnect refetch re-reads a failed `/me`
-  // without anyone pressing Retry. It must stay in the failed state too, so
-  // the panel does not swap to the loading copy under a focused Retry.
   it("keeps the failed state through a re-read nobody asked for", () => {
     const refetch = vi.fn();
     mockUseCurrentUser.mockReturnValue({
@@ -263,7 +241,6 @@ describe("useTeamModal — create mode", () => {
   });
 
   it("ignores handleAddMember before member drafts have hydrated", () => {
-    // currentUser still unresolved => memberDrafts is null.
     mockUseOrganizationUsers.mockReturnValue({
       data: [ORG_USER_B],
       isLoading: false,
@@ -293,7 +270,6 @@ describe("useTeamModal — create mode", () => {
     const onClose = vi.fn();
     const { result } = renderHook(() => useTeamModal({ onClose }));
 
-    // Only the current user is seeded, so Bob is still available.
     expect(result.current.availableUsers.map((u) => u.id)).toEqual([
       ORG_USER_B.id,
     ]);
@@ -315,10 +291,8 @@ describe("useTeamModal — create mode", () => {
         role: TeamRole.Admin,
       }),
     ]);
-    // Picker resets after staging.
     expect(result.current.selectedUserId).toBe("");
     expect(result.current.selectedRole).toBe(TeamRole.Member);
-    // Bob is now staged, so he drops out of availableUsers.
     expect(result.current.availableUsers).toEqual([]);
   });
 
@@ -369,7 +343,7 @@ describe("useTeamModal — create mode", () => {
     expect(createTeamMutation.mutate).not.toHaveBeenCalled();
   });
 
-  it("creates the team, adds staged non-owner members, navigates, and closes", async () => {
+  it("creates the team, adds staged non-owner members, hands it to onCreated, and closes", async () => {
     mockUseCurrentUser.mockReturnValue({
       data: CURRENT_USER,
       isPending: false,
@@ -380,7 +354,10 @@ describe("useTeamModal — create mode", () => {
     });
     const onClose = vi.fn();
     const onSuccess = vi.fn();
-    const { result } = renderHook(() => useTeamModal({ onClose, onSuccess }));
+    const onCreated = vi.fn();
+    const { result } = renderHook(() =>
+      useTeamModal({ onClose, onSuccess, onCreated })
+    );
 
     act(() => {
       result.current.setName("Platform");
@@ -407,16 +384,13 @@ describe("useTeamModal — create mode", () => {
       await options.onSuccess(newTeam);
     });
 
-    // The server already auto-adds the caller as Owner; only Bob's addition fires.
     expect(addMemberMutation.mutateAsync).toHaveBeenCalledTimes(1);
     expect(addMemberMutation.mutateAsync).toHaveBeenCalledWith({
       teamId: newTeam.id,
       userId: ORG_USER_B.id,
       role: TeamRole.Member,
     });
-    expect(mockNavigate).toHaveBeenCalledWith(
-      `/acme/teams/${newTeam.id}/projects`
-    );
+    expect(onCreated).toHaveBeenCalledWith(newTeam);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
@@ -431,7 +405,8 @@ describe("useTeamModal — create mode", () => {
       isLoading: false,
     });
     const onClose = vi.fn();
-    const { result } = renderHook(() => useTeamModal({ onClose }));
+    const onCreated = vi.fn();
+    const { result } = renderHook(() => useTeamModal({ onClose, onCreated }));
     act(() => {
       result.current.setName("Platform");
       result.current.setSelectedUserId(ORG_USER_B.id);
@@ -448,17 +423,17 @@ describe("useTeamModal — create mode", () => {
     expect(result.current.error).toBe("Membership save failed");
     expect(result.current.memberDrafts).toHaveLength(2);
     expect(onClose).not.toHaveBeenCalled();
-    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
     await act(async () => result.current.handleSubmit(fakeSubmitEvent()));
     expect(createTeamMutation.mutate).toHaveBeenCalledTimes(1);
     expect(addMemberMutation.mutateAsync).toHaveBeenCalledTimes(2);
-    expect(mockNavigate).toHaveBeenCalledWith(
-      "/acme/teams/team-created/projects"
+    expect(onCreated).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "team-created" })
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("does not navigate from a save that completes after the dialog unmounts", async () => {
+  it("does not hand off a save that completes after the dialog unmounts", async () => {
     mockUseCurrentUser.mockReturnValue({
       data: CURRENT_USER,
       isPending: false,
@@ -474,8 +449,9 @@ describe("useTeamModal — create mode", () => {
     addMemberMutation.mutateAsync.mockImplementationOnce(() => pendingMember);
     const onClose = vi.fn();
     const onSuccess = vi.fn();
+    const onCreated = vi.fn();
     const { result, unmount } = renderHook(() =>
-      useTeamModal({ onClose, onSuccess })
+      useTeamModal({ onClose, onSuccess, onCreated })
     );
     act(() => {
       result.current.setName("Platform");
@@ -493,7 +469,7 @@ describe("useTeamModal — create mode", () => {
       completeMember?.();
       await pendingMember;
     });
-    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(onSuccess).not.toHaveBeenCalled();
   });

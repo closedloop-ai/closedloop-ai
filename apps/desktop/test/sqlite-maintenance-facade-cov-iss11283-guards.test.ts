@@ -1,17 +1,3 @@
-/**
- * @file sqlite-maintenance-facade-cov-iss11283-guards.test.ts
- * @description ISS-11283 (lane C reserve): the guard and failure arms of the
- * maintenance facade `createMaintenanceFacade` spreads onto the store —
- *   - `recordCollectionModeViolation`, `claimProjectionCandidate` and
- *     `releaseProjectionCandidate` refuse an empty key and write nothing;
- *   - `deleteSessionRow` refuses a non-terminal session and reports it;
- *   - `recordCollectionModeViolation`, `captureRepoIdentity` and
- *     `runHistoricalBackfill` log a failed write/read and resolve instead of
- *     rejecting.
- * Failures are real: a SQLite trigger refusing the write, or a store missing
- * the table a query reads. The empty-key guards are proven against a session
- * whose id IS the empty string, so a missing guard would visibly write.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -95,7 +81,6 @@ describe("maintenance facade empty-key guards (ISS-11283)", () => {
     await db.recordCollectionModeViolation("claude", "");
     expect(await violationRows()).toEqual([]);
 
-    // Control: a complete key is recorded, so the empty-key silence is the guard.
     await db.recordCollectionModeViolation("claude", "external-1");
     expect(await violationRows()).toEqual([{ summary: "claude" }]);
   });
@@ -111,7 +96,6 @@ describe("maintenance facade empty-key guards (ISS-11283)", () => {
     expect(await candidateRevision("")).toBe("r1");
     expect(await candidateRevision("sess")).toBeNull();
 
-    // Control: a complete key does write, and a non-empty id does release.
     await db.claimProjectionCandidate("sess", "r3");
     expect(await candidateRevision("sess")).toBe("r3");
     await db.releaseProjectionCandidate("sess");

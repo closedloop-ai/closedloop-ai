@@ -51,7 +51,6 @@ type CompleteArtifactLoc = {
   filesChanged: number;
 };
 
-/** Select the requested or default pull request from the Branch's local rows. */
 export function selectDesktopDetailPullRequest(
   rows: readonly BranchPrRow[],
   options: Omit<SharedBranchesDetailRequest, "id">
@@ -135,7 +134,6 @@ function selectCandidateSet(
   };
 }
 
-/** Return one all-or-nothing selected-PR LOC triple; partial or bad data is absent. */
 function completeArtifactLoc(
   candidate: {
     linesAdded: number | null;
@@ -167,7 +165,6 @@ function isBoundedCount(value: number | null): value is number {
   );
 }
 
-/** Project the selected local PR and its explicit immutable-evidence gap. */
 export function selectedPullRequestDetailFields(
   selection: BranchAssociatedPullRequestSelection<DesktopAssociatedPullRequestCandidate>
 ): Pick<BranchPageDetail, "selectedPullRequest" | "selectedPullRequestChecks"> {
@@ -184,8 +181,6 @@ export function selectedPullRequestDetailFields(
       body: null,
       headRefOid: null,
       mergeCommitSha: null,
-      // ISS-8241: `BranchPrRow` carries neither, so the local lane has nothing
-      // measured to report.
       baseRefName: null,
       authorLogin: null,
       changedFiles: selected?.filesChanged ?? null,
@@ -201,7 +196,6 @@ export function selectedPullRequestDetailFields(
   };
 }
 
-/** Local Desktop has branch-name evidence only; cloud PRODUCES links are absent. */
 export function localDeliveredArtifactFields(
   branchName: string
 ): Pick<BranchPageDetail, "linkedArtifacts" | "linkedArtifactsCollection"> {

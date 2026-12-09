@@ -1,15 +1,3 @@
-/**
- * @file component-invocation-stored-event-fields.ts
- * @description The three properties the stored-row rebuild derives from an
- * `events.data` payload: the invocation KIND and key, the harness tool-use id,
- * and (ISS-10730) the per-edit line delta.
- *
- * Extracted from `component-invocations.ts`, which is over the file-size
- * ceiling and shrink-only (root AGENTS.md). One responsibility: reading an
- * untrusted persisted JSON payload and answering what it says about the
- * invocation, with no knowledge of how a candidate is assembled.
- */
-
 import {
   AgentComponentInvocationKind,
   type AgentComponentInvocationKind as InvocationKindValue,

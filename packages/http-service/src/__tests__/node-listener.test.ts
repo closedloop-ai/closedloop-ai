@@ -78,7 +78,6 @@ type RawResponse = {
   body: string;
 };
 
-/** Writes `request` byte for byte and reads the answer until the server closes. */
 function raw(request: string): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, "127.0.0.1");
@@ -113,7 +112,6 @@ const request = (method: string, target: string, version = "1.1") =>
     ? `${method} ${target} HTTP/1.0\r\n\r\n`
     : `${method} ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`;
 
-/** A `Transfer-Encoding: chunked` POST with no content-length, one chunk per string. */
 function chunkedPost(target: string, chunks: string[]): string {
   const body = chunks
     .map((chunk) => `${chunk.length.toString(16)}\r\n${chunk}\r\n`)

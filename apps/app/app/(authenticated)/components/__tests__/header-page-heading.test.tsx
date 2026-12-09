@@ -1,15 +1,3 @@
-/**
- * @file header-page-heading.test.tsx
- * @description ISS-5008. Eight of the nine authenticated web routes measured in
- * production rendered zero `h1`: the page name lived only in the breadcrumb
- * bar, which is a `nav`, not a heading — so a screen-reader user navigating by
- * heading had no entry point and could not tell which page they were on. The
- * shared {@link Header} now carries the page's `h1`, named by the current
- * crumb, for every route that does not render its own.
- *
- * WCAG 2.1 SC 1.3.1 (Info and Relationships) and SC 2.4.6 (Headings and
- * Labels).
- */
 import { expectCriticalAxeClean } from "@repo/app/test/a11y/axe";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -29,8 +17,6 @@ vi.mock("@repo/navigation/link", () => ({
   ),
 }));
 
-// Neither the sidebar trigger (needs a SidebarProvider) nor the mobile search
-// overlay (pulls the whole search stack) is the heading contract under test.
 vi.mock("@repo/design-system/components/ui/sidebar", () => ({
   SidebarTrigger: () => null,
 }));
@@ -76,8 +62,6 @@ describe("Header page heading (ISS-5008)", () => {
       />
     );
 
-    // A heading inside `nav` would name the navigation region rather than the
-    // page, so heading navigation must not land the user inside the crumb bar.
     const nav = screen.getByRole("navigation", { name: "breadcrumb" });
     const heading = screen.getByRole("heading", { level: 1 });
     expect(nav.contains(heading)).toBe(false);

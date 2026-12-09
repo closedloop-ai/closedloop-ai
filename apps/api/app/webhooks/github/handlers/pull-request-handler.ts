@@ -2,25 +2,26 @@ import type { PullRequest } from "@octokit/webhooks-types";
 import { LinkType } from "@repo/api/src/types/artifact";
 import { normalizeRepoFullName } from "@repo/api/src/types/branch";
 import type { GitHubPRState } from "@repo/api/src/types/github";
-import {
-  GitHubDirtyScopeKind,
-  GitHubDirtyTrigger,
-} from "@repo/api/src/types/github-dirty-scope";
 import { expandSlugAliases } from "@repo/api/src/types/slug-prefix";
 import type { TransactionClient } from "@repo/database";
 import { ArtifactType, ChecksStatus, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
 import { NextResponse } from "next/server";
+import { withSessionAllocationInvalidation } from "@/app/agent-sessions/service/attribution/allocation-invalidation-sink";
+import type {
+  BranchOwnerAssignment,
+  CollectBranchOwnerAssignments,
+} from "@/app/branches/branch-owner-seed/branch-owner-seed";
 import { reconcilePullRequestProviderIdentityInTransaction } from "@/app/branches/pull-request-provider-identity";
 import { pullRequestProviderLockTxOptions } from "@/app/branches/pull-request-provider-lock";
 import { runWithAttributionEvidenceGate } from "@/lib/attribution-evidence-gate-scope";
 import type { GitHubWebhookObservationContext } from "@/lib/github/github-webhook-observation";
+import { dispatchInferredOwnershipNotifications } from "@/lib/ownership-notifications";
 import { pickPullRequestArtifactReference } from "./artifact-reference";
 import {
   GitHubBranchActivityEventName,
   persistGitHubBranchActivity,
 } from "./branch-activity-producer";
-import { publishGitHubDirtyScopes } from "./dirty-scope-publisher";
 import { activeInstallationRepositoryWhere } from "./installation-repository-scope";
 import {
   applyPullRequestAction,
@@ -38,11 +39,6 @@ import {
 import { createLinkageRecords } from "./pull-request-linkage-records";
 import { writeExistingWebhookPullRequestProjection } from "./pull-request-projection";
 
-/**
- * Actions this handler processes. All other actions are ignored with an early return.
- * GitHub sends many PR action types (labeled, assigned, etc.)
- * that we don't process.
- */
 export const HANDLED_ACTIONS = new Set<HandledPullRequestEvent["action"]>([
   "opened",
   "edited",
@@ -53,7 +49,6 @@ export const HANDLED_ACTIONS = new Set<HandledPullRequestEvent["action"]>([
   "ready_for_review",
 ]);
 
-/** Actions that trigger plan reference parsing and linkage. */
 export const LINKAGE_ACTIONS = new Set(["opened", "edited", "reopened"]);
 
 type LinkableDocumentArtifact = {
@@ -64,7 +59,6 @@ type LinkableDocumentArtifact = {
   slug: string;
 };
 
-/** Handle the bounded lifecycle/linkage subset of pull_request webhooks. */
 export async function handlePullRequest(
   event: HandledPullRequestEvent,
   observationContext?: GitHubWebhookObservationContext
@@ -72,7 +66,6 @@ export async function handlePullRequest(
   const { action, pull_request, repository } = event;
   const installationId = event.installation?.id;
 
-  // Early exit for unhandled actions
   if (!HANDLED_ACTIONS.has(action)) {
     log.debug("[handlePullRequest] Skipping unhandled action", {
       action,
@@ -96,45 +89,39 @@ export async function handlePullRequest(
     );
   }
 
-  // ISS-7130: sized to the worst-case holder of the PR-provider identity lock.
-  // The FEA-3685 #3375 override was dropped because the auto-advance that took
-  // a blocking advisory lock had left this handler — true when written, and
-  // falsified by ISS-6980, which put a blocking `pg_advisory_xact_lock` back on
-  // this path (identity reconcile, then branch-association repair). That wait
-  // happens inside the transaction, so on Prisma's 5s default a contended
-  // delivery aborts with P2028 mid-wait and its projection write is simply lost.
-  // This is also the OUTERMOST transaction for the branch upsert this path
-  // reaches (`branchService.upsertBranchArtifact` joins it), whose own options
-  // are dropped once nested — same shape as `handleDeploymentStatus`.
-  const publication = await runWithAttributionEvidenceGate(async () => {
-    // ISS-12552: only a delivery that names an artifact can write the source
-    // link that reads this answer, so any other reads nothing (flag-off parity).
-    if (
-      LINKAGE_ACTIONS.has(action) &&
-      pickPullRequestArtifactReference(pull_request)
-    ) {
-      await readPullRequestAttributionEvidence(repository, installationId);
-    }
-    return await withDb.tx(
-      (tx) =>
-        processPullRequestTransaction(
-          tx,
-          event,
-          installationId,
-          observationContext
-        ),
-      pullRequestProviderLockTxOptions
-    );
+  const assigned: {
+    organizationId: string;
+    rows: readonly BranchOwnerAssignment[];
+  }[] = [];
+  await withSessionAllocationInvalidation(async () => {
+    await runWithAttributionEvidenceGate(async () => {
+      if (
+        LINKAGE_ACTIONS.has(action) &&
+        pickPullRequestArtifactReference(pull_request)
+      ) {
+        await readPullRequestAttributionEvidence(repository, installationId);
+      }
+      return await withDb.tx(
+        (tx) =>
+          processPullRequestTransaction(
+            tx,
+            event,
+            installationId,
+            observationContext,
+            (organizationId, rows) => assigned.push({ organizationId, rows })
+          ),
+        pullRequestProviderLockTxOptions
+      );
+    });
   });
-  if (publication) {
-    await publishGitHubDirtyScopes(publication);
+
+  for (const assignment of assigned) {
+    dispatchInferredOwnershipNotifications(
+      assignment.organizationId,
+      assignment.rows
+    );
   }
 
-  // ISS-4664: propagate the implementing document's tags onto the PR as GitHub
-  // labels. Runs post-commit (the produces-link is written inside the
-  // transaction above) and only for the actions that can (re)establish linkage.
-  // Idempotent and additive, so a re-delivered webhook is a no-op and manual
-  // labels are never removed.
   if (LINKAGE_ACTIONS.has(action)) {
     await reconcilePullRequestLabelsForWebhook({
       githubRepoId: String(repository.id),
@@ -154,8 +141,12 @@ async function processPullRequestTransaction(
   tx: TransactionClient,
   event: HandledPullRequestEvent,
   installationId: number,
-  observationContext?: GitHubWebhookObservationContext
-): Promise<PullRequestDirtyScopePublication | null> {
+  observationContext: GitHubWebhookObservationContext | undefined,
+  collect: (
+    organizationId: string,
+    rows: readonly BranchOwnerAssignment[]
+  ) => void
+): Promise<void> {
   const { action, pull_request, repository } = event;
   const repo = await findActivePullRequestRepository(
     tx,
@@ -169,9 +160,14 @@ async function processPullRequestTransaction(
       action,
       prNumber: pull_request.number,
     });
-    return null;
+    return;
   }
 
+  const collectAssigned: CollectBranchOwnerAssignments = (rows) => {
+    if (repo.installation.organizationId) {
+      collect(repo.installation.organizationId, rows);
+    }
+  };
   let prDetail = await findPullRequestDetail(tx, repo.id, pull_request.number);
   if (repo.installation.organizationId) {
     await reconcilePullRequestProviderIdentityInTransaction(tx, {
@@ -185,6 +181,7 @@ async function processPullRequestTransaction(
   }
   const repaired = isAuthoritativeRelinkDelivery(prDetail, pull_request, action)
     ? await repairPullRequestBranchAssociationInTransaction(tx, {
+        collectAssigned,
         organizationId:
           (prDetail?.branchArtifact ?? prDetail?.artifact)?.organizationId ??
           null,
@@ -209,35 +206,15 @@ async function processPullRequestTransaction(
     ? buildExistingPr(prDetail)
     : await findExistingBranchPr(tx, repo.id, pull_request.head.ref);
 
-  const wroteProjection = await processExistingPullRequest(
+  await processExistingPullRequest(
     tx,
     event,
     repo,
     existingPr,
-    observationContext
+    observationContext,
+    collectAssigned
   );
-  await seedPullRequestBranchOwner(tx, repo, pull_request);
-  if (!wroteProjection) {
-    return null;
-  }
-  if (!repo.installation.organizationId) {
-    return null;
-  }
-  return {
-    organizationId: repo.installation.organizationId,
-    repositoryId: repo.id,
-    repositoryFullName: repo.fullName,
-    scopes: [
-      {
-        kind: GitHubDirtyScopeKind.PullRequest,
-        repositoryId: repo.id,
-        repositoryFullName: repo.fullName,
-        branchName: pull_request.head.ref,
-        pullRequestNumber: pull_request.number,
-      },
-    ],
-    triggers: [GitHubDirtyTrigger.PullRequest],
-  };
+  await seedPullRequestBranchOwner(tx, repo, pull_request, collectAssigned);
 }
 
 function findActivePullRequestRepository(
@@ -288,7 +265,6 @@ function findPullRequestDetail(
         select: {
           organizationId: true,
           projectId: true,
-          // PR is the TARGET of a DOCUMENT -> produces -> PR link.
           targetLinks: {
             where: {
               linkType: LinkType.Produces,
@@ -356,12 +332,20 @@ async function processExistingPullRequest(
   event: HandledPullRequestEvent,
   repo: RepoWithInstallation,
   existingPr: ExistingPr | null,
-  observationContext?: GitHubWebhookObservationContext
-): Promise<boolean> {
+  observationContext?: GitHubWebhookObservationContext,
+  collectAssigned?: CollectBranchOwnerAssignments
+): Promise<void> {
   const { action, pull_request } = event;
 
   if (!existingPr) {
-    return processMissingPullRequest(tx, event, repo, observationContext);
+    await processMissingPullRequest(
+      tx,
+      event,
+      repo,
+      observationContext,
+      collectAssigned
+    );
+    return;
   }
 
   const lifecycleSubject = getLifecycleSubject(
@@ -392,7 +376,7 @@ async function processExistingPullRequest(
         : lifecycleDecision.reason,
       prNumber: pull_request.number,
     });
-    return false;
+    return;
   }
 
   if (!lifecycleDecision.apply) {
@@ -402,7 +386,7 @@ async function processExistingPullRequest(
       branchArtifactId: existingPr.id,
       reason: lifecycleDecision.reason,
     });
-    return false;
+    return;
   }
 
   await writeExistingWebhookPullRequestProjection(
@@ -427,15 +411,14 @@ async function processExistingPullRequest(
     pull_request.number
   );
 
-  // For existing PRs, attempt artifact linkage only after replay/order
-  // validation so stale terminal events cannot mutate links.
   if (LINKAGE_ACTIONS.has(action)) {
     await attemptArtifactLinkage(
       tx,
       pull_request,
       repo,
       existingPr,
-      observationContext
+      observationContext,
+      collectAssigned
     );
   }
 
@@ -446,15 +429,15 @@ async function processExistingPullRequest(
     projectedPullRequest?.id,
     observationContext
   );
-  return true;
 }
 
 async function processMissingPullRequest(
   tx: TransactionClient,
   event: HandledPullRequestEvent,
   repo: RepoWithInstallation,
-  observationContext?: GitHubWebhookObservationContext
-): Promise<boolean> {
+  observationContext?: GitHubWebhookObservationContext,
+  collectAssigned?: CollectBranchOwnerAssignments
+): Promise<void> {
   const { action, pull_request: pullRequest } = event;
   if (LINKAGE_ACTIONS.has(action)) {
     await attemptArtifactLinkage(
@@ -462,7 +445,8 @@ async function processMissingPullRequest(
       pullRequest,
       repo,
       null,
-      observationContext
+      observationContext,
+      collectAssigned
     );
     const materializedPr = await findPullRequestDetail(
       tx,
@@ -480,7 +464,7 @@ async function processMissingPullRequest(
         );
       }
     }
-    return true;
+    return;
   }
 
   log.warn("[handlePullRequest] Pull request not found in database", {
@@ -489,7 +473,6 @@ async function processMissingPullRequest(
     action,
     reason: "PR may have been created outside Symphony workflow",
   });
-  return false;
 }
 
 function getLifecycleSubject(
@@ -536,7 +519,6 @@ type ExistingPrDetail = {
   artifactId: string | null;
   branchArtifactId: string | null;
   id: string;
-  // FEA-2732: nullable for desktop-produced PRs with no GitHub node id yet.
   githubId: string | null;
   prState: GitHubPRState;
   isDraft: boolean;
@@ -614,8 +596,6 @@ function isAuthoritativeRelinkDelivery(
   ) {
     return false;
   }
-  // ISS-12344: no current-PR gate here. A PR filed under the wrong Branch need
-  // not be that Branch's current PR, and the repair only moves the PR.
   return shouldApplyPullRequestLifecycleUpdate(
     getLifecycleSubject(existingPr, pullRequest, action),
     pullRequest,
@@ -623,28 +603,11 @@ function isAuthoritativeRelinkDelivery(
   ).apply;
 }
 
-type PullRequestDirtyScopePublication = {
-  organizationId: string;
-  repositoryId: string;
-  repositoryFullName: string;
-  scopes: Array<{
-    kind: typeof GitHubDirtyScopeKind.PullRequest;
-    repositoryId: string;
-    repositoryFullName: string;
-    branchName: string;
-    pullRequestNumber: number;
-  }>;
-  triggers: (typeof GitHubDirtyTrigger.PullRequest)[];
-};
-
 async function findExistingBranchPr(
   tx: TransactionClient,
   repositoryId: string,
   branchName: string
 ): Promise<ExistingPr | null> {
-  // D2: (repository_id, branch_name) is no longer unique, but the webhook
-  // (App-repo) path always has repositoryId (1:1 with a repo full name), so
-  // findFirst by it resolves the same single row as the old findUnique.
   const branch = await tx.branchDetail.findFirst({
     where: {
       repositoryId,
@@ -715,17 +678,13 @@ async function findExistingBranchPr(
   };
 }
 
-/**
- * Attempt to link a PR to an artifact (implementation plan or feature) based
- * on references in title/body. Handles both existing PRs (edit/reopen) and
- * new PRs (opened).
- */
 async function attemptArtifactLinkage(
   tx: TransactionClient,
   pull_request: HandledPullRequestEvent["pull_request"],
   repo: RepoWithInstallation,
   existingPr: ExistingPr | null,
-  observationContext?: GitHubWebhookObservationContext
+  observationContext?: GitHubWebhookObservationContext,
+  collectAssigned?: CollectBranchOwnerAssignments
 ): Promise<void> {
   if (existingPr?.documentId) {
     log.debug(
@@ -763,11 +722,6 @@ async function attemptArtifactLinkage(
     source: primaryRef.source,
   });
 
-  // FEA-4137: a PR body may reference `ISS-42` for an existing `FEA-42` row (or
-  // the reverse once new slugs mint as ISS). Resolve the parsed slug through its
-  // cross-prefix aliases so the reference links the right artifact regardless of
-  // which prefix the author typed. Only one row exists per numeric identity, so
-  // findFirst over the alias set is unambiguous.
   const artifactRow = await tx.artifact.findFirst({
     where: {
       organizationId,
@@ -795,8 +749,6 @@ async function attemptArtifactLinkage(
     return;
   }
 
-  // Protect against slug-prefix collisions: a document with slug "FEA-42"
-  // whose type is not Feature should not be linked.
   if (artifactRow.subtype !== primaryRef.docType) {
     log.warn(
       "[handlePullRequest] Document type does not match ref prefix, skipping",
@@ -829,15 +781,12 @@ async function attemptArtifactLinkage(
       artifact,
       organizationId,
       pull_request,
-      observationContext
+      observationContext,
+      collectAssigned
     );
   }
 }
 
-/**
- * Link an existing PR artifact to a plan/feature document artifact.
- * The link itself lives as an ArtifactLink row (DOCUMENT -> produces -> PR).
- */
 async function linkExistingPrToDocument(
   tx: TransactionClient,
   existingPr: ExistingPr,
@@ -858,17 +807,14 @@ async function linkExistingPrToDocument(
   });
 }
 
-/**
- * Create a new GitHubPullRequest record and link it to a plan artifact.
- * Used for PRs opened outside Symphony that reference a plan slug.
- */
 async function createAndLinkPr(
   tx: TransactionClient,
   repo: RepoWithInstallation,
   artifact: LinkableDocumentArtifact,
   organizationId: string,
   pullRequest: HandledPullRequestEvent["pull_request"],
-  observationContext?: GitHubWebhookObservationContext
+  observationContext?: GitHubWebhookObservationContext,
+  collectAssigned?: CollectBranchOwnerAssignments
 ): Promise<void> {
   const branchArtifactId = await materializeWebhookPullRequestBranch({
     organizationId,
@@ -876,6 +822,7 @@ async function createAndLinkPr(
     artifact,
     pullRequest,
     observationContext,
+    collectAssigned,
   });
   if (!branchArtifactId) {
     return;
@@ -889,7 +836,6 @@ async function createAndLinkPr(
   });
 }
 
-/** Persist activity after repository lookup proves the PR-to-Branch association. */
 function persistAssociatedPullRequestActivity(
   event: HandledPullRequestEvent,
   existingPr: ExistingPr,

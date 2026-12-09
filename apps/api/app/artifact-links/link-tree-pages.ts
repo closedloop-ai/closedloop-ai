@@ -7,6 +7,7 @@ import type {
 import { type Prisma, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
 import { getPrismaErrorCode } from "@/lib/db-utils";
+import { sourceVisibleArtifactLinkWhere } from "@/lib/github/source-access";
 import { ARTIFACT_LINK_SELECT, toArtifactLink } from "./link-projections";
 import {
   ARTIFACT_LINK_PAGE_SIZE,
@@ -65,6 +66,7 @@ export async function readLinkTreePage(
         where: {
           organizationId: scope.organizationId,
           id: { in: page.linkIds },
+          ...sourceVisibleArtifactLinkWhere(scope.organizationId),
         },
         select: ARTIFACT_LINK_SELECT,
       })
@@ -84,7 +86,6 @@ export async function readLinkTreePage(
         : {}),
     };
   } catch (error) {
-    // Stage serves the new bundle before its additive migration runs.
     if (getPrismaErrorCode(error) !== "P2021") {
       throw error;
     }
@@ -109,7 +110,6 @@ export async function saveLinkTreePages(
   const key = queryKey(scope);
   try {
     for (
-      // Page zero always traverses afresh; storing it cannot serve a reader.
       let start = Math.max(window.skip, ARTIFACT_LINK_PAGE_SIZE);
       start < links.length;
       start += ARTIFACT_LINK_PAGE_SIZE * WRITE_BATCH_PAGES
@@ -140,8 +140,6 @@ export async function saveLinkTreePages(
     }
     return snapshotId;
   } catch (error) {
-    // The traversal succeeded. Cache persistence must not turn that read into
-    // a 500; absent snapshotId retains the existing numeric-offset fallback.
     log.error("artifact_link_tree_snapshot_unavailable", {
       organizationId: scope.organizationId,
       error,
@@ -165,8 +163,6 @@ export async function sweepExpiredLinkTreePages(): Promise<number> {
     if (pages.length === 0) {
       break;
     }
-    // Each bounded delete commits separately, so a later timeout cannot roll
-    // back earlier progress. A backlog beyond this run resumes next hour.
     const { count } = await withDb((db) =>
       db.artifactLinkTreePage.deleteMany({
         where: { expiresAt: { lte: cutoff }, OR: pages },

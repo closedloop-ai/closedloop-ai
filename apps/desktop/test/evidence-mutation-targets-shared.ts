@@ -1,10 +1,3 @@
-/**
- * @file evidence-mutation-targets-shared.ts
- * @description FEA-4010: the tiny session/tool builders the evidence-model tests
- * share. Extracted when the AA-09 C1 mutation-target suites moved into their own
- * file (`evidence-model.test.ts` reached the 1,000-line ceiling), so the two files
- * build fixtures identically instead of drifting apart on a one-sided edit.
- */
 import { categoryMixForToolUses } from "../src/main/collectors/evidence/build-session-evidence.js";
 import {
   TOOL_CATEGORY_VALUES,
@@ -17,7 +10,6 @@ import {
   type NormalizedToolUse,
 } from "../src/main/collectors/types.js";
 
-/** The fixed timestamp every builder stamps, so ordering is deterministic. */
 export const TS = "2026-06-07T00:00:00.000Z";
 
 export function tool(
@@ -33,7 +25,6 @@ export function sessionWith(
   return createNormalizedSession({ sessionId: "s", ...overrides });
 }
 
-/** The category a single tool lands in, run through the full harness-blind core. */
 export function categoryOf(
   harness: Harness,
   t: NormalizedToolUse

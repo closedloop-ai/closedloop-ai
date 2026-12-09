@@ -1,9 +1,35 @@
-import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
+import { ArtifactType } from "@repo/api/src/types/artifact";
+import {
+  AttributionRelationshipKind,
+  OperationSource,
+} from "@repo/api/src/types/attribution-evidence";
 import type {
+  DocumentCostScope,
   DocumentCostsRequest,
   DocumentCostsResponse,
 } from "@repo/api/src/types/document-costs";
-import { ArtifactRefRelation } from "@repo/api/src/types/session-artifact-link";
+import {
+  DOCUMENT_METRIC_TREND_DAYS,
+  documentMetricTrendStart,
+} from "@repo/api/src/types/document-list-summary";
+import { Result } from "@repo/api/src/types/result";
+import { Prisma } from "@repo/database";
+import {
+  type ReconciliationFailure,
+  ReconciliationFailureKind,
+} from "@repo/lib/allocation/allocation-contract";
+import { qualifiesForWritingCost } from "@repo/lib/attribution/classify-operation";
+import { MICROS_PER_USD } from "@/app/agent-sessions/service/attribution/session-allocation-inputs";
+import type {
+  AllocationWindow,
+  SessionUsageAllocation,
+  WindowAllocation,
+} from "@/app/agent-sessions/service/attribution/session-allocation-service";
+import type {
+  SessionShares,
+  WindowShares,
+} from "@/app/documents/document-cost-allocation";
+import { DOCUMENT_COST_DEFAULT_TYPES } from "@/app/documents/document-cost-population";
 import { documentCostScopeService } from "@/app/documents/document-cost-scope-service";
 
 export type FakeCostDoc = {
@@ -16,11 +42,10 @@ export type FakeCostLink = {
   sessionId: string;
   docId: string;
   organizationId: string;
-  /** Overrides the session's organization as seen by `source.is`. */
   sourceOrg?: string;
-  /** Overrides the document's organization as seen by `target.is`. */
   targetOrg?: string;
-  relation?: string;
+  evidenceOrg?: string;
+  evidence?: AttributionRelationshipKind | null;
 };
 export type FakeCostSession = {
   id: string;
@@ -41,6 +66,7 @@ export type DocumentCostDbState = {
   links: FakeCostLink[];
   sessions: FakeCostSession[];
   events: FakeTokenEvent[];
+  storedSessions?: string[];
 };
 
 type OrgIs = { is: { organizationId?: string } };
@@ -49,23 +75,11 @@ export function emptyDocumentCostState(): DocumentCostDbState {
   return { docs: [], links: [], sessions: [], events: [] };
 }
 
-/**
- * Prisma fake for document-cost reads. Every filter applies only the keys the
- * service put in its `where` (an absent key constrains nothing), so org
- * scoping is decided by the production predicate, not by the test.
- */
 export function createDocumentCostDb(state: () => DocumentCostDbState) {
-  const sessionOrg = (sessionId: string) =>
-    state().sessions.find((session) => session.id === sessionId)
-      ?.organizationId;
-  const docOrg = (docId: string) =>
-    state().docs.find((doc) => doc.id === docId)?.organizationId;
   return {
     artifact: {
       findMany: ({
         where,
-        take,
-        cursor,
       }: {
         where: {
           organizationId?: string;
@@ -73,8 +87,6 @@ export function createDocumentCostDb(state: () => DocumentCostDbState) {
           subtype?: { in: string[] };
           id?: { in: string[] };
         };
-        take?: number;
-        cursor?: { id: string };
       }) =>
         state()
           .docs.filter(
@@ -87,184 +99,204 @@ export function createDocumentCostDb(state: () => DocumentCostDbState) {
               (!where.id || where.id.in.includes(doc.id))
           )
           .sort((a, b) => a.id.localeCompare(b.id))
-          .filter((doc) => !cursor || doc.id > cursor.id)
-          .slice(0, take)
           .map((doc) => ({ id: doc.id })),
-    },
-    artifactLink: {
-      findMany: ({
-        where,
-      }: {
-        where: {
-          organizationId?: string;
-          targetId: { in: string[] };
-          source: OrgIs;
-          target: OrgIs;
-        };
-      }) =>
-        state()
-          .links.filter(
-            (link) =>
-              (!where.organizationId ||
-                link.organizationId === where.organizationId) &&
-              where.targetId.in.includes(link.docId) &&
-              (!where.source.is.organizationId ||
-                (link.sourceOrg ?? sessionOrg(link.sessionId)) ===
-                  where.source.is.organizationId) &&
-              (!where.target.is.organizationId ||
-                (link.targetOrg ?? docOrg(link.docId)) ===
-                  where.target.is.organizationId)
-          )
-          .map((link) => ({
-            sourceId: link.sessionId,
-            targetId: link.docId,
-            linkType: LinkType.RelatesTo,
-            branchParticipation: null,
-            metadata: {
-              relation: link.relation ?? ArtifactRefRelation.Created,
-            },
-          })),
     },
     sessionDetail: {
       findMany: ({
         where,
       }: {
-        where: { artifactId: { in: string[] }; artifact: OrgIs };
-      }) =>
-        state()
+        where: {
+          artifactId?: { in: string[] };
+          canonicalCopyId?: { in: string[] };
+          organizationId?: { not: string };
+          artifact?: OrgIs | { organizationId?: string };
+          tokenEvents?: { some: object };
+        };
+      }) => {
+        if (where.organizationId) {
+          const { not } = where.organizationId;
+          return state()
+            .sessions.filter(
+              (session) =>
+                session.organizationId !== not &&
+                where.artifactId?.in.includes(session.id)
+            )
+            .map((session) => ({ artifactId: session.id }));
+        }
+        const ids = where.artifactId?.in;
+        if (!(ids && where.artifact)) {
+          return [];
+        }
+        const orgId =
+          "is" in where.artifact
+            ? where.artifact.is.organizationId
+            : where.artifact.organizationId;
+        return state()
           .sessions.filter(
             (session) =>
-              where.artifactId.in.includes(session.id) &&
-              (!where.artifact.is.organizationId ||
-                session.organizationId === where.artifact.is.organizationId)
+              ids.includes(session.id) &&
+              (!orgId || session.organizationId === orgId) &&
+              (!where.tokenEvents ||
+                state().events.some((event) => event.sessionId === session.id))
           )
           .map((session) => ({
             artifactId: session.id,
+            harness: "claude",
+            externalSessionId: session.id,
+            artifact: { createdById: null },
             inputTokens: session.inputTokens,
             outputTokens: 0n,
             cacheReadTokens: 0n,
             cacheWriteTokens: 0n,
             estimatedCost: session.estimatedCost,
-          })),
-    },
-    agentSessionTokenEvent: {
-      groupBy: ({
-        where,
-        by,
-      }: {
-        where: {
-          agentSessionId: { in: string[] };
-          session: { is: { artifact: OrgIs } };
-          eventCreatedAt?: { gte?: Date; lt?: Date };
-        };
-        by: string[];
-      }) => {
-        const orgId = where.session.is.artifact.is.organizationId;
-        const groups = new Map<string, FakeTokenEvent[]>();
-        for (const event of state().events) {
-          if (
-            !where.agentSessionId.in.includes(event.sessionId) ||
-            (orgId && sessionOrg(event.sessionId) !== orgId) ||
-            (where.eventCreatedAt?.gte &&
-              event.date < where.eventCreatedAt.gte) ||
-            (where.eventCreatedAt?.lt && event.date >= where.eventCreatedAt.lt)
-          ) {
-            continue;
-          }
-          const key =
-            by.length === 1
-              ? event.sessionId
-              : `${event.sessionId}|${event.completeness}`;
-          groups.set(key, [...(groups.get(key) ?? []), event]);
-        }
-        return [...groups.values()].map((rows) =>
-          by.length === 1 ? lifetimeRow(rows) : windowedRow(rows)
-        );
+          }));
       },
     },
-    // Mirrors dailySessionCostsSql's bound values: trend start, Complete
-    // (measured), Complete (invalid filter), organization, session ids, trend
-    // start, now.
-    $queryRaw: ({ values }: { values: unknown[] }) => {
-      const [startAt, complete, , orgId, sessionIds, , nowAt] = values as [
-        string,
-        string,
-        string,
-        string,
-        string[],
-        string,
-        string,
-      ];
-      const start = new Date(startAt);
-      const bins = new Map<string, DailyBin>();
-      for (const event of state().events) {
-        if (
-          !sessionIds.includes(event.sessionId) ||
-          sessionOrg(event.sessionId) !== orgId ||
-          event.date < start ||
-          event.date >= new Date(nowAt)
-        ) {
-          continue;
-        }
-        const day = Math.floor(
-          (event.date.getTime() - start.getTime()) / 86_400_000
+    $queryRaw: (strings: TemplateStringsArray, ...bound: unknown[]) => {
+      const query = Prisma.sql(strings, ...bound);
+      if (!WRITING_EVIDENCE_SQL.test(query.sql)) {
+        throw new Error(
+          `fakeDb.$queryRaw models no statement; got: ${query.sql.slice(0, 200)}`
         );
-        const key = `${event.sessionId}|${day}`;
-        const bin = bins.get(key) ?? {
-          agentSessionId: event.sessionId,
-          day,
-          cost: 0,
-          measured: true,
-          invalidEventId: null,
-        };
-        bin.cost += event.cost ?? 0;
-        bin.measured &&= event.completeness === complete && event.cost !== null;
-        if (
-          event.completeness === complete &&
-          event.cost !== null &&
-          (event.cost < 0 || Number.isNaN(event.cost))
-        ) {
-          bin.invalidEventId ??= event.id;
-        }
-        bins.set(key, bin);
       }
-      return [...bins.values()];
+      const [organizationId, targetIds, repositorySource] = query.values;
+      return fakeEvidence(state()).filter(
+        (row) =>
+          row.organizationId === organizationId &&
+          Array.isArray(targetIds) &&
+          targetIds.includes(row.targetArtifactId) &&
+          (row.receiptId !== null || row.source === repositorySource)
+      );
     },
   };
 }
 
-type DailyBin = {
-  agentSessionId: string;
-  day: number;
-  cost: number;
-  measured: boolean;
-  invalidEventId: string | null;
-};
+function fakeEvidence(state: DocumentCostDbState) {
+  const sessionOrg = (id: string) =>
+    state.sessions.find((session) => session.id === id)?.organizationId;
+  const docOrg = (id: string) =>
+    state.docs.find((doc) => doc.id === id)?.organizationId;
+  return state.links.flatMap((link) => {
+    const kind =
+      link.evidence === undefined
+        ? AttributionRelationshipKind.Creation
+        : link.evidence;
+    const orgs = new Set([
+      link.organizationId,
+      link.sourceOrg ?? sessionOrg(link.sessionId),
+      link.targetOrg ?? docOrg(link.docId),
+    ]);
+    return kind === null || orgs.size !== 1
+      ? []
+      : [
+          {
+            organizationId: link.evidenceOrg ?? link.organizationId,
+            agentSessionId: link.sessionId,
+            targetArtifactId: link.docId,
+            relationshipKind: kind,
+            receiptId: `receipt:${link.sessionId}:${link.docId}`,
+            source: OperationSource.Mcp,
+          },
+        ];
+  });
+}
 
-function lifetimeRow(rows: FakeTokenEvent[]) {
+export function fakeAllocateSessionUsageWindows(
+  state: () => DocumentCostDbState,
+  failing: () => ReadonlySet<string> = () => new Set()
+) {
+  return (
+    input: { organizationId: string; agentSessionId: string },
+    windows: readonly AllocationWindow[]
+  ): Promise<Result<WindowAllocation[], ReconciliationFailure>> => {
+    if (failing().has(input.agentSessionId)) {
+      return Promise.resolve(
+        Result.err({ kind: ReconciliationFailureKind.ProvenExceedsMeasured })
+      );
+    }
+    const recipients = [
+      ...new Set(
+        fakeEvidence(state())
+          .filter(
+            (row) =>
+              row.agentSessionId === input.agentSessionId &&
+              row.organizationId === input.organizationId &&
+              qualifiesForWritingCost(row.relationshipKind)
+          )
+          .map((row) => row.targetArtifactId)
+      ),
+    ].sort();
+    return Promise.resolve(
+      Result.ok(
+        windows.map(
+          (window): WindowAllocation =>
+            Result.ok(
+              equalSplit(
+                state().events.filter(
+                  (event) =>
+                    event.sessionId === input.agentSessionId &&
+                    !(window.start && event.date < window.start) &&
+                    !(window.end && event.date >= window.end)
+                ),
+                recipients
+              )
+            )
+        )
+      )
+    );
+  };
+}
+
+function equalSplit(
+  events: FakeTokenEvent[],
+  recipients: string[]
+): SessionUsageAllocation {
+  const tokens = Number(events.reduce((sum, e) => sum + e.inputTokens, 0n));
+  const priced = events.filter((event) => event.cost !== null);
+  const micros = Math.round(
+    priced.reduce((sum, event) => sum + (event.cost ?? 0), 0) * 1_000_000
+  );
+  const share = (total: number, index: number) =>
+    recipients.length === 0
+      ? 0
+      : Math.floor(total / recipients.length) +
+        (index < total % recipients.length ? 1 : 0);
   return {
-    agentSessionId: rows[0].sessionId,
-    _sum: {
-      inputTokens: rows.reduce((sum, row) => sum + row.inputTokens, 0n),
-      outputTokens: 0n,
-      cacheReadTokens: 0n,
-      cacheWriteTokens: 0n,
+    allocation: {
+      totalTokens: tokens,
+      unattributedTokens: recipients.length === 0 ? tokens : 0,
+      buckets: [],
+      recipients: recipients.map((recipientKey, index) => ({
+        recipientKey,
+        provenTokens: 0,
+        estimatedTokens: share(tokens, index),
+      })),
+    },
+    priced:
+      priced.length === 0
+        ? null
+        : {
+            totalMicros: micros,
+            unattributedMicros: recipients.length === 0 ? micros : 0,
+            buckets: [],
+            recipients: recipients.map((recipientKey, index) => ({
+              recipientKey,
+              provenMicros: 0,
+              estimatedMicros: share(micros, index),
+            })),
+          },
+    unitCount: 0,
+    sourceEventWindow: { earliest: null, latest: null },
+    dayShares: [],
+    evidenceVersion: null,
+    coverage: {
+      unpricedTokens: 0,
+      allocatedCostMicros: priced.length === 0 ? null : micros,
+      sessionCostGapMicros: null,
     },
   };
 }
 
-function windowedRow(rows: FakeTokenEvent[]) {
-  const priced = rows.flatMap((row) => (row.cost === null ? [] : [row.cost]));
-  return {
-    agentSessionId: rows[0].sessionId,
-    costCompleteness: rows[0].completeness,
-    _sum: { estimatedCost: priced.reduce((sum, cost) => sum + cost, 0) },
-    _min: { estimatedCost: priced.length === 0 ? null : Math.min(...priced) },
-    _count: { _all: rows.length, estimatedCost: priced.length },
-  };
-}
-
-/** A scoped cost read through the route's own entry point. */
 export async function readScopedDocumentCosts(
   organizationId: string,
   request: DocumentCostsRequest,
@@ -282,3 +314,136 @@ export async function readScopedDocumentCosts(
   }
   return result.value;
 }
+
+export function fakeScopedCostPopulation(state: () => DocumentCostDbState) {
+  return (
+    organizationId: string,
+    _userId: string,
+    scope: DocumentCostScope
+  ): Promise<Result<string[], never>> => {
+    const { types, artifactIds, ...unmodeled } = scope;
+    if (Object.keys(unmodeled).length > 0) {
+      throw new Error(
+        `fakeScopedCostPopulation models types and artifactIds only, got ${Object.keys(unmodeled).join(", ")}`
+      );
+    }
+    const subtypes = new Set<string>(types ?? DOCUMENT_COST_DEFAULT_TYPES);
+    const ids = state()
+      .docs.filter(
+        (doc) =>
+          doc.organizationId === organizationId &&
+          (doc.type ?? ArtifactType.Document) === ArtifactType.Document &&
+          subtypes.has(doc.subtype) &&
+          (artifactIds === undefined || artifactIds.includes(doc.id))
+      )
+      .map((doc) => doc.id)
+      .sort();
+    return Promise.resolve(Result.ok(ids));
+  };
+}
+
+export function fakeStoredSessionShares(
+  state: () => DocumentCostDbState,
+  failing: () => ReadonlySet<string> = () => new Set()
+) {
+  const allocate = fakeAllocateSessionUsageWindows(state, failing);
+  return async (
+    organizationId: string,
+    sessionIds: readonly string[],
+    _recipientIds: readonly string[],
+    window: { startDate?: string; endDate?: string },
+    now: Date
+  ): Promise<SessionShares> => {
+    const stored = new Set(
+      state().storedSessions ?? state().sessions.map((session) => session.id)
+    );
+    const start = documentMetricTrendStart(now).getTime();
+    const windows: AllocationWindow[] = [
+      {
+        ...(window.startDate ? { start: new Date(window.startDate) } : {}),
+        ...(window.endDate ? { end: new Date(window.endDate) } : {}),
+      },
+      ...Array.from({ length: DOCUMENT_METRIC_TREND_DAYS }, (_, day) => ({
+        start: new Date(start + day * DAY_MS),
+        end: new Date(Math.min(start + (day + 1) * DAY_MS, now.getTime())),
+      })),
+    ];
+    const shares: SessionShares = new Map();
+    for (const sessionId of sessionIds) {
+      if (!stored.has(sessionId) || impossiblePrice(state(), sessionId)) {
+        continue;
+      }
+      const allocated = await allocate(
+        { organizationId, agentSessionId: sessionId },
+        windows
+      );
+      const slots = allocated.ok ? allocated.value : [];
+      const reconciled = slots.flatMap((slot) => (slot.ok ? [slot.value] : []));
+      if (!allocated.ok || reconciled.length !== slots.length) {
+        continue;
+      }
+      shares.set(
+        sessionId,
+        reconciled.map((slot, index) =>
+          storedWindowShares(
+            slot,
+            anyPricedIn(state(), sessionId, windows[index])
+          )
+        )
+      );
+    }
+    return shares;
+  };
+}
+
+function storedWindowShares(
+  allocation: SessionUsageAllocation,
+  anyPriced: boolean
+): WindowShares {
+  const shares: WindowShares = new Map();
+  for (const recipient of allocation.allocation.recipients) {
+    if (recipient.provenTokens + recipient.estimatedTokens > 0) {
+      shares.set(recipient.recipientKey, null);
+    }
+  }
+  if (!anyPriced) {
+    return shares;
+  }
+  for (const recipient of allocation.priced?.recipients ?? []) {
+    const micros = recipient.provenMicros + recipient.estimatedMicros;
+    if (micros > 0 || shares.has(recipient.recipientKey)) {
+      shares.set(recipient.recipientKey, micros / MICROS_PER_USD);
+    }
+  }
+  return shares;
+}
+
+function anyPricedIn(
+  state: DocumentCostDbState,
+  sessionId: string,
+  window: AllocationWindow | undefined
+): boolean {
+  return state.events.some(
+    (event) =>
+      event.sessionId === sessionId &&
+      !(window?.start && event.date < window.start) &&
+      !(window?.end && event.date >= window.end) &&
+      event.cost !== null
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+function impossiblePrice(
+  state: DocumentCostDbState,
+  sessionId: string
+): boolean {
+  return state.events.some(
+    (event) =>
+      event.sessionId === sessionId &&
+      event.cost !== null &&
+      !(Number.isFinite(event.cost) && event.cost >= 0)
+  );
+}
+
+const WRITING_EVIDENCE_SQL = /FROM agent_session_operation_evidence/;

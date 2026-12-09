@@ -1,33 +1,3 @@
-/**
- * @file invocation-sync-abandoned-part.test.ts
- * @description ISS-5855 — an invocation-delivery part whose PARENT session never
- * reached the cloud inside the retry horizon is age-budgeted into abandonment,
- * and until this check that loss produced no signal a human would notice.
- *
- * ISS-5789 made `session_missing` a bounded permanent rejection, which is correct
- * and which is exactly what made the terminal state reachable on a schedule. This
- * in-place recovery deliberately excludes this age-budgeted path, so a part
- * parked there stays incomplete upstream until a later materialization path
- * supersedes it. ISS-5347 already made the abandonment name itself in the
- * main-process log; a log is not an alert.
- *
- * These cases pin the two halves that turn it into one:
- *
- *  1. the lane records its OWN terminal cause on the row, not the cloud's ack
- *     reason — without which the loss is not selectable at all, because every row
- *     still healthily deferring inside its horizon also carries `session_missing`;
- *  2. the store-integrity probe that owns the monitored `store.integrity.*` cadence
- *     sees that marker and raises a category distinct from ISS-6209's corruption.
- *
- * SCOPE. This suite proves the age-budgeted loss is VISIBLE. It deliberately
- * asserts nothing about the attempt-budgeted in-place recovery path.
- *
- * Every case that can be a behaviour against a real store is one. The negative
- * cases are load-bearing rather than decorative: an "it emitted a diagnostic" test
- * passes just as happily when the lane emits for a row that is still retrying, so
- * the within-horizon cases below are what separate "reports the loss" from
- * "reports everything".
- */
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import {
@@ -73,20 +43,11 @@ import {
   SESSION_MISSING_HORIZON_SPENT_AT,
 } from "./helpers/invocation-sync-service-fixtures.js";
 
-/** The monitored issue category this ticket makes reachable. */
 const ABANDONED_CATEGORY = "abandoned_invocation_sync_outbox_part";
 
-/** ISS-6209's category, asserted here only to prove the two do not collapse. */
 const CORRUPT_CATEGORY = "unreadable_invocation_sync_outbox_timestamp";
 
 describe("ISS-5855 the lane names its own terminal cause when it abandons a part", () => {
-  /**
-   * The marker the whole change rests on. `last_error` previously recorded the ack
-   * REASON, and `session_missing` is carried by every row still deferring inside
-   * its horizon — so a dead-lettered row was indistinguishable from a retrying one
-   * by anything but its status, and nothing could select the abandoned population
-   * to report it.
-   */
   test("an outlived part is dead-lettered with the abandonment cause, not the ack reason", async () => {
     const source = new FakeSource(part());
     await abandoningService(
@@ -111,20 +72,6 @@ describe("ISS-5855 the lane names its own terminal cause when it abandons a part
     );
   });
 
-  /**
-   * The negative half: a row inside its horizon is never terminalized, so nothing
-   * is ever recorded as abandoned for it.
-   *
-   * Stated precisely, because the obvious reading is wrong: this case pins the
-   * BUDGET map, not the cause map. `Within` carries `permanent: false`,
-   * `decideOutboxFailure` reaches its dead-letter branch only when `permanent` is
-   * true, and `terminalCauseForRejection` is called only inside that branch — so
-   * `Within` never reaches the cause map at all, and this case cannot fail for a
-   * mutation to it. What it does catch is `Within` being priced as terminal, which
-   * would abandon healthy parts wholesale during the ordinary ordering race. The
-   * `horizon === undefined` half of the cause map is pinned by the sibling
-   * `validation_failed` case below.
-   */
   test("a part still inside its horizon is not abandoned and records no cause", async () => {
     const source = new FakeSource(part());
     await abandoningService(
@@ -149,15 +96,7 @@ describe("ISS-5855 the lane names its own terminal cause when it abandons a part
     );
   });
 
-  /**
-   * The other way an unconditional marker hides: a reason whose ack IS the whole
-   * story. `validation_failed` is attributed by the cloud to this row's own
-   * content, so overwriting it with a lane-side abandonment cause would both lose
-   * the real reason and inflate the ISS-5855 population with rows whose parent was
-   * never the problem.
-   */
   test("a content-rejected part still records the cloud's ack reason", async () => {
-    // One short of the ordinary permanent ceiling, so this ack is the terminal one.
     const source = new FakeSource(part(), 4).withPermanentAttemptCount(4);
     const service = new AgentComponentInvocationSyncService({
       isReady: () => true,
@@ -185,16 +124,6 @@ describe("ISS-5855 the lane names its own terminal cause when it abandons a part
 });
 
 describe("ISS-5855 the abandonment reaches the monitored store-integrity event", () => {
-  /**
-   * End to end, through the production service against a real store: the parent is
-   * missing, the horizon is spent, the lane abandons the part, and the probe that
-   * owns the monitored `store.integrity.*` cadence reports it.
-   *
-   * Driven by the real lane rather than by a hand-parked row for the same reason
-   * ISS-6209's race case is: the sync loop ticks every 5s while the probe's first
-   * run is 5 minutes out, so in production the probe never sees these rows as
-   * `pending` — it only ever meets them already dead-lettered.
-   */
   test("a part abandoned by the lane raises the abandoned-part issue", async () => {
     const dir = await makeInvocationSyncDir("aci-abandoned-");
     const db = await openDb(dir);
@@ -219,13 +148,6 @@ describe("ISS-5855 the abandonment reaches the monitored store-integrity event",
         "the abandonment must be selectable by the probe that reports it"
       );
 
-      // Probe at the LAST instant still inside the window, read off the row's own
-      // parking stamp. `Date.parse(NOW)` would be wrong and silently so: the
-      // service clock is injected but `deadLetterInvocationSyncPart` stamps
-      // `updated_at` from the REAL wall clock, so probing at NOW gives a NEGATIVE
-      // age that no window arithmetic can ever reject — the count would be
-      // satisfied by an unreachable instant rather than by the row being recent,
-      // and shrinking the window to 1ms would leave this green.
       const parkedAtMs = Date.parse(parked[0]?.updated_at ?? "");
       assert.ok(
         Number.isFinite(parkedAtMs),
@@ -261,17 +183,6 @@ describe("ISS-5855 the abandonment reaches the monitored store-integrity event",
     }
   });
 
-  /**
-   * The negative half against the real store, and the case that separates this
-   * change from "alert on every session_missing". A part whose parent is merely
-   * LATE is the ordinary and self-healing condition (the ordering race, cause 2 in
-   * the rejection policy); alerting on it would fire the monitored event on
-   * routine traffic and train exactly the wrong reflex about it.
-   *
-   * The fixture is identical to the case above but for the row's age, so the only
-   * thing that can make this pass while that one also passes is the horizon
-   * actually being consulted.
-   */
   test("a part whose parent is merely late raises nothing", async () => {
     const dir = await makeInvocationSyncDir("aci-abandoned-within-");
     const db = await openDb(dir);
@@ -311,22 +222,6 @@ describe("ISS-5855 the abandonment reaches the monitored store-integrity event",
     }
   });
 
-  /**
-   * Nothing in this lane ever DELETES a dead-lettered row, so an unbounded rule
-   * would pin the store permanently unhealthy on one incident — the same recovery
-   * edge ISS-6209 established for its own population, which this one reuses rather
-   * than re-deriving.
-   *
-   * The probe inside the window is REQUIRED, and was added when the window stopped
-   * being sufficient on its own: it may now only age out a row the monitor has
-   * already been told about (codex review, `invocation-sync-integrity-observation.ts`),
-   * because measured from parking alone it expires across a shutdown before any probe
-   * ran and discards the loss unreported. So the expectation this case pins is
-   * narrower than it was — the recovery edge closes for an OBSERVED row — and the
-   * behaviour it used to assert for an unobserved one now belongs to
-   * `invocation-sync-unreported-abandonment.test.ts`, which asserts the opposite of
-   * it deliberately.
-   */
   test("past its report window a reported abandoned part stops raising the issue", async () => {
     const dir = await makeInvocationSyncDir("aci-abandoned-window-");
     const db = await openDb(dir);
@@ -367,25 +262,10 @@ describe("ISS-5855 the abandonment reaches the monitored store-integrity event",
     }
   });
 
-  /**
-   * The `dead_lettered` half of the scan's `OR` is production surface THIS change
-   * added — before it, the only parked rows the scan could match were ISS-6209's,
-   * and the existing paging case in `invocation-sync-corrupt-created-at.test.ts`
-   * seeds `status: pending` rows exclusively. So every cursor continuation over a
-   * parked row was unexercised, in both populations.
-   *
-   * That is the wrong path to leave untested here for the same reason ISS-6209
-   * gave for testing its own: a backlog deep enough to page is precisely what a
-   * cloud outage produces, and a cloud outage is when parents go missing. The
-   * three populations are INTERLEAVED so the page boundary at row 200 falls
-   * mid-pattern — a cursor that advances correctly for a homogeneous page can
-   * still lose or double-count when the statuses alternate across it.
-   */
   test("the widened scan pages over parked rows without losing or double-counting", async () => {
     const dir = await makeInvocationSyncDir("aci-abandoned-page-");
     const db = await openDb(dir);
     const target = buildAgentComponentInvocationSyncSourceKey("target-page");
-    // One full page plus a remainder, so the cursor is followed at least twice.
     const totalRows = INVOCATION_SYNC_OUTBOX_INTEGRITY_PAGE_SIZE + 7;
     const perPopulation = totalRows / 3;
     try {
@@ -434,13 +314,6 @@ describe("ISS-5855 the abandonment reaches the monitored store-integrity event",
     }
   });
 
-  /**
-   * Two findings about one table, and an operator acts on them differently: a
-   * corrupt timestamp says inspect the STORE, an abandoned part says the store is
-   * fine and the DATA IS GONE. Folding ISS-5855 into ISS-6209's category would let
-   * a corruption alert mask a data-loss alert and vice versa, and would read as
-   * green here if the classifier only ever emitted one issue.
-   */
   test("corruption and abandonment raise distinct categories, not one merged issue", () => {
     const issues = collectIssues({
       unreadableCreatedAtRows: 0,
@@ -454,13 +327,6 @@ describe("ISS-5855 the abandonment reaches the monitored store-integrity event",
     ]);
   });
 
-  /**
-   * The db-host boundary is a real process boundary and its schema STRIPS unknown
-   * keys, so a desktop build newer than its db-host must degrade to "none seen"
-   * rather than fail the read or invent a count. Both shapes are covered because
-   * only the pair distinguishes "absent degrades safely" from "the field is never
-   * read at all".
-   */
   test("a db-host answering without the new count degrades to no issue", () => {
     const older = INVOCATION_SYNC_OUTBOX_INTEGRITY_SCHEMA.parse({
       unreadableCreatedAtRows: 0,
@@ -522,7 +388,6 @@ describe("ISS-5855 the abandonment reaches the monitored store-integrity event",
   });
 });
 
-/** A service over `source` answering every send `session_missing` at `nowIso`. */
 function abandoningService(
   source: FakeSource,
   nowIso: string
@@ -542,7 +407,6 @@ function abandoningService(
   });
 }
 
-/** One rejection ack matching the part it answers. */
 function rejectionAck(
   pending: {
     externalGenerationId: string;
@@ -564,7 +428,6 @@ function rejectionAck(
   };
 }
 
-/** Import one skill session and promote its generation onto the delivery queue. */
 async function seedDeliveryRow(
   db: Db,
   sessionId: string,
@@ -589,11 +452,6 @@ async function seedDeliveryRow(
   }
 }
 
-/**
- * Rewrite the promoted row's `created_at`, which is what the horizon is measured
- * from. The clock stays pinned at {@link NOW} in every case — moving the row is
- * what production does (a row ages), moving the clock is not.
- */
 function ageDeliveryRow(
   db: Db,
   targetSourceKey: string,
@@ -612,15 +470,6 @@ function ageDeliveryRow(
   );
 }
 
-/**
- * Which of the three scanned populations the paging fixture's row `index` belongs
- * to, cycling every third row so no page is homogeneous.
- *
- * A parked row's corruption is the LANE's finding, recorded in `last_error`, and
- * the scan deliberately does not re-derive it from `created_at` — so a parked row
- * here carries a readable one, which also proves the scan is reading the marker
- * rather than re-parsing the timestamp.
- */
 function pagedRowState(index: number): {
   status: string;
   lastError: string | null;
@@ -649,14 +498,12 @@ function pagedRowState(index: number): {
   };
 }
 
-/** A `created_at` that has exactly outlived the horizon as of {@link NOW}. */
 function horizonSpentCreatedAt(): string {
   return new Date(
     Date.parse(NOW) - SESSION_MISSING_MAX_RETRY_AGE_MS
   ).toISOString();
 }
 
-/** A `created_at` one second short of outliving the horizon as of {@link NOW}. */
 function horizonIntactCreatedAt(): string {
   return new Date(
     Date.parse(NOW) - SESSION_MISSING_MAX_RETRY_AGE_MS + 1000

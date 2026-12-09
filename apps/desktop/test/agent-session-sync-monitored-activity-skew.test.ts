@@ -26,9 +26,6 @@ import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 const TARGET = "target-iss-6060";
 const SESSION_ID = "session-iss-6060";
 const UPDATED_AT = "2026-08-12T12:10:00.000Z";
-// ISS-6479: the RETIRED revision, spelled out because no constant may name it
-// again — an install that drained this cursor is exactly the one whose commit
-// refs the re-tiering has to reach.
 const DRAINED_V1_SOURCE_KEY = `${AGENT_SESSION_SYNC_SOURCE_KIND}:monitored_activity_v1:${TARGET}`;
 
 const activityRef = {
@@ -270,7 +267,6 @@ async function refreshAndSettle(
   await settleSelfContinuedDrain(service);
 }
 
-/** Drain a capable-cloud sync whose ONLY persisted cursor is `sourceKey`. */
 async function drainWithSeededCursor(sourceKey: string): Promise<{
   sent: AgentSessionSyncBatch[];
   source: CapabilityProjectingSource;

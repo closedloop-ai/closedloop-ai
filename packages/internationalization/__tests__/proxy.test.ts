@@ -2,11 +2,6 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import languine from "../languine.json" with { type: "json" };
 
-// ---------------------------------------------------------------------------
-// vi.hoisted() runs before all imports and vi.mock factories, making the
-// returned value safe to reference inside mock factories.
-// ---------------------------------------------------------------------------
-
 type ResolveLocale = (request: NextRequest) => string;
 
 const captured = vi.hoisted(() => ({
@@ -18,7 +13,6 @@ vi.mock("next-international/middleware", () => ({
     resolveLocaleFromRequest?: ResolveLocale;
   }) => {
     captured.resolveLocale = options.resolveLocaleFromRequest;
-    // Return a no-op middleware stand-in; its value is not asserted by these tests.
     return () => new Response();
   },
 }));
@@ -27,14 +21,8 @@ vi.mock("@formatjs/intl-localematcher", () => ({
   match: vi.fn(),
 }));
 
-// Import after mocks are registered so the module-load-time side-effects see
-// the mocked versions of createI18nMiddleware and matchLocale.
 import { match as matchLocale } from "@formatjs/intl-localematcher";
 import "../proxy";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function makeRequest(acceptLanguage: string): NextRequest {
   return new NextRequest("http://localhost/", {
@@ -48,10 +36,6 @@ function resolveLocale(request: NextRequest): string {
   }
   return captured.resolveLocale(request);
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe("resolveLocaleFromRequest", () => {
   beforeEach(() => {

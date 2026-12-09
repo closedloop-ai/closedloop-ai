@@ -3,17 +3,6 @@ import { onboardingService } from "@/app/onboarding/service";
 import { projectsService } from "@/app/projects/service";
 import type { VibeSeedContext } from "../stage";
 
-/**
- * ISS-12017: org setup the base seed leaves out. Both go through the services
- * the product's own routes call, so the rows match what a user would leave.
- */
-
-/**
- * Link every project with no team to the team the local-trusted user owns or
- * administers (the base seed's "Default Team"), falling back to the org's oldest team. Without
- * these links the team Projects page lists nothing. Written through
- * `projectsService.update`, the PUT /projects/:id path.
- */
 export async function linkProjectsToOwnedTeam(
   context: VibeSeedContext
 ): Promise<void> {
@@ -38,11 +27,6 @@ export async function linkProjectsToOwnedTeam(
   context.log(`linked ${projects.length} project(s) to team ${teamId}`);
 }
 
-/**
- * Stamp `wizardCompletedAt`/`wizardCompletedBy` through
- * `onboardingService.completeWizard`, the POST /onboarding/complete path, so the
- * stack does not open onboarding over the seeded data.
- */
 export async function completeOnboardingWizard(
   context: VibeSeedContext
 ): Promise<void> {
@@ -61,8 +45,6 @@ export async function resolveHomeTeamId(
   const owned = await context.prisma.team.findFirst({
     where: {
       organizationId: context.organizationId,
-      // ISS-12135: `seedOrgPeople` moves the signed-in person from owner to
-      // admin of this team, so either role still identifies it.
       members: {
         some: {
           userId: context.userId,

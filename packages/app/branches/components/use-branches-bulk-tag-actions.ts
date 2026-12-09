@@ -1,8 +1,11 @@
 "use client";
 
 import { useMemo } from "react";
-// The tags slice owns the common picker and artifact mutation mechanics.
 import { useBulkTagFamilyActions } from "../../tags/components/bulk-tag-action";
+import {
+  availableTagsByRow,
+  selectionTagIds,
+} from "../../tags/lib/selection-tag-ids";
 import {
   useBranchesDataSourceOptional,
   useBranchesQueryContext,
@@ -13,7 +16,6 @@ import {
 } from "../lib/branch-action-policy";
 import type { BranchRow } from "../lib/branch-row";
 
-/** Branch identities differ from cloud artifact IDs; refresh the Branch-owned cache. */
 export function useBranchesBulkTagActions(
   rows: readonly BranchRow[],
   readOnly = false
@@ -47,16 +49,16 @@ export function useBranchesBulkTagActions(
     () =>
       rows.map((row) => ({
         ...(row.artifactId ? { artifactId: row.artifactId } : {}),
-        // DOC-36 R16 gives the bulk remove action the write scope, unlike the
-        // single-row DELETE route. `canApply` is the projected write scope.
         canApply: !readOnly && (row.tagPermissions?.canApply ?? false),
         rowId: row.id,
       })),
     [readOnly, rows]
   );
+  const tagsByRow = useMemo(() => availableTagsByRow(rows), [rows]);
   return useBulkTagFamilyActions({
     addTargets,
     queryClient,
     removeTargets,
+    removeTagIds: (rowIds) => selectionTagIds(rowIds, tagsByRow),
   });
 }

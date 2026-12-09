@@ -9,12 +9,6 @@ import {
   needsAnalyticsRepositoryFallback,
 } from "../sessions-render-model";
 
-// FEA-4299: usage OWNS the Repository filter facet. Both desktop usage paths now
-// carry a `byRepository` rollup, so the renderer must NOT let the analytics
-// breakdown (`repositoryBreakdown`) clobber a populated usage-owned facet —
-// including when analytics returns an empty array (davetho). Analytics is only a legacy fallback for a usage summary that
-// reports no repositories at all.
-
 function repo(
   repositoryFullName: string,
   sessionCount: number
@@ -71,7 +65,6 @@ describe("buildSessionsRenderModel Repository facet ownership (FEA-4299)", () =>
         repo("acme/widgets", 3),
         repo("acme/gadgets", 1),
       ]),
-      // An empty analytics breakdown must NOT clobber the usage-owned options.
       repositoryBreakdown: [],
     });
 
@@ -101,9 +94,6 @@ describe("buildSessionsRenderModel Repository facet ownership (FEA-4299)", () =>
   });
 
   it("drops the analytics breakdown entirely when there is no usage summary to fold it into", () => {
-    // ISS-5273: the no-usage state is the third place the breakdown is discarded
-    // — `usage` collapses to undefined, so a populated analytics read buys the
-    // facet nothing. This is why the read gate below treats it as "not needed".
     const model = buildSessionsRenderModel({
       displayState: "ready",
       sessionsData: emptySessionsData,
@@ -123,9 +113,6 @@ describe("needsAnalyticsRepositoryFallback (ISS-5273)", () => {
 
     expect(needsAnalyticsRepositoryFallback(facetUsage)).toBe(false);
 
-    // The gate and the fold must agree: with the gate false the analytics read is
-    // never issued, so prove the fold genuinely ignores a breakdown in this state
-    // rather than silently losing an option the user needed.
     const model = buildSessionsRenderModel({
       displayState: "ready",
       sessionsData: emptySessionsData,

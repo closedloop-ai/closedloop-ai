@@ -1,55 +1,58 @@
+import { createStsCallerIdentitySigner } from "@repo/http-service/sts-caller-identity";
 import { log } from "@repo/observability/log";
 import { isRealtimeOnlyOidcAudience } from "@repo/realtime-contract/internal";
+import { StsCallerHeader } from "@repo/realtime-contract/sts-caller";
+import {
+  LOCAL_INTERNAL_TOKEN_MAX_AGE_SECONDS,
+  REALTIME_TOKEN_KMS_ALGORITHM,
+  type RealtimeTokenLocalKey,
+} from "@repo/realtime-contract/token";
 import { getVercelOidcToken } from "@vercel/oidc";
+import { SignJWT } from "jose";
 
-/**
- * The transport `apps/api` shares across its internal-service clients
- * (realtime, doc-sync): the Vercel OIDC bearer, one deadline per call, the
- * config parse and the failure classification. A call never throws.
- */
-export type InternalServiceConfig = {
-  /** The service as `apps/api` reaches it. A path on it prefixes every call's path. */
-  url: string;
-  /**
-   * The caller's Vercel OIDC token, minted for this audience, goes as the
-   * bearer, the only credential the service accepts (ISS-11966).
-   */
-  oidcAudience: string;
-};
+export type InternalServiceConfig =
+  | {
+      url: string;
+      oidcAudience: string;
+    }
+  | {
+      url: string;
+      sts: { audience: string; region: string };
+    }
+  | {
+      url: string;
+      local: { privateKey: RealtimeTokenLocalKey; audience: string };
+    };
 
-/**
- * An unusable URL, or no audience, returns undefined, and a caller built on
- * that answers every call `not_configured` without a request. An audience
- * that is Vercel's default is dropped, never sent.
- */
 export function parseInternalServiceConfig(env: {
   internalUrl: string | undefined;
   oidcAudience: string | undefined;
+  sts?: { audience: string; region: string | undefined };
+  localPrivateKey?: RealtimeTokenLocalKey;
 }): InternalServiceConfig | undefined {
   const url = env.internalUrl?.trim();
-  const audience = env.oidcAudience?.trim();
-  if (
-    !(
-      url &&
-      URL.canParse(url) &&
-      audience &&
-      isRealtimeOnlyOidcAudience(audience)
-    )
-  ) {
+  if (!(url && URL.canParse(url))) {
     return undefined;
+  }
+  const region = env.sts?.region?.trim();
+  if (env.sts !== undefined && region) {
+    return { url, sts: { audience: env.sts.audience, region } };
+  }
+  const audience = env.oidcAudience?.trim();
+  if (!(audience && isRealtimeOnlyOidcAudience(audience))) {
+    return undefined;
+  }
+  if (env.localPrivateKey !== undefined) {
+    return { url, local: { privateKey: env.localPrivateKey, audience } };
   }
   return { url, oidcAudience: audience };
 }
 
 export const InternalCallFailure = {
   NotConfigured: "not_configured",
-  /** The call was refused before any request: a bad address, type, data or target. */
   Invalid: "invalid",
-  /** The service answered, with a status the caller does not accept. */
   Rejected: "rejected",
-  /** No answer: a network failure or the timeout. */
   Unreachable: "unreachable",
-  /** No request: the Vercel OIDC token could not be fetched. */
   TokenUnavailable: "token_unavailable",
 } as const;
 export type InternalCallFailure =
@@ -62,7 +65,6 @@ export type InternalCallFailed = {
   body?: unknown;
 };
 
-/** `body` is the parsed JSON when the response says it is JSON, else undefined. */
 export type InternalCallResponse =
   | { ok: true; status: number; body: unknown }
   | InternalCallFailed;
@@ -71,10 +73,8 @@ export type InternalCallMethod = "GET" | "POST" | "DELETE";
 
 export type InternalCallRequest = {
   method: InternalCallMethod;
-  /** Absolute, appended to the config URL's own path. */
   path: string;
   query?: Record<string, string>;
-  /** Sent as JSON; a call without one sends no body and no content-type. */
   body?: unknown;
   timeoutMs: number;
 };
@@ -84,15 +84,12 @@ export type InternalCallLog = { event: string; message: string };
 export type InternalServiceCallerOptions = {
   config: InternalServiceConfig | undefined;
   fetch?: typeof fetch;
-  /** `failed` on every failure but `not_configured`; `notConfigured` once per caller. */
   events: { failed: InternalCallLog; notConfigured: InternalCallLog };
-  /** The statuses that succeed; any 2xx when omitted. */
   accept?: (status: number) => boolean;
 };
 
 export type InternalServiceCaller = {
   call(request: InternalCallRequest): Promise<InternalCallResponse>;
-  /** Logs `events.failed` for a failure the caller found itself, before or after a request. */
   fail(
     path: string,
     failure: InternalCallFailure,
@@ -100,16 +97,13 @@ export type InternalServiceCaller = {
   ): InternalCallFailed;
 };
 
-/**
- * One caller per client: the not-configured report is latched per caller, so
- * an unconfigured client logs it once rather than on every call.
- */
 export function createInternalServiceCaller(
   options: InternalServiceCallerOptions
 ): InternalServiceCaller {
   const { config, events } = options;
   const fetchImpl = options.fetch ?? fetch;
   const accept = options.accept ?? isSuccessStatus;
+  const credentials = config === undefined ? undefined : credentialFor(config);
   let reportedUnconfigured = false;
 
   const failed = (
@@ -140,7 +134,7 @@ export function createInternalServiceCaller(
     request: InternalCallRequest
   ): Promise<InternalCallResponse> => {
     const { path } = request;
-    if (config === undefined) {
+    if (credentials === undefined) {
       if (!reportedUnconfigured) {
         reportedUnconfigured = true;
         log.warn(events.notConfigured.message, {
@@ -153,7 +147,7 @@ export function createInternalServiceCaller(
     let headers: Record<string, string>;
     try {
       headers = await requestHeaders(
-        config,
+        credentials,
         signal,
         request.body !== undefined
       );
@@ -169,7 +163,7 @@ export function createInternalServiceCaller(
     let body: unknown;
     try {
       const response = await fetchImpl(
-        internalUrl(config.url, path, request.query),
+        internalUrl(credentials.url, path, request.query),
         {
           method: request.method,
           headers,
@@ -196,11 +190,6 @@ export function createInternalServiceCaller(
   };
 }
 
-/**
- * A body that says it is JSON is parsed, and one that fails to parse reads as
- * undefined; any other body is discarded unread. Reading shares the call's
- * deadline, so a body that stalls is a timeout.
- */
 async function readBody(response: Response): Promise<unknown> {
   if (!JSON_CONTENT_TYPE.test(response.headers.get("content-type") ?? "")) {
     response.body?.cancel().catch(() => undefined);
@@ -214,7 +203,6 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
-/** `new URL(path, base)` would drop the base's own path, since `path` is absolute. */
 function internalUrl(
   base: string,
   path: string,
@@ -232,24 +220,52 @@ function isSuccessStatus(status: number): boolean {
   return status >= HTTP_OK_MIN && status <= HTTP_OK_MAX;
 }
 
-/**
- * Vercel exchanges the function's token for one with this audience and caches
- * it until it expires. The exchange shares the call's deadline, and a failed
- * one rejects: the call then goes unsent.
- */
+type CallCredentials = {
+  url: string;
+  headers: () => Promise<Record<string, string>>;
+};
+
+function credentialFor(config: InternalServiceConfig): CallCredentials {
+  if ("sts" in config) {
+    const sign = createStsCallerIdentitySigner({ region: config.sts.region });
+    const signed = { [StsCallerHeader.Audience]: config.sts.audience };
+    return { url: config.url, headers: () => sign(signed) };
+  }
+  if ("local" in config) {
+    const { privateKey, audience } = config.local;
+    return {
+      url: config.url,
+      headers: async () => {
+        const issuedAt = Math.floor(Date.now() / MS_PER_SECOND);
+        const token = await new SignJWT()
+          .setProtectedHeader({
+            alg: REALTIME_TOKEN_KMS_ALGORITHM,
+            kid: privateKey.kid,
+          })
+          .setAudience(audience)
+          .setIssuedAt(issuedAt)
+          .setExpirationTime(issuedAt + LOCAL_INTERNAL_TOKEN_MAX_AGE_SECONDS)
+          .sign(privateKey.privateKey);
+        return { authorization: `Bearer ${token}` };
+      },
+    };
+  }
+  const audience = config.oidcAudience;
+  return {
+    url: config.url,
+    headers: async () => ({
+      authorization: `Bearer ${await getVercelOidcToken({ audience })}`,
+    }),
+  };
+}
+
 async function requestHeaders(
-  config: InternalServiceConfig,
+  credentials: CallCredentials,
   signal: AbortSignal,
   hasBody: boolean
 ): Promise<Record<string, string>> {
-  const token = await untilAborted(
-    getVercelOidcToken({ audience: config.oidcAudience }),
-    signal
-  );
-  const authorization = `Bearer ${token}`;
-  return hasBody
-    ? { "content-type": "application/json", authorization }
-    : { authorization };
+  const headers = await untilAborted(credentials.headers(), signal);
+  return hasBody ? { "content-type": "application/json", ...headers } : headers;
 }
 
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -270,3 +286,4 @@ const TRAILING_SLASHES = /\/+$/;
 const JSON_CONTENT_TYPE = /^application\/(?:[\w.+-]+\+)?json\b/i;
 const HTTP_OK_MIN = 200;
 const HTTP_OK_MAX = 299;
+const MS_PER_SECOND = 1000;

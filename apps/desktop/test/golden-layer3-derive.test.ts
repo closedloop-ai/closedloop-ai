@@ -1,18 +1,3 @@
-/**
- * FEA-2649: synthetic unit tests for the Layer 3 derivation module
- * (test/golden/golden-layer3-derive.ts) — the fidelity oracle itself.
- *
- * PLN-1340 v3 (challenge round-2 adoption): the derivation cannot be its own
- * only check. These cases pin its window-edge math, median input selection,
- * top-N behavior, TZ bucket twins, and the reference_now-guard failure mode
- * against hand-computed values, so a derivation bug cannot silently bless a
- * broken aggregation as green.
- *
- * Everything here is synthetic — no corpus files, no SQLite.
- */
-// Pin a fixed NON-UTC zone before any Date use so the local-bucket twins are
-// actively exercised and deterministic across machines/CI (the FEA-2430
-// contract-test pattern).
 process.env.TZ = "America/Chicago";
 
 import assert from "node:assert/strict";
@@ -47,8 +32,6 @@ import { rangeTwin } from "./golden/golden-layer3-range-twin.js";
 const REF = "2026-07-09T22:40:42.009Z";
 const SIGNED_OVERWRITE_ERROR =
   /Refusing to overwrite SIGNED corpus expectations/;
-/** `last_activity_at`'s NOT NULL default (migration 0005) — "not computed yet".
- *  A literal, so re-valuing that sentinel reddens here rather than drifting. */
 const SESSION_EPOCH = "1970-01-01T00:00:00.000Z";
 
 function sessionRow(overrides: Partial<SessionRow>): SessionRow {
@@ -66,13 +49,6 @@ function sessionRow(overrides: Partial<SessionRow>): SessionRow {
     awaiting_input_since: null,
     cost_usd_estimated: null,
     metadata: null,
-    // The store's invariant, not a convenience: `recomputeSessionLastActivityAt`
-    // writes COALESCE(MAX(events.created_at), <started_at floor>), so a row with
-    // an earlier last activity than its start cannot exist. A row with NO start
-    // sits at the epoch SENTINEL — never null, and an all-time window admits it,
-    // which is what production does. Defaulting to null here would have
-    // described an impossible store AND inverted that behaviour. Spread AFTER
-    // the defaults so a case can still pin it.
     last_activity_at: overrides.started_at ?? SESSION_EPOCH,
     ...overrides,
   };
@@ -174,7 +150,7 @@ test("deriveMedianPrSize: enriched-only selection; all-unenriched → null", () 
   assert.equal(
     deriveMedianPrSize([
       { loc: 100, enriched: true, sized: true, day: "d" },
-      { loc: 0, enriched: false, sized: false, day: "d" }, // unknown size — excluded
+      { loc: 0, enriched: false, sized: false, day: "d" },
       { loc: 300, enriched: true, sized: true, day: "d" },
     ]),
     200
@@ -203,8 +179,6 @@ test("deriveKloc: sums ALL sized rows and rounds to 0.1; no sized row → null",
     ]),
     1.3
   );
-  // ISS-5412: a half-projected row (one line count present) IS evidence the
-  // COALESCE'd sum read, so it sizes the window even though it never medians.
   assert.equal(
     deriveKloc([
       { loc: 200, enriched: false, sized: true, day: "d" },
@@ -224,12 +198,9 @@ test("deriveKloc: sums ALL sized rows and rounds to 0.1; no sized row → null",
 });
 
 test("localDayOf/localHourOf: bucket in the pinned local timezone", () => {
-  // 2026-06-21T03:00Z: June 21 in UTC, June 20 22:00 in America/Chicago (CDT)
-  // — UTC and local calendar days DISAGREE, so a UTC regression flips the day.
   const iso = "2026-06-21T03:00:00.000Z";
   assert.equal(localDayOf(iso), "2026-06-20");
   assert.equal(localHourOf(iso), 22);
-  // Winter instant (CST, UTC-6): DST offset handled per-date by the tz db.
   assert.equal(localDayOf("2026-01-15T05:30:00.000Z"), "2026-01-14");
   assert.equal(localHourOf("2026-01-15T05:30:00.000Z"), 23);
 });
@@ -261,12 +232,10 @@ test("deriveSessionPageSet: status vocabulary, search columns, ordering", () => 
       cwd: "/home/x/100%done",
     }),
   ]);
-  // ORDER BY started_at DESC, id DESC — c and d share a start, so d first.
   assert.deepEqual(
     deriveSessionPageSet(rows, {}).map((s) => s.id),
     ["d", "c", "b", "a"]
   );
-  // WAITING = non-terminal AND awaiting; RUNNING = non-terminal AND NOT awaiting.
   assert.deepEqual(
     deriveSessionPageSet(rows, { status: "waiting" }).map((s) => s.id),
     ["c"]
@@ -280,7 +249,6 @@ test("deriveSessionPageSet: status vocabulary, search columns, ordering", () => 
     ["d", "a"]
   );
   assert.deepEqual(deriveSessionPageSet(rows, { status: "all" }).length, 4);
-  // Search hits id OR name OR cwd OR model.
   assert.deepEqual(
     deriveSessionPageSet(rows, { q: "alpha" }).map((s) => s.id),
     ["a"]
@@ -301,11 +269,6 @@ test("deriveSessionPageSet: status vocabulary, search columns, ordering", () => 
 });
 
 test("activeWriteLinks: the Wrote corpus is NOT push-qualified (ISS-8751)", () => {
-  // The production twin, `activeWriteLinkSql` in branch-reads.ts, is exactly
-  // `method IN (BRANCH_WRITE_METHOD_SQL)`. ISS-8148 / PRD-683 D7 moved
-  // publication eligibility downstream of that projection, and this derivation
-  // kept the old push gate — invisible until a corpus session finally carried a
-  // Wrote-linked branch with zero push evidence, which is what minted `#lc`.
   const rows = rowsWith([sessionRow({ id: "s1" })]);
   rows.artifacts = [
     artifactRow({ id: "a-pushed", branch_name: "pushed" }),
@@ -319,7 +282,6 @@ test("activeWriteLinks: the Wrote corpus is NOT push-qualified (ISS-8751)", () =
     linkRow({ id: "l3", artifact_id: "a-unpushed", method: "git_commit" }),
     linkRow({ id: "l4", artifact_id: "a-notbranch", method: "git_commit" }),
     linkRow({ id: "l5", artifact_id: "a-unnamed", method: "git_commit" }),
-    // A read method is not a write link on any branch, pushed or not.
     linkRow({ id: "l6", artifact_id: "a-pushed", method: "git_checkout" }),
   ];
 
@@ -331,11 +293,9 @@ test("activeWriteLinks: the Wrote corpus is NOT push-qualified (ISS-8751)", () =
     "a Wrote link to a named branch counts whether or not the branch was pushed"
   );
 
-  // The push predicate survives on its own, for the one key named after it.
   const byId = new Map(rows.artifacts.map((a) => [a.id, a]));
   assert.equal(branchHasPushEvidence(byId.get("a-pushed")!, rows), true);
   assert.equal(branchHasPushEvidence(byId.get("a-unpushed")!, rows), false);
-  // `first_pushed_at` is push evidence even with no push-method link.
   assert.equal(
     branchHasPushEvidence(
       artifactRow({

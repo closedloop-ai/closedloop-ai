@@ -40,11 +40,6 @@ describe("agent sync JSON text parsing", () => {
   });
 });
 
-/**
- * ISS-8565: the sync payload's JSON normalizer rebuilt every object on a plain
- * `{}`, so a `__proto__` key that `JSON.parse` had delivered as a real own key
- * was silently dropped on its way to the cloud.
- */
 describe("agent sync JSON text keeps a __proto__ key (ISS-8565)", () => {
   test("keeps it as an own key through normalization", () => {
     const parsed = parseJsonObjectText('{"__proto__":{"a":1},"normal":"v"}');

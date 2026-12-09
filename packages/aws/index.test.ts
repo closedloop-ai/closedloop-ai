@@ -155,7 +155,6 @@ describe("putAttachmentObject", () => {
 });
 
 describe("getSignedDownloadUrl", () => {
-  // Pin the clock so the absolute `Expires` (now + TTL) is deterministic.
   const SIGNING_INSTANT = new Date("2026-06-29T00:00:00.000Z");
 
   beforeEach(() => {
@@ -182,12 +181,8 @@ describe("getSignedDownloadUrl", () => {
       Bucket: "attachment-bucket",
       Key: "attachments/org/doc/file",
       ResponseCacheControl: "private",
-      // 900s URL: cache expires at the exact signing instant + TTL, so the
-      // browser copy lapses with the signature regardless of fetch timing.
       ResponseExpires: new Date("2026-06-29T00:15:00.000Z"),
     });
-    // No fetch-relative lifetime and no year-long immutable that could let a
-    // cached copy outlive the signature.
     expect(String(command.input.ResponseCacheControl)).not.toContain("max-age");
     expect(String(command.input.ResponseCacheControl)).not.toContain(
       "immutable"
@@ -220,10 +215,6 @@ describe("getSignedDownloadUrl", () => {
   });
 
   it("bounds the cache by the signature's absolute deadline, so a delayed or reused first fetch cannot cache past expiry", async () => {
-    // Regression for the delayed/reused-URL hazard: the cache bound is the
-    // signature's absolute deadline, independent of when the browser first
-    // fetches. A fetch-relative max-age would let a near-expiry first fetch keep
-    // bytes cached past authorization; an absolute Expires cannot.
     const ttlSeconds = 900;
     await getSignedDownloadUrl(
       "attachments/org/doc/file",
@@ -236,14 +227,12 @@ describe("getSignedDownloadUrl", () => {
     };
     const signatureDeadlineMs = SIGNING_INSTANT.getTime() + ttlSeconds * 1000;
     const expiresAt = command.input.ResponseExpires as Date;
-    // The cache deadline equals (never exceeds) the signature deadline.
     expect(expiresAt.getTime()).toBe(signatureDeadlineMs);
     expect(expiresAt.getTime()).toBeLessThanOrEqual(signatureDeadlineMs);
   });
 });
 
 describe("getSignedDownloadUrlWithDisposition", () => {
-  // Pin the clock so the absolute `Expires` (now + TTL) is deterministic.
   const SIGNING_INSTANT = new Date("2026-06-29T00:00:00.000Z");
 
   beforeEach(() => {
@@ -271,9 +260,6 @@ describe("getSignedDownloadUrlWithDisposition", () => {
       Bucket: "attachment-bucket",
       Key: "attachments/org/doc/file",
       ResponseContentDisposition: 'attachment; filename="report.pdf"',
-      // Same cache bound as the inline download path, so a forced-download
-      // re-fetch within the signature window serves from cache instead of
-      // re-egressing from S3.
       ResponseCacheControl: "private",
       ResponseExpires: new Date("2026-06-29T00:15:00.000Z"),
     });
@@ -281,7 +267,58 @@ describe("getSignedDownloadUrlWithDisposition", () => {
       expiresIn: 900,
     });
   });
+
+  it.each([
+    {
+      name: "a macOS screenshot name with U+202F before AM",
+      filename: "Screenshot 2026-12-03 at 11.12.22\u202FAM.png",
+      disposition:
+        "attachment; filename=\"Screenshot 2026-12-03 at 11.12.22 AM.png\"; filename*=UTF-8''Screenshot%202026-12-03%20at%2011.12.22%E2%80%AFAM.png",
+    },
+    {
+      name: "a Latin name with accents",
+      filename: "résumé (final).pdf",
+      disposition:
+        "attachment; filename=\"resume (final).pdf\"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%28final%29.pdf",
+    },
+    {
+      name: "a CJK name",
+      filename: "報告書.png",
+      disposition:
+        "attachment; filename=\"___.png\"; filename*=UTF-8''%E5%A0%B1%E5%91%8A%E6%9B%B8.png",
+    },
+    {
+      name: "a Unicode name carrying quotes, backslashes, and CRLF",
+      filename: 'café "x"\\y\r\nSet-Cookie: a.png',
+      disposition:
+        "attachment; filename=\"cafe xySet-Cookie: a.png\"; filename*=UTF-8''caf%C3%A9%20xySet-Cookie%3A%20a.png",
+    },
+    {
+      name: "a fullwidth quote that NFKD folds into an ASCII quote",
+      filename: "ｘ＂.png",
+      disposition:
+        "attachment; filename=\"x.png\"; filename*=UTF-8''%EF%BD%98%EF%BC%82.png",
+    },
+    {
+      name: "an ASCII name carrying quotes, backslashes, and CRLF",
+      filename: 'a"b\\c\r\nd.txt',
+      disposition: 'attachment; filename="abcd.txt"',
+    },
+  ])(
+    "signs a header-safe disposition for $name",
+    async ({ filename, disposition }) => {
+      await getSignedDownloadUrlWithDisposition("k", filename, 60, "bucket");
+
+      const command = vi.mocked(getSignedUrl).mock.calls[0][1] as {
+        input: Record<string, unknown>;
+      };
+      expect(command.input.ResponseContentDisposition).toBe(disposition);
+      expect(disposition).toMatch(PRINTABLE_ASCII_ONLY);
+    }
+  );
 });
+
+const PRINTABLE_ASCII_ONLY = /^[ -~]*$/;
 
 describe("listObjects", () => {
   beforeEach(() => {
@@ -525,10 +562,6 @@ describe("headAttachmentObject", () => {
   });
 
   it("THROWS on a NoSuchBucket 404 instead of reporting the key absent", async () => {
-    // The catastrophic conflation: NoSuchBucket is also HTTP 404, so a
-    // status-only test would report every key in a deleted or misconfigured
-    // bucket as absent — and the row sweep deletes on absence. The caller must
-    // see an error it can classify as indeterminate, not a `null`.
     s3Send.mockRejectedValueOnce({
       name: "NoSuchBucket",
       $metadata: { httpStatusCode: 404 },
@@ -540,8 +573,6 @@ describe("headAttachmentObject", () => {
   });
 
   it("THROWS when only the wire-format Code names the missing bucket", async () => {
-    // Same systemic failure, surfaced under the S3 error body's `Code` rather
-    // than the SDK error name.
     s3Send.mockRejectedValueOnce({
       name: "NotFound",
       Code: "NoSuchBucket",

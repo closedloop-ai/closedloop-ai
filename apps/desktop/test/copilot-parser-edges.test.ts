@@ -1,21 +1,3 @@
-/**
- * @file copilot-parser-edges.test.ts
- * @description Branch-coverage suite for the Copilot chat/CLI parser
- * (ISS-5302). `copilot-parser.ts` had no dedicated suite: the few existing
- * assertions live in `collectors-parsers.test.ts` (happy path + token shape),
- * `attribution-synthetic-fixtures.test.ts` (smoke + mtime fallback) and
- * `file-size-admission.test.ts` (the 64 MiB gate). Everything below drives the
- * two exported CHAT entrypoints — `parseChatSessionFile` and
- * `parseChatSessionFileGated` — over synthetic on-disk fixtures to reach the
- * private fallback chains, recursion cutoffs, alias tables and skip paths those
- * suites never touch. The third entrypoint, `parseCliEventFile`, has its own
- * owner in `copilot-cli-event-parser.test.ts`. Nothing here duplicates an
- * assertion that already exists elsewhere.
- *
- * Every fixture timestamp is an epoch number or a `Z`-suffixed ISO string, and
- * every asserted timestamp is a `Date#toISOString()` result, so no assertion in
- * this file depends on the host timezone — hence no `process.env.TZ` pin.
- */
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -32,10 +14,8 @@ type Json = Record<string, unknown>;
 const T0 = "2026-03-09T16:00:00.000Z";
 const T1 = "2026-03-09T16:00:30.000Z";
 const T2 = "2026-03-09T16:01:00.000Z";
-/** Minimal renderable request every single-request fixture is merged over. */
 const BASE_REQUEST = { id: "r", timestamp: T0, message: { text: "q" } };
 
-/** Write a Copilot chat session JSON into a fresh temp dir; returns the path. */
 function writeChat(data: unknown, fileName = "session.json"): string {
   const filePath = path.join(makeTempDir("copilot-edges-"), fileName);
   writeFileSync(filePath, JSON.stringify(data), "utf8");
@@ -49,11 +29,6 @@ function parseChat(
   return parseChatSessionFile(writeChat(data), workspacePath);
 }
 
-/**
- * Narrow a parse result the caller requires to be a session. Throws rather than
- * asserting so the fixture builders stay assertion-free — every assertion in
- * this file belongs to a `test()` body.
- */
 function requireSession(
   parsed: NormalizedSession | null,
   what: string
@@ -71,34 +46,24 @@ function parseChatOk(
   return requireSession(parseChat(data, workspacePath), "chat");
 }
 
-/** Parse a one-request chat fixture; `req` merges over {@link BASE_REQUEST}. */
 function parseRequest(req: Json, session: Json = {}): NormalizedSession {
   return parseChatOk({ requests: [{ ...BASE_REQUEST, ...req }], ...session });
 }
 
-/** Parse a chat fixture whose message array is supplied directly. */
 function parseMessages(...messages: unknown[]): NormalizedSession {
   return parseChatOk({ messages });
 }
 
-/** Parse a chat fixture holding exactly one assistant message. */
 function parseAssistant(message: Json): NormalizedSession {
   return parseMessages({ role: "assistant", timestamp: T0, ...message });
 }
-
-// ── parseChatSessionFile: the null paths ────────────────────────────────────
-// The >64 MiB gate is already asserted in file-size-admission.test.ts and the
-// missing-timestamp mtime fallback in attribution-synthetic-fixtures.test.ts;
-// neither is repeated here.
 
 test("chat parse returns null for unreadable, unparseable and non-object files", () => {
   const dir = makeTempDir("copilot-edges-null-");
   const broken = path.join(dir, "broken.json");
   writeFileSync(broken, "{ not json", "utf8");
   assert.equal(parseChatSessionFile(broken, null), null);
-  // statSync throws for a path that does not exist — the same catch.
   assert.equal(parseChatSessionFile(path.join(dir, "gone.json"), null), null);
-  // Valid JSON whose root is not an object.
   assert.equal(parseChat("a scalar root"), null);
   assert.equal(parseChat(null), null);
   assert.equal(parseChat(7), null);
@@ -107,13 +72,9 @@ test("chat parse returns null for unreadable, unparseable and non-object files",
 test("chat parse returns null when nothing normalizes into a message", () => {
   assert.equal(parseChat({ sessionId: "empty" }), null);
   assert.equal(parseChat({ requests: [] }), null);
-  // Empty candidate arrays fall through to `requests`, which is also empty.
   assert.equal(parseChat({ messages: [], turns: [], history: [] }), null);
-  // Non-object requests normalize to zero entries each.
   assert.equal(parseChat({ requests: ["str", null, 42] }), null);
 });
-
-// ── normalizeChatMessages: source precedence ────────────────────────────────
 
 test("chat message source precedence is messages > turns > history > requests", () => {
   const messages = [{ role: "user", timestamp: T0, text: "FROM_MESSAGES" }];
@@ -127,7 +88,6 @@ test("chat message source precedence is messages > turns > history > requests", 
   assert.equal(first({ turns, history, requests }), "FROM_TURNS");
   assert.equal(first({ history, requests }), "FROM_HISTORY");
   assert.equal(first({ requests }), "FROM_REQUESTS");
-  // An empty or non-array candidate is skipped rather than winning the slot.
   assert.equal(first({ messages: [], turns, history }), "FROM_TURNS");
   assert.equal(first({ messages: { a: 1 }, turns }), "FROM_TURNS");
 });
@@ -141,15 +101,11 @@ test("non-object entries inside a chat message array are skipped, not fatal", ()
   assert.equal(parsed.messages.length, 1);
 });
 
-// ── resolveUsageObject: the 5-way fallback, asserted as precedence ──────────
-
 function embeddedInput(message: Json): number {
   return parseAssistant(message).tokensByModel["copilot-default"].input;
 }
 
 test("embedded usage resolves usage > tokenUsage > token_count > response.usage > result.usage", () => {
-  // Each arm carries a distinct input count, so the resolved value names the
-  // arm that won.
   const response = { usage: { input_tokens: 4 } };
   const result = { usage: { input_tokens: 5 } };
   const tokenUsage = { input_tokens: 2 };
@@ -161,7 +117,6 @@ test("embedded usage resolves usage > tokenUsage > token_count > response.usage 
   assert.equal(embeddedInput({ token_count: tokenCount, response, result }), 3);
   assert.equal(embeddedInput({ response, result }), 4);
   assert.equal(embeddedInput({ result }), 5);
-  // No usage anywhere leaves tokensByModel empty rather than emitting zeros.
   assert.deepEqual(parseAssistant({}).tokensByModel, {});
 });
 
@@ -172,11 +127,6 @@ test("embedded usage sums across messages while a numeric token_count discards t
   );
   assert.equal(summed.tokensByModel["copilot-default"].input, 15);
 
-  // SUSPECTED BUG (asserting current behavior, not endorsing it): the fallback
-  // chain is built with `||`, so a NUMERIC `token_count` is truthy, wins the
-  // chain, then fails the `typeof === "object"` check — discarding the
-  // `response.usage` the same payload carried. The contrast below proves that
-  // usage is otherwise read.
   const response = { usage: { input_tokens: 77 } };
   assert.deepEqual(
     parseAssistant({ token_count: 42, response }).tokensByModel,
@@ -209,7 +159,6 @@ test("top-level session usage merges per field with max(), not addition", () => 
     merged({ token_count: { cache_read_tokens: 7 } }),
     counts(100, 5, 7)
   );
-  // A non-object top-level usage is ignored entirely.
   assert.deepEqual(merged({ usage: 5 }), counts(100, 5));
 });
 
@@ -221,8 +170,6 @@ test("tokensByModel is keyed by the SESSION model while tokenSeries honours the 
   assert.deepEqual(Object.keys(parsed.tokensByModel), ["copilot-default"]);
   assert.equal(parsed.tokenSeries[0].model, "per-message-model");
 });
-
-// ── resolveRequestModel: the 4-way fallback, asserted as precedence ─────────
 
 test("per-request model resolves model > modelId > response.model > result.model, and flags the synthetic fallback", () => {
   const entry = (req: Json): NormalizedSession["messages"][number] =>
@@ -238,18 +185,10 @@ test("per-request model resolves model > modelId > response.model > result.model
   assert.equal(entry({ response, result }).model, "C");
   assert.equal(entry({ result }).model, "D");
   assert.equal(entry({}).model, null);
-  // A message with no resolvable model resolves to the synthetic default key.
   assert.equal(entry({}).isSynthetic, true);
   assert.equal(entry({ model: "A" }).isSynthetic, undefined);
 });
 
-// ── hasRenderableContent: per-type arms and the depth-4 cutoff ──────────────
-
-/**
- * With no `id`/`requestId` on the request, the user entry exists if and only if
- * `hasRenderableContent(userPayload)` is true, so `userMessages` reads that
- * predicate out directly. The response keeps the fixture parseable.
- */
 function userEntryFor(message: unknown): boolean {
   const requests = [{ timestamp: T0, message, response: { markdown: "ok" } }];
   return parseChatOk({ requests }).userMessages === 1;
@@ -283,8 +222,6 @@ test("an id or requestId forces a user entry even when the payload is not render
   });
   assert.equal(byRequestId.userMessages, 1);
 });
-
-// ── normalizeChatRequest: the assistant-entry condition ─────────────────────
 
 test("an assistant entry is emitted for renderable content, an error, tool calls, or a merely PRESENT response/result/reply/output", () => {
   const count = (req: Json): number => parseRequest(req).assistantMessages;
@@ -354,15 +291,10 @@ test("chat request/response timestamps walk their full fallback chains", () => {
   assert.deepEqual(window(viaCreatedAt, { lastMessageDate: T2 }), bounds);
   const session = { creationDate: T0, lastMessageDate: T2 };
   assert.deepEqual(window({}, session), bounds);
-  // Nothing resolves the response timestamp, so it mirrors the request's.
   assert.deepEqual(window({ timestamp: T1 }), [T1, T1]);
 });
 
-// ── chat role dispatch ──────────────────────────────────────────────────────
-
 test("chat message fields fall back through their remaining alias arms", () => {
-  // extractText's OpenAI-style content-parts arm, mixing strings, {text},
-  // {content} and an unusable entry.
   const parts = ["a", { text: "b" }, { content: "c" }, 5];
   const withParts = parseMessages({
     role: "user",
@@ -371,7 +303,6 @@ test("chat message fields fall back through their remaining alias arms", () => {
   });
   assert.equal(withParts.messages[0].text, "a\nb\nc");
 
-  // Per-message timestamp aliases, plus a message carrying no role/author/type.
   const aliases = parseMessages(
     { role: "user", created_at: T0, text: "x" },
     { role: "user", createdAt: T1, text: "y" },
@@ -381,8 +312,6 @@ test("chat message fields fall back through their remaining alias arms", () => {
   assert.equal(aliases.userMessages, 3);
   assert.deepEqual([aliases.startedAt, aliases.endedAt], [T0, T2]);
 
-  // A tool call on a timestamp-less message inherits the session start, and an
-  // unnamed call/result pair both fall back to the generic tool name.
   const inherited = parseMessages(
     { role: "user", timestamp: T1, text: "x" },
     { role: "assistant", toolCalls: [{}], toolResults: [{ content: "out" }] }
@@ -397,8 +326,6 @@ test("chat message fields fall back through their remaining alias arms", () => {
   });
   assert.equal(unnamed.toolUses[0].output, "generic");
 
-  // With no request date anywhere the request timestamp resolves to null, and
-  // the session still starts via the file-mtime fallback.
   const undated = parseChatOk({
     requests: [{ id: "r", message: { text: "q" } }],
   });
@@ -449,16 +376,12 @@ test("an unknown or non-string chat role emits no message but still feeds tools,
   assert.equal(parsed.endedAt, T2);
 });
 
-// ── collectToolCalls / accumulateChatToolCalls ──────────────────────────────
-
 test("chat tool calls read the toolCalls/tool_calls/functionCalls aliases and fall back to a nested scan", () => {
   const parsed = parseMessages(
     ...[
       { toolCalls: [{ name: "a", arguments: '{"q":1}' }] },
       { tool_calls: [{ name: "b", input: { q: 2 } }] },
       { functionCalls: [{ function: { name: "c" }, parameters: { q: 3 } }] },
-      // No alias key at all → the whole message is walked for nested calls, and
-      // a call with no name falls back to the generic tool name.
       { response: { result: { toolCalls: [{}] } } },
       { toolCalls: "not-an-array" },
       { toolCalls: [null, { name: "d" }] },
@@ -510,8 +433,6 @@ test("collectToolCalls walks containers to depth 4, drops depth 5, recurses arra
   assert.deepEqual(names({ response: "plain text" }), []);
 });
 
-// ── collectToolResults and the back-link ────────────────────────────────────
-
 test("tool results back-link onto the LAST matching tool use still missing output", () => {
   const parsed = parseRequest({
     toolCalls: [{ name: "grep", result: "first output" }, { name: "grep" }],
@@ -541,7 +462,6 @@ test("tool results are read from response/result/reply/output under all three ke
     output({ output: { toolResults: [{ name: "t", content: "D" }] } }),
     "D"
   );
-  // Non-object containers, non-array key values and non-object entries skip.
   const malformed = {
     response: "text",
     result: { toolResults: {} },
@@ -585,12 +505,8 @@ test("a message-level toolResults array back-links directly, honouring is_error 
   assert.equal(snake.isError, true);
   assert.equal(output("nope").output, undefined);
   assert.equal(output([null, 5]).output, undefined);
-  // truncateText maps "" to null, so an empty tool result leaves output unset
-  // rather than recording an empty output.
   assert.equal(output([{ name: "t", content: "" }]).output, undefined);
 });
-
-// ── raw-request tokenSeries: dedup, timestamp chain, guards ─────────────────
 
 test("a raw request at a timestamp already in tokenSeries does not add a second entry", () => {
   const parsed = parseChatOk({
@@ -671,8 +587,6 @@ test("a raw request contributes nothing without usage, without a timestamp, or w
   assert.deepEqual(series(["x", null]), []);
 });
 
-// ── cwd, project name and session id ────────────────────────────────────────
-
 test("cwd takes the first MEANINGFUL candidate across workspacePath, data.cwd and data.workspaceFolder", () => {
   const base = { messages: [{ role: "user", timestamp: T0, text: "q" }] };
   const both = { ...base, cwd: "/data/cwd", workspaceFolder: "/data/folder" };
@@ -696,8 +610,6 @@ test("the session id falls back to the file basename and drives the generic proj
   assert.equal(parsed.name, "Copilot Chat 01234567");
 });
 
-// ── parseChatSessionFileGated ───────────────────────────────────────────────
-
 test("parseChatSessionFileGated returns exactly what the ungated parse returns", async () => {
   const response = { markdown: "a", usage: { input_tokens: 3 } };
   const filePath = writeChat({ requests: [{ ...BASE_REQUEST, response }] });
@@ -710,11 +622,6 @@ test("parseChatSessionFileGated returns exactly what the ungated parse returns",
   );
 });
 
-/**
- * ISS-8565: the chat assembler folded the session model onto a plain `{}`, so a
- * chat whose `model` was literally `__proto__` lost its ENTIRE token aggregate —
- * and unlike OpenCode this assembler has no series fallback to recover it.
- */
 test("chat tokensByModel keeps a __proto__ session model (ISS-8565)", () => {
   const parsed = parseChatOk({
     model: "__proto__",
@@ -735,7 +642,6 @@ test("chat tokensByModel keeps a __proto__ session model (ISS-8565)", () => {
   assert.equal(Object.getPrototypeOf(parsed.tokensByModel), Object.prototype);
 });
 
-/** ISS-8565: an ordinary session model must still fold byte-identically. */
 test("chat tokensByModel folds an ordinary model unchanged (ISS-8565)", () => {
   const parsed = parseChatOk({
     model: "gpt-5-codex",

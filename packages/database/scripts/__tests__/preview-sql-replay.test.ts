@@ -13,11 +13,7 @@ const MIGRATIONS_DIR = join(
   "prisma",
   "migrations"
 );
-// Every `concurrently` occurrence, so the scan below can classify each one.
 const CONCURRENTLY_OCCURRENCE_REGEX = /concurrently/i;
-// The only executable shapes the strip is allowed to reach: a concurrent index
-// build, and the one-statement concurrent drop ISS-12825 introduced, which the
-// strip turns into a plain `DROP INDEX`.
 const INDEX_HEAD_CONCURRENTLY_REGEX =
   /(?:create\s+(?:unique\s+)?|drop\s+)index\s+concurrently\b/i;
 const MIGRATION_DDL_HEAD_REGEX = /^CREATE (?:UNIQUE )?(?:TABLE|INDEX)\s/;
@@ -25,7 +21,6 @@ const WHITESPACE_RUN_REGEX = /\s+/g;
 const DOLLAR_TAG_OPEN_REGEX = /^\$[A-Za-z_]?[A-Za-z0-9_]*\$/;
 const SILENT = { log: () => undefined, warn: () => undefined };
 
-/** The migration DDL only — not the `_prisma_migrations` bookkeeping create. */
 function migrationDdl(statements: { text: string }[]): string[] {
   return statements
     .map((s) => s.text)
@@ -36,7 +31,6 @@ function migrationDdl(statements: { text: string }[]): string[] {
     );
 }
 
-/** A client that records every statement and can be told to fail on one. */
 function makeClient(opts: { applied?: string[]; failOn?: string } = {}) {
   const statements: { text: string; values?: unknown[] }[] = [];
   const client = {
@@ -102,8 +96,6 @@ describe("replayPendingMigrationsViaSql (ISS-8039)", () => {
       "20260101000000_a",
       "20260102000000_b",
     ]);
-    // Prisma's own checksum algorithm, over the file as read — NOT over the
-    // CONCURRENTLY-stripped form, or a later `migrate deploy` would see drift.
     expect(stamps[0]?.values?.[1]).toBe(
       migrationChecksum(TWO_FILES["20260101000000_a"])
     );
@@ -122,8 +114,6 @@ describe("replayPendingMigrationsViaSql (ISS-8039)", () => {
     expect(statements[searchPathAt]?.text).toBe(
       `SET search_path TO "${SCHEMA}"`
     );
-    // Unqualified DDL lands in the FIRST schema on the path; without this
-    // ordering every migration would build in the shared stage `public`.
     expect(searchPathAt).toBeGreaterThanOrEqual(0);
     expect(searchPathAt).toBeLessThan(firstDdlAt);
   });
@@ -138,8 +128,6 @@ describe("replayPendingMigrationsViaSql (ISS-8039)", () => {
       );
       expect(ok).toBe(false);
     }
-    // PGSCHEMA accepts non-preview names, so the guard is what keeps `db push`-
-    // class DDL off a production-adjacent schema. No connection, no statement.
     expect(client.connect).not.toHaveBeenCalled();
     expect(statements).toEqual([]);
   });
@@ -167,9 +155,6 @@ describe("replayPendingMigrationsViaSql (ISS-8039)", () => {
     await replayPendingMigrationsViaSql(URL, SCHEMA, deps(client, files));
 
     const ddl = statements.find((s) => s.text.includes("CREATE INDEX"));
-    // Whitespace is insignificant to Postgres and the strip leaves the keyword's
-    // trailing space, exactly as `preview-plain-index.ts` always has; what must
-    // hold is that both statements survive and neither still says CONCURRENTLY.
     expect(ddl?.text.replace(WHITESPACE_RUN_REGEX, " ")).toBe(
       'CREATE INDEX "i" ON "t" ("c"); CREATE UNIQUE INDEX "u" ON "t" ("d");'
     );
@@ -185,8 +170,6 @@ describe("replayPendingMigrationsViaSql (ISS-8039)", () => {
       logger: SILENT,
     });
 
-    // An empty listing is a wrong migrations directory (ISS-6810), not "nothing
-    // to do" — reporting true would leave the schema empty and every step green.
     expect(ok).toBe(false);
     expect(statements).toEqual([]);
   });
@@ -200,8 +183,6 @@ describe("replayPendingMigrationsViaSql (ISS-8039)", () => {
     );
 
     expect(ok).toBe(false);
-    // The first migration is still recorded, so the `migrate deploy` fallback
-    // resumes at "b" rather than re-running "a" against objects that exist.
     expect(
       statements
         .filter((s) => s.text.includes("INSERT INTO"))
@@ -211,15 +192,6 @@ describe("replayPendingMigrationsViaSql (ISS-8039)", () => {
   });
 });
 
-/**
- * Every quoted region in `sql`, in order — the bytes the strip must never reach.
- *
- * A REAL scan, not a regex: SQL comments contain apostrophes ("the deploy's hot
- * tables"), and a `/'(?:[^']|'')*'/` treats the first of those as an opening
- * quote and swallows everything to the next one — reporting whole comment
- * blocks as literals. Comments have to be consumed BEFORE literals can be found,
- * which is a lexer's job.
- */
 function quotedRegions(sql: string): string[] {
   const regions: string[] = [];
   let i = 0;
@@ -231,7 +203,6 @@ function quotedRegions(sql: string): string[] {
       continue;
     }
     if (rest.startsWith("/*")) {
-      // Postgres block comments nest.
       let depth = 1;
       i += 2;
       while (i < sql.length && depth > 0) {
@@ -277,7 +248,6 @@ function quotedRegions(sql: string): string[] {
   return regions;
 }
 
-/** `sql` with every quoted region replaced by an empty one, so a scan cannot see inside. */
 function withoutQuotedRegions(sql: string): string {
   let out = sql;
   for (const region of quotedRegions(sql)) {
@@ -297,11 +267,6 @@ describe("the file-wide CONCURRENTLY strip is safe on the real migrations", () =
         join(MIGRATIONS_DIR, entry.name, "migration.sql"),
         "utf8"
       );
-      // The load-bearing assertion, and the one a line-classifying scan cannot
-      // make: a literal riding on the SAME LINE as an index head passes any
-      // head-matching check, and the strip is global, so it would rewrite the
-      // literal's bytes while the original file's checksum is what gets
-      // recorded applied. Compare the regions themselves.
       if (
         JSON.stringify(quotedRegions(stripConcurrentlyKeyword(sql))) !==
         JSON.stringify(quotedRegions(sql))
@@ -322,8 +287,6 @@ describe("the file-wide CONCURRENTLY strip is safe on the real migrations", () =
         join(MIGRATIONS_DIR, entry.name, "migration.sql"),
         "utf8"
       );
-      // Blank the quoted regions FIRST so an occurrence inside one cannot be
-      // excused by an index head elsewhere on its line.
       for (const line of withoutQuotedRegions(sql).split("\n")) {
         if (!CONCURRENTLY_OCCURRENCE_REGEX.test(line)) {
           continue;
@@ -338,10 +301,6 @@ describe("the file-wide CONCURRENTLY strip is safe on the real migrations", () =
   });
 
   it("REJECTS a predicate literal that rides on an index-head line", () => {
-    // whitlockk's case: the head matches, so a line-classifying scan accepts the
-    // whole line — and the global strip then rewrites the predicate's literal
-    // while the checksum recorded applied is the ORIGINAL file's. If this ever
-    // stops failing, the check above has stopped being able to see it.
     const hostile = `CREATE INDEX CONCURRENTLY "i" ON "t" ("c") WHERE "note" <> 'run concurrently';`;
 
     expect(INDEX_HEAD_CONCURRENTLY_REGEX.test(hostile)).toBe(true);

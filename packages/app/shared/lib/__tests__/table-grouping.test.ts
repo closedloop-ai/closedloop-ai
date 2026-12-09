@@ -66,8 +66,6 @@ describe("orderGroupEntries", () => {
   });
 
   it("negates a caller comparator for Descending unless reverseDescending is set", () => {
-    // A comparator that ties two bands: negation keeps their input order,
-    // reversing the ascending result flips it. Branches relies on the reversal.
     const byFirstLetter = (
       [, left]: readonly [string, Band],
       [, right]: readonly [string, Band]

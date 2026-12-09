@@ -57,7 +57,6 @@ describe("attributeBranchSessionActivity", () => {
     });
     expect(result[1]).toMatchObject({ phase: "review", costUsd: 1.0 });
     expect(result[2]).toMatchObject({ phase: "validate", costUsd: 0.1 });
-    // Preserves span order + confidence + bounds.
     expect(result[0]).toMatchObject({
       startMs: 0,
       endMs: 100,
@@ -81,7 +80,6 @@ describe("attributeBranchSessionActivity", () => {
 
   it("uses half-open [startMs, endMs): a turn at the boundary lands in the NEXT span", () => {
     const spans = [span("implement", 0, 100), span("review", 100, 200)];
-    // t=100 is the exclusive upper bound of implement and inclusive lower of review.
     const result = attributeBranchSessionActivity(spans, [event(100, 0.4)]);
     expect(result[0].costUsd).toBeNull();
     expect(result[1].costUsd).toBe(0.4);
@@ -89,7 +87,6 @@ describe("attributeBranchSessionActivity", () => {
 
   it("drops spend in a gap (no covering span) — the caller's unattributed residual", () => {
     const spans = [span("implement", 0, 100), span("review", 200, 300)];
-    // t=150 falls in the gap between the two spans.
     const result = attributeBranchSessionActivity(spans, [
       event(50, 0.5),
       event(150, 9.99),
@@ -97,7 +94,6 @@ describe("attributeBranchSessionActivity", () => {
     ]);
     expect(result[0].costUsd).toBe(0.5);
     expect(result[1].costUsd).toBe(0.5);
-    // The $9.99 gap turn is not fabricated into either span.
     const attributed = (result[0].costUsd ?? 0) + (result[1].costUsd ?? 0);
     expect(attributed).toBe(1.0);
   });
@@ -143,14 +139,11 @@ describe("attributeBranchSessionActivity", () => {
 
   it("treats a 0-cost turn like unpriced (cross-surface symmetric: cloud default-0 == desktop null)", () => {
     const spans = [span("implement", 0, 100)];
-    // Cloud emits 0 for an unpriced turn (non-nullable `@default(0)` Decimal),
-    // desktop emits null — both must resolve the span to `null`, never `0`.
     const result = attributeBranchSessionActivity(spans, [
       event(10, 0, 100, 50),
       event(20, 0, 40, 20),
     ]);
     expect(result[0].costUsd).toBeNull();
-    // Tokens still count (real usage), matching the all-null case.
     expect(result[0].inputTokens).toBe(140);
     expect(result[0].outputTokens).toBe(70);
   });
@@ -181,7 +174,6 @@ describe("attributeBranchSessionActivity", () => {
 
   it("sums fractional costs exactly via integer micro-cents", () => {
     const spans = [span("implement", 0, 100)];
-    // 0.1 + 0.2 in float is 0.30000000000000004; micro-cent summation is exact.
     const result = attributeBranchSessionActivity(spans, [
       event(10, 0.1),
       event(20, 0.2),

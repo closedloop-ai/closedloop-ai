@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { browserActivityFromUserAgent } from "../local-trusted-browser-activity";
 
-// Real user-agent strings, written as literals: the header is not ours.
 const CHROME_MAC =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.7390.54 Safari/537.36";
 const EDGE_WINDOWS =

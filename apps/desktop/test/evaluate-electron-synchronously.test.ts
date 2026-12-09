@@ -6,10 +6,10 @@ import { E2E_NO_REVEAL_ARG } from "../src/main/lifecycle/window-reveal-suppressi
 import { evaluateElectronSynchronously } from "./e2e/helpers/evaluate-electron-synchronously.js";
 import { installOpenExternalSpy } from "./e2e/helpers/open-external-spy.js";
 
-const packageMetadata = vi.hoisted(() => ({ version: "1.60.0" }));
+const packageMetadata = vi.hoisted(() => ({ version: "1.65.0" }));
 vi.mock("node:module", () => ({ createRequire: () => () => packageMetadata }));
 afterEach(() => {
-  packageMetadata.version = "1.60.0";
+  packageMetadata.version = "1.65.0";
 });
 
 const resultSchema = z.object({ session: z.string(), signingKey: z.string() });

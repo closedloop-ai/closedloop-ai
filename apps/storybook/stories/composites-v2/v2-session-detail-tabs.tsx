@@ -3,13 +3,9 @@ import {
   SessionArtifactPanel,
   SessionDetailsPanel,
 } from "@repo/app/agents/components/detail/detail-design/session-detail-design-preview";
-import type { SessionTraceHandle } from "@repo/app/agents/components/detail/session-trace-contract";
+import type { SessionTraceHandle } from "@repo/app/shared/components/session-trace/trace-contract";
 import { TooltipProvider } from "@repo/design-system/components/ui/tooltip";
 import { type ReactNode, useRef, useState } from "react";
-
-// The Session Detail page's tab bodies (PRD-751), each in a page-height frame
-// so it scrolls as it does on the page. Shared by the Composites tab
-// stories under Artifacts/Sessions/Session Detail.
 
 function TabFrame({ children }: { children: ReactNode }) {
   return (
@@ -19,10 +15,6 @@ function TabFrame({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * Artifact: the Session Timeline and the trace it jumps to, on the framed
- * canvas. No Properties: they are the Details tab (ISS-12403).
- */
 export function SessionArtifactTabDemo() {
   const [activeRow, setActiveRow] = useState<number | null>(null);
   const traceRef = useRef<SessionTraceHandle>(null);

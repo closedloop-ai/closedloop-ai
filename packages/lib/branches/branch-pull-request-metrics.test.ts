@@ -139,11 +139,6 @@ describe("Merge rate from producer facts", () => {
   });
 });
 
-/**
- * ISS-9959: a producer that folds its own counts still cannot see a pull request
- * its source never recorded, so the coverage gaps decide the facts path's
- * completeness exactly as they decide the evidence path's.
- */
 describe("producer facts beside an ISS-9959 coverage gap", () => {
   const GAP = [{ branchId: "branch-a", occurredAt: null }];
 
@@ -390,7 +385,6 @@ describe("a custom date range", () => {
       state: BranchMetricAvailability.Complete,
       value: 50,
     });
-    // The all-time window has no facts, so a fold that read it would say so.
     expect(bundle.medianPrSize.series).toBeUndefined();
   });
 
@@ -466,7 +460,6 @@ describe("branchMetricFactWindows", () => {
     expect(keys).toContain(
       branchMetricWindowKey(WINDOWS.prior as NonNullable<typeof WINDOWS.prior>)
     );
-    // Seven daily buckets: each one is a window the fold will ask about.
     expect(listed.length).toBe(9);
   });
 

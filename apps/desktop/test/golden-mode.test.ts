@@ -14,8 +14,6 @@ import {
   resolveGoldenModeConfig,
 } from "../src/main/settings/golden-mode.js";
 
-// --- Helpers ---
-
 function makeCorpusDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "gm-corpus-"));
 }
@@ -24,7 +22,6 @@ function makeRealDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "gm-real-"));
 }
 
-/** Returns a path that does not yet exist; the function under test creates it. */
 function freshUdPath(): string {
   return path.join(
     os.tmpdir(),
@@ -32,13 +29,6 @@ function freshUdPath(): string {
   );
 }
 
-/**
- * The canonical form the resolver reports back, derived from `node:fs` rather
- * than from `canonicalizePathForPolicy`, so an expectation cannot be satisfied
- * by re-running the production transform it is meant to pin. Every target here
- * either exists or has an existing parent, which is the nearest-ancestor rule
- * the resolver applies to a not-yet-created `userDataDir`.
- */
 function canonical(target: string): string {
   if (fs.existsSync(target)) {
     return fs.realpathSync.native(target);
@@ -49,12 +39,6 @@ function canonical(target: string): string {
   );
 }
 
-/**
- * The `GoldenModeConfigError` a call rejects with, so the test body owns the
- * assertion. Asserting only the error class lets any of the nine throw sites
- * satisfy any of these tests, so a guard that fires on the wrong branch still
- * reads green (ISS-7589) — the message is what names the branch.
- */
 function rejectionOf(
   resolve: () => GoldenModeConfig | null
 ): GoldenModeConfigError {
@@ -71,11 +55,6 @@ function rejectionOf(
   );
 }
 
-/**
- * The `mkdir` failure text the resolver appends, captured from the same call it
- * makes so the expectation carries the platform's own errno wording instead of
- * a hardcoded one.
- */
 function mkdirFailureReason(target: string): string {
   try {
     fs.mkdirSync(target, { recursive: true });
@@ -85,12 +64,9 @@ function mkdirFailureReason(target: string): string {
   throw new Error(`expected mkdir to fail for ${target}, but it succeeded`);
 }
 
-/** The exact config the resolver must report for these inputs. */
 function expectedConfig(corpus: string, userData: string): GoldenModeConfig {
   return { corpusDir: canonical(corpus), userDataDir: canonical(userData) };
 }
-
-// --- CLOSEDLOOP_GOLDEN_MODE falsy values → null ---
 
 test("returns null when CLOSEDLOOP_GOLDEN_MODE is unset", () => {
   assert.equal(
@@ -138,8 +114,6 @@ test("returns null when CLOSEDLOOP_GOLDEN_MODE is 'no'", () => {
     null
   );
 });
-
-// --- Enable value forms ---
 
 test("resolves when CLOSEDLOOP_GOLDEN_MODE is '1' with valid paths", () => {
   const corpus = makeCorpusDir();
@@ -201,8 +175,6 @@ test("resolves when CLOSEDLOOP_GOLDEN_MODE is ' TRUE ' (trimmed, case-insensitiv
   assert.deepEqual(result, expectedConfig(corpus, ud));
 });
 
-// --- Missing required env vars ---
-
 test("rejects with the corpusDir-not-set message when CLOSEDLOOP_GOLDEN_CORPUS_DIR is missing", () => {
   assert.equal(
     rejectionOf(() =>
@@ -230,8 +202,6 @@ test("rejects with the userDataDir-not-set message when CLOSEDLOOP_GOLDEN_USER_D
     goldenModeConfigErrors.userDataDirNotSet()
   );
 });
-
-// --- corpusDir validation ---
 
 test("rejects with the corpusDir-missing message when corpusDir does not exist", () => {
   const real = makeRealDir();
@@ -305,8 +275,6 @@ test("rejects with the not-creatable message when userDataDir's parent is a file
   );
 });
 
-// --- Valid case ---
-
 test("returns canonicalized absolute corpusDir and userDataDir on valid input", () => {
   const corpus = makeCorpusDir();
   const ud = freshUdPath();
@@ -358,9 +326,6 @@ test("creates userDataDir when it does not exist before the call", () => {
 
 test("creates userDataDir recursively when intermediate parents are missing", () => {
   const corpus = makeCorpusDir();
-  // Two missing segments below an existing root, so the resolver only succeeds
-  // if it passes `recursive`. A plain `mkdirSync(userDataDir)` throws ENOENT
-  // here and the call rejects with `userDataDirNotCreatable` instead.
   const udRoot = freshUdPath();
   const udParent = path.join(udRoot, "level-a");
   const ud = path.join(udParent, "level-b");
@@ -387,8 +352,6 @@ test("creates userDataDir recursively when intermediate parents are missing", ()
   );
   assert.deepEqual(result, expectedConfig(corpus, ud));
 });
-
-// --- Path overlap guards: userDataDir vs realUserDataDir ---
 
 test("rejects with the real-profile overlap message when userDataDir equals realUserDataDir", () => {
   const corpus = makeCorpusDir();
@@ -463,8 +426,6 @@ test("rejects with the real-profile overlap message when userDataDir is a symlin
     os.tmpdir(),
     `gm-symlink-${Date.now()}-${Math.random().toString(36).slice(2)}`
   );
-  // Symlink at symlinkPath → real directory; canonicalizePathForPolicy follows it
-  // via realpathSync.native and returns realDir, matching realUserDataDir.
   fs.symlinkSync(real, symlinkPath);
   assert.equal(
     rejectionOf(() =>
@@ -492,11 +453,6 @@ test("rejects with the real-profile overlap message when a not-yet-created userD
     `gm-symlink-parent-${Date.now()}-${Math.random().toString(36).slice(2)}`
   );
   fs.symlinkSync(real, symlinkedParent);
-  // The leaf does not exist, so the overlap guard can only see through the
-  // symlink via the nearest-existing-ancestor realpath the resolver documents.
-  // Canonicalizing a missing path to itself instead would leave this outside
-  // `real`, report no overlap, and then create a directory inside the real
-  // profile — the exact harm the guard exists to prevent.
   const ud = path.join(symlinkedParent, "profile");
   assert.ok(!fs.existsSync(ud), "precondition: ud must not exist before call");
   assert.equal(
@@ -520,8 +476,6 @@ test("rejects with the real-profile overlap message when a not-yet-created userD
     "the rejected userDataDir must not have been created inside the real profile"
   );
 });
-
-// --- Path overlap guards: userDataDir vs corpusDir ---
 
 test("rejects with the corpus overlap message when userDataDir equals corpusDir", () => {
   const real = makeRealDir();
@@ -589,8 +543,6 @@ test("rejects with the corpus overlap message when corpusDir is inside userDataD
   );
 });
 
-// --- Relative path forms (rejected — absolute-path contract) ---
-
 test("relative userDataDir is rejected with the userDataDir-not-absolute message", () => {
   const corpus = makeCorpusDir();
   const real = makeRealDir();
@@ -626,8 +578,6 @@ test("relative corpusDir is rejected with the corpusDir-not-absolute message", (
     goldenModeConfigErrors.corpusDirNotAbsolute("packages/golden-sessions")
   );
 });
-
-// --- pathsOverlap unit tests ---
 
 test("pathsOverlap: equal paths → true", () => {
   assert.equal(pathsOverlap("/a/b/c", "/a/b/c"), true);

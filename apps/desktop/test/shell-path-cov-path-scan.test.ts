@@ -1,9 +1,3 @@
-/**
- * ISS-11282: branch coverage for `resolveExecutablesOnPath` /
- * `resolveExecutablesOnPathSync` in `src/server/shell-path.ts`. Pins that a
- * repeated PATH segment yields one hit and that a directory or a non-executable
- * file named like the binary is never reported.
- */
 import {
   chmodSync,
   mkdirSync,

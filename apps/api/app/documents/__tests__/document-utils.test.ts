@@ -66,8 +66,6 @@ describe("toDocument", () => {
   });
 
   test("normalizes a skew-stored ISSUE subtype to the canonical FEATURE (FEA-3956)", () => {
-    // A skewed newer client could persist the canonical ISSUE value; on read the
-    // document contract must expose the canonical FEATURE type, never ISSUE.
     const document = toDocument(
       buildArtifactWithDocumentDetail({
         subtype: "ISSUE" as ArtifactWithDocumentDetail["subtype"],

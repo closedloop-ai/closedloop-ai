@@ -2,7 +2,7 @@ import { OIDC_CONFIG } from "@repo/http-service/test-support/oidc-fixture";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS } from "../env";
 import { createDocSyncServer } from "../server";
-import { PUBLIC_KEYS } from "./auth/test-tokens";
+import { PUBLIC_KEYS } from "../test-support/test-tokens";
 import { memoryStorage } from "./support/memory-storage";
 
 const gauges = vi.hoisted(() => {

@@ -64,7 +64,6 @@ describe("reduceAgentComponentPageData", () => {
     expect(result.items.map((r) => r.id)).toEqual(["b", "c"]);
     expect(result.facets.harnesses.map((o) => o.count)).toEqual([2, 1, 0]);
     expect(result.current.invocations).toBe(5);
-    // The previous window is filtered by the same harness selection.
     expect(result.previous?.invocations).toBe(0);
     expect(result.previous?.components).toBe(0);
   });

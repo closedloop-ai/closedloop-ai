@@ -4,22 +4,11 @@ import {
   ThreadStatus,
   TraceCommentKind,
 } from "@repo/api/src/types/comment";
+import type { TraceCommentItem } from "@repo/app/shared/components/session-trace/trace-comments";
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TraceCommentItem } from "../trace-comments";
 import { TraceCommentsRail } from "../trace-comments-rail";
 
-/**
- * ISS-11004: the rail half of the Activity tab's comment links. A `?comment=`
- * link addresses one THREAD; the rail marks it and brings it into view.
- *
- * `makeComment` gives each card an `id` and a DIFFERENT `threadId`, the shape
- * the real columns have. Addressing `thread-c-2` therefore fails if the rail
- * matches a card's own comment id, which is the defect this suite pins.
- *
- * `scrollIntoView` is not implemented in jsdom, so the suite installs it and
- * reads the calls — the reveal is the behaviour under test, not a side effect.
- */
 const mockUseOrganizationUsers = vi.fn();
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useOrganizationUsers: () => mockUseOrganizationUsers(),
@@ -90,11 +79,6 @@ describe("TraceCommentsRail addressed comment", () => {
     ).toBeNull();
   });
 
-  /**
-   * The rail re-renders on every comment refresh. Re-revealing on each one would yank a
-   * reader who has scrolled away since following the link, so the reveal fires
-   * once per address — the counterfactual is the re-address case below.
-   */
   it("reveals once per address, not on every re-render", () => {
     const view = render(rail("thread-c-2"));
     expect(scrollIntoView).toHaveBeenCalledTimes(1);

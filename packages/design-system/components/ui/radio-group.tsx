@@ -7,12 +7,6 @@ import { CircleIcon } from "lucide-react"
 import { cn } from "@closedloop-ai/design-system/lib/utils"
 import { INVALID_STATE_UTILITIES } from "./invalid-state"
 
-/**
- * `segmented` draws the group as the outline segmented control `ToggleGroup`
- * ships (a bordered, padded track of borderless pills), but keeps radio
- * semantics: arrow keys move the selection, not only focus. Each item renders
- * its children as the visible label, which is also its accessible name.
- */
 type RadioGroupVariant = "default" | "segmented"
 
 const RadioGroupVariantContext =

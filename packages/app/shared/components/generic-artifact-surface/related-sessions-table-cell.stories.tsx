@@ -1,3 +1,5 @@
+import { ARTIFACT_STATUS_DETAIL } from "@repo/api/src/types/artifact-status";
+import { ARTIFACT_STATUS_DETAIL_LABELS } from "@repo/api/src/types/artifact-status-display";
 import { formatTimeOfDayOrMonthDay } from "@repo/app/shared/lib/date-utils";
 import { TableCellValueState } from "@repo/design-system/components/ui/table-cell-primitives";
 import type { Meta, StoryObj } from "@storybook/react";
@@ -12,8 +14,9 @@ import {
   RELATED_SESSIONS_FIXTURE_NOW,
 } from "./related-sessions-table-cell.fixtures";
 
-const ACTIVE_SESSION_NAME =
-  /SES-595-3 · Avery Example · Active · Wrote to artifact/;
+const ACTIVE_SESSION_NAME = new RegExp(
+  `SES-595-3 · Avery Example · ${ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionRunning]} · Wrote to artifact`
+);
 const OVERFLOW_COUNT = /\+\d/;
 const FAILED_SESSION_NAME = /SES-595-1/;
 const PICTURE_OWNER = /SES-595-3 · Avery Example/;
@@ -27,13 +30,6 @@ const meta = {
     items: RELATED_SESSIONS_FIXTURE_ITEMS,
     now: RELATED_SESSIONS_FIXTURE_NOW,
   },
-  // The shared `TableCellPrimitiveStateProps` contract this component
-  // forwards (see the doc comment on `Disabled` below): every value here is
-  // real and finite, so it gets a real Control on every story in this file,
-  // not left discoverable only by already knowing to scroll to a
-  // separately-named story. `state` in particular has two more values
-  // (`Forbidden`, `Partial`) than any story below demonstrates — the
-  // dropdown is what makes that gap visible at all.
   argTypes: {
     disabled: { control: "boolean" },
     focusVisible: { control: "boolean" },
@@ -57,28 +53,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The three-session cell at its nominal column width.
- *
- * The play proves only the domain projection this component owns: the complete
- * accessible sentence, the calendar-aware label derived from `occurredAt`
- * against the injected clock, and the status tone. It deliberately does NOT
- * assert the link element or visible-versus-overflow split.
- *
- * `TableReferenceListCell` decides how many chips are visible from measured
- * width, and the story sweep runs plays in jsdom, which lays nothing out and
- * reports every width as 0 — so with more than one reference it always
- * collapses to `+N` and no chip is ever rendered as an anchor here. The
- * link/accessible-name half is pinned where a single reference makes the chip
- * real, by "renders a real link with the complete accessible name" in
- * `__tests__/related-sessions-table-cell.test.tsx`; the measured split is
- * pinned by `MeasuredOverflow` below.
- *
- * The expected label is derived through `formatTimeOfDayOrMonthDay` rather than
- * pinned as `"08/14"`. A play cannot pin `process.env.TZ` — the render it
- * asserts on has already happened by the time it runs — and a literal would be
- * red for every viewer east of the fixture's zone.
- */
 export const Presentation: Story = {
   render: (args) => (
     <div className="w-[320px]">
@@ -96,7 +70,7 @@ export const Presentation: Story = {
     await expect(failed).toHaveTextContent(
       fixtureLabel(RELATED_SESSIONS_FIXTURE_ITEMS[2])
     );
-    await expect(failed).toHaveClass("text-destructive");
+    await expect(failed).toHaveClass("bg-destructive");
   },
 };
 
@@ -134,20 +108,6 @@ export const Empty: Story = {
   },
 };
 
-/**
- * The two owner-identity sources side by side, each in a single-reference cell
- * so the measured fit leaves the chip visible in jsdom as well as the browser.
- *
- * The play proves the fallback half of the contract: both sources render the
- * avatar pill variant, and each carries its own owner's initials. The loaded
- * picture is browser-only — Radix's `Avatar.Image` mounts nothing until the
- * image fires `load`, and jsdom never loads one, so an assertion on
- * `[data-slot="avatar-image"]` could only ever be red here. That the URL
- * reaches the primitive at all is pinned on the projection instead, by
- * "projects the domain item into the compact reference contract" in
- * `__tests__/related-sessions-table-cell.test.tsx`; picture-over-initials
- * itself is a visual claim owned by the Storybook/Chromatic render.
- */
 export const AvatarSources: Story = {
   render: () => (
     <div className="grid w-[320px] grid-cols-[90px_220px] items-center gap-x-4 gap-y-4">
@@ -177,27 +137,11 @@ export const AvatarSources: Story = {
 
     await expect(withPicture).toHaveClass("rounded-full");
     await expect(withoutPicture).toHaveClass("rounded-full");
-    // One initial on every avatar (Nerys, 2026-10-22).
     await expect(within(withPicture).getByText("A")).toBeInTheDocument();
     await expect(within(withoutPicture).getByText("M")).toBeInTheDocument();
   },
 };
 
-/**
- * ISS-9096 acceptance criteria calls for disabled, focus-visible, selected,
- * and loading states on this component. These are not this component's own
- * states — they're the shared `TableCellPrimitiveStateProps` contract that
- * `TableReferenceListCell` (and every other table-cell-primitives consumer)
- * inherits. `__tests__/table-cell-primitive-states.test.tsx` already pins the
- * attributes, classes, and loading short-circuit at the primitive boundary;
- * what these stories add is the CONSUMER half — that this component actually
- * forwards the props through to the primitive, and that the states render in
- * the browser sweep as well as in jsdom.
- * Grounded directly in `getTableCellPrimitiveStateAttributes` /
- * `getTableCellPrimitiveStateClassName` / `getTableCellPrimitiveStateValue`
- * in `table-cell-primitives.tsx` — the exact attributes and classes below are
- * what that code emits today, not assumed from the prop names.
- */
 export const Disabled: Story = {
   args: { items: [RELATED_SESSIONS_FIXTURE_ITEMS[0]], disabled: true },
   play: async ({ canvasElement }) => {
@@ -208,9 +152,6 @@ export const Disabled: Story = {
     await expect(cell).toHaveAttribute("aria-disabled", "true");
     await expect(cell).toHaveClass("pointer-events-none");
     await expect(cell).toHaveClass("opacity-50");
-    // The wrapper being styled disabled is not the same claim as the reference
-    // inside it being inert: assert the chip itself, and that the interactive
-    // role it would otherwise carry is gone.
     await expect(chip).toHaveAttribute("aria-disabled", "true");
     await expect(
       canvas.queryByRole("button", { name: ACTIVE_SESSION_NAME })
@@ -240,20 +181,6 @@ export const Selected: Story = {
   },
 };
 
-/**
- * Loading is not a boolean on this component — it's the shared
- * `state: TableCellValueState.Loading` short-circuit, which replaces the
- * reference list entirely rather than decorating it. Import the real enum
- * rather than the literal `"loading"` so this story breaks if that contract
- * is ever renamed instead of silently asserting against a stale string.
- *
- * "Replaces" is the half the placeholder assertion alone cannot pin, so the
- * play also asserts the fixture's chip title is gone. That absence is safe
- * only because the SAME locator is a positive control elsewhere in this file:
- * `Disabled` renders the identical single-item fixture and resolves
- * `ACTIVE_SESSION_NAME`, so a locator that silently stopped matching would
- * redden there rather than pass quietly here.
- */
 export const Loading: Story = {
   args: {
     items: [RELATED_SESSIONS_FIXTURE_ITEMS[0]],
@@ -269,7 +196,6 @@ export const Loading: Story = {
   },
 };
 
-/** The label the cell must render for a fixture item, in the viewer's zone. */
 function fixtureLabel(item: RelatedSessionTableItem): string {
   return formatTimeOfDayOrMonthDay(item.occurredAt, {
     now: RELATED_SESSIONS_FIXTURE_NOW,

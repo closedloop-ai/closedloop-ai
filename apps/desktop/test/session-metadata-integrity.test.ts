@@ -1,20 +1,3 @@
-/**
- * @file session-metadata-integrity.test.ts
- * @description ISS-8259 — the store-integrity check that makes a malformed
- * `sessions.metadata` blob REPORTABLE.
- *
- * Every reader of that column degrades on it rather than throwing:
- * `deriveSessionTurnBuckets` returns `[]`, `recomputeLegacyMessageAgentTurnBuckets`
- * filters the row out in SQL, and the `json_valid` guards in the aggregate,
- * dashboard and branch-activity reads all skip it. Correct behavior, every one of
- * them — but before this check the condition reached the monitored path from
- * none of them, so a corrupted session stayed stale with no signal that anything
- * had skipped it.
- *
- * Pinned here: the count is right, a VALID neighbouring row is never counted,
- * `NULL` is absence rather than corruption, and the classifier turns a positive
- * count into exactly one content-free table issue.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -67,10 +50,6 @@ test("ISS-8259: a malformed metadata blob is counted, its valid neighbour is not
 
     const result = await runSessionMetadataIntegrityCheck(db.prisma);
 
-    // Exactly the one corrupt row. The valid neighbour proves the predicate is
-    // not simply counting every session, and the NULL row proves absence is not
-    // being reported as corruption — a check that fired on either would be noise
-    // on every healthy install and would be muted within a week.
     assert.deepEqual(result, { malformedRows: 1 });
   } finally {
     await db.close();
@@ -101,9 +80,6 @@ test("ISS-8259: a positive count becomes one content-free table issue", () => {
   const issues: StoreIntegrityIssue[] = [];
   classifySessionMetadataIntegrity({ malformedRows: 7 }, issues);
 
-  // ONE issue however many rows are corrupt, and it names the TABLE only. The
-  // blob is the largest column in the store and can hold prompt text, so neither
-  // a session id nor a fragment of the value may ride the monitored event.
   assert.deepEqual(issues, [
     {
       check: "session_metadata",

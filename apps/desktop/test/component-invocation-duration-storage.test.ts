@@ -67,12 +67,8 @@ describe("invocation duration through real SQLite storage", () => {
         expect(rebuilt).toBeDefined();
         expect(rebuilt).not.toHaveProperty("durationMs");
         if (conflictingStart === start) {
-          // Same-start results share one stored event, so the durable marker
-          // is the only witness left; it is exercised above.
           return;
         }
-        // whitlockk on #8910: different-start events both survive in storage, and
-        // they alone must keep the call unmeasured on a stored-only rebuild.
         await db.run(
           "UPDATE agent_component_invocations SET duration_ambiguous = 0, duration_ms = NULL WHERE session_id = $1",
           sessionId
@@ -196,8 +192,6 @@ describe("invocation duration through real SQLite storage", () => {
         invokedAt: start,
         durationMs: 10_000,
       });
-      // Simulate an older invocation row: the durable spawn event alone is
-      // enough to recover timing even after the transcript has rotated away.
       await db.run(
         "UPDATE agent_component_invocations SET duration_ms = NULL, invoked_at = $1 WHERE session_id = $2",
         childStart,
@@ -282,8 +276,6 @@ describe("invocation duration through real SQLite storage", () => {
       const parts =
         await db.prisma.client.agentComponentInvocationSyncOutbox.findMany();
       expect(parts.length).toBeGreaterThan(0);
-      // A measured call has a result, so it also carries the result's verdict,
-      // and the part declares the highest version any of its fields needs.
       expect(
         wire.find((row) => row.externalInvocationId === "timed")?.succeeded
       ).toBe(true);
@@ -292,8 +284,6 @@ describe("invocation duration through real SQLite storage", () => {
           AGENT_COMPONENT_INVOCATION_SYNC_TOOL_OUTCOME_PROTOCOL_VERSION,
       });
 
-      // Lose result evidence from the retained event: rebuild must preserve the
-      // prior measurement rather than erase it when the transcript is gone.
       await db.run(
         "UPDATE events SET data = json_remove(data, '$.resultTimestamp') WHERE session_id = $1",
         sessionId
@@ -309,7 +299,6 @@ describe("invocation duration through real SQLite storage", () => {
           .find((row) => row.externalInvocationId === "timed")?.durationMs
       ).toBe(10_000);
 
-      // The migration refuses corrupt durations even outside the importer.
       await expect(
         db.run(
           "UPDATE agent_component_invocations SET duration_ms = -1 WHERE session_id = $1",

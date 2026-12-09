@@ -13,66 +13,23 @@ import {
   type ArtifactActivityFeedResult,
 } from "@repo/api/src/types/artifact-activity-feed";
 import type { CommentSurface } from "@repo/api/src/types/comment";
+import { mentionMatchDisplayName } from "@repo/collaboration/shared/mention-matching";
 import { LinkType, withDb } from "@repo/database";
-import { parseTraceCommentMetadata } from "@/app/comments/service/trace-comment-metadata";
+import { storedThreadSurface } from "@/app/comments/service/stored-thread-surface";
 import { isUuid } from "@/lib/is-uuid";
 import { decodeTimeIdCursor, encodeTimeIdCursor } from "@/lib/time-id-cursor";
+import {
+  compareDesc,
+  decodeCursor,
+  encodeCursor,
+  FeedIdPrefix,
+  type FeedQueryContext,
+  isAfterCursor,
+  keysetCreatedAtFragment,
+} from "./artifact-activity-feed-keyset";
 import { fromJsonColumn } from "./artifact-activity-service";
 import { commentThreadActivityActor } from "./comment-thread-activity-actor";
 
-/**
- * Artifact activity FEED service (FEA-3864 / FEA-3535 Slice 3).
- *
- * Reads one artifact's activity with shared cursor mechanics. The Document
- * route merges persisted `ArtifactActivityEvent` rows with versions, PRODUCES
- * links and evaluations. Session and Branch routes read stored V1 edits
- * only. Both paths return the same newest-first, cursor-paginated page.
- *
- * Every source query is org-scoped (`organizationId` in the WHERE) so the feed
- * never leaks another org's rows.
- *
- * Comments are projected for the Session and Branch read (ISS-11004, operator
- * 2026-10-07) and NOT for the Document read, because the Document feed rail
- * mounts this feed's activity source AND the live Liveblocks comment source
- * side by side: projecting there would list every document comment twice, once
- * as a live card carrying its body and reply composer and once as a read-only
- * pointer. The operator's ruling was to leave how comments work alone and add
- * only the link to them, so the duplication is avoided by scope rather than by
- * taking the live source away.
- *
- * Pagination: the merged stream spans multiple tables and cannot page on a
- * single table's row id, so we use a `(createdAt, id)` keyset encoded into an
- * opaque cursor. Each source applies the FULL `(createdAt, id)` keyset
- * predicate in its query (`keysetCreatedAtFragment`) — not a coarse
- * `createdAt <= cursorTime` bound — so rows tied at the cursor's timestamp are
- * never dropped when more than `limit + 1` share that millisecond. Each source
- * fetches `take = limit + 1` already-after-cursor rows; the merged, sorted
- * result is sliced to `limit`, with the lookahead determining `nextCursor`.
- */
-
-/**
- * Opaque cursor: base64url of `${createdAtMs}:${id}`. The last item's timestamp
- * + source-qualified id, so a shared `createdAt` across sources still paginates
- * deterministically. The codec itself is `@/lib/time-id-cursor`, shared with
- * the other keyset reads that page on a timestamp plus a tiebreaking id.
- */
-type DecodedCursor = { createdAtMs: number; id: string };
-
-function encodeCursor(item: ArtifactActivityFeedItem): string {
-  return encodeTimeIdCursor(item.createdAt.getTime(), item.id);
-}
-
-function decodeCursor(cursor: string | null | undefined): DecodedCursor | null {
-  const decoded = decodeTimeIdCursor(cursor);
-  if (!decoded) {
-    return null;
-  }
-  return { createdAtMs: decoded.ms, id: decoded.id };
-}
-
-/**
- * Normalize a stored actor; an unknown V1 type has no truthful client kind.
- */
 function actorKindFromStore(
   actorType: string,
   excludeUnknownActorType = false
@@ -92,141 +49,6 @@ function actorKindFromStore(
   return ActivityFeedActorKind.Human;
 }
 
-/**
- * Descending comparator on `(createdAt desc, id desc)` — newest first, id as a
- * stable tiebreak so a shared timestamp orders deterministically.
- */
-function compareDesc(
-  a: ArtifactActivityFeedItem,
-  b: ArtifactActivityFeedItem
-): number {
-  const at = a.createdAt.getTime();
-  const bt = b.createdAt.getTime();
-  if (at !== bt) {
-    return bt - at;
-  }
-  if (a.id < b.id) {
-    return 1;
-  }
-  if (a.id > b.id) {
-    return -1;
-  }
-  return 0;
-}
-
-/**
- * True when `item` sorts strictly AFTER the cursor position under `compareDesc`
- * — i.e. it belongs on a later page. Used to drop the cursor row itself and
- * anything already returned on prior pages.
- */
-function isAfterCursor(
-  item: ArtifactActivityFeedItem,
-  cursor: DecodedCursor
-): boolean {
-  const t = item.createdAt.getTime();
-  if (t !== cursor.createdAtMs) {
-    return t < cursor.createdAtMs;
-  }
-  return item.id < cursor.id;
-}
-
-/**
- * The qualified-id prefix for each feed source. This is the SINGLE source of
- * truth for the `${prefix}:${rawId}` id shape: every projector builds its item
- * id from it, and the keyset predicate derives its boundary comparison from it,
- * so the two can never drift. Note these are NOT the `ActivityFeedItemSource`
- * values (e.g. the version source is `version_created` but its id prefix is
- * `version`); the id prefix is its own contract.
- */
-const FeedIdPrefix = {
-  Event: "event",
-  Version: "version",
-  Derivation: "derivation",
-  Evaluation: "evaluation",
-  Comment: "comment",
-} as const;
-type FeedIdPrefix = (typeof FeedIdPrefix)[keyof typeof FeedIdPrefix];
-
-type FeedQueryContext = {
-  organizationId: string;
-  artifactId: string;
-  /** The decoded page cursor, or null on the first page. */
-  cursor: DecodedCursor | null;
-  /** Per-source fetch size (limit + 1 lookahead). */
-  take: number;
-};
-
-/**
- * A Prisma `where` fragment (over `createdAt` / `id`) meant to be combined with
- * a source's own predicates under `AND`. Returning an `AND`-composable fragment
- * (rather than a bare `OR`) avoids colliding with a source query that already
- * uses `OR` (e.g. the derivation source's source/target direction).
- */
-type KeysetFragment = Record<string, unknown>;
-
-/**
- * The `(createdAt, id)` keyset predicate for one source, so pagination never
- * loses rows tied at the cursor's timestamp.
- *
- * The merged feed sorts by `(createdAt desc, qualifiedId desc)` where the
- * qualified id is `${prefix}:${rawId}`. A row belongs on a later page iff it
- * sorts strictly after the cursor: `createdAt < cursorMs`, OR
- * `createdAt == cursorMs AND qualifiedId < cursorId` (string compare).
- *
- * At the boundary timestamp the qualified-id comparison resolves per source:
- * - Cursor id has THIS source's prefix → reduces to `rawId < cursorRaw` on the
- *   DB `id` column (a real per-source keyset tiebreak).
- * - Cursor id has a DIFFERENT prefix → the two prefixes decide it, so every
- *   boundary row of this source is uniformly after the cursor (contribute all
- *   boundary rows) or before it (contribute none).
- *
- * Because the predicate is applied in the query, every fetched row already sorts
- * after the cursor — the caller no longer over-fetches at the cursor timestamp
- * and then filters those rows out in memory, which is what dropped tied rows
- * beyond `limit + 1` and truncated the feed.
- */
-function keysetCreatedAtFragment(
-  cursor: DecodedCursor | null,
-  prefix: FeedIdPrefix
-): KeysetFragment {
-  if (!cursor) {
-    return {};
-  }
-  const boundary = new Date(cursor.createdAtMs);
-  const strictlyBefore = { createdAt: { lt: boundary } };
-
-  const cursorPrefixSep = cursor.id.indexOf(":");
-  const cursorPrefix =
-    cursorPrefixSep === -1 ? cursor.id : cursor.id.slice(0, cursorPrefixSep);
-
-  if (cursorPrefix === prefix) {
-    // Same source as the cursor: tiebreak on the raw DB id at the boundary ms.
-    const cursorRaw = cursor.id.slice(cursorPrefixSep + 1);
-    return {
-      OR: [strictlyBefore, { createdAt: boundary, id: { lt: cursorRaw } }],
-    };
-  }
-
-  // Different source: boundary rows sort uniformly relative to the cursor by
-  // prefix. `${prefix}:...` < `${cursorPrefix}:...` iff `prefix < cursorPrefix`.
-  if (prefix < cursorPrefix) {
-    return { OR: [strictlyBefore, { createdAt: boundary }] };
-  }
-  return strictlyBefore;
-}
-
-/**
- * Project `comment_threads` as `comment` items (ISS-11004). One item per
- * thread, attributed to its author ({@link commentThreadActivityActor}); a
- * thread with no attributable author is still projected, because the comment
- * happened either way.
- *
- * The payload carries the thread's trace-comment SURFACE where it has one
- * (ISS-10980, operator 2026-10-08: a Branch comment row sends the reader to
- * the Artifact canvas or the Sessions tab, whichever holds the comment). It is
- * read from `metadata`, which is where a trace thread records it; a thread
- * with no parseable trace metadata omits the key rather than guessing one.
- */
 async function projectCommentThreads(
   ctx: FeedQueryContext
 ): Promise<ArtifactActivityFeedItem[]> {
@@ -235,8 +57,6 @@ async function projectCommentThreads(
       where: {
         organizationId: ctx.organizationId,
         artifactId: ctx.artifactId,
-        // A root delete soft-deletes every comment row and leaves the thread
-        // row, so a thread with no live comment is gone for the rail too.
         comments: { some: { deletedAt: null } },
         AND: [keysetCreatedAtFragment(ctx.cursor, FeedIdPrefix.Comment)],
       },
@@ -257,7 +77,11 @@ async function projectCommentThreads(
               select: {
                 externalAuthor: {
                   where: { organizationId: ctx.organizationId },
-                  select: { providerDetail: true },
+                  select: {
+                    providerDetail: true,
+                    providerLogin: true,
+                    displayName: true,
+                  },
                 },
               },
             },
@@ -275,30 +99,34 @@ async function projectCommentThreads(
     actor: commentThreadActivityActor(row),
     before: null,
     after: null,
-    // `threadId` is what a client needs to deep-link the comment; `status` and
-    // `source` say whether it is resolved and where it came from; `surface`
-    // says which of a host's tabs holds it. `surface` is OMITTED, never null,
-    // when the thread records none — an absent optional field on a
-    // version-skewed wire (root `AGENTS.md` -> Cross-Repo Compatibility).
     payload: {
       threadId: row.id,
       status: row.status,
       source: row.source,
-      ...commentThreadSurfacePayload(row.metadata),
+      ...commentThreadSurfacePayload(row),
     },
     createdAt: row.createdAt,
   }));
 }
 
-/** Project the persisted store rows. */
+type EventActionFilter =
+  | {
+      actions: readonly ArtifactActivityActionValue[];
+      excludeUnknownActorType?: boolean;
+      excludeActions?: never;
+    }
+  | {
+      excludeActions: readonly ArtifactActivityActionValue[];
+      actions?: never;
+      excludeUnknownActorType?: never;
+    };
+
 async function projectEvents(
   ctx: FeedQueryContext,
-  actions?: readonly ArtifactActivityActionValue[],
-  excludeUnknownActorType = false
+  filter: EventActionFilter
 ): Promise<ArtifactActivityFeedItem[]> {
+  const { actions, excludeActions, excludeUnknownActorType = false } = filter;
   const rows = await withDb(async (db) => {
-    // Each edit action can use the action-leading cursor index even with a
-    // generic query plan. The Document path retains its single unfiltered read.
     const pages = await Promise.all(
       (actions ?? [undefined]).map((action) =>
         db.artifactActivityEvent.findMany({
@@ -306,6 +134,9 @@ async function projectEvents(
             organizationId: ctx.organizationId,
             artifactId: ctx.artifactId,
             ...(action ? { action } : {}),
+            ...(excludeActions
+              ? { action: { notIn: [...excludeActions] } }
+              : {}),
             ...(excludeUnknownActorType
               ? { actorType: { in: Object.values(ArtifactActivityActorType) } }
               : {}),
@@ -313,7 +144,6 @@ async function projectEvents(
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: ctx.take,
-          // The projected item never restates its known org or artifact scope.
           select: {
             id: true,
             action: true,
@@ -348,7 +178,6 @@ async function projectEvents(
   });
 }
 
-/** Project `document_versions` as `version_created` items. */
 async function projectVersions(
   ctx: FeedQueryContext
 ): Promise<ArtifactActivityFeedItem[]> {
@@ -356,7 +185,6 @@ async function projectVersions(
     db.documentVersion.findMany({
       where: {
         documentId: ctx.artifactId,
-        // Org scope: the parent artifact must belong to the org.
         documentDetail: { artifact: { organizationId: ctx.organizationId } },
         AND: [keysetCreatedAtFragment(ctx.cursor, FeedIdPrefix.Version)],
       },
@@ -382,12 +210,6 @@ async function projectVersions(
   }));
 }
 
-/**
- * Project PRODUCES `artifact_links` (both directions) as `derivation` items.
- * `direction: "produced"` = this artifact produced the linked one (outgoing);
- * `direction: "produced_from"` = this artifact was produced from the linked one
- * (incoming).
- */
 async function projectDerivations(
   ctx: FeedQueryContext
 ): Promise<ArtifactActivityFeedItem[]> {
@@ -427,38 +249,6 @@ async function projectDerivations(
   });
 }
 
-/** Project `artifact_evaluations` as `evaluation` items. */
-async function projectEvaluations(
-  ctx: FeedQueryContext
-): Promise<ArtifactActivityFeedItem[]> {
-  const rows = await withDb((db) =>
-    db.artifactEvaluation.findMany({
-      where: {
-        organizationId: ctx.organizationId,
-        artifactId: ctx.artifactId,
-        AND: [keysetCreatedAtFragment(ctx.cursor, FeedIdPrefix.Evaluation)],
-      },
-      select: {
-        id: true,
-        reportType: true,
-        createdAt: true,
-      },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: ctx.take,
-    })
-  );
-  return rows.map((row) => ({
-    id: `${FeedIdPrefix.Evaluation}:${row.id}`,
-    source: ActivityFeedItemSource.Evaluation,
-    action: null,
-    actor: { kind: ActivityFeedActorKind.System, id: null },
-    before: null,
-    after: null,
-    payload: { reportType: row.reportType },
-    createdAt: row.createdAt,
-  }));
-}
-
 export type ListActivityFeedInput = {
   organizationId: string;
   artifactId: string;
@@ -476,17 +266,23 @@ const V1_EDIT_ACTIONS = [
   ArtifactActivityAction.Assignment,
 ] as const;
 
-/**
- * V1 shows known edits and actors. Filtering future actor kinds in the query
- * keeps pagination complete on older servers without assigning a false person.
- */
 function projectV1EditEvents(
   context: FeedQueryContext
 ): Promise<ArtifactActivityFeedItem[]> {
-  return projectEvents(context, V1_EDIT_ACTIONS, true);
+  return projectEvents(context, {
+    actions: V1_EDIT_ACTIONS,
+    excludeUnknownActorType: true,
+  });
 }
 
-/** Apply the same bounded keyset page mechanics to each artifact's sources. */
+function projectDocumentEvents(
+  context: FeedQueryContext
+): Promise<ArtifactActivityFeedItem[]> {
+  return projectEvents(context, {
+    excludeActions: [ArtifactActivityAction.Creation],
+  });
+}
+
 async function listFeed(
   input: ListActivityFeedInput,
   projectors: readonly FeedProjector[]
@@ -512,8 +308,6 @@ async function listFeed(
   );
   let merged = sourcePages.flat().sort(compareDesc);
 
-  // The source predicates already exclude prior pages. Keep this guard against
-  // a future projector that forgets the complete time-and-id boundary.
   if (cursor) {
     merged = merged.filter((item) => isAfterCursor(item, cursor));
   }
@@ -526,31 +320,25 @@ async function listFeed(
   return { items, nextCursor };
 }
 
-/** Merge Document events and projections without changing their public route. */
-function listActivityFeed(
+const DOCUMENT_PROJECTORS: readonly FeedProjector[] = [
+  projectCreation,
+  projectDocumentEvents,
+  projectVersions,
+  projectDerivations,
+];
+
+function listActivityFeedWithComments(
   input: ListActivityFeedInput
 ): Promise<ArtifactActivityFeedResult> {
-  return listFeed(input, [
-    projectEvents,
-    projectVersions,
-    projectDerivations,
-    projectEvaluations,
-  ]);
+  return listFeed(input, [...DOCUMENT_PROJECTORS, projectCommentThreads]);
 }
 
-/** V1 stored edits plus comments, for the Session and Branch Activity hosts. */
 function listStoredEventActivityFeed(
   input: ListActivityFeedInput
 ): Promise<ArtifactActivityFeedResult> {
   return listFeed(input, [projectV1EditEvents, projectCommentThreads]);
 }
 
-/**
- * The Session/Branch route accepts only a cursor one of ITS sources could
- * mint. Since ISS-11004 that is the stored event source or the comment source,
- * so a page whose last item is a comment pages on; before comments joined the
- * feed, an `event:`-only check was the whole contract.
- */
 export function isValidStoredEventCursor(cursor: string): boolean {
   const prefixes = [`${FeedIdPrefix.Event}:`, `${FeedIdPrefix.Comment}:`];
   const decoded = decodeTimeIdCursor(cursor, (id) => {
@@ -567,18 +355,71 @@ export function isValidStoredEventCursor(cursor: string): boolean {
 }
 
 export const artifactActivityFeedService = {
-  listActivityFeed,
+  listActivityFeedWithComments,
   listStoredEventActivityFeed,
 };
 
-/**
- * The `{ surface }` fragment a comment item's payload carries, or `{}` when
- * the thread records no parseable trace-comment surface. A fragment rather
- * than a value so the key is absent on the wire instead of null.
- */
+async function projectCreation(
+  ctx: FeedQueryContext
+): Promise<ArtifactActivityFeedItem[]> {
+  const artifact = await withDb((db) =>
+    db.artifact.findFirst({
+      where: { id: ctx.artifactId, organizationId: ctx.organizationId },
+      select: {
+        createdAt: true,
+        createdById: true,
+        createdBy: { select: { firstName: true, lastName: true, email: true } },
+        activityEvents: {
+          where: {
+            organizationId: ctx.organizationId,
+            action: ArtifactActivityAction.Creation,
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: 1,
+          select: { actorType: true, actorId: true, after: true },
+        },
+      },
+    })
+  );
+  if (!artifact) {
+    return [];
+  }
+  const stored = artifact.activityEvents.at(0);
+  const actorId = stored ? stored.actorId : artifact.createdById;
+  const creatorName =
+    artifact.createdBy && actorId === artifact.createdById
+      ? mentionMatchDisplayName(artifact.createdBy)
+      : "";
+  const named = creatorName ? { externalName: creatorName } : {};
+  const item: ArtifactActivityFeedItem = {
+    id: `${FeedIdPrefix.Creation}:${ctx.artifactId}`,
+    source: ActivityFeedItemSource.Event,
+    action: ArtifactActivityAction.Creation,
+    actor: stored
+      ? {
+          kind:
+            actorKindFromStore(stored.actorType) ?? ActivityFeedActorKind.Human,
+          id: actorId,
+          ...named,
+        }
+      : {
+          kind: actorId
+            ? ActivityFeedActorKind.Human
+            : ActivityFeedActorKind.System,
+          id: actorId,
+          ...named,
+        },
+    before: null,
+    after: stored ? fromJsonColumn(stored.after) : null,
+    payload: null,
+    createdAt: artifact.createdAt,
+  };
+  return ctx.cursor && !isAfterCursor(item, ctx.cursor) ? [] : [item];
+}
+
 function commentThreadSurfacePayload(
-  metadata: unknown
+  thread: Parameters<typeof storedThreadSurface>[0]
 ): { surface: CommentSurface } | Record<string, never> {
-  const surface = parseTraceCommentMetadata(metadata)?.surface;
+  const surface = storedThreadSurface(thread);
   return surface ? { surface } : {};
 }

@@ -1,41 +1,7 @@
 // @ts-check
-/**
- * ISS-7240 — the decision half of the design-system boundary gate.
- *
- * The gate used to be a bare `depcruise src`, which is a check with exactly one
- * failure mode it CANNOT report: inspecting nothing. Between 2026-08-11 and
- * this change it did precisely that. dependency-cruiser probes for a compiler
- * with `tryImportAvailable("typescript", ">=2.0.0 <7.0.0")`; PLN-1678 moved the
- * workspace to typescript@7, which fails that range, so `.ts` dropped out of
- * `scannableExtensions` — ONE list feeding both the directory scan and the
- * enhanced-resolve `extensions`. `depcruise src` gathered 0 modules and exited
- * 0, and every one of the gate's call sites reported success while enforcing
- * nothing. Two boot-path regressions landed through that window.
- *
- * So the gate now asserts what it INSPECTED, not only what it found. The two
- * checks below are ordered cause-then-effect deliberately: a missing TypeScript
- * is the specific, actionable failure, and reporting it as "too few modules"
- * would make the next lane re-derive the diagnosis ISS-7100 already did.
- *
- * Pure and injectable so the refusals can be tested without a ~19s cruise of
- * the real tree — the `-lib` split every other entrypoint in this directory
- * uses (see scripts/tooling-reach-ledger.mjs).
- */
 
-/**
- * Lowest module count a healthy cruise of `src` may report.
- *
- * ISS-7240's acceptance criterion is a "four-figure module count", so the floor
- * IS four figures. The real cruise reports ~2258, so this leaves generous room
- * for the tree to shrink while still failing loudly on the only regression that
- * matters — the count collapsing toward zero because the graph stopped being
- * gathered at all. Deliberately not pinned near the live number: a tight floor
- * would red the gate on ordinary refactors and teach people to lower it, which
- * is how a floor becomes decorative.
- */
 export const MODULE_FLOOR = 1000;
 
-/** The transpiler dependency-cruiser must have to see `.ts` at all. */
 export const REQUIRED_TRANSPILER = "typescript";
 
 /**

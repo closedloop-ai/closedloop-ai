@@ -24,31 +24,6 @@ import {
   useLocalTrustedIdentity,
 } from "./local-trusted-client";
 
-/**
- * ISS-12054: the Clerk hooks `@repo/auth/client` hands the app, made safe to call
- * with no `ClerkProvider` mounted.
- *
- * Under `AUTH_MODE=local_trusted` the root layout mounts the server-resolved
- * identity (`LocalTrustedIdentityProvider`) INSTEAD of `ClerkProvider`, so a
- * local stack needs no Clerk credentials and the browser never loads Clerk.
- * Clerk's own hooks throw outside their provider, so each export below answers
- * from the identity when one is mounted and calls Clerk's hook only when none
- * is, which is every real deployment, where the identity is `null` by
- * construction and the result is Clerk's, untouched.
- *
- * Which implementation a component gets is fixed for the life of the tree: the
- * server decides the mode before the document is sent and the provider never
- * changes it, so a component calls the same hooks on every render.
- *
- * The answers split by what the hook describes:
- *   - `useAuth` and `useUser` describe WHO is signed in, and answer with the
- *     synthetic session the server's `auth()` and `currentUser()` report.
- *   - `useOrganization`, `useOrganizationList`, `useSession` and `useClerk`
- *     hand out Clerk RESOURCES. A local session has none, so they answer the
- *     way Clerk does for a browser holding no Clerk session, which is the shape
- *     every consumer already handled on the Clerk-free e2e lane.
- */
-
 type ClerkAuthHooks = {
   useAuth: typeof useClerkAuth;
   useClerk: typeof useClerkInstance;
@@ -62,18 +37,11 @@ type ClerkAuthResult = ReturnType<typeof useClerkAuth>;
 type ClerkInstance = ReturnType<typeof useClerkInstance>;
 type ClerkSessionResult = ReturnType<typeof useClerkSession>;
 
-/**
- * One table per identity object, so every value the local hooks return keeps
- * its reference across renders (consumers key effects on `getToken`).
- */
 const localTrustedHooksByIdentity = new WeakMap<
   LocalTrustedIdentity,
   ClerkAuthHooks
 >();
 
-// Each export picks its implementation and then calls it. Clerk's hook is read
-// only when no identity is mounted, so a suite that mocks `@clerk/nextjs` down
-// to the one hook it exercises keeps working.
 export const useAuth: typeof useClerkAuth = (...args) =>
   (localTrustedHooks(useLocalTrustedIdentity())?.useAuth ?? useClerkAuth)(
     ...args
@@ -104,13 +72,6 @@ export const useClerk: typeof useClerkInstance = () =>
     localTrustedHooks(useLocalTrustedIdentity())?.useClerk ?? useClerkInstance
   )();
 
-/**
- * Clerk's `useReverification`, which re-verifies a stale Clerk session before
- * a sensitive call. A local session has no Clerk session to re-verify, so the
- * call runs as given and its own result or rejection reaches the caller, as on
- * the `/connect/github/link` route, which reaches its existing failure state
- * rather than throwing during render.
- */
 export const useReverification: typeof useClerkReverification = (
   fetcher,
   options
@@ -183,15 +144,6 @@ function localTrustedAuthResult(
   };
 }
 
-/**
- * The Clerk instance for a session that has none. `signOut` and `setActive`
- * resolve without effect because there is no Clerk session to end or switch:
- * the synthetic session is decided per request by the server, and `useClerk`
- * consumers only await these. `openUserProfile` opens nothing for the same
- * reason. Clerk's instance is a class whose constructor is not a public export,
- * so the members consumers read are built here and narrowed in ONE assertion,
- * the same constraint `local-trusted-client.tsx` documents for the user.
- */
 function localTrustedClerk(): ClerkInstance {
   const fields: Partial<ClerkInstance> = {
     client: undefined,
@@ -204,7 +156,6 @@ function localTrustedClerk(): ClerkInstance {
   return fields as ClerkInstance;
 }
 
-/** What Clerk's `useOrganization` answers once loaded with no active organization. */
 function noClerkOrganization() {
   return {
     domains: null,
@@ -217,7 +168,6 @@ function noClerkOrganization() {
   } as const;
 }
 
-/** Clerk reports the list as not loaded until it has a USER, which a local session never gives it. */
 function noClerkOrganizationList() {
   return {
     createOrganization: undefined,
@@ -229,10 +179,6 @@ function noClerkOrganizationList() {
   } as const;
 }
 
-/**
- * Clerk's `PaginatedResourcesWithDefault` (`undefinedPaginatedResource` in
- * `@clerk/shared`): what a paginated read answers before it may fetch.
- */
 function emptyPage() {
   return {
     count: undefined,

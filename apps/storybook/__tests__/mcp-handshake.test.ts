@@ -1,5 +1,3 @@
-// ISS-10397: the two parsers in the /mcp handshake that break first when
-// addon-mcp changes its docs-list format or its Streamable-HTTP transport.
 import { describe, expect, it } from "vitest";
 import { findProbeIds, parseRpcReply } from "../scripts/mcp-handshake.mjs";
 

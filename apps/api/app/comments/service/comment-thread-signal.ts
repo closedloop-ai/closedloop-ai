@@ -17,7 +17,6 @@ export const ThreadChangeKind = {
 export type ThreadChangeKind =
   (typeof ThreadChangeKind)[keyof typeof ThreadChangeKind];
 
-/** A created thread names the revision its row was written with. */
 export type ThreadChange =
   | {
       threadId: string;
@@ -31,11 +30,6 @@ const SIGNAL_TYPE_BY_CHANGE = {
   [ThreadChangeKind.Updated]: CommentSignalType.ThreadUpdated,
 } as const satisfies Record<ThreadChangeKind, CommentSignalType>;
 
-/**
- * Queues one thread's change on its artifact's `comments` channel. It is a
- * `pg_notify` inside the command's transaction, so it is delivered only if
- * that transaction commits.
- */
 export function emitThreadChangeSignal(
   tx: Pick<TransactionClient, "$executeRaw">,
   target: CommentTarget,

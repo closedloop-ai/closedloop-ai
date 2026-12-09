@@ -1,10 +1,3 @@
-/**
- * Inbox v2 fixture data and vocabulary.
- *
- * Kept apart from the component so the queue state model (`inbox-v2-model.ts`)
- * and its node-only tests can read the same threads the UI renders.
- */
-
 export const InboxView = {
   Attention: "attention",
   Owned: "owned",
@@ -46,17 +39,12 @@ export type ThreadMessage = {
   initials: string;
   body: string;
   time: string;
+  createdAt?: string;
 };
 
 export type Thread = {
   id: string;
-  /**
-   * Fixture key the anchored preview resolves for this thread's artifact type.
-   * Distinct from `artifactId` because the session and prototype fixture sets
-   * are keyed by their own ids rather than by the displayed slug.
-   */
   previewKey: string;
-  /** Session-trace row the preview jumps to. Session threads only. */
   previewTraceRow?: number;
   artifactId: string;
   artifactTitle: string;
@@ -67,6 +55,7 @@ export type Thread = {
   initials: string;
   body: string;
   time: string;
+  createdAt?: string;
   sort: number;
   reasons: Reason[];
   unread: boolean;
@@ -106,6 +95,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "JL",
     body: "@Ottilie can we preserve the semantic anchor when this paragraph moves across versions?",
     time: "8 min",
+    createdAt: "2026-11-11T14:52:00Z",
     sort: 8,
     reasons: [Reason.Owner, Reason.Mention],
     unread: true,
@@ -117,12 +107,14 @@ export const seedThreads: readonly Thread[] = [
         initials: "PB",
         body: "The version-safe text identity should cover this case.",
         time: "5 min",
+        createdAt: "2026-11-11T14:55:00Z",
       },
       {
         author: "Ottilie Eastwick",
         initials: "AE",
         body: "Agreed. I also want the highlight to return when this thread is opened from Inbox.",
         time: "2 min",
+        createdAt: "2026-11-11T14:58:00Z",
       },
     ],
   },
@@ -138,6 +130,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "SC",
     body: "Can we clamp the batch size here? The current loop can overrun the worker heap.",
     time: "1h",
+    createdAt: "2026-11-11T14:00:00Z",
     sort: 7,
     reasons: [Reason.Owner],
     unread: true,
@@ -150,6 +143,7 @@ export const seedThreads: readonly Thread[] = [
         initials: "AR",
         body: "I can add a bounded batch size and keep the default behavior unchanged.",
         time: "42 min",
+        createdAt: "2026-11-11T14:18:00Z",
       },
     ],
   },
@@ -166,6 +160,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "AE",
     body: "@Jordan does this idle interval still anchor to the correct turn after scrubbing?",
     time: "2h",
+    createdAt: "2026-11-11T13:00:00Z",
     sort: 6,
     reasons: [Reason.Mention],
     unread: true,
@@ -177,6 +172,7 @@ export const seedThreads: readonly Thread[] = [
         initials: "JL",
         body: "It does now. The anchor follows the turn identity instead of the rendered row position.",
         time: "1h",
+        createdAt: "2026-11-11T14:00:00Z",
       },
     ],
   },
@@ -192,6 +188,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "PB",
     body: "The primary action still reads too loudly beside the secondary action.",
     time: "yesterday",
+    createdAt: "2026-11-10T13:00:00Z",
     sort: 5,
     reasons: [Reason.Owner],
     unread: false,
@@ -203,12 +200,14 @@ export const seedThreads: readonly Thread[] = [
         initials: "AE",
         body: "Please reduce the emphasis and keep the secondary action visible.",
         time: "yesterday",
+        createdAt: "2026-11-10T13:00:00Z",
       },
       {
         author: "Pascoe Birchall",
         initials: "PB",
         body: "Updated in the latest prototype version.",
         time: "yesterday",
+        createdAt: "2026-11-10T13:00:00Z",
       },
     ],
   },
@@ -224,6 +223,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "DO",
     body: "I applied your suggestion and updated the reply acceptance criteria.",
     time: "2d",
+    createdAt: "2026-11-09T15:00:00Z",
     sort: 4,
     reasons: [Reason.Reply],
     unread: true,
@@ -243,6 +243,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "AE",
     body: "@Pascoe can you confirm this still describes the boundary between shared behavior and specialized canvases?",
     time: "3d",
+    createdAt: "2026-11-08T15:00:00Z",
     sort: 3.9,
     reasons: [Reason.Owner],
     unread: false,
@@ -254,6 +255,7 @@ export const seedThreads: readonly Thread[] = [
         initials: "PB",
         body: "Yes. I would keep the final sentence because it makes the ownership boundary explicit.",
         time: "2d",
+        createdAt: "2026-11-09T15:00:00Z",
       },
     ],
   },
@@ -269,6 +271,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "PB",
     body: "Could this configuration share the same limit constant as the generator instead of introducing a second default?",
     time: "3d",
+    createdAt: "2026-11-08T15:00:00Z",
     sort: 3.8,
     reasons: [Reason.Mention],
     unread: true,
@@ -289,6 +292,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "JL",
     body: "The active navigation state is difficult to distinguish at this zoom level.",
     time: "4d",
+    createdAt: "2026-11-07T15:00:00Z",
     sort: 3.7,
     reasons: [Reason.Owner],
     unread: true,
@@ -300,6 +304,7 @@ export const seedThreads: readonly Thread[] = [
         initials: "AE",
         body: "Use the existing selected-nav treatment so it stays consistent with the shell.",
         time: "4d",
+        createdAt: "2026-11-07T15:00:00Z",
       },
     ],
   },
@@ -316,6 +321,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "JL",
     body: "The duration displayed here differs from the value in the timeline tooltip by two seconds.",
     time: "4d",
+    createdAt: "2026-11-07T15:00:00Z",
     sort: 3.6,
     reasons: [Reason.Owner],
     unread: false,
@@ -335,6 +341,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "SC",
     body: "@Ottilie the implementation plan now links back to the source requirements document.",
     time: "5d",
+    createdAt: "2026-11-06T15:00:00Z",
     sort: 3.5,
     reasons: [Reason.Reply, Reason.Mention],
     unread: true,
@@ -346,6 +353,7 @@ export const seedThreads: readonly Thread[] = [
         initials: "AE",
         body: "Great. Keep that relationship visible in the activity stream.",
         time: "5d",
+        createdAt: "2026-11-06T15:00:00Z",
       },
     ],
   },
@@ -361,6 +369,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "PB",
     body: "Should linked artifacts remain references here, or become a dedicated relationship section?",
     time: "6d",
+    createdAt: "2026-11-05T15:00:00Z",
     sort: 3.4,
     reasons: [Reason.Owner],
     unread: false,
@@ -380,6 +389,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "SC",
     body: "This support copy clips in the narrow preview. Can the child preview use its responsive layout here?",
     time: "1w",
+    createdAt: "2026-11-04T15:00:00Z",
     sort: 3.3,
     reasons: [Reason.Owner],
     unread: true,
@@ -399,6 +409,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "AR",
     body: "The final check is green. Is this ready to move from review to merge?",
     time: "1w",
+    createdAt: "2026-11-04T15:00:00Z",
     sort: 3.2,
     reasons: [Reason.Owner],
     unread: false,
@@ -411,6 +422,7 @@ export const seedThreads: readonly Thread[] = [
         initials: "SC",
         body: "The batch-limit concern is still open, so I would hold the merge.",
         time: "1w",
+        createdAt: "2026-11-04T15:00:00Z",
       },
     ],
   },
@@ -426,6 +438,7 @@ export const seedThreads: readonly Thread[] = [
     initials: "DO",
     body: "Confirmed in production and resolved this thread.",
     time: "5d",
+    createdAt: "2026-11-06T15:00:00Z",
     sort: 3,
     reasons: [Reason.Resolved],
     unread: false,

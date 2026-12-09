@@ -1,26 +1,7 @@
 // @ts-check
-/**
- * Which `pnpm run` scripts a dev launch rebuilds before it spawns Electron.
- *
- * Split out of `dev-launch.mjs` so the decision is reachable from a test: that
- * module is a top-level-await script that starts a Vite server and an Electron
- * process on import, so nothing about it can be asserted in place.
- */
+import { connect } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 
-/**
- * Launch with the `dist/` output already on disk instead of rebuilding it.
- *
- * ISS-8252: `build:main:dev` runs `build:main`, whose main compile EMPTIES
- * `dist/main` before re-emitting it — and `dist/main/index.js` is the entry
- * every other desktop E2E spec launches. Playwright runs this suite on two
- * workers, so a launcher rebuilding in one spec deletes that entry out from
- * under a spec launching in another: measured 2026-08-28 on run 33203453180,
- * `session-detail-branch-link` failed with `Cannot find module
- * .../dist/main/index.js` 22s into the sidecar spec and passed on a retry 4s
- * after the rebuild finished. A caller that already built `dist/` — the CI lane
- * runs `pnpm --filter desktop run build`, whose `build:main` is the same Vite
- * compile — passes this and rebuilds nothing.
- */
 export const REUSE_BUILD_ARG = "--reuse-build";
 
 /**
@@ -39,3 +20,78 @@ export function devLaunchBuildSteps(argv) {
   }
   return { afterServer, beforeServer: ["build:deps"] };
 }
+
+export const RENDERER_PORT_ENV = "DESKTOP_RENDERER_PORT";
+
+/**
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {{ port: number, strictPort: boolean }} the pinned port, which the
+ *   server must bind or fail, or any free port when none is pinned. Throws on
+ *   a value that is not a TCP port.
+ */
+export function rendererServerPort(env) {
+  const raw = env[RENDERER_PORT_ENV];
+  if (raw === undefined || raw === "") {
+    return { port: 0, strictPort: false };
+  }
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > MAX_TCP_PORT) {
+    throw new Error(
+      `${RENDERER_PORT_ENV} must be a TCP port from 1 to ${MAX_TCP_PORT}, got ${JSON.stringify(raw)}`
+    );
+  }
+  return { port, strictPort: true };
+}
+
+export const RENDERER_PORT_HANDOFF = "vibe-renderer-port-handoff";
+
+/**
+ * Listens on the renderer port, first asking a pinned port's holder for it.
+ *
+ * @param {{ listen: () => Promise<unknown> }} server
+ * @param {{ port: number, strictPort: boolean }} pin from {@link rendererServerPort}
+ */
+export async function listenRendererServer(server, pin) {
+  if (pin.strictPort) {
+    await claimRendererPort(pin.port);
+  }
+  await server.listen();
+}
+
+/**
+ * Asks whatever listens on 127.0.0.1:`port` to let it go, until nothing answers
+ * there or `timeoutMs` passes. Resolves either way: the strict bind after it
+ * reports a port that is still taken.
+ *
+ * @param {number} port
+ * @param {{ timeoutMs?: number, retryMs?: number }} [options]
+ */
+export async function claimRendererPort(
+  port,
+  { timeoutMs = CLAIM_TIMEOUT_MS, retryMs = CLAIM_RETRY_MS } = {}
+) {
+  const deadline = Date.now() + timeoutMs;
+  while ((await requestHandoff(port)) && Date.now() < deadline) {
+    await sleep(retryMs);
+  }
+}
+
+/**
+ * @param {number} port
+ * @returns {Promise<boolean>} whether something listens there, and so was sent
+ *   the request.
+ */
+function requestHandoff(port) {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    socket.on("connect", () => {
+      socket.end(`${RENDERER_PORT_HANDOFF} ${process.pid}\n`);
+      resolve(true);
+    });
+    socket.on("error", () => resolve(false));
+  });
+}
+
+const MAX_TCP_PORT = 65_535;
+const CLAIM_TIMEOUT_MS = 30_000;
+const CLAIM_RETRY_MS = 100;

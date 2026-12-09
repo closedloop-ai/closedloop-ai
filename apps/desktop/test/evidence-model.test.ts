@@ -1,12 +1,3 @@
-/**
- * @file evidence-model.test.ts
- * @description FEA-2268 tests for the vendor-neutral evidence model: the
- * canonical abstract-category set is pinned; each harness adapter maps its real
- * concrete tool names to abstract categories; declared/structural/linguistic
- * layers are produced; unknown harnesses/tools degrade to structural-only
- * without throwing; and a source-shape boundary guard proves no harness tool-name
- * literal leaks into the harness-blind core (the anti-over-fitting mandate).
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,8 +24,6 @@ import {
   tool,
 } from "./evidence-mutation-targets-shared.js";
 
-// Hoisted to module scope (Biome `useTopLevelRegex`): the boundary guard's
-// comment-stripper reuses these rather than recompiling the literals per call.
 const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT_RE = /(^|[^:])\/\/[^\n]*/g;
 
@@ -57,8 +46,6 @@ test("canonical ToolCategory member set is pinned (guards vocabulary drift)", ()
     "the abstract category vocabulary is the SSOT FEA-2269 reads; changing it is a versioned, deliberate act"
   );
   assert.equal(TOOL_CATEGORY_VALUES.length, 11);
-  // Unchanged vocabulary at v8 — AA-09's test detection changed how `TestRun` is
-  // DECIDED, not which categories exist.
   assert.equal(EVIDENCE_MODEL_VERSION, 8);
 });
 
@@ -101,8 +88,6 @@ describe("Claude adapter", () => {
       ),
       ToolCategory.GitLifecycle
     );
-    // Git lifecycle is checked before the test-runner keyword: a commit whose
-    // message merely names a test runner is still a lifecycle action.
     assert.equal(
       categoryOf(
         Harness.Claude,
@@ -122,9 +107,6 @@ describe("Claude adapter", () => {
   });
 
   test("a tool name inside QUOTED text is looked for, not run", () => {
-    // The lifecycle/test vocabularies match against quote-blanked text: a runner
-    // named in a search pattern or an echoed label is the subject of a search,
-    // not evidence that tests ran. 10 corpus lines fired only on quoted text.
     assert.equal(
       categoryOf(
         Harness.Claude,
@@ -150,7 +132,6 @@ describe("Claude adapter", () => {
       ToolCategory.ReadSearch,
       "searching for a lifecycle command is not performing one"
     );
-    // The unquoted forms must still classify as before.
     assert.equal(
       categoryOf(
         Harness.Claude,
@@ -161,12 +142,6 @@ describe("Claude adapter", () => {
   });
 
   test("a test run AFTER a quoted heredoc body still reads as a test run", () => {
-    // Regression: the test reader was handed quote-blanked text, but it strips
-    // heredoc bodies BEFORE blanking quotes itself. Pre-blanking rewrote the
-    // opener's delimiter to a filler word the closing `EOF` could never match, so
-    // the body ran to end-of-string and swallowed the real `pnpm test` below it.
-    // Only reachable through this production path — the reader's own unit tests
-    // pass unblanked input, so they never saw it.
     assert.equal(
       categoryOf(
         Harness.Claude,
@@ -206,11 +181,6 @@ describe("Claude adapter", () => {
     );
     const kinds = declaredSignals.map((d) => d.kind).sort();
     assert.deepEqual(kinds, ["mcp_call", "skill", "slash_command"]);
-    // FEA-4184: `/plan` is a PLAN-specific declaration (DeclaredPlan); the plan
-    // gate must see only that one. AA-03: the `code-review` skill and the
-    // `get-document` MCP call are NOT positively recognized as work intent, so
-    // they fall to the inert `DeclaredUtility` rather than minting a generic
-    // `DeclaredIntent` that would stamp `declared` provenance and take the boost.
     const byKind = new Map(declaredSignals.map((d) => [d.kind, d.category]));
     assert.equal(byKind.get("slash_command"), ToolCategory.DeclaredPlan);
     assert.equal(byKind.get("skill"), ToolCategory.DeclaredUtility);
@@ -238,9 +208,6 @@ describe("Claude adapter", () => {
 
 describe("Codex adapter", () => {
   test("shell → RunCommand; apply_patch → MutateCode; mcpServer → declared McpCall", () => {
-    // An UNREADABLE command keeps the adapter's base `RunCommand` — that is what
-    // this assertion is about (the adapter maps the `shell` tool name into the
-    // RunCommand family), so it uses a command the core cannot classify.
     assert.equal(
       categoryOf(
         Harness.Codex,
@@ -248,8 +215,6 @@ describe("Codex adapter", () => {
       ),
       ToolCategory.RunCommand
     );
-    // AA-04: the same adapter category refines to `ReadSearch` when the command
-    // text is confidently read-only — shell investigation is exploration.
     assert.equal(
       categoryOf(Harness.Codex, tool("shell", { input: { command: "ls" } })),
       ToolCategory.ReadSearch
@@ -275,11 +240,6 @@ describe("Codex adapter", () => {
   });
 
   test("the MCP declaration name falls back cleanly when either half of the signal is absent (ISS-5302)", () => {
-    // `mcp_tool_call_begin` is the only Codex event carrying the structured
-    // `mcpServer`/`mcpMethod` pair. Both halves are independently optional, and
-    // each fallback has to name the call in a form the declared layer can group
-    // on — a trailing `__` or a dropped declaration would make the same MCP
-    // server read as two different things, or as absent.
     const serverOnly = collectDeclared(
       sessionWith({
         toolUses: [tool("closedloop", { mcpServer: "closedloop" })],
@@ -294,8 +254,6 @@ describe("Codex adapter", () => {
       "no method → the server alone, never a dangling '__' separator"
     );
 
-    // No structured server at all: the `mcp__server__method` display name is
-    // the only signal, and it is what names the declaration.
     const nameOnly = collectDeclared(
       sessionWith({ toolUses: [tool("mcp__closedloop__ping")] }),
       resolveAdapter(Harness.Codex)
@@ -319,9 +277,6 @@ describe("Cursor adapter", () => {
 describe("Copilot adapter (canonical low-signal degrade case)", () => {
   test('"copilot_tool" → null; the human turn is still the session\'s evidence', () => {
     assert.equal(categoryOf(Harness.Copilot, tool("copilot_tool")), null);
-    // Nothing Copilot named is recognizable, so the human-turn layer is all the
-    // timeline has — and it still gets drawn rather than the session coming
-    // back empty.
     const timeline = buildEvidenceTimeline(
       sessionWith({
         messages: [{ role: "human", timestamp: TS, text: null }],
@@ -363,13 +318,9 @@ test("unknown harness degrades to structural-only and never throws", () => {
     ],
   });
   const unknown = "future-harness" as Harness;
-  // An unknown harness resolves to the generic fallback rather than `undefined`,
-  // which is what keeps every path below from throwing.
   assert.equal(resolveAdapter(unknown), fallbackAdapter);
   const build = () => buildEvidenceTimeline(session, unknown);
   assert.doesNotThrow(build);
-  // No adapter named `Bash`, so it contributes no structural category at all —
-  // not a mis-categorized one.
   assert.deepEqual(
     build()
       .filter((unit) => unit.layer === EvidenceLayer.Structural)
@@ -377,7 +328,6 @@ test("unknown harness degrades to structural-only and never throws", () => {
     [ToolCategory.HumanTurn],
     "the harness-agnostic human turn survives; the unrecognized tool adds nothing"
   );
-  // And the harness-agnostic `mcp__` naming convention still declares.
   const declaredSignals = collectDeclared(session, resolveAdapter(unknown));
   assert.equal(declaredSignals.length, 1);
   assert.equal(declaredSignals[0].kind, DeclaredKind.McpCall);
@@ -411,9 +361,6 @@ test("totality: an empty session yields well-formed, empty evidence", () => {
 
 describe("anti-over-fitting boundary guard", () => {
   const MAIN_DIR = join(import.meta.dirname, "..", "src", "main", "collectors");
-  // Distinctive concrete harness tool-name literals that must appear ONLY in
-  // adapters, never in the harness-blind core. (`mcp__`/`skillName` are
-  // cross-harness conventions and are intentionally excluded.)
   const VENDOR_TOOL_NAMES = [
     "Bash",
     "Grep",
@@ -428,8 +375,6 @@ describe("anti-over-fitting boundary guard", () => {
     "opencode_tool",
   ];
 
-  // Strip comments so the guard checks executable source, not the doc comments
-  // that legitimately cite these names as examples.
   function stripComments(src: string): string {
     return src.replace(BLOCK_COMMENT_RE, "").replace(LINE_COMMENT_RE, "$1");
   }
@@ -462,12 +407,8 @@ describe("anti-over-fitting boundary guard", () => {
   });
 });
 
-// ── AA-03: declared signals are recognized, never assumed ─────────────────────
-
 describe("AA-03 declared-signal categories", () => {
   test("unrecognized commands/skills/MCP calls are INERT, not declared intent", () => {
-    // The corpus offenders: an auth command, a model switch, plugin management,
-    // and work-tracking bookkeeping. None declares anything about the work.
     const declaredSignals = collectDeclared(
       sessionWith({
         slashCommands: [
@@ -501,9 +442,6 @@ describe("AA-03 declared-signal categories", () => {
   });
 
   test("inert declarations STILL anchor the timeline (AA-01 idle detection is preserved)", () => {
-    // eca0b151's shape: the session's ONLY records are two utility commands ~22 min
-    // apart. Making them inert must not erase them from the timeline — the dead gap
-    // between them is only discoverable because they still anchor time.
     const later = "2026-06-07T00:22:00.000Z";
     const timeline = buildEvidenceTimeline(
       sessionWith({
@@ -525,12 +463,6 @@ describe("AA-03 declared-signal categories", () => {
     );
   });
 
-  // Non-Closedloop-shaped fixture (PLN-1490 generality acceptance): a
-  // JIRA/Sentry/Terraform shop whose command vocabulary shares nothing with ours.
-  // Run across two harnesses so the rule is shown to key on a cross-harness plan
-  // cue, never on one organization's command names or one adapter's behavior.
-  // (Copilot surfaces MCP declarations only; Claude also surfaces skills — hence
-  // the per-harness inert count.)
   for (const { harness, inert } of [
     { harness: Harness.Copilot, inert: 4 },
     { harness: Harness.Claude, inert: 5 },

@@ -1,23 +1,3 @@
-/**
- * FEA-3857 (PLN-1456 Slice 1) — DB-free unit tests for the search_document
- * backfill.
- *
- * These drive the exported `runSearchDocumentBackfill` against a faithful
- * in-memory `SearchBackfillClient` fake (NO database) and prove the contracts
- * the Slice-1 acceptance criteria call out:
- *
- *  1. ROW SHAPE: each Document/Feature Artifact and Project projects
- *     exactly one row with the correct `entityType`, `title`, `body`, and
- *     visibility keys.
- *  2. IDEMPOTENT: a second run over the already-populated projection produces no
- *     new rows (upsert on the unique key), only in-place updates.
- *  3. TWO-ORG ISOLATION: a row's `organizationId` is copied straight from its
- *     source, and the unique key is org-scoped, so byte-identical entities in
- *     two orgs yield two distinct rows and neither displaces the other.
- *  4. PAGINATION-UNTIL-EXHAUSTED: a corpus larger than the page size is fully
- *     projected (no capped first page).
- */
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { describe, expect, it } from "vitest";
@@ -80,7 +60,6 @@ describe("runSearchDocumentBackfill", () => {
       entityId: "p1",
       title: "Alpha",
       body: "the alpha project",
-      // A project is its own visibility scope.
       projectId: "p1",
     });
   });
@@ -103,8 +82,6 @@ describe("runSearchDocumentBackfill", () => {
 
     await runSearchDocumentBackfill(client);
 
-    // Document: slug + subtype carried, body is the latest version content
-    // (Phase-2: no longer title-only), no team.
     const doc = store.get(`${ORG_A}|${SearchEntityType.Document}|a1`);
     expect(doc).toMatchObject({
       slug: "prd-one",
@@ -113,7 +90,6 @@ describe("runSearchDocumentBackfill", () => {
       teamId: null,
     });
 
-    // Project: slug + owning team carried, no subtype.
     const proj = store.get(`${ORG_A}|${SearchEntityType.Project}|p1`);
     expect(proj).toMatchObject({
       slug: "alpha",
@@ -227,37 +203,15 @@ describe("runSearchDocumentBackfill", () => {
 
     await runSearchDocumentBackfill(client);
 
-    // Blank description → null, not an empty string.
     expect(
       store.get(`${ORG_A}|${SearchEntityType.Project}|p1`)?.body
     ).toBeNull();
-    // Oversized bodies are capped at the metadata-first ceiling (< raw length).
     const projBody = store.get(`${ORG_A}|${SearchEntityType.Project}|p2`)?.body;
     expect(projBody).not.toBeNull();
     expect((projBody as string).length).toBeLessThan(hugePrompt.length);
   });
 
   it("corrects a STALE pre-ISS-9665 row that recorded MEDIUM for an unset priority", async () => {
-    // ISS-9665, raised in review by codex (P1) and tamsinb on PR #6796.
-    //
-    // THE GAP. `indexDocumentProjection` builds its row from `toDocument()`
-    // output, and before ISS-9665 `toDocument()` folded a NULL artifact
-    // priority to `MEDIUM`. So every search_document row written before that
-    // deploy carries `'MEDIUM'` for an artifact that has no priority: the new
-    // `priority:none` predicate misses them and `priority:medium` claims them.
-    //
-    // WHY THIS PROVES THE REMEDY AND NOT A TAUTOLOGY. The store is pre-seeded
-    // with a row in the OLD shape — the stale `'MEDIUM'` — for an artifact
-    // whose column is genuinely NULL. A test seeded only from the fixtures
-    // would project a correct row on the first pass and prove nothing about
-    // the corpus that already exists in production. This one starts wrong and
-    // must end right.
-    //
-    // WHY NO NEW BACKFILL IS ADDED. This script reads `artifact.priority`
-    // straight from the column and never goes through `toDocument()`, so it
-    // was already correct — running it is the whole remediation. The other
-    // half, that a NULL projection row is what `priority:none` selects, is
-    // `apps/api/app/search/search-fts-filters.test.ts`.
     const fake = makeFakeClient({
       artifacts: [artifact({ id: "a1", name: "Doc", priority: null })],
       projects: [],
@@ -279,17 +233,11 @@ describe("runSearchDocumentBackfill", () => {
       teamId: null,
       anchorEntityId: null,
     });
-    // The gap itself, asserted rather than assumed: this row answers
-    // `priority:medium` and is invisible to `priority:none` before the run.
     expect(fake.store.get(staleKey)?.priority).toBe("MEDIUM");
 
     await runSearchDocumentBackfill(fake.client);
 
-    // `toBeNull`, not a falsy check: `undefined` here would mean the backfill
-    // dropped the key rather than correcting it, which is a different bug.
     expect(fake.store.get(staleKey)?.priority).toBeNull();
-    // And it corrected the row in place — no second, competing projection for
-    // the same artifact, which would leave the stale one still answering.
     expect(fake.store.size).toBe(1);
   });
 
@@ -306,7 +254,6 @@ describe("runSearchDocumentBackfill", () => {
     await runSearchDocumentBackfill(fake.client);
 
     expect(fake.store.size).toBe(sizeAfterFirst);
-    // Same keys, same shape — a re-run is a no-op on the projection contents.
     expect([...fake.store.keys()].sort()).toEqual([...snapshot.keys()].sort());
     for (const [key, row] of fake.store) {
       expect(row).toEqual(snapshot.get(key));
@@ -324,8 +271,6 @@ describe("runSearchDocumentBackfill", () => {
 
     await runSearchDocumentBackfill(client);
 
-    // Same entityId + entityType, different org → two distinct rows; neither
-    // displaced the other.
     expect(store.has(`${ORG_A}|${SearchEntityType.Document}|shared-doc`)).toBe(
       true
     );
@@ -344,16 +289,12 @@ describe("runSearchDocumentBackfill", () => {
       projects: [],
     });
 
-    // Page size 2 forces multiple pages over 7 rows (2,2,2,1).
     const counts = await runSearchDocumentBackfill(fake.client, {
       pageSize: 2,
     });
 
     expect(counts.documents).toBe(7);
     expect(fake.store.size).toBe(7);
-    // 4 artifact pages (2,2,2,1) each upsert once; the empty project source
-    // upserts nothing — proving every page was flushed, not just the
-    // first.
     expect(fake.upsertCalls).toBe(4);
   });
 });
@@ -385,11 +326,8 @@ describe("runSearchDocumentBackfill — comment/pull_request/branch corpus (FEA-
       entityType: SearchEntityType.Comment,
       entityId: "c1",
       body: "this looks wrong to me",
-      // Visibility follows the comment author.
       assigneeId: "author-9",
       projectId: null,
-      // The anchor artifact's TYPE (session) rides in entitySubtype; the anchor
-      // artifact id in anchorEntityId — together they build the deep link.
       entitySubtype: ArtifactType.Session,
       anchorEntityId: "session-artifact-1",
     });
@@ -461,7 +399,6 @@ describe("runSearchDocumentBackfill — comment/pull_request/branch corpus (FEA-
       entityId: "pr1",
       title: "Fix the thing",
       body: "This PR fixes the thing by doing X.",
-      // Routes to the owning branch.
       anchorEntityId: "branch-artifact-7",
       projectId: null,
       entitySubtype: null,
@@ -493,7 +430,6 @@ describe("runSearchDocumentBackfill — comment/pull_request/branch corpus (FEA-
       entityId: "branch-artifact-3",
       title: "feature/search",
       body: "acme/widgets main",
-      // Branches route by their own id — no anchor.
       anchorEntityId: null,
     });
   });
@@ -549,8 +485,6 @@ describe("runSearchDocumentBackfill — comment/pull_request/branch corpus (FEA-
 
     await runSearchDocumentBackfill(client);
 
-    // Each (entityId, entityType) pair is org-scoped in the unique key, so the
-    // two orgs never collide — neither displaces the other.
     for (const org of [ORG_A, ORG_B]) {
       expect(store.has(`${org}|${SearchEntityType.Comment}|shared-c`)).toBe(
         true
@@ -579,7 +513,6 @@ describe("runSearchDocumentBackfill — comment/pull_request/branch corpus (FEA-
       pageSize: 2,
     });
 
-    // All 5 branches projected across pages (2,2,1) — no capped first page.
     expect(counts.branches).toBe(5);
     expect(fake.store.size).toBe(5);
   });

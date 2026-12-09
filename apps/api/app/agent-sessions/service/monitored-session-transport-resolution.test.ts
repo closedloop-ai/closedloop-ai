@@ -23,7 +23,7 @@ import {
   UNPROBED_REPOSITORY,
 } from "@/__tests__/support/agent-sessions/monitored-session-activity.test-fixtures";
 import { PullRequestLaneDeferral } from "@/app/agent-sessions/service/artifact-links/pull-request-lane-deferral";
-import type { SessionRepositoryIdentityProbe } from "@/app/agent-sessions/service/artifact-links/shared";
+import type { SessionRepositoryIdentityProbe } from "@/app/agent-sessions/service/artifact-links/repository-authority";
 import {
   emptyMonitoredActivityOutcomeCounts,
   MonitoredActivityOutcome,
@@ -38,17 +38,10 @@ import {
   partitionUnresolvedMonitoredCandidates,
 } from "@/app/agent-sessions/service/monitored-session-transport-resolution";
 
-/** The repository named in ISS-9181's production incident: upstream OSS. */
 const OUT_OF_SCOPE_REPOSITORY = "prisma/prisma-engines";
 
-/**
- * ISS-11427: no candidate here has held past the ceiling, so these cases still
- * measure the CLASSIFIER's answer rather than the wall-clock bound. The expiry
- * arm has its own cases in `monitored-activity-hold-ceiling.test.ts`.
- */
 const NO_EXPIRED_HOLDS: ReadonlySet<string> = new Set();
 
-/** Read for in the same delivery, and no source had an identity for it. */
 const UNREACHABLE_REPOSITORY = "vercel/next.js";
 
 function observedOnlyBesideUnreachable(): SessionRepositoryIdentityProbe {
@@ -91,9 +84,6 @@ describe("classifyMonitoredActivityTargets", () => {
     expect(tx.pullRequestDetail.findMany).not.toHaveBeenCalled();
   });
 
-  // ISS-9181: every row here is a TRUSTED candidate (`transportOnly: false`).
-  // Before this change the classifier selected `candidate.transportOnly` and
-  // returned an empty map for all of them, so each row also pins the widening.
   it.each([
     {
       name: "repository the organization holds no identity for",
@@ -150,9 +140,6 @@ describe("classifyMonitoredActivityTargets", () => {
       expected: MonitoredTargetDisposition.IntentionallyAbsent,
     },
     {
-      // An entry carrying no id and no conflict. `resolveSessionRepositoryIdentity` cannot
-      // produce one (proved in `artifact-links/shared.test.ts`), so this row
-      // pins the predicate's answer for a shape only a hand-built map has.
       name: "authority entry carrying no identity of any kind",
       target: {
         kind: ArtifactRefTargetKind.PullRequest,
@@ -222,9 +209,6 @@ describe("classifyMonitoredActivityTargets", () => {
         ])
       );
       if (testCase.target.kind === ArtifactRefTargetKind.PullRequest) {
-        // Pin the count first: a matching scoped call says nothing about a second,
-        // unscoped fallback lookup being added beside it (whitlockk, #5654). The count
-        // also keeps the per-call scope assertion below from passing vacuously.
         expect(tx.pullRequestDetail.findMany).toHaveBeenCalledTimes(1);
         expect(tx.pullRequestDetail.findMany).toHaveBeenCalledWith({
           where: {
@@ -251,8 +235,6 @@ describe("classifyMonitoredActivityTargets", () => {
     const tx = {
       pullRequestDetail: { findMany: vi.fn().mockResolvedValue([]) },
     };
-    // Distinct targets, so a classifier that still selected one kind of
-    // candidate would leave the other's key out of the map entirely.
     const transportOnlyTarget = {
       kind: ArtifactRefTargetKind.PullRequest,
       repositoryFullName: REPOSITORY,
@@ -292,13 +274,6 @@ describe("classifyMonitoredActivityTargets", () => {
     );
   });
 
-  /**
-   * ISS-9181 code review: a missing `PullRequestDetail` row was read as the
-   * provider denying the PR, but the probe only reads the server's own table.
-   * The PR lane runs earlier in the SAME transaction and DEFERS on ordinary
-   * paths, recording the ref for a later delivery without writing a row.
-   * Acknowledging on that discards evidence the very next sync would land.
-   */
   it("holds a pull request the PR lane deferred and has not written yet", async () => {
     const tx = {
       pullRequestDetail: { findMany: vi.fn().mockResolvedValue([]) },
@@ -327,29 +302,9 @@ describe("classifyMonitoredActivityTargets", () => {
     expect(dispositions.get(monitoredActivityTargetKey(target))).toBe(
       MonitoredTargetDisposition.TargetNotMaterialized
     );
-    // Nothing an existence row could settle, so the org-wide lookup that has no
-    // covering index never runs inside the sync write transaction for it.
     expect(tx.pullRequestDetail.findMany).not.toHaveBeenCalled();
   });
 
-  /**
-   * PLN-2061 M1's load-bearing change, on ISS-10628's production shape:
-   * `prisma/prisma-engines` resolves to a verified `github_observed_repository`
-   * row and nothing else, so identity is `Held` while the organization has no
-   * installation and no means of reading the repository. The PR lane claimed
-   * that target anyway and the classifier returned `TargetNotMaterialized` — a
-   * deferral premised on a later delivery landing the row, which no delivery
-   * can do, so the Session's acknowledgement was held on an event nobody had
-   * scheduled. A lane that cannot materialize a target must not claim it.
-   *
-   * Both repositories ride the SAME delivery, so the gate has to answer per
-   * repository: a change that stopped the lane claiming anything at all would
-   * take the installed target down with it and fail on the first assertion.
-   *
-   * Both targets come back `AwaitingRepositoryRead`, which is what makes this
-   * the deferral the gate is about — the lane tried to materialize the branch
-   * and could not. The self-converging shape is the case below, not this one.
-   */
   it("claims a target the PR lane can materialize and drops the one it cannot", async () => {
     const tx = {
       pullRequestDetail: { findMany: vi.fn().mockResolvedValue([]) },
@@ -375,8 +330,6 @@ describe("classifyMonitoredActivityTargets", () => {
       {
         organizationId: ORGANIZATION_ID,
         repositoryIdentity: observedOnlyAlongside(OUT_OF_SCOPE_REPOSITORY),
-        // The lane ran over each identity and wrote neither row, having
-        // attempted the head branch on both.
         pullRequestLaneDeferrals: laneDeferrals(
           ...[installedTarget, observedOnlyTarget].map((target) => ({
             repositoryFullName: target.repositoryFullName,
@@ -394,27 +347,12 @@ describe("classifyMonitoredActivityTargets", () => {
       dispositions.get(monitoredActivityTargetKey(observedOnlyTarget))
     ).toBe(MonitoredTargetDisposition.RepositoryUnfetchable);
 
-    // The existence read is where the gate becomes observable: a lane-owned
-    // target is excluded from it, so before this change it ran for NEITHER
-    // target and the observed-only one could only come back deferred.
     expect(tx.pullRequestDetail.findMany).toHaveBeenCalledTimes(1);
     expect(tx.pullRequestDetail.findMany.mock.calls[0][0].where.OR).toEqual([
       { repositoryFullName: OUT_OF_SCOPE_REPOSITORY, number: 5860 },
     ]);
   });
 
-  /**
-   * The counterfactual for the gate above, on the SAME unfetchable repository:
-   * only the lane's deferral differs. A deferral the desktop converges by
-   * itself — a ref with no head branch name, which the lane recorded before it
-   * looked at repository authority at all — leaves the question to the next
-   * delivery, so the lane still owns this target and acknowledging it would
-   * discard evidence the desktop never resends.
-   *
-   * A gate that read the repository alone would answer `RepositoryUnfetchable`
-   * here and leave the existence read to decide it, which is what both
-   * assertions below refuse.
-   */
   it("keeps claiming a self-converging deferral on a repository it cannot fetch", async () => {
     const tx = {
       pullRequestDetail: { findMany: vi.fn().mockResolvedValue([]) },
@@ -446,16 +384,6 @@ describe("classifyMonitoredActivityTargets", () => {
     expect(tx.pullRequestDetail.findMany).not.toHaveBeenCalled();
   });
 
-  /**
-   * Two targets on ONE unfetchable repository whose LANE REPORTS DISAGREE.
-   * The classifier decides per target and never per delivery, so 5860 goes to
-   * the existence read while 5861 stays claimed and out of it.
-   *
-   * This is the per-target half of what used to be one case here spanning the
-   * classifier AND the lane's ref aggregation. The aggregation is no longer
-   * this function's to do, so its half now lives with the lane in
-   * `pull-request-details.branches.test.ts`.
-   */
   it("decides the fetch-authority gate per target, not per delivery", async () => {
     const tx = {
       pullRequestDetail: { findMany: vi.fn().mockResolvedValue([]) },
@@ -508,25 +436,6 @@ describe("classifyMonitoredActivityTargets", () => {
     ]);
   });
 
-  /**
-   * The deferral the lane REPORTS, which this function takes as given rather
-   * than re-deriving from the ref: `AwaitingDesktopDelivery` is the lane
-   * declining a ref with no head branch name before it consulted repository
-   * authority, so the question falls to a later delivery that carries one.
-   * Dropping that key acknowledges the Session and discards monitored activity
-   * the desktop never resends.
-   *
-   * Parameterized on the LANE'S REPORT because the deferral is the lane's to
-   * decide and this function's only input about it. Which ref shapes produce
-   * which deferral is pinned where the lane lives
-   * (`pull-request-details.branches.test.ts`).
-   *
-   * Two keys, because a verdict given per DELIVERY rather than per target
-   * would hold `vercel/next.js` on the self-converging row too. Every source
-   * was read for that name and none had it, so it is terminal whichever
-   * deferral the lane reports, and only the observed-only key's disposition
-   * may move between the two rows.
-   */
   it.each([
     {
       name: "a deferral the desktop converges by itself",
@@ -586,8 +495,6 @@ describe("classifyMonitoredActivityTargets", () => {
     ).toBe(MonitoredTargetDisposition.RepositoryOutOfScope);
 
     if (testCase.expectedExistenceRead.length === 0) {
-      // Both keys stayed lane-owned, so nothing was left for the existence
-      // read to answer and it never ran.
       expect(tx.pullRequestDetail.findMany).not.toHaveBeenCalled();
       return;
     }
@@ -598,8 +505,6 @@ describe("classifyMonitoredActivityTargets", () => {
   });
 
   it("holds a target on a repository no read covered", async () => {
-    // "Every source was read and none had it" is what authorizes the ack. A
-    // name nobody looked up is a different fact and must not borrow the answer.
     const tx = {
       pullRequestDetail: { findMany: vi.fn().mockResolvedValue([]) },
     };
@@ -626,9 +531,6 @@ describe("classifyMonitoredActivityTargets", () => {
   });
 
   it("classifies the reported upstream-OSS target as out of scope, not retry-owned", async () => {
-    // ISS-9181's production shape: a PR on a repository the organization holds
-    // no installation and no Repository row for. Held forever before this
-    // change, which dead-lettered two already-persisted Sessions on repeat.
     const tx = {
       pullRequestDetail: { findMany: vi.fn().mockResolvedValue([]) },
     };
@@ -644,8 +546,6 @@ describe("classifyMonitoredActivityTargets", () => {
       new Map(),
       {
         organizationId: ORGANIZATION_ID,
-        // The org's OWN fork resolves normally; the upstream repo was read for
-        // and had no identity in any source.
         repositoryIdentity: probedAlongside(OUT_OF_SCOPE_REPOSITORY),
         pullRequestLaneDeferrals: NO_PR_LANE_DEFERRALS,
       }
@@ -676,8 +576,6 @@ describe("classifyMonitoredActivityTargets", () => {
       pullRequestLaneDeferrals: NO_PR_LANE_DEFERRALS,
     });
 
-    // The widened set runs inside the sync write transaction, under a p95
-    // latency budget: one statement over the whole set, never one per target.
     expect(tx.pullRequestDetail.findMany).toHaveBeenCalledTimes(1);
     expect(
       tx.pullRequestDetail.findMany.mock.calls[0][0].where.OR
@@ -698,12 +596,6 @@ describe("partitionUnresolvedMonitoredCandidates", () => {
     };
   }
 
-  // ISS-9182 gave every disposition its own outcome, the four held ones
-  // included, so each row below drives one session through the partition and
-  // names the field it must land in. Comparing the WHOLE record is the "and no
-  // sibling's" half: a row fails if any other field moved. Before this the
-  // four held rows shared one lump, and a case asserting only the total passed
-  // whichever of them the classifier had actually returned.
   it.each([
     {
       disposition: MonitoredTargetDisposition.IntentionallyAbsent,
@@ -761,10 +653,6 @@ describe("partitionUnresolvedMonitoredCandidates", () => {
   );
 
   it("holds a candidate the classifier returned no disposition for", () => {
-    // Acknowledging on an unanswered question is the evidence loss this
-    // partition exists to prevent, so an absent disposition is not an ack.
-    // It is also the one held shape with no outcome of its own, which is why
-    // the four per-disposition counters can sum to less than the total.
     const partition = partitionUnresolvedMonitoredCandidates(
       [candidateFor(PR_NUMBER)],
       new Map(),
@@ -779,8 +667,6 @@ describe("partitionUnresolvedMonitoredCandidates", () => {
   });
 
   it("counts new ceiling expiries apart from one an earlier delivery already settled", () => {
-    // Two new and one previous, so dropping or inverting the guard both change
-    // the count (3 and 1) rather than landing on the expected 2 by symmetry.
     const previous = candidateFor(PR_NUMBER);
     const fresh = [candidateFor(PR_NUMBER + 1), candidateFor(PR_NUMBER + 2)];
     const all = [previous, ...fresh];
@@ -801,7 +687,6 @@ describe("partitionUnresolvedMonitoredCandidates", () => {
     expect(
       partition.outcomeCounts[MonitoredActivityOutcome.TargetHoldExpired]
     ).toBe(fresh.length);
-    // #8737 review: the settled candidate stays in the candidate total.
     expect(
       partition.outcomeCounts[MonitoredActivityOutcome.TargetHoldSettled]
     ).toBe(1);

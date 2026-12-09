@@ -369,7 +369,6 @@ describe("receipt kind must match the claim (ISS-12552 review)", () => {
   });
 });
 
-/** Another session of the owner holding a receipt by its call id. */
 const HOLDER_SESSION = {
   agentSessionId: "session-holder",
   sessionStartedAt: null,

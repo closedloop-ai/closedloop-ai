@@ -6,7 +6,6 @@ import {
   type ShutdownFailure,
 } from "../src/main/lifecycle/shutdown.js";
 
-/** Build stub deps that record call order. */
 function makeStubDeps(overrides?: Partial<ShutdownDeps>) {
   const calls: string[] = [];
   const deps: ShutdownDeps = {
@@ -19,14 +18,9 @@ function makeStubDeps(overrides?: Partial<ShutdownDeps>) {
         calls.push("observability.shutdown");
       },
     },
-    cloudSocket: {
+    cloudRegistration: {
       stop: () => {
-        calls.push("cloudSocket.stop");
-      },
-    },
-    commandExecutor: {
-      dispose: () => {
-        calls.push("commandExecutor.dispose");
+        calls.push("cloudRegistration.stop");
       },
     },
     agentMonitor: {
@@ -56,22 +50,6 @@ function makeStubDeps(overrides?: Partial<ShutdownDeps>) {
 
 type ScheduledTimer = { id: number; callback: () => void; ms: number };
 
-/**
- * Deterministic fake scheduler for the shutdown timers. `runShutdownSequence`
- * uses `setTimeoutFn` for BOTH the per-phase deadline and the overall deadline;
- * this harness records every scheduled timer (with its delay) and lets a test
- * fire exactly the timers it wants — by delay — so hung-phase vs
- * overall-deadline behavior is exercised without any wall-clock waits.
- *
- * Because the sequence schedules each phase's deadline only when it REACHES that
- * phase, `settleFiring(promise, ms)` advances the sequence phase-by-phase: each
- * iteration first FULLY drains the microtask queue so a phase whose work has
- * completed clears its own deadline timer, and only THEN fires a timer of the
- * given delay that is still pending — which belongs exclusively to a genuinely
- * hung phase. That ordering is what prevents a healthy phase (whose
- * `Promise.resolve().then(work).then(...)` chain needs several microtask turns
- * to settle) from being spuriously timed out.
- */
 function makeFakeScheduler() {
   const timers = new Map<number, ScheduledTimer>();
   let nextId = 1;
@@ -105,21 +83,6 @@ function makeFakeScheduler() {
   return {
     setTimeoutFn,
     fireTimersWithDelay,
-    /**
-     * Drive `promise` to settlement, firing ONLY a genuinely-hung phase's
-     * deadline timer. A healthy in-flight phase also has a pending delay-`ms`
-     * timer for the few microtask turns before its `then(work).then(...)` chain
-     * settles and clears it, so we must NOT fire a timer just because it is
-     * pending. Instead, each round drains microtasks and identifies a delay-`ms`
-     * timer whose id SURVIVED the drain unchanged (a healthy phase would have
-     * advanced and cleared/replaced it) — that stable timer belongs to a hung
-     * phase, so we fire it and advance to the next phase.
-     *
-     * The loop THROWS when its iteration bound is exhausted before the sequence
-     * settles, so a real hang fails the test immediately instead of falling
-     * through to the runner's default timeout with a still-pending promise (the
-     * `test:node` determinism contract).
-     */
     settleFiring: async <T>(promise: Promise<T>, ms: number): Promise<T> => {
       let settled = false;
       let value: T | undefined;
@@ -152,8 +115,6 @@ function makeFakeScheduler() {
           break;
         }
         const after = idsWithDelay();
-        // A timer id present both before and after a full microtask drain means
-        // its phase did not advance — it is hung. Fire exactly those.
         const stableHungIds = [...after].filter((id) => before.has(id));
         for (const id of stableHungIds) {
           const timer = timers.get(id);
@@ -183,19 +144,12 @@ function makeFakeScheduler() {
   };
 }
 
-/**
- * Drain the microtask queue so an awaited phase's `Promise.resolve().then(work)
- * .then(...)` chain fully settles (and clears its own deadline timer) before the
- * scheduler decides whether that phase is hung. 20 turns is comfortably more
- * than the chain depth of any single phase.
- */
 async function drainMicrotasks(times = 20): Promise<void> {
   for (let index = 0; index < times; index += 1) {
     await Promise.resolve();
   }
 }
 
-/** Let queued microtasks settle so awaited phase transitions advance. */
 async function flushMicrotasks(times = 5): Promise<void> {
   for (let index = 0; index < times; index += 1) {
     await Promise.resolve();
@@ -212,8 +166,7 @@ describe("runShutdownSequence", () => {
     assert.deepEqual(calls, [
       "clearUpdateCheckTimer",
       "observability.shutdown",
-      "cloudSocket.stop",
-      "commandExecutor.dispose",
+      "cloudRegistration.stop",
       "agentMonitor.stop",
       "server.stop",
       "desktopWindow.dispose",
@@ -227,8 +180,6 @@ describe("runShutdownSequence", () => {
     const failures: ShutdownFailure[] = [];
     const { deps, calls } = makeStubDeps({
       observability: {
-        // The OTel/Datadog flush never resolves — the offline / wedged-socket
-        // path that force-killed desktop-dev with SIGKILL (137) on shutdown.
         shutdown: () => new Promise<void>(() => {}),
       },
       log: (message) => logs.push(message),
@@ -236,8 +187,6 @@ describe("runShutdownSequence", () => {
     });
 
     try {
-      // Fire the per-phase deadline whenever a hung phase is reached; the hung
-      // observability flush is abandoned and the sequence proceeds to exit.
       const result = await scheduler.settleFiring(
         runShutdownSequence(deps, {
           phaseTimeoutMs: 3000,
@@ -246,13 +195,10 @@ describe("runShutdownSequence", () => {
         3000
       );
 
-      // The hung flush must NOT wedge shutdown: the sequence finishes clean and
-      // every later phase still runs, so the process can exit(0) — not 137.
       assert.equal(result, "clean");
       assert.deepEqual(calls, [
         "clearUpdateCheckTimer",
-        "cloudSocket.stop",
-        "commandExecutor.dispose",
+        "cloudRegistration.stop",
         "agentMonitor.stop",
         "server.stop",
         "desktopWindow.dispose",
@@ -274,10 +220,6 @@ describe("runShutdownSequence", () => {
     const failures: ShutdownFailure[] = [];
     const logs: string[] = [];
     const { deps, calls } = makeStubDeps({
-      // A mid-sequence REQUIRED phase (agentMonitor.stop) wedges; the phases
-      // after it must still run once the per-phase deadline fires, BUT the run
-      // must be classified timed_out — a hung required cleanup step must not
-      // masquerade as a clean exit(0) (whitlockk, ISS-4585).
       agentMonitor: {
         stop: () => new Promise<void>(() => {}),
       },
@@ -295,17 +237,14 @@ describe("runShutdownSequence", () => {
       );
 
       assert.equal(result, "timed_out");
-      // server.stop / desktopWindow.dispose / tray.dispose still ran.
       assert.deepEqual(calls, [
         "clearUpdateCheckTimer",
         "observability.shutdown",
-        "cloudSocket.stop",
-        "commandExecutor.dispose",
+        "cloudRegistration.stop",
         "server.stop",
         "desktopWindow.dispose",
         "tray.dispose",
       ]);
-      // The timed_out failure names the hung required phase and is reported.
       assert.equal(failures.length, 1);
       assert.equal(failures[0].result, "timed_out");
       assert.equal(failures[0].phase, "agentMonitor.stop");
@@ -324,25 +263,19 @@ describe("runShutdownSequence", () => {
     const logs: string[] = [];
     const { deps } = makeStubDeps({
       server: {
-        stop: () => new Promise<void>(() => {}), // never resolves
+        stop: () => new Promise<void>(() => {}),
       },
       log: (message) => logs.push(message),
       reportFailure: (failure) => failures.push(failure),
     });
 
     try {
-      // Per-phase deadline (10000ms) sits ABOVE the overall deadline (5000ms)
-      // here, so the per-phase timer never wins — this isolates the overall
-      // backstop: a hung server.stop that outlives every per-phase deadline must
-      // still be classified timed_out at the sequence level.
       const shutdownPromise = runShutdownSequence(deps, {
         timeoutMs: 5000,
         phaseTimeoutMs: 10_000,
         setTimeoutFn: scheduler.setTimeoutFn,
       });
 
-      // Advance into the hung server.stop phase (all earlier phases resolve
-      // synchronously), then fire ONLY the overall deadline.
       await flushMicrotasks(50);
       scheduler.fireTimersWithDelay(5000);
 
@@ -363,10 +296,6 @@ describe("runShutdownSequence", () => {
     const failures: ShutdownFailure[] = [];
     const logs: string[] = [];
     const { deps, calls } = makeStubDeps({
-      // server.stop is required cleanup and wedges. Here the per-phase deadline
-      // (3000ms) sits BELOW the overall deadline (5000ms), so the phase timer
-      // wins the race — the exact case whitlockk flagged: cleanup returns and quit
-      // proceeds, but this must NOT be reported as a clean exit(0).
       server: {
         stop: () => new Promise<void>(() => {}),
       },
@@ -385,12 +314,10 @@ describe("runShutdownSequence", () => {
       );
 
       assert.equal(result, "timed_out");
-      // Later required phases still ran (cleanup proceeded past the hung one).
       assert.deepEqual(calls, [
         "clearUpdateCheckTimer",
         "observability.shutdown",
-        "cloudSocket.stop",
-        "commandExecutor.dispose",
+        "cloudRegistration.stop",
         "agentMonitor.stop",
         "desktopWindow.dispose",
         "tray.dispose",
@@ -416,7 +343,6 @@ describe("runShutdownSequence", () => {
       reportFailure: (failure) => failures.push(failure),
     });
 
-    // Use a setTimeoutFn that never fires so no timeout can win the race.
     const neverTimeout = (() =>
       42 as unknown as ReturnType<
         typeof setTimeout
@@ -474,8 +400,6 @@ describe("runShutdownSequence", () => {
       });
 
       assert.equal(result, "clean");
-      // Every scheduled timer (per-phase deadlines + the overall deadline) was
-      // cleared on its winning branch — nothing left pending, no leaked handle.
       assert.deepEqual(scheduler.pendingDelays(), []);
       assert.ok(
         scheduler.clearedIds.length > 0,
@@ -496,8 +420,6 @@ describe("runShutdownSequence", () => {
       reportFailure: (failure) => {
         failures.push(failure);
       },
-      // The db-host is disposed BEFORE this sequence runs, so an un-drained lane
-      // cannot be a phase here — it is seeded as a completed-but-failed step.
       priorIncompletePhases: ["transcriptSync.quiesce"],
     });
 
@@ -527,13 +449,10 @@ describe("runShutdownSequence", () => {
       !logs.includes("shutdown sequence end: clean"),
       "the clean marker must never be emitted over live work"
     );
-    // Every remaining phase still runs: an un-drained lane degrades the VERDICT,
-    // it never wedges or short-circuits teardown.
     assert.deepEqual(calls, [
       "clearUpdateCheckTimer",
       "observability.shutdown",
-      "cloudSocket.stop",
-      "commandExecutor.dispose",
+      "cloudRegistration.stop",
       "agentMonitor.stop",
       "server.stop",
       "desktopWindow.dispose",
@@ -565,8 +484,6 @@ describe("runShutdownSequence", () => {
     const scheduler = makeFakeScheduler();
     const failures: ShutdownFailure[] = [];
     const { deps } = makeStubDeps({
-      // A required phase that also hangs — the lane failed FIRST, so it is the
-      // phase the verdict names.
       server: { stop: () => new Promise<void>(() => undefined) },
       reportFailure: (failure) => {
         failures.push(failure);

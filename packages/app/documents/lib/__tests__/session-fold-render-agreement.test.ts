@@ -17,22 +17,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { documentRow, sessionRow } from "./root-first-fixtures";
 
-/**
- * ISS-8694 × ISS-9437 — the fold and the render must answer the same question
- * about one session row, under BOTH values of the ISS-8694 key.
- *
- * ISS-10364 (operator ruling, 2026-09-23/24) made the ISS-8694 enrichment this
- * suite used to pin PERMANENTLY INERT: `resolveServedSessionDisplayStatus`
- * always answers `undefined` now, because its only two admissible outputs
- * (`stale`, `unknown`) are retired from the vocabulary. So the ON and OFF
- * resolvers can no longer diverge — both always fall through to the row's own
- * STORED status. The cases below pin that convergence rather than the old
- * two-branch split; a legacy payload that still carries a server-enriched
- * `displayedSessionStatus` (version skew) must be ignored identically by both.
- */
-
-/** A legacy payload shape: the store says ACTIVE, an old server still sent a
- * server-enriched `stale` alongside it. Both resolvers must ignore the latter. */
 const LEGACY_SERVED_STALE = sessionRow(
   "session-served-stale",
   "ACTIVE",

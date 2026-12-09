@@ -17,7 +17,6 @@ import {
   MONITORED_ACTIVITY_TEST_REPOSITORY as REPOSITORY,
 } from "./support/monitored-session-activity-fixtures.js";
 
-/** ISS-9860 retired the Session-wide carrier cap; the case below exceeds it. */
 const RETIRED_SESSION_EVENT_CAP = 100;
 
 describe("ISS-6060 monitored Session activity hardening", () => {

@@ -1,18 +1,3 @@
-/**
- * ISS-4758 child process: arm a REAL desktop sync poller and never call
- * `stop()`, then let the script end.
- *
- * The process can only exit if the poll handle is `unref`'d. That is the actual
- * failure mode behind the outage — an assertion threw between `start()` and
- * `stop()` in a test, the referenced 5s interval survived, and because
- * `node --test` bounds a TEST but never a test FILE's process, the whole desktop
- * suite hung until the 30-minute CI cap cancelled it.
- *
- * The arm/unref counters exist so the parent can tell a genuine pass from a
- * VACUOUS one: if the service stopped arming a timer at all (a `shouldRun()`
- * gate change, say), the process would still exit and a naive "it exited" test
- * would go green while pinning nothing.
- */
 import { AgentComponentInvocationSyncService } from "../src/main/agent-sync/agent-component-invocation-sync-service.js";
 import { AgentSessionSyncService } from "../src/main/agent-sync/agent-session-sync-service.js";
 
@@ -76,15 +61,10 @@ if (lane === "session") {
   process.exit(2);
 }
 
-// The invocation lane arms its next tick from a `.finally()` continuation, so
-// let the queued work settle before reporting — otherwise the counters read 0
-// and the parent's vacuity guard trips on a lane that is in fact fine.
 await new Promise<void>((resolve) => {
   setImmediate(resolve);
 });
 
-// Deliberately NO stop(). Report what the lane armed, then fall off the end of
-// the script: an un-`unref`'d handle would keep this process alive forever.
 process.stdout.write(
   `${JSON.stringify({ armed: counters.armed, unrefed: counters.unrefed })}\n`
 );

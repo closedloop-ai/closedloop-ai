@@ -1,21 +1,3 @@
-/**
- * ISS-10486: what the AI Impact slot draws when ONE of the two sections it reads
- * has not answered.
- *
- * The operator's ruling, 2026-09-19: a failed section costs its own TILES, never
- * the card. Two of the four metrics divide Delivery by Delivery, so on an Agents
- * failure every one of their operands is present and sibling values render
- * beside them — withholding the card there deletes two computable capabilities.
- * The two that genuinely lose an operand render the no-value glyph, and the one
- * whose SOLE operand is gone must not caption that as a completed lookup.
- *
- * Driven through `AiImpactSlot` rather than the whole dashboard because the
- * shell's fixtures carry no KPIs at all: the load-bearing half of the ruling is
- * that the surviving tiles show their REAL values, and that needs operands. The
- * shell wiring — that a failure reaches this slot and a pending read reaches its
- * placeholder — is pinned next door in the degradation suite.
- */
-
 import type {
   AgentsInsightsResponse,
   DeliveryInsightsResponse,
@@ -29,12 +11,11 @@ import { AiImpactSlot } from "../ai-impact-slot";
 const EMPTY_SERIES = { series: [], points: [] };
 const NO_VALUE = "—";
 
-/** $1,200 of estimated cost over 4 merged PRs, and one repo with 9 of them. */
 const DELIVERY: DeliveryInsightsResponse = {
   kpis: [
     { key: "cost", label: "Estimated cost", value: 1200, format: "currency" },
     { key: "mergedCount", label: "PRs shipped", value: 4, format: "number" },
-    { key: "mergedKloc", label: "Merged volume", value: 2, format: "number" },
+    { key: "mergedLoc", label: "Merged volume", value: 2000, format: "number" },
   ] as DeliveryInsightsResponse["kpis"],
   charts: {
     prTrend: EMPTY_SERIES,
@@ -80,11 +61,6 @@ function renderSlot(overrides: {
   );
 }
 
-/**
- * The metric's own three `<p>`s — label, value, caption — reached from the label
- * exactly as `ai-impact-card-render.test.tsx` and the Playwright specs reach
- * them, so a `getByText` on a value cannot match a neighbour's.
- */
 function metric(label: string): { value: string; detail: string } {
   const wrapper = screen.getByText(label).parentElement;
   if (!wrapper) {
@@ -99,12 +75,6 @@ function metric(label: string): { value: string; detail: string } {
 
 describe("AiImpactSlot under a failed section", () => {
   it("still renders the two metrics an Agents failure takes no operand from", () => {
-    // The regression this ticket would otherwise ship: at merge-base the gate
-    // was loading-only over [Delivery, Utilization], so this card rendered
-    // through an Agents failure on `main` and a `Ready`-only gate stopped it.
-    // Both values are pinned as literals — a `toHaveTextContent` substring or a
-    // value re-derived from `deriveAiImpact` would agree with the very
-    // suppression this case exists to catch.
     renderSlot({
       sections: { [InsightsSection.Delivery]: DELIVERY },
       sectionFailed: { ...ALL_READ, [InsightsSection.Agents]: true },
@@ -121,13 +91,9 @@ describe("AiImpactSlot under a failed section", () => {
       sectionFailed: { ...ALL_READ, [InsightsSection.Agents]: true },
     });
 
-    const tokens = metric(AiImpactVolumeVocabulary.Kloc.label);
+    const tokens = metric(AiImpactVolumeVocabulary.Loc.label);
     expect(tokens.value).toBe(NO_VALUE);
-    // The caption is the FORMULA, which asserts nothing about the population —
-    // already honest over a failed read, and deliberately unchanged. Read off the
-    // vocabulary rather than re-typed: `no-rendered-kloc-volume-label` gates that
-    // spelling as ISS-8184 debt, and this case is not the place to re-add it.
-    expect(tokens.detail).toBe(AiImpactVolumeVocabulary.Kloc.detail);
+    expect(tokens.detail).toBe(AiImpactVolumeVocabulary.Loc.detail);
   });
 
   it("does not report a measured zero for the model tile the failure emptied", () => {
@@ -142,9 +108,6 @@ describe("AiImpactSlot under a failed section", () => {
   });
 
   it("keeps the measured-zero caption when Agents answers and simply has none", () => {
-    // The counterfactual half: a card that said not-measured whenever the model
-    // breakdown was empty would pass the case above and lie to every org that
-    // genuinely has no model cost in the window.
     renderSlot({
       sections: {
         [InsightsSection.Delivery]: DELIVERY,
@@ -156,25 +119,18 @@ describe("AiImpactSlot under a failed section", () => {
   });
 
   it("does not report a measured zero for the repo tile a DELIVERY failure emptied", () => {
-    // The contract is per section, so the fixture drives the other key too: a
-    // slot that keyed the caption off "any section failed" would pass every
-    // case above and still mis-caption this one.
     renderSlot({
       sections: { [InsightsSection.Agents]: AGENTS },
       sectionFailed: { ...ALL_READ, [InsightsSection.Delivery]: true },
     });
 
     expect(metric("Top repo by output").detail).toBe("Not measured yet");
-    // ...while the tile whose operand survived that failure still renders.
     expect(metric("Top model by cost").value).toBe("claude-opus");
   });
 });
 
 describe("AiImpactSlot while a section is in flight", () => {
   it("draws a placeholder rather than withholding the slot", () => {
-    // LOADING IS NOT FAILED. A `Ready`-only gate drew nothing at all here, so a
-    // dashboard whose other rows had settled simply had a hole where this card
-    // sits, and in-flight read exactly like arrived-without-this.
     const { container } = renderSlot({
       sections: { [InsightsSection.Delivery]: DELIVERY },
       sectionLoading: { ...ALL_READ, [InsightsSection.Agents]: true },
@@ -183,7 +139,9 @@ describe("AiImpactSlot while a section is in flight", () => {
     expect(
       container.querySelector('[data-slot="skeleton"]')
     ).toBeInTheDocument();
-    expect(screen.queryByText("AI Impact")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("AI Impact").closest('[aria-hidden="true"]')
+    ).not.toBeNull();
   });
 
   it("draws the card, not the placeholder, once both sections have answered", () => {

@@ -11,8 +11,6 @@ import {
   invalidateArtifactLinkQueries,
 } from "../use-artifact-links";
 
-// Factories
-
 function buildEndpoint(
   overrides: Partial<ArtifactLinkEndpoint> = {}
 ): ArtifactLinkEndpoint {
@@ -57,9 +55,6 @@ function buildResolvedLink(
   };
 }
 
-// Helpers
-
-/** Seed a resolved-artifact-link query and return the QueryClient. */
 function seedResolvedQuery(
   filters: Record<string, unknown>,
   data: ArtifactLinkWithEndpoints[]
@@ -69,7 +64,6 @@ function seedResolvedQuery(
   return queryClient;
 }
 
-/** Check whether a specific query is stale (i.e. was invalidated). */
 function isQueryStale(
   queryClient: ReturnType<typeof createTestQueryClient>,
   filters: Record<string, unknown>
@@ -77,8 +71,6 @@ function isQueryStale(
   const state = queryClient.getQueryState(artifactLinkKeys.list(filters));
   return state?.isInvalidated ?? false;
 }
-
-// Tests
 
 describe("invalidateArtifactLinkQueries", () => {
   test("invalidates query whose cached data contains artifact as source", () => {
@@ -158,9 +150,7 @@ describe("invalidateArtifactLinkQueries", () => {
 
   test("skips queries with no cached data", () => {
     const queryClient = createTestQueryClient();
-    // No data seeded — query cache is empty
 
-    // Should not throw
     invalidateArtifactLinkQueries(queryClient, "feature-1");
 
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);

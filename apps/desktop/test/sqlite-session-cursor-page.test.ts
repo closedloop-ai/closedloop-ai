@@ -11,21 +11,6 @@ import {
   insertSqliteSession,
 } from "./sqlite-session-fixtures.js";
 
-/**
- * The SQLite session CURSOR-PAGE suite — the SQL selection path that serves the
- * Sessions list: cursor ordering, the date window, search, the Status facet, and
- * the denormalized last-activity sort.
- *
- * Split from `sqlite-agent-dashboard-database.test.ts` (shrink-only
- * grandfathered) because these cases share one responsibility that the parent
- * suite does not: they assert what the SQL SELECTS, row-for-row, against the
- * hydrated JS path it replaces. That is the seam the whole-corpus-JS-to-SQL
- * conversion moves, so it earns its own file rather than more weight on a suite
- * already at its ceiling.
- */
-
-// PR #1837 perf guard: a temp-b-tree filesort in an EXPLAIN QUERY PLAN means the
-// last-activity sort is NOT being served by its index.
 const LAST_ACTIVITY_SORT_INDEX = "idx_sessions_last_activity_started";
 const TEMP_BTREE_SORT_PATTERN = /TEMP B-TREE FOR ORDER BY/i;
 
@@ -131,12 +116,6 @@ test("SQLite session cursor page applies date and search filters before paging",
   }
 });
 
-// Goal stage 1 (sync reliability): the Status facet renders into the cursor
-// page's SQL via buildUsageStatusPredicate, so a status-filtered list read
-// pages in SQL instead of hydrating the corpus. Branches exercised here avoid
-// the wall-clock stale anchor (ACTIVE/STALE) so the test needs no fake timers:
-// stored terminal statuses, the retired-spelling fold (ISS-4985), the Waiting
-// display projection, and the multi-select OR.
 test("SQLite session cursor page filters by the Status facet before paging", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
@@ -155,7 +134,6 @@ test("SQLite session cursor page filters by the Status facet before paging", asy
       status: "error",
       startedAt: "2026-06-22T00:00:00.000Z",
     });
-    // Non-terminal + awaiting input + not ended → DISPLAYS as Waiting.
     await insertSqliteSession(db, "s-waiting", {
       status: "active",
       startedAt: "2026-06-23T00:00:00.000Z",
@@ -177,29 +155,18 @@ test("SQLite session cursor page filters by the Status facet before paging", asy
     );
     assert.equal(inactive?.total, 1);
 
-    // ISS-5592 REVERSED this. A retired spelling used to fold onto the Inactive
-    // population; it is unrecognized now, so the request matches nothing stored
-    // and returns an empty page — the "confident empty page" ISS-4985 had fixed,
-    // accepted here because no row can carry that spelling any more.
     const retired = await pageFor(["completed"]);
     assert.deepEqual(
       retired?.rows.map((row) => row.id),
       []
     );
 
-    // ISS-9939 / ISS-10629: EXPECTATION CHANGED. The Waiting facet used to
-    // select the display projection (awaiting + not ended) rather than a stored
-    // literal; the operator ruling retired it, so `waiting` is now an ordinary
-    // unrecognized request — the same answer `completed` gets above. Kept as the
-    // counterfactual, because `s-waiting` is still seeded: if the branch comes
-    // back, the row comes back with it and this reddens.
     const waiting = await pageFor(["waiting"]);
     assert.deepEqual(
       waiting?.rows.map((row) => row.id),
       []
     );
 
-    // Multi-select ORs within the facet; total reflects the filtered cohort.
     const multi = await pageFor(["inactive", "error"]);
     assert.deepEqual(
       multi?.rows.map((row) => row.id),
@@ -271,35 +238,25 @@ test("cursor last-activity sort uses denormalized last_activity_at and matches t
   });
 
   try {
-    // "alpha": latest event is the newest activity overall.
     await insertSqliteSession(db, "alpha", {
       startedAt: "2026-06-01T00:00:00.000Z",
     });
     await insertSqliteEvent(db, "alpha", "2026-06-02T00:00:00.000Z");
-    await insertSqliteEvent(db, "alpha", "2026-06-10T00:00:00.000Z"); // MAX
+    await insertSqliteEvent(db, "alpha", "2026-06-10T00:00:00.000Z");
 
-    // "bravo": events present but all OLDER than alpha's MAX; activity = its MAX.
     await insertSqliteSession(db, "bravo", {
       startedAt: "2026-06-03T00:00:00.000Z",
     });
-    await insertSqliteEvent(db, "bravo", "2026-06-05T00:00:00.000Z"); // MAX
+    await insertSqliteEvent(db, "bravo", "2026-06-05T00:00:00.000Z");
 
-    // "charlie": NO events → activity falls back to its started_at floor.
     await insertSqliteSession(db, "charlie", {
       startedAt: "2026-06-08T00:00:00.000Z",
     });
 
-    // "delta": NO events, same started_at floor as charlie → tie broken by id.
     await insertSqliteSession(db, "delta", {
       startedAt: "2026-06-08T00:00:00.000Z",
     });
 
-    // Expected last_activity values (the old COALESCE(MAX(events),started) key):
-    //   alpha   = 2026-06-10 (event MAX)
-    //   charlie = 2026-06-08 (started floor, no events)
-    //   delta   = 2026-06-08 (started floor, no events)
-    //   bravo   = 2026-06-05 (event MAX)
-    // DESC order, id DESC tie-break between charlie/delta → delta before charlie.
     const expectedDesc = ["alpha", "delta", "charlie", "bravo"];
 
     const fullDesc = await db.syncSource.listSessionCursorPage?.({
@@ -314,15 +271,6 @@ test("cursor last-activity sort uses denormalized last_activity_at and matches t
     );
     assert.equal(fullDesc?.total, 4);
 
-    // Perf regression guard (review comment, PR #1837): the whole point of the
-    // denormalized NOT NULL column is that the last-activity sort can be served
-    // by an index directly. Ordering by the bare columns (no COALESCE wrapper)
-    // must let SQLite walk the index instead of materializing a temp b-tree.
-    // This EXPLAIN QUERY PLAN mirrors the CTE shape and the ORDER BY that
-    // listSqliteSessionCursorPage builds for the last-activity sort. A tie
-    // narrows by start, then id, both DESC in either direction (ISS-9584), so
-    // ASC adds a partial sort of the tied rows ("LAST 2 TERMS"); a full "TEMP
-    // B-TREE FOR ORDER BY" would mean the index stopped serving the key.
     for (const direction of ["DESC", "ASC"] as const) {
       const { source, orderBy } = listCursorPageSortSql(
         SessionListCursorSortKey.LastActivity,
@@ -355,9 +303,6 @@ test("cursor last-activity sort uses denormalized last_activity_at and matches t
       );
     }
 
-    // The denormalized column was populated for every session, so the read path
-    // no longer depends on the events table at query time. Re-deriving the old
-    // key directly from events/started_at must yield the same ordering.
     const recomputed = await db.prisma.client.$queryRawUnsafe<
       { id: string; key: string }[]
     >(
@@ -379,7 +324,6 @@ test("cursor last-activity sort uses denormalized last_activity_at and matches t
       expectedDesc,
       "stored column ordering must equal the old per-page MAX(events) computation"
     );
-    // The stored column value equals that recomputed key for every row.
     const stored = await db.prisma.client.$queryRawUnsafe<
       {
         id: string;
@@ -392,8 +336,6 @@ test("cursor last-activity sort uses denormalized last_activity_at and matches t
     assert.equal(byId.get("charlie"), "2026-06-08T00:00:00.000Z");
     assert.equal(byId.get("delta"), "2026-06-08T00:00:00.000Z");
 
-    // ASC flips the key only: the charlie/delta tie (same start) still closes
-    // id DESC, as the cloud's does (ISS-9584, FEA-4329): delta before charlie.
     const fullAsc = await db.syncSource.listSessionCursorPage?.({
       limit: 10,
       offset: 0,
@@ -405,7 +347,6 @@ test("cursor last-activity sort uses denormalized last_activity_at and matches t
       ["bravo", "delta", "charlie", "alpha"]
     );
 
-    // Paging is stable across page boundaries (limit/offset over the same order).
     const page1 = await db.syncSource.listSessionCursorPage?.({
       limit: 2,
       offset: 0,

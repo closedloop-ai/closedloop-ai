@@ -1,18 +1,3 @@
-/**
- * ISS-5142: the desktop test tree used to sit outside every typecheck project.
- *
- * `tsconfig.json` included only `src/**\/*.ts`, so `pnpm turbo typecheck --force`
- * reported every package successful while ~7,400 tests were never checked at
- * all. A fixture extraction that dropped an exported helper broke
- * `gateway-server.test.ts` at ESM load and a full forced typecheck stayed green;
- * only code review caught it.
- *
- * `tsconfig.tests.json` and `tsconfig.e2e.json` close that hole. This guard
- * keeps them closed. It exists because the gap is silent by construction: if the
- * coverage regresses, nothing fails — the gate just quietly stops looking, which
- * is exactly the failure mode ISS-5142 was filed for.
- */
-
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -25,28 +10,6 @@ const desktopDir = path.dirname(
   fileURLToPath(new URL("../package.json", import.meta.url))
 );
 
-/**
- * The deferred-suite list `tsconfig.tests.json` carried when the test tree was
- * first brought under typecheck, pinned BY PATH rather than by count.
- *
- * The list is SHRINK-ONLY, and a count ceiling cannot enforce that: swapping a
- * green suite out for a newly-excluded one keeps the total identical, so a
- * `length <= N` assertion stays green while coverage regresses. Pinning the
- * baseline set and asserting the live list is a SUBSET of it makes the only
- * legal edit a deletion — a path that is not already on this list can never be
- * deferred, so a new suite is covered by the `test/**\/*.ts` include from the
- * day it is written and excluding it instead of fixing it re-opens ISS-5142.
- *
- * Bringing a suite back to green means deleting its entry from
- * `tsconfig.tests.json`. Leave this baseline alone: it is the historical high
- * water mark, and shrinking it too would erase the evidence of what was paid
- * down. Never add to it.
- *
- * The one removal that is not a paydown: a suite whose file was DELETED
- * (ISS-12435 removed the Loops suites, PRD-797 the scheduler and audit suites)
- * leaves the baseline, since it names
- * nothing that can be deferred again.
- */
 const DEFERRED_SUITE_BASELINE: readonly string[] = [
   "test/app-menu.test.ts",
   "test/artifact-ref-extractor.test.ts",
@@ -57,7 +20,6 @@ const DEFERRED_SUITE_BASELINE: readonly string[] = [
   "test/branch-cost-evidence.test.ts",
   "test/branch-reads-contract.test.ts",
   "test/claude-subagent-row-dedup.test.ts",
-  "test/cloud-command-executor.test.ts",
   "test/collection-mode.test.ts",
   "test/component-invocations-command-key-identity.test.ts",
   "test/component-invocations-idempotent-insert.test.ts",
@@ -68,14 +30,10 @@ const DEFERRED_SUITE_BASELINE: readonly string[] = [
   "test/data-revision-rebuild.test.ts",
   "test/data-revision-targeted-resync.test.ts",
   "test/desktop-analytics-http-lane.test.ts",
-  "test/desktop-cloud-github-nudge.test.ts",
   "test/desktop-identity-client.test.ts",
   "test/desktop-telemetry-http-client.test.ts",
   "test/feature-flags-shared-ui.test.ts",
-  "test/gateway-auth.test.ts",
-  "test/gateway-dispatch-ipc.test.ts",
   "test/gateway-recovery.test.ts",
-  "test/git-action-op.test.ts",
   "test/import-revision-seal-orphan-heal.test.ts",
   "test/ingest-orchestrator.test.ts",
   "test/ipc-sender-gates.test.ts",
@@ -86,8 +44,6 @@ const DEFERRED_SUITE_BASELINE: readonly string[] = [
   "test/model-pricing-sqlite.test.ts",
   "test/owner-facet-session-population.test.ts",
   "test/reconciliation-cause-hint.test.ts",
-  "test/required-plugin-installer-runtime-ready.test.ts",
-  "test/required-plugin-installer.test.ts",
   "test/session-trace-branch-resolution.test.ts",
   "test/shared-agent-sessions-api.test.ts",
   "test/shared-agent-sessions-sort.test.ts",
@@ -118,8 +74,6 @@ const RUNS_PROJECT_RUNNER_RE = /\brun-typecheck-passes\.mjs\b/;
 function readJsonc(relativePath: string): Record<string, unknown> {
   const absolutePath = path.join(desktopDir, relativePath);
   const raw = readFileSync(absolutePath, "utf8");
-  // tsconfigs carry `//` comments, so `JSON.parse` cannot read them. The
-  // TypeScript compiler's own JSONC reader is the same parser `tsc -p` uses.
   const parsed = ts.parseConfigFileTextToJson(absolutePath, raw);
   if (parsed.error) {
     throw new Error(`${relativePath} is not parseable as a tsconfig`);
@@ -146,30 +100,17 @@ function readStringArray(
   return value as string[];
 }
 
-/**
- * Entries deferred by `tsconfig.tests.json` that the ISS-5142 baseline never
- * contained. Non-empty means coverage went BACKWARDS, whatever the total is.
- */
 function nonBaselineDeferrals(deferred: readonly string[]): string[] {
   const baseline = new Set(DEFERRED_SUITE_BASELINE);
   return deferred.filter((entry) => !baseline.has(entry));
 }
 
 describe("ISS-5142 desktop typecheck coverage", () => {
-  // ISS-5375 re-expressed this as coverage of the runner's PROJECT INVENTORY
-  // rather than a regex over the `typecheck` script string. The old assertion
-  // matched `/\btypecheck:tests\b/` against that string, which pinned the serial
-  // `&&` chain in place — the chain could not be parallelized without tripping a
-  // guard that was never about serialization. The gap it protects is unchanged
-  // and still silent by construction, so the guard is re-shaped, not dropped:
-  // `run-typecheck-passes.mjs` executes exactly `TYPECHECK_PROJECTS`, so a
-  // project missing from this array is a project the gate stops checking.
   test("the gate's project inventory still covers the tests, e2e and scripts projects", () => {
     const projects = new Map(
       TYPECHECK_PROJECTS.map((entry) => [entry.project, entry])
     );
 
-    // A tsconfig no project entry names is not a gate — it is a file.
     assert.ok(
       projects.has(TESTS_PROJECT_CONFIG),
       `the typecheck runner must cover ${TESTS_PROJECT_CONFIG} or apps/desktop/test/** goes unchecked again`
@@ -183,9 +124,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
       `the typecheck runner must cover ${SCRIPTS_PROJECT_CONFIG} or apps/desktop/scripts/** goes unchecked again (ISS-12115)`
     );
 
-    // Two projects writing one .tsbuildinfo would make each invalidate the
-    // other's incremental state, silently degrading the gate to a full re-check
-    // or, worse, a stale one.
     const buildInfoFiles = TYPECHECK_PROJECTS.map(
       (entry) => entry.tsBuildInfoFile
     );
@@ -203,11 +141,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
     }
   });
 
-  // The inventory above is only a gate if the `typecheck` script actually runs
-  // it. Three workflows invoke this pnpm script directly, bypassing turbo
-  // (pr-test.yml's REQUIRED `desktop` job, desktop-test-validation.yml and
-  // desktop-test-auto-revert.yml), so a script that stopped invoking the runner
-  // would disable the gate on all three while every tsconfig stayed present.
   test("the typecheck script runs the project runner", () => {
     const manifest = JSON.parse(
       readFileSync(path.join(desktopDir, "package.json"), "utf8")
@@ -232,9 +165,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
     const config = readJsonc("tsconfig.tests.json");
     const include = readStringArray(config, "include", "tsconfig.tests.json");
 
-    // Narrowing the include is the regression this guard exists to catch: it
-    // would leave new suites unchecked from the day they are written, which is
-    // the original ISS-5142 gap wearing a different hat.
     assert.deepEqual(
       include,
       [TESTS_PROJECT_INCLUDE],
@@ -253,8 +183,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
 
     const deferred = exclude.filter((entry) => entry !== E2E_EXCLUDE_ENTRY);
 
-    // Subset, not a count. A ceiling passes when one path is swapped for
-    // another, which is a coverage regression wearing a constant total.
     const added = nonBaselineDeferrals(deferred);
     assert.deepEqual(
       added,
@@ -262,8 +190,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
       `tsconfig.tests.json defers suites that were not in the ISS-5142 baseline: ${added.join(", ")}. The list is shrink-only — fix the suite's type errors instead of adding it here.`
     );
 
-    // A duplicated entry would let the set shrink while the file grows, and is
-    // an unauditable no-op either way.
     const duplicated = deferred.filter(
       (entry, index) => deferred.indexOf(entry) !== index
     );
@@ -273,8 +199,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
       `tsconfig.tests.json lists the same deferred suite more than once: ${duplicated.join(", ")}.`
     );
 
-    // A renamed or deleted suite leaves a dead entry behind, and a dead entry is
-    // an exclusion nobody can audit. Deleting it is free; leaving it rots.
     const stale = deferred.filter(
       (entry) => !existsSync(path.join(desktopDir, entry))
     );
@@ -286,10 +210,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
   });
 
   test("the shrink-only check rejects a same-count suite swap", () => {
-    // The failure a count ceiling could not see: un-defer one baseline suite,
-    // defer a fresh one in its place, total unchanged. Driven with synthetic
-    // input because the real config is (correctly) green, so only a fabricated
-    // regression can prove the predicate actually decides anything.
     const swapped = [
       ...DEFERRED_SUITE_BASELINE.slice(1),
       "test/newly-written-suite.test.ts",
@@ -299,7 +219,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
       "test/newly-written-suite.test.ts",
     ]);
 
-    // ...and stays green on the only legal edit, a deletion.
     assert.deepEqual(
       nonBaselineDeferrals(DEFERRED_SUITE_BASELINE.slice(1)),
       []
@@ -316,8 +235,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
       `tsconfig.e2e.json must include exactly ["${E2E_PROJECT_INCLUDE}"]`
     );
 
-    // test/e2e was brought to green in the same change, so unlike the node-side
-    // project it carries no debt list. Keep it that way.
     assert.equal(
       config.exclude,
       undefined,
@@ -325,9 +242,6 @@ describe("ISS-5142 desktop typecheck coverage", () => {
     );
   });
 
-  // ISS-12115: the release-cut harness passes fakes into the sync lanes' typed
-  // ports, and a fake that drifted from its port broke a Desktop candidate cut
-  // while every tsc project was green, because none of them included scripts/.
   test("the scripts project covers the whole scripts tree with no deferrals", () => {
     const config = readJsonc(SCRIPTS_PROJECT_CONFIG);
     const include = readStringArray(config, "include", SCRIPTS_PROJECT_CONFIG);

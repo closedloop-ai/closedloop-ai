@@ -3,12 +3,6 @@ import {
   type CustomFieldValueDetail,
 } from "@repo/api/src/types/custom-field";
 
-/**
- * Whether an entity has no value for a custom field (ISS-12302): no stored
- * row, a null scalar or enum, or an empty multi-value list. The Details tab
- * hides a locked custom field that is empty and draws an editable one either
- * way.
- */
 export function isCustomFieldValueEmpty(
   value: CustomFieldValueDetail | undefined
 ): boolean {
@@ -36,11 +30,6 @@ export function isCustomFieldValueEmpty(
   }
 }
 
-/**
- * A stored row of a type this build does not know (a newer server) cannot be
- * proven empty, so its locked row stays drawn. `never` keeps the switch above
- * exhaustive for the types this build does know.
- */
 function unknownTypeIsEmpty(_fieldType: never): false {
   return false;
 }

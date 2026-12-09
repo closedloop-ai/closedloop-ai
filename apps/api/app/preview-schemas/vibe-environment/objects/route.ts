@@ -7,13 +7,6 @@ import { VIBE_ENVIRONMENT_OBJECT_KEY_MAX_LENGTH } from "../constants";
 import { vibeEnvironmentHandler } from "../respond";
 import { presignVibeEnvironmentObject } from "../service";
 
-/**
- * ISS-12056: a presigned PUT for one seeded transcript, under the vibe
- * environment's own key prefix in the shared transcripts bucket. The runner
- * uploads the bytes straight to S3 with the checksum the seed recorded, which
- * S3 verifies.
- */
-
 export const maxDuration = 30;
 
 const objectRequestValidator = z.object({

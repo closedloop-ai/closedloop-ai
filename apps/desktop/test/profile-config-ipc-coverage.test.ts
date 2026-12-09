@@ -1,21 +1,3 @@
-/**
- * @file profile-config-ipc-coverage.test.ts
- * @description ISS-10514: behavior pins for the profile-config IPC branch
- * arms the neighbouring suites (ipc-profile-channels, saved-configs,
- * profile-sandbox) do not reach: the non-string apiKey format guard (plus its
- * whitespace-trimming twin), the missing-payload fallback,
- * updating/activating an EXISTING active profile with an explicit key (and
- * leaving its active key alone without one), copying a plain USER_CREATED
- * active key onto a new profile versus copying a DESKTOP_MANAGED one (which
- * mints its own gateway identity and never activates), the id/name
- * validation guards on DeleteConfig/RenameConfig/ApplyConfig -- including the
- * truthy-non-string-id cases that fall through to the store's own "not
- * found" error -- a successful RenameConfig, the active-config-deleted hook
- * firing only for the active profile, and ApplyConfig's hasManagedIdentity
- * gate across its three operands. The gate cases pin the persisted profile
- * row and the active key record; ApplyConfig's reply is a pre-recompute
- * snapshot and is pinned as such in the last case only.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -94,14 +76,12 @@ function registerHandlers(
       }
     },
     onConfigDeleted: () => {},
-    restartCloudSocket: () => {},
+    restartCloudRegistration: () => {},
     isEncryptionAvailable: () => overrides.encryptionAvailable ?? true,
-    seedReposConfig: () => Promise.resolve(),
   });
   return harness;
 }
 
-/** Saves a profile and gives it a profile-scoped key with the given provenance. */
 function saveConfigWithProfileKey(
   settingsStore: SettingsStore,
   apiKeyStore: ApiKeyStore,
@@ -117,8 +97,6 @@ function saveConfigWithProfileKey(
   return config;
 }
 
-// --- normalizeClosedloopApiKey ---
-
 test("normalizeClosedloopApiKey rejects a non-string value instead of coercing it", () => {
   assert.throws(() => normalizeClosedloopApiKey(42), API_KEY_FORMAT_RE);
   assert.throws(() => normalizeClosedloopApiKey(undefined), API_KEY_FORMAT_RE);
@@ -131,8 +109,6 @@ test("normalizeClosedloopApiKey trims surrounding whitespace before validating t
     "sk_live_padded_key"
   );
 });
-
-// --- saveConfig: missing payload / missing name ---
 
 test("saveConfig IPC treats a missing payload as empty fields and rejects the resulting blank name", () => {
   const tmpDir = makeTempDir();
@@ -151,8 +127,6 @@ test("saveConfig IPC treats a missing payload as empty fields and rejects the re
   );
   assert.deepEqual(settingsStore.listConfigs(), []);
 });
-
-// --- saveConfig: updating the active profile with an explicit key ---
 
 test("saveConfig IPC persists and activates an explicit key when updating the active profile", () => {
   const tmpDir = makeTempDir();
@@ -198,8 +172,6 @@ test("saveConfig IPC leaves the active api key untouched when updating the activ
     provenance: "USER_CREATED",
   });
 });
-
-// --- saveConfig: copying a plain USER_CREATED active key onto a new profile ---
 
 test("saveConfig IPC copies a user-created active key onto a new profile and activates it", () => {
   const tmpDir = makeTempDir();
@@ -256,14 +228,11 @@ test("saveConfig IPC gives a copied DESKTOP_MANAGED key its own gateway identity
     apiKey: "sk_live_managed_source",
     provenance: "USER_CREATED",
   });
-  // The active key is untouched -- a DESKTOP_MANAGED copy never activates.
   assert.deepEqual(apiKeyStore.getApiKeyRecord(), {
     apiKey: "sk_live_managed_source",
     provenance: "DESKTOP_MANAGED",
   });
 });
-
-// --- deleteConfig ---
 
 test("deleteConfig IPC rejects a payload without a string id", () => {
   const tmpDir = makeTempDir();
@@ -326,8 +295,6 @@ test("deleteConfig IPC does not notify the active-config-deleted hook for a non-
   assert.equal(activeDeleted.count, 0);
 });
 
-// --- renameConfig ---
-
 test("renameConfig IPC rejects a payload without a string id", () => {
   const tmpDir = makeTempDir();
   const settingsStore = makeSettings(tmpDir);
@@ -384,8 +351,6 @@ test("renameConfig IPC treats a non-string name as blank and rejects it", () => 
   assert.equal(settingsStore.listConfigs()[0]?.name, "Original");
 });
 
-// --- applyConfig: id / encryption guards ---
-
 test("applyConfig IPC rejects a payload without a string id", () => {
   const tmpDir = makeTempDir();
   const settingsStore = makeSettings(tmpDir);
@@ -425,14 +390,10 @@ test("applyConfig IPC rejects when encryption is unavailable", () => {
   assert.equal(settingsStore.getActiveConfigId(), null);
 });
 
-// --- applyConfig: hasManagedIdentity gate (gatewayId && gatewayPublicKeyPem && DESKTOP_MANAGED key) ---
-
 test("applyConfig IPC marks a profile key USER_CREATED when the profile has no gateway identity", () => {
   const tmpDir = makeTempDir();
   const settingsStore = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
-  // The profile key itself is DESKTOP_MANAGED; only the missing gatewayId
-  // should force USER_CREATED here.
   const config = saveConfigWithProfileKey(
     settingsStore,
     apiKeyStore,
@@ -475,8 +436,6 @@ test("applyConfig IPC marks a profile key USER_CREATED when the gateway identity
     { id: withGatewayId.id }
   ) as SavedConfig;
 
-  // The reply is the pre-recompute snapshot (see the last test), so the pin is
-  // on the persisted row and the active key, which the gate actually rewrites.
   assert.equal(applied.id, withGatewayId.id);
   assert.equal(
     settingsStore.listConfigs().find((c) => c.id === withGatewayId.id)
@@ -493,8 +452,6 @@ test("applyConfig IPC marks a profile key USER_CREATED when the key itself is no
   const tmpDir = makeTempDir();
   const settingsStore = makeSettings(tmpDir);
   const apiKeyStore = makeApiKeyStore(tmpDir);
-  // Full gateway identity present, but the profile key's own provenance is
-  // USER_CREATED -- hasManagedIdentity must still evaluate false.
   const config = saveConfigWithProfileKey(
     settingsStore,
     apiKeyStore,
@@ -514,7 +471,6 @@ test("applyConfig IPC marks a profile key USER_CREATED when the key itself is no
     { id: withIdentity.id }
   ) as SavedConfig;
 
-  // Same stale-snapshot caveat as above: pin the persisted row and active key.
   assert.equal(applied.id, withIdentity.id);
   assert.equal(
     settingsStore.listConfigs().find((c) => c.id === withIdentity.id)
@@ -550,11 +506,6 @@ test("applyConfig IPC preserves DESKTOP_MANAGED when the profile has a full gate
     { id: withIdentity.id }
   ) as SavedConfig;
 
-  // pins current behavior; looks odd because the handler snapshots
-  // `appliedConfig` from `settingsStore.applyConfig(id)` BEFORE it recomputes
-  // and persists `apiKeySource`, then returns that stale snapshot -- so the
-  // IPC reply still reports the pre-update "USER_CREATED" even though the
-  // store row and the active api key are both updated to DESKTOP_MANAGED.
   assert.equal(applied.apiKeySource, "USER_CREATED");
   assert.equal(
     settingsStore.listConfigs().find((c) => c.id === withIdentity.id)

@@ -1,8 +1,5 @@
 import type { JsonObject, JsonValue } from "@repo/api/src/types/common";
-import {
-  type ComputeTarget,
-  HarnessType,
-} from "@repo/api/src/types/compute-target";
+import type { ComputeTarget } from "@repo/api/src/types/compute-target";
 import { describe, expect, test } from "vitest";
 import {
   compareVersions,
@@ -109,7 +106,6 @@ describe("getPluginVersion", () => {
       lastSeenAt: new Date(),
       isOnline: true,
       isSharedWithOrg: false,
-      selectedHarness: HarnessType.Claude,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -179,7 +175,7 @@ describe("validatePluginVersion", () => {
   });
 
   test("does not truncate versions at exactly 50 characters", () => {
-    const version = `1.2.3-${"a".repeat(44)}`; // total 50 chars
+    const version = `1.2.3-${"a".repeat(44)}`;
     expect(version.length).toBe(50);
     const result = validatePluginVersion(version);
     expect(result).toBe(version);

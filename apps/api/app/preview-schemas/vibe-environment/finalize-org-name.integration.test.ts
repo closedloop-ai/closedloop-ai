@@ -1,11 +1,3 @@
-/**
- * ISS-12135 (A1), against real Postgres: finalizing a seeded vibe environment
- * names its seeded org after the signed-in person as "<primary email> Co",
- * keeping the seed's slug, and leaves the seeded teammates and every other org
- * alone. Each case runs in its own throwaway database. Skips when DATABASE_URL
- * is unset.
- */
-
 import { randomUUID } from "node:crypto";
 import {
   LOCAL_TRUSTED_ORG_ID,

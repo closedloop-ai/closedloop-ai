@@ -1,15 +1,3 @@
-/**
- * ISS-10332 / PLN-2086 Milestone 3 steps 17-19: the desktop sync wire contract
- * carries a locally set `priority` on the session and on its branch ref.
- *
- * DB-free — the ingress contract only, in both version-skew directions: an
- * OLDER desktop omits the field and must still be accepted with nothing
- * claimed, and a NEWER desktop's payload must not be rejected — neither by this
- * cloud (an unknown member degrades to absent) nor by the cloud that predates
- * the field (modelled as this schema without the key, which strips it). The
- * seed-if-unset write is proven against Postgres in
- * `__tests__/integration/iss10332-session-branch-priority.integration.test.ts`.
- */
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { Priority } from "@repo/api/src/types/common";
 import {
@@ -101,9 +89,6 @@ describe("desktop sync schema — priority (ISS-10332)", () => {
   });
 
   it("lets a cloud that predates the field accept a newer desktop's session", () => {
-    // That cloud's session schema is this one without the key. It is not
-    // `.strict()`, so the additive field is stripped — never a rejection that
-    // would park the whole batch behind a field it has no use for.
     const predating = syncedAgentSessionSchema.omit({ priority: true });
     const parsed = predating.safeParse(
       buildSession({ priority: Priority.High }, { priority: Priority.High })

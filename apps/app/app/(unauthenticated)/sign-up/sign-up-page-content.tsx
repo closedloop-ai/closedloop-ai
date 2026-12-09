@@ -6,7 +6,6 @@ const SignUp = dynamic(() =>
   import("@repo/auth/components/sign-up").then((mod) => mod.SignUp)
 );
 
-/** Render shared by the server route and its request-independent stories. */
 export function SignUpPageContent({
   browserRun,
 }: {

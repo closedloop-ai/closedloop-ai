@@ -118,9 +118,6 @@ describe("OrganizationProfileCard reads", () => {
     render(<OrganizationProfileCard />);
 
     expect(screen.getByText(CAPABILITY_ERROR_COPY)).toBeInTheDocument();
-    // The defect this guards: falling back to NO_SETTINGS_DOMAIN_GRANTS would
-    // render every field disabled, which reads to the user as "you are not
-    // allowed" when the truth is "we could not find out".
     expect(screen.queryByLabelText("Organization URL")).not.toBeInTheDocument();
   });
 
@@ -202,10 +199,6 @@ describe("OrganizationProfileCard saving", () => {
   });
 
   it("resyncs Clerk for a name-only save, but does NOT clear the cache", async () => {
-    // The name lives in Clerk's active-organization object too, and the API
-    // writes it through the server SDK — without the resync the account menu
-    // keeps rendering the old name while this form says "Saved". The cache
-    // clear stays slug-only: no org-scoped key was fetched under a stale slug.
     render(<OrganizationProfileCard />);
 
     await userEvent.clear(nameField());
@@ -223,9 +216,6 @@ describe("OrganizationProfileCard saving", () => {
   });
 
   it("locks both identity fields while the save is in flight", () => {
-    // The inputs used to stay editable, so a draft typed during the request was
-    // overwritten by `onSuccess` echoing the older response back into state —
-    // and then labelled "Saved".
     mocks.isPending = true;
     render(<OrganizationProfileCard />);
 
@@ -288,25 +278,11 @@ describe("OrganizationProfileCard saving", () => {
     expect(
       screen.queryByText("This organization URL is already taken")
     ).not.toBeInTheDocument();
-    // Still dirty, so the user can retry the edit they made.
     expect(saveButton()).not.toBeDisabled();
   });
 });
 
 describe("OrganizationProfileCard at modal scale (ISS-8975)", () => {
-  /**
-   * The card no longer sits on a page: the Settings modal's rail takes a fixed
-   * 240 off the column, so at a 768px viewport this form has ~432px while a
-   * viewport-keyed `sm:` reads 768 and lays out two-up — halving a field whose
-   * URL input already gives a `shrink-0` origin prefix its first ~109px, inside
-   * a dialog that clips rather than scrolls horizontally.
-   *
-   * All THREE declarations of this layout are asserted, not just the two grids:
-   * the actions row's span is the one a reader forgets, and reverting it alone
-   * reinstates the viewport axis this suite exists to keep out. The loading and
-   * ready shapes are asserted together because them drifting apart is how the
-   * skeleton stops predicting the form.
-   */
   it("sizes the form, its skeleton, and its actions row to the panel column, not the viewport", () => {
     mocks.organization = { data: undefined, error: null };
     const view = render(<OrganizationProfileCard />);

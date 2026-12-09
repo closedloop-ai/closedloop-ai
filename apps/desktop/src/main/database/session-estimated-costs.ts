@@ -5,23 +5,6 @@ import type { SqliteTokenUsageRow } from "./db-row-types.js";
 import type { DesktopPrisma } from "./prisma-client.js";
 import { groupRowsBySessionId } from "./session-detail-mappers.js";
 
-/**
- * Decorate every session detail row with `estimatedCostUsd` — the per-session
- * authoritative `sessions.cost_usd_estimated` when the column carries one, else
- * the resolved sum over that session's `token_usage` rows (FEA-1459 Fix 10).
- *
- * Extracted out of `read-stores.ts` (ISS-6199): cost decoration is its own
- * concern, and the row reads it shares that file with are already the file's
- * whole responsibility.
- *
- * ISS-6199: both reads run on the READER POOL via `prisma.read`, one dispatch
- * each, and are issued concurrently — they are mutually independent id-scoped
- * reads, so awaiting them serially on the writer connection made every detail
- * read pay two round trips behind the first-launch backfill. Separate dispatches
- * fan out across pool connections (a single `read()` would pin one reader and
- * self-serialize them again). No read-your-writes requirement: the caller has
- * already awaited the rows these decorate.
- */
 export async function attachEstimatedCosts(
   prisma: DesktopPrisma,
   sessions: SessionWithAgents[]
@@ -30,9 +13,6 @@ export async function attachEstimatedCosts(
     return;
   }
   const ids = sessions.map((s) => s.id);
-  // `tokenUsage.findMany` is the typed form of the old selectTokenUsageRows; its
-  // BigInt columns map to the snake_case SqliteTokenUsageRow shape and
-  // token()-coerce in `sumResolvedTokenUsageCosts`.
   const [costRows, tokenRows] = await Promise.all([
     prisma.read((reader) =>
       reader.session.findMany({

@@ -1,14 +1,3 @@
-/**
- * ISS-7203 — resolving the copy of Claude Code that Claude Desktop ships and
- * manages itself, outside PATH, under a per-version directory.
- *
- * The load-bearing case is the first describe block: a macOS `.app` is a bundle
- * DIRECTORY that PASSES `access(X_OK)`, so a resolver that probes X_OK alone
- * reports a directory as a resolved binary — `isResolvedOnHost` true, and a
- * failure deferred to spawn. That is strictly worse than an honest "not
- * installed", and it applies to BOTH resolution tiers.
- */
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -51,17 +40,6 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-/**
- * Build a synthetic macOS HOME whose Claude Desktop support dir holds one
- * `<version>/claude.app/Contents/MacOS/claude` per requested version, each an
- * executable script printing that version the way the real binary does.
- *
- * Tests inject `home` (not `root`) so the probe runs its real
- * `claudeDesktopBundleRoot` composition instead of being handed the answer —
- * see `_setClaudeDesktopHostForTest`. The support-dir layout comes from that
- * same production function rather than a second literal copy of the path, and
- * the literal it must produce is pinned separately below.
- */
 function makeBundleHome(versions: readonly string[]): {
   home: string;
   root: string;
@@ -87,29 +65,20 @@ function makeBundleHome(versions: readonly string[]): {
   return { home, root, binaryFor, appDirFor };
 }
 
-/** Point the probe at a synthetic macOS host, exercising the real composition. */
 function pinDarwinHome(homeDir: string): void {
   _setClaudeDesktopHostForTest({ platform: "darwin", homeDir });
 }
 
-/** Pin the login-shell PATH to a directory holding no binaries at all. */
 function pinEmptyShellPath(prefix: string): void {
   process.env.PATH = makeTempDir(prefix);
   setShellPathForTest();
 }
-
-// ---------------------------------------------------------------------------
-// The trap: a directory must never resolve as a binary
-// ---------------------------------------------------------------------------
 
 describe("known-location tier rejects non-files (ISS-7203)", () => {
   test("a `.app` bundle directory passes X_OK but must NOT resolve", async () => {
     const { appDirFor } = makeBundleHome([BUNDLED_VERSION]);
     const appDir = appDirFor(BUNDLED_VERSION);
 
-    // Pin the premise this whole ticket rests on. If macOS ever stopped
-    // granting X_OK on a bundle directory, the assertion below would pass for
-    // a reason that has nothing to do with the guard under test.
     assert.doesNotThrow(
       () => fs.accessSync(appDir, fs.constants.X_OK),
       "premise: a .app bundle directory is executable (searchable)"
@@ -136,8 +105,6 @@ describe("known-location tier rejects non-files (ISS-7203)", () => {
   });
 
   test("a directory named `claude` ON PATH must NOT resolve either", async () => {
-    // The PATH tier outranks the known-location tier, so guarding only the
-    // latter would leave the higher-precedence door open.
     const pathDir = makeTempDir("iss7203-path-dir-");
     fs.mkdirSync(path.join(pathDir, "claude"));
     _setKnownBinaryLocationsForResolverTest({ claude: [] });
@@ -174,10 +141,6 @@ describe("known-location tier rejects non-files (ISS-7203)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The bundled binary resolves
-// ---------------------------------------------------------------------------
-
 describe("Claude Desktop bundle tier (ISS-7203)", () => {
   test("resolves the bundled executable when claude is nowhere else", async () => {
     const { home, binaryFor } = makeBundleHome([BUNDLED_VERSION]);
@@ -202,7 +165,6 @@ describe("Claude Desktop bundle tier (ISS-7203)", () => {
   });
 
   test("with several versions installed, the newest wins numerically", async () => {
-    // "2.1.9" sorts after "2.1.219" as a string; the rule is version order.
     const { home, binaryFor } = makeBundleHome(["2.0.300", "2.1.9", "2.1.219"]);
     _setKnownBinaryLocationsForResolverTest({ claude: [] });
     pinDarwinHome(home);
@@ -265,9 +227,6 @@ describe("Claude Desktop bundle tier (ISS-7203)", () => {
   });
 
   test("the SAME populated home resolves on darwin but not on linux", async () => {
-    // The negative control for the platform gate. Both halves run against one
-    // identical bundle, so the `linux` miss can only come from the scope-out —
-    // not from a home that happened to be empty.
     const { home, binaryFor } = makeBundleHome([BUNDLED_VERSION]);
     _setKnownBinaryLocationsForResolverTest({ claude: [] });
     pinEmptyShellPath("iss7203-platform-gate-");
@@ -286,9 +245,6 @@ describe("Claude Desktop bundle tier (ISS-7203)", () => {
   });
 
   test("a pinned static list keeps the real host's bundle out", async () => {
-    // Without a host injection the probe must stay off entirely, so a machine
-    // that really does have Claude Desktop cannot turn an asserted `fallback`
-    // into a `known_location` on that one box.
     _setKnownBinaryLocationsForResolverTest({ claude: [] });
     pinEmptyShellPath("iss7203-no-host-leak-");
 
@@ -307,10 +263,6 @@ describe("Claude Desktop bundle tier (ISS-7203)", () => {
     assert.equal(result.source, "fallback");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Platform scope-out and discovery unit behavior
-// ---------------------------------------------------------------------------
 
 describe("claudeDesktopBundleRoot platform scoping (ISS-7203)", () => {
   test("macOS gets the Application Support path", () => {

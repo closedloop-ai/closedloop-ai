@@ -1,20 +1,3 @@
-/**
- * ISS-9743: the composition root must hand telemetry a build identity that can
- * name a source build, and must read the build VERSION off the same binding its
- * two siblings use.
- *
- * Driven as an AST guard for the reason `desktop-client-attribution-wiring.test.ts`
- * gives: `desktop-services.ts` statically imports `electron`, so it cannot be
- * constructed in a node test. This is the sanctioned `ts.createSourceFile`
- * alternative to a raw text scan (`scripts/lint/rules/no-raw-text-source-scan.ts`).
- *
- * Both links are invisible to every runnable test. Passing `app.getVersion()`
- * here compiles and keeps the whole suite green while telemetry reports the
- * ELECTRON version on an unpackaged launch — the `43.0.0` observed in the fleet
- * against this app's `electron: ^43.0.0` pin, and a value that disagreed with
- * both the OTel `service.version` and the ISS-8749 request attribution resolved
- * a few lines away.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -49,8 +32,6 @@ test("telemetry reads the build version off the same binding the OTel resource u
     resourceVersion,
     "the telemetry client version and the OTel `service.version` come from different expressions, so they can drift"
   );
-  // A shared IDENTIFIER, not a shared call: `app.getVersion()` here is the
-  // unhardened third resolution that leaked the Electron version.
   assert.match(telemetryVersion, BARE_IDENTIFIER_PATTERN);
 });
 

@@ -4,6 +4,7 @@ import {
   KpiDeltaBasis,
   KpiFormat,
 } from "@repo/api/src/types/insights";
+import { MERGED_LOC_LABEL } from "@repo/api/src/types/insights-loc-terminology-flag";
 import { TOTAL_ESTIMATED_COST_COPY } from "@repo/api/src/types/total-estimated-cost-copy";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
@@ -19,25 +20,14 @@ import type { InsightsSectionData } from "../../tile-content";
 import { DashboardRowContent } from "../dashboard-rows";
 import { DASHBOARD_ROWS } from "../dashboard-tiles";
 
-/**
- * ISS-4995 — a KPI whose producer computes no comparison must not inherit the
- * range-based "No comparison" sentence, which points the reader at the range
- * control and at how much history their org has. Sibling of `dashboard-rows.tsx`
- * rather than another cluster inside the 800-line `dashboard-rows.test.tsx`.
- *
- * The Cost card gets its own cases because it renders through `CostMetricCard`,
- * a different component from its four rowmates' `MetricCard` — the surface where
- * a reason threaded through only one branch would silently go missing.
- */
-
 const statsRow = DASHBOARD_ROWS.find((row) => row.tour === "stats");
 
 function kpiStat(overrides: Partial<KpiStat> & Pick<KpiStat, "key">): KpiStat {
   return {
-    label: "KLOC merged",
-    value: 863.5,
+    label: MERGED_LOC_LABEL,
+    value: 863_500,
     format: KpiFormat.Number,
-    sub: "thousand lines landed",
+    sub: "lines landed",
     deltaPct: null,
     ...overrides,
   };
@@ -58,7 +48,6 @@ function renderStatsRow(kpis: KpiStat[]) {
     <FeatureFlagAdapterProvider adapter={createStaticFeatureFlagAdapter()}>
       <DashboardRowContent
         autonomySeries={undefined}
-        gates={{ agentCollaborationNetwork: true }}
         getTileAvailability={undefined}
         heatmap={undefined}
         modelSeries={undefined}
@@ -86,10 +75,10 @@ function placeholderFor(label: string): HTMLElement {
 describe("Dashboard KPI row no-comparison reason (ISS-4995)", () => {
   it("names our own gap for a metric the producer never compares", () => {
     renderStatsRow([
-      kpiStat({ key: "kloc", deltaBasis: KpiDeltaBasis.NotComputed }),
+      kpiStat({ key: "loc", deltaBasis: KpiDeltaBasis.NotComputed }),
     ]);
 
-    const placeholder = placeholderFor("KLOC merged");
+    const placeholder = placeholderFor(MERGED_LOC_LABEL);
     expect(placeholder).toHaveTextContent(KPI_NOT_COMPUTED_REASON);
     expect(placeholder).not.toHaveTextContent(NO_COMPARISON_LABEL);
   });
@@ -110,11 +99,9 @@ describe("Dashboard KPI row no-comparison reason (ISS-4995)", () => {
   });
 
   it("falls back to the range copy for a producer that sends no basis", () => {
-    // Version skew: a peer built before ISS-4995 omits the field entirely, and
-    // cannot tell us which of the two cases it is.
-    renderStatsRow([kpiStat({ key: "kloc" })]);
+    renderStatsRow([kpiStat({ key: "loc" })]);
 
-    const placeholder = placeholderFor("KLOC merged");
+    const placeholder = placeholderFor(MERGED_LOC_LABEL);
     expect(placeholder).toHaveTextContent(NO_COMPARISON_LABEL);
     expect(placeholder).not.toHaveTextContent(KPI_NOT_COMPUTED_REASON);
   });

@@ -1,33 +1,19 @@
-import { DATE_ONLY_REGEX } from "@repo/api/src/constants";
-import {
-  differenceInDays,
-  differenceInHours,
-  differenceInMinutes,
-  format,
-  isSameDay,
-  parseISO,
-} from "date-fns";
+import { DATE_ONLY_REGEX, storedCalendarDay } from "@repo/api/src/constants";
+import { differenceInDays } from "date-fns/differenceInDays";
+import { differenceInHours } from "date-fns/differenceInHours";
+import { differenceInMinutes } from "date-fns/differenceInMinutes";
+import { format } from "date-fns/format";
+import { isSameDay } from "date-fns/isSameDay";
+import { parseISO } from "date-fns/parseISO";
 
-/**
- * Parse a date string as a local date (no timezone shift).
- * Handles date-only strings like "2026-03-12" correctly by treating them
- * as local dates instead of UTC dates.
- */
 export function parseDateLocal(dateString: string): Date {
-  // If it's a date-only string (YYYY-MM-DD), parse as local date
   if (DATE_ONLY_REGEX.test(dateString)) {
     const [year, month, day] = dateString.split("-").map(Number);
     return new Date(year, month - 1, day);
   }
-  // Otherwise use parseISO for full ISO strings
   return parseISO(dateString);
 }
 
-/**
- * Ensure a value is a Date object.
- * Handles both string dates and Date objects.
- * Returns null if input is null/undefined.
- */
 export function ensureDate(
   date: Date | string | null | undefined
 ): Date | null {
@@ -37,19 +23,10 @@ export function ensureDate(
   return typeof date === "string" ? parseDateLocal(date) : date;
 }
 
-/**
- * Ensure a value is a Date object, throwing if null/undefined.
- * Use this when you know the date is present.
- */
 function ensureDateRequired(date: Date | string): Date {
   return typeof date === "string" ? parseDateLocal(date) : date;
 }
 
-/**
- * Format a timestamp as a relative label from the viewer's local clock, falling
- * back to the viewer-local absolute date once the timestamp is outside the
- * short relative window.
- */
 export function formatRelativeTime(
   date: Date | string,
   options: { now?: Date | number } = {}
@@ -94,11 +71,6 @@ export function formatRelativeTime(
   return formatDate(dateObj);
 }
 
-/**
- * Format an untrusted timestamp as a relative label without throwing.
- * Invalid values degrade to the supplied fallback, or the original non-empty
- * string, so persisted session rows with missing timestamps remain renderable.
- */
 export function formatRelativeTimeOrFallback(
   date: Date | string | null | undefined,
   options: { fallback?: string; now?: Date | number } = {}
@@ -110,33 +82,29 @@ export function formatRelativeTimeOrFallback(
   return formatRelativeTime(parsed, { now: options.now });
 }
 
-/**
- * Format a timestamp as a viewer-local short date (e.g., "Jan 14, 2026").
- */
 export function formatDate(date: Date | string): string {
   return format(ensureDateRequired(date), "MMM d, yyyy");
 }
 
-/**
- * Format a timestamp as a compact viewer-local date (e.g., "1/14/26").
- */
+export function formatMonthDay(
+  date: Date | string,
+  options: { now?: Date | number } = {}
+): string {
+  const parsed = ensureDateRequired(date);
+  const now = options.now === undefined ? new Date() : new Date(options.now);
+  return parsed.getFullYear() === now.getFullYear()
+    ? format(parsed, "MMM d")
+    : formatDate(parsed);
+}
+
 export function formatDateCompact(date: Date | string): string {
   return format(ensureDateRequired(date), "M/d/yy");
 }
 
-/**
- * Format a timestamp as a viewer-local date and time
- * (e.g., "Jan 14, 2026 at 3:30 PM").
- */
 export function formatDateTime(date: Date | string): string {
   return format(ensureDateRequired(date), "MMM d, yyyy 'at' h:mm a");
 }
 
-/**
- * Format an untrusted timestamp as a viewer-local date and time without
- * throwing. Invalid values degrade to the supplied fallback, or the original
- * non-empty string, for parity with legacy UI formatters.
- */
 export function formatDateTimeOrFallback(
   date: Date | string | null | undefined,
   options: { fallback?: string } = {}
@@ -148,10 +116,6 @@ export function formatDateTimeOrFallback(
   return formatDateTime(parsed);
 }
 
-/**
- * Format a timestamp as viewer-local time. Seconds are omitted by default and
- * included as two digits only when explicitly requested by diagnostic views.
- */
 export function formatTime(
   date: Date | string,
   options: { includeSeconds?: boolean; hour12?: boolean } = {}
@@ -159,11 +123,6 @@ export function formatTime(
   return format(ensureDateRequired(date), timeFormatPattern(options));
 }
 
-/**
- * Format an untrusted timestamp as viewer-local time without throwing.
- * Invalid values degrade to the supplied fallback, or the original non-empty
- * string, so render paths fed by persisted rows or streams remain resilient.
- */
 export function formatTimeOrFallback(
   date: Date | string | null | undefined,
   options: {
@@ -182,9 +141,6 @@ export function formatTimeOrFallback(
   });
 }
 
-/**
- * Format a local calendar date as an ISO date string for forms/inputs.
- */
 export function formatDateForInput(date: Date | string): string {
   return format(ensureDateRequired(date), "yyyy-MM-dd");
 }
@@ -245,16 +201,6 @@ function timeFormatPattern(options: {
   return options.includeSeconds ? "h:mm:ss a" : "h:mm a";
 }
 
-/**
- * Format a timestamp as a viewer-local month/day plus time, WITHOUT the year
- * or the "at" connector (e.g. "Jun 6, 9:04 AM").
- *
- * ISS-4955 (stage review): {@link formatDateTime} is the right label for a
- * prose timestamp, but on a chart axis its year and connector are noise, and
- * two labels that long wrap the axis row onto a second line in the desktop
- * detail pane. This carries the same disambiguating information — which DAY
- * each edge falls on — in roughly half the characters.
- */
 export function formatMonthDayTime(
   date: Date | string,
   options: { includeSeconds?: boolean; hour12?: boolean } = {}
@@ -265,19 +211,6 @@ export function formatMonthDayTime(
   );
 }
 
-/**
- * Format a timestamp the way a dense provenance pill needs it (ISS-7235): a
- * time of day when it happened TODAY, an `MM/DD` date when it did not.
- *
- * The switch is what makes the pill readable — "9:04 AM" answers "just now or
- * this morning?" for the rows a reader is most likely to care about, while an
- * older row that rendered as a bare time would be actively misleading. The
- * comparison is against `now` in the VIEWER's timezone, so a contribution made
- * late yesterday UTC does not read as today's for a reader west of it.
- *
- * `now` is injectable so callers and tests pin the boundary rather than racing
- * the wall clock across midnight.
- */
 export function formatTimeOfDayOrMonthDay(
   date: Date | string,
   options: { now?: Date | number } = {}
@@ -287,4 +220,84 @@ export function formatTimeOfDayOrMonthDay(
   return isSameDay(parsed, now)
     ? format(parsed, "h:mm a")
     : format(parsed, "MM/dd");
+}
+
+export function formatUtcDate(date: Date | string): string {
+  return utcCalendarDateFormatter
+    .format(typeof date === "string" ? new Date(date) : date)
+    .replace(utcWhitespacePattern, " ");
+}
+
+export function formatUtcDateRange(
+  start: Date,
+  end: Date,
+  options: { includeTime?: boolean } = {}
+): string {
+  const formatter = options.includeTime
+    ? utcCalendarTimeRangeFormatter
+    : utcCalendarDateFormatter;
+  return formatter.formatRange(start, end).replace(utcWhitespacePattern, " ");
+}
+
+export function formatUtcDateTime(date: Date | string): string {
+  if (typeof date === "string" && DATE_ONLY_REGEX.test(date)) {
+    return formatUtcDate(date);
+  }
+  return utcTimestampFormatter
+    .format(typeof date === "string" ? new Date(date) : date)
+    .replace(utcWhitespacePattern, " ");
+}
+
+const utcCalendarDateFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const utcTimestampFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+  timeZoneName: "short",
+});
+
+const utcCalendarTimeRangeFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
+
+const utcWhitespacePattern = /\s+/g;
+
+const MINUTES_PER_DAY = 1440;
+
+export function formatMinutesOfDayClock(totalMinutes: number): string {
+  const wholeMinutes = Math.floor(totalMinutes);
+  const wrapped =
+    ((wholeMinutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  const hours24 = Math.floor(wrapped / 60);
+  const minutes = wrapped % 60;
+  const period = hours24 < 12 ? "AM" : "PM";
+  const hours12 = hours24 % 12 || 12;
+  return `${hours12}:${String(minutes).padStart(2, "0")} ${period}`;
+}
+
+export function formatUtcDateForInput(date: Date | string): string {
+  if (typeof date === "string" && DATE_ONLY_REGEX.test(date)) {
+    return date;
+  }
+  return storedCalendarDay(ensureDateRequired(date)).toISOString().slice(0, 10);
+}
+
+export function parseDateUtc(dateString: string): Date {
+  return new Date(`${dateString}T00:00:00.000Z`);
 }

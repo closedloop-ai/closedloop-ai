@@ -1,16 +1,3 @@
-/**
- * Unit tests for createDocumentValidator and updateDocumentValidator.
- *
- * These Zod schemas are the enforcement boundary for the document create/update
- * routes. Tests verify that read-only and unknown fields are rejected (both
- * validators are .strict()) and that all accepted optional fields parse cleanly.
- *
- * For status validation against the document subtype, createDocumentValidator
- * has a .refine() that checks the status against statusOptionsForSubtype.
- * updateDocumentValidator defers that check to the service layer (it only
- * validates the schema shape here).
- */
-
 import { Priority } from "@repo/api/src/types/common";
 import {
   DocumentStatus,
@@ -24,10 +11,8 @@ import {
   updateDocumentValidator,
 } from "@/app/documents/validators";
 
-// A valid UUID accepted by both z.uuid() and uuidOrSlug().
 const VALID_UUID = "550e8400-e29b-41d4-a716-446655440000";
 
-// Minimum valid input for createDocumentValidator.
 const VALID_CREATE_BASE = {
   projectId: "PRD-42",
   type: DocumentType.Prd,
@@ -36,10 +21,6 @@ const VALID_CREATE_BASE = {
 };
 const VALID_DUE_DATE = "2026-07-24T05:00:00.000Z";
 const VALID_DUE_DATE_ONLY = "2026-07-24";
-
-// ---------------------------------------------------------------------------
-// createDocumentValidator
-// ---------------------------------------------------------------------------
 
 describe("createDocumentValidator", () => {
   describe("strict — rejects read-only and unknown fields", () => {
@@ -208,10 +189,6 @@ describe("createDocumentValidator", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// updateDocumentValidator
-// ---------------------------------------------------------------------------
 
 describe("updateDocumentValidator", () => {
   describe("strict — rejects read-only and unknown fields", () => {

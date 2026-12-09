@@ -1,3 +1,4 @@
+import { BranchTracePageMode } from "@repo/api/src/types/branch-trace-paging";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,7 +61,8 @@ describe("document Sessions route", () => {
     expect(mocks.readSessions).toHaveBeenCalledWith(
       "org-a",
       "22222222-2222-7222-8222-222222222222",
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      undefined
     );
     expect(await response.json()).toMatchObject({
       success: true,
@@ -77,11 +79,35 @@ describe("document Sessions route", () => {
     mocks.readSessions.mockResolvedValue(null);
     expect((await call("PLN-2171")).status).toBe(404);
   });
+  it("keeps the whole trace for a request that names no pageMode (AC-009)", async () => {
+    expect((await call("PLN-2171", "?limit=2&legacy=1")).status).toBe(200);
+    expect(mocks.readSessions.mock.calls[0]?.[3]).toBeUndefined();
+  });
+  it("passes an opt-in cursor first page to the service", async () => {
+    expect((await call("PLN-2171", "?pageMode=cursor&limit=2")).status).toBe(
+      200
+    );
+    expect(mocks.readSessions.mock.calls[0]?.[3]).toEqual({
+      pageMode: BranchTracePageMode.Cursor,
+      limit: 2,
+    });
+  });
+  it("refuses a first page that carries a cursor or an unknown pageMode", async () => {
+    for (const search of [
+      `?pageMode=cursor&cursor=v1:${"a".repeat(64)}:2`,
+      "?pageMode=offset",
+    ]) {
+      expect((await call("PLN-2171", search)).status).toBe(400);
+    }
+    expect(mocks.readSessions).not.toHaveBeenCalled();
+  });
 });
 
-function call(id: string) {
+function call(id: string, search = "") {
   return GET(
-    new NextRequest(`https://api.example.test/documents/${id}/sessions`),
+    new NextRequest(
+      `https://api.example.test/documents/${id}/sessions${search}`
+    ),
     { params: Promise.resolve({ id }) }
   );
 }

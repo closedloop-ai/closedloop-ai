@@ -26,11 +26,6 @@ describe("DashboardPage", () => {
   });
 
   it("layers nothing over the dashboard", () => {
-    // ISS-7995: the page used to mount a blocking pre-auth overlay
-    // (`role="dialog"`, "Set up your Closedloop account") for a signed-out
-    // device. Guest-mode first run replaced it, so this page composes the
-    // dashboard and nothing else — no dialog. The analytics child is mocked
-    // because this suite does not provide its auth and insights contexts.
     render(<DashboardPage />);
 
     expect(screen.queryByRole("dialog")).toBe(null);

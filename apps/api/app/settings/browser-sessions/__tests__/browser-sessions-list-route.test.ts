@@ -66,9 +66,6 @@ beforeEach(() => {
 });
 
 describe("GET /settings/browser-sessions — page bounds", () => {
-  // The provider answers an out-of-range limit with 200 and its own 10-row
-  // default rather than an error, so these cases pin the clamp itself. Without
-  // it the caller receives a short page that reads as the complete set.
   it.each([
     ["?limit=0", 1],
     ["?limit=-1", 1],
@@ -87,12 +84,10 @@ describe("GET /settings/browser-sessions — page bounds", () => {
     expect(mocks.listUserBrowserSessions).toHaveBeenCalledWith(
       expect.objectContaining({ limit: expected })
     );
-    // Echoed too, so the consumer sees the bound that was actually applied.
     expect(body.data.limit).toBe(expected);
   });
 
   it("hands the requesting browser's user agent to the session read", async () => {
-    // ISS-12135: the local-trusted vibe session describes its own browser.
     const request = new NextRequest(
       "http://localhost/settings/browser-sessions",
       {
@@ -121,9 +116,6 @@ describe("GET /settings/browser-sessions — page bounds", () => {
       params: Promise.resolve({}),
     });
 
-    // Unclamped, the provider throws and the route reports 503
-    // provider_unavailable plus an error log — a caller mistake dressed up as
-    // an outage, on a path any authenticated caller can drive.
     expect(response.status).toBe(200);
     expect(mocks.listUserBrowserSessions).toHaveBeenCalledWith(
       expect.objectContaining({ offset: BROWSER_SESSION_OFFSET_MAX })
@@ -141,18 +133,12 @@ describe("GET /settings/browser-sessions — page bounds", () => {
     });
     const body = await response.json();
 
-    // A truncated first page must not read as the complete set.
     expect(body.data.sessions).toHaveLength(2);
     expect(body.data.totalCount).toBe(2436);
   });
 });
 
 describe("GET /settings/browser-sessions — malformed query", () => {
-  // Each of these used to reach the service as a silently substituted bound: a
-  // present-but-blank value coerced to 0 and clamped to a one-row page, an
-  // unknown key stripped so the default page answered a request the route never
-  // honored. Both shapes return 200 with a bound the caller did not send, which
-  // is the answer this block exists to prevent.
   it.each([
     ["a blank limit", "?limit="],
     ["a whitespace-only offset", "?offset=%20"],
@@ -172,8 +158,6 @@ describe("GET /settings/browser-sessions — malformed query", () => {
       params: Promise.resolve({}),
     });
 
-    // The counterweight to the block above: a schema that rejects everything
-    // would pass those cases and break the route.
     expect(response.status).toBe(200);
     expect(mocks.listUserBrowserSessions).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 5, offset: 10 })
@@ -207,9 +191,6 @@ describe("GET /settings/browser-sessions — current-session identity", () => {
     const response = await GET(listRequest(), { params: Promise.resolve({}) });
     const body = await response.json();
 
-    // Both halves matter. Every row non-current is only honest alongside
-    // currentSessionKnown:false — otherwise the panel would offer to sign the
-    // user out of the session they are holding.
     expect(
       body.data.sessions.every(
         (s: { isCurrentSession: boolean }) => !s.isCurrentSession

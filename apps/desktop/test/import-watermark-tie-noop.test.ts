@@ -1,23 +1,3 @@
-/**
- * @file import-watermark-tie-noop.test.ts
- * @description ISS-8871: the four import-path writers of `sessions.updated_at`
- * that ISS-8758 left assigning `now` directly — the gate's content write, the
- * gate's reactivation write, and the terminal-end reconciliation's two arms.
- *
- * When the stored value already equals the import clock, `updated_at = now` is a
- * no-op, and the incremental scan is
- * `updated_at > $cursor OR (updated_at = $cursor AND id NOT IN <observed>)` — so
- * a row already observed at the tied top timestamp is never selected again and
- * the change stays local forever.
- *
- * Each test drives the REAL ingest path (`db.importer.importSession`) and reads
- * selection back through the REAL scan (`listUpdatedSessionCursorRows`). The tie
- * is the INHERITED one the defect describes: the seed import runs on its own
- * clock, its watermark is then settled at `TIE_AT`, and the import clock is
- * pinned to that same literal. {@link seedTiedSession} asserts the stored value
- * IS `TIE_AT` and that the cursor has already delivered the row there, so the
- * writer's `now` and the stored value are proved equal before it runs.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -34,30 +14,13 @@ import {
 } from "./session-sync-cursor-test-utils.js";
 
 const SESSION_ID = "iss8871-session";
-/** Within RECENT_ACTIVITY_MS of both clocks below, so liveness is fixture-controlled. */
 const LIVE_FILE_MTIME_MS = Date.parse("2026-06-07T11:55:00.000Z");
-/** The seed import's clock; its landing watermark is then settled at TIE_AT. */
 const SEED_AT = "2026-06-07T11:50:00.000Z";
-/** The stored watermark AND the clock every import under test runs on. */
 const TIE_AT = "2026-06-07T12:00:00.000Z";
-/**
- * The millisecond after TIE_AT. Written as its own literal rather than derived
- * from the clock the fix reads, so a fold that computes the successor wrongly
- * cannot compute the expectation wrongly too.
- */
 const TIE_STEP_ONE = "2026-06-07T12:00:00.001Z";
-/** Two steps: the rebuild's own follow-up bump lands after a writer already stepped. */
 const TIE_STEP_TWO = "2026-06-07T12:00:00.002Z";
-/**
- * The last millisecond `toISOString`'s four-digit-year form can express, so it has
- * no successor that sorts after it and `sessionSyncWatermarkTarget` DECLINES. That
- * decline is the only reason these writers bind `COALESCE($n, updated_at)` instead
- * of `$n`, so it needs its own coverage: binding the clock back in would write a
- * lexically-REGRESSING value over this stamp rather than leave it alone.
- */
 const UNADVANCEABLE_AT = "9999-12-31T23:59:59.999Z";
 const SEEDED_ENDED_AT = "2026-06-07T11:00:00.000Z";
-/** Strictly later than SEEDED_ENDED_AT, so the fresh parse outruns the frozen end. */
 const RESUMED_ENDED_AT = "2026-06-07T11:30:00.000Z";
 const APPENDED_TURN_AT = "2026-06-07T10:02:00.000Z";
 const RENAMED = "Renamed by a later parse";
@@ -66,7 +29,6 @@ const EVENTS = "events";
 type Db = SqliteAgentDatabase;
 type SetClock = (at: string) => void;
 
-/** A live session: recent file activity keeps it out of the terminal branches. */
 function liveSession(): NormalizedSession {
   return makePopulatedSession({
     sessionId: SESSION_ID,
@@ -75,7 +37,6 @@ function liveSession(): NormalizedSession {
   });
 }
 
-/** The same session with no recent file activity, so it imports terminal. */
 function terminalSession(): NormalizedSession {
   return { ...liveSession(), fileModifiedAt: null };
 }
@@ -112,15 +73,6 @@ function countEvents(db: Db): Promise<number> {
     .then((rows) => Number(rows[0]?.n ?? 0));
 }
 
-/**
- * Import `session`, settle its watermark at `TIE_AT`, pin the clock there, and
- * report the two facts every test asserts as its precondition: the stored
- * watermark IS the clock the writer under test will run on, and the cursor has
- * ALREADY delivered the row at that timestamp. The empty `owedToCloud` is the
- * tie's other half — it is what makes a writer that fails to move the watermark
- * permanently unselectable.
- */
-/** Overwrite the stored watermark directly, for fixtures the importer cannot produce. */
 function settleWatermark(db: Db, at: string): Promise<unknown> {
   return db.prisma.write((client) =>
     client.$executeRawUnsafe(
@@ -189,8 +141,6 @@ test("ISS-8871: the gate's reactivation write on the stored watermark's own time
       "precondition: the seed landed terminal, so the re-import can reactivate it"
     );
 
-    // Only `fileModifiedAt` differs, and it is in neither the metadata blob nor
-    // the name, so `contentChanged` is false and reactivation is the sole writer.
     await db.importer.importSession(liveSession(), "claude");
 
     assert.equal(
@@ -219,8 +169,6 @@ test("ISS-8871: the terminal status heal on the stored watermark's own timestamp
       "precondition: the seed landed inactive, so the heal has a classification to flip"
     );
 
-    // `endedOnUnrecoveredError` steers the failed-vs-completed classifier and is
-    // not in the metadata blob, so the heal arm is the sole writer.
     await db.importer.importSession(
       { ...terminalSession(), endedOnUnrecoveredError: true },
       "claude"
@@ -279,9 +227,6 @@ test("ISS-8871: a tied content write plus a co-occurring event change leaves the
     );
     const eventsBefore = await countEvents(db);
 
-    // Two independent signals in ONE pass: the name flips `contentChanged` in
-    // the gate, and the appended turn adds an `events` row without touching the
-    // metadata blob, so the events group observes a change of its own.
     await db.importer.importSession(
       {
         ...liveSession(),
@@ -301,12 +246,6 @@ test("ISS-8871: a tied content write plus a co-occurring event change leaves the
       eventsBefore + 1,
       "precondition: the events group committed a change of its own"
     );
-    // ONE step, not two: `advanceWatermarkIfOwed` still skips a group bump when
-    // the gate reported a content change, and the ruling that keeps that skip is
-    // that the gate's step is now guaranteed to move. Restoring the tie no-op on
-    // the gate leaves this at TIE_AT and the session unselectable; removing the
-    // skip would put it at TIE_AT + 2ms. Both are deliberate edits, and this
-    // literal is what makes either one visible.
     assert.equal(
       await updatedAtOf(db, SESSION_ID),
       TIE_STEP_ONE,
@@ -327,9 +266,6 @@ test("ISS-8871: the data-revision rebuild's own watermark bump advances past the
       TIED_SEED
     );
 
-    // The rebuild shares ONE transaction with the re-import, so its follow-up
-    // bump runs AFTER the status heal has already stepped the row. Binding the
-    // raw clock there does not merely tie — it writes back DOWN over that step.
     const rebuilt = await db.rebuildSessionFromParse(
       { ...terminalSession(), endedOnUnrecoveredError: true },
       "claude"
@@ -367,8 +303,6 @@ test("ISS-8871: an unadvanceable watermark is LEFT ALONE by both gate writers, w
     );
     await settleWatermark(db, UNADVANCEABLE_AT);
 
-    // One pass, both gate writers: the fresh name takes the content branch and
-    // the recent file activity reactivates the terminal row.
     await db.importer.importSession(
       { ...liveSession(), name: RENAMED },
       "claude"
@@ -400,8 +334,6 @@ test("ISS-8871: an unadvanceable watermark is LEFT ALONE by both terminal-end wr
     );
     await settleWatermark(db, UNADVANCEABLE_AT);
 
-    // One pass, both terminal-end writers: a later parsed end advances ended_at
-    // and the unrecovered-error flag heals the classification.
     await db.importer.importSession(
       {
         ...terminalSession(),

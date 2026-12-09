@@ -1,13 +1,3 @@
-/**
- * ISS-4905: direct unit coverage for the extracted MCP scope resolver.
- *
- * The HTTP-entrypoint suite (`api-key-scope-fail-closed.test.ts`) proves the
- * wiring at `resolveMcpAuth` and the client-credentials grant; this file pins
- * the resolver contract itself for every unresolvable reason, so the OAuth
- * grants that share it (authorize, authorization_code, refresh, concurrent
- * grant) cannot regress silently through a code path with no HTTP test.
- */
-
 import { API_KEY_SCOPES as SHARED_API_KEY_SCOPES } from "@repo/api/src/types/api-key.js";
 import { API_KEY_SCOPES_UNRESOLVABLE_EVENT } from "@repo/api/src/utils/api-key-scope-resolution.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,11 +41,6 @@ beforeEach(() => {
 });
 
 describe("MCP scope contract parity", () => {
-  // ISS-4637 collapsed the MCP-local scope list into the shared one, so
-  // `API_KEY_SCOPE_SET` — what this server accepts on a token claim — must be
-  // exactly the vocabulary `@repo/api` recognizes. A scope advertised in
-  // `scopes_supported` but missing here would be sanitized away by the shared
-  // resolver, turning a legitimate key into an unresolvable one.
   it("accepts exactly the shared contract's scope vocabulary", () => {
     expect([...API_KEY_SCOPE_SET].sort()).toEqual(
       [...SHARED_API_KEY_SCOPES].sort()
@@ -149,10 +134,6 @@ describe("resolveRefreshGrantScopes", () => {
     ).toBe(RefreshScopeResolutionKind.OverScope);
   });
 
-  // ISS-4905 (whitlockk review): a key narrowed after the family was issued left
-  // grantScopes empty; with no request of its own `.some()` was vacuously
-  // false, so this returned Ok with `[]` and the handler answered 200 with an
-  // access token `isValidTokenScopeClaim` rejects on first use.
   it("refuses a refresh grant that no longer overlaps the key at all", () => {
     expect(
       resolveRefreshGrantScopes(

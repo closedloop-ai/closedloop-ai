@@ -1,6 +1,5 @@
 export const PERSON_AVATAR_TEST_URL = "data:image/svg+xml,%3Csvg/%3E";
 
-/** Makes Radix's image check report a decoded photo in jsdom. */
 export class LoadedImage {
   complete = true;
   naturalWidth = 1;
@@ -13,7 +12,6 @@ export class LoadedImage {
   }
 }
 
-/** Reports a failed load through the same event Radix handles in the browser. */
 export class FailedImage {
   static errorsDispatched = 0;
   complete = false;

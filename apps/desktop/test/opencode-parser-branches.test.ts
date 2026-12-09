@@ -1,24 +1,3 @@
-/**
- * @file opencode-parser-branches.test.ts
- * @description ISS-11281: pins the message-row and part-row fallbacks of the
- * OpenCode parser that the store-shaped suites never reach — model-id aliases,
- * role/text/cwd fallbacks, the tool error path, patch/step-finish variants, and
- * the session-row columns a version-skewed store can hand back as non-strings.
- *
- * The session row is a real `opencode.db` row (shared fixture); the message and
- * part rows go through the loader's own `wrapRowReaders` seam, so each case can
- * hand the parser exactly the row shape it needs without a second copy of the
- * schema DDL.
- *
- * Every injected row is one `node:sqlite` can return: `data` is a JSON string,
- * and an unreadable timestamp is {@link UNPARSEABLE_TIMESTAMP}. The one
- * exception is a null `time_created` next to a set `time_updated` (the
- * message and part timestamp cases). The fixture's DDL, today's OpenCode
- * schema, declares that column `NOT NULL`, so this null only comes from a store
- * whose schema drops the constraint. Those two cases pin the parser's `??`
- * fallback to `time_updated` for that version-skewed store.
- */
-
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { ToolResultState } from "@repo/api/src/types/operation-claims";
@@ -69,11 +48,6 @@ type LoadResult = {
   logs: string[];
 };
 
-/**
- * Load the one fixture session with the given message/part rows. `sessionSql`
- * runs against the store first, to give the session row a shape the fixture
- * writer does not produce.
- */
 function load(
   messages: Row[],
   parts: Row[] = [],
@@ -95,7 +69,6 @@ function load(
       readParts: () => parts,
     }),
   });
-  // Throws rather than asserting so the fixture builder stays assertion-free.
   if (result.droppedSessions.length !== 0 || result.sessions.length !== 1) {
     throw new Error(
       `expected exactly one parsed session and no drops, got ${result.sessions.length} parsed / ${result.droppedSessions.length} dropped`
@@ -641,8 +614,6 @@ describe("OpenCode patch and step-finish parts", () => {
         partRow("p4", T3, { type: "patch", content: 1, patch: 2, diff: 3 }),
       ]
     );
-    // The tool's delta is the first patch AFTER it (2/1), not the one before it
-    // (1/0) and not the later one (3/2); every patch still feeds the totals.
     assert.deepEqual(session.toolUses[0].diffDelta, { add: 2, del: 1 });
     assert.deepEqual(session.diffStats, {
       filesChanged: 3,

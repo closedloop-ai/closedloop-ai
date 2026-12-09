@@ -1,16 +1,3 @@
-/**
- * ISS-8661 — the custom-field admin gates admit both privileged roles, refuse a
- * member with 403, and answer 503 when the role could not be read.
- *
- * These five routes had no admin-gate test of any kind before this change, so
- * the whole `requireOrgAdmin` family they now share was unpinned at the route
- * layer. The Clerk client is stubbed and the REAL `org-admin` module runs behind
- * each REAL handler: stubbing the gate cannot exercise the split, because the
- * throw has to originate at the provider call.
- *
- * Roles come from `ClerkOrgRoleFixture`, the suites' hand-written oracle for
- * Clerk's wire values — never from `OrgAdminRole`, which is the set under test.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
@@ -106,8 +93,6 @@ describe("POST /custom-fields — org-admin gate", () => {
     }
   );
 
-  // Proves the stubbed role actually drives the gate — without it, a handler
-  // that answered 200 unconditionally would pass both cases above.
   it("refuses an unprivileged role with 403 and creates nothing", async () => {
     mocks.getOrganizationMembershipRole.mockResolvedValue(
       ClerkOrgRoleFixture.Member
@@ -132,7 +117,6 @@ describe("POST /custom-fields — org-admin gate", () => {
       success: false,
       code: OrgAdminGateErrorCode.RoleUnresolved,
     });
-    // Fail CLOSED: an unresolvable role never creates a field.
     expect(mocks.customFieldsService.createField).not.toHaveBeenCalled();
   });
 });

@@ -271,9 +271,6 @@ describe("refreshTier2TargetedBranchPullRequest", () => {
       repository: null,
       repositoryFullName: undefined,
     });
-    // A repository name with no "/" cannot parse into an owner/repo pair, so
-    // this also pins the invalid-full-name branch: resolution falls through
-    // to the branch's own repositoryFullName and then fails to parse it.
     const target = makeBranchRow({
       repositoryId: null,
       firstPushedAt: now,
@@ -413,8 +410,6 @@ describe("refreshTier2TargetedBranchPullRequest", () => {
       ),
     ],
     [
-      // OrgRestricted has no explicit case in accessDenialOutcome's switch, so
-      // this pins the default branch's fallback mapping.
       GitHubAccessDenialReason.OrgRestricted,
       accessDenialExpectation(BranchRefreshReason.ProviderUnavailable),
     ],
@@ -547,8 +542,6 @@ describe("refreshTier2TargetedBranchPullRequest", () => {
 
 describe("shouldRefreshTier2BranchPullRequestOnRead", () => {
   it("debounces a verified PR's on-read attempt for the short verified window, not the reconciler's long unverified one", () => {
-    // The attempt age has to sit strictly between the two debounces or neither
-    // assertion can tell them apart, so pin that premise before using it.
     expect(VERIFIED_ATTEMPT_DEBOUNCE_MS).toBeLessThan(
       BETWEEN_DEBOUNCES_ATTEMPT_AGE_MS
     );
@@ -653,7 +646,6 @@ function repoLessBranch(
   });
 }
 
-/** A PR verified well past the on-read staleness window, last attempted `attemptAgeMs` ago. */
 function staleVerifiedBranch(attemptAgeMs: number) {
   return repoLessBranch({
     lastVerifiedAt: new Date(now.getTime() - 20 * 60 * 1000),
@@ -728,6 +720,5 @@ function pullRequest(number: number): GitHubReadModelPullRequest {
   } as never;
 }
 
-/** The debounce a VERIFIED PR gets on read; the unverified one is the reconciler's. */
 const VERIFIED_ATTEMPT_DEBOUNCE_MS = BRANCH_REFRESH_RETRY_AFTER_SECONDS * 1000;
 const BETWEEN_DEBOUNCES_ATTEMPT_AGE_MS = 5 * 60 * 1000;

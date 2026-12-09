@@ -1,0 +1,1371 @@
+{
+  "detail": {
+    "id": "01a1c37e-9975-731c-aec7-983e5e421703",
+    "sessions": [
+      {
+        "sessionId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+        "slug": "SES-105888",
+        "name": "Placeholder session 1",
+        "navigableRef": "SES-105888",
+        "harness": "claude",
+        "startedAt": "2026-11-13T15:32:24.056Z",
+        "endedAt": null,
+        "isPrimary": false,
+        "inputTokens": 314,
+        "outputTokens": 91166,
+        "cacheReadTokens": 26257164,
+        "cacheWriteTokens": 645430,
+        "estimatedCostUsd": 12.239449,
+        "ownerUserName": "Dana Reyes"
+      },
+      {
+        "sessionId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+        "slug": "SES-107108",
+        "name": "Placeholder session 2",
+        "navigableRef": "SES-107108",
+        "harness": "claude",
+        "startedAt": "2026-11-17T16:44:02.442Z",
+        "endedAt": null,
+        "isPrimary": false,
+        "inputTokens": 3904,
+        "outputTokens": 1239339,
+        "cacheReadTokens": 270653501,
+        "cacheWriteTokens": 9237232,
+        "estimatedCostUsd": 112.472932,
+        "ownerUserName": "Morgan Lee"
+      },
+      {
+        "sessionId": "01a1ea0d-b9be-718e-bc57-f40358a16e53",
+        "slug": "SES-107076",
+        "name": "Placeholder session 3",
+        "navigableRef": "SES-107076",
+        "harness": "codex",
+        "startedAt": "2026-11-17T15:02:51.006Z",
+        "endedAt": null,
+        "isPrimary": false,
+        "inputTokens": 118902,
+        "outputTokens": 4504,
+        "cacheReadTokens": 1739136,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 0.618285,
+        "ownerUserName": "Sam Okafor"
+      },
+      {
+        "sessionId": "01a1e6c4-f2a6-77a4-b27b-d92028b503d4",
+        "slug": "SES-106570",
+        "name": "Placeholder session 4",
+        "navigableRef": "SES-106570",
+        "harness": "claude",
+        "startedAt": "2026-11-14T15:38:25.237Z",
+        "endedAt": "2026-11-14T15:48:29.044Z",
+        "isPrimary": false,
+        "inputTokens": 68,
+        "outputTokens": 20885,
+        "cacheReadTokens": 4773763,
+        "cacheWriteTokens": 205706,
+        "estimatedCostUsd": 1.509186,
+        "ownerUserName": "Sam Okafor"
+      },
+      {
+        "sessionId": "01a1e51b-39a9-70ee-8462-401005985502",
+        "slug": "SES-106131",
+        "name": "Placeholder session 5",
+        "navigableRef": "SES-106131",
+        "harness": "claude",
+        "startedAt": "2026-11-16T16:05:24.728Z",
+        "endedAt": "2026-11-16T16:20:30.392Z",
+        "isPrimary": false,
+        "inputTokens": 100,
+        "outputTokens": 11907,
+        "cacheReadTokens": 6296426,
+        "cacheWriteTokens": 128078,
+        "estimatedCostUsd": 1.261225,
+        "ownerUserName": "Avery Chen"
+      },
+      {
+        "sessionId": "01a1d673-4545-7131-9763-239207f0ef3f",
+        "slug": "SES-106006",
+        "name": "Placeholder session 6",
+        "navigableRef": "SES-106006",
+        "harness": "claude",
+        "startedAt": "2026-11-13T06:19:27.317Z",
+        "endedAt": "2026-11-16T14:37:09.681Z",
+        "isPrimary": false,
+        "inputTokens": 1356,
+        "outputTokens": 329929,
+        "cacheReadTokens": 108430455,
+        "cacheWriteTokens": 9223462,
+        "estimatedCostUsd": 50.217135,
+        "ownerUserName": "Riley Brooks"
+      },
+      {
+        "sessionId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+        "slug": "SES-103637",
+        "name": "Placeholder session 7",
+        "navigableRef": "SES-103637",
+        "harness": "claude",
+        "startedAt": "2026-11-11T22:27:14.500Z",
+        "endedAt": "2026-11-14T04:55:21.967Z",
+        "isPrimary": false,
+        "inputTokens": 5670,
+        "outputTokens": 1026029,
+        "cacheReadTokens": 353245265,
+        "cacheWriteTokens": 20002865,
+        "estimatedCostUsd": 195.676293,
+        "ownerUserName": "Jordan Patel"
+      },
+      {
+        "sessionId": "01a1d643-cc29-711c-bcf7-ffa4882cdf04",
+        "slug": "SES-106003",
+        "name": "Placeholder session 8",
+        "navigableRef": "SES-106003",
+        "harness": "claude",
+        "startedAt": "2026-11-13T18:54:42.992Z",
+        "endedAt": "2026-11-13T18:58:30.818Z",
+        "isPrimary": false,
+        "inputTokens": 28,
+        "outputTokens": 6997,
+        "cacheReadTokens": 2128614,
+        "cacheWriteTokens": 175955,
+        "estimatedCostUsd": 1.973415,
+        "ownerUserName": "Jordan Patel"
+      },
+      {
+        "sessionId": "01a1cce7-c24f-756a-a0dd-41cfb8f636be",
+        "slug": "SES-103636",
+        "name": "Placeholder session 9",
+        "navigableRef": "SES-103636",
+        "harness": "claude",
+        "startedAt": "2026-11-11T23:18:21.287Z",
+        "endedAt": null,
+        "isPrimary": false,
+        "inputTokens": 2880,
+        "outputTokens": 777832,
+        "cacheReadTokens": 705282234,
+        "cacheWriteTokens": 3811266,
+        "estimatedCostUsd": 93.557367,
+        "ownerUserName": "Avery Chen"
+      },
+      {
+        "sessionId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+        "slug": "SES-105717",
+        "name": "Placeholder session 10",
+        "navigableRef": "SES-105717",
+        "harness": "claude",
+        "startedAt": "2026-11-12T18:11:58.656Z",
+        "endedAt": "2026-11-13T19:21:00.297Z",
+        "isPrimary": false,
+        "inputTokens": 160,
+        "outputTokens": 106992,
+        "cacheReadTokens": 14094987,
+        "cacheWriteTokens": 553630,
+        "estimatedCostUsd": 11.649801,
+        "ownerUserName": "Morgan Lee"
+      },
+      {
+        "sessionId": "01a1d108-4a21-7011-8e53-675a3d4ef714",
+        "slug": "SES-105720",
+        "name": "Placeholder session 11",
+        "navigableRef": "SES-105720",
+        "harness": "codex",
+        "startedAt": "2026-11-12T18:32:11.104Z",
+        "endedAt": "2026-11-13T17:04:57.195Z",
+        "isPrimary": false,
+        "inputTokens": 1608447,
+        "outputTokens": 100552,
+        "cacheReadTokens": 57868032,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 14.898267,
+        "ownerUserName": "Jordan Patel"
+      },
+      {
+        "sessionId": "01a1cce5-d8ea-73bc-a2bc-0f6f249e8a8d",
+        "slug": "SES-103635",
+        "name": "Placeholder session 12",
+        "navigableRef": "SES-103635",
+        "harness": "codex",
+        "startedAt": "2026-11-11T23:15:56.801Z",
+        "endedAt": "2026-11-11T23:17:52.823Z",
+        "isPrimary": false,
+        "inputTokens": 155579,
+        "outputTokens": 3458,
+        "cacheReadTokens": 1304960,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 2.334714,
+        "ownerUserName": "Avery Chen"
+      },
+      {
+        "sessionId": "01a1ac65-8133-7219-9492-ea23b3aa56c6",
+        "slug": "SES-100774",
+        "name": "Placeholder session 13",
+        "navigableRef": "SES-100774",
+        "harness": "claude",
+        "startedAt": "2026-11-05T15:19:15.196Z",
+        "endedAt": null,
+        "isPrimary": false,
+        "inputTokens": 1872,
+        "outputTokens": 528866,
+        "cacheReadTokens": 189975672,
+        "cacheWriteTokens": 2458574,
+        "estimatedCostUsd": 68.248534,
+        "ownerUserName": "Dana Reyes"
+      },
+      {
+        "sessionId": "01a1c8b1-aad5-7546-a7d2-cd3f173178d5",
+        "slug": "SES-101425",
+        "name": "Placeholder session 14",
+        "navigableRef": "SES-101425",
+        "harness": "codex",
+        "startedAt": "2026-11-11T03:40:22.847Z",
+        "endedAt": "2026-11-12T19:08:30.030Z",
+        "isPrimary": false,
+        "inputTokens": 5405104,
+        "outputTokens": 325076,
+        "cacheReadTokens": 233751936,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 193.48757,
+        "ownerUserName": "Avery Chen"
+      },
+      {
+        "sessionId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+        "slug": "SES-101424",
+        "name": "Placeholder session 15",
+        "navigableRef": "SES-101424",
+        "harness": "codex",
+        "startedAt": "2026-11-11T02:44:42.382Z",
+        "endedAt": "2026-11-12T01:04:51.891Z",
+        "isPrimary": false,
+        "inputTokens": 10572004,
+        "outputTokens": 828615,
+        "cacheReadTokens": 617665920,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 1389.852173,
+        "ownerUserName": "Avery Chen"
+      },
+      {
+        "sessionId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+        "slug": "SES-101410",
+        "name": "Placeholder session 16",
+        "navigableRef": "SES-101410",
+        "harness": "codex",
+        "startedAt": "2026-11-10T20:51:26.299Z",
+        "endedAt": "2026-11-10T22:03:08.430Z",
+        "isPrimary": false,
+        "inputTokens": 424943,
+        "outputTokens": 14794,
+        "cacheReadTokens": 8818048,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 6.857076,
+        "ownerUserName": "Avery Chen"
+      },
+      {
+        "sessionId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+        "slug": "SES-101387",
+        "name": "Placeholder session 17",
+        "navigableRef": "SES-101387",
+        "harness": "codex",
+        "startedAt": "2026-11-10T15:36:05.305Z",
+        "endedAt": "2026-11-10T16:22:03.509Z",
+        "isPrimary": false,
+        "inputTokens": 106282,
+        "outputTokens": 2884,
+        "cacheReadTokens": 1701888,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 0.411593,
+        "ownerUserName": "Jordan Patel"
+      },
+      {
+        "sessionId": "01a17dec-23d2-7718-9169-9508360ba602",
+        "slug": "SES-98882",
+        "name": "Placeholder session 18",
+        "navigableRef": "SES-98882",
+        "harness": "codex",
+        "startedAt": "2026-10-26T22:16:54.120Z",
+        "endedAt": "2026-11-11T03:23:20.029Z",
+        "isPrimary": false,
+        "inputTokens": 7662318,
+        "outputTokens": 326850,
+        "cacheReadTokens": 136065408,
+        "cacheWriteTokens": 0,
+        "estimatedCostUsd": 182.607493,
+        "ownerUserName": "Avery Chen"
+      },
+      {
+        "sessionId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+        "slug": "SES-101338",
+        "name": "Placeholder session 19",
+        "navigableRef": "SES-101338",
+        "harness": "claude",
+        "startedAt": "2026-11-09T21:19:17.791Z",
+        "endedAt": "2026-11-10T04:51:31.293Z",
+        "isPrimary": false,
+        "inputTokens": 240,
+        "outputTokens": 203390,
+        "cacheReadTokens": 26259560,
+        "cacheWriteTokens": 663675,
+        "estimatedCostUsd": 7.315036,
+        "ownerUserName": "Avery Chen"
+      }
+    ],
+    "mergedTrace": [],
+    "estimatedCostUsd": 1397.578802,
+    "attributedCostUsd": 1397.578802
+  },
+  "trace": {
+    "items": [
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+        "t": "2026-11-13T15:32:24.056Z",
+        "actor": {
+          "name": "Placeholder session 1",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+        "t": "2026-11-13T15:32:24.057Z",
+        "tMs": 1794583944057,
+        "cumCostUsd": 0,
+        "actorName": "Dana Reyes",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in th"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+        "t": "2026-11-13T15:32:45.889Z",
+        "tMs": 1794583965889,
+        "cumCostUsd": 0.5569,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+        "t": "2026-11-13T15:33:51.434Z",
+        "tMs": 1794584031434,
+        "cumCostUsd": 1.0504099999999998,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the s…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+        "t": "2026-11-16T14:06:20.076Z",
+        "tMs": 1794837980076,
+        "cumCostUsd": 1.0504099999999998,
+        "actorName": "Dana Reyes",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in th"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+        "t": "2026-11-16T14:06:53.488Z",
+        "tMs": 1794838013488,
+        "cumCostUsd": 2.046407,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the ses…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+        "t": "2026-11-17T16:44:02.442Z",
+        "actor": {
+          "name": "Placeholder session 2",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+        "t": "2026-11-17T16:44:16.784Z",
+        "tMs": 1794933856784,
+        "cumCostUsd": 0,
+        "actorName": "Morgan Lee",
+        "text": "This is placeholder text standing"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+        "t": "2026-11-17T16:44:53.598Z",
+        "tMs": 1794933893598,
+        "cumCostUsd": 0.79256,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the ori"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+        "t": "2026-11-17T16:45:16.447Z",
+        "tMs": 1794933916447,
+        "cumCostUsd": 1.0552460000000001,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the s"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+        "t": "2026-11-17T16:45:52.849Z",
+        "tMs": 1794933952849,
+        "cumCostUsd": 1.1166250000000002,
+        "actorName": "Morgan Lee",
+        "text": "Thi"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+        "t": "2026-11-17T17:20:00.771Z",
+        "tMs": 1794936000771,
+        "cumCostUsd": 11.633934999999997,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a rea"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1ea0d-b9be-718e-bc57-f40358a16e53",
+        "t": "2026-11-17T15:02:51.006Z",
+        "actor": {
+          "name": "Placeholder session 3",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ea0d-b9be-718e-bc57-f40358a16e53",
+        "t": "2026-11-17T15:02:56.664Z",
+        "tMs": 1794927776664,
+        "cumCostUsd": 0,
+        "actorName": "gpt-5.6-terra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ea0d-b9be-718e-bc57-f40358a16e53",
+        "t": "2026-11-17T15:04:11.197Z",
+        "tMs": 1794927851197,
+        "cumCostUsd": 0.312569,
+        "actorName": "gpt-5.6-terra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1e6c4-f2a6-77a4-b27b-d92028b503d4",
+        "t": "2026-11-14T15:38:25.237Z",
+        "actor": {
+          "name": "Placeholder session 4",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1e6c4-f2a6-77a4-b27b-d92028b503d4",
+        "t": "2026-11-14T15:38:53.293Z",
+        "tMs": 1794670733293,
+        "cumCostUsd": 0.595548,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder tex"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1e6c4-f2a6-77a4-b27b-d92028b503d4",
+        "t": "2026-11-14T15:45:53.552Z",
+        "tMs": 1794671153552,
+        "cumCostUsd": 0.9837809999999999,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the s…"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1e6c4-f2a6-77a4-b27b-d92028b503d4",
+        "t": "2026-11-14T15:48:28.473Z",
+        "tMs": 1794671308473,
+        "cumCostUsd": 1.509187,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the s…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1e51b-39a9-70ee-8462-401005985502",
+        "t": "2026-11-16T16:05:24.728Z",
+        "actor": {
+          "name": "Placeholder session 5",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1e51b-39a9-70ee-8462-401005985502",
+        "t": "2026-11-16T16:10:27.824Z",
+        "tMs": 1794845427824,
+        "cumCostUsd": 0.411381,
+        "actorName": "Avery Chen",
+        "text": "This is placeholder text standing in for a real message in the session trace. It k"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1e51b-39a9-70ee-8462-401005985502",
+        "t": "2026-11-16T16:10:59.260Z",
+        "tMs": 1794845459260,
+        "cumCostUsd": 0.5639980000000001,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1e51b-39a9-70ee-8462-401005985502",
+        "t": "2026-11-16T16:12:44.202Z",
+        "tMs": 1794845564202,
+        "cumCostUsd": 0.5639980000000001,
+        "actorName": "Avery Chen",
+        "text": "This is place"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1e51b-39a9-70ee-8462-401005985502",
+        "t": "2026-11-16T16:12:59.825Z",
+        "tMs": 1794845579825,
+        "cumCostUsd": 0.6601600000000001,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the s"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1e51b-39a9-70ee-8462-401005985502",
+        "t": "2026-11-16T16:16:41.913Z",
+        "tMs": 1794845801913,
+        "cumCostUsd": 1.171088,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in th…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1d673-4545-7131-9763-239207f0ef3f",
+        "t": "2026-11-13T06:19:27.317Z",
+        "actor": {
+          "name": "Placeholder session 6",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d673-4545-7131-9763-239207f0ef3f",
+        "t": "2026-11-13T06:22:14.549Z",
+        "tMs": 1794550934549,
+        "cumCostUsd": 0.7500649999999999,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the sess…"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d673-4545-7131-9763-239207f0ef3f",
+        "t": "2026-11-13T06:37:10.913Z",
+        "tMs": 1794551830913,
+        "cumCostUsd": 0.9451669999999999,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the ses…"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d673-4545-7131-9763-239207f0ef3f",
+        "t": "2026-11-13T15:42:15.511Z",
+        "tMs": 1794584535511,
+        "cumCostUsd": 6.31137,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the sess…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+        "t": "2026-11-11T22:27:14.500Z",
+        "actor": {
+          "name": "Placeholder session 7",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+        "t": "2026-11-11T22:27:20.146Z",
+        "tMs": 1794436040146,
+        "cumCostUsd": 0,
+        "actorName": "Jordan Patel",
+        "text": "This is placeh"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+        "t": "2026-11-11T22:28:26.917Z",
+        "tMs": 1794436106917,
+        "cumCostUsd": 0.7933429999999999,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a r"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+        "t": "2026-11-11T22:29:47.886Z",
+        "tMs": 1794436187886,
+        "cumCostUsd": 1.366123,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real messag…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+        "t": "2026-11-11T22:45:28.058Z",
+        "tMs": 1794437128058,
+        "cumCostUsd": 4.224576000000002,
+        "actorName": "Jordan Patel",
+        "text": "This is placeholder text"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+        "t": "2026-11-12T01:55:08.283Z",
+        "tMs": 1794448508283,
+        "cumCostUsd": 6.0500960000000035,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder te"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1d643-cc29-711c-bcf7-ffa4882cdf04",
+        "t": "2026-11-13T18:54:42.992Z",
+        "actor": {
+          "name": "Placeholder session 8",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1d643-cc29-711c-bcf7-ffa4882cdf04",
+        "t": "2026-11-13T18:54:44.522Z",
+        "tMs": 1794596084522,
+        "cumCostUsd": 0,
+        "actorName": "Jordan Patel",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d643-cc29-711c-bcf7-ffa4882cdf04",
+        "t": "2026-11-13T18:56:29.120Z",
+        "tMs": 1794596189120,
+        "cumCostUsd": 1.5295130000000001,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standi"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d643-cc29-711c-bcf7-ffa4882cdf04",
+        "t": "2026-11-13T18:57:55.227Z",
+        "tMs": 1794596275227,
+        "cumCostUsd": 1.869688,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace."
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d643-cc29-711c-bcf7-ffa4882cdf04",
+        "t": "2026-11-13T18:58:30.818Z",
+        "tMs": 1794596310818,
+        "cumCostUsd": 1.9734159999999998,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1cce7-c24f-756a-a0dd-41cfb8f636be",
+        "t": "2026-11-11T23:18:21.287Z",
+        "actor": {
+          "name": "Placeholder session 9",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cce7-c24f-756a-a0dd-41cfb8f636be",
+        "t": "2026-11-11T23:19:11.858Z",
+        "tMs": 1794439151858,
+        "cumCostUsd": 0.6976470000000001,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a re"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cce7-c24f-756a-a0dd-41cfb8f636be",
+        "t": "2026-11-11T23:30:43.982Z",
+        "tMs": 1794439843982,
+        "cumCostUsd": 1.5549549999999999,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholde"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cce7-c24f-756a-a0dd-41cfb8f636be",
+        "t": "2026-11-11T23:31:19.443Z",
+        "tMs": 1794439879443,
+        "cumCostUsd": 1.5903729999999998,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+        "t": "2026-11-12T18:11:58.656Z",
+        "actor": {
+          "name": "Placeholder session 10",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+        "t": "2026-11-12T18:12:56.276Z",
+        "tMs": 1794507176276,
+        "cumCostUsd": 0,
+        "actorName": "Morgan Lee",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in f"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+        "t": "2026-11-12T18:14:41.451Z",
+        "tMs": 1794507281451,
+        "cumCostUsd": 1.3351469999999999,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+        "t": "2026-11-12T18:15:35.603Z",
+        "tMs": 1794507335603,
+        "cumCostUsd": 1.487209,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+        "t": "2026-11-12T18:16:56.503Z",
+        "tMs": 1794507416503,
+        "cumCostUsd": 1.487209,
+        "actorName": "Morgan Lee",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in th…"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+        "t": "2026-11-12T19:02:12.009Z",
+        "tMs": 1794510132009,
+        "cumCostUsd": 10.245125000000003,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1d108-4a21-7011-8e53-675a3d4ef714",
+        "t": "2026-11-12T18:32:11.065Z",
+        "tMs": 1794508331065,
+        "cumCostUsd": 0,
+        "actorName": "Jordan Patel",
+        "text": "This is placeholder text standing in for a real message in the session trace. It"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1d108-4a21-7011-8e53-675a3d4ef714",
+        "t": "2026-11-12T18:32:11.104Z",
+        "actor": {
+          "name": "Placeholder session 11",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d108-4a21-7011-8e53-675a3d4ef714",
+        "t": "2026-11-12T18:32:13.796Z",
+        "tMs": 1794508333796,
+        "cumCostUsd": 0,
+        "actorName": "gpt-6.1-sol",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so t"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d108-4a21-7011-8e53-675a3d4ef714",
+        "t": "2026-11-12T18:32:40.135Z",
+        "tMs": 1794508360135,
+        "cumCostUsd": 0.126474,
+        "actorName": "gpt-6.1-sol",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is place"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1d108-4a21-7011-8e53-675a3d4ef714",
+        "t": "2026-11-12T20:53:18.790Z",
+        "tMs": 1794516798790,
+        "cumCostUsd": 2.9633369999999997,
+        "actorName": "gpt-6.1-sol",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the ses…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1cce5-d8ea-73bc-a2bc-0f6f249e8a8d",
+        "t": "2026-11-11T23:15:56.801Z",
+        "actor": {
+          "name": "Placeholder session 12",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cce5-d8ea-73bc-a2bc-0f6f249e8a8d",
+        "t": "2026-11-11T23:16:00.569Z",
+        "tMs": 1794438960569,
+        "cumCostUsd": 0,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cce5-d8ea-73bc-a2bc-0f6f249e8a8d",
+        "t": "2026-11-11T23:16:39.065Z",
+        "tMs": 1794438999065,
+        "cumCostUsd": 0.814281,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the ses…"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1cce5-d8ea-73bc-a2bc-0f6f249e8a8d",
+        "t": "2026-11-11T23:17:49.941Z",
+        "tMs": 1794439069941,
+        "cumCostUsd": 2.2079,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did."
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1ac65-8133-7219-9492-ea23b3aa56c6",
+        "t": "2026-11-05T15:19:15.196Z",
+        "actor": {
+          "name": "Placeholder session 13",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ac65-8133-7219-9492-ea23b3aa56c6",
+        "t": "2026-11-05T15:48:42.117Z",
+        "tMs": 1793893722117,
+        "cumCostUsd": 0.6017819999999999,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ac65-8133-7219-9492-ea23b3aa56c6",
+        "t": "2026-11-05T15:49:39.852Z",
+        "tMs": 1793893779852,
+        "cumCostUsd": 0.850467,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message i"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1ac65-8133-7219-9492-ea23b3aa56c6",
+        "t": "2026-11-06T17:05:18.141Z",
+        "tMs": 1793984718141,
+        "cumCostUsd": 0.895184,
+        "actorName": "Dana Reyes",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standi…"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1ac65-8133-7219-9492-ea23b3aa56c6",
+        "t": "2026-11-06T17:08:22.466Z",
+        "tMs": 1793984902466,
+        "cumCostUsd": 3.631867,
+        "actorName": "claude-opus-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the b"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1c8b1-aad5-7546-a7d2-cd3f173178d5",
+        "t": "2026-11-11T03:40:22.847Z",
+        "actor": {
+          "name": "Placeholder session 14",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c8b1-aad5-7546-a7d2-cd3f173178d5",
+        "t": "2026-11-11T03:40:25.437Z",
+        "tMs": 1794368425437,
+        "cumCostUsd": 0,
+        "actorName": "gpt-5.6-terra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c8b1-aad5-7546-a7d2-cd3f173178d5",
+        "t": "2026-11-11T03:41:09.410Z",
+        "tMs": 1794368469410,
+        "cumCostUsd": 0.9270039999999999,
+        "actorName": "gpt-5.6-terra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c8b1-aad5-7546-a7d2-cd3f173178d5",
+        "t": "2026-11-11T03:57:21.515Z",
+        "tMs": 1794369441515,
+        "cumCostUsd": 18.600957,
+        "actorName": "gpt-5.6-terra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+        "t": "2026-11-11T02:44:42.382Z",
+        "actor": {
+          "name": "Placeholder session 15",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+        "t": "2026-11-11T02:44:46.790Z",
+        "tMs": 1794365086790,
+        "cumCostUsd": 0,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way t"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+        "t": "2026-11-11T02:45:09.461Z",
+        "tMs": 1794365109461,
+        "cumCostUsd": 0.669989,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the ses…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+        "t": "2026-11-11T02:53:37.247Z",
+        "tMs": 1794365617247,
+        "cumCostUsd": 39.738994000000005,
+        "actorName": "Avery Chen",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+        "t": "2026-11-11T02:57:27.960Z",
+        "tMs": 1794365847960,
+        "cumCostUsd": 60.796088000000026,
+        "actorName": "Avery Chen",
+        "text": "This is placeholder text sta"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+        "t": "2026-11-11T02:58:28.053Z",
+        "tMs": 1794365908053,
+        "cumCostUsd": 64.91027100000002,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+        "t": "2026-11-10T20:51:26.299Z",
+        "actor": {
+          "name": "Placeholder session 16",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+        "t": "2026-11-10T20:51:28.889Z",
+        "tMs": 1794343888889,
+        "cumCostUsd": 0,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+        "t": "2026-11-10T20:54:13.916Z",
+        "tMs": 1794344053916,
+        "cumCostUsd": 0.478578,
+        "actorName": "Avery Chen",
+        "text": "This is placeholder text standing in fo"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+        "t": "2026-11-10T20:54:16.274Z",
+        "tMs": 1794344056274,
+        "cumCostUsd": 0.478578,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length o"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+        "t": "2026-11-10T20:55:05.751Z",
+        "tMs": 1794344105751,
+        "cumCostUsd": 0.979723,
+        "actorName": "Avery Chen",
+        "text": "Thi"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+        "t": "2026-11-10T22:03:08.430Z",
+        "tMs": 1794348188430,
+        "cumCostUsd": 6.857077999999999,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the ses…"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+        "t": "2026-11-10T15:36:05.305Z",
+        "actor": {
+          "name": "Placeholder session 17",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+        "t": "2026-11-10T15:36:05.892Z",
+        "tMs": 1794324965892,
+        "cumCostUsd": 0,
+        "actorName": "Jordan Patel",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+        "t": "2026-11-10T15:36:08.981Z",
+        "tMs": 1794324968981,
+        "cumCostUsd": 0,
+        "actorName": "gpt-6.1-sol",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length o"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+        "t": "2026-11-10T15:36:24.095Z",
+        "tMs": 1794324984095,
+        "cumCostUsd": 0.086068,
+        "actorName": "gpt-6.1-sol",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+        "t": "2026-11-10T16:12:46.745Z",
+        "tMs": 1794327166745,
+        "cumCostUsd": 0.171498,
+        "actorName": "Jordan Patel",
+        "text": "This is placeholder text standing in for a real mess"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+        "t": "2026-11-10T16:22:03.409Z",
+        "tMs": 1794327723409,
+        "cumCostUsd": 0.41159400000000007,
+        "actorName": "gpt-6.1-sol",
+        "text": "This is placeholder te"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a17dec-23d2-7718-9169-9508360ba602",
+        "t": "2026-10-26T22:16:54.120Z",
+        "actor": {
+          "name": "Placeholder session 18",
+          "harness": "codex"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a17dec-23d2-7718-9169-9508360ba602",
+        "t": "2026-10-26T22:16:58.912Z",
+        "tMs": 1793053018912,
+        "cumCostUsd": 0,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a17dec-23d2-7718-9169-9508360ba602",
+        "t": "2026-10-26T22:17:17.058Z",
+        "tMs": 1793053037058,
+        "cumCostUsd": 0.465314,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a17dec-23d2-7718-9169-9508360ba602",
+        "t": "2026-10-27T14:36:46.643Z",
+        "tMs": 1793111806643,
+        "cumCostUsd": 8.896927000000002,
+        "actorName": "Avery Chen",
+        "text": "This is placeholder text standing in f"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a17dec-23d2-7718-9169-9508360ba602",
+        "t": "2026-10-28T14:45:12.135Z",
+        "tMs": 1793198712135,
+        "cumCostUsd": 20.273349,
+        "actorName": "gpt-6-astra",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the lengt"
+      },
+      {
+        "type": "sessionstart",
+        "sessionId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+        "t": "2026-11-09T21:19:17.791Z",
+        "actor": {
+          "name": "Placeholder session 19",
+          "harness": "claude"
+        }
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+        "t": "2026-11-09T21:19:45.998Z",
+        "tMs": 1794259185998,
+        "cumCostUsd": 0.606998,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+        "t": "2026-11-09T21:20:17.032Z",
+        "tMs": 1794259217032,
+        "cumCostUsd": 0.606998,
+        "actorName": "Avery Chen",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the lengt"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+        "t": "2026-11-09T21:20:49.212Z",
+        "tMs": 1794259249212,
+        "cumCostUsd": 0.7427950000000001,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the…"
+      },
+      {
+        "type": "prompt",
+        "sessionId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+        "t": "2026-11-09T22:38:49.202Z",
+        "tMs": 1794263929202,
+        "cumCostUsd": 0.7427950000000001,
+        "actorName": "Avery Chen",
+        "text": "This is placeholder text standing in for a r"
+      },
+      {
+        "type": "say",
+        "sessionId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+        "t": "2026-11-10T04:03:21.892Z",
+        "tMs": 1794283401892,
+        "cumCostUsd": 3.551968,
+        "actorName": "claude-sonnet-5-5",
+        "text": "This is placeholder text standing in for a real message in the session trace. It keeps the length of the original so the bubbles wrap the way they did. This is placeholder text standing in for a real message in the sess…"
+      }
+    ],
+    "sessions": [
+      {
+        "identity": {
+          "artifactId": "01a1d589-e127-7430-aa15-e1befdafde0a",
+          "name": "Placeholder session 1",
+          "slug": "SES-105888",
+          "navigableRef": "SES-105888"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1ea66-10e7-7018-a45d-f7112b386b15",
+          "name": "Placeholder session 2",
+          "slug": "SES-107108",
+          "navigableRef": "SES-107108"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1ea0d-b9be-718e-bc57-f40358a16e53",
+          "name": "Placeholder session 3",
+          "slug": "SES-107076",
+          "navigableRef": "SES-107076"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1e6c4-f2a6-77a4-b27b-d92028b503d4",
+          "name": "Placeholder session 4",
+          "slug": "SES-106570",
+          "navigableRef": "SES-106570"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1e51b-39a9-70ee-8462-401005985502",
+          "name": "Placeholder session 5",
+          "slug": "SES-106131",
+          "navigableRef": "SES-106131"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1d673-4545-7131-9763-239207f0ef3f",
+          "name": "Placeholder session 6",
+          "slug": "SES-106006",
+          "navigableRef": "SES-106006"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1cd76-6164-77e9-a7cc-fba5b71f04d2",
+          "name": "Placeholder session 7",
+          "slug": "SES-103637",
+          "navigableRef": "SES-103637"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1d643-cc29-711c-bcf7-ffa4882cdf04",
+          "name": "Placeholder session 8",
+          "slug": "SES-106003",
+          "navigableRef": "SES-106003"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1cce7-c24f-756a-a0dd-41cfb8f636be",
+          "name": "Placeholder session 9",
+          "slug": "SES-103636",
+          "navigableRef": "SES-103636"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1d0f8-aab8-72a3-8f95-b4d6fb3570af",
+          "name": "Placeholder session 10",
+          "slug": "SES-105717",
+          "navigableRef": "SES-105717"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1d108-4a21-7011-8e53-675a3d4ef714",
+          "name": "Placeholder session 11",
+          "slug": "SES-105720",
+          "navigableRef": "SES-105720"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1cce5-d8ea-73bc-a2bc-0f6f249e8a8d",
+          "name": "Placeholder session 12",
+          "slug": "SES-103635",
+          "navigableRef": "SES-103635"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1ac65-8133-7219-9492-ea23b3aa56c6",
+          "name": "Placeholder session 13",
+          "slug": "SES-100774",
+          "navigableRef": "SES-100774"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1c8b1-aad5-7546-a7d2-cd3f173178d5",
+          "name": "Placeholder session 14",
+          "slug": "SES-101425",
+          "navigableRef": "SES-101425"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1c87e-9737-757d-894e-c00f6b3c5308",
+          "name": "Placeholder session 15",
+          "slug": "SES-101424",
+          "navigableRef": "SES-101424"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1c73a-e501-71e5-a318-63dba95cc5be",
+          "name": "Placeholder session 16",
+          "slug": "SES-101410",
+          "navigableRef": "SES-101410"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1c61a-2ba7-70ff-9c0e-88f1f59c0653",
+          "name": "Placeholder session 17",
+          "slug": "SES-101387",
+          "navigableRef": "SES-101387"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a17dec-23d2-7718-9169-9508360ba602",
+          "name": "Placeholder session 18",
+          "slug": "SES-98882",
+          "navigableRef": "SES-98882"
+        },
+        "state": "loaded"
+      },
+      {
+        "identity": {
+          "artifactId": "01a1c22e-095c-7086-a056-81ac540ae09a",
+          "name": "Placeholder session 19",
+          "slug": "SES-101338",
+          "navigableRef": "SES-101338"
+        },
+        "state": "loaded"
+      }
+    ],
+    "qualifyingSessionCount": 19,
+    "completeness": {
+      "state": "complete"
+    },
+    "aggregateCompleteness": {
+      "state": "complete"
+    }
+  }
+}

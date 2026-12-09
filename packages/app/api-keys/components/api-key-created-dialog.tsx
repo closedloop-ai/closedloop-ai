@@ -23,30 +23,6 @@ import { copyToClipboard } from "../../shared/lib/clipboard-utils";
 
 const COPIED_RESET_MS = 2000;
 
-/**
- * The ONE boundary at which a new key's secret is shown (ISS-8369 AC1).
- *
- * Shared by the Settings v2 API Keys panel and the legacy Settings panel, which
- * is why it lives here rather than beside either. Of everything in the product
- * this is the worst thing to have two of: the day the copies drift is the day
- * one of them stops warning somebody that the key is shown once (visual-QA
- * finding, ISS-8369).
- *
- * The secret is a prop and nothing else: it is never written to a log, an
- * analytics property, a telemetry attribute, a thrown `Error` message, or a
- * `data-` attribute, and there is no read path that can bring it back — the
- * server hashes it on creation and the list projection carries only the prefix.
- * Its only exits are the clipboard, at the user's request, and the `value` of
- * the read-only field below.
- *
- * The copy failure path is deliberately a fixed string. Interpolating anything
- * from the failed clipboard call is how a secret reaches a toast, and from there
- * a screenshot or a session replay.
- *
- * Closing is gated on the acknowledgement rather than the copy: a user who wrote
- * the key down by hand should not be trapped, and one who dismissed the dialog
- * by reflex should not lose the key silently.
- */
 export function ApiKeyCreatedDialog({
   plaintext,
   onDismiss,
@@ -55,9 +31,6 @@ export function ApiKeyCreatedDialog({
   const [acknowledged, setAcknowledged] = useState(false);
   const copiedResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Both callers mount this conditionally, so the dialog can leave the tree
-  // while a reset is pending — and a second copy must not be un-confirmed by
-  // the FIRST copy's timer still coming due (AGENTS.md -> Runtime Cleanup).
   useEffect(
     () => () => {
       if (copiedResetTimer.current !== null) {
@@ -94,9 +67,6 @@ export function ApiKeyCreatedDialog({
       }}
       open
     >
-      {/* The dismissal is gated on the acknowledgement, so the close control
-          must not exist until it would actually work — a drawn, focusable X
-          that silently no-ops is a control lying about what it does. */}
       <DialogContent showCloseButton={acknowledged}>
         <DialogHeader>
           <DialogTitle>API key created</DialogTitle>

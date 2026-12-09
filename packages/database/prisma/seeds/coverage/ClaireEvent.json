@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Claire publish and lookup ledger; read only by the Session Mesh insights API, which no screen renders a Claire block from yet."
+}

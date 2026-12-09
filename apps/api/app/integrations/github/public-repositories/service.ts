@@ -43,7 +43,6 @@ type GitHubRepoApiResponse = {
   default_branch?: unknown;
 };
 
-// Regex patterns for GitHub URL parsing
 const PROTOCOL_PATTERN = /^https?:\/\//i;
 const WWW_PREFIX_PATTERN = /^www\./i;
 const GIT_SUFFIX_PATTERN = /\.git$/i;
@@ -58,13 +57,6 @@ const GITHUB_API_HEADERS = {
 const GITHUB_BRANCHES_PAGE_HEADERS = {
   Accept: "text/html,application/xhtml+xml",
 } as const;
-/**
- * Hard ceiling on the branch pages scraped per request. A page whose branch
- * names were all seen already does not grow the collected list, so `has_more`
- * alone can keep the loop going without ever reaching `limit`. The route caps
- * `limit` at 100 and a page carries 20 branches, so 10 pages leaves headroom
- * over the widest legitimate request.
- */
 export const PUBLIC_BRANCHES_MAX_PAGES = 10;
 
 const publicGitHubBranchSchema = z.object({
@@ -126,8 +118,6 @@ async function getPublicRepositoryBranches(
   const branches: GetBranchesResponse["branches"] = [];
   const seenBranchNames = new Set<string>();
   let page = 1;
-  // `null` until a page has actually been read, so a request that never scrapes
-  // cannot report a more-pages signal this function never observed.
   let upstreamHasMore: boolean | null = null;
   let defaultBranchName: string | null = null;
 
@@ -156,8 +146,6 @@ async function getPublicRepositoryBranches(
   }
 
   const hasMore = upstreamHasMore === true;
-  // The scrape gave up on its own ceiling while GitHub still had pages, so the
-  // caller's `limit` was never satisfied and this list is not the whole set.
   const truncated = hasMore && branches.length < limit;
 
   if (truncated) {
@@ -193,8 +181,6 @@ async function getPublicRepositoryBranches(
     });
   }
 
-  // Absent rather than `false` when nothing was truncated: a client on an older
-  // bundle reads the omission as today's unmarked success.
   return {
     branches: branches.slice(0, limit),
     ...(hasMore ? { hasMore } : {}),
@@ -202,62 +188,26 @@ async function getPublicRepositoryBranches(
   };
 }
 
-/**
- * Parse a GitHub repository URL or owner/repo string into owner and name.
- *
- * Accepts:
- * - `https://github.com/owner/repo`
- * - `github.com/owner/repo`
- * - `www.github.com/owner/repo`
- * - `owner/repo`
- *
- * Returns `null` if the input cannot be resolved to an owner/name pair.
- */
 export function parseGitHubRepoUrl(
   url: string
 ): { owner: string; name: string } | null {
-  // Strip protocol (https://, http://)
   let normalized = url.trim().replace(PROTOCOL_PATTERN, "");
 
-  // Strip www. prefix
   normalized = normalized.replace(WWW_PREFIX_PATTERN, "");
 
-  // Strip trailing slashes and .git suffix
   normalized = normalized
     .replace(GIT_SUFFIX_PATTERN, "")
     .replace(TRAILING_SLASH_PATTERN, "");
 
-  // If starts with github.com/, strip host prefix
   if (normalized.toLowerCase().startsWith("github.com/")) {
     normalized = normalized.slice("github.com/".length);
   }
 
-  // Now we expect exactly owner/repo
   const identity = parseRepositoryFullName(normalized);
   return identity ? { owner: identity.owner, name: identity.repo } : null;
 }
 
 export const publicRepositoryService = {
-  /**
-   * Add a public GitHub repository to the organization.
-   *
-   * Validates the URL, confirms the repo is public and accessible on GitHub,
-   * then creates a PublicRepository record. The reachability read runs through
-   * the requesting user's resolver credential when one exists (PLN-1525 step 4
-   * — Vercel's shared egress IP pools the 60 req/hr unauthenticated budget
-   * with every other tenant); users without a usable connection keep the
-   * unauthenticated path. Either way a repo reported `private` is rejected —
-   * an authenticated read can see private repos, and recording one as public
-   * would lie.
-   *
-   * Returns:
-   * - `Result.err(Status.BadRequest)` if the URL is not parseable
-   * - `Result.err(AddPublicRepositoryErrorCode.RepositoryNotPublic)` if the
-   *   repo resolves but is private — a valid URL, so the route must not report
-   *   it as an invalid one
-   * - `Result.err(Status.NotFound)` if GitHub returns 404
-   * - `Result.ok(repo)` on success
-   */
   async addPublicRepository(
     organizationId: string,
     userId: string,
@@ -359,9 +309,6 @@ export const publicRepositoryService = {
     }
   },
 
-  /**
-   * Remove a public repository record by id scoped to the organization.
-   */
   async removePublicRepository(
     organizationId: string,
     id: string,
@@ -382,9 +329,6 @@ export const publicRepositoryService = {
     });
   },
 
-  /**
-   * List all public repositories for the organization.
-   */
   getPublicRepositories(organizationId: string): Promise<PublicRepository[]> {
     return withDb((db) =>
       db.publicRepository.findMany({
@@ -394,9 +338,6 @@ export const publicRepositoryService = {
     );
   },
 
-  /**
-   * Fetch active branches for a public GitHub repository without GitHub App auth.
-   */
   async getBranches(
     repositoryId: string,
     organizationId: string,
@@ -408,8 +349,6 @@ export const publicRepositoryService = {
           id: repositoryId,
           organizationId,
         },
-        // Only the coordinates the GitHub call and its failure log need — the
-        // twelve `defaultBranch*` authority-snapshot columns are unread here.
         select: { owner: true, name: true, fullName: true },
       })
     );
@@ -459,13 +398,6 @@ type PublicRepoLookup =
       >;
     };
 
-/**
- * Read the repository through the requesting user's resolver credential when
- * one resolves; any resolver denial falls back to the unauthenticated read so
- * unconnected users keep today's behavior. GitHub cloaks no-access private
- * repos as 404 on both paths, so "not found" and "not public but invisible"
- * intentionally collapse into NotFound.
- */
 async function lookupGitHubRepository(
   organizationId: string,
   userId: string,
@@ -479,9 +411,6 @@ async function lookupGitHubRepository(
     intent: GitHubAccessIntent.ReadAsUser,
   });
   if (!resolved.ok) {
-    // PLN-1742 M6: name the denial before falling back — this branch now
-    // absorbs Clerk-lane denials too, and a silent collapse would make a
-    // credential regression look like ordinary unconnected-user traffic.
     log.info("[public-repositories] Resolver denied; reading unauthenticated", {
       owner,
       name,
@@ -553,14 +482,8 @@ async function lookupGitHubRepositoryUnauthenticated(
       });
       return { status: PublicRepoLookupStatus.Error };
     }
-    // `fetch` resolves once the headers land, so consuming the body is its own
-    // failure domain: a stalled stream or unparseable JSON has to reach the same
-    // Error result as a failed round trip rather than reject out of the lookup.
     repo = (await response.json()) as GitHubRepoApiResponse;
   } catch (error) {
-    // A timed-out or otherwise failed read must stay inside the lookup's result
-    // contract, as the authenticated branch above already does —
-    // `addPublicRepository` reports errors as values, not throws.
     log.error("[public-repositories] Unauthenticated repo lookup failed", {
       owner,
       name,
@@ -578,10 +501,6 @@ async function lookupGitHubRepositoryUnauthenticated(
   };
 }
 
-/**
- * Failure codes `addPublicRepository` reports alongside `StatusCode`, for
- * outcomes whose HTTP status alone cannot tell the route what to say.
- */
 export const AddPublicRepositoryErrorCode = {
   RepositoryNotPublic: "repository_not_public",
 } as const;

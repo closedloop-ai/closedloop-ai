@@ -1,8 +1,15 @@
+import {
+  ARTIFACT_STATUS_DETAIL,
+  DISPLAYED_ARTIFACT_STATUS,
+} from "@repo/api/src/types/artifact-status";
+import {
+  ARTIFACT_STATUS_DETAIL_LABELS,
+  ARTIFACT_STATUS_DISPLAY_LABELS,
+} from "@repo/api/src/types/artifact-status-display";
 import { DocumentType } from "@repo/api/src/types/document";
 import {
   ActivityArtifactKind,
   ActivityCard,
-  ActivityCardLayout,
 } from "@repo/app/documents/components/feed-sidebar/sources/activity-card";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
@@ -21,31 +28,6 @@ import {
   ActivityTimelineRowKind,
 } from "./activity-timeline";
 
-/**
- * One activity row on the Activity tab (ISS-12117): the actor's avatar on the
- * timeline's line, then **Actor** [badge] phrase · context · time. This is the
- * production `ActivityCard` in its `timeline` look; switch `layout` to `rail`
- * to see the same row as the Document comments rail draws it (one adapter,
- * two looks).
- *
- * One story per item the ISS-10994 activity capture inventory lists (C01–C31,
- * and the Document feed's four projections P1–P4), then the actor variants and
- * the edge cases. Each story's description says where that item can be read
- * today; that availability is documentation only and never appears in the UI.
- *
- * Controls table:
- * | Prop | Control | Why |
- * |---|---|---|
- * | layout | select | the tab's timeline look or the comments rail's card |
- * | artifactKind | select | whose feed; a Session words statuses and moves its own way |
- * | documentType | select | the "created this …" noun and the status vocabulary |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | item | fixture rows copied from the inventory; each story picks its own |
- * | links | host-supplied links (version, run, report, related artifact), fixed fixtures |
- * | now | pinned to the fixtures' clock so relative times are deterministic |
- */
 const meta = {
   title: "Composites/Shared/Activity/Activity Card",
   component: ActivityCard,
@@ -62,7 +44,6 @@ const meta = {
     ),
   ],
   argTypes: {
-    layout: { control: "select", options: Object.values(ActivityCardLayout) },
     artifactKind: {
       control: "select",
       options: Object.values(ActivityArtifactKind),
@@ -74,7 +55,6 @@ const meta = {
   },
   args: {
     item: activityItem(ACTIVITY_CATALOG.C02.row),
-    layout: ActivityCardLayout.Timeline,
     artifactKind: ActivityArtifactKind.Document,
     documentType: DocumentType.Feature,
     links: ACTIVITY_FIXTURE_LINKS,
@@ -92,7 +72,6 @@ function activityItem(row: ActivityTimelineRow) {
   return row.item;
 }
 
-/** The args and docs for one catalog row. */
 function catalogStory(id: ActivityCatalogId): Omit<Story, "name"> {
   const entry = ACTIVITY_CATALOG[id];
   return {
@@ -126,9 +105,16 @@ export const C02SingleStatusEdit: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByText("Emily Carter")).toBeVisible();
-    await expect(canvas.getByText("Draft")).toBeVisible();
-    await expect(canvas.getByText("In Review")).toBeVisible();
-    // The exact time ("Oct 7, 13:00" in the fixture's zone).
+    await expect(
+      canvas.getByText(
+        ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.DocumentDrafting]
+      )
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(
+        ARTIFACT_STATUS_DISPLAY_LABELS[DISPLAYED_ARTIFACT_STATUS.InReview]
+      )
+    ).toBeVisible();
     await expect(canvasElement.querySelector("time")).toBeVisible();
   },
 };
@@ -256,12 +242,7 @@ export const P2Derivation: Story = {
   name: "P2 Derivation",
   ...catalogStory("P2"),
 };
-export const P4Evaluation: Story = {
-  name: "P4 Evaluation",
-  ...catalogStory("P4"),
-};
 
-/** C02 by a person: avatar and name, no badge. */
 export const C02Human: Story = {
   name: "C02 Human",
   args: { item: activityItem(C02_ACTOR_VARIANTS.human) },
@@ -272,10 +253,6 @@ export const C02Human: Story = {
   },
 };
 
-/**
- * C02 through Emily's API key: the key owner's avatar and name, plus the "API"
- * badge, so it never reads as Emily's own edit.
- */
 export const C02AgentApi: Story = {
   name: "C02 Agent (API)",
   args: { item: activityItem(C02_ACTOR_VARIANTS.agent) },
@@ -286,10 +263,6 @@ export const C02AgentApi: Story = {
   },
 };
 
-/**
- * C02 by the system: the neutral System avatar and the word "System", no
- * badge (the kind is stated once, ISS-5972), never a person.
- */
 export const C02System: Story = {
   name: "C02 System",
   args: { item: activityItem(C02_ACTOR_VARIANTS.system) },
@@ -300,19 +273,11 @@ export const C02System: Story = {
   },
 };
 
-/**
- * A title long enough to truncate on both sides. The full values stay in the
- * DOM and in a tooltip that hover or keyboard focus opens.
- */
 export const LongValueTruncation: Story = {
   name: "Long Value Truncation",
   args: { item: activityItem(LONG_VALUE_ROW) },
 };
 
-/**
- * An assignment by, and to, a member who has since left. "Unknown user" is
- * said only once the directory has settled; a uuid is never shown.
- */
 export const MissingUser: Story = {
   name: "Missing User",
   args: { item: activityItem(MISSING_USER_ROW) },
@@ -322,13 +287,6 @@ export const MissingUser: Story = {
   },
 };
 
-/** The same row in the comments rail's compact card (one adapter, two looks). */
-export const RailLook: Story = {
-  name: "Rail Look",
-  args: { layout: ActivityCardLayout.Rail },
-};
-
-/** The timeline look in the dark theme. */
 export const Dark: Story = {
   ...catalogStory("C03"),
   globals: { theme: "dark" },

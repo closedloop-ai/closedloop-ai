@@ -2,11 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { registerDesktopDevModeIpcHandlers } from "../src/main/ipc/desktop-dev-mode-ipc.js";
 import { DesktopDevModeIpcChannel } from "../src/shared/desktop-dev-mode-channel.js";
 
-/**
- * ISS-12048: only the trusted renderer window may hand main Dev Tools overrides
- * or read main's checked keys. An untrusted sender is refused before the
- * payload is passed anywhere.
- */
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown;
 
 const TRUSTED_EVENT = { sender: "trusted" };

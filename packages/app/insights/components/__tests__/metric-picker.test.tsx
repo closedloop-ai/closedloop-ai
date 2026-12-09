@@ -8,7 +8,7 @@ import { TOTAL_ESTIMATED_COST_LABEL } from "@repo/api/src/types/total-estimated-
 import { GitHubConnectAction } from "@repo/app/github/lib/github-connect-action";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { METRIC_CARD_NO_DATA_LABEL } from "@repo/design-system/components/ui/primitives/metric-card";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -155,27 +155,15 @@ describe("MetricPicker selection", () => {
     );
   });
 
-  it("offers the Session outcome grouping only while the spend-outcome flag is on", () => {
-    const { unmount } = renderPicker(
-      { editingTileId: "chart:modelUsageOverTime" },
-      [INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY]
-    );
-    openCombobox("Group by");
-    expect(
-      screen.getByRole("option", { name: "Session outcome" })
-    ).toBeInTheDocument();
-    unmount();
-
+  it("offers the Session outcome grouping", () => {
     renderPicker({ editingTileId: "chart:modelUsageOverTime" });
     openCombobox("Group by");
     expect(screen.getByRole("option", { name: "Model" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("option", { name: "Session outcome" })
-    ).not.toBeInTheDocument();
+      screen.getByRole("option", { name: "Session outcome" })
+    ).toBeInTheDocument();
   });
 
-  // ISS-10636 retired the gate that used to pick between the two spellings, so
-  // the picker names the cost series canonically for every reader.
   it("labels the cost metric with the total-estimated-cost phrase", () => {
     renderPicker();
     openCombobox("Metric");
@@ -411,6 +399,18 @@ describe("MetricPicker preview", () => {
       expect.objectContaining({ id: "chart:modelUsageOverTime" })
     );
   });
+
+  it("ISS-14567 previews a pending section's KPI as a skeleton, never No data", () => {
+    renderPicker({
+      loadingSections: new Set([InsightsSection.Agents]),
+      sections: {},
+    });
+
+    expect(document.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+    expect(
+      screen.queryByText(METRIC_CARD_NO_DATA_LABEL)
+    ).not.toBeInTheDocument();
+  });
 });
 
 function buildProps(overrides: Partial<PickerProps> = {}): PickerProps {
@@ -429,22 +429,19 @@ function buildProps(overrides: Partial<PickerProps> = {}): PickerProps {
   };
 }
 
-function wrap(props: PickerProps, enabledFlags: string[] = []) {
+function wrap(props: PickerProps) {
   return (
     <FeatureFlagAdapterProvider
-      adapter={createStaticFeatureFlagAdapter({ enabledFlags })}
+      adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
     >
       <MetricPicker {...props} />
     </FeatureFlagAdapterProvider>
   );
 }
 
-function renderPicker(
-  overrides: Partial<PickerProps> = {},
-  enabledFlags: string[] = []
-) {
+function renderPicker(overrides: Partial<PickerProps> = {}) {
   const props = buildProps(overrides);
-  const result = render(wrap(props, enabledFlags));
+  const result = render(wrap(props));
   return Object.assign(props, { unmount: result.unmount });
 }
 

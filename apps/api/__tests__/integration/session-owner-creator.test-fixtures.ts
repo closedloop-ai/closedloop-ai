@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { ArtifactType } from "@repo/api/src/types/artifact";
+import { GitHubPRState } from "@repo/api/src/types/github";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { withDb } from "@repo/database";
 import {
@@ -6,7 +9,6 @@ import {
   createTestUser,
   linkValidSessionToBranch,
 } from "@/__tests__/utils/db-helpers";
-import { createTestBranchArtifact } from "./usage-typed-sql-statements.test-helpers";
 
 type OrganizationTracker = ReturnType<
   typeof createCommittedTestOrganizationTracker
@@ -15,23 +17,12 @@ type OrganizationTracker = ReturnType<
 export const OWNED_BY_A_COST = 1.5;
 export const CREATED_BY_A_COST = 20;
 
-/**
- * ISS-12251: two sessions that keep three people apart. Each session's
- * recording user (`compute_targets.user_id`) is a third person; one session is
- * owned (assigned) by A and created by C, the other owned by C and created by
- * A. Swapping the Owner and Created-by predicates, or keying either on the
- * recording user, changes every answer read from it. The names sort
- * A < recorder < C, so the Owner sort answers differently on every wrong
- * column.
- */
 export type OwnerCreatorFixture = {
   organizationId: string;
   personA: string;
   personC: string;
   recorder: string;
-  /** Owner A, created by C, linked to a merged PR. */
   ownedByA: string;
-  /** Owner C, created by A, no PR. */
   createdByA: string;
 };
 
@@ -45,7 +36,7 @@ export async function seedOwnerCreatorSplit(
       createTestUser(organizationId, { firstName: "Cy", lastName: "C" }),
       createTestUser(organizationId, { firstName: "Bo", lastName: "B" }),
     ]);
-  const branchArtifactId = await createTestBranchArtifact(
+  const branchArtifactId = await createMergedBranchArtifact(
     organizationId,
     "owned-by-a"
   );
@@ -76,4 +67,37 @@ export async function seedOwnerCreatorSplit(
     });
   });
   return { organizationId, personA, personC, recorder, ownedByA, createdByA };
+}
+
+function createMergedBranchArtifact(
+  organizationId: string,
+  label: string
+): Promise<string> {
+  return withDb(async (db) => {
+    const branch = await db.artifact.create({
+      data: {
+        organizationId,
+        type: ArtifactType.Branch,
+        name: `branch-${label}-${randomUUID().slice(0, 8)}`,
+        status: "ACTIVE",
+      },
+      select: { id: true },
+    });
+    await db.pullRequestDetail.create({
+      data: {
+        organizationId,
+        branchArtifactId: branch.id,
+        number: 1,
+        repositoryFullName: `acme/${label}`,
+        prState: GitHubPRState.Merged,
+        mergedAt: new Date("2026-06-10T00:00:00Z"),
+        additions: 40,
+        deletions: 2,
+        isCurrent: true,
+        lastVerifiedAt: new Date("2026-06-11T00:00:00Z"),
+      },
+      select: { id: true },
+    });
+    return branch.id;
+  });
 }

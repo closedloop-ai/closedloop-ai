@@ -14,7 +14,6 @@ import {
   closedloopKey,
   personKey,
   REPOSITORY,
-  readSql,
   seedBranch,
   seedExternalAuthor,
   seedPullRequest,
@@ -85,8 +84,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         [BranchCollaboratorSource.Pushes]:
           BranchIdentityAvailability.Incomplete,
       });
-      // ISS-12463: the PR-creator rung seeds the branch assignee, which is the
-      // Owner the detail read names.
       await withDb.tx((tx) => seedBranchOwners(tx, organizationId, [branchId]));
       const { assigneeId } = await withDb((db) =>
         db.artifact.findUniqueOrThrow({
@@ -117,9 +114,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         [BranchCollaboratorSource.Pushes]:
           BranchIdentityAvailability.Incomplete,
       });
-      expect(
-        (await readSql(organizationId, branchId)).collaboratorKeys
-      ).toEqual(expectedKeys);
     });
 
     it("keeps a reserved ghost PR author unresolved even when legacy numeric identity remains stored", async () => {
@@ -161,9 +155,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(
         entry.collaborators.sources[BranchCollaboratorSource.PullRequestAuthors]
       ).toBe(BranchIdentityAvailability.Incomplete);
-      expect(
-        (await readSql(organizationId, branchId)).collaboratorKeys
-      ).toEqual([]);
     });
 
     it("admits null, wrote and reviewed Session links but excludes unsupported persisted participation", async () => {
@@ -243,9 +234,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         detail.identityByBranch
           .get(branchId)
           ?.collaborators.people.map(personKey)
-      ).toEqual(expectedKeys);
-      expect(
-        (await readSql(organizationId, branchId)).collaboratorKeys
       ).toEqual(expectedKeys);
     });
 
@@ -350,9 +338,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         detail.identityByBranch
           .get(branchId)
           ?.collaborators.people.map(personKey)
-      ).toEqual(expected);
-      expect(
-        (await readSql(organizationId, branchId)).collaboratorKeys
       ).toEqual(expected);
       const author = await withDb((db) =>
         db.externalCommentAuthor.findFirstOrThrow({

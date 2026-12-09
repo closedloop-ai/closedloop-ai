@@ -1,29 +1,3 @@
-/**
- * ISS-8745 — the Sessions write paths (PR #6330) against a real Postgres.
- *
- * The sibling `session-write-service.test.ts` proves the same invariants against
- * a fake seam that interprets the `where` clauses production builds. This suite
- * exists because three of those invariants are claims about the DATABASE, not
- * about the clauses:
- *
- *  • a nested `artifact: { is: { organizationId, type } }` filter on a to-one
- *    relation has to compile to a correctly org-scoped UPDATE on Prisma 7.8;
- *  • "the transaction unwound" is only observable by RE-READING the authorized
- *    rows after the refusing call has ended;
- *  • `pg_advisory_xact_lock` is a Postgres primitive with no fake at all.
- *
- * NOT wrapped in `autoRollbackTransaction`, and that is load-bearing rather than
- * an omission. `withDb.tx` JOINS an ambient transaction through AsyncLocalStorage
- * (`packages/database/index.ts`), so under an outer test transaction the
- * service's `SessionWriteRefusal` would unwind nothing — it is caught by
- * `runSessionWrite` and the ambient transaction carries the partial write on. A
- * rollback proved that way would be proving the harness. Every case here commits
- * for real against tracked organizations and `afterEach` removes them.
- *
- * Authorization is UNCHANGED here: ISS-8675 settled that organization membership
- * is the boundary and no member-role gate exists. Nothing in this file asserts a
- * role.
- */
 import { randomUUID } from "node:crypto";
 import { Status } from "@repo/api/src/types/result";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
@@ -44,7 +18,6 @@ import { AgentSessionBulkAssignField } from "./write-contract";
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const organizations = createCommittedTestOrganizationTracker();
 
-/** Fixed so nothing in this suite reads a wall clock. */
 const SEEDED_AT = new Date("2026-09-01T09:00:00.000Z");
 
 type OrgWorld = {
@@ -61,34 +34,7 @@ describe.skipIf(!hasDatabase)(
   () => {
     afterEach(() => organizations.cleanup());
 
-    it("scopes the owner patch by the artifact organization predicate", async () => {
-      const [home, foreign] = await Promise.all([seedOrg(), seedOrg()]);
-      const sessionId = await seedSession(home);
-
-      await expect(
-        sessionWriteService.updateSession({
-          organizationId: foreign.organizationId,
-          sessionId,
-          actor: { userId: "test-actor", authMethod: "session" },
-          ownerUserId: foreign.userId,
-        })
-      ).resolves.toEqual({ ok: false, error: Status.NotFound });
-      await expect(readOwnerUserId(sessionId)).resolves.toBeNull();
-
-      const admitted = await sessionWriteService.updateSession({
-        organizationId: home.organizationId,
-        sessionId,
-        actor: { userId: "test-actor", authMethod: "session" },
-        ownerUserId: home.userId,
-      });
-      expect(admitted.ok).toBe(true);
-      await expect(readOwnerUserId(sessionId)).resolves.toBe(home.userId);
-    });
-
     it("scopes a status-only patch by the FLAT artifact organization predicate", async () => {
-      // The same flat `id + organizationId + type` predicate the owner patch
-      // above uses (ISS-12251 D-1 moved the owner onto the artifact), driven by
-      // a status-only body.
       const [home, foreign] = await Promise.all([seedOrg(), seedOrg()]);
       const sessionId = await seedSession(home);
 
@@ -116,7 +62,7 @@ describe.skipIf(!hasDatabase)(
       );
     });
 
-    it("keeps the artifact TYPE in the owner patch's predicate", async () => {
+    it("keeps the artifact TYPE in the patch's predicate", async () => {
       const home = await seedOrg();
       const documentId = await seedSession(home, {
         type: ArtifactType.DOCUMENT,
@@ -127,10 +73,12 @@ describe.skipIf(!hasDatabase)(
           organizationId: home.organizationId,
           sessionId: documentId,
           actor: { userId: "test-actor", authMethod: "session" },
-          ownerUserId: home.userId,
+          status: SESSION_STATUS.INACTIVE,
         })
       ).resolves.toEqual({ ok: false, error: Status.NotFound });
-      await expect(readOwnerUserId(documentId)).resolves.toBeNull();
+      await expect(readArtifactStatus(documentId)).resolves.toBe(
+        SESSION_STATUS.ACTIVE
+      );
     });
 
     it("leaves the authorized rows at their pre-call project when a bulk set mixes in a cross-org id", async () => {
@@ -149,15 +97,12 @@ describe.skipIf(!hasDatabase)(
           value: home.otherProjectId,
         })
       ).resolves.toEqual({ ok: false, error: Status.NotFound });
-      // The refusal is only meaningful if the authorized rows were untouched, so
-      // re-read them rather than trusting the returned error.
       await expect(readProjectIds([first, second])).resolves.toEqual([
         home.projectId,
         home.projectId,
       ]);
       await expect(readProjectIds([foreignSessionId])).resolves.toEqual([null]);
 
-      // ...and only if the same call WOULD have written without the foreign id.
       const admitted = await sessionWriteService.bulkAssignSessions({
         organizationId: home.organizationId,
         sessionIds: [first, second],
@@ -171,81 +116,38 @@ describe.skipIf(!hasDatabase)(
       ]);
     });
 
-    it("leaves the surviving rows' owner unchanged when a bulk set names a deleted id", async () => {
+    it("leaves the surviving rows' project unchanged when a bulk set names a deleted id", async () => {
       const home = await seedOrg();
       const [first, second, doomed] = await Promise.all([
-        seedSession(home, { ownerUserId: home.userId }),
-        seedSession(home, { ownerUserId: home.userId }),
+        seedSession(home, { projectId: home.projectId }),
+        seedSession(home, { projectId: home.projectId }),
         seedSession(home),
       ]);
       await withDb((db) => db.artifact.delete({ where: { id: doomed } }));
 
-      // `updateMany` reports `{count: 0}` for the deleted id where `update` would
-      // have thrown P2025, so this is the shape that goes silently partial if the
-      // count comparison is dropped.
       await expect(
         sessionWriteService.bulkAssignSessions({
           organizationId: home.organizationId,
           sessionIds: [first, second, doomed],
-          field: AgentSessionBulkAssignField.Owner,
-          value: home.otherUserId,
+          field: AgentSessionBulkAssignField.Project,
+          value: home.otherProjectId,
         })
       ).resolves.toEqual({ ok: false, error: Status.NotFound });
-      await expect(readOwnerUserIds([first, second])).resolves.toEqual([
-        home.userId,
-        home.userId,
+      await expect(readProjectIds([first, second])).resolves.toEqual([
+        home.projectId,
+        home.projectId,
       ]);
 
       const admitted = await sessionWriteService.bulkAssignSessions({
         organizationId: home.organizationId,
         sessionIds: [first, second],
-        field: AgentSessionBulkAssignField.Owner,
-        value: home.otherUserId,
+        field: AgentSessionBulkAssignField.Project,
+        value: home.otherProjectId,
       });
       expect(admitted.ok).toBe(true);
-      await expect(readOwnerUserIds([first, second])).resolves.toEqual([
-        home.otherUserId,
-        home.otherUserId,
-      ]);
-    });
-
-    it("leaves the authorized rows' owner unchanged when a bulk OWNER set mixes in a cross-org id", async () => {
-      // The org predicate under `id: { in: [...] }` — a different query from
-      // the single-row owner patch, and the one that has to exclude a foreign
-      // row from a MULTI-row update.
-      const [home, foreign] = await Promise.all([seedOrg(), seedOrg()]);
-      const [first, second] = await Promise.all([
-        seedSession(home, { ownerUserId: home.userId }),
-        seedSession(home, { ownerUserId: home.userId }),
-      ]);
-      const foreignSessionId = await seedSession(foreign);
-
-      await expect(
-        sessionWriteService.bulkAssignSessions({
-          organizationId: home.organizationId,
-          sessionIds: [first, second, foreignSessionId],
-          field: AgentSessionBulkAssignField.Owner,
-          value: home.otherUserId,
-        })
-      ).resolves.toEqual({ ok: false, error: Status.NotFound });
-      await expect(readOwnerUserIds([first, second])).resolves.toEqual([
-        home.userId,
-        home.userId,
-      ]);
-      await expect(readOwnerUserIds([foreignSessionId])).resolves.toEqual([
-        null,
-      ]);
-
-      const admitted = await sessionWriteService.bulkAssignSessions({
-        organizationId: home.organizationId,
-        sessionIds: [first, second],
-        field: AgentSessionBulkAssignField.Owner,
-        value: home.otherUserId,
-      });
-      expect(admitted.ok).toBe(true);
-      await expect(readOwnerUserIds([first, second])).resolves.toEqual([
-        home.otherUserId,
-        home.otherUserId,
+      await expect(readProjectIds([first, second])).resolves.toEqual([
+        home.otherProjectId,
+        home.otherProjectId,
       ]);
     });
 
@@ -268,21 +170,6 @@ describe.skipIf(!hasDatabase)(
         home.projectId,
         home.projectId,
       ]);
-    });
-
-    it("refuses a cross-org owner TARGET on a single-session update", async () => {
-      const [home, foreign] = await Promise.all([seedOrg(), seedOrg()]);
-      const sessionId = await seedSession(home, { ownerUserId: home.userId });
-
-      await expect(
-        sessionWriteService.updateSession({
-          organizationId: home.organizationId,
-          sessionId,
-          actor: { userId: "test-actor", authMethod: "session" },
-          ownerUserId: foreign.userId,
-        })
-      ).resolves.toEqual({ ok: false, error: Status.BadRequest });
-      await expect(readOwnerUserId(sessionId)).resolves.toBe(home.userId);
     });
 
     it("refuses a cross-org compute TARGET on create and leaves no session behind", async () => {
@@ -322,27 +209,6 @@ describe.skipIf(!hasDatabase)(
       expect(created.metadataActivityCoverageStartedAt).toBeInstanceOf(Date);
     });
 
-    it("writes a status and an owner in one artifact update", async () => {
-      const home = await seedOrg();
-      // ISS-12251 D-1: the owner lives on the artifact, so there is no second
-      // row whose miss could leave the status half applied.
-      const sessionId = await seedSession(home);
-
-      const admitted = await sessionWriteService.updateSession({
-        organizationId: home.organizationId,
-        sessionId,
-        actor: { userId: "test-actor", authMethod: "session" },
-        status: SESSION_STATUS.INACTIVE,
-        ownerUserId: home.userId,
-      });
-
-      expect(admitted.ok).toBe(true);
-      await expect(readArtifactStatus(sessionId)).resolves.toBe(
-        SESSION_STATUS.INACTIVE
-      );
-      await expect(readOwnerUserId(sessionId)).resolves.toBe(home.userId);
-    });
-
     it("creates the session with the validated ownerUserId as its assignee, and none when omitted", async () => {
       const home = await seedOrg();
       const create = (ownerUserId?: string) =>
@@ -363,7 +229,6 @@ describe.skipIf(!hasDatabase)(
       await expect(readOwnerUserId(owned.value.session.id)).resolves.toBe(
         home.otherUserId
       );
-      // No fallback to the caller (PR #8734 review).
       await expect(
         readOwnerUserId(unowned.value.session.id)
       ).resolves.toBeNull();
@@ -398,9 +263,6 @@ describe.skipIf(!hasDatabase)(
       const home = await seedOrg();
       const externalSessionId = `iss-8745-${randomUUID()}`;
       const release = deferred<void>();
-      // A desktop ingest mid-transaction: same per-session advisory lock, row
-      // inserted, not yet committed. A create that skips the lock reads past the
-      // uncommitted row and races its own INSERT into the unique index.
       const holder = withDb.tx(
         async (tx) => {
           await acquireSessionAdvisoryLocks(
@@ -410,6 +272,7 @@ describe.skipIf(!hasDatabase)(
           );
           await tx.sessionDetail.create({
             data: {
+              organization: { connect: { id: home.organizationId } },
               artifact: {
                 create: {
                   organizationId: home.organizationId,
@@ -430,12 +293,6 @@ describe.skipIf(!hasDatabase)(
         },
         { timeout: 20_000 }
       );
-      // Assert the precondition instead of assuming it. If the holder has not
-      // taken the lock yet, starting the create below would let it acquire the
-      // lock UNCONTENDED and race the holder's own INSERT into the unique
-      // index — reporting a P2002 that reads like a production defect when the
-      // real fault is a scheduling delay in this test. Release the holder first
-      // so its transaction cannot outlive the failure.
       if (!(await waitForLockState(externalSessionId, "held"))) {
         release.resolve();
         const holderOutcome = await holder.then(
@@ -490,15 +347,10 @@ async function seedOrg(): Promise<OrgWorld> {
   };
 }
 
-/**
- * Seed a session with raw Prisma rather than through `createSession`, so no
- * expectation in this suite is derived from a predicate the suite is proving.
- */
 function seedSession(
   world: OrgWorld,
   overrides: {
     projectId?: string;
-    ownerUserId?: string;
     type?: (typeof ArtifactType)[keyof typeof ArtifactType];
   } = {}
 ): Promise<string> {
@@ -510,10 +362,9 @@ function seedSession(
         name: `iss-8745-${randomUUID()}`,
         status: SESSION_STATUS.ACTIVE,
         ...(overrides.projectId ? { projectId: overrides.projectId } : {}),
-        // ISS-12251 D-1: the Owner is the assignee.
-        ...(overrides.ownerUserId ? { assigneeId: overrides.ownerUserId } : {}),
         session: {
           create: {
+            organizationId: world.organizationId,
             computeTargetId: world.computeTargetId,
             externalSessionId: `iss-8745-${randomUUID()}`,
             sessionStartedAt: SEEDED_AT,
@@ -528,7 +379,6 @@ function seedSession(
   });
 }
 
-/** The session's Owner: its artifact assignee (ISS-12251 D-1). */
 function readOwnerUserId(artifactId: string): Promise<string | null> {
   return withDb(async (db) => {
     const artifact = await db.artifact.findUnique({
@@ -537,13 +387,6 @@ function readOwnerUserId(artifactId: string): Promise<string | null> {
     });
     return artifact?.assigneeId ?? null;
   });
-}
-
-async function readOwnerUserIds(
-  artifactIds: readonly string[]
-): Promise<(string | null)[]> {
-  const owners = await Promise.all(artifactIds.map(readOwnerUserId));
-  return owners;
 }
 
 function readProjectIds(
@@ -606,28 +449,6 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/**
- * Poll `pg_locks` for the 32-bit half of this session's advisory-lock pair — the
- * one `acquireSessionAdvisoryLocks` takes FIRST, so it is where a second writer
- * queues. The key is recomputed with `hashtext` in SQL rather than read back from
- * the production helper, so "waiting" reports the lock the service actually took
- * rather than one this suite handed it.
- *
- * `pg_advisory_xact_lock` resolves to the bigint overload, which splits the key
- * across `classid` (high 32, sign-extended — 4294967295 for a negative hash) and
- * `objid` (low 32). Matching on `classid = 0` silently sees nothing for half of
- * all ids.
- *
- * Bounded, and returns the verdict instead of throwing: a caller that never sees
- * a waiter still has to release its blocker before it can assert, or the holding
- * transaction outlives the test.
- *
- * The deadline is the load-bearing half of that bound. A contender parked on this
- * lock is inside its own `withDb.tx`, which takes Prisma's default 5s
- * interactive-transaction timeout because `runSessionWrite` passes no options; a poll
- * that outran it would kill the contender's transaction and surface as an
- * unhandled rejection instead of the assertion below. Give up well short of it.
- */
 const LOCK_POLL_DEADLINE_MS = 2000;
 
 async function waitForLockState(

@@ -16,44 +16,6 @@ import {
   TEST_CEILING,
 } from "./search-document-migration-fixtures";
 
-/**
- * ISS-9665: what the search-projection priority repair actually MOVES, against
- * real Postgres, by executing the SHIPPED migration file rather than a
- * transcription of it.
- *
- * The sibling `iss9665-...-migration.test.ts` pins the SQL text. That proves the
- * migration SAYS the right thing, not that Postgres DOES the right thing with
- * it — and the gap is where this repair's risk lives, because the predicate
- * leans on three-valued logic (`a."priority" IS NULL` against a nullable enum
- * column, joined) that reads correctly and behaves surprisingly. `NULL =
- * 'MEDIUM'` is NULL, not FALSE; a projection row with no matching artifact
- * disappears from an inner join rather than being "skipped".
- *
- * SEEDED IN THE OLD SHAPE ON PURPOSE. Every stale case below writes
- * `search_document.priority = 'MEDIUM'` beside an artifact whose column is
- * NULL — the corpus the pre-ISS-9665 `toDocument()` fold actually produced. A
- * fixture seeded through today's correct projection would already hold NULL and
- * would prove nothing about the rows that exist in production.
- *
- * Reading the file off disk and handing it to the server verbatim is
- * deliberate: a copy of the statement inside this test would keep passing after
- * someone edited the migration, which is the one regression this file exists to
- * prevent.
- *
- * Every case runs inside a transaction that is rolled back, so nothing
- * persists — including the repair, which on a seeded database would otherwise
- * be a real whole-table write.
- *
- * MEASURED BY MUTATION, and one result is worth stating because it is easy to
- * over-claim. `sd."priority" = 'MEDIUM'` ships TWICE — in the candidate CTE and
- * again in the UPDATE's own re-check — and widening ONE copy to `IS NOT NULL`
- * moves no row at all, because the other still refuses. Only widening BOTH
- * reaches the `otherDrift` case below. So the single-copy widening is killed by
- * the sibling TEXT PIN, not by anything here; that pin holds the whole statement
- * as one constant for exactly this reason. Dropping `a."priority" IS NULL`
- * (caught by `genuineMedium`) and dropping the organization term from the join
- * (caught by the cross-org case) each fail here on their own.
- */
 const DATABASE_URL = process.env.DATABASE_URL;
 
 const MIGRATION =
@@ -61,7 +23,6 @@ const MIGRATION =
 
 const CEILING_RAISE_RE = /ISS-9665: more than 2 search_document rows/;
 
-/** `ArtifactType` members are irrelevant here; any DOCUMENT-ish one will do. */
 const ARTIFACT_TYPE = "DOCUMENT";
 
 describe.skipIf(!DATABASE_URL)(
@@ -89,35 +50,23 @@ describe.skipIf(!DATABASE_URL)(
     it("clears the fabricated MEDIUM and nothing else", async () => {
       const organizationId = await seedOrganization(client);
 
-      // (a) the defect: artifact holds NULL, the projection holds the fold.
       const stale = await seedProjectedDocument(client, organizationId, {
         artifactPriority: null,
         projectedPriority: "MEDIUM",
       });
-      // (b) a GENUINE medium. Identical projection value, different artifact —
-      // the whole reason the repair joins rather than matching on 'MEDIUM'.
       const genuineMedium = await seedProjectedDocument(
         client,
         organizationId,
         { artifactPriority: "MEDIUM", projectedPriority: "MEDIUM" }
       );
-      // (c) already correct: nothing to say, and the write must not churn it.
       const alreadyNull = await seedProjectedDocument(client, organizationId, {
         artifactPriority: null,
         projectedPriority: null,
       });
-      // (d) a real non-medium priority beside a NULL artifact. This is drift
-      // the fold cannot have produced, so the migration deliberately leaves it
-      // to the general reconcile. Asserting `'HIGH'` (not null) is what kills
-      // the `sd."priority" IS NOT NULL` widening.
       const otherDrift = await seedProjectedDocument(client, organizationId, {
         artifactPriority: null,
         projectedPriority: "HIGH",
       });
-      // (e) a non-document projection row carrying MEDIUM with no artifact
-      // behind its entity_id at all. Six of the eight projections hardcode
-      // `priority: null`, but a `project` row mirrors a real priority — and its
-      // entity_id is a Project id, so an unjoined repair would strand it.
       const projectRow = await seedProjectionRow(client, organizationId, {
         entityType: "project",
         entityId: randomUUID(),
@@ -134,10 +83,6 @@ describe.skipIf(!DATABASE_URL)(
     });
 
     it("does not reach across organizations", async () => {
-      // The join carries `a."organization_id" = sd."organization_id"` as well
-      // as the id. Dropping it would still be correct for well-formed data —
-      // this case is what makes the clause non-vacuous, by putting a projection
-      // row in one org against the artifact id of another.
       const ownerOrg = await seedOrganization(client);
       const otherOrg = await seedOrganization(client);
       const artifactId = await seedArtifact(client, ownerOrg, null);
@@ -153,9 +98,6 @@ describe.skipIf(!DATABASE_URL)(
     });
 
     it("leaves updated_at alone", async () => {
-      // `updated_at` mirrors the SOURCE entity's updatedAt and is the search
-      // result ordering key, so bumping it would re-rank every repaired
-      // document for a change no user made.
       const organizationId = await seedOrganization(client);
       const stale = await seedProjectedDocument(client, organizationId, {
         artifactPriority: null,
@@ -176,9 +118,6 @@ describe.skipIf(!DATABASE_URL)(
       });
 
       await client.query(shippedMigrationSql(MIGRATION));
-      // A repaired row holds NULL and so has left the population. If the second
-      // run still selected it, the ceiling case below would be counting rows
-      // that no longer need repair.
       await client.query(shippedMigrationSql(MIGRATION));
 
       expect(await readProjectedPriority(client, stale)).toBeNull();
@@ -201,16 +140,12 @@ describe.skipIf(!DATABASE_URL)(
         }),
       ];
 
-      // A savepoint, so the abort does not take down the suite's own
-      // transaction and the rows stay readable afterwards.
       await client.query("SAVEPOINT before_ceiling");
       await expect(
         client.query(migrationWithCeiling(MIGRATION, TEST_CEILING))
       ).rejects.toThrow(CEILING_RAISE_RE);
       await client.query("ROLLBACK TO SAVEPOINT before_ceiling");
 
-      // The guard fires AFTER the write, so what proves it is that nothing
-      // COMMITTED — every row still holds the fold.
       for (const row of rows) {
         expect(await readProjectedPriority(client, row)).toBe("MEDIUM");
       }
@@ -261,7 +196,6 @@ async function seedProjectionRow(
   return id;
 }
 
-/** An artifact plus the projection row a pre-ISS-9665 index pass wrote for it. */
 async function seedProjectedDocument(
   client: Client,
   organizationId: string,

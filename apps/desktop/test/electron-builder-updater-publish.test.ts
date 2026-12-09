@@ -4,21 +4,6 @@ import path from "node:path";
 import { describe, test } from "vitest";
 import { parse } from "yaml";
 
-/**
- * ISS-10424 — packaging-config guard for differential updates.
- *
- * electron-builder copies the `publish` block into the packaged app's
- * `app-update.yml`, and electron-updater's generic provider sends differential
- * downloads as multi-range requests unless it says otherwise. The API route
- * redirects those requests to GitHub's release-asset CDN, which answers a
- * multi-range request with `501 Unsupported client range`. Drop the flag and
- * every differential download quietly falls back to the full ~275 MB build:
- * the update still succeeds, so nothing else would notice.
- *
- * Reads the declarative electron-builder config, not implementation source.
- */
-
-// cwd for the desktop test suite is apps/desktop.
 const CONFIG_PATH = path.resolve("electron-builder.yml");
 
 type PublishConfig = {

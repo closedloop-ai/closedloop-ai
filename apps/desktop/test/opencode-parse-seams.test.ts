@@ -1,17 +1,3 @@
-/**
- * @file opencode-parse-seams.test.ts
- * @description ISS-5238: the OpenCode parse path's failed-read seams. Every case
- * here is one instance of the same defect class — a FAILED read rendered as a
- * legitimate empty/absent value, which then resolves normally so
- * `markSourceImported` advances the DB fingerprint and the wrong result freezes
- * until the store's mtime/size moves again.
- *
- * The SQLite/parse ingest boundary is a TRUST boundary, so malformed and
- * transient-failure input there is reachable at runtime and is exercised with
- * real `node:sqlite` errors raised by real fixture databases, not with hand-built
- * error objects. Fixtures are deterministic (fixed epoch timestamps) per the
- * `test:node` determinism rule.
- */
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -38,29 +24,15 @@ import {
 
 afterEach(cleanupTempDirs);
 
-/** The message a real cross-connection `SQLITE_BUSY` carries. */
 const DATABASE_LOCKED_RE = /database is locked/;
-/** The refusal the collector reports when the session store could not be read. */
 const STORE_UNREADABLE_RE = /session store unreadable/;
-/** The message a real `SQLITE_NOTADB` whole-database verdict carries. */
 const NOT_A_DATABASE_RE = /file is not a database/;
 
 const TIME_CREATED = 1_710_000_000_000;
 const TIME_UPDATED = 1_710_000_060_000;
 
-/**
- * Size of the fixture BLOB written into a `summary_*` column. Large enough that
- * a comma-joined `String(uint8Array)` preview would be unmistakable in the log
- * (and pointless to build), small enough to keep the fixture DB cheap.
- */
 const BLOB_SUMMARY_BYTES = 4096;
 
-/**
- * `opencode.db` with `parent_id` and the optional `summary_*` columns. The
- * `message` table is created under a private name and exposed through a VIEW so
- * a fixture can make ONE session's message read fail inside SQLite itself (see
- * `withRowScopedSqliteFailure`) — the rest of the schema is the real one.
- */
 const SCHEMA_DDL = `
   CREATE TABLE session (
     id TEXT PRIMARY KEY, parent_id TEXT, slug TEXT, directory TEXT NOT NULL,
@@ -91,7 +63,6 @@ type SessionSpec = {
   summaryFiles?: unknown;
 };
 
-/** Insert one session plus a user turn and an assistant turn so it parses. */
 function insertSession(db: DatabaseSync, spec: SessionSpec): void {
   db.prepare(`
     INSERT INTO session (
@@ -144,7 +115,6 @@ function insertSession(db: DatabaseSync, spec: SessionSpec): void {
   );
 }
 
-/** Build an `opencode.db` at `dir` holding `specs`, returning its path. */
 function writeDb(dir: string, specs: SessionSpec[]): string {
   const dbPath = path.join(dir, "opencode.db");
   const db = new DatabaseSync(dbPath);
@@ -156,13 +126,6 @@ function writeDb(dir: string, specs: SessionSpec[]): string {
   return dbPath;
 }
 
-/**
- * Redefine the `message` view so reading `sessionId`'s messages raises a REAL,
- * DURABLE `ERR_SQLITE_ERROR` (`errcode` 1, "integer overflow") at
- * statement-execution time, while every other session reads normally. This is a
- * row-scoped SQLite failure that will throw identically on every tick, so
- * `parseSessionRowSafely` must DROP that session rather than wedge the corpus.
- */
 function withRowScopedSqliteFailure(dbPath: string, sessionId: string): void {
   const db = new DatabaseSync(dbPath);
   db.exec("DROP VIEW message");
@@ -176,11 +139,6 @@ function withRowScopedSqliteFailure(dbPath: string, sessionId: string): void {
   db.close();
 }
 
-/**
- * Hold a REAL `EXCLUSIVE` lock on `dbPath` from a second connection, so any read
- * on another connection gets a genuine `SQLITE_BUSY` (`errcode` 5) once its
- * `busy_timeout` elapses. Returns the disposer.
- */
 function withExclusiveLock(dbPath: string): () => void {
   const locker = new DatabaseSync(dbPath);
   locker.exec("PRAGMA busy_timeout = 0");
@@ -192,7 +150,6 @@ function withExclusiveLock(dbPath: string): () => void {
   };
 }
 
-/** Run `read` against `dbPath` and return the error it raised, or `null`. */
 function captureSqliteError(dbPath: string, read: (db: DatabaseSync) => void) {
   const db = new DatabaseSync(dbPath);
   try {
@@ -288,8 +245,6 @@ test("ISS-5238 F1: the collector REJECTS the tick on a locked store and reports 
 test("ISS-5238 F1: a RETRYABLE failure at the ROW boundary rethrows instead of dropping that session", () => {
   const dir = makeTempDir("opencode-parse-seams-");
   const dbPath = writeDb(dir, [{ id: "ses_ok" }, { id: "ses_busy" }]);
-  // A REAL cross-connection SQLITE_BUSY, captured once and re-raised from the
-  // per-session read — the row boundary a live lock cannot be scheduled onto.
   const release = withExclusiveLock(dbPath);
   const busyError = captureSqliteError(dbPath, (db) => {
     db.prepare("SELECT * FROM session").all();
@@ -334,8 +289,6 @@ test("ISS-5238 F1: a DURABLE row-scoped SQLite failure drops that session instea
 
 test("ISS-5238 F1: a malformed row is dropped, reported, and does NOT block its healthy siblings", () => {
   const dir = makeTempDir("opencode-parse-seams-");
-  // A negative token counter makes `readStorageTokenCount` throw
-  // `InvalidTokenCountError` inside `buildTokensByModel` for this row only.
   const dbPath = writeDb(dir, [
     { id: "ses_ok" },
     { id: "ses_bad", tokensInput: -5 },
@@ -392,9 +345,6 @@ test("ISS-5238 F2: a dropped parent's subagents are WITHHELD, not re-flattened t
 test("ISS-5238 F2: a child whose root legitimately held no messages IS still re-emitted", async () => {
   const dir = makeTempDir("opencode-parse-seams-");
   const dbPath = writeDb(dir, [{ id: "ses_child", parentId: "ses_root" }]);
-  // The root row exists in `session` (so the linkage names it) but has no
-  // messages, which the parser drops legitimately — the pre-ISS-5238 re-emit
-  // must survive for that case.
   const db = new DatabaseSync(dbPath);
   db.prepare(`
     INSERT INTO session (
@@ -481,11 +431,6 @@ test("ISS-5238 F5: a session with an unusable summary column still round-trips t
   ]);
   const [session] = loadOpencodeSessionsFromDb(dbPath).sessions;
   assert.ok(session);
-  // End-to-end: a `NaN` here serializes as `null`, the cloud's `diffStatsSchema`
-  // (`z.number()`) rejects the session HEADER line, and `parse-opencode.ts`
-  // discards the ENTIRE session — every valid message/tool/token line with it —
-  // while the desktop write "succeeded" so the materializer fingerprint advanced
-  // and the projection froze in a state the cloud can never render.
   const parsed = await parseOpenCodeTranscript(
     serializeSessionToJsonl(session).trimEnd().split("\n")
   );
@@ -498,13 +443,6 @@ test("ISS-5238 F5: a session with an unusable summary column still round-trips t
 
 test("ISS-5238 F5: a BLOB summary column is described by byteLength, never stringified", () => {
   const dir = makeTempDir("opencode-parse-seams-");
-  // A real BLOB in a `summary_*` column. `node:sqlite` hands this back as a
-  // `Uint8Array`, and the diagnostic must describe it WITHOUT materializing it:
-  // `String(uint8Array)` builds a comma-joined decimal string several times the
-  // blob's size, which on a multi-megabyte cell throws `RangeError: Invalid
-  // string length` inside the `report` callback — a throw that escapes into
-  // `parseSessionRowSafely`, classifies as MalformedRow, and drops a session
-  // whose only problem was an odd column type.
   const blob = new Uint8Array(BLOB_SUMMARY_BYTES);
   const dbPath = writeDb(dir, [
     { id: "ses_blob", summaryAdditions: blob, summaryFiles: 2 },
@@ -552,10 +490,6 @@ test("ISS-5238: a FAILED summary-column probe is not reported as a legacy schema
   assert.ok(busyError, "captured a real SQLITE_BUSY from the schema probe");
   assert.ok(durableError, "captured a real durable SQLite error");
 
-  // A transient lock may well clear before the following SELECT. Answering
-  // `false` would drop every summary-derived diff stat for the WHOLE store while
-  // the load still resolves, so `markSourceImported` advances the fingerprint and
-  // the loss freezes in until the DB's mtime/size moves again.
   const retryableLogs: string[] = [];
   assert.throws(
     () =>
@@ -571,8 +505,6 @@ test("ISS-5238: a FAILED summary-column probe is not reported as a legacy schema
     "and it is not passed off as a legacy schema on the way out"
   );
 
-  // A durable failure WILL fail identically on every tick, and a batch
-  // collector's throw is never marked seen — rethrowing would wedge the corpus.
   const durableLogs: string[] = [];
   assert.equal(
     resolveSummaryColumnProbeFailure(durableError, (message) =>
@@ -594,9 +526,6 @@ test("ISS-5238: a FAILED summary-column probe is not reported as a legacy schema
 test("ISS-5238: a WHOLE-DATABASE corruption verdict aborts the load instead of dropping one session", () => {
   const dir = makeTempDir("opencode-parse-seams-");
   const dbPath = writeDb(dir, [{ id: "ses_ok" }, { id: "ses_corrupt" }]);
-  // A REAL `SQLITE_NOTADB` (errcode 26), raised by pointing `node:sqlite` at a
-  // file that is not a database at all. Captured once, then re-raised from the
-  // per-session read — the message/part boundary whitlockk described.
   const notADbPath = path.join(dir, "not-a-database.db");
   writeFileSync(notADbPath, "this file is emphatically not a SQLite database");
   const corruptError = captureSqliteError(notADbPath, (db) => {
@@ -632,9 +561,6 @@ test("ISS-5238: a locked store's schema probe rejects the whole load", () => {
   const dbPath = writeDb(dir, [{ id: "ses_ok" }]);
   const release = withExclusiveLock(dbPath);
   try {
-    // Production wiring: `hasSummaryColumns` runs before the session SELECT, so
-    // this proves the probe's failure reaches the load's caller rather than
-    // being absorbed into a `false`.
     assert.throws(
       () => loadOpencodeSessionsFromDb(dbPath),
       DATABASE_LOCKED_RE,
@@ -645,21 +571,10 @@ test("ISS-5238: a locked store's schema probe rejects the whole load", () => {
   }
 });
 
-/**
- * A failure kind this build does not know, typed as a bare `string` so reaching
- * the exhaustive `default` needs one narrowing assertion rather than a double
- * cast. Only a version-skewed peer can produce it.
- */
 const FUTURE_FAILURE_KIND: string = "someKindThisBuildDoesNotKnow";
 
-/** No patch parts accumulated — the fallback source has nothing to offer. */
 const ZERO_PATCH_TOTALS = { added: 0, removed: 0, filesChanged: 0 };
 
-/**
- * A two-file unified diff: 3 added lines, 2 removed, 2 file headers. The `+++`
- * and `--- ` header lines are deliberately present, because the delta reader
- * must exclude them from the line counts while the file counter reads them.
- */
 const SUMMARY_DIFF_TEXT = [
   "--- a/src/one.ts",
   "+++ b/src/one.ts",
@@ -674,16 +589,7 @@ const SUMMARY_DIFF_TEXT = [
   "+new",
 ].join("\n");
 
-// ─── The classifier's own edges (ISS-5302) ───────────────────────────────────
-// `classifyOpencodeParseFailure` takes `unknown` at a real catch boundary, so a
-// throw carrying no SQLite shape at all is reachable and must land somewhere
-// deliberate rather than falling through a shape assumption.
-
 test("ISS-5238: a throw carrying no node:sqlite shape at all is a ROW verdict, never a store one", () => {
-  // A non-object throw (`throw "boom"`, a rejected non-Error) cannot be a SQLite
-  // refusal: nothing about it says the store could not be served. Classifying it
-  // as retryable would wedge the whole corpus behind one bad row forever, since
-  // a batch collector's throw is never marked seen.
   assert.equal(
     classifyOpencodeParseFailure("boom"),
     OpencodeParseFailureKind.MalformedRow
@@ -692,8 +598,6 @@ test("ISS-5238: a throw carrying no node:sqlite shape at all is a ROW verdict, n
     classifyOpencodeParseFailure(null),
     OpencodeParseFailureKind.MalformedRow
   );
-  // Same for an object whose `code` is the wrong TYPE — the schema refuses it
-  // rather than reading a numeric `code` as the closed-handle sentinel.
   assert.equal(
     classifyOpencodeParseFailure({ code: 42 }),
     OpencodeParseFailureKind.MalformedRow
@@ -706,9 +610,6 @@ test("ISS-5238: a throw carrying no node:sqlite shape at all is a ROW verdict, n
 });
 
 test("ISS-5238: the drop reason describes a non-Error throw instead of going blank", () => {
-  // This string is the `droppedSessions[].reason` and the monitored
-  // `collector opencode import failed: …` line. An empty or `undefined` reason
-  // makes a real drop indistinguishable from a clean load in the log.
   assert.equal(
     describeOpencodeParseFailure(new Error("real error")),
     "real error"
@@ -718,11 +619,6 @@ test("ISS-5238: the drop reason describes a non-Error throw instead of going bla
 });
 
 test("ISS-5238: a foreign object cell is previewed WITHOUT invoking its own toString", () => {
-  // The preview runs inside `resolveOpencodeDiffStats`'s `report` callback,
-  // which is called from `parseSessionRow` — so a throw from the diagnostic
-  // itself would escape into `parseSessionRowSafely` and drop a session whose
-  // only sin was an odd column type. `Object.prototype.toString` is bounded and
-  // total; the cell's own is neither.
   const hostile = {
     toString() {
       throw new Error("a foreign toString must never be called");
@@ -730,19 +626,10 @@ test("ISS-5238: a foreign object cell is previewed WITHOUT invoking its own toSt
   };
   assert.equal(describeOpencodeCell(hostile), "object [object Object]");
   assert.equal(describeOpencodeCell([1, 2, 3]), "object [object Array]");
-  // `null` is NOT an object here — it takes the primitive branch, so the
-  // preview still names the type a reader can act on.
   assert.equal(describeOpencodeCell(null), 'object "null"');
 });
 
 test("ISS-5238: an unrecognized failure kind aborts the load rather than silently dropping a session", () => {
-  // The `switch` is exhaustive at compile time (`const exhaustive: never`), so
-  // this is only reachable across a version skew — a kind persisted or produced
-  // by a build that knows a member this one does not. The fallback direction is
-  // what matters: TRUTHY means abort (leave the fingerprint unadvanced and
-  // retry), which is the safe side. NOTE (ISS-5302): the declared return type is
-  // `boolean` but the default arm returns the kind VALUE, so this asserts
-  // truthiness rather than `=== true`.
   const verdict = opencodeParseFailureAbortsLoad(
     FUTURE_FAILURE_KIND as OpencodeParseFailureKind
   );
@@ -753,15 +640,7 @@ test("ISS-5238: an unrecognized failure kind aborts the load rather than silentl
   assert.notEqual(verdict, false);
 });
 
-// ─── Aggregate diffStats resolution (ISS-5302) ───────────────────────────────
-// `resolveOpencodeDiffStats` is reached transitively through the parser above;
-// these drive it directly because a fixture DB cannot vary the summary/patch
-// combinations independently of everything else the row carries.
-
 test("ISS-5238: a BLANK summary cell is a legitimate empty, not a corrupt one", () => {
-  // `""` and `"   "` both read as 0 with NOTHING reported. Treating whitespace
-  // as corrupt would report the monitored channel on ordinary empty stores and
-  // discard the whole summary triple for them.
   const messages: string[] = [];
   const stats = resolveOpencodeDiffStats(
     {
@@ -791,7 +670,6 @@ test("ISS-5238: summary_diffs fills only the columns that are zeroed out", () =>
   const messages: string[] = [];
   const report = (message: string) => messages.push(message);
 
-  // Columns all zero → the unified diff supplies all three figures.
   assert.deepEqual(
     resolveOpencodeDiffStats(
       {
@@ -807,8 +685,6 @@ test("ISS-5238: summary_diffs fills only the columns that are zeroed out", () =>
     { filesChanged: 2, linesAdded: 3, linesRemoved: 2 }
   );
 
-  // Columns carrying data stay AUTHORITATIVE — the diff text does not overwrite
-  // them, so a truncated `summary_diffs` cannot shrink a real count.
   assert.deepEqual(
     resolveOpencodeDiffStats(
       {
@@ -828,9 +704,6 @@ test("ISS-5238: summary_diffs fills only the columns that are zeroed out", () =>
 });
 
 test("ISS-5238: a summary that resolves to nothing falls through to the patch accumulation", () => {
-  // The fallback is an INDEPENDENTLY derived value, which is why the summary
-  // path is allowed to decline. A summary_diffs carrying no +/- lines and zeroed
-  // columns resolves to nothing, so the accumulated patch parts answer instead.
   const messages: string[] = [];
   const stats = resolveOpencodeDiffStats(
     {
@@ -846,7 +719,6 @@ test("ISS-5238: a summary that resolves to nothing falls through to the patch ac
 
   assert.deepEqual(stats, { filesChanged: 2, linesAdded: 3, linesRemoved: 1 });
 
-  // A legacy store with no summary columns at all takes the same fallback.
   assert.deepEqual(
     resolveOpencodeDiffStats(
       {},
@@ -856,8 +728,6 @@ test("ISS-5238: a summary that resolves to nothing falls through to the patch ac
     ),
     { filesChanged: 2, linesAdded: 3, linesRemoved: 1 }
   );
-  // ...and with nothing on either side the answer stays ABSENT, never a zero
-  // triple a surface would render as "no lines changed".
   assert.equal(
     resolveOpencodeDiffStats({}, false, ZERO_PATCH_TOTALS, (message) =>
       messages.push(message)
@@ -865,8 +735,5 @@ test("ISS-5238: a summary that resolves to nothing falls through to the patch ac
     null
   );
 
-  // Asserted last: `assert.deepEqual` carries an `asserts actual is T`
-  // signature, so checking against `[]` mid-test would narrow `messages` to
-  // `never[]` and break every later `push`.
   assert.deepEqual(messages, [], "no shape here is a corrupt cell");
 });

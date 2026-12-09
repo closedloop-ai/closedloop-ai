@@ -38,15 +38,6 @@ export function GuidedOnboardingInviteStep({
 }: {
   annotation?: ReactNode;
   brand: ReactNode;
-  /**
-   * What the host's send actually did. When supplied it is AUTHORITATIVE — the
-   * local optimistic state below is bypassed entirely rather than merged, so
-   * the two can never both drive the confirmation.
-   *
-   * Omitted, the step keeps its previous behaviour: it announces the send in the
-   * same tick it is requested. That path is retained for hosts that do not
-   * report an outcome, and is what `guided-onboarding-dialog.test.tsx` pins.
-   */
   inviteOutcome?: OnboardingInviteOutcome;
   invitedEmails: readonly string[];
   members: OnboardingOrganizationMembers;
@@ -55,11 +46,7 @@ export function GuidedOnboardingInviteStep({
   onInvite: (emails: readonly string[]) => void;
   onSkip: () => void;
 }) {
-  // Only a completed lookup may claim existing teammates. An unknown membership
-  // shows no roster and makes no count claim (ISS-8678).
   const knownMembers = members.status === "known" ? members : null;
-  // The sent state is earned only by this run's send, which names the
-  // addresses it invited; nothing to list makes no claim (ISS-11670).
   const invitationsSent = invitedEmails.length > 0;
   const showRoster = Boolean(
     knownMembers && knownMembers.count > 0 && !invitationsSent
@@ -73,7 +60,7 @@ export function GuidedOnboardingInviteStep({
     submissionError,
   } = resolveInviteState(inviteOutcome, sentEmails, invitationsSent);
 
-  return (
+  const renderStep = (fields?: ReactNode, submitButton?: ReactNode) => (
     <GuidedOnboardingStepLayout
       annotation={annotation}
       body={
@@ -104,39 +91,13 @@ export function GuidedOnboardingInviteStep({
               ))}
             </div>
           ) : null}
-          {composerHidden ? null : (
-            <div className="mt-7">
-              <MultiEmailInviteField
-                onSubmit={(emails) => {
-                  // Emit the invite request in the same tick the confirmation
-                  // is shown. Deferring it behind a presentation timer let an
-                  // unmount cancel the request while "N emails sent" stayed on
-                  // screen. Any pacing belongs to the host's `onInvite`.
-                  setSentEmails(emails);
-                  onInvite(emails);
-                }}
-                pending={pending}
-                submissionError={submissionError}
-              />
-              <div className="mt-3 flex justify-center">
-                <Button
-                  className="h-auto px-2 py-1 text-muted-foreground text-xs hover:text-foreground"
-                  disabled={pending}
-                  onClick={onSkip}
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                >
-                  Skip for now
-                </Button>
-              </div>
-            </div>
-          )}
+          {fields ? <div className="mt-7">{fields}</div> : null}
         </>
       }
       brand={brand}
       description={getInviteDescription(members, invitationsSent)}
       eyebrow={getInviteEyebrow(members, showRoster, invitationsSent)}
+      fitContent
       footer={
         <>
           <GuidedOnboardingBackButton
@@ -157,20 +118,51 @@ export function GuidedOnboardingInviteStep({
           )}
         </>
       }
+      persistentActions={
+        submitButton ? (
+          <div className="pt-3">
+            {submitButton}
+            <div className="mt-3 flex justify-center">
+              <Button
+                className="h-auto px-2 py-1 text-muted-foreground text-xs hover:text-foreground"
+                disabled={pending}
+                onClick={onSkip}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                Skip for now
+              </Button>
+            </div>
+          </div>
+        ) : null
+      }
       title={
         invitationsSent ? "Invitations sent" : "Invite people you build with"
       }
     />
   );
+
+  return (
+    <MultiEmailInviteField
+      onSubmit={(emails) => {
+        // Emit the invite request in the same tick the confirmation is shown.
+        // Deferring it behind a presentation timer let an unmount cancel the
+        // request while "N emails sent" stayed on screen. Pacing belongs to
+        // the host's onInvite (ISS-11670).
+        setSentEmails(emails);
+        onInvite(emails);
+      }}
+      pending={pending}
+      submissionError={submissionError}
+    >
+      {(fields, submitButton) =>
+        composerHidden ? renderStep() : renderStep(fields, submitButton)
+      }
+    </MultiEmailInviteField>
+  );
 }
 
-/**
- * The invite pitch. Every sentence below states only what the lookup reported:
- * the count sentence needs a completed lookup that found people, and "you're the
- * first" is equally a claim, so it needs a completed lookup that found nobody. A
- * membership that has not reported can support neither and gets the claim-free
- * pitch.
- */
 function getInviteDescription(
   members: OnboardingOrganizationMembers,
   invitationsSent: boolean
@@ -194,13 +186,6 @@ const INVITE_PITCH_WITHOUT_COUNT =
 const FIRST_MEMBER_INVITE_PITCH =
   "You're the first in your company to use Closedloop. Invite your team so you can all build and learn from the same playbook.";
 
-/**
- * The eyebrow is the step's other claim about who is already in the
- * organization, so it is held to the same rule as the pitch: a roster line only
- * once the lookup found people, the first-user line only once it found nobody,
- * and the claim-free line while it has not reported. Once invitations are sent
- * the step is reporting the send rather than the org, so neither claim applies.
- */
 function getInviteEyebrow(
   members: OnboardingOrganizationMembers,
   showRoster: boolean,
@@ -215,21 +200,6 @@ function getInviteEyebrow(
   return "Build together";
 }
 
-/**
- * Everything the step renders about the send itself.
- *
- * A supplied `inviteOutcome` is AUTHORITATIVE: the local optimistic latch is
- * bypassed, not merged, so the two can never both drive the confirmation.
- *
- * `canContinue` is the part that is easy to get wrong. Hiding the composer also
- * hides "Skip for now", which lives inside it, and the footer only offered
- * Continue once invitations were sent. A host that reports a settled send
- * without also reporting sent addresses — which is exactly what a batch that
- * invited nobody looks like — was left with no forward control at all.
- *
- * Continue is offered only after an earned send and "Skip for now" otherwise,
- * as the web-master prototype does (operator ruling 2026-10-05, ISS-11670).
- */
 function resolveInviteState(
   inviteOutcome: OnboardingInviteOutcome | undefined,
   sentEmails: readonly string[] | null,
@@ -256,15 +226,6 @@ function resolveInviteState(
   };
 }
 
-/**
- * The confirmation an AUTHORITATIVE outcome earns.
- *
- * `pending` returns null on purpose: the composer stays mounted and reports the
- * in-flight send itself, so nothing here announces a result that has not
- * happened. Every count stated below comes from the server's tally, never from
- * the number of addresses the user typed — reporting the submitted length is
- * what let a batch of five that invited two say "5 emails sent".
- */
 function describeInviteOutcome(
   outcome: OnboardingInviteOutcome
 ): InviteConfirmation | null {
@@ -293,8 +254,6 @@ function describeInviteOutcome(
         variant: "info",
       };
     default:
-      // A status added to the union without a branch here must fail `tsc`
-      // rather than fall through to somebody else's sentence.
       return assertNoUnhandledOutcome(outcome);
   }
 }
@@ -305,7 +264,6 @@ function assertNoUnhandledOutcome(outcome: never): never {
   );
 }
 
-/** The uncontrolled path's confirmation, unchanged from before ISS-8348. */
 function describeOptimisticSend(
   sentEmails: readonly string[] | null
 ): InviteConfirmation | null {
@@ -327,8 +285,6 @@ function describePartial(alreadyMember: number, failed: number): string {
   if (failed > 0) {
     notes.push(`${failed} could not be sent`);
   }
-  // Retry guidance only when something actually failed. Telling someone to
-  // re-invite a teammate who is already a member is advice that cannot work.
   const guidance = failed > 0 ? " You can try those again later." : "";
   return `${notes.join(", ")}.${guidance}`;
 }
@@ -343,10 +299,6 @@ type InviteConfirmation = {
   variant: "info" | "success" | "warning";
 };
 
-/**
- * The "your team is already here" strip. Extracted so the step itself stays
- * under the cognitive-complexity ceiling once the outcome branches landed.
- */
 function InviteStepRoster({
   count,
   preview,
@@ -399,5 +351,4 @@ export function selectInviteStepProps(
   };
 }
 
-/** The word a send confirmation's count title ends on. */
 export const INVITE_SENT_WORD = "sent";

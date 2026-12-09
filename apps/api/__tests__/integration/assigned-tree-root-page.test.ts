@@ -1,19 +1,3 @@
-/**
- * ISS-10472 Phase A: the SQL root derivation agrees with the shipped Node one,
- * and the page it slices can reach past the anchor cap that is the defect.
- *
- * Runs against a real Postgres because every property under test is a property
- * of the QUERY: a recursive CTE's termination, `DISTINCT ON` picking the
- * climb's terminal, the total aggregated in the page's own snapshot and own
- * statement, and `LIMIT`/`OFFSET` over an ordering the database — not the
- * comparator — applies. None of that is decidable against a fake.
- *
- * Parity is asserted against `assignedArtifactTreeService`, the SHIPPED read,
- * rather than against the private helpers it composes. The question this slice
- * has to answer is whether readers see the same root rows after the derivation
- * moves into SQL, and only the public surface answers that.
- */
-
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
   type AssignedTreeSort,
@@ -25,7 +9,7 @@ import { ArtifactType, withDb } from "@repo/database";
 import { describe, expect, it } from "vitest";
 import { createLegacyProducesLinks } from "@/__tests__/support/artifact-links/legacy-produces-cycle.test-helpers";
 import {
-  resolvePageDescendants,
+  resolveManuallyOrderedPageDescendants,
   resolveRootPage,
 } from "@/app/artifacts/assigned-artifact-tree-root-page";
 import { assignedArtifactTreeService } from "@/app/artifacts/assigned-artifact-tree-service";
@@ -57,8 +41,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     });
     const base = { organizationId, createdById: assignee.id };
 
-    // A two-level same-project chain: the anchor's root is the grandparent,
-    // which is itself unassigned. Only the upward walk can find it.
     const grandparent = await seedArtifact({
       ...base,
       assigneeId: null,
@@ -80,8 +62,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     await link(organizationId, grandparent.id, parent.id);
     await link(organizationId, parent.id, anchor.id);
 
-    // A CROSS-PROJECT parent. `sharesProject` refuses it, so the anchor is its
-    // own root and the parent must never be promoted to a top-level row.
     const foreignParent = await seedArtifact({
       ...base,
       assigneeId: null,
@@ -96,8 +76,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     });
     await link(organizationId, foreignParent.id, crossProjectAnchor.id);
 
-    // A 2-cycle a database written before cycle admission can still hold;
-    // neither derivation may drop the component or spin on it.
     const cycleA = await seedArtifact({
       ...base,
       assigneeId: assignee.id,
@@ -134,17 +112,12 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     );
 
     expect([...page.ids].sort()).toEqual([...shipped].sort());
-    // Named explicitly, so a derivation that merely returns the anchors still
-    // fails: the grandparent is the root and the foreign parent is not a row.
     expect(page.ids).toContain(grandparent.id);
     expect(page.ids).not.toContain(foreignParent.id);
     expect(page.ids).not.toContain(anchor.id);
   });
 
   it("reaches a root past the anchor cap that is the defect", async () => {
-    // The read this replaces fetched at most MAX_TREE_ANCHORS + 1 = 501 anchor
-    // ids into Node, so root 501 was unreachable by any route. Seeded one past
-    // that boundary; the assertion is that the LAST root is on the last page.
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -181,8 +154,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     });
     expect(last.ids).toHaveLength(PAGE_SIZE);
     expect(last.total).toBe(total);
-    // `sortOrder` ascending is the first stack-rank key, so the highest
-    // sortOrder is the last row of the last page.
     const highest = await withDb((db) =>
       db.artifact.findFirst({
         where: { organizationId, assigneeId: assignee.id },
@@ -206,9 +177,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
         createdById: assignee.id,
         assigneeId: assignee.id,
         projectId,
-        // Deliberately NOT a distinct sortOrder per row: three rows share one,
-        // so the created_at/id tiebreak is what keeps the order total. Without
-        // a tie here the tiebreak could be deleted and this stays green.
         name: `paged-${index}`,
         sortOrder: index % 8,
       });
@@ -239,9 +207,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
   });
 
   it("counts the total in the page's own statement", async () => {
-    // The acceptance criterion forbids `50 items, total 49`. One window
-    // function over the same scan cannot disagree with the rows it counted,
-    // which a second COUNT query could.
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -270,8 +235,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
   });
 
   it("reports the real total on a page past the end of a non-empty set", async () => {
-    // A 0 here would be read as an empty SET, and the caller clamps off the
-    // total — so it could never get back into range (tamsinb, PR #9026).
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -300,10 +263,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
   });
 
   it("reports ONE root for a cycle with two assigned members", async () => {
-    // Both climbs terminate on a different member, so each used to come back a
-    // root — and the materializer then emitted each artifact as a root AND as
-    // the other's child, repeating one component across pages (whitlockk, PR
-    // #9026). The unpaged walk refuses one closing edge and reports one root.
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -345,19 +304,11 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
 
     expect(page.ids).toHaveLength(1);
     expect(page.total).toBe(1);
-    // ONE root is the contract; WHICH member is not. Node breaks a cycle at
-    // whichever closing edge its frontier reaches first, so the unpaged walk
-    // answers one member with a single assigned member and the other with two
-    // — the adoption-order dependence `canonicalParentLateralSql` already
-    // records. Asserted as a count on both sides rather than as identity, so
-    // this case pins what actually holds.
     expect(shipped).toHaveLength(1);
     expect([cycleA.id, cycleB.id]).toContain(page.ids[0]);
   });
 
   it("renders a both-assigned cycle once across single-root pages", async () => {
-    // `limit 1` is the shape the defect was visible in: the same component came
-    // back on page 0 and page 1 under two different roots.
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -384,14 +335,15 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
       },
     ]);
 
-    const first = await assignedArtifactTreeService.getAssignedArtifactTreePage(
-      assignee.id,
-      organizationId,
-      assignee.id,
-      { limit: 1, offset: 0 }
-    );
+    const first =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
+        assignee.id,
+        organizationId,
+        assignee.id,
+        { limit: 1, offset: 0 }
+      );
     const second =
-      await assignedArtifactTreeService.getAssignedArtifactTreePage(
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
         assignee.id,
         organizationId,
         assignee.id,
@@ -400,7 +352,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
 
     expect(first.nodes).toHaveLength(1);
     expect(second.nodes).toEqual([]);
-    // The whole component is still on the page it does appear on.
     const rendered = [
       first.nodes[0]?.root.id,
       ...(first.nodes[0]?.children ?? []).map((child) => child.id),
@@ -458,9 +409,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
   });
 
   it("counts no BRANCH root, which the board is required to drop", async () => {
-    // `pruneBranchSubtrees` removes a BRANCH-typed root on the client
-    // (ISS-12463). If the server counted one, the footer would promise a row
-    // that cannot render — "No footer states a range it cannot reach".
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -482,7 +430,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
         select: { id: true },
       })
     );
-    // The anchor hangs off the branch, so the upward climb terminates on it.
     const anchorArtifact = await seedArtifact({
       organizationId,
       createdById: assignee.id,
@@ -505,10 +452,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
   });
 
   it("searches the whole assigned set, not one page, and treats % literally", async () => {
-    // Server-side search is what keeps the box honest once the board pages: a
-    // client filter over one page would search the rows on screen. The `%` row
-    // is the pattern-injection case `escapeSqlLikeLiteral` exists for — without
-    // the escape, "100%" matches every title merely starting "100".
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -528,7 +471,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     });
     await seedArtifact({ ...base, name: "100 almost", sortOrder: 1 });
     await seedArtifact({ ...base, name: "unrelated", sortOrder: 2 });
-    // Padding past one page, so a page-local filter would miss the match.
     for (let index = 0; index < PAGE_SIZE * 2; index++) {
       await seedArtifact({
         ...base,
@@ -546,11 +488,9 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
       filters: { search: "100%" },
     });
 
-    // Exactly the literal match: "100 almost" must NOT come back.
     expect(matched.ids).toEqual([exact.id]);
     expect(matched.total).toBe(1);
 
-    // Case-insensitive, and a blank term narrows nothing rather than everything.
     const caseInsensitive = await resolveRootPage({
       assigneeId: assignee.id,
       organizationId,
@@ -604,7 +544,7 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     });
     await link(organizationId, offPage.id, offPageChild.id);
 
-    const descendants = await resolvePageDescendants({
+    const descendants = await resolveManuallyOrderedPageDescendants({
       organizationId,
       rootIds: [wanted.id],
     });
@@ -614,8 +554,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
   });
 
   it("serves the paged tree with the same rows the unpaged read builds", async () => {
-    // End-to-end through the service: the paged derivation must produce the
-    // same node shape the unpaged one does, not merely the same root ids.
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -641,17 +579,19 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     await link(organizationId, root.id, child.id);
     await link(organizationId, child.id, grandchild.id);
 
-    const unpaged = await assignedArtifactTreeService.getAssignedArtifactTree(
-      assignee.id,
-      organizationId,
-      assignee.id
-    );
-    const paged = await assignedArtifactTreeService.getAssignedArtifactTreePage(
-      assignee.id,
-      organizationId,
-      assignee.id,
-      { limit: PAGE_SIZE, offset: 0 }
-    );
+    const unpaged =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        assignee.id,
+        organizationId,
+        assignee.id
+      );
+    const paged =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
+        assignee.id,
+        organizationId,
+        assignee.id,
+        { limit: PAGE_SIZE, offset: 0 }
+      );
 
     expect(paged.page).toEqual({ offset: 0, limit: PAGE_SIZE, total: 1 });
     expect(paged.nodes.map((node) => node.root.id)).toEqual(
@@ -660,8 +600,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     expect(paged.nodes[0]?.children.map((row) => [row.id, row.depth])).toEqual(
       unpaged.nodes[0]?.children.map((row) => [row.id, row.depth])
     );
-    // The unpaged read omits `page` entirely, which is how a client tells a
-    // paged response from a complete one.
     expect(unpaged.page).toBeUndefined();
     expect(unpaged.truncation).toBeUndefined();
     expect(paged.truncation).toBeUndefined();
@@ -685,14 +623,14 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     }
 
     const firstPage =
-      await assignedArtifactTreeService.getAssignedArtifactTreePage(
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
         assignee.id,
         organizationId,
         assignee.id,
         { limit: 3, offset: 0 }
       );
     const lastPage =
-      await assignedArtifactTreeService.getAssignedArtifactTreePage(
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
         assignee.id,
         organizationId,
         assignee.id,
@@ -703,28 +641,16 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     expect(firstPage.page?.total).toBe(7);
     expect(lastPage.nodes).toHaveLength(1);
     expect(lastPage.page).toEqual({ offset: 6, limit: 3, total: 7 });
-    // Disjoint pages: the last page's row is not on the first.
     const firstIds = firstPage.nodes.map((node) => node.root.id);
     expect(firstIds).not.toContain(lastPage.nodes[0]?.root.id);
   });
 
-  /**
-   * ISS-12636: the PRODUCTION statement, executed with a sort.
-   *
-   * `assigned-tree-root-sort-parity` proves the ORDER BY against Postgres, but
-   * over its own `FROM artifacts a` — a different FROM clause than this one. So
-   * nothing it asserts can fail if `rootPageSql` stops splicing the expression
-   * in, or splices the assignee join where the slice cannot see it. These cases
-   * execute the composed statement, which is the only thing that can.
-   */
   it("orders the page by the requested column, not by stack rank", async () => {
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
       name: "Sorted Page",
     });
-    // Titles deliberately disagree with stack rank, so a read that ignored the
-    // sort comes back in the opposite order rather than an ambiguous one.
     const seeded = await Promise.all(
       [
         { name: "aaa-first-by-title", sortOrder: 300 },
@@ -765,15 +691,11 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     expect(unsorted.ids).toEqual([zzz, mmm, aaa]);
     expect(ascending.ids).toEqual([aaa, mmm, zzz]);
     expect(descending.ids).toEqual([zzz, mmm, aaa]);
-    // The total is of the renderable set and must not move with the ordering.
     expect(ascending.total).toBe(3);
     expect(descending.total).toBe(3);
   });
 
   it("executes the assignee sort, whose key needs a join the slice must carry", async () => {
-    // The one key that joins. If `rootPageSql` omits the join, Postgres raises
-    // "missing FROM-clause entry for table assignee" and this case errors
-    // rather than returning a wrong order.
     const organizationId = await organizations.create();
     const viewer = await createTestUser(organizationId, {
       firstName: "Zoe",
@@ -808,9 +730,6 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
   });
 
   it("threads the sort from the service through to the statement", async () => {
-    // The service's `paging.sort` pass-through has its own mutation: deleting
-    // it leaves the SQL suites green because they call `resolveRootPage`
-    // directly. This drives the service.
     const organizationId = await organizations.create();
     const assignee = await createTestUser(organizationId);
     const projectId = await createTestProject(organizationId, assignee.id, {
@@ -834,7 +753,7 @@ describe.skipIf(!hasDatabase)("ISS-10472 Phase A root page (Postgres)", () => {
     const [aaa, zzz] = seeded.map((row) => row.id);
 
     const sorted =
-      await assignedArtifactTreeService.getAssignedArtifactTreePage(
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
         assignee.id,
         organizationId,
         assignee.id,

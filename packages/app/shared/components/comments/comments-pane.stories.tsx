@@ -30,29 +30,6 @@ import {
   NO_ANCHOR_STATE_LABELS,
 } from "./comments-pane-model";
 
-/**
- * The canonical comments pane (`CommentsPane`, ISS-11209): the unified thread
- * shape in, typed callbacks out. Every affordance is the source's capability
- * AND the item's permission; the pane never writes anything itself.
- *
- * Controls table:
- * | Prop / arg | Control | Why |
- * |---|---|---|
- * | loadStatus | select | loading / ready / partial / error (ISS-10550) |
- * | capabilities | object | the collection's capabilities for this viewer |
- * | threads | object | `CommentThreadDto[]` exactly as the service serves it |
- * | layout | inline-radio | wide rail, narrow right Sheet, mobile bottom Sheet |
- * | width | number | rail width; clamped to 280-560; live |
- * | open | boolean | host open state; live |
- * | title, notice | text | heading and the host's coverage note |
- * | anchorStateLabels | object | design-approved wording per anchor state, `null` until approved |
- * | on* | action | every write and navigation is a callback |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | drafts, onDraftChange, returnFocusRef | owned by the story host, like a real host |
- * | renderBody, formatTimestamp | function slots |
- */
 const meta = {
   title: "Composites/Shared/Artifact Detail/Comments Pane",
   component: PaneHost,
@@ -112,7 +89,6 @@ const SEEDED_PREVIEW = "Added the variant and a focused unit test:";
 const CODE_PREVIEW =
   "packages/app/shared/components/comments/comments-pane.tsx:42";
 
-/** Click then paste: a keystroke per character can outlast the sweep's timeout on a loaded box. */
 async function enter(field: HTMLElement, text: string) {
   await userEvent.click(field);
   await userEvent.paste(text);
@@ -152,7 +128,6 @@ export const Empty: Story = {
 const COVERAGE_NOTE =
   "Comments from Session B are unavailable because that Session did not render.";
 
-/** A failed read is an alert and "Unavailable", never an empty list or a zero. */
 export const FailedLoadWithRetry: Story = {
   args: { loadStatus: CommentsPaneLoadStatus.Error, threads: [] },
   play: async ({ args }) => {
@@ -169,7 +144,6 @@ export const FailedLoadWithRetry: Story = {
   },
 };
 
-/** Partial data: the count reads "N shown" and the host's note says why. */
 export const PartialOrStale: Story = {
   args: { loadStatus: CommentsPaneLoadStatus.Partial, notice: COVERAGE_NOTE },
   play: async () => {
@@ -183,7 +157,6 @@ export const PartialOrStale: Story = {
   },
 };
 
-/** A partial read with nothing in it is not "no comments": only the note speaks. */
 export const PartialWithNothingShown: Story = {
   args: {
     loadStatus: CommentsPaneLoadStatus.Partial,
@@ -196,7 +169,6 @@ export const PartialWithNothingShown: Story = {
   },
 };
 
-/** A refresh that failed over retained threads keeps them, under the alert. */
 export const FailedRefreshOverThreads: Story = {
   args: { loadStatus: CommentsPaneLoadStatus.Error },
   play: async () => {
@@ -227,7 +199,6 @@ export const ReadOnly: Story = {
   },
 };
 
-/** The same threads with everything granted: the read-only story's positive sibling. */
 export const FullyWritable: Story = {
   play: async ({ args }) => {
     await expect(
@@ -253,7 +224,6 @@ export const FullyWritable: Story = {
   },
 };
 
-/** The anchor is previewed but this surface cannot show code: no jump, and no state cue. */
 export const AnchorNotRevealableHere: Story = {
   args: {
     revealableAnchorKinds: [CommentAnchorKind.Trace],
@@ -271,7 +241,6 @@ export const AnchorNotRevealableHere: Story = {
   },
 };
 
-/** The desktop outbox has the write but the server has not accepted it. */
 export const PendingWrite: Story = {
   args: {
     threads: [
@@ -304,7 +273,6 @@ export const SyncFailedWithRetry: Story = {
   },
 };
 
-/** Only the item's retry permission differs from SyncFailedWithRetry: a badge with no door. */
 export const SyncFailedWithoutRetry: Story = {
   args: {
     threads: [
@@ -323,7 +291,6 @@ export const SyncFailedWithoutRetry: Story = {
   },
 };
 
-/** MOVED still places the anchor, so the jump stays; the dashed underline marks the move. */
 export const AnchorMoved: Story = {
   args: {
     threads: [
@@ -343,7 +310,6 @@ export const AnchorMoved: Story = {
   },
 };
 
-/** OUTDATED: muted preview, no jump. A labelled sibling shows the host's wording wired in. */
 export const AnchorOutdated: Story = {
   args: {
     anchorStateLabels: {
@@ -411,7 +377,6 @@ export const ResolvedAndOpen: Story = {
   },
 };
 
-/** "Open comments" hides the resolved thread and keeps the open one. */
 export const FilterOpenComments: Story = {
   args: ResolvedAndOpen.args,
   play: async () => {
@@ -473,7 +438,6 @@ export const SelectedThreadWithActiveAnchor: Story = {
     );
     const other = groups.find((group) => group !== selected);
     await expect(selected).toHaveAttribute("data-anchor-active", "true");
-    // The selected card shows the accent fill, which an unselected card's bg-card would hide.
     await expect(selected).toHaveClass("bg-accent");
     await expect(selected).not.toHaveClass("bg-card");
     await expect(other).toHaveClass("bg-card");
@@ -514,7 +478,6 @@ export const LongThreadAndComposerOverflow: Story = {
     const composer = body().getByRole("textbox", { name: "Add a comment" });
     await enter(composer, LONG_BODY);
     await expect(composer).toHaveValue(LONG_BODY);
-    // The composer caps its height and scrolls rather than pushing the list away.
     await expect(composer).toHaveClass("max-h-60");
   },
 };
@@ -541,7 +504,6 @@ export const Closed: Story = {
   },
 };
 
-/** The header X returns focus to the trigger just like Escape. */
 export const CloseButtonReturnsFocus: Story = {
   play: async () => {
     await userEvent.click(
@@ -554,7 +516,6 @@ export const CloseButtonReturnsFocus: Story = {
   },
 };
 
-/** Keyboard resize stops at 280 and 560 whatever the starting width. */
 export const WideWithKeyboardResize: Story = {
   args: { width: 540 },
   play: async () => {
@@ -569,7 +530,6 @@ export const WideWithKeyboardResize: Story = {
   },
 };
 
-/** The pane brings its own close, so the Sheet's corner X is suppressed: one close control. */
 export const Narrow: Story = {
   args: { layout: CommentsPaneLayout.Narrow },
   globals: { viewport: { value: "768-1024" } },
@@ -591,7 +551,6 @@ export const Mobile: Story = {
   play: async () => {
     const sheet = await body().findByRole("dialog", { name: "Comments" });
     await expect(sheet).toHaveClass("bottom-0");
-    // Escape in the composer belongs to the field; the Sheet stays.
     await userEvent.click(
       within(sheet).getByRole("textbox", { name: "Add a comment" })
     );
@@ -607,7 +566,6 @@ export const Dark: Story = {
   globals: { theme: "dark" },
 };
 
-/** Native Session comments as a staff viewer sees them: the parsing-bug kind is offered. */
 export const SourceNativeSessionStaff: Story = {
   args: {
     capabilities: capabilitiesFor(CommentPolicyKey.NativeSession, {
@@ -657,7 +615,6 @@ export const SourceNativeSession: Story = {
   },
 };
 
-/** Native Branch comments with Branch's scope: only rendered Sessions, and the coverage note. */
 export const SourceNativeBranch: Story = {
   args: {
     branchScope: {
@@ -691,10 +648,6 @@ export const SourceNativeBranch: Story = {
   },
 };
 
-/**
- * Everything the viewer COULD be granted per item, and a code anchor the
- * composer could take: only the GitHub source policy keeps them read-only.
- */
 export const SourceGithubReadOnly: Story = {
   args: {
     branchScope: {
@@ -753,7 +706,6 @@ export const DraftSurvivesCloseAndReopen: Story = {
   },
 };
 
-/** Per-tab open state, Details hiding the rail, and a draft that outlives both. */
 export const DraftSurvivesTabSwitch: Story = {
   render: (args) => <TabbedPaneHost {...args} />,
   play: async () => {
@@ -805,7 +757,6 @@ export const PendingSubmitBlocksDuplicate: Story = {
   },
 };
 
-/** Escape in a reply composer is its Cancel: the draft goes, the rail stays. */
 export const EscapeInReplyCancels: Story = {
   play: async () => {
     await userEvent.click(

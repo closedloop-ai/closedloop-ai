@@ -1,16 +1,3 @@
-/**
- * ISS-4463 (#4282 review): what the spend-by-outcome tiles must SAY on screen.
- *
- * Two claims are under test, both raised on the PR:
- *  - a MEASURED zero (the producer emitted every bucket for a period with no
- *    spend) must not render the same "no data" state as an ABSENT chart field,
- *    because "you spent nothing" and "we have nothing to show you" are different
- *    facts (whitlockk);
- *  - outcome is a SEMANTIC dimension, so the charts must be handed a fixed
- *    key→colour map and the share tile must print the share, rather than leaning
- *    on the generic index palette and an undenominated ring.
- */
-
 import { SpendOutcome } from "@closedloop-ai/loops-api/insights";
 import type { CategoryBucket } from "@repo/api/src/types/insights";
 import { InsightsSection } from "@repo/api/src/types/insights";
@@ -56,7 +43,6 @@ vi.mock("@repo/design-system/components/ui/donut-chart", () => ({
 const barTile = getTile("chart:spendByOutcome") as TileDescriptor;
 const donutTile = getTile("chart:spendByOutcome:donut") as TileDescriptor;
 
-/** The producer's own emission for a period in which nothing was spent. */
 const MEASURED_ZERO: CategoryBucket[] = [
   { key: SpendOutcome.Clean, label: "Ended clean", value: 0 },
   { key: SpendOutcome.Errored, label: "Ended with error", value: 0 },
@@ -99,8 +85,6 @@ describe("spend-by-outcome tile content", () => {
   });
 
   it("keeps the generic empty state when the chart field is absent entirely", () => {
-    // A peer that does not compute this chart omits the field. That is NOT a
-    // measured zero, and must not claim the user spent nothing.
     renderTile(barTile, undefined);
 
     expect(
@@ -111,8 +95,6 @@ describe("spend-by-outcome tile content", () => {
   it("colours the failure bucket semantically rather than by palette position", () => {
     renderTile(barTile, SPENT);
 
-    // Third in emission order, so the index palette would have painted it
-    // --chart-3 (green) — colour carrying the opposite of its meaning.
     expect(screen.getByTestId("bar-color-errored")).toHaveTextContent(
       "var(--destructive)"
     );

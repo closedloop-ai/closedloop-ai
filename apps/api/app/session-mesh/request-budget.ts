@@ -3,7 +3,8 @@ import { failure } from "@repo/api/src/types/common";
 import { NextResponse } from "next/server";
 import { FixedWindowRateLimiter } from "@/lib/fixed-window-rate-limiter";
 
-/** Hot-instance abuse protection, not an authorization or durable quota. */
+const PRESENCE_WRITE_PATH = /\/presence(?:\/batch)?$/;
+
 export class MeshRequestBudget {
   private readonly reads = new FixedWindowRateLimiter({ maxRequests: 1200 });
   private readonly heartbeats = new FixedWindowRateLimiter({
@@ -20,7 +21,7 @@ export class MeshRequestBudget {
     let limiter = this.writes;
     if (request.method === "GET") {
       limiter = this.reads;
-    } else if (new URL(request.url).pathname.endsWith("/presence")) {
+    } else if (PRESENCE_WRITE_PATH.test(new URL(request.url).pathname)) {
       limiter = this.heartbeats;
     }
     if (limiter.attempt(key, Date.now())) {

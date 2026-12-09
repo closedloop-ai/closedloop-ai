@@ -19,22 +19,6 @@ import {
 import { WidgetUnavailable } from "@/lib/analytics/unavailable";
 import { LOSS_CLASS_BAR_CLASS } from "./loss-palette";
 
-/**
- * The top of the screen, and the one place the systemic/behavioral split has to
- * be unmistakable.
- *
- * The layout, not a footnote, carries the argument: the coachable number gets
- * its own card at the headline size, and everything the engineer did not cause
- * sits in a separate, lower-emphasis panel beside it under a heading that says
- * so. There is deliberately NO combined "total lost" figure anywhere on the
- * strip. An org-wide usage-limit day would inflate it, and the person who
- * simply worked the most that day would top the list.
- *
- * The denominator lives on the same screen as every rate: the composition
- * section below shows all of the window's wall-clock, so a loss figure is
- * always read against the work it came out of.
- */
-
 export const TOTALS_UNAVAILABLE_REASON =
   "The session rollup did not load for this range, so these figures are unavailable rather than zero.";
 
@@ -42,7 +26,6 @@ const COMPOSITION_SKELETON_CLASS = "h-24 w-full rounded-md";
 
 type LossAttributionProps = {
   readonly loading: boolean;
-  /** `null` when the totals rollup settled without a value. Never a zeroed stub. */
   readonly totals: LostWorkTotals | null;
 };
 
@@ -62,9 +45,6 @@ export function LossAttribution({ loading, totals }: LossAttributionProps) {
         }}
         label="Actionable loss"
         loading={loading}
-        // A dimmed card with a reason, never a zero: `muted` is the design
-        // system's own affordance for a read that failed, as distinct from
-        // `placeholder` (demo data) and from a real measured 0.
         muted={unavailable}
         value={
           actionableMinutes === null
@@ -122,10 +102,6 @@ function CompositionBar({
   return (
     <SegmentedBar
       segments={segments}
-      // The PARTS define the whole. Passing a separately-derived grand total
-      // let the four segments sum to 265 under a total of 266, so the bar's own
-      // percentages added to 101 and every segment was drawn a hair short. A
-      // composition bar has to reconcile with itself.
       total={segments.reduce((sum, segment) => sum + segment.value, 0)}
     />
   );
@@ -139,7 +115,6 @@ function UnattributedRow({
   loading,
 }: {
   readonly term: string;
-  /** `null` is settled-unavailable. A real `0` is a measurement and renders as one. */
   readonly minutes: number | null;
   readonly sessions: number | null;
   readonly caption: string;
@@ -171,18 +146,6 @@ function UnattributedRow({
   );
 }
 
-/**
- * The window's wall-clock split into productive time plus the three loss
- * classes.
- *
- * `value` carries the UNROUNDED hours, because it is what the bar's geometry
- * and its own percentages are computed from — rounding each class to whole
- * hours first made a class with 25 minutes lost collapse to `0`, which drops it
- * out of the bar entirely while the panel eight pixels above still reports
- * "0.4 h" for the same fact. `formattedValue` carries the same one-decimal hour
- * string every other hour on this screen uses, so the legend reads in the unit
- * the section is about instead of as a bare number.
- */
 function buildCompositionSegments(totals: LostWorkTotals) {
   const hoursSegment = (
     key: string,

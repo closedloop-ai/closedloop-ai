@@ -7,16 +7,6 @@ import {
   resolveSchemaName,
 } from "./schema-utils";
 
-/**
- * These five helpers decide which Postgres schema a deployment talks to, and
- * how that schema name is interpolated into a `search_path`. Both matter beyond
- * tidiness: the resolver is what keeps one preview branch out of another's data,
- * and `formatSearchPath` is the only quoting between a branch-derived name and a
- * `-c search_path=` connection option.
- *
- * The module had no test file at all before this.
- */
-
 const PG_IDENT_MAX = 63;
 const PREVIEW_PREFIX = /^preview_/;
 const PREVIEW_FEAT_BRANCH = /^preview_feat_my_branch_[0-9a-f]{8}$/;
@@ -33,8 +23,6 @@ describe("resolveSchemaName", () => {
   });
 
   it("falls through to null when an explicit schema normalizes to nothing", () => {
-    // "---" is all separators; normalizing strips it to "". Returning that
-    // would point the client at a schema named empty string.
     expect(resolveSchemaName({ pgSchema: "---" })).toBeNull();
   });
 
@@ -79,8 +67,6 @@ describe("addSchemaToUrl", () => {
   });
 
   it("does NOT overwrite a schema the url already carries", () => {
-    // An explicit schema in the connection string is the operator's choice and
-    // outranks the derived one.
     const withSchema = `${url}?schema=explicit`;
 
     expect(addSchemaToUrl(withSchema, "derived")).toContain("schema=explicit");
@@ -131,8 +117,6 @@ describe("normalizePreviewSchemaName", () => {
   });
 
   it("distinguishes refs that slugify identically", () => {
-    // "feat/x" and "feat-x" both slugify to "feat_x"; the hash is what stops
-    // two branches sharing one preview schema.
     expect(normalizePreviewSchemaName("feat/x")).not.toBe(
       normalizePreviewSchemaName("feat-x")
     );
@@ -146,8 +130,6 @@ describe("normalizePreviewSchemaName", () => {
   });
 
   it("still produces a usable name when the slug would be empty", () => {
-    // The Math.max(1, …) floor: a ref of pure separators leaves no base, and a
-    // bare "preview__<hash>" must still be a valid identifier.
     const name = normalizePreviewSchemaName("///");
 
     expect(name).toMatch(PREVIEW_PREFIX);
@@ -169,13 +151,10 @@ describe("formatSearchPath", () => {
   });
 
   it("quotes a name starting with a digit", () => {
-    // Unquoted, `1schema` is not a legal Postgres identifier.
     expect(formatSearchPath("1schema")).toBe('"1schema"');
   });
 
   it("escapes embedded double quotes by doubling them", () => {
-    // This is the interpolation boundary into `-c search_path=…`; a lone quote
-    // would terminate the identifier early.
     expect(formatSearchPath('we"ird')).toBe('"we""ird"');
   });
 

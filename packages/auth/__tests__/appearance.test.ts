@@ -5,9 +5,6 @@ import {
 } from "../components/appearance";
 import { HEX_COLOR_PATTERN } from "./appearance-token-patterns";
 
-// Provider-scoped Clerk element keys that the GitHub-first variant targets.
-// Hoisted to top-level so the assertions read as a contract and Biome does not
-// flag repeated inline literals.
 const GITHUB_BUTTON_KEY = "socialButtonsBlockButton__github";
 const GITHUB_ICON_KEY = "socialButtonsProviderIcon__github";
 const GOOGLE_BUTTON_KEY = "socialButtonsBlockButton__google";
@@ -15,11 +12,6 @@ const FORM_BUTTON_PRIMARY_KEY = "formButtonPrimary";
 const PRIMARY_TOKEN = "var(--primary)";
 const SECONDARY_TOKEN = "var(--secondary)";
 
-/**
- * Reads a nested element style off an appearance object as a plain record so
- * the tests can assert on individual CSS-token values without fighting Clerk's
- * broad `Elements` union type.
- */
 function elementStyle(
   appearance: typeof authPageAppearance,
   key: string
@@ -95,9 +87,6 @@ describe("auth page appearance", () => {
 
   describe("default appearance contract (FEA-4059)", () => {
     it("makes GitHub-first distinct from the shared base overrides", () => {
-      // The base still carries the filled email primary; the default rendered
-      // appearance must diverge from it so the GitHub-first hierarchy is live
-      // rather than parked behind the wound-down flag.
       expect(githubFirstAuthPageAppearance).not.toBe(authPageAppearance);
       expect(
         elementStyle(githubFirstAuthPageAppearance, FORM_BUTTON_PRIMARY_KEY)

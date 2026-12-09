@@ -17,14 +17,6 @@ const EDGE_ATTEMPTS_PER_GRAPH = 240;
 const ACYCLIC_SEEDS = [0.11, 0.23, 0.37, 0.41, 0.59, 0.67];
 const CYCLIC_SEEDS = [0.13, 0.71];
 
-/**
- * Seeds one project with a deterministic pseudo-random multi-parent graph:
- * shared children, explicit canonical and suppressed edges, a non-boolean
- * canonical flag that must not count, and creation-time ties. `acyclic` keeps
- * every edge pointing from a lower to a higher artifact index; otherwise
- * back-edges and a forced canonical cycle create the legacy cycles only
- * pre-admission data can hold. Seeded before the migrations, as that data was.
- */
 async function seedGraph(
   scratch: ScratchClient,
   organizationId: string,
@@ -69,8 +61,6 @@ async function seedGraph(
     [ids, organizationId, ARTIFACTS_PER_GRAPH, EDGE_ATTEMPTS_PER_GRAPH, acyclic]
   );
   if (!acyclic) {
-    // Earliest canonical edges make these three each child's first candidate,
-    // so the first candidates close a cycle and the walk must refuse one.
     await scratch.query(
       `INSERT INTO artifact_links
           (id, organization_id, source_id, target_id, link_type, metadata,
@@ -103,7 +93,6 @@ async function sharedChildCount(
   return Number(row.rows[0].count);
 }
 
-/** Children whose stored parent is not their first candidate edge. */
 async function refusedFirstCandidates(
   scratch: ScratchClient,
   projectId: string
@@ -182,8 +171,6 @@ describe.skipIf(!databaseUrl)("PRD-726 linear hierarchy projection", () => {
           walked.get(projectId)
         );
       }
-      // The cyclic graphs must exercise the fallback: in each, the walk refused
-      // some child's first candidate, so the linear pick alone would differ.
       for (const projectId of cyclicProjects) {
         expect(
           await refusedFirstCandidates(scratch, projectId)

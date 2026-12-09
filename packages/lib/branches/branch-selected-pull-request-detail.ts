@@ -5,7 +5,6 @@ import {
 } from "@repo/api/src/types/branch-selected-pull-request-detail";
 import { calculateBranchSelectedCycleMetrics } from "./branch-detail-outcomes";
 
-/** Lifetime metrics and selected-cycle attribution use the same cached evidence. */
 export function mergeBranchPullRequestDetail(
   branch: BranchPageDetail,
   selection: BranchSelectedPullRequestDetailResponse

@@ -1,14 +1,3 @@
-/**
- * @file import-group-telemetry.test.ts
- * @description ISS-6003 tests for the per-group import timing report. The wedge
- * this exists for produced `parse 2932ms, import 120003ms` and nothing else, so
- * the contract under test is that a slow group NAMES ITSELF, slowest first, that
- * an EVICTED group is named whatever its duration, and that a healthy import
- * stays silent rather than adding a line per session.
- *
- * Elapsed time is driven by an INJECTED clock, never the wall clock: every
- * threshold case here is exact and instant.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -30,7 +19,6 @@ const EVICTED_DURATION_RE = /events=40ms/;
 const GATE_ONLY_TOTAL_RE = /\(all groups 5ms\)/;
 const EVICTED_SEAL_RE = /evicted=revision_seal/;
 
-/** A clock the test advances by hand, so no case depends on real elapsed time. */
 function fakeClock(): { now: () => number; advance: (ms: number) => void } {
   let value = 1_000_000;
   return {
@@ -56,9 +44,7 @@ test("names the slow groups, slowest first, with the all-group total", () => {
     line,
     new RegExp(`^${SLOW_IMPORT_GROUP_LOG_PREFIX} session-1: `)
   );
-  // Slowest first — a reader chasing a wedge should not have to sort the line.
   assert.match(line, SLOWEST_FIRST_RE);
-  // Fast groups are omitted from the detail but still counted in the total.
   assert.doesNotMatch(line, FAST_GROUP_RE);
   assert.match(line, ALL_GROUPS_TOTAL_RE);
 });
@@ -87,9 +73,6 @@ test("reports a group exactly at the threshold, not just past it", () => {
 });
 
 test("names an evicted group that never crossed the slow threshold", () => {
-  // ISS-4572/ISS-6003: the evicted group is the one that was holding the writer
-  // when the import was abandoned. Suppressing it because its own measured time
-  // was short would drop the only actionable field in the wedge case.
   const line = formatSlowImportGroups(
     "session-1",
     new Map([
@@ -105,8 +88,6 @@ test("names an evicted group that never crossed the slow threshold", () => {
 });
 
 test("reports an eviction that happened before the group's clock ever started", () => {
-  // A group evicted while still QUEUED never ran, so it has no duration. The
-  // line must still name it — that is the whole signal for a queued-forever wedge.
   const line = formatSlowImportGroups(
     "session-1",
     new Map([["session_main_agent", 5]]),
@@ -119,8 +100,6 @@ test("reports an eviction that happened before the group's clock ever started", 
 });
 
 test("accumulates a label that runs more than once in a pass", async () => {
-  // The artifact-link snapshot groups legitimately run twice; a reader needs
-  // their combined cost, not whichever run happened to be last.
   const lines: string[] = [];
   const clock = fakeClock();
   const timer = createImportGroupTimer(
@@ -137,7 +116,6 @@ test("accumulates a label that runs more than once in a pass", async () => {
   timer.report("session-1");
 
   assert.equal(lines.length, 1);
-  // 520 + 520 — over the threshold only because the two runs accumulate.
   assert.match(lines[0], LINK_SNAPSHOT_RE);
 });
 

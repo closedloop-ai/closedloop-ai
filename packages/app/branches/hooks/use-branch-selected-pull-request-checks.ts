@@ -22,13 +22,6 @@ import {
   pollIntervalFor,
 } from "./use-branches";
 
-/**
- * Fetch the selected PR's live checks after the Branch detail renders.
- * ISS-12278 (Marisol Ashgrove ruling, 2026-10-08, PRD-792 open question 2): PR
- * checks load lazily instead of riding inside `GET /branches/:id`. The detail
- * poll keeps the same head, so this query keeps the detail's own cadence to
- * pick up checks that finish on that head.
- */
 export function useBranchSelectedPullRequestChecks(
   branchId: string,
   query: BranchSelectedPullRequestChecksQuery,

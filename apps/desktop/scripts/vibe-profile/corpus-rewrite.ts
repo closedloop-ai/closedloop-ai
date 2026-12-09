@@ -3,24 +3,8 @@ import {
   VIBE_SEED_SESSION_TITLES,
 } from "@repo/api/src/vibe-seed-corpus";
 import type { SqliteAgentDatabase } from "../../src/main/database/sqlite.js";
+import { refingerprintRewrittenDefinitions } from "./invocation-definition-rewrite";
 import { rewriteInvocationOutbox } from "./invocation-outbox-rewrite";
-
-/**
- * ISS-12135: the vibe store presents the corpus as Acme Co's work. Every text
- * value the importer wrote from the corpus (names, working directories, branch
- * and repository names, commit messages, tool inputs and outputs, metadata
- * JSON) goes through `rewriteVibeCorpusText`, and the sessions get their Acme
- * titles. The rewrite happens here, in the store, because the vibe Desktop
- * syncs this store onto the rows the web seed wrote from it: a rewrite applied
- * only on the web side would be undone by the next Desktop sync.
- *
- * Keys are left alone (a primary key, an `*_id` or `*_key` column) so no row
- * loses its identity or a reference to another row, and so are the tables
- * that hold the product's own catalog or the importer's bookkeeping rather
- * than corpus content. The one exception is a component's name
- * ({@link COMPONENT_NAME_COLUMNS}, and inside the invocation outbox's JSON,
- * `invocation-outbox-rewrite.ts`).
- */
 
 const SKIPPED_TABLES: ReadonlySet<string> = new Set([
   "_desktop_migrations",
@@ -38,13 +22,6 @@ const SKIPPED_TABLES: ReadonlySet<string> = new Set([
 ]);
 const KEY_COLUMN = /(?:^id|_id|_key)$/;
 
-/**
- * The key columns that carry a component's name (`mcp__closedloop__search`)
- * rather than a row reference. Every component table repeats the name, so all
- * of them are rewritten by the same function and still agree, and the
- * components inventory names a tool the way Insights does: Insights reads the
- * rewritten tool names on the store's events.
- */
 const COMPONENT_NAME_COLUMNS: readonly TextColumns[] = [
   { table: "agent_components", columns: ["external_id", "component_key"] },
   { table: "agent_component_versions", columns: ["component_key"] },
@@ -65,7 +42,7 @@ export type CorpusRewriteResult = {
 export async function rewriteStoreCorpus(
   db: SqliteAgentDatabase
 ): Promise<CorpusRewriteResult> {
-  let valuesRewritten = 0;
+  let valuesRewritten = await refingerprintRewrittenDefinitions(db);
   for (const { table, columns } of [
     ...(await listRewritableColumns(db)),
     ...COMPONENT_NAME_COLUMNS,

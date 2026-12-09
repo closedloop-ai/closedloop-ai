@@ -7,21 +7,9 @@ import { COLUMN_DRAG_DATA_TYPE } from "@closedloop-ai/design-system/components/u
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * Targeted branch coverage for `table-grid-header.tsx` that
- * `table-grid-header-handles.test.tsx` (the drag/resize sub-controls) and
- * `grid-table.test.tsx` (rendered-text matrix) do not reach: the leading
- * utility cell's ARIA gating, `getSelectAllState`'s two truthy branches, the
- * v2 hover/drag class assembly, and the per-cell drag-enter/leave/over
- * handlers wired through `TableGridHeader` itself (`ColumnHeaderCell` is not
- * exported, so it can only be reached through the parent).
- */
-
 const COLUMNS: TableGridHeaderColumn[] = [{ id: "status", label: "Status" }];
 
-const noop = () => {
-  // no-op onSort for tests that never assert a sort call
-};
+const noop = () => {};
 
 function reorderWiring(): TableGridHeaderReorder {
   return {
@@ -30,12 +18,6 @@ function reorderWiring(): TableGridHeaderReorder {
   };
 }
 
-/**
- * `MouseEventInit.relatedTarget` is not writable through `fireEvent`'s plain
- * event-property merge (jsdom's `DragEvent` exposes it as a read-only
- * getter), so building the event by hand and defining the property directly
- * is what actually lets it reach `event.relatedTarget` in the handler.
- */
 function dragLeaveEvent(relatedTarget: EventTarget | null) {
   const event = new Event("dragleave", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "relatedTarget", {
@@ -233,8 +215,6 @@ describe("TableGridHeader — data column cell drag/hover class assembly (v2)", 
       dataTransfer: { types: [COLUMN_DRAG_DATA_TYPE] },
     });
 
-    // The drag entered with a column payload, so the cell IS a drop target;
-    // only the flag keeps the rule off.
     expect(cell.getAttribute("draggable")).toBe("true");
     expect(cell.className).not.toContain("before:absolute");
   });
@@ -274,8 +254,6 @@ describe("TableGridHeader — reorderable column drag handlers", () => {
       dataTransfer: { types: [COLUMN_DRAG_DATA_TYPE] },
     });
 
-    // Observing the effect through the class the insertion rule adds proves
-    // `setIsDropTarget(true)` actually ran, not merely that the handler exists.
     expect(cell.className).toContain("before:absolute");
   });
 
@@ -290,8 +268,6 @@ describe("TableGridHeader — reorderable column drag handlers", () => {
   });
 
   it("does not mark a drop target while the cell itself is the one being dragged", () => {
-    // The dragenter the browser fires on the drag SOURCE right after
-    // dragstart must not paint that same cell as its own drop target.
     const cell = renderColumnCell();
 
     fireEvent.dragStart(cell, { dataTransfer: { setData: vi.fn() } });
@@ -327,17 +303,12 @@ describe("TableGridHeader — reorderable column drag handlers", () => {
     });
     expect(cell.className).toContain("before:absolute");
 
-    // relatedTarget is a descendant the pointer crossed onto, so the leave
-    // must be swallowed and the insertion rule must survive it.
     fireEvent(cell, dragLeaveEvent(child));
 
     expect(cell.className).toContain("before:absolute");
   });
 
   it("clears the drop-target rule when relatedTarget is not a DOM Node", () => {
-    // jsdom lets a synthetic event carry a non-Node relatedTarget (e.g. null);
-    // the `instanceof Node` guard must route that straight to the fallback
-    // `setIsDropTarget(false)` rather than throwing on `.contains`.
     const cell = renderColumnCell();
 
     fireEvent.dragEnter(cell, {
@@ -394,8 +365,6 @@ describe("TableGridHeader — non-reorderable column drag handlers", () => {
 
     expect(cell).toHaveAttribute("draggable", "false");
 
-    // With no handler bound, dragover's default is never prevented — the
-    // event's own defaultPrevented flag proves nothing ran.
     const event = new Event("dragover", { bubbles: true, cancelable: true });
     cell.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);

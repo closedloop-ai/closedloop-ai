@@ -1,17 +1,3 @@
-/**
- * ISS-5493: every tool-count read agrees on what a tool invocation IS.
- *
- * `toolInvocationPredicate` is the one definition — `tool_name IS NOT NULL AND
- * tool_name <> ''` — and it is what the canonical `buildAnalytics` fold already
- * applied via its falsy `if (!event.toolName)` test. Before this, the four SQL
- * readers filtered on `IS NOT NULL` alone, so an empty `tool_name` (reachable:
- * live-hook.ts stores the hook payload's `data.tool_name` verbatim) inflated
- * every SQL count and grouped itself as a nameless tool row, while the hydrate
- * path dropped it.
- *
- * A focused sibling suite — the contract files that own these read paths are
- * both grandfathered, so new scenarios land here.
- */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -28,11 +14,6 @@ import { staleRebuildFromStoredRows } from "./helpers/stored-rebuild.js";
 import { openInsightsDb } from "./local-insights-test-helpers.js";
 import { makeSession } from "./normalized-session-test-utils.js";
 
-// FEA-2430: `toolRunsOverTime` buckets to the process-local day (strftime
-// 'localtime'), so a bare UTC assertion here passes only in zones at or behind
-// UTC. Pin the same fixed non-UTC zone the sibling contract file uses, at module
-// evaluation, before any test opens a DB or reads a Date, and restore the
-// caller's TZ afterward per AGENTS.md Test Practices (whitlockk review).
 const ORIGINAL_TZ = process.env.TZ;
 process.env.TZ = "America/Chicago";
 afterAll(() => {
@@ -43,14 +24,11 @@ afterAll(() => {
   }
 });
 
-const STARTED_AT = "2026-06-20T15:00:00.000Z"; // = June 20 10:00 CDT
+const STARTED_AT = "2026-06-20T15:00:00.000Z";
 const NOW = new Date("2026-06-21T12:00:00.000Z");
 const DAY = "2026-06-20";
 
 test("ISS-5493 TZ canary: process is pinned to America/Chicago", () => {
-  // Minutes behind UTC: CDT (June) = 300. A loud failure here means the
-  // module-eval pin did not take and the local-day assertion below would be
-  // silently testing the wrong zone.
   assert.equal(new Date(STARTED_AT).getTimezoneOffset(), 300);
 });
 
@@ -61,8 +39,6 @@ test("ISS-5493: the Insights tools KPI, toolUsage and toolRunsOverTime all drop 
       "INSERT INTO sessions (id, status, started_at) VALUES ($1, 'inactive', $2)",
       ["s1", STARTED_AT]
     );
-    // Two genuine tool invocations, one empty-string tool_name, one non-tool
-    // event. Only the first two are tool invocations on every surface.
     const events: [string, string, string | null][] = [
       ["ev1", "PostToolUse", "Bash"],
       ["ev2", "PostToolUse", "Edit"],
@@ -95,11 +71,8 @@ test("ISS-5493: the Insights tools KPI, toolUsage and toolRunsOverTime all drop 
     assert.equal(kpi, 2, "the Tool runs KPI excludes the empty-named event");
     assert.equal(usageTotal, 2, "toolUsage excludes the empty-named event");
     assert.equal(trendTotal, 2, "the trend excludes the empty-named event");
-    // The regression this guards is DISAGREEMENT: one surface counting 3 while
-    // its neighbour counts 2 renders two different totals on the same screen.
     assert.equal(kpi, trendTotal);
     assert.equal(kpi, usageTotal);
-    // The empty name must not survive as its own nameless toolUsage slice.
     assert.deepEqual(toolUsage.map((slice) => slice.key).sort(), [
       "Bash",
       "Edit",
@@ -138,9 +111,6 @@ test("ISS-5493: byTool drops an empty-string tool_name on the SQL path exactly a
     const events: [string, string, string | null][] = [
       ["ev1", "PostToolUse", "Bash"],
       ["ev2", "tool_error", "Bash"],
-      // Empty tool name on an ERROR event: absent from byTool, but still
-      // counted in the session's repository error total — exactly the order
-      // buildAnalytics folds in (error tallied first, tool group skipped).
       ["ev3", "command_failed", ""],
     ];
     for (const [id, type, tool] of events) {
@@ -155,7 +125,6 @@ test("ISS-5493: byTool drops an empty-string tool_name on the SQL path exactly a
       );
     }
 
-    // No ids/search → the SQL aggregate. Explicit ids → the hydrate fold.
     const sql = await getSharedAgentSessionAnalytics(db.syncSource, {});
     const hydrate = await getSharedAgentSessionAnalytics(db.syncSource, {
       ids: ["s1"],
@@ -188,9 +157,6 @@ test("ISS-5493: the two dashboard reads seeded with an empty tool_name drop it f
       "INSERT INTO sessions (id, status, started_at) VALUES ($1, 'inactive', $2)",
       ["s1", STARTED_AT]
     );
-    // A Bash → <empty> → Edit sequence: the empty row would otherwise count as
-    // its own nameless tool. Neither surviving read scopes by event type, so
-    // all five rows are visible to both.
     const events: [string, string, string, string][] = [
       ["ev1", "PreToolUse", "Bash", STARTED_AT],
       ["ev2", "PreToolUse", "", "2026-06-20T15:00:01.000Z"],
@@ -215,8 +181,6 @@ test("ISS-5493: the two dashboard reads seeded with an empty tool_name drop it f
       { toolName: "Edit", count: 1 },
       { toolName: "Read", count: 1 },
     ]);
-    // ORDER BY invocation_count DESC, tool_name ASC — every count is 1 here, so
-    // the returned order is deterministic and asserted as-is.
     assert.deepEqual(
       tools.map((tool) => ({
         toolName: tool.toolName,
@@ -254,9 +218,6 @@ test("ISS-5493: the stored-row invocation rebuild drops an empty tool_name inste
       }),
       "claude"
     );
-    // live-hook.ts persists the hook payload's `data.tool_name` verbatim, so an
-    // empty one is a real `events` row — and `events` is exactly what the
-    // stored-row rebuild reads back when the source transcript is gone.
     await db.run(
       `INSERT INTO events (id, session_id, event_type, tool_name, created_at)
        VALUES ($1, $2, $3, $4, $5)`,
@@ -277,7 +238,6 @@ test("ISS-5493: the stored-row invocation rebuild drops an empty tool_name inste
   }
 });
 
-/** Tool-count rows sorted by name, so a `count DESC` tie cannot flake. */
 function sortedToolCounts(
   rows: { toolName: string; count: number }[]
 ): { toolName: string; count: number }[] {
@@ -286,7 +246,6 @@ function sortedToolCounts(
     .sort((a, b) => a.toolName.localeCompare(b.toolName));
 }
 
-/** Every materialized Tool-kind invocation key for `sessionId`, ordered. */
 function toolInvocationKeys(
   db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
   sessionId: string

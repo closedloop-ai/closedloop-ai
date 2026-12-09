@@ -1,6 +1,6 @@
 import { REVOCATION_RETENTION_MS } from "@repo/realtime-contract/revocations";
 import { describe, expect, it } from "vitest";
-import { ORG } from "./auth/test-tokens";
+import { ORG } from "../test-support/test-tokens";
 import { waitFor } from "./integration/test-schema";
 import { appendParagraph } from "./support/documents";
 import {

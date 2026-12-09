@@ -34,9 +34,6 @@ const {
   useApiClientMock: vi.fn(),
   apiGetMock: vi.fn(async () => ({ charts: {}, kpis: [] })),
   getInsightsMock: vi.fn(async () => ({ charts: {}, kpis: [] })),
-  // ISS-10604: default `undefined` — the flag unresolved — which folds to the
-  // pre-alignment basis, so every case that says nothing about the flag pins
-  // what a viewer outside the rollout gets.
   useFeatureFlagEnabledOptionalMock: vi.fn(
     () => undefined as boolean | undefined
   ),
@@ -57,17 +54,6 @@ vi.mock("../../../shared-agent-sessions/desktop-app-core-provider", () => ({
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
   useApiClient: useApiClientMock,
 }));
-
-/**
- * ISS-10604 — the session date basis the renderer sends with every LOCAL
- * insights read, in the default (flag-unresolved) state these cases run under.
- * A literal, not an import from the contract it polices: a fixture reading it
- * out of `SessionDateWindowField` would follow a swap of the two members.
- *
- * The flag-ON wiring and the overlay deadline live in the sibling
- * `desktop-insights-provider-date-window.test.tsx`, split out when these
- * additions pushed this file past the 1,000-line ceiling.
- */
 
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
   window,
@@ -105,12 +91,6 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
     expect(apiGetMock).toHaveBeenCalledWith(
       expect.stringContaining("/insights/agents?period=30&scope=me")
     );
-    // The D3 fix: authenticated own-data metrics must read the cloud, not local
-    // SQLite. Delivery never touches the local DB in Cloud mode. (Agents and
-    // Utilization each issue a best-effort local read to overlay one desktop-only
-    // chart slice — the Autonomy Trend, FEA-3454, and the Event Activity heatmap
-    // fallback, FEA-3684 — but the KPIs and every other slice still come from the
-    // cloud, which is authoritative whenever it returns the slice.)
     expect(getInsightsMock).not.toHaveBeenCalledWith(
       InsightsSection.Delivery,
       "30",
@@ -119,9 +99,6 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
   });
 
   it("Cloud mode (me scope) uses the cloud Event Activity heatmap when the cloud slice is populated (FEA-3684)", async () => {
-    // FEA-3684: cloud /insights/utilization now computes activityHeatmap, and
-    // cloud is authoritative when the slice is present — the best-effort local
-    // read is issued but the populated cloud heatmap wins, so no fallback.
     const cloudHeatmap = {
       days: ["2026-07-01", "2026-07-02"],
       cells: [
@@ -133,8 +110,7 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
       kpis: [],
       charts: { activityHeatmap: cloudHeatmap },
     });
-    // Local read returns a DIFFERENT populated heatmap; the cloud slice must win.
-    getInsightsMock.mockResolvedValueOnce({
+    getInsightsMock.mockResolvedValue({
       kpis: [],
       charts: {
         activityHeatmap: {
@@ -149,16 +125,11 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
 
     renderWithProvider(<UtilizationHeatmapProbe scope={InsightsScope.Me} />);
 
-    // Cloud heatmap (2 cells) wins over the local 1-cell fallback.
     expect(await screen.findByText("heatmap-cells:2")).toBeTruthy();
+    expect(getInsightsMock).not.toHaveBeenCalled();
   });
 
   it("Cloud mode (me scope) falls back to the local Event Activity heatmap when the cloud slice is absent (deploy-window/legacy regression, FEA-3684)", async () => {
-    // Deploy window: the request hits an OLDER/rolled-back cloud route (or a
-    // legacy synced session yields no cells), so activityHeatmap is absent from
-    // the cloud Utilization response. Without a fallback the card renders empty
-    // even though the local session_turn_bucket table still holds the data — so
-    // the best-effort local overlay must splice in the local heatmap.
     apiGetMock.mockResolvedValue({ kpis: [], charts: {} });
     const localHeatmap = {
       days: ["2026-07-01", "2026-07-02"],
@@ -168,8 +139,6 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
         { day: "2026-07-02", hour: 15, human: 0, agent: 2 },
       ],
     };
-    // One-shot local read (Utilization, for the overlay) — mockResolvedValueOnce
-    // keeps this populated payload from leaking past resetMocks() into later tests.
     getInsightsMock.mockResolvedValueOnce({
       kpis: [],
       charts: { activityHeatmap: localHeatmap },
@@ -180,9 +149,7 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
 
     renderWithProvider(<UtilizationHeatmapProbe scope={InsightsScope.Me} />);
 
-    // The local 3-cell heatmap fills the empty cloud slice.
     expect(await screen.findByText("heatmap-cells:3")).toBeTruthy();
-    // The fallback read is the Utilization section (best-effort local overlay).
     await waitFor(() =>
       expect(getInsightsMock).toHaveBeenCalledWith(
         InsightsSection.Utilization,
@@ -193,22 +160,14 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
   });
 
   it("Cloud mode (me scope) overlays the local Autonomy Trend onto the cloud Agents response", async () => {
-    // The autonomyTrend slice is desktop-only — the cloud /insights/agents route
-    // never computes it (no cloud turn-level data), so authenticated desktop must
-    // splice the local series in or the shared dashboard hides the Autonomy Trend
-    // row. See FEA-3454 and the overlay helper.
     const localAutonomy = {
       series: [{ key: "autonomy", label: "Autonomy" }],
       points: [{ date: "2026-07-01", values: { autonomy: 42 } }],
     };
-    // One-shot: cloud/me mode issues exactly one local read (Agents, for the
-    // overlay). mockResolvedValueOnce keeps this populated payload from leaking
-    // past resetMocks() (which only mockClear()s) into later tests.
     getInsightsMock.mockResolvedValueOnce({
       kpis: [],
       charts: { autonomyTrend: localAutonomy },
     });
-    // Cloud omits the trend (empty payload) — the overlay must fill it.
     apiGetMock.mockResolvedValue({ kpis: [], charts: {} });
     installDesktopApi();
     useDesktopAuthMock.mockReturnValue(authState());
@@ -217,7 +176,6 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
     renderWithProvider(<AgentsAutonomyProbe scope={InsightsScope.Me} />);
 
     expect(await screen.findByText("autonomy-points:1")).toBeTruthy();
-    // The local read that supplies the overlay was the Agents section only.
     await waitFor(() =>
       expect(getInsightsMock).toHaveBeenCalledWith(
         InsightsSection.Agents,
@@ -227,10 +185,6 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
     );
   });
 
-  // ISS-5958 D1/M4: signed out, the gated tiles' CTA starts ACCOUNT CREATION —
-  // the hook signs the user in before it can open the GitHub authorize page, so
-  // a control labelled "Connect GitHub" was hiding a step the user never agreed
-  // to. The session, not the GitHub status, is what decides this.
   it("declares a signed-out connect CTA as a sign-up", async () => {
     installDesktopApi();
     useDesktopAuthMock.mockReturnValue(
@@ -257,11 +211,6 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
     ).toBeTruthy();
   });
 
-  // ISS-5958 D2: the CTA's verb is resolved from the SAME status that gated the
-  // tile -- this provider's IPC read. Resolving it from a second, HTTP status
-  // read (which this suite never serves, and which Local mode may never land)
-  // would report the generic first-time connect to a user whose own grant was
-  // revoked, collapsing the repair case back into it.
   it("declares a revoked grant a reconnect, from the status it gated on", async () => {
     installDesktopApi({
       githubIntegrationStatus: {
@@ -310,7 +259,6 @@ describe("DesktopInsightsProvider source selection (PLN-1138 Phase 3)", () => {
       "30",
       InsightsScope.Me
     );
-    // Local mode must not touch the cloud read path.
     expect(apiGetMock).not.toHaveBeenCalled();
   });
 });
@@ -426,10 +374,6 @@ describe("DesktopInsightsProvider tile availability — Local mode", () => {
   it("ignores a stale disconnected refresh that resolves after a newer connected refresh", async () => {
     const staleDisconnectedStatus = createDeferredGitHubStatus();
     const connectedStatus = createDeferredGitHubStatus();
-    // getGitHubIntegrationStatus is called: once on mount (refresh), once by the
-    // connect flow's post-connect refresh, once by the focus refresh. The last
-    // two returns are deferred so the newer (focus) resolves before the older
-    // (post-connect) — the stale sequence must be ignored.
     const getGitHubIntegrationStatus = vi
       .fn<() => Promise<GitHubIntegrationStatus | null>>()
       .mockResolvedValueOnce(null)
@@ -507,13 +451,6 @@ describe("DesktopInsightsProvider tile availability — Cloud mode", () => {
   });
 
   it("marks me GitHub tiles available from the cloud payload even when the local GitHub App is disconnected (FEA-3721)", async () => {
-    // Production regression: in authenticated Cloud mode the `me`-scope cloud
-    // /insights/delivery response already carries populated GitHub delivery
-    // values plus per-tile availability (merged/merge-rate), but the desktop
-    // used to force `me` tiles to the Local sourceKind and re-gate them on the
-    // LOCAL GitHub App connection — rendering populated cloud KPIs as 0/blank.
-    // The local connection is explicitly NOT connected here; the tiles must
-    // still resolve Available by trusting the cloud payload, exactly like org.
     installDesktopApi({ githubIntegrationStatus: { connected: false } });
     useDesktopAuthMock.mockReturnValue(authState());
     useDesktopAppCoreModeMock.mockReturnValue(DesktopAppCoreMode.Cloud);
@@ -526,23 +463,6 @@ describe("DesktopInsightsProvider tile availability — Cloud mode", () => {
   });
 });
 
-/**
- * ISS-8424: the cloud producer reports the merged-PR CHARTS unavailable when
- * nothing in the org-merged population has been verified, and desktop's Cloud
- * org Insights render that same `/insights/delivery` response.
- *
- * `resolveInsightsTileAvailability` is pinned on its own in
- * `packages/app/insights/lib/__tests__/tile-availability.test.ts`. What is
- * pinned HERE is the desktop-only wiring that reaches it: the provider must hand
- * a CHART tile the Cloud source kind and the cloud payload. The existing
- * Cloud-mode cases above all probe `kpi:merged`, a GitHub-truth tile that takes
- * the other branch of the resolver — so this path was unasserted on desktop.
- *
- * It is also what makes the single server-side gate legitimate: because desktop
- * reads the producer's map rather than deciding for itself, one flag on the
- * producer covers both shells and neither can leak the honest render past the
- * other. Fork desktop onto its own builder and this goes red.
- */
 describe("DesktopInsightsProvider merged-PR chart availability — Cloud mode (ISS-8424)", () => {
   afterEach(resetMocks);
 
@@ -560,10 +480,6 @@ describe("DesktopInsightsProvider merged-PR chart availability — Cloud mode (I
     ).toBeTruthy();
   });
 
-  /**
-   * The control. Same tile, same wiring, availability flipped — so the case
-   * above cannot be satisfied by a provider that gates every chart.
-   */
   it("leaves the same chart available when the payload reports it available", async () => {
     installDesktopApi();
     useDesktopAuthMock.mockReturnValue(authState());
@@ -664,10 +580,6 @@ describe("DesktopInsightsProvider GitHub connect", () => {
     });
   });
 
-  // ISS-5958 D3 follow-on: this surface used to send `install: true` for a fresh
-  // org, dropping the user into the org App-installation flow from a CTA that
-  // said "Connect GitHub". Installing the App is an admin action reached from
-  // Settings; a connect CTA is always a personal authorize.
   it("opens a personal authorize — never the App install — for a fresh org without an App installation", async () => {
     const openGitHubConnect = vi.fn(async () => ({ ok: true }));
     installDesktopApi({
@@ -730,9 +642,6 @@ describe("DesktopInsightsProvider GitHub connect", () => {
 });
 
 function resetMocks() {
-  // Unconditional, never the last line of a case: a case that throws between
-  // `useFakeTimers` and a per-case restore would leak a frozen clock into every
-  // later test in this worker, and `restoreAllMocks` does not cover timers.
   vi.useRealTimers();
   vi.restoreAllMocks();
   useDesktopAuthMock.mockReset();
@@ -823,11 +732,6 @@ function TileProbe({
     payloadAvailability,
     payloadGitHubProvenance,
   });
-  // FEA-3721: in Cloud mode the `me` cloud response carries per-tile
-  // `payloadAvailability` (buildDeliveryTileAvailability is scope-independent)
-  // and NO `githubProvenance` (that is org-only). This mirrors the shared
-  // dashboard, which threads `sections[tile.section].tileAvailability` into the
-  // `me` availability call.
   const meAvailability = source.getTileAvailability?.({
     tileId: "kpi:merged",
     section: InsightsSection.Delivery,

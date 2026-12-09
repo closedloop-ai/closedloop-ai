@@ -4,7 +4,6 @@ import {
 } from "@repo/api/src/types/desktop-sign-in-analytics.ts";
 import type { SessionFetchOptions } from "../util/api-response-utils.js";
 
-/** ISS-11127: no credentials, no retries, no logging of either correlation value. */
 export async function registerDesktopSignInAnalytics(
   options: Pick<SessionFetchOptions, "fetch" | "getApiOrigin">,
   registration: DesktopSignInAnalyticsRegistration
@@ -19,7 +18,5 @@ export async function registerDesktopSignInAnalytics(
         signal: AbortSignal.timeout(10_000),
       }
     );
-  } catch {
-    /* Best effort; errors can contain correlation values. */
-  }
+  } catch {}
 }

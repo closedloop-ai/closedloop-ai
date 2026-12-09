@@ -1,24 +1,3 @@
-/**
- * ISS-4489 Phase 1 — the build-time migrate kill-switch, and its wiring.
- *
- * Two halves, because either alone is a false green:
- *  1. The predicate and the skip line, driven directly with synthetic env.
- *  2. The disabled path EXECUTED: `scripts/migrate.ts` is spawned exactly the
- *     way `prebuild` spawns it, against env that would otherwise migrate, and
- *     the run is required to open no socket, mint no credential, and print the
- *     skip line. That "no `:5432` traffic from the build" property is what lets
- *     api-stage detach its builds from Secure Compute, so it is asserted as
- *     observed behavior rather than as the shape of the source.
- *
- * Half 2 pairs every disabled run with the same run under a truthy flag. The
- * control is load-bearing, not decoration: "zero connections" also holds when
- * the counter is broken, when the script dies at startup, and when the spawn
- * never happened, so without a run that DOES connect the assertion proves
- * nothing. Together the pair pins polarity in both directions — inverting the
- * guard to `if (isBuildMigrateEnabled())` or double-negating it to
- * `if (!!isBuildMigrateEnabled())` fails one side or the other.
- */
-
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -28,20 +7,16 @@ import {
   isBuildMigrateEnabled,
 } from "../scripts/build-migrate-flag";
 
-/** The package root, so the spawn matches `prebuild`'s `tsx scripts/migrate.ts`. */
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TSX_BIN = fileURLToPath(
   new URL("../node_modules/.bin/tsx", import.meta.url)
 );
 const MIGRATE_SCRIPT = "scripts/migrate.ts";
 
-/** Two `tsx` boots per test (the disabled run plus its enabled control). */
 const SUBPROCESS_TEST_TIMEOUT_MS = 120_000;
 
 const SKIP_MESSAGE = "build_migrate_skipped";
-/** Printed by migrate.ts immediately before it mints an IAM token. */
 const TOKEN_MARKER = "Generating IAM authentication token";
-/** Non-null so the skip line names a schema and `ensureSchemaExists` connects. */
 const TARGET_SCHEMA = "preview_iss4489_killswitch";
 
 type MigrateRun = {
@@ -49,7 +24,6 @@ type MigrateRun = {
   output: string;
 };
 
-/** A socket that counts connection attempts and refuses them, in place of RDS. */
 type FakeDatabase = {
   port: number;
   connections: number;
@@ -85,12 +59,6 @@ async function startFakeDatabase(): Promise<FakeDatabase> {
   };
 }
 
-/**
- * Runs the shipped migrate script in a child process. The env is built from
- * scratch rather than spread over `process.env` on purpose: an inherited
- * `DATABASE_URL` or AWS credential would satisfy a branch this test claims the
- * kill-switch skipped.
- */
 function runMigrateScript(env: NodeJS.ProcessEnv): Promise<MigrateRun> {
   return new Promise<MigrateRun>((resolve, reject) => {
     const child = spawn(TSX_BIN, [MIGRATE_SCRIPT], {
@@ -114,7 +82,6 @@ function runMigrateScript(env: NodeJS.ProcessEnv): Promise<MigrateRun> {
   });
 }
 
-/** The structured skip line, or a failure naming what the run printed instead. */
 function parseSkipLine(output: string): Record<string, unknown> {
   const line = output
     .split("\n")
@@ -137,16 +104,12 @@ describe("isBuildMigrateEnabled (kill-switch, default ON)", () => {
   });
 
   it("stays enabled for truthy tokens and for anything unrecognized", () => {
-    // The inverse of `isPreviewMigratorEnabled`'s foot-gun: an unrecognized or
-    // empty value must not silently stop migrating a database.
     for (const raw of ["1", "true", "yes", "on", "", "nope", "disabled"]) {
       expect(isBuildMigrateEnabled({ BUILD_MIGRATE_ENABLED: raw })).toBe(true);
     }
   });
 
-  it("reads `0`, the token infrastructure actually writes, as disabled", () => {
-    // Pinned separately because a `!== "false"` implementation passes every
-    // other case above and breaks exactly this one, in production only.
+  it("reads `0`, the token example-infrastructure actually writes, as disabled", () => {
     expect(isBuildMigrateEnabled({ BUILD_MIGRATE_ENABLED: "0" })).toBe(false);
   });
 });
@@ -176,8 +139,6 @@ describe("formatBuildMigrateSkipLine", () => {
   });
 
   it("reports the production-target build as a null schema, not an omission", () => {
-    // `resolveSchemaName` returns null for the `public` schema; a missing key
-    // would read as "unknown schema" rather than "the production target".
     const line = JSON.parse(
       formatBuildMigrateSkipLine({
         schema: null,
@@ -212,8 +173,6 @@ describe("migrate.ts kill-switch, executed (ISS-4489)", () => {
     async () => {
       const database = await startFakeDatabase();
       try {
-        // Password auth: `runMigrationPipeline` connects on its first step, so
-        // any leak past the guard lands on this socket.
         const passwordAuthEnv: NodeJS.ProcessEnv = {
           DATABASE_URL: `postgresql://migrator:pw@127.0.0.1:${database.port}/app`,
           PGSCHEMA: TARGET_SCHEMA,
@@ -232,9 +191,6 @@ describe("migrate.ts kill-switch, executed (ISS-4489)", () => {
           schema: TARGET_SCHEMA,
         });
 
-        // Control: identical env, switch ON. Without a run that reaches the
-        // socket, "zero connections" above would also pass against a migrate
-        // script that crashed at startup or a counter that never counts.
         const enabled = await runMigrateScript(passwordAuthEnv);
 
         expect(database.connections).toBeGreaterThan(0);
@@ -251,8 +207,6 @@ describe("migrate.ts kill-switch, executed (ISS-4489)", () => {
     async () => {
       const database = await startFakeDatabase();
       try {
-        // No DATABASE_URL, so the run takes the IAM branch: sign a token, then
-        // connect. Both are past the guard.
         const iamAuthEnv: NodeJS.ProcessEnv = {
           AWS_ROLE_ARN: "arn:aws:iam::123456789012:role/iss4489-test",
           AWS_REGION: "us-east-1",
@@ -276,9 +230,6 @@ describe("migrate.ts kill-switch, executed (ISS-4489)", () => {
           schema: TARGET_SCHEMA,
         });
 
-        // Control: identical env, switch ON. The run reaches credential
-        // acquisition and fails there (no OIDC token outside a Vercel build),
-        // which is what makes the silence above evidence of the guard.
         const enabled = await runMigrateScript(iamAuthEnv);
 
         expect(enabled.output).toContain(TOKEN_MARKER);

@@ -2,7 +2,10 @@ import type {
   DocumentStatus,
   IssueStatus,
 } from "@closedloop-ai/loops-api/document";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
+import {
+  ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY,
+  UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY,
+} from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
 import {
   DocumentStatusBadge,
   IssuePriorityBadge,
@@ -15,13 +18,9 @@ import {
   mockIssuePriorityOptions,
   mockIssueStatusOptions,
 } from "@repo/app/shared/lib/domain-mock-data";
-import { ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactNode } from "react";
 
-// Reachable, not contrived: `Artifact.status` is a freeform column carrying two
-// disjoint vocabularies, so a branch or session row arrives with a status in
-// neither.
 const UNRECOGNIZED_STATUS = "BRANCH_MERGED";
 
 const BadgeGallery = () => (
@@ -78,9 +77,6 @@ function BadgeSection({
 const meta = {
   title: "Composites v1.0/App Shell/Status Badge",
   component: BadgeGallery,
-  // Both Default and UnknownStatus below are kitchen-sink comparisons across
-  // every status/priority/command value at once, not one concept per story —
-  // kept out of the AI manifest for that reason.
   tags: ["deprecated", "autodocs", "!manifest"],
 } satisfies Meta<typeof BadgeGallery>;
 
@@ -90,7 +86,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-/** The production badge hosts after the universal status adoption gate opens. */
 export const UniversalArtifactStatus: Story = {
   render: () => (
     <div className="grid gap-6 md:grid-cols-2">
@@ -118,21 +113,15 @@ export const UniversalArtifactStatus: Story = {
     </div>
   ),
   parameters: {
-    appCore: { enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY] },
+    appCore: { enabledFlags: [] },
   },
 };
 
-/**
- * ISS-9560 — what a status badge says about a status this build does not
- * recognize, with the gate ON. Both vocabularies answer with the same honest
- * word rather than printing the raw wire token, which is what a reader saw
- * before and could not act on.
- */
 export const UnknownStatus: Story = {
   render: () => (
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY],
+        enabledFlags: [],
       })}
     >
       <BadgeSection

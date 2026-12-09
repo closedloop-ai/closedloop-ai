@@ -1,12 +1,3 @@
-/**
- * @file golden-layer2-cell-normalization.test.ts
- * @description FEA-4010 tests for the Layer 2 per-cell normalization: capture-host
- * home paths are canonicalized (on both separator styles, at the top level and
- * nested inside a `Json` column) and oversized cells collapse to a digest.
- *
- * Lives beside its module rather than in `golden-layer2.ts`, which is at the
- * file-size ceiling and shrink-only.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -36,11 +27,6 @@ test("home paths are canonicalized on both separator styles", () => {
 });
 
 test("an oversized JSON cell collapses to a digest, like oversized text", () => {
-  // A Prisma `Json` column arrives PARSED, so it never met the string branch and
-  // rode into the snapshot expanded. One outbox payload was ~10,000
-  // pretty-printed lines and embeds `dataRevision`, so bumping that constant
-  // rewrote whole files: 24,690 changed snapshot lines on the AA-10 merge, ~870
-  // of them real.
   const bigJson = { items: Array.from({ length: 40 }, (_, i) => ({ i })) };
   const digested = normalizeCell(bigJson) as {
     sha256?: string;
@@ -48,7 +34,6 @@ test("an oversized JSON cell collapses to a digest, like oversized text", () => 
   };
   assert.equal(typeof digested.sha256, "string");
   assert.equal(digested.chars, JSON.stringify(bigJson).length);
-  // Small structured cells stay expanded — they are the reviewable ones.
   assert.deepEqual(normalizeCell({ a: 1 }), { a: 1 });
 });
 
@@ -62,11 +47,6 @@ test("canonicalization reaches INSIDE a Json column, on either platform", () => 
     "nested home paths are canonicalized before an oversized JSON cell is hashed"
   );
 
-  // A NESTED WINDOWS path is the case that escaping broke: canonicalizing the
-  // serialized blob saw `C:\\Users\\carol` (each separator escaped by
-  // JSON.stringify) and the single-backslash matcher stopped matching, so the
-  // capture username survived into small snapshots and produced host-specific
-  // digests in large ones. Normalizing string LEAVES sidesteps escaping.
   assert.deepEqual(normalizeCell({ transcript: WINDOWS_SESSION }), {
     transcript: WINDOWS_CANONICAL,
   });
@@ -75,7 +55,6 @@ test("canonicalization reaches INSIDE a Json column, on either platform", () => 
     { nested: { deep: [WINDOWS_CANONICAL] } },
     "arrays and nested objects are walked, not just top-level string fields"
   );
-  // Two different Windows capture hosts must digest identically once oversized.
   const pad = "x".repeat(LONG_TEXT_THRESHOLD);
   assert.deepEqual(
     normalizeCell({ big: String.raw`C:\Users\carol\${pad}` + pad }),

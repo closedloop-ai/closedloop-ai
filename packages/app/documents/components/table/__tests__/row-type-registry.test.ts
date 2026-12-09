@@ -1,4 +1,5 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
+import { BranchStatus } from "@repo/api/src/types/branch";
 import {
   DOCUMENT_ROUTE_PREFIX,
   DocumentStatus,
@@ -8,6 +9,7 @@ import {
 import { GitHubPRState } from "@repo/api/src/types/github";
 import { ProjectStatus } from "@repo/api/src/types/project";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
+import { BRANCH_STATUS_CONFIG } from "@repo/app/branches/lib/branch-row";
 import {
   getRowTypeConfig,
   isDocumentRowItem,
@@ -50,9 +52,6 @@ describe("getRowTypeConfig", () => {
     });
     expect(feature?.badgeLabel).toBe("Issue");
     expect(feature?.route).toBe(`/${DOCUMENT_ROUTE_PREFIX}/FEAT-1`);
-    // Delete dialog copy comes from the registry (PLN-874 Task 3.5):
-    // Features (FEATURE subtype) delete as "Issue", other document subtypes as
-    // "Document", both with the dialog's default body.
     expect(feature?.deleteDialogTitle).toBe("Issue");
     expect(prd?.deleteDialogTitle).toBe("Document");
     expect(prd?.deleteDialogDescription).toBeNull();
@@ -62,11 +61,8 @@ describe("getRowTypeConfig", () => {
       data: makeArtifact({ type: DocumentType.Template }),
     });
     expect(template?.badgeLabel).toBe("Template");
-    // Templates have no editor page.
     expect(template?.route).toBeNull();
 
-    // ISS-4382: DOC rows are now navigable — they route to the DOC editor at
-    // /documents/:slug, so a Documents-index row is clickable.
     const doc = getRowTypeConfig({
       kind: "document",
       data: makeArtifact({ type: DocumentType.Doc, slug: "onboarding" }),
@@ -89,8 +85,6 @@ describe("getRowTypeConfig", () => {
     expect(config?.deletable).toBe(true);
     expect(config?.statusIcon).toBe("complete");
     expect(config?.statusLabel).toBe("Merged");
-    // Branch deletes only remove the Closedloop record — the dialog copy
-    // must say so and must not imply the GitHub PR/branch is touched.
     expect(config?.deleteDialogTitle).toBe("Pull Request from Closedloop");
     expect(config?.deleteDialogDescription?.("My PR")).toContain(
       'removes "My PR" from Closedloop only'
@@ -103,10 +97,8 @@ describe("getRowTypeConfig", () => {
       data: makeRawArtifact(ArtifactType.Session, { id: "ses-1" }),
     });
     expect(config?.badgeLabel).toBe("Session");
-    // The SESSION artifact id is the agent-session id.
     expect(config?.route).toBe("/sessions/ses-1");
     expect(config?.editable).toBe(false);
-    // No session-delete endpoint exists (DELETE /branches/:id is BRANCH-scoped).
     expect(config?.deletable).toBe(false);
   });
 
@@ -117,25 +109,10 @@ describe("getRowTypeConfig", () => {
         data: makeRawArtifact(ArtifactType.Session, { status }),
       })?.statusIcon;
 
-    // ISS-4586: completed/abandoned collapse into `inactive`, which takes the
-    // "complete" (finished) icon. ISS-8692 gave `error` the `failed` icon, whose
-    // own accessible name is the "Failed" the row's label already says — it used
-    // to take `wont-do` and announce "Won't do". Active keeps in-progress.
-    //
-    // ISS-10364 (operator ruling, 2026-09-23/24) retired the `waiting` icon
-    // entry (the "in-review" ring) along with the member itself — a stored
-    // `waiting` row is no longer recognized and folds to the same in-progress
-    // icon as `active`, asserted below alongside the other unrecognized value.
-    //
-    // ISS-5592 (2026-08-15) retired the `failed` STATUS SPELLING, which is not
-    // the icon member added by ISS-8692: the string `failed` is still a status
-    // this build cannot read, so it takes the in-flight icon — asserted below
-    // alongside the other unrecognized value, not here.
     expect(iconFor(SESSION_STATUS.INACTIVE)).toBe("complete");
     expect(iconFor(SESSION_STATUS.ERROR)).toBe("failed");
     expect(iconFor("waiting")).toBe("in-progress");
     expect(iconFor("active")).toBe("in-progress");
-    // Unknown → active (in-flight), never a fabricated terminal icon (davetho P2).
     expect(iconFor("some-new-harness-state")).toBe("in-progress");
     expect(iconFor("failed")).toBe("in-progress");
   });
@@ -153,6 +130,48 @@ describe("getRowTypeConfig", () => {
     expect(labelFor("ACTIVE")).toBe("Active");
   });
 
+  it("labels the server-projected branch statuses with the Branches list's labels (ISS-13971 ruling)", () => {
+    const labelFor = (status: string) =>
+      getRowTypeConfig({
+        kind: "branch",
+        data: makeRawArtifact(ArtifactType.Branch, { status }),
+      })?.statusLabel;
+
+    expect(labelFor(BranchStatus.Review)).toBe(
+      BRANCH_STATUS_CONFIG[BranchStatus.Review].label
+    );
+    expect(labelFor(BranchStatus.Blocked)).toBe(
+      BRANCH_STATUS_CONFIG[BranchStatus.Blocked].label
+    );
+    expect(labelFor(BranchStatus.Draft)).toBe(
+      BRANCH_STATUS_CONFIG[BranchStatus.Draft].label
+    );
+  });
+
+  it("labels a branch row by the tree's canonical branchStatus over the raw OPEN column (ISS-14584)", () => {
+    const labelFor = (branchStatus: string | undefined) =>
+      getRowTypeConfig({
+        kind: "branch",
+        data: {
+          ...makeRawArtifact(ArtifactType.Branch, {
+            status: GitHubPRState.Open,
+          }),
+          ...(branchStatus === undefined
+            ? {}
+            : { branchStatus: branchStatus as BranchStatus }),
+        },
+      })?.statusLabel;
+
+    expect(labelFor(BranchStatus.Draft)).toBe(
+      BRANCH_STATUS_CONFIG[BranchStatus.Draft].label
+    );
+    expect(labelFor(BranchStatus.Merged)).toBe(
+      BRANCH_STATUS_CONFIG[BranchStatus.Merged].label
+    );
+    expect(labelFor(undefined)).toBe("Open");
+    expect(labelFor("not-a-branch-status")).toBe("Open");
+  });
+
   it("maps free-form session statuses onto status labels", () => {
     const labelFor = (status: string) =>
       getRowTypeConfig({
@@ -160,28 +179,15 @@ describe("getRowTypeConfig", () => {
         data: makeRawArtifact(ArtifactType.Session, { status }),
       })?.statusLabel;
 
-    // ISS-4586: completed/abandoned all read "Inactive"; error reads "Failed" —
-    // one label per displayed state.
     expect(labelFor(SESSION_STATUS.INACTIVE)).toBe("Inactive");
-    // ISS-10364 (operator ruling, 2026-09-23/24): `waiting` is a retired,
-    // plain-literal legacy spelling now — it folds to "Active" like any other
-    // non-terminal status, rather than keeping its own "Waiting" label.
     expect(labelFor("waiting")).toBe("Active");
     expect(labelFor(SESSION_STATUS.ACTIVE)).toBe("Active");
     expect(labelFor(SESSION_STATUS.ERROR)).toBe("Failed");
-    // Unknown → active (in-flight), never "Inactive" (davetho P2).
     expect(labelFor("some-new-harness-state")).toBe("Active");
   });
 });
 
 describe("isTerminalSessionStatus", () => {
-  // ISS-5592: this case asserted PATTERN matching -- `failed`,
-  // `execution_failed` and `timeout_error` were terminal by way of two
-  // `includes()` arms. The expectation changed with the code: terminality is
-  // now decided by the canonical fold alone, so a spelling this build does not
-  // recognise is not terminal here, exactly as it is not terminal anywhere
-  // else. The arms were an open-set scan standing in for a closed vocabulary,
-  // and the hide-completed filter was the only surface that honored them.
   it("decides terminality by the canonical fold", () => {
     expect(isTerminalSessionStatus("error")).toBe(true);
     expect(isTerminalSessionStatus("inactive")).toBe(true);
@@ -191,18 +197,12 @@ describe("isTerminalSessionStatus", () => {
   });
 
   it("no longer treats an unrecognised spelling as terminal", () => {
-    // These three were the whole reason the substring arms existed. They are
-    // unrecognised spellings, so they fold to `active` and read "Unknown" on
-    // every other surface; this table now agrees instead of hiding them.
     expect(isTerminalSessionStatus("failed")).toBe(false);
     expect(isTerminalSessionStatus("execution_failed")).toBe(false);
     expect(isTerminalSessionStatus("timeout_error")).toBe(false);
   });
 
   it("does not match the substring false positives the arms admitted", () => {
-    // The negative test the harness-discrimination rule asks for. Each of these
-    // contains "fail" or "error" and means the OPPOSITE of terminal; under the
-    // removed arms all four were classified as finished runs and hidden.
     expect(isTerminalSessionStatus("no_error")).toBe(false);
     expect(isTerminalSessionStatus("error_recovery")).toBe(false);
     expect(isTerminalSessionStatus("failover")).toBe(false);
@@ -212,8 +212,6 @@ describe("isTerminalSessionStatus", () => {
 
 describe("isRowItemCompleted", () => {
   it("evaluates completion against each row kind's status vocabulary", () => {
-    // Documents hide only on EXECUTED / OBSOLETE — an APPROVED document is still
-    // in flight (awaiting execution) and stays visible.
     expect(
       isRowItemCompleted({
         kind: "document",
@@ -238,7 +236,6 @@ describe("isRowItemCompleted", () => {
         data: makeArtifact({ status: DocumentStatus.Draft }),
       })
     ).toBe(false);
-    // Features keep their own terminal vocabulary (DONE / CANCELED).
     expect(
       isRowItemCompleted({
         kind: "document",
@@ -273,10 +270,6 @@ describe("isRowItemCompleted", () => {
         }),
       })
     ).toBe(false);
-    // ISS-5592: sessions use the CANONICAL fold, so an unrecognised harness
-    // variant is not completed. This asserted the opposite while the substring
-    // arms existed; the expectation moved with them, and the row now stays
-    // visible here exactly as it reads Active/Unknown everywhere else.
     expect(
       isRowItemCompleted({
         kind: "session",
@@ -307,8 +300,6 @@ describe("isRowItemCompleted", () => {
         data: makeRawArtifact(ArtifactType.Session, { status: "active" }),
       })
     ).toBe(false);
-    // Projects are never hidden — even a COMPLETED project is not "completed"
-    // in hide-completed terms.
     expect(
       isRowItemCompleted({
         kind: "project",

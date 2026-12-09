@@ -1,8 +1,3 @@
-/**
- * @file store-integrity-invocation-telemetry.test.ts
- * @description ISS-7980 characterization of malformed invocation-telemetry
- * aggregate replies at the regularly wired store-integrity boundary.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {

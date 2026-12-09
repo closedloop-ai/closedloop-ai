@@ -1,49 +1,9 @@
 import { type Mock, vi } from "vitest";
 
-/**
- * ISS-6666: in-memory, *discriminating* stand-ins for the two Prisma delegates
- * the GitHub installation service writes through.
- *
- * The suite these serve previously asserted `upsert`/`update`/`findMany`
- * argument shapes — which prove the query the service BUILT, not the record it
- * PRODUCED. A stub returning one fixed row regardless of input makes those
- * assertions vacuous: it passes when the args are correct and then handed to
- * the wrong model, discarded, or overridden downstream.
- *
- * These delegates resolve `where` against a seeded corpus instead, so a wrong
- * filter yields a *different* record and the test fails on the end state. Seed
- * rows the code must exclude (another installation, an already-tombstoned repo)
- * and the exclusion becomes observable too.
- *
- * Prisma semantics deliberately reproduced, because the service depends on them:
- * `undefined` in an update payload means "leave this column alone" (not "write
- * null"), and `update` on a missing row rejects rather than creating one.
- *
- * Root `AND`/`OR`/`NOT` are resolved as `where`-level operators against the
- * whole row. They are not columns, and treating them as columns returned an
- * empty result rather than an error — the silent-empty false green this file
- * exists to prevent. `installation-store.test-fixtures.test.ts` pins each form
- * positively and negatively, because a negative expectation alone is satisfied
- * by that bug.
- *
- * SCOPE: scalar columns only. Rows carry no relation data, so a relation
- * predicate always excludes the row — including one whose nested clause is
- * itself logical (`installation: { OR: … }` in `repository-artifact-relink.ts`,
- * `branchDetails: { some: … }`). That is deliberate and conservative — a test
- * that needs relation semantics must seed the relation and extend
- * `matchesFilter` rather than read an empty result as proof the production
- * filter worked.
- */
-
 export type StoreRow = Record<string, unknown>;
 
 type WhereClause = Record<string, unknown>;
 
-/**
- * Stand-in for `db.gitHubInstallation`. Seeded rows are matched by whatever
- * `where` the service actually passes, so upserting under the wrong unique key
- * appends a second row instead of updating the first.
- */
 export function createInstallationDelegate(seed: StoreRow[] = []) {
   const rows: StoreRow[] = seed.map((row) => ({ ...row }));
   let generatedIds = 0;
@@ -96,12 +56,6 @@ export function createInstallationDelegate(seed: StoreRow[] = []) {
   };
 }
 
-/**
- * Stand-in for `db.gitHubInstallationRepository`. `findMany`, `updateMany` and
- * the `$executeRaw` bulk upsert read and write the same corpus, so both the
- * tombstone the service issues and the rows the bulk upsert writes are
- * observable in the rows the very next read returns.
- */
 export function createInstallationRepositoryDelegate(seed: StoreRow[] = []) {
   const rows: StoreRow[] = seed.map((row) => ({ ...row }));
 
@@ -140,24 +94,6 @@ export function createInstallationRepositoryDelegate(seed: StoreRow[] = []) {
   };
 }
 
-/**
- * Materializing stand-in for the ISS-4618 set-based bulk upsert. It applies the
- * statement's own row binds to `rows`, so the incoming grant is created,
- * updated, and revived from a tombstone exactly as `ON CONFLICT DO UPDATE`
- * would — and a bulk upsert that writes nothing leaves the corpus unchanged,
- * which the caller can then assert against.
- *
- * Rows are read from the bind values rather than by re-parsing SQL, and the
- * layout is validated per row: a statement whose binds stop matching this shape
- * throws instead of silently materializing the wrong record.
- *
- * SCOPE: the authority-free reduction only. When every incoming row carries a
- * NULL `default_branch_observed_at`, the statement's CASE ladder collapses to
- * "write the scalars and clear `removed_at`", which is what this reproduces. A
- * row carrying authority is rejected rather than guessed at — that precedence
- * is Postgres-evaluated and its stored-value assertions belong to the
- * real-Postgres integration test.
- */
 export function createBulkUpsertExecuteRaw(
   installationId: string,
   rows: StoreRow[]
@@ -173,8 +109,6 @@ export function createBulkUpsertExecuteRaw(
           row.githubRepoId === incoming.githubRepoId
       );
       if (existing) {
-        // `removed_at = NULL` is the PLN-634 revival of a repo a prior
-        // disconnect tombstoned.
         Object.assign(existing, incoming, { removedAt: null });
         written += 1;
         continue;
@@ -192,12 +126,6 @@ export function createBulkUpsertExecuteRaw(
   });
 }
 
-/**
- * Bind positions inside one VALUES tuple. `Prisma.join` keeps each tuple as its
- * own nested fragment rather than flattening, so rows are read structurally
- * (statement → joined fragment → per-row fragment) instead of by slicing one
- * flat array, and a tuple that stops matching this arity throws.
- */
 const BULK_UPSERT_ROW_BINDS = 19;
 const BULK_UPSERT_INSTALLATION_ID_BIND = 1;
 const BULK_UPSERT_GITHUB_REPO_ID_BIND = 2;
@@ -257,15 +185,8 @@ function readSqlValues(node: unknown): unknown[] {
   return values;
 }
 
-/** A tombstone stamped by an earlier disconnect, before the sync under test. */
 export const PREVIOUSLY_REMOVED_AT = new Date("2026-01-01T00:00:00.000Z");
 
-/**
- * The `syncRepositories` corpus: one repo the grant keeps, one it drops, one
- * already tombstoned, and one owned by a different installation. Each is a row
- * whose fate distinguishes a correct filter from a wrong one, so the sync's end
- * state — not its query arguments — carries the assertion.
- */
 export function createSyncRepositoryFixture(installationId: string): {
   repositories: ReturnType<typeof createInstallationRepositoryDelegate>;
   executeRaw: Mock<(statement: unknown) => Promise<number>>;
@@ -313,12 +234,6 @@ function matchesWhere(row: StoreRow, where: WhereClause): boolean {
   );
 }
 
-/**
- * Prisma's logical combinators are `where`-level operators over the WHOLE row,
- * not columns. Resolving them as fields looked up `row.OR`, found it absent on
- * every row, and excluded everything — a query returning no rows rather than
- * failing, which is the silent-empty false green this file exists to prevent.
- */
 function matchesWhereEntry(
   row: StoreRow,
   key: string,
@@ -349,12 +264,6 @@ function requireClauseList(key: string, expected: unknown): WhereClause[] {
   return expected as WhereClause[];
 }
 
-/**
- * Prisma also accepts `NOT: [...]`, whose distribution over the list is subtle
- * enough that guessing it would bake an unverified semantic into every suite
- * reading this oracle. Nothing in the service issues that form, so reject it
- * loudly and let whoever needs it model it deliberately.
- */
 function requireClauseObject(expected: unknown): WhereClause {
   if (Array.isArray(expected) || !(expected && typeof expected === "object")) {
     throw new Error(
@@ -376,12 +285,6 @@ function matchesFilter(actual: unknown, expected: unknown): boolean {
     if ("not" in filter) {
       return !sameScalar(actual, filter.not);
     }
-    // A nested clause against a value the corpus does not carry is a relation
-    // predicate this delegate does not model (`branchDetails: { some: … }`,
-    // `installation: { OR: … }`). It must EXCLUDE the row: resolving it by
-    // walking into `undefined` compares absent-against-absent and admits
-    // everything, which is worse than the never-matches bug — an exclusion
-    // guard that always admits is a false green in the permissive direction.
     if (actual === null || actual === undefined) {
       return false;
     }
@@ -395,11 +298,6 @@ function matchesFilter(actual: unknown, expected: unknown): boolean {
   return sameScalar(actual, expected);
 }
 
-/**
- * An unset key on a seeded row stands for a NULL column, so it must compare
- * equal to `null` — otherwise `{ not: null }` would match a row whose column is
- * simply absent from the fixture, the opposite of the real query's behaviour.
- */
 function sameScalar(actual: unknown, expected: unknown): boolean {
   return (actual ?? null) === (expected ?? null);
 }
@@ -419,7 +317,6 @@ const LOGICAL_OR = "OR";
 const LOGICAL_AND = "AND";
 const LOGICAL_NOT = "NOT";
 
-/** Prisma treats an `undefined` field as "do not write this column". */
 function definedEntries(data: StoreRow): StoreRow {
   return Object.fromEntries(
     Object.entries(data).filter(([, value]) => value !== undefined)

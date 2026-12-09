@@ -10,7 +10,6 @@ import {
 import { generateSlug } from "@/app/documents/document-utils";
 import { projectArtifactPlacementService } from "@/app/documents/project-artifact-placement-service";
 
-/** A two-project tenant with one Document root and its Document child. */
 export type Tenant = {
   organizationId: string;
   sourceProjectId: string;

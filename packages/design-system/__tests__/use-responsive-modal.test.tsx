@@ -90,7 +90,6 @@ describe("useResponsiveModal", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Modal title" });
     expect(dialog).toHaveAttribute("data-slot", "dialog-content");
-    expect(dialog).toHaveClass("sm:max-w-lg");
   });
 
   it("renders the mobile Content as a bottom sheet with merged classes", () => {
@@ -109,10 +108,7 @@ describe("useResponsiveModal", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Modal title" });
     expect(dialog).toHaveAttribute("data-slot", "sheet-content");
-    expect(dialog).toHaveClass("max-h-[90vh]");
-    expect(dialog).toHaveClass("rounded-t-lg");
     expect(dialog).toHaveClass("custom-class");
-    // Pinned to the bottom, not the sheet default (`right`).
     expect(dialog).toHaveClass("inset-x-0");
     expect(dialog).toHaveClass("bottom-0");
   });

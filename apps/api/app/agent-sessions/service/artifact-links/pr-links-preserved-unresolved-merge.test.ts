@@ -1,20 +1,10 @@
-/**
- * ISS-11280: `mergePreservedUnresolvedRef` folds a session-declared unresolved
- * PR ref into `byBranch` once `resolvePreserveTargetIds` matches it against an
- * existing stored link. Two shapes neither sibling suite exercises:
- *  - the branch group ALREADY has an entry (from another, resolved PR ref in
- *    the same payload) — the preserved ref merges INTO it; and
- *  - the branch group has NO entry yet — the preserved ref alone creates it,
- *    which is also the only path that shows the `method` ternary's FALSE
- *    result (no method survives) alongside its TRUE result (method kept).
- */
-
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
   ArtifactRefMethod,
   SessionPrRelationType,
 } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it, vi } from "vitest";
+import { prLinkUpserts } from "@/__tests__/support/agent-sessions/pr-link-writes.test-helpers";
 import { persistSessionPrArtifactLinks } from "./pr-links";
 import { sessionPullRequestDetailKey } from "./pull-request-details";
 
@@ -28,33 +18,31 @@ type PrLinkFindManyArgs = {
 };
 
 function makeTx(findManyImpl: (args: PrLinkFindManyArgs) => Promise<unknown>) {
-  const upsert = vi.fn().mockResolvedValue({ id: "link-1" });
+  const executeRaw = vi.fn().mockResolvedValue(1);
   const tx = {
-    $executeRaw: vi.fn().mockResolvedValue(1),
+    $executeRaw: executeRaw,
     $queryRaw: vi.fn().mockResolvedValue([]),
     artifactLink: {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       findMany: vi.fn().mockImplementation(findManyImpl),
       update: vi.fn().mockResolvedValue({ id: "link-1" }),
-      upsert,
     },
     sessionDetail: {
       findUnique: vi.fn().mockResolvedValue({ metadata: null }),
       update: vi.fn().mockResolvedValue({ artifactId: SESSION_ARTIFACT_ID }),
     },
   } as unknown as Parameters<typeof persistSessionPrArtifactLinks>[0];
-  return { tx, upsert };
+  return { tx, executeRaw };
 }
 
 describe("mergePreservedUnresolvedRef", () => {
   it("merges a preserved unresolved ref's method into a branch group an already-resolved PR ref populated", async () => {
-    const { tx, upsert } = makeTx((args) => {
+    const { tx, executeRaw } = makeTx((args) => {
       if (args.where?.metadata?.path) {
         return Promise.resolve([]);
       }
       if (args.select?.metadata !== undefined) {
-        // Stored link for PR#7, prose-derived (carries a method).
         return Promise.resolve([
           {
             targetId: "branch-1",
@@ -100,8 +88,8 @@ describe("mergePreservedUnresolvedRef", () => {
       detailMap
     );
 
-    expect(upsert).toHaveBeenCalledTimes(1);
-    const upsertArgs = upsert.mock.calls[0][0];
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
+    const upsertArgs = prLinkUpserts(executeRaw)[0];
     expect(upsertArgs.create).toMatchObject({
       organizationId: ORG,
       sourceId: SESSION_ARTIFACT_ID,
@@ -122,7 +110,7 @@ describe("mergePreservedUnresolvedRef", () => {
   });
 
   it("creates a fresh branch group from a preserved unresolved ref alone, keeping a mutually-prose method and dropping a methodless one", async () => {
-    const { tx, upsert } = makeTx((args) => {
+    const { tx, executeRaw } = makeTx((args) => {
       if (args.where?.metadata?.path) {
         return Promise.resolve([]);
       }
@@ -158,9 +146,6 @@ describe("mergePreservedUnresolvedRef", () => {
       return Promise.resolve([]);
     });
 
-    // Both PRs are wholly unresolved (empty detail map), and NOTHING else in
-    // this payload resolves to branch-9 or branch-10, so the preserved ref is
-    // the only thing that ever creates either group.
     await persistSessionPrArtifactLinks(
       tx,
       ORG,
@@ -181,18 +166,18 @@ describe("mergePreservedUnresolvedRef", () => {
       new Map()
     );
 
-    expect(upsert).toHaveBeenCalledTimes(2);
-    for (const call of upsert.mock.calls) {
-      expect(call[0].create).toMatchObject({
+    expect(prLinkUpserts(executeRaw)).toHaveLength(2);
+    for (const call of prLinkUpserts(executeRaw)) {
+      expect(call.create).toMatchObject({
         organizationId: ORG,
         sourceId: SESSION_ARTIFACT_ID,
         linkType: LinkType.RelatesTo,
       });
     }
     const byTarget = new Map(
-      upsert.mock.calls.map((call) => [
-        call[0].create.targetId as string,
-        call[0].create.metadata.prRefs as {
+      prLinkUpserts(executeRaw).map((call) => [
+        call.create.targetId,
+        call.create.metadata.prRefs as {
           prNumber: number;
           method?: string;
         }[],

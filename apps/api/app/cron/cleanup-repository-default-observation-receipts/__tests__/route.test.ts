@@ -26,7 +26,6 @@ import { GET } from "../route";
 
 const CRON_SECRET = "test-cron-secret";
 const NOW = "2026-10-20T12:00:00.000Z";
-/** NOW minus GitHub's 3-day redelivery window, written out as the oracle. */
 const CUTOFF = "2026-10-17T12:00:00.000Z";
 
 function request(authorization?: string): Request {

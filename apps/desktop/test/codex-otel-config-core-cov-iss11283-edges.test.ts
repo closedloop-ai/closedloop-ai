@@ -247,7 +247,6 @@ describe("uninstallCodexOtelConfig edges", () => {
     writeFileSync(file, text);
     const name = "config.toml.closedloop-bak.2026-09-01T00-00-00-000Z";
     writeBackup(name, managedBlock, ownedMetadata(name));
-    // pins current behavior; looks odd because uninstall then leaves the managed block in place for good
     expect(uninstallCodexOtelConfig({ file })).toEqual({ status: "noop" });
     expect(readFileSync(file, "utf8")).toBe(text);
   });

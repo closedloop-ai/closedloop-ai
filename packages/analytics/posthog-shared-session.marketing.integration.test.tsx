@@ -1,9 +1,4 @@
 // @vitest-environment-options {"url":"https://www.closedloop.ai/pricing"}
-/**
- * ISS-12559, app → marketing, against the REAL `ClientPostHogProvider` and the
- * posthog-js copy it initializes. The counterfactual — the same browser state
- * with the guard removed — is the sibling `.counterfactual` suite.
- */
 import { Surface } from "@repo/api/src/types/surface-analytics";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironment } from "./environment";
@@ -57,15 +52,11 @@ describe("arriving on marketing from the app", () => {
     );
 
     expect(probe.sessionId).toBe(SHARED_COOKIE_SESSION[1]);
-    // Identity is what posthog-js loads on its own: this origin's record.
     expect(probe.distinctId).toBe(MARKETING_LOCAL_IDENTITY.distinct_id);
-    // No window id for this origin in the tab yet: posthog-js mints one, fires
-    // its session callback, and records THIS landing page as the entry.
     expect(readLocalRecord().$client_session_props).toMatchObject({
       sessionId: SHARED_COOKIE_SESSION[1],
       props: { u: "https://www.closedloop.ai/pricing" },
     });
-    // The shared cookie carries the same session on to the next hop.
     expect(readPostHogCookies().map((cookie) => cookie.$sesid)).toEqual([
       [NOW, SHARED_COOKIE_SESSION[1], SHARED_COOKIE_SESSION[2]],
     ]);

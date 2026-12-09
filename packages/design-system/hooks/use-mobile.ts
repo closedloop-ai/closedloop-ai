@@ -5,7 +5,6 @@ import * as React from "react"
 const MOBILE_BREAKPOINT = 768
 
 export function useIsMobile() {
-  // Start with false to match server render and avoid hydration mismatch
   const [isMobile, setIsMobile] = React.useState(false)
   const [hasMounted, setHasMounted] = React.useState(false)
 
@@ -20,6 +19,5 @@ export function useIsMobile() {
     return () => mql.removeEventListener("change", onChange)
   }, [])
 
-  // Return false until mounted to ensure SSR/client consistency
   return hasMounted ? isMobile : false
 }

@@ -38,7 +38,6 @@ function lossMarkers(rows: Record<string, unknown>[]) {
   return rows.filter(isLossMarker);
 }
 
-/** Parse the JSONL a stubbed writer accepted, in write order. */
 function parseWritten(written: string[]): Record<string, unknown>[] {
   return written
     .join("")
@@ -47,7 +46,6 @@ function parseWritten(written: string[]): Record<string, unknown>[] {
     .map((line) => JSON.parse(line));
 }
 
-/** A writer that rejects its first batch, then accepts everything after. */
 function createWriterFailingOnce(error: string) {
   const written: string[] = [];
   let failNext = true;
@@ -66,10 +64,6 @@ function createWriterFailingOnce(error: string) {
 
 describe("jsonl sink", () => {
   test("the loss-marker key is the literal the analyzer reads", () => {
-    // Cross-module contract: `scripts/perf/` recognizes this exact key to
-    // surface a lossy capture in report.md. Every other assertion in this file
-    // reads the constant, so only pinning the literal here catches a rename
-    // that would leave the analyzer silently blind to dropped rows.
     assert.equal(PROFILING_DROPPED_ROWS_KEY, "perfSinkDroppedRows");
   });
 
@@ -89,9 +83,6 @@ describe("jsonl sink", () => {
     const filePath = path.join(workDir, "bounded.jsonl");
     const sink = createJsonlSink(filePath);
 
-    // Appended synchronously, so no write can complete mid-loop: the buffer
-    // genuinely grows past the ceiling and the drop-oldest path runs. 12_000
-    // clears the 10_000 ceiling with room for the post-shed refill.
     const appended = 12_000;
     for (let index = 0; index < appended; index += 1) {
       sink.append(ipcRow(index));
@@ -110,7 +101,6 @@ describe("jsonl sink", () => {
       appended,
       "every appended row is either written or counted as dropped"
     );
-    // Drop-OLDEST: the newest rows are the ones that survive.
     assert.equal(dataRows.at(-1)?.channel, `desktop:op-${appended - 1}`);
   });
 
@@ -119,9 +109,6 @@ describe("jsonl sink", () => {
     const writer = createWriterFailingOnce("ENOSPC");
     const sink = createJsonlSink(filePath, { appendFn: writer.appendFn });
 
-    // First batch: three rows, rejected by the disk. Without the accounting
-    // these vanish and the analyzer computes percentiles over a population it
-    // has no idea is short three rows.
     sink.append(ipcRow(1));
     sink.append(ipcRow(2));
     sink.append(ipcRow(3));
@@ -143,9 +130,6 @@ describe("jsonl sink", () => {
     const writer = createWriterFailingOnce("EIO");
     const sink = createJsonlSink(filePath, { appendFn: writer.appendFn });
 
-    // Nothing has been flushed yet, so the failing batch is the one close()
-    // itself starts. The marker is composed AFTER that drain, which is the only
-    // reason this loss is visible at all.
     sink.append(ipcRow(1));
     sink.append(ipcRow(2));
     await sink.close();
@@ -195,7 +179,6 @@ describe("jsonl sink", () => {
   });
 
   test("an unwritable path never surfaces an error to the caller", async () => {
-    // The directory does not exist, so every append/flush/close write fails.
     const filePath = path.join(workDir, "missing-dir", "out.jsonl");
     const sink = createJsonlSink(filePath);
 
@@ -216,9 +199,6 @@ describe("jsonl sink", () => {
     circular.self = circular;
 
     assert.doesNotThrow(() => {
-      // The public row union cannot express a cycle; the guard exists for what
-      // actually reaches the sink at runtime, so drive it through the same
-      // append the call sites use.
       (sink.append as (row: unknown) => void)(circular);
       sink.append(ipcRow(9));
     });
@@ -243,7 +223,6 @@ describe("jsonl sink", () => {
     const filePath = path.join(workDir, "interval.jsonl");
     let scheduled: (() => void) | null = null;
     const sink = createJsonlSink(filePath, {
-      // Drive the cadence explicitly instead of waiting on a real 2s timer.
       setIntervalFn: ((handler: () => void) => {
         scheduled = handler;
         return { unref() {} } as unknown as NodeJS.Timeout;
@@ -256,7 +235,6 @@ describe("jsonl sink", () => {
     sink.append(ipcRow(1));
     assert.ok(scheduled, "expected a flush interval to be scheduled");
     (scheduled as unknown as () => void)();
-    // The flush is fire-and-forget; close() awaits the write it started.
     await sink.close();
 
     assert.deepEqual(readRows(filePath), [ipcRow(1)]);

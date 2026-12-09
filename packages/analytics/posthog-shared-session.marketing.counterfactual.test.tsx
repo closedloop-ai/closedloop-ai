@@ -1,11 +1,4 @@
 // @vitest-environment-options {"url":"https://www.closedloop.ai/pricing"}
-/**
- * ISS-12559 counterfactual: the browser state of the sibling
- * `.marketing.integration` suite with the guard removed. posthog-js loads this
- * origin's stale localStorage `$sesid` over the shared cookie, rotates it as
- * idle, and saves the new session over the cookie the app wrote — the split
- * PostHog project 341818 measured on app → www hops.
- */
 import { Surface } from "@repo/api/src/types/surface-analytics";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironment } from "./environment";

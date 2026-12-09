@@ -1,22 +1,4 @@
-/**
- * ISS-12552: persist a synced session's operation evidence.
- * Runs inside the sync ingest transaction. A slice older than what the session
- * stored never replaces its evidence. A snapshot with the digest already
- * stored is a no-op unless it can now say more: this parse dropped fewer
- * claims than the stored one did, a row still awaits a receipt that may have
- * committed since, or the session's evidence links were never synced for it.
- * Any other replaces the session's evidence rows, and a row the backfill
- * corroborated keeps that proof while it stays unbound. The caller syncs the
- * evidence links of this session, and of every other session whose receipt
- * binding this sync changed (a displaced holder, a canonical copy or a fork
- * parent that took the receipt), after its transaction commits
- * (`settleCommittedSessionEvidence`).
- *
- * Implementation-join claims (Daveth Oakhurst, 2026-10-20: one per branch,
- * the requests the Desktop's write-to-commit join placed on it) are kept on
- * the snapshot and never become evidence rows: implementation rows come from
- * `deriveImplementationEvidence`, which reads them.
- */
+import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import {
   OperationEvidenceOutcome,
   OperationSource,
@@ -41,6 +23,19 @@ import {
 } from "@repo/lib/attribution/reconcile-operation-claims";
 import { releasedReceiptUpdate } from "@/lib/operation-receipts/receipt-binding-update";
 import type { AgentSessionUpsertTx } from "../records";
+import { recordSessionAllocationInvalidation } from "./allocation-invalidation-sink";
+import {
+  CORROBORATED_ROWS,
+  EvidencePartKind,
+  isPartCurrent,
+  loadKeptReceiptIds,
+  type ParsedEvidence,
+  rewrittenRows,
+  type SessionScope,
+  syncedEvidencePart,
+  unwrittenRows,
+  writeLaterPageSnapshot,
+} from "./persist-operation-evidence-pages";
 import {
   loadHeldElsewhere,
   readSessionIdentity,
@@ -54,18 +49,14 @@ import {
 type PersistInput = {
   organizationId: string;
   agentSessionId: string;
-  /** As parsed at ingress, which counts the claims it dropped. */
-  evidence:
-    | (SessionOperationEvidence & { unparsedClaims?: number })
-    | undefined;
-  /** The slice passed the session's freshness gate (FEA-3477). */
+  evidence: ParsedEvidence | undefined;
+  laterPage?: ParsedEvidence | undefined;
+  chunk?: SyncedAgentSession["chunk"];
   fresh: boolean;
 };
 
 export type PersistedOperationEvidence = {
-  /** It wrote the session's snapshot, so the caller re-derives. */
   snapshotWritten: boolean;
-  /** Other sessions whose receipt binding this sync changed. */
   bindingChangedSessionIds: string[];
 };
 
@@ -78,43 +69,34 @@ export async function persistSessionOperationEvidence(
   tx: AgentSessionUpsertTx,
   input: PersistInput
 ): Promise<PersistedOperationEvidence> {
-  const { evidence, organizationId, agentSessionId } = input;
-  if (!(evidence && input.fresh)) {
+  const { organizationId, agentSessionId } = input;
+  const scope = { organizationId, agentSessionId };
+  const part = syncedEvidencePart({
+    evidence: input.evidence,
+    laterPage: input.laterPage,
+    chunk: input.chunk,
+  });
+  if (!(part && input.fresh)) {
     return NOTHING_PERSISTED;
   }
-  if (await isStoredSnapshotCurrent(tx, input, evidence)) {
+  const { evidence } = part;
+  if (
+    await isPartCurrent(tx, scope, part, () =>
+      isStoredSnapshotCurrent(tx, input, evidence)
+    )
+  ) {
     return NOTHING_PERSISTED;
   }
   const claims = evidence.claims.filter(
     (claim) => !isImplementationJoinClaim(claim)
   );
-  const owner = await tx.artifact.findFirst({
-    where: { id: agentSessionId, organizationId },
-    select: { createdById: true },
-  });
-  const receipts = owner?.createdById
-    ? await loadReceiptCandidates(tx, {
-        organizationId,
-        principalUserId: owner.createdById,
-        claims,
-      })
-    : [];
-  const heldElsewhere = await loadHeldElsewhere(
+  const rewritten = rewrittenRows(part);
+  const { principalUserId, reconciled } = await reconcileSessionClaims(
     tx,
-    { organizationId, agentSessionId },
-    owner?.createdById ?? null,
-    receipts
-  );
-  const identity =
-    heldElsewhere.size > 0
-      ? await readSessionIdentity(tx, agentSessionId)
-      : null;
-  const reconciled = reconcileOperationClaims({
+    scope,
     claims,
-    receipts,
-    heldElsewhere,
-    sessionStartedAt: identity?.sessionStartedAt ?? null,
-  });
+    rewritten
+  );
   const targets = await resolveClaimTargets(tx, organizationId, claims);
   const displaced = await releaseDisplacedReceipts(
     tx,
@@ -124,45 +106,42 @@ export async function persistSessionOperationEvidence(
   const { settled, touchedSessionIds } = await settleSyncedClaimsWithRivals(
     tx,
     { organizationId, agentSessionId },
-    owner?.createdById ?? null,
+    principalUserId,
     reconciled
   );
   const corroborated = await loadCorroborations(tx, input);
-  // Implementation rows come from repository evidence, not this snapshot.
-  await tx.agentSessionOperationEvidence.deleteMany({
-    where: {
-      organizationId,
-      agentSessionId,
-      source: { not: OperationSource.Repository },
-    },
-  });
   const rows = settled.map((entry) =>
     withCorroboration(
       toEvidenceRow(entry, {
         organizationId,
         agentSessionId,
         extractorVersion: evidence.extractorVersion,
+        digest: evidence.digest,
         targets,
       }),
       corroborated.get(entry.rowKey)
     )
   );
-  await tx.agentSessionOperationEvidence.createMany({ data: rows });
-  const snapshot = {
+  await replaceSessionEvidenceRows(
+    tx,
+    scope,
+    { source: { not: OperationSource.Repository }, ...rewritten },
+    rows
+  );
+  const unwritten = unwrittenRows(part);
+  if (unwritten) {
+    await tx.agentSessionOperationEvidence.deleteMany({
+      where: { ...scope, ...unwritten },
+    });
+  }
+  if (part.kind === EvidencePartKind.LaterPage) {
+    await writeLaterPageSnapshot(tx, scope, evidence);
+  } else {
+    await writeSnapshot(tx, scope, evidence);
+  }
+  await recordSessionAllocationInvalidation({
     organizationId,
-    digest: evidence.digest,
-    extractorVersion: evidence.extractorVersion,
-    coverage: evidence.coverage,
-    unparsedClaims: evidence.unparsedClaims ?? 0,
-    repositoryActivity: repositoryActivity(evidence),
-    // The rows just changed; the links are synced for them after commit.
-    linksSyncedDigest: null,
-  };
-  await tx.agentSessionOperationEvidenceSnapshot.upsert({
-    where: { agentSessionId, organizationId },
-    create: { agentSessionId, ...snapshot },
-    update: snapshot,
-    select: { agentSessionId: true },
+    sessionIds: [agentSessionId, ...displaced, ...touchedSessionIds],
   });
   return {
     snapshotWritten: true,
@@ -172,11 +151,41 @@ export async function persistSessionOperationEvidence(
   };
 }
 
-/**
- * The snapshot's implementation joins: the claims, possibly none, from an
- * extractor that sends them; database NULL from an older one, so the
- * derivation can tell "joined nothing" from "could not see".
- */
+export async function replaceSessionEvidenceRows(
+  tx: AgentSessionUpsertTx,
+  scope: SessionScope,
+  rewritten: Prisma.AgentSessionOperationEvidenceWhereInput,
+  rows: Prisma.AgentSessionOperationEvidenceCreateManyInput[]
+): Promise<void> {
+  await tx.agentSessionOperationEvidence.deleteMany({
+    where: { ...scope, ...rewritten },
+  });
+  await tx.agentSessionOperationEvidence.createMany({ data: rows });
+}
+
+async function writeSnapshot(
+  tx: AgentSessionUpsertTx,
+  scope: SessionScope,
+  evidence: ParsedEvidence
+): Promise<void> {
+  const { organizationId, agentSessionId } = scope;
+  const snapshot = {
+    organizationId,
+    digest: evidence.digest,
+    extractorVersion: evidence.extractorVersion,
+    coverage: evidence.coverage,
+    unparsedClaims: evidence.unparsedClaims ?? 0,
+    repositoryActivity: repositoryActivity(evidence),
+    linksSyncedDigest: null,
+  };
+  await tx.agentSessionOperationEvidenceSnapshot.upsert({
+    where: { agentSessionId, organizationId },
+    create: { agentSessionId, ...snapshot },
+    update: snapshot,
+    select: { agentSessionId: true },
+  });
+}
+
 function repositoryActivity(
   evidence: SessionOperationEvidence
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
@@ -185,11 +194,6 @@ function repositoryActivity(
     : Prisma.DbNull;
 }
 
-/**
- * Receipts the session's owner made in its organization that any claim could
- * bind: by call id, by named operation id, or by fingerprint. An empty owner
- * binds nothing, so a session with no `createdById` gets no candidates.
- */
 async function loadReceiptCandidates(
   tx: AgentSessionUpsertTx,
   input: {
@@ -245,13 +249,7 @@ async function loadReceiptCandidates(
   });
 }
 
-/**
- * A later claim in the owner's lineage gives its receipt up to the earliest; a
- * tied claim gives it up and keeps contesting it. Returns the sessions whose
- * rows gave a receipt up, with their links marked stale until the caller's
- * post-commit link sync.
- */
-async function releaseDisplacedReceipts(
+export async function releaseDisplacedReceipts(
   tx: AgentSessionUpsertTx,
   organizationId: string,
   reconciled: readonly ReconciledClaim[]
@@ -299,10 +297,11 @@ type RowContext = {
   organizationId: string;
   agentSessionId: string;
   extractorVersion: number;
+  digest: string | null;
   targets: TargetResolver;
 };
 
-function toEvidenceRow(
+export function toEvidenceRow(
   entry: ReconciledClaim,
   context: RowContext
 ): Prisma.AgentSessionOperationEvidenceCreateManyInput {
@@ -340,6 +339,7 @@ function toEvidenceRow(
     },
     extractorVersion: context.extractorVersion,
     policyVersion: ATTRIBUTION_POLICY_VERSION,
+    snapshotDigest: context.digest,
   };
 }
 
@@ -369,11 +369,6 @@ function toDate(value: string | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/**
- * The stored snapshot already says everything this one can: same digest, no
- * claim this parse reads that the stored parse dropped, no row waiting on a
- * receipt, and links synced for that digest.
- */
 async function isStoredSnapshotCurrent(
   tx: AgentSessionUpsertTx,
   input: { organizationId: string; agentSessionId: string },
@@ -421,10 +416,6 @@ type Corroboration = Prisma.AgentSessionOperationEvidenceGetPayload<{
   select: typeof CORROBORATION_SELECT;
 }>;
 
-/**
- * Rows the backfill settled, by claim key: proved from document history, or
- * finalized after a day without a receipt.
- */
 async function loadCorroborations(
   tx: AgentSessionUpsertTx,
   input: { organizationId: string; agentSessionId: string }
@@ -433,21 +424,13 @@ async function loadCorroborations(
     where: {
       organizationId: input.organizationId,
       agentSessionId: input.agentSessionId,
-      OR: [
-        { source: OperationSource.HistoricalRecord },
-        { outcome: OperationEvidenceOutcome.MissingResult, receiptId: null },
-      ],
+      ...CORROBORATED_ROWS,
     },
     select: CORROBORATION_SELECT,
   });
   return new Map(rows.map((row) => [row.claimKey, row]));
 }
 
-/**
- * A replaced row keeps the backfill's proof (AC-009: a later read never
- * downgrades durable evidence) while it is still the same unbound claim on the
- * same target. A receipt bound in this snapshot outranks it.
- */
 function withCorroboration(
   row: Prisma.AgentSessionOperationEvidenceCreateManyInput,
   prior: Corroboration | undefined
@@ -456,8 +439,6 @@ function withCorroboration(
     prior?.source !== OperationSource.HistoricalRecord &&
     prior?.outcome === OperationEvidenceOutcome.MissingResult
   ) {
-    // A write finalized without a receipt stays finalized while sync still
-    // finds no receipt for it; otherwise every sync would replace it again.
     return row.receiptId === null &&
       row.outcome === OperationEvidenceOutcome.AwaitingReceipt
       ? {
@@ -491,11 +472,6 @@ function withCorroboration(
   };
 }
 
-/**
- * The span every claim's fingerprint window falls in. A fingerprint repeats
- * for the same write with the same arguments, so the read is bounded to the
- * times a match could bind (reconcile-operation-claims.ts `byFingerprint`).
- */
 function fingerprintWindowSpan(
   claims: readonly OperationClaim[]
 ): { from: Date; to: Date } | null {
@@ -516,4 +492,48 @@ function fingerprintWindowSpan(
   return Number.isFinite(from)
     ? { from: new Date(from), to: new Date(to) }
     : null;
+}
+
+export async function reconcileSessionClaims(
+  tx: AgentSessionUpsertTx,
+  scope: SessionScope,
+  claims: readonly OperationClaim[],
+  rewritten: Prisma.AgentSessionOperationEvidenceWhereInput | undefined
+): Promise<{ principalUserId: string | null; reconciled: ReconciledClaim[] }> {
+  const { organizationId, agentSessionId } = scope;
+  const owner = await tx.artifact.findFirst({
+    where: { id: agentSessionId, organizationId },
+    select: { createdById: true },
+  });
+  const candidates = owner?.createdById
+    ? await loadReceiptCandidates(tx, {
+        organizationId,
+        principalUserId: owner.createdById,
+        claims,
+      })
+    : [];
+  const kept = await loadKeptReceiptIds(
+    tx,
+    scope,
+    rewritten,
+    candidates.map((receipt) => receipt.id)
+  );
+  const receipts = candidates.filter((receipt) => !kept.has(receipt.id));
+  const heldElsewhere = await loadHeldElsewhere(
+    tx,
+    { organizationId, agentSessionId },
+    owner?.createdById ?? null,
+    receipts
+  );
+  const identity =
+    heldElsewhere.size > 0
+      ? await readSessionIdentity(tx, agentSessionId)
+      : null;
+  const reconciled = reconcileOperationClaims({
+    claims,
+    receipts,
+    heldElsewhere,
+    sessionStartedAt: identity?.sessionStartedAt ?? null,
+  });
+  return { principalUserId: owner?.createdById ?? null, reconciled };
 }

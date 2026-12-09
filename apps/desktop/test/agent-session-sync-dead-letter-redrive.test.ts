@@ -1,27 +1,3 @@
-/**
- * @file agent-session-sync-dead-letter-redrive.test.ts
- * @description ISS-8271 (PLN-1839 Step 3): the session-lane boot-time targeted
- * dead-letter redrive, exercised against a real libSQL database through
- * `openSqliteAgentDatabase` (`db.syncSource`), riding the cursor load exactly as
- * production does.
- *
- * Two classes re-pend on load: `validation_failed` rows whose session row now
- * carries a real `data_revision` AND whose dead-letter is old enough to retry
- * (the pre-ISS-8271 batch-400 strandings — the reseal bumps no `updated_at`,
- * so nothing else re-sends them; the age gate keeps a fresh genuine rejection
- * from re-running its doomed send every boot, cr-72087 bhb_f0), and
- * `ack_omitted` rows behind a 1h age gate (a cloud hold that outlived its
- * budget gets a fresh retry on restart, but a rapid re-restart cannot refresh
- * a row re-dead-lettered this boot-hour — PR #6165 review) and, since
- * ISS-9182, only while the row's durable `ack_omitted_cycle_count` is under
- * the bound. A still-unsealed
- * `validation_failed` row, a too-young row of either class, any other reason
- * class, and other source keys are left alone.
- * The cursor's own `deadLetteredIds` seed is durably subtracted so the
- * re-pended rows cannot be re-seeded as set-aside on the next boot.
- *
- * Runs in the desktop `test:node` slice.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -90,11 +66,6 @@ async function deadLetter(
   await src.markOutboxDeadLettered?.(sourceKey, id, reason, 3);
 }
 
-/**
- * Spend the whole durable ack-omitted allowance through the production write,
- * so the budget is charged the way a real run charges it rather than by a raw
- * UPDATE that would pass even if nothing charged it.
- */
 async function spendAckOmittedBudget(
   db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
   sourceKey: string,
@@ -105,12 +76,6 @@ async function spendAckOmittedBudget(
   }
 }
 
-/**
- * Age a dead-letter into the `validation_failed` redrive window — the store
- * stamps real wall-clock `updated_at` on the dead-letter, and the redrive only
- * touches `validation_failed` rows older than
- * `SESSION_VALIDATION_REDRIVE_MIN_AGE_MS` (cr-72087 bhb_f0).
- */
 async function backdateDeadLetter(
   db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
   sourceKey: string,
@@ -141,11 +106,7 @@ test("ISS-8271: cursor load re-pends healed validation_failed and ack_omitted de
     await deadLetter(db, SOURCE_KEY, "unsealed", VALIDATION_FAILED_REASON);
     await deadLetter(db, SOURCE_KEY, "held-too-new", SyncReason.AckOmitted);
     await deadLetter(db, SOURCE_KEY, "oversized", SyncReason.LocallyOversized);
-    // A young validation_failed row — a genuine (non-revision) rejection the
-    // post-fix cloud just made. NOT backdated, so the age gate must skip it.
     await deadLetter(db, SOURCE_KEY, "fresh-reject", VALIDATION_FAILED_REASON);
-    // An ack_omitted row that re-dead-lettered THIS boot-hour — the 1h age
-    // gate must skip it so a rapid restart cannot refresh its allowance.
     await deadLetter(db, SOURCE_KEY, "fresh-hold", SyncReason.AckOmitted);
     await deadLetter(db, OTHER_KEY, "other-lane", SyncReason.AckOmitted);
     await backdateDeadLetter(db, SOURCE_KEY, "healed");
@@ -154,7 +115,6 @@ test("ISS-8271: cursor load re-pends healed validation_failed and ack_omitted de
     await backdateDeadLetter(db, SOURCE_KEY, "oversized");
     await backdateDeadLetter(db, OTHER_KEY, "other-lane");
 
-    // A cursor persisted by a prior run, with every dead-letter set aside.
     assert.ok(src.advanceSyncState, "sqlite source exposes advanceSyncState");
     assert.ok(src.loadSyncState, "sqlite source exposes loadSyncState");
     await src.advanceSyncState(SOURCE_KEY, {
@@ -186,12 +146,6 @@ test("ISS-8271: cursor load re-pends healed validation_failed and ack_omitted de
       "exactly the aged healed validation_failed row and the aged ack_omitted row are pending again"
     );
 
-    // The re-pend restarts the bounded retry budget from scratch. The retry
-    // read deliberately filters `attempt_count > 0`, so a CORRECT re-pend
-    // leaves no live budget for it to find (cr-72087 bha_p0_f0: the old loop
-    // asserted over zero rows). ISS-9182: it also returns a row for its spent
-    // ack-omitted cycles alone, so the two ack_omitted rows appear here —
-    // carrying that cycle and nothing live.
     const retryState =
       await src.loadPendingSessionOutboxEngineState?.(SOURCE_KEY);
     assert.deepEqual(
@@ -253,7 +207,6 @@ test("ISS-8271: cursor load re-pends healed validation_failed and ack_omitted de
       "the re-pend reset the whole durable budget, not just the status"
     );
 
-    // Other lanes are untouched.
     const otherPending = await src.loadPendingOutboxIds?.(OTHER_KEY);
     assert.deepEqual(
       otherPending,
@@ -270,9 +223,6 @@ test("ISS-9182: the three-cycle ack_omitted bound survives restart on the boot r
     await insertSession(db, "partly-spent", effectiveDataRevision());
 
     await spendAckOmittedBudget(db, SOURCE_KEY, "spent");
-    // One cycle short of the bound: the allowance is per ROW and this one still
-    // has some, so a fixture where every row is exhausted could not tell the
-    // bound from a blanket refusal.
     await deadLetter(db, SOURCE_KEY, "partly-spent", SyncReason.AckOmitted);
     for (const id of ["spent", "partly-spent"]) {
       await backdateDeadLetter(db, SOURCE_KEY, id);
@@ -295,9 +245,6 @@ test("ISS-9182: the three-cycle ack_omitted bound survives restart on the boot r
       "the row that spent its durable allowance stays set aside; the one with allowance left re-drives"
     );
 
-    // The counter is charged by the production dead-letter write, not by the
-    // re-pend: a re-pended row keeps what it has spent, or the bound would
-    // reset itself every time it let a row through.
     const counts = await db.prisma.read((client) =>
       client.agentSessionSyncOutbox.findMany({
         where: { sourceKey: SOURCE_KEY },
@@ -312,13 +259,6 @@ test("ISS-9182: the three-cycle ack_omitted bound survives restart on the boot r
   });
 });
 
-/**
- * The other doors. A recovery door flips a spent row back to `pending` with its
- * count intact, and the idle promotion re-drives a set-aside row whatever its
- * count, so the boot re-pend's filter alone left both granting a fresh three
- * cycles in the next process. The resume read is what carries the count into
- * that process, for both row states.
- */
 test("ISS-9182: the resume read carries the spent ack_omitted cycles for pending and dead-lettered rows alike", async () => {
   await withDb(async (db) => {
     const src = db.syncSource;
@@ -366,9 +306,6 @@ test("ISS-9182: the resume read carries the spent ack_omitted cycles for pending
 
 test("ISS-9182: a validation_failed dead-letter charges no ack_omitted cycle", async () => {
   await withDb(async (db) => {
-    // The distinction the durable counter exists for: charging it on any class
-    // would terminate rows that never spent an ack-omitted cycle, which is what
-    // reusing `dead_letter_recovery_count` would have done.
     await insertSession(db, "rejected", effectiveDataRevision());
     await deadLetter(db, SOURCE_KEY, "rejected", VALIDATION_FAILED_REASON);
     await deadLetter(db, SOURCE_KEY, "rejected", VALIDATION_FAILED_REASON);
@@ -404,10 +341,6 @@ test("ISS-8271: the cursor subtraction is durable — a crash before the next pe
     assert.ok(first);
     assert.deepEqual(first.deadLetteredIds, [], "re-driven on first load");
 
-    // Second load simulates the next boot with NO advanceSyncState in between
-    // (crash before any persist). The row is pending now, so the redrive matches
-    // nothing — only the durable subtraction keeps the stale seed from
-    // shadowing the pending row forever.
     assert.ok(src.loadSyncState, "sqlite source exposes loadSyncState");
     const second = await src.loadSyncState(SOURCE_KEY);
     assert.ok(second);
@@ -426,8 +359,6 @@ test("ISS-11427: cursor load drops a set-aside id whose outbox row a verified ac
     const src = db.syncSource;
     await deadLetter(db, SOURCE_KEY, "delivered", SyncReason.LocallyOversized);
     await deadLetter(db, SOURCE_KEY, "still-out", SyncReason.LocallyOversized);
-    // The incremental feed re-sent `delivered` after it changed, and the
-    // verified ack deleted its row.
     await src.clearOutboxEntries?.(SOURCE_KEY, ["delivered"]);
     assert.ok(src.advanceSyncState, "sqlite source exposes advanceSyncState");
     assert.ok(src.loadSyncState, "sqlite source exposes loadSyncState");

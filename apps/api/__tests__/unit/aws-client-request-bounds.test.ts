@@ -1,23 +1,3 @@
-/**
- * ISS-7016 — the AWS SDK clients apps/api constructs must carry an explicit
- * `requestHandler`.
- *
- * Scope, stated so a green run is not read as more than it is: this file
- * enumerates the two clients below by name, so it catches one of THEM losing
- * its bound and does not catch a fourth client added unbounded tomorrow.
- *
- * The SDK v3 Node handler disables every timeout by default and retries 3
- * times, so a client built without one waits on a hung socket indefinitely. The
- * KMS clients are the sharp edge: every Linear, Google, and Slack token read
- * resolves through `resolveEncryptedIntegrationToken` on the request path, and the
- * secrets-at-rest client sits under the Pensero credential reads, so one dead socket hangs the request until the platform kills it.
- *
- * Each client is asserted equal to the shared config from
- * `@repo/aws/request-handler`, whose aborting behaviour is proved against a
- * real socket in `packages/aws/request-handler.test.ts` — so a hand-rolled
- * weaker handler here fails, not just a missing one.
- */
-
 import {
   boundedRequestHandler,
   CONTROL_PLANE_BOUNDS,

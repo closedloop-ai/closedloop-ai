@@ -1,13 +1,23 @@
+import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
+import { INLINE_ATTACHMENT_BADGE_LABEL } from "@repo/app/documents/lib/attachment-visibility";
+import type { GenericCommentRecord } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-comments-rail";
+import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { DOCUMENT_DESIGN_ARTIFACT } from "../document-detail-design-fixtures";
-import { DocumentDetailDesignPreview } from "../document-detail-design-preview";
+import { ARTIFACT_EDIT_BAR_LABEL } from "../../artifact-canvas-toolbar";
+import {
+  DOCUMENT_DESIGN_ARTIFACT,
+  DOCUMENT_DESIGN_ATTACHMENTS,
+  DOCUMENT_DESIGN_PASTED_IMAGE,
+} from "../document-detail-design-fixtures";
+import {
+  DOCUMENT_EMPTY_BODY_PLACEHOLDER,
+  DocumentArtifactPanel,
+  DocumentDesignState,
+  DocumentDetailDesignPreview,
+} from "../document-detail-design-preview";
 
-// The Activity tab's rows resolve people, projects and tags through the org
-// directories; seed them as a settled read with the example rows' records
-// (activity-catalog.fixtures.ts), the way the stories do. Hoisted, so the
-// records are declared here rather than imported.
 const directory = vi.hoisted(() => {
   const settled = <T,>(data: T[]) => ({
     data,
@@ -58,10 +68,6 @@ vi.mock("@repo/app/tags/hooks/use-tags", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useTags: () => directory.tags,
 }));
-// A person's name links to their profile through the app's navigation port,
-// which this harness has no provider for.
-// Comment rows and linked values on the Activity tab are navigation-port
-// links too; a plain anchor keeps their link semantics without a provider.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({
     href,
@@ -77,6 +83,24 @@ vi.mock("@repo/navigation/link", () => ({
     </a>
   ),
 }));
+vi.mock("@repo/app/documents/components/attach-files-button", () => ({
+  AttachFilesButton: ({
+    onFileSelected,
+  }: {
+    onFileSelected?: (file: File) => void;
+  }) => (
+    <button
+      onClick={() =>
+        onFileSelected?.(
+          new File(["notes"], "picked-notes.md", { type: "text/markdown" })
+        )
+      }
+      type="button"
+    >
+      Attach files
+    </button>
+  ),
+}));
 vi.mock("@repo/app/shared/components/user-link", () => ({
   UserLink: ({ children }: { children: React.ReactNode }) => (
     <span>{children}</span>
@@ -89,9 +113,11 @@ const SESSION_COMMENTS_RAIL_RE = /^Session comments$/;
 const APPROVER_RE = /approver/i;
 const IN_PROGRESS_RE = /In progress/i;
 const TABS = ["Artifact", "Sessions", "Details", "Activity"];
+const DELETE_RE = /^Delete /;
+const ASSIGNEE_RE = /^Assignee/;
 
 describe("DocumentDetailDesignPreview (ISS-12586)", () => {
-  it("shows the shipped tabs and the document canvas with no sections under it", () => {
+  it("shows the shipped tabs and the document canvas", () => {
     render(<DocumentDetailDesignPreview />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
       TABS
@@ -107,22 +133,28 @@ describe("DocumentDetailDesignPreview (ISS-12586)", () => {
     ).toBeInTheDocument();
   });
 
-  it("opens the canvas with the Issue page's toolbar: the text controls, always on, and the version", () => {
+  it("opens the canvas with the Issue page's toolbar: fields, the version, and the edit bar under it", () => {
     render(<DocumentDetailDesignPreview />);
     const toolbar = screen.getByRole("region", { name: "Document toolbar" });
     expect(toolbar).toHaveClass("sticky");
-    for (const name of ["Bold", "Heading 1", "Bullet List", "Link"]) {
-      expect(within(toolbar).getByRole("button", { name })).toBeEnabled();
-    }
-    expect(
-      within(toolbar).getByRole("button", { name: "Select version" })
-    ).toBeInTheDocument();
-    // No slug: the header names the document (Nerys, 2026-10-22).
     expect(
       within(toolbar).queryByText(DOCUMENT_DESIGN_ARTIFACT.slug)
     ).not.toBeInTheDocument();
-    // Add comment is in the page header, just before the comments toggle;
-    // the editor controls' own stays off.
+    expect(
+      within(toolbar).getByRole("combobox", { name: ASSIGNEE_RE })
+    ).toBeInTheDocument();
+    expect(
+      within(toolbar).getByRole("button", { name: "Select version" })
+    ).toBeInTheDocument();
+    expect(
+      within(toolbar).getByRole("button", { name: "Publish" })
+    ).toBeInTheDocument();
+    const editBar = within(toolbar).getByRole("toolbar", {
+      name: ARTIFACT_EDIT_BAR_LABEL,
+    });
+    for (const name of ["Bold", "Heading 1", "Bullet List", "Link"]) {
+      expect(within(editBar).getByRole("button", { name })).toBeEnabled();
+    }
     expect(
       within(toolbar).queryByRole("button", { name: "Add comment" })
     ).not.toBeInTheDocument();
@@ -187,5 +219,188 @@ describe("DocumentDetailDesignPreview (ISS-12586)", () => {
     expect(within(feed).getAllByRole("listitem").length).toBeGreaterThan(0);
     expect(within(feed).queryByText(APPROVER_RE)).not.toBeInTheDocument();
     expect(within(feed).queryByText(IN_PROGRESS_RE)).not.toBeInTheDocument();
+  });
+
+  it("highlights the passage an open text comment quotes (DI-05)", () => {
+    const { container } = render(
+      <DocumentDetailDesignPreview state={DocumentDesignState.TextComment} />
+    );
+    expect(container.querySelector("mark")).toHaveTextContent(
+      "Its body grows with its content and the page scrolls"
+    );
+  });
+
+  it("opens a blank document ready to write, at version 1 (DI-05)", () => {
+    render(
+      <DocumentDetailDesignPreview state={DocumentDesignState.BlankDocument} />
+    );
+    expect(
+      screen.getByRole("textbox", { name: "Document body" })
+    ).toHaveAttribute("placeholder", DOCUMENT_EMPTY_BODY_PLACEHOLDER);
+    expect(screen.getAllByText("Untitled document").length).toBeGreaterThan(0);
+  });
+
+  it("asks a signed-out Desktop reader to sign in (DI-05)", () => {
+    render(
+      <DocumentDetailDesignPreview
+        state={DocumentDesignState.DesktopSignedOut}
+      />
+    );
+    expect(
+      screen.getByText("Sign in to open this document")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+  });
+});
+
+function textComment(id: string, quote: string): GenericCommentRecord {
+  return {
+    anchor: {
+      documentVersion: 5,
+      kind: CommentAnchorKind.Text,
+      quote: { exact: quote, prefix: "", suffix: "" },
+    },
+    author: "Riley Chen",
+    body: "Fixture: a note on this passage.",
+    context: quote,
+    id,
+    source: { provider: "native" },
+    status: "open",
+    time: "now",
+  };
+}
+
+describe("DocumentDetailDesignPreview review fixes (whitlockk, #9214)", () => {
+  it("marks every quoted passage, whatever order the comments came in", () => {
+    const { container } = render(
+      <DocumentArtifactPanel
+        comments={[
+          textComment("later", "Its body grows with its content"),
+          textComment("earlier", "the Artifact tab is the artifact itself"),
+        ]}
+      />
+    );
+    const marks = [...container.querySelectorAll("mark")].map(
+      (mark) => mark.textContent
+    );
+    expect(marks).toEqual([
+      "the Artifact tab is the artifact itself",
+      "Its body grows with its content",
+    ]);
+  });
+
+  it("describes the blank document on Details too: its slug and version 1", () => {
+    render(
+      <DocumentDetailDesignPreview
+        initialTab={ArtifactDetailTab.Details}
+        state={DocumentDesignState.BlankDocument}
+      />
+    );
+    expect(screen.getAllByText("DOC-0043").length).toBeGreaterThan(0);
+    expect(screen.queryByText("DOC-0042")).toBeNull();
+  });
+});
+
+describe("DocumentDetailDesignPreview attachments (ISS-11363)", () => {
+  const PASTED = DOCUMENT_DESIGN_PASTED_IMAGE.filename;
+  const document = () => screen.getByRole("region", { name: "Document" });
+
+  it("puts Attach files in the toolbar and lists the files, not the image the body shows", () => {
+    render(<DocumentDetailDesignPreview />);
+    const canvas = document();
+    expect(
+      within(
+        screen.getByRole("region", { name: "Document toolbar" })
+      ).getByRole("button", { name: "Attach files" })
+    ).toBeInTheDocument();
+    for (const { filename } of DOCUMENT_DESIGN_ATTACHMENTS) {
+      expect(within(canvas).getByText(filename)).toBeInTheDocument();
+    }
+    expect(within(canvas).queryByText(PASTED)).toBeNull();
+  });
+
+  it("keeps attachments off the Details tab", () => {
+    render(
+      <DocumentDetailDesignPreview initialTab={ArtifactDetailTab.Details} />
+    );
+    expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
+    for (const { filename } of DOCUMENT_DESIGN_ATTACHMENTS) {
+      expect(screen.queryByText(filename)).toBeNull();
+    }
+  });
+
+  it("offers only Attach files on a blank document", () => {
+    render(
+      <DocumentDetailDesignPreview state={DocumentDesignState.BlankDocument} />
+    );
+    expect(
+      screen.getByRole("button", { name: "Attach files" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: DELETE_RE })).toBeNull();
+    for (const { filename } of DOCUMENT_DESIGN_ATTACHMENTS) {
+      expect(screen.queryByText(filename)).toBeNull();
+    }
+  });
+
+  it("lists the pasted image on an older version and asks before deleting it", async () => {
+    const user = userEvent.setup();
+    render(
+      <DocumentDetailDesignPreview state={DocumentDesignState.OlderVersion} />
+    );
+    expect(screen.getByText(PASTED)).toBeInTheDocument();
+    expect(screen.getByText(INLINE_ATTACHMENT_BADGE_LABEL)).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole("region", { name: "Document toolbar" })
+      ).getByRole("button", { name: "Attach files" })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: `Delete ${PASTED}` }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete referenced attachment?",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete attachment" })
+    );
+    expect(screen.queryByText(PASTED)).toBeNull();
+  });
+
+  it("hides the pasted image again on Back to latest", async () => {
+    const user = userEvent.setup();
+    render(
+      <DocumentDetailDesignPreview state={DocumentDesignState.OlderVersion} />
+    );
+    await user.click(screen.getByRole("button", { name: "Back to latest" }));
+    expect(screen.queryByText(PASTED)).toBeNull();
+  });
+
+  it("shows the pasted image in the body on the latest version only", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <DocumentDetailDesignPreview state={DocumentDesignState.OlderVersion} />
+    );
+    const bodyImage = () =>
+      container.querySelector(`[data-document-body] img[alt="${PASTED}"]`);
+    expect(bodyImage()).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to latest" }));
+    expect(bodyImage()).not.toBeNull();
+  });
+
+  it("adds the file Attach files picks to the list", async () => {
+    const user = userEvent.setup();
+    render(<DocumentDetailDesignPreview />);
+    await user.click(screen.getByRole("button", { name: "Attach files" }));
+    expect(screen.getByText("picked-notes.md")).toBeInTheDocument();
+  });
+
+  it("deletes a file nothing references without asking", async () => {
+    const user = userEvent.setup();
+    render(<DocumentDetailDesignPreview />);
+    const [first] = DOCUMENT_DESIGN_ATTACHMENTS;
+    await user.click(
+      screen.getByRole("button", { name: `Delete ${first.filename}` })
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText(first.filename)).toBeNull();
   });
 });

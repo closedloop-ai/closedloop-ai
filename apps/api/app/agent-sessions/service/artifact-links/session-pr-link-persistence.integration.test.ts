@@ -1,22 +1,10 @@
-/**
- * ISS-9859: the wire marker → write-mode derivation, end to end.
- *
- * `resolveSessionPrLinkWriteMode` turns two CLIENT-CONTROLLED fields —
- * `prRefsPaginated` and `chunk`, both set by the desktop and carried on the
- * sync payload — into whether the link lane retracts at all. Replace prunes,
- * downgrades and deletes; Merge does none of it. Nothing else in the suite
- * exercises that decision: the sibling suites call `persistSessionPrArtifactLinks`
- * with a hand-built `mode`, which bypasses the derivation entirely.
- *
- * So these drive the real wrapper, `persistSessionPullRequestArtifactLinks`, the
- * one production calls, and assert the DECISION by its observable effect on the
- * stored links rather than by inspecting a returned enum.
- */
+import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import {
-  MAX_SESSION_SYNC_CHUNKS,
-  type SyncedAgentSession,
-} from "@repo/api/src/types/agent-session";
-import { SessionPrRelationType } from "@repo/api/src/types/session-artifact-link";
+  ArtifactRefMethod,
+  ArtifactRefRelation,
+  ArtifactRefTargetKind,
+  SessionPrRelationType,
+} from "@repo/api/src/types/session-artifact-link";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -60,16 +48,6 @@ describeIfDb("ISS-9859: prRefsPaginated → write-mode derivation", () => {
   });
 
   it("falls back to REPLACE when the marker arrives with no chunk marker at all", () => {
-    // The guard that stops stale links persisting forever. A payload claiming to
-    // be a continuation while carrying no sequence is malformed (or from some
-    // future producer); treating it as Merge would mean nothing ever retracts.
-    //
-    // Asserted on `relationTypes`, NOT on which links survive. PRs 1 and 2 both
-    // resolve to branch-1, so they share ONE link row, and both modes leave it
-    // in place: Replace upserts it with the incoming slice, Merge folds into it.
-    // An assertion on the linked ID set would therefore pass whichever branch
-    // ran. `relationTypes` on that row is the channel that DOES differ: Replace
-    // derives it from the incoming slice alone, Merge from the folded union.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
 
@@ -89,9 +67,59 @@ describeIfDb("ISS-9859: prRefsPaginated → write-mode derivation", () => {
     });
   });
 
+  // ISS-14597
+  it("MERGES a later page of paged artifactRefs", () => {
+    return autoRollbackTransaction(async () => {
+      const fixture = await seedFixture();
+
+      await persistThroughWrapper(fixture, {
+        prNumbers: [1, 3],
+        artifactRefsPaginated: false,
+        chunk: { index: 0, total: 3 },
+      });
+      await persistThroughWrapper(fixture, {
+        prNumbers: [2],
+        artifactRefsPaginated: true,
+        chunk: { index: 1, total: 3 },
+      });
+
+      expect(await linkedPrNumbers(fixture)).toEqual([1, 2, 3]);
+    });
+  });
+
+  it("REPLACES PR-list page 0 on a later artifactRefs page, keeping the prose refs earlier pages stored", () => {
+    return autoRollbackTransaction(async () => {
+      const fixture = await seedFixture();
+
+      await persistThroughWrapper(fixture, {
+        prNumbers: [1],
+        prosePrNumbers: [3],
+        relationType: SessionPrRelationType.Created,
+      });
+      await persistThroughWrapper(fixture, {
+        prNumbers: [2],
+        relationType: SessionPrRelationType.Reviewed,
+        prRefsPaginated: false,
+        artifactRefsPaginated: true,
+        chunk: { index: 1, total: 3 },
+      });
+
+      expect(await linkedPrNumbers(fixture)).toEqual([2, 3]);
+      expect(
+        (await sessionPrLinkMetadata(fixture, "branch-1")).relationTypes
+      ).toEqual([SessionPrRelationType.Reviewed]);
+      expect((await sessionPrLinkMetadata(fixture, "branch-2")).prRefs).toEqual(
+        [
+          expect.objectContaining({
+            prNumber: 3,
+            method: ArtifactRefMethod.PrMentionInProse,
+          }),
+        ]
+      );
+    });
+  });
+
   it("falls back to REPLACE when the marker arrives on chunk 0", () => {
-    // Chunk 0 is never a later page, so a `true` marker there is the same
-    // malformed shape as the case above.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
 
@@ -112,13 +140,11 @@ describeIfDb("ISS-9859: prRefsPaginated → write-mode derivation", () => {
     });
   });
 
-  it("falls back to REPLACE when the marked part claims more parts than MAX_SESSION_SYNC_CHUNKS", () => {
-    // Review (davetho): both chunk fields are client-controlled, and the wire
-    // schema bounds `total` from below only. Merged, a sequence that never
-    // commits could add links forever with no retraction running.
+  it("MERGES a marked part of a sequence longer than 100 parts", () => {
+    // ISS-14597: a sequence had at most 100 parts, and a longer one replaced.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
-      const total = MAX_SESSION_SYNC_CHUNKS + 1;
+      const total = 101;
 
       await persistThroughWrapper(fixture, {
         prNumbers: [1, 3],
@@ -130,16 +156,11 @@ describeIfDb("ISS-9859: prRefsPaginated → write-mode derivation", () => {
         chunk: { index: 1, total },
       });
 
-      // Replace: PR 3's branch-2 link is retracted and branch-1 now holds only
-      // PR 2. Merge would have kept all three.
-      expect(await linkedPrNumbers(fixture)).toEqual([2]);
+      expect(await linkedPrNumbers(fixture)).toEqual([1, 2, 3]);
     });
   });
 
   it("falls back to REPLACE when the marked part's index is not below its total", () => {
-    // The wire schema refuses this shape before it gets here. The predicate
-    // does not lean on that, because both lanes call it with whatever payload
-    // reaches them.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
 
@@ -155,9 +176,6 @@ describeIfDb("ISS-9859: prRefsPaginated → write-mode derivation", () => {
   });
 
   it("REPLACES page 0 (an explicit false marker) mid-sequence", () => {
-    // Page 0 of a paginated sequence carries `false` and lands at a non-zero
-    // index once events pack ahead of it. It must still replace — that is what
-    // makes the whole no-ledger design work.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
 
@@ -179,7 +197,6 @@ describeIfDb("ISS-9859: prRefsPaginated → write-mode derivation", () => {
   });
 
   it("REPLACES a payload with no marker even mid-sequence", () => {
-    // No key is a whole-set payload wherever it lands in a sequence.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
 
@@ -200,9 +217,6 @@ describeIfDb("ISS-9859: prRefsPaginated → write-mode derivation", () => {
   });
 
   it("COUNTERFACTUAL: a marked continuation part UNIONS the same two payloads", () => {
-    // The discriminator, proven. Identical payloads to the cases above; only
-    // the marker+index differ. Merge folds, so both relations survive — which
-    // is exactly what those cases assert must NOT happen.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
 
@@ -235,7 +249,6 @@ function seedFixture(): Promise<SessionPrLinkFixture> {
   });
 }
 
-/** PRs 1-2 share branch-1; PR 3 is on branch-2, so a Replace is observable. */
 function detailMap(fixture: SessionPrLinkFixture): SessionPullRequestDetailMap {
   return new Map(
     [1, 2, 3].map((prNumber) => [
@@ -255,8 +268,10 @@ function persistThroughWrapper(
   fixture: SessionPrLinkFixture,
   payload: {
     prNumbers: number[];
+    prosePrNumbers?: number[];
     relationType?: SessionPrRelationType;
     prRefsPaginated?: boolean;
+    artifactRefsPaginated?: boolean;
     chunk?: { index: number; total: number };
   }
 ): Promise<void> {
@@ -275,9 +290,23 @@ function persistThroughWrapper(
     prRefs: payload.prNumbers.map((prNumber) =>
       prRef(prNumber, payload.relationType ?? SessionPrRelationType.Created)
     ),
+    ...(payload.prosePrNumbers
+      ? {
+          artifactRefs: payload.prosePrNumbers.map((prNumber) => ({
+            kind: ArtifactRefTargetKind.PullRequest,
+            repositoryFullName: SESSION_PR_LINK_REPO,
+            prNumber,
+            method: ArtifactRefMethod.PrMentionInProse,
+            relation: ArtifactRefRelation.Referenced,
+          })),
+        }
+      : {}),
     ...(payload.prRefsPaginated === undefined
       ? {}
       : { prRefsPaginated: payload.prRefsPaginated }),
+    ...(payload.artifactRefsPaginated === undefined
+      ? {}
+      : { artifactRefsPaginated: payload.artifactRefsPaginated }),
     ...(payload.chunk ? { chunk: payload.chunk } : {}),
   };
   return withDb((db) =>

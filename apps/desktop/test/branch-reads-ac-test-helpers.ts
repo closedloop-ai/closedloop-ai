@@ -5,29 +5,11 @@ import { ArtifactRefRelation } from "@repo/api/src/types/session-artifact-link";
 import type { DbHostPrisma } from "../src/main/database/prisma-client.js";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-// ---------------------------------------------------------------------------
-// FEA-2531 acceptance criteria — the two-level display/attribution predicate.
-//
-// Every seed below uses `relation: "workspace"` on EVERY link (the pre-reparse
-// shape) unless a test overrides it, proving AC9: the read predicates are
-// method-based and behave identically on pre- and post-reparse rows (no
-// relation-based branch in any read). Method values drive the gate:
-//   - write methods (git_push / gh_pr_create / git_commit) → raw Wrote rows;
-//   - push methods (git_push / gh_pr_create) OR `first_pushed_at` → local
-//     publication evidence, composed with Wrote by the Product read coordinator.
-//
-// Extracted from `branch-reads-contract.test.ts` (FEA-4280) so the focused
-// `branch-reads-token-overflow-degrade.test.ts` sibling can reuse the exact
-// same real-libSQL seed wiring without duplicating it — and so the contract
-// file stays under the file-size ceiling. Pure fixtures/helpers; no test state.
-// ---------------------------------------------------------------------------
-
 export const AC_T0 = "2026-06-01T00:00:00.000Z";
 export const AC_T1 = "2026-06-01T01:00:00.000Z";
 
 export type AcDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
-/** Per-db factory of terse, unique-id seed helpers for the FEA-2531 AC tests. */
 export function seeder(db: AcDb) {
   let n = 0;
   const uid = (prefix: string) => `${prefix}-${++n}`;
@@ -40,7 +22,6 @@ export function seeder(db: AcDb) {
         AC_T1
       );
     },
-    /** A `kind='branch'` artifact; `firstPushedAt` seeds the push marker arm. */
     async branch(opts: {
       branch: string;
       repo?: string | null;
@@ -55,7 +36,7 @@ export function seeder(db: AcDb) {
          VALUES ($1, $2, 'branch', $3, $4, $5, $6, $7, $7)`,
         id,
         `ik-${id}`,
-        opts.repo ?? "acme/web",
+        opts.repo === undefined ? "acme/web" : opts.repo,
         opts.branch,
         pushedAt,
         pushedAt ? "session" : null,
@@ -63,7 +44,6 @@ export function seeder(db: AcDb) {
       );
       return id;
     },
-    /** One session→branch link; `relation` defaults to the pre-reparse value. */
     async link(opts: {
       session: string;
       artifactId: string;
@@ -97,7 +77,6 @@ export function seeder(db: AcDb) {
         input
       );
     },
-    /** Set the push marker on an existing branch artifact (AC5 marker arm). */
     async markPushed(artifactId: string, at: string): Promise<void> {
       await db.run(
         "UPDATE artifacts SET first_pushed_at = $2, push_source = 'session' WHERE id = $1",
@@ -235,16 +214,8 @@ export async function insertCommitArtifact(
   );
 }
 
-/** Host parameters bound by every `$queryRawUnsafe` issued through the spy. */
 export type BindSpy = { prisma: DbHostPrisma; boundParameterCounts: number[] };
 
-/**
- * Wrap a db host so every raw statement's bound-parameter COUNT is recorded.
- * The bind-limit suites (ISS-10324, ISS-10365) assert on that count rather than
- * on a row count, because the runtime these tests run on carries the modern
- * 32,766-variable ceiling — a row-count assertion stays green on the very shape
- * the fix removed and so cannot fail.
- */
 export function spyOnBoundParameters(prisma: DbHostPrisma): BindSpy {
   const boundParameterCounts: number[] = [];
   const client = new Proxy(prisma.client, {

@@ -77,7 +77,6 @@ async function migrationsDir(files: Record<string, string>): Promise<string> {
   return dir;
 }
 
-/** A pool whose client answers from `reply` and records every statement. */
 function stubbedPool(reply: (text: string) => unknown = () => ({ rows: [] })) {
   const statements: string[] = [];
   const release = vi.fn();

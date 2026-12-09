@@ -16,17 +16,6 @@ import { BranchesListSurfaceV2 } from "../branches-list-surface-v2";
 import { branchesListSurfaceV2SummaryPropsFixture } from "./branches-list-surface-v2-props.fixtures";
 import { branchesToolbarPropsFixture } from "./branches-toolbar-props.fixtures";
 
-/**
- * ISS-9582 — the Branches list's `groupCollapse` port: a host-owned
- * `collapsedGroups` record round-trips through `tableGroupCollapsePort`
- * into the grid's band collapse, and the port drops or carries an unknown
- * key depending on whether the page holds the whole population.
- *
- * Every assertion drives the production mount (real flag, real grouping,
- * real click) and reads rendered rows/bands — never the helper functions in
- * isolation, which `table-collapsed-groups.test.ts` already covers.
- */
-
 const ROWS: BranchRow[] = [
   branchFixture({ id: "a", branchName: "feature/a", repo: "acme/web" }),
   branchFixture({ id: "b", branchName: "feature/b", repo: "acme/api" }),
@@ -46,7 +35,6 @@ const REPO_AXIS_KEY = requiredAxisKey(GROUPED_BY_REPO);
 const OWNER_AXIS_KEY = requiredAxisKey(GROUPED_BY_OWNER);
 const COLLAPSED_REPO_KEY = "acme/web";
 const UNKNOWN_REPO_KEY = "ghost/repo";
-/** A fourth row, deliberately excluded from `items` in the client-paged cases below. */
 const OFF_PAGE_ROW = branchFixture({
   id: "d",
   branchName: "feature/d",
@@ -115,11 +103,6 @@ describe("a stored key that names no band", () => {
 });
 
 describe("collapsing a band through the UI", () => {
-  // ISS-9582: a stored unknown key is provably stale — and so droppable — only
-  // when the rendered rows ARE the whole corpus: a complete server population,
-  // unfiltered, unwindowed, and not a client-paged subset of `allRows`. Each
-  // case below flips exactly one of those four conditions off the "drop" case
-  // and pins that the key survives instead.
   it("drops a stored unknown key when the rendered rows are the whole, unfiltered, unwindowed corpus", async () => {
     const user = userEvent.setup();
     const onCollapsedGroupsChange = vi.fn();

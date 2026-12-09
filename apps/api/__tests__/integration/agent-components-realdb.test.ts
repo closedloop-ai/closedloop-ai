@@ -1,50 +1,25 @@
-/**
- * FEA-2923 real-Postgres integration proof for the cloud read path.
- *
- * Unlike the mocked-Prisma unit tests in
- * apps/api/app/agent-components/__tests__, this test seeds a minimal but valid
- * relational graph via the REAL @repo/database prisma client and exercises
- * agentComponentsService.listForOrg / getDetailForOrg, plus ranking + compliance,
- * against a REAL Postgres instance.
- *
- * It is intentionally NOT included by the default vitest config (which only runs
- * unit tests + compatibility). Run it explicitly with a real DATABASE_URL, e.g.:
- *
- *   DATABASE_URL=postgresql://postgres:postgres@localhost:5433/app \
- *     pnpm --filter api exec vitest run \
- *     __tests__/integration/agent-components-realdb.test.ts \
- *     --config vitest.config.mts
- *
- * All seeded rows are namespaced under one unique org and cleaned up in
- * afterAll (org delete cascades to artifacts/compute targets/components).
- */
 import { randomUUID } from "node:crypto";
-import { withDb } from "@repo/database";
+import { ArtifactType } from "@repo/api/src/types/artifact";
+import { BranchStatus } from "@repo/api/src/types/branch";
+import { BranchIdentityAvailability } from "@repo/api/src/types/branch-identity";
+import { GitHubActorType } from "@repo/api/src/types/github-actor";
+import { type Prisma, SourceOccurrenceType, withDb } from "@repo/database";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { complianceService } from "../../app/agent-components/compliance/service";
 import { rankingService } from "../../app/agent-components/ranking/service";
 import { agentComponentsService } from "../../app/agent-components/service";
 import { AGENT_COMPONENT_LIST_DEFAULT_LIMIT } from "../../app/agent-components/validators";
 
-// One unique org per run so parallel/leftover data can never collide.
 const ORG_ID = randomUUID();
 const USER_ID = randomUUID();
-// FEA-4098 (Slice 3): a second author of the skill's version, so the
-// collaborators people-set is [discoverer, editor] rather than a lone owner.
 const EDITOR_USER_ID = randomUUID();
 const COMPUTE_TARGET_ID = randomUUID();
 
-// FEA-4098 (Slice 3): the skill's coarse content hash and the provenance-free
-// DefinitionVersion fingerprint (64 lowercase hex) it links to. The list/detail
-// authors set keys off the fingerprint via AgentComponentVersion → DefinitionVersion.
 const SKILL_CONTENT_HASH = "a".repeat(64);
 const SKILL_DEFINITION_HASH = "b".repeat(64);
 
-// Two SESSION artifacts (each is a session the components were used in).
 const SESSION_A_ID = randomUUID();
 const SESSION_B_ID = randomUUID();
 
-// Component ids
 const SKILL_ID = randomUUID();
 const PLUGIN_ID = randomUUID();
 const PLUGIN_CHILD_ID = randomUUID();
@@ -56,13 +31,6 @@ const PLUGIN_KEY = "rtk";
 const HOOK_KEY = "pre-commit-hook";
 const CONFIG_KEY = "settings.json";
 
-// ISS-4635 (whitlockk): a DURABLE orphan-only identity — usage rows exist with a
-// NULL `agentComponentId` FK (usage synced before any inventory row, or never
-// linked) and NO agent_components row is ever seeded for it. Kept through the
-// whole suite (unlike the transient orphan the detail test creates+deletes) so
-// BOTH the listForOrg and ranking real-DB reads reconcile the orphan lane: the
-// fake-Prisma parity suite proves the fold in `ranking-list-parity.test.ts`, and
-// this proves it against real SQL predicates.
 const ORPHAN_SKILL_KEY = "orphan-usage-skill";
 
 const listQuery = {
@@ -102,8 +70,6 @@ beforeAll(async () => {
       },
     });
 
-    // Two SESSION artifacts + their SessionDetail rows. These are what
-    // sessionsTab / usageSessions are built from.
     for (const [artifactId, extSession] of [
       [SESSION_A_ID, "ext-session-a"],
       [SESSION_B_ID, "ext-session-b"],
@@ -120,6 +86,7 @@ beforeAll(async () => {
       });
       await db.sessionDetail.create({
         data: {
+          organizationId: ORG_ID,
           artifactId,
           computeTargetId: COMPUTE_TARGET_ID,
           externalSessionId: extSession,
@@ -131,14 +98,11 @@ beforeAll(async () => {
       });
     }
 
-    // ---- Agent components (inventory rows) ----
     const seenAt = {
       firstSeenAt: new Date("2026-01-01T00:00:00Z"),
       lastSeenAt: new Date("2026-01-02T00:00:00Z"),
     };
 
-    // Skill: used in both sessions. Carries a content hash linked to a
-    // DefinitionVersion whose lineage names the authors (FEA-4098 Slice 3).
     await db.agentComponent.create({
       data: {
         id: SKILL_ID,
@@ -154,11 +118,6 @@ beforeAll(async () => {
       },
     });
 
-    // FEA-4098 (Slice 3): the skill's exact-version fingerprint + its multi-editor
-    // lineage. The list/detail authors people-set is derived from these rows
-    // (discoverer first, then editors), NOT from the inventory compute-target
-    // user. The coarse `AgentComponentVersion` links the skill's contentHash to
-    // the provenance-free `DefinitionVersion`, which the two editors authored.
     const skillDefinitionVersion = await db.definitionVersion.create({
       data: {
         organizationId: ORG_ID,
@@ -178,8 +137,6 @@ beforeAll(async () => {
         definitionVersionId: skillDefinitionVersion.id,
       },
     });
-    // A second user (the editor) so authors = [discoverer, editor] — proving the
-    // people-set is more than the single owner it replaced.
     await db.user.create({
       data: {
         id: EDITOR_USER_ID,
@@ -190,26 +147,34 @@ beforeAll(async () => {
         lastName: "Editor",
       },
     });
-    // Seed User discovered the hash first (earlier firstEditedAt); Edith edited
-    // it later. Discoverer-first ordering is derived from `firstEditedAt`.
-    await db.definitionVersionEditor.create({
+    await db.gitHubUserConnection.create({
       data: {
-        definitionVersionId: skillDefinitionVersion.id,
-        userId: USER_ID,
-        firstEditedAt: new Date("2026-01-01T00:00:00Z"),
+        organizationId: ORG_ID,
+        userId: EDITOR_USER_ID,
+        githubUserId: "9001",
+        login: "edith-gh",
+        normalizedLogin: "edith-gh",
       },
     });
-    await db.definitionVersionEditor.create({
-      data: {
-        definitionVersionId: skillDefinitionVersion.id,
-        userId: EDITOR_USER_ID,
-        firstEditedAt: new Date("2026-01-03T00:00:00Z"),
-      },
+    await seedGitAuthor(db, {
+      organizationId: ORG_ID,
+      definitionVersionId: skillDefinitionVersion.id,
+      sha: "1".repeat(40),
+      recordedAt: new Date("2026-01-01T00:00:00Z"),
+      pullRequestNumber: 1,
+      providerUserId: "9001",
+      login: "edith-gh",
+    });
+    await seedGitAuthor(db, {
+      organizationId: ORG_ID,
+      definitionVersionId: skillDefinitionVersion.id,
+      sha: "2".repeat(40),
+      recordedAt: new Date("2026-01-03T00:00:00Z"),
+      pullRequestNumber: 2,
+      providerUserId: "9002",
+      login: "outside-dev",
     });
 
-    // Plugin (parent) + a child command it ships. The plugin carries no own
-    // usage rows; its totals are rolled up from its children, matched by
-    // `packId` (applyPluginChildUsageRollup — same in listForOrg and ranking).
     await db.agentComponent.create({
       data: {
         id: PLUGIN_ID,
@@ -238,7 +203,6 @@ beforeAll(async () => {
       },
     });
 
-    // Hook + config: intentionally NO usage rows (thin invocation signal).
     await db.agentComponent.create({
       data: {
         id: HOOK_ID,
@@ -266,16 +230,6 @@ beforeAll(async () => {
       },
     });
 
-    // ---- Usage rows (agent_component_session_usage) ----
-    // Skill: session A (3 invocations) + session B (2 invocations) => 5 inv / 2 sessions.
-    // FEA-3982 (whitlockk) / FEA-4098: the usage rows carry the SAME version identity
-    // the inventory row resolves to (`componentVersionHash` = the coarse
-    // contentHash, `definitionVersionId` = the linked DefinitionVersion). Version
-    // attribution folds usage into the bucket matching its OWN carried hash, so a
-    // versioned inventory row whose usage carried no hash would split into a
-    // second name-level bucket (double-listing the skill). Stamping the usage
-    // rows keeps the seed coherent — one versioned skill row — which is how real
-    // usage stamped by the desktop sync arrives once versions are recorded.
     await db.agentComponentSessionUsage.create({
       data: {
         agentSessionId: SESSION_A_ID,
@@ -303,13 +257,6 @@ beforeAll(async () => {
       },
     });
 
-    // Plugin usage: a plugin carries NO own usage rows — its invocations are
-    // rolled up from its CHILD components' usage, joined by `pack_id`. Both cloud
-    // read paths agree on this: listForOrg/getDetailForOrg via
-    // applyPluginChildUsageRollup (FEA-2923) and rankingService via the same
-    // shared pack-id rollup (FEA-3387). So the plugin's usage lives on the child
-    // command `rtk:gain` (packId = PLUGIN_KEY), FK-linked to the child inventory
-    // row. Session A: 4, session B: 6.
     await db.agentComponentSessionUsage.create({
       data: {
         agentSessionId: SESSION_A_ID,
@@ -332,14 +279,7 @@ beforeAll(async () => {
         errorCount: 0,
       },
     });
-    // => plugin: 4 + 6 = 10 child invocations rolled up across 2 sessions.
 
-    // ISS-4635 (whitlockk): DURABLE orphan-only usage — a skill USED but never
-    // inventory-linked (`agentComponentId` NULL), across two distinct sessions
-    // (6 + 3 = 9 invocations, 2 errors). No agent_components row exists for it, so
-    // it only surfaces if the orphan lane is folded in — the exact defect this PR
-    // fixes for ranking. Kept for the whole suite so listForOrg AND ranking both
-    // reconcile it against real Postgres.
     await db.agentComponentSessionUsage.create({
       data: {
         agentSessionId: SESSION_A_ID,
@@ -362,15 +302,11 @@ beforeAll(async () => {
         errorCount: 1,
       },
     });
-    // => orphan skill: 6 + 3 = 9 invocations / 2 errors across 2 distinct sessions.
   });
 });
 
 afterAll(async () => {
   await withDb(async (db) => {
-    // Usage rows FK the session artifacts (cascade on session delete) but not the
-    // org, so clear them first, then delete the org (cascades to artifacts,
-    // compute targets, components). Belt-and-suspenders explicit cleanup.
     await db.agentComponentSessionUsage.deleteMany({
       where: { agentSessionId: { in: [SESSION_A_ID, SESSION_B_ID] } },
     });
@@ -389,27 +325,17 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
   it("listForOrg aggregates org-wide usage, rolls up plugin child usage, and reports null usage for hook/config", async () => {
     const res = await agentComponentsService.listForOrg(ORG_ID, listQuery);
 
-    // Two skills share the `skill` kind (the inventory-backed one and the durable
-    // ISS-4635 orphan-only one). The inventory skill surfaces under its VERSIONED
-    // slug (`skill::<definitionHash>`), the orphan under its name-level identity
-    // (`skill::<key>`), so look each up by slug — a kind-keyed map would collide.
     const bySlug = new Map(res.items.map((i) => [i.slug, i]));
     const byKind = new Map(res.items.map((i) => [i.kind, i]));
 
-    // Five inventory-backed components + the durable orphan-only skill (usage but
-    // no agent_components row) = six.
     expect(res.items).toHaveLength(6);
     expect(res.total).toBe(6);
 
-    // The versioned inventory skill keys on its DefinitionVersion fingerprint.
     const skill = bySlug.get(`skill::${SKILL_DEFINITION_HASH}`);
     expect(skill, "skill row present").toBeDefined();
-    expect(skill?.invocations).toBe(5); // 3 + 2
+    expect(skill?.invocations).toBe(5);
     expect(skill?.sessions).toBe(2);
 
-    // ISS-4635 (whitlockk): the orphan-only skill (NULL FK usage, no inventory row)
-    // surfaces on the list with its real totals — reconciling the same orphan lane
-    // ranking now folds in. 6 + 3 = 9 invocations across 2 sessions.
     const orphanSkill = bySlug.get(`skill::${ORPHAN_SKILL_KEY}`);
     expect(orphanSkill, "orphan-only skill present on the list").toBeDefined();
     expect(orphanSkill?.invocations).toBe(9);
@@ -417,12 +343,9 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
 
     const plugin = byKind.get("plugin");
     expect(plugin, "plugin row present").toBeDefined();
-    // Plugin rollup: child usage (4 + 6) rolled up by pack_id = 10 invocations,
-    // 2 sessions. The plugin has no own usage rows.
     expect(plugin?.invocations).toBe(10);
     expect(plugin?.sessions).toBe(2);
 
-    // hook + config: no usage rows => honest zero usage.
     const hook = byKind.get("hook");
     const config = byKind.get("config");
     expect(hook?.invocations).toBe(0);
@@ -430,12 +353,8 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
     expect(config?.invocations).toBe(0);
     expect(config?.sessions).toBe(0);
 
-    // FEA-4098 (Slice 3): the authors people-set is the DefinitionVersionEditor
-    // lineage of the skill's version — discoverer first (earlier firstEditedAt),
-    // then the later editor — NOT the single compute-target owner it replaced.
-    expect(skill?.collaborators).toEqual(["Seed User", "Edith Editor"]);
-    // codex P1: additive skew-compat `owner` alias = the discoverer.
-    expect(skill?.owner).toBe("Seed User");
+    expect(skill?.collaborators).toEqual(["Edith Editor", "outside-dev"]);
+    expect(skill?.owner).toBe("Edith Editor");
   });
 
   it("getDetailForOrg returns a detail whose sessionsTab is NON-EMPTY (the FEA-2923 gap)", async () => {
@@ -448,14 +367,11 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
     expect(detail?.invocations).toBe(5);
     expect(detail?.sessions).toBe(2);
 
-    // THE FIX: sessionsTab must be populated from
-    // agent_component_session_usage -> session_detail, not empty.
     expect(detail?.sessionsTab.length).toBe(2);
     const tabIds = new Set(detail?.sessionsTab.map((s) => s.id));
     expect(tabIds.has(SESSION_A_ID)).toBe(true);
     expect(tabIds.has(SESSION_B_ID)).toBe(true);
 
-    // usageSessions carries the per-session invocation counts.
     const usageById = new Map(
       detail?.usageSessions.map((u) => [u.sessionId, u.invocationCount])
     );
@@ -470,7 +386,7 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
     );
 
     expect(detail, "plugin detail resolves").not.toBeNull();
-    expect(detail?.invocations).toBe(10); // 4 + 6 child invocations
+    expect(detail?.invocations).toBe(10);
     expect(detail?.sessions).toBe(2);
     expect(detail?.sessionsTab.length).toBe(2);
 
@@ -482,7 +398,6 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
   });
 
   it("getDetailForOrg resolves the orphan-only path (usage but no inventory row) — not 404", async () => {
-    // Seed a used-only identity: usage rows exist, but NO agent_components row.
     const orphanKey = "orphan-only-skill";
     await withDb((db) =>
       db.agentComponentSessionUsage.create({
@@ -504,11 +419,9 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
         `skill::${orphanKey}`
       );
 
-      // #2613: must NOT 404 — synthetic detail from orphan usage.
       expect(detail, "orphan-only detail resolves (not 404)").not.toBeNull();
       expect(detail?.invocations).toBe(7);
       expect(detail?.sessions).toBe(1);
-      // sessionsTab still populated for the orphan-only path.
       expect(detail?.sessionsTab.length).toBe(1);
       expect(detail?.sessionsTab[0]?.id).toBe(SESSION_A_ID);
     } finally {
@@ -529,13 +442,6 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
   });
 
   it("whitlockk (contentHash collision, real DB): a skill and a command with identical bytes keep DISTINCT authors", async () => {
-    // Byte-identical content ⇒ ONE shared contentHash, but definitionHash folds
-    // in the kind, so each kind links its own DefinitionVersion with its own
-    // lineage. A contentHash-only resolution would mis-assign both to whichever
-    // row sorted first; keying on (kind, key, contentHash) keeps them distinct.
-    //
-    // Fully isolated in its OWN org (org delete cascades) so it can never affect
-    // the org-wide count/aggregate assertions the sibling tests make on ORG_ID.
     const collideOrgId = randomUUID();
     const collideTargetId = randomUUID();
     const collideUserId = randomUUID();
@@ -592,9 +498,9 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
           platform: "darwin",
         },
       });
-      for (const [kind, fp, authorId] of [
-        ["skill", skillFp, skillAuthorId],
-        ["command", commandFp, commandAuthorId],
+      for (const [kind, fp, authorId, providerUserId, sha] of [
+        ["skill", skillFp, skillAuthorId, "7001", "3".repeat(40)],
+        ["command", commandFp, commandAuthorId, "7002", "4".repeat(40)],
       ] as const) {
         await db.agentComponent.create({
           data: {
@@ -629,12 +535,23 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
             definitionVersionId: dv.id,
           },
         });
-        await db.definitionVersionEditor.create({
+        await db.gitHubUserConnection.create({
           data: {
-            definitionVersionId: dv.id,
+            organizationId: collideOrgId,
             userId: authorId,
-            firstEditedAt: new Date("2026-01-01T00:00:00Z"),
+            githubUserId: providerUserId,
+            login: `${kind}-author`,
+            normalizedLogin: `${kind}-author`,
           },
+        });
+        await seedGitAuthor(db, {
+          organizationId: collideOrgId,
+          definitionVersionId: dv.id,
+          sha,
+          recordedAt: new Date("2026-01-01T00:00:00Z"),
+          pullRequestNumber: Number(providerUserId),
+          providerUserId,
+          login: `${kind}-author`,
         });
       }
     });
@@ -645,20 +562,15 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
         listQuery
       );
       const byKind = new Map(res.items.map((i) => [i.kind, i]));
-      // Exactly the two seeded identities — no collision collapse.
       expect(res.items).toHaveLength(2);
-      // Each identity keeps its OWN author — NOT a collided single author.
       expect(byKind.get("skill")?.collaborators).toEqual(["Skill Author"]);
       expect(byKind.get("command")?.collaborators).toEqual(["Command Author"]);
     } finally {
-      // Ordered teardown: `compute_targets → org`, `compute_targets → user`, and
-      // `users → org` are RESTRICT (not cascade), so a bare `organization.delete`
-      // throws a FK violation while the seeded users/targets still reference the
-      // org. Delete the RESTRICT-linked rows first (components + versions + editor
-      // lineage cascade from the org delete), then the org. Mirrors the ORG_ID
-      // afterAll teardown.
       await withDb(async (db) => {
         await db.agentComponent.deleteMany({
+          where: { organizationId: collideOrgId },
+        });
+        await db.artifact.deleteMany({
           where: { organizationId: collideOrgId },
         });
         await db.computeTarget.deleteMany({
@@ -680,36 +592,78 @@ describe("FEA-2923 cloud read path against REAL Postgres", () => {
     const plugin = bySlug.get(`plugin::${PLUGIN_KEY}`);
     const skill = bySlug.get(`skill::${SKILL_KEY}`);
 
-    // Ranking rolls up plugin child usage by pack_id (FEA-3387), mirroring
-    // listForOrg: plugin = 4 + 6 = 10 across 2 sessions (no own usage rows).
     expect(plugin?.invocations).toBe(10);
     expect(plugin?.sessions).toBe(2);
     expect(skill?.invocations).toBe(5);
     expect(skill?.sessions).toBe(2);
-    // errorRate = totalErrors / totalInvocations for skill: 1 / 5.
     expect(skill?.errorRate).toBeCloseTo(0.2, 5);
 
-    // ISS-4635 (whitlockk): the durable orphan-only skill (NULL FK usage, no inventory
-    // row) is folded into the ranking too — reconciling the SAME orphan lane and
-    // the SAME real totals the listForOrg test asserts (9 invocations / 2 sessions
-    // / 2 errors), not the pre-fix `invocations: 0`.
     const orphanSkill = bySlug.get(`skill::${ORPHAN_SKILL_KEY}`);
     expect(orphanSkill, "orphan-only skill ranked").toBeDefined();
     expect(orphanSkill?.invocations).toBe(9);
     expect(orphanSkill?.sessions).toBe(2);
     expect(orphanSkill?.errorRate).toBeCloseTo(2 / 9, 5);
 
-    // Rank order by invocations: plugin(10) > orphan skill(9) > skill(5).
     expect(plugin?.rank).toBeLessThan(orphanSkill?.rank as number);
     expect(orphanSkill?.rank).toBeLessThan(skill?.rank as number);
   });
-
-  it("complianceService runs against the real DB and returns no gaps (no distributions seeded)", async () => {
-    const compliance = await complianceService.getCompliance({
-      organizationId: ORG_ID,
-      limit: 50,
-    });
-    expect(compliance.items).toEqual([]);
-    expect(compliance.total).toBe(0);
-  });
 });
+
+async function seedGitAuthor(
+  db: Prisma.TransactionClient,
+  input: {
+    organizationId: string;
+    definitionVersionId: string;
+    sha: string;
+    recordedAt: Date;
+    pullRequestNumber: number;
+    providerUserId: string;
+    login: string;
+  }
+): Promise<void> {
+  await db.sourceOccurrence.create({
+    data: {
+      organizationId: input.organizationId,
+      definitionVersionId: input.definitionVersionId,
+      occurrenceType: SourceOccurrenceType.repository,
+      repoFullName: GIT_AUTHOR_REPOSITORY,
+      repoPath: ".claude/skills/my-skill/SKILL.md",
+      repoCommit: input.sha,
+      createdAt: input.recordedAt,
+    },
+    select: { id: true },
+  });
+  const branchName = `feature/pr-${input.pullRequestNumber}`;
+  const branch = await db.artifact.create({
+    data: {
+      organizationId: input.organizationId,
+      type: ArtifactType.Branch,
+      name: branchName,
+      status: BranchStatus.Open,
+      branch: {
+        create: {
+          organizationId: input.organizationId,
+          repositoryFullName: GIT_AUTHOR_REPOSITORY,
+          branchName,
+          pushCoverageAvailability: BranchIdentityAvailability.Complete,
+        },
+      },
+    },
+    select: { id: true },
+  });
+  await db.pullRequestDetail.create({
+    data: {
+      organizationId: input.organizationId,
+      branchArtifactId: branch.id,
+      repositoryFullName: GIT_AUTHOR_REPOSITORY,
+      number: input.pullRequestNumber,
+      mergeCommitSha: input.sha,
+      authorProviderUserId: input.providerUserId,
+      authorActorType: GitHubActorType.User,
+      authorLogin: input.login,
+    },
+    select: { id: true },
+  });
+}
+
+const GIT_AUTHOR_REPOSITORY = "acme/agents";

@@ -1,17 +1,3 @@
-/**
- * ISS-9584 (PRD-721) — the DESKTOP half of the Sessions list parity harness.
- *
- * Seeds each scenario of `@repo/lib/sessions/__tests__/session-list-parity-fixture`
- * into a real SQLite store, sends each fixture query as a `listQuery` through
- * the Sessions IPC request coercion, which compiles it (ISS-9479), and reads
- * the result through `getSharedAgentSessions` — the renderer's entry — so the
- * SQL cursor tier and the hydrated tier both run as production routes them.
- * Each case is read a second time through the `pageData` handler's body, the
- * read the Sessions page takes its rows from (ISS-9483), and every read
- * asserts its ordered keys and its `total`. The cloud half
- * (apps/api/app/agent-sessions/service/session-list-parity.integration.test.ts)
- * asserts the same expected keys against Postgres.
- */
 import { DEFAULT_SESSION_QUALITY } from "@repo/api/src/agent-session-filters.js";
 import { LIST_QUERY_EXPRESSION_PARAM } from "@repo/api/src/types/list-query-expression.js";
 import { SessionListField } from "@repo/api/src/types/list-query-fields.js";
@@ -63,10 +49,6 @@ import {
   readParityList,
 } from "./support/session-list-parity-host.js";
 
-/**
- * One store per scenario, seeded on first use. Every case only reads, and the
- * time-zone rows set `TZ` at read time, so the store is shared.
- */
 const seededStores = new Map<
   SessionListParityScenario,
   Promise<ParityTestDb>
@@ -143,9 +125,6 @@ describe("Sessions list parity, desktop (ISS-9584)", () => {
     );
   });
 
-  // The owner-collation row would also pass on a cold directory — every owner
-  // unresolved keeps cursor order — so it only measures `localeCompare` while
-  // both owners resolve.
   it("resolves both owners the owner-collation row sorts by", () => {
     const snapshot = getOrgDirectorySnapshot();
     for (const owner of Object.values(SessionListParityOwner)) {
@@ -200,14 +179,11 @@ describe("desktop legacy-param behavior matches its declaration (ISS-9584)", () 
     );
   });
 
-  // The evidence corpus holds one idle row and three substantive ones, so an
-  // "idle" or "substantive" fallback returns fewer rows than "all" does.
   it("reads an unrecognized quality as its declared fallback", async () => {
     const evidence = SESSION_LIST_PARITY_EVIDENCE_SCENARIO;
     const db = await seededStore(evidence);
     expect(declared.unknownQuality).toBe(DEFAULT_SESSION_QUALITY);
     const response = await getSharedAgentSessions(db.syncSource, {
-      // The IPC payload is untyped at runtime; this is an unknown value.
       quality: "not-a-quality" as SharedAgentSessionsQuery["quality"],
       sortBy: SessionListField.LastActivity,
     });
@@ -237,7 +213,6 @@ describe("desktop legacy-param behavior matches its declaration (ISS-9584)", () 
   });
 });
 
-/** The case read through the list and `pageData` entries. */
 async function readBothEntries(
   scenario: SessionListParityScenario,
   parityCase: SessionListParityCase

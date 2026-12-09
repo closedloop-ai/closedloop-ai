@@ -1,15 +1,10 @@
 import { log } from "@repo/observability/log";
-import { revokeTargetSchema } from "@repo/realtime-contract/internal";
 import {
   REVOCATION_RETENTION_MS,
   type Revocation,
+  revocationSchema,
 } from "@repo/realtime-contract/revocations";
-import { z } from "zod";
 
-/**
- * The commands the revocation log runs, each on its one key, so none raises
- * CROSSSLOT on a cluster-mode endpoint.
- */
 export type RevocationLogClient = {
   zadd(key: string, score: number, member: string): Promise<unknown>;
   zremrangebyscore(key: string, min: string, max: number): Promise<unknown>;
@@ -17,12 +12,6 @@ export type RevocationLogClient = {
   zrangebyscore(key: string, min: number, max: string): Promise<string[]>;
 };
 
-/**
- * Every revoke of the last token lifetime, scored by when it was taken. Pub/sub
- * keeps nothing, so an instance whose subscription was down reads what it
- * missed from here when it subscribes again. Trimmed on every append, and the
- * whole key expires one lifetime after the last one.
- */
 export const REVOCATION_LOG_KEY = "rt:revocations";
 
 export async function appendRevocation(
@@ -40,7 +29,6 @@ export async function appendRevocation(
   ]);
 }
 
-/** The revokes still inside the retention window; a malformed entry is dropped with a warning. */
 export async function readRevocations(
   client: RevocationLogClient,
   now: number
@@ -72,10 +60,5 @@ function parseJson(raw: string): unknown {
     return undefined;
   }
 }
-
-const revocationSchema = z.object({
-  target: revokeTargetSchema,
-  at: z.number().int().nonnegative(),
-});
 
 export const REVOCATION_DROPPED_EVENT = "realtime.revocation_dropped";

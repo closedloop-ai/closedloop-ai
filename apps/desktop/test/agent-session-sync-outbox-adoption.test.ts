@@ -1,9 +1,3 @@
-/**
- * ISS-6031 follow-up: outbox rows stranded under a RETIRED compute target — a
- * partition nothing addresses, because the compute-target id is the trailing
- * segment of every source key. Driven against a real libSQL database through the
- * production migration runner.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -90,7 +84,6 @@ test("ISS-6031: a retired target's pending rows become reachable under the live 
     await seedOutboxRow(opened.prisma, RETIRED_KEY, "owned-1");
     await seedOutboxRow(opened.prisma, RETIRED_KEY, "owned-2");
 
-    // The defect: before adoption the live key cannot see a single one of them.
     assert.deepEqual(
       await sqliteLoadPendingOutboxIds(opened.prisma, LIVE_KEY),
       []
@@ -110,8 +103,6 @@ test("ISS-6031: a retired target's pending rows become reachable under the live 
       (await sqliteLoadPendingOutboxIds(opened.prisma, LIVE_KEY)).sort(),
       ["owned-1", "owned-2"]
     );
-    // The retired partition is emptied, so the sweep converges instead of
-    // re-migrating the same rows on every hydration.
     assert.deepEqual(
       await sqliteLoadPendingOutboxIds(opened.prisma, RETIRED_KEY),
       []
@@ -141,11 +132,6 @@ test("ISS-7096: a foreign account's stranded rows park under that account's org;
     assert.deepEqual(adoption.adoptedIds, ["mine"]);
     assert.equal(adoption.declined, 1);
     assert.equal(adoption.parkedRows, 1);
-    // The decisive assertion: uploading a foreign row under the signed-in
-    // account is the cross-tenant write the identity guard exists to refuse —
-    // it must never reach the live lane. ISS-7096 parks it under its OWNING
-    // org instead of re-declining it every boot; the unclaimed row (no owner
-    // to prove) stays exactly where it was.
     assert.deepEqual(
       await sqliteLoadPendingOutboxIds(opened.prisma, LIVE_KEY),
       ["mine"]
@@ -171,8 +157,6 @@ test("ISS-6031: adoption never crosses a payload revision or resurrects a dead-l
   try {
     await seedSession(opened.prisma, "revision-scoped", IDENTITY);
     await seedSession(opened.prisma, "already-dead", IDENTITY);
-    // The other payload revision: a cursor-invalidation lever, so a row must
-    // never migrate across it.
     await seedOutboxRow(opened.prisma, RETIRED_REVISION_KEY, "revision-scoped");
     await seedOutboxRow(opened.prisma, RETIRED_KEY, "already-dead");
     await seedOutboxRow(opened.prisma, LIVE_KEY, "already-dead", {
@@ -187,13 +171,9 @@ test("ISS-6031: adoption never crosses a payload revision or resurrects a dead-l
       null
     );
 
-    // Nothing MOVED: the live lane already knew this id, so reporting it as
-    // adopted would claim a row became reachable that did not.
     assert.deepEqual(adoption.adoptedIds, []);
     assert.equal(adoption.skippedAlreadyLive, 1);
     assert.equal(adoption.retiredSourceKeys, 1);
-    // The dead-lettered decision this lane already made survives: the id is NOT
-    // pending under the live key, and the retired duplicate is gone.
     assert.deepEqual(
       await sqliteLoadPendingOutboxIds(opened.prisma, LIVE_KEY),
       []
@@ -202,8 +182,6 @@ test("ISS-6031: adoption never crosses a payload revision or resurrects a dead-l
       await sqliteLoadPendingOutboxIds(opened.prisma, RETIRED_KEY),
       []
     );
-    // The other revision's row is untouched, and is still reachable from its own
-    // live key.
     assert.deepEqual(
       await sqliteLoadPendingOutboxIds(opened.prisma, RETIRED_REVISION_KEY),
       ["revision-scoped"]
@@ -225,9 +203,6 @@ test("ISS-6031: a session stranded under two retired targets adopts once", async
   try {
     await seedSession(opened.prisma, "double-stranded", IDENTITY);
     await seedSession(opened.prisma, "bystander", IDENTITY);
-    // A lane re-keyed twice leaves the SAME id under two retired keys, and the
-    // live key is `@@id([sourceKey, externalSessionId])` — inserting both aborts
-    // the write, taking the delete and every other adoptable row with it.
     await seedOutboxRow(opened.prisma, RETIRED_KEY, "double-stranded");
     await seedOutboxRow(opened.prisma, SECOND_RETIRED_KEY, "double-stranded");
     await seedOutboxRow(opened.prisma, SECOND_RETIRED_KEY, "bystander");
@@ -248,7 +223,6 @@ test("ISS-6031: a session stranded under two retired targets adopts once", async
       (await sqliteLoadPendingOutboxIds(opened.prisma, LIVE_KEY)).sort(),
       ["bystander", "double-stranded"]
     );
-    // Both retired copies are gone, so a second pass has nothing left to do.
     assert.deepEqual(
       await sqliteLoadPendingOutboxIds(opened.prisma, RETIRED_KEY),
       []
@@ -277,8 +251,6 @@ test("ISS-6031: the adopted row restarts its retry budget", async () => {
       null
     );
 
-    // Carrying 4 spent attempts across would dead-letter the row on arrival for
-    // failures charged against a different device.
     const row = await opened.prisma.client.agentSessionSyncOutbox.findFirst({
       where: { sourceKey: LIVE_KEY, externalSessionId: "spent-budget" },
       select: { attemptCount: true, nextAttemptAt: true, lastError: true },
@@ -291,11 +263,6 @@ test("ISS-6031: the adopted row restarts its retry budget", async () => {
   }
 });
 
-/**
- * Production wiring: the store operation above is only worth anything if the
- * service actually calls it, and calls it BEFORE the resume that reads the live
- * key. Without this assertion, deleting the call site leaves the suite green.
- */
 test("ISS-6031: hydration adopts stranded rows before the outbox resume reads the live key", async () => {
   const calls: Array<{ sourceKey: string; identity: unknown }> = [];
   const source = new FakeSyncSource([
@@ -309,7 +276,6 @@ test("ISS-6031: hydration adopts stranded rows before the outbox resume reads th
       _environmentKey: string | null
     ) {
       calls.push({ sourceKey, identity });
-      // Simulate the re-key landing: the row becomes visible under the live key.
       source.seedOutbox(sourceKey, "adopted-by-hydration");
       return Promise.resolve({
         adoptedIds: ["adopted-by-hydration"],
@@ -341,8 +307,6 @@ test("ISS-6031: hydration adopts stranded rows before the outbox resume reads th
   assert.equal(calls.length, 1, "adoption runs once per identity");
   assert.equal(calls[0]?.sourceKey, ADOPTION_SOURCE_KEY);
   assert.deepEqual(calls[0]?.identity, IDENTITY);
-  // The ordering assertion: the resume's read already sees the adopted row, so
-  // it is re-queued by this pass rather than waiting for another restart.
   assert.ok(
     readsAtCallTime.some((ids) => ids.includes("adopted-by-hydration")),
     "the pending-outbox resume observes the adopted row"
@@ -367,7 +331,6 @@ test("ISS-7096: foreign-owned rows polluting the ACTIVE key are parked, owned an
     );
 
     assert.equal(adoption.parkedRows, 1);
-    // The live key's own unstamped rows are normal work, never "declined".
     assert.equal(adoption.declined, 0);
     assert.deepEqual(
       (await sqliteLoadPendingOutboxIds(opened.prisma, LIVE_KEY)).sort(),
@@ -393,8 +356,6 @@ test("ISS-7096: a parked row adopts onto the live key once its own identity sign
       attemptCount: 3,
     });
 
-    // Pass 1, signed in as IDENTITY: the row parks under OTHER's org with its
-    // budget preserved — parking is storage, not a verdict.
     await sqliteMaintainOutboxEnvironmentPartition(
       opened.prisma,
       LIVE_KEY,
@@ -412,8 +373,6 @@ test("ISS-7096: a parked row adopts onto the live key once its own identity sign
       });
     assert.equal(parkedRow?.attemptCount, 3);
 
-    // Pass 2, signed in as OTHER_IDENTITY on its own live key: the parked row
-    // adopts, budget restarted, parked copy gone.
     const otherLiveKey = "agent_sessions:target-other-env";
     const adoption = await sqliteMaintainOutboxEnvironmentPartition(
       opened.prisma,
@@ -452,7 +411,6 @@ test("ISS-7096: the live compute target's environment binding is recorded at mai
     });
     assert.equal(row?.environmentKey, "https://api.stage.example");
 
-    // Null records nothing — unknown is never a default environment.
     await sqliteMaintainOutboxEnvironmentPartition(
       opened.prisma,
       "agent_sessions:never-bound-target",
@@ -473,8 +431,6 @@ test("ISS-7096 M5: a legacy-revision row is deleted when the active revision cov
   const opened = await openTestPrisma();
   try {
     await seedSession(opened.prisma, "covered", IDENTITY);
-    // Legacy v1 copy AND an active-revision copy (dead-lettered — a verdict
-    // still counts as coverage; the legacy duplicate must not resurrect it).
     await seedOutboxRow(opened.prisma, RETIRED_KEY, "covered");
     await seedOutboxRow(opened.prisma, LIVE_REVISION_KEY, "covered", {
       status: "dead_lettered",
@@ -548,7 +504,7 @@ test("ISS-7096 M5: an uncovered legacy row adopts (owned) or parks (foreign)", a
 test("cr PR #5377: a foreign backlog wider than one bind chunk parks completely", async () => {
   const opened = await openTestPrisma();
   try {
-    const count = 450; // > the module's 400-id bind chunk
+    const count = 450;
     const now = "2026-08-01T00:00:00.000Z";
     await opened.prisma.write((client) =>
       client.session.createMany({
@@ -584,8 +540,6 @@ test("cr PR #5377: a foreign backlog wider than one bind chunk parks completely"
       null
     );
 
-    // The chunked owner reads, parks, and source deletes must compose across
-    // the 400-id boundary: every row lands parked, none is left behind.
     assert.equal(adoption.parkedRows, count);
     assert.equal(
       (
@@ -626,7 +580,6 @@ test("cr-81036: a superseded revision's parked partitions are swept forward on t
     await seedOutboxRow(opened.prisma, legacyMineParked, "parked-mine");
     await seedOutboxRow(opened.prisma, legacyTheirsParked, "parked-theirs");
     await seedOutboxRow(opened.prisma, legacyTheirsParked, "parked-covered");
-    // The active revision already accounts for this session.
     await seedOutboxRow(opened.prisma, activeTheirsParked, "parked-covered");
 
     const adoption = await sqliteMaintainOutboxEnvironmentPartition(
@@ -636,11 +589,6 @@ test("cr-81036: a superseded revision's parked partitions are swept forward on t
       null
     );
 
-    // A parked key parses with `:parked` folded into its lane prefix, so the
-    // naive prefix-extension check excluded it from every candidate walk —
-    // stranding these rows forever once the revision bumped. Owned rows are
-    // adopted, foreign rows re-park under the ACTIVE prefix, covered rows are
-    // superseded duplicates, and both legacy partitions end empty.
     assert.deepEqual(adoption.adoptedIds, ["parked-mine"]);
     assert.equal(adoption.parkedRows, 1);
     assert.equal(adoption.declined, 0);
@@ -667,10 +615,6 @@ test("cr-81036: a superseded revision's parked partitions are swept forward on t
   }
 });
 
-// ISS-11843 (operator ruling, Marisol Ashgrove 2026-10-05): after Connect only
-// sessions generated in guest mode with no org stamped may move to the newly
-// connected org; parked sessions owned by another org stay parked. Two orgs, so
-// a partition that adopted by key rather than by owner fails here.
 test("ISS-11843: Connect adopts claimed guest sessions and leaves another org's rows parked", async () => {
   const opened = await openTestPrisma();
   const otherOrgParkedKey = buildParkedOutboxKey(
@@ -707,10 +651,6 @@ test("ISS-11843: Connect adopts claimed guest sessions and leaves another org's 
     }
     await seedOutboxRow(opened.prisma, otherOrgParkedKey, "org-a-parked");
 
-    // The sign-in claim stamps the guest window, then the partition runs. One
-    // pass is asserted on its own: a drain can read the live key between
-    // passes, so a foreign row that is parked only on the next pass has
-    // already been offered to the wrong org.
     await claimUnownedSessionIdentity(opened.prisma, IDENTITY);
     const maintain = () =>
       sqliteMaintainOutboxEnvironmentPartition(

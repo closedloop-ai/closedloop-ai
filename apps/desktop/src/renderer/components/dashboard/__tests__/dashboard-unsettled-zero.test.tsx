@@ -1,18 +1,3 @@
-/**
- * ISS-6002: the Dashboard must not read an unsettled zero as an empty install.
- *
- * The shipped defect: `empty` came from the session COUNT alone, and that count
- * is the `data?.total ?? 0` fallback for a pending read, a failed read, and a
- * read taken before the local SQLite store opened. All three rendered
- * "No agent sessions yet" — measured on a profile holding 1,014 sessions.
- *
- * A focused sibling of `first-launch-dashboard.test.tsx` (which owns the general
- * view-state machine and is at its line ceiling): everything here is about what
- * the page is allowed to CLAIM about a count it does not have. The state machine
- * itself is exercised directly in `dashboard-state.test.ts`; this suite mounts
- * the page, so it also covers the wiring — which prop each verdict reaches.
- */
-
 import { InsightsScope, InsightsSection } from "@repo/api/src/types/insights";
 import {
   DESKTOP_PARSING_SESSIONS_DESCRIPTION,
@@ -41,7 +26,6 @@ const RECENT_SESSIONS_FAILURE_TEXT =
 const ANALYZING_TEXT = /Analyzing locally/;
 const LOCAL_ALL_TIME_RE = /all time.*on this device/i;
 const SYNCED_ALL_TIME_RE = /all time.*synced agent runs/i;
-// The header's session-count clause, which must not claim a zero.
 const ZERO_SESSIONS_RE = /0 sessions/;
 
 const hooks = vi.hoisted(() => ({
@@ -50,8 +34,6 @@ const hooks = vi.hoisted(() => ({
   useDeliveryInsights: vi.fn(),
   useUtilizationInsights: vi.fn(),
   useAgentsInsights: vi.fn(),
-  // What the local session source reports. Mutable so a test can hold the store
-  // closed, or report it terminally unavailable.
   sessionSource: {
     value: { ready: true, importInProgress: false, unavailable: false },
   },
@@ -80,11 +62,6 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
 vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessions: hooks.useAgentSessions,
 }));
-// The source probe is the seam, not the subject — it reaches the local
-// agent-monitor over IPC and the app-core mode context. Stub ONLY that hook and
-// keep the real `resolveDashboardState` / `useSessionsCountFresh` /
-// `useBackfillSettleDetection`, so what this suite asserts on is the shipped
-// decision, not a re-statement of it.
 vi.mock("../dashboard-state", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../dashboard-state")>()),
   useDashboardSessionSource: () => hooks.sessionSource.value,
@@ -152,9 +129,6 @@ vi.mock("../layout/page-shell", async (importOriginal) => ({
   ),
 }));
 
-// PLN-1875 Step 9: the page now reads the guided-onboarding run to reconcile the
-// two tour-seen records. The real `useGuidedDashboardTour` stays in the render
-// path; only its API client, auth adapter and QueryClient are stubbed out.
 vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", async () => {
   const { guidedOnboardingStubModule } = await import(
     "./guided-onboarding-stub"
@@ -170,9 +144,6 @@ type SessionsFixture = {
   dataUpdatedAt: number;
 };
 
-// The fixture most recently built — `landFreshSessionsPoll` advances it rather
-// than reading it back off the mock (calling `hooks.useAgentSessions()` from a
-// plain function reads as a rules-of-hooks violation).
 let currentSessionsFixture: SessionsFixture;
 
 function sessionsResult(overrides: Partial<SessionsFixture> = {}) {
@@ -199,9 +170,6 @@ function insightResult(overrides: Record<string, unknown> = {}) {
   };
 }
 
-// All three insights sections resolved — `analyticsLoaded` is true, so the page
-// has left the loading treatment for every reason EXCEPT the session read. That
-// is the decision point the shipped bug got wrong.
 function allInsightsLoaded() {
   const loaded = { kpis: [], charts: { modelBreakdown: [] } };
   hooks.useDeliveryInsights.mockReturnValue(
@@ -229,16 +197,6 @@ function createInsightsSource(): InsightsDataSource {
   };
 }
 
-/**
- * Land one more poll on the mocked read (review cid 3761648058).
- *
- * The page distrusts a result that PREDATES the local store proving it can serve
- * rows, so a fixture whose only read landed at mount is not yet a known count —
- * that stale result is exactly the pre-store zero the fix exists to distrust.
- * Advancing `dataUpdatedAt` (which react-query moves only on a successful fetch)
- * and re-rendering is what the real 2.5s poll does. A no-op for a read that is
- * still pending or has errored: those hold no result to be fresh about.
- */
 function landSessionsPoll(
   rerender: (ui: ReactElement) => void,
   overrides: Partial<SessionsFixture> = {}
@@ -279,8 +237,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
     vi.clearAllMocks();
     appCoreMode.value = DesktopAppCoreMode.Local;
     authState.status = DesktopAuthStatus.SignedOut;
-    // Reduced motion: the first-launch reveal scan is skipped (tick starts at
-    // 100) so the state machine is the only thing driving the render.
     vi.stubGlobal(
       "matchMedia",
       vi.fn().mockReturnValue({
@@ -344,7 +300,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
       renderDashboard();
 
       expect(screen.getByText(title).textContent).toBe(title);
-      // Each alternative is positively asserted by its host/mode counterpart.
       expect(screen.queryByText(WEB_RECENT_SESSIONS_TITLE)).toBeNull();
       const otherTitle =
         mode === DesktopAppCoreMode.Cloud
@@ -356,8 +311,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
         expect(screen.getByText(caption).textContent).not.toContain("latest");
       }
       expect(hooks.useAgentSessions).toHaveBeenCalled();
-      // ISS-11927's count-only viewer-history read is a separate read, set
-      // aside by its count-only hint.
       for (const [query] of hooks.useAgentSessions.mock.calls.filter(
         ([q]) => (q as { countOnly?: boolean })?.countOnly !== true
       )) {
@@ -367,9 +320,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
   );
 
   it("does not claim an empty install while the local store is still opening", () => {
-    // The measured boot race: the read SUCCEEDED and honestly returned 0,
-    // because the SQLite store had not begun serving yet (0 until ~+10.6s,
-    // 1018 after). The dashboard latched that zero and never asked again.
     hooks.sessionSource.value = {
       ready: false,
       importInProgress: false,
@@ -385,8 +335,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
     expect(screen.getByTestId("dashboard-loading")).toBeDefined();
   });
 
-  // ISS-10651: parsed rows remain visible while onboarding blocks interaction.
-  // ISS-10492 retires the dashboard's separate progress bar; its row contract stays.
   it("draws parsed rows while a live import continues", () => {
     hooks.sessionSource.value = {
       ready: true,
@@ -415,9 +363,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
   });
 
   it("shows the recent-sessions failure, not an empty install, when the session read fails", () => {
-    // A failed read is not evidence of an empty Mac either — but it must not
-    // blank the page: the insights tiles resolved, and the Recent Sessions card
-    // owns the localized "temporarily unavailable" treatment.
     hooks.useAgentSessions.mockReturnValue(
       sessionsResult({ data: undefined, isError: true, isSuccess: false })
     );
@@ -430,10 +375,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
   });
 
   it("clears the skeleton when the local session source is unavailable", () => {
-    // Review cid 3761648077: the unavailable source's responder answers
-    // `{ total: 0 }` SUCCESSFULLY — no error to settle on, no readiness coming.
-    // Collapsing the status to a bare "not ready" held the skeleton for the life
-    // of the window; the failure belongs on the Recent Sessions card.
     hooks.sessionSource.value = {
       ready: false,
       importInProgress: true,
@@ -462,7 +403,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
   });
 
   it("does not announce a session count before one is known", () => {
-    // "Analyzing locally · 0 sessions" was the same zero, in the header.
     hooks.sessionSource.value = {
       ready: false,
       importInProgress: false,
@@ -478,9 +418,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
   });
 
   it("does not announce a session count when the first read failed on a ready source", () => {
-    // Review cid 3761648086: a settled read is not a MEASURED one. The source is
-    // up and the read is over — and it errored, so there is no total. Announcing
-    // the `?? 0` fallback here is the same lie, in the header.
     hooks.useAgentSessions.mockReturnValue(
       sessionsResult({ data: undefined, isError: true, isSuccess: false })
     );
@@ -491,10 +428,6 @@ describe("FirstLaunchDashboard unsettled zero (ISS-6002)", () => {
   });
 
   it("stops analyzing once rows are in hand, even if the readiness probe latches", () => {
-    // Review cid 3761648082: `analyzing` drives the header caption, the progress
-    // bar and the Recent Sessions "Parsing…" copy. Derived from raw readiness, a
-    // stuck ISS-4772 probe left all three saying "analyzing" forever over rows
-    // the page was already rendering.
     hooks.sessionSource.value = {
       ready: false,
       importInProgress: false,

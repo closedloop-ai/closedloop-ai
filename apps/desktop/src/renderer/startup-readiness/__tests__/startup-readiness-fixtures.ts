@@ -27,10 +27,6 @@ import {
 } from "../startup-readiness-state";
 import type { StartupAnalysisRead } from "../use-startup-readiness";
 
-/**
- * The ready-on-every-axis input the startup-readiness suites start from: each
- * case flips one axis and asserts the verdict that axis alone decides.
- */
 export const COMPLETE_INGEST: IngestProgress = {
   byHarness: [],
   total: 0,
@@ -49,11 +45,6 @@ export const CAUGHT_UP_CLOUD_SYNC: CloudSyncProgress = {
   deadLetteredSessions: 0,
 };
 
-/**
- * ISS-5768: every lane owes nothing — the only backlog that lets the panel
- * claim the cloud is up to date. Built through the production derivation rather
- * than hand-shaped, so a change to what "drained" means reaches this fixture.
- */
 export const DRAINED_BACKLOG: CloudSyncBacklog = resolveCloudSyncBacklog({
   sampledAtIso: "2026-08-10T12:00:00.000Z",
   importComplete: true,
@@ -88,25 +79,21 @@ export const READY_INPUTS: StartupReadinessInputs = {
   syncElected: true,
 };
 
-/** No discovery measured yet: the parsing counter states nothing. */
 export const UNMEASURED_ANALYSIS: StartupAnalysisRead = {
   discovery: UNKNOWN_SESSION_DISCOVERY,
   progress: UNKNOWN_ANALYSIS_PROGRESS,
 };
 
-/** The prototype's own fixture: 261 of 270 sessions analyzed, at 97%. */
 export const MEASURED_ANALYSIS: StartupAnalysisRead = {
   discovery: FIXTURE_SESSION_DISCOVERY,
   progress: measuredAnalysisProgress(97),
 };
 
-/** The same machine before the store read lands: Y is known, X is not. */
 export const ANALYZED_UNREAD_ANALYSIS: StartupAnalysisRead = {
   discovery: prototypeDiscoveryWith({ sessionsAnalyzed: null }),
   progress: measuredAnalysisProgress(97),
 };
 
-/** Discovery measured on its estimate alone, before the inventory reports. */
 export const INVENTORY_PENDING_ANALYSIS: StartupAnalysisRead = {
   discovery: prototypeDiscoveryWith({
     logBytes: null,
@@ -116,7 +103,6 @@ export const INVENTORY_PENDING_ANALYSIS: StartupAnalysisRead = {
   progress: measuredAnalysisProgress(97),
 };
 
-/** A machine whose sessions discovery cannot count (Cursor or Copilot only). */
 export const UNCOUNTED_ANALYSIS: StartupAnalysisRead = {
   discovery: prototypeDiscoveryWith({
     sessionsAnalyzed: null,
@@ -125,7 +111,6 @@ export const UNCOUNTED_ANALYSIS: StartupAnalysisRead = {
   progress: measuredAnalysisProgress(97),
 };
 
-/** The prototype's measured discovery with some of its counts replaced. */
 function prototypeDiscoveryWith(counts: {
   logBytes?: number | null;
   sessionsAnalyzed: number | null;

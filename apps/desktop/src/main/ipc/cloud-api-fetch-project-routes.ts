@@ -1,4 +1,3 @@
-/** Exact project writes used by the shared project index and stack rank. */
 export function buildProjectWriteRoutes(uuidSegment: string) {
   return {
     POST: [

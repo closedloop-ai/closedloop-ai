@@ -119,7 +119,6 @@ describe("TagsSettingsTab", () => {
     await user.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() => expect(writes("POST")).toHaveLength(1));
-    // Two tags exist, so the form seeds the third palette colour.
     expect(writes("POST")[0].body).toEqual({
       name: "frontend",
       color: TAG_COLORS[ORG_TAGS.length],
@@ -131,7 +130,6 @@ describe("TagsSettingsTab", () => {
     );
     expect(screen.getByRole("button", { name: "Create tag" })).toBeEnabled();
 
-    // The draft name is cleared, so the next create starts empty.
     const reopened = await openCreateForm(user);
     expect(reopened).toHaveValue("");
     expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
@@ -171,7 +169,6 @@ describe("TagsSettingsTab", () => {
       screen.getByRole("textbox", { name: NEW_TAG_NAME_LABEL })
     ).toBeInTheDocument();
 
-    // A real name afterwards proves the blank Enter wrote nothing.
     await user.type(input, "x{Enter}");
     await waitFor(() => expect(writes("POST")).toHaveLength(1));
     expect(writes("POST")[0].body).toMatchObject({ name: "x" });
@@ -226,7 +223,6 @@ describe("TagsSettingsTab", () => {
     await user.clear(rename);
     await user.type(rename, "   {Enter}");
 
-    // A real rename afterwards proves neither earlier save wrote anything.
     await user.click(screen.getByRole("button", { name: "backend" }));
     rename = screen.getByRole("textbox", { name: RENAME_LABEL });
     await user.clear(rename);
@@ -248,7 +244,6 @@ describe("TagsSettingsTab", () => {
     );
     expect(writes("PATCH")).toHaveLength(0);
 
-    // The swatch popover stays open after a pick.
     await user.click(screen.getByRole("button", { name: TagColor.Green }));
 
     await waitFor(() => expect(writes("PATCH")).toHaveLength(1));

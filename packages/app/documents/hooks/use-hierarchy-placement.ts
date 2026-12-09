@@ -16,7 +16,6 @@ import {
   ARTIFACT_PLACEMENT_FAILED_MESSAGE,
   ARTIFACT_PLACEMENT_MOVED_MESSAGE,
 } from "@repo/app/projects/lib/artifact-placement-copy";
-import { useManualArtifactOrderingEnabled } from "@repo/app/shared/feature-flags/use-manual-artifact-ordering";
 import {
   fitsHierarchyPlacementDepth,
   type HierarchyPlacementDirection,
@@ -36,7 +35,6 @@ type UseHierarchyPlacementInput = {
   onInsidePlaced?: (parentId: string) => void;
 };
 
-/** Bind mastered hierarchy placement to the existing Documents View rank surface. */
 export function useHierarchyPlacement({
   projectId,
   projectVersion,
@@ -46,15 +44,13 @@ export function useHierarchyPlacement({
   treeRoots,
   onInsidePlaced,
 }: UseHierarchyPlacementInput) {
-  const flagEnabled = useManualArtifactOrderingEnabled();
-  const enabled = Boolean(projectId && flagEnabled && currentOrderingEnabled);
+  const enabled = Boolean(projectId && currentOrderingEnabled);
   const placement = useArtifactPlacement(projectId ?? "", enabled);
   const [announcement, setAnnouncement] = useState("");
   const [preview, setPreview] = useState<{
     targetArtifactId: string;
     position: ProjectArtifactPlacementPosition;
   } | null>(null);
-  // Drag callbacks publish synchronously; release refreshes this same snapshot.
   const latestPlacement = useRef<typeof preview>(null);
   const visibleIds = useMemo(
     () => renderedItems.filter(isDocumentRowItem).map((item) => item.data.id),
@@ -118,10 +114,6 @@ export function useHierarchyPlacement({
     );
   };
 
-  // One admission for the sortable, native-grid and keyboard paths: Document
-  // rows only (ISS-12893 AC3), and PRD-725's scope line "silent rejection of
-  // circular ancestry and moves beyond four visible levels" (ISS-12893 AC5).
-  // The depth rule is for project placement only.
   const placementIsAllowed = (
     activeId: string,
     targetId: string,

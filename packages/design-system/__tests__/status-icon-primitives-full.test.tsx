@@ -7,13 +7,6 @@ import {
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * Pins current rendering behavior of the generic status-icon primitives:
- * `StatusRing`'s track/arc/inner-pie/spinner branches, `FilledStatusCircle`'s
- * glyph dispatch, and `StatusDash`'s single mark. Read-only characterization
- * — never change `status-icon-primitives.tsx` to make one of these pass.
- */
-
 const TRACK_RADIUS = "9";
 const INNER_PIE_RADIUS = "3";
 
@@ -98,7 +91,6 @@ describe("StatusRing", () => {
     );
     const arc = findByRadiusAndClass(container, TRACK_RADIUS, "transition-all");
     expect(arc).toBeUndefined();
-    // The inner pie is unaffected by `thinking` — it stays visible for arc states.
     const innerPie = findByRadiusAndClass(
       container,
       INNER_PIE_RADIUS,

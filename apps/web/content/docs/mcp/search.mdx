@@ -1,185 +1,135 @@
 ---
 title: Search
-description: 'Free-text search across projects and documents via MCP'
+description: 'Free-text and full-text search across documents, projects, and more'
 ---
 
 ## Overview
 
-Use `search` to run a single free-text query across the organization's projects and documents. It matches documents by title, slug, type, and tag, and projects by name, slug, and description, returning compact result rows for each.
+`search` looks up work by text when you do not already have a slug or a filter, for example "find the auth PRD". It runs in one of two modes, and the response shape depends on which one runs:
 
-The returned `slug` values (`PRO-*`, `PRD-*`, `PLN-*`, `FEA-*`) are the preferred user-facing handles for follow-up calls such as `get-document` or `get-project`.
+| Mode | When it runs | What it searches | Response |
+|------|--------------|------------------|----------|
+| **Basic** | `q` is plain text and none of `mode`, `types`, or `cursor` is given | Documents by title, slug, type, and tag; projects by name, slug, and description | `documents` and `projects` arrays |
+| **Unified** | Any of `mode`, `types`, or `cursor` is given, or `q` contains an inline filter such as `@owner` or `status:TODO` | Ranked full-text search across the entity types listed under `types` | One ranked `results` array with snippets and a `nextCursor` |
 
-**Tool**: `search`
-**Underlying API**: `GET /search`
+**Scope**: `read`. When a call fails, the tool returns an `isError` result whose text gives the error title, a description, and, when the API sent them, the error `code`, `message`, and `timestamp`.
 
-```
-search(
-  q: string,        // Free-text query, 2–200 characters
-  mode?: string,    // "fulltext" (default) or "prefix" — enables unified search
-  types?: string[], // Restrict unified results by entity kind — see Unified search
-  limit?: number,   // Unified page size, 1–100; omit for the server default (25)
-  cursor?: string   // Continuation token from a prior response's `nextCursor`
-)
-```
-
-The `q` parameter is required and must be between 2 and 200 characters; queries outside that range are rejected before the request is made.
-
-By default — a plain-text `q` on its own — the tool returns the legacy documents + projects response described below. It switches to the **unified full-text search** across the searchable corpus, returning ranked heterogeneous hits with highlighted snippets, when any one of these holds:
-
-- `mode` is supplied;
-- `types` is supplied;
-- `cursor` is supplied, so a continuation call reaches the unified corpus rather than dead-ending on the legacy path;
-- `q` itself carries an inline query-language filter — an `@handle` owner mention, or one of the five filter keys `type:`, `status:`, `priority:`, `project:`, and `updated:`. `key:value` is the equality form; the ordered keys also take a comparison operator suffixed on the key — `status` accepts `!=`, and `priority` and `updated` accept `!=`, `>`, `<`, `>=`, and `<=` — so `status!=DONE`, `priority>=MEDIUM`, and `updated>7d` select the unified path the same way, as does the `updated:2026-07-01..2026-07-15` range form. `type` and `project` are equality-only. A `word:value` token whose key is none of the five is ordinary free text and leaves the legacy response in place.
-
-`limit` is the one input that does **not** switch the response shape: it is a page-size modifier on the unified search. The legacy documents + projects search ignores it and returns at most 25 rows per collection, with no way to page past them. See [Unified search](#unified-search).
+Returned `slug` values are the preferred handles for follow-up calls such as [`get-document`](/docs/mcp/documents) and [`get-project`](/docs/mcp/projects).
 
 ---
 
-## Response
+## Search
 
-The default (legacy) response is a JSON payload with the echoed query, per-collection counts, and the two result arrays:
+**Tool**: `search`
+**Scope**: `read`
+**Underlying API**: `GET /search`
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `q` | string | Yes | Search text, 2–200 characters. May contain inline filters (see [Inline filters](#inline-filters)). |
+| `mode` | `"fulltext"` \| `"prefix"` | No | `fulltext` is phrase- and operator-aware full-text search. `prefix` is typeahead: it also matches a partly typed last word. Giving `mode` runs the unified search. When the unified search runs without `mode`, `fulltext` is sent. |
+| `types` | array of `"document"`, `"project"`, `"agent_session"`, `"comment"`, `"pull_request"`, `"branch"`, `"agent_component"`, `"loop"` | No | Restrict the unified search to these entity types. Omit for all types. Duplicates are collapsed. Giving `types` runs the unified search. |
+| `limit` | integer | No | Unified-search page size, 1–100. The server default is 25. Ignored by the basic search. |
+| `cursor` | string | No | The `nextCursor` from a previous unified response, 1–2048 characters. Send it with the same `q`, `mode`, and `types` to get the next page. Giving `cursor` runs the unified search. |
+
+About `types`:
+
+- `loop` is accepted so older clients are not rejected, but it returns no results.
+- `agent_session` results appear only for organizations that have turned on transcript search.
+
+### Inline filters
+
+`q` can carry structured filters alongside free text. Any of them sends the call to the unified search.
+
+| Filter | Meaning |
+|--------|---------|
+| `@handle` | Owner (assignee). Repeat for any of several owners. |
+| `type:kind` | Entity type, for example `type:document`. Repeat for any of several types. Combined with `types` when both are given. |
+| `status:VALUE` | Status equals the value, for example `status:TODO`. |
+| `priority:VALUE` | Priority. Supports comparisons such as `priority>=medium`. |
+| `project:VALUE` | Project. |
+| `updated:...` | Last-updated time, for example `updated>7d` or the inclusive range `updated:2026-07-01..2026-07-15`. |
+
+Comparison operators are `=`, `!=`, `>`, `<`, `>=`, and `<=`. Words that are not filters are searched as free text. An unknown filter key, operator, or value is not ignored: the API rejects the query with a 400.
+
+### Returns: basic search
 
 ```json
 {
-  "query": "bulk export",
-  "documentCount": 2,
+  "query": "checkout",
+  "documentCount": 1,
   "projectCount": 1,
   "documents": [
     {
-      "id": "...",
-      "title": "Add bulk export",
-      "slug": "FEA-1035",
-      "type": "FEATURE",
-      "status": "IN_PROGRESS",
+      "id": "0b9a8c7d-...",
+      "title": "Checkout Redesign",
+      "slug": "PRD-42",
+      "type": "PRD",
+      "status": "IN_REVIEW",
       "priority": "HIGH",
-      "projectName": "Enterprise",
+      "projectName": "Payments",
       "assignee": {
-        "id": "...",
-        "email": "alice@example.com",
-        "firstName": "Alice",
-        "lastName": "Nguyen",
-        "avatarUrl": "https://..."
+        "id": "a1b2c3d4-...",
+        "email": "jane@example.com",
+        "firstName": "Jane",
+        "lastName": "Doe",
+        "avatarUrl": null
       },
-      "updatedAt": "2026-01-15T12:00:00.000Z",
-      "webUrl": "https://app.closedloop.ai/acme/documents/FEA-1035"
+      "updatedAt": "2026-10-01T12:00:00.000Z",
+      "webUrl": "https://app.closedloop.ai/acme/documents/PRD-42"
     }
   ],
   "projects": [
     {
-      "id": "...",
-      "name": "Enterprise Onboarding",
-      "slug": "PRO-26",
+      "id": "5e6f7a8b-...",
+      "name": "Payments",
+      "slug": "PRO-12",
       "status": "IN_PROGRESS",
-      "priority": "HIGH",
+      "priority": "MEDIUM",
       "teamName": "Platform",
-      "teamId": "...",
+      "teamId": "6f7a8b9c-...",
       "assignee": null,
-      "updatedAt": "2026-01-15T12:00:00.000Z"
+      "updatedAt": "2026-09-30T08:00:00.000Z"
     }
   ]
 }
 ```
 
-### Document results
+The basic search returns up to 25 documents and up to 25 projects, most recently updated first. It has no pagination. `assignee` is `null` when nobody is assigned. A document's `webUrl` is `null` when the row has no slug or type to build it from. The org slug in `webUrl` is omitted when the server cannot confirm it for the current session, leaving an org-less path such as `/documents/PRD-42` that the browser resolves against whichever organization the reader is signed into.
 
-Each entry in `documents` describes a matching PRD, implementation plan, template, or feature:
-
-| Field | Description |
-|-------|-------------|
-| `id` | Document UUID |
-| `title` | Document title |
-| `slug` | User-facing handle (`PRD-*`, `PLN-*`, `FEA-*`) — pass to `get-document` |
-| `type` | `PRD`, `IMPLEMENTATION_PLAN`, `TEMPLATE`, or `FEATURE` |
-| `status` | Document or Feature status, depending on `type` |
-| `priority` | `LOW`, `MEDIUM`, `HIGH`, `URGENT`, or `null` |
-| `projectName` | Name of the owning project, or `null` |
-| `assignee` | Assigned user (`id`, `email`, `firstName`, `lastName`, `avatarUrl`), or `null` when unassigned |
-| `updatedAt` | Last-updated timestamp |
-| `webUrl` | Full webapp URL for the document, or `null` |
-
-The `webUrl` field is a ready-to-open link to the document in the Closedloop web app (for example `https://app.closedloop.ai/acme/documents/FEA-1035`). It is derived from the document's `slug`, `type`, and the session's org slug; when the `slug` or the `type` is missing the field is `null`.
-
-Every `webUrl` on this page is shown in its org-scoped form, which is the usual one. The org slug is omitted when the server cannot confirm it for the current session, leaving an org-less path such as `/documents/ISS-1035`. The browser resolves that URL against whichever org the reader is signed into — it is a redirect, not a tenant-bound link — so do not describe it as pointing at a specific organization, never read an org segment out of a `webUrl` as a tenant identifier, and never add a slug back to fix one.
-
-### Project results
-
-Each entry in `projects` describes a matching project:
-
-| Field | Description |
-|-------|-------------|
-| `id` | Project UUID |
-| `name` | Project name |
-| `slug` | User-facing handle (`PRO-*`), or `null` — pass to `get-project` |
-| `status` | `NOT_STARTED`, `IN_PROGRESS`, or `COMPLETED` |
-| `priority` | `LOW`, `MEDIUM`, `HIGH`, `URGENT`, or `null` |
-| `teamName` | Owning team's name, or `null` |
-| `teamId` | Owning team's UUID, or `null` |
-| `assignee` | Assigned user, or `null` when unassigned |
-| `updatedAt` | Last-updated timestamp |
-
-Archived projects are excluded from `search` results, so `status` is never `ARCHIVED`.
-
-Project results do not include a `webUrl` field — reference a project by its `PRO-*` slug instead.
-
----
-
-## Unified search
-
-Supplying `mode`, `types`, or `cursor` — or typing an inline query-language filter into `q` — runs the unified full-text search across the whole searchable corpus and returns a single ranked list of heterogeneous hits instead of the split documents/projects arrays.
-
-| Input | Description |
-|-------|-------------|
-| `mode` | `fulltext` (default) is phrase/operator-aware; `prefix` is typeahead — the trailing token matches as a prefix so a partially-typed word still matches |
-| `types` | Restrict results to these entity kinds: `document`, `project`, `loop`, `agent_session`, `comment`, `pull_request`, `branch`, `agent_component`. A value outside that set is rejected, never silently dropped. Omit for all |
-| `limit` | Page size, 1–100. Omit for the server default of 25. Does not on its own switch to the unified response |
-| `cursor` | Continuation token from a prior response's `nextCursor`. The cursor carries only the paging position, so re-send the original `q` verbatim — inline filters included, not the response's echoed `query` — plus `mode`, `types`, and `limit` alongside it |
-
-`agent_session` is accepted for every organization but only matches for one that has opted into transcript search. `comment`, `pull_request`, and `branch` are queryable like the rest of the corpus — the backfill and the write-time indexing hooks populate all three — so filtering to them returns real hits: comment text, a pull request's title and description, and a branch's name plus its repository and base branch.
-
-The response carries the free-text query that was actually run and the mode, a `resultCount`, an optional `nextCursor`, and the ranked `results`. `query` is the remainder after any inline filter tokens were lifted out of `q`, so it is not a copy of what you sent — `status:TODO rocket` comes back as `rocket`:
+### Returns: unified search
 
 ```json
 {
   "mode": "fulltext",
-  "query": "bulk export",
+  "query": "checkout status:TODO",
   "resultCount": 1,
-  "nextCursor": null,
+  "nextCursor": "eyJ...",
   "results": [
     {
       "entityType": "document",
-      "entityId": "...",
-      "title": "Add bulk export",
-      "snippet": "…streaming <b>bulk export</b> for large…",
-      "rank": 0.83,
-      "updatedAt": "2026-01-15T12:00:00.000Z",
-      "webUrl": "https://app.closedloop.ai/acme/documents/..."
+      "entityId": "0b9a8c7d-...",
+      "title": "Checkout Redesign",
+      "snippet": "Checkout Redesign ... the checkout flow for returning customers",
+      "rank": 0.42,
+      "updatedAt": "2026-10-01T12:00:00.000Z",
+      "webUrl": "https://app.closedloop.ai/acme/documents/PRD-42"
     }
   ]
 }
 ```
 
-| Field | Description |
-|-------|-------------|
-| `entityType` | The matched entity's kind — one of the `types` values above |
-| `entityId` | Identifier of the matched entity |
-| `title` | Title of the matched entity |
-| `snippet` | Highlighted excerpt, or a plain title fallback |
-| `rank` | Relevance score; higher is more relevant |
-| `updatedAt` | The source entity's last-updated timestamp |
-| `webUrl` | Ready-to-open webapp link to the entity, or `null` |
+`snippet` is a short excerpt of the matching text; for a query made only of filters it is the title. `nextCursor` is `null` when there are no more results. `webUrl` is `null` when no route can be built for the hit, and follows the same org-slug rule as the basic search.
 
-This `webUrl` carries the same conditional org slug as the legacy one above, and the same warning against reading a tenant out of it.
+### Errors
 
-A non-null `nextCursor` means the scan may hold more hits. Page from MCP by calling `search` again with the original `q` — the string you sent, inline filters and all — plus the same `mode`, `types`, and `limit`, and `cursor` set to that value. Retain that string yourself: paging with the response's `query` field instead drops the filters it had already stripped, so page two silently runs a different, broader search. Because `cursor` selects the unified path on its own, the continuation keeps paging the unified corpus instead of falling back to the legacy response. Follow the cursors until one comes back `null` — that is the only end-of-results signal, and an intermediate page can legitimately return zero hits when per-hit re-authorization drops everything the scan found. `resultCount` counts the hits on the page in hand, not the whole match set.
+- `q` shorter than 2 or longer than 200 characters, a `limit` outside 1–100, or an unrecognized `mode` or `types` value is rejected by input validation.
+- A malformed inline filter: a 400 from the API.
 
----
-
-## Example workflow
+### Examples
 
 ```
-1. search(q: "bulk export")
-   → returns { documents: [{ slug: "FEA-1035", webUrl: "..." }], projects: [...] }
-
-2. get-document(documentId: "FEA-1035", includeContent: true)
-   → read the full feature spec
+search(q: "auth PRD")
+search(q: "checkout", types: ["document"], limit: 50)
+search(q: "@jane status:IN_PROGRESS")
 ```

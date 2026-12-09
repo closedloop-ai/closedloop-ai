@@ -1,8 +1,8 @@
 import { TeamRole } from "@repo/api/src/types/teams";
+import type { TeamMemberDraft } from "@repo/app/teams/components/use-team-modal";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemberRow } from "../member-row";
-import type { TeamMemberDraft } from "../use-team-modal";
 
 const REMOVE_LABEL = "Remove member";
 const SELF_ROW_LABEL = "You";

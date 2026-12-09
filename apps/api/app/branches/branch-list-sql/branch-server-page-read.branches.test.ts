@@ -1,123 +1,12 @@
-import {
-  BRANCH_LIST_SERVER_PAGE_SIZE,
-  BranchListFacetAvailability,
-  BranchListPageMode,
-  BranchListSortDirection,
-  BranchListSortKey,
-  type BranchServerPageQuery,
-} from "@repo/api/src/types/branch-list-contract";
+import { BranchListFacetAvailability } from "@repo/api/src/types/branch-list-contract";
 import { DEFAULT_BRANCH_STATUS_ORDERING } from "@repo/api/src/types/branch-status-order";
-import { describe, expect, it, vi } from "vitest";
-import {
-  BranchListEnrichmentRead,
-  createBranchListEnrichmentDomain,
-} from "../branch-list-enrichment";
-import {
-  decodeBranchServerPageRows,
-  readBranchServerPageFromSql,
-} from "./branch-server-page-read";
+import { describe, expect, it } from "vitest";
+import { decodeBranchServerPageRows } from "./branch-server-page-read";
 import {
   BranchListSqlAvailabilityMeasure,
   type BranchListSqlRow,
   BranchListSqlRowKind,
 } from "./branch-server-page-sql";
-
-vi.mock("@/lib/db-utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/db-utils")>();
-  return { ...actual, getPrismaErrorCode: vi.fn(actual.getPrismaErrorCode) };
-});
-
-vi.mock("../branch-list-enrichment", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../branch-list-enrichment")>();
-  return {
-    ...actual,
-    markBranchListEnrichmentUnavailable: vi.fn(),
-  };
-});
-
-describe("readBranchServerPageFromSql", () => {
-  it("marks identity unavailable and rethrows a non-P2028 failure while identity is resolved", async () => {
-    const { markBranchListEnrichmentUnavailable } = await import(
-      "../branch-list-enrichment"
-    );
-    const error = new Error("connection reset");
-    const db = { $queryRaw: vi.fn().mockRejectedValue(error) };
-    const enrichment = createBranchListEnrichmentDomain();
-
-    await expect(
-      readBranchServerPageFromSql(
-        db,
-        "org-1",
-        { limit: 20, offset: 0 },
-        serverPageQuery(),
-        new Date("2026-08-20T00:00:00.000Z"),
-        DEFAULT_BRANCH_STATUS_ORDERING,
-        enrichment
-      )
-    ).rejects.toThrow("connection reset");
-
-    expect(markBranchListEnrichmentUnavailable).toHaveBeenCalledWith(
-      expect.objectContaining({
-        read: BranchListEnrichmentRead.Identity,
-        context: { organizationId: "org-1" },
-        error,
-      })
-    );
-  });
-
-  it("rethrows without marking identity unavailable when identity was already skipped", async () => {
-    const { markBranchListEnrichmentUnavailable } = await import(
-      "../branch-list-enrichment"
-    );
-    vi.mocked(markBranchListEnrichmentUnavailable).mockClear();
-    const error = new Error("connection reset");
-    const db = { $queryRaw: vi.fn().mockRejectedValue(error) };
-    const enrichment = createBranchListEnrichmentDomain([
-      BranchListEnrichmentRead.Identity,
-    ]);
-
-    await expect(
-      readBranchServerPageFromSql(
-        db,
-        "org-1",
-        { limit: 20, offset: 0 },
-        serverPageQuery(),
-        new Date("2026-08-20T00:00:00.000Z"),
-        DEFAULT_BRANCH_STATUS_ORDERING,
-        enrichment
-      )
-    ).rejects.toThrow("connection reset");
-
-    expect(markBranchListEnrichmentUnavailable).not.toHaveBeenCalled();
-  });
-
-  it("rethrows a P2028 snapshot-expiry failure without marking identity unavailable", async () => {
-    const { markBranchListEnrichmentUnavailable } = await import(
-      "../branch-list-enrichment"
-    );
-    vi.mocked(markBranchListEnrichmentUnavailable).mockClear();
-    const error = Object.assign(new Error("snapshot expired"), {
-      code: "P2028",
-    });
-    const db = { $queryRaw: vi.fn().mockRejectedValue(error) };
-    const enrichment = createBranchListEnrichmentDomain();
-
-    await expect(
-      readBranchServerPageFromSql(
-        db,
-        "org-1",
-        { limit: 20, offset: 0 },
-        serverPageQuery(),
-        new Date("2026-08-20T00:00:00.000Z"),
-        DEFAULT_BRANCH_STATUS_ORDERING,
-        enrichment
-      )
-    ).rejects.toThrow("snapshot expired");
-
-    expect(markBranchListEnrichmentUnavailable).not.toHaveBeenCalled();
-  });
-});
 
 describe("decodeBranchServerPageRows", () => {
   it("orders the page by ord, floors a null ord to the front, and drops a null-value page row", () => {
@@ -135,10 +24,10 @@ describe("decodeBranchServerPageRows", () => {
     expect(result.pageIds).toEqual(["branch-b", "branch-a"]);
   });
 
-  it("keeps two null-ord page rows in a stable relative order", () => {
+  it("orders page rows tied on a null ordinal by unique branch id", () => {
     const rows: BranchListSqlRow[] = [
-      pageRow("branch-first", null),
-      pageRow("branch-second", null),
+      pageRow("branch-z", null),
+      pageRow("branch-a", null),
     ];
 
     const result = decodeBranchServerPageRows(
@@ -146,17 +35,27 @@ describe("decodeBranchServerPageRows", () => {
       DEFAULT_BRANCH_STATUS_ORDERING
     );
 
-    // Both floor to rank 0, so the comparator must report them equal rather
-    // than reordering — proves the `??` fallback fires on BOTH sides of the
-    // single comparison V8 makes for a two-element array.
-    expect(result.pageIds).toEqual(["branch-first", "branch-second"]);
+    expect(result.pageIds).toEqual(["branch-a", "branch-z"]);
+  });
+
+  it("puts a non-finite page ordinal after finite ordinals", () => {
+    const rows: BranchListSqlRow[] = [
+      pageRow("branch-invalid", Number.NaN),
+      pageRow("branch-valid", 1),
+    ];
+
+    const result = decodeBranchServerPageRows(
+      rows,
+      DEFAULT_BRANCH_STATUS_ORDERING
+    );
+
+    expect(result.pageIds).toEqual(["branch-valid", "branch-invalid"]);
   });
 
   it("reads total/offset/retained scalars and defaults an absent scalar to zero", () => {
     const rows: BranchListSqlRow[] = [
       scalarRow(BranchListSqlRowKind.Total, 7),
       scalarRow(BranchListSqlRowKind.Offset, 3),
-      // No Retained row supplied — must default to 0, not throw or omit the key.
     ];
 
     const result = decodeBranchServerPageRows(
@@ -189,10 +88,7 @@ describe("decodeBranchServerPageRows", () => {
   it("excludes a null-valued row and a different-facet row from a facet's options", () => {
     const rows: BranchListSqlRow[] = [
       facetRow("names", "alice", "Alice", 3),
-      // Same facet, but no value: must not become an option (and must not
-      // report a fabricated id/label of "").
       { ...facetRow("names", "", null, 5), value: null },
-      // A real value, but the WRONG facet: must not leak into "names".
       facetRow("owners", "someone", "Someone", 9),
     ];
 
@@ -236,8 +132,6 @@ describe("decodeBranchServerPageRows", () => {
         BranchListSqlAvailabilityMeasure.Unavailable,
         0
       ),
-      // A row of a different kind (not Availability) must not be mistaken for
-      // an availability tally.
       facetRow("owners", "someone", "Someone", 1),
     ];
 
@@ -253,15 +147,26 @@ describe("decodeBranchServerPageRows", () => {
 
   it("does not mistake a same-named Facet-kind row for an Availability tally", () => {
     const rows: BranchListSqlRow[] = [
-      // Coincidentally uses the "rows"/"unavailable" measure names as its
-      // facet VALUE, but is kind=Facet, not kind=Availability. If the kind
-      // check were dropped, this pair alone would fold "collaborators" to
-      // Unavailable even though no real availability row exists for it.
-      facetRow("collaborators", BranchListSqlAvailabilityMeasure.Rows, null, 3),
-      facetRow(
+      facetRow("owners", BranchListSqlAvailabilityMeasure.Rows, null, 3),
+      facetRow("owners", BranchListSqlAvailabilityMeasure.Unavailable, null, 3),
+    ];
+
+    const result = decodeBranchServerPageRows(
+      rows,
+      DEFAULT_BRANCH_STATUS_ORDERING
+    );
+
+    expect(result.facets.owners.availability).toBe(
+      BranchListFacetAvailability.Complete
+    );
+  });
+
+  it("emits the retired Collaborators facet whatever the rows carry", () => {
+    const rows: BranchListSqlRow[] = [
+      facetRow("collaborators", "github:9", "reviewer", 3),
+      availabilityRow(
         "collaborators",
-        BranchListSqlAvailabilityMeasure.Unavailable,
-        null,
+        BranchListSqlAvailabilityMeasure.Rows,
         3
       ),
     ];
@@ -271,9 +176,10 @@ describe("decodeBranchServerPageRows", () => {
       DEFAULT_BRANCH_STATUS_ORDERING
     );
 
-    expect(result.facets.collaborators.availability).toBe(
-      BranchListFacetAvailability.Complete
-    );
+    expect(result.facets.collaborators).toEqual({
+      availability: BranchListFacetAvailability.Unavailable,
+      options: [],
+    });
   });
 
   it("ignores an availability row with no facet name", () => {
@@ -293,8 +199,6 @@ describe("decodeBranchServerPageRows", () => {
       DEFAULT_BRANCH_STATUS_ORDERING
     );
 
-    // With no tallies recorded at all, the fold treats the facet as an empty,
-    // fully-known population.
     expect(result.facets.owners.availability).toBe(
       BranchListFacetAvailability.Complete
     );
@@ -322,8 +226,6 @@ describe("decodeBranchServerPageRows", () => {
       DEFAULT_BRANCH_STATUS_ORDERING
     );
 
-    // A zero-row population (the null tally folded to 0, not skipped) is
-    // reported Complete rather than Unavailable or Incomplete.
     expect(result.facets.owners.availability).toBe(
       BranchListFacetAvailability.Complete
     );
@@ -369,16 +271,6 @@ describe("decodeBranchServerPageRows", () => {
     ).toBe(true);
   });
 });
-
-function serverPageQuery(): BranchServerPageQuery {
-  return {
-    pageMode: BranchListPageMode.Server,
-    limit: BRANCH_LIST_SERVER_PAGE_SIZE,
-    offset: 0,
-    sortKey: BranchListSortKey.LastActivity,
-    sortDir: BranchListSortDirection.Desc,
-  };
-}
 
 function pageRow(value: string | null, ord: number | null): BranchListSqlRow {
   return {

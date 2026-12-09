@@ -2,19 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TelemetryCategory } from "../telemetry/telemetry-category";
 import { deleteEnvForTest } from "./test-helpers";
 
-// ---------------------------------------------------------------------------
-// log.ts — structured-JSON console sink (deployed-runtime facet extraction).
-//
-// In deployed runtimes the platform log drain (Vercel → Datadog) only sees the
-// console line. The unstructured form `console.info(msg, obj)` collapses meta
-// into an inspected blob, so fields like `category` / `diagnostics.*` never
-// become Datadog facets. STRUCTURED_CONSOLE emits a single JSON line instead so
-// the drain parses meta into first-class attributes — independent of the
-// agentless DD_API_KEY intake path.
-//
-// Each test resets the module so module-level STRUCTURED_CONSOLE re-evaluates
-// against the stubbed env.
-// ---------------------------------------------------------------------------
+// log.ts — structured-JSON console sink (deployed runtimes).
+
+// The unstructured form `console.info(msg, obj)` collapses meta into an
+// inspected blob. STRUCTURED_CONSOLE emits a single JSON line instead, so the
+// meta stays one parseable record in whatever log keeps the console. Nothing
+// turns that line into Datadog facets today: the Vercel → Datadog log drain did
+// until ISS-12796 deleted it on 2026-10-21.
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -23,8 +17,6 @@ afterEach(() => {
 });
 
 async function importLogStructured(): Promise<typeof import("../log").log> {
-  // No DD_API_KEY → the agentless intake path stays off; this suite only
-  // exercises the console sink.
   deleteEnvForTest("DD_API_KEY");
   vi.resetModules();
   const mod = await import("../log");
@@ -52,8 +44,9 @@ describe("structured console — DD_LOGS_JSON=1 emits a single parseable JSON li
       origin: "desktop",
     });
 
-    // Single string arg — not (message, object). This is what makes Datadog's
-    // Vercel drain JSON-parse the line into attributes.
+    // Single string arg — not (message, object). This is what lets a log reader
+    // JSON-parse the line into attributes (Datadog's Vercel drain did, until
+    // ISS-12796 deleted it on 2026-10-21).
     expect(infoSpy).toHaveBeenCalledOnce();
     const callArgs = infoSpy.mock.calls[0];
     expect(callArgs).toHaveLength(1);
@@ -64,7 +57,7 @@ describe("structured console — DD_LOGS_JSON=1 emits a single parseable JSON li
     expect(parsed.level).toBe("info");
     expect(parsed.category).toBe(TelemetryCategory.TokenCostPricingMiss);
     expect(parsed.severity).toBe("warn");
-    // The model/reason/surface a group-by-model monitor and alert message read:
+
     expect(parsed.diagnostics.tokenCostPricingMiss.model).toBe("gpt-5.4");
     expect(parsed.diagnostics.tokenCostPricingMiss.reason).toBe("no_match");
     expect(parsed.diagnostics.tokenCostPricingMiss.surface).toBe(
@@ -107,14 +100,8 @@ describe("readable console — default (no VERCEL, no DD_LOGS_JSON)", () => {
   });
 });
 
-// ISS-7920. `origin` reaches Datadog only through `buildEntry()`, which
-// `makeLogFn()` calls behind `if (DD.target)` — the agentless HTTP intake.
-// Nothing stamps it onto the console line, so a platform-drain deployment
-// (the relay's Fargate container sets neither DD_LOGS_JSON nor VERCEL) cannot
-// query `@origin:"relay"` at all. That asymmetry is what every relay row in
-// apps/api/docs/telemetry-verification.md is now qualified against, and it is
-// load-bearing enough that moving origin into `stampSeverity()` should fail
-// here rather than silently make that document wrong again.
+// Nothing stamps it onto the console line, so a console-only deployment
+
 describe("console sinks never stamp origin — @origin: is agentless-intake only", () => {
   it("omits origin from the structured JSON line when the caller supplied none", async () => {
     vi.stubEnv("DD_LOGS_JSON", "1");
@@ -124,19 +111,15 @@ describe("console sinks never stamp origin — @origin: is agentless-intake only
     const log = await importLogStructured();
     infoSpy.mockClear();
 
-    // The call shape of apps/relay/src/index.ts:437 — a human sentence plus
-    // metadata, no origin key.
     log.info("Connection socket accepted", {
       category: TelemetryCategory.ConnectionSocketAccepted,
       socketId: "AbCdEf0123456789",
     });
 
     const parsed = JSON.parse(infoSpy.mock.calls[0]?.[0] as string);
-    // `category` IS a first-class attribute on this sink — that half of the
-    // document's claim holds...
+
     expect(parsed.category).toBe(TelemetryCategory.ConnectionSocketAccepted);
-    // ...and `origin` is absent even though DD_SERVICE resolves it for the
-    // intake payload, which is the half #5905 and this document got wrong.
+
     expect(parsed).not.toHaveProperty("origin");
   });
 
@@ -206,18 +189,9 @@ describe("structured console preserves Error instances in meta", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Redaction at the REAL sink. `redact.test.ts` proves `redactLogValue` scrubs a
-// token; it does not prove the logger ever calls it. `jsonReplacer` unwraps
-// `Error` instances BEFORE redacting and relies on JSON.stringify re-visiting
-// the expanded object for the message/stack to be scrubbed — nothing pinned
-// that. These cases drive `log.error` itself with DD_LOGS_JSON=1 and assert on
-// what actually reaches the console, so gutting the replacer's redaction call
-// fails here rather than shipping a live credential to the log drain.
-// ---------------------------------------------------------------------------
-describe("structured console redacts secrets on the way to the drain", () => {
-  // A Google OAuth access token, under an innocent (non-sensitive) key, so only
-  // the VALUE-based rule can catch it.
+// fails here rather than shipping a live credential in the console line.
+
+describe("structured console redacts secrets in the console line", () => {
   const LIVE_ACCESS_TOKEN = "ya29.a0AfB_bZlFAKEtokenVALUE1234567890abcdefXYZ";
 
   it("scrubs a bare ya29. token embedded in a plain string meta value", async () => {
@@ -234,7 +208,7 @@ describe("structured console redacts secrets on the way to the drain", () => {
     const line = errSpy.mock.calls[0][0] as string;
     expect(line).not.toContain(LIVE_ACCESS_TOKEN);
     expect(line).not.toContain("ya29.");
-    // The surrounding message survives — this is redaction, not deletion.
+
     expect(JSON.parse(line).detail).toContain("invalid authentication");
   });
 
@@ -254,10 +228,10 @@ describe("structured console redacts secrets on the way to the drain", () => {
     const line = errSpy.mock.calls[0][0] as string;
     expect(line).not.toContain(LIVE_ACCESS_TOKEN);
     expect(line).not.toContain("ya29.");
-    // The Error is still expanded rather than collapsed to {} …
+
     const parsed = JSON.parse(line);
     expect(parsed.error.name).toBe("Error");
-    // … and its message is still present, just scrubbed.
+
     expect(parsed.error.message).toContain("Request failed 403");
   });
 
@@ -290,7 +264,7 @@ describe("structured console never throws on non-serializable meta", () => {
     circular.self = circular;
 
     expect(() => log.info("circular", circular)).not.toThrow();
-    // Fallback path → (message, object), not a JSON string.
+
     const callArgs = infoSpy.mock.calls[0];
     expect(callArgs).toHaveLength(2);
     expect(callArgs[0]).toBe("circular");

@@ -1,15 +1,3 @@
-/**
- * @file agent-components-usage-sql-coverage.test.ts
- * @description ISS-8730 coverage for every export of
- * `src/main/dashboard/agent-components-usage-sql.ts` — the ranked usage source
- * and the six SQL builders layered on it (aggregate, session-ids, unresolved
- * aggregate, plugin rollup, plugin session-ids, plugin per-session).
- *
- * Pins CURRENT behavior only. Where a doc comment in the source names a defect
- * class the code deliberately does NOT close (e.g. the duplicate-install
- * multiplication noted on `pluginUsageSql`), this file does not attempt to
- * close it either — it is out of scope for a coverage pass.
- */
 import assert from "node:assert/strict";
 import type { AgentComponentQueryFilters } from "@repo/api/src/types/agent-component";
 import { afterAll, test } from "vitest";
@@ -33,17 +21,12 @@ import {
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
 
-// Three fixture instants whose byte order and time order DISAGREE — the same
-// trio `component-usage-invoked-at-mixed-format.test.ts` uses to pin the
-// rollup writer. Reused here (not imported — that file's constants are
-// private) to prove these SQL builders wire the same canonical ranking.
-const OFFSET_FORM_LATEST = "2026-06-22T09:00:00-05:30"; // 14:30Z, true latest
-const WHOLE_SECOND_EARLIEST = "2026-06-22T10:00:00Z"; // 10:00Z, true earliest
-const SUBSECOND_MIDDLE = "2026-06-22T10:00:00.500Z"; // 10:00:00.500Z
+const OFFSET_FORM_LATEST = "2026-06-22T09:00:00-05:30";
+const WHOLE_SECOND_EARLIEST = "2026-06-22T10:00:00Z";
+const SUBSECOND_MIDDLE = "2026-06-22T10:00:00.500Z";
 const CANONICAL_EARLIEST = "2026-06-22T10:00:00.000Z";
 const CANONICAL_LATEST = "2026-06-22T14:30:00.000Z";
 
-// Structural fragment matchers, hoisted to module scope (useTopLevelRegex).
 const GLOB_GUARD_RE = /GLOB/;
 const GTE_PLACEHOLDER_RE = />= \?/;
 const LTE_PLACEHOLDER_RE = /<= \?/;
@@ -56,15 +39,10 @@ const UNPARTITIONED_WINDOW_RE = /OVER \(\)/;
 const EXTRA_PROJECTION_RE = /ac\.pack_id AS pack_id/;
 const WHERE_CLAUSE_RE = /WHERE/;
 const GROUP_BY_KIND_RE = /GROUP BY acsu\.component_kind/;
-// Anchored to the GROUP BY clause, NOT to the whole statement. Both identifiers
-// also appear in the SELECT list, so a bare /acsu\.component_version_hash/ can
-// tell SELECT from GROUP BY not at all: dropping the column from the GROUP BY
-// leaves it green while FEA-3982's per-version session dedup collapses.
 const GROUP_BY_CLAUSE_RE = /GROUP BY (?<clause>[\s\S]+)$/;
 const VERSION_HASH_COLUMN_RE = /acsu\.component_version_hash/;
 const SESSION_ID_COLUMN_RE = /acsu\.session_id/;
 
-/** The text after `GROUP BY`, so a matcher cannot be satisfied by the SELECT list. */
 function groupByClauseOf(sql: string): string {
   return GROUP_BY_CLAUSE_RE.exec(sql)?.groups?.clause ?? "";
 }
@@ -177,10 +155,6 @@ function num(value: unknown): number {
   return Number(value);
 }
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 test("FIRST_INVOKED_SORT and LAST_INVOKED_SORT name the _sort-suffixed ranking keys", () => {
   assert.equal(FIRST_INVOKED_SORT, "first_invoked_at_sort");
   assert.equal(LAST_INVOKED_SORT, "last_invoked_at_sort");
@@ -196,10 +170,6 @@ test("BOTH_INVOKED_BOUNDS lists first_invoked_at then last_invoked_at", () => {
 test("BETWEEN_GROUP_RANKING_WINDOW_SQL is the empty (unpartitioned) window", () => {
   assert.equal(BETWEEN_GROUP_RANKING_WINDOW_SQL, "");
 });
-
-// ---------------------------------------------------------------------------
-// toUsageWindow / hasUsageWindow
-// ---------------------------------------------------------------------------
 
 test("toUsageWindow copies startDate/endDate onto start/end", () => {
   const filters: AgentComponentQueryFilters = {
@@ -226,10 +196,6 @@ test("hasUsageWindow is true when either bound is present and false otherwise", 
   );
 });
 
-// ---------------------------------------------------------------------------
-// usageWindowClause
-// ---------------------------------------------------------------------------
-
 test("usageWindowClause returns no conditions or params for an unbounded window", () => {
   assert.deepEqual(usageWindowClause({}), { conditions: [], params: [] });
 });
@@ -239,7 +205,6 @@ test("usageWindowClause adds the comparable guard and a lower-bound condition, c
   assert.equal(conditions.length, 2);
   assert.match(conditions[0], GLOB_GUARD_RE);
   assert.match(conditions[1], GTE_PLACEHOLDER_RE);
-  // A bare date is canonicalized to midnight UTC before binding.
   assert.deepEqual(params, ["2026-07-14T00:00:00.000Z"]);
 });
 
@@ -264,10 +229,6 @@ test("usageWindowClause adds both bounds without duplicating the comparable guar
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// usageRecencyRankedSource
-// ---------------------------------------------------------------------------
-
 test("usageRecencyRankedSource ranks the default last_invoked_at column against the given partition", () => {
   const sql = usageRecencyRankedSource({
     fromSql: "FROM agent_component_session_usage acsu",
@@ -288,7 +249,6 @@ test("usageRecencyRankedSource emits one sort projection per ranked column, unpa
   assert.match(sql, CANONICAL_LAST_INVOKED_COLUMN_RE);
   assert.match(sql, FIRST_INVOKED_SORT_COLUMN_RE);
   assert.match(sql, LAST_INVOKED_SORT_COLUMN_RE);
-  // The between-group window is the empty parenthesized OVER clause.
   assert.match(sql, UNPARTITIONED_WINDOW_RE);
 });
 
@@ -300,10 +260,6 @@ test("usageRecencyRankedSource appends extraProjectionSql to the inner projectio
   });
   assert.match(sql, EXTRA_PROJECTION_RE);
 });
-
-// ---------------------------------------------------------------------------
-// usageAggregateSql
-// ---------------------------------------------------------------------------
 
 test("usageAggregateSql has no WHERE clause for an unbounded window", () => {
   const { sql, params } = usageAggregateSql({});
@@ -435,14 +391,8 @@ test("usageAggregateSql picks the true latest last_invoked_at among mixed timest
   });
   const rows = await runQuery(prisma, usageAggregateSql({}));
   assert.equal(rows.length, 1);
-  // Bare column beside the MAX aggregate: the RAW text of the winning row,
-  // not the canonical form the sort key ranked on.
   assert.equal(rows[0].last_invoked_at, OFFSET_FORM_LATEST);
 });
-
-// ---------------------------------------------------------------------------
-// usageSessionIdsSql
-// ---------------------------------------------------------------------------
 
 test("usageSessionIdsSql groups by kind, normalized key, version hash, and session", () => {
   const { sql } = usageSessionIdsSql({});
@@ -455,13 +405,6 @@ test("usageSessionIdsSql groups by kind, normalized key, version hash, and sessi
 
 test("usageSessionIdsSql keeps one session's two version hashes as SEPARATE rows (FEA-3982 per-version dedup)", async () => {
   const prisma = await openStore();
-  // One session, one component, two versions of it. The rows differ by
-  // git_branch because that column is part of the table's unique key, and
-  // git_branch is NOT in the GROUP BY — so this is also the case that proves
-  // the version hash survives the git-branch collapse the sibling test pins.
-  // Dropping `component_version_hash` from the GROUP BY collapses these to a
-  // single row carrying an arbitrary hash, which is the mutation the matcher
-  // above cannot see and this case does.
   await seedUsage(prisma, {
     sessionId: "s1",
     key: "Reviewer",
@@ -526,10 +469,6 @@ test("usageSessionIdsSql applies the window to exclude out-of-range sessions", a
     ["in-window"]
   );
 });
-
-// ---------------------------------------------------------------------------
-// unresolvedUsageAggregateSql
-// ---------------------------------------------------------------------------
 
 test("unresolvedUsageAggregateSql projects a harness CASE and both MIN/MAX bound columns", () => {
   const { sql } = unresolvedUsageAggregateSql({});
@@ -623,10 +562,6 @@ test("unresolvedUsageAggregateSql applies the same window predicate as the resol
   assert.equal(num(rows[0].invocations), 9);
 });
 
-// ---------------------------------------------------------------------------
-// pluginUsageSql
-// ---------------------------------------------------------------------------
-
 test("pluginUsageSql joins live plugin-child inventory with a pack-id/kind allowlist scope", () => {
   const { sql } = pluginUsageSql({});
   assert.match(sql, INNER_JOIN_RE);
@@ -691,7 +626,6 @@ test("pluginUsageSql's authoritative-FK guard excludes usage explicitly linked t
     key: "unrelated",
     packId: null,
   });
-  // Correctly-linked control row: null FK, matches by natural key.
   await seedUsage(prisma, {
     sessionId: "s-control",
     kind: "skill",
@@ -699,9 +633,6 @@ test("pluginUsageSql's authoritative-FK guard excludes usage explicitly linked t
     invocations: 2,
     agentComponentId: null,
   });
-  // Mismatched-FK row: natural key matches comp-target, but the row's own
-  // agent_component_id points elsewhere, so the authoritative guard excludes
-  // it rather than falling back to the natural-key join.
   await seedUsage(prisma, {
     sessionId: "s-guarded",
     kind: "skill",
@@ -749,10 +680,6 @@ test("pluginUsageSql applies the window predicate inside the join's WHERE", asyn
   assert.equal(num(packE?.invocations), 6);
 });
 
-// ---------------------------------------------------------------------------
-// pluginUsageSessionIdsSql
-// ---------------------------------------------------------------------------
-
 test("pluginUsageSessionIdsSql dedups to one (pack, session) row across multiple child keys", async () => {
   const prisma = await openStore();
   await seedComponent(prisma, {
@@ -785,10 +712,6 @@ test("pluginUsageSessionIdsSql dedups to one (pack, session) row across multiple
   assert.equal(packFRows.length, 1);
   assert.equal(packFRows[0].session_id, "s1");
 });
-
-// ---------------------------------------------------------------------------
-// PLUGIN_USAGE_SESSIONS_SQL
-// ---------------------------------------------------------------------------
 
 test("PLUGIN_USAGE_SESSIONS_SQL sums invocations per session and orders by recency, tie-broken by session id", async () => {
   const prisma = await openStore();

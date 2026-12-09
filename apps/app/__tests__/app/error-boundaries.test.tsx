@@ -1,17 +1,3 @@
-/**
- * ISS-6715 — the root error boundaries had no test that mounted them; the only
- * coverage called `reportNextjsError` directly, so it would still pass with
- * either boundary file deleted.
- *
- * `ErrorBoundary` is imported from Next's internals deliberately: it is the
- * component that actually receives `error.tsx` / `global-error.tsx` as its
- * `errorComponent` at runtime, so mounting through it exercises the real
- * `getDerivedStateFromError` and the real `reset`/`retry`, not a hand-made
- * prop bag.
- * It does NOT prove Next's file-convention routing (that `app/error.tsx` is the
- * file handed to that boundary) — only a build or e2e can. If Next moves the
- * module, this fails loudly at import rather than degrading to a weaker test.
- */
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -34,9 +20,6 @@ const { reportNextjsError } = vi.hoisted(() => ({
 
 vi.mock("@/lib/datadog-rum/report-error", () => ({ reportNextjsError }));
 
-// `geist` resolves `next/font/local` as a directory import, which Node's ESM
-// loader rejects under vitest. The font class is not part of the contract these
-// tests cover, so stub the module global-error.tsx reads it from.
 vi.mock("@repo/design-system/lib/fonts", () => ({ fonts: "test-font-class" }));
 
 beforeEach(() => {
@@ -121,9 +104,6 @@ describe("app/error.tsx mounted in Next's error boundary", () => {
     await screen.findByRole("heading", { name: "Something went wrong" });
     expect(reportNextjsError).toHaveBeenCalledTimes(1);
 
-    // Same error identity across a re-render must not emit a duplicate report.
-    // This catches an effect with no dependency array; it does NOT distinguish
-    // `[error]` from `[]` — see the dependency describe block below.
     view.rerender(
       <ErrorBoundary errorComponent={appErrorComponent}>
         <route.Component />
@@ -164,14 +144,6 @@ describe("app/error.tsx mounted in Next's error boundary", () => {
   });
 });
 
-/**
- * ISS-6995: Next types the thrown value `unknown` (`ErrorInfo.error`, with its
- * own NAR-804 TODO), so a `throw "string"`, `throw { code: 500 }` or
- * `throw null` from anywhere in the authenticated app arrives here. These run
- * through the real `ErrorBoundary`, so what they exercise is the production
- * path: before the fix, `error.digest` on `null` threw INSIDE the crash
- * handler, which is a blank page for the whole app.
- */
 describe("app/error.tsx given a value Next did not promise is an Error", () => {
   it("still renders its recovery UI when a bare string is thrown", async () => {
     const route = createControlledRoute();
@@ -216,23 +188,6 @@ describe("app/error.tsx given a value Next did not promise is an Error", () => {
     );
   });
 
-  // A digest a NON-Error carries is deliberately DROPPED, through the real
-  // boundary (review of PR #7206, whitlockk + davetho). Two reasons, and both are
-  // about this exact effect: reading the property can THROW when the thrown
-  // object puts a getter on it, which is the blank page ISS-6995 is about; and
-  // the value is untrusted — `reportNextjsError` returns without reporting when
-  // the digest names Next control flow, so a forged `NEXT_HTTP_ERROR_FALLBACK;`
-  // silences a real error and ships an unvalidated string to Datadog.
-  //
-  // The capability is untouched where it is actually generated: a real `Error`
-  // keeps its digest end to end, which the first case in this file pins
-  // (`digest-route-1`), and `notFound()`/`redirect()` throw real Errors.
-  // A PLAIN digest, not a `NEXT_…` one, and not a throwing getter: Next reads
-  // `.digest` off the thrown value ITSELF (`isNextRouterError`) before handing
-  // it to the boundary, so a control-flow digest is rethrown to the router and a
-  // getter that throws does so inside Next, never in this effect. Both are
-  // covered where they are reachable, against `toReportableError` directly, in
-  // `__tests__/lib/datadog-rum-thrown-value.test.ts`.
   it("drops the digest a thrown object supplies, so a forged one cannot suppress the report", async () => {
     const route = createControlledRoute();
     route.throwOnNextRender({ digest: "digest-object-throw" });
@@ -294,21 +249,6 @@ describe("app/global-error.tsx given a value Next did not promise is an Error", 
   });
 });
 
-/**
- * These render the boundary components directly rather than through
- * `ErrorBoundary`, because Next's boundary unmounts the error component between
- * errors (it renders `children` again on reset), so it never hands the same
- * mounted instance a second `error` object. That makes the `[error]` dependency
- * array unobservable from the mounted path — swapping it for `[]` leaves every
- * mounted test above green. These two pin the effect's dependency contract
- * itself.
- *
- * The two errors deliberately share a message and a digest and differ only in
- * object identity, so a dependency narrowed to `[error.digest]` or
- * `[error.message]` fails here instead of passing. That also rules out
- * `toHaveBeenLastCalledWith`, which compares errors structurally and cannot
- * tell the two apart — these assert on the recorded argument by reference.
- */
 describe("error-boundary report effect dependency", () => {
   it("re-reports from app/error.tsx when the error prop changes identity", () => {
     const first = digestError("route render failed", "digest-dep-a");
@@ -373,8 +313,6 @@ describe("app/global-error.tsx mounted in Next's error boundary", () => {
     });
   });
 
-  // global-error.tsx REPLACES app/layout.tsx, so it owns the document shell —
-  // including `lang`, which nothing else on this path declares.
   it("renders its own <html lang> and <body> document shell", () => {
     const markup = renderToStaticMarkup(
       <GlobalError
@@ -388,19 +326,6 @@ describe("app/global-error.tsx mounted in Next's error boundary", () => {
     expect(markup).toContain("Oops, something went wrong");
   });
 
-  // ISS-9070: this document renders outside app/layout.tsx, so the `x-nonce`
-  // the layout threads to its providers never reaches it — and it needs none.
-  // Every script on it is Next's own, which Next stamps with the nonce it
-  // parses out of the request's CSP header. A script emitted HERE would carry
-  // no nonce, and the enforcing `strict-dynamic` policy would block it.
-  //
-  // This case owns only that emits-no-script property. That the request really
-  // arrives carrying the enforcing policy, and that Next's own parser recovers
-  // the policy's nonce from it, is `packages/auth/__tests__/
-  // content-security-policy-nonce-forwarding.test.ts`. The browser half —
-  // Next's error-recovery document under the enforcing policy, its scripts'
-  // nonces, and "Try again" recovering through `retry()` — is
-  // `e2e/global-error-csp-nonce.local-trusted.spec.ts` (ISS-10078).
   it("emits no script of its own, leaving only Next's nonced scripts on its document", () => {
     const markup = renderToStaticMarkup(
       <GlobalError
@@ -412,9 +337,6 @@ describe("app/global-error.tsx mounted in Next's error boundary", () => {
     expect(markup).not.toContain("<script");
   });
 
-  // ISS-11423: a root-layout failure lives in the server payload, so only a
-  // refresh clears it. The route here keeps throwing until `refresh()` runs,
-  // which a bare `reset()` never calls.
   it("refreshes the server payload before re-rendering when the user activates Try again", async () => {
     const route = createControlledRoute();
     route.throwOnNextRender(digestError("transient", "digest-global-3"));
@@ -450,20 +372,9 @@ function digestError(message: string, digest: string): DigestError {
   return Object.assign(new Error(message), { digest });
 }
 
-function noop(): void {
-  // Stands in for callbacks the tests that pass it never exercise.
-}
+function noop(): void {}
 
-/**
- * Stands in for a route subtree whose render can be flipped between throwing
- * and succeeding. The pending error is read on every render rather than
- * consumed from a queue, so React replaying a failed render cannot change the
- * outcome the test set up.
- */
 function createControlledRoute() {
-  // A SENTINEL rather than `null` for "do not throw": `null` is itself one of
-  // the thrown values under test (ISS-6995), so it cannot double as the
-  // absence of one.
   let pending: unknown = NOTHING_PENDING;
 
   return {
@@ -482,16 +393,6 @@ function createControlledRoute() {
   };
 }
 
-/**
- * Mounted directly, with no narrowing wrapper in between (ISS-6995).
- *
- * The wrapper that used to sit here threw a `TypeError` on a non-`Error`
- * thrown value, which made the test seam honest about Next's `unknown` while
- * leaving production unguarded — the boundaries themselves declared
- * `Error & { digest?: string }`. They now take `unknown` and narrow with
- * `toReportableError`, so the seam under test IS the production one and the
- * non-Error cases below reach the real component.
- */
 const appErrorComponent: ErrorComponent = AppError;
 const globalErrorComponent: ErrorComponent = GlobalError;
 

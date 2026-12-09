@@ -1,11 +1,3 @@
-/**
- * ISS-10910: a rejected `syncSource.loadSyncState` during the component lane's
- * cursor hydration had no catch between it and the service's `void` launch of
- * the lane, so it reached the fatal `unhandledRejection` dialog and ended the
- * app. Drives the REAL service tick over a real migrated store (the production
- * cursor query, row loader, and `sync_state` delegates); only the transport is
- * faked, and `loadSyncState` rejects with the db-host error the crash carried.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionSyncService } from "../src/main/agent-sync/agent-session-sync-service.js";
 import {
@@ -54,12 +46,6 @@ afterEach(async () => {
   await opened.close();
 });
 
-/**
- * A service whose component lane reads the real store. `sourceUp` is the db host
- * being reachable (`getSource()` null while it restarts); `cursorReadError`, when
- * set, is what the component lane's durable-cursor read rejects with. The
- * session lane's own `loadSyncState` key is never failed.
- */
 async function makeService() {
   const delegates = createSyncCursorStateDelegates(opened.prisma);
   const control: { sourceUp: boolean; cursorReadError: Error | null } = {
@@ -80,7 +66,6 @@ async function makeService() {
   );
   await seedInventoryRow(opened, "c-synced", SYNCED_SEEN_AT);
   await seedInventoryRow(opened, "c-unsynced", UNSYNCED_SEEN_AT);
-  // The install already delivered `c-synced` and recorded it durably.
   await delegates.advanceSyncState(SOURCE_KEY, {
     observedTopUpdatedAt: SYNCED_SEEN_AT,
     observedIdsAtTopUpdatedAt: ["c-synced"],
@@ -116,8 +101,6 @@ describe("component lane durable-cursor read failure (ISS-10910)", () => {
     control.cursorReadError = closingError();
 
     service.start();
-    // The promise the service launches with `void`; a rejection here is what
-    // reached the fatal dialog.
     await expect(service.whenComponentSyncSettled()).resolves.toBeUndefined();
 
     expect(sent).toEqual([]);
@@ -125,7 +108,6 @@ describe("component lane durable-cursor read failure (ISS-10910)", () => {
       observedTopUpdatedAt: SYNCED_SEEN_AT,
       observedIdsAtTopUpdatedAt: ["c-synced"],
     });
-    // A closing db host is not a lane failure (ISS-5262): logged, not warned.
     expect(hydrateFailureLevels(CLOSING_MESSAGE)).toEqual(["info"]);
   });
 
@@ -143,8 +125,6 @@ describe("component lane durable-cursor read failure (ISS-10910)", () => {
   });
 
   it("warns when a closing-host failure turns into a missed deadline", async () => {
-    // tamsinb review: the wedged-store case — the host was closing on the
-    // first read, and every later read misses its deadline.
     vi.useFakeTimers({ toFake: ["Date"] });
     gatewayLog.clear();
     const { service, control } = await makeService();
@@ -170,8 +150,6 @@ describe("component lane durable-cursor read failure (ISS-10910)", () => {
     await service.whenComponentSyncSettled();
 
     control.cursorReadError = null;
-    // ISS-10910 (whitlockk review): the failed read charged the environmental
-    // clock, so a tick inside its first rung attempts nothing.
     service.refresh();
     await service.whenComponentSyncSettled();
     expect(sent).toEqual([]);
@@ -180,9 +158,7 @@ describe("component lane durable-cursor read failure (ISS-10910)", () => {
     service.refresh();
     await service.whenComponentSyncSettled();
 
-    // Only the row past the durable cursor: an epoch walk would resend c-synced.
     expect(sent).toEqual([["c-unsynced"]]);
-    // The cursor write is fire-and-forget behind the write queue.
     await vi.waitFor(async () => {
       expect(await durableCursor()).toMatchObject({
         observedTopUpdatedAt: UNSYNCED_SEEN_AT,
@@ -194,7 +170,6 @@ describe("component lane durable-cursor read failure (ISS-10910)", () => {
   it("keeps the in-memory position a failed read found, for the next source-less tick", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { service, control, sent } = await makeService();
-    // Db host restarting: the lane sweeps from memory (ISS-5347) and reaches c-unsynced.
     control.sourceUp = false;
     service.start();
     await service.whenComponentSyncSettled();
@@ -207,12 +182,10 @@ describe("component lane durable-cursor read failure (ISS-10910)", () => {
 
     await seedInventoryRow(opened, "c-later", LATER_SEEN_AT);
     control.sourceUp = false;
-    // Past the rung the failed read charged.
     vi.setSystemTime(Date.now() + LANE_STALL_RETRY_FLOOR_MS);
     service.refresh();
     await service.whenComponentSyncSettled();
 
-    // A failed read that cleared the position would re-walk from epoch here.
     expect(sent).toEqual([["c-synced", "c-unsynced"], ["c-later"]]);
   });
 });
@@ -221,7 +194,6 @@ function closingError(): DbHostShutdownError {
   return new DbHostShutdownError(DbHostShutdownReason.Closing, CLOSING_MESSAGE);
 }
 
-/** Levels of the component lane's hydrate-failure lines naming `reason`. */
 function hydrateFailureLevels(reason: string): string[] {
   return gatewayLog
     .getEntries()

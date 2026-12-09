@@ -1,12 +1,3 @@
-/**
- * @file renderer-lifecycle-ipc.test.ts
- * @description ISS-9175 — the `desktop:renderer-ready` listener is gated on
- * the trusted sender like its two siblings, and its two post-yield sends go
- * through the production `sendToRendererWindow` guard, so a disposed render
- * frame (which `isDestroyed()` does not report) is dropped instead of throwing
- * out of the fire-and-forget listener. Only the send path is pinned here: a
- * throw from `handleRendererReady` or a readiness probe still rejects.
- */
 import assert from "node:assert/strict";
 import type { BrowserWindow, WebContents } from "electron";
 import { test } from "vitest";
@@ -101,10 +92,6 @@ function wire(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Locking tests: behaviour that holds on main today and must keep holding.
-// ---------------------------------------------------------------------------
-
 test("trusted sender with a ready local source gets db:ready then db:changed", async () => {
   const sender = makeSender({});
   const { calls, emitReady } = wire(sender);
@@ -155,10 +142,6 @@ test("nothing is sent when the local session source is not ready", async () => {
   await emitReady();
   assert.deepEqual(sender.sent, []);
 });
-
-// ---------------------------------------------------------------------------
-// ISS-9175: the guards.
-// ---------------------------------------------------------------------------
 
 test("an untrusted sender is rejected before handleRendererReady, the yield, or any readiness probe", async () => {
   const sender = makeSender({});

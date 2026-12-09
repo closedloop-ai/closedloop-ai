@@ -1,33 +1,46 @@
 "use client";
 
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
+import type {
+  BulkFavoriteController,
+  BulkFavoriteOutcome,
+} from "@repo/app/shared/bulk-actions/bulk-favorite-change";
 import { toast } from "@repo/design-system/components/ui/sonner";
 import type {
   TableBulkActionDescriptor,
   TableBulkSelectionControls,
 } from "@repo/design-system/components/ui/table-bulk-actions";
 import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
+import { FAVORITE_STAR_SELECTED_CLASS } from "@repo/design-system/lib/favorite-star";
 import { StarIcon } from "lucide-react";
-import type {
-  SessionsBulkFavoriteOutcome,
-  SessionsFavoriteController,
-} from "./sessions-list-interactions";
+import type { SessionsFavoriteController } from "./sessions-list-interactions";
 
-/**
- * Favouriting as ONE bulk-action descriptor rather than a case the rail
- * hardcodes (ISS-8942). The Sessions surface forwards its favourites controller
- * and gets back either this descriptor or nothing at all.
- *
- * Nothing, when the host has no batch seam or cannot read the favourite list:
- * an action a client cannot perform is ABSENT, never a dead control (PRD-695
- * principle 6).
- */
 export function sessionsFavoriteBulkActions({
   favorites,
   rows,
 }: {
   favorites?: SessionsFavoriteController;
   rows: readonly SessionTableRow[];
+}): readonly TableBulkActionDescriptor[] {
+  return bulkFavoriteActions({ copy: SESSIONS_FAVORITE_COPY, favorites, rows });
+}
+
+export type BulkFavoriteCopy = {
+  addLabel: string;
+  removeLabel: string;
+  failed: string;
+  succeeded: (favorited: boolean, count: number) => string;
+  partial: (favorited: boolean, succeeded: number, failed: number) => string;
+};
+
+export function bulkFavoriteActions<Row extends { id: string }>({
+  copy,
+  favorites,
+  rows,
+}: {
+  copy: BulkFavoriteCopy;
+  favorites?: BulkFavoriteController<Row>;
+  rows: readonly Row[];
 }): readonly TableBulkActionDescriptor[] {
   if (!favorites?.onBulkChange || favorites.isUnavailable) {
     return [];
@@ -37,20 +50,22 @@ export function sessionsFavoriteBulkActions({
   const rowsById = new Map(rows.map((row) => [row.id, row]));
   return [
     {
-      icon: <StarIcon fill={allFavorited ? "currentColor" : "none"} />,
-      id: SESSIONS_FAVORITE_BULK_ACTION_ID,
+      icon: (
+        <StarIcon
+          className={allFavorited ? FAVORITE_STAR_SELECTED_CLASS : undefined}
+          fill={allFavorited ? "currentColor" : "none"}
+        />
+      ),
+      id: BULK_FAVORITE_ACTION_ID,
       kind: "command",
-      // ISS-10161: this action already hands back an Undo on its applied
-      // toast; the field declares what it was already doing.
       undo: TableBulkActionUndo.Supported,
-      label: allFavorited
-        ? "Remove sessions from favorites"
-        : "Favorite sessions",
+      label: allFavorited ? copy.removeLabel : copy.addLabel,
       onSelect: async (rowIds, selection) => {
         const submittedSelectionGeneration = selection.getGeneration?.();
         await applySelectedRows({
           allFavorited,
           controller,
+          copy,
           rowIds,
           rowsById,
           selection,
@@ -62,39 +77,47 @@ export function sessionsFavoriteBulkActions({
   ];
 }
 
-export const SESSIONS_FAVORITE_BULK_ACTION_ID = "favorite";
+export const BULK_FAVORITE_ACTION_ID = "favorite";
 
-async function applySelectedRows({
+const SESSIONS_FAVORITE_COPY: BulkFavoriteCopy = {
+  addLabel: "Favorite sessions",
+  removeLabel: "Remove sessions from favorites",
+  failed: "Couldn't update favorite sessions",
+  succeeded: (favorited, count) =>
+    `${favoriteVerb(favorited)} favorites for ${count} sessions`,
+  partial: (favorited, succeeded, failed) =>
+    `${favoriteVerb(favorited)} favorites for ${succeeded} of ${succeeded + failed} sessions. ${failed} failed.`,
+};
+
+function favoriteVerb(favorited: boolean): string {
+  return favorited ? "Added to" : "Removed from";
+}
+
+async function applySelectedRows<Row extends { id: string }>({
   allFavorited,
   controller,
+  copy,
   rowIds,
   rowsById,
   selection,
   submittedSelectionGeneration,
 }: {
   allFavorited: boolean;
-  controller: SessionsFavoriteController;
+  controller: BulkFavoriteController<Row>;
+  copy: BulkFavoriteCopy;
   rowIds: readonly string[];
-  rowsById: ReadonlyMap<string, SessionTableRow>;
+  rowsById: ReadonlyMap<string, Row>;
   selection: TableBulkSelectionControls;
   submittedSelectionGeneration: number | undefined;
 }) {
   const outcome = await applyBulkFavoriteChange({
     controller,
+    copy,
     favorited: !allFavorited,
     rows: rowIds
       .map((rowId) => rowsById.get(rowId))
-      .filter((row): row is SessionTableRow => row !== undefined),
+      .filter((row): row is Row => row !== undefined),
   });
-  // `null` is "the host could not say what landed", so the selection is left
-  // exactly as it was. Otherwise the selection becomes what did NOT change —
-  // empty on a clean run, which is the clear this used to do unconditionally.
-  //
-  // A single remaining failure drops the selection below the bar's own two-row
-  // floor and unmounts it, which is fine and deliberate: that is this table's
-  // ordinary one-row selected state, and the toast promises no retry to
-  // contradict it (Pascoe review). What must not happen is the selection
-  // claiming rows the server already changed.
   if (!outcome) {
     return;
   }
@@ -111,27 +134,17 @@ async function applySelectedRows({
   selection.retain(outcome.failedIds);
 }
 
-/**
- * Run a bulk favorite change and REPORT WHAT ACTUALLY HAPPENED (whitlockk review
- * cid 3880964961).
- *
- * Returns the outcome, or `null` when the controller rejected — the one case
- * where nothing is known to have landed. The old shape was a boolean, which
- * could not express "four of six", so a batch whose last mutation failed
- * reported a total failure over a server that had already taken the other
- * three.
- */
-async function applyBulkFavoriteChange({
+async function applyBulkFavoriteChange<Row extends { id: string }>({
   controller,
+  copy,
   favorited,
   rows,
 }: {
-  controller: SessionsFavoriteController;
+  controller: BulkFavoriteController<Row>;
+  copy: BulkFavoriteCopy;
   favorited: boolean;
-  rows: readonly SessionTableRow[];
-}): Promise<SessionsBulkFavoriteOutcome | null> {
-  // Snapshotted BEFORE the mutation, because undo has to restore the state the
-  // reader had rather than the one the failed batch left behind.
+  rows: readonly Row[];
+}): Promise<BulkFavoriteOutcome | null> {
   const wasFavorited = new Set(
     rows
       .filter((row) => controller.favoriteIds.has(row.id))
@@ -141,6 +154,7 @@ async function applyBulkFavoriteChange({
     const outcome = await updateFavoriteRows(controller, rows, favorited);
     reportBulkFavoriteOutcome({
       controller,
+      copy,
       favorited,
       outcome,
       rows,
@@ -148,33 +162,32 @@ async function applyBulkFavoriteChange({
     });
     return outcome;
   } catch {
-    toast.error("Couldn't update favorite sessions");
+    toast.error(copy.failed);
     return null;
   }
 }
 
-function reportBulkFavoriteOutcome({
+function reportBulkFavoriteOutcome<Row extends { id: string }>({
   controller,
+  copy,
   favorited,
   outcome,
   rows,
   wasFavorited,
 }: {
-  controller: SessionsFavoriteController;
+  controller: BulkFavoriteController<Row>;
+  copy: BulkFavoriteCopy;
   favorited: boolean;
-  outcome: SessionsBulkFavoriteOutcome;
-  rows: readonly SessionTableRow[];
+  outcome: BulkFavoriteOutcome;
+  rows: readonly Row[];
   wasFavorited: ReadonlySet<string>;
 }) {
   const succeededIds = new Set(outcome.succeededIds);
   const succeeded = rows.filter((row) => succeededIds.has(row.id));
   if (succeeded.length === 0) {
-    toast.error("Couldn't update favorite sessions");
+    toast.error(copy.failed);
     return;
   }
-  const verb = favorited ? "Added to" : "Removed from";
-  // Scoped to the rows that CHANGED, so undoing a partial run cannot write over
-  // the rows the server never took.
   const action = {
     label: "Undo",
     onClick: () => {
@@ -186,46 +199,48 @@ function reportBulkFavoriteOutcome({
     },
   };
   if (outcome.failedIds.length === 0) {
-    toast.success(`${verb} favorites for ${succeeded.length} sessions`, {
-      action,
-    });
+    toast.success(copy.succeeded(favorited, succeeded.length), { action });
     return;
   }
-  // Says what happened, and nothing else (Pascoe review). "N still selected"
-  // narrates the bulk bar sitting directly above this toast, and a "try again"
-  // would compete with the Undo button in the same toast for the one control it
-  // has — two opposite jobs, one button. Same shape as `move-entity-dialog`'s
-  // "Moved 4 of 6 items. 2 failed."
   toast.warning(
-    `${verb} favorites for ${succeeded.length} of ${rows.length} sessions. ${outcome.failedIds.length} failed.`,
+    copy.partial(favorited, succeeded.length, outcome.failedIds.length),
     { action }
   );
 }
 
-async function restoreFavoriteRows(
-  controller: SessionsFavoriteController,
-  previouslyFavorited: readonly SessionTableRow[],
-  previouslyUnfavorited: readonly SessionTableRow[]
+async function restoreFavoriteRows<Row extends { id: string }>(
+  controller: BulkFavoriteController<Row>,
+  previouslyFavorited: readonly Row[],
+  previouslyUnfavorited: readonly Row[]
 ) {
-  await updateFavoriteRows(controller, previouslyFavorited, true);
-  await updateFavoriteRows(controller, previouslyUnfavorited, false);
+  const restored = await updateFavoriteRows(
+    controller,
+    previouslyFavorited,
+    true
+  );
+  const cleared = await updateFavoriteRows(
+    controller,
+    previouslyUnfavorited,
+    false
+  );
+  if (restored.failedIds.length > 0 || cleared.failedIds.length > 0) {
+    throw new Error("Favorite undo was refused");
+  }
 }
 
-async function updateFavoriteRows(
-  controller: SessionsFavoriteController,
-  rows: readonly SessionTableRow[],
+async function updateFavoriteRows<Row extends { id: string }>(
+  controller: BulkFavoriteController<Row>,
+  rows: readonly Row[],
   favorited: boolean
-): Promise<SessionsBulkFavoriteOutcome> {
+): Promise<BulkFavoriteOutcome> {
   if (rows.length === 0 || !controller.onBulkChange) {
     return EMPTY_BULK_FAVORITE_OUTCOME;
   }
   const outcome = await controller.onBulkChange(rows, favorited);
-  // A host that reports nothing keeps the all-or-nothing contract: it resolved,
-  // so every row landed. Only a host that CAN tell the difference says so.
   return outcome ?? { failedIds: [], succeededIds: rows.map((row) => row.id) };
 }
 
-const EMPTY_BULK_FAVORITE_OUTCOME: SessionsBulkFavoriteOutcome = {
+const EMPTY_BULK_FAVORITE_OUTCOME: BulkFavoriteOutcome = {
   failedIds: [],
   succeededIds: [],
 };

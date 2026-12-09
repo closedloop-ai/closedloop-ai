@@ -15,11 +15,6 @@ vi.mock("@repo/database", async (importOriginal) => ({
   ).meshWithDb(),
 }));
 
-/**
- * Operator decision on #8592 (option B): a message naming `#N` reaches the
- * session on that PR's head branch, read from the organization's own GitHub PR
- * records, even when that session never named the number itself.
- */
 const NOW = new Date("2026-10-08T12:00:00.000Z");
 const ORG = "0199a1b2-0000-7000-8000-000000000001";
 const USER = "0199a1b2-0000-7000-8000-000000000002";

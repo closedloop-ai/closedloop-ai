@@ -1,14 +1,3 @@
-/**
- * ISS-9465 — the two shared contracts the transaction identity added: the
- * permanent audit vocabulary, and the optional `transactionId` on a v2 batch
- * response.
- *
- * Every action and object type below is spelled as a LITERAL rather than
- * imported from the const it guards. A fixture built from the constant agrees
- * with the constant's own mistake, and these values are hashed into an
- * append-only chain — the docstring's "Add, never rename" is not a style note,
- * it is a statement that a typo here can never be corrected, only supplemented.
- */
 import { describe, expect, it } from "vitest";
 import { AuditAction, AuditObjectType } from "./types/audit.ts";
 import { batchMutationResponseSchema } from "./types/batch-mutation-result.ts";
@@ -27,10 +16,6 @@ describe("audit vocabulary", () => {
   });
 
   it("keeps every action's object half equal to a real object type", () => {
-    // The `<object>.<verb>` convention is what lets a reader join an action to
-    // the record it describes. A member whose prefix names no object type is a
-    // permanent inconsistency, so the whole set is checked rather than the new
-    // half: the rule binds the members that already shipped too.
     const objectTypes = new Set<string>(Object.values(AuditObjectType));
     for (const action of Object.values(AuditAction)) {
       expect(objectTypes).toContain(action.split(".")[0]);

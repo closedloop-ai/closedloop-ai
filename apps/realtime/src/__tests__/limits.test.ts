@@ -1,14 +1,14 @@
 import { RealtimeErrorCode } from "@repo/realtime-contract/error-codes";
-import { RealtimeEvent } from "@repo/realtime-contract/protocol";
-import type { Socket as ClientSocket } from "socket.io-client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  RealtimeEvent,
   SIGNAL_FLOOD_MAX_REFUSALS,
   SIGNAL_FLOOD_WINDOW_MS,
-  SIGNAL_MAX_BUFFERED_PACKETS,
   SIGNAL_MESSAGE_BURST,
   SIGNAL_MESSAGE_REFILL_PER_SECOND,
-} from "../classes/signal";
+} from "@repo/realtime-contract/protocol";
+import type { Socket as ClientSocket } from "socket.io-client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SIGNAL_MAX_BUFFERED_PACKETS } from "../classes/signal";
 import { bufferedPacketCount } from "../limits/slow-client";
 import {
   type EdgeHarness,
@@ -25,15 +25,12 @@ const CHANNEL = `comments:${ORG_A}:doc-1`;
 const RATE_LIMITED = { ok: false, code: RealtimeErrorCode.RateLimited };
 const MS_PER_TOKEN = 1000 / SIGNAL_MESSAGE_REFILL_PER_SECOND;
 const DISCONNECT_WAIT_MS = 2000;
-/** Outside the `rt:` prefix, so it has no handler and no answer. */
 const UNPREFIXED_EVENT = "x";
-/** A socket.io EVENT packet (type 2) on the default namespace, event name `1`. */
 const NUMERIC_EVENT_PACKET = `2${JSON.stringify([1, {}])}`;
 
 describe("limits on a live connection", () => {
   let edge: EdgeHarness;
   const clients: ClientSocket[] = [];
-  // Frozen unless a test moves it, so the bucket never refills mid-test.
   let nowMs = 0;
 
   beforeEach(async () => {
@@ -66,10 +63,6 @@ describe("limits on a live connection", () => {
     );
   }
 
-  /**
-   * Sends `count` events past an empty bucket. Only the last is acked, so the
-   * server has handled every one of them when it resolves.
-   */
   function refuse(client: ClientSocket, count: number) {
     for (let sent = 0; sent < count - 1; sent += 1) {
       client.emit(UNPREFIXED_EVENT, {});
@@ -175,12 +168,9 @@ describe("limits on a live connection", () => {
     const client = await connected();
     const socket = edge.io.of("/").sockets.get(client.id ?? "");
 
-    // engine.io 6.6 keeps the buffer the slow-client check reads.
     expect(Array.isArray(Reflect.get(socket?.conn ?? {}, "writeBuffer"))).toBe(
       true
     );
-    // The first packet goes straight to the transport; the rest queue
-    // behind its pending write, filling the buffer to exactly the threshold.
     for (let sent = 0; sent <= SIGNAL_MAX_BUFFERED_PACKETS; sent += 1) {
       socket?.emit("load", sent);
     }
@@ -202,7 +192,6 @@ describe("limits on a live connection", () => {
     try {
       const client = await connected();
 
-      // The engine adds the `4` message prefix, so the wire frame is `42[1,{}]`.
       client.io.engine.send(NUMERIC_EVENT_PACKET);
 
       expect(
@@ -223,7 +212,6 @@ describe("limits on a live connection", () => {
       socket?.emit("load", sent);
     }
 
-    // A transport close, not a server disconnect: the client reconnects.
     expect(await disconnected).toBe("transport close");
   });
 });

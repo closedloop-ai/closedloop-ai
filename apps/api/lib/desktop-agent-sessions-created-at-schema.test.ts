@@ -1,13 +1,3 @@
-/**
- * ISS-12251 (PLN-2176 T-6.7): the desktop sync wire contract carries the
- * session's `createdAt`. DB-free — the ingress contract only, in both
- * version-skew directions: an OLDER desktop omits the field and claims nothing,
- * and a NEWER desktop's payload is not rejected by a cloud that predates the
- * field (modelled as this schema without the key, which strips it). A value
- * that does not parse is kept as text for the ingest to drop, never a batch
- * rejection. The write is proven against Postgres in
- * `app/agent-sessions/service/session-ingest-created-at.integration.test.ts`.
- */
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
 import {

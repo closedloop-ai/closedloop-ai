@@ -9,6 +9,7 @@ import {
   SourceLinkedPlanOutcome,
   SourceLinkedPlanPolicy,
 } from "@repo/api/src/types/document";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import { Result, Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,9 +22,8 @@ const PROJECT_SLUG = "team-plan";
 const mocks = vi.hoisted(() => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   createDocumentRecord: vi.fn(),
-  indexDocumentProjection: vi.fn(),
+  publishCreatedDocument: vi.fn(),
   toDocument: vi.fn(),
-  createDocumentRoom: vi.fn(),
   acquireLock: vi.fn(),
   documentIncludeStub: { __stub: "document-include-with-user" },
 }));
@@ -34,16 +34,12 @@ vi.mock("@repo/database", () => ({
 
 vi.mock("./document-service", () => ({
   createDocumentRecord: mocks.createDocumentRecord,
-  indexDocumentProjection: mocks.indexDocumentProjection,
+  publishCreatedDocument: mocks.publishCreatedDocument,
 }));
 
 vi.mock("./document-utils", () => ({
   documentIncludeWithUser: mocks.documentIncludeStub,
   toDocument: mocks.toDocument,
-}));
-
-vi.mock("./room-utils", () => ({
-  createDocumentRoom: mocks.createDocumentRoom,
 }));
 
 vi.mock("./source-linked-plan-lock", () => ({
@@ -199,8 +195,7 @@ describe("sourceLinkedPlanService.createOrReuse", () => {
           message: "Source artifact not found",
         })
       );
-      expect(mocks.createDocumentRoom).not.toHaveBeenCalled();
-      expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
+      expect(mocks.publishCreatedDocument).not.toHaveBeenCalled();
       expect(mocks.createDocumentRecord).not.toHaveBeenCalled();
     });
 
@@ -346,10 +341,10 @@ describe("sourceLinkedPlanService.createOrReuse", () => {
           },
         })
       );
-      expect(mocks.createDocumentRoom).toHaveBeenCalledWith(createdDocument);
-      expect(mocks.indexDocumentProjection).toHaveBeenCalledWith(
+      expect(mocks.publishCreatedDocument).toHaveBeenCalledWith(
         createdDocument,
-        "Plan body content"
+        "Plan body content",
+        NotificationActorKind.User
       );
     });
 
@@ -374,8 +369,7 @@ describe("sourceLinkedPlanService.createOrReuse", () => {
           message: "Failed to create implementation plan",
         })
       );
-      expect(mocks.createDocumentRoom).not.toHaveBeenCalled();
-      expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
+      expect(mocks.publishCreatedDocument).not.toHaveBeenCalled();
     });
   });
 
@@ -421,8 +415,7 @@ describe("sourceLinkedPlanService.createOrReuse", () => {
         })
       );
       expect(mocks.createDocumentRecord).not.toHaveBeenCalled();
-      expect(mocks.createDocumentRoom).not.toHaveBeenCalled();
-      expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
+      expect(mocks.publishCreatedDocument).not.toHaveBeenCalled();
     });
 
     it("throws when the single linked plan is missing its document detail", async () => {
@@ -442,10 +435,6 @@ describe("sourceLinkedPlanService.createOrReuse", () => {
         },
       ]);
 
-      // pins current behavior; looks odd because a missing document detail on
-      // a linked plan surfaces as an unhandled thrown error rather than a
-      // Result.err, so the route's `result.ok` branch never sees it. Tracked
-      // in ISS-10523.
       await expect(
         sourceLinkedPlanService.createOrReuse(
           ORGANIZATION_ID,
@@ -500,8 +489,7 @@ describe("sourceLinkedPlanService.createOrReuse", () => {
         })
       );
       expect(mocks.createDocumentRecord).not.toHaveBeenCalled();
-      expect(mocks.createDocumentRoom).not.toHaveBeenCalled();
-      expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
+      expect(mocks.publishCreatedDocument).not.toHaveBeenCalled();
     });
 
     it("throws when an ambiguous linked plan is missing its document detail", async () => {
@@ -529,10 +517,6 @@ describe("sourceLinkedPlanService.createOrReuse", () => {
         },
       ]);
 
-      // pins current behavior; looks odd because a missing document detail on
-      // any one of several ambiguous plans surfaces as an unhandled thrown
-      // error rather than a Result.err naming which plan is broken. Tracked in
-      // ISS-10523.
       await expect(
         sourceLinkedPlanService.createOrReuse(
           ORGANIZATION_ID,

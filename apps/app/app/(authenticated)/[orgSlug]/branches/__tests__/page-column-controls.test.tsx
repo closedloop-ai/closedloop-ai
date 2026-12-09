@@ -1,5 +1,8 @@
+import { BranchListGroupField } from "@repo/api/src/types/branch-list-contract";
 import { BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY } from "@repo/api/src/types/branches-list-column-controls-flag";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import type { BranchesServerGroupsRead } from "@repo/app/branches/hooks/use-branches-server-groups";
+import { adaptBranchRows } from "@repo/app/branches/lib/branch-row-adapter";
+import { pagedListCellId } from "@repo/app/shared/hooks/use-paged-list-cells";
 import { isGridChromeRowId } from "@repo/design-system/lib/grid-table-v2-chrome-rows";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import React, { type ReactNode } from "react";
@@ -13,52 +16,47 @@ import {
   renderHeaderMock,
 } from "./branches-page-fixtures";
 
-/**
- * ISS-9676 — the WEB host's half of the column-controls contract.
- *
- * The package-level suite mounts `BranchesListSurfaceV2` under a static flag
- * adapter, which cannot tell a host that reaches the surface through its own
- * flag path apart from one that never does (whitlockk review). This drives the REAL
- * page: the key is turned on through the host's own
- * `useFeatureFlagEnabledOptional`, and the Group control has to partition the
- * rows THIS page renders.
- */
-
 const {
   apiPostMock,
   headerMock,
   navigationReplaceMock,
   searchParamsMock,
-  useBranchCohortAnalyticsMock,
   useBranchesPageDataMock,
 } = vi.hoisted(() => ({
   apiPostMock: vi.fn(),
   headerMock: vi.fn(),
   navigationReplaceMock: vi.fn(),
   searchParamsMock: vi.fn(),
-  useBranchCohortAnalyticsMock: vi.fn(),
   useBranchesPageDataMock: vi.fn(),
 }));
-const { cohortRefetchMock, invalidateQueriesMock } = vi.hoisted(() => ({
-  cohortRefetchMock: vi.fn(),
+const { invalidateQueriesMock } = vi.hoisted(() => ({
   invalidateQueriesMock: vi.fn(),
 }));
 const { flagEnabledOptionalMock } = vi.hoisted(() => ({
   flagEnabledOptionalMock: vi.fn<(flag: string) => boolean>(() => false),
+}));
+const { useBranchesServerGroupsMock } = vi.hoisted(() => ({
+  useBranchesServerGroupsMock: vi.fn<
+    (input: unknown) => BranchesServerGroupsRead
+  >(() => ({ serverGroups: undefined, isPending: false })),
+}));
+
+vi.mock("@repo/app/branches/hooks/use-branches-server-groups", () => ({
+  useBranchesServerGroups: useBranchesServerGroupsMock,
 }));
 
 vi.mock("@datadog/browser-rum", () => ({
   datadogRum: { setViewContextProperty: vi.fn() },
 }));
 
+vi.mock("@repo/app/branches/hooks/use-update-branch-priority", () => ({
+  useUpdateBranchPriority: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("@repo/app/branches/hooks/use-branches", () => ({
   branchesKeys: {
     all: ["branches"],
     analyticsRoot: () => ["branches", "analytics"],
-    cohortAnalyticsRoot: () => ["branches", "cohort-analytics"],
-    pageDataRoot: () => ["branches", "page-data"],
   },
-  useBranchCohortAnalytics: useBranchCohortAnalyticsMock,
   useBranchesPageData: useBranchesPageDataMock,
 }));
 
@@ -84,8 +82,6 @@ vi.mock("@repo/navigation/use-path", () => ({
   usePath: () => "/acme/branches",
 }));
 
-// Stable identity, matching production: the page's backfill effect lists the
-// client in its deps, so a fresh object per render would re-run it every render.
 vi.mock("@repo/app/shared/api/use-api-client", () => {
   const client = { post: apiPostMock };
   return { useApiClient: () => client };
@@ -113,15 +109,10 @@ vi.mock("@/app/(authenticated)/components/header", () => ({
   Header: headerMock,
 }));
 
-// The column-controls key is read through `useFeatureFlagEnabledOptional`, so
-// that hook — not `useFeatureFlagEnabled`, not `useFeatureFlagGate` — is the
-// host path this suite has to drive.
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
   useFeatureFlagEnabledOptional: (flag: string) =>
     flagEnabledOptionalMock(flag),
-  // ISS-9692's page-size ladder reads the provider-optional gate. Routed to the
-  // same control, and ready by default so this suite stays synchronous.
   useFeatureFlagGateOptional: (flag: string) => ({
     enabled: flagEnabledOptionalMock(flag),
     isReady: true,
@@ -133,26 +124,17 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useOrgSlug: () => "acme",
 }));
 
-// Radix's select reads the pointer-capture API jsdom does not implement.
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.setPointerCapture ??= () => undefined;
 Element.prototype.releasePointerCapture ??= () => undefined;
 
-const RE_SORTED_BY = /^Sorted by/;
 const RE_REPOSITORY_HEADER = /Repository/;
 const GROUP_BUTTON_NAME = "Group";
 const ADA = "Ada Lovelace";
 const GRACE = "Grace Hopper";
 const ROW_SELECTOR = "[data-grid-row-id]";
-const ADAPTER_FLAGS: ReadonlySet<string> = new Set([
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-]);
+const ADAPTER_FLAGS: ReadonlySet<string> = new Set([]);
 
-/**
- * The DATA rows only. ISS-10245 made `navigableHeaderCells` unconditional, so
- * the grid's chrome header row carries `data-grid-row-id` too; counting it
- * would make "every row still renders" a claim about chrome.
- */
 function dataRows(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>(ROW_SELECTOR)].filter(
     (row) => !isGridChromeRowId(row.dataset.gridRowId ?? "")
@@ -172,20 +154,14 @@ beforeEach(() => {
   searchParamsMock.mockReturnValue(new URLSearchParams());
   navigationReplaceMock.mockReset();
   invalidateQueriesMock.mockReset();
-  cohortRefetchMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReturnValue({
-    data: null,
-    isError: false,
-    isPending: false,
-    refetch: cohortRefetchMock,
-  });
   useBranchesPageDataMock.mockReset();
   useBranchesPageDataMock.mockReturnValue(
     pageDataResult({ list: makeListResponse(ROWS) })
   );
   flagEnabledOptionalMock.mockReset();
   flagEnabledOptionalMock.mockImplementation((flag) => ADAPTER_FLAGS.has(flag));
+  useBranchesServerGroupsMock.mockReset();
+  useBranchesServerGroupsMock.mockReturnValue(NO_SERVER_GROUPS);
   localStorage.clear();
 });
 
@@ -208,10 +184,8 @@ describe("BranchesPage column controls (ISS-9676)", () => {
     fireEvent.click(
       screen.getByRole("combobox", { name: "Primary grouping field" })
     );
-    fireEvent.click(await screen.findByRole("option", { name: "Author" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Owner" }));
 
-    // The band's collapse toggle, which only a rendered band emits — the owner
-    // CELLS carry the same words, so a text query would pass over a flat table.
     for (const band of [ADA, GRACE]) {
       await waitFor(() =>
         expect(
@@ -219,7 +193,6 @@ describe("BranchesPage column controls (ISS-9676)", () => {
         ).toBeInTheDocument()
       );
     }
-    // Every row still renders: a band is an arrangement, never a filter.
     expect(dataRows()).toHaveLength(ROWS.length);
   });
 
@@ -230,9 +203,7 @@ describe("BranchesPage column controls (ISS-9676)", () => {
     expect(
       screen.queryByRole("button", { name: GROUP_BUTTON_NAME })
     ).toBeNull();
-    expect(
-      screen.getByRole("button", { name: RE_SORTED_BY })
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sort" })).toBeInTheDocument();
     expect(
       screen
         .getByRole("columnheader", { name: RE_REPOSITORY_HEADER })
@@ -240,17 +211,102 @@ describe("BranchesPage column controls (ISS-9676)", () => {
     ).not.toBeNull();
   });
 
-  it("GV-OFF keeps sorting in the headers and the Filter label while gridview-adoption is off (ISS-13035)", async () => {
-    flagEnabledOptionalMock.mockImplementation(() => false);
+  it("ISS-13020 AC-1: the toolbar Sort reads 'Sort' with no active chip at the default ordering", async () => {
     render(<BranchesPage />);
 
     await waitFor(() => expect(dataRows()).toHaveLength(ROWS.length));
-    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: RE_SORTED_BY })).toBeNull();
-    expect(
-      screen
-        .getByRole("columnheader", { name: RE_REPOSITORY_HEADER })
-        .querySelector("button")
-    ).not.toBeNull();
+
+    expect(screen.getByRole("button", { name: "Sort" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear sort" })).toBeNull();
   });
 });
+
+describe("BranchesPage server-counted groups (ISS-14421)", () => {
+  it("states each band's population count and renders each group's own rows", async () => {
+    flagEnabledOptionalMock.mockImplementation(
+      (flag) =>
+        ADAPTER_FLAGS.has(flag) ||
+        flag === BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY
+    );
+    const rows = adaptBranchRows(ROWS);
+    const adaPopulation = 30;
+    useBranchesServerGroupsMock.mockImplementation((input) =>
+      hasGrouping(input)
+        ? {
+            isPending: false,
+            serverGroups: {
+              grouping: { groupBy: BranchListGroupField.Owner },
+              headers: rows.map((row, index) => ({
+                key: row.ownerKey ?? row.owner,
+                label: row.owner,
+                count: index === 0 ? adaPopulation : 1,
+              })),
+              rows,
+              cellRowIds: Object.fromEntries(
+                rows.map((row) => [
+                  pagedListCellId(row.ownerKey ?? row.owner, null),
+                  [row.id],
+                ])
+              ),
+              continuation: undefined,
+              total: adaPopulation + 1,
+              isError: false,
+              refetch: () => undefined,
+              sources: null,
+            },
+          }
+        : NO_SERVER_GROUPS
+    );
+    render(<BranchesPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: GROUP_BUTTON_NAME })
+    );
+    fireEvent.click(
+      screen.getByRole("combobox", { name: "Primary grouping field" })
+    );
+    fireEvent.click(await screen.findByRole("option", { name: "Owner" }));
+
+    const adaBand = await screen.findByRole("button", {
+      expanded: true,
+      name: new RegExp(`${ADA}\\s*${adaPopulation}`),
+    });
+    expect(dataRows()).toHaveLength(ROWS.length);
+    expect(adaBand.closest("[data-grid-cell-id]")?.textContent).not.toContain(
+      "feature/b"
+    );
+    expect(useBranchesServerGroupsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        filters: expect.objectContaining({ pageMode: "server" }),
+      })
+    );
+  });
+
+  it("opens the grouped read beside a page read that is still pending, not after it", async () => {
+    useBranchesPageDataMock.mockReturnValue(
+      pageDataResult({ isPending: true })
+    );
+    render(<BranchesPage />);
+
+    await waitFor(() =>
+      expect(useBranchesServerGroupsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enabled: true })
+      )
+    );
+  });
+});
+
+function hasGrouping(input: unknown): boolean {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    "grouping" in input &&
+    input.grouping !== undefined
+  );
+}
+
+const NO_SERVER_GROUPS: BranchesServerGroupsRead = {
+  serverGroups: undefined,
+  isPending: false,
+};

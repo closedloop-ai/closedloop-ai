@@ -61,8 +61,6 @@ describe("get-document resolved-content truncation", () => {
       resolvedImage(SECOND_ATTACHMENT_ID, SECOND_URL),
     ]);
     const resolved = `![a](${FIRST_URL}) filler ![b](${SECOND_URL})`;
-    // First token ends at 21 (<= 25, loop continues); second starts at 29
-    // (>= 25, loop breaks), so the cut stays at the raw budget.
     const budget = 25;
 
     const payload = parseToolPayload(

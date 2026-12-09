@@ -1,6 +1,5 @@
 import { BranchMetricAvailability } from "@repo/api/src/types/branch-metrics";
 
-/** Surface-independent expectations for one exact, fully persisted cohort. */
 export const exactCohortMetricParityExpectation = {
   cohortSize: 1,
   medianPrSize: {

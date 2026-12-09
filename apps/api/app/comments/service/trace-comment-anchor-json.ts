@@ -14,30 +14,6 @@ import {
   reportCommentDataInvalid,
 } from "@/app/comments/comment-data-invalid";
 
-/**
- * Serialize a {@link TraceTextAnchor} for persistence in comment metadata.
- *
- * ISS-5589: this is the PRODUCER half of the keys-covered guard that
- * `traceTextAnchorShape` applies on the schema side
- * (`packages/api/src/types/comment.ts`). The schema-side guard is not sufficient
- * on its own: this function hand-enumerates the anchor's fields and used to be
- * bound only to `Prisma.InputJsonObject` — an open index signature that proves
- * nothing about key coverage. A field added to `TraceTextAnchor` AND taught to
- * the schema still compiled here and was silently dropped on every persist,
- * which is exactly the silent-loss class the schema-side guard exists to close,
- * displaced one layer down into the writer.
- *
- * `total` is the fix: `satisfies Record<keyof TraceTextAnchor, unknown>` makes
- * it total over the contract's key set, and the emitted object is spread FROM
- * it, so the guard is load-bearing rather than a lookalike sitting beside the
- * real emission. A newly-added optional field lands in `required` typed as
- * `… | undefined`, which the closing `satisfies Prisma.InputJsonObject` then
- * rejects — forcing the author to decide explicitly how it is written.
- *
- * Absent optionals must stay ABSENT rather than materialize as `null` (the
- * round-trip test pins this), hence the conditional spreads on the two the
- * contract declares as `?: T | null`.
- */
 export function traceTextAnchorToJsonObject(
   anchor: TraceTextAnchor
 ): Prisma.InputJsonObject {
@@ -51,8 +27,6 @@ export function traceTextAnchorToJsonObject(
     startOffset: anchor.startOffset,
     endOffset: anchor.endOffset,
     sessionId: anchor.sessionId,
-    // The nested `actor` object needs its OWN guard: `keyof TraceTextAnchor`
-    // only proves the `actor` KEY is written, never the keys inside it.
     actor:
       actor === null || actor === undefined
         ? actor
@@ -70,10 +44,6 @@ export function traceTextAnchorToJsonObject(
   } satisfies Prisma.InputJsonObject;
 }
 
-/**
- * ISS-11212: the `CommentThread.anchor` column value for a trace comment, the
- * `{ v, kind: "trace", ...anchor }` envelope the migration also writes.
- */
 export function traceTextAnchorToStoredJson(
   anchor: TraceTextAnchor
 ): Prisma.InputJsonObject {
@@ -84,11 +54,6 @@ export function traceTextAnchorToStoredJson(
   };
 }
 
-/**
- * The `CommentThread.anchor` column value for any anchor kind. A trace anchor
- * goes through {@link traceTextAnchorToStoredJson}, so it is stored exactly as
- * the legacy create stored it.
- */
 export function commentAnchorToStoredJson(
   anchor: CommentAnchor
 ): Prisma.InputJsonObject {
@@ -103,12 +68,6 @@ type StoredTraceTextAnchorRead =
   | { ok: true; anchor: TraceTextAnchor }
   | { ok: false; reason: CommentDataInvalidReason };
 
-/**
- * Reads a trace thread's `anchor` column back into the legacy
- * {@link TraceTextAnchor}, or `null` when it is not a valid v1 trace anchor.
- * PLN-2120 decision 3: that failure is reported as `comments.data_invalid` and
- * the caller leaves the thread out, never coercing it.
- */
 export function readStoredTraceTextAnchor(
   value: unknown,
   thread: { organizationId: string; threadId: string }
@@ -121,12 +80,6 @@ export function readStoredTraceTextAnchor(
   return null;
 }
 
-/**
- * Reads a thread's `anchor` column for the unified DTO: `null` for a column not
- * yet backfilled, and `undefined` for an unknown version or a corrupt value,
- * whose thread the caller leaves out. Both are reported, as the legacy read
- * reports them.
- */
 export function readStoredCommentAnchor(
   value: unknown,
   thread: { organizationId: string; threadId: string }
@@ -147,11 +100,6 @@ export function resetReportedTraceAnchorFailures(): void {
   reportedAnchorFailures.clear();
 }
 
-/**
- * Trace lists are polled every few seconds, so a bad row is reported once per
- * thread and reason per process rather than on every read. Clearing at the cap
- * keeps the set bounded at the cost of one repeat report per thread.
- */
 const REPORTED_ANCHOR_FAILURES_CAP = 1000;
 const reportedAnchorFailures = new Set<string>();
 
@@ -184,11 +132,6 @@ function parseStoredTraceTextAnchor(value: unknown): StoredTraceTextAnchorRead {
   return { ok: false, reason: CommentDataInvalidReason.AnchorUnparseable };
 }
 
-/**
- * Rebuilt field by field rather than by dropping `kind`, so the legacy DTO keeps
- * the key order `traceTextAnchorSchema` produced when the anchor was read out of
- * `metadata`, and absent optionals stay absent.
- */
 function commentAnchorToTraceTextAnchor(
   anchor: CommentAnchorTrace
 ): TraceTextAnchor {

@@ -1,31 +1,21 @@
-/**
- * @file service-variants.test.ts
- * @description ISS-4662 (item 1) — cloud ingest for the RETAINED
- * per-content-hash variants (ISS-4564) the desktop now ships on
- * `SyncedComponent.variants[]`.
- *
- * The sibling `service.test.ts` covers the primary component/version lane; this
- * file covers ONLY the additive variant lane and its version-skew matrix, so
- * neither file drifts toward the file-size ceiling.
- *
- * The skew matrix is the point: this field crosses a repo boundary, so it must
- * behave for a NEW desktop (variants present), an OLD desktop (key omitted), and
- * a NEWER desktop than this cloud (unknown key inside a variant).
- */
 import { Status } from "@repo/api/src/types/result";
 import { SyncedComponentVariantsTruncatedReason } from "@repo/api/src/types/synced-component-content";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  findOwnedById: vi.fn(),
+  findOwnedDeviceById: vi.fn(),
   upsert: vi.fn(),
   versionUpsert: vi.fn(),
   versionUpdate: vi.fn(),
   versionCreateMany: vi.fn(),
   versionUpdateMany: vi.fn(),
+  versionFindMany: vi.fn(),
   versionExecuteRaw: vi.fn(),
   registerDefinitionVersion: vi.fn(),
+  ensureDefinitionVersions: vi.fn((_tx: unknown, inputs: readonly unknown[]) =>
+    Promise.resolve(inputs.map((_input, index) => `variant-version-${index}`))
+  ),
   relinkActiveForComputeTarget: vi.fn(),
   componentFindMany: vi.fn(),
   logInfo: vi.fn(),
@@ -41,7 +31,7 @@ vi.mock("@repo/database", async (importOriginal) => ({
 }));
 
 vi.mock("@/app/compute-targets/service", () => ({
-  computeTargetsService: { findOwnedById: mocks.findOwnedById },
+  computeTargetsService: { findOwnedDeviceById: mocks.findOwnedDeviceById },
 }));
 
 vi.mock("@repo/observability/log", () => ({
@@ -56,6 +46,7 @@ vi.mock("@/app/agent-sessions/service/component-invocations", () => ({
 
 vi.mock("@/app/definition-registry/service", () => ({
   registerDefinitionVersion: mocks.registerDefinitionVersion,
+  ensureDefinitionVersions: mocks.ensureDefinitionVersions,
 }));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
@@ -118,7 +109,7 @@ function buildInput(components: Record<string, unknown>[]) {
 }
 
 function installOwnedTarget() {
-  mocks.findOwnedById.mockResolvedValue({ id: COMPUTE_TARGET_ID });
+  mocks.findOwnedDeviceById.mockResolvedValue({ id: COMPUTE_TARGET_ID });
   mocks.upsert.mockImplementation((args: { create: Record<string, unknown> }) =>
     Promise.resolve({
       id: "ac-1",
@@ -138,34 +129,29 @@ function installOwnedTarget() {
   mocks.versionCreateMany.mockResolvedValue({ count: 0 });
   mocks.versionUpdateMany.mockResolvedValue({ count: 0 });
   mocks.versionExecuteRaw.mockResolvedValue(0);
+  mocks.versionFindMany.mockResolvedValue([]);
   mocks.registerDefinitionVersion.mockResolvedValue("definition-version-1");
   mocks.relinkActiveForComputeTarget.mockResolvedValue(0);
   mocks.componentFindMany.mockResolvedValue([]);
-  mocks.withDb.mockImplementation((callback: (db: unknown) => unknown) =>
-    callback({
-      agentComponent: {
-        findMany: mocks.componentFindMany,
-        upsert: mocks.upsert,
-      },
-      agentComponentVersion: {
-        upsert: mocks.versionUpsert,
-        update: mocks.versionUpdate,
-        createMany: mocks.versionCreateMany,
-        updateMany: mocks.versionUpdateMany,
-      },
-      $executeRaw: mocks.versionExecuteRaw,
-    })
-  );
+  const db = {
+    agentComponent: {
+      findMany: mocks.componentFindMany,
+      upsert: mocks.upsert,
+    },
+    agentComponentVersion: {
+      findMany: mocks.versionFindMany,
+      upsert: mocks.versionUpsert,
+      update: mocks.versionUpdate,
+      createMany: mocks.versionCreateMany,
+      updateMany: mocks.versionUpdateMany,
+    },
+    $executeRaw: mocks.versionExecuteRaw,
+  };
+  const run = (callback: (db: unknown) => unknown) => callback(db);
+  mocks.withDb.mockImplementation(run);
+  mocks.withDb.tx.mockImplementation(run);
 }
 
-/**
- * Every content hash the service wrote a version row for, primary first.
- *
- * ISS-4662: the PRIMARY still goes through `upsert` (it also drives the F1
- * DefinitionVersion registration), while VARIANTS are written set-based through
- * one `createMany` for the whole batch — so a variant hash is read off the
- * createMany payload, not off a per-variant upsert call.
- */
 function writtenVersionHashes(): string[] {
   const primary = mocks.versionUpsert.mock.calls.map(
     (call) =>
@@ -175,7 +161,6 @@ function writtenVersionHashes(): string[] {
   return [...primary, ...variantRows().map((row) => row.contentHash)];
 }
 
-/** The variant rows handed to the single batch `createMany`, in order. */
 function variantRows(): Record<string, string>[] {
   return mocks.versionCreateMany.mock.calls.flatMap(
     (call) => call[0].data as Record<string, string>[]
@@ -220,24 +205,16 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
 
     const [variantRow] = variantRows();
     expect(variantRow).toMatchObject({
-      // org comes from the authenticated caller, never the payload
       organizationId: ORG_ID,
       componentKind: "agent",
       componentKey: "reviewer",
-      // the "" source sentinel the desktop collector's version identity uses
       source: "",
       contentHash: "hash-project",
       content: "PROJECT BODY",
     });
-    // skipDuplicates makes the batch insert an ON CONFLICT DO NOTHING, so a
-    // revision the cloud already has is never rewritten.
     expect(mocks.versionCreateMany.mock.calls[0][0].skipDuplicates).toBe(true);
   });
 
-  // ISS-4965 (Perrin, 2026-10-05): a redacted revision's raw-content usage
-  // digest is stored with it; a revision with nothing redacted stores none.
-  // The update arm also carries the redacted body, so an existing primary row
-  // stored raw is scrubbed by this sync.
   it("persists each redacted revision's usage digest, NULL for a clean one, and the redacted body over an existing primary row", async () => {
     await desktopComponentsSyncService.sync(
       buildInput([
@@ -259,8 +236,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
     expect(mocks.versionUpsert.mock.calls[0][0].create.usageScopeHash).toBe(
       "a".repeat(64)
     );
-    // A row stored before the column existed gets it in the same sync that
-    // re-links it to the redacted body's DefinitionVersion.
     expect(mocks.versionUpsert.mock.calls[0][0].update).toEqual({
       usageScopeHash: "a".repeat(64),
       content: "PRIMARY [REDACTED:ghp]",
@@ -271,9 +246,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
     ]);
   });
 
-  // ISS-4965 (whitlockk review, #8391): `skipDuplicates` leaves an existing
-  // variant row as it was, so a row stored with the digest dropped needs it
-  // written by the next sync that carries it.
   it("writes a sent variant usage digest onto an existing row, and nothing for a clean variant", async () => {
     await desktopComponentsSyncService.sync(
       buildInput([
@@ -291,8 +263,9 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
     );
 
     const secretRow = variantRows()[0];
-    expect(mocks.versionExecuteRaw).toHaveBeenCalledTimes(1);
-    expect(mocks.versionExecuteRaw.mock.calls[0][0].values).toEqual([
+    const digestWrites = rawStatements("SET usage_scope_hash");
+    expect(digestWrites).toHaveLength(1);
+    expect(digestWrites[0]?.values).toEqual([
       secretRow.organizationId,
       secretRow.componentKind,
       secretRow.componentKey,
@@ -311,12 +284,52 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
       ])
     );
 
-    // Exactly one F1 registry write — the primary's. Stamping a variant with the
-    // primary's installPath/accessState would be fabricated source evidence.
     expect(mocks.registerDefinitionVersion).toHaveBeenCalledTimes(1);
     expect(mocks.registerDefinitionVersion.mock.calls[0][1].content).toBe(
       "PRIMARY BODY"
     );
+  });
+
+  it("ISS-14298: links each variant row to its provenance-free DefinitionVersion, never moving an existing link", async () => {
+    await desktopComponentsSyncService.sync(
+      buildInput([
+        buildComponent({
+          variants: [
+            {
+              contentHash: "hash-project",
+              content: "PROJECT BODY",
+              format: "md",
+              firstSeenAt: "2026-01-02T00:00:00.000Z",
+              lastSeenAt: "2026-01-05T00:00:00.000Z",
+            },
+          ],
+        }),
+      ])
+    );
+
+    expect(mocks.ensureDefinitionVersions).toHaveBeenCalledTimes(1);
+    const ensured = {
+      organizationId: ORG_ID,
+      componentKind: "agent",
+      storedComponentKind: "agent",
+      content: "PROJECT BODY",
+      format: "md",
+    };
+    expect(mocks.ensureDefinitionVersions.mock.calls[0]?.[1]).toEqual([
+      { ...ensured, observedAt: new Date("2026-01-02T00:00:00.000Z") },
+      { ...ensured, observedAt: new Date("2026-01-05T00:00:00.000Z") },
+    ]);
+    const links = rawStatements("SET definition_version_id");
+    expect(links).toHaveLength(1);
+    expect(links[0]?.sql).toContain("definition_version_id IS NULL");
+    expect(links[0]?.values).toEqual([
+      ORG_ID,
+      "agent",
+      "reviewer",
+      "",
+      "hash-project",
+      "variant-version-0",
+    ]);
   });
 
   it("falls back to the component-level inferred format when a variant omits its own", async () => {
@@ -330,8 +343,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
       ])
     );
 
-    // Never null (which the read path silently renders as Markdown) and never a
-    // fabricated value — the existing shared inferComponentFormat SSOT.
     expect(variantRows()[0]?.format).toBe("json");
   });
 
@@ -358,14 +369,8 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
       ])
     );
 
-    // The primary version upsert is gated on content/contentHash, so the variant
-    // must not be gated behind it — otherwise these bytes are lost entirely.
     expect(writtenVersionHashes()).toEqual(["hash-only"]);
   });
-
-  // -------------------------------------------------------------------------
-  // Version skew
-  // -------------------------------------------------------------------------
 
   it("OLD desktop: a payload that omits `variants` writes exactly the one primary version row", async () => {
     const component = buildComponent();
@@ -399,8 +404,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
             {
               contentHash: "hash-project",
               content: "PROJECT BODY",
-              // A field a future desktop starts sending that this cloud does not
-              // know. It must be ignored, not reject the unit.
               somethingNewer: "from-the-future",
             },
           ],
@@ -414,7 +417,7 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
   });
 
   it("still gates variants behind the ownership check (no write on an unowned target)", async () => {
-    mocks.findOwnedById.mockResolvedValue(null);
+    mocks.findOwnedDeviceById.mockResolvedValue(null);
 
     const result = await desktopComponentsSyncService.sync(
       buildInput([
@@ -432,10 +435,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
     expect(mocks.versionCreateMany).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------------------------------------
-  // Review follow-ups (#4295)
-  // -------------------------------------------------------------------------
-
   it("writes a whole batch's variants in ONE set-based insert, not one round trip each", async () => {
     const components = Array.from({ length: 20 }, (_, i) =>
       buildComponent({
@@ -451,9 +450,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
 
     await desktopComponentsSyncService.sync(buildInput(components));
 
-    // 20 components x 2 variants = 40 rows, but exactly ONE insert. The per-request
-    // limiter bounds connections, not total database work, so a per-variant upsert
-    // loop was a self-inflicted load multiplier (whitlockk, #4295).
     expect(mocks.versionCreateMany).toHaveBeenCalledTimes(1);
     expect(variantRows()).toHaveLength(40);
   });
@@ -474,8 +470,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
       ])
     );
 
-    // Version identity is org-global, so an older retained observation from one
-    // desktop must never overwrite a newer one already recorded from another.
     const guards = mocks.versionUpdateMany.mock.calls.map(
       (call) => call[0].where
     );
@@ -507,10 +501,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
       ])
     );
 
-    // Both lanes must mean the same thing by firstSeenAt. Seeding the primary
-    // from lastSeenAt (the sync at which the hash surfaced) while variants carry
-    // their true local dates made the same two revisions order differently on
-    // web than on Desktop (closedloop-ai-stage, #4295).
     expect(mocks.versionUpsert.mock.calls[0][0].create.firstSeenAt).toEqual(
       new Date("2026-01-04T00:00:00.000Z")
     );
@@ -527,15 +517,6 @@ describe("desktopComponentsSyncService.sync — ISS-4662 retained variants", () 
     );
   });
 
-  // ISS-6318. The caller discards this upsert's row, and `AgentComponentVersion`
-  // carries `content` — the component's whole body — so an absent `select` ships
-  // every revision's source back over the wire to be dropped. The expected shape
-  // is a literal here rather than a read of `buildVersionUpsert`, so deleting
-  // the production `select` reddens this instead of agreeing with it.
-  //
-  // `no-discarded-wide-prisma-write` cannot police this site: the argument is
-  // hoisted to a local before the call, so the rule falls out at its
-  // "argument is an object literal" check. This assertion is the only guard.
   it("narrows the discarded version upsert to the row's primary key", async () => {
     await desktopComponentsSyncService.sync(buildInput([buildComponent()]));
 
@@ -565,8 +546,6 @@ describe("desktopComponentsSyncService.sync — ISS-5029 variantsTruncated", () 
     expect(args.create.variantsTruncatedReason).toBe(
       SyncedComponentVariantsTruncatedReason.FamilyCap
     );
-    // The update branch matters most: an existing row that starts truncating
-    // must begin saying so on the very next sync, not only on first insert.
     expect(args.update.variantsTruncated).toBe(true);
     expect(args.update.variantsTruncatedReason).toBe(
       SyncedComponentVariantsTruncatedReason.FamilyCap
@@ -574,8 +553,6 @@ describe("desktopComponentsSyncService.sync — ISS-5029 variantsTruncated", () 
   });
 
   it("stores an unrecognized cap reason VERBATIM rather than dropping it", async () => {
-    // Forward-compat storage: a reason a newer desktop introduces survives until
-    // this side learns it. The READER is what maps unknown to "no proof".
     await desktopComponentsSyncService.sync(
       buildInput([
         buildComponent({
@@ -596,19 +573,11 @@ describe("desktopComponentsSyncService.sync — ISS-5029 variantsTruncated", () 
 
     const args = mocks.upsert.mock.calls[0][0];
     expect(args.create.variantsTruncated).toBe(false);
-    // NOT `undefined` (a Prisma no-op): a marker-aware packer stating it dropped
-    // nothing is a real claim, and a component whose history fell back under the
-    // cap would otherwise keep claiming truncation forever.
     expect(args.update.variantsTruncated).toBe(false);
     expect(args.update.variantsTruncatedReason).toBeNull();
   });
 
   it("OLD desktop: an omitted marker is a Prisma NO-OP, so it cannot clear a peer device's stored true", async () => {
-    // whitlockk, #4391. Folding absent to `false` (the first cut) let a desktop that
-    // predates the marker overwrite a `true` an UPGRADED device on the same
-    // identity had just recorded — a plain version-skew regression. Absent means
-    // "no opinion", so both keys are omitted: `update` leaves the stored value
-    // alone and `create` takes the column's `false` default.
     const component = buildComponent();
     expect(Object.hasOwn(component, "variantsTruncated")).toBe(false);
 
@@ -623,3 +592,13 @@ describe("desktopComponentsSyncService.sync — ISS-5029 variantsTruncated", () 
     expect(Object.hasOwn(args.update, "variantsTruncatedReason")).toBe(false);
   });
 });
+
+function rawStatements(fragment: string): { sql: string; values: unknown[] }[] {
+  return mocks.versionExecuteRaw.mock.calls
+    .map(([statement, ...values]) =>
+      Array.isArray(statement)
+        ? { sql: statement.join("?"), values }
+        : (statement as { sql: string; values: unknown[] })
+    )
+    .filter((statement) => statement.sql.includes(fragment));
+}

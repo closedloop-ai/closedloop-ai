@@ -49,25 +49,10 @@ import {
 import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 import { agentSessionListQuerySchema } from "../validators";
 
-/**
- * ISS-9584 (PRD-721) — the CLOUD half of the Sessions list parity harness.
- *
- * Seeds each scenario of `@repo/lib/sessions/__tests__/session-list-parity-fixture`
- * into its own committed organization, sends each fixture query as a client
- * does — `listQuery` in the query string, parsed by the route's
- * `parseQueryParams`, which runs the ISS-9477 lowering — and reads it with the
- * real `findSessions`. Each read asserts its ordered keys and its `total`
- * (ISS-9483). The desktop half (apps/desktop/test/session-list-parity.test.ts)
- * asserts the same against SQLite. Keys are `externalSessionId`, the id both
- * hosts share.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-/** The key of the other organization's session, which no read may return. */
 const DECOY_KEY = "decoy-other-organization";
-/** The owner of {@link DECOY_KEY}, a user of the other organization. */
 let decoyUserId = "";
 
 const committedOrganizations = createCommittedTestOrganizationTracker();
@@ -82,8 +67,6 @@ describeIfDb("Sessions list parity, cloud (ISS-9584)", () => {
         await seedParityHost(committedOrganizations, scenario.rows)
       );
     }
-    // A session in ANOTHER organization, a copy of a conform row. No expected
-    // key list names it, so a read that crossed organizations fails.
     decoyUserId = await seedParityDecoy(
       committedOrganizations,
       SESSION_LIST_PARITY_CONFORM_SCENARIO.rows[0],
@@ -138,9 +121,6 @@ describeIfDb("Sessions list parity, cloud (ISS-9584)", () => {
           process.env.TZ = parityCase.timeZones.cloud;
         }
         const expected = cloudExpectedKeys(scenario, parityCase.cloud);
-        // A row whose two expectations agree records no divergence. For the
-        // identity tie this also catches two identities that happened to order
-        // the rows alike.
         expect(expected).not.toEqual(parityCase.desktopExpectedKeys);
         expect(await readCase(scenario, parityCase)).toEqual({
           keys: expected,
@@ -173,8 +153,6 @@ describeIfDb("Sessions list parity, cloud (ISS-9584)", () => {
       }
     );
 
-    // The org scope keeps `userId` inside the caller's organization: the other
-    // organization's user owns a seeded session, and it is not read.
     it("reads nothing for a userId from another organization", async () => {
       expect(decoyUserId).not.toBe("");
       const read = await readParams(SESSION_LIST_PARITY_CONFORM_SCENARIO, {

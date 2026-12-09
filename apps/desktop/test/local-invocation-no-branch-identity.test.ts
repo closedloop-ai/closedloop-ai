@@ -37,8 +37,6 @@ test("ISS-5828: invocation evidence retains rows but presents no branch identity
       []
     );
     assert.equal(page?.total, 4, "branch policy does not delete evidence");
-    // Desktop holds no repository-default authority (the cloud owns Branch
-    // eligibility), so no branch name can be presented as a verdict.
     assert.deepEqual(branchFieldsById(page?.items ?? []), {
       "inv-0": { repositoryFullName: repoFullName },
       "inv-1": { repositoryFullName: repoFullName },

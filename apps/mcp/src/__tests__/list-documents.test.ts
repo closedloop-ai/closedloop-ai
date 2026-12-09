@@ -81,7 +81,6 @@ describe("list-documents MCP tool — fetchParentProjectionMap arms", () => {
 
     await handler({});
 
-    // get should only have been called for /documents, not /artifact-links/parents
     const paths = get.mock.calls.map((c) => c[0]);
     expect(paths).not.toContain("/artifact-links/parents");
   });
@@ -102,7 +101,6 @@ describe("list-documents MCP tool — fetchParentProjectionMap arms", () => {
 
     const payload = parseToolPayload(await handler({})) as { items: unknown[] };
 
-    // Tool must not throw; item must be shaped with a synthetic empty projection
     expect(payload.items).toHaveLength(1);
     const item = payload.items[0] as Record<string, unknown>;
     expect(item.slug).toBe("ISS-1");
@@ -164,20 +162,16 @@ describe("list-documents MCP tool — fetchParentProjectionMap arms", () => {
 
     const payload = parseToolPayload(await handler({})) as { items: unknown[] };
 
-    // withParentArtifactProjection should have been applied, merging parentArtifact
     const item = payload.items[0] as Record<string, unknown>;
     expect(item).toHaveProperty("parentArtifact");
   });
 
   it("uses synthetic empty projection when doc id is absent from the parentProjectionMap", async () => {
-    // parentProjectionMap is populated but does NOT contain an entry for "doc-1",
-    // so the `?? { targetId: itemId ?? "", ... }` fallback arm fires.
     const get = vi.fn().mockImplementation((path: string) => {
       if (path === "/documents") {
         return Promise.resolve([BASE_DOC]);
       }
       if (path === "/artifact-links/parents") {
-        // Return a projection for a different id — doc-1 is absent from the map
         return Promise.resolve([
           {
             targetId: "other-doc",
@@ -198,20 +192,16 @@ describe("list-documents MCP tool — fetchParentProjectionMap arms", () => {
 
     expect(payload.items).toHaveLength(1);
     const item = payload.items[0] as Record<string, unknown>;
-    // parentArtifact must be null — the synthetic fallback has parentArtifact: null
     expect(item.parentArtifact).toBeNull();
   });
 
   it("uses empty-string targetId fallback when the document has a null id", async () => {
-    // Exercises the `itemId ?? ""` arm inside the synthetic fallback projection.
     const docWithNullId = { ...BASE_DOC, id: null };
     const get = vi.fn().mockImplementation((path: string) => {
       if (path === "/documents") {
         return Promise.resolve([docWithNullId]);
       }
       if (path === "/artifact-links/parents") {
-        // Return an empty array so the map has no matching entry, triggering
-        // the `?? { targetId: itemId ?? "", ... }` path where itemId is null.
         return Promise.resolve([]);
       }
       return Promise.resolve([]);
@@ -273,10 +263,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("returns a server-paged envelope verbatim, with the server's own total and hasMore", async () => {
-    // The page the server already sliced. Re-slicing it at the requested offset
-    // — which is what this tool did while it fetched the whole corpus — would
-    // read past a three-row array and hand back nothing, so every page after
-    // the first would come back empty.
     const get = vi.fn().mockImplementation((path: string) => {
       if (path === "/documents") {
         return Promise.resolve({
@@ -308,9 +294,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("still slices in memory when a version-skewed API answers with the legacy bare array", async () => {
-    // An API predating ISS-4576 strips `includeTotal` and returns the bare
-    // array — and ignored `limit` too, so that array is the WHOLE matching set
-    // and this tool must bound it exactly as it always did.
     const corpus = Array.from({ length: 5 }, (_, index) => ({
       ...BASE_DOC,
       id: `doc-${index}`,
@@ -365,7 +348,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("bounds a page past DOCUMENT_LIST_MAX_OFFSET on the server and never reads the whole corpus (ISS-11161)", async () => {
-    // An agent that pages by `offset` alone, as every shipped caller does.
     const offset = DOCUMENT_LIST_MAX_OFFSET + 50;
     const get = vi.fn().mockResolvedValue({
       items: [BASE_DOC],
@@ -497,9 +479,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   );
 
   it("surfaces a filter 400 at a deep offset rather than reading the whole corpus", async () => {
-    // Against a current API a deep-offset 400 can only come from a filter, and
-    // the unbounded retry carries the same filters, so it is refused too and
-    // no corpus is ever read.
     const get = vi
       .fn()
       .mockRejectedValue(
@@ -524,11 +503,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("slices in memory when an envelope reports it applied no bound", async () => {
-    // `limit: null` inside an envelope means the server understood
-    // `includeTotal` but bounded nothing, so its items are the whole matching
-    // set and this tool still owes the slice. Reading that as a server-applied
-    // page returned the corpus; falling through to the bare-array arm threw,
-    // because the envelope object is not an array.
     const get = vi.fn().mockImplementation((path: string) => {
       if (path === "/documents") {
         return Promise.resolve({
@@ -558,12 +532,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("re-reads unbounded for a deep page when a bare array leaves the bound ambiguous", async () => {
-    // `limit` (FEA-4373) and `includeTotal` (ISS-4576) landed separately, so a
-    // peer between them answers a bounded request with a bare array that is
-    // ALREADY the page. Slicing that again at the requested offset returns an
-    // empty page and a `total` of the page's own length — a confident wrong
-    // count of the corpus. Nothing in the body distinguishes the two readings,
-    // so a deep page asks again without the bound rather than guessing.
     const corpus = Array.from({ length: 5 }, (_, index) => ({
       ...BASE_DOC,
       id: `doc-${index}`,
@@ -573,7 +541,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
         return Promise.resolve([]);
       }
       const asked = (query ?? {}) as Record<string, string>;
-      // The bounded ask comes back as the PAGE, in the legacy bare shape.
       if (asked.limit) {
         return Promise.resolve(corpus.slice(2, 4));
       }
@@ -596,9 +563,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("does not re-read for a first page the peer answered SHORT", async () => {
-    // One row against a limit of two. No server bound below the one asked for
-    // can return fewer rows than requested while more remain, so this array is
-    // the whole matching set and its counts are safe to publish.
     const get = vi.fn().mockImplementation((path: string) => {
       if (path === "/documents") {
         return Promise.resolve([BASE_DOC]);
@@ -619,10 +583,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("does not re-read when a legacy peer returns MORE rows than the limit asked for", async () => {
-    // A server honouring `limit` returns at most that many, so an over-limit
-    // array proves the peer ignored the bound and the body is already the whole
-    // corpus. Re-reading it would cost a second full read to learn nothing —
-    // and this is the commonest legacy shape, a peer predating `limit` entirely.
     const corpus = Array.from({ length: 5 }, (_, index) => ({
       ...BASE_DOC,
       id: `doc-${index}`,
@@ -648,12 +608,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("re-reads unbounded when a legacy peer fills the FIRST page exactly", async () => {
-    // The offset-0 case a `page.offset === 0` short circuit gets wrong. A peer
-    // after FEA-4373 but before ISS-4576 honours `limit` and drops
-    // `includeTotal`, so a full first page comes back as a bare array that is
-    // ALREADY bounded. Trusting it publishes `total` = the page's own length
-    // and `hasMore` = false, and an agent reading that never asks for page two.
-    // Slicing is a no-op at offset 0; the COUNTS are what disagree.
     const corpus = Array.from({ length: 5 }, (_, index) => ({
       ...BASE_DOC,
       id: `doc-${index}`,
@@ -682,10 +636,6 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
   });
 
   it("keeps its own page cap within the one the server will accept", () => {
-    // Before ISS-6137 the server's cap was irrelevant here — the tool never sent
-    // a `limit`. It does now, and the server REJECTS an over-cap limit rather
-    // than clamping it, so these two independently-owned numbers have to stay
-    // ordered or every maximum-size page becomes a 400.
     expect(MAX_PAGE_LIMIT).toBeLessThanOrEqual(DOCUMENT_LIST_MAX_LIMIT);
     expect(DEFAULT_PAGE_LIMIT).toBeLessThanOrEqual(DOCUMENT_LIST_MAX_LIMIT);
   });
@@ -704,5 +654,92 @@ describe("list-documents MCP tool — ISS-6137 bounded server-side read", () => 
     expect(documentsQuery(get)).toMatchObject({
       offset: String(DOCUMENT_LIST_MAX_OFFSET),
     });
+  });
+});
+
+describe("list-documents MCP tool — document creator (ISS-14842)", () => {
+  const CREATOR_ID = "019c2991-0bce-76bc-bc7e-a4750929f670";
+  const ASSIGNEE_ID = "019c2991-0bce-76bc-bc7e-a4750929f671";
+
+  it("returns each item's createdById, distinct from its assignee", () => {
+    const item = shapeListDocumentItem({
+      ...BASE_DOC,
+      createdById: CREATOR_ID,
+      assigneeId: ASSIGNEE_ID,
+    });
+
+    expect(item.createdById).toBe(CREATOR_ID);
+    expect(item.assigneeId).toBe(ASSIGNEE_ID);
+  });
+
+  it("reads the API's empty creator id for a deleted user as null", () => {
+    expect(
+      shapeListDocumentItem({ ...BASE_DOC, createdById: "" }).createdById
+    ).toBeNull();
+  });
+
+  it("omits createdById when a version-skewed API does not send it", () => {
+    expect(shapeListDocumentItem(BASE_DOC)).not.toHaveProperty("createdById");
+  });
+
+  it("sends the createdById filter beside the project, type and assignee filters", async () => {
+    const get = vi.fn().mockResolvedValue({
+      items: [{ ...BASE_DOC, createdById: CREATOR_ID }],
+      total: 1,
+      limit: 10,
+      offset: 0,
+      hasMore: false,
+    });
+    const handler = createToolHarness(registerListDocuments, {
+      get,
+    } as unknown as ApiClient);
+
+    const payload = parseToolPayload(
+      await handler({
+        projectId: "PRO-7",
+        type: "ISSUE",
+        assigneeId: ASSIGNEE_ID,
+        createdById: CREATOR_ID,
+        limit: 10,
+        includeParentArtifact: false,
+      })
+    ) as PaginatedPayload;
+
+    const query = get.mock.calls.find((c) => c[0] === "/documents")?.[1];
+    expect(query).toMatchObject({
+      projectId: "PRO-7",
+      assigneeId: ASSIGNEE_ID,
+      createdById: CREATOR_ID,
+    });
+    expect(payload.items).toEqual([
+      expect.objectContaining({ createdById: CREATOR_ID }),
+    ]);
+  });
+
+  it("keeps the createdById filter on the whole-corpus fallback read", async () => {
+    const get = vi.fn().mockImplementation((path: string, query) => {
+      if (path !== "/documents") {
+        return Promise.resolve([]);
+      }
+      if (query.offset !== undefined) {
+        return Promise.reject(
+          new McpApiError("Invalid query parameters", { status: 400 })
+        );
+      }
+      return Promise.resolve([]);
+    });
+    const handler = createToolHarness(registerListDocuments, {
+      get,
+    } as unknown as ApiClient);
+
+    await handler({
+      createdById: CREATOR_ID,
+      limit: 2,
+      offset: DOCUMENT_LIST_MAX_OFFSET + 1,
+      includeParentArtifact: false,
+    });
+
+    const fallback = get.mock.calls.filter((c) => c[0] === "/documents")[1];
+    expect(fallback?.[1]).toMatchObject({ createdById: CREATOR_ID });
   });
 });

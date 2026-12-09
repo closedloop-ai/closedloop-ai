@@ -1,12 +1,3 @@
-/**
- * @file docs-help-ipc.test.ts
- * @description Behavioral tests for the FEA-3843 / PRD-555 M1 docs-help IPC
- * handlers (`src/main/ipc/docs-help-ipc.ts`) and the service they wrap
- * (`src/main/docs-help/docs-bundle.ts`). Proves every handler rejects untrusted
- * senders (the security boundary), that the happy path returns
- * search/getPage/status results, and that the empty bundle reports unavailable —
- * invoking the real handler registrations, not source-text scans.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -37,7 +28,6 @@ function fixtureBundle(): DocsBundle {
   };
 }
 
-/** Collect the registered handlers into a channel→handler map. */
 function registerHandlers(
   service: DocsHelpService,
   isTrustedSender: (sender: unknown) => boolean

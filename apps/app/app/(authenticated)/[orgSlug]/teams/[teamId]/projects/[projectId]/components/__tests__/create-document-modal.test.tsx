@@ -12,7 +12,6 @@ import { useEffect, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateDocumentModal } from "../create-document-modal";
 
-// Mock the hooks
 const mockUseCreateArtifact = vi.fn();
 const mockUseArtifact = vi.fn();
 const mockUseArtifactsByProject = vi.fn();
@@ -70,19 +69,12 @@ vi.mock(
   }
 );
 
-// The section is the single repository control. The mock immediately projects
-// a complete primary selection so PRD generation (which requires a non-empty
-// targetRepo) has a repo to submit, mirroring the real section's behavior
-// once a primary is chosen.
 vi.mock("@repo/app/documents/editors/shared/job-repositories-section", () => ({
   JobRepositoriesSection: ({
     onChange,
   }: {
     onChange: (selection: JobRepoSelection | null) => void;
   }) => {
-    // Emit a complete primary selection exactly once on mount. The parent
-    // recreates its `onChange` handler every render, so depending on it would
-    // loop; an empty-dep effect with a ref to the latest handler avoids that.
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
     useEffect(() => {
@@ -95,14 +87,12 @@ vi.mock("@repo/app/documents/editors/shared/job-repositories-section", () => ({
   },
 }));
 
-// cmdk (Popover+Command) needs ResizeObserver which jsdom doesn't provide.
 class MockResizeObserver {
   observe() {}
   unobserve() {}
   disconnect() {}
 }
 
-// Regex constants for testing
 const TITLE_REGEX = /title/i;
 const REQUIRED_REGEX = /\*/;
 const SOURCE_PRD_REGEX = /context source/i;
@@ -130,7 +120,6 @@ describe("CreateDocumentModal", () => {
     vi.clearAllMocks();
     vi.stubGlobal("ResizeObserver", MockResizeObserver);
 
-    // Default mocks
     mockUseCreateArtifact.mockReturnValue({
       mutate: mockMutate,
       isPending: false,
@@ -205,13 +194,11 @@ describe("CreateDocumentModal", () => {
         />
       );
 
-      // Fill in only the required title field
       const titleInput = screen.getByLabelText(TITLE_REGEX);
       fireEvent.change(titleInput, {
         target: { value: "Standalone Implementation Plan" },
       });
 
-      // Verify submit button is enabled
       await waitFor(() => {
         const submitButton = screen.getByRole("button", {
           name: CREATE_IMPL_PLAN_REGEX,
@@ -240,11 +227,9 @@ describe("CreateDocumentModal", () => {
         />
       );
 
-      // Fill in title
       const titleInput = screen.getByLabelText(TITLE_REGEX);
       fireEvent.change(titleInput, { target: { value: "Standalone Plan" } });
 
-      // Submit
       const submitButton = screen.getByRole("button", {
         name: CREATE_IMPL_PLAN_REGEX,
       });
@@ -254,7 +239,6 @@ describe("CreateDocumentModal", () => {
         expect(mockMutate).toHaveBeenCalled();
       });
 
-      // Verify mutation input does NOT include sourceId
       const mutationInput = mockMutate.mock.calls[0][0];
       expect(mutationInput).toMatchObject({
         projectId: "project-1",
@@ -308,7 +292,6 @@ describe("CreateDocumentModal", () => {
         />
       );
 
-      // Select PRD
       const prdSelector = screen.getByLabelText(SOURCE_PRD_REGEX);
       prdSelector.click();
 
@@ -317,11 +300,9 @@ describe("CreateDocumentModal", () => {
         option.click();
       });
 
-      // Fill in title
       const titleInput = screen.getByLabelText(TITLE_REGEX);
       fireEvent.change(titleInput, { target: { value: "Plan from PRD" } });
 
-      // Submit
       const submitButton = screen.getByRole("button", {
         name: CREATE_IMPL_PLAN_REGEX,
       });
@@ -331,7 +312,6 @@ describe("CreateDocumentModal", () => {
         expect(mockMutate).toHaveBeenCalled();
       });
 
-      // Verify mutation input INCLUDES sourceId
       const mutationInput = mockMutate.mock.calls[0][0];
       expect(mutationInput).toMatchObject({
         projectId: "project-1",
@@ -366,7 +346,6 @@ describe("CreateDocumentModal", () => {
         />
       );
 
-      // Select PRD
       const prdSelector = screen.getByLabelText(SOURCE_PRD_REGEX);
       prdSelector.click();
 
@@ -375,7 +354,6 @@ describe("CreateDocumentModal", () => {
         option.click();
       });
 
-      // Verify status is pre-populated from PRD
       await waitFor(() => {
         const comboboxes = screen.getAllByRole("combobox");
         const statusCombobox = comboboxes.find((cb) =>
@@ -477,7 +455,6 @@ describe("CreateDocumentModal", () => {
 
       const retry = screen.getByRole("button", { name: PROJECT_RETRY_REGEX });
       expect(retry).toBeInTheDocument();
-      // No silent empty selector combobox in the error state.
       expect(
         screen.queryByLabelText(PROJECT_LABEL_REGEX)
       ).not.toBeInTheDocument();

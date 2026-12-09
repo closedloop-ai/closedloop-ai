@@ -174,7 +174,6 @@ describe("a descendant that captures during its own render", () => {
     expect(posthog.config.capture_pageview).toBe(false);
     expect(posthog.config.disable_session_recording).toBe(true);
 
-    // Recreate the tree to model router updates. The same SDK/provider stays mounted.
     for (const pathname of ["/docs", "/docs/quickstart", "/docs", "/de/docs"]) {
       navigation.pathname = pathname;
       globalThis.history.replaceState(null, "", pathname);

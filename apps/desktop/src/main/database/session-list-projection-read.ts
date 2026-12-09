@@ -1,9 +1,6 @@
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import type { SessionAttributionResolverCache } from "../agent-sync/agent-session-attribution.js";
-import type {
-  LocalSessionListProjectionRequest,
-  LocalSessionListProjectionResponse,
-} from "../agent-sync/agent-session-read-model.js";
+import type { SessionListProjectionSource } from "../agent-sync/agent-session-read-model.js";
 import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contract.js";
 import type { AgentSessionSyncSource } from "../agent-sync/agent-session-sync-source.js";
 import {
@@ -11,17 +8,26 @@ import {
   resolveBillingModesNonBlocking,
 } from "../cost/billing-mode-detector.js";
 import { projectLocalSessionList } from "../session/local-session-list-projection.js";
+import { countLocalSessionGroups } from "../session/shared-agent-sessions-group-counts.js";
 import { LIST_LOAD } from "../session/shared-agent-sessions-load-shapes.js";
 import { yieldDbHostLoop } from "./db-host/yield-db-host-loop.js";
-import type { SqliteSessionRow } from "./db-row-types.js";
+import type {
+  SqliteArtifactLinkRow,
+  SqliteSessionRow,
+} from "./db-row-types.js";
 import type { DesktopPrisma } from "./prisma-client.js";
 import { groupRowsBySessionId } from "./session-detail-mappers.js";
 import { mapSessionListFacts } from "./session-list-facts-mapper.js";
+import { countSqliteSessionGroups } from "./session-list-group-count-read.js";
 import { buildSessionListTraceProjection } from "./session-list-trace-builder.js";
 import {
+  claimMissingActiveProjections,
   ensureSessionListTraceProjections,
+  promoteClaimedProjections,
   readSessionListTraceProjections,
+  type SessionListTraceProjection,
 } from "./session-list-trace-projection.js";
+import { resolveArtifactLinkBranch } from "./session-trace-branch-resolution.js";
 import {
   persistResolvedRepoFullNames,
   resolveSyncAttributions,
@@ -36,18 +42,24 @@ import {
 const LIST_READ_CHUNK_IDS = 200;
 const MAX_LIST_PROJECTION_REPAIR_ATTEMPTS = 2;
 
-/** Clone-safe DB-host entry point for the complete local Sessions list response. */
-export function readSessionListProjection(
+export function createSessionListProjectionReaders(
   prisma: DesktopPrisma,
-  source: AgentSessionSyncSource,
-  input: LocalSessionListProjectionRequest
-): Promise<LocalSessionListProjectionResponse> {
-  return projectLocalSessionList(source, input, (ids, cache) =>
-    loadListRows(prisma, ids, cache)
-  );
+  sourceOf: () => AgentSessionSyncSource
+): SessionListProjectionSource {
+  const load = (ids: string[], cache: SessionAttributionResolverCache) =>
+    loadListRows(prisma, ids, cache);
+  return {
+    projectSessionList: (input) =>
+      projectLocalSessionList(sourceOf(), input, load),
+    countSessionListGroups: (input) =>
+      countLocalSessionGroups(
+        { ...sourceOf(), loadSyncedSessions: load },
+        input,
+        (request) => countSqliteSessionGroups(prisma, request)
+      ),
+  };
 }
 
-/** Read only compact facts and bounded relations consumed by list projection. */
 async function loadListRows(
   prisma: DesktopPrisma,
   ids: string[],
@@ -81,7 +93,10 @@ async function loadListRows(
         mapSessionListFacts({
           row,
           billingMode: billingModeAt(billingModes, rowIndex),
-          projection,
+          projection: withCurrentLinkedBranch(
+            projection,
+            linksBySessionId.get(row.id) ?? []
+          ),
           tokenRows: tokenRowsBySessionId.get(row.id) ?? [],
           invocationCount: rows.invocationCountBySessionId.get(row.id) ?? 0,
           attribution: bySessionId.get(row.id),
@@ -100,6 +115,7 @@ async function readListChunkWithProjectionRepair(
   prisma: DesktopPrisma,
   ids: string[]
 ) {
+  const activeClaims = await claimMissingActiveProjections(prisma, ids);
   for (
     let repairAttempt = 0;
     repairAttempt <= MAX_LIST_PROJECTION_REPAIR_ATTEMPTS;
@@ -117,6 +133,7 @@ async function readListChunkWithProjectionRepair(
       )
       .map((row) => row.id);
     if (idsToRepair.length === 0) {
+      await promoteClaimedProjections(prisma, activeClaims, rows.projections);
       return rows;
     }
     if (repairAttempt === MAX_LIST_PROJECTION_REPAIR_ATTEMPTS) {
@@ -140,10 +157,6 @@ function readListChunkSnapshot(
 ) {
   return prisma.read((reader) =>
     reader.$transaction(async (snapshot) => {
-      // Metadata-derived list fields come from the validated trace projection.
-      // Active rows build that projection from their own snapshot query below;
-      // inactive rows read the persisted projection. Keep the base row shape
-      // while avoiding a second copy of the blob in the ordinary list read.
       const sessionRows = await selectSessionRows(snapshot, ids, {
         ...LIST_LOAD,
         omitMetadata: true,
@@ -158,9 +171,9 @@ function readListChunkSnapshot(
       });
       const projections = await readSessionListTraceProjections(snapshot, ids);
       for (const row of sessionRows) {
-        if (row.status === SESSION_STATUS.ACTIVE) {
-          await buildAndSetProjection(snapshot, row.id, projections);
-        } else if (buildMissingProjections && !projections.has(row.id)) {
+        const needsBuild =
+          row.status === SESSION_STATUS.ACTIVE || buildMissingProjections;
+        if (needsBuild && !projections.has(row.id)) {
           await buildAndSetProjection(snapshot, row.id, projections);
         }
       }
@@ -186,4 +199,14 @@ async function buildAndSetProjection(
   } else {
     projections.delete(sessionId);
   }
+}
+
+function withCurrentLinkedBranch(
+  projection: SessionListTraceProjection,
+  links: SqliteArtifactLinkRow[]
+): SessionListTraceProjection {
+  return {
+    ...projection,
+    fields: { ...projection.fields, branch: resolveArtifactLinkBranch(links) },
+  };
 }

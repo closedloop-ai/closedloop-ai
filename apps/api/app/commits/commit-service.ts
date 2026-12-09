@@ -9,46 +9,23 @@ import {
   withDb,
 } from "@repo/database";
 import { bindParameterChunkSize } from "@/app/agent-sessions/service/write-chunking";
+import type { BranchOwnerAssignment } from "@/app/branches/branch-owner-seed/branch-owner-seed";
 import { seedBranchOwners } from "@/app/branches/branch-owner-seed/branch-owner-seed";
 import { getPrismaErrorCode } from "@/lib/db-utils";
+import { dispatchInferredOwnershipNotifications } from "@/lib/ownership-notifications";
 import {
   type CommitUpdateData,
   updateCommitBatch,
 } from "./commit-batch-updates";
 
-/**
- * CommitDetail SSOT service (FEA-2731 / PRD-510 D7).
- *
- * `CommitDetail` is a standalone table — NOT an Artifact subtype — that attaches
- * to the platform via a `branchArtifactId` FK to the branch's Artifact. It is
- * fed by two producers reconciled on the identity key `(organizationId,
- * repositoryFullName, sha)`:
- *   - the desktop sync lane (`reconcileCommitOnTx`, source `desktop_sync`),
- *     which supplies the ABBREVIATED sha parsed from the git-commit summary line,
- *   - the GitHub `push` webhook (`recordWebhookCommits`, source `push_webhook`),
- *     which supplies the FULL 40-char sha.
- *
- * Identity is git-style: an abbreviated sha and a full sha are the same commit
- * when one is a prefix of the other, scoped to `(org, repo)` (git guarantees the
- * abbreviation is unambiguous within the repo at commit time). When the webhook
- * lands, the stored sha is EXPANDED to the full form. Field-level provenance
- * (Phase 4): GitHub is authoritative for author/date/LOC/message and overwrites;
- * desktop fills only nulls.
- */
-
 type CommitTx = TransactionClient;
 
-/**
- * One commit observation to reconcile onto the identity key. `repositoryFullName`
- * is normalized and `sha` lowercased inside `reconcileCommitOnTx`, so callers may
- * pass raw producer values.
- */
 export type ReconcileCommitInput = {
   organizationId: string;
   repositoryFullName: string;
-  /** Abbreviated (desktop) or full (webhook) — 7–40 lowercase hex. */
+
   sha: string;
-  /** The branch the commit was observed on (its Artifact id). */
+
   branchArtifactId: string;
   source: CommitProvenanceSource;
   message?: string | null;
@@ -64,7 +41,6 @@ export type ReconcileCommitInput = {
   mergeCommitSha?: string | null;
 };
 
-/** A single commit from a GitHub `push` payload, pre-mapped for the webhook lane. */
 export type WebhookCommitInput = Omit<
   ReconcileCommitInput,
   "organizationId" | "repositoryFullName" | "branchArtifactId" | "source"
@@ -77,11 +53,6 @@ export type RecordWebhookCommitsInput = {
   commits: readonly WebhookCommitInput[];
 };
 
-/**
- * Field-level provenance pick. A GitHub-authoritative write overwrites with any
- * non-null incoming value; a desktop write fills only when the stored value is
- * null. An absent (undefined/null) incoming value never clobbers what's stored.
- */
 function pickField<T>(
   existing: T | null,
   incoming: T | null | undefined,
@@ -96,12 +67,6 @@ function pickField<T>(
   return existing ?? incoming;
 }
 
-/**
- * `isMerge` is a non-null boolean. Only a GitHub-authoritative write can set it
- * (the desktop never computes merge-ness and passes undefined) — keep the stored
- * value otherwise so the insert default (`false`) is never overwritten by a
- * desktop re-sync.
- */
 function pickIsMerge(
   existing: boolean,
   incoming: boolean | null | undefined,
@@ -113,11 +78,6 @@ function pickIsMerge(
   return incoming;
 }
 
-/**
- * `source` records the last AUTHORITATIVE writer per the precedence rule: once a
- * GitHub write has stamped the row, a later desktop write (which only fills
- * nulls) must not demote it back to `desktop_sync`.
- */
 function pickSource(
   existing: string,
   incoming: CommitProvenanceSource
@@ -131,30 +91,6 @@ function pickSource(
   return incoming;
 }
 
-/**
- * Reconcile one commit onto the `(org, repo, sha)` identity within a caller
- * transaction. Insert when absent; otherwise merge (field-level provenance) and
- * expand the stored sha to the longer/fuller form. Idempotent — a re-sync of the
- * same observation is a no-op.
- *
- * Runs on the caller's `tx`: inside the desktop sync lane this is the long-lived
- * multi-session transaction, so a concurrent-insert P2002 propagates and rolls
- * the batch back (the desktop re-sends its full ref set on the next tick — no
- * in-aborted-transaction recovery, per AGENTS.md). The webhook lane
- * (`recordWebhookCommits`) opens its own transaction and retries once.
- *
- * KNOWN LIMITATION (pre-PMF, accepted): the `(org, repo, sha)` unique index is an
- * EXACT match, so it catches a concurrent re-insert of the SAME literal sha
- * (two desktop abbrevs, or two webhook fulls) via P2002. It does NOT catch the
- * cross-form race — the desktop's abbreviated sha and the webhook's full sha for
- * the SAME commit reconciling concurrently: both read "no row" under READ
- * COMMITTED and both insert, leaving two prefix-compatible rows that never
- * self-heal (visible as a duplicate in branch history). This is only reachable on
- * a repo running BOTH producers (desktop app + GitHub App). Deferred with no
- * customers on that overlap; close it before then with a Postgres advisory
- * xact-lock keyed on `hashtext(org|repo|sha[:7])` (serializes same-prefix
- * reconciles so the read-then-write can't interleave), or SERIALIZABLE + retry.
- */
 export function reconcileCommitOnTx(
   tx: CommitTx,
   input: ReconcileCommitInput
@@ -168,8 +104,8 @@ export function reconcileCommitOnTx(
  * The desktop sync lane calls this once per session instead of awaiting
  * `reconcileCommitOnTx` per ref. That loop was one read plus one write per
  * commit, serialized inside the session's write transaction and bounded only by
- * `MAX_SYNCED_ARTIFACT_REFS_PRODUCER` — a client-side courtesy, not a server
- * guarantee — so its round-trip count was the producer's to choose. ISS-4445 and
+ * what the client sends — not by any server guarantee — so its round-trip count
+ * was the producer's to choose. ISS-4445 and
  * ISS-4440 batched this lane's READS; this is the other half.
  *
  * Round trips are now: one prefix read per (org, repo) scope, one `createMany`
@@ -204,14 +140,7 @@ export async function reconcileCommitsOnTx(
   }[] = [];
   for (const [, scope] of scopes) {
     const existingRows = await loadExistingCommits(tx, scope);
-    // One stored row can be prefix-compatible with SEVERAL observations here:
-    // a 7-char `abc1234` matches both `abc1234a…` and `abc1234b…`, which are not
-    // prefix-compatible with each OTHER and so survive the fold as the two
-    // distinct commits they are. Git produces exactly that shape — it extends an
-    // abbreviation past 7 chars precisely when 7 collides in the repo. The
-    // serial loop re-read between writes, so the first observation expanded the
-    // row and the second no longer matched it and inserted; claiming the row
-    // reproduces that, instead of letting the second update clobber the first.
+
     const claimedRowIds = new Set<string>();
     for (const observation of scope.observations) {
       const existing = selectPrefixMatch(existingRows, observation.sha);
@@ -223,9 +152,7 @@ export async function reconcileCommitsOnTx(
       claimedRowIds.add(existing.id);
       branchArtifactIds.add(existing.branchArtifactId);
       const data = buildCommitUpdateData(existing, observation);
-      // `null` means every stored value already equals what this observation
-      // would write. Issuing the update anyway is what made an idempotent
-      // re-sync cost a round trip per commit.
+
       if (data !== null) {
         updates.push({
           id: existing.id,
@@ -236,23 +163,9 @@ export async function reconcileCommitsOnTx(
     }
   }
   if (creates.length > 0) {
-    // Deliberately NO `skipDuplicates`. A racing insert of the same literal sha
-    // must still raise P2002, because that error is load-bearing rather than
-    // incidental: `recordWebhookCommits` catches exactly it and re-runs the
-    // transaction, and the retry's identity read then applies the
-    // GitHub-authoritative field merge onto the row that won the race.
-    // Swallowing the conflict would drop that observation permanently — the
-    // push webhook does not re-send — while still counting it as written.
-    //
-    // ISS-8145 (whitlockk review): ONE statement per bind-budget slice, not one per
-    // call. `creates` is as wide as the producer's ref set, bounded only by the
-    // client-side `MAX_SYNCED_ARTIFACT_REFS_PRODUCER` courtesy, so at
-    // {@link COMMIT_CREATE_CHUNK} rows a single `createMany` crosses Prisma's
-    // built-statement bind budget — where it is REFUSED outright and takes the
-    // enclosing session transaction with it, rather than merely running slow.
-    // Slicing stays all-or-nothing: every caller reconciles inside an
-    // interactive transaction, so a later chunk's failure rolls back the
-    // earlier ones.
+    // call. `creates` is as wide as the producer's ref set, which nothing on
+    // the server bounds, so at
+
     for (let index = 0; index < creates.length; index += COMMIT_CREATE_CHUNK) {
       await tx.commitDetail.createMany({
         data: creates.slice(index, index + COMMIT_CREATE_CHUNK),
@@ -263,22 +176,15 @@ export async function reconcileCommitsOnTx(
   return [...branchArtifactIds];
 }
 
-/**
- * GitHub `push`-webhook producer: reconcile the payload's commits for a resolved
- * branch artifact (full shas, GitHub-authoritative). Runs all commits in one
- * transaction and retries once on a concurrent-producer P2002 (mirroring
- * `branchService.upsertBranchArtifact`); reconciles are idempotent, so replaying
- * the batch on retry is safe. Returns the number written; a persistence failure
- * throws (the caller persists best-effort and never fails the webhook ack).
- */
 async function recordWebhookCommits(
   input: RecordWebhookCommitsInput
 ): Promise<{ written: number }> {
   if (input.commits.length === 0) {
     return { written: 0 };
   }
-  const run = (): Promise<{ written: number }> =>
-    withDb.tx(async (tx) => {
+  const run = async (): Promise<{ written: number }> => {
+    const assigned: BranchOwnerAssignment[] = [];
+    const result = await withDb.tx(async (tx) => {
       const branchArtifactIds = new Set<string>();
       for (const commit of input.commits) {
         const filedUnder = await reconcileCommitOnTx(tx, {
@@ -292,12 +198,18 @@ async function recordWebhookCommits(
           branchArtifactIds.add(branchArtifactId);
         }
       }
-      // ISS-12463: the only writer of `commit_detail.author_login`, so the
-      // commit-author rung can first resolve here, on every Branch the rows
-      // live on.
-      await seedBranchOwners(tx, input.organizationId, [...branchArtifactIds]);
+
+      await seedBranchOwners(
+        tx,
+        input.organizationId,
+        [...branchArtifactIds],
+        (rows) => assigned.push(...rows)
+      );
       return { written: input.commits.length };
     });
+    dispatchInferredOwnershipNotifications(input.organizationId, assigned);
+    return result;
+  };
   try {
     return await run();
   } catch (error) {
@@ -312,7 +224,6 @@ export const commitService = {
   recordWebhookCommits,
 };
 
-/** Per-commit values this service writes; shared by the create and update paths. */
 type CommitCreateData = {
   organizationId: string;
   repositoryFullName: string;
@@ -332,7 +243,6 @@ type CommitCreateData = {
   mergeCommitSha: string | null;
 };
 
-/** One commit observation, normalized and merged with any siblings in the call. */
 type CommitObservation = ReconcileCommitInput & { sha: string };
 
 type CommitScope = {
@@ -341,29 +251,10 @@ type CommitScope = {
   observations: CommitObservation[];
 };
 
-/**
- * The first seven hex chars two spellings of one commit must share.
- *
- * A git abbreviation is always a prefix of the full sha, so the shared prefix is
- * what narrows the identity read to an index range instead of the whole repo.
- */
 const COMMIT_SHA_PREFIX_LENGTH = 7;
 
-/**
- * Distinct prefixes per identity read. Bounds the predicate rather than the
- * payload: `apps/api/AGENTS.md` requires every predicate to be bounded, and the
- * only thing limiting the ref count today is a producer-side courtesy constant.
- */
 export const COMMIT_PREFIX_QUERY_CHUNK = 100;
 
-/**
- * Group observations by `(org, repo)` and fold the prefix-compatible ones.
- *
- * Folding reproduces what the serial loop did implicitly: the second reconcile
- * of one commit read back the first's row and merged onto it. Without this a
- * batch carrying both an abbreviated and a full sha for the same commit would
- * insert two rows that never self-heal.
- */
 function foldCommitObservations(
   inputs: readonly ReconcileCommitInput[]
 ): Map<string, CommitScope> {
@@ -400,16 +291,10 @@ function foldCommitObservations(
   return scopes;
 }
 
-/** Git identity: one sha is a prefix of the other, within an already-scoped repo. */
 function isShaPrefixCompatible(left: string, right: string): boolean {
   return left.startsWith(right) || right.startsWith(left);
 }
 
-/**
- * Merge a later observation onto an earlier one, by the same field-level
- * provenance rules the stored-row update uses — so folding in memory and
- * reconciling through the database cannot disagree.
- */
 function mergeCommitObservations(
   base: CommitObservation,
   incoming: CommitObservation
@@ -473,13 +358,6 @@ function mergeCommitObservations(
   };
 }
 
-/**
- * Every stored row that could be git-identity-equal to something in this scope,
- * in as few reads as the prefix bound allows.
- *
- * A single distinct prefix keeps the plain `startsWith` predicate — the common
- * case, and the same statement shape the per-commit read issued.
- */
 async function loadExistingCommits(
   tx: CommitTx,
   scope: CommitScope
@@ -514,11 +392,6 @@ async function loadExistingCommits(
   return rows;
 }
 
-/**
- * The fullest git-identity-equal row for `sha` within an already-scoped
- * `(org, repo)`: one sha is a prefix of the other. A webhook full-sha row is
- * preferred over a desktop abbrev row, avoiding a needless sha expansion.
- */
 function selectPrefixMatch(
   candidates: readonly CommitDetail[],
   sha: string
@@ -535,7 +408,6 @@ function selectPrefixMatch(
   return match;
 }
 
-/** The insert payload for an observation with no stored row yet. */
 function buildCommitCreateData(
   observation: CommitObservation
 ): CommitCreateData {
@@ -559,13 +431,6 @@ function buildCommitCreateData(
   };
 }
 
-/**
- * The merge payload for an existing row, or `null` when it would be a no-op.
- *
- * Returning `null` is the batching win on a re-sync: the desktop re-sends its
- * full ref set on every tick, so without this the steady state pays one write
- * per commit to store values the row already holds.
- */
 function buildCommitUpdateData(
   existing: CommitDetail,
   observation: CommitObservation
@@ -628,7 +493,6 @@ function buildCommitUpdateData(
   return commitRowMatches(existing, data) ? null : data;
 }
 
-/** Whether the stored row already holds exactly what the merge would write. */
 function commitRowMatches(
   existing: CommitDetail,
   data: CommitUpdateData
@@ -650,7 +514,6 @@ function commitRowMatches(
   );
 }
 
-/** Dates compare by instant; two distinct objects can carry the same time. */
 function sameInstant(left: Date | null, right: Date | null): boolean {
   if (left === null || right === null) {
     return left === right;
@@ -658,14 +521,6 @@ function sameInstant(left: Date | null, right: Date | null): boolean {
   return left.getTime() === right.getTime();
 }
 
-/**
- * Every column one `createMany` row binds, named rather than counted.
- *
- * Derived from {@link CommitCreateData} so the budget cannot silently go stale:
- * a new column on the create payload fails `tsc` here until it is named, where
- * a hand-written `16` would simply start under-reserving and push the statement
- * past the ceiling it exists to stay under.
- */
 const COMMIT_CREATE_BIND_FIELDS: Record<keyof CommitCreateData, true> = {
   organizationId: true,
   repositoryFullName: true,
@@ -685,12 +540,6 @@ const COMMIT_CREATE_BIND_FIELDS: Record<keyof CommitCreateData, true> = {
   mergeCommitSha: true,
 };
 
-/**
- * Rows one identity-insert statement may carry.
- *
- * `createMany` binds no `where` of its own, so nothing is reserved beyond the
- * headroom {@link bindParameterChunkSize} already keeps for Prisma itself.
- */
 export const COMMIT_CREATE_CHUNK = bindParameterChunkSize(
   Object.keys(COMMIT_CREATE_BIND_FIELDS).length,
   0

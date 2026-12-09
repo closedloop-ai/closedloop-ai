@@ -1,8 +1,3 @@
-/**
- * @file pull-request-lifecycle-observation.test.ts
- * @description Pins the two "was this row actually measured" predicates:
- * the narrow lifecycle check and the broader evidence check that subsumes it.
- */
 import { describe, expect, it } from "vitest";
 import { ReviewDecision } from "./branch-checks.ts";
 import { GitHubPRState } from "./github-status.ts";

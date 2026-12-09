@@ -51,9 +51,6 @@ if (env && (await requireTelemetryExportOrExit(env, initRealtimeTracing()))) {
     });
   });
 
-  // SIGTERM starts the drain when the ECS API did not report the stop first,
-  // and is what lets a finished drain exit. SIGINT is a local stop and closes
-  // at once.
   process.once("SIGTERM", () => drain.start(DrainTrigger.Sigterm));
   process.once("SIGINT", () => {
     io.close(() => exitAfterShutdown(0));

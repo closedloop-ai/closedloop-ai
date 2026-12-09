@@ -7,12 +7,6 @@ import type { DetailsField } from "@repo/app/shared/components/generic-artifact-
 import type { ReactNode } from "react";
 import { useBranchesDataSourceOptional } from "../data-source/provider";
 
-/**
- * The Branch Details tab's custom-field rows (ISS-12302), keyed by the
- * branch's `artifactId` and read through the active source's optional
- * `customFieldValues`. A branch with no artifact, and desktop Local mode's
- * source, which has no reader, draw no Custom fields section and read nothing.
- */
 export function BranchShellCustomFieldRows({
   children,
   detail,

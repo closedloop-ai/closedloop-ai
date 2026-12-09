@@ -28,9 +28,6 @@ const entrypointMocks = vi.hoisted(() => ({
   verifyResetComplete: vi.fn(),
 }));
 
-// Toggles that make the generated client / seed phase-graph mocks throw at
-// import time, simulating the build-environment module-resolution failure that
-// caused the 2026-06-05 api-stage deploy failure. Reset in afterEach.
 const importFailureFlags = vi.hoisted(() => ({
   failSeedModule: false,
 }));
@@ -277,11 +274,6 @@ describe("seed entrypoint guard order", () => {
   );
 
   it("aborts before any reset/delete side effect when the seed phase graph fails to load", async () => {
-    // Regression guard for davetho's review: the seed phase modules (which
-    // value-import the generated client) must load AFTER the guards but BEFORE
-    // any destructive reset, so a load failure can never leave a `--reset`
-    // target wiped-but-not-reseeded. A localhost --reset passes the guards; the
-    // phase-graph import then fails, and the reset helpers must never run.
     importFailureFlags.failSeedModule = true;
     vi.resetModules();
     const restoreEnv = replaceSeedEnv({
@@ -314,16 +306,11 @@ describe("seed entrypoint guard order", () => {
       await expect(exitRejection).resolves.toMatchObject({
         message: "process.exit:1",
       });
-      // Guards passed: the first error is the main() catch ("❌ Seed failed"),
-      // not a guard reason — so the failure is the post-guard phase-graph import,
-      // which (per the fix) runs before `new PrismaClient`, the org preflight,
-      // and any reset/delete.
       const firstError = stderrSpy.mock.calls[0]?.map(String).join(" ") ?? "";
       expect(firstError).toContain("❌ Seed failed");
       expect(exitSpy).toHaveBeenCalledWith(1);
       expect(entrypointMocks.prismaClient).not.toHaveBeenCalled();
       expect(entrypointMocks.detectOrgConflicts).not.toHaveBeenCalled();
-      // The destructive reset path must never have executed.
       expect(entrypointMocks.resetOrgData).not.toHaveBeenCalled();
       expect(entrypointMocks.verifyResetComplete).not.toHaveBeenCalled();
       expect(
@@ -362,12 +349,6 @@ function runSeedCommand(
   });
 }
 
-/**
- * One in-process refusal case. `env` is annotated rather than inferred: the
- * cases set different subsets of the env keys, so an inferred table widens to a
- * union whose members carry `KEY?: undefined` and no longer satisfy
- * `replaceSeedEnv`'s `Record<string, string>`.
- */
 type SeedGuardRefusalCase = {
   name: string;
   argv: string[];

@@ -1,13 +1,3 @@
-/**
- * ISS-11347 — which parsed LLM requests become GenAI spans, when, and how often.
- *
- * A live import re-parses the whole transcript on every change, so the bridge
- * sees the same request over and over as a FRESH object, and a Claude request's
- * usage can still be growing when it is first seen. These pin that each request
- * is emitted exactly once with its final usage, that history and corrupt stamps
- * are never sent, that only per-request harnesses are read, and that neither
- * memory bound turns into a re-emit.
- */
 import assert from "node:assert/strict";
 import {
   TokenSourceIdentityAvailability,
@@ -34,7 +24,6 @@ import {
 
 const UNPRICED_MODEL = "acme-unreleased-model-9";
 const CLAUDE_ENTRY_SCHEME = "claude.transcript.entry.uuid";
-/** Past the bridge's settle window and its sweep period together. */
 const SETTLED_AFTER_MS = 150_000;
 
 afterEach(() => {
@@ -57,8 +46,6 @@ describe("GenAI request telemetry", () => {
       },
       Harness.Codex
     );
-    // A later parse can place a record ahead of ones already seen, shifting
-    // every index behind it; the key must not be the index.
     telemetry.observeLiveSession(
       {
         sessionId: "s1",
@@ -83,9 +70,6 @@ describe("GenAI request telemetry", () => {
 
   test("two round-trips sharing a carried stamp and model are two requests, each once", () => {
     const { emitted, telemetry } = boundTelemetry();
-    // Codex carries the last stamp onto a `token_count` that has none, so two
-    // round-trips can share one; each is still its own record, and the second
-    // may only be written after a parse has already sent the first.
     const series = [record(1, { output: 5 }), record(1, { output: 7 })];
     for (const tokenSeries of [series.slice(0, 1), series, series]) {
       telemetry.observeLiveSession(
@@ -151,8 +135,6 @@ describe("GenAI request telemetry", () => {
       scheme: CLAUDE_ENTRY_SCHEME,
       sourceRecordIds: ["0f8b5e8e-6a8d-4f2a-9a4e-2c1f0b7d9e11"],
     };
-    // Claude writes a line per content block, so the first parse of a request
-    // can carry a partial output count that later lines grow.
     telemetry.observeLiveSession(
       {
         sessionId: "s1",
@@ -213,7 +195,6 @@ describe("GenAI request telemetry", () => {
       },
       Harness.Claude
     );
-    // Let everything still held settle, so a stale partial copy would ship too.
     clock.nowMs += SETTLED_AFTER_MS;
     vi.advanceTimersByTime(SETTLED_AFTER_MS);
 
@@ -226,8 +207,6 @@ describe("GenAI request telemetry", () => {
   test("a Claude request whose source id degrades mid-stream still ships once, with its final usage", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const { clock, emitted, telemetry } = boundTelemetry();
-    // A later line of the same message with no usable UUID makes the parser
-    // report the record's provenance as unavailable from then on.
     telemetry.observeLiveSession(
       {
         sessionId: "s1",
@@ -265,7 +244,6 @@ describe("GenAI request telemetry", () => {
       },
       Harness.Claude
     );
-    // Let everything still held settle, so a stale partial copy would ship too.
     clock.nowMs += SETTLED_AFTER_MS;
     vi.advanceTimersByTime(SETTLED_AFTER_MS);
 
@@ -341,7 +319,6 @@ describe("GenAI request telemetry", () => {
       );
     }
 
-    // s1's request was held first, so it is the one that ships.
     assert.deepEqual(stampedAt(emitted), [1000]);
   });
 
@@ -365,7 +342,6 @@ describe("GenAI request telemetry", () => {
       Harness.Codex
     );
 
-    // Only the requests stamped AT the bind and at the skew bound qualify.
     assert.deepEqual(stampedAt(emitted), [0, 60_000]);
   });
 
@@ -382,7 +358,6 @@ describe("GenAI request telemetry", () => {
         harness
       );
     }
-    // Positive control: the same series on a per-request harness does emit.
     telemetry.observeLiveSession(
       {
         sessionId: "codex",
@@ -438,8 +413,6 @@ describe("GenAI request telemetry", () => {
 
   test("the cap forgets the oldest stamp, so an older request a later parse adds still ships", () => {
     const { emitted, telemetry } = boundTelemetry({ capacity: 2 });
-    // A folded root appends its child's requests after its own, so the order
-    // the bridge first sees requests in is not their time order.
     const parent = [record(5), record(6)];
     const child = [
       record(2, { subagentId: "agent-1" }),
@@ -480,8 +453,6 @@ describe("GenAI request telemetry", () => {
     const { clock, emitted, telemetry } = boundTelemetry();
     const startedAt = new Date(BOUND_AT_MS).toISOString();
     const windowMs = codexBurstWindowMs();
-    // A resume replays the original rollout, freshly stamped, in a burst the
-    // parser strips only once it can see all of it.
     const replayed = [record(0.1), record(0.2), record(0.3)];
     const genuine = record(1.7);
     telemetry.observeLiveSession(
@@ -496,12 +467,10 @@ describe("GenAI request telemetry", () => {
 
     clock.nowMs += windowMs;
     const later = record(windowMs / 1000 + 4);
-    // Once the window closes the parser has stripped the replay...
     telemetry.observeLiveSession(
       { sessionId: "resumed", model: null, startedAt, tokenSeries: [later] },
       Harness.Codex
     );
-    // ...and a genuine early request is still offered, so it ships once.
     telemetry.observeLiveSession(
       {
         sessionId: "fresh",
@@ -543,7 +512,6 @@ describe("GenAI request telemetry", () => {
       },
       Harness.Codex
     );
-    // A pass that refuses nothing reports nothing.
     telemetry.observeLiveSession(
       {
         sessionId: "s1",

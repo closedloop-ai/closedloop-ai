@@ -4,54 +4,32 @@ import {
 } from "@closedloop-ai/design-system/components/ui/grid-table-v2";
 import {
   TableChangeCell,
+  TableCountCell,
   TableNumberCell,
 } from "@closedloop-ai/design-system/components/ui/table-cell-primitives";
 import { TableGridHeaderV2 } from "@closedloop-ai/design-system/components/ui/table-grid-header-v2";
 import { ColumnAlignment } from "@closedloop-ai/design-system/lib/column-registry";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MessageSquareIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { describe, expect, it } from "vitest";
-
-/**
- * ISS-9313. The column registry declared an accessible name, an alignment and a
- * per-column movability long before anything rendered them, so a registry that
- * validated clean was not proof that a blank-label column announced a name.
- * These settle that the three declarations reach the ELEMENT.
- *
- * Every case pairs the declaring column with a plain sibling, because the
- * absence of an affordance only means something beside a column that has one.
- */
 
 type Row = { id: string; name: string; cost: string };
 
 const ROWS: Row[] = [{ id: "1", name: "Alpha", cost: "12" }];
 const LEADING_LABEL = "Name";
-/** Lead track + one per data column. Widths are arbitrary; pairing is not. */
 const TEMPLATE = "240px 120px 90px";
 
-/** Written out rather than imported: importing would police nothing. */
 const JUSTIFY_END_CLASS = "justify-end";
-/**
- * The margin `TableNumberCell` pushes ITSELF to the trailing edge with, and the
- * reason a cell's `JUSTIFY_END_CLASS` is inert over one: an auto margin eats the
- * free space the justification would otherwise distribute (ISS-9821).
- */
 const AUTO_MARGIN_CLASS = "ml-auto";
-/**
- * `GridEmptyValue`'s em-dash. It is the only `TableChangeCell` state with free
- * space to be moved through — the bars themselves are `w-full` — so it is what
- * a change cell's answer to its column is readable ON.
- */
 const EMPTY_VALUE_TEXT = "—";
+const CHANGE_ADDITIONS_TEXT = "+184";
 
-/** The resize handle states its column and its width; only the column matters here. */
 const RESIZE_COST_HANDLE = /Resize Cost column/;
 const RESIZE_ACTIONS_HANDLE = /Resize Actions column/;
 const RESIZE_ROW_ACTIONS_HANDLE = /Resize Row actions column/;
 const RESIZE_OVERRIDE_HANDLE = /Resize Total cost in USD column/;
-/** The drag payload type the header writes and reads. */
 const COLUMN_DRAG_TYPE = "text/x-grid-table-column";
-/** The inset rail a cell paints while it is a live drop target. */
 const DROP_TARGET_CLASS = "shadow-[inset_2px_0_0_var(--primary)]";
 
 const PLAIN_COLUMNS: GridTableV2Column[] = [
@@ -106,11 +84,6 @@ describe("GridTableV2 column ariaLabel", () => {
   });
 
   it("ignores ariaLabel on a column that HAS a visible label", () => {
-    // The validator accepts this pair — `MissingAccessibleName` only refuses a
-    // blank label with no `ariaLabel` — so nothing upstream stops a slice author
-    // writing a fuller description here. Applying it would leave the accessible
-    // name not containing the visible word, which is a WCAG 2.5.3 failure on
-    // every operable control in the cell.
     renderGrid([{ id: "cost", label: "Cost", ariaLabel: "Total cost in USD" }]);
 
     expect(
@@ -151,8 +124,6 @@ describe("GridTableV2 column ariaLabel", () => {
       { onSort: () => 0, sortBy: null }
     );
 
-    // The header cell and its sort button are two separate focusable things, so
-    // naming the cell does not name the control inside it.
     expect(
       screen.getByRole("button", { name: "Row actions" })
     ).toBeInTheDocument();
@@ -162,8 +133,6 @@ describe("GridTableV2 column ariaLabel", () => {
 
 describe("TableGridHeaderV2 outside a grid", () => {
   it("emits no aria-label on a cell that is not a columnheader", () => {
-    // `aria-label` is prohibited on a role-less element, and this header only
-    // becomes a `columnheader` when it sits inside a `role="grid"`.
     const { container } = render(
       <TableGridHeaderV2
         columns={[{ id: "actions", label: "", ariaLabel: "Row actions" }]}
@@ -213,8 +182,6 @@ describe("GridTableV2 column align", () => {
         "Cost"
       )
     ).toBe(true);
-    // The negative sibling: a predicate returning true for every header would
-    // satisfy the assertion above and prove nothing.
     expect(
       labelResolvesToEndAligned(
         screen.getByRole("columnheader", { name: "Actions" }),
@@ -241,8 +208,6 @@ describe("GridTableV2 column align", () => {
     const header = screen.getByRole("columnheader", { name: "Cost" });
     const label = within(header).getByText("Cost");
     expect(label.classList.contains("flex-1")).toBe(false);
-    // The sort button is the container ISS-5333 named: `flex-1` on it leaves the
-    // cell's `justify-end` nothing to distribute.
     expect(label.closest("button")?.classList.contains("flex-1")).toBe(false);
   });
 
@@ -265,8 +230,6 @@ describe("GridTableV2 column align", () => {
     const label = within(button).getByText("Cost");
     const indicator = button.querySelector("svg");
     expect(indicator).not.toBeNull();
-    // Document order inside the button: the caret has to come BEFORE the label,
-    // or the label is inset from the rail by the caret's width.
     const inOrder = Array.from(button.querySelectorAll("svg, span"));
     expect(inOrder.indexOf(indicator as Element)).toBeLessThan(
       inOrder.indexOf(label)
@@ -286,22 +249,6 @@ describe("GridTableV2 column align", () => {
   });
 });
 
-/**
- * ISS-9821. The cases above assert the CELL's justification; these assert where
- * the VALUE actually lands, which is a different question the moment the value
- * is the node every real host renders. A `TableNumberCell` pushes itself right
- * with `ml-auto` and eats the free space `justify-end` would distribute, so a
- * cell-class assertion over one proves nothing about the figure inside it — the
- * same inert-justify trap the header half of ISS-9313 went to real trouble to
- * avoid.
- *
- * Every case here reads the FIGURE's own class, never its cell's. A predicate
- * that ORed the two — "is anything pushing this right" — was this block's first
- * revision and was itself a false green: `justify-end` lands on the cell for an
- * End column from a line this feature never touches, so the End case passed
- * with the publishing logic inverted (review-soul, class B). Where the cell's
- * justification is part of the claim, it is asserted separately and on purpose.
- */
 describe("GridTableV2 column align over the canonical value primitives", () => {
   const figurePushesItselfRight = (columnId: string, text: string) =>
     within(dataCell(columnId))
@@ -311,8 +258,6 @@ describe("GridTableV2 column align over the canonical value primitives", () => {
   it("leaves the figure at the trailing edge under a start-aligned header while the gate is closed", () => {
     renderGrid([{ id: "cost", label: "Cost", align: ColumnAlignment.Start }]);
 
-    // The defect, asserted as today's behaviour: the header obeys the column
-    // and the value does not, so the two disagree.
     expect(
       labelResolvesToEndAligned(
         screen.getByRole("columnheader", { name: "Cost" }),
@@ -328,9 +273,6 @@ describe("GridTableV2 column align over the canonical value primitives", () => {
     });
 
     expect(figurePushesItselfRight("cost", "12")).toBe(false);
-    // Nothing ELSE is moving it: a start-aligned column paints no justification
-    // on its cell either, so the figure is at the leading edge rather than
-    // merely missing one of two mechanisms.
     expect(dataCell("cost")).not.toHaveClass(JUSTIFY_END_CLASS);
   });
 
@@ -343,10 +285,6 @@ describe("GridTableV2 column align over the canonical value primitives", () => {
   });
 
   it("leaves a column carrying NO alignment on the primitive's own default", () => {
-    // The whole reason opening the gate moves nothing as shipped: every
-    // production v2 host hand-builds its column array and sets no `align`, and
-    // an absent one must not be read as a declared `Start`. A REGISTRY-built
-    // column always carries one, so this is the hand-built case only.
     renderGrid([{ id: "cost", label: "Cost" }], {
       alignValuesToColumn: true,
     });
@@ -372,19 +310,105 @@ describe("GridTableV2 column align over the canonical value primitives", () => {
       />
     );
 
-    // A duration rendered through the numeric primitive under a numeric column
-    // is the shipped case (`custom-field-cells.tsx` does exactly this), so the
-    // column must not overrule an explicit opt-out.
     expect(figurePushesItselfRight("cost", "12")).toBe(false);
   });
 
-  /**
-   * `TableChangeCell` reads the same context as `TableNumberCell` rather than
-   * hardcoding `alignEnd: true`, and `artifact-cell.tsx` renders the two under
-   * adjacent columns (`lineChanges` beside `creationCost`), so the pair really
-   * does sit side by side in production. These two pin the parity its prop
-   * docstring claims: the same declared alignment, the same answer, both ways.
-   */
+  const renderFilledChangeBesideNumber = (align: ColumnAlignment) =>
+    render(
+      <GridTableV2<Row>
+        alignValuesToColumn
+        columns={[
+          { id: "cost", label: "Cost", align },
+          { id: "changes", label: "Changes", align },
+        ]}
+        getRowId={(row) => row.id}
+        gridTemplateColumns={TEMPLATE}
+        items={ROWS}
+        leadingLabel={LEADING_LABEL}
+        renderCell={(columnId, row) =>
+          columnId === "cost" ? (
+            <TableNumberCell value={row.cost} />
+          ) : (
+            <TableChangeCell additions={184} deletions={7} />
+          )
+        }
+        renderLead={(row) => row.name}
+      />
+    );
+
+  const changeFigureJustifiedEnd = () =>
+    within(dataCell("changes"))
+      .getByText(CHANGE_ADDITIONS_TEXT)
+      .parentElement?.classList.contains(JUSTIFY_END_CLASS) ?? false;
+
+  it("keeps a filled change figure on the number cell's trailing edge", () => {
+    renderFilledChangeBesideNumber(ColumnAlignment.End);
+
+    expect(figurePushesItselfRight("cost", "12")).toBe(true);
+    expect(changeFigureJustifiedEnd()).toBe(true);
+  });
+
+  it("keeps a filled change figure on the number cell's leading edge", () => {
+    renderFilledChangeBesideNumber(ColumnAlignment.Start);
+
+    expect(figurePushesItselfRight("cost", "12")).toBe(false);
+    expect(changeFigureJustifiedEnd()).toBe(false);
+  });
+
+  const renderCount = (
+    align: ColumnAlignment,
+    count: number | null,
+    onClick?: () => void
+  ) =>
+    render(
+      <GridTableV2<Row>
+        alignValuesToColumn
+        columns={[{ id: "comments", label: "Comments", align }]}
+        getRowId={(row) => row.id}
+        gridTemplateColumns={TEMPLATE}
+        items={ROWS}
+        leadingLabel={LEADING_LABEL}
+        renderCell={() => (
+          <TableCountCell
+            count={count}
+            icon={MessageSquareIcon}
+            onClick={onClick}
+          />
+        )}
+        renderLead={(row) => row.name}
+      />
+    );
+
+  it("moves a count to the trailing edge of an end-aligned column", () => {
+    renderCount(ColumnAlignment.End, 3);
+
+    expect(
+      within(dataCell("comments")).getByText("3").parentElement
+    ).toHaveClass(AUTO_MARGIN_CLASS);
+  });
+
+  it("leaves a count on the leading edge of a start-aligned column", () => {
+    renderCount(ColumnAlignment.Start, 3);
+
+    expect(
+      within(dataCell("comments")).getByText("3").parentElement
+    ).not.toHaveClass(AUTO_MARGIN_CLASS);
+  });
+
+  it("moves a clickable count to the trailing edge of an end-aligned column", () => {
+    renderCount(ColumnAlignment.End, 3, () => 0);
+
+    expect(
+      within(dataCell("comments")).getByRole("button", { name: "3 items" })
+    ).toHaveClass(AUTO_MARGIN_CLASS);
+  });
+
+  it("moves an empty count's em-dash with its column", () => {
+    renderCount(ColumnAlignment.End, null);
+
+    expect(figurePushesItselfRight("comments", EMPTY_VALUE_TEXT)).toBe(true);
+  });
+
   const renderChangeBesideNumber = (align: ColumnAlignment) =>
     render(
       <GridTableV2<Row>
@@ -446,10 +470,6 @@ describe("GridTableV2 per-column movability", () => {
   });
 
   it("keeps an immovable column as a DROP TARGET for the columns that do move", () => {
-    // `handleColumnDrop` moves the dragged column to the drop target's index,
-    // so in this exact two-column config `cost` would advertise itself as
-    // draggable while the only other header refused the drop, and the reorder
-    // could never complete.
     renderGrid(PLAIN_COLUMNS, {
       columnOrder: ["cost", "actions"],
       onColumnOrderChange: () => 0,
@@ -462,18 +482,9 @@ describe("GridTableV2 per-column movability", () => {
     });
     headerCell("actions").dispatchEvent(dragOver);
 
-    // A handled dragover calls preventDefault; an unhandled one leaves the
-    // event un-cancelled and the browser refuses the drop.
     expect(dragOver.defaultPrevented).toBe(true);
   });
 
-  /**
-   * whitlockk cid 3961205951. Enter, over and drop are all gated on
-   * `isOrderedColumn` because a fixed column is a valid drop TARGET; leaving
-   * only the LEAVE handler on `canReorder` meant the highlight it just turned
-   * on had nothing to turn it off, so it stayed lit until another drop or an
-   * unrelated render.
-   */
   it("clears the drop highlight it set when the pointer leaves a fixed column", () => {
     renderGrid(PLAIN_COLUMNS, {
       columnOrder: ["cost", "actions"],
@@ -484,7 +495,6 @@ describe("GridTableV2 per-column movability", () => {
     fireEvent.dragEnter(headerCell("actions"), {
       dataTransfer: { types: [COLUMN_DRAG_TYPE] },
     });
-    // The enter half has to land, or the leave half is asserting nothing.
     expect(headerCell("actions").className).toContain(DROP_TARGET_CLASS);
 
     fireEvent.dragLeave(headerCell("actions"), { relatedTarget: null });
@@ -499,9 +509,6 @@ describe("GridTableV2 per-column movability", () => {
       movableColumnIds: ["cost"],
     });
 
-    // Positions rather than the whole list: the fixed leading identity column
-    // carries a `data-column-id` of its own, and this case is about where the
-    // two DATA columns landed relative to each other.
     const headers = screen
       .getAllByRole("columnheader")
       .map((cell) => cell.getAttribute("data-column-id"));
@@ -541,14 +548,6 @@ describe("GridTableV2 per-column resizability", () => {
     ).toBeInTheDocument();
   });
 
-  /**
-   * marisolashgrove cid 3961273890. The two props are independent by design, so
-   * the list NARROWS the width map and must not widen it. An id listed here but
-   * unseeded in `columnWidths` rendered a handle whose `getColumnWidth` fell
-   * through to the shared floor — announcing "60 pixels" for a column painting
-   * at 200 and committing 60 + delta on the first drag, a snap that was
-   * structurally impossible while the list WAS the keys of the map.
-   */
   it("refuses a handle to a declared id the width map never measured", () => {
     renderGrid(PLAIN_COLUMNS, {
       columnWidths: { cost: 120 },
@@ -565,15 +564,6 @@ describe("GridTableV2 per-column resizability", () => {
   });
 });
 
-/**
- * Ported from `agents-count-column-alignment.test.tsx`. A class assertion is NOT
- * alignment: `justify-end` on a container whose child already ate the free space
- * moves nothing, and that false green is exactly how ISS-5333 shipped. Walk from
- * the label to the cell and ask whether anything can still move it.
- *
- * A `function` rather than the `const` it started as, because ISS-9821's block
- * asks the same question of the VALUE and both blocks call this for the header.
- */
 function labelResolvesToEndAligned(header: HTMLElement, text: string): boolean {
   const label = within(header).getByText(text);
   let node: HTMLElement | null = label;

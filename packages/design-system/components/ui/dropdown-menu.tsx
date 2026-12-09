@@ -4,6 +4,13 @@ import * as React from "react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 
+import {
+  MENU_COLLISION_PADDING,
+  MENU_CONTENT_CLASS_NAME,
+  MENU_ITEM_CLASS_NAME,
+  MENU_LABEL_CLASS_NAME,
+  MENU_SEPARATOR_CLASS_NAME,
+} from "@closedloop-ai/design-system/lib/menu-styles"
 import { cn } from "@closedloop-ai/design-system/lib/utils"
 
 function DropdownMenu({
@@ -46,7 +53,7 @@ function DropdownMenuContent({
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         className={cn(
-          "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md",
+          MENU_CONTENT_CLASS_NAME,
           className
         )}
         {...props}
@@ -78,7 +85,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "focus:!bg-muted focus:text-foreground data-[highlighted]:!bg-muted hover:!bg-muted hover:text-foreground data-[variant=destructive]:text-destructive data-[variant=destructive]:hover:!bg-destructive/8 data-[variant=destructive]:focus:!bg-destructive/8 data-[variant=destructive]:data-[highlighted]:!bg-destructive/8 dark:data-[variant=destructive]:hover:!bg-destructive/8 dark:data-[variant=destructive]:focus:!bg-destructive/8 dark:data-[variant=destructive]:data-[highlighted]:!bg-destructive/8 data-[variant=destructive]:focus:text-destructive data-[variant=destructive]:*:[svg]:!text-destructive [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg]:transition-colors hover:[&_svg:not([class*='text-'])]:text-current focus:[&_svg:not([class*='text-'])]:text-current data-[highlighted]:[&_svg:not([class*='text-'])]:text-current relative flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        MENU_ITEM_CLASS_NAME,
         className
       )}
       {...props}
@@ -159,7 +166,7 @@ function DropdownMenuLabel({
       data-slot="dropdown-menu-label"
       data-inset={inset}
       className={cn(
-        "px-2 py-1.5 text-sm font-medium data-[inset]:pl-8",
+        MENU_LABEL_CLASS_NAME,
         className
       )}
       {...props}
@@ -174,7 +181,7 @@ function DropdownMenuSeparator({
   return (
     <DropdownMenuPrimitive.Separator
       data-slot="dropdown-menu-separator"
-      className={cn("bg-border -mx-1 my-1 h-px", className)}
+      className={cn(MENU_SEPARATOR_CLASS_NAME, className)}
       {...props}
     />
   )
@@ -228,12 +235,14 @@ function DropdownMenuSubTrigger({
 
 function DropdownMenuSubContent({
   className,
+  collisionPadding = MENU_COLLISION_PADDING,
   onFocusOutside,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
   return (
     <DropdownMenuPrimitive.SubContent
       data-slot="dropdown-menu-sub-content"
+      collisionPadding={collisionPadding}
       onFocusOutside={(event) => {
         onFocusOutside?.(event)
         if (isMenuContainer(event.target)) {
@@ -241,7 +250,7 @@ function DropdownMenuSubContent({
         }
       }}
       className={cn(
-        "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-md border p-1 shadow-lg",
+        "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
         className
       )}
       {...props}
@@ -249,24 +258,6 @@ function DropdownMenuSubContent({
   )
 }
 
-/**
- * ISS-7120. Radix closes a submenu whenever focus lands outside it, and its own
- * `onItemLeave` puts focus on the PARENT MENU CONTAINER the moment the pointer
- * stops being over the sub-trigger. The pointer stops being over the trigger
- * when the trigger moves, not only when the person moves: anything that changes
- * the height of the layout ABOVE the menu's anchor — on Desktop, the
- * first-launch import splash animating its own `max-height` over 500ms directly
- * above the page content — slides the whole anchored menu under a cursor that
- * never moved. Chromium re-dispatches the boundary events at the SAME
- * clientX/clientY for every frame of that slide, Radix reads them as a leave,
- * and the submenu the person is aiming at closes with the row under the cursor
- * still mid-click.
- *
- * A menu container is not a focus destination anyone picks; it is only ever
- * Radix bouncing focus off an item. Every focus change a person actually makes
- * lands on a menu item, on the submenu's own search box, or outside the menu
- * entirely — and each of those still closes the submenu.
- */
 function isMenuContainer(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.getAttribute("role") === "menu"
 }

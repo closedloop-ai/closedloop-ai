@@ -1,15 +1,3 @@
-/**
- * @file transcript-lane-recovery-door.test.ts
- * @description ISS-9884 (PLN-1986 §5, D-5): the transcript lane's recovery door.
- *
- * The merged "Transcript upload paused" copy promises "It resumes automatically
- * once that's restored." These cases are what make that sentence checkable: both
- * doors (an event, and the widening window with no event at all), the revival of
- * the rows the give-up paused — asserted by the revived transcript UPLOADING, not
- * by the stamp clearing, because a door that cleared the stamp and stranded every
- * paused row would pass the latter — and the bound that stops a revived row
- * buying a fresh run.
- */
 import assert from "node:assert/strict";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { test } from "vitest";
@@ -72,7 +60,6 @@ test("ISS-9884 event door: an event that lands before a relaunched lane has read
     await lane.tickAt(START_MS);
     assert.equal(await lane.laneGaveUpAt(), iso(START_MS));
 
-    // A new process, which has not read the durable stamp when the event fires.
     lane.relaunch();
     lane.clock.ms = START_MS + MINUTE_MS;
     await lane.observeFresh("sess-b");
@@ -96,7 +83,6 @@ test("ISS-9884 event door: an event that lands before a relaunched lane has read
 
 test("ISS-9884 event door: an event that lands before the drain has seen a target switch re-arms the NEW target's give-up", async () => {
   await withLaneHarness(async (lane) => {
-    // ct-2 gave up in an earlier session; its durable stamp is all that remains.
     await lane.store.recordLaneGiveUp(
       buildTranscriptSyncSourceKey("ct-2"),
       iso(START_MS)
@@ -106,7 +92,6 @@ test("ISS-9884 event door: an event that lands before the drain has seen a targe
     await lane.tickAt(START_MS);
     await lane.observeFresh("sess-b");
 
-    // The identity changes, and its door fires before any pass has run under it.
     lane.cloud.mode = CloudMode.Healthy;
     lane.target.id = "ct-2";
     lane.service.noteLaneRecoverySignal();
@@ -156,8 +141,6 @@ test("ISS-9884 D-5: rows the skip-answering outage paused are anchored to the FI
     lane.cloud.recordedSkipReason = TranscriptSkipReason.EnvironmentUnavailable;
     await lane.seedStalledRow("sess-a", PAST_CEILING_MS);
     await lane.seedStalledRow("sess-b", PAST_CEILING_MS);
-    // sess-b's plan waits until sess-a's crossing is acked and is sent a minute
-    // later: two rows crossing, in order, at two different instants.
     let releaseB: () => void = () => undefined;
     lane.cloud.beforePlan.set(
       "sess-b",
@@ -254,7 +237,6 @@ test("ISS-9884: a revived row cannot buy a fresh run — its lane-wide failure r
       "that failure re-stamps the lane at once"
     );
 
-    // The row's own floor makes it due at +10; the widened window opens at +15.
     for (let minute = 6; minute < 15; minute += 1) {
       await lane.tickAt(START_MS + minute * MINUTE_MS);
     }
@@ -305,8 +287,6 @@ test("ISS-9884: a row paused under one compute target is revived by no door anot
       "paused under ct-1"
     );
 
-    // Another identity takes over with the cloud healthy. It has never given up,
-    // so its first hydration owes a revival, and the sign-in owes one as well.
     lane.cloud.mode = CloudMode.Healthy;
     lane.target.id = "ct-2";
     lane.service.noteLaneRecoverySignal();
@@ -323,7 +303,6 @@ test("ISS-9884: a row paused under one compute target is revived by no door anot
       "and nothing of it is attempted under ct-2: the one post is the crossing that paused it"
     );
 
-    // Back under the target that paused it, whose own window door has opened.
     lane.target.id = COMPUTE_TARGET;
     await lane.tickAt(START_MS + 5 * MINUTE_MS);
 
@@ -340,8 +319,6 @@ test("ISS-9884: an attempt that began with no compute target is paused under non
     lane.cloud.mode = CloudMode.BucketUnset;
     lane.cloud.recordedSkipReason = TranscriptSkipReason.EnvironmentUnavailable;
     await lane.seedStalledRow("sess-a", PAST_CEILING_MS);
-    // The drain snapshots no target; a sign-in resolves ct-1 while the attempt
-    // is in flight, so ct-1 is live when the crossing's skip is decided.
     lane.target.id = null;
     lane.cloud.onPlan = () => {
       lane.target.id = COMPUTE_TARGET;
@@ -401,7 +378,6 @@ test("ISS-9884: an attempt that began with no compute target is paused under non
   });
 });
 
-/** The target each skip for `externalSessionId` was SENT under, from the wire. */
 function skipTargetsFor(
   lane: LaneHarness,
   externalSessionId: string
@@ -414,7 +390,6 @@ function skipTargetsFor(
     .map((post) => post.computeTargetId);
 }
 
-/** The raw persisted pause columns, so a NULL is told apart from a value. */
 async function pausedUnder(lane: LaneHarness, externalSessionId: string) {
   const row = await lane.prisma.client.transcriptSyncState.findUnique({
     where: {
@@ -428,7 +403,6 @@ async function pausedUnder(lane: LaneHarness, externalSessionId: string) {
   };
 }
 
-/** What an uploaded, settled transcript row reads as. */
 const UPLOADED_ROW = {
   status: TranscriptSyncStatus.Idle,
   syncedByteOffset: UPLOADED_OFFSET,
@@ -448,11 +422,6 @@ function countPlanPosts(lane: LaneHarness): number {
   return lane.posts.filter((post) => post.path === SYNC_PLAN_PATH).length;
 }
 
-/**
- * The kick fires its sweep and does not return it. A view over the live service
- * captures each sweep so the case can await the drain it ends with, rather than
- * guessing how many turns that takes.
- */
 function captureSweeps(live: TranscriptSyncService): {
   service: TranscriptSyncService;
   sweeps: Promise<void>[];

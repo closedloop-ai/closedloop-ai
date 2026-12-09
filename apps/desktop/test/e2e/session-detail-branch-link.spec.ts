@@ -2,12 +2,12 @@
  * ISS-5567 regression, on the ELECTRON adapter: the session detail's Branch row
  * is a LIVE link to that branch's detail page.
  *
- * The bug: the shared Properties pane
- * (`packages/app/agents/components/detail/agent-session-detail-view.tsx`) gates
- * the link on `session.branch && session.branchArtifactId && getBranchHref`. The
+ * The bug: the session's Branch row gates its link on a route id plus a
+ * `getBranchHref` builder (since ISS-13145, the branch's row in the Details
+ * tab's linked-artifacts table, `session-linked-artifact-groups.ts`). The
  * desktop renderer supplied the builder, but nothing on the desktop path ever
  * populated `branchArtifactId` — so the same session rendered a link on web and
- * inert mono text on desktop.
+ * inert text on desktop.
  *
  * Why this spec exists ALONGSIDE the mounted tests (codex review on #4650, and
  * the "UI bug fix ⇒ regression e2e" rule in `apps/desktop/AGENTS.md`): the
@@ -15,7 +15,7 @@
  * id, so they prove the SHELL renders what it is handed and that the id parses.
  * They cannot fail if the production chain breaks. This one seeds a real branch
  * artifact into the real SQLite store and drives
- *   SQLite → db-host worker → IPC → renderer → Properties pane → click → route,
+ *   SQLite → db-host worker → IPC → renderer → Details tab → click → route,
  * which is the whole path ISS-5567 actually changed. It fails without the fix:
  * before it, the Branch row had no anchor at all.
  *
@@ -35,6 +35,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { ArtifactType } from "@repo/api/src/types/artifact.ts";
 // Explicit `.ts` extensions: the Playwright runner resolves these deep paths
 // itself and neither `@repo/api` nor `@repo/app` ships an `exports` map, so an
 // extensionless specifier does not resolve at run time (same note as
@@ -42,11 +43,14 @@ import { expect, test } from "@playwright/test";
 // rather than hand-writing the id keeps this spec honest: a change to either
 // would move the expected href with it.
 import { encodeBranchId } from "@repo/api/src/types/branch.ts";
+import { ArtifactRefRelation } from "@repo/api/src/types/session-artifact-link.ts";
+import { LINKED_ARTIFACT_GROUP_HEADINGS } from "@repo/app/shared/components/generic-artifact-surface/preview/components/linked-artifact-groups.ts";
 import { NavReferrerSurface } from "@repo/app/shared/lib/nav-referrer.ts";
 import {
   breadcrumbParentLink,
   gotoHash,
   launchDesktopApp,
+  openSessionDetails,
 } from "./helpers/desktop-app";
 import {
   seedNoPullRequestBranch,
@@ -60,27 +64,14 @@ const SEED = {
   sessionId: "iss-5567-session-detail-branch-link-session",
 } as const;
 
-/**
- * The route id the desktop main process resolves for this seed
- * (`session-branch-route.ts` → `encodeBranchId`), and the id the Branches list
- * mints for the same `(repo, branch)` pair. The desktop navigation adapter
- * renders it hash-prefixed, and `desktopBranchDetailHref` percent-encodes the
- * already-encoded composite once more (`acme%2Fweb::iss-5567-…`) — the exact
- * shape `branches-row-click.spec.ts` asserts on the list side.
- */
 const BRANCH_ID = encodeBranchId({
   branchName: SEED.branchName,
   repoFullName: SEED.repoFullName,
 });
-// FEA-4262: the Branch link carries `?from=session` so the branch detail's Back
-// returns to the sessions surface the user came from.
 const BRANCH_LINK_HREF = `#/branches/${encodeURIComponent(BRANCH_ID)}?from=${NavReferrerSurface.Session}`;
 const BRANCH_DETAIL_HASH = /^#\/branches\/.+/;
 
 const SESSION_TITLE_SELECTOR = ".sd3-head h1";
-const PROPERTIES_SECTION_SELECTOR = "section.prd-props-section";
-const PROPERTIES_BUTTON_NAME = "Properties";
-const BRANCH_ROW_LABEL = "Branch";
 const MOUNT_TIMEOUT_MS = 30_000;
 
 test.describe("Session detail Branch link (ISS-5567)", () => {
@@ -90,8 +81,6 @@ test.describe("Session detail Branch link (ISS-5567)", () => {
     const claudeHome = fs.mkdtempSync(
       path.join(os.tmpdir(), "desktop-session-branch-link-claude-")
     );
-    // Isolate CODEX_HOME: unset, the boot Codex collector reads the real
-    // ~/.codex/sessions and would ingest a developer's rollouts alongside the seed.
     const codexHome = fs.mkdtempSync(
       path.join(os.tmpdir(), "desktop-session-branch-link-codex-")
     );
@@ -100,9 +89,6 @@ test.describe("Session detail Branch link (ISS-5567)", () => {
     );
 
     try {
-      // Launch 1 — create + migrate the SQLite schema, then close so the seed
-      // writes with the app DOWN (a running app does not observe another
-      // process's writes to its own store).
       const first = await launchDesktopApp({
         env: { CLAUDE_HOME: claudeHome, CODEX_HOME: codexHome },
         keepUserDataDir: true,
@@ -114,12 +100,10 @@ test.describe("Session detail Branch link (ISS-5567)", () => {
         await first.cleanup();
       }
 
-      // A `kind='branch'` artifact plus the `git_push` write link the resolver
-      // reads. This is the whole corpus ISS-5567 needs: the branch identity the
-      // route id is built from lives on the ARTIFACT, not on the session.
-      await seedNoPullRequestBranch(userDataDir, SEED);
+      await seedNoPullRequestBranch(userDataDir, SEED, {
+        branchRelation: ArtifactRefRelation.Created,
+      });
 
-      // Launch 2 — the real local detail read projects the seeded corpus.
       const { page, pageErrors, cleanup } = await launchDesktopApp({
         env: {
           CLAUDE_HOME: claudeHome,
@@ -130,45 +114,35 @@ test.describe("Session detail Branch link (ISS-5567)", () => {
       });
 
       try {
+        // The title is the Session tab's header, so the detail opens on that
+        // tab and switches to Details once mounted, as the sibling specs do.
         await gotoHash(page, `/sessions/${SEED.sessionId}`);
         await expect(page.locator(SESSION_TITLE_SELECTOR)).toHaveText(
           SEED.sessionId,
           { timeout: MOUNT_TIMEOUT_MS }
         );
 
-        // Open the pane. `visible=true` scopes past any keep-alive-hidden view.
-        const propertiesSection = page
-          .locator(PROPERTIES_SECTION_SELECTOR)
-          .locator("visible=true")
-          .first();
-        await expect(propertiesSection).toBeVisible({
-          timeout: MOUNT_TIMEOUT_MS,
-        });
-        await page
-          .getByRole("button", { name: PROPERTIES_BUTTON_NAME })
-          .locator("visible=true")
-          .first()
-          .click();
-        await expect(propertiesSection).toHaveAttribute("data-open", "true");
+        const details = await openSessionDetails(page);
 
         // ── the Branch row is an anchor, not the inert text it used to be ──
-        const branchRow = propertiesSection.locator(
-          `div.prd-prop:has(span.prd-prop-label:text-is("${BRANCH_ROW_LABEL}"))`
-        );
-        await expect(branchRow).toHaveCount(1);
-        await expect(branchRow).toContainText(SEED.branchName);
+        const branchGroup = details.getByRole("region", {
+          exact: true,
+          name: LINKED_ARTIFACT_GROUP_HEADINGS[ArtifactType.Branch],
+        });
+        await expect(branchGroup).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
+        await expect(branchGroup).toContainText(SEED.branchName);
 
-        const branchLink = branchRow.locator("a");
+        const branchLink = branchGroup.locator("a", {
+          hasText: SEED.branchName,
+        });
         // The regression: pre-fix this count is 0 — the row rendered the branch
-        // name as a `<span>`, because the desktop payload carried no
-        // `branchArtifactId` for the shared gate to open on.
+        // name as inert text, because the desktop payload carried no
+        // `branchArtifactId` for the gate to open on.
         await expect(branchLink).toHaveCount(1, {
           timeout: MOUNT_TIMEOUT_MS,
         });
         await expect(branchLink).toHaveAttribute("href", BRANCH_LINK_HREF);
 
-        // Focusable — a `<span>` styled to look identical would fail this
-        // silently, the same half of the contract ISS-4793 settled for PR pills.
         await branchLink.focus();
         await expect(branchLink).toBeFocused();
 
@@ -177,7 +151,6 @@ test.describe("Session detail Branch link (ISS-5567)", () => {
           path: test.info().outputPath("session-detail-branch-link.png"),
         });
 
-        // ── and it is a destination: the branch detail opens on this id ──
         await branchLink.click();
         await expect
           .poll(() => page.evaluate(() => window.location.hash), {
@@ -186,20 +159,13 @@ test.describe("Session detail Branch link (ISS-5567)", () => {
           .toMatch(BRANCH_DETAIL_HASH);
 
         // Detail mounted ON THIS BRANCH, not the not-found state: the branch
-        // detail's own title is the seeded branch name, and its "Branch details"
-        // tab is present. That is what proves the id the session pane minted
-        // decoded back to the same record — through the real store — rather than
-        // merely matching a route that exists.
+        // detail's own title is the seeded branch name. That is what proves the
+        // id the session pane minted decoded back to the same record — through
+        // the real store — rather than merely matching a route that exists.
         await expect(
           page.getByRole("heading", { level: 1, name: SEED.branchName })
         ).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
-        await expect(
-          page.getByRole("tab", { name: "Branch details" })
-        ).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
 
-        // FEA-4262: the `?from=session` the Branch link carries is honored — the
-        // breadcrumb parent is the SESSIONS surface the user came from, not the
-        // static "Branches" parent a directly-opened branch detail shows.
         await expect(breadcrumbParentLink(page, "Sessions")).toBeVisible({
           timeout: MOUNT_TIMEOUT_MS,
         });

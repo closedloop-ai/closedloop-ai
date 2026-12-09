@@ -4,19 +4,13 @@ import {
   DropdownMenuTrigger,
 } from "@closedloop-ai/design-system/components/ui/dropdown-menu";
 import {
-  formatRangeValue as formatRangeValueV1,
-  isFilterMenuGroupActive as isFilterMenuGroupActiveV1,
-  parseRangeInput as parseRangeInputV1,
-  RangeSubmenu as RangeSubmenuV1,
-} from "@closedloop-ai/design-system/components/ui/filter-range-submenu";
-import {
   formatRangeValue,
   isFilterMenuGroupActive,
   parseRangeInput,
   RangeFilterContent,
   RangeSubmenu,
-} from "@closedloop-ai/design-system/components/ui/filter-range-submenu-v2";
-import type { FilterRangeGroup } from "@closedloop-ai/design-system/components/ui/table-filters-v2";
+} from "@closedloop-ai/design-system/components/ui/filter-range-submenu";
+import type { FilterRangeGroup } from "@closedloop-ai/design-system/components/ui/table-filters";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { leadingIcon } from "./fixtures/filter-popover-fixtures";
@@ -29,12 +23,9 @@ import { leadingIcon } from "./fixtures/filter-popover-fixtures";
  * unparseable entry becomes an unset bound rather than NaN, and the collapsed
  * trigger shows the applied range rather than a bare count.
  *
- * `filter-range-submenu.tsx` is the champion and `filter-range-submenu-v2.tsx`
- * the fork kept as the flag-off rollback (ISS-12641). Both now carry ISS-8068's
- * scoped Escape, asserted for each in `grid-table-v2-escape-dismissal.test.tsx`;
- * what this file covers is the range CONTRACT above, which both variants share.
- * Both are shipped and reachable, so both are asserted here rather than testing
- * one and assuming the other, which is exactly how the two would drift.
+ * `filter-range-submenu.tsx` is the one range submenu since its `-v2` fork
+ * retired with `gridview-adoption` (ISS-14491 AC-8); ISS-8068's scoped Escape
+ * is asserted in `grid-table-v2-escape-dismissal.test.tsx`.
  */
 
 function rangeGroup(
@@ -49,7 +40,6 @@ function rangeGroup(
   };
 }
 
-/** A submenu trigger is only legal inside an open menu's content. */
 function renderInOpenMenu(ui: React.ReactNode) {
   return render(
     <DropdownMenu open>
@@ -59,10 +49,8 @@ function renderInOpenMenu(ui: React.ReactNode) {
   );
 }
 
-describe.each([
-  ["v2", parseRangeInput],
-  ["v1", parseRangeInputV1],
-])("parseRangeInput (%s)", (_variant, parse) => {
+describe("parseRangeInput", () => {
+  const parse = parseRangeInput;
   it.each([
     ["an empty string", ""],
     ["whitespace only", "   "],
@@ -75,8 +63,6 @@ describe.each([
     ["a partial number", "1.2.3"],
     ["Infinity", "Infinity"],
   ])("returns undefined rather than a bad number for %s", (_label, raw) => {
-    // An unparseable bound is an UNSET bound. Returning NaN here would put NaN
-    // into the host's filter state and silently drop every row.
     expect(parse(raw)).toBeUndefined();
   });
 
@@ -90,16 +76,12 @@ describe.each([
   });
 
   it("parses an explicit zero rather than treating it as empty", () => {
-    // `0` is falsy, so an implementation that guarded on truthiness would lose
-    // a legitimate lower bound of zero.
     expect(parse("0")).toBe(0);
   });
 });
 
-describe.each([
-  ["v2", formatRangeValue],
-  ["v1", formatRangeValueV1],
-])("formatRangeValue (%s)", (_variant, format) => {
+describe("formatRangeValue", () => {
+  const format = formatRangeValue;
   it("renders both bounds as a range", () => {
     expect(format(0, 50)).toBe("0 – 50");
   });
@@ -121,8 +103,6 @@ describe.each([
   });
 
   it("treats a non-finite bound as no bound", () => {
-    // A `number` parameter does not stop `NaN`/`±Infinity` at runtime, and
-    // `Cost: NaN+` states a filter the user never set.
     expect(format(Number.NaN, undefined)).toBeNull();
     expect(format(undefined, Number.POSITIVE_INFINITY)).toBeNull();
     expect(format(Number.NEGATIVE_INFINITY, Number.NaN)).toBeNull();
@@ -134,10 +114,8 @@ describe.each([
   });
 });
 
-describe.each([
-  ["v2", isFilterMenuGroupActive],
-  ["v1", isFilterMenuGroupActiveV1],
-])("isFilterMenuGroupActive (%s)", (_variant, isActive) => {
+describe("isFilterMenuGroupActive", () => {
+  const isActive = isFilterMenuGroupActive;
   it("counts a range group with only a min as active", () => {
     expect(isActive(rangeGroup({ min: 5 }))).toBe(true);
   });
@@ -200,8 +178,6 @@ describe("RangeFilterContent", () => {
   });
 
   it("does not commit while the user is still typing", () => {
-    // The whole reason drafts are local: per-keystroke commit would clamp mid
-    // entry and fight the user.
     const onChange = vi.fn();
     render(
       <RangeFilterContent clearLabel="Clear" group={rangeGroup({ onChange })} />
@@ -287,8 +263,6 @@ describe("RangeFilterContent", () => {
   });
 
   it("re-syncs the drafts when the host rewrites a committed bound", () => {
-    // The host owns normalization, so a bound can change from outside (clear
-    // all, a deep link, a clamp). The draft must follow it.
     const { rerender } = render(
       <RangeFilterContent clearLabel="Clear" group={rangeGroup({ min: 5 })} />
     );
@@ -313,12 +287,9 @@ describe("RangeFilterContent", () => {
   });
 });
 
-describe.each([
-  ["v2", RangeSubmenu],
-  ["v1", RangeSubmenuV1],
-])("RangeSubmenu (%s)", (_variant, Submenu) => {
+describe("RangeSubmenu", () => {
+  const Submenu = RangeSubmenu;
   it("shows the applied range on the collapsed trigger", () => {
-    // A bare "1" would not say whether the filter is `0 – 50` or `500+`.
     renderInOpenMenu(
       <Submenu clearLabel="Clear" group={rangeGroup({ max: 50, min: 0 })} />
     );

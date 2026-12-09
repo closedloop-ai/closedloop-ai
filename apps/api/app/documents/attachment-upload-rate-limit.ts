@@ -11,24 +11,12 @@ import { type TransactionClient, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
 import { getPrismaErrorCode } from "@/lib/db-utils";
 
-/**
- * Durable per-(org, document) abuse limit for direct attachment uploads.
- *
- * Extracted from `attachments-service` so the fixed-window consume/reset/race
- * recovery — which is the only consumer of the `oauth_rate_limits` row — owns
- * its own module alongside the `select` that projects that row.
- */
-
 const ATTACHMENT_UPLOAD_LIMIT_BUCKET = "document_attachment_upload_request";
 const ATTACHMENT_UPLOAD_LIMIT_MAX_REQUESTS = 60;
 const ATTACHMENT_UPLOAD_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 
 type AttachmentUploadLimitClient = Pick<TransactionClient, "oAuthRateLimit">;
 
-/**
- * The only three columns the limiter reads. `windowStartedAt` and `updatedAt`
- * are written but never read back, so they stay out of every RETURNING.
- */
 const ATTACHMENT_UPLOAD_LIMIT_SELECT = {
   id: true,
   requestCount: true,
@@ -42,10 +30,25 @@ function getSafeErrorMessage(error: unknown): string {
   return String(error);
 }
 
-async function consumeAttachmentUploadLimit(
+function consumeAttachmentUploadLimit(
   organizationId: string,
   documentId: string
 ): Promise<ServiceResult<void, AttachmentUploadErrorType>> {
+  return consumeAttachmentUploadLimitThen(organizationId, documentId, () =>
+    Promise.resolve(Result.ok(undefined))
+  );
+}
+
+/**
+ * Consumes one upload request and, when the limiter admits it, runs `write` in
+ * the same transaction, so a limited write opens one transaction rather than
+ * one for the limiter and one for the write (ISS-12552 flag-off parity).
+ */
+async function consumeAttachmentUploadLimitThen<T, E>(
+  organizationId: string,
+  documentId: string,
+  write: () => Promise<ServiceResult<T, E>>
+): Promise<ServiceResult<T, AttachmentUploadErrorType | E>> {
   const now = new Date();
   const subject = `${organizationId}:${documentId}`;
   const windowExpiresAt = new Date(
@@ -143,45 +146,63 @@ async function consumeAttachmentUploadLimit(
     cleanupExpiredAttachmentUploadLimitRows(db, subject, now)
   );
 
+  const consumeFirstWindow = async (
+    db: AttachmentUploadLimitClient
+  ): Promise<ServiceResult<void, AttachmentUploadErrorType>> => {
+    const record = await db.oAuthRateLimit.findUnique({
+      where: {
+        bucket_subject: {
+          bucket: ATTACHMENT_UPLOAD_LIMIT_BUCKET,
+          subject,
+        },
+      },
+      select: ATTACHMENT_UPLOAD_LIMIT_SELECT,
+    });
+
+    if (!record) {
+      await db.oAuthRateLimit.create({
+        data: {
+          id: randomUUID(),
+          bucket: ATTACHMENT_UPLOAD_LIMIT_BUCKET,
+          subject,
+          requestCount: 1,
+          windowStartedAt: now,
+          windowExpiresAt,
+        },
+        select: { id: true },
+      });
+      return Result.ok(undefined);
+    }
+
+    if (record.windowExpiresAt <= now) {
+      return resetExpiredWindow(db, record);
+    }
+    return consumeExistingWindow(db, record);
+  };
+
+  // Only a unique-key race on the limiter row is retried; a P2002 thrown once
+  // `write` has started propagates.
+  let writeStarted = false;
+  const admitThenWrite = async (
+    limited: ServiceResult<void, AttachmentUploadErrorType>
+  ): Promise<ServiceResult<T, AttachmentUploadErrorType | E>> => {
+    if (limited.ok === false) {
+      return Result.err(limited.error);
+    }
+    writeStarted = true;
+    return await write();
+  };
+
   try {
     return await withDb.tx(async (db) => {
-      const record = await db.oAuthRateLimit.findUnique({
-        where: {
-          bucket_subject: {
-            bucket: ATTACHMENT_UPLOAD_LIMIT_BUCKET,
-            subject,
-          },
-        },
-        select: ATTACHMENT_UPLOAD_LIMIT_SELECT,
-      });
-
-      if (!record) {
-        await db.oAuthRateLimit.create({
-          data: {
-            id: randomUUID(),
-            bucket: ATTACHMENT_UPLOAD_LIMIT_BUCKET,
-            subject,
-            requestCount: 1,
-            windowStartedAt: now,
-            windowExpiresAt,
-          },
-          select: { id: true },
-        });
-        return Result.ok(undefined);
-      }
-
-      if (record.windowExpiresAt <= now) {
-        return resetExpiredWindow(db, record);
-      }
-      return consumeExistingWindow(db, record);
+      const limited = await consumeFirstWindow(db);
+      return admitThenWrite(limited);
     });
   } catch (error) {
-    if (getPrismaErrorCode(error) !== "P2002") {
+    if (writeStarted || getPrismaErrorCode(error) !== "P2002") {
       throw error;
     }
 
-    // A failed create can poison Prisma's interactive transaction, so recover
-    // from the first-window race after rollback in a fresh transaction.
     return await withDb.tx(async (db) => {
       const racedRecord = await db.oAuthRateLimit.findUnique({
         where: {
@@ -195,18 +216,15 @@ async function consumeAttachmentUploadLimit(
       if (!racedRecord) {
         throw error;
       }
-      if (racedRecord.windowExpiresAt <= now) {
-        return resetExpiredWindow(db, racedRecord);
-      }
-      return consumeExistingWindow(db, racedRecord);
+      const limited =
+        racedRecord.windowExpiresAt <= now
+          ? await resetExpiredWindow(db, racedRecord)
+          : await consumeExistingWindow(db, racedRecord);
+      return admitThenWrite(limited);
     });
   }
 }
 
-/**
- * Clears stale limiter rows without blocking the upload path. The active
- * subject is excluded so its expired row can be reset atomically by the caller.
- */
 async function cleanupExpiredAttachmentUploadLimitRows(
   db: AttachmentUploadLimitClient,
   subject: string,
@@ -236,4 +254,5 @@ export {
   ATTACHMENT_UPLOAD_LIMIT_MAX_REQUESTS,
   ATTACHMENT_UPLOAD_LIMIT_WINDOW_MS,
   consumeAttachmentUploadLimit,
+  consumeAttachmentUploadLimitThen,
 };

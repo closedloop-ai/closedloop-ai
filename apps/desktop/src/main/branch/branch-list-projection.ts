@@ -21,7 +21,6 @@ import {
 import type { DesktopBranchLastActiveProjection } from "./branch-last-active-projection.js";
 import { projectDesktopBranchListCosts } from "./branch-list-cost-projection.js";
 
-/** Project and order the complete eligible Desktop Branch corpus before paging. */
 export function projectBranchListItems(
   linkRows: readonly BranchLinkRow[],
   prRows: readonly BranchPrRow[],
@@ -80,7 +79,6 @@ export function projectBranchListItems(
   return rows;
 }
 
-/** Stable encoded identities for the complete eligible link population. */
 export function branchIdsForLinks(
   linkRows: readonly BranchLinkRow[]
 ): string[] {
@@ -94,12 +92,6 @@ type BranchAccumulator = {
   linesAdded: number | null;
   linesRemoved: number | null;
   filesChanged: number | null;
-  /**
-   * ISS-10332: the first non-null priority among the branch's artifact rows.
-   * The local write sets every `kind = 'branch'` row of one identity together,
-   * so they disagree only when a row appeared after the write (a new worktree
-   * of the same branch), which holds none and must not mask the value.
-   */
   priority: Priority | null;
 };
 
@@ -206,14 +198,6 @@ function compareCanonicalLastActive(left: BranchRow, right: BranchRow): number {
   return compareBranchIdentityKeys(left, right);
 }
 
-/**
- * The repo / branch / id tie-break, ranked the way the two Branch list
- * compilers rank the same three keys (ISS-9585) — `und-x-icu` in the SQL
- * mirror, `compareListQueryText(…, Collated)` in the `@repo/lib/branches`
- * kernel. A bare `localeCompare()` here would order this desktop projection by
- * the machine's own locale, so the same corpus could page differently than the
- * kernel ordered it in the very same process.
- */
 function compareBranchIdentityKeys(left: BranchRow, right: BranchRow): number {
   return (
     compareListQueryText(

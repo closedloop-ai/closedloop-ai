@@ -33,7 +33,6 @@ export type ScenarioPanelCondition = {
   readonly label: string;
   readonly ariaLabel: string;
   readonly icon?: LucideIcon;
-  /** Persists this condition's value; omit to keep it session-only. */
   readonly storageKey?: string;
   readonly options: readonly ScenarioPanelOption[];
   readonly default: string;
@@ -47,13 +46,9 @@ export type ScenarioPanelAction = {
 };
 
 export type PrototypeScenarioPanelProps = {
-  /** The panel's own accessible name, e.g. "Prototype developer controls". */
   readonly ariaLabel: string;
-  /** Persists this panel instance's dragged position; unique per prototype. */
   readonly positionStorageKey: string;
-  /** Rendered as one toggle group per condition, in array order. */
   readonly conditions: readonly ScenarioPanelCondition[];
-  /** Footer buttons rendered after the built-in reset control, in order. */
   readonly actions?: readonly ScenarioPanelAction[];
 };
 
@@ -64,13 +59,6 @@ type DragState = {
   pointerId: number;
 };
 
-/**
- * Prototype-only floating panel (ISS-12518) that renders a declarative list
- * of scenario conditions as toggle groups, so a reviewer can switch between
- * preset states without reading code. Persists each condition and the
- * panel's dragged position to its caller-supplied storage keys, and resets
- * every condition back to its declared default.
- */
 export function PrototypeScenarioPanel({
   ariaLabel,
   positionStorageKey,
@@ -87,8 +75,6 @@ export function PrototypeScenarioPanel({
   const menuRef = useRef<HTMLElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const positionRef = useRef<MenuPosition | null>(null);
-  // A ref, not an effect dependency: a caller that re-creates the conditions
-  // array would otherwise re-read storage and re-notify every onChange.
   const initialConditionsRef = useRef(conditions);
 
   const updatePosition = useCallback(
@@ -414,11 +400,6 @@ function clampPosition(
   };
 }
 
-/**
- * Actions are keyed by label, so two sharing one label make React collide them
- * rather than render two buttons. A duplicate is also two footer controls with
- * one accessible name, so it is rejected at the caller instead of deduplicated.
- */
 function assertDistinctActionLabels(
   actions: readonly ScenarioPanelAction[] | undefined
 ) {

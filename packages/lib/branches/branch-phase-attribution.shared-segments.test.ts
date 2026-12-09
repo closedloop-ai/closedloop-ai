@@ -10,13 +10,6 @@ import {
   projectBranchPhaseAttribution,
 } from "./branch-phase-attribution";
 
-/**
- * ISS-11589: one Session is attributed once per Branch it touches, and the
- * cloud read hands every Branch the same segment array for that Session. The
- * per-segment validation and de-duplication depends only on those segments, so
- * it is done once per array. Results and completeness reasons must not change.
- */
-
 const baseMs = Date.parse("2026-08-01T00:00:00.000Z");
 
 describe("projectBranchPhaseAttribution with a segment array shared across calls", () => {

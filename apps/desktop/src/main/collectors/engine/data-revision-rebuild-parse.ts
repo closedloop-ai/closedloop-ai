@@ -1,19 +1,17 @@
-/**
- * @file data-revision-rebuild-parse.ts
- * @description How the data-revision rebuild parses one source and classifies
- * the outcome. Extracted from `data-revision-rebuild.ts` (ISS-12552) to keep
- * that module under the file-size ceiling.
- */
-
+import { errorMessage } from "../../diagnostics/component-sync-diagnostics.js";
 import type { ParsePolicy } from "../../parse-policy/parse-policy.js";
-import type { HarnessCollector, NormalizedSession } from "../types.js";
+import type { Harness, HarnessCollector, NormalizedSession } from "../types.js";
+import {
+  markRetryable,
+  type RebuildOutstanding,
+} from "./data-revision-rebuild-outstanding.js";
+import type { DataRevisionRebuildSummary } from "./data-revision-rebuild-summary.js";
 import { isHistoricalParseWorkerParserOutputError } from "./historical-parse-worker-protocol.js";
 import { reportUnrecognizedEntrypoints } from "./unrecognized-entrypoint-log.js";
 
 export type DataRevisionParseSource = (
   collector: HarnessCollector,
   source: string,
-  /** ISS-12552: the pass's policy, for a parse that runs out of process. */
   parsePolicy?: ParsePolicy
 ) => Promise<NormalizedSession[]>;
 
@@ -35,15 +33,6 @@ export type DataRevisionSourceParseResult =
       error: unknown;
     };
 
-/**
- * ISS-7260 (whitlockk review): the rebuild is the SECOND parse path, and it does not
- * go through `collector-manager-source-parse`. A stale cohort re-derived here
- * could write sessions carrying an entrypoint the headless classifier does not
- * recognise while the log said nothing — and a rebuild is precisely when an
- * upstream rename gets applied to a whole corpus at once. Reported off the
- * parse-success path, through the shared reporter, so a value already named by
- * the import pass is not named again.
- */
 export async function parseDataRevisionSource(
   collector: HarnessCollector,
   source: string,
@@ -64,5 +53,59 @@ export async function parseDataRevisionSource(
         : DataRevisionSourceParseResultKind.Retry,
       error,
     };
+  }
+}
+
+export function handleMappedSourceParseFailure(
+  harness: Harness,
+  sessionId: string,
+  parsed: Exclude<
+    DataRevisionSourceParseResult,
+    { kind: typeof DataRevisionSourceParseResultKind.Sessions }
+  >,
+  pending: Set<string>,
+  summary: DataRevisionRebuildSummary,
+  outstanding: RebuildOutstanding,
+  log: (message: string) => void
+): void {
+  pending.delete(sessionId);
+  if (parsed.kind !== DataRevisionSourceParseResultKind.ParserOutputError) {
+    summary.errors += 1;
+    markRetryable(outstanding, sessionId);
+    return;
+  }
+  summary.parseErrors++;
+  outstanding.parserOutputFallbackIds.add(sessionId);
+  log(
+    `data-revision rebuild [${harness}]: parseError=${sessionId} ${errorMessage(parsed.error)}`
+  );
+}
+
+export function handleUnmappedSourceParseFailure(
+  harness: Harness,
+  parsed: Exclude<
+    DataRevisionSourceParseResult,
+    { kind: typeof DataRevisionSourceParseResultKind.Sessions }
+  >,
+  pending: Set<string>,
+  unmappedParserErrorPending: Set<string>,
+  unmappedSourcePresentRetryPending: Set<string>,
+  log: (message: string) => void,
+  summary: DataRevisionRebuildSummary
+): void {
+  if (parsed.kind === DataRevisionSourceParseResultKind.ParserOutputError) {
+    addPendingSessionIds(unmappedParserErrorPending, pending);
+    log(
+      `data-revision rebuild [${harness}]: parseError=unmapped-source ${errorMessage(parsed.error)}`
+    );
+    return;
+  }
+  summary.errors += 1;
+  addPendingSessionIds(unmappedSourcePresentRetryPending, pending);
+}
+
+function addPendingSessionIds(target: Set<string>, pending: Set<string>): void {
+  for (const sessionId of pending) {
+    target.add(sessionId);
   }
 }

@@ -1,6 +1,5 @@
 import type { DocumentDetail } from "@repo/api/src/types/document";
 import { createTestQueryClient } from "@repo/app/shared/test-utils";
-import { RoomEventType } from "@repo/collaboration/shared/room-events";
 import {
   ChannelKind,
   formatChannelAddress,
@@ -12,7 +11,6 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeRealtimePort } from "../../../shared/realtime/__tests__/fake-realtime-port";
 import { RealtimeProvider } from "../../../shared/realtime/realtime-provider";
-import { useDocumentRoomEvents } from "../use-document-room-events";
 import { useDocumentVersionSignals } from "../use-document-version-signals";
 import { useRemoteVersionPublished } from "../use-remote-version-published";
 
@@ -22,9 +20,6 @@ const DOCUMENT_ID = "01a140d8-7298-7688-8841-0a3cc7d38719";
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
   toast: vi.fn(),
-  roomEventHandler: null as
-    | ((data: { event: unknown }) => void | Promise<void>)
-    | null,
 }));
 
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
@@ -33,18 +28,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 
 vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: (message: string) => mocks.toast(message),
-}));
-
-vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
-  useFeatureFlagEnabled: () => true,
-}));
-
-vi.mock("@liveblocks/react", () => ({
-  useEventListener: (
-    handler: (data: { event: unknown }) => void | Promise<void>
-  ) => {
-    mocks.roomEventHandler = handler;
-  },
 }));
 
 function documentAt(latestVersion: number): DocumentDetail {
@@ -57,12 +40,10 @@ function documentAt(latestVersion: number): DocumentDetail {
   } as DocumentDetail;
 }
 
-/** The scaffold's wiring: one version handler, fed by the signal and the Liveblocks room event. */
 function mountEditor({ latestVersion }: { latestVersion: number }) {
   const realtime = createFakeRealtimePort();
   const queryClient = createTestQueryClient();
   const onVersionChange = vi.fn();
-  const setEditorContent = vi.fn();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <RealtimeProvider client={realtime.port}>{children}</RealtimeProvider>
@@ -75,20 +56,15 @@ function mountEditor({ latestVersion }: { latestVersion: number }) {
         document,
         currentVersion: latestVersion,
         onVersionChange,
-        setEditorContent,
       });
       useDocumentVersionSignals({
         document,
         onRemoteVersionPublished: handleRemoteVersionPublished,
       });
-      useDocumentRoomEvents({
-        documentId: DOCUMENT_ID,
-        onRemoteVersionPublished: handleRemoteVersionPublished,
-      });
     },
     { wrapper }
   );
-  return { realtime, onVersionChange, setEditorContent };
+  return { realtime, onVersionChange };
 }
 
 const PUBLISHED_V6 = {
@@ -98,7 +74,6 @@ const PUBLISHED_V6 = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.roomEventHandler = null;
   mocks.apiGet.mockResolvedValue(documentAt(6));
 });
 
@@ -132,25 +107,5 @@ describe("useDocumentVersionSignals", () => {
     await waitFor(() => expect(mocks.apiGet).toHaveBeenCalledTimes(1));
     expect(onVersionChange).not.toHaveBeenCalled();
     expect(mocks.toast).not.toHaveBeenCalled();
-  });
-
-  it("acts once on a version that arrives as both the Liveblocks room event and the signal", async () => {
-    const { realtime, onVersionChange } = mountEditor({ latestVersion: 5 });
-
-    await act(async () => {
-      await mocks.roomEventHandler?.({
-        event: {
-          type: RoomEventType.DocumentVersionPublished,
-          version: 6,
-          publisherId: null,
-          publishedAt: "2026-10-20T12:00:00.000Z",
-        },
-      });
-    });
-    act(() => realtime.onlyListener().onSignal(PUBLISHED_V6));
-
-    await waitFor(() => expect(mocks.apiGet).toHaveBeenCalledTimes(2));
-    expect(onVersionChange).toHaveBeenCalledTimes(1);
-    expect(mocks.toast).toHaveBeenCalledTimes(1);
   });
 });

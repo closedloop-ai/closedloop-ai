@@ -14,19 +14,9 @@ type IpcMainLike = {
 };
 
 type RendererLifecycleIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: WebContents) => boolean;
-  /**
-   * ISS-5346: `phase` distinguishes the pre-mount `index.html` shell from the
-   * mounted React app. An absent/unknown phase narrows to `Shell`.
-   */
   handleRendererReady: (sender: WebContents, phase: RendererReadyPhase) => void;
   yieldToMainLoop: () => Promise<void>;
-  /**
-   * `DesktopWindow.sendToRenderer`: never throws, pre-checks a disposed render
-   * frame, and logs the channel it drops. The trust gate has already pinned
-   * the sender to that window's `webContents`.
-   */
   sendToRenderer: (channel: string, ...args: unknown[]) => boolean;
   isShuttingDown: () => boolean;
   isLocalSessionSourceReady: () => boolean;
@@ -49,8 +39,6 @@ export function registerRendererLifecycleIpcHandlers(
       if (readyPhase === RendererReadyPhase.NavigationReady) {
         return;
       }
-      // Fire-and-forget: ipcMain.on ignores the returned promise. Yield first so
-      // the ready ack lands after the current main-loop turn drains.
       await deps.yieldToMainLoop();
       if (
         deps.isShuttingDown() ||
@@ -62,10 +50,6 @@ export function registerRendererLifecycleIpcHandlers(
       if (!deps.isLocalSessionSourceReady()) {
         return;
       }
-      // ISS-9175: a render frame disposed during the yield makes a bare
-      // `event.sender.send` throw while `isDestroyed()` still reports false,
-      // and nothing awaits this listener. The guarded helper drops and logs
-      // instead; the renderer's next refresh re-sends renderer-ready.
       deps.sendToRenderer(DesktopRendererEventChannel.DbReady, {});
       deps.sendToRenderer(DesktopRendererEventChannel.DbChanged, {});
     }

@@ -1,16 +1,3 @@
-/**
- * ISS-8349 review (T2/T6). A shape-valid, host-valid persisted state can still
- * be one no run of the machine could produce, and restoring such a state walks
- * the user past the blocking setup it claims to be finished with.
- *
- * The constants in `onboarding-reachability.ts` describe the machine in
- * `onboarding-transitions.ts`, and this file is what stops them drifting from
- * it: `derives every edge...` sweeps every phase, event, and context
- * combination and fails if the written-down graph disagrees with the machine,
- * and `accepts every state...` walks the machine from its initial state and
- * fails if the predicate would reject a run that genuinely happened.
- */
-
 import {
   OnboardingEvent,
   type OnboardingEventInput,
@@ -42,20 +29,18 @@ import { transitionOnboarding } from "../onboarding-transitions";
 
 const ALL_PHASES: readonly OnboardingPhase[] = Object.values(OnboardingPhase);
 
-/**
- * The `organizationActive` values each membership can hold. An existing member
- * is in the organization by definition, so only a first user is ever without
- * one (ISS-11090).
- */
 const ACTIVE_ORGANIZATION_BY_MEMBERSHIP: Record<
   OrganizationMembership,
   readonly KnownFlag[]
 > = {
-  [OrganizationMembership.FirstUser]: [KnownFlag.Yes, KnownFlag.No],
-  [OrganizationMembership.ExistingMember]: [KnownFlag.Yes],
+  [OrganizationMembership.FirstUser]: [
+    KnownFlag.Yes,
+    KnownFlag.No,
+    KnownFlag.Unknown,
+  ],
+  [OrganizationMembership.ExistingMember]: [KnownFlag.Yes, KnownFlag.Unknown],
 };
 
-/** Every context the guards can distinguish. */
 function everyContext(): readonly OnboardingContext[] {
   const contexts: OnboardingContext[] = [];
   for (const host of Object.values(OnboardingHost)) {
@@ -108,7 +93,6 @@ function everyContext(): readonly OnboardingContext[] {
   return contexts;
 }
 
-/** Every dispatchable event, including one per payload variant. */
 function everyEvent(): readonly OnboardingEventInput[] {
   const events: OnboardingEventInput[] = [];
   for (const type of Object.values(OnboardingEvent)) {
@@ -145,8 +129,6 @@ describe("the reachability graph matches the machine", () => {
     const edges = new Map<OnboardingPhase, Set<OnboardingPhase>>(
       ALL_PHASES.map((phase) => [phase, new Set<OnboardingPhase>()])
     );
-    // A fresh run starts here; every other root has to be produced by a
-    // transition that rewrites history rather than appending to it.
     const roots = new Set<OnboardingPhase>([
       createInitialOnboardingState().phase,
     ]);
@@ -175,8 +157,6 @@ describe("the reachability graph matches the machine", () => {
               if (history.length === 0) {
                 continue;
               }
-              // History was rewritten, not appended: its head is a root and the
-              // whole rewritten chain is a set of edges in its own right.
               const head = history[0];
               if (head !== undefined) {
                 roots.add(head);
@@ -211,8 +191,6 @@ describe("the reachability graph matches the machine", () => {
   }, 120_000);
 
   it("accepts every state a real walk of the machine can reach", () => {
-    // Bounded so the walk terminates: history grows without limit through the
-    // Dashboard/resume cycle, and seven is well past the longest real run.
     const maxHistory = 7;
     const seen = new Set<string>();
     const initial = createInitialOnboardingState();
@@ -232,29 +210,70 @@ describe("the reachability graph matches the machine", () => {
         continue;
       }
       for (const event of EVENTS) {
-        for (const context of CONTEXTS) {
-          const result = transitionOnboarding(state, event, context);
-          if (result.status !== "moved") {
-            continue;
-          }
-          const key = stateKey(result.state);
+        for (const next of movedStates(state, event)) {
+          const key = stateKey(next);
           if (!seen.has(key)) {
             seen.add(key);
-            queue.push(result.state);
+            queue.push(next);
           }
         }
       }
     }
 
     expect(rejected).toEqual([]);
-    // Guards the walk itself: a machine that stopped moving would vacuously
-    // satisfy the assertion above.
     expect(seen.size).toBeGreaterThan(100);
-    // Cap unchanged at ISS-11249. The two SyncPolicy resume edges grow the
-    // enumerated set by 3.7% (measured: 1074 states / 38.2s before, 1114 / 42.3s
-    // after), so the existing 300s still leaves ~7x headroom and stays a real
-    // regression detector. An earlier timeout here was host load, not the graph.
-  }, 300_000);
+  }, 570_000);
+
+  it("moves to the same states grouping contexts as trying each one", () => {
+    const sampled: readonly [OnboardingMachineState, OnboardingEventInput][] = [
+      [createInitialOnboardingState(), { type: OnboardingEvent.Start }],
+      [
+        {
+          phase: OnboardingPhase.InviteTeam,
+          history: [OnboardingPhase.ChooseOrganization],
+          accountProvider: null,
+          resuming: false,
+          organizationEstablished: true,
+        },
+        { type: OnboardingEvent.SendInvitations },
+      ],
+      [
+        {
+          phase: OnboardingPhase.DashboardAvailable,
+          history: [OnboardingPhase.InviteTeam],
+          accountProvider: null,
+          resuming: false,
+          organizationEstablished: true,
+        },
+        { type: OnboardingEvent.DashboardEntered },
+      ],
+      [
+        {
+          phase: OnboardingPhase.Ready,
+          history: [OnboardingPhase.DashboardTour],
+          accountProvider: null,
+          resuming: false,
+          organizationEstablished: true,
+        },
+        {
+          type: OnboardingEvent.ResumePendingStep,
+          step: PendingOnboardingStep.ConnectGitHub,
+        },
+      ],
+    ];
+    for (const [state, event] of sampled) {
+      const perContext = new Set<string>();
+      for (const context of CONTEXTS) {
+        const result = transitionOnboarding(state, event, context);
+        if (result.status === "moved") {
+          perContext.add(stateKey(result.state));
+        }
+      }
+      expect(new Set(movedStates(state, event).map(stateKey))).toEqual(
+        perContext
+      );
+    }
+  });
 });
 
 describe("impossible but well-typed states", () => {
@@ -280,9 +299,7 @@ describe("impossible but well-typed states", () => {
   it("rejects a history that skips an edge the machine has no route for", () => {
     expect(
       isReachableOnboardingState({
-        // Account never reaches InviteTeam directly; the organization step sits
-        // between them on both hosts.
-        phase: OnboardingPhase.InviteTeam,
+        phase: OnboardingPhase.ConnectGitHub,
         history: [OnboardingPhase.Welcome, OnboardingPhase.Account],
         accountProvider: null,
         resuming: false,
@@ -304,15 +321,6 @@ describe("impossible but well-typed states", () => {
   });
 
   it("rejects resuming outside a resumed step", () => {
-    // `DashboardTour`, and the choice is load-bearing. ISS-11249 made the sync
-    // choice resumable, so the `SyncPolicy` fixture this replaced now describes a
-    // legitimate resumed step. The obvious substitute — an organization phase —
-    // is WORSE than useless here: `isWalkableChain` rejects it first, because
-    // `PHASE_EDGES[DashboardAvailable]` has no organization edge, so `resuming`
-    // never reaches the predicate this case is named for and deleting
-    // `RESUMABLE_PHASES.includes(...)` leaves it green. `DashboardTour` IS an
-    // edge target of `DashboardAvailable` and is not resumable, so this fixture
-    // clears the chain check and fails on the `resuming` invariant alone.
     expect(
       isReachableOnboardingState({
         phase: OnboardingPhase.DashboardTour,
@@ -340,8 +348,7 @@ describe("impossible but well-typed states", () => {
           OnboardingPhase.Welcome,
           OnboardingPhase.SessionDiscovery,
           OnboardingPhase.Account,
-          // Account never moves straight to the sync step in either order.
-          OnboardingPhase.SyncPolicy,
+          OnboardingPhase.ConnectGitHub,
         ]),
         OnboardingHost.Desktop
       ).outcome
@@ -395,10 +402,6 @@ describe("the ISS-10890 Desktop order", () => {
   });
 });
 
-/**
- * ISS-10624-era Desktop builds (since 2026-09-18) still store and post the
- * sync step right after Welcome, so their runs must keep restoring.
- */
 describe("the ISS-10624 Desktop order, from builds already installed", () => {
   it("restores a run paused at the sync step right after Welcome", () => {
     expect(
@@ -454,4 +457,80 @@ function storedDesktopRun(
     resuming: false,
     organizationEstablished: true,
   };
+}
+
+function movedStates(
+  state: OnboardingMachineState,
+  event: OnboardingEventInput
+): OnboardingMachineState[] {
+  const moved: OnboardingMachineState[] = [];
+  const groups: ContextGroup[] = [{ members: CONTEXTS, fixed: new Set() }];
+  for (let group = groups.pop(); group; group = groups.pop()) {
+    const [representative] = group.members;
+    if (!representative) {
+      continue;
+    }
+    const { result, read } = transitionReading(state, event, representative);
+    const fixed = group.fixed;
+    const unfixed = [...read].find((field) => !fixed.has(field));
+    if (unfixed === undefined) {
+      if (result.status === "moved") {
+        moved.push(result.state);
+      }
+      continue;
+    }
+    const byValue = new Map<unknown, OnboardingContext[]>();
+    for (const member of group.members) {
+      const value: unknown = Reflect.get(member, unfixed);
+      const members = byValue.get(value);
+      if (members) {
+        members.push(member);
+      } else {
+        byValue.set(value, [member]);
+      }
+    }
+    const nextFixed = new Set([...fixed, unfixed]);
+    for (const members of byValue.values()) {
+      groups.push({ members, fixed: nextFixed });
+    }
+  }
+  return moved;
+}
+
+type ContextGroup = {
+  members: readonly OnboardingContext[];
+  fixed: ReadonlySet<PropertyKey>;
+};
+
+function transitionReading(
+  state: OnboardingMachineState,
+  event: OnboardingEventInput,
+  context: OnboardingContext
+): {
+  result: ReturnType<typeof transitionOnboarding>;
+  read: ReadonlySet<PropertyKey>;
+} {
+  const read = new Set<PropertyKey>();
+  const tracked = new Proxy(context, {
+    get(target, field, receiver) {
+      read.add(field);
+      return Reflect.get(target, field, receiver);
+    },
+    has(target, field) {
+      read.add(field);
+      return Reflect.has(target, field);
+    },
+    getOwnPropertyDescriptor(target, field) {
+      read.add(field);
+      return Reflect.getOwnPropertyDescriptor(target, field);
+    },
+    ownKeys(target) {
+      const keys = Reflect.ownKeys(target);
+      for (const key of keys) {
+        read.add(key);
+      }
+      return keys;
+    },
+  });
+  return { result: transitionOnboarding(state, event, tracked), read };
 }

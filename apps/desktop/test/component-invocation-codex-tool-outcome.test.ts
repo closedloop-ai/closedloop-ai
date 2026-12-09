@@ -22,8 +22,6 @@ import {
 import { staleRebuildFromStoredRows } from "./helpers/stored-rebuild.js";
 import { makeSession } from "./normalized-session-test-utils.js";
 
-// Codex outputs as rollouts record them (packages/golden-sessions 98a1952f,
-// cc6c71e9), with the home path made relative.
 const EXEC_EXIT_128 =
   "Chunk ID: cec30e\nWall time: 0.0000 seconds\nProcess exited with code 128\nOriginal token count: 29\nOutput:\nfatal: Unable to create '.git/index.lock': Operation not permitted\n";
 const EXEC_EXIT_0 =
@@ -61,7 +59,6 @@ const sessionId = "codex-tool-outcome-session";
 describe("Codex tool result outcome", () => {
   it("reads the exit code a Codex output carries, and nothing else", () => {
     for (const [id, output, expected] of codexVerdicts) {
-      // The Codex parser stamps isError=false on every plain-text output.
       expect(
         toolUseSucceeded({ output, isError: false }, Harness.Codex),
         id

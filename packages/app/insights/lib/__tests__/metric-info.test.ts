@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getMetricInfo, METRIC_INFO } from "../metric-info";
 
-// ISS-9842 (marisolashgrove review): the bar and the ring of each pair read the
-// same capped desktop query, but only the ring folds the tail into an Other
-// slice — the bar drops it. So the four entries are pinned per tile: each
-// states the retained Local-mode population (insights/AGENTS.md, "state the
-// retained population"), the ring names its Other slice, and the bar must not
-// borrow the ring's sentence. The number is attributed to Local data, so it is
-// no claim about the uncapped cloud producer.
 const CAPPED_PAIR_TIPS = [
   {
     id: "chart:toolUsage",
@@ -55,13 +48,6 @@ describe("getMetricInfo", () => {
     expect(getMetricInfo("kpi:does-not-exist")).toBeUndefined();
   });
 
-  // TRIPWIRE (ISS-9171): pins current main behavior, which is wrong. METRIC_INFO
-  // is a plain object literal, so a tile id naming an Object.prototype member
-  // resolves through the prototype chain and returns a truthy non-MetricInfo
-  // instead of undefined. AGENTS.md ("Build event-dispatch tables and handler
-  // registries with Object.create(null)") is the fix, but that is a source
-  // change and ISS-9171 forbids a coverage PR from changing behavior in either
-  // direction. Pinned here so the behavior PR breaks on purpose.
   it("resolves an Object.prototype member name instead of returning undefined", () => {
     const protoKey = ["__pro", "to__"].join("");
     expect(getMetricInfo(protoKey)).toBe(Object.prototype);
@@ -74,10 +60,6 @@ describe("getMetricInfo", () => {
   });
 
   it("falls back to the base kind:key entry for a suffixed variant id not itself in the registry", () => {
-    // "chart:klocTrend:bar" is a real tile id (the bar-chart variant of
-    // chart:klocTrend) but METRIC_INFO only carries the base "chart:klocTrend"
-    // key. getMetricInfo splits on ":" and reconstructs the first two segments
-    // so every surface-specific variant shares the base tile's copy.
     expect(getMetricInfo("chart:klocTrend:bar")).toEqual(
       METRIC_INFO["chart:klocTrend"]
     );

@@ -1,23 +1,3 @@
-/**
- * `bulkUpsertInstallationRepositories`'s in-memory dedup/reconciliation of
- * duplicate `githubRepoId` entries within a single sync/add call
- * (`dedupeRepositoryInputs`, `reconcileDuplicateRepositoryInput`,
- * `reconcileDifferentTimeRepositoryInput`, `chooseDeterministicAuthority`),
- * plus the write-diagnostics `continue` guard in
- * `emitRepositoryAuthorityWriteDiagnostics`. `service-repository-sync.test.ts`
- * exercises the sync/add entry points through `githubService`; this file
- * drives `bulkUpsertInstallationRepositories` directly with a fake
- * `TransactionClient` so the ISS-4618 reconciliation branches — none of which
- * are reachable without two inputs sharing a `githubRepoId` — are covered
- * without going through a real GitHub sync flow.
- *
- * The real `@repo/database` `Prisma.sql`/`Prisma.join` are used (not mocked):
- * they flatten into one `values` array in bind order, so the row's own 19
- * binds are always `values[0..18]` regardless of how large the surrounding
- * `ON CONFLICT` clause is. `repository-authority.test.ts` establishes this
- * same pattern for the write-diagnostics branches.
- */
-
 import {
   GitHubFetchCredentialType,
   GitHubFetchMechanism,
@@ -51,9 +31,6 @@ describe("bulkUpsertInstallationRepositories reconciliation", () => {
       repo("acme/incoming", undefined)
     );
 
-    // ISS-4618 doc comment: "Omitted by legacy producers so their writes
-    // preserve stored authority" — the later delivery's scalar fields win,
-    // but its missing authority does not blank out the stored one.
     expect(rowBinds(executeRaw)).toMatchObject({
       fullName: "acme/incoming",
       observationKey: "key-existing",
@@ -109,11 +86,6 @@ describe("bulkUpsertInstallationRepositories reconciliation", () => {
       )
     );
 
-    // pins current behavior: an identical observationKey short-circuits to
-    // the existing row wholesale, even though incoming carries a strictly
-    // later observedAt and a different branch. observationKey equality is
-    // the intended redelivery guard, so this looks odd only until you read it
-    // as "same observation, ignore the redelivery" rather than "same time".
     expect(rowBinds(executeRaw)).toMatchObject({
       fullName: "acme/existing",
       observationKey: "same-key",
@@ -370,11 +342,6 @@ describe("bulkUpsertInstallationRepositories reconciliation", () => {
       "2026-01-02T00:00:00.000Z",
       RepositoryDefaultReason.PermissionDenied
     );
-    // Every non-Available evidence variant is typed to always carry `reason`,
-    // so reaching this fallback requires simulating a legacy/malformed group
-    // that slipped past the type at a boundary this function does not
-    // re-validate — the same class of "reachable at runtime, forbidden by
-    // the type" input the repo's malformed-input rule expects covered.
     Reflect.deleteProperty(incomingAuthority.evidence as object, "reason");
 
     const { executeRaw } = await upsertDuplicate(
@@ -402,7 +369,6 @@ describe("bulkUpsertInstallationRepositories reconciliation", () => {
           defaultBranchObservedAt: null,
           defaultBranchReason: null,
         },
-        // "diag-missing" is intentionally absent from the query result.
       ]),
     };
     const { log } = await import("@repo/observability/log");

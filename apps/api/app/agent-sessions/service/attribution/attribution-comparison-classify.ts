@@ -1,11 +1,3 @@
-/**
- * ISS-12552: the pure half of the attribution comparison
- * report. Classifies each session link with the flag off (the legacy rule)
- * and on (evidence and branch participation), sorts what the flag would drop
- * by why, and splits sessions without evidence by whether they can still get
- * it. No user-facing copy: the report is an operator artifact.
- */
-
 import { evidenceProvenanceKind } from "@repo/api/src/types/attribution-provenance-kind";
 import {
   ProvenanceRelationshipKind,
@@ -16,7 +8,6 @@ import {
   classifySessionLinkKind,
 } from "../provenance-eligibility";
 
-/** Strongest first; a pair takes the first kind any of its rows names. */
 const STRENGTH: readonly ProvenanceRelationshipKind[] = [
   ProvenanceRelationshipKind.Production,
   ProvenanceRelationshipKind.Contribution,
@@ -27,13 +18,9 @@ const STRENGTH: readonly ProvenanceRelationshipKind[] = [
 ];
 
 export const AbsentEvidenceGroup = {
-  /** The session synced evidence, and none of it names this target. */
   EvidenceSyncedNoClaim: "evidenceSyncedNoClaim",
-  /** Synced after receipts existed with no evidence: an older Desktop (estimate). */
   DesktopNotUpgraded: "desktopNotUpgraded",
-  /** Before receipts, transcript retained in the cloud: recoverable by replay. */
   PredatesReceipts: "predatesReceipts",
-  /** Before receipts, no cloud transcript (a Desktop may still hold one). */
   NoRetainedTranscript: "noRetainedTranscript",
 } as const;
 export type AbsentEvidenceGroup =
@@ -56,7 +43,6 @@ export type ComparisonEvidence = {
 
 export type LinkComparison = {
   flagOff: ProvenanceRelationshipKind;
-  /** Null when the link carries neither evidence nor participation. */
   flagOn: ProvenanceRelationshipKind | null;
   drop: "readOrReference" | "absentEvidence" | null;
   added: boolean;
@@ -92,7 +78,6 @@ export function absentEvidenceGroup(session: {
   hasEvidenceSnapshot: boolean;
   syncedAt: Date;
   hasCloudTranscript: boolean;
-  /** Null when no receipt exists yet: every session predates receipts. */
   receiptsEpoch: Date | null;
 }): AbsentEvidenceGroup {
   if (session.hasEvidenceSnapshot) {
@@ -115,11 +100,9 @@ export type ComparisonSection = {
     droppedForReadOrReference: number;
     droppedForAbsentEvidence: number;
   };
-  /** `flagOff->flagOn` to count; `none` when the flag-on side has no kind. */
   transitions: Record<string, number>;
   disagreements: {
     total: number;
-    /** The first `DISAGREEMENT_SAMPLE` disagreements, with their evidence. */
     sample: {
       sessionId: string;
       targetId: string;
@@ -129,7 +112,6 @@ export type ComparisonSection = {
     }[];
   };
   absentEvidenceSessions: Record<AbsentEvidenceGroup, number> & {
-    /** The not-upgraded versus permanent line is an estimate. */
     splitIsEstimate: true;
   };
 };
@@ -158,7 +140,6 @@ export function emptySection(): ComparisonSection {
   };
 }
 
-/** Adds one link's comparison to every section given (org and global). */
 export function recordLink(
   sections: readonly ComparisonSection[],
   link: ComparisonLink,

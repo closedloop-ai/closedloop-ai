@@ -2,8 +2,7 @@ import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
 import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-// Forces a phone-width container: below 768px a flat DocumentRow falls back to
-// the captured-main card, so this is the width where the hierarchy must differ.
+// Keep the hierarchy at phone width while exercising its live grid contract.
 vi.mock("@repo/design-system/hooks/use-container-width", () => ({
   useContainerWidth: () => ({ ref: { current: null }, width: 360 }),
 }));
@@ -14,7 +13,6 @@ vi.mock(
 );
 
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
-import { DocumentRow } from "@repo/app/documents/components/table/document-row";
 import type { DisplayGroup } from "@repo/app/documents/components/table/document-tree";
 import { documentTreeRoots } from "@repo/app/documents/lib/documents-grid-groups";
 import { DocumentColumn as Col } from "@repo/app/shared/hooks/use-column-visibility";
@@ -45,7 +43,7 @@ const GROUP: DisplayGroup = {
 /**
  * Daveth, 2026-10-21 "prototype decides" (PRD-595 / ISS-6560
  * `project-hierarchy-spec.ts`): a project hierarchy keeps its indented grid rows
- * at narrow widths and never becomes cards. Flat lists keep the card fallback.
+ * at narrow widths.
  */
 describe("DocumentsUngroupedTreeBody at phone width (ISS-9381)", () => {
   it("keeps hierarchy rows as grid rows instead of cards", () => {
@@ -63,13 +61,5 @@ describe("DocumentsUngroupedTreeBody at phone width (ISS-9381)", () => {
     expect(screen.getByText("Child child-1")).toBeInTheDocument();
     expect(container.querySelector("dl")).toBeNull();
     expect(container.querySelectorAll(".grid").length).toBeGreaterThan(0);
-  });
-
-  it("still lets a flat row fall back to the card at the same width", () => {
-    const { container } = render(
-      <DocumentRow item={ROOT} visibleColumns={[Col.Type, Col.Updated]} />
-    );
-
-    expect(container.querySelector("dl")).not.toBeNull();
   });
 });

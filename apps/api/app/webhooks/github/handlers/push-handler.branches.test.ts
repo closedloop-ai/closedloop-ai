@@ -1,5 +1,6 @@
 import type { Commit, PushEvent } from "@octokit/webhooks-types";
 import {
+  ArtifactLinkOrigin,
   BranchBaseBranchSource,
   BranchHeadShaSource,
   BranchPushSource,
@@ -11,7 +12,6 @@ import { Status } from "@repo/api/src/types/result";
 import { expandSlugAliases, SlugPrefix } from "@repo/api/src/types/slug-prefix";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ISS-12552: the branch write's attribution read, which never reaches PostHog here.
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   readAttributionEvidenceForRequest: vi.fn(async () => undefined),
 }));
@@ -68,10 +68,6 @@ vi.mock("@/lib/github/repository-default-authority", () => ({
   mapGitHubWebhookRepositoryDefaultAuthority: vi.fn(),
 }));
 
-vi.mock("@/app/webhooks/github/handlers/dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: vi.fn(),
-}));
-
 vi.mock("@/app/webhooks/github/handlers/push-loc-evidence", () => ({
   capturePushBranchActivity: vi.fn(),
 }));
@@ -92,7 +88,6 @@ import { resolveCloudBranchWriteEligibility } from "@/app/branches/branch-write-
 import { refreshBranchFileChangeCache } from "@/app/branches/file-cache-service";
 import { commitService } from "@/app/commits/commit-service";
 import { bulkUpsertInstallationRepositories } from "@/app/integrations/github/service/repository-sync";
-import { publishGitHubDirtyScopes } from "@/app/webhooks/github/handlers/dirty-scope-publisher";
 import { handlePush } from "@/app/webhooks/github/handlers/push-handler";
 import { mapGitHubWebhookRepositoryDefaultAuthority } from "@/lib/github/repository-default-authority";
 import { githubAppWebhookFetchProvenance } from "@/lib/github-fetch-provenance";
@@ -168,18 +163,15 @@ function expectedUpsertInput(overrides: Record<string, unknown> = {}) {
     branchName: BRANCH_NAME,
     defaultBranch: "main",
     projectId: "project-1",
-    // ISS-10995: lineage is a FILL, so a later push cannot re-file a branch a
-    // user filed from the Details Project row. Exact-match, so dropping the
-    // flag at the call site fails here.
     projectFillOnly: true,
     sourceArtifactId: "source-artifact-1",
+    sourceLinkOrigin: ArtifactLinkOrigin.GithubBranchLineage,
     createdById: "source-user-1",
     baseBranch: "main",
     baseBranchSource: BranchBaseBranchSource.RepositoryDefault,
     headSha: "after-sha",
     headShaSource: BranchHeadShaSource.PushWebhook,
     headShaObservedAt: pushedAt,
-    activityAt: null,
     firstPushedAt: pushedAt,
     pushSource: BranchPushSource.Webhook,
     fetchProvenance: githubAppWebhookFetchProvenance(SYSTEM_NOW),
@@ -302,7 +294,6 @@ describe("handlePush branch materialization outcomes", () => {
     );
     expect(waitUntil).not.toHaveBeenCalled();
     expect(commitService.recordWebhookCommits).not.toHaveBeenCalled();
-    expect(publishGitHubDirtyScopes).not.toHaveBeenCalled();
   });
 
   it("logs nothing when the deferred file-cache refresh succeeds", async () => {
@@ -505,9 +496,14 @@ describe("handlePush branch materialization outcomes", () => {
       expectedUpsertInput({
         projectId: "project-from-branch",
         sourceArtifactId: "linked-source",
+        sourceLinkOrigin: undefined,
         createdById: "linked-user",
       })
     );
+    expect(
+      vi.mocked(branchService.upsertBranchArtifact).mock.calls[0]?.[0]
+        .sourceLinkOrigin
+    ).toBeUndefined();
   });
 });
 
@@ -543,7 +539,7 @@ describe("handlePush commit persistence", () => {
     });
   });
 
-  it("stringifies a non-Error persistence failure and still acks and publishes", async () => {
+  it("stringifies a non-Error persistence failure and still acks", async () => {
     vi.mocked(commitService.recordWebhookCommits).mockRejectedValue(
       "deadlock detected"
     );
@@ -558,6 +554,5 @@ describe("handlePush commit persistence", () => {
       "[handlePush] Commit persistence failed",
       { branchArtifactId: BRANCH_ARTIFACT_ID, error: "deadlock detected" }
     );
-    expect(publishGitHubDirtyScopes).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,0 +1,53 @@
+-- ISS-13964 (PLN-2267 T-6.1): the `pull_request_detail` triggers of the stored value
+-- `last_activity`
+-- (apps/api/app/branches/stored-values/last-activity.ts), whose column,
+-- `branch_detail.last_activity_at`, 20260620144141_add_last_activity_at added.
+--
+-- The triggers are rendered by
+--   pnpm --filter api exec tsx __tests__/support/stored-values/render-trigger-ddl.ts pull_request_detail
+-- The value's other input tables get theirs in
+--   20261117200000_iss13964_stored_value_last_activity_triggers_artifact_links
+--   20261117200010_iss13964_stored_value_last_activity_triggers_artifacts
+--   20261117200020_iss13964_stored_value_last_activity_triggers_branch_activity_atoms
+--   20261117200030_iss13964_stored_value_last_activity_triggers_branch_detail
+--   20261117200050_iss13964_stored_value_last_activity_triggers_session_detail
+-- and its backfill, an enqueue, is
+-- 20261117200100_iss13964_stored_value_last_activity_v1, which runs
+-- after all six have committed: from then every write marks, and the enqueue
+-- settles every Branch written before.
+--
+-- ONE SHORT TRANSACTION, DDL only, ONE TABLE. `pull_request_detail` already carries these
+-- four triggers, from
+-- 20261117160150_iss13964_stored_value_pull_request_and_changes_triggers_pull_request_detail:
+-- each statement replaces one in place, with the specs of every value that
+-- reads the table. CREATE OR REPLACE TRIGGER on a trigger that exists takes
+-- SHARE ROW EXCLUSIVE on `pull_request_detail`, which blocks its writers but not its readers
+-- (pg_locks, PostgreSQL 16.15). No DROP TRIGGER runs: on a trigger that
+-- exists it takes ACCESS EXCLUSIVE, which blocks readers too.
+-- One table per transaction, because a production
+-- transaction writes two of these tables in turn
+-- (apps/api/app/branches/pull-request-branch-relink.ts moves a pull request's
+-- `branch_activity_atoms` rows, then updates `branch_detail`): a migration holding one
+-- table's lock while it waits on the other's can deadlock with that writer,
+-- and Postgres then aborts one of the two. lock_timeout bounds the wait behind
+-- a long transaction, and a timeout rolls the file back for the deploy's retry.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_insert"
+AFTER INSERT ON "pull_request_detail" REFERENCING NEW TABLE AS new_rows
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'last_activity|branch_artifact_id,id,organization_id|branch=branch_artifact_id', 'pull_request_and_changes|additions,branch_artifact_id,changed_files,closed_at,deletions,github_created_at,html_url,id,is_draft,last_verified_at,merged_at,number,pr_state,repository_full_name,repository_id,review_decision,title|branch=branch_artifact_id', 'repository_authority|branch_artifact_id,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_owner_id,head_repository_default_branch_credential_type,head_repository_default_branch_event_at,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,id,organization_id|branch=branch_artifact_id;pull_request=id', 'verified_publication|branch_artifact_id,head_ref_name,head_ref_oid,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_type,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,organization_id|branch=branch_artifact_id');
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_update"
+AFTER UPDATE ON "pull_request_detail" REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'last_activity|branch_artifact_id,id,organization_id|branch=branch_artifact_id', 'pull_request_and_changes|additions,branch_artifact_id,changed_files,closed_at,deletions,github_created_at,html_url,id,is_draft,last_verified_at,merged_at,number,pr_state,repository_full_name,repository_id,review_decision,title|branch=branch_artifact_id', 'repository_authority|branch_artifact_id,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_owner_id,head_repository_default_branch_credential_type,head_repository_default_branch_event_at,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,id,organization_id|branch=branch_artifact_id;pull_request=id', 'verified_publication|branch_artifact_id,head_ref_name,head_ref_oid,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_type,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,organization_id|branch=branch_artifact_id');
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_delete"
+AFTER DELETE ON "pull_request_detail" REFERENCING OLD TABLE AS old_rows
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'last_activity|branch_artifact_id,id,organization_id|branch=branch_artifact_id', 'pull_request_and_changes|additions,branch_artifact_id,changed_files,closed_at,deletions,github_created_at,html_url,id,is_draft,last_verified_at,merged_at,number,pr_state,repository_full_name,repository_id,review_decision,title|branch=branch_artifact_id', 'repository_authority|branch_artifact_id,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_owner_id,head_repository_default_branch_credential_type,head_repository_default_branch_event_at,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,id,organization_id|branch=branch_artifact_id;pull_request=id', 'verified_publication|branch_artifact_id,head_ref_name,head_ref_oid,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_type,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,organization_id|branch=branch_artifact_id');
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_truncate"
+AFTER TRUNCATE ON "pull_request_detail"
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'last_activity|branch_artifact_id,id,organization_id|branch=branch_artifact_id', 'pull_request_and_changes|additions,branch_artifact_id,changed_files,closed_at,deletions,github_created_at,html_url,id,is_draft,last_verified_at,merged_at,number,pr_state,repository_full_name,repository_id,review_decision,title|branch=branch_artifact_id', 'repository_authority|branch_artifact_id,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_owner_id,head_repository_default_branch_credential_type,head_repository_default_branch_event_at,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,id,organization_id|branch=branch_artifact_id;pull_request=id', 'verified_publication|branch_artifact_id,head_ref_name,head_ref_oid,head_repository_default_branch_availability,head_repository_default_branch_completeness,head_repository_default_branch_credential_type,head_repository_default_branch_mechanism,head_repository_default_branch_name,head_repository_default_branch_observation_key,head_repository_default_branch_observed_at,head_repository_default_branch_reason,head_repository_default_branch_source,head_repository_default_branch_trigger,head_repository_full_name,head_repository_github_id,organization_id|branch=branch_artifact_id');
+
+COMMIT;

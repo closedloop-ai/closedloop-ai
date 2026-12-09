@@ -2,19 +2,6 @@ import { MetricCard } from "@closedloop-ai/design-system/components/ui/primitive
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-9730: a NOT-COMPUTABLE metric card renders nothing at all — no card, no
- * glyph, no caption — instead of the muted "No data" slot.
- *
- * The whole risk of this change is that it swallows a state that is not
- * "not computable". Three of the four states must survive it, so each is
- * asserted here in BOTH gate positions: with the flag off (the shipped
- * treatment is untouched) and with it on (the hide does not reach them).
- *
- * The label is the probe rather than the "No data" copy: `valueUnavailableLabel`
- * is caller-overridable, so asserting on the copy would let a card that still
- * renders its whole frame under a different word pass as hidden.
- */
 const LABEL = "LOC / $";
 const DETAIL = "Cost coverage incomplete";
 
@@ -35,9 +22,6 @@ describe("MetricCard hideWhenUnavailable", () => {
         value={null}
       />
     );
-    // The card is GONE, not merely valueless: its label and its reason caption
-    // must both be absent, and the subtree must be empty. Asserting only on
-    // "No data" would stay green for a card that still rendered its frame.
     expect(screen.queryByText(LABEL)).not.toBeInTheDocument();
     expect(screen.queryByText(DETAIL)).not.toBeInTheDocument();
     expect(container).toBeEmptyDOMElement();
@@ -65,8 +49,6 @@ describe("MetricCard hideWhenUnavailable", () => {
         value={null}
       />
     );
-    // `loading` passes a nullish value too, so this is the case the naive
-    // `noData` check would have hidden.
     expect(screen.getByText(LABEL)).toBeInTheDocument();
     expect(screen.getByText("Importing your history")).toBeInTheDocument();
   });
@@ -81,7 +63,6 @@ describe("MetricCard hideWhenUnavailable", () => {
         value={null}
       />
     );
-    // Hiding this would delete the reader's only signal that something broke.
     expect(screen.getByText(LABEL)).toBeInTheDocument();
     expect(screen.getByText("Unavailable")).toBeInTheDocument();
   });

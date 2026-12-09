@@ -103,12 +103,6 @@ describe("buildRequestCompletedContractAttributes", () => {
     });
   });
 
-  /**
-   * ISS-7221: an unauthenticated or org-less request must leave the tenant
-   * attribute ABSENT. A default, a placeholder, or an empty string would make
-   * "which org is failing" answerable and wrong, which is worse than the gap
-   * the ticket set out to close.
-   */
   it("omits every attribution attribute the request could not supply", () => {
     const attributes = buildRequestCompletedContractAttributes({
       requestUrl: "https://api.test/documents",
@@ -131,12 +125,6 @@ describe("buildRequestCompletedContractAttributes", () => {
     }
   });
 
-  /**
-   * The `.strict()` boundary trap. Folding an unvalidated attribution value
-   * into the parse would let ONE bad optional field fail the whole `safeParse`
-   * and silently drop `url.path`, `duration_ms`, and the status code with it —
-   * the exact whole-payload loss this repo has shipped before.
-   */
   it("drops only the offending attribution value, never the whole span", () => {
     const attributes = buildRequestCompletedContractAttributes({
       requestUrl: "https://api.test/documents/ISS-7217",
@@ -160,13 +148,6 @@ describe("buildRequestCompletedContractAttributes", () => {
     expect(attributes).not.toHaveProperty(TelemetryAttribute.ArtifactType);
   });
 
-  /**
-   * ISS-7227: the same per-attribute isolation for the sync join key. The
-   * server validates `batchId` as a UUID before recording it, so a value that
-   * fails here means a version-skewed or hostile producer reached the store —
-   * it must cost itself the attribute and take nothing else off the line, least
-   * of all the error attribution the same 500 depends on.
-   */
   it("drops a sync batch id that is not a UUID without dropping the error attribution", () => {
     const attributes = buildRequestCompletedContractAttributes({
       requestUrl: "https://api.test/desktop/agent-sessions/sync",
@@ -192,12 +173,6 @@ describe("buildRequestCompletedContractAttributes", () => {
     expect(attributes).not.toHaveProperty(TelemetryAttribute.SyncBatchId);
   });
 
-  /**
-   * ISS-8748: the same per-attribute isolation for the identity half. A user id
-   * that is not a UUID — a Clerk id from a version-skewed caller, an email a
-   * future recorder reaches for — costs itself and nothing else, and in
-   * particular does not take the tenant down with it.
-   */
   it("drops a user id that is not a UUID without dropping the tenant", () => {
     const attributes = buildRequestCompletedContractAttributes({
       requestUrl: "https://api.test/documents/ISS-8748",
@@ -217,11 +192,6 @@ describe("buildRequestCompletedContractAttributes", () => {
     expect(attributes).not.toHaveProperty(TelemetryAttribute.UserId);
   });
 
-  /**
-   * ISS-8749: the attested half degrades the same way. A version-skewed Desktop
-   * that reports a build string the span schema rejects keeps its installation
-   * id, and neither can take the span down with it.
-   */
   it("drops an attested client version the span schema rejects", () => {
     const attributes = buildRequestCompletedContractAttributes({
       requestUrl: "https://api.test/documents/ISS-8749",
@@ -241,12 +211,6 @@ describe("buildRequestCompletedContractAttributes", () => {
     expect(attributes).not.toHaveProperty(TelemetryAttribute.AppClientVersion);
   });
 
-  /**
-   * Guards the gap between "mapped" and "actually projected": a field can be
-   * added to `SpanAttributionAttribute` and still never reach the span if the
-   * projection forgets to spread it. Supplying every field at once and
-   * requiring every mapped attribute to appear closes that.
-   */
   it("projects every attribution field it declares a span attribute for", () => {
     const attributes =
       buildRequestCompletedContractAttributes({
@@ -284,9 +248,6 @@ describe("buildRequestCompletedContractAttributes", () => {
     }
   });
 
-  // ISS-5039: the whole point of returning attributes is that no second log
-  // line is billed. A future refactor that reinstates an emit() here would
-  // silently restore the duplicate event this change removed.
   it("emits no log line of its own", () => {
     const info = vi.spyOn(log, "info").mockImplementation(() => undefined);
 

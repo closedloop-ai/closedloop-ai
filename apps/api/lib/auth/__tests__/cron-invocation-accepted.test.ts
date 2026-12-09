@@ -1,12 +1,3 @@
-/**
- * ISS-9824. The acceptance half of `validateCronSecret`'s emission contract;
- * the rejection half lives in the sibling `cron-secret.test.ts`.
- *
- * ISS-9812 made a REJECTED invocation observable and left the other half open:
- * no `/cron/*` route emits `request_completed` (none goes through an auth
- * wrapper), so "the scheduler never fired" and "the scheduler fired, was
- * accepted, and the route did nothing" were still the same silence.
- */
 import { log } from "@repo/observability/log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -55,11 +46,6 @@ describe("cron acceptance monitor contract", () => {
   });
 });
 
-/**
- * The decisive shape here is a PAIR — a valid secret emits the acceptance, an
- * invalid one emits the rejection and NOT the acceptance — because either half
- * alone would pass on a guard that emitted the heartbeat unconditionally.
- */
 describe("validateCronSecret acceptance observability", () => {
   const originalCronSecret = process.env.CRON_SECRET;
 
@@ -103,9 +89,6 @@ describe("validateCronSecret acceptance observability", () => {
       REJECTED_EVENT,
       expect.objectContaining({ event: REJECTED_EVENT, route: LOG_TAG })
     );
-    // The composite the monitor is built on reads absence of THIS event for a
-    // route as "no longer succeeding". A rejected invocation that also emitted
-    // it would make that absence unreachable and the alert incapable of firing.
     expect(log.info).not.toHaveBeenCalled();
   });
 
@@ -122,9 +105,6 @@ describe("validateCronSecret acceptance observability", () => {
   });
 
   it("flushes the acceptance record so it survives the frozen function", () => {
-    // A cron route can return with no awaited work, so without this the record
-    // is buffered and dies with the instance — the emit would be a production
-    // no-op that a log-call assertion alone would happily pass on.
     validateCronSecret(makeRequest(`Bearer ${SECRET}`), LOG_TAG);
 
     expect(scheduleLogFlush).toHaveBeenCalledTimes(1);
@@ -133,29 +113,13 @@ describe("validateCronSecret acceptance observability", () => {
   it("never puts the presented or expected credential in the emitted payload", () => {
     validateCronSecret(makeRequest(`Bearer ${SECRET}`), LOG_TAG);
 
-    // Pinned FIRST: a `.includes()` check over an empty call list passes
-    // trivially, so without this the whole test would go green on a regression
-    // that stopped emitting altogether.
     expect(log.info).toHaveBeenCalledTimes(1);
-    // Compared as booleans so a regression cannot render the secret into the
-    // reporter output that reports it.
     const emitted = JSON.stringify(vi.mocked(log.info).mock.calls);
     expect(emitted.includes(SECRET)).toBe(false);
     expect(emitted.includes(`Bearer ${SECRET}`)).toBe(false);
   });
 });
 
-/**
- * ISS-9824. A success record is a heartbeat, not a per-request log: its only
- * consumer asks whether a route succeeded at all in the last N hours, and at
- * one record per invocation the every-two-minutes cron alone writes 720
- * identical lines a day answering that no better than one.
- *
- * Both directions again, because a cap with no lower-bound test is how you ship
- * silence: the emission is bounded per route per window, AND the first
- * acceptance in every window still emits, which is the only property the
- * absence-based monitor actually depends on.
- */
 describe("validateCronSecret acceptance emission is bounded", () => {
   const originalCronSecret = process.env.CRON_SECRET;
   const BURST = 50;
@@ -172,9 +136,6 @@ describe("validateCronSecret acceptance emission is bounded", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    // Both, and not just the one this block drives: the fake clock advanced an
-    // hour, so leaving either singleton populated would hand a later suite a
-    // window opened in the future.
     cronInvocationAcceptedThrottle.clear();
     cronSecretRejectionThrottle.clear();
     if (originalCronSecret === undefined) {
@@ -190,7 +151,6 @@ describe("validateCronSecret acceptance emission is bounded", () => {
         makeRequest(`Bearer ${SECRET}`),
         LOG_TAG
       );
-      // The bound describes the acceptance; it must never change it.
       expect(response).toBeNull();
     }
 
@@ -210,8 +170,6 @@ describe("validateCronSecret acceptance emission is bounded", () => {
       validateCronSecret(makeRequest(`Bearer ${SECRET}`), LOG_TAG);
     }
 
-    // One route, one key. The header is fixed by the secret on this path, so
-    // there is nothing a caller could vary to mint a second.
     expect(cronInvocationAcceptedThrottle.size).toBe(1);
   });
 
@@ -233,7 +191,6 @@ describe("validateCronSecret acceptance emission is bounded", () => {
     expect(log.info).toHaveBeenLastCalledWith(ACCEPTED_EVENT, {
       event: ACCEPTED_EVENT,
       route: LOG_TAG,
-      // The first of the burst emitted; the other 49 were counted, not dropped.
       suppressedSincePreviousEmission: BURST - 1,
     });
   });
@@ -254,8 +211,6 @@ describe("validateCronSecret acceptance emission is bounded", () => {
   });
 
   it("does not let a spent acceptance budget silence a rejection on the same route", () => {
-    // Separate keyspaces on purpose: a route that succeeded a minute ago and is
-    // now being probed must still report the probe.
     for (let i = 0; i < BURST; i += 1) {
       validateCronSecret(makeRequest(`Bearer ${SECRET}`), LOG_TAG);
     }

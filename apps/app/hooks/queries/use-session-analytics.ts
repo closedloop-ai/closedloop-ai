@@ -8,23 +8,10 @@ import type {
   LostWorkInsightsResponse,
   TokenOpsWasteInsightsResponse,
 } from "@repo/api/src/types/session-analytics";
+import type { TokenCapitalizationReportResponse } from "@repo/api/src/types/token-capitalization";
 import { useApiClient } from "@repo/app/shared/api/use-api-client";
 import { resolveBrowserTimeZone } from "@repo/app/shared/lib/browser-time-zone";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
-
-/**
- * Reads for the two session-analytics screens (ISS-4987 lost work, ISS-4988
- * TokenOps waste).
- *
- * Both go through `apps/api` — `apps/app` never touches the database — and both
- * hit routes that share one window, one scope predicate, and one classifier, so
- * the two screens describe the same population.
- *
- * `retry: false` on purpose. Each response already carries its own
- * `unavailableWidgets`, so a partial result is a SETTLED state the screen
- * renders as a dash with a reason. Retrying behind the user's back would keep a
- * skeleton up over data the server already told us it could not produce.
- */
 
 const SESSION_ANALYTICS_STALE_TIME_MS = 60_000;
 
@@ -34,6 +21,13 @@ export const sessionAnalyticsKeys = {
     [...sessionAnalyticsKeys.all, "lost-work", period, scope] as const,
   tokenOpsWaste: (period: InsightsPeriod, scope: InsightsScope) =>
     [...sessionAnalyticsKeys.all, "tokenops-waste", period, scope] as const,
+  tokenCapitalization: (period: InsightsPeriod, scope: InsightsScope) =>
+    [
+      ...sessionAnalyticsKeys.all,
+      "token-capitalization",
+      period,
+      scope,
+    ] as const,
 };
 
 function analyticsPath(
@@ -80,6 +74,22 @@ export function useTokenOpsWasteInsights(
         analyticsPath("tokenops-waste", period, scope)
       ),
     queryKey: sessionAnalyticsKeys.tokenOpsWaste(period, scope),
+    retry: false,
+    staleTime: SESSION_ANALYTICS_STALE_TIME_MS,
+  });
+}
+
+export function useTokenCapitalizationReport(
+  period: InsightsPeriod,
+  scope: InsightsScope
+): UseQueryResult<TokenCapitalizationReportResponse> {
+  const api = useApiClient();
+  return useQuery({
+    queryFn: () =>
+      api.get<TokenCapitalizationReportResponse>(
+        analyticsPath("token-capitalization", period, scope)
+      ),
+    queryKey: sessionAnalyticsKeys.tokenCapitalization(period, scope),
     retry: false,
     staleTime: SESSION_ANALYTICS_STALE_TIME_MS,
   });

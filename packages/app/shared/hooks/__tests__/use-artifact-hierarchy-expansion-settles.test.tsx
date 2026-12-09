@@ -41,8 +41,6 @@ describe("linked hierarchy expansion while the router has not reflected its writ
       result.current.toggleGroup(PARENT_ID);
     });
 
-    // The owner opens the parent on mount, the collapse writes the empty set,
-    // and the owner re-opens it: three writes, then it settles.
     expect(navigation.replacedHrefs).toHaveLength(3);
     expect(result.current.expandedSet.has(PARENT_ID)).toBe(true);
   });

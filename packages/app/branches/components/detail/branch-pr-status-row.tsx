@@ -2,11 +2,6 @@
 
 import type { ReactNode } from "react";
 
-/**
- * One labelled fact in the Branch detail's "Checks & review" box. Shared so the
- * live and measured checks statements state themselves in the same shape rather
- * than each re-declaring the row's markup (ISS-8241).
- */
 export function BranchPrStatusRow({
   label,
   value,

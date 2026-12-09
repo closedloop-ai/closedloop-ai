@@ -1,11 +1,3 @@
-/**
- * ISS-12421: an onboarding analytics discard reaches the keyless OTLP lane
- * while authenticated analytics readiness is unavailable, through the
- * production path: the lane router, the ISS-12420 readiness queue, the bound
- * discard bridge, the real OTel runtime and the relay exporters. The OTLP bytes
- * are decoded, so each case pins both the searchable attributes and the
- * absence of account, node, device and payload identifiers.
- */
 import assert from "node:assert/strict";
 import {
   OnboardingAnalyticsAction,
@@ -25,6 +17,14 @@ import {
 } from "@repo/api/src/types/onboarding-analytics";
 import { OnboardingPhase as Phase } from "@repo/api/src/types/onboarding-phase";
 import { KeylessTelemetrySignal } from "@repo/shared-platform/keyless-telemetry";
+import {
+  asOtlpRecordArray,
+  decodeOtlpAttributes,
+} from "@repo/shared-platform/otlp/decode-utilities";
+import {
+  getOtlpRequestType,
+  OtlpExportKind,
+} from "@repo/shared-platform/otlp/proto-descriptor";
 import type { Node } from "typescript6";
 import {
   forEachChild,
@@ -37,14 +37,6 @@ import type { DesktopAnalyticsLaneEvent } from "../src/main/cloud/desktop-analyt
 import { createObservabilityLaneRouter } from "../src/main/cloud/observability-lane-router.js";
 import { ONBOARDING_QUEUE_LIMIT } from "../src/main/cloud/onboarding-analytics-queue.js";
 import { gatewayLog } from "../src/main/logging/gateway-logger.js";
-import {
-  asOtlpRecordArray,
-  decodeOtlpAttributes,
-} from "../src/main/otlp/decode-utilities.js";
-import {
-  getOtlpRequestType,
-  OtlpExportKind,
-} from "../src/main/otlp/proto-descriptor.js";
 import {
   createDesktopOtelRuntime,
   type DesktopOtelRuntime,
@@ -76,7 +68,6 @@ const ORG_ID = "org_discard_identity";
 const TARGET_ID = "target_discard_identity";
 const SENSITIVE = "property_discard_identity";
 const FLUSH = { timeoutMs: 1000 };
-/** Every value that must never reach the keyless lane. */
 const FORBIDDEN = [
   INSTALLATION_ID,
   DEVICE_ID,
@@ -312,8 +303,6 @@ describe("buildOnboardingDiscardRecord", () => {
 });
 
 test("the composition root binds the runtime to the discard bridge", () => {
-  // `desktop-services.ts` imports `electron`; without this the production bind
-  // could be deleted and every case above would still pass.
   let bound = false;
   const visit = (node: Node): void => {
     if (
@@ -353,7 +342,6 @@ function createFixture() {
     getAppVersion: () => APP_VERSION,
     getIdentity: () => state.identity,
     getAuthStatus: () => state.status,
-    // Authenticated analytics readiness held unavailable throughout.
     isHttpReady: () => false,
     getComputeTargetId: () => null,
     getRetainedComputeTargetId: () => TARGET_ID,
@@ -453,7 +441,6 @@ function decodeDiscards(transport: StubTransport): DecodedLogRecord[] {
   );
 }
 
-/** Byte-level, so an identifier in any encoded field is caught. */
 function discardShipmentText(transport: StubTransport): string[] {
   const texts = transport.shipments
     .map((shipment) => Buffer.from(shipment.body).toString("latin1"))

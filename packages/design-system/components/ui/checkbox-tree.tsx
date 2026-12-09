@@ -32,37 +32,15 @@ export type {
   CheckboxTreeNode,
 } from "@closedloop-ai/design-system/lib/checkbox-tree";
 
-/**
- * The tree must be named, and the primitive owns no copy to name it with — so
- * the type makes the caller choose a visible label or an accessible one.
- */
 type CheckboxTreeName =
   | { "aria-label": string; "aria-labelledby"?: never }
   | { "aria-labelledby": string; "aria-label"?: never };
 
 export type CheckboxTreeProps = CheckboxTreeName & {
   nodes: readonly CheckboxTreeNode[];
-  /**
-   * Controlled checked ids. An id checks its whole subtree (inherited),
-   * including children added to `nodes` later.
-   */
   checkedIds?: readonly string[];
   defaultCheckedIds?: readonly string[];
-  /**
-   * Receives the checked set after a toggle. It is NOT every row that renders
-   * checked:
-   *
-   * - A parent id appears only when the user clicked that parent — consent for
-   *   the whole folder, children added later included. Checking every child
-   *   one by one renders the parent checked but emits the child ids, never the
-   *   parent's, so a later child arrives unchecked.
-   * - Unchecking one child of a clicked parent drops the parent id and emits
-   *   its remaining current children instead.
-   * - Ids not present in `nodes` are passed through untouched: the tree never
-   *   deletes a selection it cannot see.
-   */
   onCheckedChange?: (checkedIds: string[]) => void;
-  /** Controlled expanded ids. */
   expandedIds?: readonly string[];
   defaultExpandedIds?: readonly string[];
   onExpandedChange?: (expandedIds: string[]) => void;
@@ -91,23 +69,6 @@ function useControlledIds(
   return [set, update];
 }
 
-/**
- * A domain-free checkbox tree (ISS-12517), following the WAI-ARIA APG tree
- * pattern: one tab stop, arrow keys move and open/close, Space toggles the
- * check, and each item publishes `aria-checked` (including `mixed`) and, when it
- * owns children, `aria-expanded`.
- *
- * Rows are painted FLAT, with `aria-level`/`aria-setsize`/`aria-posinset`
- * stating the hierarchy, rather than as nested groups: a focused item that
- * contains its own subtree would carry its focus ring around every descendant.
- *
- * The visible checkbox is the house `Checkbox`, hidden from assistive tech: the
- * tree item already IS the checkable thing, and a second `checkbox` inside it
- * would announce every state twice.
- *
- * An empty `nodes` paints an empty tree with no tab stop: the empty state is
- * the consumer's to render, with its own copy.
- */
 export function CheckboxTree({
   nodes: callerNodes,
   checkedIds,
@@ -129,10 +90,6 @@ export function CheckboxTree({
     defaultExpandedIds,
     onExpandedChange
   );
-  // Normalized ONCE and handed to every walk below, painting included: the
-  // row walker only claims ids in open subtrees, so feeding it the caller's
-  // nodes would let a repeated id under a closed row paint a different node
-  // than the one the state and lock model resolve.
   const nodes = useMemo(() => normalizeCheckboxTree(callerNodes), [callerNodes]);
   const states = useMemo(
     () => deriveCheckboxTreeStates(nodes, checked),
@@ -141,20 +98,12 @@ export function CheckboxTree({
   const locks = useMemo(() => deriveCheckboxTreeLocks(nodes), [nodes]);
   const rows = useMemo(() => buildRows(nodes, expanded), [nodes, expanded]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  // A row that was focused and then hidden by an ancestor collapsing hands the
-  // tab stop back to the first row rather than to nothing.
   const activeId = rows.some((row) => row.id === focusedId)
     ? focusedId
     : (rows[0]?.id ?? null);
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
-  // Reason ids are positional, never derived from a caller's node id: an id
-  // may hold spaces, and `aria-describedby` is a space-separated list. A row
-  // under a locked ancestor points at that ancestor's reason, so the id has to
-  // be computable for a row other than the one that paints it.
   const reasonIdPrefix = useId();
   const reasonIdAt = (index: number) => `${reasonIdPrefix}-reason-${index}`;
-  // A tree with nothing to expand reserves no chevron track, or every row
-  // would start one empty control's width in from the edge.
   const reservesDisclosure = rows.some((row) => row.tree.hasChildren);
 
   const focusRow = (id: string) => {
@@ -180,8 +129,6 @@ export function CheckboxTree({
   };
 
   const onKeyDown = (event: KeyboardEvent, index: number) => {
-    // A modified key belongs to the browser or assistive tech (Alt+Left is
-    // history back), not to the tree.
     if (event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
@@ -205,7 +152,6 @@ export function CheckboxTree({
       {...name}
       className={cn("flex flex-col", className)}
       data-slot="checkbox-tree"
-      // Every item carries its own check, so more than one can be selected.
       aria-multiselectable="true"
       role="tree"
     >
@@ -247,12 +193,6 @@ export function CheckboxTree({
 
 type TreeRow = { id: string; node: CheckboxTreeNode; tree: GridTreeRowMeta };
 
-/**
- * The visible rows, through the same lineage walker the table tree uses, so
- * the set arithmetic behind `aria-posinset`/`aria-setsize` is shared rather
- * than re-derived. It is always handed the normalized tree, so it paints the
- * same nodes the state and lock walks resolve.
- */
 function buildRows(
   nodes: readonly CheckboxTreeNode[],
   expanded: ReadonlySet<string>
@@ -267,11 +207,6 @@ function buildRows(
   );
 }
 
-/**
- * The reason that describes a locked row: its own, or its locking ancestor's.
- * An ancestor is always painted above a visible descendant, so its reason
- * element exists whenever this row does.
- */
 function describedBy(
   lock: CheckboxTreeLock,
   rows: readonly TreeRow[],
@@ -290,7 +225,6 @@ type KeyTarget =
   | { kind: "expand"; open: boolean }
   | { kind: "toggle" };
 
-/** The APG tree key map, resolved against the visible rows. */
 function resolveKeyTarget(
   key: string,
   row: TreeRow,
@@ -328,7 +262,6 @@ function resolveKeyTarget(
   }
 }
 
-/** The nearest row above that is one level shallower; -1 at the root. */
 function findParentIndex(
   rows: readonly TreeRow[],
   index: number,
@@ -377,13 +310,8 @@ function CheckboxTreeItem({
   state: CheckboxTreeCheckState;
 }) {
   const { node, tree } = row;
-  // Named by its label alone: name-from-content would fold the reason into
-  // the name and then `aria-describedby` would announce it a second time.
   const labelId = useId();
   const disabled = lock?.kind === "disabled";
-  // A parent with nothing left to toggle beneath it is announced as
-  // unavailable too, though it keeps full strength: it is not itself locked,
-  // its children are, and they say why.
   const ariaDisabled = disabled || lock?.kind === "descendants";
   const hasReason = node.reason !== undefined && node.reason !== null;
   let ariaChecked: boolean | "mixed" = state === "checked";
@@ -399,8 +327,6 @@ function CheckboxTreeItem({
       aria-labelledby={labelId}
       className={cn(
         "rounded-sm px-1 py-0.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        // A locked row keeps no hover wash: it would promise a click that
-        // does nothing.
         lock ? "cursor-default" : "cursor-pointer hover:bg-muted",
         disabled && "text-muted-foreground"
       )}
@@ -413,8 +339,6 @@ function CheckboxTreeItem({
       role="treeitem"
       tabIndex={isActive ? 0 : -1}
     >
-      {/* The indent sits on an inner track, not the item, so it adds to the
-          item's own inline padding instead of replacing it. */}
       <div
         className="flex min-w-0 items-start gap-density-cozy"
         style={buildTreeIndentStyle(tree.level)}
@@ -422,11 +346,6 @@ function CheckboxTreeItem({
         {reservesDisclosure ? (
           <TreeDisclosure onToggle={onToggleExpanded} tree={tree} />
         ) : null}
-        {/* Inside a <form>, Radix renders a hidden input beside the checkbox
-            and dispatches a bubbling click on it whenever `checked` changes.
-            That click would reach the row and toggle it again, forever. A
-            real pointer never lands on either child (both ignore pointer
-            events), so any click aimed below this wrapper is that echo. */}
         <span
           className="flex h-icon-lg shrink-0 items-center"
           data-slot="checkbox-tree-check"
@@ -449,9 +368,6 @@ function CheckboxTreeItem({
             <span className="truncate" id={labelId}>
               {node.label}
             </span>
-            {/* A read-only row is drawn at full strength, so without a mark
-                it would look as clickable as its editable siblings. A lock
-                inherited from an ancestor is marked too. */}
             {lock?.kind === "readOnly" ? (
               <LockIcon
                 aria-hidden="true"
@@ -464,8 +380,6 @@ function CheckboxTreeItem({
             <span
               className={cn(
                 "text-xs",
-                // A disabled row's label is already muted; its reason steps
-                // one further down so the two do not read as one grey block.
                 disabled ? "text-muted-foreground/70" : "text-muted-foreground"
               )}
               id={reasonId}
@@ -479,12 +393,6 @@ function CheckboxTreeItem({
   );
 }
 
-/**
- * Not a button: in the tree pattern the item itself is the one focus stop and
- * the arrow keys open it, so the chevron is a pointer target only. In a tree
- * that has any expandable row, a leaf reserves the same track so its checkbox
- * lines up with its siblings'.
- */
 function TreeDisclosure({
   onToggle,
   tree,
@@ -505,8 +413,6 @@ function TreeDisclosure({
   return (
     <span
       aria-hidden="true"
-      // `touch:size-tap-min` matches the table tree lead: a thumb that misses
-      // this target lands on the row, which toggles the check instead.
       className="flex size-icon-lg shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground touch:size-tap-min"
       data-slot="checkbox-tree-disclosure"
       onClick={(event) => {

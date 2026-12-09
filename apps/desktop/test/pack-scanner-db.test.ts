@@ -1,15 +1,3 @@
-/**
- * @file pack-scanner-db.test.ts
- * @description Covers the two pack-scanner functions that touch the DB directly
- * (everything else probes the filesystem and upserts via pack-store). Both run
- * on the single DesktopPrisma client via typed delegates:
- *   - getRecentProjectRoots → `session.findMany` with `distinct: ['cwd']` and
- *     the recency (updated_at/started_at) lookback filter.
- *   - pruneStaleRows → `agentPack.updateMany` / `skill.updateMany` tombstones
- *     and `projectPackAssociation.deleteMany`.
- * `distinct` is the one delegate operation not exercised elsewhere, so this
- * guards against the community adapter silently not de-duplicating.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { _internals } from "../src/main/packs/pack-scanner.js";
@@ -42,19 +30,12 @@ async function seedSession(
 test("getRecentProjectRoots: distinct cwd within the lookback, skips null/empty/stale", async () => {
   const { db, prisma, close } = await openTestPrisma();
   try {
-    // Relative to now so the row stays inside the live 90-day lookback window
-    // (`getRecentProjectRoots` derives `since` from Date.now()); a hardcoded
-    // absolute date would silently fall out of the window and fail CI ~90 days
-    // later. The stale date is far enough back to stay excluded regardless.
     const recent = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const stale = "2020-01-01T00:00:00.000Z";
-    // Two sessions share /work/a → distinct collapses them to one.
     await seedSession(db, { id: "s1", cwd: "/work/a", startedAt: recent });
     await seedSession(db, { id: "s2", cwd: "/work/a", startedAt: recent });
     await seedSession(db, { id: "s3", cwd: "/work/b", startedAt: recent });
-    // Old session (outside the 90-day lookback) is excluded.
     await seedSession(db, { id: "s4", cwd: "/work/old", startedAt: stale });
-    // Null and empty cwd are excluded.
     await seedSession(db, { id: "s5", cwd: null, startedAt: recent });
     await seedSession(db, { id: "s6", cwd: "", startedAt: recent });
 
@@ -69,10 +50,9 @@ test("pruneStaleRows: tombstones stale agent_packs/skills, deletes stale associa
   const { db, prisma, close } = await openTestPrisma();
   try {
     const scanStartedAt = "2026-06-18T12:00:00.000Z";
-    const fresh = "2026-06-18T13:00:00.000Z"; // after scan start → kept
-    const stale = "2026-06-18T11:00:00.000Z"; // before scan start → pruned
+    const fresh = "2026-06-18T13:00:00.000Z";
+    const stale = "2026-06-18T11:00:00.000Z";
 
-    // Two packs: one refreshed this scan, one stale (to be tombstoned).
     await db.query(
       `INSERT INTO agent_packs (pack_id, harness, install_path, install_kind, detected_at, last_seen_at)
        VALUES ('fresh', 'claude', '/p/fresh', 'directory', $1, $1),
@@ -94,7 +74,6 @@ test("pruneStaleRows: tombstones stale agent_packs/skills, deletes stale associa
 
     await pruneStaleRows(prisma, scanStartedAt);
 
-    // Stale pack/skill are tombstoned (uninstalled_at set); fresh untouched.
     const packs = await prisma.client.agentPack.findMany({
       select: { packId: true, uninstalledAt: true },
       orderBy: { packId: "asc" },
@@ -113,7 +92,6 @@ test("pruneStaleRows: tombstones stale agent_packs/skills, deletes stale associa
       { skillId: "sk-stale", uninstalledAt: scanStartedAt },
     ]);
 
-    // Stale association is deleted outright; fresh remains.
     const assocs = await prisma.client.projectPackAssociation.findMany({
       select: { projectPath: true },
     });

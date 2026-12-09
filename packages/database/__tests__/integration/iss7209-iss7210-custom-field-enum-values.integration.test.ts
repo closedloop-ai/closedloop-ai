@@ -12,13 +12,6 @@ import {
 
 const DATABASE_URL = process.env.DATABASE_URL;
 
-/**
- * Focused behavior tests for the two enum migrations
- * (`packages/database/AGENTS.md`: every migration adding an enum value ships
- * one). Service-level tests mock `@repo/database` and so cannot see whether the
- * value actually reached the PostgreSQL type — these write the value through a
- * real column, which is the only thing that catches schema/SQL drift.
- */
 describe.skipIf(!DATABASE_URL)("ISS-7209 / ISS-7210 enum migrations", () => {
   let client: Client;
 
@@ -89,8 +82,6 @@ describe.skipIf(!DATABASE_URL)("ISS-7209 / ISS-7210 enum migrations", () => {
       [fieldId]
     );
 
-    // Milliseconds is the declared canonical unit, so the column must return
-    // the span unchanged rather than a rounded or rescaled one.
     expect(stored.rows).toEqual([
       { entity_type: "BRANCH", number_value: 3_600_000 },
       { entity_type: "SESSION", number_value: 3_600_000 },

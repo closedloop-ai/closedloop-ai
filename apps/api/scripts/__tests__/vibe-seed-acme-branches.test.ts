@@ -1,7 +1,3 @@
-/**
- * ISS-12135: the Acme branches' replay keeps its clock across reruns, so a
- * second run delivers the same commits at the same instants.
- */
 import { describe, expect, it } from "vitest";
 import {
   ACME_SESSION_PLANS,

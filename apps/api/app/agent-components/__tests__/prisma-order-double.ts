@@ -1,17 +1,3 @@
-/**
- * A `findMany` ordering double that applies a Prisma `orderBy` with PostgreSQL's
- * REAL null semantics, so a test can prove the ordering the query ASKS FOR is
- * the ordering the rows come back in.
- *
- * The point is the default: PostgreSQL sorts nulls FIRST on a descending sort
- * (and LAST on ascending). A read that writes `{ lastSeenAt: "desc" }` over a
- * nullable column therefore leads with the rows that never recorded a timestamp.
- * Only an explicit `{ sort: "desc", nulls: "last" }` puts them behind the rows
- * that did. A double that hardcoded nulls-last would hide exactly that bug, so
- * this one reads the `nulls` key off the caller's own `orderBy` and defaults to
- * the engine's behaviour when it is absent.
- */
-
 type SortOrder = "asc" | "desc";
 
 type PrismaOrderByEntry = Record<
@@ -53,20 +39,10 @@ function compareValues(
   return order === "asc" ? ascending : -ascending;
 }
 
-/**
- * PostgreSQL's implicit null placement when the query does not say: last for
- * `asc`, first for `desc`.
- */
 function defaultNullsFirst(order: SortOrder): boolean {
   return order === "desc";
 }
 
-/**
- * Sort a copy of `rows` by `orderBy`, honouring each entry's `nulls` key and
- * falling back to PostgreSQL's default placement when it is omitted. Unknown or
- * equal fields fall through to the next entry, then to the input order (the
- * sort is stable), which is what an unordered read gives a caller anyway.
- */
 export function sortByPrismaOrderBy<T extends Record<string, unknown>>(
   rows: readonly T[],
   orderBy: PrismaOrderBy | undefined

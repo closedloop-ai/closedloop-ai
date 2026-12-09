@@ -70,11 +70,6 @@ const inlineImageAttachmentOutputSchema = {
   ...operationReceiptOutputShape,
 };
 
-/**
- * Register a one-call inline image attachment tool for existing documents.
- * The API stores the provided bytes and returns an attachment:// reference that
- * agents can insert into Markdown without handling S3 storage details.
- */
 export function registerCreateInlineImageAttachment(
   server: McpServer,
   apiClient: ApiClient

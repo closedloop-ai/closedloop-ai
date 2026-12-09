@@ -1,12 +1,3 @@
-/**
- * ISS-9486 — the per-field optimistic guards on `PATCH /agent-sessions/[id]`
- * against a real Postgres.
- *
- * Every case commits for real (no `autoRollbackTransaction`) for the reason
- * `session-write.integration.test.ts` states: `withDb.tx` joins an ambient
- * transaction, so under an outer test transaction the row locks these guards
- * take would be held by the harness and prove nothing.
- */
 import { randomUUID } from "node:crypto";
 import { AgentSessionFieldMutationErrorCode } from "@repo/api/src/types/agent-session-field-mutation";
 import { Status } from "@repo/api/src/types/result";
@@ -115,8 +106,6 @@ describe.skipIf(!hasDatabase)(
           actor: { userId: "test-actor", authMethod: "session" as const },
           status: SESSION_STATUS.INACTIVE,
           expectedStatus: SESSION_STATUS.ACTIVE,
-          ownerUserId: world.ownerId,
-          expectedOwnerUserId: null,
         };
         const first = await sessionWriteService.updateSession(write);
         const afterFirst = await readRow(sessionId);
@@ -267,116 +256,43 @@ describe.skipIf(!hasDatabase)(
       });
     });
 
-    describe("ownerUserId", () => {
-      it("refuses a stale expectedOwnerUserId with stale_owner_user_id", async () => {
-        const world = await seedWorld();
-        const sessionId = await seedSession(world, {
-          ownerUserId: world.otherUserId,
-        });
-
-        const result = await sessionWriteService.updateSession({
-          organizationId: world.organizationId,
-          sessionId,
-          actor: { userId: "test-actor", authMethod: "session" as const },
-          ownerUserId: world.ownerId,
-          expectedOwnerUserId: null,
-        });
-
-        expect(result.ok ? null : result.error).toMatchObject({
-          status: Status.Conflict,
-          code: AgentSessionFieldMutationErrorCode.StaleOwnerUserId,
-          details: {
-            staleOwnerUserIds: [
-              {
-                documentId: sessionId,
-                currentOwnerUserId: world.otherUserId,
-                expectedOwnerUserId: null,
-              },
-            ],
-          },
-        });
-        await expect(readRow(sessionId)).resolves.toMatchObject({
-          ownerUserId: world.otherUserId,
-        });
-      });
-
-      it("accepts a same-value retry whose expectation is stale", async () => {
-        const world = await seedWorld();
-        const sessionId = await seedSession(world);
-        const write = {
-          organizationId: world.organizationId,
-          sessionId,
-          actor: { userId: "test-actor", authMethod: "session" as const },
-          ownerUserId: world.ownerId,
-          expectedOwnerUserId: null,
-        };
-
-        const first = await sessionWriteService.updateSession(write);
-        const retry = await sessionWriteService.updateSession(write);
-
-        expect([first.ok, retry.ok]).toEqual([true, true]);
-        await expect(readRow(sessionId)).resolves.toMatchObject({
-          ownerUserId: world.ownerId,
-        });
-      });
-
-      it("keeps last-write-wins when no expectation is sent", async () => {
-        const world = await seedWorld();
-        const sessionId = await seedSession(world, {
-          ownerUserId: world.otherUserId,
-        });
-
-        const result = await sessionWriteService.updateSession({
-          organizationId: world.organizationId,
-          sessionId,
-          actor: { userId: "test-actor", authMethod: "session" },
-          ownerUserId: world.ownerId,
-        });
-
-        expect(result.ok).toBe(true);
-        await expect(readRow(sessionId)).resolves.toMatchObject({
-          ownerUserId: world.ownerId,
-        });
-      });
-
+    describe("several guarded fields", () => {
       it("reports every stale guard of one write, and names the first in its code", async () => {
         const world = await seedWorld();
         const sessionId = await seedSession(world, {
           projectId: world.projectId,
-          ownerUserId: world.otherUserId,
         });
+        await setStatus(sessionId, SESSION_STATUS.INACTIVE);
 
         const result = await sessionWriteService.updateSession({
           organizationId: world.organizationId,
           sessionId,
           actor: { userId: "test-actor", authMethod: "session" },
+          status: SESSION_STATUS.ERROR,
+          expectedStatus: SESSION_STATUS.ACTIVE,
           projectId: world.otherProjectId,
           expectedProjectId: null,
-          ownerUserId: world.ownerId,
-          expectedOwnerUserId: null,
         });
 
         expect(result.ok ? null : result.error).toMatchObject({
-          code: AgentSessionFieldMutationErrorCode.StaleProjectId,
+          code: AgentSessionFieldMutationErrorCode.StaleStatus,
           details: {
+            staleStatuses: [expect.objectContaining({ documentId: sessionId })],
             staleProjectIds: [
-              expect.objectContaining({ documentId: sessionId }),
-            ],
-            staleOwnerUserIds: [
               expect.objectContaining({ documentId: sessionId }),
             ],
           },
         });
         await expect(readRow(sessionId)).resolves.toMatchObject({
+          status: SESSION_STATUS.INACTIVE,
           projectId: world.projectId,
-          ownerUserId: world.otherUserId,
         });
       });
 
-      it("does not deadlock a guarded owner write against an unguarded write of the same row", async () => {
+      it("does not deadlock a guarded project write against an unguarded write of the same row", async () => {
         const world = await seedWorld();
         const sessionId = await seedSession(world, {
-          ownerUserId: world.ownerId,
+          projectId: world.projectId,
         });
 
         for (let round = 0; round < 5; round += 1) {
@@ -386,15 +302,15 @@ describe.skipIf(!hasDatabase)(
               sessionId,
               actor: { userId: "test-actor", authMethod: "session" },
               status: SESSION_STATUS.INACTIVE,
-              ownerUserId: world.ownerId,
-              expectedOwnerUserId: world.ownerId,
+              projectId: world.projectId,
+              expectedProjectId: world.projectId,
             }),
             sessionWriteService.updateSession({
               organizationId: world.organizationId,
               sessionId,
               actor: { userId: "test-actor", authMethod: "session" },
               status: SESSION_STATUS.ACTIVE,
-              ownerUserId: world.ownerId,
+              projectId: world.projectId,
             }),
           ]);
           expect(results.map((result) => result.ok)).toEqual([true, true]);
@@ -560,7 +476,6 @@ async function seedWorld(): Promise<World> {
   };
 }
 
-/** Raw Prisma, so no expectation here derives from the code under test. */
 function seedSession(
   world: World,
   overrides: { projectId?: string; ownerUserId?: string } = {}
@@ -573,10 +488,10 @@ function seedSession(
         name: COLLECTED_NAME,
         status: SESSION_STATUS.ACTIVE,
         ...(overrides.projectId ? { projectId: overrides.projectId } : {}),
-        // ISS-12251 D-1: the Owner is the assignee.
         ...(overrides.ownerUserId ? { assigneeId: overrides.ownerUserId } : {}),
         session: {
           create: {
+            organizationId: world.organizationId,
             computeTargetId: world.computeTargetId,
             externalSessionId: `iss-9486-${randomUUID()}`,
             sessionStartedAt: SEEDED_AT,

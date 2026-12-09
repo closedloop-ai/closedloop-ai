@@ -8,7 +8,6 @@ import { createChangeLedger } from "../callbacks/change-ledger";
 const DOCUMENT = "org:artifact:PLN-1";
 const OTHER_DOCUMENT = "org:artifact:PLN-2";
 
-/** What Hocuspocus 4.7.0 passes `onChange` for a client's update. */
 function connectionChange(documentName: string, userId: string) {
   const context = { userId, orgId: "org", tokenIssuedAt: 1 };
   return {
@@ -18,7 +17,6 @@ function connectionChange(documentName: string, userId: string) {
   };
 }
 
-/** What Hocuspocus 4.7.0 passes `onChange` for a direct connection's transaction. */
 function localChange(documentName: string, context: unknown) {
   return {
     documentName,

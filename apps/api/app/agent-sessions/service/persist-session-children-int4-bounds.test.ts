@@ -1,18 +1,3 @@
-/**
- * ISS-8881 §1 and §3: the session counters that reach Postgres `int4` columns
- * are screened at the WRITE, and an unstorable one omits its field rather than
- * failing the slice.
- *
- * §1 `turns` / `steeringEpisodes` land in `SessionDetail.turns` /
- * `.steering_episodes` (`Int?`), 21 lines below `boundedLocFieldSchema` whose
- * comment names this exact failure. §3 the five `AgentSessionUsageRollup`
- * counters land in `Int @default(0)` columns.
- *
- * The wire is deliberately NOT bounded: `parseDesktopAgentSessionsPayload` is
- * ONE `safeParse` over a batch of up to 200 sessions, so a rejecting `.max()`
- * would turn one corrupt counter into a 400 for the whole batch, re-sent
- * unchanged forever (ISS-8051).
- */
 import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import { PR_INT_MAX } from "@repo/api/src/types/session-artifact-link";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
@@ -50,7 +35,6 @@ function traceSession(
   return buildSyncedSession(overrides) as unknown as SyncedAgentSession;
 }
 
-/** The patch `toTraceDetailPatch` builds, plus the fields it refused. */
 function buildPatch(overrides: Partial<SyncedAgentSession>) {
   const unstorableCounterFields: string[] = [];
   const patch = toTraceDetailPatch(traceSession(overrides), {
@@ -117,7 +101,6 @@ async function persistWithAnalytics(
     session as never,
     [],
     {
-      // Non-terminal: the rollup guard is not what these bound cases exercise.
       guardedStatus: SESSION_STATUS.ACTIVE,
       shouldReplace: false,
       shouldUpdateTokenEventCosts: true,
@@ -132,10 +115,6 @@ beforeEach(() => {
 
 describe("§1 turns / steeringEpisodes are screened at the write (ISS-8881)", () => {
   it("omits the key for an unstorable value and keeps its siblings", () => {
-    // The key must be ABSENT, not `undefined`-valued: absence is the contract
-    // that leaves the column alone, and it is what `"turns" in patch` proves.
-    // `autonomy` beside it is already bounded on the wire, so its survival is
-    // what separates "drop the field" from "drop the session".
     const { patch, unstorableCounterFields } = buildPatch({
       autonomy: 55,
       steeringEpisodes: 4,
@@ -151,11 +130,6 @@ describe("§1 turns / steeringEpisodes are screened at the write (ISS-8881)", ()
   });
 
   it("still CLEARS the column on an explicit null", () => {
-    // THE COMPATIBILITY CASE. These fields are `.nullable().optional()` on the
-    // wire and `Int?` in the column, and today a null CLEARS the column — valid
-    // input with a defined meaning. A naive "is this a storable int4" predicate
-    // rejects null and turns that clear into a no-op, which is a behaviour
-    // change on VALID input. This is the mutation it kills.
     const { patch, unstorableCounterFields } = buildPatch({
       steeringEpisodes: null,
       turns: null,
@@ -167,7 +141,6 @@ describe("§1 turns / steeringEpisodes are screened at the write (ISS-8881)", ()
   });
 
   it("leaves the column untouched when the payload omits the field", () => {
-    // Omission never clears — the rule the whole patch builder is written to.
     const { patch, unstorableCounterFields } = buildPatch({});
 
     expect("turns" in patch).toBe(false);
@@ -180,9 +153,6 @@ describe("§1 turns / steeringEpisodes are screened at the write (ISS-8881)", ()
     ["one below the ceiling", PR_INT_MAX - 1],
     ["zero", 0],
   ])("stores %s unchanged", (_label, turns) => {
-    // Catches an over-rejecting guard, and pins the boundary itself — the
-    // `>` vs `>=` mutation that survived the pre-change mutation run on the
-    // sibling predicate in `component-usage.ts`.
     const { patch, unstorableCounterFields } = buildPatch({
       turns,
     } as Partial<SyncedAgentSession>);
@@ -198,8 +168,6 @@ describe("§1 turns / steeringEpisodes are screened at the write (ISS-8881)", ()
     ["infinite", Number.POSITIVE_INFINITY],
     ["NaN", Number.NaN],
   ])("omits %s", (_label, turns) => {
-    // The whole impossible set. A fractional or negative turn count is as
-    // fabricated a measurement as an overflowed one.
     const { patch, unstorableCounterFields } = buildPatch({
       turns,
     } as Partial<SyncedAgentSession>);
@@ -224,8 +192,6 @@ describe("§1 turns / steeringEpisodes are screened at the write (ISS-8881)", ()
   });
 
   it("never substitutes the ceiling for an unstorable value", () => {
-    // ANTI-CLAMP. Kills `Math.min(value, PR_INT_MAX)`, which stops the 22003 and
-    // stores a number no reader can tell from a real count (#6370).
     const { patch } = buildPatch({
       steeringEpisodes: 2 ** 31,
       turns: 2 ** 31,
@@ -238,9 +204,6 @@ describe("§1 turns / steeringEpisodes are screened at the write (ISS-8881)", ()
 
 describe("§3 the usage rollup is valid-or-absent as a whole row (ISS-8881)", () => {
   it("writes the rollup unchanged when all five counters are storable", async () => {
-    // The byte-identical path. Every VALID payload must still take today's exact
-    // upsert — if this reddens, the guard changed behaviour on sound input,
-    // which the ticket forbids outright.
     const { result, rollupUpsert } = await persistWithAnalytics({});
 
     expect(rollupUpsert).toHaveBeenCalledTimes(1);
@@ -265,12 +228,6 @@ describe("§3 the usage rollup is valid-or-absent as a whole row (ISS-8881)", ()
     ["toolInvocations"],
     ["errorEvents"],
   ])("withholds the WHOLE row when %s is unstorable", async (field) => {
-    // Not a partial write. All five columns are `Int @default(0)` NOT NULL, so
-    // the row can express neither "absent" nor "unknown" for one of them: on a
-    // create an omitted key stores a real 0, and on an update a per-field
-    // omission leaves the PRIOR sync's counter beside this sync's tokens while
-    // `lastSyncedAt` is stamped current — a composite no reader can tell from a
-    // real snapshot. Root AGENTS.md: store a valid record or nothing.
     const { result, rollupUpsert } = await persistWithAnalytics({
       [field]: 2 ** 31,
     });
@@ -282,7 +239,6 @@ describe("§3 the usage rollup is valid-or-absent as a whole row (ISS-8881)", ()
   });
 
   it("reports every unstorable counter, not just the first", async () => {
-    // A per-field report, so the operator sees the whole shape of the corruption.
     const { result } = await persistWithAnalytics({
       errorEvents: -1,
       eventCount: 2 ** 31,
@@ -297,9 +253,6 @@ describe("§3 the usage rollup is valid-or-absent as a whole row (ISS-8881)", ()
   });
 
   it("still writes the displayed session cost when the rollup is withheld", async () => {
-    // `SessionDetail.estimatedCost` is a DIFFERENT table and independently
-    // valid, so withholding the rollup must not discard it too. Kills a fix that
-    // early-returns out of `persistSessionAnalytics` entirely.
     const { sessionDetailUpdate } = await persistWithAnalytics({
       eventCount: 2 ** 31,
     });
@@ -320,7 +273,6 @@ describe("§3 the usage rollup is valid-or-absent as a whole row (ISS-8881)", ()
   });
 
   it("never substitutes the ceiling for an unstorable counter", async () => {
-    // ANTI-CLAMP for the rollup arm.
     const { rollupUpsert } = await persistWithAnalytics({
       eventCount: 2 ** 31,
     });

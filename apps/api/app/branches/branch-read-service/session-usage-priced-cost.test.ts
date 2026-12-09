@@ -1,13 +1,3 @@
-/**
- * ISS-5801: the branch cost fold must read the SAME 7-signal substantive
- * inventory as the Sessions surface. These cases pin the divergence the
- * cr-20461 impact review caught: an invocation-only (slash/skill/subagent/
- * hook) subscription session whose $0 is a covered figure on the Sessions
- * list must price identically here — and the contrast case pins that the
- * pricing comes from `componentInvocationCount`, not from subscription
- * billing alone. Kept out of `session-usage-window.test.ts`, which sits at
- * the noExcessiveLinesPerFile ceiling.
- */
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it, vi } from "vitest";
@@ -27,7 +17,6 @@ function invocationOnlySession(
     sessionStartedAt: new Date("2026-06-10T10:00:00.000Z"),
     sessionEndedAt: null,
     lastActivityAt: new Date("2026-06-10T10:00:00.000Z"),
-    // A REPORTED subscription zero — a valid priced value, not a null unknown.
     estimatedCost: 0,
     inputTokens: 0,
     outputTokens: 0,

@@ -40,7 +40,6 @@ const CLAIM: BranchMaterializationRetryClaim = {
   attempts: 1,
   claimGeneration: 7,
   createdAt: new Date("2026-08-25T12:00:00.000Z"),
-  projectId: "project-1",
   validationReason: null,
 };
 
@@ -127,7 +126,6 @@ describe("Branch materialization retry claim fences", () => {
           validationReason:
             BranchMaterializationRetryTerminalReason.CrossOrganization,
           branchRef: null,
-          projectId: null,
         },
       ]),
     };
@@ -177,8 +175,6 @@ describe("Branch materialization retry claim fences", () => {
       CloudBranchNonMaterializationKind.IdentityMismatch,
       BranchMaterializationRetryTerminalReason.IdentityMismatch,
     ],
-    // AuthorityUnavailable names no case in the mapper's if-chain, so it is the
-    // one cause that falls through every named check to the CorruptState default.
     [
       CloudBranchNonMaterializationKind.AuthorityUnavailable,
       BranchMaterializationRetryTerminalReason.CorruptState,
@@ -188,10 +184,6 @@ describe("Branch materialization retry claim fences", () => {
   });
 });
 
-/**
- * The bound value behind `<column> = ?` in a composed statement, or undefined
- * when the statement carries no such predicate.
- */
 function valueBoundTo(query: SqlLike, column: string): unknown {
   const at = query.sql.indexOf(`${column} = ?`);
   if (at === -1) {

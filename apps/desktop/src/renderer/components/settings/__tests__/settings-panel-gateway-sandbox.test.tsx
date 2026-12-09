@@ -14,22 +14,6 @@ import { DesktopAuthProvider } from "../../../shared-agent-sessions/desktop-auth
 import { GATEWAY_PROFILE_EDITOR_TEST_ID } from "../gateway-profiles-card";
 import { desktopAppPanelMountReads } from "./desktop-app-panel-mount-reads";
 
-// FEA-4005: the gateway profile editor exposes a per-profile sandbox base
-// directory — the gateway's allowed-directory scope root. These tests mount the
-// real DesktopAppPanel with one saved profile and assert: the current sandbox
-// renders for inspection, the native picker updates it, and saving threads
-// sandboxBaseDirectory through the saveConfig IPC.
-//
-// ISS-10246: the panel renders Security beside Relay / Gateway, and the global
-// sandbox card there carries its own "Sandbox Directory" field and "Save"
-// button. Every query below is therefore scoped to the profile editor, so a
-// passing assertion is a statement about the PROFILE field rather than whichever
-// of the two the document happened to match first.
-//
-// The blocks read `useDesktopAuth()` and `useFeatureFlagEnabled`, so both ports
-// must be present or the panel throws and nothing renders. The bare desktopApi
-// stub omits the auth bridge, so auth settles signed-out.
-
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
   window,
   "desktopApi"
@@ -46,7 +30,6 @@ const GLOBAL_SANDBOX = "/workspace/global";
 function makeSettings(overrides: { profileSandbox?: string | undefined } = {}) {
   const hasOwnSandbox = "profileSandbox" in overrides;
   return {
-    relayOrigin: "https://relay.test",
     apiOrigin: "https://api.test",
     webAppOrigin: "https://app.test",
     sandboxBaseDirectory: GLOBAL_SANDBOX,
@@ -55,7 +38,6 @@ function makeSettings(overrides: { profileSandbox?: string | undefined } = {}) {
       {
         id: "profile-1",
         name: "Production",
-        relayOrigin: "https://relay.test",
         apiOrigin: "https://api.test",
         webAppOrigin: "https://app.test",
         ...(hasOwnSandbox
@@ -98,8 +80,6 @@ function installDesktopApi(
 }
 
 afterEach(() => {
-  // Unmount the tree before restoring globals so any queued passive effect does
-  // not fire against a torn-down desktopApi.
   cleanup();
   if (originalDesktopApi) {
     Object.defineProperty(window, "desktopApi", originalDesktopApi);
@@ -108,7 +88,6 @@ afterEach(() => {
   }
 });
 
-/** The profile editor subtree, so sibling blocks cannot answer a query. */
 async function findProfileEditor(): Promise<ReturnType<typeof within>> {
   return within(await screen.findByTestId(GATEWAY_PROFILE_EDITOR_TEST_ID));
 }
@@ -116,8 +95,6 @@ async function findProfileEditor(): Promise<ReturnType<typeof within>> {
 async function findSelectedSandboxInput(): Promise<HTMLInputElement> {
   const editor = await findProfileEditor();
   await editor.findByText("Selected Profile");
-  // Only the selected-profile editor is mounted (the save dialog stays closed),
-  // so there is exactly one "Sandbox Directory" field inside it.
   return editor.getByLabelText("Sandbox Directory") as HTMLInputElement;
 }
 
@@ -141,9 +118,6 @@ describe("Settings gateway profile sandbox (FEA-4005)", () => {
     installDesktopApi();
     renderPanel();
 
-    // Wait for the input's own value (not just "Selected Profile") so the
-    // assertion cannot race the selectedForm effect that syncs the field from
-    // the async-loaded profile — reading it too early saw the global fallback.
     await waitFor(async () => {
       const input = await findSelectedSandboxInput();
       expect(input.value).toBe(PROFILE_SANDBOX);
@@ -187,22 +161,18 @@ describe("Settings gateway profile sandbox (FEA-4005)", () => {
     const saveConfig = vi.fn(async (_config: Record<string, unknown>) => ({
       id: "profile-1",
     }));
-    // A profile with no own sandbox (predates the field).
     installDesktopApi(
       { saveConfig },
       makeSettings({ profileSandbox: undefined })
     );
     renderPanel();
 
-    // The field shows empty (inherit), NOT the global sandbox — the placeholder
-    // hints the global value without pinning it.
     const input = await findSelectedSandboxInput();
     await waitFor(() => {
       expect(input.value).toBe("");
     });
     expect(input.getAttribute("placeholder")).toBe(GLOBAL_SANDBOX);
 
-    // Saving an unrelated change must not pin the profile to today's global path.
     fireEvent.click(await findProfileSaveButton());
     await waitFor(() => {
       expect(saveConfig).toHaveBeenCalled();
@@ -228,9 +198,6 @@ describe("Settings gateway profile sandbox (FEA-4005)", () => {
   });
 
   it("disables Save and blocks saveConfig for a settled risky profile sandbox (whitlockk review)", async () => {
-    // whitlockk: ProfileSandboxField showed the invalid state inline but never
-    // reported it up, so both profile Save paths still persisted it. The field
-    // now bubbles validity up and the Save button gates on it.
     const saveConfig = vi.fn(async () => ({ id: "profile-1" }));
     installDesktopApi({
       saveConfig,
@@ -246,8 +213,6 @@ describe("Settings gateway profile sandbox (FEA-4005)", () => {
     const input = await findSelectedSandboxInput();
     fireEvent.change(input, { target: { value: PICKED_SANDBOX } });
 
-    // Once the inspection settles onto the current value and reports risky, the
-    // inline warning shows AND Save is disabled.
     await (await findProfileEditor()).findByText(RISKY_ROOT_RE);
     const saveButton = await findProfileSaveButton();
     await waitFor(() => {

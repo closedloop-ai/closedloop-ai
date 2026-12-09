@@ -47,9 +47,6 @@ import {
   usageAggregate,
 } from "./shared-agent-sessions-test-helpers.js";
 
-// `instrumentIpcPerf` reads two `performance.now()` samples (start, end) to
-// compute the handler duration; stub them so the head-sampler's slow/fast
-// branches are deterministic without real waiting.
 const realPerformanceNow = performance.now.bind(performance);
 const realGetTelemetryEmitter = Observability.getTelemetryEmitter;
 const BOOM_PATTERN = /boom/;
@@ -77,12 +74,6 @@ function fakeDatabase(count: number | (() => Promise<number>)): SessionCounter {
     calls += 1;
     return typeof count === "function" ? count() : Promise.resolve(count);
   };
-  // `ipcSessionCount` counts via the clone-safe `agentDatabase.sessions.count()`
-  // method (FEA-2252), which the db host runs as a raw `COUNT(*)` on the reader
-  // pool (FEA-2211). It does NOT issue a `prisma.read(callback)` from the main
-  // process; a callback can't cross the FEA-2038 db-host IPC boundary
-  // ("An object could not be cloned"). Model that exact call path here, with no
-  // `prisma` on the fake so a regression back to `prisma.read` would fault.
   const db = {
     sessions: {
       count: (): Promise<number> => countFn(),
@@ -113,7 +104,6 @@ test("passes through unwrapped when no emit sink is provided", async () => {
 
   assert.equal(await wrapped(db, 21), 42);
   assert.equal(handlerCalls, 1);
-  // No telemetry work at all — the session COUNT is never issued.
   assert.equal(calls(), 0);
 });
 
@@ -124,15 +114,14 @@ test("keeps the API and telemetry query vocabularies in parity", () => {
 });
 
 test("always emits slow calls regardless of the baseline RNG", async () => {
-  stubPerfNow([1000, 3500]); // duration = 2500ms >= 2000ms slow threshold
+  stubPerfNow([1000, 3500]);
   const { db } = fakeDatabase(2048);
   const { emit, events } = collectingEmit();
   const wrapped = instrumentIpcPerf(
     DesktopIpcOperation.List,
     emit,
-    // Real list shape: `{ items: [...] }` (NOT `{ sessions }`).
     () => ({ items: [{ id: "a" }, { id: "b" }], total: 2 }),
-    { random: () => 0.99 } // 99 >= baseline 10 → dropped if it were not slow
+    { random: () => 0.99 }
   );
 
   await wrapped(db);
@@ -526,7 +515,6 @@ test("baseline-samples fast calls by the injected RNG", async () => {
   const { db, calls } = fakeDatabase(10);
   const { emit, events } = collectingEmit();
 
-  // Sampled in: random*100 = 5 < baseline 10.
   stubPerfNow([0, 5]);
   await instrumentIpcPerf(DesktopIpcOperation.Usage, emit, () => [1, 2, 3], {
     random: () => 0.05,
@@ -535,13 +523,12 @@ test("baseline-samples fast calls by the injected RNG", async () => {
   assert.equal(events[0]?.operation, DesktopIpcOperation.Usage);
   assert.equal(events[0]?.resultCount, 3);
 
-  // Sampled out: random*100 = 50 >= baseline 10 → no emit, no COUNT work.
   stubPerfNow([0, 5]);
   await instrumentIpcPerf(DesktopIpcOperation.Usage, emit, () => [1, 2, 3], {
     random: () => 0.5,
   })(db);
   assert.equal(events.length, 1);
-  assert.equal(calls(), 1); // only the sampled-in call issued the COUNT
+  assert.equal(calls(), 1);
 });
 
 test("always emits and re-throws on handler error with error.type", async () => {
@@ -560,7 +547,7 @@ test("always emits and re-throws on handler error with error.type", async () => 
     () => {
       throw new DesktopMigrationError();
     },
-    { random: () => 0.99 } // errors emit regardless of the sampler
+    { random: () => 0.99 }
   );
 
   await assert.rejects(wrapped(db), BOOM_PATTERN);
@@ -573,12 +560,7 @@ test("always emits and re-throws on handler error with error.type", async () => 
 });
 
 test("drops the event when the COUNT failed, and still reports the failure", async () => {
-  // ISS-8773 changed this expectation deliberately. The COUNT used to fall back
-  // to 0, so `db-host exited (code: 1)` emitted `session_count: 0` from a query
-  // that never reached SQLite — indistinguishable, at the reader, from a store
-  // that genuinely holds no sessions. Unknown is now unknown, and a wide event
-  // carrying a dimension nobody measured is not emitted at all.
-  stubPerfNow([0, 9000]); // slow → always emits
+  stubPerfNow([0, 9000]);
   const { db } = fakeDatabase(() => Promise.reject(new Error("db locked")));
   const { emit, events } = collectingEmit();
   const countErrors: unknown[] = [];
@@ -589,16 +571,11 @@ test("drops the event when the COUNT failed, and still reports the failure", asy
   })(db);
 
   assert.deepEqual(events, []);
-  // Still observable (FEA-2211): dropping the metric must not drop the signal.
   assert.equal(countErrors.length, 1);
   assert.match((countErrors[0] as Error).message, DB_LOCKED_PATTERN);
 });
 
 test("keeps the errored event when the COUNT failed too, minus the count", async () => {
-  // ISS-8773. The two failures are CORRELATED — a distressed db-host fails the
-  // handler and the follow-up COUNT together — so gating the errored event on
-  // the count succeeding drops `errorType` exactly when it is the only thing
-  // worth recording. The count is omitted, never faked, never null.
   stubPerfNow([0, 9000]);
   const { db } = fakeDatabase(() => Promise.reject(new Error("db locked")));
   const { emit, events } = collectingEmit();
@@ -626,10 +603,6 @@ test("keeps the errored event when the COUNT failed too, minus the count", async
 });
 
 test("emits NOTHING for an attempt the db-host-exit re-drive will run again", async () => {
-  // The `usage` channel is the first to be both instrumented and re-driven, so
-  // one logical call would otherwise bill a spurious failure event plus the
-  // success event from the retry. A recoverable exit is an abandoned attempt,
-  // the same category ISS-5262 already carved out for shutdown.
   stubPerfNow([0, 9000]);
   const { db } = fakeDatabase(5);
   const { emit, events } = collectingEmit();
@@ -649,8 +622,6 @@ test("emits NOTHING for an attempt the db-host-exit re-drive will run again", as
 });
 
 test("still emits for an exit NOTHING is bringing back", async () => {
-  // The positive sibling: an unrecoverable exit is not re-driven, so it is a
-  // completed, failed call and must keep its errorType.
   stubPerfNow([0, 9000]);
   const { db } = fakeDatabase(5);
   const { emit, events } = collectingEmit();
@@ -671,8 +642,6 @@ test("still emits for an exit NOTHING is bringing back", async () => {
 });
 
 test("still emits a real session_count when the COUNT succeeds", async () => {
-  // The sibling that makes the case above mean something: the drop is caused by
-  // the FAILURE, not by instrumentation that stopped emitting.
   stubPerfNow([0, 9000]);
   const { db } = fakeDatabase(2048);
   const { emit, events } = collectingEmit();
@@ -690,12 +659,9 @@ test("still emits a real session_count when the COUNT succeeds", async () => {
 
 test("ipcSessionCount swallows a throwing onError (best-effort, never escapes)", async () => {
   const { db } = fakeDatabase(() => Promise.reject(new Error("db locked")));
-  // A throwing observability sink must not turn the best-effort COUNT into a
-  // throw that breaks the IPC handler (mirrors safeEmit).
   const result = await ipcSessionCount(db, () => {
     throw new Error("logger boom");
   });
-  // ISS-8773: unknown, never a fabricated 0 — see the drop case above.
   assert.equal(result, null);
 });
 
@@ -705,8 +671,7 @@ test("a throwing emit sink never alters handler semantics", async () => {
     throw new Error("emit boom");
   };
 
-  // Happy path: the result is still returned despite the throwing sink.
-  stubPerfNow([0, 9000]); // slow → always attempts to emit
+  stubPerfNow([0, 9000]);
   const okResult = await instrumentIpcPerf(
     DesktopIpcOperation.List,
     throwingEmit,
@@ -715,7 +680,6 @@ test("a throwing emit sink never alters handler semantics", async () => {
   )(db);
   assert.deepEqual(okResult, { items: [1, 2] });
 
-  // Error path: the handler's own error is re-thrown, not the emit error.
   stubPerfNow([0, 9000]);
   await assert.rejects(
     instrumentIpcPerf(
@@ -731,27 +695,29 @@ test("a throwing emit sink never alters handler semantics", async () => {
 });
 
 test("measureIpcResult derives utf-8 bytes and counts across handler shapes", () => {
-  // Bare array → its own length.
   assert.deepEqual(measureIpcResult([1, 2, 3]), {
     payloadBytes: Buffer.byteLength("[1,2,3]", "utf8"),
     resultCount: 3,
   });
-  // `list` envelope `{ items: [...] }` → page length.
   const listResult = { items: [{}, {}], total: 9 };
   assert.deepEqual(measureIpcResult(listResult), {
     payloadBytes: Buffer.byteLength(JSON.stringify(listResult), "utf8"),
     resultCount: 2,
   });
-  // `pageData` `{ list: { items }, usage }` → its nested list page (ISS-12039).
   const pageDataResult = { list: { items: [{}, {}, {}], total: 9 }, usage: {} };
   assert.equal(measureIpcResult(pageDataResult).resultCount, 3);
-  // `detail`/`usage` single record/summary → 1.
+  const listPageResult = { page: { items: [{}, {}], hasMore: true } };
+  assert.equal(measureIpcResult(listPageResult).resultCount, 2);
+  assert.equal(
+    measureIpcResult({ refused: ListQueryRefusal.TooManySortRules })
+      .resultCount,
+    0
+  );
   const detailResult = { session: { id: "s1" } };
   assert.deepEqual(measureIpcResult(detailResult), {
     payloadBytes: Buffer.byteLength(JSON.stringify(detailResult), "utf8"),
     resultCount: 1,
   });
-  // null / undefined → 0 rows.
   assert.deepEqual(measureIpcResult(undefined), {
     payloadBytes: 0,
     resultCount: 0,
@@ -760,14 +726,12 @@ test("measureIpcResult derives utf-8 bytes and counts across handler shapes", ()
     payloadBytes: Buffer.byteLength("null", "utf8"),
     resultCount: 0,
   });
-  // Multi-byte content is counted in UTF-8 bytes, not UTF-16 code units.
   const unicode = { items: [{ cwd: "/Ünïcödé/项目" }] };
   assert.equal(
     measureIpcResult(unicode).payloadBytes,
     Buffer.byteLength(JSON.stringify(unicode), "utf8")
   );
 
-  // A non-serializable (circular) result yields a zeroed measure, not a throw.
   const circular: { self?: unknown } = {};
   circular.self = circular;
   assert.deepEqual(measureIpcResult(circular), {

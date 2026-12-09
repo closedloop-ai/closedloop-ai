@@ -20,7 +20,6 @@ export const PreviewSummaryState = {
 export type PreviewSummaryState =
   (typeof PreviewSummaryState)[keyof typeof PreviewSummaryState];
 
-/** Wrap canonical list metrics in the analytics envelope consumed by the surface. */
 export function createPreviewBranchAnalytics(
   canonicalMetrics: BranchListMetricBundle
 ): BranchAnalytics {

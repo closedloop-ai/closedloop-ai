@@ -1,12 +1,5 @@
-/**
- * A Liveblocks-synced thread on a Document keeps its replies when the sync
- * deletes its first comment. The thread's author stays its stored creator and
- * its root stays that deleted comment, so the first surviving replier is
- * neither (#8875 review).
- */
 import { randomUUID } from "node:crypto";
 import { ThreadSource, ThreadStatus } from "@repo/api/src/types/comment";
-import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { ArtifactType, withDb } from "@repo/database";
@@ -50,10 +43,6 @@ type SyncedThread = {
   authorAttachmentId: string;
 };
 
-/**
- * The author opened the thread and the sync has since deleted their first
- * comment; `other` replied first, then the author replied with an attachment.
- */
 async function seedThreadWithDeletedRoot(
   org: CommentTestOrg,
   documentId: string,
@@ -122,11 +111,6 @@ describeIfDb("a synced Document thread whose first comment was deleted", () => {
   beforeAll(async () => {
     org = await seedCommentTestOrg(tracker);
     documentId = await withDb(async (db) => {
-      await db.organization.update({
-        where: { id: org.organizationId },
-        data: { documentCommentsSwitchedAt: new Date() },
-        select: { id: true },
-      });
       const document = await db.artifact.create({
         data: {
           organizationId: org.organizationId,
@@ -145,25 +129,36 @@ describeIfDb("a synced Document thread whose first comment was deleted", () => {
     await tracker.cleanup();
   });
 
-  it("lets its creator reopen it, and not the first surviving replier", async () => {
+  it("lets the first surviving replier and its creator reopen it, as anyone with comment access may (ISS-14497)", async () => {
     const { threadId } = await seedThreadWithDeletedRoot(
       org,
       documentId,
       ThreadStatus.Resolved
     );
 
+    const seeded = await withDb((db) =>
+      db.commentThread.findUniqueOrThrow({
+        where: { id: threadId },
+        select: { status: true },
+      })
+    );
+    expect(seeded.status).toBe(ThreadStatus.Resolved);
     const byReplier = await requests.reopenCommentThreadById({
       viewer: org.other,
       threadId,
     });
+    expect(byReplier.ok && byReplier.value.status).toBe(ThreadStatus.Open);
+
+    const reResolved = await requests.resolveCommentThreadById({
+      viewer: org.other,
+      threadId,
+    });
+    expect(reResolved.ok && reResolved.value.status).toBe(
+      ThreadStatus.Resolved
+    );
     const byCreator = await requests.reopenCommentThreadById({
       viewer: org.author,
       threadId,
-    });
-
-    expect(byReplier).toEqual({
-      ok: false,
-      error: CommentErrorCode.CapabilityDenied,
     });
     expect(byCreator.ok && byCreator.value.status).toBe(ThreadStatus.Open);
   });

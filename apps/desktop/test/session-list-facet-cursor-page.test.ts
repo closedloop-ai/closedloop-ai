@@ -28,13 +28,6 @@ import {
   insertSqliteSession,
 } from "./sqlite-session-fixtures.js";
 
-/**
- * ISS-12439 — the Owner, Harness, Model, Priority facets and the `updated`
- * sort page in SQL. The hydrated list read (`listSessionCursorPage` removed
- * from the source) is the oracle: a facet read must return the same ids, in the
- * same order, with the same total, on a corpus built to tie on every sort key.
- */
-
 type SeedRow = {
   id: string;
   harness: string | null;
@@ -52,8 +45,6 @@ const OWNER_B = "owner-b";
 const TIED_ACTIVITY = "2026-06-10T10:00:00.000Z";
 const TIED_UPDATE = "2026-06-12T00:00:00.000Z";
 
-// Rows share last activity, start, and update instants in groups, so only the
-// tie order separates them.
 const ROWS: readonly SeedRow[] = [
   seed(
     "a1",
@@ -295,13 +286,6 @@ describe("a facet count is served by its index, not a table scan", () => {
 });
 
 describe("tamsinb review (ISS-12439): the PAGE query, not only the count, is served by the facet's index", () => {
-  // Under the default lastActivity sort, `listCursorPageSortSql` used to pin
-  // `INDEXED BY idx_sessions_last_activity_started` unconditionally, so a
-  // selective facet (a model in a handful of 7,872 rows) still walked that
-  // whole index testing the facet predicate on every row
-  // (`SCAN s USING INDEX idx_sessions_last_activity_started`). The pin is now
-  // skipped when the request carries a facet, so the planner is free to seek
-  // the facet's own index instead.
   const PAGE_CASES: readonly [string, SharedAgentSessionsListRequest][] = [
     ["harness", { harnesses: ["claude"] }],
     ["model", { models: ["opus"] }],
@@ -395,7 +379,7 @@ describe("a row that changes between selection and hydration is dropped", () => 
   });
 });
 
-describe("cursor search preserves hydrated repository and base-branch identity", () => {
+describe("cursor search preserves hydrated repository identity", () => {
   const BASE_BRANCH = "release/hotfix-2026";
   let worktreeDir: string;
 
@@ -463,7 +447,7 @@ describe("cursor search preserves hydrated repository and base-branch identity",
     await db.run("DELETE FROM artifacts WHERE id LIKE 'b2-artifact-%'");
   });
 
-  test("a harness facet plus a base-branch-only search term keeps the match", async () => {
+  test("a harness facet plus a base-branch-only search term no longer matches, on both reads", async () => {
     const request = {
       quality: "all",
       harnesses: ["claude"],
@@ -476,8 +460,8 @@ describe("cursor search preserves hydrated repository and base-branch identity",
 
     expect(cursorCalls).toBe(before + 1);
     assert.ok(
-      hydrated.items.some((item) => item.id === "b1"),
-      "the hydrated oracle must match b1 via its base branch"
+      !hydrated.items.some((item) => item.id === "b1"),
+      "the hydrated oracle must not match b1 via a leftover base branch"
     );
     expect(paged.items.map((item) => item.id)).toEqual(
       hydrated.items.map((item) => item.id)

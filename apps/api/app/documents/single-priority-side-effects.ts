@@ -22,7 +22,6 @@ import { captureArtifactPriorityChangeAnalytics } from "@/lib/artifact-priority-
 import { ArtifactActivityCaptureStage } from "@/lib/observability/artifact-activity-capture-telemetry";
 import type { UpdateArtifactPrioritySuccess } from "./artifact-bulk-priority-service";
 
-/** The two artifact kinds with a single-artifact priority route of their own. */
 export type SinglePriorityArtifactType =
   | typeof ArtifactType.SESSION
   | typeof ArtifactType.BRANCH;
@@ -32,27 +31,11 @@ export type SinglePrioritySideEffectInput = {
   authMethod: ActivityActor["authMethod"];
   artifactId: string;
   artifactType: SinglePriorityArtifactType;
-  /** `null` when the write cleared the priority. */
   priority: Priority | null;
-  /**
-   * Where the edit was made from, when the body named a surface this route
-   * accepts. Absent for an older client and for an API-key caller, which is
-   * unattributed by contract (ISS-9443).
-   */
   surface?: ArtifactPriorityEditSurface;
   written: UpdateArtifactPrioritySuccess;
 };
 
-/**
- * The activity receipt for a single session or branch priority write, recorded
- * INSIDE that write's transaction (ISS-10993). Keyed off the `changed` /
- * `beforePriority` pair read under the writer's own lock, so a no-op re-apply
- * records nothing.
- *
- * It goes through the BULK capture: one artifact is a one-row batch, and a
- * single-artifact function of its own would be a second shape for the same
- * receipt.
- */
 export async function captureSinglePriorityActivity(
   tx: TransactionClient,
   input: SinglePrioritySideEffectInput
@@ -76,16 +59,6 @@ export async function captureSinglePriorityActivity(
   });
 }
 
-/**
- * Everything a single session or branch priority write emits AFTER it commits
- * (ISS-10332 / PLN-2086 Milestone 2): the search-projection refresh, so
- * `:priority` answers with the value the grid just wrote; the ISS-10681 audit
- * event; and the ISS-9443 analytics event, one per commit, attributed
- * only when the body named a surface and the caller is not an API key.
- *
- * The activity receipt is NOT emitted here — it commits with the write, in
- * {@link captureSinglePriorityActivity}.
- */
 export function emitSinglePrioritySideEffects(
   input: SinglePrioritySideEffectInput
 ): void {
@@ -113,10 +86,6 @@ export function emitSinglePrioritySideEffects(
       },
     ],
   });
-  // Guarded separately from the telemetry below: one shared `try` would let
-  // either emission's failure silently cost the other. The activity receipt is
-  // NOT here — it commits with the write, in
-  // {@link captureSinglePriorityActivity}.
   try {
     searchIndexService.updatePriorityAfterCommit(
       {
@@ -126,11 +95,7 @@ export function emitSinglePrioritySideEffects(
       },
       input.priority
     );
-  } catch {
-    // Swallowed by design: a projection refresh must never fail the write.
-  }
-  // ISS-9443: the shipped `artifact_priority_changed` event, restored after
-  // #8967 removed it without a ruling (PRD-722 AC6).
+  } catch {}
   if (input.surface === undefined || input.authMethod === "api_key") {
     return;
   }
@@ -144,12 +109,9 @@ export function emitSinglePrioritySideEffects(
       to: input.priority,
       artifactCount: 1,
     });
-  } catch {
-    // Swallowed by design: telemetry must never fail the write.
-  }
+  } catch {}
 }
 
-/** Emit a bounded validation/conflict result for a refused priority write. */
 export function emitSinglePriorityRefusalAnalytics(
   input: Omit<SinglePrioritySideEffectInput, "written">,
   status: StatusCode
@@ -180,12 +142,7 @@ function singlePriorityAnalyticsContext(
   });
 }
 
-/**
- * Which projection row a single priority write refreshes. Exhaustive over the
- * two routed kinds, so a third single-priority route fails `tsc` here until it
- * names its projection.
- */
-const SEARCH_ENTITY_TYPE_BY_ARTIFACT_TYPE: Readonly<
+export const SEARCH_ENTITY_TYPE_BY_ARTIFACT_TYPE: Readonly<
   Record<SinglePriorityArtifactType, SearchEntityType>
 > = {
   [ArtifactType.SESSION]: SearchEntityType.AgentSession,

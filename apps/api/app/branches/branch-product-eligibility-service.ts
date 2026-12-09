@@ -4,12 +4,8 @@ import {
 } from "@repo/api/src/types/branch-product-eligibility";
 import { ArtifactType, Prisma, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
-import { cloudBranchProductEligibilitySql } from "./cloud-branch-eligibility";
+import { cloudBranchProductEligibilitySql } from "./branch-stored-gate-sql";
 
-/**
- * Bounded Branch eligibility projection shared by relationship/tree readers.
- * Every SQL batch reuses the exact canonical Product predicate.
- */
 export const branchProductEligibilityService = {
   async findByIds(
     organizationId: string,
@@ -48,9 +44,6 @@ export const branchProductEligibilityService = {
       }
       return eligibilityById;
     } catch (error) {
-      // This event is already monitored for best-effort enrichment failures.
-      // Returning no classifications makes every consumer omit the optional
-      // field and therefore render truthful non-links instead of stale links.
       log.warn("telemetry.enrichment_failed", {
         enrichmentKind: "branch_product_eligibility",
         errorClass:

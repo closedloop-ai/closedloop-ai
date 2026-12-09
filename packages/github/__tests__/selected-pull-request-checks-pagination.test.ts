@@ -1,10 +1,3 @@
-/**
- * The page loop owns decisions the evidence entry point cannot reach through
- * its own metadata reads and deadline wrapper: a first page that is unusable,
- * a cancellation observed only after a page already resolved, and the partial
- * payload recovery performed on a rejected request. Driving the reader
- * directly pins those without a second provider round trip standing in the way.
- */
 import { SelectedPullRequestChecksPartialReason } from "@repo/api/src/types/selected-pull-request-checks-evidence";
 import {
   SelectedPullRequestEvidenceAvailability,
@@ -169,8 +162,6 @@ describe("readSelectedPullRequestCheckContexts", () => {
   });
 
   it("discards recoverable partial data when the error envelope is malformed", async () => {
-    // pins current behavior; looks odd because the usable `data` payload is
-    // dropped only because the sibling `response` field is not an object.
     mockGraphql.mockRejectedValueOnce(
       Object.assign(new Error("graphql request failed"), {
         data: makePage({ totalCount: 1, nodes: [makeCheckRun()] }),

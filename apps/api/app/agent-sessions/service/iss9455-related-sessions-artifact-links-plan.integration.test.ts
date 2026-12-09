@@ -29,7 +29,6 @@ import {
 import {
   analyzeTables,
   PLANNER_DECOY_ORG_COUNT,
-  purgeFixtureOrganizations,
 } from "@repo/database/__tests__/test-helpers/planner-fixture";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -41,6 +40,12 @@ import {
 import { hasDisposableDatabase } from "@/__tests__/support/integration/migration-upgrade-harness";
 import { withFixtureRawClient } from "@/__tests__/utils/fixture-db";
 import { readSessionUsageLinks } from "@/app/branches/branch-read-service/session-usage-link-read";
+import {
+  FIXTURE_CLERK_PREFIX,
+  FIXTURE_ORG_LIKE,
+  purgeFixture,
+  purgeSessionLeaves,
+} from "./iss9455-planner-fixture-purge.test-helpers";
 import { listRelatedSessionsForArtifacts } from "./related-sessions";
 
 const describeIfDb = hasDisposableDatabase() ? describe : describe.skip;
@@ -48,10 +53,6 @@ const describeIfDb = hasDisposableDatabase() ? describe : describe.skip;
 const ARTIFACT_LINKS_TABLE = "artifact_links";
 const ARTIFACTS_TABLE = "artifacts";
 const SESSION_DETAIL_TABLE = "session_detail";
-const FIXTURE_CLERK_PREFIX = "iss9455_planner_";
-const FIXTURE_ORG_SELECTOR =
-  "SELECT id FROM organizations WHERE clerk_id LIKE $1";
-const FIXTURE_ORG_LIKE = `${FIXTURE_CLERK_PREFIX}%`;
 const APPROVED_COMPLETE_TARGETS = 500;
 const APPROVED_DEFAULT_TARGETS = 20;
 const APPROVED_DISPLAY_LIMIT = 8;
@@ -121,8 +122,6 @@ const SEEDED_TABLES = [
   ARTIFACT_LINKS_TABLE,
 ] as const;
 
-// An author-side measurement run may set this test's read site to an absolute
-// private path. When absent, every assertion runs and no artifact is written.
 const measurementArtifactPath = absoluteMeasurementArtifactPath(
   process.env.ISS9455_MEASUREMENT_ARTIFACT
 );
@@ -179,11 +178,11 @@ type PlanSample = {
 const SCENARIOS: readonly Scenario[] = [
   {
     branchStatementSha256:
-      "d4da59934310910112761bcf012b59ff02f574069bee112644b6f3ecf55a98e5",
+      "a2b8fd0054e38193e488d5831ca3cd4132f31979ea61a5cd7acb8d896a12d328",
     label: "complete-500",
     kind: ScenarioKind.Complete,
     relatedStatementSha256:
-      "02abd3dc23f55ce7e38e9c06c07965788518593f58122b82f8ea44c3f991d255",
+      "72f64f1085eed4039eb6b58ce2f4a3709a095951a17093e8d7228b72adc53ffa",
     targetIds: COMPLETE_TARGET_IDS,
     expectedBranchRows: LINKS_PER_ORGANIZATION,
     expectedRelatedItems:
@@ -191,22 +190,22 @@ const SCENARIOS: readonly Scenario[] = [
   },
   {
     branchStatementSha256:
-      "08b2de7abefedf1d77867008102e7e89bb56b354c262a13209e9b1bb7a8522b2",
+      "822ea831f5c0ee7d9eea9807ea47873e991f5f21c22e232e3228f79dd8e1825d",
     label: "default-page-20",
     kind: ScenarioKind.Selective,
     relatedStatementSha256:
-      "02abd3dc23f55ce7e38e9c06c07965788518593f58122b82f8ea44c3f991d255",
+      "72f64f1085eed4039eb6b58ce2f4a3709a095951a17093e8d7228b72adc53ffa",
     targetIds: DEFAULT_TARGET_IDS,
     expectedBranchRows: expectedLinkRowsForTargetCount(DEFAULT_PAGE_TARGETS),
     expectedRelatedItems: DEFAULT_PAGE_TARGETS * RELATED_SESSIONS_DISPLAY_LIMIT,
   },
   {
     branchStatementSha256:
-      "1e28bb180fad7b2e9e03d40800390a662c8c4d46db8e9410fc1171e6657d73a3",
+      "325cd25b948704f97bb2323bcfe944e5fb7b7b2234f279c1c98eaee587473524",
     label: "hot-target-4000",
     kind: ScenarioKind.Selective,
     relatedStatementSha256:
-      "02abd3dc23f55ce7e38e9c06c07965788518593f58122b82f8ea44c3f991d255",
+      "72f64f1085eed4039eb6b58ce2f4a3709a095951a17093e8d7228b72adc53ffa",
     targetIds: HOT_TARGET_IDS,
     expectedBranchRows: HOT_TARGET_LINKS,
     expectedRelatedItems: RELATED_SESSIONS_DISPLAY_LIMIT,
@@ -245,6 +244,13 @@ describeIfDb("related sessions artifact_links plans (ISS-9455)", () => {
       return;
     }
     await purgeFixture();
+  });
+
+  afterAll(async () => {
+    if (!databaseApproved) {
+      return;
+    }
+    await purgeSessionLeaves();
   });
 
   it("captures both real production statements with exact cardinality and result shape", () => {
@@ -832,7 +838,6 @@ async function seed(client: RawClient): Promise<void> {
     SESSION_STATUS.INACTIVE,
     SOURCES_PER_ORGANIZATION
   );
-  // ISS-11215: stale artifacts stats make each FK check below a full index scan
   await analyzeFixture();
   await client.$executeRawUnsafe(
     `INSERT INTO session_detail
@@ -905,32 +910,6 @@ async function insertLinks(client: RawClient, hot: boolean): Promise<void> {
   );
 }
 
-async function purgeFixture(): Promise<void> {
-  await withFixtureRawClient("the ISS-9455 planner fixture purge", (client) =>
-    purgeFixtureOrganizations(client, {
-      selector: FIXTURE_ORG_SELECTOR,
-      values: [FIXTURE_ORG_LIKE],
-      label: "ISS-9455 planner fixture purge",
-      leafDeletes: [
-        `DELETE FROM artifact_links WHERE organization_id IN (${FIXTURE_ORG_SELECTOR})`,
-        `DELETE FROM session_detail WHERE artifact_id IN (
-           SELECT id FROM artifacts WHERE organization_id IN (${FIXTURE_ORG_SELECTOR})
-         )`,
-        `DELETE FROM artifacts WHERE organization_id IN (${FIXTURE_ORG_SELECTOR})`,
-        `DELETE FROM compute_targets WHERE organization_id IN (${FIXTURE_ORG_SELECTOR})`,
-        `DELETE FROM users WHERE organization_id IN (${FIXTURE_ORG_SELECTOR})`,
-      ],
-    })
-  );
-}
-
-/**
- * ANALYZE is owner-only maintenance and a non-owner does not fail: Postgres
- * SKIPS each table it does not own with a WARNING and reports success. On the
- * ISS-5978 runtime role this would quietly do nothing and every plan below
- * would be costed against whatever statistics happened to be there, so it runs
- * on the fixture connection.
- */
 function analyzeFixture(): Promise<void> {
   return withFixtureRawClient("the ISS-9455 plan-guard ANALYZE", (client) =>
     analyzeTables(client, SEEDED_TABLES)

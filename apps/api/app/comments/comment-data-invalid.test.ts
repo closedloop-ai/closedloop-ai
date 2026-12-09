@@ -21,30 +21,10 @@ describe("reportCommentDataInvalid", () => {
       organizationId: "org-1",
     });
 
-    // The literal is the log monitor's match (ISS-11554), so it is spelled out
-    // here rather than read from the constant it would otherwise agree with.
     expect(log.error).toHaveBeenCalledWith("comments.data_invalid", {
       event: "comments.data_invalid",
       reason: CommentDataInvalidReason.AnchorMissing,
       organizationId: "org-1",
-    });
-  });
-
-  it("logs an artifact-less thread at warn, since rooms outlive deleted artifacts", () => {
-    reportCommentDataInvalid({
-      reason: CommentDataInvalidReason.ThreadWithoutArtifact,
-      organizationId: "org-1",
-      threadId: "th-1",
-      roomId: "room-1",
-    });
-
-    expect(log.error).not.toHaveBeenCalled();
-    expect(log.warn).toHaveBeenCalledWith("comments.data_invalid", {
-      event: "comments.data_invalid",
-      reason: CommentDataInvalidReason.ThreadWithoutArtifact,
-      organizationId: "org-1",
-      threadId: "th-1",
-      roomId: "room-1",
     });
   });
 });

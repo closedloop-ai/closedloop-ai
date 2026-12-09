@@ -1,11 +1,3 @@
-/**
- * The Desktop guided-onboarding takeover as the suites that drive it through
- * the organization, sync-policy and invite steps mount it: the REAL Desktop
- * host inside the REAL `DesktopAuthProvider` and settings-host adapter, over an
- * in-memory guided-onboarding API. Each suite keeps its own `vi.mock` leaf
- * stubs and supplies the analytics provider it observes through.
- */
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import { guidedOnboardingTransitionRequestSchema } from "@repo/api/src/types/onboarding-guided";
@@ -52,7 +44,6 @@ export const CREATE_HEADING = /you're the first one here/i;
 export const INVITE_HEADING = /invite people you build with/i;
 export const NAME_LABEL = "Name";
 
-/** A Desktop first user's run that reached CreateOrganization before the fix. */
 export function parkedOnCreateOrganization(): GuidedOnboardingSnapshot {
   return {
     attemptId: "attempt-1",
@@ -91,10 +82,6 @@ export function seedLocalRunOnCreateOrganization(): void {
   });
 }
 
-/**
- * The guided-onboarding API over one in-memory run: the snapshot read, and a
- * transition write that advances the revision and stores the posted state.
- */
 export function createGuidedOnboardingServer(
   initial: GuidedOnboardingSnapshot
 ) {
@@ -122,12 +109,6 @@ export function createGuidedOnboardingServer(
   };
 }
 
-/**
- * The preload bridge the takeover reads, as main answers it for `state`. The
- * suite supplies the main-process calls it observes; `pushAuthState` sends the
- * renderer the push main sends on every auth transition, to the latest
- * subscriber.
- */
 export function stubDesktopTakeoverBridge(
   state: DesktopAuthState,
   calls: Pick<DesktopApi, "createBootstrapOrganization" | "recordSyncConsent"> &
@@ -165,7 +146,6 @@ export function stubDesktopTakeoverBridge(
   };
 }
 
-/** Mount the takeover under the analytics provider the suite observes through. */
 export function renderDesktopTakeover(
   AnalyticsProvider: ComponentType<{ children: ReactNode }>
 ): void {
@@ -189,11 +169,6 @@ export function renderDesktopTakeover(
   );
 }
 
-/**
- * The settings host exactly as `DesktopAppCoreProvider` composes it: the real
- * desktop adapter, bound to the organization of the SAME desktop session main
- * binds a recorded consent to (`sync-consent-apply.ts`).
- */
 function DesktopSettingsHost({ children }: { children: ReactNode }) {
   const { state } = useDesktopAuth();
   return (

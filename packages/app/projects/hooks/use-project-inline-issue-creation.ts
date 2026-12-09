@@ -5,7 +5,6 @@ import type { ProjectTreeDetailsResponse } from "@repo/api/src/types/project-tre
 import { useRef } from "react";
 import { useCreateDocument } from "../../documents/hooks/use-documents";
 
-/** Retain the created identity if its subsequent placement needs a retry. */
 export function useProjectInlineIssueCreation() {
   const create = useCreateDocument();
   const pending = useRef(new Map<string, string>());

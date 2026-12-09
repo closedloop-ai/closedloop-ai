@@ -20,14 +20,6 @@ const TOGGLE_ID = "calculate-session-frustration";
 const TOGGLE_DESCRIPTION_ID = "calculate-session-frustration-description";
 const SAVE_ALERT_ID = "calculate-session-frustration-save-alert";
 
-/**
- * Presentational half of the admin-only opt-in for the session-frustration
- * signal (FEA-4022 / PLN-1481, lifted here by ISS-4668).
- *
- * Prop-driven and hook-free so the loading, error and save-error states are
- * reachable from a story. The `apps/app` container owns the query and mutation
- * and picks which of these to render.
- */
 export function SessionFrustrationToggleCard({
   checked,
   isSaving,
@@ -37,7 +29,6 @@ export function SessionFrustrationToggleCard({
   checked: boolean;
   isSaving: boolean;
   hasSaveError: boolean;
-  /** Called with the requested value; the container owns the write. */
   onToggle: (nextChecked: boolean) => void;
 }>) {
   return (

@@ -2,9 +2,7 @@
 
 import { ARTIFACT_STATUS_ROOT } from "@repo/api/src/types/artifact-status";
 import { ARTIFACT_STATUS_UNKNOWN_TOOLTIP } from "@repo/api/src/types/artifact-status-display";
-import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { UNASSIGNED_ASSIGNEE_LABEL } from "@repo/app/shared/lib/user-utils";
 import type { GridTableV2Group as GridTableGroup } from "@repo/design-system/components/ui/grid-table-v2";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
@@ -109,34 +107,20 @@ describe("CT-15 migrated ArtifactStatusBoard authority coverage", () => {
     expect(onStatusChange).not.toHaveBeenCalled();
   });
 
-  it("keeps an unknown row read-only and gates its explanation", async () => {
+  it("keeps an unknown row read-only and explains it", async () => {
     const unknown = {
       ...issue,
       id: "unknown-issue",
       statusRaw: "FUTURE_STATUS",
       title: "Unknown issue status",
     };
-    const props: Partial<BoardProps> = {
+    renderBoard({
       groups: [{ items: [unknown], key: unknown.owner, label: unknown.owner }],
-    };
-    const rendered = renderBoard(props);
+    });
 
-    expect(screen.queryByTitle(ARTIFACT_STATUS_UNKNOWN_TOOLTIP)).toBeNull();
+    expect(screen.getByTitle(ARTIFACT_STATUS_UNKNOWN_TOOLTIP)).toBeVisible();
     await openActions(unknown.title);
     expect(screen.getByText(STATUS_REFUSAL)).toBeVisible();
-
-    rendered.unmount();
-    render(
-      <FeatureFlagAdapterProvider
-        adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY],
-        })}
-      >
-        <ArtifactListBoardView {...(renderBoardProps(props) as BoardProps)} />
-      </FeatureFlagAdapterProvider>,
-      { wrapper: WithNavigation }
-    );
-    expect(screen.getByTitle(ARTIFACT_STATUS_UNKNOWN_TOOLTIP)).toBeVisible();
   });
 
   it("moves through the champion menu without relying on native DataTransfer reads", async () => {
@@ -248,16 +232,46 @@ describe("CT-15 migrated ArtifactStatusBoard interaction coverage", () => {
     expect(props.onOpen).not.toHaveBeenCalled();
   });
 
-  it("shows the comment count only when there are comments", () => {
+  it("shows no comment count, even on an artifact with comments", () => {
     renderBoard({
       groups: [
         { items: [issue, branch], key: issue.owner, label: issue.owner },
       ],
     });
-    expect(card(issue.title)).toHaveTextContent("3");
     expect(
-      card(branch.title).querySelector('[data-artifact-board-field="comments"]')
+      card(issue.title).querySelector('[data-artifact-board-field="comments"]')
     ).toBeNull();
+  });
+
+  it("names the assignee on the avatar instead of in text, and unassigned as Unassigned", () => {
+    const unassigned = {
+      ...issue,
+      id: "issue-unassigned",
+      owner: UNASSIGNED_ASSIGNEE_LABEL,
+      ownerId: null,
+      ownerInitials: "",
+      title: "Unassigned card",
+    };
+    renderBoard({
+      groupBy: "status",
+      groups: [
+        {
+          items: [issue, unassigned],
+          key: ARTIFACT_STATUS_ROOT.Todo,
+          label: "Todo",
+        },
+      ],
+    });
+    const assigned = card(issue.title);
+    expect(
+      within(assigned).getByRole("img", { name: issue.owner })
+    ).toBeInTheDocument();
+    expect(within(assigned).queryByText(issue.owner)).toBeNull();
+    expect(
+      within(card(unassigned.title)).getByRole("img", {
+        name: UNASSIGNED_ASSIGNEE_LABEL,
+      })
+    ).toBeInTheDocument();
   });
 
   it("offers every kind option and moves to the selected one", async () => {
@@ -333,6 +347,55 @@ describe("CT-15 migrated ArtifactStatusBoard interaction coverage", () => {
     expect(
       screen.getByRole("group", { name: "Todo · Unassigned" })
     ).toHaveTextContent("0");
+  });
+
+  it("keeps exact server counts and pages each two-level lane independently", () => {
+    const [ottilie, pascoe] = EDITABLE_OWNERS;
+    const onLaneNearEnd = vi.fn();
+    renderBoard({
+      groupBy: "status",
+      groups: [
+        {
+          count: 7,
+          items: [issue],
+          key: ARTIFACT_STATUS_ROOT.Todo,
+          label: "Todo",
+          subgroups: [
+            {
+              count: 3,
+              items: [issue],
+              key: ottilie.name,
+              label: ottilie.name,
+            },
+            {
+              count: 4,
+              items: [],
+              key: pascoe.name,
+              label: pascoe.name,
+            },
+          ],
+        },
+      ],
+      onLaneNearEnd,
+      secondaryGroupBy: "owner",
+    });
+    const first = screen.getByRole("group", {
+      name: `Todo · ${ottilie.name}`,
+    });
+    const second = screen.getByRole("group", {
+      name: `Todo · ${pascoe.name}`,
+    });
+    expect(first).toHaveTextContent("3");
+    expect(second).toHaveTextContent("4");
+
+    scrollLaneNearEnd(first);
+    expect(onLaneNearEnd).toHaveBeenLastCalledWith(
+      JSON.stringify([ARTIFACT_STATUS_ROOT.Todo, ottilie.name])
+    );
+    scrollLaneNearEnd(second);
+    expect(onLaneNearEnd).toHaveBeenLastCalledWith(
+      JSON.stringify([ARTIFACT_STATUS_ROOT.Todo, pascoe.name])
+    );
   });
 
   it("uses status subgroups as lanes without owner-avatar lane decoration", () => {
@@ -425,21 +488,6 @@ describe("CT-15 migrated ArtifactStatusBoard interaction coverage", () => {
   });
 });
 
-function renderBoardProps(overrides: Partial<BoardProps>): BoardProps {
-  return {
-    config: { editable: true },
-    defaultKind: ArtifactKind.Issue,
-    groupBy: "owner",
-    groups: [{ items: [issue], key: issue.owner, label: issue.owner }],
-    noun: { plural: "artifacts", singular: "artifact" },
-    onGroupDrop: vi.fn(),
-    onOpen: vi.fn(),
-    onStatusChange: vi.fn(),
-    secondaryGroupBy: "none",
-    ...overrides,
-  };
-}
-
 function WithNavigation({ children }: { children: ReactNode }) {
   const [navigation] = useState(() => createMemoryNavigation());
   return (
@@ -447,4 +495,13 @@ function WithNavigation({ children }: { children: ReactNode }) {
       {children}
     </NavigationProvider>
   );
+}
+
+function scrollLaneNearEnd(lane: HTMLElement): void {
+  Object.defineProperties(lane, {
+    clientHeight: { configurable: true, value: 100 },
+    scrollHeight: { configurable: true, value: 240 },
+    scrollTop: { configurable: true, value: 100 },
+  });
+  fireEvent.scroll(lane);
 }

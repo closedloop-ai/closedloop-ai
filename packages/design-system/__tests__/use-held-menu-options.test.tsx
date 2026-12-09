@@ -53,8 +53,6 @@ describe("useHeldMenuOptions", () => {
       { initialProps: { options: first } }
     );
 
-    // The new option is inserted at the FRONT of the live list, but must not
-    // displace anything the pointer might already be over.
     const second = [option("c", "C"), option("a", "A"), option("b", "B")];
     rerender({ options: second });
 
@@ -68,10 +66,10 @@ describe("useHeldMenuOptions", () => {
       { initialProps: { options: first } }
     );
 
-    rerender({ options: [option("a", "A"), option("c", "C")] }); // b removed
+    rerender({ options: [option("a", "A"), option("c", "C")] });
     rerender({
       options: [option("a", "A"), option("b", "B"), option("c", "C")],
-    }); // b returns
+    });
 
     expect(result.current.map((o) => o.id)).toEqual(["a", "b", "c"]);
   });
@@ -95,11 +93,8 @@ describe("useHeldMenuOptions", () => {
       { initialProps: { options: first } }
     );
 
-    // A fresh array reference with the exact same ids — the common case for a
-    // caller whose `options` prop is rebuilt every render (`tagOptions ?? []`).
     rerender({ options: [...first] });
 
-    // The RESULT is unchanged: same ids in the same order.
     expect(result.current.map((o) => o.id)).toEqual(["a", "b"]);
   });
 
@@ -123,11 +118,6 @@ describe("useHeldMenuOptions", () => {
     expect(result.current.renderCount).toBeGreaterThan(renderCountAfterMount);
     expect(result.current.held.map((o) => o.id)).toEqual(["a", "b"]);
 
-    // The assertion above alone does NOT prove `b` entered `seenIds`: it is
-    // still live on that render, so `holdSeenOptions` appends it from the live
-    // list even with the `setSeenIds` update gone. Taking it back out is what
-    // separates "held" from "merely live" — a `b` that was never recorded
-    // disappears here.
     rerender({ options: [option("a", "A")] });
 
     expect(result.current.held.map((o) => o.id)).toEqual(["a", "b"]);

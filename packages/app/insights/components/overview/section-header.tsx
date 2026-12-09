@@ -1,12 +1,5 @@
 import type { ReactNode } from "react";
 
-/**
- * Shared header for the overview dashboard's chart cards (Event Activity, Model
- * Usage, Autonomy, …). Matches the "Recent Sessions" card header exactly: a
- * `text-xl` title and `text-sm` support copy separated by an 8px gap (the
- * design-system CardHeader `gap-2`), with no divider. `actions` renders on the
- * same row when space allows and wraps below on narrow widths.
- */
 export function SectionHeader({
   title,
   description,

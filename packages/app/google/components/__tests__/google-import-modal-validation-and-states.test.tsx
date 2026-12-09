@@ -1,17 +1,3 @@
-/**
- * Supplementary GoogleImportModal coverage. google-import-modal.test.tsx
- * already covers the post-import result panel (success, all-failed,
- * genuinely-empty cases) and the reset-on-close effect. This file covers the
- * branches that one does not exercise:
- *  - inline folder-id format validation
- *  - the combined folder-id + project disabled gate on Import
- *  - the projects-loading and no-projects-found states
- *  - the in-flight "Importing..." pending state
- *  - the mutation-rejects catch branch (its toast is the mutation's
- *    hook-level `onError`, pinned in google-import-modal-failure-toast.test.tsx)
- *  - the genuinely-empty-folder case rendering a Done footer with no panel
- */
-
 import type { ImportGoogleDocsResponse } from "@repo/api/src/types/google";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -55,8 +41,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: mockToast,
 }));
 
-// Radix Select does not open its portal-rendered options under jsdom, so mock
-// it as a native <select> that still drives onValueChange.
 vi.mock("@repo/design-system/components/ui/select", () => ({
   Select: ({
     children,
@@ -199,7 +183,6 @@ describe("GoogleImportModal — validation and loading states", () => {
     );
     await user.click(screen.getByRole("button", { name: IMPORT_BUTTON_NAME }));
 
-    // The mutation hasn't resolved yet — mimic react-query flipping isPending.
     mockImportMutation.isPending = true;
     rerender(<GoogleImportModal onOpenChange={vi.fn()} open={true} />);
 
@@ -218,10 +201,6 @@ describe("GoogleImportModal — validation and loading states", () => {
       failures: [],
     });
 
-    // Settle the handler's awaited mutateAsync INSIDE the test rather than
-    // leaving it suspended into the next one. Nothing downstream of that await
-    // sets state — `reportImportOutcome` only calls `toast` — so this needs no
-    // `act` wrapper, and awaiting the toast also pins the singular wording.
     await waitFor(() =>
       expect(mockToast.success).toHaveBeenCalledWith(
         "Successfully imported 1 document"
@@ -247,8 +226,6 @@ describe("GoogleImportModal — validation and loading states", () => {
     await vi.waitFor(() => {
       expect(mockImportMutation.mutateAsync).toHaveBeenCalledTimes(1);
     });
-    // The modal attached its handler to this promise first, so its catch has
-    // run by the time this await resumes.
     await mockImportMutation.mutateAsync.mock.results[0]?.value.catch(
       () => undefined
     );
@@ -282,11 +259,9 @@ describe("GoogleImportModal — validation and loading states", () => {
     await user.click(screen.getByRole("button", { name: IMPORT_BUTTON_NAME }));
     rerender(<GoogleImportModal onOpenChange={vi.fn()} open={true} />);
 
-    // The footer already switched to Done (isSuccess alone drives it)...
     expect(
       await screen.findByRole("button", { name: DONE_BUTTON_NAME })
     ).toBeInTheDocument();
-    // ...but the result panel itself stays hidden: nothing to show.
     expect(screen.queryByText(RE_IMPORTED_0_DOCS)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: IMPORT_BUTTON_NAME })

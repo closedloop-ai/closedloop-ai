@@ -9,7 +9,6 @@ type Debounce = (
   maxDelayMs: number
 ) => Promise<unknown>;
 
-/** A payload whose document is fresh per call, so no failure count carries over between tests. */
 function payload({ debounced = false } = {}) {
   const document = { name: "doc:org_1:01a1" };
   const storeDocumentHooks = vi.fn(() => Promise.resolve());

@@ -71,8 +71,6 @@ describe("GET /users/[id]/stats startDate boundary (FEA-4064)", () => {
     );
 
     expect(response.status).toBe(400);
-    // Fail fast at the boundary: the stats aggregation must not run for a bad
-    // window, and the existence lookup is likewise short-circuited.
     expect(mocks.getUserStats).not.toHaveBeenCalled();
     expect(mocks.findById).not.toHaveBeenCalled();
   });

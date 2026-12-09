@@ -8,6 +8,9 @@ vi.mock("next/headers", () => ({
   cookies: async () => ({ get: () => undefined }),
   headers: () => Promise.resolve(new Headers({ host: "app.closedloop.ai" })),
 }));
+vi.mock("@repo/auth/server", () => ({
+  auth: () => Promise.resolve({ getToken: () => Promise.resolve(null) }),
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -19,14 +22,8 @@ test("Sign Up Page resolves server data before rendering shared content", async 
   expect(page.props.browserRun).toBeNull();
 });
 
-// FEA-632 sends unauthenticated visitors (including link-unfurler bots) to
-// sign-up, so this page must resolve document OG metadata from redirect_url
-// like the sign-in page does — otherwise link previews show "Create an
-// account" instead of the document title.
-test("generateMetadata resolves document metadata from redirect_url", async () => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-    Response.json({ title: "My Feature", status: "IN_PROGRESS" })
-  );
+test("generateMetadata gives a sessionless redirect_url visitor the generic metadata", async () => {
+  const fetchSpy = vi.spyOn(globalThis, "fetch");
 
   const metadata = await generateMetadata({
     searchParams: Promise.resolve({
@@ -34,7 +31,8 @@ test("generateMetadata resolves document metadata from redirect_url", async () =
     }),
   });
 
-  expect(metadata.title).toBe("My Feature | Closedloop.ai");
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(metadata.title).toBe("Closedloop.ai");
 });
 
 test("generateMetadata falls back to sign-up metadata without redirect_url", async () => {
@@ -45,8 +43,6 @@ test("generateMetadata falls back to sign-up metadata without redirect_url", asy
   expect(metadata.title).toBe("Create an account | Closedloop.ai");
 });
 
-// /sign-up?redirect_url=/a&redirect_url=/b arrives as string[] — must fall
-// back to the page metadata instead of throwing (previously a 500).
 test("generateMetadata falls back for a repeated redirect_url param", async () => {
   const metadata = await generateMetadata({
     searchParams: Promise.resolve({ redirect_url: ["/a", "/b"] }),

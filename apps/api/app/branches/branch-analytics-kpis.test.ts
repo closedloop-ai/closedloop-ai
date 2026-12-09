@@ -10,6 +10,7 @@ import {
   buildBranchAnalytics,
   withCanonicalSpendKpis,
 } from "./branch-analytics-kpis";
+import { analyticsPullRequestSize } from "./branch-loc";
 
 function metric(
   id: string,
@@ -126,6 +127,28 @@ describe("buildBranchAnalytics — multi-PR ambiguity", () => {
     expect(analytics.medianPrSize).toMatchObject({
       state: BranchKpiState.Available,
       value: 30,
+    });
+  });
+});
+
+describe("buildBranchAnalytics — median PR size", () => {
+  it("reports median PR size as unavailable when the only merged PR lacks one LOC count", () => {
+    const fileTotals = { additions: null, deletions: 5 };
+    const analytics = buildBranchAnalytics({
+      metrics: [
+        metric("partially-enriched", {
+          status: BranchStatus.Merged,
+          prState: GitHubPRState.Merged,
+          mergedAt: new Date(0),
+          ...fileTotals,
+          prSize: analyticsPullRequestSize(BranchStatus.Merged, fileTotals),
+        }),
+      ],
+    });
+
+    expect(analytics.medianPrSize).toMatchObject({
+      state: BranchKpiState.Unavailable,
+      value: null,
     });
   });
 });

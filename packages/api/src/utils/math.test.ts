@@ -52,8 +52,6 @@ describe("hasAtMostDecimalPlaces", () => {
   });
 
   it("tolerates floating-point imprecision within epsilon", () => {
-    // 0.1 + 0.2 = 0.30000000000000004 in IEEE-754, but it represents a value
-    // with 1 decimal place once scaled and rounded.
     expect(hasAtMostDecimalPlaces(0.1 + 0.2, 1)).toBe(true);
   });
 });
@@ -192,11 +190,6 @@ describe("clampNonNegativeCount", () => {
     expect(clampNonNegativeCount(-0.5)).toBe(0);
   });
 
-  /**
-   * The three copies this replaced each mapped every non-finite input to `0`
-   * rather than letting `NaN` or `Infinity` reach a render or a monitor. Pinned
-   * on all three shapes because a broken producer picks which one it emits.
-   */
   it("maps every non-finite input to zero", () => {
     expect(clampNonNegativeCount(Number.NaN)).toBe(0);
     expect(clampNonNegativeCount(Number.POSITIVE_INFINITY)).toBe(0);
@@ -216,22 +209,11 @@ describe("resolveTotalPages", () => {
     expect(resolveTotalPages(250, 100)).toBe(3);
   });
 
-  /**
-   * The eight call sites this replaced were each `Math.max(1, Math.ceil(...))`
-   * with no lower clamp on `total`; a negative count reached `Math.ceil` and the
-   * floor absorbed it. Pinned so the shared helper cannot quietly start
-   * disagreeing with the expression it consolidated.
-   */
   it("absorbs a negative total through the floor, as every call site did", () => {
     expect(resolveTotalPages(-5, 25)).toBe(1);
     expect(resolveTotalPages(-500, 10)).toBe(1);
   });
 
-  /**
-   * Deliberately NOT clamped here — folding a page-size guard into the helper
-   * would change what the surfaces that already guard their own page size do.
-   * This pins the contract that makes those caller-side clamps load-bearing.
-   */
   it("does not invent a page-size guard the callers own", () => {
     expect(resolveTotalPages(10, 0)).toBe(Number.POSITIVE_INFINITY);
   });
@@ -244,8 +226,6 @@ describe("resolveMaxPageIndex", () => {
   });
 
   it("floors a ceiling that is not a whole number of pages", () => {
-    // 10_000 / 30 = 333.33 — page 333 sits at offset 9,990 and is servable;
-    // page 334 would be 10,020 and is not.
     expect(resolveMaxPageIndex(10_000, 30)).toBe(333);
   });
 
@@ -280,8 +260,6 @@ describe("resolveCappedTotalPages", () => {
     const lastPageOffset =
       (resolveCappedTotalPages(30_000, pageSize, maxOffset) - 1) * pageSize;
     expect(lastPageOffset).toBeLessThanOrEqual(maxOffset);
-    // ...and it is the LAST such page, so an off-by-one that under-advertises
-    // is caught here rather than silently hiding a servable page.
     expect(lastPageOffset + pageSize).toBeGreaterThan(maxOffset);
   });
 
@@ -304,15 +282,10 @@ describe("repairOffset", () => {
   });
 
   it("keeps the last page whole when the total lands exactly on a boundary", () => {
-    // 30 rows at 10/page is three FULL pages, so the last one starts at 20 — not
-    // at 30, which would be a page past the end holding nothing.
     expect(repairOffset(500, 30, 10)).toBe(20);
   });
 
   it("aligns every repaired offset to a page start", () => {
-    // The property the Branches response validator asserts, and the reason this
-    // floors rather than rounds: a repaired offset names a PAGE, so a consumer
-    // can divide it by the limit and get the page index back.
     for (const limit of [10, 25, 100, 250]) {
       for (const total of [1, 7, 99, 100, 101, 1000, 4999]) {
         const repaired = repairOffset(1_000_000, total, limit);

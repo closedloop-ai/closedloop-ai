@@ -12,20 +12,15 @@ import {
 import { SettingsPanelId } from "@repo/api/src/types/settings-panel";
 import { buildSettingsPanelRoute } from "@repo/api/src/types/settings-route-links";
 import { ArtifactPriorityEditor } from "@repo/app/documents/components/artifact-priority/artifact-priority-editor";
-import { ARTIFACT_PRIORITY_UNSET_FLAG_KEY } from "@repo/app/documents/lib/artifact-priority-unset-flag";
-import { priorityDisplayFallback } from "@repo/app/documents/lib/priority-display-fallback";
 import { useGitHubIntegrationStatus } from "@repo/app/github/hooks/use-github-integration";
 import { GitHubConnectAction } from "@repo/app/github/lib/github-connect-action";
 import { GITHUB_CONNECT_COPY } from "@repo/app/github/lib/github-connect-copy";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import { usePriorityOptions } from "@repo/app/shared/hooks/use-priority-options";
 import {
   ARTIFACT_PRIORITY_SUPPORT,
   ArtifactPrioritySurface,
   ArtifactPriorityVariant,
 } from "@repo/app/shared/lib/artifact-priority-ownership";
 import { ensureDate } from "@repo/app/shared/lib/date-utils";
-import { PRIORITY_LABELS } from "@repo/app/shared/lib/priority-constants";
 import {
   getUserDisplayName,
   getUserInitials,
@@ -39,26 +34,16 @@ import {
 import { Button } from "@repo/design-system/components/ui/button";
 import { CHIP_FOCUS_RING_CLASS } from "@repo/design-system/components/ui/chip";
 import { DatePickerPopover } from "@repo/design-system/components/ui/date-picker-popover";
-import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table-card";
 import { PersonAvatar } from "@repo/design-system/components/ui/person-avatar";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@repo/design-system/components/ui/popover";
-import { PriorityIcon } from "@repo/design-system/components/ui/priority-icon";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@repo/design-system/components/ui/select";
 import { UserSelectPopover } from "@repo/design-system/components/ui/user-select-popover";
-import { PRIORITY_LABEL_NONE } from "@repo/design-system/lib/priority-order";
 import { Link } from "@repo/navigation/link";
 import { useOrgPath } from "@repo/navigation/use-org-path";
-import { format } from "date-fns";
+import { format } from "date-fns/format";
 import {
   ArrowRightIcon,
   CalendarIcon,
@@ -69,7 +54,6 @@ import {
 import { useMemo } from "react";
 import { RepoOverridePicker } from "./repo-override-picker";
 
-/** Matches SelectTrigger size="sm" styling so all property cells look uniform. */
 const selectTriggerClassName = `border-input-border bg-input hover:bg-muted dark:bg-input dark:hover:bg-muted flex h-8 w-full items-center gap-2 rounded-md border px-3 text-sm text-foreground shadow-none transition-[color,box-shadow] ${CHIP_FOCUS_RING_CLASS}`;
 
 type OverviewPropertiesProps = {
@@ -90,17 +74,7 @@ export function OverviewProperties({
     [project.teams]
   );
   const { members: teamMembers } = useTeamMembers({ teamIds });
-  const priorityOptions = usePriorityOptions();
-  // ISS-9441: read here rather than handed in by the page, so this surface's
-  // swap sits where the flag is read, and it picks between two whole controls
-  // rather than two props on one. Flag OFF keeps the shipped `Select` and the
-  // `Medium` an unset priority always displayed as.
-  const unsetPriorityEnabled = useFeatureFlagEnabledOptional(
-    ARTIFACT_PRIORITY_UNSET_FLAG_KEY
-  );
-  const { priority } = unsetPriorityEnabled
-    ? project
-    : priorityDisplayFallback(project);
+  const { priority } = project;
   const { data: githubStatus } = useGitHubIntegrationStatus();
   const projectSettings = getProjectSettings(project.settings);
   const targetDate = ensureDate(project.targetDate);
@@ -160,25 +134,13 @@ export function OverviewProperties({
       <div className="flex flex-wrap gap-3">
         <div className="flex w-[175px] min-w-[120px] flex-col gap-1.5">
           <span className="text-muted-foreground text-xs">Priority</span>
-          {unsetPriorityEnabled ? (
-            <ArtifactPriorityEditor
-              // Radius, hover and focus ring are the caller's by the champion's
-              // contract, so the cell keeps the box its three siblings wear.
-              className={selectTriggerClassName}
-              onSelect={onUpdatePriority}
-              priority={priority}
-              support={
-                ARTIFACT_PRIORITY_SUPPORT[ArtifactPrioritySurface.Project]
-              }
-              variant={ArtifactPriorityVariant.DetailField}
-            />
-          ) : (
-            <LegacyPrioritySelect
-              onUpdatePriority={onUpdatePriority}
-              options={priorityOptions}
-              priority={priority}
-            />
-          )}
+          <ArtifactPriorityEditor
+            className={selectTriggerClassName}
+            onSelect={onUpdatePriority}
+            priority={priority}
+            support={ARTIFACT_PRIORITY_SUPPORT[ArtifactPrioritySurface.Project]}
+            variant={ArtifactPriorityVariant.DetailField}
+          />
         </div>
 
         <div className="flex w-[175px] min-w-[120px] flex-col gap-1.5">
@@ -234,9 +196,6 @@ type RepoCellProps = {
   triggerClassName: string;
 };
 
-// Splits the Repo cell into two reachable states so OverviewProperties itself
-// stays under the cognitive-complexity ceiling: GitHub disconnected (CTA) or
-// the repository override popover.
 function RepoCell({
   isGitHubConnected,
   project,
@@ -323,86 +282,5 @@ function useRepoSummary({
   return `${primaryLabel} +${extras}`;
 }
 
-/**
- * ISS-5958 M5: this cell NAVIGATES to Settings rather than owning a connect
- * action, but the words are that action's, so they are read from the one
- * connect copy map instead of being spelled again here.
- */
 const CONNECT_GITHUB_LABEL =
   GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].ctaLabel;
-
-/**
- * The control this cell shipped with, kept whole behind the OFF half of
- * {@link ARTIFACT_PRIORITY_UNSET_FLAG_KEY} so nothing about the closed default
- * moves (ISS-4779). It offers the four members and no clear. It goes when the
- * flag does.
- */
-function LegacyPrioritySelect({
-  onUpdatePriority,
-  options,
-  priority,
-}: Readonly<{
-  onUpdatePriority: (priority: Priority | null) => void;
-  options: readonly Priority[];
-  priority: Priority | null;
-}>) {
-  return (
-    <Select
-      onValueChange={(value) => onUpdatePriority(value as Priority)}
-      // Radix renders `placeholder` instead of the children for `""`,
-      // and `""` (unlike `undefined`) keeps the Select controlled.
-      value={priority ?? ""}
-    >
-      <SelectTrigger
-        className="w-full text-foreground shadow-none [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg:not([class*='text-'])]:opacity-100"
-        size="sm"
-      >
-        <SelectValue placeholder={<ProjectPriorityValue priority={null} />}>
-          <ProjectPriorityValue priority={priority} />
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((value) => (
-          <SelectItem key={value} value={value}>
-            <span className="inline-flex items-center gap-1.5">
-              <PriorityIcon priority={value} />
-              {PRIORITY_LABELS[value]}
-            </span>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-/**
- * The value inside {@link LegacyPrioritySelect}'s trigger.
- *
- * The `null` arm is not a state a viewer reaches: the flag-OFF path folds an
- * unset priority to `Medium` through `priorityDisplayFallback` first. It stays
- * because that helper is generic over `T` and returns `T`, so the field is
- * still typed `Priority | null` here and narrowing it would take a non-null
- * assertion.
- *
- * `PriorityIcon` has no glyph for "no priority", so that arm is the design
- * system's empty-value mark beside the shared label. The mark is hidden from
- * assistive tech: the label already states the value once.
- */
-function ProjectPriorityValue({ priority }: { priority: Priority | null }) {
-  if (priority === null) {
-    return (
-      <span className="inline-flex items-center gap-1.5 truncate">
-        <span aria-hidden="true">
-          <GridEmptyValue />
-        </span>
-        <span className="truncate">{PRIORITY_LABEL_NONE}</span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 truncate">
-      <PriorityIcon priority={priority} />
-      <span className="truncate">{PRIORITY_LABELS[priority]}</span>
-    </span>
-  );
-}

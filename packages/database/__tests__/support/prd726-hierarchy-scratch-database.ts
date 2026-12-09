@@ -20,7 +20,6 @@ function migrationSql(directory: string): string {
   );
 }
 
-/** The projection migration: columns, triggers, refresh and backfill. */
 export const PROJECTION_MIGRATION_SQL = migrationSql(
   "20261022022500_prd726_project_hierarchy_projection"
 );
@@ -29,15 +28,10 @@ const ACYCLIC_BRANCH = "  IF NOT is_acyclic THEN";
 const REFRESH_FUNCTION =
   /CREATE FUNCTION refresh_project_hierarchy_projection\(.*?\n\$\$;\n/s;
 
-/**
- * The same migration with its linear path switched off, so every project goes
- * through the ordered walk: the reference the linear projection must equal.
- */
 export const WALK_ONLY_PROJECTION_MIGRATION_SQL = forceOrderedWalk(
   PROJECTION_MIGRATION_SQL
 );
 
-/** Only the migration's refresh function, to swap it in over the walk-only one. */
 export const PROJECTION_REFRESH_FUNCTION_SQL = refreshFunction(
   PROJECTION_MIGRATION_SQL
 );
@@ -86,10 +80,6 @@ const MINIMAL_SCHEMA = `
   );
 `;
 
-/**
- * Runs `body` against a throwaway database holding only the tables and columns
- * the PRD-726 projection migrations read, so each case applies them itself.
- */
 export async function withScratchDatabase(
   databaseUrl: string,
   body: (scratch: ScratchClient) => Promise<void>
@@ -154,7 +144,6 @@ export type ProjectionSnapshot = {
   versions: { hierarchy_mutation_version: string; hierarchy_version: string };
 };
 
-/** Every stored projection value for one project, in a stable order. */
 export async function projectionSnapshot(
   scratch: ScratchClient,
   projectId: string

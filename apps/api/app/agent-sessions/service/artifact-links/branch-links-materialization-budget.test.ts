@@ -1,24 +1,3 @@
-/**
- * ISS-8186 path 3: the session→branch lane's per-identity materialization.
- *
- * `persistSessionBranchArtifactLinks` awaits `ensureBranchArtifactRow` once per
- * DISTINCT branch identity folded from the session's whole `artifactRefs` array,
- * inside that session's own write transaction. It runs BEFORE
- * `persistMonitoredSessionActivity`, so `collectCandidates`' 100-candidate
- * truncation bounds a later lane and never this one — the claim #5990's
- * docstring originally made and had to withdraw (whitlockk). One session could
- * therefore time out inside its own transaction and retry the identical work.
- *
- * The bound is a deferral, not a truncation, so the two assertions that matter
- * are paired everywhere below: the lane stops materializing at the budget, AND
- * every identity past it reaches the durable retry store, from which
- * `drainBranchMaterializationRetries` materializes it with the same
- * `materializeSessionBranchAggregate` this lane would have used.
- *
- * Drives `persistSessionBranchArtifactLinks` directly against a transaction
- * double and asserts after the call, on the `branch-links-push-gate` precedent.
- */
-
 import {
   ArtifactRefRelation,
   ArtifactRefTargetKind,
@@ -41,16 +20,8 @@ const SESSION_ARTIFACT_ID = "persisted-session-1";
 const REPO = "acme/web";
 const BUDGET = SessionIngestWorkBudget.BranchMaterializationsPerSession;
 
-/**
- * `BUDGET + 37`. An independently chosen overflow, large enough that a
- * one-identity off-by-one could not pass and small enough to stay a readable
- * fixture; the count is expressed relative to the budget because the property
- * under test IS "more identities than the budget", which a bare literal would
- * stop describing the moment the budget moved.
- */
 const OVERFLOW = 37;
 
-/** A pushed branch ref: eligible to materialize, so only the budget can stop it. */
 function pushedRef(index: number): SyncedArtifactRef {
   return {
     kind: ArtifactRefTargetKind.Branch,
@@ -73,18 +44,12 @@ function run(
   return persistSessionBranchArtifactLinks(
     double.tx,
     ORG,
-    null,
     SESSION_ARTIFACT_ID,
     artifactRefs,
     branchAuthorityMap([REPO])
   );
 }
 
-/**
- * The branch names the lane ENQUEUED for retry, read off the one bulk write the
- * retry store issues. Read from the real `Prisma.Sql` values rather than from a
- * spy on the store, so the assertion describes what would reach the database.
- */
 function enqueuedBranchNames(double: BranchLinksTxDouble): string[] {
   const names = new Set<string>();
   for (const call of double.queryRaw.mock.calls) {
@@ -113,7 +78,6 @@ describe("ISS-8186 branch materialization budget", () => {
 
     await run(double, pushedRefs(BUDGET + OVERFLOW));
 
-    // Exactly the budget lands in one set read and two batch inserts.
     expect(double.branchDetailFindMany).toHaveBeenCalledTimes(1);
     expect(double.branchDetailFindMany.mock.calls[0][0].where.OR).toHaveLength(
       BUDGET
@@ -132,9 +96,6 @@ describe("ISS-8186 branch materialization budget", () => {
 
     await run(double, pushedRefs(BUDGET + OVERFLOW));
 
-    // Bounded, never dropped: the tail is enqueued in full, so the cron drain
-    // materializes it with the same aggregate this lane folded. A truncating
-    // bound would leave this empty and lose the branches silently.
     const enqueued = enqueuedBranchNames(double);
     expect(enqueued).toHaveLength(OVERFLOW);
     expect(new Set(enqueued)).toEqual(
@@ -155,8 +116,6 @@ describe("ISS-8186 branch materialization budget", () => {
     await run(first, refs);
     await run(second, refs);
 
-    // A split that churned would re-enqueue a different tail on every sync and
-    // never let the drain settle any of them.
     expect(enqueuedBranchNames(second)).toEqual(enqueuedBranchNames(first));
   });
 
@@ -165,8 +124,6 @@ describe("ISS-8186 branch materialization budget", () => {
 
     await run(double, pushedRefs(BUDGET));
 
-    // No cap was introduced for ordinary payloads: at the budget nothing defers,
-    // so a session any shipping desktop emits behaves exactly as before.
     expect(double.artifactCreateMany).toHaveBeenCalledTimes(1);
     expect(double.artifactCreateMany.mock.calls[0][0].data).toHaveLength(
       BUDGET

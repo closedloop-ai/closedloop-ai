@@ -1,5 +1,7 @@
 "use client";
 
+import { TranscriptDisposition } from "@repo/api/src/types/transcript-disposition-constants";
+import { getTranscriptDispositionLabel } from "@repo/app/agents/lib/session-sync-status";
 import type {
   OnboardingAnalysisProgress,
   OnboardingSessionDiscovery,
@@ -10,11 +12,15 @@ import {
   isDiscoveryReady,
 } from "@repo/app/onboarding/lib/onboarding-analysis-banner-inputs";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
-import { AgentMonitorRuntimeStatusKind } from "../../shared/agent-monitor-status";
+import {
+  type AgentMonitorRuntimeStatus,
+  AgentMonitorRuntimeStatusKind,
+} from "../../shared/agent-monitor-status";
 import {
   deliveredSessions,
   inFlightTotalSessions,
   resolveSyncCounter,
+  startupCatchUpCounter,
 } from "../components/sessions/cloud-sync-pending-sessions";
 import { useLocalAgentSessionUsage } from "../components/sessions/use-local-agent-session-usage";
 import { useAgentMonitorStatus } from "../hooks/use-agent-monitor-status";
@@ -34,12 +40,10 @@ import {
   type StartupReadinessModel,
   StartupReadinessPhase,
 } from "./startup-readiness-state";
+import { STARTUP_STORE_RECOVERY_HELP_LINK } from "./startup-store-recovery-help";
 
 const REVEAL_DELAY_MS = 350;
 const MAINTENANCE_BRIDGE_MS = 2500;
-// ISS-11668: how long the dead-letter line stays up before the bar leaves
-// (operator ruling, 2026-10-01). Exported so the suite advances past this value
-// rather than a copy of it.
 export const SYNC_DEAD_LETTER_HOLD_MS = 3000;
 const SOURCE_FILES_UNIT = "source files";
 const STARTUP_STATUS_PROGRESS_LABEL = "Desktop startup status";
@@ -61,42 +65,16 @@ export function useStartupReadiness({
   analysis,
   syncElected,
 }: {
-  /** The host's measured session discovery, for the parsing counter. */
   analysis: StartupAnalysisRead;
-  /** The user's sync election lets data leave this Mac. */
   syncElected: boolean;
 }): StartupReadinessBannerInputs {
-  // ISS-11668: the pass settled before the user chose a sync option. Syncing
-  // only begins after that election (Marisol, #symphony-dev 2026-09-30), so the
-  // pass parks its pollers until the election wakes it.
   const [settledBeforeElection, setSettledBeforeElection] = useState(false);
-  // ISS-11668: this sync's dead letters have been stated. The bar shows
-  // whenever syncing happens (Marisol, 2026-10-01), so the pass never latches
-  // shut, and dead letters outlive the sync that hit them; this keeps the line
-  // to once per sync instead of every hold.
   const [deadLetterStated, setDeadLetterStated] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  // The treatment the bar last showed, so its exit states that treatment's own
-  // counter rather than another pass's.
   const lastShownRef = useRef<BarTreatment | null>(null);
   const [maintenanceObserved, setMaintenanceObserved] = useState(false);
   const [maintenanceBridgeElapsed, setMaintenanceBridgeElapsed] =
     useState(false);
-  // Standing down feeds every poller below, so a pass parked until the sync
-  // election releases THIS PASS'S six subscriptions rather than only hiding the
-  // bar.
-  //
-  // It does NOT, on today's tree, stop the shared 1s IPC. That interval is
-  // released only when its LAST subscriber leaves
-  // (`use-runtime-status-poll.ts`), and the same host mounts
-  // `useOnboardingSessionDiscovery(true)` beside this hook
-  // (`components/onboarding/desktop-guided-onboarding-dialog-host.tsx`), which
-  // subscribes with a hardcoded `true` and so holds the interval open for the
-  // session on its own. Standing that read down would take the onboarding
-  // wizard's live progress with it, which is a product call this hook does not
-  // make — so what standing down buys here is the six parses and the renders
-  // behind them, not the round-trip. Said plainly because the claim is easy to
-  // over-read from this line alone.
   const standDown = settledBeforeElection && !syncElected;
   const active = !standDown;
   const agentMonitor = useAgentMonitorStatus(active);
@@ -155,8 +133,6 @@ export function useStartupReadiness({
     syncElected,
   });
   const treatment = BAR_TREATMENT[model.phase];
-  // ISS-11668 ruling 16 (operator, 2026-10-02): the bar's first frame shows
-  // "X / Y", so parsing waits until Session discovery can state both.
   const parsingHeld =
     treatment === BarTreatment.Parsing && !isDiscoveryReady(analysis.discovery);
   const shown =
@@ -171,15 +147,12 @@ export function useStartupReadiness({
       return;
     }
     if (model.phase === StartupReadinessPhase.SyncingCloud) {
-      // A new sync: its own dead letters get stated when it ends.
       setDeadLetterStated(false);
     }
     if (model.phase === StartupReadinessPhase.Ready && !syncElected) {
       setSettledBeforeElection(true);
     }
     if (!shown) {
-      // Cleared so the next entry, the next sync, waits out the reveal delay
-      // like the first one did.
       setRevealed(false);
       return;
     }
@@ -211,16 +184,23 @@ export function useStartupReadiness({
 
   return {
     active: true,
-    // Parsing and syncing say what the prototype says, which is the bar's
-    // own default label: ISS-11668 rulings 8 and 10 (operator, 2026-10-01).
-    // The dead-letter line keeps its own (rulings 6 and 7).
-    label:
-      treatment === BarTreatment.Parsing ||
-      model.phase === StartupReadinessPhase.SyncingCloud
-        ? null
-        : model.headline,
+    label: barLabel(treatment, model),
     ...counterInputs(treatment, counterSources),
+    ...storeFailureInputs(model, agentMonitor),
   };
+}
+
+function barLabel(
+  treatment: BarTreatment,
+  model: StartupReadinessModel
+): string | null {
+  if (treatment === BarTreatment.Parsing) {
+    return null;
+  }
+  if (model.phase === StartupReadinessPhase.SyncingCloud) {
+    return getTranscriptDispositionLabel(TranscriptDisposition.Syncing);
+  }
+  return model.headline;
 }
 
 function getSavedSessionsStatus({
@@ -240,11 +220,6 @@ function getSavedSessionsStatus({
     : SavedSessionsReadinessStatus.Loading;
 }
 
-/**
- * How each phase puts the bar on screen (ISS-11668, Marisol, #symphony-dev
- * 2026-09-30): the bar leaves once parsing completes and comes back for the
- * sync. `PreparingViews` is the post-parse rebuild, which is not parsing.
- */
 const BarTreatment = {
   Off: "off",
   Stage: "stage",
@@ -286,18 +261,14 @@ function sourceFileCounterInputs(
   };
 }
 
-/**
- * Sessions the lane has delivered over the total it measures them against.
- * The lane's own pair, the only one `resolveSyncCounter` derives: a count of
- * departures from the queue, which a withhold or a dead letter also produces,
- * cannot be called sessions synced. No unit and the default progress name, as parsing
- * shows: ISS-11668 ruling 10 (operator, 2026-10-01).
- */
 function syncCounterInputs(progress: CloudSyncProgress | null): CounterInputs {
-  const counter = resolveSyncCounter({
-    delivered: deliveredSessions(progress),
-    total: inFlightTotalSessions(progress),
-  });
+  const counter =
+    progress?.identified === true && progress.startupCatchUp !== undefined
+      ? startupCatchUpCounter(progress)
+      : resolveSyncCounter({
+          delivered: deliveredSessions(progress),
+          total: inFlightTotalSessions(progress),
+        });
   return {
     analyzed: counter?.completed ?? null,
     found: counter?.total ?? null,
@@ -331,14 +302,6 @@ function counterInputs(
   return sourceFileCounterInputs(files);
 }
 
-/**
- * ISS-11668: the prototype's parsing counter, sessions analyzed over sessions
- * found with no unit and the bar's default progress name (operator ruling,
- * 2026-10-01: match the prototype). Taken from the derivation the
- * prototype-promoted bar already uses, including its per-harness fit check
- * (ISS-10582); its `active` verdict is the onboarding run's, not this pass's,
- * so only the numbers are read.
- */
 function parsingCounterInputs({
   discovery,
   progress,
@@ -352,12 +315,6 @@ function parsingCounterInputs({
   return { analyzed, found, percent };
 }
 
-/**
- * What the bar states while it leaves: the treatment it last showed, at its
- * current reading, so a finished sync slides out on its own counter rather than
- * the parse's (ISS-11668 ruling 15, operator, 2026-10-02). A field this leaves
- * null is held at its last value by the banner.
- */
 function exitInputs(
   lastShown: BarTreatment | null,
   sources: CounterSources
@@ -366,4 +323,22 @@ function exitInputs(
     return IDLE;
   }
   return { active: false, label: null, ...counterInputs(lastShown, sources) };
+}
+
+function storeFailureInputs(
+  model: StartupReadinessModel,
+  agentMonitor: AgentMonitorRuntimeStatus | null
+): Pick<StartupReadinessBannerInputs, "detail" | "helpLink"> {
+  if (
+    model.phase !== StartupReadinessPhase.NeedsAttention ||
+    agentMonitor?.kind !== AgentMonitorRuntimeStatusKind.Failed
+  ) {
+    return {};
+  }
+  return {
+    detail: agentMonitor.reason ?? model.detail,
+    ...(agentMonitor.inconsistentMigrationHistory === true
+      ? { helpLink: STARTUP_STORE_RECOVERY_HELP_LINK }
+      : {}),
+  };
 }

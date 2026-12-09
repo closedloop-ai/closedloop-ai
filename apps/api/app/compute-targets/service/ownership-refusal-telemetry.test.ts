@@ -7,13 +7,6 @@ import { DesktopAgentComponentInvocationSyncRestErrorCode } from "@repo/api/src/
 import { Result } from "@repo/api/src/types/result";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ISS-11426: every classification of `compute_target.ownership_refused`,
-// driven through the two lanes' real ownership front doors
-// (`desktopAgentComponentInvocationsSyncService.sync` and
-// `authorizeTranscriptRequest`) and the real `findOwnedById`, against a DB fake
-// holding two orgs and two users. The fake honours only the `where` keys the
-// service actually sends, as Prisma does.
-
 const mocks = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[],
   readFails: false,
@@ -48,11 +41,6 @@ vi.mock("@repo/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/auth/desktop-managed-pop", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/auth/desktop-managed-pop")>()),
-  isDesktopManagedPopEnforcementEnabled: async () => false,
-}));
-
 vi.mock("@/app/agent-sessions/service/component-invocations", () => ({
   agentComponentInvocationsService: { ingestPart: mocks.ingestPart },
 }));
@@ -79,7 +67,7 @@ const TARGET_USER_1_ORG_A = "00000000-0000-4000-8000-0000000000a1";
 const TARGET_USER_2_ORG_B = "00000000-0000-4000-8000-0000000000b2";
 const TARGET_USER_1_ORG_B = "00000000-0000-4000-8000-0000000000b1";
 const TARGET_MISSING = "00000000-0000-4000-8000-0000000000ff";
-/** Distinct targets per pass: well past any sensible per-org budget. */
+const TARGET_SENTINEL_ORG_B = "00000000-0000-4000-8000-0000000000c1";
 const ORG_BUDGET_PROBE = 50;
 
 function row(id: string, organizationId: string, userId: string) {
@@ -97,7 +85,7 @@ function row(id: string, organizationId: string, userId: string) {
     createdAt: new Date("2026-10-01T12:00:00.000Z"),
     updatedAt: new Date("2026-10-05T12:00:00.000Z"),
     isSharedWithOrg: false,
-    selectedHarness: null,
+    isCloudSentinel: false,
     user: null,
   };
 }
@@ -215,6 +203,32 @@ describe("compute_target.ownership_refused on the invocation lane", () => {
     ]);
   });
 
+  it("classifies the caller's own cloud sentinel as target_cloud_sentinel", async () => {
+    mocks.rows.push({
+      ...row(TARGET_SENTINEL_ORG_B, ORG_B, USER_1),
+      isCloudSentinel: true,
+    });
+
+    const result = await syncInvocation(TARGET_SENTINEL_ORG_B, {
+      organizationId: ORG_B,
+      userId: USER_1,
+    });
+
+    expect(result).toEqual(
+      Result.err(
+        DesktopAgentComponentInvocationSyncRestErrorCode.TargetNotOwned
+      )
+    );
+    expect(refusalLogs()).toEqual([
+      expect.objectContaining({
+        targetOrganizationId: ORG_B,
+        targetUserId: USER_1,
+        classification:
+          ComputeTargetOwnershipRefusalClassification.TargetCloudSentinel,
+      }),
+    ]);
+  });
+
   it("reports unknown, and still refuses, when the point read fails", async () => {
     mocks.readFails = true;
 
@@ -243,7 +257,7 @@ describe("compute_target.ownership_refused on the invocation lane", () => {
 
     expect(mocks.findUnique).toHaveBeenCalledWith({
       where: { id: TARGET_USER_1_ORG_A },
-      select: { organizationId: true, userId: true },
+      select: { organizationId: true, userId: true, isCloudSentinel: true },
     });
   });
 
@@ -266,7 +280,6 @@ describe("compute_target.ownership_refused on the invocation lane", () => {
     await syncInvocation(TARGET_USER_1_ORG_A, caller);
     await syncInvocation(TARGET_USER_1_ORG_A, caller);
     await syncInvocation(TARGET_USER_1_ORG_A, caller);
-    // A different target is its own key and is not suppressed by the first.
     await syncInvocation(TARGET_MISSING, caller);
 
     expect(refusalLogs().map((fields) => fields.computeTargetId)).toEqual([
@@ -322,11 +335,9 @@ describe("compute_target.ownership_refused emission bounds", () => {
     }
     const capped = refusalLogs().length;
 
-    // Bounded by the org, not by how many targets the caller can name.
     expect(capped).toBeLessThan(targets.length);
     expect(mocks.findUnique).toHaveBeenCalledTimes(capped);
 
-    // Another org has its own budget.
     await syncInvocation(TARGET_MISSING, {
       organizationId: ORG_A,
       userId: USER_1,
@@ -338,8 +349,6 @@ describe("compute_target.ownership_refused emission bounds", () => {
     expect(refusalLogs().at(-1)).toEqual(
       expect.objectContaining({
         organizationId: ORG_B,
-        // Every refusal neither emitted nor folded into its own key's window:
-        // the second pass's first `capped` targets are key-suppressed instead.
         orgSuppressedCount: 4 * ORG_BUDGET_PROBE - 2 * capped,
       })
     );

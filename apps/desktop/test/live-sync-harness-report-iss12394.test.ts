@@ -1,10 +1,3 @@
-/**
- * @file live-sync-harness-report-iss12394.test.ts
- * @description ISS-12394 — drives `collectLiveSyncViolations` through the real
- * `--verdict` CLI so the subprocess (c8) coverage lane sees the verdict's
- * branches. `live-sync-harness-report.test.ts` covers them in-process; this
- * pins the exact `::error::` lines the CI job prints for every violation kind.
- */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

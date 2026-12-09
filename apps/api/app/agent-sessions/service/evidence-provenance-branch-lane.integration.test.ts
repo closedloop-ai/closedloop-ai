@@ -1,8 +1,3 @@
-/**
- * ISS-12552: the flag-on Related Sessions read filters links in SQL before
- * `branchLaneParticipationKind` reads them. The filter must keep every link
- * that classifier admits and drop the slug-lane mentions it never does.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { DocumentStatus } from "@repo/api/src/types/document";
@@ -33,7 +28,6 @@ const PR_REF = {
   relationTypes: ["created"],
 };
 
-/** Each persisted link shape, and whether the SQL filter keeps it. */
 const SHAPES: {
   label: string;
   kept: boolean;

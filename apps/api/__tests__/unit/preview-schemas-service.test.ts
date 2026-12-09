@@ -1,21 +1,4 @@
-/**
- * Unit tests for previewSchemaCleanupService.
- *
- * All DB interactions are mocked via vi.mock("@repo/database").
- * No real database connections are made.
- *
- * withDb is called once per DB operation (listPreviewSchemas, readRegistryRow,
- * readObservation, upsertObservation, cleanupStaleObservations); the DROP runs
- * on the mocked migrator connection (ISS-5978). Tests chain
- * mockImplementationOnce calls to control each individual call's result.
- * dropSchemaForBranch lives in preview-schemas-drop-branch.test.ts.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Mocks — must be declared before imports
-// ---------------------------------------------------------------------------
 
 const {
   mockWithDb,
@@ -55,17 +38,9 @@ vi.mock("@repo/github", () => ({
   listAllBranchNames: mockListAllBranchNames,
 }));
 
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
 import { log } from "@repo/observability/log";
 import { previewSchemaCleanupService } from "@/app/preview-schemas/service";
 import { createPreviewSchemaMocks, readSqlText } from "./preview-schemas-mocks";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 const {
   mockObservationsBatch,
@@ -88,23 +63,14 @@ const {
   mockWithMigratorClient
 );
 
-// Regex patterns for behavior and SQL-shape validation
 const CLEANUP_REGISTRY_EXISTS_GUARD_SQL =
   /to_regclass\('public\.preview_schemas'\)\s+IS\s+NOT\s+NULL/;
 const CLEANUP_REGISTRY_DELETE_SQL =
   /FROM\s+public\.preview_schemas\s+AS\s+registry/;
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe("previewSchemaCleanupService.runDailySweep", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     mockListAllBranchNames.mockResolvedValue(["main"]);
@@ -123,7 +89,6 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     expect(result.exitCode).toBe(0);
     expect(result.counters["ttl-expired"].dropped).toBe(0);
     expect(result.counters.orphan.dropped).toBe(0);
-    // listPreviewSchemas (1) + cleanupStaleObservations (1)
     expect(mockWithDb).toHaveBeenCalledTimes(2);
   });
 
@@ -135,11 +100,11 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     const schemaName = "preview_active_abc12345";
     const lastSeenAt = new Date(
       now.getTime() - 2 * 24 * 60 * 60 * 1000
-    ).toISOString(); // 2 days ago — within 7-day TTL
+    ).toISOString();
 
     mockListSchemas([schemaName]);
     mockRegistryRow({ last_seen_at: lastSeenAt });
-    mockCleanupStaleObservationsSuccess(); // cleanupStaleObservations at end
+    mockCleanupStaleObservationsSuccess();
 
     const result = await previewSchemaCleanupService.runDailySweep(7);
 
@@ -148,7 +113,6 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     expect(result.counters["ttl-expired"].dropped).toBe(0);
     expect(result.counters.orphan.dropped).toBe(0);
 
-    // listPreviewSchemas (1) + readRegistryRow (1) + cleanupStaleObservations (1) = 3 calls
     expect(mockWithDb).toHaveBeenCalledTimes(3);
   });
 
@@ -160,7 +124,7 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     const schemaName = "preview_stale_abc12345";
     const lastSeenAt = new Date(
       now.getTime() - 10 * 24 * 60 * 60 * 1000
-    ).toISOString(); // 10 days ago — exceeds 7-day TTL
+    ).toISOString();
 
     mockListSchemas([schemaName]);
     mockRegistryRow({ last_seen_at: lastSeenAt });
@@ -173,7 +137,6 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     expect(result.counters["ttl-expired"].dropped).toBe(1);
     expect(result.counters["ttl-expired"].errored).toBe(0);
 
-    // listPreviewSchemas (1) + readRegistryRow (1) + executeDrop (1) + cleanup (1) = 4
     expect(mockWithDb).toHaveBeenCalledTimes(4);
   });
 
@@ -185,9 +148,9 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     const schemaName = "preview_orphan_abc12345";
 
     mockListSchemas([schemaName]);
-    mockRegistryRow(null); // no registry row → orphaned
-    mockObservationsBatch([]); // first observation — no existing row
-    mockUpsertObservationsBatch(); // batched upsert
+    mockRegistryRow(null);
+    mockObservationsBatch([]);
+    mockUpsertObservationsBatch();
     mockCleanupStaleObservationsSuccess();
 
     const result = await previewSchemaCleanupService.runDailySweep(7);
@@ -196,7 +159,6 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     expect(result.counters.orphan.dropped).toBe(0);
     expect(result.counters.orphan.kept).toBe(1);
 
-    // list (1) + readRegistry (1) + readObservations (1) + upsertObservations (1) + cleanup (1) = 5
     expect(mockWithDb).toHaveBeenCalledTimes(5);
   });
 
@@ -206,18 +168,17 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     vi.setSystemTime(now);
 
     const schemaName = "preview_orphan_grace_elapsed";
-    // Observed 49 hours ago — past 48-hour grace window
     const firstObserved = new Date(
       now.getTime() - 49 * 60 * 60 * 1000
     ).toISOString();
 
     mockListSchemas([schemaName]);
-    mockRegistryRow(null); // orphaned
+    mockRegistryRow(null);
     mockObservationsBatch([
       { schema_name: schemaName, first_observed_at: firstObserved },
-    ]); // already observed
-    mockUpsertObservationsBatch(); // batched upsert (idempotent)
-    mockOrphanDropSuccess(); // re-verify still-unregistered, then drop
+    ]);
+    mockUpsertObservationsBatch();
+    mockOrphanDropSuccess();
     mockCleanupStaleObservationsSuccess();
 
     const result = await previewSchemaCleanupService.runDailySweep(7);
@@ -233,16 +194,15 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     vi.setSystemTime(now);
 
     const schemaName = "preview_orphan_in_grace";
-    // Observed 24 hours ago — within 48-hour grace window
     const firstObserved = new Date(
       now.getTime() - 24 * 60 * 60 * 1000
     ).toISOString();
 
     mockListSchemas([schemaName]);
-    mockRegistryRow(null); // orphaned
+    mockRegistryRow(null);
     mockObservationsBatch([
       { schema_name: schemaName, first_observed_at: firstObserved },
-    ]); // observed but in grace
+    ]);
     mockUpsertObservationsBatch();
     mockCleanupStaleObservationsSuccess();
 
@@ -265,7 +225,7 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     ).toISOString();
 
     mockListSchemas([schemaName]);
-    mockRegistryTableMissing(); // 42P01 → registryTableMissing = true → orphaned
+    mockRegistryTableMissing();
     mockObservationsBatch([
       { schema_name: schemaName, first_observed_at: firstObserved },
     ]);
@@ -325,25 +285,24 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
     ).toISOString();
 
     mockListSchemas([active, stale, orphan]);
-    mockRegistryRow({ last_seen_at: recentLastSeen }); // active
-    mockRegistryRow({ last_seen_at: oldLastSeen }); // stale
-    mockRegistryRow(null); // orphan (no row)
-    mockDropSuccess(); // drop stale
+    mockRegistryRow({ last_seen_at: recentLastSeen });
+    mockRegistryRow({ last_seen_at: oldLastSeen });
+    mockRegistryRow(null);
+    mockDropSuccess();
     mockObservationsBatch([
       { schema_name: orphan, first_observed_at: firstObserved },
-    ]); // orphan already observed, grace elapsed
-    mockUpsertObservationsBatch(); // batched upsert for orphans
-    mockOrphanDropSuccess(); // drop orphan (grace elapsed)
+    ]);
+    mockUpsertObservationsBatch();
+    mockOrphanDropSuccess();
     mockCleanupStaleObservationsSuccess();
 
     const result = await previewSchemaCleanupService.runDailySweep(7);
 
     expect(result.exitCode).toBe(0);
-    expect(result.counters["ttl-expired"].kept).toBe(1); // active schema
-    expect(result.counters["ttl-expired"].dropped).toBe(1); // stale schema
-    expect(result.counters.orphan.dropped).toBe(1); // orphan schema (grace elapsed)
+    expect(result.counters["ttl-expired"].kept).toBe(1);
+    expect(result.counters["ttl-expired"].dropped).toBe(1);
+    expect(result.counters.orphan.dropped).toBe(1);
 
-    // list (1) + 3 readRegistry (3) + drop stale (1) + readObs (1) + upsertObs (1) + drop orphan (1) + cleanup (1) = 9
     expect(mockWithDb).toHaveBeenCalledTimes(9);
   });
 
@@ -363,8 +322,6 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
 
     await previewSchemaCleanupService.runDailySweep(7);
 
-    // Verify cleanupStaleObservations was called (the last withDb call)
-    // list (1) + readRegistry (1) + cleanup (1) = 3
     expect(mockWithDb).toHaveBeenCalledTimes(3);
   });
 
@@ -394,10 +351,6 @@ describe("previewSchemaCleanupService.runDailySweep", () => {
 describe("previewSchemaCleanupService.runDailySweep — orphan error isolation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     mockListAllBranchNames.mockResolvedValue(["main"]);
@@ -408,11 +361,6 @@ describe("previewSchemaCleanupService.runDailySweep — orphan error isolation",
   });
 
   it("counts every orphan as errored and drops none when the batched observation read fails", async () => {
-    // The grace-window bookkeeping is intentionally set-based (one read + one
-    // upsert for the whole batch) so it stays bounded after the DROP budget is
-    // spent. The trade-off is that a failure is batch-wide rather than
-    // per-orphan: no orphan's grace state is known, so none may be dropped, and
-    // every one is counted so the loss is visible rather than silent.
     vi.useFakeTimers();
     const now = new Date("2026-01-15T00:00:00.000Z");
     vi.setSystemTime(now);
@@ -421,10 +369,8 @@ describe("previewSchemaCleanupService.runDailySweep — orphan error isolation",
     const orphanB = "preview_orphan_ok222222";
 
     mockListSchemas([orphanA, orphanB]);
-    // Both are orphaned (no registry row)
     mockRegistryRow(null);
     mockRegistryRow(null);
-    // The batched observation read fails, taking the whole orphan pass with it.
     mockObservationReadFailure("connection lost during observation read");
     mockCleanupStaleObservationsSuccess();
 
@@ -434,17 +380,13 @@ describe("previewSchemaCleanupService.runDailySweep — orphan error isolation",
     expect(result.counters.orphan.dropped).toBe(0);
     expect(result.counters.orphan.kept).toBe(0);
     expect(mockWithMigratorClient).not.toHaveBeenCalled();
-    expect(result.exitCode).toBe(1); // errored > 0
+    expect(result.exitCode).toBe(1);
   });
 });
 
 describe("previewSchemaCleanupService.runDryRun", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     mockListAllBranchNames.mockResolvedValue(["main"]);
@@ -486,7 +428,6 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     expect(result.wouldKeepInGrace).toEqual([]);
     expect(result.keptActive).toEqual([]);
 
-    // list (1) + readRegistryRow (1) = 2; no DROP calls, no observation reads for non-orphans
     expect(mockWithDb).toHaveBeenCalledTimes(2);
   });
 
@@ -501,15 +442,14 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     ).toISOString();
 
     mockListSchemas([orphanSchema]);
-    mockRegistryRow(null); // orphaned
-    mockObservationRow({ first_observed_at: firstObserved }); // grace elapsed
+    mockRegistryRow(null);
+    mockObservationRow({ first_observed_at: firstObserved });
 
     const result = await previewSchemaCleanupService.runDryRun(7);
 
     expect(result.wouldDropOrphaned).toEqual([orphanSchema]);
     expect(result.wouldKeepInGrace).toEqual([]);
 
-    // list (1) + readRegistry (1) + readObservation (1) = 3; no mutations
     expect(mockWithDb).toHaveBeenCalledTimes(3);
   });
 
@@ -524,8 +464,8 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     ).toISOString();
 
     mockListSchemas([orphanSchema]);
-    mockRegistryRow(null); // orphaned
-    mockObservationRow({ first_observed_at: firstObserved }); // within grace
+    mockRegistryRow(null);
+    mockObservationRow({ first_observed_at: firstObserved });
 
     const result = await previewSchemaCleanupService.runDryRun(7);
 
@@ -543,8 +483,8 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     const orphanSchema = "preview_orphan_new_dry1";
 
     mockListSchemas([orphanSchema]);
-    mockRegistryRow(null); // orphaned
-    mockObservationRow(null); // never observed
+    mockRegistryRow(null);
+    mockObservationRow(null);
 
     const result = await previewSchemaCleanupService.runDryRun(7);
 
@@ -598,12 +538,12 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     ).toISOString();
 
     mockListSchemas([active, stale, orphanNew, orphanOld]);
-    mockRegistryRow({ last_seen_at: recentLastSeen }); // active
-    mockRegistryRow({ last_seen_at: oldLastSeen }); // stale
-    mockRegistryRow(null); // orphanNew
-    mockRegistryRow(null); // orphanOld
-    mockObservationRow(null); // orphanNew: never observed
-    mockObservationRow({ first_observed_at: firstObservedOld }); // orphanOld: grace elapsed
+    mockRegistryRow({ last_seen_at: recentLastSeen });
+    mockRegistryRow({ last_seen_at: oldLastSeen });
+    mockRegistryRow(null);
+    mockRegistryRow(null);
+    mockObservationRow(null);
+    mockObservationRow({ first_observed_at: firstObservedOld });
 
     const result = await previewSchemaCleanupService.runDryRun(7);
 
@@ -612,7 +552,6 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     expect(result.wouldKeepInGrace).toEqual([orphanNew]);
     expect(result.wouldDropOrphaned).toEqual([orphanOld]);
 
-    // list (1) + 4 registry reads (4) + 2 observation reads (2) = 7 total; no DROP/upsert calls
     expect(mockWithDb).toHaveBeenCalledTimes(7);
   });
 
@@ -625,7 +564,7 @@ describe("previewSchemaCleanupService.runDryRun", () => {
 
     mockListSchemas([orphanSchema]);
     mockRegistryRow(null);
-    mockObservationRow(null); // first observation → would keep in grace
+    mockObservationRow(null);
 
     const result = await previewSchemaCleanupService.runDryRun(7);
 
@@ -670,15 +609,15 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     ).toISOString();
 
     mockListSchemas([orphanBranchSchema, activeSchema]);
-    mockGitHubBranches(["main", "feat/still-open"]); // "feat/deleted" is absent
+    mockGitHubBranches(["main", "feat/still-open"]);
     mockRegistryRow({
       last_seen_at: recentLastSeen,
       branch: "feat/deleted",
-    }); // orphanBranchSchema → deleted branch
+    });
     mockRegistryRow({
       last_seen_at: recentLastSeen,
       branch: "feat/still-open",
-    }); // activeSchema → live branch
+    });
 
     const result = await previewSchemaCleanupService.runDryRun(7);
 
@@ -687,7 +626,6 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     expect(result.wouldDropStale).toEqual([]);
     expect(result.wouldDropOrphaned).toEqual([]);
 
-    // list (1) + 2 registry reads (2) = 3 total; no DROP calls
     expect(mockWithDb).toHaveBeenCalledTimes(3);
     expect(mockListAllBranchNames).toHaveBeenCalledTimes(1);
   });
@@ -708,8 +646,6 @@ describe("previewSchemaCleanupService.runDryRun", () => {
       last_seen_at: recentLastSeen,
       branch: "feat/some-branch",
     });
-    // GitHub failed → liveBranches is null → branch-aware pass skipped
-    // schema stays active (TTL says active, no reclassification)
 
     const result = await previewSchemaCleanupService.runDryRun(7);
 
@@ -718,7 +654,6 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     expect(result.wouldDropStale).toEqual([]);
     expect(result.wouldDropOrphaned).toEqual([]);
 
-    // list (1) + 1 registry read (1) = 2 total; no DROP calls
     expect(mockWithDb).toHaveBeenCalledTimes(2);
     expect(mockListAllBranchNames).toHaveBeenCalledTimes(1);
   });
@@ -734,7 +669,7 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     ).toISOString();
 
     mockListSchemas([orphanBranchSchema]);
-    mockGitHubBranches(["main"]); // "feat/gone" is absent
+    mockGitHubBranches(["main"]);
     mockRegistryRow({
       last_seen_at: recentLastSeen,
       branch: "feat/gone",
@@ -743,24 +678,14 @@ describe("previewSchemaCleanupService.runDryRun", () => {
     const result = await previewSchemaCleanupService.runDryRun(7);
 
     expect(result.wouldDropOrphanBranch).toEqual([orphanBranchSchema]);
-    // Summary must mention orphan-branch count
     expect(result.summary).toContain("orphan-branch=1");
-    // Total would-drop should account for the orphan-branch
     expect(result.summary).toContain("would-drop=1");
   });
 });
 
-// ---------------------------------------------------------------------------
-// Branch-aware sweep tests
-// ---------------------------------------------------------------------------
-
 describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisionsWithBranch / fetchLiveBranches)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drain any `mockImplementationOnce` queue the previous test did not
-    // consume — `clearAllMocks` clears call history but NOT queued
-    // implementations, so a leftover would be handed to the next test's first
-    // query and cascade failures across the file.
     mockWithDb.mockReset();
     mockWithMigratorClient.mockReset();
     mockListAllBranchNames.mockResolvedValue(["main"]);
@@ -776,15 +701,15 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
     const schemaName = "preview_stale_b1111111";
     const recentLastSeen = new Date(
       new Date("2026-01-15T00:00:00.000Z").getTime() - 2 * 24 * 60 * 60 * 1000
-    ).toISOString(); // 2 days ago — active TTL-wise
+    ).toISOString();
 
     mockListSchemas([schemaName]);
-    mockGitHubBranches(["main", "develop"]); // deleted-branch is absent
+    mockGitHubBranches(["main", "develop"]);
     mockRegistryRow({
       last_seen_at: recentLastSeen,
       branch: "deleted-branch",
     });
-    mockDropSuccess(); // orphan-branch drop
+    mockDropSuccess();
     mockCleanupStaleObservationsSuccess();
 
     const result = await previewSchemaCleanupService.runDailySweep(7);
@@ -792,7 +717,6 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
     expect(result.exitCode).toBe(0);
     expect(result.counters["orphan-branch"].dropped).toBe(1);
     expect(result.counters["ttl-expired"].kept).toBe(0);
-    // list (1) + readRegistryRow (1) + executeDrop (1) + cleanup (1)
     expect(mockWithDb).toHaveBeenCalledTimes(4);
     expect(mockListAllBranchNames).toHaveBeenCalledTimes(1);
   });
@@ -801,7 +725,7 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
     const schemaName = "preview_active_b2222222";
     const recentLastSeen = new Date(
       new Date("2026-01-15T00:00:00.000Z").getTime() - 1 * 24 * 60 * 60 * 1000
-    ).toISOString(); // 1 day ago — active TTL-wise
+    ).toISOString();
 
     mockListSchemas([schemaName]);
     mockGitHubBranches(["main", "feat/still-open"]);
@@ -816,7 +740,6 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
     expect(result.exitCode).toBe(0);
     expect(result.counters["ttl-expired"].kept).toBe(1);
     expect(result.counters["orphan-branch"].dropped).toBe(0);
-    // list (1) + readRegistryRow (1) + cleanup (1); no drop call
     expect(mockWithDb).toHaveBeenCalledTimes(3);
     expect(mockListAllBranchNames).toHaveBeenCalledTimes(1);
   });
@@ -825,10 +748,10 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
     const schemaName = "preview_nobranch_333333";
     const recentLastSeen = new Date(
       new Date("2026-01-15T00:00:00.000Z").getTime() - 1 * 24 * 60 * 60 * 1000
-    ).toISOString(); // within TTL — should be kept active
+    ).toISOString();
 
     mockListSchemas([schemaName]);
-    mockGitHubBranches(["main"]); // null-branch schema is not reclassified
+    mockGitHubBranches(["main"]);
     mockRegistryRow({ last_seen_at: recentLastSeen, branch: null });
     mockCleanupStaleObservationsSuccess();
 
@@ -836,7 +759,7 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
 
     expect(result.exitCode).toBe(0);
     expect(result.counters["orphan-branch"].dropped).toBe(0);
-    expect(result.counters["ttl-expired"].kept).toBe(1); // kept by TTL logic
+    expect(result.counters["ttl-expired"].kept).toBe(1);
     expect(mockWithDb).toHaveBeenCalledTimes(3);
   });
 
@@ -852,8 +775,6 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
       last_seen_at: recentLastSeen,
       branch: "some-branch",
     });
-    // GitHub failed → liveBranches is null → branch-aware pass skipped
-    // schema is kept as active (TTL says active, no branch reclassification)
     mockCleanupStaleObservationsSuccess();
 
     const result = await previewSchemaCleanupService.runDailySweep(7);
@@ -862,7 +783,6 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
     expect(result.counters["orphan-branch"].dropped).toBe(0);
     expect(result.counters["ttl-expired"].kept).toBe(1);
     expect(mockListAllBranchNames).toHaveBeenCalledTimes(1);
-    // list (1) + readRegistryRow (1) + cleanup (1); no drop
     expect(mockWithDb).toHaveBeenCalledTimes(3);
   });
 
@@ -888,37 +808,35 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
     ]);
     mockGitHubBranches(["main", "feat/live-branch"]);
 
-    // registry rows in schema order
     mockRegistryRow({
       last_seen_at: recentLastSeen,
       branch: "feat/live-branch",
-    }); // liveBranchSchema → active (branch still exists)
+    });
     mockRegistryRow({
       last_seen_at: recentLastSeen,
       branch: "feat/deleted-branch",
-    }); // deadBranchSchema → orphan-branch (branch gone)
+    });
     mockRegistryRow({
       last_seen_at: recentLastSeen,
       branch: null,
-    }); // nullBranchSchema → active (null branch skips branch check)
+    });
     mockRegistryRow({
       last_seen_at: oldLastSeen,
       branch: "feat/old",
-    }); // staleSchema → stale (TTL expired)
+    });
 
-    mockDropSuccess(); // drop staleSchema (ttl-expired)
-    mockDropSuccess(); // drop deadBranchSchema (orphan-branch)
+    mockDropSuccess();
+    mockDropSuccess();
     mockCleanupStaleObservationsSuccess();
 
     const result = await previewSchemaCleanupService.runDailySweep(7);
 
     expect(result.exitCode).toBe(0);
-    expect(result.counters["ttl-expired"].kept).toBe(2); // liveBranchSchema + nullBranchSchema
-    expect(result.counters["ttl-expired"].dropped).toBe(1); // staleSchema
-    expect(result.counters["orphan-branch"].dropped).toBe(1); // deadBranchSchema
+    expect(result.counters["ttl-expired"].kept).toBe(2);
+    expect(result.counters["ttl-expired"].dropped).toBe(1);
+    expect(result.counters["orphan-branch"].dropped).toBe(1);
     expect(result.counters.orphan.dropped).toBe(0);
 
-    // list (1) + 4 registry reads (4) + 2 drops (2) + cleanup (1) = 8 calls
     expect(mockWithDb).toHaveBeenCalledTimes(8);
     expect(mockListAllBranchNames).toHaveBeenCalledTimes(1);
   });
@@ -957,10 +875,6 @@ describe("previewSchemaCleanupService — branch-aware sweep (partitionDecisions
 
     expect(result.exitCode).toBe(0);
     expect(result.counters["orphan-branch"].dropped).toBe(0);
-    // The 7 withheld candidates are attributed to the bucket that refused them,
-    // not folded into `ttl-expired.kept` with the 5 genuinely-live schemas
-    // (ISS-5343). Before that, a refused pass reported an all-zero
-    // `orphan-branch` line and was indistinguishable from having nothing to do.
     expect(result.counters["orphan-branch"].kept).toBe(7);
     expect(result.counters["ttl-expired"].kept).toBe(5);
     expect(mockWithDb).toHaveBeenCalledTimes(14);

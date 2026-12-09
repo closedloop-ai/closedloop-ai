@@ -1,11 +1,9 @@
+import { PUBLIC_STORYBOOK_FRAME_ORIGINS } from "@repo/api/src/types/storybook-origins";
+import { buildContentSecurityPolicyHeaders } from "@repo/auth/local-trusted-csp";
 import type { ClerkMiddlewareAuth } from "@repo/auth/server";
 import type { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 
-// Clerk's own `img-src` defaults, restated by `apps/app` so the effective
-// directive is the same whether Clerk merges into them or replaces them.
-// Unquoted `self` is the spelling Clerk's DEFAULT_DIRECTIVES use; its
-// `formatValue` adds the quotes on the way into the header.
 const SELF = "self";
 const CLERK_IMG = "https://img.clerk.com";
 const IMG_EXTRA = "https://img-extra.example";
@@ -13,6 +11,12 @@ const CONNECT_EXTRA = "https://connect-extra.example";
 const REPORT_URI =
   "https://csp-report.browser-intake-datadoghq.com/api/v2/logs";
 const API_URL = "http://api.test";
+const STRIPE_OR_MAPS_HOST = /stripe\.com|maps\.googleapis\.com/;
+const TURNSTILE = "https://challenges.cloudflare.com";
+const CLERK_PROTECT = "https://*.protect.clerk.com";
+const POLICY_HEADER = /^content-security-policy/;
+const WHITESPACE = /\s+/;
+const NONCE = "bm9uY2U=";
 
 type AuthMiddlewareOptions = {
   contentSecurityPolicy?: {
@@ -23,7 +27,6 @@ type AuthMiddlewareOptions = {
   };
 };
 
-// Only the half of `NextRequest` the policy callback consumes.
 type CspRequest = { headers: Headers };
 type AuthMiddlewareOptionsCallback = (
   request: CspRequest
@@ -31,18 +34,17 @@ type AuthMiddlewareOptionsCallback = (
 
 const captured = vi.hoisted(() => ({
   resolveOptions: undefined as AuthMiddlewareOptionsCallback | undefined,
+  rewritePolicy: undefined as ((policy: string) => string) | undefined,
 }));
 
-// Capture the OPTIONS CALLBACK handed to Clerk's middleware wrapper and
-// resolve it the way Clerk does (`typeof params === "function" ? await
-// params(req) : params`) — the resolved object is the production CSP wiring
-// under test. The directives below are build-time, so any host resolves them.
 vi.mock("@repo/auth/proxy", () => ({
   authMiddleware: (
     callback: (auth: ClerkMiddlewareAuth, request: NextRequest) => unknown,
-    options: AuthMiddlewareOptionsCallback
+    options: AuthMiddlewareOptionsCallback,
+    rewritePolicy: (policy: string) => string
   ) => {
     captured.resolveOptions = options;
+    captured.rewritePolicy = rewritePolicy;
     return callback;
   },
 }));
@@ -51,10 +53,6 @@ vi.mock("@repo/analytics/proxy", () => ({
   analyticsMiddleware: () => () => Promise.resolve(new Response()),
 }));
 
-// Force the CSP-enabled branch — the sibling proxy suites keep it disabled, so
-// without this the directive wiring would never be exercised by any test. The
-// real buildConnectSrc is kept so the assertions exercise the production
-// assembler, not a stand-in.
 vi.mock("@/lib/content-security-policy", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/content-security-policy")>();
@@ -64,8 +62,8 @@ vi.mock("@/lib/content-security-policy", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/engineer/electron-probe", () => ({
-  getPossibleElectronHostnames: () => [],
+vi.mock("@repo/shared-platform/gateway-probe", () => ({
+  getPossibleGatewayHostnames: () => [],
 }));
 
 vi.mock("@/env", () => ({
@@ -74,6 +72,7 @@ vi.mock("@/env", () => ({
     VERCEL_ENV: "production",
     NEXT_PUBLIC_API_URL: "http://api.test",
     NEXT_PUBLIC_GA_MEASUREMENT_ID: undefined,
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA",
     CSP_REPORT_URI:
       "https://csp-report.browser-intake-datadoghq.com/api/v2/logs",
     CSP_EXTRA_IMG_SRC: ["https://img-extra.example"],
@@ -81,8 +80,19 @@ vi.mock("@/env", () => ({
   },
 }));
 
-// Imported after the mocks are registered.
 import "@/proxy";
+
+describe("proxy script-src wiring (ISS-13490)", () => {
+  it("hands Clerk's policy to a rewrite that drops 'strict-dynamic' and names Clerk's frontend API", () => {
+    const rewritten = captured.rewritePolicy?.(
+      "connect-src 'self'; script-src 'self' https://js.stripe.com 'strict-dynamic' 'nonce-abc'"
+    );
+
+    expect(rewritten).toBe(
+      "connect-src 'self'; script-src 'self' 'nonce-abc' https://clerk.example.test https://challenges.cloudflare.com"
+    );
+  });
+});
 
 describe("proxy CSP directive wiring (ISS-7475)", () => {
   it("lands each CSP_EXTRA_* env list in its own directive, alongside the static allowlist", () => {
@@ -106,37 +116,13 @@ describe("proxy CSP directive wiring (ISS-7475)", () => {
       ])
     );
     expect(connectSrc).toEqual(
-      expect.arrayContaining([
-        API_URL,
-        "https://cdn.jsdelivr.net",
-        CONNECT_EXTRA,
-      ])
+      expect.arrayContaining([API_URL, CONNECT_EXTRA])
     );
 
-    // Swapped-array regression: each extra must be absent from the OTHER
-    // directive, so wiring both vars into one array cannot stay green.
     expect(imgSrc).not.toContain(CONNECT_EXTRA);
     expect(connectSrc).not.toContain(IMG_EXTRA);
   });
 
-  // Clerk reaches `handleExistingDirective` only while `img-src` is in its
-  // DEFAULT_DIRECTIVES; drop out of that set and the same array REPLACES the
-  // defaults instead of merging with them. `packages/auth` asks for `^7.2.3`
-  // and `7.2.5` resolves, so a lockfile refresh can move that branch under us
-  // with no code change in `proxy.ts`. This policy ENFORCES on prod
-  // (ISS-8437), so that would BLOCK every same-origin image and every Clerk
-  // avatar rather than emit a report line. Restating the two values removes
-  // the dependency, and this pins the restatement so a future "these are
-  // redundant, Clerk supplies them" cleanup reddens here instead.
-  //
-  // The case above deliberately does NOT cover this: it matches `img-src`
-  // with `arrayContaining`, which stays green with both values deleted.
-  //
-  // SCOPE: this pins the array `apps/app` hands Clerk, which is the half this
-  // repo owns. It does not reach `handleExistingDirective`/`handleCustomDirective`
-  // and so proves nothing about which branch Clerk takes — that is Clerk's
-  // code under its own version, and only the restatement above makes the two
-  // branches agree.
   it("states Clerk's img-src defaults in the directive array apps/app hands Clerk", () => {
     const imgSrc =
       captured.resolveOptions?.({
@@ -147,3 +133,77 @@ describe("proxy CSP directive wiring (ISS-7475)", () => {
     expect(imgSrc).toContain(CLERK_IMG);
   });
 });
+
+describe("served policy hosts (ISS-13490 AC1)", () => {
+  it("Clerk's policy names Stripe or Maps in connect-src, frame-src and script-src before the rewrite", () => {
+    expect(
+      new Set(stripeOrMapsSources(clerkPolicy()).map(([name]) => name))
+    ).toEqual(new Set(["connect-src", "frame-src", "script-src"]));
+  });
+
+  it("no directive of the served policy names a Stripe or Google Maps host", () => {
+    expect(stripeOrMapsSources(servedPolicy())).toEqual([]);
+  });
+
+  it("keeps Turnstile and Clerk bot protection", () => {
+    const directives = directivesOf(servedPolicy());
+
+    expect(directives.get("frame-src")).toEqual(
+      expect.arrayContaining([TURNSTILE, CLERK_PROTECT])
+    );
+    expect(directives.get("script-src")).toEqual(
+      expect.arrayContaining([TURNSTILE, CLERK_PROTECT])
+    );
+    expect(directives.get("connect-src")).toContain(`${CLERK_PROTECT}:*`);
+  });
+});
+
+describe("served frame-src (ISS-14805)", () => {
+  it("admits the public Storybook origins beside Clerk's own frames", () => {
+    expect(directivesOf(servedPolicy()).get("frame-src")).toEqual(
+      expect.arrayContaining([
+        ...PUBLIC_STORYBOOK_FRAME_ORIGINS,
+        TURNSTILE,
+        CLERK_PROTECT,
+      ])
+    );
+  });
+
+  it("admits no other Storybook or preview host", () => {
+    const frameSources = directivesOf(servedPolicy()).get("frame-src") ?? [];
+    expect(
+      frameSources.filter((source) => source.includes("stage.example"))
+    ).toEqual([...PUBLIC_STORYBOOK_FRAME_ORIGINS]);
+  });
+});
+
+function clerkPolicy(): string {
+  const options =
+    captured.resolveOptions?.({ headers: new Headers({ host: "app.test" }) })
+      ?.contentSecurityPolicy ?? {};
+  const header = buildContentSecurityPolicyHeaders(options, NONCE).find(
+    ([name]) => POLICY_HEADER.test(name)
+  );
+  return header?.[1] ?? "";
+}
+
+function servedPolicy(): string {
+  return captured.rewritePolicy?.(clerkPolicy()) ?? "";
+}
+
+function directivesOf(policy: string): Map<string, string[]> {
+  return new Map(
+    policy.split(";").map((directive) => {
+      const [name = "", ...sources] = directive.trim().split(WHITESPACE);
+      return [name, sources];
+    })
+  );
+}
+
+function stripeOrMapsSources(policy: string): [string, string][] {
+  return [...directivesOf(policy)].flatMap(([name, sources]) =>
+    sources
+      .filter((source) => STRIPE_OR_MAPS_HOST.test(source))
+      .map((source): [string, string] => [name, source])
+  );
+}

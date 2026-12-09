@@ -12,7 +12,7 @@ import {
   DOC_SYNC_DISCONNECT_APPLIED_EVENT,
   DOC_SYNC_REVOKE_APPLIED_EVENT,
 } from "../commands/connection-control";
-import { ORG } from "./auth/test-tokens";
+import { ORG } from "../test-support/test-tokens";
 import { waitFor } from "./integration/test-schema";
 import { appendParagraph } from "./support/documents";
 import {
@@ -121,7 +121,6 @@ describe("POST /internal/revoke", () => {
         reason: RealtimeErrorCode.Forbidden,
       });
 
-      // What DocSyncRoom does on a `forbidden` refusal: mint and authenticate again.
       await client.provider.sendToken();
       client.provider.startSync();
 

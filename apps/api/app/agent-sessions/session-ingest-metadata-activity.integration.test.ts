@@ -117,9 +117,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       }
     );
 
-    // ISS-10995 (operator ruling 2026-10-12): ingest fills the project once and
-    // never re-files it, so a later lineage change records no reparent receipt.
-    it("records project attachment once and never re-files on a later sync", async () => {
+    it("files no project and records no project receipt from lineage attribution", async () => {
       const fixture = await createFixture();
       const first = await createProjectSource(fixture.context);
       const second = await createProjectSource(fixture.context);
@@ -135,28 +133,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       await ingestChunk(fixture.context, randomUUID(), firstPayload);
       await ingestChunk(fixture.context, randomUUID(), secondPayload);
       await ingestChunk(fixture.context, randomUUID(), secondPayload);
-
-      const state = await readState(fixture.artifactId);
-      expect(state.projectId).toBe(first.projectId);
-      expect(state.activityEvents).toEqual([
-        systemSeed(SessionMetadataActivityField.ProjectId, first.projectId),
-      ]);
-    });
-
-    it("rolls back a collector project change when its receipt fails", async () => {
-      const fixture = await createFixture();
-      const source = await createProjectSource(fixture.context);
-      vi.spyOn(
-        artifactActivityService,
-        "recordActivityEvent"
-      ).mockRejectedValueOnce(new Error("receipt unavailable"));
-
-      await expect(
-        ingestChunk(fixture.context, randomUUID(), {
-          ...baseSession(),
-          attribution: { sourceArtifactId: source.artifactId },
-        })
-      ).rejects.toThrow("receipt unavailable");
 
       const state = await readState(fixture.artifactId);
       expect(state.projectId).toBeNull();

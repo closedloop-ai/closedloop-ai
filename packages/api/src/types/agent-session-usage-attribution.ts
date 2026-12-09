@@ -1,4 +1,3 @@
-/** Optional usage-response enrichment; omitted requests retain the full response. */
 export const AgentSessionUsageAttribution = {
   Include: "include",
   Omit: "omit",

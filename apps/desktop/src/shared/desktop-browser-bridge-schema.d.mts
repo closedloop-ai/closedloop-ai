@@ -5,7 +5,6 @@ export const desktopBrowserBridgeLimits: Readonly<{
   keyLength: 128;
   manifestDepth: 12;
   manifestEntries: 512;
-  /** UTF-8 BYTES, the same unit engine.io's `maxHttpBufferSize` counts. */
   payloadBytes: number;
 }>;
 

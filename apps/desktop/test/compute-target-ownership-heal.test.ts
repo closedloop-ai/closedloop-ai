@@ -1,23 +1,3 @@
-/**
- * @file compute-target-ownership-heal.test.ts
- * @description ISS-11467 — the two repairs for a `target_not_owned` refusal,
- * driven through the PRODUCTION lane composition rather than against the helpers
- * in isolation.
- *
- * Repair one: a KNOWN-foreign compute target never leaves the machine, because
- * every lane now resolves its target through the identity-bound fold instead of
- * the raw strict-online read. The first case pins that as an absence of network
- * traffic, with a positive control proving the same lane DOES post when the two
- * resolvers agree — without it, a lane that posted nothing because the fixture
- * was broken would look identical to the fix working.
- *
- * Repair two: for the case the local guard deliberately cannot judge — a stale or
- * rotated id belonging to this same account, indistinguishable from a foreign one
- * with no account recorded — the coded 403 buys exactly one re-resolved retry.
- * The cases below pin all four outcomes that must stay distinguishable: healed,
- * refused again, the bound that stops a second heal, and an UNCODED 403 from a
- * server predating ISS-11426 taking exactly the path it takes today.
- */
 import assert from "node:assert/strict";
 import { SyncLane, SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import {
@@ -69,9 +49,6 @@ afterEach(() => {
 test("ISS-11467: a KNOWN-foreign compute target is never sent on the invocation lane", async () => {
   const drive = driveInvocationLane({
     onlineComputeTargetId: FOREIGN_TARGET,
-    // The identity-bound resolver has already refused that id for the account
-    // signed in now. Before this change the lane read the online id alone and
-    // spent a batch — and a deferral — on a mismatch visible right here.
     syncComputeTargetId: null,
     respond: () => forbidden(),
   });
@@ -111,14 +88,6 @@ test("ISS-11467: a transient ISS-8702 origin mismatch must NOT raise the relink 
   );
 });
 
-/**
- * COVERAGE BOUNDARY, stated because the name used to claim more than it pins. The
- * invocation lane is driven end to end above. The component-inventory, routine and
- * trace-comment clients read the same `laneComputeTargetId` closure and the
- * transcript lane reads the same fold through `app.ts`, but none of those four has a
- * public entry point this composition returns, so their wiring is covered by this
- * fold plus typecheck rather than by a drive. Do not read this case as lane coverage.
- */
 test("ISS-11467: the shared fold every lane resolves through declines a known-foreign id", () => {
   const deps = fakeDesktopSyncLaneDeps({
     getTranscriptComputeTargetId: () => FOREIGN_TARGET,
@@ -153,8 +122,6 @@ test("ISS-11467: a stale same-account id heals on exactly one re-resolved retry,
     respond: () => {
       posts += 1;
       if (posts === 1) {
-        // The id the lane held is stale cloud-side; the socket has since
-        // re-acked a rotated one, which is what a re-resolve picks up.
         resolved = ROTATED_TARGET;
         return forbidden(
           DesktopAgentComponentInvocationSyncRestErrorCode.TargetNotOwned
@@ -252,9 +219,6 @@ test("ISS-11467: a spent heal is remembered across other targets, so an alternat
     log: () => undefined,
   });
 
-  // Spend A's heal, then B's. A single remembered slot would forget A here, and an
-  // install whose target flaps between two ids would pay a retry on every batch —
-  // the per-batch cost the bound exists to prevent.
   healer.claimRetryTargetId(OWNED_TARGET);
   healer.recordOutcome(
     ComputeTargetOwnershipHealOutcome.RefusedAgain,
@@ -284,10 +248,6 @@ test("ISS-11467: a NON-attempt does not consume the target's heal, or the heal c
     log: () => undefined,
   });
 
-  // The ordinary strict-online tick: the resolver has not moved, so there is nothing
-  // to retry under. Spending the slot here would burn the target's only attempt
-  // within seconds of boot — on the production install this ticket cites, before the
-  // rotation that makes a heal possible ever lands.
   assert.equal(healer.claimRetryTargetId(FOREIGN_TARGET), null);
   assert.equal(healer.claimRetryTargetId(FOREIGN_TARGET), null);
 
@@ -307,8 +267,6 @@ test("ISS-11467: a re-resolve that produces the id the cloud just refused sends 
       logs.push(message);
     });
   const drive = driveInvocationLane({
-    // The resolver does not move — which is the ORDINARY state on a strict-online
-    // lane, because a 403 restarts no socket and invalidates no retained record.
     onlineComputeTargetId: OWNED_TARGET,
     syncComputeTargetId: OWNED_TARGET,
     respond: () =>
@@ -359,11 +317,6 @@ test("ISS-11467: a re-resolve that can name no target at all is recorded as unna
 });
 
 test("ISS-11467: one healer per composition, not per batch, and an ALTERNATING target does not re-arm a spent heal", async () => {
-  // The socket flaps between two targets — two relays, or a reconnect that re-acks
-  // the previous id. Each refusal rotates to the other one, so tick 2 is refused
-  // under the SAME target tick 1 already spent its heal on. That is the only shape
-  // that can tell the two healer lifetimes apart: any NEW refused target legitimately
-  // re-arms, by design.
   let resolved = OWNED_TARGET;
   const drive = driveInvocationLane({
     onlineComputeTargetId: () => resolved,
@@ -406,10 +359,6 @@ test("ISS-11467: an inconclusive retry hands the lane back the FIRST result, so 
           DesktopAgentComponentInvocationSyncRestErrorCode.TargetNotOwned
         );
       }
-      // The retry lands under the fresh target and is REJECTED, not accepted: the
-      // part belongs to a session the new target has no parent artifact for. That
-      // reason charges a horizon that ends in quarantine, where `target_not_owned`
-      // charges nothing at all.
       return rejected();
     },
   });
@@ -440,7 +389,6 @@ test("ISS-11467: an UNCODED 403 from a server predating ISS-11426 keeps today's 
   const drive = driveInvocationLane({
     onlineComputeTargetId: OWNED_TARGET,
     syncComputeTargetId: OWNED_TARGET,
-    // No `code` in the envelope, which is every API deployment before ISS-11426.
     respond: () => forbidden(),
   });
   const result = await drive.run();
@@ -529,16 +477,9 @@ function accepted(): Response {
   });
 }
 
-/**
- * Compose the real invocation lane over a fake outbox source and a scripted
- * fetch, and report what actually crossed the wire. The compute-target readers
- * are suppliers so a case can model a target that ROTATES between the refused
- * send and the re-resolve, which is the stale case this ticket heals.
- */
 function driveInvocationLane(options: {
   onlineComputeTargetId: string | null | (() => string | null);
   syncComputeTargetId: string | null | (() => string | null);
-  /** Defaults to the FOREIGN-ACCOUNT reason, the one the relink is the remedy for. */
   computeTargetRefusal?: ComputeTargetRefusalReason;
   respond: () => Response;
 }): {
@@ -547,11 +488,6 @@ function driveInvocationLane(options: {
     laneEvents: SyncLaneBatchEvent[];
     linkBlock: ComputeTargetLinkBlockState | null;
   }>;
-  /**
-   * Clear the environmental defer the refusal set, so the next `run()` re-sends the
-   * same still-pending part. Without it a second tick finds nothing ready and cannot
-   * tell a healer shared across ticks from one rebuilt per batch.
-   */
   rearmQueue: () => void;
 } {
   const read = (value: string | null | (() => string | null)): string | null =>
@@ -605,11 +541,6 @@ function driveInvocationLane(options: {
         linkBlock: computeTargetLinkBlock.read(),
       };
     },
-    /**
-     * Clear the environmental defer the refusal set, so the next `run()` re-sends
-     * the same still-pending part. Without this a second tick finds nothing ready
-     * and cannot tell a healer shared across ticks from one rebuilt per batch.
-     */
     rearmQueue() {
       for (const entry of sharedFakeSource?.entries ?? []) {
         entry.nextAttemptAt = null;
@@ -621,10 +552,6 @@ function driveInvocationLane(options: {
 let sharedInvocationSource: AgentSessionSyncSource | null = null;
 let sharedFakeSource: FakeSource | null = null;
 
-/**
- * One source per drive, so the two batches of a multi-part tick are served from one
- * queue and therefore meet the same healer.
- */
 function invocationSyncSource(): AgentSessionSyncSource {
   if (sharedInvocationSource) {
     return sharedInvocationSource;

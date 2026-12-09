@@ -20,7 +20,6 @@ type BranchRefreshStatusProps = {
   className?: string;
 };
 
-/** Shared manual-refresh status banner for the Branches list and detail pages. */
 export function BranchRefreshStatus({
   state,
   subject,
@@ -42,7 +41,6 @@ export function BranchRefreshStatus({
   return <div className={classes}>{refreshStatusText(state, subject)}</div>;
 }
 
-/** Clears terminal manual-refresh banners after a short visible confirmation. */
 export function useAutoClearBranchRefreshState(
   state: BranchRefreshState,
   setState: Dispatch<SetStateAction<BranchRefreshState>>,

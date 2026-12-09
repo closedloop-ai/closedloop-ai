@@ -32,14 +32,7 @@ import {
   insertSqliteSession,
 } from "./sqlite-session-fixtures.js";
 
-// `getInsights` returns a union; narrow `charts` to the Delivery arm first.
 const DELIVERY_CHARTS_MESSAGE = "expected the Delivery insights charts";
-
-// FEA-4299: the Repository breakdown keys on the resolved Git remote
-// `repositoryFullName`, never a `worktreePath`/`cwd` folder name. To exercise the
-// per-repo fold with real identities, seed real git repos whose `origin` remote
-// resolves via the shared `initGitRepoWithOrigin` helper — the same technique as
-// `sync-source-repo-attribution.test.ts`.
 
 test("SQLite dashboard database starts empty and fills from hook events", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
@@ -95,8 +88,6 @@ test("FEA-1962: sync_state round-trips across reopen, separates by source key, a
   const stateA = {
     observedTopUpdatedAt: "2026-06-08T12:05:00.000Z",
     observedIdsAtTopUpdatedAt: ["a", "b"],
-    // ISS-11427: empty, because the load keeps a cursor dead-letter only while
-    // its outbox row is `dead_lettered` (pinned in the redrive suite).
     deadLetteredIds: [],
   };
   const stateB = {
@@ -114,7 +105,6 @@ test("FEA-1962: sync_state round-trips across reopen, separates by source key, a
     await db.syncSource.advanceSyncState?.(keyA, stateA);
     await db.syncSource.advanceSyncState?.(keyB, stateB);
 
-    // Two principal/target keys persist and load independently.
     assert.deepEqual(await db.syncSource.loadSyncState?.(keyA), stateA);
     assert.deepEqual(await db.syncSource.loadSyncState?.(keyB), stateB);
     assert.equal(
@@ -127,7 +117,6 @@ test("FEA-1962: sync_state round-trips across reopen, separates by source key, a
     await db.close();
   }
 
-  // Reopen the same data dir — the cursor survives a desktop restart.
   const reopened = await openSqliteAgentDatabase({
     dataDir,
     detectBillingMode: () => "metered_api",
@@ -136,9 +125,6 @@ test("FEA-1962: sync_state round-trips across reopen, separates by source key, a
   try {
     assert.deepEqual(await reopened.syncSource.loadSyncState?.(keyA), stateA);
 
-    // Backward compat (migration 0022): a cursor written before the
-    // dead_lettered_ids column existed has a NULL value; it must load as `[]`
-    // (no dead-letters set aside) rather than throwing or dropping the cursor.
     await reopened.run(
       "UPDATE sync_state SET dead_lettered_ids = NULL WHERE source_key = $1",
       keyA
@@ -148,12 +134,6 @@ test("FEA-1962: sync_state round-trips across reopen, separates by source key, a
       deadLetteredIds: [],
     });
 
-    // FEA-3659: a cursor stamped under a different DATA_REVISION must now SURVIVE
-    // (targeted re-sync). Previously it loaded as `null` to force a full corpus
-    // re-walk; that is no longer needed because a byte-identical re-derivation no
-    // longer bumps updated_at, so the incremental watermark scan picks up only the
-    // genuinely-changed rows. The durable watermark/ids/dead-letters must load
-    // unchanged despite the stale stamp.
     await reopened.run(
       "UPDATE sync_state SET data_revision = data_revision + 1 WHERE source_key = $1",
       keyA
@@ -186,10 +166,6 @@ test("SQLite close drains queued lifecycle writes before closing", async () => {
     await db.close();
     assert.equal(await write, true);
 
-    // ISS-9279: the reopen runs on the SAME pinned clock as the write above.
-    // Boot maintenance sweeps sessions past DEFAULT_SESSION_RETENTION_DAYS (90),
-    // so a reopen on the REAL clock expires this fixture rather than reading it
-    // back, turning a drain assertion into a wall-clock countdown.
     const reopened = await openSqliteAgentDatabase({
       dataDir,
       detectBillingMode: () => "metered_api",
@@ -213,7 +189,6 @@ test("SQLite live hook event data is capped before storage", async () => {
   const db = await openFixtureDb(dir);
 
   try {
-    // `tool_input` is a hook payload object, not a bare string (`HookData`).
     const oversizedPayload = {
       session_id: "large-event-session",
       cwd: "/workspace/project",
@@ -335,9 +310,6 @@ test("SQLite workflow queries satisfy PostgreSQL GROUP BY rules", async () => {
       workflow.orchestration.subagentTypes.map((row) => row.count),
       [2]
     );
-    // When subagent_type is NULL the bucket falls back to the agent `type`
-    // (here 'subagent'), matching the web/shared `subagentType ?? type ??
-    // 'unknown'` identity — NOT the free-text, high-cardinality `name`.
     assert.equal(
       workflow.orchestration.subagentTypes[0].subagentType,
       "subagent"
@@ -353,9 +325,6 @@ test("SQLite workflow avgDurationSec excludes clock-skew (negative) sessions", a
   const db = await openFixtureDb(dir);
 
   try {
-    // A clean +60s session and a clock-skew session whose ended_at precedes
-    // started_at. The skew row must be excluded from the average so a single
-    // bad clock can't drag avgDurationSec negative.
     await db.run(
       `INSERT INTO sessions (id, status, started_at, ended_at, updated_at)
        VALUES ($1, 'inactive', $2, $3, $3)`,
@@ -373,7 +342,6 @@ test("SQLite workflow avgDurationSec excludes clock-skew (negative) sessions", a
 
     const workflow = await db.dashboard.getWorkflowData();
 
-    // Only the +60s session counts; the −300s skew row is filtered out.
     assert.equal(workflow.stats.avgDurationSec, 60);
   } finally {
     await db.close();
@@ -406,9 +374,7 @@ test("SQLite dashboard core features are filled from imported sessions", async (
       "90",
       FIXTURE_NOW
     );
-    assert.equal(deliveryInsights.kpis[0].value, null); // ISS-12902 (#9100)
-    // FEA-2862: "Merged PRs by repository" is empty: no PR state is stored
-    // (ISS-12709), so this fixture's captured PR is never counted as merged.
+    assert.equal(deliveryInsights.kpis[0].value, null);
     assert.ok("prByRepo" in deliveryInsights.charts, DELIVERY_CHARTS_MESSAGE);
     assert.deepEqual(deliveryInsights.charts.prByRepo, []);
     assert.equal(
@@ -417,8 +383,6 @@ test("SQLite dashboard core features are filled from imported sessions", async (
     );
     assert.equal(features.skills.length, 1);
     assert.equal(features.skills[0].name, "core/ship-dashboard");
-    assert.equal(features.packs.length, 1);
-    assert.equal(features.packs[0].id, "core");
     assert.equal(features.subagents.length, 1);
     assert.equal(features.subagents[0].subagentType, "engineer");
   } finally {
@@ -436,10 +400,6 @@ test("SQLite importer stamps the session branch only on PRs the session CREATED,
       "https://github.com/closedloop-ai/closedloop-ai/pull/999";
     const createdUrl =
       "https://github.com/closedloop-ai/closedloop-ai/pull/1000";
-    // A session on branch `fea-attribution-A` that (1) merely VIEWS PR #999 —
-    // someone else's PR on another branch — and (2) CREATES PR #1000 from its own
-    // branch. The bug: persistNormalizedPullRequests stamped session.gitBranch on
-    // BOTH, filing the foreign referenced PR onto this session's branch.
     const session: NormalizedSession = {
       ...makeNormalizedSession(),
       sessionId: "pr-branch-attribution-session",
@@ -447,7 +407,6 @@ test("SQLite importer stamps the session branch only on PRs the session CREATED,
       cwd: "/workspace/closedloop-ai",
       toolUses: [
         {
-          // `gh pr view` is NOT a create — PR #999 is only referenced.
           name: "Bash",
           timestamp: "2026-06-07T11:01:00.000Z",
           input: {
@@ -456,7 +415,6 @@ test("SQLite importer stamps the session branch only on PRs the session CREATED,
           output: `Inspecting ${referencedUrl}`,
         },
         {
-          // `gh pr create` whose OUTPUT carries the URL → PR #1000 is created.
           name: "Bash",
           timestamp: "2026-06-07T11:02:00.000Z",
           input: { command: "gh pr create --fill" },
@@ -500,17 +458,9 @@ test("SQLite importer stamps the session branch only on PRs the session CREATED,
       prRows.map((row) => [Number(row.pr_number), row.branch_name])
     );
 
-    // Referenced PR #999 must NOT inherit the session branch (root-cause fix):
-    // it is another branch's/session's PR the session only looked at.
     assert.equal(branchByNumber.get(999), null);
-    // FEA-2177: Created PR #1000 with no per-tool gitBranch gets null — the
-    // session.gitBranch fallback was the root cause of mis-attribution. Enrichment
-    // fills the correct branch from GitHub's headRefName on the next sweep.
     assert.equal(branchByNumber.get(1000), null);
 
-    // End-to-end (FEA-2531): the branch artifact exists (from session.gitBranch)
-    // but carries only a read link with no push evidence, so the Branches
-    // surface must NOT list it — display follows pushed branches only.
     const branches = await getSharedBranches(db, {});
     const branchA = branches.items.find(
       (item) => item.branchName === "fea-attribution-A"
@@ -533,9 +483,6 @@ test("SQLite importer attributes a created PR to the branch active at `gh pr cre
   try {
     const createdUrl =
       "https://github.com/closedloop-ai/closedloop-ai/pull/2000";
-    // The session STARTS on `main` (gitBranch), then pushes `fea-real-head`
-    // and opens a PR from it. The preceding successful write is exact evidence:
-    // the PR's head must be `fea-real-head`, never the stale session start branch.
     const session: NormalizedSession = {
       ...makeNormalizedSession(),
       sessionId: "pr-head-branch-session",
@@ -579,7 +526,6 @@ test("SQLite importer attributes a created PR to the branch active at `gh pr cre
     );
     assert.equal(prRows[0]?.branch_name, "fea-real-head");
 
-    // And the PR artifact carries the same true head ref.
     const artifactRows = await db.prisma.client.$queryRawUnsafe<
       { branch_name: string | null }[]
     >(
@@ -607,10 +553,6 @@ test("getPullRequests sources the branch from pull_requests, so an upgrade re-de
       "2026-06-07T10:00:00.000Z"
     );
 
-    // Simulate an UPGRADING install: a foreign referenced PR whose artifact still
-    // carries the pre-fix stale branch (the importing session's branch), while the
-    // re-derived authoritative pull_requests row now correctly carries a NULL
-    // branch (referenced PRs have no head ref). getPullRequests must show null.
     await insertSqlitePrArtifact(db, "stale-pr-session", {
       repoFullName: "closedloop-ai/closedloop-ai",
       prNumber: 321,
@@ -633,9 +575,6 @@ test("getPullRequests sources the branch from pull_requests, so an upgrade re-de
       "2026-06-07T10:05:00.000Z"
     );
 
-    // An enrichment-discovered PR: branch enrichment wrote the REAL head to the
-    // artifact and linked the session, but there is NO pull_requests import row.
-    // getPullRequests must fall back to the artifact branch (no regression).
     await insertSqlitePrArtifact(db, "stale-pr-session", {
       repoFullName: "closedloop-ai/closedloop-ai",
       prNumber: 654,
@@ -650,10 +589,7 @@ test("getPullRequests sources the branch from pull_requests, so an upgrade re-de
     const prs = await db.dashboard.getPullRequests();
     const byNumber = new Map(prs.map((pr) => [pr.prNumber, pr.branchName]));
 
-    // Repaired: the stale artifact branch is ignored in favor of the authoritative
-    // (null) pull_requests branch.
     assert.equal(byNumber.get(321), null);
-    // Fallback preserved: enrichment-only PR keeps its real head branch.
     assert.equal(byNumber.get(654), "enriched-real-head");
   } finally {
     await db.close();
@@ -696,7 +632,7 @@ test("SQLite importer persists OpenCode PR artifacts for delivery insights", asy
       "90",
       FIXTURE_NOW
     );
-    const prs = await db.dashboard.getPullRequests(); // KPI is null (#9100)
+    const prs = await db.dashboard.getPullRequests();
     assert.equal(prs.length, 1);
     assert.equal(prs[0].prNumber, 411);
     assert.ok("prByRepo" in deliveryInsights.charts, DELIVERY_CHARTS_MESSAGE);
@@ -734,12 +670,6 @@ test("SQLite agent insights rejects unsafe persisted BIGINT token counts", async
       "9007199254740992"
     );
 
-    // Engine difference (SQLite → libSQL): the unsafe BIGINT is still rejected,
-    // but the rejection moves earlier. SQLite returned bigint as a string and
-    // `readStorageTokenCount` threw InvalidTokenCountError. libSQL with
-    // intMode:"number" throws a RangeError at the driver while decoding the row
-    // (before the value reaches the token validator). Either way the unsafe
-    // value never silently corrupts the analytics — assert it is rejected.
     await assert.rejects(
       () => db.dashboard.getInsights(InsightsSection.Agents, "90", FIXTURE_NOW),
       (error: unknown) =>
@@ -851,12 +781,6 @@ test("SQLite token analytics supports sums above PostgreSQL integer range", asyn
 });
 
 test("SQLite token reconciliation overwrites with the latest full derivation", async () => {
-  // FEA-1459 (PR #1511 review): replace() is a plain overwrite. Both callers
-  // re-derive FULL totals from the entire (append-only) transcript on every
-  // call, so the latest derivation is authoritative — including when it is
-  // SMALLER than the stored row (v1-inflated rows being healed by the v2
-  // deduped parser). The old counter-reset accumulation stacked the new
-  // value on top of the old one in exactly that case.
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const db = await openFixtureDb(dir);
 
@@ -879,7 +803,6 @@ test("SQLite token reconciliation overwrites with the latest full derivation", a
     assert.equal(rows[0].cacheReadTokens, 20);
     assert.equal(rows[0].cacheWriteTokens, 5);
 
-    // A smaller re-derivation (deduped reimport) overwrites — never stacks.
     await db.tokenUsage.replace(
       "s2",
       "m1",
@@ -980,10 +903,6 @@ test("SQLite sessions pagination preserves details, filters, escaping, and deter
       startedAt: "2024-03-09T16:06:00.000Z",
       awaitingInputSince: "2024-03-09T16:06:30.000Z",
     });
-    // FEA-3149: a non-terminal, awaiting-input session whose `ended_at` is set
-    // must NOT surface in the Waiting facet (cloud parity — its projection
-    // reports PendingApproval only while `!sessionEndedAt`). Before the fix the
-    // read-store predicate lacked the `ended_at IS NULL` guard.
     await insertSqliteSession(db, "waiting-ended", {
       name: "Ended While Awaiting",
       status: "active",
@@ -1003,7 +922,6 @@ test("SQLite sessions pagination preserves details, filters, escaping, and deter
       (await db.sessions.getPage({ status: "waiting" })).sessions.map(
         (session) => session.id
       ),
-      // "waiting-ended" is excluded by the FEA-3149 `ended_at IS NULL` guard.
       ["waiting-1"]
     );
     assert.deepEqual(
@@ -1039,8 +957,6 @@ test("SQLite sessions pagination preserves details, filters, escaping, and deter
     );
     assert.deepEqual(
       kanban.waiting.sessions.map((session) => session.id),
-      // FEA-3149: the kanban Waiting bucket (same predicate) also excludes the
-      // ended-but-non-terminal awaiting-input session.
       ["waiting-1"]
     );
     assert.ok(kanban.inactive.sessions.length > 0);
@@ -1050,18 +966,11 @@ test("SQLite sessions pagination preserves details, filters, escaping, and deter
   }
 });
 
-// perf/desktop-list-explicit-columns: the session list/detail reads now project
-// an explicit column list instead of `SELECT *` / `s.*`, dropping the large
-// unused `cost_*` / `data_revision` columns. This guards that every consumed
-// `SessionRow` field still maps identically across every read path even when
-// those dropped columns are populated on the row.
 test("SQLite session list reads map every SessionRow field with explicit projection", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const db = await openFixtureDb(dir);
 
   try {
-    // Active session, fully populated INCLUDING the columns the projection
-    // intentionally drops, to prove their presence does not affect the mapping.
     await db.run(
       `INSERT INTO sessions (
          id, name, status, cwd, model, started_at, updated_at, ended_at,
@@ -1077,7 +986,6 @@ test("SQLite session list reads map every SessionRow field with explicit project
          1.23, 'USD', 'estimate', 7
        )`
     );
-    // Historical session to exercise the terminal-status read path.
     await db.run(
       `INSERT INTO sessions (
          id, name, status, cwd, model, started_at, updated_at, ended_at,
@@ -1108,15 +1016,11 @@ test("SQLite session list reads map every SessionRow field with explicit project
       userId: "u-proj",
       organizationId: "org-proj",
     };
-    // `Object.keys` widens to `string[]`; these keys are known, so the
-    // detail-row lookups below stay typed against `SessionWithAgents`.
     type ExpectedKey = keyof typeof expectedActive;
     const expectedActiveKeys = Object.keys(expectedActive) as ExpectedKey[];
 
-    // getById — explicit plain-column projection.
     assert.deepEqual(await db.sessions.getById("proj-active"), expectedActive);
 
-    // getActive — explicit plain-column projection, non-terminal only.
     const active = await db.sessions.getActive();
     assert.deepEqual(
       active.map((s) => s.id),
@@ -1124,18 +1028,15 @@ test("SQLite session list reads map every SessionRow field with explicit project
     );
     assert.deepEqual(active[0], expectedActive);
 
-    // getAll — explicit plain-column projection, all rows.
     const all = await db.sessions.getAll();
     assert.deepEqual(
       all.find((s) => s.id === "proj-active"),
       expectedActive
     );
 
-    // getActiveWithDetails — explicit s.-aliased projection + aggregate counts.
     const activeDetails = await db.sessions.getActiveWithDetails();
     const activeDetail = activeDetails.find((s) => s.id === "proj-active");
     assert.ok(activeDetail);
-    // Every base SessionRow field maps identically alongside the detail fields.
     for (const key of expectedActiveKeys) {
       assert.deepEqual(
         activeDetail[key],
@@ -1147,7 +1048,6 @@ test("SQLite session list reads map every SessionRow field with explicit project
     assert.equal(activeDetail.eventCount, 0);
     assert.equal(activeDetail.totalTokens, 0);
 
-    // getHistoricalWithDetails — explicit s.-aliased projection, terminal only.
     const historical = await db.sessions.getHistoricalWithDetails();
     assert.deepEqual(
       historical.map((s) => s.id),
@@ -1156,7 +1056,6 @@ test("SQLite session list reads map every SessionRow field with explicit project
     assert.equal(historical[0].metadata, '{"done":true}');
     assert.equal(historical[0].endedAt, "2026-06-07T09:10:00.000Z");
 
-    // getPage — explicit s.-aliased projection through the page path.
     const page = await db.sessions.getPage({ limit: 50, offset: 0 });
     const pageActive = page.sessions.find((s) => s.id === "proj-active");
     assert.ok(pageActive);
@@ -1200,13 +1099,11 @@ test("SQLite lifecycle, store, and sync source preserve identity columns", async
       ["identity-session"],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
     assert.equal(synced[0].userId, "u-sqlite");
     assert.equal(synced[0].organizationId, "org-sqlite");
-    // FEA-1459: deviceTimeZone populated from the machine's IANA timezone
     assert.equal(typeof synced[0].deviceTimeZone, "string");
     assert.ok(
       synced[0].deviceTimeZone!.length > 0,
@@ -1233,14 +1130,6 @@ test("SQLite lifecycle, store, and sync source preserve identity columns", async
   }
 });
 
-// FEA-3591: recomputeSessionLastActivityAt floors last_activity_at at started_at,
-// so the denormalized value can never precede the session start — even when a
-// resumed/continued run inherits events whose created_at predates its resume
-// started_at. Prior to the floor these rows (63 in the curation sweep) violated
-// the `last_activity_at >= started_at` invariant the cloud read path documents,
-// and — since FEA-3580 derives endedAt from last_activity_at — produced negative
-// durations. Normal sessions (events at/after started_at) still report the real
-// MAX(events.created_at), so the floor is transparent for well-formed data.
 test("recomputeSessionLastActivityAt floors last_activity_at at started_at (FEA-3591)", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
@@ -1251,18 +1140,14 @@ test("recomputeSessionLastActivityAt floors last_activity_at at started_at (FEA-
   });
 
   try {
-    // "resumed": a continuation run whose started_at is the resume time but whose
-    // events were inherited from the parent transcript ~2.2h BEFORE the resume.
-    // MAX(events.created_at) is earlier than started_at → the floor must clamp it.
     const resumeStart = "2026-07-14T01:23:24.000Z";
     await insertSqliteSession(db, "resumed", { startedAt: resumeStart });
-    await insertSqliteEvent(db, "resumed", "2026-07-13T23:07:02.000Z"); // pre-start
-    await insertSqliteEvent(db, "resumed", "2026-07-13T23:00:00.000Z"); // pre-start
+    await insertSqliteEvent(db, "resumed", "2026-07-13T23:07:02.000Z");
+    await insertSqliteEvent(db, "resumed", "2026-07-13T23:00:00.000Z");
 
-    // "normal": events at/after started_at — the floor is a no-op, real MAX wins.
     const normalStart = "2026-07-14T00:00:00.000Z";
     await insertSqliteSession(db, "normal", { startedAt: normalStart });
-    await insertSqliteEvent(db, "normal", "2026-07-14T02:00:00.000Z"); // MAX
+    await insertSqliteEvent(db, "normal", "2026-07-14T02:00:00.000Z");
     await insertSqliteEvent(db, "normal", "2026-07-14T01:00:00.000Z");
 
     const stored = await db.prisma.client.$queryRawUnsafe<
@@ -1270,15 +1155,12 @@ test("recomputeSessionLastActivityAt floors last_activity_at at started_at (FEA-
     >("SELECT id, started_at, last_activity_at FROM sessions ORDER BY id");
     const byId = new Map(stored.map((r) => [r.id, r]));
 
-    // Floored: last_activity_at == started_at, NOT the earlier pre-start event MAX.
     assert.equal(byId.get("resumed")?.last_activity_at, resumeStart);
-    // Normal: unchanged — the real MAX(events.created_at).
     assert.equal(
       byId.get("normal")?.last_activity_at,
       "2026-07-14T02:00:00.000Z"
     );
 
-    // The invariant the ticket asserts: no row may have last_activity < started.
     for (const row of stored) {
       assert.ok(
         row.last_activity_at >= row.started_at,
@@ -1291,12 +1173,6 @@ test("recomputeSessionLastActivityAt floors last_activity_at at started_at (FEA-
   }
 });
 
-// FEA-3591: end-to-end boot ordering — the awaited floor heal runs BEFORE the
-// orphan sweep and the retention sweep, so (a) pre-existing violations are
-// repaired no matter how the rows got there (rebuild-unreachable rows
-// included), (b) a stale active is still swept afterwards (the heal must not
-// bump its updated_at) and its ended_at is the HEALED activity, and (c) the
-// terminal row's correction is stamped with a cursor-visible ISO watermark.
 test("boot heals last_activity_at floor violations before the orphan and retention sweeps (FEA-3591)", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
@@ -1315,14 +1191,11 @@ test("boot heals last_activity_at floor violations before the orphan and retenti
     startedAt: resumeStart,
     updatedAt: "2026-07-10T00:00:00.000Z",
   });
-  // updated_at 10h before bootNow → stale under the 180-min orphan cutoff.
   await insertSqliteSession(db1, "boot-stale-active", {
     status: "active",
     startedAt: resumeStart,
     updatedAt: seedNow,
   });
-  // Corrupt the denormalized key into the pre-floor stored shape (the
-  // curation-sweep signature: inherited activity ~2h before the resume start).
   await db1.run(
     "UPDATE sessions SET last_activity_at = $1 WHERE id IN ($2, $3)",
     inheritedActivity,
@@ -1373,11 +1246,6 @@ test("boot heals last_activity_at floor violations before the orphan and retenti
   }
 });
 
-/**
- * The real shape of a long session's metadata: thousands of conversation turns
- * under `messages`. Raw this is ~1 MB, but compaction keeps only the first 100
- * messages with 160-char `text` previews, so it ships comfortably.
- */
 function buildChattyMetadata(): string {
   return JSON.stringify({
     messages: Array.from({ length: 2000 }, (_, index) => ({
@@ -1389,12 +1257,6 @@ function buildChattyMetadata(): string {
 }
 
 test("SQLite sync source preflights a locally oversized session the producer cannot degrade", async () => {
-  // ISS-7997 changed what this probe may conclude: an oversized `metadata` blob
-  // is now bounded and the session ships, so metadata can no longer prove a
-  // session unshippable (that case moved to
-  // `sync-oversized-metadata-degrade.test.ts`). A field the producer does NOT
-  // compact still can — `name` is copied verbatim into the wire session — and
-  // this is the POSITIVE case keeping the probe's `[]` results non-vacuous.
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
   const db = await openSqliteAgentDatabase({
@@ -1435,10 +1297,6 @@ test("SQLite sync source preflight sizes the sanitized session, not the raw row"
   });
 
   try {
-    // Raw metadata is far over the cap, but compaction brings it well under it,
-    // so the real sync path ships this session. The preflight is a lower bound
-    // on that path and must not dead-letter it (regression: sizing the raw row
-    // silently dropped every metadata-heavy session).
     const chattyMetadata = buildChattyMetadata();
     assert.ok(Buffer.byteLength(chattyMetadata) > SESSION_PAYLOAD_BYTE_CAP);
     await insertSqliteSession(db, "chatty-session", {
@@ -1543,7 +1401,6 @@ test("SQLite sync source normalizes bounded explicit Session Trace sources only"
       ["source-normalization-session"],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -1608,8 +1465,6 @@ test("SQLite sync source caps the wire markers array at the source limit", async
       "claude"
     );
 
-    // One prompt marker per UserMessage event; exceed the cloud Zod cap so an
-    // uncapped payload would fail `session_invalid` and lose the whole session.
     for (
       let index = 0;
       index < SESSION_TRACE_SOURCE_LIMITS.markers + 1;
@@ -1632,7 +1487,6 @@ test("SQLite sync source caps the wire markers array at the source limit", async
       ["marker-cap-session"],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -1658,8 +1512,6 @@ test("SQLite sync source keeps same-number PRs from different repositories", asy
       cwd: "/workspace/project",
       startedAt: "2026-06-16T10:00:00.000Z",
     });
-    // Legacy metadata.artifacts.prs is intentionally ignored (FEA-1899) — a
-    // referenced PR here must NOT surface; only artifact-linked PRs do.
     await db.run(
       "UPDATE sessions SET metadata = $1 WHERE id = $2",
       JSON.stringify({
@@ -1692,7 +1544,6 @@ test("SQLite sync source keeps same-number PRs from different repositories", asy
       ["same-number-pr-session"],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -1788,7 +1639,6 @@ test("SQLite importer exposes Claude transcript PR refs through synced prs and p
       [parsed.sessionId],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -1901,7 +1751,6 @@ test("SQLite importer exposes Codex transcript PR refs through synced prs and pr
 
     const [synced] = await db.syncSource.loadSyncedSessions([sessionId], {
       attributionByCwd: new Map(),
-      launchMetadataRootByCwd: new Map(),
       repoFullNameByPath: new Map(),
     });
 
@@ -1961,7 +1810,6 @@ test("SQLite importer skips malformed normalized PR identities in synced prs and
       [session.sessionId],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -1978,13 +1826,6 @@ test("SQLite upgraded stores add Session Trace columns before local projection",
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
 
-  // Engine/model change (SQLite → libSQL): the old test pre-created a legacy
-  // SQLite schema and relied on the migration runner's baseline-upgrade path to
-  // ALTER in the Session Trace columns. Under SQLite every install migrates
-  // from scratch (baselining is moot — see fea-sqlite-migration.md), so the
-  // freshly migrated schema already carries the trace columns. We open the
-  // migrated DB directly and seed the same rows through it; the column
-  // assertion below proves the columns exist post-migration.
   const db = await openSqliteAgentDatabase({
     dataDir,
     detectBillingMode: () => "api",
@@ -2050,9 +1891,6 @@ test("SQLite upgraded stores add Session Trace columns before local projection",
       "2026-06-16T10:35:00.000Z"
     );
 
-    // SQLite has no information_schema; pragma_table_info(<table>) is the
-    // table-valued equivalent. Project (table_name, column_name) so the
-    // assertion shape is unchanged from the Postgres catalog query.
     const columns = await db.prisma.client.$queryRawUnsafe<
       {
         table_name: string;
@@ -2102,9 +1940,6 @@ test("SQLite upgraded stores add Session Trace columns before local projection",
       JSON.stringify({ kind: SessionTraceCorrectionKind.ManualRegression })
     );
 
-    // FEA-1899: PRs surface from a 'created'/'workspace' artifact link, not the
-    // pull_requests detail row. The migration backfilled the artifact (no
-    // PR lifecycle yet) and a 'referenced' link; add the authored link here.
     await insertSqlitePrArtifact(db, "trace-upgrade-session", {
       repoFullName: "closedloop-ai/closedloop-ai",
       prNumber: 17,
@@ -2115,7 +1950,6 @@ test("SQLite upgraded stores add Session Trace columns before local projection",
       ["trace-upgrade-session"],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -2134,14 +1968,10 @@ test("SQLite upgraded stores add Session Trace columns before local projection",
     );
     assert.equal(typeof urlOnly?.autonomy, "number");
 
-    // FEA-1899: a PR known only from legacy metadata.artifacts.prs (no artifact
-    // link) no longer surfaces — the metadata path was removed because it
-    // carried merely-referenced PRs that aren't the session's own work.
     const [metadataOnly] = await db.syncSource.loadSyncedSessions(
       ["metadata-only-trace-upgrade-session"],
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -2291,15 +2121,11 @@ test("session-completion notice fires once per terminal transition (error via St
   const db = await openSqliteAgentDatabase({
     dataDir,
     detectBillingMode: () => "metered_api",
-    emit: () => {
-      /* live-update push not under test */
-    },
+    emit: () => {},
     now: () => "2026-06-07T12:00:00.000Z",
     onSessionTerminal: (notice) => notices.push(notice),
   });
   try {
-    // Errored session: Stop(error) is the authoritative terminal transition;
-    // it lands before SessionEnd, so the error notice must come from Stop.
     await db.processEvent(
       "SessionStart",
       { session_id: "notify-error", cwd: "/work" },
@@ -2310,14 +2136,12 @@ test("session-completion notice fires once per terminal transition (error via St
       { session_id: "notify-error", stop_reason: "error" },
       "claude"
     );
-    // SessionEnd arrives once the session is already terminal -> no re-notify.
     await db.processEvent(
       "SessionEnd",
       { session_id: "notify-error" },
       "claude"
     );
 
-    // Completed session: SessionEnd performs the terminal transition itself.
     await db.processEvent(
       "SessionStart",
       { session_id: "notify-done", cwd: "/work" },
@@ -2328,7 +2152,6 @@ test("session-completion notice fires once per terminal transition (error via St
       { session_id: "notify-done" },
       "claude"
     );
-    // A replayed/backfilled SessionEnd on an already-terminal session is silent.
     await db.processEvent(
       "SessionEnd",
       { session_id: "notify-done" },
@@ -2858,19 +2681,7 @@ test("SQLite importer persists overlapping Claude inline and sidecar tool use on
     assert.equal(readEvents[0]?.agentId, subagent.id);
     assert.deepEqual(JSON.parse(readEvents[0]?.data ?? "{}"), {
       providerToolUseId: "toolu_duplicate_import",
-      // FEA-2642: the Claude parser tags each tool-use event's data with its
-      // classified kind. Read is a built-in tool, so kind="builtin".
       kind: "builtin",
-      // Bug 019f881c: importToolEventData persists the per-call input under the
-      // live-hook `tool_input` key so the Session Trace's expandable rows show
-      // captured detail for imported sessions too. The raw input is NO LONGER
-      // ALSO flat-spread to top-level keys (thread PRRT_kwDOQ4gDpM6S0qJP), so
-      // `file_path` appears only nested under `tool_input` — the top level keeps
-      // ONLY the small derived analytics/identity keys (`kind` and the provider
-      // tool-use id). This tool_use has no tool_result, so no `tool_response` is
-      // present. The dedup guarantee below (readEvents.length === 1) is what this
-      // test pins — the overlapping inline+sidecar tool use is still persisted
-      // exactly ONCE, from the inline (parent) source.
       tool_input: { file_path: "inline.ts" },
     });
     assert.deepEqual(
@@ -2901,8 +2712,6 @@ test("SQLite importer is idempotent and can append new historical events", async
     const firstEventCount = (await db.events.getBySession(session.sessionId))
       .length;
     const firstTokenRows = await db.tokenUsage.getBySession(session.sessionId);
-    // FEA-3227: a byte-identical re-import is a true no-op — `skipped` is true
-    // when metadata, data_revision, and artifact links are unchanged.
     assert.equal(
       (await db.importer.importSession(session, "codex")).skipped,
       true
@@ -3117,17 +2926,12 @@ test("FEA-2866: import never persists an unvalidated bare-basename repo_full_nam
   const db = await openFixtureDb(dir);
 
   try {
-    // A git-validated repo (as captureRepoIdentity would upsert) so the write-path
-    // resolver can map the bare folder name `closedloop-ai` → its owner/repo slug.
     await db.run(
       `INSERT INTO repos (id, git_dir, remote_url, repo_full_name, default_branch, last_seen_at, created_at)
        VALUES ('fea2866-repo', '/w/closedloop-ai/.git', 'git@github.com:closedloop-ai/closedloop-ai.git', 'closedloop-ai/closedloop-ai', 'main', $1, $1)`,
       "2026-06-07T00:00:00.000Z"
     );
 
-    // Session whose parser-derived repo is a bare worktree dir name (no owner) —
-    // the exact pollution FEA-2866 removes. Its start-branch artifact would have
-    // carried that bare name as repo_full_name.
     const junk: NormalizedSession = {
       ...makeNormalizedSession(),
       sessionId: "fea2866-junk",
@@ -3139,7 +2943,6 @@ test("FEA-2866: import never persists an unvalidated bare-basename repo_full_nam
       false
     );
 
-    // Session whose parser-derived repo is a bare but KNOWN folder name → resolves.
     const known: NormalizedSession = {
       ...makeNormalizedSession(),
       sessionId: "fea2866-known",
@@ -3151,10 +2954,6 @@ test("FEA-2866: import never persists an unvalidated bare-basename repo_full_nam
       false
     );
 
-    // Session whose parser-derived repo CONTAINS a slash but is NOT a valid
-    // owner/repo slug (an extra path segment). A loose `includes("/")` fallback
-    // would wrongly keep it; the `normalizeRepoFullName` validator rejects it so
-    // it is dropped to null (groups under "Unknown"), not surfaced as a repo.
     const malformed: NormalizedSession = {
       ...makeNormalizedSession(),
       sessionId: "fea2866-malformed",
@@ -3178,13 +2977,9 @@ test("FEA-2866: import never persists an unvalidated bare-basename repo_full_nam
       )
     ).map((row) => row.repo_full_name);
 
-    // The bare worktree name is never surfaced as a repository...
     assert.equal(names.includes("agent-a423e10d3ca273c56"), false);
-    // ...the bare known folder is upgraded to its validated owner/repo slug...
     assert.equal(names.includes("closedloop-ai/closedloop-ai"), true);
-    // ...the slash-containing-but-invalid value is dropped by the validator...
     assert.equal(names.includes("closedloop-ai/closedloop-ai/nested"), false);
-    // ...and every surviving value is a valid owner/repo slug.
     assert.equal(
       names.some(
         (name) => name !== null && normalizeRepoFullName(name) === null
@@ -3202,12 +2997,6 @@ test("FEA-2866: repairPollutedRepoFullNames resolves known bare repos, nulls jun
   const db = await openFixtureDb(dir);
 
   try {
-    // The background boot-maintenance chain runs its own FEA-2866
-    // `repairPollutedRepoFullNames` sweep; await it to completion BEFORE seeding
-    // the polluted fixtures below, otherwise the sweep can fire late (once the
-    // `repos` row + bare artifacts exist) and resolve `closedloop-ai` →
-    // `closedloop-ai/closedloop-ai` out from under the assertion, leaving only
-    // one bare row for the explicit repair call to fix.
     await db.whenBootMaintenanceSettled();
     await db.run(
       `INSERT INTO repos (id, git_dir, remote_url, repo_full_name, default_branch, last_seen_at, created_at)
@@ -3220,17 +3009,16 @@ test("FEA-2866: repairPollutedRepoFullNames resolves known bare repos, nulls jun
       "2026-06-07T10:00:00.000Z"
     );
 
-    // Pre-fix pollution stamped onto existing artifact rows.
     await insertSqlitePrArtifact(db, "fea2866-s", {
-      repoFullName: "closedloop-ai", // bare + KNOWN → resolves to owner/repo
+      repoFullName: "closedloop-ai",
       prNumber: 1,
     });
     await insertSqlitePrArtifact(db, "fea2866-s", {
-      repoFullName: "agent-a423e10d3ca273c56", // bare junk (worktree) → nulled
+      repoFullName: "agent-a423e10d3ca273c56",
       prNumber: 2,
     });
     await insertSqlitePrArtifact(db, "fea2866-s", {
-      repoFullName: "closedloop-ai/closedloop-ai", // already valid → untouched
+      repoFullName: "closedloop-ai/closedloop-ai",
       prNumber: 3,
     });
 
@@ -3261,12 +3049,9 @@ test("FEA-2866: repairPollutedRepoFullNames resolves known bare repos, nulls jun
       "closedloop-ai/closedloop-ai"
     );
 
-    // Resolved rows also backfill git_dir so downstream enrichment can use local
-    // git; junk rows keep git_dir NULL.
     assert.equal(byNumber.get(1)?.git_dir, "/w/closedloop-ai/.git");
     assert.equal(byNumber.get(2)?.git_dir, null);
 
-    // Idempotent: nothing bare remains, so a second pass repairs zero rows.
     assert.equal(
       await repairPollutedRepoFullNames(db.prisma, () => undefined),
       0
@@ -3283,23 +3068,17 @@ test("FEA-3371: repairPollutedRepoFullNames backfills NULL repo_full_name from g
 
   try {
     await db.whenBootMaintenanceSettled();
-    // A repo whose remote resolved (canonical owner/repo known) keyed by git_dir.
     await db.run(
       `INSERT INTO repos (id, git_dir, remote_url, repo_full_name, default_branch, last_seen_at, created_at)
        VALUES ('fea3371-repo', '/w/closedloop-ai/.git', 'git@github.com:closedloop-ai/closedloop-ai.git', 'closedloop-ai/closedloop-ai', 'main', $1, $1)`,
       "2026-06-07T00:00:00.000Z"
     );
-    // An orphan git_dir with no canonical name — its artifact must stay NULL.
     await db.run(
       `INSERT INTO repos (id, git_dir, remote_url, repo_full_name, default_branch, last_seen_at, created_at)
        VALUES ('fea3371-orphan', '/w/no-remote/.git', NULL, NULL, NULL, $1, $1)`,
       "2026-06-07T00:00:00.000Z"
     );
 
-    // Artifact A: NULL repo_full_name but a git_dir that maps to the canonical repo
-    // → backfilled. Artifact B: NULL repo_full_name + git_dir to the orphan repo
-    // (no canonical) → left NULL. Artifact C: NULL repo_full_name + NULL git_dir →
-    // untouched (nothing to resolve from).
     await db.run(
       `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, git_dir, branch_name, created_at, last_seen_at)
        VALUES
@@ -3334,7 +3113,6 @@ test("FEA-3371: repairPollutedRepoFullNames backfills NULL repo_full_name from g
     assert.equal(byId.get("fea3371-b"), null, "orphan git_dir stays NULL");
     assert.equal(byId.get("fea3371-c"), null, "NULL git_dir stays NULL");
 
-    // Idempotent: a second pass backfills zero (A already filled, B/C unresolvable).
     assert.equal(
       await repairPollutedRepoFullNames(db.prisma, () => undefined),
       0
@@ -3418,20 +3196,11 @@ function makeNormalizedSession(): NormalizedSession {
   };
 }
 
-// FEA-2038: the O(grouped) SQL analytics aggregate (`aggregateAnalytics`, used
-// by the no-ids path) must deep-equal the JS hydrate fold (`buildAnalytics`,
-// forced via an explicit-ids request) over the SAME corpus across byTool,
-// byAgentType, and byRepository. This is the parity oracle the prescribed
-// golden test does not cover (it only exercises insights/getTokenAnalytics).
 test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const db = await openFixtureDb(dir);
 
   try {
-    // FEA-4299: two sessions sharing one repo cwd (so byRepository merges them
-    // by the resolved remote), one in a distinct repo, and one with NULL cwd (no
-    // resolvable remote → dropped from the breakdown, matching the facet). The
-    // cwds are REAL git repos so `repositoryFullName` resolves to the remote.
     const sharedRepoDir = path.join(dir, "wt-shared");
     const otherRepoDir = path.join(dir, "wt-other");
     await mkdir(sharedRepoDir, { recursive: true });
@@ -3455,15 +3224,11 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
       );
     }
 
-    // token_usage: per-session input/output + estimated cost. s2 has two model
-    // rows (per-session sum must fold to one repository contribution, not fan
-    // out the error count).
     const tokenRows: [string, string, number, number, number | null][] = [
       ["s1", "claude-sonnet-4-5", 100, 50, 0.01],
       ["s2", "claude-sonnet-4-5", 200, 80, 0.02],
       ["s2", "claude-opus-4", 30, 10, 0.03],
       ["s3", "claude-sonnet-4-5", 5, 5, null],
-      // s4 intentionally has no token rows (zero-token session).
     ];
     for (const [sid, model, input, output, cost] of tokenRows) {
       await db.run(
@@ -3478,9 +3243,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
       );
     }
 
-    // agents: exercise COALESCE(subagent_type, type, 'unknown'), the
-    // success/failed status predicates, and the duration fold (canonical iso,
-    // empty ended_at → null duration, non-canonical → epoch, negative → skip).
     const agentRows: Array<{
       id: string;
       sid: string;
@@ -3490,7 +3252,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
       started: string | null;
       ended: string | null;
     }> = [
-      // resolves to "reviewer" (subagent_type wins), success, +60000ms
       {
         id: "a1",
         sid: "s1",
@@ -3500,7 +3261,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
         started: "2026-06-01T00:00:00.000Z",
         ended: "2026-06-01T00:01:00.000Z",
       },
-      // resolves to "reviewer", failed, empty ended_at → null duration
       {
         id: "a2",
         sid: "s2",
@@ -3510,7 +3270,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
         started: "2026-06-01T00:00:00.000Z",
         ended: "",
       },
-      // resolves to "main" (type, no subagent), success, null started → null dur
       {
         id: "a3",
         sid: "s3",
@@ -3520,7 +3279,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
         started: null,
         ended: "2026-06-01T00:01:00.000Z",
       },
-      // resolves to "unknown" (both null), neither success nor failed
       {
         id: "a4",
         sid: "s4",
@@ -3530,7 +3288,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
         started: "2026-06-01T00:00:00.000Z",
         ended: "2026-06-01T00:00:30.000Z",
       },
-      // resolves to "main", failed, negative duration → skipped from avg
       {
         id: "a5",
         sid: "s1",
@@ -3556,9 +3313,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
       );
     }
 
-    // events: tool invocations with error/non-error event_type; one null-tool
-    // event (must be ignored by byTool but still NOT counted as a repo error
-    // unless its event_type matches). Mixed across sessions/repos.
     const eventRows: Array<{
       id: string;
       sid: string;
@@ -3585,12 +3339,10 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
     }
 
     const allIds = sessionRows.map(([id]) => id);
-    // SQL path: no ids, no search → routes through aggregateAnalytics.
     const sqlAnalytics = await getSharedAgentSessionAnalytics(
       db.syncSource,
       {}
     );
-    // Hydrate path: explicit ids → forces loadWorkingSessions + buildAnalytics.
     const hydrateAnalytics = await getSharedAgentSessionAnalytics(
       db.syncSource,
       {
@@ -3619,10 +3371,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
       sortAgent(sqlAnalytics.byAgentType),
       sortAgent(hydrateAnalytics.byAgentType)
     );
-    // byRepository: all fields must match exactly EXCEPT `estimatedCost`, which
-    // is a summed float and so can differ by ULP-level epsilon between the SQL
-    // grouped accumulation and the per-session JS accumulation. Compare cost
-    // within a tight tolerance and the rest exactly.
     const sqlRepo = sortRepo(sqlAnalytics.byRepository);
     const hydrateRepo = sortRepo(hydrateAnalytics.byRepository);
     assert.equal(sqlRepo.length, hydrateRepo.length);
@@ -3636,8 +3384,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
       );
     }
 
-    // Anchor the absolute expectations so a same-direction drift in BOTH paths
-    // cannot silently pass the equality above.
     assert.deepEqual(sortTool(sqlAnalytics.byTool), [
       { toolName: "Bash", invocationCount: 4, errorCount: 2, sessionCount: 3 },
       { toolName: "Edit", invocationCount: 2, errorCount: 1, sessionCount: 1 },
@@ -3665,9 +3411,6 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
         avgDurationMs: 30_000,
       },
     ]);
-    // FEA-4299: s4 (null cwd → no resolved remote) is dropped from the breakdown
-    // — it renders "Unknown" and is not a Repository facet option. The remaining
-    // rows key on the resolved Git remote, not a folder name.
     assert.deepEqual(sortRepo(sqlAnalytics.byRepository), [
       {
         repositoryFullName: "acme/repo-other",
@@ -3692,21 +3435,11 @@ test("FEA-2038: SQL analytics aggregate matches the hydrate-path buildAnalytics"
   }
 });
 
-// FEA-3318: the SQL analytics per-(cwd, model) cost rollup must reprice an
-// unpriced + COMPACTED session on its EFFECTIVE tokens (current + pre-compaction
-// `baseline_*`), matching the hydrate loader (FEA-2922) and the storage-path
-// reprice (FEA-2879). Before the fix the rollup summed post-compaction tokens
-// only, undercounting per-repository cost. The row is unpriced
-// (`cost_usd_estimated IS NULL`) so it exercises the on-the-fly reprice, and
-// carries baselines so the effective cost exceeds the current-only cost.
 test("FEA-3318: SQL per-repo cost rollup folds baseline for compacted unpriced sessions", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const db = await openFixtureDb(dir);
 
   try {
-    // FEA-4299: a REAL git repo cwd so `repositoryFullName` resolves to the
-    // remote (a folder-only cwd would render "Unknown" and be dropped, which is
-    // not what this cost-reprice fold intends to test).
     const compactedRepoDir = path.join(dir, "wt-compacted");
     await mkdir(compactedRepoDir, { recursive: true });
     initGitRepoWithOrigin(compactedRepoDir, "acme/repo-compacted");
@@ -3716,8 +3449,6 @@ test("FEA-3318: SQL per-repo cost rollup folds baseline for compacted unpriced s
        VALUES ('sc1', 'sc1', 'inactive', $1, 'claude-sonnet-4-5', '2026-06-01T00:00:00.000Z', '2026-06-01T01:00:00.000Z', 'claude', 'metered_api', 1)`,
       compactedRepoDir
     );
-    // Unpriced (cost_usd_estimated NULL) + compacted (baseline_* > 0): effective
-    // totals are current + baseline = 400 in / 160 out.
     await db.run(
       `INSERT INTO token_usage
          (session_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -3739,15 +3470,11 @@ test("FEA-3318: SQL per-repo cost rollup folds baseline for compacted unpriced s
       }) ?? 0;
     const effectiveCost = priceOf(400, 160);
     const currentOnlyCost = priceOf(100, 40);
-    // Sanity: the baselines make the effective cost strictly larger than the
-    // post-compaction-only cost, so a missed fold is observable.
     assert.ok(
       effectiveCost > currentOnlyCost && currentOnlyCost > 0,
       `effective ${effectiveCost} should exceed current-only ${currentOnlyCost} > 0`
     );
 
-    // SQL path (no ids) → aggregateSqliteAnalytics; hydrate path (explicit ids) →
-    // buildAnalytics, the parity oracle that folds baseline via loadWorkingSessions.
     const sqlAnalytics = await getSharedAgentSessionAnalytics(
       db.syncSource,
       {}
@@ -3770,16 +3497,12 @@ test("FEA-3318: SQL per-repo cost rollup folds baseline for compacted unpriced s
       "hydrate byRepository must include the compacted repo"
     );
 
-    // Displayed tokens are the effective (baseline-folded) totals, consistent
-    // with the cost repriced from them — and with the hydrate oracle.
     assert.equal(sqlRepo.inputTokens, 400);
     assert.equal(sqlRepo.outputTokens, 160);
     assert.equal(sqlRepo.inputTokens, hydrateRepo.inputTokens);
     assert.equal(sqlRepo.outputTokens, hydrateRepo.outputTokens);
     assert.equal(sqlRepo.sessionCount, hydrateRepo.sessionCount);
 
-    // The rollup reprices on the effective (baseline-folded) tokens, matching
-    // both the absolute oracle and the hydrate path.
     assert.ok(
       Math.abs(sqlRepo.estimatedCost - effectiveCost) < 1e-12,
       `SQL repo cost ${sqlRepo.estimatedCost} should equal effective ${effectiveCost}`
@@ -3794,9 +3517,6 @@ test("FEA-3318: SQL per-repo cost rollup folds baseline for compacted unpriced s
   }
 });
 
-// PRD-538: web search is billed per request, not per token. It must land on the
-// SESSION cost exactly ONCE (in the rollup), never on a per-model token_usage
-// row, and re-import must not accumulate it.
 test("web-search cost is added once at the session level and never double-counts", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const db = await openFixtureDb(dir);
@@ -3817,7 +3537,6 @@ test("web-search cost is added once at the session level and never double-counts
     teams: [],
     userMessages: 1,
     assistantMessages: 1,
-    // 1000 fresh input on claude-opus-4-5 ⇒ $0.005 token cost (genai-prices).
     tokensByModel: {
       "claude-opus-4-5": {
         input: 1000,
@@ -3860,10 +3579,6 @@ test("web-search cost is added once at the session level and never double-counts
     >("SELECT cost_usd_estimated FROM sessions WHERE id = $1", id);
     return Number(rows[0]?.cost_usd_estimated ?? 0);
   };
-  // PRD-538: session_analytics.est_cost is the dashboard/sync-facing session
-  // total, so it must include web-search cost too (kept out of token_usage on
-  // purpose). It reads the SAME single web-search source the authoritative
-  // sessions.cost_usd_estimated does, so the two must agree exactly.
   const analyticsCost = async (id: string): Promise<number> => {
     const rows = await db.prisma.client.$queryRawUnsafe<
       { est_cost: number | null }[]
@@ -3886,29 +3601,17 @@ test("web-search cost is added once at the session level and never double-counts
     const baseTokenCost = await tokenRowsCost("no-web");
     assert.ok(baseTokenCost > 0, "opus-4-5 token cost should be priced");
 
-    // GUARD 1: the per-model token_usage rows carry ONLY token cost — the
-    // web-search session's rows are identical to the no-web session's.
     assert.ok(near(await tokenRowsCost("web"), baseTokenCost));
 
-    // The session total includes web search exactly once: tokens + 3 × $0.01.
     assert.ok(near(await sessionCost("web"), baseTokenCost + 0.03));
     assert.ok(near(await sessionCost("no-web"), baseTokenCost));
-    // The delta between the two sessions is exactly the web-search cost.
     assert.ok(
       near((await sessionCost("web")) - (await sessionCost("no-web")), 0.03)
     );
 
-    // GUARD 2 (PRD-538 P2): session_analytics.est_cost — the dashboard/sync
-    // session total — now includes web-search cost (previously it summed only
-    // token_usage.cost_usd_estimated and undercounted every web-search session).
-    // It reads the SAME single web-search source as sessions.cost_usd_estimated,
-    // so for the web session the analytics rollup equals the authoritative total
-    // exactly (token cost + 3 × $0.01), never undercounting.
     assert.ok(near(await analyticsCost("web"), baseTokenCost + 0.03));
     assert.ok(near(await analyticsCost("web"), await sessionCost("web")));
 
-    // GUARD 3: re-importing the same session must NOT accumulate web search
-    // (the rollup recomputes from scratch, so it stays tokens + $0.03).
     await db.importer.importSession(makeSession("web", 3), "claude");
     assert.ok(near(await sessionCost("web"), baseTokenCost + 0.03));
     assert.ok(near(await analyticsCost("web"), baseTokenCost + 0.03));
@@ -3919,21 +3622,10 @@ test("web-search cost is added once at the session level and never double-counts
   }
 });
 
-// FEA-3419: the Claude 1h cache-write TTL premium is priced PER EVENT inside
-// estimateTokenCost (cacheWrite1hTokens) — it lands in the token_events cost
-// columns and the per-model token_usage cost, and the session rollup is a pure
-// Σ(token_usage) + web search with NO separate premium line item (the FEA-3636
-// session-level blob-based term was removed as a double-count). Conservation
-// (Σ events == usage cost) holds WITH the premium included on both sides, and
-// re-import must not accumulate it.
 test("1h cache-write TTL premium is priced per event, conserves, and never double-counts", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-dashboard-sqlite-"));
   const db = await openFixtureDb(dir);
 
-  // 1000 cache-write tokens on claude-opus-4-5, of which `oneHourTokens` were
-  // one-hour ephemeral writes — carried as the TYPED cacheWriteTtl split on both
-  // the per-model counts and the per-event record (there is no session blob).
-  // All other counts zero so the session total is exactly the cache-write cost.
   const makeSession = (
     id: string,
     oneHourTokens: number
@@ -4023,7 +3715,6 @@ test("1h cache-write TTL premium is priced per event, conserves, and never doubl
     );
     return Number(rows[0]?.s ?? 0);
   };
-  // The per-event cache-write lane cost (includes the premium post-FEA-3419).
   const cacheWriteCost = async (id: string): Promise<number> => {
     const rows = await db.prisma.client.$queryRawUnsafe<{ s: number | null }[]>(
       "SELECT COALESCE(SUM(cache_creation_cost_usd_estimated), 0) AS s FROM token_events WHERE session_id = $1",
@@ -4040,9 +3731,6 @@ test("1h cache-write TTL premium is priced per event, conserves, and never doubl
     const baseTokenCost = await tokenRowsCost("no-1h");
     assert.ok(baseTokenCost > 0, "opus-4-5 cache-write cost should be priced");
 
-    // Expected premium: 400 of the 1000 cache-write tokens at 0.6x the model's
-    // per-token 5m cache-write rate (derived from the all-5m session's priced
-    // cache-write lane so it tracks genai-prices' actual rate).
     const perToken5m = (await cacheWriteCost("no-1h")) / 1000;
     const expectedPremium = 400 * perToken5m * 0.6;
     assert.ok(
@@ -4050,9 +3738,6 @@ test("1h cache-write TTL premium is priced per event, conserves, and never doubl
       "premium should be non-zero for a 1h session"
     );
 
-    // GUARD 1 (inverted from FEA-3636): the premium now LIVES in the token
-    // rows — per-model token_usage carries it, and so does the per-event
-    // cache-write lane. There is no separate session-level line item.
     assert.ok(
       near(await tokenRowsCost("half-1h"), baseTokenCost + expectedPremium)
     );
@@ -4060,14 +3745,11 @@ test("1h cache-write TTL premium is priced per event, conserves, and never doubl
       near(await cacheWriteCost("half-1h"), 1000 * perToken5m + expectedPremium)
     );
 
-    // Conservation with the premium on BOTH sides: usage cost == Σ event costs.
     assert.ok(
       near(await tokenRowsCost("half-1h"), await eventRowsCost("half-1h"))
     );
     assert.ok(near(await tokenRowsCost("no-1h"), await eventRowsCost("no-1h")));
 
-    // The session rollup is pure Σ(token_usage): the premium appears exactly
-    // once, via the token rows, never as an extra rollup term.
     assert.ok(
       near(await sessionCost("half-1h"), baseTokenCost + expectedPremium)
     );
@@ -4079,7 +3761,6 @@ test("1h cache-write TTL premium is priced per event, conserves, and never doubl
       )
     );
 
-    // GUARD 2: session_analytics.est_cost equals the authoritative total.
     assert.ok(
       near(await analyticsCost("half-1h"), baseTokenCost + expectedPremium)
     );
@@ -4088,8 +3769,6 @@ test("1h cache-write TTL premium is priced per event, conserves, and never doubl
     );
     assert.ok(near(await analyticsCost("no-1h"), baseTokenCost));
 
-    // GUARD 3: re-importing must NOT accumulate the premium (delete+reinsert +
-    // recompute-from-scratch keep it exactly once).
     await db.importer.importSession(makeSession("half-1h", 400), "claude");
     assert.ok(
       near(await sessionCost("half-1h"), baseTokenCost + expectedPremium)
@@ -4106,12 +3785,6 @@ test("1h cache-write TTL premium is priced per event, conserves, and never doubl
   }
 });
 
-/**
- * The store clock every fixture below writes at, and the same instant passed to
- * `getInsights`. `computeLocalInsights` defaults its `now` to the REAL clock, so
- * an unpinned insights call lets the rolling 90-day window walk off these
- * date-pinned rows and expire the assertion on a wall-clock date.
- */
 const FIXTURE_NOW_ISO = "2026-06-07T12:00:00.000Z";
 const FIXTURE_NOW = new Date(FIXTURE_NOW_ISO);
 

@@ -1,13 +1,3 @@
-/**
- * Unit tests for the FEA-1964 invalid-session purge.
- *
- * `@repo/database` is mocked: `withDb` / `withDb.tx` run the callback against a
- * fake Prisma client whose methods return fixtures, so we can assert the
- * orchestration (count-first, drift guard, cascade delete, orphan check,
- * org-scoping, run-config gating) without a database. The DB cascade itself is
- * guaranteed by schema `onDelete: Cascade` (artifact→session_detail→children)
- * and re-checked at runtime by the orphan assertion below.
- */
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,14 +38,12 @@ function makeFakeDb() {
 
 type FakeDb = ReturnType<typeof makeFakeDb>;
 
-/** A `_count` projection row as Prisma returns it for countCascadeAssociations. */
 function associationCountRow(overrides: Partial<Record<string, number>> = {}) {
   return {
     _count: {
       sourceLinks: 0,
       targetLinks: 0,
       ratings: 0,
-      evaluations: 0,
       commentThreads: 0,
       fileAttachments: 0,
       tagArtifacts: 0,
@@ -71,12 +59,8 @@ let db: FakeDb;
 beforeEach(() => {
   vi.clearAllMocks();
   db = makeFakeDb();
-  // Both the non-tx and tx paths run against the same fake client so findMany /
-  // count call ordering is shared and deterministic across the test.
   mocks.withDb.mockImplementation((cb: (c: FakeDb) => unknown) => cb(db));
   mocks.withDb.tx.mockImplementation((cb: (c: FakeDb) => unknown) => cb(db));
-  // Default: no wider-cascade associations on the matched artifacts. Tests that
-  // exercise the association signal override these.
   db.artifact.findMany.mockResolvedValue([]);
 });
 
@@ -110,7 +94,6 @@ describe("invalidSessionWhere", () => {
         { dataRevision: { lt: CURRENT_SERVER_MIN_REVISION } },
       ],
     });
-    // Current-revision rows (== 3) are intentionally excluded: only `< 3` matches.
     expect(CURRENT_SERVER_MIN_REVISION).toBe(3);
   });
 });
@@ -132,8 +115,6 @@ describe("writeBackupToFile", () => {
         orgId: "org-A",
         minRevision: 3,
         exportedAt: "2026-06-19T12:00:00.000Z",
-        // bigint in a child must serialize as a string via backupReplacer; a
-        // single giant JSON.stringify would otherwise be the scale failure mode.
         sessionDetails: [
           { artifactId: "a1", tokens: 10n },
           { artifactId: "a2" },
@@ -142,7 +123,7 @@ describe("writeBackupToFile", () => {
 
       expect(path.endsWith(".ndjson")).toBe(true);
       const lines = (await readFile(path, "utf8")).trim().split("\n");
-      expect(lines).toHaveLength(3); // header + 2 sessions, one object per line
+      expect(lines).toHaveLength(3);
       expect(JSON.parse(lines[0])).toMatchObject({
         orgId: "org-A",
         minRevision: 3,
@@ -153,7 +134,6 @@ describe("writeBackupToFile", () => {
         tokens: "10",
       });
       expect(JSON.parse(lines[2])).toStrictEqual({ artifactId: "a2" });
-      // Low 9 bits = permission bits (avoids a bitwise mask Biome disallows).
       expect((await stat(path)).mode % 0o1000).toBe(0o600);
     } finally {
       delete process.env.PURGE_BACKUP_DIR;
@@ -170,8 +150,6 @@ describe("countDependents", () => {
     const result = await countDependents(db as never, "org-A");
 
     expect(result).toStrictEqual({ tokenUsageCount: 6, eventCount: 12 });
-    // No id arrays — scoped via the session relation predicate so it cannot hit
-    // the bind-parameter limit regardless of org size.
     const where = { session: invalidSessionWhere("org-A") };
     expect(db.agentSessionTokenUsage.count).toHaveBeenCalledWith({ where });
     expect(db.agentSessionEvent.count).toHaveBeenCalledWith({ where });
@@ -180,7 +158,6 @@ describe("countDependents", () => {
 
 describe("countOrphanedChildren", () => {
   it("batches the id list and sums child counts across chunks", async () => {
-    // 3 ids with a chunk of 10k → single batch here; assert sum + id-based query.
     db.agentSessionTokenUsage.count.mockResolvedValueOnce(0);
     db.agentSessionEvent.count.mockResolvedValueOnce(0);
 
@@ -214,16 +191,13 @@ describe("countCascadeAssociations", () => {
     const result = await countCascadeAssociations(db as never, "org-A");
 
     expect(result).toMatchObject({
-      artifactLinks: 2, // 1 source + 1 target
+      artifactLinks: 2,
       commentThreads: 2,
       favorites: 3,
       tagArtifacts: 1,
       ratings: 1,
     });
-    // total counts every field.
     expect(result.total).toBe(2 + 2 + 3 + 1 + 1);
-    // No id arrays — artifacts filtered via the session predicate, so it
-    // cannot hit the bind-parameter limit regardless of org size.
     const sessionWhere = invalidSessionWhere("org-A");
     expect(db.artifact.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { session: sessionWhere } })
@@ -254,8 +228,6 @@ describe("positiveIntEnv", () => {
 });
 
 describe("resolveRunConfig", () => {
-  // `resolveRunConfig` takes a `NodeJS.ProcessEnv`, which Next augments to
-  // REQUIRE `NODE_ENV`, so every literal environment has to carry it.
   const baseEnv = { NODE_ENV: "test" } as const;
 
   it("requires ORG_ID", () => {
@@ -326,12 +298,9 @@ describe("main", () => {
 
 describe("purgeInvalidSessionRows — dry run", () => {
   it("counts the target by predicate without deleting or backing up", async () => {
-    // Target is a predicate COUNT (no id list / no findMany of rows).
     db.sessionDetail.count.mockResolvedValueOnce(4);
     db.agentSessionTokenUsage.count.mockResolvedValueOnce(6);
     db.agentSessionEvent.count.mockResolvedValueOnce(12);
-    // One matched artifact carries a comment thread + a favorite the backup
-    // won't capture.
     db.artifact.findMany.mockResolvedValueOnce([
       associationCountRow({ commentThreads: 1, favoritedBy: 1 }),
     ]);
@@ -359,7 +328,6 @@ describe("purgeInvalidSessionRows — dry run", () => {
     expect(db.sessionDetail.count).toHaveBeenCalledWith({
       where: invalidSessionWhere("org-A"),
     });
-    // Dry run must not enumerate rows by id (scale-free).
     expect(db.sessionDetail.findMany).not.toHaveBeenCalled();
     expect(mocks.withDb.tx).not.toHaveBeenCalled();
     expect(db.artifact.deleteMany).not.toHaveBeenCalled();
@@ -371,10 +339,8 @@ describe("purgeInvalidSessionRows — execute", () => {
   it("backs up first (outside the txn), then deletes parents org-scoped with cascade and passes the orphan check", async () => {
     const ids = ["a1", "a2", "a3", "a4"];
     db.sessionDetail.findMany
-      .mockResolvedValueOnce(ids.map((id) => exportRow(id))) // export (read, pre-txn)
-      .mockResolvedValueOnce(ids.map((id) => selectRow(id, 1))); // re-fetch in txn
-    // Dependents derive from the exported children, not a count query; the only
-    // count calls are the in-txn orphan check.
+      .mockResolvedValueOnce(ids.map((id) => exportRow(id)))
+      .mockResolvedValueOnce(ids.map((id) => selectRow(id, 1)));
     db.agentSessionTokenUsage.count.mockResolvedValueOnce(0);
     db.agentSessionEvent.count.mockResolvedValueOnce(0);
     db.artifact.deleteMany.mockResolvedValueOnce({ count: 4 });
@@ -390,8 +356,8 @@ describe("purgeInvalidSessionRows — execute", () => {
     expect(report).toMatchObject({
       dryRun: false,
       targetCount: 4,
-      tokenUsageCount: 4, // one token-usage row per exported session
-      eventCount: 4, // one event row per exported session
+      tokenUsageCount: 4,
+      eventCount: 4,
       exportedCount: 4,
       deletedCount: 4,
       backupPath: "/var/tmp/backup.json",
@@ -407,18 +373,14 @@ describe("purgeInvalidSessionRows — execute", () => {
         ]),
       })
     );
-    // Backup happens before the delete AND before the transaction opens.
     const backupOrder = writeBackup.mock.invocationCallOrder[0];
     const txOrder = mocks.withDb.tx.mock.invocationCallOrder[0];
     const deleteOrder = db.artifact.deleteMany.mock.invocationCallOrder[0];
     expect(backupOrder).toBeLessThan(txOrder);
     expect(backupOrder).toBeLessThan(deleteOrder);
-    // Delete is org-scoped (defense-in-depth) and targets the exported IDs.
     expect(db.artifact.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ids }, organizationId: "org-A" },
     });
-    // The delete tx raises Prisma's 5s default timeout — the cascade delete runs
-    // inside the tx and can exceed it on a large invalid set.
     const txOptions = mocks.withDb.tx.mock.calls[0]?.[1] as
       | { timeout?: number; maxWait?: number }
       | undefined;
@@ -466,8 +428,8 @@ describe("purgeInvalidSessionRows — execute", () => {
     db.sessionDetail.findMany
       .mockResolvedValueOnce(
         ["a1", "a2", "a3", "a4"].map((id) => exportRow(id))
-      ) // backed up: 4
-      .mockResolvedValueOnce(["a1", "a2", "a3"].map((id) => selectRow(id, 1))); // txn: only 3 still invalid
+      )
+      .mockResolvedValueOnce(["a1", "a2", "a3"].map((id) => selectRow(id, 1)));
 
     await expect(
       purgeInvalidSessionRows(
@@ -482,10 +444,10 @@ describe("purgeInvalidSessionRows — execute", () => {
     db.sessionDetail.findMany
       .mockResolvedValueOnce(
         ["a1", "a2", "a3", "a4"].map((id) => exportRow(id))
-      ) // backed up: a1..a4
+      )
       .mockResolvedValueOnce(
         ["a1", "a2", "a3", "a5"].map((id) => selectRow(id, 1))
-      ); // txn: same count, a4 swapped for a5
+      );
 
     await expect(
       purgeInvalidSessionRows(
@@ -501,7 +463,7 @@ describe("purgeInvalidSessionRows — execute", () => {
     db.sessionDetail.findMany
       .mockResolvedValueOnce(ids.map((id) => exportRow(id)))
       .mockResolvedValueOnce(ids.map((id) => selectRow(id, 1)));
-    db.agentSessionTokenUsage.count.mockResolvedValueOnce(2); // orphan check: still 2 -> failure
+    db.agentSessionTokenUsage.count.mockResolvedValueOnce(2);
     db.agentSessionEvent.count.mockResolvedValueOnce(0);
     db.artifact.deleteMany.mockResolvedValueOnce({ count: 2 });
 

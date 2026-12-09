@@ -1,12 +1,3 @@
-/**
- * Unit tests for the frame-disposal recovery logic in DesktopWindow
- * (apps/desktop/src/main/window.ts) — FEA-2386.
- *
- * These tests drive the production `evaluateFrameRecovery` function that
- * `DesktopWindow.checkFrameHealthAndRecover` calls. This is the same code
- * path the production triggers (focus/show/resume/GPU-crash) execute.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {

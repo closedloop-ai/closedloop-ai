@@ -63,19 +63,6 @@ import {
 import { POST } from "@/app/preview-schemas/ensure/route";
 import { resetInFlightPipelinesForTests } from "@/app/preview-schemas/ensure/service";
 
-/**
- * ISS-11781. Stage `migrate-public` failed on a busy migration lock: the route
- * waited in the FEA-3065 serialize gate past its own deadline (504) and left
- * the waiter queued, or Prisma timed out on its advisory lock (P1002, a 500
- * indistinguishable from a migration failure). `public` now gets a gate that
- * fails CLOSED inside its budget, and both shapes answer 503 — nothing ran, a
- * retry is safe — which is what `migrate-public` retries and a 500 is not.
- *
- * The gate here is the REAL one, driven through the pipeline's own seam with a
- * scripted pg client, so "fails closed" is observed (the migrate never runs),
- * not inferred from the options it was handed.
- */
-
 const LAYOUT = {
   ok: true as const,
   layout: {
@@ -87,17 +74,14 @@ const LAYOUT = {
   },
 };
 
-/** Prisma's own wording when its migration advisory lock stays held. */
 const P1002_STDERR = [
   "Error: P1002",
   "The database server was reached but timed out.",
   "Context: Timed out trying to acquire a postgres advisory lock (SELECT pg_advisory_lock(72707369)). Timeout: 10000ms.",
 ].join("\n");
 
-/** A migration that failed partway on `public`, which recovery resolves as rolled back. */
 const ROLLED_BACK_MIGRATION = "20260930120000_add_widget_index";
 
-/** Prisma's report of that failure. */
 const P3018_STDERR = [
   "Error: P3018",
   "A migration failed to apply. New migrations cannot be applied before the error is recovered from.",
@@ -105,7 +89,6 @@ const P3018_STDERR = [
   "Database error code: 23505",
 ].join("\n");
 
-/** How `runMigrateDeploy` rejects: the CLI's output rides on the error. */
 function deployError(stderr: string): Error {
   return Object.assign(
     new Error("prisma migrate deploy failed with exit code 1"),
@@ -115,7 +98,6 @@ function deployError(stderr: string): Error {
 
 type GateClient = { client: MigrationLockClient; gateBudgets: unknown[] };
 
-/** A pg client whose advisory-lock wait is cancelled by its statement_timeout. */
 function busyGateClient(): GateClient {
   const gateBudgets: unknown[] = [];
   const client: MigrationLockClient = {
@@ -139,7 +121,6 @@ function busyGateClient(): GateClient {
   return { client, gateBudgets };
 }
 
-/** A pg client that cannot connect at all: a broken gate, not a busy one. */
 function unreachableGateClient(): GateClient {
   const gate = busyGateClient();
   return {
@@ -156,7 +137,6 @@ function unreachableGateClient(): GateClient {
   };
 }
 
-/** A pg client whose advisory-lock wait is granted at once. */
 function freeGateClient(): GateClient {
   const gate = busyGateClient();
   return {
@@ -171,11 +151,6 @@ function freeGateClient(): GateClient {
   };
 }
 
-/**
- * Stands in for `runMigrationPipeline` up to its gate: takes the gate the
- * route handed it, or the pipeline's default when it handed none, exactly as
- * `applyMigrationsToSchema` does, and records whether the migrate ran.
- */
 function pipelineThroughGate(gate: GateClient, ran: { migrated: boolean }) {
   return async (
     _databaseUrl: string,
@@ -204,8 +179,6 @@ function pipelineThroughGate(gate: GateClient, ran: { migrated: boolean }) {
 
 describe("ensure route under migration-lock contention", () => {
   beforeEach(() => {
-    // Pins `Date.now`, so the route's preamble costs 0ms and the gate budget it
-    // derives is exact.
     vi.useFakeTimers();
     mockValidateGitHubOidcToken.mockResolvedValue(null);
     mockResolveMigrateRuntimeLayout.mockReturnValue(LAYOUT);
@@ -241,7 +214,6 @@ describe("ensure route under migration-lock contention", () => {
     expect(response.status).toBe(503);
     expect(ran.migrated).toBe(false);
     expect(body.error).toContain("nothing was applied");
-    // The gate waited only for what the migrate allowance leaves of the budget.
     expect(gate.gateBudgets).toEqual([
       String(
         ENSURE_ROUTE_CEILING_MS -
@@ -251,11 +223,6 @@ describe("ensure route under migration-lock contention", () => {
     ]);
   });
 
-  /**
-   * Review: marisolashgrove. Only a wait that ran out refuses; a gate that broke
-   * for another reason fails open as it did before ISS-11781, so a blip on its
-   * own connection cannot turn a would-succeed migrate into a red job.
-   */
   it("fails open, not closed, when the gate cannot connect: broken is not busy", async () => {
     const gate = unreachableGateClient();
     const ran = { migrated: false };
@@ -314,12 +281,6 @@ describe("ensure route under migration-lock contention", () => {
     expect(body.error).toContain("P1002");
   });
 
-  /**
-   * Review: whitlockk. On `public` a P3018 is resolved as rolled back and the
-   * deploy retried; a P1002 from THAT retry follows a deploy that failed
-   * mid-migration, so it is not "nothing was applied". Driven through the REAL
-   * recovery, so the retry's error carries exactly what production's would.
-   */
   it("answers 500 with the rolled-back migration when the recovery's retry hits P1002", async () => {
     mockRunMigrationPipeline.mockImplementation(() =>
       recoverMigrateDeployFailure(
@@ -350,18 +311,8 @@ describe("ensure route under migration-lock contention", () => {
     expect(body.error).toContain("P1002");
   });
 
-  /**
-   * Review: tamsinb. `migrate-public` retries a 504, so the body it prints
-   * must not tell the reader not to; a preview's gate still fails open, so
-   * its caller is still told to wait.
-   */
   it("tells a cut `public` run that its gate fails closed, and a cut preview not to retry", async () => {
-    mockRunMigrationPipeline.mockImplementation(
-      () =>
-        new Promise(() => {
-          // Never settles: the migrate is still running at the deadline.
-        })
-    );
+    mockRunMigrationPipeline.mockImplementation(() => new Promise(() => {}));
 
     const publicPending = POST(
       ensureRequest({ branch: "green", target: EnsureTarget.Public })

@@ -1,33 +1,29 @@
 "use client";
 
-import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
+import {
+  ArtifactStatusEditSurface,
+  ArtifactStatusVocabulary,
+} from "@repo/api/src/types/artifact-status-contract";
 import type { ArtifactStatus } from "@repo/api/src/types/document";
-import { DocumentType } from "@repo/api/src/types/document";
 import { DocumentStatusMutationOperation } from "@repo/api/src/types/document-status-mutation";
 import {
   type DisplayedSessionStatus,
   isRecognizedSessionStatus,
 } from "@repo/api/src/types/session-status";
 import { isDisplayableSlug } from "@repo/api/src/types/slug";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
-import {
-  ArtifactStatusIconFor,
-  ArtifactStatusMenu,
-  ArtifactStatusTooltip,
-} from "@repo/app/documents/components/artifact-field-menus";
+import { ArtifactStatusTooltip } from "@repo/app/documents/components/artifact-field-menus";
 import { TruncatedTitle } from "@repo/app/documents/components/table/cells/cell-tooltip";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import { RowEditContext } from "@repo/app/documents/components/table/row-edit-context";
 import {
+  branchRowStatus,
   getRowTypeConfig,
-  normalizeBranchStatus,
   resolveServedSessionDisplayStatus,
 } from "@repo/app/documents/components/table/row-type-registry";
 import type { DocumentRowSelectionChange } from "@repo/app/documents/hooks/use-documents-legacy-row-selection";
 import { documentRowStatusEvidence } from "@repo/app/documents/lib/artifact-row-adapter";
 import { documentArtifactStatusCapability } from "@repo/app/documents/lib/artifact-status-capability";
 import {
-  ARTIFACT_STATUS_LABELS,
   formatProjectCompletionSummary,
   PROJECT_COMPLETION_EMPTY_SUMMARY,
 } from "@repo/app/projects/lib/project-constants";
@@ -35,24 +31,20 @@ import { ArtifactStatus as UniversalArtifactStatus } from "@repo/app/shared/comp
 import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import {
-  branchPullRequestStatusView,
+  artifactStatusView,
   documentStatusView,
   sessionStatusView,
 } from "@repo/app/shared/lib/artifact-status-adapter";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
-import {
-  ARTIFACT_TABLE_DISPLAYED_SESSION_STATUS_FEATURE_FLAG_KEY,
-  FAILED_SESSION_STATUS_ICON_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { ARTIFACT_TABLE_DISPLAYED_SESSION_STATUS_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { Checkbox } from "@repo/design-system/components/ui/checkbox";
-import { StatusIcon } from "@repo/design-system/components/ui/status-icon";
-import { StatusDash } from "@repo/design-system/components/ui/status-icon-primitives";
 import { StatusPercentageIcon } from "@repo/design-system/components/ui/status-percentage-icon";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@repo/design-system/components/ui/tooltip";
+import { preventGridRowSelectionText } from "@repo/design-system/lib/grid-row-action";
 import { formatGridCardSelectionLabel } from "@repo/design-system/lib/grid-table-aria";
 import { cn } from "@repo/design-system/lib/utils";
 import { Link } from "@repo/navigation/link";
@@ -87,19 +79,9 @@ type NameCellProps = {
   narrow?: boolean;
   placementCard?: boolean;
   placementSlug?: boolean;
-  /**
-   * Layout delta from the default cluster (ISS-9335). The padding here is right
-   * for a host that owns the whole lead track itself; a host whose grid cell
-   * already pads the track passes `px-0` so the gutters are not stated twice.
-   */
   className?: string;
 };
 
-/**
- * Name column for every row kind. Dispatches to a per-kind subcomponent
- * (project / branch-session / document) so each layout stays small and
- * independently readable rather than living in one branching block.
- */
 export function NameCell(props: NameCellProps) {
   const { item } = props;
   if (item.kind === "project") {
@@ -130,9 +112,6 @@ export function NameCell(props: NameCellProps) {
   return <DocumentNameCell {...props} item={item} />;
 }
 
-// Per-kind name cells (extracted from NameCell for readability)
-
-/** Selection checkbox shared by the project and document name cells. */
 function SelectionCheckbox({
   id,
   label,
@@ -157,8 +136,6 @@ function SelectionCheckbox({
     <div
       className={cn(
         "flex h-7 w-7 shrink-0 items-center justify-center transition-opacity",
-        // FEA-3866: revealed on row-hover for a mouse, but always visible on a
-        // touch pointer (`touch:opacity-100`) — there is no hover to reveal it.
         isSelected || selectMode
           ? "opacity-100"
           : cn(
@@ -170,13 +147,21 @@ function SelectionCheckbox({
       <Checkbox
         aria-label={formatGridCardSelectionLabel(label, isSelected)}
         checked={isSelected}
+        data-row-selection-surface=""
         onClick={(event) => onSelectionChange?.(id, !isSelected, event)}
+        onMouseDown={(event) => {
+          if (onSelectionChange) {
+            preventGridRowSelectionText(event);
+            if (event.defaultPrevented) {
+              event.currentTarget.focus();
+            }
+          }
+        }}
       />
     </div>
   );
 }
 
-/** Title link shared by the project and document name cells. */
 function NameLink({
   disableNativeDrag,
   href,
@@ -205,7 +190,6 @@ function NameLink({
 const NAME_CELL_CLASS_NAME =
   "flex h-full w-full min-w-0 items-center overflow-hidden pr-3 pl-2";
 
-// Project rows: folder icon + optional slug + completion % + name.
 function ProjectNameCell({
   className,
   item,
@@ -219,15 +203,6 @@ function ProjectNameCell({
 }: Omit<NameCellProps, "item"> & {
   item: Extract<DocumentRowItem, { kind: "project" }>;
 }) {
-  // `completionPopulationEmpty` (additive, ISS-4679) means the population is
-  // empty (no documents/issues), which the ring slot shows as a muted dash
-  // (ISS-4835) rather than any ring, so it separates from both a solid 0% and
-  // the Backlog dashed ring on the issue rows directly below it. The wire keeps
-  // `completionPercentage` numeric
-  // for version-skew safety, so the empty case is carried by
-  // `completionPopulationEmpty`, not by a null percentage. One string drives
-  // both the visible tooltip and the icon's accessible name, so a screen reader
-  // hears the same population the sighted user reads.
   const completionPercentage = item.data.completionPercentage;
   const isEmpty = item.data.completionPopulationEmpty === true;
   const completionSummary = isEmpty
@@ -255,13 +230,6 @@ function ProjectNameCell({
       )}
       <Tooltip>
         <TooltipTrigger asChild>
-          {/*
-            Focusable (button, no action) so the tooltip opens on keyboard focus
-            and tap, not hover alone — the ring is the only place this population
-            is named, and a plain div reaches neither a keyboard nor a touch
-            user. The accessible name stays on the ring itself (`label`), so this
-            wrapper carries none and is not a second name.
-          */}
           <button
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
             type="button"
@@ -280,7 +248,6 @@ function ProjectNameCell({
   );
 }
 
-// Document rows: indent + chevron + type icon + slug + status + title.
 function DocumentNameCell({
   className,
   item,
@@ -376,7 +343,6 @@ function DocumentNameCell({
   );
 }
 
-/** Status icon for a document row: an edit dropdown when editable, else a tooltip. */
 function ArtifactStatusControl({
   item,
   onUpdateStatus,
@@ -388,9 +354,6 @@ function ArtifactStatusControl({
     surface: ArtifactStatusEditSurface
   ) => void;
 }) {
-  const champion = useFeatureFlagEnabledOptional(
-    UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY
-  );
   const displayedSessionStatusEnabled = useFeatureFlagEnabledOptional(
     ARTIFACT_TABLE_DISPLAYED_SESSION_STATUS_FEATURE_FLAG_KEY
   );
@@ -401,79 +364,11 @@ function ArtifactStatusControl({
   if (item.kind === "project") {
     return null;
   }
-  if (champion) {
-    return (
-      <UniversalStatusControl
-        item={item}
-        onUpdateStatus={onUpdateStatus}
-        sessionDisplayedStatus={sessionDisplayedStatus}
-      />
-    );
-  }
-  if (item.kind === "document") {
-    return (
-      <LegacyDocumentStatusControl
-        item={item}
-        onUpdateStatus={onUpdateStatus}
-      />
-    );
-  }
   return (
-    <LegacyArtifactNameCellStatus
+    <UniversalStatusControl
       item={item}
+      onUpdateStatus={onUpdateStatus}
       sessionDisplayedStatus={sessionDisplayedStatus}
-    />
-  );
-}
-
-function LegacyDocumentStatusControl({
-  item,
-  onUpdateStatus,
-}: {
-  item: Extract<DocumentRowItem, { kind: "document" }>;
-  onUpdateStatus?: (
-    id: string,
-    status: ArtifactStatus,
-    surface: ArtifactStatusEditSurface
-  ) => void;
-}) {
-  const isFeature = item.data.type === DocumentType.Feature;
-  const label = ARTIFACT_STATUS_LABELS[item.data.status];
-  if (!onUpdateStatus) {
-    return (
-      <ArtifactStatusTooltip label={label}>
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-          <ArtifactStatusIconFor
-            isFeature={isFeature}
-            status={item.data.status}
-          />
-        </div>
-      </ArtifactStatusTooltip>
-    );
-  }
-  return (
-    <ArtifactStatusMenu
-      isFeature={isFeature}
-      onSelect={(value) => {
-        onUpdateStatus(
-          item.data.id,
-          value,
-          ArtifactStatusEditSurface.InlineCell
-        );
-      }}
-      tooltipLabel={label}
-      trigger={
-        <button
-          aria-label={label}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-muted"
-          type="button"
-        >
-          <ArtifactStatusIconFor
-            isFeature={isFeature}
-            status={item.data.status}
-          />
-        </button>
-      }
     />
   );
 }
@@ -530,9 +425,10 @@ function UniversalStatusControl({
   const rawSessionStatus = item.data.status.toLowerCase();
   const view =
     item.kind === "branch"
-      ? branchPullRequestStatusView(
+      ? artifactStatusView(
           item.data.id,
-          normalizeBranchStatus(item.data.status) ?? item.data.status
+          ArtifactStatusVocabulary.Branch,
+          branchRowStatus(item.data) ?? item.data.status
         )
       : sessionStatusView(
           item.data.id,
@@ -569,8 +465,6 @@ function UniversalStatusControl({
     </ArtifactStatusTooltip>
   );
 }
-
-// Non-document artifact name cell (extracted to keep NameCell cognitive complexity in bounds)
 
 function ArtifactNameCell({
   className,
@@ -681,11 +575,6 @@ function ArtifactNameCell({
   );
 }
 
-/**
- * Leading spacer that shifts a nested row right by one slot width per tree
- * level. Width must stay equal to the chevron/rank slot width (28px / w-7) so
- * each depth level lines a child up under its parent's icon column.
- */
 function IndentSpacer({ depth }: { depth: number }) {
   if (depth <= 0) {
     return null;
@@ -738,55 +627,6 @@ function ChevronSlot({
   return null;
 }
 
-function LegacyArtifactNameCellStatus({
-  item,
-  sessionDisplayedStatus,
-}: {
-  item: Extract<DocumentRowItem, { kind: "branch" | "session" }>;
-  sessionDisplayedStatus?: DisplayedSessionStatus;
-}) {
-  const rowTypeConfig = getRowTypeConfig(item, { sessionDisplayedStatus });
-  const mappedStatusIcon = rowTypeConfig?.statusIcon ?? "in-progress";
-  const statusLabel = rowTypeConfig?.statusLabel;
-  const statusDescription = rowTypeConfig?.statusDescription;
-  const failedStatusIconEnabled = useFeatureFlagEnabledOptional(
-    FAILED_SESSION_STATUS_ICON_FEATURE_FLAG_KEY
-  );
-  const statusIcon =
-    mappedStatusIcon === "failed" && !failedStatusIconEnabled
-      ? "wont-do"
-      : mappedStatusIcon;
-  const statusAccessibleName =
-    statusLabel && statusDescription
-      ? `${statusLabel}, ${statusDescription}`
-      : statusLabel;
-  const statusTooltip =
-    statusLabel && statusDescription
-      ? `${statusLabel}. ${statusDescription}`
-      : statusLabel;
-
-  return (
-    <ArtifactStatusTooltip label={statusTooltip}>
-      {statusDescription ? (
-        <button
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          type="button"
-        >
-          <StatusDash label={statusAccessibleName ?? ""} size={16} />
-        </button>
-      ) : (
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-          <StatusIcon
-            {...(statusLabel ? { "aria-label": statusLabel } : {})}
-            size={16}
-            status={statusIcon}
-          />
-        </div>
-      )}
-    </ArtifactStatusTooltip>
-  );
-}
-
 function DisplayableSlug({
   slug,
   className,
@@ -814,9 +654,4 @@ function DisplayableSlug({
   );
 }
 
-// ISS-11412: `TableGridHeaderV2` opens its select-all slot at the lead cell's
-// `pl-3`, so a row that renders its selection slot opens it at the same inset
-// and the two `size-7` slots centre their checkboxes on one x. Scoped to
-// selectable rows so the Projects list, whose slug already sits under the Name
-// label at `pl-2`, does not move. A host passing `px-0` still overrides it.
 const SELECTABLE_NAME_CELL_INSET_CLASS_NAME = "pl-3";

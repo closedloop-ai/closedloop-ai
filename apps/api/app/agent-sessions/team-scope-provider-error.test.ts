@@ -1,17 +1,3 @@
-/**
- * ISS-8661 — a team-scoped read whose org-admin FALLBACK could not be READ
- * answers 503, not 403.
- *
- * `authorizeTeamScopeRead`'s own unit test pins the VERDICT enum
- * (`lib/__tests__/team-scope-policy.test.ts`); this pins what that verdict
- * becomes on the wire. Neither substitutes for the other: reverting
- * `TEAM_SCOPE_REFUSALS[Unresolved]` to `forbiddenResponse()` leaves the verdict
- * test green and restores the defect for every team-scoped read.
- *
- * The paired `not_admin` case is what keeps the two statuses from drifting into
- * each other's meaning — without it, a mapping that answered 503 for every
- * refusal would pass.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
 
@@ -79,8 +65,6 @@ describe("team-scoped read — unresolved org-admin fallback is not a denial", (
     vi.clearAllMocks();
     mockAuthContext = createTestAuthContext();
     mocks.existsInOrganization.mockResolvedValue(true);
-    // Forces the request through the org-admin fallback rather than the
-    // membership short-circuit, which never reaches the role lookup.
     mocks.isMember.mockResolvedValue(false);
   });
 
@@ -95,7 +79,6 @@ describe("team-scoped read — unresolved org-admin fallback is not a denial", (
       success: false,
       code: OrgAdminGateErrorCode.RoleUnresolved,
     });
-    // Still fails CLOSED: no session data is read on an unresolved role.
     expect(agentSessionsService.findSessions).not.toHaveBeenCalled();
   });
 

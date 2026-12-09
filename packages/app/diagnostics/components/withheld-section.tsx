@@ -27,43 +27,16 @@ import type {
 } from "../lib/diagnostics-payload";
 
 type WithheldSectionProps = {
-  /**
-   * ISS-5266. `undefined` is a THIRD state, not a spelling of empty: a payload
-   * from a build that predates this field carries no withhold information at
-   * all, and answering "nothing is withheld" there would be exactly the false
-   * reassurance this tab exists to remove.
-   */
   withheld: DiagnosticsWithheldRow[] | undefined;
-  /**
-   * ISS-5266. The stores that have completed a full scan.
-   *
-   * Without this, an empty `withheld` is ambiguous three ways: nothing was
-   * withheld, nothing has been imported, or a reconcile failed. Only the first
-   * means complete, and claiming it for all three is precisely the overclaim
-   * this tab exists to remove. `undefined` is the same third state as above (a
-   * producer that cannot report scans), and an EMPTY array is the real answer
-   * "no store has reported yet", which is unknown, not complete.
-   */
   scans: DiagnosticsWithheldScan[] | undefined;
 };
 
 const TITLE_ID = "withheld-subagents-title";
 
-/** Rendered wherever a count is not known, so it can never read as a zero. */
 export const UNAVAILABLE = "Unavailable";
 
-/** Rendered wherever an instant is not known. */
 const UNKNOWN = "Unknown";
 
-/**
- * Add one row's counter into a running total, keeping UNAVAILABLE absorbing.
- *
- * This is the SECOND aggregation layer (the collector's per-subtree sum is the
- * first), and it needs the same overflow check: a total that leaves the JS-safe
- * integer range is no longer the sum, and rendering the rounded result under a
- * label that claims an exact shortfall would be the precise failure this tab
- * exists to remove.
- */
 function addTotal(current: number | null, delta: number | null): number | null {
   if (current === null || delta === null) {
     return null;
@@ -72,14 +45,6 @@ function addTotal(current: number | null, delta: number | null): number | null {
   return Number.isSafeInteger(next) ? next : null;
 }
 
-/**
- * ISS-5266. Totals across every withheld subtree, so the shortfall is stated
- * once as a number rather than left to be added up from the rows.
- *
- * Billable and cache tokens stay separate all the way to the surface: the
- * dashboard's headline total is `SUM(input) + SUM(output)`, so only the billable
- * figure can be quoted as the amount that total is short by.
- */
 function totals(withheld: readonly DiagnosticsWithheldRow[]): {
   sessions: number;
   tokens: number | null;
@@ -96,7 +61,6 @@ function totals(withheld: readonly DiagnosticsWithheldRow[]): {
   return { sessions, tokens, cacheTokens };
 }
 
-/** A token count, or an explicit unavailable. Never a stand-in zero. */
 function formatTokens(value: number | null): string {
   if (value === null) {
     return UNAVAILABLE;
@@ -104,14 +68,6 @@ function formatTokens(value: number | null): string {
   return value.toLocaleString();
 }
 
-/**
- * The affected window, or an explicit unknown.
- *
- * A withheld child can carry no timestamp, and a dash there would read as an
- * instant-long window. Say "Unknown" instead: the whole point of this tab is
- * that an absence never gets rendered as a value. A HALF-known window keeps the
- * end it does know rather than collapsing the whole thing to unknown.
- */
 function formatWindow(row: DiagnosticsWithheldRow): string {
   if (row.earliestChildStartedAt === null && row.latestChildEndedAt === null) {
     return UNKNOWN;
@@ -125,7 +81,6 @@ function formatWindow(row: DiagnosticsWithheldRow): string {
   return `${from} to ${to}`;
 }
 
-/** The headline: what is missing, and how much of it. */
 function headline(sessions: number, tokens: number | null): string {
   const plural = sessions === 1 ? "" : "s";
   if (tokens === null) {
@@ -134,11 +89,6 @@ function headline(sessions: number, tokens: number | null): string {
   return `${sessions} subagent session${plural} withheld, ${tokens.toLocaleString()} tokens missing`;
 }
 
-/**
- * The cache sentence. Session and period totals do not count cache tokens, so
- * the cache shortfall is stated on its own basis instead of being folded into a
- * single figure that reconciles against neither.
- */
 function cacheNote(cacheTokens: number | null): string {
   if (cacheTokens === null) {
     return "The cache token total for these sessions is unavailable.";
@@ -146,16 +96,6 @@ function cacheNote(cacheTokens: number | null): string {
   return `A further ${cacheTokens.toLocaleString()} cache tokens are missing from cache figures, which session totals do not count.`;
 }
 
-/**
- * Where the totals come from, and how current they are.
- *
- * The totals sum every row regardless of store, so a store that has stopped
- * being read still contributes to a number the reader takes as the CURRENT gap.
- * Rather than invent a staleness cutoff, this states the provenance: how many
- * stores are in the number, when the least-recently-scanned of them last
- * reported, and whether any of them has no scan verdict at all, which is the
- * case where a claim has outlived the store that made it.
- */
 function coverageNote(
   withheld: readonly DiagnosticsWithheldRow[],
   scans: readonly DiagnosticsWithheldScan[]
@@ -217,10 +157,6 @@ function WithheldBody({
             <TableHead>Parent session</TableHead>
             <TableHead>Store</TableHead>
             <TableHead className="text-right">Sessions</TableHead>
-            {/* ISS-10691: deliberately outside the canonical metric vocabulary
-                (ruling of 2026-09-19). This is the billable non-cache subset,
-                not the token total, and the split from `Cache` beside it is the
-                subject of the table. */}
             <TableHead className="text-right">Tokens</TableHead>
             <TableHead className="text-right">Cache</TableHead>
             <TableHead>Period affected</TableHead>
@@ -279,16 +215,6 @@ function WithheldBody({
   );
 }
 
-/**
- * The COMPLETE state, and deliberately the quiet one: nothing is owed to the
- * reader when there is nothing missing.
- *
- * Reached only when at least one store has a SCAN VERDICT, so "nothing is
- * withheld" is something the record actually proves rather than an absence of
- * information. The claim is still kept narrow, and the second line names what
- * the tab does not cover: a root that failed to parse but carried no subagents
- * never reaches the withhold record at all, so this screen cannot speak to it.
- */
 function WithheldNone({ scans }: { scans: DiagnosticsWithheldScan[] }) {
   const plural = scans.length === 1 ? "" : "s";
   return (
@@ -305,14 +231,6 @@ function WithheldNone({ scans }: { scans: DiagnosticsWithheldScan[] }) {
   );
 }
 
-/**
- * The NOT-YET-SCANNED state.
- *
- * An empty withhold set with no scan verdict behind it proves nothing: the
- * store may be whole, may never have been imported, or may have failed its
- * reconcile. Rendering that as "complete" is the exact false reassurance this
- * tab exists to remove, so it gets the unknown treatment instead.
- */
 function WithheldNotScanned() {
   return (
     <Alert variant="warning">
@@ -325,11 +243,6 @@ function WithheldNotScanned() {
   );
 }
 
-/**
- * The UNKNOWN state, which must never be mistaken for the complete one — that
- * confusion is the whole defect this tab exists to remove, so it gets its own
- * alert rather than the same muted paragraph.
- */
 function WithheldUnavailable() {
   return (
     <Alert variant="warning">
@@ -350,8 +263,6 @@ function renderBody(
     return <WithheldUnavailable />;
   }
   if (withheld.length === 0) {
-    // An empty set only means COMPLETE when a scan actually proved it. With no
-    // verdict behind it, the honest answer is that nothing has reported yet.
     if (scans.length === 0) {
       return <WithheldNotScanned />;
     }

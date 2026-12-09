@@ -9,26 +9,6 @@ import { Link } from "@repo/navigation/link";
 import { useOrgPath } from "@repo/navigation/use-org-path";
 import { TriangleAlertIcon } from "lucide-react";
 
-/**
- * ISS-5001: the terminal state for a route whose feature flag NEVER resolved.
- *
- * This is deliberately NOT the same surface as a flag that resolved OFF. A
- * resolved-off flag is a decision — the route is not available to you, and the
- * "Page not found" recovery state says that correctly. A flag that never
- * resolves is a failed read, and claiming the page does not exist would tell the
- * user something untrue about their access. The copy is therefore the house
- * failed-read vocabulary ("Couldn't load…"), which reads as an obviously
- * different fact from "Page not found".
- *
- * It fails CLOSED — the gated children are never rendered — while still stating
- * the fact and offering two ways forward, which is the part the previous
- * permanent `null` was missing. "Back to dashboard" matters because a reload
- * lands on another bounded wait: if the flag source is genuinely down, retrying
- * alone would be a loop with no exit.
- *
- * `role="alert"` is deliberate: this replaces a `role="status"` loading region,
- * so without it a screen-reader user is never told the wait ended.
- */
 export function FeatureFlagUnavailable() {
   const buildOrgPath = useOrgPath();
 

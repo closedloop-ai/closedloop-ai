@@ -1,15 +1,3 @@
-/**
- * @file transcript-discovery.ts
- * @description Enumerate every local transcript file eligible for the archive
- * lane (FEA-2715 / PLN-1288 task 2) and map each to its `(externalSessionId,
- * fileKey)` identity. Reuses the existing collector knowledge (claude-home /
- * codex-home) so a logical session's `main` transcript and its `subagent:{id}`
- * sidechain files all sync under one `externalSessionId`.
- *
- * The ref-mapping is split into pure functions so it can be unit-tested without
- * touching the filesystem; {@link discoverTranscriptFiles} wires the real
- * collectors.
- */
 import {
   type ClaudeSubagentTranscriptFile,
   listAllTranscriptFiles as listClaudeMainTranscriptFiles,
@@ -31,7 +19,6 @@ import {
   TranscriptSourceHarness,
 } from "./transcript-sync-types.js";
 
-/** Map Claude main + subagent listings to transcript refs (pure). */
 export function claudeRefsFromListings(
   mainFiles: readonly string[],
   subagentFiles: readonly ClaudeSubagentTranscriptFile[]
@@ -56,7 +43,6 @@ export function claudeRefsFromListings(
   return refs;
 }
 
-/** Walk the Codex rollout parent chain to the root session id (pure). */
 export function codexRootRolloutId(
   linkage: CodexRolloutLinkage,
   byId: ReadonlyMap<string, CodexRolloutLinkage>
@@ -64,11 +50,6 @@ export function codexRootRolloutId(
   return walkCodexRootLinkage(linkage, byId).rolloutId;
 }
 
-/**
- * Map a Codex rollout linkage index to transcript refs (pure). A root rollout
- * (no parent) is the session's `main` file; a descendant is a
- * `subagent:{rolloutId}` file archived under its root session's id.
- */
 export function codexRefsFromRollouts(
   byId: ReadonlyMap<string, CodexRolloutLinkage>
 ): TranscriptFileRef[] {
@@ -95,14 +76,6 @@ export function codexRefsFromRollouts(
   return refs;
 }
 
-/**
- * Map the materialized OpenCode files (already `(externalSessionId, fileKey)`
- * addressed by the on-disk layout `<root>/<externalSessionId>/<fileKey>.jsonl`)
- * to transcript refs (pure). The materializer writes `main.jsonl` for a root
- * session and `subagent:<id>.jsonl` for each nested chain, so the file key IS
- * the transcript file key and no further parent walking is needed here
- * (FEA-3932).
- */
 export function opencodeRefsFromSessions(
   files: readonly OpencodeMaterializedFile[]
 ): TranscriptFileRef[] {
@@ -118,7 +91,6 @@ export function opencodeRefsFromSessions(
   return refs;
 }
 
-/** Injectable collector seams (defaults call the real filesystem collectors). */
 export type TranscriptDiscoveryDeps = {
   listClaudeMainFiles: () => string[];
   listClaudeSubagentFiles: () => ClaudeSubagentTranscriptFile[];
@@ -126,11 +98,6 @@ export type TranscriptDiscoveryDeps = {
   mapCodexById: (
     sources: readonly string[]
   ) => Map<string, CodexRolloutLinkage>;
-  /**
-   * Enumerate the already-materialized OpenCode projection files under the
-   * materialized root. Defaults to the real filesystem walk; the materializer
-   * (run before discovery in the sweep) regenerates these from `opencode.db`.
-   */
   listOpencodeMaterializedFiles: () => OpencodeMaterializedFile[];
 };
 
@@ -142,14 +109,6 @@ const defaultDeps: TranscriptDiscoveryDeps = {
   listOpencodeMaterializedFiles: () => [],
 };
 
-/**
- * Full discovery sweep: every Claude + Codex transcript file plus the
- * materialized OpenCode projection files (main + subagent) as
- * `TranscriptFileRef`s. Error-tolerance lives in the collectors/enumerators;
- * this just composes them. Accepts a PARTIAL deps override merged over the real
- * filesystem defaults so a caller can inject only the state-dir-bound OpenCode
- * enumerator (FEA-3932) without re-supplying every collector seam.
- */
 export function discoverTranscriptFiles(
   overrides: Partial<TranscriptDiscoveryDeps> = {}
 ): TranscriptFileRef[] {
@@ -167,37 +126,11 @@ export function discoverTranscriptFiles(
   return [...claudeRefs, ...codexRefs, ...opencodeRefs];
 }
 
-/**
- * The Codex refs whose owning session could actually be resolved, plus a count
- * of the ones that could not (ISS-8506).
- */
 export type AttributableCodexRefs = {
   refs: TranscriptFileRef[];
-  /** Rollouts dropped because their parent chain is not in `byId`. */
   orphanCount: number;
 };
 
-/**
- * Map a Codex rollout index to refs, DROPPING any rollout whose owning session
- * cannot be resolved from the index it was given.
- *
- * {@link walkCodexRootLinkage} stops when a parent id is missing from the map,
- * so a descendant whose ancestors are absent resolves to itself — and
- * {@link codexRefsFromRollouts} then files it as that session's `main`
- * transcript. For the import lane that is the right error-tolerant behavior:
- * the session is real, and half a graph beats none.
- *
- * For a MEASUREMENT it is not. Whenever the index is a truncated prefix of the
- * corpus (ISS-8506 caps the listing to bound the 64 KB-per-rollout metadata
- * reads), re-rooting attributes real bytes to a session that does not exist.
- * The honest reading of a broken chain is "I could not attribute this", so this
- * variant excludes it and reports how many, which forces the inventory to
- * `partial`. Under-report with evidence; never invent a session.
- *
- * A root is genuine when it names no parent at all. That test reuses the
- * exported {@link effectiveParentId} rather than re-deriving the
- * `parentThreadId` / `forkedFromId` precedence, so the two cannot drift.
- */
 export function codexRefsFromRolloutsAttributable(
   byId: ReadonlyMap<string, CodexRolloutLinkage>
 ): AttributableCodexRefs {
@@ -222,16 +155,6 @@ export function codexRefsFromRolloutsAttributable(
   return { refs, orphanCount };
 }
 
-/**
- * The same single enumeration {@link discoverTranscriptFiles} performs, plus
- * the attribution evidence a measurement needs (ISS-8506).
- *
- * This is deliberately an ADDITIVE sibling rather than a change to
- * {@link discoverTranscriptFiles}: the sync lane's error-tolerant re-rooting is
- * correct for an import and must not change. It is still ONE enumeration — the
- * inventory's numerator and denominator both come from this call, so they
- * cannot disagree about which files exist.
- */
 export function discoverTranscriptFilesWithEvidence(
   overrides: Partial<TranscriptDiscoveryDeps> = {}
 ): AttributableCodexRefs {
@@ -240,12 +163,20 @@ export function discoverTranscriptFilesWithEvidence(
     deps.listClaudeMainFiles(),
     deps.listClaudeSubagentFiles()
   );
-  const codex = codexRefsFromRolloutsAttributable(
-    deps.mapCodexById(deps.listCodexRolloutFiles())
-  );
-  const opencodeRefs = opencodeRefsFromSessions(
+  return transcriptFilesFromAttributableRollouts(
+    claudeRefs,
+    deps.mapCodexById(deps.listCodexRolloutFiles()),
     deps.listOpencodeMaterializedFiles()
   );
+}
+
+export function transcriptFilesFromAttributableRollouts(
+  claudeRefs: readonly TranscriptFileRef[],
+  rollouts: ReadonlyMap<string, CodexRolloutLinkage>,
+  opencodeFiles: readonly OpencodeMaterializedFile[] = []
+): AttributableCodexRefs {
+  const codex = codexRefsFromRolloutsAttributable(rollouts);
+  const opencodeRefs = opencodeRefsFromSessions(opencodeFiles);
   return {
     refs: [...claudeRefs, ...codex.refs, ...opencodeRefs],
     orphanCount: codex.orphanCount,

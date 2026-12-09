@@ -1,16 +1,4 @@
-/**
- * ISS-8215 — the REAL second host for a persisted option colour.
- *
- * `EnumOptionBuilder`'s edit mode is what the org custom-fields settings tab
- * mounts, and it resolves a stored colour through its own `storedOptionColor`
- * before `ColorPicker` ever sees it. A test that renders `ColorPicker` with a
- * raw stored string proves that component's internal fallback and NOT this
- * translation, so the two branches of the gate are driven through the builder
- * here.
- */
-
 import type { CustomFieldEnumOption } from "@repo/api/src/types/custom-field";
-import { CUSTOM_FIELD_EDITOR_CONTRACTS_FLAG_KEY } from "@repo/api/src/types/custom-field-editor-contracts-flag";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -42,42 +30,26 @@ describe("EnumOptionBuilder stored option colours", () => {
       option("opt-2", "Blocked", 1, "purple"),
     ];
 
-    renderBuilder(true);
+    renderBuilder();
 
     expect(swatchClasses()).toEqual(["bg-green-500", "bg-purple-500"]);
     expect(triggerLabels()).toEqual(["Color: green", "Color: purple"]);
   });
 
-  it("without the gate a legacy class still reads as no colour at all", () => {
-    serverOptions = [
-      option("opt-1", "Ready", 0, "bg-success"),
-      option("opt-2", "Blocked", 1, "purple"),
-    ];
-
-    renderBuilder(false);
-
-    expect(swatchClasses()).toEqual(["bg-gray-300", "bg-purple-500"]);
-    expect(triggerLabels()).toEqual(["Color: bg-success", "Color: purple"]);
-  });
-
   it("keeps an uncoloured option uncoloured rather than naming it none", () => {
     serverOptions = [option("opt-1", "Ready", 0, "none")];
 
-    renderBuilder(true);
+    renderBuilder();
 
     expect(swatchClasses()).toEqual(["bg-gray-300"]);
     expect(triggerLabels()).toEqual(["Color: none"]);
   });
 });
 
-function renderBuilder(flagEnabled: boolean) {
+function renderBuilder() {
   render(
     <FeatureFlagAdapterProvider
-      adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: flagEnabled
-          ? [CUSTOM_FIELD_EDITOR_CONTRACTS_FLAG_KEY]
-          : [],
-      })}
+      adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
     >
       <EnumOptionBuilder fieldId={FIELD_ID} />
     </FeatureFlagAdapterProvider>
@@ -88,7 +60,6 @@ function colorTriggers(): HTMLElement[] {
   return screen.getAllByRole("button", { name: COLOR_TRIGGER_PATTERN });
 }
 
-/** The swatch class each trigger paints, in DOM order. */
 function swatchClasses(): string[] {
   return colorTriggers().map(
     (trigger) =>

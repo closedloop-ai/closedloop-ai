@@ -33,9 +33,6 @@ export function InlineCustomFieldCell({
     showSavedToast("Field updated", () => setValue(previous));
     setValue(next);
   };
-  // ISS-9590: the number branch is dispatched to rather than passed `type`,
-  // because only it can refuse a draft and only it carries the words for that
-  // refusal — the same ones `custom-field-table-cell.tsx` shows.
   if (type === "number") {
     return (
       <InlineScalarCell

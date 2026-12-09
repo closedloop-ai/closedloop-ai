@@ -11,18 +11,6 @@ import {
   agentComponentPageDataQuerySchema,
 } from "./validators";
 
-/**
- * ISS-6822 — `GET /agent-components/page-data`.
- *
- * The bounded read behind the Agents workspace: one request returning the
- * current page, the matched total, both summary-window aggregates, and the facet
- * option universe with counts, in place of three up-to-5,000-row inventory
- * fetches the browser then reduced itself.
- *
- * Additive: `GET /agent-components` is untouched and remains the read path for
- * every installed desktop build and any client that has not adopted this
- * endpoint.
- */
 export const GET = withAnyAuth<
   AgentComponentPageDataResult,
   "/agent-components/page-data"

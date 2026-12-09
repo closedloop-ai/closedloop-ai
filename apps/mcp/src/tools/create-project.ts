@@ -41,9 +41,6 @@ export function registerCreateProject(
     ({ name, teamId, description, priority, status }) =>
       withErrorHandling(async () => {
         const body: Record<string, unknown> = { name };
-        // Omission is preserved rather than sent as null: the API treats an
-        // absent teamIds and an empty one differently, and old/new server
-        // versions must both read this the same way.
         if (teamId !== undefined) {
           body.teamIds = [teamId];
         }

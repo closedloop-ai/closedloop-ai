@@ -1,11 +1,3 @@
-/**
- * ISS-12552: `attribution-evidence-policy` is a
- * kill switch. Off equals main for an organization that was never on, and
- * turning it off must never wedge sync or delete evidence for an organization
- * that had it on. Every case drives the real Desktop sync route, its parse and
- * the ingest batch, with the organization's flag answer coming through the
- * real memoized gate.
- */
 import { randomUUID } from "node:crypto";
 import { Harness } from "@repo/api/src/types/agent-component";
 import {
@@ -120,7 +112,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         (await sync(world, session({ owner: "agent-sub", updatedAt: "11:00" })))
           .accepted
       ).toEqual([EXTERNAL_SESSION_ID]);
-      // What the evidence lane wrote while the flag was on.
       await seedEvidenceLink(world);
       turnOff();
 
@@ -225,7 +216,6 @@ function at(time: string): string {
   return `2026-10-21T${time}:00.000Z`;
 }
 
-/** One session as a Desktop sends it; owner and evidence only when asked. */
 function session(input: {
   updatedAt: string;
   owner?: string;
@@ -313,7 +303,6 @@ async function sync(
   return { status: response.status, accepted: body.data?.acceptedSessionIds };
 }
 
-/** The evidence-kind link the evidence lane writes (`writeEvidenceLinks`). */
 async function seedEvidenceLink(world: World): Promise<void> {
   const sessionArtifactId = await sessionArtifact(world);
   await withDb((db) =>

@@ -22,8 +22,6 @@ vi.mock("@repo/github", async (importOriginal) => {
     compareBranchFileChangesWithProviderResult: vi.fn(),
     GITHUB_COMPARE_FILE_LIMIT: actual.GITHUB_COMPARE_FILE_LIMIT,
     GitHubProviderResultStatus: actual.GitHubProviderResultStatus,
-    // Real pure classifier: the mint-rejection path folds a thrown error into
-    // provider-failure statuses through it (PLN-1525).
   };
 });
 
@@ -60,8 +58,6 @@ const mockCompareBranchFileChanges =
   compareBranchFileChangesWithProviderResult as unknown as Mock;
 const mockGetInstallationOctokit = getInstallationOctokit as unknown as Mock;
 
-// Marker client returned by the mocked resolver: the compare read must receive
-// this exact object as its first argument (PLN-1525).
 const INSTALLATION_OCTOKIT = { marker: "installation-octokit" };
 
 let mockDb: ReturnType<typeof createMockDb>;
@@ -142,8 +138,6 @@ describe("refreshBranchFileChangeCache", () => {
         },
       })
     );
-    // ONE installation client is minted per refresh and threaded into the
-    // compare read (PLN-1525).
     expect(mockGetInstallationOctokit).toHaveBeenCalledTimes(1);
     expect(mockGetInstallationOctokit).toHaveBeenCalledWith("123456");
     expect(mockCompareBranchFileChanges).toHaveBeenCalledWith(
@@ -444,10 +438,6 @@ describe("refreshBranchFileChangeCache", () => {
   });
 
   it("folds an installation client mint rejection into the failed-refresh settlement instead of rejecting (PLN-1525)", async () => {
-    // The token exchange behind getInstallationOctokit is a network call; a
-    // rejection must settle through the same marked-failed path as a failed
-    // compare read, preserving existing cached rows, instead of escaping as an
-    // uncaught throw.
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
     mockGetInstallationOctokit.mockRejectedValue(
@@ -459,7 +449,6 @@ describe("refreshBranchFileChangeCache", () => {
     });
 
     expect(result).toEqual({ ok: false, error: 500 });
-    // The mint failed before the compare read could receive a client.
     expect(mockCompareBranchFileChanges).not.toHaveBeenCalled();
     expect(mockTx.branchFileChange.deleteMany).not.toHaveBeenCalled();
     expect(mockTx.branchFileChange.createMany).not.toHaveBeenCalled();
@@ -745,16 +734,6 @@ describe("refreshBranchFileChangeCache", () => {
     });
   });
 
-  // ISS-6127 replaced the previous case here, which fed 501 files through the
-  // mock and asserted an internal 500-row bound. GitHub caps a compare at 300
-  // files for the entire comparison, so that response cannot occur and the bound
-  // was unreachable. These pin the real contract, and the completeness flag the
-  // whole ticket turns on.
-  // Fed one file OVER the limit deliberately: at exactly the limit
-  // `slice(0, MAX_FILE_CHANGES)` is a no-op and the persist bound goes
-  // unasserted. The replaced 501-file case pinned the wrong NUMBER, but the
-  // bounded-persist contract it covered still stands, so it is kept here rather
-  // than dropped with it.
   it("persists the provider's completeness verdict beside freshness, and bounds the rows it stores", async () => {
     mockCompareBranchFileChanges.mockResolvedValue(
       providerSuccess(
@@ -784,8 +763,6 @@ describe("refreshBranchFileChangeCache", () => {
     });
     const update = mockTx.branchDetail.updateMany.mock.calls.at(-1)?.[0];
     expect(update?.data.fileCacheCapped).toBe(true);
-    // Fresh AND capped at once: the two axes the separate column exists to keep
-    // apart. A sixth status member would have had to overwrite one with the other.
     expect(update?.data.fileCacheStatus).toBe(BranchFileCacheStatus.Fresh);
   });
 

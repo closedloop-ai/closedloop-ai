@@ -1,32 +1,36 @@
 // @vitest-environment jsdom
 
+import { LIST_LEAD_COLUMN_LABEL } from "@repo/app/shared/components/list-lead-column-label";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import {
+  MANUAL_REORDER_HANDLE_NAME_PATTERN,
+  manualReorderHandleLabel,
+} from "@repo/app/shared/lib/manual-reorder-handle-label";
+import { rowDragHandle } from "@repo/app/shared/test-fixtures/row-drag-handle";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import { stubResponsiveNarrowViewport } from "@repo/app/test/mocks/responsive-narrow-viewport";
 import { ColumnFieldKind } from "@repo/design-system/lib/column-registry";
+import { LEADING_COLUMN_DATA_ID } from "@repo/design-system/lib/grid-table-v2-rows";
 import {
   act,
+  createEvent,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import { selectionSentence } from "../../../bulk-action-bar";
 import { type GenericArtifact, genericArtifacts } from "../../fixtures";
 import {
   type ArtifactListColumnExtension,
   columnWidthBounds,
 } from "../artifact-list-model";
-import { useGenericArtifactListController } from "../artifact-list-shell-controller";
-import {
-  GenericArtifactListShell,
-  GenericArtifactListView,
-} from "../artifact-shells";
+import { GenericArtifactListShell } from "../artifact-shells";
+import { HostedPlacementShell } from "./support/hosted-placement-shell";
 import {
   ADD_ARTIFACT,
   ADD_FIELD,
@@ -45,7 +49,9 @@ import {
 import { openRadixMenu } from "./support/radix-menu";
 
 const OWNER_RESIZE = /^Resize Owner column, (\d+) pixels wide/;
-const LEAD_RESIZE = /^Resize Artifact column, (\d+) pixels wide/;
+const LEAD_RESIZE = new RegExp(
+  String.raw`^Resize ${LIST_LEAD_COLUMN_LABEL} column, (\d+) pixels wide`
+);
 const OTTILIE_GROUP = /^Ottilie Eastwick\s*2$/;
 const PASCOE_GROUP = /^Pascoe Birchall\s*1$/;
 const NO_ARTIFACTS_SELECTED = "No artifacts selected";
@@ -56,7 +62,6 @@ const NEW_ITEM_INPUT = `${NEW_ITEM} name`;
 const ADD_ARTIFACT_INPUT = `${ADD_ARTIFACT} name`;
 const PASCOE_OWNER_CELL = "Edit owner, currently Pascoe Birchall";
 const PASCOE_BIRCHALL = genericArtifacts[1]?.owner ?? "";
-const FIRST_ARTIFACT_CARD_NAME = `${genericArtifacts[0]?.slug ?? ""}${FIRST_ARTIFACT_TITLE}`;
 const DONE_SUBGROUP = /^Done\s*\d+$/;
 const TODO_SUBGROUP = /^Todo\s*\d+$/;
 const OWNER_GROUP_COUNT = 5;
@@ -184,42 +189,6 @@ beforeEach(() => {
 });
 
 describe("artifact list board", { timeout: SHELL_FLOW_TIMEOUT_MS }, () => {
-  it("renders and counts only root cards on the production project Board", () => {
-    window.history.replaceState({}, "", "/?layout=board&group=status");
-    const [first, second] = genericArtifacts;
-    if (!(first && second)) {
-      throw new Error("expected two fixture artifacts");
-    }
-    const root = { ...first, parentArtifactId: null };
-    const child = {
-      ...second,
-      parentArtifactId: root.id,
-      status: root.status,
-      updatedAgoMinutes: 0,
-    };
-    const { container } = renderShell({
-      artifacts: [root, child],
-      hierarchy: { maxVisibleLevels: 4 },
-    });
-
-    const lane = container.querySelector<HTMLElement>(
-      '[data-status-board-cell="in_review/"]'
-    );
-    const grid = lane?.parentElement;
-    const laneIndex = grid
-      ? [
-          ...grid.querySelectorAll<HTMLElement>("[data-status-board-cell]"),
-        ].indexOf(lane)
-      : -1;
-    const header = grid?.children.item(laneIndex);
-    if (!(lane && header instanceof HTMLElement)) {
-      throw new Error("expected a status lane and its header");
-    }
-    expect(within(lane).getByText(root.title)).toBeTruthy();
-    expect(within(lane).queryByText(child.title)).toBeNull();
-    expect(within(header).getByText("1")).toBeTruthy();
-  });
-
   it("offers status-lane creation only while the board is editable and the host allows it", () => {
     window.history.replaceState({}, "", "/?layout=board&group=status");
     const editable = renderShell();
@@ -250,7 +219,6 @@ describe("artifact list board", { timeout: SHELL_FLOW_TIMEOUT_MS }, () => {
     window.history.replaceState({}, "", "/?layout=board");
     renderShell();
 
-    // pins current behavior; looks odd because a board URL with no group paints an empty board while the pager still counts every row
     expect(screen.queryByText(FIRST_ARTIFACT_TITLE)).toBeNull();
     expect(screen.getByText("1–3 of 3")).toBeTruthy();
   });
@@ -297,9 +265,6 @@ describe("artifact list grid cells", { timeout: SHELL_FLOW_TIMEOUT_MS }, () => {
   });
 
   it("drops selected child and grandchild when their parent collapses", () => {
-    // ISS-12640 (operator ruling 2026-10-20): rows a collapsed parent hides
-    // leave the selection, as rows in a collapsed band do, and reopening the
-    // parent does not restore them.
     const [first, second, third] = genericArtifacts;
     if (!(first && second && third)) {
       throw new Error("expected three fixture artifacts");
@@ -475,6 +440,35 @@ describe("artifact list column headers", {
     expect(resizeWidth(OWNER_RESIZE)).toBeGreaterThan(ownerBefore);
     expect(resizeWidth(LEAD_RESIZE)).toBeGreaterThan(leadBefore);
   });
+
+  it("starts an expanding Name track resize at its rendered width", () => {
+    const restoreWidth = stubContainerWidthPx(1200);
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const measuredRect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.columnId === LEADING_COLUMN_DATA_ID
+          ? new DOMRect(0, 0, 700, 40)
+          : nativeRect.call(this);
+      });
+    try {
+      renderShell({
+        defaultIdentityColumnWidth: 512,
+        growIdentityColumn: true,
+        persistenceKey: "expanding-name-resize",
+      });
+      expect(columnHeader(LEADING_COLUMN_DATA_ID)).toBeInTheDocument();
+      expect(resizeWidth(LEAD_RESIZE)).toBe(700);
+
+      fireEvent.keyDown(screen.getByLabelText(LEAD_RESIZE), {
+        key: "ArrowRight",
+      });
+      expect(resizeWidth(LEAD_RESIZE)).toBeGreaterThan(700);
+    } finally {
+      measuredRect.mockRestore();
+      restoreWidth();
+    }
+  });
 });
 
 describe("artifact list row dragging", {
@@ -631,7 +625,7 @@ describe("artifact list manual ordering controls", {
       manualOrdering: true,
     });
     const handle = (slug: string) =>
-      screen.getByRole("button", { name: `Drag to reorder ${slug}` });
+      screen.getByRole("button", { name: manualReorderHandleLabel(slug) });
 
     fireEvent.keyDown(handle("DOC-184"), { key: "ArrowUp", metaKey: true });
     await waitFor(() => expect(rowSlugs()).toEqual(["DOC-184", "FEA-2481"]));
@@ -671,53 +665,84 @@ describe("artifact list manual ordering drag preview", {
     };
 
     const unordered = render(
-      <HostedPlacementShell artifacts={artifacts} manualOrdering={false} />
+      <HostedPlacementShell artifacts={artifacts} manualOrdering={false} />,
+      { wrapper: PageUrlNavigation }
     );
-    fireEvent.dragStart(rowOf(first.slug), { dataTransfer });
+    expect(
+      within(rowOf(first.slug)).queryByRole("button", {
+        name: MANUAL_REORDER_HANDLE_NAME_PATTERN,
+      })
+    ).toBeNull();
     expect(screen.queryByTestId("drag-preview-chip")).toBeNull();
     unordered.unmount();
 
-    render(<HostedPlacementShell artifacts={artifacts} manualOrdering />);
-    fireEvent.dragStart(rowOf(first.slug), { dataTransfer });
+    render(<HostedPlacementShell artifacts={artifacts} manualOrdering />, {
+      wrapper: PageUrlNavigation,
+    });
+    fireEvent.dragStart(rowDragHandle(rowOf(first.slug)), { dataTransfer });
     expect(screen.getByTestId("drag-preview-chip")).toHaveTextContent(
       first.title
     );
   });
 });
 
-/** A production-shaped host: the same controller, with the placement seam. */
-function HostedPlacementShell({
-  artifacts: initialArtifacts,
-  manualOrdering,
-}: {
-  artifacts: GenericArtifact[];
-  manualOrdering: boolean;
-}) {
-  const [artifacts, setArtifacts] = useState(initialArtifacts);
-  const onArtifactsChange = useCallback(
-    (next: readonly GenericArtifact[]) => setArtifacts([...next]),
-    []
-  );
-  const controller = useGenericArtifactListController({
-    artifacts,
-    controlledArtifacts: true,
-    hierarchy: PLACEMENT_HIERARCHY,
-    manualOrdering,
-    onArtifactsChange,
-    onOpenArtifact: noop,
-  });
-  return (
-    <GenericArtifactListView controller={controller} host={PLACEMENT_HOST} />
-  );
-}
+describe("artifact list free-moving drag preview (ISS-13056)", {
+  timeout: SHELL_FLOW_TIMEOUT_MS,
+}, () => {
+  it("moves the chip with the pointer on both axes, keeping its grab offset", () => {
+    const [first, second] = genericArtifacts;
+    if (!(first && second)) {
+      throw new Error("expected two fixture artifacts");
+    }
+    render(
+      <HostedPlacementShell
+        artifacts={[
+          { ...first, parentArtifactId: null },
+          { ...second, parentArtifactId: null },
+        ]}
+        manualOrdering
+      />,
+      { wrapper: PageUrlNavigation }
+    );
+    const dataTransfer = {
+      dropEffect: "none",
+      effectAllowed: "none",
+      getData: () => "",
+      setData: vi.fn(),
+      setDragImage: vi.fn(),
+      types: [] as string[],
+    };
+    const source = rowDragHandle(rowOf(first.slug));
+    firePointerDragEvent("dragStart", source, dataTransfer, 40, 20);
+    const chip = screen.getByTestId("drag-preview-chip");
+    const startLeft = Number.parseFloat(chip.style.left);
 
-const PLACEMENT_HIERARCHY = { maxVisibleLevels: 4 };
-const PLACEMENT_HOST = {
-  canHierarchyDrop: () => true,
-  onHierarchyDrop: () => undefined,
-};
-function noop() {
-  return undefined;
+    firePointerDragEvent(
+      "dragOver",
+      rowOf(second.slug),
+      dataTransfer,
+      300,
+      120
+    );
+
+    expect(chip).toHaveStyle({ top: "120px" });
+    expect(Number.parseFloat(chip.style.left) - startLeft).toBe(260);
+  });
+});
+
+function firePointerDragEvent(
+  type: "dragStart" | "dragOver",
+  target: Element,
+  dataTransfer: unknown,
+  clientX: number,
+  clientY: number
+) {
+  const event = createEvent[type](target, { dataTransfer });
+  Object.defineProperties(event, {
+    clientX: { value: clientX },
+    clientY: { value: clientY },
+  });
+  fireEvent(target, event);
 }
 
 describe("artifact list inline creation", {
@@ -761,7 +786,10 @@ describe("artifact list inline creation", {
 
     const drafts = screen.getAllByRole("button", { name: ADD_ARTIFACT });
     expect(drafts).toHaveLength(OWNER_GROUP_COUNT);
-    fireEvent.click(nthElement(drafts, 1));
+    const parkerBand = [
+      ...document.querySelectorAll("[data-grid-group-header]"),
+    ].findIndex((header) => header.textContent?.includes(PASCOE_BIRCHALL));
+    fireEvent.click(nthElement(drafts, parkerBand));
     fireEvent.keyDown(
       screen.getByRole("textbox", { name: ADD_ARTIFACT_INPUT }),
       { key: "Escape" }
@@ -771,7 +799,10 @@ describe("artifact list inline creation", {
     ).toBeNull();
 
     fireEvent.click(
-      nthElement(screen.getAllByRole("button", { name: ADD_ARTIFACT }), 1)
+      nthElement(
+        screen.getAllByRole("button", { name: ADD_ARTIFACT }),
+        parkerBand
+      )
     );
     inlineCreate(ADD_ARTIFACT_INPUT, "Grouped row");
     inlineCreate(ADD_ARTIFACT_INPUT, "Second grouped row");
@@ -819,70 +850,22 @@ describe("artifact narrow list", { timeout: SHELL_FLOW_TIMEOUT_MS }, () => {
     restoreWidth = undefined;
   });
 
-  it("keeps the captured-main Generic Artifact cards while the flag is off", () => {
-    restoreContainerWidth = stubContainerWidthPx(390);
-    const onOpenArtifact = vi.fn();
-    render(
-      <FeatureFlagAdapterProvider
-        adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
-      >
-        <GenericArtifactListShell
-          additionalColumns={[extraColumn]}
-          artifacts={genericArtifacts}
-          defaultVisibleColumnIds={["extra"]}
-          onOpenArtifact={onOpenArtifact}
-        />
-      </FeatureFlagAdapterProvider>
-    );
-
-    expect(screen.queryByRole("grid")).toBeNull();
-    expect(document.querySelectorAll("[data-grid-card-id]")).toHaveLength(3);
-    expect(screen.getByText("FEA-2481 extra")).toBeVisible();
-
-    const firstCard = document.querySelector<HTMLElement>(
-      '[data-grid-card-id="artifact-1"] [data-slot="card"]'
-    );
-    expect(firstCard).not.toBeNull();
-    if (!firstCard) {
-      throw new Error("expected the first Generic Artifact compatibility card");
-    }
-    fireEvent.click(firstCard);
-    expect(firstCard).toHaveAttribute("data-state", "selected");
-
-    fireEvent.click(
-      within(firstCard).getByRole("button", {
-        name: FIRST_ARTIFACT_CARD_NAME,
-      })
-    );
-    expect(onOpenArtifact).toHaveBeenCalledWith(genericArtifacts[0]);
-  });
-
-  it("keeps the flag-off hierarchy as a wide grid instead of falling back to cards", () => {
-    restoreContainerWidth = stubContainerWidthPx(390);
-    renderShell({ hierarchy: { maxVisibleLevels: 4 } });
-
-    expect(screen.getByRole("grid")).toHaveClass("min-w-fit");
-    expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(1);
-    expect(
-      screen.getByRole("grid").querySelectorAll('[data-slot="card"]')
-    ).toHaveLength(0);
-  });
-
   it("projects Name in a narrow container and preserves row selection", () => {
     restoreWidth = stubResponsiveNarrowViewport(true).restore;
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <GenericArtifactListShell
           additionalColumns={[extraColumn]}
           artifacts={genericArtifacts}
-          defaultVisibleColumnIds={["extra"]}
+          defaultVisibleColumnIds={[]}
           onOpenArtifact={() => undefined}
         />
-      </FeatureFlagAdapterProvider>
+      </FeatureFlagAdapterProvider>,
+      { wrapper: PageUrlNavigation }
     );
 
     expect(rowSlugs()).toEqual(["FEA-2481", "DOC-184", "SES-7B91"]);
@@ -905,13 +888,32 @@ describe("artifact narrow list", { timeout: SHELL_FLOW_TIMEOUT_MS }, () => {
     ).toBeInTheDocument();
 
     fireEvent.click(rowOf("DOC-184"), { ctrlKey: true });
-    // The count bar needs two rows unless a project move is configured, so one
-    // remaining selection is represented on its row alone.
     expect(screen.queryByRole("toolbar")).toBeNull();
     expect(
       screen.getByRole("status", { name: ONE_ARTIFACT_SELECTED })
     ).toBeInTheDocument();
     expect(rowOf("FEA-2481")).toHaveAttribute("aria-selected", "true");
     expect(rowOf("DOC-184")).toHaveAttribute("aria-selected", "false");
+  });
+  it("keeps a checked column in the wide lattice in a narrow container (ISS-14200)", () => {
+    restoreWidth = stubResponsiveNarrowViewport(true).restore;
+    render(
+      <FeatureFlagAdapterProvider
+        adapter={createStaticFeatureFlagAdapter({
+          enabledFlags: [],
+        })}
+      >
+        <GenericArtifactListShell
+          additionalColumns={[extraColumn]}
+          artifacts={genericArtifacts}
+          defaultVisibleColumnIds={["extra"]}
+          onOpenArtifact={() => undefined}
+        />
+      </FeatureFlagAdapterProvider>,
+      { wrapper: PageUrlNavigation }
+    );
+
+    expect(screen.getByText("FEA-2481 extra")).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(1);
   });
 });

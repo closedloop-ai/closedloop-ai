@@ -21,10 +21,6 @@ describe("mapCreateDocumentFailure — switch coverage", () => {
     expect(response.status).toBe(400);
     expect(await jsonOf(response)).toMatchObject({
       code: CreateDocumentErrorCode.DocumentCreateFailed,
-      // The message pins THIS case, not a neighboring one: a switch that fell
-      // through from this case into the next would keep the same status and
-      // code (both come from `error`, unaffected by fallthrough) and differ
-      // only in which message string got used.
       error: "Failed to create document",
       success: false,
     });

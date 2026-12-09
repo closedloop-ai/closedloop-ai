@@ -1,7 +1,7 @@
 import { LinkType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   COMPLETENESS_GATE_MARKER,
   ROLLUP_STATE_READ_MARKER,
@@ -10,6 +10,10 @@ import {
   collectSqlValues,
   renderSql,
 } from "@/__tests__/support/branches/branch-read-service.test-helpers";
+import {
+  EmissionRollupCause,
+  FIXED_WINDOW_EMISSION_WINDOW_MS,
+} from "@/lib/observability/fixed-window-emission-throttle";
 import {
   readMaterializedBranchEventAggregates,
   refreshBranchAnalyticsRollupBatchTx,
@@ -20,6 +24,16 @@ import {
   BranchAnalyticsRollupState,
   BranchAnalyticsRollupUnavailableReason,
 } from "./branch-analytics-rollup-contract";
+import {
+  BRANCH_ANALYTICS_ROLLUP_UNAVAILABLE_EVENT,
+  branchAnalyticsRollupUnavailableThrottle,
+} from "./branch-analytics-rollup-unavailable-telemetry";
+
+const mocks = vi.hoisted(() => ({ logError: vi.fn() }));
+
+vi.mock("@repo/observability/log", () => ({
+  log: { error: mocks.logError, info: vi.fn(), warn: vi.fn() },
+}));
 
 const ORGANIZATION_ID = "11111111-1111-7111-8111-111111111111";
 const SESSION_ID = "22222222-2222-7222-8222-222222222222";
@@ -52,14 +66,6 @@ describe("Branch analytics rollup read", () => {
     ).not.toContain('SUM(event.input_tokens) AS "sumInputTokens"');
   });
 
-  /**
-   * ISS-9831 changed this expectation deliberately. The refusal it used to
-   * assert was correct for a rollup grained per session LIFETIME — a lifetime
-   * total cannot be apportioned to a window. The writer now emits one bucket per
-   * UTC day, so the same window is answerable as whole buckets plus a bounded
-   * read of the one partial day, and refusing it would leave ~34% of production
-   * `/branches` requests on the fallback for no reason.
-   */
   it("answers a date-windowed read from the buckets the window covers", async () => {
     const { db, queryRaw } = buildReadClient({
       state: freshState(),
@@ -81,8 +87,6 @@ describe("Branch analytics rollup read", () => {
     const bucketSql = queryRaw.mock.calls
       .map((call) => renderSql(call[0]))
       .find((sql) => sql.includes("deduplicated_buckets AS MATERIALIZED"));
-    // The whole-bucket floor is the NEXT midnight, and 14:00 onwards of 09-02
-    // comes from the source — never from a bucket that also holds 09-02 00:00.
     expect(bucketSql).toContain("rollup.bucket_start >=");
     expect(bucketSql).toContain("UNION ALL");
   });
@@ -185,11 +189,6 @@ describe("Branch analytics rollup read", () => {
       reason: BranchAnalyticsRollupUnavailableReason.SessionRowsMissing,
     });
     expect(queryRaw).toHaveBeenCalledTimes(2);
-    // ISS-10565: the gate compares watermarks, one probe per session. It must
-    // never recount the source on the request path again, and its source side
-    // is the newest RECEIVED event, bounded by as_of alone: with the value terms
-    // in the lateral, a session whose every event is malformed has nothing to
-    // find and drops out of the result, and the read serves it as zero usage.
     const completenessSql = renderSql(queryRaw.mock.calls[1]?.[0]);
     expect(completenessSql).toContain("ORDER BY event.event_created_at DESC");
     expect(completenessSql).toContain(
@@ -236,6 +235,231 @@ describe("Branch analytics rollup read", () => {
       });
       expect(queryRaw).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe("Branch analytics rollup unavailable log (ISS-14636)", () => {
+  beforeEach(() => {
+    branchAnalyticsRollupUnavailableThrottle.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("logs a refused read once, carrying the decision's own inputs", async () => {
+    const { db } = buildReadClient({
+      state: {
+        ...freshState(),
+        state: BranchAnalyticsRollupState.Pending,
+        asOf: new Date(NOW.getTime() - 60_000),
+        lagSeconds: 42,
+      },
+      aggregateRows: [],
+    });
+
+    await readMaterializedBranchEventAggregates(
+      db,
+      ORGANIZATION_ID,
+      [SESSION_ID],
+      undefined,
+      NOW
+    );
+
+    expect(mocks.logError.mock.calls).toEqual([
+      [
+        BRANCH_ANALYTICS_ROLLUP_UNAVAILABLE_EVENT,
+        {
+          organizationId: ORGANIZATION_ID,
+          unavailableReason:
+            BranchAnalyticsRollupUnavailableReason.BackfillIncomplete,
+          sessionCount: 1,
+          windowed: false,
+          lagSeconds: 42,
+          asOfAgeMs: 60_000,
+          occurrences: 1,
+        },
+      ],
+    ]);
+  });
+
+  it("omits the freshness fields an organization with no rollup state does not have", async () => {
+    const { db } = buildReadClient({ state: undefined, aggregateRows: [] });
+
+    await readMaterializedBranchEventAggregates(
+      db,
+      ORGANIZATION_ID,
+      [SESSION_ID],
+      undefined,
+      NOW
+    );
+
+    expect(mocks.logError.mock.calls).toEqual([
+      [
+        BRANCH_ANALYTICS_ROLLUP_UNAVAILABLE_EVENT,
+        {
+          organizationId: ORGANIZATION_ID,
+          unavailableReason: BranchAnalyticsRollupUnavailableReason.Missing,
+          sessionCount: 1,
+          windowed: false,
+          occurrences: 1,
+        },
+      ],
+    ]);
+  });
+
+  it("logs the refusals decided after the state gate", async () => {
+    const narrowWindow = buildReadClient({
+      state: freshState(),
+      aggregateRows: [],
+    });
+    await readMaterializedBranchEventAggregates(
+      narrowWindow.db,
+      ORGANIZATION_ID,
+      [SESSION_ID],
+      {
+        startDate: new Date("2026-09-02T06:00:00.000Z"),
+        endDate: new Date("2026-09-02T18:00:00.000Z"),
+      },
+      NOW
+    );
+    const missingRows = buildReadClient({
+      state: freshState(),
+      aggregateRows: [],
+      incompleteMaterializedRows: [{ agentSessionId: SESSION_ID }],
+    });
+    await readMaterializedBranchEventAggregates(
+      missingRows.db,
+      ORGANIZATION_ID,
+      [SESSION_ID],
+      undefined,
+      NOW
+    );
+
+    expect(
+      mocks.logError.mock.calls.map(([event, fields]) => [
+        event,
+        fields.unavailableReason,
+        fields.windowed,
+      ])
+    ).toEqual([
+      [
+        BRANCH_ANALYTICS_ROLLUP_UNAVAILABLE_EVENT,
+        BranchAnalyticsRollupUnavailableReason.DateWindowUnsupported,
+        true,
+      ],
+      [
+        BRANCH_ANALYTICS_ROLLUP_UNAVAILABLE_EVENT,
+        BranchAnalyticsRollupUnavailableReason.SessionRowsMissing,
+        false,
+      ],
+    ]);
+  });
+
+  it("logs nothing for a read the rollup serves", async () => {
+    const { db } = buildReadClient({ state: freshState(), aggregateRows: [] });
+
+    const result = await readMaterializedBranchEventAggregates(
+      db,
+      ORGANIZATION_ID,
+      [SESSION_ID],
+      undefined,
+      NOW
+    );
+
+    expect(result.status).toBe(BranchAnalyticsRollupReadStatus.Available);
+    expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
+  it("flushes a refused burst's suppressed count on the next served read", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const refused = buildReadClient({
+      state: { ...freshState(), state: BranchAnalyticsRollupState.Pending },
+      aggregateRows: [],
+    });
+    for (let read = 0; read < 3; read += 1) {
+      await readMaterializedBranchEventAggregates(
+        refused.db,
+        ORGANIZATION_ID,
+        [SESSION_ID],
+        undefined,
+        NOW
+      );
+    }
+    vi.setSystemTime(NOW.getTime() + FIXED_WINDOW_EMISSION_WINDOW_MS + 1);
+    const served = buildReadClient({ state: freshState(), aggregateRows: [] });
+    await readMaterializedBranchEventAggregates(
+      served.db,
+      ORGANIZATION_ID,
+      [SESSION_ID],
+      undefined,
+      NOW
+    );
+
+    expect(mocks.logError.mock.calls.map(([, fields]) => fields)).toEqual([
+      expect.objectContaining({ occurrences: 1 }),
+      {
+        organizationId: ORGANIZATION_ID,
+        unavailableReason:
+          BranchAnalyticsRollupUnavailableReason.BackfillIncomplete,
+        occurrences: 2,
+        aggregated: true,
+        flushedBy: EmissionRollupCause.Expiry,
+      },
+    ]);
+  });
+
+  it("bounds emission per (org, reason), so neither spends the other's budget", async () => {
+    const otherOrganizationId = "66666666-6666-7666-8666-666666666666";
+    const reads = [
+      {
+        organizationId: ORGANIZATION_ID,
+        state: BranchAnalyticsRollupState.Pending,
+      },
+      {
+        organizationId: ORGANIZATION_ID,
+        state: BranchAnalyticsRollupState.Pending,
+      },
+      {
+        organizationId: ORGANIZATION_ID,
+        state: BranchAnalyticsRollupState.Error,
+      },
+      {
+        organizationId: otherOrganizationId,
+        state: BranchAnalyticsRollupState.Pending,
+      },
+    ];
+    for (const read of reads) {
+      const { db } = buildReadClient({
+        state: { ...freshState(), ...read },
+        aggregateRows: [],
+      });
+      await readMaterializedBranchEventAggregates(
+        db,
+        read.organizationId,
+        [SESSION_ID],
+        undefined,
+        NOW
+      );
+    }
+
+    expect(
+      mocks.logError.mock.calls.map(([, fields]) => [
+        fields.organizationId,
+        fields.unavailableReason,
+      ])
+    ).toEqual([
+      [
+        ORGANIZATION_ID,
+        BranchAnalyticsRollupUnavailableReason.BackfillIncomplete,
+      ],
+      [ORGANIZATION_ID, BranchAnalyticsRollupUnavailableReason.StateError],
+      [
+        otherOrganizationId,
+        BranchAnalyticsRollupUnavailableReason.BackfillIncomplete,
+      ],
+    ]);
   });
 });
 
@@ -306,24 +530,13 @@ describe("Branch analytics rollup producer", () => {
     );
     expect(renderSql(deleteCall?.[0])).toContain("USING session_watermarks");
     expect(renderSql(deleteCall?.[0])).not.toContain("array_agg");
-    // The purge's rows are the batch's rows too, not a side effect the
-    // summary forgets.
     expect(summary.deletedRows).toBe(1);
     const queueCall = queryRaw.mock.calls.find((call) =>
       renderSql(call[0]).includes("eligible_sessions AS MATERIALIZED")
     );
-    // ISS-10817 moved this exclusion off a per-link `NOT EXISTS` anti-join and
-    // onto the per-session aggregate that already visits the same rows, so both
-    // halves are pinned: the queue COMPUTES malformed-ness, and it EXCLUDES on
-    // it. Pinning only the predicate text would stay green if the WHERE term
-    // that acts on it were dropped.
-    expect(renderSql(queueCall?.[0])).toContain("BOOL_OR(");
-    expect(renderSql(queueCall?.[0])).toContain(
-      "WHERE NOT COALESCE(source.malformed, false)"
-    );
+    expect(renderSql(queueCall?.[0])).toContain("END AS malformed");
+    expect(renderSql(queueCall?.[0])).toContain("AND NOT session.malformed");
     expect(renderSql(queueCall?.[0])).toContain("event.input_tokens < 0");
-    // The organization stays fresh: one bad session refuses that session, not
-    // every read of its siblings.
     const stateValues = collectSqlValues(executeRaw.mock.calls.at(-1)?.[0]);
     expect(stateValues).toContain(BranchAnalyticsRollupState.Fresh);
     expect(stateValues).not.toContain(BranchAnalyticsRollupState.Error);
@@ -352,20 +565,14 @@ describe("Branch analytics rollup producer", () => {
     const refreshQueueSql = queryRaw.mock.calls
       .map((call) => renderSql(call[0]))
       .find((sql) => sql.includes("eligible_sessions AS MATERIALIZED"));
-    // Pinned as ONE contiguous block anchored at the WHERE. The first two terms
-    // also appear in the SELECT list's `needsBackfill` COALESCE, so asserting
-    // either on its own matches that copy and pins no WHERE term at all —
-    // deleting the whole OR-chain from the WHERE would stay green. ISS-10817
-    // put the malformed guard ahead of the chain, and that guard is unique to
-    // the WHERE, which is what makes this anchor hold.
-    expect(
-      refreshQueueSql
-    ).toContain(`WHERE NOT COALESCE(source.malformed, false)
-      AND (
-        rollup.session_artifact_id IS NULL
-        OR rollup.source_max_event_created_at < source.source_max_event_created_at
-        OR rollup.event_count < source.source_event_count
-        OR ${syncedSinceTerm("rollup.as_of")}
+    expect(refreshQueueSql).toContain(`WHERE eligible.missing
+      OR eligible.synced
+      OR (
+        eligible.received
+        AND (
+          eligible.materialized_max_event_created_at < eligible.source_max_event_created_at
+          OR eligible.materialized_event_count < eligible.source_event_count
+        )
       )`);
     expect(refreshQueueSql).toContain('"needsBackfill" DESC');
     expect(refreshQueueSql).toContain("al.metadata->>'linkKind'");
@@ -407,16 +614,13 @@ describe("Branch analytics rollup producer", () => {
       renderSql(call[0]).includes("eligible_sessions AS MATERIALIZED")
     )?.[0];
     const refreshQueueSql = renderSql(refreshQueueCall);
-    // A synced session's malformed state is re-read too (session_watermarks),
-    // and its history is scanned and queued (received_sessions, refresh_batch),
-    // so an in-place edit that makes it malformed purges it instead of
-    // re-materializing it.
-    expect(refreshQueueSql).toContain(syncedSinceTerm("materialized.as_of"));
-    expect(refreshQueueSql.split(syncedSinceTerm("rollup.as_of"))).toHaveLength(
-      3
+    expect(
+      refreshQueueSql.split(syncedSinceTerm("materialized.as_of"))
+    ).toHaveLength(2);
+    expect(refreshQueueSql).toContain(
+      "WHEN changed.missing OR changed.received OR changed.synced"
     );
-    // The six-hour re-sweep bound a clock earlier than the batch's own; nothing
-    // the queue reads may be older than `now` any more.
+    expect(refreshQueueSql).toContain("OR eligible.synced");
     expect(
       collectSqlValues(refreshQueueCall).filter(
         (value) => value instanceof Date && value < NOW
@@ -471,16 +675,10 @@ describe("Branch analytics rollup producer", () => {
 
     const refreshQueueSql = queryRaw.mock.calls
       .map((call) => renderSql(call[0]))
-      .find((sql) => sql.includes("source_watermarks AS MATERIALIZED"));
-    // Pin the WHERE bounds themselves: the in-scope COUNT FILTER also renders
-    // this cutoff and would mask a deleted history or newest-event predicate.
+      .find((sql) => sql.includes("eligible_sessions AS MATERIALIZED"));
     expect(refreshQueueSql).toMatch(sourceHistoryCutoffWhere);
     expect(refreshQueueSql).toMatch(sourceNewestCutoffWhere);
 
-    // The read counts source events through `as_of` and rejects only a
-    // materialized count that is too LOW, so an aggregate that reached past
-    // this cutoff would be served under the older `as_of` and its surplus would
-    // mask a pre-cutoff event that really is missing.
     const upsertCall = queryRaw.mock.calls.find((call) =>
       renderSql(call[0]).includes("event_buckets AS MATERIALIZED")
     );
@@ -663,11 +861,10 @@ function sessionIdsFromSql(statement: unknown): string[] {
 }
 
 const sourceHistoryCutoffWhere =
-  /WHERE event.agent_session_id = received\."agentSessionId"\s+AND event.created_at <= /;
+  /WHERE event.agent_session_id = session\.id\s+AND event.created_at <= /;
 const sourceNewestCutoffWhere =
-  /WHERE event.agent_session_id = eligible\.id\s+AND event.created_at <= /;
+  /WHERE event\.agent_session_id = changed\.id\s+AND event\.created_at <= [^\n]+\s+ORDER BY event\.event_created_at DESC/;
 
-/** `branchSessionSyncedSinceMaterializedSql` as `renderSql` prints it. */
 function syncedSinceTerm(materializedAsOf: string): string {
   return `(
     eligible.last_synced_at > ${materializedAsOf}

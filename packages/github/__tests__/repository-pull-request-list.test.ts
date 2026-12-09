@@ -1,12 +1,3 @@
-// ISS-7029 — the two PURE decisions `getRepositoryPullRequests` delegates to
-// this module, pinned at the module boundary.
-//
-// `index.ts` reaches them only through an Octokit-backed read, so a package-lane
-// suite that exercised them end to end would be asserting the mock, not the
-// clamp or the state filter. Both are the kind of rule that fails silently: a
-// clamp that stops flooring at 1 asks GitHub for `per_page=0`, and a state
-// filter that drops MERGED hides every merged PR from a `closed` list.
-
 import type { GitHubReadModelPullRequest } from "@repo/api/src/types/github-read-model";
 import { GitHubReadModelSource } from "@repo/api/src/types/github-read-model";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
@@ -111,8 +102,6 @@ describe("repositoryPullRequestMatchesState", () => {
   });
 
   it("admits MERGED as well as CLOSED under the closed filter", () => {
-    // GitHub models a merged PR as its own state, so a closed list that tested
-    // for CLOSED alone would hide every PR that actually landed.
     expect(matches(GitHubPRState.Merged, "closed")).toBe(true);
     expect(matches(GitHubPRState.Closed, "closed")).toBe(true);
   });
@@ -122,9 +111,6 @@ describe("repositoryPullRequestMatchesState", () => {
   });
 });
 
-// ISS-12344 decision record (thread th_1__bTDiF9jNPx9ebLHmn0): the live lane
-// marks the same GitHub-confirmed head the projection lane does, so the
-// desktop takes the same head whichever lane served the repository.
 describe("mapRepositoryPullRequest gitHubHeadBranch", () => {
   const REPOSITORY = "closedloop-ai/closedloop-ai";
 

@@ -36,7 +36,6 @@ describe("analytics auth boundary before HTTP egress", () => {
     const server = createServer((_request, response) => {
       response.on("close", () => closed.resolve());
       arrived.resolve();
-      // Keep the response pending: reset, rather than a server ack, must end it.
     });
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve)
@@ -101,7 +100,6 @@ describe("analytics auth boundary before HTTP egress", () => {
   it("drops the captured sign-out click even when the cached token resolves immediately", async () => {
     const { lane, fetch } = fixture(async () => "old-token");
     lane.send(event, "old-target");
-    // Auth subscribers run synchronously before the revoke request is sent.
     lane.resetForSession();
     await lane.flush(flushOptions);
     expect(fetch).not.toHaveBeenCalled();

@@ -89,12 +89,6 @@ test("ISS-4476: a poison session in a batch source does not skip the later sessi
   const imported: string[] = [];
   const markedSources: string[] = [];
   try {
-    // A single batch: true source (OpenCode) yields THREE sessions; the middle
-    // one fails to import (the ISS-4476 mis-owned-collision fail-closed, or any
-    // other per-session throw surfaced as ImportResult.failed). Pre-fix the loop
-    // `break`ed on the first failure, so `poison-2` skipped `good-3` entirely and
-    // — because the batch source is only marked seen when every session imported
-    // — the whole batch was retried on every sweep, wedging the backfill.
     const manager = new CollectorManager({
       importer: {
         importSession: async (session) => {
@@ -119,8 +113,6 @@ test("ISS-4476: a poison session in a batch source does not skip the later sessi
             ],
             batch: true,
           }),
-          // A batch source is only marked seen when EVERY session imported, so a
-          // poison session must leave the source unmarked for a retry.
           markSourceImported: (source: string) => {
             markedSources.push(source);
           },
@@ -129,7 +121,6 @@ test("ISS-4476: a poison session in a batch source does not skip the later sessi
     });
 
     manager.start();
-    // `good-3` must import despite `poison-2` failing earlier in the same source.
     await waitUntil(() => imported.includes("good-3"));
     await manager.stop();
 
@@ -199,8 +190,6 @@ test("first-party CollectorManager uses historical parser runner for bulk import
     const runner: HistoricalParseRunner = {
       parseSource: async (harness, parsedSource) => {
         runnerCalls.push({ harness, source: parsedSource });
-        // ISS-5266: the runner resolves with the parse RESULT. This fake carries
-        // no side-report, which is the shape every non-OpenCode parse returns.
         return { sessions: [makeSession("worker-session")] };
       },
       stop: () => {
@@ -380,8 +369,6 @@ test("first-party CollectorManager skips unchanged malformed token sources after
       },
     };
 
-    // ISS-9838: the quarantine that carries across the restart is a SQLite row
-    // behind this port, so the two passes must share one provider.
     const ingestStores = createMemoryIngestStoreProvider();
     await runBootImport(stateDir, collector, ingestStores);
     assert.equal(parseCount, 1);
@@ -613,17 +600,12 @@ test("first-party catchup cache persists unchanged source fingerprints", () => {
 test("CollectorManager re-imports a cache-seen source whose session row is missing from the DB (orphan self-heal)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "collector-manager-orphan-"));
   const stateDir = join(dir, "state");
-  // ISS-9838: the persisted catchup cache is a SQLite row behind this port, so
-  // ONE provider shared by all three passes is what "the SAME persisted cache"
-  // now means.
   const ingestStores = createMemoryIngestStoreProvider();
   try {
     const source = join(dir, "codex-session.jsonl");
     writeFileSync(source, "{}\n");
     const sessionId = "codex-session";
 
-    // Pass 1: warm import. Marks the source seen in the persistent ingest cache
-    // (flushed to disk on stop), exactly like a normal boot import.
     const firstImports: string[] = [];
     const warm = makeOrphanManager({
       stateDir,
@@ -641,10 +623,6 @@ test("CollectorManager re-imports a cache-seen source whose session row is missi
       "first pass should persist the catchup cache"
     );
 
-    // Pass 2: a NEW manager (≈ restart) over the SAME persisted cache, but the
-    // DB has been reset — listExistingSessionIds() returns the session id set
-    // WITHOUT this row. The cache still marks the source "unchanged"; the
-    // self-heal must re-import it anyway.
     const healImports: string[] = [];
     const heal = makeOrphanManager({
       stateDir,
@@ -663,9 +641,6 @@ test("CollectorManager re-imports a cache-seen source whose session row is missi
       "orphaned cache-seen source must re-import when its row is absent from the DB"
     );
 
-    // Pass 3: steady state — the DB DOES contain the session id, so the
-    // cache-unchanged source is still skipped (no regression, no re-parse).
-    // Nothing imports, so wait on boot-complete rather than an import count.
     const steadyImports: string[] = [];
     let resolveBoot: (() => void) | undefined;
     const booted = new Promise<void>((resolve) => {
@@ -727,8 +702,6 @@ test("first-party CollectorManager getIngestProgress satisfies the renderer pars
     manager.start();
     await bootComplete;
 
-    // Feed the real producer output through the renderer consumer so the two
-    // cannot drift (field names, recomputed `processed`, the booleans).
     const progress = manager.getIngestProgress();
     const parsed = parseIngest({ ingest: progress });
     assert.ok(

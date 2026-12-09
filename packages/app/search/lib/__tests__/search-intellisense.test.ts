@@ -21,7 +21,6 @@ import {
 describe("activeTokenAt", () => {
   it("returns the token the caret sits inside", () => {
     const raw = "hello status:TODO world";
-    // Caret in the middle of `status:TODO` (offset 9).
     const token = activeTokenAt(raw, 9);
     expect(token.text).toBe("status:TODO");
     expect(raw.slice(token.start, token.end)).toBe("status:TODO");
@@ -72,8 +71,6 @@ describe("intellisenseStateAt, surface classification by caret", () => {
     expect(state.staticValues).toEqual(OFFERED_STATUS_VALUES);
   });
 
-  // ISS-12435 (PRD-795 3.4): `type:loop` and the loop statuses still parse but
-  // are never suggested.
   it("suggests no retired loop kind after `type:` or loop status after `status:`", () => {
     const type = intellisenseStateAt("type:", 5);
     expect(type.mode).toBe(IntellisenseMode.StaticValues);
@@ -111,7 +108,6 @@ describe("intellisenseStateAt, surface classification by caret", () => {
     const state = intellisenseStateAt(raw, raw.length);
     expect(state.mode).toBe(IntellisenseMode.Members);
     expect(state.filter).toBe("bo");
-    // The `alpha` free-text token is untouched by the token span.
     expect(raw.slice(state.token.start, state.token.end)).toBe("@bo");
   });
 });
@@ -175,8 +171,6 @@ describe("commit helpers, token rewrite + caret placement", () => {
       SearchFilterOperator.Eq,
       "MEDIUM"
     );
-    // A fully-committed filter at the end of the query gets a trailing space so
-    // the next token starts fresh; the caret lands after it.
     expect(result.text).toBe("priority:MEDIUM ");
     expect(result.caret).toBe("priority:MEDIUM ".length);
   });
@@ -203,7 +197,6 @@ describe("commit helpers, token rewrite + caret placement", () => {
     const raw = "loop @al done";
     const token = { text: "@al", start: 5, end: 8 };
     const result = commitMemberMention(raw, token, "alice");
-    // The token is already followed by a space, so no extra space is inserted.
     expect(result.text).toBe("loop @alice done");
     expect(result.caret).toBe("loop @alice".length);
   });

@@ -24,8 +24,6 @@ const BASE_ENV: MigrateDeployEventTestEnv = {
   deployment_id: "dep_1",
 };
 
-// A minimal alias so the fixture above type-checks against the module's own
-// `MigrateTelemetryEnv` shape without importing it twice under two names.
 type MigrateDeployEventTestEnv = {
   pgdatabase: string | null;
   pghost_hash: string | null;
@@ -422,8 +420,6 @@ describe("flushMigrateTelemetry", () => {
       warnSpy.mock.calls.some(([line]) => String(line).includes("flush_failed"))
     ).toBe(true);
 
-    // A second flush with a working scheduler proves the buffer was cleared
-    // by the failed attempt above (nothing left to POST).
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     await flushMigrateTelemetry({
       env: { DD_API_KEY: "key123" } as NodeJS.ProcessEnv,
@@ -471,8 +467,6 @@ describe("flushMigrateTelemetry", () => {
         scheduleDeadline: neverFiringDeadline,
       });
 
-      // VERCEL from process.env lets the record log; DD_API_KEY from
-      // process.env makes the flush POST.
       expect(logImpl).toHaveBeenCalledTimes(1);
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       expect(fetchImpl).toHaveBeenCalledWith(
@@ -654,8 +648,6 @@ describe("createMigrateRunRecorder", () => {
   });
 
   it("uses the default clock and default emit (recordMigrateEvent) when omitted", () => {
-    // The default emit reads process.env, so VERCEL must be set there for
-    // recordMigrateEvent to log.
     const previousVercel = process.env.VERCEL;
     process.env.VERCEL = "1";
     vi.useFakeTimers();
@@ -715,8 +707,6 @@ describe("cutMigrateRunsAtDeadline", () => {
     );
     expect(emitB).not.toHaveBeenCalled();
 
-    // The cut run does not stop the migrate: it can still finish normally,
-    // emitting a second, terminal event under the same schema.
     recorderA.finish(MigrateOutcome.Ok);
     expect(emitA).toHaveBeenCalledTimes(2);
   });
@@ -744,7 +734,6 @@ describe("__resetMigrateTelemetryForTests", () => {
     __resetMigrateTelemetryForTests();
     warnSpy.mockClear();
 
-    // The warn-once latch was cleared, so the same failure warns again.
     recordMigrateEvent(buildMigrateEvent(baseBuildInput()), {
       env: { VERCEL: "1" } as NodeJS.ProcessEnv,
       logImpl: vi.fn(() => {

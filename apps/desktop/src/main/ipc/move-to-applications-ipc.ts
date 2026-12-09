@@ -13,7 +13,6 @@ type MoveToApplicationsIpcDeps = {
   moveToApplications: () => Promise<boolean> | boolean;
 };
 
-/** Registers the trusted renderer IPC handler for moving the app bundle. */
 export function registerMoveToApplicationsIpcHandler(
   ipcMainLike: IpcMainLike,
   deps: MoveToApplicationsIpcDeps

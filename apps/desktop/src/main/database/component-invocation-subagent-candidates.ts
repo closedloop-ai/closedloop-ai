@@ -1,13 +1,3 @@
-/**
- * @file component-invocation-subagent-candidates.ts
- * @description Invocation candidates for subagents the PARSER found, as opposed
- * to those a spawning tool call already represents.
- *
- * Split out of `component-invocations.ts` (grandfathered shrink-only under the
- * root AGENTS.md line-count contract) so this lane owns its own contract —
- * chiefly the question of which parser subagents are delegations at all, which
- * the unattributed provenance anchor forced.
- */
 import {
   AgentComponentInvocationAnchorKind,
   AgentComponentInvocationKind,
@@ -36,13 +26,6 @@ export function parserSubagentCandidates(
   const { session, mainAgentId, now } = context;
   const candidates: AgentComponentInvocationCandidate[] = [];
   for (const [index, subagent] of (session.subagents ?? []).entries()) {
-    /**
-     * The unattributed row is a PROVENANCE anchor, not a delegation: it exists
-     * so a turn stamped with the sentinel resolves to a listed subagent.
-     * Nothing spawned it and nobody chose it, so counting it here would report
-     * a delegated agent — named `general-purpose` by the fallback below — that
-     * the session never made.
-     */
     if (
       representedSubagentIds.has(subagent.id) ||
       subagent.id === UNATTRIBUTED_SUBAGENT_ID
@@ -108,15 +91,6 @@ function parserSubagentCandidate(
   });
 }
 
-/**
- * ISS-7261: the measured usage for one subagent, shaped for `markdownCandidate`,
- * with the round-trips it was folded from riding along so pricing can charge
- * each at its own tier (ISS-7361).
- *
- * Returns an EMPTY object rather than `{ usage: undefined }` when nothing was
- * measured, so the optional key stays absent — "no telemetry" and "measured
- * zero" are different facts and only the absent key preserves the first.
- */
 function subagentUsage(
   context: ToolCandidateContext,
   subagentId: string | undefined
@@ -143,9 +117,6 @@ export function spawnedSubagentCandidates(
   representedSubagentIds: Set<string>;
 } {
   const { session, mainAgentId, now } = context;
-  // ISS-5099: pairing lives in `subagent-spawn-matching.ts` so the invocation
-  // lane and the `agents` write lane settle exact spawn claims from ONE
-  // correlation; see `pairDelegationsWithSubagents` for why order matters.
   const { pairs, representedSubagentIds } = pairDelegationsWithSubagents(
     session,
     context.parserAgentIdById
@@ -174,14 +145,7 @@ function spawnedSubagentCandidate(
   now: string
 ): AgentComponentInvocationCandidate {
   const { session } = context;
-  // The canonical delegation key, shared with tier-0, the whole-session
-  // pre-pass, and write-core's twin retirement — never re-derived here.
   const providerId = delegationClaimKey(toolUse);
-  // This branch emits the subagents `parserSubagentCandidates` skipped, so it
-  // reads the SAME reconstructed parent — a nested delegation whose spawning
-  // call sits on `session.toolUses` with `subagentId` set lands here, and the
-  // main-agent default would disagree with the `agents` row the write lane
-  // nested.
   const parent = resolvedInvocationParent(
     context,
     parserSubagent?.id ?? null,
@@ -225,15 +189,6 @@ function spawnedSubagentCandidate(
       : AgentComponentInvocationAnchorKind.Session,
     anchorValue: agentId ?? session.sessionId,
     snapshot: parserSubagent?.definitionSnapshot ?? toolUse.definitionSnapshot,
-    // ISS-10736: a subagent's footprint is the text it RETURNED to its parent —
-    // the only part of a subagent that enters the parent's context — which is the
-    // delegating call's own result payload, counted at parse time before the size
-    // cap. `parserSubagentCandidate` has no counterpart on purpose: a parser-only
-    // subagent is reconstructed from the CHILD transcript, which records what it
-    // did and never the text it handed back (`NormalizedSubagent` carries no
-    // result field), so its footprint is genuinely not recoverable and stays NULL.
-    // Counting the child's own transcript instead would measure a different
-    // population under a label claiming context injected into the PARENT.
     ...withCandidateFootprint(toolUse.outputFootprintTokens),
     ...subagentUsage(context, parserSubagent?.id),
     focusedEvidence: context.evidenceByInvocationId.get(externalInvocationId),
@@ -245,16 +200,6 @@ function spawnedSubagentCandidate(
   });
 }
 
-/**
- * ISS-10714: the reconstructed parent, shaped for both invocation producers so
- * the two cannot disagree about which call reached a subagent.
- *
- * The two fields are deliberately NOT the same fallback. `parentAgentId` keeps
- * the main agent when nothing resolves, because the agent-tree rollups read a
- * NULL parent as a session root. `parentExternalInvocationId` stays null unless
- * the parent is a resolved SUBAGENT, because only a subagent has an invocation
- * row to point at — the main agent has none.
- */
 function resolvedInvocationParent(
   context: ToolCandidateContext,
   subagentId: string | null,

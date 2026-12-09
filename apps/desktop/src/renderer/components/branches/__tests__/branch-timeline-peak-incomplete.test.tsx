@@ -4,34 +4,22 @@ import {
   type BranchTraceState,
   BranchTraceUnavailableReason,
 } from "@repo/api/src/types/branch-trace";
-import { timelinePeakBucketLabel } from "@repo/app/agents/components/detail/timeline-peak-bucket-fact";
-import { TimelineScale } from "@repo/app/agents/lib/session-timeline-scale";
 import {
   makeBranchDetail,
   makeBranchSession,
 } from "@repo/app/branches/__tests__/branch-fixtures";
-import {
-  BranchTimelineMountHarness,
-  SESSIONS_TIMELINE_TAB,
-} from "@repo/app/branches/__tests__/branch-timeline-mount-harness";
-import { BranchDetailPage } from "@repo/app/branches/components/branch-detail-page";
+import { BranchTimelineMountHarness } from "@repo/app/branches/__tests__/branch-timeline-mount-harness";
+import { BranchShellView } from "@repo/app/branches/components/branch-shell-view";
+import type { BranchesDataSource } from "@repo/app/branches/data-source/branches-data-source";
 import {
   formatTimelineEvidenceValue,
   TimelineTraceEvidence,
-} from "@repo/app/branches/components/branch-pr-activity-timeline-helpers";
-import type { BranchesDataSource } from "@repo/app/branches/data-source/branches-data-source";
+} from "@repo/app/shared/components/sessions-timeline/pr-activity-timeline-evidence";
+import { timelinePeakBucketLabel } from "@repo/app/shared/components/timeline-peak-bucket-fact";
 import { formatCostPrecise } from "@repo/app/shared/lib/format-utils";
+import { TimelineScale } from "@repo/app/shared/lib/timeline-column-clock";
 import { render, waitFor } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
-/**
- * #9008 review (whitlockk): the DESKTOP adapter mounts the same Branch timeline
- * header (`BranchDetailPage` → `BranchSessionsTimelineTab` →
- * `BranchPrActivityTimeline`), so a session that failed to hydrate must mark
- * the peak column incomplete here too, exactly as it marks cost and duration.
- * The web side is `packages/app/branches/components/__tests__/
- * branch-pr-activity-timeline-peak-bucket.test.tsx`.
- */
 
 const originalTimezone = process.env.TZ;
 const PEAK_LABEL = timelinePeakBucketLabel(TimelineScale.OneHour);
@@ -65,11 +53,10 @@ describe("desktop Branch timeline peak with a session that failed to hydrate", (
     });
     const { container } = render(
       <BranchTimelineMountHarness dataSource={partialTraceSource}>
-        <BranchDetailPage
+        <BranchShellView
           backHref="/branches"
           branchId={detail.id}
           detail={detail}
-          initialTab={SESSIONS_TIMELINE_TAB}
           isError={false}
           isLoading={false}
         />
@@ -132,7 +119,6 @@ const partialTraceSource: BranchesDataSource = {
   comments: () => Promise.reject(new Error("comments unused")),
   detail: () => Promise.reject(new Error("detail unused")),
   list: () => Promise.reject(new Error("list unused")),
-  pageData: () => Promise.reject(new Error("pageData unused")),
   trace: () => Promise.resolve(partialTrace),
   usage: () => Promise.reject(new Error("usage unused")),
 };

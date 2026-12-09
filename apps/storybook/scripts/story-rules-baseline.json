@@ -1,0 +1,434 @@
+{
+  "rules": {
+    "non-literal-options": {
+      "packages/app/agents/components/detail/trace/session-trace-toolbar.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8303"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/sessions/session-share-exception-list.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#9006"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/sessions/session-upload-state-badge.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8843"],
+        "owner": "owner unclear"
+      },
+      "packages/app/documents/components/artifact-activity/activity-brief.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8915"],
+        "owner": "owner unclear"
+      },
+      "packages/app/documents/components/artifact-activity/activity-card.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8530"],
+        "owner": "owner unclear"
+      },
+      "packages/app/documents/components/artifact-activity/activity-timeline.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8448", "#8530"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/artifact-detail-shell/artifact-detail-shell.stories.tsx": {
+        "count": 4,
+        "introducedBy": ["#7914", "#8323"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/comments/comments-pane.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8363"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/data-controls-scope-editor.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8876"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/data-sync-level-card.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8823"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/data-sync-policy-choice.stories.tsx": {
+        "count": 3,
+        "introducedBy": ["#8955"],
+        "owner": "ISS-13050"
+      },
+      "packages/app/shared/components/data-sync-policy-summary.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8992"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/policy-status-indicator.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8839"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/uploads-pause-control.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8870"],
+        "owner": "owner unclear"
+      }
+    },
+    "no-op-handler": {
+      "apps/storybook/stories/composites-v2/v2-issue-detail-tabs.tsx": {
+        "count": 1,
+        "introducedBy": ["#9129"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/grid-table-toolbar-demo/list-surface-demo.tsx": {
+        "count": 7,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "packages/app/insights/components/overview/dashboard-scope-control.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8213"],
+        "owner": "owner unclear"
+      },
+      "packages/app/onboarding/components/desktop-availability-notify-form.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8983"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/data-sync-policy-choice.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8955"],
+        "owner": "ISS-13050"
+      },
+      "packages/app/shared/components/directory-scope-list-with-add.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8892"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/upload-queue-view.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8877"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shell/v2/components/prototype-scenario-panel.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#9010"],
+        "owner": "owner unclear"
+      }
+    },
+    "catalog-only-component": {
+      "donut-slice-textures": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "filter-range-submenu": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "inline-date-cell": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "metric-card-lane": {
+        "count": 1,
+        "introducedBy": ["#5932"],
+        "owner": "owner unclear"
+      },
+      "table-add-field-dialog-content": {
+        "count": 1,
+        "introducedBy": ["#6154"],
+        "owner": "owner unclear"
+      },
+      "table-add-field-dialog-fields": {
+        "count": 1,
+        "introducedBy": ["#6074"],
+        "owner": "owner unclear"
+      },
+      "table-compact-view-menu-v2": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "table-group-menu-v2": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "table-options-menu-v2": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "table-saved-views-menu-v2": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "table-sort-menu-v2": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      },
+      "table-toolbar-toggles-v2": {
+        "count": 1,
+        "introducedBy": ["#5747"],
+        "owner": "owner unclear"
+      }
+    },
+    "copied-story-helper": {
+      "apps/storybook/stories/composites-v2/v2-branch-detail-page-header.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/v2-branches-list-linked-sessions-cell.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8511"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/v2-document-detail-page-header.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#9170"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/v2-inline-scalar-cell.stories.tsx": {
+        "count": 3,
+        "introducedBy": ["#9102"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/v2-inline-select-cell.stories.tsx": {
+        "count": 4,
+        "introducedBy": ["#9102"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/v2-issue-detail-page-header.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#9170"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/v2-session-detail-page-header.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/v2-sidebar.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/foundations-v2/colors.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/foundations-v2/motion.stories.tsx": {
+        "count": 18,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/foundations-v2/radius-elevation.stories.tsx": {
+        "count": 3,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/foundations-v2/spacing.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/foundations-v2/typography.stories.tsx": {
+        "count": 4,
+        "introducedBy": ["#8448"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/inline-name-cell.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8959"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/inline-reference-cell.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#9128"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/inline-tag-cell.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#9128"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/deletion-entry-point.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8878"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/deletion-scope-review.stories.tsx": {
+        "count": 2,
+        "introducedBy": ["#8842"],
+        "owner": "owner unclear"
+      },
+      "packages/app/teams/components/sidebar-teams.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8980"],
+        "owner": "owner unclear"
+      },
+      "packages/app/teams/components/team-modal.stories.tsx": {
+        "count": 1,
+        "introducedBy": ["#8980"],
+        "owner": "owner unclear"
+      }
+    },
+    "unregistered-viewport": {
+      "apps/storybook/stories/composites-v2/grid-table-grouped-sections.stories.tsx#390-844": {
+        "count": 3,
+        "introducedBy": ["#8885"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/grid-table-grouped-sections.stories.tsx#767-844": {
+        "count": 1,
+        "introducedBy": ["#9442"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/composites-v2/grid-table-grouped-sections.stories.tsx#768-844": {
+        "count": 1,
+        "introducedBy": ["#9442"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/grid-interaction-contract.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8953"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/patterns-v2/artifact-list-pattern-stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#9257"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/surfaces-v2/v2-agents-list.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8989"],
+        "owner": "owner unclear"
+      },
+      "apps/storybook/stories/surfaces/login.stories.tsx#md": {
+        "count": 1,
+        "introducedBy": ["#7510"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/detail/trace/session-trace-chart.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8303"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/detail/trace/session-trace-inspector.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8303"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/detail/trace/session-trace-toolbar.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8303"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/sessions/sessions-summary-cards-loading.stories.tsx#1131-900": {
+        "count": 1,
+        "introducedBy": ["#4814"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/sessions/sessions-summary-cards-loading.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#4814"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/sessions/sessions-summary-cards.stories.tsx#1111-900": {
+        "count": 1,
+        "introducedBy": ["#4400"],
+        "owner": "owner unclear"
+      },
+      "packages/app/agents/components/sessions/sessions-summary-cards.stories.tsx#1131-900": {
+        "count": 1,
+        "introducedBy": ["#4546"],
+        "owner": "owner unclear"
+      },
+      "packages/app/branches/components/comments/branch-comments-rail.stories.tsx#1000-900": {
+        "count": 2,
+        "introducedBy": ["#4593"],
+        "owner": "owner unclear"
+      },
+      "packages/app/documents/components/document-sessions-tab.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8686"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/artifact-detail-shell/artifact-detail-shell.stories.tsx#390-844": {
+        "count": 3,
+        "introducedBy": ["#7914"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/artifact-detail-shell/artifact-tab.stories.tsx#390-844": {
+        "count": 8,
+        "introducedBy": ["#7915"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/comments/comments-pane.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8363"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/comments/comments-pane.stories.tsx#768-1024": {
+        "count": 1,
+        "introducedBy": ["#8363"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/deletion-entry-point.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8878"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/deletion-scope-review.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#8842"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/generic-artifact-surface/artifact-board/artifact-board.stories.tsx#390-844": {
+        "count": 2,
+        "introducedBy": ["#8958"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/generic-artifact-surface/generic-artifact-surface.stories.tsx#390-844": {
+        "count": 2,
+        "introducedBy": ["#8962"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/sessions-timeline/timeline-panel.stories.tsx#390-844": {
+        "count": 1,
+        "introducedBy": ["#7918"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/summary-card-row.stories.tsx#1000-900": {
+        "count": 1,
+        "introducedBy": ["#4400"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/summary-card-row.stories.tsx#1111-900": {
+        "count": 1,
+        "introducedBy": ["#4358"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/summary-card-row.stories.tsx#1131-900": {
+        "count": 1,
+        "introducedBy": ["#4546"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/summary-card-row.stories.tsx#1150-900": {
+        "count": 1,
+        "introducedBy": ["#4358"],
+        "owner": "owner unclear"
+      },
+      "packages/app/shared/components/summary-metrics-loading-row.stories.tsx#1131-900": {
+        "count": 1,
+        "introducedBy": ["#6962"],
+        "owner": "owner unclear"
+      }
+    }
+  }
+}

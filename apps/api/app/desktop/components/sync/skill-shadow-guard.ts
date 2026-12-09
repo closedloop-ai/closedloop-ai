@@ -1,23 +1,3 @@
-/**
- * ISS-4778 (Part 2 of ISS-4775) — server-side version-skew guard for the desktop
- * component-inventory sync lane.
- *
- * ISS-4775 Part 1 stopped the desktop collector from EMITTING a phantom
- * `command` component for a slash-invoked SKILL (running `/review` on a `review`
- * skill records both a `<command-name>` slash entry and a `Skill` tool_use, and
- * the command half can never resolve because a skill's entrypoint is `SKILL.md`,
- * not `.claude/commands/review.md`). Desktop auto-update is not guaranteed, so an
- * older build keeps posting those rows — which would re-pollute the cloud right
- * after the one-time backfill migration. Dropping them at ingest makes a skewed
- * client self-heal instead.
- *
- * Deliberately conservative, mirroring the migration's predicate: a row is only
- * dropped when it is `command`-kind, slash-keyed, carries no definition text, is
- * not marked `resolved`, AND a RESOLVED `skill` with the bare name exists for the
- * same compute target (in this payload or already stored). A genuine `/deploy`
- * with no `deploy` skill — and a `/foo` command that resolved against a real
- * `.claude/commands/foo.md` — are always kept.
- */
 import {
   AgentComponentKind,
   ComponentResolvedState,
@@ -29,14 +9,6 @@ import { skillShadowBareName } from "@/lib/skill-shadow";
 
 type SyncedComponent = DesktopAgentComponentsPayload["components"][number];
 
-/**
- * Drop the phantom `command` rows a version-skewed desktop still emits for
- * slash-invoked skills. Returns the components that should be ingested.
- *
- * Costs at most ONE extra indexed read, and only when the payload actually
- * carries a slash-keyed unresolved command — the common payload short-circuits
- * before touching the database.
- */
 export async function dropSkillShadowedCommands(
   db: TransactionClient,
   components: SyncedComponent[],
@@ -65,14 +37,6 @@ export async function dropSkillShadowedCommands(
   });
 }
 
-/**
- * The bare skill name an INVENTORY component would shadow (`/review` → `review`),
- * or null when the component is not phantom-shaped. Layers the two pieces of
- * evidence only an inventory payload carries — `resolvedState` and `content` —
- * on top of the shared structural predicate. An OMITTED `resolvedState` folds to
- * `unresolved` — the same default the cloud writer applies to a stale client's
- * row — so a skewed build that predates the field is still covered.
- */
 function inventoryShadowBareName(component: SyncedComponent): string | null {
   if (
     (component.resolvedState ?? ComponentResolvedState.Unresolved) ===
@@ -86,12 +50,6 @@ function inventoryShadowBareName(component: SyncedComponent): string | null {
   return skillShadowBareName(component.componentKind, component.componentKey);
 }
 
-/**
- * The subset of `bareNames` that has a RESOLVED skill on this compute target —
- * counting both the skills carried in this same payload and the ones already
- * stored, so the guard holds whether or not the skill row happens to be batched
- * alongside its shadow.
- */
 async function resolvedSkillKeysForTarget(
   db: TransactionClient,
   components: SyncedComponent[],
@@ -108,13 +66,6 @@ async function resolvedSkillKeysForTarget(
       resolved.add(component.componentKey);
     }
   }
-  // ISS-8200: `componentKey` is stored PROJECTED (ISS-8069), so an equality `in`
-  // over the bare names misses a skill whose name was over the byte budget and
-  // the guard then lets that skill's phantom command row through. Probe every
-  // key the name could be stored under and map each hit back to the BARE name,
-  // because that is what the caller's shadow-candidate map is keyed on — a
-  // projected `componentKey` returned verbatim would match no candidate and the
-  // widened lookup would buy nothing.
   const bareNameByStoredKey = new Map<string, string>();
   for (const bareName of bareNames) {
     for (const candidate of indexKeyLookupCandidates(bareName)) {

@@ -12,14 +12,6 @@ import {
   AgentComponentInvocationUsageMeasurement,
 } from "../agent-component-invocation.ts";
 
-/**
- * ISS-10736. The declaration under test is what makes "all seven kinds" hold, so
- * the member list below is written out as a NON-CIRCULAR literal rather than
- * derived from the very const it polices. A fixture built from
- * `AgentComponentInvocationKind` would stay green if a kind were deleted from
- * the union, which is precisely the regression this file exists to catch — the
- * duplication IS the test.
- */
 const SEVEN_INVOCATION_KINDS = [
   "tool",
   "mcp",
@@ -41,7 +33,6 @@ describe("AGENT_COMPONENT_FOOTPRINT_SOURCE", () => {
     expect(AGENT_COMPONENT_FOOTPRINT_SOURCE).toEqual({
       tool: AgentComponentFootprintSource.ResultPayload,
       mcp: AgentComponentFootprintSource.ResultPayload,
-      // The recorded orchestration ruling: it carries its own footprint.
       orchestration: AgentComponentFootprintSource.ResultPayload,
       command: AgentComponentFootprintSource.DefinitionBody,
       skill: AgentComponentFootprintSource.DefinitionBody,

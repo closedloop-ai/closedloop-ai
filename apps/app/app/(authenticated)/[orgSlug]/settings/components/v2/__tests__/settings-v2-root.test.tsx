@@ -42,9 +42,6 @@ vi.mock("@/lib/datadog-rum/report-error", () => ({
   reportNextjsError: reportNextjsErrorMock,
 }));
 
-// The Profile body is Clerk-backed; what this suite exercises is the ROOT’s
-// wiring around it (the boundary and the reporter), so the body is a stub that
-// can be told to throw.
 vi.mock("../profile/profile-settings-panel-body", () => ({
   ProfileSettingsPanelBody: () => {
     if (profileBody.throwOnRender) {
@@ -80,15 +77,6 @@ function navLinkNames(): string[] {
     .filter((name) => name.length > 0 && !name.startsWith("Open "));
 }
 
-/**
- * ISS-8370 M1 — the web composition root. No feature-flag provider is mounted,
- * so the one surviving leaf key (`artifact-tags`) resolves CLOSED and Tags stays
- * unregistered; the ownership assert at module scope has already run by the time
- * the import above resolves.
- *
- * ISS-10244 retired the developer, device and organization panel gates, so the
- * panels they used to withhold are registered here unconditionally.
- */
 describe("SettingsV2Root", () => {
   beforeEach(() => {
     shell.capabilities = grantRead(...Object.values(SettingsPanelId));
@@ -132,31 +120,20 @@ describe("SettingsV2Root", () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it("renders the User and Organization panels, Tags withheld, with the tags capability closed", () => {
+  it("renders every registered panel in contract navigation order", () => {
     renderRoot({ panel: SettingsPanelId.Tags });
 
-    // Connected Devices and Plugins join the nav that ISS-10244 un-gated. The
-    // order is the CONTRACT navigation order (`SETTINGS_PANEL_IDS`), never
-    // registration order. The Labs settings group does not render in this tree,
-    // so its ids — Tags among them — stay absent either way; the deep-link case
-    // below is what pins Tags itself being unregistered.
     expect(navLinkNames()).toEqual([
       "Profile",
       "Connected Devices",
       "Plugins",
       "General",
       "Members",
+      "Custom Fields",
+      "Tags",
+      "API Keys",
+      "Other Labs Settings",
     ]);
-  });
-
-  it("resolves a deep link to a closed-flag panel as unknown, offering Profile", () => {
-    renderRoot({ panel: SettingsPanelId.Tags });
-
-    expect(panelState()).toBe("unknown");
-    expect(screen.getByRole("link", { name: "Open Profile" })).toHaveAttribute(
-      "href",
-      "/acme/settings?panel=profile"
-    );
   });
 
   it("mounts the default panel body on a plain visit", async () => {

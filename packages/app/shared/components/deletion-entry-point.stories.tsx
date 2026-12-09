@@ -2,7 +2,7 @@ import { Section } from "@repo/design-system/components/ui/layout/section";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { createAgentSessionDetailFixture } from "../../agents/components/detail/agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../../agents/components/detail/agent-session-detail-view";
+import { AgentSessionShellView } from "../../agents/components/detail/agent-session-shell-view";
 import {
   DeletionEntryPoint,
   type DeletionEntryPointProps,
@@ -13,17 +13,6 @@ import {
   type DeletionScopeItem,
 } from "./deletion-scope-review";
 
-/**
- * ISS-12539 (PRD-808): the deletion entry point, on session detail (desktop
- * and web draw the same `AgentSessionDetailView`) and in a Settings data
- * controls section. Both open the ISS-12537 deletion scope review.
- *
- * Every string below is a neutral placeholder, one per copy slot, named after
- * the slot. None of it is product copy and none of it says what a deletion
- * does or when. Placeholders here are allowed by operator ruling (Nerys,
- * 2026-10-15), ISS-12526 thread th_Dc0RuSiAdyCvLQpC_X2G4, until the owner
- * supplies the wording. Sessions and directories are fictional.
- */
 const PLACEHOLDER = {
   triggerLabel: "Placeholder: deletion entry point label",
   title: "Placeholder: dialog title",
@@ -54,7 +43,6 @@ const PLACEHOLDER_EFFECTS: DeletionEffects = {
   },
 };
 
-/** What a Settings data controls surface could put in scope. */
 const SETTINGS_ITEMS: DeletionScopeItem[] = [
   {
     id: "dir-1",
@@ -76,7 +64,6 @@ const SETTINGS_ITEMS: DeletionScopeItem[] = [
   },
 ];
 
-/** A fictional session: the shared fixture with every repo path replaced. */
 const BASE_SESSION = createAgentSessionDetailFixture();
 const FICTIONAL_SESSION = createAgentSessionDetailFixture({
   name: "Fictional sample session",
@@ -93,7 +80,6 @@ const FICTIONAL_SESSION = createAgentSessionDetailFixture({
     : BASE_SESSION.attribution,
 });
 
-/** On session detail, the scope is that one session. */
 const SESSION_ITEMS: DeletionScopeItem[] = [
   {
     id: FICTIONAL_SESSION.id,
@@ -147,13 +133,11 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/** Opens the entry point and checks the scope review is what it opened. */
 async function openScopeReview(canvasElement: HTMLElement) {
   const canvas = within(canvasElement);
   await userEvent.click(
     canvas.getByRole("button", { name: PLACEHOLDER.triggerLabel })
   );
-  // The dialog portals into document.body.
   const body = within(canvasElement.ownerDocument.body);
   await expect(
     await body.findByTestId("deletion-scope-review")
@@ -161,10 +145,8 @@ async function openScopeReview(canvasElement: HTMLElement) {
   return body;
 }
 
-/** The entry point on its own, closed. */
 export const Default: Story = {};
 
-/** Clicking it opens the deletion scope review with everything in scope. */
 export const OpensScopeReview: Story = {
   play: async ({ canvasElement }) => {
     const body = await openScopeReview(canvasElement);
@@ -177,7 +159,7 @@ export const OpensScopeReview: Story = {
 function SessionDetailPlacement(args: DeletionEntryPointProps) {
   return (
     <div className="flex h-screen min-h-0 flex-col bg-background">
-      <AgentSessionDetailView
+      <AgentSessionShellView
         backHref="/sessions"
         isLoading={false}
         session={FICTIONAL_SESSION}
@@ -187,11 +169,6 @@ function SessionDetailPlacement(args: DeletionEntryPointProps) {
   );
 }
 
-/**
- * In context on session detail: the end of the title row, through the view's
- * `titleActions` slot. Desktop and web both render this view, inside either
- * session shell. The scope is the session itself.
- */
 export const InSessionDetail: Story = {
   args: { items: SESSION_ITEMS },
   parameters: { layout: "fullscreen" },
@@ -215,11 +192,6 @@ function SettingsPlacement(args: DeletionEntryPointProps) {
   );
 }
 
-/**
- * In context in Settings: a data controls section built from the same
- * `Section` the desktop Data & Sync tab uses. Its title and description are
- * placeholders too.
- */
 export const InSettings: Story = {
   render: (args) => <SettingsPlacement {...args} />,
   play: async ({ canvasElement }) => {
@@ -234,7 +206,6 @@ export const InSessionDetailDark: Story = { ...InSessionDetail, ...DARK };
 
 export const InSettingsDark: Story = { ...InSettings, ...DARK };
 
-/** Below `sm` the review opens as the shared dialog's bottom sheet. */
 export const InSettingsNarrow: Story = {
   ...InSettings,
   globals: { viewport: { value: "390-844" } },

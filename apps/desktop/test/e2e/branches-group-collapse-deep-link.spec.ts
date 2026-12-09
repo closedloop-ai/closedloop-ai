@@ -1,27 +1,7 @@
-/**
- * ISS-9582 — the DESKTOP Branches list honours a link that states a grouping
- * axis and a collapsed band: `#/branches?group=repo:asc&collapsed=<owner/repo>`
- * opens grouped by Repository with that band collapsed and the other band open.
- *
- * Why a desktop spec beside `e2e/branches-group-collapse-deep-link.spec.ts`: the
- * list params live after the `#` on the hash router, and the desktop host wires
- * its own `useUrlSyncedBranchServerState` call in `branches-view.tsx`. A host
- * that dropped the `groupView` source, or a hash-query read that never reached
- * the hook, leaves the web spec green.
- *
- * Initialize the schema through the production migration adapter, close its
- * writer, then seed with the app down. Both real subject launches remain:
- * expanded bands first, then the same-profile collapsed deep link with
- * positive anchors before its absence assertions.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PRIORITY_LABEL_NONE } from "@closedloop-ai/design-system/lib/vocabulary/priority-order.ts";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY } from "@repo/api/src/types/branches-list-column-controls-flag.ts";
 import { expectFixtureInsideDefaultDateWindow } from "./helpers/date-window-fixture-guard";
@@ -33,22 +13,11 @@ import {
 import { initializeDesktopProfileSchema } from "./helpers/initialize-desktop-profile-schema";
 import { seedBranchWithUnobservedPullRequest } from "./helpers/seed-branch-unobserved-pr-fixture";
 
-/**
- * The link's param names, spelled as literals. Their owners are
- * `packages/app/shared/lib/table-group-view-params.ts` (`TABLE_GROUP_PARAM`)
- * and `packages/app/shared/lib/table-collapsed-groups.ts`
- * (`TABLE_COLLAPSED_GROUP_PARAM`), but those modules import extension-less `@repo/*`
- * subpaths, which abort the whole desktop-e2e suite at load time
- * (`apps/desktop/test/AGENTS.md`). The web twin imports the constants, so a
- * rename there reddens that spec.
- */
 const GROUP_PARAM = "group";
 const COLLAPSED_PARAM = "collapsed";
 
 const COLLAPSED_REPO = "acme-e2e/alpha-service";
 const OPEN_REPO = "acme-e2e/beta-service";
-// `repositoryDisplayLabels` shows the short name when no other repository
-// shares it. Anchored at the start because a band header may append a count.
 const COLLAPSED_BAND_LABEL = /^alpha-service/;
 const OPEN_BAND_LABEL = /^beta-service/;
 
@@ -58,7 +27,15 @@ const COLLAPSED_BRANCHES = [
 ] as const;
 const OPEN_BRANCH = "iss-9582-beta-only";
 
-// Wide enough for the grid rather than the narrow-viewport card list.
+const PRIMARY_GROUPING_FIELD = "Primary grouping field";
+const OWNER_GROUP_OPTION = "Owner";
+const RETIRED_OWNER_GROUP_OPTION = "Author";
+const PRIORITY_GROUP_OPTION = "Priority";
+const REPOSITORY_GROUP_OPTION = "Repository";
+const PRIORITY_GROUP_VALUE = /^priority:/;
+const NO_PRIORITY_BAND_LABEL = new RegExp(`^${PRIORITY_LABEL_NONE}`);
+const GROUP_HEADER_ROW = "[data-grid-group-header]";
+
 const DESKTOP_VIEWPORT = { height: 900, width: 1440 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -84,6 +61,7 @@ test.describe("Branches group + collapsed deep link (ISS-9582)", () => {
         [BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY]: true,
       });
 
+    let collapsedPriorityKey: string | null = null;
     try {
       await initializeDesktopProfileSchema(userDataDir);
 
@@ -117,7 +95,6 @@ test.describe("Branches group + collapsed deep link (ISS-9582)", () => {
         });
       }
 
-      // First real subject — the counterfactual: grouped, nothing collapsed.
       const open = await launchDesktopApp({
         beforeLaunch: seedFlags,
         env,
@@ -137,12 +114,57 @@ test.describe("Branches group + collapsed deep link (ISS-9582)", () => {
           await expect(branchLink(panel, branchName)).toBeVisible();
         }
 
+        await panel
+          .getByRole("button", { exact: true, name: "Groups: 1" })
+          .click();
+        await open.page
+          .getByRole("combobox", { exact: true, name: PRIMARY_GROUPING_FIELD })
+          .click();
+        await expect(
+          open.page.getByRole("option", {
+            exact: true,
+            name: OWNER_GROUP_OPTION,
+          })
+        ).toBeVisible();
+        await expect(
+          open.page.getByRole("option", {
+            exact: true,
+            name: RETIRED_OWNER_GROUP_OPTION,
+          })
+        ).toHaveCount(0);
+
+        await open.page
+          .getByRole("option", { exact: true, name: PRIORITY_GROUP_OPTION })
+          .click();
+        await open.page.keyboard.press("Escape");
+        const priorityBand = bandHeader(panel, NO_PRIORITY_BAND_LABEL);
+        await expect(priorityBand).toBeVisible({ timeout: 30_000 });
+        await priorityBand.click();
+        await expect(priorityBand).toHaveAttribute("aria-expanded", "false");
+        await expect
+          .poll(() => hashParams(open.page).get(COLLAPSED_PARAM))
+          .not.toBeNull();
+        expect(hashParams(open.page).get(GROUP_PARAM)).toMatch(
+          PRIORITY_GROUP_VALUE
+        );
+        collapsedPriorityKey = hashParams(open.page).get(COLLAPSED_PARAM);
+        await panel
+          .getByRole("button", { exact: true, name: "Groups: 1" })
+          .click();
+        await open.page
+          .getByRole("combobox", { exact: true, name: PRIMARY_GROUPING_FIELD })
+          .click();
+        await open.page
+          .getByRole("option", { exact: true, name: REPOSITORY_GROUP_OPTION })
+          .click();
+        await open.page.keyboard.press("Escape");
+        await expect(bandHeader(panel, COLLAPSED_BAND_LABEL)).toBeVisible();
+
         expect(open.pageErrors).toEqual([]);
       } finally {
         await open.cleanup();
       }
 
-      // Second real subject — the claim: the named band is collapsed, the other is open.
       const linked = await launchDesktopApp({
         beforeLaunch: seedFlags,
         env,
@@ -155,7 +177,6 @@ test.describe("Branches group + collapsed deep link (ISS-9582)", () => {
         });
         const collapsedBand = bandHeader(panel, COLLAPSED_BAND_LABEL);
         const openBand = bandHeader(panel, OPEN_BAND_LABEL);
-        // Positive anchors before the absences, so an empty list cannot pass.
         await expect(collapsedBand).toBeVisible({ timeout: 30_000 });
         await expect(openBand).toBeVisible();
         await expect(branchLink(panel, OPEN_BRANCH)).toBeVisible();
@@ -169,6 +190,28 @@ test.describe("Branches group + collapsed deep link (ISS-9582)", () => {
       } finally {
         await linked.cleanup();
       }
+
+      const priorityLinked = await launchDesktopApp({
+        beforeLaunch: seedFlags,
+        env,
+        keepUserDataDir: true,
+        userDataDir,
+      });
+      try {
+        const panel = await openBranchesLink(priorityLinked.page, {
+          collapsed: collapsedPriorityKey ?? undefined,
+          group: "priority:asc",
+        });
+        const priorityBand = bandHeader(panel, NO_PRIORITY_BAND_LABEL);
+        await expect(priorityBand).toBeVisible({ timeout: 30_000 });
+        await expect(priorityBand).toHaveAttribute("aria-expanded", "false");
+        for (const branchName of [...COLLAPSED_BRANCHES, OPEN_BRANCH]) {
+          await expect(branchLink(panel, branchName)).toHaveCount(0);
+        }
+        expect(priorityLinked.pageErrors).toEqual([]);
+      } finally {
+        await priorityLinked.cleanup();
+      }
     } finally {
       fs.rmSync(userDataDir, { force: true, recursive: true });
       fs.rmSync(claudeHome, { force: true, recursive: true });
@@ -177,18 +220,13 @@ test.describe("Branches group + collapsed deep link (ISS-9582)", () => {
   });
 });
 
-/**
- * Open Branches straight on the link, so the list mounts reading its params.
- * Keep-alive holds a view's first mount, so the hash must carry the params the
- * first time Branches is visited in this launch.
- */
 async function openBranchesLink(
   page: Page,
-  { collapsed }: { collapsed?: string }
+  { collapsed, group = "repo:asc" }: { collapsed?: string; group?: string }
 ): Promise<Locator> {
   await page.setViewportSize(DESKTOP_VIEWPORT);
   const params = new URLSearchParams();
-  params.append(GROUP_PARAM, "repo:asc");
+  params.append(GROUP_PARAM, group);
   if (collapsed !== undefined) {
     params.append(COLLAPSED_PARAM, collapsed);
   }
@@ -206,12 +244,17 @@ async function openBranchesLink(
   return panel;
 }
 
-/** A band's collapse toggle: the grid button with `aria-expanded` and that label. */
 function bandHeader(panel: Locator, label: RegExp): Locator {
   return panel
     .getByRole("grid")
+    .locator(GROUP_HEADER_ROW)
     .getByRole("button", { name: label })
     .and(panel.page().locator("[aria-expanded]"));
+}
+
+function hashParams(page: Page): URLSearchParams {
+  const hash = new URL(page.url()).hash;
+  return new URLSearchParams(hash.slice(hash.indexOf("?") + 1));
 }
 
 function branchLink(panel: Locator, branchName: string): Locator {

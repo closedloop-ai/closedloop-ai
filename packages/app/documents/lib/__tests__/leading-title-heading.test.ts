@@ -33,8 +33,6 @@ describe("bodyLeadsWithTitleHeading (ISS-5006)", () => {
     expect(bodyLeadsWithTitleHeading(`# ${TITLE} #\n`, TITLE)).toBe(true);
   });
 
-  // The negative case ISS-5006 could not test in production: a body that does
-  // NOT lead with the title must keep its first heading.
   it("leaves a body whose first heading is different alone", () => {
     expect(bodyLeadsWithTitleHeading("# Background\n\nBody.", TITLE)).toBe(
       false

@@ -6,23 +6,12 @@ import {
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Companion to cell-primitives.test.tsx (ISS-6384), which already pins the
- * zero/unknown/loading trio and the basic comparator cases. This file covers
- * what that one does not: the populated-count render, the two interactive
- * wrappers actually wearing a chip (not just avoiding one), alignment on the
- * interactive branch, string-vs-object pluralization at count one, and the
- * pure helpers exercised directly rather than through a render loop.
- */
-
 afterEach(cleanup);
 
 describe("CountCell", () => {
   it("renders a positive count through the shared grouping formatter", () => {
     render(<CountCell count={12_847} noun="tokens" />);
 
-    // Grouped digits, not a raw run — the component docstring calls this out
-    // as the reason the shared formatter exists.
     expect(screen.getByText("12,847")).toBeInTheDocument();
     expect(screen.getByText("12,847 tokens")).toBeInTheDocument();
   });
@@ -40,9 +29,6 @@ describe("CountCell", () => {
       />
     );
 
-    // The plain-count branch is pinned elsewhere as carrying NO chip; this is
-    // the other half of that contract — the interactive branch must actually
-    // wear one, not just avoid an unstyled bare link.
     const link = screen.getByRole("link", { name: "4 linked sessions" });
     expect(link).toHaveAttribute("data-slot", "chip");
   });
@@ -71,8 +57,6 @@ describe("CountCell", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "4 linked sessions" }));
 
-    // Not just "no button rendered" — the handler must be truly unreachable,
-    // not merely unattached to a visible control.
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -95,10 +79,7 @@ describe("CountCell", () => {
       </>
     );
 
-    // A string noun is used verbatim for every count — the docstring warns
-    // this ships "1 linked sessions" — and that is what this pins.
     expect(screen.getByText("1 linked sessions")).toBeInTheDocument();
-    // The object form is the one that actually collapses to the singular.
     expect(screen.getByText("1 linked session")).toBeInTheDocument();
   });
 
@@ -120,9 +101,6 @@ describe("CountCell", () => {
   });
 
   it("sorts an unknown count last without the direction flip that governs known values", () => {
-    // The null branch returns before the ascending/descending switch, so a
-    // descending compare produces the SAME sign as ascending here — the
-    // opposite of what direction does when both values are known.
     expect(compareCountValues(5, null)).toBeLessThan(0);
     expect(compareCountValues(5, null, "desc")).toBeLessThan(0);
     expect(compareCountValues(null, 5)).toBeGreaterThan(0);

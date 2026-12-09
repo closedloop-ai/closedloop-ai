@@ -1,24 +1,3 @@
-/**
- * Reads design-system theme tokens straight out of `globals.css` (ISS-5335).
- *
- * WHY THIS IS A SEPARATE MODULE, and why the name ends in `.node`: this reads
- * the filesystem, so it must never end up in a browser-context type graph.
- * `contrast.ts` is imported by the desktop RENDERER's test suite, whose tsconfig
- * has no Node types — folding this into that file made `tsc -p
- * tsconfig.renderer.json` fail on `Cannot find module 'node:fs'`. Only tests
- * that already run in a Node context may import this module; everything that
- * needs to work in the renderer stays in `contrast.ts`.
- *
- * WHY PARSE THE STYLESHEET AT ALL: the alternative is a hand-copied table of
- * token values, which is SSOT-drift-by-copy. A token can be re-tuned in the
- * stylesheet — `--chart-2` and `--chart-3` were, precisely for legibility —
- * while a copied table keeps every contrast assertion measuring the stale value
- * and green. Parsing means the assertions measure the palette that ships.
- *
- * This is a parse, not a raw-text scan: nothing asserts on the file's text, and
- * a stylesheet is a declarative data file, not TypeScript source.
- */
-
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,7 +23,6 @@ const MAX_VAR_INDIRECTION_DEPTH = 10;
 
 const themeTokenCache = new Map<A11yTheme, ReadonlyMap<string, string>>();
 
-/** The declared value of `name` in `theme`'s block, e.g. `oklch(0.989 0 0)`. */
 export function themeToken(theme: A11yTheme, name: string): string {
   const value = loadThemeTokens(theme).get(name);
   if (value === undefined) {
@@ -55,7 +33,6 @@ export function themeToken(theme: A11yTheme, name: string): string {
   return value;
 }
 
-/** Whether `name` is declared in either theme block. */
 export function isThemeToken(name: string): boolean {
   return (
     loadThemeTokens(A11yTheme.Light).has(name) ||
@@ -63,18 +40,6 @@ export function isThemeToken(name: string): boolean {
   );
 }
 
-/**
- * Resolves an authored CSS colour expression to a concrete colour for `theme`.
- *
- * Handles the two indirections the product's colour maps actually author:
- * `var(--token)` (including a token whose own value is another `var()`), and
- * `color-mix(in <space>, <colour> N%, transparent)`, which per CSS Color 5
- * premultiplied mixing yields the colour at `N%` of its original alpha.
- *
- * Anything else THROWS rather than passing through. A colour form this cannot
- * measure must fail loudly — a silent passthrough would let an unmeasurable
- * value slip past a contrast floor while the assertion still read as green.
- */
 export function resolveThemeColor(theme: A11yTheme, value: string): string {
   return resolveThemeColorAtDepth(theme, value, 0);
 }
@@ -147,7 +112,6 @@ function parseThemeBlock(
 
     const match = line.match(CUSTOM_PROPERTY_PATTERN);
     if (match?.groups) {
-      // Last declaration wins, matching the cascade.
       tokens.set(match.groups.name, match.groups.value.trim());
     }
 

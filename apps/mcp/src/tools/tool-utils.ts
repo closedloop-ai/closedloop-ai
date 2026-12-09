@@ -80,16 +80,6 @@ function formatToolError(error: unknown): string {
   return parts.join("\n");
 }
 
-/**
- * Keys of `technicalDetails` allowed into the client-visible MCP error text.
- * The upstream API error `details`/`result` payloads are deliberately excluded:
- * they are arbitrary nested objects that echo raw server-side data — internal
- * paths, SQL fragments, or other sensitive information (FEA-2550). Only the
- * scalar identifier fields are surfaced, and the allowlist redacts any future
- * field by default. `message` is retained because it is the primary actionable
- * error signal for the client; callers that build `message` from raw upstream
- * bodies (see api-client.ts) remain responsible for not embedding secrets there.
- */
 const SAFE_TECHNICAL_DETAIL_KEYS = new Set(["code", "message", "timestamp"]);
 
 function sanitizeTechnicalDetails(technicalDetails: JsonObject): JsonObject {
@@ -102,13 +92,6 @@ function sanitizeTechnicalDetails(technicalDetails: JsonObject): JsonObject {
   return sanitized;
 }
 
-/**
- * Encode a user-supplied ID for safe interpolation into a URL path segment.
- * Prevents path traversal (e.g. "../../admin") by URI-encoding slashes and
- * other special characters, and by rejecting the dot segments that no encoding
- * can neutralize — see {@link isDotPathSegment}. Callers that must stay total
- * (a per-row URL builder answering `null`) check that predicate first.
- */
 export function encodePathSegment(id: string): string {
   if (isDotPathSegment(id)) {
     throw new Error(`"${id}" is not a valid path segment.`);
@@ -126,11 +109,6 @@ export function readString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/**
- * Copy only the defined entries, so optional tool inputs are forwarded to the
- * API exactly when the caller supplied them (null is a meaningful value, e.g.
- * unassign).
- */
 export function pickDefined(
   fields: Record<string, unknown>
 ): Record<string, unknown> {
@@ -189,11 +167,6 @@ export type ParentArtifactShape = {
   linkCreatedAt: string | null;
 };
 
-/**
- * Shape the artifact-link selected-parent projection into the nested MCP
- * document field. Missing endpoint values become null, but a null projection
- * remains null instead of synthesizing a parent.
- */
 export function shapeParentArtifact(
   projection: ParentArtifactProjectionInput | null | undefined
 ): ParentArtifactShape | null {
@@ -238,11 +211,6 @@ export function describeIdOrSlug(
   return `${entityLabel} UUID or user-facing slug (e.g. ${exampleText}). Pass the user's slug verbatim — the API resolves it server-side.`;
 }
 
-/**
- * Build an API query object from optional filter fields, dropping any that are
- * `undefined`. Shared by list-style tools so each doesn't re-derive the same
- * undefined-filtering logic.
- */
 export function buildQuery(
   fields: Record<string, string | undefined>
 ): Record<string, string> {
@@ -262,17 +230,6 @@ export function buildPaginatedPayload<T>(
     offset?: number;
     mapItem: (item: T) => unknown;
     defaultLimit?: number;
-    /**
-     * Authoritative counts from a server that did the paging itself.
-     *
-     * When supplied, `itemsOrPayload` IS the page the server already sliced, so
-     * this function must NOT slice it again: re-applying `.slice(offset,
-     * offset + limit)` to a 25-row page requested at `offset=25` yields an
-     * empty array, and every page after the first would silently come back
-     * empty. `total` and `hasMore` then describe the whole matching set rather
-     * than the handful of rows in memory, which is the point of asking the
-     * server for them.
-     */
     page?: { total: number; hasMore: boolean };
   }
 ): {
@@ -302,11 +259,6 @@ export function buildPaginatedPayload<T>(
     limit: resolvedLimit,
     returned: pageItems.length,
     hasMore,
-    // Advance by the page SIZE, not by how many rows survived mapping. The
-    // server paged by `limit`, so advancing by a short page would re-read rows
-    // the caller already has — and a fully-dropped page would leave
-    // `nextOffset === offset` while `hasMore` is true, which is a
-    // non-terminating loop for an agent told to page until `hasMore` is false.
     nextOffset: hasMore
       ? resolvedOffset + (serverPage ? resolvedLimit : pageItems.length)
       : null,
@@ -317,8 +269,6 @@ export function buildPaginatedPayload<T>(
 const RECEIVED_PAYLOAD_SAMPLE_MAX_CHARS = 200;
 const RECEIVED_PAYLOAD_SAMPLE_MAX_ARRAY_ITEMS = 5;
 
-// Only ever called on the non-array payloads that reach extractArrayItems'
-// error path (arrays are handled before it), so no array branch is needed.
 function describeReceivedType(value: unknown): string {
   if (value === null) {
     return "null";
@@ -326,12 +276,6 @@ function describeReceivedType(value: unknown): string {
   return typeof value;
 }
 
-/**
- * JSON-stringify a value for an error sample without walking large collections:
- * arrays are capped to a small prefix at every depth, so a shape-drift payload
- * like `{ items: [...thousands...] }` can't allocate and traverse the whole
- * collection just to build a diagnostic string.
- */
 function boundedStringifyForSample(value: unknown): string {
   const seen = new WeakSet<object>();
   try {
@@ -360,11 +304,6 @@ function boundedStringifyForSample(value: unknown): string {
   }
 }
 
-/**
- * Render a compact, safe description of an unexpected payload for error
- * messages: its runtime type plus a truncated JSON sample, so the calling
- * agent can see what actually came back instead of a shape-only complaint.
- */
 function describeReceivedPayload(value: unknown): string {
   return `type "${describeReceivedType(value)}" (sample: ${truncateString(
     boundedStringifyForSample(value),
@@ -390,17 +329,6 @@ export function extractArrayItems<T>(payload: unknown): T[] {
 export const WEBAPP_URL =
   process.env.WEBAPP_URL?.replace(/\/+$/, "") ?? "https://app.closedloop.ai";
 
-/**
- * Per-session webapp URL builder. The org slug is read through a getter per
- * URL — never from module state, and never frozen for the session's lifetime.
- * `apps/mcp` is ONE process serving every org, so a module-level slug is
- * cross-tenant state: whichever session initialized last would stamp its org's
- * slug into every other tenant's `webUrl` (ISS-6570). The getter also lets the
- * owner expire a binding it can no longer vouch for (org slugs are editable and
- * a released slug can be claimed by another org — see `session-urls.ts`). A null
- * slug degrades to org-less URLs, which the app proxy redirects to the caller's
- * own org.
- */
 export type McpUrlBuilder = {
   withOrgPrefix(path: string): string;
   buildDocumentUrlFromRecord(row: Record<string, unknown>): string | null;
@@ -409,8 +337,6 @@ export type McpUrlBuilder = {
 export function createUrlBuilder(
   getOrgSlug: () => string | null
 ): McpUrlBuilder {
-  // ISS-12855: documents route at `/documents/<slug>`; legacy per-type URLs
-  // redirect there.
   const buildDocumentUrl = (slug: string, documentType: string): string => {
     const prefix = getRoutePrefixForType(documentType) ?? DOCUMENT_ROUTE_PREFIX;
     return `${WEBAPP_URL}${buildScopedDocumentPath(
@@ -421,8 +347,6 @@ export function createUrlBuilder(
   };
 
   return {
-    // Raw prefixing for pre-resolved route paths (unified search). Entity URLs
-    // below go through the canonical `buildScopedDocumentPath` instead.
     withOrgPrefix(path: string): string {
       const orgSlug = getOrgSlug();
       return orgSlug
@@ -432,9 +356,6 @@ export function createUrlBuilder(
     buildDocumentUrlFromRecord(row: Record<string, unknown>): string | null {
       const slug = readString(row.slug);
       const docType = readString(row.type);
-      // Stay total: this builder's contract is a null webUrl for a row it
-      // cannot address, not a thrown error that would fail every sibling row
-      // in the same `.map()`.
       if (!(slug && docType) || isDotPathSegment(slug)) {
         return null;
       }
@@ -443,25 +364,10 @@ export function createUrlBuilder(
   };
 }
 
-/**
- * A segment `new URL(path, base)` RESOLVES AWAY instead of sending, so it
- * silently retargets the request: `/agent-sessions/../trace-comments` becomes
- * `/trace-comments`, the org-wide aggregate. Encoding cannot save it — the URL
- * parser strips the segment whether it is written `..` or `%2E%2E` — so every
- * consumer either rejects it or degrades, and neither value is ever a real id.
- */
 export function isDotPathSegment(id: string): boolean {
   return id === "." || id === "..";
 }
 
-/**
- * Schema for a REQUIRED entity id-or-slug tool argument. A bare `z.string()`
- * rejects a missing or blank value with the SDK's opaque
- * `-32602 … expected string, received undefined`, which an agent cannot act on
- * (ISS-7080); this attaches an actionable message that names the entity kind
- * and how to find a valid value. The schema also rejects blank, whitespace-only,
- * `.` and `..` values before they can retarget a request path.
- */
 export function requiredIdOrSlug(
   entityLabel: string,
   example: string | string[],
@@ -480,10 +386,6 @@ function formatIdOrSlugExamples(example: string | string[]): string {
   return Array.isArray(example) ? example.join(", ") : example;
 }
 
-/**
- * The actionable "missing id" message {@link requiredIdOrSlug} attaches, for a
- * handler that enforces the same requirement conditionally.
- */
 export function idOrSlugRequiredMessage(
   entityLabel: string,
   example: string | string[],
@@ -491,4 +393,12 @@ export function idOrSlugRequiredMessage(
 ): string {
   const base = `A ${entityLabel} UUID or user-facing slug is required (e.g. ${formatIdOrSlugExamples(example)}).`;
   return discoveryHint ? `${base} ${discoveryHint}` : base;
+}
+
+/**
+ * A document creator id. The API serializes a creator whose user row is gone
+ * as `""` (`toDocument`), which is not an id, so it reads as `null`.
+ */
+export function readCreatorId(value: unknown): string | null {
+  return readString(value) || null;
 }

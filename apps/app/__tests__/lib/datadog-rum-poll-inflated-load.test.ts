@@ -8,22 +8,13 @@ import {
   POLL_INFLATED_LOADING_TIME_FLOOR_MS,
   RUM_POLL_INFLATED_LOAD_ATTRIBUTE,
 } from "@/lib/datadog-rum/poll-inflated-load";
-import { COMPUTE_TARGETS_POLL_INTERVAL_MS } from "@/lib/engineer/constants";
 
-/**
- * The literals below are nanoseconds, written out rather than derived from the
- * floor, because a milliseconds/nanoseconds mix-up is the failure this file
- * exists to catch and a derived expectation would carry it.
- */
-const SETTLED_VIEW_LOADING_TIME_NS = 4_930_000_000; // 4.93s — ISS-8794 §2
-const POLLED_VIEW_LOADING_TIME_NS = 31_870_000_000; // 31.87s — ISS-8794 §2
-const ISSUES_DETAIL_MEDIAN_LOADING_TIME_NS = 32_100_000_000; // 32.1s — AC1
+const SETTLED_VIEW_LOADING_TIME_NS = 4_930_000_000;
+const POLLED_VIEW_LOADING_TIME_NS = 31_870_000_000;
+const ISSUES_DETAIL_MEDIAN_LOADING_TIME_NS = 32_100_000_000;
 
 function viewEvent(
   loadingTimeNs: number | undefined,
-  // Spread rather than a defaulted `loadingType` string, so an ABSENT
-  // `loading_type` is expressible: a default parameter also fires on an
-  // explicitly-passed `undefined` and would silently restore `initial_load`.
   loadingTypeField: { loading_type?: RumViewEvent["view"]["loading_type"] } = {
     loading_type: "initial_load",
   }
@@ -41,8 +32,6 @@ function viewEvent(
 
 describe("isPollInflatedLoadingTime", () => {
   it("reads its input as nanoseconds, not milliseconds", () => {
-    // 30_000 nanoseconds is 0.03ms. Reading it as milliseconds would put it
-    // exactly on the floor and report a 30-microsecond view as poll-inflated.
     expect(isPollInflatedLoadingTime(30_000)).toBe(false);
   });
 
@@ -73,18 +62,9 @@ describe("isPollInflatedLoadingTime", () => {
     expect(isPollInflatedLoadingTime(loadingTimeNs)).toBe(false);
   });
 
-  /**
-   * The floor is copied out of the two fleet-wide 30s polls rather than
-   * imported, so that copy needs a guard. Lowering either poll below the floor
-   * would leave a cadence the floor no longer reaches. Shorter page-local polls
-   * exist and are deliberately not covered — see the constant's own doc.
-   */
-  it("matches the two fleet-wide 30s poll cadences", () => {
+  it("matches the fleet-wide 30s sessions poll cadence", () => {
     expect(POLL_INFLATED_LOADING_TIME_FLOOR_MS).toBe(
-      Math.min(
-        COMPUTE_TARGETS_POLL_INTERVAL_MS,
-        SESSIONS_ACTIVE_ROW_REFETCH_INTERVAL_MS
-      )
+      SESSIONS_ACTIVE_ROW_REFETCH_INTERVAL_MS
     );
   });
 });
@@ -130,12 +110,6 @@ describe("scrubDatadogRumEvent view tagging", () => {
     });
   });
 
-  /**
-   * `view` is required on rum-core's `CommonProperties`, so a real resource
-   * event carries it. Omitting it here would make dropping the `event.type`
-   * check fail on a TypeError instead of on the tagging behaviour, while that
-   * same mutation is harmless in prod (no `loading_time`, so no tag).
-   */
   it("does not tag a non-view event that spans a poll", () => {
     const event = {
       type: "resource",
@@ -165,12 +139,6 @@ describe("scrubDatadogRumEvent view tagging", () => {
     });
   });
 
-  /**
-   * The isolating half of the pair above: widening the ratified set must not
-   * also widen the floor. An edit that stopped reading
-   * `isPollInflatedLoadingTime` and just wrote `true` for every ratified type
-   * leaves the tagging case green and only this one red.
-   */
   it("tags a route_change below the floor as explicitly not inflated", () => {
     const event = viewEvent(SETTLED_VIEW_LOADING_TIME_NS, {
       loading_type: "route_change",
@@ -182,16 +150,6 @@ describe("scrubDatadogRumEvent view tagging", () => {
     });
   });
 
-  /**
-   * Only `initial_load` waits for the browser load event, so a ratified
-   * `route_change` can reach `beforeSend` with `loading_time` still
-   * undefined (no post-start activity candidate). That view was never
-   * measured, so it must stay ABSENT like an unratified type — not written
-   * `false`, which the write's own contract reserves for a confirmed
-   * under-floor measurement. An edit that gates only on `loading_type`
-   * ratification (dropping the `isMeasuredLoadingTime` conjunct) leaves this
-   * red while every other case in this file stays green.
-   */
   it("leaves a route_change with no measured loading_time absent, not tagged false", () => {
     const event = viewEvent(undefined, { loading_type: "route_change" });
 
@@ -199,16 +157,6 @@ describe("scrubDatadogRumEvent view tagging", () => {
     expect(event).not.toHaveProperty("context");
   });
 
-  /**
-   * The three states the write distinguishes, driven through the production
-   * path in one case so no two of them can quietly collapse into each other:
-   * `true` is evaluated-and-inflated, `false` is evaluated-and-confirmed-
-   * under-floor, ABSENT is never-evaluated. An impossible `loading_time`
-   * belongs in the third — writing it `false` would report a confirmed
-   * under-floor load on a value that cannot be a load at all. The two tagged
-   * rows are the positive control for the absent one: a change that stopped
-   * writing anything would red them rather than pass this case.
-   */
   it("keeps evaluated-true, evaluated-false and unusable distinguishable", () => {
     const inflated = viewEvent(POLLED_VIEW_LOADING_TIME_NS);
     const settled = viewEvent(SETTLED_VIEW_LOADING_TIME_NS);
@@ -227,20 +175,6 @@ describe("scrubDatadogRumEvent view tagging", () => {
     expect(impossible).not.toHaveProperty("context");
   });
 
-  /**
-   * The whole impossible set for a nanosecond duration, not the two everyone
-   * remembers (root `AGENTS.md`, "Handling Bad or Nonsensical Data"), on Marisol
-   * Ashgrove's review of PR #7682. Zero and negative are not loads; rum-core
-   * serializes with `round(durationMs * 1e6, 0)`, so a fractional or
-   * out-of-safe-range count did not come through that path and cannot be read
-   * as a duration either. Each stays ABSENT.
-   *
-   * Narrowing `isMeasuredLoadingTime` back to rejecting only non-number and
-   * non-finite reds every row here and nothing else in this file. The first
-   * four would be written an explicit `false`, each of them divides out below
-   * the 30s floor; the last would be written an explicit `true`, because
-   * 2**53 nanoseconds divides out to 104 days.
-   */
   it.each([
     ["zero", 0],
     ["negative", -1_000_000],
@@ -257,15 +191,6 @@ describe("scrubDatadogRumEvent view tagging", () => {
     }
   );
 
-  /**
-   * `session_renewal` and `bf_cache` are the SDK's other two loading types and
-   * are deliberately outside the ratified set — see
-   * `POLL_INFLATED_LOAD_RATIFICATION`. They inflate by the same mechanism, so
-   * nothing but the ratified set keeps them untagged, and an edit that widened
-   * to "any loading type" would pass every other case in this file. These stay
-   * ABSENT rather than explicit `false`, unlike the ratified-and-settled cases
-   * above — the classifier never evaluated them.
-   */
   it.each([
     ["session_renewal", { loading_type: "session_renewal" }],
     ["bf_cache", { loading_type: "bf_cache" }],
@@ -281,14 +206,6 @@ describe("scrubDatadogRumEvent view tagging", () => {
   );
 });
 
-/**
- * The four values enumerated here are the ones rum-core 7.2.0 can emit in a
- * BROWSER (`ViewLoadingType` in `rawRumEvent.types.d.ts`); the wire union the
- * predicate is typed against carries six more that only a mobile SDK sends.
- * A NEW loading type is caught by `POLL_INFLATED_LOAD_RATIFICATION`'s
- * annotation at `tsc`, not here — this table pins the four classifications that
- * annotation cannot state.
- */
 describe("isPollInflatedLoadingType", () => {
   it.each([
     ["initial_load", true],
@@ -306,11 +223,6 @@ describe("isPollInflatedLoadingType", () => {
     expect(isPollInflatedLoadingType(undefined)).toBe(false);
   });
 
-  /**
-   * A mobile-only value: unreachable from this SDK, but inside the union the
-   * predicate is typed against, so it is the one arm the four-row table above
-   * cannot reach.
-   */
   it("does not ratify a mobile-only loading type", () => {
     expect(isPollInflatedLoadingType("view_controller_display")).toBe(false);
   });

@@ -2,12 +2,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SessionMeshHarness } from "@repo/api/src/types/session-mesh-harness";
+import { SESSION_MESH_RUNTIME_MARKER } from "@repo/api/src/types/session-mesh-local";
 import { expect, it } from "vitest";
 import { makeSessionMeshHookCommand } from "../src/main/session-mesh/session-mesh-hook-installer-core.js";
-import {
-  SESSION_MESH_RUNTIME_MARKER,
-  SessionMeshRuntimeMarker,
-} from "../src/main/session-mesh/session-mesh-runtime-marker.js";
+import { SessionMeshRuntimeMarker } from "../src/main/session-mesh/session-mesh-runtime-marker.js";
 
 it("skips Electron when inactive and only invokes a live account-bound runtime", () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "mesh-marker-"));
@@ -48,6 +47,32 @@ it("skips Electron when inactive and only invokes a live account-bound runtime",
   expect(existsSync(file)).toBe(false);
   expect(invoke()).toMatchObject({ status: 0, stdout: "" });
 });
+
+it.each([
+  [SessionMeshHarness.Claude, "Stop"],
+  [SessionMeshHarness.Claude, "SubagentStop"],
+  [SessionMeshHarness.Codex, "Stop"],
+  [SessionMeshHarness.Codex, "SubagentStop"],
+  [SessionMeshHarness.Grok, "Stop"],
+  [SessionMeshHarness.Grok, "SubagentStop"],
+])(
+  "prints {} from an inactive %s %s hook without starting the handler",
+  (harness, hookType) => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "mesh-marker-stop-"));
+    const handler = path.join(directory, "session-mesh-hook-handler.js");
+    writeFileSync(handler, "process.stdout.write('invoked');");
+    const command = makeSessionMeshHookCommand(
+      process.execPath,
+      handler,
+      hookType,
+      harness
+    );
+
+    expect(
+      spawnSync("/bin/sh", ["-c", command], { encoding: "utf8" })
+    ).toMatchObject({ status: 0, stdout: "{}" });
+  }
+);
 
 it("cannot remove a replacement process marker during old-process cleanup", () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), "mesh-marker-owner-"));

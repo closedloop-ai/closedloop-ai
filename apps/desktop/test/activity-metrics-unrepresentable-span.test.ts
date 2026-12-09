@@ -1,23 +1,3 @@
-/**
- * @file activity-metrics-unrepresentable-span.test.ts
- * @description ISS-6417 (review sweep) — the THIRD copy of the unguarded
- * timestamp normalization, the one wearing a guard that looks protective.
- *
- * `activity-metrics.ts` `toNormalizedIso` gated on `Number.isFinite` before
- * calling `toISOString`, and a nanosecond epoch PASSES that check — 1.72e18 is
- * perfectly finite, it just exceeds the ±8.64e15 ms a `Date` can hold. So the
- * rollup threw the exact `RangeError` its own docstring promised it could not
- * ("this never throws mid-import"), and one unreadable segment span took the
- * whole session's metrics row with it.
- *
- * `session_activity_segments.start_ms` is a persisted bigint column, so it is a
- * trust boundary: the in-process types do not constrain what a row already on
- * disk holds. Asserted by the surviving row's exact spend, not by "did not
- * throw" — a rollup that wrote an empty row also does not throw.
- *
- * Lives in its own file because `activity-metrics.test.ts` is at 962 lines and
- * the repo ceiling is 1,000.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -29,15 +9,6 @@ import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 const NOW = "2026-07-01T12:00:00.000Z";
 const SESSION_ID = "s-iss6417-nanos";
 
-/**
- * A span past what `Date` can represent, chosen to be one a row can ACTUALLY
- * hold. The window is narrow and real: `Date` tops out at 8.64e15 ms while the
- * libSQL driver reads an integer back as a JS number only up to
- * `Number.MAX_SAFE_INTEGER` (~9.007e15), so anything in between round-trips out
- * of storage intact and still throws in `toISOString`. A full nanosecond epoch
- * (1.7e18) is the wrong probe here — the driver rejects it on read long before
- * the normalization sees it, which would test the driver rather than the guard.
- */
 const UNREPRESENTABLE_MS = 9_000_000_000_000_000;
 
 const CLOSE = 1e-9;
@@ -67,9 +38,6 @@ test("a segment span no Date can represent does not cost the session its metrics
       NOW
     );
 
-    // One readable span, and one whose persisted `start_ms` no `Date` can
-    // represent. The readable one is the positive control: its spend can only be
-    // attributed if the rollup got past its unreadable neighbor.
     for (const seg of [
       { id: "seg-ok", startMs: 0, endMs: 100 },
       {
@@ -115,12 +83,6 @@ test("a segment span no Date can represent does not cost the session its metrics
     );
     const row = rows[0];
 
-    // A row at all is the headline: the RangeError used to abort the rollup, so
-    // the session got no metrics row whatsoever. Both segments are still in the
-    // population, and both count as covered — `isCoveredSegment` reads state and
-    // confidence, not spend, so the unreadable span's zero spend does not
-    // uncover it. The $3.00 still lands on the readable span, which is what
-    // proves the rollup ran to completion rather than writing an empty shell.
     assert.equal(row?.segment_count, 2);
     assert.equal(row?.covered_segment_count, 2);
     assert.ok(Math.abs((row?.covered_spend_usd ?? 0) - 3.0) <= CLOSE);

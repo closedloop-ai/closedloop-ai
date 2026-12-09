@@ -20,7 +20,6 @@ afterAll(() => {
   rmSync(workDir, { recursive: true, force: true });
 });
 
-/** Burn a little CPU so the profiler has samples to attribute. */
 function busyWork(): number {
   let total = 0;
   for (let index = 0; index < 2_000_000; index += 1) {
@@ -51,8 +50,6 @@ describe("cpu profiler", () => {
 
     assert.ok(existsSync(outFile), "expected the profile to be written");
     const profile = JSON.parse(readFileSync(outFile, "utf8"));
-    // The V8 CPU-profile shape DevTools and `scripts/perf/analyze-cpuprofile.ts`
-    // both consume.
     assert.ok(Array.isArray(profile.nodes) && profile.nodes.length > 0);
     assert.ok(Array.isArray(profile.samples));
     assert.ok(Array.isArray(profile.timeDeltas));
@@ -63,9 +60,6 @@ describe("cpu profiler", () => {
   test("a second stop after the lifecycle completed writes nothing", async () => {
     const outFile = path.join(workDir, "second-stop.cpuprofile");
 
-    // The previous test already ran the lifecycle to completion, so the module
-    // holds no session: a stray stop on the quit path must stay inert rather
-    // than throw or truncate an artifact.
     await stopCpuProfiler(outFile);
 
     assert.equal(existsSync(outFile), false);
@@ -76,8 +70,6 @@ describe("cpu profiler", () => {
     startCpuProfiler((message) => logged.push(message));
     busyWork();
 
-    // A directory that does not exist makes the write fail; the caller must not
-    // see it.
     await stopCpuProfiler(
       path.join(workDir, "missing-dir", "out.cpuprofile"),
       (message) => logged.push(message)

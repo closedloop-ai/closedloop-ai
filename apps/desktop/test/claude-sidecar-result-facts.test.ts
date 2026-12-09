@@ -1,9 +1,3 @@
-/**
- * ISS-12552: a Claude subagent's sidecar results are bounded
- * to 1,000 characters, so a write's receipt and a script's printed operation
- * ids are read from the FULL result before that bound, the same way the main
- * transcript lane reads them before its 4 KB cap.
- */
 import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { OperationReceiptOutcome } from "@repo/api/src/types/attribution-evidence";

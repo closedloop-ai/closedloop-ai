@@ -1,9 +1,4 @@
-/**
- * ISS-12552: the flag-on Related Sessions batch read ranks, caps and counts
- * per target in its statement, as the legacy read does, so a target touched by
- * hundreds of sessions never loads them all (apps/api/AGENTS.md, "Do not
- * materialize a platform-wide workload to emit a bounded top-N").
- */
+import { randomUUID } from "node:crypto";
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
   AttributionRelationshipKind,
@@ -241,6 +236,7 @@ function evidence(params: {
   return {
     ...params,
     claimKey: `claude:toolu_${params.targetArtifactId}`,
+    receiptId: randomUUID(),
     outcome: OperationEvidenceOutcome.Committed,
     operationKind: OperationKind.CreateVersion,
     source: OperationSource.Mcp,

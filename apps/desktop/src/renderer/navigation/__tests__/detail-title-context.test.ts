@@ -1,5 +1,13 @@
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { detailTitleKey, resolveDetailTitle } from "../detail-title-context";
+import {
+  DetailTitleProvider,
+  detailTitleKey,
+  resolveDetailAncestors,
+  resolveDetailTitle,
+  useDetailTitle,
+  usePublishDetailTitle,
+} from "../detail-title-context";
 
 describe("detailTitleKey", () => {
   it("namespaces ids by kind so a session and branch id never collide", () => {
@@ -22,10 +30,6 @@ describe("resolveDetailTitle", () => {
   });
 
   it("returns null when the published key belongs to a different detail", () => {
-    // The reported transient: the route already shows branch b-1 but the
-    // publishing effect still holds the previous session's title for one commit.
-    // Falling back to null keeps the new list's fallback ("Branch") instead of
-    // flashing the stale session name.
     expect(
       resolveDetailTitle({ key: sessionKey, title: "Session One" }, branchKey)
     ).toBeNull();
@@ -41,5 +45,48 @@ describe("resolveDetailTitle", () => {
     expect(
       resolveDetailTitle({ key: sessionKey, title: null }, sessionKey)
     ).toBeNull();
+  });
+});
+
+describe("resolveDetailAncestors", () => {
+  const documentKey = detailTitleKey("document", "DOC-1");
+  const otherKey = detailTitleKey("document", "DOC-2");
+  const ancestors = [{ label: "Platform", href: "/teams/t-1/projects" }];
+
+  it("returns the published ancestors only for the detail that published them", () => {
+    const published = { key: documentKey, title: "DOC-1 Notes", ancestors };
+
+    expect(resolveDetailAncestors(published, documentKey)).toEqual(ancestors);
+    expect(resolveDetailAncestors(published, otherKey)).toEqual([]);
+    expect(resolveDetailAncestors(published, null)).toEqual([]);
+  });
+});
+
+describe("usePublishDetailTitle", () => {
+  function renderPublisher(initial: readonly { label: string }[]) {
+    return renderHook(
+      ({ ancestors }) => {
+        usePublishDetailTitle("document:DOC-1", "DOC-1 Notes", true, ancestors);
+        return useDetailTitle();
+      },
+      { initialProps: { ancestors: initial }, wrapper: DetailTitleProvider }
+    );
+  }
+
+  it("does not republish for a new but equal ancestors array", () => {
+    const { result, rerender } = renderPublisher([{ label: "Platform" }]);
+    const published = result.current;
+
+    rerender({ ancestors: [{ label: "Platform" }] });
+
+    expect(result.current).toBe(published);
+  });
+
+  it("republishes when the ancestors change", () => {
+    const { result, rerender } = renderPublisher([{ label: "Platform" }]);
+
+    rerender({ ancestors: [{ label: "Payments" }] });
+
+    expect(result.current.ancestors).toEqual([{ label: "Payments" }]);
   });
 });

@@ -1,4 +1,3 @@
-import { DesktopCommandStatus } from "@repo/api/src/types/compute-target";
 import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
 import { DesktopDeviceSessionStatus } from "@repo/api/src/types/onboarding";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
@@ -14,12 +13,11 @@ vi.mock("@repo/database", async () => {
 });
 
 vi.mock("@/app/compute-targets/service", () => ({
-  computeTargetsService: { findOwnedById: vi.fn() },
+  computeTargetsService: { findOwnedDeviceById: vi.fn() },
 }));
 
 import {
   createModelDouble,
-  type ModelDouble,
   type Row,
 } from "@/__tests__/support/read-narrowing-projection.test-db";
 import { computeTargetsService } from "@/app/compute-targets/service";
@@ -30,37 +28,14 @@ import { desktopSessionService } from "@/app/desktop/session/service";
 import { transcriptSyncService } from "@/app/desktop/transcripts/service";
 import { TranscriptRateLimiter } from "@/app/desktop/transcripts/transcript-rate-limit";
 import { hashToken } from "@/lib/auth/token-hash";
-import { desktopCommandStore } from "@/lib/desktop-command-store";
 import {
   mockWithDbAll,
   mockWithDbCall,
   mockWithDbTx,
 } from "../utils/db-helpers";
 
-/**
- * Query narrowing for the desktop control plane (ISS-9188, ISS-9195).
- *
- * Mostly reads, plus the one WRITE whose RETURNING is itself a response body:
- * `approve`. It lives here rather than in a file of its own because the double
- * projects `update` through `select` exactly as it does a read, and the device
- * session fixture is shared — a second file would fork that fixture.
- *
- * Every case drives the production entry point against `createModelDouble`,
- * which projects the stored row through the query's `select` the way Postgres
- * does. That is what makes these assertions falsifiable: with a `select`
- * removed, the double hands back EVERY fixture column and the
- * `returnedColumns` expectation below fails. A characterization test written
- * against a plain `mockResolvedValue` would pass either way, because an
- * unselected read returns a superset and the mappers name their fields.
- *
- * Fixture rows therefore carry non-null values in the columns the production
- * code must NOT receive — a null and an absent column serialize identically, so
- * a null there would make the whole file unfalsifiable.
- */
-
 const COMPUTE_TARGET_ID = "22222222-2222-4222-8222-222222222222";
 const DEVICE_SESSION_ID = "33333333-3333-4333-8333-333333333333";
-const COMMAND_ID = "44444444-4444-4444-8444-444444444444";
 const SESSION_DETAIL_ID = "55555555-5555-4555-8555-555555555555";
 const SHA256 = "a".repeat(64);
 const DEVICE_SESSION_SECRET = "device-session-secret";
@@ -146,15 +121,6 @@ const TRANSCRIPT_SYNC_ROW_COLUMNS = [
   "pendingUploadStartedAt",
 ];
 
-const COMMAND_EVENT_COLUMNS = [
-  "commandId",
-  "sequence",
-  "eventType",
-  "eventPayload",
-  "createdAt",
-];
-
-/** Every `desktop_onboarding_device_sessions` column, secrets included. */
 function deviceSessionRow(overrides: Row = {}): Row {
   return {
     id: DEVICE_SESSION_ID,
@@ -181,7 +147,6 @@ function deviceSessionRow(overrides: Row = {}): Row {
   };
 }
 
-/** Every `desktop_authorization_codes` column, the code hash included. */
 function authorizationCodeRow(overrides: Row = {}): Row {
   return {
     id: "66666666-6666-4666-8666-666666666666",
@@ -199,7 +164,6 @@ function authorizationCodeRow(overrides: Row = {}): Row {
   };
 }
 
-/** Every `desktop_onboarding_attempts` column. */
 function onboardingAttemptRow(overrides: Row = {}): Row {
   return {
     attemptId: "attempt-1",
@@ -215,7 +179,6 @@ function onboardingAttemptRow(overrides: Row = {}): Row {
   };
 }
 
-/** Every `session_transcripts` column. */
 function transcriptRow(overrides: Row = {}): Row {
   return {
     id: "99999999-9999-4999-8999-999999999999",
@@ -258,12 +221,9 @@ const TRANSCRIPT_AUTH = {
   clerkUserId: "user_clerk_1",
 };
 
-/** Deps that let the shared transcript front door admit a request. */
 function transcriptDeps() {
   return {
     now: () => Date.parse("2026-01-01T00:00:00.000Z"),
-    // A fresh limiter per call, so the shared module-level instance's window
-    // cannot leak between cases and reject a later one.
     rateLimiter: new TranscriptRateLimiter(),
   };
 }
@@ -272,9 +232,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  vi.mocked(computeTargetsService.findOwnedById).mockResolvedValue({
+  vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValue({
     id: COMPUTE_TARGET_ID,
-  } as Awaited<ReturnType<typeof computeTargetsService.findOwnedById>>);
+  } as Awaited<ReturnType<typeof computeTargetsService.findOwnedDeviceById>>);
 });
 
 afterEach(() => {
@@ -284,8 +244,6 @@ afterEach(() => {
 describe("desktop onboarding + session credential reads", () => {
   it("exchange reads only the columns it validates and binds, never the device-session secret hash", async () => {
     const desktopOnboardingDeviceSession = createModelDouble([
-      // Approved but expired, so `exchange` rejects right after the read — the
-      // narrowing is what this asserts, not the credential issuance path.
       deviceSessionRow({
         status: DesktopDeviceSessionStatus.Approved,
         expiresAt: new Date("2020-01-01T00:00:00.000Z"),
@@ -323,10 +281,6 @@ describe("desktop onboarding + session credential reads", () => {
       organizationId: "88888888-8888-4888-8888-888888888888",
     });
 
-    // ISS-9195: asserted on the resolved row, not only on `returnedColumns`,
-    // because this row IS the approve route's response body — the double
-    // projects it exactly as `RETURNING` does, so an unnarrowed write hands
-    // back every fixture column and both expectations below fail.
     expect(approved).toEqual({
       status: DesktopDeviceSessionStatus.Approved,
       machineName: "laptop",
@@ -351,10 +305,6 @@ describe("desktop onboarding + session credential reads", () => {
       organizationId: "88888888-8888-4888-8888-888888888888",
     });
 
-    // ISS-9268: asserted on the resolved row, not only on `returnedColumns`,
-    // because this row IS what `deny` hands the approve route. The double
-    // projects it exactly as Postgres does, so with the `select` removed the
-    // whole 20-column fixture comes back and both expectations below fail.
     expect(denied).toEqual({
       userCode: "ABCD1234",
       machineName: "laptop",
@@ -364,7 +314,6 @@ describe("desktop onboarding + session credential reads", () => {
       createdAt: new Date("2026-01-01T00:00:00.000Z"),
       expiresAt: new Date("2026-01-01T01:00:00.000Z"),
     });
-    // `updateMany` returns a count alone, so the lookup is the only read here.
     expect(desktopOnboardingDeviceSession.returnedColumns).toEqual([
       DEVICE_SESSION_LOOKUP_COLUMNS,
     ]);
@@ -420,7 +369,6 @@ describe("desktop onboarding + session credential reads", () => {
 
   it("redeem reads only the bindings it verifies, never the stored code hash", async () => {
     const desktopAuthorizationCode = createModelDouble([
-      // Already redeemed, so `redeem` rejects immediately after the read.
       authorizationCodeRow({
         redeemedAt: new Date("2026-01-01T00:00:10.000Z"),
       }),
@@ -495,8 +443,6 @@ describe("transcript sync reads", () => {
   });
 
   it("the plan transaction read is narrowed too", async () => {
-    // The pooled fast-path read sees no row, so the transaction read is the one
-    // under assertion. Two doubles, because they are two different clients.
     mockWithDbCall({ sessionTranscript: createModelDouble([]) });
     const sessionTranscript = createModelDouble([transcriptRow()]);
     mockWithDbTx({ sessionTranscript });
@@ -574,62 +520,14 @@ describe("transcript sync reads", () => {
         status: TranscriptUploadStatus.Uploaded,
         permanentFailureReason: TranscriptSkipReason.TooLarge,
         sessionDetailId: SESSION_DETAIL_ID,
+        // ISS-14763: where the verified archive ends and which content it
+        // holds, read off the same row.
+        syncedByteOffset: 128,
+        rawSha256: SHA256,
       },
     });
     expect(sessionTranscript.returnedColumns).toEqual([
       TRANSCRIPT_SYNC_ROW_COLUMNS,
-    ]);
-  });
-});
-
-describe("desktop command event reads", () => {
-  it("getCommandEvents pins its RETURNING list to the five columns the wire mapper reads", async () => {
-    const desktopCommandEvent: ModelDouble = createModelDouble([
-      {
-        commandId: COMMAND_ID,
-        sequence: 1,
-        eventType: "chunk",
-        eventPayload: { text: "hello" },
-        createdAt: new Date("2026-01-01T00:00:00.000Z"),
-      },
-    ]);
-    mockWithDbCall({
-      desktopCommand: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: COMMAND_ID,
-          computeTargetId: COMPUTE_TARGET_ID,
-          operationId: "op-1",
-          status: DesktopCommandStatus.Running,
-          requestPayload: { operationId: "op-1", method: "POST", path: "/x" },
-          error: null,
-          createdAt: new Date("2026-01-01T00:00:00.000Z"),
-          startedAt: null,
-          finishedAt: null,
-          lastSequenceAcked: 0,
-          idempotencyKey: null,
-          requestFingerprint: "fp",
-        }),
-      },
-      desktopCommandEvent,
-      $queryRaw: vi.fn().mockResolvedValue([{ sequence: 1, bytes: 16 }]),
-    });
-
-    const events = await desktopCommandStore.getCommandEvents(
-      COMPUTE_TARGET_ID,
-      COMMAND_ID
-    );
-
-    expect(events).toEqual([
-      {
-        commandId: COMMAND_ID,
-        sequence: 1,
-        eventType: "chunk",
-        data: { text: "hello" },
-        createdAt: "2026-01-01T00:00:00.000Z",
-      },
-    ]);
-    expect(desktopCommandEvent.returnedColumns).toEqual([
-      COMMAND_EVENT_COLUMNS,
     ]);
   });
 });

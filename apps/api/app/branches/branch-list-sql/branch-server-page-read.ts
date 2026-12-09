@@ -4,6 +4,7 @@ import {
   type BranchListFacetResult,
   type BranchListFacets,
   type BranchServerPageQuery,
+  retiredBranchListCollaboratorsFacet,
 } from "@repo/api/src/types/branch-list-contract";
 import type { BranchStatusOrdering } from "@repo/api/src/types/branch-status-order";
 import type { Prisma } from "@repo/database";
@@ -15,12 +16,10 @@ import {
   branchListStatusLabel,
   compareFacetOptions,
 } from "@repo/lib/branches/branch-list-page";
-import { getPrismaErrorCode } from "@/lib/db-utils";
 import {
-  type BranchListEnrichmentDomain,
-  BranchListEnrichmentRead,
-  markBranchListEnrichmentUnavailable,
-} from "../branch-list-enrichment";
+  RequestPhase,
+  timeRequestPhase,
+} from "@/lib/observability/request-span-attribution";
 import type { BranchListOperationQuery } from "../branch-list-query";
 import {
   BranchListSqlAvailabilityMeasure,
@@ -33,10 +32,6 @@ type BranchServerPageSqlClient = {
   $queryRaw: <T>(query: Prisma.Sql) => Promise<T>;
 };
 
-/**
- * The page's ids, its cohort totals and all eight corpus-wide facets, read in
- * one statement. The caller hydrates and projects `pageIds` and nothing else.
- */
 export type BranchServerPageSqlSnapshot = {
   pageIds: string[];
   total: number;
@@ -45,71 +40,39 @@ export type BranchServerPageSqlSnapshot = {
   facets: BranchListFacets;
 };
 
-/**
- * Run the Branch list page read and decode its single result set.
- *
- * ISS-10297's contract — "optional enrichment must not sit on a fatal path"
- * (`apps/api/AGENTS.md`) — survives the identity reads moving INTO this
- * statement (davetho review on #7545). They are the page's only optional
- * ingredient: everything else here is the page itself. So a rejection is
- * attributed to identity, recorded on the domain, and rethrown, which is what
- * makes `readBranchListFailingOpen` re-run the whole read on a fresh
- * snapshot with the identity CTEs replaced by their UNAVAILABLE stanza. `/branches`
- * then returns its page with the Collaborator facet marked unavailable, instead
- * of the 500 a bare throw produced. Owner is the branch's assignee column
- * (ISS-12463), so it stays complete on the retry.
- *
- * A P2028 means the snapshot itself expired, so dropping optional joins cannot
- * recover its spent budget and must not buy a second full-corpus attempt.
- * Statement cancellation (57014) still permits the existing identity fallback
- * on a fresh snapshot; the second pass skips identity and cannot retry again.
- */
 export async function readBranchServerPageFromSql(
   db: BranchServerPageSqlClient,
   organizationId: string,
   operationQuery: BranchListOperationQuery,
   query: BranchServerPageQuery,
   evaluationNow: Date,
-  ordering: BranchStatusOrdering,
-  enrichment: BranchListEnrichmentDomain
+  ordering: BranchStatusOrdering
 ): Promise<BranchServerPageSqlSnapshot> {
-  const identityResolved = !enrichment.skip.has(
-    BranchListEnrichmentRead.Identity
+  const statement = branchServerPageSql(
+    organizationId,
+    operationQuery,
+    query,
+    evaluationNow,
+    ordering
   );
-  try {
-    const rows = await db.$queryRaw<BranchListSqlRow[]>(
-      branchServerPageSql(
-        organizationId,
-        operationQuery,
-        query,
-        evaluationNow,
-        ordering,
-        identityResolved
-      )
-    );
-    return decodeBranchServerPageRows(rows, ordering);
-  } catch (error) {
-    if (identityResolved && getPrismaErrorCode(error) !== "P2028") {
-      markBranchListEnrichmentUnavailable({
-        read: BranchListEnrichmentRead.Identity,
-        domain: enrichment,
-        context: { organizationId },
-        error,
-      });
-    }
-    throw error;
-  }
+  const rows = await timeRequestPhase(RequestPhase.Sql, () =>
+    db.$queryRaw<BranchListSqlRow[]>(statement)
+  );
+  return decodeBranchServerPageRows(rows, ordering);
 }
 
-/** Exported for the parity suite, which compares this against the JS kernel. */
 export function decodeBranchServerPageRows(
   rows: readonly BranchListSqlRow[],
   ordering: BranchStatusOrdering
 ): BranchServerPageSqlSnapshot {
-  const pageIds = rows
-    .filter((row) => row.kind === BranchListSqlRowKind.Page)
-    .sort((left, right) => Number(left.ord ?? 0) - Number(right.ord ?? 0))
-    .flatMap((row) => (row.value === null ? [] : [row.value]));
+  const pageRows = rows
+    .filter(
+      (row) => row.kind === BranchListSqlRowKind.Page && row.value !== null
+    )
+    .sort(compareBranchPageRows);
+  const pageIds = pageRows.flatMap((row) =>
+    row.value === null ? [] : [row.value]
+  );
   const facetRows = rows.filter(
     (row) => row.kind === BranchListSqlRowKind.Facet
   );
@@ -131,10 +94,7 @@ export function decodeBranchServerPageRows(
         facetOptions(facetRows, "owners"),
         availability("owners")
       ),
-      collaborators: dynamicFacet(
-        facetOptions(facetRows, "collaborators"),
-        availability("collaborators")
-      ),
+      collaborators: retiredBranchListCollaboratorsFacet(),
       statuses: fixedFacet(
         facetRows,
         "statuses",
@@ -157,9 +117,6 @@ export function decodeBranchServerPageRows(
         })),
         BranchListFacetAvailability.Complete
       ),
-      // The cloud list always loads the tag relation, so every row reports
-      // `available` and the fold is Complete for any population including an
-      // empty one (`projectArtifactTags`).
       tags: dynamicFacet(
         facetOptions(facetRows, "tags"),
         BranchListFacetAvailability.Complete
@@ -198,10 +155,6 @@ function dynamicFacet(
   };
 }
 
-/**
- * A fixed facet lists every offered option, including the ones no row carries —
- * `review` and `blocked` have no producer and are always zero.
- */
 function fixedFacet(
   facetRows: readonly BranchListSqlRow[],
   facet: string,
@@ -237,4 +190,22 @@ function availabilityTallies(
       measure(facet, BranchListSqlAvailabilityMeasure.NonComplete),
       measure(facet, BranchListSqlAvailabilityMeasure.Unavailable)
     );
+}
+
+function compareBranchPageRows(
+  left: BranchListSqlRow,
+  right: BranchListSqlRow
+): number {
+  const leftOrder = Number(left.ord ?? 0);
+  const rightOrder = Number(right.ord ?? 0);
+  const leftRank = Number.isFinite(leftOrder)
+    ? leftOrder
+    : Number.POSITIVE_INFINITY;
+  const rightRank = Number.isFinite(rightOrder)
+    ? rightOrder
+    : Number.POSITIVE_INFINITY;
+  if (leftRank !== rightRank) {
+    return leftRank < rightRank ? -1 : 1;
+  }
+  return String(left.value).localeCompare(String(right.value));
 }

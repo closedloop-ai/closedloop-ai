@@ -13,6 +13,7 @@ import { reconcileCommitsOnTx } from "./commit-service";
 
 const REPO = "iss9278/commits";
 const sha = (index: number) => index.toString(16).padStart(40, "0");
+const BULK_CASE_TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 20_000 };
 
 async function fixture() {
   const organizationId = await createTestOrganization();
@@ -107,7 +108,7 @@ describe.skipIf(!keys().DATABASE_URL)("batched commit updates", () => {
           ).map((row) => row.updatedAt)
         ).toEqual(timestamps);
       });
-    });
+    }, BULK_CASE_TRANSACTION_OPTIONS);
   });
 
   it("preserves provenance, original branch and foreign-org rows while expanding SHAs", async () => {

@@ -2,13 +2,6 @@ import { MoveBetweenSectionsIcon } from "@closedloop-ai/design-system/components
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * The icon is decorative: it only ever sits next to a control that already
- * carries the accessible name, so it must stay out of the accessibility tree
- * and out of the tab order. It also has to forward `size` and `className`,
- * because every caller sizes it against a DS spacing step rather than the
- * 12px default.
- */
 describe("MoveBetweenSectionsIcon", () => {
   it("stays out of the accessibility tree and the tab order", () => {
     const { container } = render(<MoveBetweenSectionsIcon />);

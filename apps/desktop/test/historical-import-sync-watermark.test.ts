@@ -1,9 +1,3 @@
-/**
- * @file historical-import-sync-watermark.test.ts
- * @description ISS-5086 regression: a newly-discovered historical transcript
- * must use import wall time for the sync watermark. Its event chronology stays
- * historical, but the new row must sort above an already-advanced cursor.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

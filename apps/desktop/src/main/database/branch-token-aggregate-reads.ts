@@ -1,13 +1,11 @@
 import { branchUsageTokenCount } from "./branch-usage-token-counts.js";
 import type { DbHostPrisma } from "./prisma-client.js";
 
-/** Branch identity accepted by the branch-scoped aggregate read. */
 export type BranchTokenAggregateKey = {
   repoFullName: string | null;
   branchName: string;
 };
 
-/** Per-`(branch, model)` token totals and both compatible cost interpretations. */
 export type BranchTokenAggregateRow = {
   repoFullName: string | null;
   branchName: string;
@@ -16,9 +14,7 @@ export type BranchTokenAggregateRow = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
-  /** Raw replicated session cost retained for `estimatedCostUsd` compatibility. */
   rawCostUsdEstimated: number | null;
-  /** Canonical cost attributed by even-splitting shared sessions once. */
   costUsdEstimated: number | null;
 };
 
@@ -36,11 +32,6 @@ type BranchTokenAggregateRawRow = {
 
 type ActiveWriteLinkSql = (linkAlias: string, artifactAlias: string) => string;
 
-/**
- * Read all Desktop branch/model aggregates while keeping Product output and
- * the attribution divisor under separate authorities (both publication-gated
- * since ISS-8148).
- */
 export function queryBranchTokenAggregateRows(
   prisma: DbHostPrisma,
   activeWriteLinkSql: ActiveWriteLinkSql,
@@ -63,10 +54,6 @@ export function queryBranchTokenAggregateRows(
     .then(mapBranchTokenAggregateRows);
 }
 
-/**
- * Read one Product-visible branch while retaining the global
- * publication-gated denominator used to attribute its shared Session cost.
- */
 export function queryBranchTokenAggregateRowsForBranch(
   prisma: DbHostPrisma,
   key: BranchTokenAggregateKey,

@@ -4,10 +4,7 @@ import type {
   GitHubInstallationInfo,
   GitHubRepository,
 } from "@repo/api/src/types/github";
-import {
-  GitHubInstallationStatus,
-  PUBLIC_GITHUB_REPOS_FEATURE_FLAG_KEY,
-} from "@repo/api/src/types/github";
+import { GitHubInstallationStatus } from "@repo/api/src/types/github";
 import {
   useConfirmDifferentAccountReset,
   useDisconnectGitHub,
@@ -19,7 +16,6 @@ import { GITHUB_CONNECT_COPY } from "@repo/app/github/lib/github-connect-copy";
 import { IntegrationConnectionCard } from "@repo/app/settings/v2/components/integration-connection-card";
 import { ConfirmationDialog } from "@repo/app/shared/components/confirmation-dialog";
 import { GitHubLogo } from "@repo/app/shared/feature-flags/github-logo";
-import { useFeatureFlagEnabled } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import {
   Alert,
   AlertDescription,
@@ -156,7 +152,6 @@ function ConnectedState({
   onDisconnect: () => void;
   isDisconnecting: boolean;
 }) {
-  // Build GitHub settings URL based on account type
   const githubSettingsUrl =
     installation.accountType === "Organization"
       ? `https://github.com/organizations/${installation.accountLogin}/settings/installations/${installation.installationId}`
@@ -254,12 +249,6 @@ function DisconnectedState({
   );
 }
 
-/**
- * PLN-634: the OAuth callback redirects here with these query params when an
- * org admin reconnects to a different GitHub account than was previously
- * linked. The dialog renders inline so the admin can confirm the destructive
- * reset before it runs.
- */
 type RequiresConfirmationParams = {
   priorAccountId: string;
   priorAccountLogin: string;
@@ -306,9 +295,7 @@ export function GitHubIntegrationCard() {
   const searchParams = useSearchParamsValue();
   const confirmReset = useConfirmDifferentAccountReset();
   const requiresConfirmation = readRequiresConfirmationParams(searchParams);
-  const publicReposEnabled = useFeatureFlagEnabled(
-    PUBLIC_GITHUB_REPOS_FEATURE_FLAG_KEY
-  );
+
   const {
     data: status,
     isError,
@@ -320,16 +307,6 @@ export function GitHubIntegrationCard() {
     useGitHubRepositories();
   const authorizeUrl = useGitHubAuthorizeHref();
   const installUrl = getGitHubConnectUrl("install");
-  // ISS-5958 M5: the personal-connect control's verb is read from the one
-  // connect copy map rather than spelled here, so it cannot drift from the
-  // gated CTAs elsewhere.
-  //
-  // Deliberately NOT the resolved per-user action: this card gates on the org's
-  // App INSTALLATION (D3), so the row beside this button says "Not connected"
-  // and "Connect GitHub to enable repository integrations" about that
-  // installation. A button that read "Reconnect GitHub" off the user's own grant
-  // would argue with its own row. Surfacing reconnect here means moving the row
-  // to the same source, which is App-installation wording and out of scope.
   const connectLabel =
     GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].ctaLabel;
   const disconnectGitHub = useDisconnectGitHub({
@@ -338,7 +315,6 @@ export function GitHubIntegrationCard() {
 
   const handleConnect = () => {
     setConnecting(true);
-    // Redirect to app's OAuth route (Clerk auth works natively there)
     globalThis.location.assign(authorizeUrl);
   };
 
@@ -351,21 +327,13 @@ export function GitHubIntegrationCard() {
     try {
       await disconnectGitHub.mutateAsync();
       toast.success("GitHub disconnected successfully");
-    } catch {
-      // Reported by the mutation's `onError` above. Swallowed so the
-      // confirmation dialog still closes on failure.
-    }
+    } catch {}
   };
 
   const handleConfirmReset = async () => {
     if (!requiresConfirmation) {
       return;
     }
-    // mutateAsync (not mutate) so the ConfirmationDialog's `await onConfirm()`
-    // actually blocks until the mutation settles. On failure the rejection
-    // propagates up, the dialog skips `onOpenChange(false)`, and the admin can
-    // retry without redoing the full OAuth flow. The global query-client
-    // onError handler surfaces the failure toast.
     await confirmReset.mutateAsync();
     toast.success("GitHub connected to the new account");
     navigation.replace("/settings");
@@ -480,11 +448,9 @@ export function GitHubIntegrationCard() {
         titleIcon={<GitHubLogo className="h-5 w-5" />}
       >
         {content}
-        {publicReposEnabled && (
-          <div className="mt-6 border-t pt-6">
-            <PublicRepositoriesSection />
-          </div>
-        )}
+        <div className="mt-6 border-t pt-6">
+          <PublicRepositoriesSection />
+        </div>
       </IntegrationConnectionCard>
 
       <ConfirmationDialog

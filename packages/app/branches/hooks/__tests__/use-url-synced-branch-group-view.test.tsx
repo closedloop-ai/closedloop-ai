@@ -17,6 +17,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthAdapterProvider } from "../../../shared/auth/provider";
 import { createStaticAuthAdapter } from "../../../shared/auth/static-auth-adapter";
+import type { FeatureFlagAdapter } from "../../../shared/feature-flags/feature-flag-adapter";
 import { FeatureFlagAdapterProvider } from "../../../shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "../../../shared/feature-flags/static-feature-flag-adapter";
 import { TABLE_PAGE_SIZE_LADDER_FEATURE_FLAG_KEY } from "../../../shared/lib/feature-flags";
@@ -33,7 +34,6 @@ import {
 } from "../../lib/branch-filter-params";
 import {
   type BranchFilters,
-  type BranchRow,
   BranchRowStatus,
   DEFAULT_BRANCH_FILTERS,
 } from "../../lib/branch-row";
@@ -42,21 +42,9 @@ import {
   DEFAULT_BRANCH_ARRANGEMENT,
 } from "../../lib/branch-saved-views";
 import { BranchSortDir, BranchSortKey } from "../../lib/branch-sort-group";
-import {
-  useUrlSyncedBranchFilterState,
-  useUrlSyncedBranchServerState,
-} from "../use-branch-filter-state";
+import { BRANCHES_REMEMBERED_VIEW } from "../../lib/branches-remembered-view";
+import { useUrlSyncedBranchServerState } from "../use-branch-filter-state";
 import { useBranchViewState } from "../use-branch-view-state";
-
-/**
- * ISS-9582 — the grouping axis and band collapse a Branches list shows, as the
- * URL and the saved view negotiate it.
- *
- * `useUrlSyncedBranchServerState` is driven with a REAL `useBranchViewState` as
- * its `groupView` source, composed in one hook the way both hosts compose them,
- * so every case crosses the actual restore from `localStorage` and the actual
- * URL writer rather than a stub that answers the same regardless of input.
- */
 
 const PERSIST_KEY = "group-view-url";
 const TEST_USER_ID = "user_test";
@@ -86,10 +74,8 @@ describe("useUrlSyncedBranchServerState grouping precedence", () => {
       ])
     );
 
-    // The stored view restored under the link, so the link is outranking a
-    // real view rather than the defaults.
     await waitFor(() =>
-      expect(result.current.view.grouping).toEqual(GROUPED_BY_OWNER)
+      expect(storedOf(result.current.view).grouping).toEqual(GROUPED_BY_OWNER)
     );
     expect(result.current.server.grouping).toEqual(GROUPED_BY_REPO);
     expect(result.current.server.collapsedGroups).toEqual({
@@ -130,13 +116,13 @@ describe("useUrlSyncedBranchServerState grouping precedence", () => {
     );
 
     await waitFor(() =>
-      expect(result.current.view.collapsedGroups[REPO_AXIS]).toEqual(["a/b"])
+      expect(
+        storedOf(result.current.view).collapsedGroups?.[REPO_AXIS]
+      ).toEqual(["a/b"])
     );
     expect(result.current.server.grouping).toEqual(
       branchGrouping("repo", TableGroupOrder.Custom)
     );
-    // The stored repo axis is replaced by the link's "all open"; the axis the
-    // link says nothing about keeps what the reader collapsed.
     expect(result.current.server.collapsedGroups).toEqual({
       [OWNER_AXIS]: ["Alex"],
     });
@@ -160,7 +146,6 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
     await waitFor(() =>
       expect(result.current.server.grouping).toEqual(GROUPED_BY_OWNER)
     );
-    // Restored AFTER mount: the first render still held the defaults.
     expect(seenGroupings[0]).toEqual(EMPTY_TABLE_GROUPING);
 
     act(() => result.current.server.setPage(1));
@@ -183,15 +168,13 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
       wrapper: providers(navigation.adapter),
     });
     await waitFor(() =>
-      expect(result.current.view.grouping).toEqual(GROUPED_BY_OWNER)
+      expect(storedOf(result.current.view).grouping).toEqual(GROUPED_BY_OWNER)
     );
     const next: TableCollapsedGroups = {
       [OWNER_AXIS]: ["Alex"],
       [REPO_AXIS]: ["acme/web", "acme/api"],
     };
 
-    // The gesture as the page composes it: commit, then one replace from the
-    // controls that own the facets.
     act(() => {
       result.current.server.commitCollapsedGroups(next);
       result.current.server.replaceViewParams();
@@ -203,8 +186,6 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
       "acme/web",
       "acme/api",
     ]);
-    // The gesture writes the whole view the reader is looking at — the linked
-    // grouping included — to the saved view.
     await waitFor(() => {
       const persisted = JSON.parse(
         localStorage.getItem(LIVE_VIEW_STORAGE_KEY) ?? "{}"
@@ -213,8 +194,11 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
       expect(persisted.grouping).toEqual(GROUPED_BY_REPO);
     });
 
-    // The link no longer outranks the saved view, so a later change to it shows.
-    act(() => result.current.view.setGrouping(GROUPED_BY_STATUS));
+    act(() =>
+      result.current.view.remembered.store.write({
+        grouping: GROUPED_BY_STATUS,
+      })
+    );
     expect(result.current.server.grouping).toEqual(GROUPED_BY_STATUS);
   });
 
@@ -251,7 +235,7 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
       wrapper: providers(navigation.adapter),
     });
     await waitFor(() =>
-      expect(result.current.view.grouping).toEqual(GROUPED_BY_OWNER)
+      expect(storedOf(result.current.view).grouping).toEqual(GROUPED_BY_OWNER)
     );
     const arrangement: BranchAppliedArrangement = {
       ...DEFAULT_BRANCH_ARRANGEMENT,
@@ -261,7 +245,6 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
       sortKey: BranchSortKey.Name,
     };
 
-    // One act, no render between, which is how `useBranchSavedViews` calls them.
     act(() => {
       result.current.server.applyArrangement(arrangement);
       result.current.server.handleFiltersChange(
@@ -275,9 +258,10 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
     expect(applied.getAll(TABLE_COLLAPSED_GROUP_PARAM)).toEqual([
       BranchRowStatus.Merged,
     ]);
-    // The link's statement is gone: the stored view now decides what shows.
     expect(result.current.server.grouping).toEqual(GROUPED_BY_STATUS);
-    act(() => result.current.view.setGrouping(GROUPED_BY_OWNER));
+    act(() =>
+      result.current.view.remembered.store.write({ grouping: GROUPED_BY_OWNER })
+    );
     expect(result.current.server.grouping).toEqual(GROUPED_BY_OWNER);
 
     act(() => {
@@ -293,52 +277,10 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
     expect(ungrouped.has(TABLE_COLLAPSED_GROUP_PARAM)).toBe(false);
   });
 
-  it("re-asserts the grouping params on the legacy filter hook's write", async () => {
-    seedStoredView(GROUPED_BY_OWNER, { [OWNER_AXIS]: ["Sam"] });
-    const navigation = createMemoryNavigation({ initialPath: BRANCHES_PATH });
-    const { result } = renderHook(() => useComposedWithLegacy(), {
-      wrapper: providers(navigation.adapter),
-    });
-    await waitFor(() =>
-      expect(result.current.server.grouping).toEqual(GROUPED_BY_OWNER)
-    );
-
-    act(() => result.current.legacy.handleFiltersChange(ownerFilter("Alex")));
-
-    const params = currentParams(navigation.getCurrentHref());
-    expect(params.getAll(BRANCH_FILTER_PARAMS.owners)).toEqual(["Alex"]);
-    expect(params.getAll(TABLE_GROUP_PARAM)).toEqual(["owner:asc"]);
-    expect(params.getAll(TABLE_COLLAPSED_GROUP_PARAM)).toEqual(["Sam"]);
-  });
-
-  it("keeps the legacy hook's facet when a band change is written through its writer", async () => {
-    seedStoredView(GROUPED_BY_OWNER, EMPTY_TABLE_COLLAPSED_GROUPS);
-    // A snapshot that never sees a write, so only filters re-asserted from the
-    // legacy hook's own state can keep the owner in the URL.
-    const navigation = createStaleSearchSnapshotNavigation(BRANCHES_PATH);
-    const { result } = renderHook(() => useComposedWithLegacy(), {
-      wrapper: providers(navigation.adapter),
-    });
-    await waitFor(() =>
-      expect(result.current.server.grouping).toEqual(GROUPED_BY_OWNER)
-    );
-
-    act(() => result.current.legacy.handleFiltersChange(ownerFilter("Alex")));
-    act(() => {
-      result.current.server.commitCollapsedGroups({ [OWNER_AXIS]: ["Sam"] });
-      result.current.legacy.replaceViewParams();
-    });
-
-    const params = currentParams(navigation.getCurrentHref());
-    expect(params.getAll(BRANCH_FILTER_PARAMS.owners)).toEqual(["Alex"]);
-    expect(params.getAll(TABLE_GROUP_PARAM)).toEqual(["owner:asc"]);
-    expect(params.getAll(TABLE_COLLAPSED_GROUP_PARAM)).toEqual(["Sam"]);
-  });
-
-  it("keeps the rows-per-page when a band change is written through the legacy writer", async () => {
+  it("keeps the rows-per-page when a band change is written", async () => {
     seedStoredView(GROUPED_BY_OWNER, EMPTY_TABLE_COLLAPSED_GROUPS);
     const navigation = createStaleSearchSnapshotNavigation(BRANCHES_PATH);
-    const { result } = renderHook(() => useComposedWithLegacy(), {
+    const { result } = renderHook(() => useComposedGroupView(), {
       wrapper: providers(navigation.adapter),
     });
     await waitFor(() =>
@@ -348,59 +290,36 @@ describe("useUrlSyncedBranchServerState grouping URL writes", () => {
     act(() => result.current.server.setPageSize(50));
     act(() => {
       result.current.server.commitCollapsedGroups({ [OWNER_AXIS]: ["Sam"] });
-      result.current.legacy.replaceViewParams();
+      result.current.server.replaceViewParams();
     });
 
     const params = currentParams(navigation.getCurrentHref());
     expect(params.getAll(BRANCH_PAGE_SIZE_PARAM)).toEqual(["50"]);
     expect(params.getAll(TABLE_COLLAPSED_GROUP_PARAM)).toEqual(["Sam"]);
   });
-});
 
-const ROWS: BranchRow[] = [
-  {
-    id: "a",
-    branchName: "agent/a",
-    baseBranch: "main",
-    repo: "acme/web",
-    owner: "Alex",
-    status: BranchRowStatus.Open,
-    prNumber: null,
-    prTitle: null,
-    prUrl: null,
-    prState: null,
-    checksPassed: null,
-    checksTotal: null,
-    checksStatus: null,
-    behind: 0,
-    ahead: 1,
-    additions: 1,
-    deletions: 0,
-    sessionCount: 0,
-    commentCount: null,
-    lastActivityLabel: "1h ago",
-  },
-];
+  it("mirrors no rows-per-page until the ladder flag answers, so a stored 500 is never linked as 100", () => {
+    seedStoredView(GROUPED_BY_OWNER, EMPTY_TABLE_COLLAPSED_GROUPS, 500);
+    const navigation = createMemoryNavigation({ initialPath: BRANCHES_PATH });
+    renderHook(() => useComposedGroupView(), {
+      wrapper: providers(navigation.adapter, {
+        useFeatureFlagEnabled: () => false,
+        useFeatureFlagResolved: (key) =>
+          key !== TABLE_PAGE_SIZE_LADDER_FEATURE_FLAG_KEY,
+      }),
+    });
+
+    const params = currentParams(navigation.getCurrentHref());
+    expect(params.getAll(BRANCH_PAGE_SIZE_PARAM)).toEqual([]);
+  });
+});
 
 function useComposedGroupView() {
   const view = useBranchViewState(PERSIST_KEY, true);
   const server = useUrlSyncedBranchServerState({
-    groupView: view,
-    isRestored: view.isViewReady,
+    remembered: view.remembered,
   });
   return { server, view };
-}
-
-function useComposedWithLegacy() {
-  const composed = useComposedGroupView();
-  const legacy = useUrlSyncedBranchFilterState(
-    ROWS,
-    25,
-    true,
-    undefined,
-    composed.server.writeViewParams
-  );
-  return { ...composed, legacy };
 }
 
 function renderComposedAt(path: string) {
@@ -412,7 +331,8 @@ function renderComposedAt(path: string) {
 
 function seedStoredView(
   storedGrouping: TableGroupingState,
-  collapsedGroups: TableCollapsedGroups
+  collapsedGroups: TableCollapsedGroups,
+  pageSize?: number
 ) {
   localStorage.setItem(
     LIVE_VIEW_STORAGE_KEY,
@@ -423,6 +343,7 @@ function seedStoredView(
       dateRange: "30d",
       grouping: storedGrouping,
       hiddenColumns: [],
+      pageSize,
       sortDir: BranchSortDir.Desc,
       sortKey: BranchSortKey.LastActivity,
     })
@@ -455,7 +376,10 @@ function createStaleSearchSnapshotNavigation(initialPath: string) {
 }
 
 function providers(
-  adapter: ReturnType<typeof createMemoryNavigation>["adapter"]
+  adapter: ReturnType<typeof createMemoryNavigation>["adapter"],
+  flags: FeatureFlagAdapter = createStaticFeatureFlagAdapter({
+    enabledFlags: [TABLE_PAGE_SIZE_LADDER_FEATURE_FLAG_KEY],
+  })
 ) {
   return function Providers({ children }: { children: ReactNode }) {
     return (
@@ -465,14 +389,19 @@ function providers(
           userId: TEST_USER_ID,
         })}
       >
-        <FeatureFlagAdapterProvider
-          adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: [TABLE_PAGE_SIZE_LADDER_FEATURE_FLAG_KEY],
-          })}
-        >
+        <FeatureFlagAdapterProvider adapter={flags}>
           <NavigationProvider adapter={adapter}>{children}</NavigationProvider>
         </FeatureFlagAdapterProvider>
       </AuthAdapterProvider>
     );
+  };
+}
+
+function storedOf(view: ReturnType<typeof useBranchViewState>) {
+  const { stored } = view.remembered.store;
+  const { fields } = BRANCHES_REMEMBERED_VIEW;
+  return {
+    collapsedGroups: fields.collapsedGroups.parse(stored.collapsedGroups),
+    grouping: fields.grouping.parse(stored.grouping),
   };
 }

@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DesktopSessionRecord } from "../../../src/main/session/desktop-session-store.js";
 
-/** Prepare an opt-in, MAIN-only seed; the signing private key never leaves Electron memory. */
 export function prepareSameProcessAuthSeed(
   directory: string,
   userDataDir: string,
@@ -21,7 +20,6 @@ export function prepareSameProcessAuthSeed(
   return preloadPath;
 }
 
-/** Render fixture claims only; real availability, encryption and restore remain in Electron. */
 export function renderSameProcessAuthSeed(
   userDataDir: string,
   record: DesktopSessionRecord

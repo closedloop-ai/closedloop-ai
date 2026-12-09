@@ -13,7 +13,6 @@ const { navigate, mockUseUnifiedSearch, mockUseSearchIntellisense } =
     mockUseSearchIntellisense: vi.fn(),
   }));
 
-/** A closed intellisense view, the default, so FTS behavior is unchanged. */
 function closedIntellisense() {
   return {
     isOpen: false,
@@ -25,7 +24,6 @@ function closedIntellisense() {
   };
 }
 
-// Mock the navigation ports so no NavigationProvider is required in the test.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({
     children,
@@ -55,8 +53,6 @@ vi.mock("@repo/app/search/hooks/use-search", () => ({
     mockUseUnifiedSearch(params, options),
 }));
 
-// The intellisense controller is unit-tested separately; here it is mocked so
-// each case controls whether the structured overlay or the FTS dropdown shows.
 vi.mock("../../hooks/use-search-intellisense", () => ({
   useSearchIntellisense: (raw: string, caret: number) =>
     mockUseSearchIntellisense(raw, caret),
@@ -81,17 +77,13 @@ function hit(overrides: Partial<SearchHit> = {}): SearchHit {
   };
 }
 
-// SearchTypeahead is controlled, so drive it through a stateful host that mirrors
-// the real sidebar adapter: typing updates `value`, which re-opens the dropdown.
 function Harness({ onSelectHit }: { onSelectHit?: (h: SearchHit) => void }) {
   const [value, setValue] = useState("");
   return (
     <SearchTypeahead
       onClear={() => setValue("")}
       onSelectHit={onSelectHit}
-      onSubmit={() => {
-        /* noop */
-      }}
+      onSubmit={() => {}}
       onValueChange={setValue}
       showClear={value.length > 0}
       value={value}
@@ -104,8 +96,6 @@ describe("SearchTypeahead", () => {
     navigate.mockReset();
     mockUseUnifiedSearch.mockReset();
     mockUseSearchIntellisense.mockReset();
-    // Default: intellisense closed, so the existing FTS-suggestion cases render
-    // the free-text dropdown as before.
     mockUseSearchIntellisense.mockReturnValue(closedIntellisense());
   });
 
@@ -114,8 +104,6 @@ describe("SearchTypeahead", () => {
 
     render(<Harness />);
 
-    // Rendered idle (no interaction) → the query must be disabled so an unseen
-    // dropdown never issues an FTS request.
     expect(mockUseUnifiedSearch).toHaveBeenCalled();
     const [, options] = mockUseUnifiedSearch.mock.calls.at(-1) ?? [];
     expect(options).toEqual({ enabled: false });
@@ -136,7 +124,6 @@ describe("SearchTypeahead", () => {
     render(<Harness />);
     await user.type(screen.getByLabelText("Search"), "al");
 
-    // Type chip + highlighted snippet + org-scoped deep link.
     expect(screen.getByText("Session")).toBeInTheDocument();
     expect(screen.getByText("alpha").tagName).toBe("MARK");
     expect(
@@ -213,7 +200,6 @@ describe("SearchTypeahead", () => {
     render(<Harness />);
     await user.type(screen.getByLabelText("Search"), "al");
 
-    // The Document deep link can 404 today, so the option must NOT be a link.
     const option = screen.getByRole("option", { name: RE_ALPHA_PRD });
     expect(option.querySelector("a")).toBeNull();
     expect(screen.queryByRole("link", { name: RE_ALPHA_PRD })).toBeNull();
@@ -241,11 +227,8 @@ describe("SearchTypeahead", () => {
     render(<Harness />);
     const input = screen.getByLabelText("Search");
     await user.type(input, "al");
-    // Highlight the first suggestion, then commit with Enter.
     await user.keyboard("{ArrowDown}{Enter}");
 
-    // A non-routable hit falls through to the native submit instead of routing
-    // to a dead link.
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -270,8 +253,6 @@ describe("SearchTypeahead", () => {
     await user.type(screen.getByLabelText("Search"), "al");
     expect(screen.getByRole("listbox")).toBeInTheDocument();
 
-    // Tabbing focus out to an element outside the typeahead must close it, not
-    // leave the dropdown stuck open.
     await user.click(screen.getByRole("button", { name: "Outside" }));
     expect(screen.queryByRole("listbox")).toBeNull();
   });
@@ -292,22 +273,17 @@ describe("SearchTypeahead", () => {
     render(<Harness onSelectHit={onSelectHit} />);
     await user.type(screen.getByLabelText("Search"), "al");
 
-    // The row's interactivity is the inner Link (the option li is not itself
-    // clickable), so click the link to commit the suggestion.
     await user.click(screen.getByRole("link", { name: RE_ALPHA_SESSION }));
 
     expect(onSelectHit).toHaveBeenCalledWith(
       expect.objectContaining({ entityId: "session-1" })
     );
-    // Selecting closes the dropdown, so the listbox is gone.
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("renders the intellisense filter-key surface instead of the FTS dropdown", async () => {
     const user = userEvent.setup();
     mockUseUnifiedSearch.mockReturnValue({ data: undefined, isLoading: false });
-    // The intellisense controller reports the filter-keys surface for the typed
-    // `stat` token; the structured overlay takes the popup slot.
     mockUseSearchIntellisense.mockReturnValue({
       ...closedIntellisense(),
       isOpen: true,
@@ -326,8 +302,6 @@ describe("SearchTypeahead", () => {
     render(<Harness />);
     await user.type(screen.getByLabelText("Search"), "stat");
 
-    // The structured option renders (a key row), and the FTS query stayed
-    // disabled because the intellisense overlay owns the popup.
     expect(screen.getByRole("option", { name: RE_STATUS })).toBeInTheDocument();
     const [, options] = mockUseUnifiedSearch.mock.calls.at(-1) ?? [];
     expect(options).toEqual({ enabled: false });
@@ -358,7 +332,6 @@ describe("SearchTypeahead", () => {
     await user.type(input, "stat");
     await user.keyboard("{ArrowDown}{Enter}");
 
-    // Enter on the highlighted row commits it (rewrites the token), not a submit.
     expect(commitRow).toHaveBeenCalledWith(0);
   });
 

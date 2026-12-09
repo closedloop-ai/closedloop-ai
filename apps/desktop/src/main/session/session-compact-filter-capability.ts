@@ -10,7 +10,6 @@ const cachedCapabilities = new WeakMap<
   Promise<SessionCompactFilterCapabilities | null>
 >();
 
-/** Admit only the DB-host operation that declares this filter revision. */
 export async function supportsSessionCompactFilter(
   source: AgentSessionSyncSource,
   operation: keyof SessionCompactFilterCapabilities

@@ -2,17 +2,20 @@ import {
   KANBAN_COLUMN_GAP_PX,
   KANBAN_COLUMN_WIDTH_PX,
 } from "@repo/design-system/components/ui/layout/kanban-board";
+import { SESSION_REPLAY_BLOCK_SELECTOR } from "@repo/design-system/lib/vocabulary/session-replay-block";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactBoard } from "./artifact-board";
 import {
   ArtifactBoardDropPosition,
+  ArtifactBoardFieldSlot,
   type ArtifactBoardItem,
   type ArtifactBoardLane,
   type ArtifactBoardMove,
@@ -27,16 +30,61 @@ import {
 const ISSUE_CARD_PATTERN = /^ISS-/;
 const SELECTED_CARD_PATTERN = /selected$/;
 
-const FIELD = { id: "owner", label: "Owner", tier: "primary" } as const;
+const FIELD = {
+  id: "owner",
+  label: "Owner",
+  slot: ArtifactBoardFieldSlot.Start,
+} as const;
 const CARD_ZERO_PATTERN = /Card 0/;
 let restoreRect: (() => void) | null = null;
 
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
+
 afterEach(() => {
-  restoreRect?.();
-  restoreRect = null;
+  try {
+    restoreRect?.();
+    restoreRect = null;
+    cleanup();
+    vi.runOnlyPendingTimers();
+    if (vi.getTimerCount() !== 0) {
+      throw new Error(
+        `${vi.getTimerCount()} fake timer(s) still pending after cleanup`
+      );
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("CT-16 AC-002/AC-004 Artifact Board virtualization", () => {
+  it.each([12, 100])(
+    "requests the next lane page near its end with %i cards",
+    async (count) => {
+      const onLaneNearEnd = vi.fn();
+      renderBoard(boardFixture(1, count), [], onLaneNearEnd);
+      const scroller = document.querySelector<HTMLElement>(
+        "[data-artifact-board-lane] .overflow-y-auto"
+      );
+      if (!scroller) {
+        throw new Error("lane scroller was not mounted");
+      }
+      Object.defineProperties(scroller, {
+        clientHeight: { configurable: true, value: 300 },
+        scrollHeight: { configurable: true, value: 1000 },
+      });
+      fireEvent.scroll(scroller);
+      expect(onLaneNearEnd).not.toHaveBeenCalled();
+      await act(async () => {
+        scroller.scrollTop = 600;
+        fireEvent.scroll(scroller);
+        await nextFrame();
+      });
+      expect(onLaneNearEnd).toHaveBeenCalledWith("lane-0");
+    }
+  );
+
   it("keeps threshold-sized boards fully mounted", () => {
     const fixture = boardFixture(
       ARTIFACT_BOARD_LANE_VIRTUALIZATION_THRESHOLD,
@@ -269,19 +317,46 @@ describe("CT-16 AC-002/AC-004 Artifact Board virtualization", () => {
     });
     expect(screen.queryByTestId("drag-preview-chip")).toBeNull();
   });
+
+  it("replay-blocks the chip carrying the dragged card's title (ISS-13467 DT-29)", async () => {
+    const fixture = boardFixture(1, 100);
+    const sourceId = fixture.lanes[0]?.rootIds[0] ?? "";
+    const destinationId = fixture.lanes[0]?.rootIds.at(-1) ?? "";
+    renderBoard(fixture, [destinationId]);
+    installDragRects(sourceId, destinationId);
+    const source = document.querySelector<HTMLElement>(
+      `[data-artifact-board-card="${sourceId}"]`
+    );
+    if (!source) {
+      throw new Error("drag source was not mounted");
+    }
+
+    fireEvent.mouseDown(source, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(source.ownerDocument, { clientX: 30, clientY: 30 });
+    const chip = await screen.findByTestId("drag-preview-chip");
+
+    expect(chip).toHaveTextContent("Card 0");
+    expect(chip.closest(SESSION_REPLAY_BLOCK_SELECTOR)).not.toBeNull();
+    fireEvent.mouseUp(source.ownerDocument, { clientX: 30, clientY: 30 });
+  });
 });
 
 function renderBoard(
   fixture: ReturnType<typeof boardFixture>,
-  selectedIds: readonly string[] = []
+  selectedIds: readonly string[] = [],
+  onLaneNearEnd?: (laneId: string) => void
 ) {
   const onMove = vi.fn<(move: ArtifactBoardMove) => void>();
-  const rendered = render(artifactBoardElement(fixture, selectedIds, onMove));
+  const rendered = render(
+    artifactBoardElement(fixture, selectedIds, onMove, onLaneNearEnd)
+  );
   return {
     ...rendered,
     onMove,
     rerenderBoard(nextSelectedIds: readonly string[]) {
-      rendered.rerender(artifactBoardElement(fixture, nextSelectedIds, onMove));
+      rendered.rerender(
+        artifactBoardElement(fixture, nextSelectedIds, onMove, onLaneNearEnd)
+      );
     },
   };
 }
@@ -289,7 +364,8 @@ function renderBoard(
 function artifactBoardElement(
   fixture: ReturnType<typeof boardFixture>,
   selectedIds: readonly string[],
-  onMove: (move: ArtifactBoardMove) => void
+  onMove: (move: ArtifactBoardMove) => void,
+  onLaneNearEnd?: (laneId: string) => void
 ) {
   return (
     <ArtifactBoard
@@ -298,6 +374,7 @@ function artifactBoardElement(
       getDropTargetLabel={(target) => target.laneId}
       items={fixture.items}
       lanes={fixture.lanes}
+      onLaneNearEnd={onLaneNearEnd}
       onMove={onMove}
       onOpen={vi.fn()}
       onSelectionChange={vi.fn()}

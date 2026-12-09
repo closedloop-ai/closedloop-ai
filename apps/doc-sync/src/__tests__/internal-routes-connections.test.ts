@@ -33,7 +33,7 @@ import {
   createDocSyncServer,
   DOC_SYNC_INTERNAL_OIDC_JWKS_UNAVAILABLE_EVENT,
 } from "../server";
-import { PUBLIC_KEYS } from "./auth/test-tokens";
+import { PUBLIC_KEYS } from "../test-support/test-tokens";
 import { waitFor } from "./integration/test-schema";
 import { memoryStorage } from "./support/memory-storage";
 
@@ -147,7 +147,6 @@ describe("POST /internal/revoke", () => {
   });
 
   it("takes a body of exactly 16 KiB, and refuses one byte more, 413", async () => {
-    // A literal bound: a test reading the constant could not catch a changed cap.
     const ofLength = (bytes: number) => {
       const envelope = JSON.stringify({ target: { userId: "" } }).length;
       return JSON.stringify({

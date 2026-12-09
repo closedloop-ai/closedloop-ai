@@ -18,22 +18,13 @@ import {
 } from "../../shared/desktop-realtime-contract";
 
 export type IpcRealtimePort = RealtimeClientPort & {
-  /** Leaves every channel and stops listening; a later join only polls. */
   dispose: () => void;
 };
 
-/**
- * PLN-2162 M4 (decision 10): the renderer's `RealtimeClientPort` over the
- * socket main holds. Listener functions cannot cross IPC, so each listener's
- * poll loop and its resync rule run here. A channel is live while main
- * reports the status `open` and the service acknowledged its join; a join
- * main refuses or never answers, an older main included, leaves it polling.
- */
 export function createIpcRealtimePort(
   api: DesktopRealtimeApi
 ): IpcRealtimePort {
   let status: RealtimeStatus = RealtimeStatus.Connecting;
-  // Bumped per pushed status, so a join's answer older than one is ignored.
   let statusEpoch = 0;
   let disposed = false;
   const entries = new Map<string, ChannelEntry>();
@@ -58,7 +49,6 @@ export function createIpcRealtimePort(
     status = next;
     for (const entry of entries.values()) {
       if (next !== RealtimeStatus.Open) {
-        // Main rejoins after every reconnect and reports each ack again.
         entry.joined = false;
       }
       updateLiveness(entry);
@@ -182,7 +172,6 @@ export function createIpcRealtimePort(
         requestJoin(entry);
       } else {
         entry.subscriptions.add(subscription);
-        // A listener added to a joined channel hears signals only from now on.
         if (entry.joined) {
           applyResyncRule(listener, Date.now());
         }
@@ -215,7 +204,6 @@ export function createIpcRealtimePort(
   };
 }
 
-/** One per `join` call, so one listener joined twice needs two leaves. */
 type Subscription = {
   listener: RealtimeChannelListener;
   poll?: PollLoop;
@@ -224,13 +212,8 @@ type Subscription = {
 type ChannelEntry = {
   channel: string;
   subscriptions: Set<Subscription>;
-  /** Main reported the service's ack for the current connection. */
   joined: boolean;
 };
-/**
- * An invoke main may refuse, or have no handler for: either way the channel
- * stays not live and its listeners poll, so the rejection is not surfaced.
- */
 function invokeQuietly(
   invoke: () => Promise<unknown>,
   onResult?: (raw: unknown) => void

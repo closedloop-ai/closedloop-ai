@@ -220,12 +220,8 @@ describe.skipIf(!hasDatabase)(
         );
         expect(settled?.consecutiveFailureCount).toBe(1);
         expect(settled?.nextRetryAt).toEqual(computeNextRetryAt(1, now));
-        // The load-bearing half: an omitted column really is left alone, so the
-        // oldest-swept-first queue is not reordered by a fault.
         expect(settled?.lastSweptAt).toEqual(sweptAt);
 
-        // And the row is genuinely out of the batch until the window elapses —
-        // the whole point of settling a throw.
         expect(await queryDueRepos(orgId, now)).toHaveLength(0);
         expect(
           await queryDueRepos(orgId, computeNextRetryAt(1, now))

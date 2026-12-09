@@ -1,20 +1,14 @@
-/**
- * @description The Settings → General "Data Collection" card: one privacy
- * toggle per local agent tool Closedloop is allowed to read.
- *
- * Extracted from `SettingsPanel.tsx` (ISS-5768) to keep that file
- * shrinking rather than growing, following the sibling pattern already
- * established by `data-sync-tab.tsx` and `labs-tab.tsx`. Behaviour is
- * unchanged.
- */
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@closedloop-ai/design-system/components/ui/card";
+import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
+import { GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { useCallback, useEffect, useState } from "react";
 import { FEATURE_FLAGS } from "../../../shared/feature-flags";
+import { DESKTOP_COLLECT_GROK_ENABLED_FEATURE_FLAG_KEY } from "../../../shared/feature-flags-collection";
 import {
   SettingsToggleRow,
   SettingsToggleRowSkeleton,
@@ -25,7 +19,16 @@ const DATA_COLLECTION_FLAGS = FEATURE_FLAGS.filter(
   (flag) => flag.category === "Data Collection"
 );
 
+const DATA_COLLECTION_FLAGS_WITHOUT_GROK = DATA_COLLECTION_FLAGS.filter(
+  (flag) => flag.key !== DESKTOP_COLLECT_GROK_ENABLED_FEATURE_FLAG_KEY
+);
+
 export function DataCollectionCard() {
+  const collectionFlags = useFeatureFlagEnabledOptional(
+    GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY
+  )
+    ? DATA_COLLECTION_FLAGS
+    : DATA_COLLECTION_FLAGS_WITHOUT_GROK;
   const [settings, setSettings] = useState<Record<string, unknown> | null>(
     null
   );
@@ -37,9 +40,6 @@ export function DataCollectionCard() {
       .getSettings()
       .then((s) => setSettings(s as Record<string, unknown>))
       .catch(() => {
-        // A failed read must not fall back to the registry default (which would
-        // render every tool ON — a privacy lie); surface an error instead of
-        // hanging on the skeleton forever.
         setLoadFailed(true);
       });
   }, []);
@@ -63,9 +63,6 @@ export function DataCollectionCard() {
     setError
   );
 
-  // Skeleton only while the first read is genuinely in flight — not after it
-  // failed (settings is still null then, but a permanent skeleton would be worse
-  // than an honest error).
   const loading = settings === null && !loadFailed;
 
   return (
@@ -87,17 +84,10 @@ export function DataCollectionCard() {
         ) : (
           <div className="space-y-3">
             {loading
-              ? // Hold the switches behind a skeleton until getSettings resolves.
-                // A privacy control must never assert a collection state it has
-                // not actually read (the registry default would render every
-                // tool ON, disabled — a small lie until the real values arrive).
-                DATA_COLLECTION_FLAGS.map((flag) => (
+              ? collectionFlags.map((flag) => (
                   <SettingsToggleRowSkeleton key={flag.key} />
                 ))
-              : DATA_COLLECTION_FLAGS.map((flag) => {
-                  // Default ON: a freshly-loaded settings record may not yet carry
-                  // the key, so fall back to the registry default rather than
-                  // treating "absent" as off.
+              : collectionFlags.map((flag) => {
                   const raw = settings?.[flag.key];
                   const value = typeof raw === "boolean" ? raw : flag.default;
                   return (

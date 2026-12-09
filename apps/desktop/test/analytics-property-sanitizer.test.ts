@@ -44,9 +44,6 @@ describe("sanitizeAnalyticsProperties arrays (ISS-10502)", () => {
   });
 
   test("drops an array on a primitive-valued key rather than shaping it (#7748 review)", () => {
-    // The relay refuses a payload WHOLE on an array outside the declared array
-    // keys, so passing a shaped array through would cost the entire event —
-    // the opposite of this function's purpose.
     const sanitized = sanitizeAnalyticsProperties({
       flow_id: "flow-1",
       step: ["welcome"],
@@ -65,12 +62,6 @@ describe("sanitizeAnalyticsProperties arrays (ISS-10502)", () => {
 });
 
 describe("sanitizeAnalyticsProperties account_mode (ISS-10913)", () => {
-  // The contract half of ISS-10913, landed and deployed AHEAD of the emitter.
-  // `account_mode` was declared scalar while it was reserved, so the array
-  // branch below dropped it outright and the cloud API would have rejected the
-  // whole event. All THREE readers key off that one declaration — this
-  // sanitizer, the renderer-event IPC guard, and the API schema — so it has to
-  // be true before anything produces a value (tamsinb on #7793/#7815).
   test("carries an account_mode array through instead of dropping it", () => {
     const sanitized = sanitizeAnalyticsProperties({
       [OnboardingAnalyticsProperty.AccountMode]: [
@@ -100,9 +91,6 @@ describe("sanitizeAnalyticsProperties account_mode (ISS-10913)", () => {
   });
 
   test("the key is declared array-valued, which is what keeps it off the drop path", () => {
-    // Pins the declaration itself: flipping it back silently re-introduces the
-    // drop, and the assertions above would then read as a sanitizer bug rather
-    // than the contract regression it actually is.
     assert.equal(
       DESKTOP_ANALYTICS_ARRAY_PROPERTY_KEYS.has(
         OnboardingAnalyticsProperty.AccountMode

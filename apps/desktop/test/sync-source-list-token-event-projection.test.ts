@@ -1,26 +1,3 @@
-/**
- * ISS-6050: a LIST read drops the two SYNC-ONLY `token_events` columns
- * (`cost_summary`, `source_identity`) in SQL, instead of omitting the stream —
- * which is what PR #4850 measured at 444MB -> 139MB and then reverted (1925c666a).
- * ISS-6050 selected them as `NULL AS`; ISS-6227 omits them from the projection.
- *
- * The revert was right: the stream feeds three consumers, and an outright
- * omission moves TWO values the Sessions list renders — the activity extent
- * behind `span`, and the autonomy score (`AutonomyChip`). Both derive
- * from the events' `created_at`, so every mapped column is kept and those stay
- * bit-identical, while the two sync-only columns — the dominant memory term,
- * and read only by the cloud sync payload builder — stop being SELECTed.
- *
- * These tests drive the real SQLite -> loadSyncedSessions boundary and assert
- * the parity by loading the SAME rows twice, once each way. The `ended_at IS
- * NULL` (running) cohort is asserted separately because it is the cohort the
- * ticket names as the risk: a session with no `endedAt` resolves its end anchor
- * from the activity timestamps rather than from a stored column.
- *
- * ISS-6212: the fixture seeds BOTH sync-only columns non-null. Seeding only
- * `cost_summary` made `sourceIdentity` trivially equal across the two reads, so
- * a projection widened to keep `source_identity` stayed green here.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -37,7 +14,6 @@ import { selectTokenEventRows } from "../src/main/database/token-event-columns.j
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -56,18 +32,12 @@ async function seedSession(
     "2026-07-10T06:00:00.000Z",
     endedAt
   );
-  // Token events deliberately extend PAST the last timeline row, so they are
-  // load-bearing for the extent: if the narrowed read lost them, `span` and the
-  // resolved end anchor would both move.
   for (const [index, createdAt] of [
     "2026-07-10T00:30:00.000Z",
     "2026-07-10T02:00:00.000Z",
     "2026-07-10T05:30:00.000Z",
   ].entries()) {
     await db.run(
-      // EVERY projected column is seeded, non-null and off its DDL default: a
-      // column left at its default reads the same nulled as unnulled, which is
-      // the ISS-6212 shape wearing a different column's name.
       `INSERT INTO token_events
          (session_id, transport_id, model, created_at, input_tokens, output_tokens,
           cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
@@ -124,8 +94,6 @@ async function withSeededDb<T>(
       now: () => "2026-07-10T06:00:00.000Z",
     });
     try {
-      // "ended" carries a stored end anchor; "running" has ended_at NULL and so
-      // must resolve its end from the activity timestamps — the risk cohort.
       await seedSession(db, "ended", "2026-07-10T05:00:00.000Z");
       await seedSession(db, "running", null);
       return await run(db);
@@ -155,8 +123,6 @@ test("ISS-6212: the narrowed list read diverges from the full read in costSummar
     assert.equal(fullEvents.length, 3, "the seeded token events all hydrated");
     assert.equal(narrowEvents.length, 3, "the narrowed read kept every event");
 
-    // The positive half of the omission assertions below: "absent in the
-    // narrowed read" is otherwise satisfied by a column the fixture never set.
     for (const event of fullEvents) {
       assert.deepEqual(
         event.costSummary,
@@ -182,8 +148,6 @@ test("ISS-6212: the narrowed list read diverges from the full read in costSummar
       );
     }
 
-    // Everything else must match exactly, including the token counts (which is
-    // why the count columns are deliberately NOT nulled — see sync-source.ts).
     assert.deepEqual(
       { ...narrow, tokenEvents: stripSyncOnlyFields(narrow) },
       { ...full, tokenEvents: stripSyncOnlyFields(full) },
@@ -194,10 +158,6 @@ test("ISS-6212: the narrowed list read diverges from the full read in costSummar
 
 test("ISS-6212/6227: the narrowed projection OMITS both sync-only columns and drops nothing else", async () => {
   await withSeededDb(async (db) => {
-    // The hydration boundary above can only see a column it seeds and maps; this
-    // reads the projection's own rows, so a third column added to the omitted
-    // set — or a mapped column dropped from the SELECT — fails without a fixture
-    // change. Issued through the reader pool, the way hydration issues it.
     const [fullRow] = await db.prisma.read((reader) =>
       selectTokenEventRows(reader, ["ended"])
     );
@@ -222,9 +182,6 @@ test("ISS-6212/6227: the narrowed projection OMITS both sync-only columns and dr
       PROJECTED_TOKEN_EVENT_COLUMNS,
       "the full projection selects exactly the pinned columns"
     );
-    // ISS-6227: the two sync-only columns leave the result set ENTIRELY rather
-    // than arriving as `NULL AS` cells. Derived from the two pinned literals, so
-    // a third column joining the omitted set still fails here.
     assert.deepEqual(
       Object.keys(narrowRow).sort(),
       PROJECTED_TOKEN_EVENT_COLUMNS.filter(
@@ -236,10 +193,6 @@ test("ISS-6212/6227: the narrowed projection OMITS both sync-only columns and dr
     assert.equal(fullRow.source_identity, STORED_SOURCE_IDENTITY);
     assert.equal(fullRow.cost_summary, STORED_COST_SUMMARY);
 
-    // Positional, not a spot-check of the two names we already know: walking the
-    // pinned list is what makes a THIRD column joining the omitted set fail here.
-    // The non-null leg on the full read doubles as the fixture's own guard — an
-    // unseeded column cannot reach the comparison below claiming to be intact.
     const fullValues: Record<string, unknown> = { ...fullRow };
     const narrowValues: Record<string, unknown> = { ...narrowRow };
     for (const column of PROJECTED_TOKEN_EVENT_COLUMNS) {
@@ -249,8 +202,6 @@ test("ISS-6212/6227: the narrowed projection OMITS both sync-only columns and dr
         `${column} is seeded non-null, so its absence is distinguishable`
       );
       if (SYNC_ONLY_COLUMNS.includes(column)) {
-        // `hasOwn`, not a falsy check: an absent property and a NULL cell are
-        // different result sets, and which one this is IS the change under test.
         assert.equal(
           Object.hasOwn(narrowRow, column),
           false,
@@ -348,10 +299,6 @@ test("ISS-6050: span and autonomy are identical narrow vs full, for an ENDED ses
 
 test("ISS-6050: omitEventData alone does NOT opt a caller into the narrowing", async () => {
   await withSeededDb(async (db) => {
-    // The cloud sync payload builder (`token-event-sync.ts`) is the one consumer
-    // of `cost_summary`/`source_identity`, and it hydrates with `omitEventData`.
-    // The two options must stay independent, or the sync payload would silently
-    // start shipping sessions with no per-event cost summary.
     const [lightHydrate] = await db.syncSource.loadSyncedSessions(
       ["ended"],
       emptyAttributionCache(),
@@ -370,11 +317,7 @@ test("ISS-6050: omitEventData alone does NOT opt a caller into the narrowing", a
   });
 });
 
-/** The fields a narrowed read omits; they are compared separately, above. */
 function stripSyncOnlyFields(session: { tokenEvents?: readonly unknown[] }) {
-  // Filtered rather than assigned `undefined`: `deepStrictEqual` distinguishes
-  // an absent key from a present-but-undefined one, and absent is the shape
-  // under test.
   return (session.tokenEvents ?? []).map((event) =>
     Object.fromEntries(
       Object.entries(event as Record<string, unknown>).filter(
@@ -399,14 +342,8 @@ const SOURCE_IDENTITY = {
 const STORED_COST_SUMMARY = JSON.stringify(COST_SUMMARY);
 const STORED_SOURCE_IDENTITY = JSON.stringify(SOURCE_IDENTITY);
 
-/** The columns the narrowing OMITS; every other projected column survives it. */
 const SYNC_ONLY_COLUMNS = ["cost_summary", "source_identity"];
 
-/**
- * Every `token_events` column a hydration SELECTs, spelled out here instead of
- * read from the projection: a list derived from what it polices cannot fail
- * when a column leaves it.
- */
 const PROJECTED_TOKEN_EVENT_COLUMNS = [
   "agent_id",
   "cache_creation_cost_usd_estimated",

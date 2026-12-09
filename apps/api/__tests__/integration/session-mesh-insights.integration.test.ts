@@ -84,10 +84,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
           })),
         });
         await db.sessionMeshMetricEvent.createMany({
-          // `messageId` is load-bearing since ISS-11435: `useful` counts the
-          // DELIVERIES a recipient rated, joined on message identity, so a
-          // verdict that names no message is deliberately not one of them. The
-          // message each user rates is the one delivered to them above.
           data: [recipient, colleague].map((user, index) => ({
             organizationId,
             userId: user.id,
@@ -100,9 +96,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
             },
           })),
         });
-        // A verdict with no message identity: its savings still aggregate (the
-        // savings sums read the event population), but it must NOT be counted as
-        // a rated delivery, so `useful` stays 1 rather than becoming 2.
         await db.sessionMeshMetricEvent.createMany({
           data: [
             {

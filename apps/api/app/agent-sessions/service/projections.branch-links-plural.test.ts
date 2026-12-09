@@ -1,12 +1,3 @@
-// ISS-8427: `AgentSessionDetail.branches` — every branch a session touched.
-//
-// The sibling `projections.branch-link.test.ts` covers the SCALAR
-// `branchArtifactId`, and its only multi-link case carries exactly one `Wrote`
-// branch, so nothing there ever ran a session with several eligible branches
-// through the derivation. This file owns that fixture: the reported record's
-// shape (five authored-PR branches, one pushed branch with no PR, two prose-only
-// mentions), which is the population the scalar was silently choosing one of.
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import {
@@ -37,12 +28,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
 
 const REPOSITORY_FULL_NAME = "closedloop-ai/closedloop-ai";
 
-/**
- * The reported session's own branch names and PR numbers, transcribed from
- * ISS-8427 rather than read back out of the derivation. The five authored-PR
- * branches are listed in the order their links were created, so the LAST is the
- * one the scalar `branch` renders today.
- */
 const AUTHORED_PR_BRANCHES = [
   { branchName: "worktree-iss-5517-facet-counts", prNumber: 5517 },
   { branchName: "worktree-iss-5551-cost-rollup", prNumber: 5551 },
@@ -53,7 +38,6 @@ const AUTHORED_PR_BRANCHES = [
 
 const PUSHED_BRANCH_WITHOUT_PR = "worktree-pln-1775-m3-m5";
 
-/** The two links the read-side gate drops: PRs the transcript merely named. */
 const PROSE_ONLY_MENTIONS = [
   { branchName: "someone-elses/hotfix-auth", prNumber: 6001 },
   { branchName: "someone-elses/docs-pass", prNumber: 6002 },
@@ -75,7 +59,6 @@ function branchTarget(branchName: string) {
   };
 }
 
-/** A session→BRANCH link: a branch the session pushed but opened no PR from. */
 function pushedBranchLink(branchName: string) {
   return {
     metadata: {
@@ -88,7 +71,6 @@ function pushedBranchLink(branchName: string) {
   };
 }
 
-/** A session→PR link whose BRANCH target is the PR's head branch. */
 function prLink({
   branchName,
   prNumber,
@@ -115,10 +97,6 @@ function prLink({
   };
 }
 
-/**
- * The reported record's link set, in `createdAt asc` order: the pushed branch
- * first, then the five authored PRs, then the two prose mentions.
- */
 function reportedSessionLinks() {
   return [
     pushedBranchLink(PUSHED_BRANCH_WITHOUT_PR),
@@ -170,10 +148,6 @@ describe("AgentSessionDetail.branches (ISS-8427)", () => {
 
   it("serves every touched branch for a session that authored five PRs", async () => {
     const detail = await findDetail(reportedSessionLinks());
-    // Written out rather than mapped from the fixture constants: a set derived
-    // from the same arrays the links were built from would pass against any
-    // derivation that echoes its input, including one that also echoed the two
-    // prose mentions.
     expect(detail?.branches?.map((entry) => entry.name)).toEqual([
       "worktree-pln-1775-m3-m5",
       "worktree-iss-5517-facet-counts",
@@ -224,10 +198,6 @@ describe("AgentSessionDetail.branches (ISS-8427)", () => {
   });
 
   it("keeps a branch reachable only through its authored PR link", async () => {
-    // The two eligibility lanes are independent: a `session_branch` link
-    // carries a participation, an authored PR link carries none. A derivation
-    // that kept only the first lane still passes every fixture above, because
-    // the reported record's PR links happen to carry a participation too.
     const detail = await findDetail([
       pushedBranchLink("worktree-pushed-only"),
       prLink({
@@ -243,10 +213,6 @@ describe("AgentSessionDetail.branches (ISS-8427)", () => {
   });
 
   it("recovers a pre-column session_branch link that states participation only in metadata", async () => {
-    // `branch_participation` was added by migration 20260723021001 with no
-    // backfill, so a link written before it carries a NULL column and is not an
-    // authored-PR link either — invisible to a column-only test, and dropped
-    // from a field whose contract says EVERY branch.
     const detail = await findDetail([
       {
         metadata: {
@@ -264,12 +230,6 @@ describe("AgentSessionDetail.branches (ISS-8427)", () => {
   });
 
   it("recovers a pre-column COMPOSITE link that declares its branch kind in linkKinds", async () => {
-    // A link that carried both roles — the session's branch link, also used as
-    // its PR link — persists as `linkKind: session_pr` with `session_branch` in
-    // `linkKinds`, the shape `isNonProseSessionBranchLink` already reads. The
-    // authored-PR lane cannot rescue this one: it declares no PR identity, so
-    // `resolveAuthoredPrLinkIdentity` returns null and the branch would be
-    // missing from a field whose contract says EVERY branch.
     const detail = await findDetail([
       {
         metadata: {
@@ -291,9 +251,6 @@ describe("AgentSessionDetail.branches (ISS-8427)", () => {
   });
 
   it("does not let a composite declaration admit a reviewed PR link", async () => {
-    // The widening is a DECLARATION check, not a relaxation of the relation
-    // rule: a merely-reviewed PR link declares no branch kind in either marker,
-    // so it stays excluded exactly as before.
     const detail = await findDetail([
       {
         metadata: {
@@ -310,9 +267,6 @@ describe("AgentSessionDetail.branches (ISS-8427)", () => {
   });
 
   it("does not let the legacy fallback admit a reviewed PR link", async () => {
-    // The metadata rule maps a `Reviewed` relation to a participation, so a
-    // fallback applied to PR links as well would readmit exactly the link both
-    // derivations exclude on purpose.
     const detail = await findDetail([
       prLink({
         branchName: "someone-elses/reviewed-only",
@@ -330,10 +284,6 @@ describe("AgentSessionDetail.branches (ISS-8427)", () => {
 
   it("still serves the unchanged scalar pair a version-skewed client reads", async () => {
     const detail = await findDetail(reportedSessionLinks());
-    // The value the panel renders TODAY: the most-recently-created authored-PR
-    // head branch. A client that never learns about `branches` must keep seeing
-    // exactly this, and it must be one of the plural set rather than a sixth
-    // answer.
     expect(detail?.branch).toBe("worktree-iss-bundled-pr-page-size");
     expect(detail?.branchArtifactId).toBe(
       branchArtifactIdFor("worktree-iss-bundled-pr-page-size")

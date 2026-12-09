@@ -1,12 +1,3 @@
-/**
- * ISS-7522 Desktop Branches corpus builder with canonical monitored activity.
- *
- * This is the same 500-row product-path shape as branches-corpus.perf.ts, but
- * every Branch link carries the persisted activity evidence the canonical
- * activity query consumes. It prevents a no-carrier fast path from being judged
- * only against the empty synthetic corpus.
- */
-
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";

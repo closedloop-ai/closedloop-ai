@@ -173,7 +173,6 @@ describe("EditableReferenceFieldCell", () => {
       );
 
       expect(onChange).toHaveBeenCalledWith(["FEA-2481", "ISS-4382"]);
-      // Multiple mode never auto-closes on selection.
       expect(screen.getByLabelText("Search issues references")).toBeTruthy();
     });
 
@@ -299,7 +298,6 @@ describe("EditableReferenceFieldCell", () => {
         screen.queryByRole("button", { name: FEA_2481_PATTERN })
       ).toBeNull();
 
-      // Toggle the trigger to close, then reopen.
       await userEvent.click(
         screen.getByRole("button", { name: "Edit artifacts reference" })
       );
@@ -321,7 +319,6 @@ describe("EditableReferenceFieldCell", () => {
       });
       await Story.run();
       const screen = within(document.body);
-      // The raw id appears in both the slug span and the label — assert it exists at all
       expect(screen.getAllByText("unknown-id-123").length).toBeGreaterThan(0);
     });
   });

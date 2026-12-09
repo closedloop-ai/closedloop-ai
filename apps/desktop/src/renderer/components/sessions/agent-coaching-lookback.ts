@@ -18,26 +18,14 @@ const WHITESPACE_PATTERN = /\s+/;
 const REPEATED_FAMILY_MIN_COUNT = 3;
 const TOP_FAMILY_LIMIT = 6;
 
-// FEA-3399: frustration heuristic. A user turn scores on "stop"/"again"-class
-// language, shouting (long ALL-CAPS runs), and pleading punctuation; nearby
-// error-event spikes amplify it. Tuned to only fire on a genuinely confident
-// peak, never a forced "crash out".
 const USER_EVENT_PATTERN = /user|prompt|steer/i;
-// Minimum score before a peak is surfaced at all — keeps the resilience tip off
-// unless the evidence is confident (no forced/fake "crash out").
 const FRUSTRATION_MIN_SCORE = 2;
 const FRUSTRATION_EXCERPT_MAX_CHARS = 160;
 const WHITESPACE_RUN_PATTERN = /\s+/g;
-// FEA-3397 fun-fact tuning.
-// Plan mode surfaces in the renderer event stream as a tool marker
-// (Claude's ExitPlanMode, Codex's update_plan) — never as a permission-mode
-// field, which does not cross the renderer DB contract. Absence of ANY marker
-// means "undetectable" (planModeRatio = null), NOT "never used plan mode".
 const PLAN_MODE_MARKER_PATTERN =
   /exit_?plan_?mode|update_?plan|\bplan[_ ]?mode\b/i;
 const TOP_PROMPT_LIMIT = 5;
 const MAX_PROMPT_PREVIEW_CHARS = 120;
-// Local hours [0, 6) count as "middle of the night" (Paxel's night-owl card).
 const NIGHT_OWL_END_HOUR = 6;
 const NIGHT_OWL_LABEL_THRESHOLD = 0.25;
 const HOURS_PER_DAY = 24;
@@ -52,19 +40,6 @@ const WEEKDAY_LABELS = [
   "Saturday",
 ];
 
-/**
- * FEA-3722 / FEA-2345: resolve the window label (in days) the Wrap header shows.
- *
- * The DB-reported `windowDays` is authoritative when present and positive: the
- * analytics query already windowed to the caller's selected range (loadTips
- * passes the same lookback to getAnalytics and here), so the payload reflects
- * the real window. That preserves the FEA-2345 contract that the payload wins.
- *
- * The reported window is 0 for an all-time query (the "unbounded" sentinel);
- * in that case — or when analytics is absent — fall back to the requested
- * range: `null` (all-time) maps to 0 so the header reads "all time"; a positive
- * request is used directly; otherwise the 30-day default.
- */
 function resolveLookbackDays(
   requestedLookbackDays: number | null | undefined,
   reportedWindowDays: number | undefined
@@ -85,18 +60,8 @@ function resolveLookbackDays(
   return DEFAULT_LOOKBACK_DAYS;
 }
 
-/**
- * Reduce the local evidence to quantified, lookback-windowed facts the
- * generator can turn into concrete claims. Pure and deterministic so it can be
- * unit-tested without the DB or the harness.
- */
 export function summarizeLookback(
   input: AgentCoachingInput,
-  // FEA-3722: the caller's selected window, used ONLY to label an all-time or
-  // analytics-absent load — the DB-reported `windowDays` stays authoritative
-  // when present (FEA-2345). `null` means all-time; a positive number is that
-  // many days; `undefined` falls back to the 30-day default. See
-  // resolveLookbackDays.
   requestedLookbackDays?: number | null
 ): AgentCoachingGroundedMetrics {
   const analytics = input.analytics;
@@ -110,16 +75,6 @@ export function summarizeLookback(
       requestedLookbackDays,
       analytics?.tokens.windowDays
     ),
-    // FEA-3837: sessionsAnalyzed/eventsAnalyzed/avgSessionDurationSec are
-    // ALL-TIME aggregates (getAnalytics `totalSessions`/`totalEvents` are
-    // unwindowed row counts; getWorkflowData `avgDurationSec` averages over all
-    // sessions), NOT windowed to the selected lookback like the token totals.
-    // The prompt (renderAgentCoachingPrompt) labels them as lifetime totals so
-    // they are never framed as within-window. When analytics is unavailable
-    // `eventsAnalyzed` falls back to `recentEvents.length` — the latest ≤200
-    // captured events (getEventFeed), a SAMPLE and NOT an all-time total — so
-    // `eventsAnalyzedIsAllTime` records which of the two the value is, and the
-    // prompt labels the fallback as a sample rather than lying with "all time".
     sessionsAnalyzed:
       analytics?.totalSessions ?? input.workflow?.stats.totalSessions ?? 0,
     eventsAnalyzed: analytics?.totalEvents ?? input.recentEvents.length,
@@ -132,8 +87,6 @@ export function summarizeLookback(
     unwrappedShellCommandRatio: computeUnwrappedShellRatio(input.recentEvents),
     shellCommandsSampled: countShellCommandsSampled(input.recentEvents),
     repeatedCommandFamilies: computeRepeatedFamilies(input.recentEvents),
-    // A failed skills read is unavailable (null), never a false 0 — see
-    // AgentCoachingInput.skillsUnavailable.
     totalSkillInvocations: input.skillsUnavailable
       ? null
       : input.skills.reduce((sum, skill) => sum + skill.invocationCount, 0),
@@ -145,20 +98,6 @@ export function summarizeLookback(
   };
 }
 
-/**
- * True only when there is at least one substantive signal to ground a coaching
- * tip in — any analyzed session, any analyzed event, any token spend, or any
- * captured recent event. When ALL of these are empty/zero the local corpus is
- * blank, so the generator has nothing to make a concrete, QUANTIFIED claim about
- * (the prompt's hard requirement) and the model correctly refuses.
- *
- * The caller uses this to short-circuit BEFORE spawning the local `claude -p`
- * harness: an empty-activity load must not burn a multi-round, ~9s-each LLM call
- * only to be refused — it falls back to the built-in seed tips instead. Kept
- * pure (derives solely from `summarizeLookback`) so it is unit-testable without
- * the DB or the harness, and deliberately conservative (requires EVERY signal to
- * be empty) so legitimate tips are never suppressed.
- */
 export function hasSubstantiveCoachingActivity(
   input: AgentCoachingInput
 ): boolean {
@@ -168,17 +107,6 @@ export function hasSubstantiveCoachingActivity(
   );
 }
 
-/**
- * Whether already-computed lookback metrics reflect any real local activity to
- * ground a tip in. The renderer calls this on the `groundedMetrics` a load
- * already returned to decide whether coaching has data yet or must keep WAITING
- * for the local corpus to populate: on the desktop startup race the coaching
- * panel mounts before the SQLite backfill finishes, so the first read sees an
- * empty corpus. Metrics-only + null-safe (null = "nothing computed yet, keep
- * waiting") so the component can reuse it without re-deriving anything, and it
- * shares the exact session/event/token signal `hasSubstantiveCoachingActivity`
- * gates generation on, so the "kick off yet?" and "wait?" decisions never drift.
- */
 export function groundedMetricsHaveActivity(
   metrics: AgentCoachingGroundedMetrics | null
 ): boolean {
@@ -190,13 +118,6 @@ export function groundedMetricsHaveActivity(
   );
 }
 
-/**
- * FEA-3399: find the single user turn with the highest heuristic frustration
- * score across the lookback window — Paxel's "your biggest crash out". Returns
- * null when no turn clears `FRUSTRATION_MIN_SCORE`, so the resilience tip is
- * only emitted on a confident peak rather than a forced one. The surviving
- * excerpt is redacted so no raw prompt text leaves the device.
- */
 export function computePeakFrustration(
   events: AgentCoachingInput["recentEvents"]
 ): PeakFrustrationSignal | null {
@@ -220,8 +141,6 @@ export function computePeakFrustration(
         score,
         nearbyErrorCount,
         excerpt: redactExcerpt(text),
-        // Read from the RAW input events, so it needs its own redaction — the
-        // request builder's map does not reach this signal.
         sessionName: event.sessionName
           ? redactSecrets(event.sessionName)
           : event.sessionName,
@@ -243,7 +162,6 @@ function userTurnText(
   return (event.summary ?? event.data ?? "").trim();
 }
 
-/** Redact secrets, collapse whitespace, and cap the length of the excerpt. */
 function redactExcerpt(text: string): string {
   const redacted = redactSecrets(text)
     .replace(WHITESPACE_RUN_PATTERN, " ")
@@ -254,11 +172,6 @@ function redactExcerpt(text: string): string {
   return `${redacted.slice(0, FRUSTRATION_EXCERPT_MAX_CHARS)}…`;
 }
 
-/**
- * Token share per model over the window (favorite model). Derived from the
- * per-model token attribution already in analytics — null when there is none,
- * so the generator omits the claim rather than inventing a model.
- */
 function computeModelMix(
   analytics: AgentCoachingInput["analytics"]
 ): AgentCoachingGroundedMetrics["modelMix"] {
@@ -284,12 +197,6 @@ function computeModelMix(
     .sort((a, b) => b.share - a.share || a.model.localeCompare(b.model));
 }
 
-/**
- * Fraction of analyzed sessions (grouped by sessionId) that show a plan-mode
- * marker. Returns null — never a false `false` — when no plan marker appears in
- * ANY event, since a harness that does not surface plan markers must read as
- * "undetectable", not "0% plan mode".
- */
 function computePlanModeRatio(
   events: AgentCoachingInput["recentEvents"]
 ): number | null {
@@ -316,11 +223,6 @@ function isPlanModeEvent(
   return PLAN_MODE_MARKER_PATTERN.test(haystack);
 }
 
-/**
- * Most-frequent normalized user prompts + average prompt length, from human
- * turns (`eventRole` SSOT). Prompt text is redacted and truncated so nothing
- * raw leaves local generation. Null when no user-turn text is captured.
- */
 function computeTopPrompts(
   events: AgentCoachingInput["recentEvents"]
 ): AgentCoachingGroundedMetrics["topPrompts"] {
@@ -356,7 +258,6 @@ function computeTopPrompts(
   };
 }
 
-/** Collapse whitespace + lowercase so trivially-different prompts group. */
 function normalizePrompt(text: string): string {
   return text.toLowerCase().replace(WHITESPACE_PATTERN, " ").trim();
 }
@@ -368,11 +269,6 @@ function truncatePrompt(text: string): string {
     : `${collapsed.slice(0, MAX_PROMPT_PREVIEW_CHARS)}…`;
 }
 
-/**
- * Hour-of-day / day-of-week activity histogram over event timestamps, plus a
- * derived cadence label ("night owl", "early bird", peak weekday). Null when no
- * event carries a parseable `createdAt`.
- */
 function computeSessionCadence(
   events: AgentCoachingInput["recentEvents"]
 ): AgentCoachingGroundedMetrics["sessionCadence"] {
@@ -439,11 +335,6 @@ function formatHour(hour: number): string {
   return `${twelve}${suffix}`;
 }
 
-/**
- * Sum `estimatedCostUsd` over rows that actually carry it. Returns null when no
- * row has a numeric cost, so callers can omit the cost claim rather than report
- * a misleading $0.
- */
 function sumOptionalCost(
   rows: ReadonlyArray<{ estimatedCostUsd?: number }>
 ): number | null {
@@ -461,13 +352,6 @@ function isShellEvent(
   return Boolean(event.toolName && SHELL_TOOL_PATTERN.test(event.toolName));
 }
 
-/**
- * The real shell commands in the sample. Uses `extractShellCommand` (not the
- * raw `event.data`) so a serialized tool event — `{"tool_input":{"command":
- * "rtk git status"}}` with `summary: null` — is tested as its actual command,
- * not as a JSON blob (which would never match the rtk prefix and count as a
- * false unwrapped command). Events with no recoverable command are dropped.
- */
 function sampledShellCommands(
   events: AgentCoachingInput["recentEvents"]
 ): string[] {
@@ -484,17 +368,12 @@ function sampledShellCommands(
   return commands;
 }
 
-/** Count of shell commands the unwrapped ratio was measured over. */
 function countShellCommandsSampled(
   events: AgentCoachingInput["recentEvents"]
 ): number {
   return sampledShellCommands(events).length;
 }
 
-/**
- * Fraction of shell commands NOT already routed through `rtk`. Null when there
- * are no shell commands to reason about (so the generator can omit the claim).
- */
 function computeUnwrappedShellRatio(
   events: AgentCoachingInput["recentEvents"]
 ): number | null {
@@ -516,9 +395,6 @@ function computeRepeatedFamilies(
     if (!isShellEvent(event)) {
       continue;
     }
-    // Use the recovered shell command (not the raw serialized event) so a
-    // `{"tool_input":{"command":…}}` blob is classified by its real command,
-    // matching the unwrapped-ratio path and findReusableCommandCandidate.
     const command = extractShellCommand(event)?.trim();
     if (!command) {
       continue;
@@ -544,7 +420,6 @@ function computeRepeatedFamilies(
     .slice(0, TOP_FAMILY_LIMIT);
 }
 
-/** First meaningful command token, ignoring an `rtk` wrapper prefix. */
 function commandFamily(command: string): string {
   const tokens = command.split(WHITESPACE_PATTERN).filter(Boolean);
   const offset = tokens[0] === "rtk" ? 1 : 0;

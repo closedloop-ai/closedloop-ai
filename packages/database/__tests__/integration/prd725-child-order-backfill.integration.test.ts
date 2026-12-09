@@ -42,8 +42,6 @@ describe.skipIf(!DATABASE_URL)("PRD-725 child-order backfill", () => {
 
   beforeEach(async () => {
     await client.query("BEGIN");
-    // The PRD-726 projection triggers (20261022022500) read the column this
-    // case drops, and did not exist before the migrations under test.
     for (const [table, trigger] of LATER_HIERARCHY_TRIGGERS) {
       await client.query(`ALTER TABLE ${table} DISABLE TRIGGER ${trigger}`);
     }

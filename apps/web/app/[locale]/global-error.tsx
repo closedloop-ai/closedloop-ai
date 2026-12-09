@@ -13,8 +13,6 @@ type GlobalErrorProperties = {
 
 const GlobalError = ({ error, reset }: GlobalErrorProperties) => {
   useEffect(() => {
-    // Sanctioned client logging: a Next App Router error boundary only renders
-    // when the app has already failed.
     log.error("global error boundary", { digest: error.digest });
   }, [error]);
 

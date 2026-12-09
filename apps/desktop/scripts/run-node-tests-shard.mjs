@@ -1,33 +1,5 @@
 // @ts-check
 
-/**
- * ISS-4638 — file-level sharding for the desktop `node:test` suite.
- *
- * Why this exists: `test:node` is 700+ files and ~526s on the `linux_4_core_arm`
- * runner, which was 77% of the single `desktop` job's `Test desktop` step and,
- * because `desktop` is a REQUIRED context that also runs on `merge_group`, the
- * floor on merge-queue dwell for every PR in the repo. node:test isolates each
- * file in its own child process, so the files are independent and can be split
- * across runners.
- *
- * Why the split lives HERE rather than inline in run-node-tests.mjs: that script
- * is a top-level side-effecting entrypoint that runs the whole suite on import,
- * so nothing in it is reachable from a test — the same reason
- * run-node-tests-outcome.mjs was carved out. A partition bug is invisible in the
- * worst way: a dropped file does not fail, it just stops running, and every
- * shard stays green. `apps/desktop/test/run-node-tests-shard.test.ts` asserts the
- * partition property (union == input, pairwise disjoint) that makes that
- * impossible.
- *
- * STRIDE, not contiguous slices. `files.filter((_, i) => i % total === index-1)`
- * is a partition for ANY (index, total) with no arithmetic to get wrong at the
- * boundary — no `Math.ceil` rounding that can drop the tail or double-count it,
- * which is the classic contiguous-slice bug. It also interleaves the
- * alphabetically-sorted file list, so a directory-shaped cluster of slow suites
- * (all `sync-*.test.ts`, say) lands across shards instead of piling into one.
- */
-
-/** `<index>/<total>`, 1-based, matching Playwright's `--shard` spelling. */
 const SHARD_SPEC_PATTERN = /^(\d+)\/(\d+)$/;
 
 /**

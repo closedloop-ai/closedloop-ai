@@ -30,11 +30,6 @@ import { PrototypeBrowserFrame as BrowserFrame } from "./prototype-browser-frame
 import { PrototypeCommentsRail as CommentsRail } from "./prototype-comments-rail";
 import { PrototypeDetailsPanel as PrototypeDetails } from "./prototype-details-panel";
 
-/**
- * Also hosted by the web-master Prototype artifact page, which renders only the
- * artifact panel (`artifactOnly`) inside its own tab chrome and supplies the
- * comments rail itself (`showCommentsRail={false}`).
- */
 export function PrototypeDetail({
   prototype,
   commentsOpen,

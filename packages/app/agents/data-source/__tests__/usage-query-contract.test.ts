@@ -9,38 +9,6 @@ import {
   USAGE_STRIPPED_FILTER_KEYS,
 } from "../agent-sessions-data-source";
 
-/**
- * ISS-6041 — the agreement between {@link USAGE_STRIPPED_FILTER_KEYS} and the URL
- * the usage read actually builds.
- *
- * The exported list is a contract other modules reason about: the desktop
- * Sessions view derives its comparison scope by dropping exactly this set, on the
- * strength of "a field the usage request never carries cannot move the usage
- * aggregate or its prior window". `toBaseFilters` states the same set a second
- * time, as a type-checked destructure. Two statements of one set drift, and the
- * drift is silent — a usage route taught to honor `search` would leave desktop
- * holding a comparison computed over an unsearched population while the figures
- * beside it were searched, with every other test still green.
- *
- * So this asserts the built URL against the list itself, both ways: nothing in
- * the list survives into the query string, and everything NOT in it does.
- */
-
-/**
- * EVERY field the filter shape can carry, which is what makes the two loops
- * below exhaustive rather than a sample.
- *
- * `Required<…>` is the load-bearing part: a hand-picked subset let a field added
- * to `AgentSessionQueryFilters` and stripped by `toBaseFilters` — but never added
- * to {@link USAGE_STRIPPED_FILTER_KEYS} — pass this suite green, because neither
- * loop can see a key the sample omits. That is precisely the drift this file
- * exists to catch, so the compiler is what enforces the sample's completeness:
- * a new field fails `tsc` here until it is given a value AND classified.
- *
- * Every value is non-empty and non-null, because `buildSearchParams` drops
- * `undefined`/`null` and emits nothing for an empty array — a field represented
- * by one of those would read as "stripped" no matter what the builder did.
- */
 const RECOGNIZED_FILTERS: Required<AgentSessionUsageQueryFilters> = {
   componentSlug: "skill::review",
   autonomyTiers: ["high"],
@@ -64,8 +32,6 @@ const RECOGNIZED_FILTERS: Required<AgentSessionUsageQueryFilters> = {
   search: "deploy",
   sortBy: "cost",
   sortDir: "asc",
-  // ISS-8335: the multi-rule sort. Non-empty, like every value here, so the loop
-  // can tell a key the builder STRIPPED from one it merely serialized to nothing.
   sorts: ["cost:asc", "status:desc"],
   startDate: "2026-07-14T00:00:00.000Z",
   status: "active",
@@ -110,10 +76,6 @@ describe("USAGE_STRIPPED_FILTER_KEYS", () => {
   );
 
   it("surfaces the ORIGINAL 400 when the legacy retry is rejected too", async () => {
-    // whitlockk review: a 400 does not name which part of the request the API
-    // rejected, so this fallback also fires for a request that is simply bad.
-    // The caller must then see the complaint about the request it MADE, not the
-    // second one about a shape it never asked for.
     const paths: string[] = [];
     const source = createHttpAgentSessionsDataSource({
       get: <T>(path: string): Promise<T> => {
@@ -132,7 +94,6 @@ describe("USAGE_STRIPPED_FILTER_KEYS", () => {
     await expect(source.usage({})).rejects.toThrow(
       "endDate must be after startDate"
     );
-    // Still exactly the one retry — the fallback is attempted, not skipped.
     expect(paths).toEqual([
       "/agent-sessions/usage?attribution=omit",
       "/agent-sessions/usage",
@@ -163,9 +124,6 @@ describe("USAGE_STRIPPED_FILTER_KEYS", () => {
         `${key} is listed as stripped but reached the usage URL`
       ).toBe(false);
     }
-    // The other half of the contract: a field absent from the list MUST survive,
-    // or the list is understating what the usage read ignores and the desktop
-    // scope key would miss a dimension that really does move the aggregate.
     const stripped = new Set<string>(USAGE_STRIPPED_FILTER_KEYS);
     for (const key of Object.keys(RECOGNIZED_FILTERS)) {
       if (stripped.has(key)) {

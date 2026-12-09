@@ -1,5 +1,3 @@
-import type { Artifact } from "@repo/api/src/types/artifact";
-import { ArtifactType } from "@repo/api/src/types/artifact";
 import {
   type MoveArtifactRequest,
   type MoveArtifactResponse,
@@ -22,7 +20,6 @@ import {
   type ProjectTreeDetailsResponse,
   ProjectTreeInclude,
   type ProjectTreeResponse,
-  type TreeNode,
   TreeTruncationReason,
 } from "@repo/api/src/types/project-tree";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -43,6 +40,7 @@ import {
   useProjectTreeRootPages,
   useProjectTreeWithDetails,
 } from "../use-project-tree";
+import { makeNode, makeTree, PROJECT_ID } from "./project-tree-fixtures";
 
 function createWrapperWithClient(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) => (
@@ -50,12 +48,6 @@ function createWrapperWithClient(queryClient: QueryClient) {
   );
 }
 
-/**
- * Variant of `createTestQueryClient` that keeps inactive queries in cache so
- * tests can inspect `getQueryData` after a mutation settles without a
- * `useQuery` subscriber. The default `gcTime: 0` evicts the entry the moment
- * its last observer unsubscribes.
- */
 function createInspectableQueryClient() {
   return new QueryClient({
     defaultOptions: {
@@ -76,37 +68,9 @@ vi.mock("../../../shared/api/use-api-client", () => ({
   useApiClient: () => mockApiClient,
 }));
 
-const PROJECT_ID = "11111111-1111-7111-8111-111111111111";
 const CONTRIBUTOR_USER_ID = "33333333-3333-7333-8333-333333333333";
 const ORG_A = queryCacheScopeOf("user-1", "org-a");
 const ORG_B = queryCacheScopeOf("user-1", "org-b");
-
-function makeNode(id: string, name: string, sortOrder: number): TreeNode {
-  const artifact: Artifact = {
-    assignee: null,
-    assigneeId: null,
-    createdAt: new Date("2026-10-19T00:00:00.000Z"),
-    createdById: null,
-    dueDate: null,
-    externalUrl: null,
-    id,
-    name,
-    organizationId: "22222222-2222-7222-8222-222222222222",
-    priority: null,
-    projectId: PROJECT_ID,
-    slug: null,
-    sortOrder,
-    status: "BACKLOG",
-    subtype: null,
-    type: ArtifactType.Document,
-    updatedAt: new Date("2026-10-19T00:00:00.000Z"),
-  };
-  return { root: artifact, children: [] };
-}
-
-function makeTree(...nodes: TreeNode[]): ProjectTreeResponse {
-  return { nodes, externalParents: [] };
-}
 
 const A_ID = "aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa";
 const B_ID = "bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb";
@@ -224,8 +188,6 @@ describe("useMoveArtifact", () => {
       body
     );
 
-    // onSettled invalidated the query — but until a refetch fires, the
-    // optimistic value is what's in the cache.
     const post = queryClient.getQueryData<ProjectTreeResponse>(
       projectTreeKeys.detail(PROJECT_ID)
     );
@@ -249,9 +211,7 @@ describe("useMoveArtifact", () => {
     await act(async () => {
       await result.current
         .mutateAsync({ artifactId: B_ID, position: MovePosition.Top })
-        .catch(() => {
-          // Expected — assertion is on the rollback below.
-        });
+        .catch(() => {});
     });
 
     await waitFor(() => {
@@ -319,9 +279,7 @@ describe("useMoveArtifact", () => {
     await act(async () => {
       await result.current
         .mutateAsync({ artifactId: B_ID, position: MovePosition.Top })
-        .catch(() => {
-          // Expected — assertion is on the rollback below.
-        });
+        .catch(() => {});
     });
 
     await waitFor(() => {
@@ -369,9 +327,7 @@ describe("useMoveArtifact", () => {
     queryClient.clear();
     await act(async () => {
       request.reject(new Error("Server down"));
-      await mutation?.catch(() => {
-        // Expected — assertion is on the cache after the late rollback.
-      });
+      await mutation?.catch(() => {});
     });
 
     expect(onError).toHaveBeenCalledTimes(1);
@@ -406,9 +362,7 @@ describe("useMoveArtifact", () => {
 
     await act(async () => {
       request.reject(new Error("Server down"));
-      await mutation?.catch(() => {
-        // Expected — assertion is on the restored cache below.
-      });
+      await mutation?.catch(() => {});
     });
 
     expect(
@@ -439,7 +393,6 @@ describe("useMoveArtifact", () => {
       });
     });
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
-    // Leave A resident: the render-time scope changes before the shell effect clears it.
     setQueryCacheScope(queryClient, ORG_B);
     await act(async () => {
       cancellation.resolve();
@@ -508,9 +461,7 @@ describe("useMoveArtifact", () => {
       expect(later?.nodes.map((node) => node.root.id)).toEqual(expectedOrder);
       await act(async () => {
         first.reject(new Error("Older move failed"));
-        await older?.catch(() => {
-          /* Expected rejection; inspect the surviving order below. */
-        });
+        await older?.catch(() => {});
       });
       expect(queryClient.getQueryData(projectTreeKeys.detail(PROJECT_ID))).toBe(
         later
@@ -527,12 +478,8 @@ describe("useMoveArtifact", () => {
 });
 
 function deferred<T>() {
-  let resolve: (value: T) => void = () => {
-    // Replaced synchronously by the Promise executor below.
-  };
-  let reject: (reason: Error) => void = () => {
-    // Replaced synchronously by the Promise executor below.
-  };
+  let resolve: (value: T) => void = () => {};
+  let reject: (reason: Error) => void = () => {};
   const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
     reject = rejectPromise;
@@ -821,6 +768,37 @@ describe("useProjectTree root pagination", () => {
       `/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}&${PROJECT_TREE_HIERARCHY_PARAM}=true&${PROJECT_TREE_ROOT_CURSOR_PARAM}=root-cursor`
     );
   });
+
+  it("starts a fresh bounded read when the typed list scope changes", async () => {
+    const wrapper = createWrapperWithClient(createInspectableQueryClient());
+    mockApiClient.get
+      .mockResolvedValueOnce(makeTree(makeNode(A_ID, "First scope", 1)))
+      .mockResolvedValueOnce(makeTree(makeNode(C_ID, "Second scope", 2)));
+    const { result, rerender } = renderHook(
+      ({ scope }) =>
+        useProjectTreeRootPages(PROJECT_ID, {
+          filters: { category: ProjectTreeCategory.Features, limit: 25 },
+          scrollScope: scope,
+        }),
+      { initialProps: { scope: "name-ascending" }, wrapper }
+    );
+    await waitFor(() =>
+      expect(result.current.data?.nodes[0]?.root.id).toBe(A_ID)
+    );
+    rerender({ scope: "hide-completed-name-descending" });
+    await waitFor(() =>
+      expect(result.current.data?.nodes[0]?.root.id).toBe(C_ID)
+    );
+    expect(mockApiClient.get).toHaveBeenCalledTimes(2);
+    for (const [path] of mockApiClient.get.mock.calls) {
+      const params = new URL(path, "https://example.test").searchParams;
+      expect(params.get(PROJECT_TREE_CATEGORY_PARAM)).toBe(
+        ProjectTreeCategory.Features
+      );
+      expect(params.get(PROJECT_TREE_LIMIT_PARAM)).toBe("25");
+      expect(params.has(PROJECT_TREE_ROOT_CURSOR_PARAM)).toBe(false);
+    }
+  });
 });
 
 describe("useProjectTreeWithDetails — bounded read (ISS-5307)", () => {
@@ -837,8 +815,6 @@ describe("useProjectTreeWithDetails — bounded read (ISS-5307)", () => {
       { wrapper }
     );
 
-    // The bound must reach the SERVER — a limit the client keeps to itself
-    // would leave the payload exactly as unbounded as before.
     await waitFor(() => {
       expect(mockApiClient.get).toHaveBeenCalledWith(
         `/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}&${PROJECT_TREE_LIMIT_PARAM}=25`
@@ -861,8 +837,6 @@ describe("useProjectTreeWithDetails — bounded read (ISS-5307)", () => {
   });
 
   it("caches a bounded read separately from an unbounded one", () => {
-    // Two different node sets under one key would let a bounded read serve the
-    // page that asked for everything, or the reverse.
     expect(projectTreeKeys.withDetails(PROJECT_ID, { limit: 25 })).not.toEqual(
       projectTreeKeys.withDetails(PROJECT_ID)
     );
@@ -915,8 +889,6 @@ describe("useProjectTreeWithDetails — bounded read (ISS-5307)", () => {
     const bounded = projectTreeKeys.withDetails(PROJECT_ID, { limit: 25 });
     const invalidationPrefix = projectTreeKeys.detail(PROJECT_ID);
 
-    // Stack-rank reorder invalidates by prefix; a bounded query outside that
-    // prefix would keep rendering the pre-move order after a drag.
     expect(bounded.slice(0, invalidationPrefix.length)).toEqual(
       invalidationPrefix
     );
@@ -937,8 +909,6 @@ describe("useProjectTreeWithDetails — category-scoped read", () => {
       { wrapper }
     );
 
-    // The category must reach the SERVER: a client-side filter over a bounded
-    // read is the filter-after-paginate defect this parameter fixes.
     await waitFor(() => {
       expect(mockApiClient.get).toHaveBeenCalledWith(
         `/projects/${PROJECT_ID}/tree?${PROJECT_TREE_INCLUDE_PARAM}=${ProjectTreeInclude.Details}&${PROJECT_TREE_LIMIT_PARAM}=500&${PROJECT_TREE_CATEGORY_PARAM}=${ProjectTreeCategory.Prds}`
@@ -947,9 +917,6 @@ describe("useProjectTreeWithDetails — category-scoped read", () => {
   });
 
   it("caches each category separately from the unfiltered tree and each other", () => {
-    // A filtered population and the whole tree are different node sets; one
-    // key would let the PRDs tab render the branches read, or the All tab a
-    // category subset.
     const prds = projectTreeKeys.withDetails(PROJECT_ID, {
       category: ProjectTreeCategory.Prds,
       limit: 500,

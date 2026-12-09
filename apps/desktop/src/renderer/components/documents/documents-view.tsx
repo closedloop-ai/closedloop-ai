@@ -4,7 +4,6 @@ import { DocumentsIndexSurface } from "@repo/app/documents/components/index/docu
 import { DesktopAuthStatus } from "../../../shared/contracts";
 import { useDesktopAuth } from "../../shared-agent-sessions/desktop-auth-provider";
 
-/** Cloud Documents use the same listing and creation flow as Web. */
 export function DocumentsView() {
   const { state, beginSignIn } = useDesktopAuth();
   if (state.status === DesktopAuthStatus.Loading) {
@@ -22,6 +21,7 @@ export function DocumentsView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <DocumentsIndexSurface
+        nestedRows
         renderHeader={(action) => (
           <div className="flex shrink-0 items-center justify-end px-4 py-3">
             {action}

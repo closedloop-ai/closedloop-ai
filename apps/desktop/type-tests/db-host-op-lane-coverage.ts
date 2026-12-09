@@ -51,11 +51,6 @@ import type {
 } from "../src/main/database/db-host/db-host-op-lane-registry.js";
 import type { SqliteAgentDatabase } from "../src/main/database/sqlite-contract.js";
 
-/**
- * `true` only when `Declared` and `Actual` name exactly the same ops. An op on
- * the interface with no declared lane, or a declared lane for an op that no
- * longer exists, collapses this to `never` — which nothing can be assigned to.
- */
 type LanesAreExhaustive<Declared extends string, Actual extends string> = [
   Exclude<Actual, Declared>,
   Exclude<Declared, Actual>,
@@ -65,36 +60,13 @@ type LanesAreExhaustive<Declared extends string, Actual extends string> = [
 
 type SyncSourceOpName = Extract<keyof AgentSessionSyncSource, string>;
 type DashboardOpName = Extract<keyof SqliteAgentDatabase["dashboard"], string>;
-/** ISS-6758 — the fourth named namespace, added when `getData` grew the FR-12
- * cohort read and became a pool-bound corpus scan on a 5-second poll. */
 type DiagnosticsOpName = Extract<
   keyof SqliteAgentDatabase["diagnostics"],
   string
 >;
 
-/**
- * The named Branch read facades, read from the ONE canonical composite the
- * CONTRACT composes them through — not from the leaf interfaces re-intersected
- * here, which is what this file did before the ISS-5957 review.
- *
- * That distinction is the fix. Re-intersecting the leaves checked the registry
- * against the interfaces this file already happened to name, so a THIRD facade
- * composed into `SqliteAgentDatabase` was invisible to BOTH sides at once and
- * reached the proxy ungated. Routing both sides through one composite closes
- * that: a facade added to {@link BranchReadFacadeMethods} fails the assertion
- * below until the registry declares its lane.
- *
- * It closes the composition point, NOT every way in. `BranchReadFacadeMethods`
- * is one of three top-level bundles intersected into `SqliteAgentDatabase`, and
- * only it is exhausted here — a Branch facade intersected into the contract
- * directly, alongside `StoreHealthMethods` and `DiagnosticsMethods`, is callable
- * by name through the proxy with no lane and this file stays green. That is the
- * same honest scope the registry header states: the guard covers the three NAMED
- * namespaces below and nothing else.
- */
 type BranchReadOpName = Extract<keyof BranchReadFacadeMethods, string>;
 
-/** The op a future author adds without thinking about admission. */
 type UndeclaredHeavyOp = "probeNewHeavyCorpusRead";
 
 export const syncSourceLanesAreExhaustive: LanesAreExhaustive<
@@ -124,16 +96,12 @@ export const undeclaredDiagnosticsOpIsRejected: LanesAreExhaustive<
 > = true;
 
 // @ts-expect-error ISS-5957 — a new `syncSource.*` op with no declared lane MUST
-// fail the build. If this line ever compiles, the guard has been widened and a
-// heavy op can once again reach `dispatchInvoke` with no admission control.
 export const undeclaredSyncSourceOpIsRejected: LanesAreExhaustive<
   DeclaredSyncSourceOpName,
   SyncSourceOpName | UndeclaredHeavyOp
 > = true;
 
 // @ts-expect-error ISS-5957 — the same, for the `dashboard.*` namespace. This is
-// the exact escape ISS-6027 found: ten whole-corpus reads moved onto the shared
-// reader pool with no lane, five hours after the lane shipped.
 export const undeclaredDashboardOpIsRejected: LanesAreExhaustive<
   DeclaredDashboardOpName,
   DashboardOpName | UndeclaredHeavyOp
@@ -146,7 +114,6 @@ export const undeclaredBranchReadOpIsRejected: LanesAreExhaustive<
 > = true;
 
 // @ts-expect-error ISS-5957 — the OTHER direction: a lane declared for an op the
-// interface no longer has is dead policy, and must not pass silently.
 export const staleDeclaredLaneIsRejected: LanesAreExhaustive<
   DeclaredSyncSourceOpName | UndeclaredHeavyOp,
   SyncSourceOpName

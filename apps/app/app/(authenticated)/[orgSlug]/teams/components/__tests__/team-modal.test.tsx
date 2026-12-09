@@ -1,4 +1,4 @@
-import { ONBOARDING_STATUS_UNAVAILABLE_COPY } from "@repo/app/onboarding/components/onboarding-status-unavailable";
+import { ONBOARDING_RETRY_COPY } from "@repo/app/onboarding/components/onboarding-retry-copy";
 import {
   cleanup,
   fireEvent,
@@ -90,7 +90,6 @@ vi.mock("@repo/design-system/components/ui/avatar", () => ({
   ),
   AvatarImage: () => null,
   AvatarStatus: () => null,
-  // PersonAvatar draws one initial through it (Nerys, 2026-10-22).
   avatarInitial: (text: string | null | undefined) =>
     (text ?? "").trim().charAt(0).toUpperCase(),
 }));
@@ -210,9 +209,6 @@ vi.mock("lucide-react", () => ({
 describe("TeamModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // In flight, not settled. `isPending: false` with no data is the settled
-    // failed read (ISS-9794) and renders the error state, which is its own case
-    // below — the default here is the ordinary "still fetching" open.
     mockUseCurrentUser.mockReturnValue({ data: null, isPending: true });
     mockUseOrganizationUsers.mockReturnValue({
       data: [],
@@ -266,9 +262,6 @@ describe("TeamModal", () => {
     expect(screen.getByRole("button", { name: "Create Team" })).toBeDisabled();
   });
 
-  // ISS-9794. The sibling case above proves this same panel does show the
-  // loading copy while `/me` is genuinely in flight, so its absence here is a
-  // statement about the settled read and not about the locator.
   it("names the failed read instead of claiming to load once /me settles with no user", () => {
     mockUseCurrentUser.mockReturnValue({ data: null, isPending: false });
 
@@ -285,8 +278,6 @@ describe("TeamModal", () => {
     expect(screen.getByRole("button", { name: "Create Team" })).toBeDisabled();
   });
 
-  // ISS-11068. The failed state's way back: Retry re-reads `/me`, and a
-  // resolved user replaces the failed state with the seeded Owner row.
   it("re-reads /me from the failed state and becomes submittable when it resolves", async () => {
     const refetch = vi.fn();
     mockUseCurrentUser.mockReturnValue({
@@ -304,7 +295,7 @@ describe("TeamModal", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: ONBOARDING_STATUS_UNAVAILABLE_COPY.retryLabel,
+        name: ONBOARDING_RETRY_COPY.retryLabel,
       })
     );
     expect(refetch).toHaveBeenCalledTimes(1);
@@ -323,9 +314,6 @@ describe("TeamModal", () => {
     expect(screen.getByRole("button", { name: "Create Team" })).toBeEnabled();
   });
 
-  // ISS-11068. The retry in flight keeps the failed state and the SAME Retry
-  // element (inert via `aria-disabled`, not `disabled`) so keyboard focus is
-  // not dropped; a second failure leaves the honest failed state in place.
   it("keeps the focused Retry through a retry that fails again, with submit still disabled", () => {
     const refetch = vi.fn();
     mockUseCurrentUser.mockReturnValue({
@@ -342,7 +330,7 @@ describe("TeamModal", () => {
       target: { value: "New Team" },
     });
     const retry = screen.getByRole("button", {
-      name: ONBOARDING_STATUS_UNAVAILABLE_COPY.retryLabel,
+      name: ONBOARDING_RETRY_COPY.retryLabel,
     });
     retry.focus();
     fireEvent.click(retry);
@@ -356,7 +344,7 @@ describe("TeamModal", () => {
     rerender(<TeamModal onOpenChange={vi.fn()} open={true} />);
 
     const retrying = screen.getByRole("button", {
-      name: ONBOARDING_STATUS_UNAVAILABLE_COPY.retryingLabel,
+      name: ONBOARDING_RETRY_COPY.retryingLabel,
     });
     expect(retrying).toBe(retry);
     expect(retrying).toHaveAttribute("aria-disabled", "true");
@@ -378,14 +366,12 @@ describe("TeamModal", () => {
     );
     expect(
       screen.getByRole("button", {
-        name: ONBOARDING_STATUS_UNAVAILABLE_COPY.retryLabel,
+        name: ONBOARDING_RETRY_COPY.retryLabel,
       })
     ).toHaveFocus();
     expect(screen.getByRole("button", { name: "Create Team" })).toBeDisabled();
   });
 
-  // Review on #7850: a focus or reconnect refetch re-reads a failed `/me`
-  // before anyone presses Retry. The focused Retry must survive it the same way.
   it("keeps the focused Retry through a re-read nobody asked for", () => {
     const refetch = vi.fn();
     mockUseCurrentUser.mockReturnValue({
@@ -399,7 +385,7 @@ describe("TeamModal", () => {
       <TeamModal onOpenChange={vi.fn()} open={true} />
     );
     const retry = screen.getByRole("button", {
-      name: ONBOARDING_STATUS_UNAVAILABLE_COPY.retryLabel,
+      name: ONBOARDING_RETRY_COPY.retryLabel,
     });
     retry.focus();
 
@@ -413,7 +399,7 @@ describe("TeamModal", () => {
 
     expect(
       screen.getByRole("button", {
-        name: ONBOARDING_STATUS_UNAVAILABLE_COPY.retryingLabel,
+        name: ONBOARDING_RETRY_COPY.retryingLabel,
       })
     ).toBe(retry);
     expect(retry).toHaveFocus();
@@ -422,13 +408,6 @@ describe("TeamModal", () => {
   });
 });
 
-// ISS-9805. The edit-mode twin of the create-mode case above: `useTeamMembers`
-// erroring settles with `isLoading` false and an empty `data`, so before this
-// the panel hydrated drafts to `[]` and rendered the failure as "No members
-// yet". All three cases assert the same two locators so no one of them can pass
-// by collapsing into another — failure shows the alert and NOT the empty copy,
-// a genuinely empty team shows the empty copy and NO alert, and a read still in
-// flight shows neither.
 describe("TeamModal — edit mode members read", () => {
   beforeEach(() => {
     vi.clearAllMocks();

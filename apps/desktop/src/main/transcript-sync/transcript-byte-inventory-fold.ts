@@ -1,15 +1,3 @@
-/**
- * @file transcript-byte-inventory-fold.ts
- * @description ISS-8506 - the per-entry fold behind `buildTranscriptByteInventory`:
- * classify one stat'ed path, then credit it to the lane(s) that read it.
- *
- * Split from `transcript-byte-inventory.ts` so that module keeps the sweep
- * (probes, listers, cap, completeness) and this one keeps the arithmetic. The
- * reconciliation identity `discoveredBytes === eligibleParseBytes +
- * excludedBytes` lives here, enforced by construction: every parse-lane byte
- * flows through one `creditBytes` call that credits exactly one bucket and adds
- * to discovered in the same statement.
- */
 import {
   type ExclusionTally,
   TRANSCRIPT_EXCLUSION_REASONS,
@@ -26,7 +14,6 @@ import {
   transcriptQueueKey,
 } from "./transcript-sync-types.js";
 
-/** The `lstat` fields this measurement needs. */
 export type TranscriptEntryStat = {
   size: number;
   mtimeMs: number;
@@ -36,25 +23,16 @@ export type TranscriptEntryStat = {
   ino: number;
 };
 
-/** Injectable seams for {@link buildTranscriptByteInventory}. */
 export type TranscriptInventoryDeps = {
-  /** Returns `undefined` when the entry could not be stat'ed at all. */
   lstatEntry: (sourcePath: string) => TranscriptEntryStat | undefined;
   nextRevision: () => number;
 };
 
-/**
- * A file only the PARSE lane reads, so it has no archive-row identity.
- *
- * Today that is OpenCode's `opencode.db` and its WAL/SHM siblings: what the
- * collector parses, and never what the archive lane sends.
- */
 export type TranscriptRawStoreFile = {
   harness: TranscriptSourceHarness;
   sourcePath: string;
 };
 
-/** A zeroed tally for every reason, so a missing key can never read as absent. */
 function emptyExclusionTallies(): Record<
   TranscriptExclusionReason,
   ExclusionTally
@@ -69,7 +47,6 @@ function emptyExclusionTallies(): Record<
   return tallies;
 }
 
-/** The exclusion reason for one stat'ed entry, or `undefined` when eligible. */
 function classifyEntry(
   stat: TranscriptEntryStat,
   scanStart: number
@@ -89,39 +66,20 @@ function classifyEntry(
   return undefined;
 }
 
-/**
- * Whether a filesystem-reported size can be a byte count at all.
- *
- * One predicate over the WHOLE impossible set, not the two that get remembered.
- * `Number.isSafeInteger` rejects `NaN`, both infinities, any fractional value,
- * and any magnitude past 2^53 in a single check; the explicit `>= 0` adds the
- * negative case, which safe-integer alone admits. Each of those renders as a
- * confident measurement downstream, which is worse than a refusal.
- */
 export function isMeasurableByteSize(size: number): boolean {
   return Number.isSafeInteger(size) && size >= 0;
 }
 
-/** Which lanes read one entry. */
 type LaneMembership = { parse: boolean; upload: boolean };
 
-/** One path to measure, with the lanes it credits and its archive-row identity. */
 type MeasuredEntry = {
   sourcePath: string;
   harness: TranscriptSourceHarness;
   lanes: LaneMembership;
-  /** The lane a file-level impairment on this entry is scoped to; omitted = both. */
   lane?: TranscriptByteLane;
-  /** Absent for a raw store, which is never an archive row. */
   archive?: { externalSessionId: string; fileKey: string };
 };
 
-/**
- * Refs and raw stores as one entry stream.
- *
- * OpenCode is the only harness whose two sources differ, so its refs are the
- * only single-lane refs. Everything else credits both lanes from one file.
- */
 export function measuredEntries(
   refs: readonly TranscriptFileRef[],
   rawStores: readonly TranscriptRawStoreFile[]
@@ -150,7 +108,6 @@ export function measuredEntries(
   return [...fromRefs, ...fromStores];
 }
 
-/** Everything the per-entry fold produces, read once after the last entry. */
 type MeasuredTotals = {
   discoveredBytes: number;
   eligibleParseBytes: number;
@@ -161,20 +118,9 @@ type MeasuredTotals = {
   eligibleFiles: TranscriptEligibleFile[];
   uploadExclusionsByReason: Record<TranscriptExclusionReason, ExclusionTally>;
   fileImpairments: TranscriptInventoryImpairment[];
-  /** The harness being credited when a lane's sum left the exact range. */
   precisionLostAt: Partial<Record<TranscriptByteLane, TranscriptSourceHarness>>;
 };
 
-/**
- * The per-lane accumulators behind {@link buildTranscriptByteInventory}.
- *
- * Every parse-lane byte flows through one `creditBytes` call that credits
- * exactly one of eligible/excluded and adds to discovered in the same
- * statement, which is what makes the reconciliation identity hold by
- * construction. The upload lane keeps the archive-row map plus its own running
- * total and exclusion tally, guarded the same way, so neither lane can render
- * a sum it did not compute exactly.
- */
 export function createInventoryAccumulator() {
   const exclusionsByReason = emptyExclusionTallies();
   const uploadExclusionsByReason = emptyExclusionTallies();
@@ -187,8 +133,6 @@ export function createInventoryAccumulator() {
     harness: TranscriptSourceHarness,
     reason?: TranscriptExclusionReason
   ) => {
-    // Checked BEFORE the write, because after it the damage is already in the
-    // total and no later inspection can tell an exact sum from a rounded one.
     if (!Number.isSafeInteger(totals.discovered + bytes)) {
       precisionLostAt[TranscriptByteLane.Parse] ??= harness;
       return;
@@ -210,8 +154,6 @@ export function createInventoryAccumulator() {
   let physicalBytes = 0;
 
   const creditPhysical = (stat: TranscriptEntryStat) => {
-    // A disk view, not a lane view: a projection is real bytes on disk beside
-    // its store, and `(dev, ino)` dedup is what keeps a hardlink at one count.
     const inodeKey = `${stat.dev}:${stat.ino}`;
     if (!seenInodes.has(inodeKey)) {
       seenInodes.add(inodeKey);
@@ -248,9 +190,6 @@ export function createInventoryAccumulator() {
         fileImpairments.tally(verdict.impairment, entry.harness, entry.lane);
       }
       if (!entry.archive && isIndirectExclusion(verdict.exclusion)) {
-        // A store, not a transcript: its bytes will be parsed through the link
-        // whatever `lstat` says, so the exclusion alone would leave a
-        // confident zero. See `TranscriptImpairmentReason.RawStoreIndirect`.
         fileImpairments.tally(
           TranscriptImpairmentReason.RawStoreIndirect,
           entry.harness,
@@ -290,9 +229,7 @@ export function createInventoryAccumulator() {
   };
 }
 
-/** What one stat'ed path contributes, and what it admits it could not. */
 type EntryVerdict = {
-  /** Bytes credited to the parse partition: the real size, or 0 when unknowable. */
   bytes: number;
   exclusion?: TranscriptExclusionReason;
   impairment?: FileImpairmentReason;
@@ -312,7 +249,6 @@ const FILE_IMPAIRMENT_REASONS: readonly FileImpairmentReason[] = [
   TranscriptImpairmentReason.RawStoreIndirect,
 ];
 
-/** An exclusion that hides a file SQLite would still open through the link. */
 function isIndirectExclusion(
   exclusion: TranscriptExclusionReason | undefined
 ): boolean {
@@ -329,8 +265,6 @@ export function classifyEntryPath(
 ): EntryVerdict {
   const stat = deps.lstatEntry(sourcePath);
   if (!stat) {
-    // Size unknowable, so it credits zero bytes - but it still impairs, which
-    // is what stops a locked corpus reading as a confident total.
     return {
       bytes: 0,
       exclusion: TranscriptExclusionReason.Unreadable,
@@ -338,9 +272,6 @@ export function classifyEntryPath(
     };
   }
   if (!isMeasurableByteSize(stat.size)) {
-    // Same shape as an unreadable file, for the same reason: the file exists
-    // but its real byte count is unknown, so crediting the reported number
-    // would put a value we know is false inside a total.
     return {
       bytes: 0,
       exclusion: TranscriptExclusionReason.ImplausibleSize,
@@ -362,11 +293,6 @@ export function classifyEntryPath(
     : { bytes: stat.size, stat };
 }
 
-/**
- * Per-(reason, harness, lane) counts of file-level impairments, emitted in a
- * fixed reason order so the impairment list is stable across runs. `lane` is
- * OMITTED from an emitted impairment when it shortens both lanes.
- */
 function createFileImpairmentTally() {
   const counts = new Map<
     string,
@@ -411,28 +337,6 @@ function createFileImpairmentTally() {
   };
 }
 
-/**
- * Whether a harness's transcript refs ARE a faithful enumeration of its
- * sessions (ISS-8346).
- *
- * An exhaustive `Record` and not a `Set<string>` or an array on purpose: a
- * side inventory of the members that qualify still compiles when a harness is
- * added, so the new one silently falls through to "not counted" and nobody is
- * asked. This shape cannot be written without naming every member.
- *
- * `claude` and `codex` qualify because every one of their sessions is
- * enumerated and every ref carries the session it belongs to — a Codex
- * descendant rollout is walked to its ROOT session id, so a subagent chain
- * collapses onto its parent rather than inflating the count.
- *
- * `opencode` does NOT. Its parse-lane source is `opencode.db`, one file holding
- * many sessions with no per-session ref, and its ref source is the MATERIALIZED
- * projection the sync sweeper writes only after consent — which is exactly what
- * onboarding runs before. A `0` there would be a fabricated zero on a machine
- * full of OpenCode sessions, and a non-zero one would be a floor of unknown
- * depth presented as a total. Not reporting is the only honest answer this
- * producer can give for it.
- */
 const SESSION_ENUMERATION_IS_FAITHFUL: Record<
   TranscriptSourceHarness,
   boolean
@@ -442,15 +346,6 @@ const SESSION_ENUMERATION_IS_FAITHFUL: Record<
   opencode: false,
 };
 
-/**
- * Distinct sessions per harness, over the refs the sweep already computed.
- *
- * Pure and exported so the count can be tested without a filesystem, the same
- * split {@link measuredEntries} has. A harness with no distinct session yields
- * NO ENTRY rather than a zero one, because "we enumerated it and found none" and
- * "we cannot enumerate it" are different claims and only the caller's evidence
- * can tell them apart.
- */
 export function countDiscoveredSessions(
   refs: readonly TranscriptFileRef[]
 ): TranscriptHarnessSessionCount[] {

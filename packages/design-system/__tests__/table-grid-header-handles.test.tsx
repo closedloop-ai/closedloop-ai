@@ -14,22 +14,6 @@ import { MIN_COLUMN_WIDTH_PX } from "@closedloop-ai/design-system/lib/column-ord
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-7349. These are the header's direct-manipulation grips — the controls a
- * user drags to reorder a column and to resize one. Two properties the module
- * argues for at length and that a story cannot exercise:
- *
- *  - EVERY drag entry point must survive a `dataTransfer`-less event. The module
- *    note records that guarding only one of the three handlers left the other
- *    two throwing on exactly the input the guard exists for.
- *  - both grips must be fully operable from the keyboard (WCAG 2.1.1), and the
- *    arrow keys must `preventDefault` so the key does not ALSO scroll the
- *    table's container sideways on every press.
- *
- * The pointer resize additionally has to restore the body cursor it borrowed —
- * a host that had set its own would otherwise silently lose it.
- */
-
 const COLUMN_ORDER = ["name", "status", "owner"];
 
 function reorderWiring() {
@@ -49,7 +33,6 @@ function resizeWiring(width = 200) {
   } satisfies TableGridHeaderResize;
 }
 
-/** A minimal DragEvent stand-in; `dataTransfer` may be deliberately absent. */
 function dragEvent(dataTransfer?: Partial<DataTransfer>) {
   return {
     dataTransfer: dataTransfer as DataTransfer | undefined,
@@ -57,10 +40,6 @@ function dragEvent(dataTransfer?: Partial<DataTransfer>) {
   } as unknown as React.DragEvent<HTMLDivElement>;
 }
 
-// A resize drag borrows document.body's cursor and userSelect for its whole
-// duration, so a test that deliberately leaves a drag unfinished (the
-// ignored-second-pointer cases below) hands the next test a body still stuck
-// on col-resize/none. Restore what this file found, not "".
 let previousBodyCursor = "";
 let previousBodyUserSelect = "";
 
@@ -93,8 +72,6 @@ describe("startColumnDrag", () => {
   });
 
   it("reports failure instead of throwing when dataTransfer is absent", () => {
-    // A synthetic dragstart carries no dataTransfer; advertising a drag that
-    // carries no payload is worse than declining it.
     expect(startColumnDrag(dragEvent(undefined), "status")).toBe(false);
   });
 });
@@ -226,8 +203,6 @@ describe("ColumnDragHandle", () => {
   });
 
   it("stays out of the pointer's way", () => {
-    // Load-bearing, not decoration: the glyph sits in the divider seam, so a
-    // pointer claim here would fight the neighbour's resize strip.
     renderHandle(reorderWiring());
 
     expect(screen.getByRole("button").className).toContain(
@@ -265,7 +240,6 @@ describe("ColumnResizeHandle", () => {
   });
 
   it("renders the pre-v2 handle with its visible divider bar", () => {
-    // Kept verbatim for every table that has not opted in.
     renderHandle(resizeWiring(), false);
 
     expect(screen.getByRole("button").firstChild).not.toBeNull();
@@ -321,10 +295,6 @@ describe("ColumnResizeHandle", () => {
   });
 
   it("ignores a non-primary pointer button", () => {
-    // A context-menu press must not start a phantom resize. The press alone
-    // proves nothing — the handler never calls onResize on pointerdown either
-    // way — so the drag is driven to completion: no listeners were attached, so
-    // the move and the release must both go unheard.
     const resize = resizeWiring(200);
     renderHandle(resize);
     const handle = screen.getByRole("button");
@@ -368,7 +338,6 @@ describe("ColumnResizeHandle", () => {
   });
 
   it("ignores moves from a second concurrent pointer", () => {
-    // A second touch must not hijack the drag the first one started.
     const resize = resizeWiring(200);
     renderHandle(resize);
     const handle = screen.getByRole("button");
@@ -394,8 +363,6 @@ describe("ColumnResizeHandle", () => {
   });
 
   it("restores the host's previous body cursor when the drag ends", () => {
-    // Restore the PREVIOUS value, not "" — a host mid-drag-operation had set
-    // its own and must not silently lose it.
     globalThis.document.body.style.cursor = "grabbing";
     const resize = resizeWiring();
     renderHandle(resize);

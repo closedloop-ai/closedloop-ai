@@ -4,8 +4,8 @@ import type { ProjectTreeResponse } from "@repo/api/src/types/project-tree";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import { SortKey } from "@repo/app/documents/components/table/sort-keys";
 import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
+import type { RowContextMenu } from "@repo/design-system/components/ui/row-context-menu";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
  * suite covered when `stack-rank-project-page` was retired.
  *
  * `use-stack-ranking.test` drives the hook with hand-passed input, and
- * `documents-view-overflow-menu.test` drives `DocumentRowActions` with
+ * `document-row-actions.test` drives `documentRowMenuContent` with
  * `showRankActions` and `onMoveToTop` passed in directly. Both stay green if
  * `DocumentsView` stops computing that flag or stops routing that handler —
  * which is precisely the seam the retirement moved, since the flag used to be
@@ -23,8 +23,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
  * stubbed: the boundary asserted is the POST `useMoveArtifact` would issue.
  *
  * The row's visual chrome is stubbed to keep this off navigation and DnD
- * providers, but `DocumentRowActions` itself is the production component,
- * mounted with the props `DocumentsView` actually computed for it.
+ * providers, but the row context menu (ISS-14491) is the production one,
+ * built from the props `DocumentsView` actually computed for it.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -49,8 +49,6 @@ vi.mock("@repo/app/projects/hooks/use-project-tree", () => ({
 vi.mock(
   "@repo/app/shared/feature-flags/use-feature-flag-enabled",
   async (orig) => ({
-    // Partial: this module gained exports (ISS-9726) the surface under test now
-    // reaches through, and a total mock silently drops them.
     ...(await orig<Record<string, unknown>>()),
     useFeatureFlagEnabled: mocks.useFeatureFlagEnabled,
     useFeatureFlagEnabledOptional: mocks.useFeatureFlagEnabledOptional,
@@ -60,9 +58,6 @@ vi.mock("@repo/app/shared/hooks/use-sort-params", () => ({
   useSortParams: mocks.useSortParams,
 }));
 vi.mock("@repo/app/shared/hooks/use-group-expansion", async (orig) => ({
-  // Partial, not total: the surface under test reaches through MORE of this
-  // module than the keys overridden below (ISS-9726), and a total factory drops
-  // every export it does not name.
   ...(await orig<Record<string, unknown>>()),
   useGroupExpansion: mocks.useGroupExpansion,
 }));
@@ -90,26 +85,43 @@ vi.mock("@repo/app/documents/components/table/table-header", () => ({
     <div className={className} data-testid="table-header" />
   ),
 }));
-// The one stub that matters: it renders the menu `DocumentsView` built for this
-// group's root, so the assertions below run against the real
-// `DocumentRowActions` and the real props the view computed.
+// The one stub that matters: it wires the row context menu `DocumentsView`
+// built onto this group's root, so the assertions below run against the real
+// menu content and the real props the view computed.
+vi.mock("@repo/app/documents/components/table/document-row", async (orig) => ({
+  ...(await orig<
+    typeof import("@repo/app/documents/components/table/document-row")
+  >()),
+  useDocumentRowHref: () => () => null,
+}));
+vi.mock("@repo/navigation/use-navigation", () => ({
+  useNavigation: () => ({ navigate: vi.fn() }),
+}));
 vi.mock(
   "@repo/app/documents/components/table/documents-ungrouped-tree-body",
   () => ({
     DocumentsUngroupedTreeBody: ({
       items,
       manualPlacementEnabled,
-      renderRowActions,
+      contextMenu,
     }: {
       items: readonly DocumentRowItem[];
       manualPlacementEnabled?: boolean;
-      renderRowActions?: (item: DocumentRowItem) => React.ReactNode;
+      contextMenu?: RowContextMenu<DocumentRowItem>;
     }) => (
-      <div data-manual-placement={manualPlacementEnabled ? "on" : "off"}>
-        {items.map((item) => (
-          <div key={item.data.id}>{renderRowActions?.(item)}</div>
-        ))}
-      </div>
+      <table data-manual-placement={manualPlacementEnabled ? "on" : "off"}>
+        <tbody>
+          {items.map((item) => (
+            <tr
+              data-testid={`row-${item.data.id}`}
+              key={item.data.id}
+              {...contextMenu?.rowProps(item)}
+            >
+              <td>{item.data.id}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     ),
   })
 );
@@ -119,26 +131,20 @@ import { DocumentsView } from "@repo/app/documents/components/table/documents-vi
 const PROJECT_ID = "project-1";
 const ROOT_DOCUMENT_ID = "doc-root-1";
 
-// Radix DropdownMenu drives open via pointer-capture APIs jsdom lacks; shim them
-// so the real click-to-open interaction works (the menu is never forced open).
+// Radix menus drive focus through APIs jsdom lacks; shim them so the real
+// right-click interaction works (the menu is never forced open).
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
     Element.prototype.hasPointerCapture = () => false;
   }
   if (!Element.prototype.setPointerCapture) {
-    Element.prototype.setPointerCapture = () => {
-      // no-op
-    };
+    Element.prototype.setPointerCapture = () => {};
   }
   if (!Element.prototype.releasePointerCapture) {
-    Element.prototype.releasePointerCapture = () => {
-      // no-op
-    };
+    Element.prototype.releasePointerCapture = () => {};
   }
   if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = () => {
-      // no-op
-    };
+    Element.prototype.scrollIntoView = () => {};
   }
 });
 
@@ -162,9 +168,6 @@ function renderView(canReorderArtifacts = true) {
   return render(
     <DocumentsView
       canReorderArtifacts={canReorderArtifacts}
-      // The root's own document row: `buildSortedGroups` composes each group
-      // from the tree node AND this list, so a tree node with no matching
-      // document yields no group and the view falls through to its empty state.
       documents={[
         makeArtifact({
           id: ROOT_DOCUMENT_ID,
@@ -191,8 +194,7 @@ describe("DocumentsView stack-rank wiring", () => {
     mocks.useMoveArtifact.mockReturnValue({ mutate: mocks.moveMutate });
     mocks.useFeatureFlagEnabled.mockReturnValue(false);
     mocks.useFeatureFlagEnabledOptional.mockReturnValue(false);
-    // Stack rank ASC — what the retired gate now makes unconditional, and what
-    // `getRankInteractionMode` needs to report `Enabled`.
+
     mocks.useSortParams.mockReturnValue({
       sortBy: SortKey.StackRank,
       sortDir: "asc",
@@ -225,10 +227,6 @@ describe("DocumentsView stack-rank wiring", () => {
   it("defaults the project page to stack rank with no flag consulted", () => {
     renderView();
 
-    // The retirement's other half: the default is no longer a branch on a flag
-    // read. Asserting the argument rather than the resulting order is
-    // deliberate — the order is `useSortParams`' contract and has its own
-    // tests; what this pins is that the view still ASKS for stack rank.
     expect(mocks.useSortParams).toHaveBeenCalledWith(
       expect.objectContaining({
         defaultColumn: SortKey.StackRank,
@@ -237,18 +235,7 @@ describe("DocumentsView stack-rank wiring", () => {
     );
   });
 
-  it("adopts the shared interaction contract only for the exact GridView key", () => {
-    const legacy = renderView();
-
-    expect(
-      legacy.container.querySelector("[data-grid-interaction-contract]")
-    ).toBeNull();
-    expect(mocks.useFeatureFlagEnabledOptional).toHaveBeenCalledWith(
-      GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY
-    );
-
-    legacy.unmount();
-    mocks.useFeatureFlagEnabledOptional.mockReturnValue(true);
+  it("adopts the shared interaction contract unconditionally", () => {
     const adopted = renderView();
 
     expect(
@@ -262,7 +249,10 @@ describe("DocumentsView stack-rank wiring", () => {
     const user = userEvent.setup();
     renderView();
 
-    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByTestId(`row-${ROOT_DOCUMENT_ID}`),
+    });
 
     expect(
       await screen.findByRole("menuitem", { name: "Move to top" })
@@ -276,15 +266,14 @@ describe("DocumentsView stack-rank wiring", () => {
     const user = userEvent.setup();
     renderView();
 
-    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByTestId(`row-${ROOT_DOCUMENT_ID}`),
+    });
     await user.click(
       await screen.findByRole("menuitem", { name: "Move to bottom" })
     );
 
-    // The boundary: `useMoveArtifact` is what POSTs to
-    // `/projects/:id/artifacts/move` and splices the tree cache, so a call
-    // carrying this row's id and position is the whole of what the view owes
-    // it. A disconnected handler leaves this at zero calls.
     await waitFor(() =>
       expect(mocks.moveMutate).toHaveBeenCalledWith({
         artifactId: ROOT_DOCUMENT_ID,
@@ -297,7 +286,10 @@ describe("DocumentsView stack-rank wiring", () => {
     const user = userEvent.setup();
     renderView(false);
 
-    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByTestId(`row-${ROOT_DOCUMENT_ID}`),
+    });
 
     expect(
       screen.queryByRole("menuitem", { name: "Move to top" })
@@ -314,9 +306,6 @@ describe("DocumentsView stack-rank wiring", () => {
   it("scopes the move mutation to the project being viewed", () => {
     renderView();
 
-    // `useMoveArtifact` builds the POST path from this id, so a wrong or empty
-    // one would move artifacts in the wrong project while every assertion
-    // above still passed.
     expect(mocks.useMoveArtifact).toHaveBeenCalledWith(PROJECT_ID);
   });
 
@@ -340,9 +329,6 @@ describe("DocumentsView stack-rank wiring", () => {
     expect(screen.getByText("Moved")).toHaveAttribute("aria-live", "polite");
   });
 
-  // Daveth, 2026-10-21 "prototype decides" (PRD-595 / ISS-6560): a narrow
-  // project hierarchy keeps its labeled grid and scrolls sideways; the card
-  // layout that hid this header is retired.
   it("keeps the header in a sideways-scrolling band at a narrow container width", () => {
     mocks.containerWidth = 448;
     mocks.useHierarchyPlacement.mockReturnValue({

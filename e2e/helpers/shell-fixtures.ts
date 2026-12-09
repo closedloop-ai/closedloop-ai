@@ -14,11 +14,6 @@ import type { TeamWithCounts } from "@repo/api/src/types/teams";
 import { WorkspaceExperience } from "@repo/api/src/types/workspace-experience";
 import { waitForClerkUser } from "./app-bootstrap";
 
-// Deterministic synthetic teams for specs that render the full authenticated app
-// shell while mocking their own `/me` (the branch-view family). Without this, the
-// sidebar's `useTeams()` pulls the live, shared-stage team list (~40 real UUIDs),
-// which is non-deterministic across previews and leaks into the rendered DOM
-// (FEA-1676). Fixed ids/names/slugs/dates keep the rendered shell stable.
 const SYNTHETIC_ORG_ID = "org-e2e-synthetic";
 const SYNTHETIC_CREATED_AT = new Date("2026-01-01T00:00:00.000Z");
 
@@ -45,16 +40,6 @@ export const SYNTHETIC_TEAMS: TeamWithCounts[] = [
   },
 ];
 
-/**
- * The localStorage key `packages/analytics/client.ts` reads the flag fixture
- * from. Keep aligned with that module.
- *
- * EXPORTED, and that is the point (marisolashgrove, PR #6678): a spec that seeds
- * the fixture without going through {@link installMockedFeatureFlags} has to
- * name this key, and while it was private every such spec wrote its own copy.
- * Two did. A private constant also made the ISS-9244 exposure derivation grep
- * for the raw literal as a second, separately-remembered step.
- */
 export const FEATURE_FLAGS_STORAGE_KEY = "closedloop:e2e-feature-flags";
 
 type MockedFeatureFlag = {
@@ -70,8 +55,6 @@ export type MockedFeatureFlagsResponse = {
   flags: Record<string, MockedFeatureFlag>;
 };
 
-// PostHog currently emits both spellings, while a child path names a different
-// endpoint this fixture has no response contract for.
 const MOCKED_FEATURE_FLAG_PATHS = new Set(["/flags", "/flags/"]);
 
 export function mockedFeatureFlagsPayload(
@@ -96,11 +79,6 @@ export function mockedFeatureFlagsPayload(
   };
 }
 
-/**
- * Playwright's URL predicate has no method, so the handler rechecks the real
- * request before returning a decision payload. Exporting the same predicate the
- * installer registers keeps its closed path set executable by the offline guard.
- */
 export function isMockedFeatureFlagsRoute(url: URL): boolean {
   return MOCKED_FEATURE_FLAG_PATHS.has(url.pathname);
 }
@@ -109,10 +87,6 @@ const GUIDED_ONBOARDING_SNAPSHOT_PATHNAME = "/onboarding/guided/snapshot";
 const TEAMS_PATHNAME = "/teams";
 const USERS_PATHNAME = "/users";
 
-// Intercept the shell's `GET /teams` read and return the synthetic set. Scoped to
-// the exact `/teams` collection path and GET only, so team sub-resources
-// (`/teams/<id>`, `/teams/<id>/repositories`, …) and mutations fall through to
-// the spec's own routes or the live backend.
 export async function installDeterministicTeamsFixture(
   page: Page
 ): Promise<void> {
@@ -160,18 +134,6 @@ export async function installAuthenticatedShellFixture(
   await installSettledOnboardingFixture(page);
 }
 
-/**
- * Pin both onboarding reads to a workspace that is past first run: wizard and
- * guided tour complete, checklist dismissed, nothing left to prompt for.
- *
- * ISS-7089 F2 deleted the `invite-spotlight` flag, so the first-run nudge is no
- * longer switched off for every spec by the flag mock. On a real containerized
- * org — one team, one project, one member — the checklist renders and the
- * spotlight floats a `fixed`, clickable card near its invite row, over whatever
- * the surface under test happens to be. Any spec that drives the My Tasks board
- * against the live backend, rather than mocking the shell, has to pin this or
- * it is testing the board through a nudge card.
- */
 export async function installSettledOnboardingFixture(
   page: Page
 ): Promise<void> {
@@ -263,22 +225,6 @@ export async function installMockedFeatureFlags(
   });
 }
 
-/**
- * Navigates a client-mocked shell spec and waits for Clerk to hydrate a user
- * before returning (ISS-5173).
- *
- * "Client-mocked" is not "no live dependency": `installAuthenticatedShellFixture`
- * mocks the app's own data reads, but the shell still boots the real Clerk SDK
- * against the shared dev FAPI. A bare `page.goto` therefore races the first
- * content assertion against that bootstrap, which is the FEA-2299 cold-shell
- * render race — and the reason branches-surface and the responsive suites were
- * quarantined under FEA-2727 / FEA-3865-3867 while the branch-view family, which
- * adopted the self-heal in `openBranchView`, kept gating.
- *
- * `waitForClerkUser` is idempotent and returns immediately once `window.Clerk`
- * has a user, so applying it to every cold navigation costs nothing on a healthy
- * run and recovers in place on a slow or rate-limited one.
- */
 export async function gotoMockedShell(page: Page, path: string): Promise<void> {
   await page.goto(path);
   await waitForClerkUser(page);

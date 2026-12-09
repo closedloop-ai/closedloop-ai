@@ -1,22 +1,15 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** Wide enough, with the comments rail closed, that the card is not squeezed. */
 export const BRANCH_ARTIFACT_WIDE_VIEWPORT = {
   height: 900,
   width: 1440,
 } as const;
 
-/**
- * `BranchCommentsToggle`'s open-state label
- * (`packages/app/branches/components/comments/branch-comments-toggle.tsx`).
- */
 const COMMENTS_RAIL_HIDE_LABEL = "Hide comments rail";
 
-/** `ArtifactTab`'s muted surround is `p-4`; plus subpixel layout. */
 const SURROUND_PX = 16;
 const EDGE_TOLERANCE_PX = 1;
 
-/** Wide enough that a card narrowed back to a reading measure would show. */
 const MIN_PANEL_WIDTH_PX = 1100;
 
 type CardGeometry = {
@@ -26,16 +19,6 @@ type CardGeometry = {
   scrolls: boolean;
 };
 
-/**
- * ISS-12412: the Artifact tab's content sits on the framed canvas card, and
- * the card is the tab's scroll container. ISS-12308's symptom was a scrollbar
- * at a reading measure's edge in mid-page, so the card's box is read back as
- * geometry: one surround inside the panel on both sides, never further in.
- * The rail is closed first so the panel is wide enough for that to mean
- * something, and the card must really scroll the tab's content.
- *
- * `page` is left at {@link BRANCH_ARTIFACT_WIDE_VIEWPORT} with the rail closed.
- */
 export async function expectArtifactCanvasCardAtPanelEdge(
   page: Page,
   panel: Locator,
@@ -45,8 +28,6 @@ export async function expectArtifactCanvasCardAtPanelEdge(
   const hideRail = page.getByRole("button", {
     name: COMMENTS_RAIL_HIDE_LABEL,
   });
-  // Desktop opens with the rail closed; the width precondition below, not
-  // this click, is what proves the panel is wide enough to mean anything.
   if ((await hideRail.count()) > 0) {
     await hideRail.click();
   }

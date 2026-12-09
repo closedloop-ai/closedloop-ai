@@ -1,22 +1,3 @@
-/**
- * ISS-5303: the pure dependency-staging logic behind `pnpm stage:packaging`.
- *
- * `scripts/stage-packaging-app.mjs` cannot be imported by a test — it spawns
- * `pnpm list`, `pnpm pack`, `tar` and `pnpm install`, and wipes and rewrites the
- * packaging stage directory, all at module scope. So the logic that decides what
- * ends up in the packaged dependency closure lives in
- * `scripts/stage-packaging-deps-lib.mjs` and is driven directly here.
- *
- * The last block is the wiring guard. `isBundledWorkspaceDependency` used to
- * close over the entrypoint's `workspaceDependencyPackages` Map and now takes the
- * closure's package names as an argument; dropping that argument at the call site
- * still parses and still runs, and would classify every packed closure member as
- * bundler-inlined — silently shipping an app whose runtime imports are absent
- * from the asar. The entrypoint cannot be executed, so that call site is pinned
- * with the sanctioned `ts.createSourceFile` AST check (AGENTS.md → Test
- * Practices) rather than a raw-text scan.
- */
-
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -42,9 +23,6 @@ import { forEachNode } from "./helpers/ts-ast.js";
 const PACKED_MEMBER = "@closedloop-ai/telemetry-contract";
 const PACKED_TARBALL = "file:/tmp/stage/workspace-tarballs/telemetry.tgz";
 
-// The three shapes a workspace dependency can be declared with. A plain range and
-// an alias both use the `workspace:` protocol; `link:` is the third. All three are
-// unresolvable once the staged manifest leaves the source workspace.
 const PLAIN_RANGE_SPEC = "workspace:*";
 const ALIASED_SPEC = "workspace:@repo/shared-platform@*";
 const LINK_SPEC = "link:../shared-platform";
@@ -60,7 +38,6 @@ const PARSE_FAILURE_ERROR = /Failed to parse pnpm dependency output\./;
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(testDir, "..");
 
-/** The names the extraction moved out of the entrypoint. */
 const EXTRACTED_HELPERS = [
   "assertNoUnresolvedWorkspaceSpecs",
   "isBundledWorkspaceDependency",
@@ -85,9 +62,6 @@ function readDesktopManifest(): StagePackageManifest {
 
 describe("ISS-5303 resolveStageDependencySpec", () => {
   test("a packed closure member stages as its tarball, outranking resolved and the declared range", () => {
-    // The whole point of packing: the staged manifest must point at the local
-    // `.tgz`, never at the registry URL pnpm resolved from the source workspace
-    // (these packages are unpublished, so that URL 404s during staging).
     const spec = resolveStageDependencySpec(
       { dependencies: { [PACKED_MEMBER]: PLAIN_RANGE_SPEC } },
       PACKED_MEMBER,
@@ -116,9 +90,6 @@ describe("ISS-5303 resolveStageDependencySpec", () => {
   });
 
   test("an empty resolved string falls through to the declared range", () => {
-    // `pnpm list` reports `resolved: ""` for some entries. Staging that empty
-    // string would write `"electron-log": ""` into the manifest, which pnpm
-    // installs as `latest` — a silent, unpinned upgrade at package time.
     const spec = resolveStageDependencySpec(
       { dependencies: { "electron-log": "^5.4.3" } },
       "electron-log",
@@ -152,10 +123,6 @@ describe("ISS-5303 resolveStageDependencySpec", () => {
   });
 
   test("an unpacked workspace dependency leaks its spec verbatim — plain range, alias and link alike", () => {
-    // Nothing in this resolver rewrites a `workspace:`/`link:` spec; a member that
-    // failed to get a tarball carries its unresolvable spec straight into the
-    // staged manifest. That leak is exactly what the guard below exists to stop,
-    // so pin it for all three declaration shapes rather than assuming one.
     const declared = {
       "@repo/lib": PLAIN_RANGE_SPEC,
       "@repo/shared-platform": ALIASED_SPEC,
@@ -178,8 +145,6 @@ describe("ISS-5303 resolveStageDependencySpec", () => {
 
 describe("ISS-5303 isBundledWorkspaceDependency", () => {
   test("a packed closure member is external, not bundled", () => {
-    // It is imported from node_modules at runtime, so it must survive into the
-    // staged manifest even though it is declared with a workspace spec.
     assert.equal(
       isBundledWorkspaceDependency(
         { dependencies: { [PACKED_MEMBER]: PLAIN_RANGE_SPEC } },
@@ -235,8 +200,6 @@ describe("ISS-5303 isBundledWorkspaceDependency", () => {
   });
 
   test("a dependency the manifest does not declare is not bundled", () => {
-    // Transitive installs show up in the `pnpm list` closure without a manifest
-    // entry. Dropping them would strip the packaged app's real dependency tree.
     assert.equal(
       isBundledWorkspaceDependency(
         { dependencies: { "electron-log": "^5.4.3" } },
@@ -248,9 +211,6 @@ describe("ISS-5303 isBundledWorkspaceDependency", () => {
   });
 
   test("membership is read from the set the caller passes, not from module state", () => {
-    // The extraction's contract: the same manifest and the same dependency name
-    // classify differently purely on the closure handed in. Before ISS-5303 this
-    // was a module-level Map, so the classifier could not be driven at all.
     const manifest = { dependencies: { "@repo/lib": PLAIN_RANGE_SPEC } };
 
     assert.equal(
@@ -268,12 +228,6 @@ describe("ISS-5303 isBundledWorkspaceDependency", () => {
   });
 
   test("against the real manifest, every workspace dependency is bundled except the packed closure", () => {
-    // Grounds the synthetic cases in the shipped data: apps/desktop declares a
-    // handful of workspace dependencies, and exactly the DESKTOP_RUNTIME_CLOSURE
-    // members may survive into the staged manifest. A closure derived from the
-    // wrong source (or an empty one) fails here rather than at package time.
-    // Phrased as an invariant, not a fixed list, so adding a bundler-inlined
-    // workspace package does not redden it.
     const manifest = readDesktopManifest();
     const closureNames = new Set(
       DESKTOP_RUNTIME_CLOSURE.map((member) => member.packageName)
@@ -312,9 +266,6 @@ describe("ISS-5303 isBundledWorkspaceDependency", () => {
 
 describe("ISS-5303 assertNoUnresolvedWorkspaceSpecs", () => {
   test("rejects a staged manifest that kept a workspace:* plain-range spec", () => {
-    // The packaging safety guard. `pnpm install` cannot resolve a workspace spec
-    // outside the source workspace, so a leak here has to abort staging loudly
-    // instead of producing a half-installed asar.
     assert.throws(
       () =>
         assertNoUnresolvedWorkspaceSpecs({
@@ -379,9 +330,6 @@ describe("ISS-5303 parseJsonFromCommandOutput", () => {
   });
 
   test("skips the warning lines pnpm emits before the payload", () => {
-    // The reason this helper exists: `pnpm list --json` prefixes its payload with
-    // deprecation and peer-dependency warnings on stdout, so a bare JSON.parse of
-    // the command output throws.
     const output = [
       " WARN  deprecated request@2.88.2",
       " WARN  Issues with peer dependencies found",
@@ -408,8 +356,6 @@ describe("ISS-5303 parseJsonFromCommandOutput", () => {
   });
 
   test("throws on a truncated payload rather than returning a partial tree", () => {
-    // A killed `pnpm list` can flush half its stdout. Returning the prefix that
-    // happens to parse would stage a silently truncated dependency closure.
     assert.throws(
       () => parseJsonFromCommandOutput('[{"path":"/repo/apps/desktop"'),
       PARSE_FAILURE_ERROR
@@ -423,11 +369,6 @@ describe("ISS-5303 parseJsonFromCommandOutput", () => {
 
 const entrypoint = parseDesktopScript("stage-packaging-app.mjs");
 
-/**
- * Every `name(...)` call in the entrypoint. The shared `calledIdentifiers`
- * helper answers "is it called at all"; this one keeps the nodes because the
- * argument LIST is what the parameterization turns on.
- */
 function callsTo(functionName: string): ts.CallExpression[] {
   const calls: ts.CallExpression[] = [];
   forEachNode(entrypoint, (node) => {
@@ -442,7 +383,6 @@ function callsTo(functionName: string): ts.CallExpression[] {
   return calls;
 }
 
-/** Identifiers appearing anywhere in `const <variableName> = …`. */
 function initializerIdentifiers(variableName: string): string[] {
   const initializers: ts.Expression[] = [];
   forEachNode(entrypoint, (node) => {
@@ -483,9 +423,6 @@ describe("ISS-5303 stage-packaging-app.mjs wiring", () => {
   });
 
   test("keeps no local copy of an extracted helper", () => {
-    // A re-added `function isBundledWorkspaceDependency(…)` shadows the import,
-    // so every behavior test above would be exercising dead code while the
-    // entrypoint quietly ran an untested second implementation.
     const shadowed = declaredFunctionNames(entrypoint).filter((name) =>
       EXTRACTED_HELPERS.includes(name)
     );

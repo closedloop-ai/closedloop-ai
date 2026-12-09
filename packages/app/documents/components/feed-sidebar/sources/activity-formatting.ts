@@ -40,7 +40,6 @@ import {
   PROJECT_FIELD,
   readNonEmptyString,
   readScalarString,
-  sentenceCase,
   TAG_FIELD,
   unwrapSnapshotScalar,
 } from "./activity-snapshot";
@@ -51,53 +50,15 @@ import {
   ActivityDirectoryStatus,
 } from "./activity-types";
 
-/**
- * The activity adapter (FEA-3875, reworked for ISS-12117): turns one
- * normalized `ArtifactActivityFeedItem` (a stored event OR an on-read
- * projection) into the pieces BOTH activity looks render — the Activity tab's
- * timeline line and the Document comments rail's compact card. One adapter,
- * two looks (Nerys, 2026-10-07), so the tab and the rail cannot word the same
- * row differently.
- *
- * Pure: no React, no fetching. Everything that needs a lookup (a person, a
- * project, a tag, a related artifact, a link) arrives through
- * {@link ActivityLookups}; a lookup the host did not supply degrades the row to
- * a phrase that claims nothing it could not check, never to an id.
- *
- * ISS-5007: this module is the audit trail's whole vocabulary, so it never
- * emits an internal serialization. A snapshot it cannot resolve to a
- * human-readable value is dropped, never shown as a uuid or a
- * `key: value, key: value` dump of the stored JSON.
- */
-
-/** The before→after pair for a row, each already collapsed to a display string. */
-export type ActivityChange = {
-  before: string | null;
-  after: string | null;
-};
-
-// ---------------------------------------------------------------------------
-// The adapter's output
-// ---------------------------------------------------------------------------
-
 export const ActivityPartKind = {
-  /** Plain words of the phrase. */
   Text: "text",
-  /** A person named by the row (assignee, approver, owner), in bold. */
   Person: "person",
-  /** A name still being looked up: a placeholder, never a guess. */
   Pending: "pending",
-  /** An artifact status, drawn as a pill in the status colours. */
   Status: "status",
-  /** A priority, drawn as the shared priority pill. */
   Priority: "priority",
-  /** A tag, drawn in the tag's own colour. */
   Tag: "tag",
-  /** A named value in bold (a project, a name, a version, a linked artifact). */
   Value: "value",
-  /** A rename: the old value struck through, then the new one in bold. */
   Rename: "rename",
-  /** A code identifier, e.g. a branch name. */
   Code: "code",
 } as const;
 export type ActivityPartKind =
@@ -124,23 +85,15 @@ export type ActivityPart =
   | { kind: typeof ActivityPartKind.Rename; before: string; after: string }
   | { kind: typeof ActivityPartKind.Code; text: string };
 
-/** A badge the actor carries beside the name. */
 export const ActivityActorBadge = {
-  /**
-   * The row was written through an API key. The actor is the KEY OWNER, so
-   * without this the row would read as that person's own edit.
-   */
   Api: "api",
 } as const;
 export type ActivityActorBadge =
   (typeof ActivityActorBadge)[keyof typeof ActivityActorBadge];
 
-/** Who acted, resolved as far as the user directory allows. */
 export type ActivityActorDescription = {
   kind: ActivityFeedActor["kind"];
-  /** The org user behind a human row, or behind an agent row's API key. */
   user: User | null;
-  /** Null only while `pending`. */
   name: string | null;
   pending: boolean;
 };
@@ -148,66 +101,34 @@ export type ActivityActorDescription = {
 export type ActivityDescription = {
   actor: ActivityActorDescription;
   badge?: ActivityActorBadge;
-  /** The action phrase, in reading order, after the actor's name. */
   parts: ActivityPart[];
-  /** Muted context after the phrase ("bulk update", "from desktop sync"). */
   suffix?: string;
   timestamp: Date;
-  /** Where the row's subject lives, when the host can link it. */
   href?: string;
 };
 
-/** A related artifact, resolved for a derivation row. */
 export type ActivityRelatedArtifact = {
-  /** The artifact key, e.g. "PRD-751". */
   key: string;
   title: string;
   href?: string;
 };
 
-/**
- * Everything the adapter cannot know from the row itself. Every field is
- * optional: a host that cannot resolve something leaves it out and the row
- * degrades to a phrase that does not need it.
- */
 export type ActivityLookups = {
   users?: ActivityDirectory<User>;
   projects?: ActivityDirectory<{ id: string; name: string }>;
   tags?: ActivityDirectory<{ id: string; name: string; color: TagColor }>;
-  /** `payload.relatedArtifactId` on a derivation row → its key and title. */
   relatedArtifact?: (id: string) => ActivityRelatedArtifact | null;
-  /** A version number on a `version_created` row → that version's page. */
   versionHref?: (version: number) => string | null;
-  /** An evaluation row's payload → the report. */
-  reportHref?: (report: { reportType: string }) => string | null;
-  /** Whose feed this is; a Session words its statuses and moves its own way. */
   artifactKind?: ActivityArtifactKind;
-  /** The Document subtype, for the "created this …" noun and status words. */
   documentType?: DocumentType;
-  /** ISS-9560's universal status words are on (`UNIVERSAL_ARTIFACT_STATUS`). */
   universalStatus?: boolean;
-  /**
-   * Called once per unknown action, field or source (e.g. `field:storyPoints`)
-   * when a row falls back to the generic wording. Optional; a dev host or a
-   * test passes one to hear about wording this build lacks.
-   */
   onUnknown?: (key: string) => void;
 };
 
-/**
- * The lookups only the HOST can answer (where a version, a report or a related
- * artifact lives). The Activity timeline takes them as one optional
- * prop and passes them to every row; a host that has none yet leaves it out
- * and those rows degrade to phrases that name nothing.
- */
 export type ActivityLinkLookups = Pick<
   ActivityLookups,
-  "relatedArtifact" | "versionHref" | "reportHref"
+  "relatedArtifact" | "versionHref"
 >;
-
-// ---------------------------------------------------------------------------
-// Context suffixes. One action per row: the suffix says HOW it happened.
-// ---------------------------------------------------------------------------
 
 const SUFFIX = {
   BulkUpdate: "bulk update",
@@ -217,16 +138,6 @@ const SUFFIX = {
   NotLinkedYet: "not linked yet",
 } as const;
 
-// ---------------------------------------------------------------------------
-// Entry points
-// ---------------------------------------------------------------------------
-
-/**
- * The structured description of one row: who, the phrase in parts, the muted
- * context, when, and where it links. Never throws; an action or field this
- * build has no wording for reads "updated {field}" and is reported once
- * through `lookups.onUnknown`.
- */
 export function describeActivityParts(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups = {}
@@ -241,9 +152,6 @@ export function describeActivityParts(
     parts: phrase.parts,
     timestamp: item.createdAt,
   };
-  // The API badge says whose key wrote it; only meaningful beside the owner's
-  // name. An unresolved agent already reads "Agent" with the robot glyph, so
-  // a badge there would state the machine kind a third time.
   if (item.actor.kind === ActivityFeedActorKind.Agent && actor.user !== null) {
     description.badge = ActivityActorBadge.Api;
   }
@@ -256,11 +164,6 @@ export function describeActivityParts(
   return description;
 }
 
-/**
- * The plain-text action phrase for a row (no actor, no time): the same parts
- * both looks render, joined, so text and pills cannot drift. Used where a
- * string is needed (an accessible name, a test).
- */
 export function describeActivity(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups = {}
@@ -269,7 +172,6 @@ export function describeActivity(
   return activityPartsToText(parts, suffix);
 }
 
-/** Join parts (and an optional suffix) into the row's plain-text phrase. */
 export function activityPartsToText(
   parts: readonly ActivityPart[],
   suffix?: string
@@ -301,31 +203,19 @@ function partText(part: ActivityPart): string {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The actor
-// ---------------------------------------------------------------------------
-
-/**
- * Resolve the actor against the user directory.
- *
- * - human: the person.
- * - agent: the API-key OWNER (the feed's `actor.id` is the owner's user id,
- *   ISS-10994). The row also carries the API badge, so it never reads as the
- *   owner's own edit.
- * - system: never a person.
- *
- * "Unknown user" is a claim — that we looked the id up and nobody is there —
- * so it is reserved for a settled directory. When the directory is unavailable
- * the row says only what it actually knows.
- */
 export function resolveActivityActor(
   actor: ActivityFeedActor,
   users: ActivityDirectory<User> | undefined
 ): ActivityActorDescription {
   const status = users?.status ?? ActivityDirectoryStatus.Unavailable;
   const base = { kind: actor.kind, user: null, pending: false };
-  if (actor.kind === ActivityFeedActorKind.System || actor.id === null) {
+  if (actor.kind === ActivityFeedActorKind.System) {
     return { ...base, name: actorFallbackName(actor.kind, status) };
+  }
+  const externalName = readExternalName(actor);
+  const fallbackName = externalName ?? actorFallbackName(actor.kind, status);
+  if (actor.id === null || (externalName && !actor.id)) {
+    return { ...base, name: fallbackName };
   }
   if (status === ActivityDirectoryStatus.Pending) {
     return { ...base, name: null, pending: true };
@@ -335,7 +225,7 @@ export function resolveActivityActor(
   if (user) {
     return { ...base, user, name: getUserDisplayName(user) };
   }
-  return { ...base, name: actorFallbackName(actor.kind, status) };
+  return { ...base, name: fallbackName };
 }
 
 function actorFallbackName(
@@ -350,10 +240,6 @@ function actorFallbackName(
   }
   return status === ActivityDirectoryStatus.Ready ? "Unknown user" : "Member";
 }
-
-// ---------------------------------------------------------------------------
-// Stored events
-// ---------------------------------------------------------------------------
 
 type Phrase = { parts: ActivityPart[]; suffix?: string; href?: string };
 
@@ -396,7 +282,6 @@ function describeEvent(
   }
 }
 
-/** C01: "created this issue [Draft]". */
 function describeCreation(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -410,17 +295,11 @@ function describeCreation(
   return { parts };
 }
 
-/**
- * The "created this …" noun, from the canonical badge labels ("Issue", "PRD",
- * "Plan", "Doc", "Template"): lower-case unless it is an acronym.
- */
 function createdNoun(lookups: ActivityLookups): string {
   const kind = lookups.artifactKind ?? ActivityArtifactKindValue.Document;
   if (kind !== ActivityArtifactKindValue.Document) {
     return "artifact";
   }
-  // A host that does not say which subtype names no subtype: "document",
-  // never a guessed "PRD" on an issue.
   const label = lookups.documentType
     ? lookupOwn(DOCUMENT_TYPE_BADGE_LABELS, lookups.documentType)
     : null;
@@ -430,12 +309,6 @@ function createdNoun(lookups: ActivityLookups): string {
   return label === label.toUpperCase() ? label : label.toLowerCase();
 }
 
-/**
- * C02–C07. A System status row on a Session states no cause: the stale-session
- * reaper (C07) and desktop ingest (C06) store identical rows (System,
- * `status_change`, bare strings), so "from desktop sync" or "inactive too
- * long" could be false. Engineering follow-up: record the source.
- */
 function describeStatusChange(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -443,7 +316,6 @@ function describeStatusChange(
   const before = readScalarString(item.before);
   const after = readScalarString(item.after);
   const suffix = statusSuffix(item, lookups);
-  // A status stored as an id is not a status a reader can use (ISS-5007).
   if ([before, after].some((v) => v !== null && looksLikeId(v))) {
     return withSuffix([text("changed the status")], suffix);
   }
@@ -474,14 +346,11 @@ function statusSuffix(
   if (item.actor.kind !== ActivityFeedActorKind.System) {
     return;
   }
-  // On a Document the only System status writer is the blocker-resolution
-  // unblock (C04). On a Session the cause is not recorded (see above).
   return lookups.artifactKind === ActivityArtifactKindValue.Session
     ? undefined
     : SUFFIX.Automatically;
 }
 
-/** C08–C11. */
 function describeAssignment(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -503,7 +372,6 @@ function describeAssignment(
     users === undefined ||
     users.status === ActivityDirectoryStatus.Unavailable
   ) {
-    // We could not look anyone up; say what changed, name nobody.
     return generic;
   }
   const beforeId = readScalarString(item.before);
@@ -533,7 +401,6 @@ function assignmentParts(
     }
     return after === null ? null : [text("set owner to"), after];
   }
-  // assigneeId, and a legacy bare-id row (always an assignee).
   if (before !== null && after !== null) {
     return [text("reassigned from"), before, text("to"), after];
   }
@@ -555,11 +422,9 @@ function personPart(id: string, users: ActivityDirectory<User>): ActivityPart {
   };
 }
 
-/** Only ever shown for a settled directory, where a miss is a real absence. */
 const UNKNOWN_USER_LABEL = "Unknown user";
 const UNKNOWN_PROJECT_LABEL = "Unknown project";
 
-/** C12–C29. */
 function describeFieldChange(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -586,10 +451,6 @@ function describeFieldChange(
   }
 }
 
-/**
- * C25–C29. The batch writer omits `before` entirely (C25), which is the one
- * bulk signal a tag row carries; a single add stores `{field:'tag', value:null}`.
- */
 function describeTagChange(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -610,7 +471,6 @@ function describeTagChange(
     return withSuffix([text("updated the tag")], suffix);
   }
   if (lookups.tags?.status === ActivityDirectoryStatus.Pending) {
-    // Hold the tag's place while the directory reads, like a pending name.
     return withSuffix(
       [
         text(`${verb} the`),
@@ -625,7 +485,6 @@ function describeTagChange(
       ? lookups.tags.find(tagId)
       : null;
   if (!tag) {
-    // Not resolvable: say which way it went, name nothing.
     return withSuffix([text(`${verb} a tag`)], suffix);
   }
   return withSuffix(
@@ -643,7 +502,6 @@ function describeTagChange(
   );
 }
 
-/** C12 / C23: the old value struck through, the new one in bold. */
 function describeRename(item: ArtifactActivityFeedItem, verb: string): Phrase {
   const before = formatSnapshotValue(item.before);
   const after = formatSnapshotValue(item.after);
@@ -658,7 +516,6 @@ function describeRename(item: ArtifactActivityFeedItem, verb: string): Phrase {
 
 const SESSION_NAME_FIELD = "name";
 
-/** C23 / C24. */
 function describeSessionName(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -679,14 +536,11 @@ function describeSessionName(
   );
 }
 
-/** C13. */
 function describeDueDate(item: ArtifactActivityFeedItem): Phrase {
   const rawBefore = unwrapSnapshotScalar(item.before);
   const rawAfter = unwrapSnapshotScalar(item.after);
   const before = formatDateValue(rawBefore);
   const after = formatDateValue(rawAfter);
-  // A side that holds something we cannot read as a date is not "no date":
-  // say the date changed and name no value, never an epoch or JSON.
   const unreadable =
     (rawBefore !== null && before === null) ||
     (rawAfter !== null && after === null);
@@ -702,7 +556,6 @@ function describeDueDate(item: ArtifactActivityFeedItem): Phrase {
   return { parts: [text("removed the due date")] };
 }
 
-/** C14–C18. */
 function describePriority(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -729,7 +582,6 @@ function describePriority(
   return withSuffix(parts, suffix);
 }
 
-/** C19–C22. */
 function describeProjectMove(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -774,10 +626,6 @@ function projectPart(
   return value(projects.find(id)?.name ?? UNKNOWN_PROJECT_LABEL);
 }
 
-/**
- * The context of a field write: a bulk write first (the receipt's `surface`),
- * then a System write, which on a Session is always desktop sync (C18, C22).
- */
 function fieldSuffix(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups,
@@ -795,10 +643,6 @@ function fieldSuffix(
   return;
 }
 
-/**
- * C30 / C31: Session sync retained evidence about a branch or pull request it
- * could not link. Stored on Sessions, excluded from the V1 feed today.
- */
 function describeMonitoredActivity(item: ArtifactActivityFeedItem): Phrase {
   const after = asJsonObject(item.after);
   const kind = after ? readNonEmptyString(after, "kind") : null;
@@ -823,10 +667,6 @@ function describeMonitoredActivity(item: ArtifactActivityFeedItem): Phrase {
   return { parts: [text("recorded activity")], suffix: SUFFIX.NotLinkedYet };
 }
 
-// ---------------------------------------------------------------------------
-// On-read projections (Document feed only)
-// ---------------------------------------------------------------------------
-
 function describeProjection(
   item: ArtifactActivityFeedItem,
   lookups: ActivityLookups
@@ -837,15 +677,12 @@ function describeProjection(
       return describeVersion(payload, lookups);
     case ActivityFeedItemSource.Derivation:
       return describeDerivation(payload, lookups);
-    case ActivityFeedItemSource.Evaluation:
-      return describeEvaluation(payload, lookups);
     default:
       reportUnknownOnce(lookups, `source:${String(item.source)}`);
       return { parts: [text("updated this artifact")] };
   }
 }
 
-/** P1: "edited the document · v2", the version linking to that version. */
 function describeVersion(
   payload: JsonObject | null,
   lookups: ActivityLookups
@@ -861,7 +698,6 @@ function describeVersion(
   );
 }
 
-/** P2: "produced PRD-751 Title" / "was produced from ISS-10843 Title". */
 function describeDerivation(
   payload: JsonObject | null,
   lookups: ActivityLookups
@@ -875,7 +711,6 @@ function describeDerivation(
   const related =
     relatedId === null ? null : (lookups.relatedArtifact?.(relatedId) ?? null);
   if (related === null) {
-    // No lookup for the related artifact: say which way it went, name nothing.
     return {
       parts: [
         text(
@@ -896,35 +731,6 @@ function describeDerivation(
   );
 }
 
-/** P4: "added a Plan evaluation report", linking to the report. */
-function describeEvaluation(
-  payload: JsonObject | null,
-  lookups: ActivityLookups
-): Phrase {
-  const reportType = payload ? readNonEmptyString(payload, "reportType") : null;
-  if (reportType === null) {
-    return { parts: [text("ran an evaluation")] };
-  }
-  const href = lookups.reportHref?.({ reportType }) ?? null;
-  return withHref(
-    [
-      text("added a"),
-      value(sentenceCase(reportType), href),
-      text("evaluation report"),
-    ],
-    href
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Pills
-// ---------------------------------------------------------------------------
-
-/**
- * One status, worded in the vocabulary of the artifact it belongs to and
- * coloured from the champion status registry (`resolveArtifactStatusMark`),
- * so the pill carries the same tone as the status badge everywhere else.
- */
 function statusPart(raw: string, lookups: ActivityLookups): ActivityPart {
   const facet =
     lookups.artifactKind === ActivityArtifactKindValue.Session
@@ -956,11 +762,6 @@ function statusLabel(
   );
 }
 
-/**
- * The subtype whose vocabulary colours a status: the host's when it owns the
- * value, otherwise whichever vocabulary does (the two overlap only on
- * IN_REVIEW, identically).
- */
 function documentTypeFor(raw: string, lookups: ActivityLookups): DocumentType {
   const owner = Object.hasOwn(ISSUE_STATUS_LABELS, raw)
     ? DocumentType.Feature
@@ -969,8 +770,6 @@ function documentTypeFor(raw: string, lookups: ActivityLookups): DocumentType {
   if (host === undefined) {
     return owner;
   }
-  // The host's vocabulary when it owns the value; a value only the other
-  // vocabulary owns (an Issue row carrying a Document status) keeps its colour.
   const hostIsIssue = host === DocumentType.Feature;
   const ownedByHost = hostIsIssue
     ? Object.hasOwn(ISSUE_STATUS_LABELS, raw)
@@ -986,19 +785,8 @@ function priorityPart(raw: string): ActivityPart {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Unknown rows
-// ---------------------------------------------------------------------------
-
 const reportedKeys = new WeakMap<(key: string) => void, Set<string>>();
 
-/**
- * A row this build has no wording for still renders (the generic fallback),
- * and the host hears about it once per key through `onUnknown`. Not a
- * `console.warn`: client-bundled code may not log
- * (`scripts/lint/rules/no-client-debug-logging.ts`), so a dev host or a test
- * passes a reporter instead.
- */
 function reportUnknownOnce(lookups: ActivityLookups, key: string): void {
   const report = lookups.onUnknown;
   if (report === undefined) {
@@ -1011,4 +799,10 @@ function reportUnknownOnce(lookups: ActivityLookups, key: string): void {
   }
   seen.add(key);
   report(key);
+}
+
+function readExternalName({ externalName }: ActivityFeedActor): string | null {
+  return typeof externalName === "string" && externalName.trim().length > 0
+    ? externalName
+    : null;
 }

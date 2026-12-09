@@ -1,5 +1,6 @@
 import { ServerResponse } from "node:http";
 import { Duplex } from "node:stream";
+import { SkipFurtherHooksError } from "@hocuspocus/common";
 import type { Extension, HookName } from "@hocuspocus/server";
 import { log } from "@repo/observability/log";
 import { z } from "zod";
@@ -7,25 +8,13 @@ import { errorCode } from "../storage/error-code";
 import { DocSyncCount, emitDocSyncMetric } from "../telemetry/metrics";
 
 export const HookFailurePolicy = {
-  /**
-   * Logged and resolved: Hocuspocus 4.7.0 leaves this hook's rejection
-   * unhandled, or answers it with worse than the hook's own failure: refusing
-   * a connected client, vetoing an unload, keeping a stored document loaded.
-   */
   Contain: "contain",
-  /** Logged and rethrown: Hocuspocus contains it to one connection or document. */
   Propagate: "propagate",
-  /** Logged, the HTTP request or upgrade answered 500, then rejected with no value. */
   Answer: "answer",
 } as const;
 export type HookFailurePolicy =
   (typeof HookFailurePolicy)[keyof typeof HookFailurePolicy];
 
-/**
- * What a hook's unexpected rejection does, per Hocuspocus 4.7.0's dispatch of
- * that hook (PLN-2201 Implementation Notes). Exhaustive, so a hook a
- * Hocuspocus upgrade adds fails `tsc` until it is placed.
- */
 export const HOOK_FAILURE_POLICY: Record<HookName, HookFailurePolicy> = {
   onListen: HookFailurePolicy.Propagate,
   onConnect: HookFailurePolicy.Propagate,
@@ -33,10 +22,6 @@ export const HOOK_FAILURE_POLICY: Record<HookName, HookFailurePolicy> = {
   onTokenSync: HookFailurePolicy.Propagate,
   onCreateDocument: HookFailurePolicy.Propagate,
   onLoadDocument: HookFailurePolicy.Propagate,
-  // Not PLN-2201's Contain: this hook installs the seed's version guard
-  // (`revertClientMetaWrites`, PLN-2190), so a failure must refuse the client
-  // rather than serve the document unguarded. A failed load is never
-  // registered, so the next connection loads it afresh.
   afterLoadDocument: HookFailurePolicy.Propagate,
   beforeHandleMessage: HookFailurePolicy.Propagate,
   beforeHandleAwareness: HookFailurePolicy.Propagate,
@@ -63,18 +48,6 @@ export const DOC_SYNC_HOOK_FAILED_EVENT = "doc_sync.hook_failed";
 export const INTERNAL_ERROR_UPGRADE_RESPONSE =
   "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 
-/**
- * A copy of `extension` whose every hook handles its own failure per
- * {@link HOOK_FAILURE_POLICY}, so no hook rejection reaches a Hocuspocus code
- * path that leaves it unhandled (upstream #754). Hooks defined on the
- * prototype (the `Database` extension's) are guarded too, and keep `this`.
- *
- * A rejection with no value from a Propagate or Answer hook (a refusal, or
- * `onRequest`/`onUpgrade` saying "answered") and a Propagate refusal carrying
- * a string `reason` (Hocuspocus's convention, as `DocSyncAuthError` does) pass
- * through unlogged. Anything else, a Contain hook's empty rejection included,
- * is logged with ids and codes only, never the error's message, and counted.
- */
 export function guardExtension(
   extension: Extension,
   extensionName: string
@@ -125,7 +98,8 @@ function handleHookFailure(
   }
   if (
     policy === HookFailurePolicy.Propagate &&
-    refusalSchema.safeParse(error).success
+    (error instanceof SkipFurtherHooksError ||
+      refusalSchema.safeParse(error).success)
   ) {
     return Promise.reject(error);
   }

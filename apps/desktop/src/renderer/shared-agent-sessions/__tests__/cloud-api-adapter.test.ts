@@ -63,8 +63,6 @@ describe("createDesktopCloudApiAdapter", () => {
       method: "GET",
       headers: { "Content-Type": "application/json" },
     });
-    // Absent body is omitted entirely, not serialized as an explicit
-    // `undefined` across the IPC boundary.
     expect(Object.hasOwn(cloudApiFetch.mock.calls[0][0], "body")).toBe(false);
     expect(response.ok).toBe(true);
     expect(response.status).toBe(200);
@@ -136,11 +134,6 @@ describe("createDesktopCloudApiAdapter", () => {
   });
 
   it("surfaces a main-classified deadline expiry as the client's timeout error", async () => {
-    // ISS-5082. Main's timer is the authoritative deadline on desktop, so
-    // without this mapping a deadline expiry arrives as an anonymous transport
-    // failure that `toApiClientError` wraps as `ApiError(msg, 0)` with no code
-    // — desktop could never reach the ISS-5013 "we stopped waiting" surface,
-    // and an expiry was indistinguishable from a dropped socket.
     const { doFetch } = setup({
       kind: "network-error",
       message: "The operation was aborted due to timeout",
@@ -155,22 +148,14 @@ describe("createDesktopCloudApiAdapter", () => {
     expect((error as ApiError).isTimeout()).toBe(true);
     expect((error as ApiError).code).toBe(API_TIMEOUT_ERROR_CODE);
     expect((error as ApiError).status).toBe(API_NO_RESPONSE_STATUS);
-    // The unlabeled path is retried (ISS-5083), so this is the delta the
-    // classification buys. A retryable timeout would reinstate the
-    // minutes-of-fake-loading failure the deadline exists to end.
     expect(shouldRetryQuery(0, error)).toBe(false);
   });
 
   it("degrades an absent or unknown reason to the generic network error", async () => {
-    // Version skew in both directions: an older main omits the field, a newer
-    // one may send a member this renderer has never heard of. Both must behave
-    // exactly as they did before the discriminator existed.
     for (const reason of [undefined, "connection-refused"]) {
       const { doFetch } = setup({
         kind: "network-error",
         message: "socket hang up",
-        // Deliberately unvalidated: this is the wire shape a skewed peer can
-        // actually send, which the compile-time union does not constrain.
         ...(reason === undefined ? {} : { reason }),
       } as CloudApiFetchResult);
 
@@ -247,8 +232,6 @@ describe("createDesktopCloudApiAdapter", () => {
   });
 
   it("forwards the shared client's resolved deadline across the bridge", async () => {
-    // ISS-5082: an AbortSignal cannot cross IPC, so this number is the only way
-    // a per-call override can outlive the main process's 60s default.
     const { doFetch, cloudApiFetch } = setup();
     await doFetch(bridgeUrl("/agent-sessions"), {
       timeoutMs: LONG_RUNNING_API_TIMEOUT_MS,
@@ -259,20 +242,10 @@ describe("createDesktopCloudApiAdapter", () => {
   });
 
   it("caps the bridge at exactly the longest deadline the client can ask for", () => {
-    // The main process cannot import `@repo/app`, so its clamp ceiling is a
-    // restatement of the shared constant. This is the executable coupling: if
-    // the client's longest deadline is raised and the bridge's ceiling is not,
-    // main would silently clamp every legitimate long request back down —
-    // reproducing the bug ISS-5082 fixed. A NEW, longer shared deadline
-    // constant would not be caught by this assertion; add it here when one is
-    // introduced.
     expect(CLOUD_API_FETCH_MAX_TIMEOUT_MS).toBe(LONG_RUNNING_API_TIMEOUT_MS);
   });
 
   it("omits the deadline when there is none the bridge can accept", async () => {
-    // A non-positive/non-finite value would be rejected outright by the main
-    // process's strict schema — failing the WHOLE request rather than just
-    // losing the override. Send nothing and let the bridge apply its default.
     for (const timeoutMs of [
       undefined,
       0,
@@ -289,10 +262,6 @@ describe("createDesktopCloudApiAdapter", () => {
   });
 
   it("sends the deadline opt-out as the longest bound the bridge can express", async () => {
-    // `timeoutMs: null` is the client's explicit "wait indefinitely". Omitting
-    // it would hand the call site that asked to wait LONGEST the bridge's
-    // SHORTEST bound (its 60s default) — the inversion this case exists to
-    // prevent.
     const { doFetch, cloudApiFetch } = setup();
     await doFetch(bridgeUrl("/agent-sessions"), { timeoutMs: null });
     expect(cloudApiFetch).toHaveBeenCalledWith(
@@ -301,10 +270,6 @@ describe("createDesktopCloudApiAdapter", () => {
   });
 
   it("rounds a fractional deadline up to whole milliseconds", async () => {
-    // `AbortSignal.timeout()` in the main process throws `ERR_OUT_OF_RANGE` on
-    // a fractional delay, which would fail the request before it left the
-    // machine. Up, not down, so the bridge's deadline never lands inside the
-    // client's.
     const { doFetch, cloudApiFetch } = setup();
     await doFetch(bridgeUrl("/agent-sessions"), { timeoutMs: 1500.5 });
     expect(cloudApiFetch).toHaveBeenCalledWith(

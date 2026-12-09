@@ -14,17 +14,6 @@ import {
   type FlagKey,
 } from "../src/shared/feature-flags.js";
 
-/**
- * ISS-8792 — `agentCoachingTips` is read by the RENDERER as well
- * (`sessions-v2-view.tsx`), so main must take the same verdict it does: the
- * signed-in account's PostHog assignment. `agentCoachingPacks` has no renderer
- * read, so it stays a persisted desktop-local setting.
- *
- * Every case sets the two sources to DISAGREE, which is the only way to tell
- * which one is actually consulted. A test that set them alike would pass
- * against either wiring.
- */
-
 const SUBJECT = "user-1";
 
 function harness(assignmentFlags: Record<string, boolean>) {
@@ -59,13 +48,10 @@ describe("coaching flag sources (ISS-8792)", () => {
     const { controller, store, settings, getFlagCalls } = harness({
       [DESKTOP_AGENT_COACHING_TIPS_FEATURE_FLAG_KEY]: true,
     });
-    // The two sources disagree: the setting says OFF, the account says ON.
     settings[DESKTOP_AGENT_COACHING_TIPS_FEATURE_FLAG_KEY] = false;
     await store.resolveFor(SUBJECT);
 
     assert.equal(controller.isTipsEnabled(), true);
-    // And the settings store was never asked for the tips key at all — the read
-    // was REPLACED, not supplemented with a second answer that could drift.
     assert.equal(
       getFlagCalls.includes(DESKTOP_AGENT_COACHING_TIPS_FEATURE_FLAG_KEY),
       false
@@ -86,8 +72,6 @@ describe("coaching flag sources (ISS-8792)", () => {
     });
     settings[DESKTOP_AGENT_COACHING_TIPS_FEATURE_FLAG_KEY] = true;
 
-    // Nothing resolved: unresolved is closed, so a boot-time read cannot open
-    // a gate the signed-in account may not actually hold.
     assert.equal(controller.isTipsEnabled(), false);
   });
 
@@ -97,13 +81,9 @@ describe("coaching flag sources (ISS-8792)", () => {
     });
     await store.resolveFor(SUBJECT);
 
-    // Tips open, packs setting off ⇒ packs closed.
     settings[DESKTOP_AGENT_COACHING_PACKS_FEATURE_FLAG_KEY] = false;
     assert.equal(controller.isPacksEnabled(), false);
 
-    // Same assignment, packs setting on ⇒ packs open. Only the SETTING moved,
-    // so this pins that packs is still setting-driven and was not swept onto
-    // the assignment with its parent.
     settings[DESKTOP_AGENT_COACHING_PACKS_FEATURE_FLAG_KEY] = true;
     assert.equal(controller.isPacksEnabled(), true);
     assert.equal(

@@ -6,20 +6,14 @@ import type { BatchProjectChange } from "@/lib/artifact-activity-capture";
 import type { OperationReceiptRecorder } from "@/lib/operation-receipts/operation-receipt-recorder";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 
-/**
- * ISS-12552: one move receipt per artifact a batch move wrote,
- * on the move's own transaction; undefined when the request records nothing.
- * An artifact already in the target project did not change, so its receipt is
- * a no-op.
- */
 export function batchMoveReceiptRecorder(
   receipts: OperationReceiptRecorder
 ): RecordWriteInTransaction<readonly BatchProjectChange[]> | undefined {
   return receipts.whenRecording<readonly BatchProjectChange[]>(
-    async (tx, projectChanges) => {
-      for (const change of projectChanges) {
-        await receipts.record(
-          tx,
+    (tx, projectChanges) =>
+      receipts.recordMany(
+        tx,
+        projectChanges.map((change) =>
           change.before === change.after
             ? {
                 operationKind: OperationKind.Move,
@@ -32,8 +26,7 @@ export function batchMoveReceiptRecorder(
                 targetArtifactId: change.artifactId,
                 changedFields: ["projectId"],
               }
-        );
-      }
-    }
+        )
+      )
   );
 }

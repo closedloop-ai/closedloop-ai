@@ -1,8 +1,9 @@
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
+import { SESSION_FACET_FILTER_PARAMS } from "@repo/app/agents/lib/session-facet-filter-params";
+import { SESSIONS_SEARCH_PARAM } from "@repo/app/agents/lib/session-url-scope-params";
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  enableSessionsPageFeatureFlag,
   lastSessionsTableCallArgs,
   resetSessionsPageTestState,
   setSessionsFacetQuery,
@@ -11,30 +12,24 @@ import SessionsPage from "../page";
 import { SessionsPageTestProviders } from "./sessions-page-test-providers";
 
 /**
- * ISS-13035: the Sessions search term is a gridview-adoption feature. With the
- * flag off a `?search=` link narrows nothing, as before the shared toolbar.
+ * ISS-13102 (operator ruling, 2026-10-26), AC-2: the Sessions list has no
+ * search box, so a bookmarked `?search=` link loads the list unfiltered.
  */
-const SEARCH_PARAM = "search";
+const STATUS_PARAM = SESSION_FACET_FILTER_PARAMS.statuses;
 
-describe("Sessions page ?search= by gridview-adoption", () => {
+describe("Sessions page with a retired ?search= link", () => {
   beforeEach(() => {
     resetSessionsPageTestState("organization");
     localStorage.clear();
-    setSessionsFacetQuery(SEARCH_PARAM, ["feature"]);
+    setSessionsFacetQuery(SESSIONS_SEARCH_PARAM, ["feature"]);
+    setSessionsFacetQuery(STATUS_PARAM, [SESSION_STATUS.ACTIVE]);
   });
 
-  it("SESSIONS-SEARCH-1 sends no search term to the list read while the flag is off", () => {
+  it("SESSIONS-SEARCH-1 sends no search term to the list read", () => {
     render(<SessionsPage />, { wrapper: SessionsPageTestProviders });
 
     const args = lastSessionsTableCallArgs();
     expect(args?.search).toBeUndefined();
     expect(args?.listSearch).toBeUndefined();
-  });
-
-  it("SESSIONS-SEARCH-2 sends the trimmed term to the list read once the flag is on", () => {
-    enableSessionsPageFeatureFlag(GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY);
-    render(<SessionsPage />, { wrapper: SessionsPageTestProviders });
-
-    expect(lastSessionsTableCallArgs()?.listSearch).toBe("feature");
   });
 });

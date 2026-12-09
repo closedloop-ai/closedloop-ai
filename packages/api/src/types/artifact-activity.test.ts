@@ -14,10 +14,6 @@ import { ArtifactStatusEditSurface } from "./artifact-status-contract.ts";
 
 describe("ArtifactStatusCommitResult", () => {
   it("declares exactly the one outcome a receipt can describe today", () => {
-    // A wire value on a persisted receipt: renaming it is a contract break.
-    // One member is deliberate — see the docstring. If a second appears here,
-    // the open product question (is a REFUSED attempt recorded?) was answered,
-    // and that answer belongs to a human, not to this test.
     expect(Object.values(ArtifactStatusCommitResult)).toEqual(["committed"]);
   });
 });

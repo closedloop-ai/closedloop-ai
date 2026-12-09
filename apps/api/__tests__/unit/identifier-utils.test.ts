@@ -12,6 +12,7 @@ vi.mock("@repo/database", () => ({
   },
 }));
 
+import { sourceVisibleArtifactWhere } from "../../lib/github/source-access";
 import {
   resolveArtifactIdentifier,
   resolveDocumentId,
@@ -38,7 +39,6 @@ describe("uuidOrSlug", () => {
   });
 
   it("accepts all typed slug prefixes", () => {
-    // FEA-4137: ISS- (canonical Issue) and FEA- (compat alias) both accepted.
     for (const slug of [
       "PRO-1",
       "WRK-99",
@@ -85,10 +85,6 @@ describe("resolveDocumentId", () => {
     vi.clearAllMocks();
   });
 
-  // ISS-6988: this case previously asserted the UUID was handed straight back
-  // with no query at all. The expectation changed because the behavior did —
-  // the UUID branch now proves org membership before returning, so what it must
-  // assert is the org predicate reaching the `where`, not the passthrough.
   it("confirms a UUID belongs to the org before returning it", async () => {
     const uuid = "550e8400-e29b-41d4-a716-446655440000";
     const findFirst = vi.fn().mockResolvedValue({ id: uuid });
@@ -98,7 +94,11 @@ describe("resolveDocumentId", () => {
 
     expect(result).toBe(uuid);
     expect(findFirst).toHaveBeenCalledWith({
-      where: { id: uuid, organizationId: "org-1" },
+      where: {
+        id: uuid,
+        organizationId: "org-1",
+        AND: [sourceVisibleArtifactWhere("org-1")],
+      },
       select: { id: true },
     });
   });
@@ -115,9 +115,6 @@ describe("resolveDocumentId", () => {
     expect(result).toBeNull();
   });
 
-  // A Branch/PR artifact UUID reaches this resolver on live paths (see
-  // `/documents/[id]/threads`), so the UUID branch must not narrow on `type` —
-  // that would 404 a row the caller can legitimately address.
   it("does not constrain artifact type on the UUID branch", async () => {
     const uuid = "550e8400-e29b-41d4-a716-446655440000";
     const findFirst = vi.fn().mockResolvedValue({ id: uuid });
@@ -139,20 +136,17 @@ describe("resolveDocumentId", () => {
 
     const result = await resolveDocumentId("PRD-42", "org-1");
     expect(result).toBe("resolved-uuid");
-    // A prefix with no alias expands to just its own slug.
     expect(mockDb.artifact.findFirst).toHaveBeenCalledWith({
       where: {
         organizationId: "org-1",
         slug: { in: ["PRD-42"] },
         type: "DOCUMENT",
+        AND: [sourceVisibleArtifactWhere("org-1")],
       },
       select: { id: true },
     });
   });
 
-  // FEA-4137: an incoming ISS-### slug must resolve an existing row stored as
-  // FEA-### (and vice-versa) — the resolver tries every alias slug for the same
-  // numeric identity, so old FEA links keep resolving after the rename.
   it("resolves an ISS- slug against both ISS- and FEA- rows (compat alias)", async () => {
     const findFirst = vi.fn().mockResolvedValue({ id: "issue-uuid" });
     mockWithDbCall({ artifact: { findFirst } });
@@ -165,6 +159,7 @@ describe("resolveDocumentId", () => {
         organizationId: "org-1",
         slug: { in: ["ISS-592", "FEA-592"] },
         type: "DOCUMENT",
+        AND: [sourceVisibleArtifactWhere("org-1")],
       },
       select: { id: true },
     });
@@ -182,6 +177,7 @@ describe("resolveDocumentId", () => {
         organizationId: "org-1",
         slug: { in: ["FEA-1", "ISS-1"] },
         type: "DOCUMENT",
+        AND: [sourceVisibleArtifactWhere("org-1")],
       },
       select: { id: true },
     });
@@ -205,11 +201,6 @@ describe("resolveProjectId", () => {
     vi.clearAllMocks();
   });
 
-  // ISS-7447: the UUID branch used to return the input unverified. It now
-  // resolves through the same org-scoped existence check the slug branch does,
-  // so these two cases pin the `where` the resolver actually issues rather than
-  // only the value it hands back — a passthrough would satisfy the first case's
-  // return value alone.
   it("confirms a UUID against the caller's org before returning it (ISS-7447)", async () => {
     const uuid = "550e8400-e29b-41d4-a716-446655440000";
     const findFirst = vi.fn().mockResolvedValue({ id: uuid });
@@ -219,7 +210,10 @@ describe("resolveProjectId", () => {
 
     expect(result).toBe(uuid);
     expect(findFirst).toHaveBeenCalledWith({
-      where: { id: uuid, organizationId: "org-1" },
+      where: {
+        id: uuid,
+        organizationId: "org-1",
+      },
       select: { id: true },
     });
   });

@@ -23,7 +23,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Each call reads the next value. */
 function clock(...readings: number[]): () => number {
   return () => readings.shift() ?? Number.NaN;
 }

@@ -1,15 +1,3 @@
-/**
- * ISS-9701, the web half of the wire: the shared API client asks the auth port
- * for a token with `forceRefresh` after a 401, and only Clerk's `skipCache`
- * makes that a genuinely new credential. Clerk caches the session JWT it mints,
- * so an adapter that forwarded nothing — or forwarded the port's own option
- * name, which Clerk does not know — would hand the retry back the exact string
- * the server just rejected, and the refresh would be theatre.
- *
- * Driven through `AppCoreAdapterProvider`, the real composition root from
- * `app/layout.tsx`, so dropping the mapping or the provider wiring reds this
- * rather than silently skipping it.
- */
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,7 +16,6 @@ vi.mock("@repo/auth/client", () => ({
   }),
   useOrganization: () => ({ organization: null }),
   useSession: () => ({ session: null }),
-  // `AppCoreAdapterProvider` mounts `WebDevModeProvider`, which reads it.
   useUser: () => ({ isLoaded: true, user: { id: "user_1" } }),
 }));
 
@@ -68,9 +55,6 @@ describe("web auth adapter token refresh (ISS-9701)", () => {
   });
 
   it("leaves an ordinary token read on the cache", async () => {
-    // The control. Bypassing the cache on EVERY read would mint a token per
-    // request — the storm the coalesced refresh exists to avoid, arriving
-    // through the adapter instead.
     const { result } = renderHook(() => useAuthSnapshot(), {
       wrapper: AppCoreAdapterProvider,
     });

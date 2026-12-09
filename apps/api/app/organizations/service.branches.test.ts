@@ -1,10 +1,3 @@
-/**
- * ISS-11280 branch coverage for organizationsService.
- *
- * Covers: `toOrganization`'s null-row branch, `findOrCreateByClerkId`'s
- * existing-vs-create fork, its payload-vs-Clerk-API fork, both `?? clerkOrgId`
- * slug fallbacks, and the P2002-race retry (found vs. still-missing).
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbCall } from "@/__tests__/utils/db-helpers";
 

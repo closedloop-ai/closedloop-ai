@@ -13,12 +13,6 @@ const NAV_LINK_CLASS =
   "font-medium text-foreground/80 text-lg transition-colors hover:text-primary";
 
 export const SiteHeader = ({ locale }: SiteHeaderProps) => {
-  // Docs is a plain anchor (hard navigation) so that fumadocs CSS (a full
-  // Tailwind v4 reset) does not get loaded into the marketing page DOM via
-  // client-side routing — once loaded, its `.hidden` utility cascades after the
-  // marketing site's `.lg\:block` and hides the header nav. Nav links are
-  // written out, not mapped from a list, so the build can stamp their labels
-  // as product copy for click analytics (ISS-12557).
   const docsHref = localize(locale, "/docs");
   const resourcesHref = localize(locale, "/resources");
 

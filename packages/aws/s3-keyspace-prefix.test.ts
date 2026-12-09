@@ -21,14 +21,6 @@ import {
   setKeyspacePrefixResolver,
 } from "./s3-keyspace-prefix";
 
-/**
- * ISS-12056: the keyspace prefix is exercised through a real `S3Client` and the
- * real presigner, so the assertions read the serialized HTTP request (path,
- * query, headers, body) rather than the command input. A `build` step
- * middleware captures that request and answers with a canned output, so no
- * request leaves the process.
- */
-
 vi.mock("server-only", () => ({}));
 
 vi.mock("./keys", () => ({
@@ -47,12 +39,11 @@ const FAKE_CREDENTIALS = {
   secretAccessKey: "fake-secret",
 };
 
-/** The parts of the serialized `HttpRequest` the assertions read. */
 const capturedRequestSchema = z.object({
   path: z.string(),
   query: z.record(z.string(), z.unknown()),
   headers: z.record(z.string(), z.string()),
-  body: z.unknown(),
+  body: z.unknown().optional(),
 });
 
 type CapturedRequest = z.infer<typeof capturedRequestSchema>;
@@ -338,9 +329,6 @@ describe("setS3KeyspacePrefixResolver on the shared client", () => {
     expect(plain.pathname).toBe("/a/b.jsonl");
   });
 
-  // ISS-12135: apps/api sets the resolver from its instrumentation entry, and a
-  // route bundle can hold its own copy of these modules. The route's copy must
-  // still sign under the prefix.
   it("presigns through a second module instance under the resolver the first one set", async () => {
     const installer = await import("./s3-client");
     vi.resetModules();

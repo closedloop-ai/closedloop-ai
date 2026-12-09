@@ -40,9 +40,6 @@ afterEach(() => {
 
 describe("describePreviewSeedFailure — status null with no error", () => {
   it("falls back to 'unknown' when status is null and there is no error", () => {
-    // pins current behavior; looks odd because a null status with no `error`
-    // field is not something spawnSync documents as a real outcome, but the
-    // `result.status ?? "unknown"` fallback exists precisely for this shape.
     expect(describePreviewSeedFailure(makeResult({ status: null }), 5000)).toBe(
       "failed with exit code unknown"
     );
@@ -180,9 +177,6 @@ describe("runPreviewSeedInProcess", () => {
   });
 
   it("falls back to a generic message when exitCode is 0 but no summary is returned", async () => {
-    // pins current behavior; looks odd because exitCode:0 normally means
-    // success, but the type allows a summary-less success shape and the
-    // fallback text exists to describe exactly that combination.
     runSeedProgramMock.mockResolvedValue({ exitCode: 0 });
     const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
 

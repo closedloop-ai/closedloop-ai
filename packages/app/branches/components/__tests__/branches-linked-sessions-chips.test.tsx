@@ -1,3 +1,5 @@
+import { ARTIFACT_STATUS_DETAIL } from "@repo/api/src/types/artifact-status";
+import { ARTIFACT_STATUS_DETAIL_LABELS } from "@repo/api/src/types/artifact-status-display";
 import {
   PROVENANCE_RELATIONSHIP_KIND_LABELS,
   ProvenanceRelationshipKind,
@@ -7,9 +9,7 @@ import {
   DISPLAYED_SESSION_STATUS,
   SESSION_STATUS,
 } from "@repo/api/src/types/session-status";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { UNKNOWN_OWNER_LABEL } from "@repo/app/agents/lib/session-timeline-stacks";
-import { BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { restoreTimeZone } from "@repo/app/shared/test-fixtures/tz-utils";
 import { TooltipProvider } from "@repo/design-system/components/ui/tooltip";
 import { render, screen } from "@testing-library/react";
@@ -28,14 +28,15 @@ const BRANCH_SESSIONS_HREF = "/branches/feature/sessions";
 const LINKED_SESSION_COUNT_NAME = /linked session/i;
 const CONTRIBUTED_LABEL =
   PROVENANCE_RELATIONSHIP_KIND_LABELS[ProvenanceRelationshipKind.Contribution];
+const RUNNING_LABEL =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionRunning];
+const COMPLETED_LABEL =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionCompleted];
 const SESSION_CHIP_NAME = new RegExp(
-  `SES-101 · Avery Example · Active · ${CONTRIBUTED_LABEL}`
-);
-const CHAMPION_SESSION_CHIP_NAME = new RegExp(
-  `SES-101 · Avery Example · Running · ${CONTRIBUTED_LABEL}`
+  `SES-101 · Avery Example · ${RUNNING_LABEL} · ${CONTRIBUTED_LABEL}`
 );
 const UNAVAILABLE_OWNER_CHIP_NAME = new RegExp(
-  `SES-104 · ${UNKNOWN_OWNER_LABEL} · Inactive`
+  `SES-104 · ${UNKNOWN_OWNER_LABEL} · ${COMPLETED_LABEL}`
 );
 const MOST_RECENT_INTERACTION = /Most recent interaction/;
 
@@ -104,10 +105,8 @@ describe("Branches canonical Linked Sessions chips", () => {
     Reflect.deleteProperty(globalThis, "ResizeObserver");
   });
 
-  it("renders the canonical Wrote membership identity when the gate is on", () => {
-    renderSessionsCell(BASE_ROW, {
-      enabledFlags: [BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY],
-    });
+  it("renders the canonical Wrote membership identity", () => {
+    renderSessionsCell(BASE_ROW);
 
     expect(
       screen.getByRole("link", { name: SESSION_CHIP_NAME })
@@ -141,26 +140,8 @@ describe("Branches canonical Linked Sessions chips", () => {
     );
   });
 
-  it("keeps the count chip while the gate is off", () => {
-    renderSessionsCell({ ...BASE_ROW, sessionCount: 3 }, { enabledFlags: [] });
-
-    expect(
-      screen.getByRole("link", { name: LINKED_SESSION_COUNT_NAME })
-    ).toHaveTextContent("3");
-    expect(screen.queryByRole("link", { name: SESSION_CHIP_NAME })).toBeNull();
-  });
-
-  it.each([
-    {
-      name: "chip flag on",
-      enabledFlags: [BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY],
-    },
-    { name: "chip flag off", enabledFlags: [] },
-  ])("keeps the canonical empty value with $name", ({ enabledFlags }) => {
-    renderSessionsCell(
-      { ...BASE_ROW, sessionCount: 0, sessions: undefined },
-      { enabledFlags }
-    );
+  it("keeps the canonical empty value", () => {
+    renderSessionsCell({ ...BASE_ROW, sessionCount: 0, sessions: undefined });
 
     expect(screen.getByText("—")).toHaveAttribute(
       "data-slot",
@@ -169,13 +150,12 @@ describe("Branches canonical Linked Sessions chips", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("keeps the legacy table on its count chip even when the gate is on", () => {
+  it("keeps the legacy table on its count chip", () => {
     withProviders(
       <ApprovedBranchesTable
         getSessionsHref={() => BRANCH_SESSIONS_HREF}
         items={[{ ...BASE_ROW, sessionCount: 3 }]}
-      />,
-      [BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY]
+      />
     );
 
     expect(
@@ -184,41 +164,18 @@ describe("Branches canonical Linked Sessions chips", () => {
   });
 
   it("preserves owner-unavailable instead of claiming the Session is unowned", () => {
-    renderSessionsCell(
-      {
-        ...BASE_ROW,
-        sessions: [SESSION_UNAVAILABLE_OWNER],
-      },
-      { enabledFlags: [BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY] }
-    );
+    renderSessionsCell({
+      ...BASE_ROW,
+      sessions: [SESSION_UNAVAILABLE_OWNER],
+    });
 
     expect(
       screen.getByRole("link", { name: UNAVAILABLE_OWNER_CHIP_NAME })
     ).toBeInTheDocument();
   });
-
-  it("labels the same canonical member from raw lifecycle evidence", () => {
-    renderSessionsCell(BASE_ROW, {
-      enabledFlags: [
-        BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY,
-        UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY,
-      ],
-    });
-
-    expect(
-      screen.getByRole("link", { name: CHAMPION_SESSION_CHIP_NAME })
-    ).toBeInTheDocument();
-  });
 });
 
-function renderSessionsCell(
-  row: BranchRow,
-  {
-    enabledFlags = [BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY],
-  }: {
-    enabledFlags?: readonly string[];
-  } = {}
-) {
+function renderSessionsCell(row: BranchRow) {
   return withProviders(
     renderApprovedBranchCell(
       "sessions",
@@ -230,14 +187,13 @@ function renderSessionsCell(
         chipsSupportedBySurface: true,
         getSessionHref: (session) => `/org/sessions/${session.navigableRef}`,
       }
-    ),
-    enabledFlags
+    )
   );
 }
 
-function withProviders(ui: ReactNode, enabledFlags: readonly string[]) {
+function withProviders(ui: ReactNode) {
   return render(
-    <AppCoreStoryProviders enabledFlags={enabledFlags}>
+    <AppCoreStoryProviders enabledFlags={[]}>
       <TooltipProvider>{ui}</TooltipProvider>
     </AppCoreStoryProviders>
   );

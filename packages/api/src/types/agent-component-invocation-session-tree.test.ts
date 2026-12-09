@@ -1,8 +1,3 @@
-/**
- * @file agent-component-invocation-session-tree.test.ts
- * @description Pins the session-tree completeness bound and the cursor codec
- * -- the two pure pieces of ISS-10737's session-scoped invocation read.
- */
 import { describe, expect, it } from "vitest";
 import {
   AGENT_COMPONENT_INVOCATION_SESSION_TREE_MAX_PAGES,
@@ -29,8 +24,6 @@ describe("agentComponentInvocationSessionTreeBound", () => {
   });
 
   it("clamps a gathered count above total to zero dropped rather than negative", () => {
-    // total and gathered are separate reads; a row inserted between them must
-    // not be published as a negative "dropped" count.
     expect(agentComponentInvocationSessionTreeBound(5, 8)).toEqual({
       maxPages: AGENT_COMPONENT_INVOCATION_SESSION_TREE_MAX_PAGES,
       droppedCount: 0,
@@ -61,9 +54,6 @@ describe("agent-component-invocation-session-tree cursor codec", () => {
     );
   });
 
-  // Pins current behavior. Looks odd: encode accepts the codec's own separator
-  // inside externalInvocationId, so the token splits into four parts and the
-  // decode refuses it, which means that page cannot be resumed.
   it("encodes an id holding the separator into a token decode refuses", () => {
     const encoded = encodeAgentComponentInvocationSessionTreeCursor({
       ...cursor,

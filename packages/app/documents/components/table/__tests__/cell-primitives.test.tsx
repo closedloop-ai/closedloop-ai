@@ -1,14 +1,3 @@
-/**
- * Behaviour contract for the two document-table cell primitives that had no
- * assertion of their own (ISS-6386): the rank slot's four-way branch and the
- * cell tooltip's pass-through.
- *
- * Tooltips are stubbed the way the sibling tooltip suite stubs them, so each
- * test asserts the text a hover would REVEAL rather than the Radix wrapper
- * around it — a trigger with nothing inside it satisfies a wrapper check, and
- * that silent grip is exactly the state these branches exist to avoid.
- */
-
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -46,9 +35,6 @@ function renderSlot(
   mode: RankInteractionMode | undefined,
   reserveRankSlot: boolean
 ) {
-  // A host element rather than a bare fragment: `buildRankSlot` can return
-  // null, and "renders nothing" is one of the four branches under test, so the
-  // assertion needs a container that exists even when the slot does not.
   return render(
     <div data-testid={SLOT_HOST}>
       {buildRankSlot(mode, DRAG_HANDLE, reserveRankSlot)}
@@ -80,8 +66,6 @@ describe("buildRankSlot", () => {
     renderSlot(RankInteractionMode.DisabledGrouped, false);
     const container = screen.getByTestId(SLOT_HOST);
 
-    // The grip still renders — a slot that reserves the space but shows nothing
-    // is indistinguishable from a row that was never rankable.
     expect(container.querySelector("svg")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: DRAG_HANDLE_LABEL })
@@ -99,9 +83,6 @@ describe("buildRankSlot", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     cleanup();
 
-    // The width is the spacer's entire job: the slot renders on root rows only,
-    // so a spacer of any other width cancels or doubles one level of child
-    // indentation. Assert the two tracks agree, not either one in isolation.
     renderSlot(RankInteractionMode.Enabled, false);
 
     expect(reserved).toHaveClass(RANK_SLOT_WIDTH_CLASS);

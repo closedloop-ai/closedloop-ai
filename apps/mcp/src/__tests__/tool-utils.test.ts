@@ -55,11 +55,9 @@ describe("withErrorHandling", () => {
 
     const text = result.content[0]?.text ?? "";
     expect(result.isError).toBe(true);
-    // Safe scalar metadata is preserved.
     expect(text).toContain("Technical details:");
     expect(text).toContain("PROCESS_FAILED");
     expect(text).toContain("2026-07-04T00:00:00.000Z");
-    // Raw upstream `details` payload is redacted.
     expect(text).not.toContain("/srv/app/secrets/config.json");
     expect(text).not.toContain("SELECT * FROM users");
     expect(text).not.toContain("internalPath");
@@ -197,7 +195,6 @@ describe("buildDocumentUrlFromRecord route prefixes", () => {
     );
   });
 
-  // The FEA- slug is a compat alias that still resolves (FEA-4137).
   it("builds a URL for FEATURE documents", () => {
     const url = orglessUrls.buildDocumentUrlFromRecord({
       slug: "FEA-42",
@@ -263,9 +260,6 @@ describe("buildDocumentUrlFromRecord", () => {
   });
 
   it("returns null, not a throw, for a dot-segment slug", () => {
-    // encodePathSegment rejects a dot segment, but this builder runs per row
-    // inside a .map(): a throw here would fail the whole list response instead
-    // of leaving one row's webUrl null.
     for (const slug of [".", ".."]) {
       expect(
         orglessUrls.buildDocumentUrlFromRecord({
@@ -298,11 +292,6 @@ describe("org-scoped URLs via createUrlBuilder", () => {
     ).toBe(`https://app.closedloop.ai/acme/${DOCUMENT_ROUTE_PREFIX}/PRD-7`);
   });
 
-  // ISS-6570 regression: the slug is captured per builder (one per MCP
-  // session). Creating a builder for another org must not change what an
-  // existing builder emits — the module-global this replaced let whichever
-  // tenant initialized a session last stamp its slug into every other
-  // tenant's webUrl.
   it("keeps each builder's org slug independent of later builders", () => {
     const orgA = createUrlBuilder(() => "org-a");
     const orgB = createUrlBuilder(() => "org-b");

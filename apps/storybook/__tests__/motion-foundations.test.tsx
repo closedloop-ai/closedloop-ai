@@ -1,11 +1,3 @@
-/**
- * Behavior tests for the Foundations/Motion page
- * (`stories/foundations/motion.stories.tsx`): the replay control, the
- * accordion pair, the scroll-into-view replay and the reduced-motion readout.
- * The story sweep mounts the page once and touches nothing, so each of these
- * was reachable only from here. jsdom has no `IntersectionObserver` and a
- * non-matching `matchMedia` stub; both are installed per case and restored.
- */
 import { composeStory } from "@storybook/react";
 import { act, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "storybook/test";
@@ -46,7 +38,6 @@ function stubMatchMedia(matches: (query: string) => boolean) {
   });
 }
 
-/** Installs a fake observer that records every callback it is given. */
 function stubIntersectionObserver() {
   const callbacks: ObserverCallback[] = [];
   const observed: Element[] = [];
@@ -71,18 +62,12 @@ function stubIntersectionObserver() {
   return { callbacks, observed, active };
 }
 
-/**
- * The travelling squares — every demo square is positioned by an inline
- * `translateX` transform, which is the value under test, so that is what
- * selects them rather than a styling class.
- */
 function squares() {
   return Array.from(
     document.querySelectorAll<HTMLElement>('[style*="translateX"]')
   );
 }
 
-/** Lets the replay's two nested animation frames run inside React's act. */
 async function flushFrames() {
   await act(
     () =>
@@ -126,7 +111,6 @@ describe("Foundations/Motion", () => {
     await flushFrames();
 
     expect(new Set(transforms())).toEqual(new Set([TRAVELLED]));
-    // A second replay snaps home first (transition suppressed), then travels.
     for (const button of screen.getAllByRole("button", { name: "Replay" })) {
       await userEvent.click(button);
     }
@@ -140,8 +124,6 @@ describe("Foundations/Motion", () => {
   it("the accordion pair opens on the first press, then closes, keeping the running keyframe", async () => {
     await composeStory(defaultStory, motionMeta).run();
     const expand = screen.getByRole("button", { name: "Expand" });
-    // The one `data-state` carrier pinned shut by an inline height before
-    // its first press is the accordion panel.
     const panel = Array.from(
       document.querySelectorAll<HTMLElement>("[data-state]")
     ).find((node) => node.style.height === "0px");
@@ -196,8 +178,6 @@ describe("Foundations/Motion", () => {
     await composeStory(defaultStory, motionMeta).run();
 
     expect(await screen.findByText("reduce motion")).toBeVisible();
-    // The preference is read in an effect, so the first pass observes and the
-    // reduced pass tears every observer down again.
     await waitFor(() => expect(active.size).toBe(0));
   });
 

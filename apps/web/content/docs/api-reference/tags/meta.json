@@ -5,6 +5,7 @@
     "createTag",
     "updateTag",
     "deleteTag",
-    "batchApplyTagV2"
+    "batchApplyTagV2",
+    "batchRemoveTagV2"
   ]
 }

@@ -10,22 +10,8 @@ import {
   type DesktopAvailabilityNotifyCopy,
   DesktopAvailabilityNotifyForm,
 } from "./desktop-availability-notify-form";
-import { OnboardingDesktopSkipEligibility } from "./guided-onboarding-data";
 import { GuidedOnboardingDialog } from "./guided-onboarding-dialog";
 
-/**
- * ISS-12364: the email capture a reader gets on the download step when their
- * platform has no published installer (today: Windows). Design-only: no
- * waitlist endpoint exists, so the host's `onSubmit` promise is the whole
- * backend here, and each story settles it the way the state needs.
- *
- * The call to action is the ticket's own suggested message (ISS-12364
- * description, "Design scope"), written by its product author. Every other
- * string is a neutral placeholder, one per copy slot, named after the slot.
- * Placeholders here are allowed by operator ruling (Nerys, 2026-10-15),
- * ISS-12526 thread th_Dc0RuSiAdyCvLQpC_X2G4, until the owner supplies the
- * wording.
- */
 const COPY = {
   emailLabel: "Placeholder: email field label",
   explanation: "Placeholder: what submitting does (no release date)",
@@ -38,7 +24,6 @@ const COPY = {
   successTitle: "Placeholder: request received",
 } as const satisfies DesktopAvailabilityNotifyCopy;
 
-/** The shared fixture reader's address: Web reaches this step signed in. */
 const READER_EMAIL =
   FIXTURE_ACCOUNT.status === "signed-in" ? FIXTURE_ACCOUNT.email : "";
 
@@ -56,8 +41,6 @@ const meta = {
     defaultEmail: { control: "text" },
     onSubmit: { control: false },
   },
-  // The download step clamps its body to `max-w-sm`, so the form is drawn at
-  // the width it actually gets.
   decorators: [
     (Story) => (
       <div className="mx-auto w-full max-w-sm">
@@ -71,15 +54,12 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** Before anything is typed: the purpose, the field and the call to action. */
 export const Initial: Story = {};
 
-/** The signed-in reader's address offered pre-filled, still editable. */
 export const Prefilled: Story = {
   args: { defaultEmail: READER_EMAIL },
 };
 
-/** Submitted with an address that cannot be an email: nothing is sent. */
 export const InvalidEmail: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
@@ -95,11 +75,9 @@ export const InvalidEmail: Story = {
   },
 };
 
-/** The host's request in flight: the button is busy and disabled. */
 export const Submitting: Story = {
   args: {
     defaultEmail: READER_EMAIL,
-    // Never settles, so the story stays in flight.
     onSubmit: fn(() => new Promise<void>(() => undefined)),
   },
   play: async ({ canvasElement }) => {
@@ -113,7 +91,6 @@ export const Submitting: Story = {
   },
 };
 
-/** The request was received: the form gives way to a confirmation. */
 export const Success: Story = {
   args: { defaultEmail: READER_EMAIL },
   play: async ({ canvasElement }) => {
@@ -127,7 +104,6 @@ export const Success: Story = {
   },
 };
 
-/** The request failed: the address is kept and the button becomes the retry. */
 export const SubmissionError: Story = {
   args: {
     defaultEmail: READER_EMAIL,
@@ -145,18 +121,12 @@ export const SubmissionError: Story = {
   },
 };
 
-/**
- * Where it lives: the Web download step for a Windows reader, between the
- * approved "Not available for Windows yet" alert and `Continue without
- * installing`, which stays the way on in every state.
- */
 export const InDownloadStep: Story = {
   parameters: { layout: "fullscreen" },
   render: (args) => (
     <GuidedOnboardingDialog
       brand={<span className="font-semibold">Closedloop.ai</span>}
       desktopMode={false}
-      desktopSkipEligibility={OnboardingDesktopSkipEligibility.Required}
       downloadHrefs={DEFAULT_DESKTOP_DOWNLOAD_HREFS}
       installerGapFollowUp={() => (
         <DesktopAvailabilityNotifyForm
@@ -176,8 +146,6 @@ export const InDownloadStep: Story = {
     await expect(
       await body.findByRole("button", { name: COPY.submitLabel })
     ).toBeVisible();
-    await expect(
-      body.getByRole("button", { name: "Continue without installing" })
-    ).toBeVisible();
+    await expect(body.getByRole("link", { name: "Contact us" })).toBeVisible();
   },
 };

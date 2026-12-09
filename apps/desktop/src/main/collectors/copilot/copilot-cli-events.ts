@@ -1,15 +1,3 @@
-/**
- * @file copilot-cli-events.ts
- * @description The Copilot CLI (`gh copilot`) event-stream handlers: one small
- * named function per `events.jsonl` event type, plus the alias→handler table
- * `parseCliEventFile` dispatches through.
- *
- * Extracted from `copilot-parser.ts` (ISS-6885), which owns two unrelated
- * on-disk formats — the VS Code chat session JSON and this JSONL event stream.
- * Splitting the CLI half out keeps each module to one format and brings the
- * parser back under the 1,000-logical-line ceiling. Pure move: no handler
- * behavior changed.
- */
 import {
   isMeaningfulCwd,
   pushTurnDuration,
@@ -20,30 +8,20 @@ import type { BaseSessionAccumulator } from "./copilot-session-accumulator.js";
 import { extractText } from "./copilot-text.js";
 import { hasTokenFields, readCopilotUsage } from "./copilot-token-fields.js";
 
-/**
- * Mutable per-session accumulator shared by the Copilot CLI event handlers.
- * Mirrors the chat-loop accumulator pattern: bundling the running state lets each
- * event handler be a small named function instead of an inline `if (type === …)`
- * branch in `parseCliEventFile`.
- */
 export type CliEventAccumulator = BaseSessionAccumulator & {
   cwd: string | null;
   model: string | null;
   version: string | null;
 };
 
-/** Per-event context resolved once and passed to each CLI event handler. */
 export type CliEventContext = {
   type: string;
   payload: Record<string, unknown>;
   iso: string | null;
-  /** CR-5: Per-event model override (`payload.model ?? rec.model`), null if absent. */
   eventModel: string | null;
-  /** Synthetic-model flag for the resolved per-event model. */
   synthetic: true | undefined;
 };
 
-/** Capture session metadata (cwd/version/model) from a session-start event. */
 function handleCliSessionMeta(
   acc: CliEventAccumulator,
   { payload }: CliEventContext
@@ -64,7 +42,6 @@ function handleCliSessionMeta(
   }
 }
 
-/** Handle a user/prompt event: count it, open a turn, emit the human message. */
 function handleCliUserMessage(
   acc: CliEventAccumulator,
   { payload, iso, eventModel, synthetic }: CliEventContext
@@ -73,7 +50,6 @@ function handleCliUserMessage(
   if (iso) {
     acc.pendingTurnStartedAt = iso;
   }
-  // CR-1: User message with text content
   const userText = extractText(
     payload.content ??
       payload.message ??
@@ -90,7 +66,6 @@ function handleCliUserMessage(
   });
 }
 
-/** Handle an assistant/response event: count it, close the turn, emit the message. */
 function handleCliAssistantMessage(
   acc: CliEventAccumulator,
   { payload, iso, eventModel, synthetic }: CliEventContext
@@ -101,7 +76,6 @@ function handleCliAssistantMessage(
   }
   pushTurnDuration(acc.turnDurations, acc.pendingTurnStartedAt, iso);
   acc.pendingTurnStartedAt = null;
-  // CR-1: Assistant message with text content
   const assistantText = extractText(
     payload.content ??
       payload.message ??
@@ -118,7 +92,6 @@ function handleCliAssistantMessage(
   });
 }
 
-/** Handle a tool/function/command call event. */
 function handleCliToolCall(
   acc: CliEventAccumulator,
   { payload, iso }: CliEventContext
@@ -132,10 +105,6 @@ function handleCliToolCall(
   });
 }
 
-/**
- * CR-3: Back-link a tool result to the most recent matching tool use that is
- * still missing output.
- */
 function handleCliToolResult(
   acc: CliEventAccumulator,
   { payload }: CliEventContext
@@ -161,10 +130,6 @@ function handleCliToolResult(
   }
 }
 
-/**
- * Handle a usage/token_count/metrics event: replace the running token totals
- * (last event wins) and append a tokenSeries point.
- */
 function handleCliUsage(
   acc: CliEventAccumulator,
   { payload, iso, eventModel }: CliEventContext
@@ -179,7 +144,6 @@ function handleCliUsage(
     acc.model = payload.model as string;
   }
 
-  // CR-2: Push per-event token record for time-series
   if (iso) {
     const usageModel = eventModel || acc.model || "copilot-default";
     if (hasTokenFields(tokens)) {
@@ -195,7 +159,6 @@ function handleCliUsage(
   }
 }
 
-/** Handle an error/api_error event. */
 function handleCliError(
   acc: CliEventAccumulator,
   { type, payload, iso }: CliEventContext
@@ -207,16 +170,11 @@ function handleCliError(
   });
 }
 
-/**
- * Handle a reasoning/thinking event. Copilot provides a boolean-only thinking
- * flag, so emit a thinking indicator message with null text.
- */
 function handleCliReasoning(
   acc: CliEventAccumulator,
   { iso, eventModel, synthetic }: CliEventContext
 ): void {
   acc.thinkingBlockCount++;
-  // CR-1: Thinking indicator as message with null text
   acc.normalizedMessages.push({
     role: "assistant",
     timestamp: iso,
@@ -227,7 +185,6 @@ function handleCliReasoning(
   });
 }
 
-/** Event-type alias → handler for the CLI event loop (aliases share a handler). */
 export const CLI_EVENT_HANDLERS = new Map<
   string,
   (acc: CliEventAccumulator, ctx: CliEventContext) => void

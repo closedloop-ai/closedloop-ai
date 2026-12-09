@@ -1,14 +1,3 @@
-/**
- * ISS-4811: the stored-row rebuild bridge's command unit — the twin of
- * `component-invocation-command-candidates.ts` for sessions that CANNOT be
- * reparsed (source transcript gone, or parser output rejected). Extracted from
- * `component-invocations.ts` (grandfathered, shrink-only) so both halves of the
- * skill-shadow contract sit in cohesive sibling modules rather than growing that
- * file — see root AGENTS.md on touched grandfathered files.
- *
- * `storedBaseCandidate` lives here rather than in the materializer because it is
- * the stored-row candidate constructor every stored-* producer shares.
- */
 import { ComponentResolvedState } from "@repo/api/src/types/agent-component";
 import {
   type AgentComponentFootprint,
@@ -33,6 +22,7 @@ import {
 } from "./component-invocation-json.js";
 import {
   type AgentComponentInvocationCandidate,
+  type EvidencePointer,
   invocationFootprintColumns,
   invocationLineColumns,
   NO_INVOCATION_FINDINGS,
@@ -43,38 +33,11 @@ import {
   type SkillShadowSkillOccurrence,
   skillShadowedCommandIndexes,
 } from "./component-invocation-skill-shadow.js";
+import { parseEvidencePointer } from "./component-invocation-sync-item.js";
 import type { Prisma } from "./generated/client.js";
 
 type InvocationKind = AgentComponentInvocationKind;
 
-/**
- * ISS-4811: the stored-row twin of `commandCandidates`. It applies the SAME
- * per-occurrence skill-shadow correlation (`component-invocation-skill-shadow.ts`)
- * against the Skill rows `storedEventCandidates` emitted for this session, so a
- * transcript-less session reconstructed from stored rows converges on the same
- * invocation set a reparse would produce.
- *
- * A stored slash entry carries no `definitionSnapshot` of its own on most
- * sessions, so "this `/foo` is a genuine command that merely shares a bare name
- * with a `foo` skill" is proved by THREE witnesses, any one of which makes the
- * command unclaimable:
- *
- *  1. `hasDefinitionSnapshot` — the persisted entry did carry a resolving
- *     snapshot (`buildImportMetadata` writes the parser's value verbatim).
- *  2. `storedResolvedCommandKeys` (ISS-4778, #4247) — the durable inventory
- *     holds a `command` component with this key in `resolved_state = resolved`.
- *     Kept from the landed ISS-4778 carve-out; dropping it would re-suppress a
- *     resolved command whose evidence lives only in `agent_components`.
- *  3. `priorResolvedCommandKeys` — whitlockk (#4255): this session already proved
- *     the command genuine through `invocationDefinitionEvidence` (a prior row
- *     with a `definition_hash`). The rebuild used to load that evidence only
- *     AFTER candidates were built, so a real `/foo` sharing a bare name with a
- *     `foo` skill was dropped here and `preserveStrongerEvidence` never got the
- *     chance to restore it — the evidence arrived for a candidate that no
- *     longer existed. The caller now reads it first and passes it in, so exact
- *     prior evidence participates in the claimability decision instead of
- *     arriving too late to matter.
- */
 export async function storedCommandCandidates(input: {
   tx: Pick<Prisma.TransactionClient, "$queryRawUnsafe">;
   sessionId: string;
@@ -98,9 +61,6 @@ export async function storedCommandCandidates(input: {
     input.tx,
     commands.map((command) => normalizeCommandComponentKey(command.name))
   );
-  // ISS-5260: computed ONCE so the inventory-evidence re-point reads exactly the
-  // genuineness fact this correlation gates on, rather than a weaker proxy. All
-  // three witnesses count, matching the transcript path's single one.
   const resolvedByIndex = commands.map(
     (command) =>
       command.hasDefinitionSnapshot ||
@@ -120,9 +80,6 @@ export async function storedCommandCandidates(input: {
       return [];
     }
     const componentKey = normalizeCommandComponentKey(command.name);
-    // ISS-4796: same admission gate as the live derivation
-    // (`component-invocation-command-candidates.ts`), so the stored-row rebuild
-    // bridge cannot re-admit a placeholder the live path rejected.
     if (!isAdmissibleCommandComponentKey(componentKey)) {
       return [];
     }
@@ -170,28 +127,12 @@ export function storedBaseCandidate(input: {
   providerToolUseId?: string | null;
   gitBranch: string | null;
   repositoryFullName: string | null;
-  /**
-   * ISS-10736: the context footprint, when the stored row carried a persisted
-   * count. Absent for the command and subagent rebuild sources, which store no
-   * output text and no count of it.
-   */
   footprint?: AgentComponentFootprint;
-  /**
-   * ISS-10730: the per-edit delta the import persisted onto `events.data`
-   * (`import-metadata-builders`), when this rebuild found one. The rebuild lane
-   * reads events rather than the transcript, so it cannot reach the per-turn
-   * telemetry stamp — but the line delta IS on the row, so withholding it here
-   * would suppress a value whose operand is present.
-   */
   diffDelta?: { add: number; del: number };
-  /** The stored tool result's verdict; NULL for every other rebuild source. */
   succeeded?: boolean | null;
   now: string;
 }): AgentComponentInvocationCandidate {
   return {
-    // ISS-10720: which source attributed this row. Always NULL at derivation
-    // — `stampOtelInvocationAttribution` re-derives it from the live cost rows
-    // on every pass, so a stale attribution can never survive a re-import.
     attributionSource: null,
     externalInvocationId: input.externalInvocationId,
     externalSourceId: input.externalSourceId,
@@ -225,12 +166,7 @@ export function storedBaseCandidate(input: {
     localComponentVersionId: null,
     gitBranch: input.gitBranch,
     repositoryFullName: input.repositoryFullName,
-    // Stored-row rebuild never yields Hook candidates; a tool row's verdict is
-    // the `isError` its event persisted, and every other row has none.
     succeeded: input.succeeded ?? null,
-    // ISS-7795: the stored-row rebuild reads events/agents/command metadata, not
-    // the transcript, so the per-turn attribution stamp the measurement needs is
-    // not reachable here. NULL is the honest answer — this lane never measured.
     ...NO_INVOCATION_TELEMETRY,
     ...invocationFootprintColumns({
       footprint: input.footprint,
@@ -240,8 +176,6 @@ export function storedBaseCandidate(input: {
       componentKind: input.componentKind,
       diffDelta: input.diffDelta,
     }),
-    // ISS-10725: findings are attributed after derivation, from the code-review
-    // runs on disk; this lane reconstructs from stored rows and attributes none.
     ...NO_INVOCATION_FINDINGS,
     createdAt: input.now,
     updatedAt: input.now,
@@ -252,19 +186,6 @@ function storedSlashCommands(metadata: string | null): Array<{
   name: string;
   timestamp: string;
   userTurnId: string | null;
-  /**
-   * ISS-4811: whether the persisted slash entry carried its own RESOLVING
-   * `.claude/commands/<name>.md` snapshot. `buildImportMetadata` persists the
-   * parser's `NormalizedSlashCommand` verbatim, so this is the same
-   * resolved-command signal the transcript-reparse path gates suppression on.
-   *
-   * whitlockk (#4255): `definitionSnapshot` is persisted JSON, so object PRESENCE
-   * is not the same fact as a snapshot that actually resolves — an empty `{}`
-   * (or a partially-written one) would otherwise mark a phantom Command
-   * "resolved" and preserve exactly the row ISS-4775 exists to drop. Validate
-   * the full `NormalizedDefinitionSnapshot` shape instead, and require
-   * non-empty `content`: a snapshot with no content resolved to nothing.
-   */
   hasDefinitionSnapshot: boolean;
 }> {
   const parsed = parseRecord(metadata);
@@ -291,16 +212,6 @@ function storedSlashCommands(metadata: string | null): Array<{
   });
 }
 
-/**
- * Does this persisted `definitionSnapshot` actually resolve its command?
- *
- * whitlockk (#4255): the stored path reads untrusted persisted JSON, so it must
- * validate the full `NormalizedDefinitionSnapshot` shape rather than trust
- * object presence. Every field the parser emits must be a string, and `content`
- * must be non-empty — an empty or half-written snapshot resolved to nothing and
- * must NOT protect a phantom Command from skill-shadow suppression.
- * (`capturedAt` is nullable in the contract, so it is not required here.)
- */
 function resolvesDefinitionSnapshot(value: unknown): boolean {
   const snapshot = asRecord(value);
   if (!snapshot) {
@@ -316,29 +227,20 @@ function resolvesDefinitionSnapshot(value: unknown): boolean {
   );
 }
 
-/**
- * The command component keys this session already proved genuine, read from its
- * prior invocation rows.
- *
- * whitlockk (#4255): a `definition_hash` on an existing Command row is exact
- * evidence that `/foo` resolved against a real `.claude/commands/foo.md` — the
- * durable twin of the transcript path's `definitionSnapshot`. A command with
- * that evidence is never a skill shadow, even when a `foo` skill shares its
- * bare name, so it must never be claimable. Structurally typed over the raw row
- * so the grandfathered materializer keeps its private row type.
- */
 export function priorResolvedCommandKeys(
   rows: readonly {
     component_kind: string;
     component_key: string;
     definition_hash: string | null;
+    evidence_pointer?: string | EvidencePointer | null;
   }[]
 ): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const row of rows) {
     if (
       row.component_kind === AgentComponentInvocationKind.Command &&
-      row.definition_hash
+      (row.definition_hash ||
+        parseEvidencePointer(row.evidence_pointer ?? null)?.embeddedBodyHash)
     ) {
       keys.add(row.component_key);
     }
@@ -346,16 +248,6 @@ export function priorResolvedCommandKeys(
   return keys;
 }
 
-/**
- * ISS-4778 (#4247): the component keys among `componentKeys` that the durable
- * inventory records as a RESOLVED `command` — the stored-row witness that a
- * slash entry really did resolve against a `.claude/commands/<name>.md`.
- *
- * Carried over verbatim from the landed ISS-4778 suppression when ISS-4811
- * replaced its session-wide set membership with per-occurrence correlation: the
- * correlation changed WHICH occurrence is claimed, not which commands are
- * genuine, so this witness stays.
- */
 async function storedResolvedCommandKeys(
   tx: Pick<Prisma.TransactionClient, "$queryRawUnsafe">,
   componentKeys: string[]
@@ -378,11 +270,6 @@ async function storedResolvedCommandKeys(
   return new Set(rows.map((row) => row.component_key));
 }
 
-/**
- * ISS-4592/ISS-5099: the stored-row twin of the parser lane's subagent
- * candidates. Moved here from `component-invocations.ts` (grandfathered,
- * shrink-only) alongside its ISS-5099 spawn-claim repair below.
- */
 export async function storedAgentCandidates(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -441,41 +328,6 @@ export async function storedAgentCandidates(
   });
 }
 
-/**
- * ISS-5099 (whitlockk review): re-derive which delegation each stored subagent
- * candidate belongs to, from the DURABLE `Agent`/`Task` spawn event, before the
- * missing-source bridge seals the session at the current `DATA_REVISION`.
- *
- * Without this the bridge is a one-way seal over a known-bad state. A session
- * sealed with the pre-fix mispair stores a cross-paired parser row (carrying
- * the WRONG delegation's `provider_tool_use_id`) beside an ISS-5098-nulled row
- * for the delegation that was actually claimed. `storedAgentCandidates` rebuilds
- * subagent candidates from the surviving `agents` rows and carries no delegation
- * identity at all, so `restoreStableInvocationIdentities` had nothing better to
- * offer than the stored — wrong — pairing, which it copied back onto the
- * candidate. The bridge then stamped the new revision and nothing selected the
- * session again: the mispair became permanent, and the nulled row's identity was
- * lost with it.
- *
- * The join that fixes it is already durable and needs no transcript. Write-core
- * re-points the delegation's `PreToolUse` event at the SURVIVING parser agent
- * row (see `write-core.ts`, ISS-4592), and `importToolEventData` records that
- * tool use's `providerToolUseId ?? id` — i.e. its `delegationClaimKey` — in the
- * event payload. So `events.agent_id` × the event's provider tool use id IS the
- * (delegation → subagent) pairing, surviving in local rows after the transcript
- * is gone. Stamping it back onto the candidate lets the bridge seal the CORRECT
- * pairing rather than freeze the wrong one.
- *
- * A subagent whose spawn events disagree on the delegation is left alone: that
- * is corrupt input, and the same trust-boundary rule `buildSubagentDedupIndex`
- * applies makes "no claim" the safe reading, not "the last one wins".
- *
- * ISS-10736: this ALSO moves the delegation's context footprint from the event
- * row to the subagent row it pairs, because that pairing is the only thing that
- * knows which subagent a stored delegation belongs to. Deriving it a second time
- * beside this loop would be two answers to one question; see
- * `releaseDelegationFootprint` and `adoptDelegationFootprint` below.
- */
 export function applyStoredSpawnClaimKeys(
   subagentCandidates: AgentComponentInvocationCandidate[],
   storedEventCandidates: AgentComponentInvocationCandidate[],
@@ -523,32 +375,12 @@ export function applyStoredSpawnClaimKeys(
   }
 }
 
-/**
- * ISS-10736 (tamsinb review): take the result-payload count OFF a delegating
- * event, unconditionally, because `subagent` is the kind that owns it.
- *
- * `importToolEventData` persists `toolFootprintTokens` for every tool_use
- * uniformly, and `classifyStoredTool` resolves a stored `Task`/`Agent` row to
- * `tool` or `orchestration` — so without this the rebuild lane attaches a
- * delegation's footprint to the very row the TRANSCRIPT lane deliberately leaves
- * empty. The session total would still reconcile and the PER-KIND totals would
- * flip the moment a transcript rotated away, which is the silent kind of wrong.
- *
- * Unconditional, and not "only when a subagent claims it", for parity: the
- * transcript lane drops it from the delegating row whether or not a `subagent`
- * row ends up existing.
- */
 function releaseDelegationFootprint(
   event: AgentComponentInvocationCandidate
 ): void {
   event.footprintTokens = null;
 }
 
-/**
- * The other half: hand that count to the `subagent` row the pairing above just
- * matched, through the same label fold every other producer goes through, so a
- * derived count can never land under a foreign `usage_measurement`.
- */
 function adoptDelegationFootprint(
   candidate: AgentComponentInvocationCandidate,
   footprintTokens: number | undefined
@@ -568,7 +400,6 @@ function adoptDelegationFootprint(
   }
 }
 
-/** Preserve the measured start/duration pair at the existing unambiguous spawn join. */
 function adoptDelegationTiming(
   candidate: AgentComponentInvocationCandidate,
   event: AgentComponentInvocationCandidate | undefined

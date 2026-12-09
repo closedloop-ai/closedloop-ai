@@ -1,18 +1,4 @@
-/**
- * Unit tests for apps/api/lib/slack-notifier.ts
- *
- * Verifies:
- * (a) postToSlack — successful post (fetch returns { ok: true })
- * (b) postToSlack — Slack API error ({ ok: false, error: "channel_not_found" }) does not throw
- * (c) postToSlack — network failure (fetch throws) does not throw
- * (d) notifySlack — missing SLACK_BOT_TOKEN returns early without calling fetch
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 vi.mock("@repo/observability/log", () => ({
   log: {
@@ -23,9 +9,6 @@ vi.mock("@repo/observability/log", () => ({
   },
 }));
 
-// notifySlack reads SLACK_BOT_TOKEN from the validated `@/env`. Mocking it with
-// a live getter keeps the typed-env contract while letting individual tests
-// toggle the token via process.env (and avoids booting the full env graph).
 vi.mock("@/env", () => ({
   env: {
     get SLACK_BOT_TOKEN() {
@@ -33,10 +16,6 @@ vi.mock("@/env", () => ({
     },
   },
 }));
-
-// ---------------------------------------------------------------------------
-// Imports (after mocks)
-// ---------------------------------------------------------------------------
 
 import { makeCounters } from "@repo/database/scripts/cleanup-preview-schemas-lib";
 import {
@@ -46,10 +25,6 @@ import {
   postToSlack,
   postToSlackChannel,
 } from "@/lib/slack-notifier";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 const CORRELATION_ID_REGEX = /^ts=\d{4}-\d{2}-\d{2}T/;
 
@@ -67,10 +42,6 @@ function makeThrowingFetch(message: string): typeof fetch {
 
 const TEST_TOKEN = "xoxb-test-token";
 const TEST_TEXT = "Test alert message";
-
-// ---------------------------------------------------------------------------
-// postToSlack tests
-// ---------------------------------------------------------------------------
 
 describe("postToSlack", () => {
   it("(a) returns { ok: true } when fetch succeeds with ok response", async () => {
@@ -121,6 +92,7 @@ describe("postToSlack", () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 503,
+      headers: new Headers(),
       json,
     } as unknown as Response);
 
@@ -129,7 +101,6 @@ describe("postToSlack", () => {
     expect(result.ok).toBe(false);
     expect(result.retryable).toBe(true);
     expect(result.error).toBe("http_503");
-    // A real 5xx returns HTML; the body must not be parsed.
     expect(json).not.toHaveBeenCalled();
   });
 
@@ -137,6 +108,7 @@ describe("postToSlack", () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 429,
+      headers: new Headers(),
       json: vi.fn(),
     } as unknown as Response);
 
@@ -176,10 +148,6 @@ describe("postToSlack", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// postToSlackChannel tests
-// ---------------------------------------------------------------------------
-
 describe("postToSlackChannel", () => {
   it("posts to the explicit channel rather than the ops-channel constant", async () => {
     const mockFetch = makeJsonFetch({ ok: true, ts: "1.2", channel: "C0ORG" });
@@ -214,10 +182,6 @@ describe("postToSlackChannel", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// notifySlack tests
-// ---------------------------------------------------------------------------
-
 describe("notifySlack", () => {
   const baseOpts = {
     route: "cleanup-preview-schemas:daily",
@@ -231,15 +195,12 @@ describe("notifySlack", () => {
 
   afterEach(() => {
     delete process.env.SLACK_BOT_TOKEN;
-    // Defensive: if a retry test threw before its own cleanup, ensure fake
-    // timers never leak into later tests in this file.
     vi.useRealTimers();
   });
 
   it("(d) returns early without calling fetch when SLACK_BOT_TOKEN is absent", async () => {
     delete process.env.SLACK_BOT_TOKEN;
 
-    // notifySlack uses global fetch internally; spy on it to confirm no call
     const globalFetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: vi.fn().mockResolvedValue({ ok: true }),
@@ -310,7 +271,6 @@ describe("notifySlack", () => {
     await vi.runAllTimersAsync();
     await expect(promise).resolves.toBeUndefined();
 
-    // Called twice: initial attempt + one retry
     expect(globalFetchSpy).toHaveBeenCalledTimes(2);
 
     vi.useRealTimers();
@@ -323,13 +283,12 @@ describe("notifySlack", () => {
 
     const globalFetchSpy = vi
       .spyOn(globalThis, "fetch")
-      // First attempt: transient 5xx (retryable).
       .mockResolvedValueOnce({
         ok: false,
         status: 502,
+        headers: new Headers(),
         json: vi.fn(),
       } as unknown as Response)
-      // Second attempt: success — the retried result must be the one honored.
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -340,18 +299,12 @@ describe("notifySlack", () => {
     await vi.runAllTimersAsync();
     await expect(promise).resolves.toBeUndefined();
 
-    // Exactly two attempts: the 5xx retried once, then stopped on success
-    // (a third call would mean the success result was not honored).
     expect(globalFetchSpy).toHaveBeenCalledTimes(2);
 
     vi.useRealTimers();
     globalFetchSpy.mockRestore();
   });
 });
-
-// ---------------------------------------------------------------------------
-// buildAlertText tests
-// ---------------------------------------------------------------------------
 
 describe("buildAlertText", () => {
   it("includes route, message, and correlationId in output", () => {
@@ -366,10 +319,6 @@ describe("buildAlertText", () => {
     expect(text).toContain("ts=2026-01-01T00:00:00.000Z");
   });
 
-  // ISS-5869 replaced the invariant this case used to pin. It asserted that a
-  // title-less caller inherits the fixed `Preview schema cleanup failure`
-  // headline; that default is retired, and what holds now is that a title-less
-  // caller gets a headline derived from its OWN route.
   it("derives the headline from the route when no title is supplied", () => {
     const text = buildAlertText({
       route: "cleanup-preview-schemas:daily",
@@ -452,10 +401,6 @@ describe("buildAlertText", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// buildCorrelationId tests
-// ---------------------------------------------------------------------------
-
 describe("buildCorrelationId", () => {
   afterEach(() => {
     delete process.env.VERCEL_DEPLOYMENT_ID;
@@ -495,16 +440,6 @@ describe("buildCorrelationId", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-5869 — every caller's headline names its own job
-// ---------------------------------------------------------------------------
-
-/**
- * Every `notifySlack` route in this repo that passes no `title`, with the
- * headline a responder must see. Both columns are written out by hand rather
- * than imported from the routes or from `deriveAlertTitle`: a fixture derived
- * from the thing it polices cannot fail when that thing is deleted.
- */
 const CALL_SITE_HEADLINES: ReadonlyArray<readonly [string, string]> = [
   ["backfill-orphan-transcripts:daily", "Backfill orphan transcripts failure"],
   ["cleanup-expired-sessions:daily", "Cleanup expired sessions failure"],
@@ -519,13 +454,11 @@ const CALL_SITE_HEADLINES: ReadonlyArray<readonly [string, string]> = [
   ],
 ];
 
-/** The two routes that pass their own `title`, with the literal each passes. */
 const EXPLICIT_TITLE_CALL_SITES: ReadonlyArray<readonly [string, string]> = [
   ["reconcile-attachment-rows:daily", "Attachment row reconcile failure"],
   ["sample-session-ingestion-health", "Session ingestion health check failure"],
 ];
 
-/** The headline five of those call sites used to inherit from the old default. */
 const RETIRED_DEFAULT_TITLE = "Preview schema cleanup failure";
 
 describe("notifySlack headlines (ISS-5869)", () => {
@@ -549,7 +482,6 @@ describe("notifySlack headlines (ISS-5869)", () => {
         correlationId: "ts=2026-01-01T00:00:00.000Z",
       });
 
-      // The emitted wire payload, not the fact that a mock was called.
       const body = JSON.parse(
         String(globalFetchSpy.mock.calls[0]?.[1]?.body)
       ) as { text: string };
@@ -578,9 +510,6 @@ describe("notifySlack headlines (ISS-5869)", () => {
   );
 
   it("a route that names no job gets a neutral headline, never another job's", () => {
-    // The bad-data half: `route` is a free-form string, so a caller can hand it
-    // an empty or separator-only value. Naming SOME job would be the ISS-5869
-    // defect with a different literal.
     for (const route of ["", ":daily", "-", "   "]) {
       expect(
         buildAlertText({

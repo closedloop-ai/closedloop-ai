@@ -1,23 +1,5 @@
-/**
- * Tests for content/message handling branches in parse-codex.ts.
- *
- * Targets uncovered branches in:
- *  - extractText() (called indirectly via message items):
- *    Branches 25[0] (string content), 26[0] (non-array), 27[0] (null array item),
- *    28[0] (string array item), 29[0] (non-record array item), 30[1] (block.text
- *    not a string), 31[0-1] (else-if condition), 32[0-3] (type sub-conditions)
- *  - handleMessageItem:
- *    Branch 44[1,2] (role fallback: p.author), 49[0] (user message no explicitIso),
- *    51[1] (assistant message, no iso), 52[0]/53 (proposed plan extraction),
- *    55[1]/56[0] (isSyntheticModelKey on assistant), 61/62 (no currentTurnModel)
- *  - handleReasoningItem:
- *    Branch 58[0-3] (text/summary fallback chain), 59[0-1], 60[0-1], 61[0-1], 62[0-1]
- */
-
 import { describe, expect, it } from "vitest";
 import { parseCodexRollout } from "./parse-codex";
-
-// ── Shared builders ─────────────────────────────────────────────────────────
 
 const SESSION_META = JSON.stringify({
   type: "session_meta",
@@ -84,8 +66,6 @@ function tokenCount(ts = "2026-08-01T10:00:10.000Z"): string {
   });
 }
 
-// ── extractText via string content (Branch 25[0]) ────────────────────────────
-
 describe("extractText — string content (Branch 25[0])", () => {
   it("extracts a plain string content directly from a user message", async () => {
     const lines = [
@@ -111,11 +91,8 @@ describe("extractText — string content (Branch 25[0])", () => {
   });
 });
 
-// ── extractText — non-array, non-string content (Branch 26[0]) ──────────────
-
 describe("extractText — non-string, non-array content returns empty string (Branch 26[0])", () => {
   it("extracts empty string when content is null → message text is null after truncateText", async () => {
-    // extractText(null) returns ""; truncateText("") returns null
     const lines = [SESSION_META, TURN_CONTEXT("gpt-5"), msgItem("user", null)];
     const session = await parseCodexRollout(lines, {
       sessionId: "null-content",
@@ -140,8 +117,6 @@ describe("extractText — non-string, non-array content returns empty string (Br
   });
 });
 
-// ── extractText — array with null/falsy items (Branch 27[0]) ─────────────────
-
 describe("extractText — array items that are null/falsy are skipped (Branch 27[0])", () => {
   it("skips null items in the content array", async () => {
     const lines = [
@@ -157,15 +132,12 @@ describe("extractText — array items that are null/falsy are skipped (Branch 27
     const lines = [
       SESSION_META,
       TURN_CONTEXT("gpt-5"),
-      // undefined serialises to null in JSON; use 0 as another falsy value
       msgItem("user", [0, { type: "input_text", text: "world" }]),
     ];
     const session = await parseCodexRollout(lines, { sessionId: "falsy-item" });
     expect(session?.messages[0]?.text).toBe("world");
   });
 });
-
-// ── extractText — array with string items (Branch 28[0]) ─────────────────────
 
 describe("extractText — string items in content array (Branch 28[0])", () => {
   it("concatenates plain string items from content array", async () => {
@@ -191,8 +163,6 @@ describe("extractText — string items in content array (Branch 28[0])", () => {
   });
 });
 
-// ── extractText — non-record array items (Branch 29[0]) ─────────────────────
-
 describe("extractText — non-record array items are skipped (Branch 29[0])", () => {
   it("skips number items in content array", async () => {
     const lines = [
@@ -205,12 +175,8 @@ describe("extractText — non-record array items are skipped (Branch 29[0])", ()
   });
 });
 
-// ── extractText — block with non-string text (Branch 30[1]) ─────────────────
-
 describe("extractText — block where text is not a string (Branch 30[1])", () => {
   it("skips block when block.text is a number, falls through to else-if", async () => {
-    // block.text = 123: neither branch pushes text when the else-if also needs
-    // block.text to be a string, so extractText returns "". truncateText("") → null.
     const lines = [
       SESSION_META,
       TURN_CONTEXT("gpt-5"),
@@ -233,7 +199,6 @@ describe("extractText — block where text is not a string (Branch 30[1])", () =
   });
 
   it("skips block with unrecognised type and no string text", async () => {
-    // block.type is not input_text/output_text/text AND block.text is not a string
     const lines = [
       SESSION_META,
       TURN_CONTEXT("gpt-5"),
@@ -248,11 +213,8 @@ describe("extractText — block where text is not a string (Branch 30[1])", () =
   });
 });
 
-// ── handleMessageItem — role fallback (Branch 44[1,2]) ───────────────────────
-
 describe("handleMessageItem — role and author fallbacks (Branch 44[1,2])", () => {
   it("uses p.author when p.role is absent", async () => {
-    // author === "user" → treated as user message
     const lines = [
       SESSION_META,
       TURN_CONTEXT("gpt-5"),
@@ -261,13 +223,11 @@ describe("handleMessageItem — role and author fallbacks (Branch 44[1,2])", () 
     const session = await parseCodexRollout(lines, {
       sessionId: "author-user",
     });
-    // userMessageCount increments for user role
     expect(session?.userMessages).toBe(1);
     expect(session?.messages[0]?.text).toBe("via-author");
   });
 
   it("defaults role to assistant when neither role nor author is set", async () => {
-    // No role, no author → defaults to "assistant"
     const line = JSON.stringify({
       type: "response_item",
       timestamp: "2026-08-01T10:00:02.000Z",
@@ -278,15 +238,12 @@ describe("handleMessageItem — role and author fallbacks (Branch 44[1,2])", () 
     });
     const lines = [SESSION_META, TURN_CONTEXT("gpt-5"), line, tokenCount()];
     const session = await parseCodexRollout(lines, { sessionId: "no-role" });
-    // No user message (role defaulted to assistant)
     expect(session?.userMessages).toBe(0);
     expect(session?.messages.some((m) => m.text === "assistant default")).toBe(
       true
     );
   });
 });
-
-// ── handleMessageItem — user message without explicitIso (Branch 49[0]) ──────
 
 describe("handleMessageItem — user message without explicit timestamp (Branch 49[0])", () => {
   it("does not set pendingTurnStartedAt when user message has no explicit timestamp", async () => {
@@ -318,8 +275,6 @@ describe("handleMessageItem — user message without explicit timestamp (Branch 
   });
 });
 
-// ── handleMessageItem — assistant message no iso (Branch 51[1]) ──────────────
-
 describe("handleMessageItem — assistant message with no own timestamp (Branch 51[1])", () => {
   it("captures assistant message even when it carries no timestamp", async () => {
     const noTsAsst = JSON.stringify({
@@ -335,8 +290,6 @@ describe("handleMessageItem — assistant message with no own timestamp (Branch 
     expect(session?.messages.some((m) => m.text === "untimed")).toBe(true);
   });
 });
-
-// ── handleMessageItem — proposed plan in assistant message (Branch 52[0], 53) ─
 
 describe("handleMessageItem — proposed plan extraction (Branches 52[0], 53)", () => {
   it("extracts a <proposed_plan> block from an assistant message", async () => {
@@ -379,11 +332,8 @@ describe("handleMessageItem — proposed plan extraction (Branches 52[0], 53)", 
   });
 });
 
-// ── handleReasoningItem — text/summary fallback chain (Branches 58-62) ───────
-
 describe("handleReasoningItem — content/text/summary fallback chain", () => {
   it("extracts reasoning text from content field", async () => {
-    // content is a string — Branch 25[0] in extractText, then reasoning item captures it
     const lines = [
       SESSION_META,
       TURN_CONTEXT("gpt-5"),
@@ -451,7 +401,6 @@ describe("handleReasoningItem — content/text/summary fallback chain", () => {
     expect(session?.thinkingBlockCount).toBe(1);
     const thinkMsg = session?.messages.find((m) => m.isThinking === true);
     expect(thinkMsg).toBeDefined();
-    // text is null (no content/text/summary available)
     expect(thinkMsg?.text).toBeNull();
   });
 
@@ -471,12 +420,8 @@ describe("handleReasoningItem — content/text/summary fallback chain", () => {
   });
 });
 
-// ── dispatchLine auto kind → RESPONSE_ITEM_TYPES dispatch (Branch 224[1]) ────
-
 describe("dispatchLine — auto kind with non-response-item payload type dispatches as event", () => {
   it("dispatches auto-classified token_count payload as an event", async () => {
-    // An unknown wrapper envelope carrying a token_count payload should increment
-    // assistantMessages just as a normal event_msg/token_count would.
     const lines = [
       SESSION_META,
       TURN_CONTEXT("gpt-5"),
@@ -505,8 +450,6 @@ describe("dispatchLine — auto kind with non-response-item payload type dispatc
   });
 });
 
-// ── parseCodexRollout — empty/whitespace lines are skipped (Branch 255[0]) ───
-
 describe("parseCodexRollout — empty lines are silently skipped", () => {
   it("ignores blank lines interspersed with valid records", async () => {
     const lines = [
@@ -524,8 +467,6 @@ describe("parseCodexRollout — empty lines are silently skipped", () => {
     expect(session?.assistantMessages).toBe(1);
   });
 });
-
-// ── parseCodexRollout — malformed JSON lines (Branch 256[0]) ─────────────────
 
 describe("parseCodexRollout — malformed JSON lines are counted as parse errors", () => {
   it("counts a malformed mid-stream line and keeps parsing the rest", async () => {
@@ -556,11 +497,8 @@ describe("parseCodexRollout — malformed JSON lines are counted as parse errors
   });
 });
 
-// ── parseCodexRollout — unknown records counted (FEA-3713) (Branch 256[0]) ───
-
 describe("parseCodexRollout — unknown records counted in parseQuality (FEA-3713)", () => {
   it("counts a valid-JSON but unroutable record as unknownRecords", async () => {
-    // A record with no type and no session fields → classified as 'other' → counted
     const lines = [
       SESSION_META,
       TURN_CONTEXT("gpt-5"),

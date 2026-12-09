@@ -10,12 +10,6 @@ import {
 const MISSING_COLOR_PATTERN = /No bg- colour/;
 const AMBIGUOUS_PATTERN = /Ambiguous/;
 
-/**
- * The reader that keeps the contrast sweep bound to the shipped class maps
- * (ISS-5541 review follow-up). Its whole job is to be wrong LOUDLY: a utility it
- * cannot read must throw, because a skipped fill silently measures the bare
- * surface and reports a pass the product never earned.
- */
 describe("tailwind colour utility", () => {
   it("compiles an opacity modifier to a premultiplied mix", () => {
     expect(utilityColor("bg-success/12", ColorProperty.Background)).toBe(
@@ -30,16 +24,12 @@ describe("tailwind colour utility", () => {
   });
 
   it("skips a non-colour utility from the same family", () => {
-    // `text-xs` must not resolve into a nonexistent `--xs`, which would throw
-    // from the token table and take the whole sweep down.
     expect(utilityColor("text-xs text-destructive", ColorProperty.Text)).toBe(
       "var(--destructive)"
     );
   });
 
   it("ignores a conditionally-prefixed utility", () => {
-    // The hover fill is a different percentage; reading it would measure a
-    // surface the resting badge never shows.
     expect(
       utilityColor(
         "bg-destructive/12 [a&]:hover:bg-destructive/18",
@@ -91,8 +81,6 @@ describe("tailwind colour utility", () => {
   });
 
   it("reads the shipped badge class map, not a transcription of it", () => {
-    // The production symbol, so this fails if `error` stops being a tinted
-    // destructive pill at all.
     const classes = badgeVariants({ variant: "error" });
     expect(utilityColor(classes, ColorProperty.Text)).toBe(
       "var(--destructive)"

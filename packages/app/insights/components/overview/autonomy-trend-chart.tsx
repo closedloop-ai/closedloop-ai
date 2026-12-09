@@ -3,12 +3,6 @@ import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { TimeSeriesAreaChart } from "@repo/design-system/components/ui/time-series-area-chart";
 import { SectionHeader } from "./section-header";
 
-/**
- * "Autonomy Over Time" — daily median session-autonomy index (0 manual → 100
- * agentic) from the Agents insights (`autonomyTrend`). The index is the
- * agent-vs-human turn share per session; it's a SQL-derived trend, distinct
- * from the richer read-time autonomy score shown on session detail.
- */
 export function AutonomyTrendChart({
   series,
 }: {

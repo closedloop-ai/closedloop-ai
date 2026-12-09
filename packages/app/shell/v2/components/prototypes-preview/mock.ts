@@ -21,8 +21,7 @@ export type NavIconName =
   | "prototypes"
   | "agents"
   | "insights"
-  | "agent-monitoring"
-  | "judges";
+  | "agent-monitoring";
 
 export type NavItem = {
   label: string;
@@ -70,7 +69,6 @@ export const teams: readonly TeamItem[] = [
 export const labsNav: readonly NavItem[] = [
   { label: "Insights", icon: "insights" },
   { label: "Agent Monitoring", icon: "agent-monitoring" },
-  { label: "Judges", icon: "judges" },
 ];
 
 export const people = {

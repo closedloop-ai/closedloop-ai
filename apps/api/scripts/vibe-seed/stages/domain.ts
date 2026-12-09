@@ -1,20 +1,14 @@
 import { seedInboxNotifications } from "../core/base-seed-inbox";
 import { seedArchivedProject } from "../domain/archived-project";
-import { seedCatalogPacks } from "../domain/catalog-packs";
 import { seedCustomFieldReferences } from "../domain/custom-field-references";
-import { seedDistributions } from "../domain/distributions";
 import { seedDocumentActivity } from "../domain/document-activity";
 import { seedFavorites } from "../domain/favorites";
+import { seedFirstPartyNotifications } from "../domain/first-party-notifications";
 import { seedGridPreferences } from "../domain/grid-preferences";
 import { seedOrgDocuments } from "../domain/org-documents";
 import { seedTags } from "../domain/tags";
 import type { VibeSeedStage } from "../stage";
 
-/**
- * Web-only domain rows. Most fill models the base seed leaves empty; the
- * first two only add rows to models the base seed owns (their coverage files
- * name `base-seed`), so they claim none.
- */
 export const STAGES: readonly VibeSeedStage[] = [
   {
     name: "org-documents",
@@ -37,6 +31,11 @@ export const STAGES: readonly VibeSeedStage[] = [
     run: seedInboxNotifications,
   },
   {
+    name: "first-party-notifications",
+    models: ["Notification"],
+    run: seedFirstPartyNotifications,
+  },
+  {
     name: "tags",
     models: ["Tag", "TagArtifact", "TagProject"],
     run: seedTags,
@@ -55,17 +54,5 @@ export const STAGES: readonly VibeSeedStage[] = [
     name: "custom-field-references",
     models: ["CustomFieldValueReference"],
     run: seedCustomFieldReferences,
-  },
-  {
-    name: "catalog-packs",
-    models: [
-      "CatalogItemVersion",
-      "Distribution",
-      "DistributionTargetingEntry",
-      "DistributionTargetStatus",
-    ],
-    run: async (context) => {
-      await seedDistributions(context, await seedCatalogPacks(context));
-    },
   },
 ];

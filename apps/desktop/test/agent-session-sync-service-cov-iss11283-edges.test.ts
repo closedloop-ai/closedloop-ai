@@ -1,13 +1,3 @@
-/**
- * ISS-11283: branch coverage for `AgentSessionSyncService` edges the focused
- * suites do not reach — the start/refresh/notify/inject lifecycle guards, a
- * source that disappears after the pass captured it (outbox + cursor writers
- * resolve the live source), a stop or source reset that races the payload
- * prepare or the source close, and a chunked session dead-lettered on its
- * first chunk. Drives the real service over the shared in-memory
- * `FakeSyncSource`; only the transport and the payload-prep worker boundary
- * are replaced.
- */
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { inProcessAgentSessionPayloadPreparer } from "../src/main/agent-sync/agent-session-payload-preparation.js";
 import type { AgentSessionSyncTransportPayload } from "../src/main/agent-sync/agent-session-sync-contract.js";
@@ -82,8 +72,6 @@ describe("AgentSessionSyncService lifecycle guards", () => {
   it("ignores a second start() once started", async () => {
     const source = new FakeSyncSource([makeSyncedSession("s-1", UPDATED_AT)]);
     const sendBatch = acceptAll();
-    // Every admitted pass waits for a background slot first, so this counts
-    // passes — including the idle ones the pass trace does not log.
     const waitForBackgroundSlot = vi.fn(() => Promise.resolve());
     const service = makeTrackedService({
       getSource: () => source,
@@ -412,8 +400,6 @@ describe("AgentSessionSyncService chunked session dead-letter", () => {
     service.refresh();
     await settle(service);
 
-    // The idle revisit re-prepares big-1 from a fresh chunk 0; the discarded
-    // tail (index 1) is never sent.
     const laterChunks = sendBatch.mock.calls
       .slice(1)
       .map(([batch]) => batch.sessions[0]?.chunk?.index);
@@ -463,7 +449,6 @@ describe("AgentSessionSyncService foreign-owned withhold parking", () => {
     await settle(service);
 
     expect(sendBatch).not.toHaveBeenCalled();
-    // Once at hydration, once for the withhold's park.
     expect(adopt).toHaveBeenCalledTimes(2);
     expect(adopt).toHaveBeenLastCalledWith(
       buildAgentSessionSyncSourceKey(TARGET),
@@ -489,7 +474,6 @@ describe("AgentSessionSyncService foreign-owned withhold parking", () => {
     await settle(service);
 
     expect(sendBatch).not.toHaveBeenCalled();
-    // Only the hydration sweep, which runs on the pass's captured source.
     expect(adopt).toHaveBeenCalledTimes(1);
   });
 });

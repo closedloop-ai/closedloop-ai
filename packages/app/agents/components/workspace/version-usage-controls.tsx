@@ -13,20 +13,6 @@ import { ColumnsIcon, HistoryIcon } from "lucide-react";
 import { coerceHash } from "../../lib/version-label";
 import { versionSelectLabel } from "../../lib/version-usage-view";
 
-/**
- * ISS-10467/ISS-10468 — the Version usage panel's selection controls.
- *
- * Split out of `VersionUsagePanel` when the compare added a second selector and
- * a toggle: the panel now owns the read, the caveats and four body states, and
- * "which revisions is the reader looking at" is a separate responsibility with
- * its own props. Nothing here reads the feature flag — the panel is mounted
- * inside the one gate, so a second read site would be the threaded-flag defect
- * (`scripts/lint/rules/no-threaded-feature-flag.ts`).
- *
- * Rendered ONLY when a second revision exists, which is the one honest reason
- * the compare can be unavailable. Its caller decides that; this component does
- * not re-derive it.
- */
 export function VersionUsageControls({
   baselineHash,
   compareEnabled,
@@ -36,7 +22,6 @@ export function VersionUsageControls({
   options,
   selectedHash,
 }: {
-  /** The revision the compare reads against, already resolved by the panel. */
   baselineHash: string | null;
   compareEnabled: boolean;
   onCompareChange: (enabled: boolean) => void;
@@ -66,11 +51,6 @@ export function VersionUsageControls({
           ))}
         </SelectContent>
       </Select>
-      {/* ISS-10468. A `Toggle` rather than a link or a second panel: the
-      compare is the SAME drill-down showing a second column, so it
-      belongs to this section's own controls. Radix publishes
-      `aria-pressed` from `pressed`, and the accessible name is the
-      visible word plus the icon's own absence of one. */}
       <Toggle
         aria-label="Compare the selected revision with another"
         onPressedChange={onCompareChange}
@@ -98,9 +78,6 @@ export function VersionUsageControls({
           </SelectTrigger>
           <SelectContent align="end">
             {options
-              // The selected revision is not on offer as its own baseline:
-              // a table comparing a revision with itself answers nothing
-              // and would ask the producer for one version twice.
               .filter((version) => coerceHash(version.hash) !== selectedHash)
               .map((version) => (
                 <SelectItem key={version.hash} value={coerceHash(version.hash)}>

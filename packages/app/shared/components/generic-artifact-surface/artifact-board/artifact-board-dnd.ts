@@ -8,14 +8,12 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 
-/** Shared pointer/touch activation profile for artifact board consumers. */
 export function useArtifactBoardSensors() {
   const [mouse, touch] = useArtifactBoardPointerSensorInstances();
   const keyboard = useSensor(KeyboardSensor);
   return useSensors(keyboard, mouse, touch);
 }
 
-/** Pointer-only profile for hosts whose cards retain link keyboard semantics. */
 export function useArtifactBoardPointerSensors() {
   const [mouse, touch] = useArtifactBoardPointerSensorInstances();
   return useSensors(mouse, touch);

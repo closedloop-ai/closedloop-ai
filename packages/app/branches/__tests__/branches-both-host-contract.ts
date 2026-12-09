@@ -1,6 +1,11 @@
 import { type BranchRow, BranchStatus } from "@repo/api/src/types/branch";
+import {
+  CANONICAL_METRIC_LABEL,
+  CanonicalMetric,
+} from "@repo/api/src/types/canonical-metric-vocabulary";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { makeBranchRow } from "@repo/app/branches/data-source/__tests__/branch-row-test-fixture";
+import { BRANCHES_HEADLINE_CARD_LABEL } from "@repo/app/branches/lib/branches-summary-card-ids";
 import type { BothHostRenderContract } from "@repo/app/shared/testing/both-host-render-contract";
 import {
   DESKTOP_HOST,
@@ -9,32 +14,12 @@ import {
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-/**
- * ISS-9544 — what the Branches list owes its reader on BOTH shells, stated once.
- *
- * `apps/app`'s page and `apps/desktop`'s `BranchesView` compose the same shared
- * `BranchesListSurfaceV2` body from different module graphs, provider stacks and
- * gate ports. A lane that inspects only direct desktop imports misses that shared
- * render path; this check mounts the shell and reads what came out.
- *
- * ISS-10301: each render problem is ONE case now. It used to be two, because
- * `grid-table-v2` closed routed every reader through a second component tree
- * entirely; that key retired ENABLED and the closed path is gone with it.
- */
-
-/** The org this reader is in. Only the web route carries it in a path. */
 export const CONTRACT_ORG_SLUG = "acme";
 
 export type BranchesBothHostFixture = {
   readonly rows: readonly BranchRow[];
 };
 
-/**
- * Recent, not the canonical builder's pinned instant: both shells window the
- * list to the last 30 days of activity, so a fixed date silently ages out and
- * empties the table — which would leave every case below asserting over zero
- * rows and reading as a divergence that is really an expired fixture.
- */
 const RECENT_ACTIVITY_AT = new Date(Date.now() - 60 * 60 * 1000).toISOString();
 const OLDER_ACTIVITY_AT = new Date(
   Date.now() - 2 * 60 * 60 * 1000
@@ -63,10 +48,6 @@ function contractRow(
   };
 }
 
-/**
- * Two rows, not one: a shell that renders a single hard-coded row, or collapses
- * the cohort to its first entry, satisfies a one-row fixture.
- */
 export const CONTRACT_ROWS: readonly BranchRow[] = [
   contractRow(
     "branch-both-host-2",
@@ -98,18 +79,6 @@ async function everyBranchNamed({
   return undefined;
 }
 
-/**
- * Every row reaches its own detail route, asserted inside the row that NAMES
- * that branch.
- *
- * Row-scoped rather than scoped to the list region: the region only exists on
- * the v2 surface, which is exactly why the gate-closed path went unchecked and
- * a v1 regression that left rows visible while dropping their detail links
- * passed on both shells (davetho review). Per-row is also stronger than
- * per-region — one row carrying both hrefs no longer covers for a sibling that
- * carries none — and the facet menus, which list the same branch names, are not
- * rows and so still cannot satisfy it.
- */
 async function rowsLinkToBranchDetail({
   rows,
 }: BranchesBothHostFixture): Promise<string | undefined> {
@@ -177,10 +146,6 @@ async function rowsFollowLastActivityOrder(): Promise<string | undefined> {
   return undefined;
 }
 
-/**
- * The web route is org-scoped; the desktop shell's is not. A real, named
- * divergence rather than a shared expectation neither shell could keep.
- */
 async function orgScopedBranchLinks({
   rows,
 }: BranchesBothHostFixture): Promise<string | undefined> {
@@ -197,16 +162,6 @@ async function orgScopedBranchLinks({
   return undefined;
 }
 
-/**
- * Every href inside the row that names `branchName`, or `undefined` when
- * nothing on screen names it at all.
- *
- * A name that IS on screen but sits outside any row THROWS rather than
- * returning a sentence. `caseOutcomeProblem` reads a sentence as proof that a
- * declared divergence is real, so a row lookup that quietly broke would excuse
- * the desktop shell from the org-scoping case forever — the same laundering
- * `foundOrAbsent` refuses one level up.
- */
 async function branchRowHrefs(
   branchName: string
 ): Promise<string[] | undefined> {
@@ -237,19 +192,17 @@ async function branchRowElement(
   );
 }
 
-/** A grid body row, on both the v1 and the v2 table shape. */
 const TABLE_ROW_SELECTOR = '[role="row"]';
 
 const NO_ORG_IN_PATH =
   "The desktop shell signs one reader into one workspace and routes branch detail at /branches/:id with no org segment, so there is no slug for a link to carry.";
 
-/** ISS-12664: a card row per summary card, named as the strip names it. */
 const SUMMARY_CARD_MENU_LABELS = [
-  "Active branches",
+  BRANCHES_HEADLINE_CARD_LABEL,
   "Median PR size",
   "Total LOC pushed",
   "Merge rate",
-  "LOC per $",
+  CANONICAL_METRIC_LABEL[CanonicalMetric.PushedLocPerDollar],
 ];
 
 async function optionsOffersEverySummaryCard(): Promise<string | undefined> {
@@ -266,9 +219,6 @@ async function optionsOffersEverySummaryCard(): Promise<string | undefined> {
 export const BRANCHES_BOTH_HOST_CONTRACT: BothHostRenderContract<BranchesBothHostFixture> =
   {
     surface: "Branches list",
-    // ISS-10301: each render problem used to be asserted twice, once per
-    // `grid-table-v2` arm. There is one surface now, so each states its
-    // contract once.
     cases: [
       {
         renderProblem: everyBranchNamed,

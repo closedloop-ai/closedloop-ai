@@ -1,33 +1,3 @@
-/**
- * ISS-6659 — WHICH early return fired, not merely that nothing was written.
- *
- * `persistSessionComponentUsage` has three early returns (`!reported`,
- * `reported.length === 0`, `rawUsages.length === 0`) and they all produce the
- * same outcome: no usage row. A test that only asserts "no row was written"
- * therefore stays green for every one of them AND for a guard widened until it
- * swallows a valid payload — which is the regression that actually costs data.
- *
- * So each case here runs beside a DISTINGUISHABLE neighbour session that must
- * still be persisted, and asserts the branch-bucket prune (`deleteMany`,
- * reached only after all three guards pass, and issued nowhere else in
- * `apps/api` outside `service/component-usage.ts`) was never issued for the
- * guarded session. A guard that returns too early loses the neighbour's row.
- *
- * Two of the three are individually pinned, and the third provably cannot be:
- *
- *   - `!reported` — deleting it makes `admitSyncedCommandUsage(undefined)`
- *     throw, and only the absent-components case here goes red.
- *   - `rawUsages.length === 0` — the only guard reachable with a NON-empty
- *     `components[]`, so deleting it leaves a second, empty-`OR` prune behind
- *     that the other two cases cannot produce.
- *   - `reported.length === 0` is DEFENCE IN DEPTH BEHIND the guard above, not
- *     an independently observable one: delete it and `admitSyncedCommandUsage`
- *     maps `[]` to `[]`, so `rawUsages.length === 0` returns at the same point
- *     with the same side effects. No assertion can separate them, here or at
- *     any other boundary — the empty case below pins the observable contract
- *     (nothing written, prune not reached, neighbour untouched) without
- *     claiming to attribute it to one of the two statements.
- */
 import {
   AgentComponentKind,
   ComponentResolvedState,
@@ -73,6 +43,7 @@ function sqlJoin(fragments: readonly unknown[]): { values: unknown[] } {
 }
 
 vi.mock("@repo/database", () => ({
+  ArtifactSubtype: { FEATURE: "FEATURE", ISSUE: "ISSUE" },
   ArtifactType: {
     DOCUMENT: "DOCUMENT",
     BRANCH: "BRANCH",
@@ -98,7 +69,6 @@ import { agentSessionsService } from "../service";
 
 const installDb = createInstallDb(mocks.withDb);
 
-/** A command key that names no command, so `admitSyncedCommandUsage` drops it. */
 const INADMISSIBLE_COMMAND_KEY = "/...";
 const NEIGHBOUR_KEY = "neighbour-skill";
 const NEIGHBOUR_INVOCATIONS = 3;
@@ -108,11 +78,6 @@ const SKILL_EXTERNAL_ID = "skill::review";
 const SKILL_COMPONENT_ID = "skill-component-uuid";
 const GENUINE_KEY = "/deploy";
 
-/**
- * The session whose usage MUST still be persisted while a sibling session trips
- * a guard. Distinguishable by `componentKey`, so an over-broad guard shows up as
- * this row's absence rather than as an indistinguishable empty write set.
- */
 function neighbourSession() {
   return buildSyncedSession({
     components: [
@@ -165,8 +130,6 @@ describe("persistSessionComponentUsage — ISS-6659 early-return guards", () => 
         invocationCount: NEIGHBOUR_INVOCATIONS,
       }),
     ]);
-    // Exactly one prune — the neighbour's. A guard that stopped guarding would
-    // add a second call carrying an empty `OR`.
     expect(pruneTargets(usageDeleteMany)).toEqual([
       [
         expect.objectContaining({
@@ -198,9 +161,6 @@ describe("persistSessionComponentUsage — ISS-6659 early-return guards", () => 
         invocationCount: NEIGHBOUR_INVOCATIONS,
       }),
     ]);
-    // Pins the observable contract only. Per the header, nothing can attribute
-    // this to `reported.length === 0` rather than to the `rawUsages.length === 0`
-    // guard standing behind it.
     expect(pruneTargets(usageDeleteMany)).toHaveLength(1);
   });
 
@@ -235,9 +195,6 @@ describe("persistSessionComponentUsage — ISS-6659 early-return guards", () => 
         invocationCount: NEIGHBOUR_INVOCATIONS,
       }),
     ]);
-    // The distinguishing assertion: this guard is the only one that can be
-    // reached with a NON-empty `session.components[]`, so deleting it leaves a
-    // second, empty-`OR` prune behind that the two guards above cannot produce.
     expect(pruneTargets(usageDeleteMany)).toHaveLength(1);
   });
 
@@ -266,8 +223,6 @@ describe("persistSessionComponentUsage — ISS-6659 early-return guards", () => 
       ])
     );
 
-    // Row-scoped, not payload-scoped: a guard widened to "some row was dropped"
-    // would take the surviving row down with the placeholder.
     expect(usageUpsertCreates(usageUpsert)).toEqual([
       expect.objectContaining({
         componentKey: NEIGHBOUR_KEY,
@@ -288,8 +243,6 @@ describe("persistSessionComponentUsage — ISS-6659 skill-shadow fold", () => {
       agentComponent: {
         findMany: vi
           .fn()
-          // A `deploy` skill AND a resolved `/deploy` command both exist, so
-          // `/deploy` is genuine and `shadowedCommandKeys` stays empty.
           .mockResolvedValueOnce([
             {
               componentKey: "deploy",
@@ -330,14 +283,6 @@ describe("persistSessionComponentUsage — ISS-6659 skill-shadow fold", () => {
       ])
     );
 
-    // Query-elision coverage, NOT destructive-delete protection. With no
-    // phantom in the payload `shadowedCommandKeys` is empty, so ungating the
-    // `shadowedCommandKeys.length > 0` check emits a second `deleteMany` whose
-    // where is `componentKey: { in: [] }` — an empty `in` matches no rows, so it
-    // deletes nothing and could never reach the genuine `/deploy` rollup. What
-    // is pinned here is only that the gate elides that pointless query: exactly
-    // one `deleteMany` survives (the FEA-2990 branch-bucket prune, which is
-    // gate-independent) and none is scoped to a Command kind.
     const deleteCalls = usageDeleteMany.mock.calls as [
       { where: { componentKind?: string } },
     ][];
@@ -398,10 +343,6 @@ describe("persistSessionComponentUsage — ISS-6659 skill-shadow fold", () => {
       ])
     );
 
-    // The phantom's rewritten bucket does not collide with the survivor's, so it
-    // takes the `survivorIndex === undefined` push rather than the merge. With a
-    // survivor present in the payload, "pushed a new bucket" and "summed into the
-    // existing one" are finally distinguishable: 9 and 4 stay apart.
     expect(usageUpsertCreates(usageUpsert)).toEqual([
       expect.objectContaining({
         agentComponentId: SKILL_COMPONENT_ID,
@@ -418,5 +359,35 @@ describe("persistSessionComponentUsage — ISS-6659 skill-shadow fold", () => {
         invocationCount: 4,
       }),
     ]);
+  });
+});
+
+describe("persistSessionComponentUsage — ISS-14345 twin-reference lock", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("takes the org's shared twin-reference lock for a session that reports usage, and not for one that reports none", async () => {
+    const db = installDb({
+      agentComponentSessionUsage: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        upsert: vi.fn().mockResolvedValue({}),
+      },
+    });
+    const context = buildUpsertSessionsContext();
+
+    await agentSessionsService.upsertSessions(
+      context,
+      buildPayload([guardedSession(undefined), neighbourSession()])
+    );
+
+    const executeRaw = db.$executeRaw as ReturnType<typeof vi.fn>;
+    const lockCalls = executeRaw.mock.calls.filter(([strings]) =>
+      [...(strings as readonly string[])]
+        .join("")
+        .includes("pg_advisory_xact_lock_shared")
+    );
+    expect(lockCalls).toHaveLength(1);
+    expect(lockCalls[0]?.slice(1)).toContain(context.organizationId);
   });
 });

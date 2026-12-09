@@ -37,11 +37,6 @@ const registry = createSettingsPanelRegistry([
   }),
 ]);
 
-/**
- * The mode these ISS-8362-era cases were written under: a deep link straight
- * into Settings with nothing mounted behind it, whose close control is still a
- * real navigation. The overlay mode has its own cases below.
- */
 const COLD: SettingsDismissal = { mode: SettingsDismissMode.Cold };
 
 function renderShell(
@@ -72,10 +67,6 @@ function panelState(): string | null {
 }
 
 describe("settings shell", () => {
-  // Restored here rather than at the end of each body: a body-tail
-  // `vi.restoreAllMocks()` never runs when an assertion above it throws, so
-  // the `console.error` spy would leak into every later test in this file and
-  // swallow the React warnings they depend on.
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -176,9 +167,6 @@ describe("settings shell", () => {
   });
 
   it("closes to the requested in-app origin verbatim, and to the dashboard otherwise", () => {
-    // A web producer reads its own slug-carrying path out of the router, so
-    // that is what `returnTo` carries and the shell must NOT join the slug a
-    // second time — doing so produced `/acme/acme/branches`.
     renderShell({ panel: "members", returnTo: "/acme/branches" });
     expect(
       screen.getByRole("link", { name: "Close settings" })
@@ -210,22 +198,12 @@ describe("settings shell", () => {
     expect(screen.getByRole("link", { name: "Profile" })).toBeVisible();
     expect(reportException).toHaveBeenCalled();
 
-    // No in-place retry is offered. The failure this boundary exists for is a
-    // rejected lazy chunk, whose payload React caches as rejected forever — a
-    // button that only cleared boundary state would re-render the same lazy,
-    // throw the same cached error, and land back here. The nav is the recovery.
     expect(
       screen.queryByRole("button", { name: "Try again" })
     ).not.toBeInTheDocument();
   });
 
   it("cannot recover a rejected lazy panel by mounting it again", async () => {
-    // Pins the REASON the retry action is absent, not just its absence: React's
-    // `lazyInitializer` parks a rejected payload in its terminal state and
-    // re-throws it without calling the loader again. A second mount of the same
-    // lazy component is therefore still a throw, and the loader runs once —
-    // which is exactly what a "Try again" that only cleared boundary state
-    // would have done.
     const load = vi.fn(() =>
       Promise.reject(new Error("Failed to fetch dynamically imported module"))
     );
@@ -284,10 +262,6 @@ describe("settings shell", () => {
   });
 
   it("opens Labs when the active panel moves into it without a remount", () => {
-    // The route change that follows a Labs deep link does NOT remount the
-    // shell, and Radix reads `defaultOpen` once. Remounting between the two
-    // routes — which the case above does — cannot see that: the group would be
-    // re-seeded open every time and a stuck-closed Labs would still pass.
     const labsRegistry = createSettingsPanelRegistry([
       fixturePanel("profile"),
       fixturePanel("tags"),
@@ -307,8 +281,6 @@ describe("settings shell", () => {
     );
 
     const view = render(shell("profile"));
-    // Radix unmounts a closed group's content, so the absent entry is the
-    // collapsed state rather than a missing registration.
     expect(
       screen.queryByText(SETTINGS_PANEL_LABEL[SettingsPanelId.Tags])
     ).not.toBeInTheDocument();
@@ -322,10 +294,6 @@ describe("settings shell", () => {
   });
 
   it("opens Labs when the capability read resolves onto a Labs deep link", () => {
-    // The first render of a Labs deep link happens while capabilities are still
-    // pending, so no panel is active yet and a seeded-open group is seeded
-    // CLOSED. When the read resolves the shell rerenders in place, and Radix
-    // ignores the changed default.
     const labsRegistry = createSettingsPanelRegistry([
       fixturePanel("profile"),
       fixturePanel("tags"),

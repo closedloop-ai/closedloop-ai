@@ -1,9 +1,24 @@
 import { MICRO_CENTS_PER_USD } from "@repo/lib/branches/activity-attribution";
-import type {
-  BoundedBranchEvidenceRows,
-  BranchActivitySegmentRow,
-} from "./branch-analytics-phase-evidence.js";
-import { BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS } from "./branch-analytics-phase-evidence.js";
+import type { BranchActivitySegmentRow } from "./branch-analytics-phase-evidence.js";
+import {
+  type BoundSql,
+  evidenceColumns,
+  evidenceSelectListSql,
+  finiteNumericSql,
+  invalidTokenSql,
+  joinBoundSql,
+  nonnegativeAggregate,
+  summedTokenSql,
+} from "./branch-metric-event-sql.js";
+import {
+  type BranchMetricEventWindowRead,
+  type BranchMetricEventWindowRequest,
+  emptyBranchMetricEventWindowRead,
+  mapWindowRows,
+  type WindowRowKind,
+  windowSumArmsSql,
+  windowSumCtes,
+} from "./branch-metric-event-window-sums.js";
 import {
   activeWriteLinkSql,
   BRANCH_LINKED_SESSION_SUBQUERY,
@@ -20,21 +35,17 @@ export const BranchMetricOutsideEventSide = {
 export type BranchMetricOutsideEventSide =
   (typeof BranchMetricOutsideEventSide)[keyof typeof BranchMetricOutsideEventSide];
 
-/** Canonical retained span for a Branch metric event read. */
 export type BranchMetricEventProvenanceBounds = {
-  /** Omitted for All, whose retained population has no lower bound. */
   startIso?: string;
-  /** Inclusive raw-read upper bound; summarized `After` rows are strictly later. */
   endIso: string;
 };
 
-/** Clone-safe request for the reader-pooled Branch metric evidence operation. */
 export type BranchMetricEventEvidenceRequest = {
   bounds: BranchMetricEventProvenanceBounds;
   branchKeys?: readonly BranchKeyRow[];
+  window?: BranchMetricEventWindowRequest;
 };
 
-/** Compact evidence for canonical events outside the raw metric-event span. */
 export type BranchMetricOutsideEventProvenanceRow = {
   segmentId: string;
   sessionId: string;
@@ -56,20 +67,18 @@ export type BranchMetricOutsideEventProvenanceRow = {
   tokenCountsInvalid: boolean;
 };
 
-/** One snapshot of the admitted phase segments and their outside-span evidence. */
 export type BranchMetricEventEvidenceRead = {
-  activitySegments: BoundedBranchEvidenceRows<BranchActivitySegmentRow>;
+  activitySegments: BranchActivitySegmentRow[];
   outsideProvenance: BranchMetricOutsideEventProvenanceRow[];
+  inWindow: BranchMetricEventWindowRead;
 };
 
-/** Clone-safe heavy-read facade exposed by the Desktop database host. */
 export type BranchMetricEventEvidenceMethods = {
   readBranchMetricEventEvidence(
     request: BranchMetricEventEvidenceRequest
   ): Promise<BranchMetricEventEvidenceRead>;
 };
 
-/** Build the reader-pooled, clone-safe Branch metric evidence operation. */
 export function createBranchMetricEventEvidenceMethods(
   prisma: DesktopPrisma
 ): BranchMetricEventEvidenceMethods {
@@ -79,10 +88,6 @@ export function createBranchMetricEventEvidenceMethods(
   };
 }
 
-/**
- * Read the deterministic admitted segment population and compact outside-span
- * event evidence in one SQLite statement on one reader-pool snapshot.
- */
 async function readBranchMetricEventEvidence(
   prisma: DesktopPrisma,
   request: BranchMetricEventEvidenceRequest
@@ -90,23 +95,45 @@ async function readBranchMetricEventEvidence(
   if (request.branchKeys?.length === 0) {
     return emptyBranchMetricEventEvidenceRead();
   }
-  const scope = buildCohortScope(request.branchKeys);
+  const statement = branchMetricEvidenceStatement(request);
   const rawRows = await prisma.read((reader) =>
     reader.$queryRawUnsafe<EvidenceRawRow[]>(
-      `WITH ${scope.requestedBranchesCte}metric_bounds(start_iso, end_iso) AS (
+      statement.sql,
+      ...statement.parameters
+    )
+  );
+  return mapEvidenceRows(rawRows);
+}
+
+export function branchMetricEvidenceStatement(
+  request: BranchMetricEventEvidenceRequest
+): BoundSql {
+  const scope = buildCohortScope(request.branchKeys);
+  const window = request.window;
+  const columns = evidenceColumns(window !== undefined);
+  return joinBoundSql([
+    {
+      sql: `WITH ${scope.requestedBranchesCte}`,
+      parameters: scope.parameters,
+    },
+    {
+      sql: `metric_bounds(start_iso, end_iso) AS (
          VALUES (?, ?)
-       ), activity_segment_candidates AS (
+       ), admitted_activity_segments AS (
          SELECT id, session_id, phase, start_ms, end_ms, confidence
          FROM session_activity_segments
          WHERE session_id IN (${scope.sessionSubquery})
-         ORDER BY session_id ASC, start_ms ASC, id ASC
-         LIMIT ${BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS + 1}
-       ), admitted_activity_segments AS (
-         SELECT id, session_id, phase, start_ms, end_ms, confidence
-         FROM activity_segment_candidates
-         ORDER BY session_id ASC, start_ms ASC, id ASC
-         LIMIT ${BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS}
-       ), canonical_outside_events AS (
+       ), `,
+      parameters: [request.bounds.startIso ?? null, request.bounds.endIso],
+    },
+    ...(window
+      ? [
+          windowSumCtes(scope.sessionSubquery, window),
+          { sql: ", ", parameters: [] },
+        ]
+      : []),
+    {
+      sql: `canonical_outside_events AS (
          SELECT
            te.rowid AS event_row_id,
            te.session_id,
@@ -197,45 +224,46 @@ async function readBranchMetricEventEvidence(
            segment_id, session_id, phase, start_ms, end_ms, confidence, event_side
        )
        SELECT
-         'segment' AS row_kind,
-         segments.id AS segment_id,
-         segments.session_id,
-         segments.phase,
-         CAST(segments.start_ms AS TEXT) AS start_ms,
-         CAST(segments.end_ms AS TEXT) AS end_ms,
-         segments.confidence,
-         NULL AS event_side,
-         NULL AS representative_occurred_at,
-         NULL AS source_event_count,
-         NULL AS valid_cost_event_count,
-         NULL AS positive_cost_event_count,
-         NULL AS invalid_cost_value_present,
-         NULL AS cost_micro_cents,
-         NULL AS input_tokens,
-         NULL AS output_tokens,
-         NULL AS cache_read_tokens,
-         NULL AS cache_write_tokens,
-         NULL AS token_counts_invalid,
-         (SELECT COUNT(*) FROM activity_segment_candidates) AS candidate_count
+         ${evidenceSelectListSql(columns, {
+           row_kind: "'segment'",
+           segment_id: "segments.id",
+           session_id: "segments.session_id",
+           phase: "segments.phase",
+           start_ms: "CAST(segments.start_ms AS TEXT)",
+           sort_start_ms: "segments.start_ms",
+           end_ms: "CAST(segments.end_ms AS TEXT)",
+           confidence: "segments.confidence",
+         })}
        FROM admitted_activity_segments segments
        UNION ALL
        SELECT
-         'provenance' AS row_kind,
-         segment_id, session_id, phase,
-         CAST(start_ms AS TEXT), CAST(end_ms AS TEXT), confidence,
-         event_side, representative_occurred_at, source_event_count,
-         valid_cost_event_count, positive_cost_event_count,
-         invalid_cost_value_present, cost_micro_cents, input_tokens,
-         output_tokens, cache_read_tokens, cache_write_tokens,
-         token_counts_invalid, NULL AS candidate_count
-       FROM outside_provenance
-       ORDER BY session_id ASC, start_ms ASC, segment_id ASC, row_kind DESC, event_side ASC`,
-      ...scope.parameters,
-      request.bounds.startIso ?? null,
-      request.bounds.endIso
-    )
-  );
-  return mapEvidenceRows(rawRows);
+         ${evidenceSelectListSql(columns, {
+           row_kind: "'provenance'",
+           segment_id: "segment_id",
+           session_id: "session_id",
+           phase: "phase",
+           start_ms: "CAST(start_ms AS TEXT)",
+           sort_start_ms: "start_ms",
+           end_ms: "CAST(end_ms AS TEXT)",
+           confidence: "confidence",
+           event_side: "event_side",
+           representative_occurred_at: "representative_occurred_at",
+           source_event_count: "source_event_count",
+           valid_cost_event_count: "valid_cost_event_count",
+           positive_cost_event_count: "positive_cost_event_count",
+           invalid_cost_value_present: "invalid_cost_value_present",
+           cost_micro_cents: "cost_micro_cents",
+           input_tokens: "input_tokens",
+           output_tokens: "output_tokens",
+           cache_read_tokens: "cache_read_tokens",
+           cache_write_tokens: "cache_write_tokens",
+           token_counts_invalid: "token_counts_invalid",
+         })}
+       FROM outside_provenance${window ? `\n       UNION ALL\n       ${windowSumArmsSql()}` : ""}
+       ORDER BY session_id ASC, sort_start_ms ASC, segment_id ASC, row_kind DESC, event_side ASC`,
+      parameters: [],
+    },
+  ]);
 }
 
 function mapEvidenceRows(
@@ -243,19 +271,15 @@ function mapEvidenceRows(
 ): BranchMetricEventEvidenceRead {
   const segmentRows = rows.filter((row) => row.row_kind === "segment");
   return {
-    activitySegments: {
-      rows: segmentRows.map((row) => ({
-        sessionId: row.session_id,
-        phase: row.phase,
-        startMs: Number(row.start_ms),
-        endMs: Number(row.end_ms),
-        confidence: Number(row.confidence),
-      })),
-      capped:
-        Number(segmentRows.at(0)?.candidate_count ?? 0) >
-        BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS,
-    },
+    activitySegments: segmentRows.map((row) => ({
+      sessionId: row.session_id,
+      phase: row.phase,
+      startMs: Number(row.start_ms),
+      endMs: Number(row.end_ms),
+      confidence: Number(row.confidence),
+    })),
     outsideProvenance: rows.filter(isProvenanceRawRow).map(mapOutsideEventRow),
+    inWindow: mapWindowRows(rows),
   };
 }
 
@@ -302,25 +326,11 @@ function mapOutsideEventRow(
   };
 }
 
-function nonnegativeAggregate(value: string): {
-  value: number;
-  invalid: boolean;
-} {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) && numeric >= 0
-    ? { value: numeric, invalid: false }
-    : { value: 0, invalid: true };
-}
-
-/**
- * The read an empty cohort resolves to. Exported so the main-process
- * empty-scope bypass (`branch/branch-empty-scope-reads.ts`) returns the SAME
- * value this worker-side short-circuit does, rather than restating the shape.
- */
 export function emptyBranchMetricEventEvidenceRead(): BranchMetricEventEvidenceRead {
   return {
-    activitySegments: { rows: [], capped: false },
+    activitySegments: [],
     outsideProvenance: [],
+    inWindow: emptyBranchMetricEventWindowRead(),
   };
 }
 
@@ -345,18 +355,6 @@ function buildCohortScope(
   };
 }
 
-function summedTokenSql(column: string): string {
-  return `CAST(SUM(CASE WHEN ${validTokenSql(column)} THEN COALESCE(${column}, 0) ELSE 0 END) AS TEXT)`;
-}
-
-function invalidTokenSql(column: string): string {
-  return `NOT (${validTokenSql(column)})`;
-}
-
-function validTokenSql(column: string): string {
-  return `(typeof(COALESCE(${column}, 0)) = 'integer' AND COALESCE(${column}, 0) >= 0 AND COALESCE(${column}, 0) <= ${MAX_SAFE_INTEGER})`;
-}
-
 function validCostSql(column: string): string {
   return `(${finiteNumericSql(column)} AND ${column} >= 0)`;
 }
@@ -365,17 +363,17 @@ function positiveCostSql(column: string): string {
   return `(${validCostSql(column)} AND ${column} > 0)`;
 }
 
-function finiteNumericSql(column: string): string {
-  return `(${column} IS NOT NULL AND typeof(${column}) IN ('integer', 'real') AND ${column} BETWEEN -${MAX_FINITE_REAL} AND ${MAX_FINITE_REAL})`;
-}
-
 type CohortScope = {
   requestedBranchesCte: string;
   sessionSubquery: string;
   parameters: (string | null)[];
 };
 
-type EvidenceRawRow = SegmentRawRow | ProvenanceRawRow;
+type EvidenceRawRow = SegmentRawRow | ProvenanceRawRow | WindowRawRow;
+
+type WindowRawRow = Record<string, unknown> & {
+  row_kind: WindowRowKind;
+};
 
 type SegmentRawRow = CommonRawRow & {
   row_kind: "segment";
@@ -391,7 +389,6 @@ type SegmentRawRow = CommonRawRow & {
   cache_read_tokens: null;
   cache_write_tokens: null;
   token_counts_invalid: null;
-  candidate_count: number | bigint;
 };
 
 type ProvenanceRawRow = CommonRawRow & {
@@ -408,10 +405,10 @@ type ProvenanceRawRow = CommonRawRow & {
   cache_read_tokens: string;
   cache_write_tokens: string;
   token_counts_invalid: number | bigint;
-  candidate_count: null;
 };
 
 type CommonRawRow = {
+  sort_start_ms: number | bigint | null;
   segment_id: string;
   session_id: string;
   phase: string;
@@ -419,6 +416,3 @@ type CommonRawRow = {
   end_ms: string;
   confidence: number;
 };
-
-const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
-const MAX_FINITE_REAL = Number.MAX_VALUE;

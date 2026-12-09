@@ -1,9 +1,3 @@
-/**
- * Read-side lookups for the GitHub comment-projection integration suites: the
- * projection, thread-projection, and shared-comment rows a run asserts against.
- * Seeding helpers stay with the suite that owns the graph they build.
- */
-
 import { withDb } from "@repo/database";
 
 export function findGitHubCommentProjection(githubCommentId: string) {

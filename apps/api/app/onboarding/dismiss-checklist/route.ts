@@ -9,9 +9,6 @@ import { errorResponse, successResponse } from "@/lib/route-utils";
 import { recordOnboardingWrite } from "../onboarding-receipt";
 import { onboardingService } from "../service";
 
-/**
- * PUT /onboarding/dismiss-checklist - Dismiss the onboarding checklist
- */
 export const PUT = withAnyAuth<
   OnboardingStatus,
   "/onboarding/dismiss-checklist"

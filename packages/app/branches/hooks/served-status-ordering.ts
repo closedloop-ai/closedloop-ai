@@ -22,23 +22,7 @@ type ServedStatusOrderingState =
   | {
       status: "ready";
       key: string;
-      /**
-       * ISS-9437 — the status ordering the producer says it built this scope's
-       * pages with, LATCHED. `null` means it has not stated one: a producer that
-       * predates the field, or a read that did not answer at all.
-       *
-       * A NON-ANSWER HOLDS the previously latched value rather than falling back
-       * to a default. `evaluateFeatureFlagForAnyIdentity` reports UNAVAILABLE
-       * distinctly from an evaluated `false` precisely so a memoizing caller can
-       * hold; flapping the ordering here would re-key the list query and yank
-       * the reader back to page 0 every time PostHog blinked.
-       */
       statusOrdering: string | null;
-      /**
-       * Whether the producer ANSWERED, independent of whether it named an
-       * ordering. A producer that states none is a successful read and renews on
-       * the normal boundary; only a null/failed read takes the short retry.
-       */
       answered: boolean;
       refreshedAt: number;
     };
@@ -60,12 +44,6 @@ type ServedStatusOrderingReadOptions = {
 
 const servedStatusOrderingCache = new Map<string, CachedServedStatusOrdering>();
 
-/**
- * Reads and renews the ordering the producer says it is serving for one logical
- * Branches scope. Successful reads are reusable only until the renewal
- * boundary, while null/error reads keep the short retry cache so a transient
- * failure is not pinned.
- */
 export function useServedStatusOrdering(
   dataSource: BranchesDataSource | null,
   key: string
@@ -259,19 +237,6 @@ function evictOldestServedStatusOrderingEntries(): void {
   }
 }
 
-/**
- * The ready state for a settled read, latching the served status ordering.
- *
- * ISS-9437 — an ABSENT ordering HOLDS whatever this scope had already latched,
- * and `read === null` (a rejected read) is the same case. Absent has exactly two
- * causes and both want the same answer: a producer that predates the field, and
- * a producer whose own flag evaluation came back UNAVAILABLE and therefore
- * declined to state one. Falling back to a default for either would re-key the
- * reader's list query and reset their page on a transient blip.
- *
- * The hold is scoped to the SAME key: a different scope has not latched
- * anything, so it starts absent rather than inheriting another scope's answer.
- */
 function readyOrderingState(
   current: ServedStatusOrderingState,
   key: string,
@@ -290,7 +255,6 @@ function readyOrderingState(
   };
 }
 
-/** Adopt a cache-reused read without dropping an ordering already latched. */
 function adoptServedOrdering(
   current: ServedStatusOrderingState,
   reusable: ServedStatusOrderingState

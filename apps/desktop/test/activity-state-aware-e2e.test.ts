@@ -1,11 +1,3 @@
-/**
- * @file activity-state-aware-e2e.test.ts
- * @description PRD-488 state-aware attribution: end-to-end assertions through
- * `classifyActivitySegments` for the two behaviours the state-aware model adds —
- * (1) a code-review session (a review REQUEST + reads) classifies as `review`,
- * NOT `explore`/`rework` (the motivating bug); (2) reads DURING implementation
- * inherit `implement` instead of spawning a fresh `explore` bucket.
- */
 import assert from "node:assert/strict";
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import { test } from "vitest";
@@ -35,10 +27,6 @@ function turn(timestamp: string): NormalizedTokenRecord {
 const activePhases = (segments: { phase: string }[]): string[] =>
   segments.map((s) => s.phase).filter((p) => p !== ACTIVITY_PHASE.Idle);
 
-// The PR's headline invariant, asserted end-to-end: the carry/split path keeps the
-// tiling contiguous, complete, and positive-width (no gap/overlap, no zero span).
-// Throws (rather than calling assert.* outside a test body) so biome's
-// noMisplacedAssertion rule stays satisfied; a throw fails the calling test all the same.
 function assertContiguous(
   segments: { startMs: number; endMs: number }[]
 ): void {
@@ -63,7 +51,6 @@ test("a code-review session (review command + reads) classifies as review, not e
     endedAt: T3,
     tokenSeries: [turn(T0), turn(T1), turn(T2), turn(T3)],
     slashCommands: [{ name: "code-review", timestamp: T0 }],
-    // the agent reviews by reading the code — no edits (a pure review)
     toolUses: [toolUse("Read", T1), toolUse("Grep", T2), toolUse("Read", T3)],
   });
 
@@ -108,7 +95,6 @@ test("reads during implementation inherit implement, not a fresh explore bucket"
     startedAt: T0,
     endedAt: T3,
     tokenSeries: [turn(T0), turn(T1), turn(T2), turn(T3)],
-    // edit first (implement), then reads that used to score as explore
     toolUses: [toolUse("Edit", T1), toolUse("Read", T2), toolUse("Read", T3)],
   });
 

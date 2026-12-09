@@ -8,11 +8,6 @@ import {
   isAgentComponentFindingsProvenance,
 } from "./agent-component-findings-provenance.ts";
 
-/**
- * Written out as literals ON PURPOSE. A member list read back through the const
- * it polices agrees with the const whatever the const says, so deleting a
- * member would leave such a test green. The duplication IS the test.
- */
 const EXPECTED_PROVENANCE_VALUES = [
   "plugin-emitted",
   "transcript-recovered",
@@ -26,11 +21,6 @@ describe("AgentComponentFindingsProvenance", () => {
     );
   });
 
-  // A distinctness check alone is satisfied by any three distinct strings IN
-  // ANY PAIRING, so swapping two labels would leave it green and render a
-  // heuristic reconstruction as the trustworthy source — the precise inversion
-  // this module exists to prevent. The words are therefore pinned to the
-  // member, as literals.
   it("binds each route to its own words, not merely to a distinct string", () => {
     expect(
       agentComponentFindingsProvenanceLabel(
@@ -72,8 +62,6 @@ describe("AgentComponentFindingsProvenance", () => {
         AgentComponentFindingsProvenance.TranscriptRecovered
       )
     ).toBe(false);
-    // The value an unlabelled legacy row reads as. It must never present as
-    // the trustworthy source.
     expect(
       isAgentComponentFindingsProducerStated(
         AgentComponentFindingsProvenance.Unresolved
@@ -81,10 +69,6 @@ describe("AgentComponentFindingsProvenance", () => {
     ).toBe(false);
   });
 
-  // The two guards accept different sets ON PURPOSE, so a test that only
-  // checked one of them on a given value would not see them diverge. Each
-  // member is asserted against BOTH here: an ingest may declare a real route,
-  // and may not declare the value the read coalesces an unreadable label to.
   it("lets an ingest declare a real route but not the read-side fallback", () => {
     expect(
       isAgentComponentFindingsIngestRoute(
@@ -101,8 +85,6 @@ describe("AgentComponentFindingsProvenance", () => {
         AgentComponentFindingsProvenance.Unresolved
       )
     ).toBe(false);
-    // ...while the READ boundary's guard still recognizes all three, which is
-    // what keeps a stored `unresolved` row readable rather than discarded.
     expect(
       isAgentComponentFindingsProvenance(
         AgentComponentFindingsProvenance.Unresolved

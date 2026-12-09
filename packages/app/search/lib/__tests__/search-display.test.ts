@@ -109,13 +109,11 @@ describe("searchHitOrgRelativeRoute", () => {
   });
 
   it("returns null (non-link) when a document lacks the slug/subtype to route", () => {
-    // Missing slug.
     expect(
       searchHitOrgRelativeRoute(
         hit({ entityType: SearchEntityType.Document, entitySubtype: "PRD" })
       )
     ).toBeNull();
-    // A template has no detail route.
     expect(
       searchHitOrgRelativeRoute(
         hit({
@@ -163,7 +161,6 @@ describe("searchHitOrgRelativeRoute", () => {
         })
       )
     ).toBe("/sessions/s1");
-    // No anchor → non-link (graceful).
     expect(
       searchHitOrgRelativeRoute(hit({ entityType: SearchEntityType.Comment }))
     ).toBeNull();
@@ -187,9 +184,6 @@ describe("SEARCH_ENTITY_TYPE_LABELS", () => {
 
 describe("searchHitOrgRelativeRoute — agent_component (FEA-4011)", () => {
   it("routes a component to /agents/<slug> and non-links when the slug is absent", () => {
-    // The `${kind}::${key}` slug is URL-encoded so a key with `/`, `?`, or `#`
-    // stays one `[slug]` segment (the `::` separator encodes to `%3A%3A`, which
-    // Next.js decodes back on the route). See the encode-slug review thread.
     expect(
       searchHitOrgRelativeRoute(
         hit({

@@ -1,3 +1,5 @@
+import { isPostHogIngestPath } from "@repo/analytics/posthog-ingest-proxy";
+import { ACCEPT_INVITATION_PATHNAME } from "@repo/api/src/types/accept-invitation";
 import { fromBase64Url, toBase64Url } from "@repo/api/src/types/base64url";
 import {
   DESKTOP_AUTHORIZE_PATHNAME,
@@ -13,38 +15,6 @@ import type { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isDesktopAuthorizeRunPathname } from "./desktop-org-return";
 import { SIGN_IN_PATHNAME } from "./github-connect-redirect";
-
-/**
- * The pending desktop authorize run, carried in a cookie across the Clerk round
- * trip (ISS-11396 / PLN-2118).
- *
- * The desktop opens the authorize URL in the system browser and waits on its
- * loopback listener. The proxy writes the run here on a visit to the authorize
- * page and bounces a signed-in page request back to it while the run is
- * pending, so no web hop (onboarding completion, a mid-onboarding GitHub
- * connect) has to carry the authorize query string for the desktop to resume.
- *
- * Only the desktop's own open (`Sec-Fetch-Site: none`), a same-origin
- * navigation, or a browser that sends no `Sec-Fetch-Site` arms a run; a
- * cross-site or same-site navigation to the authorize page never creates or
- * replaces one, so a link on another site cannot plant a run that later
- * bounces the user.
- *
- * The run is bound to the first signed-in user who reaches it, and only that
- * user is ever bounced to it; no other user takes it over. Handing back to the
- * desktop consumes it: the run stays in the cookie marked `consumed` until its
- * original ceiling, so a revisit of the same authorize URL (Back, refresh)
- * cannot re-arm it, while a new `state` is a new run.
- *
- * The cookie is an input to an auth boundary and is validated on every read,
- * never trusted: its shape, its age against the desktop's own callback ceiling,
- * the loopback-only `redirect_uri` inside it, and that its `state` is the one
- * its own query carries. `POST /desktop/authorize` stays the authoritative
- * validator of everything that gates the mint.
- *
- * Leaf module, like `github-connect-redirect.ts`: the proxy calls these and does
- * nothing else, so every decision is unit-testable without the Clerk middleware.
- */
 
 const DESKTOP_AUTHORIZE_RUN_COOKIE_VERSION = 1;
 
@@ -65,13 +35,11 @@ export type DesktopAuthorizeRunCookieUpdate =
   | { kind: "set"; value: string; maxAgeSeconds: number }
   | { kind: "clear" };
 
-/** The pending run a request carries, and what its response does to the cookie. */
 export type DesktopAuthorizeRunResolution = {
   run: DesktopAuthorizeRun | null;
   update: DesktopAuthorizeRunCookieUpdate | null;
 };
 
-/** The auth fields the bounce decision reads, as the proxy's `auth()` returns them. */
 export type DesktopAuthorizeRunAuthState = {
   userId: string | null;
   orgSlug?: string | null;
@@ -79,11 +47,6 @@ export type DesktopAuthorizeRunAuthState = {
 
 type SearchParamValue = string | string[] | undefined;
 
-/**
- * The desktop's callback ceiling for the run's sign-in method: the cookie must
- * not outlive the listener it resumes. An OAuth method gets the OAuth ceiling;
- * email, and an unknown or absent method, get the longer email one.
- */
 export function desktopAuthorizeRunMaxAgeMs(query: string): number {
   const method = parseDesktopSignInMethod(
     new URLSearchParams(query).get(DESKTOP_AUTHORIZE_QUERY_PARAMS.provider)
@@ -93,11 +56,6 @@ export function desktopAuthorizeRunMaxAgeMs(query: string): number {
     : DESKTOP_EMAIL_CALLBACK_TIMEOUT_MS;
 }
 
-/**
- * A new run for an authorize-page `search` string, or `null` when the query
- * does not parse as a desktop authorize request (the page's own error card
- * handles that) or cannot be serialized.
- */
 export function createDesktopAuthorizeRun(
   query: string,
   now: number
@@ -115,10 +73,6 @@ export function createDesktopAuthorizeRun(
   return encodeDesktopAuthorizeRunCookie(run) === null ? null : run;
 }
 
-/**
- * base64url JSON, or `null` when the run holds a character outside the Latin1
- * range `btoa` accepts — a hostile `state` must cost the run, not the request.
- */
 export function encodeDesktopAuthorizeRunCookie(
   run: DesktopAuthorizeRun
 ): string | null {
@@ -129,12 +83,6 @@ export function encodeDesktopAuthorizeRunCookie(
   }
 }
 
-/**
- * The valid pending run a cookie value carries at `now`, or `null`. Every
- * failure — malformed, an unknown or extra key, issued in the future or past the
- * run's ceiling, a query that no longer parses (including a non-loopback
- * `redirect_uri`), or a `state` its own query does not carry — means no run.
- */
 export function parseDesktopAuthorizeRunCookie(
   value: string | undefined,
   now: number
@@ -167,17 +115,6 @@ export function parseDesktopAuthorizeRunCookie(
   return run;
 }
 
-/**
- * The run the cookie should hold after a visit to the authorize page with
- * `query`, or `null` when the query is not a desktop authorize request.
- *
- * `issuedAt` is written ONCE per run: a re-visit whose `state` matches the
- * existing valid run keeps it whole — consumed or not, so Back or refresh after
- * the hand-back cannot re-arm it. The post-sign-up bounce back to this page
- * would otherwise move `issuedAt` past the new account's `createdAt` and report
- * every sign-up as a sign-in (ISS-11395). A different `state` is a new run and
- * replaces it.
- */
 export function nextDesktopAuthorizeRunCookie(
   existing: DesktopAuthorizeRun | null,
   query: string,
@@ -193,12 +130,6 @@ export function nextDesktopAuthorizeRunCookie(
   return candidate;
 }
 
-/**
- * The pending run for this request, and what the response must do to the
- * cookie: write it on an arming GET to the authorize page (either spelling)
- * whose query parses, clear a cookie that is present but invalid, and otherwise
- * leave it.
- */
 export function resolveDesktopAuthorizeRunCookie(
   request: NextRequest,
   now: number
@@ -242,11 +173,6 @@ export function resolveDesktopAuthorizeRunCookie(
   return { run: existing, update: null };
 }
 
-/**
- * Options mirror the GitHub OAuth state cookie: `httpOnly`, `secure` in
- * production, `SameSite=Lax` because it must survive the top-level redirect back
- * from Clerk and GitHub (`Strict` would drop it), `path=/`.
- */
 export function applyDesktopAuthorizeRunCookieUpdate(
   response: NextResponse,
   update: DesktopAuthorizeRunCookieUpdate
@@ -267,18 +193,6 @@ export function applyDesktopAuthorizeRunCookieUpdate(
   });
 }
 
-/**
- * Whether a request should be sent back to the pending run's consent page.
- *
- * Only an unconsumed run, only for the signed-in user it is bound to (see
- * {@link claimDesktopAuthorizeRun}), and only with an ACTIVE org: with no org
- * there is nothing to consent for yet, and org creation's own return
- * (ISS-11272) already lands on the authorize page. Only a GET that is not a
- * router prefetch — client soft navigations (RSC requests) are included,
- * because that is how onboarding completion reaches the dashboard. Never the
- * authorize page itself (the loop guard), API/internal routes, or the
- * unauthenticated auth routes a run is still passing through.
- */
 export function shouldBounceToDesktopAuthorizeRun(
   request: NextRequest,
   authState: DesktopAuthorizeRunAuthState,
@@ -293,10 +207,6 @@ export function shouldBounceToDesktopAuthorizeRun(
   );
 }
 
-/**
- * The auth-independent half of {@link shouldBounceToDesktopAuthorizeRun}, so
- * the proxy resolves `auth()` only for a request that could be bounced.
- */
 export function isDesktopAuthorizeRunBounceCandidate(
   request: NextRequest
 ): boolean {
@@ -307,12 +217,6 @@ export function isDesktopAuthorizeRunBounceCandidate(
   );
 }
 
-/**
- * ISS-11127: the proxy schedules a sign-in analytics report only on a full
- * document navigation that could be bounced. Every report costs a Clerk
- * lookup, so prefetches, RSC soft navigations and API calls are excluded, and
- * the authorize page is excluded because it schedules its own report.
- */
 export function isDesktopSignInAnalyticsReportRequest(
   request: NextRequest
 ): boolean {
@@ -322,10 +226,6 @@ export function isDesktopSignInAnalyticsReportRequest(
   );
 }
 
-/**
- * The BARE authorize path plus the run's stored query; the proxy's org-slug
- * redirect then scopes it to the session's active org.
- */
 export function buildDesktopAuthorizeRunUrl(
   run: DesktopAuthorizeRun,
   requestUrl: NextRequest["nextUrl"]
@@ -336,21 +236,16 @@ export function buildDesktopAuthorizeRunUrl(
   return url;
 }
 
-/**
- * The bounce back to a pending run's consent page is temporary by nature (it
- * stops once the run is consumed or expires). 307 per PLN-2118.
- */
 export const DESKTOP_AUTHORIZE_RUN_BOUNCE_STATUS = 307;
 
-/** Next's header on a `<Link>` prefetch; a prefetch is not a navigation. */
 const NEXT_ROUTER_PREFETCH_HEADER = "next-router-prefetch";
 
-/** Routes a run passes through while signed out or mid-handshake. */
 const DESKTOP_AUTHORIZE_RUN_EXEMPT_ROUTES: readonly string[] = [
   SIGN_IN_PATHNAME,
   "/sign-up",
   "/sso-callback",
   "/connect",
+  ACCEPT_INVITATION_PATHNAME,
 ];
 
 const DESKTOP_AUTHORIZE_RUN_EXEMPT_PREFIXES: readonly string[] = [
@@ -371,11 +266,6 @@ function isExemptFromDesktopAuthorizeRunBounce(pathname: string): boolean {
   );
 }
 
-/**
- * The `state` an authorize query carries when it parses as a full desktop
- * authorize request (loopback-only `redirect_uri`, every required param), or
- * `null`.
- */
 function parseRunQueryState(query: string): string | null {
   const parsed = parseDesktopAuthorizeParams(
     searchParamsToRecord(new URLSearchParams(query))
@@ -394,18 +284,6 @@ function searchParamsToRecord(
   return record;
 }
 
-/**
- * Binds the pending run to the signed-in user it resumes for, so the bounce
- * never sends one account's pending desktop pairing to a different account
- * signed in later on the same browser.
- *
- * The run is often written signed out, before Clerk has decided who the user
- * is, so the first signed-in user to reach it — on the authorize page or on any
- * bounce candidate — claims it. A run another user already claimed is never
- * taken over, wherever this user is: it is left in place for its owner and is
- * not this request's run, so it is neither bounced to nor rewritten. A consumed
- * run is left alone. `issuedAt` never moves (ISS-11395).
- */
 export async function claimDesktopAuthorizeRun(
   resolved: DesktopAuthorizeRunResolution,
   request: NextRequest,
@@ -414,6 +292,9 @@ export async function claimDesktopAuthorizeRun(
 ): Promise<DesktopAuthorizeRunResolution> {
   const { run } = resolved;
   if (run === null || run.consumed === true) {
+    return resolved;
+  }
+  if (isPostHogIngestPath(request.nextUrl.pathname)) {
     return resolved;
   }
   if (
@@ -453,12 +334,6 @@ function isDesktopAuthorizeRunPageRequest(request: NextRequest): boolean {
   );
 }
 
-/**
- * What `DELETE /api/desktop/authorize-run` does to the request's cookie when
- * the consent page hands back to the desktop: a valid run is kept, marked
- * consumed, until its original ceiling (so a revisit of the same authorize URL
- * cannot re-arm it); anything else is cleared.
- */
 export function consumeDesktopAuthorizeRunCookie(
   request: NextRequest,
   now: number
@@ -481,7 +356,6 @@ export function consumeDesktopAuthorizeRunCookie(
   };
 }
 
-/** A rewrite of an existing run keeps its original ceiling, never a fresh one. */
 function desktopAuthorizeRunRemainingMaxAgeSeconds(
   run: DesktopAuthorizeRun,
   now: number
@@ -494,10 +368,6 @@ function desktopAuthorizeRunRemainingMaxAgeSeconds(
   );
 }
 
-/**
- * Whether this authorize-page request may create or replace the run. A browser
- * that sends no `Sec-Fetch-Site` predates Fetch Metadata and keeps arming.
- */
 function mayArmDesktopAuthorizeRun(request: NextRequest): boolean {
   const site = request.headers.get(SEC_FETCH_SITE_HEADER);
   return site === null || DESKTOP_AUTHORIZE_RUN_ARMING_FETCH_SITES.has(site);
@@ -505,7 +375,6 @@ function mayArmDesktopAuthorizeRun(request: NextRequest): boolean {
 
 const SEC_FETCH_SITE_HEADER = "sec-fetch-site";
 
-/** The desktop's own open reports `none`; the app's own navigations `same-origin`. */
 const DESKTOP_AUTHORIZE_RUN_ARMING_FETCH_SITES: ReadonlySet<string> = new Set([
   "none",
   "same-origin",

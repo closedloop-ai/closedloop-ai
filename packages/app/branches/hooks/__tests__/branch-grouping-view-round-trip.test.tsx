@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { AuthAdapterProvider } from "../../../shared/auth/provider";
 import { createStaticAuthAdapter } from "../../../shared/auth/static-auth-adapter";
+import { userScopedViewStateKey } from "../../../shared/lib/org-scoped-view-state-key";
 import { DEFAULT_BRANCH_FILTERS } from "../../lib/branch-row";
 import {
   type BranchViewArrangement,
@@ -19,24 +20,15 @@ import {
   useBranchSavedViews,
   useBranchSavedViewsStore,
 } from "../use-branch-saved-views";
-import { useBranchViewState } from "../use-branch-view-state";
-
-/**
- * ISS-9676 (davetho review) — the grouping axis round-trips through a
- * Branches view.
- *
- * The control shipped holding its state inside the list surface, so a reader
- * could group by Author, save or re-select a view, and get the table back
- * ungrouped under a switcher naming the view they were on. These drive the two
- * stores that own an axis — the live persisted view and the named saved views —
- * and assert grouping survives each, plus the version-skew read for a view
- * written before the axis existed.
- */
+import {
+  BranchesMemoryNavigation,
+  useComposedBranchView,
+} from "./composed-branch-view";
 
 const PERSIST_KEY = "grouping-round-trip";
 const SAVED_VIEWS_STORAGE_KEY =
   "branches:saved-views:org_test:user_test:grouping-round-trip:approved";
-const GROUPED_BY_AUTHOR: TableGroupingState = {
+const GROUPED_BY_OWNER: TableGroupingState = {
   primary: {
     fieldId: "owner",
     order: TableGroupOrder.Ascending,
@@ -57,34 +49,18 @@ function wrapper({ children }: { children: ReactNode }) {
         userId: "user_test",
       })}
     >
-      {children}
+      <BranchesMemoryNavigation>{children}</BranchesMemoryNavigation>
     </AuthAdapterProvider>
   );
 }
 
 describe("the live persisted Branches view", () => {
-  it("restores the grouping the reader left the list on", async () => {
-    const first = renderHook(() => useBranchViewState(PERSIST_KEY, true), {
-      wrapper,
-    });
-    await waitFor(() => expect(first.result.current.isViewReady).toBe(true));
-
-    act(() => first.result.current.setGrouping(GROUPED_BY_AUTHOR));
-    first.unmount();
-
-    // A fresh mount against the same key — the reload, not a re-render.
-    const second = renderHook(() => useBranchViewState(PERSIST_KEY, true), {
-      wrapper,
-    });
-
-    await waitFor(() =>
-      expect(second.result.current.grouping).toEqual(GROUPED_BY_AUTHOR)
-    );
-  });
-
   it("restores ungrouped from a view stored before the axis existed", async () => {
     localStorage.setItem(
-      `branches:saved-view:${PERSIST_KEY}:approved`,
+      userScopedViewStateKey(
+        `branches:saved-view:${PERSIST_KEY}:approved`,
+        "user_test"
+      ),
       JSON.stringify({
         columnOrder: [],
         columnWidths: {},
@@ -95,15 +71,13 @@ describe("the live persisted Branches view", () => {
       })
     );
 
-    const { result } = renderHook(() => useBranchViewState(PERSIST_KEY, true), {
+    const { result } = renderHook(() => useComposedBranchView(PERSIST_KEY), {
       wrapper,
     });
 
-    await waitFor(() => expect(result.current.isViewReady).toBe(true));
-    // The rest of the pre-ISS-9676 view still restores: the missing axis must
-    // not fail the parse and take the reader's window with it.
-    expect(result.current.dateRange).toBe("30d");
-    expect(result.current.grouping).toEqual(EMPTY_TABLE_GROUPING);
+    await waitFor(() => expect(result.current.view.isViewReady).toBe(true));
+    expect(result.current.view.dateRange).toBe("30d");
+    expect(result.current.server.grouping).toEqual(EMPTY_TABLE_GROUPING);
   });
 });
 
@@ -115,7 +89,7 @@ describe("a named Branches saved view", () => {
     pageSize: 25,
     dateRange: "30d" as const,
     filters: { ...DEFAULT_BRANCH_FILTERS },
-    grouping: GROUPED_BY_AUTHOR,
+    grouping: GROUPED_BY_OWNER,
     hiddenColumns: [],
     sortDir: BranchSortDir.Desc,
     sortKey: BranchSortKey.LastActivity,
@@ -139,26 +113,17 @@ describe("a named Branches saved view", () => {
 
     act(() => result.current.onCreateView("Grouped"));
     const id = result.current.views[0].id;
-    // Away to the default and back, which is the path that used to drop it.
     act(() => result.current.onSelectView(null));
     act(() => result.current.onSelectView(id));
 
     const stored = JSON.parse(
       localStorage.getItem(SAVED_VIEWS_STORAGE_KEY) ?? "{}"
     );
-    expect(stored.views[0].arrangement.grouping).toEqual(GROUPED_BY_AUTHOR);
-    expect(applied.at(-1)?.grouping).toEqual(GROUPED_BY_AUTHOR);
-    // "Default view" is ungrouped, so the middle application proves the two
-    // states are actually distinguishable through this path.
+    expect(stored.views[0].arrangement.grouping).toEqual(GROUPED_BY_OWNER);
+    expect(applied.at(-1)?.grouping).toEqual(GROUPED_BY_OWNER);
     expect(applied.at(-2)?.grouping).toEqual(EMPTY_TABLE_GROUPING);
   });
 
-  // The collection schema is `.loose()`, so a KNOWN grouping key round-trips
-  // through the passthrough whether or not the schema names it. What the named
-  // entry buys is the two shapes the passthrough cannot answer: a view stored
-  // before the axis existed, whose `grouping` is absent, and one whose stored
-  // level is malformed. Both would otherwise reach `tableGroupingsEqual` and the
-  // grid as `undefined`/garbage and throw on the reader's next render.
   it.each([
     ["a view stored before the axis existed", {}],
     ["a malformed stored grouping", { grouping: { primary: "author" } }],
@@ -199,23 +164,17 @@ describe("a named Branches saved view", () => {
       { wrapper }
     );
 
-    // ISS-10209 removed the Views control, so a restored active view is no
-    // longer reapplied on mount. An explicit re-selection is the remaining path
-    // that applies an arrangement, and it runs the same normalization this case
-    // exists to pin.
     expect(result.current.views).toHaveLength(1);
     act(() => result.current.onSelectView(null));
     act(() => result.current.onSelectView("v1"));
     expect(applied.at(-1)?.grouping).toEqual(EMPTY_TABLE_GROUPING);
-    // And the divergence check runs over it without throwing, which is what a
-    // passed-through `undefined` would do on the reader's next render.
     expect(result.current.modified).toBe(true);
   });
 
   it("marks the view modified once the live grouping diverges from it", () => {
     const saved: BranchViewArrangement = {
       ...DEFAULT_BRANCH_ARRANGEMENT,
-      grouping: GROUPED_BY_AUTHOR,
+      grouping: GROUPED_BY_OWNER,
     };
 
     expect(branchArrangementsEqual(saved, { ...saved })).toBe(true);

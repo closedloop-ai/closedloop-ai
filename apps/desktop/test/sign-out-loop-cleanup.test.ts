@@ -39,7 +39,6 @@ test("cleanup preserves local preferences while deleting every persisted key and
     {
       id: "active-profile",
       name: "Active",
-      relayOrigin: "https://relay.example.test",
       apiOrigin: "https://api.example.test",
       webAppOrigin: "https://app.example.test",
       sandboxBaseDirectory: path.join(tempRoot, "sandbox"),
@@ -106,8 +105,6 @@ test("session deletion failure keeps the marker while API keys are removed", asy
   assert.equal(keys.getApiKey(), null);
 });
 
-// ISS-12435: builds before the Loops removal journaled per-loop progress under
-// `loops`. Nothing reads it now; cleanup must not stall on it and must drop it.
 test("a loop journal left by an older build neither blocks cleanup nor survives it", async () => {
   const journalPath = path.join(tempRoot, "settings-sign-out-cleanup.json");
   fs.writeFileSync(
@@ -199,10 +196,6 @@ function restoreEnv(name: string, value: string | undefined): void {
   process.env[name] = value;
 }
 
-// ISS-11843 (operator ruling, Marisol Ashgrove 2026-10-05): an account change gets
-// a new gateway identity. Saved profiles lose theirs to the metadata clear; an
-// install with no saved profile declares the unsaved identity, which sign-out
-// must replace or the next account's hello collides with the last one's target.
 test("sign-out replaces the unsaved-profile gateway identity", async () => {
   const settings = new SettingsStore({ cwd: tempRoot, name: "settings" });
   const keys = new ApiKeyStore({

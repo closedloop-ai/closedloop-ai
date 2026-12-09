@@ -50,10 +50,6 @@ type GridPreferenceRow = {
   updatedAt: Date | string;
 };
 
-/**
- * Persists caller-scoped grid preference records. Every write is tenant- and
- * user-scoped and uses PostgreSQL row-level conflict/update locking for CAS.
- */
 function listPreferences(input: {
   organizationId: string;
   userId: string;
@@ -111,7 +107,6 @@ function resetPreference(
       withDb.tx(async (tx) => {
         const result = await writeResetPreference(tx, input);
         if (result.ok) {
-          // Resetting a preference that is not stored is a no-op.
           await record(tx, {
             changed: result.value.status === GridPreferenceResetStatus.Deleted,
           });
@@ -228,10 +223,6 @@ function toIsoString(value: Date | string): string {
     : new Date(value).toISOString();
 }
 
-/**
- * The preference upsert as it shipped before receipts (ISS-12552): one
- * compare-and-swap statement, then a read of the current row on a conflict.
- */
 async function writeUpsertPreference(
   db: Pick<TransactionClient, "$queryRaw">,
   input: UpsertPreferenceInput
@@ -323,10 +314,6 @@ async function writeUpsertPreference(
   });
 }
 
-/**
- * The preference reset as it shipped before receipts (ISS-12552): one
- * soft-delete statement, then a read of the current row on a conflict.
- */
 async function writeResetPreference(
   db: Pick<TransactionClient, "$queryRaw">,
   input: ResetPreferenceInput

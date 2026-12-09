@@ -12,8 +12,8 @@ import { join } from "node:path";
 import {
   importsOf,
   parseSourceFileAt,
-  referencedIdentifierNamesIn,
   stringLiteralsIn,
+  unshadowedReferencesTo,
 } from "@repo/app/shared/testing/source-ast";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -59,31 +59,12 @@ const RETIRED_SESSIONS_TABLE_PATH = join(
   "..",
   "sessions-table.tsx"
 );
-// Markdown rendering must go through the sanctioned design-system
-// `MarkdownContent` primitive (which safely wraps react-markdown), never a raw
-// markdown library imported directly into these shared components. The two
-// negative lookaheads allow that primitive and the slice-local `./trace-markdown`
-// module while still blocking `react-markdown`, `markdown-to-jsx`, etc.
-//
-// The `desktop` alternative blocks pulling the desktop APP into shared code, but
-// exempts `@repo/api/src/types/desktop-transcripts` — the shared FE+BE
-// transcript read-path contract (FEA-2716/2717), whose module name merely
-// contains "desktop". The lookahead is ANCHORED to that exact specifier prefix
-// (not an unanchored `[^"']*desktop-transcripts` substring) so a main-process
-// module like `apps/desktop/src/main/desktop-transcripts-client.ts` — whose path
-// also contains the substring — is still caught. The sibling hook/data-source
-// guardrail (`sharedSourceCouplingViolations`) already permits the contract (it
-// targets `apps/desktop`), so this keeps the two rules consistent.
+
 const FORBIDDEN_IMPORT_RE =
   /from\s+["'](?:next\/|@\/|apps\/app|@repo\/analytics|@repo\/auth|@repo\/collaboration|.*liveblocks|.*document-editor|.*document-table|(?!@repo\/design-system\/[^"']*markdown-content)(?!\.\/trace-markdown)[^"']*markdown|(?!@repo\/api\/src\/types\/desktop-transcripts)[^"']*desktop)/;
 const FORBIDDEN_SCOPE_RE =
   /agent-sessions\/activity|useAgentSessionDetail|process\.env|from\s+["']@repo\/database|from\s+["']@repo\/observability|window\.desktopApi|globalThis\.desktopApi|shell\.openPath|openPlan|openFile|openPath|desktop:db|PlanRecord|PlanVersionRecord|WorkflowQueryData/;
-// The shared data-source/hook coupling guard, asserted on the parsed AST rather
-// than the file text (ISS-6926). The text scan this replaces matched PROSE: a
-// docblock mentioning `desktop:db:changed` failed PR #5204 on a file whose
-// imports were entirely clean, and the author reworded a comment to turn a
-// required check green. Comments and identifiers are different node kinds to a
-// parser, so the three sets below can only be tripped by real code.
+
 const FORBIDDEN_SHARED_MODULE_PREFIXES = [
   "node:",
   "@repo/database",
@@ -91,8 +72,7 @@ const FORBIDDEN_SHARED_MODULE_PREFIXES = [
 ] as const;
 const FORBIDDEN_SHARED_MODULE_SPECIFIERS = new Set(["electron"]);
 const DESKTOP_APP_MODULE_SEGMENT = "apps/desktop";
-// `process` is forbidden outright, not just `process.env`: this package bundles
-// to the browser, so any reference to the Node global is the same coupling.
+
 const FORBIDDEN_SHARED_IDENTIFIERS = new Set([
   "contextBridge",
   "desktopApi",
@@ -100,20 +80,11 @@ const FORBIDDEN_SHARED_IDENTIFIERS = new Set([
   "ipcRenderer",
   "process",
 ]);
-// The desktop IPC channel namespace (`desktop:db:changed`), as a string VALUE.
+
 const DESKTOP_CHANNEL_LITERAL_RE = /desktop:[A-Za-z]/;
 const FORBIDDEN_DETAIL_CONTRACT_RE =
   /breadcrumbsHref|FeatureFlagged|\bHeader\b|useOrgSlug|useRouteParams/;
-// The activity feed must not CONSTRUCT routes itself: no hardcoded `/sessions/`
-// path literals and no route-prefix/document-path helpers. Route/href
-// construction stays callback-owned (the injected `getSessionHref`), which keeps
-// the shared slice surface-agnostic. Rendering a pre-built href through the
-// `@repo/navigation` `Link` port is explicitly allowed (and required): FEA-4051
-// swapped a raw `<a href>` for `Link` so the desktop renderer's hash-store
-// adapter intercepts the click (a raw anchor was a dead click there), and the
-// package's own hard-import rule already mandates `@repo/navigation` for Link.
-// `Link` consumes an href the callback already built — it does not construct
-// routes — so it is not part of this guardrail.
+
 const FORBIDDEN_PACKAGE_ROUTE_RE =
   /["'`]\/(?:\$\{[^}]+\}\/)?sessions\/|buildScopedDocumentPath|getRoutePrefixForType/;
 const MACHINE_SPECIFIC_ABSOLUTE_PATH_RE =
@@ -209,21 +180,6 @@ describe("shared sessions list source guardrails", () => {
   });
 });
 
-/**
- * The DETECTOR, against synthetic modules (ISS-6926).
- *
- * Every case above scans today's production files, and all of them are clean —
- * so the suite passes whether `sharedSourceCouplingViolations` resolves the
- * couplings or resolves nothing at all, and a detector rewritten to return `[]`
- * unconditionally would keep it green. It also never exercises the behavior the
- * AST rewrite exists to buy: that a forbidden word in PROSE is not a violation.
- * A raw-text scan can come back, pass every case above, and reject a docblock
- * again (davetho).
- *
- * These four drive the same function over sources that place the forbidden
- * tokens in known positions, so the real-file cases sit on a detector proven to
- * fire — and proven not to fire on the two shapes that are not couplings.
- */
 describe("sharedSourceCouplingViolations", () => {
   let workDir: string;
 
@@ -297,6 +253,21 @@ describe("sharedSourceCouplingViolations", () => {
     expect(violations).toEqual([]);
   });
 
+  it("does not flag a module that shadows a Node global with its own binding", () => {
+    const violations = sharedSourceCouplingViolations(
+      writeCouplingModule(
+        workDir,
+        "shadowed-global.ts",
+        [
+          'const process = { cwd: () => "/" };',
+          "export const cwd = process.cwd();",
+        ].join("\n")
+      )
+    );
+
+    expect(violations).toEqual([]);
+  });
+
   it("rejects a computed module load, whose target no specifier check can resolve", () => {
     const violations = sharedSourceCouplingViolations(
       writeCouplingModule(
@@ -342,9 +313,10 @@ function listProductionSourceFiles(dir: string): string[] {
  * presents `m` — which matches no prefix, passes the allow check, and creates
  * exactly the Node coupling this guard exists to block (davetho).
  *
- * Identifiers come from `referencedIdentifierNamesIn`, not the raw walk: the raw
- * one reports `process` for `metadata.process` and for `{ process: string }`,
- * which would fail a module with no Node global in play (whitlockk).
+ * Identifiers come from `unshadowedReferencesTo`, not the raw walk: the raw
+ * one reports `process` for `metadata.process`, for `{ process: string }`, and
+ * for a module's own binding that stands in for the global, none of which
+ * touch it (whitlockk, ISS-10191).
  */
 function sharedSourceCouplingViolations(filePath: string): string[] {
   const sourceFile = parseSourceFileAt(filePath);
@@ -359,9 +331,9 @@ function sharedSourceCouplingViolations(filePath: string): string[] {
     );
 
   couplings.push(
-    ...referencedIdentifierNamesIn(sourceFile)
-      .filter((name) => FORBIDDEN_SHARED_IDENTIFIERS.has(name))
-      .map((name) => `identifier ${name}`),
+    ...unshadowedReferencesTo(sourceFile, FORBIDDEN_SHARED_IDENTIFIERS).map(
+      (name) => `identifier ${name}`
+    ),
     ...stringLiteralsIn(sourceFile)
       .filter((value) => DESKTOP_CHANNEL_LITERAL_RE.test(value))
       .map((value) => `desktop channel "${value}"`)
@@ -370,7 +342,6 @@ function sharedSourceCouplingViolations(filePath: string): string[] {
   return [...new Set(couplings)];
 }
 
-/** Writes `source` into `dir` and returns its absolute path. */
 function writeCouplingModule(
   dir: string,
   fileName: string,

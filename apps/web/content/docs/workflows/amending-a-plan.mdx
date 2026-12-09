@@ -3,7 +3,7 @@ title: Amending a Plan
 description: "Use /code:amend-plan to refine an in-flight plan without losing the work that came before it."
 ---
 
-Plans drift. New information appears mid-loop; reviewers raise concerns; the implementation reveals assumptions that were wrong. Closedloop's amendment flow handles this without starting the plan over.
+Plans drift. New information appears mid-loop; reviewers raise concerns; the implementation reveals assumptions that were wrong. `/code:amend-plan` changes a `plan.json` plan without starting it over. Run it in Claude Code in your terminal, not in the Desktop app or the web app.
 
 ## When to amend
 
@@ -11,8 +11,6 @@ Plans drift. New information appears mid-loop; reviewers raise concerns; the imp
 - An open question got answered in a design review.
 - The first implementation pass revealed a missing task.
 - You want to cut scope and ship sooner.
-
-Amendments are always applied to the plan artifact, not to a new chat session. The plan's `amendments` array records what changed and why.
 
 ## The command
 
@@ -25,21 +23,9 @@ The amend handler recognizes four intent types:
 - **Directive** – "add a task to migrate the old sessions table"
 - **Question** – "what happens if the migration fails halfway?"
 - **Confirmation** – "yes, remove task 3"
-- **Unstructured input** – anything else, delegated to `amend-extractor` for classification
+- **Unstructured input** – meeting notes or pasted threads, delegated to `amend-extractor` to pull out the changes
 
-Amendment state is persisted in `amend-session.json` so a multi-turn amendment can survive GitHub workflow runs and CI restarts.
-
-## What actually happens
-
-1. The handler loads the current plan and the conversation history.
-2. The `amend-extractor` subagent classifies the message.
-3. The `plan-editing-conventions` skill defines how tasks, acceptance criteria, and open questions are mutated.
-4. The plan writer applies the change via MERGE mode and re-validates.
-5. The plan's `amendments` array gains a new entry with the message, the classification, and the resulting delta.
-
-## From the web app
-
-The web app's plan editor calls the same handler. Every amendment you make in the UI shows up in the plan's `amendments` array identically.
+Amendment state is persisted in `amend-session.json` (in the workdir unless you pass `--state-file`) so a multi-turn amendment can continue across runs. Applied amendments are recorded in the plan's `amendments` array.
 
 ## Best practices
 
@@ -50,13 +36,7 @@ The web app's plan editor calls the same handler. Every amendment you make in th
 ## Related reading
 
 <Cards>
-  <Card title="PRD to plan to execution" href="./planning-with-codex">
-    Where amendment fits in the end-to-end workflow.
-  </Card>
-  <Card title="Artifacts" href="../mechanisms/artifacts">
-    The plan schema and its `amendments` field.
-  </Card>
-  <Card title="Judges" href="../mechanisms/judges">
-    How amended plans are re-scored.
+  <Card title="Refine a plan with Codex" href="/docs/workflows/plan-with-codex-debate">
+    Pressure-test a plan before you amend or execute it.
   </Card>
 </Cards>

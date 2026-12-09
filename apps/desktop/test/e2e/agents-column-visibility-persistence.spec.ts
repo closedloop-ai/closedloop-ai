@@ -1,54 +1,3 @@
-/**
- * ISS-6645: a column hidden from the Agents catalog's View menu survives a full
- * renderer reload, under the REAL localStorage key the DESKTOP surface persists
- * to. The web twin is `e2e/agents-column-visibility-persistence.spec.ts`.
- *
- * `use-agent-components-view-state.test.tsx` covers the hook's hide/restore
- * round-trip in jsdom, but it supplies its own `persistKey` and then asserts
- * against the key it just passed in. What no test reaches is the divergence the
- * two shipping shells rely on: the desktop renderer passes
- * `persistKey="agents:desktop"` (`src/renderer/components/agents/
- * agents-view.tsx:51`) where web passes `"agents:web"`, and
- * `usePersistedTableViewState` composes that with `keyPrefix:
- * "agents:saved-view:"`. A wrong key on this shell is invisible until a user
- * loses their layout.
- *
- * WHY THIS ADAPTER, SPECIFICALLY
- * ------------------------------
- * The reload here is not the web reload. There is no server round-trip and no
- * server-rendered markup to restore from: the renderer boots from a `file://`
- * document, so `localStorage` IS the entire memory of the view, and the restore
- * additionally has to survive the desktop's own async Labs-flag hydration (the
- * `parse`/defaults swap `usePersistedTableViewState` re-runs its restore for).
- * A profile here is also SIGNED OUT, so it exercises the un-namespaced key arm
- * of `storageKey` that a signed-in web profile never takes.
- *
- * TWO FALSE GREENS THIS SPEC IS SHAPED AROUND
- * -------------------------------------------
- * 1. A column absent for a reason OTHER than the saved view. Every case asserts
- *    the column is PRESENT at this viewport before hiding it.
- * 2. `collapseConstantColumns` (`agents-table.tsx`) DROPS a categorical column
- *    whose value repeats down every visible row — header, cells and grid track
- *    together — which would satisfy "hidden after reload" with persistence
- *    removed. The column under test is exempt (`NEVER_COLLAPSE_COLUMN_IDS`) AND
- *    the seeded rows carry distinct sources, so neither arm can stand in.
- *
- * ISS-9447 adds a second case on the same key discipline: an id this build has
- * no column for, spliced into the surface's own stored record, is still there
- * after the renderer has restored it and written the record back. Only the
- * stored bytes can see that id — it is deliberately absent from the DOM — so
- * this spec, which already reads storage at the real key, is where it belongs.
- *
- * Expectations are derived from THIS spec's own seeded corpus, not from a shared
- * cross-surface module: an extension-less `@repo/...` import does not resolve
- * under the desktop Playwright ESM loader, and a spec-level import failure
- * aborts the whole desktop suite at load time.
- *
- * Prerequisites:
- *   - Build first: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -98,79 +47,28 @@ import {
 } from "./helpers/seed-agent-components-db";
 import { waitForBranchesSchema } from "./helpers/seed-branches-db";
 
-/** Wide enough that `GridTable` renders the grid, not the sub-`md` card list. */
 const DESKTOP_VIEWPORT = { height: 900, width: 1380 };
 
 const MOUNT_TIMEOUT_MS = 30_000;
 
-/**
- * The column under test, and the two asserted to survive beside it. All three
- * are in `NEVER_COLLAPSE_COLUMN_IDS`, so none can leave the DOM because its
- * values repeated — the one way a column vanishes without the saved view saying
- * so. `versions` (gated on a multi-version family) and the collapsible count
- * columns are deliberately unused.
- */
 const HIDDEN_COLUMN_ID = "source";
-/** The View-menu switch for {@link HIDDEN_COLUMN_ID}. */
 const HIDDEN_COLUMN_SWITCH_LABEL = "Source";
 const SURVIVING_COLUMN_IDS = ["type", "harness"] as const;
 
-/**
- * Declared in `packages/app/shared/lib/feature-flags.ts`, but kept literal in
- * desktop E2E for the same loader reason as the Agents feature-flag specs: that
- * module imports extensionless `@repo/api` specifiers, which do not resolve under
- * Playwright's desktop ESM loader.
- */
 const ORG_SCOPED_TABLE_VIEW_STATE_FLAG_KEY = "org-scoped-table-view-state";
 
-/**
- * This surface's saved-view key: `keyPrefix` from
- * `use-agent-components-view-state.ts` + the renderer's `persistKey`. An E2E
- * profile here is signed OUT, so the composition resolves to the un-namespaced
- * arm and this is the whole key, not a prefix of it — which is why the spec can
- * assert it by equality below. Matched at the documented boundary regardless;
- * see {@link savedViewKeys}.
- */
 const DESKTOP_SAVED_VIEW_KEY = "agents:saved-view:agents:desktop";
 const ORG_SCOPED_DESKTOP_SAVED_VIEW_KEY = orgScopedViewStateKey(
   DESKTOP_SAVED_VIEW_KEY,
   AUTHENTICATED_USER_ID,
   AUTHENTICATED_ORGANIZATION_ID
 );
-/**
- * The WEB surface's key, asserted ABSENT here as a secondary cross-check.
- *
- * Not the load-bearing divergence assertion — the positive read under this
- * surface's own key is, and a shell collapsed onto the wrong key fails there
- * first. What this adds is the narrower case the positive read cannot see: a
- * write mirrored to BOTH surfaces' keys, which would make one shell silently
- * clobber the other's layout.
- */
 const WEB_SAVED_VIEW_KEY = "agents:saved-view:agents:web";
 
-/**
- * A marker set on the pre-reload document. A reload discards the global object,
- * so its ABSENCE is direct evidence the assertions after it read a NEW document
- * rather than the pre-reload DOM — the one failure mode a reload test cannot
- * afford.
- */
 const PRE_RELOAD_MARKER = "__iss6645PreReload";
 
-/**
- * An id no build of this surface has a column for (ISS-9447).
- *
- * Stands in for the arrangement a reader made on a NEWER build: this one has no
- * column to apply it to, and the contract is that it is CARRIED rather than
- * quietly dropped from storage on the way through. Prefixed so it can never
- * collide with a real `AGENT_COMPONENT_TOGGLEABLE_COLUMNS` id.
- */
 const UNRECOGNIZED_COLUMN_ID = "iss-9447-column-from-a-newer-build";
 
-/**
- * Three rows with distinct kinds, names and SOURCE URLs. Distinct sources are
- * load-bearing: they keep the collapse pass from dropping the column under test
- * for a data reason.
- */
 const ANCHOR_COMPONENT_NAME = "acme/iss-6645-ship-it";
 
 const SEEDED_COMPONENTS: AgentComponentProvenanceSeed[] = [
@@ -227,11 +125,6 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
 
     await withSeededDesktopProfile("iss-6645-columns", async (app, page) => {
       await page.setViewportSize(DESKTOP_VIEWPORT);
-      // Must precede the first navigation: during boot the renderer is served by
-      // a DISABLED db responder whose empty list the query client caches
-      // forever, which would pin a permanently empty catalog and make every
-      // assertion below pass or fail for that reason instead of the contract
-      // (ISS-5364).
       await waitForLocalAgentComponentList(page, MOUNT_TIMEOUT_MS);
 
       await gotoHash(page, "/agents");
@@ -239,40 +132,24 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
         timeout: MOUNT_TIMEOUT_MS,
       });
 
-      // Without this, "absent after reload" is satisfied by a column the layout
-      // or the collapse pass never rendered in the first place.
       await expect(columnHeader(page, HIDDEN_COLUMN_ID)).toHaveCount(1);
 
       await openViewMenu(page);
       await expect(columnSwitch(page)).toBeChecked();
-      await columnSwitch(page).click();
+      await columnRow(page).click();
       await page.keyboard.press("Escape");
 
-      // The hide took effect, and took effect SURGICALLY — the other two columns
-      // are still there, so a table that failed to render cannot pass.
       await expect(columnHeader(page, HIDDEN_COLUMN_ID)).toHaveCount(0);
       await expectSurvivingColumnsPresent(page);
 
-      // The contract no jsdom test can reach, because there the key is whatever
-      // the test passed in. Polled: the persist effect runs after the commit.
       await expect
         .poll(() =>
           readSavedViewIds(page, DESKTOP_SAVED_VIEW_KEY, "hiddenColumns")
         )
         .toContain(HIDDEN_COLUMN_ID);
-      // Spelled WHOLE, by equality, which only this shell can do: a desktop E2E
-      // profile is signed out, so `storageKey` takes the un-namespaced arm and
-      // there is no `userId` that could legitimately vary the result. Any other
-      // key — an identity-scoped variant that should not exist here, a
-      // neighbouring `agents:desktop-v2` — fails on the exact bytes rather than
-      // being absorbed by a tolerant match.
       expect(await savedViewKeys(page, DESKTOP_SAVED_VIEW_KEY)).toEqual([
         DESKTOP_SAVED_VIEW_KEY,
       ]);
-      // …and not ALSO under the web key. A secondary cross-check, not the
-      // load-bearing one — the poll above already pins the key. What it adds is
-      // the case that poll cannot see: a write mirrored to BOTH surfaces' keys,
-      // which would make one shell silently clobber the other's layout.
       expect(await savedViewKeys(page, WEB_SAVED_VIEW_KEY)).toEqual([]);
 
       await reloadProvingNewDocument(app, page);
@@ -281,22 +158,13 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
         timeout: MOUNT_TIMEOUT_MS,
       });
 
-      // Restored from storage alone: no client state crossed the reload, and on
-      // this shell there is no server-rendered markup to have carried it.
       await expect(columnHeader(page, HIDDEN_COLUMN_ID)).toHaveCount(0);
       await expectSurvivingColumnsPresent(page);
 
-      // The CONTROL agrees with the table. A restored view that hid the column
-      // but left its switch reading "on" would be the UI contradicting itself.
       await openViewMenu(page);
       await expect(columnSwitch(page)).not.toBeChecked();
       await page.keyboard.press("Escape");
 
-      // The negative half. Scoped to this surface's key rather than
-      // `localStorage.clear()` on purpose: clear() passes whatever key the
-      // write actually landed on, whereas a boundary-scoped delete fails
-      // outright if the surface persisted elsewhere. It also spares the
-      // desktop's own seeded Labs/onboarding keys.
       const deletedKeys = await deleteSavedViewKeys(
         page,
         DESKTOP_SAVED_VIEW_KEY
@@ -309,8 +177,6 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
         timeout: MOUNT_TIMEOUT_MS,
       });
 
-      // The column is BACK. This is what makes Phase 4 mean "persisted" rather
-      // than "the default render happens to be stable".
       await expect(columnHeader(page, HIDDEN_COLUMN_ID)).toHaveCount(1);
       await expectSurvivingColumnsPresent(page);
 
@@ -343,7 +209,7 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
 
         await openViewMenu(page);
         await expect(columnSwitch(page)).toBeChecked();
-        await columnSwitch(page).click();
+        await columnRow(page).click();
         await page.keyboard.press("Escape");
         await expect(columnHeader(page, HIDDEN_COLUMN_ID)).toHaveCount(0);
 
@@ -381,12 +247,9 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
           timeout: MOUNT_TIMEOUT_MS,
         });
 
-        // Hiding a real column is what makes the renderer WRITE, so the seed
-        // below edits the record under the key this build actually restores from
-        // rather than one the spec composed for itself.
         await openViewMenu(page);
         await expect(columnSwitch(page)).toBeChecked();
-        await columnSwitch(page).click();
+        await columnRow(page).click();
         await page.keyboard.press("Escape");
         await expect
           .poll(() =>
@@ -402,28 +265,15 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
           timeout: MOUNT_TIMEOUT_MS,
         });
 
-        // Carried is not applied: an id the table cannot draw never reaches the
-        // render path, which is the half of the contract the DOM can speak to.
         await expect(columnHeader(page, UNRECOGNIZED_COLUMN_ID)).toHaveCount(0);
         await expectSurvivingColumnsPresent(page);
 
-        // Show the hidden column again. An EDIT, so the arrangement is rewritten
-        // for a reason of its own — without it the reads below would be satisfied
-        // by seeded bytes nothing ever touched, which is a test that cannot fail.
-        // The rewrite is observable in `hiddenColumns`: Source is out of it, so
-        // those are post-write bytes.
         await openViewMenu(page);
         await expect(columnSwitch(page)).not.toBeChecked();
-        await columnSwitch(page).click();
+        await columnRow(page).click();
         await page.keyboard.press("Escape");
         await expect(columnHeader(page, HIDDEN_COLUMN_ID)).toHaveCount(1);
 
-        // The contract, on the shell where `localStorage` is the ENTIRE memory of
-        // the view: the reader's own edit rewrote the record, and the id this
-        // build has no column for survived that write on both axes. Before
-        // ISS-9447 D1 the restore filtered it out of state and the write put the
-        // filtered arrangement back, so opening the surface here was enough to
-        // cost a reader a newer build's layout.
         await expect
           .poll(() =>
             readSavedViewIds(page, DESKTOP_SAVED_VIEW_KEY, "hiddenColumns")
@@ -439,12 +289,8 @@ test.describe("Agents column visibility persistence at the desktop host (ISS-664
   });
 });
 
-// ---------------------------------------------------------------------------
-// Surface helpers
-// ---------------------------------------------------------------------------
-
 async function openViewMenu(page: Page): Promise<void> {
-  await page.getByRole("button", { exact: true, name: "View" }).click();
+  await page.getByRole("button", { exact: true, name: "Options" }).click();
   await expect(columnSwitch(page)).toBeVisible();
 }
 
@@ -454,16 +300,6 @@ async function expectSurvivingColumnsPresent(page: Page): Promise<void> {
   }
 }
 
-/**
- * The full renderer reload a user triggers with Cmd+R, with PROOF that the
- * document answering the next assertions is a new one.
- *
- * The marker is set on the outgoing document and read back after: a reload
- * discards the global object, so seeing it gone is direct evidence the DOM being
- * asserted against is not the pre-reload DOM. `webContents.reload()` (rather
- * than `page.reload()`) is the primitive `labs-nav-reload.spec.ts` established
- * for this shell — it is the same path the accelerator takes.
- */
 async function reloadProvingNewDocument(
   app: ElectronApplication,
   page: Page
@@ -491,28 +327,6 @@ async function reloadProvingNewDocument(
     .toBe(false);
 }
 
-// ---------------------------------------------------------------------------
-// Storage helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Every `localStorage` key that `usePersistedTableViewState` can legitimately
- * compose for `baseKey`, and no others.
- *
- * The composition has three arms: signed-out writes the un-namespaced
- * `baseKey`, flag-off signed-in writes `${baseKey}:u:${userId}`, and flag-on
- * signed-in writes `${baseKey}::id:${userId}:${orgId}`.
- * Matching that boundary — rather than a bare `startsWith(baseKey)` — is what
- * makes this spec able to see the drift it exists for: a regression that
- * repointed the renderer at `agents:desktop-v2` composes
- * `agents:saved-view:agents:desktop-v2`, which a bare prefix test accepts, so
- * the stored-byte read, the reload and the scoped delete would all still pass
- * while every existing user silently lost their layout.
- *
- * This is the ONLY key predicate in the file: the read and the delete below
- * both route through it, so they cannot disagree about what counts as this
- * surface's key. Kept identical to the web twin's.
- */
 async function savedViewKeys(page: Page, baseKey: string): Promise<string[]> {
   return await page.evaluate((base) => {
     const userScopedPrefix = `${base}:u:`;
@@ -526,13 +340,6 @@ async function savedViewKeys(page: Page, baseKey: string): Promise<string[]> {
   }, baseKey);
 }
 
-/**
- * The column ids recorded on one axis of the saved view stored under `baseKey`,
- * or an empty list when no such view exists. Reading the STORED bytes (rather
- * than inferring from the DOM) is what pins the key itself — and, for the
- * ISS-9447 case, the only way to see an id that is deliberately absent from the
- * DOM. Kept identical to the web twin's.
- */
 async function readSavedViewIds(
   page: Page,
   baseKey: string,
@@ -559,15 +366,6 @@ async function readSavedViewIds(
     : [];
 }
 
-/**
- * Splice {@link UNRECOGNIZED_COLUMN_ID} into the arrangement already stored
- * under this surface's own key, on both axes the Agents saved view persists.
- *
- * Written INTO the surface's real record rather than composed from scratch, so
- * the seed cannot pass on a build that stores under some other key: the key it
- * edits is the one the running renderer just wrote. Kept identical to the web
- * twin's.
- */
 async function seedUnrecognizedColumnId(
   page: Page,
   baseKey: string
@@ -596,7 +394,6 @@ async function seedUnrecognizedColumnId(
   );
 }
 
-/** Remove this surface's saved-view keys; returns what it removed. */
 async function deleteSavedViewKeys(
   page: Page,
   baseKey: string
@@ -610,27 +407,21 @@ async function deleteSavedViewKeys(
   return keys;
 }
 
-// ---------------------------------------------------------------------------
-// Locators and profile
-// ---------------------------------------------------------------------------
-
-/**
- * A grid column header addressed by its COLUMN ID, never its label. The label
- * words ("Source", "Type") also appear in the View menu and in cells, so a
- * text-based locator would be answering a different question.
- */
 function columnHeader(page: Page, columnId: string): Locator {
   return page.locator(`[role="columnheader"][data-column-id="${columnId}"]`);
 }
 
 function columnSwitch(page: Page): Locator {
-  return page.getByRole("switch", {
+  return columnRow(page).getByRole("switch");
+}
+
+function columnRow(page: Page): Locator {
+  return page.getByRole("menuitem", {
     exact: true,
     name: HIDDEN_COLUMN_SWITCH_LABEL,
   });
 }
 
-/** The catalog grid row that owns `componentName`. */
 function catalogRow(page: Page, componentName: string): Locator {
   return page.getByRole("row").filter({ hasText: componentName });
 }
@@ -681,7 +472,6 @@ async function withSeededAuthenticatedDesktopProfile(
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: configId,
               name: "ISS-10091 Local Auth E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -708,17 +498,6 @@ async function withSeededAuthenticatedDesktopProfile(
   }
 }
 
-/**
- * Launch the built app twice against ONE temp profile — once to create and
- * migrate the SQLite schema (closed before seeding, so the write has no
- * cross-process WAL contention), then again so the real Agents IPC source reads
- * the seeded inventory at boot. Mirrors `agents-source-provenance.spec.ts`, the
- * nearest spec on `main` that seeds this table.
- *
- * CLAUDE_HOME / CODEX_HOME are empty temp dirs so the boot collectors ingest
- * nothing and the only inventory rows are the seeded ones — which is what lets
- * the distinct-source claim above mean what it says.
- */
 async function withSeededDesktopProfile(
   prefix: string,
   run: (app: ElectronApplication, page: Page) => Promise<void>

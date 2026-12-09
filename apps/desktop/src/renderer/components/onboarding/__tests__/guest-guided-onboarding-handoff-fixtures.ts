@@ -1,14 +1,3 @@
-/**
- * Shared fixtures for the two `useGuestGuidedOnboardingHandoff` suites.
- *
- * There are two because they answer different questions and cannot share a
- * module graph: one stubs the transition hook so it can drive each `onError`
- * shape by hand, and the other runs the REAL hook against a real `QueryClient`
- * so the shared invalidation actually happens. The account identity and the two
- * snapshots are the same contract in both, so they live here rather than
- * drifting apart in copies.
- */
-
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import {
   OnboardingRestoreOutcome,
@@ -28,10 +17,6 @@ import { desktopGuestGuidedOnboardingStorageKey } from "../../dashboard/dashboar
 export const ORG_ID = "org_handoff";
 export const USER_ID = "user_handoff";
 
-/**
- * A guest who reached the Account screen — the phase sign-in is offered from,
- * and therefore the state a real handoff carries.
- */
 export function seedGuestRecord(): void {
   localStorage.setItem(
     desktopGuestGuidedOnboardingStorageKey,
@@ -49,11 +34,6 @@ export function seedGuestRecord(): void {
   );
 }
 
-/**
- * ISS-11480: a guest who finished onboarding without an account and later
- * reopened the Account step from the dashboard — the resumed position a
- * mid-session sign-up carries.
- */
 export function seedResumedAccountRecord(): void {
   localStorage.setItem(
     desktopGuestGuidedOnboardingStorageKey,
@@ -71,7 +51,6 @@ export function seedResumedAccountRecord(): void {
   );
 }
 
-/** A guest parked on the dashboard, where every settled guest run starts. */
 export function seedDashboardRecord(): void {
   localStorage.setItem(
     desktopGuestGuidedOnboardingStorageKey,
@@ -89,7 +68,6 @@ export function seedDashboardRecord(): void {
   );
 }
 
-/** What the server answers a freshly created account: no attempt, revision 0. */
 export function firstRunServerSnapshot(): GuidedOnboardingSnapshot {
   return {
     attemptId: null,

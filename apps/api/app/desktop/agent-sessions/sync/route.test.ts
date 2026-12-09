@@ -106,15 +106,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 
-  // ISS-8734: `ComputeTarget.id` is `@db.Uuid`; a malformed id used to reach
-  // the ownership lookup as a P2023 and come back as a retryable 500.
-  //
-  // `details.reason` is asserted, not incidental. The 500 this replaced mapped
-  // to `IngestionFailed` — lane-wide, budget-neutral, self-healing. A 400 maps
-  // to `ValidationFailed` and is charged to the rows in flight, so without a
-  // reason the desktop can discriminate on, three of these dead-letter them
-  // NON-recoverably (`agent-session-sync-validation-failure.ts`). Dropping the
-  // field here converts a self-healing failure into permanent local data loss.
   it("rejects a malformed computeTargetId as a 400 before invoking sync", async () => {
     const response = await POST(
       new NextRequest(
@@ -161,8 +152,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 
-  // FEA-3425: the desktop must re-resolve identity on `target_not_owned`
-  // (waiting cannot fix a wrong id).
   it("maps target-ownership rejections to a coded forbidden", async () => {
     mocks.sync.mockResolvedValueOnce(Result.err({ reason: Status.Forbidden }));
 
@@ -203,10 +192,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
       error: "Rate limited",
       code: DesktopAgentSessionsSyncErrorCode.RateLimited,
     });
-    // ISS-10014: the throttle also states HOW LONG, per `apps/api/AGENTS.md`
-    // ("assert both the body metadata and header"). The value is derived from
-    // the limiter's own window rather than written down here, so a change to
-    // that window cannot leave the route telling clients a stale number.
     expect(response.headers.get("Retry-After")).toBe(
       String(FIXED_WINDOW_RATE_LIMIT_RETRY_AFTER_SECONDS)
     );
@@ -226,10 +211,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     );
 
     expect(response.status).toBe(400);
-    // The header is OMITTED, not sent empty or zero: a desktop that read a
-    // `Retry-After` here would defer a payload rejection that waiting cannot
-    // fix, and the absent case is the one an older server produces for every
-    // status — so it has to stay distinguishable on the wire.
     expect(response.headers.get("Retry-After")).toBeNull();
   });
 
@@ -255,9 +236,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     });
   });
 
-  // ISS-5090: an opaque `validation_failed` cannot tell an operator whether the
-  // local row is bad or the client/server disagree about the schema. The stable,
-  // value-free field/path summary must reach the desktop on the 400 body.
   it("returns the server's field/path detail on a coded 400 response", async () => {
     mocks.sync.mockResolvedValueOnce(
       Result.err({
@@ -284,8 +262,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     });
   });
 
-  // FEA-3425: transient server-side rejection vs unexpected exception must be
-  // distinguishable on the envelope — both are 500.
   it("maps ingestion failures to a coded 500 response", async () => {
     mocks.sync.mockResolvedValueOnce(
       Result.err({ reason: DesktopAgentSessionsAckReason.IngestionFailed })
@@ -328,14 +304,10 @@ describe("POST /desktop/agent-sessions/sync", () => {
     });
   });
 
-  // FEA-3425: the desktop client aborts at 30s; the function must outlive it so
-  // a slow upsert commits and the retry hits the idempotent upsert.
   it("declares an explicit function duration ceiling above the client timeout", () => {
     expect(maxDuration).toBe(60);
   });
 
-  // FEA-4138: a gzip body decompresses to the SAME rawBody the service would
-  // have received uncompressed — so ingest is byte-for-byte equal across skew.
   it("decompresses a gzip body and passes the decoded payload to sync", async () => {
     const payload = {
       schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -351,7 +323,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
 
     expect(response.status).toBe(200);
     expect(body).toEqual({ success: true, data: { synced: true } });
-    // The decompressed rawBody is structurally identical to the sent payload.
     expect(mocks.sync).toHaveBeenCalledWith(
       {
         clerkUserId: "clerk-user-1",
@@ -364,8 +335,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     );
   });
 
-  // FEA-4138 skew: a legacy uncompressed body (no encoding header) still ingests
-  // — the same assertion set the compressed test verifies, opposite branch.
   it("still ingests a legacy uncompressed body with no encoding header", async () => {
     const payload = {
       schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -379,14 +348,7 @@ describe("POST /desktop/agent-sessions/sync", () => {
     expect(call.rawBody).toEqual(payload);
   });
 
-  // FEA-4138 zip-bomb guard: a body whose decompressed size blows past the
-  // ceiling is rejected with a 400, never buffered to OOM, and sync never runs.
   it("rejects an over-ceiling decompressed gzip body without reaching sync", async () => {
-    // Highly-compressible payload past the 16 MiB ceiling: gzips well under the
-    // 256 KiB request cap but decompresses past what the route will accept.
-    // ISS-5992 raised the ceiling 4 MiB -> 16 MiB, so this case is now sized
-    // against the new one — an 8 MiB body is legitimate traffic and is asserted
-    // to SUCCEED by the test below.
     const bomb = { padding: "a".repeat(24 * 1024 * 1024) };
     const response = await POST(gzipRequest(bomb), routeContext());
     const body = await response.json();
@@ -399,10 +361,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 
-  // ISS-5992: the behaviour the ticket asks for. A legitimate session that
-  // decompresses past the OLD 4 MiB ceiling is ACCEPTED rather than answered
-  // `Invalid compressed body` — which the desktop maps to `validation_failed`
-  // and dead-letters, i.e. permanent loss of a real session.
   it("accepts a gzip body that decompresses past the OLD 4 MiB ceiling", async () => {
     const payload = {
       schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -411,8 +369,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
       sessionCount: 0,
       sessions: [],
       encoding: SyncPayloadEncoding.Gzip,
-      // 8 MiB decompressed: over the old ceiling, under the new one, and well
-      // inside the 256 KiB compressed request cap once gzipped.
       padding: "a".repeat(8 * 1024 * 1024),
     };
 
@@ -425,8 +381,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     );
   });
 
-  // FEA-4138: a Content-Encoding: gzip header over a body that is NOT valid gzip
-  // is a bad request, not a crash.
   it("rejects a gzip-declared body that is not valid gzip", async () => {
     const response = await POST(
       new NextRequest(
@@ -448,14 +402,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     });
     expect(mocks.sync).not.toHaveBeenCalled();
   });
-  // FEA-4138 established that a compressed request whose body stream errors or
-  // is cancelled mid-read (client disconnect, aborted upload) must resolve to a
-  // route envelope rather than leaking the reader rejection into the handler.
-  // ISS-8688 changes WHICH envelope: a stream that failed to deliver its body is
-  // a read failure, and answering 400 is the misattribution the ticket exists to
-  // remove — this lane saturates under pool pressure, and calling that a client
-  // error points production triage at the wrong system. The requirement that it
-  // never reach `sync` is unchanged.
   it("returns a 500 when the compressed request stream errors mid-read", async () => {
     const response = await POST(erroringGzipRequest(), routeContext());
     const body = await response.json();
@@ -468,8 +414,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 
-  // ISS-8688: the desktop write lanes read bodies through their own bounded
-  // helpers and never reach `parseBody`, so they need the same classification.
   it("returns a 500 for an uncompressed body short of its Content-Length", async () => {
     const response = await POST(truncatedRequest(), routeContext());
     const body = await response.json();
@@ -494,9 +438,6 @@ describe("POST /desktop/agent-sessions/sync", () => {
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 
-  // The complement: a complete body is not reclassified just because a
-  // Content-Length is present. Without this, a predicate that always fired
-  // would pass every case above.
   it("still returns a 400 for a complete malformed uncompressed body", async () => {
     const response = await POST(malformedRequest(), routeContext());
     const body = await response.json();

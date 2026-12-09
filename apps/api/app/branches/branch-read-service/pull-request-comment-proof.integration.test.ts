@@ -1,13 +1,14 @@
 /**
- * ISS-11767 (PLN-2174 Steps 3-4): the batch route, Branch detail and the
- * Branches-list SQL read PR-comment availability from one lane-proof predicate,
- * so all three agree on every fixture here.
+ * ISS-11767 (PLN-2174 Steps 3-4): the batch route and Branch detail read
+ * PR-comment availability from one lane-proof predicate, so both agree on every
+ * fixture here.
  */
 import { randomUUID } from "node:crypto";
 import { BranchIdentityAvailability } from "@repo/api/src/types/branch-identity";
 import { BranchPushContributionSource } from "@repo/api/src/types/branch-push-contribution";
 import { GitHubActorType } from "@repo/api/src/types/github-actor";
 import { PullRequestCommentLaneStatus, withDb } from "@repo/database";
+import { analyzeTables } from "@repo/database/__tests__/test-helpers/planner-fixture";
 import { keys } from "@repo/database/keys";
 import type { GitHubPullRequestIssueComment } from "@repo/github";
 import { GitHubProviderResultStatus } from "@repo/github/provider-result";
@@ -44,6 +45,7 @@ import {
   createCommittedTestOrganizationTracker,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
+import { withFixtureRawClient } from "@/__tests__/utils/fixture-db";
 import { REQUIRED_PULL_REQUEST_COMMENT_LANES } from "@/app/comments/service/github/github-comment-acquisition-proof";
 import { COMMENT_EVIDENCE_LIMIT } from "./page-comment-evidence";
 import { readPullRequestCommentProof } from "./pull-request-comment-proof-sql";
@@ -57,20 +59,16 @@ const describeIfDb = keys().DATABASE_URL ? describe : describe.skip;
 async function hostsOf(
   scope: Pick<GitHubCommentScope, "organizationId" | "branchArtifactId">
 ): Promise<Hosts> {
-  const { batch, detail, sql } = await readHosts(
+  const { batch, detail } = await readHosts(
     scope.organizationId,
     scope.branchArtifactId
   );
-  return { batch, detail, sql };
+  return { batch, detail };
 }
 
-/** Every host agreeing on `expected`; the SQL projects no per-source state. */
+/** Every host agreeing on `expected`. */
 function agreeing(expected: HostCollaborators): Hosts {
-  return {
-    batch: expected,
-    detail: expected,
-    sql: { availability: expected.availability, people: expected.people },
-  };
+  return { batch: expected, detail: expected };
 }
 
 function commentAuthorKey(scope: GitHubCommentScope, login: string) {
@@ -85,7 +83,7 @@ function commentAuthorKey(scope: GitHubCommentScope, login: string) {
 
 const ISSUE_COMMENT = providerIssueComment(1, { user: HUMAN_AUTHOR });
 
-describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
+describeIfDb("PR-comment lane proof across batch and detail", () => {
   afterEach(() => tracker.cleanup());
 
   it("reports a Branch with no pull requests complete", async () => {
@@ -131,7 +129,6 @@ describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
   });
 
   it("is incomplete when a lane's latest attempt failed, hit its ceiling or shifted", async () => {
-    // A GitHub comment id is one provider object, so each Branch gets its own.
     const outcomes = [
       {
         status: PullRequestCommentLaneStatus.FAILED,
@@ -217,6 +214,10 @@ describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
     const user = await createTestUser(scope.organizationId);
     await seedStoredGitHubComments(scope, user.id, COMMENT_EVIDENCE_LIMIT + 1);
     await seedCompleteProof(scope);
+
+    await withFixtureRawClient("the evidence-cap fixture ANALYZE", (client) =>
+      analyzeTables(client, CAPPED_COMMENT_SEEDED_TABLES)
+    );
 
     expect(await hostsOf(scope)).toEqual(
       agreeing({
@@ -358,8 +359,7 @@ describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
         select: { id: true },
       });
     });
-    // The token's owner is the GitHub `User` actor on a comment an agent or
-    // MCP client posted with that token.
+
     await reconcile(
       scope,
       lists({
@@ -377,9 +377,6 @@ describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
       );
       expect(host.pullRequestComments).toBe(Complete);
     }
-    expect(hosts.sql.people).toEqual(
-      await scopePeople(scope, closedloopKey(person.id))
-    );
   });
 
   it("never counts proof for a pull request on another Branch", async () => {
@@ -409,9 +406,6 @@ describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
     const foreign = await seedProvenScope(await tracker.create());
     await reconcile(foreign, lists());
 
-    // Composite FKs tie every proof row to its PR's organization and every PR
-    // to its Branch's, so only a caller's organization paired with another
-    // organization's Branch can reach the proof read's organization predicate.
     expect(
       await withDb((db) =>
         readPullRequestCommentProof(db, foreign.organizationId, [
@@ -445,11 +439,7 @@ describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
 
     const hosts = await readHosts(scope.organizationId, scope.branchArtifactId);
     expect(hosts.pushes).toEqual([Incomplete, Incomplete]);
-    expect({
-      batch: hosts.batch,
-      detail: hosts.detail,
-      sql: hosts.sql,
-    }).toEqual(
+    expect({ batch: hosts.batch, detail: hosts.detail }).toEqual(
       agreeing({
         pullRequestComments: Complete,
         availability: Incomplete,
@@ -459,7 +449,6 @@ describeIfDb("PR-comment lane proof across batch, detail and list SQL", () => {
   });
 });
 
-/** Direct creation participation remains visible beside the lane-specific evidence. */
 async function scopePeople(
   scope: GitHubCommentScope,
   ...people: string[]
@@ -475,3 +464,12 @@ async function scopePeople(
   }
   return [...new Set(people)].sort();
 }
+
+const CAPPED_COMMENT_SEEDED_TABLES = [
+  "comments",
+  "github_comment_projections",
+  "comment_threads",
+  "github_comment_thread_projections",
+  "external_comment_authors",
+  "pull_request_comment_acquisitions",
+] as const;

@@ -39,7 +39,6 @@ export type ArtifactProjectMoveResult = {
   remainingArtifacts: GenericArtifact[];
 };
 
-/** Keep the existing subtree move message consistent across both hierarchy writers. */
 export function formatArtifactHierarchyMoveMessage(
   descendantCount: number
 ): string {
@@ -48,10 +47,6 @@ export function formatArtifactHierarchyMoveMessage(
     : "Moved";
 }
 
-/**
- * Builds a stable forest from the caller's artifact order. Missing parents and
- * cycle-only components become roots so malformed prototype data stays visible.
- */
 export function buildArtifactHierarchyForest(
   artifacts: readonly GenericArtifact[]
 ): ArtifactHierarchyNode[] {
@@ -130,11 +125,6 @@ export function artifactParentIds(
   );
 }
 
-/**
- * Preserves the user's expansion choices across a hierarchy move. Nodes that
- * no longer have children lose their dormant expansion state, while an
- * explicit inside drop opens only its direct destination parent.
- */
 export function expansionAfterArtifactHierarchyMove(
   artifacts: readonly GenericArtifact[],
   expandedArtifactIds: ReadonlySet<string>,
@@ -150,11 +140,6 @@ export function expansionAfterArtifactHierarchyMove(
   return next;
 }
 
-/**
- * Collapses a multi-selection to independently movable subtree roots. A child
- * whose ancestor is selected is already represented by that ancestor and must
- * not be moved or counted twice in one drag transaction.
- */
 export function normalizeArtifactHierarchySelection(
   artifacts: readonly GenericArtifact[],
   selectedArtifactIds: ReadonlySet<string>
@@ -179,11 +164,6 @@ export function normalizeArtifactHierarchySelection(
   });
 }
 
-/**
- * Extracts complete selected subtrees for a cross-project move. Independently
- * moved children become roots in the destination; descendants preserve their
- * internal relationships and every moved artifact receives the new project.
- */
 export function moveArtifactHierarchySelectionToProject(
   artifacts: readonly GenericArtifact[],
   sourceArtifactIds: readonly string[],
@@ -236,7 +216,6 @@ export function moveArtifactHierarchySelectionToProject(
   };
 }
 
-/** Keeps each visible root and its descendants together as one grouping unit. */
 export function groupVisibleHierarchyRowsByRoot(
   rows: readonly VisibleArtifactHierarchyRow[]
 ): VisibleArtifactRootGroup[] {
@@ -253,10 +232,6 @@ export function groupVisibleHierarchyRowsByRoot(
   return groups;
 }
 
-/**
- * Retains direct matches plus every ancestor required to show their lineage.
- * Nonmatching sibling branches and descendants are omitted.
- */
 export function retainArtifactMatchesWithAncestors(
   artifacts: readonly GenericArtifact[],
   matchedArtifactIds: ReadonlySet<string>
@@ -288,7 +263,6 @@ export function retainArtifactMatchesWithAncestors(
   };
 }
 
-/** Sorts logical root units without disturbing sibling order inside a subtree. */
 export function sortArtifactHierarchyRoots(
   forest: readonly ArtifactHierarchyNode[],
   compare: (left: GenericArtifact, right: GenericArtifact) => number
@@ -367,11 +341,6 @@ function flattenHierarchyForest(
   return artifacts;
 }
 
-/**
- * Moves one complete subtree before, after, or inside another artifact. The
- * flat artifact array remains a stable depth-first representation while the
- * structural parent id changes only on the moved subtree root.
- */
 export function moveArtifactHierarchySubtree(
   artifacts: readonly GenericArtifact[],
   sourceArtifactId: string,
@@ -454,10 +423,6 @@ export function moveArtifactHierarchySubtree(
   };
 }
 
-/**
- * Read-only eligibility check used while a pointer is moving. Invalid hierarchy
- * destinations are intentionally silent and simply do not become drop targets.
- */
 export function canMoveArtifactHierarchySubtree(
   artifacts: readonly GenericArtifact[],
   sourceArtifactId: string,
@@ -475,7 +440,6 @@ export function canMoveArtifactHierarchySubtree(
   return result.error == null && result.changed;
 }
 
-/** Validates a normalized multi-selection as one atomic move transaction. */
 export function canMoveArtifactHierarchySelection(
   artifacts: readonly GenericArtifact[],
   sourceArtifactIds: readonly string[],
@@ -510,4 +474,19 @@ export function canMoveArtifactHierarchySelection(
     nextArtifacts = result.artifacts;
   }
   return changed;
+}
+
+export function countArtifactHierarchyMatches(
+  node: ArtifactHierarchyNode,
+  matchedIds: ReadonlySet<string>
+): number {
+  let count = 0;
+  const pending = [node];
+  for (let current = pending.pop(); current; current = pending.pop()) {
+    if (matchedIds.has(current.artifact.id)) {
+      count += 1;
+    }
+    pending.push(...current.children);
+  }
+  return count;
 }

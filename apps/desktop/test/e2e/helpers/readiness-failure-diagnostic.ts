@@ -26,7 +26,6 @@ const readinessSchema = z
   .nullable();
 const pageErrorSchema = z.object({ name: z.string(), message: z.string() });
 
-/** Retain only already-read readiness facts; paths, identities and raw errors never reach this attachment. */
 export function createReadinessFailureDiagnostic(
   info: Pick<TestInfo, "attach">,
   label: string
@@ -52,7 +51,6 @@ export function createReadinessFailureDiagnostic(
   };
 }
 
-/** Classify errors collected after firstWindow without retaining their potentially sensitive messages. */
 export function classifyDesktopPageError(error: unknown): string {
   const parsed = pageErrorSchema.safeParse(error);
   if (!parsed.success) {

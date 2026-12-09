@@ -27,12 +27,6 @@ import { GET } from "./route";
 
 const SESSION_ID = "01997d8e-3b2e-7c6a-8f1a-1b2c3d4e5f60";
 const NOT_A_UUID = "not-a-uuid";
-/**
- * What `artifactTagPermissionsForAuth` resolves for a Clerk SESSION caller:
- * `hasApiKeyScopes` short-circuits true off the session auth method, so both
- * capabilities are granted. The api-key case below is the control that pins
- * these as DERIVED rather than a constant the route hands down.
- */
 const SESSION_AUTH_TAG_PERMISSIONS = { canApply: true, canRemove: true };
 
 function getAs(id: string) {
@@ -93,11 +87,6 @@ describe("GET /agent-sessions/[id]", () => {
     });
   });
 
-  // FEA-4155 (whitlockk review #3789): the session detail read is no longer gated on
-  // the winding-down `DESKTOP_AGENT_SESSION_SYNC` monitoring flag — the surface
-  // is always-on, so the detail must resolve for any in-org caller and never 403
-  // as the flag winds down. Org-scoping (`organizationId` in the service read)
-  // remains the boundary.
   it("returns the detail without a monitoring-flag gate (FEA-4155)", async () => {
     const response = await getAs(SESSION_ID);
 
@@ -109,8 +98,6 @@ describe("GET /agent-sessions/[id]", () => {
     });
   });
 
-  // ISS-10436: `SessionDetail.artifactId` is `@db.Uuid`, so a non-UUID id used
-  // to reach Prisma, raise P2023, and fall out of `withAuth` as a 500.
   it("answers 404 for an id that is not a UUID, before the service is asked", async () => {
     const response = await getAs(NOT_A_UUID);
 
@@ -130,10 +117,6 @@ describe("GET /agent-sessions/[id]", () => {
     });
   });
 
-  // ISS-10995: without this the read serves neither `tags` nor
-  // `tagAvailability`, and the Details tab's Tags row never draws — the row the
-  // ticket exists to make editable. Two auth shapes, because one cannot tell a
-  // derived capability from a constant.
   it("resolves the caller's tag capabilities from its own scopes", async () => {
     mockAuthContext = createTestAuthContext({
       apiKeyScopes: ["read", "write"],
@@ -145,7 +128,6 @@ describe("GET /agent-sessions/[id]", () => {
     expect(agentSessionsService.findSessionDetail).toHaveBeenCalledWith({
       id: SESSION_ID,
       organizationId: "test-org-id",
-      // `delete` is absent from the key's scopes, so removal is not granted.
       tagPermissions: { canApply: true, canRemove: false },
     });
   });
@@ -219,7 +201,6 @@ function buildDetail(
     errorCount: 0,
     baseBranch: "main",
     sourceArtifactId: null,
-    sourceArtifact: null,
     sourceLoopId: null,
     user: null,
     computeTarget: {
@@ -261,10 +242,6 @@ function buildDetail(
   };
 }
 
-// ISS-12197: the Details-tab fields are additive and optional on the wire. A
-// detail that predates them (an older producer) must cross the route with the
-// keys ABSENT — never defaulted to `null`, which would claim a read that found
-// nothing where nothing was read.
 describe("GET /agent-sessions/[id] with a pre-ISS-12197 detail shape", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -42,12 +42,14 @@ export async function gitExec(
 export async function getRemoteUrl(
   gitPath: string,
   cwd: string,
-  remote = "origin"
+  remote = "origin",
+  timeoutMs?: number
 ): Promise<string | null> {
   const { stdout, exitCode } = await gitExec(
     gitPath,
     ["remote", "get-url", remote],
-    cwd
+    cwd,
+    timeoutMs
   );
   if (exitCode !== 0) {
     return null;
@@ -57,9 +59,15 @@ export async function getRemoteUrl(
 
 export async function listRemotes(
   gitPath: string,
-  cwd: string
+  cwd: string,
+  timeoutMs?: number
 ): Promise<Array<{ name: string; url: string }>> {
-  const { stdout, exitCode } = await gitExec(gitPath, ["remote", "-v"], cwd);
+  const { stdout, exitCode } = await gitExec(
+    gitPath,
+    ["remote", "-v"],
+    cwd,
+    timeoutMs
+  );
   if (exitCode !== 0) {
     return [];
   }
@@ -73,9 +81,6 @@ export async function listRemotes(
   return [...seen.entries()].map(([name, url]) => ({ name, url }));
 }
 
-// Only GitHub remotes yield a `owner/repo` identity — downstream `gh` enrichment
-// treats this value as a GitHub repo, so a GitLab/Bitbucket/self-hosted remote
-// must stay local-only (null) rather than aliasing an unrelated GitHub repo.
 export function normalizeRepoFullName(remoteUrl: string): string | null {
   const sshMatch = GITHUB_SSH_REPO_RE.exec(remoteUrl);
   if (sshMatch) {
@@ -92,9 +97,7 @@ export function normalizeRepoFullName(remoteUrl: string): string | null {
     if (path.includes("/")) {
       return path.toLowerCase();
     }
-  } catch {
-    // not a URL
-  }
+  } catch {}
   return null;
 }
 

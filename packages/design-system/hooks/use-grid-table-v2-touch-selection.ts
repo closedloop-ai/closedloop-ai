@@ -10,13 +10,14 @@ import {
   useRef,
 } from "react";
 
-/** Row-level touch handlers shared by every narrow `GridTableV2` row. */
 export type GridTableV2TouchSelection<T> = {
   onClick: (
     item: T,
     event: MouseEvent<HTMLDivElement>,
     onActivate: (event: MouseEvent<HTMLDivElement>) => void
   ) => void;
+  /** Prevents a navigation handler from receiving the click after a held link. */
+  onClickCapture: (event: MouseEvent<HTMLDivElement>) => void;
   onContextMenu: (event: MouseEvent<HTMLDivElement>) => void;
   onPointerCancel: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerDown: (item: T, event: PointerEvent<HTMLDivElement>) => void;
@@ -26,27 +27,50 @@ export type GridTableV2TouchSelection<T> = {
 
 /**
  * Routes touch gestures through the grid's existing selection callbacks.
- * Long-press always toggles; a tap toggles only after selection mode exists;
- * otherwise the tap follows the row's ordinary activation path.
+ * Long-press opens the row's menu when `onLongPress` claims it (ISS-14491),
+ * and otherwise toggles; a tap toggles only after selection mode exists;
+ * otherwise the tap follows the row's ordinary activation path. The one press
+ * timer here serves both, in every layout: `enabled` gates only selection.
  */
 export function useGridTableV2TouchSelection<T>({
   enabled,
   getCurrentItem,
   getRowId,
   hasSelection,
+  onLongPress,
   onToggle,
 }: {
   enabled: boolean;
   getCurrentItem: (rowId: string) => T | undefined;
   getRowId: (item: T) => string;
   hasSelection: boolean;
+  /** Opens the row's menu at the press point; `false` when it offers none. */
+  onLongPress?: (item: T, clientX: number, clientY: number) => boolean;
   onToggle?: (item: T) => void;
 }): GridTableV2TouchSelection<T> {
-  const latest = useRef({ enabled, getCurrentItem, hasSelection, onToggle });
-  latest.current = { enabled, getCurrentItem, hasSelection, onToggle };
+  const latest = useRef({
+    enabled,
+    getCurrentItem,
+    hasSelection,
+    onLongPress,
+    onToggle,
+  });
+  latest.current = {
+    enabled,
+    getCurrentItem,
+    hasSelection,
+    onLongPress,
+    onToggle,
+  };
+  const pressable = isPressable(
+    enabled,
+    onToggle !== undefined,
+    onLongPress !== undefined
+  );
   const activePress = useRef<ActivePress | null>(null);
   const pressPointerType = useRef<string | null>(null);
   const suppressNextTouchClick = useRef(false);
+  const stopMenuFocusGuard = useRef<(() => void) | null>(null);
 
   const clearActivePress = useCallback(() => {
     const active = activePress.current;
@@ -56,14 +80,20 @@ export function useGridTableV2TouchSelection<T>({
     }
   }, []);
 
-  useEffect(() => clearActivePress, [clearActivePress]);
+  useEffect(
+    () => () => {
+      clearActivePress();
+      stopMenuFocusGuard.current?.();
+    },
+    [clearActivePress]
+  );
   useEffect(() => {
-    if (!enabled || !onToggle) {
+    if (!pressable) {
       clearActivePress();
       pressPointerType.current = null;
       suppressNextTouchClick.current = false;
     }
-  }, [clearActivePress, enabled, onToggle]);
+  }, [clearActivePress, pressable]);
 
   const endPress = (event: PointerEvent<HTMLDivElement>) => {
     const active = activePress.current;
@@ -73,6 +103,14 @@ export function useGridTableV2TouchSelection<T>({
   };
 
   return {
+    onClickCapture: (event) => {
+      if (suppressNextTouchClick.current && isRowLink(event.target)) {
+        suppressNextTouchClick.current = false;
+        pressPointerType.current = null;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
     onClick: (item, event, onActivate) => {
       if (
         event.target instanceof globalThis.Element &&
@@ -104,8 +142,9 @@ export function useGridTableV2TouchSelection<T>({
       onActivate(event);
     },
     onContextMenu: (event) => {
+      const current = latest.current;
       if (
-        latest.current.enabled &&
+        (current.enabled || current.onLongPress) &&
         pressPointerType.current === TOUCH_POINTER_TYPE
       ) {
         event.preventDefault();
@@ -121,12 +160,19 @@ export function useGridTableV2TouchSelection<T>({
     onPointerDown: (item, event) => {
       clearActivePress();
       const current = latest.current;
+      const startsOnControl =
+        event.target instanceof globalThis.Element &&
+        isInteractiveRowClickTarget(event.target);
+      const menuLink =
+        current.onLongPress !== undefined && isRowLink(event.target);
       if (
-        !current.enabled ||
-        !current.onToggle ||
+        !isPressable(
+          current.enabled,
+          current.onToggle !== undefined,
+          current.onLongPress !== undefined
+        ) ||
         event.pointerType !== TOUCH_POINTER_TYPE ||
-        (event.target instanceof globalThis.Element &&
-          isInteractiveRowClickTarget(event.target))
+        (startsOnControl && !menuLink)
       ) {
         pressPointerType.current = null;
         suppressNextTouchClick.current = false;
@@ -135,9 +181,11 @@ export function useGridTableV2TouchSelection<T>({
       pressPointerType.current = event.pointerType;
       suppressNextTouchClick.current = false;
       const pointerId = event.pointerId;
+      const ownerDocument = event.currentTarget.ownerDocument;
       activePress.current = {
         pointerId,
         rowId: getRowId(item),
+        selectIfMenuUnavailable: !startsOnControl,
         timer: setTimeout(() => {
           const active = activePress.current;
           if (active?.pointerId !== pointerId) {
@@ -145,15 +193,19 @@ export function useGridTableV2TouchSelection<T>({
           }
           activePress.current = null;
           const latestPress = latest.current;
-          if (!latestPress.enabled || !latestPress.onToggle) {
-            return;
-          }
           const currentItem = latestPress.getCurrentItem(active.rowId);
           if (currentItem === undefined) {
             return;
           }
-          suppressNextTouchClick.current = true;
-          latestPress.onToggle(currentItem);
+          const onMenuOpen = () => {
+            stopMenuFocusGuard.current?.();
+            stopMenuFocusGuard.current = keepMenuFocusThroughRelease(
+              ownerDocument
+            );
+          };
+          if (runLongPress(latestPress, currentItem, active, onMenuOpen)) {
+            suppressNextTouchClick.current = true;
+          }
         }, GRID_TABLE_V2_LONG_PRESS_MS),
         x: event.clientX,
         y: event.clientY,
@@ -177,6 +229,7 @@ export function useGridTableV2TouchSelection<T>({
 type ActivePress = {
   pointerId: number;
   rowId: string;
+  selectIfMenuUnavailable: boolean;
   timer: ReturnType<typeof setTimeout>;
   x: number;
   y: number;
@@ -195,5 +248,62 @@ function resolveClickPointerType(
     : null;
 }
 
+/**
+ * The one place a held press decides between the row's menu and selection
+ * (ISS-14491 Q-012): the menu wins when the row offers one, and opening it
+ * leaves the selection as it was; otherwise the press toggles the row, as
+ * shipped. `true` when the press did something.
+ */
+function runLongPress<T>(
+  press: {
+    enabled: boolean;
+    onLongPress?: (item: T, clientX: number, clientY: number) => boolean;
+    onToggle?: (item: T) => void;
+  },
+  item: T,
+  point: Pick<ActivePress, "selectIfMenuUnavailable" | "x" | "y">,
+  onMenuOpen: () => void
+): boolean {
+  if (press.onLongPress?.(item, point.x, point.y)) {
+    onMenuOpen();
+    return true;
+  }
+  if (!(point.selectIfMenuUnavailable && press.enabled && press.onToggle)) {
+    return false;
+  }
+  press.onToggle(item);
+  return true;
+}
+
+/** A press can start: it selects, or the host offers a long-press menu. */
+function isPressable(
+  enabled: boolean,
+  canToggle: boolean,
+  hasLongPress: boolean
+): boolean {
+  return (enabled && canToggle) || hasLongPress;
+}
+
+function isRowLink(target: EventTarget | null): boolean {
+  return (
+    target instanceof globalThis.Element &&
+    target.closest("a[href]") !== null
+  );
+}
+
 const TOUCH_POINTER_TYPE = "touch";
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+
+function keepMenuFocusThroughRelease(ownerDocument: Document): () => void {
+  const onMouseDown = (event: Event) => {
+    event.preventDefault();
+    stop();
+  };
+  const stop = () => {
+    ownerDocument.removeEventListener("mousedown", onMouseDown, true);
+    ownerDocument.removeEventListener("pointerdown", stop, true);
+  };
+  ownerDocument.addEventListener("mousedown", onMouseDown, true);
+  ownerDocument.addEventListener("pointerdown", stop, true);
+  return stop;
+}

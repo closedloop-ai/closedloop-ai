@@ -25,7 +25,6 @@ const repoDefaults = vi.hoisted(() => ({
 }));
 const REPOSITORY = repoDefaults.repository;
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({
@@ -52,8 +51,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-// The branch route needs a project whose primary repository resolves; only
-// the branch test asks for one, so document seeding keeps the real resolver.
 vi.mock("@/app/projects/repository-resolver", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/projects/repository-resolver")>();
@@ -80,10 +77,6 @@ import { BranchUpsertField } from "@/app/branches/branch-upsert-changed-fields";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: a link write and its operation receipt share one transaction, so
- * a receipt that cannot be stored leaves no write behind.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 link writes roll back with their receipt",
   () => {

@@ -1,10 +1,3 @@
-/**
- * Branch tests for `stories/surfaces-v2/test/desktop-page.tsx` — the desktop
- * page harness installs a preload bridge, pins `navigator.onLine`, and opens
- * the Labs sidebar section for a Labs page, then undoes all three on unmount.
- * The story sweep only mounts it fresh, so the restore-what-was-there arms and
- * the non-Labs page arm were reachable only from here.
- */
 import { composeStory } from "@storybook/react";
 import { render as rtlRender } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -19,10 +12,8 @@ import { DesktopPage } from "../stories/surfaces-v2/test/desktop-page";
 
 const PRESET_BRIDGE = { preset: true };
 const NON_LABS_NAV = NavId.Sessions;
-const LABS_NAV = NavId.Requests;
+const LABS_NAV = NavId.Insights;
 
-// The preview's global decorators supply the providers the desktop shell
-// reads (navigation, query client); a one-off story picks them up.
 const HarnessStory = composeStory(
   { render: (args) => <>{args.ui as ReactNode}</> },
   { title: "Test/DesktopPage" }

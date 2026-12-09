@@ -1,17 +1,3 @@
-/**
- * ISS-7053 — Branches Grid Table v2 host capability parity.
- *
- * Sessions lost live affordances during its v2 mount because optional props in
- * the new host diverged from the old surface. Branches has only two production
- * v2 hosts, web and desktop; this ledger classifies every optional prop the v2
- * surface declares so a newly declared capability cannot disappear silently.
- *
- * ISS-9218 — what each prop IS comes from
- * {@link BRANCHES_LIST_SURFACE_V2_CAPABILITY_KINDS}, beside the surface's own
- * props, so a `presentation` prop cannot be `notSupported`-ed away here and a
- * new optional prop fails `tsc` until someone decides which it is.
- */
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { BRANCHES_LIST_SURFACE_V2_CAPABILITY_KINDS } from "@repo/app/branches/components/branches-list-surface-v2-capability-kinds";
@@ -32,10 +18,7 @@ const REPO_WALK_TIMEOUT_MS = 60_000;
 
 const ROUTE_LINKS =
   "This host uses getBranchHref, so a custom renderBranchLink seam would duplicate the link path.";
-/**
- * ISS-9218 re-audit: the reason was an approval record, which states who signed
- * it off but not what the host lacks. Both shells lack the same thing.
- */
+
 const NO_SCROLL_RESTORE =
   "Neither Branches shell restores a list scroll position — there is no history-scroll observer behind this table on either — so the ref would be handed to nothing. PLN-1883/Daveth approved shipping ISS-7053 without one.";
 
@@ -55,7 +38,8 @@ const WEB_LEDGER: HostCapabilityLedger = {
     collapsedGroups: SUPPLIED,
     columnOrder: SUPPLIED,
     columnWidths: SUPPLIED,
-    // ISS-12663: the host's custom-field controller.
+    continuation: SUPPLIED,
+
     customFields: SUPPLIED,
     getBranchHref: SUPPLIED,
     getSessionHref: SUPPLIED,
@@ -64,11 +48,11 @@ const WEB_LEDGER: HostCapabilityLedger = {
     hasCompletePopulation: SUPPLIED,
     historyListTestId: SUPPLIED,
     includePriorityColumn: SUPPLIED,
-    // ISS-12456: web's source is always the HTTP one, which always serves project.
+
     includeProjectColumn: SUPPLIED,
-    // ISS-12456: web's source is always the HTTP one, which always serves tags.
+
     includeTagsColumn: SUPPLIED,
-    // ISS-12638: the GitHub connect ask on the summary strip is a Desktop-only operator ruling.
+
     githubConnect: { notSupported: WEB_NO_GITHUB_CONNECT },
     githubConnectOutcome: { notSupported: WEB_NO_GITHUB_CONNECT },
     githubReturnStatus: SUPPLIED,
@@ -78,17 +62,16 @@ const WEB_LEDGER: HostCapabilityLedger = {
     onGroupingChange: SUPPLIED,
     renderBranchLink: { notSupported: ROUTE_LINKS },
     renderBranchStatus: { inertUnder: "getBranchHref" },
+
+    serverGroups: SUPPLIED,
     stallCta: SUPPLIED,
     stallPhase: SUPPLIED,
-    tableScrollAttributes: SUPPLIED,
     tableScrollRef: { notSupported: NO_SCROLL_RESTORE },
     tableScrollTestId: SUPPLIED,
     tagsReadOnly: {
       notSupported:
         "Web tag editability is resolved from row permissions, not from the desktop offline state.",
     },
-    // ISS-10544: the graduated constant, since web draws the mark with no key.
-    trendSparkline: SUPPLIED,
   },
 };
 
@@ -105,7 +88,8 @@ const DESKTOP_LEDGER: HostCapabilityLedger = {
     collapsedGroups: SUPPLIED,
     columnOrder: SUPPLIED,
     columnWidths: SUPPLIED,
-    // ISS-12663: the host's custom-field controller.
+    continuation: SUPPLIED,
+
     customFields: SUPPLIED,
     getBranchHref: SUPPLIED,
     getSessionHref: SUPPLIED,
@@ -113,11 +97,11 @@ const DESKTOP_LEDGER: HostCapabilityLedger = {
     grouping: SUPPLIED,
     hasCompletePopulation: SUPPLIED,
     historyListTestId: SUPPLIED,
-    // ISS-10332: supplied as the source's `updatePriority` presence.
+
     includePriorityColumn: SUPPLIED,
-    // ISS-12456: supplied as the source's `supportsProject` presence.
+
     includeProjectColumn: SUPPLIED,
-    // ISS-12456: supplied as the source's `supportsTags` presence.
+
     includeTagsColumn: SUPPLIED,
     githubConnect: SUPPLIED,
     githubConnectOutcome: SUPPLIED,
@@ -131,14 +115,13 @@ const DESKTOP_LEDGER: HostCapabilityLedger = {
     onGroupingChange: SUPPLIED,
     renderBranchLink: { notSupported: ROUTE_LINKS },
     renderBranchStatus: { inertUnder: "getBranchHref" },
+
+    serverGroups: SUPPLIED,
     stallCta: SUPPLIED,
     stallPhase: SUPPLIED,
-    tableScrollAttributes: SUPPLIED,
     tableScrollRef: { notSupported: NO_SCROLL_RESTORE },
     tableScrollTestId: SUPPLIED,
     tagsReadOnly: SUPPLIED,
-    // ISS-10544: this shell's own flag read, which still gates the mark here.
-    trendSparkline: SUPPLIED,
   },
 };
 
@@ -170,9 +153,7 @@ describe.each(LEDGERS)(
       expect(Object.keys(ledger.capabilities)).toHaveLength(
         declaredOptional.size
       );
-      // ISS-9218: the kind map is `satisfies`-bound to the prop TYPE; this reads
-      // the same props off the AST. A prop reaching this ledger with no kind would
-      // keep the old, unrestricted escape hatch.
+
       expect(Object.keys(ledger.kinds)).toHaveLength(declaredOptional.size);
     });
   }

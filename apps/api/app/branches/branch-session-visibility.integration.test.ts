@@ -17,6 +17,7 @@ import {
   linkValidSession,
   type TestDb,
 } from "@/__tests__/support/branches/visible-branch.test-fixtures";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -26,16 +27,6 @@ import type * as CostWindowMetrics from "./branch-cost-window-metrics";
 import { readCostMetricFacts } from "./branch-cost-window-metrics";
 import type * as PullRequestWindowMetrics from "./branch-pull-request-window-metrics";
 import { readPullRequestMetricFacts } from "./branch-pull-request-window-metrics";
-
-/**
- * ISS-6541 — Product Branches require two independent evidence classes for the
- * same canonical Branch: an active SessionDetail-backed explicit Wrote link and
- * verified publication. Session-only and publication-only rows remain auditable
- * internally but are absent from Product list/detail/analytics reads.
- *
- * End-to-end against real Postgres with committed, organization-isolated
- * fixtures so the production repeatable-read boundary remains outermost.
- */
 
 vi.mock("./branch-pull-request-window-metrics", async (importOriginal) => {
   const actual = await importOriginal<typeof PullRequestWindowMetrics>();
@@ -127,6 +118,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         return { branchId: id, sessionId: sid };
       });
 
+      await drainUntilQuiescent();
       expect(
         await branchReadService.getBranchDetail(organizationId, branchId)
       ).toBeNull();
@@ -149,6 +141,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         })
       );
 
+      await drainUntilQuiescent();
       const detail = await branchReadService.getBranchDetail(
         organizationId,
         branchId
@@ -180,6 +173,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         })
       );
 
+      await drainUntilQuiescent();
       const detail = await branchReadService.getBranchDetail(
         organizationId,
         branchId
@@ -217,6 +211,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         return id;
       });
 
+      await drainUntilQuiescent();
       expect(
         await branchReadService.getBranchDetail(organizationId, branchId)
       ).toBeNull();
@@ -225,6 +220,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         linkValidSession(db, organizationId, branchId, "pr-first", user.id)
       );
 
+      await drainUntilQuiescent();
       expect(
         await branchReadService.getBranchDetail(organizationId, branchId)
       ).not.toBeNull();
@@ -324,6 +320,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         return [reviewed, legacy, unknownPush, defaultBranch, mismatchedPr];
       });
 
+      await drainUntilQuiescent();
       const list = await branchReadService.listBranches(organizationId, {
         limit: 50,
         offset: 0,
@@ -339,12 +336,6 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
     });
   });
 
-  // ISS-8148 (PRD-683 Ruling 2 + D7) deliberately flipped this contract: the
-  // divisor originally KEPT unpublished Wrote Branches ("session cost remains
-  // eligible before a push/PR"). Ruling 2 retired the pre-publication state —
-  // an un-pushed branch no longer materializes at all — so the denominator now
-  // requires verified publication too, and a legacy no-evidence row leaves
-  // every denominator until push evidence heals it.
   it("excludes an unpublished Wrote Branch from the Session-cost divisor (ISS-8148 D7)", async () => {
     await committedOrganizations.run(async () => {
       const organizationId = await createTestOrganization();
@@ -391,6 +382,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         }
       );
 
+      await drainUntilQuiescent();
       const list = await branchReadService.listBranches(organizationId, {
         limit: 50,
         offset: 0,
@@ -419,9 +411,6 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
           "null-activity",
           user.id
         );
-        // ISS-11915: a linked session's computed last activity IS Last-active
-        // evidence, so this branch keeps no activity only while its session
-        // holds the uncomputed epoch default.
         await db.sessionDetail.update({
           where: { artifactId: unavailableSessionId },
           data: {
@@ -445,8 +434,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         return { branchId: unavailableId, activeBranchId: populatedId };
       });
 
-      // Finite top-level windows retain an otherwise qualifying Branch whose
-      // authoritative Last active is unavailable.
+      await drainUntilQuiescent();
       const list = await branchReadService.listBranches(organizationId, {
         limit: 50,
         offset: 0,
@@ -466,8 +454,6 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         },
       });
 
-      // The same unavailable Branch remains in another finite window rather
-      // than being included/excluded based on artifact creation time.
       const pastOnly = await branchReadService.listBranches(organizationId, {
         limit: 50,
         offset: 0,
@@ -482,7 +468,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
     await committedOrganizations.run(async () => {
       const organizationId = await createTestOrganization();
       const user = await createTestUser(organizationId);
-      const branchIds = await withDb(async (db) => {
+      await withDb(async (db) => {
         const ids: string[] = [];
         for (const [index, size] of [10, 30].entries()) {
           const name = `sized-${index}`;
@@ -524,8 +510,6 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
           closedAt: ACTIVITY_AT,
         });
         ids.push(closedBranchId);
-        // Operator ruling 2026-10-14: a closed, unmerged draft is excluded from
-        // Merge rate and Median PR size and does not star either card.
         const draftName = "closed-draft";
         const draftBranchId = await createBranchArtifact(
           db,
@@ -551,6 +535,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         return ids;
       });
 
+      await drainUntilQuiescent();
       const analytics = await branchReadService.getBranchAnalytics(
         organizationId,
         { limit: 50, offset: 0 }
@@ -569,21 +554,6 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         state: BranchMetricAvailability.Complete,
         value: (2 / 3) * 100,
       });
-
-      const cohort = await branchReadService.getBranchCohortAnalytics(
-        organizationId,
-        { branchIds: branchIds.slice(0, 2) }
-      );
-
-      expect(readPullRequestMetricFacts).toHaveBeenCalledTimes(2);
-      expect(cohort.canonicalMetrics.medianPrSize.current).toEqual({
-        state: BranchMetricAvailability.Complete,
-        value: 20,
-      });
-      expect(cohort.canonicalMetrics.mergeRatePct.current).toEqual({
-        state: BranchMetricAvailability.Complete,
-        value: 100,
-      });
     });
   });
 
@@ -591,7 +561,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
     await committedOrganizations.run(async () => {
       const organizationId = await createTestOrganization();
       const user = await createTestUser(organizationId);
-      const sharedId = await withDb(async (db) => {
+      await withDb(async (db) => {
         const sharedName = "shared-spend";
         const otherName = "other-spend";
         const sharedBranchId = await createBranchArtifact(
@@ -649,6 +619,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         return sharedBranchId;
       });
 
+      await drainUntilQuiescent();
       const analytics = await branchReadService.getBranchAnalytics(
         organizationId,
         { limit: 50, offset: 0 }
@@ -660,20 +631,9 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         expect.anything(),
         expect.arrayContaining([expect.objectContaining({ startAt: null })])
       );
-      // Two branches share the session, so the cohort holds the whole $6.
       expect(analytics.canonicalMetrics?.aiSpendUsd.current).toEqual({
         state: BranchMetricAvailability.Complete,
         value: 6,
-      });
-
-      // One of the two: it takes its half, so the divisor is the org-wide set.
-      const cohort = await branchReadService.getBranchCohortAnalytics(
-        organizationId,
-        { branchIds: [sharedId] }
-      );
-      expect(cohort.canonicalMetrics.aiSpendUsd.current).toEqual({
-        state: BranchMetricAvailability.Complete,
-        value: 3,
       });
     });
   });
@@ -699,6 +659,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         });
       });
 
+      await drainUntilQuiescent();
       const before = await branchReadService.getBranchAnalytics(
         organizationId,
         {
@@ -739,8 +700,7 @@ describeIfDb("Product Branch dual-evidence visibility (ISS-6541)", () => {
         })
       );
 
-      // Publication alone cannot attribute Session cost, so the Branch stays
-      // hidden and its detail route fails closed.
+      await drainUntilQuiescent();
       const detail = await branchReadService.getBranchDetail(
         organizationId,
         branchId

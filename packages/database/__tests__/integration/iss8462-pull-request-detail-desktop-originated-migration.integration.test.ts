@@ -1,24 +1,3 @@
-/**
- * ISS-8462 — behavioural coverage for the cloud migration
- * `20260828140000_iss8462_pull_request_detail_desktop_originated`, which adds
- * the durable origin column AND assigns it for pre-existing rows.
- *
- * Runs the committed SQL verbatim against a REAL Postgres. Only a real database
- * can prove what the migration claims, and it makes two claims of different
- * kinds.
- *
- * THE ROW CLAIM: the assignment reproduces the reconcile selector's old arm
- * membership exactly — every `desktop_sync` row, and nothing else. Checked
- * inside a transaction that is always rolled back.
- *
- * THE ATOMICITY CLAIM (whitlockk review on #6214): the schema change and the origin
- * assignment commit together, so a live reconciler cannot relabel a
- * `desktop_sync` row to `graphql` in between and be missed forever. Checked by
- * contention against a second connection, in a throwaway schema so nothing
- * global is touched. "The migration applied without error" proves neither.
- *
- * Skips when DATABASE_URL is unset (local runs without `docker compose up -d`).
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "pg";
@@ -50,16 +29,6 @@ function migrationSql(directory: string): string {
   );
 }
 
-/**
- * Split the file the way Prisma's applier does — ONE STATEMENT PER ROUND TRIP.
- * This is load-bearing, not a convenience. Postgres wraps a multi-statement
- * simple query in an implicit transaction, so handing the whole file to
- * `client.query` in one call would make ANY shape look atomic and the
- * contention test below could never fail. Measured 2026-08-29: a two-statement
- * Prisma migration whose second statement raises still leaves the first
- * committed, so Prisma adds no wrapper of its own and the file's explicit
- * BEGIN/COMMIT is the only thing holding these two statements together.
- */
 function migrationStatements(sql: string): string[] {
   return sql
     .replace(COMMENT_LINE_RE, "")
@@ -71,7 +40,6 @@ function migrationStatements(sql: string): string[] {
 const MIGRATION_DIR =
   "20260828140000_iss8462_pull_request_detail_desktop_originated";
 const MIGRATION_STATEMENTS = migrationStatements(migrationSql(MIGRATION_DIR));
-/** The same statements minus transaction control, for the rolled-back harness. */
 const MIGRATION_BODY_STATEMENTS = MIGRATION_STATEMENTS.filter(
   (statement) => !TRANSACTION_CONTROL_RE.test(statement)
 );
@@ -82,20 +50,11 @@ const ORG_ID = "019f8462-0000-7000-8000-000000000001";
 const BRANCH_ARTIFACT_ID = "019f8462-0000-7000-8000-000000000002";
 const PROBE_SCHEMA = "iss8462_migration_probe";
 const CONTENDED_LOCK_TIMEOUT = "300ms";
-/** Postgres `lock_not_available` — what a blocked writer reports on timeout. */
 const LOCK_NOT_AVAILABLE = "55P03";
 
-/**
- * The literals below are written out rather than imported from
- * `GitHubFetchMechanism`. The migration hard-codes `'desktop_sync'` in SQL, so a
- * fixture reading the same const would follow a rename straight past the
- * mismatch instead of failing on it.
- */
 const DESKTOP_SYNC_ROW = { number: 1, mechanism: "desktop_sync" };
-/** Already frozen by a completed reconcile — ISS-8463's population, not ours. */
 const RECONCILED_ROW = { number: 2, mechanism: "graphql" };
 const WEBHOOK_ROW = { number: 3, mechanism: "webhook" };
-/** Pre-provenance legacy row: no mechanism recorded at all. */
 const NULL_MECHANISM_ROW = { number: 4, mechanism: null };
 
 describe.skipIf(!DATABASE_URL)(
@@ -137,9 +96,6 @@ describe.skipIf(!DATABASE_URL)(
       expect(await readOriginated(client, DESKTOP_SYNC_ROW.number)).toBe(true);
     });
 
-    // Each of these must stay false. An assignment that widened to any of them
-    // would admit provider-owned rows to the tier-2 stub arm, which is the
-    // widening ISS-8423's review already rejected once.
     it.each([
       ["a row a completed reconcile already froze (ISS-8463)", RECONCILED_ROW],
       ["a webhook-produced row", WEBHOOK_ROW],
@@ -152,23 +108,6 @@ describe.skipIf(!DATABASE_URL)(
   }
 );
 
-/**
- * whitlockk on #6214: "Once step 1 defaults legacy rows to false, the already-live
- * reconciler can write graphql before this UPDATE runs, then this predicate
- * misses the row permanently."
- *
- * The property that closes that gap is that no other session can write this
- * table between the two statements — i.e. the ACCESS EXCLUSIVE that `ADD COLUMN`
- * takes is still held when the origin assignment runs. That is observable only
- * as contention, so this drives two connections and asserts the second one is
- * locked out. It goes GREEN only for a single transactional migration: split
- * across two files (or two unwrapped statements) the ALTER commits on its own,
- * the lock drops, and the contending write succeeds.
- *
- * Runs against a throwaway schema holding a clone of the table, so the real
- * `pull_request_detail` is never dropped or locked and no concurrent suite can
- * see this. Everything is torn down in `finally`.
- */
 describe.skipIf(!DATABASE_URL)("ISS-8462 marker migration atomicity", () => {
   it("holds the table against a concurrent reconcile write until the origin assignment commits", async () => {
     const migrator = new Client({ connectionString: DATABASE_URL });
@@ -181,15 +120,12 @@ describe.skipIf(!DATABASE_URL)("ISS-8462 marker migration atomicity", () => {
       await reconciler.query(`SET search_path = "${PROBE_SCHEMA}", public`);
       await reconciler.query(`SET lock_timeout = '${CONTENDED_LOCK_TIMEOUT}'`);
 
-      // The reconciler's write succeeds while nothing holds the table, so the
-      // rejection below is contention and not a broken fixture.
       const before = await reconciler.query(RELABEL_SQL);
       expect(before.rowCount).toBe(1);
       await reconciler.query(
         `UPDATE "pull_request_detail" SET "fetch_mechanism" = 'desktop_sync' WHERE "number" = ${DESKTOP_SYNC_ROW.number}`
       );
 
-      // Everything the migration does except its final COMMIT.
       const uncommitted = MIGRATION_STATEMENTS.slice(
         0,
         MIGRATION_STATEMENTS.length - 1
@@ -202,8 +138,6 @@ describe.skipIf(!DATABASE_URL)("ISS-8462 marker migration atomicity", () => {
 
       await migrator.query("COMMIT");
 
-      // And the row the blocked writer would have relabelled is marked, which is
-      // the outcome the lock bought.
       const { rows } = await migrator.query<{ desktopOriginated: boolean }>(
         `SELECT "desktop_originated" AS "desktopOriginated"
          FROM "pull_request_detail" WHERE "number" = $1`,
@@ -221,7 +155,6 @@ describe.skipIf(!DATABASE_URL)("ISS-8462 marker migration atomicity", () => {
   });
 });
 
-/** What the live reconciler does to a desktop row on a successful refresh. */
 const RELABEL_SQL = `UPDATE "pull_request_detail"
    SET "fetch_mechanism" = 'graphql'
    WHERE "number" = ${DESKTOP_SYNC_ROW.number}`;
@@ -235,11 +168,6 @@ async function applyStatements(
   }
 }
 
-/**
- * A clone of `pull_request_detail` in its pre-migration shape, in a schema of
- * its own. `search_path` makes the migration's unqualified table name resolve
- * here, so the committed SQL runs verbatim without touching the real table.
- */
 async function createProbeSchema(target: Client): Promise<void> {
   await target.query(`DROP SCHEMA IF EXISTS "${PROBE_SCHEMA}" CASCADE`);
   await target.query(`CREATE SCHEMA "${PROBE_SCHEMA}"`);

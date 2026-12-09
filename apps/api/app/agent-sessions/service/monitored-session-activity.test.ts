@@ -38,32 +38,16 @@ import {
 import { bindParameterChunkSize } from "./write-chunking";
 
 const MONITORED_SOURCE_EVENT_ID_PATTERN = /^monitored_session_v2:[0-9a-f]{64}$/;
-/** The retired per-session cap (ISS-9860); a payload past it used to be cut. */
 const RETIRED_PER_SESSION_CAP = 100;
-/** The Branch target lookup's width: two binds per target beside the org bind. */
 const BRANCH_TARGET_LOOKUP_CHUNK = bindParameterChunkSize(2, 1);
-/** The residual PR lookup's width: up to four binds per target beside the org. */
 const RESIDUAL_PULL_REQUEST_LOOKUP_CHUNK = bindParameterChunkSize(4, 1);
 
-/**
- * What the PR lane reports for a bare `pullRequestRef()`: provider-verifiable
- * and carrying no head branch name, so the lane recorded it before consulting
- * repository authority and the next delivery writes the row. Stated, never
- * derived from `artifactRefs` — a fixture that re-derived the lane's verdict
- * could not catch the two disagreeing.
- */
 const HEADLESS_PR_DEFERRALS = laneDeferrals({
   repositoryFullName: REPOSITORY,
   prNumber: PR_NUMBER,
   deferral: PullRequestLaneDeferral.AwaitingDesktopDelivery,
 });
 
-/**
- * A HELD candidate's counts. ISS-9182 gave each held disposition its own
- * outcome under an unchanged `TargetRetryRequired` total, so exactly two are
- * non-zero — and naming which disposition held is the thing that used to take
- * a production database query.
- */
 function heldOutcome(
   outcome: MonitoredActivityOutcome,
   count: number
@@ -83,8 +67,6 @@ describe("persistMonitoredSessionActivity", () => {
       receivedAt: WITHIN_HOLD_CEILING,
       pullRequestLane: {
         details: NO_PR_DETAILS,
-        // Out of range, so the lane's own `isValidPullRequestNumber` filter
-        // dropped the ref before it ran over anything.
         deferrals: NO_PR_LANE_DEFERRALS,
       },
       organizationId: ORGANIZATION_ID,
@@ -202,10 +184,6 @@ describe("persistMonitoredSessionActivity", () => {
         receivedAt: WITHIN_HOLD_CEILING,
       });
 
-      // The full count map, not just the row's own outcome: an acknowledged
-      // skip landing under two counters at once is the double-count this
-      // partition is required not to do, and a held one must land under its
-      // OWN disposition rather than only the shared total (ISS-9182).
       expect(result).toMatchObject({
         retryRequired: testCase.retryRequired,
         persistedCount: 0,
@@ -307,8 +285,6 @@ describe("persistMonitoredSessionActivity", () => {
     await persistMonitoredSessionActivity(tx as never, input);
     await persistMonitoredSessionActivity(tx as never, input);
 
-    // The PR lane already resolved this row, so attribution issues no lookup of
-    // its own — least of all the unindexed org-wide one (ISS-6450).
     for (const [{ where }] of tx.pullRequestDetail.findMany.mock.calls) {
       expect(where).toHaveProperty("id");
     }
@@ -451,8 +427,6 @@ describe("persistMonitoredSessionActivity", () => {
         {
           id: PULL_REQUEST_ID,
           branchArtifactId: BRANCH_ARTIFACT_ID,
-          // Adopted by an install that is no longer ACTIVE, so neither
-          // index-served arm above can reach it.
           repositoryId: "019ff900-0000-7000-8000-000000000007",
           repositoryFullName: REPOSITORY,
           number: PR_NUMBER,
@@ -495,8 +469,6 @@ describe("persistMonitoredSessionActivity", () => {
         organizationId: ORGANIZATION_ID,
         sessionArtifactId: "019ff900-0000-7000-8000-000000000004",
         artifactRefs: [pullRequestRef()],
-        // The reconciler keeps one of the ids that disagreed. Which one is
-        // arbitrary, so it must not become the residual lookup's key.
         repositoryIdentity: {
           authorities: new Map([
             [
@@ -505,8 +477,6 @@ describe("persistMonitoredSessionActivity", () => {
                 repositoryId: REPOSITORY_ID,
                 identityConflict: true,
                 authorities: [],
-                // Cleared by both reconcilers on a conflict: two sources
-                // disagreeing is not a source answering.
                 identitySources: new Set<RepositoryIdentitySource>(),
               },
             ],
@@ -560,10 +530,6 @@ describe("persistMonitoredSessionActivity", () => {
         },
       })
     ).resolves.toMatchObject({
-      // ISS-9181 code review: this ref reached the PR lane, which declines to
-      // materialize a row for a ref with no head branch name (an older parse).
-      // No row is that deferral, not the provider denying the PR, so the target
-      // is held for the next delivery rather than acknowledged.
       retryRequired: true,
       outcomeCounts: heldOutcome(
         MonitoredActivityOutcome.TargetNotMaterialized,
@@ -571,8 +537,6 @@ describe("persistMonitoredSessionActivity", () => {
       ),
     });
 
-    // Both indexed arms missed. A same-name row under a different repository
-    // would be a historical row, so the unscoped second pass must not run.
     const residualCalls = tx.pullRequestDetail.findMany.mock.calls.filter(
       ([{ where, select }]) => "OR" in where && "id" in select
     );
@@ -580,11 +544,6 @@ describe("persistMonitoredSessionActivity", () => {
   });
 
   it("acknowledges an absent PR the PR lane never owned", async () => {
-    // The counterpart of the case above: a prose-derived PR ref is not
-    // provider-verifiable, so `persistSessionPullRequestDetails` never runs over
-    // it, nothing deferred it, and no later delivery of THIS payload writes the
-    // row. The trusted half of the widening, and what keeps it from collapsing
-    // back into the transport-only lane.
     const { tx } = persistenceTx();
     tx.pullRequestDetail.findMany.mockImplementationOnce(() => []);
 
@@ -593,7 +552,6 @@ describe("persistMonitoredSessionActivity", () => {
         receivedAt: WITHIN_HOLD_CEILING,
         pullRequestLane: {
           details: NO_PR_DETAILS,
-          // Prose-derived, so the lane never ran over this identity.
           deferrals: NO_PR_LANE_DEFERRALS,
         },
         organizationId: ORGANIZATION_ID,
@@ -646,14 +604,10 @@ describe("persistMonitoredSessionActivity", () => {
           number: PR_NUMBER,
         },
       ])
-      // Same rows through the classifier's existence read, which is what makes
-      // the ambiguity retry-owned rather than a provider-authoritative absence.
       .mockImplementationOnce(() => [
         { repositoryFullName: REPOSITORY, number: PR_NUMBER },
       ]);
 
-    // An unordered pick between the two would put this source event on a
-    // different branch from one retry to the next.
     await expect(
       persistMonitoredSessionActivity(tx as never, {
         receivedAt: WITHIN_HOLD_CEILING,
@@ -664,10 +618,6 @@ describe("persistMonitoredSessionActivity", () => {
         organizationId: ORGANIZATION_ID,
         sessionArtifactId: SESSION_ARTIFACT_ID,
         artifactRefs: [pullRequestRef()],
-        // No `repositoryId`, so the adopted-row fallback above still runs; the
-        // provider id is what keeps the repository in scope, so the hold is the
-        // PR lane's deferral rather than an absent identity. Which of the two
-        // was only assertable once ISS-9182 split the counter per disposition.
         repositoryIdentity: repositoryAuthority({
           providerRepositoryId: "provider-repository-1",
         }),
@@ -682,17 +632,8 @@ describe("persistMonitoredSessionActivity", () => {
     expect(tx.branchActivityAtom.createMany).not.toHaveBeenCalled();
   });
 
-  /**
-   * ISS-9181's regression guard: resolvability is a property of SERVER STATE at
-   * delivery time, not of the payload, so a RETRY-OWNED target's hold is what
-   * lets an identical re-send land the evidence once that state moves. Dropping
-   * the hold wholesale would have traded a permanent dead-letter loop for
-   * silent evidence loss on a path that works.
-   */
   it("holds an identity-conflicted target, then persists it when a later delivery resolves", async () => {
     const { tx, allStored } = persistenceTx();
-    // A contested repository identity: the server knows this repo twice, which
-    // is unresolvable NOW and resolvable once the conflict settles.
     const contested = repositoryAuthority({
       repositoryId: REPOSITORY_ID,
       identityConflict: true,
@@ -828,8 +769,6 @@ describe("persistMonitoredSessionActivity", () => {
       repositoryIdentity: NO_REPOSITORY_AUTHORITY,
     });
 
-    // The target lookup is the `OR`-shaped read; the atom batch's id-keyed
-    // re-read on the same model is chunked by its own suite.
     const lookupCalls = tx.branchDetail.findMany.mock.calls.filter(
       ([{ where }]) => "OR" in where
     );
@@ -858,8 +797,6 @@ describe("persistMonitoredSessionActivity", () => {
       }),
       prNumber: PR_NUMBER + target,
     }));
-    // Every residual number resolves; the attribution lock double answers one
-    // PR id, so they all share it and the atoms stay distinct by source event.
     tx.pullRequestDetail.findMany.mockImplementation(({ where }) =>
       "id" in where
         ? [{ id: PULL_REQUEST_ID, branchArtifactId: BRANCH_ARTIFACT_ID }]

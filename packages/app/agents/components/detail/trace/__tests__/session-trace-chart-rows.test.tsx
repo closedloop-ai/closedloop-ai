@@ -42,10 +42,6 @@ function rowButtonOf(componentKey: string): HTMLButtonElement {
   return rowButton;
 }
 
-/**
- * A measured 100 s parent holding a measured 99 s child and a 64 ms failed hook
- * whose extent is only a start instant (inferred).
- */
 function mixedSpans(): readonly SessionTraceSpan[] {
   return flattenSpans(
     buildSessionTrace([

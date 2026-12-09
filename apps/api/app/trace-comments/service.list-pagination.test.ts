@@ -13,15 +13,6 @@ vi.mock("@repo/database", async () => {
 import { mockWithDbTx } from "../../__tests__/utils/db-helpers";
 import { traceCommentsService } from "./service";
 
-/**
- * `listAll` cursor pagination (FEA-3550, ISS-8734).
- *
- * `nextCursor` is a token this endpoint MINTS and the client replays, and
- * ISS-8734 bounds the `cursor` the schema accepts. These cases pin the two
- * halves of that coupling: the token is still minted when the next offset lands
- * exactly on the ceiling, and withheld once it would pass it, so the endpoint
- * can never answer 400 to a cursor it issued itself.
- */
 describe("traceCommentsService.listAll pagination", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -81,10 +72,6 @@ describe("traceCommentsService.listAll pagination", () => {
       filters: { resolved: false, offset: TRACE_COMMENT_LIST_MAX_OFFSET },
     });
 
-    // Rows remain — `total` says so — so this is not "exhausted". The null
-    // cursor says this pagination cannot reach them. Minting
-    // `TRACE_COMMENT_LIST_MAX_OFFSET + 1` would be a token
-    // `traceCommentListQuerySchema` answers 400 to.
     expect(response.total).toBe(TRACE_COMMENT_LIST_MAX_OFFSET + 500);
     expect(response.nextCursor).toBeNull();
   });

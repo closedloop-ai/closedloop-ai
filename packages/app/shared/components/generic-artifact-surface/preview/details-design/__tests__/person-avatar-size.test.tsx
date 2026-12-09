@@ -20,11 +20,6 @@ import { TooltipProvider } from "@repo/design-system/components/ui/tooltip";
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-12494: Owner sat directly above Collaborators with a larger avatar for
- * the same person (SES-97307). jsdom lays nothing out, so the size each row
- * drew is read from its avatar's `size-*` class, through the real producer.
- */
 const SIZE_CLASS = /^size-/;
 
 describe("Session Details person avatars share one size (ISS-12494)", () => {
@@ -98,7 +93,6 @@ function renderSessionRows(people: BranchPerson[]): HTMLElement {
   return container;
 }
 
-/** The `size-*` class of every avatar a row drew. */
 function avatarSizes(container: HTMLElement, fieldId: string): string[] {
   const row = container.querySelector<HTMLElement>(
     `[data-details-field="${fieldId}"]`
@@ -106,9 +100,6 @@ function avatarSizes(container: HTMLElement, fieldId: string): string[] {
   if (!row) {
     throw new Error(`Expected a drawn ${fieldId} row`);
   }
-  // The fallback, because the Collaborators tooltip trigger overwrites the
-  // avatar's own `data-slot`; these fixtures carry no photo, so every avatar
-  // draws one.
   return [
     ...row.querySelectorAll<HTMLElement>('[data-slot="avatar-fallback"]'),
   ].map(

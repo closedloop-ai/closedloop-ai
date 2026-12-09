@@ -4,7 +4,11 @@ import {
 } from "@repo/api/src/types/artifact-activity";
 import type { ProjectArtifactPlacementSource } from "@repo/api/src/types/project-artifact-placement";
 import type { TransactionClient } from "@repo/database";
-import type { PlacementPlan } from "@/app/documents/project-artifact-placement-persistence";
+import {
+  movedDescendantCount,
+  type PlacementPlan,
+  writtenArtifactIds,
+} from "@/app/documents/project-artifact-placement-persistence";
 import type { PlacementActivityReceipt } from "@/app/documents/project-artifact-placement-receipt";
 import type { PlacementActor } from "@/app/documents/project-artifact-placement-service-support";
 import { captureBatchProjectChange } from "@/lib/artifact-activity-capture";
@@ -13,7 +17,6 @@ import {
   reportArtifactActivityCaptureFailure,
 } from "@/lib/observability/artifact-activity-capture-telemetry";
 
-/** Record the roots whose placement changed in the artifact activity ledger. */
 export async function recordPlacementActivity(
   tx: TransactionClient,
   organizationId: string,
@@ -44,8 +47,7 @@ export async function recordPlacementActivity(
             parentId: restored.parentId,
             sortOrder: restored.sortOrder,
             source,
-            movedDescendantCount:
-              plan.movedArtifactIds.length - plan.sourceArtifactIds.length,
+            movedDescendantCount: movedDescendantCount(plan),
           }
         : {
             field: "placement",
@@ -54,8 +56,7 @@ export async function recordPlacementActivity(
             position: plan.placement.position,
             targetArtifactId: plan.placement.targetArtifactId ?? null,
             source,
-            movedDescendantCount:
-              plan.movedArtifactIds.length - plan.sourceArtifactIds.length,
+            movedDescendantCount: movedDescendantCount(plan),
           };
     return {
       organizationId,
@@ -69,8 +70,7 @@ export async function recordPlacementActivity(
         parentId: beforeById.get(artifactId)?.parentId ?? null,
         sortOrder: beforeById.get(artifactId)?.sortOrder ?? null,
         source,
-        movedDescendantCount:
-          plan.movedArtifactIds.length - plan.sourceArtifactIds.length,
+        movedDescendantCount: movedDescendantCount(plan),
       },
       after: index === 0 && receipt ? { ...after, receipt } : after,
       transactionId,
@@ -100,7 +100,6 @@ export async function recordPlacementActivity(
   }
 }
 
-/** Capture every moved descendant when a placement crosses projects. */
 export async function captureMovedProjectChanges(
   tx: TransactionClient,
   organizationId: string,
@@ -120,7 +119,7 @@ export async function captureMovedProjectChanges(
   const artifactIds =
     plan.mode === "restore"
       ? (plan.restoreState?.rankRows.map((row) => row.artifactId) ?? [])
-      : plan.movedArtifactIds;
+      : writtenArtifactIds(plan);
   await captureBatchProjectChange({
     tx,
     organizationId,

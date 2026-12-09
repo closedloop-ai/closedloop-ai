@@ -3,7 +3,6 @@
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import {
   BranchIdentityAvailability,
-  branchPersonKey,
   type SourceCollaborators,
 } from "@repo/api/src/types/branch-identity";
 import type {
@@ -26,40 +25,45 @@ import {
 } from "@repo/app/documents/components/table/cells/cell-frame";
 import { TagsCell } from "@repo/app/documents/components/table/cells/tags-cell";
 import type { RowEditHandlers } from "@repo/app/documents/components/table/row-edit-context";
-import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
+import {
+  type DocumentRowData,
+  documentRowStatusEvidence,
+} from "@repo/app/documents/lib/artifact-row-adapter";
 import { documentArtifactStatusCapability } from "@repo/app/documents/lib/artifact-status-capability";
-import { getDocumentTypeLabel } from "@repo/app/documents/lib/document-navigation";
+import {
+  ArtifactProjectPresentation,
+  ArtifactProjectValue,
+} from "@repo/app/projects/components/artifact-project-value";
 import { ArtifactStatus as StatusControl } from "@repo/app/shared/components/artifact-status/artifact-status";
 import { artifactStatusReadOnlyReasonCopy } from "@repo/app/shared/components/artifact-status/artifact-status-editor";
-import { AssigneeAvatar } from "@repo/app/shared/components/assignee-avatar";
-import { Collaborators } from "@repo/app/shared/components/collaborators";
+import {
+  Collaborators,
+  closedLoopUserPersonKey,
+  collaboratorPeopleFromSource,
+} from "@repo/app/shared/components/collaborators";
 import { RelatedSessionsTableCell } from "@repo/app/shared/components/generic-artifact-surface/related-sessions-table-cell";
+import { getSessionRoute } from "@repo/app/shared/lib/artifact-detail-routes";
 import {
   ARTIFACT_PRIORITY_SUPPORT,
   ArtifactPrioritySurface,
+  ArtifactPriorityVariant,
 } from "@repo/app/shared/lib/artifact-priority-ownership";
 import {
   documentStatusFacet,
   documentStatusView,
 } from "@repo/app/shared/lib/artifact-status-adapter";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
-import {
-  getUserDisplayName,
-  UNASSIGNED_ASSIGNEE_LABEL,
-} from "@repo/app/shared/lib/user-utils";
-import {
-  CHIP_FOCUS_RING_CLASS,
-  Chip,
-} from "@repo/design-system/components/ui/chip";
+import { getUserDisplayName } from "@repo/app/shared/lib/user-utils";
+import { Chip } from "@repo/design-system/components/ui/chip";
 import { CountCell } from "@repo/design-system/components/ui/count-cell";
 import { DropdownMenuItem } from "@repo/design-system/components/ui/dropdown-menu";
 import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table-card";
 import { MonoIdCell } from "@repo/design-system/components/ui/mono-id-cell";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
-import { UserSelectPopover } from "@repo/design-system/components/ui/user-select-popover";
-import { cn } from "@repo/design-system/lib/utils";
 import { useOrgPath } from "@repo/navigation/use-org-path";
 import { MessageSquareIcon, UsersIcon } from "lucide-react";
+import { ISSUE_DEPENDENCIES_COLUMN_ID } from "../lib/artifact-dependency-counts";
+import { ArtifactOwnerEditor } from "./artifact-owner-editor";
 
 export function ArtifactListCell({
   columnId,
@@ -68,8 +72,10 @@ export function ArtifactListCell({
   commentCount,
   collaborators,
   collaboratorsLoading,
+  commentsLoading,
   relatedSessions,
   relatedLoading,
+  dependencyCount,
   statusTriggerVariant,
 }: {
   columnId: string;
@@ -79,47 +85,52 @@ export function ArtifactListCell({
   commentCount?: number;
   collaborators?: SourceCollaborators<string>;
   collaboratorsLoading?: boolean;
+  commentsLoading?: boolean;
   relatedSessions?: RelatedSessionsResult;
   relatedLoading?: boolean;
+  dependencyCount?: number;
   statusTriggerVariant?: typeof ArtifactStatusVariant.Icon;
 }) {
+  const singleWriteDenied =
+    document.statusMutation?.permissions?.[
+      DocumentStatusMutationOperation.Single
+    ] === false;
   if (columnId === "collaborators") {
-    if (collaboratorsLoading) {
-      return (
-        <Skeleton aria-label="Loading collaborators…" className="h-5 w-full" />
-      );
-    }
-    if (
-      !collaborators ||
-      collaborators.availability === BranchIdentityAvailability.Unavailable
-    ) {
-      return <GridEmptyValue title="Unavailable" />;
-    }
     return (
-      <Collaborators
-        people={collaborators.people.map((person) => ({
-          key: branchPersonKey(person),
-          name: person.displayName ?? person.login ?? person.id,
-          ...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
-        }))}
+      <ArtifactCollaboratorsCell
+        collaborators={collaborators}
+        loading={collaboratorsLoading}
+        ownerId={document.assigneeId}
       />
     );
   }
   if (columnId === "project") {
     return (
-      <span className="truncate text-sm">
-        {document.project?.name ?? <GridEmptyValue />}
-      </span>
+      <ArtifactProjectValue
+        artifactId={document.id}
+        clearable
+        presentation={ArtifactProjectPresentation.Cell}
+        projectId={document.projectId}
+        projectName={document.project?.name ?? null}
+        readOnly={singleWriteDenied}
+      />
     );
   }
   if (columnId === "priority") {
     return (
       <ArtifactPriorityEditor
+        className="flex min-w-0 items-center"
         onSelect={(priority) =>
-          editHandlers.onUpdatePriority?.(document.id, priority)
+          editHandlers.onUpdatePriority?.(
+            document.id,
+            priority,
+            ArtifactStatusEditSurface.InlineCell
+          )
         }
         priority={document.priority}
+        readOnly={singleWriteDenied}
         support={ARTIFACT_PRIORITY_SUPPORT[ArtifactPrioritySurface.Artifact]}
+        variant={ArtifactPriorityVariant.Label}
       />
     );
   }
@@ -129,12 +140,13 @@ export function ArtifactListCell({
     );
   }
   if (columnId === "status") {
+    const rawStatus = documentRowStatusEvidence(document);
     return (
       <StatusControl
         capability={documentArtifactStatusCapability({
           documentType: document.type,
           operation: DocumentStatusMutationOperation.Single,
-          rawStatus: document.status,
+          rawStatus,
           statusMutation: document.statusMutation,
         })}
         onCommit={(commit) =>
@@ -147,13 +159,11 @@ export function ArtifactListCell({
         surface={ArtifactStatusEditSurface.InlineCell}
         triggerVariant={statusTriggerVariant}
         variant={ArtifactStatusVariant.Editor}
-        view={documentStatusView(document.id, document.type, document.status)}
+        view={documentStatusView(document.id, document.type, rawStatus)}
       />
     );
   }
   if (columnId === "tags") {
-    // Every host renders this cell inside a grid cell, which draws the column
-    // divider; the Documents cell would otherwise draw a second one beside it.
     return (
       <DocumentCellFrameContext.Provider value={DocumentCellFrame.Host}>
         <TagsCell item={{ kind: "document", data: document }} />
@@ -172,7 +182,7 @@ export function ArtifactListCell({
       <CountCell
         count={commentCount}
         icon={<MessageSquareIcon aria-hidden className="size-3.5" />}
-        loading={collaboratorsLoading}
+        loading={commentsLoading ?? collaboratorsLoading}
         noun={{ one: "comment", other: "comments" }}
       />
     );
@@ -185,12 +195,8 @@ export function ArtifactListCell({
       />
     );
   }
-  if (columnId === "document-type") {
-    return (
-      <span className="truncate text-sm">
-        {getDocumentTypeLabel(document.type)}
-      </span>
-    );
+  if (columnId === ISSUE_DEPENDENCIES_COLUMN_ID) {
+    return <ArtifactListDependencyCount count={dependencyCount} />;
   }
   return <GridEmptyValue title="Unavailable" />;
 }
@@ -203,50 +209,15 @@ function ArtifactListOwner({
     Partial<Pick<DocumentWithProject, "latestVersion">>;
   editHandlers: RowEditHandlers;
 }) {
-  const owner = document.assignee;
-  const label = owner ? getUserDisplayName(owner) : UNASSIGNED_ASSIGNEE_LABEL;
-  const content = (
-    <span className="flex min-w-0 items-center gap-2 text-sm">
-      <AssigneeAvatar
-        assignee={owner}
-        className="size-5"
-        decorative
-        disableLink
-        disableTooltip
-      />
-      <span className="truncate">{label}</span>
-    </span>
-  );
-  if (!(editHandlers.onUpdateAssignee && editHandlers.teamMembers)) {
-    return content;
-  }
   return (
-    <UserSelectPopover
-      onSelect={(user) =>
-        editHandlers.onUpdateAssignee?.(document.id, user?.id ?? null)
+    <ArtifactOwnerEditor
+      onSelect={
+        editHandlers.onUpdateAssignee &&
+        ((user) =>
+          editHandlers.onUpdateAssignee?.(document.id, user?.id ?? null))
       }
-      trigger={
-        <button
-          aria-label={`Owner: ${label}`}
-          className={cn(
-            "flex min-w-0 items-center rounded-sm text-left hover:bg-muted",
-            CHIP_FOCUS_RING_CLASS
-          )}
-          type="button"
-        >
-          {content}
-        </button>
-      }
+      owner={document.assignee}
       users={editHandlers.teamMembers}
-      value={
-        owner
-          ? {
-              id: owner.id,
-              name: label,
-              avatarUrl: owner.avatarUrl ?? undefined,
-            }
-          : null
-      }
     />
   );
 }
@@ -260,9 +231,7 @@ export function ArtifactListRelatedSessions({
 }) {
   const orgPath = useOrgPath();
   if (isLoading) {
-    return (
-      <Skeleton aria-label="Loading related sessions…" className="h-5 w-full" />
-    );
+    return <DeferredCellLoading label="Loading related sessions…" />;
   }
   if (!data) {
     return <GridEmptyValue title="Unavailable" />;
@@ -277,7 +246,7 @@ export function ArtifactListRelatedSessions({
     );
   }
   const items = data.items.map((session) => ({
-    href: orgPath(`/sessions/${session.sessionArtifactId}`),
+    href: orgPath(getSessionRoute(session.sessionArtifactId)),
     id: session.sessionArtifactId,
     sessionSlug: session.slug ?? session.name ?? session.sessionArtifactId,
     occurredAt: session.contributedAt,
@@ -287,10 +256,6 @@ export function ArtifactListRelatedSessions({
     ...(session.owner?.avatarUrl
       ? { ownerAvatarUrl: session.owner.avatarUrl }
       : {}),
-    // ISS-10364: an unrecognized wire value fails open to ACTIVE, the same way
-    // `toBranchRowSession` folds the chip this cell reuses — there is no
-    // display-only "we don't know" word left. `rawStatus` below still carries
-    // the producer's spelling for the version-skew explanation.
     status: isRecognizedSessionStatus(session.status)
       ? session.status
       : SESSION_STATUS.ACTIVE,
@@ -308,14 +273,16 @@ export function ArtifactListStatusMenu({
   document: Pick<
     DocumentWithProject,
     "id" | "type" | "status" | "statusMutation"
-  >;
+  > &
+    Pick<DocumentRowData, "rawStatus">;
   editHandlers: RowEditHandlers;
   surface: ArtifactStatusEditSurface;
 }) {
+  const rawStatus = documentRowStatusEvidence(document);
   const capability = documentArtifactStatusCapability({
     documentType: document.type,
     operation: DocumentStatusMutationOperation.Single,
-    rawStatus: document.status,
+    rawStatus,
     statusMutation: document.statusMutation,
   });
   if (!capability.editable) {
@@ -327,7 +294,7 @@ export function ArtifactListStatusMenu({
   }
   return capability.allowedTargets.map((raw) => (
     <DropdownMenuItem
-      disabled={document.status === raw || !editHandlers.onUpdateStatus}
+      disabled={rawStatus === raw || !editHandlers.onUpdateStatus}
       key={raw}
       onSelect={() =>
         editHandlers.onUpdateStatus?.(
@@ -343,4 +310,46 @@ export function ArtifactListStatusMenu({
       />
     </DropdownMenuItem>
   ));
+}
+
+function ArtifactListDependencyCount({ count }: Readonly<{ count?: number }>) {
+  if (count === undefined) {
+    return <GridEmptyValue title="Unavailable" />;
+  }
+  return <span className="text-sm tabular-nums">{count}</span>;
+}
+
+function DeferredCellLoading({ label }: { label: string }) {
+  return (
+    <span className="flex w-full items-center">
+      <Skeleton aria-hidden className="h-5 w-full" />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
+export function ArtifactCollaboratorsCell({
+  collaborators,
+  loading,
+  ownerId,
+}: {
+  collaborators?: SourceCollaborators<string>;
+  loading?: boolean;
+  ownerId?: string | null;
+}) {
+  if (loading) {
+    return <DeferredCellLoading label="Loading collaborators…" />;
+  }
+  if (
+    !collaborators ||
+    collaborators.availability === BranchIdentityAvailability.Unavailable
+  ) {
+    return <GridEmptyValue title="Unavailable" />;
+  }
+  return (
+    <Collaborators
+      ownerKey={closedLoopUserPersonKey(ownerId)}
+      people={collaboratorPeopleFromSource(collaborators)}
+    />
+  );
 }

@@ -1,11 +1,3 @@
-/**
- * Edge coverage, guards, and Back history for the onboarding machine.
- *
- * The `DIAGRAM_EDGES` table below is the acceptance evidence for "every diagram
- * edge is represented by a typed event and guard": each row names one edge of
- * the PRD-689 finite-state diagram and asserts the machine takes it.
- */
-
 import {
   OnboardingEvent,
   type OnboardingEventInput,
@@ -79,7 +71,7 @@ const DIAGRAM_EDGES: readonly DiagramEdge[] = [
     to: OnboardingPhase.CreateOrganization,
   },
   {
-    edge: "Account --> ChooseOrganization: first user already in an organization",
+    edge: "Account --> SyncPolicy: first user already in an organization (Choose skipped, ISS-12476)",
     from: OnboardingPhase.Account,
     event: {
       type: OnboardingEvent.AccountEstablished,
@@ -89,7 +81,7 @@ const DIAGRAM_EDGES: readonly DiagramEdge[] = [
       membership: OrganizationMembership.FirstUser,
       organizationActive: KnownFlag.Yes,
     }),
-    to: OnboardingPhase.ChooseOrganization,
+    to: OnboardingPhase.SyncPolicy,
   },
   {
     edge: "Account --> ChooseOrganization: existing member",
@@ -204,18 +196,19 @@ const DIAGRAM_EDGES: readonly DiagramEdge[] = [
       host: OnboardingHost.Web,
       accountProvider: AccountProvider.Google,
       githubConnected: false,
+      organizationHasSyncedSessionData: KnownFlag.Yes,
     }),
     to: OnboardingPhase.ConnectGitHub,
   },
   {
     edge: "DownloadDesktop --> ConnectGitHub: Web + email + GitHub missing",
     from: OnboardingPhase.DownloadDesktop,
-    event: { type: OnboardingEvent.SkipDownload },
+    event: { type: OnboardingEvent.DownloadDesktopApp },
     ctx: context({
       host: OnboardingHost.Web,
       accountProvider: AccountProvider.Email,
       githubConnected: false,
-      membership: OrganizationMembership.ExistingMember,
+      organizationHasSyncedSessionData: KnownFlag.Yes,
     }),
     to: OnboardingPhase.ConnectGitHub,
   },
@@ -227,6 +220,7 @@ const DIAGRAM_EDGES: readonly DiagramEdge[] = [
       host: OnboardingHost.Web,
       accountProvider: null,
       githubConnected: false,
+      organizationHasSyncedSessionData: KnownFlag.Yes,
     }),
     to: OnboardingPhase.ConnectGitHub,
   },
@@ -238,18 +232,7 @@ const DIAGRAM_EDGES: readonly DiagramEdge[] = [
       host: OnboardingHost.Web,
       accountProvider: AccountProvider.GitHub,
       githubConnected: true,
-    }),
-    to: OnboardingPhase.DashboardAvailable,
-  },
-  {
-    edge: "DownloadDesktop --> Complete: eligible Web user skips, GitHub already connected",
-    from: OnboardingPhase.DownloadDesktop,
-    event: { type: OnboardingEvent.SkipDownload },
-    ctx: context({
-      host: OnboardingHost.Web,
-      accountProvider: AccountProvider.GitHub,
-      githubConnected: true,
-      membership: OrganizationMembership.ExistingMember,
+      organizationHasSyncedSessionData: KnownFlag.Yes,
     }),
     to: OnboardingPhase.DashboardAvailable,
   },
@@ -399,21 +382,21 @@ describe("guards", () => {
     });
   });
 
-  it("blocks the download skip for the organization's first user", () => {
-    const result = transitionOnboarding(
-      stateAt(OnboardingPhase.DownloadDesktop),
-      { type: OnboardingEvent.SkipDownload },
-      context({
-        host: OnboardingHost.Web,
-        membership: OrganizationMembership.FirstUser,
-      })
-    );
+  it.each(Object.values(OrganizationMembership))(
+    "refuses the download skip for a %s reader",
+    (membership) => {
+      const result = transitionOnboarding(
+        stateAt(OnboardingPhase.DownloadDesktop),
+        { type: OnboardingEvent.SkipDownload },
+        context({ host: OnboardingHost.Web, membership })
+      );
 
-    expect(result).toEqual({
-      status: "rejected",
-      reason: OnboardingRejection.GuardBlocked,
-    });
-  });
+      expect(result).toEqual({
+        status: "rejected",
+        reason: OnboardingRejection.NotAllowedFromPhase,
+      });
+    }
+  );
 
   it("rejects an event that has no edge out of the current phase", () => {
     const result = transitionOnboarding(
@@ -435,7 +418,6 @@ describe("guards", () => {
         type: OnboardingEvent.ResumePendingStep,
         step: PendingOnboardingStep.InviteTeam,
       },
-      // The account is skipped, so create-account outranks invite-team.
       context({
         host: OnboardingHost.Desktop,
         accountStatus: AccountStatus.Skipped,
@@ -464,12 +446,6 @@ describe("guards", () => {
   });
 });
 
-/**
- * ISS-8349 review (T4). Back was handled before the phase was consulted, so a
- * completed run could walk Ready -> DashboardTour -> DashboardAvailable and on
- * into the blocking setup screens it had already finished. Back is documented
- * as a blocking-flow control, so the non-blocking phases must refuse it.
- */
 describe("Back is refused outside the blocking flow", () => {
   const NON_BLOCKING_PHASES: readonly OnboardingPhase[] = [
     OnboardingPhase.DashboardAvailable,
@@ -504,8 +480,8 @@ describe("Back is refused outside the blocking flow", () => {
       accountStatus: AccountStatus.Established,
       accountProvider: AccountProvider.Google,
       membership: OrganizationMembership.ExistingMember,
+      organizationHasSyncedSessionData: KnownFlag.Yes,
     });
-    // Walk a real run to Ready, so the history genuinely holds the setup phases.
     let state = move(
       stateAt(OnboardingPhase.Welcome),
       { type: OnboardingEvent.Start },
@@ -513,10 +489,7 @@ describe("Back is refused outside the blocking flow", () => {
     );
     state = move(state, { type: OnboardingEvent.OrganizationReady }, ctx);
     state = move(state, { type: OnboardingEvent.SkipInvitations }, ctx);
-    state = move(state, { type: OnboardingEvent.SkipDownload }, ctx);
-    // ISS-11254: this Google run owes the GitHub step, so the download gate
-    // exits into it rather than to the Dashboard. The walk has to take the real
-    // step, or it never reaches the finished run whose Back this pins.
+    state = move(state, { type: OnboardingEvent.DownloadDesktopApp }, ctx);
     expect(state.phase).toBe(OnboardingPhase.ConnectGitHub);
     state = move(state, { type: OnboardingEvent.ConnectGitHub }, ctx);
     state = move(state, { type: OnboardingEvent.DashboardEntered }, ctx);
@@ -525,7 +498,6 @@ describe("Back is refused outside the blocking flow", () => {
     expect(state.history).toContain(OnboardingPhase.DownloadDesktop);
     expect(state.history).toContain(OnboardingPhase.ConnectGitHub);
 
-    // Three Backs is the reviewer's walk: Ready, tour, Dashboard, then setup.
     for (let step = 0; step < 3; step += 1) {
       const result = transitionOnboarding(
         state,
@@ -616,7 +588,7 @@ describe("Back history", () => {
     },
     {
       membership: OrganizationMembership.ExistingMember,
-      organizationActive: KnownFlag.Yes,
+      organizationActive: KnownFlag.Unknown,
       organizationPhase: OnboardingPhase.ChooseOrganization,
     },
   ])(
@@ -652,9 +624,32 @@ describe("Back history", () => {
     }
   );
 
+  it("returns from the sync policy to the Account step when Choose was skipped", () => {
+    const ctx = context({
+      host: OnboardingHost.Desktop,
+      membership: OrganizationMembership.ExistingMember,
+      organizationActive: KnownFlag.Yes,
+    });
+    const atSyncPolicy = move(
+      stateAt(OnboardingPhase.Account, {
+        history: [OnboardingPhase.Welcome, OnboardingPhase.SessionDiscovery],
+      }),
+      {
+        type: OnboardingEvent.AccountEstablished,
+        provider: AccountProvider.GitHub,
+      },
+      ctx
+    );
+    expect(atSyncPolicy.phase).toBe(OnboardingPhase.SyncPolicy);
+    expect(atSyncPolicy.history).not.toContain(
+      OnboardingPhase.ChooseOrganization
+    );
+    expect(move(atSyncPolicy, { type: OnboardingEvent.Back }, ctx).phase).toBe(
+      OnboardingPhase.Account
+    );
+  });
+
   it("never invents a phase the run did not visit", () => {
-    // Web skips discovery, so Back out of Account lands on Welcome, not on the
-    // Desktop-only screen between them in the diagram.
     const ctx = context({ host: OnboardingHost.Web });
     const state = move(
       move(
@@ -736,13 +731,6 @@ describe("Back history", () => {
   });
 });
 
-/**
- * ISS-8349 review (T1). `SkipAccount` is the only path that defers the account
- * step, and it reaches the Dashboard WITHOUT running the
- * organization/sync/invite tail. Routing the later resumed account back to the
- * Dashboard therefore stranded the user on a Dashboard with no organization,
- * with no remaining route to `CreateOrganization` or `ChooseOrganization`.
- */
 describe("skipping the account and resuming it later", () => {
   const RESUME_MEMBERSHIPS: readonly {
     membership: OrganizationMembership;
@@ -765,7 +753,6 @@ describe("skipping the account and resuming it later", () => {
         membership,
         accountStatus: AccountStatus.None,
       });
-      // The Desktop skip walk, exactly as a user takes it.
       const started = move(
         stateAt(OnboardingPhase.Welcome),
         { type: OnboardingEvent.Start },
@@ -784,7 +771,6 @@ describe("skipping the account and resuming it later", () => {
       expect(skipped.phase).toBe(OnboardingPhase.DashboardAvailable);
       expect(skipped.organizationEstablished).toBe(false);
 
-      // The account is now the outstanding step the completion card offers.
       const deferred = context({
         host: OnboardingHost.Desktop,
         membership,
@@ -822,8 +808,6 @@ describe("skipping the account and resuming it later", () => {
       );
 
       expect(established.phase).toBe(organizationPhase);
-      // The deferred tail is not a single resumed step, so the rest of it
-      // (sync policy, invitations, GitHub) plays out normally.
       expect(established.resuming).toBe(false);
     });
   }
@@ -878,13 +862,6 @@ describe("isBlockingPhase", () => {
   });
 });
 
-/**
- * ISS-8349 review (T3). The dispatch used to end in a bare
- * `return transitionFromReady(...)`, so any phase not explicitly matched —
- * including a phase added later — silently inherited Ready's behavior.
- * `PHASE_TRANSITIONS` is now an exhaustive `Record`, so a new phase fails
- * `tsc` until it is mapped; these pin the runtime half.
- */
 describe("phase dispatch is exhaustive", () => {
   const ALL_PHASES: readonly OnboardingPhase[] = Object.values(OnboardingPhase);
 
@@ -908,8 +885,6 @@ describe("phase dispatch is exhaustive", () => {
 
   it("rejects an out-of-phase event from every phase rather than falling through", () => {
     const ctx = context();
-    // `Start` has an edge out of Welcome only. A phase reaching the old Ready
-    // fallback answers StepNotPending instead of NotAllowedFromPhase.
     for (const phase of ALL_PHASES) {
       if (phase === OnboardingPhase.Welcome) {
         continue;
@@ -928,11 +903,6 @@ describe("phase dispatch is exhaustive", () => {
   });
 });
 
-/**
- * ISS-10624-era Desktop builds stored the sync step right after Welcome, and
- * that position still restores, so its Continue must keep the order it was
- * recorded in rather than skip discovery, the account, and the organization.
- */
 describe("a sync step stored in the ISS-10624 order", () => {
   it("continues to discovery and then the account, not to invitations", () => {
     const ctx = context({

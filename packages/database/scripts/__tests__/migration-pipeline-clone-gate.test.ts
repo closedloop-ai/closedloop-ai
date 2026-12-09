@@ -20,10 +20,6 @@ const REFRESHED_URL =
   "postgresql://user:fresh@db.example.com:5432/cl?sslmode=require";
 const FEATURE_REF = "feat/iss-5285-clone";
 
-/**
- * Every collaborator stubbed so a test exercises the pipeline's own branching
- * and nothing else. Overrides are merged on top per test.
- */
 function makeDeps(
   overrides: Partial<MigrationPipelineDeps> = {}
 ): MigrationPipelineDeps {
@@ -31,8 +27,6 @@ function makeDeps(
     ensureSchemaExists: vi.fn(() => Promise.resolve(true)),
     upsertSchemaRegistry: vi.fn(() => Promise.resolve()),
     probePreviewSchemaAtHead: vi.fn(() => Promise.resolve(false)),
-    // ISS-11785: a clone-first build needs the gate acquired and the replay of
-    // public's migrations to complete; either failing fails the run.
     withMigrationSerializeLock: vi.fn((opts, fn) => {
       opts.onOutcome?.(MigrateGateOutcome.Acquired, 1);
       return fn();
@@ -74,7 +68,6 @@ describe("post-clone URL refresh (ISS-5285)", () => {
       PREVIEW_SCHEMA,
       expect.anything()
     );
-    // The clone itself still uses the original URL — it runs before expiry.
     expect(deps.cloneDataFromPublic).toHaveBeenCalledWith(
       BASE_URL,
       PREVIEW_SCHEMA
@@ -134,9 +127,6 @@ describe("post-clone URL refresh (ISS-5285)", () => {
   });
 
   it("still falls back when the refresh rejects with a non-Error", async () => {
-    // A rejected promise can carry anything. Stringifying rather than reading
-    // .message keeps the warning readable instead of logging "undefined", and
-    // the fallback must still hand the original url downstream.
     const deps = makeDeps({
       refreshDatabaseUrl: vi.fn(() => Promise.reject("sts down")),
     });
@@ -160,29 +150,9 @@ describe("post-clone URL refresh (ISS-5285)", () => {
   });
 });
 
-// ————————————————————————————————————————————————————————————————————————————
-// ISS-6466 — a stale preview must be reset and RE-CLONED, not silently kept.
-//
-// Driven over the REAL pre-stamp and the REAL P3005 recovery; only Postgres and
-// the Prisma CLI are faked. THE FIXTURE'S STARTING STATE IS THE TEST: an
-// EXISTING preview schema (`isNew: false`) holding a table and NO
-// `_prisma_migrations`. A fixture that starts empty reaches the clone through
-// `isNew`, and one with intact history needs no reset — both pass under the
-// broken ordering, which is why the defect shipped.
-//
-// `fakeDeploy` encodes exactly one rule: `prisma migrate deploy` raises P3005
-// when the target schema holds a base table and has no migration history. That
-// rule was MEASURED against Prisma 7.8.0 on a real Postgres rather than assumed
-// — a preview schema holding only a sequence, an enum, a view or a function
-// deployed straight through; a bare `scratch` table raised P3005; and that same
-// schema with `_prisma_migrations` pre-created deployed cleanly to completion,
-// which is the silent success this ticket is about.
-// ————————————————————————————————————————————————————————————————————————————
-
 const STALE_TABLE = "scratch";
 const MIGRATIONS_TABLE = "_prisma_migrations";
 
-/** A one-schema stand-in for Postgres: just the set of base tables it holds. */
 function makeFakeSchema(initialTables: string[]) {
   const tables = new Set(initialTables);
   const hasOtherTables = () =>
@@ -192,9 +162,6 @@ function makeFakeSchema(initialTables: string[]) {
     connect: () => Promise.resolve(),
     end: () => Promise.resolve(),
     query: (text: string) => {
-      // Matched against the production statement itself, so a change to the
-      // probe's SQL or its row alias reaches this fake instead of leaving it
-      // answering a contract production no longer speaks.
       if (text === TABLES_WITHOUT_MIGRATION_HISTORY_SQL) {
         return Promise.resolve({
           rows: [
@@ -231,10 +198,6 @@ function makeStalePreviewWiring(state: ReturnType<typeof makeFakeSchema>) {
       logger: { log: () => undefined, warn: () => undefined },
     });
 
-  // Production binds the recovery re-stamp with `freshSchema: true`
-  // (migration-pipeline.ts), which is what keeps the plain-build entries OUT of
-  // the post-reset stamp per ISS-6814. Mirrored here or this test would drive
-  // the opposite scope on the one route it claims to cover end to end.
   const recoveryPrestamp = (databaseUrl: string, schema: string | null) =>
     prestamp(databaseUrl, schema, { freshSchema: true });
 
@@ -280,9 +243,6 @@ describe("stale preview schema is reset and re-cloned (ISS-6466)", () => {
       runMigrate: wiring.runMigrate,
     });
 
-    // Fixture check, not a behavioral claim: confirms the schema really starts
-    // in the defective shape, so a mis-built fixture cannot make the assertions
-    // below pass for the wrong reason.
     expect(state.tables.has(MIGRATIONS_TABLE)).toBe(false);
     expect(state.hasOtherTables()).toBe(true);
 
@@ -294,10 +254,8 @@ describe("stale preview schema is reset and re-cloned (ISS-6466)", () => {
       deps
     );
 
-    // The reset actually fired — not merely "the clone was reached somehow".
     expect(wiring.resetSchema).toHaveBeenCalledTimes(1);
     expect(result.didReset).toBe(true);
-    // `isNew` is false above, so this call cannot be the fresh-schema path.
     expect(deps.cloneDataFromPublic).toHaveBeenCalledWith(
       BASE_URL,
       PREVIEW_SCHEMA
@@ -305,8 +263,6 @@ describe("stale preview schema is reset and re-cloned (ISS-6466)", () => {
   });
 
   it("leaves a genuinely migrated preview alone: no reset, no re-clone", async () => {
-    // The discriminating half. Without it, a pipeline that cloned on every
-    // deploy would satisfy the assertion above.
     const state = makeFakeSchema([STALE_TABLE, MIGRATIONS_TABLE]);
     const wiring = makeStalePreviewWiring(state);
     const deps = makeDeps({

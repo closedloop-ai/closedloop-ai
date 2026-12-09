@@ -1,10 +1,3 @@
-/**
- * ISS-11596 (PLN-2165 T-3.1): `getResolvedClaudePathAsync()` answers exactly
- * what `getResolvedClaudePath()` answers in every branch, so the two main-thread
- * callers that moved to it (`attemptLlmCommit`, `runBootstrapProcess`) spawn
- * the same binary. The async export does not exist before this change, which
- * is why this pin is not part of the call-site characterization files.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -19,9 +12,9 @@ import {
   setShellPathForTest,
   withShellPathEnvForTest,
 } from "../src/server/shell-path.js";
-import { createGitOpTempDirs } from "./helpers/git-gateway-op-harness.js";
+import { createRealpathTempDirs } from "./helpers/realpath-temp-dirs.js";
 
-const { makeTempDir } = createGitOpTempDirs("iss11596-claude-pair-");
+const { makeTempDir } = createRealpathTempDirs("iss11596-claude-pair-");
 
 afterEach(() => {
   configureBinaryPathsResolver(null);
@@ -35,7 +28,6 @@ async function executable(dir: string, name: string): Promise<string> {
   return file;
 }
 
-/** Both resolvers' answers, read with `pathDir` as the login-shell PATH. */
 async function bothAnswers(pathDir: string): Promise<[string, string]> {
   return await withShellPathEnvForTest(
     { ...process.env, PATH: pathDir },

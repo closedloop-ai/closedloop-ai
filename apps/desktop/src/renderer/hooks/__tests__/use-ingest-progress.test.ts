@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseIngest, parseMaintenance } from "../use-ingest-progress";
 
-// The runtime status payload is produced by collectorManager.getIngestProgress()
-// in the main process (same-version, same package) and projected here. These
-// tests pin the producer/consumer shape so the two never drift, and the
-// null-degradation for a not-yet-ready runtime.
 describe("parseIngest", () => {
   it("returns the ingest projection verbatim for a well-formed payload", () => {
     const ingest = {
@@ -28,9 +24,6 @@ describe("parseIngest", () => {
   });
 });
 
-// The maintenance payload is produced by the runtime's getMaintenanceProgress()
-// (FEA-2264) and projected here. These tests pin the producer/consumer shape so
-// the first-launch banner's maintenance window can never drift.
 describe("parseMaintenance", () => {
   it("returns the maintenance projection verbatim for a well-formed payload", () => {
     expect(

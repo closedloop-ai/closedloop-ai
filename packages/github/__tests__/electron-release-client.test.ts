@@ -43,15 +43,12 @@ import {
   ZIP_ASSET,
 } from "./electron-release-fixtures";
 
-// The two ring channel lists, as `desktopReleaseChannelsForRing` returns them.
 const PROMOTED_ONLY = [DesktopReleaseChannel] as const;
 const CANDIDATE_FIRST = [
   DesktopReleaseCandidateChannel,
   DesktopReleaseChannel,
 ] as const;
 
-// Declared above the suites because `it.each` reads the table while the
-// describe body runs.
 const GITHUB_CLIENT_ENTRY_POINTS: [string, () => Promise<unknown>][] = [
   ["getLatestElectronRelease", () => getLatestElectronRelease()],
   [
@@ -79,8 +76,6 @@ describe("getLatestElectronRelease", () => {
       "a Uint8Array view",
       (metadataJson) => new TextEncoder().encode(metadataJson),
     ],
-    // Pins current behavior; a Buffer is an ArrayBuffer view, so it decodes
-    // through the view arm and the later Buffer.isBuffer arm is unreachable.
     ["a Buffer", (metadataJson) => Buffer.from(metadataJson, "utf8")],
     ["an already-parsed object", () => makeMetadata()],
   ])(
@@ -126,9 +121,6 @@ describe("getLatestElectronRelease", () => {
   });
 
   it("rethrows a listing failure without logging it", async () => {
-    // Pins current behavior; looks odd because the handler returns the
-    // selection promise instead of awaiting it, so every failure raised after
-    // the Octokit resolves escapes the catch block that logs.
     vi.mocked(getAuthenticatedOctokit).mockResolvedValue(
       makeOctokit({
         listReleases: vi.fn(() =>
@@ -172,11 +164,6 @@ describe("getLatestElectronUpdaterFeed", () => {
     });
   });
 
-  /**
-   * ISS-9165 — the channel argument has to reach `getReleaseByTag`, not just be
-   * accepted. Everything between the route and here returns a feed either way,
-   * so this is the only place the wrong channel is observable.
-   */
   it("reads the candidate release when asked for the candidate channel", async () => {
     const getReleaseByTag = vi.fn(async () => ({
       data: toGitHubRelease(
@@ -200,15 +187,6 @@ describe("getLatestElectronUpdaterFeed", () => {
     });
   });
 
-  /**
-   * ISS-9165 — the internal ring's fallback, and the reason this change is safe
-   * to land before the candidate workflow exists.
-   *
-   * `desktop-candidate` has no release until the candidate workflow first
-   * publishes it, and it is legitimately re-pointed by hand when a candidate is
-   * bad. Without this fallback both windows 404 the updater feed for every
-   * internal-ring install — which is every ClosedLoop staff machine.
-   */
   it("falls back to the promoted channel when the candidate release does not exist", async () => {
     const getReleaseByTag = vi.fn(({ tag }: { tag: string }) => {
       if (tag === DesktopReleaseCandidateChannel) {
@@ -232,8 +210,6 @@ describe("getLatestElectronUpdaterFeed", () => {
     await expect(getLatestElectronUpdaterFeed(CANDIDATE_FIRST)).resolves.toBe(
       FEED_TEXT
     );
-    // Order matters: the candidate is asked for FIRST, so a published candidate
-    // always wins and the fallback only runs when there is nothing to win with.
     expect(getReleaseByTag.mock.calls.map(([args]) => args.tag)).toEqual([
       DesktopReleaseCandidateChannel,
       DesktopReleaseChannel,
@@ -316,7 +292,6 @@ describe("getLatestElectronUpdaterFeed", () => {
     await expect(getLatestElectronUpdaterFeed(PROMOTED_ONLY)).rejects.toThrow(
       "Server Error"
     );
-    // ISS-12175: a 5xx is retried exactly once, then still surfaces.
     expect(getReleaseByTag).toHaveBeenCalledTimes(2);
     expect(mockLogError).toHaveBeenCalledWith(expect.any(String), {
       error: "Server Error",
@@ -324,12 +299,6 @@ describe("getLatestElectronUpdaterFeed", () => {
     });
   });
 
-  /**
-   * ISS-12175: the two prod failure points in the 2026-09-30 to 10-07 window —
-   * an empty-bodied 500 on the feed asset download and a 503 on the
-   * installation lookup. One blip must not cost the client its feed, and only
-   * the call that failed is repeated.
-   */
   it.each([
     ["the feed asset download", 500, "request", { auth: 1, request: 2 }],
     ["the installation lookup", 503, "auth", { auth: 2, request: 1 }],
@@ -363,8 +332,6 @@ describe("getLatestElectronUpdaterFeed", () => {
     }
   );
 
-  // 403, not 404: a feed 404 re-lists the channel once (ISS-12173), which
-  // would read the asset a second time for a reason other than a retry.
   it("does not retry a 4xx from GitHub", async () => {
     const request = vi.fn(() =>
       Promise.reject(Object.assign(new Error("Forbidden"), { status: 403 }))
@@ -628,8 +595,6 @@ type MockAssetRequestOptions = {
 
 type MockGitHubOperation = (...args: never[]) => unknown;
 
-// Payload keys stay snake_case: this is GitHub's REST wire format, which the
-// release readers map into the camelCase DesktopRelease shape.
 function toGitHubRelease(release: DesktopRelease) {
   return {
     tag_name: release.tagName,
@@ -662,10 +627,6 @@ function resetGitHubClientMocks() {
   mockLogError.mockClear();
 }
 
-/**
- * The channel as listed just before a publish uploads the staged feed, then as
- * re-listed after the swap: the live feed's id is deleted in between.
- */
 function mockFeedSwapRelisting() {
   const stale = makeDesktopRelease({ tagName: DesktopReleaseChannel });
   const relisted = makeDesktopRelease({

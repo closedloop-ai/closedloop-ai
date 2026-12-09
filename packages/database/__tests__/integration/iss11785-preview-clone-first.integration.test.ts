@@ -1,21 +1,3 @@
-/**
- * ISS-11785 replay, against real Postgres and the real pipeline: a preview schema
- * built from a `public` shaped like stage `public` on 2026-09-30.
- *
- * Each case creates its own database, whose `public` holds the migrations a PR's
- * base had applied plus the rows stage held: an organization, and the legacy
- * Engineer View comment that broke the prod deploy (ISS-11749) — a NATIVE-thread
- * body with no `type`, which no rule in `20260930150000_iss11212_comment_contract_core`
- * classifies. The PR's tree is that base plus one migration. Then the pipeline
- * builds the PR's preview schema exactly as `/preview-schemas/ensure` does, minus
- * the seed (a `pnpm` spawn this suite does not need).
- *
- * - #8187's migration fails the build on the cloned legacy row.
- * - A migration with no data dependency builds, over the cloned rows.
- *
- * Skips when DATABASE_URL is unset.
- */
-
 import { randomUUID } from "node:crypto";
 import {
   cpSync,
@@ -56,15 +38,30 @@ const PRISMA_ENTRY = path.join(
   "index.js"
 );
 
-/** #8187: ISS-11212's comment contract, whose backfill raises on an unclassified body. */
-const ISS11212_MIGRATION = "20260930150000_iss11212_comment_contract_core";
-/** One nullable ADD COLUMN: no dependency on any row. */
+const { ISS11212_MIGRATION } = vi.hoisted(() => ({
+  ISS11212_MIGRATION: "20260930150000_iss11212_comment_contract_core",
+}));
+
+vi.mock(
+  "../../scripts/preview-heavy-migrations-core.mjs",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../scripts/preview-heavy-migrations-core.mjs")
+      >();
+    return {
+      ...actual,
+      PREVIEW_PLAIN_BUILD_CONCURRENT_INDEX_MIGRATIONS:
+        actual.PREVIEW_PLAIN_BUILD_CONCURRENT_INDEX_MIGRATIONS.filter(
+          (name) => name <= ISS11212_MIGRATION
+        ),
+    };
+  }
+);
 const NO_DATA_MIGRATION =
   "20260930003000_iss11427_monitored_activity_held_since";
-/** The migration before it, and so its base. */
 const NO_DATA_BASE_TIP =
   "20260929210000_iss11322_claude_code_telemetry_families";
-/** #8187's base: main's last migration before it merged is the one above. */
 const ISS11212_BASE_TIP = NO_DATA_MIGRATION;
 
 const ISS11212_INVARIANT_RE =
@@ -97,7 +94,6 @@ function databaseUrl(database: string, schema?: string): string {
   return url.toString();
 }
 
-/** Every shipped migration up to and including `tip`, in order. */
 function migrationsThrough(tip: string): string[] {
   return readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name <= tip)
@@ -118,7 +114,6 @@ async function withClient<T>(
   }
 }
 
-/** A Prisma project whose migrations directory is exactly `names`. */
 function writeProject(names: string[]): { dir: string; migrationsDir: string } {
   const dir = mkdtempSync(path.join(tmpdir(), "iss11785-project-"));
   const migrationsDir = path.join(dir, "migrations");
@@ -132,10 +127,6 @@ function writeProject(names: string[]): { dir: string; migrationsDir: string } {
   return { dir, migrationsDir };
 }
 
-/**
- * Stage `public` as of the PR's base: every base migration applied and recorded
- * the way Prisma records it, then the rows stage held.
- */
 async function buildStagePublic(url: string, base: string[]): Promise<void> {
   await withClient(url, async (client) => {
     await client.query(ensureMigrationsTableSql(PUBLIC_MIGRATIONS));
@@ -190,7 +181,6 @@ describe.skipIf(!DATABASE_URL)(
       await withClient(requireUrl(), (client) =>
         client.query(`CREATE DATABASE ${quoteIdentifier(database)}`)
       );
-      // The CLI as an entrypoint under this node, not whatever `prisma` PATH holds.
       previousPrismaEntry = process.env[PRISMA_CLI_ENTRY_ENV];
       process.env[PRISMA_CLI_ENTRY_ENV] = PRISMA_ENTRY;
       vi.spyOn(console, "log").mockImplementation(() => undefined);

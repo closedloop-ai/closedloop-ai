@@ -7,14 +7,6 @@ import {
   useEditorSession,
 } from "../use-editor-session";
 
-/**
- * ISS-7058. `isEditorReady` is set from exactly one place on the Liveblocks
- * path — the Y.Doc sync callback — so a room that never syncs leaves it false
- * forever. The scaffold hides the editor body while it is false, so without a
- * timeout the user gets an invisible zero-height body and no error, on every
- * PRD/ISS/Plan detail screen. These pin the timeout that turns that silence
- * into a stated failure.
- */
 function createArtifact(latestVersion = 1): DocumentDetail {
   const now = new Date("2026-06-12T00:00:00.000Z");
   return {
@@ -112,12 +104,6 @@ describe("useEditorSession editor-ready timeout", () => {
     expect(result.current.hasEditorReadyTimedOut).toBe(false);
   });
 
-  // The scaffold remounts the editor subtree on `key={currentVersion}` while
-  // the containers switch versions without remounting the scaffold, so the
-  // version the user selects gets a brand-new Y.Doc sync. Readiness latched by
-  // the PREVIOUS version says nothing about it — and if it carried over, the
-  // timeout never armed and a failed resync was silent again, which is the whole
-  // defect this PR exists to remove.
   test("arms a fresh timeout for the version the user switches to", () => {
     const { rerender, result } = renderHook(
       ({ currentVersion }) =>
@@ -138,8 +124,6 @@ describe("useEditorSession editor-ready timeout", () => {
     expect(result.current.hasEditorReadyTimedOut).toBe(true);
   });
 
-  // Returning to a version that once succeeded is still a fresh mount, so its
-  // readiness has to be re-earned rather than resurrected.
   test("does not resurrect readiness when the user switches back", () => {
     const { rerender, result } = renderHook(
       ({ currentVersion }) =>
@@ -155,8 +139,6 @@ describe("useEditorSession editor-ready timeout", () => {
     expect(result.current.isEditorReady).toBe(false);
   });
 
-  // A verdict belongs to the version that earned it. Carrying a failure into
-  // the next version would condemn it before its own window had even opened.
   test("does not carry a failure verdict into the next version", () => {
     const { rerender, result } = renderHook(
       ({ currentVersion }) =>

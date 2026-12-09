@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * PRD-722 (ISS-9349): `EditableReferenceCell` is a thin adapter over the
- * reference champion, `InlineReferenceCell`. The adapter still owns the slug
- * and title filter, how a target and its relationship render, the toast with
- * its undo, and the words; the trigger's name, the empty state and the option
- * role are now the champion's.
- */
-
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { LinkIcon } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -135,7 +127,6 @@ function stubLayout(containerWidth: number, chipWidth: number) {
   );
 }
 
-/** The champion dispatches each commit a microtask after the pick. */
 async function flushCommits() {
   await act(async () => {
     await Promise.resolve();
@@ -377,13 +368,11 @@ describe("ResponsiveReferenceList fitting", () => {
   });
 
   it("fits the last badge without reserving room for an overflow counter", () => {
-    // 50 + 4 + 50 + 4 + 50 = 158: fits only because the final chip reserves no counter.
     expect(renderFitted(158)).toBe(3);
     expect(screen.queryByText(OVERFLOW_COUNTER)).toBeNull();
   });
 
   it("keeps a too-wide first badge shrinkable so the overflow counter stays in the cell", () => {
-    // 60px: the first 50px badge plus the 34px overflow reserve does not fit.
     expect(renderFitted(60)).toBe(1);
     expect(screen.getByText(OVERFLOW_COUNTER)).toHaveTextContent("+2");
     const [first] = screen.getAllByRole("link");
@@ -437,7 +426,6 @@ describe("ResponsiveReferenceList fitting", () => {
       />
     );
 
-    // pins current behavior; looks odd because the unmounted third badge leaves a null measurement slot, so the fit still reserves an overflow counter and hides a second badge that would fit in 104px
     expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(screen.getByText(OVERFLOW_COUNTER)).toHaveTextContent("+1");
   });
@@ -532,7 +520,6 @@ describe("ResponsiveReferenceList badges", () => {
     );
     const links = screen.getAllByRole("link");
 
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(links.map((link) => link.textContent)).toEqual([
       "A3:04 pm",
       "P09/20",

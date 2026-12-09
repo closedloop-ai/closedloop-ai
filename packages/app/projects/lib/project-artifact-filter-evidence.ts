@@ -2,9 +2,9 @@ import { ArtifactType } from "@repo/api/src/types/artifact";
 import type { ArtifactCollaboratorEntry } from "@repo/api/src/types/artifact-collaborators";
 import type { CustomFieldFilter } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-model";
 import type { ArtifactListShellController } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
+import { projectArtifactCommentCount } from "./project-artifact-list-helpers";
 import type { ProjectArtifactReadModel } from "./project-artifact-read-model";
 
-/** Unknown optional evidence cannot answer an active field filter. */
 export function projectArtifactFilterEvidenceUnavailable(
   model: ProjectArtifactReadModel,
   ids: readonly string[],
@@ -27,12 +27,9 @@ export function projectArtifactFilterEvidenceUnavailable(
     if (!artifact) {
       return true;
     }
-    if (controller.filters.tags.length > 0 && artifact.tags === undefined) {
-      return true;
-    }
     if (
       activeExtensions.has("comments") &&
-      people.get(id)?.commentCount === undefined
+      projectArtifactCommentCount(artifact, people.get(id)) === undefined
     ) {
       return true;
     }

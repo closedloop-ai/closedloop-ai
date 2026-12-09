@@ -75,6 +75,7 @@ describe("list controller manual ordering", () => {
           artifacts,
           compareArtifacts: (left, right) => left.id.localeCompare(right.id),
           filteredArtifacts: artifacts,
+          filterKey: "",
           filtersActive: false,
           hierarchy: { maxVisibleLevels: 4 },
           sortActive: false,

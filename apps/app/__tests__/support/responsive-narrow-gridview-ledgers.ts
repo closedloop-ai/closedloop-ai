@@ -29,7 +29,6 @@ export type ResponsiveNarrowGridviewAuditRow = {
   paths: readonly string[];
 };
 
-/** ISS-9377: tracked decomposition of every approved PRD-727 behavior. */
 export const RESPONSIVE_NARROW_GRIDVIEW_AUDIT_LEDGER = [
   {
     behavior: "Viewport-based one-column Name projection",
@@ -125,7 +124,6 @@ export type ResponsiveNarrowGridviewInformationRule = {
   wide: string;
 };
 
-/** ISS-9520: the information-preservation contract across responsive forms. */
 export const RESPONSIVE_NARROW_GRIDVIEW_INFORMATION_RULES = [
   {
     id: "RNG-INFO-001",

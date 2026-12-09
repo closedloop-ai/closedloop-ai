@@ -4,9 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthStatus } from "../../../../shared/contracts";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
 import { SessionsView } from "../SessionsView";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import { SessionsViewTestProviders } from "./fixtures/sessions-view-render-fixture";
-
-/** A pending request never turns into an error or offers Retry on a timer. */
 
 const hooks = vi.hoisted(() => ({
   useAgentSessionAnalytics: vi.fn(),
@@ -27,7 +26,6 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessionAnalytics: hooks.useAgentSessionAnalytics,
   useAgentSessionsPageData: hooks.useAgentSessionsPageData,
   useAgentSessionUsage: hooks.useAgentSessionUsage,
-  // ISS-7249: Retry cancels the exact list read before refetching it.
   useCancelAgentSessionsPageData: () => () => undefined,
 }));
 
@@ -40,8 +38,6 @@ vi.mock("../../../hooks/use-ingest-progress", () => ({
 }));
 
 vi.mock("../../../hooks/use-file-access-blocks", () => ({
-  // FEA-3639: SessionsView now renders the file-access banner, which reads this
-  // hook. No block in these tests → empty, so the banner renders nothing.
   useFileAccessBlocks: () => [],
 }));
 
@@ -55,23 +51,11 @@ vi.mock("@repo/app/agents/hooks/use-sessions-view-state", () => ({
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
-  // ISS-4890/4906/4901 + ISS-4887: the shared table and summary strip read
-  // their gates OPTIONALLY, so this module mock must expose both hooks or the
-  // whole subtree throws on the missing export. Both resolve OFF here, which
-  // is the flag default and the behavior these tests assert.
   useFeatureFlagEnabledOptional: () => false,
-  // FEA-4201: the readiness-carrying read. `isReady` is settled-ness, not
-  // enabled-ness, and the real desktop port settles ASYNCHRONOUSLY — the
-  // signed-in account's PostHog assignment arrives over the IPC bridge. This
-  // mock pins it settled so the suites exercise the resolved state; `enabled`
-  // mirrors this suite's own set.
   useFeatureFlagGate: () => ({
     enabled: false,
     isReady: true,
   }),
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port, so this exhaustive module mock owes it an entry
-  // too. Same answer as the required gate above.
   useFeatureFlagGateOptional: () => ({
     enabled: false,
     isReady: true,
@@ -86,10 +70,6 @@ vi.mock("@repo/navigation/use-navigation", () => ({
   useNavigation: () => navigation,
 }));
 
-// SessionsView composes the surface-agnostic navigation Link (via the errored
-// empty's recovery action). Stub it as a plain anchor so the view mounts without
-// a NavigationProvider ancestor. (The hard-stall surface exercised here carries
-// only Retry — the recovery Link is deliberately not threaded into it.)
 vi.mock("@repo/navigation/link", () => ({
   Link: ({
     href,
@@ -119,8 +99,6 @@ vi.mock("../agent-coaching-tips", () => ({
 
 vi.mock("../../../shared-agent-sessions/desktop-app-core-provider", () => ({
   useDesktopAppCoreMode: () => DesktopAppCoreMode.Cloud,
-  // ISS-5477: SessionsView derives the read-source badge detail from the
-  // same provider, so this factory has to answer for it too.
   useDesktopLocalReadReason: () => undefined,
 }));
 
@@ -153,6 +131,7 @@ describe("SessionsView loading stall (FEA-3639)", () => {
     });
     hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
     hooks.useSessionsViewState.mockReturnValue({
+      rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
       isViewReady: true,
       sortKey: null,
       sortDir: "desc",
@@ -160,8 +139,6 @@ describe("SessionsView loading stall (FEA-3639)", () => {
       setSort: vi.fn(),
       toggleColumn: vi.fn(),
     });
-    // The list read is wedged: loading, with no data and no settled error — the
-    // exact shape a hung db-host IPC read produces (no query-level timeout).
     hooks.useAgentSessionsPageData.mockReturnValue({
       data: undefined,
       isLoading: true,
@@ -182,9 +159,6 @@ describe("SessionsView loading stall (FEA-3639)", () => {
       isError: false,
     });
     hooks.useIngestProgress.mockReturnValue(null);
-    // Local monitor status is irrelevant in cloud mode (displayState collapses to
-    // "ready"); resolve it deterministically so its poll doesn't churn the fake
-    // clock.
     Object.defineProperty(window, "desktopApi", {
       configurable: true,
       value: {

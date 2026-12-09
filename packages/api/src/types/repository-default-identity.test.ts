@@ -347,9 +347,6 @@ describe("repository default identity", () => {
     expect(normalized?.provenance.mechanism).toBe(GitHubFetchMechanism.Unknown);
     expect(normalized?.provenance.credentialOwnerId).toBe(credentialOwnerId);
     expect(normalized?.provenance.eventAt).toBe("2026-08-10T19:59:00.000Z");
-    // trigger/credentialType were left at their known, valid authority()
-    // values, so the compatibility fallback's normalizeConstValue lookup must
-    // preserve them rather than collapsing every field to Unknown.
     expect(normalized?.provenance.trigger).toBe(GitHubFetchTrigger.UserAction);
     expect(normalized?.provenance.credentialType).toBe(
       GitHubFetchCredentialType.GitHubApp
@@ -841,10 +838,6 @@ describe("repository default identity", () => {
   });
 
   it("falls back to an unknown reason when the persisted observedAt is not a valid ISO instant", () => {
-    // pins current behavior; looks odd because normalizePersistedInstant does
-    // not validate string format, only that a Date is finite — an already-
-    // string column value is passed through unchanged and only rejected later
-    // by the ISO-datetime schema check.
     const normalized = normalizePersistedRepositoryDefaultAuthority(
       authority().repository,
       persistedColumns({ defaultBranchObservedAt: "not-a-real-date" })

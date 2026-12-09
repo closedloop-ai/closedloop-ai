@@ -15,7 +15,6 @@ const providerErrorSchema = z.object({
   response: z.object({ status: z.number().int().optional() }).optional(),
 });
 
-/** Provider operation whose resource identity controls 404 classification. */
 export const SelectedPullRequestProviderOperation = {
   PullRequest: "pull_request",
   SelectedRevision: "selected_revision",
@@ -23,13 +22,11 @@ export const SelectedPullRequestProviderOperation = {
 export type SelectedPullRequestProviderOperation =
   (typeof SelectedPullRequestProviderOperation)[keyof typeof SelectedPullRequestProviderOperation];
 
-/** Typed selected-PR provider failure without an evidence result wrapper. */
 export type SelectedPullRequestProviderFailure = {
   reason: SelectedPullRequestEvidenceUnavailableReason;
   retryAfterSeconds?: number | null;
 };
 
-/** Classify a selected-PR provider failure without exposing provider text. */
 export function classifySelectedPullRequestProviderFailure(
   error: unknown
 ): Exclude<
@@ -44,7 +41,6 @@ export function classifySelectedPullRequestProviderFailure(
   );
 }
 
-/** Classify a provider error using the resource read that actually failed. */
 export function classifySelectedPullRequestProviderError(
   error: unknown,
   operation: SelectedPullRequestProviderOperation
@@ -58,12 +54,6 @@ export function classifySelectedPullRequestProviderError(
   const status = parsed.success
     ? (parsed.data.status ?? parsed.data.response?.status)
     : undefined;
-  // A 401 is the provider's authoritative verdict on the credential, while
-  // rate-limit detection is a heuristic over provider message text. Classifying
-  // the heuristic first told consumers to back off a credential that will never
-  // succeed again instead of prompting reauthentication. 403 is deliberately
-  // left below: GitHub really does report secondary rate limits as 403, so
-  // there the heuristic must keep outranking the insufficient-scope reading.
   if (status === 401) {
     return failure(
       SelectedPullRequestEvidenceUnavailableReason.CredentialUnauthorized
@@ -105,12 +95,6 @@ function unavailableFromFailure(
   };
 }
 
-/**
- * Rate-limit failure for a generic classification, or null when that
- * classification carries no rate-limit meaning and status-based handling below
- * should decide. Exhaustive so a newly added classification member fails
- * typecheck here rather than silently falling through to `ProviderFailure`.
- */
 function rateLimitedFailure(
   classification: GitHubProviderErrorClassification
 ): SelectedPullRequestProviderFailure | null {

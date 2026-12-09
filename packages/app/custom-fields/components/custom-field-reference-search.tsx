@@ -8,20 +8,11 @@ import type {
   CustomFieldWithOptions,
 } from "@repo/api/src/types/custom-field";
 import { ReferenceTargetSource } from "@repo/api/src/types/custom-field";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { useDebouncedValue } from "@repo/app/shared/hooks/use-debounced-value";
-import { CUSTOM_FIELD_EDITOR_CONTRACTS_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { Button } from "@repo/design-system/components/ui/button";
+import { CheckIcon, LinkIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-/**
- * The search half of a REFERENCE custom-field cell: the debounced query, the
- * load on open, the failure and retry, and which targets the field can hold.
- *
- * Shared by the legacy reference editor and the champion adapter
- * (`shared-reference-custom-field-cell.tsx`), so the two cannot disagree about
- * which targets a row is offered or what a failed load says.
- */
 export function useCustomFieldReferenceSearch({
   field,
   loadOptions,
@@ -37,9 +28,38 @@ export function useCustomFieldReferenceSearch({
   ownerEntityId: string;
   value?: CustomFieldValueDetail;
 }) {
-  const excludeOwner = useFeatureFlagEnabledOptional(
-    CUSTOM_FIELD_EDITOR_CONTRACTS_FEATURE_FLAG_KEY
+  const search = useReferenceTargetSearch({ loadOptions, open });
+  const normalizedQuery = search.query.trim().toLowerCase();
+  const selectedOptions = (value?.referenceValues ?? []).filter((target) =>
+    referenceTargetMatchesQuery(target, normalizedQuery)
   );
+  const availableOptions = loadOptions
+    ? mergeReferenceTargets(search.targets, selectedOptions)
+    : options;
+  const matchingOptions = availableOptions
+    .filter((target) => !(target.id === ownerEntityId))
+    .filter((target) => referenceTargetMatchesField(field, target))
+    .filter((target) => referenceTargetMatchesQuery(target, normalizedQuery));
+
+  return {
+    hasMore: search.hasMore,
+    isSearching: search.isSearching,
+    loadError: search.loadError,
+    matchingOptions,
+    query: search.query,
+    setQuery: search.setQuery,
+    reset: search.reset,
+    retry: search.retry,
+  };
+}
+
+export function useReferenceTargetSearch({
+  loadOptions,
+  open,
+}: {
+  loadOptions?: (query: string) => Promise<CustomFieldReferenceSearchResponse>;
+  open: boolean;
+}) {
   const [query, setQuery] = useState("");
   const [loadedOptions, setLoadedOptions] = useState<
     readonly CustomFieldReferenceTarget[]
@@ -53,20 +73,6 @@ export function useCustomFieldReferenceSearch({
     () => ({ query: debouncedQuery.trim(), retryToken }),
     [debouncedQuery, retryToken]
   );
-  const normalizedQuery = query.trim().toLowerCase();
-  const selectedOptions = (value?.referenceValues ?? []).filter((target) =>
-    referenceTargetMatchesQuery(target, normalizedQuery)
-  );
-  const availableOptions = loadOptions
-    ? mergeReferenceTargets(loadedOptions, selectedOptions)
-    : options;
-  const matchingOptions = availableOptions
-    // ISS-8214: `resolveAndValidateReferenceTargets` rejects a target equal to
-    // the owning entity, so listing this row could only ever produce a save the
-    // API refuses.
-    .filter((target) => !(excludeOwner && target.id === ownerEntityId))
-    .filter((target) => referenceTargetMatchesField(field, target))
-    .filter((target) => referenceTargetMatchesQuery(target, normalizedQuery));
   const isSearching =
     isLoading || (loadOptions !== undefined && query !== debouncedQuery);
 
@@ -107,10 +113,9 @@ export function useCustomFieldReferenceSearch({
     hasMore,
     isSearching,
     loadError,
-    matchingOptions,
     query,
     setQuery,
-    /** What closing the editor forgets: the query and a failed load. */
+    targets: loadedOptions,
     reset: () => {
       setQuery("");
       setLoadError(false);
@@ -119,11 +124,66 @@ export function useCustomFieldReferenceSearch({
   };
 }
 
-/**
- * What the list says instead of offering targets: a failed load with its
- * retry, a load in flight, or nothing to offer. `null` when there are targets
- * to list.
- */
+export function ReferenceSearchPanel({
+  error,
+  hasMore,
+  isLoading,
+  lockedIds,
+  multiple,
+  onChoose,
+  onQueryChange,
+  onRetry,
+  options,
+  query,
+  searchLabel,
+  selectedIds,
+}: {
+  error: boolean;
+  hasMore: boolean;
+  isLoading: boolean;
+  lockedIds?: ReadonlySet<string>;
+  multiple: boolean;
+  onChoose: (targetId: string) => void;
+  onQueryChange: (query: string) => void;
+  onRetry: () => void;
+  options: readonly CustomFieldReferenceTarget[];
+  query: string;
+  searchLabel: string;
+  selectedIds: readonly string[];
+}) {
+  return (
+    <>
+      <div className="border-b p-2">
+        <div className="flex items-center gap-2 rounded-md border bg-background px-2">
+          <LinkIcon aria-hidden className="size-4 text-muted-foreground" />
+          <input
+            aria-label={searchLabel}
+            autoFocus
+            className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="Search references…"
+            value={query}
+          />
+        </div>
+      </div>
+      <div className="max-h-72 overflow-y-auto p-1">
+        <ReferenceSearchResults
+          error={error}
+          hasMore={hasMore}
+          isLoading={isLoading}
+          lockedIds={lockedIds}
+          multiple={multiple}
+          onChoose={onChoose}
+          onRetry={onRetry}
+          options={options}
+          query={query}
+          selectedIds={selectedIds}
+        />
+      </div>
+    </>
+  );
+}
+
 export function ReferenceSearchStatus({
   error,
   isLoading,
@@ -172,7 +232,6 @@ export function ReferenceSearchStatus({
   return null;
 }
 
-/** Said under a list the server cut short. */
 export function ReferenceSearchMoreHint({ hasMore }: { hasMore: boolean }) {
   if (!hasMore) {
     return null;
@@ -210,7 +269,7 @@ function referenceTargetMatchesField(
   );
 }
 
-function referenceTargetMatchesQuery(
+export function referenceTargetMatchesQuery(
   target: CustomFieldReferenceTarget,
   normalizedQuery: string
 ): boolean {
@@ -219,7 +278,7 @@ function referenceTargetMatchesQuery(
     .includes(normalizedQuery);
 }
 
-function mergeReferenceTargets(
+export function mergeReferenceTargets(
   options: readonly CustomFieldReferenceTarget[],
   selectedOptions: readonly CustomFieldReferenceTarget[]
 ): CustomFieldReferenceTarget[] {
@@ -230,4 +289,93 @@ function mergeReferenceTargets(
     }
   }
   return [...merged.values()];
+}
+
+function ReferenceSearchResults({
+  error,
+  hasMore,
+  isLoading,
+  lockedIds,
+  multiple,
+  onChoose,
+  onRetry,
+  options,
+  query,
+  selectedIds,
+}: {
+  error: boolean;
+  hasMore: boolean;
+  isLoading: boolean;
+  lockedIds?: ReadonlySet<string>;
+  multiple: boolean;
+  onChoose: (targetId: string) => void;
+  onRetry: () => void;
+  options: readonly CustomFieldReferenceTarget[];
+  query: string;
+  selectedIds: readonly string[];
+}) {
+  const status = (
+    <ReferenceSearchStatus
+      error={error}
+      isLoading={isLoading}
+      onRetry={onRetry}
+      optionCount={options.length}
+      query={query}
+    />
+  );
+  if (error || isLoading || options.length === 0) {
+    return status;
+  }
+  return (
+    <>
+      {options.map((target) => {
+        const locked = lockedIds?.has(target.id) === true;
+        const selected = locked || selectedIds.includes(target.id);
+        return (
+          <button
+            aria-disabled={locked ? "true" : undefined}
+            aria-pressed={multiple ? selected : undefined}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-muted aria-disabled:cursor-default aria-disabled:opacity-60 aria-disabled:hover:bg-transparent"
+            key={target.id}
+            onClick={() => {
+              if (!locked) {
+                onChoose(target.id);
+              }
+            }}
+            type="button"
+          >
+            <span className="shrink-0 font-mono text-muted-foreground text-xs">
+              {target.slug ?? target.id}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {target.name}
+            </span>
+            {selected ? <CheckIcon aria-hidden className="size-4" /> : null}
+          </button>
+        );
+      })}
+      <ReferenceSearchMoreHint hasMore={hasMore} />
+    </>
+  );
+}
+
+export function ReferenceSearchFooter({
+  count,
+  onDone,
+}: {
+  count: number;
+  onDone: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between border-t px-3 py-2">
+      <span className="text-muted-foreground text-xs">{count} selected</span>
+      <button
+        className="rounded-md px-2 py-1 font-medium text-sm hover:bg-muted"
+        onClick={onDone}
+        type="button"
+      >
+        Done
+      </button>
+    </div>
+  );
 }

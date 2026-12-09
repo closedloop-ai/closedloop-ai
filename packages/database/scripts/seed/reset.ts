@@ -46,9 +46,6 @@ export type ResetScope = {
   documentDetailIds: string[];
   branchArtifactIds: string[];
   pullRequestDetailIds: string[];
-  loopIds: string[];
-  computeTargetIds: string[];
-  desktopCommandIds: string[];
   agentSessionIds: string[];
   customFieldIds: string[];
   customFieldEnumOptionIds: string[];
@@ -56,9 +53,6 @@ export type ResetScope = {
   githubInstallationIds: string[];
   githubRepositoryIds: string[];
   agentIds: string[];
-  // CatalogItem supersedes Agent (T-21.1): org-scoped catalog items (source='org_custom').
-  // Curated/global items (organizationId IS NULL or source='curated') are never reset.
-  catalogItemIds: string[];
 };
 
 export type ResetVerificationSnapshot = {
@@ -151,12 +145,6 @@ function mergeResetScopes(left: ResetScope, right: ResetScope): ResetScope {
       left.pullRequestDetailIds,
       right.pullRequestDetailIds
     ),
-    loopIds: mergeIds(left.loopIds, right.loopIds),
-    computeTargetIds: mergeIds(left.computeTargetIds, right.computeTargetIds),
-    desktopCommandIds: mergeIds(
-      left.desktopCommandIds,
-      right.desktopCommandIds
-    ),
     agentSessionIds: mergeIds(left.agentSessionIds, right.agentSessionIds),
     customFieldIds: mergeIds(left.customFieldIds, right.customFieldIds),
     customFieldEnumOptionIds: mergeIds(
@@ -173,7 +161,6 @@ function mergeResetScopes(left: ResetScope, right: ResetScope): ResetScope {
       right.githubRepositoryIds
     ),
     agentIds: mergeIds(left.agentIds, right.agentIds),
-    catalogItemIds: mergeIds(left.catalogItemIds, right.catalogItemIds),
   };
 }
 
@@ -200,13 +187,10 @@ async function collectResetScope(
     projects,
     teams,
     artifacts,
-    loops,
-    computeTargets,
     customFields,
     tags,
     githubInstallations,
     agents,
-    catalogItems,
   ] = await Promise.all([
     prisma.project.findMany({
       where: { organizationId },
@@ -214,11 +198,6 @@ async function collectResetScope(
     }),
     prisma.team.findMany({ where: { organizationId }, select: { id: true } }),
     prisma.artifact.findMany({
-      where: { organizationId },
-      select: { id: true },
-    }),
-    prisma.loop.findMany({ where: { organizationId }, select: { id: true } }),
-    prisma.computeTarget.findMany({
       where: { organizationId },
       select: { id: true },
     }),
@@ -232,31 +211,20 @@ async function collectResetScope(
       select: { id: true },
     }),
     prisma.agent.findMany({ where: { organizationId }, select: { id: true } }),
-    // Collect only org-custom CatalogItems (source='org_custom') for this org.
-    // Curated/global items (organizationId IS NULL or source!='org_custom') are
-    // never org-reset — they are read-only ClosedLoop-managed records.
-    prisma.catalogItem.findMany({
-      where: { organizationId, source: "org_custom" },
-      select: { id: true },
-    }),
   ]);
 
   const projectIds = projects.map(({ id }) => id);
   const teamIds = teams.map(({ id }) => id);
   const artifactIds = artifacts.map(({ id }) => id);
-  const loopIds = loops.map(({ id }) => id);
-  const computeTargetIds = computeTargets.map(({ id }) => id);
   const customFieldIds = customFields.map(({ id }) => id);
   const tagIds = tags.map(({ id }) => id);
   const githubInstallationIds = githubInstallations.map(({ id }) => id);
   const agentIds = agents.map(({ id }) => id);
-  const catalogItemIds = catalogItems.map(({ id }) => id);
 
   const [
     documentDetails,
     branchDetails,
     pullRequestDetails,
-    desktopCommands,
     agentSessions,
     customFieldEnumOptions,
     githubRepositories,
@@ -271,10 +239,6 @@ async function collectResetScope(
     }),
     prisma.pullRequestDetail.findMany({
       where: { branchArtifactId: { in: artifactIds } },
-      select: { id: true },
-    }),
-    prisma.desktopCommand.findMany({
-      where: { computeTargetId: { in: computeTargetIds } },
       select: { id: true },
     }),
     prisma.sessionDetail.findMany({
@@ -298,9 +262,6 @@ async function collectResetScope(
     documentDetailIds: documentDetails.map(({ artifactId }) => artifactId),
     branchArtifactIds: branchDetails.map(({ artifactId }) => artifactId),
     pullRequestDetailIds: pullRequestDetails.map(({ id }) => id),
-    loopIds,
-    computeTargetIds,
-    desktopCommandIds: desktopCommands.map(({ id }) => id),
     agentSessionIds: agentSessions.map(({ artifactId }) => artifactId),
     customFieldIds,
     customFieldEnumOptionIds: customFieldEnumOptions.map(({ id }) => id),
@@ -308,7 +269,6 @@ async function collectResetScope(
     githubInstallationIds,
     githubRepositoryIds: githubRepositories.map(({ id }) => id),
     agentIds,
-    catalogItemIds,
   };
 }
 
@@ -319,22 +279,6 @@ async function deleteResettableRows(
 ): Promise<ResetModelCount[]> {
   const counts: ResetModelCount[] = [];
 
-  await deleteAndRecord(counts, "DesktopCommandEvent", () =>
-    prisma.desktopCommandEvent.deleteMany({
-      where: { commandId: { in: scope.desktopCommandIds } },
-    })
-  );
-  await deleteAndRecord(counts, "LoopExecutionCredentialConsumption", () =>
-    prisma.loopExecutionCredentialConsumption.deleteMany({
-      where: {
-        OR: [
-          { commandId: { in: scope.desktopCommandIds } },
-          { loopId: { in: scope.loopIds } },
-          { computeTargetId: { in: scope.computeTargetIds } },
-        ],
-      },
-    })
-  );
   await deleteAndRecord(counts, "AgentSessionEvent", () =>
     prisma.agentSessionEvent.deleteMany({
       where: { agentSessionId: { in: scope.agentSessionIds } },
@@ -343,14 +287,6 @@ async function deleteResettableRows(
   await deleteAndRecord(counts, "AgentSessionTokenUsage", () =>
     prisma.agentSessionTokenUsage.deleteMany({
       where: { agentSessionId: { in: scope.agentSessionIds } },
-    })
-  );
-  await deleteAndRecord(counts, "ComputeTargetHealthCheck", () =>
-    prisma.computeTargetHealthCheck.deleteMany({ where: { organizationId } })
-  );
-  await deleteAndRecord(counts, "DesktopCommand", () =>
-    prisma.desktopCommand.deleteMany({
-      where: { id: { in: scope.desktopCommandIds } },
     })
   );
   await deleteAndRecord(counts, "SessionDetail", () =>
@@ -368,9 +304,6 @@ async function deleteResettableRows(
   await deleteAndRecord(counts, "OAuthRefreshToken", () =>
     prisma.oAuthRefreshToken.deleteMany({ where: { organizationId } })
   );
-  await deleteAndRecord(counts, "UserPublicKey", () =>
-    prisma.userPublicKey.deleteMany({ where: { organizationId } })
-  );
   await deleteAndRecord(counts, "DesktopOnboardingAttempt", () =>
     prisma.desktopOnboardingAttempt.deleteMany({ where: { organizationId } })
   );
@@ -380,11 +313,6 @@ async function deleteResettableRows(
     })
   );
 
-  // Comment/thread sub-trees: scope through the org-owned CommentThread relation
-  // rather than materialized id lists. The perf profile produces 75k+ comments
-  // per org; an `IN (...)` predicate with that many bind parameters exceeds
-  // Postgres' 65535 parameter limit and breaks mid-reset. Relation predicates
-  // push the join into a single bounded WHERE clause.
   await deleteAndRecord(counts, "GitHubCommentProjection", () =>
     prisma.gitHubCommentProjection.deleteMany({
       where: { threadProjection: { thread: { organizationId } } },
@@ -438,24 +366,10 @@ async function deleteResettableRows(
   await deleteAndRecord(counts, "TagArtifact", () =>
     prisma.tagArtifact.deleteMany({ where: { tagId: { in: scope.tagIds } } })
   );
-  await deleteAndRecord(counts, "TagLoop", () =>
-    prisma.tagLoop.deleteMany({ where: { tagId: { in: scope.tagIds } } })
-  );
   await deleteAndRecord(counts, "Tag", () =>
     prisma.tag.deleteMany({ where: { organizationId } })
   );
 
-  await deleteAndRecord(counts, "JudgeHumanScore", () =>
-    prisma.judgeHumanScore.deleteMany({ where: { organizationId } })
-  );
-  await deleteAndRecord(counts, "JudgeScore", () =>
-    prisma.judgeScore.deleteMany({
-      where: { evaluation: { organizationId } },
-    })
-  );
-  await deleteAndRecord(counts, "ArtifactEvaluation", () =>
-    prisma.artifactEvaluation.deleteMany({ where: { organizationId } })
-  );
   await deleteAndRecord(counts, "ArtifactRating", () =>
     prisma.artifactRating.deleteMany({ where: { organizationId } })
   );
@@ -477,11 +391,6 @@ async function deleteResettableRows(
   await deleteAndRecord(counts, "ArtifactLink", () =>
     prisma.artifactLink.deleteMany({ where: { organizationId } })
   );
-  await deleteAndRecord(counts, "DocumentGenerationStatusDismissal", () =>
-    prisma.documentGenerationStatusDismissal.deleteMany({
-      where: { artifactId: { in: scope.artifactIds } },
-    })
-  );
   await deleteAndRecord(counts, "GitHubPRReview", () =>
     prisma.gitHubPRReview.deleteMany({
       where: { pullRequestId: { in: scope.pullRequestDetailIds } },
@@ -492,11 +401,6 @@ async function deleteResettableRows(
       where: { branchArtifactId: { in: scope.branchArtifactIds } },
     })
   );
-  // Explicitly delete BranchStatusCheck so the row count is reported in the
-  // reset summary and the delete/count list-sync test can catch leftover rows
-  // when the cascade relationship changes. The schema already cascades on
-  // BranchDetail delete, but a silent cascade hides scope drift from operators
-  // and reviewers.
   await deleteAndRecord(counts, "BranchStatusCheck", () =>
     prisma.branchStatusCheck.deleteMany({
       where: { branchArtifactId: { in: scope.branchArtifactIds } },
@@ -530,22 +434,6 @@ async function deleteResettableRows(
     prisma.documentDetail.deleteMany({
       where: { artifactId: { in: scope.documentDetailIds } },
     })
-  );
-
-  await deleteAndRecord(counts, "LoopEvent", () =>
-    prisma.loopEvent.deleteMany({ where: { loopId: { in: scope.loopIds } } })
-  );
-  await deleteAndRecord(counts, "LoopTokenRefresh", () =>
-    prisma.loopTokenRefresh.deleteMany({
-      where: { loopId: { in: scope.loopIds } },
-    })
-  );
-  await prisma.loop.updateMany({
-    where: { id: { in: scope.loopIds } },
-    data: { computeTargetId: null, parentLoopId: null },
-  });
-  await deleteAndRecord(counts, "Loop", () =>
-    prisma.loop.deleteMany({ where: { organizationId } })
   );
 
   await deleteAndRecord(counts, "LinearSubtask", () =>
@@ -613,22 +501,6 @@ async function deleteResettableRows(
   await deleteAndRecord(counts, "Agent", () =>
     prisma.agent.deleteMany({ where: { organizationId } })
   );
-  // CatalogItem supersedes Agent (T-21.1). Delete org-custom CatalogItemVersions
-  // first (child), then CatalogItems (parent). Curated/global items are excluded
-  // from the scope collection (source='org_custom' filter in collectResetScope).
-  await deleteAndRecord(counts, "CatalogItemVersion", () =>
-    prisma.catalogItemVersion.deleteMany({
-      where: { catalogItemId: { in: scope.catalogItemIds } },
-    })
-  );
-  await deleteAndRecord(counts, "CatalogItem", () =>
-    prisma.catalogItem.deleteMany({
-      where: { id: { in: scope.catalogItemIds } },
-    })
-  );
-  await deleteAndRecord(counts, "RepoBootstrapConfig", () =>
-    prisma.repoBootstrapConfig.deleteMany({ where: { organizationId } })
-  );
   await deleteAndRecord(counts, "SlugCounter", () =>
     prisma.slugCounter.deleteMany({ where: { organizationId } })
   );
@@ -639,9 +511,6 @@ async function deleteResettableRows(
     prisma.prompt.deleteMany({ where: { organizationId } })
   );
 
-  // These global/no-owner tables are intentionally excluded: OAuthRevokedToken,
-  // OAuthRateLimit, LocalGatewayChallengeJti, and PreviewSchema. They do not
-  // have a safe organization ownership path in schema.prisma.
   return counts;
 }
 

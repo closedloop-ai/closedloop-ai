@@ -4,11 +4,6 @@ import {
   firstActivityTFromSessions,
 } from "./branch-lead-time-activity";
 
-/**
- * Literals rather than values derived from the helper: the expected instant is
- * the contract this module owns, so an expectation computed the way the
- * implementation computes it would agree with any mistake it makes.
- */
 const FIRST_START = "2026-07-03T04:00:00.000Z";
 const SECOND_START = "2026-07-03T04:30:00.000Z";
 
@@ -18,9 +13,6 @@ function sessions(...startedAt: string[]) {
 
 describe("firstActivityTFromSessions (ISS-8821)", () => {
   it("reports the EARLIEST session start, not the latest", () => {
-    // Two starts, deliberately unordered and deliberately different: a
-    // single-session fixture passes under both the shipped defect (return the
-    // branch's last-active instant) and a max-instead-of-min mistake.
     expect(
       firstActivityTFromSessions(sessions(SECOND_START, FIRST_START))
     ).toBe(FIRST_START);

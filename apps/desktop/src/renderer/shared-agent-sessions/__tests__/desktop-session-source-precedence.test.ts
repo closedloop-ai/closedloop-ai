@@ -4,6 +4,7 @@ import {
 } from "@repo/api/src/types/agent-session";
 import { AgentSessionListCapability } from "@repo/api/src/types/agent-session-list-contract";
 import { ReadSource } from "@repo/api/src/types/read-source";
+import type { BasicUser } from "@repo/api/src/types/user";
 import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
 import { describe, expect, it } from "vitest";
 import {
@@ -23,9 +24,14 @@ function row(
   id: string,
   externalSessionId: unknown,
   name: string,
-  options: { computeTargetId?: string; updatedAt?: Date } = {}
+  options: {
+    computeTargetId?: string;
+    updatedAt?: Date;
+    createdBy?: BasicUser;
+  } = {}
 ) {
   return createAgentSessionListItemFixture({
+    ...(options.createdBy ? { createdBy: options.createdBy } : {}),
     ...(options.computeTargetId
       ? {
           computeTarget: {
@@ -358,4 +364,58 @@ describe("Desktop Sessions source precedence", () => {
     }
     expect(mixed.items.map((item) => item.id)).toEqual(["local-26"]);
   });
+
+  it.each([
+    ["the canonical machine", "target-a"],
+    ["the other machine", "target-b"],
+  ])(
+    "ISS-12817 AC2 a cached merged row and the local copy of its session are one row, on %s",
+    (_label, localTargetId) => {
+      const merged = row("copy-a", "shared-session", "Copy A", {
+        computeTargetId: "target-a",
+        createdBy: OWNER,
+      });
+      const local = response([
+        row("local", "shared-session", "Local", {
+          computeTargetId: localTargetId,
+          createdBy: OWNER,
+        }),
+      ]);
+
+      const page = reconcileDesktopSessionsFallback({
+        cachedCloud: response([merged]),
+        limit: 25,
+        local,
+      });
+
+      expect(page.items).toHaveLength(1);
+    }
+  );
+
+  it("ISS-12817 keeps another owner's session with the same external id as its own row", () => {
+    const cloud = row("cloud", "shared-session", "Cloud", {
+      computeTargetId: "target-a",
+      createdBy: OWNER,
+    });
+    const local = row("local", "shared-session", "Local", {
+      computeTargetId: "target-b",
+      createdBy: { ...OWNER, id: "user-2" },
+    });
+
+    const page = reconcileDesktopSessionsFallback({
+      cachedCloud: response([cloud]),
+      limit: 25,
+      local: response([local]),
+    });
+
+    expect(page.items.map((item) => item.id)).toEqual(["cloud", "local"]);
+  });
 });
+
+const OWNER: BasicUser = {
+  id: "user-1",
+  email: "owner@example.com",
+  firstName: "Ada",
+  lastName: "Lovelace",
+  avatarUrl: null,
+};

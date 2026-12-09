@@ -1,15 +1,3 @@
-/**
- * ISS-9082: the composition root must actually give the lifecycle heartbeat a
- * capture-status reader.
- *
- * `getAgentMonitorRuntimeStatus` is optional on the lifecycle options, because a
- * caller with no verdict must omit the attribute rather than invent one — which
- * means dropping this one property from `desktop-services.ts` leaves every
- * behavior test in `agent-monitor-capture-alive-heartbeat.test.ts` green while
- * shipping the exact silence ISS-8906 ran a day in. That is the link this
- * guards, and it is the only one no runnable test can reach: the composition
- * root statically imports `electron`, so it cannot be constructed here.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { appHostAccessor } from "./desktop-app-host-ast-helpers.js";
@@ -36,8 +24,6 @@ test("the composition root reads the capture status off the app host", () => {
   );
   const reader = initializerCall(initializer);
   assert.ok(reader, "the capture-status reader calls nothing");
-  // Read through the host on each call rather than snapshotted at composition
-  // time: a runtime that fails after boot must be reported by the next tick.
   assert.equal(
     reader.deferred,
     true,
@@ -50,15 +36,6 @@ test("the composition root reads the capture status off the app host", () => {
   );
 });
 
-/**
- * ISS-9082 review: the host accessor must fold the terminal capture-failure
- * flag in, not read the DB-runtime `kind` alone.
- *
- * This is a second, independent link no runnable test reaches — `app.ts`
- * statically imports `electron` — and reverting it to the bare `.kind` read
- * leaves the helper's own unit tests green while restoring the false-healthy
- * heartbeat.
- */
 test("the app host derives capture liveness rather than reading the DB-runtime kind", () => {
   const initializer = appHostAccessor(CAPTURE_STATUS_ACCESSOR);
   assert.ok(initializer, `${CAPTURE_STATUS_ACCESSOR} is not on the app host`);

@@ -25,15 +25,6 @@ import {
 } from "../agent-sessions-live-bridge";
 import { AgentSessionsDataSourceProvider } from "../provider";
 
-/**
- * ISS-9553 — the sessions list must converge on RENDERED CONTENT after a sync.
- *
- * The sibling suite asserts which keys the bridge hands `invalidateQueries`.
- * That proves a request was issued, not that a reader stops seeing pre-sync
- * rows — and "reader still looking at stale rows in a settled view" is the whole
- * defect class. This drives the production hook and asserts on what it renders.
- */
-
 let hiddenValue = false;
 let originalHiddenDescriptor: PropertyDescriptor | undefined;
 
@@ -68,16 +59,13 @@ type ObservedQuery = {
   sessionIds: readonly string[];
 };
 
-/**
- * Answers with the stale row first and the fresh row afterwards, so convergence
- * is observable as a change in content. `failAfterFirst` makes only the REFETCH
- * fail, which is the failure that actually rides the convergence path.
- */
 function listFakeSource(options: { failAfterFirst?: boolean } = {}) {
   let cb: ((change: AgentSessionsChange) => void) | null = null;
   let calls = 0;
   const source: AgentSessionsDataSource = {
     scope: "local",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: () => {
       calls += 1;
       if (options.failAfterFirst && calls > 1) {
@@ -143,8 +131,6 @@ describe("AgentSessionsLiveBridge list convergence", () => {
     const observed = renderListBridge(fake.source);
 
     await advance(INVALIDATION_THROTTLE_MS);
-    // Positive baseline: the reader really is holding the stale row, so the
-    // assertion below cannot pass on a cache that simply never populated.
     expect(observed.sessionIds).toEqual([STALE_SESSION_ID]);
     expect(observed.status).toBe("success");
 
@@ -169,8 +155,6 @@ describe("AgentSessionsLiveBridge list convergence", () => {
   });
 
   it("does not replace rows without a change event", async () => {
-    // Counterfactual control for the two cases above: with no event the row must
-    // NOT change, so neither can pass on an incidental refetch.
     const fake = listFakeSource();
     const observed = renderListBridge(fake.source);
 
@@ -181,9 +165,6 @@ describe("AgentSessionsLiveBridge list convergence", () => {
   });
 
   it("surfaces a failed post-sync refetch as an error, never as a settled empty list", async () => {
-    // The false settled state ON the convergence path: the sync-driven refetch
-    // is what fails, and the view must not answer that with a settled, empty
-    // table that reads as "this org genuinely has no sessions".
     const fake = listFakeSource({ failAfterFirst: true });
     const observed = renderListBridge(fake.source);
 
@@ -196,48 +177,26 @@ describe("AgentSessionsLiveBridge list convergence", () => {
     expect(fake.listCalls()).toBeGreaterThan(1);
     expect(observed.status).toBe("error");
     expect(observed.status).not.toBe("success");
-    // Last-known rows are retained rather than blanked, so the reader is never
-    // shown an empty table that a failed read manufactured.
     expect(observed.sessionIds).toEqual([STALE_SESSION_ID]);
   });
 });
 
-/**
- * davetho review — the Repository FACET, not just the table.
- *
- * The facet's options come from the usage summary's `byRepository`, and fall
- * back to the analytics aggregate whenever that summary reports none (ISS-5273;
- * `needsAnalyticsRepositoryFallback` in the desktop render model gates both the
- * read and the consumer on one predicate). `usages` converging only retires that
- * fallback when the refreshed summary GAINS repositories. While it persistently
- * reports none — the case these cover — the fallback stays the only source of
- * options, and desktop holds the query at `staleTime: Infinity`, so an excluded
- * `analyticsRoot` left the facet on pre-sync options until remount.
- */
 describe("AgentSessionsLiveBridge Repository-facet convergence", () => {
   it("refreshes the fallback while the usage summary keeps reporting no repositories", async () => {
     const fake = facetFakeSource({ usageRepositories: [] });
     const observed = renderFacetBridge(fake.source);
 
     await advance(INVALIDATION_THROTTLE_MS);
-    // Positive baseline: the facet really is holding the pre-sync option.
     expect(observed.repositories).toEqual([STALE_REPOSITORY]);
 
     fake.emit({});
     await advance(INVALIDATION_THROTTLE_MS);
 
-    // The summary still reports no repositories after the sync, so nothing but
-    // the analytics read can move these options.
     expect(fake.usageRepositoriesServed()).toEqual([]);
     expect(observed.repositories).toEqual([FRESH_REPOSITORY]);
   });
 
   it("issues no fallback read when the summary owns its repositories", async () => {
-    // The other half of the disposition, and the reason converging an aggregate
-    // measured at 27.1s is affordable: SessionsView disables this read when the
-    // summary carries repositories, and `invalidateQueries` refetches only
-    // ACTIVE queries — query-core reads `enabled` in `Query.isActive`. So the
-    // flush marks the entry stale and issues nothing on this path.
     const fake = facetFakeSource({ usageRepositories: [SUMMARY_REPOSITORY] });
     const observed = renderFacetBridge(fake.source);
 
@@ -252,8 +211,6 @@ describe("AgentSessionsLiveBridge Repository-facet convergence", () => {
   });
 
   it("does not refresh the fallback without a change event", async () => {
-    // Control for the first case: no event, no new options, so that assertion
-    // cannot pass on an incidental refetch.
     const fake = facetFakeSource({ usageRepositories: [] });
     const observed = renderFacetBridge(fake.source);
 
@@ -270,7 +227,6 @@ const SUMMARY_REPOSITORY = "acme/from-summary";
 
 type ObservedFacet = { repositories: readonly string[] };
 
-/** The canonical analytics fixture, re-keyed to one named repository. */
 function analyticsWithRepository(
   repositoryFullName: string
 ): AgentSessionAnalytics {
@@ -284,7 +240,6 @@ function analyticsWithRepository(
   };
 }
 
-/** The canonical usage fixture, carrying exactly the named repositories. */
 function usageWithRepositories(
   repositoryFullNames: readonly string[]
 ): AgentSessionUsageSummary {
@@ -298,17 +253,14 @@ function usageWithRepositories(
   });
 }
 
-/**
- * A source whose usage summary is FIXED across the sync — the persistent-empty
- * case — while analytics answers with a different repository each read, so a
- * converged facet is observable as a change in its options.
- */
 function facetFakeSource(options: { usageRepositories: readonly string[] }) {
   let cb: ((change: AgentSessionsChange) => void) | null = null;
   let analyticsCalls = 0;
   const usage = usageWithRepositories(options.usageRepositories);
   const source: AgentSessionsDataSource = {
     scope: "local",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: () => Promise.reject(new Error("unused")),
     detail: () => Promise.reject(new Error("unused")),
     usage: () => Promise.resolve(usage),
@@ -340,13 +292,6 @@ function facetFakeSource(options: { usageRepositories: readonly string[] }) {
 function renderFacetBridge(source: AgentSessionsDataSource) {
   const observed: ObservedFacet = { repositories: [] };
 
-  /**
-   * Mirrors the desktop SessionsView Repository facet: the summary owns the
-   * options, and the analytics aggregate fills in only while the summary
-   * reports none. The gate is restated here rather than imported because
-   * `needsAnalyticsRepositoryFallback` lives in `apps/desktop`; it is the
-   * consumer being modeled, not a second production copy.
-   */
   function FacetProbe() {
     const usageQuery = useAgentSessionUsage({}, { retry: false });
     const summaryRepositories = usageQuery.data?.byRepository ?? [];

@@ -1,15 +1,3 @@
-/**
- * @file desktop-lifecycle-triggers.ts
- * @description What started a desktop update, a shutdown, or a support upload,
- * and the wire sub-schemas that carry those three lifecycle events.
- *
- * Split out of `schema.ts` (ISS-7429), which sat two logical lines under the
- * 1,000-line `noExcessiveLinesPerFile` ceiling. One bounded vocabulary per
- * module is the shape this directory already uses
- * (`db-host-telemetry-refusal-reason.ts`, `harness-result-envelope-drop-reason.ts`),
- * reached by direct subpath import so no barrel re-export is introduced.
- */
-
 import { z } from "zod";
 import {
   clampedDesktopTelemetryString,
@@ -73,20 +61,6 @@ export const supportUploadDiagnosticsSchema = z.object({
   durationMs: z.number().int().nonnegative().optional(),
 });
 
-/**
- * ISS-7488 — the bound on the two free-text `error` fields below.
- *
- * Unchanged in value; what changed is that overrunning it now CLAMPS instead of
- * failing the event. `status`, `version` and `phase` keep their `.max()` refusal:
- * each is a short producer-chosen token, so an over-long one is a malformed
- * payload rather than skew, and refusing it is the correct answer.
- *
- * Both fields are raw `err.message` with no producer-side scrub, so clamping
- * rather than refusing admits the head of a long error that used to cost the
- * whole event. `sanitizeDesktopTelemetryDiagnostics` scrubs credentials and
- * home-rooted paths out of both before anything is logged — the length bound
- * here is a payload bound, never the confidentiality one.
- */
 const DESKTOP_LIFECYCLE_ERROR_MAX_CHARS = 512;
 
 export const desktopUpdateDiagnosticsSchema = z.object({
@@ -108,10 +82,6 @@ export const desktopShutdownDiagnosticsSchema = z.object({
   duringUpdate: z.boolean().optional(),
   outerHardExit: z.boolean().optional(),
   elapsedMs: z.number().int().nonnegative().optional(),
-  // ISS-7488 — clamped for the same reason as its update sibling above. Not a
-  // measured rejection path, but the identical field composed from the identical
-  // unbounded source; leaving one of the pair refusing would have re-opened the
-  // defect on the next long shutdown error.
   error: clampedDesktopTelemetryString(
     DESKTOP_LIFECYCLE_ERROR_MAX_CHARS
   ).optional(),

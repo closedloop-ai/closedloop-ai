@@ -10,10 +10,6 @@ import {
   type DeletionScopeItem,
 } from "../deletion-scope-review";
 
-/**
- * ISS-12539. Every string here is a test fixture, not product copy: the entry
- * point takes all its text from the host.
- */
 const TRIGGER = "fixture-entry-point";
 const SESSION_TWO_NAME = /fixture-session-two/;
 
@@ -117,7 +113,6 @@ describe("ISS-12539: DeletionEntryPoint", () => {
     const dialog = openReview();
     fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
     await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
-    // Let the dialog settle the confirm's result before asserting it stayed.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

@@ -25,9 +25,6 @@ import {
   WEB_SETTINGS_PANEL_DESCRIPTORS,
 } from "./settings-v2-panels";
 
-// The ownership assert (ISS-8370 D4): a panel package that fails to register
-// fails this module's load with the missing ids named, instead of leaving a
-// hole a user discovers.
 assertSettingsPanelRegistryComplete(
   createSettingsPanelRegistry(WEB_SETTINGS_PANEL_DESCRIPTORS)
 );
@@ -37,22 +34,11 @@ export type SettingsV2RootProps = {
   dismissal: SettingsDismissal;
 };
 
-/**
- * Every web-owned descriptor the rendered registry receives. A module constant
- * because ISS-10244 retired the last flag any of them read, and the registry is
- * memoised on this reference.
- */
 const WEB_RENDERED_PANELS = Object.freeze([
   ...UNFLAGGED_WEB_SETTINGS_PANELS,
   ...DESKTOP_ONLY_SETTINGS_PANEL_PLACEHOLDERS,
 ]);
 
-/**
- * The web Settings v2 composition root (ISS-8370 M1). It reads no feature flag:
- * the route root above it is the site that mounts this tree, and the one
- * surviving leaf key (`artifact-tags`) stays read by its own hook inside
- * {@link useSharedSettingsPanelRegistry}.
- */
 export function SettingsV2Root({
   routeParams,
   dismissal,
@@ -74,20 +60,10 @@ export function SettingsV2Root({
   );
 }
 
-/**
- * D9: a crashed panel goes where the root error boundary's own catch goes, so
- * it is the existing renderer-exception signal and not a second path.
- */
 function reportSettingsPanelException(error: Error): void {
   reportNextjsError(error, { source: RumErrorSource.NextjsErrorBoundary });
 }
 
-/**
- * A bookmarked `?tab=integrations#anthropic-api-key` names a card that now
- * renders on API Keys, not on Plugins where the tab maps (ISS-10316). The
- * server never sees the fragment, so the correction runs after mount and
- * replaces the URL with the card's canonical `?panel=` link, fragment kept.
- */
 function useLegacyFragmentPanelRedirect(returnTo: string | null): void {
   const { replace } = useNavigation();
   const buildOrgPath = useOrgPath();

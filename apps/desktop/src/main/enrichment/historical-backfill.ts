@@ -38,23 +38,9 @@ export async function runHistoricalBackfill(
   batchSize: number,
   now: string
 ): Promise<number> {
-  // ISS-11914: a session with a TCC-protected cwd never leaves the candidate set,
-  // because nothing captures its repo, so it does not count against
-  // `batchSize`. Otherwise the newest such sessions would fill every batch and
-  // hold older sessions back on each start. They stay candidates for later runs.
   let budget = batchSize;
   let resolved = 0;
   for (let offset = 0; budget > 0; offset += batchSize) {
-    // RAW (named blocker: cross-table anti-join on a COMPUTED value): the two
-    // `NOT EXISTS` arms exclude sessions whose cwd already maps to a worktree
-    // (`repo_worktrees.worktree_path = s.cwd`) or a repo (`repos.git_dir = s.cwd ||
-    // '/.git'`). `sessions` has no relation to either table, and the second arm
-    // joins on a string-concatenated key — neither expressible via Prisma, and
-    // pulling all three tables to anti-join in JS would be a real regression. Stays
-    // a single server-side query, now on the one client via `$queryRawUnsafe`.
-    // ponytail: OFFSET rescans skipped rows, so a run costs O(pages²) rows; a
-    // keyset cursor on (started_at, id) if protected sessions ever number in the
-    // tens of thousands.
     const candidates = await prisma.client.$queryRawUnsafe<BackfillCandidate[]>(
       `SELECT s.id AS session_id, s.cwd, s.harness, s.metadata, s.started_at
        FROM sessions s
@@ -101,14 +87,10 @@ async function resolveSessionRepo(
     return null;
   }
 
-  // ISS-11914: `captureRepoIdentity` refuses a TCC-protected cwd, so skip it and
-  // let the transcript-mined name below attribute the session.
   if (!isTccProtectedPath(cwd) && (await cwdExists(cwd))) {
     try {
       return await captureRepoIdentity(gitPath, cwd, prisma, now);
-    } catch {
-      // path exists but git ops failed
-    }
+    } catch {}
   }
 
   const minedFullName = mineRepoFullName(metadata);
@@ -156,9 +138,6 @@ async function walkAncestors(
   cwd: string,
   now: string
 ): Promise<IdentityCaptureResult | null> {
-  // ISS-11914: a protected cwd resolves from its transcript alone. The walk
-  // cannot run `git` inside the protected folder, and above it would reach a
-  // different repo, such as a dotfiles repo at the home dir.
   if (isTccProtectedPath(cwd)) {
     return null;
   }
@@ -179,14 +158,9 @@ async function walkAncestors(
       };
     }
 
-    // Only run git against ancestors Desktop already tracks. A crafted/stale
-    // session cwd must not let us probe (and register) an unrelated local repo.
     if (!(await isKnownRepoPath(prisma, ancestor))) {
       continue;
     }
-    // ISS-11914: checking a known repo inside a TCC-protected folder runs `git`
-    // there and raises a permission prompt. Stop rather than fall through to a
-    // parent ancestor, which could be a different repo.
     if (isTccProtectedPath(ancestor)) {
       return null;
     }
@@ -195,10 +169,6 @@ async function walkAncestors(
     try {
       isGit = await isInsideWorkTree(gitPath, ancestor);
     } catch (error) {
-      // isKnownRepoPath already confirmed this ancestor is a repo Desktop
-      // tracks, so a git failure here is unexpected. Surface it and stop the
-      // walk rather than silently falling through to a parent ancestor, which
-      // could be a different repo and yield an incorrect identity association.
       writePersistentLog(
         "warn",
         "backfill",
@@ -230,12 +200,9 @@ async function trySiblingHeuristic(
     return null;
   }
 
-  // Only run git against a sibling Desktop already tracks. A crafted/stale
-  // session cwd must not let us probe (and register) an unrelated local repo.
   if (!(await isKnownRepoPath(prisma, basePath))) {
     return null;
   }
-  // ISS-11914: no `git` in a TCC-protected folder.
   if (isTccProtectedPath(basePath)) {
     return null;
   }
@@ -244,9 +211,6 @@ async function trySiblingHeuristic(
   try {
     isGit = await isInsideWorkTree(gitPath, basePath);
   } catch (error) {
-    // isKnownRepoPath already confirmed this sibling is a repo Desktop tracks,
-    // so a git failure here is unexpected rather than a "not a git repo"
-    // signal. Surface it instead of silently swallowing it.
     writePersistentLog(
       "warn",
       "backfill",

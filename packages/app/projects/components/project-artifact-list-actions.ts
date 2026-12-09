@@ -1,7 +1,6 @@
 import { normalizeArtifactHierarchySelection } from "../../shared/components/generic-artifact-surface/preview/components/artifact-hierarchy";
 import type { GenericArtifact } from "../../shared/components/generic-artifact-surface/preview/fixtures";
 
-/** A selected descendant moves with its selected ancestor only once. */
 export function selectedArtifactIdsForMove(
   id: string,
   rows: readonly GenericArtifact[],
@@ -12,7 +11,6 @@ export function selectedArtifactIdsForMove(
     : [id];
 }
 
-/** Resolve adjacent status/priority groups without changing the row-drop writer. */
 export function adjacentArtifactGroup(
   groups: readonly {
     key: string;
@@ -35,7 +33,6 @@ export function adjacentArtifactGroup(
   return { destinationKey: destination.key, subgroupKey: subgroup?.key };
 }
 
-/** Complete a bulk move only after its single canonical writer succeeds. */
 export async function moveProjectSelection(
   rows: readonly GenericArtifact[],
   selectedArtifactIds: ReadonlySet<string>,
@@ -51,7 +48,6 @@ export async function moveProjectSelection(
   clearSelection();
 }
 
-/** Toggle every selected artifact toward one shared favorite state. */
 export function favoriteProjectSelection(
   selectedArtifactIds: ReadonlySet<string>,
   favoriteIds: ReadonlySet<string>,
@@ -65,7 +61,6 @@ export function favoriteProjectSelection(
   }
 }
 
-/** Open deployments externally while internal artifacts retain app navigation. */
 export function openProjectArtifactTarget(
   target: string | undefined,
   external: boolean,

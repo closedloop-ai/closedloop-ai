@@ -313,11 +313,6 @@ function branchesAssignedTo(tables: Tables, assigneeId: string | null): Row[] {
   }));
 }
 
-/**
- * A Prisma stand-in whose `where` follows Prisma's semantics for the shapes the
- * check uses (equality, `in`, `not`, nested relations); an absent key
- * constrains nothing, so a dropped org predicate shows up as a failing test.
- */
 function fakePrisma(tables: Tables): PrismaClient {
   const delegate = (name: string) => ({
     findMany: ({ where }: { where?: Row } = {}) =>

@@ -12,20 +12,6 @@ import {
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9351. This cell exists because the same picker was hand-rolled seven
- * times and not one copy put the previous value back when the write was
- * refused, so the assertions below are about what the CELL SHOWS after a
- * commit settles — never that `onCommit` was called, which every broken copy
- * would also satisfy.
- *
- * Every fixture renders TWO options with different labels and, where the
- * subject is a cell, two cells with different committed values. A single-option
- * fixture makes "it edited the right thing" unobservable: the assertion passes
- * for a component that always picks the first option and for one that edits
- * whichever cell it feels like.
- */
-
 const PRIORITIES = [
   { value: "urgent", label: "Urgent" },
   { value: "low", label: "Low" },
@@ -36,12 +22,6 @@ const LABELS = [
   { value: "ux", label: "UX" },
 ];
 
-/**
- * A commit is DISPATCHED behind the one before it, so `onCommit` is called a
- * microtask after the click rather than during it. Every assertion about
- * whether it was called — including a "was not called" — has to let that queue
- * run first, or it passes for a cell that simply had not got there yet.
- */
 async function flushCommitQueue() {
   await act(async () => {
     await Promise.resolve();
@@ -56,12 +36,6 @@ function openMenu(name: string) {
   );
 }
 
-/**
- * A multi-select menu deliberately stays open across picks, and Radix marks the
- * page behind an open menu inert — so the trigger's accessible name can only be
- * read once the menu is dismissed. Dismissing is also the assertion's point:
- * the committed pick must survive the dismissal, not be discarded with it.
- */
 function dismissMenu() {
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 }
@@ -85,8 +59,6 @@ describe("InlineSelectCell", () => {
       </>
     );
 
-    // A trigger whose only text is the chip "Urgent" never says what it sets,
-    // and an empty one says nothing at all.
     expect(
       screen.getByRole("button", { name: "Edit Priority, currently Urgent" })
     ).toBeInTheDocument();
@@ -146,7 +118,6 @@ describe("InlineSelectCell", () => {
     openMenu("Edit Priority, currently Urgent");
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
 
-    // Leaving "Low" on screen tells the reader a value was saved that was not.
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Edit Priority, currently Urgent" })
@@ -210,8 +181,6 @@ describe("InlineSelectCell", () => {
       />
     );
 
-    // "Set Priority" would tell the reader the field is empty while the server
-    // holds "archived".
     expect(
       screen.getByRole("button", {
         name: "Edit Priority, currently archived (unknown)",
@@ -321,9 +290,6 @@ describe("InlineMultiSelectCell", () => {
       />
     );
 
-    // The trigger must not read "Infra" alone: the cell goes on persisting
-    // "retired" on the next toggle, so hiding it is the cell lying about what
-    // is stored. Rendered in WORDS, not by colour (WCAG 1.4.1).
     expect(
       screen.getByRole("button", {
         name: "Edit Labels, currently Infra, retired (unknown)",
@@ -377,9 +343,6 @@ describe("InlineMultiSelectCell", () => {
     );
     await flushCommitQueue();
 
-    // Two whole-set replacements in flight at once let the server end on the
-    // obsolete one while the cell keeps showing the newer, which nothing can
-    // detect. The second must not be sent until the first has answered.
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenLastCalledWith(["infra"]);
 
@@ -398,11 +361,6 @@ describe("InlineMultiSelectCell", () => {
       />
     );
 
-    // jsdom reports every width as 0, so nothing fits and BOTH collapse. What
-    // this pins is the wiring, not the arithmetic: without the measured
-    // container and its overflow affordance, `Chip`'s `shrink-0` row simply
-    // renders past the h-7 trigger into the next column. The trigger's name
-    // still carries every value, which is what keeps the collapse honest.
     expect(screen.getByText("+2")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Edit Labels, currently Infra, UX" })
@@ -410,12 +368,6 @@ describe("InlineMultiSelectCell", () => {
   });
 
   it("keeps a pick in flight when the parent rebuilds the array each render", async () => {
-    // A grid host that maps rows inline hands down a FRESH array instance on
-    // every render while the committed contents are unchanged, and a commit is
-    // exactly what makes such a host re-render. Keying the ledger reset on
-    // array identity would reset it mid-flight and throw the optimistic pick
-    // away; keying it on the VALUE keeps the pick on screen until the server
-    // answers.
     const onCommit = vi.fn(() => new Promise<void>(() => undefined));
     render(<RebuildingParent onCommit={onCommit} />);
 
@@ -450,12 +402,6 @@ describe("InlineMultiSelectCell", () => {
   });
 });
 
-/**
- * A parent that hands down a fresh array instance on every render while the
- * committed contents are unchanged — the shape a grid host takes when it maps
- * rows inline — and that re-renders in response to the commit itself, so the
- * rebuild lands while the write is still in flight.
- */
 function RebuildingParent({
   onCommit,
 }: {

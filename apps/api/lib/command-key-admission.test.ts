@@ -1,13 +1,3 @@
-/**
- * ISS-4795 / ISS-4796 — the cloud trust boundary must enforce the same command
- * key rules the desktop producers do.
- *
- * whitlockk (PR #4322): "Every producer is the contract here, but this helper only
- * reaches the new Desktop paths. Older supported Desktop builds still send
- * //clear and /... through the API component and usage schemas, where those keys
- * are accepted and persisted verbatim, so cloud inventory can be repolluted
- * after this lands."
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import type { SyncedComponentUsage } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
@@ -18,13 +8,6 @@ import {
 } from "./command-key-admission";
 import type { DesktopAgentComponentsPayload } from "./desktop-agent-sessions-schema";
 
-/**
- * The rows the guard actually sees: the INGEST schema's parsed shape, not the
- * `SyncedComponent` wire mirror. Every nullable field is already folded to
- * `null` by zod at this point, so an "absent" key reaches the guard as `null`
- * and never as `undefined` — the fixtures have to say that or they test a
- * shape the boundary cannot produce.
- */
 type SyncedComponentRow = DesktopAgentComponentsPayload["components"][number];
 
 const component = (
@@ -79,8 +62,6 @@ describe("admitComponentKey", () => {
   );
 
   it("does not touch a non-command kind, even a slash-leading key", () => {
-    // A skill keyed on `/name` is a legitimate identity and none of this
-    // guard's business — rewriting it would re-key a real component.
     expect(admitComponentKey(AgentComponentKind.Skill, "//odd-skill")).toBe(
       "//odd-skill"
     );
@@ -89,8 +70,6 @@ describe("admitComponentKey", () => {
 
 describe("admitSyncedCommandComponents", () => {
   it("normalizes BOTH externalId and componentKey", () => {
-    // The writer's identity is `componentKey ?? externalId`, so normalizing one
-    // and not the other would leave the duplicate identity reachable.
     const [admitted] = admitSyncedCommandComponents([
       component({ externalId: "//clear", componentKey: "//clear" }),
     ]);
@@ -105,19 +84,10 @@ describe("admitSyncedCommandComponents", () => {
     ]);
 
     expect(admitted?.externalId).toBe("/build");
-    // An absent key stays absent: the guard must not invent `"/build"` as a
-    // componentKey, because the writer's identity is `componentKey ?? externalId`
-    // and minting one would change which column the row is keyed on.
     expect(admitted?.componentKey).toBeNull();
   });
 
   it("keeps a well-keyed command whose componentKey is absent", () => {
-    // The guard's own regression. `admitComponentKey` returns `null` for "names
-    // no command", and the ingest schema folds an OMITTED `componentKey` to
-    // `null` too. Collapsing the two dropped every ordinary command row — the
-    // vast majority, since the writer keys on `componentKey ?? externalId` —
-    // deleting real inventory on the first sync instead of the placeholders
-    // this guard targets.
     expect(
       admitSyncedCommandComponents([component({ externalId: "/clear" })])
     ).toHaveLength(1);
@@ -130,8 +100,6 @@ describe("admitSyncedCommandComponents", () => {
   });
 
   it("drops a row whose PRESENT componentKey names no command", () => {
-    // The other side of the same split: a key that is there and inadmissible is
-    // the field the writer would key on, so the row must not be ingested.
     expect(
       admitSyncedCommandComponents([
         component({ externalId: "/clear", componentKey: "/..." }),
@@ -151,10 +119,6 @@ describe("admitSyncedCommandComponents", () => {
 
 describe("admitSyncedCommandUsage", () => {
   it("merges the split population instead of letting one row clobber the other", () => {
-    // The regression this guard exists for: `/clear` (133) and `//clear` (111)
-    // arriving in one skewed payload. A filter alone would normalize both onto
-    // the same natural key and let the second upsert overwrite the first,
-    // losing 133 invocations — the opposite of reuniting them.
     const merged = admitSyncedCommandUsage([
       usage({
         componentKey: "/clear",
@@ -176,7 +140,6 @@ describe("admitSyncedCommandUsage", () => {
     expect(merged[0]?.componentKey).toBe("/clear");
     expect(merged[0]?.invocations).toBe(244);
     expect(merged[0]?.errorCount).toBe(3);
-    // The window widens to cover both buckets, not just the surviving row's.
     expect(merged[0]?.firstInvokedAt).toBe("2026-01-20T00:00:00.000Z");
     expect(merged[0]?.lastInvokedAt).toBe("2026-02-09T00:00:00.000Z");
   });
@@ -205,11 +168,6 @@ describe("admitSyncedCommandUsage", () => {
   });
 
   it("keeps a usage row whose externalComponentId is absent", () => {
-    // The usage twin of the inventory absent-vs-rejected split. A usage row
-    // reported with no `externalComponentId` resolves by `componentKey` and is
-    // the ordinary case; the session-sync schema folds that omission to `null`,
-    // so reading `null` as a rejection silently dropped every such row and the
-    // whole per-session usage fan-out with it.
     const merged = admitSyncedCommandUsage([
       usage({ componentKey: "/clear", externalComponentId: null }),
     ]);

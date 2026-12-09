@@ -55,8 +55,6 @@ vi.mock("@repo/database/scripts/db-utils", async () => {
   return { ...actual, createSslClient: mockCreateSslClient };
 });
 
-// The restore itself is driven against real Postgres by
-// `packages/database/__tests__/integration/iss12056-vibe-environment-restore.integration.test.ts`.
 vi.mock("@repo/database/scripts/vibe-environment-restore", async () => {
   const actual = await vi.importActual<
     typeof import("@repo/database/scripts/vibe-environment-restore")
@@ -79,8 +77,6 @@ vi.mock("@repo/aws/transcript-storage", async () => {
   };
 });
 
-// The Clerk lookup is driven with synthetic answers by
-// `app/preview-schemas/vibe-environment/service/person-identity.test.ts`.
 vi.mock(
   "@/app/preview-schemas/vibe-environment/service/person-identity",
   () => ({ resolvePersonClerkIdentity: mockResolvePersonClerkIdentity })
@@ -153,7 +149,6 @@ function call(handler: Handler, path: string, body: unknown) {
   return handler(request as Parameters<typeof ROWS>[0]);
 }
 
-/** A pg client whose schema comment is `marker` and whose other reads are `rows`. */
 function fakeClient(
   marker: VibeEnvironmentMarker | null,
   transcriptRows: { id: string; key: string }[] = []
@@ -471,7 +466,6 @@ describe("vibe environment routes", () => {
     const adoptionIndex = inTransactionQueries.findIndex(
       (q) => q.sql.startsWith("UPDATE") && q.sql.includes('"users" u')
     );
-    // After the org binding, which is the first statement.
     expect(adoptionIndex).toBeGreaterThan(0);
     const adoption = inTransactionQueries[adoptionIndex];
     expect(adoption?.sql).toContain(`UPDATE "${SCHEMA}"."users" u`);
@@ -486,7 +480,6 @@ describe("vibe environment routes", () => {
       LOCAL_TRUSTED_USER_ID,
     ]);
     expect(mockGetUser).toHaveBeenCalledWith(CLERK_USER);
-    // The person's Clerk org keeps its own name (ISS-12135 decision 2).
     expect(mockUpdateOrganization).not.toHaveBeenCalled();
     expect(mockResolvePersonClerkIdentity).toHaveBeenCalledWith(
       PERSON_EMAIL,
@@ -661,7 +654,6 @@ describe("vibe environment routes", () => {
     };
     const ORG_ROW = "0199a000-0000-7000-8000-000000000001";
 
-    /** A client answering the desktop-session reads in order. */
     function desktopClient(opts: {
       marker: VibeEnvironmentMarker | null;
       org: boolean;

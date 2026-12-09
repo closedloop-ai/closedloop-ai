@@ -1,8 +1,10 @@
+import { runInNewContext } from "node:vm";
 import { GoogleTagManager } from "@next/third-parties/google";
 import type { BrowserAnalyticsContext } from "@repo/analytics/browser-context";
 import { AppEnvironment } from "@repo/analytics/environment";
 import { AnalyticsProvider } from "@repo/analytics/provider";
 import { Children, isValidElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { MarketingSessionReplay } from "@/components/marketing-session-replay";
 import { MarketingSurfaceAnalyticsProvider } from "@/components/marketing-surface-analytics-adapter";
@@ -15,25 +17,14 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/env", () => ({ env: mocks.env }));
 
-/** Identity is all the wiring case needs; the controller has its own suite. */
 vi.mock("@/components/marketing-session-replay", () => ({
   MarketingSessionReplay: () => null,
 }));
 
-/**
- * `@repo/analytics/provider` reaches `@posthog/next`, whose client entry has no
- * resolvable ESM subpath outside a bundler. The layout only passes the nonce
- * through it, so a pass-through stub keeps that thread intact.
- */
 vi.mock("@repo/analytics/provider", () => ({
   AnalyticsProvider: ({ children }: { children: unknown }) => children,
 }));
 
-/**
- * `@repo/design-system/lib/fonts` loads Geist through `next/font/local`, which
- * only resolves inside Next's bundler. The value is a class string the layout
- * passes to `<html>`; nothing here asserts on it.
- */
 vi.mock("@repo/design-system/lib/fonts", () => ({ fonts: "font-sans" }));
 
 vi.mock("next/headers", () => ({
@@ -44,6 +35,7 @@ vi.mock("next/headers", () => ({
 }));
 
 const NONCE = "nonce-abc123";
+const HEAD_SCRIPT = /^<head><script nonce="([^"]*)">(.*)<\/script><\/head>$/;
 
 beforeEach(() => {
   mocks.env.CSP_ENABLED = undefined;
@@ -81,8 +73,6 @@ describe("the CSP nonce", () => {
   test("is undefined when CSP is on but the request carries no nonce", async () => {
     mocks.env.CSP_ENABLED = "true";
 
-    // `?? undefined` — `headers().get()` returns `null` for an absent header,
-    // and a literal `null` reaching the script tag renders `nonce="null"`.
     expect(await nonceFromLayout()).toBeUndefined();
   });
 
@@ -90,9 +80,6 @@ describe("the CSP nonce", () => {
     mocks.env.CSP_ENABLED = undefined;
     mocks.requestHeaders.set("x-nonce", NONCE);
 
-    // The header is present and still must not be used: with no policy there
-    // is no nonce to satisfy, and reading it would make every render dynamic
-    // for nothing. Unset is the only value that reaches this arm — see below.
     expect(await nonceFromLayout()).toBeUndefined();
     expect(mocks.headersCalls).toBe(0);
   });
@@ -101,14 +88,6 @@ describe("the CSP nonce", () => {
     mocks.env.CSP_ENABLED = "false";
     mocks.requestHeaders.set("x-nonce", NONCE);
 
-    // BEHAVIOR FLAGGED, NOT CHANGED. `CSP_ENABLED` is `z.enum(["true","false"])`
-    // (packages/security/keys.ts), so the deployed off value is the STRING
-    // "false" — truthy. `proxy.ts:44` tests it with `=== "true"` and skips the
-    // policy; this layout tests it for truthiness and takes the read arm
-    // anyway, opting every render into dynamic rendering for a header the
-    // proxy never set. Harmless in output (no x-nonce is present in that
-    // deployment, so the nonce is undefined either way) but not free. Changing
-    // the predicate is a source change this tests-only ticket does not own.
     expect(await nonceFromLayout()).toBe(NONCE);
     expect(mocks.headersCalls).toBe(1);
   });
@@ -189,6 +168,39 @@ describe("the analytics provider", () => {
   });
 });
 
+describe("the GTM blocklist (ISS-13488)", () => {
+  test("is pushed into the dataLayer by served HTML ahead of Google Tag Manager", async () => {
+    mocks.env.CSP_ENABLED = "true";
+    mocks.requestHeaders.set("x-nonce", NONCE);
+
+    const children = await layoutChildren();
+    const headIndex = children.findIndex((child) => child.type === "head");
+    const tagManagerIndex = children.findIndex(
+      (child) => child.type === GoogleTagManager
+    );
+    expect(headIndex).toBeGreaterThanOrEqual(0);
+    expect(headIndex).toBeLessThan(tagManagerIndex);
+
+    const [, nonce, source] =
+      renderToStaticMarkup(children[headIndex]).match(HEAD_SCRIPT) ?? [];
+    expect(nonce).toBe(NONCE);
+
+    const window: { dataLayer?: unknown[] } = {};
+    runInNewContext(source ?? "", { window });
+    expect(window.dataLayer).toEqual([
+      {
+        "gtm.blocklist": [
+          "html",
+          "customScripts",
+          "nonGoogleScripts",
+          "nonGooglePixels",
+          "nonGoogleIframes",
+        ],
+      },
+    ]);
+  });
+});
+
 async function nonceFromLayout(): Promise<string | undefined> {
   const { default: RootLayout } = await import("@/app/[locale]/layout");
 
@@ -242,4 +254,13 @@ async function analyticsProviderChildren() {
     | ReactElement<{ children: ReactElement[] }>
     | undefined;
   return Children.toArray(provider?.props.children);
+}
+
+async function layoutChildren(): Promise<ReactElement[]> {
+  const { default: RootLayout } = await import("@/app/[locale]/layout");
+  const html = (await RootLayout({
+    children: null,
+    params: Promise.resolve({ locale: "en" }),
+  })) as ReactElement<{ children: ReactElement[] }>;
+  return html.props.children;
 }

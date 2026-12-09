@@ -11,7 +11,7 @@ import { forEachNode } from "./helpers/ts-ast.js";
 
 describe("ISS-12420: production onboarding lifecycle wiring", () => {
   test("production online callback refreshes analytics after applying readiness", () => {
-    const body = findMethodBody(parseAppSource(), "onCloudSocketStatus");
+    const body = findMethodBody(parseAppSource(), "onCloudRegistrationStatus");
     assert.ok(body);
     const online = findStatusBranch(body, "online");
     assert.ok(online);

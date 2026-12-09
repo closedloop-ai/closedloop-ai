@@ -1,29 +1,8 @@
-/**
- * FEA-3864: `POST /documents` must hand every created artifact to the activity
- * feed's capture seam, on BOTH create paths and with the caller's own auth
- * method — `resolveActorType` reads that field to decide human vs agent
- * attribution, so a hardcoded or dropped one mis-attributes every agent write.
- *
- * A sibling file rather than an addition to `route.test.ts`, following the
- * precedent its neighbour `create-artifact-span-attribution.test.ts` set for
- * the same route: that file is already well past the 500-line smell, and this
- * concern is cohesive on its own.
- *
- * ISS-8643 is why the seam is mocked in the other two POST suites at all — the
- * real `captureArtifactCreation` opens a pg pool against the unit lane's
- * placeholder DATABASE_URL. This file is where the mock those suites install is
- * held to the production wiring.
- *
- * ISS-10993: the route no longer records the receipt itself. It hands the store
- * a `recordCreated` callback, which the store runs on the create's OWN
- * transaction, so the receipt and the artifact row commit together. The store
- * mocks below therefore INVOKE that callback — without it these assertions
- * would pass on a route that passed no callback at all.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { Priority } from "@repo/api/src/types/common";
 import {
   type Document,
+  DocumentStatus,
   DocumentType,
   IssueStatus,
   SnapshotSource,
@@ -38,6 +17,7 @@ import type { AuthContext } from "@/lib/auth/with-auth";
 
 let mockAuthContext: AuthContext;
 const mockCaptureArtifactCreation = vi.hoisted(() => vi.fn());
+const mockCaptureCommittedArtifactCreate = vi.hoisted(() => vi.fn());
 const mockCreate = vi.hoisted(() => vi.fn());
 const mockCreateWithInlineImages = vi.hoisted(() => vi.fn());
 
@@ -45,23 +25,19 @@ vi.mock("@/lib/artifact-activity-capture", () => ({
   captureArtifactCreation: mockCaptureArtifactCreation,
 }));
 
-// ISS-12552: an API-key create also records an operation receipt on the same
-// transaction. This suite covers the activity capture, so the receipt store is
-// mocked like every other store it reaches.
+vi.mock("./create-document-analytics", () => ({
+  captureCommittedArtifactCreate: mockCaptureCommittedArtifactCreate,
+}));
+
 vi.mock("@/lib/operation-receipts/operation-receipt-writer", () => ({
   recordOperationReceipt: vi.fn(async () => null),
   recordRejectedOperationReceipt: vi.fn(),
-}));
-
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(async () => true),
 }));
 
 vi.mock("@/app/documents/document-service", () => ({
   documentService: {
     create: mockCreate,
     createWithInlineImages: mockCreateWithInlineImages,
-    findAllWithCustomFields: vi.fn(),
   },
 }));
 
@@ -115,6 +91,14 @@ const CREATED: Document = {
   updatedAt: new Date("2026-07-20T12:00:00.000Z"),
 };
 
+const CREATED_DOC: Document = {
+  ...CREATED,
+  id: "doc-2",
+  slug: "DOC-2",
+  status: DocumentStatus.Draft,
+  type: DocumentType.Doc,
+};
+
 const INLINE_IMAGE = {
   altText: "Diagram",
   dataBase64: "aW1hZ2U=",
@@ -149,12 +133,14 @@ describe("POST /documents artifact activity capture", () => {
     expect(mockCaptureArtifactCreation).toHaveBeenCalledWith(
       expectedCreationCapture()
     );
+    expect(mockCaptureCommittedArtifactCreate).toHaveBeenCalledExactlyOnceWith(
+      CREATED,
+      mockAuthContext.user.id,
+      mockAuthContext.authMethod
+    );
   });
 
   it("captures the creation on the inline-image path", async () => {
-    // ISS-7224's reasoning applies to the feed too: an inline-image create is a
-    // create like any other, so instrumenting only the plain path would leave
-    // exactly the subtypes that carry images out of the activity feed.
     const response = await postDocuments(
       createRequestBody({
         content: "Content [[diagram]]",
@@ -167,12 +153,35 @@ describe("POST /documents artifact activity capture", () => {
     expect(mockCaptureArtifactCreation).toHaveBeenCalledWith(
       expectedCreationCapture()
     );
+    expect(mockCaptureCommittedArtifactCreate).toHaveBeenCalledExactlyOnceWith(
+      CREATED,
+      mockAuthContext.user.id,
+      mockAuthContext.authMethod
+    );
+  });
+
+  it("AC-1 captures a committed Document as its canonical Document subtype", async () => {
+    mockCreate.mockImplementation(async (...args: unknown[]) => {
+      await runRecordCreated(args[3], CREATED_DOC);
+      return CREATED_DOC;
+    });
+
+    const response = await postDocuments(
+      createRequestBody({ type: DocumentType.Doc })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockCaptureArtifactCreation).toHaveBeenCalledWith(
+      expect.objectContaining({ artifactId: CREATED_DOC.id })
+    );
+    expect(mockCaptureCommittedArtifactCreate).toHaveBeenCalledExactlyOnceWith(
+      CREATED_DOC,
+      mockAuthContext.user.id,
+      mockAuthContext.authMethod
+    );
   });
 
   it("forwards the caller's auth method so an agent write is attributed as one", async () => {
-    // `resolveActorType` maps `api_key` to the agent actor type. The route must
-    // pass its own auth method through rather than assume a session, or every
-    // MCP/API-key create lands in the feed as a human edit.
     mockAuthContext = createTestAuthContext({
       apiKeyScopes: ["write"],
       authMethod: "api_key",
@@ -184,6 +193,11 @@ describe("POST /documents artifact activity capture", () => {
     expect(mockCaptureArtifactCreation).toHaveBeenCalledWith(
       expectedCreationCapture()
     );
+    expect(mockCaptureCommittedArtifactCreate).toHaveBeenCalledExactlyOnceWith(
+      CREATED,
+      mockAuthContext.user.id,
+      mockAuthContext.authMethod
+    );
   });
 
   it("captures nothing when no artifact was created", async () => {
@@ -192,8 +206,8 @@ describe("POST /documents artifact activity capture", () => {
     const response = await postDocuments(createRequestBody());
 
     expect(response.status).toBe(400);
-    // No row exists, so there is no creation to record.
     expect(mockCaptureArtifactCreation).not.toHaveBeenCalled();
+    expect(mockCaptureCommittedArtifactCreate).not.toHaveBeenCalled();
   });
 });
 
@@ -218,19 +232,17 @@ function postDocuments(body: Record<string, unknown>) {
   );
 }
 
-/**
- * Run the receipt callback the route handed the store, the way the store does:
- * on the create's own transaction client, with the created row.
- */
-function runRecordCreated(recordCreated: unknown): Promise<void> | undefined {
+function runRecordCreated(
+  recordCreated: unknown,
+  created: Document = CREATED
+): Promise<void> | undefined {
   return (
     recordCreated as
       | ((tx: unknown, created: unknown) => Promise<void>)
       | undefined
-  )?.(CREATE_TX, CREATED);
+  )?.(CREATE_TX, created);
 }
 
-/** Stands in for the create's transaction client; nothing calls a method on it. */
 const CREATE_TX = { __brand: "create-tx" };
 
 function expectedCreationCapture() {

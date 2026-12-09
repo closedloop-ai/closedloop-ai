@@ -1,14 +1,3 @@
-/**
- * ISS-10737 — a bar is the INTERSECTION of its span and the visible window.
- *
- * `selectDrawnSpans` keeps every row that OVERLAPS the window, so "Zoom to span"
- * deliberately keeps the ancestors that surround the selection. Computing a
- * width from the whole subtree and clamping only the left edge then draws those
- * ancestors far past 100% — the bar container is not overflow-clipped, so the
- * bar runs across the later columns and the inspector while stating a duration
- * the window does not show.
- */
-
 import {
   AgentComponentInvocationAttributionStatus,
   AgentComponentInvocationEvidenceClass,
@@ -51,7 +40,6 @@ function row(
   };
 }
 
-/** A 100 s outer call wrapping a 1 s inner one that starts 50 s in. */
 function spans() {
   return flattenSpans(
     buildSessionTrace([
@@ -85,9 +73,7 @@ describe("SessionTraceChartRows, zoomed to a span", () => {
     render(
       <SessionTraceChartRows
         columns={COLUMNS}
-        onSelect={() => {
-          // Selection is not under test here.
-        }}
+        onSelect={() => {}}
         selectedId="inner"
         spans={spans()}
         windowFromMs={50_000}
@@ -99,7 +85,6 @@ describe("SessionTraceChartRows, zoomed to a span", () => {
     const left = percentOf(outerBar.style.left);
     const width = percentOf(outerBar.style.width);
 
-    // The outer call is 100x the window; unclipped it computed 10,000%.
     expect(left).toBeGreaterThanOrEqual(0);
     expect(width).toBeLessThanOrEqual(100);
     expect(left + width).toBeLessThanOrEqual(100.01);
@@ -109,9 +94,7 @@ describe("SessionTraceChartRows, zoomed to a span", () => {
     render(
       <SessionTraceChartRows
         columns={COLUMNS}
-        onSelect={() => {
-          // Selection is not under test here.
-        }}
+        onSelect={() => {}}
         selectedId="inner"
         spans={spans()}
         windowFromMs={50_000}
@@ -129,9 +112,7 @@ describe("SessionTraceChartRows, zoomed to a span", () => {
     render(
       <SessionTraceChartRows
         columns={COLUMNS}
-        onSelect={() => {
-          // Selection is not under test here.
-        }}
+        onSelect={() => {}}
         selectedId={null}
         spans={spans()}
         windowFromMs={0}

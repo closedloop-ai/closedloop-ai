@@ -4,10 +4,6 @@ import type {
 } from "@repo/api/src/types/user";
 import type { OrganizationMembershipJSON, UserJSON } from "@repo/auth/server";
 
-/**
- * Basic email format check. Used to detect when Clerk's public_user_data.identifier
- * is a phone number rather than an email address.
- */
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export function looksLikeEmail(value: string): boolean {

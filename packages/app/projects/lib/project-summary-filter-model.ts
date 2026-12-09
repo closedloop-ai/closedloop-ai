@@ -1,9 +1,3 @@
-/**
- * Filter controller and view model for the portable Projects surface. Pure, so
- * the toolbar's chips, the popover's options and the row predicate all read one
- * declaration instead of three parallel switches.
- */
-
 import {
   type FilterMenuGroup,
   TableDateFilterField,
@@ -53,8 +47,6 @@ export function buildProjectFilterController(
   const population = projectPopulationLabel(rows);
   const activeChips: ProjectFilterController["activeChips"] = [];
   if (filters.assigneeIds.length > 0) {
-    // The selected values are owner IDENTITIES (see projectOwnerKey); a chip
-    // must still say who, so each is resolved back to the person's name.
     activeChips.push({
       category: "assignee",
       label: `Owner: ${filters.assigneeIds
@@ -127,8 +119,6 @@ export function buildProjectFilterViewModel(
         id: priority,
         label: priorityLabel(priority),
       })),
-      // The grouping menu already bands these rows; without this option the
-      // user can see the band and cannot narrow to it.
       { id: NO_PRIORITY_GROUP_KEY, label: PRIORITY_LABEL_NONE },
     ],
     showTags: false,
@@ -187,10 +177,6 @@ export function buildProjectColumnFilterGroups(
   ];
 }
 
-/**
- * Owner identity → display name, for every owner present in these rows. The
- * filter selects identities and renders names, so both halves read this.
- */
 function projectOwnerNamesByKey(
   rows: readonly ProjectSummaryRow[]
 ): Map<string, string> {
@@ -203,11 +189,6 @@ function projectOwnerNamesByKey(
   return names;
 }
 
-/**
- * What these rows' completion percentages count, in the host's own words. Read
- * from the rows rather than assumed, so the progress filter names the same
- * population the completion ring beside it does.
- */
 function projectPopulationLabel(
   rows: readonly ProjectSummaryRow[]
 ): string | undefined {
@@ -215,7 +196,6 @@ function projectPopulationLabel(
   return withLabel ? projectCompletionPopulation(withLabel) : undefined;
 }
 
-/** Chip text for one selected Priority value, unset included. */
 function projectPriorityFilterLabel(value: ProjectPriorityFilterValue): string {
   return value === NO_PRIORITY_GROUP_KEY
     ? PRIORITY_LABEL_NONE

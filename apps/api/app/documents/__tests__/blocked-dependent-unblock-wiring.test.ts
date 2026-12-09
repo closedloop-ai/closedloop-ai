@@ -19,25 +19,18 @@ import { documentStatusBatchItemService } from "@/app/documents/document-status-
 import { documentStatusMutationService } from "@/app/documents/document-status-mutation-service";
 import type { AuthContext } from "@/lib/auth/with-auth";
 
-/**
- * ISS-9632 — production wiring for the blocker-resolution sweep.
- *
- * The service's own behaviour is covered against a real database in
- * `blocked-dependent-unblock.integration.test.ts`. What is proved HERE is the
- * half that suite cannot see: that both status write paths actually invoke it,
- * and that each drives it off the set of artifacts it ACTUALLY moved rather
- * than the set the caller requested. Delete either call site and these fail.
- */
-
 let mockAuthContext: AuthContext;
 const mockResolveBlocks = vi.fn().mockResolvedValue({
   resolvedIds: [],
   unblockedIds: [],
 });
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
+
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -51,11 +44,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 }));
 vi.mock("@/app/documents/document-service");
 vi.mock("@/app/documents/document-status-batch-item-service");
-// PARTIAL, not a bare automock: the module also exports
-// `validateUndoTransactionReference`, which both routes call before writing
-// (ISS-10458). Automocking it to `undefined` 500s every case here. Kept REAL —
-// no request in this suite names an `undoOfTransactionId`, so it short-circuits
-// without a query, which is also the proof that the field is optional.
 vi.mock(
   "@/app/documents/document-status-mutation-service",
   async (importOriginal) => ({
@@ -66,6 +54,12 @@ vi.mock(
     },
   })
 );
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: { enqueueMany: vi.fn(async () => undefined) },
+}));
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: vi.fn(),
+}));
 vi.mock("@/app/documents/blocked-dependent-unblock-service", () => ({
   blockedDependentUnblockService: {
     resolveBlocksForChangedArtifacts: (...args: unknown[]) =>
@@ -80,9 +74,6 @@ vi.mock("@/app/audit/audit-emit-service", () => ({
 vi.mock("@/lib/artifact-activity-capture", () => ({
   captureArtifactUpdate: vi.fn(),
   captureBatchStatusChange: vi.fn(),
-}));
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
 }));
 vi.mock(import("@/lib/identifier-utils"), async (importOriginal) => ({
   ...(await importOriginal()),

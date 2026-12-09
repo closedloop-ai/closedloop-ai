@@ -1,21 +1,3 @@
-/**
- * @file data-revision-contested-claim-rebuild.test.ts
- * @description ISS-5105 revision witness — a session SEALED at revision 77 with
- * the contested-claim attribution its changelog entry describes must re-derive
- * onto the fallback row when the DATA_REVISION rebuild re-parses it.
- *
- * The sealed shape is what the pre-fix derivation persisted: tier 0 counted
- * claimants by RAW provider id, so of two children contesting ONE delegation
- * through different id forms only the provider-form claimant matched, read as
- * unopposed, and took the invocation — while the `agents` lane, which
- * canonicalizes both through `delegationClaimKey`, saw the pair as ambiguous and
- * kept the `-sub-<toolUseId>` fallback row the spawn event anchors to. This test
- * seeds that stored state, stamps revision 77, drives the REAL
- * `runDataRevisionRebuild` (production `openSqliteAgentDatabase`, no Electron),
- * and asserts the invocation moves off the contested child and the session seals
- * at the current DATA_REVISION. No golden oracle files are involved — the
- * fixture is synthetic.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -29,7 +11,6 @@ import {
   makePopulatedSession,
 } from "./normalized-session-test-utils.js";
 
-/** The revision the contested attribution could last have been sealed under. */
 const SEALED_AT_REVISION = 77;
 const SID = "iss5105-sealed-contest";
 const CALL_ID = "toolu_sealed_call";
@@ -125,8 +106,6 @@ test("a session sealed at revision 77 with the contested claim re-derives onto t
       "the rebuild sealed the session at the current revision"
     );
 
-    // The delegation now anchors on the same row the agents lane kept, and no
-    // contested child carries it.
     assert.deepEqual(await delegationAnchoredInvocations(db), [
       {
         external_invocation_id: `subagent:${PROVIDER_ID}`,
@@ -152,8 +131,6 @@ test("a transcript-less session is still selected by the bump and seals on the f
       SID
     );
 
-    // No sources: the transcript is gone, so the rebuild can only take the
-    // stored-row bridge — the path that would otherwise seal the bad state.
     const result = await runDataRevisionRebuild({
       collectors: [fakeCollector("claude", { sources: [] })],
       db,
@@ -161,13 +138,6 @@ test("a transcript-less session is still selected by the bump and seals on the f
     });
     assert.equal(result.missingSource, 1, "the bridge, not a reparse, ran");
 
-    // ISS-6571: what the bridge derives lands on the row the agents lane kept
-    // — it reads the stored spawn event, which for a contested delegation
-    // anchors on the fallback row, never on a claimant — and the contested
-    // child gives the delegation up. It used to KEEP it: the child's stored row
-    // still carried the stale claim and `restoreStableInvocationIdentities`
-    // copied it back, so two rows spoke for one delegation and the bridge
-    // sealed that duplicate at the new revision. Exactly one row now does.
     assert.deepEqual(await delegationAnchoredInvocations(db), [
       {
         external_invocation_id: `subagent:${FALLBACK_AGENT_ID}`,
@@ -190,7 +160,6 @@ test("a transcript-less session is still selected by the bump and seals on the f
   }
 });
 
-/** Every subagent invocation that claims to speak for the delegation itself. */
 async function delegationAnchoredInvocations(
   db: Awaited<ReturnType<typeof openTestDb>>
 ): Promise<InvocationRow[]> {
@@ -204,12 +173,6 @@ async function delegationAnchoredInvocations(
   );
 }
 
-/**
- * Rewrite this session's invocation rows into the state the PRE-fix derivation
- * sealed: the provider-form claimant won tier 0, so its row carries the
- * delegation and the delegation's own `subagent:<providerId>` row (the one
- * anchored on the fallback `agents` row) was never emitted.
- */
 async function seedPreFixContestedClaim(
   db: Awaited<ReturnType<typeof openTestDb>>
 ): Promise<void> {

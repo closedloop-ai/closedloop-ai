@@ -29,8 +29,6 @@ import {
   useEndCommentsPaneTransient,
 } from "@repo/app/shared/components/comments/use-comments-pane-state";
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
-// The mention composer reads the organization's members, which the users
-// slice owns; the comments channel is addressed by the viewer's organization.
 import { renderOrgMentionPaneComposer } from "@repo/app/users/components/org-mention-composer";
 import { useCurrentUser } from "@repo/app/users/hooks/use-users";
 import { useMediaQuery } from "@repo/design-system/hooks/use-media-query";
@@ -40,38 +38,18 @@ import { DEFAULT_COMMENTS_RAIL_WIDTH } from "./session-detail-workspace";
 
 export type SessionCommentsPaneProps = {
   sessionId: string;
-  /**
-   * Whether the Sessions tab, where the legacy rail sat, is on screen. Off it
-   * the pane stays mounted and renders nothing, so its drafts survive.
-   */
   visible: boolean;
-  /** The shell's ISS-10795 reveal: the Sessions tab is selected before the jump. */
   selectTabThenReveal: (
     tab: typeof ArtifactDetailTab.Sessions,
     reveal: () => void
   ) => void;
-  /** The trace's row jump, published while the trace is mounted. */
   traceJump: RefObject<((row: number) => void) | null>;
-  /** The trace passage last selected; it is where a new thread anchors. */
   traceSelection: TraceTextAnchor | null;
-  /**
-   * The passage a revealed thread anchors to, for the trace to highlight. The
-   * host also spends the trace selection here, so it cannot mask the reveal.
-   */
   onRevealedAnchorChange: (anchor: TraceTextAnchor | null) => void;
-  /** A thread was posted on the trace selection, which is now spent. */
   onTraceSelectionUsed: () => void;
-  /**
-   * ISS-11004: the thread a `?comment=` link addressed, null while the
-   * Sessions tab is not on screen. It is selected and its pane revealed.
-   */
   addressedThreadId?: string | null;
 };
 
-/**
- * PLN-2162 M6.1: the Session's comments on the unified API, mounted in the
- * Session shell's `comments` slot in place of the legacy trace-comments rail.
- */
 export function SessionCommentsPane(props: SessionCommentsPaneProps) {
   const dataSource = useHttpCommentsDataSource();
   const organizationId = useCurrentUser().data?.organizationId;
@@ -117,8 +95,6 @@ export function SessionCommentsPaneContent({
   const { hideTransiently, open, setOpen, showTransiently } =
     useCommentsPaneVisibility(CommentsPaneOpenKey.Session);
   useEndCommentsPaneTransient(CommentsPaneOpenKey.Session, sessionId);
-  // ISS-12300 D6: a new trace selection and an addressed link reveal the pane
-  // for this visit without writing the saved preference.
   useEffect(() => {
     if (traceSelection !== null) {
       showTransiently();
@@ -129,9 +105,6 @@ export function SessionCommentsPaneContent({
       showTransiently();
     }
   }, [addressedThreadId, showTransiently]);
-  // The pane scrolls to a selection when it changes, so an address is selected
-  // only once its thread is listed, as the legacy rail's `selectedIsRendered`
-  // waited: a cold link would otherwise mark a thread it never scrolls to.
   const addressedIsListed =
     addressedThreadId !== null &&
     addressedThreadId !== undefined &&
@@ -166,7 +139,6 @@ export function SessionCommentsPaneContent({
       return;
     }
     onRevealedAnchorChange(traceAnchorOf(thread));
-    // The narrow pane is a Sheet over the trace; it steps aside for the jump.
     if (narrow) {
       hideTransiently();
     }
@@ -174,7 +146,6 @@ export function SessionCommentsPaneContent({
   const onCreateThread: typeof comments.onCreateThread = async (input) => {
     const posted = traceSelection;
     await comments.onCreateThread(input);
-    // A passage selected while the post was in flight is not the one spent.
     if (
       input.anchor.kind === CommentAnchorKind.Trace &&
       currentTraceSelection.current === posted
@@ -185,7 +156,9 @@ export function SessionCommentsPaneContent({
   return (
     <CommentsPane
       anchorStateLabels={NO_ANCHOR_STATE_LABELS}
+      attachmentPreviewUrl={comments.attachmentPreviewUrl}
       capabilities={comments.capabilities ?? NO_COLLECTION_CAPABILITIES}
+      commentLinkTab={ArtifactDetailTab.Sessions}
       composerTarget={
         composerAnchor
           ? {

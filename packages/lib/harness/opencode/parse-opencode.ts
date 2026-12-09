@@ -1,24 +1,4 @@
-/**
- * @file parse-opencode.ts
- * @description Cloud-side parser (FEA-3932) for the MATERIALIZED OpenCode
- * transcript projection. OpenCode's canonical store is a foreign `opencode.db`
- * SQLite file that the desktop main process parses (`collectors/opencode`) and
- * the materializer (`transcript-sync/opencode-materializer.ts`) projects into a
- * line-delimited JSON file. This core reads that projection back into the same
- * `NormalizedSession` shape the DB importer produces, so the cloud-rendered
- * OpenCode transcript and the DB-backed one agree.
- *
- * It consumes the SHARED record schema (`opencode-materialized-record.ts`),
- * imported by both the writer and this reader so producer/consumer cannot drift.
- * Browser-safe: no `node:*`; only `zod` (via the schema) and the leaf harness
- * contract. Reads a sync/async line iterable (mirrors `parseClaudeTranscript` /
- * `parseCodexRollout`) so it slots into the same streaming cloud-fetch path.
- *
- * Contract parity with the other cloud parsers: returns `null` when the file
- * carries no usable timestamp (no `session` header with a `startedAt`), so
- * `importSession`/the renderer treat all harnesses identically. Malformed or
- * forward-incompatible lines are skipped (never thrown) for cross-repo skew.
- */
+import type { TranscriptEntryObserver } from "../transcript-entry-observer";
 import {
   createNormalizedSession,
   Harness,
@@ -36,10 +16,10 @@ import {
   parseOpencodeMaterializedLine,
 } from "./opencode-materialized-record";
 
-/** Options for {@link parseOpenCodeTranscript} (mirrors the other cores). */
 export type ParseOpenCodeTranscriptOptions = {
-  /** Stable session id (already `opencode-<id>`); overrides the header's own. */
   sessionId?: string;
+  onEntries?: TranscriptEntryObserver;
+  allowMissingHeader?: () => boolean;
 };
 
 type OpencodeAccumulator = {
@@ -64,11 +44,6 @@ function createAccumulator(): OpencodeAccumulator {
   };
 }
 
-/**
- * Build a `NormalizedSession` from the accumulated records. Returns `null` when
- * no `session` header with a usable `startedAt` was seen — the vendor contract
- * shared by every cloud parser.
- */
 function finalize(
   acc: OpencodeAccumulator,
   sessionIdOverride: string | undefined
@@ -98,13 +73,13 @@ function finalize(
     tokensByModel: header.tokensByModel,
     messageTimestamps: header.messageTimestamps,
     diffStats: header.diffStats,
-    messages: acc.messages,
-    toolUses: acc.toolUses,
-    tokenSeries: acc.tokenSeries,
-    apiErrors: acc.apiErrors,
-    toolResultErrors: acc.toolResultErrors,
-    turnDurations: acc.turnDurations,
+    ...parsedRecords(acc),
   });
+}
+
+function parsedRecords(acc: OpencodeAccumulator) {
+  const { header: _header, ...records } = acc;
+  return records;
 }
 
 function applyRecord(
@@ -113,7 +88,6 @@ function applyRecord(
 ): void {
   switch (record.t) {
     case OpencodeMaterializedRecordKind.Session:
-      // The first header wins; a materialized file has exactly one.
       acc.header ??= record;
       break;
     case OpencodeMaterializedRecordKind.Message:
@@ -174,11 +148,6 @@ function applyRecord(
   }
 }
 
-/**
- * Parse a materialized OpenCode transcript (sync/async iterable of JSONL lines)
- * into a `NormalizedSession`. Returns `null` when the projection carries no
- * `session` header with a usable timestamp.
- */
 export async function parseOpenCodeTranscript(
   lines: AsyncIterable<string> | Iterable<string>,
   options: ParseOpenCodeTranscriptOptions = {}
@@ -188,7 +157,20 @@ export async function parseOpenCodeTranscript(
     const record = parseOpencodeMaterializedLine(line);
     if (record) {
       applyRecord(acc, record);
+      options.onEntries?.(acc);
     }
   }
-  return finalize(acc, options.sessionId);
+  const session = finalize(acc, options.sessionId);
+  if (
+    session ||
+    options.sessionId === undefined ||
+    !options.allowMissingHeader?.()
+  ) {
+    return session;
+  }
+  return createNormalizedSession({
+    sessionId: options.sessionId,
+    entrypoint: Harness.OpenCode,
+    ...parsedRecords(acc),
+  });
 }

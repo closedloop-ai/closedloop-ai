@@ -43,16 +43,12 @@ describe("classifySessionMeshCollision", () => {
   });
 
   it("refuses to credit avoidance without intent before the message", () => {
-    // THE load-bearing rule: most recipients were never going to touch the
-    // path. Scoring those as avoided would drive the metric to ~100%.
     expect(classifySessionMeshCollision(evidence())).toBe(
       SessionMeshCollisionOutcome.Unknown
     );
   });
 
   it("scores a concurrent edit as realized even with no prior intent", () => {
-    // Realized is checked FIRST on purpose: the collision demonstrably happened,
-    // whatever the recipient's prior state looked like.
     expect(
       classifySessionMeshCollision(evidence({ editedDuringClaim: true }))
     ).toBe(SessionMeshCollisionOutcome.Realized);
@@ -113,8 +109,6 @@ describe("sessionMeshAvoidanceRate", () => {
       deferred: 0,
       unknown: 0,
     });
-    // A pile of unknowns must not dilute the rate — that is how a real signal
-    // gets buried under deliveries nobody was ever going to act on.
     expect(withNoise).toBe(without);
   });
 
@@ -131,7 +125,6 @@ describe("sessionMeshAvoidanceRate", () => {
   });
 
   it("reports a true zero when every judged collision was realized", () => {
-    // Distinct from the null above: here the product demonstrably did not work.
     expect(
       sessionMeshAvoidanceRate({
         detected: 10,

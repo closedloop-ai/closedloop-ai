@@ -1,3 +1,4 @@
+import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
 import { ArtifactSubtype, ArtifactType } from "@repo/api/src/types/artifact";
 import { ARTIFACT_STATUS_ROOT } from "@repo/api/src/types/artifact-status";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
@@ -17,12 +18,12 @@ import {
   LEGACY_WAITING_WIRE_STATUS,
   SESSION_STATUS,
 } from "@repo/api/src/types/session-status";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import type { RowEditHandlers } from "@repo/app/documents/components/table/row-edit-context";
 import type { TableFilters } from "@repo/app/documents/hooks/use-table-filters";
 import { GroupByMode } from "@repo/app/documents/lib/group-by";
 import type { ProjectArtifactBoardPageSort } from "@repo/app/projects/hooks/use-project-artifact-board-page";
 import { ARTIFACT_PLACEMENT_UNDO_LABEL } from "@repo/app/projects/lib/artifact-placement-copy";
+import { MOVE_TO_PROJECT_BULK_ACTION_LABEL } from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import { GenericArtifactKind } from "@repo/app/shared/components/generic-artifact-surface/generic-artifact-status";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -33,6 +34,7 @@ import {
   boardView,
   PROJECT_ID,
 } from "./__tests__/support/project-artifact-board-surface-fixtures";
+import { boardSurfaceMocks } from "./__tests__/support/project-artifact-board-surface-mocks";
 import { ProjectArtifactBoardField } from "./project-artifact-board";
 import { ProjectArtifactBoardSurface } from "./project-artifact-board-surface";
 
@@ -40,131 +42,69 @@ const OTHER_KIND_ID = "00000000-0000-4000-8000-000000000005";
 const MOVE_TO_LOW_PATTERN = /^Move to Low/;
 const UNASSIGNED_PATTERN = /Unassigned/;
 const ARTIFACT_SLUG_PATTERN = /^ISS-/;
-const MOVE_TO_IN_PROGRESS_PATTERN = /^Move to In Progress/;
+const MOVE_TO_IN_PROGRESS_PATTERN = /^Move to In progress/;
 
-const mocks = vi.hoisted(() => ({
-  boardPageArgs: [] as unknown[][],
-  sharedStatusEnabled: false,
-  boardQuery: {
-    data: undefined as ReturnType<typeof boardData> | undefined,
-    error: null as Error | null,
-    fetchNextPage: vi.fn(),
-    hasNextPage: false,
-    isFetchingNextPage: false,
-    isLoading: false,
-    isSuccess: false,
-  },
-  move: {
-    data: undefined as unknown,
-    error: null as Error | null,
-    isPending: false,
-    mutate: vi.fn(),
-    undo: vi.fn(),
-    undoMutation: { isPending: false },
-    variables: undefined,
-  },
-  metadata: {
-    calls: [] as Array<{
-      artifacts: readonly { id: string }[];
-      includePeople: boolean;
-      includeRelatedSessions: boolean;
-    }>,
-    commentCount: undefined as number | undefined,
-    relatedTotal: undefined as number | undefined,
-  },
-  navigate: vi.fn(),
-  projects: [] as Array<{ id: string; name: string }>,
-  apiGet: vi.fn(),
-}));
+const mocks = boardSurfaceMocks;
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabledOptional: (key: string) =>
     key === UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY && mocks.sharedStatusEnabled,
 }));
 
-vi.mock("@repo/app/projects/hooks/use-project-artifact-board-page", () => ({
-  useProjectArtifactBoardPage: (...args: unknown[]) => {
-    mocks.boardPageArgs.push(args);
-    return mocks.boardQuery;
-  },
-}));
+vi.mock("@repo/app/projects/hooks/use-project-artifact-board-page", async () =>
+  (
+    await import("./__tests__/support/project-artifact-board-surface-mocks")
+  ).boardPageHookModule()
+);
 
-vi.mock("@repo/app/projects/hooks/use-artifact-placement", async () => ({
-  resolveBoardPlacementVersions: (
-    await vi.importActual<
-      typeof import("@repo/app/projects/hooks/use-artifact-placement")
-    >("@repo/app/projects/hooks/use-artifact-placement")
-  ).resolveBoardPlacementVersions,
-  useArtifactPlacement: () => mocks.move,
-}));
+vi.mock("@repo/app/projects/hooks/use-artifact-placement", async () =>
+  (
+    await import("./__tests__/support/project-artifact-board-surface-mocks")
+  ).placementHookModule()
+);
 
-vi.mock("@repo/app/shared/api/use-api-client-optional", () => ({
-  useApiClientOptional: () => ({ get: mocks.apiGet }),
-}));
+vi.mock("@repo/app/shared/api/use-api-client-optional", async () =>
+  (
+    await import("./__tests__/support/project-artifact-board-surface-mocks")
+  ).apiClientOptionalModule()
+);
 
 vi.mock(
   "@repo/app/projects/hooks/use-project-artifact-board-analytics",
-  () => ({
-    useProjectArtifactBoardAnalytics: () => undefined,
-  })
+  async () =>
+    (
+      await import("./__tests__/support/project-artifact-board-surface-mocks")
+    ).boardAnalyticsModule()
 );
 
-vi.mock("@repo/app/projects/hooks/use-project-artifact-list-metadata", () => ({
-  useProjectArtifactMetadata: (input: {
-    artifacts: readonly { id: string }[];
-    includePeople: boolean;
-    includeRelatedSessions: boolean;
-  }) => {
-    mocks.metadata.calls.push(input);
-    const read = { isLoading: false };
-    return {
-      peopleByArtifactId: new Map(
-        mocks.metadata.commentCount === undefined
-          ? []
-          : input.artifacts.map((artifact) => [
-              artifact.id,
-              { commentCount: mocks.metadata.commentCount },
-            ])
-      ),
-      peopleReads: {
-        branches: read,
-        deployments: read,
-        documents: read,
-        sessions: read,
-      },
-      relatedSessions: {
-        data:
-          mocks.metadata.relatedTotal === undefined
-            ? undefined
-            : {
-                results: Object.fromEntries(
-                  input.artifacts.map((artifact) => [
-                    artifact.id,
-                    { items: [], total: mocks.metadata.relatedTotal },
-                  ])
-                ),
-              },
-        isLoading: false,
-      },
-    };
-  },
-}));
+vi.mock(
+  "@repo/app/projects/hooks/use-project-artifact-list-metadata",
+  async () =>
+    (
+      await import("./__tests__/support/project-artifact-board-surface-mocks")
+    ).listMetadataModule()
+);
 
-vi.mock("@repo/app/projects/hooks/use-projects", () => ({
-  useProjects: () => ({ data: mocks.projects }),
-}));
+vi.mock("@repo/app/projects/hooks/use-projects", async () =>
+  (
+    await import("./__tests__/support/project-artifact-board-surface-mocks")
+  ).projectsHookModule()
+);
 
-vi.mock("@repo/navigation/use-navigation", () => ({
-  useNavigation: () => ({ navigate: mocks.navigate }),
-}));
+vi.mock("@repo/navigation/use-navigation", async () =>
+  (
+    await import("./__tests__/support/project-artifact-board-surface-mocks")
+  ).navigationModule()
+);
 
-vi.mock("@repo/navigation/use-org-path", () => ({
-  useOrgPath: () => (path: string) => `/acme${path}`,
-}));
+vi.mock("@repo/navigation/use-org-path", async () =>
+  (
+    await import("./__tests__/support/project-artifact-board-surface-mocks")
+  ).orgPathModule()
+);
 
 function renderSurface(
   options: {
-    filterText?: string;
     filters?: TableFilters;
     listFilters?: ProjectArtifactBoardFilters;
     sort?: ProjectArtifactBoardPageSort;
@@ -179,7 +119,6 @@ function renderSurface(
       boardView={options.boardView ?? boardView}
       editHandlers={options.editHandlers ?? {}}
       filters={options.filters}
-      filterText={options.filterText ?? ""}
       groupBy={options.groupBy ?? GroupByMode.Status}
       listFilters={options.listFilters}
       onAddIssue={options.onAddIssue}
@@ -225,21 +164,9 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("keeps raw lanes with the universal flag off and shows five root lanes with it on", () => {
+  it("shows five root lanes", () => {
     mocks.boardQuery.data = boardData();
     mocks.boardQuery.isSuccess = true;
-    const off = renderSurface();
-    expect(
-      document.querySelectorAll("[data-artifact-board-lane]")
-    ).toHaveLength(13);
-    expect(
-      document.querySelector(
-        `[data-artifact-board-lane="${IssueStatus.InProgress}"]`
-      )
-    ).not.toBeNull();
-    off.unmount();
-
-    mocks.sharedStatusEnabled = true;
     renderSurface({
       boardView: {
         ...boardView,
@@ -253,7 +180,7 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
     ).toEqual(Object.values(ARTIFACT_STATUS_ROOT));
     expect(
       screen.getByRole("group", { name: "ISS-724 Ship Artifact Board" })
-    ).toHaveTextContent("In Progress");
+    ).not.toHaveTextContent("In Progress");
     expect(
       screen.getByRole("group", {
         name: ARTIFACT_STATUS_DISPLAY_LABELS[ARTIFACT_STATUS_ROOT.InProgress],
@@ -584,7 +511,6 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
     const assigneeId = "00000000-0000-4000-8000-000000000004";
 
     renderSurface({
-      filterText: "  apollo ",
       filters: {
         assigneeIds: [assigneeId],
         assignToMe: false,
@@ -603,12 +529,10 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
         assigneeIds: [assigneeId],
         hideCompletedItems: true,
         priorities: [Priority.High],
-        search: "apollo",
         statuses: [IssueStatus.Todo],
       },
     });
     expect(mocks.boardQuery.fetchNextPage).not.toHaveBeenCalled();
-    // The server already filtered: the card it returned is the card shown.
     expect(
       screen.getByRole("button", { name: "Ship Artifact Board" })
     ).toBeInTheDocument();
@@ -650,7 +574,7 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
     mocks.boardQuery.isSuccess = true;
     const listFilters = { mineOnly: true, slugOrTitle: "apollo" };
 
-    renderSurface({ filterText: "ignored", listFilters });
+    renderSurface({ listFilters });
 
     expect(mocks.boardPageArgs.at(-1)?.[2]).toEqual(
       expect.objectContaining({ filters: listFilters })
@@ -716,7 +640,6 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
         },
       });
 
-      // A deployment has no version, so the card omits the field.
       expect(
         document.querySelector(
           `[data-artifact-board-card="${ARTIFACT_ID}"] [data-artifact-board-field="${ProjectArtifactBoardField.CurrentVersion}"]`
@@ -741,7 +664,7 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
     }
   });
 
-  it("ISS-12929 724-F4 renders Comments, Related Sessions and Current version from the list's reads", () => {
+  it("ISS-12929 724-F4 renders Collaborators, Related Sessions and Current version from the list's reads, and no comment count", () => {
     const data = boardData();
     const card = data.lanes[0]?.cards[0];
     if (!card) {
@@ -759,7 +682,8 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
         arrangement: {
           ...boardView.arrangement,
           cardFieldIds: [
-            ProjectArtifactBoardField.Comments,
+            "comments",
+            ProjectArtifactBoardField.Collaborators,
             ProjectArtifactBoardField.RelatedSessions,
             ProjectArtifactBoardField.CurrentVersion,
           ],
@@ -770,7 +694,12 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
     const cardElement = document.querySelector(
       `[data-artifact-board-card="${ARTIFACT_ID}"]`
     ) as HTMLElement;
-    expect(within(cardElement).getByText("2 comments")).toBeInTheDocument();
+    expect(within(cardElement).queryByText("2 comments")).toBeNull();
+    expect(
+      cardElement.querySelector(
+        `[data-artifact-board-field="${ProjectArtifactBoardField.Collaborators}"]`
+      )
+    ).not.toBeNull();
     expect(
       within(cardElement).getByText("3 related sessions")
     ).toBeInTheDocument();
@@ -806,7 +735,7 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
 
     renderSurface({ onAddIssue });
     await user.click(
-      within(screen.getByRole("group", { name: "In Progress" })).getByRole(
+      within(screen.getByRole("group", { name: IN_PROGRESS_LABEL })).getByRole(
         "button",
         { name: "Add issue" }
       )
@@ -903,7 +832,9 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
         `[data-artifact-board-card="${ARTIFACT_ID}"]`
       ) as HTMLElement
     );
-    await user.click(screen.getByRole("button", { name: "Move to project" }));
+    await user.click(
+      screen.getByRole("button", { name: MOVE_TO_PROJECT_BULK_ACTION_LABEL })
+    );
     await user.click(await screen.findByRole("menuitem", { name: "Beta" }));
 
     expect(mocks.move.mutate).toHaveBeenCalledWith(
@@ -921,7 +852,6 @@ describe("CT-06 Project Artifact Board real-state adapter", () => {
   });
 });
 
-/** A Document card beside a card of another kind in one lane. */
 function mixedKindBoard(
   type: ArtifactType,
   laneId: string
@@ -953,3 +883,6 @@ function dragDisabled(id: string) {
       ?.closest('[data-artifact-board-drag-disabled="true"]') ?? null
   );
 }
+
+const IN_PROGRESS_LABEL =
+  ARTIFACT_STATUS_DISPLAY_LABELS[ARTIFACT_STATUS_ROOT.InProgress];

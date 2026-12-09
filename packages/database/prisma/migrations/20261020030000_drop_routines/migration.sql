@@ -45,3 +45,4 @@ DROP TYPE "RoutineRunStatus";
 
 -- DropEnum
 DROP TYPE "RoutineComponentKind";
+

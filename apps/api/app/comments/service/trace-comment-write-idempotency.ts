@@ -1,6 +1,5 @@
 import { getPrismaErrorCode } from "@/lib/db-utils";
 
-/** Retry one client-identified trace-comment write after a concurrent dedupe race. */
 export async function runIdempotentTraceWrite<T>(
   clientId: string | null,
   run: () => Promise<T>

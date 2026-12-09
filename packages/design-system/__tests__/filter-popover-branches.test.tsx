@@ -32,20 +32,15 @@ import {
   leadingIcon,
   MY_FAVORITES,
   NOOP_CONTROLLER,
-  openFacet,
-  openFilterMenu,
+  openFilterFieldFacet,
+  openFilterFields,
+  openFilterPanel,
   PRIORITY_TRIGGER,
   renderInMenu,
   STATUS_TRIGGER,
   TAG_A,
   TAGS_TRIGGER,
 } from "./fixtures/filter-popover-fixtures";
-
-/**
- * ISS-11299 branch coverage for the champion filter popover. Each case drives a
- * conditional in `filter-popover.tsx` and asserts what the user sees or
- * what the host callback receives.
- */
 
 describe("FilterPopover v1 trigger count", () => {
   it("counts a non-empty text search and shows the clear action", () => {
@@ -102,7 +97,7 @@ describe("FilterPopover v1 text search", () => {
         viewModel={builtInViewModel({ facetGroups: [] })}
       />
     );
-    openFilterMenu();
+    openFilterPanel();
 
     const input = screen.getByRole("textbox", { name: "Find rows" });
     expect(input).toHaveValue("abc");
@@ -120,7 +115,7 @@ describe("FilterPopover v1 text search", () => {
         viewModel={builtInViewModel({ facetGroups: [] })}
       />
     );
-    openFilterMenu();
+    openFilterPanel();
 
     expect(
       screen.getByRole("textbox", { name: DEFAULT_SEARCH_PLACEHOLDER })
@@ -136,7 +131,7 @@ describe("FilterPopover v1 text search", () => {
         viewModel={builtInViewModel()}
       />
     );
-    openFilterMenu();
+    openFilterPanel();
 
     expect(
       screen.getByRole("textbox", { name: "Find rows" })
@@ -151,7 +146,7 @@ describe("FilterPopover v1 text search", () => {
         viewModel={builtInViewModel()}
       />
     );
-    openFilterMenu();
+    openFilterPanel();
 
     expect(
       screen.getByRole("textbox", { name: DEFAULT_SEARCH_PLACEHOLDER })
@@ -166,7 +161,7 @@ describe("FilterPopover v1 text search", () => {
         viewModel={builtInViewModel()}
       />
     );
-    openFilterMenu();
+    openFilterPanel();
 
     expect(screen.getByRole("textbox", { name: "Search" })).toHaveAttribute(
       "placeholder",
@@ -189,28 +184,25 @@ describe("FilterPopover v1 quick toggles", () => {
         })}
       />
     );
-    openFilterMenu();
+    openFilterPanel();
   }
 
-  it("marks every active quick toggle with a check", () => {
+  it("marks every active quick toggle as pressed", () => {
     renderQuickToggles({
       assignToMe: true,
       hideCompletedItems: true,
       favoritesOnly: true,
     });
 
-    expect(
-      hasCheck(screen.getByRole("menuitem", { name: ASSIGNED_TO_ME }))
-    ).toBe(true);
-    expect(
-      hasCheck(screen.getByRole("menuitem", { name: HIDE_COMPLETED }))
-    ).toBe(true);
-    expect(hasCheck(screen.getByRole("menuitem", { name: MY_FAVORITES }))).toBe(
-      true
-    );
+    for (const name of [ASSIGNED_TO_ME, HIDE_COMPLETED, MY_FAVORITES]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute(
+        "aria-pressed",
+        "true"
+      );
+    }
   });
 
-  it("leaves inactive quick toggles unchecked and reports each toggle", () => {
+  it("leaves inactive quick toggles unpressed and reports each toggle", () => {
     const toggleAssignToMe = vi.fn();
     const toggleHideCompletedItems = vi.fn();
     const toggleFavoritesOnly = vi.fn();
@@ -219,12 +211,12 @@ describe("FilterPopover v1 quick toggles", () => {
       { toggleAssignToMe, toggleHideCompletedItems, toggleFavoritesOnly }
     );
 
-    const assigned = screen.getByRole("menuitem", { name: ASSIGNED_TO_ME });
-    const hide = screen.getByRole("menuitem", { name: HIDE_COMPLETED });
-    const favorites = screen.getByRole("menuitem", { name: MY_FAVORITES });
-    expect(hasCheck(assigned)).toBe(false);
-    expect(hasCheck(hide)).toBe(false);
-    expect(hasCheck(favorites)).toBe(false);
+    const assigned = screen.getByRole("button", { name: ASSIGNED_TO_ME });
+    const hide = screen.getByRole("button", { name: HIDE_COMPLETED });
+    const favorites = screen.getByRole("button", { name: MY_FAVORITES });
+    expect(assigned).toHaveAttribute("aria-pressed", "false");
+    expect(hide).toHaveAttribute("aria-pressed", "false");
+    expect(favorites).toHaveAttribute("aria-pressed", "false");
     expect(leadingIcon(hide)).toBeNull();
     expect(leadingIcon(favorites)).toBeNull();
 
@@ -261,7 +253,7 @@ describe("FilterPopover v1 facet groups", () => {
         })}
       />
     );
-    openFilterMenu();
+    openFilterFields();
     expect(
       leadingIcon(screen.getByRole("menuitem", { name: "Cost" }))
     ).toBeNull();
@@ -317,7 +309,7 @@ describe("FilterPopover v1 facet groups", () => {
         })}
       />
     );
-    openFacet("Owner");
+    openFilterFieldFacet("Owner");
 
     expect(screen.getAllByText("Team")).toHaveLength(1);
     expect(screen.getAllByText("Others")).toHaveLength(1);
@@ -342,7 +334,7 @@ describe("FilterPopover v1 built-in submenu counts", () => {
         })}
       />
     );
-    openFilterMenu();
+    openFilterFields();
 
     expect(
       screen.getByRole("menuitem", { name: ASSIGNEE_TRIGGER }).textContent
@@ -368,7 +360,7 @@ describe("FilterPopover v1 built-in submenu counts", () => {
         })}
       />
     );
-    openFilterMenu();
+    openFilterFields();
 
     for (const name of [STATUS_TRIGGER, PRIORITY_TRIGGER]) {
       expect(leadingIcon(screen.getByRole("menuitem", { name }))).toBeNull();
@@ -382,7 +374,7 @@ describe("FilterPopover v1 built-in submenu counts", () => {
         viewModel={builtInViewModel({ teamMembers: [ALICE], showTags: true })}
       />
     );
-    openFilterMenu();
+    openFilterFields();
 
     expect(
       screen.getByRole("menuitem", { name: ASSIGNEE_TRIGGER }).textContent
@@ -402,7 +394,7 @@ describe("FilterPopover v1 built-in submenu counts", () => {
         viewModel={builtInViewModel({ tagOptions: [] })}
       />
     );
-    openFilterMenu();
+    openFilterFields();
 
     expect(
       screen.getByRole("menuitem", { name: ASSIGNEE_TRIGGER })
@@ -417,7 +409,7 @@ describe("FilterPopover v1 built-in submenu counts", () => {
         viewModel={builtInViewModel()}
       />
     );
-    openFilterMenu();
+    openFilterFields();
     expect(
       screen.getByRole("menuitem", { name: PRIORITY_TRIGGER })
     ).toBeInTheDocument();
@@ -429,7 +421,7 @@ describe("FilterPopover v1 built-in submenu counts", () => {
         viewModel={builtInViewModel({ hidePriority: true })}
       />
     );
-    openFilterMenu();
+    openFilterFields();
     expect(
       screen.getByRole("menuitem", { name: ASSIGNEE_TRIGGER })
     ).toBeInTheDocument();
@@ -446,7 +438,7 @@ describe("FilterPopover v1 built-in submenu counts", () => {
         viewModel={builtInViewModel()}
       />
     );
-    openFacet(DATES_TRIGGER);
+    openFilterFieldFacet(DATES_TRIGGER);
     expect(
       leadingIcon(screen.getByRole("menuitem", { name: CREATED_TRIGGER }))
     ).toBeNull();
@@ -678,7 +670,7 @@ describe("FilterGroupContent v1", () => {
 describe("FilterPopover v1-only branches", () => {
   const ACTIVE_TINT_CLASS = "bg-primary/10";
 
-  it("tints the active trigger only when the host supplies onClear", () => {
+  it("tints the active trigger with or without onClear", () => {
     const textFilter = { value: "abc", onChange: vi.fn() };
     const { unmount } = render(
       <FilterPopover
@@ -688,7 +680,8 @@ describe("FilterPopover v1-only branches", () => {
       />
     );
     expect(filterButton().textContent).toBe("Filter1");
-    expect(filterButton()).not.toHaveClass(ACTIVE_TINT_CLASS);
+    expect(filterButton()).toHaveClass(ACTIVE_TINT_CLASS);
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
     unmount();
 
     render(
@@ -712,11 +705,11 @@ describe("FilterPopover v1-only branches", () => {
         })}
       />
     );
-    openFilterMenu();
+    openFilterPanel();
 
-    expect(screen.queryByRole("menuitem", { name: MY_FAVORITES })).toBeNull();
+    expect(screen.queryByRole("button", { name: MY_FAVORITES })).toBeNull();
     expect(
-      screen.getByRole("menuitem", { name: HIDE_COMPLETED })
+      screen.getByRole("button", { name: HIDE_COMPLETED })
     ).toBeInTheDocument();
   });
 
@@ -745,7 +738,7 @@ describe("FilterPopover v1-only branches", () => {
     );
 
     expect(filterButton().textContent).toBe("Filter1");
-    openFilterMenu();
+    openFilterFields();
     expect(screen.getByText("Cost via host (Clear)")).toBeInTheDocument();
   });
 });

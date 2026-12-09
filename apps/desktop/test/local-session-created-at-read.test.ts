@@ -1,10 +1,3 @@
-/**
- * ISS-12251 (PLN-2176 T-6.5): Desktop's local list and detail reads serve
- * `createdAt` from `sessions.created_at` when the row holds one, and omit the
- * key when it is NULL — never null, never a fabricated value. Since T-6.6 the
- * sync drain reads it too (`session-created-at-sync-payload.test.ts` pins the
- * wire). Drives the real SQLite source.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -38,7 +31,6 @@ const CREATOR: BasicUser = {
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }

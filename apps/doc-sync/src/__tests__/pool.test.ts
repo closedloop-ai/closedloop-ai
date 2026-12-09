@@ -64,7 +64,6 @@ describe("poolConfig", () => {
   );
 
   it("verifies a remote server's certificate against the default trust store, where the image adds the RDS CA", () => {
-    // A `ca` would replace the store NODE_EXTRA_CA_CERTS extends.
     expect(poolConfig(PASSWORD_CONFIG).ssl).toEqual({
       rejectUnauthorized: true,
     });

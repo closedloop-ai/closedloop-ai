@@ -1,17 +1,3 @@
-/**
- * The `GitHubInstallationRepository` lookup the three repository reads perform,
- * simulated closely enough to test the FILTER rather than the fixture.
- *
- * `findFirst` resolves the row against the `where` the production query builds,
- * so a repository that is tombstoned, suspended, or owned by another
- * organization comes back null exactly as Postgres would. A mock that returned
- * its fixture regardless of `where` is what let those predicates move from
- * post-load checks into the query without a single test noticing.
- *
- * Lives here rather than in `service.test.ts` because that file is on the
- * `noExcessiveLinesPerFile` grandfather list (shrink-only).
- */
-
 import { GitHubInstallationStatus } from "@repo/database";
 import { vi } from "vitest";
 import { mockWithDbCall } from "@/__tests__/utils/db-helpers";
@@ -43,17 +29,6 @@ type RepoLookupWhere = {
   installation?: { organizationId?: string; status?: string };
 };
 
-/**
- * Resolves the fixture against the `where` the production query builds, so a
- * row that is tombstoned, suspended, or owned by another organization comes
- * back null exactly as Postgres would.
- *
- * The previous shape returned its fixture regardless of `where`, which is why
- * these tests stayed green when the org, status, and removedAt predicates moved
- * from post-load checks into the query itself — the assertions were describing
- * code that no longer ran. Simulating the filter keeps them behavioral instead
- * of turning them into argument-shape assertions.
- */
 export function mockRepoLookup(
   repo: ReturnType<typeof makeRepoWithInstallation> | null
 ) {

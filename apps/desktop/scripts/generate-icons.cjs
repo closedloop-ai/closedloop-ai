@@ -1,24 +1,5 @@
 #!/usr/bin/env node
 "use strict";
-/**
- * Generate all app icon assets from app-icon.svg.
- *
- * app-icon.svg is the self-contained source of truth: a 1024x1024 SVG
- * with the dark squircle tile, white loop mark, and blue accent baked
- * in. This script rasterizes it at every size electron-builder and the
- * macOS iconset format require, plus regenerates the monochrome tray
- * icons from trayIconTemplate.svg.
- *
- * Prerequisites:
- *   cd /tmp && mkdir -p icon-gen && cd icon-gen && npm init -y && npm install sharp
- *
- * Usage (from repo root):
- *   node apps/desktop/scripts/generate-icons.cjs
- *
- * After running, convert the iconset to icns on macOS:
- *   iconutil -c icns apps/desktop/resources/icon.iconset -o apps/desktop/resources/icon.icns
- *   rm -rf apps/desktop/resources/icon.iconset
- */
 
 const fs = require("node:fs");
 const path = require("node:path");

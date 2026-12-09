@@ -10,56 +10,19 @@ import {
   HELP_SURFACE_V2_UNAVAILABLE_TEST_ID,
 } from "../lib/docs-help-test-ids";
 
-/**
- * ISS-10005 — the states every shell that mounts Help owes its reader, asserted
- * against each shell's REAL mount from inside that shell's own suite.
- *
- * The surface's own suite proves it renders when handed a `DocsHelpSource`. It
- * cannot prove the shell's ADAPTER produces one — bundle status, nav tree, page
- * fetch and docs URL are host code over a transport `packages/app` never sees,
- * and a host that stopped supplying any of them leaves that suite green.
- *
- * ISS-10006 ADDED THE WEB RUNNER, and it passes every case with no `divergence`
- * entry: Help has no device-only capability, so there is nothing for web to be
- * excused from. The two hosts differ only below this contract, in the transport
- * — four IPC calls over a packed snapshot, three HTTP reads against the
- * deployment — which is exactly the seam this file exists to hold constant.
- */
-
-/** What one host's docs bundle answers with. */
 export type DocsHelpHostFixture = {
-  /** `status.available` — whether this host has a readable bundle at all. */
   readonly available: boolean;
-  /** The `nav` result, as it arrives — shapes included that the guard refuses. */
   readonly navGroups: unknown;
-  /** The `getPage` result for whatever the host selects. */
   readonly page: unknown;
-  /**
-   * ISS-10044 — the page transport REJECTS instead of answering. A separate
-   * field rather than a sentinel in `page`, because what a host must reproduce
-   * here is a rejected promise, and no `page` value can be one.
-   */
   readonly pageRejects?: boolean;
-  /** The same, for the search transport. */
   readonly searchRejects?: boolean;
 };
 
 const NO_RESULTS_COPY = /No results for/;
-/**
- * The not-found TITLE, which the surface owns. ISS-10006 made the sentence under
- * it host-supplied — desktop says "the bundled docs snapshot", web says "the
- * documentation we're serving" — so a contract matching on that sentence would
- * be asserting one host's vocabulary against both.
- */
 const PAGE_MISSING_COPY = /^Page not found$/;
 const SEARCH_INPUT_LABEL = "Search documentation";
 const SEARCH_QUERY = "kubernetes";
 
-/**
- * Type a query into the pane's own search box and let the host's debounce run.
- * The rejection both search cases exercise only exists once a query goes out,
- * so it cannot be reached by mounting a fixture alone.
- */
 async function runSearch(): Promise<void> {
   const input = await foundOrAbsent(() =>
     screen.findByLabelText(SEARCH_INPUT_LABEL)
@@ -74,10 +37,6 @@ const READABLE_NAV_ROW = "Overview";
 const VIEW_ONLINE_NAME = /View online/;
 const UNREADABLE_GROUP_NAME = "Reference";
 
-/**
- * Every element handed over must sit inside the surface's own root, or the shell
- * is still rendering its own copy of a body this ticket moved.
- */
 async function problemUnlessInsideSurface(
   elements: readonly HTMLElement[]
 ): Promise<string | undefined> {
@@ -143,19 +102,12 @@ export const HELP_BOTH_HOST_CONTRACT: BothHostRenderContract<DocsHelpHostFixture
           if (heading === undefined) {
             return `the reader never showed a page titled ${READABLE_PAGE_TITLE}`;
           }
-          // Containment, not a scoped query: the superseded body composes the
-          // SAME nav pane and reader, so what distinguishes this ticket is that
-          // both rendered INSIDE the surface's own root.
           return await problemUnlessInsideSurface([row, heading]);
         },
       },
       {
         fixture: {
           available: true,
-          // ISS-10005 AC2. A group that predates `pages` is what the nav tree
-          // calls `.map` on during render, and what the host's own default-page
-          // pick indexes into — unguarded, either one takes the route down.
-          // Placed FIRST on purpose: that is the position that reaches both.
           navGroups: [{ group: "Reference" }, ...readableNavGroups()],
           page: readablePage(),
         },
@@ -167,8 +119,6 @@ export const HELP_BOTH_HOST_CONTRACT: BothHostRenderContract<DocsHelpHostFixture
           if (row === undefined) {
             return "an unreadable group cost the reader the groups that were intact";
           }
-          // "It did not crash" is not observable on its own — prove the shell is
-          // still answering by requiring the reader beside it to have rendered.
           const heading = await foundOrAbsent(() =>
             screen.findByRole("heading", {
               level: 1,
@@ -192,10 +142,6 @@ export const HELP_BOTH_HOST_CONTRACT: BothHostRenderContract<DocsHelpHostFixture
         },
         name: "a page the snapshot does not hold still says so in its own words",
         renderProblem: async () => {
-          // ISS-10044's positive sibling. The failure case below asserts the
-          // not-found sentence is ABSENT, and without this nothing shows that
-          // locator ever matches — a host that had quietly stopped rendering
-          // not-found at all would satisfy the failure case on its own.
           const notFound = await foundOrAbsent(() =>
             screen.findByText(PAGE_MISSING_COPY)
           );
@@ -223,9 +169,6 @@ export const HELP_BOTH_HOST_CONTRACT: BothHostRenderContract<DocsHelpHostFixture
           if (failure === undefined) {
             return "a rejected page read rendered no failure state";
           }
-          // The whole defect: `page` above IS readable, so any not-found
-          // sentence here is a claim about the snapshot manufactured from a
-          // request that never returned.
           if (screen.queryByText(PAGE_MISSING_COPY) !== null) {
             return "a rejected page read was presented as a page missing from the snapshot";
           }
@@ -274,9 +217,6 @@ export const HELP_BOTH_HOST_CONTRACT: BothHostRenderContract<DocsHelpHostFixture
         },
         name: "a search that ran and matched nothing still says so in its own words",
         renderProblem: async () => {
-          // The positive sibling for the case above: without it, a host that had
-          // stopped rendering the no-results line at all would satisfy that
-          // case's absence assertion on its own.
           await runSearch();
           const empty = await foundOrAbsent(() =>
             screen.findByText(NO_RESULTS_COPY)

@@ -181,8 +181,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         label: "empty-foreign-session",
       });
       await withDb(async (db) => {
-        // ISS-12251: the fixture stamps Created by and Owner like ingest does;
-        // a session with no person evidence has neither.
         await db.artifact.update({
           where: { id: sessionId },
           data: { createdById: null, assigneeId: null },

@@ -20,24 +20,17 @@ import { Prisma, type TransactionClient } from "@repo/database";
 import { isGitHubShadowClerkId } from "@/app/comments/github-shadow-identity";
 import { displayUserName } from "@/lib/user-display-name";
 
-/** One direct participation definition for every artifact kind. No comment bodies read. */
 export const directParticipationService = {
   async read(
     db: Pick<TransactionClient, "$queryRaw">,
     organizationId: string,
     artifactType: CollaboratorArtifactType,
     artifactIds: readonly string[],
-    /**
-     * Complete native/Liveblocks comment sets the caller already read, keyed by
-     * artifact. Those artifacts are not scanned again; the rest still are.
-     */
     knownComments?: ReadonlyMap<string, readonly KnownThreadComment[]>
   ): Promise<DirectParticipationEntry[]> {
     if (!artifactIds.length) {
       return [];
     }
-    // Aggregate counts and distinct actor IDs in SQL. Admission bounds evidence rows;
-    // arrays are lossless and profiles are projected once, after deduplication.
     const rows = await db.$queryRaw<DirectParticipationRow[]>(Prisma.sql`
       WITH owned AS (
         SELECT a.id, a.created_by_id,
@@ -194,14 +187,6 @@ export function mergeDirectArtifactPeople<TSource extends string>(
   return projected;
 }
 
-/**
- * Proof that interaction capture covers the artifact's whole life. Documents carry
- * a creation event (written only by POST /documents); Sessions stamp
- * `metadata_activity_coverage_started_at` at create, the marker Session metadata
- * edits already use. No Branch or Deployment create path writes either, and
- * neither carried an interaction source before direct participation, so they are
- * not gated on one.
- */
 function interactionCoverageSql(
   organizationId: string,
   artifactType: CollaboratorArtifactType

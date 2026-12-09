@@ -1,51 +1,17 @@
 "use client";
 
+import {
+  EXTERNAL_HTTP_HREF,
+  type MarkdownAstNode,
+  normalizeGithubCommentHtml,
+} from "@repo/app/branches/lib/github-comment-html";
 import { MarkdownContent } from "@repo/design-system/components/ui/primitives/markdown-content";
 import { ImageIcon } from "lucide-react";
 import type { ComponentPropsWithoutRef } from "react";
 import remarkBreaks from "remark-breaks";
+import { PR_DESCRIPTION_REMARK_PLUGINS } from "./pr-description-html-images";
 
-/**
- * Renders an untrusted GitHub PR/review comment body as markdown.
- *
- * Composes the design-system `MarkdownContent` primitive (react-markdown, no
- * `rehype-raw` — raw HTML in the body remains inert text, never injected
- * markup) and layers comment-specific concerns on top:
- *
- * - A remark transform removes only the four exact, attribute-free `<sub>` and
- *   `<sup>` wrapper tokens GitHub supports in comment fields. Their inner text
- *   remains ordinary markdown text; every other raw HTML spelling stays inert.
- * - `remark-breaks` so a single newline renders as a line break, matching how
- *   GitHub renders human comments typed as short lines (remark-gfm alone eats
- *   soft breaks and runs them into one paragraph).
- * - Heading overrides so a comment's own `##`/`###` headings render at body
- *   weight instead of tying visually with the panel's section title.
- * - Anchor + image overrides that keep the surface safe on both web and the
- *   desktop renderer: links open in an external target (Electron cancels
- *   in-renderer navigation, so a default same-window link silently does
- *   nothing), and author-controlled markdown images are rendered as an explicit
- *   external link rather than an `<img>` so the web surface never fetches from
- *   an untrusted host and the desktop CSP does not silently block a broken
- *   image.
- */
-
-const REMARK_PLUGINS = [normalizeGithubInlineWrapperTags, remarkBreaks];
-const PR_DESCRIPTION_REMARK_PLUGINS = [
-  remarkBreaks,
-  remarkPrDescriptionHtmlImages,
-];
-const EXTERNAL_HTTP_HREF = /^https?:\/\//i;
-const HTML_IMAGE_SEQUENCE_REGEX = /^(?:\s*<img\b[^>]*>\s*)+$/i;
-const HTML_IMAGE_TAG_REGEX = /<img\b[^>]*>/gi;
-const HTML_IMAGE_SRC_REGEX =
-  /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
-const HTML_IMAGE_ALT_REGEX =
-  /\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
-
-// Comment bodies open with their own `##`/`###` headings (bot reviews start
-// with "## Code Review Summary"). Render them as a real heading element for
-// semantics/a11y, but demoted to h4 and body size/weight so a comment's heading
-// never ties visually with the panel's own section title.
+const REMARK_PLUGINS = [normalizeGithubCommentHtml, remarkBreaks];
 function CommentHeading({ children }: ComponentPropsWithoutRef<"h4">) {
   return <h4 className="mt-2 mb-1 font-semibold text-sm">{children}</h4>;
 }
@@ -181,39 +147,6 @@ export function PrCommentMarkdown({
   );
 }
 
-const GITHUB_INLINE_WRAPPER_TAGS = new Set([
-  "<sub>",
-  "</sub>",
-  "<sup>",
-  "</sup>",
-]);
-
-/**
- * Removes only GitHub's exact subscript/superscript wrapper tokens from remark
- * HTML nodes. This deliberately does not parse HTML or convert it into DOM.
- */
-function normalizeGithubInlineWrapperTags() {
-  return (tree: MarkdownAstNode) => removeGithubInlineWrapperTags(tree);
-}
-
-function removeGithubInlineWrapperTags(node: MarkdownAstNode): void {
-  if (
-    node.type === "html" &&
-    node.value !== undefined &&
-    GITHUB_INLINE_WRAPPER_TAGS.has(node.value)
-  ) {
-    node.value = "";
-  }
-
-  for (const child of node.children ?? []) {
-    removeGithubInlineWrapperTags(child);
-  }
-}
-
-/**
- * Renders an untrusted PR description with relative heading depth preserved,
- * raw HTML omitted, and only HTTP(S) author links exposed as actions.
- */
 export function PrDescriptionMarkdown({
   text,
   className,
@@ -221,11 +154,6 @@ export function PrDescriptionMarkdown({
 }: Readonly<{
   text: string;
   className?: string;
-  /**
-   * Passages to mark, e.g. the quotes text-anchored comments hang on. A
-   * passage is marked where it sits inside one run of plain text; one that
-   * crosses formatting or a paragraph is left unmarked.
-   */
   highlights?: readonly string[];
 }>) {
   return (
@@ -248,11 +176,6 @@ export function PrDescriptionMarkdown({
 
 const HIGHLIGHT_CLASS = "rounded-xs bg-highlight text-inherit";
 
-/**
- * Splits each text node around the passages it contains and wraps every
- * passage in a `mark` (an mdast node with `hName`, not raw HTML, so
- * `skipHtml` keeps it).
- */
 function markHighlights(
   node: MarkdownAstNode,
   passages: readonly string[]
@@ -295,7 +218,6 @@ function splitTextAtPassages(
   return nodes;
 }
 
-/** Every `[start, end)` where `passage` occurs in `value`. */
 function occurrences(value: string, passage: string): [number, number][] {
   if (passage === "") {
     return [];
@@ -311,10 +233,6 @@ function occurrences(value: string, passage: string): [number, number][] {
   return found;
 }
 
-/**
- * Sorted ranges with overlapping and touching ones joined, so two comments
- * on overlapping passages mark their whole union.
- */
 function mergeRanges(ranges: [number, number][]): [number, number][] {
   const merged: [number, number][] = [];
   for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
@@ -341,50 +259,6 @@ function getLinkedImageAlt(
   return typeof alt === "string" && alt.trim() ? alt : "Open image";
 }
 
-function remarkPrDescriptionHtmlImages() {
-  return (tree: MarkdownAstNode) => replaceHtmlImages(tree);
-}
-
-function replaceHtmlImages(node: MarkdownAstNode): void {
-  if (!node.children) {
-    return;
-  }
-  node.children = node.children.flatMap((child) => {
-    if (
-      child.type === "html" &&
-      child.value &&
-      HTML_IMAGE_SEQUENCE_REGEX.test(child.value)
-    ) {
-      return (child.value.match(HTML_IMAGE_TAG_REGEX) ?? []).map(
-        htmlImageToMarkdownNode
-      );
-    }
-    replaceHtmlImages(child);
-    return [child];
-  });
-}
-
-function htmlImageToMarkdownNode(tag: string): MarkdownAstNode {
-  const href = getHtmlAttribute(tag, HTML_IMAGE_SRC_REGEX);
-  const alt = getHtmlAttribute(tag, HTML_IMAGE_ALT_REGEX)?.trim();
-  if (!(href && EXTERNAL_HTTP_HREF.test(href))) {
-    return {
-      type: "text",
-      value: alt ? `Image omitted: ${alt}` : "Image omitted",
-    };
-  }
-  return {
-    type: "image",
-    url: href,
-    alt: alt || "Open image",
-  };
-}
-
-function getHtmlAttribute(tag: string, pattern: RegExp): string | undefined {
-  const match = pattern.exec(tag);
-  return match?.[1] ?? match?.[2] ?? match?.[3];
-}
-
 type ExtraProps = {
   node?: MarkdownElementNode;
 };
@@ -397,13 +271,4 @@ type MarkdownElementChild = {
   type: string;
   tagName?: string;
   properties?: { alt?: unknown };
-};
-
-type MarkdownAstNode = {
-  type: string;
-  value?: string;
-  url?: string;
-  alt?: string;
-  children?: MarkdownAstNode[];
-  data?: { hName?: string; hProperties?: Record<string, unknown> };
 };

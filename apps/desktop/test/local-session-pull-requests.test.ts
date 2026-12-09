@@ -35,10 +35,6 @@ function session(
   };
 }
 
-// FEA-4188 (Codex reviewer): SQLite-hydrated sessions emit the SAME created PR
-// in BOTH `session.prs` (repo-stripped, number-only) and `session.prRefs`.
-// Suppressing an orphaned CREATED write must drop the legacy `prs` twin too, or
-// the invariant stays broken for the real production data shape.
 test("orphaned CREATED write is suppressed from BOTH prs and prRefs", () => {
   const s = session({
     externalSessionId: "orphan-both",
@@ -58,8 +54,6 @@ test("orphaned CREATED write is suppressed from BOTH prs and prRefs", () => {
   assert.equal(localSessionHasPr(s), false);
 });
 
-// A resolved branch that belongs to repo A must NOT un-orphan a CREATED PR write
-// for repo B (whitlockk reviewer: hasResolvedBranch was session-wide).
 test("repo-A branch does not vouch for a CREATED write in repo B", () => {
   const s = session({
     externalSessionId: "cross-repo",
@@ -80,16 +74,12 @@ test("repo-A branch does not vouch for a CREATED write in repo B", () => {
   });
 
   const prs = localSessionPullRequests(s);
-  // Only the repo-A created write (matching the resolved branch's repo) renders.
   assert.deepEqual(
     prs.map((pr) => pr.num),
     [1]
   );
 });
 
-// Repo-scoped identity: repo-a#42 and repo-b#42 are distinct PRs and must both
-// render (number-only identity would collapse them — whitlockk reviewer +
-// apps/desktop/AGENTS.md).
 test("same PR number in two repos renders as two distinct rows", () => {
   const s = session({
     externalSessionId: "same-number-two-repos",
@@ -116,7 +106,6 @@ test("same PR number in two repos renders as two distinct rows", () => {
   ]);
 });
 
-// A duplicate artifact-link ref for the same repo+number folds to one row.
 test("duplicate refs for the same repo+number fold to one row", () => {
   const s = session({
     externalSessionId: "dup-same-repo",
@@ -138,10 +127,6 @@ test("duplicate refs for the same repo+number fold to one row", () => {
   assert.equal(localSessionPullRequests(s).length, 1);
 });
 
-// ISS-4922 (whitlockk review): dedup keys on the SHARED `sessionPrIdentityKey`, which
-// runs the repo through `normalizeRepoFullName`. A trim/lowercase-only key made
-// `acme/repo-a.git#7` and `acme/repo-a#7` two identities here while the admission
-// gate treated them as ONE — so the same PR rendered twice.
 test("ISS-4922: refs whose repo differs only by .git / slash wrapping fold to one row", () => {
   const s = session({
     externalSessionId: "dup-repo-spelling",
@@ -168,10 +153,6 @@ test("ISS-4922: refs whose repo differs only by .git / slash wrapping fold to on
   assert.equal(localSessionPullRequests(s).length, 1);
 });
 
-// The same normalization governs the FEA-4188 branch-repo check: a resolved
-// branch in `acme/repo-a` still vouches for a CREATED write spelled
-// `acme/repo-a.git`, which a bare lowercase comparison called cross-repo and
-// suppressed.
 test("ISS-4922: a .git-suffixed CREATED ref is vouched for by the same repo's branch", () => {
   const s = session({
     externalSessionId: "branch-repo-spelling",
@@ -192,8 +173,6 @@ test("ISS-4922: a .git-suffixed CREATED ref is vouched for by the same repo's br
   );
 });
 
-// The legacy `prs` row (repo-less) and a same-number ref are two views of one PR
-// — render once, preferring the legacy lifecycle row.
 test("legacy prs row and same-number ref fold to one row", () => {
   const s = session({
     externalSessionId: "legacy-and-ref",
@@ -214,11 +193,9 @@ test("legacy prs row and same-number ref fold to one row", () => {
   const prs = localSessionPullRequests(s);
   assert.equal(prs.length, 1);
   assert.equal(prs[0]?.num, 9);
-  // Legacy lifecycle row wins over the ref view.
   assert.equal(prs[0]?.status, SessionPrLifecycleStatus.Open);
 });
 
-// A REFERENCED ref is a mention, not an authored write — never gated on a branch.
 test("REFERENCED ref renders without a resolved branch", () => {
   const s = session({
     externalSessionId: "referenced-no-branch",
@@ -235,13 +212,10 @@ test("REFERENCED ref renders without a resolved branch", () => {
   assert.equal(localSessionPullRequests(s).length, 1);
 });
 
-// When the branch repository is unknown (no attribution repo), fall back to the
-// session-wide "has a branch" signal rather than over-suppressing a CREATED ref.
 test("unknown branch repo falls back to session-wide branch presence", () => {
   const s = session({
     externalSessionId: "unknown-branch-repo",
     branch: "feat/x",
-    // No attribution.repositoryFullName — branch repo is unknown.
     prRefs: [
       {
         repositoryFullName: REPO_A,
@@ -254,20 +228,9 @@ test("unknown branch repo falls back to session-wide branch presence", () => {
   assert.equal(localSessionPullRequests(s).length, 1);
 });
 
-// ---------------------------------------------------------------------------
-// ISS-4922 — the Authored gate, and the cross-lane parity it exists to hold.
-//
-// The Local lane and the cloud projection must admit the SAME PRs. These tests
-// pin the rendered pill. ISS-6588 removed the divergence's other half — the
-// FEA-3551 abandoned→Completed rescue, which read `prsCount`/`prsMerged` off
-// this same set — so its case went with it rather than being kept as a test
-// whose two arms had come to pass for the same unrelated reason.
-// ---------------------------------------------------------------------------
-
 const GATE_ON = true;
 const GATE_OFF = false;
 
-/** A session whose only PR evidence is a non-authoring ref. */
 function referencedOnlySession(): SyncedAgentSession {
   return session({
     externalSessionId: "iss4922-referenced-only",
@@ -284,8 +247,6 @@ function referencedOnlySession(): SyncedAgentSession {
 
 test("ISS-4922: the gate is OFF by default, preserving the pre-gate pill", () => {
   const s = referencedOnlySession();
-  // No explicit argument: the default resolver is unregistered in tests, so it
-  // fails closed to OFF and today's behavior is reproduced exactly.
   assert.equal(localSessionPullRequests(s).length, 1);
   assert.equal(localSessionPullRequests(s, GATE_OFF).length, 1);
   assert.equal(localSessionHasPr(s, GATE_OFF), true);
@@ -334,9 +295,6 @@ test("ISS-4922: gate ON keeps an authored CREATED ref", () => {
 });
 
 test("ISS-4922: gate ON drops the legacy blob twin an adjudicating ref rejects", () => {
-  // The SQLite-hydrated session emits the same PR in BOTH `prs` (repo-stripped)
-  // and `prRefs`. Suppressing only the ref half would leave the legacy row
-  // rendering and matching the "Has PR" filter — the exact ISS-4768 phantom.
   const s = session({
     externalSessionId: "iss4922-legacy-twin",
     branch: null,
@@ -361,9 +319,6 @@ test("ISS-4922: gate ON drops the legacy blob twin an adjudicating ref rejects",
 });
 
 test("ISS-4922: gate ON KEEPS a legacy PR no ref adjudicates (incomplete evidence)", () => {
-  // Absent evidence is incomplete, not exculpatory — the desktop producer caps
-  // the blob and `prRefs` independently, so a genuinely authored PR can arrive
-  // with its ref capped out. Graceful degradation, never silent deletion.
   const s = session({
     externalSessionId: "iss4922-unadjudicated-legacy",
     branch: null,
@@ -390,11 +345,6 @@ test("ISS-4922: gate ON KEEPS a legacy PR no ref adjudicates (incomplete evidenc
   );
 });
 
-// PARITY GUARD. The Local lane must not re-derive the admission rule: for every
-// relation type, its verdict must equal the SHARED adjudicator's verdict over
-// the SAME normalized evidence — the identical function the cloud projection
-// calls in `apps/api/app/agent-sessions/service/session-pr-status.ts`. A future
-// change that narrows or widens one lane alone fails here.
 test("ISS-4922: the Local lane's verdict matches the shared adjudicator for every relation type", () => {
   for (const relationType of [
     SessionPrRelationType.Created,

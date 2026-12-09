@@ -75,10 +75,6 @@ describe("invocation parent diagnostic snapshot", () => {
         attemptCount: 5,
         lastError: "ack_omitted",
       },
-      // `Absent` says only "no outbox row under this source key". It cannot say
-      // "never enqueued": the verified-ack clear DELETES the row, so a parent the
-      // cloud acked and then lost reads identically, and nothing durable on the
-      // desktop separates the two.
       {
         externalSessionId: "unqueued",
         sessionPresent: true,
@@ -115,11 +111,6 @@ describe("invocation parent diagnostic snapshot", () => {
       });
     });
 
-    // One corrupt column used to throw out of `invocationSyncParentSchema.parse`
-    // and reject the bounded read, which sent every parent in the tick to
-    // `parentReadFailed` — losing the evidence for the intact ones. Same
-    // treatment as `createdAt` on the part side: the value is dropped, the fact
-    // that it was unreadable is reported.
     expect(
       await loadInvocationSyncParents(store.prisma, "sessions:target-1", [
         "corrupt",

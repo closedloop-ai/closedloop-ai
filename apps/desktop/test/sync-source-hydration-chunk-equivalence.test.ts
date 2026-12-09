@@ -1,25 +1,3 @@
-/**
- * @file sync-source-hydration-chunk-equivalence.test.ts
- * @description ISS-6105 — hydrating a set of sessions must produce exactly what
- * hydrating each of them separately produces.
- *
- * This is the SAFETY property behind the ISS-6105 chunk planner, not a
- * nice-to-have. The planner is free to move the chunk boundaries around
- * according to how heavy each session is, and it is only allowed to do that
- * because `assembleSyncedSessions` builds each session from that session's OWN
- * rows (`ids.flatMap`) — so where the boundaries fall cannot matter. The moment
- * any per-session field starts depending on which siblings rode in the same
- * chunk, an adaptive boundary silently changes what the desktop uploads to the
- * cloud and what the Sessions list renders, and it changes it differently on
- * every install because the boundaries depend on local data.
- *
- * A heap win that quietly truncates or alters a session is far worse than a fat
- * read, so the assertion is on the WHOLE projected session, not on a count or a
- * size. The fixture deliberately mixes the boundary shapes: a session with no
- * relations at all, a session with exactly one row in each relation, and a
- * session with several — because an off-by-one in a per-session grouping shows
- * up first at zero and one.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -31,28 +9,17 @@ import {
   SYNCED_SESSION_HYDRATE_CHUNK_SIZE,
 } from "../src/main/database/synced-session-hydration-plan.js";
 
-/**
- * Stored `sessions.metadata` big enough that ONE session fits the 48 MiB chunk
- * budget on its own but TWO cannot share a chunk.
- *
- * At the module's measured ratios a stored character costs
- * 3.5 (parse) * 1.75 (assembly) = 6.125 heap bytes, so 5 MB of metadata
- * estimates at ~30.6 MB: under the 48 MiB budget alone, over it in pairs.
- */
 const HALF_BUDGET_METADATA_CHARS = 5_000_000;
-/** Stored `events.data` per row for the payload-heavy session. */
 const HEAVY_EVENT_DATA_CHARS = 450_000;
 const PAYLOAD_EVENT_ROWS = 20;
 
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
 
-/** JSON round-trip so BigInt columns compare structurally, not by identity. */
 function normalize(value: unknown): unknown {
   return JSON.parse(
     JSON.stringify(value, (_key, inner) =>
@@ -73,10 +40,6 @@ test("ISS-6105: a batched hydration equals the per-session hydrations it replace
       now: () => "2026-08-12T00:00:00.000Z",
     });
     try {
-      // `s-empty` carries NO relations at all — the zero boundary.
-      // `s-single` carries exactly one of each — the one boundary.
-      // `s-many` carries several, with an interleaved ordering so a grouping
-      // that leaked across sessions would land rows in the wrong one.
       await db.run(
         `INSERT INTO sessions (id, status, harness, started_at, updated_at, metadata)
          VALUES
@@ -156,10 +119,6 @@ test("ISS-6105: a hydration for ids that do not exist returns nothing rather tha
       now: () => "2026-08-12T00:00:00.000Z",
     });
     try {
-      // ISS-6031: an empty hydration is a READ RESULT, not proof of deletion —
-      // the sizing read sees no row for these ids either, and that must resolve
-      // to "sized as unknown, hydrated anyway, returned nothing" rather than to
-      // an exception the sync lane would have to interpret.
       const loaded = await db.syncSource.loadSyncedSessions(
         ["missing-a", "missing-b"],
         emptyAttributionCache()
@@ -174,12 +133,6 @@ test("ISS-6105: a hydration for ids that do not exist returns nothing rather tha
 });
 
 test("ISS-6105: a hydration that spans MORE THAN ONE real chunk still returns every session, in order", async () => {
-  // The equivalence test above always packs into a single chunk, so the loop
-  // that concatenates several real `prisma.read` chunk loads — the code path the
-  // whole "chunking is result-identical" claim rests on — would go unexercised.
-  // Crossing the count backstop forces at least two real chunks against a real
-  // SQLite database without needing a fixture large enough to cross the byte
-  // budget.
   const sessionCount = SYNCED_SESSION_HYDRATE_CHUNK_SIZE + 1;
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss6105-multi-chunk-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
@@ -234,16 +187,11 @@ test("ISS-6105: a hydration that spans MORE THAN ONE real chunk still returns ev
   }
 });
 
-/** JSON-valid padding of `chars` stored characters. */
 function paddedJson(chars: number): string {
   return `{"pad":"${"x".repeat(Math.max(0, chars - 11))}"}`;
 }
 
 test("ISS-6105: two sessions that each fit alone but not together are split by the BYTE budget", async () => {
-  // The multi-chunk case above crosses the 200-id backstop, so it would stay
-  // green with the sizing read entirely disconnected. This one uses TWO ids —
-  // far under any count ceiling — so the only thing that can produce a second
-  // chunk is the byte budget actually reading these sessions' stored size.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss6105-byte-split-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
   try {
@@ -263,9 +211,6 @@ test("ISS-6105: two sessions that each fit alone but not together are split by t
         );
       }
 
-      // Asserted by LENGTH, not `assert.deepEqual(degrades, [])`: under
-      // `assert/strict` that carries an `asserts actual is T` signature, so it
-      // narrows the array to `never[]` and every later `push` fails to compile.
       const degrades: string[] = [];
       const options = { omitEventData: true };
       const both = await planSyncedSessionHydration(
@@ -312,11 +257,6 @@ test("ISS-6105: two sessions that each fit alone but not together are split by t
 });
 
 test("ISS-6105: equal event-row counts with different payload sizes chunk differently", async () => {
-  // whitlockk (#4910): the full-data shape used to price every `events.data` blob at
-  // a fixed per-row average, so these two sessions — identical row counts, 4500x
-  // the stored payload — were scored identically and packed together. The branch
-  // trace lanes call `loadSyncedSessions` WITHOUT `omitEventData`, so that is a
-  // real nominal-48-MiB chunk holding hundreds of MiB.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss6105-payload-split-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
   try {
@@ -346,11 +286,7 @@ test("ISS-6105: equal event-row counts with different payload sizes chunk differ
         );
       }
 
-      // Asserted by LENGTH, not `assert.deepEqual(degrades, [])`: under
-      // `assert/strict` that carries an `asserts actual is T` signature, so it
-      // narrows the array to `never[]` and every later `push` fails to compile.
       const degrades: string[] = [];
-      // No `omitEventData` — the shape that really loads the blobs.
       const chunks = await planSyncedSessionHydration(
         db.prisma,
         ["light", "heavy"],

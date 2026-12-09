@@ -1,27 +1,14 @@
-/**
- * Unit tests for the native-comment @-mention body helpers (FEA-3490):
- *   - textBody: builds the ProseMirror-style doc for a plain-text native
- *     comment, optionally persisting an org-scoped mentions list as a sibling
- *     doc key.
- *   - extractBodyMentions: reads that mentions list back off a stored body doc.
- *   - extractLiveblocksBodyMentions / extractCommentMentions: read the user
- *     mentions of a stored `LIVEBLOCKS_V1` body, and pick the reader by
- *     `bodyFormat` (PLN-2187 T-2.1).
- *
- * These are pure functions with no DB access. They live in the lightweight
- * `../mention-body` module (not `../service`) so this test and the comment
- * commands can import them without pulling in service.ts's
- * `@repo/database`/`@repo/collaboration` runtime dependencies — hence no mocks.
- * Together the two helpers form the write/read round-trip that the comment
- * commands (`../service/comment-commands.ts`) depend on to persist and surface
- * mentions on native comments.
- */
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
-import { describe, expect, it } from "vitest";
+import { log } from "@repo/observability/log";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   extractBodyMentions,
   extractCommentMentions,
   extractLiveblocksBodyMentions,
+  MENTION_RANGES_DROPPED_LOG_EVENT,
+  MentionRangeDropReason,
+  type MentionRangeMember,
+  resolveMentionRanges,
   textBody,
 } from "../mention-body";
 
@@ -67,6 +54,65 @@ describe("textBody", () => {
     const body = textBody("hi", mentions) as { mentions: string[] };
     mentions.push("user_b");
     expect(body.mentions).toEqual(["user_a"]);
+  });
+
+  it("serializes with no ranges exactly as the ISS-11749 migration and vibe seed shape", () => {
+    const expected =
+      '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"hey @Ada"}]}],"mentions":["u-ada"]}';
+    expect(JSON.stringify(textBody("hey @Ada", ["u-ada"]))).toBe(expected);
+    expect(JSON.stringify(textBody("hey @Ada", ["u-ada"], []))).toBe(expected);
+    expect(JSON.stringify(textBody(""))).toBe(
+      '{"type":"doc","content":[{"type":"paragraph","content":[]}]}'
+    );
+  });
+
+  it("places each ranged mention as a node between text nodes (PLN-2257 T-2.1)", () => {
+    const text = "👋 @Ada and @Bo";
+    expect(
+      textBody(
+        text,
+        ["u-ada", "u-bo"],
+        [
+          { userId: "u-ada", start: 3, end: 7 },
+          { userId: "u-bo", start: 12, end: 15 },
+        ]
+      )
+    ).toEqual({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "👋 " },
+            { type: "mention", attrs: { id: "u-ada", label: "Ada" } },
+            { type: "text", text: " and " },
+            { type: "mention", attrs: { id: "u-bo", label: "Bo" } },
+          ],
+        },
+      ],
+      mentions: ["u-ada", "u-bo"],
+    });
+  });
+
+  it("writes no empty text node between adjacent mentions or at the edges", () => {
+    expect(
+      textBody(
+        "@A@B",
+        ["u-a", "u-b"],
+        [
+          { userId: "u-a", start: 0, end: 2 },
+          { userId: "u-b", start: 2, end: 4 },
+        ]
+      ).content
+    ).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "mention", attrs: { id: "u-a", label: "A" } },
+          { type: "mention", attrs: { id: "u-b", label: "B" } },
+        ],
+      },
+    ]);
   });
 });
 
@@ -185,5 +231,163 @@ describe("extractCommentMentions", () => {
     expect(
       extractCommentMentions(liveblocksBody, CommentBodyFormat.RichV1)
     ).toEqual([]);
+  });
+});
+
+describe("resolveMentionRanges (PLN-2257 T-2.2)", () => {
+  const ada: MentionRangeMember = {
+    id: "u-ada",
+    firstName: "Ada",
+    lastName: "Lovelace",
+    email: "ada@example.com",
+  };
+  const bo: MentionRangeMember = {
+    id: "u-bo",
+    firstName: "Bo",
+    lastName: null,
+    email: "bo@example.com",
+  };
+  const otherAda: MentionRangeMember = { ...ada, id: "u-ada-2" };
+  let warn: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it("keeps valid client ranges, sorted by start, and logs nothing", () => {
+    const body = "👋 @Ada and @Bo";
+    expect(
+      resolveMentionRanges({
+        body,
+        mentions: ["u-ada", "u-bo"],
+        ranges: [
+          { userId: "u-bo", start: 12, end: 15 },
+          { userId: "u-ada", start: 3, end: 7 },
+        ],
+        members: [],
+      })
+    ).toEqual([
+      { userId: "u-ada", start: 3, end: 7 },
+      { userId: "u-bo", start: 12, end: 15 },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      reason: MentionRangeDropReason.OutOfBounds,
+      ranges: [
+        { userId: "u-ada", start: 3, end: 99 },
+        { userId: "u-ada", start: -1, end: 2 },
+        { userId: "u-ada", start: 3, end: 4 },
+      ],
+      kept: [],
+    },
+    {
+      reason: MentionRangeDropReason.NoAt,
+      ranges: [{ userId: "u-ada", start: 4, end: 7 }],
+      kept: [],
+    },
+    {
+      reason: MentionRangeDropReason.Overlap,
+      ranges: [
+        { userId: "u-bo", start: 3, end: 5 },
+        { userId: "u-ada", start: 3, end: 7 },
+      ],
+      kept: [{ userId: "u-ada", start: 3, end: 7 }],
+    },
+    {
+      reason: MentionRangeDropReason.Overlap,
+      ranges: [
+        { userId: "u-bo", start: 3, end: 7 },
+        { userId: "u-ada", start: 3, end: 7 },
+      ],
+      kept: [{ userId: "u-ada", start: 3, end: 7 }],
+    },
+    {
+      reason: MentionRangeDropReason.ForeignId,
+      ranges: [{ userId: "u-x", start: 3, end: 7 }],
+      kept: [],
+    },
+  ])("drops a $reason range and logs the count", ({ reason, ranges, kept }) => {
+    expect(
+      resolveMentionRanges({
+        body: "hi @Ada bye",
+        mentions: ["u-ada", "u-bo"],
+        ranges,
+        members: [],
+        logContext: { organizationId: "org-1" },
+      })
+    ).toEqual(kept);
+
+    const dropped = ranges.length - kept.length;
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      MENTION_RANGES_DROPPED_LOG_EVENT,
+      expect.objectContaining({
+        status: "warn",
+        organizationId: "org-1",
+        sentCount: ranges.length,
+        keptCount: kept.length,
+        droppedByReason: {
+          [MentionRangeDropReason.OutOfBounds]: 0,
+          [MentionRangeDropReason.NoAt]: 0,
+          [MentionRangeDropReason.Overlap]: 0,
+          [MentionRangeDropReason.ForeignId]: 0,
+          [reason]: dropped,
+        },
+      })
+    );
+  });
+
+  it("keeps no range and derives none for an explicit empty list", () => {
+    expect(
+      resolveMentionRanges({
+        body: "hi @Ada Lovelace",
+        mentions: ["u-ada"],
+        ranges: [],
+        members: [ada],
+      })
+    ).toEqual([]);
+  });
+
+  it("derives positions from each mentioned member's name and email when no ranges are sent", () => {
+    expect(
+      resolveMentionRanges({
+        body: "👋 @Ada Lovelace and @bo@example.com",
+        mentions: ["u-ada", "u-bo"],
+        ranges: undefined,
+        members: [bo, ada],
+      })
+    ).toEqual([
+      { userId: "u-ada", start: 3, end: 16 },
+      { userId: "u-bo", start: 21, end: 36 },
+    ]);
+  });
+
+  it("derives no position for a member the comment does not mention", () => {
+    expect(
+      resolveMentionRanges({
+        body: "@Ada Lovelace",
+        mentions: [],
+        ranges: undefined,
+        members: [ada],
+      })
+    ).toEqual([]);
+  });
+
+  it("leaves a label two mentioned members share as text, and positions the rest", () => {
+    expect(
+      resolveMentionRanges({
+        body: "@Ada Lovelace meet @bo@example.com",
+        mentions: ["u-ada", "u-ada-2", "u-bo"],
+        ranges: undefined,
+        members: [ada, otherAda, bo],
+      })
+    ).toEqual([{ userId: "u-bo", start: 19, end: 34 }]);
   });
 });

@@ -1,4 +1,3 @@
-/** Edge cases for branch-metric-windows. */
 import { BranchMetricPeriod } from "@repo/api/src/types/branch-metrics";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,7 +13,6 @@ const WINDOW = {
 
 describe("isTimestampInBranchMetricWindow — NaN startMs", () => {
   it("returns false when the window startAt is an unparseable string", () => {
-    // Date.parse("bad-date") → NaN → the NaN guard fires → return false.
     const result = isTimestampInBranchMetricWindow("2026-08-01T00:00:00.000Z", {
       startAt: "bad-date",
       endAt: "2026-08-03T00:00:00.000Z",

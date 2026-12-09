@@ -1,19 +1,3 @@
-/**
- * Cross-query auth-rejection signal (FEA-3940, narrowed by ISS-5095). The shared
- * boundary must trip the web shell's re-auth surface on a Closedloop-session
- * failure from ANY query — a 401, or a 403 the server explicitly tagged
- * session-level — while NOT tripping on:
- *   - a BARE 403 — "this resource isn't yours", not "your session is dead"
- *     (ISS-5095: a membership-gated repo pool blanked the whole workspace with a
- *     false "Your session expired");
- *   - errors from other transports that merely carry a 401/403 (the Branches
- *     gateway's LivePrOverlayError = "not connected", not a session failure).
- *
- * The two 403 cases sit side by side below on purpose: the distinction is the
- * whole point, and a test file that only pinned one half would let the other
- * drift.
- */
-
 import {
   AuthErrorCode,
   ORG_UNVERIFIABLE_MESSAGE,
@@ -33,7 +17,6 @@ import {
   subscribeAuthRejection,
 } from "../auth-rejection-store";
 
-/** A non-ApiError 403 (LivePrOverlayError-shaped). */
 class GatewayError extends Error {
   readonly status: number;
   constructor(status: number) {
@@ -58,16 +41,12 @@ describe("auth-rejection-store", () => {
     expect(getAuthRejected()).toBe(true);
     expect(notified).toBe(1);
 
-    // Idempotent: a second auth error while already latched does not re-notify.
     publishAuthRejectionIfAuthError(new ApiError("Unauthorized", 401));
     expect(notified).toBe(1);
 
     unsubscribe();
   });
 
-  // ISS-5095: the regression that blanked the workspace. A resource-scoped 403
-  // (GET /teams/:id/repositories for an org member who is not on that team) is
-  // NOT a session failure and must never latch the shell-wide re-auth surface.
   it("does NOT latch on an ApiError 403 (forbidden resource, not a dead session)", () => {
     let notified = 0;
     const unsubscribe = subscribeAuthRejection(() => {
@@ -82,13 +61,6 @@ describe("auth-rejection-store", () => {
     unsubscribe();
   });
 
-  // The other half of the ISS-5095 contract. `withAuth` answers 403 when the
-  // request's org cannot be confirmed for the session — every authenticated
-  // request carries the org header, so that fails every query at once and
-  // re-auth is the only way out. Tagged with a code precisely so it stays
-  // distinguishable from a forbidden resource, which the case above proves is
-  // ignored. Without this, narrowing to 401 would have deleted the only
-  // recovery affordance for a real session failure.
   it("latches on a 403 the server tagged as a session-level auth failure", () => {
     publishAuthRejectionIfAuthError(
       new ApiError("Forbidden", 403, { code: AuthErrorCode.OrgForbidden })
@@ -97,16 +69,6 @@ describe("auth-rejection-store", () => {
   });
 
   it("latches an unverifiable-org outage under its OWN reason, not the session one", () => {
-    // ISS-5118. The org lookup FAILED rather than denying the caller, so the
-    // server answers a retryable 503 with its own code. Two things have to be
-    // true at once, and pinning only one of them is how this regresses:
-    //   - it DOES latch, because the org header rides every authenticated
-    //     request, so the outage fails every query on the page at once and there
-    //     is no per-surface state left to explain it;
-    //   - it does NOT latch as `SessionExpired`, because that card asserts a
-    //     dead session over a live one and leads with a Sign in that cannot fix
-    //     a provider outage. The reason is what selects the retry-only card in
-    //     `WorkspaceAuthGuard`.
     publishAuthRejectionIfAuthError(
       new ApiError(ORG_UNVERIFIABLE_MESSAGE, 503, {
         code: AuthErrorCode.OrgUnverifiable,
@@ -120,8 +82,6 @@ describe("auth-rejection-store", () => {
   });
 
   it("ignores a bare 503 that carries no auth code", () => {
-    // The code is the contract, not the status: an ordinary upstream 503 from
-    // any route must not blank the workspace.
     publishAuthRejectionIfAuthError(new ApiError("Unavailable", 503));
     expect(getAuthRejected()).toBe(false);
   });
@@ -156,7 +116,6 @@ describe("auth-rejection-store", () => {
     expect(getAuthRejected()).toBe(false);
     expect(notified).toBe(2);
 
-    // Clearing again while already clear is a no-op (no extra notification).
     clearAuthRejection();
     expect(notified).toBe(2);
 
@@ -173,10 +132,6 @@ describe("auth-rejection reason", () => {
     expect(getAuthRejectionReason()).toBeNull();
   });
 
-  // The card's copy is derived from this, so the two failures must stay
-  // distinguishable at the store: "your session expired" over a live session
-  // whose org merely could not be confirmed is the same false claim ISS-5095
-  // exists to remove.
   it("reports a 401 as an expired session", () => {
     publishAuthRejectionIfAuthError(new ApiError("Unauthorized", 401));
     expect(getAuthRejectionReason()).toBe(AuthRejectionReason.SessionExpired);
@@ -213,8 +168,6 @@ describe("publishAuthRejectionForQuery", () => {
     expect(getAuthRejected()).toBe(false);
   });
 
-  // The precedence fix. A server-tagged session code is not an answer about the
-  // resource, so the opt-out has no claim over it.
   it("overrides the opt-out for a server-tagged session 403", () => {
     publishAuthRejectionForQuery(
       new ApiError("Forbidden", 403, { code: AuthErrorCode.OrgForbidden }),
@@ -231,8 +184,6 @@ describe("publishAuthRejectionForQuery", () => {
 });
 
 describe("isIdentityProbeAuthRejection", () => {
-  // `/me` is the identity probe: unlike every other query, a bare 403 there IS
-  // a session failure, because the question was "who am I".
   it("accepts 401 and 403 alike, coded or not", () => {
     expect(
       isIdentityProbeAuthRejection(new ApiError("Unauthorized", 401))
@@ -268,11 +219,9 @@ describe("queryOwnsAuthRejection", () => {
     expect(
       queryOwnsAuthRejection({ [OWNS_AUTH_REJECTION_META_KEY]: false })
     ).toBe(false);
-    // A truthy-but-not-true value must not opt out (strict === true).
     expect(
       queryOwnsAuthRejection({ [OWNS_AUTH_REJECTION_META_KEY]: 1 as unknown })
     ).toBe(false);
-    // An unrelated meta flag (e.g. suppressDefaultErrorToast) does not opt out.
     expect(queryOwnsAuthRejection({ suppressDefaultErrorToast: true })).toBe(
       false
     );

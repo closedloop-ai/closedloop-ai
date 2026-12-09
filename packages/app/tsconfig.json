@@ -1,9 +1,8 @@
 {
   "extends": "@repo/typescript-config/react-library.json",
   "compilerOptions": {
-    // The packs convert→install UI (FEA-4080) imports the shared convert
-    // contract at `@repo/api/src/types/convert-install`, whose sibling imports
-    // carry explicit `.ts` extensions so the Turbopack/Vercel source bundle
+    // `@repo/api/src/types/*` modules carry explicit `.ts` extensions on their
+    // sibling imports so the Turbopack/Vercel source bundle
     // resolves them (the FEA-4078/4079 dual-consumption contract). `@repo/app`
     // is a source-only workspace package typechecked with `tsc --noEmit`, so it
     // needs the same flag the other `.ts`-extension consumers set (apps/api,

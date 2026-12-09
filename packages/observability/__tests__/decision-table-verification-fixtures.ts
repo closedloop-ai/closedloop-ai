@@ -1,10 +1,3 @@
-/**
- * Decision-table verification fixtures, shared by the telemetry schema, payload
- * and sanitizer suites. Extracted from `telemetry-schema.test.ts` (ISS-7429)
- * when the diagnostics suite moved beside the sub-schemas it exercises — three
- * suites read them, so a copy per suite would be three specs to keep agreeing.
- */
-
 export const reportedDecisionTableVerification = {
   telemetryStatus: "reported",
   telemetryFilePath:

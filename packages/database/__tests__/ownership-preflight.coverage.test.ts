@@ -1,23 +1,3 @@
-/**
- * ISS-11298 coverage recovery: pins branches of scripts/ownership-preflight.ts
- * left uncovered by ownership-preflight.test.ts — the malformed-result-shape
- * throws inside parseForeignOwnedRows/listPendingMigrations (both fail open,
- * caught by the outer try/catch), the pending-summary overflow suffix, the
- * non-Error catch branch, and the `deps.*` `??` fallbacks to the real
- * defaultCreateClient/defaultListMigrationDirs/console.warn.
- *
- * Two branches in the source are NOT exercised here and are left uncovered
- * deliberately: `row.error.issues[0]?.message ?? "unknown validation error"`
- * (line 144) and `foreignOwned[0]?.migrate_role ?? "<current_user>"` (line
- * 303). Both `??` fallbacks require an array element that Zod's own
- * `safeParse` never produces — a `ZodError` always has at least one issue with
- * a defined `message`, and `foreignOwned[0]` is only read after `.length > 0`
- * has already been checked, with `migrate_role` required as `z.string()` by
- * `ForeignOwnedTableRowSchema`. Forcing either fallback would mean handing the
- * function a `foreignOwned` array that never passed through real validation,
- * which is not a reachable production shape.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlClient } from "../scripts/db-utils";
 import {
@@ -54,7 +34,6 @@ const driftRow = (tablename: string, tableowner = "postgres") => ({
   tableowner,
 });
 
-/** Routes a query by which of the three statements it is, by regex. */
 function makeQueryRouter(
   ownershipResult: () => unknown,
   migrationResult: () => unknown
@@ -167,7 +146,6 @@ describe("assertMigrateRoleOwnsSchema — pending-migration summary overflow", (
     expect(message).toContain(
       OwnershipPreflightDiagnostic.SchemaOwnershipDrift
     );
-    // 7 pending names, 5 listed cap → 2 overflow.
     expect(message).toContain("m1, m2, m3, m4, m5 (+2 more)");
   });
 });
@@ -201,8 +179,6 @@ describe("assertMigrateRoleOwnsSchema — deps.* fallbacks to the real defaults"
       "postgres://x",
       expect.objectContaining({ connectionTimeoutMillis: expect.any(Number) })
     );
-    // No drift in this fixture, so listMigrationDirs() is never reached and no
-    // warning is produced.
     expect(mocks.defaultListMigrationDirs).not.toHaveBeenCalled();
     expect(warnSpy).not.toHaveBeenCalled();
 
@@ -216,8 +192,6 @@ describe("assertMigrateRoleOwnsSchema — deps.* fallbacks to the real defaults"
     const client: SqlClient = {
       connect: vi.fn(() => Promise.resolve()),
       end: vi.fn(() => Promise.resolve()),
-      // _prisma_migrations: the one on-disk migration is applied → dormant
-      // drift, warn-only.
       query: vi.fn(
         makeQueryRouter(
           () => ({ rows: [driftRow("public_repositories")] }),

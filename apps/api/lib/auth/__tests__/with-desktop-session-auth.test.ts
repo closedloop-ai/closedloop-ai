@@ -1,14 +1,3 @@
-/**
- * Unit tests for withDesktopSessionAuth.
- *
- * Verifies:
- *   - A verified desktop access token yields an AuthContext with
- *     authMethod: "desktop_session" and the org's Clerk id (not internal id).
- *   - Identity is resolved org-scoped via usersService.findById(userId, orgId).
- *   - ANY failure (bad token, inactive user, missing org, no token) returns 401
- *     and never invokes the handler — there is no fall-through to Clerk.
- *   - Unexpected lookup errors surface as 500, not a silent pass.
- */
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@repo/observability/log", () => ({
@@ -111,7 +100,6 @@ describe("withDesktopSessionAuth", () => {
     expect(capturedContext?.user.id).toBe("user-1");
     expect(capturedContext?.apiKeyScopes).toBeUndefined();
     expect(capturedContext?.orgRole).toBeUndefined();
-    // Org-scoped identity lookup — same call shape as the API-key path.
     expect(mockFindUser).toHaveBeenCalledWith("user-1", INTERNAL_ORG_ID);
   });
 

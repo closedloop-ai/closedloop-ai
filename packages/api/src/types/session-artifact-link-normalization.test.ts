@@ -110,10 +110,6 @@ describe("resolveSessionPrAdmissionIdentity", () => {
   });
 
   it("rejects a repo-scoped record whose legacy twin was adjudicated by different-repo evidence", () => {
-    // Pins the documented asymmetry in resolveSessionPrAdmissionIdentity's
-    // docstring: consulting legacy#<n> to REJECT is conservative (some
-    // evidence looked at this PR number and did not call it authoring), even
-    // though the same lookup is deliberately NOT used to admit a record.
     const evidence = collectSessionPrEvidence([
       {
         repositoryFullName: null,
@@ -184,9 +180,6 @@ describe("toSessionPrEvidenceRecords", () => {
 
 describe("roleFromMethod", () => {
   it("returns Input for a primary ref regardless of its detection method", () => {
-    // Pins current behavior: isPrimary short-circuits before the method
-    // switch, so a primary ref detected via SlugInBranch (which otherwise
-    // maps to Workspace for a non-primary ref) still comes back Input.
     expect(roleFromMethod(ArtifactRefMethod.SlugInBranch, true)).toBe(
       SessionArtifactLinkRole.Input
     );

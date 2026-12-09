@@ -1,29 +1,25 @@
-/**
- * @file component-authors-lineage-walk.test.ts
- * @description ISS-9867: the detail's authors lineage is no longer capped at
- * the 5,000-row inventory ceiling. Two contracts that removal put at risk are
- * pinned here.
- *
- * `loadLineageDefinitionHashes` walks `agentComponentVersion` on the immutable
- * `id` key — `lastSeenAt` is rewritten by sync between pages, so a keyset on it
- * can skip or revisit a row — and then orders the COMPLETE set newest-first in
- * memory. The double rewrites a row's `lastSeenAt` between pages, which a
- * `lastSeenAt`-keyed walk would lose.
- *
- * `resolveCollaboratorsByDefinitionHash` reads the editor lineage in
- * `LINEAGE_HASH_CHUNK_SIZE` slices: an uncapped lineage hands it more distinct
- * hashes than one `in` predicate may bind, and every hash must still resolve —
- * a dropped chunk would silently shrink the Collaborators set rather than fail.
- */
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@repo/database", () => ({ withDb: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  resolveGitAuthors: vi.fn(),
+  resolveCanvasAuthors: vi.fn(() => Promise.resolve(new Map())),
+  resolveSessionAuthors: vi.fn(() => Promise.resolve(new Map())),
+}));
 
-import { POSTGRES_MAX_BIND_PARAMETERS } from "@/lib/postgres-bind-parameters";
+vi.mock("@repo/database", () => ({ withDb: vi.fn() }));
+vi.mock("../component-git-authors", () => ({
+  resolveGitAuthorsByDefinitionHash: mocks.resolveGitAuthors,
+}));
+vi.mock("../component-canvas-authors", () => ({
+  resolveCanvasAuthorsByDefinitionHash: mocks.resolveCanvasAuthors,
+}));
+vi.mock("../component-session-authors", () => ({
+  resolveSessionAuthorsByDefinitionHash: mocks.resolveSessionAuthors,
+}));
+
 import {
-  LINEAGE_HASH_CHUNK_SIZE,
   loadLineageDefinitionHashes,
-  resolveCollaboratorsByDefinitionHash,
+  resolveDetailAuthors,
 } from "../component-authors";
 
 const ORG = "org-1";
@@ -46,7 +42,6 @@ function byIdAsc(a: VersionRow, b: VersionRow): number {
   return a.id.localeCompare(b.id);
 }
 
-/** `lastSeenAt` DESC nulls last, `id` ASC — the pre-ISS-9867 walk order. */
 function byLastSeenDesc(a: VersionRow, b: VersionRow): number {
   const aSeen = a.lastSeenAt?.getTime() ?? Number.NEGATIVE_INFINITY;
   const bSeen = b.lastSeenAt?.getTime() ?? Number.NEGATIVE_INFINITY;
@@ -56,14 +51,6 @@ function byLastSeenDesc(a: VersionRow, b: VersionRow): number {
   return byIdAsc(a, b);
 }
 
-/**
- * An `agentComponentVersion.findMany` double over an in-memory table that
- * honours `orderBy`, `take`, `cursor` and `skip` the way Prisma does — the
- * cursor row is located in the ORDER the statement asked for, which is what
- * makes a mutable sort key lose rows. `mutateAfterPage` runs after each page is
- * served, so a test can move a row's `lastSeenAt` mid-walk the way
- * `widenVersionObservationWindows` does in production.
- */
 function makeVersionDb(
   rows: VersionRow[],
   mutateAfterPage?: (page: number) => void
@@ -105,7 +92,7 @@ function version(
 }
 
 describe("loadLineageDefinitionHashes", () => {
-  it("walks every page on the id key and orders the whole set newest-first", async () => {
+  it("walks every page on the id key and returns each linked hash once", async () => {
     const rows = [
       version("v1", "2026-01-01T00:00:00Z", "h-old"),
       version("v2", "2026-01-05T00:00:00Z", "h-newest"),
@@ -125,7 +112,6 @@ describe("loadLineageDefinitionHashes", () => {
       PAGE_SIZE
     );
 
-    // 7 rows at 3 per page: three statements, the last one short.
     expect(findMany).toHaveBeenCalledTimes(3);
     for (const [args] of findMany.mock.calls) {
       expect(args.orderBy).toEqual({ id: "asc" });
@@ -137,14 +123,12 @@ describe("loadLineageDefinitionHashes", () => {
     expect(findMany.mock.calls[1][0].skip).toBe(1);
     expect(findMany.mock.calls[2][0].cursor).toEqual({ id: "v6" });
     expect(findMany.mock.calls[2][0].skip).toBe(1);
-    // Newest-first, `id` breaking the 01-03 tie, nulls last, deduped on the
-    // hash's FIRST (newest) appearance, unlinked rows skipped.
     expect(hashes).toEqual([
+      "h-old",
       "h-newest",
       "h-mid",
-      "h-mid-tie",
-      "h-old",
       "h-never-seen",
+      "h-mid-tie",
     ]);
   });
 
@@ -156,9 +140,6 @@ describe("loadLineageDefinitionHashes", () => {
       version("v4", "2026-01-06T00:00:00Z", "h-4"),
       version("v5", "2026-01-05T00:00:00Z", "h-5"),
     ];
-    // After the first page, sync re-observes v5 and makes it the newest row —
-    // under a lastSeenAt-DESC keyset it would now sort AHEAD of the cursor and
-    // never be visited. On the id walk it is still ahead of the cursor.
     const { db } = makeVersionDb(rows, (page) => {
       if (page === 1) {
         rows[4].lastSeenAt = new Date("2026-01-10T00:00:00Z");
@@ -173,7 +154,7 @@ describe("loadLineageDefinitionHashes", () => {
       PAGE_SIZE
     );
 
-    expect(hashes).toEqual(["h-5", "h-1", "h-2", "h-3", "h-4"]);
+    expect(hashes).toEqual(["h-1", "h-2", "h-3", "h-4", "h-5"]);
   });
 
   it("issues one statement when the population fits in a page", async () => {
@@ -195,81 +176,181 @@ describe("loadLineageDefinitionHashes", () => {
   });
 });
 
-type EditorFindManyArgs = {
-  where: {
-    definitionVersion: {
-      organizationId: string;
-      definitionHash: { in: string[] };
-    };
-  };
-};
-
-/**
- * A `definitionVersionEditor.findMany` double answering each chunk with one
- * lineage row per requested hash, so a hash that never reaches a statement
- * shows up as a missing key rather than passing unnoticed.
- */
-function makeEditorDb() {
-  const findMany = vi.fn((args: EditorFindManyArgs) =>
-    Promise.resolve(
-      args.where.definitionVersion.definitionHash.in.map((hash, index) => ({
-        userId: `u-${hash}`,
-        firstEditedAt: new Date(index),
-        definitionVersion: { definitionHash: hash },
-        user: {
-          id: `u-${hash}`,
-          firstName: "Ada",
-          lastName: hash,
-          email: `${hash}@example.test`,
+describe("resolveDetailAuthors (ISS-14298)", () => {
+  const evidence = new Map([
+    [
+      "h-1",
+      [
+        {
+          key: "github:2",
+          name: "second",
+          evidenceAt: new Date("2026-01-02T00:00:00Z"),
         },
-      }))
-    )
-  );
-  const db = {
-    definitionVersionEditor: { findMany },
-  } as unknown as Parameters<typeof resolveCollaboratorsByDefinitionHash>[0];
-  return { db, findMany };
-}
+      ],
+    ],
+    [
+      "h-2",
+      [
+        {
+          key: "closedloop:u-1",
+          name: "first",
+          evidenceAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          key: "github:2",
+          name: "second",
+          evidenceAt: new Date("2026-01-03T00:00:00Z"),
+        },
+      ],
+    ],
+  ]);
 
-describe("resolveCollaboratorsByDefinitionHash", () => {
-  it("keeps every in-predicate under the bind ceiling", () => {
-    expect(LINEAGE_HASH_CHUNK_SIZE).toBeLessThan(POSTGRES_MAX_BIND_PARAMETERS);
-  });
+  it("unions the lineage's authors by identity, ordered by earliest evidence", async () => {
+    mocks.resolveGitAuthors.mockResolvedValue(evidence);
+    const { db } = makeVersionDb([
+      version("v1", null, "h-1"),
+      version("v2", null, "h-2"),
+    ]);
 
-  it("chunks a lineage wider than one statement and resolves every hash", async () => {
-    const count = LINEAGE_HASH_CHUNK_SIZE * 2 + 1;
-    const hashes = Array.from({ length: count }, (_, i) => `h-${i}`);
-    const { db, findMany } = makeEditorDb();
+    const authors = await resolveDetailAuthors(
+      db,
+      ORG,
+      "skill",
+      "deploy",
+      PAGE_SIZE
+    );
 
-    const byHash = await resolveCollaboratorsByDefinitionHash(db, ORG, hashes);
-
-    expect(findMany).toHaveBeenCalledTimes(3);
-    for (const [args] of findMany.mock.calls) {
-      expect(args.where.definitionVersion.organizationId).toBe(ORG);
-      expect(
-        args.where.definitionVersion.definitionHash.in.length
-      ).toBeLessThanOrEqual(LINEAGE_HASH_CHUNK_SIZE);
-    }
-    expect(byHash.size).toBe(count);
-    expect(byHash.get(`h-${count - 1}`)).toEqual([
-      { userId: `u-h-${count - 1}`, name: `Ada h-${count - 1}` },
+    expect(authors).toEqual(["first", "second"]);
+    expect(mocks.resolveGitAuthors).toHaveBeenCalledWith(db, ORG, [
+      "h-1",
+      "h-2",
     ]);
   });
 
-  it("issues one statement for a lineage that fits a chunk", async () => {
-    const { db, findMany } = makeEditorDb();
-
-    const byHash = await resolveCollaboratorsByDefinitionHash(db, ORG, [
-      "h-a",
-      null,
-      "h-a",
-      "h-b",
+  it("ranks a canvas author ahead of git evidence, even git evidence recorded earlier", async () => {
+    mocks.resolveGitAuthors.mockResolvedValue(evidence);
+    mocks.resolveCanvasAuthors.mockResolvedValueOnce(
+      new Map([
+        [
+          "h-2",
+          [
+            {
+              key: "closedloop:u-9",
+              name: "canvas later",
+              evidenceAt: new Date("2026-02-02T00:00:00Z"),
+            },
+            {
+              key: "closedloop:u-8",
+              name: "canvas earlier",
+              evidenceAt: new Date("2026-02-01T00:00:00Z"),
+            },
+          ],
+        ],
+        [
+          "h-1",
+          [
+            {
+              key: "github:2",
+              name: "second as canvas",
+              evidenceAt: new Date("2026-02-01T00:00:00Z"),
+            },
+          ],
+        ],
+      ])
+    );
+    const { db } = makeVersionDb([
+      version("v1", null, "h-1"),
+      version("v2", null, "h-2"),
     ]);
 
-    expect(findMany).toHaveBeenCalledTimes(1);
-    expect(
-      findMany.mock.calls[0][0].where.definitionVersion.definitionHash.in
-    ).toEqual(["h-a", "h-b"]);
-    expect([...byHash.keys()]).toEqual(["h-a", "h-b"]);
+    const authors = await resolveDetailAuthors(
+      db,
+      ORG,
+      "skill",
+      "deploy",
+      PAGE_SIZE
+    );
+
+    expect(authors).toEqual([
+      "canvas earlier",
+      "second as canvas",
+      "canvas later",
+      "first",
+    ]);
+    expect(mocks.resolveCanvasAuthors).toHaveBeenCalledWith(db, ORG, [
+      "h-1",
+      "h-2",
+    ]);
+  });
+
+  it("ranks a session author with canvas authors by time, ahead of earlier git evidence (ISS-14348)", async () => {
+    mocks.resolveGitAuthors.mockResolvedValue(evidence);
+    mocks.resolveCanvasAuthors.mockResolvedValueOnce(
+      new Map([
+        [
+          "h-2",
+          [
+            {
+              key: "closedloop:u-8",
+              name: "canvas",
+              evidenceAt: new Date("2026-02-03T00:00:00Z"),
+            },
+          ],
+        ],
+      ])
+    );
+    mocks.resolveSessionAuthors.mockResolvedValueOnce(
+      new Map([
+        [
+          "h-1",
+          [
+            {
+              key: "closedloop:u-7",
+              name: "session",
+              evidenceAt: new Date("2026-02-02T00:00:00Z"),
+            },
+            {
+              key: "github:2",
+              name: "second as session",
+              evidenceAt: new Date("2026-02-05T00:00:00Z"),
+            },
+          ],
+        ],
+        [
+          "h-2",
+          [
+            {
+              key: "closedloop:u-6",
+              name: "session tie",
+              evidenceAt: new Date("2026-02-03T00:00:00Z"),
+            },
+          ],
+        ],
+      ])
+    );
+    const { db } = makeVersionDb([
+      version("v1", null, "h-1"),
+      version("v2", null, "h-2"),
+    ]);
+
+    const authors = await resolveDetailAuthors(
+      db,
+      ORG,
+      "skill",
+      "deploy",
+      PAGE_SIZE
+    );
+
+    expect(authors).toEqual([
+      "session",
+      "session tie",
+      "canvas",
+      "second as session",
+      "first",
+    ]);
+    expect(mocks.resolveSessionAuthors).toHaveBeenCalledWith(db, ORG, [
+      "h-1",
+      "h-2",
+    ]);
   });
 });

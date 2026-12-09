@@ -1,8 +1,3 @@
-/**
- * @file dev-update-check-gate.test.ts
- * @description ISS-12135: a vibe-profile Desktop never runs the dev update check,
- * so it never shows the update banner; every other launch keeps its check.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { vibeProfileLaunchEnv } from "../scripts/vibe-profile/launch-env";
 import {
@@ -43,7 +38,7 @@ const originalGate = process.env[DEV_UPDATE_CHECK_DISABLED_ENV];
 
 function startWiring(options: HarnessOptions = {}) {
   const lane = createWiringLane(options);
-  installDesktopUpdateLane(lane.deps)();
+  installDesktopUpdateLane(lane.deps).startChecks();
   return lane;
 }
 

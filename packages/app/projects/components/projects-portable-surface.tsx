@@ -8,8 +8,13 @@ import type {
 import type { ProjectIndexBulkSelection } from "@repo/app/projects/components/project-index-bulk-actions";
 import { ProjectList } from "@repo/app/projects/components/project-list";
 import type { ProjectCellEditors } from "@repo/app/projects/components/projects-table";
+import {
+  type ProjectGroupChange,
+  projectGroupChangeFields,
+} from "@repo/app/projects/lib/project-group-change";
 import { toProjectSummaryRow } from "@repo/app/projects/lib/project-summary-adapter";
 import type { ProjectSummaryRow } from "@repo/app/projects/lib/project-summary-row";
+import { projectStatusGroupsForScope } from "@repo/app/projects/lib/project-summary-view";
 import { DeleteConfirmationDialog } from "@repo/app/shared/components/delete-confirmation-dialog";
 import { useDeleteConfirmation } from "@repo/app/shared/hooks/use-delete-confirmation";
 import {
@@ -19,24 +24,35 @@ import {
 import { useOrganizationUsers } from "@repo/app/users/hooks/use-users";
 import { Button } from "@repo/design-system/components/ui/button";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
-import { type ReactNode, useMemo } from "react";
+import { useNavigation } from "@repo/navigation/use-navigation";
+import { useMemo } from "react";
+import type { ProjectsDateRange } from "../hooks/use-projects-date-range";
+import { projectsRememberedViewHost } from "../lib/projects-remembered-view";
 import {
   ProjectDueDateEditorCell,
   ProjectOwnerEditorCell,
   ProjectPriorityEditorCell,
 } from "./project-cell-editors";
-import { ProjectRowActions } from "./project-row-actions";
+import {
+  ProjectRowActions,
+  projectRowMenuContent,
+} from "./project-row-actions";
 import type { ProjectsEmptyStateCopy } from "./projects-table";
+import { useProjectSelectionRowMenu } from "./use-project-selection-row-menu";
 
 type ProjectsPortableSurfaceProps = {
+  archived?: boolean;
   bulkSelection?: ProjectIndexBulkSelection;
+  dateRange?: ProjectsDateRange;
   emptyStateCopy?: ProjectsEmptyStateCopy;
   onCreateProject: () => void;
   orgSlug?: string;
   getProjectHref?: (projectId: string) => string;
-  headingActions?: ReactNode;
+  isLoading?: boolean;
+  ownerRoster?: readonly ProjectWithDetails[] | null;
   projects: ProjectWithDetails[];
   teamId: string;
+  onProjectGroupChanges?: (changes: readonly ProjectGroupChange[]) => void;
   onUpdateAssignee: (projectId: string, assigneeId: string | null) => void;
   onUpdatePriority: (projectId: string, priority: Priority | null) => void;
   onUpdateTargetDate: (
@@ -44,12 +60,6 @@ type ProjectsPortableSurfaceProps = {
     date: Date | null
   ) => Promise<unknown> | undefined;
   onDelete: (projectId: string) => Promise<boolean>;
-  /**
-   * The identity-namespaced key the reader's columns and named views persist
-   * under (ISS-9726). `null` while the organization is unresolved, which the
-   * surface answers by holding both in memory.
-   */
-  viewStateKey: string | null;
   onUpdateStatus: (
     projectId: string,
     status: ProjectStatus,
@@ -57,33 +67,38 @@ type ProjectsPortableSurfaceProps = {
   ) => void;
 };
 
-/**
- * The web host for the portable Projects surface (ISS-10476). Everything here
- * is the part that is genuinely this shell's: the org-slug route a row links
- * to, and routing a board drop onto the project mutations the page already
- * owns. The list, board, table, toolbar and filters are `@repo/app`'s.
- */
 export function ProjectsPortableSurface({
+  archived = false,
   bulkSelection,
+  dateRange,
   emptyStateCopy,
   onCreateProject,
   onDelete,
+  onProjectGroupChanges,
   onUpdateAssignee,
   onUpdatePriority,
   onUpdateStatus,
   onUpdateTargetDate,
   orgSlug,
   getProjectHref,
-  headingActions,
+  isLoading = false,
+  ownerRoster,
   projects,
   teamId,
-  viewStateKey,
 }: ProjectsPortableSurfaceProps) {
+  const navigation = useNavigation();
   const { data: organizationUsers } = useOrganizationUsers();
+  const rememberedView = projectsRememberedViewHost(teamId, archived);
   const rows = useMemo(
     () => projects.map((project) => toProjectSummaryRow(project)),
     [projects]
   );
+  const ownerRosterRows = useMemo(() => {
+    if (ownerRoster === undefined || ownerRoster === null) {
+      return ownerRoster;
+    }
+    return ownerRoster.map((project) => toProjectSummaryRow(project));
+  }, [ownerRoster]);
   const projectsById = useMemo(
     () => new Map(projects.map((project) => [project.id, project])),
     [projects]
@@ -103,9 +118,6 @@ export function ProjectsPortableSurface({
       })),
     [organizationUsers]
   );
-  // The three writes the replaced table offered from a cell rather than the row
-  // menu. Supplied unconditionally: this host owns all three mutations, so a
-  // column left read-only here would be a capability the flag takes away.
   const cellEditors: ProjectCellEditors = useMemo(
     () => ({
       dueDate: (row) => (
@@ -131,9 +143,10 @@ export function ProjectsPortableSurface({
     [onUpdateAssignee, onUpdatePriority, onUpdateTargetDate, selectableUsers]
   );
 
-  // The portable row model carries no `status`, and should not: archiving is a
-  // host mutation, not a column this surface renders. The host still holds the
-  // records the rows were adapted from, so the menu reads status from there.
+  const statusGroups = useMemo(
+    () => projectStatusGroupsForScope(archived),
+    [archived]
+  );
   const renderRowActions = (row: ProjectSummaryRow) => {
     const project = projectsById.get(row.id);
     if (!project) {
@@ -150,36 +163,66 @@ export function ProjectsPortableSurface({
       />
     );
   };
+  const rowHref = (row: ProjectSummaryRow) =>
+    getProjectHref?.(row.id) ??
+    `/${orgSlug}/teams/${teamId}/projects/${row.id}`;
+  const selectionMenu = useProjectSelectionRowMenu({
+    href: rowHref,
+    markComplete: bulkSelection?.markComplete,
+    onDelete,
+  });
+  // ISS-14491: the list's rows open the same menu on a right-click.
+  const renderRowContextMenu = (row: ProjectSummaryRow) => {
+    const project = projectsById.get(row.id);
+    if (!project) {
+      return null;
+    }
+    return projectRowMenuContent({
+      links: {
+        href: rowHref(row),
+        onOpenDetail: () => navigation.navigate(rowHref(row)),
+      },
+      onDelete: () => deleteConfirmation.requestDelete(project),
+      onUpdateStatus: (nextStatus, previousStatus) =>
+        onUpdateStatus(project.id, nextStatus, previousStatus),
+      projectId: project.id,
+      status: project.status,
+    });
+  };
 
   return (
     <>
-      <div className="flex min-w-fit items-center border-border border-b px-4 pt-4 pb-2">
-        <h1 className="font-semibold text-xl">Projects</h1>
-        <div className="ml-auto">{headingActions}</div>
-      </div>
       <ProjectList
         bulkSelection={bulkSelection}
         cellEditors={cellEditors}
+        dateRange={dateRange}
         emptyStateAction={
-          <Button onClick={onCreateProject} size="sm">
-            Create Project
-          </Button>
+          archived ? undefined : (
+            <Button onClick={onCreateProject} size="sm">
+              Create Project
+            </Button>
+          )
         }
         emptyStateCopy={emptyStateCopy}
-        getRowHref={(row) =>
-          getProjectHref?.(row.id) ??
-          `/${orgSlug}/teams/${teamId}/projects/${row.id}`
-        }
+        getRowHref={rowHref}
+        isLoading={isLoading}
         onProjectGroupChange={(nextRow, previousRow) =>
           persistProjectGroupChange(nextRow, previousRow, {
             onUpdateAssignee,
             onUpdatePriority,
+            onUpdateStatus,
           })
         }
+        onProjectGroupChanges={onProjectGroupChanges}
+        ownerRosterRows={ownerRosterRows}
+        rememberedView={rememberedView}
+        renderRowContextMenu={renderRowContextMenu}
+        renderSelectionRowMenu={selectionMenu.content}
         rowActions={renderRowActions}
         rows={rows}
-        viewStateKey={viewStateKey}
+        statusGroups={statusGroups}
       />
+      {selectionMenu.dialogs}
       <DeleteConfirmationDialog
         isPending={deleteConfirmation.isPending}
         itemName={deleteConfirmation.itemToDelete?.name ?? ""}
@@ -198,13 +241,21 @@ function persistProjectGroupChange(
   handlers: {
     onUpdateAssignee: (projectId: string, assigneeId: string | null) => void;
     onUpdatePriority: (projectId: string, priority: Priority | null) => void;
+    onUpdateStatus: ProjectsPortableSurfaceProps["onUpdateStatus"];
   }
 ) {
-  if (nextRow.priority !== previousRow.priority) {
-    handlers.onUpdatePriority(nextRow.id, nextRow.priority);
+  const fields = projectGroupChangeFields({ nextRow, previousRow });
+  if (fields.priority !== undefined) {
+    handlers.onUpdatePriority(nextRow.id, fields.priority);
   }
-  const nextOwnerId = nextRow.owner?.id ?? null;
-  if (nextOwnerId !== (previousRow.owner?.id ?? null)) {
-    handlers.onUpdateAssignee(nextRow.id, nextOwnerId);
+  if (fields.assigneeId !== undefined) {
+    handlers.onUpdateAssignee(nextRow.id, fields.assigneeId);
+  }
+  if (fields.status) {
+    handlers.onUpdateStatus(
+      nextRow.id,
+      fields.status.next,
+      fields.status.previous
+    );
   }
 }

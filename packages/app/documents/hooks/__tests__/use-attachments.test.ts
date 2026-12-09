@@ -108,7 +108,6 @@ describe("useUploadInlineImage", () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    // The attachment row was never created, so there is nothing to clean up.
     expect(mockApiClient.delete).not.toHaveBeenCalled();
   });
 
@@ -133,9 +132,6 @@ describe("useUploadInlineImage", () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    // The upload failure is what the caller must see — a failed best-effort
-    // cleanup must not replace it. The message is the toast text, so it is
-    // asserted verbatim.
     expect(result.current.error).toEqual(
       new Error("Couldn't upload the image. Try again.")
     );
@@ -236,8 +232,6 @@ describe("useResolveInlineImages", () => {
       "/documents/doc-1/attachments/resolve",
       { attachmentIds: [ids.at(-1)] }
     );
-    // Every request stays inside the cap the endpoint validates against, so no
-    // chunk can come back a 400 that takes the whole document's images down.
     for (const [, body] of mockApiClient.post.mock.calls) {
       expect(
         (body as { attachmentIds: string[] }).attachmentIds.length
@@ -267,8 +261,6 @@ describe("useResolveInlineImages", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data?.images).toEqual([resolvedImage(ids[0])]);
-    // The failed chunk contributes no entry at all, which is what makes its
-    // refs read as unavailable rather than as a permanent load.
     expect(result.current.data?.skipped).toEqual([]);
   });
 
@@ -376,8 +368,6 @@ describe("useDocumentAttachments", () => {
   });
 
   test("keys the two purposes separately so neither serves the other's cache", () => {
-    // Sharing one entry is how a `context`-only response gets handed back for an
-    // `inline` read: the URL differs but the cache lookup would not.
     expect(
       attachmentsListQueryOptions(
         mockApiClient as never,
@@ -394,9 +384,6 @@ describe("useDocumentAttachments", () => {
   });
 
   test("keeps every list key under the prefix the invalidations use", () => {
-    // All four `invalidateQueries({ queryKey: attachmentKeys.list(id) })` call
-    // sites rely on prefix matching; a sibling key would silently stop being
-    // invalidated after an upload or delete.
     expect(
       attachmentsListQueryOptions(
         mockApiClient as never,
@@ -421,8 +408,6 @@ describe("useDocumentAttachments", () => {
     const { result } = renderComposite();
     await waitFor(() => expect(result.current.data).toHaveLength(3));
 
-    // The service orders on createdAt alone, so without the id tie-break the two
-    // same-instant rows could come back in either order.
     expect(result.current.data.map((row) => row.id)).toEqual([
       "a-tie",
       "b-tie",
@@ -440,17 +425,9 @@ describe("useDocumentAttachments", () => {
     const { result } = renderComposite();
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    // Degrades to exactly today's surface: context rows alone.
     expect(result.current.data.map((row) => row.id)).toEqual(["ctx-1"]);
   });
 
-  /**
-   * Primes both legs so each query HOLDS data, then fails one refetch. A query
-   * keeps its last successful `data` when a refetch fails and only flips
-   * `isError`, so this is the state a `data`-only combine reads straight past —
-   * the cold-failure cases above never reach it, because there is nothing
-   * cached to serve.
-   */
   async function primeThenFailRefetch(
     failingPurpose: AttachmentPurposeSelector
   ) {
@@ -489,16 +466,12 @@ describe("useDocumentAttachments", () => {
       AttachmentPurposeSelector.Context
     );
 
-    // Same contract as the cold context failure: serving the retained rows here
-    // would hand back a context list the failed read can no longer vouch for.
     expect(result.current.data).toEqual([]);
   });
 
   test("drops the inline rows when an already-populated inline refetch fails", async () => {
     const result = await primeThenFailRefetch(AttachmentPurposeSelector.Inline);
 
-    // Degrades to today's surface — context rows alone — rather than keeping
-    // stale inline rows a user could act on, including by deleting one.
     expect(result.current.data.map((row) => row.id)).toEqual(["ctx-1"]);
   });
 
@@ -512,9 +485,6 @@ describe("useDocumentAttachments", () => {
     const { result } = renderComposite();
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    // Rendering the inline leg alone would show a populated panel with every
-    // user-added context attachment silently missing, and a failed list fetch
-    // raises no toast — so inline rows are additive to a successful context read.
     expect(result.current.data).toEqual([]);
   });
 });

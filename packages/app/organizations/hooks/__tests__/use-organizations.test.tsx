@@ -173,9 +173,6 @@ describe("useInviteMembers", () => {
     expect(result.current.error).toBe(error);
   });
 
-  // ISS-7089: the invite row's completion is computed server-side from the
-  // recorded send, so without this the row stays unticked behind the status
-  // query's five-minute staleTime until something else refetches it.
   it("refreshes the onboarding status after a sent invitation", async () => {
     const queryClient = createTestQueryClient();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -224,8 +221,6 @@ describe("useInviteMembers", () => {
   });
 });
 
-// ISS-12135: the vibe Members roster reads the whole organization, so a long
-// roster must not stop at the server's page size.
 describe("useOrganizationMembers", () => {
   beforeEach(() => {
     vi.clearAllMocks();

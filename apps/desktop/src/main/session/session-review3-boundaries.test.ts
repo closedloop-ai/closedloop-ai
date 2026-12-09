@@ -22,12 +22,10 @@ const baseRow: SyncedAgentSession = {
   endedAt: null,
   awaitingInputSince: null,
   metadata: null,
+  branch: "needle-branch",
   attribution: {
     repositoryFullName: "org/ordinary",
     worktreePath: null,
-    sourceArtifactId: null,
-    sourceLoopId: null,
-    baseBranch: "needle-branch",
   },
   turns: 1,
   agents: [],
@@ -37,10 +35,10 @@ const baseRow: SyncedAgentSession = {
 const repositoryRow: SyncedAgentSession = {
   ...baseRow,
   externalSessionId: "repository-row",
+  branch: null,
   attribution: {
     ...baseRow.attribution,
     repositoryFullName: "org/needle-repository",
-    baseBranch: null,
   },
 };
 
@@ -80,7 +78,7 @@ function sourceForSearch(): AgentSessionSyncSource {
 }
 
 describe("review-3 Sessions production read boundaries", () => {
-  it("DT-13: cursor search preserves base-branch-only and repository-only matches", async () => {
+  it("DT-13: cursor search preserves branch-only and repository-only matches", async () => {
     const source = sourceForSearch();
     const branch = await getSharedAgentSessions(source, {
       search: "needle-branch",

@@ -23,21 +23,11 @@ import { makeBranchDetail as detail } from "../../__tests__/branch-fixtures";
 import {
   BRANCH_COST_BREAKDOWN_EVIDENCE_UNAVAILABLE,
   BRANCH_COST_BREAKDOWN_NO_PRICED_COST,
+  BRANCH_COST_BREAKDOWN_TITLE,
   BranchCostToMerge,
 } from "../branch-cost-to-merge";
 
-/**
- * ISS-8551: the card renders the sentence the PRODUCER attached to the partial
- * figure, so the legend is located through that constant rather than through a
- * component-owned one the card no longer declares.
- */
 const PARTIAL_LEGEND = BranchMetricDisclosure.CostIncomplete;
-/**
- * The sentence the kernel attaches when the rows' own cost evidence is whole and
- * merely disagrees with the canonical total — no unpriced activity was excluded,
- * so `CostIncomplete` would name a cause that arm does not have (tamsinb
- * review, PR #7912).
- */
 const DISAGREEING_ROWS_LEGEND = BranchMetricDisclosure.DefaultIncomplete;
 
 const PERCENT_RE = /(\d+)%/;
@@ -141,8 +131,6 @@ describe("BranchCostToMerge", () => {
     );
 
     expect(screen.getByText("$3.00*")).toBeInTheDocument();
-    // No percentage: rows flagged incomplete are not a decomposition of the
-    // header, so their share of it is withheld rather than misstated.
     expect(screen.getByText("20.0s · $2.00*")).toBeInTheDocument();
     expect(screen.getByText(PARTIAL_LEGEND)).toBeInTheDocument();
   });
@@ -197,9 +185,6 @@ describe("BranchCostToMerge", () => {
   });
 
   it("ISS-6956: a complete zero total prints the em dash, never $0.00", () => {
-    // The headline state: coverage is COMPLETE, so there is no marker and no
-    // legend, and the card's whole claim is the sentence. `$0.00` beside it
-    // asserted a measurement the sentence denies.
     render(
       <BranchCostToMerge
         detail={detail({
@@ -217,15 +202,10 @@ describe("BranchCostToMerge", () => {
     expect(
       screen.getByText(BRANCH_COST_BREAKDOWN_NO_PRICED_COST)
     ).toBeInTheDocument();
-    // No marker to explain, so the legend stays away rather than appearing
-    // beside a figure that carries no asterisk.
     expect(screen.queryByText(PARTIAL_LEGEND)).not.toBeInTheDocument();
   });
 
   it("ISS-6956: withholds the zero figure on the honest arm too", () => {
-    // The flag is the one input that resolves differently per shell — PostHog in
-    // the browser, DesktopFeatureFlagProvider in Electron — so a fix that landed
-    // on only one arm would reach only one of them.
     renderHonestCost(
       <BranchCostToMerge
         detail={detail({
@@ -246,8 +226,6 @@ describe("BranchCostToMerge", () => {
   });
 
   it("ISS-6956: explains the header marker when the phase rows are unavailable", () => {
-    // The rows guard returns ABOVE the unpriced arm, so this is the one path
-    // that can carry the header's asterisk with no legend under it.
     render(
       <BranchCostToMerge
         detail={detail({
@@ -298,8 +276,8 @@ describe("BranchCostToMerge", () => {
 
     expect(screen.getByText("$3.00")).toBeInTheDocument();
     expect(
-      screen.getByText(BRANCH_COST_BREAKDOWN_EVIDENCE_UNAVAILABLE)
-    ).toBeInTheDocument();
+      screen.queryByText(BRANCH_COST_BREAKDOWN_EVIDENCE_UNAVAILABLE)
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("-$1.00")).not.toBeInTheDocument();
   });
 
@@ -318,14 +296,51 @@ describe("BranchCostToMerge", () => {
 
     expect(screen.getByText("$10.00")).toBeInTheDocument();
     expect(
-      screen.getByText(BRANCH_COST_BREAKDOWN_EVIDENCE_UNAVAILABLE)
-    ).toBeInTheDocument();
+      screen.queryByText(BRANCH_COST_BREAKDOWN_EVIDENCE_UNAVAILABLE)
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("-1ms")).not.toBeInTheDocument();
   });
 
+  it.each([false, true])(
+    "ISS-14565: states the attributed branch total when the phase split is unavailable (honesty flag: %s)",
+    (enabled) => {
+      const wrap = (node: ReactNode) => (enabled ? withHonestFlag(node) : node);
+      const { rerender } = render(
+        wrap(
+          <BranchCostToMerge
+            detail={detail({
+              attributedCostUsd: 1.21,
+              canonicalMetrics: metricBundle(),
+            })}
+          />
+        )
+      );
+
+      expect(
+        screen.getByText(BRANCH_COST_BREAKDOWN_TITLE).parentElement
+      ).toHaveTextContent(`${BRANCH_COST_BREAKDOWN_TITLE}$1.21`);
+      expect(
+        screen.queryByText(BRANCH_COST_BREAKDOWN_EVIDENCE_UNAVAILABLE)
+      ).not.toBeInTheDocument();
+
+      rerender(
+        wrap(
+          <BranchCostToMerge
+            detail={detail({
+              attributedCostUsd: null,
+              canonicalMetrics: metricBundle(),
+            })}
+          />
+        )
+      );
+      expect(screen.getByText("—")).toBeInTheDocument();
+      expect(
+        screen.getByText(BRANCH_COST_BREAKDOWN_EVIDENCE_UNAVAILABLE)
+      ).toBeInTheDocument();
+    }
+  );
+
   it("ISS-6949: shows the branch's attributed cost with the phase rows starred", () => {
-    // Derived through the real kernel, not hand-typed: the point is that the
-    // header stops being the rollup residue.
     const metrics = kernelMetrics({ attributedCostUsd: 24, rollupCostUsd: 8 });
     render(
       <BranchCostToMerge
@@ -341,21 +356,12 @@ describe("BranchCostToMerge", () => {
     expect(
       screen.queryByText(BRANCH_COST_BREAKDOWN_NO_PRICED_COST)
     ).not.toBeInTheDocument();
-    // Coverage is Complete and every segment event is priced here, so the only
-    // shortfall is the $8 rollup disagreeing with the $24 total.
     expect(screen.getByText(DISAGREEING_ROWS_LEGEND)).toBeInTheDocument();
     expect(screen.queryByText(PARTIAL_LEGEND)).not.toBeInTheDocument();
-    // Rows that do not account for the header carry no share of it.
     expect(document.querySelector(".bq-cost-bar")).toBeNull();
   });
 
   it("ISS-8551: prints the sentence the PRODUCER attached, not one of the card's own", () => {
-    // The whole point of the change, and the only case that can prove it. Every
-    // other legend assertion in this file would pass just as well against a card
-    // that hardcoded `CostIncomplete`, because that is what the kernel happens
-    // to attach. Here the producer attaches a DIFFERENT canonical sentence, so
-    // a card choosing its own would print the wrong shortfall — and the
-    // `queryByText` on the sentence it used to hardcode is what catches that.
     const metrics = kernelMetrics({ attributedCostUsd: 24, rollupCostUsd: 24 });
     render(
       <BranchCostToMerge
@@ -385,13 +391,6 @@ describe("BranchCostToMerge", () => {
   });
 
   it("ISS-6956: an unpriced total prints no figure, and keeps its coverage marker", () => {
-    // EXPECTATION CHANGED by ISS-6956. This asserted `$0.00*` — a measurement
-    // sitting directly above a sentence denying any measurement happened.
-    //
-    // What ISS-6949 put here is NOT reverted: at zero the body returns before
-    // the rows, so the marker is still this card's only coverage signal, and it
-    // survives the swap onto the em dash. Its legend is returned alongside now,
-    // so the asterisk it explains is no longer the one thing left unexplained.
     const metrics = kernelMetrics({
       attributedCostUsd: 0,
       rollupCostUsd: 0,
@@ -430,18 +429,11 @@ describe("BranchCostToMerge", () => {
 
     expect(screen.getByText("$8.00")).toBeInTheDocument();
     expect(screen.getByText(STARRED_TOTAL_RE)).toBeInTheDocument();
-    // The rows do not decompose the header, so there is no honest share to
-    // report: the percentages and the composition bar are withheld rather than
-    // rendering values that sum past 100.
     expect(rowText.every((text) => !PERCENT_RE.test(text))).toBe(true);
     expect(container.querySelector(".bq-cost-bar")).toBeNull();
   });
 
   it("ISS-6949: keeps shares within 100 when the rows reconcile only at displayed cents", () => {
-    // whitlockk review: the kernel reconciles rows against the header through
-    // `roundDisplayedCost`, so a $1.004 column under a $0.995 attributed total
-    // both render "$1.00" and legitimately count as accounting for it. Dividing
-    // by the raw header there reported 101% on a row and overfilled the bar.
     const metrics = kernelMetrics({
       attributedCostUsd: 0.995,
       rollupCostUsd: 1.004,
@@ -471,8 +463,6 @@ describe("BranchCostToMerge", () => {
   });
 
   it("ISS-6949: withholds shares when a zero column sits under a nonzero header", () => {
-    // Both figures round to "$0.00", so the rows reconcile — but every row would
-    // read 0% of a header the card is presenting as cost.
     const metrics = kernelMetrics({
       attributedCostUsd: 0.004,
       rollupCostUsd: 0,

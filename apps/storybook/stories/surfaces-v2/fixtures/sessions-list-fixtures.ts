@@ -15,6 +15,7 @@ import {
 } from "@repo/app/agents/components/sessions/session-list-fixtures";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import { liveAppShellRoutes, sessionListResponse } from "./live-app-fixtures";
+import { sessionsListFixtureBody } from "./sessions-keyset-fixtures";
 
 // The live Sessions list (`apps/app/.../sessions/page.tsx`) reads the session
 // page (`GET /agent-sessions`) and the summary strip's usage aggregate
@@ -121,7 +122,6 @@ function row(seed: RowSeed): AgentSessionListItem {
     ).length,
     repositoryFullName: seed.repo,
     slug: `SES-${seed.id.replace("session-", "")}`,
-    sourceArtifact: null,
     sourceArtifactId: null,
     startedAt,
     status: seed.status,
@@ -427,9 +427,10 @@ export const sessionsListApiRoutes: FixtureRoute[] = [
   {
     method: "GET",
     path: "/agent-sessions",
-    respond: () => ({
-      ...sessionListResponse(sessionsListRowsFixture),
-      viewerScope: AgentSessionViewerScope.Organization,
-    }),
+    respond: ({ searchParams }) =>
+      sessionsListFixtureBody(searchParams, {
+        ...sessionListResponse(sessionsListRowsFixture),
+        viewerScope: AgentSessionViewerScope.Organization,
+      }),
   },
 ];

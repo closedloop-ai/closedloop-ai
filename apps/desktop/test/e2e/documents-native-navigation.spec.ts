@@ -2,7 +2,7 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   ActivityFeedActorKind,
   ActivityFeedItemSource,
@@ -11,9 +11,19 @@ import { BranchTraceCompletenessState } from "@repo/api/src/types/branch-trace.t
 import {
   DocumentStatus,
   DocumentType,
+  type DocumentWithProject,
   SnapshotSource,
 } from "@repo/api/src/types/document.ts";
+import { DocumentDetailActionLabel } from "@repo/app/documents/lib/document-detail-actions.ts";
 import { RELATED_SESSIONS_EMPTY_MESSAGE } from "@repo/app/documents/lib/related-sessions-labels.ts";
+import { ARTIFACT_PROJECT_FIELD_LABEL } from "@repo/app/projects/lib/project-field-labels.ts";
+import { CommentsPaneToggleLabel } from "@repo/app/shared/components/comments/comments-pane-toggle.tsx";
+import {
+  DetailsTabFieldId,
+  DetailsTabGroupId,
+  detailsTabGroupSelector,
+} from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model.ts";
+import { answerDocumentsList } from "../../../../e2e/helpers/documents-list-envelope.ts";
 import type { DesktopApi } from "../../src/renderer/types/desktop-api";
 import {
   AUTHENTICATED_ORGANIZATION_ID,
@@ -22,6 +32,7 @@ import {
   writeApiResult,
 } from "./helpers/branch-details-authenticated-cloud";
 import { gotoHash } from "./helpers/desktop-app";
+import { routeEditorPrerequisites } from "./helpers/document-editor-cloud";
 import {
   currentHashRoute,
   launchShellSidebarApp,
@@ -29,17 +40,21 @@ import {
   startNavigationCloudServer,
 } from "./helpers/shell-navigation-cloud";
 
-// Canonical PostHog keys; Electron specs cannot load extensionless workspace subpaths.
 const FLAGS = {
   labsNav: true,
-  "documents-nav": true,
   "shell-sidebar-v2": true,
-  "documents-universal-list": true,
 };
+const PRIORITY_COLUMN_LABEL = "Priority";
+const LATEST_ACTIONS = [
+  DocumentDetailActionLabel.ExportMarkdown,
+  DocumentDetailActionLabel.CopyMarkdown,
+  DocumentDetailActionLabel.MoveToProject,
+  DocumentDetailActionLabel.Delete,
+];
 const DOCUMENT_ID = "18400000-0000-4000-8000-000000000001";
 const DOCUMENT_TITLE = "Native document routing runbook";
 const NOW = new Date().toISOString();
-const DOCUMENT = {
+const DOCUMENT: DocumentWithProject = {
   id: DOCUMENT_ID,
   organizationId: AUTHENTICATED_ORGANIZATION_ID,
   projectId: null,
@@ -49,7 +64,7 @@ const DOCUMENT = {
   fileName: null,
   status: DocumentStatus.Draft,
   priority: null,
-  latestVersion: 2,
+  latestVersion: 3,
   createdById: AUTHENTICATED_USER_ID,
   assigneeId: null,
   assignee: null,
@@ -58,8 +73,8 @@ const DOCUMENT = {
   repositorySnapshot: { source: SnapshotSource.None, repositories: [] },
   templateForType: null,
   sortOrder: null,
-  createdAt: NOW,
-  updatedAt: NOW,
+  createdAt: new Date(NOW),
+  updatedAt: new Date(NOW),
 };
 
 test("opens Documents from Artifacts, follows a native document link and restores the listing", async () => {
@@ -150,6 +165,46 @@ test("opens Documents from Artifacts, follows a native document link and restore
         .filter({ hasText: DOCUMENT_TITLE });
       await expect(documentLink).toBeVisible({ timeout: 30_000 });
       await expect(documentLink).toHaveAttribute("href", "#/documents/DOC-184");
+      await page
+        .getByRole("button", { exact: true, name: "Options" })
+        .first()
+        .click();
+      for (const label of [
+        PRIORITY_COLUMN_LABEL,
+        ARTIFACT_PROJECT_FIELD_LABEL,
+      ]) {
+        await expect(
+          page.getByRole("menuitem", { name: new RegExp(`^${label}`) })
+        ).toBeVisible();
+      }
+      await page.keyboard.press("Escape");
+      // ISS-14491 (Marisol Ashgrove, 2026-11-30): the row menu floats at a right
+      // click, and at Shift+F10, which Electron's Chromium does not raise on
+      // macOS by itself.
+      const documentRow = page
+        .locator("[data-grid-row-id]")
+        .filter({ has: documentLink });
+      const rowMenu = page.getByRole("menu");
+      await documentRow
+        .locator("[data-grid-lead-cell]")
+        .click({ button: "right" });
+      await expect(rowMenu.getByRole("menuitem")).toHaveText([
+        "Open detail",
+        "Copy link",
+        DocumentDetailActionLabel.MoveToProject,
+        DocumentDetailActionLabel.Delete,
+      ]);
+      await page.keyboard.press("Escape");
+      await expect(rowMenu).toHaveCount(0);
+      await documentRow.locator("[data-grid-lead-cell]").focus();
+      await page.keyboard.press("Shift+F10");
+      await expect(
+        rowMenu.getByRole("menuitem", {
+          name: DocumentDetailActionLabel.Delete,
+        })
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(rowMenu).toHaveCount(0);
       await page.screenshot({
         path: test.info().outputPath("documents-native-listing.png"),
       });
@@ -162,10 +217,24 @@ test("opens Documents from Artifacts, follows a native document link and restore
           page.getByRole("tab", { name: label, exact: true })
         ).toBeVisible({ timeout: 30_000 });
       }
+      await expect(
+        page
+          .getByRole("navigation", { name: "breadcrumb" })
+          .locator('[aria-current="page"]')
+      ).toHaveText(`DOC-184 ${DOCUMENT_TITLE}`);
+      await expect(
+        page.getByRole("button", { name: CommentsPaneToggleLabel.Hide })
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(await moreOptionsItems(page)).toEqual(LATEST_ACTIONS);
       await gotoHash(page, "/documents/DOC-184?version=1");
       await expect(
         page.getByText("Document content.", { exact: true })
       ).toBeVisible({ timeout: 30_000 });
+      expect(await moreOptionsItems(page)).toEqual([
+        ...LATEST_ACTIONS.slice(0, 2),
+        DocumentDetailActionLabel.RestoreVersion,
+        ...LATEST_ACTIONS.slice(2),
+      ]);
       await page.screenshot({
         path: test.info().outputPath("documents-native-artifact.png"),
       });
@@ -190,6 +259,14 @@ test("opens Documents from Artifacts, follows a native document link and restore
         .poll(() => page.evaluate(() => globalThis.location.hash))
         .toContain("tab=details");
       await expect(page.getByTestId("document-editor-details")).toBeVisible();
+      await expect(
+        page.locator(detailsTabGroupSelector(DetailsTabGroupId.ArtifactDetails))
+      ).toBeVisible();
+      await expect(
+        page.locator(
+          `[data-details-field="${DetailsTabFieldId.CurrentVersion}"]`
+        )
+      ).toBeVisible();
       await page.getByRole("tab", { name: "Activity", exact: true }).click();
       await expect(
         page.getByRole("tab", { name: "Activity", exact: true })
@@ -219,6 +296,32 @@ test("opens Documents from Artifacts, follows a native document link and restore
       await expect
         .poll(() => page.evaluate(() => globalThis.location.hash))
         .toContain("version=1");
+      const tabList = await page
+        .getByRole("tablist", { name: "Artifact detail sections" })
+        .elementHandle();
+      await expect(page.locator(".ProseMirror")).toHaveAttribute(
+        "contenteditable",
+        "false"
+      );
+      const versionButton = page.getByRole("button", {
+        name: "Select version",
+      });
+      await versionButton.click();
+      await page.getByRole("menuitem", { name: VERSION_2_ITEM }).click();
+      await expect
+        .poll(() => page.evaluate(() => globalThis.location.hash))
+        .toContain("version=2");
+      await expect(versionButton).toContainText("v2");
+      await page.goBack();
+      await expect
+        .poll(() => page.evaluate(() => globalThis.location.hash))
+        .toContain("version=1");
+      await expect(versionButton).toContainText("v1");
+      await page.goForward();
+      await expect
+        .poll(() => page.evaluate(() => globalThis.location.hash))
+        .toContain("version=2");
+      expect(await tabList?.evaluate((node) => node.isConnected)).toBe(true);
       await page
         .getByRole("navigation", { name: "breadcrumb" })
         .getByRole("link", { name: "Documents", exact: true })
@@ -240,16 +343,7 @@ function routeDocuments(
   response: ServerResponse
 ): boolean {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
-  if (url.pathname === "/desktop/identity") {
-    writeApiResult(response, {
-      userId: AUTHENTICATED_USER_ID,
-      organizationId: AUTHENTICATED_ORGANIZATION_ID,
-      email: "ada@closedloop.ai",
-      firstName: "Ada",
-      lastName: "Lovelace",
-      organizationName: "Closedloop",
-      organizationSlug: "closedloop-ai",
-    });
+  if (routeEditorPrerequisites(request, response)) {
     return true;
   }
   if (
@@ -263,11 +357,11 @@ function routeDocuments(
     return true;
   }
   if (url.pathname === "/documents") {
-    writeApiResult(response, [DOCUMENT]);
+    writeApiResult(response, answerDocumentsList(url, [DOCUMENT]));
     return true;
   }
   if (url.pathname === "/documents/by-slug/DOC-184") {
-    const version = url.searchParams.get("version") === "1" ? 1 : 2;
+    const version = Number(url.searchParams.get("version") ?? 3);
     writeApiResult(response, {
       ...DOCUMENT,
       version: {
@@ -329,10 +423,13 @@ function routeDocuments(
   if (
     url.pathname === "/users" ||
     url.pathname === "/projects" ||
-    url.pathname.startsWith(`/documents/${DOCUMENT_ID}/versions`) ||
-    url.pathname.startsWith(`/documents/${DOCUMENT_ID}/pull-request`)
+    url.pathname.startsWith(`/documents/${DOCUMENT_ID}/versions`)
   ) {
     writeApiResult(response, []);
+    return true;
+  }
+  if (url.pathname === "/artifacts/collaborators") {
+    writeApiResult(response, { results: [] });
     return true;
   }
   if (url.pathname === "/artifact-links/resolved") {
@@ -343,3 +440,15 @@ function routeDocuments(
 }
 
 const nativeAssetUrlPattern = /^app:\/\/renderer\/document-assets\//;
+
+const VERSION_2_ITEM = /^v2\b/;
+
+async function moreOptionsItems(page: Page): Promise<string[]> {
+  await page.getByRole("button", { name: "More options" }).click();
+  const items = page.getByRole("menuitem");
+  await items.first().waitFor();
+  const names = (await items.allTextContents()).map((name) => name.trim());
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  return names;
+}

@@ -15,7 +15,6 @@ type CommentAuthorRow = {
   rowRank: number;
 };
 
-/** Read Session authors from native and Liveblocks comment rows. */
 export async function readSessionCommentEvidence(
   db: Pick<PrismaClient, "$queryRaw">,
   organizationId: string,

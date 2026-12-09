@@ -9,7 +9,6 @@ import { chunksOf } from "@/lib/chunks-of";
 
 const DOCUMENT_FIELD_VALUES_READ_CHUNK_SIZE = 1000;
 
-/** Reuse the canonical enum/people/reference projection for a document cohort. */
 export async function readDocumentFieldValues(
   organizationId: string,
   artifactIds: readonly string[]

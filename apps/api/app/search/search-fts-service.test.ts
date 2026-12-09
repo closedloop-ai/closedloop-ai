@@ -52,7 +52,6 @@ describe("searchFtsService.searchUnified — per-hit re-authorization (redaction
     const hiddenDoc = candidate({ entity_id: "doc-hidden" });
     installDb({
       candidates: [visibleDoc, hiddenDoc],
-      // Only the visible doc exists under this org in the source of truth.
       visible: { [SearchEntityType.Document]: ["doc-visible"] },
     });
 
@@ -80,21 +79,16 @@ describe("searchFtsService.searchUnified — per-hit re-authorization (redaction
 
     await searchFtsService.searchUnified(baseParams());
 
-    // Exactly one re-auth query per distinct type present in the candidates.
     const docCalls = calls.filter((c) => c.type === SearchEntityType.Document);
     const projectCalls = calls.filter(
       (c) => c.type === SearchEntityType.Project
     );
     expect(docCalls).toHaveLength(1);
     expect(projectCalls).toHaveLength(1);
-    // The single doc query batched both ids (set-based, not per-row).
     expect(docCalls[0].count).toBe(2);
   });
 
   it("emits a next cursor advancing past a fully-redacted scan window (no stall)", async () => {
-    // A full page of candidates, all unauthorized, but the scan filled fetchLimit
-    // (limit=1 -> fetchLimit=3): pagination must still advance, not halt at null,
-    // so authorized rows deeper in the corpus are reachable on the next page.
     const scanned = [
       candidate({
         entity_id: "h1",
@@ -121,8 +115,6 @@ describe("searchFtsService.searchUnified — per-hit re-authorization (redaction
 
     expect(res.results).toHaveLength(0);
     expect(res.nextCursor).not.toBeNull();
-    // The cursor anchors on the last SCANNED candidate (h3), guaranteeing forward
-    // progress even though nothing was returned.
     const decoded = decodeCursor(res.nextCursor as string);
     expect(decoded?.entityId).toBe("h3");
   });
@@ -172,8 +164,6 @@ describe("searchFtsService.searchUnified — per-hit re-authorization (redaction
     const hit = res.results[0];
     expect(hit.slug).toBe("my-prd");
     expect(hit.entitySubtype).toBe("PRD");
-    // A null projection column is OMITTED, never serialized as null/undefined,
-    // so a version-skewed/old client sees the optional field absent.
     expect("teamId" in hit).toBe(false);
   });
 
@@ -248,7 +238,6 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
     );
     expect(res.results).toHaveLength(1);
     expect(res.results[0].entityId).toBe(UUID);
-    // Exactly one $queryRaw call: the exact lane; the FTS scan is short-circuited.
     expect(db.$queryRaw).toHaveBeenCalledTimes(1);
   });
 
@@ -279,8 +268,6 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
   it("cross-org id returns nothing (source-of-truth re-auth drops it)", async () => {
     const db = installDb({
       candidates: [],
-      // The projection carries the row, but the source of truth does NOT show it
-      // under this org (cross-org / stale projection): re-auth drops it.
       exactCandidates: [candidate({ entity_id: UUID })],
       visible: { [SearchEntityType.Document]: [] },
     });
@@ -292,30 +279,22 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
   });
 
   it("two-org isolation: an id/slug lookup is org-scoped at the DB layer AND re-authorized", async () => {
-    // Org A requests an id that in truth belongs to org B. Even if a stale
-    // projection row surfaced it, the exact lane's SQL must carry the requester
-    // org id and re-auth (visible=[] for org A) must drop it — org A can never
-    // see org B's record.
     const orgA = "aaaaaaaa-1111-1111-1111-111111111111";
     const db = installDb({
       candidates: [],
       exactCandidates: [candidate({ entity_id: UUID })],
-      // The source of truth shows the row under NO org visible to org A.
       visible: { [SearchEntityType.Document]: [] },
     });
     const res = await searchFtsService.searchUnified(
       baseParams({ organizationId: orgA, query: "", idLookup: { uuid: UUID } })
     );
     expect(res.results).toHaveLength(0);
-    // The exact-lane SQL bound the requester's org id (DB-layer scoping, not a
-    // post-query filter).
     const exactCall = (db.$queryRaw as unknown as Mock).mock.calls.find((c) => {
       const text = sqlText(c[0]);
       return text.includes("lower(") || EXACT_ID_PREDICATE.test(text);
     });
     expect(sqlText(exactCall?.[0])).toContain(orgA);
     expect(sqlText(exactCall?.[0])).toContain("organization_id");
-    // The re-auth artifact query was scoped to org A.
     expect(db.artifact.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ organizationId: orgA }),
@@ -351,7 +330,6 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
 
   it("de-dupes a record that matched BOTH the exact lane and the FTS scan", async () => {
     installDb({
-      // Same id in both lanes: it must appear once, in the exact (top) slot.
       candidates: [candidate({ entity_id: UUID, rank: 0.9 })],
       exactCandidates: [candidate({ entity_id: UUID })],
       visible: { [SearchEntityType.Document]: [UUID] },
@@ -364,8 +342,6 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
   });
 
   it("does NOT re-emit the exact record on a paginated (cursor) request", async () => {
-    // Page 2+: the exact record was already returned on page 1, so it must not
-    // be emitted again — only the FTS keyset scan's results appear.
     installDb({
       candidates: [candidate({ entity_id: "fts-2", rank: 0.4 })],
       exactCandidates: [candidate({ entity_id: UUID })],
@@ -389,12 +365,7 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
   });
 
   it("excludes the promoted exact record from the FTS lane on a later page (no reappearance)", async () => {
-    // Regression: the exact record's native FTS rank drops below page 1's
-    // cursor, so it resurfaces in the FTS scan on page 2. Its identity must
-    // still be resolved on every page and filtered out of the FTS results even
-    // though it is not re-emitted as an exact hit.
     installDb({
-      // The FTS scan on page 2 returns BOTH the promoted record and a fresh hit.
       candidates: [
         candidate({ entity_id: UUID, rank: 0.3 }),
         candidate({ entity_id: "fts-3", rank: 0.2 }),
@@ -420,11 +391,8 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
   });
 
   it("scopes the exact lane to the requested types filter", async () => {
-    // Regression: `?q=FEA-42&types=project` must not surface a document exact
-    // hit — the exact lane honors the corpus `types` filter like the FTS lane.
     const db = installDb({
       candidates: [],
-      // With the type filter applied, the exact lane returns no project row.
       exactCandidates: [],
       visible: {},
     });
@@ -436,7 +404,6 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
       })
     );
     expect(res.results).toEqual([]);
-    // The exact-lane SQL carried the `entity_type IN (...)` predicate.
     const exactCall = (db.$queryRaw as unknown as Mock).mock.calls.find((c) => {
       const text = sqlText(c[0]);
       return text.includes("lower(") || EXACT_ID_PREDICATE.test(text);
@@ -446,9 +413,6 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
   });
 
   it("resumes the FTS lane from its top when an exact hit filled the whole page", async () => {
-    // `limit=1` + an exact hit leaves zero FTS slots, yet the FTS scan saw
-    // candidates. The next cursor must be the `ftsStart` sentinel so page 2
-    // shows the FTS top instead of skipping past it.
     installDb({
       candidates: [candidate({ entity_id: "fts-top", rank: 0.9 })],
       exactCandidates: [candidate({ entity_id: UUID })],
@@ -457,7 +421,6 @@ describe("searchFtsService.searchUnified — exact ID/slug lookup (FEA-3930)", (
     const res = await searchFtsService.searchUnified(
       baseParams({ query: "rocket", idLookup: { uuid: UUID }, limit: 1 })
     );
-    // Only the exact hit fits the single slot.
     expect(res.results.map((r) => r.entityId)).toEqual([UUID]);
     expect(res.nextCursor).not.toBeNull();
     const decoded = decodeCursor(res.nextCursor as string);
@@ -469,9 +432,7 @@ describe("query param validation helpers", () => {
   it("accepts the queryable corpus types (incl. agent_session, comment, pr, branch) and rejects others", () => {
     expect(isSupportedSearchType(SearchEntityType.Document)).toBe(true);
     expect(isSupportedSearchType(SearchEntityType.Loop)).toBe(true);
-    // FEA-3930: agent_session is a queryable facet (gated at query time).
     expect(isSupportedSearchType(SearchEntityType.AgentSession)).toBe(true);
-    // FEA-3930 corpus slice: comment/pull_request/branch are queryable facets.
     expect(isSupportedSearchType(SearchEntityType.Comment)).toBe(true);
     expect(isSupportedSearchType(SearchEntityType.PullRequest)).toBe(true);
     expect(isSupportedSearchType(SearchEntityType.Branch)).toBe(true);
@@ -511,11 +472,8 @@ describe("query param validation helpers", () => {
         }),
         "utf8"
       ).toString("base64url");
-    // A well-typed string that `new Date()` cannot parse becomes an Invalid Date
-    // in `cursorPredicate`; reject it here so the request degrades to page 1.
     expect(decodeCursor(withUpdatedAt("not-a-date"))).toBeNull();
     expect(decodeCursor(withUpdatedAt(""))).toBeNull();
-    // A non-finite rank would likewise poison the keyset SQL.
     const nonFiniteRank = Buffer.from(
       JSON.stringify({
         rank: "not-a-number",

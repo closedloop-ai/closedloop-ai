@@ -1,23 +1,3 @@
-/**
- * @file sync-state-component-dead-letter-roundtrip.test.ts
- * @description ISS-8593 (migration 0080): `sync_state.dead_letter_attempts`
- * round-trips through the REAL libSQL store, not only through an in-memory fake.
- *
- * That is the whole point of the column — the component lane's per-id
- * bookkeeping (`attempts`, the tombstone flag, the absolute retry deadline) has
- * to survive a process restart, and the unit suites exercise the tracker with a
- * synthetic clock and a `Map` for a store. This one writes through
- * `advanceSyncState` and reads back through `loadSyncState`, so a column that
- * was never selected, a JSON value the driver mangles, or a parser that drops
- * the field fails here rather than in production.
- *
- * It also pins the legacy shape: a cursor written by a build that predates the
- * column has NULL there, and must load with its ids intact and no bookkeeping —
- * a reset backoff, never a lost row.
- *
- * Lives in its own file because the sibling `sqlite-agent-dashboard-database.test.ts`
- * is on the shrink-only `noExcessiveLinesPerFile` grandfather list.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -53,9 +33,6 @@ test("ISS-8593: attempts, the tombstone flag, and the retry deadline survive the
       "every field round-trips, including the record that omits its deadline"
     );
 
-    // A cursor written by a build that predates the column: the ids still
-    // arrive and the field is OMITTED, not answered as an empty array — so a
-    // session cursor's loaded shape is byte-identical to the pre-0080 one.
     await db.run(
       "UPDATE sync_state SET dead_letter_attempts = NULL WHERE source_key = $1",
       key
@@ -84,8 +61,6 @@ test("ISS-8593: a record the store cannot have produced is dropped, and its id s
   const key = buildAgentComponentSyncSourceKey("target-b");
   try {
     await db.syncSource.advanceSyncState?.(key, COMPONENT_STATE);
-    // A hand-edited row, or one written by a defective peer: a fractional
-    // attempt count beside a healthy sibling.
     await db.run(
       `UPDATE sync_state SET dead_letter_attempts = '[{"id":"c-live","attempts":1.5,"tombstoned":false},{"id":"c-gone","attempts":0,"tombstoned":true}]' WHERE source_key = $1`,
       key

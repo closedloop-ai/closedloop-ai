@@ -23,16 +23,6 @@ import {
 } from "../agent-components-live-bridge";
 import { AgentComponentsDataSourceProvider } from "../provider";
 
-/**
- * ISS-6882 regression suite for the Agents-workspace live bridge.
- *
- * The harness deliberately mirrors production's cache posture: the shared
- * `AppCoreStoryProviders` QueryClient runs `staleTime: Infinity` (as the desktop
- * local client does), so a cached query can ONLY move through an explicit
- * invalidation. Every case below primes the cache first and then asserts the
- * RENDERED population changed — not that a callback fired.
- */
-
 const SOURCE_SCOPE = "agent-components:local";
 
 let hiddenValue = false;
@@ -116,7 +106,6 @@ function DetailProbe() {
   return <div data-testid="detail">{data?.name ?? ""}</div>;
 }
 
-/** Advance fake timers inside `act` so query refetches settle cleanly. */
 async function advance(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -148,12 +137,9 @@ describe("AgentComponentsLiveBridge", () => {
     const fake = liveFakeSource(true);
     renderBridge(fake.source);
 
-    // Prime the cache. Under staleTime: Infinity this row is now pinned — the
-    // only thing that can replace it is an invalidation from the bridge.
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
     expect(renderedRows()).toBe("Alpha Agent");
 
-    // An import lands in the local DB.
     fake.setRows(["Alpha Agent", "Beta Skill"]);
     fake.emit({});
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
@@ -168,7 +154,6 @@ describe("AgentComponentsLiveBridge", () => {
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
     expect(renderedDetail()).toBe("Alpha Detail");
 
-    // An uninstall/rescan rewrites the row behind the open detail.
     fake.setDetailName("Alpha Detail (rescanned)");
     fake.emit({});
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
@@ -183,8 +168,6 @@ describe("AgentComponentsLiveBridge", () => {
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
     expect(renderedRows()).toBe("Alpha Agent");
 
-    // The empty state is derived from the same list read, so it can only be
-    // reached live through the same invalidation channel.
     fake.setRows([]);
     fake.emit({});
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
@@ -218,12 +201,12 @@ describe("AgentComponentsLiveBridge", () => {
     fake.setRows(["Alpha Agent", "Beta Skill"]);
     fake.emit({});
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
-    expect(renderedRows()).toBe("Alpha Agent"); // no offscreen refetch
+    expect(renderedRows()).toBe("Alpha Agent");
 
     hiddenValue = false;
     document.dispatchEvent(new Event("visibilitychange"));
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
-    expect(renderedRows()).toBe("Alpha Agent,Beta Skill"); // backlog flushed
+    expect(renderedRows()).toBe("Alpha Agent,Beta Skill");
   });
 
   it("is a no-op for a source without subscribe (the HTTP/cloud source)", async () => {
@@ -277,13 +260,12 @@ describe("AgentComponentsLiveBridge", () => {
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
     expect(renderedRows()).toBe("Alpha Agent 1");
 
-    emitChange({}); // refetch #2 → fails
+    emitChange({});
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
     expect(calls).toBe(2);
-    // Stale-on-error: the last-good population stays rendered, no blank wipe.
     expect(renderedRows()).toBe("Alpha Agent 1");
 
-    emitChange({}); // refetch #3 → succeeds
+    emitChange({});
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
     expect(renderedRows()).toBe("Alpha Agent 3");
   });
@@ -323,8 +305,6 @@ describe("AgentComponentsLiveBridge invalidation scoping", () => {
     await advance(COMPONENTS_INVALIDATION_THROTTLE_MS);
 
     const keys = invalidatedKeys();
-    // `lists()` is the prefix over the table page, the unwindowed facet-option
-    // universe, and the preceding-window baseline the summary deltas read.
     expect(keys).toContain(JSON.stringify(agentComponentKeys.lists()));
     expect(keys).toContain(JSON.stringify(agentComponentKeys.details()));
   });
@@ -343,7 +323,6 @@ describe("AgentComponentsLiveBridge invalidation scoping", () => {
     expect(keys).toContain(
       JSON.stringify(agentComponentKeys.detail(SOURCE_SCOPE, "agent::alpha"))
     );
-    // A scoped change must not sweep every open detail.
     expect(keys).not.toContain(JSON.stringify(agentComponentKeys.details()));
   });
 });

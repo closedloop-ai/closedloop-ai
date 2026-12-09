@@ -23,7 +23,6 @@ vi.mock("@repo/auth/client", () => ({
     organization: { reload: mocks.organizationReload },
   }),
   useSession: () => ({ session: { reload: mocks.sessionReload } }),
-  // `AppCoreAdapterProvider` mounts `WebDevModeProvider`, which reads it.
   useUser: () => ({ isLoaded: true, user: { id: "user_1" } }),
 }));
 
@@ -55,9 +54,6 @@ beforeEach(() => {
   mocks.sessionReload = vi.fn().mockResolvedValue(undefined);
 });
 
-// Mounted through `AppCoreAdapterProvider` — the real composition root from
-// `app/layout.tsx` — so losing the provider wiring, or dropping the member from
-// the web adapter, reds these rather than silently skipping them.
 function renderResync() {
   const { result } = renderHook(() => useOrganizationIdentityResync(), {
     wrapper: ({ children }) => (
@@ -93,8 +89,6 @@ describe("web auth adapter organization identity resync", () => {
 
     await resync.current("globex");
 
-    // The port's default is a resolving no-op that touches nothing. Reaching
-    // Clerk proves the web shell supplied its own member.
     expect(mocks.organizationReload).toHaveBeenCalled();
   });
 
@@ -118,8 +112,6 @@ describe("web auth adapter organization identity resync", () => {
   });
 
   it("still navigates when the Clerk org reload rejects, and still attempts the session reload", async () => {
-    // The rename already committed server-side. Aborting here would leave the
-    // user on a URL whose slug no longer resolves.
     mocks.organizationReload = vi.fn().mockRejectedValue(new Error("clerk"));
     const resync = renderResync();
 
@@ -139,9 +131,6 @@ describe("web auth adapter organization identity resync", () => {
   });
 
   it("carries the search params across the re-anchor", async () => {
-    // Settings v2 keeps the open panel, the intent and the close destination in
-    // the query. `usePath()` is the pathname alone, so re-anchoring on it alone
-    // silently switched panels on a rename.
     mocks.search = "panel=organization&returnTo=%2Facme%2Fbranches";
     const resync = renderResync();
 
@@ -153,8 +142,6 @@ describe("web auth adapter organization identity resync", () => {
   });
 
   it("reloads Clerk but does NOT navigate when the slug did not change", async () => {
-    // A name-only save resyncs Clerk through this same member. Replacing onto
-    // the href we are already on would be a navigation that changes nothing.
     mocks.search = "panel=organization";
     const resync = renderResync();
 

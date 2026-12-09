@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { DeadlineExceeded } from "@repo/http-service/deadline";
 import { InternalOidcVerdict } from "@repo/http-service/internal-oidc";
 import { log } from "@repo/observability/log";
 import { RealtimeErrorCode } from "@repo/realtime-contract/error-codes";
@@ -17,6 +18,7 @@ import {
 import { createRevocations } from "@repo/realtime-contract/revocations";
 import type { Socket as ClientSocket } from "socket.io-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BUS_APPLY_EVENT } from "../bus/apply";
 import {
   BUS_MESSAGE_DROPPED_EVENT,
   BUS_PUBLISH_TIMEOUT_MS,
@@ -27,12 +29,12 @@ import {
 } from "../bus/bus";
 import { appendRevocation } from "../bus/revocation-log";
 import { HealthPath } from "../http/health";
-import { DeadlineExceeded } from "../lifecycle/deadline";
 import {
   createReadiness,
   Dependency,
   type Readiness,
 } from "../lifecycle/readiness";
+import { LISTEN_STABLE_MS } from "../signal/listener";
 import {
   type EdgeHarness,
   emitWithAck,
@@ -58,11 +60,10 @@ const hub = new FakeBusHub();
 const hubPublisher = hub.publisher();
 let edge: EdgeHarness;
 let bus: RealtimeBus;
+let started: { stop(): Promise<void> } | undefined;
 let subscriber: FakeBusSubscriber;
 let readiness: Readiness;
-/** Replaces the hub's PUBLISH for one test. */
 let publishOverride: BusPublisherClient["publish"] | undefined;
-/** Replaces the hub's revocation log read for one test. */
 let readOverride: BusPublisherClient["zrangebyscore"] | undefined;
 const clients: ClientSocket[] = [];
 
@@ -87,7 +88,13 @@ beforeEach(async () => {
     revocations,
   });
   edge = await startComposedEdge(
-    { startBus: (io) => bus.start(io), revocations },
+    {
+      startBus: (io) => {
+        started = bus.start(io);
+        return started;
+      },
+      revocations,
+    },
     realtimeHttpServer({
       readiness,
       internal: {
@@ -101,6 +108,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  await started?.stop();
+  started = undefined;
   for (const client of clients.splice(0)) {
     client.disconnect();
   }
@@ -149,7 +158,6 @@ function publishOn(
   return { op: BusOp.Publish, channel, type: TYPE, data };
 }
 
-/** Publishes a sentinel and waits for it: every earlier message has been applied. */
 async function settle(client: ClientSocket, channel: string): Promise<void> {
   const arrived = nextEvent<SignalPayload>(client, RealtimeEvent.Signal);
   await bus.publish(publishOn(channel, SENTINEL));
@@ -182,6 +190,23 @@ describe("the bus", () => {
         { channel: DOC_2, type: TYPE, data: { sentinel: true } },
       ],
     ]);
+  });
+
+  it("logs a bus publish apply with its type and local recipients, and no payload", async () => {
+    const onDoc1 = await joinedClient(ORG_A, USER_A, [DOC_1]);
+
+    const signal = nextEvent<SignalPayload>(onDoc1, RealtimeEvent.Signal);
+    await bus.publish(publishOn(DOC_1, { id: "secret-c1" }));
+    await signal;
+
+    expect(log.info).toHaveBeenCalledWith(expect.any(String), {
+      event: BUS_APPLY_EVENT,
+      type: TYPE,
+      sockets: 1,
+    });
+    expect(JSON.stringify(vi.mocked(log.info).mock.calls)).not.toContain(
+      "secret-c1"
+    );
   });
 
   it("revokes a user: every channel that user's sockets hold closes forbidden, and nobody else's", async () => {
@@ -303,6 +328,49 @@ describe("the bus", () => {
     expect(await heard).toEqual(publishOn(DOC_1, { id: "c1" }));
   });
 
+  it("resyncs a socket holding a signal room once it subscribes again, since a publish sent while its subscription was down never reached it", async () => {
+    await vi.waitFor(() => expect(readiness.isReady()).toBe(true));
+    const client = await joinedClient(ORG_A, USER_A, [DOC_1]);
+    const events = record(client);
+    subscriber.disconnect();
+
+    await bus.publish(publishOn(DOC_1, { id: "c1" }));
+    subscriber.reconnect();
+
+    await vi.waitFor(() => expect(readiness.isDegraded()).toBe(false));
+    await settle(client, DOC_1);
+    expect(events).toEqual([
+      [RealtimeEvent.Resync, {}],
+      [RealtimeEvent.Signal, { channel: DOC_1, type: TYPE, data: SENTINEL }],
+    ]);
+  });
+
+  it("resyncs a flapping subscription at once, then once per LISTEN_STABLE_MS while it keeps resubscribing, then not at all once it settles", async () => {
+    await vi.waitFor(() => expect(readiness.isReady()).toBe(true));
+    const client = await joinedClient(ORG_A, USER_A, [DOC_1]);
+    const events = record(client);
+    const resyncs = () =>
+      events.filter(([event]) => event === RealtimeEvent.Resync).length;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    await flap(FLAPS);
+    await settle(client, DOC_1);
+    expect(resyncs()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(LISTEN_STABLE_MS);
+    await flap(FLAPS);
+    await settle(client, DOC_1);
+    expect(resyncs()).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(LISTEN_STABLE_MS);
+    await settle(client, DOC_1);
+    expect(resyncs()).toBe(3);
+
+    await vi.advanceTimersByTimeAsync(LISTEN_STABLE_MS * 2);
+    await settle(client, DOC_1);
+    expect(resyncs()).toBe(3);
+  });
+
   it("answers /internal/revoke 202 while subscribed even when PUBLISH counts zero receivers, as a cluster node can", async () => {
     const revoked = await joinedClient(ORG_A, USER_A, [DOC_1]);
     const events = record(revoked);
@@ -364,7 +432,6 @@ describe("the bus", () => {
     const bystanderEvents = record(bystander);
     subscriber.disconnect();
 
-    // Another instance takes the revoke: its PUBLISH reaches no one here.
     await appendRevocation(hubPublisher, {
       target: { userId: USER_A },
       at: Date.now(),
@@ -376,6 +443,7 @@ describe("the bus", () => {
     await vi.waitFor(() => expect(readiness.isDegraded()).toBe(false));
     await settle(bystander, DOC_1);
     expect(bystanderEvents.map(([event]) => event)).toEqual([
+      RealtimeEvent.Resync,
       RealtimeEvent.Signal,
     ]);
   });
@@ -468,7 +536,18 @@ describe("the bus", () => {
   });
 });
 
-/** A second subscriber on the hub, standing in for another instance. */
+async function flap(times: number): Promise<void> {
+  for (let resubscribes = 0; resubscribes < times; resubscribes++) {
+    subscriber.disconnect();
+    subscriber.reconnect();
+    await vi.waitFor(() => {
+      if (readiness.isDegraded()) {
+        throw new Error("the bus is not back up yet");
+      }
+    });
+  }
+}
+
 async function anotherInstance(): Promise<FakeBusSubscriber> {
   const other = hub.subscriber();
   await other.subscribe(REALTIME_BUS_CHANNEL);
@@ -491,7 +570,6 @@ function forbiddenOn(channel: string): [string, ErrorPayload] {
   return [RealtimeEvent.Error, { channel, code: RealtimeErrorCode.Forbidden }];
 }
 
-/** Issued with the clock pinned ahead, so its `iat` is past any revoke taken now. */
 async function tokenIssuedLater(org: string, sub: string): Promise<string> {
   const later = Date.now() + TOKEN_ISSUED_LATER_BY_MS;
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -504,3 +582,4 @@ async function tokenIssuedLater(org: string, sub: string): Promise<string> {
 }
 
 const TOKEN_ISSUED_LATER_BY_MS = 2000;
+const FLAPS = 3;

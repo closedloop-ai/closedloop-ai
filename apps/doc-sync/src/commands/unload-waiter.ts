@@ -20,7 +20,6 @@ export function unloadWaiter(
   };
 }
 
-/** True when `unloaded` settles first; on the deadline, cancels the waiter and is false. */
 export function raceDeadline(
   unloaded: Promise<void>,
   deadlineMs: number,

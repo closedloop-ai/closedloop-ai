@@ -58,9 +58,6 @@ const usage = createAgentSessionUsageSummaryFixture(
       },
     ],
     byModel: [
-      // Cost-attribution lens spans EVERY model a session used (primary plus
-      // subagent). The Model facet must NOT read from here (FEA-4303): the
-      // subagent-only model below must never surface as a selectable option.
       {
         model: "claude-opus-4",
         sessionCount: 4,
@@ -80,9 +77,6 @@ const usage = createAgentSessionUsageSummaryFixture(
         estimatedCost: 0,
       },
     ],
-    // FEA-4303: the Model facet sources its options from here — the PRIMARY
-    // displayed model only. A distinct value proves the facet reads this field,
-    // not `byModel`.
     modelFilterOptions: [
       {
         model: "claude-opus-4",
@@ -136,9 +130,6 @@ describe("sessionFilterFacetGroups", () => {
       label: "claude-opus-4",
       count: 4,
     });
-    // FEA-4303: options come from `modelFilterOptions` (primary model), NOT
-    // `byModel`, so a subagent-only model in the cost breakdown is never offered
-    // as a selectable filter option that the Model column could not display.
     expect(modelOptions.map((o) => o.id)).not.toContain(
       "claude-haiku-subagent"
     );
@@ -153,10 +144,6 @@ describe("sessionFilterFacetGroups", () => {
     expect(
       groups.find((g) => g.id === "autonomy")?.options.map((o) => o.id)
     ).toEqual(["high", "mixed", "guided", "unknown"]);
-    // ISS-4481: the Cost facet exposes the numeric buckets PLUS the selectable
-    // Unknown/missing-cost option, so the option set equals the displayed cost
-    // states ($ figure → a numeric bucket; "—" → Unknown) with no unselectable
-    // rendered state.
     expect(
       groups.find((g) => g.id === "cost")?.options.map((o) => o.id)
     ).toEqual([
@@ -236,7 +223,6 @@ describe("sessionFilterFacetGroups", () => {
       DEFAULT_SESSION_FACET_FILTERS,
       vi.fn()
     );
-    // The facet is still present (unconditional), just without options.
     expect(groups.find((g) => g.id === "owner")).toBeDefined();
     expect(groups.find((g) => g.id === "owner")?.options).toEqual([]);
   });
@@ -401,15 +387,9 @@ describe("sessionFilterFacetGroups", () => {
   });
 });
 
-// FEA-3560: the Sessions list URL mirrors the active facet selections so a
-// detail→back (or reload / shared link) restores the filtered view. The generic
-// codec is covered in shared/lib/__tests__/facet-filter-params.test.ts; these
-// pin the Sessions param mapping itself.
 describe("session facet filter URL params", () => {
   it("round-trips every facet through the URL param encoding", () => {
     const filters: SessionFacetFilters = {
-      // ISS-4654 (review, #4651): both values must be LIVE facet values — a
-      // retired spelling no longer round-trips, it folds (covered below).
       statuses: [SESSION_STATUS.ACTIVE, SESSION_STATUS.INACTIVE],
       userIds: ["019c2a66-37e4-7221-9c3b-e159549f4c93"],
       repositories: ["closedloop-ai/closedloop-ai"],
@@ -429,15 +409,11 @@ describe("session facet filter URL params", () => {
     );
 
     expect(reparsed).toEqual(filters);
-    // Page + selected-user params are owned elsewhere and pass through.
     expect(params.get("page")).toBe("3");
     expect(params.get("userId")).toBe("u1");
   });
 
   it("leaves an unrecognized status selection alone rather than coercing it onto a facet value", () => {
-    // ISS-5592: nothing folds any more, so EVERY value takes this path — an
-    // unknown selection stays visible and removable instead of being silently
-    // narrowed onto a facet value the user never picked.
     const parsed = parseSessionFacetFilterParams(
       new URLSearchParams("status=not-a-status")
     );
@@ -446,9 +422,6 @@ describe("session facet filter URL params", () => {
   });
 
   it("de-duplicates a repeated status selection from a saved view", () => {
-    // ISS-5592: the de-dupe is all `dedupeSessionStatusFacetValues` still does.
-    // Deleting the retired-fold tests left it with ZERO coverage, so it could be
-    // reduced to identity and stay green (review finding). This is the guard.
     const parsed = parseSessionFacetFilterParams(
       new URLSearchParams("status=inactive&status=inactive&status=active")
     );
@@ -460,10 +433,6 @@ describe("session facet filter URL params", () => {
   });
 
   it("drops a restored waiting/stale/unknown selection and keeps the rest", () => {
-    // ISS-10629 removed those three chips outright rather than keeping them
-    // read-only over an empty result, so a bookmarked URL must not restore one
-    // as a chip the menu can neither produce nor re-add. Asserted against a
-    // mixed selection, so a filter that dropped EVERYTHING would fail here too.
     const parsed = parseSessionFacetFilterParams(
       new URLSearchParams(
         "status=waiting&status=active&status=stale&status=unknown&status=error"
@@ -477,9 +446,6 @@ describe("session facet filter URL params", () => {
   });
 
   it("keeps a retired `completed` spelling, which was never a facet option", () => {
-    // The line ISS-10629 drew: it retired values THIS facet used to offer. A
-    // legacy wire spelling is an ordinary unrecognized value and still restores
-    // visibly, so the URL is not silently rewritten (ISS-5592).
     const parsed = parseSessionFacetFilterParams(
       new URLSearchParams("status=completed")
     );
@@ -487,10 +453,6 @@ describe("session facet filter URL params", () => {
     expect(parsed.statuses).toEqual(["completed"]);
   });
 
-  // ISS-4605 (stage review): a selected Owner/Repository whose usage row dropped
-  // out of range must still get a properly-labelled option so the active-filter
-  // chip row shows a human label, not the raw wire value (user id / full
-  // org/repo). Mirrors the Model facet's out-of-range guarantee (FEA-4303).
   it("keeps an out-of-range Owner selection present, falling back to the raw id", () => {
     const groups = sessionFilterFacetGroups(
       { ...DEFAULT_SESSION_FACET_FILTERS, userIds: ["u-not-in-usage"] },
@@ -500,8 +462,6 @@ describe("session facet filter URL params", () => {
     const ownerOption = groups
       .find((g) => g.id === "owner")
       ?.options.find((o) => o.id === "u-not-in-usage");
-    // No display name is recoverable for a dropped owner, so the id is the only
-    // available label — but the option exists, so the chip stays removable.
     expect(ownerOption).toMatchObject({
       id: "u-not-in-usage",
       label: "u-not-in-usage",
@@ -520,15 +480,12 @@ describe("session facet filter URL params", () => {
     const repoOption = groups
       .find((g) => g.id === "repo")
       ?.options.find((o) => o.id === "acme-org/out-of-range-repo");
-    // The chip shows the shortened repo name, never the full `org/repo` value.
     expect(repoOption).toMatchObject({
       id: "acme-org/out-of-range-repo",
       label: "out-of-range-repo",
     });
   });
 
-  // FEA-4177: gates the no-facet usage dedupe — with no facet active the summary
-  // read and the facet-option read describe the same scope.
   describe("hasActiveSessionFacet", () => {
     it("is false for the default (all-empty) facet set", () => {
       expect(hasActiveSessionFacet(DEFAULT_SESSION_FACET_FILTERS)).toBe(false);
@@ -543,10 +500,6 @@ describe("session facet filter URL params", () => {
       ).toBe(true);
     });
 
-    // ISS-5355: a Project selection arriving from the project-detail strip's
-    // link is a narrowing facet like any other. If it were missed here the
-    // Sessions page would reuse its no-facet usage read for a filtered view,
-    // and every facet count would describe a wider population than the rows.
     it("is true for a Project-only selection", () => {
       expect(
         hasActiveSessionFacet({
@@ -558,9 +511,6 @@ describe("session facet filter URL params", () => {
   });
 });
 
-// ISS-5355 — the Project facet. Web-only: the desktop local producer cannot
-// resolve cloud projects, so the dimension is opt-in per surface rather than a
-// facet that is permanently empty there.
 describe("ISS-5355 Project facet", () => {
   it("is absent unless the host surface opts in", () => {
     const groups = sessionFilterFacetGroups(
@@ -602,7 +552,6 @@ describe("ISS-5355 Project facet", () => {
       { includeProjectFilter: true }
     );
 
-    // Session-count desc, so the busiest project leads the list.
     expect(projectGroup(groups)?.options).toEqual([
       {
         id: PROJECT_ID,
@@ -620,8 +569,6 @@ describe("ISS-5355 Project facet", () => {
   });
 
   it("offers no options when the usage read carries no project breakdown", () => {
-    // The desktop-shaped usage summary omits `byProject` entirely. An absent
-    // field must yield an empty option list, never a thrown read.
     const groups = sessionFilterFacetGroups(
       DEFAULT_SESSION_FACET_FILTERS,
       vi.fn(),
@@ -633,9 +580,6 @@ describe("ISS-5355 Project facet", () => {
   });
 
   it("keeps an out-of-range Project selection present, falling back to the raw id", () => {
-    // The project's usage row dropped out of the active date window. Without an
-    // option the chip row could not label or remove the filter that is still
-    // narrowing the list.
     const groups = sessionFilterFacetGroups(
       {
         ...DEFAULT_SESSION_FACET_FILTERS,
@@ -705,10 +649,6 @@ describe("ISS-5355 Project facet", () => {
     expect(projectGroup(groups)?.selectedValues).toEqual([PROJECT_ID]);
   });
 
-  // ISS-5283: a facet's own counts exclude its own dimension, so the counts the
-  // server sends back for `byProject` while a project is selected still describe
-  // every project the user could widen to. The adapter must render those counts
-  // verbatim rather than re-deriving them from the selection.
   it("renders the server's self-excluding counts unchanged while a project is selected", () => {
     const groups = sessionFilterFacetGroups(
       { ...DEFAULT_SESSION_FACET_FILTERS, projectIds: [PROJECT_ID] },
@@ -717,8 +657,6 @@ describe("ISS-5355 Project facet", () => {
       { includeProjectFilter: true }
     );
 
-    // The unselected project keeps a non-zero count — single-select is not a
-    // one-way door.
     expect(
       projectGroup(groups)?.options.find((o) => o.id === OTHER_PROJECT_ID)
         ?.count

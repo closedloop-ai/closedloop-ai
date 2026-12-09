@@ -302,8 +302,6 @@ describe("buildSnapshotFromProjectDefaults", () => {
       role: RepositoryRole.Primary,
       position: 0,
     });
-    // After filtering out the unknown id, the surviving additional repo gets
-    // position 1 (contiguous) — not position 2 (which would leave a gap).
     expect(snapshot.repositories[1]).toMatchObject({
       fullName: "acme/web",
       role: RepositoryRole.Additional,

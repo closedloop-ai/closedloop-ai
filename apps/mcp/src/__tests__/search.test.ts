@@ -74,7 +74,6 @@ describe("search MCP tool", () => {
       status: "IN_PROGRESS",
       projectName: "Platform",
     });
-    // webUrl is derived from slug + type via the shared document URL builder.
     expect(payload.documents[0].webUrl).toContain("PLN-4");
     expect(payload.documents[0].assignee).toMatchObject({ id: "user-1" });
     expect(payload.projects[0]).toMatchObject({
@@ -149,21 +148,18 @@ describe("search MCP tool", () => {
       await handler({ q: "auth", mode: "fulltext" })
     );
 
-    // Unified path: mode passed through, ranked heterogeneous results returned.
     expect(get).toHaveBeenCalledWith("/search", {
       q: "auth",
       mode: "fulltext",
     });
     expect(payload.mode).toBe("fulltext");
     expect(payload.resultCount).toBe(2);
-    // A session appears in the corpus alongside documents.
     const sessionHit = payload.results.find(
       (r: { entityType: string }) =>
         r.entityType === SearchEntityType.AgentSession
     );
     expect(sessionHit).toBeDefined();
     expect(sessionHit.webUrl).toContain("/sessions/session-1");
-    // The wire `updatedAt` (an ISO string, not a Date) passes through verbatim.
     expect(sessionHit.updatedAt).toBe("2026-05-14T04:11:39.337Z");
     expect(sessionHit.rank).toBe(0.9);
   });
@@ -180,7 +176,6 @@ describe("search MCP tool", () => {
           snippet: "plan",
           rank: 0.5,
           updatedAt: "2026-05-14T04:11:39.337Z",
-          // deepLink intentionally absent — the shaper reconstructs it.
         },
       ],
       nextCursor: null,
@@ -208,9 +203,7 @@ describe("search MCP tool", () => {
           snippet: "<b>auth</b>",
           rank: 0.4,
           updatedAt: "2026-05-13T16:31:44.128Z",
-          // Legacy UUID-only locator...
           deepLink: "/documents/doc-1",
-          // ...but the Phase-2 route fields build the real web route.
           slug: "auth-prd",
           entitySubtype: "PRD",
         },
@@ -225,7 +218,6 @@ describe("search MCP tool", () => {
       await handler({ q: "auth", mode: "fulltext" })
     );
 
-    // The routable `/documents/<slug>` path wins over the UUID-only `/documents/<id>`.
     expect(payload.results[0].webUrl).toContain(
       `/${DOCUMENT_ROUTE_PREFIX}/auth-prd`
     );
@@ -252,8 +244,6 @@ describe("search MCP tool", () => {
     });
   });
 
-  // ISS-12435: `type:loop` stays an accepted filter for old callers; the API
-  // holds no loop rows, so the unified path answers with no hits.
   it("routes a structured `q=type:loop` (no mode/types) through the unified path", async () => {
     const get = vi.fn().mockResolvedValue({
       query: "type:loop",
@@ -267,25 +257,17 @@ describe("search MCP tool", () => {
 
     const payload = parseToolPayload(await handler({ q: "type:loop" }));
 
-    // The raw `q` is forwarded so the route re-parses the inline `type:` filter;
-    // a `mode` is added so the unified path is taken deterministically. Crucially
-    // NO `types[]` is re-extracted client-side (the route lifts it from `q`).
     expect(get).toHaveBeenCalledWith("/search", {
       q: "type:loop",
       mode: SearchMode.Fulltext,
     });
-    // The unified (ranked-hits) shape is decoded, not the legacy empty
-    // documents/projects payload the pre-fix code silently returned.
     expect(payload.mode).toBe(SearchMode.Fulltext);
     expect(payload.resultCount).toBe(0);
     expect(payload.results).toEqual([]);
-    // No legacy fields leaked into the unified payload.
     expect(payload.documents).toBeUndefined();
     expect(payload.projects).toBeUndefined();
   });
 
-  // ISS-12435: the `types` field still accepts `loop` from old callers, but its
-  // description offers agents only the kinds that can return hits.
   it("accepts a `loop` type but does not offer it in the types description", () => {
     const { registerTool } = createToolHarnessWithMock(registerSearch, {
       get: vi.fn(),
@@ -325,8 +307,6 @@ describe("search MCP tool", () => {
 
     const payload = parseToolPayload(await handler({ q: "status:TODO auth" }));
 
-    // The whole raw query (filter token + free text) is forwarded verbatim; the
-    // route strips `status:TODO` into a predicate and runs FTS over `auth`.
     expect(get).toHaveBeenCalledWith("/search", {
       q: "status:TODO auth",
       mode: SearchMode.Fulltext,
@@ -355,7 +335,6 @@ describe("search MCP tool", () => {
       cursor: "PAGE-1-CURSOR",
     });
 
-    // limit is stringified for the query param; the opaque cursor passes verbatim.
     expect(get).toHaveBeenCalledWith("/search", {
       q: "auth",
       mode: SearchMode.Fulltext,
@@ -379,9 +358,6 @@ describe("search MCP tool", () => {
       await handler({ q: "auth", cursor: "PAGE-1-CURSOR" })
     );
 
-    // A continuation token alone opts into the unified corpus search: a `mode` is
-    // added so the route takes the unified path deterministically, and the cursor
-    // is forwarded so paging continues instead of dead-ending on the legacy path.
     expect(get).toHaveBeenCalledWith("/search", {
       q: "auth",
       mode: SearchMode.Fulltext,
@@ -415,11 +391,9 @@ describe("search MCP tool", () => {
 
     const payload = parseToolPayload(await handler({ q: "auth service" }));
 
-    // No `mode`/`types` sent — the legacy `{ q }`-only call shape is preserved.
     expect(get).toHaveBeenCalledWith("/search", { q: "auth service" });
     expect(payload.documentCount).toBe(1);
     expect(payload.documents[0].id).toBe("doc-1");
-    // Legacy shape, not the unified one.
     expect(payload.results).toBeUndefined();
   });
 
@@ -435,11 +409,7 @@ describe("search MCP tool", () => {
 
     const payload = parseToolPayload(await handler({ q: "auth", limit: 50 }));
 
-    // `limit` is a page-size modifier, not a response-shape switch: it does NOT
-    // opt into the unified path (mirroring the route), and the legacy path cannot
-    // page — so `GET /search` receives only `{ q }`, never `limit`.
     expect(get).toHaveBeenCalledWith("/search", { q: "auth" });
-    // Legacy documents+projects shape, not the unified ranked-hits shape.
     expect(payload.results).toBeUndefined();
     expect(payload.documentCount).toBe(0);
     expect(payload.projectCount).toBe(0);
@@ -499,9 +469,6 @@ describe("search MCP tool", () => {
       get,
     } as unknown as ApiClient);
 
-    // `GET /search` folds repeats to one predicate, so this call is valid today
-    // and must stay valid; deduping here is what keeps the request line bounded
-    // by the enum size instead of by the caller's array length (ISS-9177).
     await handler({
       q: "auth",
       types: Array.from({ length: 5000 }, () => PHASE_1_SEARCH_ENTITY_TYPES[0]),

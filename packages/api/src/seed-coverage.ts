@@ -1,10 +1,5 @@
 import { z } from "zod";
 
-/**
- * ISS-12017: one JSON file per Prisma model records whether the local seed
- * fills it. Web and Desktop keep separate folders but share this contract, so
- * the two blocking tests and the vibe CLI read the files the same way.
- */
 export const SeedCoverageStatus = {
   Seeded: "seeded",
   Skipped: "skipped",
@@ -34,7 +29,6 @@ export type SeedCoverageRecord =
   | { readonly valid: true; readonly entry: SeedCoverageEntry }
   | { readonly valid: false; readonly problem: string };
 
-/** Keyed by model name, which is the file name without `.json`. */
 export type SeedCoverage = ReadonlyMap<string, SeedCoverageRecord>;
 
 export type SeedCoverageInvalidFile = {
@@ -43,23 +37,14 @@ export type SeedCoverageInvalidFile = {
 };
 
 export type SeedCoverageComparison = {
-  /** Models with no coverage file. */
   readonly missing: readonly string[];
-  /** Coverage files naming a model the schema no longer has. */
   readonly stale: readonly string[];
-  /** Coverage files for real models that fail the schema. */
   readonly invalid: readonly SeedCoverageInvalidFile[];
-  /** Models whose valid coverage file says `todo`. */
   readonly todo: readonly string[];
 };
 
 const COVERAGE_FILE_EXTENSION = ".json";
 
-/**
- * Builds the coverage map from a folder listing. The caller supplies the I/O
- * so this module stays pure; files that are not `.json` (the README) are not
- * coverage files and are ignored.
- */
 export function parseSeedCoverageDirectory(
   fileNames: readonly string[],
   readFile: (fileName: string) => string
@@ -114,10 +99,6 @@ export function compareCoverage(
   return { missing, stale: stale.sort(), invalid, todo: todo.sort() };
 }
 
-/**
- * Failure text for the blocking coverage tests: names each file and the exact
- * edit that fixes it. `coverageDir` is the repo-relative folder.
- */
 export function describeMissingSeedCoverage(
   models: readonly string[],
   coverageDir: string

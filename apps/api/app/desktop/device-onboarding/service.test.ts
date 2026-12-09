@@ -21,10 +21,6 @@ vi.mock("@/app/desktop/onboarding-attempt/service", () => ({
   desktopOnboardingAttemptsService: mocks.desktopOnboardingAttemptsService,
 }));
 
-// ISS-8132: `desktopSessionService` is imported alongside the onboarding
-// service so ONE fixture row can be driven through both expiry readers in a
-// single case. These three mocks exist only to let that module load — the
-// expiry refusal returns before PoP verification or token issuance is reached.
 vi.mock("@/lib/auth/desktop-session-pop", () => ({
   verifyDesktopSessionPop: mocks.verifyDesktopSessionPop,
 }));
@@ -52,11 +48,6 @@ function installDb(db: unknown) {
   );
 }
 
-/**
- * A whole stored row, secrets included — what the DB holds, not what any read
- * of it returns. It is typed off the Prisma model rather than a service return
- * type so a narrowed projection cannot silently narrow the fixture with it.
- */
 function buildSession(
   overrides: Partial<DesktopOnboardingDeviceSession> = {}
 ): DesktopOnboardingDeviceSession {
@@ -139,12 +130,6 @@ describe("desktopDeviceOnboardingService.start", () => {
     );
   });
 
-  // ISS-9195. The falsifiable assertion is the one on the `select` the query
-  // carries, not on a projected row: this create is the one write here the
-  // projection double cannot drive (it models neither `create` nor the `count`
-  // rate-limit read that precedes it). The mock resolves the narrow row
-  // Postgres would return so the second assertion pins which field the caller
-  // consumes; it does not itself redden on a widened select.
   it("asks for only the new row's id, so the secret hash it just wrote never comes back", async () => {
     let createArgs: { select?: Record<string, boolean> } | undefined;
     installDb({
@@ -184,11 +169,6 @@ describe("desktopDeviceOnboardingService.start", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  // ISS-8132. The call counts are the load-bearing assertions, not the reject:
-  // widening the catch to swallow every error (retrying a genuine DB fault five
-  // times) and narrowing the loop to a single attempt BOTH leave a bare
-  // `.rejects` green. The code and the attempt ceiling are written here
-  // independently of `service.ts` so changing either one reddens a row.
   it("rethrows a non-collision create failure without retrying", async () => {
     const create = vi
       .fn()
@@ -287,18 +267,9 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
       gatewayId: "019dd545-b11d-444d-9956-0310752e2481",
     });
     expect(row?.status).toBe("approved");
-    // ISS-9195 narrowed the RETURNING list, so the minted attempt id is no
-    // longer readable off the returned row. It is still the point of this
-    // case, so it is asserted where it is now observable: the write payload.
     expect(updateArgs?.data.onboardingAttemptId).toBe("attempt-1");
   });
 
-  // ISS-8132. One row per arm of `session?.status !== Pending ||
-  // session.expiresAt <= now`. This replaces a single fixture that was both
-  // denied AND expired, which satisfied both halves of the `||` at once — so
-  // dropping either half left it green and the unknown-code arm was never
-  // claimed at all. The denied+expired row is kept as its own case so nothing
-  // that case covered became uncovered.
   const unapprovableSessions = [
     { name: "the user code is unknown", row: null },
     {
@@ -347,10 +318,6 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
     }
   );
 
-  // ISS-8132. Between the `findUnique` read and the `updateMany` claim, a
-  // concurrent browser tab can take the same code. Delete the `claimed.count
-  // !== 1` guard and two approvals each mint an onboarding attempt for one
-  // device code — the write is idempotent, the attempt is not.
   it("returns null without minting an attempt when a concurrent claim wins the race", async () => {
     const update = vi.fn();
     installDb({
@@ -417,10 +384,6 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
       status: DesktopDeviceSessionStatus.Denied,
       deniedAt: now,
     });
-    // ISS-9268: the seven columns the narrowed lookup projects out of that
-    // stored row. This mock echoes whatever it is handed, so it characterizes
-    // the claim-then-read sequencing, NOT the select — the projecting double in
-    // `read-narrowing-projection-desktop.test.ts` is what proves the narrowing.
     const denied = {
       userCode: stored.userCode,
       machineName: stored.machineName,
@@ -497,8 +460,6 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
         deviceSessionSecret: "secret",
       })
     ).resolves.toEqual({ status: "expired" });
-    // The status predicate rides in the WHERE so a concurrent approval cannot
-    // be overwritten; asserting the whole call is what pins that.
     expect(updateMany).toHaveBeenCalledWith({
       where: {
         id: "019dd545-9926-7447-99fe-2671bf53acb1",
@@ -514,11 +475,6 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
     ).resolves.toBeNull();
   });
 
-  // ISS-8132 BUG 1. The defect was a DISAGREEMENT, so the fix is only proven by
-  // driving ONE row through BOTH readers: poll used to answer `approved` here
-  // while `exchange` refused the same row on `expiresAt` with a non-retryable
-  // 401, so the desktop was told to advance into a terminal refusal. Asserting
-  // poll's new value alone would stay green if exchange's clock later drifted.
   it("refuses an approved-but-expired row on both poll and exchange", async () => {
     const updateMany = vi.fn();
     const expiredApproval = buildSession({
@@ -553,15 +509,9 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
       })
     ).resolves.toEqual({ ok: false, error: "invalid" });
 
-    // Reporting the expiry must not overwrite the approval record. The
-    // persisted fold stays scoped to pending rows; approve()/deny() already
-    // refuse this row on `expiresAt` alone, so the write buys nothing.
     expect(updateMany).not.toHaveBeenCalled();
   });
 
-  // ISS-8132. The 5-fixture case above covers the FOLD (pending + past expiry,
-  // which writes), never the read-back of a row already folded. The desktop
-  // polls every 5s, so a second write per poll is the part worth pinning.
   it("reports an already-folded row as expired without writing again", async () => {
     const updateMany = vi.fn();
     installDb({
@@ -585,12 +535,6 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
     expect(updateMany).not.toHaveBeenCalled();
   });
 
-  // ISS-8132. The route-level 401 case mocks `poll()` outright, so it pins the
-  // null-to-401 mapping and nothing about WHY poll returns null for a wrong
-  // secret. Drop `deviceSessionSecretHash` from this query and the id alone
-  // would let any caller read approval state and onboarding-attempt metadata,
-  // with that route test still green. The hash is asserted by shape rather than
-  // recomputed, so this cannot pass by repeating the production formula.
   it("scopes the poll lookup to the hashed secret, not the session id alone", async () => {
     const findFirst = vi.fn().mockResolvedValue(null);
     installDb({
@@ -604,11 +548,6 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
       })
     ).resolves.toBeNull();
 
-    // `objectContaining` at the TOP level only: the `where` below is still
-    // matched exactly, so the scoping contract this test exists for is
-    // unweakened. It stops the read's RETURNING list (ISS-9188) from being an
-    // assertion of this test, which is not what it is about — the columns that
-    // read may return are pinned by its own projection case.
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -623,12 +562,6 @@ describe("desktopDeviceOnboardingService approval and poll", () => {
     expect(call[0].where.deviceSessionSecretHash).not.toBe("secret");
   });
 
-  // ISS-8132 item 9. PINS CURRENT BEHAVIOUR, which is arguably the wrong word:
-  // `pending` reads as "still waiting for the user" for a row the user already
-  // approved. `approve()` sets the status and the attempt id in one
-  // transaction, so this should not be reachable through it — but poll reads a
-  // PERSISTED row, and today the `&& row.onboardingAttemptId` half of the
-  // approved arm silently reclassifies it. Not changed here; see the PR.
   it("reports an approved row with no attempt id as pending", async () => {
     installDb({
       desktopOnboardingDeviceSession: {

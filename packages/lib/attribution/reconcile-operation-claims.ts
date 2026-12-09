@@ -1,22 +1,3 @@
-/**
- * ISS-12552: bind a session's operation claims to the
- * receipts the API recorded for its owner's writes. Pure: the caller loads the
- * candidate receipts (already scoped to the session's organization and to its
- * owner, the session artifact's `createdById`) and the receipts other sessions
- * already hold.
- *
- * Binding order, one receipt per claim: the harness call id; then an
- * operation id the write tool's own response returned; then a unique request
- * fingerprint inside the call's invoke-to-result window plus 120 seconds. A
- * shell claim binds only receipts whose printed `clop_` id it carries and
- * that were requested inside its own call window (PRD-800 "Writes
- * made outside the Closedloop MCP"). When another session of the same owner
- * already holds a receipt, the fork rule in receipt-claimants.ts decides who
- * keeps it. Two records of
- * one session synced from different compute targets are copies, never a
- * lineage: the copy with the lowest compute target id keeps the receipt, and
- * copies never tie (PRD-800 "Proving usage").
- */
 import {
   OperationEvidenceOutcome,
   parseOperationId,
@@ -51,53 +32,26 @@ export type ReceiptCandidate = {
   contentDigestAfter: string | null;
 };
 
-/** A receipt another session's evidence already holds. */
 export type ReceiptHolder = {
   receiptId: string;
   evidenceId: string;
   agentSessionId: string;
   invokedAt: Date | null;
-  /** When the holder's session started, for the fork rule's tiebreak. */
   sessionStartedAt: Date | null;
-  /**
-   * The holder's claim names the receipt by identity (its call id, or an
-   * operation id a shell command printed), not only by fingerprint.
-   */
   byIdentity: boolean;
-  /**
-   * The holder is a copy of this session: the same owner, harness and external
-   * session id synced from another compute target (PRD-800).
-   */
   sameSession: boolean;
-  /** The holder's session, for the copy rule. */
   session: SessionCopyIdentity;
-  /** For a copy, the holder's compute target id sorts before this session's. */
   canonical: boolean;
-  /**
-   * The holder's session belongs to another member of the organization. A
-   * receipt only ever proves its own principal's session (PRD-800
-   * "Proving usage"), so such a holder never keeps it.
-   */
   otherOwner: boolean;
-  /**
-   * The holder lost the receipt to a tie and still contests it, so no claim
-   * can take it until the tie is settled.
-   */
   tied: boolean;
 };
 
 export type ReconciledClaim = {
   claim: OperationClaim;
-  /** Unique per session: the claim key, or one per receipt a shell claim binds. */
   rowKey: string;
   receipt?: ReceiptCandidate;
   outcome: OperationEvidenceOutcome;
-  /** The receipt this claim ties for and neither claim holds. */
   contestedReceiptId?: string;
-  /**
-   * Another session's evidence row that gives this receipt up, and what it
-   * becomes: a later claim in the lineage, or one tied with this claim.
-   */
   displaced?: ReceiptHolder & { outcome: OperationEvidenceOutcome };
 };
 
@@ -105,7 +59,6 @@ type ReconcileInput = {
   claims: readonly OperationClaim[];
   receipts: readonly ReceiptCandidate[];
   heldElsewhere: ReadonlyMap<string, ReceiptHolder>;
-  /** When this session started, for the fork rule's tiebreak. */
   sessionStartedAt?: Date | null;
 };
 
@@ -130,7 +83,6 @@ export function reconcileOperationClaims(
   return results;
 }
 
-/** The receipt ids a claim names through printed or returned operation ids. */
 export function claimedReceiptIds(claim: OperationClaim): string[] {
   return (claim.operationIds ?? []).flatMap(
     (operationId) => parseOperationId(operationId) ?? []
@@ -261,8 +213,6 @@ function bind(
     };
   }
   if (holder?.tied) {
-    // The tie outlives a resync of either side; neither claim takes the
-    // receipt because the other was rebuilt without it.
     used.add(receipt.id);
     return {
       claim,
@@ -278,9 +228,6 @@ function bind(
     ? forkPrecedence(claim, receipt, holder, input.sessionStartedAt ?? null)
     : ClaimPrecedence.First;
   if (holder && precedence === ClaimPrecedence.Tied) {
-    // A fork keeps its parent's call times, so a tie that the session start
-    // times do not break names no original: the receipt stays with neither
-    // claim rather than with whichever synced first.
     used.add(receipt.id);
     return {
       claim,
@@ -314,7 +261,6 @@ function bind(
   };
 }
 
-/** A copy of this session holds the receipt: the canonical copy keeps it. */
 function bindCopy(
   claim: OperationClaim,
   rowKey: string,
@@ -342,7 +288,6 @@ function bindCopy(
   };
 }
 
-/** A read, a reference, or a write with no receipt to bind: the transcript's own result. */
 function outcomeFromResult(claim: OperationClaim): OperationEvidenceOutcome {
   switch (claim.resultState) {
     case ToolResultState.Error:
@@ -377,11 +322,6 @@ function parseTime(value: string | undefined): number | null {
   return Number.isNaN(time) ? null : time;
 }
 
-/**
- * The fork rule between this claim and another session's holder. Two sessions
- * that match a receipt only by fingerprint contest it: a fingerprint does not
- * say which session made the call (receipt-claimants.ts).
- */
 function forkPrecedence(
   claim: OperationClaim,
   receipt: ReceiptCandidate,
@@ -401,7 +341,6 @@ function forkPrecedence(
   );
 }
 
-/** The claim names the receipt by call id or by an operation id it carries. */
 export function matchesByIdentity(
   claim: OperationClaim,
   receipt: { id: string; clientCallId: string | null }

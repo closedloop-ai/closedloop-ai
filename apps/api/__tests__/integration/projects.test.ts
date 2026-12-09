@@ -37,7 +37,7 @@ describe.skipIf(!hasDatabase)("projectsService.findBySlug Integration", () => {
     });
   });
 
-  it("returns null for empty slug without querying the database", async () => {
+  it("returns null for empty slug", async () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
       const user = await createTestUser(orgId);

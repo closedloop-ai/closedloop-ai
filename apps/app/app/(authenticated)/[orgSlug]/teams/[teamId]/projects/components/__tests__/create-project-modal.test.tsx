@@ -9,7 +9,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateProjectModal } from "../create-project-modal";
 
-// Mock useCurrentUser to avoid Clerk authentication context
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useCurrentUser: () => ({
     data: null,
@@ -18,10 +17,8 @@ vi.mock("@repo/app/users/hooks/use-users", () => ({
   }),
 }));
 
-// Mock team members data
 const mockMembers = vi.fn();
 
-// Mock the useTeamMembers hook
 vi.mock("@repo/app/teams/hooks/use-team-members", () => ({
   useTeamMembers: ({
     teamIds,
@@ -30,7 +27,6 @@ vi.mock("@repo/app/teams/hooks/use-team-members", () => ({
     teamIds: string[];
     enabled?: boolean;
   }) => {
-    // Only call mockMembers when enabled (modal is open)
     if (enabled) {
       mockMembers(teamIds[0]);
     }
@@ -42,7 +38,6 @@ vi.mock("@repo/app/teams/hooks/use-team-members", () => ({
   },
 }));
 
-// Regex constants for testing
 const ADD_PROJECT_REGEX = /add project/i;
 const CANCEL_REGEX = /cancel/i;
 const ENGINEERING_REGEX = /Engineering/;
@@ -66,7 +61,6 @@ describe("CreateProjectModal", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default to returning empty members
     mockMembers.mockReturnValue([]);
     vi.stubGlobal("ResizeObserver", MockResizeObserver);
   });
@@ -101,13 +95,11 @@ describe("CreateProjectModal", () => {
         <CreateProjectModal teamId={mockTeamId} teamName={mockTeamName} />
       );
 
-      // Open the modal by clicking the trigger button
       const triggerButton = screen.getByRole("button", {
         name: ADD_PROJECT_REGEX,
       });
       triggerButton.click();
 
-      // Wait for team members to be fetched
       await waitFor(() => {
         expect(mockMembers).toHaveBeenCalledWith(mockTeamId);
       });
@@ -130,7 +122,6 @@ describe("CreateProjectModal", () => {
         <CreateProjectModal teamId={mockTeamId} teamName={mockTeamName} />
       );
 
-      // Open the modal
       const triggerButton = screen.getByRole("button", {
         name: ADD_PROJECT_REGEX,
       });
@@ -155,18 +146,15 @@ describe("CreateProjectModal", () => {
         <CreateProjectModal teamId={mockTeamId} teamName={mockTeamName} />
       );
 
-      // Open the modal
       const triggerButton = screen.getByRole("button", {
         name: ADD_PROJECT_REGEX,
       });
       triggerButton.click();
 
-      // Wait for hook to be called
       await waitFor(() => {
         expect(mockMembers).toHaveBeenCalledWith(mockTeamId);
       });
 
-      // Modal should still render
       expect(container.querySelector("[role='dialog']")).toBeDefined();
     });
 
@@ -179,7 +167,6 @@ describe("CreateProjectModal", () => {
 
       expect(mockMembers).not.toHaveBeenCalled();
 
-      // Open the modal
       const triggerButton = screen.getByRole("button", {
         name: ADD_PROJECT_REGEX,
       });
@@ -189,7 +176,6 @@ describe("CreateProjectModal", () => {
         expect(mockMembers).toHaveBeenCalled();
       });
 
-      // Close the modal by clicking Cancel
       const cancelButton = screen.getByRole("button", { name: CANCEL_REGEX });
       cancelButton.click();
 
@@ -224,7 +210,6 @@ describe("CreateProjectModal", () => {
         <CreateProjectModal teamId={mockTeamId} teamName={mockTeamName} />
       );
 
-      // Open the modal
       const triggerButton = screen.getByRole("button", {
         name: ADD_PROJECT_REGEX,
       });
@@ -259,7 +244,6 @@ describe("CreateProjectModal", () => {
         <CreateProjectModal teamId={mockTeamId} teamName={mockTeamName} />
       );
 
-      // Open the modal
       const triggerButton = screen.getByRole("button", {
         name: ADD_PROJECT_REGEX,
       });
@@ -295,13 +279,11 @@ describe("CreateProjectModal", () => {
         <CreateProjectModal teamId={mockTeamId} teamName={mockTeamName} />
       );
 
-      // Open the modal
       const triggerButton = screen.getByRole("button", {
         name: ADD_PROJECT_REGEX,
       });
       triggerButton.click();
 
-      // Check for team name in description
       await waitFor(() => {
         expect(screen.getByText(ENGINEERING_REGEX)).toBeDefined();
       });
@@ -348,7 +330,6 @@ describe("CreateProjectModal", () => {
         expect(onCreateProject).toHaveBeenCalledTimes(1);
       });
 
-      // Dialog stays mounted and the typed values are retained.
       await waitFor(() => {
         expect(
           (screen.getByLabelText(PROJECT_NAME_LABEL_REGEX) as HTMLInputElement)
@@ -360,7 +341,6 @@ describe("CreateProjectModal", () => {
           .value
       ).toBe(TYPED_DESCRIPTION);
 
-      // Submit is re-enabled so the user can retry.
       await waitFor(() => {
         expect((getSubmitButton() as HTMLButtonElement).disabled).toBe(false);
       });
@@ -421,12 +401,10 @@ describe("CreateProjectModal", () => {
         expect(onCreateProject).toHaveBeenCalledTimes(1);
       });
 
-      // Dialog closes: the form field is no longer in the document.
       await waitFor(() => {
         expect(screen.queryByLabelText(PROJECT_NAME_LABEL_REGEX)).toBeNull();
       });
 
-      // Reopening shows a cleared form (state was reset on success).
       fireEvent.click(screen.getByRole("button", { name: ADD_PROJECT_REGEX }));
       await waitFor(() => {
         expect(
@@ -461,9 +439,6 @@ describe("CreateProjectModal", () => {
       fireEvent.click(submitButton);
       fireEvent.click(submitButton);
 
-      // Button is disabled while pending, so only one submit fires. The label
-      // changes to "Creating..." during submit, so assert on the retained node
-      // reference rather than re-querying by the now-stale accessible name.
       await waitFor(() => {
         expect(submitButton.disabled).toBe(true);
       });

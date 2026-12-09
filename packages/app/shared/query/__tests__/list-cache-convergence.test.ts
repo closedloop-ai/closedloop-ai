@@ -50,9 +50,6 @@ describe("isQueryKeyPrefixOf", () => {
   });
 
   it("rejects a reordered key that still holds every segment", () => {
-    // The exact drift the prefix check exists to catch: hoisting a segment
-    // ahead of the read-type prefix keeps both key factories well-typed while
-    // severing every invalidation aimed at the family.
     expect(isQueryKeyPrefixOf(["sample", "list"], ["list", "sample"])).toBe(
       false
     );
@@ -85,14 +82,11 @@ describe("convergingPrefixes", () => {
     );
     const emitted = [...always, ...broad];
 
-    // The namespace root would sweep the deliberately excluded families with it.
     expect(emitted).not.toContainEqual(["sample"]);
     expect(emitted).not.toContainEqual(["sample", "archive"]);
   });
 
   it("returns a stable resolution for a repeated call", () => {
-    // Memoized, so the invalidation path does not re-walk the contract on every
-    // flush. Identity is the observable proof the cache was used.
     const first = convergingPrefixes(
       sampleKeys,
       sampleContract,
@@ -105,8 +99,6 @@ describe("convergingPrefixes", () => {
   });
 
   it("keeps each disposition's resolution separate under one contract", () => {
-    // One cache entry per contract holds both dispositions; this pins that the
-    // second lookup does not serve the first's answer.
     const always = convergingPrefixes(
       sampleKeys,
       sampleContract,
@@ -131,8 +123,6 @@ describe("convergingPrefixes", () => {
     expect(() =>
       convergingPrefixes(badKeys, badContract, CacheConvergence.Always)
     ).toThrow();
-    // The second call must behave like the first rather than serve a
-    // half-built set that the throw left behind.
     expect(() =>
       convergingPrefixes(badKeys, badContract, CacheConvergence.Always)
     ).toThrow();
@@ -150,9 +140,6 @@ describe("convergingPrefixes", () => {
   });
 
   it("throws naming the family when a prefix classification cannot address a subtree", () => {
-    // An entity-keyed factory needs arguments, so it can never be a prefix.
-    // Classifying one as `always` must fail loudly rather than resolve to an
-    // `undefined` key that invalidates nothing.
     const badContract = {
       ...sampleContract,
       list: { prefix: CacheConvergence.Always },
@@ -172,9 +159,6 @@ describe("coveringPrefixes", () => {
   });
 
   it("throws when a coveredBy names a family that is not a prefix", () => {
-    // The types stop a name that does not exist; they do not stop a chain onto
-    // another `coveredBy`, which would leave BOTH families invalidated by
-    // nothing while still type-checking.
     const chained = {
       ...sampleContract,
       details: { coveredBy: "list" },
@@ -186,11 +170,6 @@ describe("coveringPrefixes", () => {
   });
 
   it("throws when a coveredBy names the namespace root", () => {
-    // davetho review: `all` IS a prefix family, so the "not a prefix" guard
-    // above lets it through — and it is the one target that converges on
-    // nothing, because the root is deliberately never invalidated. A new exact
-    // family aimed there type-checks AND satisfies the prefix-geometry check
-    // (its key really does begin with the root) while staying stale forever.
     const ontoRoot = {
       ...sampleContract,
       list: { coveredBy: "all" },
@@ -202,17 +181,12 @@ describe("coveringPrefixes", () => {
   });
 
   it("accepts a coveredBy that names an excluded family", () => {
-    // Pointing at an exclusion is the same defect wearing a different hat: the
-    // named family is deliberately never invalidated, so nothing reaches either.
     const ontoExcluded = {
       ...sampleContract,
       list: { coveredBy: "archiveRoot" },
     } as unknown as Record<string, CacheConvergenceRule>;
 
     expect(() => coveringPrefixes(sampleKeys, ontoExcluded)).not.toThrow();
-    // `archiveRoot` IS a prefix family, so this resolves — the exclusion is a
-    // deliberate disposition, not a broken reference. Pin the resolved target so
-    // the distinction from the chain case above stays visible.
     expect(coveringPrefixes(sampleKeys, ontoExcluded).get("list")).toEqual([
       "sample",
       "archive",

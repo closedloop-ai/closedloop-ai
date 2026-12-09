@@ -13,7 +13,6 @@ import {
 let server: Server | undefined;
 let outcomes: Promise<PromiseSettledResult<void>>[];
 
-/** Serves `app` through the hook as Hocuspocus would, recording how each call settles. */
 async function serve(app: Hono<{ Bindings: NodeBindings }>): Promise<string> {
   const hook = honoRequestHook(app);
   outcomes = [];

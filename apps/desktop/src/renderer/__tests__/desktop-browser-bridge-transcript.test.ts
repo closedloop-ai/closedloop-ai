@@ -31,10 +31,6 @@ vi.mock("socket.io-client", async () => {
   return { io };
 });
 
-// ISS-12135: transcript reads in the browser bridge tab. The host runs the real
-// preload prepare and pushes the prepared bytes; the tab never sees the app://
-// URL or the signed URL behind it, and nothing that writes crosses.
-
 const objectUrls = new Map<string, Blob>();
 const revokedUrls: string[] = [];
 
@@ -43,7 +39,6 @@ beforeEach(() => {
   objectUrls.clear();
   revokedUrls.length = 0;
   let next = 0;
-  // jsdom implements neither half of the object-URL API.
   vi.stubGlobal(
     "URL",
     class extends URL {
@@ -130,7 +125,6 @@ describe("projectTranscriptPrepare (host half)", () => {
     expect(sameBytes(concat(chunks.map(base64ToBytes)), bytes)).toBe(true);
     for (const chunk of chunks) {
       expect(chunk).not.toContain("app:");
-      // The push envelope the host emits, at the largest chunk size.
       expect(
         isWithinBridgePayloadLimit({
           args: [chunk],
@@ -342,7 +336,6 @@ function prepareThrough(desktopApi: Record<string, unknown>): Promise<unknown> {
   );
 }
 
-/** Carry the client's last request frame to the host as the broker would. */
 function relayRequest(
   clientSocket: FakeBridgeSocket,
   hostSocket: FakeBridgeSocket
@@ -360,7 +353,6 @@ function readyAt(
   return { kind: "ready", source, url };
 }
 
-/** Bytes covering every value, so base64 round-tripping is fully exercised. */
 function transcriptBytes(length: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(Math.floor(length));
   for (let index = 0; index < bytes.length; index += 1) {
@@ -369,10 +361,6 @@ function transcriptBytes(length: number): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/**
- * A deep `toEqual` walks a multi-MB array element by element and dominates the
- * suite's runtime; a byte comparison asserts the same thing.
- */
 function sameBytes(actual: Uint8Array, expected: Uint8Array): boolean {
   return Buffer.compare(actual, expected) === 0;
 }

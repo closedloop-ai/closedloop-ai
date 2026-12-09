@@ -1,11 +1,3 @@
-/**
- * ISS-12302: the cloud custom-field routes a Details tab reads and writes in
- * desktop Cloud mode, as `extraRoutes` for the Session and Branch stand-ins,
- * and the Cloud-mode edit flow both desktop specs drive against them. Every
- * route requires the bearer token, so a write that did not cross the
- * authenticated bridge cannot be recorded.
- */
-
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { expect, type Page } from "@playwright/test";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract.ts";
@@ -23,6 +15,7 @@ import {
   detailsCustomFieldValues,
   storeValue,
 } from "../../../../../e2e/helpers/details-custom-fields-data";
+import { escapeRegExp } from "../../../../../e2e/helpers/group-sections.ts";
 import { DesktopAuthStatus } from "../../../src/shared/contracts.js";
 import {
   AUTHENTICATED_ACCESS_TOKEN,
@@ -38,7 +31,6 @@ export type DetailsCustomFieldCloudWrite = { body: unknown; fieldId: string };
 export function detailsCustomFieldCloudRoutes(options: {
   entityId: string;
   entityType: CustomFieldEntityType;
-  /** The entity's API segment: `agent-sessions` or `branches`. */
   segment: string;
 }) {
   const definitions = detailsCustomFieldDefinitions(options.entityType);
@@ -94,7 +86,6 @@ export function detailsCustomFieldCloudRoutes(options: {
   return { route, writes };
 }
 
-/** Origin used only to parse a relative request URL; never dialled. */
 const REQUEST_ORIGIN = "http://127.0.0.1";
 
 const MOUNT_TIMEOUT_MS = 30_000;
@@ -103,11 +94,6 @@ export function customFieldsSection(page: Page) {
   return page.locator(detailsTabGroupSelector(DetailsTabGroupId.CustomFields));
 }
 
-/**
- * Once the app is signed in, opens the Details tab, checks the seeded values,
- * then saves a TEXT edit on blur and a MULTI_ENUM toggle, each of which must
- * reach the stand-in as its own PUT.
- */
 export async function expectCloudCustomFieldEditsSave(
   page: Page,
   options: {
@@ -144,9 +130,12 @@ export async function expectCloudCustomFieldEditsSave(
       },
     ]);
 
+  // The shared choice cell names its trigger "<field> for <row>" with a verb
+  // that changes once a value is picked.
   const labels = section.getByRole("button", {
-    exact: true,
-    name: `Edit Labels for ${options.itemLabel}`,
+    name: new RegExp(
+      String.raw`\bLabels for ${escapeRegExp(options.itemLabel)}(?:,|$)`
+    ),
   });
   await labels.click();
   await page
@@ -169,8 +158,6 @@ export async function expectCloudCustomFieldEditsSave(
     ]);
   await expect(page.getByRole("menu")).toBeVisible();
 
-  // The pick must show as a chip, not collapse into the overflow count: a
-  // cell sized to its own content measured no room and showed only "+1".
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(labels).not.toContainText(OVERFLOW_COUNT);

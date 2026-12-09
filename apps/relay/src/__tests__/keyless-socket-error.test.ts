@@ -1,17 +1,7 @@
-/**
- * keyless-socket-error.test.ts
- *
- * The `/telemetry` namespace had no socket-level "error" listener, so a
- * malformed inbound packet on an UNAUTHENTICATED socket surfaced as an
- * unhandled emitter error. Covers that the listener is wired, and that it is
- * wired only AFTER the connection-budget fence — a socket rejected at capacity
- * must still get no handlers at all.
- */
-
-import { KEYLESS_TELEMETRY_NAMESPACE } from "@closedloop-ai/shared-platform/keyless-telemetry";
 import type { Server, Socket } from "socket.io";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerKeylessTelemetryNamespace } from "../keyless-otlp-ingress.js";
+import { KEYLESS_TELEMETRY_NAMESPACE } from "../keyless-telemetry-socket-contract";
 
 vi.mock("@repo/observability/log", () => ({
   log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },

@@ -1,27 +1,5 @@
 "use client";
 
-/**
- * @file session-trace-tab.tsx
- * @description ISS-10737: the production session Trace tab — the leaf of a
- * root-cause drill-down (DOC-37 section 1), built from the prototype that is
- * now `apps/prototypes/app/p/session-trace-tab` — a route of its own since
- * ISS-11819, which also deleted the second copy of this chart it used to
- * carry. The sandbox renders THESE components over mock rows.
- *
- * You do not arrive here to admire a session. You arrive having seen an error
- * pattern across many sessions, and the question is not "did this session fail"
- * but WHERE — at the hand-off between agents, inside one shard of a fan-out, or
- * in a leaf tool ten levels down. Everything below follows from that: ancestry
- * is a first-class field, the critical path descends by DURATION rather than by
- * finish order, and every width says how it was known.
- *
- * THIS COMPONENT IS MOUNTED ONLY ON THE FLAG-ON BRANCH of the single read site
- * in `SessionDetailWorkspace`. That is the whole of the gate: the tab, the
- * `?tab=trace` deep link and the query behind it are all gated by this subtree
- * not existing when the flag is off, rather than by a boolean threaded into
- * each of them (`no-threaded-feature-flag`).
- */
-
 import type { AgentComponentInvocationKind } from "@repo/api/src/types/agent-component-invocation";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { useMemo } from "react";
@@ -56,9 +34,13 @@ import {
 
 export type SessionTraceTabProps = {
   sessionId: string;
+  getComponentHref?: (componentSlug: string) => string;
 };
 
-export function SessionTraceTab({ sessionId }: SessionTraceTabProps) {
+export function SessionTraceTab({
+  sessionId,
+  getComponentHref,
+}: SessionTraceTabProps) {
   const { data, isLoading, isError, isUnsupported } =
     useSessionInvocationTree(sessionId);
   const { routeState, setRouteState } = useSessionTraceRouteState();
@@ -147,8 +129,6 @@ export function SessionTraceTab({ sessionId }: SessionTraceTabProps) {
 
   return (
     <div className="flex min-w-0 flex-col">
-      {/* The clip sentence leads, because a clipped tree's ancestry is WRONG
-          rather than short and every number below inherits that. */}
       {disclosure.truncation === null ? null : (
         <p className="border-destructive/40 border-b bg-destructive/10 px-4 py-2 text-destructive text-xs">
           {disclosure.truncation}
@@ -224,8 +204,6 @@ export function SessionTraceTab({ sessionId }: SessionTraceTabProps) {
           trail={focusView.trail}
         />
       )}
-      {/* The coverage sentence sits directly above the ruler it qualifies: it is
-          about every bar's WIDTH, and a reader must meet it before the axis. */}
       <p className="px-4 py-2 text-muted-foreground text-xs">
         {disclosure.extentCoverage}
       </p>
@@ -291,6 +269,7 @@ export function SessionTraceTab({ sessionId }: SessionTraceTabProps) {
         {selectedSpan === null ? null : (
           <div className="w-80 shrink-0 border-border border-l max-lg:w-full max-lg:border-t max-lg:border-l-0">
             <SessionTraceInspector
+              getComponentHref={getComponentHref}
               onFocusSubtree={(span) =>
                 setRouteState({
                   ...routeState,
@@ -323,18 +302,9 @@ function toggleKind(
   const next = activeKinds.includes(kind)
     ? activeKinds.filter((candidate) => candidate !== kind)
     : [...activeKinds, kind];
-  // An empty lens would draw nothing and offer no way back except the chips the
-  // reader just emptied, so the last kind cannot be turned off.
   return next.length === 0 ? activeKinds : next;
 }
 
-/**
- * The kind and failure lenses, applied before the window lens.
- *
- * ERRORS-ONLY KEEPS EACH FAILURE'S ANCESTORS. A list of bare failed leaves would
- * drop the hand-off and the fan-out that the drill-down came to find, which is
- * the one question a flat telemetry stream cannot answer at all.
- */
 export function applyLenses(
   spans: readonly SessionTraceSpan[],
   lens: {
@@ -348,12 +318,6 @@ export function applyLenses(
   if (!lens.errorsOnly) {
     return byKind;
   }
-  // ANCESTORS ARE KEPT BY IDENTITY, never by name. `span.ancestry` holds
-  // COMPONENT KEYS, so matching it against invocation ids keeps every OTHER
-  // invocation of a component that merely shares a name with an ancestor — a
-  // `Bash` that never failed, in a branch that never failed, presented as part
-  // of the failing call's hand-off chain. The parent chain is walked instead,
-  // which is the only edge that says "this call reached that one".
   const byId = new Map<string, SessionTraceSpan>();
   for (const span of spans) {
     byId.set(span.invocation.externalInvocationId, span);
@@ -364,16 +328,12 @@ export function applyLenses(
       continue;
     }
     let cursor: SessionTraceSpan | undefined = span;
-    // A corrupt parent cycle must not spin here: a node already kept has had
-    // its whole chain walked, so meeting one ends the walk.
     while (cursor !== undefined) {
       const id = cursor.invocation.externalInvocationId;
       if (keep.has(id)) {
         break;
       }
       keep.add(id);
-      // Annotated: without it `cursor` is inferred from an initializer that
-      // references `cursor` itself (TS7022).
       const parentId: string | undefined =
         cursor.invocation.parentExternalInvocationId;
       cursor = parentId === undefined ? undefined : byId.get(parentId);

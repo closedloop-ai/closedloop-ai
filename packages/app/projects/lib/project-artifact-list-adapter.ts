@@ -13,6 +13,7 @@ import {
   getUserInitials,
   UNASSIGNED_ASSIGNEE_LABEL,
 } from "../../shared/lib/user-utils";
+import { projectArtifactBranchStatus } from "./project-artifact-list-helpers";
 
 export function projectArtifactListRow(
   artifact: DetailedArtifact,
@@ -21,6 +22,7 @@ export function projectArtifactListRow(
   now: number
 ): GenericArtifact {
   const kind = projectArtifactKind(artifact);
+  const statusRaw = projectArtifactBranchStatus(artifact) ?? artifact.status;
   return {
     id: artifact.id,
     slug: artifact.slug ?? "",
@@ -28,9 +30,9 @@ export function projectArtifactListRow(
     summary: "",
     kind,
     status:
-      genericArtifactStatusFromRaw(kind, artifact.status) ??
+      genericArtifactStatusFromRaw(kind, statusRaw) ??
       GenericArtifactStatus.Todo,
-    statusRaw: artifact.status,
+    statusRaw,
     ownerId: artifact.assigneeId,
     owner: artifact.assignee
       ? getUserDisplayName(artifact.assignee)
@@ -58,7 +60,6 @@ export function projectArtifactListRow(
       priority: artifact.priority,
       projectId: artifact.projectId,
     },
-    // Preview-only arithmetic never reaches host cells or project metric reads.
     aiSpend: 0,
     timeToReadyMinutes: 0,
     outcomeScore: 0,
@@ -81,6 +82,8 @@ export function projectArtifactKind(
       return GenericArtifactKind.Session;
     case ArtifactType.Deployment:
       return GenericArtifactKind.Deployment;
+    case ArtifactType.StorybookStory:
+      throw new Error(`Unsupported artifact type: ${artifact.type}`);
     default: {
       const exhaustive: never = artifact.type;
       throw new Error(`Unsupported artifact type: ${exhaustive}`);

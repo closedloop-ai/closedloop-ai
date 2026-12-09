@@ -1,13 +1,3 @@
-/**
- * @file transcript-sources.ts
- * @description Shared per-harness transcript source descriptors for backfills that
- * re-read raw JSONL transcripts. Currently consumed only by the activity-segment
- * derivation backfill (`activity-segment-backfill.ts`). NOTE: `artifact-link-backfill.ts`
- * still carries its OWN legacy copy of this Claude/Codex/Cursor
- * list+parse+sessionId triple (predating this extraction, and without the
- * `harness` field FEA-2269 added here); consolidating it onto this module so a new
- * harness is added exactly once is a pending follow-up, out of scope for FEA-2269.
- */
 import {
   sessionIdFromTranscriptPath as claudeSessionId,
   getProjectsDir,
@@ -31,8 +21,6 @@ import { isImportableSourcePath } from "../engine/source-admission.js";
 import { Harness, type NormalizedSession } from "../types.js";
 
 export type TranscriptSource = {
-  /** The harness this source's transcripts belong to (FEA-2269: selects the
-   * FEA-2268 evidence adapter when re-tiling activity segments). */
   harness: Harness;
   listFiles: () => string[];
   sessionIdFromPath: (filePath: string) => string;
@@ -40,23 +28,13 @@ export type TranscriptSource = {
   sourceRoots: () => string[];
 };
 
-/** One importable transcript discovered across the configured sources. */
 export type BackfillTranscriptEntry = {
   filePath: string;
   sessionId: string;
-  /** Owning harness, carried from the source so backfill re-tiling stays
-   * harness-aware (FEA-2269) rather than assuming Claude. */
   harness: Harness;
   parse: (filePath: string) => Promise<NormalizedSession | null>;
 };
 
-/**
- * Enumerate importable transcript entries across every source, skipping paths
- * outside their roots (source-admission) and logging per-source discovery
- * counts. Shared by the artifact-link and activity-segment backfills so the
- * enumeration + admission + logging plumbing lives in one place
- * (`logPrefix`/`onError` parameterize the only per-caller differences).
- */
 export function collectTranscriptEntries(
   sources: TranscriptSource[],
   options: {

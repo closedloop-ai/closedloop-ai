@@ -154,7 +154,6 @@ describe("createSocketIoRealtimeClient: stale and ignored events", () => {
   it("schedules no refresh for a connect that presented no token", async () => {
     const { socket, getToken } = await startClient();
 
-    // Connected without the auth callback ever running, so no lifetime.
     socket.connected = true;
     socket.fire("connect");
     await vi.advanceTimersByTimeAsync(TOKEN_TTL_MS * 2);

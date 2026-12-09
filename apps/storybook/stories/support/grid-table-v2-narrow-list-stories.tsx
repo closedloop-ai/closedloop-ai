@@ -1,11 +1,3 @@
-/**
- * Story fixtures for the canonical responsive projection of `GridTableV2`
- * (PRD-727). These
- * fixtures force compact mode so the stories exercise the same rows, grouping,
- * hierarchy, focus, and selection mechanics production uses below the existing
- * narrow breakpoint.
- */
-
 import { Button } from "@repo/design-system/components/ui/button";
 import { GridTableV2 } from "@repo/design-system/components/ui/grid-table-v2";
 import {
@@ -73,14 +65,10 @@ const CHILD_ROW: StoryRow = {
   id: "row-1-child",
   title: "Alpha child artifact",
 };
-const COLUMNS = [
-  { id: "status", label: "Status" },
-  { id: "owner", label: "Owner" },
-] as const;
 const BASE_ARGS: GridTableV2Props<StoryRow> = {
-  columns: COLUMNS,
+  columns: [],
   getRowId: (row) => row.id,
-  gridTemplateColumns: "minmax(12rem, 1fr) 8rem 10rem",
+  gridTemplateColumns: "minmax(12rem, 1fr)",
   items: ROWS,
   leadingLabel: "Artifact",
   mode: "compact",
@@ -288,18 +276,16 @@ function NarrowListStory({
       <div className="mx-auto max-w-sm overflow-hidden rounded-md border">
         <GridTableV2<StoryRow>
           collapseRowLabel="Collapse item"
-          columns={COLUMNS}
+          columns={[]}
           expandRowLabel="Expand item"
           getChildren={nested ? getStoryChildren : undefined}
           getRowId={(row) => row.id}
-          gridTemplateColumns="minmax(12rem, 1fr) 8rem 10rem"
+          gridTemplateColumns="minmax(12rem, 1fr)"
           groups={groups}
           items={groups ? [] : ROWS}
           leadingLabel="Artifact"
           mode="compact"
-          renderCell={(columnId, row) =>
-            columnId === "owner" ? row.owner : row.status
-          }
+          renderCell={() => null}
           renderLead={(row) => (
             <StoryLead row={row}>
               {nestedControl && row.id === ROWS[0].id ? (

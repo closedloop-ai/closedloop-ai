@@ -1,10 +1,4 @@
 // biome-ignore-all lint/suspicious/noMisplacedAssertion: Exported assertion helpers run only from test bodies.
-/**
- * Request builders, webhook-payload builders, and DB seeding shared by the
- * branch-artifact integration suites. These are the parts of the suite setup
- * that touch no module mock, so they live here rather than inside a single
- * suite file.
- */
 
 import {
   BranchBaseBranchSource,
@@ -33,7 +27,6 @@ import {
   withDb,
 } from "@repo/database";
 import type { GitHubSinglePullRequestResult } from "@repo/github/pull-request-rest";
-import { expect } from "vitest";
 import type { handlePullRequest } from "@/app/webhooks/github/handlers/pull-request-handler";
 import { handlePush as handlePushHandler } from "@/app/webhooks/github/handlers/push-handler";
 import { persistedGitHubRepositoryAuthority } from "../fixtures/repository-default-authority";
@@ -93,7 +86,7 @@ export function pullRequestEvent(
   } as Parameters<typeof handlePullRequest>[0];
 }
 
-export function freshPullRequest(
+function freshPullRequest(
   ctx: TestContext,
   input: { branchName: string; headSha: string; number: number; title: string }
 ) {
@@ -133,12 +126,6 @@ export function freshPullRequest(
       },
     },
   };
-}
-
-export function routeContext<TParams extends Record<string, string>>(
-  params: TParams
-) {
-  return { params: Promise.resolve(params) };
 }
 
 let pushDeliverySequence = 0;
@@ -185,13 +172,6 @@ export function persistedSidecarAuthority(ctx: TestContext, fullName: string) {
     githubRepoId: `${ctx.githubRepoId}-sidecar`,
     fullName,
   });
-}
-
-export async function expectSuccess<T>(response: Response): Promise<T> {
-  expect(response.status).toBe(200);
-  const body = await response.json();
-  expect(body.success).toBe(true);
-  return body.data as T;
 }
 
 export async function seedBranchWithCurrentPr(

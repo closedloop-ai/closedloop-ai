@@ -1,27 +1,7 @@
-/**
- * ISS-5303 — the pure half of `autonomy-calibration.ts`.
- *
- * Scoring, the ancestor reference column, and the timestamp helpers, moved here
- * verbatim so they can be unit-tested. Nothing in this module runs at import
- * time: no store is opened, no path is probed, no argv is read.
- *
- * That import-safety is the whole point of the split. The entrypoint ends in an
- * UNGUARDED module-level `await main()`, so a test that imported it would run
- * the harness against a real `agent-dashboard.sqlite`. `main()`, `snapshotStore`
- * and `loadSessionInputs` therefore stay over there, and any helper left behind
- * with them is untestable by construction.
- *
- * Behaviour is unchanged from the pre-split entrypoint, with one deliberate
- * SSOT swap: `median` and `clampPercent` are now the canonical
- * `@repo/api/src/utils/math` exports instead of local copies. See
- * `ancestorAutonomy` for why that swap is behaviour-preserving here.
- */
-
 import { clampPercent, median } from "@repo/api/src/utils/math";
 import { deriveAutonomyAndSteering } from "@repo/lib/session-trace/autonomy";
 import type { ScoredSession } from "./autonomy-calibration-report.js";
 
-/** Ancestor constants (`closedloop-ai/workflow` report.ts). Reference column only. */
 export const ANCESTOR_PROMPT_BURST_MS = 90 * 1000;
 export const ANCESTOR_LONG_STRETCH_MS = 5 * 60 * 1000;
 export const ANCESTOR_AGENTIC_MEDIAN_MS = 15 * 60 * 1000;
@@ -33,11 +13,8 @@ export type SessionInput = {
   id: string;
   harness: string | null;
   headless: boolean;
-  /** `role:"human"` message timestamps — the production `promptTimestamps`. */
   promptTimestamps: string[];
-  /** Timeline rows that are NOT prompts, plus token events — the agent stream. */
   agentActivityTimestamps: string[];
-  /** Every timeline row plus token events — the ancestor column's input. */
   activityTimestamps: string[];
 };
 
@@ -67,30 +44,6 @@ export function scoreSession(input: SessionInput): ScoredSession {
   };
 }
 
-/**
- * `summarizeSessionAutonomy` from `closedloop-ai/workflow`
- * (`packages/telemetry/src/report.ts`), reproduced as a reference column:
- * `0.45 * (medianStretch / 15min) + 0.35 * shareOfStretchTimeInLongStretches +
- * 0.20 * steeringPressure`. Returns null where the ancestor reports
- * `hasEstimate: false` (no prompts captured — it renders an explanatory empty
- * state rather than a number, which is the prior art for Follow-up 2).
- *
- * CONTRACT RECONCILIATION (ISS-5303). The two canonical math helpers differ
- * from the local copies this replaced, and neither difference is reachable
- * here:
- *
- * - `median` returns `number | null` on empty input where the local copy
- *   returned `number | undefined`. The empty-input guard below is therefore
- *   `!== null`, not `!== undefined`; both spellings gate the same case
- *   (`stretches.length === 0`) and the non-empty results are identical, so the
- *   omitted-median weighting is unchanged.
- * - `clampPercent` coerces non-finite input to `0`, where the local copy let
- *   `NaN` through and pinned `+Infinity` to `100`. Every argument below is
- *   finite by construction: `sortedTimes` drops non-finite parses, so all
- *   stretches are finite differences of finite numbers; `stretchTotal || 1`
- *   removes the divide-by-zero; and the steering term is guarded by
- *   `spanMs > 0` and divided by a nonzero constant range.
- */
 export function ancestorAutonomy(
   promptTimestamps: readonly string[],
   activityTimestamps: readonly string[]

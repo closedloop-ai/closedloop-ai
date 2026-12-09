@@ -1,4 +1,3 @@
-/** IPC channel names the desktop-auth handler registers and the preload bridge invokes. */
 export const DesktopAuthIpcChannel = {
   GetState: "desktop:get-desktop-auth-state",
   BeginSignIn: "desktop:begin-desktop-sign-in",

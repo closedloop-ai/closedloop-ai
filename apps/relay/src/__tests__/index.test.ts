@@ -1,18 +1,5 @@
 import { request } from "node:http";
-import {
-  RelayDispatchDiagnosticReason,
-  RelayDispatchReason,
-} from "@repo/api/src/types/relay-dispatch";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
-import { createGatewayHarness } from "./gateway-harness.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { reserveTestPort } from "./helpers/reserve-test-port.js";
 
 const socketIoMocks = vi.hoisted(() => ({
@@ -30,20 +17,14 @@ const ORIGINAL_ENV = { ...process.env };
 let baseUrl: string;
 let stopRelay: (() => Promise<void>) | null = null;
 
-// Mock socket.io to avoid starting a real Socket.IO server in tests
 vi.mock("socket.io", () => {
   return {
     Server: class MockServer {
-      // Engine.IO stub: index.ts attaches a `connection_error` listener to
-      // `io.engine` at module load, so a Server double without one crashes on import.
       engine = { on: vi.fn() };
       of(namespace?: string) {
         if (namespace === "/desktop-gateway") {
           return socketIoMocks.namespace;
         }
-        // Other namespaces (e.g. the keyless /telemetry ingress) get an
-        // isolated no-op namespace so their handlers never pollute the
-        // gateway mock this suite inspects.
         return { use() {}, on() {} };
       }
 
@@ -77,11 +58,6 @@ afterAll(async () => {
     await stopRelay();
   }
   process.env = { ...ORIGINAL_ENV };
-});
-
-afterEach(async () => {
-  await harness.cleanupRegisteredSockets();
-  vi.unstubAllGlobals();
 });
 
 type TestRequestOptions = {
@@ -135,9 +111,6 @@ function requestJson(
   });
 }
 
-const harness = createGatewayHarness(socketIoMocks.namespace);
-const { createMockRelaySocket, registerSocketTarget } = harness;
-
 describe("GET /health", () => {
   it("returns ok status", async () => {
     const response = await requestJson(baseUrl, "/health");
@@ -154,146 +127,30 @@ describe("GET /health", () => {
   });
 });
 
-describe("POST /dispatch", () => {
-  it("rejects requests without internal secret", async () => {
-    const response = await requestJson(baseUrl, "/dispatch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetId: "t1", operation: {} }),
-    });
+describe("retired dispatch routes", () => {
+  it.each(["/dispatch", "/internal/dispatch"])(
+    "answers 404 to an authenticated POST %s",
+    async (path) => {
+      const response = await requestJson(baseUrl, path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-internal-secret": TEST_SECRET,
+        },
+        body: JSON.stringify({
+          targetId: "target-1",
+          operation: { commandId: "cmd-1" },
+        }),
+      });
 
-    expect(response.status).toBe(401);
-    const body = JSON.parse(response.body) as { error: string };
-    expect(body.error).toBe("Unauthorized");
-  });
-
-  it("rejects requests with wrong internal secret", async () => {
-    const response = await requestJson(baseUrl, "/dispatch", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-internal-secret": "wrong-secret",
-      },
-      body: JSON.stringify({ targetId: "t1", operation: {} }),
-    });
-
-    expect(response.status).toBe(401);
-  });
-
-  it("rejects invalid JSON", async () => {
-    const response = await requestJson(baseUrl, "/dispatch", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-internal-secret": TEST_SECRET,
-      },
-      body: "not-json",
-    });
-
-    expect(response.status).toBe(400);
-    const body = JSON.parse(response.body) as { error: string };
-    expect(body.error).toBe("Invalid JSON");
-  });
-
-  it("rejects payload without targetId", async () => {
-    const response = await requestJson(baseUrl, "/dispatch", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-internal-secret": TEST_SECRET,
-      },
-      body: JSON.stringify({ operation: {} }),
-    });
-
-    expect(response.status).toBe(400);
-    const body = JSON.parse(response.body) as { error: string };
-    expect(body.error).toBe("Missing targetId");
-  });
-
-  it("returns delivered=false when no worker connected", async () => {
-    const response = await requestJson(baseUrl, "/dispatch", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-internal-secret": TEST_SECRET,
-      },
-      body: JSON.stringify({
-        targetId: "target-not-connected",
-        operation: { commandId: "cmd-1" },
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    const body = JSON.parse(response.body) as {
-      delivered: boolean;
-      diagnosticReason: string;
-      reason: string;
-    };
-    expect(body.delivered).toBe(false);
-    expect(body.reason).toBe(RelayDispatchReason.TargetNotConnected);
-    expect(body.diagnosticReason).toBe(
-      RelayDispatchDiagnosticReason.RegistryUnavailableInMemory
-    );
-  });
-
-  it("emits desktop.command only to the socket registered for the requested targetId", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((_url: string, init: RequestInit) => {
-        const requestBody = JSON.parse(String(init.body)) as {
-          event: string;
-          payload?: { targetId?: string };
-        };
-        return new Response(
-          JSON.stringify({
-            targetId: requestBody.payload?.targetId,
-            gatewaySessionId: `gateway-${requestBody.payload?.targetId}`,
-            emit: [],
-          }),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          }
-        );
-      })
-    );
-    const socketA = createMockRelaySocket("socket-a");
-    const socketB = createMockRelaySocket("socket-b");
-    await registerSocketTarget(socketA, "target-a");
-    await registerSocketTarget(socketB, "target-b");
-
-    const operation = { commandId: "cmd-1", operationId: "op-1" };
-    const response = await requestJson(baseUrl, "/dispatch", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-internal-secret": TEST_SECRET,
-      },
-      body: JSON.stringify({
-        targetId: "target-a",
-        operation,
-      }),
-    });
-    const body = JSON.parse(response.body) as { delivered: boolean };
-
-    expect(response.status).toBe(200);
-    expect(body.delivered).toBe(true);
-    expect(socketA.emit).toHaveBeenCalledWith("desktop.command", operation);
-    expect(socketB.emit).not.toHaveBeenCalledWith(
-      "desktop.command",
-      expect.anything()
-    );
-  });
+      expect(response.status).toBe(404);
+    }
+  );
 });
 
 describe("unknown routes", () => {
   it("returns 404 for unknown paths", async () => {
     const response = await requestJson(baseUrl, "/unknown");
-    expect(response.status).toBe(404);
-  });
-
-  it("returns 404 for wrong method on /dispatch", async () => {
-    const response = await requestJson(baseUrl, "/dispatch");
     expect(response.status).toBe(404);
   });
 });

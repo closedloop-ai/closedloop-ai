@@ -5,11 +5,19 @@ import {
   type TraceCommentKind,
 } from "@repo/api/src/types/comment";
 import { CommentAnchorState } from "@repo/api/src/types/comment-anchor";
+import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
 import { CommentCapability } from "@repo/api/src/types/comment-capabilities";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
-import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
+import type { MentionRange } from "@repo/api/src/types/comment-mention-range";
+import {
+  CommentBodyFormat,
+  CommentDestination,
+} from "@repo/api/src/types/comment-thread-dto";
 import { Result } from "@repo/api/src/types/result";
-import type { TransactionClient } from "@repo/database";
+import { CommentReanchorMode, type TransactionClient } from "@repo/database";
+import { publicationService } from "@/app/integrations/github/issue-sync/comment-publication-service";
+import { notificationService } from "@/app/notifications/service";
+import { scheduleNotificationWrite } from "@/lib/notification-write-effects";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 import { textBody } from "../mention-body";
 import {
@@ -26,6 +34,12 @@ import {
   runCommentCommand,
 } from "./comment-command-pipeline";
 import {
+  bindLockedDrafts,
+  lockBindableDrafts,
+} from "./comment-draft-attachment-commands";
+import { recordCommentParticipants } from "./comment-participants";
+import {
+  CommentArtifactType,
   type CommentTarget,
   commentTargetTypeFor,
   commentThreadSources,
@@ -40,11 +54,10 @@ import {
   findArtifactThreadRowForComment,
 } from "./comment-thread-rows";
 import { ThreadChangeKind } from "./comment-thread-signal";
+import { scheduleReanchorDrain } from "./document-anchors/reanchor-drain";
+import { enqueueReanchorTx } from "./document-anchors/reanchor-queue";
 import { commentAnchorToStoredJson } from "./trace-comment-anchor-json";
-import {
-  notifyTraceMentions,
-  scopeMentionsToOrg,
-} from "./trace-comment-mentions";
+import { resolveCommentMentions } from "./trace-comment-mentions";
 import { buildTraceCommentMetadata } from "./trace-comment-metadata";
 import { indexTraceCommentAfterCommit } from "./trace-comment-search-index";
 
@@ -54,30 +67,27 @@ type CommandActor = {
   liveState?: CommentLiveState;
 };
 
-/** Where a reply lands: a thread by id, or the thread a root comment opens. */
 export type ReplyLocator = { threadId: string } | { rootCommentId: string };
 
-/**
- * Opens a native thread with its root comment. A `clientId` already used for
- * a thread in the org replays that thread, with no second row, revision or
- * after-commit hook (PLN-2121 decision 8).
- */
 export async function createThread<T>(
   input: CommandActor & {
     surface?: CommentSurface;
     anchor: unknown;
     body: string;
     mentions?: readonly string[];
+    mentionRanges?: readonly MentionRange[];
     kind?: TraceCommentKind;
     clientId: string | null;
+    destination?: CommentDestination;
+    attachmentIds?: readonly string[];
     present: CommentPresenter<T>;
   },
   recordWrite?: RecordWriteInTransaction<CommentWritten>
 ): Promise<Result<T, CommentErrorCode>> {
   const { viewer, target } = input;
-  const policyKey = nativeCommentPolicyKey(target.artifactType);
   const liveState = input.liveState ?? createCommentLiveState(viewer);
   const surface = input.surface ?? defaultCommentSurface(target.artifactType);
+  const policyKey = nativeCommentPolicyKey(target.artifactType, surface);
   if (!isSurfaceOnArtifactType(surface, target.artifactType)) {
     return Result.err(CommentErrorCode.AnchorInvalid);
   }
@@ -96,205 +106,266 @@ export async function createThread<T>(
     surface,
   };
 
-  return runCommentCommand({
-    target,
-    policyKey,
-    liveState,
-    capability: CommentCapability.CreateThread,
-    anchor: input.anchor,
-    clientId: input.clientId,
-    recordWrite,
-    write: async (
-      tx,
-      { anchor }
-    ): Promise<Result<CommentWrite<T>, CommentErrorCode>> => {
-      if (input.clientId) {
-        const existing = await tx.commentThread.findUnique({
-          where: {
-            organizationId_externalId: {
-              organizationId: target.organizationId,
-              externalId: input.clientId,
+  return refuseUnpublishedDestination(
+    runCommentCommand({
+      target,
+      policyKey,
+      liveState,
+      capability: CommentCapability.CreateThread,
+      anchor: input.anchor,
+      clientId: input.clientId,
+      recordWrite,
+      write: async (
+        tx,
+        { anchor }
+      ): Promise<Result<CommentWrite<T>, CommentErrorCode>> => {
+        const replayed = await replayThreadByClientId(tx, target, input);
+        if (replayed) {
+          return replayed;
+        }
+        if (!anchor) {
+          return Result.err(CommentErrorCode.AnchorInvalid);
+        }
+        const { mentions, ranges } = await resolveCommentMentions(tx, {
+          organizationId: target.organizationId,
+          artifactId: target.artifactId,
+          body: input.body,
+          mentions: input.mentions,
+          mentionRanges: input.mentionRanges,
+        });
+        const drafts = await lockBindableDrafts(tx, {
+          target,
+          viewer,
+          attachmentIds: input.attachmentIds,
+        });
+        if (!drafts.ok) {
+          return (await replayThreadByClientId(tx, target, input)) ?? drafts;
+        }
+        const placesMark =
+          target.artifactType === CommentArtifactType.Document &&
+          anchor.kind === CommentAnchorKind.Text;
+        const thread = await tx.commentThread.create({
+          data: {
+            organizationId: target.organizationId,
+            artifactId: target.artifactId,
+            source: ThreadSource.Native,
+            status: ThreadStatus.Open,
+            metadata: buildTraceCommentMetadata(targetRecord, input.kind),
+            anchor: commentAnchorToStoredJson(anchor),
+            anchorState: placesMark ? null : CommentAnchorState.Anchored,
+            createdById: viewer.userId,
+            ...(input.clientId ? { externalId: input.clientId } : {}),
+            comments: {
+              create: {
+                authorId: viewer.userId,
+                body: textBody(input.body, mentions, ranges),
+                bodyFormat: CommentBodyFormat.RichV1,
+                plainText: input.body,
+              },
             },
           },
           select: commentThreadRowSelect,
         });
-        if (existing) {
-          return Result.ok(presentThread(existing, input.present));
-        }
-      }
-      if (!anchor) {
-        return Result.err(CommentErrorCode.AnchorInvalid);
-      }
-      const mentions = await scopeMentionsToOrg(
-        tx,
-        target.organizationId,
-        input.mentions
-      );
-      const thread = await tx.commentThread.create({
-        data: {
-          organizationId: target.organizationId,
-          artifactId: target.artifactId,
-          source: ThreadSource.Native,
-          status: ThreadStatus.Open,
-          metadata: buildTraceCommentMetadata(targetRecord, input.kind),
-          anchor: commentAnchorToStoredJson(anchor),
-          anchorState: CommentAnchorState.Anchored,
-          createdById: viewer.userId,
-          ...(input.clientId ? { externalId: input.clientId } : {}),
-          comments: {
-            create: {
-              authorId: viewer.userId,
-              body: textBody(input.body, mentions),
-              bodyFormat: CommentBodyFormat.RichV1,
-              plainText: input.body,
-            },
-          },
-        },
-        select: commentThreadRowSelect,
-      });
-      const root = thread.comments[0];
-      return Result.ok({
-        ...presentThread(thread, input.present),
-        changes: [
-          {
-            threadId: thread.id,
-            kind: ThreadChangeKind.Created,
-            revision: thread.revision,
-          },
-        ],
-        afterCommit: async () => {
-          if (!root) {
-            return;
-          }
-          indexTraceCommentAfterCommit({
+        const root = thread.comments[0];
+        if (root && input.destination === CommentDestination.Github) {
+          await enqueueGitHubPublication({
             organizationId: target.organizationId,
+            actorId: viewer.userId,
+            artifactId: target.artifactId,
             commentId: root.id,
             body: input.body,
-            authorId: viewer.userId,
-            anchorArtifactId: target.artifactId,
-            targetType: targetRecord.target.type,
-            updatedAt: new Date(),
+            operation: "create",
           });
-          await notifyTraceMentions({
-            resolved: targetRecord,
+        }
+        await bindLockedDrafts(tx, {
+          target,
+          viewer,
+          attachmentIds: drafts.value,
+          commentId: root?.id ?? null,
+        });
+        if (placesMark) {
+          await enqueueReanchorTx(tx, {
             organizationId: target.organizationId,
-            actorUserId: viewer.userId,
-            nextMentions: mentions,
-            previousMentions: [],
-            commentId: root.id,
-            commentBody: input.body,
+            artifactId: target.artifactId,
+            mode: CommentReanchorMode.MISSING,
           });
-        },
-      });
-    },
-  });
+        }
+        await recordCommentParticipants(
+          tx,
+          target.organizationId,
+          [viewer.userId, ...mentions].map((userId) => ({
+            threadId: thread.id,
+            userId,
+          }))
+        );
+        return Result.ok({
+          ...presentThread(thread, input.present, drafts.value.length > 0),
+          changes: [
+            {
+              threadId: thread.id,
+              kind: ThreadChangeKind.Created,
+              revision: thread.revision,
+            },
+          ],
+          afterCommit: () => {
+            if (placesMark) {
+              scheduleReanchorDrain(target.artifactId);
+            }
+            if (!root) {
+              return;
+            }
+            scheduleNotificationWrite(target.organizationId, () =>
+              notificationService.recordCommentCreated({
+                organizationId: target.organizationId,
+                commentId: root.id,
+                actorId: viewer.userId,
+                artifactId: target.artifactId,
+                threadId: thread.id,
+                isRoot: true,
+              })
+            );
+            indexTraceCommentAfterCommit({
+              organizationId: target.organizationId,
+              commentId: root.id,
+              body: input.body,
+              authorId: viewer.userId,
+              anchorArtifactId: target.artifactId,
+              targetType: targetRecord.target.type,
+              updatedAt: new Date(),
+            });
+          },
+        });
+      },
+    })
+  );
 }
 
-/**
- * Adds a reply. A `clientId` that matches a reply on the same thread replays
- * it; one already used on a different thread is `client_id_conflict`
- * (PLN-2121 decision 8).
- */
 export function reply<T>(
   input: CommandActor & {
     thread: ReplyLocator;
     body: string;
     mentions?: readonly string[];
+    mentionRanges?: readonly MentionRange[];
     clientId: string | null;
+    destination?: CommentDestination;
+    attachmentIds?: readonly string[];
     present: CommentPresenter<T>;
   },
   recordWrite?: RecordWriteInTransaction<CommentWritten>
 ): Promise<Result<T, CommentErrorCode>> {
   const { viewer, target } = input;
   const surface = target.surface ?? defaultCommentSurface(target.artifactType);
-  return runCommentCommand({
-    target,
-    policyKey: nativeCommentPolicyKey(target.artifactType),
-    liveState: input.liveState ?? createCommentLiveState(viewer),
-    capability: CommentCapability.Reply,
-    clientId: input.clientId,
-    recordWrite,
-    write: async (tx): Promise<Result<CommentWrite<T>, CommentErrorCode>> => {
-      const thread = await findReplyThread(tx, target, input.thread);
-      if (!thread) {
-        return Result.err(CommentErrorCode.NotFound);
-      }
-      const existingReply = input.clientId
-        ? await tx.comment.findUnique({
-            where: { externalId: input.clientId },
-            select: { id: true, threadId: true },
-          })
-        : null;
-      if (existingReply && existingReply.threadId !== thread.id) {
-        return Result.err(CommentErrorCode.ClientIdConflict);
-      }
-      if (existingReply) {
-        return Result.ok({
-          changes: [],
-          commentId: existingReply.id,
-          present: (client) => input.present(client, { threadId: thread.id }),
+  return refuseUnpublishedDestination(
+    runCommentCommand({
+      target,
+      policyKey: nativeCommentPolicyKey(target.artifactType, surface),
+      liveState: input.liveState ?? createCommentLiveState(viewer),
+      capability: CommentCapability.Reply,
+      clientId: input.clientId,
+      recordWrite,
+      write: async (tx): Promise<Result<CommentWrite<T>, CommentErrorCode>> => {
+        const thread = await findReplyThread(tx, target, input.thread);
+        if (!thread) {
+          return Result.err(CommentErrorCode.NotFound);
+        }
+        const replayed = await replayReplyByClientId(tx, thread.id, input);
+        if (replayed) {
+          return replayed;
+        }
+        const { mentions, ranges } = await resolveCommentMentions(tx, {
+          organizationId: target.organizationId,
+          artifactId: target.artifactId,
+          body: input.body,
+          mentions: input.mentions,
+          mentionRanges: input.mentionRanges,
         });
-      }
-      const mentions = await scopeMentionsToOrg(
-        tx,
-        target.organizationId,
-        input.mentions
-      );
-      const created = await tx.comment.create({
-        data: {
-          threadId: thread.id,
-          authorId: viewer.userId,
-          body: textBody(input.body, mentions),
-          bodyFormat: CommentBodyFormat.RichV1,
-          plainText: input.body,
-          ...(input.clientId ? { externalId: input.clientId } : {}),
-        },
-        select: { id: true },
-      });
-      return Result.ok({
-        changes: [{ threadId: thread.id, kind: ThreadChangeKind.Updated }],
-        commentId: created.id,
-        present: (client) => input.present(client, { threadId: thread.id }),
-        afterCommit: async () => {
-          indexTraceCommentAfterCommit({
+        const drafts = await lockBindableDrafts(tx, {
+          target,
+          viewer,
+          attachmentIds: input.attachmentIds,
+        });
+        if (!drafts.ok) {
+          return (await replayReplyByClientId(tx, thread.id, input)) ?? drafts;
+        }
+        const created = await tx.comment.create({
+          data: {
+            threadId: thread.id,
+            authorId: viewer.userId,
+            body: textBody(input.body, mentions, ranges),
+            bodyFormat: CommentBodyFormat.RichV1,
+            plainText: input.body,
+            ...(input.clientId ? { externalId: input.clientId } : {}),
+          },
+          select: { id: true },
+        });
+        if (input.destination === CommentDestination.Github) {
+          await enqueueGitHubPublication({
             organizationId: target.organizationId,
+            actorId: viewer.userId,
+            artifactId: target.artifactId,
             commentId: created.id,
             body: input.body,
-            authorId: viewer.userId,
-            anchorArtifactId: target.artifactId,
-            targetType: commentTargetTypeFor(target.artifactType),
-            updatedAt: new Date(),
+            operation: "create",
           });
-          await notifyTraceMentions({
-            resolved: { artifactId: target.artifactId, surface },
-            organizationId: target.organizationId,
-            actorUserId: viewer.userId,
-            nextMentions: mentions,
-            previousMentions: [],
-            commentId: created.id,
-            commentBody: input.body,
-          });
-        },
-      });
-    },
-  });
+        }
+        await bindLockedDrafts(tx, {
+          target,
+          viewer,
+          attachmentIds: drafts.value,
+          commentId: created.id,
+        });
+        await recordCommentParticipants(
+          tx,
+          target.organizationId,
+          [viewer.userId, ...mentions].map((userId) => ({
+            threadId: thread.id,
+            userId,
+          }))
+        );
+        return Result.ok({
+          changes: [{ threadId: thread.id, kind: ThreadChangeKind.Updated }],
+          commentId: created.id,
+          present: (client) => input.present(client, { threadId: thread.id }),
+          afterCommit: () => {
+            scheduleNotificationWrite(target.organizationId, () =>
+              notificationService.recordCommentCreated({
+                organizationId: target.organizationId,
+                commentId: created.id,
+                actorId: viewer.userId,
+                artifactId: target.artifactId,
+                threadId: thread.id,
+                isRoot: false,
+              })
+            );
+            indexTraceCommentAfterCommit({
+              organizationId: target.organizationId,
+              commentId: created.id,
+              body: input.body,
+              authorId: viewer.userId,
+              anchorArtifactId: target.artifactId,
+              targetType: commentTargetTypeFor(target.artifactType),
+              updatedAt: new Date(),
+            });
+          },
+        });
+      },
+    })
+  );
 }
 
 function presentThread<T>(
   row: CommentThreadRow,
-  present: CommentPresenter<T>
+  present: CommentPresenter<T>,
+  reread = false
 ): CommentWrite<T> {
   return {
     changes: [],
     commentId: row.comments[0]?.id,
-    present: (tx) => present(tx, { threadId: row.id, row }),
+    present: (tx) =>
+      present(tx, { threadId: row.id, ...(reread ? {} : { row }) }),
   };
 }
 
-/**
- * The thread a reply is for. Addressed by root comment id (the legacy routes),
- * the id must be the thread's live root, so replies never become reply parents.
- */
 async function findReplyThread(
   tx: TransactionClient,
   target: CommentTarget,
@@ -325,4 +396,73 @@ async function findReplyThread(
   return "rootCommentId" in locator && root.id !== locator.rootCommentId
     ? null
     : thread;
+}
+
+async function replayThreadByClientId<T>(
+  tx: TransactionClient,
+  target: CommentTarget,
+  input: { clientId: string | null; present: CommentPresenter<T> }
+): Promise<Result<CommentWrite<T>, CommentErrorCode> | null> {
+  if (!input.clientId) {
+    return null;
+  }
+  const existing = await tx.commentThread.findUnique({
+    where: {
+      organizationId_externalId: {
+        organizationId: target.organizationId,
+        externalId: input.clientId,
+      },
+    },
+    select: commentThreadRowSelect,
+  });
+  return existing ? Result.ok(presentThread(existing, input.present)) : null;
+}
+
+async function replayReplyByClientId<T>(
+  tx: TransactionClient,
+  threadId: string,
+  input: { clientId: string | null; present: CommentPresenter<T> }
+): Promise<Result<CommentWrite<T>, CommentErrorCode> | null> {
+  if (!input.clientId) {
+    return null;
+  }
+  const existing = await tx.comment.findUnique({
+    where: { externalId: input.clientId },
+    select: { id: true, threadId: true },
+  });
+  if (!existing) {
+    return null;
+  }
+  if (existing.threadId !== threadId) {
+    return Result.err(CommentErrorCode.ClientIdConflict);
+  }
+  return Result.ok({
+    changes: [],
+    commentId: existing.id,
+    present: (client) => input.present(client, { threadId }),
+  });
+}
+
+class GitHubPublicationRefused extends Error {}
+
+async function enqueueGitHubPublication(
+  input: Parameters<typeof publicationService.enqueue>[0]
+) {
+  const queued = await publicationService.enqueue(input);
+  if (!queued.ok) {
+    throw new GitHubPublicationRefused();
+  }
+}
+
+async function refuseUnpublishedDestination<T>(
+  command: Promise<Result<T, CommentErrorCode>>
+): Promise<Result<T, CommentErrorCode>> {
+  try {
+    return await command;
+  } catch (error) {
+    if (error instanceof GitHubPublicationRefused) {
+      return Result.err(CommentErrorCode.CapabilityDenied);
+    }
+    throw error;
+  }
 }

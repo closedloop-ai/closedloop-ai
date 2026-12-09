@@ -7,22 +7,12 @@ import {
 import type { BasicUser } from "@repo/api/src/types/user";
 import type { CustomFieldTableValue } from "../components/custom-field-table-cell";
 
-/** What an optimistic value is resolved from, besides the field itself. */
 export type OptimisticCustomFieldLookups = {
-  /** The entity the value belongs to, for a row that does not exist yet. */
   entityId: string;
   people: readonly BasicUser[];
-  /** Targets the picker loaded; selected ones come from the current value. */
   referenceTargets: readonly CustomFieldReferenceTarget[];
 };
 
-/**
- * The entity's values with `field` set to `next`, built for display before the
- * write lands (ISS-12302's menu-based editors). `null` clears the row; an id
- * the lookups cannot resolve is left out until the refetch. Scalar types have
- * no optimistic shape (their editors write without one), so they return
- * `null` and the caller patches nothing.
- */
 export function applyOptimisticCustomFieldValue(
   values: readonly CustomFieldValueDetail[],
   field: CustomFieldWithOptions,
@@ -85,7 +75,6 @@ function optimisticPatch(
   }
 }
 
-/** The entries named by `ids`, in `ids` order, each once. */
 function pick<T extends { id: string }>(
   candidates: readonly T[],
   ids: readonly string[]

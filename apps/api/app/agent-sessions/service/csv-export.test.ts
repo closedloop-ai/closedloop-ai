@@ -4,7 +4,9 @@ import {
   SESSION_STARTED_AT,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
 import { agentSessionsService } from "../service";
-import { buildWhere } from "./query-builder";
+import { compileSessionList } from "./session-list-compile";
+import { SESSION_STATUS_RAW_ORDERING } from "./session-list-definition";
+import { sessionListLegacyRequest } from "./session-list-legacy-request";
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
@@ -27,6 +29,7 @@ describe("agentSessionsService", () => {
 
   it("exports zero-usage sessions with a fallback model row", async () => {
     installDb({
+      $queryRaw: vi.fn().mockResolvedValue([{ id: "session-1" }]),
       sessionDetail: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -34,7 +37,6 @@ describe("agentSessionsService", () => {
             harness: "claude",
             model: "claude-sonnet-4",
             artifact: {
-              // ISS-12251 D-4: the export's person is the session's creator.
               createdBy: {
                 id: "user-1",
                 email: "<redacted-email>",
@@ -87,7 +89,7 @@ describe("agentSessionsService", () => {
       ],
     });
   });
-  it("keyset-paginates the export and aggregates across batches", async () => {
+  it("hydrates the export in batches of 1000 and aggregates across them", async () => {
     const makeExportSession = (artifactId: string) => ({
       artifactId,
       sessionStartedAt: SESSION_STARTED_AT,
@@ -107,18 +109,14 @@ describe("agentSessionsService", () => {
       tokenUsageByModel: [],
     });
 
-    // First page is exactly full (EXPORT_BATCH_SIZE = 1000) so the loop fetches a
-    // second page; both pages share one aggregation key.
-    const firstPage = Array.from({ length: 1000 }, (_unused, index) =>
-      makeExportSession(`s-${index}`)
-    );
-    const secondPage = [makeExportSession("s-1000")];
+    const ids = Array.from({ length: 1001 }, (_unused, index) => `s-${index}`);
     const findMany = vi
       .fn()
-      .mockResolvedValueOnce(firstPage)
-      .mockResolvedValueOnce(secondPage);
+      .mockResolvedValueOnce(ids.slice(0, 1000).map(makeExportSession))
+      .mockResolvedValueOnce([makeExportSession("s-1000")]);
 
     installDb({
+      $queryRaw: vi.fn().mockResolvedValue(ids.map((id) => ({ id }))),
       sessionDetail: { findMany },
       organization: {
         findUnique: vi.fn().mockResolvedValue({ slug: "closedloop" }),
@@ -130,32 +128,63 @@ describe("agentSessionsService", () => {
       filters: {},
     });
 
-    // 1000 + 1 sessions collapse into a single aggregated row.
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0]?.sessionCount).toBe(1001);
 
-    // Two queries: the second is cursored on the last artifactId of page one.
     expect(findMany).toHaveBeenCalledTimes(2);
-    const secondCallArg = findMany.mock.calls[1]?.[0] as {
-      take: number;
-      skip: number;
-      cursor: { artifactId: string };
-    };
-    expect(secondCallArg.take).toBe(1000);
-    expect(secondCallArg.skip).toBe(1);
-    expect(secondCallArg.cursor).toEqual({ artifactId: "s-999" });
+    expect(findMany.mock.calls[0]?.[0]?.where?.artifactId?.in).toHaveLength(
+      1000
+    );
+    expect(findMany.mock.calls[1]?.[0]?.where).toEqual({
+      artifactId: { in: ["s-1000"] },
+      artifact: { is: { organizationId: "org-1" } },
+    });
   });
 
-  // FEA-4326: the export must window on the SAME date cohort the Sessions table
-  // paints. The table (`findSessions`) windows on `lastActivityAt` ("active in
-  // range") via `buildWhere(..., "lastActivityAt")`; the export historically used
-  // the default `sessionStartedAt` ("started in range"). For a cross-boundary
-  // session — one that STARTED before the window but was ACTIVE inside it — the
-  // two cohorts disagreed, so an audit export could omit rows the table showed.
+  it("orders rows that tie on date, user and model the same whatever order the cohort's ids arrive in", async () => {
+    const sessionInTeam = (team: string) => ({
+      sessionStartedAt: SESSION_STARTED_AT,
+      harness: "claude",
+      model: "claude-sonnet-4",
+      artifact: {
+        createdBy: {
+          id: "user-1",
+          email: "ada@example.com",
+          firstName: "Ada",
+          lastName: "Lovelace",
+          avatarUrl: null,
+          teamMemberships: [{ team: { name: team } }],
+        },
+        project: { name: "Agent Platform" },
+      },
+      tokenUsageByModel: [],
+    });
+    const exportTeams = async (teams: string[]) => {
+      installDb({
+        $queryRaw: vi.fn().mockResolvedValue([{ id: "s-1" }, { id: "s-2" }]),
+        sessionDetail: {
+          findMany: vi.fn().mockResolvedValue(teams.map(sessionInTeam)),
+        },
+        organization: {
+          findUnique: vi.fn().mockResolvedValue({ slug: "closedloop" }),
+        },
+      });
+      const { rows } = await agentSessionsService.findExportRows({
+        organizationId: "org-1",
+        filters: {},
+      });
+      return rows.map((row) => row.team);
+    };
+
+    expect(await exportTeams(["Platform", "Infra"])).toEqual(
+      await exportTeams(["Infra", "Platform"])
+    );
+  });
+
   it("windows the export on lastActivityAt, matching the Sessions table cohort", async () => {
-    const findMany = vi.fn().mockResolvedValue([]);
+    const queryRaw = vi.fn().mockResolvedValue([]);
     installDb({
-      sessionDetail: { findMany },
+      $queryRaw: queryRaw,
       organization: {
         findUnique: vi.fn().mockResolvedValue({ slug: "closedloop" }),
       },
@@ -171,24 +200,19 @@ describe("agentSessionsService", () => {
 
     await agentSessionsService.findExportRows(input);
 
-    // The `where` the export streams over must be the IDENTICAL cohort the table
-    // resolves for the same filters: the `lastActivityAt` window (one comparison
-    // since ISS-6463 made the column NOT NULL), NOT a bare `sessionStartedAt`
-    // range. A non-cost-sensitive query resolves
-    // `buildUsageSummaryWhere` straight to `buildWhere(..., "lastActivityAt")`, so
-    // deep-equality against that seam pins the cohort exactly.
-    const exportWhere = findMany.mock.calls[0]?.[0]?.where;
-    const tableWhere = await buildWhere(input, input.filters, "lastActivityAt");
-    expect(exportWhere).toEqual(tableWhere);
+    const [statement] = queryRaw.mock.calls[0] ?? [];
+    const table = compileSessionList(
+      sessionListLegacyRequest(input.filters, {
+        organizationId: input.organizationId,
+        statusOrdering: SESSION_STATUS_RAW_ORDERING,
+      }),
+      new Date(),
+      undefined
+    );
+    expect(statement.sql).toContain(table.whereSql.sql);
+    expect(statement.values).toEqual(table.whereSql.values);
 
-    // Explicit cohort shape: the cross-boundary session (active-in-range but
-    // started-before-range) is kept via the lastActivityAt window, and the
-    // export never falls back to the bare "started in range" predicate the bug
-    // used.
-    expect(exportWhere.lastActivityAt).toEqual({
-      gte: new Date(input.filters.startDate),
-      lte: new Date(input.filters.endDate),
-    });
-    expect(exportWhere.sessionStartedAt).toBeUndefined();
+    expect(statement.sql).toContain("sd.last_activity_at");
+    expect(statement.sql).not.toContain("sd.session_started_at");
   });
 });

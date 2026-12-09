@@ -13,6 +13,7 @@ import {
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { GitHubInstallationStatus, withDb } from "@repo/database";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { agentSessionsService } from "@/app/agent-sessions/service";
 import { branchService } from "@/app/branches/branch-service";
 import {
@@ -20,20 +21,6 @@ import {
   createTestProject,
   createTestUser,
 } from "./db-helpers";
-
-/**
- * FEA-2734 Phase 4 — the reusable two-org isolation fixture (PRD-510 D2/Q10).
- *
- * Seeds two organizations A and B whose rows share IDENTICAL natural keys: the
- * same normalized repo full name, branch name, and session external id. This is
- * the deliberately adversarial dedup-key case — the org tenancy boundary, not the
- * natural keys, must keep the tenants apart, so any cross-org leak surfaces as a
- * wrong-org row rather than as an error. Other PRD-510 lanes (PLN-1296/1297/1298)
- * reuse this fixture and extend it (e.g. commits/PRs) for their own suites.
- *
- * Call from inside `autoRollbackTransaction` — every write joins the ambient
- * rollback, so nothing persists.
- */
 
 export const SHARED_REPO_FULL_NAME = "acme/app";
 export const SHARED_BRANCH_NAME = "feature/shared";
@@ -65,8 +52,6 @@ async function seedRepo(
     db.gitHubInstallation.create({
       data: {
         organizationId,
-        // `installationId` is @unique; derive it per call so a second fixture
-        // seed in one test can never collide (labels alone are not enough).
         installationId: randomUUID(),
         accountId: `acct-${label}`,
         accountLogin: "acme",
@@ -121,8 +106,6 @@ async function seedBranch(
       select: { artifactId: true },
     })
   );
-  // Stamp set-once push evidence so the branch is visible in the org-wide list
-  // (branchRemoteEvidenceWhere requires firstPushedAt or a current PR).
   await withDb((db) =>
     db.branchDetail.update({
       where: { artifactId: branch.artifactId },
@@ -236,11 +219,6 @@ async function seedOneOrg(label: string, batchId: string): Promise<SeededOrg> {
     },
     batchId
   );
-  // FEA-4225: the agent Branches surface represents only session-discovered
-  // branches, so a valid session→branch link is what makes this fixture's branch
-  // eligible for the list/detail/usage reads. Without it the branch would be
-  // GitHub-head-only and correctly excluded. An active-write `SessionBranch` link
-  // mirrors a real session that wrote the branch.
   await linkSessionToBranch(
     organizationId,
     sessionArtifactId,
@@ -257,12 +235,9 @@ async function seedOneOrg(label: string, batchId: string): Promise<SeededOrg> {
   };
 }
 
-/**
- * Seed the two-org fixture. Org A and Org B are structurally identical and share
- * every natural key; only their `organizationId` differs.
- */
 export async function seedTwoOrgFixture(): Promise<TwoOrgFixture> {
   const orgA = await seedOneOrg("a", "11111111-1111-4111-8111-111111111111");
   const orgB = await seedOneOrg("b", "22222222-2222-4222-8222-222222222222");
+  await drainUntilQuiescent();
   return { orgA, orgB };
 }

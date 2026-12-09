@@ -20,10 +20,6 @@ const WEB_READY = buildWebWorkspaceMenuCapabilities({
 
 describe("desktop capability policy", () => {
   test("omits every contract-omitted entry, signed in or guest", () => {
-    // The 2026-09-03 operator ruling: Desktop omits Switch workspace, Create a
-    // workspace, and Download desktop app COMPLETELY. ISS-8368 adds Members for
-    // a different reason — the Clerk embed behind it cannot mount in the
-    // desktop renderer. Guest state must not be a back door into any of them.
     for (const isGuest of [false, true]) {
       const capabilities = buildDesktopWorkspaceMenuCapabilities({ isGuest });
       for (const entry of DESKTOP_OMITTED_WORKSPACE_MENU_ENTRIES) {
@@ -41,8 +37,6 @@ describe("desktop capability policy", () => {
     });
     for (const entry of DESKTOP_OMITTED_WORKSPACE_MENU_ENTRIES) {
       const capability = capabilities[entry];
-      // Narrows to the reason-carrying arms, and asserts the stronger claim
-      // directly: these are Unavailable, not merely non-Ready.
       if (capability.status !== WorkspaceMenuCapabilityStatus.Unavailable) {
         throw new Error(`${entry} must be Unavailable on desktop`);
       }
@@ -53,8 +47,6 @@ describe("desktop capability policy", () => {
   });
 
   test("keeps Settings and Diagnostics for a guest — the way back in", () => {
-    // ISS-5112: this menu is the only link site for Settings and Diagnostics in
-    // the renderer, and Settings -> Account is how a signed-out user signs in.
     const guest = buildDesktopWorkspaceMenuCapabilities({ isGuest: true });
 
     expect(
@@ -85,12 +77,6 @@ describe("desktop capability policy", () => {
   });
 
   test("reports Members as not-supported, never as signed-out", () => {
-    // ISS-8368 moved Members from identity-bound to host-bound on desktop. The
-    // two reasons say different things to a user: `SignedOut` promises the
-    // entry comes back after signing in, and on desktop it never does, because
-    // the renderer mounts no Clerk provider for the embed behind it. A guest
-    // must get the host reason too, or signing in would be offered as a remedy
-    // for something signing in cannot fix.
     for (const isGuest of [false, true]) {
       const members = buildDesktopWorkspaceMenuCapabilities({ isGuest })[
         WorkspaceMenuEntryId.Members
@@ -106,8 +92,6 @@ describe("desktop capability policy", () => {
   });
 
   test("keeps Members on web, so the omission is host-scoped", () => {
-    // The mirror of the test above. Without it, deleting Members from the
-    // product entirely would satisfy every desktop assertion here.
     expect(
       isWorkspaceMenuEntryRendered(WEB_READY[WorkspaceMenuEntryId.Members])
     ).toBe(true);
@@ -124,12 +108,6 @@ describe("desktop capability policy", () => {
     ).toBe(false);
   });
 
-  /**
-   * ISS-10362. Pinned HERE rather than only through the menu: `GuestWorkspaceMenu`
-   * never passes the invite controller at all, so a render-level guest assertion
-   * stays green with this policy inverted — it would be measuring the wrong
-   * thing. The capability is the contract, so the capability is what is asserted.
-   */
   test("offers Invite to a signed-in desktop and withholds it from a guest", () => {
     expect(
       isWorkspaceMenuEntryRendered(
@@ -143,8 +121,6 @@ describe("desktop capability policy", () => {
       WorkspaceMenuEntryId.Invite
     ];
     expect(guest.status).toBe(WorkspaceMenuCapabilityStatus.Unavailable);
-    // SignedOut, not NotSupportedOnHost: desktop HAS invite, this actor has no
-    // organization to invite anyone into. The two must not render alike.
     expect("reason" in guest && guest.reason).toBe(
       WorkspaceMenuCapabilityReason.SignedOut
     );
@@ -157,7 +133,6 @@ describe("desktop capability policy", () => {
     expect("reason" in web && web.reason).toBe(
       WorkspaceMenuCapabilityReason.NotSupportedOnHost
     );
-    // The sibling that makes the absence correct rather than a gap.
     expect(
       isWorkspaceMenuEntryRendered(WEB_READY[WorkspaceMenuEntryId.Members])
     ).toBe(true);
@@ -172,9 +147,6 @@ describe("web capability policy", () => {
   });
 
   test("a failed release read is an Error, never a missing entry", () => {
-    // Web HAS the download feature; the read failed. Reporting that as
-    // Unavailable would claim web never had it, which is the conflation the
-    // capability union exists to prevent.
     const capabilities = buildWebWorkspaceMenuCapabilities({
       download: workspaceMenuCapabilityError(
         WorkspaceMenuCapabilityReason.ReadFailed
@@ -189,8 +161,6 @@ describe("web capability policy", () => {
 
 describe("both hosts", () => {
   test("answer for every entry id — no missing keys", () => {
-    // A missing key would read as undefined at the render site and silently drop
-    // the entry, which is the same failure as an omitted adapter method.
     for (const capabilities of [
       WEB_READY,
       buildDesktopWorkspaceMenuCapabilities({ isGuest: false }),
@@ -206,7 +176,6 @@ describe("both hosts", () => {
   });
 
   test("render the same Settings and different switch availability", () => {
-    // One presentation, two item sets — the ruling's shape, in one assertion.
     const desktop = buildDesktopWorkspaceMenuCapabilities({ isGuest: false });
 
     expect(

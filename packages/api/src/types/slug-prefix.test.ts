@@ -9,8 +9,6 @@ import {
   SlugPrefix,
 } from "./slug-prefix";
 
-// FEA-3949 Slice A: the DOC (evergreen document) subtype gets its own slug
-// prefix DOC-*, wired into ARTIFACT_SLUG_PREFIXES alongside PRD/PLN/FEA.
 describe("SlugPrefix DOC (FEA-3949)", () => {
   it("exposes DOC as a slug prefix", () => {
     expect(SlugPrefix.Doc).toBe("DOC");
@@ -26,9 +24,6 @@ describe("SlugPrefix DOC (FEA-3949)", () => {
   });
 });
 
-// FEA-4137: Feature → Issue. New slugs mint as ISS-###; FEA-### stays a compat
-// alias resolving to the same numeric identity; the shared counter row keeps the
-// numeric series continuous.
 describe("Issue slug migration (FEA-4137)", () => {
   it("exposes ISS as the canonical Issue prefix and keeps FEA as an alias", () => {
     expect(SlugPrefix.Issue).toBe("ISS");

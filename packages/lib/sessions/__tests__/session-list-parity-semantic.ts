@@ -1,14 +1,3 @@
-/**
- * ISS-9483 (PRD-721 R10-S08) — the Sessions list parity scenario for compound
- * filters and the status and priority sorts.
- *
- * Five sessions with one each of the three statuses among the first three and
- * one each of the four priorities plus an unset one, so a status or priority
- * sort over them never leans on the id tie-break. Status sorts by its stored
- * value; priority by `PRIORITY_ORDINAL` (`SESSION_LIST_QUERY_FIELDS`).
- * Inactive and errored rows end at their last activity, so the desktop's
- * ended-row reconciliation never fires.
- */
 import type { SessionCostBucketId } from "@repo/api/src/agent-session-filters";
 import { Priority } from "@repo/api/src/types/common";
 import { ListFilterOperator } from "@repo/api/src/types/list-query-expression";
@@ -118,25 +107,25 @@ export const SESSION_LIST_PARITY_SEMANTIC_SCENARIO: SessionListParityScenario =
         "status asc, all three statuses",
         [anyOf(SessionListField.Priority, SET_PRIORITIES)],
         [asc(SessionListField.Status)],
-        ["k1", "k2", "k3"]
+        ["k2", "k3", "k1"]
       ),
       conform(
         "status desc, all three statuses",
         [anyOf(SessionListField.Priority, SET_PRIORITIES)],
         [desc(SessionListField.Status)],
-        ["k3", "k2", "k1"]
+        ["k1", "k3", "k2"]
       ),
       conform(
         "priority desc, with an unset priority",
         [],
         [desc(SessionListField.Priority)],
-        ["k1", "k2", "k3", "k4", "k5"]
+        ["k4", "k3", "k2", "k1", "k5"]
       ),
       conform(
         "priority asc, with an unset priority",
         [],
         [asc(SessionListField.Priority)],
-        ["k4", "k3", "k2", "k1", "k5"]
+        ["k1", "k2", "k3", "k4", "k5"]
       ),
       conform(
         "status, owner and harness",

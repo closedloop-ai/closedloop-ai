@@ -1,10 +1,3 @@
-/**
- * PRD-736 (ISS-10500) — the tour's analytics through the production engine:
- * started + step viewed on open, viewed on forward navigation only, `tour_back`
- * on Back, skipped/completed at close. All gated on the host-supplied
- * `tourSource`, so an unwired mount emits nothing.
- */
-
 import {
   OnboardingAnalyticsEvent,
   OnboardingAnalyticsProperty,
@@ -97,7 +90,6 @@ describe("dashboard tour analytics", () => {
       [OnboardingAnalyticsProperty.TourStepIndex]: 1,
     });
 
-    // Backward navigation is the tour_back CTA, never a step view.
     fireEvent.click(screen.getByRole("button", { name: BACK_BUTTON }));
     expect(eventsCaptured().at(-1)).toBe(OnboardingAnalyticsEvent.CtaClicked);
     expect(capture.mock.calls.at(-1)?.[1]).toMatchObject({
@@ -110,10 +102,6 @@ describe("dashboard tour analytics", () => {
     ).toHaveLength(2);
   });
 
-  // The tour also runs AFTER the flow ended (Ready arm via the getting-started
-  // card). Its context read must be READ-ONLY: minting would persist a session
-  // whose flow_id names no attempt and whose presence suppresses the next
-  // genuine flow_started in the tab.
   it("omits flow context and mints no session when no flow is live", () => {
     render(
       wrap(
@@ -163,8 +151,6 @@ describe("dashboard tour analytics", () => {
         />
       )
     );
-    // Two controls carry this name: the full-viewport click blocker and the
-    // callout's text button. Either one skips; use the blocker.
     fireEvent.click(screen.getAllByRole("button", { name: SKIP_BUTTON })[0]);
 
     expect(eventsCaptured().at(-1)).toBe(OnboardingAnalyticsEvent.TourSkipped);

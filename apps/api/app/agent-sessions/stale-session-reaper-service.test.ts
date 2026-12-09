@@ -102,8 +102,6 @@ describe("stale session reaper", () => {
       deferred: 0,
       hasMore: false,
     });
-    // ISS-4586: no ends_with_error flag → declare the orphan `inactive` (the
-    // terminal-not-failed state), not the retired `abandoned`.
     expect(tx.artifact.updateMany).toHaveBeenCalledWith({
       where: {
         id: candidate.artifactId,
@@ -113,9 +111,6 @@ describe("stale session reaper", () => {
       },
       data: { status: SESSION_STATUS.INACTIVE },
     });
-    // ISS-6274: the reap discards this row, so the write asks Postgres for the
-    // primary key alone — the narrowest `select` Prisma accepts — instead of
-    // `RETURNING *`. Widen it and this reddens.
     expect(tx.sessionDetail.update).toHaveBeenCalledWith({
       where: { artifactId: candidate.artifactId },
       data: {
@@ -144,8 +139,6 @@ describe("stale session reaper", () => {
     const result = await runStaleSessionSweep();
 
     expect(result.reaped).toBe(1);
-    // The durable ends_with_error flag steers the terminal status to ERROR — the
-    // web reaper mirrors the desktop reaper's flag-based classification.
     expect(tx.artifact.updateMany).toHaveBeenCalledWith({
       where: {
         id: candidate.artifactId,
@@ -177,10 +170,6 @@ describe("stale session reaper", () => {
   });
 
   it("ISS-10364: does NOT reap a candidate whose re-checked status is the legacy waiting spelling — it is no longer in the reapable set", async () => {
-    // Cosimo confirmed on 2026-09-23 that no row has ever stored `waiting`, which
-    // is what let ISS-10364 drop it from REAPABLE_SESSION_STATUSES. Kept as a
-    // counterfactual: if a row somehow still carries the spelling, the sweep
-    // must leave it alone rather than silently reaping it again.
     const candidate = makeCandidate();
     const tx = makeTransaction({ status: "waiting" });
     mockFindMany.mockResolvedValue([candidate]);
@@ -230,19 +219,7 @@ describe("stale session reaper", () => {
     expect(mockWithDbTx).not.toHaveBeenCalled();
   });
 
-  // ISS-6463 deleted the null-activity fallback test that sat here. Its subject
-  // — reaping a row whose `lastActivityAt` was null by falling back to
-  // `sessionStartedAt` for both the scan predicate and the stamped
-  // `sessionEndedAt` — is a retired contract, not an uncovered one: the column
-  // is NOT NULL, so that row cannot exist. The half of it that still holds, that
-  // a reap stamps `sessionEndedAt` from the activity anchor, is asserted by the
-  // INACTIVE reap and the stale-waiting reap above — the two tests that pin
-  // `sessionEndedAt: STALE_ACTIVITY_AT`. (The ERROR reap asserts the status fold
-  // only, so it is not one of them.)
-
   it("ISS-11129: scans every origin, with no origin filter", async () => {
-    // Operator ruling, 2026-09-24: every origin is reaped at the same cutoff.
-    // A mutation that scoped the scan back to one origin fails this.
     await runStaleSessionSweep();
 
     const query = mockFindMany.mock.calls[0]?.[0];
@@ -352,12 +329,6 @@ describe("stale session reaper", () => {
   });
 
   it("counts the adapter-pg envelope as contention without relying on the message", async () => {
-    // ISS-8804: the shape a raw statement actually raises on 7.10 — Prisma's own
-    // P2010 on `code`, the driver SQLSTATE under driverAdapterError. The message
-    // deliberately does NOT contain "lock timeout", so this case can only pass
-    // through the structured read. Both pre-existing contention tests pass via
-    // the regex, so without this one the whole structured read is deletable
-    // with nothing going red.
     mockFindMany.mockResolvedValue([makeCandidate()]);
     mockWithDbTx.mockRejectedValueOnce(
       Object.assign(new Error("could not obtain lock on relation"), {
@@ -374,10 +345,6 @@ describe("stale session reaper", () => {
   });
 
   it("counts an EXTERNAL statement cancel as failed, not contention", async () => {
-    // 57014 is deliberately NOT accepted here. `reapCandidate` sets only
-    // `lock_timeout`, so it cannot have caused this cancel — it is a session or
-    // role timeout, a pooler, or an operator. Counting it as contention would
-    // suppress the log.error that is the only signal such a reap exists.
     mockFindMany.mockResolvedValue([makeCandidate()]);
     mockWithDbTx.mockRejectedValueOnce(
       Object.assign(new Error("canceling statement due to statement timeout"), {
@@ -542,19 +509,6 @@ describe("stale session reaper", () => {
     ]);
   });
 
-  /**
-   * ISS-8200 (review): the sweep locks a session it READ OUT of the column, so
-   * its identity is a STORED key. The case above cannot see this — `session-1`
-   * is inside the byte budget, so it has one candidate whichever origin the
-   * caller passes, and both origins produce identical SQL.
-   *
-   * A re-keyed session is where they diverge. `projectIndexKey` is deliberately
-   * not idempotent, so sending a stored PROJECTED key down the wire path
-   * projects it AGAIN into a third value that no writer anywhere holds: the
-   * sweep would take a slot of its own while the ingest holds the real one, and
-   * the mutual exclusion this lock exists for would be gone precisely for the
-   * sessions ISS-8069 re-keyed.
-   */
   it("locks a re-keyed session under its STORED key, on a slot the ingest also takes", async () => {
     const rawSessionId = "s".repeat(INDEX_KEY_MAX_BYTES + 1);
     const storedSessionId = projectIndexKey(rawSessionId).value;
@@ -567,8 +521,6 @@ describe("stale session reaper", () => {
 
     await runStaleSessionSweep();
 
-    // The stored key VERBATIM. Re-projecting it yields a different string, so
-    // this assertion is what fails if the sweep ever takes the wire path again.
     const lockedIdentities = tx.$executeRaw.mock.calls
       .slice(1)
       .map((call) => call[1] as string);
@@ -577,8 +529,6 @@ describe("stale session reaper", () => {
       projectIndexKey(storedSessionId).value
     );
 
-    // And the property that actually matters: the ingest, which holds the RAW
-    // wire id for this same session, locks a set that OVERLAPS the sweep's.
     const ingestKeys = indexKeyLookupCandidates(
       rawSessionId,
       IndexKeyOrigin.Wire
@@ -598,9 +548,6 @@ function makeCandidate(
   };
 }
 
-// Mirrors the production `select` exactly (ISS-6463 dropped `sessionStartedAt`
-// from it): a mock that returns a column the code no longer reads would keep a
-// deleted fallback looking supported.
 function makeTransaction(options: TransactionOptions = {}) {
   const current = {
     lastActivityAt: options.lastActivityAt ?? STALE_ACTIVITY_AT,
@@ -630,10 +577,6 @@ function restoreStaleSessionAgeHours(): void {
   process.env.STALE_SESSION_AGE_HOURS = ORIGINAL_STALE_SESSION_AGE_HOURS;
 }
 
-// A local restatement of the service's own (unexported) candidate shape. Kept in
-// step with it by hand: ISS-6463 dropped `sessionStartedAt` from the production
-// `select` and made `lastActivityAt` non-null, so a copy still carrying either
-// would let this file build candidates the production query can never return.
 type StaleSessionCandidate = {
   artifactId: string;
   externalSessionId: string;

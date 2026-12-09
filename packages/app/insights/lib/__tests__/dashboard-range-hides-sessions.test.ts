@@ -5,7 +5,6 @@ import {
   utilizationWindowSessionCount,
 } from "../dashboard-range-hides-sessions";
 
-/** ISS-11927: the one rule both Dashboard shells draw the date-range empty on. */
 describe("dashboardRangeHidesSessions", () => {
   it("holds for a bounded range whose settled count is zero over sessions that exist", () => {
     for (const dateRange of ["7d", "30d", "90d"] as const) {

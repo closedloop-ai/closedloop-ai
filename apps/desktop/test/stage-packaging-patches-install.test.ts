@@ -182,7 +182,6 @@ it("a real offline staged install patches direct and transitive CJS/ESM runtime 
   }
 }, 120_000);
 
-/** Local tarballs ensure the regression does not depend on registry/network state. */
 async function pack(
   root: string,
   name: string,

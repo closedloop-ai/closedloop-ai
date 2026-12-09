@@ -5,6 +5,10 @@ import {
   CustomFieldType,
 } from "@repo/api/src/types/custom-field";
 import {
+  type PriorityFilterValue,
+  splitPriorityFilter,
+} from "@repo/api/src/types/priority-filter";
+import {
   type ProjectArtifactBoardFilters,
   ProjectArtifactBoardKind,
   type ProjectArtifactBoardKindStatus,
@@ -25,23 +29,20 @@ import {
 } from "@/lib/attribution-evidence-policy-feature";
 import { toSqlContainsPattern } from "@/lib/sql-like";
 import { userDisplayNameSql } from "./project-artifact-board-sort";
+import { projectArtifactBoardStatusSql } from "./project-artifact-branch-status-sql";
 
-/**
- * ISS-12929: the portable project list's toolbar facets as board root
- * predicates. Unlike the project table's facets, every one of these applies
- * to every artifact kind, as the list's own predicate
- * (`useArtifactListShellDerived`) does: an untagged artifact fails a tag
- * filter, an artifact with no priority fails a priority filter, and the text
- * matches "<slug> <title>" for any kind.
- */
 export function boardListToolbarFilterSql(
   filters: ProjectArtifactBoardFilters,
-  scope: { organizationId: string; viewerUserId: string }
+  scope: {
+    organizationId: string;
+    relatedSessionTargets?: Prisma.Sql;
+    viewerUserId: string;
+  }
 ): Prisma.Sql {
   const { organizationId, viewerUserId } = scope;
   return Prisma.sql`${kindsSql(filters.kinds)}
       ${parentSql(filters.parentIds, organizationId)}
-      ${relatedSessionsSql(filters.relatedSessionIds, organizationId)}
+      ${relatedSessionsSql(filters.relatedSessionIds, organizationId, scope.relatedSessionTargets)}
       ${customFieldValuesSql(filters.customFieldValues, organizationId)}
       ${customFieldRangesSql(filters.customFieldRanges, organizationId)}
       ${kindStatusesSql(filters.kindStatuses)}
@@ -57,11 +58,6 @@ const ISSUE_SUBTYPES_SQL = Prisma.join(
   )
 );
 
-/**
- * `projectArtifactKind`: a FEATURE document is an Issue (the stored ISSUE
- * alias reads back as FEATURE), any other document is a Document, and the
- * other kinds are their artifact types.
- */
 function kindSql(kind: ProjectArtifactBoardKind): Prisma.Sql {
   switch (kind) {
     case ProjectArtifactBoardKind.Issue:
@@ -88,19 +84,19 @@ function kindsSql(kinds: ProjectArtifactBoardFilters["kinds"]) {
   return Prisma.sql`AND (${Prisma.join([...new Set(kinds)].map(kindSql), " OR ")})`;
 }
 
-/** One kind's statuses as its client-resolved membership test. */
 function kindStatusSql(entry: ProjectArtifactBoardKindStatus): Prisma.Sql {
+  const status = projectArtifactBoardStatusSql(Prisma.sql`a`);
   const statuses = [...new Set(entry.statuses)].map(
     (status) => Prisma.sql`${status}`
   );
   if (entry.match === ProjectArtifactBoardStatusMatch.Only) {
     return statuses.length === 0
       ? Prisma.sql`false`
-      : Prisma.sql`(${kindSql(entry.kind)} AND a.status IN (${Prisma.join(statuses)}))`;
+      : Prisma.sql`(${kindSql(entry.kind)} AND ${status} IN (${Prisma.join(statuses)}))`;
   }
   return statuses.length === 0
     ? kindSql(entry.kind)
-    : Prisma.sql`(${kindSql(entry.kind)} AND a.status NOT IN (${Prisma.join(statuses)}))`;
+    : Prisma.sql`(${kindSql(entry.kind)} AND ${status} NOT IN (${Prisma.join(statuses)}))`;
 }
 
 function kindStatusesSql(
@@ -112,7 +108,10 @@ function kindStatusesSql(
   if (kindStatuses.length === 0) {
     return Prisma.sql`AND false`;
   }
-  return Prisma.sql`AND (${Prisma.join(kindStatuses.map(kindStatusSql), " OR ")})`;
+  return Prisma.sql`AND (${Prisma.join(
+    kindStatuses.map(kindStatusSql),
+    " OR "
+  )})`;
 }
 
 function anyKindPrioritySql(
@@ -121,7 +120,7 @@ function anyKindPrioritySql(
   if (!priorities || priorities.length === 0) {
     return Prisma.empty;
   }
-  return Prisma.sql`AND a.priority IN (${Prisma.join([...new Set(priorities)].map((priority) => Prisma.sql`${priority}::"Priority"`))})`;
+  return Prisma.sql`AND (${priorityFilterArmsSql(priorities)})`;
 }
 
 function anyKindTagsSql(tagIds: readonly string[] | undefined) {
@@ -157,11 +156,6 @@ const uuidList = (ids: readonly string[]) =>
 const textList = (values: readonly string[]) =>
   Prisma.join([...new Set(values)].map((value) => Prisma.sql`${value}`));
 
-/**
- * The list's Parent column: a PRODUCES link from one of the selected
- * artifacts. A board root has no PRODUCES parent, so a parent selection keeps
- * no card, which is what the list keeps among its roots too.
- */
 function parentSql(
   parentIds: readonly string[] | undefined,
   organizationId: string
@@ -179,22 +173,17 @@ function parentSql(
       )`;
 }
 
-/**
- * The list's Related Sessions column: eligible evidence from one of the
- * selected sessions, read by the same SQL the Related Sessions read counts
- * with. The list never asks this of a session row, so sessions never match.
- *
- * ISS-12552 (PRD-800 "Rollout"): with `attribution-evidence-policy` on,
- * the cell counts operation evidence, so the filter reads it too; off, both
- * read the classified links. The answer is the one
- * {@link readBoardListFilterEvidence} read before the snapshot transaction.
- */
 function relatedSessionsSql(
   sessionIds: readonly string[] | undefined,
-  organizationId: string
+  organizationId: string,
+  targets: Prisma.Sql | undefined
 ) {
   if (!sessionIds || sessionIds.length === 0) {
     return Prisma.empty;
+  }
+  if (targets) {
+    return Prisma.sql`AND a.type <> ${ArtifactType.SESSION}::"ArtifactType"
+      AND a.id IN (SELECT "targetId" FROM ${targets})`;
   }
   const selected = [...new Set(sessionIds)];
   if (isAttributionEvidenceReadOnForOrganization(organizationId)) {
@@ -225,12 +214,6 @@ const FIELD_VALUE_ROW_SQL = (organizationId: string, fieldId: string) =>
           AND field_value.entity_id = a.id
           AND field_value.custom_field_id = ${fieldId}::uuid`;
 
-/**
- * A document custom field holding one of the selected labels, each field type
- * labelled as the list labels it (`customFieldLabels`): the cached display
- * string for text, number and date, option names for enums, display names for
- * people, and target names for references.
- */
 function customFieldValueSql(
   fieldId: string,
   labels: readonly string[],
@@ -293,10 +276,6 @@ function customFieldValuesSql(
   )}`;
 }
 
-/**
- * A number or date custom field outside the bounds removes the artifact; an
- * artifact with no such value stays, as the list's NaN comparison keeps it.
- */
 function customFieldRangesSql(
   ranges: ProjectArtifactBoardFilters["customFieldRanges"],
   organizationId: string
@@ -328,12 +307,6 @@ function customFieldRangesSql(
   )}`;
 }
 
-/**
- * ISS-12552: the organization's `attribution-evidence-policy` answer for the
- * related sessions filter, read before the board opens its snapshot
- * transaction and only when the filter is set. Call it inside
- * `runWithAttributionEvidenceGate`.
- */
 export async function readBoardListFilterEvidence(
   organizationId: string,
   filters: ProjectArtifactBoardFilters | undefined
@@ -341,4 +314,49 @@ export async function readBoardListFilterEvidence(
   if (filters?.relatedSessionIds && filters.relatedSessionIds.length > 0) {
     await readAttributionEvidenceForRequest(organizationId);
   }
+}
+
+export function boardRelatedSessionTargetsSql(
+  sessionIds: readonly string[] | undefined,
+  organizationId: string
+): Prisma.Sql | null {
+  if (!sessionIds || sessionIds.length === 0) {
+    return null;
+  }
+  const selected = [...new Set(sessionIds)];
+  if (isAttributionEvidenceReadOnForOrganization(organizationId)) {
+    return Prisma.sql`SELECT "targetId" FROM (${eligibleEvidenceContributionsSql(
+      {
+        organizationId,
+        kinds: RELATED_SESSION_ELIGIBLE_KINDS,
+        targetSql: () => Prisma.sql`TRUE`,
+        sessionArtifactIds: selected,
+      }
+    )}) related_session`;
+  }
+  return Prisma.sql`WITH ${classifiedSessionLinkCtes({
+    organizationId,
+    sessionArtifactIds: selected,
+    targetSql: Prisma.sql`TRUE`,
+  })}
+    SELECT "targetId" FROM classified_links WHERE kind IS NOT NULL`;
+}
+
+export function priorityFilterArmsSql(
+  priorities: readonly PriorityFilterValue[]
+): Prisma.Sql {
+  const { members, includesUnset } = splitPriorityFilter(priorities);
+  const arms: Prisma.Sql[] = [];
+  if (members.length > 0) {
+    arms.push(
+      Prisma.sql`a.priority IN (${Prisma.join(members.map((member) => Prisma.sql`${member}::"Priority"`))})`
+    );
+  }
+  if (includesUnset) {
+    arms.push(Prisma.sql`a.priority IS NULL`);
+  }
+  if (arms.length === 0) {
+    throw new Error("Board priority facet resolved to no SQL arm");
+  }
+  return Prisma.join(arms, " OR ");
 }

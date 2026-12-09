@@ -49,10 +49,6 @@ type PageProps = {
 
 const SKELETON_KEYS = ["s1", "s2", "s3"];
 
-// The contribution heatmap is a trailing-year grid by definition and is
-// deliberately NOT re-scoped by the headline range toggle. Stating its own
-// window keeps the range control from reading as broken when the heatmap
-// doesn't move with it (FEA-4064).
 const HEATMAP_WINDOW_LABEL = "Past year";
 
 export default function UserProfilePage({ params }: PageProps) {
@@ -66,11 +62,6 @@ export default function UserProfilePage({ params }: PageProps) {
 
   const { data: user, isLoading: userLoading } = useUser(userId);
 
-  // FEA-4064: two independent widget queries. The headline query is the ONLY
-  // one keyed by the range window, so a range click re-fetches it alone. The
-  // contribution heatmap query is unkeyed by the window and owns its own
-  // loading/error state, so the toggle never re-issues the trailing-year heatmap
-  // SQL and a slow/failing heatmap read never blocks or fails the headline.
   const {
     data: headline,
     isLoading: headlineLoading,
@@ -82,9 +73,6 @@ export default function UserProfilePage({ params }: PageProps) {
     isError: heatmapError,
   } = useUserContributionHeatmap(userId);
 
-  // FEA-4108: standing (streak) + milestones load as their own independent
-  // widgets, so a slow or failing read of either degrades that section alone
-  // without blocking the headline or the rest of the profile.
   const {
     data: standing,
     isLoading: standingLoading,
@@ -107,7 +95,6 @@ export default function UserProfilePage({ params }: PageProps) {
         ]}
         suppressPageHeading
       />
-      {/* plain <div>, not <main>: the shell's SidebarInset owns the page's single main landmark (no-nested-main-landmark gate). */}
       <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-auto p-6">
         <ProfileHeaderRow
           isLoading={userLoading}
@@ -149,10 +136,6 @@ export default function UserProfilePage({ params }: PageProps) {
   );
 }
 
-// The range toggle belongs to the page, not the user card: it scopes the
-// headline metrics regardless of whether the user profile is still loading or
-// missing, so it renders in the page header row alongside the identity block and
-// survives both the loading skeleton and the not-found state (FEA-4064).
 function ProfileHeaderRow({
   isLoading,
   user,
@@ -170,8 +153,6 @@ function ProfileHeaderRow({
       <RangeControl
         onRangeChange={onRangeChange}
         range={range}
-        // Mirror the usage dashboard: the window statement sits directly under
-        // the pills as one unit so the control and what it scopes read together.
         windowLabel={PROFILE_RANGE_LABELS[range]}
       />
     </div>
@@ -267,8 +248,6 @@ function HeadlineGrid({
   headline: UserProfileHeadline | null;
 }) {
   if (isLoading) {
-    // Match the real card footprint (label + text-3xl value ≈ h-28) and the
-    // final count so the grid doesn't reflow when stats resolve.
     return (
       <div className="grid gap-4 md:grid-cols-3">
         {SKELETON_KEYS.map((key) => (
@@ -277,9 +256,6 @@ function HeadlineGrid({
       </div>
     );
   }
-  // The headline query owns its own error state: a failure here surfaces an
-  // inline error rather than an infinite skeleton, and — because the heatmap is
-  // a separate query — never blanks the Activity widgets below (FEA-4064).
   if (isError || !headline) {
     return (
       <Alert variant="error">
@@ -296,14 +272,6 @@ function HeadlineGrid({
   );
 }
 
-// Activity: the year-long contribution graph and the artifact-type breakdown,
-// grouped under one heading per the prototype's IA (rather than two sibling
-// sections giving the eye no path). Each panel is its own named region with a
-// real <h3> and loads INDEPENDENTLY (FEA-4064): the heatmap panel is fed by the
-// fixed-window contribution query and the artifacts panel by the ranged headline
-// query, so a failure or slowness in one never blanks the other. The graphs
-// stack full-width: the heatmap is an intrinsically ~800px-wide 53-week grid
-// that clips in a half column.
 function ActivitySection({
   heatmap,
   heatmapLoading,
@@ -358,9 +326,6 @@ function ActivitySection({
   );
 }
 
-// Per-widget loading/error shell so each Activity panel resolves on its own:
-// a slow or failing widget shows its own skeleton/error without blocking the
-// other panel or the headline (FEA-4064 widget independence).
 function WidgetBody({
   isLoading,
   isError,
@@ -385,15 +350,8 @@ function WidgetBody({
   return <>{children}</>;
 }
 
-// Match the prototype and the Insights overview: bump the headline MetricCard
-// value to text-3xl via the shared card-title slot so the stat numbers read as
-// the largest type on the profile.
 const STAT_CARD_CLASS_NAME = "[&_[data-slot='card-title']]:text-3xl";
 
-// One section heading for all profile sections so they read at the same level.
-// The window label rides the heading as a subordinate span (not a separate
-// caption line) so each section states the window it covers: the toggle's range
-// for the headline section, the fixed trailing year for the heatmap panel.
 function SectionHeading({
   id,
   windowLabel,
@@ -418,15 +376,6 @@ function SectionHeading({
   );
 }
 
-// One Activity graph, as its own named region with a real <h3>, so both charts
-// stay reachable in screen-reader landmark/heading navigation. The graph routes
-// through DashboardCard (the product-wide chart-card wrapper) for the corner
-// expand-to-fullscreen affordance; DashboardCard's own title slot is a plain
-// div, so the visible <h3> is what carries the heading semantics and names the
-// region. `expandLabel` gives the expand control (and modal) its accessible
-// name; `contentHasOwnTitle` keeps the modal from stacking a duplicate title.
-// `windowLabel` states each panel's own window (a heatmap year vs the ranged
-// artifacts window) so the range control never reads as broken (FEA-4064).
 function ActivityPanel({
   title,
   description,
@@ -467,8 +416,6 @@ function ActivityPanel({
 }
 
 function StatTile({ label, value }: { label: string; value: number }) {
-  // Hand the raw value to MetricCard's own formatMetricValue, which applies
-  // thousands grouping to integers.
   return (
     <MetricCard className={STAT_CARD_CLASS_NAME} label={label} value={value} />
   );

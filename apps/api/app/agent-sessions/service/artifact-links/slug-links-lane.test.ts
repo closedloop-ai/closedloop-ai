@@ -31,12 +31,18 @@ function slugRef(overrides: Record<string, unknown> = {}): SyncedArtifactRef {
 
 type FakeTxParts = {
   storedMetadata?: unknown;
+  storedLinkTargets?: string[];
   upsertRejectsWith?: unknown;
   artifacts?: Array<{ id: string; slug: string | null }>;
 };
 
 function fakeTx(parts: FakeTxParts = {}) {
   const artifactLinkDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
+  const artifactLinkFindMany = vi
+    .fn()
+    .mockResolvedValue(
+      (parts.storedLinkTargets ?? []).map((targetId) => ({ targetId }))
+    );
   const artifactLinkCreateMany = parts.upsertRejectsWith
     ? vi.fn().mockRejectedValue(parts.upsertRejectsWith)
     : vi.fn().mockResolvedValue({ id: "link-1" });
@@ -51,6 +57,7 @@ function fakeTx(parts: FakeTxParts = {}) {
     $executeRaw: executeRaw,
     artifact: { findMany: artifactFindMany },
     artifactLink: {
+      findMany: artifactLinkFindMany,
       deleteMany: artifactLinkDeleteMany,
       createMany: artifactLinkCreateMany,
     },
@@ -243,7 +250,7 @@ describe("persistArtifactLinks", () => {
   });
 
   it("excludes still-referenced targets from the replacement delete", async () => {
-    const f = fakeTx();
+    const f = fakeTx({ storedLinkTargets: ["artifact-1", "artifact-2"] });
 
     await persistArtifactLinks(
       f.tx,
@@ -254,8 +261,26 @@ describe("persistArtifactLinks", () => {
       OBSERVED_AT
     );
 
+    expect(f.artifactLinkDeleteMany).toHaveBeenCalledTimes(1);
     const where = f.artifactLinkDeleteMany.mock.calls[0][0].where;
-    expect(where.targetId).toEqual({ notIn: ["artifact-1"] });
+    expect(where.targetId).toEqual({ in: ["artifact-2"] });
+  });
+
+  it("writes a later page of paged refs without the replacement delete", async () => {
+    const f = fakeTx();
+
+    await persistArtifactLinks(
+      f.tx,
+      ORG,
+      SESSION_ARTIFACT,
+      [slugRef()],
+      new Map([["ISS-100", "artifact-1"]]),
+      OBSERVED_AT,
+      false
+    );
+
+    expect(f.artifactLinkDeleteMany).not.toHaveBeenCalled();
+    expect(f.artifactLinkCreateMany).toHaveBeenCalledTimes(1);
   });
 
   it("creates the link carrying role, method, isPrimary and relation", async () => {
@@ -517,8 +542,6 @@ describe("persistArtifactLinks — last-contributed timestamp (ISS-7669)", () =>
 
     const call = f.artifactLinkCreateMany.mock.calls[0][0];
     expect(call.skipDuplicates).toBe(true);
-    // ISS-12552: the only metadata change is scoped to evidence-lane rows;
-    // every other row keeps the metadata it has.
     const update = f.executeRaw.mock.calls[0];
     expect(update[0].join("?")).toContain(
       "WHEN link.metadata ->> 'linkKind' = ?\n            THEN link.metadata || incoming.metadata\n            ELSE link.metadata"

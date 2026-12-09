@@ -1,12 +1,3 @@
-/**
- * Repository artifact relink — re-points Branch and PullRequest detail rows at
- * an ACTIVE repository row after a GitHub App reinstall mints a replacement
- * `GitHubInstallationRepository` for the same GitHub repo. Split out of
- * `service.ts`, which owns the rest of the installation/OAuth service surface
- * and drives this sweep from `syncRepositories`, `addRepositories`, and
- * `relinkBranchViewRepositoryCredential`.
- */
-
 import type {
   GitHubInstallationRepository,
   TransactionClient,
@@ -43,7 +34,6 @@ function repositoryIdentityKey(repo: { githubRepoId: string }): string {
   return repo.githubRepoId;
 }
 
-/** Validate that an existing current-PR pointer still belongs to this branch. */
 async function loadValidCurrentPullRequestDetailId(
   tx: TransactionClient,
   input: RelinkPullRequestDetailsInput
@@ -87,12 +77,6 @@ type ActivePrCollision = {
   branchArtifact: { organizationId: string };
 };
 
-/**
- * Load active-repository PR details that share a number with any stale detail,
- * keyed by number. (repositoryId, number) is unique, so each number maps to at
- * most one active row, and stale details carry distinct numbers within their
- * repository, so this single read losslessly replaces the per-detail findFirst.
- */
 async function loadActivePrCollisionsByNumber(
   tx: TransactionClient,
   activeRepositoryId: string,
@@ -116,13 +100,6 @@ async function loadActivePrCollisionsByNumber(
   return new Map(collisions.map((collision) => [collision.number, collision]));
 }
 
-/**
- * Move branch-owned PR details to the active repository row while preserving
- * the invariant that a branch has at most one current PR detail. A PR-number
- * collision can only be reused when it already belongs to the same branch
- * artifact and organization; collisions for any other branch block the branch
- * relink so tenant isolation and current-detail ownership stay intact.
- */
 async function relinkPullRequestDetailsForBranch(
   tx: TransactionClient,
   input: RelinkPullRequestDetailsInput
@@ -155,8 +132,6 @@ async function relinkPullRequestDetailsForBranch(
   }
   const collisionByStaleDetailId = new Map<string, string>();
 
-  // Batch the active-repository collision lookups into a single read keyed by
-  // PR number instead of one findFirst per stale detail.
   const activeCollisionByNumber = await loadActivePrCollisionsByNumber(
     tx,
     input.activeRepositoryId,
@@ -165,8 +140,6 @@ async function relinkPullRequestDetailsForBranch(
 
   for (const detail of stalePrDetails) {
     const candidate = activeCollisionByNumber.get(detail.number);
-    // A stale detail lives in oldRepositoryId, so it never matches the active
-    // query; the id guard preserves the original `id: { not: detail.id }` skip.
     if (candidate && candidate.id !== detail.id) {
       const collision = candidate;
       if (
@@ -294,10 +267,6 @@ async function relinkBranchDetailsToActiveRepository(
     },
   });
 
-  // Batch the active-repository branch-name collision lookups into a single
-  // read instead of one findUnique per stale branch. (repositoryId, branchName)
-  // is unique and stale branches all live in oldRepositoryId with distinct
-  // names, so the map captures every collision without loss.
   const staleBranchNames = staleBranches.map((branch) => branch.branchName);
   const activeBranchCollisions =
     staleBranchNames.length > 0
@@ -363,15 +332,6 @@ async function relinkBranchDetailsToActiveRepository(
   };
 }
 
-/**
- * Re-home branch and PR detail rows after a GitHub App reinstall creates a
- * replacement GitHubInstallationRepository row for the same GitHub repo.
- *
- * Branch view intentionally requires the repository's installation to be
- * ACTIVE. Without this reconciliation, existing branch artifacts can keep
- * pointing at a repository row owned by an UNINSTALLED installation and 404
- * even though the branch artifact and pull request still exist.
- */
 async function relinkArtifactsToActiveRepositories(
   tx: TransactionClient,
   activeInstallationId: string,

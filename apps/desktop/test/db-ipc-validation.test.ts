@@ -24,7 +24,6 @@ test("coerceDbId rejects an oversized string", () => {
 });
 
 test("coerceDbId rejects non-string values that would corrupt database bindings", () => {
-  // The exact "[object Object]" primary-key hazard the review flagged.
   assert.equal(coerceDbId({ malicious: true }), null);
   assert.equal(coerceDbId(["a", "b"]), null);
   assert.equal(coerceDbId(42), null);

@@ -1,5 +1,4 @@
 import {
-  LINKED_WORK_DATA_PENDING,
   LINKED_WORK_FIELD_SOURCES,
   LinkedWorkCard,
 } from "@repo/app/issues/components/linked-work/linked-work-card";
@@ -14,34 +13,43 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 
-// The Issue Detail page's Branch section (ISS-12580, DI-10): on the issue
-// canvas below the Sub-issues and above the Activity summary (Ottilie,
-// 2026-10-21). A minimal preview that helps decide whether to open the
-// branch: its state, read from its pull request (In progress, In review,
-// Merged, Closed without merge), its pull request, its test checks and its
-// lines changed. The branch name opens the shipped Branch screen. The
-// description and the Storybook preview say "Data pending" until their
-// source and import rules are known (Nerys is confirming them with Cosimo).
-// Sessions, documents and other links are not here. The Data Sources story
-// labels every field with where its data comes from.
-// The finished page is Surfaces/Labs/Issues/Issue Detail.
-//
-// Controls table:
-// | Prop | Control | Why |
-// |---|---|---|
-// No-control table:
-// | Prop | Reason |
-// |---|---|
-// | branches | fixture branches; each story picks the state it shows |
-// | showSources | engineering annotation; the Data Sources story turns it on |
-
 const meta = {
-  title: "Composites/Labs/Issues/Issue Detail/Linked Work Card",
+  title: "Composites/Artifacts/Issues/Issue Detail/Linked Work Card",
   component: LinkedWorkCard,
   tags: ["preview"],
-  parameters: { layout: "padded", controls: { disable: true } },
+  parameters: { layout: "padded" },
   args: {
     branches: [BRANCH_IN_REVIEW],
+    showSources: false,
+  },
+  argTypes: {
+    branches: {
+      control: "select",
+      options: [
+        "In review",
+        "In progress",
+        "Merged",
+        "Closed without merge",
+        "Unconfirmed",
+        "Several branches",
+        "No branch yet",
+      ],
+      mapping: {
+        "In review": [BRANCH_IN_REVIEW],
+        "In progress": [BRANCH_IN_PROGRESS],
+        Merged: [BRANCH_MERGED],
+        "Closed without merge": [BRANCH_CLOSED],
+        Unconfirmed: [BRANCH_UNCONFIRMED],
+        "Several branches": [
+          BRANCH_IN_REVIEW,
+          BRANCH_ON_SUB_ISSUE,
+          BRANCH_CLOSED,
+        ],
+        "No branch yet": [],
+      },
+      table: { category: "State" },
+    },
+    showSources: { control: "boolean", table: { category: "Annotations" } },
   },
   decorators: [
     (Story) => (
@@ -54,7 +62,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A branch in review: its pull request, checks and lines changed. */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -62,11 +69,10 @@ export const Default: Story = {
     await expect(
       canvas.getByRole("link", { name: BRANCH_IN_REVIEW.name })
     ).toBeVisible();
-    await expect(canvas.getAllByText(LINKED_WORK_DATA_PENDING)).toHaveLength(2);
+    await expect(canvas.queryByText("Data pending")).toBeNull();
   },
 };
 
-/** For engineering: every field labelled with its data source. */
 export const DataSources: Story = {
   args: {
     branches: [BRANCH_IN_REVIEW, BRANCH_ON_SUB_ISSUE],
@@ -80,30 +86,22 @@ export const DataSources: Story = {
   },
 };
 
-/** A branch with no pull request yet. */
 export const InProgress: Story = {
   args: { branches: [BRANCH_IN_PROGRESS] },
 };
 
-/** The pull request merged. */
 export const Merged: Story = {
   args: { branches: [BRANCH_MERGED] },
 };
 
-/** The pull request closed without merging. */
 export const ClosedWithoutMerge: Story = {
   args: { branches: [BRANCH_CLOSED] },
 };
 
-/** A pull request nobody has observed: the chip and the badge both say so. */
 export const Unconfirmed: Story = {
   args: { branches: [BRANCH_UNCONFIRMED] },
 };
 
-/**
- * More than one branch: an earlier attempt that closed, the branch in
- * review, and a branch that implements a sub-issue. None collapses.
- */
 export const MultipleBranches: Story = {
   args: { branches: [BRANCH_IN_REVIEW, BRANCH_ON_SUB_ISSUE, BRANCH_CLOSED] },
   play: async ({ canvasElement }) => {
@@ -116,7 +114,6 @@ export const MultipleBranches: Story = {
   },
 };
 
-/** No branch yet: the card says so. */
 export const NoBranchYet: Story = {
   args: { branches: [] },
   play: async ({ canvasElement }) => {

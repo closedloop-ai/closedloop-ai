@@ -1,12 +1,3 @@
-/**
- * #8737 follow-up — the untracked-repositories read against a real Postgres.
- *
- * The unit suites stub `$queryRaw` with the rows this statement would return,
- * so only this file proves the statement: it returns one row per target
- * (the earliest untracked one) plus every row it cannot certify, the caller's
- * answer is unchanged, its certification never accepts a row the snapshot
- * schema refuses, and its reads stay indexed on a multi-tenant table.
- */
 import {
   ArtifactActivityAction,
   ArtifactActivityActorType,
@@ -65,12 +56,9 @@ describeIfDb("session untracked-repositories read (integration)", () => {
       const { organizationId, sessionArtifactId } = await seedSession("rows");
       const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
       await insertRows(organizationId, sessionArtifactId, [
-        // Three deliveries of one untracked target: the earliest wins.
         ["a1", 1, pr("acme/one", 1, { url: url("acme/one", 1) })],
         ["a2", 2, pr("acme/one", 1)],
         ["a3", 3, pr("acme/one", 1)],
-        // A tracked earliest row does not claim the target; the later
-        // untracked one renders.
         [
           "b1",
           4,
@@ -79,8 +67,6 @@ describeIfDb("session untracked-repositories read (integration)", () => {
           }),
         ],
         ["b2", 5, pr("acme/two", 2)],
-        // A valid row the SQL cannot certify (29 February) still wins over a
-        // later certified delivery of its target.
         [
           "c1",
           6,
@@ -90,7 +76,6 @@ describeIfDb("session untracked-repositories read (integration)", () => {
           }),
         ],
         ["c2", 7, pr("acme/three", 3)],
-        // Two corrupt rows, counted however many deliveries their target had.
         ["d1", 8, { kind: "not-a-kind" }],
         ["d2", 9, pr("", 4)],
       ]);
@@ -109,9 +94,6 @@ describeIfDb("session untracked-repositories read (integration)", () => {
         sessionArtifactId,
       });
 
-      // The whole session holds nine rows; the read ships six: each target's
-      // earliest certified untracked row (a1, b2, c2) and every row it cannot
-      // certify (c1, d1, d2). c1 is earlier than c2, so c1 is what renders.
       expect(rows.map((row) => row.id)).toEqual(
         ["a1", "b2", "c1", "c2", "d1", "d2"].map(rowId)
       );
@@ -145,8 +127,6 @@ describeIfDb("session untracked-repositories read (integration)", () => {
     await autoRollbackTransaction(async () => {
       const { organizationId, sessionArtifactId } =
         await seedSession("certify");
-      // Tracked, so a CERTIFIED row is never returned and every returned row
-      // is one the SQL refused to certify.
       const tracked = {
         disposition: MonitoredTargetDisposition.IntentionallyAbsent,
       };
@@ -265,7 +245,6 @@ describeIfDb("session untracked-repositories read (integration)", () => {
         expect(parsed.success, `${name} was certified`).toBe(true);
         expect(parsed.data?.repositoryFullName, name).not.toBe("");
       }
-      // The writer's own rows certify, so the read stays small in practice.
       for (const name of ["valid-pr", "valid-branch", "hold-cause"]) {
         expect(returned.has(rowId(name)), name).toBe(false);
       }
@@ -277,7 +256,6 @@ describeIfDb("session untracked-repositories read (integration)", () => {
       const { organizationId, sessionArtifactId } = await seedSession("plan");
       const foreign = await seedSession("plan-foreign");
       const plan = await withDb.tx(async (tx) => {
-        // Writer-shaped rows: 100 untracked targets, 50 deliveries each.
         await tx.$executeRaw`
           INSERT INTO artifact_activity_events (id, organization_id, artifact_id, actor_type, action, after)
           SELECT gen_random_uuid(), ${organizationId}::uuid, ${sessionArtifactId}::uuid,
@@ -290,8 +268,6 @@ describeIfDb("session untracked-repositories read (integration)", () => {
                                     'completeness', ${BranchActivityEvidenceCompleteness.Complete}::text,
                                     'disposition', ${MonitoredTargetDisposition.RepositoryOutOfScope}::text)
             FROM generate_series(1, 5000) AS g`;
-        // A session is a slice of a multi-tenant table. With only its own
-        // rows in the table, a sequential scan is a valid cheaper plan.
         await tx.$executeRaw`
           INSERT INTO artifact_activity_events (id, organization_id, artifact_id, actor_type, action, after)
           SELECT gen_random_uuid(), ${foreign.organizationId}::uuid, ${foreign.sessionArtifactId}::uuid,
@@ -314,16 +290,8 @@ describeIfDb("session untracked-repositories read (integration)", () => {
       const text = plan.map((row) => row["QUERY PLAN"]).join("\n");
 
       expect(text).not.toContain("Seq Scan on artifact_activity_events");
-      // Certification must use its own partial index, rather than evaluate
-      // the JSON predicate over the session on every read.
       expect(text).toMatch(UNCERTIFIED_ROWS_BY_INDEX);
-      // PostgreSQL may prefer the existing artifact/session index to the
-      // target index before sorting the DISTINCT ON candidates. Both bound
-      // the read to this session; pin the indexed predicate, not a cost-based
-      // choice between equivalent access paths.
       expect(text).toMatch(SESSION_CANDIDATES_BY_INDEX);
-      // The chosen rows are fetched by primary key (an Index Scan or a Bitmap
-      // Index Scan, as the planner prefers), not by re-reading the session.
       expect(text).toMatch(CHOSEN_ROWS_BY_PRIMARY_KEY);
     });
   });
@@ -361,7 +329,6 @@ async function insertRows(
   );
 }
 
-/** A stable uuid per fixture name, so assertions can name rows. */
 function rowId(name: string): string {
   const hex = Buffer.from(name).toString("hex").padEnd(32, "0").slice(0, 32);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;

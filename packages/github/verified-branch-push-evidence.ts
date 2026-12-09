@@ -35,7 +35,6 @@ export type VerifiedBranchPush = {
   observedAt: Date;
 };
 
-/** Supported provider observations do not by themselves establish lifetime completeness. */
 export type VerifiedBranchPushEvidence = {
   pushes: VerifiedBranchPush[];
   availability: BranchIdentityAvailability;
@@ -60,10 +59,6 @@ type VerifiedCandidateRead = {
   availability: BranchIdentityAvailability | null;
 };
 
-/**
- * Recover bounded exact-ref GitHub pusher evidence, then verify every new-commit
- * transition before it can become a durable collaborator receipt.
- */
 export async function getVerifiedBranchPushEvidence(
   octokit: Octokit,
   input: BranchPushReadInput
@@ -335,7 +330,6 @@ function resolveEvidenceAvailability(
   return BranchIdentityAvailability.Unavailable;
 }
 
-/** Reserve operation capacity between sequential evidence families. */
 async function readPhase<T>(
   input: BranchPushReadInput,
   limit: number,

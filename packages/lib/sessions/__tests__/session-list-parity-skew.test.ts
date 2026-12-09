@@ -53,9 +53,6 @@ describe("Sessions list parity skew and write lists (ISS-9483)", () => {
     }
   });
 
-  // Every write-scenario case orders by last activity alone, and both hosts
-  // count a last-activity tie by its start time (session-list-parity-fixture),
-  // so a repeated instant and start among the returned rows would be a tie.
   it("never lets a write-scenario case depend on a tie, before or after the writes", () => {
     const scenario = SESSION_LIST_PARITY_CONCURRENT_UPDATE;
     const written = applyWrites(scenario.rows, scenario.writes);
@@ -64,10 +61,6 @@ describe("Sessions list parity skew and write lists (ISS-9483)", () => {
   });
 });
 
-/**
- * The cases that sort by anything but last activity, name a row the scenario
- * does not hold, or return two rows at one instant.
- */
 function tiedCases(
   rows: readonly SessionListParityRow[],
   cases: readonly ConformCase[]

@@ -20,7 +20,6 @@ import {
 import type { BranchDetail } from "../mock";
 import { SectionHead } from "./detail-panels";
 
-/** Files changed prototype panel with production-parity coverage semantics. */
 export function BranchFilesChangedPanel({ detail }: { detail: BranchDetail }) {
   const coverageNoteId = useId();
   const titleId = useId();

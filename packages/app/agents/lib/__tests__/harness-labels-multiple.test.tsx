@@ -1,24 +1,3 @@
-/**
- * ISS-5524 — a component used across more than one harness must not render the
- * raw wire value `both`.
- *
- * `HARNESS_DISPLAY_CONFIG` is typed `Record<string, …>` and was written against
- * a different vocabulary (it still carries `cursor` and `copilot`, which are not
- * `Harness` members), so nothing could demand a `Harness.Both` row and the
- * resolver's fallback handed the raw value straight to the badge. 30 components
- * in this org sit in that state.
- *
- * The property case below is the one that would have caught this the day `Both`
- * was added, and it is written to keep catching the NEXT member: it drives every
- * value of the `Harness` const object rather than a hand-listed set, so a new
- * member with no row fails here instead of shipping its own lowercase enum name.
- *
- * The expected wording is pinned as an INDEPENDENT literal. Deriving it from
- * `HARNESS_LABEL` — the map the implementation reads — would leave the case
- * green if that entry were deleted or reworded, which is the whole thing being
- * guarded.
- */
-
 import { Harness } from "@repo/api/src/types/agent-component";
 import { AGENTS_SURFACE_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { render, screen } from "@testing-library/react";
@@ -48,7 +27,6 @@ describe("resolveHonestHarnessDisplayConfig", () => {
   });
 
   it("leaves every single-harness answer exactly as the shipped resolver gives it", () => {
-    // The honest resolver adds a row; it must not quietly restyle the others.
     for (const harness of [Harness.Claude, Harness.Codex, Harness.Opencode]) {
       expect(resolveHonestHarnessDisplayConfig(harness)).toEqual(
         resolveHarnessDisplayConfig(harness)
@@ -57,8 +35,6 @@ describe("resolveHonestHarnessDisplayConfig", () => {
   });
 
   it("still echoes the raw value for a harness nobody has mapped", () => {
-    // The degradation ISS-5524 does NOT change: an unrecognized producer value
-    // stays readable instead of being replaced by a fabricated label.
     expect(resolveHonestHarnessDisplayConfig("kiro").label).toBe("kiro");
   });
 });

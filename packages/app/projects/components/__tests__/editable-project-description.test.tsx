@@ -1,9 +1,3 @@
-/**
- * Unit tests for EditableProjectDescription component.
- * Tests always-editable textarea, blur-to-save, Enter-to-save, Escape-to-cancel,
- * optimistic updates, and error handling.
- */
-
 import type {
   ProjectWithDetails,
   UpdateProjectInput,
@@ -21,8 +15,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditableProjectDescription } from "../editable-project-description";
 
-// vi.mock is hoisted above these imports by Vitest, so the imported
-// useUpdateProject resolves to the mock below.
 vi.mock("@repo/app/projects/hooks/use-projects", () => ({
   useUpdateProject: vi.fn(),
 }));
@@ -42,7 +34,6 @@ describe("EditableProjectDescription", () => {
 
     mockMutateAsync.mockResolvedValue({} as ProjectWithDetails);
 
-    // Setup default mock return value
     mockUpdateProjectInstance = {
       mutate: vi.fn(),
       mutateAsync: mockMutateAsync,
@@ -195,8 +186,6 @@ describe("EditableProjectDescription", () => {
       expect(mockMutateAsync).not.toHaveBeenCalled();
     });
 
-    // ISS-11198: a clear used to send nothing while the field showed empty, so
-    // every later guarded save would expect a description the server never held.
     it("clears the description by writing an empty one under its guard", async () => {
       const { container } = render(
         <EditableProjectDescription
@@ -240,8 +229,6 @@ describe("EditableProjectDescription", () => {
     });
 
     it("does not save when Escape is pressed while focused", () => {
-      // handleCancel blurs the focused field; the resulting onBlur=>save must
-      // not commit the edited value (regression: Escape silently saved).
       const { container } = render(
         <EditableProjectDescription
           initialDescription="Original"
@@ -315,7 +302,6 @@ describe("EditableProjectDescription", () => {
       await waitFor(() => {
         expect(mockMutateAsync).toHaveBeenCalled();
       });
-      // User's input is preserved, not reverted
       expect(textarea).toHaveValue("Updated");
       expect(textarea).toHaveFocus();
       expect(textarea).toHaveAccessibleDescription(
@@ -329,7 +315,6 @@ describe("EditableProjectDescription", () => {
 
   describe("Disabled state", () => {
     it("disables textarea when save is pending", async () => {
-      // Make mutateAsync hang so isPending stays true
       mockMutateAsync.mockReturnValue(new Promise(() => {}));
 
       const { container } = render(

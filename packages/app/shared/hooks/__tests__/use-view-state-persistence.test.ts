@@ -1,9 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import {
-  reviveDates,
-  useViewStatePersistence,
-} from "../use-view-state-persistence";
+import { reviveDates } from "../../lib/revive-dates";
+import { useViewStatePersistence } from "../use-view-state-persistence";
 
 describe("useViewStatePersistence", () => {
   beforeEach(() => {
@@ -81,10 +79,6 @@ describe("useViewStatePersistence", () => {
     expect(readEnvelope("test-key")).toBeNull();
   });
 
-  // The clearing effect drives the settled value to defaultValue on its own, so
-  // asserting only result.current cannot tell the read-path check apart from
-  // the effect. The first render is the read path's own answer, and a stale
-  // value there would reach the user as a flash before the effect wiped it.
   test("read path rejects an expired envelope on its first render", () => {
     const savedAt = FIXED_NOW - SHORT_TTL_MS - 1;
     localStorage.setItem(
@@ -104,9 +98,6 @@ describe("useViewStatePersistence", () => {
     expect(renders[0]).toBe("default");
   });
 
-  // The seven-day figure is written out rather than imported from the hook so
-  // it acts as an independent oracle: importing DEFAULT_TTL_MS would move both
-  // sides of the assertion together and let a change to the default go green.
   test("default ttl restores state saved exactly seven days ago", () => {
     const savedAt = FIXED_NOW - SEVEN_DAYS_MS;
     localStorage.setItem(
@@ -194,9 +185,6 @@ describe("useViewStatePersistence", () => {
     });
 
     expect(result.current[0]).toBe("default");
-    // Asserted raw rather than through readEnvelope: clear writes JSON null and
-    // leaves the key in place, and only the unparsed string tells that apart
-    // from removal.
     expect(localStorage.getItem("test-key")).toBe("null");
   });
 
@@ -219,10 +207,6 @@ describe("useViewStatePersistence", () => {
     expect(result.current[0]).toEqual({ count: 11 });
   });
 
-  // Advancing the clock after mount ages the stored envelope without producing
-  // a re-render, so the clearing effect never runs and the write path is the
-  // first code to see it as expired. That is the only way to reach the
-  // freshness guard inside setPersistedValue with a well-formed envelope.
   test("functional updater receives persisted value at exactly ttlMs", () => {
     localStorage.setItem(
       "test-key",
@@ -303,8 +287,6 @@ const FIXED_NOW = Date.UTC(2026, 5, 15, 12, 0, 0);
 const SHORT_TTL_MS = 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-// A cleared envelope is stored as the string "null" rather than removed, so
-// parsing is what makes "cleared" and "absent" assert the same way.
 function readEnvelope(key: string): unknown {
   const raw = localStorage.getItem(key);
   return raw === null ? null : JSON.parse(raw);

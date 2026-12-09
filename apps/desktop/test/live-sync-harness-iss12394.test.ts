@@ -1,10 +1,3 @@
-/**
- * @file live-sync-harness-iss12394.test.ts
- * @description ISS-12394 — drain-phase paths the other harness suites never
- * reach: a stub API that ACCEPTS every sync request, so the session lane
- * reports caught up and every driven lane reaches `drained`; and a register
- * answer the harness cannot parse.
- */
 import { spawn } from "node:child_process";
 import {
   existsSync,
@@ -41,10 +34,6 @@ const DESKTOP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT_PATH = join(DESKTOP_DIR, "scripts", "live-sync-harness.ts");
 const SPAWN_TIMEOUT_MS = 60_000;
 const CASE_TIMEOUT_MS = 120_000;
-/**
- * Past {@link SPAWN_TIMEOUT_MS}, so a pass that never breaks out early is killed
- * and `runHarness` rejects: the early break is pinned without reading a clock.
- */
 const DRAIN_BUDGET_MS = "600000";
 
 const REGISTER_PATH = "/compute-targets/register";
@@ -80,7 +69,6 @@ async function answerStubRequest(
   res: http.ServerResponse
 ): Promise<void> {
   for await (const _chunk of req) {
-    // drain the body
   }
   const url = req.url ?? "";
   if (url === REGISTER_PATH) {
@@ -160,7 +148,6 @@ function runHarness(args: string[]): Promise<HarnessRun> {
     CL_AUTH_API_ORIGIN: `http://127.0.0.1:${stubPort}`,
     CLOSEDLOOP_API_KEY: "sk_live_iss12394",
   };
-  Reflect.deleteProperty(env, "CL_RELAY_ORIGIN");
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,

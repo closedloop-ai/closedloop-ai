@@ -1,24 +1,15 @@
 import {
+  type AttachmentByteBudgetExceededError,
   AttachmentUploadResponseErrorCode,
   CreateInlineImageAttachmentErrorCode,
   MAX_INLINE_IMAGE_ATTACHMENT_REQUEST_BODY_BYTES,
 } from "@repo/api/src/types/attachment";
 import { failure, type JsonObject } from "@repo/api/src/types/common";
 import { NextResponse } from "next/server";
+import type { z } from "zod";
 import { badRequestResponse, payloadTooLargeResponse } from "@/lib/route-utils";
 import type { CreateInlineImageAttachmentError } from "./inline-image-attachment-contract";
 
-/** Returns the shared MCP upload feature-flag denial response. */
-export function forbiddenAttachmentUploadResponse() {
-  return NextResponse.json(
-    failure("MCP attachment upload is disabled", {
-      code: AttachmentUploadResponseErrorCode.McpUploadDisabled,
-    }),
-    { status: 403 }
-  );
-}
-
-/** Returns the shared attachment upload rate-limit response with retry metadata. */
 export function attachmentUploadRateLimitResponse(retryAfterSeconds: number) {
   return NextResponse.json(
     failure("Attachment upload rate limit exceeded", {
@@ -32,7 +23,28 @@ export function attachmentUploadRateLimitResponse(retryAfterSeconds: number) {
   );
 }
 
-/** Returns the shared inline-image JSON request-size failure response. */
+export function attachmentByteBudgetExceededResponse(
+  error: Partial<
+    Pick<AttachmentByteBudgetExceededError, "budgetBytes" | "usedBytes">
+  >,
+  additionalDetails?: JsonObject
+) {
+  return payloadTooLargeResponse("Document attachment byte budget exceeded", {
+    code: AttachmentUploadResponseErrorCode.ByteBudgetExceeded,
+    details: mergeJsonDetails(
+      {
+        ...(error.budgetBytes === undefined
+          ? {}
+          : { budgetBytes: error.budgetBytes }),
+        ...(error.usedBytes === undefined
+          ? {}
+          : { usedBytes: error.usedBytes }),
+      },
+      additionalDetails
+    ),
+  });
+}
+
 export function inlineImageRequestBodyTooLargeResponse() {
   return payloadTooLargeResponse(
     "Inline image attachment request is too large",
@@ -45,7 +57,6 @@ export function inlineImageRequestBodyTooLargeResponse() {
   );
 }
 
-/** Maps expected inline-image creation service failures to HTTP responses. */
 export function mapCreateInlineImageAttachmentFailure(
   error: CreateInlineImageAttachmentError,
   additionalDetails?: JsonObject
@@ -61,6 +72,8 @@ export function mapCreateInlineImageAttachmentFailure(
         ),
         { status: 404 }
       );
+    case CreateInlineImageAttachmentErrorCode.ByteBudgetExceeded:
+      return attachmentByteBudgetExceededResponse(error, additionalDetails);
     case CreateInlineImageAttachmentErrorCode.RateLimited:
       return inlineImageAttachmentRateLimitResponse(
         error.retryAfterSeconds ?? 1,
@@ -173,3 +186,24 @@ function mergeJsonDetails(
     ? { ...baseDetails, ...additionalDetails }
     : baseDetails;
 }
+
+export function attachmentBodyRejectionLogFields(
+  status: number,
+  issues: z.core.$ZodIssue[] | undefined
+) {
+  if (issues) {
+    return {
+      reason: "validation_rejected",
+      issues: issues.map((issue) => ({
+        path: issue.path.join("."),
+        code: issue.code,
+      })),
+    };
+  }
+  if (status === PAYLOAD_TOO_LARGE_STATUS) {
+    return { reason: "payload_too_large" };
+  }
+  return { reason: "malformed_json" };
+}
+
+const PAYLOAD_TOO_LARGE_STATUS = 413;

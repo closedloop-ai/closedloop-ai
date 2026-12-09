@@ -11,10 +11,6 @@ import {
 } from "@repo/design-system/components/ui/dialog";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * A window overlaid on either the primary window or another dialog window,
- * rendering the content underneath inert.
- */
 const meta: Meta<typeof Dialog> = {
   title: "Primitives v1.0/Overlays/Dialog",
   component: Dialog,
@@ -30,15 +26,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the dialog.
- */
 export const Default: Story = {};
 
-/**
- * A large dialog keeps the 900 by 680 canvas on roomy screens and leaves a
- * one-rem inset on every edge when the viewport is smaller.
- */
 export const Large: Story = {
   args: {
     defaultOpen: true,
@@ -46,10 +35,6 @@ export const Large: Story = {
   render: (args) => renderDialog(args, "large"),
 };
 
-/**
- * An xlarge dialog hosts its own multi-column layout rather than a single
- * column of fields, so it carries a softer radius along with the wider canvas.
- */
 export const XLarge: Story = {
   args: {
     defaultOpen: true,

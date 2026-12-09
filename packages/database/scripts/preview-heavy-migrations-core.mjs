@@ -1,9 +1,68 @@
 export const PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS = [
-  // ISS-12552: perf-only lookup for a tied receipt's contesting claim; sync
-  // reconciliation reads it correctly without the index.
+  "20261205002000_iss15183_session_mesh_messages_organization_id_id_idx",
+  "20261205002001_iss15183_session_mesh_deliveries_organization_id_id_idx",
+  "20261205002002_iss15183_session_mesh_metric_events_organization_id_id_idx",
+
+  // ISS-14393: perf-only claim order again, now excluding all four park
+  // reasons, plus the drop of the two-reason index it replaces; the claim reads
+  // correctly without either.
+  "20261201120000_iss14393_recompute_requests_unparked_all_reasons_idx",
+  "20261201120100_iss14393_drop_two_reason_unparked_idx",
+
+  "20261129120100_iss14804_comment_attachments_artifact_id_idx",
+  "20261129120200_iss14804_comment_attachments_draft_owner_id_idx",
+  "20261129120300_iss14804_comment_attachments_draft_created_at_idx",
+
+  "20261123210000_iss13964_branch_detail_org_last_activity_gate_idx",
+
+  "20261118200000_iss14412_projects_organization_id_updated_at_idx",
+
+  "20261117215435_iss14298_pull_request_merge_commit_sha_idx",
+
+  "20261117130100_agent_component_versions_forked_from_version_id_idx",
+  "20261117130200_agent_component_versions_authored_by_id_idx",
+
+  "20261112210558_iss14053_token_events_first_source_record_id_idx",
+
+  "20261112090327_iss13747_token_events_session_model_idx",
+
+  "20261112060000_iss13747_session_allocation_recompute_requests_claimable_idx",
+  "20261120210000_iss14550_recompute_requests_unparked_claimable_idx",
+  "20261120210100_iss14550_drop_statement_timeout_claimable_idx",
+  "20261111230004_iss13954_notifications_org_comment_index",
+  "20261111230003_iss13954_notifications_org_thread_index",
+
+  "20261111230001_iss13954_artifacts_owner_status_index",
+  "20261111230002_iss13954_artifacts_owner_project_index",
+
+  // invalidation queue, which ISS-13964 retired; nothing reads either table.
+  "20261105052300_iss13638_branch_list_projections_org_activity_idx",
+  "20261105052400_iss13638_branch_list_projections_org_version_idx",
+  "20261105052500_iss13638_branch_list_projection_invalidations_org_branch_idx",
+
+  "20261105051200_iss13654_session_detail_org_ended_at_idx",
+
+  "20261104120000_iss13698_session_detail_canonical_copy_id_fk_idx",
+
+  "20261103213100_iss13664_session_allocation_recompute_requests_due_idx",
+
+  "20261103180450_iss12817_session_detail_logical_last_activity_idx",
+  "20261103180460_iss12817_session_detail_merged_last_activity_idx",
+
+  "20261103180050_iss12817_session_detail_canonical_copy_id_idx",
+
+  "20261102230000_iss12779_token_events_malformed_index",
+
+  "20261102140000_iss13133_allocations_org_as_of_index",
+
+  "20261119231500_iss14516_allocations_org_fresh_as_of_index",
+
+  "20261030130400_iss13034_session_detail_org_activity_idx",
+
+  "20261029120000_iss13034_documents_list_population_idx",
+
   "20261023030106_iss12552_operation_evidence_contested_receipt_index",
-  // ISS-12552: perf-only lookup index for allocation's cross-session usage
-  // read; the read is correct without it, so previews can prestamp it.
+
   "20261023030103_iss12552_token_event_source_identity_index",
   "20261022022501_prd726_project_hierarchy_page_indexes",
   "20261021150000_iss12776_agent_session_events_covering_index",
@@ -11,7 +70,7 @@ export const PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS = [
   "20261021040000_iss12775_comments_thread_live_cover_index",
   "20261021020100_iss12657_artifacts_assigned_priority_index",
   "20261021020000_iss12657_artifacts_assigned_status_index",
-  // ISS-12650: additive non-unique lookup for per-parent child rank.
+
   "20261021150200_iss12650_artifact_link_child_order_index",
   "20261013120100_monitored_retained_uncertified_index",
   "20261013120000_monitored_retained_target_index",
@@ -56,12 +115,11 @@ export const PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS = [
   "20260918053500_iss10009_branch_activity_push_loc_read_index",
   "20260918175023_iss9278_pr_identity_read_index",
   "20260925001451_iss10458_activity_org_transaction_id_index",
-  // ISS-11141: additive Insights query indexes; previews can prestamp these perf-only reads.
+
   "20260926150100_add_session_mesh_reporting_indexes",
   "20261001185259_iss11212_pr_comments_reconcile_index",
   "20261001220001_desktop_sign_in_analytics_attempt_expiry_index",
-  // ISS-11812: additive index for the Mesh insights rollup join; perf-only, so
-  // previews can prestamp it rather than pay the concurrent build.
+
   "20261001224500_session_mesh_metric_events_message_idx",
   "20261002161501_iss11212_pr_comments_reconcile_due_index",
 ];
@@ -69,17 +127,14 @@ export const PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS = [
 export const PREVIEW_PLAIN_BUILD_CONCURRENT_INDEX_MIGRATIONS = [
   "20260723030001_fea3857_search_document_concurrent_indexes",
   "20260812150000_iss6058_branch_activity_fk_indexes",
-  // ISS-9671. Plain-built rather than perf-skipped because the index is a
-  // CORRECTNESS constraint, not a perf index: it is the run sync-up upsert's ON
-  // CONFLICT arbiter. Perf-skipping it would leave a preview schema without the
-  // key the upsert arbitrates on.
+
   "20260907120000_iss9671_routine_runs_routine_scoped_source_unique",
-  // ISS-10170. Plain-built rather than perf-skipped for the same reason as
-  // ISS-9671: the index is a CORRECTNESS constraint, not a perf index — it is
-  // the target of `pull_request_detail_branch_artifact_tenant_fkey`, and a
-  // preview schema that skipped it would fail the very next migration's
-  // ADD CONSTRAINT with "there is no unique constraint matching given keys".
+
   "20260915180000_iss10170_artifacts_org_id_unique",
+
+  "20261103160100_iss13524_allocation_refresh_cursor_org_idx",
+
+  "20261119120100_iss13582_allocation_sweep_cursor_org_idx",
 ];
 
 export const PREVIEW_SKIP_OPT_OUT_MARKER = "preview-skip: no";

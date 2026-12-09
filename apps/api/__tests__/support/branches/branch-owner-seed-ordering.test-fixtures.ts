@@ -87,9 +87,6 @@ export async function seedOwnerOrderingCorpus(
   await seed.pullRequest(commitOverPr, "acme/a", 1, "ordering-pr-author");
   expected.set(commitOverPr, committer.id);
 
-  // Each discarded commit wins under one mutated clause: the NULL and `''`
-  // logins without their guards, the undated one under NULLS FIRST, the later
-  // one under `committed_at DESC`, the higher sha under `sha DESC`.
   const commitOrder = await seed.branch("commit-order", false);
   await seed.commit(commitOrder, null, daysBefore(2));
   await seed.commit(commitOrder, "", daysBefore(1));
@@ -99,16 +96,12 @@ export async function seedOwnerOrderingCorpus(
   await seed.commit(commitOrder, "ordering-tie-low", FIRST_PUSHED_AT, "a");
   expected.set(commitOrder, tieLow.id);
 
-  // The earliest commit's author has no connection: the rung is spent, and
-  // the later commit's author must not inherit it.
   const unresolvedCommit = await seed.branch("unresolved-commit", false);
   await seed.commit(unresolvedCommit, "ordering-ghost", FIRST_PUSHED_AT);
   await seed.commit(unresolvedCommit, "ordering-committer", LATER_PUSHED_AT);
   await seed.pullRequest(unresolvedCommit, "acme/a", 1, "ordering-pr-author");
   expected.set(unresolvedCommit, prAuthor.id);
 
-  // An unresolvable PR author falls through to the next PR, in repository
-  // name then number order.
   const prOrder = await seed.branch("pr-order", false);
   await seed.pullRequest(prOrder, "acme/b", 1, "ordering-pr-other-repo");
   await seed.pullRequest(prOrder, "acme/a", 2, "");
@@ -117,7 +110,6 @@ export async function seedOwnerOrderingCorpus(
   await seed.pullRequest(prOrder, "acme/a", 4, "ordering-pr-first");
   expected.set(prOrder, prFirst.id);
 
-  // Two connections share one login: `person_key` settles the rung.
   const twinLogin = await seed.branch("twin-login", false);
   await seed.commit(twinLogin, "ordering-twin", FIRST_PUSHED_AT);
   expected.set(twinLogin, lowerKey(twinA.id, twinB.id));
@@ -132,8 +124,6 @@ export async function seedOwnerOrderingCorpus(
   await seed.push(pushEarliest, pushEarly.id, FIRST_PUSHED_AT);
   expected.set(pushEarliest, pushEarly.id);
 
-  // Push evidence recorded only through a literal the SQL names: each must
-  // outrank the commit author.
   const ghPrCreate = await seed.branch("gh-pr-create", false);
   await seed.push(ghPrCreate, pusher.id, FIRST_PUSHED_AT, {
     method: GH_PR_CREATE_METHOD,
@@ -176,7 +166,6 @@ function ordering(organizationId: string) {
       seedBranch(organizationId, `ordering-${name}`, {
         firstPushedAt: stamped ? FIRST_PUSHED_AT : null,
       }),
-    /** `shaDigit` repeats into the sha, so a tie's order is the digit's. */
     commit: (
       branchId: string,
       authorLogin: string | null,
@@ -192,11 +181,6 @@ function ordering(organizationId: string) {
         authorLogin,
         committedAt,
       }),
-    /**
-     * The branch id is appended to `repository` so two branches' PRs never
-     * share a (repository, number) key; it is shared within a branch, so the
-     * PRs' repository order is `repository`'s.
-     */
     pullRequest: async (
       branchId: string,
       repository: string,

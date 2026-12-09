@@ -1,35 +1,3 @@
-/**
- * ISS-9164 — every `autoUpdater.checkForUpdates()` in this app goes through the
- * stamping seam, so no check can be issued carrying another check's headers.
- *
- * WHY A GUARD AND NOT A RUNTIME TEST. `requestHeaders` is a sticky property on
- * the `electron-updater` singleton, so the MANUAL check site — the renderer's
- * update IPC — was not issuing unstamped requests before #6867; it was issuing
- * whatever the last SCHEDULED check left behind. At boot that is version-only,
- * because the compute target is hello-derived and null for the first seconds
- * of a launch, so a user who launched and hit "Check for updates" straight away
- * landed on the general ring — precisely what someone in the internal ring does
- * when they hear there is a new build (marisolashgrove, #6867). That defect is
- * invisible to its consumer's suite: `update-ipc.test.ts` injects
- * `checkForUpdates` as a dep, so the arrow that supplies it is the one thing it
- * cannot see, and the owning module statically imports `electron` and cannot
- * be constructed in a node test. This is the sanctioned
- * `ts.createSourceFile` alternative to a raw text scan
- * (`scripts/lint/rules/no-raw-text-source-scan.ts`), read off the AST rather
- * than the text so a comment naming the seam cannot satisfy it.
- *
- * The seam's own behaviour — that it re-stamps before every check, and drops an
- * id that has gone away rather than leaving the last one on the singleton — is
- * pinned at runtime in `auto-update-request-headers.test.ts`. This file pins
- * only that the manual site reaches it, and that the IPC bag is handed the
- * updater's own target accessor rather than the strict-online one its
- * neighbours in that same bag use. What that accessor then resolves to is
- * `session-sync-identity-adapter.test.ts`.
- *
- * The last case is ISS-10291's ordering: the renderer's check IPC is live from
- * the constructor, so the update state machine must be installed before it, or
- * an update that check finds is emitted to no listener.
- */
 import assert from "node:assert/strict";
 import type { ConstructorDeclaration, Node } from "typescript6";
 import {
@@ -44,12 +12,29 @@ import {
   appHostAccessor,
   mainModuleAccessor,
 } from "./desktop-app-host-ast-helpers.js";
-import { initializerCall } from "./desktop-services-ast-helpers.js";
+import {
+  calleeArgument,
+  callReceiver,
+  constructorArgument,
+  functionReturnCall,
+  initializerCall,
+  propertyInitializer,
+} from "./desktop-services-ast-helpers.js";
 import { parseAppModule } from "./support/app-module-ast.js";
 
 const IPC_REGISTRATION = "ipc/desktop-ipc-registration.ts";
 const SEAM = "checkForStampedUpdates";
 const CHECK_ACCESSOR = "checkForUpdates";
+const MENU_INSTALL = "installApplicationMenu";
+const HOST_CHECK_ACCESSOR = "checkForUpdatesNow";
+const SHOW_ACCESSOR = "showWindow";
+const NAVIGATION_READY_ACCESSOR = "onRendererNavigationReady";
+const DESKTOP_WINDOW = "DesktopWindow";
+const RESEND_UPDATE_STATE = "notifyPackagedUpdateStatus";
+const LANE_CHECK = "checkNow";
+const MENU_NOTICE = "showMenuUpToDateNotice";
+const NOTICE = "showUpToDateNotice";
+const UP_TO_DATE = "onUpToDate";
 
 test("the renderer's update IPC checks through the stamping seam", () => {
   const initializer = mainModuleAccessor(IPC_REGISTRATION, CHECK_ACCESSOR);
@@ -65,9 +50,7 @@ test("the renderer's update IPC checks through the stamping seam", () => {
 });
 
 test("the id the IPC seam is handed is the updater's, not the transcript lane's", () => {
-  // Its neighbours in the same deps bag are wired to `onlineComputeTargetId`,
-  // which is exactly the id an unauthenticated feed must not be sent.
-  const initializer = appHostAccessor("getUpdaterComputeTargetId");
+  const initializer = appHostAccessor("getAuthenticatedComputeTargetId");
 
   assert.ok(initializer, "app.ts supplies the IPC bag no updater target");
   assert.equal(
@@ -75,6 +58,118 @@ test("the id the IPC seam is handed is the updater's, not the transcript lane's"
     "updaterComputeTargetId",
     "the IPC bag's updater target is resolved from some other accessor, so the renderer's check can stamp a different ring than the poll beside it"
   );
+});
+
+test("the app menu's Check for updates runs the update lane's on-demand check (ISS-14765)", () => {
+  const menuDeps = calleeArgument(MENU_INSTALL);
+  assert.ok(menuDeps, `desktop-services.ts makes no ${MENU_INSTALL} call`);
+  const menuCheck = propertyInitializer(menuDeps, CHECK_ACCESSOR);
+  assert.ok(menuCheck, "the application menu is handed no update check");
+  assert.deepEqual(
+    initializerCall(menuCheck),
+    {
+      deferred: true,
+      callee: HOST_CHECK_ACCESSOR,
+      argumentNames: [MENU_NOTICE],
+    },
+    "the menu's Check for updates is not the services host's on-demand check, handed the menu's up-to-date dialog"
+  );
+
+  const hostCheck = appHostAccessor(HOST_CHECK_ACCESSOR);
+  assert.ok(
+    hostCheck,
+    `app.ts supplies the services host no ${HOST_CHECK_ACCESSOR}`
+  );
+  assert.deepEqual(
+    initializerCall(hostCheck),
+    { deferred: true, callee: LANE_CHECK, argumentNames: [UP_TO_DATE] },
+    "the host's on-demand check does not run the update lane's checkNow with the menu's callback, so the menu can check outside the stamping seam"
+  );
+});
+
+test("the app menu shows the main window through the window owner's show (ISS-14765)", () => {
+  const menuDeps = calleeArgument(MENU_INSTALL);
+  assert.ok(menuDeps, `desktop-services.ts makes no ${MENU_INSTALL} call`);
+  const show = propertyInitializer(menuDeps, SHOW_ACCESSOR);
+  assert.ok(
+    show,
+    "the application menu is handed no window show, so a check started with the window closed reports to a banner nobody can see"
+  );
+  assert.deepEqual(initializerCall(show), {
+    deferred: true,
+    callee: "show",
+    argumentNames: [],
+  });
+  assert.equal(
+    callReceiver(show),
+    "desktopWindow",
+    "the menu's window show is not the composition root's DesktopWindow"
+  );
+});
+
+test("the window hands a navigation-ready renderer to the services host (ISS-14765)", () => {
+  const windowOptions = constructorArgument(DESKTOP_WINDOW);
+  assert.ok(
+    windowOptions,
+    `desktop-services.ts constructs no ${DESKTOP_WINDOW}`
+  );
+  const navigationReady = propertyInitializer(
+    windowOptions,
+    NAVIGATION_READY_ACCESSOR
+  );
+  assert.ok(
+    navigationReady,
+    `the ${DESKTOP_WINDOW} is handed no ${NAVIGATION_READY_ACCESSOR}, so a window the menu recreates is never re-sent the update state`
+  );
+  assert.deepEqual(initializerCall(navigationReady), {
+    deferred: true,
+    callee: NAVIGATION_READY_ACCESSOR,
+    argumentNames: [],
+  });
+  assert.equal(
+    callReceiver(navigationReady),
+    "host",
+    "the window's navigation-ready callback does not reach the services host"
+  );
+});
+
+test("the host re-sends the packaged update state when a renderer is navigation-ready (ISS-14765)", () => {
+  const navigationReady = appHostAccessor(NAVIGATION_READY_ACCESSOR);
+  assert.ok(
+    navigationReady,
+    `app.ts supplies the services host no ${NAVIGATION_READY_ACCESSOR}`
+  );
+  assert.deepEqual(
+    initializerCall(navigationReady),
+    { deferred: true, callee: RESEND_UPDATE_STATE, argumentNames: [] },
+    "a window the menu recreates is not re-sent the update state, so a found or failed check that reported before it was listening never reaches its banner"
+  );
+});
+
+test("the menu's up-to-date dialog is the notice over Electron's dialog and version (ISS-14765)", () => {
+  const notice = functionReturnCall(MENU_NOTICE);
+  assert.equal(
+    notice && initializerCall(notice)?.callee,
+    NOTICE,
+    `desktop-services.ts ${MENU_NOTICE} does not return ${NOTICE}`
+  );
+  const noticeDeps = calleeArgument(NOTICE);
+  assert.ok(noticeDeps, `${NOTICE} is handed no deps`);
+  const show = propertyInitializer(noticeDeps, "showMessageBox");
+  const version = propertyInitializer(noticeDeps, "getVersion");
+  assert.ok(show && version, "the notice is missing its dialog or version");
+  assert.deepEqual(initializerCall(show), {
+    deferred: true,
+    callee: "showMessageBox",
+    argumentNames: ["options"],
+  });
+  assert.deepEqual(initializerCall(version), {
+    deferred: true,
+    callee: "getVersion",
+    argumentNames: [],
+  });
+  assert.equal(callReceiver(show), "dialog", "the dialog is not Electron's");
+  assert.equal(callReceiver(version), "app", "the version is not the app's");
 });
 
 test("the constructor installs the update lane before it wires the IPC that can check", () => {
@@ -96,7 +191,6 @@ test("the constructor installs the update lane before it wires the IPC that can 
   );
 });
 
-/** What each top-level statement of the `DesktopApplication` constructor calls, in order. */
 function constructorStatementCallees(): string[] {
   const source = parseAppModule();
   let ctor: ConstructorDeclaration | undefined;

@@ -4,6 +4,10 @@ const MESSAGE_MAX_LENGTH = 5000;
 const NAME_MAX_LENGTH = 100;
 const COMPANY_MAX_LENGTH = 200;
 const WHOLE_NUMBER_PATTERN = /^\d+$/;
+const ENGINEER_COUNT_MAX_DIGITS = 15;
+const LEADING_ANCHOR = /^\^/;
+const TRAILING_ANCHOR = /\$$/;
+const UNESCAPED_CLASS_FINAL_DASH = /(?<!\\)-\]/g;
 
 export const ContactFormField = {
   FirstName: "firstName",
@@ -25,11 +29,6 @@ export const CONTACT_FORM_FIELD_ORDER = [
   ContactFormField.Message,
 ] as const;
 
-/**
- * `engineerCount` is a string on the wire because it is bound to a text input:
- * an empty field must stay distinguishable from a real `0`, which `Number("")`
- * collapses. Coercion happens here, once, at the parse boundary.
- */
 export const contactFormSubmissionSchema = z.object({
   [ContactFormField.FirstName]: z.string().trim().min(1).max(NAME_MAX_LENGTH),
   [ContactFormField.LastName]: z.string().trim().min(1).max(NAME_MAX_LENGTH),
@@ -87,3 +86,18 @@ export const invalidContactFormFields = (
   );
   return CONTACT_FORM_FIELD_ORDER.filter((field) => flagged.has(field));
 };
+
+export const CONTACT_FORM_MAX_LENGTH: Partial<
+  Record<ContactFormField, number>
+> = {
+  [ContactFormField.FirstName]: NAME_MAX_LENGTH,
+  [ContactFormField.LastName]: NAME_MAX_LENGTH,
+  [ContactFormField.Company]: COMPANY_MAX_LENGTH,
+  [ContactFormField.EngineerCount]: ENGINEER_COUNT_MAX_DIGITS,
+  [ContactFormField.Message]: MESSAGE_MAX_LENGTH,
+};
+
+export const CONTACT_EMAIL_INPUT_PATTERN = z.regexes.email.source
+  .replace(LEADING_ANCHOR, "")
+  .replace(TRAILING_ANCHOR, "")
+  .replace(UNESCAPED_CLASS_FINAL_DASH, String.raw`\-]`);

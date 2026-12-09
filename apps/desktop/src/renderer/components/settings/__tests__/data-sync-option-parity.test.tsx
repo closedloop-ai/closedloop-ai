@@ -15,16 +15,6 @@ import { DESKTOP_SHOW_REDACTED_SYNC_LEVEL_FEATURE_FLAG_KEY } from "../../../../s
 import { createDesktopSettingsHostAdapter } from "../../../settings-host/desktop-settings-host-adapter";
 import { DataSyncTab } from "../data-sync-tab";
 
-/**
- * PLN-1915 Step 4 — the two surfaces that offer THIS machine's sync level must
- * offer the same options.
- *
- * Both are mounted here against ONE stubbed bridge and ONE flag state, and the
- * expected set is read off each RENDER rather than written down: hardcoding one
- * surface's labels as the oracle would turn a parity claim into a snapshot of
- * whichever side was written first.
- */
-
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
   window,
   "desktopApi"
@@ -59,11 +49,6 @@ function flagAdapterFor(enabled: boolean) {
   };
 }
 
-/**
- * Mounts BOTH surfaces — the desktop Data & Sync tab, which reads
- * `window.desktopApi` directly, and the Settings v2 panel section, which reaches
- * the same bridge through the host port — under one flag state.
- */
 function renderBothSurfaces(flagEnabled: boolean): {
   tab: HTMLElement;
   panel: HTMLElement;
@@ -83,11 +68,6 @@ function renderBothSurfaces(flagEnabled: boolean): {
   };
 }
 
-/**
- * The option labels a screen reader announces, in rendered order. `aria-label`
- * on the radio IS its accessible name here — the shared picker sets it so the
- * name is the level title rather than the whole card body.
- */
 async function renderedOptionAccessibleNames(
   container: HTMLElement
 ): Promise<string[]> {
@@ -106,9 +86,6 @@ afterEach(() => {
 
 describe("data-sync option parity across the two surfaces", () => {
   it("both surfaces read one shared flag key", () => {
-    // The one place the key literal is pinned: a rename that reaches only one
-    // reader cannot pass silently, and the parity cases below would then be
-    // comparing two different flag states.
     expect(SHOW_REDACTED_SYNC_LEVEL_FLAG_KEY).toBe("showRedactedSyncLevel");
     expect(DESKTOP_SHOW_REDACTED_SYNC_LEVEL_FEATURE_FLAG_KEY).toBe(
       SHOW_REDACTED_SYNC_LEVEL_FLAG_KEY
@@ -123,8 +100,6 @@ describe("data-sync option parity across the two surfaces", () => {
     const panelNames = await renderedOptionAccessibleNames(panel);
 
     expect(panelNames).toEqual(tabNames);
-    // Exactly one canonical level is withheld, so the equality above is between
-    // two real option sets rather than two empty ones.
     expect(tabNames).toHaveLength(DATA_SYNC_LEVELS.length - 1);
     expect(tabNames.every((name) => name.length > 0)).toBe(true);
   });
@@ -141,9 +116,6 @@ describe("data-sync option parity across the two surfaces", () => {
   });
 
   it("keeps a persisted redacted level offered on both surfaces while the flag is off", async () => {
-    // The two surfaces derive the current level from different places — the tab
-    // from its own state, the panel from the host projection — so the
-    // never-orphan-the-selection rule is where they can most easily drift.
     installDesktopApi(DataSyncLevel.Redacted);
     const { tab, panel } = renderBothSurfaces(false);
 
@@ -155,9 +127,6 @@ describe("data-sync option parity across the two surfaces", () => {
   });
 
   it("renders nothing on the panel side when the host has no sync-policy capability", () => {
-    // Web. The control's absence is structural — the web adapter omits the
-    // capability — not a read that has not landed, so there is no skeleton and
-    // no option set either.
     installDesktopApi(DataSyncLevel.Metadata);
     const { container } = render(
       <FeatureFlagAdapterProvider adapter={flagAdapterFor(true)}>

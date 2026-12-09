@@ -23,7 +23,7 @@ const CREATE_TAG_BUTTON_PATTERN = /Create tag/;
 const RUNNING_REFUSAL_NAME = /Running.*cannot be changed here/i;
 const [firstArtifact] = initialArtifactRows;
 const tagLabels = tagOptions.map((option) => option.label);
-const [ottilieEastwick, pascoeBirchall, samChen] = artifactPeople;
+const [ottilieeastwick, pascoeBirchall, samChen] = artifactPeople;
 
 describe("EditableArtifactIdentityCell", () => {
   const editLabel = `Edit artifact name for ${firstArtifact.slug}`;
@@ -109,8 +109,6 @@ describe("EditableArtifactIdentityCell", () => {
     const input = screen.getByRole("textbox", { name: editLabel });
     await userEvent.clear(input);
     await userEvent.type(input, "  Blurred title  ");
-    // React only listens for the native "focusout" event (which bubbles) to
-    // drive onBlur, not "blur" itself, which does not bubble.
     fireEvent.focusOut(input);
 
     expect(onTitleChange).toHaveBeenCalledWith("Blurred title");
@@ -200,7 +198,7 @@ describe("EditableOwnerTableCell", () => {
   });
 
   it("selecting an option from the dropdown calls onChange", async () => {
-    const { Story, onChange } = renderOwnerCell(ottilieEastwick);
+    const { Story, onChange } = renderOwnerCell(ottilieeastwick);
     await Story.run();
     const screen = within(document.body);
 
@@ -249,7 +247,6 @@ describe("EditablePeopleTableCell", () => {
       })
     ).toBeTruthy();
     expect(screen.getByText("People: Pascoe Birchall, Sam Chen")).toBeTruthy();
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(screen.getByText("P")).toBeTruthy();
     expect(screen.getByText("S")).toBeTruthy();
   });
@@ -282,11 +279,8 @@ describe("EditablePeopleTableCell", () => {
     expect(onChange).toHaveBeenCalledWith([
       pascoeBirchall,
       samChen,
-      ottilieEastwick,
+      ottilieeastwick,
     ]);
-    // Popover does not auto-close on item click (unlike DropdownMenu), so
-    // close it explicitly: an orphaned open popover's floating-ui/dismiss
-    // cleanup can otherwise fire asynchronously into a later test.
     await userEvent.keyboard("{Escape}");
   });
 
@@ -300,8 +294,6 @@ describe("EditablePeopleTableCell", () => {
         name: "Edit collaborators: Pascoe Birchall, Sam Chen",
       })
     );
-    // The popover trigger also matches "Pascoe Birchall" so we need the
-    // option button inside the popover content, not the trigger.
     const popoverButtons = screen
       .getAllByRole("button")
       .filter(
@@ -449,9 +441,6 @@ describe("EditableTagsTableCell", () => {
     await userEvent.click(screen.getByRole("button", { name: "Design" }));
 
     expect(onChange).toHaveBeenCalledWith(["Foundations", "Design"]);
-    // Popover does not auto-close on item click (unlike DropdownMenu), so
-    // close it explicitly: an orphaned open popover's floating-ui/dismiss
-    // cleanup can otherwise fire asynchronously into a later test.
     await userEvent.keyboard("{Escape}");
   });
 
@@ -628,8 +617,6 @@ describe("EditableTextTableCell", () => {
     const input = screen.getByRole("textbox", { name: ariaLabel });
     await userEvent.clear(input);
     await userEvent.type(input, "  Blurred value  ");
-    // React only listens for the native "focusout" event (which bubbles) to
-    // drive onBlur, not "blur" itself, which does not bubble.
     fireEvent.focusOut(input);
 
     expect(onChange).toHaveBeenCalledWith("Blurred value");

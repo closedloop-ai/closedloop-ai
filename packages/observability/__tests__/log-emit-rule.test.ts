@@ -1,8 +1,3 @@
-// ISS-12265. `DD_LOGS_MIN_LEVEL` and `DD_LOGS_SAMPLE_RATE` decide whether a
-// `log.*` call is emitted. The decision must be the same on both sinks: the
-// structured console line the Vercel drain reads, and the agentless intake
-// entry. Unset, every call is emitted, as before the rule existed.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keys } from "../keys";
 import { LOG_SAMPLE_RATE_KEY, LogLevel } from "../log-emit-rule";
@@ -115,8 +110,6 @@ describe("log emit rule", () => {
     expect(sinks.intake).toEqual([]);
   });
 
-  // An invalid key makes keys() throw, so these two run the raw-env branch,
-  // where each key is parsed on its own: the valid one still applies.
   it("treats an invalid DD_LOGS_MIN_LEVEL as unset and still applies a valid rate", async () => {
     clearInheritedEmitKeys();
     vi.stubEnv("DD_LOGS_MIN_LEVEL", "verbose");
@@ -156,9 +149,7 @@ describe("log emit rule", () => {
 
   it("rejects an invalid value in the env schema the apps extend", () => {
     clearInheritedEmitKeys();
-    vi.spyOn(console, "error").mockImplementation(() => {
-      // createEnv prints each rejection before throwing it
-    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
     for (const [key, value] of [
       ["DD_LOGS_MIN_LEVEL", "verbose"],
       ["DD_LOGS_SAMPLE_RATE", "1.5"],
@@ -196,10 +187,6 @@ function emitEachLevel(prefix: string) {
   return emit(prefix, LEVELS);
 }
 
-/**
- * Open both sinks, make one call per entry in `levels`, and return the messages
- * each sink received, in call order. Messages are `<prefix>.<index>.<level>`.
- */
 async function emit(prefix: string, levels: readonly LogLevel[]) {
   stubDatadogEnv(100);
   vi.stubEnv("DD_LOGS_JSON", "1");
@@ -251,7 +238,6 @@ function parseMessage(line: unknown): unknown {
   }
 }
 
-/** A test stubs the keys it is about; neither may leak in from the shell. */
 function clearInheritedEmitKeys(): void {
   deleteEnvForTest("DD_LOGS_MIN_LEVEL", "DD_LOGS_SAMPLE_RATE");
 }

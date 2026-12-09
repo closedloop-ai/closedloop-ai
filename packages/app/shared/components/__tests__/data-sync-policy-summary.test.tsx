@@ -8,18 +8,12 @@ import { describe, expect, it } from "vitest";
 import { findDataSyncLevelCopy } from "../../lib/data-sync-copy";
 import { DataSyncPolicySummary } from "../data-sync-policy-summary";
 
-/**
- * ISS-12525. Labels and names here are test fixtures, not product copy: the
- * component takes every new string from its host.
- */
 const DIRECTORY_LABEL = "fixture-directories";
 const APPLIES_TO_LABEL = "fixture-applies-to";
 const MACHINE = "fixture-machine";
 const ORG = "fixture-org";
-/** ISS-12523 shipped copy; the presence and absence assertions share it. */
 const CURRENT_LEVEL = "Current level";
 
-/** The markup ISS-12523 shipped, before the summary took any optional props. */
 function shippedMarkup(level: DataSyncLevel | null): string {
   return renderToStaticMarkup(
     level === null ? (

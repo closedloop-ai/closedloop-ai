@@ -13,17 +13,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// `JobRepositoriesSection` resolves default branches via `useDefaultBranches`
-// (TanStack `useQueries`). Stub it with a deterministic in-memory map so the
-// component-under-test does not need a QueryClientProvider.
 const branchMap: Record<string, string> = {
   "repo-a": "main",
   "repo-b": "develop",
   "repo-c": "trunk",
 };
 
-// Full branch list per repo so the per-row override Select has options
-// (mirrors what `useDefaultBranches` now returns alongside the default).
 const branchesMap: Record<
   string,
   Array<{ name: string; isDefault: boolean }>
@@ -125,9 +120,6 @@ describe("JobRepositoriesSection (PLN-529)", () => {
     expect(screen.getByText(NO_REPOS_REGEX)).toBeInTheDocument();
   });
 
-  // ISS-5095: a failed read also arrives as an empty pool, so without this
-  // branch the section states the team curated nothing and sends the user to a
-  // settings page — a claim it has no evidence for.
   it("renders the load failure instead of the empty-pool claim when the read failed", () => {
     render(
       <JobRepositoriesSection
@@ -295,7 +287,6 @@ describe("JobRepositoriesSection (PLN-529)", () => {
         })}
       />
     );
-    // Initial emission uses the default branch.
     await waitFor(() => {
       expect(onChange).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -303,7 +294,6 @@ describe("JobRepositoriesSection (PLN-529)", () => {
         })
       );
     });
-    // User overrides the branch on the primary row.
     fireEvent.click(screen.getByLabelText(BRANCH_FOR_REPO_A_REGEX));
     fireEvent.click(
       screen.getByRole("option", { name: BRANCH_OPTION_FEATURE_X_REGEX })

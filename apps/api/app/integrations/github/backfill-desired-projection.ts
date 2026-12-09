@@ -6,16 +6,6 @@ import type {
 } from "@repo/github";
 import { normalizeGitHubDiffSide } from "@/app/comments/github-diff-side";
 
-/**
- * Derives the projection shape a GitHub backfill payload SHOULD produce —
- * review-thread identity and fields, resolved-flag to projection state, and the
- * latest persistable review per author.
- *
- * Split out of `backfill-projection-writer.ts`: both halves of that module read
- * this, the write path to persist the desired shape and the diff counters to
- * compare it against the persisted rows, so it must not depend on either.
- */
-
 export type PersistableGitHubReview = {
   githubReviewId: string;
   authorLogin: string;
@@ -35,13 +25,6 @@ export function reviewThreadIdentity(
   );
 }
 
-/**
- * Review comments grouped by thread, each thread oldest first by creation then
- * id, so a reply follows the comment it answers. A thread is keyed by its root
- * comment (a reply's `in_reply_to_id`), which every comment carries, rather
- * than by the GraphQL thread id, which a comment whose metadata read was
- * capped lacks.
- */
 export function groupReviewThreads(
   comments: readonly GitHubPullRequestReviewComment[]
 ): GitHubPullRequestReviewComment[][] {
@@ -60,10 +43,6 @@ export function groupReviewThreads(
   );
 }
 
-/**
- * The comment a thread's position, URL, review and resolution are taken from:
- * the one GitHub anchors the thread to, else the oldest.
- */
 export function reviewThreadRoot(
   thread: readonly GitHubPullRequestReviewComment[]
 ): GitHubPullRequestReviewComment {

@@ -1,35 +1,24 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
-import { MANUAL_ARTIFACT_ORDERING_FLAG_KEY } from "@repo/api/src/types/manual-artifact-ordering-flag";
 import { screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 type Spy = ReturnType<typeof vi.fn>;
 
-/** Keep the legacy and portable production-host matrix in one regression set. */
 export function registerProjectDetailHierarchyHostTests({
-  featureFlagGateMock,
-  portableFlagMock,
   project,
   projectArtifactListPropsMock,
   renderPage,
-  tabParamMock,
+  rememberedTabMock,
   useProjectTreeRootPagesMock,
   useProjectTreeWithDetailsMock,
 }: {
-  featureFlagGateMock: Spy;
-  portableFlagMock: Spy;
   project: unknown;
   projectArtifactListPropsMock: Spy;
   renderPage: () => void;
-  tabParamMock: Spy;
+  rememberedTabMock: Spy;
   useProjectTreeRootPagesMock: Spy;
   useProjectTreeWithDetailsMock: Spy;
 }) {
-  const enableHierarchy = () =>
-    featureFlagGateMock.mockImplementation((key: string) => ({
-      enabled: key === MANUAL_ARTIFACT_ORDERING_FLAG_KEY,
-      isReady: true,
-    }));
   const hierarchyTree = {
     nodes: [],
     externalParents: [],
@@ -47,12 +36,8 @@ export function registerProjectDetailHierarchyHostTests({
       refetchMerged: vi.fn().mockResolvedValue(hierarchyTree),
     });
 
-  test("requests hierarchy metadata from the production host when its flag is on", () => {
-    enableHierarchy();
+  test("requests hierarchy metadata from the production host", () => {
     renderPage();
-    expect(featureFlagGateMock).toHaveBeenCalledWith(
-      MANUAL_ARTIFACT_ORDERING_FLAG_KEY
-    );
     expect(useProjectTreeRootPagesMock).toHaveBeenCalledWith(
       "project-1",
       expect.objectContaining({ enabled: true })
@@ -63,49 +48,21 @@ export function registerProjectDetailHierarchyHostTests({
     );
   });
 
-  test.each([
-    { portable: false, host: "legacy" },
-    { portable: true, host: "portable" },
-  ])(
-    "mounts the same shared tree in the $host Project Detail host",
-    ({ portable }) => {
-      portableFlagMock.mockReturnValue(portable);
-      enableHierarchy();
-      setHierarchyTree();
-      renderPage();
-      expect(screen.getByTestId("shared-project-tree")).toBeInTheDocument();
-      expect(screen.queryByTestId("documents-view")).not.toBeInTheDocument();
-      expect(projectArtifactListPropsMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          project,
-          tree: hierarchyTree,
-          category: "all",
-        })
-      );
-      if (portable) {
-        expect(useProjectTreeWithDetailsMock).toHaveBeenCalledWith(
-          "project-1",
-          expect.objectContaining({ enabled: false })
-        );
-      }
-    }
-  );
-
-  test("holds both tree paths while the hierarchy flag is unresolved", () => {
-    featureFlagGateMock.mockImplementation((key: string) => ({
-      enabled: false,
-      isReady: key !== MANUAL_ARTIFACT_ORDERING_FLAG_KEY,
-    }));
+  test("mounts the shared tree in the Project Detail host", () => {
+    setHierarchyTree();
     renderPage();
+    expect(screen.getByTestId("shared-project-tree")).toBeInTheDocument();
+    expect(projectArtifactListPropsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project,
+        tree: hierarchyTree,
+        category: "all",
+      })
+    );
     expect(useProjectTreeWithDetailsMock).toHaveBeenCalledWith(
       "project-1",
       expect.objectContaining({ enabled: false })
     );
-    expect(useProjectTreeRootPagesMock).toHaveBeenCalledWith(
-      "project-1",
-      expect.objectContaining({ enabled: false })
-    );
-    expect(screen.queryByTestId("documents-view")).not.toBeInTheDocument();
   });
 
   test("keeps a depth-five issue in the flat Issues tab with ordering on", () => {
@@ -119,9 +76,7 @@ export function registerProjectDetailHierarchyHostTests({
       nodes: [{ root: depthFiveIssue, children: [] }],
       externalParents: [],
     };
-    portableFlagMock.mockReturnValue(true);
-    enableHierarchy();
-    tabParamMock.mockReturnValue({
+    rememberedTabMock.mockReturnValue({
       activeTab: "issues",
       setActiveTab: vi.fn(),
     });
@@ -146,7 +101,6 @@ export function registerProjectDetailHierarchyHostTests({
 
   test("loads the next hierarchy root page from the production host", () => {
     const loadMore = vi.fn();
-    enableHierarchy();
     useProjectTreeRootPagesMock.mockReturnValue({
       data: undefined,
       hasNextPage: true,

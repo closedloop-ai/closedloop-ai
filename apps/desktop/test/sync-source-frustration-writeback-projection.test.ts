@@ -1,42 +1,3 @@
-/**
- * ISS-6273: `persistLocalFrustration` caches the sync-time frustration signal
- * back onto each `sessions` row on the READ path — it runs inside
- * `loadSyncedSessions`, which the Sessions 2-second poll drives. A Prisma
- * `update` emits `UPDATE … RETURNING <every scalar column>`, so each of those
- * per-session write-backs handed the full row — `metadata` included — straight
- * back across the driver boundary to be discarded, on the same call where
- * ISS-6119's `json_remove` projection had just stripped that blob on the way in.
- *
- * The result is discarded (`Promise<void>`), so `updateMany` is output-identical
- * by type: no corpus differential is owed for the parity claim. What IS owed is
- * proof that the wide RETURNING is gone, which is what these tests pin — against
- * the real SQLite → `loadSyncedSessions` boundary, through the ISS-5336
- * statement spy, so they observe the SQL the production path actually emits
- * rather than a hand-copied statement.
- *
- * WHY THE CONTROL IS A WRITE, NOT A READ. The assertions below are ABSENCE
- * assertions, and the spy's scope is the adapter's `queryRaw` — NOT `executeRaw`
- * (which is where `updateMany` lands) and NOT a transaction's own statements. So
- * "no UPDATE was captured" is indistinguishable from "the spy does not watch
- * this path" unless something proves the instrument can see a writer-side
- * RETURNING. A read-side control cannot do that: hydration reads run on the
- * READER pool (`prisma.read`) while the write-back runs on the WRITER
- * (`prisma.write`). `armSpy` therefore issues a deliberate `session.update` on
- * the writer and each test asserts THAT was captured, through the very regexes
- * the absence assertions use — so a spy that stops watching the writer, or an
- * adapter/Prisma upgrade that changes the captured SQL, fails loudly here
- * instead of turning the absence assertions into tautologies.
- *
- * KNOWN RESIDUAL, measured rather than assumed: `spyOnAdapterQueries` proxies
- * only the connection's `queryRaw`, and `startTransaction` returns an UNPROXIED
- * `Transaction`. A control issued outside a transaction is captured; the same
- * `update` issued inside `$transaction` is captured zero times. So if this loop
- * were ever batched into an interactive `$transaction`, a regression to `update`
- * would restore the 26-column RETURNING with this suite still green, and no
- * control that runs outside a transaction can detect it. That case is outside
- * this test's reach; the guard against it is that the loop does not use one.
- */
-
 import assert from "node:assert/strict";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { test } from "vitest";
@@ -49,32 +10,16 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 const SESSION_IDS = ["sess-frustration-a", "sess-frustration-b"] as const;
 const MISSING_SESSION_ID = "sess-frustration-deleted-mid-poll";
 
-/**
- * The control write's value. Negative is unreachable for a real signal — the
- * scorer sums non-negative contributions — so a later assertion that the
- * write-back replaced it cannot be satisfied by the control itself.
- */
 const CONTROL_SENTINEL = -1;
 
-/**
- * A `metadata` blob big enough that a RETURNING carrying it is unmistakable in
- * the captured SQL, and representative of the real column ISS-6119 strips.
- */
 const METADATA_BLOB = JSON.stringify({
   note: "the raw blob ISS-6119 strips on the way in",
   padding: "m".repeat(2048),
 });
 
-// The engine quotes with backticks (`UPDATE `main`.`sessions``) while this
-// module's own raw reads are unquoted (`FROM sessions`), so both forms — and the
-// optional schema qualifier — have to be accepted or an assertion silently stops
-// matching the statement it exists to catch. The trailing boundary keeps a
-// future `sessions_fts`/`sessions_archive` from matching as `sessions`.
 const QUOTE = String.raw`[\`"]?`;
 const SESSIONS_TABLE = `${QUOTE}(?:main${QUOTE}\\.${QUOTE})?sessions${QUOTE}(?![\\w])`;
-/** Any statement the engine issued against `sessions` as a row-returning query. */
 const SESSIONS_READ_RE = new RegExp(String.raw`from\s+${SESSIONS_TABLE}`, "i");
-/** An UPDATE of `sessions` — the shape that only reaches the spy via RETURNING. */
 const SESSIONS_UPDATE_RE = new RegExp(
   String.raw`update\s+${SESSIONS_TABLE}`,
   "i"
@@ -85,7 +30,6 @@ const METADATA_COLUMN_RE = /\bmetadata\b/i;
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -95,11 +39,6 @@ type StoredFrustration = { raw: number | null; version: number | null };
 type SpiedContext = {
   captured: CapturedStatement[];
   source: ReturnType<typeof createSqliteSessionSyncSource>;
-  /**
-   * Prove the spy sees a writer-side RETURNING, then hand back the control's
-   * captured statements and clear the buffer. The caller asserts on the return
-   * value, so the proof lives in the test body rather than inside this helper.
-   */
   armSpy: () => Promise<CapturedStatement[]>;
   readFrustration: (id: string) => Promise<StoredFrustration>;
   clearFrustration: () => Promise<void>;
@@ -117,9 +56,6 @@ async function withSpiedSyncSource<T>(
   });
   try {
     for (const id of SESSION_IDS) {
-      // Seeded through `$executeRawUnsafe`, which the adapter serves on
-      // `executeRaw` — so the seed itself never lands in `captured` and cannot
-      // be mistaken for a statement the path under test emitted.
       await prisma.write((client) =>
         client.$executeRawUnsafe(
           `INSERT INTO sessions (id, status, started_at, updated_at, ended_at, metadata)
@@ -188,8 +124,6 @@ async function withSpiedSyncSource<T>(
 test("ISS-6273: the frustration write-back returns no columns on the read path", async () => {
   await withSpiedSyncSource(
     async ({ captured, source, armSpy, readFrustration }) => {
-      // The instrument proves itself on the connection and API under test
-      // BEFORE anything is asserted absent.
       const control = await armSpy();
       const controlUpdates = control.filter((statement) =>
         SESSIONS_UPDATE_RE.test(statement.sql)
@@ -220,9 +154,6 @@ test("ISS-6273: the frustration write-back returns no columns on the read path",
         "both sessions hydrated"
       );
 
-      // Non-vacuity: the write-back actually ran on this call. Without it, a
-      // change that made the filter drop every session would satisfy every
-      // absence assertion below for the wrong reason.
       const stored = await readFrustration(SESSION_IDS[0]);
       assert.notEqual(
         stored.raw,
@@ -288,10 +219,6 @@ test("ISS-6273: the write-back still persists the frustration cache for every se
 });
 
 test("ISS-6273: a session deleted mid-poll no longer aborts the rest of the write-back", async () => {
-  // The behavior delta the switch buys, and the reason it is safe here: `update`
-  // throws P2025 on a missing row and abandons every session after it in the
-  // loop; `updateMany` matches nothing and carries on. The missing id is placed
-  // FIRST so a regression to `update` leaves the surviving session unwritten.
   await withSpiedSyncSource(
     async ({ source, persist, readFrustration, clearFrustration }) => {
       const sessions = await source.loadSyncedSessions(
@@ -350,14 +277,6 @@ test("ISS-6273: a session with no frustration signal is filtered out, not writte
       );
 
       await clearFrustration();
-      // Each half of the two-field predicate gets its OWN session, and BOTH
-      // stored columns are read back. Sharing one row and asserting only `raw`
-      // could not fail on the mutation it exists to catch: dropping the
-      // `frustrationRaw` half admits the first case, which then writes
-      // `frustration_score_version` while `frustration_raw` stays NULL.
-      // `frustrationRaw`/`frustrationScoreVersion` are `number | null |
-      // undefined` on the contract, so an unscored session is reachable, not a
-      // type-forbidden input.
       await persist([
         { ...withoutRaw, frustrationRaw: null },
         { ...withoutVersion, frustrationScoreVersion: null },

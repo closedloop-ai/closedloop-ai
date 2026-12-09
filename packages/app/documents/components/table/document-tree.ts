@@ -8,11 +8,6 @@ import type {
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
 
-/**
- * Convert a document to a DocumentRowItem. All document subtypes (PRD, Plan,
- * Feature) share the "document" kind — per-subtype styling and routing come
- * from the row-type registry keyed on `data.type`.
- */
 export function toRowItem(doc: DocumentRowData): DocumentRowItem {
   return { kind: "document", data: doc };
 }
@@ -32,7 +27,6 @@ export function getItemTitle(item: DocumentRowItem): string {
   return item.data.name;
 }
 
-/** Unified group shape used by the tree grouping path. */
 export type DisplayGroup = {
   groupKey: string;
   root: DocumentRowItem;
@@ -53,14 +47,13 @@ function treeEntityToRowItem(
       return { data: entity, hierarchy, kind: "branch" };
     case ArtifactType.Session:
       return { data: entity, hierarchy, kind: "session" };
-    // Deployments are deliberately excluded from the documents table — a
-    // product decision, not an oversight (FEA-1763). Revisit there if
-    // deployments should ever surface in this view.
+
     case ArtifactType.Deployment:
       return null;
+
+    case ArtifactType.StorybookStory:
+      return null;
     default: {
-      // Exhaustiveness check: a new ArtifactType must be handled explicitly
-      // above (rendered or excluded) — it must never silently vanish.
       const unhandled: never = entity.type;
       return unhandled;
     }
@@ -160,21 +153,10 @@ export function groupByProjectTree(
 
 export type FilteredDisplayGroups = {
   groups: DisplayGroup[];
-  /**
-   * Ids of nodes retained only as context (they do not match the filter but
-   * have a matching descendant). These must be force-expanded so the matching
-   * descendant is actually visible, since tree groups are collapsed by default.
-   */
+
   contextExpandedIds: Set<string>;
 };
 
-/**
- * Recursively filter tree items, keeping any item that matches the predicate
- * along with the ancestor chain needed to reach it. A matching item retains its
- * entire subtree; a non-matching item is kept only as context when it has a
- * matching descendant, and its children are pruned to the matching branches.
- * Ids of context-only nodes are collected into `contextExpandedIds`.
- */
 function filterTreeItems(
   items: DocumentRowItem[],
   matches: (item: DocumentRowItem) => boolean,
@@ -197,14 +179,6 @@ function filterTreeItems(
   return result;
 }
 
-/**
- * Apply a match predicate to a tree-grouped document list. A group is retained
- * when its root matches (the whole subtree is preserved) or when any descendant
- * matches (the root is kept as context and the subtree is pruned to the matching
- * branches). This ensures sub-items matching the filter remain visible even when
- * their parent does not match. Returns new groups (input is not mutated) plus
- * the set of context-only node ids that should be force-expanded.
- */
 export function filterDisplayGroups(
   groups: DisplayGroup[],
   matches: (item: DocumentRowItem) => boolean
@@ -229,18 +203,9 @@ export function filterDisplayGroups(
   return { groups: result, contextExpandedIds };
 }
 
-/**
- * Collect every artifact of one type from the project tree as flat row items
- * (deduplicated; an artifact can appear as a root and as another root's
- * child). Backs the category tabs that list non-document artifacts — e.g.
- * the Branches tab renders `collectArtifactRowItems(nodes, ArtifactType.Branch)`
- * through the standard flat table pipeline (FEA-1763 Phase 2).
- */
 export function collectArtifactRowItems(
   nodes: TreeNode[],
-  // Narrowed to the non-document artifact types: document rows require the
-  // documentMap lookup in `treeEntityToRowItem`, which this collector does
-  // not have — passing ArtifactType.Document would silently return nothing.
+
   type: typeof ArtifactType.Branch | typeof ArtifactType.Session
 ): DocumentRowItem[] {
   const seen = new Set<string>();
@@ -251,8 +216,7 @@ export function collectArtifactRowItems(
         continue;
       }
       seen.add(entity.id);
-      // Empty document map is safe here: only the Document case of
-      // `treeEntityToRowItem` reads it, and the `type` param excludes it.
+
       const item = treeEntityToRowItem(entity, new Map());
       if (item) {
         items.push(item);
@@ -260,17 +224,4 @@ export function collectArtifactRowItems(
     }
   }
   return items;
-}
-
-/** IDs parented by the internal canonical project forest, excluding display-only parents. */
-export function internalHierarchyChildIds(
-  treeData: { nodes: readonly TreeNode[] } | null | undefined
-): Set<string> {
-  const childIds = new Set<string>();
-  for (const node of treeData?.nodes ?? []) {
-    for (const child of node.children) {
-      childIds.add(child.id);
-    }
-  }
-  return childIds;
 }

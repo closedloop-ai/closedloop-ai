@@ -1,31 +1,3 @@
-/**
- * @file session-lane-resume-budget-fail-closed.test.ts
- * @description ISS-8594 — the SERVICE pass, driven end to end.
- *
- * `db-host-reply-boundary.test.ts` covers the reader and `resumeSessionOutboxEngineState`
- * in isolation, and `persisted-cursor-hydration-coverage.test.ts` covers the
- * hydration seam. Neither reaches the line in the grandfathered
- * `agent-session-sync-service.ts` that ABANDONS the pass, and that line is the
- * whole ticket: un-hydrating alone left the identity unchanged, so nothing else
- * abandoned the pass and it ran on to candidate selection and uploaded against
- * empty budget maps — the FEA-3659 bug shape reached through the error path.
- *
- * So a helper-level assertion of "seeded 0" is green against the code as it was
- * and proves nothing. Every case below drives the real `AgentSessionSyncService`
- * and asserts what reached the cloud, so reverting the abort fails a named test
- * rather than passing every unit around it.
- *
- * Started with `historicalBackfill: false` for the same reason
- * `db-host-reply-boundary-resume-wiring.test.ts` is: it takes
- * `reconcilePendingOutboxIfIdle` out of the picture, so what the lane sends is
- * decided by the resume path rather than rescued by a sibling loop.
- *
- * The service scaffolding (`settle`, the accepting service, `sentIds`, the
- * telemetry capture) is shared with that suite in
- * `agent-session-sync-service-fixture.ts`: this file was born holding a verbatim
- * copy of it, and two files disagreeing about what "the pass settled" means is
- * how one of them starts asserting against an idle lane.
- */
 import assert from "node:assert/strict";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { afterEach, beforeEach, test } from "vitest";
@@ -50,19 +22,13 @@ import {
 import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 
 const COMPUTE_TARGET = "resume-budget-target";
-/** The identity the service actually resolves for `COMPUTE_TARGET`. */
 const SOURCE_KEY = buildAgentSessionSyncSourceKey(COMPUTE_TARGET);
 const DEFERRED_ID = "deferred-1";
-/** A session the cursor has NOT seen, so the incremental scan selects it. */
 const FRESH_ID = "fresh-after-cursor";
 const TOP_UPDATED_AT = "2026-07-20T00:00:00.000Z";
 const AFTER_TOP_UPDATED_AT = "2026-07-21T00:00:00.000Z";
-/** Far enough ahead that a rehydrated deadline still defers on the next tick. */
 const FAR_FUTURE = "2099-01-01T00:00:00.000Z";
 
-// The monitored rejection facet is throttled per op by module-level state, so a
-// case asserting a SECOND rejection would otherwise read the previous case's
-// claim and pass in file order while failing run alone.
 beforeEach(() => {
   resetDbHostReplyRejectionThrottle();
 });
@@ -73,14 +39,12 @@ afterEach(() => {
   restoreTelemetry = null;
 });
 
-/** Arm the telemetry lane for one case, restored unconditionally in `afterEach`. */
 function captureTelemetry(): ReturnType<typeof armTelemetry>["events"] {
   const armed = armTelemetry();
   restoreTelemetry = armed.restore;
   return armed.events;
 }
 
-/** The ops this suite's monitored facet reported, in emission order. */
 function rejectedOps(
   events: ReturnType<typeof captureTelemetry>
 ): (string | undefined)[] {
@@ -96,17 +60,11 @@ function makeAcceptingService(
   return makeService(source, sent, COMPUTE_TARGET);
 }
 
-/** What the db host answers for the Nth retry-state read of a run. */
 type RetryReadScript = (
   readIndex: number,
   real: () => SessionOutboxEngineState[] | Promise<SessionOutboxEngineState[]>
 ) => unknown;
 
-/**
- * A source whose durable retry-state read follows a script. Counts the reads, so
- * a case can prove the resume was actually RE-ATTEMPTED rather than succeeding
- * on a first call it never made.
- */
 class ScriptedRetryStateSource extends FakeSyncSource {
   reads = 0;
   script: RetryReadScript = (_readIndex, real) => real();
@@ -115,9 +73,6 @@ class ScriptedRetryStateSource extends FakeSyncSource {
     sourceKey: string
   ): SessionOutboxEngineState[] | Promise<SessionOutboxEngineState[]> {
     this.reads += 1;
-    // The cast is the point of the fixture, not a shortcut around it: the static
-    // type says this must be an `SessionOutboxEngineState[]`, and the db-host boundary
-    // is exactly where that stops being true.
     return this.script(this.reads, () =>
       super.loadPendingSessionOutboxEngineState(sourceKey)
     ) as SessionOutboxEngineState[];
@@ -163,16 +118,6 @@ test("ISS-8617: fake retry-state selector treats explicit null stall state as ze
   );
 });
 
-/**
- * Seed the durable state a kill-then-restart leaves behind, with the row already
- * MID-BACKOFF: a persisted cursor whose watermark covers the session (so neither
- * a full walk nor the incremental scan re-selects it), plus a still-`pending`
- * outbox row carrying `attempt_count = 4` and a future `next_attempt_at`.
- *
- * That is the population the ticket is about. Resume is the only thing that can
- * put the row back on a queue, and the budget read is the only thing that can
- * tell the lane it is still inside its backoff window.
- */
 async function seedDeferredRow(source: FakeSyncSource): Promise<void> {
   source.advanceSyncState(SOURCE_KEY, {
     observedTopUpdatedAt: TOP_UPDATED_AT,
@@ -192,14 +137,6 @@ async function seedDeferredRow(source: FakeSyncSource): Promise<void> {
   );
 }
 
-/**
- * A source carrying the mid-backoff row and a session the cursor has NOT seen.
- *
- * The unseen one is the discriminator every case below leans on: it is what the
- * incremental scan selects on a pass that gets past hydration, so "the pass was
- * abandoned" and "the pass ran and deferred the row" stop being the same
- * observation.
- */
 async function seededSource(): Promise<ScriptedRetryStateSource> {
   const source = new ScriptedRetryStateSource([
     makeSyncedSession(DEFERRED_ID, TOP_UPDATED_AT),
@@ -209,7 +146,6 @@ async function seededSource(): Promise<ScriptedRetryStateSource> {
   return source;
 }
 
-/** A source seeded as above, scripted to skew read `onRead`. */
 async function scriptedSource(
   onRead: number,
   reply: unknown
@@ -234,11 +170,6 @@ test("fail closed: a THROWING budget read sends nothing, seeds no budget, and le
   await settle(service);
 
   assert.equal(source.reads, 1, "the budget read ran");
-  // The assertion the whole ticket turns on. Before ISS-8594 the pass continued
-  // past this point with empty budget maps, so the mid-backoff row had no
-  // deadline deferring it, was selected immediately, and its next rejection
-  // recomputed `attempt_count` as 1 — dodging the persisted backoff AND the
-  // dead-letter cap together.
   assert.deepEqual(
     sentIds(sent),
     [],
@@ -248,9 +179,6 @@ test("fail closed: a THROWING budget read sends nothing, seeds no budget, and le
 });
 
 test("fail closed: an UNREADABLE budget reply sends nothing, for every unreadable shape", async () => {
-  // Both doors into the same state, neither of which throws: a reply that is not
-  // an array at all, and an array of rows this build cannot parse. The second is
-  // the one a version-skewed peer actually produces.
   const unreadable: readonly unknown[] = [
     { rows: [] },
     [{ id: 7, attemptCount: "4", nextAttemptAt: 0 }],
@@ -274,15 +202,6 @@ test("fail closed: an UNREADABLE budget reply sends nothing, for every unreadabl
 });
 
 test("fail closed: the next tick RECOVERS — the pass runs and sends, and the deferred row stays deferred by its persisted deadline", async () => {
-  // The failure must be transient-recoverable, not a wedge: the identity was
-  // left un-hydrated, so a later tick re-reads. Recovery is asserted on the
-  // SEND, not on the read count — a permanently-wedged lane re-reads on every
-  // tick too, and `sentIds === []` plus a retained pending row are both equally
-  // true of a wedge, so a case pinned on those three would pass unchanged if
-  // recovery never happened. `FRESH_ID` is past the cursor and carries no
-  // budget, so it can only reach the transport from a pass that got past
-  // hydration; `DEFERRED_ID` staying behind is what proves the recovered budget
-  // was actually seeded rather than skipped.
   const source = await scriptedSource(1, { rows: [] });
   const sent: AgentSessionSyncBatch[] = [];
   const service = makeAcceptingService(source, sent);
@@ -314,13 +233,6 @@ test("fail closed: the next tick RECOVERS — the pass runs and sends, and the d
 });
 
 test("fail closed: a THROWING read abandons the pass WITHOUT claiming the peer answered a bad shape", async () => {
-  // The two doors into `ReadFailed` are not the same event. The unreadable arm
-  // is reported by the boundary reader as a refused REPLY; a throw produced no
-  // reply to refuse, and that facet's message says one was. Attributing a thrown
-  // read to it would put a false claim on a monitored facet — the shape of
-  // defect this ticket exists to remove — so the throw arm abandons the pass and
-  // leaves the wedge to `detectNoProgressStall`, which reads the lane's durable
-  // remainder rather than anything this pass touched.
   const events = captureTelemetry();
   const source = await seededSource();
   source.script = (readIndex) => {
@@ -345,13 +257,6 @@ test("fail closed: a THROWING read abandons the pass WITHOUT claiming the peer a
 });
 
 test("fail closed: a PERSISTENT failure reports once per window, not once per 5s tick", async () => {
-  // ISS-8594 made a failed budget read retract the once-per-identity marker, so
-  // the read now re-runs on EVERY tick instead of once per identity. Without a
-  // throttle that is ~12 `severity: "error"` emissions a minute, per device, for
-  // as long as the fault lasts — on the facet whose whole purpose is to be
-  // alertable. `resumeSessionOutboxEngineState`'s own warn is deliberately still per
-  // tick — pinned in `db-host-reply-boundary.test.ts` — and only the monitored
-  // emit is bounded; the reporter itself writes no local line at all.
   const events = captureTelemetry();
   const source = await seededSource();
   source.script = () => ({ rows: [] });
@@ -375,12 +280,6 @@ test("fail closed: a PERSISTENT failure reports once per window, not once per 5s
 });
 
 test("fail closed: a failed PENDING-IDS read abandons the pass too — the third abort condition", async () => {
-  // `requeueResumeOutboxIds` answers `false` for a thrown or unreadable
-  // `loadPendingOutboxIds` reply, and ISS-8594 changed what that `false` costs:
-  // the caller now abandons the pass on it, where before it only left the
-  // identity un-hydrated and ran on to selection. `FRESH_ID` is the observable —
-  // it needs no resume state of its own, so a pass that carried on would have
-  // delivered it.
   const source = await seededSource();
   let idReads = 0;
   source.loadPendingOutboxIds = (): string[] => {
@@ -411,9 +310,6 @@ test("fail closed: a failed PENDING-IDS read abandons the pass too — the third
 });
 
 test("fail closed: a healthy EMPTY outbox still lets the pass proceed and SEND (positive sibling)", async () => {
-  // Without this the suite passes with the lane hard-wired off. An empty budget
-  // is a real answer — nothing is mid-backoff — and must not read as a failed
-  // read, so a fresh session enqueued this tick has to reach the cloud.
   const source = new ScriptedRetryStateSource([
     makeSyncedSession("fresh-1", TOP_UPDATED_AT),
   ]);

@@ -1,11 +1,5 @@
 import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
 
-// Status display config (PRD-495). Documents (PRD/IMPLEMENTATION_PLAN/TEMPLATE)
-// and Features (FEATURE) carry disjoint status vocabularies. Single-artifact
-// editors and per-type pickers use the per-vocabulary maps; the mixed
-// documents table (which renders both kinds) uses the combined ARTIFACT_STATUS_LABELS
-// map for lookup since the two sets overlap only on IN_REVIEW (identically).
-
 export const DOCUMENT_STATUS_LABELS: Record<DocumentStatus, string> = {
   [DocumentStatus.Draft]: "Draft",
   [DocumentStatus.InReview]: "In Review",

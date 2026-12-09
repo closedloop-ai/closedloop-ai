@@ -77,10 +77,6 @@ const UPLOAD_ID = "iss12552-upload";
 const PLAN_END_OFFSET = 1000;
 const CRC = "crc-iss12552";
 
-/**
- * ISS-12552: an API-key transcript completion records one
- * Desktop sync receipt in the completion's transaction, before any S3 call.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 transcript complete receipts",
   () => {
@@ -111,7 +107,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         receiptRouteParams({})
       );
 
-      // The lane answers a transaction that threw with its retryable 503.
       expect(response.status).toBe(503);
       expect(forcedReceiptFailures()).toBe(1);
       expect(s3.listParts).not.toHaveBeenCalled();
@@ -256,7 +251,6 @@ function completeRequest(
   });
 }
 
-/** A transcript row mid-upload, as a sync plan leaves it. */
 async function seedPendingUpload(world: DesktopReceiptWorld): Promise<string> {
   const computeTargetId = await seedOwnedComputeTarget(world);
   await withDb((db) =>

@@ -4,33 +4,15 @@ import ts from "typescript6";
 import { collectTsFiles } from "./collect-ts-files.js";
 import { parseTypeScriptFile } from "./ts-ast.js";
 
-/**
- * AST plumbing for the guards that keep a blocking function off the Desktop
- * main thread (ISS-11596's binary resolvers, ISS-12120's Keychain probe).
- *
- * A guard names the blocking functions by the module basename that exports
- * them and the file that defines them. {@link collectSymbolUses} binds them the
- * way `scripts/lint/rules/no-desktop-main-sync-exec.ts` binds child-process
- * calls (a named import, aliased or not, a member access on a namespace import,
- * and, inside a defining module, the local declaration) and reports each use
- * with the function it sits in. {@link mainImportClosure} answers which source
- * files the Electron main process actually loads, so a guard can check that a
- * site it allows as "off the main thread" really is.
- */
-
-/** Module basename (as imported, `.js` suffix) to the guarded names it exports. */
 export type GuardedModules = Readonly<Record<string, readonly string[]>>;
 
 export type SymbolUse = {
-  /** Path under `src`, `/`-separated. */
   file: string;
-  /** Name of the innermost named function around the use, or `<module>`. */
   enclosing: string;
   symbol: string;
   line: number;
 };
 
-/** Which uses to report: call sites only, or every value reference. */
 export const SymbolUseKind = {
   Calls: "calls",
   References: "references",
@@ -42,7 +24,6 @@ type Bindings = {
   namespaces: Map<string, string>;
 };
 
-/** Local names bound to each guarded symbol in `source`, plus namespace bindings. */
 function guardedBindings(
   source: ts.SourceFile,
   modules: GuardedModules,
@@ -86,7 +67,6 @@ function guardedBindings(
   return { named, namespaces };
 }
 
-/** The guarded symbol `expression` names, if it names one. */
 function guardedSymbol(
   expression: ts.Expression,
   bindings: Bindings,
@@ -106,8 +86,10 @@ function guardedSymbol(
   return undefined;
 }
 
-/** The name a function-like node is known by, if it has one. */
-function functionName(node: ts.Node, parentName: string | null): string | null {
+export function functionName(
+  node: ts.Node,
+  parentName: string | null
+): string | null {
   if (
     (ts.isFunctionDeclaration(node) ||
       ts.isMethodDeclaration(node) ||
@@ -126,11 +108,6 @@ function functionName(node: ts.Node, parentName: string | null): string | null {
   return null;
 }
 
-/**
- * Whether a child of `parent` can be a value reference. Type positions, import
- * and export clauses, declaration names, object-literal keys and the member
- * name of a property access are not.
- */
 function childCanReference(parent: ts.Node, child: ts.Node): boolean {
   if (
     ts.isTypeNode(parent) ||
@@ -161,12 +138,6 @@ function childCanReference(parent: ts.Node, child: ts.Node): boolean {
   );
 }
 
-/**
- * Collect the uses of the guarded symbols in one parsed file. With
- * `SymbolUseKind.References`, a value passed along (`{ detect }`, `a ?? b`,
- * an argument) counts as well as a call, because a blocking function handed
- * to another module runs wherever that module calls it.
- */
 export function collectSymbolUses(
   source: ts.SourceFile,
   relativeFile: string,
@@ -184,7 +155,6 @@ export function collectSymbolUses(
   const found: SymbolUse[] = [];
   const stack: string[] = [];
   const references = options.kind === SymbolUseKind.References;
-  /** The guarded symbol `node` uses, if it is a use of the requested kind. */
   const symbolUsedBy = (node: ts.Node): string | undefined => {
     if (!references) {
       return ts.isCallExpression(node)
@@ -198,19 +168,16 @@ export function collectSymbolUses(
       ? guardedSymbol(node, bindings, options.modules)
       : undefined;
   };
-  // `parseTypeScriptFile` builds no parent pointers, so the walk carries the
-  // variable name an arrow or function expression is assigned to.
   const visit = (node: ts.Node, assignedName: string | null): void => {
     const symbol = symbolUsedBy(node);
     if (symbol !== undefined) {
       found.push({
         file: relativeFile,
-        enclosing: stack.at(-1) ?? "<module>",
+        enclosing: stack.at(-1) ?? MODULE_SCOPE,
         symbol,
         line:
           source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
       });
-      // A reference is a leaf; a call still has arguments to walk.
       if (references) {
         return;
       }
@@ -238,11 +205,9 @@ export function collectSymbolUses(
   return found;
 }
 
-/** Prisma-generated client code: machine-owned, and it never imports a guarded symbol. */
 const GENERATED_SEGMENT = `${path.sep}generated${path.sep}`;
 const DECLARATION_FILE = ".d.ts";
 
-/** Parse every source file under `roots`, keyed by its `/`-separated path under `srcDir`. */
 export function scanSourceFiles(
   srcDir: string,
   roots: readonly string[]
@@ -280,7 +245,6 @@ function resolveRelative(fromFile: string, specifier: string): string | null {
   return null;
 }
 
-/** Whether an import declaration loads its module at runtime. */
 function importsAtRuntime(statement: ts.ImportDeclaration): boolean {
   const clause = statement.importClause;
   if (clause === undefined) {
@@ -301,23 +265,12 @@ function importsAtRuntime(statement: ts.ImportDeclaration): boolean {
   return true;
 }
 
-/** Relative specifiers `source` loads at runtime, dynamic `import("…")` included. */
 function runtimeSpecifiers(source: ts.SourceFile): string[] {
   const specifiers: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isImportDeclaration(node) &&
-      ts.isStringLiteral(node.moduleSpecifier) &&
-      importsAtRuntime(node)
-    ) {
-      specifiers.push(node.moduleSpecifier.text);
-    } else if (
-      ts.isExportDeclaration(node) &&
-      !node.isTypeOnly &&
-      node.moduleSpecifier !== undefined &&
-      ts.isStringLiteral(node.moduleSpecifier)
-    ) {
-      specifiers.push(node.moduleSpecifier.text);
+    const staticSpecifier = staticImportSpecifier(node);
+    if (staticSpecifier !== undefined) {
+      specifiers.push(staticSpecifier.text);
     } else if (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
@@ -332,13 +285,6 @@ function runtimeSpecifiers(source: ts.SourceFile): string[] {
   return specifiers;
 }
 
-/**
- * Every source file the module at `entry` loads at runtime, transitively,
- * following static imports, re-exports and literal dynamic `import("…")`, and
- * skipping type-only imports. The Desktop main entry loads almost everything
- * through `await import("./startup.js")`, so a static-only walk from it sees a
- * handful of files; this one follows that edge. Absolute paths.
- */
 export function mainImportClosure(entry: string): Set<string> {
   const seen = new Set<string>();
   const pending = [entry];
@@ -355,4 +301,27 @@ export function mainImportClosure(entry: string): Set<string> {
     }
   }
   return seen;
+}
+
+export const MODULE_SCOPE = "<module>";
+
+export function staticImportSpecifier(
+  node: ts.Node
+): ts.StringLiteral | undefined {
+  if (
+    ts.isImportDeclaration(node) &&
+    ts.isStringLiteral(node.moduleSpecifier) &&
+    importsAtRuntime(node)
+  ) {
+    return node.moduleSpecifier;
+  }
+  if (
+    ts.isExportDeclaration(node) &&
+    !node.isTypeOnly &&
+    node.moduleSpecifier !== undefined &&
+    ts.isStringLiteral(node.moduleSpecifier)
+  ) {
+    return node.moduleSpecifier;
+  }
+  return undefined;
 }

@@ -1,13 +1,3 @@
-/**
- * Guards the premise every ISS-6742 origin fixture rests on.
- *
- * The route suites assert that `UNTRUSTED_ORIGIN` is rejected. That proves
- * nothing unless the origin really is off the allowlist, so this pins the
- * fixtures against the real `canonicalizeTrustedOrigin`. If a future allowlist
- * change (a new configured origin, a widened preview suffix) makes the attacker
- * origin trusted, this fails here rather than silently draining the assertions
- * in five other files.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalizeTrustedOrigin } from "@/lib/auth/canonical-trusted-origin";
 import {

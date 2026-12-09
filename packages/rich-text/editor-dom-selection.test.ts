@@ -553,16 +553,13 @@ describe("synchronizeEditorDomSelection", () => {
     if (!(paragraph && native)) {
       throw new Error("Editor fixture paragraph/native selection missing");
     }
-    // Pins current behavior. Looks wrong: the native range is the second image
-    // (7..8) but the model stays on the first (6), so a copy takes the image the
-    // user did not select. canReplaceNodeSelection's `to - from ===
-    // node.nodeSize` clause never checks that the atom is the model's node.
-    native.setBaseAndExtent(paragraph, 2, paragraph, 3);
+    native.setBaseAndExtent(paragraph, 3, paragraph, 4);
     const selection = fixture.view.state.selection;
 
     synchronizeEditorDomSelection(fixture.view, shortcut());
 
-    expect(fixture.view.posAtDOM(paragraph, 2)).toBe(7);
+    expect(fixture.view.posAtDOM(paragraph, 3)).toBe(7);
+    expect(fixture.view.posAtDOM(paragraph, 4)).toBe(8);
     expect(fixture.view.state.selection).toBe(selection);
     expect(fixture.view.state.selection.from).toBe(6);
   });
@@ -583,9 +580,6 @@ describe("synchronizeEditorDomSelection", () => {
     if (!(label && text && native)) {
       throw new Error("Editor fixture atom label/text selection missing");
     }
-    // Pins current behavior. The domAtPos fallback in isNativeDocumentTextPoint
-    // also rejects this endpoint (no node inside a leaf atom DOM contains the
-    // paragraph-level DOM position), so this does not isolate isNativeAtomPoint.
     native.setBaseAndExtent(label, 0, text, 0);
     const selection = fixture.view.state.selection;
 

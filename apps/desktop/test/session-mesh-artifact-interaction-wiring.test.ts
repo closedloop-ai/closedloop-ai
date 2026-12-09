@@ -29,6 +29,16 @@ function promptEvent(prompt: string, sessionId = "session-1") {
   return sessionEvent("UserPromptSubmit", sessionId, { prompt });
 }
 
+let shellCalls = 0;
+function shellEvent(command: string, sessionId = "session-1") {
+  shellCalls += 1;
+  return sessionEvent("PostToolUse", sessionId, {
+    tool_name: "Bash",
+    tool_use_id: `toolu_shell_${shellCalls}`,
+    tool_input: { command },
+  });
+}
+
 const ARTIFACT_UUID = "019ef509-5774-7618-922c-753000d5f079";
 
 function interactions(requests: MeshRequest[]) {
@@ -61,10 +71,13 @@ afterEach(() => {
 });
 
 describe("Session Mesh artifact interaction instrumentation", () => {
-  it("publishes a subject-bearing claim when a session says it is reviewing a pull request", async () => {
+  it("publishes a subject-bearing claim when a session reviews a pull request, not when it is asked to", async () => {
     const harness = createMeshHarness();
     const runtime = harness.runtime();
     await runtime.handle(promptEvent("review PR-8536 for me"));
+    await runtime.whenIdle();
+    expect(interactions(harness.requests)).toEqual([]);
+    await runtime.handle(shellEvent("gh pr review 8536 --approve"));
     await runtime.whenIdle();
     const interaction = published(harness.requests).find(
       (body) => body?.context !== undefined
@@ -74,8 +87,6 @@ describe("Session Mesh artifact interaction instrumentation", () => {
       context: { interaction: SessionMeshArtifactInteraction.Reviewing },
       recipientAgentIds: [],
     });
-    // The whole point: a lifecycle publication carries `symbols: []`, so a
-    // reviewing session had no routing key. This one does.
     expect(interaction?.workspace).toMatchObject({ symbols: ["PR-8536"] });
     expect(interaction?.lineage).toMatchObject({ pullRequest: "#8536" });
     expect(String(interaction?.summary)).toBe("Reviewing PR-8536");
@@ -116,13 +127,9 @@ describe("Session Mesh artifact interaction instrumentation", () => {
   it("re-publishes one subject set under a single idempotency key, so the server records one row", async () => {
     const harness = createMeshHarness();
     const runtime = harness.runtime();
-    await runtime.handle(promptEvent("reviewing ISS-12167"));
-    await runtime.handle(promptEvent("still reviewing ISS-12167"));
+    await runtime.handle(shellEvent("gh pr comment 8536 --body one"));
+    await runtime.handle(shellEvent("gh pr comment 8536 --body two"));
     await runtime.whenIdle();
-    // The ledger's own dedupe only covers an operation still pending, so a
-    // second turn naming the same subject does reach the wire. The key is what
-    // collapses it: `publish` leaves `inserted.count` at 0 and creates no
-    // deliveries (`apps/api/app/session-mesh/service.ts`).
     const keys = new Set(
       published(harness.requests)
         .filter((body) => body?.context !== undefined)
@@ -134,8 +141,8 @@ describe("Session Mesh artifact interaction instrumentation", () => {
   it("keys a different subject set separately", async () => {
     const harness = createMeshHarness();
     const runtime = harness.runtime();
-    await runtime.handle(promptEvent("reviewing ISS-12167"));
-    await runtime.handle(promptEvent("reviewing ISS-10797"));
+    await runtime.handle(shellEvent("gh pr review 8536 --approve"));
+    await runtime.handle(shellEvent("gh pr review 8540 --approve"));
     await runtime.whenIdle();
     const keys = new Set(
       published(harness.requests)
@@ -152,8 +159,6 @@ describe("Session Mesh artifact interaction instrumentation", () => {
     await runtime.handle(promptEvent("what did we decide here"));
     await runtime.whenIdle();
     const latest = presences(harness.requests).at(-1);
-    // Presence is a full overwrite on every event, so a symbol the session
-    // declared on an earlier turn is only routable if it is carried forward.
     expect(latest?.workspace).toMatchObject({
       symbols: ["ISS-12167", "PR-8536"],
     });
@@ -260,7 +265,7 @@ describe("Session Mesh artifact interaction instrumentation", () => {
         tool_input: { file_path: "a.ts" },
       })
     );
-    await runtime.handle(promptEvent("reviewing PR-8536"));
+    await runtime.handle(shellEvent("gh pr review 8536 --approve"));
     await runtime.whenIdle();
     expect(interactions(harness.requests).at(-1)?.workspace).toMatchObject({
       paths: [],
@@ -306,7 +311,7 @@ describe("Session Mesh artifact interaction instrumentation", () => {
       if (first) {
         await runtime.handle(promptEvent(first));
       }
-      await runtime.handle(promptEvent("reviewing ISS-12167"));
+      await runtime.handle(shellEvent("gh pr review 8536 --approve"));
       await runtime.whenIdle();
       const row = interactions(harness.requests).at(-1);
       expect(row?.lineage).toMatchObject({ artifactIds: [] });
@@ -341,8 +346,6 @@ describe("Session Mesh artifact interaction instrumentation", () => {
         paths: ["src/shared.ts"],
       }),
     ];
-    // A prompt event resolves no paths of its own, so the placebo is only
-    // reachable through the paths this session retained from its edit.
     await runtime.handle(promptEvent("continue"));
     await runtime.whenIdle();
     const context = await runtime.handle(sessionEvent("AwaitContext"));

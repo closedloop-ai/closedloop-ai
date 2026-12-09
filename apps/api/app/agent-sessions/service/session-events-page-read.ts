@@ -1,3 +1,8 @@
+import type {
+  SyncedAgentSessionAgent,
+  SyncedAgentSessionEvent,
+  TokenEventCostPoint,
+} from "@repo/api/src/types/agent-session";
 import {
   encodeSessionEventCursor,
   type SessionEventCursor,
@@ -7,50 +12,23 @@ import {
   SESSION_EVENTS_PAGE_LIMIT_BOUNDS,
 } from "@repo/api/src/types/agent-session-events-page";
 import { clampPageLimit } from "@repo/api/src/types/page-limit-bounds";
-import { withDb } from "@repo/database";
-import { toSyncedDetailEvent } from "./synced-payload";
+import { Prisma, withDb } from "@repo/database";
+import { turnItemCostBreakpointsMs } from "@repo/lib/sessions/agent-session-detail-projection";
+import { z } from "zod";
+import { readSessionTokenEventBuckets } from "./session-token-event-buckets";
+import {
+  reconcileAgentRoster,
+  toSyncedAgentRoster,
+  toSyncedDetailEvent,
+} from "./synced-payload";
 
-/**
- * ISS-9857 (PRD-666): one keyset page of a session's raw event stream, the
- * read behind `GET /agent-sessions/[id]/events`. The detail read keeps serving
- * its bounded prefix; this is how a client reaches event 10,001 and beyond.
- *
- * Ordered by `(eventCreatedAt, externalEventId)` — TWO keys where the detail
- * select in `records.ts` orders by three. Its third key, `id`, is unreachable:
- * `@@unique([agentSessionId, externalEventId])` means no two rows of one
- * session share an `externalEventId`, so the second key already decides every
- * tie. Two keys is therefore the same total order, and it is the order the
- * cursor can carry, because a client mints the first cursor from a served
- * event, which has no `id`.
- *
- * The org gate is a SEPARATE statement from the page on purpose. The
- * single-query relation predicate `readSessionTokenEvents` uses (an
- * `artifact.organizationId` clause on the events query) answers a foreign
- * session and an exhausted one with the same empty array, and this route owes
- * a 404 for the first, so the session's membership is decided first and the
- * page is read only for a session the caller may see.
- *
- * Reads one row past `limit` so the probe row, not a count, decides whether a
- * continuation exists. Declaring `nextCursor` in this module is what exempts
- * that `take: limit + 1` from the `no-terminal-cap` and
- * `no-terminal-cap-threaded` source gates: the bound is a request-scoped page
- * size with a continuation the caller can follow, not a terminal ceiling.
- */
 export async function readAgentSessionEventsPage(input: {
   organizationId: string;
   id: string;
   cursor?: SessionEventCursor;
   limit?: number;
 }): Promise<AgentSessionEventsPage | null> {
-  const owned = await withDb((db) =>
-    db.sessionDetail.findFirst({
-      where: {
-        artifactId: input.id,
-        artifact: { is: { organizationId: input.organizationId } },
-      },
-      select: { artifactId: true },
-    })
-  );
+  const owned = await readOwnedSessionBreakpointSources(input);
   if (!owned) {
     return null;
   }
@@ -83,16 +61,22 @@ export async function readAgentSessionEventsPage(input: {
           externalEventId: last.externalEventId,
         })
       : null;
+  const tokenEventCostBuckets = await readPageTokenEventCostBuckets({
+    organizationId: input.organizationId,
+    sessionId: input.id,
+    events,
+    owned,
+    fromMs: input.cursor ? Date.parse(input.cursor.createdAt) : undefined,
+    beforeMs:
+      nextCursor !== null && last ? Date.parse(last.createdAt) : undefined,
+  });
   return {
     events,
     ...(nextCursor === null ? {} : { nextCursor }),
+    tokenEventCostBuckets,
   };
 }
 
-/**
- * Every event that sorts strictly after `cursor` under the read's order: a
- * later timestamp, or the same instant with a greater `externalEventId`.
- */
 function sessionEventCursorWhere(cursor: SessionEventCursor) {
   const at = new Date(cursor.createdAt);
   return {
@@ -101,4 +85,101 @@ function sessionEventCursorWhere(cursor: SessionEventCursor) {
       { eventCreatedAt: at, externalEventId: { gt: cursor.externalEventId } },
     ],
   };
+}
+
+type OwnedSessionBreakpointSources = {
+  agents: SyncedAgentSessionAgent[];
+  messageTimestampsMs: number[];
+};
+
+const ownedSessionRowSchema = z.object({
+  agents: z.unknown(),
+  agentCount: z.number(),
+  messageTimestamps: z.unknown(),
+});
+
+const messageTimestampsSchema = z.array(z.unknown());
+
+/**
+ * The org gate, and the item timestamps a page's buckets must be cut at that
+ * the page's own events do not carry: the roster's and every metadata
+ * message's. Only the message timestamps leave the database, never the
+ * metadata blob a page walk would otherwise re-read once per page.
+ */
+async function readOwnedSessionBreakpointSources(input: {
+  organizationId: string;
+  id: string;
+}): Promise<OwnedSessionBreakpointSources | null> {
+  const rows = await withDb((db) =>
+    db.$queryRaw<unknown[]>(Prisma.sql`
+      SELECT
+        detail.agents AS "agents",
+        detail.agent_count AS "agentCount",
+        jsonb_path_query_array(
+          coalesce(detail.metadata, '{}'::jsonb),
+          '$.messages[*].timestamp'
+        ) AS "messageTimestamps"
+      FROM session_detail detail
+      JOIN artifacts artifact ON artifact.id = detail.artifact_id
+      WHERE detail.artifact_id = ${input.id}::uuid
+        AND artifact.organization_id = ${input.organizationId}::uuid
+    `)
+  );
+  const row = ownedSessionRowSchema.safeParse(rows[0]);
+  if (!row.success) {
+    return null;
+  }
+  const timestamps = messageTimestampsSchema.safeParse(
+    row.data.messageTimestamps
+  );
+  return {
+    agents: reconcileAgentRoster(
+      toSyncedAgentRoster(row.data.agents),
+      row.data.agentCount
+    ).agents,
+    messageTimestampsMs: (timestamps.success ? timestamps.data : []).flatMap(
+      (timestamp) => {
+        const text = z.string().safeParse(timestamp);
+        const ms = text.success ? Date.parse(text.data) : Number.NaN;
+        return Number.isFinite(ms) ? [ms] : [];
+      }
+    ),
+  };
+}
+
+/**
+ * The page's slice of the token-event stream: from the cursor's event to this
+ * page's last event (the next cursor), so consecutive pages and the detail's
+ * prefix buckets tile the stream with no event counted twice.
+ */
+async function readPageTokenEventCostBuckets(input: {
+  organizationId: string;
+  sessionId: string;
+  events: readonly SyncedAgentSessionEvent[];
+  owned: OwnedSessionBreakpointSources;
+  fromMs: number | undefined;
+  beforeMs: number | undefined;
+}): Promise<TokenEventCostPoint[]> {
+  const breakpointsMs = [
+    ...turnItemCostBreakpointsMs({
+      events: input.events,
+      agents: input.owned.agents,
+    }),
+    ...input.owned.messageTimestampsMs,
+  ];
+  const buckets = await readSessionTokenEventBuckets({
+    organizationId: input.organizationId,
+    sessions: [
+      {
+        sessionId: input.sessionId,
+        breakpointsMs,
+        ...(input.fromMs === undefined ? {} : { fromMs: input.fromMs }),
+        ...(input.beforeMs === undefined ? {} : { beforeMs: input.beforeMs }),
+      },
+    ],
+  });
+  return (buckets.get(input.sessionId) ?? []).map(({ tMs, costUsd }) => ({
+    tMs,
+    costUsd,
+  }));
 }

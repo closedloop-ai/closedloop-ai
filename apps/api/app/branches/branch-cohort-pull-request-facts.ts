@@ -7,11 +7,6 @@ import {
 } from "@repo/lib/branches/branch-pull-request-metrics";
 import { readPullRequestMetricFacts } from "./branch-pull-request-window-metrics";
 
-/**
- * Median PR size and Merge rate for an exact branch cohort, over every window
- * the metric fold will ask about. The windows are resolved by the fold's own
- * function from the fold's own inputs, so a window it asks for always has facts.
- */
 export function readCohortPullRequestFacts(
   organizationId: string,
   branchIds: readonly string[],

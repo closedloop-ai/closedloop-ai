@@ -13,8 +13,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       handler({ user: mocks.user, clerkUserId: null }, request),
 }));
 
-// ISS-7097: the reason vocabulary lives in its own leaf module now, so this
-// mock no longer has to hand-copy it to satisfy the route helper's import.
 vi.mock("../service", () => ({
   transcriptSyncService: {
     markPermanentlySkipped: mocks.markPermanentlySkipped,
@@ -62,15 +60,11 @@ describe("POST /desktop/transcripts/skip", () => {
         organizationId: "org-1",
         userId: "user-1",
       }),
-      // ISS-12552: a session caller records nothing, so no record callback.
       undefined
     );
   });
 
   it("accepts the retries_exhausted reason through the request schema (ISS-4621)", async () => {
-    // The consecutive-failure dead-letter emits this reason; a schema/contract
-    // drift here would leave exhausted rows retrying forever while the desktop
-    // unit tests (which fake the client) stay green.
     const value = {
       status: "skipped",
       permanentFailureReason: "retries_exhausted",

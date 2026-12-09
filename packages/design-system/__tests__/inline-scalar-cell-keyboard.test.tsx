@@ -12,13 +12,6 @@ import {
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9490 — where focus goes when a keyboard user finishes with an inline
- * scalar field. Each case asserts the ELEMENT that holds focus afterwards,
- * because the defect is focus landing on `<body>` (or bouncing back into the
- * field), which a commit assertion alone cannot see.
- */
-
 type Row = { id: string; name: string; estimate: string; note: string };
 
 const ROWS: Row[] = [
@@ -42,7 +35,6 @@ function ControlledCell({
   initial: string;
   onCommit: (next: string) => void;
   type?: "number" | "text";
-  /** False for a host that accepts a commit without handing `value` back yet. */
   echoes?: boolean;
 }>) {
   const [value, setValue] = useState(initial);
@@ -52,9 +44,6 @@ function ControlledCell({
     }
     onCommit(next);
   };
-  // ISS-9590: a numeric cell carries its refusal words or it does not compile,
-  // so the harness no longer takes them as an option — the wordless variant
-  // these cases used to be able to render is gone.
   if (type === "number") {
     return (
       <InlineScalarCell
@@ -100,7 +89,6 @@ function renderGrid(type?: "number" | "text", echoes = true) {
   return { onCommit };
 }
 
-/** Enter the cell the way a keyboard user does, and return its field. */
 function enterField(name: string): HTMLElement {
   const field = screen.getByRole("textbox", { name });
   act(() => cellOf(field).focus());
@@ -172,8 +160,6 @@ describe("InlineScalarCell in a navigable grid", () => {
     expect(onCommit).toHaveBeenLastCalledWith("9");
   });
 
-  // F-1 ruling (2026-10-20): focus still on the field's own cell after Enter is
-  // the edit's, so a refusal returns it to the field, as the title hosts do.
   it("returns focus to the field when a refusal lands while its grid cell holds focus", async () => {
     let rejectCommit: ((reason: unknown) => void) | undefined;
     const onCommit = vi.fn(
@@ -250,8 +236,6 @@ describe("InlineScalarCell in a navigable grid", () => {
     );
 
     fireEvent.change(field, { target: { value: "9" } });
-    // `false` means the handler called `preventDefault`: the grid moved focus
-    // itself instead of leaving Tab to walk out of the grid.
     expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(false);
 
     expect(onCommit).toHaveBeenCalledWith("9");
@@ -342,8 +326,6 @@ describe("InlineScalarCell in a navigable grid", () => {
 });
 
 describe("InlineScalarCell validity on an empty number", () => {
-  // `value` reads "" both when the field is empty and when it holds `12e`, so
-  // React fires no `onChange` for either move; only the native input sees it.
   it("marks and clears invalid input that never changes the value", async () => {
     renderGrid("number");
     fireEvent.click(
@@ -370,13 +352,10 @@ describe("InlineScalarCell validity on an empty number", () => {
   });
 });
 
-/** Enter a numeric cell and leave it holding input the browser cannot parse. */
 function typeUnparseableNumber(name: string): HTMLElement {
   const field = screen.getByRole("spinbutton", { name });
   act(() => cellOf(field).focus());
   fireEvent.keyDown(cellOf(field), { key: "Enter" });
-  // The browser blanks `value` for `12e` and sets `badInput`. jsdom does not
-  // compute validity, so it is stubbed here.
   Object.defineProperty(field, "validity", {
     configurable: true,
     value: { badInput: true },

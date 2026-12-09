@@ -1,6 +1,5 @@
 import { ArtifactSubtype, ArtifactType } from "@repo/api/src/types/artifact";
 import { ArtifactDateField } from "@repo/api/src/types/artifact-date-filter";
-import { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
 import { DISPLAYED_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
@@ -15,6 +14,7 @@ import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
+import { createDbProducesLink } from "@/__tests__/support/artifacts/artifact-hierarchy.test-db";
 import {
   readBoardRoots,
   seedBoardRoot,
@@ -27,15 +27,8 @@ import { createCommittedTestOrganizationTracker } from "../utils/db-helpers";
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-// The board read opens its own RepeatableRead transaction, so its rows must be
-// committed rather than held in an ambient rollback transaction.
 const organizations = createCommittedTestOrganizationTracker();
 
-/**
- * ISS-12929 (724-F5): the board filters and pages in the database, inside one
- * snapshot, so a filter never needs the browser to drain every page. Each
- * facet keeps the browser predicate's per-kind meaning.
- */
 describe.skipIf(!hasDatabase)("Project artifact board server filters", () => {
   afterEach(() => organizations.cleanup());
 
@@ -96,7 +89,6 @@ describe.skipIf(!hasDatabase)("Project artifact board server filters", () => {
         },
         {
           statusEvidence: BoardStatusEvidence.Stored,
-          statusOrdering: ArtifactSectionOrdering.Vocabulary,
           userId: fixture.userId,
         }
       );
@@ -114,7 +106,6 @@ describe.skipIf(!hasDatabase)("Project artifact board server filters", () => {
         },
         {
           statusEvidence: BoardStatusEvidence.Stored,
-          statusOrdering: ArtifactSectionOrdering.Vocabulary,
           userId: fixture.userId,
         }
       );
@@ -191,8 +182,6 @@ describe.skipIf(!hasDatabase)("Project artifact board server filters", () => {
       const projected = (filters: ProjectArtifactBoardFilters) =>
         readBoardRoots(fixture, filters, 50, BoardStatusEvidence.Projected);
 
-      // Flag off: a status matches inside its own vocabulary, and an
-      // off-vocabulary issue reads as Backlog, as the table folds it.
       expect(
         (await readBoardRoots(fixture, { statuses: [IssueStatus.Todo] }))
           .rootIds
@@ -205,7 +194,6 @@ describe.skipIf(!hasDatabase)("Project artifact board server filters", () => {
         (await readBoardRoots(fixture, { statuses: [DocumentStatus.Draft] }))
           .rootIds
       ).toEqual([branch, prdStoredTodo]);
-      // Flag on: off-vocabulary statuses are the Unknown facet instead.
       expect(
         (await projected({ statuses: [IssueStatus.Backlog] })).rootIds
       ).toEqual([branch]);
@@ -307,6 +295,48 @@ describe.skipIf(!hasDatabase)("Project artifact board server filters", () => {
     });
   });
 
+  it("keeps a completed root while an open descendant survives, as the list does", async () => {
+    await withBoardFixture(organizations, async (fixture) => {
+      const donePrd = await seedBoardRoot(fixture, {
+        name: "Executed PRD",
+        sortOrder: 0,
+        status: DocumentStatus.Executed,
+        subtype: ArtifactSubtype.Prd,
+      });
+      const doneChild = await seedBoardRoot(fixture, {
+        name: "Done child",
+        sortOrder: 1,
+        status: IssueStatus.Done,
+      });
+      const openGrandchild = await seedBoardRoot(fixture, {
+        name: "Open grandchild",
+        sortOrder: 2,
+        status: IssueStatus.InProgress,
+      });
+      const doneIssue = await seedBoardRoot(fixture, {
+        name: "Done issue",
+        sortOrder: 3,
+        status: IssueStatus.Done,
+      });
+      const doneLeaf = await seedBoardRoot(fixture, {
+        name: "Done leaf",
+        sortOrder: 4,
+        status: IssueStatus.Done,
+      });
+      await createDbProducesLink(fixture.organizationId, donePrd, doneChild);
+      await createDbProducesLink(
+        fixture.organizationId,
+        doneChild,
+        openGrandchild
+      );
+      await createDbProducesLink(fixture.organizationId, doneIssue, doneLeaf);
+
+      expect(
+        (await readBoardRoots(fixture, { hideCompletedItems: true })).rootIds
+      ).toEqual([donePrd]);
+    });
+  });
+
   it("narrows every kind by assignee, date window, favorites and search", async () => {
     await withBoardFixture(organizations, async (fixture) => {
       const mine = await seedBoardRoot(fixture, {
@@ -367,7 +397,6 @@ describe.skipIf(!hasDatabase)("Project artifact board server filters", () => {
         (await readBoardRoots(fixture, { favoritesOnly: true })).rootIds
       ).toEqual([theirs]);
 
-      // A document matches its slug; a session matches only its title.
       expect(
         (await readBoardRoots(fixture, { search: "iss-1" })).rootIds
       ).toEqual([mine, unassignedSession]);

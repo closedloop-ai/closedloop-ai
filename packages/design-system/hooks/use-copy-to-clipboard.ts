@@ -2,13 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/**
- * Copies text to the system clipboard and exposes a short-lived
- * `copied` state suitable for icon-swap confirmation. Returns
- * `[copied, copy]` where `copy(value)` resolves to `true` on success
- * and `false` when the clipboard write rejects (permission denied,
- * insecure context, etc.) or `value` is falsy.
- */
 export function useCopyToClipboard(resetDelayMs = 2000) {
   const [copied, setCopied] = useState(false);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

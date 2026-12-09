@@ -1,35 +1,3 @@
-/**
- * @file local-insights-cohort-fusion.test.ts
- * @description ISS-6824 — three local-Insights reads that duplicated a scan
- * their own section already performed now ride on the surviving pass, and the
- * numbers they produce are unchanged. (The third, the Delivery prior-window
- * baseline, was retired by ISS-12902: the Captured PRs KPI is unknown, so there
- * is no baseline count to fuse.)
- *
- * The two:
- *  - Agents "Tool runs": was its own `COUNT(*)` over events⋈sessions; now the
- *    `SUM(COUNT(*)) OVER ()` window total on the `toolUsage` breakdown.
- *  - Utilization "Events": was a correlated `COUNT(*)` subquery inside the
- *    sessions `totals` statement; now the same window total on `eventsByType`.
- *
- * WHAT MAKES THESE ASSERTIONS NON-VACUOUS. Both window totals sit on a
- * statement that ends in `LIMIT`, so the tempting wrong implementation — sum the
- * rows the query returned — is right on a small store and wrong on every real
- * one. Each fixture therefore seeds MORE distinct groups than the limit keeps
- * (22 tools against `LIMIT 20`, 14 event types against `LIMIT 12`) and asserts
- * both that the KPI equals the whole population AND that it is strictly greater
- * than the displayed rows sum to. A fixture with one group per cohort would pass
- * either way. The event-type fixture additionally carries an EMPTY-STRING type,
- * which `GROUP BY` keeps as its own bucket and the limit can discard.
- * (`events.event_type` is `NOT NULL` in the shipped DDL, so a NULL bucket is not
- * reachable from this boundary; `tool_name` is nullable and both its NULL and
- * empty-string rows are seeded — they must stay OUT of the tool total, which is
- * what `toolInvocationPredicate` says and what the retired COUNT did.)
- *
- * Own file rather than an addition to `local-insights-contract.test.ts`, which
- * is in the shrink-only grandfather list in `biome.jsonc`.
- */
-
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import type {
@@ -52,13 +20,10 @@ import { computeLocalInsights } from "../src/main/database/local-insights.js";
 import type { CapturedStatement } from "../src/main/database/prisma-statement-observers.js";
 import { openInsightsDb } from "./local-insights-test-helpers.js";
 
-// Same timezone pin as the sibling Insights suites: the SQL buckets by
-// process-local day, so a fixed non-UTC zone keeps the conversion exercised.
 const ORIGINAL_TZ = process.env.TZ;
 process.env.TZ = "America/Chicago";
 
 afterAll(() => {
-  // Restore EXACTLY: assigning `undefined` would leave the string "undefined".
   if (ORIGINAL_TZ === undefined) {
     Reflect.deleteProperty(process.env, "TZ");
     return;
@@ -67,50 +32,17 @@ afterAll(() => {
 });
 
 const NOW = new Date("2026-06-22T00:00:00.000Z");
-/** Inside the 30-day window. */
 const IN_WINDOW = "2026-06-20T10:00:00.000Z";
-/** Outside every window this suite queries. */
 const OUT_OF_WINDOW = "2025-01-05T10:00:00.000Z";
-/**
- * EXACTLY the current window's lower bound for `NOW` at `InsightsPeriod.Month`
- * — UTC midnight opening the 30th-from-last UTC day (ISS-10583; it was
- * `NOW - 30d` while the window was a rolling instant). The current window is
- * `BETWEEN start AND end` (closed), so a PR observed at this instant belongs to
- * the CURRENT window; the prior window is half-open and closes one ELAPSED span
- * after its own start, so this instant is in neither both nor the prior one.
- * Post-fusion the prior projection is the SOLE source of the captured-PR delta
- * baseline, so that bound is load-bearing and worth a row.
- */
 const WINDOW_LOWER_BOUND = "2026-05-24T00:00:00.000Z";
 
 const IN_SESSION = "fusion-in";
 const OUT_SESSION = "fusion-out";
 const REPO = "org/repo";
 
-/** Production's `toolUsage` cap — more tools than this are seeded on purpose. */
 const TOOL_USAGE_LIMIT = 20;
-/** Production's `eventsByType` cap — more types than this are seeded. */
 const EVENTS_BY_TYPE_LIMIT = 12;
 
-/**
- * The two tables whose duplicated passes this change removed, matched by BARE
- * TABLE NAME.
- *
- * The acceptance criterion is "execute fewer SQLite operations and scan fewer
- * raw rows", and the assertion for it is a COUNT OF PASSES, deliberately not a
- * text fingerprint of the retired statement. A fingerprint keyed on
- * `JOIN sessions es` or `SELECT COUNT(*) AS n FROM events` goes green the moment
- * someone reintroduces the same duplicate pass under a different alias or line
- * wrap — which is exactly the shape a well-meaning future refactor takes, and
- * the value assertions above cannot catch it because a re-added duplicate
- * produces the identical number. The bare table name is alias- and
- * format-agnostic (`FROM artifacts a` contains `FROM artifacts`), so only
- * genuinely adding or removing a pass moves it.
- *
- * Each caller enumerates the statements its number covers. If a legitimately NEW
- * read of one of these tables lands later, raise the count there and name the
- * statement — do not delete the assertion.
- */
 const EVENTS_TABLE = "FROM events";
 const ARTIFACTS_TABLE = "FROM artifacts";
 
@@ -147,22 +79,11 @@ async function seedEvent(
   );
 }
 
-/**
- * `tool i` gets `TOOL_RUN_BASE - i` invocations, so the top-20 cut is
- * deterministic (strictly descending counts, no tie for the boundary) and the
- * two omitted tools carry a known, positive tail.
- */
 const TOOL_COUNT = 22;
 const TOOL_RUN_BASE = 40;
 const toolRuns = (index: number) => TOOL_RUN_BASE - index;
 const toolName = (index: number) => `tool-${String(index).padStart(2, "0")}`;
 
-/**
- * `type i` gets `EVENT_TYPE_BASE - i` events; the LAST index is the
- * EMPTY-STRING type, so it carries the smallest count and the `LIMIT 12`
- * discards it. It is the bucket a "sum the returned rows" total would silently
- * drop, which is why it must be outside the cut rather than inside it.
- */
 const EVENT_TYPE_COUNT = 14;
 const EVENT_TYPE_BASE = 30;
 const EMPTY_EVENT_TYPE_INDEX = EVENT_TYPE_COUNT - 1;
@@ -175,7 +96,6 @@ const eventTypeName = (index: number) =>
 type SeededPr = {
   id: string;
   observedAt: string;
-  /** `[relation, method]` per link. */
   links: readonly (readonly [string, string])[];
 };
 
@@ -210,7 +130,6 @@ const AUTHORED_LINK = [
   ArtifactRefMethod.PrCreateOutput,
 ] as const;
 
-/** Current window: captured PRs, one of them on the window's lower bound. */
 const CURRENT_PRS: readonly SeededPr[] = [
   {
     id: "cur-a",
@@ -239,7 +158,6 @@ const CURRENT_PRS: readonly SeededPr[] = [
   },
 ];
 
-/** Every current-window PR counts, including the one on the window's lower bound. */
 const EXPECTED_CURRENT_CAPTURED = CURRENT_PRS.length;
 function kpiValue(
   response: { kpis: readonly { key: string; value: number | null }[] },
@@ -277,7 +195,6 @@ test("ISS-6824: Agents 'Tool runs' totals every tool group, not the 20 the break
         );
       }
     }
-    // Excluded by `toolInvocationPredicate`: NULL and empty tool names.
     for (let i = 0; i < 5; i++) {
       await seedEvent(
         db,
@@ -288,7 +205,6 @@ test("ISS-6824: Agents 'Tool runs' totals every tool group, not the 20 the break
         IN_WINDOW
       );
     }
-    // Excluded by the window: a real tool run on an out-of-window session.
     for (let i = 0; i < 9; i++) {
       await seedEvent(
         db,
@@ -320,18 +236,12 @@ test("ISS-6824: Agents 'Tool runs' totals every tool group, not the 20 the break
 
     assert.equal(displayed.length, TOOL_USAGE_LIMIT);
     assert.equal(kpiValue(agents, "tool-runs"), expectedTotal);
-    // The whole point: the KPI is NOT what the displayed rows sum to. The
-    // fixture puts two tools outside the cut (TOOL_COUNT > TOOL_USAGE_LIMIT), so
-    // `omittedTail` is a real, positive number of runs the chart never shows.
     assert.equal(expectedTotal - displayedTotal, omittedTail);
-    // The breakdown itself is unchanged — busiest tool first, real counts.
     assert.deepEqual(
       [displayed[0]?.key, displayed[0]?.value],
       [toolName(0), toolRuns(0)]
     );
 
-    // The Agents section now walks `events` TWICE, not three times: the
-    // `toolUsage` breakdown that carries this KPI, and `toolRunsOverTime`.
     assert.equal(countPassesOver(captured, EVENTS_TABLE), 2);
   } finally {
     await prisma.disconnect();
@@ -340,17 +250,6 @@ test("ISS-6824: Agents 'Tool runs' totals every tool group, not the 20 the break
   }
 });
 
-/*
- * The zero-population pair below does NOT re-prove the window total — at zero
- * rows the old per-statement COUNT and the new window total both read 0, so
- * these two pass with and against the change. What they DO pin is the row-SHAPE
- * hazard the change introduced: each KPI moved from a statement that always
- * returns exactly one row (`SELECT COUNT(*) …`) to one that can return NONE
- * (`GROUP BY … LIMIT n`). Drop the optional chaining in `toolUsage[0]?.total` /
- * `eventsByType[0]?.total` and only these two go red; every other test in this
- * file has a row at index 0. That is a narrower claim than the tests above, and
- * it is the whole claim.
- */
 test("ISS-6824: Agents 'Tool runs' reads 0, not a throw, when the breakdown returns no rows", async () => {
   const { dir, db, prisma } = await openInsightsDb(
     "local-insights-fusion-tools-empty-"
@@ -425,8 +324,6 @@ test("ISS-6824: Utilization 'Events' totals every event-type group, including th
     assert.equal(displayed.length, EVENTS_BY_TYPE_LIMIT);
     assert.equal(kpiValue(utilization, "events"), expectedTotal);
     assert.ok(expectedTotal - displayedTotal > 0);
-    // The empty-string type is a real GROUP BY bucket the LIMIT discarded, and
-    // it is still inside the total.
     assert.ok(
       !displayed.some(
         (row) => row.key === eventTypeName(EMPTY_EVENT_TYPE_INDEX)
@@ -435,12 +332,8 @@ test("ISS-6824: Utilization 'Events' totals every event-type group, including th
     assert.ok(
       expectedTotal - displayedTotal >= eventTypeRuns(EMPTY_EVENT_TYPE_INDEX)
     );
-    // Dropping the correlated subquery left the sessions aggregates alone.
     assert.equal(kpiValue(utilization, "sessions"), 1);
 
-    // The Utilization section now walks `events` TWICE, not three times: the
-    // `eventsByType` breakdown that carries this KPI, and the per-day event
-    // volume series. The sessions `totals` statement no longer touches it.
     assert.equal(countPassesOver(captured, EVENTS_TABLE), 2);
   } finally {
     await prisma.disconnect();
@@ -493,25 +386,14 @@ test("ISS-12902: Delivery 'Captured PRs' is unknown and no prior-window count is
       NOW
     );
 
-    // Operator ruling (ISS-12902): the captured-PR count is unknown, with no
-    // delta. The gated current-window population is still observable through
-    // the coverage count, which is taken of the same rows.
     const capturedKpi = delivery.kpis.find((entry) => entry.key === "merged");
     assert.equal(capturedKpi?.value, null);
-    // Review thread (tamsinb): `deltaPct` is the wrong thing to pin here. This
-    // fixture seeds no session before the prior window, so `reportDelta` returns
-    // null for history reasons and a restored `comparableKpi(…, reportDelta(…))`
-    // would keep it null. `deltaBasis` is stamped by the constructor, so it says
-    // which one the producer chose whatever history is seeded.
     assert.equal(capturedKpi?.deltaBasis, KpiDeltaBasis.NotComputed);
     assert.equal(
       delivery.kpis.find((entry) => entry.key === "capturedPrsScanned")?.value,
       EXPECTED_CURRENT_CAPTURED
     );
 
-    // The Delivery section walks `artifacts` FOUR times: the current-window
-    // aggregate, the day trend, the time-to-PR latency ranking and the
-    // earliest-record probe.
     assert.equal(countPassesOver(captured, ARTIFACTS_TABLE), 4);
   } finally {
     await prisma.disconnect();

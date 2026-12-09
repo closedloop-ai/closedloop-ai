@@ -4,13 +4,7 @@ import { join } from "node:path";
 import { test } from "vitest";
 
 const RENDERER_ROOT = join(import.meta.dirname, "..", "src", "renderer");
-// FEA-2923: the standalone `derived/desktop-derived-telemetry-view.tsx` route
-// body was removed when Packs-Lab / derived pages were folded into the unified
-// Agents workspace; the surviving route bodies still carry the guard's intent.
-const ROUTE_BODY_FILES = [
-  join(RENDERER_ROOT, "App.tsx"),
-  join(RENDERER_ROOT, "components", "features", "CoreFeaturesView.tsx"),
-];
+const ROUTE_BODY_FILES = [join(RENDERER_ROOT, "App.tsx")];
 const LEGACY_AGGREGATE_RENDERER_RE =
   /window\.desktopApi\.db\.(?:getWorkflowData|getTools|getSubAgents)|\bgetWorkflowData\b|\bgetTools\b|\bgetSubAgents\b/;
 const FORBIDDEN_SHARED_ROUTE_EXPANSION_RE =

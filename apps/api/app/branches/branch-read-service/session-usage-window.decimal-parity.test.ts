@@ -5,24 +5,12 @@ import {
   windowedSpendBySession,
 } from "./session-usage-window";
 
-// A Prisma Decimal-like value: the production `estimatedCost` field is typed
-// `{ toString(): string } | number | null`, so a stub with a `.toString()` is a
-// faithful stand-in for the real Decimal without pulling in the runtime.
 function decimalLike(value: string): { toString(): string } {
   return { toString: () => value };
 }
 
 const sessionId = "session-1";
 
-// Regression pin for the drift surface the ISS-4697 move opened: the windowed
-// per-event spend path (`windowedSpendBySession` → `numberFromDecimal`) and the
-// lifetime session-total path (`resolveSessionSpend`/`branch-read-service` →
-// `numberFromDecimal`) now both price cost through the SINGLE exported
-// `numberFromDecimal`. Before consolidation the file carried a byte-identical
-// private `decimalToNumber` twin, so hardening one path for Decimal precision or
-// a non-finite floor and not the other would have made the same branch report
-// two different costs. These tests assert the two paths agree on the same
-// Decimal input, so any future divergence fails here rather than in the UI.
 describe("branch session-usage Decimal→number parity", () => {
   it("prices a Decimal-like estimatedCost identically for both spend paths", () => {
     const cost = decimalLike("1.234567");
@@ -36,11 +24,9 @@ describe("branch session-usage Decimal→number parity", () => {
       estimatedCost: cost,
     };
 
-    // Windowed path, with an open window so the single event is fully counted.
     const windowed = windowedSpendBySession([event], undefined);
     const windowedCost = windowed.get(sessionId)?.estimatedCostUsd;
 
-    // Lifetime path helper used by resolveSessionSpend / branch-read-service.
     const lifetimeCost = numberFromDecimal(cost);
 
     expect(windowedCost).toBe(lifetimeCost);

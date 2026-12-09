@@ -1,8 +1,3 @@
-/**
- * ISS-12251 (PLN-2176 T-6.7): which incoming `createdAt` values the ingest may
- * store. The bounds are the plan's: after 2015-01-01, not after the sync
- * timestamp. Everything else is dropped and reported, never clamped.
- */
 import { describe, expect, it } from "vitest";
 import { resolveIncomingSessionCreatedAt } from "./session-created-at";
 

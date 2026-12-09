@@ -1,10 +1,3 @@
-/**
- * T-4.3: Onboarding binary path configuration tests.
- *
- * These tests cover the SettingsStore.patchBinaryPaths behavior used by the
- * desktop:complete-onboarding IPC handler when binaryPaths is provided.
- */
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,8 +34,6 @@ function makeTempStore(initial: Record<string, unknown> = {}): {
   return { store, tmpDir };
 }
 
-// --- patchBinaryPaths: write and read ---
-
 test("patchBinaryPaths persists claude and git paths", () => {
   const { store } = makeTempStore();
   store.patchBinaryPaths({
@@ -56,7 +47,6 @@ test("patchBinaryPaths persists claude and git paths", () => {
 
 test("patchBinaryPaths: completing onboarding with binaryPaths persists them", () => {
   const { store } = makeTempStore();
-  // Simulate what the IPC handler does: filter non-blank keys and patch
   const binaryPaths = {
     claude: "/absolute/path/to/claude",
     gh: "/usr/local/bin/gh",
@@ -82,14 +72,12 @@ test("patchBinaryPaths: completing onboarding with binaryPaths persists them", (
 
 test("patchBinaryPaths: completing onboarding without binaryPaths writes nothing", () => {
   const { store } = makeTempStore();
-  // No binaryPaths in payload -- getBinaryPaths returns empty object
   const paths = store.getBinaryPaths();
   assert.deepEqual(paths, {});
 });
 
 test("patchBinaryPaths: empty string values are excluded before patching", () => {
   const { store } = makeTempStore();
-  // Simulate IPC handler: empty strings are skipped, not passed to patch
   const binaryPaths = { claude: "", git: "/usr/bin/git" };
   const patch: Partial<Record<CliBinaryTool, string | null>> = {};
   for (const key of CLI_BINARY_TOOLS) {

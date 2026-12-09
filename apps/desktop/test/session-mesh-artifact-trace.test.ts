@@ -28,33 +28,37 @@ function promptEvent(prompt: string): SessionMeshHookEvent {
 }
 
 describe("sessionMeshTraceSubjects", () => {
-  it("classifies a review of a pull request and carries its routing keys", () => {
+  it("records a prompt's review as intent, carries its routing keys and claims nothing", () => {
     const trace = subjectsOf(
       promptEvent("please review PR-8536 before I enqueue it")
     );
-    expect(trace.interaction).toBe(SessionMeshArtifactInteraction.Reviewing);
+    expect(trace.claims).toEqual([]);
+    expect(trace.statedIntent).toEqual({
+      interaction: SessionMeshArtifactInteraction.Reviewing,
+      subjects: ["PR-8536"],
+    });
     expect(trace.symbols).toContain("PR-8536");
     expect(trace.pullRequest).toBe("#8536");
   });
 
-  it("classifies implementing, planning and found dependencies distinctly", () => {
-    expect(subjectsOf(promptEvent("implement ISS-12167 now")).interaction).toBe(
-      SessionMeshArtifactInteraction.Implementing
-    );
-    expect(subjectsOf(promptEvent("let's plan PRD-567")).interaction).toBe(
-      SessionMeshArtifactInteraction.Planning
-    );
+  it("states implementing and planning as intent and publishes a found dependency", () => {
     expect(
-      subjectsOf(promptEvent("ISS-12167 is blocked by ISS-10797")).interaction
+      subjectsOf(promptEvent("implement ISS-12167 now")).statedIntent
+        ?.interaction
+    ).toBe(SessionMeshArtifactInteraction.Implementing);
+    expect(
+      subjectsOf(promptEvent("let's plan PRD-567")).statedIntent?.interaction
+    ).toBe(SessionMeshArtifactInteraction.Planning);
+    expect(
+      subjectsOf(promptEvent("ISS-12167 is blocked by ISS-10797")).claims[0]
+        ?.interaction
     ).toBe(SessionMeshArtifactInteraction.DependencyFound);
   });
 
   it("ranks a found dependency above the implementing verb in one prompt", () => {
-    // Precedence the table encodes: the dependency is the fact a peer cannot
-    // derive for themselves, so it wins over the generic verb beside it.
     expect(
-      subjectsOf(promptEvent("implement ISS-1 — it depends on ISS-2"))
-        .interaction
+      subjectsOf(promptEvent("implement ISS-1 — it depends on ISS-2")).claims[0]
+        ?.interaction
     ).toBe(SessionMeshArtifactInteraction.DependencyFound);
   });
 
@@ -62,7 +66,7 @@ describe("sessionMeshTraceSubjects", () => {
     const trace = subjectsOf(
       promptEvent("please review this and implement the fix")
     );
-    expect(trace.interaction).toBeNull();
+    expect(trace.claims).toEqual([]);
     expect(trace.symbols).toEqual([]);
   });
 
@@ -77,12 +81,10 @@ describe("sessionMeshTraceSubjects", () => {
         tool_input: { summary: "reviewing ISS-12167" },
       },
     });
-    expect(trace.interaction).toBeNull();
+    expect(trace.claims).toEqual([]);
   });
 
   it("mines a gh pr command typed into a prompt", () => {
-    // The prompt is the only path a `gh pr` command reaches this runtime by:
-    // the installed PreToolUse matcher never fires on Bash.
     const trace = subjectsOf(
       promptEvent("run gh pr view 8536 --comments and review it")
     );
@@ -91,15 +93,15 @@ describe("sessionMeshTraceSubjects", () => {
   });
 
   it("drops an artifact id the lineage validator would reject", () => {
-    // Any 8-4-4-4-12 hex matches the pattern; this one fails the version and
-    // variant nibbles, and parsing it into presence would throw on the hook path.
     const trace = subjectsOf(
       promptEvent(
         "review documents/12345678-1234-1234-1234-123456789abc and ISS-1"
       )
     );
     expect(trace.artifactIds).toEqual([]);
-    expect(trace.interaction).toBe(SessionMeshArtifactInteraction.Reviewing);
+    expect(trace.statedIntent?.interaction).toBe(
+      SessionMeshArtifactInteraction.Reviewing
+    );
   });
 
   it("takes an artifact uuid only from an artifact-shaped reference", () => {
@@ -121,7 +123,7 @@ describe("sessionMeshTraceSubjects", () => {
     expect(trace).toEqual({
       symbols: [],
       artifactIds: [],
-      interaction: null,
+      claims: [],
     });
   });
 

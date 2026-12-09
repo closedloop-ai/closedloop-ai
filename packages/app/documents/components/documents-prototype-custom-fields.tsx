@@ -41,7 +41,8 @@ import { useMemo, useRef } from "react";
 import { documentKeys } from "../hooks/document-keys";
 
 export function useDocumentsPrototypeCustomFields() {
-  const { data: definitions = [] } = useCustomFields();
+  const { data: definitions = [], isSuccess: definitionsLoaded } =
+    useCustomFields();
   const fields = useMemo(
     () =>
       definitions.filter(
@@ -77,6 +78,7 @@ export function useDocumentsPrototypeCustomFields() {
 
   return {
     columns,
+    definitionsLoaded,
     fields,
     renderCell: (
       document: Pick<DocumentWithProject, "id" | "title" | "customFields">,
@@ -172,7 +174,6 @@ export function documentCustomFieldColumnId(id: string) {
   return `${DOCUMENT_CUSTOM_FIELD_COLUMN_PREFIX}${id}`;
 }
 
-/** The custom field a column id names, or null for any other column. */
 export function documentCustomFieldIdFromColumnId(
   columnId: string
 ): string | null {

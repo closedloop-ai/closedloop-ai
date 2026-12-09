@@ -15,7 +15,7 @@ import {
   DetailsTabGroupId,
   detailsTabGroupSelector,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model";
-import { CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/custom-field-feature-flags";
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import {
@@ -27,8 +27,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
 import { SessionShellDetails } from "../session-shell-details";
-
-/** ISS-12302 / PLN-2173 M3: custom fields on the Session Details tab. */
 
 vi.mock("../../../hooks/use-session-shell-collaborators", () => ({
   useSessionShellCollaborators: () => ({
@@ -99,12 +97,10 @@ describe("Session Details custom fields on an unnamed session", () => {
 
     expect(
       await screen.findByRole("button", {
-        name: `Edit Labels for ${session.externalSessionId}`,
+        name: `Set Labels for ${session.externalSessionId}`,
       })
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Edit Labels for" })
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set Labels for" })).toBeNull();
   });
 });
 

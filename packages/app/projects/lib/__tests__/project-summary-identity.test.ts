@@ -1,4 +1,5 @@
 import { Priority } from "@repo/api/src/types/common";
+import { ProjectStatus } from "@repo/api/src/types/project";
 import { describe, expect, it } from "vitest";
 import { buildProjectFilterViewModel } from "../project-summary-filter-model";
 import type { ProjectSummaryRow } from "../project-summary-row";
@@ -10,15 +11,6 @@ import {
   ProjectProgressFilter,
   projectProgressLabel,
 } from "../project-summary-view";
-
-/**
- * Two facts the fixture hosts could never expose, and production does.
- *
- * The prototype's people had no ids and every project's completion counted
- * "child tasks", so grouping by display name and hardcoding that noun both
- * looked correct. On real records an owner has an id (and two people can share
- * a name) and the population is documents (ISS-4636).
- */
 
 const NOW_MS = Date.UTC(2026, 8, 3);
 
@@ -33,13 +25,13 @@ function row(
     dueDateMs: null,
     owner: null,
     priority: null,
+    status: ProjectStatus.InProgress,
     updatedAtMs: NOW_MS,
     updatedLabel: "just now",
     ...overrides,
   };
 }
 
-/** Two DIFFERENT people who happen to share a display name. */
 const ADA_ONE = { id: "user-1", initials: "AL", name: "Ada Lovelace" };
 const ADA_TWO = { id: "user-2", initials: "AL", name: "Ada Lovelace" };
 
@@ -136,9 +128,6 @@ describe("the progress filter's vocabulary", () => {
   });
 
   it("speaks the completion ring's population in the filter option list", () => {
-    // The ring reads `completionPopulationLabel`; before ISS-10476's review the
-    // filter beside it hardcoded "child tasks", so one screen named the same
-    // population two ways at once.
     const options = buildProjectFilterViewModel([
       row({
         completionPopulationLabel: "documents",

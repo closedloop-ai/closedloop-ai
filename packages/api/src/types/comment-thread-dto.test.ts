@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BranchPrCommentKind } from "./branch.ts";
 import { ThreadSource, ThreadStatus, TraceCommentKind } from "./comment.ts";
 import { CommentAnchorKind } from "./comment-anchor-kind.ts";
 import {
@@ -160,7 +161,6 @@ describe("artifactCommentsResponseSchema (PLN-2162 decision 2)", () => {
     expect(parsed).toEqual(page());
   });
 
-  // Kerensa, 2026-10-06: a thread this build cannot fully read is left out.
   it.each(unreadableThreads())(
     "leaves out a thread with $label and loads its sibling",
     ({ unreadable }) => {
@@ -228,6 +228,49 @@ describe("commentThreadDtoSchema", () => {
         })
       ).provider.author
     ).toEqual({ ...author, actorType: GitHubActorType.Unknown });
+  });
+});
+
+describe("commentThreadDtoSchema comment provider (ISS-14517)", () => {
+  const [comment] = thread().comments;
+  const parseProvider = (provider: unknown) =>
+    commentThreadDtoSchema.parse(
+      thread({
+        source: ThreadSource.Github,
+        comments: [{ ...comment, provider } as NonNullable<typeof comment>],
+      })
+    ).comments[0];
+
+  it("keeps a GitHub comment's kind, link and staleness", () => {
+    const provider = {
+      kind: BranchPrCommentKind.ReviewReply,
+      linkOut: "https://github.com/acme/web/pull/1#discussion_r2",
+      stale: true,
+    };
+
+    expect(parseProvider(provider)?.provider).toEqual(provider);
+  });
+
+  it("reads a comment from a server that predates the provider block", () => {
+    expect(
+      commentThreadDtoSchema.parse(thread({ source: ThreadSource.Github }))
+        .comments[0]
+    ).not.toHaveProperty("provider");
+  });
+
+  it("drops a kind this build does not know and keeps the rest", () => {
+    expect(
+      parseProvider({ kind: "future_kind", stale: false })?.provider
+    ).toEqual({
+      stale: false,
+    });
+  });
+
+  it("drops an unreadable provider block and keeps the comment", () => {
+    const parsed = parseProvider({ stale: "yes" });
+
+    expect(parsed?.body).toBe(comment?.body);
+    expect(parsed?.provider).toBeUndefined();
   });
 });
 

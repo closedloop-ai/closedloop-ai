@@ -1,8 +1,10 @@
 import type { TraceTextAnchor } from "@repo/api/src/types/comment";
 import { CommentSurface } from "@repo/api/src/types/comment";
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
+import { SharedAnalyticsComponent } from "@repo/api/src/types/surface-analytics";
 import type { ArtifactCommentAddress } from "@repo/app/documents/components/artifact-activity/artifact-activity-rows";
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
+import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import { isRecord } from "@repo/lib/harness/type-guards";
 import {
   act,
@@ -12,15 +14,17 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { SESSION_DETAIL_LOADING_LABEL } from "../../../lib/session-detail-slots";
 import {
   createAgentSessionDetailFixture,
   populatedAgentSessionDetailFixture,
 } from "../agent-session-detail-fixtures";
-import type { AgentSessionDetailViewProps } from "../agent-session-detail-view";
+import { SessionDetailErrorKind } from "../agent-session-detail-states";
 import { AgentSessionShellView } from "../agent-session-shell-view";
 import type { SessionCommentsPaneProps } from "../session-comments-pane";
+import type { SessionDetailWorkspace } from "../session-detail-workspace";
 import type { SessionShellDetailsProps } from "../session-shell-details";
 
 const {
@@ -28,6 +32,7 @@ const {
   readPaneProps,
   readActivityProps,
   readShellDetailsProps,
+  readRenderedEvent,
   onReady,
   replace,
   query,
@@ -37,10 +42,20 @@ const {
   readPaneProps: vi.fn(),
   readActivityProps: vi.fn(),
   readShellDetailsProps: vi.fn(),
+  readRenderedEvent: vi.fn(),
   onReady: vi.fn(),
   replace: vi.fn(),
   query: { value: "" },
   selectTabThenReveal: vi.fn(),
+}));
+
+vi.mock("@repo/app/shared/observability/surface-analytics-context", () => ({
+  useSharedComponentRenderedEvent: (component: string) =>
+    readRenderedEvent(component),
+}));
+
+vi.mock("../use-addressed-trace-reveal", () => ({
+  useAddressedTraceReveal: vi.fn(),
 }));
 
 vi.mock("../session-comments-pane", () => ({
@@ -50,8 +65,10 @@ vi.mock("../session-comments-pane", () => ({
   },
 }));
 
-vi.mock("../agent-session-detail-view", () => ({
-  AgentSessionDetailView: (props: AgentSessionDetailViewProps) => {
+vi.mock("../session-detail-workspace", () => ({
+  SessionDetailWorkspace: (
+    props: ComponentProps<typeof SessionDetailWorkspace>
+  ) => {
     readDetailProps(props);
     return (
       <input
@@ -152,7 +169,7 @@ describe("AgentSessionShellView", () => {
     );
   });
 
-  it("puts the Session, Details and Activity tabs on the framed canvas card, the Session workspace filling its card (ISS-12412)", () => {
+  it("puts only the Session tab on the framed canvas card; Details and Activity are flat (Nerys Applethwaite, 2026-11-30)", () => {
     render(
       <AgentSessionShellView
         backHref="/sessions"
@@ -160,43 +177,36 @@ describe("AgentSessionShellView", () => {
         session={populatedAgentSessionDetailFixture}
       />
     );
-    const card = (tab: string, label: string) => {
-      const region = within(
-        screen.getByRole("tabpanel", { name: tab })
-      ).getByRole("region", { name: label });
-      expect(region).toHaveAttribute("data-artifact-frame", "framed");
-      return region;
-    };
-    const session = card("Session", "Session");
+    const body = (tab: string, label: string) =>
+      within(screen.getByRole("tabpanel", { name: tab })).getByRole("region", {
+        name: label,
+      });
+    const session = body("Session", "Session");
+    expect(session).toHaveAttribute("data-artifact-frame", "framed");
     expect(
       within(session).getByRole("textbox", { name: "Retained Artifact draft" })
     ).toBeInTheDocument();
-    // The workspace keeps its own scroller, so the card sizes it unpadded.
     expect(session.firstElementChild).toHaveClass("flex-1", "min-h-0");
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Details" }), {
       button: 0,
       ctrlKey: false,
     });
-    expect(
-      within(card("Details", "Session details")).getByText("Production Details")
-    ).toBeVisible();
+    const details = body("Details", "Session details");
+    expect(details).not.toHaveAttribute("data-artifact-frame");
+    expect(within(details).getByText("Production Details")).toBeVisible();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Activity" }), {
       button: 0,
       ctrlKey: false,
     });
+    const activity = body("Activity", "Session activity");
+    expect(activity).not.toHaveAttribute("data-artifact-frame");
     expect(
-      within(card("Activity", "Session activity")).getByText(
+      within(activity).getByText(
         `Production activity for ${populatedAgentSessionDetailFixture.id}`
       )
     ).toBeVisible();
   });
 
-  /**
-   * ISS-11004: the comments themselves arrive in the feed the panel reads, so
-   * what only this host can supply is the LINK — it owns the route and knows
-   * which of its tabs holds the comments rail. The panel's own suite mounts it
-   * bare, so nothing else fails if this host stops supplying it.
-   */
   it("hands the Activity panel a link to the comment's rail tab", () => {
     render(
       <AgentSessionShellView
@@ -206,17 +216,11 @@ describe("AgentSessionShellView", () => {
       />
     );
 
-    // The shell unmounts an inactive tab, so the panel mounts only once its
-    // tab is selected.
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Activity" }), {
       button: 0,
       ctrlKey: false,
     });
 
-    // ISS-10980 widened the builder's input from a bare thread id to the
-    // comment's ADDRESS, so a host can route on the thread's surface. Session
-    // has one rail and ignores the surface, which is what this pins: every
-    // address lands on the Sessions tab.
     expect(commentHrefBuilder()({ surface: null, threadId: "c-1" })).toBe(
       `/sessions/test?tab=${ArtifactDetailTab.Sessions}&comment=c-1`
     );
@@ -228,12 +232,6 @@ describe("AgentSessionShellView", () => {
     ).toBe(`/sessions/test?tab=${ArtifactDetailTab.Sessions}&comment=c-1`);
   });
 
-  /**
-   * whitlockk, PR #8562: the Sessions panel stays mounted and `?comment=` survives
-   * tab changes, so the panel only sees the address while its tab is active.
-   * Clearing it on the way out is what lets the same link reveal again. The
-   * comments pane that replaced the legacy rail (PLN-2162 M6) gets the same.
-   */
   it("forwards the addressed thread only while the rail's tab is active", () => {
     render(
       <AgentSessionShellView
@@ -243,9 +241,6 @@ describe("AgentSessionShellView", () => {
         session={populatedAgentSessionDetailFixture}
       />
     );
-    expect(readDetailProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ selectedThreadId: "thread-1" })
-    );
     expect(readPaneProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ addressedThreadId: "thread-1" })
     );
@@ -254,9 +249,6 @@ describe("AgentSessionShellView", () => {
       button: 0,
       ctrlKey: false,
     });
-    expect(readDetailProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ selectedThreadId: null })
-    );
     expect(readPaneProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ addressedThreadId: null })
     );
@@ -265,9 +257,6 @@ describe("AgentSessionShellView", () => {
       button: 0,
       ctrlKey: false,
     });
-    expect(readDetailProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ selectedThreadId: "thread-1" })
-    );
     expect(readPaneProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ addressedThreadId: "thread-1" })
     );
@@ -278,7 +267,6 @@ describe("AgentSessionShellView", () => {
       `/sessions/test?file=${file}`;
     const detailProps = {
       backHref: "/sessions",
-      commentsRailOpen: false,
       isLoading: false,
       session: populatedAgentSessionDetailFixture,
       transcriptFileKey: "subagent:child",
@@ -287,28 +275,17 @@ describe("AgentSessionShellView", () => {
       artifactHrefPending: true,
     };
     render(<AgentSessionShellView {...detailProps} />);
-    // Exact, not `objectContaining`: this is what holds ISS-12269's gate in
-    // place. The shell turns the Properties card off because its Details tab
-    // states those values, and the legacy page — which has no Details tab —
-    // must keep receiving the default.
     expect(readDetailProps).toHaveBeenLastCalledWith({
-      ...detailProps,
-      rendersPropertiesCard: false,
-      tabParamName: "view",
-      // PLN-2162 M6: the shell's comments pane hosts the comments now.
+      buildTranscriptFileHref,
+      session: detailProps.session,
+      transcriptFileKey: detailProps.transcriptFileKey,
+      transcriptNeverExpected: true,
+      invocationAnchor: undefined,
+      titleActions: undefined,
       traceCommentsHost: expect.objectContaining({ highlightAnchor: null }),
     });
   });
 
-  /*
-   * ISS-12269 moved the Sync row onto the Details tab, so that tab now needs the
-   * ISS-7516 never-expected answer the Sessions panel already had. Graded on the
-   * value the tab RECEIVES, because the three outcomes are distinguishable only
-   * there: `undefined` is the prop deleted, `true` is the shell's own answer
-   * handed straight through, and `false` is `resolveTranscriptNeverExpected`
-   * actually applied. A case that only passed the prop without a served level
-   * would read the same under the first two (tamsinb review, PR #8612).
-   */
   it("resolves the Details tab's never-expected answer rather than forwarding the shell's (ISS-12269)", () => {
     const fullLevelSession = createAgentSessionDetailFixture({
       dataSyncLevel: DataSyncLevel.Full,
@@ -332,8 +309,6 @@ describe("AgentSessionShellView", () => {
   });
 
   it("keeps the shell's own never-expected answer when no level was served (ISS-12269)", () => {
-    // The version-skew arm of the same fold: an older server reports no level,
-    // so the desktop shell's answer is all there is and must survive the move.
     expect(populatedAgentSessionDetailFixture.dataSyncLevel).toBeUndefined();
     render(
       <AgentSessionShellView
@@ -357,7 +332,6 @@ describe("AgentSessionShellView", () => {
     render(
       <AgentSessionShellView
         backHref="/sessions"
-        commentsRailOpen={false}
         isLoading={false}
         session={populatedAgentSessionDetailFixture}
       />
@@ -373,7 +347,6 @@ describe("AgentSessionShellView", () => {
         visible: true,
       })
     );
-    // One jump, published by the trace and read by the pane.
     expect(pane().traceJump).toBe(host().jumpToRowRef);
 
     const selection: TraceTextAnchor = {
@@ -431,14 +404,43 @@ describe("AgentSessionShellView", () => {
     expect(host().highlightAnchor).toBe(revealed);
   });
 
-  it("leaves loading and missing states to the existing view outside the shell", () => {
+  it("renders the loading state in the page's own shell", () => {
     render(<AgentSessionShellView backHref="/sessions" isLoading />);
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox")).toHaveValue("Absent session");
-    expect(readDetailProps).toHaveBeenLastCalledWith({
-      backHref: "/sessions",
+    expect(screen.getByRole("tablist")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(
+      screen.getByRole("status", { name: SESSION_DETAIL_LOADING_LABEL })
+    ).toBeVisible();
+  });
+
+  it.each([
+    {
       isLoading: true,
-    });
+      isError: true,
+      errorKind: SessionDetailErrorKind.ProviderError,
+    },
+    {
+      isLoading: false,
+      isError: true,
+      errorKind: SessionDetailErrorKind.ProviderError,
+    },
+    {
+      isLoading: false,
+      isError: true,
+      errorKind: SessionDetailErrorKind.NotPresent,
+    },
+    { isLoading: false, isError: false },
+    { isLoading: false, session: populatedAgentSessionDetailFixture },
+  ])("retains one mount analytics registration on every path %#", (props) => {
+    readRenderedEvent.mockClear();
+    render(
+      <AppCoreStoryProviders>
+        <AgentSessionShellView {...props} backHref="/sessions" />
+      </AppCoreStoryProviders>
+    );
+    expect(readRenderedEvent).toHaveBeenCalledExactlyOnceWith(
+      SharedAnalyticsComponent.AgentSessionDetailView
+    );
   });
 
   it("does not redirect an ordinary Details link with the default main file", () => {
@@ -456,16 +458,6 @@ describe("AgentSessionShellView", () => {
     query.value = "";
   });
 
-  /**
-   * OPERATOR RULING, 2026-10-06. This case used to assert the opposite — a cold
-   * load carrying a file dropped the tab and landed on the session canvas.
-   * `useTabParam` keeps `?file=` across tabs, so a reloaded or shared
-   * `?file=subagent:x&tab=details` lost the tab the sender explicitly chose
-   * (tamsinb review, PR #8461). The ruling: a cold load honors the tab and
-   * drops the stale selection instead. The post-mount case below is kept as the
-   * counterfactual — addressing a file AFTER mount still goes to the canvas,
-   * which ISS-12167 moved onto the Sessions tab.
-   */
   it("honors an explicit tab on a cold load and drops the stale file", () => {
     query.value = "tab=details&view=trace&file=subagent%3Achild";
     replace.mockClear();
@@ -498,7 +490,6 @@ describe("AgentSessionShellView", () => {
     );
     expect(replace).not.toHaveBeenCalled();
 
-    // The user opens a subagent file from the Details tab.
     query.value = "tab=details&view=trace&file=subagent%3Achild";
     view.rerender(
       <AgentSessionShellView
@@ -525,6 +516,22 @@ describe("AgentSessionShellView", () => {
       />
     );
     const draft = screen.getByRole("textbox");
+    const pane = (): SessionCommentsPaneProps =>
+      readPaneProps.mock.lastCall?.[0];
+    const host = () => readDetailProps.mock.lastCall?.[0].traceCommentsHost;
+    const anchor: TraceTextAnchor = {
+      endOffset: 2,
+      row: 3,
+      selectedText: "ok",
+      sourceText: "ok",
+      startOffset: 0,
+      traceId: "first-trace",
+      turnId: "first-turn",
+    };
+    act(() => pane().onRevealedAnchorChange(anchor));
+    act(() => host().onTraceSelectionChange(anchor));
+    expect(host().highlightAnchor).toBe(anchor);
+    const firstJump = pane().traceJump;
     fireEvent.change(draft, { target: { value: "Previous session draft" } });
     view.rerender(
       <AgentSessionShellView
@@ -535,14 +542,12 @@ describe("AgentSessionShellView", () => {
     );
     expect(screen.getByRole("textbox")).not.toBe(draft);
     expect(screen.getByRole("textbox")).toHaveValue("next-session");
+    expect(pane().traceSelection).toBeNull();
+    expect(host().highlightAnchor).toBeNull();
+    expect(pane().traceJump).not.toBe(firstJump);
   });
 });
 
-/**
- * The link builder the host handed the Activity panel. Narrowed rather than
- * cast, so a panel that never rendered fails as that, not as a call on
- * `undefined`.
- */
 function commentHrefBuilder(): (address: ArtifactCommentAddress) => string {
   const props = readActivityProps.mock.calls.at(0)?.at(0);
   if (!isRecord(props) || typeof props.buildCommentHref !== "function") {

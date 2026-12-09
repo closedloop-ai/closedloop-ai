@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// FEA-4155: the legacy non-org `/sessions/[id]` detail (still `<FeatureFlagged>`
-// on the winding-down `DESKTOP_AGENT_SESSION_SYNC` flag) was collapsed into a
-// server-side redirect to the canonical `/{orgSlug}/sessions/[id]` route,
-// preserving the query string so transcript-file / invocation-anchor deep links
-// survive. This suite proves the redirect target, not the old rendered detail.
-
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   redirect: vi.fn(),

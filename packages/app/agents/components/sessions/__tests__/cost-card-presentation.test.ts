@@ -42,10 +42,6 @@ describe("resolveCostCardPresentation", () => {
         usageFixture({ apiEstimatedCost })
       );
 
-      // ISS-10636: an unreadable `apiEstimatedCost` used to become the headline
-      // here, because the fallback presentation headlined that field. It no
-      // longer backs any headline, so a NaN in it costs the card its lanes and
-      // nothing else.
       expect(presentation).toEqual({
         mode: CostCardPresentationMode.Total,
         cost: 150,
@@ -55,16 +51,7 @@ describe("resolveCostCardPresentation", () => {
     }
   );
 
-  // The codex P1 on #4905 asserted here that the NUMBER and the WORDS agree,
-  // and it still does — ISS-10597 only reversed WHICH number they agree on.
-  // Operator ruling 2026-09-17: "It should say Total Estimated Cost and that is
-  // what it should show." A card that headlined the narrower bucket under this
-  // copy would be the lie that ruling exists to stop, so both halves are pinned
-  // in one breath, on the arm that used to headline the narrower bucket.
   it("headlines the inclusive total under copy that promises it, even when the payload cannot split", () => {
-    // The canonical mixed cohort: $30 billed to an API key, $70 of
-    // subscription-covered usage, $100 inclusive total. `unknownEstimatedCost`
-    // is dropped so the payload cannot split at all.
     const presentation = resolveCostCardPresentation(
       usageFixture({
         totalEstimatedCost: 100,
@@ -85,22 +72,13 @@ describe("resolveCostCardPresentation", () => {
   it("uses the breakdown presentation with no flag of its own", () => {
     expect(resolveCostCardPresentation(usageFixture())).toEqual({
       mode: CostCardPresentationMode.Breakdown,
-      // The subscription-INCLUSIVE total (150), which the fixture makes
-      // distinct from both `apiEstimatedCost` (100) and `meteredEstimatedCost`
-      // (40) — so headlining either of those instead would fail here.
       cost: 150,
       label: TOTAL_ESTIMATED_COST_ALIAS_LABEL,
-      // ISS-10636: breakdown no longer carries its own copy. Every mode resolves
-      // the one canonical explanation of the one dollar figure, so the lanes
-      // detail the same number the tooltip describes rather than a second one.
       info: TOTAL_ESTIMATED_COST_COPY.info,
     });
   });
 
   it("headlines the subscription-inclusive total, not a narrower lane", () => {
-    // The fixture makes the three candidate figures distinct — total 150,
-    // `apiEstimatedCost` 100, `meteredEstimatedCost` 40 — so headlining any lane
-    // instead of the total fails here rather than coincidentally passing.
     const presentation = resolveCostCardPresentation(usageFixture());
 
     expect(presentation.mode).toBe(CostCardPresentationMode.Breakdown);
@@ -111,9 +89,6 @@ describe("resolveCostCardPresentation", () => {
   });
 
   it("drops the lanes when the split does not reconcile", () => {
-    // A producer that cannot substantiate the split loses its lanes rather than
-    // stating a partition derived from a payload we do not understand. The
-    // headline and the label are unchanged: the total is still substantiated.
     const presentation = resolveCostCardPresentation(
       usageFixture({ meteredEstimatedCost: 5, unknownEstimatedCost: 5 })
     );
@@ -123,16 +98,8 @@ describe("resolveCostCardPresentation", () => {
     expect(presentation.label).toBe(TOTAL_ESTIMATED_COST_ALIAS_LABEL);
   });
 
-  // whitlockk on #5953: `hasReportableCostSplit` reconciles metered + unknown against
-  // `apiEstimatedCost` and says nothing about the subscription lane or the total.
-  // Breakdown headlines the TOTAL and states all three lanes as a partition of
-  // it, so a payload whose lanes do not add up to that total must not enter the
-  // mode and have a lane rewritten by the allocator to fit the header.
   it("refuses breakdown when the three lanes do not reconcile with the total", () => {
     const presentation = resolveCostCardPresentation(
-      // metered + unknown DOES reconcile with apiEstimatedCost (40 + 60 = 100),
-      // so the older guard passes — but the lanes sum to 150 against a stated
-      // total of 900.
       usageFixture({ totalEstimatedCost: 900 })
     );
 
@@ -150,13 +117,6 @@ describe("resolveCostCardPresentation", () => {
     expect(presentation.mode).toBe(CostCardPresentationMode.Total);
   });
 
-  // ISS-5401 ∩ ISS-8791. A cohort that did measurable work and priced nothing
-  // partitions into three zeroes, so every arithmetic check in
-  // `canReportCostBreakdown` passes on it. Breakdown would state `$0 · $0 · $0`
-  // as a measured partition AND suppress the caption explaining the dash, which
-  // is the "could not compute" / "cost nothing" conflation ISS-5401 exists to
-  // stop. Asserted at the resolver because that is where the refusal now lives;
-  // `sessions-summary-cards-unpriced-cost.test.tsx` pins what the card renders.
   it("refuses breakdown for a cohort that consumed tokens and priced nothing", () => {
     const presentation = resolveCostCardPresentation(
       usageFixture({
@@ -173,9 +133,6 @@ describe("resolveCostCardPresentation", () => {
     expect(presentation.mode).not.toBe(CostCardPresentationMode.Breakdown);
   });
 
-  // The terminal fallback, and since ISS-8791 the ONLY one: a payload that
-  // cannot split at all loses its lanes rather than stating a confident `$0`
-  // for a bucket we cannot compute.
   it("drops the lanes for a payload that cannot split", () => {
     expect(
       resolveCostCardPresentation(
@@ -247,11 +204,6 @@ describe("resolveCostTileSlots in breakdown mode", () => {
     });
   }
 
-  // tamsinb on #5953: the caption resolver used to fall to FEA-4231's
-  // "+$X if billed to API" line. Under a headline that already includes that
-  // figure the card read as though there were extra money on top of its own
-  // total, so ISS-10636 retired that caption with the narrower headline it
-  // described — on BOTH modes, since both now headline the inclusive total.
   it("states no subscription-share caption in breakdown mode", () => {
     expect(slots(CostCardPresentationMode.Breakdown).detail).toBeUndefined();
   });
@@ -260,9 +212,6 @@ describe("resolveCostTileSlots in breakdown mode", () => {
     expect(slots(CostCardPresentationMode.Total).detail).toBeUndefined();
   });
 
-  // ISS-5401's reason caption is the one that SURVIVES, on every mode. It says
-  // why the headline dashed, which nothing else on the card states — a blanket
-  // suppression would take that signal with it.
   it("keeps the unpriceable reason caption in total mode", () => {
     expect(
       slots(CostCardPresentationMode.Total, {
@@ -279,8 +228,6 @@ describe("resolveCostTileSlots in breakdown mode", () => {
     ).toBe("No cost recorded");
   });
 
-  // The loading and local-fallback captions explain why the VALUE is absent or
-  // provisional, which the lanes cannot say, so breakdown keeps those.
   it("keeps the loading caption in breakdown mode", () => {
     expect(
       slots(CostCardPresentationMode.Breakdown, { cardsLoading: true }).detail
@@ -296,14 +243,6 @@ describe("resolveCostTileSlots in breakdown mode", () => {
   });
 });
 
-/**
- * #6885: `metric-card-hide-unavailable` retires a settled-empty Cost card, and it
- * asks THIS resolver which state the card is in. `dashed` cannot answer that — it
- * is the union of four reasons the card shows no number — so the hide decision
- * reads `settledEmpty`, and these cases are the three that must never buy a hide
- * while still dashing. Each asserts BOTH fields, because a `settledEmpty` that
- * merely tracked `dashed` would pass any one of them read alone.
- */
 describe("resolveCostTileSlots settled-empty classification", () => {
   function slots(overrides = {}) {
     return resolveCostTileSlots({
@@ -324,9 +263,6 @@ describe("resolveCostTileSlots settled-empty classification", () => {
     });
   }
 
-  // whitlockk on #6885: Unknown is the reader's own facet. Every listed row is
-  // dashed BECAUSE they filtered to it, so the card is answering them correctly
-  // and must survive the gate.
   it("does not call the reader's Unknown-cost facet a settled empty", () => {
     const result = slots({ costUnknownActive: true });
 
@@ -334,9 +270,6 @@ describe("resolveCostTileSlots settled-empty classification", () => {
     expect(result.settledEmpty).toBe(false);
   });
 
-  // codex on #6885: a settled, version-skewed payload whose headline is
-  // unreadable while a sibling still holds real money. The dash is what exposes
-  // that contradiction; hiding the card would swallow the only signal of it.
   it("does not call a malformed settled payload a settled empty", () => {
     const result = slots({
       costPresentation: {
@@ -359,9 +292,6 @@ describe("resolveCostTileSlots settled-empty classification", () => {
     expect(result.settledEmpty).toBe(false);
   });
 
-  // The positive case, which is what stops the three above passing vacuously: a
-  // genuinely unpriceable cohort DOES classify, so a predicate that simply never
-  // returned true would fail here.
   it("classifies a genuinely unpriceable cohort", () => {
     const result = slots({
       usage: usageFixture({

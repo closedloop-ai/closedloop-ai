@@ -6,14 +6,6 @@ import {
   rawBranchCost,
 } from "../branch-cost-attribution";
 
-/**
- * Attach raw compatibility cost and canonical attributed cost to a cloud detail.
- *
- * The top-level fields and canonical list projection are written from the same
- * values, while every session retains its raw cost plus the divisor and its own
- * even-split share. This keeps detail, list, and timeline calculations aligned
- * without changing the legacy meaning of `estimatedCostUsd`.
- */
 export function attachCanonicalCloudDetailCost(
   detail: BranchPageDetail,
   usage: BranchSessionCostUsage,
@@ -41,7 +33,6 @@ export function attachCanonicalCloudDetailCost(
   }
 }
 
-/** Keep the canonical projection aligned after later detail finalization. */
 export function synchronizeCanonicalCloudDetailCost(
   detail: BranchPageDetail
 ): void {

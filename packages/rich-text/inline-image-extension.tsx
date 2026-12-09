@@ -29,22 +29,6 @@ import {
 } from "./inline-image-layout-controls";
 import type { InlineImageResolver, ResolvedInlineImage } from "./types";
 
-/**
- * The live resolver, supplied by the editor host rather than by
- * `InlineImageExtension.configure`.
- *
- * ISS-9795. The editor is constructed once, and the gate that supplies the
- * resolver settles asynchronously, so an editor built inside that window has to
- * pick the resolver up afterwards. Extension options cannot carry it: Tiptap's
- * `extension.options` is a GETTER that rebuilds a fresh object from
- * `addOptions()` on every read, so a value written there after construction
- * lands on a throwaway copy — and even a value that did stick would be invisible
- * to an already-mounted node view, because ProseMirror re-renders one when its
- * node, decorations, or position change and none of those did. Context is the
- * channel that survives both: node views are portalled INTO the React tree
- * under `EditorContent`, so a provider around it both reaches them and
- * re-renders them when the resolver arrives or is withdrawn.
- */
 export const InlineImageResolverContext = createContext<
   InlineImageResolver | undefined
 >(undefined);
@@ -167,11 +151,6 @@ function InlineImageComponent({
   }, [attachmentId, resolveInlineImages]);
 
   const isLoading = canResolve && !failed;
-  // A resolve still in flight is not an unavailable image. With no resolver
-  // supplied — the host's gate for a closed feature — neither state is entered
-  // and the static placeholder is all that renders. The alt text rides along
-  // because the placeholder is what a screen reader gets instead of the image's
-  // accessible name, not in addition to it.
   const label = useMemo(() => {
     const state = isLoading
       ? INLINE_IMAGE_LOADING_LABEL
@@ -215,9 +194,6 @@ function InlineImageComponent({
         </span>
       ) : (
         <span
-          // No `role="status"`/`aria-live`: one document can hold a dozen images
-          // that all settle in a single batch, and that many live regions would
-          // announce at once (same reasoning as `count-cell.tsx`).
           aria-busy={isLoading || undefined}
           className="inline-image-placeholder"
           data-failed={failed || undefined}
@@ -235,16 +211,6 @@ export const InlineImageExtension = InlineImageNode.extend({
   },
 });
 
-/**
- * `editor.isEditable`, kept current.
- *
- * Reading the getter during render is not enough: `setEditable` only sets the
- * option and emits `update` (`@tiptap/core` 3.31.3), and `ReactNodeViewRenderer`
- * does not re-render a node view on that event. The host passes `readOnly` to
- * the SAME editor instance when it leaves edit mode, so a selected image kept
- * its toolbar and resize handle, and a click still ran `updateAttributes`
- * against a document the user can no longer edit.
- */
 function useEditableEditor(editor: NodeViewProps["editor"] | null): boolean {
   const [isEditable, setIsEditable] = useState(
     () => editor?.isEditable ?? false
@@ -256,8 +222,6 @@ function useEditableEditor(editor: NodeViewProps["editor"] | null): boolean {
     }
     const sync = () => setIsEditable(editor.isEditable);
     sync();
-    // `update` carries `setEditable`; `transaction` covers a view-level
-    // editable change that never emits `update`.
     editor.on("update", sync);
     editor.on("transaction", sync);
     return () => {

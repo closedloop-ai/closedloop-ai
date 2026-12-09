@@ -1,9 +1,3 @@
-// FEA-4256: the session→branch link projection (`deriveLinkedBranchArtifactId`,
-// surfaced as `AgentSessionListItem.branchArtifactId`). Lets the Sessions table
-// and session detail link repo/branch/PR to the session's OWN branch detail page
-// instead of GitHub. Kept in its own sibling test so `projections.test.ts` stays
-// under the size ceiling; this file owns the session→branch fixture shape.
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import {
@@ -24,6 +18,13 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
+});
+
 vi.mock("@repo/observability/telemetry/metrics", async () => {
   const { telemetryModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
@@ -31,9 +32,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   return telemetryModuleMock();
 });
 
-// A session→BRANCH sourceLink (branch-links.ts's RELATES_TO edge). `id` on the
-// target is the branch artifact id the projection resolves; `branchParticipation`
-// controls the WROTE-vs-other precedence.
 function branchLink({
   id,
   branchName,
@@ -62,8 +60,6 @@ function branchLink({
   };
 }
 
-// A session→PR sourceLink whose BRANCH target is the PR head branch. `relation`
-// controls whether the session AUTHORED (Created) the PR or merely referenced it.
 function prLink({
   id,
   branchName,
@@ -176,6 +172,24 @@ describe("agentSessionsService branch-link projection (FEA-4256)", () => {
       }),
     ]);
     expect(item?.branchArtifactId).toBeNull();
+  });
+
+  it("links the Branch row to the authored PR's head branch it names, not a later written branch (ISS-13181)", async () => {
+    const item = await findFirstSession([
+      prLink({
+        id: "branch-artifact-pr-head",
+        branchName: "feat/pr-head",
+        prNumber: 41,
+        relation: SessionPrRelationType.Created,
+      }),
+      branchLink({
+        id: "branch-artifact-later",
+        branchName: "feat/later",
+        branchParticipation: BranchParticipationKind.Wrote,
+      }),
+    ]);
+    expect(item?.branch).toBe("feat/pr-head");
+    expect(item?.branchArtifactId).toBe("branch-artifact-pr-head");
   });
 
   it("degrades to null when the session has no linked branch", async () => {

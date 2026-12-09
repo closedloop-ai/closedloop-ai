@@ -1,8 +1,3 @@
-/**
- * ISS-7096 M0: the `compute_target_environments` mapping — which environment
- * (normalized apiOrigin) a compute target was registered in. Driven against a
- * real libSQL database through the production migration runner.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { recordComputeTargetEnvironment } from "../src/main/database/compute-target-environment-store.js";
@@ -33,7 +28,6 @@ test("record preserves first_seen_at, refreshes last_seen_at, and latest environ
     assert.equal(second.environmentKey, PROD);
     assert.equal(second.firstSeenAt, first.firstSeenAt);
 
-    // An unmapped target is unknown — absent, never defaulted.
     assert.equal(
       await opened.prisma.client.computeTargetEnvironment.findUnique({
         where: { computeTargetId: "unmapped-target" },

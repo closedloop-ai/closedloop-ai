@@ -1,8 +1,3 @@
-/**
- * Seed template content for document types.
- * These templates provide structure and guidance for creating documents.
- */
-
 export const PRD_TEMPLATE = `# Product Requirements Document
 
 > For smaller features or experiments, sections marked *(optional)* can be omitted.

@@ -1,17 +1,14 @@
+import { z } from "zod";
 import { parseChannelAddress } from "./channels";
-import type { RevokeTarget } from "./internal";
+import { type RevokeTarget, revokeTargetSchema } from "./internal";
 import { REALTIME_TOKEN_TTL_SECONDS, type RealtimeTokenClaims } from "./token";
 
-/** A revoke and when it was taken, epoch milliseconds. */
-export type Revocation = { target: RevokeTarget; at: number };
+export const revocationSchema = z.object({
+  target: revokeTargetSchema,
+  at: z.number().int().nonnegative(),
+});
+export type Revocation = z.infer<typeof revocationSchema>;
 
-/**
- * The revokes this instance knows of. A revoke binds every token issued at or
- * before it: a socket holding such a token may not keep or rejoin a channel
- * the revoke covers, and a new connection presenting one may not join it
- * either. A token issued after the revoke is `apps/api`'s fresh decision and
- * is not bound.
- */
 export type Revocations = {
   record(revocation: Revocation): void;
   covers(
@@ -20,10 +17,6 @@ export type Revocations = {
   ): boolean;
 };
 
-/**
- * Every token a revoke binds has expired once the token lifetime has passed,
- * and an expired token is disconnected, so a revoke is dropped after that.
- */
 export const REVOCATION_RETENTION_MS = REALTIME_TOKEN_TTL_SECONDS * 1000;
 
 export function createRevocations(now: () => number = Date.now): Revocations {

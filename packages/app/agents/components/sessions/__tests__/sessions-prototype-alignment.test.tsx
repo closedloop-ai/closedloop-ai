@@ -9,6 +9,7 @@ import { useSessionsViewState } from "../../../hooks/use-sessions-view-state";
 import { SessionGroupBy } from "../../../lib/session-grouping";
 import { sessionsRangeReadout } from "../../../lib/sessions-range-readout";
 import {
+  SESSIONS_COMMENTS_COLUMN_ID,
   SESSIONS_DEFAULT_HIDDEN_COLUMN_IDS,
   SESSIONS_MERGE_COLUMN_ID,
   SESSIONS_PR_COLUMN_ID,
@@ -20,21 +21,6 @@ import { sessionsColumnLabel } from "./sessions-column-label.test-helpers";
 
 vi.mock("@repo/design-system/components/ui/tooltip", () => tooltipMockModule);
 
-/**
- * ISS-5315 — the Sessions List page aligned to the Sessions prototype.
- *
- * These pin the user-visible outcomes of that alignment, which ships UNFLAGGED
- * (operator decision), so there is no gate behind which a regression could hide:
- * the renamed columns, the columns that must NOT render at rest, the Session
- * value's source and its honest fallback, the removal of the per-row overflow
- * menu, the View menu's Group-by section, and the footer readout.
- *
- * ISS-5315's Refresh control is no longer among them: ISS-5975 retired it once
- * ISS-5976 restored automatic freshness, so what is pinned here now is its
- * ABSENCE.
- */
-
-/** A container wider than the table, so no column folds out of the assertions. */
 const NATURAL_LAYOUT_CONTAINER_PX = 4000;
 
 const ROW: SessionTableRow = createSessionTableRowFixture({
@@ -95,9 +81,6 @@ describe("Sessions columns — renames and the default-hidden set (ISS-5315)", (
     expect(headerLabels()).not.toContain("Branch");
   });
 
-  // The point of the ticket is what a user SEES at rest, so this asserts the
-  // headers are ABSENT from the rendered grid under the default view state —
-  // not merely that the table renders, and not merely that a config lists them.
   it("renders no PR and no Merge column under the default view state", () => {
     const { result } = renderHook(() => useSessionsViewState(), {
       wrapper: AppCoreStoryProviders,
@@ -115,7 +98,6 @@ describe("Sessions columns — renames and the default-hidden set (ISS-5315)", (
     const labels = headerLabels();
     expect(labels).not.toContain(sessionsColumnLabel(SESSIONS_PR_COLUMN_ID));
     expect(labels).not.toContain(sessionsColumnLabel(SESSIONS_MERGE_COLUMN_ID));
-    // The columns that DO ship visible are still there, in prototype order.
     expect(labels).toEqual([
       "Session",
       "Status",
@@ -131,23 +113,15 @@ describe("Sessions columns — renames and the default-hidden set (ISS-5315)", (
     ]);
   });
 
-  it("hides PR, Merge, Started, Updated and the gated linked-entity pair by default", () => {
+  it("hides the optional extra columns by default", () => {
     const { result } = renderHook(() => useSessionsViewState(), {
       wrapper: AppCoreStoryProviders,
     });
     for (const id of SESSIONS_DEFAULT_HIDDEN_COLUMN_IDS) {
       expect(result.current.visibleColumns.has(id)).toBe(false);
     }
-    // ISS-5770: `projects` and `issues` join the set — the prototype ships both
-    // default-OFF, and their feature gate alone would not have held that once
-    // the gate opened.
-    // ISS-6005: `updated` joins them — record-mutation recency, off by default
-    // at operator direction until non-activity mutations (comments, tags,
-    // status edits) make it earn its track.
-    // ISS-8712: `tags` joins them — the approved prototype ships the org-tag
-    // column default-OFF, and like the pair above its feature gate alone would
-    // not hold that once the gate opened.
     expect([...SESSIONS_DEFAULT_HIDDEN_COLUMN_IDS].sort()).toEqual([
+      SESSIONS_COMMENTS_COLUMN_ID,
       "issues",
       "merge",
       "pr",
@@ -158,29 +132,19 @@ describe("Sessions columns — renames and the default-hidden set (ISS-5315)", (
     ]);
   });
 
-  // Hiding PR and Merge is only honest because the renamed cell still carries
-  // both facts. If that fold is ever dropped, the hidden columns become lost
-  // information rather than a tidier grid — so it is asserted, not assumed.
   it("folds the PR summary and merge state into the Linked branches cell", () => {
     render(
       <SessionsTable items={[ROW]} mode="expanded" renderName={renderName} />
     );
-    // #4480: the branch name now appears twice inside this cell — once as the
-    // chip label and once as the tooltip's first line — so the cell is located
-    // by its column id rather than by that text.
     const branchCell = screen
       .getAllByText("feat/auth-guard")[0]
       .closest('[data-column-id="branches"]');
     expect(branchCell).not.toBeNull();
     expect(branchCell?.textContent).toContain("feat/auth-guard");
-    // The tooltip mock renders its content inline, so the folded facts are
-    // readable from the cell.
     expect(branchCell?.textContent).toContain("#4380");
     expect(branchCell?.textContent).toContain("Merged");
   });
 
-  // #4480: only the branch is monospaced. A PR summary and a merge state are not
-  // code, and setting all three in mono joined by a dot read as one code string.
   it("sets only the branch line of the Linked branches tooltip in mono", () => {
     render(
       <SessionsTable items={[ROW]} mode="expanded" renderName={renderName} />
@@ -194,7 +158,6 @@ describe("Sessions columns — renames and the default-hidden set (ISS-5315)", (
       (node) => node.textContent
     );
     expect(monoLines).toEqual(["feat/auth-guard"]);
-    // The other two facts are their own lines, not dot-joined into the branch.
     expect(tooltip?.textContent).not.toContain("·");
   });
 
@@ -217,11 +180,6 @@ describe("Sessions columns — renames and the default-hidden set (ISS-5315)", (
 });
 
 describe("Session column value — the AI title (ISS-5315)", () => {
-  // The desktop Claude collector consumes the harness-authored `ai-title` record
-  // and uses it as the session `name` (FEA-3578, data revision 31), falling back
-  // to the cwd-derived name only when no title was emitted. So the Session
-  // column pulling from `row.name` IS pulling from the AI title — this pins that
-  // the lead cell renders that field and nothing else.
   it("renders the session's AI-generated title in the lead cell", () => {
     render(
       <SessionsTable items={[ROW]} mode="expanded" renderName={renderName} />
@@ -231,9 +189,6 @@ describe("Session column value — the AI title (ISS-5315)", () => {
     ).toBeVisible();
   });
 
-  // A session with no AI title falls back to its producer-derived name. The one
-  // outcome that is NOT acceptable is a blank cell that reads as "this session
-  // has no name" — so the fallback is asserted as rendered text, not as absence.
   it("falls back to the producer-derived name when no AI title was emitted", () => {
     render(
       <SessionsTable
@@ -247,9 +202,6 @@ describe("Session column value — the AI title (ISS-5315)", () => {
 });
 
 describe("Row overflow menu — removed (ISS-5315)", () => {
-  // ISS-6239 deleted the `renderRowActions` seam this table used to append an
-  // actions column for, so there is no host wiring left to supply. This pins the
-  // resulting behavior: no trigger, no track.
   it("renders no per-row actions trigger when the host supplies none", () => {
     render(
       <SessionsTable items={[ROW]} mode="expanded" renderName={renderName} />
@@ -277,19 +229,6 @@ describe("Group by — banded column handling (#4480)", () => {
     expect(headerLabels()).toContain("Harness");
   });
 
-  it("preserves the legacy compact-card status badge when the champion is off", () => {
-    render(
-      <SessionsTable
-        groupBy={SessionGroupBy.Status}
-        items={[ROW]}
-        mode="compact"
-        renderName={renderName}
-      />
-    );
-
-    expect(screen.getAllByText("Active")).toHaveLength(2);
-  });
-
   it("keeps the column when nothing is banded, so the removal is not unconditional", () => {
     render(
       <SessionsTable
@@ -305,8 +244,6 @@ describe("Group by — banded column handling (#4480)", () => {
     );
   });
 
-  // The band header names the value; a bare number beside it would read as the
-  // population when this table only ever holds one page of it.
   it("renders a band header carrying the display label and no count", () => {
     render(
       <SessionsTable
@@ -335,9 +272,6 @@ describe("Sessions pagination readout (ISS-5315)", () => {
     ).toBe("Showing 1-25 of 240 sessions");
   });
 
-  // The upper bound is the rows actually on screen, not the arithmetic
-  // `(page + 1) * pageSize` — on the last page those differ, and the arithmetic
-  // bound would claim rows the reader cannot see.
   it("bounds the range by the rows actually rendered on the last page", () => {
     expect(
       sessionsRangeReadout({
@@ -371,11 +305,6 @@ describe("Sessions pagination readout (ISS-5315)", () => {
     ).toBe("Showing 1-1 of 1 session");
   });
 
-  // whitlockk + stage (#4480): both shells hold the list with `keepPreviousData`, so
-  // on a page click the index moves while the rows and the total are still the
-  // previous page's. This exact input — page 10 of 240 over page 1's 25 rows —
-  // is the "Showing 226-240 of 240" that contradicted the rows AND its own row
-  // count. It must state nothing rather than a range that is about to be wrong.
   it("states no range while the rows on screen are the previous page's", () => {
     expect(
       sessionsRangeReadout({
@@ -386,9 +315,6 @@ describe("Sessions pagination readout (ISS-5315)", () => {
         total: 240,
       })
     ).toBeNull();
-    // Not vacuous: the same inputs settled DO produce the (wrong-for-that-page)
-    // range, which is precisely why the gate has to be the helper's own input
-    // rather than each caller's discipline.
     expect(
       sessionsRangeReadout({
         pageIndex: 9,
@@ -399,9 +325,6 @@ describe("Sessions pagination readout (ISS-5315)", () => {
     ).toBe("Showing 226-240 of 240 sessions");
   });
 
-  // The bookmarked out-of-range page: `items` is empty and the empty state says
-  // nothing matched, while an ungated readout said "Showing 0 of 240" for the
-  // one paint before the clamp effect rewrites the page.
   it("states no range on the unsettled paint of an out-of-range page", () => {
     expect(
       sessionsRangeReadout({

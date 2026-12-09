@@ -1,16 +1,3 @@
-/**
- * ISS-12307, the Electron half of the pair; the web half is
- * `e2e/branches-collaborators-header-overlap.spec.ts`. Both assert through
- * `expectCollaboratorsCellUnderTableHeader`, which carries the stacking
- * contract and why a green run on one shell says nothing about the other.
- *
- * What is this shell's alone: desktop mounts the list through
- * `src/renderer/components/branches/branches-view.tsx` and its own
- * `branches-scroll-container`, against a live authenticated cloud server, so
- * the ancestors that decide the paint-order tie here are not the browser
- * shell's. Covering both is what the root `AGENTS.md` rule for `packages/app`
- * surfaces requires.
- */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,7 +36,6 @@ import {
 } from "./helpers/desktop-app";
 
 const PROFILE_ID = "iss-12307-collaborators-header-overlap-profile";
-/** Five people against a visible cap of three, so the `+N` chip must render. */
 const CROWD = [
   "Ada Lovelace",
   "Grace Hopper",
@@ -58,15 +44,8 @@ const CROWD = [
   "Barbara Liskov",
 ];
 const HIDDEN_COUNT = CROWD.length - 3;
-/** A full page of rows, so the list scrolls without a pager in the way. */
 const ROW_COUNT = BRANCH_PAGE_SIZE;
-/** Short enough that rows must travel under the header to be reached at all. */
 const VIEWPORT = { height: 520, width: 1280 };
-/**
- * `steps: null` walks the scroller's whole range rather than a tuned window,
- * because the Electron window's own chrome sets the band this surface has to
- * travel and it is not the browser shell's.
- */
 const PROBE_SCAN = { firstScrollTop: 2, stepPx: 2, steps: null };
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_ACTIVITY_AT = new Date(Date.now() - ONE_DAY_MS).toISOString();
@@ -107,7 +86,6 @@ test("Desktop Branches keeps the Collaborators cell under the table header", asy
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: PROFILE_ID,
               name: "ISS-12307 Collaborators Header Overlap E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -136,7 +114,6 @@ test("Desktop Branches keeps the Collaborators cell under the table header", asy
       await gotoHash(page, "/branches");
 
       await expectCollaboratorsCellUnderTableHeader(page, {
-        // The list arrives over the cloud read, not from a route mock.
         cellTimeoutMs: 30_000,
         chipLabel: `+${HIDDEN_COUNT}`,
         scan: PROBE_SCAN,
@@ -165,11 +142,6 @@ function crowdedListResponse(): BranchListResponse {
   };
 }
 
-/**
- * Both the flat `collaborators` and the canonical projection's copy, because
- * the shared row adapter prefers the projection and falls back to the flat
- * field — a row that set only one would stop proving which it read.
- */
 function crowdedRow(id: string): BranchRow {
   const base = branchListRowFixture({
     branchName: `feature/${id}`,
@@ -197,7 +169,6 @@ function crowdedRow(id: string): BranchRow {
   };
 }
 
-/** The wire shape: a `BranchCollaborators` object, not a flat person array. */
 function crowdedCollaborators(): BranchCollaborators {
   return {
     availability: BranchIdentityAvailability.Complete,

@@ -9,9 +9,6 @@ import { makeSession } from "./normalized-session-test-utils.js";
 const ASSISTANT_TS = "2026-07-01T12:00:00.000Z";
 const ERROR_TS = "2026-07-01T12:05:00.000Z";
 
-// FEA-4187: the worker stamps the failed-run signal from the FULL parsed
-// session (before the response array clamp) so the import path can classify a
-// run that ended on an unrecovered API error as ERROR, not COMPLETED.
 test("worker stamps endedOnUnrecoveredError=true for a run whose last error trails its last assistant message", () => {
   const response = createHistoricalParseWorkerParsedResponse("req-1", [
     makeSession({
@@ -49,8 +46,6 @@ test("worker stamps endedOnUnrecoveredError=false for a genuinely successful run
 });
 
 test("worker never downgrades a parser-set endedOnUnrecoveredError=true flag", () => {
-  // The arrays reaching the response builder may already be truncated (no
-  // trailing error), but a parser that positively flagged the failure must win.
   const response = createHistoricalParseWorkerParsedResponse("req-3", [
     makeSession({
       sessionId: "flagged-run",

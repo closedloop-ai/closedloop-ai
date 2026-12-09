@@ -9,6 +9,7 @@ import type { AutonomyTier } from "@repo/api/src/session-autonomy-tiers";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
+import { TABLE_FILTER_DEFAULT_LABELS } from "@repo/design-system/components/ui/table-filters";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -72,7 +73,6 @@ const WITHOUT_PR = createSessionsListSurfaceV2PreviewRow({
 });
 const ROWS = [WITH_PR, WITHOUT_PR];
 
-/** The usage fixture's own fixed count, which the card must not echo. */
 const FIXTURE_TOTAL = 1047;
 const HIGH_TIER: AutonomyTier = "high";
 const UNDER_ONE_DOLLAR: SessionCostBucketId = "under_1";
@@ -163,7 +163,14 @@ describe("SessionsListSurfaceV2Preview", () => {
 
     expect(within(sessionsCard()).getByText("2")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    // ISS-14519: field filters sit under the Filter panel's Add filter menu.
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Filters" })).getByRole(
+        "button",
+        { name: TABLE_FILTER_DEFAULT_LABELS.addFilter }
+      )
+    );
     await user.click(screen.getByRole("menuitem", { name: "Pull request" }));
     await user.click(await screen.findByText(NO_PR_LABEL));
 

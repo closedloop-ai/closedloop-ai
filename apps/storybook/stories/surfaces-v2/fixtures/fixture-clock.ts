@@ -26,6 +26,11 @@ export function createFixtureInstant(
     ).toISOString();
 }
 
+/** An instant `minutes` before the story loads, for recent updated times. */
+export function minutesAgo(minutes: number): Date {
+  return new Date(Date.now() - minutes * 60_000);
+}
+
 function yesterdayUtcMidnight(): number {
   const now = new Date();
   return Date.UTC(

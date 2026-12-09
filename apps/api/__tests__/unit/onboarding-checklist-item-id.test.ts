@@ -1,10 +1,3 @@
-/**
- * Unit tests for the ChecklistItemId const in @repo/api/src/types/onboarding.
- *
- * Verifies that ConnectLinear was removed and all remaining checklist item IDs
- * are present with their correct string values.
- */
-
 import { ChecklistItemId } from "@repo/api/src/types/onboarding";
 import { describe, expect, it } from "vitest";
 
@@ -14,10 +7,6 @@ describe("ChecklistItemId", () => {
     expect(Object.values(ChecklistItemId)).not.toContain("CONNECT_LINEAR");
   });
 
-  // ISS-5490 added DownloadDesktop. The count moved from six to seven
-  // deliberately: the onboarding wizard stopped gating on the desktop download,
-  // and this row is where that step went. Raising the number is the point of the
-  // change, not a test being loosened to accommodate it.
   it("contains the seven expected checklist item IDs", () => {
     expect(Object.keys(ChecklistItemId)).toHaveLength(6);
     expect(Object.keys(ChecklistItemId)).toEqual(

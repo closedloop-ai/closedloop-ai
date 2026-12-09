@@ -10,14 +10,6 @@ import {
 } from "../branch-list-state";
 import { DEFAULT_BRANCH_FILTERS } from "../branch-row";
 
-/**
- * ISS-9429. The expected column below is written by hand, case by case, from
- * what a reader must be told — NOT derived from the resolver, because the
- * duplication is the test. Every row names one of the five no-data states the
- * surface has to keep distinguishable (loading, unavailable, filtered-empty,
- * true zero, and rows), so a change that collapses two of them into one reddens
- * here rather than shipping a screen that lies about which one it is.
- */
 const SETTLED: BranchesListStateSignals = {
   hasActiveFilters: false,
   hasWindow: false,
@@ -59,11 +51,6 @@ describe("resolveBranchesListState precedence (ISS-9429)", () => {
     expect(state.kind).toBe(BranchesListStateKind.Rows);
   });
 
-  // The exact permutation that shipped the defect: an error arriving while a
-  // filter or window has already emptied the visible page. The old per-body
-  // ladder gated its error branch on `!hasRows`, so held stale rows sent this
-  // input to "No matching branches" — a settled, confident empty about a read
-  // that never landed.
   it("calls an errored read unavailable even when a filter emptied the page", () => {
     const state = resolveBranchesListState({
       ...SETTLED,
@@ -90,8 +77,6 @@ describe("resolveBranchesListState precedence (ISS-9429)", () => {
     });
   });
 
-  // The web-only half of the defect: on the all-time range, a facet filter that
-  // emptied the list used to render "No branches yet" over a populated org.
   it("calls a facet-narrowed empty filtered, and offers no date reset", () => {
     const state = resolveBranchesListState({
       ...SETTLED,
@@ -115,8 +100,6 @@ describe("resolveBranchesListState precedence (ISS-9429)", () => {
     });
   });
 
-  // Resetting the range cannot promise a row back while a facet is also
-  // narrowing, so the action that claims it would is withheld.
   it("withholds the date reset when a facet is narrowing alongside the window", () => {
     const state = resolveBranchesListState({
       ...SETTLED,
@@ -241,7 +224,6 @@ describe("branchFiltersAreActive", () => {
     ["names", { names: ["feature/a"] }],
     ["statuses", { statuses: ["open"] }],
     ["owners", { owners: ["ada"] }],
-    ["collaborators", { collaborators: ["grace"] }],
     ["repos", { repos: ["acme/app"] }],
     ["pullRequests", { pullRequests: ["123"] }],
     ["lastActiveRanges", { lastActiveRanges: ["7d"] }],
@@ -253,9 +235,6 @@ describe("branchFiltersAreActive", () => {
     ).toBe(true);
   });
 
-  // Zero is a real LOC bound, so the check has to be `!== undefined` — a
-  // falsy-check would read a `locMin: 0` selection as no filter at all and send
-  // the surface back to claiming the org is empty.
   it.each([
     ["locMin", { locMin: 0 }],
     ["locMax", { locMax: 0 }],

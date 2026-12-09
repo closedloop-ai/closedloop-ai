@@ -46,10 +46,6 @@ describe("deriveComponentSource", () => {
   });
 
   it("reports `unknown`, not `organic`, for a pack id that is only the identity echoed back", () => {
-    // `discoverInstalledPlugins` writes `pack_id = component_key = name` for
-    // every registry-installed plugin. The echo is uninformative, but it still
-    // proves the component did NOT originate on this machine, so it must not
-    // fall through to the positive local-authorship claim.
     expect(
       deriveComponentSource({
         packId: "ClosedLoop",
@@ -60,10 +56,6 @@ describe("deriveComponentSource", () => {
   });
 
   it("rejects a pack id that echoes ANY identity alias, not just the first", () => {
-    // A legacy row can carry a `component_key` and a DIFFERENT `external_id`,
-    // with `pack_id` repeating the latter. Comparing one alias would let that
-    // echo through as real provenance while `honestSourceOf` — which has always
-    // compared both identity columns — rejects it.
     expect(
       deriveComponentSource({
         packId: "ext-browser",
@@ -90,10 +82,6 @@ describe("deriveComponentSource", () => {
   });
 
   it("reports `unknown` for a plugin-scoped definition whose pack link has not landed", () => {
-    // `ComponentScope.Plugin` PROVES the definition is vendored by an installed
-    // plugin, so a missing/unprojected `pack_id` must not promote it to the
-    // positive local-authorship claim — that would also contradict the honest
-    // -source projection, which reports it as plugin-scoped.
     expect(
       deriveComponentSource({
         scope: ComponentScope.Plugin,
@@ -198,8 +186,6 @@ describe("classifyComponentSource", () => {
   });
 
   it("distinguishes a pack literally named `organic` from the organic terminal", () => {
-    // Pack ids are free strings, so the VALUE alone is ambiguous; the kind is
-    // what tells the two apart without reserving names a marketplace may use.
     const pack = classifyComponentSource({
       packId: ComponentSourceToken.Organic,
       identityKeys: ["browser"],
@@ -236,9 +222,6 @@ describe("resolveComponentSource", () => {
 
 describe("unionComponentSourceProvenance", () => {
   it("resolves a component observed from more than one source to the pack", () => {
-    // Same component, two machines: one saw it inside a pack, the other saw a
-    // bare local copy. Reading the representative row alone would answer
-    // `organic` for a component that is demonstrably pack-sourced.
     const folded = unionComponentSourceProvenance(
       [
         {
@@ -253,10 +236,6 @@ describe("unionComponentSourceProvenance", () => {
   });
 
   it("prefers a real pack on a later row over the canonical row's identity echo", () => {
-    // The canonical row is the known scanner echo (`pack_id = component_key`).
-    // Taking the first non-empty pack positionally would keep that echo, discard
-    // the row that PROVES the pack, and report `unknown` for a component another
-    // observer demonstrably saw inside `gstack`.
     const folded = unionComponentSourceProvenance(
       [
         { packId: "browser", installPath: "/w/.claude/plugins/browser" },
@@ -328,17 +307,98 @@ describe("stripUrlUserinfo", () => {
     );
   });
 
-  it("leaves a non-http remote untouched", () => {
+  it.each([
+    [
+      "git+https://alice:ghp_secret@github.com/acme/skills",
+      "git+https://github.com/acme/skills",
+    ],
+    [
+      "ssh://git:secret@github.com/acme/skills.git",
+      "ssh://github.com/acme/skills.git",
+    ],
+    [
+      "git+ssh://git@github.com/acme/skills.git",
+      "git+ssh://github.com/acme/skills.git",
+    ],
+    [
+      "HTTPS://alice:secret@github.com/acme/skills",
+      "HTTPS://github.com/acme/skills",
+    ],
+    [" https://alice:ghp_tok@github.com/acme", " https://github.com/acme"],
+    ["\nhttps://alice:ghp_tok@github.com/acme", "\nhttps://github.com/acme"],
+  ])(
+    "removes the userinfo from the scheme remote %s (ISS-14317)",
+    (url, expected) => {
+      expect(stripUrlUserinfo(url)).toBe(expected);
+    }
+  );
+
+  it("leaves the scp-style remote git@github.com:acme/skills.git unchanged", () => {
     expect(stripUrlUserinfo("git@github.com:acme/skills.git")).toBe(
       "git@github.com:acme/skills.git"
     );
   });
 
+  it.each([
+    ["user:secret@host:path", "host:path"],
+    ["deploy:ghp_tok@github.com:acme/skills.git", "github.com:acme/skills.git"],
+    ["a:b@c@github.com:acme/skills.git", "github.com:acme/skills.git"],
+    ["  alice:tok@github.com:acme/skills.git", "  github.com:acme/skills.git"],
+    [
+      "user:pw@example.com:repo@backup:archive.git",
+      "example.com:repo@backup:archive.git",
+    ],
+  ])(
+    "removes the user:password from the scp-style remote %s (ISS-14317)",
+    (url, expected) => {
+      expect(stripUrlUserinfo(url)).toBe(expected);
+    }
+  );
+
+  it.each([
+    "github.com:acme/skills.git",
+    "github.com:acme/sk@lls.git",
+    "./local/a@b:c",
+    "/srv/repos/a@b:c",
+    "alice@example.com",
+    "deploy@git.example.com:/srv/skills.git",
+    "  git@github.com:acme/skills.git",
+    "git@example.com:repo@backup:archive.git",
+  ])("leaves %s untouched: it carries no credential", (url) => {
+    expect(stripUrlUserinfo(url)).toBe(url);
+  });
+
+  it.each([
+    ["https://alice:secret@github.com?ref=main", "https://github.com?ref=main"],
+    ["https://alice:secret@github.com#readme", "https://github.com#readme"],
+    [
+      "https://alice:secret@github.com/acme/skills?u=a@b",
+      "https://github.com/acme/skills?u=a@b",
+    ],
+    ["https://alice:secret@github.com?u=a@b", "https://github.com?u=a@b"],
+    [
+      "https://alice:p%2F%3F%23%40ss@github.com/acme",
+      "https://github.com/acme",
+    ],
+  ])(
+    "ends the authority at the first `/`, `?` or `#` in %s (ISS-14317)",
+    (url, expected) => {
+      expect(stripUrlUserinfo(url)).toBe(expected);
+    }
+  );
+
+  it.each([
+    "https://github.com?ref=a@b",
+    "https://github.com#a@b",
+    "https://github.com/acme/skills?ref=a@b#c@d",
+  ])(
+    "does not treat an `@` in the query or fragment of %s as a delimiter",
+    (url) => {
+      expect(stripUrlUserinfo(url)).toBe(url);
+    }
+  );
+
   it("removes the WHOLE userinfo when the password contains a raw `@`", () => {
-    // Matching through the FIRST `@` left the tail of the credential behind
-    // (`https://ss@example.com/repo`), persisting half a password into the
-    // org-wide catalog. The authority runs to its LAST `@`, as the URL parser
-    // itself defines it.
     const stripped = stripUrlUserinfo("https://alice:pa@ss@example.com/repo");
     expect(stripped).toBe("https://example.com/repo");
     expect(stripped).not.toContain("ss@");

@@ -44,6 +44,22 @@ removed.
 | **Patterns** (no v1.0 root) | A page's **shell and layout, with no content**: every slot is an empty, named region | You can review layout and how it responds to width without content in the way, and see which slot each section fills. |
 | **Surfaces** | A **finished page**: the live app's own page, fed with fixture data | It shows the real page, so it cannot drift from the app. |
 
+### Versions: bump by the level you touch
+
+Every change that adds, removes, renames or retitles a story is a release:
+bump `version` in `apps/storybook/package.json` and add the Version History
+entry in the same pull request. Everyone follows this rule (Nerys, 2026-10-29,
+ISS-11363), and `check:story-rules` fails a pull request that bumps too little.
+
+| Bump | When |
+|---|---|
+| **Major** (X.0.0) | A surface added or removed |
+| **Minor** (x.Y.0) | Composites, Patterns, or states added to or removed from an existing surface |
+| **Patch** (x.y.Z) | Primitives, Foundations, fixes, copy, renames, config, the v1.0 archive |
+
+The highest level a release touches decides. Details under "Semver by level"
+below.
+
 A component's level comes from **what it is, never from where its code
 lives** (`packages/design-system`, `packages/app` or `apps/desktop`).
 **Why:** the old sidebar was sorted by package, which told you where a file
@@ -53,7 +69,8 @@ was and nothing about what it was.
 
 **Surfaces sets the tree of pages**, in the same order as the live app's
 sidebar, so you find a page in Storybook where you find it in the app:
-Dashboard, then `Artifacts` (Sessions, Branches), `Labs`, `Your Teams`. Pages
+Dashboard, then `Artifacts` (Documents, Issues, Sessions, Branches), `Labs`
+(Search, Inbox, My Tasks, Agents), `Your Teams`. Pages
 the sidebar does not show come after it: `Workspace Menu`, `Other Pages`,
 `Not In The Live App`, `Desktop Only`, `Sign In`, `Onboarding`,
 `System States`. The folders only group pages, so they have no story of their
@@ -90,16 +107,33 @@ path, in three roots.
   | Tag | Meaning | Where |
   |---|---|---|
   | `stable` | Done, and matches the live app | The current roots, except as below; Start Here |
-  | `preview` | Built and nearly final, still being reviewed or adjusted | Everything under `Labs` |
-  | `experimental` | Design-only or exploratory, with no live counterpart yet | Everything under `Not In The Live App`; design-preview stories of a page the app has not shipped (Branch and Session Detail's design stories); anything marked not for build (`Composites/Shared/Activity/Future`) |
-  | `deprecated` | The v1.0 baseline: frozen, no new work, removed in a later major release | Everything under a `… v1.0` root, and only there |
+  | `preview` | Built and nearly final, still being reviewed or adjusted | Everything under `Labs`; the Documents and Issues pages under `Artifacts` until they are approved; and any story whose surface is reachable only behind a flag that is off in production, wherever it lives, with a `// Preview: <flag key> is off in production` comment naming that flag (Daveth Oakhurst, 2026-10-27) |
+  | `experimental` | Design-only or exploratory, with no live counterpart yet | Everything under `Not In The Live App`; anything marked not for build (`Composites/Shared/Activity/Future`) |
+  | `deprecated` | The v1.0 baseline: frozen, no new work, removed in a later major release; and a design replaced by a newer one | Everything under a `… v1.0` root; a replaced design stays at its place in the current tree, beside its replacement (Nerys, 2026-11-11, ISS-14014: Surfaces/Inbox/Round 1 Design) |
+
+- **Badge colours** (`.storybook/manager.ts`, Nerys 2026-10-28): Stable
+  green, Preview sky blue, Experimental orange; Deprecated keeps the plain dimmed
+  badge.
+- **The archive** (Nerys 2026-10-28, ISS-11363): `deprecated` is excluded
+  from the sidebar by default (`tags.deprecated.defaultFilterSelection:
+  "exclude"` in `.storybook/main.ts`), so the v1.0 roots are hidden until a
+  reader clicks `deprecated` in the sidebar's tag filter (once: the archive
+  shows below the current roots; twice: only the archive). Nothing is moved or
+  retitled, so every v1.0 story URL keeps working. It stays this way until
+  the current Storybook covers every component v1.0 still documents; then
+  v1.0 is removed in batches, components with no consumers first.
 
 - **The tag goes in the file's own meta** (`tags: ["stable"]`), never in a
   spread: the static indexer drops spread tags. A story that differs from
   its file overrides it: `tags: ["!stable", "experimental"]`.
-- **Deprecated and the v1.0 roots go together.** A story tagged `deprecated`
-  is titled under `<Level> v1.0/`; every other story under the plain
-  `<Level>/`. `validate:catalog` checks both directions.
+- **Deprecated and the v1.0 roots go together.** Every story under a
+  `<Level> v1.0/` root is tagged `deprecated`; `validate:catalog` checks it.
+  The one other place `deprecated` appears is a design a newer one replaced,
+  kept beside its replacement in the current tree and hidden with the archive
+  (ISS-14014). A replaced design is frozen exactly like the baseline: no new
+  work, the story rules that skip frozen files skip it, and the catalog lists
+  it in the v1.0 release. `lifecycleFitsRoot` in `story-group-order.ts` is the
+  check.
 - **Promotion:** Experimental → Preview → Stable as the work lands. A
   promotion is a release (below) and its Version History entry names the
   entries that moved ("Session Detail: Preview → Stable"). When a design
@@ -108,15 +142,51 @@ path, in three roots.
 - **The Storybook has a release number**: `version` in
   `apps/storybook/package.json`, recorded in `Start Here/Version History`,
   newest first. 3.0.0 introduced the lifecycle; before it, 2.0.x releases
-  were changes inside "v2.0", the roots that are now the plain ones. Semver:
-  a patch for a fix, a minor for new entries or promotions, a major for
-  removals or story URL changes. A test fails when the page and the package
-  disagree.
+  were changes inside "v2.0", the roots that are now the plain ones.
+  **Semver by level** (Nerys, 2026-10-29, ISS-11363): a **major** for a
+  surface added or removed; a **minor** for Composites, Patterns, or states
+  added to or removed from an existing surface; a **patch** for Primitives,
+  Foundations, fixes, copy, renames there, config and the v1.0 archive. When
+  a release touches several levels, the highest decides. Releases 4.0.0 to
+  25.1.0 were cut under the older rule (any removal a major) and were
+  renumbered to 3.4.8 to 10.2.0 on 2026-10-29; each keeps its old number as
+  "formerly". A test fails when the page and the package disagree.
 - **Adding, renaming, moving, promoting or removing stories is a release:**
-  bump the version and add a Version History entry in the same change. This
-  is a convention; CI does not check that a story change came with a bump.
-  What is tested is that Version History's newest entry matches `version` in
-  `package.json` (the page's play function, run by the story sweep).
+  bump the version and add a Version History entry in the same change.
+  `pnpm --filter storybook check:story-rules` checks it against the merge
+  base. It runs as the `storybook-release-rules` source gate inside
+  `pnpm check:source-gates` (every pull request, through `pr-smoke.yml`, and the
+  batch `lint` job) and as the last step of `validate:catalog`: a Surfaces
+  entry added or removed needs a major bump, any other story id added,
+  removed, renamed or retitled under Surfaces, Composites or Patterns needs at
+  least a minor, and one anywhere else (Primitives, Foundations, the v1.0
+  roots) at least a patch. A retitled surface (the same last segment, such as
+  a Labs page graduating or a casing fix, or a page split into entries nested
+  under its old title) is not a surface added or removed: it is a minor. A change the check cannot see, such as a new state
+  drawn inside an existing story, takes the level a reviewer judges. The newest Version History entry must be the `version` in `package.json`, and
+  its counts must equal the counts measured from the stories. It fails a story
+  added, renamed or retitled under a `... v1.0` root. It reads the merge
+  base (`STORYBOOK_RULES_BASE`, `CI_DIFF_BASE_REF`, `SOURCE_GATE_BASE_REF` or
+  `origin/main`); on GitHub Actions a base it cannot read fails the check,
+  elsewhere it skips the merge-base rules and says so. A promotion or a tag change adds no story id, so nothing checks that
+  it came with a bump. The page's play function, run by the story sweep, also
+  checks that the newest entry matches `version`.
+- **The same check holds seven more rules** (ISS-13051, ISS-13182, ISS-13660): no story-local copy of
+  a live component, no no-op handler (`() => undefined`, `() => {}`) on a story
+  prop, an argType `options` list that is an array of literals, the `preview`
+  tag only where the table above puts it (outside Labs and the Documents and
+  Issues pages, a `// Preview: <flag key> is off in production` comment must
+  name a PostHog flag key the web surfaces ship), every cataloged component has a story or
+  is private (`designSystemPrivateSurfaceIds`), and no setup is copied from
+  another story file (shared setup goes in a non-story fixture module both
+  story files import), and every viewport a story or the preview requests
+  (`globals.viewport.value`, `parameters.viewport.defaultViewport`) is
+  `mobile1`, `mobile2`, `tablet`, `desktop` or a key of
+  `parameters.viewport.options`. Instances that existed before
+  the check sit in `apps/storybook/scripts/story-rules-baseline.json` with their owner or the
+  pull request that introduced them; that file only shrinks. A file tagged
+  `deprecated` is not read, because v1.0 is frozen, except by the viewport
+  rule: its existing requests sit in the baseline instead (ISS-13660).
 
 **Why:** a stage on every story tells a reader whether to build from it, and
 the release history tells a reviewer what changed and when, including links
@@ -140,12 +210,12 @@ that stopped working because a story was renamed.
 Tab`), not entries of their own. **Why:** in Storybook an entry cannot be
 both a folder and a story, and this keeps titles short.
 
-Session, Branch, Document and Issue Detail are the one exception to the
-order: their Default and tab stories show the new PRD-751 page, and the page
-the app ships today follows as the `Live` stories (`Live`, `Live Loading`,
-...). Document and Issue Detail joined in 2.0.31 (ISS-12586), and so did
-Documents List and Issues List, whose Default and Dark show the list design
-shell.
+Every Surfaces page follows this order, the artifact Detail and List pages
+included. Their earlier exception (design-preview Default and tab stories,
+with the shipped page following as `Live` stories) ended on 2026-11-20
+(Nerys, ISS-14409: "remove live from the storybook and render all the
+pages"): every story is the page the app ships, and no story is named
+`Live`.
 
 ### States: a dropdown and a named story (ISS-10550)
 
@@ -154,6 +224,9 @@ shell.
    values) with a literal `options` list. **Why:** the dropdown shows every
    value that exists, and the literal list also reaches the component
    manifest agents read.
+   A state that lives in fixture routes or the query cache reaches the
+   harness through `parameters.appCoreFromArgs` (`.storybook/preview.tsx`),
+   never through a second `AppCoreStoryProviders` wrapped around the story.
 2. **Behavioural states also keep their own named story.** Loading, empty,
    error, not found, no permission: anything that changes behaviour or
    layout. **Why:** a dropdown value has no story ID. It cannot be linked in
@@ -213,10 +286,9 @@ list, catches a wrong title before it ships.
 
 - Hosted, no login: https://prototypes.preview.stage.example/storybook/
   (it updates when `main`'s CI batch passes, from the `green` branch, so a
-  merged change can take a little while to appear). Only a `prototype/`,
-  `vibe/` or `functional-prototype/` branch gets its own preview (its
-  `prototypes` preview URL plus `/storybook`); review any other branch in a
-  local Storybook (ISS-12353).
+  merged change can take a little while to appear). Only a `vibe/` branch
+  gets its own preview (its `prototypes` preview URL plus `/storybook`);
+  review any other branch in a local Storybook (ISS-12353, ISS-14038).
 - Every title, without building: in `apps/storybook`, run
   `pnpm exec storybook index -o <file>`.
 
@@ -247,10 +319,9 @@ of its own: operator ruling, 2026-09-07 (Marisol Ashgrove), reaffirmed
 § Hosting. It does not update on every merge: it follows the `green`
 branch, which moves to `main` only when `main`'s CI batch passes, so a merged
 change can take a little while to appear. If something that just shipped is
-missing, check back shortly. For something still in review on a `prototype/`,
-`vibe/` or `functional-prototype/` branch, use that branch's own preview URL
-plus `/storybook`; other branches get no preview (ISS-12353), so run the
-Storybook locally.
+missing, check back shortly. For something still in review on a `vibe/`
+branch, use that branch's own preview URL plus `/storybook`; other branches
+get no preview (ISS-12353, ISS-14038), so run the Storybook locally.
 
 If you do not know what something is called, start at `Start Here/Catalog`:
 a searchable index of every component, with a preview of each. The sidebar
@@ -394,12 +465,11 @@ How they link:
   stand-in (`.storybook/clerk-nextjs-mock.tsx`), and the document editors take
   their room-less path (`.storybook/collaboration-room-utils-mock.ts`).
   Desktop-only pages render the desktop view in the desktop app's frame.
-  Session Detail and Branch Detail are the exception (Nerys, 2026-10-06), and
-  Document and Issue Detail since 2.0.31 (ISS-12586):
-  their stories render the PRD-751 page (the artifact detail shell with its
-  tab set, as in Patterns) in the same frame, and the page the live app
-  ships today follows as the `Live` stories. Both follow the web-master generic
-  artifact prototype's chrome: a page header row (the route header's
+  Session, Branch, Document and Issue Detail render the route page the app
+  ships, in the artifact detail shell with its tab set, as in Patterns (the
+  design-preview exception ended with ISS-14409, 2026-11-20). They follow
+  the same chrome: a
+  page header row (the route header's
   breadcrumbs, with the comments toggle at its end beside the rail), then the
   tab row ending with the collaborators. The same parts are the Patterns
   regions (Breadcrumbs, Comments toggle, Collaborators) and the Composites
@@ -410,7 +480,7 @@ How they link:
   entry, even before the page exists. When the live app has no such page yet
   (PRDs List, Plans List) or only a placeholder, the entry
   renders its Patterns layout in the app frame instead of a complete
-  page; a placeholder the route renders today stays as the `Live` story. The
+  page; a placeholder the route renders today stays as its own story. The
   entry is filled in when the page's new version is built.
 - **One layout, one file.** Pages that share a layout render the same
   pattern component: every v2 list is `stories/patterns-v2/artifact-list-layout.tsx`
@@ -549,16 +619,9 @@ root's Overview is the only entry that is not a page. A story file is
   Loading, a failed read is Unavailable or Error, an empty list is Empty, a
   filter in the URL that matches nothing is No Matches.
 
-Session, Branch, Document and Issue Detail are the exception to this recipe
-(see "A Surface is the live page" above): their `meta.render` renders the
-PRD-751 design preview (`SessionDetailDesignPreview`,
-`BranchDetailDesignPreview`, `DocumentDetailDesignPreview`,
-`IssueDetailDesignPreview`) in `LivePage`, so `Default` and the tab stories
-show the new page. Only their `Live` stories (`Live`, `Live Loading`…)
-override `render` with the shipped route component. The Document and Issue
-previews share one shell (`document-detail-design-shell.tsx`); the Issue
-Artifact tab is four labelled stand-ins, each filled by its own design ticket
-(DI-07 to DI-10).
+Session, Branch, Document and Issue Detail follow this recipe too since
+ISS-14409 (2026-11-20): their `meta.render` is the shipped route component,
+and Default, the tab stories and every state render it.
 
 | Where the page lives | Frame | File |
 |---|---|---|
@@ -570,9 +633,8 @@ Artifact tab is four labelled stand-ins, each filled by its own design ticket
 
 Two cases have no frame of their own. When a route is an async server
 component, the story renders the tree that page returns with the choice the
-server would make: Packs List and Pack Detail (`fixtures/packs-page.tsx`) pick
-admin or member mode from the Clerk role, as `packs/page.tsx` does; the
-document and Settings frames do the same for their routes. When the live
+server would make: the document and Settings frames do this for their
+routes. When the live
 layout renders a component instead of its shell, the story renders that
 component alone: API Unreachable is `UnreachableApiNotice`, which the
 authenticated layout returns on a per-deployment preview host (ISS-9797).
@@ -646,11 +708,10 @@ a product feature.
 shapes, both hand-curated (this level is a reviewed list, not a derived
 result — see "Surfaces is a reviewed list" below):
 
-- **Promoted composites.** Nine of the surfaces below are an existing
-  Composite's own story, retitled — `Pack Detail`, `Packs Workspace`,
-  `Session Transcript Panel`, `Comments Workspace`, `Agent Detail`,
-  `Branch Detail Page`, `Session Detail`, `Session Detail (Desktop Shell)`
-  and `Sessions/Listing` all render the exact same real, shipped component
+- **Promoted composites.** Seven of the surfaces below are an existing
+  Composite's own story, retitled — `Session Transcript Panel`,
+  `Comments Workspace`, `Agent Detail`, `Branch Detail Page`, `Session
+  Detail`, `Session Detail (Desktop Shell)` and `Sessions/Listing` all render the exact same real, shipped component
   their Composite story already did — nothing rebuilt, just a title that
   says what it is at the top of the app rather than a piece of one.
   `SURFACE_OVERRIDE_BY_ID` in `taxonomy-classification.mjs` is the list.
@@ -747,17 +808,17 @@ taste:
 
 ```
 Agents  Branches  Compute  Diagnostics  Documents  Help  Inbox
-Insights  My Tasks  Onboarding  Organizations  Packs  Projects
+Insights  My Tasks  Onboarding  Organizations  Projects
 Search  Session Limits  Sessions  Settings  Tags
 App Shell  Desktop Shell
 ```
 
-Plus fourteen with the directory but no stories yet, kept in the vocabulary so a
+Plus twelve with the directory but no stories yet, kept in the vocabulary so a
 story added there doesn't need a taxonomy edit first: `API Keys`, `Chat`,
 `Custom Fields`, `Desktop` (`packages/app/desktop` — a distinct domain from
 `Desktop Shell`, which is `apps/desktop`, a different source root entirely),
-`Devices`, `GitHub`, `Google`, `Judges & Analytics`, `Linear`, `Pensero`,
-`Ratings`, `Teams`, `Users`. 33 domains total, all of it
+`Devices`, `GitHub`, `Google`, `Linear`, `Pensero`,
+`Ratings`, `Teams`, `Users`. 32 domains total, all of it
 computed from `packages/app`'s and `apps/desktop`'s own directory listing —
 re-derive it from that listing rather than trusting this list to stay
 current by itself.
@@ -879,15 +940,14 @@ Implementation Plans) plus Onboarding:
 Agent Detail                 Branch Detail Page           Comments Workspace
 Dashboard                    Document Detail              Documents/Listing
 Implementation Plan Detail   Issue Detail                 Login
-Onboarding                   Pack Detail                  Packs Workspace
-PRD Detail                   Project Detail               Projects/Listing
-Session Detail               Session Detail               Session Transcript Panel
-                             (Desktop Shell)
-Sessions/Listing             Settings
+Onboarding                   PRD Detail                   Project Detail
+Projects/Listing             Session Detail               Session Detail
+                                                          (Desktop Shell)
+Session Transcript Panel     Sessions/Listing             Settings
 ```
 
-Twenty, grouped by artifact type where one applies (Sessions, Branches,
-Agents, Packs, Documents, Projects, PRDs, Implementation Plans — each
+Eighteen, grouped by artifact type where one applies (Sessions, Branches,
+Agents, Documents, Projects, PRDs, Implementation Plans — each
 surface's listing and single-artifact screen sit together, `TAXONOMY.md`'s
 "The groups" explains why) and flat where it doesn't (Dashboard, Login,
 Settings, Onboarding). Adding one is a deliberate edit to

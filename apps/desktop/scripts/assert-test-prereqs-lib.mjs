@@ -1,67 +1,15 @@
 // @ts-check
 
-/**
- * ISS-8326 — refuse to start `test:node` in a tree whose generated modules do
- * not exist yet.
- *
- * `build:prereqs` (`build:deps` + `prebuild` + `db:generate`) writes the
- * gitignored modules and build output that the main-process suite imports
- * transitively. Run the suite without them and every lane that imports one dies
- * at COLLECTION:
- * measured on a fresh worktree of `main` at 8c9f34bd5, `vitest list --config
- * vitest.node.config.ts` reported 213 of the 1338 files unable to resolve an
- * import, as 587 `ERR_MODULE_NOT_FOUND` frames.
- *
- * That run is red — Vitest 4.1.8 exits 1 on a collect error and again on a file
- * that registers no test — so the verdict was never the problem. The READING was:
- * the default reporter renders each broken file as `❯ test/foo.test.ts (0 test)`,
- * and a wall of those "looks nothing like a red test" (ISS-8326). The remedy is
- * one sentence, so the runner should say it once, before the wall, instead of
- * leaving it to be inferred from 587 frames.
- *
- * Deliberately NOT a freshness check. A stale generated module is a different
- * failure with a different remedy, and the generators already fingerprint their
- * own inputs (`generate-prisma-client-lib.mjs`). This answers one question:
- * did `build:prereqs` run at all.
- *
- * BOTH HALVES OF `build:prereqs` ARE CHECKED, and the review that got it there
- * is worth keeping written down, because the first version checked one:
- *
- *   - `prebuild` + `db:generate` write gitignored modules INSIDE apps/desktop.
- *     Naming `client.ts` alone was not enough — `prisma generate` writes four
- *     modules, so a run interrupted between them satisfied the gate and failed
- *     at collection anyway. The list is now imported from the generator that
- *     produces it ({@link GENERATED_CLIENT_OUTPUTS}), so it cannot fall behind.
- *   - `build:deps` builds desktop's workspace dependency closure OUTSIDE
- *     apps/desktop, and a tree missing those `dist/` outputs fails the same
- *     anonymous way. `pnpm --filter desktop test` runs `test:preflight`, which
- *     runs `prebuild` and `db:generate` but NOT `build:deps` — so on the most
- *     common invocation every in-package sentinel exists and the gate passed
- *     while `test:node` still died in `ERR_MODULE_NOT_FOUND`.
- *
- * The `build:deps` half is DERIVED, never hardcoded, because a wrong guess at a
- * built entry point fails every lane in CI. {@link dependencyBuildPrerequisites}
- * reads each workspace dependency's OWN `exports`/`main` map and keeps only the
- * packages that resolve an import through a build directory. A package that
- * publishes source (`./src/*.ts`) contributes nothing, a package that starts
- * publishing `dist/` is covered the day it does, and the path checked is by
- * construction the one the importer resolves against.
- */
-
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { GENERATED_CLIENT_OUTPUTS } from "./generate-prisma-client-lib.mjs";
 
-/** This package, relative to the repository root. */
 const DESKTOP_DIR = "apps/desktop";
 
-/** Where `db:generate` writes {@link GENERATED_CLIENT_OUTPUTS}, in-package. */
 const GENERATED_CLIENT_DIR = "src/main/database/generated";
 
-/** Workspace roots, from `pnpm-workspace.yaml`'s `packages` globs. */
-const WORKSPACE_ROOTS = ["apps", "packages", "containers"];
+const WORKSPACE_ROOTS = ["apps", "packages"];
 
-/** A `./dist/…`-shaped export target: its first segment is the build root. */
 const BUILD_OUTPUT_TARGET = /^\.\/([^/]*dist[^/]*)\//;
 
 /**
@@ -96,7 +44,6 @@ export const GENERATED_PREREQUISITES = [
   })),
 ];
 
-/** Parse a manifest, or `undefined` when it is absent or unreadable. */
 function readManifest(manifestPath) {
   try {
     return JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -105,7 +52,6 @@ function readManifest(manifestPath) {
   }
 }
 
-/** Every string leaf of an `exports` map, at any conditional depth. */
 function exportTargets(node, into) {
   if (typeof node === "string") {
     into.add(node);
@@ -119,7 +65,6 @@ function exportTargets(node, into) {
   }
 }
 
-/** Package directory by package name, for every workspace member. */
 function workspaceMembers(repoRoot) {
   const byName = new Map();
   for (const root of WORKSPACE_ROOTS) {

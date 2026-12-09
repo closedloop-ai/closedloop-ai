@@ -1,7 +1,6 @@
-import {
-  DESKTOP_SESSION_REPLAY_FLAG_KEY,
-  type DesktopFeatureFlagAssignment,
-} from "@repo/api/src/types/desktop-feature-flags";
+import { DESKTOP_SESSION_REPLAY_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+import type { DesktopFeatureFlagAssignment } from "@repo/api/src/types/desktop-feature-flags";
+import { ELIGIBLE_BRANCH_NAVIGATION_FLAG_KEY } from "@repo/api/src/types/eligible-branch-navigation-flag";
 import { useFeatureFlagEnabled } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,25 +12,8 @@ import {
 } from "../desktop-feature-flag-provider";
 import { useDesktopPostHogFlagAssignment } from "../desktop-posthog-flag-assignment";
 
-/**
- * ISS-8024 / ISS-8753 — the flag-source cutover, now unconditional.
- *
- * The retired gate key is written out as a LITERAL, and so is the Labs
- * container key below. Both are here for one job: to prove a persisted LOCAL
- * value under either name can no longer open anything. That is also why the
- * literal outlived its constant — ISS-9660 retired the key and deleted
- * `desktop-posthog-flags-flag.ts`, and an assertion that had imported that
- * module would have been deleted along with it, losing the proof exactly when
- * the stranded profiles it describes are the only thing left carrying the key.
- */
 const CUTOVER_FLAG_KEY = "desktopPosthogFlags";
-/**
- * A key no desktop registry entry declares. Under the retired Labs adapter this
- * was the dev fail-OPEN case — an unpackaged build resolved it ENABLED. On the
- * PostHog path it is closed, in every build.
- */
 const UNREGISTERED_FLAG_KEY = "sharedFlagNoRegistryEntryDeclares";
-/** The retired Labs container key. See {@link CUTOVER_FLAG_KEY}. */
 const LABS_NAV_FLAG_KEY = "labsNav";
 const SIGNED_IN_USER_ID = "user_desktop_1";
 
@@ -54,11 +36,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
     vi.restoreAllMocks();
   });
 
-  // ISS-8753's own contract, and the one that fails if the local branch creeps
-  // back. Every key below is persisted ON in the launch profile — an ordinary
-  // Labs key, the retired cutover switch, and the retired Labs container — while
-  // PostHog carries none of them. A provider that still consulted the registry
-  // for ANY of them, including as a "bootstrap" carve-out, opens a gate here.
   it("cannot be opened by a persisted Labs value, and never asks the local registry at all", async () => {
     const bridge = installDesktopApi({
       desktopFlags: {
@@ -66,8 +43,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
         [CUTOVER_FLAG_KEY]: true,
         [LABS_NAV_FLAG_KEY]: true,
       },
-      // The build type that made the retired adapter answer ENABLED for an
-      // unregistered key. Nothing reads it now.
       isPackaged: false,
       authedUserId: SIGNED_IN_USER_ID,
       assignment: { userId: SIGNED_IN_USER_ID, resolved: true, flags: {} },
@@ -75,8 +50,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
 
     renderProbes();
 
-    // Settled first, so the assertions below are about the verdict rather than
-    // about a window that had not closed yet.
     await waitFor(() =>
       expect(screen.getByTestId("resolved").textContent).toBe("resolved")
     );
@@ -84,8 +57,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
     expect(screen.getByTestId("cutover").textContent).toBe("disabled");
     expect(screen.getByTestId("labs-nav").textContent).toBe("disabled");
     expect(screen.getByTestId("unregistered").textContent).toBe("disabled");
-    // Not merely outvoted — not read. The registry snapshot and the build type
-    // are no longer inputs to any gate, so neither IPC is issued.
     expect(bridge.getAllFlags).not.toHaveBeenCalled();
     expect(bridge.getRuntimeStatus).not.toHaveBeenCalled();
   });
@@ -98,8 +69,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
       assignment: {
         userId: SIGNED_IN_USER_ID,
         resolved: true,
-        // Enabled in PostHog and nowhere else: only the assignment path can
-        // produce this render.
         flags: { [DESKTOP_AGENT_COACHING_TIPS_FEATURE_FLAG_KEY]: true },
       },
     });
@@ -112,12 +81,38 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
     expect(screen.getByTestId("resolved").textContent).toBe("resolved");
   });
 
+  it("ISS-14561: resolves eligible Branch navigation from the PostHog assignment, not a persisted Desktop value", async () => {
+    const bridge = installDesktopApi({
+      desktopFlags: { [ELIGIBLE_BRANCH_NAVIGATION_FLAG_KEY]: false },
+      isPackaged: false,
+      authedUserId: SIGNED_IN_USER_ID,
+      assignment: {
+        userId: SIGNED_IN_USER_ID,
+        resolved: true,
+        flags: { [ELIGIBLE_BRANCH_NAVIGATION_FLAG_KEY]: true },
+      },
+    });
+
+    render(
+      <DesktopFeatureFlagProvider>
+        <FlagProbe
+          flagKey={ELIGIBLE_BRANCH_NAVIGATION_FLAG_KEY}
+          testId="eligible-branch-navigation"
+        />
+      </DesktopFeatureFlagProvider>
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("eligible-branch-navigation").textContent).toBe(
+        "enabled"
+      )
+    );
+    expect(bridge.getAllFlags).not.toHaveBeenCalled();
+  });
+
   it("holds an unregistered key CLOSED in an unpackaged dev build — no dev fail-open on the PostHog path", async () => {
     installDesktopApi({
       desktopFlags: {},
-      // The exact build type that made the RETIRED Labs adapter answer ENABLED
-      // for an unregistered key. Operator decision (2026-08-25): fail closed,
-      // dev included.
       isPackaged: false,
       authedUserId: SIGNED_IN_USER_ID,
       assignment: { userId: SIGNED_IN_USER_ID, resolved: true, flags: {} },
@@ -143,7 +138,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
 
     renderProbes();
 
-    // The assignment has not arrived, so the answer is closed but UNSETTLED.
     await waitFor(() =>
       expect(screen.getByTestId("resolved").textContent).toBe("pending")
     );
@@ -161,10 +155,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
     expect(screen.getByTestId("resolved").textContent).toBe("resolved");
   });
 
-  // ISS-11945: a signed-out install now asks for its own node_uuid-keyed
-  // assignment, AFTER settling closed, and adopts only the allow-listed keys.
-  // The reply here answers for every key — a reply main produced for an account
-  // this renderer has not heard of yet — so only the filter keeps coaching shut.
   it("resolves pre-auth CLOSED and SETTLED, then adopts only the anonymous allow-list", async () => {
     const anonymous = deferred<DesktopFeatureFlagAssignment | null>();
     const bridge = installDesktopApi({
@@ -176,9 +166,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
 
     renderProbes();
 
-    // SETTLED, not pending, before the anonymous read answers: a signed-out
-    // session is terminal, and holding `resolved` false would strand a gated
-    // route in loading with no event left that could release it.
     await waitFor(() =>
       expect(screen.getByTestId("resolved").textContent).toBe("resolved")
     );
@@ -203,11 +190,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
     expect(screen.getByTestId("resolved").textContent).toBe("resolved");
   });
 
-  // "We do not know who this is yet" is not "nobody is signed in". The auth
-  // store starts on a `loading` snapshot until its IPC pull answers, and
-  // collapsing that to a null user id settled the assignment CLOSED on every
-  // signed-in launch — a resolved-closed frame a one-way gate can act on before
-  // the real assignment has even been requested.
   it("never publishes a resolved-closed frame before the authenticated user is known", async () => {
     const authGate = deferred<void>();
     const bridge = installDesktopApi({
@@ -224,9 +206,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
 
     renderProbes();
 
-    // Pin the moment precisely: the auth pull HAS been issued and is held
-    // unresolved by `authStateGate`, so the assertions below describe the
-    // auth-loading window and not a render that had not started yet.
     await waitFor(() => expect(bridge.getDesktopAuthState).toHaveBeenCalled());
     expect(screen.getByTestId("resolved").textContent).toBe("pending");
     expect(screen.getByTestId("coaching").textContent).toBe("disabled");
@@ -262,12 +241,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
     expect(bridge.getDesktopFeatureFlags).not.toHaveBeenCalled();
   });
 
-  // The cold-offline case above proves only that nothing is asked while
-  // offline. The RELEASE is the half that can silently rot: the hook re-runs
-  // solely because `useOnlineStatus()` re-renders it on the `online` event, so
-  // if that subscription or the effect's dependency on it drifts, a user who
-  // launched offline stays settled-closed for the whole session and the
-  // cold-offline case still passes.
   it("asks the cloud and opens the gate when a launched-offline session comes back online", async () => {
     const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const bridge = installDesktopApi({
@@ -301,10 +274,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
     expect(screen.getByTestId("resolved").textContent).toBe("resolved");
   });
 
-  // The effect's reset runs AFTER React commits, so an end-state assertion
-  // cannot see this: by the time the switch has settled, both the fixed and the
-  // broken version read closed. What separates them is the FRAME in between, so
-  // this records every committed value and asserts on the sequence.
   it("commits no frame of the previous account's gates when the signed-in account changes", async () => {
     const NEXT_USER_ID = "user_desktop_2";
     const frames: boolean[] = [];
@@ -326,11 +295,8 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
       />
     );
 
-    // Account A's gate is open, which is the state that must not survive the
-    // switch.
     await waitFor(() => expect(frames.at(-1)).toBe(true));
 
-    // Everything recorded from here belongs to account B.
     frames.length = 0;
     act(() => {
       bridge.pushAuthState({
@@ -340,8 +306,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
       });
     });
 
-    // Not "settles closed" — NEVER open. One true anywhere in this window is a
-    // frame in which account B mounted account A's gate.
     expect(frames).not.toContain(true);
     await waitFor(() =>
       expect(bridge.getDesktopFeatureFlags).toHaveBeenCalledTimes(2)
@@ -374,8 +338,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
       desktopFlags: {},
       isPackaged: false,
       authedUserId: SIGNED_IN_USER_ID,
-      // `resolved: false` is the server saying it could not evaluate. The
-      // payload's `flags` must not be adopted as an answer.
       assignment: {
         userId: SIGNED_IN_USER_ID,
         resolved: false,
@@ -396,10 +358,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 PostHog is the only flag sourc
       desktopFlags: {},
       isPackaged: false,
       authedUserId: SIGNED_IN_USER_ID,
-      // A factory, not an eager `Promise.reject(...)`: an eagerly-created
-      // rejection is unhandled from the moment the fixture is built until the
-      // production code happens to call it, which vitest reports as an
-      // unhandled rejection even though the test passes.
       assignment: () => Promise.reject(new Error("offline")),
     });
 
@@ -433,17 +391,6 @@ function FlagProbe({ flagKey, testId }: { flagKey: string; testId: string }) {
   return <div data-testid={testId}>{enabled ? "enabled" : "disabled"}</div>;
 }
 
-/**
- * Records the assignment on EVERY committed render of the hook itself.
- *
- * Deliberately NOT via `useFeatureFlagEnabled` through the provider: the
- * provider memoizes its adapter, so a stale verdict whose object identity has
- * not changed produces no new context value and re-renders no consumer. A probe
- * downstream of that memo therefore records NOTHING on the stale frame, which
- * reads identically to "the gate was closed" — while the mounted gate is in fact
- * still open from the previous account. Calling the hook directly is what makes
- * the frame observable.
- */
 function AssignmentProbe({
   flagKey,
   frames,
@@ -476,11 +423,6 @@ function installDesktopApi({
     | null
     | Promise<DesktopFeatureFlagAssignment | null>
     | (() => Promise<DesktopFeatureFlagAssignment | null>);
-  /**
-   * Holds `getDesktopAuthState()` unresolved, which is what keeps the auth store
-   * on its `loading` snapshot — the real state of every launch until the auth
-   * IPC pull answers.
-   */
   authStateGate?: Promise<unknown>;
 }) {
   const authListeners: Array<(next: unknown) => void> = [];
@@ -499,9 +441,7 @@ function installDesktopApi({
       })
     ),
     getRuntimeStatus: vi.fn(() => Promise.resolve({ isPackaged })),
-    onFlagsChanged: vi.fn(() => () => {
-      // No-op unsubscribe: these cases never push a flag change.
-    }),
+    onFlagsChanged: vi.fn(() => () => {}),
     getDesktopAuthState: vi.fn(async () => {
       await authStateGate;
       return authedUserId
@@ -526,7 +466,6 @@ function installDesktopApi({
   });
   return {
     ...bridge,
-    /** Push an account transition the way main does, not by re-rendering. */
     pushAuthState(next: {
       status: string;
       userId: string | null;

@@ -1,15 +1,3 @@
-/**
- * @file soak-harness-scoring.test.ts
- * @description Regression guards for the Stage-0 soak harness's SCORING, the
- * part of it that can be exercised without a 2.1 GB profile clone or a built
- * Electron app. Every case here pins a verdict that the harness silently got
- * wrong: an invariant that failed while the cycle still reported no fail
- * reasons, a waste metric inflated by ordinary chunking, or a dead app that a
- * mode exemption let pass as recovered. A harness whose verdict under-reports
- * is worse than no harness, so these are the assertions worth owning even
- * though the battery itself is a manual CLI run.
- */
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -64,12 +52,6 @@ function makeOptions(overrides: Partial<SoakOptions> = {}): SoakOptions {
   };
 }
 
-/**
- * A `LaunchedSoakApp` with only the fields the code under test reads. `app` and
- * `page` are Playwright handles no scoring path touches, and the liveness cases
- * below return before any page read, so a partial fixture is the honest shape
- * here rather than a real Electron launch.
- */
 function makeLaunched(exitCode: number | null): LaunchedSoakApp {
   return {
     app: {} as LaunchedSoakApp["app"],
@@ -113,13 +95,7 @@ function makeWorkspace(
     artifactsDir: "/dev/null",
     stdioLogPath: "/dev/null",
     baseline,
-    // ISS-6098: the population an id must belong to for delivery to be
-    // legitimate is baseline ∪ local corpus. Defaulting the corpus to the
-    // baseline keeps `rogue` below in NEITHER set, which is what still makes
-    // it a fail.
     localSessionIds: overrides.localSessionIds ?? baseline,
-    // ISS-6099: no session in these fixtures is claimed to have events, so
-    // the one-directional relation cross-check has nothing to assert.
     localSessionsWithEvents: [],
     startDepths: {
       pending: baseline.length,
@@ -157,11 +133,6 @@ function scoreCycle(
   overrides: {
     mode?: Mode;
     localSessionIds?: string[];
-    /**
-     * A corpus captured EARLIER in the cycle. `buildCycleRecord` reads
-     * `mock.stats()` itself, so passing this is what lets a test drive the two
-     * halves of the observation pair apart in time.
-     */
     readBack?: ReadBackResponse | null;
   } = {}
 ): CycleRecord {
@@ -169,8 +140,6 @@ function scoreCycle(
     startedAt: new Date().toISOString(),
     loadAvgStart: 1,
     endDepths: ZERO_DEPTHS,
-    // ISS-6099: the real retained corpus, not `null` — a null read-back is
-    // scored as an INCOMPLETE one, which is a fail reason in its own right.
     readBack: overrides.readBack ?? mock.readBack(),
   });
 }
@@ -183,16 +152,6 @@ async function startServer(): Promise<MockCloudServer> {
   return server;
 }
 
-/**
- * POST one sync batch exactly as the app's sync lane would.
- *
- * ISS-6099: the mock now inspects payload CONTENT, so these setup payloads
- * carry the fields the sync contract requires — the batch's `schemaVersion` and
- * the relation arrays the ingest schema declares as required. A bare
- * `{ externalSessionId }` would (correctly) be scored as a missing-required-
- * field violation and make every verdict below fail for a reason the test is
- * not about.
- */
 async function postSyncBatch(
   mock: MockCloudServer,
   sessions: {
@@ -222,8 +181,6 @@ async function postSyncBatch(
     }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  // Thrown, not asserted: this is setup, and an assertion in a helper the
-  // runner does not own is exactly the kind that can quietly never run.
   if (response.status !== 200) {
     throw new Error(`mock sync ingest returned ${response.status}`);
   }
@@ -235,8 +192,6 @@ describe("soak harness cycle verdict", () => {
     const mock = await startServer();
     mock.resetStats();
     await postSyncBatch(mock, [{ externalSessionId: "s1" }], "b1");
-    // Depth went UP mid-drain and still reached zero: `monotonicDrain` is false
-    // while nothing else about the cycle failed.
     const state = makeState({
       monotonicViolations: [{ atMs: 500, from: 10, to: 12 }],
     });
@@ -314,8 +269,6 @@ describe("soak harness duplicate delivery", () => {
       [{ externalSessionId: "s1", dataRevision: 72 }],
       "b1"
     );
-    // What the boot data-revision rebuild produces: the session is re-derived
-    // mid-drain, re-enqueued, and delivered again carrying the NEW revision.
     await postSyncBatch(
       mock,
       [{ externalSessionId: "s1", dataRevision: 75 }],
@@ -338,10 +291,6 @@ describe("soak harness duplicate delivery", () => {
   test("a re-sync alongside a genuine duplicate scores only the repeated revision", async () => {
     const mock = await startServer();
     mock.resetStats();
-    // `dup` carries one session, `clean` the other, and BOTH are re-delivered —
-    // so the count discriminates the two keyings. `dup` repeats revision 75, so
-    // it is a genuine duplicate; `clean` is delivered once per revision, so it
-    // is only the rebuild's re-sync. Scoring on the session alone reports 2.
     await postSyncBatch(
       mock,
       [
@@ -386,8 +335,6 @@ describe("soak harness duplicate delivery", () => {
       [{ externalSessionId: "s1", dataRevision: 75 }],
       "b1"
     );
-    // The real upsert is forward-only, so this send would be rejected as stale.
-    // Keying dups on the revision must not make the regression invisible.
     await postSyncBatch(
       mock,
       [{ externalSessionId: "s1", dataRevision: 72 }],
@@ -397,10 +344,6 @@ describe("soak harness duplicate delivery", () => {
     const record = scoreCycle(mock, ["s1"], makeState());
 
     assert.equal(record.staleRevisionDeliveryCount, 1);
-    // The whole point of keying dups on (session, revision) is that the two
-    // checks are independent: a stale send is not a duplicate, and pinning
-    // `noDup` here is what stops a regression from satisfying this test by
-    // failing the dup check instead.
     assert.equal(record.invariants.noDup, true);
     assert.deepEqual(record.staleRevisionDeliverySample, ["s1#72"]);
     assert.ok(
@@ -412,11 +355,6 @@ describe("soak harness duplicate delivery", () => {
   test("a revision STAGED by chunk 0 already bars an older interleaved payload", async () => {
     const mock = await startServer();
     mock.resetStats();
-    // Production's forward-only bar is max(committed, pendingChunkRevision), and
-    // chunk 0 writes the pending marker before its sequence can complete. So the
-    // rev-72 whole session landing between the two rev-75 chunks is rejected as
-    // stale there — a bar that only advanced on full assembly would call this
-    // cycle clean.
     await postSyncBatch(
       mock,
       [
@@ -458,8 +396,6 @@ describe("soak harness duplicate delivery", () => {
   test("a chunk sequence still commits over the marker its own chunk 0 staged", async () => {
     const mock = await startServer();
     mock.resetStats();
-    // The counterfactual for the case above: with nothing interleaved, staging
-    // must not make a sequence stale against itself.
     for (const index of [0, 1]) {
       await postSyncBatch(
         mock,
@@ -540,11 +476,6 @@ describe("soak harness duplicate delivery", () => {
       [{ externalSessionId: "s1", dataRevision: 75 }],
       "b1"
     );
-    // `write-core.ts` stamps DATA_REVISION_IMPORT_PENDING (-1) at the import gate
-    // and seals the real revision only after every later group commits, so a
-    // session genuinely reaches the sync path carrying the sentinel. Comparing it
-    // against the high-water mark would score a row that is legitimately parked
-    // for re-derivation as a revision REGRESSION — a false cycle failure.
     await postSyncBatch(
       mock,
       [{ externalSessionId: "s1", dataRevision: -1 }],
@@ -558,7 +489,6 @@ describe("soak harness duplicate delivery", () => {
       !record.failReasons.some((reason) => reason.startsWith("stale_revision")),
       `a sentinel must not fail the cycle as stale, got ${JSON.stringify(record.failReasons)}`
     );
-    // Not scored, but not vanished either.
     assert.equal(record.unrevisionedDeliveryCount, 1);
   });
 
@@ -570,9 +500,6 @@ describe("soak harness duplicate delivery", () => {
       [{ externalSessionId: "s1", dataRevision: 75 }],
       "b1"
     );
-    // Production types `dataRevision` `.nullish()`, so an absent one is legal. It
-    // is UNKNOWN on the revision axis rather than the revision `null`: there is
-    // no value to compare against 75, so calling it stale would invent a fact.
     await postSyncBatch(mock, [{ externalSessionId: "s1" }], "b2");
 
     const record = scoreCycle(mock, ["s1"], makeState());
@@ -592,13 +519,9 @@ describe("soak harness duplicate delivery", () => {
 
     const record = scoreCycle(mock, ["s1"], makeState());
 
-    // Both carried an unknown revision, so nothing here can tell whether this was
-    // the same payload twice. Folding them onto one `s1#null` key would assert
-    // sameness the payloads never declared.
     assert.equal(record.invariants.noDup, true);
     assert.deepEqual(record.failReasons, []);
     assert.equal(record.unrevisionedDeliveryCount, 2);
-    // The session-level volume signal still sees both.
     assert.equal(record.redeliveredSessionCount, 1);
   });
 });
@@ -664,9 +587,6 @@ describe("soak harness re-send waste", () => {
       [{ externalSessionId: "s1", dataRevision: 75 }],
       "b1"
     );
-    // The forward-only upsert would reject this one, so the receive that carried
-    // it bought nothing. Crediting it into `deliveredReceiveUnits` would net it
-    // back out of `resendWaste` and leave the purest waste in the cycle as zero.
     await postSyncBatch(
       mock,
       [{ externalSessionId: "s1", dataRevision: 72 }],
@@ -688,8 +608,6 @@ describe("soak harness re-send waste", () => {
       [{ externalSessionId: "s1", dataRevision: 75 }],
       "b1"
     );
-    // Both chunks are waste, not one: the whole sequence is what the rejected
-    // delivery cost.
     for (const index of [0, 1]) {
       await postSyncBatch(
         mock,
@@ -749,11 +667,6 @@ describe("ISS-6099: the read-back and the stats snapshot describe one moment", (
     mock.resetStats();
     await postSyncBatch(mock, [{ externalSessionId: "s1" }], "b1");
 
-    // The cycle is scored from a PAIR of observations: the read-back corpus,
-    // and `mock.stats()`, which `buildCycleRecord` reads afterwards. While the
-    // app is still up, a POST can land between them — present in `syncedSet`,
-    // absent from the corpus — and fail a healthy cycle as
-    // `read_back_incomplete`.
     let senderRunning = true;
     const readBack = await quiesceThenReadBack(
       () => {
@@ -763,8 +676,6 @@ describe("ISS-6099: the read-back and the stats snapshot describe one moment", (
       async () => {
         const corpus = mock.readBack();
         if (senderRunning) {
-          // Only reachable when the corpus is taken before the sender is
-          // stopped. That ordering is the bug.
           await postSyncBatch(mock, [{ externalSessionId: "late" }], "b-late");
         }
         return corpus;
@@ -778,12 +689,6 @@ describe("ISS-6099: the read-back and the stats snapshot describe one moment", (
   });
 
   test("ISS-6203: runCycle itself quiesces the sender before the read-back starts", async () => {
-    // The case above proves `quiesceThenReadBack`'s own two lines. That helper
-    // is not where the race lives: `runCycle` is the CALL SITE, and bypassing
-    // the helper — or handing it its two callbacks the other way round —
-    // restores the ISS-6099 window with the case above still green. This drives
-    // the real sequencer with every out-of-process phase injected, so the
-    // ordering it actually performs is what gets asserted.
     const mock = await startServer();
     mock.resetStats();
     await postSyncBatch(mock, [{ externalSessionId: "s1" }], "b1");
@@ -822,9 +727,6 @@ describe("ISS-6099: the read-back and the stats snapshot describe one moment", (
       },
       shutdown: async () => {
         order.push("shutdown:start");
-        // A real macrotask boundary, so an ordering that merely STARTS the
-        // shutdown before the read-back — a `Promise.all`, or a dropped await —
-        // is caught as well as a plain swap.
         await new Promise((resolve) => setImmediate(resolve));
         order.push("shutdown:resolved");
       },
@@ -835,7 +737,6 @@ describe("ISS-6099: the read-back and the stats snapshot describe one moment", (
     };
 
     try {
-      // Only `prepareWorkspace` reads the auth blobs, and it is injected here.
       const auth: AuthBlobs = {
         sessionFile: "/dev/null",
         signingKeysFile: "/dev/null",
@@ -880,9 +781,6 @@ describe("ISS-6099: the read-back and the stats snapshot describe one moment", (
     const mock = await startServer();
     mock.resetStats();
     await postSyncBatch(mock, [{ externalSessionId: "s1" }], "b1");
-    // The other direction: quiescing first must not blunt the check itself.
-    // Here the corpus is captured BEFORE a delivery the stats will include, and
-    // that is still reported.
     const corpus = mock.readBack();
     await postSyncBatch(mock, [{ externalSessionId: "s2" }], "b2");
 

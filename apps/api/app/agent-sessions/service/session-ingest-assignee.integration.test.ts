@@ -1,12 +1,3 @@
-/**
- * ISS-12251 (PLN-2176 T-1.3): a session's Owner is its artifact assignee, set
- * by the ingest CREATE arm to the uploading user and never written by the
- * UPDATE arm, so a reassignment survives every later sync. Read back through
- * the production detail read, so the T-1.2 projection is covered too.
- *
- * Two users throughout: with one, "the assignee is the uploader" and "the
- * assignee was left alone" cannot be told apart.
- */
 import { randomUUID } from "node:crypto";
 import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
@@ -66,8 +57,6 @@ describeIfDb("ISS-12251: ingest sets the session assignee", () => {
   it("leaves a reassigned session's assignee alone on a later sync", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const fixture = await importSession();
-      // Stands in for `PATCH ownerUserId`, which writes the assignee from
-      // PLN-2176 T-1.4 on; this case pins only that ingest does not revert it.
       await withDb((db) =>
         db.artifact.update({
           where: { id: fixture.artifactId },
@@ -86,14 +75,11 @@ describeIfDb("ISS-12251: ingest sets the session assignee", () => {
       });
 
       const stored = await readOwnership(fixture.artifactId);
-      // The update arm really ran: it rewrote a column it owns.
       expect(stored.name).toBe(RESYNCED_NAME);
       expect(stored.assigneeId).toBe(fixture.otherUserId);
     });
   });
 
-  // PLN-2176 T-3.6: `@owner` search keys on `search_document.assignee_id`,
-  // which the transcript indexer reads from the artifact assignee.
   it("indexes the synced session's search row under its assignee", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const fixture = await importSession();

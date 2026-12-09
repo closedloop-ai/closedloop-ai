@@ -18,33 +18,13 @@ import {
   toDesktopLocalFallbackList,
 } from "../../../shared-agent-sessions/desktop-session-source-precedence";
 import { SessionsView } from "../SessionsView";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import {
   createCompositeSessionsViewTestDataSource,
   createLegacySessionsViewTestDataSource,
+  keysetReadFromPageDataRead,
   SessionsViewTestProviders,
 } from "./fixtures/sessions-view-render-fixture";
-
-/**
- * ISS-12455: the desktop Sessions view has to WIRE the Tags and custom-field
- * seams, not merely leave them wireable — the same defect shape FEA-4209 /
- * FEA-4210 found for the linked-entity columns
- * (`sessions-view-linked-entity-columns.test.tsx`), for the pair the ticket
- * found missing. In cloud mode Desktop already reads the same HTTP list the
- * web app does, so rows carry `tags`/`tagAvailability` and `customFields` —
- * the host just never passed `renderTags`/`customFields` down.
- *
- * Also pins the one deliberate asymmetry with the web host: `onCreateField`
- * stays stripped in cloud mode too. The bridge actually ADMITS
- * `POST /custom-fields` and `PUT /custom-fields/[id]` (added for Documents'
- * custom-field-settings surface, and the path-only allowlist has no notion of
- * which surface asked), so this is a deliberate product choice pending the
- * ticket's open "should Add Field be offered on Desktop?" question — not a
- * route the gateway would refuse.
- *
- * ISS-12691 added the `favorites` seam here too, on the same cloud/local gate:
- * a cloud session id is an artifact id, the same precondition `customFields`
- * and `renderTags` already rely on.
- */
 
 const hooks = vi.hoisted(() => ({
   useAgentSessionAnalytics: vi.fn(),
@@ -59,12 +39,10 @@ const hooks = vi.hoisted(() => ({
   useFavoriteArtifacts: vi.fn(),
 }));
 
-/** The surface props it was last rendered with. */
 const captured = vi.hoisted<{
   surface: SessionsListSurfaceV2Props | null;
 }>(() => ({ surface: null }));
 
-/** Flipped per test; read through a getter so the module mock stays hoisted. */
 const coreMode = vi.hoisted(() => ({ current: "cloud" as "cloud" | "local" }));
 
 let desktopApiDescriptor: PropertyDescriptor | undefined;
@@ -132,9 +110,19 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessionAnalytics: hooks.useAgentSessionAnalytics,
   useAgentSessionsPageData: hooks.useAgentSessionsPageData,
   useAgentSessionUsage: hooks.useAgentSessionUsage,
-  // ISS-7249: Retry cancels the exact list read before refetching it.
   useCancelAgentSessionsPageData: () => () => undefined,
 }));
+
+vi.mock(
+  "@repo/app/agents/hooks/use-agent-sessions-keyset-groups",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    useAgentSessionsKeysetRead: () =>
+      keysetReadFromPageDataRead(
+        hooks.useAgentSessionsPageData.mock.results.at(-1)?.value
+      ),
+  })
+);
 
 vi.mock("../use-local-agent-session-usage", () => ({
   useLocalAgentSessionUsage: hooks.useLocalAgentSessionUsage,
@@ -223,6 +211,7 @@ describe("SessionsView — Tags and custom-field column seams (ISS-12455)", () =
     });
     hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
     hooks.useSessionsViewState.mockReturnValue({
+      rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
       isViewReady: true,
       sortKey: null,
       sortDir: "desc",
@@ -280,9 +269,6 @@ describe("SessionsView — Tags and custom-field column seams (ISS-12455)", () =
     Object.defineProperty(window, "desktopApi", {
       configurable: true,
       value: {
-        // Local mode needs a READY local monitor to get past the read gate and
-        // render the list at all, which is what makes the local-half assertion
-        // below a real negative rather than an unrendered one.
         getAgentMonitorUrl: vi.fn().mockResolvedValue("http://127.0.0.1:7777"),
         onDbChanged: vi.fn(() => undefined),
       },
@@ -312,11 +298,8 @@ describe("SessionsView — Tags and custom-field column seams (ISS-12455)", () =
     const customFields = captured.surface?.customFields;
     expect(customFields).not.toBeUndefined();
     expect(customFields?.fields).toEqual([SESSION_FIELD]);
-    // Deliberately stripped pending the ticket's open "Add Field?" question —
-    // see the module docstring above.
     expect(customFields?.onCreateField).toBeUndefined();
     expect(customFields?.onAddExistingField).toBeUndefined();
-    // ISS-12691: the same cloud-mode opt-in for the favorite star.
     const favorites = captured.surface?.favorites as
       | { onChange: unknown; favoriteIds: ReadonlySet<string> }
       | undefined;
@@ -432,14 +415,6 @@ describe("SessionsView — Tags and custom-field column seams (ISS-12455)", () =
   });
 
   it("hands the surface a visible-column set the custom-field headers survive", async () => {
-    // ISS-12455 (whitlockk review): passing the controller is not the wiring. The
-    // surface filters its custom-field headers against
-    // `controlledView.value.visibleColumnIds`, and a host that built that set
-    // from `toSessionsListViewState` alone handed over BUILT-IN ids only — so
-    // the definitions loaded, the controller arrived, and not one custom header
-    // rendered. The rendered proof is the launched-app spec
-    // (`apps/desktop/test/e2e/sessions-list-tags-custom-field-columns.spec.ts`);
-    // this pins the seam value the mocked surface can see.
     coreMode.current = "cloud";
     render(<SessionsView />, {
       wrapper: SessionsViewTestProviders,
@@ -516,14 +491,9 @@ describe("SessionsView — Tags and custom-field column seams (ISS-12455)", () =
       wrapper: SessionsViewTestProviders,
     });
 
-    // Rendered for real — the local producer emits no org tag vocabulary and no
-    // `customFields` projection, so opting in here would grow an em-dash track
-    // on data the local source never had.
     await waitFor(() => expect(captured.surface).not.toBeNull());
     expect(captured.surface?.renderTags).toBeUndefined();
     expect(captured.surface?.customFields).toBeUndefined();
-    // ISS-12691: a local-mode session id is not an artifact id, so the star
-    // has nothing to read or persist against either.
     expect(captured.surface?.favorites).toBeUndefined();
   });
 });

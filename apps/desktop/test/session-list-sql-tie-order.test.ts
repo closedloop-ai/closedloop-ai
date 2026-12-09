@@ -1,14 +1,3 @@
-/**
- * ISS-9584: the tie order of the two SQL list reads — the cursor page and the
- * repository-scoped id read. The id closes the order DESCENDING whichever way
- * the key sorts, as the cloud's `SESSION_UNIQUE_TIEBREAKER` does (FEA-4329);
- * it used to follow the key, which reversed an ascending tie against the web
- * list.
- *
- * A `lastActivity` tie narrows by start time DESC before the id, in both
- * directions, as the cloud's `SESSION_DEFAULT_ORDER_BY` does (owner ruling on
- * PR #7961, item 4). The Started sort does not take that term.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +13,6 @@ import { emptyAttributionCache } from "./attribution-test-helpers.js";
 const REPOSITORY = "acme/tie-order";
 const LAST_ACTIVITY = "2026-06-10T00:00:00.000Z";
 
-/** id → start. `t-b` and `t-d` share a start; the rest differ. */
 const ROWS: readonly { id: string; startedAt: string }[] = [
   { id: "t-a", startedAt: "2026-06-01T00:00:00.000Z" },
   { id: "t-b", startedAt: "2026-06-03T00:00:00.000Z" },
@@ -32,10 +20,8 @@ const ROWS: readonly { id: string; startedAt: string }[] = [
   { id: "t-d", startedAt: "2026-06-03T00:00:00.000Z" },
 ];
 
-/** Start DESC, then id DESC for the `t-b`/`t-d` pair. */
 const LAST_ACTIVITY_TIE_ORDER = ["t-d", "t-b", "t-c", "t-a"];
 
-/** The two SQL list reads whose tie order this suite pins. */
 const SqlListRead = {
   CursorPage: "cursor page",
   RepositoryScopedIds: "repository-scoped ids",
@@ -81,7 +67,6 @@ describe("SQL list tie order (ISS-9584)", () => {
         sortBy: SessionListCursorSortKey.Started,
         sortDir,
       });
-      // t-a < t-c < {t-b, t-d} by start; the tied pair runs id DESC.
       expect(ids).toEqual(["t-a", "t-c", "t-d", "t-b"]);
     }
   );

@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): the attribution-evidence-policy verdict,
- * the parse policy it becomes, and what a flip does. Daveth Oakhurst's default-off
- * requirement (2026-10-22): the policy is off before any first answer, an
- * unresolved answer holds the persisted verdict, and that verdict starts off.
- */
 import assert from "node:assert/strict";
 import { ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY } from "@repo/api/src/types/attribution-evidence-policy-flag";
 import type { DesktopIdentity } from "@repo/api/src/types/desktop-identity";
@@ -63,10 +57,6 @@ afterEach(() => {
 
 const ORGANIZATION = "org-1";
 
-/**
- * A controller over a verdict the test sets and a settings slot it reads,
- * signed in to {@link ORGANIZATION}; `persisted` true is on for it.
- */
 function harness(persisted: boolean) {
   const state = {
     persisted: persisted ? ORGANIZATION : (null as string | null),
@@ -108,7 +98,6 @@ function harness(persisted: boolean) {
       state.override = value;
       listener?.();
     },
-    /** An account boundary: the assignment clears until the next answer. */
     signIn(organization: string | null) {
       state.organization = organization;
       state.verdict = undefined;
@@ -402,8 +391,6 @@ describe("the flag verdict", () => {
   });
 
   test("a missing organization marker holds the persisted verdict", async () => {
-    // An API that predates the marker, or has rolled back, sends the
-    // per-person value of the group flag, which is off for everyone.
     await publishAssignment({
       userId: SUBJECT,
       resolved: true,

@@ -1,17 +1,3 @@
-/**
- * Shared fixtures for the agent-component per-version usage suites.
- *
- * Extracted when ISS-10468's side-by-side compare became the SECOND consumer of
- * this detail payload, its data source and its render tree. A second copy would
- * have been ~130 lines of `AgentComponentDetail` restated, and the two would
- * drift the moment a required field was added — which is exactly the duplicated
- * nontrivial fixture the repo guidelines send to a shared module.
- *
- * Everything here builds the REAL render path (`AgentDetail`, the one production
- * caller of `VersionUsagePanel`) behind the real flag provider, so a suite that
- * uses it is covering production wiring rather than a synthetic prop bundle.
- */
-
 import {
   type AgentComponentDetail,
   AgentComponentKind,
@@ -33,7 +19,6 @@ import type { AgentComponentsDataSource } from "../../../data-source/agent-compo
 import { AgentComponentsDataSourceProvider } from "../../../data-source/provider";
 import { AgentDetail } from "../agent-detail";
 
-/** The panel's accessible region name, shared by every case that scopes to it. */
 export const PANEL_HEADING = "Version usage";
 
 export const CURRENT_HASH = "aaaaaaaa1111";
@@ -61,7 +46,6 @@ export function makeDetail(
     sourceType: SourceType.Repo,
     source: "acme/repo",
     harness: Harness.Claude,
-    // The FAMILY headline the panel restates and must never replace.
     invocations: 76,
     sessions: 5,
     locPerDollar: 12,
@@ -86,8 +70,6 @@ export function makeDetail(
     tokenEfficiencyDelta: null,
     efficiencyTrend: [],
     mergedPrs: null,
-    qualityScore: null,
-    qualityDelta: null,
     ...overrides,
   };
 }
@@ -125,9 +107,7 @@ export const MEASURED_ATTRIBUTION: AgentComponentVersionUsageResponse["attributi
 export type SourceOptions = {
   detail: AgentComponentDetail;
   usage?: AgentComponentVersionUsageResponse;
-  /** Omit `versionUsage` entirely — a source that cannot scope by version. */
   supportsVersionUsage?: boolean;
-  /** A source that answers PER HASH, for the multi-revision attribution case. */
   source?: (
     slug: string,
     versionHashes: readonly string[]
@@ -155,18 +135,10 @@ export function testSource(options: SourceOptions): AgentComponentsDataSource {
   };
 }
 
-/**
- * `: void`, deliberately. `render`'s return type reaches into
- * `@testing-library/dom`'s own `queries` module, which `tsc` cannot name from an
- * importing file (TS2883) once this helper crossed a module boundary. No caller
- * uses the result — a suite that needs `rerender` builds the tree itself with
- * {@link detailTree} — so annotating it away is the fix rather than a loss.
- */
 export function renderDetail(options: SourceOptions, flagOn = true): void {
   render(detailTree(options, flagOn));
 }
 
-/** The one render tree, so a rerender can swap the payload under the same key. */
 export function detailTree(options: SourceOptions, flagOn = true) {
   return (
     <AppCoreStoryProviders

@@ -1,12 +1,3 @@
-/**
- * ISS-11325: the disposition vocabulary's own folds, in isolation.
- *
- * The persisted-row coverage is
- * `apps/desktop/test/component-invocations-findings-disposition.test.ts`, which
- * drives the real importer; these cases pin the decisions that file cannot
- * exercise every branch of — the ambiguity rule at every arity, the ingest/read
- * split, and the consistency predicate in both directions.
- */
 import { describe, expect, test } from "vitest";
 import {
   AgentComponentFindingsDisposition,
@@ -18,10 +9,6 @@ import {
   readAgentComponentFindingsDisposition,
 } from "../agent-component-findings-disposition.ts";
 
-/**
- * Every member, straight off the const object — exhaustive by construction, so
- * a seventh member joins these loops without anyone remembering to add it.
- */
 const EVERY_DISPOSITION = Object.values(AgentComponentFindingsDisposition);
 
 const NO_REASONS = {
@@ -118,13 +105,6 @@ describe("the ingest/read split", () => {
 });
 
 describe("what each member claims", () => {
-  /*
-   * Asked through the predicate PRODUCTION reads rather than through per-field
-   * accessors nothing calls (@tamsinb review): a member that requires counts
-   * and a member that requires their absence are exactly the partition the four
-   * deleted `states*` readers described, and this is the surface that actually
-   * enforces it at three write boundaries.
-   */
   const requiringCounts = EVERY_DISPOSITION.filter(
     (disposition) =>
       isAgentComponentFindingsDispositionConsistentWithFunnel(

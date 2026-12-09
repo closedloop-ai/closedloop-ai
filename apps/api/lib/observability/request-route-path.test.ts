@@ -46,8 +46,6 @@ describe("toRouteTemplatePath (ISS-12274)", () => {
   }>([
     { pathname: "/branches/branches", params: { id: "branches" } },
     { pathname: "/desktop/updates/updates", params: { assetName: "updates" } },
-    // PR #8608 review: a static SUFFIX named like the id (route
-    // `/branches/[id]/activity`) must not be taken for the dynamic segment.
     { pathname: "/branches/activity/activity", params: { id: "activity" } },
   ])(
     "leaves an ambiguous position untemplated: $pathname",
@@ -66,9 +64,9 @@ describe("toRouteTemplatePath (ISS-12274)", () => {
     { label: "id-free path", params: {} },
     { label: "absent params", params: undefined },
   ])("leaves an $label unchanged", ({ params }) => {
-    expect(toRouteTemplatePath("/compute-targets/status-stream", params)).toBe(
-      "/compute-targets/status-stream"
-    );
+    expect(
+      toRouteTemplatePath("/compute-targets/has-connected-agent", params)
+    ).toBe("/compute-targets/has-connected-agent");
   });
 
   it("ignores an empty or unmatched param value", () => {

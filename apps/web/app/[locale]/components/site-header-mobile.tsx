@@ -28,9 +28,6 @@ export const MobileNav = ({
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
 
-  // Links are written out, not mapped from a list, so the build can stamp
-  // their labels as product copy for click analytics (ISS-12557). Docs
-  // hard-navigates for the reason given in site-header.tsx.
   return (
     <Sheet onOpenChange={setOpen} open={open}>
       <SheetTrigger

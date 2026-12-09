@@ -23,6 +23,8 @@ import {
 import { ApiError } from "@repo/app/shared/api/api-error";
 import { describe, expect, it, vi } from "vitest";
 import {
+  emptySharedAgentSessionsListGroupsResult,
+  emptySharedAgentSessionsListPageResult,
   SHARED_AGENT_SESSIONS_NOT_FOUND_CODE,
   SHARED_AGENT_SESSIONS_SOURCE_ERROR_CODE,
   SHARED_AGENT_SESSIONS_TRANSIENT_ERROR_CODE,
@@ -62,6 +64,8 @@ function fakeDesktopApi(
   return {
     agentSessionsApi: {
       list: vi.fn(async () => LIST),
+      listPage: vi.fn(async () => emptySharedAgentSessionsListPageResult()),
+      listGroups: vi.fn(async () => emptySharedAgentSessionsListGroupsResult()),
       detail: vi.fn(async () => DETAIL),
       usage: vi.fn(async () => USAGE),
       analytics: vi.fn(async () => ANALYTICS),
@@ -127,8 +131,6 @@ describe("createLocalAgentSessionsDataSource", () => {
     const api = fakeDesktopApi();
     const source = createLocalAgentSessionsDataSource(api);
 
-    // FEA-3120: the local source stamps `readSource: local` at the boundary, so
-    // the returned envelope carries the local rows *plus* the source tag.
     await expect(
       source.list({ harness: "claude", search: "session" })
     ).resolves.toEqual({ ...LIST, readSource: ReadSource.Local });
@@ -191,19 +193,13 @@ describe("createLocalAgentSessionsDataSource", () => {
     expect(api.agentSessionsApi.analytics).toHaveBeenCalledWith(filters);
   });
 
-  // ISS-8679: the ISS-8335 `sorts` rule list is NOT dropped at this boundary the
-  // way `comparison` is below. This is the seam that arms the divergence — the
-  // shared filter type carries `sorts`, so a v2 Sessions host mounted on desktop
-  // reaches the local SQLite source with a stacked rule list. Forwarding it is
-  // what lets `sanitizeQuery` refuse it; swallowing it here would restore the
-  // silent single-rule order this ticket exists to remove.
   it("forwards a multi-rule sorts list to the IPC reads rather than dropping it", async () => {
     const api = fakeDesktopApi();
     const source = createLocalAgentSessionsDataSource(api);
     const filters = {
       sortBy: "harness",
       sortDir: "asc" as const,
-      sorts: ["harness:asc", "repo:asc"],
+      sorts: ["harness:asc", "repo:asc", "cost:desc"],
     };
 
     await source.list(filters);
@@ -213,25 +209,19 @@ describe("createLocalAgentSessionsDataSource", () => {
     expect(api.agentSessionsApi.pageData).toHaveBeenCalledWith(filters);
   });
 
-  // ISS-6041: the port now carries the ISS-5809 `comparison` opt-in so a Cloud-
-  // mode reader can ask the HTTP source for the prior window. This producer has
-  // no prior-window read and the IPC contract does not model the field, so it is
-  // dropped at the boundary rather than sent through. The rest of the filters
-  // must reach the IPC read untouched.
-  it("drops the usage comparison opt-in before the pageData IPC read", async () => {
+  it("forwards the usage comparison opt-in to the pageData IPC read", async () => {
     const api = fakeDesktopApi();
     const source = createLocalAgentSessionsDataSource(api);
 
-    const page = await source.pageData({
+    await source.pageData({
       startDate: "2026-08-04T00:00:00.000Z",
       limit: 25,
       comparison: AgentSessionComparisonMode.Prior,
     });
 
-    // PRD-721: the window travels as the `listQuery` expression main
-    // compiles back to `startDate`; paging stays beside it.
     expect(api.agentSessionsApi.pageData).toHaveBeenCalledWith({
       limit: 25,
+      comparison: AgentSessionComparisonMode.Prior,
       [LIST_QUERY_EXPRESSION_PARAM]: {
         version: LIST_QUERY_EXPRESSION_VERSION,
         filters: [
@@ -243,12 +233,8 @@ describe("createLocalAgentSessionsDataSource", () => {
         ],
       },
     });
-    // No comparison in, none out — the cards read that as "no chip", never a zero.
-    expect(page.usage?.comparison).toBeUndefined();
   });
 
-  // FEA-3120: an explicit source the IPC layer already reported wins — the
-  // boundary never clobbers it back to `local`.
   it("preserves an explicit readSource from the IPC list payload", async () => {
     const api = fakeDesktopApi({
       list: vi.fn(async () => ({ ...LIST, readSource: ReadSource.Fallback })),
@@ -293,17 +279,10 @@ describe("createLocalAgentSessionsDataSource", () => {
     expect(error.message).not.toContain("secret");
   });
 
-  // ISS-4483: a TRANSIENT db-host-restart failure (the child crash-looping /
-  // restarting mid-backfill) must NOT become a fatal 500 ApiError — that fails fast
-  // and dumps the user on the hard "something went wrong" card. It becomes a
-  // retryable TransientSourceError carrying the transient code, so the shared query
-  // client auto-retries it and the renderer routes it to the reconnecting surface.
   it.each([
     "db-host exited (code: 5)",
     "db-host is not running (op: list)",
     "db-host is closed (op: pageData)",
-    // The Electron IPC boundary wraps the original message with a prefix; the
-    // classifier still matches the lifecycle signature inside it.
     "Error invoking remote method 'shared:agent-sessions:list': Error: db-host exited (code: 11)",
   ])(
     "maps a transient db-host failure (%s) to a retryable TransientSourceError, not a fatal 500",
@@ -315,22 +294,15 @@ describe("createLocalAgentSessionsDataSource", () => {
       );
 
       const error = await source.list({}).catch((caught) => caught);
-      // Not an ApiError, so it is not response-backed and stays eligible for the
-      // shared query client's bounded transient retry (vs a fatal 500 that fails
-      // fast). Carries the transient code so the renderer routes to reconnecting.
       expect(error).not.toBeInstanceOf(ApiError);
       expect(isTransientSourceError(error)).toBe(true);
       expect(error.code).toBe(SHARED_AGENT_SESSIONS_TRANSIENT_ERROR_CODE);
-      // The raw underlying message is still discarded — no leak, same as the fatal
-      // path.
       expect(error.message).toBe("Agent sessions source failed.");
       expect(error.message).not.toContain("op:");
       expect(error.message).not.toContain("code:");
     }
   );
 
-  // A genuine (non-lifecycle) failure stays a fatal 500 ApiError so the hard error
-  // + Retry still surfaces immediately for a real breakage.
   it("keeps a non-transient failure a fatal 500 ApiError (not classified transient)", async () => {
     const source = createLocalAgentSessionsDataSource(
       fakeDesktopApi({
@@ -362,7 +334,6 @@ describe("createLocalAgentSessionsDataSource", () => {
     expect(error.code).toBe(SHARED_AGENT_SESSIONS_SOURCE_ERROR_CODE);
   });
 
-  // ISS-9857: the events page rides the same IPC-to-port mapping `detail` does.
   it("forwards an events page request and returns the page unchanged", async () => {
     const api = fakeDesktopApi();
     const source = createLocalAgentSessionsDataSource(api);
@@ -372,12 +343,6 @@ describe("createLocalAgentSessionsDataSource", () => {
     expect(api.agentSessionsApi.eventsPage).toHaveBeenCalledWith(request);
   });
 
-  // The producer's ONE fail-closed answer is `null` — an unknown session, a
-  // source that cannot page, or a cursor that does not decode all collapse onto
-  // it — and it maps to the same 404 `detail` uses. So on the desktop a
-  // MALFORMED CURSOR reads as not-found where the cloud route answers 400.
-  // Acceptable because the client only replays producer-minted cursors, and
-  // deliberate so `null` stays the one refusal the renderer has to learn.
   it("rejects a null events page as a 404 ApiError instead of resolving null", async () => {
     const source = createLocalAgentSessionsDataSource(
       fakeDesktopApi({ eventsPage: vi.fn(async () => null) })
@@ -392,10 +357,6 @@ describe("createLocalAgentSessionsDataSource", () => {
   });
 
   it("omits eventsPage when the preload predates the channel, so the panel sees no continuation", () => {
-    // A mirrored renderer on an older installed build: the bridge projects
-    // every read the host has and leaves this one out. The panel reads an
-    // absent `eventsPage` as "cannot page" and keeps its end-of-read note; a
-    // present method that threw would instead render as a failed read.
     const api = fakeDesktopApi();
     const { eventsPage: _eventsPage, ...olderApi } = api.agentSessionsApi;
     const source = createLocalAgentSessionsDataSource({
@@ -437,7 +398,6 @@ describe("createLocalAgentSessionsDataSource", () => {
     const stop = source.subscribe?.(onChange);
     expect(onDbChanged).toHaveBeenCalledTimes(1);
 
-    // The wrapper handed to onDbChanged forwards the DB-change payload through.
     const forward = onDbChanged.mock.calls[0]?.[0];
     forward?.({ sessionId: "session-9" });
     expect(onChange).toHaveBeenCalledWith({ sessionId: "session-9" });
@@ -452,8 +412,6 @@ describe("createLocalAgentSessionsDataSource", () => {
   });
 });
 
-// PRD-721 / ISS-9346: the list read sends its filter and sort as the canonical
-// `listQuery` expression, which main compiles back to the legacy params.
 describe("createLocalAgentSessionsDataSource listQuery", () => {
   it("sends the list read's facets and sort as one expression", async () => {
     const api = fakeDesktopApi();
@@ -486,7 +444,6 @@ describe("createLocalAgentSessionsDataSource listQuery", () => {
     });
   });
 
-  // `completedAfter` is a bound no column renders, so no expression states it.
   it("keeps the legacy params for a request the expression cannot state", async () => {
     const api = fakeDesktopApi();
     const source = createLocalAgentSessionsDataSource(api);

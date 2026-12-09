@@ -1,56 +1,3 @@
-/**
- * ISS-9910 — the Branch analytics rollup boundary against a REAL Postgres.
- *
- * Every other suite on this path hands the producer a mocked `$queryRaw` /
- * `$executeRaw` pair that pattern-matches rendered SQL and returns canned rows,
- * so it proves the statement SHAPE and nothing about its RESULT. A mock agrees
- * with itself by construction; these cases execute the whole chain —
- * seed session + artifact_link + agent_session_token_events
- *   -> refreshDueBranchAnalyticsRollups writes branch_analytics_session_rollups
- *   -> readMaterializedBranchEventAggregates takes the materialized path
- * — so the predicates only Postgres can adjudicate are pinned by rows: the
- * valid-event predicate shared by the producer and the refresh queue, the
- * receive-time cutoff at `as_of`, and the watermark comparison in the read's
- * completeness gate (ISS-10565 moved the event-count reconciliation into the
- * refresh queue; `branch-analytics-rollup-completeness.integration.test.ts`
- * pins that side).
- *
- * The clock is INJECTED, not faked. Both entry points take `now`, and the read
- * takes it too, so every cutoff, staleness floor, and sync boundary here is
- * an argument rather than an ambient wall clock — no `setSystemTime`, no frozen
- * clock to leak into a later worker case, and no sleep.
- *
- * Runs inside `autoRollbackTransaction`; `withDb`/`withDb.tx` join the ambient
- * transaction, so the production entry points write into it and nothing
- * persists. The seeding and read helpers live in
- * `__tests__/support/branches/branch-analytics-rollup.test-fixtures.ts`.
- *
- * ISS-9919 — entry point, and what it costs. Only the first case drives the
- * cron sweep; the rest drive `refreshBranchAnalyticsRollupBatch` for the
- * organization they seeded. The sweep's new-organization arm pages by
- * `organizations.created_at ASC`, and a seeded organization is always the
- * NEWEST row, so every case used to depend on how many state-less
- * organizations the database already held: green on a clean CI database,
- * five reds reading as a regression on a working one (measured against a
- * local database with 150). Scoping the four removes that dependency without
- * changing what any of them assert — none was ever about which organizations
- * the cron selects, which is what the case that kept the sweep covers.
- *
- * That remaining case does NOT buy its determinism with a bigger page. A limit
- * cannot: the seeded organization sorts LAST in the arm that can select it, so
- * every page size is a bet on the ambient row count and only moves the number
- * of organizations needed to lose it (measured: the production ceiling of 500
- * lost the fixture against 600 ambient organizations). It parks every other
- * organization on a fresh state row instead, so the candidate population is
- * exactly the one it seeded, and it asserts that population before reading a
- * single rollup row out of it. The ISS-9831 date-window cases below stay on the
- * cron entry point too, so each one parks the population the same way — the
- * default limit of 100 is the one they would otherwise be betting against.
- *
- * The consumer-facing half of this boundary — the call shape that actually
- * ships, and the dedup that keeps a multi-branch session out of the queue
- * twice — is `branch-analytics-rollup-consumer.integration.test.ts`.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
@@ -93,12 +40,6 @@ import {
   BranchAnalyticsRollupUnavailableReason,
 } from "@/app/branches/branch-analytics-rollup-contract";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin the rollup's SQL — queueing, date windowing, malformed handling, missing-row evidence — not the per-batch commit boundary; BRANCH_ANALYTICS_ROLLUP_TX_TIMEOUT_MS is a production bound no ambient-wrapped case can hold, and that boundary has no committed-fixture coverage anywhere yet"
 );
@@ -106,14 +47,6 @@ const joinAmbientTransaction = autoRollbackTransactionJoining(
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-/**
- * Deliberately BEFORE `BATCH_AT` while its event is received after it. The two
- * timestamps straddle the cutoff on opposite axes, so only the receive-time
- * predicate can exclude the event on the first pass — swapping
- * `event.created_at <= asOf` for `event.event_created_at <= asOf` admits it and
- * reddens the case. Still later than the first event's, so the source watermark
- * moves and the next pass re-queues the session.
- */
 const LATE_ARRIVAL_EVENT_CREATED_AT = new Date("2026-08-01T11:50:00.000Z");
 
 describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
@@ -143,26 +76,10 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
         ],
       });
 
-      // The one case that stays on the CRON entry point, so the due SELECT is
-      // executed against real rows somewhere. Its candidate population is made
-      // deterministic FIRST, because no page size can do it: the due query's
-      // new-organization arm pages by `organizations.created_at ASC` and a
-      // seeded organization is always the NEWEST row, so any limit is only a
-      // bet on how many state-less organizations the database already holds.
-      // Measured at the production ceiling of 500: with 600 ambient ones this
-      // case's `readRollupRows` came back EMPTY.
       await parkEveryOtherOrganizationFresh(seed.organizationId, BATCH_AT);
 
       const summary = await refreshDueBranchAnalyticsRollups({ now: BATCH_AT });
 
-      // The population the sweep actually measured, asserted before anything is
-      // read out of it: exactly the seeded organization, on the production
-      // default limit, with no page truncated. Without this the rows below are
-      // the only evidence the cron reached the fixture at all, and a run whose
-      // due query never selected it is indistinguishable from a rollup that
-      // failed to write. `failedOrganizations` is load-bearing again for the
-      // same reason — the sweep can only visit this organization now, where
-      // before it counted every unrelated tenant's refresh failure too.
       expect(summary.organizations).toBe(1);
       expect(summary.organizationLimitReached).toBe(false);
       expect(summary.failedOrganizations).toBe(0);
@@ -335,10 +252,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
             estimatedCost: 1,
             eventCreatedAt: new Date("2026-08-01T11:30:00.000Z"),
           }),
-          // Receive time is what the cutoff reads, and this event proves that:
-          // its `event_created_at` sits INSIDE the batch window while its
-          // receive time sits outside, so the first pass may only exclude it on
-          // the receive-time axis.
           buildEvent({
             suffix: "late-arrival",
             inputTokens: 7,
@@ -371,8 +284,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
         organizationId: seed.organizationId,
         now: SECOND_BATCH_AT,
       });
-      // The re-queue itself, not just its effect: a session whose rollup already
-      // covered every event would not appear in the refresh batch at all.
       expect(secondPass.sessionsRefreshed).toBe(1);
 
       const afterCutoff = await readAvailableAggregates(
@@ -417,10 +328,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
         totalsFor(materialized, seed.sessionArtifactId).estimatedCost
       ).toBe(1.5);
 
-      // What a sync slice does: `updateCostEvidence` moves the price, while
-      // `event_created_at` and the token counts stay put, so neither the source
-      // watermark nor the event-count reconciliation can see the edit. The
-      // slice's detail write stamps `last_synced_at`, and that is what queues it.
       const syncedAt = new Date(BATCH_AT.getTime() + 60_000);
       await withDb(async (db) => {
         await db.agentSessionTokenEvent.updateMany({
@@ -462,9 +369,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
             estimatedCost: 1,
             eventCreatedAt: new Date("2026-08-01T11:30:00.000Z"),
           }),
-          // A negative count is not reachable through the type boundary, but
-          // the column is, so the writer's exclusion is what actually keeps a
-          // total that silently dropped it off the page.
           buildEvent({
             suffix: "negative-tokens",
             inputTokens: -5,
@@ -497,16 +401,12 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
         now: BATCH_AT,
       });
 
-      // ISS-10565: the bad session gets NO rows rather than rows that exclude
-      // the event, and it never occupies a slot in the refresh queue.
       expect(pass.sessionsRefreshed).toBe(1);
       const rollups = await readRollupRows(seed.organizationId);
       expect(rollups.map((row) => row.sessionArtifactId)).toEqual([
         siblingSessionId,
       ]);
 
-      // The read reports it missing, so only a request that includes it falls
-      // back — to the source read whose MIN columns surface the bad row.
       const refused = await readAggregates(
         seed.organizationId,
         [seed.sessionArtifactId, siblingSessionId],
@@ -516,8 +416,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
         status: BranchAnalyticsRollupReadStatus.Unavailable,
         reason: BranchAnalyticsRollupUnavailableReason.SessionRowsMissing,
       });
-      // The organization is not refused: a sibling without the bad row is
-      // still served from the rollup.
       const served = await readAvailableAggregates(
         seed.organizationId,
         [siblingSessionId],
@@ -595,16 +493,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
     });
   });
 
-  /**
-   * ISS-9831 — the date-window read, against real rows.
-   *
-   * These are the cases a mock cannot adjudicate. Every other read suite on this
-   * path hands `$queryRaw` a canned aggregate row regardless of the window
-   * predicate, so it can prove the statement CARRIES a `bucket_start` bound and
-   * nothing about the number that bound produces. Here the events are real, the
-   * buckets are written by the real producer, and each case asserts the totals
-   * the window should yield.
-   */
   describe("date-window reads", () => {
     it("serves a day-aligned window from whole buckets and counts only that day", async () => {
       await joinAmbientTransaction(async () => {
@@ -616,7 +504,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
         await parkEveryOtherOrganizationFresh(seed.organizationId, BATCH_AT);
         await refreshDueBranchAnalyticsRollups({ now: BATCH_AT });
 
-        // One row per UTC day, not one per session lifetime: the whole fix.
         const rollups = await readRollupRows(seed.organizationId);
         expect(rollups.map((row) => row.bucketStart)).toEqual([
           new Date("2026-07-29T00:00:00.000Z"),
@@ -658,15 +545,12 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
           seed.organizationId,
           [seed.sessionArtifactId],
           {
-            // 07-29 is half covered (its 08:00 event is out, its 18:00 event in),
-            // 07-30 is whole, and 07-31 stops before its 18:00 event.
             startDate: new Date("2026-07-29T12:00:00.000Z"),
             endDate: new Date("2026-07-31T12:00:00.000Z"),
           }
         );
 
         expect(totalsFor(rows, seed.sessionArtifactId)).toEqual({
-          // 07-29 18:00 (2/1) + both 07-30 (20/10) + 07-31 08:00 (300/150).
           inputTokens: 322,
           outputTokens: 161,
           cacheReadTokens: 36,
@@ -691,11 +575,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
             }),
           ],
         });
-        // The read treats `…T23:59:59.999Z` as covering its whole day, which is
-        // exact only while `event_created_at` is `TIMESTAMP(3)` and rounds this
-        // instant into the NEXT day. A wider column would keep it inside
-        // 07-30's bucket while the caller's `<= endDate` excludes it, and the
-        // window total would silently over-count by 777 input tokens.
         await insertSubMillisecondTokenEvent(seed.sessionArtifactId);
 
         await parkEveryOtherOrganizationFresh(seed.organizationId, BATCH_AT);
@@ -733,8 +612,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
           }
         );
 
-        // Available and empty, not unavailable: the rollup answered, and the
-        // truthful answer for that window is that the session spent nothing.
         expect(rows).toEqual([]);
       });
     });
@@ -748,8 +625,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
 
         await parkEveryOtherOrganizationFresh(seed.organizationId, BATCH_AT);
         await refreshDueBranchAnalyticsRollups({ now: BATCH_AT });
-        // Exactly the rollout state: the organization reads `fresh` while its
-        // rows are the ones the PREVIOUS writer left behind.
         expect(await demoteRollupRowsToLegacyGrain(seed.organizationId)).toBe(
           3
         );
@@ -785,8 +660,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
           now: SECOND_BATCH_AT,
         });
 
-        // No orphans: the re-backfill is also the cleanup, so the table is not
-        // left carrying both grains of every session indefinitely.
         const rollups = await readRollupRows(seed.organizationId);
         expect(rollups).toHaveLength(3);
         expect(
@@ -797,20 +670,6 @@ describeIfDb("branch analytics rollup real boundary (ISS-9910)", () => {
   });
 });
 
-/**
- * Make the cron's candidate population exactly `organizationId`.
- *
- * Both arms of the due query are closed against every OTHER organization by
- * the same row: `new_state_organizations` selects only organizations with no
- * `branch_analytics_rollup_states` row, and `due_state_organizations` selects
- * only rows that are not fresh, not backfilled, undated, stale, or lagging —
- * so a fresh, backfilled, `as_of = now`, zero-lag row disqualifies an
- * organization from both. The seeded organization is left with no state row at
- * all, which is what keeps it a candidate.
- *
- * Runs inside the case's `autoRollbackTransaction`, so nothing here outlives
- * the test.
- */
 async function parkEveryOtherOrganizationFresh(
   organizationId: string,
   asOf: Date
@@ -869,12 +728,6 @@ async function readWindowedAvailableAggregates(
   return result.rows;
 }
 
-/**
- * Rewrite an organization's rollup rows as the previous writer would have left
- * them: one lifetime total per session, filed under the retired grain.
- * `Prisma.createMany` cannot express the sub-day arithmetic, and the point is to
- * produce rows no current writer can produce.
- */
 function demoteRollupRowsToLegacyGrain(
   organizationId: string
 ): Promise<number> {
@@ -888,10 +741,6 @@ function demoteRollupRowsToLegacyGrain(
   );
 }
 
-/**
- * An event at a sub-millisecond offset, which a JS `Date` cannot express and
- * `TIMESTAMP(3)` rounds into the following day.
- */
 function insertSubMillisecondTokenEvent(
   sessionArtifactId: string
 ): Promise<number> {
@@ -912,11 +761,6 @@ function insertSubMillisecondTokenEvent(
   );
 }
 
-/**
- * Three UTC days of events, two per day, so a window can cut a day in half at
- * either edge and the expected total differs from both that day's total and the
- * session's lifetime total. Rebuilt per case so no suite shares event rows.
- */
 function threeDayEvents(): SeededEvent[] {
   return [
     buildEvent({

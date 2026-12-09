@@ -23,28 +23,10 @@ import { gridPreferenceService } from "@/app/settings/grid-preferences/grid-pref
 import { gridPreferenceUpsertRequestValidator } from "@/app/settings/grid-preferences/validators";
 import type { VibeSeedContext } from "../stage";
 
-/**
- * ISS-12017: one saved view per main grid for the local-trusted user, written
- * through `gridPreferenceService.upsertPreference` after the PUT route's own
- * validator. A grid that already has a stored view is left alone, so a re-run
- * neither duplicates nor bumps its revision.
- *
- * Column, sort and window ids are the registries' own: Sessions from
- * `packages/app/agents/lib/sessions-table-columns.ts`, `session-sort-group.ts`
- * and `session-grouping.ts`; Branches from `BRANCH_TOGGLEABLE_COLUMNS` and
- * `APPROVED_BRANCH_TOGGLEABLE_COLUMNS` (`packages/app/branches/hooks/use-branch-view-state.ts`);
- * Agents from `AGENT_COMPONENT_TOGGLEABLE_COLUMNS`
- * (`packages/app/agents/hooks/use-agent-components-view-state.ts`); the window
- * from `DateRange` (`packages/app/shared/lib/format-utils.ts`). `apps/api`
- * cannot import `@repo/app`, so those ids are spelled here.
- */
-
-/** `DateRange.Last30Days`. */
+const LAST_7_DAYS = "7d";
 const LAST_30_DAYS = "30d";
-/** `SESSIONS_SAVED_VIEW_VERSION` and `SESSIONS_SAVED_VIEW_HIDDEN_VERSION`. */
 const SESSIONS_SAVED_VIEW_VERSION = 1;
 const SESSIONS_SAVED_VIEW_HIDDEN_VERSION = 3;
-/** `AGENTS_SAVED_VIEW_VERSION`. */
 const AGENTS_SAVED_VIEW_VERSION = 1;
 const PAGE_SIZE = 50;
 
@@ -57,7 +39,7 @@ export const SEED_GRID_PREFERENCES: readonly GridPreferenceUpsertRequest[] = [
       sortKey: "cost",
       sortDir: "desc",
       secondarySorts: [{ fieldId: "lastActivity", direction: "desc" }],
-      dateRange: LAST_30_DAYS,
+      dateRange: LAST_7_DAYS,
       groupBy: "status",
       hiddenColumns: [
         "pr",
@@ -71,8 +53,10 @@ export const SEED_GRID_PREFERENCES: readonly GridPreferenceUpsertRequest[] = [
       columnOrder: [],
       columnWidths: {},
       hiddenSummaryCards: [],
-      savedViewVersion: SESSIONS_SAVED_VIEW_VERSION,
-      hiddenColumnsVersion: SESSIONS_SAVED_VIEW_HIDDEN_VERSION,
+      viewStateVersions: {
+        columnOrder: SESSIONS_SAVED_VIEW_VERSION,
+        hiddenColumns: SESSIONS_SAVED_VIEW_HIDDEN_VERSION,
+      },
       pageSize: PAGE_SIZE,
     },
   },
@@ -124,7 +108,7 @@ export const SEED_GRID_PREFERENCES: readonly GridPreferenceUpsertRequest[] = [
       hiddenColumns: ["source"],
       columnOrder: [],
       columnWidths: {},
-      savedViewVersion: AGENTS_SAVED_VIEW_VERSION,
+      viewStateVersions: { sort: AGENTS_SAVED_VIEW_VERSION },
     },
   },
   {

@@ -161,8 +161,6 @@ async function createOrUpdateProjectedComment(
     return comment;
   }
 
-  // A unique violation aborts the transaction, which the caller runs again
-  // (`withGitHubCommentWriteRetry`); the retry finds the row above.
   return await tx.comment.create({
     data: {
       ...data,
@@ -173,7 +171,6 @@ async function createOrUpdateProjectedComment(
   });
 }
 
-/** PLN-2122 decision 2: a deleted comment is written again only by a revival. */
 function assertWritable(
   existing: ScopedComment,
   input: ProjectedCommentWrite
@@ -231,10 +228,6 @@ export async function assertCommentExternalIdsAreScoped(
   if (remoteCommentIds.length === 0) {
     return;
   }
-  // `externalId` is globally unique, so one `in` returns exactly the rows the
-  // per-id `findUnique`s returned. The loop below still walks
-  // `remoteCommentIds` in order, so a payload with several conflicting ids
-  // still reports the first of them.
   const existingComments = await tx.comment.findMany({
     where: {
       externalId: {

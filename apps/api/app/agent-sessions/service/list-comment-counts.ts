@@ -3,7 +3,6 @@ import { parseError } from "@repo/observability/error";
 import { log } from "@repo/observability/log";
 import { directCommentCountService } from "@/app/artifacts/collaborators/direct-comment-count-service";
 
-/** Comment threads directly on each Session; replies do not increment. */
 export async function loadListCommentCounts(
   organizationId: string,
   sessionArtifactIds: readonly string[]
@@ -17,7 +16,6 @@ export async function loadListCommentCounts(
       directCommentCountService.read(db, organizationId, ids)
     );
   } catch (error) {
-    // Optional enrichment retains the existing monitored failure path and omits counts.
     log.error(SESSIONS_LIST_COMMENT_COUNT_READ_FAILED_EVENT, {
       organizationId,
       sessionCount: ids.length,

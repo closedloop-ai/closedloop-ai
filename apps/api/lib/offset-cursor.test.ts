@@ -19,8 +19,6 @@ describe("nextOffsetCursor", () => {
   });
 
   it("withholds the cursor one past the ceiling even though rows remain", () => {
-    // The schema bounds `cursor` by the same ceiling, so minting this token
-    // would make the endpoint answer 400 to a cursor it issued itself.
     expect(nextOffsetCursor(MAX_OFFSET + 1, MAX_OFFSET + 500, MAX_OFFSET)).toBe(
       null
     );

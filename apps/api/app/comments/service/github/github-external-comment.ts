@@ -3,11 +3,6 @@ import { normalizeGitHubDiffSide } from "@/app/comments/github-diff-side";
 import type { GitHubExternalComment } from "./apply-external-events";
 import type { GitHubReviewThreadPosition } from "./github-projection-contract";
 
-/**
- * The fields GitHub sends for an issue or review comment, alike in a webhook
- * payload and a REST list, so the webhooks and the reconcile build the same
- * `applyExternal` comment from them.
- */
 type GitHubProviderComment = {
   id: number;
   html_url: string;

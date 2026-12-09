@@ -4,14 +4,6 @@ import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { sessionsRangeReadout } from "@repo/app/agents/lib/sessions-range-readout";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-/**
- * Announce a settled material replacement without treating clock-only duration
- * ticks as new data. The sentence is the existing Sessions footer copy.
- *
- * `viewKey` names the reader's own query (sort, filters, grouping, window). A
- * change to it re-baselines instead of announcing, so a reorder the reader asked
- * for is not reported as a live update (tamsinb review, #9095).
- */
 export function useSessionsLiveUpdateAnnouncement({
   isError,
   isPending,
@@ -68,8 +60,6 @@ export function useSessionsLiveUpdateAnnouncement({
       return;
     }
     previousSignature.current = signature;
-    // Clear before repeating an unchanged range sentence, so a same-size row
-    // replacement is still an actual live-region text change.
     setAnnouncement(null);
     const timer = setTimeout(() => setAnnouncement(sentence), 0);
     return () => clearTimeout(timer);
@@ -78,7 +68,6 @@ export function useSessionsLiveUpdateAnnouncement({
   return announcement;
 }
 
-/** Material, rendered facts only; an active session's clock-derived duration is excluded. */
 function materialRowsSignature(rows: readonly SessionTableRow[]): string {
   return JSON.stringify(
     rows.map((row) => [
@@ -106,7 +95,6 @@ function materialRowsSignature(rows: readonly SessionTableRow[]): string {
   );
 }
 
-/** A stable key for the reader's query; set-valued filters compare by members. */
 export function sessionsLiveUpdateViewKey(
   view: Readonly<Record<string, unknown>>
 ): string {

@@ -2,7 +2,8 @@ import { INSIGHTS_FEATURE_FLAG_KEY } from "@repo/api/src/types/insights";
 import {
   AGENTS_NAV_FEATURE_FLAG_KEY,
   ArtifactFlag,
-  LABS_NAV_SECTION_FEATURE_FLAG_KEY,
+  INBOX_NAV_FEATURE_FLAG_KEY,
+  TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY,
 } from "@repo/app/shared/lib/feature-flags";
 import { PRIMARY_NAV_DESTINATIONS } from "@repo/app/shared/lib/primary-nav-destinations";
 import { ShellNavigationRouteId } from "@repo/app/shared/lib/shell-navigation-contract";
@@ -14,7 +15,7 @@ import { CommandPalette } from "../command-palette";
 import { primaryNavTitle } from "./primary-nav-title.test-helpers";
 
 const INSIGHTS_COMMAND_TITLE = "Insights";
-const JUDGES_COMMAND_TITLE = "Judges";
+const TOKEN_CAPITALIZATION_COMMAND_TITLE = "Token capitalization";
 
 const flagResult = (flag: string, enabled: boolean) => ({
   key: flag,
@@ -23,7 +24,6 @@ const flagResult = (flag: string, enabled: boolean) => ({
   payload: undefined,
 });
 
-// Defaults to every flag enabled; tests override to exercise gating.
 const mockUseFeatureFlag = vi.fn((flag: string) => flagResult(flag, true));
 const mockPush = vi.fn();
 
@@ -31,8 +31,6 @@ vi.mock("@repo/analytics/client", () => ({
   useFeatureFlag: (flag: string) => mockUseFeatureFlag(flag),
 }));
 
-// Driven by the global @repo/navigation port mocks in vitest.setup.ts, which
-// delegate useNavigation()/useOrgPath() back to next/navigation.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
     push: mockPush,
@@ -44,8 +42,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/acme/dashboard",
 }));
 
-// Render the command primitives inline so jsdom can query item text and the
-// dialog honors the `open` prop.
 vi.mock("@repo/design-system/components/ui/command", () => ({
   CommandDialog: ({
     open,
@@ -102,26 +98,12 @@ const pressCommandK = () => {
   fireEvent.keyDown(document, { key: "k", metaKey: true });
 };
 
-/*
- * ISS-7493. The listener under test is a bare `document.addEventListener`, and
- * `fireEvent.keyDown` cannot express this input: jsdom's `KeyboardEvent`
- * constructor coerces `key` to a string, so the EventInit route always yields
- * one. Overwriting the own property after construction is what a password
- * manager or extension shim actually does, and is the only way to reproduce
- * what RUM observed.
- */
 const dispatchChordWithKey = (key: unknown) => {
   const event = new KeyboardEvent("keydown", { bubbles: true, metaKey: true });
   Object.defineProperty(event, "key", { configurable: true, value: key });
   document.dispatchEvent(event);
 };
 
-/*
- * jsdom does not let a listener's exception escape `dispatchEvent` — it reports
- * it as an uncaught error on `window` instead. A throw-only assertion around
- * the dispatch is therefore green either way, so the error event is what this
- * suite actually watches.
- */
 const captureUncaughtErrors = () => {
   const seen: string[] = [];
   const onError = (event: ErrorEvent) => {
@@ -153,9 +135,6 @@ describe("CommandPalette", () => {
   });
 
   test("opens on cmd+k with every feature flag off (ISS-4693, ungated)", () => {
-    // ISS-4693 retired the palette's own `emergent` gate, so the shortcut must
-    // work for every user. Turning EVERY flag off is the strongest condition:
-    // before the ungate this rendered null and registered no key listener.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, false)
     );
@@ -164,6 +143,21 @@ describe("CommandPalette", () => {
     pressCommandK();
 
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  test("lists Inbox only while its own flag is on (ISS-13525)", () => {
+    render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
+    pressCommandK();
+    expect(screen.getByRole("dialog")).toHaveTextContent("Inbox");
+    cleanup();
+
+    mockUseFeatureFlag.mockImplementation((flag: string) =>
+      flagResult(flag, flag !== INBOX_NAV_FEATURE_FLAG_KEY)
+    );
+    render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
+    pressCommandK();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Inbox");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Dashboard");
   });
 
   test("opens on cmd+k and lists navigation commands", () => {
@@ -179,8 +173,6 @@ describe("CommandPalette", () => {
   });
 
   test("does not surface the retired Loops destination (ISS-4477)", () => {
-    // Loops is removed from nav & UI, so the command palette must no longer
-    // offer it as a navigation command.
     render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
     pressCommandK();
 
@@ -189,7 +181,6 @@ describe("CommandPalette", () => {
   });
 
   test("hides destinations whose feature flag is disabled", () => {
-    // Palette on, but a still-gated destination's flag (Insights) off → hidden.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, flag !== INSIGHTS_FEATURE_FLAG_KEY)
     );
@@ -201,27 +192,7 @@ describe("CommandPalette", () => {
     expect(screen.queryByText(INSIGHTS_COMMAND_TITLE)).not.toBeInTheDocument();
   });
 
-  // ISS-5037 (ISS-4779 closed-by-default): the Labs container gate. Driven with
-  // every PER-ITEM flag ON, so a pass cannot come from the items being gated —
-  // only the container can remove them. Without this the palette would stay a
-  // keyboard back door into a section the sidebar hides and a route that 404s.
-  test("hides Labs destinations when the Labs container flag is off (ISS-5037)", () => {
-    mockUseFeatureFlag.mockImplementation((flag: string) =>
-      flagResult(flag, flag !== LABS_NAV_SECTION_FEATURE_FLAG_KEY)
-    );
-    render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
-    pressCommandK();
-
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.queryByText(INSIGHTS_COMMAND_TITLE)).not.toBeInTheDocument();
-    expect(screen.queryByText(JUDGES_COMMAND_TITLE)).not.toBeInTheDocument();
-    // Non-Labs destinations are untouched — the gate removed a section, not
-    // the palette.
-    expect(screen.getByText("Dashboard")).toBeInTheDocument();
-    expect(screen.getByText("Sessions")).toBeInTheDocument();
-  });
-
-  test("lists Labs destinations when the Labs container flag is on (ISS-5037)", () => {
+  test("lists Labs destinations when their own flags are on", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, true)
     );
@@ -229,19 +200,9 @@ describe("CommandPalette", () => {
     pressCommandK();
 
     expect(screen.getByText(INSIGHTS_COMMAND_TITLE)).toBeInTheDocument();
-    expect(screen.getByText(JUDGES_COMMAND_TITLE)).toBeInTheDocument();
   });
 
   test("lists Branches/Sessions even with their old nav flag off (FEA-4155)", () => {
-    // FEA-4155: Branches/Sessions are always-on now (their nav destinations
-    // carry no featureFlag), so turning Branches' retired nav flag off must not
-    // hide it from the palette. Reference the canonical constant instead of the
-    // literal key so a rename cannot silently make this stop exercising the real
-    // contract (codex review #3789). Sessions rides along only as proof the
-    // palette rendered its command list at all: this mock answers `enabled` for
-    // every key that is not Branches, so it cannot see a gate reintroduced on
-    // Sessions. That one is pinned structurally in
-    // `packages/app/shared/lib/__tests__/primary-nav-destinations.test.ts`.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, flag !== ArtifactFlag.Branches)
     );
@@ -253,8 +214,6 @@ describe("CommandPalette", () => {
   });
 
   test("never lists Agent Monitoring (removed in FEA-3983/3970)", () => {
-    // All flags enabled: even so, Agent Monitoring must not appear because the
-    // screen was removed and its command entry deleted.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, true)
     );
@@ -265,9 +224,9 @@ describe("CommandPalette", () => {
     expect(screen.queryByText("Agent Monitoring")).not.toBeInTheDocument();
   });
 
-  test("lists Documents behind its own flag, independent of Issues", () => {
+  test("lists Documents and Issues without flag assignments", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
-      flagResult(flag, flag === ArtifactFlag.Documents)
+      flagResult(flag, false)
     );
     render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
     pressCommandK();
@@ -277,13 +236,13 @@ describe("CommandPalette", () => {
       screen.getByText(primaryNavTitle(ShellNavigationRouteId.Documents))
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(primaryNavTitle(ShellNavigationRouteId.Issues))
-    ).toBeNull();
+      screen.getByText(primaryNavTitle(ShellNavigationRouteId.Issues))
+    ).toBeInTheDocument();
   });
 
-  test("hides Documents when its flag is off", () => {
+  test("keeps Documents available when other flags are enabled", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
-      flagResult(flag, flag !== ArtifactFlag.Documents)
+      flagResult(flag, true)
     );
     render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
     pressCommandK();
@@ -293,13 +252,10 @@ describe("CommandPalette", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText(primaryNavTitle(ShellNavigationRouteId.Documents))
-    ).toBeNull();
+    ).not.toBeNull();
   });
 
   test("lists every primary-nav destination, sourced from the shared registry", () => {
-    // The palette's primary commands are derived from PRIMARY_NAV_DESTINATIONS
-    // (the single source of truth the sidebar and mobile nav share), so every
-    // enabled registry destination must appear. All flags on here.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, true)
     );
@@ -311,11 +267,6 @@ describe("CommandPalette", () => {
     }
   });
 
-  // ISS-5041/ISS-7835. The registry test above turns EVERY flag on, so it would
-  // pass whether or not the palette resolves `agentsNav` at all — its
-  // `enabledByFlag` map is hand-maintained, and a missing key reads `undefined`,
-  // which hides the command from everyone rather than gating it. These two turn
-  // the one flag independently, which is the only way to see that.
   test("omits the Agents command when agentsNav is OFF", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, flag !== AGENTS_NAV_FEATURE_FLAG_KEY)
@@ -326,8 +277,6 @@ describe("CommandPalette", () => {
     expect(
       screen.queryByText(primaryNavTitle(ShellNavigationRouteId.Agents))
     ).not.toBeInTheDocument();
-    // A sibling destination proves the palette rendered its command list at
-    // all, so the absence above is the gate and not an empty dialog.
     expect(screen.getByText("Sessions")).toBeInTheDocument();
   });
 
@@ -338,10 +287,34 @@ describe("CommandPalette", () => {
     render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
     pressCommandK();
 
-    // The positive sibling: same locator, only the flag differs. Without it the
-    // assertion above could be proving the absence of a label that never
-    // rendered under any flag state.
     expect(screen.getByText("Agents")).toBeInTheDocument();
+  });
+
+  test("omits the Token capitalization command when its flag is OFF", () => {
+    mockUseFeatureFlag.mockImplementation((flag: string) =>
+      flagResult(flag, flag !== TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY)
+    );
+    render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
+    pressCommandK();
+
+    expect(
+      screen.queryByText(TOKEN_CAPITALIZATION_COMMAND_TITLE)
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Sessions")).toBeInTheDocument();
+  });
+
+  test("navigates to the report when its flag is ON", () => {
+    mockUseFeatureFlag.mockImplementation((flag: string) =>
+      flagResult(flag, flag === TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY)
+    );
+    render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
+    pressCommandK();
+
+    fireEvent.click(screen.getByText(TOKEN_CAPITALIZATION_COMMAND_TITLE));
+
+    expect(mockPush).toHaveBeenCalledWith(
+      "/acme/insights/token-capitalization"
+    );
   });
 
   test("navigates to the org-scoped href and closes on select", () => {
@@ -355,10 +328,6 @@ describe("CommandPalette", () => {
   });
 
   test("scopes its copy to jumping between pages, not searching content", () => {
-    // The palette only navigates to primary-nav destinations; the sidebar search
-    // box owns searching real content. Now that every user has the shortcut
-    // (ISS-4693), the prompt and the empty state must not promise a search the
-    // palette cannot perform.
     render(<CommandPalette />, { wrapper: WebFeatureFlagProvider });
     pressCommandK();
 
@@ -367,12 +336,6 @@ describe("CommandPalette", () => {
     expect(screen.getByText("Pages")).toBeInTheDocument();
   });
 
-  // ISS-7493 (whitlockk review, PR #7424). Every other case in this file sends a
-  // well-formed `key: "k"`, so the guard this ticket adds could be deleted
-  // without one of them failing. These are the cases that hold it: the listener
-  // is mounted on `document` for every authenticated page, and a synthetic
-  // keydown carrying no usable `key` reached `.toLowerCase()` and threw a
-  // TypeError into RUM from whatever route the user was on.
   test.each(UNUSABLE_CHORD_KEYS)(
     "a Meta chord with %s key neither opens the palette nor throws",
     (_label, key) => {
@@ -388,9 +351,6 @@ describe("CommandPalette", () => {
         errors.stop();
       }
 
-      // The positive control, same render: a real ⌘K still opens. Without it the
-      // assertions above would also pass for a palette that never bound its
-      // listener at all.
       pressCommandK();
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     }

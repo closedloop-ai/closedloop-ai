@@ -6,21 +6,10 @@ import {
   type ColumnId,
   useTestView,
 } from "@repo/app/shared/hooks/__tests__/persisted-table-view-state.test-support";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { GRID_TABLE_V2_NARROW_LEADING_LABEL } from "@repo/design-system/components/ui/grid-table-v2";
 import { GRID_TABLE_V2_NARROW_TEMPLATE } from "@repo/design-system/lib/grid-table-v2-responsive";
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-
-/**
- * ISS-9522 (PRD-727 phase 06, preference and compatibility). The responsive
- * layout is code-owned: `ProductGridTableV2` derives it from the viewport and
- * no stored field selects it. These cases drive the real persisted view hook
- * into the real flag-on product grid, so a stored arrangement that is corrupt,
- * names removed columns, or was written by a newer build cannot change the
- * phone-width projection, cannot hide a row's identity, and loses nothing on
- * the next write.
- */
 
 type Row = { id: string; name: string };
 
@@ -37,7 +26,6 @@ const STORAGE_KEY = "test:view:web";
 const DEFAULT_TRACK_WIDTH_PX = 120;
 const NARROW_VIEWPORT_PX = 390;
 const WIDE_VIEWPORT_PX = 1280;
-/** A field no build of this table writes, standing in for a newer build's axis. */
 const NEWER_BUILD_FIELD = "responsiveLayout";
 const NEWER_BUILD_VALUE = { mode: "compact", version: 2 };
 
@@ -60,9 +48,26 @@ afterEach(() => {
 });
 
 describe("ISS-9522 stored view against the responsive product grid", () => {
-  it("paints the one-column list at phone width whatever the stored widths say", () => {
+  it("ISS-14200 keeps every stored-visible column reachable at phone width", () => {
     installVisualViewport(NARROW_VIEWPORT_PX);
-    seedStoredView({ columnWidths: { a: 9000, b: 4000, c: 6000 } });
+    seedStoredView({ columnWidths: { a: 200, b: 160, c: 140 } });
+
+    renderStoredViewGrid();
+
+    expect(columnHeaderNames()).toEqual([
+      "Artifact",
+      "Owner",
+      "Status",
+      "Updated",
+    ]);
+  });
+
+  it("paints the Name-only one-column list at phone width whatever the stored widths say", () => {
+    installVisualViewport(NARROW_VIEWPORT_PX);
+    seedStoredView({
+      columnWidths: { a: 9000, b: 4000, c: 6000 },
+      hiddenColumns: ["a", "b", "c"],
+    });
 
     renderStoredViewGrid();
 
@@ -146,7 +151,12 @@ describe("ISS-9522 stored view against the responsive product grid", () => {
 
     renderStoredViewGrid();
 
-    expect(columnHeaderNames()).toEqual([GRID_TABLE_V2_NARROW_LEADING_LABEL]);
+    expect(columnHeaderNames()).toEqual([
+      "Artifact",
+      "Owner",
+      "Status",
+      "Updated",
+    ]);
     expect(unnamedRows()).toEqual([]);
   });
 });
@@ -184,7 +194,7 @@ function renderStoredViewGrid() {
   const rendered = render(
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+        enabledFlags: [],
       })}
     >
       <StoredViewGrid
@@ -240,7 +250,6 @@ function gridRows(): HTMLElement[] {
     .filter((row) => within(row).queryAllByRole("gridcell").length > 0);
 }
 
-/** Names of the fixture rows the rendered grid does not show. */
 function unnamedRows(): string[] {
   return ROWS.map((row) => row.name).filter(
     (name) => screen.queryByText(name) === null

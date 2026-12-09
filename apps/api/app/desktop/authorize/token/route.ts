@@ -13,15 +13,9 @@ import {
 import { withRequestCompleted } from "@/lib/observability/with-request-completed";
 import { desktopAuthorizeService } from "../service";
 
-/**
- * POST /desktop/authorize/token — redeem a one-time authorization code for
- * first-party desktop credentials (FEA-2409). Not Clerk-gated: authenticated by
- * the PKCE verifier + device proof-of-possession bound to the minted code.
- */
 const tokenRequestValidator = z
   .object({
     code: z.string().trim().min(1).max(255),
-    // RFC 7636 §4.1: the PKCE verifier is 43–128 unreserved chars.
     codeVerifier: z.string().trim().min(43).max(128),
     gatewayId: z.string().trim().min(1).max(255),
     redirectUri: z.string().trim().min(1).max(2048),
@@ -47,12 +41,6 @@ async function handlePost(request: Request) {
       request,
     })
     .catch((error: unknown) => {
-      // redeem() only rejects on an unexpected server-side fault — e.g. a missing
-      // DESKTOP_SESSION_JWT_SECRET at credential issuance, or a DB error. A
-      // rejected/expired code or PoP failure comes back as a typed `!ok` result,
-      // not a throw. This route otherwise collapses the fault into an opaque 503,
-      // so log the reason (message only — never token / PKCE verifier / PoP
-      // material) to make the failure diagnosable from server logs.
       log.error("desktop_authorize_token_redeem_faulted", {
         reason: error instanceof Error ? error.message : String(error),
       });

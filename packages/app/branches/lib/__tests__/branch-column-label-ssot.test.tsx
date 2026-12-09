@@ -14,8 +14,6 @@ import { legacyBranchFilterFacetGroups } from "../branch-filter-adapter";
 import { DEFAULT_BRANCH_FILTERS } from "../branch-row";
 import { branchRow } from "./branch-row-fixture";
 
-// A changed owner must flow through every consumer. Equal copied literals would
-// fail this test even when they happen to match today's approved wording.
 vi.mock("../branch-column-view-model", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../branch-column-view-model")>();
@@ -26,16 +24,6 @@ vi.mock("../branch-column-view-model", async (importOriginal) => {
   };
 });
 
-/** Headers, view menus, and filters consume the canonical column label owner. */
-
-/**
- * The one toggleable id the view model does not own, named rather than skipped.
- *
- * A test that silently passed over unknown ids would let the next added column
- * drift exactly as `sessions` did. This set is asserted to be EXACTLY the
- * outside ids below, so adding a column to a menu without adding it to the view
- * model fails here instead of opting itself out of the SSOT.
- */
 const IDS_OUTSIDE_VIEW_MODEL: readonly string[] = ["checks"];
 
 const VIEW_MODEL_IDS = new Set<string>(
@@ -86,8 +74,6 @@ describe("Branches column label SSOT (ISS-10265)", () => {
         checked.push(site.id);
         expect(site.label).toBe(branchColumnLabel(site.id));
       }
-      // Without this the loop would pass vacuously if an import ever resolved
-      // to an empty array or every id fell outside the view model.
       expect(checked.length).toBeGreaterThan(0);
     }
   );
@@ -105,8 +91,6 @@ describe("Branches column label SSOT (ISS-10265)", () => {
   });
 
   it("agrees on one spelling of the Linked sessions column across every declaration", () => {
-    // The ISS-10265 defect stated as its own case: the two View menus and the
-    // two header declarations, on one screen-visible label, in one assertion.
     const spellings = new Set(
       LABEL_DECLARATIONS.flatMap((declaration) =>
         declaration.sites
@@ -118,9 +102,6 @@ describe("Branches column label SSOT (ISS-10265)", () => {
   });
 
   it("labels the Linked sessions FILTER facet from the same owner as the column", () => {
-    // The facet's id is `session`, not the column id `sessions`, so it cannot be
-    // held by id the way the declarations above are — but it is the same word on
-    // the same screen, and it drifted with them.
     const groups = legacyBranchFilterFacetGroups(
       [branchRow({ branchName: "feature/iss-10265" })],
       DEFAULT_BRANCH_FILTERS,

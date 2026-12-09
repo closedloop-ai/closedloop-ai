@@ -21,10 +21,6 @@ import {
   type MockResponse,
 } from "./fixtures/mock-http.js";
 
-// Drives the /mcp authentication refusals, the request-target edge cases of
-// `dispatchHttpRequest`, and the trusted-proxy client-address resolution.
-// MCP_TRUST_PROXY is read at module load, so this file sets it before import.
-
 const state = vi.hoisted(() => ({ revoked: new Map<string, Date>() }));
 const verifyApiKeyDetailedMock = vi.hoisted(() => vi.fn());
 
@@ -368,7 +364,6 @@ describe("client address resolution with MCP_TRUST_PROXY", () => {
     const res = await introspectFrom("127.0.0.1", {
       "x-forwarded-for": " , 203.0.113.9",
     });
-    // Authorized: reaches body validation, which rejects the empty body.
     expect(res.statusCode).toBe(400);
   });
 

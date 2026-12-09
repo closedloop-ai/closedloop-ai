@@ -1,17 +1,3 @@
-/**
- * @file local-invocation-read-findings-funnel.test.ts
- * @description ISS-10727. What the DESKTOP-LOCAL read path puts on the wire for
- * the findings funnel.
- *
- * The reader's row shape is hand-written and its SELECT is raw SQL, so the
- * funnel columns are optional on the row until ISS-10729 adds them to the
- * desktop schema. Both halves are pinned here at the path: a row carrying the
- * columns publishes them, a row without them omits the fields. The prisma
- * double returns controlled rows for exactly that reason — a real SQLite read
- * can only reach the absent half today, and the present half must not wait on a
- * migration to be covered.
- */
-
 import assert from "node:assert/strict";
 import { AgentComponentFindingsProvenance } from "@repo/api/src/types/agent-component-findings-provenance";
 import {
@@ -43,7 +29,6 @@ type FindingsColumns = {
   succeeded?: boolean | number | null;
 };
 
-/** A hook firing: the one kind whose success is a transcript fact. */
 function hookRow(id: string, findings: FindingsColumns) {
   return localRow(id, findings, AgentComponentInvocationKind.Hook);
 }
@@ -115,8 +100,6 @@ async function readRows(rows: ReturnType<typeof localRow>[]) {
 }
 
 test("desktop local read publishes a stored funnel per row and omits an absent one", async () => {
-  // TWO rows with DIFFERENT funnels: one row cannot tell a per-row projection
-  // from a page-wide one.
   const [measured, other, absent] = await readRows([
     localRow("a", { findings_emitted: 6, findings_invalidated: 2 }),
     localRow("b", { findings_emitted: 1n, findings_invalidated: 0n }),
@@ -144,9 +127,6 @@ test("desktop local read publishes a stored funnel per row and omits an absent o
     findingsEmitted: 6,
     findingsInvalidated: 2,
     findingsConfirmed: 4,
-    // ISS-10739: every Measured reading carries how the count was obtained.
-    // This row carries no label, which reads `Unresolved` — a distinct fact
-    // from either real source, not a default onto the stronger one.
     findingsProvenance: AgentComponentFindingsProvenance.Unresolved,
   });
 });
@@ -189,7 +169,6 @@ test("desktop local read carries no cost-per-finding value", async () => {
 });
 
 test("desktop local read publishes stored telemetry per row and omits an absent one", async () => {
-  // TWO rows with DIFFERENT telemetry, so a page-wide projection cannot pass.
   const [measured, other, absent] = await readRows([
     localRow("a", {
       model: "claude-opus-4",
@@ -243,12 +222,6 @@ test("desktop local read publishes a hook verdict in both directions", async () 
   assert.equal(failed?.succeeded, false);
 });
 
-/**
- * ISS-10718 (@tamsinb review): the local store can hold a token count on a kind
- * the sync projection drops as corruption and the cloud ingest would refuse, so
- * a local read without the kind gate shows a number the web will never have for
- * the same row. Both surfaces now decide it in the same shared projection.
- */
 test("desktop local read applies the same kind gates the sync path does", async () => {
   const [hook] = await readRows([
     hookRow("a", {
@@ -268,7 +241,6 @@ test("desktop local read applies the same kind gates the sync path does", async 
   ]) {
     assert.equal(Object.hasOwn(hook, key), false, `expected ${key} withheld`);
   }
-  // footprintTokens is kind-agnostic by design and is NOT withheld.
   assert.equal(hook.footprintTokens, 4096);
 
   const [subagent] = await readRows([localRow("b", { succeeded: 1 })]);
@@ -277,8 +249,6 @@ test("desktop local read applies the same kind gates the sync path does", async 
 });
 
 test("desktop local read refuses an out-of-domain succeeded byte", async () => {
-  // A closed two-value column holding a 2 is corruption; reading it as `false`
-  // would render as a confident verdict nobody reached.
   const [corrupt, unknown] = await readRows([
     hookRow("a", { succeeded: 2 }),
     hookRow("b", { succeeded: null }),

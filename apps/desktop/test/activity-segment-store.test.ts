@@ -1,13 +1,3 @@
-/**
- * @file activity-segment-store.test.ts
- * @description FEA-2267 end-to-end store tests: the real importer persists a
- * complete activity-segment tiling whose per-segment spend reconciles EXACTLY to
- * the session's token_events (FR-5/6), idle segments carry no spend (Q-005), the
- * half-open boundary turn at endMs is never dropped, and re-import is
- * byte-identical (Goal 3). Drives the production `openSqliteAgentDatabase`
- * importer so the load-bearing phase ordering (segments after token_events) is
- * exercised, not just asserted by inspection.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -91,11 +81,6 @@ async function readTokenEvents(
   }));
 }
 
-/**
- * Asserts complete tiling + exact Σ reconciliation; returns per-segment spend.
- * Throws (rather than calling assert.* outside a test body) to satisfy biome's
- * noMisplacedAssertion rule; a throw fails the calling test all the same.
- */
 function reconcile(
   segments: Segment[],
   events: { ms: number; cost: number }[]
@@ -134,7 +119,6 @@ test("import tiles a session and reconciles spend exactly; idle carries none", a
       endedAt: "2026-06-07T00:25:00.000Z",
       tokenSeries: [
         turn("2026-06-07T00:01:00.000Z", 100),
-        // 19-minute idle gap (> ACTIVITY_IDLE_GAP_MS)
         turn("2026-06-07T00:20:00.000Z", 60),
       ],
     });
@@ -165,7 +149,6 @@ test("import tiles a session and reconciles spend exactly; idle carries none", a
 test("a turn at exactly endMs is attributed (half-open boundary not dropped)", async () => {
   const { db, cleanup } = await openDb();
   try {
-    // endedAt == latest turn ⇒ endMs == that turn's timestamp.
     const session = makeSession({
       sessionId: "boundary",
       startedAt: "2026-06-07T00:00:00.000Z",
@@ -181,8 +164,6 @@ test("a turn at exactly endMs is attributed (half-open boundary not dropped)", a
     const events = await readTokenEvents(db, "boundary");
     const lastSegment = segments.at(-1);
     assert.ok(lastSegment);
-    // endMs is one ms past the latest turn, so the final segment has positive
-    // width and the last turn (at endedAt) stays strictly inside it.
     assert.equal(
       lastSegment.endMs,
       Date.parse("2026-06-07T00:05:00.000Z") + 1,
@@ -193,8 +174,6 @@ test("a turn at exactly endMs is attributed (half-open boundary not dropped)", a
       segments.length - 1,
       "the turn at the session end is attributed to the final segment"
     );
-    // reconcile() asserts every token (incl. the final one) maps to exactly one
-    // segment and Σ(segment spend) == Σ(token_events).
     reconcile(segments, events);
   } finally {
     await cleanup();
@@ -286,10 +265,6 @@ async function readSegmentsWithSubagent(
 test("import persists the FEA-2271 subagent_id marker: delegated slice carries its id, main-agent rows are null", async () => {
   const { db, cleanup } = await openDb();
   try {
-    // Main agent implements throughout; a read-only subagent's folded turns sit
-    // inside the implement window — the FR-8 shape, driven through the REAL
-    // importer so Prisma createMany + the SQLite column are exercised end-to-end
-    // (a pure classifier test cannot catch a dropped mapping here).
     const session = makeSession({
       sessionId: "fr8-store",
       startedAt: "2026-06-07T00:00:00.000Z",
@@ -302,8 +277,8 @@ test("import persists the FEA-2271 subagent_id marker: delegated slice carries i
       tokenSeries: [
         turn("2026-06-07T00:01:00.000Z", 100),
         turn("2026-06-07T00:02:00.000Z", 100),
-        turn("2026-06-07T00:04:00.000Z", 40), // folded subagent turn
-        turn("2026-06-07T00:05:00.000Z", 40), // folded subagent turn
+        turn("2026-06-07T00:04:00.000Z", 40),
+        turn("2026-06-07T00:05:00.000Z", 40),
         turn("2026-06-07T00:08:00.000Z", 100),
       ],
       subagents: [

@@ -1,12 +1,6 @@
 import type { PrismaClient } from "@repo/database";
 import { VIBE_SEED_ORGANIZATION } from "./seed-identity";
 
-/**
- * ISS-12056 (Seed quality): the checks a finished vibe seed must pass. Each
- * returns one issue naming the gap and how many rows show it; an empty list
- * means the seeded org is internally consistent and reads like a real team.
- */
-
 export const SeedIntegrityIssueCode = {
   OrganizationNotNamed: "organization_not_named",
   TooFewMembers: "too_few_members",
@@ -28,7 +22,6 @@ export type SeedIntegrityIssue = {
   readonly message: string;
 };
 
-/** The ticket asks for an owner plus teammates, so one member is never enough. */
 export const MIN_SEEDED_MEMBERS = 2;
 
 const EXAMPLE_LIMIT = 5;
@@ -68,12 +61,6 @@ const TEST_USER_TOKEN = /^testuser\d*$/;
 
 type LabelledText = { readonly label: string; readonly value: string | null };
 
-/**
- * Whether `text` carries test-data wording as a whole word: the text is split
- * at every non-alphanumeric character and camelCase boundary, so `seed-repo`,
- * `E2E Local Trusted` and `sampleProject` match while `latest` or `contest`
- * do not.
- */
 export function containsBannedWording(
   text: string | null | undefined
 ): boolean {
@@ -153,11 +140,6 @@ export function assertSeedIntegrity(
   throw new Error(`seed integrity check failed:\n${lines.join("\n")}`);
 }
 
-/**
- * Live branches the Branches Owner column would leave empty. The Owner is the
- * branch's assignee (ISS-12463), named only when that user belongs to the
- * branch's organization, the list SQL's `users` join condition.
- */
 async function findBranchesWithoutOwner(
   prisma: PrismaClient,
   organizationId: string
@@ -184,7 +166,6 @@ async function findBranchesWithoutOwner(
     .map((branch) => branch.branchName);
 }
 
-/** The org's people, places and seeded titles a reader sees as names. */
 async function readSeededLabels(
   prisma: PrismaClient,
   organizationId: string

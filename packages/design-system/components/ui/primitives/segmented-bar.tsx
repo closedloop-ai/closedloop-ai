@@ -4,14 +4,6 @@ type Segment = {
   key: string;
   label: string;
   value: number;
-  /**
-   * The value as the caller wants it READ — "412 h", "$84", "1,204 runs".
-   *
-   * `value` stays the raw number because the bar geometry is computed from it,
-   * but a bare number in the legend is unitless: "412" under a panel about
-   * hours and "84" under one about dollars look like the same kind of thing.
-   * Optional, so existing callers whose values are plain counts are unchanged.
-   */
   formattedValue?: string;
   colorClassName: string;
   textClassName?: string;
@@ -21,12 +13,14 @@ type SegmentedBarProps = {
   segments: Segment[];
   total: number;
   className?: string;
+  showLegend?: boolean;
 };
 
 export function SegmentedBar({
   segments,
   total,
   className,
+  showLegend = true,
 }: SegmentedBarProps) {
   return (
     <div className={cn("space-y-3", className)}>
@@ -49,7 +43,7 @@ export function SegmentedBar({
           );
         })}
       </div>
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      {showLegend ? <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {segments.map((segment) => {
           const pct = total > 0 ? (segment.value / total) * 100 : 0;
           return (
@@ -79,7 +73,7 @@ export function SegmentedBar({
             </div>
           );
         })}
-      </div>
+      </div> : null}
     </div>
   );
 }

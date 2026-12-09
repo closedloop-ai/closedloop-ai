@@ -15,22 +15,11 @@ import {
   createTestUser,
 } from "../utils/db-helpers";
 
-/**
- * ISS-8857: the project-tree read used to select the same artifact scope twice
- * — once with the assignee for the tree, once with the tag relations for the
- * `?include=details` enrichment — and re-join the two row sets in JavaScript.
- * The expectation below is a literal contract capture rather than derived from
- * the projection under change: if the read drops a column, reorders roots,
- * loses a tag on a row that has one, or leaks the raw `tagArtifacts` relation
- * onto the wire, this literal stops matching.
- */
-
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
 const SEED_INSTANT = new Date("2026-08-05T12:00:00.000Z");
 
-/** Keys whose values are assigned by the database or the clock, not the seed. */
 const VOLATILE_KEYS = new Set(["updatedAt", "email"]);
 
 const DOCUMENT_STATUS_MUTATION = {
@@ -67,6 +56,7 @@ const EXPECTED_DETAILED_TREE = {
         createdAt: "2026-08-05T12:00:00.000Z",
         createdById: null,
         customFieldValues: [],
+        commentCount: 0,
         updatedAt: "<volatile>",
         statusMutation: DOCUMENT_STATUS_MUTATION,
         assignee: {
@@ -116,6 +106,7 @@ const EXPECTED_DETAILED_TREE = {
           createdAt: "2026-08-05T12:00:01.000Z",
           createdById: null,
           customFieldValues: [],
+          commentCount: 0,
           updatedAt: "<volatile>",
           statusMutation: DOCUMENT_STATUS_MUTATION,
           assignee: null,
@@ -152,12 +143,14 @@ const EXPECTED_DETAILED_TREE = {
           createdAt: "2026-08-05T12:00:02.000Z",
           createdById: null,
           customFieldValues: [],
+          commentCount: 0,
           updatedAt: "<volatile>",
           statusMutation: DOCUMENT_STATUS_MUTATION,
           assignee: null,
           depth: 2,
           linkType: "PRODUCES",
           parentId: "<childPlan>",
+          tags: [],
         },
         {
           id: "<secondChild>",
@@ -177,6 +170,7 @@ const EXPECTED_DETAILED_TREE = {
           createdAt: "2026-08-05T12:00:03.000Z",
           createdById: null,
           customFieldValues: [],
+          commentCount: 0,
           updatedAt: "<volatile>",
           statusMutation: DOCUMENT_STATUS_MUTATION,
           assignee: {
@@ -189,6 +183,7 @@ const EXPECTED_DETAILED_TREE = {
           depth: 1,
           linkType: "PRODUCES",
           parentId: "<rootPrd>",
+          tags: [],
         },
       ],
     },
@@ -211,9 +206,11 @@ const EXPECTED_DETAILED_TREE = {
         createdAt: "2026-08-05T12:00:04.000Z",
         createdById: null,
         customFieldValues: [],
+        commentCount: 0,
         updatedAt: "<volatile>",
         statusMutation: DOCUMENT_STATUS_MUTATION,
         assignee: null,
+        tags: [],
       },
       children: [],
     },
@@ -265,10 +262,11 @@ describe.skipIf(!hasDatabase)("ISS-8857 project tree single-pass read", () => {
     await autoRollbackTransaction(async () => {
       const seed = await seedProject();
 
-      const result = await projectTreeService.getProjectTreeWithDetails(
-        seed.projectId,
-        seed.organizationId
-      );
+      const { projectVersion: _projectVersion, ...result } =
+        await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+          seed.projectId,
+          seed.organizationId
+        );
 
       expect(normalize(result, seed.labels)).toStrictEqual(
         EXPECTED_DETAILED_TREE
@@ -280,7 +278,7 @@ describe.skipIf(!hasDatabase)("ISS-8857 project tree single-pass read", () => {
     await autoRollbackTransaction(async () => {
       const seed = await seedProject();
 
-      const result = await projectTreeService.getProjectTree(
+      const result = await projectTreeService.getManuallyOrderedProjectTree(
         seed.projectId,
         seed.organizationId
       );
@@ -309,17 +307,16 @@ describe.skipIf(!hasDatabase)("ISS-8857 project tree single-pass read", () => {
       const seed = await seedProject();
 
       const [tree, detailed] = await Promise.all([
-        projectTreeService.getProjectTree(seed.projectId, seed.organizationId),
-        projectTreeService.getProjectTreeWithDetails(
+        projectTreeService.getManuallyOrderedProjectTree(
+          seed.projectId,
+          seed.organizationId
+        ),
+        projectTreeService.getManuallyOrderedProjectTreeWithDetails(
           seed.projectId,
           seed.organizationId
         ),
       ]);
 
-      // The ghost row carries THIS project's `projectId` and the lowest
-      // `sortOrder` in the fixture, so dropping `organizationId` from the read
-      // would surface it as the first root rather than merely leaking it
-      // somewhere in the list.
       for (const response of [tree, detailed]) {
         const ids = response.nodes.flatMap((node) => [
           node.root.id,
@@ -328,10 +325,11 @@ describe.skipIf(!hasDatabase)("ISS-8857 project tree single-pass read", () => {
         expect(ids).not.toContain(seed.crossOrgGhostId);
       }
 
-      const ghostVisibleToItsOwner = await projectTreeService.getProjectTree(
-        seed.projectId,
-        seed.otherOrganizationId
-      );
+      const ghostVisibleToItsOwner =
+        await projectTreeService.getManuallyOrderedProjectTree(
+          seed.projectId,
+          seed.otherOrganizationId
+        );
       expect(
         ghostVisibleToItsOwner.nodes.map((node) => node.root.id)
       ).toStrictEqual([seed.crossOrgGhostId]);
@@ -387,13 +385,6 @@ function createProducesLink(
   );
 }
 
-/**
- * A project whose tree exercises every shape the single-pass read has to keep
- * intact: two children under one root plus a grandchild, a tag shared by two
- * artifacts, rows with NO tags and NO assignee, an assigned row, a root reached
- * only through a cross-project (external) parent, and a row that names this
- * project while belonging to a DIFFERENT organization.
- */
 async function seedProject(): Promise<Seed> {
   const organizationId = await createTestOrganization();
   const otherOrganizationId = await createTestOrganization();
@@ -532,11 +523,6 @@ function createTag(
   );
 }
 
-/**
- * Replace every seeded id with its stable label and every database-assigned or
- * clock-assigned value with a marker, so the whole response can be compared
- * against a literal captured before the rewrite.
- */
 function normalize(value: unknown, labels: Map<string, string>): unknown {
   if (value instanceof Date) {
     return value.toISOString();

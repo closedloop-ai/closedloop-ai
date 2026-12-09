@@ -17,15 +17,6 @@ import type { DevToolsRegistry } from "../lib/dev-tools-registry";
 import { DEV_TOOLS_REGISTRY } from "../lib/dev-tools-sections";
 import { DevToolsSectionPanel } from "./dev-tools-section-panel";
 
-/**
- * ISS-12048: the Dev Tools overlay. A corner button, bottom right, that opens
- * a panel rendering every registered section. Renders nothing unless Dev Mode
- * is on (operator decision, 2026-10-05: Dev Mode is the gate, no PostHog flag).
- *
- * The Radix popover supplies the disclosure semantics: `aria-expanded` and
- * `aria-controls` on the trigger, focus moved into the panel on open, Escape
- * and outside click close it, and focus returns to the trigger on close.
- */
 export function DevToolsOverlay({
   registry = DEV_TOOLS_REGISTRY,
 }: {
@@ -34,8 +25,6 @@ export function DevToolsOverlay({
   const isDevModeOn = useIsDevModeOn();
   const titleId = useId();
   useResetCheckedFeatureFlagsOnNavigation();
-  // ISS-12135 bug 59: after mount only, for the reason the Dev mode sidebar
-  // row gives: the server cannot know the rollout flag the browser holds.
   const isMounted = useIsMounted();
 
   if (!(isMounted && isDevModeOn)) {
@@ -45,8 +34,6 @@ export function DevToolsOverlay({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        {/* Lifted above the web shell's mobile bottom nav below `md`, using
-            the same token the shell reserves for it. */}
         <Button
           aria-label={DEV_TOOLS_LABEL}
           className="fixed right-4 bottom-[calc(var(--bottom-nav-height)+env(safe-area-inset-bottom)+--spacing(4))] z-[var(--z-overlay)] md:bottom-4"
@@ -75,7 +62,6 @@ export function DevToolsOverlay({
   );
 }
 
-/** Reset after mounted flag subscriptions settle for the new route. */
 function useResetCheckedFeatureFlagsOnNavigation(): void {
   const path = usePath();
   const lastPath = useRef(path);

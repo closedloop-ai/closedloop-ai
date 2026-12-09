@@ -21,13 +21,6 @@ import {
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
 
-/**
- * ISS-12858 (PRD-799 G-04): every artifact type can be filed into a project,
- * moved, and cleared from one, through the update path and every mover, against
- * a real Postgres. Each case reads the stored row back rather than trusting the
- * response.
- */
-
 const routeState = vi.hoisted(() => ({
   user: { id: "", organizationId: "" },
   scheduled: [] as Promise<unknown>[],
@@ -64,10 +57,6 @@ vi.mock("@/app/audit/audit-emit-service", () => ({
   userAuditActor: (userId: string) => ({ actorType: "user", actorId: userId }),
 }));
 
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
-}));
-
 vi.mock("@/lib/observability/request-span-attribution", () => ({
   recordRequestArtifact: vi.fn(),
   recordRequestErrorCause: vi.fn(),
@@ -92,7 +81,6 @@ vi.mock("@/app/documents/document-service", async (importOriginal) => ({
 }));
 
 vi.mock("@/app/documents/room-utils", () => ({
-  createDocumentRoom: vi.fn(),
   deleteDocumentRoom: vi.fn(),
 }));
 

@@ -15,12 +15,6 @@ import {
 } from "@repo/database/scripts/vibe-environment";
 import { isSeededVibeEnvironmentRuntime } from "./seeded-vibe-environment";
 
-/**
- * ISS-12135: the seeded-preview check behind the Members roster. Only the
- * marker the vibe workflow writes on the runtime's preview schema decides it,
- * and only a preview runtime reads the database.
- */
-
 const BRANCH = "andy/acme-members";
 const SCHEMA = normalizePreviewSchemaName(BRANCH);
 const PREVIEW_ENV = { VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: BRANCH };

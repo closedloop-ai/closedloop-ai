@@ -1,41 +1,3 @@
-/**
- * @file sync-watermark-durability.test.ts
- * @description ISS-8758 (whitlockk on #6383, threads PRRT_kwDOQ4gDpM6eJPTh /
- * PRRT_kwDOQ4gDpM6eJPTl): the two failure modes of the `sessions.updated_at`
- * sync-watermark bump the isolated import path writes when a change lands that
- * the session's synced metadata blob does not carry.
- *
- * A. A LOST BUMP WAS PERMANENT. The bump used to run in its own tolerant
- *    `sync_watermark` group, after the group that committed the change. All three
- *    signals feeding it — `eventsChanged` (ISS-8699), `linksChanged` (FEA-2729 /
- *    FEA-3227), `invocationSetChanged` (ISS-5801) — are before/after observations
- *    of state the same pass committed, so they are NOT reproducible: the retry
- *    re-read identical durable state, computed `false`, and never re-attempted the
- *    bump. The session stayed behind the incremental cursor forever. The fix folds
- *    the bump into the change's own transaction, so the pair is all-or-nothing and
- *    the retry re-derives the observation.
- *
- * B. A SAME-TIMESTAMP BUMP WAS A NO-OP. The write was
- *    `updated_at = MAX(updated_at, now)`, so a stored value already equal to `now`
- *    was written back unchanged — and the scan is
- *    `updated_at > $cursor OR (updated_at = $cursor AND id NOT IN <observed>)`,
- *    which excludes an already-observed row at the tied top timestamp. The change
- *    silently stayed local.
- *
- * Every test drives the REAL ingest path (`db.importer.importSession`) against a
- * live SQLite store and reads selection back through the REAL scan
- * (`listUpdatedSessionCursorRows`). Defect A is proved by fault injection: a
- * SQLite trigger that ABORTs any advance of this session's `updated_at`, which
- * fails whichever group attempts the bump. Under the pre-fix arrangement that
- * group was `sync_watermark` and the change had already committed; the retry
- * assertions below are what that leaves red.
- *
- * The clock is INJECTED (`openTestDb({ now })`), not faked at the process level:
- * `openSqliteAgentDatabase` takes `now` as a seam and never reads the wall clock
- * on this path, so injection is what actually pins the import's `now` — including
- * the deliberate tie in the defect-B tests, where the second import reuses the
- * first import's exact timestamp.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -57,19 +19,12 @@ import {
 } from "./session-sync-cursor-test-utils.js";
 
 const SESSION_ID = "iss8758-session";
-/** Inside RECENT_ACTIVITY_MS of every clock below, so the row stays live throughout. */
 const LIVE_FILE_MTIME_MS = Date.parse("2026-06-07T11:59:00.000Z");
 const FIRST_IMPORT_AT = "2026-06-07T12:00:00.000Z";
-/**
- * The millisecond after FIRST_IMPORT_AT, written as its own literal rather than
- * derived from the clock the fix reads — a fold that computes the successor
- * wrongly must not be able to compute the expectation wrongly in the same way.
- */
 const FIRST_IMPORT_TIE_BREAK = "2026-06-07T12:00:00.001Z";
 const BLOCKED_IMPORT_AT = "2026-06-07T12:01:00.000Z";
 const RETRY_IMPORT_AT = "2026-06-07T12:02:00.000Z";
 const SETTLED_REIMPORT_AT = "2026-06-07T12:03:00.000Z";
-/** The appended turn's own timestamp; it adds one `TurnDuration` event row. */
 const APPENDED_TURN_AT = "2026-06-07T10:02:00.000Z";
 
 const BLOCK_WATERMARK_TRIGGER = "iss8758_block_watermark_advance";
@@ -78,38 +33,24 @@ const BLOCK_PR_LINK_INSERT_TRIGGER = "iss8758_block_pr_link_insert";
 const EVENTS = "events";
 const ARTIFACT_LINKS = "session_artifact_links";
 const INVOCATIONS = "agent_component_invocations";
-/** An unparseable stored timestamp; the degrade path is reachable from a legacy row. */
 const UNORDERABLE_CLOCK = "not-a-timestamp";
-/**
- * The last millisecond `toISOString`'s four-digit-year form can express. Its
- * `+1ms` successor is `+010000-01-01T00:00:00.000Z`, and SQLite TEXT sorts `+`
- * before `9`, so stepping there would move the row BEHIND the cursor.
- */
 const MAX_FOUR_DIGIT_YEAR_CLOCK = "9999-12-31T23:59:59.999Z";
-/** One millisecond below the boundary — still steps normally, inside the form. */
 const NEAR_MAX_FOUR_DIGIT_YEAR_CLOCK = "9999-12-31T23:59:59.998Z";
 
 type Db = SqliteAgentDatabase;
 
-/** What the seed import left behind, for the test to assert as its precondition. */
 type SeededState = {
   skipped: boolean;
   updatedAt: string;
   owedToCloud: string[];
 };
 
-/** What a blocked-watermark import left behind, for the test to assert. */
 type BlockedImportState = {
   incomplete: boolean | undefined;
   failedGroups: readonly string[] | undefined;
   updatedAt: string;
 };
 
-/**
- * The base fixture: a live session that owns one artifact link (its `main`
- * branch) and one component invocation (a `Read` tool use), so the same row can
- * exercise all three watermark signals.
- */
 function liveSession(): NormalizedSession {
   return makePopulatedSession({
     sessionId: SESSION_ID,
@@ -126,19 +67,10 @@ function liveSession(): NormalizedSession {
   });
 }
 
-/**
- * The base fixture with no recent file activity, so the import lands it
- * `inactive` — the terminal state the stored-row rebuild admits.
- */
 function terminalSession(): NormalizedSession {
   return { ...liveSession(), fileModifiedAt: null };
 }
 
-/**
- * The base fixture plus a referenced pull request, so the pull-requests phase
- * mints a `normalized_pr` link of its own — the slice that phase exclusively
- * owns, and (since ISS-8905) exclusively tears down.
- */
 function prLinkedSession(): NormalizedSession {
   const base = liveSession();
   return {
@@ -150,7 +82,6 @@ function prLinkedSession(): NormalizedSession {
   };
 }
 
-/** An event-only append: one `TurnDuration` row, no metadata-blob change. */
 function withAppendedTurn(session: NormalizedSession): NormalizedSession {
   return {
     ...session,
@@ -180,9 +111,6 @@ async function withDb(
 ) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss8758-"));
   let clock = FIRST_IMPORT_AT;
-  // allowImportFailures: a DELIBERATELY failed group is this suite's subject —
-  // the teardown assertion exists to catch UNINTENDED swallowed import failures,
-  // and every test asserts on the failure it injected instead.
   const db = await openTestDb(
     dir,
     { now: () => clock },
@@ -198,12 +126,6 @@ async function withDb(
   }
 }
 
-/**
- * Import the base fixture and report the state the caller asserts as its
- * precondition: the row landed, its watermark is the seed clock, and the cursor
- * has already delivered it — so every later selection assertion is about the
- * change under test rather than about the seed.
- */
 async function seedDeliveredSession(
   db: Db,
   session: NormalizedSession = liveSession()
@@ -216,13 +138,6 @@ async function seedDeliveredSession(
   };
 }
 
-/**
- * Import `input` with an advance of this session's watermark aborted at the
- * engine, then lift the block. `UPDATE OF updated_at` fires only when the column
- * is in the SET list, and the `IS NOT` guard narrows it to a real advance — in
- * every scenario here the metadata blob is unchanged, so the gate writes no
- * watermark and the bump is the only statement the trigger can catch.
- */
 async function importWithWatermarkBlocked(
   db: Db,
   setClock: (at: string) => void,
@@ -245,10 +160,6 @@ async function importWithWatermarkBlocked(
   };
 }
 
-/**
- * The state a blocked import must leave: the group that COMMITS the change is
- * the group that failed (shared fate), and the watermark has not moved.
- */
 function blockedBy(group: string): BlockedImportState {
   return {
     incomplete: true,
@@ -304,8 +215,6 @@ test("ISS-8758: an artifact-link change survives a failed watermark write and re
       1,
       "precondition: the fixture owns a branch link"
     );
-    // A link set that must be re-derived — the FEA-3227 shape: the session's
-    // payload is byte-identical, only its durable link rows differ.
     await clearRows(db, ARTIFACT_LINKS);
 
     assert.deepEqual(
@@ -339,8 +248,6 @@ test("ISS-8758: an invocation-set change survives a failed watermark write and r
       1,
       "precondition: the fixture owns one invocation"
     );
-    // The ISS-5801 shape: a deriver that first materializes a session's
-    // invocations while its synced payload is unchanged.
     await clearRows(db, INVOCATIONS);
 
     assert.deepEqual(
@@ -370,9 +277,6 @@ test("ISS-8758: an event append on the stored watermark's own timestamp still le
   await withDb(async (db) => {
     assert.deepEqual(await seedDeliveredSession(db), DELIVERED_SEED);
 
-    // The clock is NOT advanced: the import's `now` is exactly the stored
-    // `updated_at`, the live-hook interleaving the monotonic MAX exists to
-    // tolerate. `MAX(stored, now)` writes the stored value back.
     await db.importer.importSession(withAppendedTurn(liveSession()), "claude");
 
     assert.equal(
@@ -425,10 +329,6 @@ test("ISS-8758: the tie step is once, not per pass — a settled re-import on a 
     await db.importer.importSession(appended, "claude");
     assert.equal(await updatedAtOf(db, SESSION_ID), FIRST_IMPORT_TIE_BREAK);
 
-    // The same input again on a LATER clock. Nothing durable changed, so nothing
-    // may move — a bump keyed on anything other than a real delta would stamp
-    // SETTLED_REIMPORT_AT here, and a tie rule that fires unconditionally would
-    // step again.
     setClock(SETTLED_REIMPORT_AT);
     const settled = await db.importer.importSession(appended, "claude");
 
@@ -452,10 +352,6 @@ test("ISS-8758: a PR-owned link change bumps the watermark that an artifact-link
       await seedDeliveredSession(db, prLinkedSession()),
       DELIVERED_SEED
     );
-    // The `normalized_pr` rows are the pull-requests phase's OWN slice — the
-    // half of the method partition only that phase writes. Clearing just that
-    // slice isolates the `ownedByPullRequestPhase: true` half of the
-    // fingerprint — the branch link the artifact-links phase owns is untouched.
     await write(
       db,
       `DELETE FROM ${ARTIFACT_LINKS} WHERE session_id = $1 AND method = $2`,
@@ -498,12 +394,6 @@ test("ISS-8758: a failed artifact-links group still lets the pull-requests phase
       NORMALIZED_PR_LINK_METHOD
     );
 
-    // Abort the artifact-links phase at its opening DELETE, so it rolls back
-    // wholesale. The pull-requests phase must still run and still see its own
-    // slice correctly: it snapshots at the head of its OWN transaction, which
-    // the rollback has returned to the inherited state. The trigger cannot also
-    // catch that phase's teardown here — the PR-owned slice was cleared above,
-    // so its DELETE matches no row and the per-row trigger never fires.
     await write(
       db,
       `CREATE TRIGGER ${BLOCK_LINK_DELETE_TRIGGER}
@@ -536,25 +426,6 @@ test("ISS-8758: a failed artifact-links group still lets the pull-requests phase
   });
 });
 
-/*
- * ISS-8905 CHANGED THE BEHAVIOR THIS TEST PINS, so its expectation moved with it.
- *
- * It used to assert the compensating half of ISS-8758: the artifact-links group
- * had already COMMITTED its DELETE of the PR-owned slice, so a failed
- * pull-requests group left the rows durably gone with the bump that described
- * them rolled back — and a best-effort `pr_link_teardown_watermark` group
- * published the loss out-of-band. ISS-8905 removed the split that made that
- * necessary: the pull-requests phase now tears down and rebuilds its own slice in
- * ONE transaction, so a failure rolls the teardown back too and there is nothing
- * left to compensate for.
- *
- * What survives unchanged is the CONTRACT the ISS-8758 half of the pair owes: a
- * failed group must not leave a durable change with no bump. The assertion below
- * is that contract restated against the atomic arrangement — no durable change,
- * therefore no bump owed. The all-or-nothing rollback itself, and the retirement
- * case that made the old split silent, are covered in
- * `pr-link-teardown-atomicity.test.ts`.
- */
 test("ISS-8758/ISS-8905: a failed pull-requests group leaves neither a durable teardown nor an unbumped change behind", async () => {
   await withDb(async (db, setClock) => {
     assert.deepEqual(
@@ -563,9 +434,6 @@ test("ISS-8758/ISS-8905: a failed pull-requests group leaves neither a durable t
     );
     const prLinksSeeded = await countRows(db, ARTIFACT_LINKS);
 
-    // Abort the pull-requests phase at the one INSERT only it issues. Since
-    // ISS-8905 its DELETE of the same slice rides this transaction, so the
-    // rollback takes the teardown with it.
     await write(
       db,
       `CREATE TRIGGER ${BLOCK_PR_LINK_INSERT_TRIGGER}
@@ -606,17 +474,10 @@ test("ISS-8758/ISS-8905: a failed pull-requests group leaves neither a durable t
 
 test("ISS-8758: the stored-row invocation rebuild advances the watermark off a tie, not just the import path", async () => {
   await withDb(async (db) => {
-    // The rebuild only admits a TERMINAL session carrying a STALE revision
-    // (`staleRebuildSkip`), so the fixture drops `fileModifiedAt` to land
-    // `inactive` and the call asks for the next revision.
     assert.deepEqual(
       await seedDeliveredSession(db, terminalSession()),
       DELIVERED_SEED
     );
-    // The rebuild derives the invocation set from stored rows only, so clearing
-    // them is what makes its re-materialization a real set change. The clock is
-    // NOT advanced, so the rebuild's own `now` ties the stored watermark — the
-    // second call site of the shared helper, on the same defect.
     await clearRows(db, INVOCATIONS);
 
     const rebuilt = await db.rebuildComponentInvocationsFromStoredRows(
@@ -664,10 +525,6 @@ test("ISS-8758: the watermark target always moves strictly past the stored value
     MAX_FOUR_DIGIT_YEAR_CLOCK,
     "the last step that stays inside the four-digit-year form is still taken"
   );
-  // Both of these used to answer `now`. That was a LEXICAL REGRESSION, not a
-  // degrade: `now` sorts BELOW a `9999-…` (and below any non-timestamp), so
-  // writing it neither re-selects the row nor leaves it where it was, and can
-  // drop it behind cursors it was ahead of. `null` is "do not write".
   assert.equal(
     sessionSyncWatermarkTarget(FIRST_IMPORT_AT, MAX_FOUR_DIGIT_YEAR_CLOCK),
     null,
@@ -681,10 +538,6 @@ test("ISS-8758: the watermark target always moves strictly past the stored value
 });
 
 test("ISS-8758: an unadvanceable watermark is LEFT ALONE — the advance issues no UPDATE at all", async () => {
-  // davetho on #6457: refusing the fabricated successor is only half of it.
-  // The target is what the caller WRITES, so a non-null fallback is still a
-  // write — this asserts at the statement level that none is issued, which is
-  // the only place the difference between "declined" and "clobbered" shows.
   for (const stored of [MAX_FOUR_DIGIT_YEAR_CLOCK, UNORDERABLE_CLOCK]) {
     const written: RecordedWrite[] = [];
     await advanceSessionSyncWatermark(
@@ -700,9 +553,6 @@ test("ISS-8758: an unadvanceable watermark is LEFT ALONE — the advance issues 
     );
   }
 
-  // The control: the same seam DOES write when an orderable successor exists,
-  // so the assertion above is about the boundary and not about a stub that
-  // never writes anything.
   const advanced: RecordedWrite[] = [];
   await advanceSessionSyncWatermark(
     recordingTx(FIRST_IMPORT_AT, advanced),
@@ -718,19 +568,10 @@ test("ISS-8758: an unadvanceable watermark is LEFT ALONE — the advance issues 
   ]);
 });
 
-/** One statement the advance issued, so an absent write is observable as `[]`. */
 type RecordedWrite = { sql: string; params: unknown[] };
 
-/** The exact transaction seam `advanceSessionSyncWatermark` narrows its arg to. */
 type WatermarkTx = Parameters<typeof advanceSessionSyncWatermark>[0];
 
-/**
- * A transaction double whose row read is pinned and whose writes are recorded.
- *
- * Deliberately NOT the live store: the question is whether an UPDATE is ISSUED,
- * and a real SQLite row cannot tell "the column was left alone" from "it was
- * rewritten with the value it already held".
- */
 function recordingTx(
   storedUpdatedAt: string | null,
   written: RecordedWrite[]

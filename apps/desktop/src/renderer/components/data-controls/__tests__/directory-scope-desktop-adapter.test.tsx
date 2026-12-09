@@ -1,14 +1,3 @@
-/**
- * ISS-12521 AC-004: the adapter-to-component half — the payload rename and
- * the outcomes the shared `DirectoryScopeListWithAdd` resolves from it, over
- * a HAND-WRITTEN `pickDirectoryScopeEntry` stub.
- *
- * It does NOT prove the preload contract, and no longer claims to (tamsinb,
- * PR #8917): a stub cannot catch the preload method naming a channel no main
- * handler answers on. That hop drives `createDesktopApi` against the real
- * registered handler in `apps/desktop/test/directory-scope-ipc.test.ts`,
- * which also owns the handler's own verdict logic.
- */
 import type { DirectoryScopeListCopy } from "@repo/app/shared/components/directory-scope-list";
 import { DirectoryScopeListWithAdd } from "@repo/app/shared/components/directory-scope-list-with-add";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -93,9 +82,6 @@ describe("createDesktopPickDirectory", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  // Not a `/Volumes` path: ISS-11914's `isTccProtectedPath` classifies every
-  // mounted volume as protected, so the host can no longer emit one with
-  // `tccProtected: false` and this fixture would contradict it.
   it("surfaces an unreadable pick as the Unreadable outcome, not Added", async () => {
     const pickDirectoryScopeEntry = vi.fn().mockResolvedValue({
       label: "/opt/orbit/ledger",

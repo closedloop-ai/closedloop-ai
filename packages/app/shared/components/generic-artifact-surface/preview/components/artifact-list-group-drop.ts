@@ -5,7 +5,6 @@ import {
 import type { GenericArtifact } from "../fixtures";
 import { EDITABLE_OWNERS } from "./artifact-list-owners";
 
-/** Resolve every requested grouping axis before committing any of them. */
 export function resolveArtifactGroupDrop(
   artifact: GenericArtifact,
   requests: readonly Readonly<{ fieldId: string; value: string }>[]
@@ -25,7 +24,6 @@ export function resolveArtifactGroupDrop(
   return next;
 }
 
-/** Resolve the exact primary and optional secondary bands used by a group drop. */
 export function resolveArtifactGroupDestination(
   artifact: GenericArtifact,
   primaryFieldId: string,

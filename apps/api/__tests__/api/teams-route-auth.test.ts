@@ -1,19 +1,6 @@
 import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-6966 converted `GET /teams` from `withAuth` (Clerk session only) to
- * `withAnyAuth`, so the `list-teams` MCP tool — which authenticates with an
- * `sk_live_` API key — can read the org's complete team set.
- *
- * This suite deliberately does NOT stub `withAnyAuth`: the thing under test is
- * which auth wrapper each verb dispatches to, and a stubbed `withAnyAuth`
- * answers that question by assumption. The three auth primitives underneath it
- * are mocked instead, so the real dispatch in `with-any-auth.ts` runs and the
- * assertions below fail if `GET` is moved back to `withAuth` — or if `POST` is
- * ever widened to accept an API key.
- */
-
 const API_KEY_ORG_ID = "org-from-api-key";
 
 const { withApiKeyAuthMock, withAuthMock, withDesktopSessionAuthMock } =
@@ -134,8 +121,6 @@ describe("GET /teams auth dispatch", () => {
       routeContext
     );
 
-    // The org comes from the authenticated principal, never from the request,
-    // so an API key cannot list another organization's teams.
     expect(teamsService.findByOrganization).toHaveBeenCalledWith(
       API_KEY_ORG_ID
     );
@@ -172,8 +157,6 @@ describe("POST /teams stays session-only", () => {
   it("does not accept an sk_live_ bearer", async () => {
     await POST(createRequest("POST", "Bearer sk_live_test"), routeContext);
 
-    // The `project_team_required` 400 tells callers "API keys cannot create
-    // teams". Widening POST to `withAnyAuth` would make that sentence a lie.
     expect(withApiKeyAuthMock).not.toHaveBeenCalled();
   });
 });

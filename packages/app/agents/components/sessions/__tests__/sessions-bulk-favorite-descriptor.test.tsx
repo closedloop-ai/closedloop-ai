@@ -13,13 +13,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
-/**
- * ISS-8942 — favouriting is a bulk-action DESCRIPTOR, not a case the rail
- * hardcodes. These pin the two things that must survive that move: the rail
- * withholds the action rather than deadening it, and the descriptor acts on the
- * selection it is handed.
- */
-
 const ROWS = [
   createSessionTableRowFixture({ id: "session-1", name: "session/one" }),
   createSessionTableRowFixture({ id: "session-2", name: "session/two" }),
@@ -66,8 +59,6 @@ describe("the Sessions favorite bulk action", () => {
     expect(within(toolbar).queryByRole("button", { name: FAVORITE_NAME })).toBe(
       null
     );
-    // The rail itself still stands, so this is a withheld action rather than a
-    // bar that failed to render.
     expect(
       within(toolbar).getByRole("button", { name: CLEAR_NAME })
     ).toBeVisible();
@@ -129,8 +120,6 @@ describe("the Sessions favorite bulk action", () => {
     );
     await user.click(screen.getByRole("button", { name: "run" }));
 
-    // Only the id passed in — the builder's wider `rows` list is a lookup, not
-    // the selection.
     expect(onBulkChange).toHaveBeenCalledTimes(1);
     expect(onBulkChange.mock.calls[0]?.[0]).toEqual([ROWS[1]]);
     expect(onBulkChange.mock.calls[0]?.[1]).toBe(true);

@@ -1,13 +1,4 @@
 // @ts-check
-/**
- * ISS-11243 — the pure half of `generate-auth-handoff-assets.mjs`.
- *
- * The entrypoint writes `src/shared/auth-handoff-assets.generated.ts` at module
- * scope, so it cannot be imported by the node lane. Everything it derives lives
- * here: theme-block extraction, the data-URL encoding, and the rendered module
- * source. The design-system files are read through an injected reader so tests
- * can supply fixtures.
- */
 
 export const DESIGN_SYSTEM_THEME_PATH = "styles/globals.css";
 export const LOGO_LIGHT_PATH =

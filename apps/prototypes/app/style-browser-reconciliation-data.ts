@@ -137,16 +137,6 @@ const genericArtifactOptionSwatches: readonly StyleReconciliationSwatch[] = [
   { name: "option 3", sourceLabel: "bg-blue-600", value: "#2563eb" },
 ];
 
-const prototypeLocalSwatches: readonly StyleReconciliationSwatch[] = [
-  { name: "agent code", sourceLabel: "#41A3FF", value: "#41A3FF" },
-  { name: "review", sourceLabel: "#6366F1", value: "#6366F1" },
-  { name: "bootstrap", sourceLabel: "#1F8A5B", value: "#1F8A5B" },
-  { name: "platform", sourceLabel: "#C08A2F", value: "#C08A2F" },
-  { name: "self-learning", sourceLabel: "#8B5CF6", value: "#8B5CF6" },
-  { name: "branch blue", sourceLabel: "#4f7df0", value: "#4f7df0" },
-  { name: "branch red", sourceLabel: "#c2412d", value: "#c2412d" },
-];
-
 const shadcnRecipeSwatches: readonly StyleReconciliationSwatch[] = [
   {
     name: "button",
@@ -279,19 +269,9 @@ export const styleReconciliationItems: readonly StyleReconciliationItem[] = [
     sourcePath:
       "packages/design-system/components/ui/table-add-field-dialog.tsx",
     status: "Prototype-local palette",
-    storyPath: "apps/prototypes/app/p/generic-artifact",
+    storyPath:
+      "packages/design-system/components/ui/table-add-field-dialog.tsx",
     swatches: genericArtifactOptionSwatches,
-  },
-  {
-    id: "prototype-local-overrides",
-    label: "Prototype local overrides",
-    description:
-      "Several prototypes still carry literal brand, actor, branch, and pack colors. These are not random, but they are outside the base design-system package.",
-    sourcePath:
-      "apps/prototypes/app/p/agents/component-meta.tsx + apps/prototypes/app/p/agents/mock.ts + packages/app/branches/components/prototype-preview/mock-detail.ts",
-    status: "Prototype-owned literals",
-    storyPath: "apps/prototypes/app/p",
-    swatches: prototypeLocalSwatches,
   },
   {
     id: "shadcn-recipes",

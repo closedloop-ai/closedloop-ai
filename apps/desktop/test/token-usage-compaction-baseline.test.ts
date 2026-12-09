@@ -18,10 +18,6 @@ type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 const NOW = "2026-06-21T12:00:00.000Z";
 
-// claude-opus-4-5 @ 1000 input tokens prices to exactly $0.005 (see
-// token-cost.test.ts). A compacted row whose EFFECTIVE input is
-// current(1000) + baseline(1000) = 2000 must price to $0.010 — twice the
-// current-only value the FEA-2879 bug would (silently) charge.
 const CURRENT_INPUT = 1000;
 const BASELINE_INPUT = 1000;
 const EFFECTIVE_COST = 0.01;
@@ -49,8 +45,6 @@ async function insertSession(db: SqliteDb, id: string): Promise<void> {
   );
 }
 
-// A metered (real per-token API) session: `billing_mode='api'` so the
-// reconciliation reader's shared billing-mode rule includes it.
 async function insertMeteredSession(db: SqliteDb, id: string): Promise<void> {
   await db.run(
     `INSERT INTO sessions (id, status, harness, started_at, updated_at, billing_mode)
@@ -63,8 +57,6 @@ async function insertMeteredSession(db: SqliteDb, id: string): Promise<void> {
   );
 }
 
-// Insert a token_usage row whose pre-compaction totals were rolled into
-// baseline_* by upsertTokenUsage's Gap 5 / compaction-resilience path.
 async function insertCompactedToken(
   db: SqliteDb,
   sessionId: string,
@@ -92,9 +84,6 @@ async function insertCompactedToken(
   );
 }
 
-// Link a session to a closedloop_artifact, mirroring the fixture in
-// model-pricing-sqlite.test.ts (the artifacts / session_artifact_links rows
-// carry several NOT NULL columns, so a bare id/slug insert would fail).
 async function linkClosedloopArtifact(
   db: SqliteDb,
   sessionId: string,
@@ -167,9 +156,6 @@ async function sessionCost(
   return value == null ? null : Number(value);
 }
 
-// FEA-2879: baseline_* preserves the pre-compaction totals on transcript
-// compaction. The boot reprice must fold them into the effective total it
-// prices, so a compacted session's healed cost reflects ALL incurred tokens.
 test("boot re-pricing prices the effective total (current + baseline) of a compacted row", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -180,11 +166,6 @@ test("boot re-pricing prices the effective total (current + baseline) of a compa
       cost: null,
     });
 
-    // Materialize the rollup the way ingest does. ISS-7820: the one row is
-    // unpriced, so est_cost starts UNKNOWN rather than at a confident $0.00 —
-    // the precondition still says "no cost is known yet", which is all this case
-    // needs from it, and the post-reprice assertions below are what prove the
-    // effective total arrives.
     await db.prisma.write((client) =>
       client.$transaction((tx) =>
         upsertSessionAnalyticsRollup(tx, "sess-compacted", NOW, ROLLUP_OPTS)
@@ -194,7 +175,6 @@ test("boot re-pricing prices the effective total (current + baseline) of a compa
 
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
 
-    // Priced on the effective total, NOT the post-compaction subset.
     assert.equal(
       await tokenCost(db, "sess-compacted", "claude-opus-4-5"),
       EFFECTIVE_COST
@@ -204,7 +184,6 @@ test("boot re-pricing prices the effective total (current + baseline) of a compa
       CURRENT_ONLY_COST
     );
 
-    // Both materialized cost snapshots agree on the effective cost.
     const rolled = await analytics(db, "sess-compacted");
     assert.equal(rolled.estCost, EFFECTIVE_COST);
     assert.equal(await sessionCost(db, "sess-compacted"), EFFECTIVE_COST);
@@ -214,17 +193,10 @@ test("boot re-pricing prices the effective total (current + baseline) of a compa
   }
 });
 
-// FEA-2879 (P2 repair): a row compacted BEFORE this patch already has
-// baseline_* populated AND a non-null cost_usd_estimated computed by the old
-// current-only pricing path (which ignored baseline_*). The boot reprice must
-// repair those already-costed compacted rows to the effective total, and must
-// converge — a second pass over a now-correct row is a no-op.
 test("boot re-pricing repairs an already-costed compacted row and is convergent", async () => {
   const { db, dir } = await openTempDb();
   try {
     await insertSession(db, "sess-precosted");
-    // Simulate the pre-FEA-2879 state: baseline_* preserved by the compaction
-    // path, but cost frozen at the current-only price ($0.005), undercounting.
     await insertCompactedToken(db, "sess-precosted", "claude-opus-4-5", {
       currentInput: CURRENT_INPUT,
       baselineInput: BASELINE_INPUT,
@@ -236,7 +208,6 @@ test("boot re-pricing repairs an already-costed compacted row and is convergent"
         upsertSessionAnalyticsRollup(tx, "sess-precosted", NOW, ROLLUP_OPTS)
       )
     );
-    // The rollup already sums est_cost from the (undercounted) per-row cost.
     assert.equal(
       (await analytics(db, "sess-precosted")).estCost,
       CURRENT_ONLY_COST
@@ -244,7 +215,6 @@ test("boot re-pricing repairs an already-costed compacted row and is convergent"
 
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
 
-    // Repriced to the effective total, not the frozen current-only value.
     assert.equal(
       await tokenCost(db, "sess-precosted", "claude-opus-4-5"),
       EFFECTIVE_COST
@@ -253,8 +223,6 @@ test("boot re-pricing repairs an already-costed compacted row and is convergent"
     assert.equal(rolled.estCost, EFFECTIVE_COST);
     assert.equal(await sessionCost(db, "sess-precosted"), EFFECTIVE_COST);
 
-    // Convergence / idempotency: a second pass leaves the (now-correct) row at
-    // the effective total — no double-count, no drift.
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
     assert.equal(
       await tokenCost(db, "sess-precosted", "claude-opus-4-5"),
@@ -271,9 +239,6 @@ test("boot re-pricing repairs an already-costed compacted row and is convergent"
   }
 });
 
-// FEA-2879: a NON-compacted, already-correctly-priced row (no baseline_*) must
-// not be touched by the reprice pass — guards against the broadened selection
-// re-pricing healthy rows.
 test("boot re-pricing leaves a correctly-priced non-compacted row untouched", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -286,7 +251,6 @@ test("boot re-pricing leaves a correctly-priced non-compacted row untouched", as
 
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
 
-    // current-only == effective total here (no baseline), so cost is unchanged.
     assert.equal(
       await tokenCost(db, "sess-healthy", "claude-opus-4-5"),
       CURRENT_ONLY_COST
@@ -297,8 +261,6 @@ test("boot re-pricing leaves a correctly-priced non-compacted row untouched", as
   }
 });
 
-// FEA-2879: the materialized session_analytics token COUNTS must also include
-// the pre-compaction baseline_*, not just the post-compaction current_* subset.
 test("session_analytics rollup counts the effective (current + baseline) tokens", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -323,16 +285,10 @@ test("session_analytics rollup counts the effective (current + baseline) tokens"
   }
 });
 
-// FEA-2922: the per-model sync projection (tokenUsageByModel) must ship the
-// EFFECTIVE (current + baseline) totals too, mirroring the session_analytics
-// rollup. Otherwise a compacted session syncs raw post-compaction counts while
-// its co-synced rollup carries effective totals — they disagree, and the raw
-// counts contradict the effective-priced per-model cost.
 test("tokenUsageByModel sync projection ships the effective (current + baseline) totals", async () => {
   const { db, dir } = await openTempDb();
   try {
     await insertSession(db, "sess-sync");
-    // Stored cost is the effective-priced value (what FEA-2879 materializes).
     await insertCompactedToken(db, "sess-sync", "claude-opus-4-5", {
       currentInput: CURRENT_INPUT,
       baselineInput: BASELINE_INPUT,
@@ -343,13 +299,9 @@ test("tokenUsageByModel sync projection ships the effective (current + baseline)
     const perModel = session?.tokenUsageByModel?.[0];
     assert.ok(perModel, "expected a per-model token usage row");
 
-    // Effective input total, NOT the post-compaction subset (the bug shipped
-    // CURRENT_INPUT alone).
     assert.equal(perModel.inputTokens, CURRENT_INPUT + BASELINE_INPUT);
     assert.notEqual(perModel.inputTokens, CURRENT_INPUT);
 
-    // Cost (effective-priced) and counts (now effective) agree — no
-    // cost/count mismatch inside the synced per-model row.
     assert.equal(perModel.estimatedCostUsd, EFFECTIVE_COST);
   } finally {
     await db.close();
@@ -357,17 +309,10 @@ test("tokenUsageByModel sync projection ships the effective (current + baseline)
   }
 });
 
-// FEA-3317: the desktop insights usage aggregate (`aggregateUsage`) reprices an
-// unpriced (pricing-miss) row on the fly via resolveTokenUsageCostUsd over its
-// unpriced-token sums. For a compacted session, those sums must carry the
-// EFFECTIVE total (current + baseline), matching the boot reprice and the sync
-// projection — otherwise the on-the-fly cost undercounts the pre-compaction spend.
 test("insights aggregateUsage reprices an unpriced compacted row on the effective (current + baseline) total", async () => {
   const { db, dir } = await openTempDb();
   try {
     await insertSession(db, "sess-insights-unpriced");
-    // A post-compaction pricing miss: cost NULL, but baseline_* preserves the
-    // pre-compaction tokens. The aggregate must reprice on current + baseline.
     await insertCompactedToken(
       db,
       "sess-insights-unpriced",
@@ -385,13 +330,8 @@ test("insights aggregateUsage reprices an unpriced compacted row on the effectiv
     );
     assert.ok(group, "expected a token group for the compacted model");
 
-    // Repriced on the effective total, NOT the post-compaction subset (the bug
-    // priced CURRENT_INPUT alone → CURRENT_ONLY_COST).
     assert.equal(group.estimatedCostUsd, EFFECTIVE_COST);
     assert.notEqual(group.estimatedCostUsd, CURRENT_ONLY_COST);
-    // FEA-3317: the REPORTED tokens must also carry the effective total so the
-    // baseline-priced cost is not shown against an undercounted token count —
-    // SQL-vs-hydrate parity (the sync projection folds baseline unconditionally).
     assert.equal(group.inputTokens, CURRENT_INPUT + BASELINE_INPUT);
   } finally {
     await db.close();
@@ -399,8 +339,6 @@ test("insights aggregateUsage reprices an unpriced compacted row on the effectiv
   }
 });
 
-// FEA-3317: a NON-compacted unpriced row (default-0 baseline) must reprice to the
-// current-only cost — the effective-total fold reduces to current when baseline=0.
 test("insights aggregateUsage reprices a non-compacted unpriced row on the current-only total", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -471,18 +409,6 @@ test("unpriced aggregate and artifact fallbacks include the one-hour cache-write
   }
 });
 
-// FEA-3317: the analytics repository breakdown reports per-repo token totals
-// from `aggregateSqliteAnalytics`'s per_session_tokens CTE. Those must carry the
-// effective (current + baseline) total for a compacted row so the SQL analytics
-// path matches the hydrate `buildAnalytics` repository fold (sumTokenUsage over the
-// effective tokenUsageByModel). A current-only rollup would undercount tokens.
-//
-// FEA-4299: the session carries a stored `repo_full_name` but no live git remote
-// (the deleted-worktree case). The analytics `byRepository` fold must fall back
-// to that durable stored repo — matching the LIST/render path and the usage
-// facet — instead of dropping the row's tokens. Without the fallback the repo
-// the row still renders would contribute 0 to `byRepository` (the codex P1
-// regression this test guards).
 test("analytics byRepository reports the effective (current + baseline) tokens for a compacted row", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -509,7 +435,6 @@ test("analytics byRepository reports the effective (current + baseline) tokens f
       0
     );
     assert.equal(repoInputTokens, CURRENT_INPUT + BASELINE_INPUT);
-    // The stored repo is the group identity (no live remote resolved in tests).
     assert.ok(
       analyticsAggregate.byRepository.some(
         (group) => group.repositoryFullName === "acme/widgets"
@@ -521,10 +446,6 @@ test("analytics byRepository reports the effective (current + baseline) tokens f
   }
 });
 
-// FEA-3317: getArtifactSessionUsage must also report the effective (current +
-// baseline) tokens and reprice an unpriced compacted row on that total, matching
-// the other sync-source aggregate sites. A current-only rollup would undercount
-// both the reported tokens and the on-the-fly repriced cost.
 test("getArtifactSessionUsage reports effective tokens and reprices on the effective total for a compacted row", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -552,17 +473,10 @@ test("getArtifactSessionUsage reports effective tokens and reprices on the effec
   }
 });
 
-// FEA-2922: non-compacted sessions must still produce correct token counts —
-// the effective-total rollup must reduce to the current-only counts when a row
-// was never compacted. `baseline_*` is `NOT NULL DEFAULT 0` (see 0001_init /
-// schema.prisma), so a real non-compacted row carries baseline_* = 0 (the
-// column default), NOT NULL: omitting the columns exercises that exact state.
 test("non-compacted sessions (default-0 baseline) produce correct token counts", async () => {
   const { db, dir } = await openTempDb();
   try {
     await insertSession(db, "sess-non-compacted");
-    // Insert a token_usage row that OMITS the baseline_* columns, so each takes
-    // its schema DEFAULT of 0 — exactly the shape of a never-compacted row.
     await db.run(
       `INSERT INTO token_usage (
          session_id, model,
@@ -577,10 +491,6 @@ test("non-compacted sessions (default-0 baseline) produce correct token counts",
       CURRENT_ONLY_COST
     );
 
-    // Rollup must not produce NaN — effective input = current + baseline(0) = current.
-    // Drive it through a Prisma transaction exactly as ingest does
-    // (importPhaseDerivedRollups passes the phase `tx`), not by handing the
-    // SqliteDb wrapper straight to a function typed for Prisma.TransactionClient.
     await db.prisma.write((client) =>
       client.$transaction((tx) =>
         upsertSessionAnalyticsRollup(tx, "sess-non-compacted", NOW, ROLLUP_OPTS)
@@ -590,7 +500,6 @@ test("non-compacted sessions (default-0 baseline) produce correct token counts",
     assert.equal(snap.inputTokens, CURRENT_INPUT);
     assert.notEqual(snap.inputTokens, Number.NaN);
 
-    // Sync projection must also produce correct counts.
     const [session] = await loadUsageSessions(db, ["sess-non-compacted"]);
     const perModel = session?.tokenUsageByModel?.[0];
     assert.ok(perModel, "expected a per-model token usage row");
@@ -602,10 +511,6 @@ test("non-compacted sessions (default-0 baseline) produce correct token counts",
   }
 });
 
-// FEA-3390: the metered-billing reconciliation reader must fold baseline_* into
-// the token totals it compares against the provider bill. A compacted session
-// that ships only its post-compaction subset would understate the local
-// estimate and falsely read as a provider overcharge.
 test("metered reconciliation rows fold the effective (current + baseline) tokens", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -620,10 +525,8 @@ test("metered reconciliation rows fold the effective (current + baseline) tokens
     assert.equal(rows.length, 1);
     const row = rows[0];
     assert.equal(row.sessionId, "sess-metered");
-    // Effective input total, NOT the post-compaction subset.
     assert.equal(row.inputTokens, CURRENT_INPUT + BASELINE_INPUT);
     assert.notEqual(row.inputTokens, CURRENT_INPUT);
-    // Non-input columns had no baseline here, so they are unchanged (0).
     assert.equal(row.outputTokens, 0);
     assert.equal(row.cacheReadTokens, 0);
     assert.equal(row.cacheWriteTokens, 0);
@@ -633,8 +536,6 @@ test("metered reconciliation rows fold the effective (current + baseline) tokens
   }
 });
 
-// FEA-3390: a NON-compacted metered session (baseline_* = 0) must reconcile the
-// unchanged current-only totals — the fold reduces to the raw counts.
 test("metered reconciliation rows are unchanged for a non-compacted session", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -654,9 +555,6 @@ test("metered reconciliation rows are unchanged for a non-compacted session", as
   }
 });
 
-// FEA-3391: per-artifact session usage must fold baseline_* into the token
-// totals it attributes to the artifact. A compacted session would otherwise
-// attribute only its post-compaction subset.
 test("artifact session usage folds the effective (current + baseline) tokens", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -673,10 +571,8 @@ test("artifact session usage folds the effective (current + baseline) tokens", a
     ]);
     assert.ok(usage, "expected an artifact usage row");
     assert.equal(usage.sessionCount, 1);
-    // Effective input total, NOT the post-compaction subset.
     assert.equal(usage.inputTokens, CURRENT_INPUT + BASELINE_INPUT);
     assert.notEqual(usage.inputTokens, CURRENT_INPUT);
-    // Cost comes from the stored (effective-priced) per-row estimate.
     assert.equal(usage.estimatedCostUsd, EFFECTIVE_COST);
   } finally {
     await db.close();
@@ -684,15 +580,10 @@ test("artifact session usage folds the effective (current + baseline) tokens", a
   }
 });
 
-// FEA-3391: the unpriced-repricing path in getArtifactSessionUsage reprices
-// from the folded totals. A compacted row with a NULL stored cost must be
-// repriced on the EFFECTIVE (current + baseline) total, not the current-only
-// subset — otherwise both the token total AND the derived cost undercount.
 test("artifact session usage reprices unpriced rows from the effective total", async () => {
   const { db, dir } = await openTempDb();
   try {
     await insertSession(db, "sess-artifact-unpriced");
-    // NULL stored cost forces getArtifactSessionUsage's on-read repricing path.
     await insertCompactedToken(
       db,
       "sess-artifact-unpriced",
@@ -713,10 +604,7 @@ test("artifact session usage reprices unpriced rows from the effective total", a
       "FEA-3391-unpriced",
     ]);
     assert.ok(usage, "expected an artifact usage row");
-    // Tokens are the effective total.
     assert.equal(usage.inputTokens, CURRENT_INPUT + BASELINE_INPUT);
-    // Cost is repriced on the effective total ($0.010), not current-only
-    // ($0.005) and not zero.
     assert.equal(usage.estimatedCostUsd, EFFECTIVE_COST);
     assert.notEqual(usage.estimatedCostUsd, CURRENT_ONLY_COST);
   } finally {
@@ -725,8 +613,6 @@ test("artifact session usage reprices unpriced rows from the effective total", a
   }
 });
 
-// FEA-3391: a NON-compacted linked session (baseline_* = 0) must attribute the
-// unchanged current-only totals and cost — the fold reduces to raw counts.
 test("artifact session usage is unchanged for a non-compacted session", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -750,11 +636,6 @@ test("artifact session usage is unchanged for a non-compacted session", async ()
   }
 });
 
-// `loadUsageSessions`, `aggregateUsage`, and `aggregateAnalytics` are OPTIONAL
-// on the AgentSessionSyncSource contract (sources without them fall back to the
-// full hydrate). The sqlite source implements all three, so a missing method is
-// a real regression in the source — these helpers prove it is there before the
-// assertions run instead of failing somewhere downstream.
 async function loadUsageSessions(db: SqliteDb, ids: string[]) {
   const source = createSqliteSessionSyncSource(db.prisma);
   if (!source.loadUsageSessions) {

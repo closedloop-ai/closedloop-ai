@@ -300,6 +300,66 @@ describe("session Branch link writer metadata", () => {
     expect(writeData.metadata.prRefs).toHaveLength(SHARED_LINK_PR_REF_COUNT);
   });
 
+  it("stamps a reviewed PR's observed time on a row the branch lane owns (ISS-13181)", () => {
+    const writeData = buildSessionBranchLinkWriteData(
+      reviewedPrOnBranchLaneRow(ArtifactRefRelation.Reviewed)
+    );
+
+    expect(writeData.branchParticipation).toBe(
+      BranchParticipationKind.Reviewed
+    );
+    expect(writeData.branchParticipationObservedAt).toEqual(
+      new Date(OBSERVED_AT)
+    );
+  });
+
+  it("does not stamp a PR's time when the PR does not state the row's participation", () => {
+    const writeData = buildSessionBranchLinkWriteData(
+      reviewedPrOnBranchLaneRow(ArtifactRefRelation.Referenced)
+    );
+
+    expect(writeData.branchParticipation).toBe(
+      BranchParticipationKind.Reviewed
+    );
+    expect(writeData.branchParticipationObservedAt).toBeNull();
+  });
+
+  it("moves a branch-lane row's stored time forward to a later resync of the same PR evidence (ISS-13181)", () => {
+    const firstSyncTime = new Date("2026-08-30T12:00:00.000Z");
+    const input = reviewedPrOnBranchLaneRow(ArtifactRefRelation.Reviewed);
+    const writeData = buildSessionBranchLinkWriteData({
+      ...input,
+      existing: input.existing
+        ? {
+            ...input.existing,
+            branchParticipation: BranchParticipationKind.Reviewed,
+            branchParticipationObservedAt: firstSyncTime,
+          }
+        : null,
+    });
+
+    expect(writeData.branchParticipationObservedAt).toEqual(
+      new Date(OBSERVED_AT)
+    );
+  });
+
+  it("keeps a branch-lane row's later stored time over an older resync", () => {
+    const laterStoredTime = new Date("2026-09-01T12:00:00.000Z");
+    const input = reviewedPrOnBranchLaneRow(ArtifactRefRelation.Reviewed);
+    const writeData = buildSessionBranchLinkWriteData({
+      ...input,
+      existing: input.existing
+        ? {
+            ...input.existing,
+            branchParticipation: BranchParticipationKind.Reviewed,
+            branchParticipationObservedAt: laterStoredTime,
+          }
+        : null,
+    });
+
+    expect(writeData.branchParticipationObservedAt).toEqual(laterStoredTime);
+  });
+
   it("propagates artifact-link upsert races", async () => {
     await expect(
       upsertSessionBranchLink(
@@ -316,6 +376,47 @@ describe("session Branch link writer metadata", () => {
     ).rejects.toMatchObject({ code: "P2034" });
   });
 });
+
+function reviewedPrOnBranchLaneRow(
+  relation: ArtifactRefRelation
+): Parameters<typeof buildSessionBranchLinkWriteData>[0] {
+  return {
+    aggregate: prHeadAggregate({
+      method: ArtifactRefMethod.PrReviewCommand,
+      relation,
+      directParticipation: undefined,
+      directParticipationMethod: undefined,
+      directParticipationObservedAt: undefined,
+      prRefs: [
+        {
+          repositoryFullName: "acme/web",
+          prNumber: 7,
+          relationTypes: [SessionPrRelationType.Reviewed],
+        },
+      ],
+    }),
+    evidenceSource: SessionBranchLinkEvidenceSource.PullRequestHead,
+    existing: {
+      metadata: {
+        linkKind: SessionArtifactLinkKind.SessionPr,
+        linkKinds: [
+          SessionArtifactLinkKind.SessionBranch,
+          SessionArtifactLinkKind.SessionPr,
+        ],
+        branchLinked: true,
+        branchName: "feat/x",
+        branchRepositoryFullName: "acme/web",
+        relation: ArtifactRefRelation.Workspace,
+        relationTypes: [SessionPrRelationType.Reviewed],
+        repositoryFullName: "acme/web",
+        prNumber: 7,
+      },
+      branchParticipation: null,
+      branchParticipationMethod: null,
+      branchParticipationObservedAt: null,
+    },
+  };
+}
 
 function prHeadAggregate(
   overrides: Partial<BranchRefAggregate> = {}
@@ -369,5 +470,4 @@ function branchLinkTx(
   return tx as BranchLinkTx;
 }
 
-/** Past the retired 100-ref cap (ISS-9859), so a reinstated cap would fail. */
 const SHARED_LINK_PR_REF_COUNT = 150;

@@ -6,9 +6,7 @@
       "*": false,
       "green": true,
       "production": true,
-      "prototype/**": true,
-      "vibe/**": true,
-      "functional-prototype/**": true
+      "vibe/**": true
     }
   }
 }

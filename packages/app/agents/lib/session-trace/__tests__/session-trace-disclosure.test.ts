@@ -36,9 +36,6 @@ const COMPLETE = agentComponentInvocationSessionTreeBound(2, 2, 100);
 
 describe("buildSessionTraceDisclosure", () => {
   it("names every telemetry operand that has no producer, instead of reporting a zero", () => {
-    // Today's read row carries no `succeeded`, no cost, no tokens and no
-    // footprint (ISS-10718), so every one of them must be NAMED rather than
-    // rendered as "0" or a dash.
     const trace = buildSessionTrace([row("n1", 0), row("n2", 1000)]);
 
     const disclosure = buildSessionTraceDisclosure(trace, COMPLETE);
@@ -51,8 +48,6 @@ describe("buildSessionTraceDisclosure", () => {
     for (const entry of disclosure.missing) {
       expect(entry.note.length).toBeGreaterThan(0);
       expect(entry.label).not.toBe("—");
-      // Production copy carries no ticket slug, no document reference and no
-      // field name in backticks: implementation provenance has no user job.
       expect(entry.note).not.toContain("ISS-");
       expect(entry.note).not.toContain("DOC-");
       expect(entry.note).not.toContain("`");
@@ -82,8 +77,6 @@ describe("buildSessionTraceDisclosure", () => {
     ).extentCoverage;
 
     expect(sentence).toContain("upper bound");
-    // User-facing copy, so it says what is unknown WITHOUT naming the field or
-    // the ticket that will supply it.
     expect(sentence).toContain("nothing records how long a call took yet");
     expect(sentence).not.toContain("ISS-");
   });

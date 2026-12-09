@@ -5,11 +5,10 @@ import { BRANCH_PUSH_METHOD_VALUES } from "@repo/api/src/types/session-artifact-
 import { describe, test, vi } from "vitest";
 import { SESSION_EPOCH_TIMESTAMP } from "../src/main/agent-sync/session-date-window.js";
 import { getSharedBranchAnalytics } from "../src/main/branch/branch-analytics-read.js";
-import { getSharedBranchCohortAnalytics } from "../src/main/branch/branch-cohort-analytics.js";
 import {
   getSharedBranchDetail,
   getSharedBranches,
-  getSharedBranchesPageData,
+  getSharedBranchesServerPage,
   getSharedBranchUsage,
 } from "../src/main/branch/shared-branches-api.js";
 import {
@@ -85,8 +84,8 @@ describe("ISS-11915 linked Session Last active fallback", () => {
     const list = await getSharedBranches(source, request);
     assert.deepEqual(list.items, []);
     assert.equal(list.total, 0);
-    const page = await getSharedBranchesPageData(source, request);
-    assert.equal(page.list.total, 0);
+    const page = await getSharedBranchesServerPage(source, request);
+    assert.equal(page.total, 0);
     assert.equal(
       (await getSharedBranchUsage(source, request)).totalBranches,
       0
@@ -100,7 +99,7 @@ describe("ISS-11915 linked Session Last active fallback", () => {
     assert.equal(allTime.items[0]?.lastActivityAt, oldActivity);
   });
 
-  test("latest linked Session wins per branch and reaches list, detail and cohort metrics", async () => {
+  test("latest linked Session wins per branch and reaches list, detail and page metrics", async () => {
     const source = makeSource({
       links: [
         link({ session_id: "session-old", last_activity_at: oldActivity }),
@@ -115,22 +114,18 @@ describe("ISS-11915 linked Session Last active fallback", () => {
         }),
       ],
     });
-    const page = await getSharedBranchesPageData(source, request);
+    const page = await getSharedBranchesServerPage(source, request);
     assert.deepEqual(
-      page.list.items.map((row) => row.id),
+      page.items.map((row) => row.id),
       [branchId]
     );
-    const expected = page.list.items[0]?.canonicalLastActiveAt;
+    const expected = page.items[0]?.canonicalLastActiveAt;
     assert.equal(expected?.value, recentActivity);
     assert.equal(expected?.state, BranchMetricAvailability.Partial);
-    assert.deepEqual(page.analytics?.canonicalMetrics?.lastActiveAt, expected);
+    const analytics = await getSharedBranchAnalytics(source, request);
+    assert.deepEqual(analytics.canonicalMetrics?.lastActiveAt, expected);
     const detail = await getSharedBranchDetail(source, branchId);
     assert.deepEqual(detail?.canonicalLastActiveAt, expected);
-    const cohort = await getSharedBranchCohortAnalytics(source, {
-      branchIds: [branchId],
-      ...request,
-    });
-    assert.deepEqual(cohort?.canonicalMetrics.lastActiveAt, expected);
     assert.equal(
       (await getSharedBranchUsage(source, request)).totalBranches,
       1

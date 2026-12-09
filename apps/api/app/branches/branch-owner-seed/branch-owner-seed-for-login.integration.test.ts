@@ -23,10 +23,6 @@ import {
   seedBranchOwnersForLogin,
 } from "./branch-owner-seed";
 
-/**
- * ISS-12463 / PLN-2192 T-1.2: a connected login seeds the org's unassigned
- * branches whose commits or PRs it authored.
- */
 describe.skipIf(!HAS_DATABASE)("seedBranchOwnersForLogin (ISS-12463)", () => {
   it("seeds the branches whose commits or PRs the login authored, and no other", async () => {
     await autoRollbackTransaction(async () => {
@@ -141,12 +137,6 @@ describe.skipIf(!HAS_DATABASE)("seedBranchOwnersForLogin (ISS-12463)", () => {
   });
 });
 
-/**
- * Two real transactions, so the fixture must be committed. A seed that waited on
- * the held row would block until the holder released, which happens only after
- * the seed returns: the seed's own transaction timeout then fails the case
- * instead of hanging it.
- */
 describe.skipIf(!HAS_DATABASE)(
   "seedBranchOwnersForLogin row locks (ISS-12463)",
   () => {
@@ -214,10 +204,6 @@ describe.skipIf(!HAS_DATABASE)(
   }
 );
 
-/**
- * Holds `ids` under `FOR UPDATE` in its own transaction until `release`, which
- * resolves once that transaction has ended.
- */
 async function holdArtifactRows(
   ids: readonly string[]
 ): Promise<{ release: () => Promise<void> }> {
@@ -248,7 +234,6 @@ async function holdArtifactRows(
   };
 }
 
-/** `count` unassigned branches, each carrying one commit `login` authored. */
 async function seedCommittedBranches(
   organizationId: string,
   login: string,

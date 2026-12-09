@@ -27,14 +27,6 @@ import type {
 } from "./desktop-session-manager-types.js";
 import { defaultDesktopSessionTimeout } from "./desktop-session-timeout.js";
 
-/**
- * The loopback leg of `DesktopSessionManager.beginBrowserSignIn`: building
- * the authorize URL behind a started `127.0.0.1` listener, and racing that
- * listener's callback against the timeout and the run's cancellation. Split out
- * of the manager, which keeps the auth state machine; nothing here reads or
- * writes auth state.
- */
-
 type PrepareDeps = Required<
   Pick<
     DesktopBrowserSignInDeps,
@@ -47,12 +39,6 @@ type PrepareDeps = Required<
   >
 >;
 
-/**
- * Resolve the device descriptor + web-app origin, generate PKCE + `state`,
- * start the loopback listener, and build the authorize URL. Returns null (and
- * closes any started listener) if any step throws, so the caller settles as
- * `start_failed` without opening the browser.
- */
 export async function prepareBrowserSignIn(
   deps: PrepareDeps,
   method?: DesktopSignInMethod,
@@ -83,10 +69,6 @@ export async function prepareBrowserSignIn(
       deviceName: descriptor.machineName,
       platform: descriptor.platform,
       method,
-      // ISS-5954 M5: the typed address prefills the email form and nothing
-      // else — it goes on the URL (hence browser history) only for the one
-      // method that renders that form. The door framing rides the same
-      // branch: only the email landing page reads it.
       emailHint: method === DesktopSignInMethod.Email ? emailHint : undefined,
       framing: method === DesktopSignInMethod.Email ? framing : undefined,
     });
@@ -95,9 +77,6 @@ export async function prepareBrowserSignIn(
     if (listener) {
       await listener.close().catch(() => undefined);
     }
-    // The `start_failed` reason is all the UI surfaces; capture the real cause
-    // (signing-key/keychain, web-app origin, or loopback bind) to diagnostics
-    // so a failure that never opens the browser is debuggable.
     deps.logDiagnostic(
       `Browser sign-in failed to start: ${
         error instanceof Error ? error.message : String(error)
@@ -107,10 +86,6 @@ export async function prepareBrowserSignIn(
   }
 }
 
-/**
- * Await the loopback callback, racing it against the callback timeout and the
- * run's cancellation signal (fired by the manager's cancel / sign-out).
- */
 export async function awaitLoopbackCallback(
   deps: Required<Pick<DesktopBrowserSignInDeps, "delayMs">>,
   runSignal: AbortSignal,
@@ -131,10 +106,6 @@ export async function awaitLoopbackCallback(
   if (runSignal.aborted) {
     return { kind: "cancelled" };
   }
-  // A race-local controller tears down whichever side loses: aborting it
-  // clears the callback-timeout timer once the redirect arrives, and settles
-  // the loopback wait once the timeout fires. It also chains off the run's own
-  // cancellation signal so cancel / sign-out unblocks both sides at once.
   const raceAbort = new AbortController();
   const onRunAbort = () => raceAbort.abort();
   runSignal.addEventListener("abort", onRunAbort, { once: true });
@@ -161,8 +132,6 @@ export async function awaitLoopbackCallback(
       desktopBootstrap: outcome.desktopBootstrap ?? false,
     };
   } finally {
-    // Tear down the losing side of the race (timer or loopback wait) whatever
-    // the outcome, then detach the run-signal bridge.
     raceAbort.abort();
     runSignal.removeEventListener("abort", onRunAbort);
   }

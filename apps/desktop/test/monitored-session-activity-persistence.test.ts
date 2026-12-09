@@ -82,7 +82,6 @@ test("ISS-6060: an activity-only ref persists privately without creating local m
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }

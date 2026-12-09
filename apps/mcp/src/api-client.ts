@@ -25,11 +25,6 @@ function requireEnv(name: string): string {
 }
 
 const INTERNAL_API_SECRET = requireEnv("INTERNAL_API_SECRET");
-// AbortSignal.timeout only accepts an integer delay within the timer range:
-// Node throws a RangeError on fractional, negative, or out-of-range values and
-// silently clamps anything above 2^31-1 to 1ms. A misconfigured env value must
-// therefore fall back to the default rather than make every bounded fetch throw
-// before it starts.
 const MAX_TIMEOUT_MS = 2_147_483_647;
 function timeoutMsEnv(name: string, defaultValue: number): number {
   const raw = Number(process.env[name]);
@@ -63,10 +58,6 @@ async function getResponseError(response: Response): Promise<McpApiError> {
   );
 }
 
-/**
- * apps/api returns ApiResult<T> for route responses.
- * Unwrap success envelopes so tools receive the expected payload shape.
- */
 function unwrapApiResult<T>(body: unknown): T {
   const record = asRecord(body);
   const success = record.success;
@@ -101,9 +92,7 @@ function unwrapApiResult<T>(body: unknown): T {
   if (typeof error !== "undefined") {
     try {
       msg = JSON.stringify(error);
-    } catch {
-      /* keep default */
-    }
+    } catch {}
   }
   throw new McpApiError(msg, {
     code: parsed.code,
@@ -132,8 +121,6 @@ export class ApiClient {
       Authorization: `Bearer ${this.plaintextKey}`,
       "Content-Type": "application/json",
       "X-Internal-Secret": INTERNAL_API_SECRET,
-      // ISS-12552: apps/api honors the call id and fingerprint only alongside
-      // the internal secret AND this marker, which only this server sends.
       [OperationEvidenceHeader.McpClient]: MCP_CLIENT_HEADER_VALUE,
       ...(call?.clientCallId
         ? { [OperationEvidenceHeader.ClientCallId]: call.clientCallId }
@@ -232,14 +219,6 @@ export class ApiClient {
   }
 }
 
-/**
- * Verify an API key by calling the internal verification endpoint on apps/api,
- * preserving the machine-readable refusal reason it returns.
- *
- * Version skew is one-directional and safe: an API that predates the
- * `api_key_scopes_unresolvable` code simply omits it, and the refusal reads as
- * `Invalid` - exactly the behavior before this change.
- */
 export async function verifyApiKeyDetailed(
   plaintextKey: string
 ): Promise<ApiKeyVerification> {
@@ -261,7 +240,6 @@ export async function verifyApiKeyDetailed(
     throw new Error(`API key verification request failed: ${reason}`);
   }
   if (!response.ok) {
-    // 401 means the key is refused; 5xx means the server is broken
     if (response.status >= 500) {
       throw await getResponseError(response);
     }
@@ -274,12 +252,6 @@ export async function verifyApiKeyDetailed(
   return { status: ApiKeyVerificationStatus.Ok, context: body.data };
 }
 
-/**
- * Verify an API key, collapsing every refusal to `null`.
- *
- * Kept for the call sites whose answer is the same either way; anything that
- * reports a remedy to the caller uses `verifyApiKeyDetailed`.
- */
 export async function verifyApiKey(
   plaintextKey: string
 ): Promise<VerifiedApiKeyContext | null> {
@@ -289,7 +261,6 @@ export async function verifyApiKey(
     : null;
 }
 
-/** Read the refusal reason off an error body, defaulting to a plain refusal. */
 async function readVerificationRefusal(
   response: Response
 ): Promise<
@@ -302,9 +273,7 @@ async function readVerificationRefusal(
     if (code === API_KEY_SCOPES_UNRESOLVABLE_CODE) {
       return ApiKeyVerificationStatus.UnresolvableScopes;
     }
-  } catch {
-    // A refusal with no readable body is still a refusal.
-  }
+  } catch {}
   return ApiKeyVerificationStatus.Invalid;
 }
 
@@ -356,9 +325,6 @@ function readJsonObject(value: unknown): JsonObject | null {
   return value as JsonObject;
 }
 
-/**
- * Create an ApiClient instance bound to the given context.
- */
 export function createApiClient(
   context: VerifiedApiKeyContext,
   plaintextKey: string
@@ -366,10 +332,6 @@ export function createApiClient(
   return new ApiClient(CLOSEDLOOP_API_URL, context, plaintextKey);
 }
 
-/**
- * Check whether the upstream API server is reachable.
- * Any HTTP response (even 404) means it's alive; only connection errors mean it's down.
- */
 export async function checkApiReachable(): Promise<boolean> {
   try {
     const url = new URL("/", CLOSEDLOOP_API_URL);
@@ -383,11 +345,6 @@ export async function checkApiReachable(): Promise<boolean> {
   }
 }
 
-/**
- * ISS-12552: keep the receipt a write returned on the current tool call, so
- * `withToolCallEvidence` can put it in the tool's JSON body. A response
- * without a well-formed receipt leaves the call context untouched.
- */
 function captureOperationReceipt<T>(data: T): T {
   const call = currentToolCallContext();
   if (call) {

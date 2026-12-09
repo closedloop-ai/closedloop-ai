@@ -1,4 +1,3 @@
-import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { describe, expect, it } from "vitest";
 import { organizationsService } from "@/app/organizations/service";
@@ -8,9 +7,10 @@ import {
   createTestOrganization,
 } from "../utils/db-helpers";
 
-// Skip integration tests if no DATABASE_URL is configured
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
+
+const SERVICES_SUITE_ORG_SLUG = "services-integration-suite-org";
 
 describe.skipIf(!hasDatabase)("Users Service Integration", () => {
   it("creates and finds user by clerkId and organizationId", async () => {
@@ -83,30 +83,8 @@ describe.skipIf(!hasDatabase)("Users Service Integration", () => {
 
       expect(updated.firstName).toBe("New");
       expect(updated.lastName).toBe("Name");
-      expect(updated.email).toBe("update@example.com"); // unchanged
+      expect(updated.email).toBe("update@example.com");
     });
-  });
-
-  it("verifies transaction rollback", async () => {
-    await autoRollbackTransaction(async () => {
-      const testOrgId = await createTestOrganization();
-
-      await usersService.create({
-        clerkId: "clerk_rollback_test",
-        organizationId: testOrgId,
-        email: "rollback@example.com",
-        firstName: "Rollback",
-        lastName: "Test",
-      });
-    });
-
-    // Verify rollback - user should not exist after transaction
-    const found = await withDb((db) =>
-      db.user.findFirst({
-        where: { clerkId: "clerk_rollback_test" },
-      })
-    );
-    expect(found).toBeNull();
   });
 });
 
@@ -116,7 +94,7 @@ describe.skipIf(!hasDatabase)("Organizations Service Integration", () => {
       const org = await organizationsService.create({
         clerkId: "org_test_123",
         name: "Test Org",
-        slug: "test-org",
+        slug: SERVICES_SUITE_ORG_SLUG,
       });
 
       expect(org.id).toBeDefined();
@@ -142,7 +120,7 @@ describe.skipIf(!hasDatabase)("Organizations Service Integration", () => {
 
       expect(updated).toBeTruthy();
       expect(updated!.name).toBe("New Name");
-      expect(updated!.slug).toBe("old-slug"); // unchanged
+      expect(updated!.slug).toBe("old-slug");
     });
   });
 });

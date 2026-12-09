@@ -1,8 +1,4 @@
-/**
- * The Related Sessions batch read narrows to the requested sessions, or to a
- * search, on the evidence read (ISS-12552, `attribution-evidence-policy` on)
- * exactly as on the legacy read.
- */
+import { randomUUID } from "node:crypto";
 import {
   AttributionRelationshipKind,
   OperationEvidenceOutcome,
@@ -95,6 +91,7 @@ async function seed() {
         organizationId,
         agentSessionId,
         claimKey: "claude:toolu_revise",
+        receiptId: randomUUID(),
         targetArtifactId: document.id,
         relationshipKind: AttributionRelationshipKind.Revision,
         outcome: OperationEvidenceOutcome.Committed,

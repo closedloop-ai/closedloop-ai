@@ -26,7 +26,6 @@ import {
   useRef,
 } from "react";
 
-// Labels approved by the operator in the image-layout request (2026-10-06).
 const LAYOUT_OPTIONS: ReadonlyArray<{
   layout: InlineImageLayout;
   label: string;
@@ -115,11 +114,6 @@ export function InlineImageResizeHandle({
 }: Readonly<InlineImageResizeHandleProps>) {
   const dragRef = useRef<ResizeDrag | null>(null);
 
-  // A key press that moves the selection unmounts this handle mid-drag, so
-  // `endDrag` never runs and the parent keeps showing the unsaved preview width
-  // — which then masks every later width update. Releasing the preview on
-  // unmount is the only place that covers it, since nothing else observes the
-  // drag.
   useEffect(
     () => () => {
       if (dragRef.current) {
@@ -145,12 +139,6 @@ export function InlineImageResizeHandle({
       startWidth,
       maxWidth,
       direction: getResizeDirection(layout),
-      // Clamped here, not only on move: a press and release with no movement
-      // commits this value, and the raw rect width is fractional whenever the
-      // page is zoomed or `max-width: 100%` squeezes the image. A fractional
-      // width is one `parseInlineImageWidth` rejects, so the node would hold a
-      // width nothing renders and the stored one would be gone from the
-      // markdown on the next save.
       width: clampInlineImageWidth(startWidth, maxWidth),
     };
   };
@@ -180,8 +168,6 @@ export function InlineImageResizeHandle({
     }
   };
 
-  // Pointer-only affordance: there is no approved label for a keyboard slider,
-  // so the handle stays out of the accessibility tree.
   return (
     <span
       aria-hidden="true"
@@ -200,8 +186,6 @@ function keepEditorSelection(event: MouseEvent) {
   event.preventDefault();
 }
 
-// The handle sits on the left edge of a right-floated image, so dragging left
-// grows it; a centered image grows on both sides, so it moves twice as fast.
 function getResizeDirection(layout: InlineImageLayout): number {
   if (layout === InlineImageLayout.WrapRight) {
     return -1;

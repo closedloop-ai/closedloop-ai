@@ -16,6 +16,7 @@ import {
   compactMetadataForPreview,
   MetadataContentPolicy,
 } from "@repo/lib/agent-sessions/metadata-preview.js";
+import { METADATA_MESSAGES_TRUNCATED_KEY } from "@repo/lib/session-trace/transcript.js";
 import { projectAgentSessionTimelineEvents } from "@repo/lib/sessions/agent-session-detail-projection.js";
 import { test } from "vitest";
 import type {
@@ -26,9 +27,6 @@ import { sanitizeSessionForSync } from "../src/main/agent-sync/agent-session-syn
 import { AgentSessionSyncService } from "../src/main/agent-sync/agent-session-sync-service.js";
 import type { AgentSessionSyncSource } from "../src/main/agent-sync/agent-session-sync-source.js";
 
-// FEA-2718: every synced event is reconstructed from retained columnar metadata
-// only — turn text (`summary`/`data`) never crosses the wire, so the sanitized
-// event has exactly these keys and nothing else.
 const SLIM_EVENT_KEYS = JSON.stringify(
   [
     "externalEventId",
@@ -39,8 +37,6 @@ const SLIM_EVENT_KEYS = JSON.stringify(
   ].sort()
 );
 
-// Boolean-only (no assertions) so callers assert inside their own test() body,
-// per Biome's noMisplacedAssertion rule.
 function isSlimSyncedEvent(event: Record<string, unknown>): boolean {
   return (
     Object.hasOwn(event, "summary") === false &&
@@ -123,9 +119,6 @@ test("sanitizeSessionForSync preserves prRefs and artifactRefs through the sprea
 
 test("sanitizeSessionForSync drops turn text but the desktop-local projection keeps detail", () => {
   const local = makeSyncedSession();
-  // ISS-7775: the FEA-2718 event-row strip this asserts is tier-INDEPENDENT, so
-  // the widest policy is the strictest test of it — under the withholding policy
-  // the metadata half would be empty for a reason this test is not about.
   const sanitized = sanitizeSessionForSync(local, MetadataContentPolicy.Retain);
 
   assert.equal(
@@ -135,14 +128,12 @@ test("sanitizeSessionForSync drops turn text but the desktop-local projection ke
     true
   );
 
-  // The UNSANITIZED local events still hydrate detail for the local trace...
   const localTimeline = projectAgentSessionTimelineEvents(local.events);
   assert.ok(localTimeline.length > 0);
   assert.equal(
     localTimeline.every((event) => event.detail),
     true
   );
-  // ...while the sanitized (cloud) events yield no detail at all.
   assert.equal(
     projectAgentSessionTimelineEvents(sanitized.events).every(
       (event) => event.detail === undefined
@@ -151,9 +142,6 @@ test("sanitizeSessionForSync drops turn text but the desktop-local projection ke
   );
 });
 
-// FEAT 019f881c: recognizable secrets in the `metadata.messages[]` text preview
-// (the DISPLAY source for the cloud timeline) must be redacted at the producer
-// sanitizer boundary so a raw secret never crosses the wire.
 test("sanitizeSessionForSync redacts secrets in the metadata.messages mirror", () => {
   const A32 = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6";
   const session: SyncedAgentSession = {
@@ -168,9 +156,6 @@ test("sanitizeSessionForSync redacts secrets in the metadata.messages mirror", (
     },
   };
 
-  // ISS-7775/ISS-8014: assert redaction where the text is actually RETAINED.
-  // Under the withholding policy the preview is absent and "no secret on the
-  // wire" would be satisfied by the tier rather than by the redactor.
   const sanitized = sanitizeSessionForSync(
     session,
     MetadataContentPolicy.Retain
@@ -183,26 +168,6 @@ test("sanitizeSessionForSync redacts secrets in the metadata.messages mirror", (
   assert.equal(mirror.includes("[REDACTED:ghp]"), true);
 });
 
-// FEA-3693: the desktop producer and the cloud persist boundary
-// (`sanitizeMetadataForPersist`) must emit byte-identical `metadata` for the same
-// normalized transcript. Both now delegate to the ONE shared preview contract
-// (`compactMetadataForPreview`), so the desktop `sanitizeSessionForSync` output
-// must equal the shared helper's output — including the per-message preview floor
-// (a long conversation whose aggregate budget is spent keeps a floor-length
-// preview on every later turn rather than dropping `text`, which is what the API
-// lane used to do) and the `textTruncation` markers. The API-side half of this
-// contract is asserted in
-// `apps/api/app/agent-sessions/service/metadata-sanitizer.test.ts`.
-//
-// ISS-7896 NARROWED that equality to "every key EXCEPT
-// `humanTurnTimestamps`", and the exception is a deliberate contract change, not
-// a slackened assertion. The producer now DERIVES that key from the session's
-// FULL local `messages` array; the persist boundary receives `messages` already
-// capped at `MAX_METADATA_MESSAGES` and therefore can only bound the key, never
-// recompute it. Equality on the remaining keys is still the FEA-3693 guarantee
-// and is still asserted here — the comparison strips exactly one key, so a drift
-// in any other key still fails. The derived key's own contract is asserted
-// separately below and in `packages/lib/agent-sessions/metadata-preview.test.ts`.
 test("sanitizeSessionForSync metadata equals the shared FEA-3693 preview contract on every key except the ISS-7896 derived one (floor + truncation markers)", () => {
   const messages = [
     { role: "user", timestamp: "t0", text: "z".repeat(4096) },
@@ -231,17 +196,9 @@ test("sanitizeSessionForSync metadata equals the shared FEA-3693 preview contrac
     sharedKeys,
     compactMetadataForPreview(session.metadata, MetadataContentPolicy.Retain)
   );
-  // The stripped keys are the TWO the producer derives. This fixture's turns are
-  // `role: "user"`, and the human predicate matches `role === "human"` only, so
-  // the derivation is legitimately empty here — assert that rather than let the
-  // strip above quietly pass over a key that was never produced. The agent key
-  // (ISS-9864) is ABSENT: its one assistant row carries `timestamp: "t1"`, which
-  // is outside the key grammar, so the whole key is withheld.
   assert.deepEqual(derived, []);
   assert.equal(derivedAgent, undefined);
 
-  // Concretely: every later, budget-exhausted turn keeps the 160-char floor and
-  // is truthfully marked `previewed` — never dropped to `undefined`.
   const out = (sanitized.metadata as { messages: Record<string, unknown>[] })
     .messages;
   const last = out.at(-1) as Record<string, unknown>;
@@ -327,10 +284,6 @@ async function flushAgentSessionSync(): Promise<void> {
   });
 }
 
-// ISS-7896 — the producer half of the human-turn fix. `metadata.messages` is
-// compacted to the first `MAX_METADATA_MESSAGES` (100), which is why the cloud
-// heatmap under-counted; the derived key must carry EVERY human turn past that
-// point or the fix does nothing.
 function sessionWithHumanTurns(
   humanCount: number,
   extra: Record<string, unknown> = {}
@@ -355,12 +308,10 @@ function sessionWithHumanTurns(
   };
 }
 
-/** A session whose `messages` sits AT the compaction cap. */
 function cappedSessionWithHumanTurns(humanCount: number): SyncedAgentSession {
   return sessionWithHumanTurns(humanCount);
 }
 
-/** A session whose `messages` sits UNDER the cap, so a derivation is complete. */
 function uncappedSessionWithHumanTurns(humanCount: number): SyncedAgentSession {
   return {
     ...makeSyncedSession(),
@@ -374,7 +325,6 @@ function uncappedSessionWithHumanTurns(humanCount: number): SyncedAgentSession {
   };
 }
 
-/** The same session with an array already sitting on the key. */
 function withExistingKey(
   session: SyncedAgentSession,
   existing: unknown
@@ -410,14 +360,11 @@ test("ISS-7896: derived human timestamps survive past the 100-message compaction
     HUMAN_TURN_TIMESTAMPS_METADATA_KEY
   ] as string[];
 
-  // The whole point: `messages` is still capped, the derived key is not.
   const compactedMessages = (
     sanitized.metadata as { messages: Record<string, unknown>[] }
   ).messages;
   assert.equal(compactedMessages.length, 100);
   assert.equal(derived.length, humanCount);
-  // Chronological head preserved, and these are the real timestamps rather than
-  // a count — a reader buckets them by hour.
   assert.equal(derived[0], "2026-06-15T00:00:00.000Z");
   assert.equal(derived.at(-1), "2026-06-15T09:00:00.000Z");
 });
@@ -430,13 +377,6 @@ test("ISS-7896: a headless session derives no human turns", () => {
 });
 
 test("ISS-7896: re-sanitizing DROPS the key rather than trusting the prior array", () => {
-  // Behavior change (davetho, #6116). This used to assert that a second pass
-  // preserved the first pass's 250, which is only satisfiable by trusting an
-  // array nothing attributes to this session — the defect below. A second pass
-  // sees `messages` already capped, so neither candidate is provable and the
-  // key is dropped; the cloud falls back to `$.messages`, this ticket's
-  // pre-existing basis. `prepareAgentSessionPayload` sanitizes exactly once, so
-  // no production path reaches this.
   const once = sanitizeSessionForSync(
     sessionWithHumanTurns(250),
     MetadataContentPolicy.Retain
@@ -452,11 +392,6 @@ test("ISS-7896: re-sanitizing DROPS the key rather than trusting the prior array
 });
 
 test("ISS-7896: a foreign array sharing the real HEAD but not the tail is refused", () => {
-  // davetho #6116, the case a prefix comparison cannot catch: the existing
-  // array opens with this session's own five normalized timestamps and then
-  // carries 45 valid foreign ones. Consistency where two arrays overlap is not
-  // provenance, so trusting it would make the cloud authoritative on 50 and
-  // over-count by 45.
   const session = cappedSessionWithHumanTurns(5);
   const real = derivedTimestamps(session) as string[] | undefined as string[];
   assert.equal(real.length, 5);
@@ -475,8 +410,6 @@ test("ISS-7896: a foreign array sharing the real HEAD but not the tail is refuse
 });
 
 test("ISS-7896: any unattributable array over a capped messages drops the key", () => {
-  // The general rule the case above is one instance of — a wholly foreign
-  // array, and a malformed one, reach the same abstention.
   const session = cappedSessionWithHumanTurns(5);
   for (const existing of [
     Array.from(
@@ -495,9 +428,6 @@ test("ISS-7896: any unattributable array over a capped messages drops the key", 
 });
 
 test("ISS-7896: an UNCAPPED derivation replaces any existing array outright", () => {
-  // Under the compaction cap this pass read `messages` whole, so the derivation
-  // is complete by construction and nothing on the blob can beat it — no
-  // ambiguity, no abstention.
   const session = uncappedSessionWithHumanTurns(5);
   const foreign = Array.from(
     { length: 50 },
@@ -515,9 +445,6 @@ test("ISS-7896: an UNCAPPED derivation replaces any existing array outright", ()
 });
 
 test("ISS-7896: a first pass over a long session still carries every human turn", () => {
-  // The case the ticket exists for, and the one abstention must not touch:
-  // `messages` is far over the cap but carries NO prior key, so there is
-  // nothing to be ambiguous with and the full derivation is written.
   const derived = derivedTimestamps(sessionWithHumanTurns(250)) as string[];
   assert.equal(derived.length, 250);
 });
@@ -526,18 +453,10 @@ test("ISS-7896: a session past the entry cap omits the key entirely rather than 
   const derived = derivedTimestamps(
     sessionWithHumanTurns(MAX_METADATA_HUMAN_TURN_TIMESTAMPS + 1)
   );
-  // Absent, NOT a 1000-entry prefix: the cloud reads a present array as
-  // authoritative, so a truncated one would under-report a session the
-  // `$.messages` fallback still counts.
   assert.equal(derived, undefined);
 });
 
 test("ISS-7896: an uncarriable unit ALSO strips a pre-existing key", () => {
-  // davetho #6116: `deriveHumanTurnTimestamps` returns null for an uncarriable
-  // unit, and the early return used to hand the blob back untouched — so the
-  // compactor preserved a stale array and the cloud read it as authoritative.
-  // This pass has no candidate of its own, so an existing array is the LEAST
-  // attributable it can be; it must be dropped, not preserved.
   const stale = Array.from(
     { length: 5 },
     (_, i) => `2026-01-0${i + 1}T12:00:00.000Z`
@@ -548,19 +467,15 @@ test("ISS-7896: an uncarriable unit ALSO strips a pre-existing key", () => {
       gitBranch: "main",
       messages: [
         { role: "human", timestamp: "2026-06-15T10:00:00.000Z" },
-        // ISO-basic: PostgreSQL accepts it, the key's grammar does not.
         { role: "human", timestamp: "20260615" },
       ],
       [HUMAN_TURN_TIMESTAMPS_METADATA_KEY]: stale,
     } as SyncedAgentSession["metadata"],
   });
-  // Not `stale` (which would report 5) and not a partial — absent, so the cloud
-  // falls back to `$.messages` and counts the 2 real turns.
   assert.equal(derived, undefined);
 });
 
 test("ISS-7896: a numeric unit ALSO strips a pre-existing key", () => {
-  // The other uncarriable form named in the review, on the same null path.
   const derived = derivedTimestamps({
     ...makeSyncedSession(),
     metadata: {
@@ -576,8 +491,6 @@ test("ISS-7896: a numeric unit ALSO strips a pre-existing key", () => {
 });
 
 test("ISS-7896: an over-cap derivation ALSO strips a pre-existing key", () => {
-  // The second null arm: past MAX_METADATA_HUMAN_TURN_TIMESTAMPS the key is
-  // suppressed, and a stale array must not survive in its place.
   const session = sessionWithHumanTurns(MAX_METADATA_HUMAN_TURN_TIMESTAMPS + 1);
   const derived = derivedTimestamps(
     withExistingKey(session, ["2026-01-01T12:00:00.000Z"])
@@ -593,12 +506,29 @@ test("ISS-7896: a timestamp the key cannot carry suppresses it for the whole ses
       gitBranch: "main",
       messages: [
         { role: "human", timestamp: "2026-06-15T10:00:00.000Z" },
-        // PostgreSQL accepts ISO-basic, the key's grammar does not. One
-        // uncarryable unit must drop the WHOLE key so the reader falls back to
-        // `$.messages`, which still counts it.
         { role: "human", timestamp: "20260615" },
       ],
     } as SyncedAgentSession["metadata"],
   });
   assert.equal(derived, undefined);
+});
+
+test("sanitizeSessionForSync marks a transcript cut at the message cap", () => {
+  const cut = sanitizeSessionForSync(
+    sessionWithHumanTurns(10),
+    MetadataContentPolicy.Retain
+  ).metadata as Record<string, unknown>;
+  const whole = sanitizeSessionForSync(
+    {
+      ...makeSyncedSession(),
+      metadata: {
+        messages: [{ role: "human", timestamp: "2026-06-15T10:00:00.000Z" }],
+      } as SyncedAgentSession["metadata"],
+    },
+    MetadataContentPolicy.Retain
+  ).metadata as Record<string, unknown>;
+
+  assert.equal((cut.messages as unknown[]).length, 100);
+  assert.equal(cut[METADATA_MESSAGES_TRUNCATED_KEY], true);
+  assert.equal(Object.hasOwn(whole, METADATA_MESSAGES_TRUNCATED_KEY), false);
 });

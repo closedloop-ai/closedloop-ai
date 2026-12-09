@@ -10,10 +10,6 @@ import {
 } from "@repo/api/src/types/artifact-field-edit-receipt";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// `$queryRaw` is the artifact-row lock, then the ISS-9486 locked read of the
-// rendered name. It answers no row by default, which is what a caller the write
-// refuses would see and what leaves every case below on the write path it
-// asserts.
 const mockDb = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   sessionDetail: {
@@ -61,14 +57,10 @@ import { sessionRenameService } from "./session-rename-service";
 
 const VALID_UUID = "72ffc277-1659-4446-a89e-75e7c96e7e2e";
 
-// The tenancy half of the authorization predicate. It rides the same `where` as
-// the ownership narrowing, so a test that pins only the assignee leaves org and
-// artifact-type unguarded.
 const ARTIFACT_SCOPE = {
   is: { organizationId: "org-1", type: ArtifactType.Session },
 };
 
-// ISS-12251 D-6: a non-admin renames only a session assigned to them.
 const ASSIGNED_SCOPE = {
   is: { ...ARTIFACT_SCOPE.is, assigneeId: "user-1" },
 };
@@ -239,9 +231,6 @@ describe("sessionRenameService.rename", () => {
       name: "Admin Rename",
     });
 
-    // Only the ownership narrowing is dropped for an admin. Org and artifact
-    // type stay, so an admin cannot rename a guessed foreign-tenant session or
-    // a same-org non-session artifact that happens to carry a detail row.
     expect(mockDb.sessionDetail.updateMany).toHaveBeenCalledWith({
       where: {
         artifactId: VALID_UUID,
@@ -291,9 +280,6 @@ describe("sessionRenameService.rename", () => {
     if (!result.ok) {
       expect(result.error).toBe(403);
     }
-    // The refusal-classifying read carries the same tenancy scope as the write,
-    // so a cross-org or non-session id reads as NotFound rather than a
-    // Forbidden that would confirm a session exists at that id.
     expect(mockDb.sessionDetail.findFirst).toHaveBeenCalledWith({
       where: {
         artifactId: VALID_UUID,

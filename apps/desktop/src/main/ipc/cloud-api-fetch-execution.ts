@@ -41,7 +41,6 @@ export type CloudApiFetchExecutionDeps = {
   transportError: (error: unknown, message: string) => CloudApiFetchResult;
 };
 
-/** Executes one admitted cloud request through the authenticated online transport. */
 export async function executeAdmittedCloudApiFetch(
   deps: CloudApiFetchExecutionDeps,
   admitted: AdmittedCloudApiFetch

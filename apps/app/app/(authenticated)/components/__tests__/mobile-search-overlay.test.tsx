@@ -13,14 +13,10 @@ vi.mock("@repo/navigation/use-navigation", () => ({
   useNavigation: () => ({ navigate, replace: vi.fn(), back: vi.fn() }),
 }));
 
-// useOrgPath builds the org-scoped href; the sheet uses it (not raw slug
-// interpolation) so a pre-hydration empty slug can't produce a `//search` URL.
 vi.mock("@repo/navigation/use-org-path", () => ({
   useOrgPath: () => (path: string) => `/acme${path}`,
 }));
 
-// The panel state (query + 400-filter classification) is the sheet's data seam;
-// `MIN_UNIFIED_QUERY_LENGTH` stays the real 2-char floor the sheet gates on.
 vi.mock("@repo/app/search/hooks/use-search", async () => {
   const actual = await vi.importActual<
     typeof import("@repo/app/search/hooks/use-search")
@@ -31,10 +27,6 @@ vi.mock("@repo/app/search/hooks/use-search", async () => {
   };
 });
 
-// The intellisense-aware input is unit-tested in @repo/app; here it is a thin
-// stub that drives the overlay's controlled query state (typing/submit), so
-// the overlay's own wiring is what is under test. It records the props that
-// carry the sheet's contract (suppressed FTS dropdown, selection callback).
 vi.mock("@repo/app/search/components/search-typeahead", () => ({
   SearchTypeahead: ({
     value,
@@ -68,9 +60,6 @@ vi.mock("@repo/app/search/components/search-typeahead", () => ({
   ),
 }));
 
-// The unified results list is unit-tested in @repo/app; stub it to echo the
-// props the overlay hands it (states + facet toggle + selection close) so the
-// overlay's data flow is observable without re-testing the list's own render.
 vi.mock("@repo/app/search/components/unified-search-results", () => ({
   UnifiedSearchResults: ({
     results,
@@ -117,8 +106,6 @@ vi.mock("@repo/app/search/components/unified-search-results", () => ({
 
 import { MobileSearchOverlay } from "../mobile-search-overlay";
 
-// The pre-search syntax hint, matched loosely so a copy tweak to the leading
-// clause doesn't break the assertion.
 const SEARCH_PROMPT_PATTERN = /Type : to filter by field, @ to find a person\./;
 
 function sampleHit(): SearchHit {
@@ -172,19 +159,12 @@ describe("MobileSearchOverlay", () => {
     await openOverlay();
 
     const dialog = screen.getByRole("dialog");
-    // The Radix Dialog under the sheet carries the accessible name; the results
-    // list is not shown until the user types.
     expect(within(dialog).getByText("Search")).toBeInTheDocument();
     expect(screen.queryByTestId("unified-results")).toBeNull();
-    // The syntax hint shows twice: the visible pre-search prompt and the
-    // sr-only SheetDescription (kept in sync from one source).
     expect(screen.getAllByText(SEARCH_PROMPT_PATTERN)).toHaveLength(2);
   });
 
   it("suppresses the Sheet's built-in close-X to avoid a double dismiss", async () => {
-    // Finding #1: the pill carries its own clear-X, so the Sheet must not also
-    // render its top-right close-X a thumb-width away. Escape still dismisses
-    // (see the reopen test), so no accessible dismiss is lost.
     await openOverlay();
 
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -204,8 +184,6 @@ describe("MobileSearchOverlay", () => {
   });
 
   it("keeps the idle prompt for a single-character query (hook still idle)", async () => {
-    // The hook does not fire below 2 chars, so a 1-char query must keep the
-    // prompt, never a false "No results" state for a request that never ran.
     mockUseSearchPanelState.mockReturnValue(panelState());
 
     const user = await openOverlay();
@@ -216,8 +194,6 @@ describe("MobileSearchOverlay", () => {
   });
 
   it("suppresses the typeahead's own FTS dropdown (one result surface)", async () => {
-    // The sheet renders its own inline results list, so the floating dropdown is
-    // turned off to avoid two stacked result surfaces.
     await openOverlay();
 
     expect(screen.getByTestId("suppress-fts")).toHaveTextContent("true");
@@ -252,7 +228,6 @@ describe("MobileSearchOverlay", () => {
     await user.type(screen.getByRole("textbox", { name: "Search" }), "al");
 
     expect(screen.getByTestId("state")).toHaveTextContent("error");
-    // A generic (non-filter) error must NOT leak into the inline filter banner.
     expect(screen.getByTestId("filter-error")).toHaveTextContent("");
   });
 
@@ -287,7 +262,6 @@ describe("MobileSearchOverlay", () => {
     expect(screen.getByTestId("active-types")).toHaveTextContent(
       SearchEntityType.Project
     );
-    // The active facet is passed to the hook on the next render.
     const lastCall = mockUseSearchPanelState.mock.calls.at(-1)?.[0] as {
       types: SearchEntityType[];
     };
@@ -301,7 +275,6 @@ describe("MobileSearchOverlay", () => {
 
     const user = await openOverlay();
     await user.type(screen.getByRole("textbox", { name: "Search" }), "alpha");
-    // Select a facet, then submit — the destination must keep the filter.
     await user.click(screen.getByRole("button", { name: "toggle-project" }));
     await user.click(screen.getByRole("button", { name: "submit" }));
 
@@ -326,8 +299,6 @@ describe("MobileSearchOverlay", () => {
     await user.click(screen.getByRole("button", { name: "submit" }));
 
     expect(navigate).not.toHaveBeenCalled();
-    // A whitespace-only query keeps the pre-search prompt, never a lying empty
-    // results state. (Present twice: visible prompt + sr-only description.)
     expect(screen.getAllByText(SEARCH_PROMPT_PATTERN)).toHaveLength(2);
   });
 
@@ -344,8 +315,6 @@ describe("MobileSearchOverlay", () => {
   });
 
   it("closes the sheet when a result link is activated", async () => {
-    // A result whose route is already current wouldn't navigate, so the sheet
-    // must close itself on result selection to not sit open over the page.
     mockUseSearchPanelState.mockReturnValue(
       panelState({ results: [sampleHit()] })
     );
@@ -364,7 +333,6 @@ describe("MobileSearchOverlay", () => {
       "alpha"
     );
 
-    // Close via Escape, then reopen — the remount clears the prior query.
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
 

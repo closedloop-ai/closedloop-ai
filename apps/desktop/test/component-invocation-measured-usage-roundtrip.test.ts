@@ -1,14 +1,3 @@
-/**
- * ISS-7795: the producer round-trip — a real Claude transcript carrying the
- * harness's per-turn `attributionSkill` stamp, through the parser and the
- * materializer, to NON-NULL telemetry columns on `agent_component_invocations`
- * and out again as a labelled wire item.
- *
- * The assertion is deliberately on the STORED VALUE, not on the producer being
- * called. Every column here was NULL in production before this change while the
- * whole pipeline below already existed, so a test that only proved the
- * materializer ran would have passed against the exact bug being fixed.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -25,11 +14,6 @@ import { staleRebuildFromStoredRows } from "./helpers/stored-rebuild.js";
 
 const SESSION_ID = "iss7795-roundtrip";
 
-/**
- * Two turns: the one that OPENS the skill (not yet attributed to it) and the
- * one the harness stamps for it. Shaped exactly like a real record — the
- * counters live under `message.usage` with Anthropic's own key spelling.
- */
 function transcriptLines(): string[] {
   return [
     JSON.stringify({
@@ -41,10 +25,6 @@ function transcriptLines(): string[] {
         id: "msg_open",
         model: "claude-opus-4-8",
         content: [
-          // A non-Skill tool so the session also produces a `tool`-kind row.
-          // `toolCandidates` skips `Skill` outright, so without this the
-          // unmeasured-kind case below would iterate an empty set and assert
-          // nothing.
           { type: "tool_use", id: "toolu_plain_read", name: "Read", input: {} },
           {
             type: "tool_use",
@@ -99,9 +79,6 @@ async function materializeTranscript(db: Db): Promise<void> {
   if (!session) {
     throw new Error("fixture must parse into a session");
   }
-  // The production import path, not a hand-built row: it writes the session, its
-  // events and its invocations together, which is what the stored-row rebuild
-  // below needs to reconstruct from.
   await db.importer.importSession(session, "claude");
 }
 
@@ -123,10 +100,6 @@ describe("ISS-7795 measured usage reaches the store and the wire", () => {
       );
       const stored = rows.find((row) => row.component_key === "code-review");
 
-      // The literals are the second turn's counters, chosen when the fixture was
-      // written. They are NOT the sum of both turns: the opening turn belongs to
-      // whatever ran before the skill, and charging it here would be the
-      // over-attribution this producer exists to avoid.
       assert.ok(stored, "the skill invocation must be persisted");
       assert.equal(stored.model, "claude-opus-4-8");
       assert.equal(stored.input_tokens, 7n);
@@ -156,8 +129,6 @@ describe("ISS-7795 measured usage reaches the store and the wire", () => {
       assert.ok(skill, "the skill row must be readable for sync");
       const item = storedRowToSyncItem(skill);
 
-      // The kind gate used to drop all of this on anything but `subagent`, so a
-      // skill row reaching the wire WITH its counts is the widening working.
       assert.equal(item.model, "claude-opus-4-8");
       assert.equal(item.inputTokens, 7);
       assert.equal(item.outputTokens, 13);
@@ -173,14 +144,6 @@ describe("ISS-7795 measured usage reaches the store and the wire", () => {
     }
   });
 
-  /**
-   * The rebuild bridge deletes and re-inserts a session's whole invocation set
-   * from stored rows, and it cannot measure — the per-turn attribution stamp
-   * lives only in the transcript. Without the carry-forward, the first rebuild
-   * after a transcript rotates away replaces real counts with NULL, and NULL is
-   * the value that means "never measured": the erasure would be indistinguishable
-   * from an invocation nothing ever measured.
-   */
   test("keeps measured telemetry across a stored-row rebuild", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss7795-rebuild-"));
     const db = await openDb(dir);
@@ -228,12 +191,6 @@ describe("ISS-7795 measured usage reaches the store and the wire", () => {
         )
       );
 
-      // Sibling of the positive assertions above, in the opposite state: the
-      // same store, the same pass, a kind nothing measures. NULL here is the
-      // producer declining to invent a number, and its coexistence with the
-      // populated skill row is what proves the columns are not simply unwritten.
-      // The count guard is load-bearing — an empty result set would make every
-      // assertion below vacuous and the case would pass against any mutation.
       assert.ok(
         rows.length > 0,
         "the fixture must produce at least one unmeasured-kind row"
@@ -250,18 +207,6 @@ describe("ISS-7795 measured usage reaches the store and the wire", () => {
   });
 });
 
-/**
- * ISS-10725 review (tamsinb): the findings half of the same erasure ISS-7795
- * had to come back and fix for telemetry.
- *
- * Nothing attributes a funnel on this diff, so the write is made here the way an
- * attributor will make it — straight onto the stored row — and the assertion is
- * on the value AFTER the transcript-less rebuild bridge has deleted and
- * re-inserted the session's whole invocation set. Without
- * `preserveMeasuredFindings` the ON CONFLICT `findings_emitted =
- * excluded.findings_emitted` writes NULL back over it, which is the value that
- * means "nothing ever measured this".
- */
 describe("ISS-10725 a stored findings funnel survives a stored-row rebuild", () => {
   test("keeps an attributed funnel, measured zero included", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss10725-rebuild-"));
@@ -289,7 +234,6 @@ describe("ISS-10725 a stored findings funnel survives a stored-row rebuild", () 
 
       assert.ok(stored, "the skill invocation must survive the rebuild");
       assert.equal(stored.findings_emitted, 6n);
-      // A measured ZERO is the case a truthiness-based carry-forward would drop.
       assert.equal(stored.findings_invalidated, 0n);
     } finally {
       await db.close();

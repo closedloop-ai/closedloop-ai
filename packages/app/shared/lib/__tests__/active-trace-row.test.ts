@@ -31,8 +31,6 @@ function buildScroller(rowTops: Array<{ row: number; top: number }>): {
 
 describe("computeActiveTraceRow", () => {
   it("returns the last row whose top has passed the fold line", () => {
-    // fold = scrollerTop(100) + gap(6) = 106. Rows at 90 and 105 have passed;
-    // 200 has not. The lowest passed row is 3.
     const { scroller } = buildScroller([
       { row: 1, top: 90 },
       { row: 3, top: 105 },
@@ -50,15 +48,12 @@ describe("computeActiveTraceRow", () => {
     sticky.className = "head";
     Object.defineProperty(sticky, "offsetHeight", { value: 40 });
     scroller.append(sticky);
-    // fold = 100 + 6 + 40 = 146, so both rows have passed; lowest is 2.
     expect(
       computeActiveTraceRow({ scroller, stickySelectors: [".head"] })
     ).toBe(2);
   });
 
   it("falls back to the first row when scrolled above all rows (no stale row)", () => {
-    // Everything is below the fold (top of scroll): reset to the first row
-    // rather than returning null and leaving a stale deep row.
     const { scroller } = buildScroller([
       { row: 4, top: 300 },
       { row: 7, top: 500 },

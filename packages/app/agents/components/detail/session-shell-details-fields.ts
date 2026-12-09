@@ -7,8 +7,6 @@ import {
   readOnlyField,
 } from "@repo/app/shared/lib/details-field-constructors";
 
-/** The Session Details host's field constructors (ISS-12197). */
-
 export function textField(
   id: DetailsFieldId,
   label: string,

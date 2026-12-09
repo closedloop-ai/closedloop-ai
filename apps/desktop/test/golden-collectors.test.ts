@@ -1,8 +1,3 @@
-/**
- * @file golden-collectors.test.ts
- * @description Unit tests for stageGoldenCorpus + createGoldenCollectors
- * (FEA-2648). All corpus writes happen in throwaway temp dirs.
- */
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -14,37 +9,35 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { describe, test } from "vitest";
 import { isImportableCollectorSource } from "../src/main/collectors/engine/source-admission.js";
+import { listDossierDirs } from "../src/main/collectors/golden/corpus-layout.js";
 import {
   createGoldenCollectors,
   stageGoldenCorpus,
 } from "../src/main/collectors/golden/golden-collectors.js";
 import { createTempDirManager } from "./helpers/temp-dir.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REAL_CORPUS_DIR = path.resolve(
+  __dirname,
+  "../../../packages/golden-sessions"
+);
+
 const DISJOINT_ERROR = /disjoint/;
 const MISSING_RAW_ERROR = /has no raw\/ directory/;
 const OPENCODE_DB_NAME_ERROR = /must be named opencode\.db/;
 
-// Synthetic session ids used throughout the fixture corpus
 const CLAUDE_SID = "claude-golden-test-001";
 const CODEX_SID = "codex-golden-test-001";
 const OPENCODE_SID = "ses_goldentestopen";
 
-// Codex rollout basenames (parent carries the CODEX_SID for classifyRawFiles)
 const CODEX_PARENT_ROLLOUT = `rollout-2026-01-01T00-00-00-${CODEX_SID}.jsonl`;
 const CODEX_CHILD_ROLLOUT = "rollout-2026-01-01T00-00-01-child-abc.jsonl";
 
-// Temp-dir tracking — afterEach cleanup is registered by the manager
 const { makeTempDir } = createTempDirManager("golden-collectors-");
 
-// ── Fixture helpers ──────────────────────────────────────────────────────────
-
-/**
- * Populate a claude dossier under corpusDir:
- *   <sid>/raw/<sid>.jsonl
- *   <sid>/raw/<sid>/subagents/agent-1.jsonl   ← sidecar tree
- */
 function makeClaudeDossier(corpusDir: string): void {
   const rawDir = path.join(corpusDir, CLAUDE_SID, "raw");
   mkdirSync(rawDir, { recursive: true });
@@ -57,12 +50,6 @@ function makeClaudeDossier(corpusDir: string): void {
   );
 }
 
-/**
- * Populate a codex dossier under corpusDir with a parent rollout (containing
- * CODEX_SID in its name) and one child rollout:
- *   <sid>/raw/rollout-...-<sid>.jsonl  ← parent
- *   <sid>/raw/rollout-...-child.jsonl  ← child
- */
 function makeCodexDossier(corpusDir: string): void {
   const rawDir = path.join(corpusDir, CODEX_SID, "raw");
   mkdirSync(rawDir, { recursive: true });
@@ -70,14 +57,6 @@ function makeCodexDossier(corpusDir: string): void {
   writeFileSync(path.join(rawDir, CODEX_CHILD_ROLLOUT), '{"type":"child"}\n');
 }
 
-/**
- * Populate an opencode dossier under corpusDir with a real WAL-mode SQLite db:
- *   <sid>/raw/opencode.db
- * The db is immediately closed so no open handles remain; the file is a valid
- * SQLite db — non-db files would satisfy classification but a real db is used
- * to exercise the corpus-integrity invariant (no new -wal/-shm created by
- * stageGoldenCorpus or by listSources/watchRoots calls on the staged copy).
- */
 function makeOpencodeDossier(
   corpusDir: string,
   sessionId: string = OPENCODE_SID
@@ -90,12 +69,6 @@ function makeOpencodeDossier(
   db.close();
 }
 
-/**
- * Recursively enumerate all regular files under dir as {relPath → size}.
- * Used to snapshot a directory tree before/after golden-mode operations so
- * corpus-integrity violations (new files, changed sizes) are immediately
- * visible.
- */
 function snapshotDir(dir: string): Map<string, number> {
   const result = new Map<string, number>();
   function walk(d: string, rel: string): void {
@@ -114,26 +87,21 @@ function snapshotDir(dir: string): Map<string, number> {
   return result;
 }
 
-// ── Test 1: Staging mirrors ──────────────────────────────────────────────────
-
 test("stageGoldenCorpus: staging mirrors dossier raw/ contents exactly", () => {
   const corpusDir = makeTempDir("corpus-");
   const stagingDir = makeTempDir("staging-");
 
   makeClaudeDossier(corpusDir);
   makeCodexDossier(corpusDir);
-  // Non-dossier scaffolding must not be staged
   mkdirSync(path.join(corpusDir, "_templates"), { recursive: true });
   writeFileSync(path.join(corpusDir, "stray.txt"), "stray");
 
   stageGoldenCorpus(corpusDir, stagingDir);
 
-  // Claude main file is staged
   assert.ok(
     existsSync(path.join(stagingDir, CLAUDE_SID, `${CLAUDE_SID}.jsonl`)),
     "claude main .jsonl is staged"
   );
-  // Claude subagent sidecar tree (raw/<sid>/<sid>/subagents/) is preserved
   assert.ok(
     existsSync(
       path.join(
@@ -146,7 +114,6 @@ test("stageGoldenCorpus: staging mirrors dossier raw/ contents exactly", () => {
     ),
     "claude subagent sidecar tree is preserved in staging"
   );
-  // Codex parent and child rollouts are both staged
   assert.ok(
     existsSync(path.join(stagingDir, CODEX_SID, CODEX_PARENT_ROLLOUT)),
     "codex parent rollout is staged"
@@ -155,19 +122,15 @@ test("stageGoldenCorpus: staging mirrors dossier raw/ contents exactly", () => {
     existsSync(path.join(stagingDir, CODEX_SID, CODEX_CHILD_ROLLOUT)),
     "codex child rollout is staged"
   );
-  // _templates is a known non-dossier dir → not staged
   assert.ok(
     !existsSync(path.join(stagingDir, "_templates")),
     "_templates is not staged"
   );
-  // A stray file (non-directory) at corpus root is not a dossier → not staged
   assert.ok(
     !existsSync(path.join(stagingDir, "stray.txt")),
     "stray root file is not staged"
   );
 });
-
-// ── Test 2: CORPUS-INTEGRITY ─────────────────────────────────────────────────
 
 test("CORPUS-INTEGRITY: staging + collectors + listSources/watchRoots never write to the corpus", () => {
   const corpusDir = makeTempDir("corpus-");
@@ -177,16 +140,11 @@ test("CORPUS-INTEGRITY: staging + collectors + listSources/watchRoots never writ
   makeCodexDossier(corpusDir);
   makeOpencodeDossier(corpusDir);
 
-  // Snapshot the fixture corpus BEFORE any golden-mode operations. If the
-  // opencode.db creation left -wal/-shm behind, they appear in BOTH snapshots
-  // so the comparison still succeeds; what matters is nothing NEW is written.
   const before = snapshotDir(corpusDir);
 
   stageGoldenCorpus(corpusDir, stagingDir);
   const collectors = createGoldenCollectors(stagingDir);
 
-  // Drive every collector's enumeration surface — these are the calls the
-  // production boot importer makes before touching any file content.
   for (const collector of collectors) {
     collector.listSources();
     collector.watchRoots();
@@ -194,7 +152,6 @@ test("CORPUS-INTEGRITY: staging + collectors + listSources/watchRoots never writ
 
   const after = snapshotDir(corpusDir);
 
-  // File set must be byte-identical
   assert.equal(
     before.size,
     after.size,
@@ -209,9 +166,6 @@ test("CORPUS-INTEGRITY: staging + collectors + listSources/watchRoots never writ
     );
   }
 
-  // Belt-and-suspenders: verify nothing was written into the corpus — covers
-  // the -wal/-shm case explicitly (any new file added by a stale open would
-  // appear here and fail the assertion).
   for (const [relPath] of after) {
     assert.ok(
       before.has(relPath),
@@ -220,8 +174,6 @@ test("CORPUS-INTEGRITY: staging + collectors + listSources/watchRoots never writ
   }
 });
 
-// ── Test 3: Idempotency ───────────────────────────────────────────────────────
-
 test("stageGoldenCorpus idempotency: removed dossier disappears; planted alien file is wiped", () => {
   const corpusDir = makeTempDir("corpus-");
   const stagingDir = makeTempDir("staging-");
@@ -229,20 +181,15 @@ test("stageGoldenCorpus idempotency: removed dossier disappears; planted alien f
   makeClaudeDossier(corpusDir);
   makeCodexDossier(corpusDir);
 
-  // First stage — both dossiers land in staging
   stageGoldenCorpus(corpusDir, stagingDir);
   assert.ok(
     existsSync(path.join(stagingDir, CODEX_SID)),
     "codex dossier staged on first pass"
   );
 
-  // Remove codex from the fixture corpus and plant a file in staging that has
-  // no corpus origin. After re-staging the removed dossier must be gone and
-  // the planted file must be gone (staging is always a clean copy).
   rmSync(path.join(corpusDir, CODEX_SID), { recursive: true, force: true });
   writeFileSync(path.join(stagingDir, "alien.txt"), "should be wiped");
 
-  // Re-stage
   stageGoldenCorpus(corpusDir, stagingDir);
 
   assert.ok(
@@ -253,14 +200,11 @@ test("stageGoldenCorpus idempotency: removed dossier disappears; planted alien f
     !existsSync(path.join(stagingDir, "alien.txt")),
     "manually planted alien file is wiped by re-stage"
   );
-  // The claude dossier that was NOT removed must still be present
   assert.ok(
     existsSync(path.join(stagingDir, CLAUDE_SID, `${CLAUDE_SID}.jsonl`)),
     "remaining claude dossier is still staged"
   );
 });
-
-// ── Fail-loud contracts (incomplete dossiers must never be silently skipped) ──
 
 test("stageGoldenCorpus throws when a dossier has no raw/ directory", () => {
   const corpusDir = makeTempDir("corpus-");
@@ -287,8 +231,6 @@ test("createGoldenCollectors throws when an opencode db is not named opencode.db
   );
 });
 
-// ── Test 4: assertDisjoint ────────────────────────────────────────────────────
-
 describe("stageGoldenCorpus assertDisjoint", () => {
   test("stagingDir inside corpusDir throws", () => {
     const corpusDir = makeTempDir("corpus-");
@@ -313,15 +255,12 @@ describe("stageGoldenCorpus assertDisjoint", () => {
   test("disjoint dirs do not throw", () => {
     const corpusDir = makeTempDir("corpus-");
     const stagingDir = makeTempDir("staging-");
-    // Both dirs exist and are disjoint — should not throw even with an empty corpus
     assert.doesNotThrow(
       () => stageGoldenCorpus(corpusDir, stagingDir),
       "disjoint dirs must not throw"
     );
   });
 });
-
-// ── Test 5: createGoldenCollectors wiring ────────────────────────────────────
 
 describe("createGoldenCollectors wiring", () => {
   test("returns exactly claude + codex collectors when no opencode dossier is present", () => {
@@ -330,7 +269,6 @@ describe("createGoldenCollectors wiring", () => {
 
     makeClaudeDossier(corpusDir);
     makeCodexDossier(corpusDir);
-    // No opencode dossier → opencode collector must not appear
 
     stageGoldenCorpus(corpusDir, stagingDir);
     const collectors = createGoldenCollectors(stagingDir);
@@ -361,7 +299,6 @@ describe("createGoldenCollectors wiring", () => {
       path.join(stagingDir, CLAUDE_SID, `${CLAUDE_SID}.jsonl`),
       "claude main file path matches"
     );
-    // Subagent sidecar must NOT appear in listSources()
     for (const src of sources) {
       assert.ok(
         !src.includes("subagents"),
@@ -404,8 +341,6 @@ describe("createGoldenCollectors wiring", () => {
     stageGoldenCorpus(corpusDir, stagingDir);
     const collectors = createGoldenCollectors(stagingDir);
 
-    // CollectorManager keys its per-harness bookkeeping by collector.key, so a
-    // second "opencode" collector would collide rather than add a store.
     assert.equal(
       collectors.filter((c) => c.key === "opencode").length,
       1,
@@ -451,8 +386,6 @@ describe("createGoldenCollectors wiring", () => {
   });
 });
 
-// ── Test 6: Source admission ──────────────────────────────────────────────────
-
 test("every listSources() entry from every collector is admissible via isImportableCollectorSource", () => {
   const corpusDir = makeTempDir("corpus-");
   const stagingDir = makeTempDir("staging-");
@@ -474,13 +407,10 @@ test("every listSources() entry from every collector is admissible via isImporta
   }
 });
 
-// ── Test 7: Empty corpus ──────────────────────────────────────────────────────
-
 test("createGoldenCollectors returns [] for an empty corpus (only scaffolding and stray files)", () => {
   const corpusDir = makeTempDir("corpus-");
   const stagingDir = makeTempDir("staging-");
 
-  // Only non-dossier scaffolding — no actual dossiers
   mkdirSync(path.join(corpusDir, "_templates"), { recursive: true });
   writeFileSync(path.join(corpusDir, "README.md"), "not a dossier");
 
@@ -488,4 +418,71 @@ test("createGoldenCollectors returns [] for an empty corpus (only scaffolding an
   const collectors = createGoldenCollectors(stagingDir);
 
   assert.deepEqual(collectors, [], "empty corpus yields no collectors");
+});
+
+test("real golden corpus: every opencode dossier reaches the collector", () => {
+  const stagingDir = makeTempDir("real-corpus-opencode-");
+  stageGoldenCorpus(REAL_CORPUS_DIR, stagingDir);
+
+  const opencodeDossierIds = listDossierDirs(stagingDir)
+    .filter(({ dir }) => existsSync(path.join(dir, "opencode.db")))
+    .map(({ sessionId }) => sessionId);
+  assert.ok(
+    opencodeDossierIds.length > 1,
+    "this case is about the multi-store path; a one-dossier corpus would make it vacuous"
+  );
+
+  const collectors = createGoldenCollectors(stagingDir);
+  const opencodeCollectors = collectors.filter((c) => c.key === "opencode");
+  assert.equal(
+    opencodeCollectors.length,
+    1,
+    "one opencode collector — CollectorManager keys its bookkeeping by collector.key, so a second would collide rather than add a store"
+  );
+  assert.deepEqual(
+    opencodeCollectors[0].listSources().sort(),
+    opencodeDossierIds
+      .map((sessionId) => path.join(stagingDir, sessionId, "opencode.db"))
+      .sort(),
+    "every opencode dossier in the real corpus is offered for import — one that is never listed contributes nothing to any layer, silently"
+  );
+});
+
+test("real golden corpus: listDossierDirs matches the expectations.yaml inventory", () => {
+  const stagingDir = makeTempDir("real-corpus-staging-");
+
+  stageGoldenCorpus(REAL_CORPUS_DIR, stagingDir);
+
+  const dossiers = listDossierDirs(REAL_CORPUS_DIR);
+  const expectationsDirs = readdirSync(REAL_CORPUS_DIR).filter(
+    (name) =>
+      !name.startsWith("_") &&
+      existsSync(path.join(REAL_CORPUS_DIR, name, "expectations.yaml"))
+  );
+  assert.ok(dossiers.length > 0, "corpus has at least one dossier");
+  assert.deepEqual(
+    dossiers.map((d) => d.sessionId).sort(),
+    expectationsDirs.sort(),
+    "listDossierDirs must return exactly the dirs carrying expectations.yaml"
+  );
+
+  const kindsSeen = new Set<string>();
+  for (const { sessionId, dir } of listDossierDirs(stagingDir)) {
+    const files = readdirSync(dir);
+    if (files.some((f) => f.endsWith(".db"))) {
+      kindsSeen.add("opencode");
+    } else if (
+      files.some((f) => f.startsWith("rollout-") && f.endsWith(".jsonl"))
+    ) {
+      kindsSeen.add("codex");
+    } else if (files.some((f) => f === `${sessionId}.jsonl`)) {
+      kindsSeen.add("claude");
+    }
+  }
+  assert.ok(kindsSeen.has("claude"), "at least one claude dossier in corpus");
+  assert.ok(kindsSeen.has("codex"), "at least one codex dossier in corpus");
+  assert.ok(
+    kindsSeen.has("opencode"),
+    "at least one opencode dossier in corpus"
+  );
 });

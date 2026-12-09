@@ -1,13 +1,3 @@
-/**
- * @file data-revision-rebuild-summary-merge.test.ts
- * @description How a re-driven rebuild's attempts fold into one summary.
- *
- * `mergeDataRevisionRebuildSummaries` had no test at all. It hand-lists which
- * fields accumulate and which are taken from the last attempt, so a field added
- * to the summary and forgotten here is silently dropped from every merged
- * result — the failure mode that motivated writing this (ISS-8601 added
- * `wedgedActiveAdmitted`).
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { createEmptyDataRevisionRebuildSummary } from "../src/main/collectors/engine/data-revision-rebuild-summary.js";
@@ -31,8 +21,6 @@ describe("mergeDataRevisionRebuildSummaries", () => {
   });
 
   test("observation counters take the LAST attempt's view, not a sum", () => {
-    // They describe a population the next attempt re-observes, so summing would
-    // double-count the rows still stale after attempt one.
     const merged = mergeDataRevisionRebuildSummaries([
       attempt({ staleTotal: 10, skippedActive: 4, raceSkipped: 2 }),
       attempt({ staleTotal: 6, skippedActive: 1, raceSkipped: 0 }),
@@ -43,14 +31,26 @@ describe("mergeDataRevisionRebuildSummaries", () => {
   });
 
   test("ISS-8601: wedgedActiveAdmitted survives the fold as the last attempt's view", () => {
-    // The regression this file exists for: a field the merge does not know is not
-    // merely mis-merged, it is dropped to the zero value entirely, and the counter
-    // that reports the backstop firing would read 0 on every re-driven pass.
     const merged = mergeDataRevisionRebuildSummaries([
       attempt({ wedgedActiveAdmitted: 5 }),
       attempt({ wedgedActiveAdmitted: 2 }),
     ]);
     assert.equal(merged.wedgedActiveAdmitted, 2);
+  });
+
+  test("ISS-14772: owedLiveCapture and nextLiveCaptureAdmissionAtMs survive the fold as the last attempt's view", () => {
+    const merged = mergeDataRevisionRebuildSummaries([
+      attempt({ owedLiveCapture: 3, nextLiveCaptureAdmissionAtMs: 1000 }),
+      attempt({ owedLiveCapture: 1, nextLiveCaptureAdmissionAtMs: 2000 }),
+    ]);
+    assert.equal(merged.owedLiveCapture, 1);
+    assert.equal(merged.nextLiveCaptureAdmissionAtMs, 2000);
+
+    const unreadable = mergeDataRevisionRebuildSummaries([
+      attempt({ owedLiveCapture: 2, nextLiveCaptureAdmissionAtMs: 1000 }),
+      attempt({ owedLiveCapture: 2, nextLiveCaptureAdmissionAtMs: null }),
+    ]);
+    assert.equal(unreadable.nextLiveCaptureAdmissionAtMs, null);
   });
 
   test("an empty attempt list yields the zero summary", () => {

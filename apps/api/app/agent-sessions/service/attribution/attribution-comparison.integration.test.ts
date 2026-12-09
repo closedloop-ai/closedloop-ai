@@ -1,11 +1,3 @@
-/**
- * ISS-12552: the comparison report on a seeded
- * two-organization database. Organization A has a link the flag keeps, one it
- * drops because evidence shows a read, and one it drops for absent evidence
- * from a Desktop that never sent any; organization B has a link whose
- * session synced evidence that names nothing for it, and an API-key write no
- * claim bound.
- */
 import { randomUUID } from "node:crypto";
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
@@ -241,9 +233,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         receiptsEpoch: RECEIPTS_EPOCH,
       });
 
-      // The copy on the higher compute target sets aside all three of its
-      // events, matched by event id whatever identity they carry, and never
-      // ties.
       expect(report.organizations[org.id]?.duplicateTokenEvents).toEqual({
         ownedElsewhere: 5,
         tied: 2,
@@ -258,7 +247,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       });
     });
 
-    it("shows unpriced tokens, uniform-rate usage and the gap to each session's stored cost (PRD-800)", async () => {
+    it("shows unpriced tokens and the gap to each session's stored cost (PRD-800)", async () => {
       const org = await ownedUsageOrganization(tracker);
       const { agentSessionId } = await sessionWithUsage(
         org,
@@ -309,8 +298,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         failures: {},
         totalTokens: 2800,
         unpricedTokens: 500,
-        uniformRateTokens: 300,
-        uniformRateMicros: 900,
         totalMicros: 2900,
         sessionCostGapMicros: 2100,
         sessionsWithoutCost: 0,

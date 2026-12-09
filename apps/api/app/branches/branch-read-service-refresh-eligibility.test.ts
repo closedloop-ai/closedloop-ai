@@ -193,10 +193,6 @@ describe("branchReadService refresh eligibility", () => {
   });
 
   it("reports a credential fault on the installation lane as retryable provider unavailable, never a reconnect prompt", async () => {
-    // refreshBranch reads through the GitHub App's own installation
-    // credential, so a credential-scope fault is not something the viewer can
-    // fix by reconnecting their account. The user-token credential statuses
-    // must stay folded into the generic provider-unavailable outcome here.
     mockBranchCandidateIds(mockDb, [branchId]);
     mockBranchCandidateIds(mockDb, [branchId]);
     mockBranchCandidateIds(mockDb, []);

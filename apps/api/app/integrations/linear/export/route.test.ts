@@ -1,11 +1,3 @@
-/**
- * ISS-6774: the export route awaits an Anthropic task extraction, and the
- * service reports a failed or timed-out extraction as `status: 500`. The route
- * switch handled only 404 and 502, so that server-side failure fell through to
- * `default` and reached the caller as HTTP 400 Bad Request — telling them to
- * fix a request that was fine. This pins each service status to the HTTP status
- * the route returns for it.
- */
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,7 +13,6 @@ vi.mock("@/lib/auth/with-auth", () => ({
       handler({ user: mocks.user }, request),
 }));
 
-/** The route's typed signature takes the App Router context as a second arg. */
 const routeContext = { params: Promise.resolve({}) };
 
 vi.mock("../service", () => ({
@@ -84,8 +75,6 @@ describe("POST /integrations/linear/export status mapping", () => {
     const body = await response.json();
 
     expect(response.status).toBe(502);
-    // The service's message is the actionable half ("reconnect Linear"); the
-    // route used to overwrite it with a fixed "Linear API error".
     expect(body.error).toBe("Linear token expired. Please reconnect Linear.");
   });
 

@@ -1,20 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * FEA-3983/3970: Agent Monitoring was removed (superseded by Sessions, which
- * owns the session list, its facets, and per-session detail). The old routes are
- * kept only as temporary redirects to Sessions so bookmarks and inbox/Slack deep
- * links do not 404. These tests pin the redirect target (Sessions, not the
- * Dashboard — per the PR review), the temporary (not permanent) status, that a
- * filtered link's query params are forwarded, and that a malformed org slug is
- * rejected instead of forging an open redirect.
- */
-
 const { authMock, redirectMock, notFoundMock } = vi.hoisted(() => ({
   authMock: vi.fn(),
-  // next/navigation's redirect throws internally to halt rendering; mirror that
-  // so the page function stops after calling it, and the sentinel lets us assert
-  // the call target from the test body.
   redirectMock: vi.fn((_target: string) => {
     throw new Error("REDIRECT");
   }),
@@ -69,9 +56,7 @@ describe("Agent Monitoring redirect", () => {
         searchParams: Promise.resolve({
           status: ["failed", "active"],
           harness: "claude",
-          // A param Sessions does not model is still forwarded harmlessly.
           teamId: "team_1",
-          // An undefined value is dropped, not serialized as "undefined".
           projectId: undefined,
         }),
       })
@@ -93,8 +78,6 @@ describe("Agent Monitoring redirect", () => {
 
     await expect(
       MonitoringRedirect({
-        // Next.js decodes `%2Fevil.example` to `/evil.example`; without
-        // validation this would produce `//evil.example/sessions`.
         params: Promise.resolve({ orgSlug: "/evil.example" }),
         searchParams: emptySearchParams,
       })

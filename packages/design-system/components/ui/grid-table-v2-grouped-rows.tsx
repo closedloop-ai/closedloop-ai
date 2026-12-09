@@ -1,18 +1,5 @@
 "use client";
 
-/**
- * A `GridTableV2` body's GROUPED shape: one `rowgroup` per band, its collapsible
- * section header, its subgroups' bands, and each band's trailing after-row slot.
- *
- * Lifted out of `grid-table-v2.tsx` beside the row and windowed-body renderers
- * (marisolashgrove review) — the compositor keeps the decision of WHICH body shape
- * to render, and each shape owns how it renders. Nothing about the markup
- * changed in the move.
- *
- * A plain function rather than a component for the same reason its siblings are:
- * a `grid` may own only rows and rowgroups, so what this emits has to be the
- * grid element's own children.
- */
 
 import {
   buildSubgroupKey,
@@ -22,6 +9,7 @@ import type { GridRenderRow } from "@closedloop-ai/design-system/lib/grid-table-
 import type { GridTableV2Group } from "@closedloop-ai/design-system/lib/grid-table-v2-types";
 import type { ComponentProps, ReactNode } from "react";
 import { GridTableV2SectionHeaderRow } from "./grid-table-v2-section-header-row";
+import { ReplayBlockedGroup } from "./replay-blocked-group";
 
 export function renderGridTableV2GroupedRows<T>({
   collapsedGroups,
@@ -32,7 +20,9 @@ export function renderGridTableV2GroupedRows<T>({
   groups,
   columnCount,
   isNarrowList,
+  leadReservesDisclosureTrack,
   renderAfterGroupRow,
+  pinLabel,
   renderGridItem,
   showGroupCounts,
   staticTableSemantics,
@@ -40,7 +30,6 @@ export function renderGridTableV2GroupedRows<T>({
 }: {
   collapsedGroups: ReadonlySet<string>;
   columnCount: number;
-  /** Expands each band's roots into the rows it actually paints. */
   flattenGridSiblings: (items: readonly T[]) => GridRenderRow<T>[];
   groupDropHandlers: (
     group: GridTableV2Group<T>,
@@ -51,8 +40,11 @@ export function renderGridTableV2GroupedRows<T>({
   ) => ComponentProps<typeof GridTableV2SectionHeaderRow>["navigation"];
   groupIcon?: ReactNode;
   groups: readonly GridTableV2Group<T>[];
-  /** The phone list is scanned by axe as a grid, so it never nests rowgroups. */
   isNarrowList: boolean;
+  /** The grid pins its identity column, so band labels pin with it (IL-29). */
+  pinLabel: boolean;
+  /** The tree lead already paints the disclosure track, so the inset must not add a second. */
+  leadReservesDisclosureTrack: boolean;
   renderAfterGroupRow: (groupKey: string) => ReactNode;
   renderGridItem: (row: GridRenderRow<T>) => ReactNode;
   showGroupCounts: boolean;
@@ -61,7 +53,6 @@ export function renderGridTableV2GroupedRows<T>({
 }): ReactNode {
   return groups.map((group) => {
     const isOpen = !collapsedGroups.has(group.key);
-    // The static table keeps nested rowgroups as siblings for ARIA ownership.
     const header = (
       <GridTableV2SectionHeaderRow
         className="bg-background py-3 font-semibold"
@@ -72,6 +63,7 @@ export function renderGridTableV2GroupedRows<T>({
         isOpen={isOpen}
         label={group.label}
         navigation={groupHeaderNavigation(group.key)}
+        pinLabel={pinLabel}
         staticTableSemantics={staticTableSemantics}
         onToggle={() => toggleGroup(group.key)}
       />
@@ -80,7 +72,17 @@ export function renderGridTableV2GroupedRows<T>({
       (staticTableSemantics || isNarrowList) && group.subgroups !== undefined;
     return (
       <div
-        className={GROUPED_ROW_LEAD_INSET_CLASS}
+        className={
+          leadReservesDisclosureTrack
+            ? GROUPED_TREE_ROW_LEAD_INSET_CLASS
+            : GROUPED_ROW_LEAD_INSET_CLASS
+        }
+        data-grid-cell-id={
+          group.subgroups === undefined
+            ? JSON.stringify([group.key, null])
+            : undefined
+        }
+        data-grid-grouped-rows=""
         key={group.key}
         role={hasStaticSubgroups ? "presentation" : "rowgroup"}
         {...groupDropHandlers(group)}
@@ -92,12 +94,13 @@ export function renderGridTableV2GroupedRows<T>({
               const subgroupOpen = !collapsedGroups.has(subgroupKey);
               return (
                 <div
+                  data-grid-cell-id={JSON.stringify([group.key, subgroup.key])}
                   key={subgroupKey}
                   role="rowgroup"
                   {...groupDropHandlers(group, subgroup)}
                 >
                   <GridTableV2SectionHeaderRow
-                    className="bg-background py-3 pl-10 font-semibold"
+                    className="bg-background py-3 pl-10 font-semibold [--group-label-inset:--spacing(10)]"
                     columnCount={columnCount}
                     count={resolveGroupCount(subgroup, showGroupCounts)}
                     icon={subgroup.icon ?? groupIcon}
@@ -105,19 +108,26 @@ export function renderGridTableV2GroupedRows<T>({
                     isOpen={subgroupOpen}
                     label={subgroup.label}
                     navigation={groupHeaderNavigation(subgroupKey)}
+                    pinLabel={pinLabel}
                     staticTableSemantics={staticTableSemantics}
                     onToggle={() => toggleGroup(subgroupKey)}
                   />
-                  {subgroupOpen
-                    ? flattenGridSiblings(subgroup.items).map(renderGridItem)
-                    : null}
+                  <ReplayBlockedGroup>
+                    {subgroupOpen
+                      ? flattenGridSiblings(subgroup.items).map(renderGridItem)
+                      : null}
+                    {subgroupOpen ? renderAfterGroupRow(subgroupKey) : null}
+                  </ReplayBlockedGroup>
                 </div>
               );
             })
-          : isOpen
+          : null}
+        <ReplayBlockedGroup>
+          {isOpen && !group.subgroups
             ? flattenGridSiblings(group.items).map(renderGridItem)
             : null}
-        {renderAfterGroupRow(group.key)}
+          {renderAfterGroupRow(group.key)}
+        </ReplayBlockedGroup>
       </div>
     );
   });
@@ -127,6 +137,21 @@ export function renderGridTableV2GroupedRows<T>({
  * Grouped rows inset their identity under the band label. Only the lead cell
  * takes it: padding the whole row would push every body cell off its column
  * header, and the band header is not a lead cell (tamsinb review on #9116).
+ *
+ * The inset is 12px, the lead padding after a leading track, plus one tree
+ * disclosure track (the control and its gap), and nothing more (ISS-14817,
+ * Marisol Ashgrove: "keep the disclosure track and remove the 12px").
  */
 export const GROUPED_ROW_LEAD_INSET_CLASS =
-  "[&_[data-grid-row]_[data-grid-lead-cell]]:pl-14";
+  "[&_[data-grid-row]_[data-grid-lead-cell]]:grid-grouped-lead-padding";
+
+/** {@link GROUPED_ROW_LEAD_INSET_CLASS} for a grouped placeholder row's own lead cell. */
+export const GROUPED_ROW_LEAD_PADDING_CLASS =
+  "grid-grouped-lead-padding";
+
+/**
+ * {@link GROUPED_ROW_LEAD_INSET_CLASS} when the tree lead reserves the
+ * disclosure track itself: only the 12px base, so a row keeps one track.
+ */
+export const GROUPED_TREE_ROW_LEAD_INSET_CLASS =
+  "[&_[data-grid-row]_[data-grid-lead-cell]]:pl-3";

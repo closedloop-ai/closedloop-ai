@@ -80,9 +80,6 @@ const CHART_TOKENS = [
   "chart-axis-label",
 ] as const;
 
-// Derived from the module rather than retyped, so the order shown here is the
-// order charts actually draw. `CHART_SERIES_TOKEN_INDEXES` is 0-based; the
-// tokens are 1-based.
 const CHART_SERIES_ORDER = CHART_SERIES_TOKEN_INDEXES.map(
   (index) => `chart-${index + 1}`
 );
@@ -159,10 +156,6 @@ const ColorsPage = () => (
   </FoundationsPage>
 );
 
-/**
- * The full set of colour tokens the product draws from, read live from the
- * running theme, so you can check a token's value before hardcoding a hex.
- */
 const meta = {
   title: "Foundations v1.0/Colors",
   tags: ["deprecated"],

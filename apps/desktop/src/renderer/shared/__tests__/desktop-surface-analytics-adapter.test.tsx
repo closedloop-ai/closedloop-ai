@@ -1,19 +1,8 @@
-/**
- * ISS-8752 — the desktop half of the surface-attributed analytics port.
- *
- * Proves an event emitted through `useSurfaceAnalytics()` under the desktop
- * adapter reaches `window.desktopApi.captureSurfaceAnalytics` carrying
- * `surface: "desktop"`, and that an old preload without the bridge method
- * drops the event without breaking the render (version skew).
- */
-
-import { FeatureAssignmentDelivery } from "@repo/api/src/types/feature-assignment-delivery";
 import {
   OnboardingAnalyticsEvent,
   OnboardingAnalyticsProperty,
 } from "@repo/api/src/types/onboarding-analytics";
 import {
-  GridviewRolloutDecisionOutcome,
   SharedAnalyticsComponent,
   Surface,
   SurfaceAnalyticsEvent,
@@ -27,17 +16,6 @@ function PortEmitter() {
   const { capture } = useSurfaceAnalytics();
   capture(SurfaceAnalyticsEvent.SharedComponentRendered, {
     component: SharedAnalyticsComponent.BranchDetailPage,
-    skipped: undefined,
-  });
-  return null;
-}
-
-function RolloutDecisionEmitter() {
-  const { capture } = useSurfaceAnalytics();
-  capture(SurfaceAnalyticsEvent.GridviewRolloutDecision, {
-    component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-    outcome: GridviewRolloutDecisionOutcome.Enabled,
-    reason: FeatureAssignmentDelivery.Assigned,
     skipped: undefined,
   });
   return null;
@@ -91,27 +69,6 @@ describe("DesktopSurfaceAnalyticsProvider", () => {
         </DesktopSurfaceAnalyticsProvider>
       )
     ).not.toThrow();
-  });
-
-  it("relays grid-table rollout decisions over IPC", () => {
-    const captureSurfaceAnalytics = vi.fn().mockResolvedValue({ ok: true });
-    stubDesktopApi({ captureSurfaceAnalytics });
-
-    render(
-      <DesktopSurfaceAnalyticsProvider>
-        <RolloutDecisionEmitter />
-      </DesktopSurfaceAnalyticsProvider>
-    );
-
-    expect(captureSurfaceAnalytics).toHaveBeenCalledWith({
-      event: SurfaceAnalyticsEvent.GridviewRolloutDecision,
-      properties: {
-        component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-        outcome: GridviewRolloutDecisionOutcome.Enabled,
-        reason: FeatureAssignmentDelivery.Assigned,
-        surface: Surface.Desktop,
-      },
-    });
   });
 
   it("relays onboarding funnel events without a component requirement (ISS-10502)", () => {

@@ -3,9 +3,6 @@ import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { errorResponse, successResponse } from "@/lib/route-utils";
 import { projectsService } from "../service";
 
-/**
- * GET /projects/favorites - List the current user's favorite projects
- */
 export const GET = withAnyAuth<ProjectWithDetails[], "/projects/favorites">(
   async ({ user }) => {
     try {

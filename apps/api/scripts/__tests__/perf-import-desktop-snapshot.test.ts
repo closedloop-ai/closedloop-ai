@@ -1,17 +1,3 @@
-/**
- * Unit tests for the ISS-5288 perf-lane desktop-snapshot import.
- *
- * The mapping cases build a REAL SQLite database in the test with the desktop
- * schema's own physical column names, map it, and then parse the result with the
- * REAL wire schema (`desktopAgentSessionsPayloadObjectSchema`). Asserting
- * against the production validator is the point: a fixture that only satisfied a
- * hand-written expectation would pass while the fold rejected every batch.
- *
- * `@repo/database` is mocked so the compute-target write is exercised without a
- * server. The fold entrypoint is mocked at its module
- * boundary and asserted on from the test body, because the contract under test
- * is which payload the import hands it.
- */
 import { execFile } from "node:child_process";
 import {
   mkdir,
@@ -33,9 +19,6 @@ const mocks = vi.hoisted(() => ({
   generate: vi.fn(),
 }));
 
-// PARTIAL mock: the fold's module graph pulls real enums (ArtifactType, …) off
-// this package at import time, so replacing the whole module breaks the import
-// rather than the database call this needs to intercept.
 vi.mock("@repo/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/database")>();
   return { ...actual, withDb: mocks.withDb };
@@ -89,7 +72,6 @@ const USER_ID = "0192f0a0-0000-7000-8000-0000000000b1";
 const TARGET_ID = "0192f0a0-0000-7000-8000-0000000000c1";
 const IDENTITY = { organizationId: ORG_ID, userId: USER_ID };
 
-/** A directory git really ignores in this worktree, and one it really does not. */
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const IGNORED_OUT = join(REPO_ROOT, ".perf", "import-summary.json");
 const TRACKED_OUT = join(REPO_ROOT, "apps", "api", "scripts", "summary.json");
@@ -133,7 +115,6 @@ describe("parseImportArgs", () => {
     expect(result.ok === true && result.value.out).toBe(
       "/tmp/import-summary.json"
     );
-    // The default has to survive omission — the justfile never passes it.
     expect(result.ok === true && result.value.batchSize).toBe(100);
   });
 
@@ -141,8 +122,6 @@ describe("parseImportArgs", () => {
     const required = ["--snapshot", "/tmp/s.sqlite", "--out", "/tmp/o.json"];
     for (const argv of [
       ["--out", "/tmp/summary.json"],
-      // `--out` is REQUIRED: it is where the bearer handoff is written, so a run
-      // without it would mint a credential with nowhere to put it.
       ["--snapshot", "/tmp/s.sqlite"],
       [...required, "--danger", "1"],
       [...required, "--batch-size", "0"],
@@ -188,8 +167,6 @@ describe("checkSnapshotPath", () => {
     try {
       await writeFile(path, "hello world");
 
-      // SQLite opens a text file happily and only rejects it on the first read,
-      // so a probe that merely opened the handle would accept this.
       const result = checkSnapshotPath(path);
 
       expect(result.ok).toBe(false);
@@ -222,9 +199,6 @@ describe("checkSnapshotPath", () => {
 });
 
 describe("runPreflight", () => {
-  // `.perf/` is git-ignored but need not exist in a fresh clone, and preflight
-  // now requires the --out directory to be real. Creating it keeps the passing
-  // case from depending on whatever a previous perf run happened to leave behind.
   beforeAll(() => mkdir(dirname(IGNORED_OUT), { recursive: true }));
 
   it("passes on the local perf database with a real snapshot and an ignored --out", async () => {
@@ -295,8 +269,6 @@ describe("runPreflight", () => {
           { DATABASE_URL: PERF_URL }
         );
 
-        // Both writes happen after the org-policy flip and the key mint, so this
-        // has to refuse in preflight rather than ENOENT mid-run.
         expect(result.ok).toBe(false);
         expect(result.ok === false && result.error.code).toBe(
           ImportRefusalCode.OutDirectoryMissing
@@ -353,8 +325,6 @@ describe("mapSnapshotSession", () => {
       (path) => mapSnapshot(path)
     );
 
-    // The desktop producer syncs `current + baseline`; sending the raw
-    // post-compaction counts would undercount every compacted session.
     expect(sessions[0]?.tokenUsageByModel).toStrictEqual([
       {
         model: "claude-opus-4-6",
@@ -375,10 +345,6 @@ describe("mapSnapshotSession", () => {
       (path) => mapSnapshot(path)
     );
 
-    // FEA-2718 removed `summary`/`data` from this lane, and ISS-6894 removed
-    // `agent.task` outright — the producer no longer selects the column and the
-    // ingest schema has no such key. Serializing the whole session is the only
-    // assertion that catches the text leaking through any field.
     const serialized = JSON.stringify(sessions[0]);
     expect(serialized).not.toContain("turn text that must not ride this lane");
     expect(serialized).not.toContain("do the thing");
@@ -455,13 +421,10 @@ describe("mapSnapshotSession", () => {
     );
     const session = sessions[0] ?? {};
 
-    // An OMITTED section means "no replacement data" and leaves previously
-    // persisted cloud rows untouched; an explicit `[]` would clear them.
     expect("tokenEvents" in session).toBe(false);
     expect("activitySegmentRows" in session).toBe(false);
     expect("components" in session).toBe(false);
     expect("sessionAnalytics" in session).toBe(false);
-    // The three required arrays are still present and empty.
     expect(session.agents).toStrictEqual([]);
     expect(session.events).toStrictEqual([]);
     expect(session.tokenUsageByModel).toStrictEqual([]);
@@ -474,11 +437,6 @@ describe("mapSnapshotSession", () => {
     );
     const session = sessions[0] ?? {};
 
-    // The documented omissions are a CONTRACT, not a note: each of these is
-    // derived by the desktop's trace builder, so emitting one here would be this
-    // lane inventing a value and seeding a perf corpus that disagrees with what
-    // a real sync produces. Adding a key to the payload without removing it from
-    // OMITTED_WIRE_FIELDS fails here.
     for (const field of Object.keys(OMITTED_WIRE_FIELDS)) {
       expect({ field, present: field in session }).toStrictEqual({
         field,
@@ -566,8 +524,6 @@ describe("mapSnapshotSession", () => {
     expect(session).toBeDefined();
     const usage = (session.tokenUsageByModel as Record<string, unknown>[])[0];
 
-    // The wire schema rejects a subdivision larger than `cacheWriteTokens`, and
-    // one bad row would fail the whole batch — so the pair is dropped, not bent.
     expect("cacheWrite5mTokens" in (usage ?? {})).toBe(false);
     expect("cacheWrite1hTokens" in (usage ?? {})).toBe(false);
     expect(usage?.cacheWriteTokens).toBe(100);
@@ -583,8 +539,6 @@ describe("batchSessions", () => {
   });
 
   it("bounds a batch by the byte budget before the count cap is reached", () => {
-    // Two sessions that each occupy more than half the budget cannot share a
-    // batch even though the count cap would happily allow 100.
     const heavy = () => ({
       externalSessionId: "x",
       blob: "a".repeat(BATCH_BYTE_BUDGET * 0.6),
@@ -618,9 +572,6 @@ describe("importSnapshot", () => {
             computeTargetId: TARGET_ID,
             batchSize: 100,
           },
-          // No `handle` override: the default must be the real handler, so
-          // deleting that default fails this test rather than silently
-          // importing through nothing.
           { log: () => undefined }
         )
     );
@@ -633,8 +584,6 @@ describe("importSnapshot", () => {
       userId: USER_ID,
       targetId: TARGET_ID,
     });
-    // The payload the fold receives must satisfy the real validator, not merely
-    // resemble it.
     expect(
       desktopAgentSessionsPayloadObjectSchema.safeParse(payload).success
     ).toBe(true);
@@ -667,8 +616,6 @@ describe("importSnapshot", () => {
         )
     );
 
-    // Two sessions were sent; the fold echoed one. Reporting the sent count
-    // here would claim a landing that never happened.
     expect(summary.sessionsSent).toBe(2);
     expect(summary.sessionsPersisted).toBe(1);
   });
@@ -744,11 +691,6 @@ describe("importSnapshot", () => {
     );
 
     const deps = mocks.handleDesktopAgentSessionsEvent.mock.calls[0]?.[2] ?? {};
-    // NO ingest gate is stubbed, which is what makes the import exercise the
-    // production path. ISS-8022 removed the PostHog rollout gate that USED to be
-    // stubbed here, and ISS-11449 removed the org session-sync policy gate the
-    // import used to satisfy with a real row write, so the import supplies no
-    // gate answer at all.
     expect("upsertBatch" in deps).toBe(false);
     expect("isFeatureEnabled" in deps).toBe(false);
   });
@@ -803,8 +745,6 @@ describe("PERF_API_BEARER handoff", () => {
 
     const credentials = await mintPerfApiBearer(IDENTITY);
 
-    // Same service, same (organizationId, userId) argument order the live key
-    // flow uses — a hand-rolled key row could drift from the real key shape.
     expect(mocks.generate).toHaveBeenCalledWith(ORG_ID, USER_ID, {
       name: PERF_API_KEY_NAME,
     });
@@ -836,10 +776,7 @@ describe("PERF_API_BEARER handoff", () => {
         credentials
       );
 
-      // `% 0o1000` masks off the file-type bits.
       expect((await stat(path)).mode % 0o1000).toBe(0o600);
-      // `apiBearer` is the key `just profile-web-stack` jq's out — renaming it
-      // silently breaks the recipe, so it is asserted, not assumed.
       expect(JSON.parse(await readFile(path, "utf8"))).toStrictEqual(
         credentials
       );
@@ -849,21 +786,6 @@ describe("PERF_API_BEARER handoff", () => {
   });
 });
 
-/**
- * The suite above aliases `server-only` to an empty stub, so it CANNOT catch the
- * script's real entrypoint breaking. This runs the REAL `tsx` runner in a child
- * process, exactly the way the package script invokes it, and proves the script
- * loads and reaches its own refusal.
- *
- * There is deliberately NO companion case asserting the script fails without
- * `--conditions=react-server`. Nothing in its module graph carries the
- * `server-only` marker today, so the flag is defensive rather than load-bearing
- * and the script loads either way; a case pinning the failure would only assert
- * which of its dependencies happens to import the marker.
- *
- * The invocation passes a REMOTE `DATABASE_URL`, so the run refuses during
- * preflight and no database is ever contacted.
- */
 describe("CLI entrypoint resolution (real tsx runner, no server-only mask)", () => {
   const SCRIPT_PATH = fileURLToPath(
     new URL("../perf-import-desktop-snapshot.ts", import.meta.url)
@@ -872,8 +794,6 @@ describe("CLI entrypoint resolution (real tsx runner, no server-only mask)", () 
     new URL("../../node_modules/.bin/tsx", import.meta.url)
   );
   const SERVER_ONLY_THROW = "cannot be imported from a Client Component";
-  // Both flags are required, so the run must carry them to get PAST arg parsing
-  // and reach the DATABASE_URL refusal this case is actually about.
   const RUN_ARGS = [
     "--snapshot",
     "/tmp/does-not-matter.sqlite",

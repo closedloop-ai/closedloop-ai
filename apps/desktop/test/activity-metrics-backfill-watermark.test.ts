@@ -1,14 +1,3 @@
-/**
- * ISS-10721 review (whitlockk): `backfillActivityMetrics` must advance the sync
- * watermark STRICTLY FORWARD, per session.
- *
- * The stale-id query runs BEFORE the write transaction opens, so an import can
- * move one of the selected rows to a later `updated_at` in the gap. The pass's
- * own timestamp is the boot wall-clock, so a blind `UPDATE sessions SET
- * updated_at = $now` over the chunk moves that row BACKWARDS — behind a cursor
- * that has already read it — and the corrected rollup is never re-selected.
- * ISS-8758 established the rule; this is the third caller that has to keep it.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -19,13 +8,7 @@ import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
 type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
-/** The pass's own `now` — `backfillActivityMetrics` reads the wall clock. */
 const SEED_AT = "2026-07-01T12:00:00.000Z";
-/**
- * Where a concurrent import left the row after the stale-id query had already
- * selected it. Far enough ahead of any plausible wall clock that a backwards
- * write is unambiguous rather than a race.
- */
 const IMPORT_AHEAD_AT = "2099-01-01T00:00:00.000Z";
 const SESSION_ID = "s-watermark";
 const SEGMENT_VERSION = 4;
@@ -48,7 +31,6 @@ async function seedStaleSession(db: SqliteDb) {
      VALUES ($1, $1, 'completed', $2, $3, $2, 'claude_code', NULL, NULL)`,
     SESSION_ID,
     SEED_AT,
-    // The import that landed in the gap.
     IMPORT_AHEAD_AT
   );
   await db.run(

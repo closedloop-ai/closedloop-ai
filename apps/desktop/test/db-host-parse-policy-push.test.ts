@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): a settled parse-policy flip reaches the
- * db host however early it lands. The lifecycle subscribes when it is created,
- * before `start` reads the policy, so a flip that lands while the child is
- * still opening is pushed once it is ready and kept for a restarted child.
- */
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, describe, test } from "vitest";
 import type { createAgentDashboardDbHostLifecycle as CreateLifecycle } from "../src/main/dashboard/agent-dashboard-db-host-lifecycle.js";
@@ -120,7 +114,6 @@ describe("db-host parse policy push (ISS-12552)", () => {
       } as unknown as AgentDashboardDesignSystemRuntimeOptions,
       log: () => undefined,
       getPackScanCoordinator: () => null,
-      getCatalogCoordinator: () => null,
       fork: () => fake.child,
     });
     try {
@@ -131,7 +124,6 @@ describe("db-host parse policy push (ISS-12552)", () => {
         PARSE_POLICY_BASE
       );
 
-      // Init read the base policy; the flip lands before the child is ready.
       setEffectiveParsePolicy(PARSE_POLICY_ATTRIBUTION);
       notifyParsePolicyFlip(PARSE_POLICY_ATTRIBUTION);
       assert.deepEqual(fake.pushes(), []);

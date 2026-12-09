@@ -22,7 +22,6 @@ export function VersionSelector({
   onVersionChange,
   compact = false,
 }: Readonly<VersionSelectorProps>) {
-  // Only one version exists — show disabled indicator
   if (latestVersion <= 1) {
     return (
       <Button
@@ -36,7 +35,6 @@ export function VersionSelector({
     );
   }
 
-  // DB versions from latestVersion down to 1
   const versions = Array.from(
     { length: latestVersion },
     (_, i) => latestVersion - i

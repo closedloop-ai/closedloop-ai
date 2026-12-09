@@ -16,7 +16,7 @@ import type {
 import { Result } from "@repo/api/src/types/result";
 import { type TransactionClient, withDb } from "@repo/database";
 import { withBranchProductReadSnapshot } from "@/app/branches/branch-product-read-snapshot";
-import { branchHasCloudEligibility } from "@/app/branches/cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "@/app/branches/branch-stored-gate-sql";
 import { isUuid } from "@/lib/is-uuid";
 import {
   decodeTimeIdCursor,
@@ -51,6 +51,7 @@ import {
   type GitHubThreadRow,
   mapGitHubThreadDtos,
 } from "./github/github-thread-read";
+import { storedThreadSurface } from "./stored-thread-surface";
 import { resolveSessionTraceCommentTarget } from "./trace-comment-target-lookup";
 
 export const COMMENT_LIST_DEFAULT_LIMIT = 50;
@@ -61,21 +62,10 @@ type ReadClient = Pick<
   "commentThread" | "commentAttachment" | "user" | "$queryRaw"
 >;
 
-/** `null` for a cursor this read did not mint; the caller answers 400. */
 export function decodeCommentListCursor(raw: string): TimeIdCursor | null {
   return decodeTimeIdCursor(raw, isUuid);
 }
 
-/**
- * Every thread on an artifact, with a Branch's GitHub threads on a list no
- * surface filters, oldest first, keyset-paged on `(createdAt, id)` with no cap
- * across pages. `limit` is clamped to
- * `[1, 100]`. An `artifactId` that is not an artifact in the org is resolved
- * as a session id the way the legacy session route resolves one (PLN-2121
- * decision 11), so MCP's accepted ids do not change. Listed on the session
- * surface, an artifact that is not a Session is resolved that way too, so it
- * answers what the legacy session route answered (ISS-11212 review).
- */
 export async function listArtifactComments(input: {
   viewer: CommentViewer;
   artifactId: string;
@@ -93,10 +83,8 @@ export async function listArtifactComments(input: {
   }
   const target = resolved.value;
   const liveState = input.liveState ?? createCommentLiveState(input.viewer);
-  const capabilities = await collectionCapabilities(
-    nativeCommentPolicyKey(target.artifactType),
-    liveState
-  );
+  const policyKey = nativeCommentPolicyKey(target.artifactType, input.surface);
+  const capabilities = await collectionCapabilities(policyKey, liveState);
   const githubCapabilities = listsGitHubThreads(target, input.surface)
     ? await collectionCapabilities(CommentPolicyKey.GithubBranch, liveState)
     : null;
@@ -125,11 +113,9 @@ export async function listArtifactComments(input: {
     const pageRows = rows.slice(0, limit);
     const last = pageRows.at(-1);
     const dtos = [
-      ...(await mapThreadDtos(
+      ...(await mapNativeThreadDtos(
         db,
-        input.viewer,
-        target,
-        capabilities,
+        { viewer: input.viewer, target, surface: input.surface, liveState },
         pageRows.flatMap((entry) => (entry.native ? [entry.row] : []))
       )),
       ...(githubCapabilities
@@ -168,7 +154,10 @@ export async function getThread(input: {
     return located;
   }
   const { target, source } = located.value;
-  if (source === ThreadSource.Github) {
+  if (
+    source === ThreadSource.Github &&
+    target.artifactType === CommentArtifactType.Branch
+  ) {
     const thread = listsGitHubThreads(target, undefined)
       ? await readGitHubThread(input, target)
       : null;
@@ -185,7 +174,6 @@ export async function getThread(input: {
   return thread ? Result.ok(thread) : Result.err(CommentErrorCode.NotFound);
 }
 
-/** A command's result as the unified thread DTO, read inside its transaction. */
 export function presentCommentThreadDto(input: {
   viewer: CommentViewer;
   target: CommentTarget;
@@ -203,15 +191,9 @@ export function presentCommentThreadDto(input: {
     if (!row) {
       return null;
     }
-    const capabilities = await collectionCapabilities(
-      nativeCommentPolicyKey(input.target.artifactType),
-      input.liveState
-    );
-    const [thread] = await mapThreadDtos(
+    const [thread] = await mapNativeThreadDtos(
       db,
-      input.viewer,
-      input.target,
-      capabilities,
+      { ...input, surface: input.target.surface },
       [row]
     );
     return thread ?? null;
@@ -255,25 +237,56 @@ async function mapThreadDtos(
   db: Pick<TransactionClient, "user">,
   viewer: CommentViewer,
   target: CommentTarget,
-  capabilities: CollectionCapabilities,
+  policy: { policyKey: CommentPolicyKey; capabilities: CollectionCapabilities },
   rows: readonly CommentThreadRow[]
 ): Promise<CommentThreadDto[]> {
   const authors = await loadCommentAuthors(db, target.organizationId, rows);
-  const context = {
-    viewerUserId: viewer.userId,
-    policyKey: nativeCommentPolicyKey(target.artifactType),
-    capabilities,
-    authors,
-  };
+  const context = { viewerUserId: viewer.userId, ...policy, authors };
   return rows.flatMap((row) => mapCommentThreadDto(row, context) ?? []);
 }
 
-/**
- * Runs a read against a target the product still serves. A Branch is read in
- * its product snapshot and must be cloud-eligible before and after the read,
- * as the trace-comment list has always checked it; `null` means not served.
- * A Session or a Document is served whenever it resolves in the org.
- */
+async function mapNativeThreadDtos(
+  db: Pick<TransactionClient, "user">,
+  read: {
+    viewer: CommentViewer;
+    target: CommentTarget;
+    surface: CommentSurface | undefined;
+    liveState: CommentLiveState;
+  },
+  rows: readonly CommentThreadRow[]
+): Promise<CommentThreadDto[]> {
+  const byPolicyKey = new Map<CommentPolicyKey, CommentThreadRow[]>();
+  for (const row of rows) {
+    const policyKey = nativeCommentPolicyKey(
+      read.target.artifactType,
+      storedThreadSurface(row) ?? read.surface
+    );
+    const group = byPolicyKey.get(policyKey);
+    if (group) {
+      group.push(row);
+    } else {
+      byPolicyKey.set(policyKey, [row]);
+    }
+  }
+  const dtos: CommentThreadDto[] = [];
+  for (const [policyKey, group] of byPolicyKey) {
+    const capabilities = await collectionCapabilities(
+      policyKey,
+      read.liveState
+    );
+    dtos.push(
+      ...(await mapThreadDtos(
+        db,
+        read.viewer,
+        read.target,
+        { policyKey, capabilities },
+        group
+      ))
+    );
+  }
+  return dtos;
+}
+
 export function readServedTarget<Value>(
   target: CommentTarget,
   read: (db: ReadClient) => Promise<Value>
@@ -306,11 +319,6 @@ function readServedBranch<Value>(
   });
 }
 
-/**
- * PLN-2122 Step 7: a Branch's GitHub threads are listed beside its native
- * ones. They are stored on no surface, so a surface-filtered list leaves them
- * out.
- */
 function listsGitHubThreads(
   target: CommentTarget,
   surface: CommentSurface | undefined
@@ -351,11 +359,6 @@ type ListedThreadRow =
   | { native: true; row: CommentThreadRow }
   | { native: false; row: GitHubThreadRow };
 
-/**
- * Both sources in the `(createdAt, id)` order each is read in. A thread id is
- * unique across sources, so the order is total, and a lowercase UUID string
- * compares as Postgres orders the `uuid` column.
- */
 function mergeThreadRows(
   nativeRows: readonly CommentThreadRow[],
   githubRows: readonly GitHubThreadRow[]
@@ -376,11 +379,6 @@ function mergeThreadRows(
   });
 }
 
-/**
- * Whether the artifact-id probe answers the list, or the id is resolved again
- * as a session id. Only a Session carries the session surface, so there any
- * other artifact falls through to the session lookup.
- */
 function answersListing(
   resolved: Result<CommentTarget, CommentErrorCode>,
   surface: CommentSurface | undefined

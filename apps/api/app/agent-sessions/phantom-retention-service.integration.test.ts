@@ -58,9 +58,6 @@ describeIfDb("phantomSessionWhere pending chunk guard", () => {
       const cutoff = new Date("2026-06-02T00:00:00.000Z");
 
       const result = await withDb((db) => {
-        // Chunk 0 commits inside the select→delete gap. Under READ COMMITTED
-        // the DELETE sees the marker, so the executed Prisma predicate — not
-        // the captured id list — is what has to spare the row.
         type SessionFindManyArgs = Parameters<
           typeof db.sessionDetail.findMany
         >[0];

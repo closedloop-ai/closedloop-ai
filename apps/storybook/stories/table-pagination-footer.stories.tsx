@@ -2,12 +2,6 @@ import { TablePaginationFooter } from "@repo/design-system/components/ui/table-p
 import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 
-/**
- * The shared paginated-table footer (ISS-4681): a `border-t` strip with an
- * optional `role="status"` range readout and the shared `TablePagination`
- * control. Used by My Tasks, Sessions, Branches, and the desktop list views so
- * one queue reads the same way on every surface.
- */
 const meta = {
   title: "Composites v1.0/Data Display/Tables/Table Pagination Footer",
   tags: ["deprecated"],
@@ -21,24 +15,17 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * Satisfies each story's `args` type. Every story renders through its own
- * stateful harness, so nothing reads this at runtime.
- */
 const DUMMY_PAGINATION_FOOTER_ARGS = {
   page: 0,
   totalPages: 1,
   onPageChange: () => undefined,
 };
 
-/** One page: the readout still states the range, and no controls render. */
 export const SinglePage: Story = {
   args: DUMMY_PAGINATION_FOOTER_ARGS,
   render: () => (
     <TablePaginationFooter
-      onPageChange={() => {
-        // Single page — the control renders nothing, so this never fires.
-      }}
+      onPageChange={() => {}}
       page={0}
       readout="Showing 1-12 of 12 tasks"
       totalPages={1}
@@ -46,7 +33,6 @@ export const SinglePage: Story = {
   ),
 };
 
-/** The common case: a range readout beside live page controls. */
 export const MultiPage: Story = {
   args: DUMMY_PAGINATION_FOOTER_ARGS,
   render: () => {
@@ -62,7 +48,6 @@ export const MultiPage: Story = {
   },
 };
 
-/** The result set was capped server-side, so the total is not the population. */
 export const WithTruncationNote: Story = {
   args: DUMMY_PAGINATION_FOOTER_ARGS,
   render: () => {
@@ -79,7 +64,6 @@ export const WithTruncationNote: Story = {
   },
 };
 
-/** No readout — a surface with no total it can state honestly. */
 export const ControlsOnly: Story = {
   args: DUMMY_PAGINATION_FOOTER_ARGS,
   render: () => {
@@ -94,10 +78,6 @@ export const ControlsOnly: Story = {
   },
 };
 
-/**
- * A readout long enough to wrap: the strip stacks below `sm` and the readout
- * must not squeeze the controls off the row.
- */
 export const LongReadout: Story = {
   args: DUMMY_PAGINATION_FOOTER_ARGS,
   render: () => {

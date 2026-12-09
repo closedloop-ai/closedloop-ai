@@ -1,11 +1,3 @@
-/**
- * ISS-11280 — branch-pinning coverage for
- * `backfill-unresolvable-pr-stubs-queries.ts` gaps: the revert statement's
- * "no row returned" fallback, and the private `limitSql` helper's two shapes
- * (a bound `LIMIT` vs `Prisma.empty`), asserted through the actual SQL
- * fragment `summarizeUnresolvableStubs` hands to `$queryRaw` — the only way
- * to observe `limitSql` from outside the module, since it is not exported.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({

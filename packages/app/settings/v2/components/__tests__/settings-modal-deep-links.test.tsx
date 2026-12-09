@@ -27,23 +27,10 @@ import {
 } from "../settings-dismissal";
 import { SettingsShell } from "../settings-shell";
 
-/**
- * ISS-8979 — the ISS-8362 deep-link contract survives modal presentation.
- *
- * ISS-8362 is DONE and shipped, so this is a compatibility surface: every link
- * that opened a panel as a page must open the same panel as a modal, the URL
- * must stay in step as the user moves between panels, and a link arriving cold
- * must have a defined surface to close back to.
- */
-
 const COLD: SettingsDismissal = { mode: SettingsDismissMode.Cold };
 
 const CLOSE_SETTINGS_NAME = /^Close settings$/;
 
-/**
- * Every id in the contract, so a panel added to `SETTINGS_PANEL_IDS` without a
- * deep link that reaches it fails here rather than in production.
- */
 const registry = createSettingsPanelRegistry(
   SETTINGS_PANEL_IDS.map((id) => fixturePanel(id))
 );
@@ -77,14 +64,11 @@ describe("settings modal deep links (ISS-8979)", () => {
     (panelId) => {
       const view = renderDeepLink({ panel: panelId });
 
-      // The panel the link named is the one that mounted…
       expect(screen.getByTestId(`panel-body-${panelId}`)).toBeInTheDocument();
-      // …inside the dialog, not as a page region…
       expect(screen.getByTestId("settings-shell")).toHaveAttribute(
         "role",
         "dialog"
       );
-      // …and the rail agrees about which one is current.
       expect(
         screen.getByRole("link", {
           name: new RegExp(`^${SETTINGS_PANEL_LABEL[panelId]}$`),
@@ -104,8 +88,6 @@ describe("settings modal deep links (ISS-8979)", () => {
   });
 
   it("carries a secondary intent through to the panel", () => {
-    // ISS-8362 AC3's typed Members-with-invite link. The panel receives the
-    // intent, so an older build that does not understand one still renders.
     const intentRegistry = createSettingsPanelRegistry([
       fixturePanel(SettingsPanelId.Members, {
         Panel: ({ intent }) => <div data-testid="members-intent">{intent}</div>,
@@ -154,8 +136,6 @@ describe("settings modal deep links (ISS-8979)", () => {
       })
     );
 
-    // A link copied mid-session reopens the same panel, which a local-state
-    // panel selection could not offer.
     await waitFor(() => {
       expect(nav.getCurrentHref()).toBe("/acme/settings?panel=members");
     });
@@ -188,9 +168,6 @@ describe("settings modal deep links (ISS-8979)", () => {
       expect(nav.getCurrentHref()).toContain("panel=members");
     });
 
-    // Re-render from the URL that click actually produced, then read the CLOSE
-    // control — a panel change that dropped `returnTo` would silently degrade
-    // the close target to the dashboard mid-session.
     view.rerender(
       shellAt(
         Object.fromEntries(
@@ -204,9 +181,6 @@ describe("settings modal deep links (ISS-8979)", () => {
   });
 
   it("gives a cold deep link a defined surface to close back to", () => {
-    // ISS-8979 AC: a link arriving with nothing behind it resolves to the
-    // dashboard rather than an empty backdrop. ISS-8370's close-to-Dashboard is
-    // exactly this case, not a competing rule.
     renderDeepLink({ panel: SettingsPanelId.Members });
 
     expect(
@@ -229,8 +203,6 @@ describe("settings modal deep links (ISS-8979)", () => {
     });
     coldView.unmount();
 
-    // The overlay case dismisses in place, so Back still means "the step before
-    // Settings was opened" rather than "reopen Settings".
     const overlayNav = newNav("/branches");
     function OverlayHost() {
       const [open, setOpen] = useState(true);

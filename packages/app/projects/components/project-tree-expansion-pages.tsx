@@ -13,7 +13,6 @@ import {
   hierarchyExpansionParentIds,
   mergeProjectTreeExpansionPages,
 } from "../../documents/lib/project-hierarchy-child-pages";
-import { useManualArtifactOrderingEnabled } from "../../shared/feature-flags/use-manual-artifact-ordering";
 import { useProjectArtifactHierarchyExpansion } from "../hooks/use-project-artifact-hierarchy-expansion";
 import {
   projectTreeExpansionParentIds,
@@ -28,28 +27,18 @@ export const ProjectTreeChildLoadState = {
 export type ProjectTreeChildLoadState =
   (typeof ProjectTreeChildLoadState)[keyof typeof ProjectTreeChildLoadState];
 
-/** Query state for one opened parent; retries re-run only its own child read. */
 export type ProjectTreeChildLoad = {
   state: ProjectTreeChildLoadState;
   retry: () => void;
 };
 
-/**
- * Resolves opened child continuations and each opened parent's load state,
- * without adding a query (or the API client it needs) to a list nothing opened.
- */
 export function useProjectTreeExpansionState(
   projectId: string,
-  tree: ProjectTreeDetailsResponse | undefined,
-  expandedArtifactIds: ReadonlySet<string>
+  tree: ProjectTreeDetailsResponse | undefined
 ) {
-  const enabled = useManualArtifactOrderingEnabled();
   const parentArtifactIds = useMemo(
-    () =>
-      enabled
-        ? hierarchyExpansionParentIds(tree, (id) => expandedArtifactIds.has(id))
-        : [],
-    [enabled, expandedArtifactIds, tree]
+    () => hierarchyExpansionParentIds(tree, includeEveryParent),
+    [tree]
   );
   const [pageState, setPageState] =
     useState<ExpansionPagesState>(EMPTY_PAGE_STATE);
@@ -61,10 +50,10 @@ export function useProjectTreeExpansionState(
     if (!tree) {
       return undefined;
     }
-    return enabled && current.pages.length > 0
+    return current.pages.length > 0
       ? mergeProjectTreeExpansionPages(tree, current.pages)
       : tree;
-  }, [current.pages, enabled, tree]);
+  }, [current.pages, tree]);
   const childLoadByParentId = useMemo(
     () =>
       new Map(
@@ -89,38 +78,19 @@ export function useProjectTreeExpansionState(
   return { childLoadByParentId, expandedTree, expansionLoader };
 }
 
-/**
- * The Project tree's expansion and child loading. Under manual ordering the
- * bounded, versioned, link-restorable owner holds expansion (ISS-12929 726-F5)
- * and each opened parent reports its child-page state (726-F6); flag off keeps
- * the generic view's own stored expansion, as main has it.
- */
 export function useProjectHierarchyLoading(
   projectId: string,
   tree: ProjectTreeDetailsResponse | undefined,
   persistenceKey: string | null
 ) {
-  const enabled = useManualArtifactOrderingEnabled();
   const storageKey = persistenceKey ? `${persistenceKey}:expansion` : null;
-  const [viewExpandedIds, setViewExpandedIds] =
-    useState<ReadonlySet<string>>(NO_EXPANDED_IDS);
-  const bounded = useProjectArtifactHierarchyExpansion(
-    enabled ? storageKey : null,
-    enabled ? tree : undefined
-  );
+  const bounded = useProjectArtifactHierarchyExpansion(storageKey, tree);
   const { childLoadByParentId, expandedTree, expansionLoader } =
-    useProjectTreeExpansionState(
-      projectId,
-      tree,
-      enabled ? bounded.expandedArtifactIds : viewExpandedIds
-    );
-  const expansion = enabled
-    ? { controlledExpansion: bounded.controlledExpansion }
-    : { onExpandedChange: setViewExpandedIds, expansionStorageKey: storageKey };
+    useProjectTreeExpansionState(projectId, tree);
+  const expansion = { controlledExpansion: bounded.controlledExpansion };
   return { childLoadByParentId, expandedTree, expansion, expansionLoader };
 }
 
-/** Loads bounded child-page continuations only when a hierarchy parent opens. */
 export function ProjectTreeExpansionPages({
   onPages,
   parentArtifactIds,
@@ -180,7 +150,9 @@ type ExpansionPagesState = {
   parentArtifactIds: readonly string[];
 };
 
-const NO_EXPANDED_IDS: ReadonlySet<string> = new Set();
+function includeEveryParent(): boolean {
+  return true;
+}
 
 const EMPTY_PAGE_STATE: ExpansionPagesState = {
   loadStates: [],

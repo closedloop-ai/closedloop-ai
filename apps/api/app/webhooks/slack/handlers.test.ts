@@ -6,10 +6,6 @@ import {
 } from "@repo/design-system/lib/vocabulary/priority-order";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// `withDb` runs the caller's callback against the mock client rather than
-// resolving a canned value, so each query's `where` predicate is executed and
-// can be asserted. Stubbing `withDb` itself would leave the org-scoping in
-// those predicates unpinned.
 const {
   mockWithDb,
   mockSlackIntegrationFindFirst,
@@ -73,10 +69,6 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// resolveSlackContext — exercised indirectly through the exported handlers
-// ---------------------------------------------------------------------------
-
 describe("resolveSlackContext (via handleCreateIdea)", () => {
   it("returns ephemeral when no SlackIntegration exists", async () => {
     mockSlackIntegrationFindFirst.mockResolvedValueOnce(null);
@@ -117,18 +109,12 @@ describe("resolveSlackContext (via handleCreateIdea)", () => {
         organizationId: "org-1",
       })
     );
-    // The user lookup is scoped to the org the SlackIntegration resolved to —
-    // a Slack user linked in another tenant must not match.
     expect(mockUserFindFirst).toHaveBeenCalledWith({
       where: { slackId: "U-USER", organizationId: "org-1" },
       select: { id: true },
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// parseCreateIdeaText — exercised indirectly through handleCreateIdea
-// ---------------------------------------------------------------------------
 
 describe("parseCreateIdeaText (via handleCreateIdea)", () => {
   function setupContext() {
@@ -172,9 +158,6 @@ describe("parseCreateIdeaText (via handleCreateIdea)", () => {
       payload({ text: "abcdefghijklmnopqrstuvwxyz" })
     );
 
-    // A single >20-char token with no second part means title="" via the else branch
-    // (parts.length === 1 so the heuristic falls through to title = trimmed,
-    //  projectId = null, then the no-projectId guard fires)
     expect(res.response_type).toBe("ephemeral");
     expect(res.text).toContain("project ID is required");
   });
@@ -203,10 +186,6 @@ describe("parseCreateIdeaText (via handleCreateIdea)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// handleCreateIdea
-// ---------------------------------------------------------------------------
-
 describe("handleCreateIdea", () => {
   function setupFullContext() {
     mockSlackIntegrationFindFirst.mockResolvedValueOnce({
@@ -226,8 +205,6 @@ describe("handleCreateIdea", () => {
     expect(res.response_type).toBe("ephemeral");
     expect(res.text).toContain("was not found");
     expect(res.text).toContain("cuid_abcdefghijklmnopqrst");
-    // The project is looked up by id AND org — an id belonging to another
-    // tenant must miss rather than resolve.
     expect(mockProjectFindUnique).toHaveBeenCalledWith({
       where: { id: "cuid_abcdefghijklmnopqrst", organizationId: "org-1" },
       select: { id: true },
@@ -298,10 +275,6 @@ describe("handleCreateIdea", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// handleGetStatus
-// ---------------------------------------------------------------------------
 
 describe("handleGetStatus", () => {
   function setupContext() {

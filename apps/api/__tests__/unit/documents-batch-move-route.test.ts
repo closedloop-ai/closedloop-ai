@@ -1,12 +1,3 @@
-/**
- * Route tests for POST /documents/batch-move (ISS-9158).
- *
- * The service is covered by `__tests__/documents/batch-move.integration.test.ts`.
- * This file pins the route's own contract: the wire response stays `string[]`,
- * a service `Result.err` maps to its 4xx (never a 500), and every moved
- * document leaves the same `projectId` activity event a single
- * `PUT /documents/:id` leaves — deleting the capture call must go red here.
- */
 import { Result, Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { documentBatchMoveService } from "@/app/documents/document-batch-move-service";
@@ -24,12 +15,6 @@ const mockDispatchAuditEvents = vi.hoisted(() => vi.fn());
 
 const DESKTOP_TOKEN = "desktop-session-token";
 
-// ISS-9466: `withAnyAuth` is NOT stubbed, so its real bearer dispatch runs.
-// The Clerk mock refuses a desktop bearer the way Clerk does, so moving the
-// route back to `withAuth` turns the desktop case below into a 401.
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 import { MOCK_TRANSACTION_CLIENT } from "@/__tests__/utils/mock-with-db";
 
 vi.mock("@repo/database", async (importOriginal) => ({
@@ -103,9 +88,6 @@ describe("POST /documents/batch-move", () => {
         before: SOURCE_PROJECT_ID,
         after: TARGET_PROJECT_ID,
       },
-      // Already in the target: the row was locked and rewritten but did not
-      // MOVE, so neither the receipt nor the ledger entry may name it
-      // (ISS-9465). The side-effect helper drops it before either.
       {
         artifactId: DOC_B,
         before: TARGET_PROJECT_ID,
@@ -146,8 +128,6 @@ describe("POST /documents/batch-move", () => {
       preserveProvenanceOmission: true,
     });
 
-    // ISS-9465 ruling 6. Literals, not the const they guard: a ledger value is
-    // hashed into an append-only chain and cannot be renamed later.
     const [auditEvents] = mockDispatchAuditEvents.mock.calls[0];
     expect(auditEvents).toEqual([
       expect.objectContaining({
@@ -262,12 +242,6 @@ describe("POST /documents/batch-move", () => {
     expect(mockCaptureBatchProjectChange).not.toHaveBeenCalled();
   });
 
-  /**
-   * ISS-10993, operator ruling (Cosimo Corrigan, 2026-09-23). This case asserted
-   * 200 until that ruling: the capture was swallowed and the move still
-   * answered success. Restore a `catch {}` around the capture and it returns
-   * 200 again and this fails.
-   */
   it("refuses the move when the capture cannot record its receipt", async () => {
     mockCaptureBatchProjectChange.mockRejectedValue(
       new Error("activity store down")

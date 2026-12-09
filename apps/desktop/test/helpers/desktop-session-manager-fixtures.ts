@@ -1,18 +1,3 @@
-/**
- * Shared fixtures for the `DesktopSessionManager` suites.
- *
- * Extracted when `desktop-session-manager.test.ts` crossed its grandfathered
- * line ceiling (ISS-5112): the browser sign-in tests moved to their own file and
- * both halves need the same manager, store, clock and loopback stubs. One copy
- * here rather than two drifting ones — the loopback stub in particular models
- * enough of the real ports (abort races, gated callbacks, timeout signals) that
- * a second hand-rolled version would not stay equivalent for long.
- *
- * Deliberately NOT a `*.test.ts` file: `scripts/run-node-tests.mjs` globs
- * `test/*.test.ts` non-recursively, so nothing in this directory is collected as
- * a suite of its own.
- */
-
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -44,11 +29,6 @@ import type { Deferred } from "../deferred.js";
 
 let tempRoot = "";
 
-/**
- * Register the per-test temp store root. Call once at module scope in each
- * suite that builds a manager: the store writes real files, so every test needs
- * its own directory and a guaranteed cleanup.
- */
 export function installTempRoot(): void {
   beforeEach(async () => {
     tempRoot = await fs.mkdtemp(
@@ -163,16 +143,7 @@ export function createManager(options?: {
   existingUser?: DesktopExistingUserDeps;
   reportAuthFailure?: DesktopSessionManagerDeps["reportAuthFailure"];
   beginSignInAnalytics?: DesktopSessionManagerDeps["beginSignInAnalytics"];
-  /**
-   * Override the keystore. The default one always succeeds; a suite covering an
-   * install that holds a session it CANNOT read back supplies one that fails.
-   */
   safeStorage?: SafeStorageLike;
-  /**
-   * Override the API-origin resolver. The default always answers; a suite
-   * covering an install whose persisted `apiOrigin` fails validation supplies
-   * one that throws, exactly as `normalizeAndValidateOrigin` does in production.
-   */
   resolveApiOrigin?: () => string;
   logDiagnostic?: (message: string) => void;
 }): { manager: DesktopSessionManager; store: DesktopSessionStore } {
@@ -203,11 +174,6 @@ export type ExistingUserStub = {
   state: { hasApiKey: boolean; dismissed: boolean; persistCalls: number };
 };
 
-/**
- * In-memory existing-user ports. They only derive the one-time sync prompt —
- * there is deliberately no seam that mints a session, so no auth transition can
- * sign the user back in on its own.
- */
 export function createExistingUserStub(options?: {
   hasApiKey?: boolean;
   dismissed?: boolean;
@@ -238,7 +204,6 @@ export function loopbackPkce(): DesktopPkce {
   };
 }
 
-/** Resolves null when the signal aborts — the fake listener's abort branch. */
 export function resolveOnAbort(signal: AbortSignal): Promise<null> {
   return new Promise((resolve) => {
     if (signal.aborted) {
@@ -252,14 +217,11 @@ export function resolveOnAbort(signal: AbortSignal): Promise<null> {
 export type LoopbackStubState = {
   descriptorThrows: boolean;
   listenerStartRejects: boolean;
-  /** When set, startLoopbackListener resolves only once this gate resolves. */
   listenerStartGate?: Deferred<void>;
   openShouldThrow: boolean;
-  /** When set, openExternal resolves only once this gate resolves. */
   openGate?: Deferred<void>;
   openCalls: string[];
   redeemResult: DesktopSessionResult<DesktopSessionTokens>;
-  /** When true, the redeem port rejects (models a thrown, not a typed failure). */
   redeemThrows: boolean;
   redeemCalls: number;
   redeemInputs: RedeemDesktopAuthorizationCodeInput[];
@@ -270,22 +232,14 @@ export type LoopbackStubState = {
   onRedeem?: () => void;
   closeCalls: number;
   waitCalls: number;
-  /** Value waitForCallback resolves with. A `{ code }` object models the real
-   *  callback; the harness never returns the top-level `null` (that is abort). */
   callbackValue: LoopbackCallback;
-  /** When set, waitForCallback resolves only once this gate resolves. */
   callbackGate?: Deferred<void>;
   onWait?: () => void;
-  /** When true, the injected callback-timeout timer fires (the callback loses). */
   timeoutFires: boolean;
   oauthState: string;
-  /** The `ms` ceilings handed to delayMs, in call order (ISS-5954 M3). */
   delayMsCalls: number[];
-  /** Race signal captured from the last delayMs call (timeout side). */
   timeoutSignal?: AbortSignal;
-  /** Race signal captured from the last waitForCallback call (callback side). */
   waitSignal?: AbortSignal;
-  /** Diagnostic messages captured from logDiagnostic (start-failure causes). */
   diagnostics: string[];
 };
 

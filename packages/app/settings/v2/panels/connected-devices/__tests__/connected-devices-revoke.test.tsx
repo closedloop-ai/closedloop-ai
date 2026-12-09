@@ -32,10 +32,6 @@ function listWith(sessionIds: readonly string[]) {
   });
 }
 
-/**
- * Answers the list read from a queue, so the refetch a successful revoke
- * triggers can return a DIFFERENT page than the first read did.
- */
 function stubList(pages: readonly ReturnType<typeof listWith>[]) {
   let index = 0;
   mockApiClient.get.mockImplementation((path: string) => {
@@ -99,9 +95,6 @@ describe("ConnectedDevicesPanel revoke outcomes", () => {
   });
 
   it("answers a refused current session with the sign-out sentence, not a failure", async () => {
-    // The route refuses the caller's own session with a 409 rather than trusting
-    // the client. A generic "that didn't work" would tell the user to retry
-    // something that can never succeed from here.
     stubList([listWith([REVOCABLE_SESSION_ID])]);
     mockApiClient.delete.mockRejectedValue(
       new ApiError("conflict", 409, {
@@ -151,7 +144,6 @@ describe("ConnectedDevicesPanel revoke outcomes", () => {
     await waitFor(() =>
       expect(revokeOutcome()).toBe(SettingsPanelDataState.Unavailable)
     );
-    // ...and it is a different render from either coded refusal above.
     expect(revokeOutcome()).not.toBe(BrowserSessionErrorCode.SessionNotFound);
   });
 });

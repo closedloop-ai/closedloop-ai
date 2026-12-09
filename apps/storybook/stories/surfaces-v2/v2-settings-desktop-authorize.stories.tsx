@@ -11,20 +11,11 @@ import { LivePage } from "./live-page";
 import { LIVE_ORG_SLUG, withLiveRoute } from "./live-route";
 import { SETTINGS_PATH } from "./settings-live-page";
 
-// ISS-11361 Target sidebar, entry 33 of 62: Desktop Authorize (Sign-in & connect flow).
-// The live route's own page
-// (`apps/app/.../[orgSlug]/settings/integrations/desktop/authorize/page.tsx`)
-// in the app frame: the consent card the desktop's sign-in opens in the
-// browser. The page is a server component that hands `DesktopAuthorizeConsent`
-// the URL's query and the org slug; `accountCreated` is false for a returning
-// user. Each story is one state the page reaches from its URL.
-
 const AUTHORIZE_PATH = `/${LIVE_ORG_SLUG}${SETTINGS_PATH}/integrations/desktop/authorize`;
 
 const GATEWAY_PUBLIC_KEY_PEM =
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAq7mXy0Lr2vQ9kJ4tW8bZcN1sF6hD3eP5gU0aYiRxT2o=\n-----END PUBLIC KEY-----";
 
-/** The query the desktop puts on the authorize link. */
 const AUTHORIZE_QUERY: Record<string, string> = {
   [DESKTOP_AUTHORIZE_QUERY_PARAMS.codeChallenge]:
     "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
@@ -46,7 +37,6 @@ function authorizeRoute(query: Record<string, string>) {
   };
 }
 
-/** What `page.tsx` renders for the URL the story is at. */
 function DesktopAuthorizePage() {
   const search = useSearchParamsValue();
   return (
@@ -89,12 +79,10 @@ export const Default: Story = {
   },
 };
 
-/** The link is missing the desktop's parameters. */
 export const IncompleteLink: Story = {
   parameters: authorizeRoute({}),
 };
 
-/** The link hands back to an address that is not the desktop's loopback. */
 export const InvalidRedirect: Story = {
   parameters: authorizeRoute({
     ...AUTHORIZE_QUERY,

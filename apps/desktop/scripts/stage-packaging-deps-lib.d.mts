@@ -1,10 +1,8 @@
-/** The subset of a package manifest the staging helpers read. */
 export type StagePackageManifest = {
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
 };
 
-/** One entry of the `dependencies` map from `pnpm list --prod --json --depth 0`. */
 export type InstalledDependency = {
   version?: string;
   resolved?: string;

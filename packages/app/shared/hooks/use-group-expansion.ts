@@ -124,15 +124,8 @@ function versionedExpansion(keys: readonly string[]): GroupExpansionStorage {
   };
 }
 
-/** Namespace every group-expansion key shares. */
 export const GROUP_EXPANSION_KEY_PREFIX = "table:expand:" as const;
 
-/**
- * A group-expansion key from a caller's base, or `null` when the base is `null`
- * (ISS-9726: nothing to persist under yet). Propagating the `null` rather than
- * interpolating it is the point — `table:expand:null-group-sections` would be a
- * real key shared by every organization.
- */
 export function groupExpansionKey(
   base: string | null,
   suffix: string

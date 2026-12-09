@@ -1,14 +1,3 @@
-/**
- * Branch coverage for `runRepositoryArtifactRelink` (ISS-11280), driven
- * directly against a fake transaction client. `service-relink.test.ts` covers
- * the happy path and the guarded-write throws through
- * `githubService.relinkBranchViewRepositoryCredential`; this file pins the
- * arms that entry point never reaches: candidate filtering, ambiguous active
- * identities, current-PR pointer validation and fallback, same-branch PR
- * number collisions, cross-branch/cross-org collisions that block a branch,
- * and the current-pointer ownership miss.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", async () => {
@@ -78,9 +67,6 @@ describe("runRepositoryArtifactRelink branch arms", () => {
       activeCandidate({ id: "repo-c" }),
     ]);
 
-    // One skip for the duplicate seen in the active list, one for the stale
-    // repository whose identity no longer resolves to a single active row.
-    // A third duplicate must not re-seed the identity as unambiguous.
     expect(result).toEqual(
       relinkResult({
         status: RepositoryArtifactRelinkStatus.Partial,
@@ -123,8 +109,6 @@ describe("runRepositoryArtifactRelink branch arms", () => {
       },
       select: { id: true, githubRepoId: true, fullName: true },
     });
-    // Only the stale-branch read: no active-repository collision read runs
-    // for an empty branch-name list.
     expect(tx.branchDetail.findMany.mock.calls).toEqual([
       [
         {
@@ -160,7 +144,6 @@ describe("runRepositoryArtifactRelink branch arms", () => {
         pullRequestRelinkedCount: 2,
       })
     );
-    // A null pointer is never validated against the database.
     expect(tx.pullRequestDetail.findFirst).not.toHaveBeenCalled();
     expect(tx.pullRequestDetail.findMany).toHaveBeenCalledWith({
       where: {
@@ -220,8 +203,6 @@ describe("runRepositoryArtifactRelink branch arms", () => {
         branchRelinkedCount: 1,
       })
     );
-    // Only the stale-detail read: an empty number list never queries the
-    // active repository for collisions.
     expect(tx.pullRequestDetail.findMany).toHaveBeenCalledTimes(1);
     expect(tx.pullRequestDetail.updateMany).not.toHaveBeenCalled();
     expect(tx.branchDetail.update.mock.calls).toEqual([
@@ -307,7 +288,6 @@ describe("runRepositoryArtifactRelink branch arms", () => {
       },
       select: { artifactId: true, branchName: true },
     });
-    // Colliding stale rows are never moved onto the active repository.
     expect(tx.pullRequestDetail.update).not.toHaveBeenCalled();
     expect(tx.pullRequestDetail.updateMany.mock.calls).toEqual([
       [
@@ -433,10 +413,6 @@ describe("runRepositoryArtifactRelink branch arms", () => {
     ]);
   });
 
-  // The pointer names a row a previous sweep already moved to the active
-  // repository, while the only stale row is not current. Keeping the validated
-  // pointer is what distinguishes it from the stale-`isCurrent` fallback,
-  // which here would find nothing and null the pointer.
   it("keeps a validated pointer instead of falling back to the stale current row", async () => {
     const tx = createRelinkTx({
       staleBranches: [
@@ -493,10 +469,6 @@ describe("runRepositoryArtifactRelink branch arms", () => {
     ]);
   });
 
-  // The stale read and the collision read are separate statements, so a
-  // concurrent relink can move a row between them and the collision read
-  // returns that same row. It is the row itself, not a collision: it is
-  // relinked (idempotently), never counted as skipped or blocking.
   it("does not treat the stale row itself as its own PR number collision", async () => {
     const tx = createRelinkTx({
       stalePrDetails: [{ id: "pr-moved", isCurrent: true, number: 5 }],

@@ -9,8 +9,6 @@ import { PullRequestLabelSyncStatus } from "./pull-request-label-sync-status.ts"
 export const DesktopGithubPullRequestApiPath = {
   PullRequest: "/desktop/github/pull-request",
   PullRequestUpdatePrefix: "/desktop/github/pull-request/",
-  LegacyGatewayPullRequest: "/api/gateway/git/pr",
-  LegacyGatewayGitUser: "/api/gateway/git/user",
 } as const;
 export type DesktopGithubPullRequestApiPath =
   (typeof DesktopGithubPullRequestApiPath)[keyof typeof DesktopGithubPullRequestApiPath];
@@ -65,9 +63,7 @@ export const DesktopGithubPullRequestReason = {
   AuthorizationDenied: "authorization_denied",
   RepositoryUnavailable: "repository_unavailable",
   BranchUnavailable: "branch_unavailable",
-  /** Requested pull request number is not visible to the authenticated user. */
   PullRequestUnavailable: "pull_request_unavailable",
-  /** GitHub reports an existing or ambiguous pull request for this head. */
   PullRequestAlreadyExists: "pull_request_already_exists",
   ValidationFailed: "validation_failed",
   ProviderRejected: "provider_rejected",

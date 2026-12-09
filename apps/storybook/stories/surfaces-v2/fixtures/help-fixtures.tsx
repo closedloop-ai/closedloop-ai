@@ -33,10 +33,7 @@ export const docsNavFixture: readonly DocsHelpNavGroup[] = [
   },
   {
     group: "Concepts",
-    pages: [
-      { path: "concepts/artifacts", title: "Artifacts" },
-      { path: "concepts/packs", title: "Packs" },
-    ],
+    pages: [{ path: "concepts/artifacts", title: "Artifacts" }],
   },
   {
     group: "Integrations",

@@ -4,17 +4,6 @@ import { organizationsService } from "@/app/organizations/service";
 import { usersService } from "@/app/users/service";
 import { handleOrganizationMembershipCreated } from "@/app/webhooks/auth/auth-hooks";
 
-/**
- * PRD-532 M9 (PR-J) contract: when an invitee accepts a real Clerk org
- * invitation, Clerk fires `organizationMembership.created`, and the auth webhook
- * must sync a durable MEMBER into the EXISTING org (never a new org-of-one).
- *
- * This is a fast, DB-free unit test that pins the sync guarantee at the handler
- * boundary. The DB-backed happy path (and the webhook-ordering tolerance via
- * `findOrCreateByClerkId`) is additionally covered in
- * `apps/api/__tests__/multi-org-webhooks.test.ts`.
- */
-
 vi.mock("@repo/analytics/server", () => ({
   analytics: {
     identify: vi.fn(),
@@ -98,13 +87,11 @@ describe("organizationMembership.created (invitation accepted)", () => {
       buildAcceptedInvitationMembership()
     );
 
-    // The invitee is attached to the pre-existing org resolved by clerk org id.
     expect(organizationsService.findOrCreateByClerkId).toHaveBeenCalledWith(
       CLERK_ORG_ID,
       expect.objectContaining({ id: CLERK_ORG_ID })
     );
 
-    // A durable MEMBER row is upserted for the invitee, scoped to that org.
     expect(usersService.upsertByClerkIdAndOrg).toHaveBeenCalledWith(
       expect.objectContaining({
         clerkId: "user_clerk_invited",

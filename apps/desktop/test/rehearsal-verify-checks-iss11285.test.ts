@@ -1,8 +1,3 @@
-/**
- * @file rehearsal-verify-checks-iss11285.test.ts
- * @description ISS-11285 — the id sample in a violation message is capped at
- * ten ids and marks the truncation with a trailing ellipsis.
- */
 import { describe, expect, it } from "vitest";
 import {
   collectRehearsalViolations,

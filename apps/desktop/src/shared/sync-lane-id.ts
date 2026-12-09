@@ -1,4 +1,3 @@
-/** Desktop-to-cloud sync lanes in burn-down emission order. */
 export const SyncLaneId = {
   SessionMetadata: "session_metadata",
   InvocationParts: "invocation_parts",

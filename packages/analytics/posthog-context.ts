@@ -12,12 +12,6 @@ const contexts = new WeakMap<
   { context: BrowserAnalyticsContext; stamp: BeforeSend }
 >();
 
-/**
- * ISS-12555: stamp each event after persistence/caller properties are merged.
- * Config survives reset; nothing is registered in shared cookies or profiles.
- * The provider initializes synchronously with automatic pageviews disabled,
- * so its first child can install this before any descendant capture.
- */
 export function installBrowserAnalyticsContext(
   client: AnalyticsClient,
   context: BrowserAnalyticsContext

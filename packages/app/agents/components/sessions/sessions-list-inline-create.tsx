@@ -58,11 +58,6 @@ function SessionsInlineCreateRow({
   }
   return (
     <TableInlineCreateRow
-      // `activeContext !== null` FIRST: the ungrouped row's context is `{}`, so
-      // optional chaining off a null active context compared `undefined ===
-      // undefined` on both halves and reported the row active before anything
-      // was activated — the input replaced the "Add session" affordance on first
-      // paint and there was no way back to it.
       active={
         activeContext !== null && activeContext.groupKey === context.groupKey
       }

@@ -2,10 +2,11 @@ import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAnchorRevealWhenEditorReady } from "../use-anchor-reveal-when-editor-ready";
 
-const scrollToAnchor = vi.hoisted(() => vi.fn());
-vi.mock("@repo/collaboration/client/scroll-to-anchor", () => ({
-  scrollToAnchor,
-}));
+const scrollToAnchor = vi.fn();
+
+function revealOf(threadId: string): () => void {
+  return () => scrollToAnchor(threadId);
+}
 
 describe("useAnchorRevealWhenEditorReady", () => {
   beforeEach(() => {
@@ -15,7 +16,7 @@ describe("useAnchorRevealWhenEditorReady", () => {
   it("scrolls at once when the editor already has content", () => {
     const { result } = renderHook(() => useAnchorRevealWhenEditorReady(true));
 
-    result.current("thread-1");
+    result.current(revealOf("thread-1"));
 
     expect(scrollToAnchor).toHaveBeenCalledExactlyOnceWith("thread-1");
   });
@@ -26,7 +27,7 @@ describe("useAnchorRevealWhenEditorReady", () => {
       { initialProps: { ready: false } }
     );
 
-    result.current("thread-1");
+    result.current(revealOf("thread-1"));
     expect(scrollToAnchor).not.toHaveBeenCalled();
 
     rerender({ ready: true });
@@ -43,8 +44,8 @@ describe("useAnchorRevealWhenEditorReady", () => {
       { initialProps: { ready: false } }
     );
 
-    result.current("thread-1");
-    result.current("thread-2");
+    result.current(revealOf("thread-1"));
+    result.current(revealOf("thread-2"));
     rerender({ ready: true });
 
     expect(scrollToAnchor).toHaveBeenCalledExactlyOnceWith("thread-2");

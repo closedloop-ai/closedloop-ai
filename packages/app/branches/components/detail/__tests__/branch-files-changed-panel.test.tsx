@@ -8,6 +8,7 @@ import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { makeBranchDetail } from "../../../__tests__/branch-fixtures";
+import { BRANCH_FILES_LOADING_LABEL } from "../../../lib/branches-list-loading-labels";
 import { BranchFilesChangedPanel } from "../branch-files-changed-panel";
 
 vi.mock("../../../hooks/use-branch-selected-pull-request-files", () => ({
@@ -150,6 +151,25 @@ describe("BranchFilesChangedPanel", () => {
       />
     );
     expect(screen.getByText("2 verified files")).toBeInTheDocument();
+  });
+
+  it("announces the files' read once and draws file-row bars outside the status (ISS-14605)", () => {
+    render(
+      <BranchFilesChangedPanel
+        branchId="branch-1"
+        detail={selectedDetail()}
+        filesLoading
+      />
+    );
+
+    const status = screen.getByRole("status", {
+      name: BRANCH_FILES_LOADING_LABEL,
+    });
+    expect(status.closest("[aria-busy]")).toBeNull();
+    const busy = document.querySelector("[aria-busy='true']");
+    expect(busy).toHaveClass("list-loading-shimmer");
+    expect(busy?.querySelectorAll(".bq-file")).toHaveLength(4);
+    expect(busy?.firstElementChild).toHaveAttribute("aria-hidden", "true");
   });
 
   it("distinguishes a complete known-empty file set from unavailability", () => {

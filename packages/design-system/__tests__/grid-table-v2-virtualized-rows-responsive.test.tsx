@@ -11,8 +11,8 @@ const ROWS: Row[] = Array.from({ length: ROW_COUNT }, (_, index) => ({
   id: `row-${index}`,
   name: `Row ${index}`,
 }));
-const COLUMNS = [{ id: "status", label: "Status" }];
-const WIDE_TEMPLATE = "200px 120px";
+const NAME_ONLY_COLUMNS: never[] = [];
+const NAME_ONLY_TEMPLATE = "200px";
 afterEach(() => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
@@ -39,9 +39,9 @@ function renderResponsiveGrid() {
   const scroller = mountScroller();
   const view = render(
     <GridTableV2<Row>
-      columns={COLUMNS}
+      columns={NAME_ONLY_COLUMNS}
       getRowId={(row) => row.id}
-      gridTemplateColumns={WIDE_TEMPLATE}
+      gridTemplateColumns={NAME_ONLY_TEMPLATE}
       items={ROWS}
       leadingLabel="Artifact"
       mode="auto"
@@ -106,9 +106,9 @@ describe("[DT-03][DT-05] GridTableV2 virtualization across responsive projection
     const scroller = mountScroller();
     render(
       <GridTableV2<Row>
-        columns={COLUMNS}
+        columns={NAME_ONLY_COLUMNS}
         getRowId={(row) => row.id}
-        gridTemplateColumns={WIDE_TEMPLATE}
+        gridTemplateColumns={NAME_ONLY_TEMPLATE}
         items={ROWS}
         leadingLabel="Artifact"
         mode="compact"

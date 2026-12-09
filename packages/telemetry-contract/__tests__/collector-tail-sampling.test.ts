@@ -23,7 +23,6 @@ const committedFragment = readFileSync(FRAGMENT_PATH, "utf-8");
 const messagesOf = (findings: CollectorGuardFinding[]): string =>
   findings.map((finding) => finding.message).join("\n");
 
-/** Strips the trailing baseline policy block from a rendered fragment. */
 const BASELINE_POLICY_BLOCK = new RegExp(
   `\\s+- name: ${CollectorTailSamplingPolicy.policyNames.baseline}[\\s\\S]*$`
 );
@@ -101,21 +100,12 @@ describe("collector tail-sampling codegen", () => {
       policies,
       CollectorTailSamplingPolicy.policyNames.slow
     );
-    // Literals, written independently of both the fragment and the policy
-    // module: ISS-9254 measured 240s off cl-desktop trace durations, and a
-    // fragment that renders anything else must fail here rather than agree with
-    // whatever the SSOT was last edited to say.
     expect(slow.latency).toEqual({ threshold_ms: 240_000 });
     expect(slow.numeric_attribute).toBeUndefined();
     expect(slow.probabilistic).toBeUndefined();
   });
 
   it("keeps the slow threshold inside the decision window so keep-slow can fire", () => {
-    // A desktop activity root is exported when it closes, so one that outlives
-    // the decision window is voted on before it arrives and only its children —
-    // spanning at most the buffering window — are in the buffer. A threshold at
-    // or above the window therefore leaves keep-slow configured, green, and
-    // permanently silent on this producer. 240s vs 310s.
     expect(CollectorTailSamplingPolicy.slowTraceLatencyThresholdMs).toBe(
       240_000
     );
@@ -125,9 +115,6 @@ describe("collector tail-sampling codegen", () => {
   });
 
   it("buffers for the desktop activity-window cap plus export slack", () => {
-    // 310 = 300s DESKTOP_ACTIVITY_ROOT_MAX_AGE_MS + 10s. Pinned as literals so
-    // a change to either half has to be argued for here; ISS-9254 accepted the
-    // 14.9% of roots that still outlive 310s as a measured limit, not a bug.
     expect(CollectorTailSamplingPolicy.decisionWaitSeconds).toBe(310);
     expect(CollectorTailSamplingPolicy.decisionWaitSeconds).toBe(300 + 10);
   });

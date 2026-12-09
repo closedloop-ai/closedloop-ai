@@ -16,28 +16,19 @@ import {
   DOC_SYNC_FLOATING_TOOLBAR_KEY,
   DocSyncFloatingToolbar,
 } from "../client/doc-sync-floating-toolbar";
+import { DocSyncToolbarLabel } from "../client/doc-sync-floating-toolbar-labels";
 import { installJsdomLayoutStubs } from "./support/jsdom-layout-stubs";
 
-/** PLN-2189 T-2.9 / AC-014: the selection toolbar on doc-sync. */
-const docSyncProbe = vi.hoisted(() => ({ onDocSync: true }));
-
-vi.mock("../client/doc-sync-room", () => ({
-  useIsOnDocSync: () => docSyncProbe.onDocSync,
-}));
-
-/** Liveblocks' `FloatingToolbar` labels, which the doc-sync one reuses. */
 const FORMATTING_CONTROLS = [
-  "Bold",
-  "Italic",
-  "Underline",
-  "Strikethrough",
-  "Inline code",
+  DocSyncToolbarLabel.Bold,
+  DocSyncToolbarLabel.Italic,
+  DocSyncToolbarLabel.Underline,
+  DocSyncToolbarLabel.Strikethrough,
+  DocSyncToolbarLabel.InlineCode,
 ];
 
-/** A focusable control elsewhere on the page, outside the toolbar. */
 const OUTSIDE_INPUT_TEST_ID = "outside-input";
 
-/** The editor's scrolling ancestor, as the document canvas is on the page. */
 const SCROLLER_TEST_ID = "scroller";
 
 const cleanups: (() => void)[] = [];
@@ -48,12 +39,20 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) {
     cleanup();
   }
-  docSyncProbe.onDocSync = true;
   vi.restoreAllMocks();
 });
 
 describe("DocSyncFloatingToolbar", () => {
-  it("shows the formatting controls, and no Comment control, for a selection under a DocSyncRoom", async () => {
+  it("renders nothing before the editor exists", () => {
+    const { container } = render(
+      <DocSyncFloatingToolbar editor={null} onAddComment={vi.fn()} />
+    );
+
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+  });
+
+  it("shows the formatting controls, and no Comment control without an Add Comment handler, for a selection", async () => {
     const editor = await mountEditor();
 
     expect(DOC_SYNC_FLOATING_TOOLBAR_KEY.get(editor.state)).toBeDefined();
@@ -61,18 +60,34 @@ describe("DocSyncFloatingToolbar", () => {
 
     const toolbar = await screen.findByRole(
       "toolbar",
-      { name: "Floating toolbar" },
+      { name: DocSyncToolbarLabel.Toolbar },
       { timeout: 2000 }
     );
     for (const name of FORMATTING_CONTROLS) {
       expect(within(toolbar).getByRole("button", { name })).toBeVisible();
     }
-    // The text-style control.
     expect(within(toolbar).getByRole("combobox")).toBeVisible();
     expect(
-      within(toolbar).queryByRole("button", { name: "Add a comment" })
+      within(toolbar).queryByRole("button", {
+        name: DocSyncToolbarLabel.AddComment,
+      })
     ).toBeNull();
-    expect(within(toolbar).queryByText("Comment")).toBeNull();
+    expect(within(toolbar).queryByText(DocSyncToolbarLabel.Comment)).toBeNull();
+  });
+
+  it("adds the Comment control when the unified comments hand it Add Comment (PLN-2187 AC-008)", async () => {
+    const onAddComment = vi.fn();
+    const editor = await mountEditor(undefined, onAddComment);
+    await selectFirstWord(editor);
+
+    const comment = within(await findToolbar()).getByRole("button", {
+      name: DocSyncToolbarLabel.Comment,
+    });
+    act(() => {
+      fireEvent.click(comment);
+    });
+
+    expect(onAddComment).toHaveBeenCalledTimes(1);
   });
 
   it("hides when focus leaves the editor for a control outside the toolbar", async () => {
@@ -91,11 +106,9 @@ describe("DocSyncFloatingToolbar", () => {
     const editor = await mountEditor();
     await selectFirstWord(editor);
     const bold = within(await findToolbar()).getByRole("button", {
-      name: "Bold",
+      name: DocSyncToolbarLabel.Bold,
     });
 
-    // Focus first with no mousedown, so tiptap's click guard cannot be what
-    // keeps the menu open.
     act(() => {
       bold.focus();
     });
@@ -108,7 +121,7 @@ describe("DocSyncFloatingToolbar", () => {
 
     expect(editor.isActive("bold")).toBe(true);
     expect(
-      screen.getByRole("toolbar", { name: "Floating toolbar" })
+      screen.getByRole("toolbar", { name: DocSyncToolbarLabel.Toolbar })
     ).toBeVisible();
   });
 
@@ -135,16 +148,17 @@ describe("DocSyncFloatingToolbar", () => {
     );
     await selectRange(editor, 8, 13);
     const toolbar = await findToolbar();
-    const bold = () => within(toolbar).getByRole("button", { name: "Bold" });
+    const bold = () =>
+      within(toolbar).getByRole("button", { name: DocSyncToolbarLabel.Bold });
     const textStyle = () => within(toolbar).getByRole("combobox");
     expect(bold()).toHaveAttribute("aria-pressed", "true");
-    expect(textStyle()).toHaveTextContent("Text");
+    expect(textStyle()).toHaveTextContent(DocSyncToolbarLabel.Text);
 
     await selectRange(editor, 14, 19);
     expect(bold()).toHaveAttribute("aria-pressed", "false");
 
     await selectRange(editor, 1, 6);
-    expect(textStyle()).toHaveTextContent("Heading 1");
+    expect(textStyle()).toHaveTextContent(DocSyncToolbarLabel.Heading1);
   });
 
   it("repositions on the editor's scrolling ancestor, not only the window", async () => {
@@ -161,19 +175,39 @@ describe("DocSyncFloatingToolbar", () => {
     expect(scrollerListeners).toHaveLength(1);
   });
 
-  it("renders nothing outside a DocSyncRoom, where the Liveblocks toolbar mounts", async () => {
-    docSyncProbe.onDocSync = false;
-    const editor = await mountEditor();
-
+  it("repositions on the window, and on no element, when the editor has no scrolling ancestor", async () => {
+    const elementAdd = vi.spyOn(HTMLElement.prototype, "addEventListener");
+    const windowAdd = vi.spyOn(globalThis.window, "addEventListener");
+    const windowRemove = vi.spyOn(globalThis.window, "removeEventListener");
+    const editor = await mountEditor(undefined, undefined, false);
     await selectFirstWord(editor);
 
-    // No bubble menu is registered, so no selection can ever show one.
-    expect(DOC_SYNC_FLOATING_TOOLBAR_KEY.get(editor.state)).toBeUndefined();
-    expect(screen.queryByRole("toolbar")).toBeNull();
+    const toolbar = await findToolbar();
+    for (const name of FORMATTING_CONTROLS) {
+      expect(within(toolbar).getByRole("button", { name })).toBeVisible();
+    }
+    // The flip and shift boundary is set only for an element scroll target,
+    // so the menu's listener staying on the window also means no boundary.
+    const onWindow = scrollListeners(windowAdd.mock.calls);
+    expect(onWindow).not.toHaveLength(0);
+    expect(
+      scrollListeners(windowRemove.mock.calls).filter((listener) =>
+        onWindow.includes(listener)
+      )
+    ).toEqual([]);
+    expect(
+      scrollListeners(elementAdd.mock.calls).filter((listener) =>
+        onWindow.includes(listener)
+      )
+    ).toEqual([]);
   });
 });
 
-async function mountEditor(content = "<p>Hello world</p>") {
+async function mountEditor(
+  content = "<p>Hello world</p>",
+  onAddComment?: () => void,
+  inScroller = true
+) {
   const mounted: { editor: Editor | null } = { editor: null };
   function Harness() {
     const editor = useEditor({
@@ -184,10 +218,14 @@ async function mountEditor(content = "<p>Hello world</p>") {
     mounted.editor = editor;
     return (
       <>
-        <div data-testid={SCROLLER_TEST_ID} style={{ overflowY: "auto" }}>
+        {inScroller ? (
+          <div data-testid={SCROLLER_TEST_ID} style={{ overflowY: "auto" }}>
+            <EditorContent editor={editor} />
+          </div>
+        ) : (
           <EditorContent editor={editor} />
-        </div>
-        <DocSyncFloatingToolbar editor={editor} />
+        )}
+        <DocSyncFloatingToolbar editor={editor} onAddComment={onAddComment} />
         <input data-testid={OUTSIDE_INPUT_TEST_ID} />
       </>
     );
@@ -205,7 +243,7 @@ async function mountEditor(content = "<p>Hello world</p>") {
 function findToolbar() {
   return screen.findByRole(
     "toolbar",
-    { name: "Floating toolbar" },
+    { name: DocSyncToolbarLabel.Toolbar },
     { timeout: 2000 }
   );
 }
@@ -219,4 +257,10 @@ async function selectRange(editor: Editor, from: number, to: number) {
     editor.chain().focus().setTextSelection({ from, to }).run();
     await Promise.resolve();
   });
+}
+
+function scrollListeners(calls: readonly (readonly unknown[])[]) {
+  return calls
+    .filter(([type]) => type === "scroll")
+    .map(([, listener]) => listener);
 }

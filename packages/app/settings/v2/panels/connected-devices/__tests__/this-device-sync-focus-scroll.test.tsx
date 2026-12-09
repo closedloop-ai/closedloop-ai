@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * Where a reader sent to this section LANDS.
- *
- * The section is taller than the dialog's scroller — four option cards at four
- * comparison rows each — so which box is aligned, and to which edge, decides
- * whether the reader arrives at the question or in the middle of it with the
- * Save control below the fold.
- */
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import {
   SettingsLocalDeviceReason,
@@ -31,8 +22,6 @@ describe("ThisDeviceSyncSection landing position", () => {
 
   beforeEach(() => {
     scrolled = [];
-    // jsdom implements no layout, so `scrollIntoView` is absent rather than
-    // inert: the spy is what makes the call observable at all.
     Element.prototype.scrollIntoView = vi.fn(function (
       this: Element,
       options?: boolean | ScrollIntoViewOptions
@@ -49,11 +38,7 @@ describe("ThisDeviceSyncSection landing position", () => {
 
     await waitFor(() => expect(scrolled).toHaveLength(1));
     const [call] = scrolled;
-    // `start`, never `center`: centring a box taller than the viewport lands the
-    // reader mid-section with the Save control below the fold.
     expect(call.options.block).toBe("start");
-    // The labelled REGION, so the heading the reader was sent to read is on
-    // screen — not the options div nested below it.
     expect(call.element.tagName).toBe("SECTION");
     expect(call.element).toContainElement(
       screen.getByRole("heading", { name: SECTION_HEADING })

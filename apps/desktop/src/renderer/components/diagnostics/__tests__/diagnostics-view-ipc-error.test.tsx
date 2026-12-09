@@ -1,15 +1,3 @@
-/**
- * ISS-7599: the diagnostics load catch renders the caught message. ISS-10004
- * moved this body behind the `diagnostics-complete-surface` gate without
- * changing it; `diagnostics-both-host-contract.test.tsx` asserts the same
- * contract on the surface branch. Its read
- * crosses `ipcRenderer.invoke`, so an untreated catch shows the user the
- * private `getDiagnostics` channel name on the one screen they were sent to
- * because something else was already broken.
- *
- * The tabs and the page shell are mocked to markers — this asserts the view's
- * failure-message contract, not the diagnostics tab render graph.
- */
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";

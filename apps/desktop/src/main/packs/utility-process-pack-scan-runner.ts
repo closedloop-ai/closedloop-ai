@@ -1,25 +1,10 @@
-/**
- * @file utility-process-pack-scan-runner.ts — main-process driver for the
- * pure-compute pack-scan utilityProcess (FEA-3628).
- *
- * Runs in the MAIN process (the only place `utilityProcess.fork` is allowed);
- * the db-host owns the DB read (recent project roots) and the DB write (plan
- * replay), while this runner owns only the request/response cycle with the
- * worker that does the CPU-heavy scan. The pack-scan coordinator drives one
- * request at a time, so a single child is reused across a burst of scans and
- * torn down on failure/timeout or once it has sat idle for
- * `HELPER_IDLE_TEARDOWN_MS`.
- *
- * Mirrors `collectors/engine/utility-process-historical-parse-runner.ts`.
- */
-
 import { fileURLToPath } from "node:url";
-import electron from "electron";
 import {
   createIdleTeardownTimer,
   HELPER_IDLE_TEARDOWN_MS,
   type IdleTeardownTimer,
 } from "../util/idle-teardown-timer.js";
+import { forkElectronUtilityProcess } from "../utility-process/electron-utility-process-fork.js";
 import type { DefinitionScanRoots } from "./definition-discovery.js";
 import {
   type DefinitionWire,
@@ -37,7 +22,6 @@ import {
 } from "./pack-scan-worker-protocol.js";
 import type { PackScanComputeResult } from "./pack-scanner.js";
 
-const { utilityProcess } = electron;
 const DEFAULT_SCAN_TIMEOUT_MS = 5 * 60_000;
 const WORKER_STDIO: WorkerStdio = ["ignore", "ignore", "pipe"];
 
@@ -50,12 +34,6 @@ type PendingBase = {
   child: PackScanWorkerProcess;
 };
 
-/**
- * An in-flight request, tagged with the request TYPE it was sent as. The tag is
- * what lets a response be matched to the shape its caller is waiting on: a
- * `computed` reply arriving for a pending `definitions` request is a protocol
- * violation, not a result, and must reject rather than resolve the wrong type.
- */
 type PendingScan = PendingBase &
   (
     | {
@@ -68,13 +46,6 @@ type PendingScan = PendingBase &
       }
   );
 
-/**
- * The worker's answer to a definitions request (ISS-5274).
- *
- * `omitted` is the complete-or-fall-back signal: the walk succeeded but the
- * payload exceeded the wire budget, so the caller must run the full on-host
- * walk instead. It is NOT an error — the child stays alive and healthy.
- */
 export type DefinitionsComputeOutcome =
   | { omitted: false; definitions: DefinitionWire[] }
   | { omitted: true; reason: string };
@@ -104,18 +75,10 @@ type PackScanWorkerFork = (
 ) => PackScanWorkerProcess;
 
 export type PackScanRunner = {
-  /** Run one pure-compute scan in the worker and return its serializable plan. */
   computeScan(recentProjectRoots: string[]): Promise<PackScanComputeResult>;
-  /**
-   * Walk the db-host-resolved scan roots in the worker and return the folded
-   * definitions (ISS-5274). REQUIRED, not optional: an optional member would
-   * let a call site silently skip the offload and leave the walk on the
-   * db-host with every test still green.
-   */
   computeDefinitions(
     scanRoots: DefinitionScanRoots
   ): Promise<DefinitionsComputeOutcome>;
-  /** Reject any in-flight scan and tear down the worker. */
   stop(): void;
 };
 
@@ -191,12 +154,6 @@ class UtilityProcessPackScanRunner implements PackScanRunner {
     );
   }
 
-  /**
-   * Validate, send, and await one worker request. Shared by both request types
-   * so the timeout/teardown/postMessage-failure handling cannot drift between
-   * them; the caller supplies only how to build its request and how to tag the
-   * pending entry with the payload type it expects back.
-   */
   private dispatch<T>(
     buildRequest: (requestId: string) => unknown,
     toPending: (
@@ -377,8 +334,6 @@ class UtilityProcessPackScanRunner implements PackScanRunner {
         pending.reject(mismatchedResponseError(response.type, pending.kind));
         return;
       }
-      // Not a failure: the walk ran, the payload was too large to ship. The
-      // child stays alive and the caller falls back to the on-host walk.
       pending.resolve({ omitted: true, reason: response.reason });
       return;
     }
@@ -436,5 +391,5 @@ function forkPackScanWorker(
   args: string[],
   options: { serviceName: string; stdio: typeof WORKER_STDIO }
 ): PackScanWorkerProcess {
-  return utilityProcess.fork(modulePath, args, options);
+  return forkElectronUtilityProcess(modulePath, args, options);
 }

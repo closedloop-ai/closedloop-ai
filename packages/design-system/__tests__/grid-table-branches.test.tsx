@@ -1,17 +1,3 @@
-/**
- * ISS-11299 — branch coverage for `GridTable` (v1, `components/ui/grid-table.tsx`)
- * that the existing suites (`grid-table.test.tsx`, `grid-table-pinned-lead.test.tsx`)
- * do not exercise: the resize-width fallback chain, group collapse/expand state,
- * the inline `handleCellKeyDown` keyboard contract this file keeps its own copy
- * of (distinct from `GridTableV2`'s), the leading-utility nav entry point, the
- * roving-tabindex "still valid" retention branch, every guard inside the row
- * click handler, the card-list group-collapse branch, and the standalone
- * `GridTableCell` primitive's colIndex-less role suppression.
- *
- * Every test asserts DOM/aria/callback-argument outcomes that fail under the
- * mutation of the branch it targets — never an execute-only render.
- */
-
 import {
   GridTable,
   GridTableCell,
@@ -35,7 +21,6 @@ const COLUMNS: GridTableColumn[] = [
 
 const TEMPLATE = "minmax(200px, 1fr) 160px 160px";
 
-/** Any resize handle, whatever width its name currently states. */
 const ANY_OWNER_RESIZE_HANDLE = /^Resize Owner column,/;
 const TEAM_A_HEADER_NAME = /Team A/;
 
@@ -58,7 +43,6 @@ function renderGridTable(
   );
 }
 
-/** The lead (identity) cell for a given row id, located by its rendered text. */
 function leadCellOf(rowName: string): HTMLElement {
   const cell = screen
     .getByText(rowName)
@@ -69,22 +53,12 @@ function leadCellOf(rowName: string): HTMLElement {
   return cell;
 }
 
-/**
- * Real DOM focus, wrapped in `act` because a navigable cell's own `onFocus`
- * re-keys the roving tabindex — without `act`, that state update lands outside
- * React's batch and the subsequent `tabIndex` read is stale.
- */
 function focusCell(cell: HTMLElement): void {
   act(() => cell.focus());
 }
 
 describe("GridTable resize width resolution (columnWidths ?? {} / ?? MIN_COLUMN_WIDTH_PX)", () => {
   it("omitting columnWidths keeps resize wired but leaves no column resizable", () => {
-    // columnWidths absent + onColumnWidthChange present exercises the `??` RHS
-    // (`Object.keys(columnWidths ?? {})` -> `Object.keys({})` -> []), so no
-    // column id is ever a member of `resize.columnIds` and no handle renders.
-    // A mutant that drops the `?? {}` fallback would throw on `Object.keys(undefined)`
-    // instead, which this render (not just this query) would surface.
     renderGridTable({ onColumnWidthChange: vi.fn() });
 
     expect(
@@ -93,12 +67,6 @@ describe("GridTable resize width resolution (columnWidths ?? {} / ?? MIN_COLUMN_
   });
 
   it("a column present in columnWidths with an undefined width resizes FROM the shared 60px floor", () => {
-    // A real own-enumerable key whose VALUE is undefined — the one runtime shape
-    // that makes `columnWidths?.[columnId]` nullish while the id still sits in
-    // `Object.keys(columnWidths)`, so `resize.columnIds` includes "owner" and the
-    // handle renders. `getColumnWidth` is only actually CALLED (and this branch
-    // only actually exercised) once a resize interaction reads a start width —
-    // the v1 handle's accessible name does not restate the width, unlike v2's.
     const columnWidths: Record<string, number> = {};
     Object.defineProperty(columnWidths, "owner", {
       enumerable: true,
@@ -113,9 +81,6 @@ describe("GridTable resize width resolution (columnWidths ?? {} / ?? MIN_COLUMN_
 
     fireEvent.keyDown(handle, { key: "ArrowRight" });
 
-    // 60 (MIN_COLUMN_WIDTH_PX, the `?? MIN_COLUMN_WIDTH_PX` fallback) + 16
-    // (COLUMN_RESIZE_KEYBOARD_STEP_PX) = 76. A mutant that dropped the
-    // fallback would instead start the resize from `NaN` and report `NaN`.
     expect(onColumnWidthChange).toHaveBeenCalledWith("owner", 76);
   });
 });
@@ -133,15 +98,11 @@ describe("GridTable group collapse toggles the Set membership both ways", () => 
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.getByText("Beta")).toBeInTheDocument();
 
-    // First click: "Team A" is not yet in `collapsedGroups` -> the `else` arm
-    // (`next.add(key)`) runs. Both rows disappear from the rendered grid.
     fireEvent.click(header);
     expect(header).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Alpha")).toBeNull();
     expect(screen.queryByText("Beta")).toBeNull();
 
-    // Second click: "Team A" IS now in `collapsedGroups` -> the `then` arm
-    // (`next.delete(key)`) runs. The rows return.
     fireEvent.click(header);
     expect(header).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Alpha")).toBeInTheDocument();
@@ -168,8 +129,6 @@ describe("GridTable card-list group collapse (mode=compact)", () => {
     fireEvent.click(screen.getByRole("button", { name: TEAM_A_HEADER_NAME }));
 
     expect(screen.queryByText("card:Alpha")).toBeNull();
-    // The sibling group is untouched, so this cannot pass from wiping the
-    // whole card list rather than gating on THIS group's `isOpen`.
     expect(screen.getByText("card:Beta")).toBeInTheDocument();
   });
 });
@@ -242,9 +201,6 @@ describe("GridTable handleCellKeyDown — navigation skip / edge / same-cell bra
 
     const notDefaultPrevented = fireEvent.keyDown(lead, { key: "ArrowLeft" });
 
-    // resolveNextGridCell returns null at the grid's own left edge, so the
-    // handler returns before calling preventDefault — the key keeps its native
-    // meaning (e.g. scrolling), unlike every other branch in this describe.
     expect(notDefaultPrevented).toBe(true);
     expect(document.activeElement).toBe(lead);
   });
@@ -256,10 +212,6 @@ describe("GridTable handleCellKeyDown — navigation skip / edge / same-cell bra
 
     const notDefaultPrevented = fireEvent.keyDown(lead, { key: "Home" });
 
-    // Distinguishes this case from the ArrowLeft-edge case above: here
-    // `nextCell` DID resolve (to the same cell), so preventDefault runs before
-    // the same-cell return. That return itself is not observable: `.focus()` on
-    // the already-focused cell is a no-op.
     expect(notDefaultPrevented).toBe(false);
     expect(document.activeElement).toBe(lead);
   });
@@ -281,16 +233,12 @@ describe("GridTable leading utility track — nav entry point and focus-ring cla
       throw new Error("utility cell not found");
     }
 
-    // Entry point: the FIRST tab stop is the utility cell, not the lead cell.
     expect(utilityCell.tabIndex).toBe(0);
     expect(leadCellOf("Alpha").tabIndex).toBe(-1);
     expect(
       document.querySelectorAll('[data-grid-cell][tabindex="0"]')
     ).toHaveLength(1);
 
-    // The `navigationEnabled && "outline-none …"` branch — present only
-    // because navigation is on; a table that never sets keyboardCellNavigation
-    // never adds this class to its utility cell (see sibling test below).
     expect(utilityCell.className).toContain("outline-none");
     expect(utilityCell.className).toContain("focus-visible:ring-2");
   });
@@ -304,9 +252,6 @@ describe("GridTable leading utility track — nav entry point and focus-ring cla
     });
 
     const checkbox = screen.getByLabelText("Select Alpha");
-    // No `keyboardCellNavigation` here, so `buildCellNavigationProps` never
-    // sets `data-grid-cell` at all — locate the cell by its `role="cell"`
-    // instead, which the utility cell carries either way.
     const utilityCell = checkbox.closest('[role="cell"]');
     if (!(utilityCell instanceof HTMLElement)) {
       throw new Error("utility cell not found");
@@ -327,10 +272,6 @@ describe("GridTable roving tabindex resolves against the rendered cells", () => 
     ) as HTMLElement;
     focusCell(ownerCell);
 
-    // onFocus sets activeCellKey; the next render recomputes
-    // `effectiveActiveCellKey` and — because that cell key IS in
-    // `renderedCellKeys` — keeps it, rather than falling back to `firstCellKey`.
-    // Observable as the roving tabindex moving off the lead cell onto this one.
     expect(ownerCell.tabIndex).toBe(0);
     expect(lead.tabIndex).toBe(-1);
   });
@@ -355,9 +296,6 @@ describe("GridTable roving tabindex resolves against the rendered cells", () => 
 
     fireEvent.click(screen.getByRole("button", { name: TEAM_A_HEADER_NAME }));
 
-    // activeCellKey still names Alpha's owner cell, which no longer renders.
-    // Without the fallback every rendered cell compares unequal and the grid
-    // drops out of the tab order; with it, Team B's first cell is the tab stop.
     expect(screen.queryByText("Alpha")).toBeNull();
     expect(leadCellOf("Beta").tabIndex).toBe(0);
     expect(
@@ -391,9 +329,6 @@ describe("GridTable row click guards", () => {
       ),
     });
 
-    // An inline SVG's event target is an SVGElement, which fails the row
-    // handler's `event.target instanceof HTMLElement` check, so it returns
-    // before ever reaching `onRowClick`.
     fireEvent.click(screen.getByTestId("icon-1"));
 
     expect(onRowClick).not.toHaveBeenCalled();
@@ -425,8 +360,6 @@ describe("GridTable row click guards", () => {
     fireEvent.click(screen.getByText("Beta"));
 
     expect(onRowClick).toHaveBeenCalledWith(ROWS[1]);
-    // The click handed off to keyboard nav: the clicked row's lead cell is now
-    // the roving tab stop instead of the grid's first cell.
     expect(leadCellOf("Beta").tabIndex).toBe(0);
     expect(lead.tabIndex).toBe(-1);
   });
@@ -442,10 +375,6 @@ describe("GridTable row click guards", () => {
       throw new Error("row not found");
     }
 
-    // `focusCellFromRowClick` walks up from the target for a `[data-grid-cell]`
-    // ancestor; firing directly on the row element itself has none, so
-    // `cellKey` is undefined and `setActiveCellKey` is never called — yet
-    // `onRowClick` still fires because that call sits outside the `if`.
     fireEvent.click(row);
 
     expect(onRowClick).toHaveBeenCalledWith(ROWS[0]);

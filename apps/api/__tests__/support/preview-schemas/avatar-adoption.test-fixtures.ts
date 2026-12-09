@@ -1,4 +1,3 @@
-/** Avatar projections queried by adoption in each suite's quoted test schema. */
 export function avatarAdoptionDdl(quotedSchema: string): string {
   return `
 CREATE TABLE ${quotedSchema}."github_user_connections" (

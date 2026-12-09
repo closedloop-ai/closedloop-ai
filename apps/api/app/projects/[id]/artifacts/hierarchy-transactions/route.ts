@@ -24,7 +24,6 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/** Read the ungated hierarchy revision used by the flag-off transaction. */
 export const GET = withAnyAuth<
   ProjectHierarchyRevision,
   "/projects/[id]/artifacts/hierarchy-transactions"
@@ -52,7 +51,6 @@ export const GET = withAnyAuth<
   }
 });
 
-/** Preserve flag-off selected-set writes without widening the manual placement route. */
 export const POST = withAnyAuth<
   ProjectHierarchyTransactionResponse,
   "/projects/[id]/artifacts/hierarchy-transactions"
@@ -75,8 +73,6 @@ export const POST = withAnyAuth<
         if (parseError) {
           return parseError;
         }
-        // ISS-12552: one receipt per moved artifact, so the batch response
-        // carries none of its own.
         const result = await projectHierarchyCompatibilityService.transact(
           projectId,
           auth.user.organizationId,

@@ -1,12 +1,3 @@
-/**
- * ISS-12552: the write tools that declare an `outputSchema` must still answer
- * an MCP SDK client once the transport puts the write's receipt into
- * `structuredContent`. The SDK advertises each output schema closed, and
- * `Client.callTool` validates the structured content against it, so a key the
- * schema does not declare fails the whole call. Driven through a real
- * `McpServer`, the real tool registrations, `withToolCallEvidence`, and the SDK
- * `Client`, with only `fetch` stubbed.
- */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -142,8 +133,6 @@ async function connectClientToWriteTools(): Promise<Client> {
   withToolCallEvidence(serverTransport);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   await client.connect(clientTransport);
-  // `callTool` validates structured content only against a schema it has
-  // listed, which is what every real client does on connect.
   await client.listTools();
   return client;
 }

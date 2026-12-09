@@ -18,11 +18,6 @@ import {
 
 const externalSessionId = "session-1";
 
-/**
- * ISS-10718's `succeeded` only rides a Hook firing (`SUCCESS_BEARING_INVOCATION_KINDS`),
- * and none of the fields this file exercises are kind-gated, so Hook is the one
- * kind every case below can share.
- */
 function baseItem(): AgentComponentInvocationSyncItem {
   return {
     externalInvocationId: "invocation-1",
@@ -41,12 +36,6 @@ function baseItem(): AgentComponentInvocationSyncItem {
   };
 }
 
-/**
- * The row shape ingest reads back, built the same way the sibling round-trip
- * suite (`component-invocation-wire-row.test.ts`) does: run the item through
- * the real `mapInvocationCreate` and reshape its output into a
- * `StagedInvocationRow`, rather than hand-rolling the persisted values.
- */
 function persistedRow(
   item: AgentComponentInvocationSyncItem
 ): StagedInvocationRow {
@@ -150,9 +139,6 @@ describe("toSyncItem optional-field presence", () => {
     expect(roundTripped.findingsDisposition).toBe("carried-forward");
     expect(Object.hasOwn(roundTripped, "findingsDisposition")).toBe(true);
 
-    // The withheld shape: a reason and NO counts, which is the row the whole
-    // column exists for. It must survive the trip without the projection
-    // inventing a pair to go with the label.
     const withheld: AgentComponentInvocationSyncItem = {
       ...baseItem(),
       findingsDisposition: AgentComponentFindingsDisposition.WithheldByteGated,
@@ -161,18 +147,11 @@ describe("toSyncItem optional-field presence", () => {
     expect(withheldRoundTripped).toEqual(withheld);
     expect(Object.hasOwn(withheldRoundTripped, "findingsEmitted")).toBe(false);
 
-    // ABSENT STAYS ABSENT: an older Desktop sends no disposition, the column is
-    // NULL, and the key must be OMITTED rather than serialized as null — which
-    // would also change the generation hash the cloud recomputes.
     const bare = toSyncItem(persistedRow(baseItem()));
     expect(Object.hasOwn(bare, "findingsDisposition")).toBe(false);
   });
 
   it("persists and reads back a null invokedAt as an explicit key, not an omission", () => {
-    // `invokedAt` alone is nullable rather than optional (a minimal harness
-    // may prove an occurrence with no invocation timestamp), so both the
-    // write-side ternary and the read-side nullish-coalesce have a NULL arm
-    // distinct from every other optional field's omission arm above.
     const item: AgentComponentInvocationSyncItem = {
       ...baseItem(),
       invokedAt: null,

@@ -1,12 +1,5 @@
-/**
- * Dependency-free canonical corpus shared by the web and launched-Desktop
- * Branches List E2Es. Both harnesses derive their native transport/storage
- * fixtures from this one record so parity cannot drift behind different seeds.
- */
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Branch status evidence rendered from one shared web/Desktop corpus. */
 export const BRANCH_STATUS_PARITY_SCENARIOS = [
   {
     branchName: "feature/iss-10422-status-review",
@@ -31,13 +24,8 @@ export const BRANCH_STATUS_PARITY_SCENARIOS = [
   },
 ] as const;
 
-/** Build one internally consistent corpus from a single captured clock value. */
 export function createBranchesListParityData(nowMs = Date.now()) {
   const repoFullName = "closedloop-ai/branches-parity";
-  // ISS-7362: the List names a repo by its trailing segment while that segment
-  // is unique across the rows in view (`repositoryDisplayLabels`), and this
-  // corpus holds exactly one repo — so this is what the Repository cell and the
-  // PR chip both render. Derived, not a second literal.
   const repoDisplayName = repoFullName.split("/").at(-1) ?? repoFullName;
   const olderActivityAt = new Date(nowMs - 45 * DAY_MS).toISOString();
   return {
@@ -80,7 +68,6 @@ export function createBranchesListParityData(nowMs = Date.now()) {
   } as const;
 }
 
-/** Match the List's viewer-local absolute-date fallback without app imports. */
 function formatParityDate(instant: string): string {
   return new Date(instant).toLocaleDateString("en-US", {
     day: "numeric",

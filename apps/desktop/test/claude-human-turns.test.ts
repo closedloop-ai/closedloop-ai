@@ -1,12 +1,3 @@
-/**
- * @file claude-human-turns.test.ts
- * @description Which `type:"user"` transcript entries count as HUMAN steering. The agent runtime reuses the user role for synthetic turns — tool-result-only turns, `isMeta` expansions, compaction summaries, `origin.kind` notifications, ScheduleWakeup re-injections, system-reminder blocks, teammate messages, and local-command stdout — and each must be excluded without dropping a genuine prompt (FEA-2192 / FEA-2641 / FEA-2927 / FEA-3124).
- *
- * Carved out of `collectors-parsers.test.ts`, which now covers the remaining
- * four harnesses (Copilot, OpenCode, Codex, Cursor) in one grandfathered file,
- * so the Claude parser's contract is readable from the file tree. Behavior is
- * unchanged — these are the same tests, relocated.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "vitest";
 import { parseSessionFile as parseClaudeFile } from "../src/main/collectors/claude/claude-parser.js";
@@ -44,8 +35,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Synthetic tool-result turn: delivered as a `user` entry but carrying no
-        // human-authored text. Must NOT be counted as human steering (FEA-2192).
         type: "user",
         timestamp: "2024-03-09T16:00:02.000Z",
         message: {
@@ -71,12 +60,10 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // Only the genuine prompt counts; the tool-result turn is not a human message.
     assert.equal(parsed.userMessages, 1);
     const humanMessages = parsed.messages.filter((m) => m.role === "human");
     assert.equal(humanMessages.length, 1);
     assert.equal(humanMessages[0]?.text, "Read the config file.");
-    // The tool_result is still back-linked to its tool_use (applyToolResult runs).
     assert.equal(parsed.toolUses.length, 1);
     assert.equal(parsed.toolUses[0]?.output, "export const config = {};");
   });
@@ -100,8 +87,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // A user turn carrying BOTH a tool_result and human-authored text — a
-        // genuine prompt that must NOT be skipped (FEA-2192).
         type: "user",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: {
@@ -120,12 +105,10 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // The mixed turn still counts as one human message and keeps its text...
     assert.equal(parsed.userMessages, 1);
     const humanMessages = parsed.messages.filter((m) => m.role === "human");
     assert.equal(humanMessages.length, 1);
     assert.equal(humanMessages[0]?.text, "Now refactor it.");
-    // ...while the tool_result in the same turn is still back-linked to its tool.
     assert.equal(parsed.toolUses[0]?.output, "export const config = {};");
   });
 
@@ -133,13 +116,11 @@ describe("Claude parser human-turn classification", () => {
     const dir = makeTempDir("claude-synthetic-");
     const filePath = writeJsonl(dir, "claude-synthetic.jsonl", [
       {
-        // Genuine human prompt.
         type: "user",
         timestamp: "2024-03-09T16:00:00.000Z",
         message: { role: "user", content: "Run the review." },
       },
       {
-        // Slash-command expansion injected as a meta turn.
         type: "user",
         isMeta: true,
         timestamp: "2024-03-09T16:00:01.000Z",
@@ -149,7 +130,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Auto-compaction continuation summary.
         type: "user",
         isCompactSummary: true,
         timestamp: "2024-03-09T16:00:02.000Z",
@@ -160,7 +140,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Background-task completion notification (origin.kind).
         type: "user",
         origin: { kind: "task-notification" },
         timestamp: "2024-03-09T16:00:03.000Z",
@@ -182,8 +161,6 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // Only the genuine prompt is a human message; meta/compaction/task-notification
-    // turns reuse the `user` role but are not human steering (FEA-2192).
     assert.equal(parsed.userMessages, 1);
     const humanMessages = parsed.messages.filter((m) => m.role === "human");
     assert.equal(humanMessages.length, 1);
@@ -209,9 +186,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Synthetic (isMeta) turn that ALSO carries a tool_result. The synthetic
-        // guard must skip the human message, but applyToolResult runs first and
-        // unconditionally, so the tool output must still be back-linked (FEA-2192).
         type: "user",
         isMeta: true,
         timestamp: "2024-03-09T16:00:01.000Z",
@@ -230,10 +204,8 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // The synthetic turn adds no human message...
     assert.equal(parsed.userMessages, 0);
     assert.equal(parsed.messages.filter((m) => m.role === "human").length, 0);
-    // ...but its tool_result is still captured and back-linked to the tool_use.
     assert.equal(parsed.toolUses.length, 1);
     assert.equal(parsed.toolUses[0]?.output, "export const config = {};");
   });
@@ -242,14 +214,12 @@ describe("Claude parser human-turn classification", () => {
     const dir = makeTempDir("claude-wakeup-xml-");
     const filePath = writeJsonl(dir, "claude-wakeup-xml.jsonl", [
       {
-        // Genuine typed prompt — must still count.
         type: "user",
         timestamp: "2024-03-09T16:00:00.000Z",
         cwd: "/Users/dev/proj",
         message: { role: "user", content: "Run the suite." },
       },
       {
-        // Assistant records the ScheduleWakeup prompt to re-inject later.
         type: "assistant",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: {
@@ -265,8 +235,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Harness re-injects the scheduled prompt as expanded slash-command XML.
-        // Must NOT be counted as a human message (FEA-2641).
         type: "user",
         timestamp: "2024-03-09T16:00:02.000Z",
         message: {
@@ -279,13 +247,10 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // Only the genuine prompt counts; the XML re-injection is excluded.
     assert.equal(parsed.userMessages, 1);
     const humanMessages = parsed.messages.filter((m) => m.role === "human");
     assert.equal(humanMessages.length, 1);
     assert.equal(humanMessages[0]?.text, "Run the suite.");
-    // The ScheduleWakeup tool_use is still captured even though the re-injection
-    // is excluded from human messages.
     const wakeupTool = parsed.toolUses.find(
       (tu) => tu.name === "ScheduleWakeup"
     );
@@ -317,7 +282,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Harness re-injects the prompt verbatim as plain text. Must NOT count (FEA-2641).
         type: "user",
         timestamp: "2024-03-09T16:00:02.000Z",
         message: { role: "user", content: "check the deploy status" },
@@ -352,15 +316,11 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // The single scheduled firing re-injects the prompt: NOT counted, and
-        // this match CONSUMES the recorded firing.
         type: "user",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: { role: "user", content: "check status" },
       },
       {
-        // A human later GENUINELY types the same text. With the firing already
-        // consumed, this must count as a human message.
         type: "user",
         timestamp: "2024-03-09T16:00:02.000Z",
         message: { role: "user", content: "check status" },
@@ -386,7 +346,6 @@ describe("Claude parser human-turn classification", () => {
         message: { role: "user", content: "Go ahead." },
       },
       {
-        // Older transcript records the prompt WITHOUT the leading slash.
         type: "assistant",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: {
@@ -402,9 +361,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // XML re-injection carries the leading slash in <command-name>; the
-        // parser strips it when matching against the slash-free recorded prompt
-        // (FEA-2641). Must NOT count as a human message.
         type: "user",
         timestamp: "2024-03-09T16:00:02.000Z",
         message: {
@@ -433,7 +389,6 @@ describe("Claude parser human-turn classification", () => {
         message: { role: "user", content: "Build it." },
       },
       {
-        // Local command output echoed back as a user entry — not human input (FEA-2641).
         type: "user",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: {
@@ -445,13 +400,10 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // The local-command-stdout echo must not be counted as a human message.
     assert.equal(parsed.userMessages, 1);
     const humanMessages = parsed.messages.filter((m) => m.role === "human");
     assert.equal(humanMessages.length, 1);
     assert.equal(humanMessages[0]?.text, "Build it.");
-    // FEA-3112: the echo is kept in the transcript as a role:"system" message
-    // (not dropped), so the session-detail trace still shows the command output.
     const systemMessages = parsed.messages.filter((m) => m.role === "system");
     assert.equal(systemMessages.length, 1);
     assert.equal(
@@ -470,7 +422,6 @@ describe("Claude parser human-turn classification", () => {
         message: { role: "user", content: "Keep going." },
       },
       {
-        // Agent-to-agent message injected as a user entry — not human steering (FEA-2641).
         type: "user",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: {
@@ -492,8 +443,6 @@ describe("Claude parser human-turn classification", () => {
     const dir = makeTempDir("claude-genuine-slash-");
     const filePath = writeJsonl(dir, "claude-genuine-slash.jsonl", [
       {
-        // User types a slash command; no ScheduleWakeup recorded this prompt,
-        // so it is genuine human input and must count (FEA-2641).
         type: "user",
         timestamp: "2024-03-09T16:00:00.000Z",
         cwd: "/Users/dev/proj",
@@ -507,7 +456,6 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // No matching ScheduleWakeup → must be counted as a human message.
     assert.equal(parsed.userMessages, 1);
     assert.equal(parsed.messages.filter((m) => m.role === "human").length, 1);
   });
@@ -522,10 +470,6 @@ describe("Claude parser human-turn classification", () => {
         message: { role: "user", content: "Build it." },
       },
       {
-        // Typed /exit — a human-run command IS a human turn (FEA-3124 ruling
-        // 2026-07-16, PRD-526: userMessages is the mechanical count of records
-        // a human submitted; steering-vs-automation is the attribution layer's
-        // call). Reverses the FEA-2641 non-steering carve-out.
         type: "user",
         timestamp: "2024-03-09T18:00:00.000Z",
         message: {
@@ -562,8 +506,6 @@ describe("Claude parser human-turn classification", () => {
         message: { role: "user", content: "Build it." },
       },
       {
-        // /quit is the CLI alias of /exit — same FEA-3124 mechanical-count
-        // ruling applies.
         type: "user",
         timestamp: "2024-03-09T18:00:00.000Z",
         message: {
@@ -593,9 +535,6 @@ describe("Claude parser human-turn classification", () => {
     const dir = makeTempDir("claude-origin-human-");
     const filePath = writeJsonl(dir, "claude-origin-human.jsonl", [
       {
-        // Newer harness versions stamp origin.kind:"human" on genuinely-typed
-        // prompts. Must NOT be treated as synthetic — it is real human input
-        // (FEA-2641; contrast: origin.kind:"task-notification" IS synthetic).
         type: "user",
         origin: { kind: "human" },
         timestamp: "2024-03-09T16:00:00.000Z",
@@ -622,7 +561,6 @@ describe("Claude parser human-turn classification", () => {
         message: { role: "user", content: "Build it." },
       },
       {
-        // System-reminder injected by the harness — NOT human steering (FEA-2927).
         type: "user",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: {
@@ -632,7 +570,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Multiple system-reminder blocks — also NOT human steering.
         type: "user",
         timestamp: "2024-03-09T16:00:02.000Z",
         message: {
@@ -655,7 +592,6 @@ describe("Claude parser human-turn classification", () => {
     const dir = makeTempDir("claude-wakeup-edge-");
     const filePath = writeJsonl(dir, "claude-wakeup-edge.jsonl", [
       {
-        // null prompt — must not crash or record anything in scheduledPrompts.
         type: "assistant",
         timestamp: "2024-03-09T16:00:00.000Z",
         message: {
@@ -671,7 +607,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Empty string prompt — must not record (empty after trim).
         type: "assistant",
         timestamp: "2024-03-09T16:00:01.000Z",
         message: {
@@ -687,7 +622,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Numeric prompt — not a string, must not be recorded.
         type: "assistant",
         timestamp: "2024-03-09T16:00:02.000Z",
         message: {
@@ -703,7 +637,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Missing prompt field entirely — must not crash.
         type: "assistant",
         timestamp: "2024-03-09T16:00:03.000Z",
         message: {
@@ -719,7 +652,6 @@ describe("Claude parser human-turn classification", () => {
         },
       },
       {
-        // Genuine human prompt after all the invalid edge inputs — must still count.
         type: "user",
         timestamp: "2024-03-09T16:00:04.000Z",
         cwd: "/Users/dev/proj",
@@ -729,12 +661,10 @@ describe("Claude parser human-turn classification", () => {
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "expected a parsed Claude transcript");
-    // Genuine prompt after all invalid ScheduleWakeup inputs must count.
     assert.equal(parsed.userMessages, 1);
     const humanMessages = parsed.messages.filter((m) => m.role === "human");
     assert.equal(humanMessages.length, 1);
     assert.equal(humanMessages[0]?.text, "Proceed normally.");
-    // All four ScheduleWakeup tool_uses are still captured despite invalid inputs.
     assert.equal(
       parsed.toolUses.filter((tu) => tu.name === "ScheduleWakeup").length,
       4

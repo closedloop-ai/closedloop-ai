@@ -5,7 +5,10 @@ export const DOC_SYNC_COMMAND_COMPLETED_EVENT = "doc_sync.command_completed";
 
 export const CommandName = {
   Clear: "clear",
-  CommentAnchor: "comment-anchor",
+  CommentAnchors: DocSyncDocumentCommand.CommentAnchors,
+  CommentAnchorsPlace: DocSyncDocumentCommand.CommentAnchorsPlace,
+  CommentAnchorsRename: DocSyncDocumentCommand.CommentAnchorsRename,
+  CommentAnchorsRemove: DocSyncDocumentCommand.CommentAnchorsRemove,
   Text: "text",
   Delete: "delete",
   SeedVersion: DocSyncDocumentCommand.SeedVersion,
@@ -14,12 +17,6 @@ export const CommandName = {
 } as const;
 export type CommandName = (typeof CommandName)[keyof typeof CommandName];
 
-/**
- * Runs `work` and logs its outcome and duration, plus any ids and counts
- * `describe` adds; never the text, anchor or markdown it carried. `describe`
- * may refine `outcome` (seed-version logs `applied` or `stale`, PLN-2190
- * T-1.4), but never the event, command, document name or duration.
- */
 export function commandTimer(now: () => number) {
   return async <T extends { kind: string }>(
     command: CommandName,

@@ -1,14 +1,3 @@
-/**
- * Desktop-local spend-by-session-outcome aggregate (ISS-4463).
- *
- * Split out of `local-insights.ts` — which was over the file-size ceiling and
- * shrink-only at the time — rather than grown into it. The seam is a real
- * responsibility:
- * this module owns ONE chart's read and its cent allocation, and takes the
- * already-built window scope predicate rather than a `Range`, so it never has to
- * import the composition root back.
- */
-
 import type { CategoryBucket } from "@closedloop-ai/loops-api/insights";
 import {
   SPEND_OUTCOME_LABELS_WITH_RUNNING,
@@ -17,7 +6,6 @@ import {
 } from "@closedloop-ai/loops-api/insights";
 import type { DesktopPrisma } from "./prisma-client.js";
 
-/** One pre-grouped (outcome, spend) row of the local scan. */
 type OutcomeSpendRow = { outcome: string; value: number };
 
 /**
@@ -52,9 +40,6 @@ export async function computeLocalSpendByOutcome(
   endIso: string,
   allocate: (values: Readonly<Record<string, number>>) => Record<string, number>
 ): Promise<CategoryBucket[]> {
-  // ISS-5938: on the reader pool, not the writer-bound `prisma.client` — this is
-  // a full-window aggregate over `token_usage ⋈ sessions`, the same class of read
-  // as the model breakdown it shares a scope (and a card) with.
   const rows = await prisma.read((reader) =>
     reader.$queryRawUnsafe<OutcomeSpendRow[]>(
       `SELECT scoped.outcome AS outcome,
@@ -75,9 +60,6 @@ export async function computeLocalSpendByOutcome(
     )
   );
 
-  // Allocated (not independently rounded) so the buckets conserve the period's
-  // total spend to the cent, and always emitted in the shared order so an
-  // outcome with no spend reads as a measured zero rather than an omission.
   const allocated = allocate(
     Object.fromEntries(
       SPEND_OUTCOME_ORDER_WITH_RUNNING.map((outcome) => [

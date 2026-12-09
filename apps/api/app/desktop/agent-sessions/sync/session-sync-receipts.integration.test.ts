@@ -27,11 +27,6 @@ import {
 import { countTransactions } from "@/__tests__/support/lib/transaction-count.test-helpers";
 import type { recordOperationReceipt as RecordOperationReceipt } from "@/lib/operation-receipts/operation-receipt-writer";
 
-/**
- * Fails exactly one receipt insert, by call order, so one session's slice
- * rolls back while the others in the same request commit. The shared writer
- * mock fails every insert, which cannot show per-slice isolation.
- */
 const failOne = vi.hoisted(() => ({ failOnCall: 0, calls: 0, forced: 0 }));
 
 vi.mock("@/lib/attribution-evidence-policy-feature", async (importOriginal) =>
@@ -44,6 +39,9 @@ vi.mock("@/lib/auth/with-any-auth", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteAuthMock()
 );
+vi.mock("@/lib/notification-write-effects", () => ({
+  scheduleNotificationWrite: vi.fn(),
+}));
 vi.mock("@vercel/functions", async () =>
   (
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
@@ -80,10 +78,6 @@ const harness = createReceiptRouteHarness();
 const SESSIONS_ROUTE = "/desktop/agent-sessions/sync";
 const SESSION_IDS = ["iss12552-s1", "iss12552-s2", "iss12552-s3"];
 
-/**
- * ISS-12552: an API-key session sync records one Desktop sync
- * receipt per session, inside that session's own slice transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 session sync receipts", () => {
   afterEach(async () => {
     failOne.failOnCall = 0;

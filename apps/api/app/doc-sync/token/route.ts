@@ -13,6 +13,8 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 import { realtimeTokenSigning } from "../../realtime/token/token-signing";
+import { docSyncInternalClient } from "../internal/internal-client";
+import { ownerUrlFor } from "../owner/owner-url";
 import {
   DOC_SYNC_TOKEN_ISSUED_EVENT,
   DocSyncTokenErrorCode,
@@ -21,11 +23,6 @@ import {
 import { failureResponse } from "./doc-sync-token-responses";
 import { docSyncTokenService } from "./service";
 
-/**
- * Mints a short-lived token for one document on the document sync service
- * (PLN-2099 E4), in the realtime token format, plus the service URL. Requires
- * the `write` scope from an `sk_live_*` key, as `/collaboration/auth` does.
- */
 export const POST = withAnyAuth<
   DocSyncTokenResponse,
   typeof DOC_SYNC_TOKEN_PATH
@@ -55,8 +52,6 @@ export const POST = withAnyAuth<
         return failureResponse(result.error);
       }
       const { issued, slug, firstOpenSeed } = result.value;
-      // Clients re-mint on every reconnect, so a success is routine: debug,
-      // per apps/api/AGENTS.md.
       log.debug(DOC_SYNC_TOKEN_ISSUED_EVENT, {
         userId: user.id,
         organizationId: user.organizationId,
@@ -64,7 +59,17 @@ export const POST = withAnyAuth<
         authMethod,
         expiresAt: issued.expiresAt,
       });
-      return successResponse({ ...issued, url, firstOpenSeed });
+      const ownerUrl = ownerUrlFor(
+        body.room,
+        url,
+        await docSyncInternalClient().listOwners()
+      );
+      return successResponse({
+        ...issued,
+        url,
+        firstOpenSeed,
+        ...(ownerUrl === undefined ? {} : { ownerUrl }),
+      });
     } catch (error) {
       return errorResponse("Unable to issue document sync token", error);
     }

@@ -1,7 +1,4 @@
 import type { DocumentType } from "@repo/api/src/types/document";
-// Icons, labels, badge labels, and pill colors are the single canonical set in
-// project-constants (which itself re-binds the FEA-3954 canonical label maps);
-// this badge composes them so the two surfaces cannot drift.
 import {
   DOCUMENT_TYPE_BADGE_LABELS,
   DOCUMENT_TYPE_COLORS,
@@ -13,9 +10,6 @@ import { buttonVariants } from "@repo/design-system/components/ui/button";
 import { cn } from "@repo/design-system/lib/utils";
 import { FileQuestionIcon } from "lucide-react";
 
-// Unknown-type fallback. Distinct from every named-type glyph (FileTextIcon now
-// belongs to Doc) so an unrecognized subtype never renders identically to a
-// real one.
 const DEFAULT_DOCUMENT_TYPE_ICON = FileQuestionIcon;
 const DEFAULT_DOCUMENT_TYPE_COLORS = {
   bg: "bg-muted",

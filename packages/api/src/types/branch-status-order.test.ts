@@ -7,17 +7,11 @@ import {
   BRANCH_STATUS_SORT_ORDER,
   BranchStatusOrderingName,
   branchStatusOrderingFor,
-  branchStatusRank,
   DEFAULT_BRANCH_STATUS_ORDERING,
   ROOT_FIRST_BRANCH_STATUS_ORDERING,
 } from "./branch-status-order.ts";
 
 describe("BRANCH_STATUS_ROOT_FIRST_ORDER", () => {
-  /**
-   * The literal is the oracle on purpose. Deriving the expectation the same way the
-   * implementation does would assert only that a stable sort is stable; this pins the
-   * ORDER a reader actually sees, which is the thing ISS-9437 changes.
-   */
   it("puts draft first and keeps the vocabulary order inside each root", () => {
     expect([...BRANCH_STATUS_ROOT_FIRST_ORDER]).toEqual([
       BranchStatus.Draft,
@@ -46,65 +40,42 @@ describe("BRANCH_STATUS_ROOT_FIRST_ORDER", () => {
   });
 });
 
-/**
- * The flag-OFF path must not move a single row. That includes a quirk: today an
- * unrecognized or absent status ranks at `BRANCH_STATUS_SORT_ORDER.length`, so it
- * sorts last on ascending and FIRST on descending. Reproducing it exactly is the
- * contract — correcting it here would ship a perceivable reorder on the default
- * path, which the closed-by-default policy forbids.
- */
-describe("DEFAULT_BRANCH_STATUS_ORDERING", () => {
-  it("ranks identically to branchStatusRank for every status, including misses", () => {
-    for (const status of Object.values(BranchStatus)) {
-      expect(DEFAULT_BRANCH_STATUS_ORDERING.rank(status)).toBe(
-        branchStatusRank(status)
-      );
-    }
-    expect(DEFAULT_BRANCH_STATUS_ORDERING.rank("not-a-status")).toBe(
-      branchStatusRank("not-a-status")
+const LABEL_ASCENDING = [
+  BranchStatus.Closed,
+  BranchStatus.Merged,
+  BranchStatus.Draft,
+  BranchStatus.Blocked,
+  BranchStatus.Open,
+  BranchStatus.Review,
+];
+
+describe.each([
+  ["DEFAULT_BRANCH_STATUS_ORDERING", DEFAULT_BRANCH_STATUS_ORDERING],
+  ["ROOT_FIRST_BRANCH_STATUS_ORDERING", ROOT_FIRST_BRANCH_STATUS_ORDERING],
+])("%s sort rank", (_name, ordering) => {
+  it("ranks every status by its visible label, A to Z", () => {
+    const sorted = [...Object.values(BranchStatus)].sort(
+      (left, right) =>
+        (ordering.rank(left) ?? Number.POSITIVE_INFINITY) -
+        (ordering.rank(right) ?? Number.POSITIVE_INFINITY)
     );
-    expect(DEFAULT_BRANCH_STATUS_ORDERING.rank(null)).toBe(
-      branchStatusRank(null)
-    );
+    expect(sorted).toEqual(LABEL_ASCENDING);
   });
 
-  it("never reports null, so no comparator changes its null handling when the flag is off", () => {
-    expect(DEFAULT_BRANCH_STATUS_ORDERING.rank("not-a-status")).not.toBe(null);
-    expect(DEFAULT_BRANCH_STATUS_ORDERING.rank(null)).not.toBe(null);
-  });
-
-  it("serves today's facet order", () => {
-    expect([...DEFAULT_BRANCH_STATUS_ORDERING.order]).toEqual([
-      ...BRANCH_STATUS_SORT_ORDER,
-    ]);
+  it("reports an unranked status as null, which parks it last in BOTH directions", () => {
+    expect(ordering.rank("not-a-status")).toBe(null);
+    expect(ordering.rank(null)).toBe(null);
+    expect(ordering.rank(undefined)).toBe(null);
+    expect(ordering.rank("")).toBe(null);
   });
 });
 
-describe("ROOT_FIRST_BRANCH_STATUS_ORDERING", () => {
-  it("ranks draft before open — the visible flip", () => {
-    const draft = ROOT_FIRST_BRANCH_STATUS_ORDERING.rank(BranchStatus.Draft);
-    const open = ROOT_FIRST_BRANCH_STATUS_ORDERING.rank(BranchStatus.Open);
-
-    expect(draft).not.toBe(null);
-    expect(open).not.toBe(null);
-    expect(draft as number).toBeLessThan(open as number);
-  });
-
-  it("reports an unranked status as null, which is what parks it last in BOTH directions", () => {
-    expect(ROOT_FIRST_BRANCH_STATUS_ORDERING.rank("not-a-status")).toBe(null);
-    expect(ROOT_FIRST_BRANCH_STATUS_ORDERING.rank(null)).toBe(null);
-    expect(ROOT_FIRST_BRANCH_STATUS_ORDERING.rank(undefined)).toBe(null);
-    expect(ROOT_FIRST_BRANCH_STATUS_ORDERING.rank("")).toBe(null);
-  });
-
-  it("serves the SAME array its rank is derived from, so sort order equals facet order", () => {
+describe("Status facet order", () => {
+  it("is unchanged by the label sort", () => {
+    expect(DEFAULT_BRANCH_STATUS_ORDERING.order).toBe(BRANCH_STATUS_SORT_ORDER);
     expect(ROOT_FIRST_BRANCH_STATUS_ORDERING.order).toBe(
       BRANCH_STATUS_ROOT_FIRST_ORDER
     );
-    const ranks = BRANCH_STATUS_ROOT_FIRST_ORDER.map((status) =>
-      ROOT_FIRST_BRANCH_STATUS_ORDERING.rank(status)
-    );
-    expect(ranks).toEqual([0, 1, 2, 3, 4, 5]);
   });
 });
 

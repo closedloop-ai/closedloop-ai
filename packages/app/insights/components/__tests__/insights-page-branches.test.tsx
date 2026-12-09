@@ -196,7 +196,6 @@ describe("InsightsPage share feedback", () => {
   );
 
   it("restarts the copied-feedback window on a second copy, then returns to Share", async () => {
-    // No pins, so no insights query settles on the fake clock mid-test.
     pinsState.tiles = [];
     const writeText = stubClipboard(vi.fn().mockResolvedValue(undefined));
     renderPage(createSource());
@@ -222,8 +221,6 @@ describe("InsightsPage share feedback", () => {
     act(() => {
       vi.advanceTimersByTime(1000);
     });
-    // The first window would have expired by now had the second copy not
-    // cleared it.
     expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
 
     act(() => {

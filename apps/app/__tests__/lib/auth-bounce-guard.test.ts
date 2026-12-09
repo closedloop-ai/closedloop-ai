@@ -14,20 +14,6 @@ import {
   serializeCookieDeletion,
 } from "@/lib/auth-bounce-guard";
 
-/**
- * ISS-11429 — the bound on the signed-out `/sign-up` ↔ protected-URL bounce.
- *
- * The production defect these cases pin is a cycle with no ceiling: the
- * authenticated layout redirects a caller with no `userId` to
- * `/sign-up?redirect_url=<protected URL>`, Clerk's embed navigates back to that
- * URL on the strength of a session the server refuses, and nothing counts the
- * trips. One prod session logged 316 `/sign-up` views.
- *
- * Each case below fails against the pre-ISS-11429 tree, where
- * `resolveAuthBounce` did not exist and every request in the list took the same
- * un-counted path.
- */
-
 const PROTECTED_URL =
   "https://app.closedloop.ai/closedloop-ai/issues/ISS-10754";
 const STALE_SESSION_COOKIE = "__session_prod";
@@ -39,7 +25,6 @@ function bounceRequest(
     bounceCookieValue: undefined,
     cookies: [
       { name: STALE_SESSION_COOKIE, value: "jwt" },
-      // Non-zero: Clerk's own "this browser claims a session" marker.
       { name: "__client_uat_prod", value: "1700000000" },
       { name: "sidebar:state", value: "true" },
     ],
@@ -78,8 +63,6 @@ describe("resolveAuthBounce — the bounce is bounded", () => {
       bounceRequest({ bounceCookieValue: String(AUTH_BOUNCE_CEILING) })
     );
 
-    // The break is terminal ONLY because the client's belief in the session is
-    // removed; asserting the redirect alone would leave the loop driver intact.
     expect(decision).toEqual({
       action: AuthBounceAction.Break,
       staleSessionCookieNames: [STALE_SESSION_COOKIE, "__client_uat_prod"],
@@ -169,15 +152,6 @@ describe("resolveAuthBounce — inert outside the pathological state", () => {
   ])(
     "stays inert on %s during a real multi-step sign-up, past the ceiling",
     (pathname) => {
-      // THE hazard this module is designed around: the guard must not be able to
-      // fire part-way through somebody's sign-up and delete the credentials they
-      // are mid-way through establishing. That is worse than the loop.
-      //
-      // Pinned with the cookies such a browser ACTUALLY presents — clerk-js
-      // writes `__client_uat=0` for every signed-out browser that has loaded it,
-      // and a development instance writes `__clerk_db_jwt` from the first page
-      // load — so a guard gating on cookie NAMES alone fails here. Gating on
-      // presence was the shipped defect; this case is what holds the fix.
       expect(
         resolveAuthBounce(
           bounceRequest({
@@ -212,8 +186,6 @@ describe("resolveAuthBounce — a browser-supplied counter is not a measurement"
   );
 
   it("clamps a forged count above the ceiling to the ceiling", () => {
-    // Still breaks (ceiling + 1 > ceiling), but via a clamped count rather than
-    // by carrying an arbitrary magnitude forward.
     const decision = resolveAuthBounce(
       bounceRequest({ bounceCookieValue: "9007199254740991" })
     );
@@ -275,13 +247,6 @@ describe("the cookie contract", () => {
 
 describe("buildStaleSessionCookieDeletions", () => {
   it("emits a host-only AND an eTLD+1 deletion, both rooted at /", () => {
-    // `ResponseCookies.delete(name)` sends only the host-only, default-path
-    // form, and that removes NOTHING in production: Clerk sets `__session` and
-    // `__client_uat` with `Domain=.closedloop.ai`, and a host-only expiry beside
-    // a Domain-scoped cookie just adds a second empty one the browser keeps
-    // sending alongside the original. The default PATH is the other half — a
-    // break served on `/sign-up/sso-callback` defaults to that path and never
-    // matches a cookie stored at `/`.
     expect(
       buildStaleSessionCookieDeletions(["__session"], "app.closedloop.ai")
     ).toEqual([
@@ -334,9 +299,6 @@ describe("serializeCookieDeletion", () => {
   });
 
   it("asserts neither Secure nor HttpOnly, which would narrow the match", () => {
-    // Neither participates in the (name, domain, path) match that decides which
-    // stored cookie a deletion removes, and `Secure` would make it fail over
-    // plain HTTP.
     const serialized = serializeCookieDeletion({
       name: "__session",
       path: "/",

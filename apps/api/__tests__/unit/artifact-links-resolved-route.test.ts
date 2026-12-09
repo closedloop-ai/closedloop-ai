@@ -1,23 +1,3 @@
-/**
- * Route dispatch tests for GET /artifact-links/resolved.
- *
- * Why this file exists
- * --------------------
- * The route multiplexes two service methods by `?mode=`:
- *   - `mode=direct` (default) → artifactLinksService.findResolvedLinksPage
- *   - `mode=tree`             → artifactLinksService.findResolvedLinkTreePage
- *
- * In the artifact refactor (PR #920), the `tree` branch regressed: the
- * handler fell through to `findResolvedLinksPage`, so consumers like
- * BranchesSection, PreviewSection and the MCP `list-artifact-links` tool
- * lost transitive traversal (feature → plan → PR → deployment). The bug
- * shipped because there were no route-level dispatch tests — only service
- * unit tests, which both methods passed in isolation.
- *
- * These tests pin the dispatch contract at the route layer: each query
- * param value routes to the right service method with the right arguments.
- */
-
 import { LinkDirection, LinkType } from "@repo/api/src/types/artifact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,8 +17,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       ),
 }));
 
-// Partial mock: override resolveArtifactIdentifier but keep uuidOrSlug et al.,
-// which the shared validators import at module load.
 vi.mock("@/lib/identifier-utils", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/identifier-utils")>();
@@ -56,7 +34,6 @@ vi.mock("@/app/artifact-links/service", () => ({
 }));
 
 import { ARTIFACT_LINK_CONTINUATION_HEADERS } from "@repo/api/src/types/artifact";
-// Imports after mocks
 import { GET } from "@/app/artifact-links/resolved/route";
 import {
   ARTIFACT_LINK_PAGE_SIZE,
@@ -105,9 +82,10 @@ describe("GET /artifact-links/resolved — mode dispatch", () => {
     expect(artifactLinksService.findResolvedLinksPage).toHaveBeenCalledWith(
       ORG_ID,
       ARTIFACT_UUID,
-      LinkDirection.Both, // default from validator
+      LinkDirection.Both,
       FIRST_PAGE_WINDOW,
-      undefined
+      undefined,
+      { branchMeasurements: undefined }
     );
   });
 
@@ -123,6 +101,40 @@ describe("GET /artifact-links/resolved — mode dispatch", () => {
     ).not.toHaveBeenCalled();
   });
 
+  it("forwards a branchMeasurements opt-in to the direct-mode read (ISS-13609)", async () => {
+    await GET(
+      makeRequest(
+        `artifactId=${ARTIFACT_UUID}&mode=direct&branchMeasurements=true`
+      ),
+      createMockRouteContext({})
+    );
+
+    expect(artifactLinksService.findResolvedLinksPage).toHaveBeenCalledWith(
+      ORG_ID,
+      ARTIFACT_UUID,
+      LinkDirection.Both,
+      FIRST_PAGE_WINDOW,
+      undefined,
+      { branchMeasurements: true }
+    );
+  });
+
+  it.each([
+    ["in tree mode", "&mode=tree&branchMeasurements=true"],
+    ["for a value other than true or false", "&branchMeasurements=yes"],
+  ])("returns 400 for branchMeasurements %s", async (_case, query) => {
+    const response = await GET(
+      makeRequest(`artifactId=${ARTIFACT_UUID}${query}`),
+      createMockRouteContext({})
+    );
+
+    expect(response.status).toBe(400);
+    expect(artifactLinksService.findResolvedLinksPage).not.toHaveBeenCalled();
+    expect(
+      artifactLinksService.findResolvedLinkTreePage
+    ).not.toHaveBeenCalled();
+  });
+
   it("dispatches to findResolvedLinkTreePage when mode=tree", async () => {
     await GET(
       makeRequest(`artifactId=${ARTIFACT_UUID}&mode=tree`),
@@ -133,7 +145,6 @@ describe("GET /artifact-links/resolved — mode dispatch", () => {
       1
     );
     expect(artifactLinksService.findResolvedLinksPage).not.toHaveBeenCalled();
-    // Tree mode receives the extra `maxDepth` argument (default=10 per validator).
     expect(artifactLinksService.findResolvedLinkTreePage).toHaveBeenCalledWith(
       ORG_ID,
       ARTIFACT_UUID,
@@ -175,7 +186,8 @@ describe("GET /artifact-links/resolved — mode dispatch", () => {
       ARTIFACT_UUID,
       LinkDirection.Target,
       FIRST_PAGE_WINDOW,
-      LinkType.Produces
+      LinkType.Produces,
+      { branchMeasurements: undefined }
     );
   });
 
@@ -218,12 +230,6 @@ describe("GET /artifact-links/resolved — mode dispatch", () => {
   });
 });
 
-/**
- * ISS-10102. The response BODY is what crosses the deploy boundary, so these
- * assert the serialized payload rather than the value handed to
- * `successResponse` — an in-process object with an `undefined` property and one
- * without it are the same object, and only `JSON.stringify` tells them apart.
- */
 describe("GET /artifact-links/resolved — pagination contract (ISS-10102)", () => {
   const LINK = {
     id: "link-1",
@@ -252,14 +258,6 @@ describe("GET /artifact-links/resolved — pagination contract (ISS-10102)", () 
     return await response.json();
   }
 
-  /**
-   * The arm an external `sk_live_*` client lands on. `withAnyAuth` admits API
-   * keys as well as Clerk sessions, so this caller reaches the route without
-   * ever learning about `paginated` — and the bound would otherwise remove its
-   * ability to tell a complete lineage from one capped at
-   * ARTIFACT_LINK_PAGE_SIZE. Asserted on the real `Response` headers, since that
-   * is where the claim has to survive.
-   */
   it("states continuation in headers on the bare-array arm when more links exist", async () => {
     vi.mocked(artifactLinksService.findResolvedLinkTreePage).mockResolvedValue({
       items: [LINK],
@@ -277,8 +275,6 @@ describe("GET /artifact-links/resolved — pagination contract (ISS-10102)", () 
     expect(
       response.headers.get(ARTIFACT_LINK_CONTINUATION_HEADERS.NextCursor)
     ).toBe("1000");
-    // The body is still the array it always was — the whole point of putting
-    // the continuation in headers rather than wrapping it.
     expect(Array.isArray((await response.json()).data)).toBe(true);
   });
 
@@ -292,9 +288,6 @@ describe("GET /artifact-links/resolved — pagination contract (ISS-10102)", () 
       createMockRouteContext({})
     );
 
-    // A positive "false" and not an absent header: absence is also what an
-    // older api build and a header-stripping proxy look like, so silence could
-    // not be read as completeness.
     expect(
       response.headers.get(ARTIFACT_LINK_CONTINUATION_HEADERS.HasMore)
     ).toBe("false");
@@ -311,9 +304,6 @@ describe("GET /artifact-links/resolved — pagination contract (ISS-10102)", () 
 
     const body = await readBody(`artifactId=${ARTIFACT_UUID}&mode=tree`);
 
-    // The whole version-skew guarantee: an already-installed Desktop build or
-    // an external REST client `.map`s this directly, so a page it did not ask
-    // for must not arrive as an object it cannot index.
     expect(Array.isArray(body.data)).toBe(true);
     expect(body.data).toHaveLength(1);
     expect(body.success).toBe(true);
@@ -342,9 +332,6 @@ describe("GET /artifact-links/resolved — pagination contract (ISS-10102)", () 
       `artifactId=${ARTIFACT_UUID}&mode=tree&paginated=true`
     );
 
-    // `in` on the PARSED WIRE object, not `toBeUndefined()`: a `null` would pass
-    // a truthiness check while putting a key on the wire that the cross-repo
-    // contract says is absent.
     expect("nextCursor" in (body.data as object)).toBe(false);
   });
 

@@ -11,28 +11,7 @@ import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentDetailWithPromote } from "../agent-detail-with-promote";
-
-/**
- * ISS-9622 — the disclosure survives the APP BOUNDARY, not just the component.
- *
- * The sibling `token-trend-window-disclosure-wiring.test.tsx` mocks
- * `useAgentComponentTokenTrend`, so it proves the chart renders the sentence
- * when something hands it `appliedWindow` / `truncated` already shaped. Nothing
- * there notices if those fields never reach the chart: the real path runs
- * component → hook → `useApiClient` → the `ApiResult` envelope → the date
- * reviver, and every one of those layers can drop, rename, or retype a field
- * while the mocked-hook suite stays green. That is the same shape of gap
- * ISS-6887 already left once — the producer stated its bound and no client read
- * it — so this suite drives the REAL production mount site
- * (`AgentDetailWithPromote`, the only site `TokenTrendChart` mounts at) with the
- * hook UNMOCKED, against a canned wire body served over the injected transport.
- *
- * Measured, not asserted: reshaping the hook's `queryFn` to return only
- * `{slug, models, points}` — the shape a boundary that forgets the two honesty
- * fields would produce — turns two of the three cases here red and leaves the
- * mocked-hook suite fully green.
- */
+import { WebAgentDetail } from "../web-agent-detail";
 
 const mockUseOrganization = vi.fn(() => ({
   membership: { role: "org:member" },
@@ -50,7 +29,6 @@ vi.mock("next/navigation", () => ({
     back: vi.fn(),
     refresh: vi.fn(),
   }),
-  // Token trend lives in Details; mount its real route rather than the default Artifact tab.
   useSearchParams: () => new URLSearchParams("tab=details"),
 }));
 
@@ -88,13 +66,8 @@ const detail: AgentComponentDetail = {
   tokenEfficiencyDelta: null,
   efficiencyTrend: [],
   mergedPrs: null,
-  qualityScore: null,
-  qualityDelta: null,
 };
 
-// Only the detail read is stubbed: it is the page's scaffolding, not the
-// boundary under test. `use-agent-component-token-trend` is deliberately NOT
-// mocked — the whole point is that the real hook runs.
 vi.mock("@repo/app/agents/hooks/use-agent-component-detail", () => ({
   useAgentComponentDetail: () => ({
     data: detail,
@@ -107,11 +80,6 @@ const RE_WINDOW = /last 90 days/i;
 const RE_TRUNCATED = /most recent sessions only/i;
 const RE_TOKEN_TREND_PATH = /\/token-trend$/;
 
-/**
- * Exactly what `apps/api` serializes: `appliedWindow` bounds as ISO STRINGS and
- * `truncated` as a bare boolean, so the payload crosses `JSON.stringify` and the
- * client's reviver the same way the live response does.
- */
 function tokenTrendBody(
   overrides: Partial<TokenTrendResponse> = {}
 ): TokenTrendResponse {
@@ -163,7 +131,7 @@ function renderRoute(body: TokenTrendResponse, flagOn: boolean) {
         flagOn ? [TOKEN_TREND_WINDOW_DISCLOSURE_FEATURE_FLAG_KEY] : []
       }
     >
-      <AgentDetailWithPromote orgSlug="org-test" slug={SLUG} />
+      <WebAgentDetail orgSlug="org-test" slug={SLUG} />
     </AppCoreStoryProviders>
   );
 }
@@ -178,7 +146,6 @@ describe("ISS-9622: token-trend window disclosure across the app boundary", () =
 
     expect(await screen.findByText(RE_WINDOW)).toBeInTheDocument();
     expect(screen.getByText(RE_TRUNCATED)).toBeInTheDocument();
-    // The disclosure came from a real request, not from cache-seeded state.
     expect(requestedPaths.some((p) => RE_TOKEN_TREND_PATH.test(p))).toBe(true);
   });
 
@@ -192,8 +159,6 @@ describe("ISS-9622: token-trend window disclosure across the app boundary", () =
   it("stays silent while the gate is closed even though the response disclosed both", async () => {
     renderRoute(tokenTrendBody(), false);
 
-    // Assert the request settled first: an absence assertion made before the
-    // query resolves would pass for the wrong reason.
     await vi.waitFor(() =>
       expect(requestedPaths.some((p) => RE_TOKEN_TREND_PATH.test(p))).toBe(true)
     );

@@ -18,15 +18,6 @@ import {
   pullRequestProjectionWouldChange,
 } from "./backfill-projection-diff-counter";
 
-/**
- * ISS-11280: the dry-run counter branches the writer-level diff suite
- * (`backfill-projection-diff.test.ts`) does not reach — the absent-metadata and
- * absent-head short-circuits, a complete read that returned zero comments,
- * soft-deleted and drifted comment rows, and unparseable provider timestamps.
- * Driven through the module's exports against a stub transaction so each
- * query's exact predicate is observable.
- */
-
 const commentFindManyMock = vi.fn();
 const threadFindManyMock = vi.fn();
 const reviewFindManyMock = vi.fn();
@@ -86,8 +77,6 @@ describe("addMetadataDiff", () => {
     );
 
     expect(diff.issueCommentProjectionChangeCount).toBe(2);
-    // No live ids means no existing-row read — only the stale sweep, and its
-    // id predicate drops the `notIn` arm entirely.
     expect(commentFindManyMock).toHaveBeenCalledTimes(1);
     expect(commentFindManyMock).toHaveBeenCalledWith({
       where: {
@@ -104,8 +93,6 @@ describe("addMetadataDiff", () => {
     });
   });
 
-  // One row per case: in a mixed batch, flipping either the deleted check or
-  // the url check trades one miscount for another and the total stays equal.
   it.each([
     { name: "a matching row", row: persistedIssueComment("1"), expected: 0 },
     {
@@ -155,14 +142,8 @@ describe("addMetadataDiff", () => {
       })
     );
 
-    // Neither id is persisted, so both are inserts.
     expect(diff.issueCommentProjectionChangeCount).toBe(2);
-    // An incomplete read cannot prove absence, so no stale sweep is issued.
     expect(commentFindManyMock).toHaveBeenCalledTimes(1);
-    // pins current behavior; looks odd because apps/api/AGENTS.md asks
-    // provider-identity lookups to scope through the organization, and this
-    // predicate carries no organizationId — the branch artifact and PR detail
-    // ids are its only tenant anchor. Tracked in ISS-11318.
     expect(commentFindManyMock).toHaveBeenCalledWith({
       where: {
         githubCommentId: { in: ["1", "2"] },
@@ -202,7 +183,6 @@ describe("addMetadataDiff", () => {
       })
     );
 
-    // Both live rows match, so the only change is the one stale row.
     expect(diff.issueCommentProjectionChangeCount).toBe(1);
     expect(commentFindManyMock).toHaveBeenCalledTimes(2);
     expect(commentFindManyMock).toHaveBeenLastCalledWith({
@@ -233,7 +213,6 @@ describe("addMetadataDiff", () => {
       })
     );
 
-    // The raw string is compared as-is rather than thrown on.
     expect(diff.issueCommentProjectionChangeCount).toBe(1);
   });
 
@@ -400,8 +379,6 @@ describe("pullRequestProjectionWouldChange", () => {
   });
 
   it("compares an unparseable openedAt as its raw string instead of throwing", () => {
-    // pins current behavior; looks odd because a garbled provider timestamp
-    // can never equal a stored Date, so this PR re-projects on every pass.
     expect(
       pullRequestProjectionWouldChange(
         { ...existingPullRequest(), githubCreatedAt: null },

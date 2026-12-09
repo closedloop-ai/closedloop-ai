@@ -1,14 +1,3 @@
-/**
- * @file collectors-hook-handler.test.ts
- * @description Validates the first-party Claude hook handler: it POSTs the
- * `{ hook_type, data }` envelope to the in-process listener on the configured
- * port, using the Claude route and without sending provider hints in data.
- *
- * In production the handler runs from a userData COPY (outside the desktop's
- * `type:module` package, so its `require()` resolves as CommonJS). The test
- * mirrors that by copying the shipped script into a package.json-free temp dir
- * before spawning it via the Node binary.
- */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { copyFileSync } from "node:fs";
@@ -36,7 +25,6 @@ type CapturedHook = {
   envelope: HookEnvelope;
 };
 
-/** Copy the shipped handler to a CJS-safe temp dir, run it, capture the POST. */
 function runHandler(
   script: string,
   hookType: string,
@@ -48,7 +36,6 @@ function runHandler(
     copyFileSync(path.join(HOOKS_DIR, script), handlerCopy);
 
     let settled = false;
-    // Settle exactly once, closing the server first to free the port.
     function finish(done: () => void): void {
       if (settled) {
         return;
@@ -73,9 +60,6 @@ function runHandler(
           }
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: true }));
-          // The handler only exits from inside its HTTP response callback, so
-          // capturing the POST here is strictly ordered before child exit —
-          // settle now rather than waiting a fixed grace period after exit.
           if (captured) {
             const hook = captured;
             finish(() => resolve(hook));
@@ -100,8 +84,6 @@ function runHandler(
       child.stdin.write(stdinPayload);
       child.stdin.end();
       child.on("error", (err) => finish(() => reject(err)));
-      // Reached only on the failure path: the handler exited (error/timeout)
-      // without a successful POST. The happy path already settled above.
       child.on("exit", () =>
         finish(() => reject(new Error("handler did not POST a hook event")))
       );

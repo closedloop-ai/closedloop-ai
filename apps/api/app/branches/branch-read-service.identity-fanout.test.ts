@@ -1,21 +1,3 @@
-/**
- * ISS-6004 — `GET /branches` must not scale its statement count (and therefore
- * its pooled connection checkouts) with the size of the page.
- *
- * Two production traces on 2026-08-11 showed one `GET /branches` issuing 522
- * `pg.query:SELECT` spans and 523 `pg-pool.connect` checkouts against a 20-slot
- * pool, for 1.5–2.0 s wall. The fan-out was the per-Branch comment-evidence read
- * in `resolveBranchIdentities`: three statements for every Branch on the page.
- *
- * These cases assert the SHAPE of the read (a bounded, page-size-independent
- * statement count and peak in-flight concurrency) rather than the response body,
- * because a body-only assertion stays green if the fan-out comes back. The page
- * here is the route's `BRANCH_LIST_MAX_LIMIT` — far ABOVE the bound under test,
- * so an unbounded implementation cannot pass by accident. Read from the route,
- * so ISS-9692 raising that cap to 500 widens this case rather than stranding it
- * on a page size the route no longer calls its largest.
- */
-
 import {
   BranchCollaboratorSource,
   BranchIdentityAvailability,
@@ -70,20 +52,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** The largest page a caller can ask for — read from the route, never re-declared. */
 const PAGE_BRANCHES = BRANCH_LIST_MAX_LIMIT;
-/**
- * The comment-evidence read may issue at most one statement per evidence source
- * (branch-native, session-native, GitHub projection) for the WHOLE page.
- */
 const MAX_NATIVE_COMMENT_QUERIES = 2;
 const MAX_GITHUB_COMMENT_QUERIES = 1;
-/**
- * Peak pooled-connection checkouts one `GET /branches` may hold at once. Read
- * from `DB_FANOUT_MAX_CONCURRENCY`, which is DERIVED from the pool size so that
- * shrinking the pool moves the bound automatically — a hardcoded copy would keep
- * asserting the old bound and quietly stop guarding (PRD-528 / FEA-3299).
- */
 const MAX_PEAK_IN_FLIGHT = DB_FANOUT_MAX_CONCURRENCY;
 
 const authorA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -93,10 +64,6 @@ function pageBranchId(index: number): string {
   return `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`;
 }
 
-/**
- * One native comment row in the shape the page-wide read selects, including the
- * `createdAt`/`id` order keys the per-Branch cap is applied on.
- */
 function makeComment(authorId: string, artifactId: string, index: number) {
   return {
     authorId,
@@ -122,10 +89,6 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
   let inFlight: number;
   let peakInFlight: number;
 
-  /**
-   * Wrap every mocked read so the harness observes real overlap: each call holds
-   * a "connection" across an awaited tick, exactly as a pooled query does.
-   */
   function trackInFlight<T>(resolve: (args: never) => T) {
     return async (args: never): Promise<T> => {
       inFlight += 1;
@@ -163,7 +126,6 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
         makeBranchRow({ id, branchName: `feature-${index}` })
       )
     );
-    // One session per Branch, so every Branch has session evidence to read.
     mockDb.artifactLink.findMany.mockResolvedValue(
       ids.map((id, index) => makeSessionLink(id, `session-${index}`, "1.00"))
     );
@@ -176,14 +138,12 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
   it("reads a 100-Branch page's comment evidence in three statements, not 300", async () => {
     await listPage();
 
-    // The regression this pins: before ISS-6004 these were 200 and 100.
     expect(mockDb.comment.findMany).toHaveBeenCalledTimes(
       MAX_NATIVE_COMMENT_QUERIES
     );
     expect(mockDb.gitHubCommentProjection.findMany).toHaveBeenCalledTimes(
       MAX_GITHUB_COMMENT_QUERIES
     );
-    // And the read is keyed on the WHOLE page, not one Branch.
     expect(mockDb.comment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -197,18 +157,9 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
     );
   });
 
-  // Stated plainly: this case passes BOTH before and after ISS-6004, because the
-  // pre-fix fan-out already ran through `mapWithDbConcurrency` and was bounded at
-  // `DB_FANOUT_MAX_CONCURRENCY`. The 523 checkouts in the production trace were
-  // 523 SEQUENTIAL borrows, not 523 held at once — the pool was never exhausted,
-  // the round trips were the cost. It is kept as the standing guard on the bound
-  // (a future `Promise.all` over the page would fail it); the counterfactual
-  // proof for the fix itself lives in the statement-count cases above.
   it("holds no more than the fan-out bound of pooled connections at once", async () => {
     await listPage();
 
-    // 100 Branches is 20x this bound, so an unbounded per-Branch fan-out cannot
-    // satisfy it by having too small a payload.
     expect(peakInFlight).toBeLessThanOrEqual(MAX_PEAK_IN_FLIGHT);
     expect(peakInFlight).toBeGreaterThan(0);
   });
@@ -231,8 +182,6 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
     ]);
     await listPage();
 
-    // A 100x larger page must not cost 100x the statements. Before ISS-6004 the
-    // full page cost 306 and the single-Branch page cost 9.
     expect(queriesForFullPage).toBe(totalQueries(mockDb));
   });
 
@@ -263,8 +212,6 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
   it("gives a session's comments to every Branch that links it", async () => {
     const firstBranch = pageBranchId(0);
     const secondBranch = pageBranchId(1);
-    // One session written to by BOTH Branches — the shared-session case the
-    // per-Branch read covered by simply querying twice.
     mockDb.artifactLink.findMany.mockResolvedValue([
       makeSessionLink(firstBranch, "session-shared", "1.00"),
       makeSessionLink(secondBranch, "session-shared", "1.00"),
@@ -332,10 +279,6 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
   });
 
   it("bounds the session-comment read by the Branch count, not the session count", async () => {
-    // A Branch can only ever CONSUME its own COMMENT_EVIDENCE_LIMIT rows however
-    // many sessions it links, so the page bound is keyed on Branches. Keying it
-    // on sessions would let one statement's worst-case row set grow with the
-    // session fan-out — looser than the per-Branch reads this replaced.
     mockDb.artifactLink.findMany.mockResolvedValue(
       Array.from({ length: PAGE_BRANCHES }, (_row, index) =>
         Array.from({ length: 8 }, (_session, sessionIndex) =>
@@ -357,9 +300,6 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
   });
 
   it("chunks the session-id predicate so a link-heavy page cannot exceed the bind-parameter limit", async () => {
-    // The session-id list is the union across the page and is NOT page-size
-    // bounded; Prisma emits one bind parameter per id and does not chunk, so an
-    // unchunked list turns a link-heavy org's `GET /branches` into a 500.
     const sessionsPerBranch = 30;
     mockDb.artifactLink.findMany.mockResolvedValue(
       Array.from({ length: PAGE_BRANCHES }, (_row, index) =>
@@ -378,11 +318,9 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
     const predicateSizes = mockDb.comment.findMany.mock.calls.map(
       ([args]) => args.where.thread.artifactId.in.length
     );
-    // 3,000 distinct sessions must arrive as chunks, never one 3,000-id `IN`.
     expect(Math.max(...predicateSizes)).toBeLessThanOrEqual(
       SESSION_COMMENT_ID_CHUNK_SIZE
     );
-    // Still bounded and small: one Branch statement plus ceil(3000 / 1000).
     expect(mockDb.comment.findMany).toHaveBeenCalledTimes(
       1 +
         Math.ceil(
@@ -392,30 +330,14 @@ describe("branch list identity evidence is read page-wide, not per Branch (ISS-6
   });
 });
 
-/**
- * The page-wide session-comment read is CHUNKED over the session-id list, and
- * the row budget is spent across those chunks rather than handed to each one.
- *
- * This page is deliberately ONE Branch, unlike the cases above: the fan-out
- * under test multiplies over CHUNKS, not Branches, and a one-Branch page puts
- * the budget at a single Branch's `COMMENT_EVIDENCE_LIMIT` so the arithmetic is
- * checkable by hand instead of needing 300,000 fixture rows.
- */
 describe("the session-comment read spends one page-wide row budget (ISS-6004)", () => {
   let mockDb: ReturnType<typeof createMockDb>;
   let reads: ChunkRead[];
 
   const branch = pageBranchId(0);
-  /** One Branch on the page ⇒ the page budget is one Branch's cap, plus the overflow probe. */
   const pageBudget = COMMENT_EVIDENCE_LIMIT + 1;
   const chunks = 3;
 
-  /**
-   * The comment mock a real database behaves like: a chunk answers with at most
-   * its `take` of the rows it matches, and records what it was asked for. A mock
-   * that IGNORES `take` returns the same rows however small the remaining budget
-   * is, so it cannot show the accumulation these cases bound.
-   */
   function mockSessionChunkRows(available: number): void {
     mockDb.comment.findMany.mockImplementation(
       ({ where, take }: ChunkRead & { where: CommentWhere }) => {
@@ -445,7 +367,6 @@ describe("the session-comment read spends one page-wide row budget (ISS-6004)", 
     mockDb.commitDetail.findMany.mockResolvedValue([]);
     mockBranchCandidatePage(mockDb, [branch]);
     mockDb.artifact.findMany.mockResolvedValue([makeBranchRow({ id: branch })]);
-    // Enough linked sessions to span three session-id chunks.
     mockDb.artifactLink.findMany.mockResolvedValue(
       Array.from(
         { length: SESSION_COMMENT_ID_CHUNK_SIZE * chunks },
@@ -463,7 +384,6 @@ describe("the session-comment read spends one page-wide row budget (ISS-6004)", 
   }
 
   it("holds no more rows than the page budget however many chunks it reads", async () => {
-    // Every chunk matches far more rows than the page has budget for.
     mockSessionChunkRows(pageBudget * chunks);
     const readRaw = mockDb.$queryRaw.getMockImplementation();
     if (!readRaw) {
@@ -483,22 +403,13 @@ describe("the session-comment read spends one page-wide row budget (ISS-6004)", 
 
     const response = await listOneBranchPage();
 
-    // When each chunk carried its OWN `take`, the accumulated set was
-    // `chunks × (pageCap + 1)`: 3,003 rows here, and ~3M for an org with 30k
-    // distinct linked session ids — all of it live before the sort and group.
     expect(totalRows(reads)).toBeLessThanOrEqual(pageBudget);
-    // And the read stops issuing statements once the budget is spent: the one
-    // Branch statement plus the single chunk that fit, not one per chunk.
     expect(mockDb.comment.findMany).toHaveBeenCalledTimes(2);
     expect(
       mockDb.$queryRaw.mock.calls.filter(([query]) =>
         renderSql(query).includes("PARTITION BY scoped.branch_id")
       )
     ).toHaveLength(1);
-    // `truncated` still means what it meant: rows matched that this read did not
-    // return, so no Branch may claim a complete corpus. (Also Incomplete before
-    // the fix, where the first chunk overflowed the cap on its own — this is the
-    // semantics guard, not the counterfactual.)
     expect(
       sourceAvailability(
         response,
@@ -514,21 +425,16 @@ describe("the session-comment read spends one page-wide row budget (ISS-6004)", 
 
     await listOneBranchPage();
 
-    // Each chunk asks for the remainder, and the last one still asks for a
-    // POSITIVE take rather than 0 or a negative: 1001 → 601 → 201.
     expect(reads.map((read) => read.take)).toEqual([
       pageBudget,
       pageBudget - perChunk,
       pageBudget - perChunk * 2,
     ]);
-    // Three chunks that each matched 400 rows accumulated 1,200 before the
-    // budget was shared; the budget is the ceiling now, not the per-chunk take.
     expect(totalRows(reads)).toBe(pageBudget);
   });
 });
 
 type CommentWhere = { thread: { artifactId: { in: string[] } } };
-/** What one chunked session-comment statement asked for, and what it returned. */
 type ChunkRead = { take: number; rows: number };
 
 type ListResponse = Awaited<ReturnType<typeof branchReadService.listBranches>>;
@@ -558,7 +464,6 @@ function sourceAvailability(
   return findItem(response, branchIdValue).collaborators?.sources?.[source];
 }
 
-/** Every statement the read issued, across every mocked model on the client. */
 function totalQueries(mockDb: ReturnType<typeof createMockDb>): number {
   return Object.values(mockDb).reduce(
     (total, api) => total + callCount(api),
@@ -566,7 +471,6 @@ function totalQueries(mockDb: ReturnType<typeof createMockDb>): number {
   );
 }
 
-/** Rows the chunked session-comment read actually accumulated in memory. */
 function totalRows(reads: readonly ChunkRead[]): number {
   return reads.reduce((total, read) => total + read.rows, 0);
 }

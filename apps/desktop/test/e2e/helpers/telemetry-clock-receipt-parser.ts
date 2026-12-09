@@ -24,7 +24,6 @@ const receiptSchema = z.object({
   dropped: z.literal(0),
 });
 
-/** Parse only bounded telemetry receipts, retaining missing or malformed evidence. */
 export function createTelemetryReceiptParser() {
   let partial = "",
     discardLine = false,

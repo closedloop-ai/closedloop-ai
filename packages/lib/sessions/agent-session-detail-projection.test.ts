@@ -106,8 +106,6 @@ describe("projectAgentSessionTurnItems", () => {
   });
 
   it("carries per-call command/output/duration/status onto each ToolItem (FEA-3547)", () => {
-    // Two tool events with real transcript detail (tool_input/tool_response),
-    // projected end-to-end from raw events → timeline → tools turn.
     const events: SyncedAgentSessionEvent[] = [
       event({
         externalEventId: "e-bash",
@@ -126,7 +124,6 @@ describe("projectAgentSessionTurnItems", () => {
         eventType: "PostToolUse",
         toolName: "Read",
         createdAt: "2026-06-17T00:00:04.000Z",
-        // No data: a transcript-less call must degrade to a bare row.
       }),
     ];
 
@@ -151,8 +148,6 @@ describe("projectAgentSessionTurnItems", () => {
     expect(bash?.durationMs).toBe(2500);
     expect(bash?.id).toBeTruthy();
 
-    // The detail-less call carries no expansion fields, so the UI renders its
-    // empty state rather than a dead chevron.
     expect(read?.input).toBeUndefined();
     expect(read?.output).toBeUndefined();
     expect(read?.durationMs).toBeUndefined();
@@ -160,8 +155,6 @@ describe("projectAgentSessionTurnItems", () => {
   });
 
   describe("truthful tool-call detail state + identity (FEA-3696)", () => {
-    // One helper that runs a single tool event end-to-end and returns its
-    // projected ToolItem, so each state case reads as a tiny table row.
     function toolItemFor(
       overrides: Partial<SyncedAgentSessionEvent> &
         Pick<SyncedAgentSessionEvent, "externalEventId" | "toolName">
@@ -196,7 +189,6 @@ describe("projectAgentSessionTurnItems", () => {
         },
       });
       expect(tool?.detailState).toBe("available");
-      // Identity is preserved from the source event id across surfaces.
       expect(tool?.callId).toBe("fn-1");
     });
 
@@ -215,14 +207,11 @@ describe("projectAgentSessionTurnItems", () => {
     });
 
     it("stamps `unavailable` for an MCP call with no `data` (cloud DB path)", () => {
-      // The cloud DB-events path strips `data` (FEA-2718): detail lives only in
-      // the archived transcript, so the row must say so — not "no detail".
       const tool = toolItemFor({
         externalEventId: "mcp-1",
         toolName: "mcp__figma__get_file",
       });
       expect(tool?.detailState).toBe("unavailable");
-      // Identity still minted so the row can be keyed + lazily re-fetched.
       expect(tool?.callId).toBe("mcp-1");
       expect(tool?.input).toBeUndefined();
       expect(tool?.output).toBeUndefined();
@@ -241,20 +230,12 @@ describe("projectAgentSessionTurnItems", () => {
     });
 
     it("stamps `available` for a status/duration-only call via the hasMeta branch (not malformed)", () => {
-      // `data` present with a derivable exit status + duration but NO parseable
-      // tool_input/tool_response text: exit status and duration live at the top
-      // level so `jsonToDisplayText(data.tool_response)` collapses to null and
-      // neither `input` nor `output` is set. This genuinely exercises the
-      // `hasMeta`-only branch of `deriveToolDetailState` — the row still expands
-      // to show its meta, so it is `available`, NOT `malformed`.
       const tool = toolItemFor({
         externalEventId: "status-1",
         toolName: "Bash",
         data: { exit_code: 0, duration_ms: 1200 },
       });
       expect(tool?.detailState).toBe("available");
-      // The only detail present is meta — input/output are absent, proving the
-      // `available` verdict came from `hasMeta`, not a serialized response blob.
       expect(tool?.input).toBeUndefined();
       expect(tool?.output).toBeUndefined();
       expect(tool?.status).toBe("exit 0");
@@ -263,9 +244,6 @@ describe("projectAgentSessionTurnItems", () => {
     });
 
     it("stamps `malformed` when `data` is present but unparseable to text", () => {
-      // `data` exists (so not `unavailable`) but neither tool_input nor a
-      // command nor tool_response resolves to displayable text (empty/whitespace
-      // values collapse to null in jsonToDisplayText).
       const tool = toolItemFor({
         externalEventId: "bad-1",
         toolName: "Bash",
@@ -278,14 +256,6 @@ describe("projectAgentSessionTurnItems", () => {
     });
 
     it("does NOT stamp `unavailable` for a tool-like row with no `toolName` (mcp/edit substring classification)", () => {
-      // An event with no `toolName` but an eventType that substring-matches
-      // `mcp`/`edit` is classified as a tool-LIKE timeline row (kind `mcp`/`edit`)
-      // but NEVER runs through `toolCallDetailFields` — it carries no source
-      // `externalEventId` on the row (only a synthetic fallback `callId`) and no
-      // hydrate-able detail behind it. `unavailable` would LIE about that row (it
-      // promises "detail exists elsewhere, fetch it lazily"), so a detail-less
-      // such row must be `malformed` instead — honest "no readable detail", no
-      // false promise of re-fetchability.
       const timeline: SessionTimelineEvent[] = [
         {
           t: "2026-06-17T00:00:01.000Z",
@@ -310,8 +280,6 @@ describe("projectAgentSessionTurnItems", () => {
       expect(row?.detailState).not.toBe("unavailable");
       expect(row?.input).toBeUndefined();
       expect(row?.output).toBeUndefined();
-      // The `callId` is a synthetic fallback (tl-runIndex), NOT a source event id,
-      // confirming there is no keyed transcript detail to promise.
       expect(row?.callId).toBe("0-0");
     });
   });
@@ -445,11 +413,8 @@ describe("projectAgentSessionTurnItems", () => {
     expect(
       says.map((item) => [item.text, item.isThinking, item.model])
     ).toEqual([
-      // Redacted reasoning: empty text, flagged as thinking.
       ["", true, undefined],
-      // Response text keeps its body and carries the model caption.
       ["All done", undefined, "claude-opus"],
-      // Text-less model marker no longer falls back to the model label.
       ["", undefined, "claude-opus"],
     ]);
   });
@@ -522,7 +487,6 @@ describe("projectAgentSessionTurnItems", () => {
       ["tool", "Grep"],
       ["status", "completed"],
     ]);
-    // Subagents sort after the timeline-derived turns.
     expect(items.at(-1)).toBe(sub);
   });
 
@@ -535,7 +499,6 @@ describe("projectAgentSessionTurnItems", () => {
         subagentType: "Explore",
         status: "running",
         startedAt: "2026-06-17T00:00:00.000Z",
-        // No endedAt: updatedAt was bumped long after real activity ceased.
         updatedAt: "2026-06-17T02:00:00.000Z",
       }),
     ];
@@ -554,7 +517,6 @@ describe("projectAgentSessionTurnItems", () => {
         toolName: "Read",
         createdAt: "2026-06-17T00:00:45.000Z",
       }),
-      // Another subagent's event must not extend this one's window.
       event({
         externalEventId: "ev-other",
         agentExternalId: "sub-2",
@@ -574,7 +536,6 @@ describe("projectAgentSessionTurnItems", () => {
     if (sub?.type !== "subagent") {
       throw new Error("expected subagent turn");
     }
-    // 45s of activity, not the ~2h implied by updatedAt.
     expect(sub.duration).toBe("45s");
   });
 
@@ -612,7 +573,6 @@ describe("projectAgentSessionTurnItems", () => {
         type: "subagent",
         subagentType: "Explore",
         status: "running",
-        // endedAt precedes startedAt → duration is rejected.
         startedAt: "2026-06-17T00:01:00.000Z",
         endedAt: "2026-06-17T00:00:00.000Z",
       }),
@@ -633,18 +593,3 @@ describe("projectAgentSessionTurnItems", () => {
     expect(sub.cost).toBeNull();
   });
 });
-
-/*
- * ISS-6588 deleted the cases covering the `completed`/`abandoned` branches and
- * the FEA-3551 PR rescue. Those contracts were retired, not relocated — the
- * spellings are unreachable and the branches that read them are gone, so there
- * is nothing left for those assertions to protect.
- *
- * The behaviour that survived them is pinned below: `error`/`failed` still
- * carry the terminal FAILURE outcome (FEA-4287), and the fallthrough a retired
- * spelling now reaches is asserted rather than left incidental.
- */
-
-// ---------------------------------------------------------------------------
-// Additional projection tests covering previously uncovered branch paths.
-// ---------------------------------------------------------------------------

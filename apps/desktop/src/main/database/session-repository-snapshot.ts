@@ -2,7 +2,6 @@ import { createSessionAttributionResolverCache } from "../agent-sync/agent-sessi
 import type { DesktopPrisma, DesktopPrismaReader } from "./prisma-client.js";
 import { resolveMatchedRepositoryPairKeys } from "./session-repository-scoped-reads.js";
 
-/** Resolve live repository identities before the short SQLite read snapshot. */
 export async function readRepositoryScopedSnapshot<T>(
   prisma: DesktopPrisma,
   repositories: readonly string[] | undefined,

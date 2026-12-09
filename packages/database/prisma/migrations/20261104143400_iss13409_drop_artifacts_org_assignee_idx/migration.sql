@@ -1,0 +1,27 @@
+-- ISS-13409: drops `artifacts_organization_id_assignee_id_idx`
+-- (organization_id, assignee_id). Its key is the leading prefix of
+-- `artifacts_org_assignee_type_created_id_idx` and
+-- `artifacts_org_assignee_updated_idx`. None of the three is partial or
+-- unique, so either longer index makes the same equality seek.
+--
+-- That holds for org-scoped reads only. The `assignee_id` ON DELETE SET NULL
+-- action on a user delete filters `assignee_id = $1` with no organization, the
+-- ISS-8496 shape, and no index on `artifacts` leads with assignee_id. It could
+-- not seek before this drop either; this drop takes away the cheapest index it
+-- could walk. marisolashgrove on #9458 (2026-11-02): not blocking at 35 MiB of
+-- heap; fix forward if user deletes get slow.
+--
+-- Production `pg_stat_user_indexes`, read-only, 2026-10-30 14:06 UTC:
+--   3.0 MiB  idx_scan 803,810  last 2026-10-30 14:00
+-- Those reads move to the longer indexes. On a scratch database built to
+-- production's shape (88,704 artifacts, 71,976 in one organization, top
+-- assignee 14,525 rows), for that top assignee:
+--   Sessions list, one owner (sessionListPageByUpdated): bitmap scan of this
+--     index -> of artifacts_org_assignee_updated_idx, 3,408 -> 3,526 buffers
+--   owner-only count(*): 14 -> 133 buffers
+--
+-- Write cost and why the file holds one CONCURRENTLY statement:
+-- 20261104143200_iss13409_drop_artifacts_org_id_idx.
+
+-- DropIndex
+DROP INDEX CONCURRENTLY IF EXISTS "artifacts_organization_id_assignee_id_idx";

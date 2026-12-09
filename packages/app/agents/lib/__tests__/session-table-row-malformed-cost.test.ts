@@ -5,18 +5,6 @@ import { createAgentSessionListItemFixture } from "../../components/sessions/ses
 import { CostAvailability } from "../cost-availability";
 import { agentSessionToSessionTableRow } from "../session-table-row";
 
-/**
- * ISS-9431: the Cost cell over inputs that arrive present but unusable.
- *
- * The list item crosses JSON (web) or structured-clone IPC (Desktop), so a
- * string, non-finite, negative, fractional or out-of-range value is reachable at
- * runtime even though the type says `number` — the trust-boundary case root
- * `AGENTS.md` requires tests for. An unusable `estimatedCost` is the figure
- * itself and always blanks the cell. An unusable counter blanks it only when the
- * answer turns on that counter: it must not invent a `$0.00` for a subscription
- * row whose only work evidence it is, and must not hide a price the row reported.
- */
-
 const NOW = new Date("2026-06-17T12:00:00.000Z");
 const EMPTY_CELL = "—";
 
@@ -167,7 +155,6 @@ function subscriptionItem(overrides: Record<string, unknown> = {}) {
   return meteredItem({ billingMode: "pro", estimatedCost: 3.5, ...overrides });
 }
 
-/** A subscription row with no price and no counter showing it worked. */
 function unpricedIdleSubscriptionItem(overrides: Record<string, unknown> = {}) {
   return subscriptionItem({
     estimatedCost: 0,

@@ -2,10 +2,6 @@ import type { CheckRunEvent } from "@octokit/webhooks-types";
 import { LinkType } from "@repo/api/src/types/artifact";
 import { StatusCheckRollupFailureReason } from "@repo/api/src/types/github";
 import {
-  GitHubDirtyScopeKind,
-  GitHubDirtyTrigger,
-} from "@repo/api/src/types/github-dirty-scope";
-import {
   GitHubFetchTrigger,
   GitHubSyncResultReason,
 } from "@repo/api/src/types/github-read-model";
@@ -25,25 +21,11 @@ import {
   GitHubBranchActivityEventName,
   persistGitHubBranchActivity,
 } from "./branch-activity-producer";
-import { publishGitHubDirtyScopes } from "./dirty-scope-publisher";
 
-/**
- * Handle GitHub check_run webhook events.
- *
- * On check_run.completed for a tracked branch commit:
- * 1. Look up the repository by githubId (installation-scoped via unique constraint)
- * 2. Find the matching branch artifact by headSha or branch name
- * 3. Query GitHub GraphQL statusCheckRollup for the aggregate CI state
- * 4. Update checksStatus atomically with idempotency guard
- *
- * GitHub App settings (T-7.1) filter delivery to completed events.
- * The action guard below provides defense-in-depth.
- */
 export async function handleCheckRun(
   event: CheckRunEvent,
   observationContext?: GitHubWebhookObservationContext
 ): Promise<Response> {
-  // (1) Action guard - exit immediately for non-completed events
   if (event.action !== "completed") {
     logCheckRunTerminalEvent(event, {
       action: event.action,
@@ -55,7 +37,6 @@ export async function handleCheckRun(
     });
   }
 
-  // (2) Installation guard - need installationId to call GitHub GraphQL
   const installationId = event.installation?.id;
   if (!installationId) {
     log.warn("[handleCheckRun] Missing installation on event", {
@@ -71,9 +52,6 @@ export async function handleCheckRun(
   const headSha = event.check_run.head_sha;
   const headBranch = event.check_run.check_suite?.head_branch ?? null;
 
-  // (3) Non-transactional read - avoid holding locks during external GraphQL call
-  // Look up by githubRepoId — a GitHub repo may appear once per installation,
-  // but the first match suffices for owner/name needed by the GraphQL call.
   const { repo, branch } = await withDb(async (db) => {
     const foundRepo = await db.gitHubInstallationRepository.findFirst({
       where: {
@@ -89,7 +67,6 @@ export async function handleCheckRun(
         id: true,
         owner: true,
         name: true,
-        installation: { select: { organizationId: true } },
       },
     });
 
@@ -99,17 +76,9 @@ export async function handleCheckRun(
 
     const branchDetailSelect = {
       artifactId: true,
-      branchName: true,
       checksStatus: true,
       headSha: true,
       currentPullRequestDetailId: true,
-      currentPullRequestDetail: {
-        select: {
-          number: true,
-          title: true,
-          htmlUrl: true,
-        },
-      },
       artifact: {
         select: {
           name: true,
@@ -130,8 +99,6 @@ export async function handleCheckRun(
       },
     };
 
-    // Prefer GitHub's head_branch over same-SHA matches so two branches that
-    // currently point at the same commit cannot update the wrong artifact.
     const foundByBranchName = headBranch
       ? await db.branchDetail.findMany({
           where: {
@@ -168,14 +135,12 @@ export async function handleCheckRun(
       ? {
           id: foundBranchDetail.artifactId,
           repositoryId: foundRepo.id,
-          branchName: foundBranchDetail.branchName,
           title: foundBranchDetail.artifact.name,
           htmlUrl: foundBranchDetail.artifact.externalUrl ?? "",
           checksStatus: foundBranchDetail.checksStatus,
           headSha: foundBranchDetail.headSha,
           currentPullRequestDetailId:
             foundBranchDetail.currentPullRequestDetailId,
-          currentPullRequest: foundBranchDetail.currentPullRequestDetail,
           organizationId: foundBranchDetail.artifact.organizationId,
           documentId: linkedDoc?.id ?? null,
           document: linkedDoc ? { slug: linkedDoc.slug ?? "" } : null,
@@ -206,10 +171,6 @@ export async function handleCheckRun(
     });
   }
 
-  // (4) External call - query GitHub GraphQL statusCheckRollup outside any
-  // transaction. A failed client acquisition is classified as the same
-  // provider result the read produces, so a rate-limited mint still schedules
-  // a retry instead of bubbling to the route's generic 500.
   const rollupResult = await readWithInstallationClient(
     String(installationId),
     (octokit) =>
@@ -290,31 +251,6 @@ export async function handleCheckRun(
     return NextResponse.json({ message: "Stale branch skipped", ok: true });
   }
 
-  const organizationId = repo.installation?.organizationId;
-  if (organizationId) {
-    await publishGitHubDirtyScopes({
-      organizationId,
-      repositoryId: branch.repositoryId,
-      repositoryFullName: event.repository.full_name,
-      scopes: [
-        {
-          kind: GitHubDirtyScopeKind.Checks,
-          repositoryId: branch.repositoryId,
-          repositoryFullName: event.repository.full_name,
-          branchName: branch.branchName,
-          ...(branch.currentPullRequest?.number
-            ? { pullRequestNumber: branch.currentPullRequest.number }
-            : {}),
-          checkRunId: String(event.check_run.id),
-        },
-      ],
-      triggers: [GitHubDirtyTrigger.CheckRun],
-    });
-  }
-
-  // ISS-8450 AC2: only a delivery whose rollup read succeeded is routine
-  // success. A failed read keeps info even though its outcome still says
-  // processed, because it is the failure path AC2 keeps visible.
   logCheckRunTerminalEvent(
     event,
     {
@@ -348,8 +284,6 @@ function buildCheckRunRetryIdempotencyKey(event: CheckRunEvent): string {
   ].join(":");
 }
 
-// `api.webhooks.check_runs` and `api.webhooks.github` count this message at
-// either level: neither metric filter pins a status.
 function logCheckRunTerminalEvent(
   event: CheckRunEvent,
   metadata: Record<string, unknown>,

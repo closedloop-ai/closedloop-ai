@@ -1,16 +1,5 @@
 // @ts-check
 
-/**
- * ISS-5303 — the testable half of `generate-prisma-client.mjs`.
- *
- * The entrypoint is a shell: it resolves the desktop paths from
- * `import.meta.url` and runs `pnpm exec prisma generate`. The two decisions that
- * make the skip safe — what the inputs hash to, and whether the previously
- * generated client still matches that hash — live here.
- *
- * This module is import-safe: no subprocess, no path derivation and no
- * filesystem access at module scope. Every path it touches is injected.
- */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";

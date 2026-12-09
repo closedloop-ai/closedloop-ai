@@ -1,14 +1,3 @@
-/**
- * @file parse-claude-rewrite-regressions.test.ts
- * @description The defects a full code review found in the parser rewrite, each
- * pinned by the behaviour that was wrong rather than by the shape of the fix.
- *
- * Every case here went green against a passing 337-test suite and a fully green
- * golden corpus, because the corpus happens to contain no transcript with an
- * inline-sidechain `Skill` call, no assistant-text command marker, and no empty
- * `service_tier`. That is the point: these assert the derivations directly, so
- * they do not depend on a corpus sample existing.
- */
 import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript, scanTranscriptLines } from "./parse-claude";
 import { createSessionAccumulator } from "./parse-claude-accumulator";
@@ -16,7 +5,6 @@ import { reportUnknownRecords } from "./parse-claude-drift";
 
 const BASE_USAGE = { input_tokens: 10, output_tokens: 5 };
 
-/** Distinct stamps so ordering assertions are not accidentally satisfied. */
 const TIMESTAMPS = [
   "2026-07-09T12:00:01.000Z",
   "2026-07-09T12:00:02.000Z",
@@ -34,9 +22,6 @@ const USER_LINE = JSON.stringify({
 
 describe("skills are counted once per invocation", () => {
   it("does not double-count an inline-sidechain Skill call", async () => {
-    // `recordToolUse` puts the SAME object into `accumulator.toolUses` and onto
-    // the subagent's row, so folding both lists naively billed one invocation
-    // twice — on the desktop importer and the shipped cloud renderer alike.
     const sidechainSkill = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:01.000Z",
@@ -65,8 +50,6 @@ describe("skills are counted once per invocation", () => {
   });
 
   it("still counts a subagent-only Skill call that the session never saw", async () => {
-    // The paired control: the fold exists because an agent's own calls are NOT
-    // in `session.toolUses`. Excluding by identity must not exclude those.
     const accumulator = createSessionAccumulator({ collectDiagnostics: false });
     await scanTranscriptLines([USER_LINE], accumulator);
     accumulator.subagents.set("agent-x", {
@@ -109,8 +92,6 @@ describe("skills are counted once per invocation", () => {
 
 describe("slash commands are scanned in both text lanes", () => {
   it("records a command marker written into ASSISTANT text", async () => {
-    // The harness echoes the marker into assistant text on expansion/replay. A
-    // rewrite that ported only the user lane dropped the row silently.
     const assistantCommand = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:01.000Z",
@@ -135,8 +116,6 @@ describe("slash commands are scanned in both text lanes", () => {
     expect(session?.slashCommands.map((command) => command.name)).toEqual([
       "/design-review",
     ]);
-    // The turn id is what a following definition record joins on; without it the
-    // command can never be given its snapshot.
     expect(session?.slashCommands[0]?.userTurnId).toBe("assistant-turn-1");
   });
 
@@ -161,10 +140,6 @@ describe("slash commands are scanned in both text lanes", () => {
   });
 
   it("drops a command marker on a record the harness never stamped", async () => {
-    // `NormalizedSlashCommand.timestamp` is declared non-null: an invocation is
-    // a point on the session timeline, and a row claiming a `string` stamp while
-    // holding null is worse than an absent row. The paired stamped record proves
-    // the marker itself is well-formed, so the drop is the missing stamp.
     const untimed = JSON.stringify({
       type: "user",
       uuid: "untimed-turn",
@@ -194,9 +169,6 @@ describe("slash commands are scanned in both text lanes", () => {
 });
 
 describe("an empty string is not a usage-extras value", () => {
-  // One `stringValue` switch changed all three of these fields together. Only
-  // `inference_geo` had a corpus sample, so only it went red and only it was
-  // noticed; these pin the other two so the next change cannot be silent.
   const usageWith = (extras: Record<string, unknown>) =>
     JSON.stringify({
       type: "assistant",
@@ -242,12 +214,6 @@ describe("an empty string is not a usage-extras value", () => {
 
 describe("nonsensical numbers never reach a persisted field", () => {
   it("drops a non-finite turn duration instead of recording Infinity", async () => {
-    // `JSON.parse` yields Infinity for an overflowing literal, and one such turn
-    // makes every downstream duration average Infinity.
-    // Written as raw JSON, not via JSON.stringify: the overflowing literal has
-    // to survive to `JSON.parse` to become Infinity, which is the input under
-    // test. A numeric literal in source would be rejected by the linter and
-    // rounded by the language before it ever reached the parser.
     const overflow =
       '{"type":"system","subtype":"turn_duration",' +
       '"timestamp":"2026-07-09T12:00:01.000Z","durationMs":1e999}';
@@ -268,8 +234,6 @@ describe("nonsensical numbers never reach a persisted field", () => {
   });
 
   it("keeps a compaction marker stamped with a numeric epoch on the timeline", async () => {
-    // `toIso` exists to tolerate the epoch-number shape; reading the field with
-    // `stringValue` instead dropped the marker's timestamp to null.
     const compaction = JSON.stringify({
       type: "user",
       isCompactSummary: true,
@@ -282,8 +246,6 @@ describe("nonsensical numbers never reach a persisted field", () => {
       sessionId: "compaction-epoch",
     });
 
-    // `NormalizedSession.compactions` is declared `unknown[]`, so the shape has
-    // to be narrowed here to assert on it.
     const compactions = (session?.compactions ?? []) as Array<{
       uuid: string | null;
       timestamp: string | null;
@@ -297,9 +259,6 @@ describe("nonsensical numbers never reach a persisted field", () => {
 
 describe("the schema-drift report", () => {
   it("names an undecoded record type and its count, once per parse", async () => {
-    // The report short-circuits without a logger, so a production surface that
-    // omits one gets nothing — which is why the desktop collector passes one and
-    // this test drives the same seam.
     const lines: string[] = [USER_LINE];
     for (let i = 0; i < 2; i++) {
       lines.push(
@@ -331,9 +290,6 @@ describe("the schema-drift report", () => {
   });
 
   it("orders record types by count, then by name, and tallies each exactly", async () => {
-    // Pins the tally arithmetic and the ordering. A counter that decremented, or
-    // a comparator that ignored the count, both produce a plausible-looking line
-    // that a substring check would accept.
     const lines = [USER_LINE];
     for (let i = 0; i < 3; i++) {
       lines.push(
@@ -350,15 +306,12 @@ describe("the schema-drift report", () => {
     await scanTranscriptLines(lines, accumulator);
     reportUnknownRecords(accumulator, (message) => messages.push(message));
 
-    // Highest count first; ties broken by name, so the line is stable across runs.
     expect(messages).toContain(
       'Unknown record types: "zeta-kind" (3), "alpha-kind" (1), "beta-kind" (1)'
     );
   });
 
   it("reports an undecoded ATTRIBUTE on a KNOWN record type", async () => {
-    // The half that actually detects harness drift (ISS-6048): the record type
-    // is decoded, but it arrived carrying fields this parser does not read.
     const withNewFields = JSON.stringify({
       type: "ai-title",
       timestamp: "2026-07-09T12:00:01.000Z",
@@ -372,16 +325,12 @@ describe("the schema-drift report", () => {
     await scanTranscriptLines([USER_LINE, withNewFields], accumulator);
     reportUnknownRecords(accumulator, (message) => messages.push(message));
 
-    // Attributes sorted and comma-joined, so the same transcript always reports
-    // the same line.
     expect(messages).toContain(
       'Unknown attributes for record type "ai-title": "anotherNewField", "brandNewField"'
     );
   });
 
   it("reports a record type's new attribute once, however many records carry it", async () => {
-    // The set is per TYPE, not per record — a transcript can carry thousands of
-    // one kind, and the answer is the same for all of them.
     const lines = [USER_LINE];
     for (let i = 0; i < 4; i++) {
       lines.push(
@@ -431,10 +380,6 @@ describe("the schema-drift report", () => {
 
 describe("an inline sidechain subagent keeps its provenance metadata", () => {
   it("records the spawning thread and the provider's own agent id", async () => {
-    // Persisted into `agents.metadata`. The golden corpus does not discriminate
-    // on this field — it passed with and without — which is exactly how a
-    // refactor dropped it unnoticed. The derived `id` normalizes both facts
-    // away, so these are the only place they survive.
     const sidechain = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:01.000Z",
@@ -445,9 +390,6 @@ describe("an inline sidechain subagent keeps its provenance metadata", () => {
       message: {
         role: "assistant",
         model: "claude-opus-4",
-        // A sidechain row is only created from a `tool_use` block — a
-        // text-only sidechain record makes no subagent, in this parser and in
-        // the one it replaced.
         content: [
           {
             type: "tool_use",
@@ -471,12 +413,6 @@ describe("an inline sidechain subagent keeps its provenance metadata", () => {
   });
 
   it("keeps both provenance and delegation keys when the agent is also spawned by a call", async () => {
-    // The one interaction the fixture above does not reach, raised by the golden
-    // reviewer. `applyDelegationToSubagent` MERGES rather than replaces, and its
-    // guard keys on `spawnedByToolUseId`, which the provenance keys do not
-    // satisfy — so a sidechain agent later matched to its spawning call carries
-    // all four. Both pairs are true facts about the same agent, so four keys is
-    // the intended outcome; it is asserted here because nothing else reaches it.
     const spawn = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:01.000Z",

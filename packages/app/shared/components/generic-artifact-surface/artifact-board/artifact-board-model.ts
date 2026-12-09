@@ -4,14 +4,20 @@ import {
 } from "@repo/design-system/lib/grid-table-v2-selection";
 import type { ReactNode } from "react";
 
-/** The fields the shared Artifact Board can show or omit when grouping. */
 export type ArtifactBoardFieldDefinition = {
   id: string;
   label: string;
-  tier: "primary" | "secondary";
+  slot: ArtifactBoardFieldSlot;
 };
 
-/** Serializable fallback values used when a host does not inject a renderer. */
+export const ArtifactBoardFieldSlot = {
+  Detail: "detail",
+  End: "end",
+  Start: "start",
+} as const;
+export type ArtifactBoardFieldSlot =
+  (typeof ArtifactBoardFieldSlot)[keyof typeof ArtifactBoardFieldSlot];
+
 export type ArtifactBoardFieldValue =
   | boolean
   | number
@@ -19,12 +25,6 @@ export type ArtifactBoardFieldValue =
   | readonly string[]
   | null;
 
-/**
- * Fixture-free row model for the shared board.
- *
- * `rootId` is explicit so a filtered or truncated read never promotes a child
- * merely because its parent is absent from the current payload.
- */
 export type ArtifactBoardItem = {
   id: string;
   rootId: string;
@@ -36,10 +36,9 @@ export type ArtifactBoardItem = {
   fieldValues: Readonly<Record<string, ArtifactBoardFieldValue>>;
 };
 
-/** One field-group lane. `rootIds` is the committed display order. */
 export type ArtifactBoardLane = {
   collapsed?: boolean;
-  count?: number;
+  count?: number | null;
   id: string;
   label: string;
   rootIds: readonly string[];
@@ -54,14 +53,12 @@ export const ArtifactBoardDropPosition = {
 export type ArtifactBoardDropPosition =
   (typeof ArtifactBoardDropPosition)[keyof typeof ArtifactBoardDropPosition];
 
-/** Canonical target shared by pointer, keyboard and menu move paths. */
 export type ArtifactBoardMoveTarget = {
   laneId: string;
   position: ArtifactBoardDropPosition;
   referenceRootId?: string;
 };
 
-/** One board gesture, normalized to logical roots in visible order. */
 export type ArtifactBoardMove = {
   rootIds: readonly string[];
   sourceLaneId: string;
@@ -97,17 +94,12 @@ export type ArtifactBoardRenderers = {
   renderTypeIcon?: (item: ArtifactBoardItem) => ReactNode;
 };
 
-/** Return only logical roots, preserving the canonical `items` order. */
 export function artifactBoardRoots(
   items: readonly ArtifactBoardItem[]
 ): ArtifactBoardItem[] {
   return items.filter((item) => item.rootId === item.id);
 }
 
-/**
- * Normalize a selected set to roots and preserve the board's visible order.
- * A selected ancestor and descendant therefore move as one subtree.
- */
 export function normalizeArtifactBoardSelectedRoots(
   items: readonly ArtifactBoardItem[],
   selectedIds: ReadonlySet<string>
@@ -123,7 +115,6 @@ export function normalizeArtifactBoardSelectedRoots(
     .map((item) => item.id);
 }
 
-/** Omit both grouping attributes from every card. */
 export function visibleArtifactBoardFields(
   fields: readonly ArtifactBoardFieldDefinition[],
   visibleFieldIds: ReadonlySet<string>,
@@ -138,7 +129,6 @@ export function visibleArtifactBoardFields(
   );
 }
 
-/** Resolve the roots moved when a drag starts from one visible card. */
 export function artifactBoardMoveRootIds(
   items: readonly ArtifactBoardItem[],
   activeRootId: string,
@@ -148,12 +138,6 @@ export function artifactBoardMoveRootIds(
   return normalized.includes(activeRootId) ? normalized : [activeRootId];
 }
 
-/**
- * Apply one selection intent in root order and maintain the range anchor.
- * Routes through the shared `resolveGridRowSelection` (PRD-718 AC4), so a
- * board range whose anchor is no longer painted falls back to a plain click
- * exactly as every grid does.
- */
 export function artifactBoardSelectionFromIntent(
   current: readonly string[],
   rootIds: readonly string[],
@@ -171,7 +155,6 @@ export function artifactBoardSelectionFromIntent(
   return [...next.selectedIds];
 }
 
-/** Default display used only when the host does not inject a canonical cell. */
 export function artifactBoardFieldFallback(
   value: ArtifactBoardFieldValue
 ): ReactNode {
@@ -184,7 +167,6 @@ export function artifactBoardFieldFallback(
   return String(value);
 }
 
-/** The surface's own name, from PRD-724 ("Artifact Board and Board Card"). */
 export const ARTIFACT_BOARD_LABEL = "Artifact Board";
 
 const SELECTION_MODIFIERS_BY_INTENT: Readonly<

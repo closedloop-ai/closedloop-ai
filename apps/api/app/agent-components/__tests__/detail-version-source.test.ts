@@ -1,20 +1,3 @@
-/**
- * ISS-6232: the CLOUD detail read must report a real `source` for every
- * revision, derived from the identity's own captured provenance.
- *
- * Every stored `AgentComponentVersion` carries the collector's `""` source
- * sentinel — that column participates in the version identity
- * `(org, kind, key, source, hash)`, so it is resolved at READ time rather than
- * re-keyed. This suite drives `getDetailForOrg` end to end and asserts the
- * emitted `versions[].source`, so it fails if the union-fold argument at
- * `detail-read.ts` is dropped, stubbed to `{}`, or stops reaching the mapper —
- * the cloud counterpart to the desktop's `projectPluginInventory` wiring test.
- *
- * The provenance is deliberately placed on the NON-canonical inventory row in
- * the pack case: a component observed from more than one source must resolve to
- * the most specific origin any observer saw, and reading only `rows[0]` would
- * answer `organic` for a demonstrably pack-sourced component.
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { encodeComponentSlug } from "@repo/api/src/types/agent-component-analytics";
 import { ComponentSourceToken } from "@repo/api/src/types/component-source";
@@ -74,7 +57,6 @@ function inventoryRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** One stored revision, carrying the pre-ISS-6232 `""` source sentinel. */
 function sentinelVersionRow(overrides: Record<string, unknown> = {}) {
   return {
     contentHash: "hash-0",
@@ -114,7 +96,6 @@ function installDetailDb(
     artifactLink: { findMany: vi.fn().mockResolvedValue([]) },
     sessionDetail: { findMany: vi.fn().mockResolvedValue([]) },
     definitionVersion: { findMany: vi.fn().mockResolvedValue([]) },
-    definitionVersionEditor: { findMany: vi.fn().mockResolvedValue([]) },
     sourceOccurrence: { findMany: vi.fn().mockResolvedValue([]) },
     user: { findMany: vi.fn().mockResolvedValue([]) },
     computeTarget: { findMany: vi.fn().mockResolvedValue([]) },
@@ -127,14 +108,6 @@ function installDetailDb(
   );
 }
 
-/**
- * Drive the production detail read over `inventory` with ONE stored revision
- * carrying the `""` sentinel, and hand back the emitted sources. Returns the
- * whole list rather than asserting here: an assertion in a helper is invisible
- * to the reader of the test that calls it (and trips `noMisplacedAssertion`),
- * so every expectation lives in the `it` that owns it. A missing revision
- * surfaces as an empty array, which fails the caller's length check.
- */
 async function readVersionSources(
   inventory: Record<string, unknown>[]
 ): Promise<string[]> {
@@ -153,9 +126,6 @@ describe("getDetailForOrg — version source derivation (ISS-6232)", () => {
   });
 
   it("reports a pack recorded on a NON-canonical inventory row", async () => {
-    // rows[0] is the canonical representative and knows only an install path.
-    // The fold across every row is what surfaces the pack; reading the
-    // representative alone would answer `organic`.
     const sources = await readVersionSources([
       inventoryRow({ installPath: "/w/.claude/skills/my-skill.md" }),
       inventoryRow({
@@ -209,5 +179,45 @@ describe("getDetailForOrg — version source derivation (ISS-6232)", () => {
       SLUG
     );
     expect(detail?.versions[0].source).toBe("superpowers");
+  });
+});
+
+describe("getDetailForOrg — stored sourceUrl credentials (ISS-14303)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listByArtifactIds.mockResolvedValue([]);
+  });
+
+  async function readDetailSources(sourceUrl: string) {
+    installDetailDb([inventoryRow({ sourceUrl })], [sentinelVersionRow()]);
+    const detail = await agentComponentsService.getDetailForOrg(
+      ORGANIZATION_ID,
+      SLUG
+    );
+    return {
+      source: detail?.source,
+      honestSource: detail?.honestSource?.source,
+      versionSources: detail?.versions.map((version) => version.source),
+    };
+  }
+
+  it("strips URL userinfo from every source the detail emits", async () => {
+    const sources = await readDetailSources(
+      "https://alice:ghp_secret@github.com/closedloop-ai/closedloop-ai"
+    );
+    expect(sources).toEqual({
+      source: REPO_URL,
+      honestSource: REPO_URL,
+      versionSources: [REPO_URL],
+    });
+  });
+
+  it("emits a URL with no userinfo unchanged", async () => {
+    const sources = await readDetailSources(REPO_URL);
+    expect(sources).toEqual({
+      source: REPO_URL,
+      honestSource: REPO_URL,
+      versionSources: [REPO_URL],
+    });
   });
 });

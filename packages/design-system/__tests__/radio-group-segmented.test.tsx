@@ -69,8 +69,6 @@ describe("RadioGroup segmented variant", () => {
     expect(checked).not.toHaveTextContent(MODES[0]);
   });
 
-  // Radio semantics, not toggle-group semantics: an arrow key moves the
-  // selection along with focus.
   it("moves the selection with arrow keys", async () => {
     render(<SegmentedModes />);
     const radios = screen.getAllByRole("radio");

@@ -15,6 +15,7 @@ import {
 } from "@repo/api/src/types/document";
 import {
   ASSIGNED_ARTIFACT_TREE_PATH,
+  AssignedArtifactTreeParam,
   type ProjectTreeResponse,
   type TreeChild,
 } from "@repo/api/src/types/project-tree";
@@ -22,6 +23,7 @@ import type { BasicUser } from "@repo/api/src/types/user";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import { createMockDocument } from "@repo/app/shared/test-fixtures/documents";
 import { makeProject } from "@repo/app/shared/test-fixtures/project";
+import { minutesAgo } from "./fixture-clock";
 import {
   currentUserFixture,
   liveAppShellRoutes,
@@ -33,6 +35,9 @@ import {
 // rows belong to and each project's tree.
 // These are those responses for one engineer's working queue.
 
+// ISS-14524: My Tasks lists only the viewer's own assigned work, so every
+// card names the viewer, drawn as their initials (the fixture user has no
+// photo).
 const ME: BasicUser = {
   avatarUrl: currentUserFixture.avatarUrl,
   email: currentUserFixture.email,
@@ -42,6 +47,8 @@ const ME: BasicUser = {
 };
 
 const EMMA = organizationUsersFixture[1] as BasicUser;
+const DAY_MINUTES = 24 * 60;
+const WEEK_MINUTES = 7 * DAY_MINUTES;
 
 export const myTasksProjectsFixture = [
   makeProject({
@@ -88,6 +95,12 @@ function task(
   });
 }
 
+/**
+ * ISS-14524: the kinds the My Tasks board can show (the assigned documents
+ * read: PRDs, plans, issues and docs; templates are dropped as unnavigable,
+ * and no branches or sessions), every priority and none, updated minutes to
+ * weeks ago, and titles long enough to wrap on a board card.
+ */
 export const myTasksDocumentsFixture: DocumentWithProject[] = [
   task(1, {
     priority: Priority.Urgent,
@@ -96,6 +109,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: IssueStatus.InProgress,
     title: "Fix session transcripts truncating at 2 MB",
     type: DocumentType.Feature,
+    updatedAt: minutesAgo(8),
   }),
   task(2, {
     priority: Priority.High,
@@ -104,6 +118,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: IssueStatus.InReview,
     title: "Retry desktop sync after a token refresh",
     type: DocumentType.Feature,
+    updatedAt: minutesAgo(3 * 60),
   }),
   task(3, {
     priority: Priority.High,
@@ -112,6 +127,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: DocumentStatus.Approved,
     title: "Session reliability: zero lost transcripts",
     type: DocumentType.Prd,
+    updatedAt: minutesAgo(2 * DAY_MINUTES),
   }),
   task(4, {
     priority: Priority.Medium,
@@ -120,6 +136,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: DocumentStatus.InReview,
     title: "Chunked transcript upload plan",
     type: DocumentType.ImplementationPlan,
+    updatedAt: minutesAgo(DAY_MINUTES + 60),
   }),
   task(5, {
     priority: Priority.Medium,
@@ -128,6 +145,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: IssueStatus.Todo,
     title: "Delivery chart: weekly buckets for long ranges",
     type: DocumentType.Feature,
+    updatedAt: minutesAgo(5 * DAY_MINUTES),
   }),
   task(6, {
     priority: Priority.Low,
@@ -136,6 +154,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: IssueStatus.Backlog,
     title: "Agent leaderboard: show cost per merged PR",
     type: DocumentType.Feature,
+    updatedAt: minutesAgo(3 * WEEK_MINUTES),
   }),
   task(7, {
     priority: Priority.High,
@@ -144,6 +163,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: DocumentStatus.Draft,
     title: "Insights v2: delivery and spend in one view",
     type: DocumentType.Prd,
+    updatedAt: minutesAgo(45),
   }),
   task(8, {
     priority: Priority.Medium,
@@ -152,6 +172,7 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: IssueStatus.Blocked,
     title: "Backfill token usage for archived sessions",
     type: DocumentType.Feature,
+    updatedAt: minutesAgo(2 * WEEK_MINUTES),
   }),
   task(9, {
     priority: Priority.Urgent,
@@ -160,6 +181,46 @@ export const myTasksDocumentsFixture: DocumentWithProject[] = [
     status: IssueStatus.Todo,
     title: "Dashboard KPI tiles show stale totals after sync",
     type: DocumentType.Feature,
+    updatedAt: minutesAgo(20),
+  }),
+  task(10, {
+    priority: null,
+    projectId: "prj_reliability",
+    slug: "ISS-1086",
+    status: IssueStatus.Todo,
+    title:
+      "Desktop: keep the session list scroll position when a new transcript arrives while the window is in the background",
+    type: DocumentType.Feature,
+    updatedAt: minutesAgo(6 * 60),
+  }),
+  task(11, {
+    priority: null,
+    projectId: "prj_insights",
+    slug: "DOC-131",
+    status: DocumentStatus.InReview,
+    title: "Cost per session: how model spend and tool spend are split",
+    type: DocumentType.Doc,
+    updatedAt: minutesAgo(4 * DAY_MINUTES),
+  }),
+  task(12, {
+    priority: Priority.Low,
+    projectId: "prj_reliability",
+    slug: "PLN-324",
+    status: DocumentStatus.Draft,
+    title: "Retry budget and backoff for relay reconnects",
+    type: DocumentType.ImplementationPlan,
+    updatedAt: minutesAgo(9 * DAY_MINUTES),
+  }),
+  // Shares the Backlog lane with ISS-1063 (Backlog), so its card states
+  // Triage: the lane header cannot tell the two issues apart.
+  task(13, {
+    priority: Priority.Medium,
+    projectId: "prj_reliability",
+    slug: "ISS-1092",
+    status: IssueStatus.Triage,
+    title: "Relay drops the first heartbeat after a laptop wakes",
+    type: DocumentType.Feature,
+    updatedAt: minutesAgo(2 * 60),
   }),
 ];
 
@@ -214,26 +275,26 @@ function docById(slug: string): Artifact {
  * assigned PRDs with their plans and issues. The endpoint leaves out sessions
  * and branches (ISS-12463).
  */
-export const myTasksAssignedTreeFixture: ProjectTreeResponse = {
-  externalParents: [],
-  nodes: [
-    {
-      children: [child(docById("ISS-1057"), "doc_task_7")],
-      root: docById("PRD-219"),
-    },
-    { children: [], root: docById("ISS-1063") },
-    { children: [], root: docById("ISS-1071") },
-    { children: [], root: docById("ISS-1080") },
-    {
-      children: [
-        child(docById("PLN-318"), "doc_task_3"),
-        child(docById("ISS-1042"), "doc_task_4", 2),
-        child(docById("ISS-1048"), "doc_task_4", 2),
-      ],
-      root: docById("PRD-212"),
-    },
-  ],
-};
+const myTasksRootNodes: ProjectTreeResponse["nodes"] = [
+  {
+    children: [child(docById("ISS-1057"), "doc_task_7")],
+    root: docById("PRD-219"),
+  },
+  { children: [], root: docById("ISS-1063") },
+  { children: [], root: docById("ISS-1071") },
+  { children: [], root: docById("ISS-1080") },
+  { children: [], root: docById("ISS-1086") },
+  { children: [], root: docById("DOC-131") },
+  {
+    children: [
+      child(docById("PLN-318"), "doc_task_3"),
+      child(docById("PLN-324"), "doc_task_3"),
+      child(docById("ISS-1042"), "doc_task_4", 2),
+      child(docById("ISS-1048"), "doc_task_4", 2),
+    ],
+    root: docById("PRD-212"),
+  },
+];
 
 export const myTasksApiRoutes: FixtureRoute[] = [
   ...liveAppShellRoutes,
@@ -249,6 +310,21 @@ export const myTasksApiRoutes: FixtureRoute[] = [
   {
     method: "GET",
     path: ASSIGNED_ARTIFACT_TREE_PATH,
-    respond: () => myTasksAssignedTreeFixture,
+    respond: ({ searchParams }): ProjectTreeResponse => {
+      const requestedLimit = searchParams.get(AssignedArtifactTreeParam.Limit);
+      if (requestedLimit === null) {
+        return { externalParents: [], nodes: myTasksRootNodes };
+      }
+      const total = myTasksRootNodes.length;
+      const limit = Number(requestedLimit);
+      const offset = Number(
+        searchParams.get(AssignedArtifactTreeParam.Offset) ?? 0
+      );
+      return {
+        externalParents: [],
+        nodes: myTasksRootNodes.slice(offset, offset + limit),
+        page: { limit, offset, total },
+      };
+    },
   },
 ];

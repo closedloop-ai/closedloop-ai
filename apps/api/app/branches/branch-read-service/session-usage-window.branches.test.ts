@@ -155,15 +155,12 @@ describe("getSessionUsageByBranch — participation merge across duplicate evide
   it("upgrades a session row to Wrote when a later link on the same session carries Wrote", async () => {
     const db = {
       artifactLink: {
-        findMany: vi.fn().mockResolvedValue([
-          // First evidence: no explicit participation and no relation/method
-          // evidence, so `branchParticipationForLink` resolves undefined and
-          // the row is created without a `participation` field.
-          makeLink({ branchParticipation: null, metadata: {} }),
-          // Duplicate evidence for the SAME session: explicit Wrote. This must
-          // reach the `existingSession` branch and upgrade the stored row.
-          makeLink({ branchParticipation: BranchParticipationKind.Wrote }),
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            makeLink({ branchParticipation: null, metadata: {} }),
+            makeLink({ branchParticipation: BranchParticipationKind.Wrote }),
+          ]),
       },
       agentSessionTokenEvent: { findMany: vi.fn(), groupBy: vi.fn() },
       $queryRaw: vi.fn(),
@@ -252,8 +249,6 @@ describe("getSessionUsageByBranch — lifecycle event dedupe across links", () =
     ).get("branch-1");
 
     const events = usage?.lifecycleEventsBySession?.get("session-1");
-    // The duplicate `sharedEvent` from the second link must not be appended a
-    // second time — only the genuinely new `write` boundary joins it.
     expect(events).toHaveLength(2);
     expect(events?.map((event) => event.evidenceId)).toEqual(["pr", "write"]);
     expect(

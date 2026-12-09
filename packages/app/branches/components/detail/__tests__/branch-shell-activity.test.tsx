@@ -61,8 +61,6 @@ vi.mock("@repo/app/users/hooks/use-users", () => ({
 vi.mock("@repo/app/projects/hooks/use-projects", () => ({
   useProjects: () => SETTLED_EMPTY_QUERY,
 }));
-// The activity row names a tag through the org-tag directory (ISS-12117),
-// whose hook needs the auth adapter this suite does not mount.
 vi.mock("@repo/app/tags/hooks/use-tags", () => ({
   useTags: () => SETTLED_EMPTY_QUERY,
 }));
@@ -90,7 +88,6 @@ function renameEvent(
   };
 }
 
-/** A projected comment thread, with whatever surface the case is about. */
 function commentItem(
   payload: ArtifactActivityFeedItem["payload"]
 ): ArtifactActivityFeedItem {
@@ -167,11 +164,6 @@ describe("BranchShellActivity", () => {
     ).not.toBeInTheDocument();
   });
 
-  /**
-   * ISS-11004 projects comments into the Branch read too, so a comment item
-   * arrives like any other row and renders as the read-only pointer the V1
-   * design calls for.
-   */
   it("renders a comment item as a row addressing its thread on this route", async () => {
     source.current = httpSource(
       vi.fn().mockResolvedValue({
@@ -192,17 +184,6 @@ describe("BranchShellActivity", () => {
     expect(screen.queryByText("No activity yet")).toBeNull();
   });
 
-  /**
-   * ISS-10963's approved design puts the Branch comments rail beside Artifact
-   * and Sessions "and no others", so the address must select one of those —
-   * leaving the reader on Activity would point at a tab with no rail to open
-   * the thread. WHICH of the two is the thread's own surface (operator,
-   * 2026-10-08): the rail reads a different collection per tab, so a timeline
-   * thread is only in the Sessions rail.
-   *
-   * The reader starts on Activity in every case, so a tab that merely survived
-   * would be `activity` and fail both arms.
-   */
   it.each([
     [CommentSurface.BranchTimeline, ArtifactDetailTab.Sessions],
     [CommentSurface.BranchDetail, ArtifactDetailTab.Artifact],
@@ -230,10 +211,6 @@ describe("BranchShellActivity", () => {
     expect(href.searchParams.get(ARTIFACT_COMMENT_PARAM)).toBe("thread-7");
   });
 
-  /**
-   * A thread whose surface the feed could not state still has to go somewhere
-   * a rail exists; Artifact is the branch's own comments tab.
-   */
   it("sends a comment with no stated surface to the Artifact tab", async () => {
     source.current = httpSource(
       vi.fn().mockResolvedValue({
@@ -349,11 +326,6 @@ describe("BranchShellActivity", () => {
     client.clear();
   });
 
-  /**
-   * PR #8601 review: desktop re-namespaces the Branch client on an account
-   * switch, so the feed must cache there under the identity scope, never in
-   * the ambient client under a key with no identity segment.
-   */
   it("caches the feed in the Branch query client under its identity scope", async () => {
     source.current = httpSource(
       vi.fn().mockResolvedValue({ ...FIRST_PAGE, nextCursor: null })
@@ -409,14 +381,6 @@ describe("BranchShellActivity", () => {
     expect(await screen.findByText("No activity yet")).toBeInTheDocument();
   });
 
-  /**
-   * The port's `activityPage` is optional, and a source without it must read
-   * as "this source serves no activity", not as a failed read. The name says
-   * exactly that and no more: whether a reader can actually REACH such a
-   * source on this surface is a separate question, raised on the PR — the
-   * desktop local source is the one that omits the method, and the shell above
-   * it is gated on a PostHog key that a signed-out desktop cannot resolve.
-   */
   it("shows the empty state without reading when the source serves no activity", () => {
     const get = vi.fn();
     const { activityPage: _omitted, ...localLike } = httpSource(get);
@@ -432,11 +396,6 @@ describe("BranchShellActivity", () => {
   });
 });
 
-/**
- * This panel reads the navigation port for the comment address, so every case
- * needs an adapter — unlike the Session panel, which takes its link builder
- * from its host and can mount bare.
- */
 function withNavigation(
   Wrapper: ({ children }: { children: ReactNode }) => ReactElement,
   initialPath = BRANCH_PATH

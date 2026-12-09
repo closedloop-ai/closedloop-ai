@@ -20,18 +20,6 @@ import {
 } from "../navigation/route-table";
 import { pageNameForDesktopRoute } from "./desktop-click-page";
 
-/**
- * Desktop adapter for the surface-attributed analytics port (FEA-1517, wired
- * by ISS-8752). Supplies `surface=desktop` and forwards each event over the
- * preload bridge to the main process, which relays it through the
- * product-analytics HTTP lane (server-side identity and the property allowlist
- * apply there; the lane is always on since PRD-736 P1 retired the
- * `desktop-server-analytics-relay` gate).
- *
- * Best-effort on every failure mode: an old preload without the bridge method,
- * or a rejected IPC call, drops the event — losing an observability event must
- * never break a render.
- */
 export function DesktopSurfaceAnalyticsProvider({
   children,
 }: {
@@ -62,8 +50,6 @@ export function DesktopSurfaceAnalyticsProvider({
       }).catch(() => undefined);
       return;
     }
-    // The onboarding funnel (PRD-736, ISS-10502) rides the same IPC relay;
-    // its events carry flow context, never a shared-component attribution.
     if (isOnboardingAnalyticsEvent(event)) {
       captureSurfaceAnalytics({
         event,
@@ -90,9 +76,7 @@ function isSharedAnalyticsComponent(
 
 function isDesktopSurfaceAnalyticsEvent(
   event: SurfaceAnalyticsCaptureEvent
-): event is
-  | typeof SurfaceAnalyticsEvent.SharedComponentRendered
-  | typeof SurfaceAnalyticsEvent.GridviewRolloutDecision {
+): event is typeof SurfaceAnalyticsEvent.SharedComponentRendered {
   return DESKTOP_SURFACE_ANALYTICS_EVENTS.has(event);
 }
 
@@ -103,10 +87,7 @@ function isOnboardingAnalyticsEvent(
 }
 
 const DESKTOP_SURFACE_ANALYTICS_EVENTS: ReadonlySet<SurfaceAnalyticsCaptureEvent> =
-  new Set([
-    SurfaceAnalyticsEvent.SharedComponentRendered,
-    SurfaceAnalyticsEvent.GridviewRolloutDecision,
-  ]);
+  new Set([SurfaceAnalyticsEvent.SharedComponentRendered]);
 
 const ONBOARDING_ANALYTICS_EVENTS: ReadonlySet<SurfaceAnalyticsCaptureEvent> =
   new Set(Object.values(OnboardingAnalyticsEvent));
@@ -126,7 +107,6 @@ function getDesktopClickPage() {
   const href = normalizeRouteHref(hashToHrefEntries(hash).at(-1) ?? "/");
   const path = href.split("?")[0];
   const match = matchRoute(path);
-  // Resolve legacy aliases through the same route table that owns the actual view.
   const resolved =
     match?.kind === "nav" && !match.params.id ? `/${match.navId}` : path;
   return { entry: resolved, pageName: pageNameForDesktopRoute(match) };

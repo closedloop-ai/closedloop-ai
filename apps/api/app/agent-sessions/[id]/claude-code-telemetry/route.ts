@@ -8,17 +8,6 @@ import {
 } from "@/lib/route-utils";
 import { claudeCodeTelemetryReadService } from "./service";
 
-/**
- * ISS-10717 — `GET /agent-sessions/{id}/claude-code-telemetry`.
- *
- * The read contract for the synced `claude_code_*` corpus. Answers for EVERY
- * session, including one whose harness produces none of these signals: that
- * case returns `availability: "absent_by_harness"` with empty readings and a
- * 200, because nothing failed. A 404 here means the session is not visible to
- * this org, which is the same answer it gives for one that does not exist.
- *
- * Access mirrors the session detail route: org-scoping is the boundary.
- */
 export const GET = withAnyAuth<
   ClaudeCodeTelemetryResponse,
   "/agent-sessions/[id]/claude-code-telemetry"

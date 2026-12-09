@@ -31,27 +31,6 @@ import { isPenseroPointsPerDollarEnabled } from "@/app/branches/branch-pensero-n
 import { agentSessionsService } from "./service";
 import { GET as getUsage } from "./usage/route";
 
-/**
- * ISS-11117, PR #7863 — BOTH arms of the Pensero reader gate on the Sessions
- * usage route.
- *
- * The route hands its service a points reader only when the request's two
- * terms describe one population.
- *
- * The DATE axis is reconciled rather than refused: the reader carries the
- * request's window down to the delivery fold, so a 7/30/90-day view — which is
- * every view the listing opens on — gets a numerator over the same period its
- * cost divisor covers (tamsinb, chatgpt-codex-connector, PR #7863).
- *
- * Every OTHER narrowing facet still withholds: the numerator is branch-keyed
- * and the divisor session-keyed, so a facet that splits one branch's sessions
- * has no counterpart in the points total
- * (chatgpt-codex-connector / pensero-population-alignment.ts).
- *
- * The positive arms are what make the negative ones mean anything: without them
- * a gate that returned `undefined` unconditionally — which is what deleting the
- * feature looks like — would pass every withholding case below.
- */
 describe("sessions usage route: the Pensero reader gate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -79,14 +58,8 @@ describe("sessions usage route: the Pensero reader gate", () => {
 
   it.each([
     ["an all-time, unfiltered request", ""],
-    // The listing's own default view. This is the case the shipped gate failed:
-    // `DEFAULT_DATE_RANGE` is `Last7Days`, so a reader inside the rollout saw
-    // LOC/$ on the page as it loads and Pts / $ only after switching to All
-    // time.
     ["a bounded window", "?startDate=2026-09-01&endDate=2026-09-24"],
     ["a half-open window", "?startDate=2026-09-01"],
-    // The listing also sends `attribution=omit` (ISS-11204). The reader must
-    // still be handed over — `usage-summary.ts` reads the branch set for it.
     ["a lens-omitting request", "?attribution=omit"],
   ])("PASSES a reader for %s", async (_name, search) => {
     await call(search);
@@ -104,8 +77,6 @@ describe("sessions usage route: the Pensero reader gate", () => {
     expect(readerArgument()).toBeUndefined();
   });
 
-  // ISS-11895: a reader's presence makes the summary read the branch set,
-  // so outside the rollout — where it could only answer `null` — none is built.
   it("WITHHOLDS the reader outside the Pensero rollout", async () => {
     vi.mocked(isPenseroPointsPerDollarEnabled).mockResolvedValue(false);
 

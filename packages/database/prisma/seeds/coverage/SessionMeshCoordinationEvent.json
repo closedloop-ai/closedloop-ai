@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "ISS-15183: coordination edges are supported only by actual authenticated Mesh communication; synthetic seed messages must not create production coordination evidence."
+}

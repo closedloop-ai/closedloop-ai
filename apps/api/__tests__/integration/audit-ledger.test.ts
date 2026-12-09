@@ -1,20 +1,3 @@
-/**
- * Real-Postgres integration proof for the audit ledger (FEA-3856 Slice 1a).
- *
- * Unlike the pure unit tests in
- * apps/api/app/audit/__tests__/audit-ledger-service.test.ts, this suite exercises
- * the DB-backed pieces that only a real database can prove:
- *   - the append-only trigger rejects UPDATE and DELETE on audit_entries
- *   - the statement-level trigger rejects TRUNCATE of audit_entries
- *   - INSERT (the append path) is permitted
- *   - auditLedgerService.verifyChain(orgId) verifies an intact persisted chain
- *   - a raw-SQL tamper of a historic row's detail is detected (brokenAtSeq)
- *   - org isolation: verifyChain(A) never reads org B's rows
- *
- * Self-skips when DATABASE_URL is unset (matches the other integration suites).
- * All rows are namespaced under freshly-created orgs and cleaned up in afterAll
- * (org delete cascades to audit_entries via the FK).
- */
 import { randomUUID } from "node:crypto";
 import {
   AUDIT_GENESIS_PREV_HASH,
@@ -45,11 +28,6 @@ type AppendSpec = {
   detail: Prisma.InputJsonValue;
 };
 
-/**
- * Append a row via the INSERT path (allowed by the trigger), assigning the next
- * gap-free seq and linking prevHash to the org's current head. Mirrors the
- * Slice 1b append contract closely enough to build a valid persisted chain.
- */
 function appendEntry(
   organizationId: string,
   spec: AppendSpec
@@ -133,14 +111,10 @@ describe.skipIf(!hasDatabase)(
       for (let i = 1; i <= 3; i += 1) {
         await appendEntry(orgId, specForIndex(i));
       }
-      // A separate chain in another org to prove isolation.
       await appendEntry(otherOrgId, specForIndex(99));
     });
 
     afterAll(async () => {
-      // Org delete cascades to audit_entries via ON DELETE CASCADE. The trigger
-      // permits the cascade DELETE (it re-enters at pg_trigger_depth() > 1), so
-      // no escape hatch is needed — deleting the org removes its ledger rows.
       await withDb.tx(async (tx) => {
         await tx.organization.delete({ where: { id: orgId } });
         await tx.organization.delete({ where: { id: otherOrgId } });
@@ -164,7 +138,6 @@ describe.skipIf(!hasDatabase)(
         )
       ).rejects.toThrow(appendOnlyErrorPattern);
 
-      // The row is unchanged and the chain still verifies.
       const result = await auditLedgerService.verifyChain(orgId);
       expect(result).toEqual({ ok: true });
     });
@@ -182,31 +155,17 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("rejects a TRUNCATE of the ledger (statement-level trigger)", async () => {
-      // Issued on the connection that OWNS the table, not the production one.
-      // The contract under test is the TRIGGER's refusal, and TRUNCATE is its
-      // own grantable privilege rather than an owner-only statement: the
-      // ISS-5978 role split does not grant it to the runtime role, so from
-      // there the statement is refused 42501 and never reaches the trigger.
       await expect(
         withFixtureClient("the audit-ledger TRUNCATE guard", (client) =>
           client.query('TRUNCATE TABLE "audit_entries"')
         )
       ).rejects.toThrow(appendOnlyErrorPattern);
 
-      // The chain is untouched and still verifies.
       const result = await auditLedgerService.verifyChain(orgId);
       expect(result).toEqual({ ok: true });
     });
 
     it("detects a raw-SQL tamper of a historic row's detail", async () => {
-      // Model a privileged operator who bypasses the append-only trigger the
-      // ONLY way it can be bypassed — disabling it, an owner/superuser DDL
-      // action — then rewrites seq=2's `detail` in place WITHOUT recomputing its
-      // hash. verifyChain must catch the now-stale hash. The trigger is
-      // re-enabled in the same transaction so the ledger stays locked afterward.
-      //
-      // Hence the fixture connection: "a privileged operator" is precisely the
-      // role the ISS-5978 split took DDL away from the application to create.
       await withFixtureClient("the audit-ledger tamper fixture", async (c) => {
         await c.query("BEGIN");
         try {
@@ -238,7 +197,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("isolates chains by organization", async () => {
-      // Tampering org A above must not affect org B's chain.
       const other = await auditLedgerService.verifyChain(otherOrgId);
       expect(other).toEqual({ ok: true });
     });

@@ -20,7 +20,6 @@ export type HandshakeRejectionCode =
   | typeof RealtimeErrorCode.RateLimited
   | typeof RealtimeErrorCode.Internal;
 
-/** socket.io delivers `data` to the client's `connect_error` handler. */
 export class HandshakeRejection extends Error implements ExtendedError {
   readonly data: { code: HandshakeRejectionCode };
 
@@ -36,13 +35,6 @@ export type AuthMiddlewareOptions = {
   isDraining: () => boolean;
 };
 
-/**
- * PLN-2104 decision 2. Reads only `socket.handshake.auth`, never the query
- * string, so a token cannot arrive in a URL. Checks run token first, so an
- * unauthenticated caller learns nothing about protocol support. A draining
- * instance refuses every handshake with the retryable `rate_limited`, before
- * any token work.
- */
 export function createAuthMiddleware(options: AuthMiddlewareOptions) {
   return (
     socket: RealtimeSocket,
@@ -70,10 +62,6 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions) {
   };
 }
 
-/**
- * `handshakeAuthSchema` is parsed field by field because each field failing
- * answers a different code.
- */
 async function authenticate(
   socket: RealtimeSocket,
   options: AuthMiddlewareOptions
@@ -93,7 +81,6 @@ async function authenticate(
     }
     throw error;
   }
-  // An unsupported protocol maps to `unknown_kind` (PLN-2104 decision 2).
   if (!fields.protocol.safeParse(auth.protocol).success) {
     return RealtimeErrorCode.UnknownKind;
   }

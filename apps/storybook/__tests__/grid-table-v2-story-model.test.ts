@@ -1,12 +1,3 @@
-/**
- * Unit tests for the Grid Table V2 story harness's own row model.
- *
- * The harness stories sort and group through the toolbar, which reaches only
- * the columns those menus offer. What is pinned here is the model's sort KEY
- * choice — `name` and `updated` deliberately sort by something other than the
- * string the cell renders — and the fallback it takes for a column the row has
- * no value for at all.
- */
 import { describe, expect, it } from "vitest";
 import {
   buildGroups,
@@ -24,10 +15,6 @@ describe("sortRows", () => {
   });
 
   it("sorts the updated column by the sortable date rather than the row's own order", () => {
-    // Oldest first: artifact-4 (Aug 23) through artifact-1 (Aug 26), the exact
-    // reverse of the fixture. The fixture's labels all share one month, so this
-    // sequence does NOT by itself prove the model reads `updatedAt` instead of
-    // the rendered `updated` label — the case below pins that separately.
     expect(sortRows(ROWS, "updated", "asc").map((row) => row.id)).toEqual([
       "artifact-4",
       "artifact-3",
@@ -37,9 +24,6 @@ describe("sortRows", () => {
   });
 
   it("orders a cross-year date by its sortable value, not by its label", () => {
-    // "Apr 3, 2027" `localeCompare`s BEFORE every "Aug …, 2026" label, while its
-    // sortable value is the LATEST of the set — so a model reading the rendered
-    // label puts this row first and a model reading `updatedAt` puts it last.
     const later = {
       ...ROWS[0],
       id: "artifact-later",
@@ -59,8 +43,6 @@ describe("sortRows", () => {
   });
 
   it("leaves the order alone for a column no row carries a value for", () => {
-    // Every row reduces to the same empty key, so a stable sort must return
-    // the fixture order rather than an arbitrary permutation.
     expect(sortRows(ROWS, "not-a-column", "asc").map((row) => row.id)).toEqual(
       FIXTURE_ORDER
     );
@@ -80,7 +62,6 @@ describe("buildGroups", () => {
     const grouped = groups?.flatMap((group) =>
       group.items.map((row) => row.id)
     );
-    // Every row lands in exactly one band — none dropped, none duplicated.
     expect(grouped?.slice().sort()).toEqual([...FIXTURE_ORDER].sort());
     for (const group of groups ?? []) {
       expect(group.items.map((row) => row.status)).toEqual(

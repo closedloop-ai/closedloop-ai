@@ -4,18 +4,8 @@ import {
   getGoogleOAuthUrl,
 } from "./integration-connect-urls";
 
-/**
- * These builders return the exact Next API-route URLs that OAuth entry points
- * navigate the browser to across settings, onboarding, and insights. A silent
- * change to the path or query params would
- * break the redirect flow for every provider, so each assertion pins the
- * fully-constructed URL — path plus every query parameter — rather than a
- * substring.
- */
 describe("integration-connect-urls", () => {
   describe("getGitHubConnectUrl", () => {
-    // PLN-1742 M5: authorize mode targets the Clerk linking page; the
-    // in-house authorize route survives only as the install entry point.
     it("defaults to the Clerk linking page with no query string", () => {
       expect(getGitHubConnectUrl()).toBe("/connect/github/link");
     });

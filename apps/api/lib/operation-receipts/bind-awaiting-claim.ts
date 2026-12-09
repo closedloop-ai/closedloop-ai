@@ -1,18 +1,5 @@
 import "server-only";
 
-/**
- * ISS-12552: bind a receipt to the claim already waiting on
- * it. Covers a write that committed after its session synced (a delayed
- * commit, or an API commit after the MCP request timed out). Same rules as
- * sync reconciliation: the receipt's owner owns the session, the claim is
- * unbound, and the claims that match by call id, else by fingerprint inside
- * the call window, are settled as sync settles them (receipt-claimants.ts):
- * copies of one session yield to the copy with the lowest compute target id
- * (PRD-800), a fork pair keeps the fork rule, and a tie or a
- * fingerprint two sessions match leaves every claim contesting the receipt. A
- * bind can give the session a new target, so once it commits the sessions'
- * evidence links are synced under the organization's flag answer.
- */
 import {
   OperationEvidenceOutcome,
   OperationSource,
@@ -23,6 +10,7 @@ import {
   FINGERPRINT_WINDOW_MS,
   storedOperationKind,
 } from "@repo/lib/attribution/receipt-outcome";
+import { withSessionAllocationInvalidation } from "@/app/agent-sessions/service/attribution/allocation-invalidation-sink";
 import {
   applyClaimantResolution,
   claimWindowEnd,
@@ -31,7 +19,6 @@ import {
 import { syncSessionEvidenceLinks } from "@/app/agent-sessions/service/attribution/session-evidence-links";
 import { isAttributionEvidenceEnabledForOrganization } from "@/lib/attribution-evidence-policy-feature";
 
-/** More fingerprint matches than this is read as ambiguous, never trimmed. */
 export const FINGERPRINT_CANDIDATE_LIMIT = 50;
 
 const CANDIDATE_SELECT = {
@@ -52,26 +39,15 @@ export async function bindAwaitingClaimForReceipt(
   receiptId: string,
   organizationId: string
 ): Promise<void> {
-  // ISS-12552 (PRD-800 "Rollout"): no late bind while the flag is off for
-  // the organization. Read before the bind transaction opens.
   if (!(await isAttributionEvidenceEnabledForOrganization(organizationId))) {
     return;
   }
-  const touched = await withDb.tx((tx) =>
-    bindInTransaction(tx, receiptId, organizationId)
+  const touched = await withSessionAllocationInvalidation(() =>
+    withDb.tx((tx) => bindInTransaction(tx, receiptId, organizationId))
   );
   await syncSessionEvidenceLinks(organizationId, touched);
 }
 
-/**
- * Runs the late bind again for receipts the sessions' still-unbound
- * MCP write claims could bind, after the sync that wrote those claims
- * committed. A receipt that committed while the claim's sync transaction was
- * open saw no committed claim at its own late bind, and a late bind that
- * failed left the claim waiting; this binds both. The caller reads the
- * organization's flag before calling, outside any transaction, and syncs the
- * returned sessions' links. Each receipt binds in its own short transaction.
- */
 export async function bindWaitingClaimsOfSessions(
   organizationId: string,
   agentSessionIds: readonly string[]
@@ -93,7 +69,6 @@ export async function bindWaitingClaimsOfSessions(
   return [...touched];
 }
 
-/** The sessions whose evidence changed, so their links are synced after commit. */
 async function bindInTransaction(
   tx: TransactionClient,
   receiptId: string,
@@ -112,7 +87,6 @@ async function bindInTransaction(
   if (alreadyBound) {
     return [];
   }
-  // MCP claims only: a shell claim binds only the receipts it printed, at sync.
   const waiting = {
     organizationId: receipt.organizationId,
     source: OperationSource.Mcp,
@@ -130,7 +104,6 @@ async function bindInTransaction(
     : [];
   const candidates =
     byCallId.length > 0 ? byCallId : await fingerprintCandidates(tx, receipt);
-  // More matches than the limit are ambiguous, never trimmed.
   if (candidates.length > FINGERPRINT_CANDIDATE_LIMIT) {
     return [];
   }
@@ -153,13 +126,6 @@ async function bindInTransaction(
   return await applyClaimantResolution(tx, organizationId, receipt, resolution);
 }
 
-/**
- * Claims waiting on this fingerprint whose call window holds the receipt, newest
- * first. The window is applied before the limit, so stale claims with the same
- * fingerprint cannot fill the page and make the one real match read as
- * ambiguous. A window ends at the claim's anchored result time, else at its
- * call time; an anchored result time that is not a timestamp matches nothing.
- */
 async function fingerprintCandidates(
   tx: TransactionClient,
   receipt: {
@@ -245,11 +211,6 @@ type FingerprintCandidate = {
   };
 };
 
-/**
- * The owner's unbound receipts that one of the sessions' waiting MCP write
- * claims names by call id, or matches by fingerprint inside the claim's
- * window. The late bind itself applies every other rule.
- */
 async function receiptsWaitingClaimsCouldBind(
   db: Pick<
     TransactionClient,

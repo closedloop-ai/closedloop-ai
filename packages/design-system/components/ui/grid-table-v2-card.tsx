@@ -19,11 +19,6 @@ export function GridTableV2Card({
 }: {
   header: ReactNode;
   fields: readonly GridTableV2CardField[];
-  /**
-   * Keeps every supplied field visible and renders the shared empty-value
-   * treatment for a nullish value. Omit to preserve the established compact
-   * card policy that drops empty fields.
-   */
   preserveEmptyFields?: boolean;
 }) {
   const visibleFields = preserveEmptyFields
@@ -50,7 +45,6 @@ export function GridTableV2Card({
   );
 }
 
-/** Preserve each selected grid column's accessible name in its card field. */
 export function buildGridTableV2CardFields<T>(
   columns: readonly GridTableV2Column[],
   excludeIds: ReadonlySet<string>,
@@ -70,7 +64,6 @@ export function buildGridTableV2CardFields<T>(
     }));
 }
 
-/** Preserve an existing configured sentinel and normalize a nullish value. */
 function withVisibleEmptyValue(
   field: GridTableV2CardField
 ): GridTableV2CardField {

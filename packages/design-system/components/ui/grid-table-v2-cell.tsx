@@ -33,37 +33,19 @@ export function GridTableV2Cell({
   windowedRows,
   ...props
 }: {
-  /**
-   * The alignment this cell's COLUMN asked for, published to the value
-   * primitive inside (ISS-9821). `null` — the default, and every cell whose
-   * column declares no alignment — leaves each primitive on its own.
-   */
   cellAlignEnd?: boolean | null;
   cellRole?: "cell" | "gridcell";
   children?: ReactNode;
   className?: string;
   colIndex?: number;
   columnId?: string;
-  /** Makes unmodified Home/End traverse visible treegrid rows. */
   homeEndByRow?: boolean;
   onKeyboardNavigate?: (
     rowId: string,
     event: KeyboardEvent<HTMLDivElement>
   ) => void;
-  /**
-   * Row-selection keys for this cell, supplied by `GridTableV2` (ISS-8067).
-   * Undefined for a caller rendering this outside a selectable grid, which
-   * leaves `Space` and `Ctrl/Cmd+A` their native meaning rather than silently
-   * swallowing them.
-   */
   selectionKeys?: GridSelectionHandlers;
-  /** An opt-in static table cell has no grid roving-key handler. */
   staticTableSemantics?: boolean;
-  /**
-   * The row population behind a body that paints only a window of it
-   * (ISS-12288). Undefined for every grid that paints all of its rows, which
-   * leaves the navigation keys the DOM walk alone.
-   */
   windowedRows?: GridWindowedRowNavigation<KeyboardEvent<HTMLDivElement>>;
 } & ComponentProps<"div">) {
   return (

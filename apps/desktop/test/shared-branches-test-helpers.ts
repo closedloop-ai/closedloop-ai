@@ -21,44 +21,21 @@ import { createBranchMetricEventEvidenceMethods } from "../src/main/database/bra
 import type { BranchPrRow } from "../src/main/database/branch-reads.js";
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 
-/**
- * Shared canned-row fixtures + fake `BranchSyncSource` for the shared-branches
- * serving-op tests. Extracted from `shared-branches-api.test.ts` (FEA-4280) so
- * the focused `shared-branches-usage-degrade.test.ts` sibling can reuse the exact
- * same fixture wiring without duplicating it — and so the grandfathered
- * `shared-branches-api.test.ts` shrinks. Pure fixtures only; no test state.
- */
-
 export type CannedRows = {
   links?: Record<string, unknown>[];
   prs?: Record<string, unknown>[];
-  /** PRD-486: rows for the branch commit read (kind='commit' join). */
   commits?: Record<string, unknown>[];
   tokenAgg?: Record<string, unknown>[];
   usageTokens?: Record<string, unknown>[];
   usageEvents?: Record<string, unknown>[];
-  /**
-   * FEA-2276: per-session `{ session_id, branch_count }` rows for the detail's
-   * even-split divisor read. Omitted → every session defaults to branch_count 1
-   * (touches only this branch), matching these single-branch fixtures.
-   */
   branchCounts?: Record<string, unknown>[];
   activitySegments?: Record<string, unknown>[];
   lifecycleEvents?: Record<string, unknown>[];
   sessionTokens?: Record<string, unknown>[];
-  /** D1: when present, wires a fake `syncSource.loadSyncedSessions`. */
   sessions?: SyncedAgentSession[];
   canonicalActivity?: BranchCanonicalActivityRow[];
 };
 
-/**
- * One row the canned `token_events` read serves: the caller-authored snake_case
- * columns from `CannedRows.usageEvents` plus the two identity columns the real
- * read synthesizes. Stated explicitly because an object spread of
- * `Record<string, unknown>` DROPS the index signature — without this the mapped
- * rows type as just the two synthesized columns and the canned columns
- * (`source_identity`, `cost_summary`, …) become unreadable.
- */
 type CannedUsageEventRow = {
   [column: string]: unknown;
   event_row_id: string;
@@ -67,30 +44,12 @@ type CannedUsageEventRow = {
 
 export const SQL_SECRET = /SELECT|secret/;
 export const KIND_BRANCH_RE = /kind = 'branch'/;
-/** ISS-4941: the `created_at` lower bound pushed into the `token_events` scan. */
 export const EVENT_WINDOW_START_RE = /te\.created_at >= \$1/;
 
-/**
- * A `BranchSyncSource` whose `prisma.client` serves canned rows. The B1 branch
- * reads run on the single Prisma client. Two are TYPED delegates
- * (`sessionArtifactLink.findMany`, `artifact.findMany`); token reads and others
- * stay raw on `$queryRawUnsafe` (row array, no `{ rows }` envelope). The canned rows are
- * authored once in snake_case (the DB-column shape) and translated here into the
- * Prisma RESULT shape each typed read maps, so the real read mapping — incl. the
- * `activityAt` COALESCE and the bigint→number token coercion — is exercised.
- * `onQuery` fires for EVERY read (typed + raw) so the count / guard tests still
- * see one signal per read.
- */
 export function makeSource(
   rows: CannedRows,
   onQuery?: (sql: string, parameters?: readonly unknown[]) => void
 ): BranchSyncSource {
-  // Typed link read: session_artifact_links → branch artifact + session. Serves
-  // both the link read and the usage read's first query (`distinct: ['sessionId']`
-  // selecting `session.billingMode`). The canned `activity_at` is surfaced as
-  // `ended_at` so the read's `endedAt ?? startedAt ?? observedAt` COALESCE
-  // reproduces it; `billing_mode` (a per-session column) is authored on the link
-  // row and feeds the usage read's session→billing scope.
   const sessionArtifactLink = {
     findMany: (args?: {
       distinct?: string[];
@@ -124,11 +83,6 @@ export function makeSource(
           userId: r.user_id ?? null,
         },
       }));
-      // PLN-1148 branch-scoped link read passes a STRING `branchName` (keyed to
-      // one branch); honor it so the rewired detail's early-exit (empty rows →
-      // null after a single read) and per-branch scoping are exercised. The
-      // list/usage reads pass `branchName: { not: null }` (an object) and must
-      // NOT be filtered — `typeof === "string"` distinguishes the two.
       const wantBranch = args?.where?.artifact?.branchName;
       if (typeof wantBranch === "string") {
         const wantRepo = args?.where?.artifact?.repoFullName ?? null;
@@ -153,15 +107,9 @@ export function makeSource(
       return Promise.resolve(mapped);
     },
   };
-  // ISS-10324: both the list link read and the distinct-key read are RAW now,
-  // so they arrive through `$queryRawUnsafe` and are dispatched there. This
-  // delegate double stays only for the typed reads that still use it.
   const artifact = {
     findMany: () => Promise.resolve([]),
   };
-  // PLN-1148 branch-scoped PR read: pull_requests keyed by (repo, branch). The
-  // canned PR rows are snake_case (DB shape); translate to the Prisma camelCase
-  // result the typed read maps.
   const pullRequest = {
     findMany: () => {
       onQuery?.("prs");
@@ -179,23 +127,12 @@ export function makeSource(
       );
     },
   };
-  // FEA-2260 token reads: both the usage-path and (since FEA-4270) the
-  // analytics-path JOIN sessions — the usage path additionally SELECTs
-  // `s.billing_mode` for the subscription/API split, which the analytics path
-  // omits. Both filter usageTokens to sessions the canned links reference and map
-  // to the raw column shape; `withBilling` resolves the per-session billing_mode
-  // the usage JOIN would surface. Extracted so `queryRaw` stays under the
-  // cognitive-complexity ceiling.
   const mapUsageTokenRows = (withBilling: boolean) => {
     onQuery?.("usageTokens");
     const linkSet = new Set(
       (rows.links ?? []).map((r) => r.session_id as string)
     );
     const billingBySession = new Map<string, string | null>();
-    // FEA-4270: the sessions JOIN also surfaces `s.started_at`. The mock has no
-    // sessions table, so the link's `activity_at` (the canned session-time proxy
-    // the link read already COALESCEs into the session's activity) is the default
-    // start for each session — keeping pre-existing in-window fixtures counting.
     const startBySession = new Map<string, string | null>();
     for (const l of rows.links ?? []) {
       const sid = l.session_id as string;
@@ -224,12 +161,6 @@ export function makeSource(
             }
           : {}),
         created_at: r.created_at ?? null,
-        // FEA-4270: `s.started_at AS session_started_at` from the sessions JOIN
-        // (both usage + analytics reads now JOIN sessions). A canned row may set
-        // it explicitly to exercise session-start spend windowing; absent, it
-        // falls back to the row's own token time (`created_at`) and then the
-        // linked session's `activity_at` proxy — both in-window for pre-existing
-        // fixtures, so their windowed spend result is unchanged.
         session_started_at:
           (r.session_started_at as string | null | undefined) ??
           (r.created_at as string | null | undefined) ??
@@ -238,11 +169,6 @@ export function makeSource(
         cost_usd_estimated: r.cost_usd_estimated ?? null,
       }));
   };
-  // Ordered SQL-fragment → canned-rows-key dispatch for the passthrough reads.
-  // Order is significant: lifecycle reads (`pr_branch AS (`) mention commits, so
-  // they must match before the generic `kind = 'commit'` commit rail. The
-  // fragment is not anchored to `WITH` because a cohort-scoped read opens with
-  // the `requested_branches` CTE first (ISS-9862).
   const passthroughReads: [
     string,
     (canned: CannedRows) => Record<string, unknown>[],
@@ -253,11 +179,7 @@ export function makeSource(
     ["kind = 'commit'", (c) => c.commits ?? []],
     ["FROM pull_requests", (c) => c.prs ?? []],
     ["GROUP BY l.repo_full_name", (c) => c.tokenAgg ?? []],
-    // FEA-2276: the per-session even-split divisor read (GROUP BY session_id).
     ["GROUP BY session_id", (c) => c.branchCounts ?? []],
-    // ISS-10324: the list link read and the distinct-key read are RAW now, so
-    // they arrive here rather than through a typed delegate. Both project the
-    // canned link rows under the column names their statements select.
     ["latest_push_observed_at", (c) => cannedBranchLinkRawRows(c.links ?? [])],
     ["has_push_link", (c) => cannedBranchKeyRawRows(c.links ?? [])],
   ];
@@ -270,6 +192,7 @@ export function makeSource(
           segment_id: String(row.id ?? `segment-${index + 1}`),
           session_id: row.session_id,
           phase: row.phase,
+          sort_start_ms: Number(row.start_ms),
           start_ms: String(row.start_ms),
           end_ms: String(row.end_ms),
           confidence: row.confidence,
@@ -285,7 +208,6 @@ export function makeSource(
           cache_read_tokens: null,
           cache_write_tokens: null,
           token_counts_invalid: null,
-          candidate_count: (rows.activitySegments ?? []).length,
         }))
       );
     }
@@ -326,11 +248,6 @@ export function makeSource(
       }
     }
     if (sql.includes("FROM token_usage tu")) {
-      // Both token reads JOIN sessions (FEA-4270 added `s.started_at` to the
-      // analytics path too), so the JOIN no longer distinguishes them. The
-      // usage-path read is the one that SELECTS `s.billing_mode` for the
-      // subscription/API split; the analytics path omits it. `withBilling`
-      // resolves the per-session billing_mode the usage JOIN would surface.
       return Promise.resolve(mapUsageTokenRows(sql.includes("s.billing_mode")));
     }
     throw new Error(`unexpected SQL in test: ${sql.slice(0, 60)}`);
@@ -378,7 +295,6 @@ export function makeSource(
   } as unknown as BranchSyncSource;
 }
 
-/** Minimal `SyncedAgentSession` for the D1 detail-enrichment tests. */
 export const syncedSession = (
   over: Partial<SyncedAgentSession> & { externalSessionId: string }
 ): SyncedAgentSession =>
@@ -397,9 +313,6 @@ export const syncedSession = (
     ...over,
   }) as SyncedAgentSession;
 
-// Every read — typed delegate OR raw — throws an SQL-shaped secret, so whichever
-// read a serving op issues first proves the boundary sanitizes it to a code-only
-// error (no SQL leak), independent of which read now runs first.
 const throwSecret = () => {
   throw new Error("SELECT secret_column FROM secret_table");
 };
@@ -415,10 +328,6 @@ export const throwingSource = {
   },
 } as unknown as BranchSyncSource;
 
-// ISS-4483 (review cid 3679616167, whitlockk): every read rejects with a db-host
-// PROCESS-LIFECYCLE message (the child crash-looping / restarting mid-backfill),
-// so a serving op proves the boundary rethrows the TRANSIENT code — not the fatal
-// source-error code — for a db-host lifecycle blip.
 const throwDbHostExited = () => {
   throw new Error("db-host exited (code: 1)");
 };
@@ -443,16 +352,11 @@ export const link = (over: Record<string, unknown>) => ({
   session_name: null,
   is_primary: true,
   observed_at: "2026-06-10T10:00:00.000Z",
-  // Real session last-activity time (COALESCE(ended_at, started_at, observed_at)
-  // in the read). Defaults to the observed time; FEA-2022 cases override it.
   activity_at: "2026-06-10T10:00:00.000Z",
-  // Most serving-op fixtures model an already published Branch. Focused
-  // dual-evidence tests opt out explicitly with `has_local_publication: false`.
   has_local_publication: true,
   ...over,
 });
 
-// PRD-486: one row of the branch commit read (kind='commit' joined via session).
 export const commit = (over: Record<string, unknown>) => ({
   repo_full_name: "acme/web",
   branch_name: "feature/x",
@@ -462,7 +366,6 @@ export const commit = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-/** One exactly attributed monitored-activity row returned by the fake DB host. */
 export const canonicalActivity = (
   over: Partial<BranchCanonicalActivityRow> = {}
 ): BranchCanonicalActivityRow => ({
@@ -474,13 +377,6 @@ export const canonicalActivity = (
   ...over,
 });
 
-/**
- * FEA-4270: one per-event `token_events` row (the raw column shape
- * `readBranchUsageEventRows` maps). `createdAt` is the per-event instant the
- * windowed spend read keys on; `cost` is its captured per-event cost. Used to
- * mirror a session's aggregate tokens as an in/out-of-window event so windowed
- * spend counts by event time, not session start.
- */
 export const eventFromToken = (
   sessionId: string,
   createdAt: string | null,
@@ -523,7 +419,6 @@ export function openPullRequestRow(prUrl = "https://gh/acme/web/pull/42") {
   };
 }
 
-/** Complete local evidence for the Desktop Build/Review/Rework parity case. */
 export function phaseProjectionRows(): CannedRows {
   return {
     links: [link({ branch_name: "feature/x", session_id: "s1" })],
@@ -633,10 +528,6 @@ function phaseActivitySegment(
     startMs: Date.parse(`2026-06-10T${start}:00.000Z`),
     endMs: Date.parse(`2026-06-10T${end}:00.000Z`),
     confidence: 0.9,
-    // The wire row carries its provenance too. Neither field reaches the branch
-    // rollup (`buildBranchActivitySegments` reads only phase/span/confidence),
-    // so the empty layer list keeps these fixtures evidence-free without moving
-    // any assertion; the version is the classifier that would have emitted them.
     evidenceLayers: [],
     version: ACTIVITY_CLASSIFIER_VERSION,
   };
@@ -655,12 +546,6 @@ function phaseTokenEvent(externalEventId: string, time: string) {
   };
 }
 
-/**
- * A canonical wire `BranchRow` builder for the desktop serving-op tests, so a
- * suite that needs a row shape (not the canned SQL rows above) does not
- * re-declare the full ~20-field DTO. Every field defaults to the "nothing
- * captured" value — a caller opts INTO the fields its assertion depends on.
- */
 export function makeBranchRowFixture(
   over: Partial<BranchRow> & { id: string }
 ): BranchRow {
@@ -696,27 +581,15 @@ export function makeBranchRowFixture(
   };
 }
 
-/**
- * The raw-SQL client behind a `makeSource()` source, rest-typed to match the
- * real `$queryRawUnsafe(sql, ...values)`. A bare `(sql: string)` signature
- * makes a proxy's captured `...args` forwarding untypeable while silently
- * dropping the bound parameters.
- */
 export type RawQueryClient = {
   $queryRawUnsafe: (sql: string, ...values: unknown[]) => unknown;
 };
 
-/** Reach the raw-SQL client a `makeSource()` source wraps, for proxy tests. */
 export function rawQueryClientOf(source: BranchSyncSource): RawQueryClient {
   return (source as unknown as { prisma: { client: RawQueryClient } }).prisma
     .client;
 }
 
-/**
- * One merged pull request on `feature/merged-branch`, sized so the median-PR-size
- * and merge-rate projections have a decided identity to work from. Shared by the
- * canonical-metric projection suite and its per-window PR-coverage sibling.
- */
 export function makeBranchPrRowFixture(): BranchPrRow {
   return {
     repoFullName: "acme/web",
@@ -736,13 +609,6 @@ export function makeBranchPrRowFixture(): BranchPrRow {
   };
 }
 
-/**
- * ISS-10324: flatten canned link rows into the column names
- * `readLocalBranchLinkRows` now projects. `first_pushed_at` keeps the typed
- * double's `has_local_publication` semantics, and `latest_push_observed_at`
- * stays null because these fixtures carry no push link — the same signal the
- * retired nested `artifactLinks: []` select carried.
- */
 function cannedBranchLinkRawRows(
   links: Record<string, unknown>[]
 ): Record<string, unknown>[] {
@@ -765,10 +631,6 @@ function cannedBranchLinkRawRows(
   }));
 }
 
-/**
- * ISS-10324: the distinct-key read's raw projection, deduped by
- * `(repo_full_name, branch_name)` the way the statement's own `DISTINCT` would.
- */
 function cannedBranchKeyRawRows(
   links: Record<string, unknown>[]
 ): Record<string, unknown>[] {

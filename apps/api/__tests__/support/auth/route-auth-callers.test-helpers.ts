@@ -14,19 +14,6 @@ import { usersService } from "@/app/users/service";
 import { clerkService } from "@/lib/auth/clerk-service";
 import { forbiddenResponse, unauthorizedResponse } from "@/lib/route-utils";
 
-/**
- * Caller identities for route auth suites that run the REAL `withAnyAuth`,
- * `withAuth`, `withApiKeyAuth` and `withDesktopSessionAuth` (ISS-11409).
- *
- * Only the identity primitives underneath those wrappers are replaced: Clerk's
- * `auth()`, `findOrCreateUser`, the Desktop token resolver and the managed-key
- * proof-of-possession check are module mocks the suite declares with
- * `route-auth-primitives.test-mocks`; the API-key, user, organization and Clerk
- * membership services are spied on here. The Desktop token is classified by
- * the real `isDesktopSessionToken`, and a session naming another organization
- * is refused by the real `resolveOrgHeader`.
- */
-
 export const CallerKind = {
   ClerkSession: "clerk-session",
   WrongOrgSession: "wrong-org-session",
@@ -64,7 +51,6 @@ export const DESKTOP_IDENTITY: CallerIdentity = {
   clerkOrgId: "clerk_org_desktop",
 };
 
-/** A Clerk organization no caller is a member of. */
 export const FOREIGN_CLERK_ORG_ID = "clerk_org_foreign";
 
 const FULL_ACCESS_TOKEN = "sk_live_route_auth_full_access";
@@ -77,12 +63,10 @@ const FULL_ACCESS_SCOPES: ApiKeyScope[] = [
   ApiKeyScope.Delete,
 ];
 
-/** An `sk_live_` token whose key carries exactly `scopes`. */
 export function apiKeyTokenWithScopes(scopes: ApiKeyScope[]): string {
   return `${SCOPED_TOKEN_PREFIX}${scopes.join("_")}`;
 }
 
-/** Every issuable scope except `missing`, so a check for any of them fails. */
 export function scopesWithout(missing: ApiKeyScope[]): ApiKeyScope[] {
   return FULL_ACCESS_SCOPES.filter((scope) => !missing.includes(scope));
 }
@@ -104,10 +88,8 @@ function base64Url(value: object): string {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
 
-/** The Desktop session token of {@link DESKTOP_IDENTITY}, an org admin. */
 export const DESKTOP_SESSION_TOKEN = desktopSessionTokenFor(DESKTOP_IDENTITY);
 
-/** The `User` row the fixtures resolve for `identity`. */
 export function userFor(identity: CallerIdentity): User {
   return {
     id: identity.userId,
@@ -128,21 +110,18 @@ export function userFor(identity: CallerIdentity): User {
   };
 }
 
-/** The member-owned key's owner: same org as the API key, member role. */
 const MEMBER_KEY_OWNER: CallerIdentity = {
   ...API_KEY_IDENTITY,
   userId: "user-api-key-member",
   clerkUserId: "clerk_user_api_key_member",
 };
 
-/** A Desktop user in the Desktop org whose Clerk role is member. */
 const MEMBER_DESKTOP_IDENTITY: CallerIdentity = {
   ...DESKTOP_IDENTITY,
   userId: "user-desktop-member",
   clerkUserId: "clerk_user_desktop_member",
 };
 
-/** A Desktop session token whose user is an org member, not an admin. */
 export const MEMBER_DESKTOP_SESSION_TOKEN = desktopSessionTokenFor(
   MEMBER_DESKTOP_IDENTITY
 );
@@ -167,10 +146,6 @@ const IDENTITY_USERS = [
 
 let currentCaller: CallerKind = CallerKind.Anonymous;
 
-/**
- * Users the handler under test looks up through `usersService.findById`,
- * beyond the caller identities `withApiKeyAuth` resolves.
- */
 const extraUsers = new Map<string, User>();
 
 function userKey(userId: string, organizationId: string): string {
@@ -184,10 +159,6 @@ export function registerLookupUser(identity: CallerIdentity): void {
   );
 }
 
-/**
- * Point every identity primitive at the fixed identities above. Call in
- * `beforeEach`: the lane's `mockReset` clears implementations between tests.
- */
 export function installCallerIdentities(): void {
   currentCaller = CallerKind.Anonymous;
   extraUsers.clear();
@@ -251,6 +222,8 @@ export function installCallerIdentities(): void {
         source: ApiKeySource.USER_CREATED,
         gatewayId: null,
         boundPublicKey: null,
+        clerkUserId: owner.clerkUserId,
+        organizationClerkId: owner.clerkOrgId,
       });
     }
   );
@@ -323,7 +296,6 @@ export type CallerCredential =
   | { kind: typeof CallerKind.DesktopSession; token?: string }
   | { kind: typeof CallerKind.ApiKey; token?: string };
 
-/** Build the request `caller` would send, and make it the current caller. */
 export function requestAs(
   credential: CallerCredential,
   route: RouteRequest
@@ -342,9 +314,6 @@ export function requestAs(
       `Bearer ${credential.token ?? DESKTOP_SESSION_TOKEN}`
     );
   }
-  // A key or Desktop token naming a foreign organization still runs as its own
-  // organization; only the session path reads this header, and a session
-  // naming one is refused.
   if (
     credential.kind === CallerKind.WrongOrgSession ||
     credential.kind === CallerKind.ApiKey ||
@@ -362,7 +331,6 @@ export function requestAs(
   });
 }
 
-/** The token of a full-access key whose owner is an org member, not an admin. */
 export const MEMBER_OWNED_API_KEY_TOKEN = MEMBER_OWNED_TOKEN;
 
 export type RouteHandler = (
@@ -371,26 +339,14 @@ export type RouteHandler = (
 ) => Promise<Response>;
 
 export type MovedHandlerCase = {
-  /** `"GET /documents/[id]/rating"` */
   name: string;
   handler: RouteHandler;
   request: RouteRequest;
   params?: (identity: CallerIdentity) => Record<string, string>;
-  /** The API-key scopes the handler requires. */
   requiredScopes: ApiKeyScope[];
-  /**
-   * The response the handler answers once it runs with the arranged mocks,
-   * built with the same route-utils helper the handler uses.
-   */
   reachedResponse: (identity: CallerIdentity) => Response;
-  /** Arrange the handler's own dependencies before each request. */
   arrange?: () => void;
-  /**
-   * The calls that show the handler ran on behalf of `identity`: its first
-   * org-scoped dependency, called with that caller's organization or user.
-   */
   ranAs: (identity: CallerIdentity) => CallProbe[];
-  /** Org-admin gated: a member-owned key must still be refused. */
   adminGated?: boolean;
 };
 
@@ -405,11 +361,6 @@ function call(
   });
 }
 
-/**
- * The admitted and rejected callers of a handler moved to `withAnyAuth`
- * (ISS-11409). Call inside a `describe` whose `beforeEach` runs
- * {@link installCallerIdentities}.
- */
 export function itAuthenticatesMovedHandler(testCase: MovedHandlerCase): void {
   const itRunsAs = (
     title: string,
@@ -515,7 +466,6 @@ export function itAuthenticatesMovedHandler(testCase: MovedHandlerCase): void {
   }
 }
 
-/** A spied dependency and the arguments the handler must have passed it. */
 export type CallProbe = { spy: unknown; args: unknown[] };
 
 export function probe(spy: unknown, ...args: unknown[]): CallProbe {
@@ -528,7 +478,6 @@ type ResponseSnapshot = {
   body: unknown;
 };
 
-/** Status, every header and the JSON body. */
 export async function snapshot(response: Response): Promise<ResponseSnapshot> {
   return {
     status: response.status,
@@ -546,10 +495,6 @@ export type SessionOnlyHandlerCase = {
   params?: Record<string, string>;
 };
 
-/**
- * A handler Daveth ruled session-only (ISS-11409): neither an API key nor a
- * Desktop session token reaches it.
- */
 export function itRefusesNonSessionCallers(
   testCase: SessionOnlyHandlerCase
 ): void {
@@ -578,11 +523,6 @@ export function itRefusesNonSessionCallers(
   });
 }
 
-/**
- * A token the real `isDesktopSessionToken` classifies as a Desktop access
- * token for `identity`. Its signature is never checked here:
- * `resolveDesktopSessionContext` is the mocked verifier.
- */
 function desktopSessionTokenFor(identity: CallerIdentity): string {
   return [
     base64Url({ alg: "EdDSA", typ: DESKTOP_SESSION_JWT_TYP }),

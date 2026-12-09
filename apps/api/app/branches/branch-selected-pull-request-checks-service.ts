@@ -25,7 +25,7 @@ import { getSelectedPullRequestChecksEvidence } from "@repo/github/selected-pull
 import { log } from "@repo/observability/log";
 import { runBranchViewRead } from "@/lib/github/github-branch-view-read-client";
 import { finalizeCloudBranchProductResponse } from "./branch-product-response-eligibility";
-import { branchHasCloudEligibility } from "./cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "./branch-stored-gate-sql";
 import { selectedPullRequestRepositoryFullName } from "./selected-pull-request-repository-identity";
 
 const selectedPullRequestChecksContextSelect = {
@@ -82,13 +82,7 @@ type UnfinalizedChecksResult =
       projection: BranchSelectedPullRequestChecksResponse;
     };
 
-/** Branch application read over the landed immutable selected-PR checks contract. */
 export const branchSelectedPullRequestChecksService = {
-  /**
-   * ISS-12278 (Marisol Ashgrove ruling, 2026-10-08, PRD-792 open question 2: PR
-   * checks load lazily): the Branch detail read no longer waits on this
-   * provider read; the client requests it after the detail renders.
-   */
   getChecks: async (
     organizationId: string,
     userId: string,
@@ -127,11 +121,6 @@ export const branchSelectedPullRequestChecksService = {
     );
   },
 
-  /**
-   * ISS-12278: a `GET /branches/[id]` caller that has not opted into lazy
-   * checks (every installed build before it) still gets them inline. `null`
-   * means the Branch is not eligible, exactly as `getChecks` answers.
-   */
   enrichBranchDetail: async (
     organizationId: string,
     userId: string,

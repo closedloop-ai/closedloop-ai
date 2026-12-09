@@ -1,9 +1,3 @@
-/**
- * ISS-4778 (Part 2 of ISS-4775) — unit coverage for the component-sync skew
- * guard. Pins the exact predicate so the guard can never widen into deleting a
- * genuine command: only a slash-keyed, content-less, non-`resolved` `command`
- * with a RESOLVED same-named `skill` on the same compute target is dropped.
- */
 import {
   AgentComponentKind,
   ComponentResolvedState,
@@ -181,11 +175,6 @@ describe("dropSkillShadowedCommands", () => {
   });
 
   it("finds a stored skill whose key the index-key budget projected", async () => {
-    // ISS-8201. A skill's STORED `componentKey` is the projected key, not the
-    // raw wire value, so a lookup built from raw bare names alone misses it and
-    // the phantom command it shadows is admitted. Removing the 512-CHARACTER
-    // wire cap made this reachable for plain ASCII; the char cap never bounded
-    // the multibyte case anyway.
     const longBareName = `review-${"x".repeat(600)}`;
     const storedKey = projectIndexKey(longBareName).value;
     const { db, findMany } = fakeDb([storedKey]);
@@ -203,9 +192,6 @@ describe("dropSkillShadowedCommands", () => {
     );
 
     expect(kept).toEqual([]);
-    // Both forms are offered, so the row is reachable whichever one it was
-    // written under — a row stored RAW before this repo projected the column
-    // still resolves.
     expect(findMany.mock.calls[0][0].where.componentKey.in).toEqual([
       storedKey,
       longBareName,
@@ -213,18 +199,10 @@ describe("dropSkillShadowedCommands", () => {
   });
 });
 
-/**
- * ISS-8200: the guard reads `componentKey`, which ISS-8069 re-keyed. A skill
- * whose bare name is over the byte budget is STORED under its projected key, so
- * the equality `in` over bare names returned nothing and the guard concluded
- * "no skill shadows this command" — not from evidence, but from a lookup that
- * could not see the row.
- */
 const OVER_BUDGET_SKILL_NAME = "x".repeat(INDEX_KEY_MAX_BYTES + 1);
 
 describe("dropSkillShadowedCommands — re-keyed skill names (ISS-8200)", () => {
   it("drops the phantom when the shadowing skill is stored under its PROJECTED key", async () => {
-    // The store holds what the write actually put there: the projected key.
     const { db, findMany } = fakeDb([
       projectIndexKey(OVER_BUDGET_SKILL_NAME).value,
     ]);
@@ -240,18 +218,13 @@ describe("dropSkillShadowedCommands — re-keyed skill names (ISS-8200)", () => 
       COMPUTE_TARGET_ID
     );
 
-    // Asking only for the bare name leaves the phantom in the payload.
     expect(kept).toEqual([]);
-    // The widened lookup must actually ASK for the projected key — otherwise
-    // this passes for the wrong reason on a store that returns everything.
     const askedFor = findMany.mock.calls[0][0].where.componentKey.in;
     expect(askedFor).toContain(projectIndexKey(OVER_BUDGET_SKILL_NAME).value);
     expect(askedFor).toContain(OVER_BUDGET_SKILL_NAME);
   });
 
   it("keeps a genuine command whose over-budget name has no stored skill", async () => {
-    // The widening must not become "drop anything long": with no skill row the
-    // command is genuine and survives.
     const { db } = fakeDb([]);
     const genuine = buildComponent({
       componentKey: `/${OVER_BUDGET_SKILL_NAME}`,

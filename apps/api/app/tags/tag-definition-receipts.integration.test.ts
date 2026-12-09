@@ -45,10 +45,6 @@ import { POST as createTag } from "@/app/tags/route";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: an API-key tag definition write records an
- * organization-write receipt in the write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 tag definition receipts",
   () => {

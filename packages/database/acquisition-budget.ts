@@ -1,11 +1,18 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient } from "pg";
 import {
   DB_ACQUISITION_BUDGET_MAX,
   DB_POOL_ACQUIRE_TIMEOUT_MESSAGE,
   DB_POOL_ACQUIRE_TIMEOUT_MS,
 } from "./pool-config";
-import { createServerGlobalSlot } from "./server-global-slot";
+import {
+  acquisitionDeadline,
+  handshakesSettled,
+  isPoolUnreachable,
+  lastConnectFailure,
+  unreachableWaitLeftMs,
+  withAcquisitionDeadline,
+} from "./pool-reachability";
+import { resolveServerGlobalAsyncLocalStorage } from "./server-global-slot";
 
 /**
  * A per-scope ceiling on concurrent pg **connection acquisitions** (ISS-8431).
@@ -60,20 +67,20 @@ import { createServerGlobalSlot } from "./server-global-slot";
  * Turbopack output. A `withDb.tx` opened through one copy and a nested `withDb`
  * resolving through another would miss the transaction, go to the pool, and take
  * a SECOND permit while the transaction still holds one: hold-and-wait, with no
- * slack at `installation-repositories-handler.ts:85`, which runs up to
- * `DB_ACQUISITION_BUDGET_MAX` concurrent transactions against a budget of
- * exactly that. Pre-existing rather than introduced here and not observed
+ * slack in the desktop component sync (`apps/api/app/desktop/components/sync/service.ts`),
+ * whose recorded path opens a `withDb.tx` per component under one
+ * `mapWithDbConcurrency` and so runs up to `DB_ACQUISITION_BUDGET_MAX`
+ * concurrent transactions against a budget of exactly that. Pre-existing rather than introduced here and not observed
  * firing, but the guarantee above is copy-scoped, not absolute, and the timeout
  * below is what bounds it.
  *
  * Budgets are per-scope and never shared between concurrent requests, so two
  * request scopes cannot wait on each other — but **detached work inherits its
- * creator's budget**. `waitUntil` carries the async context across both the
- * timer and the `.then`, so the `scheduleDueDirtyScopeDispatch` that
- * `githubDirtyScopeService.publish` schedules unconditionally
- * (`dirty-scope-service.ts:361`, 45s later) still holds the budget object of the
- * request that created it, and N siblings under one `mapWithDbConcurrency`
- * capture the same one. Nothing hangs today, because each of those queries
+ * creator's budget**. A promise handed to `waitUntil` keeps the async context
+ * it was created in, so the reanchor drain that `scheduleReanchorDrain`
+ * (`apps/api/app/comments/service/document-anchors/reanchor-drain.ts`) detaches
+ * after a comment write still holds the budget object of the request that
+ * created it. Nothing hangs today, because each of those queries
  * releases per query — but a budget's lifetime is its creator's async context,
  * not its creator's request.
  *
@@ -82,36 +89,30 @@ import { createServerGlobalSlot } from "./server-global-slot";
  * `pool-telemetry` classifies as `db_pool_acquire_timeout`. A future hold-and-wait
  * caller gets a monitored failure in bounded time instead of a hang — the
  * timeout is load-bearing, not belt-and-braces, and `acquisition-budget.test.ts`
- * pins it.
+ * pins it. While the pool is unreachable the bound is the caller's acquisition
+ * deadline instead, at most `DB_POOL_UNREACHABLE_ACQUIRE_BUDGET_MS` after it
+ * arrived, shared with its retries (ISS-10819, `waitForPermit`).
  */
 
 export type DbAcquisitionBudget = {
   readonly limit: number;
   inUse: number;
+  /** Permit holders whose connection has not arrived yet (ISS-10819). */
+  acquiring: number;
   readonly waiters: BudgetWaiter[];
 };
 
-/**
- * Build a budget. Callers that need two sibling fan-outs to share ONE ceiling
- * pass the same budget to both — bounds compose by addition, not by maximum.
- */
 export function createDbAcquisitionBudget(
   limit: number = DB_ACQUISITION_BUDGET_MAX
 ): DbAcquisitionBudget {
   return {
     limit: clampBudgetLimit(limit),
     inUse: 0,
+    acquiring: 0,
     waiters: [],
   };
 }
 
-/**
- * Run `fn` under an acquisition budget, awaiting inside the scope.
- *
- * Joins an ambient budget when one is already active rather than opening a
- * second one: nesting must not let an inner scope spend a fresh ceiling on top
- * of the one its caller is already spending.
- */
 export async function withDbAcquisitionBudget<T>(
   fn: () => Promise<T>,
   budget?: DbAcquisitionBudget
@@ -126,23 +127,6 @@ export async function withDbAcquisitionBudget<T>(
   );
 }
 
-/**
- * Gate a pool's acquisitions on the ambient budget.
- *
- * Apply this BEFORE `instrumentPool`, so the telemetry timer spans the permit
- * wait: a caller that queued for a permit really did wait for a connection, and
- * `db_pool_acquire_wait` would under-report it otherwise. Note what that does
- * NOT preserve — `instrumentPool` reads the pool counters at entry, before the
- * permit is granted, so `saturated` on a permit wait describes the pool the
- * caller arrived at. The wait is labelled `permitQueued` instead (see
- * `willQueueForPermit`) and, unless the pool was also saturated at arrival, is
- * throttled like a cold handshake until it crosses `SLOW_ACQUIRE_MS`. That is
- * the intended consequence of the pressure moving off the pool, not an
- * oversight.
- *
- * Idempotent, and a no-op for any acquisition made outside a budget scope — so
- * scripts, seeds and migrations keep the pool's own semantics exactly.
- */
 export function gateDbAcquisitions(pool: Pool): Pool {
   const target = pool as GatedPool;
   if (target[ACQUISITION_GATED]) {
@@ -155,8 +139,6 @@ export function gateDbAcquisitions(pool: Pool): Pool {
   ) => unknown;
   const outstanding = new WeakMap<PoolClient, PermitRelease>();
 
-  // A client destroyed rather than released (pg removes it on a connection
-  // error) never runs the wrapped `release`, so its permit would leak.
   pool.on("remove", (client) => {
     outstanding.get(client as PoolClient)?.();
   });
@@ -167,10 +149,10 @@ export function gateDbAcquisitions(pool: Pool): Pool {
       return connect(cb);
     }
     if (typeof cb === "function") {
-      gateCallbackConnect(budget, connect, outstanding, cb);
+      gateCallbackConnect(pool, budget, connect, outstanding, cb);
       return;
     }
-    return gatePromiseConnect(budget, connect, outstanding);
+    return gatePromiseConnect(pool, budget, connect, outstanding);
   };
 
   (target as { connect: unknown }).connect = gated;
@@ -194,39 +176,9 @@ const ACQUISITION_GATED = Symbol.for("closedloop.database.acquisitionGated");
 
 type GatedPool = Pool & { [ACQUISITION_GATED]?: true };
 
-type BudgetStorage = AsyncLocalStorage<DbAcquisitionBudget>;
-
-/**
- * The storage instance itself is process-wide, not module-wide (ISS-6942).
- *
- * `globalForPrisma.pool` lives on `globalThis`, so ONE pool object is shared by
- * every copy of this package a bundler emits — but a module-local
- * `new AsyncLocalStorage()` is not. Turbopack emits `@repo/database` into
- * several chunk groups for `apps/api` (measured in built output:
- * `__tests__/cross-bundle-registration.test.ts`), and `ACQUISITION_GATED` is a
- * REGISTERED symbol, so the second copy to reach that shared pool finds it
- * already stamped and returns without installing its own gate. Its `withDb`
- * would then enter ITS storage while the installed gate reads the FIRST copy's,
- * see no store, and pass every acquisition straight through — the budget
- * silently absent on exactly the routes that landed in the later chunk.
- *
- * That failure is invisible: it fails OPEN, and it is the same shape as the
- * telemetry sink and the schema bootstrap hook, which this package already
- * routes through `createServerGlobalSlot` for this reason.
- *
- * The slot stores only callables, so the storage travels as an accessor rather
- * than as the instance. A planted non-callable reads back as absent and a
- * planted callable returning a non-storage fails `isBudgetStorage`; both fall
- * through to a locally-created instance, which is the pre-fix behavior rather
- * than a crash.
- */
-type BudgetStorageAccessor = () => BudgetStorage;
-
-const budgetStorageSlot = createServerGlobalSlot<BudgetStorageAccessor>(
+const budgetStorage = resolveServerGlobalAsyncLocalStorage<DbAcquisitionBudget>(
   "closedloop.database.acquisitionBudgetStorage"
 );
-
-const budgetStorage = resolveBudgetStorage();
 
 function clampBudgetLimit(limit: number): number {
   if (!Number.isFinite(limit)) {
@@ -235,29 +187,71 @@ function clampBudgetLimit(limit: number): number {
   return Math.max(1, Math.floor(limit));
 }
 
-function acquirePermit(budget: DbAcquisitionBudget): Promise<PermitRelease> {
-  if (hasFreePermit(budget)) {
-    budget.inUse += 1;
-    return Promise.resolve(makePermitRelease(budget));
+/** Taken synchronously, so a free-permit acquisition reaches the pool in the same tick. */
+function takeFreePermit(
+  budget: DbAcquisitionBudget
+): PermitRelease | undefined {
+  if (!hasFreePermit(budget)) {
+    return;
   }
+  budget.inUse += 1;
+  return makePermitRelease(budget);
+}
+
+function waitForPermit(
+  pool: Pool,
+  budget: DbAcquisitionBudget,
+  deadline: number
+): Promise<PermitRelease> {
   return new Promise<PermitRelease>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      const index = budget.waiters.findIndex(
-        (waiter) => waiter.timer === timer
-      );
+    // ISS-10819: while the pool is unreachable, a sibling still acquiring keeps
+    // its permit until its own deadline, so the permit wait runs to the
+    // caller's deadline, and when it passes the caller fails with the pool's
+    // connection error, not the saturation literal the pool-acquire monitor
+    // reads. Permits held by checked-out clients are saturation and still fail
+    // at 30s with that literal, however the latch reads.
+    const expire = () => {
+      const siblingAcquiring = budget.acquiring > 0;
+      // A sibling's handshake can time out at this same instant and report its
+      // failure only on a later loop phase, so decide once it has settled.
+      const settling =
+        siblingAcquiring && !isPoolUnreachable(pool)
+          ? handshakesSettled(pool)
+          : undefined;
+      if (settling) {
+        settling.then(() => {
+          if (budget.waiters.includes(waiter)) {
+            expire();
+          }
+        });
+        return;
+      }
+      const extendMs = siblingAcquiring
+        ? unreachableWaitLeftMs(pool, deadline)
+        : 0;
+      if (extendMs > 0) {
+        waiter.timer = setTimeout(expire, extendMs);
+        unrefTimer(waiter.timer);
+        return;
+      }
+      const index = budget.waiters.indexOf(waiter);
       if (index >= 0) {
         budget.waiters.splice(index, 1);
       }
-      reject(new Error(DB_POOL_ACQUIRE_TIMEOUT_MESSAGE));
-    }, DB_POOL_ACQUIRE_TIMEOUT_MS);
-    unrefTimer(timer);
-    budget.waiters.push({
-      timer,
+      const connectionFailure = siblingAcquiring
+        ? lastConnectFailure(pool)
+        : undefined;
+      reject(connectionFailure ?? new Error(DB_POOL_ACQUIRE_TIMEOUT_MESSAGE));
+    };
+    const waiter: BudgetWaiter = {
+      timer: setTimeout(expire, DB_POOL_ACQUIRE_TIMEOUT_MS),
       grant: () => {
         budget.inUse += 1;
         resolve(makePermitRelease(budget));
       },
-    });
+    };
+    unrefTimer(waiter.timer);
+    budget.waiters.push(waiter);
   });
 }
 
@@ -283,13 +277,6 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
   }
 }
 
-/**
- * Hold the permit for as long as the client is checked out. pg assigns a fresh
- * `release` per checkout, so wrapping here cannot stack across checkouts.
- *
- * Returns the idempotent releaser so the callback path can hand the SAME one to
- * its consumer as `done`; see `gateCallbackConnect`.
- */
 function bindPermitToClient(
   outstanding: WeakMap<PoolClient, PermitRelease>,
   client: PoolClient,
@@ -311,32 +298,40 @@ function bindPermitToClient(
 }
 
 function gateCallbackConnect(
+  pool: Pool,
   budget: DbAcquisitionBudget,
   connect: (cb?: PoolConnectCallback) => unknown,
   outstanding: WeakMap<PoolClient, PermitRelease>,
   cb: PoolConnectCallback
 ): void {
-  acquirePermit(budget).then(
-    (release) => {
-      connect((err, client, done) => {
-        if (!client) {
-          release();
-          cb(err, client, done);
-          return;
-        }
-        const finish = bindPermitToClient(outstanding, client, release);
-        // pg hands the consumer the `done` it captured BEFORE we replaced
-        // `client.release`, so the two are no longer the same function. Releasing
-        // through `done` is the documented callback API, and unwrapped it returns
-        // the client to the pool while the permit stays held forever — a
-        // limit-one scope would then time out on its next acquisition. `finish`
-        // is idempotent, so a caller using both paths still spends one permit.
-        cb(err, client, (releaseArg?: unknown) => {
-          finish();
-          done(releaseArg);
-        });
+  const connectWithPermit = (release: PermitRelease) => {
+    budget.acquiring += 1;
+    connect((err, client, done) => {
+      budget.acquiring -= 1;
+      if (!client) {
+        release();
+        cb(err, client, done);
+        return;
+      }
+      const finish = bindPermitToClient(outstanding, client, release);
+
+      cb(err, client, (releaseArg?: unknown) => {
+        finish();
+        done(releaseArg);
       });
-    },
+    });
+  };
+  const deadline = acquisitionDeadline();
+  const connectWithinDeadline = (release: PermitRelease) => {
+    withAcquisitionDeadline(deadline, () => connectWithPermit(release));
+  };
+  const free = takeFreePermit(budget);
+  if (free) {
+    connectWithinDeadline(free);
+    return;
+  }
+  waitForPermit(pool, budget, deadline).then(
+    connectWithinDeadline,
     (err: unknown) => {
       cb(err as Error, undefined, noopDone);
     }
@@ -344,47 +339,30 @@ function gateCallbackConnect(
 }
 
 async function gatePromiseConnect(
+  pool: Pool,
   budget: DbAcquisitionBudget,
   connect: (cb?: PoolConnectCallback) => unknown,
   outstanding: WeakMap<PoolClient, PermitRelease>
 ): Promise<PoolClient> {
-  const release = await acquirePermit(budget);
+  const deadline = acquisitionDeadline();
+  const release =
+    takeFreePermit(budget) ?? (await waitForPermit(pool, budget, deadline));
+  budget.acquiring += 1;
   try {
-    const client = (await connect()) as PoolClient;
+    const client = (await withAcquisitionDeadline(deadline, () =>
+      connect()
+    )) as PoolClient;
     bindPermitToClient(outstanding, client, release);
     return client;
   } catch (err) {
     release();
     throw err;
+  } finally {
+    budget.acquiring -= 1;
   }
 }
 
-function noopDone(): void {
-  // pg's `done` is never meaningful when the acquisition itself failed.
-}
-
-function isBudgetStorage(value: unknown): value is BudgetStorage {
-  const candidate = value as BudgetStorage | undefined;
-  return (
-    typeof candidate?.run === "function" &&
-    typeof candidate?.getStore === "function"
-  );
-}
-
-/**
- * The first copy of this module to load creates the storage and registers it;
- * every later copy reads that same instance, so a scope opened in one chunk is
- * visible to a gate installed from another.
- */
-function resolveBudgetStorage(): BudgetStorage {
-  const registered = budgetStorageSlot.read()?.();
-  if (isBudgetStorage(registered)) {
-    return registered;
-  }
-  const created: BudgetStorage = new AsyncLocalStorage<DbAcquisitionBudget>();
-  budgetStorageSlot.set(() => created);
-  return created;
-}
+function noopDone(): void {}
 
 /**
  * Whether an acquisition on `pool` starting NOW waits for a permit before it
@@ -392,7 +370,7 @@ function resolveBudgetStorage(): BudgetStorage {
  *
  * `pool-telemetry` asks at acquire entry to label the wait. `instrumentPool`
  * wraps this gate and calls it synchronously, so this is the same instant, and
- * the same predicate, on which `acquirePermit` decides. `false` outside a
+ * the same predicate, on which `takeFreePermit` decides. `false` outside a
  * budget scope and on a pool this gate was never installed on: neither has a
  * permit to wait for.
  */

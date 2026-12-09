@@ -7,7 +7,6 @@ import {
   AgentComponentInvocationRelationship,
 } from "./agent-component-invocation.ts";
 
-/** A minimal valid v1 sync part carrying `items`, for schema suites. */
 export function part(items: unknown[]) {
   return {
     protocolVersion: AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,
@@ -23,7 +22,6 @@ export function part(items: unknown[]) {
   };
 }
 
-/** A minimal valid tool-kind item, for schema suites. */
 export function item(externalInvocationId: string) {
   return {
     externalInvocationId,

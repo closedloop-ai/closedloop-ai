@@ -29,10 +29,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-/**
- * Showcase all three tones together — `default`, `danger`, and `success` —
- * useful for eyeballing the tint contrast side by side.
- */
 export const Tones: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -57,10 +53,6 @@ export const Tones: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/**
- * Use the `danger` tone to surface failed tool calls or error output — it tints
- * the chrome and border red.
- */
 export const Danger: Story = {
   args: {
     tone: "danger",
@@ -70,10 +62,6 @@ export const Danger: Story = {
   },
 };
 
-/**
- * Use the `success` tone to highlight successful results — it tints the chrome
- * and border emerald.
- */
 export const Success: Story = {
   args: {
     tone: "success",
@@ -83,10 +71,6 @@ export const Success: Story = {
   },
 };
 
-/**
- * `compact` mode drops the header chrome (filename/label row and copy button),
- * rendering just the code — useful inline inside markdown or dense tool views.
- */
 export const Compact: Story = {
   args: {
     compact: true,
@@ -94,10 +78,6 @@ export const Compact: Story = {
   },
 };
 
-/**
- * Provide a `label` as an alternative to `filename` to describe the block
- * without the file icon (e.g. "stdout", "result", "error").
- */
 export const WithLabel: Story = {
   args: {
     filename: undefined,
@@ -106,10 +86,6 @@ export const WithLabel: Story = {
   },
 };
 
-/**
- * `showLineNumbers` forces the numbered gutter on. By default the gutter only
- * appears when the snippet has four or more lines.
- */
 export const WithLineNumbers: Story = {
   args: {
     showLineNumbers: true,

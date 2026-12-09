@@ -43,9 +43,6 @@ describe("session event cursor codec (ISS-9857)", () => {
   });
 
   it("refuses to mint a cursor from a null timestamp, which the desktop serves at runtime", () => {
-    // `events.created_at` is nullable in the desktop store though the row type
-    // says `string`; the detail copies it verbatim, and the transcript panel
-    // mints a first cursor from every prefix, flag or no flag.
     const untimed = { createdAt: null, externalEventId: "e1" };
     expect(
       encodeSessionEventCursor(untimed as unknown as SessionEventCursor)
@@ -61,9 +58,6 @@ describe("session event cursor codec (ISS-9857)", () => {
     ["empty timestamp", "OmUx"],
     ["empty id", "MjAyNjo"],
     ["bad percent escape", "JUU6ZTE"],
-    // ISS-10436: `%ED%A0%80` is a lone surrogate, which `decodeURIComponent`
-    // refuses as malformed UTF-8. This is why the events cursor validator
-    // screens externalEventId for NUL only.
     [
       "lone surrogate in the id",
       "MjAyNi0wNy0xMFQwMCUzQTAwJTNBMDQuMTIzWjolRUQlQTAlODA",

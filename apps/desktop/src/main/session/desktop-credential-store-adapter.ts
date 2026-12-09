@@ -22,7 +22,6 @@ type DesktopCredentialStoreAdapterDeps = {
   getPlatform: () => string;
 };
 
-/** Owns the coupled active/profile managed-key metadata writes. */
 export class DesktopCredentialStoreAdapter {
   private readonly deps: DesktopCredentialStoreAdapterDeps;
 
@@ -30,7 +29,6 @@ export class DesktopCredentialStoreAdapter {
     this.deps = deps;
   }
 
-  /** Resolves the active signing key and persists its public managed metadata. */
   getOrCreateSigningKey(): GatewaySigningKeyResult {
     const gatewayId = this.deps.getActiveGatewayId();
     const result = this.deps.gatewaySigningKeyStore.getOrCreate(gatewayId);
@@ -44,13 +42,11 @@ export class DesktopCredentialStoreAdapter {
     return result;
   }
 
-  /** Returns the active gateway id only when its signing key is available. */
   getUpgradeCapableGatewayId(): string | null {
     const result = this.getOrCreateSigningKey();
     return result.ok ? result.keyPair.gatewayId : null;
   }
 
-  /** Builds the first-party device descriptor without exposing private key bytes. */
   resolveDeviceDescriptor(): DesktopDeviceDescriptor {
     const result = this.getOrCreateSigningKey();
     if (!result.ok) {
@@ -65,7 +61,6 @@ export class DesktopCredentialStoreAdapter {
     };
   }
 
-  /** Persists one key under the active profile and its provenance metadata. */
   persistActiveProfileKey(apiKey: string, provenance: ApiKeyProvenance): void {
     const activeConfig = this.deps.settingsStore.getActiveConfig();
     if (!activeConfig) {
@@ -75,16 +70,10 @@ export class DesktopCredentialStoreAdapter {
     this.persistManagedMetadata({ apiKeySource: provenance });
   }
 
-  /** Applies a partial managed-metadata patch to the active profile. */
   persistManagedMetadata(patch: SavedConfigManagedPatch): void {
     this.deps.settingsStore.updateActiveConfigManagedMetadata(patch);
   }
 
-  /**
-   * Reports the active key/signing posture without exposing credentials. The
-   * rung order lives in `resolveConnectionSecurityStatus` (ISS-11426); the
-   * signing key is loaded only when that decision reaches the managed-key rung.
-   */
   getConnectionSecurityStatus(): ConnectionSecurityStatus {
     return resolveConnectionSecurityStatus(
       this.deps.apiKeyStore.getStatus(),

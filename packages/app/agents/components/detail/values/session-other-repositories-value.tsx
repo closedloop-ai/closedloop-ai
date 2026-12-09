@@ -4,16 +4,6 @@ import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link
 import type { SessionUntrackedRepositoryTarget } from "@repo/api/src/types/session-untracked-repository";
 import { GitBranchIcon, GitPullRequestIcon } from "lucide-react";
 
-/**
- * PLN-2169 M2: the Other repositories VALUE — one pill per untracked
- * repository target the session's run touched, label-free, read by the
- * Properties row (`SessionOtherRepositoriesRow`) and built for the Details tab
- * (M3).
- *
- * Each entry reuses the `.sd3-result-pr` chip the Pull requests and Branches
- * pills use: an external link when the evidence carries a URL, the same chip
- * as inert text when it does not.
- */
 export function SessionOtherRepositoriesValue({
   targets,
 }: Readonly<{
@@ -35,8 +25,6 @@ function OtherRepositoryPill({
     target.kind === ArtifactRefTargetKind.PullRequest
       ? GitPullRequestIcon
       : GitBranchIcon;
-  // Repository and target in their own spans so the pill's gap separates two
-  // slash-heavy names; the space between them keeps the accessible name spaced.
   const content = (
     <>
       <Icon aria-hidden className="size-3.5" />

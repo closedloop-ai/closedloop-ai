@@ -6,7 +6,6 @@ import {
 import { BranchSignalType } from "@repo/realtime-contract/signals";
 import { emitSignal, emitSignals } from "@repo/realtime-server/emit-signal";
 
-/** Commit-coupled invalidation: rolled-back projections never refresh readers. */
 export async function emitBranchDetailChanged(
   tx: Pick<TransactionClient, "$executeRaw">,
   organizationId: string,
@@ -22,7 +21,6 @@ export async function emitBranchDetailChanged(
   );
 }
 
-/** `emitBranchDetailChanged` for several branches in one statement. */
 export async function emitBranchDetailsChanged(
   tx: Pick<TransactionClient, "$executeRaw">,
   organizationId: string,

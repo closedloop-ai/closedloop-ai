@@ -15,16 +15,12 @@ describe("resolveBrowserTimeZone", () => {
   });
 
   it("resolves a real zone with no stubbing in place", () => {
-    // Guards the success path against a fix that only works under the mock:
-    // the unstubbed environment must still hand back a usable IANA zone.
     const zone = resolveBrowserTimeZone();
     expect(typeof zone).toBe("string");
     expect(zone).not.toBe("");
   });
 
   it("falls back to undefined when Intl throws", () => {
-    // The caller then stays on the server's UTC bucketing rather than
-    // propagating the throw into a render.
     vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
       throw new RangeError("Intl unavailable");
     });

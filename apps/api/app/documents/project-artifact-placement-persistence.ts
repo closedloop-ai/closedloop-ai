@@ -4,8 +4,11 @@ import type {
   ProjectArtifactPlacementSourceRoot,
 } from "@repo/api/src/types/project-artifact-placement";
 import { Prisma, type TransactionClient } from "@repo/database";
-import { STACK_RANK_GAP } from "@/app/documents/document-sort-order";
-import { parseNeighborhoodKey } from "@/app/documents/project-artifact-placement-helpers";
+import {
+  notFrozenTemplateSql,
+  notFrozenTemplateWhere,
+} from "@/app/documents/frozen-template";
+import type { PlacementRankWrite } from "@/app/documents/project-artifact-placement-rank-writes";
 import {
   emptyReceiptSnapshot,
   type PlacementReceiptSnapshot,
@@ -23,11 +26,13 @@ export type PlacementPlan = {
   resultParentIds: Map<string, string | null>;
   currentParentIds: Map<string, string | null>;
   movedArtifactIds: string[];
+  frozenTemplateIds?: string[];
   sourceArtifactIds: string[];
   sourceRootMappings: ProjectArtifactPlacementSourceRoot[];
   parentProjections: Map<string, PlacementParentProjection[]>;
   placement: CommittedProjectArtifactPlacement;
   rankOrders: Map<string, string[]>;
+  rankWrites: PlacementRankWrite[];
   restoreState?: PlacementReceiptSnapshot;
 };
 
@@ -37,7 +42,33 @@ export type PlacementParentProjection = {
   suppressed: boolean;
 };
 
-/** Persist a validated placement plan inside the caller-owned transaction. */
+export function writtenArtifactIds(
+  plan: Pick<PlacementPlan, "movedArtifactIds" | "frozenTemplateIds">
+): string[] {
+  const frozen = new Set(plan.frozenTemplateIds ?? []);
+  return plan.movedArtifactIds.filter((artifactId) => !frozen.has(artifactId));
+}
+
+export function verifiedArtifactIds(
+  plan: Pick<PlacementPlan, "affectedArtifactIds" | "rankOrders">
+): string[] {
+  return [
+    ...new Set([
+      ...plan.affectedArtifactIds,
+      ...[...plan.rankOrders.values()].flat(),
+    ]),
+  ];
+}
+
+export function movedDescendantCount(
+  plan: Pick<
+    PlacementPlan,
+    "movedArtifactIds" | "frozenTemplateIds" | "sourceArtifactIds"
+  >
+): number {
+  return writtenArtifactIds(plan).length - plan.sourceArtifactIds.length;
+}
+
 export async function applyPlacementPlan(
   tx: TransactionClient,
   organizationId: string,
@@ -68,7 +99,11 @@ export async function applyPlacementPlan(
 
   if (plan.movedArtifactIds.length > 0) {
     await tx.artifact.updateMany({
-      where: { organizationId, id: { in: plan.movedArtifactIds } },
+      where: {
+        organizationId,
+        id: { in: plan.movedArtifactIds },
+        AND: [notFrozenTemplateWhere()],
+      },
       data: { projectId: plan.placement.destinationProjectId },
     });
   }
@@ -83,7 +118,7 @@ export async function applyPlacementPlan(
     }))
   );
   await writeParentProjections(tx, organizationId, plan.parentProjections);
-  await writeRankOrders(tx, organizationId, plan.rankOrders);
+  await writeRankWrites(tx, organizationId, plan.rankWrites);
 }
 
 async function restoreSnapshot(
@@ -101,6 +136,7 @@ async function restoreSnapshot(
       FROM (VALUES ${Prisma.join(valueRows)}) AS data(id, project_id)
       WHERE "artifacts"."id" = data.id
         AND "artifacts"."organization_id" = ${organizationId}::uuid
+        ${notFrozenTemplateSql()}
     `);
   }
   const rootRows = snapshot.rankRows.filter((row) => row.parentId === null);
@@ -114,6 +150,7 @@ async function restoreSnapshot(
       FROM (VALUES ${Prisma.join(rootValues)}) AS data(id, sort_order)
       WHERE "artifacts"."id" = data.id
         AND "artifacts"."organization_id" = ${organizationId}::uuid
+        ${notFrozenTemplateSql()}
     `);
   }
   const childRows = snapshot.rankRows.filter(
@@ -179,28 +216,16 @@ async function swapCanonicalParents(
   }
 }
 
-async function writeRankOrders(
+async function writeRankWrites(
   tx: TransactionClient,
   organizationId: string,
-  rankOrders: ReadonlyMap<string, string[]>
+  rankWrites: readonly PlacementRankWrite[]
 ): Promise<void> {
-  const rootRanks: Array<{ artifactId: string; sortOrder: number }> = [];
-  const childRanks: Array<{
-    artifactId: string;
-    parentId: string;
-    sortOrder: number;
-  }> = [];
-  for (const [key, artifactIds] of rankOrders) {
-    const [, parentId] = parseNeighborhoodKey(key);
-    artifactIds.forEach((artifactId, index) => {
-      const sortOrder = index * STACK_RANK_GAP;
-      if (parentId) {
-        childRanks.push({ artifactId, parentId, sortOrder });
-      } else {
-        rootRanks.push({ artifactId, sortOrder });
-      }
-    });
-  }
+  const rootRanks = rankWrites.filter(({ parentId }) => parentId === null);
+  const childRanks = rankWrites.filter(
+    (write): write is PlacementRankWrite & { parentId: string } =>
+      write.parentId !== null
+  );
   if (rootRanks.length > 0) {
     const values = rootRanks.map(
       ({ artifactId, sortOrder }) =>
@@ -212,6 +237,7 @@ async function writeRankOrders(
       FROM (VALUES ${Prisma.join(values)}) AS data(id, sort_order)
       WHERE "artifacts"."id" = data.id
         AND "artifacts"."organization_id" = ${organizationId}::uuid
+        ${notFrozenTemplateSql()}
     `);
   }
   if (childRanks.length > 0) {

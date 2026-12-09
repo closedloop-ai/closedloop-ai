@@ -1,6 +1,5 @@
 import { isGridChromeRowId } from "@closedloop-ai/design-system/lib/grid-table-v2-chrome-rows";
 import {
-  type BranchAnalytics,
   type BranchListResponse,
   type BranchUsageSummary,
   BranchViewerScope,
@@ -12,10 +11,7 @@ import {
 } from "@repo/api/src/types/branch-list-contract";
 import { unavailableBranchTraceResult } from "@repo/api/src/types/branch-trace";
 import { BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY } from "@repo/api/src/types/branches-list-column-controls-flag";
-import {
-  makeBranchAnalytics,
-  makeBranchListMetrics,
-} from "@repo/app/branches/components/branch-analytics-fixtures";
+import { makeBranchAnalytics } from "@repo/app/branches/components/branch-analytics-fixtures";
 import type {
   BranchesDataSource,
   BranchListOptions,
@@ -28,29 +24,15 @@ import {
 } from "@repo/app/branches/lib/branch-column-view-model";
 import { BRANCH_FILTER_PARAMS } from "@repo/app/branches/lib/branch-filter-params";
 import { LIST_TOOLBAR_FILTER_LABEL } from "@repo/app/shared/components/list-toolbar-copy";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLocalBranchesDataSource } from "../../../shared-branches/local-branches-data-source";
 import { renderView, wireRow } from "./test-helpers";
 
-/**
- * ISS-9676 (whitlockk review) — the DESKTOP host's own flag path for the Branches
- * list's column controls.
- *
- * `packages/app/branches/components/__tests__/branches-list-column-controls.test.tsx`
- * mounts the shared surface directly. That cannot tell a host that reaches the
- * surface with real rows and real view state apart from one that never renders
- * it, so this drives `BranchesView` end to end: the key is turned on through the
- * renderer's own `FeatureFlagAdapterProvider`, and the grouping the menu picks
- * has to travel through the host's `useBranchViewState` before any band exists.
- * The web shell's mirror lives beside the `/branches` page.
- */
-
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};
-// Radix's Select scrolls its highlighted item into view on open.
+
 Element.prototype.scrollIntoView ??= () => {};
 
 const { beginSignInMock, openGitHubConnectMock, useDesktopAuthMock } =
@@ -62,7 +44,7 @@ const { beginSignInMock, openGitHubConnectMock, useDesktopAuthMock } =
 const { setSharedDateRangeMock } = vi.hoisted(() => ({
   setSharedDateRangeMock: vi.fn(),
 }));
-/** Every approved Branches column, shown — the shipped default this view resets to. */
+
 const { DEFAULT_VISIBLE_COLUMN_IDS } = vi.hoisted(() => ({
   DEFAULT_VISIBLE_COLUMN_IDS: [
     "owner",
@@ -83,8 +65,6 @@ vi.mock("@repo/app/branches/components/branches-summary-cards", () => ({
   BranchesSummaryCards: () => null,
 }));
 vi.mock("@repo/app/branches/hooks/use-branch-saved-views", () => ({
-  // The view now restores the collection one hook earlier so the read gate can
-  // see it (ISS-9447 review).
   useBranchSavedViewsStore: () => ({ isArrangementSettled: true }),
   useBranchSavedViews: () => ({
     activeViewId: null,
@@ -110,11 +90,7 @@ vi.mock("@repo/app/shared/hooks/use-shared-date-range", () => ({
     setDateRange: setSharedDateRangeMock,
   }),
 }));
-// Only the HOOK is stood in for; the rest of the module is spread back because
-// the v2 toolbar reads the real toggleable-column tables from it. Grouping and
-// column visibility are REAL state rather than spies — the whole point of this
-// suite is that a menu pick lands in the host's view state and comes back out
-// as bands, which a `vi.fn()` cannot show.
+
 vi.mock("@repo/app/branches/hooks/use-branch-view-state", async (original) => {
   const { useCallback, useState } = await import("react");
   const { EMPTY_TABLE_GROUPING } = await import(
@@ -183,20 +159,18 @@ const RE_TAGS_FACET = new RegExp(TAGS_LABEL, "i");
 const PROJECT_LABEL = branchColumnLabel(BRANCH_PROJECT_COLUMN_ID);
 const PROJECT_HEADER_SELECTOR = `[role="columnheader"][data-column-id="${BRANCH_PROJECT_COLUMN_ID}"]`;
 const RE_REPOSITORY_FACET = /repository/i;
-/** ISS-12456: the tag a saved view or a link carries into a tagless host. */
+
 const LINKED_TAG_ID = "tag-a";
 const OPTIONS_TRIGGER = { name: "Options" } as const;
 const FILTER_TRIGGER = { name: LIST_TOOLBAR_FILTER_LABEL } as const;
 const REPOSITORY_ENTRY = { name: "Repository" } as const;
 const GROUP_TRIGGER = { name: "Group" } as const;
 const PRIMARY_GROUPING_FIELD = { name: "Primary grouping field" } as const;
-const AUTHOR_DIMENSION = { name: "Author" } as const;
+const OWNER_DIMENSION = { name: "Owner" } as const;
 const ONE_GROUPING_LEVEL = { name: "Groups: 1" } as const;
-const RE_SORTED_BY = /^Sorted by/;
 const ALEX = "Alex Rivera";
 const BLAKE = "Blake Chen";
-// Two owners, so an Author grouping has two bands to cut rather than one that
-// holds everything and would look identical to an ungrouped table.
+
 const ROWS: WireBranchRow[] = [
   {
     ...wireRow,
@@ -216,24 +190,14 @@ const ROWS: WireBranchRow[] = [
   },
 ];
 
-const BRANCH_LIST_METRICS = makeBranchListMetrics();
 const listMock =
   vi.fn<(filters: BranchListOptions) => Promise<BranchListResponse>>();
 const dataSource: BranchesDataSource = {
-  analytics: () => new Promise<BranchAnalytics>(() => undefined),
-  cohortAnalytics: async (request) => ({
-    canonicalMetrics: BRANCH_LIST_METRICS,
-    matchedBranchIds: request.branchIds,
-  }),
+  analytics: () => Promise.resolve(makeBranchAnalytics()),
   comments: () => new Promise<never>(() => undefined),
   detail: () => new Promise<never>(() => undefined),
   list: listMock,
-  pageData: async (filters) => ({
-    analytics: makeBranchAnalytics(),
-    list: await listMock(filters),
-  }),
   scope: "http",
-  supportsSplitPageData: true,
   trace: () => Promise.resolve(unavailableBranchTraceResult()),
   usage: () => new Promise<BranchUsageSummary>(() => undefined),
 };
@@ -261,33 +225,35 @@ beforeEach(() => {
 });
 
 describe("BranchesView column controls", () => {
-  it("bands the desktop list by author when the flag is on", async () => {
+  it("bands the desktop list by owner when the flag is on", async () => {
     renderView(dataSource, undefined, [BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY]);
 
     await waitFor(() => expect(renderedRowCount()).toBe(ROWS.length));
 
     fireEvent.click(screen.getByRole("button", GROUP_TRIGGER));
     fireEvent.click(screen.getByRole("combobox", PRIMARY_GROUPING_FIELD));
-    fireEvent.click(await screen.findByRole("option", AUTHOR_DIMENSION));
+    expect(await screen.findByRole("option", { name: "Status" })).toBeTruthy();
+
+    expect(
+      screen.queryByRole("option", { name: "PR / review state" })
+    ).toBeNull();
+
+    expect(screen.queryByRole("option", { name: "Author" })).toBeNull();
+    fireEvent.click(await screen.findByRole("option", OWNER_DIMENSION));
 
     await waitFor(() =>
       expect(screen.getByRole("button", ONE_GROUPING_LEVEL)).toBeTruthy()
     );
-    // The band's collapse toggle, which only a rendered band emits — the owner
-    // CELLS carry the same words, so a text query would pass over a flat table.
+
     for (const band of [ALEX, BLAKE]) {
       expect(
         screen.getByRole("button", { expanded: true, name: band })
       ).toBeTruthy();
     }
-    // A band is an arrangement, never a filter.
+
     expect(renderedRowCount()).toBe(ROWS.length);
   });
 
-  // ISS-10332 (#7762 review): this host opts the surface in only when its
-  // source can write priority. Since PLN-2086 Milestone 3 the LOCAL source can,
-  // whenever its preload carries the write — the two local cases take the
-  // method from the real local source, so they pin its probe, not a hand-set key.
   it.each([
     ["a source without updatePriority", dataSource, false],
     [
@@ -325,20 +291,28 @@ describe("BranchesView column controls", () => {
         key: "Escape",
       });
 
-      openMenu(screen.getByRole("button", FILTER_TRIGGER));
+      openFilterFields();
       await screen.findByRole("menuitem", { name: RE_REPOSITORY_FACET });
       expect(
         screen.queryByRole("menuitem", { name: RE_PRIORITY_FACET }) !== null
       ).toBe(offered);
+
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Escape",
+      });
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Escape",
+      });
+
+      fireEvent.click(screen.getByRole("button", GROUP_TRIGGER));
+      fireEvent.click(screen.getByRole("combobox", PRIMARY_GROUPING_FIELD));
+      await screen.findByRole("option", REPOSITORY_ENTRY);
+      expect(
+        screen.queryByRole("option", { name: PRIORITY_LABEL }) !== null
+      ).toBe(offered);
     }
   );
 
-  // ISS-12456: Tags is a cloud-Artifact concept the local store's rows never
-  // carry, so (unlike Priority) there is no preload probe — only the HTTP
-  // source ever sets `supportsTags`. The default `visibleColumns` fixture
-  // above already includes "tags" (a saved view predating this opt-in), so
-  // every case here also proves that stale membership renders no empty
-  // column rather than erroring.
   it.each([
     ["a source without supportsTags", dataSource, false],
     ["a source with supportsTags", { ...dataSource, supportsTags: true }, true],
@@ -362,9 +336,7 @@ describe("BranchesView column controls", () => {
         key: "Escape",
       });
 
-      // ISS-12456: a Tags facet selection on a source whose rows never carry
-      // a tag would match no row, same reasoning as Priority's facet.
-      openMenu(screen.getByRole("button", FILTER_TRIGGER));
+      openFilterFields();
       await screen.findByRole("menuitem", { name: RE_REPOSITORY_FACET });
       expect(
         screen.queryByRole("menuitem", { name: RE_TAGS_FACET }) !== null
@@ -372,9 +344,6 @@ describe("BranchesView column controls", () => {
     }
   );
 
-  // ISS-12456: Project is the same cloud-Artifact-identity gap as Tags, but
-  // has no sort key or filter facet (`branch-column-view-model.ts`), so only
-  // the header and the Columns-picker entry are checked here.
   it.each([
     ["a source without supportsProject", dataSource, false],
     [
@@ -404,10 +373,6 @@ describe("BranchesView column controls", () => {
     }
   );
 
-  // Neither Tags nor Project has a preload probe (unlike `updatePriority`):
-  // the local store's rows carry no cloud Artifact identity for either, so
-  // the factory never sets either capability, regardless of what the
-  // preload offers.
   it("never offers supportsTags or supportsProject from the local source", () => {
     const localSource = createLocalBranchesDataSource({
       branchesApi: {},
@@ -416,11 +381,6 @@ describe("BranchesView column controls", () => {
     expect(localSource.supportsProject).toBeUndefined();
   });
 
-  // ISS-12456 (Cosimo Corrigan, 2026-10-14): "In single-user mode, rows should
-  // not be filtered by tags." A saved view (FEA-4180) or a link can still
-  // carry a selection into a host that offers no Tags facet, and this host's
-  // `filters` are what the branch-list request sends — so the drop has to
-  // reach the request, not only the client predicate.
   it.each([
     ["a source without supportsTags", dataSource, false],
     ["a source with supportsTags", { ...dataSource, supportsTags: true }, true],
@@ -449,7 +409,7 @@ describe("BranchesView column controls", () => {
     await waitFor(() => expect(renderedRowCount()).toBe(ROWS.length));
 
     expect(screen.queryByRole("button", GROUP_TRIGGER)).toBeNull();
-    expect(screen.getByRole("button", { name: RE_SORTED_BY })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sort" })).toBeTruthy();
     expect(
       document.body.querySelector(
         '[role="columnheader"][data-column-id="repo"] button'
@@ -457,32 +417,21 @@ describe("BranchesView column controls", () => {
     ).not.toBeNull();
   });
 
-  it("GV-OFF-BRANCHES keeps the Filter label, no toolbar Sort and header-owned sorting while gridview-adoption is off (ISS-13035)", async () => {
-    renderView(
-      dataSource,
-      undefined,
-      [],
-      "/branches",
-      true,
-      createStaticFeatureFlagAdapter({ enabledFlags: [] })
-    );
+  it("ISS-13020 AC-1: the toolbar Sort reads 'Sort' with no active chip at the default ordering", async () => {
+    renderView(dataSource);
 
     await waitFor(() => expect(renderedRowCount()).toBe(ROWS.length));
 
-    expect(screen.getByRole("button", { name: "Filter" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Filters" })).toBeNull();
-    expect(screen.queryByRole("button", { name: RE_SORTED_BY })).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Filter items" })).toBeNull();
-    expect(
-      document.body.querySelector(
-        '[role="columnheader"][data-column-id="repo"] button'
-      )
-    ).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Sort" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear sort" })).toBeNull();
   });
 });
 
-/** Radix menu triggers open on a primary-button pointer-down, not a click. */
 function openMenu(trigger: HTMLElement): void {
+  if (trigger.getAttribute("aria-haspopup") === "dialog") {
+    fireEvent.click(trigger);
+    return;
+  }
   fireEvent.pointerDown(trigger, {
     button: 0,
     ctrlKey: false,
@@ -490,9 +439,12 @@ function openMenu(trigger: HTMLElement): void {
   });
 }
 
+function openFilterFields(): void {
+  openMenu(screen.getByRole("button", FILTER_TRIGGER));
+  openMenu(screen.getByRole("button", { name: "Add filter" }));
+}
+
 function renderedRowCount(): number {
-  // DATA rows only. ISS-10245 made `navigableHeaderCells` unconditional, so the
-  // grid's chrome header row carries `data-grid-row-id` too.
   return [...document.querySelectorAll<HTMLElement>(GRID_ROW_SELECTOR)].filter(
     (row) => !isGridChromeRowId(row.dataset.gridRowId ?? "")
   ).length;
@@ -527,7 +479,6 @@ function makeServerListResult(items: WireBranchRow[]): BranchListResponse {
   };
 }
 
-/** The `updatePriority` the real local source offers over a minimal preload. */
 function localSourceUpdatePriority(preloadCarriesWrite: boolean) {
   return createLocalBranchesDataSource({
     branchesApi: {

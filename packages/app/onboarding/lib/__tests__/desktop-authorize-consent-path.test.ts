@@ -1,3 +1,4 @@
+import { desktopAuthorizePathCases } from "@repo/api/src/types/desktop-authorize-path.test-fixtures";
 import { DESKTOP_AUTHORIZE_PATHNAME } from "@repo/api/src/types/desktop-authorize-url";
 import { describe, expect, it } from "vitest";
 import { isDesktopAuthorizeConsentPath } from "../desktop-authorize-consent-path";
@@ -32,5 +33,11 @@ describe("isDesktopAuthorizeConsentPath", () => {
   it("does not match ordinary authenticated routes", () => {
     expect(isDesktopAuthorizeConsentPath("/acme/dashboard")).toBe(false);
     expect(isDesktopAuthorizeConsentPath("/")).toBe(false);
+  });
+});
+
+describe("isDesktopAuthorizeConsentPath shared pathname contract", () => {
+  it.each(desktopAuthorizePathCases)("$name", ({ pathname, expected }) => {
+    expect(isDesktopAuthorizeConsentPath(pathname)).toBe(expected);
   });
 });

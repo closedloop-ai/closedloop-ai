@@ -16,18 +16,6 @@ type PendingThrow =
 const VALIDATION_ERROR_MESSAGE = "error-boundary-validation-render";
 const VALIDATION_NON_ERROR_VALUE = "error-boundary-validation-non-error";
 
-/**
- * Throws during RENDER, not in the click handler: only a render failure
- * propagates to the route's error boundary, which is the thing under test
- * (ISS-6996).
- *
- * Two of the three controls throw values Next types as `unknown` and the
- * boundaries now narrow (ISS-6995), and they are NOT interchangeable. A string
- * only shows that a non-`Error` renders recovery UI — reading `.digest` off it
- * yields `undefined`, which the unfixed boundary survived too. `null` is the
- * value that actually crashed inside the crash handler, so it is the one whose
- * e2e distinguishes the fixed boundary from the unfixed one.
- */
 export function ErrorBoundaryValidationTrigger() {
   const [pending, setPending] = useState<PendingThrow>(null);
 

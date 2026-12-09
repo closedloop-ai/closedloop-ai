@@ -362,7 +362,6 @@ describe("list controller inline creation", () => {
     expect(created(result, "ART-003").creationValues).not.toHaveProperty(
       "status"
     );
-    // pins current behavior; looks odd because a draft committed in the Done band of a Document list is created as Draft, outside that band
     expect(created(result, "ART-004").status).toBe(ArtifactStatus.Draft);
   });
 

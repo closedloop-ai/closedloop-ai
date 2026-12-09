@@ -1,7 +1,6 @@
 import { DISPLAYED_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus, DocumentType } from "@repo/api/src/types/document";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
@@ -31,21 +30,6 @@ const BASE_DOCUMENT: DocumentRowData = {
 describe("useTableFilters — universal status evidence", () => {
   afterEach(() => localStorage.clear());
 
-  test("keeps the legacy fallback for counts and filtering while the flag is off", () => {
-    const skewedDocument = documentItem("FUTURE_DOCUMENT_STATUS");
-    const { result } = renderHook(() =>
-      useTableFilters({ items: [skewedDocument] })
-    );
-
-    expect(result.current.statusCounts).toEqual(
-      new Map([[DocumentStatus.Draft, 1]])
-    );
-    act(() => result.current.toggleStatus(DocumentStatus.Draft));
-    expect(result.current.applyFilters([skewedDocument])).toEqual([
-      skewedDocument,
-    ]);
-  });
-
   test("aggregates future tokens under one Unknown facet and keeps null distinct", () => {
     const firstFuture = documentItem("FUTURE_DOCUMENT_STATUS", "future-1");
     const secondFuture = documentItem("ANOTHER_FUTURE_STATUS", "future-2");
@@ -63,10 +47,7 @@ describe("useTableFilters — universal status evidence", () => {
       ])
     );
     act(() => result.current.toggleStatus(DISPLAYED_ARTIFACT_STATUS.Unknown));
-    expect(result.current.applyFilters(items)).toEqual([
-      firstFuture,
-      secondFuture,
-    ]);
+    expect(result.current.applyFilters(items)).toEqual(items);
   });
 
   test("does not relabel explicit null evidence as the safe fallback", () => {
@@ -81,7 +62,7 @@ describe("useTableFilters — universal status evidence", () => {
     expect(result.current.applyFilters([nullStatusDocument])).toEqual([]);
   });
 
-  test("keeps persisted Unknown recoverable but inactive while the flag is off", () => {
+  test("keeps persisted Unknown recoverable but inactive", () => {
     const key = "test:unknown-status";
     localStorage.setItem(
       key,
@@ -100,22 +81,13 @@ describe("useTableFilters — universal status evidence", () => {
       })
     );
 
-    const off = renderHook(() =>
+    const { result } = renderHook(() =>
       useTableFilters({ items: [], persistenceKey: key })
     );
-    expect(off.result.current.filters.statuses).toEqual([]);
+    expect(result.current.filters.statuses).toEqual([]);
     expect(JSON.parse(localStorage.getItem(key) ?? "{}").data.statuses).toEqual(
       [DISPLAYED_ARTIFACT_STATUS.Unknown]
     );
-    off.unmount();
-
-    const on = renderHook(
-      () => useTableFilters({ items: [], persistenceKey: key }),
-      { wrapper: universalStatusWrapper() }
-    );
-    expect(on.result.current.filters.statuses).toEqual([
-      DISPLAYED_ARTIFACT_STATUS.Unknown,
-    ]);
   });
 });
 
@@ -131,7 +103,7 @@ function documentItem(
 
 function universalStatusWrapper() {
   const adapter = createStaticFeatureFlagAdapter({
-    enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY],
+    enabledFlags: [],
   });
   return ({ children }: { children: ReactNode }) =>
     createElement(FeatureFlagAdapterProvider, { adapter, children });

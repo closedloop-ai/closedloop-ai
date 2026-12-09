@@ -14,16 +14,6 @@ import {
 } from "./tag-resolution.js";
 import { buildPaginatedPayload, withErrorHandling } from "./tool-utils.js";
 
-/**
- * Register the list-tags tool. Calls GET /tags and returns one page of the
- * organization's tag catalogue, which is what an agent reads before choosing a
- * name to apply.
- *
- * ISS-7461: the page is now bounded by the SERVER. Before, this tool fetched
- * every tag in the organization and sliced the result in memory — the output
- * was bounded but the database, network, JSON and heap work behind it was not.
- * The bounds travel as query params and the counts come back from the API.
- */
 export function registerListTags(
   server: McpServer,
   apiClient: ApiClient
@@ -46,10 +36,6 @@ export function registerListTags(
           .number()
           .int()
           .min(0)
-          // Bounded by the SHARED constant the API validates against. An
-          // unbounded input here would let an agent send an offset the API
-          // rejects with a 400, turning what used to be a clean empty page into
-          // a tool error.
           .max(TAG_LIST_MAX_OFFSET)
           .optional()
           .describe(
@@ -80,9 +66,6 @@ export function registerListTags(
             limit: resolvedLimit,
             offset: resolvedOffset,
             mapItem: (tag) => tag,
-            // Only trust server counts when the server actually paged. An older
-            // API ignores the params and returns the whole catalogue, and the
-            // branch above leaves that array to be filtered and sliced here.
             page: page.serverPaged
               ? { total: page.total, hasMore: page.hasMore }
               : undefined,
@@ -100,16 +83,6 @@ export function registerListTags(
   );
 }
 
-/**
- * The `search` predicate, applied locally when the API is too old to have
- * applied it.
- *
- * Without this the fallback would slice an UNFILTERED catalogue and hand the
- * agent an arbitrary page of tags presented as search results — a wrong answer,
- * which is worse than the failure the fallback exists to prevent. Kept as
- * case-insensitive substring so it matches the server's `contains` +
- * insensitive predicate.
- */
 function applyLocalSearch(
   tags: TagWireRow[],
   search: string | undefined

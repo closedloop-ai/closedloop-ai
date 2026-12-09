@@ -1,27 +1,14 @@
 "use client";
 
+import { DESKTOP_BOOTSTRAP_ORGANIZATION_NAME_MAX_LENGTH } from "@repo/api/src/types/desktop-bootstrap";
 import {
-  DESKTOP_BOOTSTRAP_ORGANIZATION_NAME_MAX_LENGTH,
-  DESKTOP_BOOTSTRAP_ORGANIZATION_SLUG_MAX_LENGTH,
-} from "@repo/api/src/types/desktop-bootstrap";
+  ORG_SLUG_MAX_LENGTH,
+  orgSlugSchema,
+} from "@repo/api/src/types/reserved-slugs";
 import { Input } from "@repo/design-system/components/ui/input";
 import { Label } from "@repo/design-system/components/ui/label";
 import type { ChangeEvent } from "react";
 
-/**
- * The organization's name and slug, as one pair of labelled fields.
- *
- * Extracted from the create-organization step so the choose step can offer the
- * SAME two fields for the organization Clerk's signup task already made
- * (ISS-11253). One module, so the labels, the placeholders, the URL hint and the
- * slug normalization cannot drift between the screen that names a new
- * organization and the screen that renames an existing one — and so neither
- * screen restates a string the other already owns.
- *
- * Ids are caller-supplied: two mounts of this pair in one document would
- * otherwise share a `for`/`id` pair, which points every label at the first
- * input.
- */
 export function GuidedOnboardingOrganizationFields({
   autoFocusName = false,
   name,
@@ -39,6 +26,8 @@ export function GuidedOnboardingOrganizationFields({
   slug: string;
   slugInputId: string;
 }) {
+  const slugError = organizationSlugError(slug);
+  const slugErrorId = `${slugInputId}-error`;
   return (
     <>
       <div className="grid gap-2">
@@ -76,38 +65,57 @@ export function GuidedOnboardingOrganizationFields({
           </span>
         </div>
         <Input
+          aria-describedby={slugError ? slugErrorId : undefined}
+          aria-invalid={slugError !== null}
           id={slugInputId}
-          maxLength={DESKTOP_BOOTSTRAP_ORGANIZATION_SLUG_MAX_LENGTH}
+          maxLength={ORG_SLUG_MAX_LENGTH}
           onChange={(event: ChangeEvent<HTMLInputElement>) =>
             onSlugChange(normalizeOrganizationSlugInput(event.target.value))
           }
           placeholder="my-organization"
           value={slug}
         />
+        {slugError ? (
+          <p className="text-destructive text-sm" id={slugErrorId}>
+            {slugError}
+          </p>
+        ) : null}
       </div>
     </>
   );
 }
 
-/**
- * The slug a value SAVES as: fully normalized, trailing separators included.
- * Use it to propose a slug from a name, and at submit — never on a keystroke.
- */
-export function createOrganizationSlug(value: string) {
-  return normalizeOrganizationSlugInput(value).replace(TRAILING_HYPHENS, "");
+export function createOrganizationSlug(name: string) {
+  return submittedOrganizationSlug(
+    normalizeOrganizationSlugInput(name).slice(0, ORG_SLUG_MAX_LENGTH)
+  );
 }
 
-/**
- * The slug a value shows as WHILE IT IS BEING TYPED. Identical to
- * {@link createOrganizationSlug} except that it keeps a trailing hyphen.
- *
- * Stripping that hyphen per keystroke is not a cosmetic difference: the field is
- * controlled, so the stripped value is what the next keystroke appends to, and
- * typing "ada-labs" one character at a time yields "adalabs" — a hyphenated
- * organization URL becomes unreachable by typing at all, only by pasting
- * (tamsinb, ISS-11253 review). A LEADING hyphen is still stripped, because no
- * keystroke sequence can be reaching for one.
- */
+export function submittedOrganizationSlug(slug: string) {
+  return normalizeOrganizationSlugInput(slug).replace(TRAILING_HYPHENS, "");
+}
+
+export function isSubmittableOrganizationSlug(slug: string): boolean {
+  return orgSlugSchema.safeParse(submittedOrganizationSlug(slug)).success;
+}
+
+/** `orgSlugSchema`'s own message, the rule the API enforces on a rename; empty is unsubmittable, not an error. */
+export function organizationSlugError(slug: string): string | null {
+  const submitted = submittedOrganizationSlug(slug);
+  if (submitted.length === 0) {
+    return null;
+  }
+  const validation = orgSlugSchema.safeParse(submitted);
+  return validation.success
+    ? null
+    : (validation.error.issues[0]?.message ?? null);
+}
+
+/** Clerk's organization-creation defaults suffix the slug with a nanosecond timestamp (ISS-11258). */
+export function isGeneratedOrganizationSlug(slug: string): boolean {
+  return GENERATED_SLUG_SUFFIX.test(slug);
+}
+
 export function normalizeOrganizationSlugInput(value: string) {
   return value
     .trim()
@@ -119,3 +127,4 @@ export function normalizeOrganizationSlugInput(value: string) {
 
 const LEADING_HYPHENS = /^-+/;
 const TRAILING_HYPHENS = /-+$/;
+const GENERATED_SLUG_SUFFIX = /-\d{10,}$/;

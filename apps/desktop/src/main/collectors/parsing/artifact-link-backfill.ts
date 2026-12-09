@@ -1,12 +1,5 @@
-/**
- * @file artifact-link-backfill.ts
- * @description FEA-1684 / FEA-1959: Multi-harness backfill that re-reads raw
- * JSONL transcripts from all supported agent harnesses (Claude, Codex, Cursor)
- * and extracts artifact references (ClosedLoop slugs, PRs, branches, commits)
- * for sessions that haven't been scanned or were scanned with an older
- * extractor version.
- */
 import { statSync } from "node:fs";
+import { ArtifactRefMethod } from "@repo/api/src/types/session-artifact-link";
 import { parseJsonObjectText } from "../../agent-sync/agent-sync-json-text.js";
 import {
   buildRepoResolver,
@@ -46,10 +39,7 @@ import {
 import { parseTranscriptFile as parseCursorSession } from "../cursor/cursor-parser.js";
 import { isImportableSourcePath } from "../engine/source-admission.js";
 import type { NormalizedSession } from "../types.js";
-import {
-  extractArtifactRefs,
-  LAUNCH_METADATA_REF_METHOD,
-} from "./artifact-ref-extractor.js";
+import { extractArtifactRefs } from "./artifact-ref-extractor.js";
 import { EXTRACTOR_VERSION } from "./artifact-ref-extractor-version.js";
 import { extractWorkItemOccurrences } from "./work-item-occurrences.js";
 
@@ -91,31 +81,8 @@ export type BackfillResult = {
   touchedForMarkerSessionIds: string[];
 };
 
-// session_artifact_links rows whose `method` marks a producer other than the
-// extractArtifactRefs path this backfill re-derives. These must survive the
-// delete-and-rederive step or the backfill silently drops links it never
-// recreates:
-//   - launch_metadata: extractLaunchMetadataRefs (the live import runs it, the
-//     backfill does not), so deleting it here would lose it permanently.
-//   - normalized_pr: conservative PR fallback added during live SQLite import.
-//   - pull_requests_fold: ISS-4651 — a DEAD method, kept only as a preserve-list
-//     entry. Its sole minter was the FEA-1899 Postgres migration, which the
-//     pglite→SQLite squash to `0001_init` deleted, so no code path can write it
-//     and this entry guards rows nothing can create. Retained rather than
-//     dropped because removing a compatibility entry needs explicit approval.
-//   - branch_pr_association: branch↔PR workspace links minted by propagation
-//     (per-import `propagateBranchPrLinks`, boot `propagateAllBranchPrLinks`),
-//     not by transcript extraction. This backfill DOES reach propagation on the
-//     non-empty ref path — `persistArtifactLinks` runs it as its last step — so
-//     there the exclusion only makes that call a no-op for an association that
-//     already exists. What it actually protects is the `refs.length === 0`
-//     shortcut below, which skips `persistArtifactLinks` entirely: without the
-//     exclusion that pass would delete the association with nothing left to
-//     re-derive it. Contrast the LIVE import, which always reaches propagation
-//     and so deletes and re-derives through the FEA-4377 gate unconditionally
-//     (see `importPhaseArtifactLinks`).
 const NON_REDERIVED_LINK_METHODS = [
-  LAUNCH_METADATA_REF_METHOD,
+  ArtifactRefMethod.LaunchMetadata,
   NORMALIZED_PR_LINK_METHOD,
   "pull_requests_fold",
   "branch_pr_association",
@@ -125,22 +92,11 @@ const NON_REDERIVED_LINK_METHODS_PLACEHOLDERS = NON_REDERIVED_LINK_METHODS.map(
   (_, index) => `$${index + 2}`
 ).join(", ");
 
-// ---------------------------------------------------------------------------
-// Backfill-seen cache helpers
-// ---------------------------------------------------------------------------
-
 type BackfillSeenRow = {
   file_mtime_ms: number;
   extractor_version: number;
 };
 
-// `file_mtime_ms` is a BIGINT column, so a raw query returns it as a JS `bigint`
-// (and integer columns can arrive as bigint too depending on the driver). The
-// skip check below compares it with `===` against a `number` mtime, and
-// `bigint === number` is ALWAYS false, so without normalizing every previously
-// seen transcript would fail the skip and be re-parsed every boot. Coerce the
-// raw row to plain numbers at the read boundary so the rest of the code can
-// compare safely.
 type RawBackfillSeenRow = {
   file_mtime_ms: number | bigint | null;
   extractor_version: number | bigint | null;
@@ -188,10 +144,6 @@ async function markBackfillSeen(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Main backfill
-// ---------------------------------------------------------------------------
-
 type BackfillTranscriptEntry = {
   filePath: string;
   sessionId: string;
@@ -233,9 +185,6 @@ async function collectAllTranscriptEntries(
         `artifact-link backfill: discovered ${files.length} transcripts (${entries.length - beforeCount} importable) from ${roots[0] ?? "unknown"}`
       );
     }
-    // FEA-2264: yield between sources so enumerating each harness's transcript
-    // tree (codex alone can be thousands of files) doesn't chain into one
-    // unbroken synchronous block before the per-session loop even begins.
     await cooperativeDelay?.(ARTIFACT_BACKFILL_WRITE_PAUSE_MS);
   }
   return entries;
@@ -246,20 +195,12 @@ export async function backfillArtifactLinksFromTranscripts(
   prisma: DesktopPrisma,
   options?: {
     log?: (msg: string) => void;
-    /** Test hook for avoiding reads from the user's real transcript tree. */
     listTranscriptFiles?: () => string[];
-    /**
-     * Session-id extractor paired with `listTranscriptFiles`. Defaults to the
-     * Claude transcript-path parser; pass a harness-appropriate extractor when
-     * the injected files are Codex/Cursor paths so session ids resolve correctly.
-     */
     sessionIdFromPath?: (filePath: string) => string;
-    /** Parser hook for keeping bulk backfill parsing off Electron's main process. */
     parseSessionFile?: (filePath: string) => Promise<NormalizedSession | null>;
-    /** Cooperative pause between main-process maintenance writes. */
     cooperativeDelay?: (ms: number) => Promise<void>;
-    /** Cancellation hook used by the desktop runtime stop/close lifecycle. */
     shouldContinue?: () => boolean;
+    transcriptSources?: TranscriptSource[];
   }
 ): Promise<BackfillResult> {
   const log = options?.log ?? (() => {});
@@ -288,12 +229,14 @@ export async function backfillArtifactLinksFromTranscripts(
       parse: parseTranscript,
     }));
   } else {
+    const listedSources =
+      options?.transcriptSources ?? BUILTIN_TRANSCRIPT_SOURCES;
     const sources = options?.parseSessionFile
-      ? BUILTIN_TRANSCRIPT_SOURCES.map((s) => ({
+      ? listedSources.map((s) => ({
           ...s,
           parse: options.parseSessionFile!,
         }))
-      : BUILTIN_TRANSCRIPT_SOURCES;
+      : listedSources;
     transcriptEntries = await collectAllTranscriptEntries(
       sources,
       log,
@@ -319,13 +262,6 @@ export async function backfillArtifactLinksFromTranscripts(
     existingSessionIds = null;
   }
 
-  // FEA-2264: batch-load the whole backfill-seen table ONCE, the same way
-  // `existingSessionIds` is loaded above, so the per-transcript mtime/version
-  // skip check below is an in-memory Map lookup instead of a separate SQLite
-  // read per transcript. A skip-heavy rescan over ~8k transcripts otherwise
-  // fired thousands of `getBackfillSeen` round-trips on the db-host's single
-  // synchronous JS thread (the dominant first-launch freeze). A null map means
-  // the batch load failed, so the loop falls back to the per-row read.
   let seenBySessionId: Map<string, BackfillSeenRow> | null = null;
   try {
     const rows = await prisma.client.$queryRawUnsafe<
@@ -340,31 +276,9 @@ export async function backfillArtifactLinksFromTranscripts(
     seenBySessionId = null;
   }
 
-  // FEA-2777: build the repo resolver for the sweep instead of rebuilding it per
-  // session (a full `SELECT … FROM repos` + two lookup Maps) inside every
-  // per-transcript write transaction — the same per-row read cost the FEA-2264
-  // seen-map batch-load already eliminated. Built from the read client outside
-  // any write transaction; on failure leave it undefined so persistArtifactLinks
-  // falls back to building it per session (unchanged behavior).
-  //
-  // The resolver is deliberately NOT snapshotted once for the whole sweep:
-  // `repos` is not static for the sweep's duration. The startup sweep runs right
-  // after collector import, and repo identity capture is fire-and-forget from
-  // `onPostImport`, so rows can land in `repos` WHILE this loop runs. A single
-  // up-front snapshot would miss them — bare repo refs for a just-captured repo
-  // would persist without canonical `owner/repo`/`git_dir` and then be marked
-  // seen at the current extractor version, so the sweep would never retry them
-  // until the transcript changes. We refresh the resolver on the same fixed
-  // cadence as the cooperative yield below (a few hundred refreshes over the
-  // whole corpus — one cheap `SELECT … FROM repos` each, NOT the per-session
-  // rebuild the perf fix removed), so mid-sweep captures become visible to later
-  // write transactions.
   let repoResolver = await tryBuildRepoResolver(prisma);
 
   let transcriptsSinceYield = 0;
-  // FEA-3568: staggers the per-session updated_at bump when a re-derivation
-  // actually changes a segment's work_item_ref, so a full re-scan can't collapse
-  // the sync cursor's top-group onto one timestamp (mirrors the re-tile backfill).
   let syncBumpIndex = 0;
   for (const {
     filePath,
@@ -375,47 +289,27 @@ export async function backfillArtifactLinksFromTranscripts(
       return result;
     }
 
-    // FEA-2264: yield on a fixed cadence so a skip-heavy rescan (most
-    // transcripts already seen at their current mtime/extractor version) still
-    // returns control to the host event loop. The write path below yields via
-    // `pauseAfterWrite`, but a skipped transcript `continue`s without ever
-    // pausing, so without this a rescan of thousands of seen transcripts would
-    // hold the db-host loop and re-freeze the dashboard. The cadence keeps the
-    // added yields negligible (a few hundred over the whole corpus).
     if (++transcriptsSinceYield >= ARTIFACT_BACKFILL_YIELD_EVERY_TRANSCRIPTS) {
       transcriptsSinceYield = 0;
       await pauseAfterWrite();
-      // FEA-2777: refresh the repo resolver on the yield cadence so repos
-      // captured mid-sweep (fire-and-forget from `onPostImport`) become visible
-      // to the transactions that follow. A rebuild that fails leaves the prior
-      // resolver in place rather than reverting to per-session rebuilds.
       const refreshed = await tryBuildRepoResolver(prisma);
       if (refreshed) {
         repoResolver = refreshed;
       }
     }
 
-    // Skip transcripts whose session has not been imported yet — there is no FK
-    // target for their links. Counts as skipped (not an error) and is left
-    // unseen so a later sweep retries once the session row exists.
     if (existingSessionIds && !existingSessionIds.has(sessionId)) {
       result.skipped++;
       continue;
     }
 
-    // Stat the file for mtime-based skip check
     let mtimeMs: number;
     try {
       mtimeMs = Math.floor(statSync(filePath).mtimeMs);
     } catch {
-      // File disappeared between listing and stat — preserve existing rows
       continue;
     }
 
-    // Check if already scanned with current or newer extractor version. Uses
-    // the batch-loaded seen map (FEA-2264) so this is an in-memory lookup, not a
-    // per-transcript SQLite read; falls back to the per-row read only if the
-    // batch load failed.
     try {
       const seen = seenBySessionId
         ? (seenBySessionId.get(sessionId) ?? null)
@@ -432,14 +326,12 @@ export async function backfillArtifactLinksFromTranscripts(
         continue;
       }
     } catch {
-      // DB read failure — skip this session to be safe
       result.errors++;
       continue;
     }
 
     result.scanned++;
 
-    // Parse the transcript into a NormalizedSession
     let session: NormalizedSession | null;
     try {
       session = await parseTranscript(filePath);
@@ -450,7 +342,6 @@ export async function backfillArtifactLinksFromTranscripts(
     }
 
     if (!session) {
-      // No usable timestamp — mark as seen so we don't retry every boot
       if (!shouldContinue()) {
         return result;
       }
@@ -467,7 +358,6 @@ export async function backfillArtifactLinksFromTranscripts(
       continue;
     }
 
-    // Extract artifact refs from the session
     const refs = extractArtifactRefs(session, now);
     const regularRefs = refs.filter((ref) => !ref.monitoredActivityOnly);
     if (!shouldContinue()) {
@@ -477,15 +367,6 @@ export async function backfillArtifactLinksFromTranscripts(
     try {
       await prisma.write((client) =>
         client.$transaction(async (tx) => {
-          // FEA-3851 / ISS-5236: capture the pre-image of the re-derived links'
-          // synced projection so a correction that moves no work_item_ref can
-          // still re-enqueue the session for cloud sync — a method-ONLY flip
-          // (e.g. a reviewed-PR link going pr_review_feedback_command →
-          // pr_review_command, same target/relation) or an `observed_at`-ONLY
-          // re-stamp off the source instead of the import clock.
-          // `stampSegmentWorkItemRefs` below only detects work_item_ref changes,
-          // so without this neither would bump sessions.updated_at and the stale
-          // cloud row would never be replaced.
           const projectionsBefore = await readRederivedLinkProjections(
             tx,
             sessionId
@@ -512,45 +393,19 @@ export async function backfillArtifactLinksFromTranscripts(
                   log,
                   repoResolver
                 );
-          // ISS-8882: a ref whose repo slug is past the wire bound is refused,
-          // not captured, so it leaves the denominator too. Counting it as a
-          // partial persistence would throw this session's transaction on every
-          // sweep forever — the wedge shape this ticket exists to close, moved
-          // from the cloud batch to the local backfill.
           if (captured !== regularRefs.length - droppedPastWireBound) {
             throw new Error("partial artifact-link persistence");
           }
           const activityOnlyMetadataChanged =
             await replaceMonitoredActivityOnlyMetadata(tx, sessionId, refs);
-          // FEA-2875: if a ref's non-null BARE repo name was null-dropped
-          // (FEA-2866) because it doesn't resolve yet, the artifact still
-          // persists (repo_full_name NULL) so `captured === refs.length` holds —
-          // but stamping the session seen here would let the seen-guard skip it
-          // on every later boot even after the repo lands in `repos`, and the
-          // one-time repair sweep can't rescue a NULL repo_full_name. Leave such
-          // a session unseen so a later sweep — the resolver is refreshed
-          // mid-sweep and rebuilt each boot — retries it once the repo is
-          // captured. Sessions whose bare name never resolves (ephemeral
-          // worktree/temp dirs) are re-scanned each boot; the cooperative yields
-          // above keep that off the freeze path.
           if (!droppedUnresolvedBareRepo) {
             await markBackfillSeen(tx, sessionId, filePath, mtimeMs);
           }
-          // FEA-2272: re-derived links (incl. a slug now gone) must re-stamp this
-          // session's existing segments, clearing a stale work_item_ref back to
-          // NULL. Reads the just-written links; a no-op when the session has no
-          // segments yet (FEA-2269 hasn't tiled it).
           const changedRefs = await stampSegmentWorkItemRefs(
             tx,
             sessionId,
             extractWorkItemOccurrences(session)
           );
-          // FEA-3851 / ISS-5236: a link's synced payload can change on
-          // re-derivation without any work_item_ref moving — its METHOD (which
-          // the cloud maps to a branch-lifecycle boundary kind — ReviewFeedback
-          // vs read-only), or its `observed_at` (which positions the timeline
-          // instant itself). `changedRefs` alone misses both. Compare the
-          // re-derived projection against the pre-image; either must re-enqueue.
           const projectionsAfter = await readRederivedLinkProjections(
             tx,
             sessionId
@@ -559,14 +414,6 @@ export async function backfillArtifactLinksFromTranscripts(
             projectionsBefore,
             projectionsAfter
           );
-          // FEA-3568: work_item_ref rides the cloud sync wire, but this backfill
-          // writes only segment/link rows — it never touches the session row, so
-          // the metadata sync lane (keyed on sessions.updated_at) would never
-          // re-enqueue a ref that changed here (e.g. an extractor-version bump
-          // re-deriving links on an unchanged transcript). Dirty-mark the session
-          // in THIS transaction when a ref actually changed so the new tiling
-          // reaches the cloud; staggered so a full re-scan can't collapse the
-          // cursor's top-group.
           if (
             changedRefs > 0 ||
             linkProjectionsChanged ||
@@ -584,8 +431,6 @@ export async function backfillArtifactLinksFromTranscripts(
         })
       );
     } catch {
-      // One expected ref failed to persist. Keep the previous links/seen marker
-      // transactionally intact and retry on a later sweep.
       log(`artifact-link backfill: persist failed for ${sessionId}`);
       result.errors++;
     }
@@ -602,9 +447,6 @@ export async function backfillArtifactLinksFromTranscripts(
 }
 
 const ARTIFACT_BACKFILL_WRITE_PAUSE_MS = 50;
-// FEA-2264: cooperative-yield cadence for the per-transcript scan loop. Covers
-// skip iterations (already-seen transcripts) that bypass the write-path pause,
-// so a rescan can never hold the db-host loop for the whole corpus.
 const ARTIFACT_BACKFILL_YIELD_EVERY_TRANSCRIPTS = 50;
 const SESSION_ARTIFACT_MARKER_TOUCH_REVISION = 2;
 const SESSION_ARTIFACT_MARKER_TOUCH_SOURCE_PREFIX = `desktop_session_artifact_markers:v${SESSION_ARTIFACT_MARKER_TOUCH_REVISION}:`;
@@ -616,19 +458,12 @@ type MarkerTouchCandidateRow = {
   marker_state: string;
 };
 
-/** Returns whether a backfill summary changed the session projection payload. */
 export function backfillChangedSessionProjection(
   summary: Pick<BackfillResult, "captured"> & Partial<BackfillResult>
 ): boolean {
   return summary.captured > 0 || (summary.touchedForMarkers ?? 0) > 0;
 }
 
-/**
- * Touches historical sessions whose marker-eligible local artifact links have
- * not been observed by this maintenance revision. The sync_state sentinel is
- * keyed by the marker-relevant projection so later qualifying links can advance
- * sessions.updated_at while unchanged projections stay idempotent.
- */
 export async function touchSessionsWithArtifactMarkerLinks(
   prisma: DesktopPrisma,
   now: string,
@@ -765,10 +600,6 @@ async function runMarkerTouchMaintenance(
   }
 }
 
-// FEA-2777: build the repo resolver from the read-only client outside any write
-// transaction. Returns undefined on failure so callers can fall back to
-// per-session resolver builds (the pre-FEA-2777 behavior) or keep a prior
-// resolver rather than reverting.
 async function tryBuildRepoResolver(
   prisma: DesktopPrisma
 ): Promise<RepoResolver | undefined> {
@@ -779,26 +610,6 @@ async function tryBuildRepoResolver(
   }
 }
 
-// FEA-3851 / ISS-5236: read the SYNCED PROJECTION of the links this backfill
-// re-derives (everything except the preserved NON_REDERIVED_LINK_METHODS
-// producers), keyed by the link identity `(artifact_id, relation)`. Compared
-// before/after the delete-and-rederive so a correction that moves no
-// `work_item_ref` — which is all `stampSegmentWorkItemRefs` can see — still
-// re-enqueues the session for cloud sync.
-//
-// The projected columns mirror `SYNCED_CHILD_ROW_PROJECTIONS`'s
-// `session_artifact_links` entry (`synced-child-row-fingerprint.ts`) on purpose:
-// that list is the definition of "this link's wire payload changed", and the two
-// gates guard the same corpus from opposite ends — the fingerprint gates the
-// DATA_REVISION rebuild, this gates the EXTRACTOR_VERSION sweep. FEA-3851 needed
-// only `method`; ISS-5236 adds `observed_at`, which rides the wire as
-// `artifactRef.observedAt` and positions the branch-lifecycle instants, so an
-// extractor-version bump that re-stamps it off the source (rather than the
-// import clock) is a real payload change and must advance `updated_at` instead
-// of healing local SQLite only. Encoded with `JSON.stringify` so the join is
-// injective — a bare delimiter join would let a value containing the delimiter
-// collide with a different tuple, the same trap the fingerprint's `json_array()`
-// encoding exists to avoid.
 async function readRederivedLinkProjections(
   tx: Prisma.TransactionClient,
   sessionId: string
@@ -815,13 +626,6 @@ async function readRederivedLinkProjections(
       base_ref: string | null;
     }[]
   >(
-    // ISS-8175: `artifacts.base_ref` is joined in because a re-derivation can
-    // change ONLY that column — the created-PR base fill leaves every
-    // `session_artifact_links` column byte-identical. Without it here the
-    // fingerprint compares equal, `updated_at` never advances, and the base a
-    // re-scan just recovered stays in local SQLite forever. This is the first
-    // sync-relevant value the backfill writes outside the link row itself; any
-    // future one belongs in this projection for the same reason.
     `SELECT l.artifact_id, l.relation, l.method, l.is_primary, l.status,
             l.observed_at, a.base_ref,
             CASE
@@ -842,8 +646,6 @@ async function readRederivedLinkProjections(
       JSON.stringify([row.artifact_id, row.relation]),
       JSON.stringify([
         row.method,
-        // `is_primary` arrives as 0/1, bigint, or boolean depending on the
-        // driver; normalize so a driver difference cannot read as a change.
         Boolean(row.is_primary),
         row.status,
         row.observed_at,
@@ -881,10 +683,6 @@ async function replaceMonitoredActivityOnlyMetadata(
   return true;
 }
 
-// True when the two link→projection maps are identical (same links, same synced
-// payload). A difference means the re-derivation added, removed, re-classified,
-// or re-dated a link, so the session must re-sync so the cloud can replace the
-// stale row.
 function areLinkProjectionsEqual(
   before: Map<string, string>,
   after: Map<string, string>

@@ -1,14 +1,8 @@
-/**
- * Branch-arm coverage for `handlePullRequest` (ISS-11280): the branch-row
- * fallback lookup used when no PR detail matches the incoming number, and
- * the artifact-linkage early exits on a missing-PR opened delivery. Split
- * from the former single pull-request-handler.branches.test.ts (713 lines)
- * by concern; see the sibling `.relink-resolution.` and
- * `.lifecycle-and-relink-authority.` files for the other arms. Every
- * collaborator that owns its own write is mocked so each case asserts
- * exactly what this module decides and hands on.
- */
-import { LinkType } from "@repo/api/src/types/artifact";
+import {
+  ARTIFACT_LINK_ORIGIN_METADATA_KEY,
+  ArtifactLinkOrigin,
+  LinkType,
+} from "@repo/api/src/types/artifact";
 import { DocumentType } from "@repo/api/src/types/document";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import { SlugPrefix } from "@repo/api/src/types/slug-prefix";
@@ -22,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   applyAction: vi.fn(),
   materializeBranch: vi.fn(),
   persistActivity: vi.fn(),
-  publishDirtyScopes: vi.fn(),
   reconcileLabels: vi.fn(),
   readAttribution: vi.fn(),
 }));
@@ -71,10 +64,6 @@ vi.mock("./branch-activity-producer", () => ({
   persistGitHubBranchActivity: mocks.persistActivity,
 }));
 
-vi.mock("./dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: mocks.publishDirtyScopes,
-}));
-
 vi.mock("./pull-request-label-reconciliation", () => ({
   reconcilePullRequestLabelsForWebhook: mocks.reconcileLabels,
 }));
@@ -117,7 +106,6 @@ describe("handlePullRequest branch arms — branch fallback and linkage", () => 
     mocks.applyAction.mockResolvedValue(undefined);
     mocks.materializeBranch.mockResolvedValue(null);
     mocks.persistActivity.mockResolvedValue(undefined);
-    mocks.publishDirtyScopes.mockResolvedValue(undefined);
     mocks.reconcileLabels.mockResolvedValue(undefined);
     mocks.readAttribution.mockResolvedValue(undefined);
   });
@@ -281,11 +269,8 @@ describe("handlePullRequest branch arms — branch fallback and linkage", () => 
 
       const response = await handlePullRequest(buildEvent("opened"));
 
-      // ISS-12552: the one parse is the pre-transaction attribution read's
-      // gate, which runs before the installation's organization is known.
       expect(mocks.parseArtifactReferences).toHaveBeenCalledTimes(1);
       expect(tx.artifact.findFirst).not.toHaveBeenCalled();
-      expect(mocks.publishDirtyScopes).not.toHaveBeenCalled();
       expect(response.status).toBe(200);
     });
 
@@ -301,8 +286,6 @@ describe("handlePullRequest branch arms — branch fallback and linkage", () => 
 
       await handlePullRequest(buildEvent("opened"));
 
-      // ISS-12552: once for the pre-transaction attribution read's gate, once
-      // in the linkage.
       expect(mocks.parseArtifactReferences).toHaveBeenCalledTimes(2);
       expect(tx.artifact.findFirst).not.toHaveBeenCalled();
       expect(mocks.materializeBranch).not.toHaveBeenCalled();
@@ -339,6 +322,7 @@ describe("handlePullRequest branch arms — branch fallback and linkage", () => 
       await handlePullRequest(event);
 
       expect(mocks.materializeBranch).toHaveBeenCalledWith({
+        collectAssigned: expect.any(Function),
         organizationId: ORG_ID,
         repo: {
           id: REPO_ID,
@@ -387,6 +371,10 @@ describe("handlePullRequest branch arms — branch fallback and linkage", () => 
           targetId: "branch-new",
           linkType: LinkType.Produces,
           sortOrder: 0,
+          metadata: {
+            [ARTIFACT_LINK_ORIGIN_METADATA_KEY]:
+              ArtifactLinkOrigin.GithubPullRequestReference,
+          },
         },
         select: { id: true },
       });
@@ -394,7 +382,6 @@ describe("handlePullRequest branch arms — branch fallback and linkage", () => 
   });
 });
 
-/** Run the real pre-transaction read, so its database calls reach the mock. */
 async function useRealAttributionRead(): Promise<void> {
   const actual = await vi.importActual<
     typeof import("./pull-request-attribution-read")

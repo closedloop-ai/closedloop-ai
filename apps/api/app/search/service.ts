@@ -8,15 +8,15 @@ import type {
 import { ArtifactSubtype, ArtifactType, withDb } from "@repo/database";
 import { basicUserSelect } from "@/lib/db-utils";
 import {
+  sourceVisibleArtifactWhere,
+  sourceVisibleProjectWhere,
+} from "@/lib/github/source-access";
+import {
   orgCheckedUserSelect,
   projectAssigneeInOrganization,
 } from "@/lib/user-org-membership";
 
 const SEARCH_LIMIT = 25;
-// ISS-9780: `updatedAt` alone is tie-prone and this is a bounded top-N, so which
-// of a set of same-instant rows made the cut was planner-dependent. `id` makes
-// the ordering total. Deliberately NOT `as const`: that makes `orderBy` a
-// readonly tuple, which Prisma's mutable `…OrderByWithRelationInput[]` rejects.
 const SEARCH_ORDER = {
   orderBy: [{ updatedAt: "desc" as const }, { id: "desc" as const }],
   take: SEARCH_LIMIT,
@@ -31,20 +31,13 @@ const artifactSearchSelect = {
   priority: true,
   updatedAt: true,
   assignee: basicUserSelect,
-  project: { select: { name: true } },
+  project: { where: sourceVisibleProjectWhere(), select: { name: true } },
 } as const;
 
 function ilike(query: string) {
   return { contains: query, mode: "insensitive" } as const;
 }
 
-// Human-readable labels for artifact subtypes so a free-text query can match by
-// TYPE (e.g. "implementation" or "plan" → IMPLEMENTATION_PLAN), not just title text.
-// FEA-3956: exhaustive over the generated (widened) enum, which now includes the
-// canonical `ISSUE`. `ISSUE` is labeled "issue" (the post-rename display name)
-// so a free-text "issue" query is recognized; it is normalized to the persisted
-// `FEATURE` before the `subtype IN (...)` filter (rows are stored as FEATURE, so
-// searching "issue" must still target FEATURE rows).
 const SUBTYPE_LABELS: Record<ArtifactSubtype, string> = {
   [ArtifactSubtype.PRD]: "prd",
   [ArtifactSubtype.IMPLEMENTATION_PLAN]: "implementation plan",
@@ -63,8 +56,6 @@ function matchingSubtypes(query: string): ArtifactSubtype[] {
     (subtype) =>
       SUBTYPE_LABELS[subtype].includes(q) || subtype.toLowerCase().includes(q)
   );
-  // Map the canonical `ISSUE` label match down to the persisted `FEATURE`
-  // subtype and dedupe, so the `subtype IN (...)` filter targets stored rows.
   return [
     ...new Set(matched.map((subtype) => normalizeArtifactSubtype(subtype))),
   ];
@@ -98,15 +89,12 @@ export const searchService = {
       return { query: "", tagId, documents: [], projects: [] };
     }
 
-    // Let the DB do the tag join, recency ordering, and SEARCH_LIMIT cap in one
-    // query via the same relation filter searchDocuments uses. A popular org-wide
-    // tag can carry thousands of artifacts, so materializing every tagArtifact row
-    // and shipping an unbounded IN clause is wasteful when the result is capped.
     const rows = await withDb((db) =>
       db.artifact.findMany({
         where: {
           organizationId,
           type: ArtifactType.DOCUMENT,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
           tagArtifacts: { some: { tagId } },
         },
         select: artifactSearchSelect,
@@ -123,7 +111,6 @@ export const searchService = {
           id: r.id,
           title: r.name,
           slug: r.slug ?? "",
-          // FEA-3956: normalize persisted subtype to canonical DocumentType.
           type: normalizeArtifactSubtype(r.subtype),
           status: r.status as DocumentSearchResult["status"],
           priority: r.priority,
@@ -149,13 +136,8 @@ async function searchDocuments(
   query: string
 ): Promise<DocumentSearchResult[]> {
   const subtypes = matchingSubtypes(query);
-  // Two prioritized passes so an exact name/slug match is never crowded out of the
-  // result limit by a broad type/tag clause that has many recent rows. Each pass is
-  // independently limited + recency-ordered; text matches take precedence on merge.
   const broadClauses = [
-    // Match by TYPE label (e.g. "implementation"/"plan" → IMPLEMENTATION_PLAN).
     ...(subtypes.length > 0 ? [{ subtype: { in: subtypes } }] : []),
-    // Match by TAG name (org-scoped) via the tag join.
     { tagArtifacts: { some: { tag: { organizationId, name: ilike(query) } } } },
   ];
   const [textRows, broadRows] = await Promise.all([
@@ -164,6 +146,7 @@ async function searchDocuments(
         where: {
           organizationId,
           type: ArtifactType.DOCUMENT,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
           OR: [{ name: ilike(query) }, { slug: ilike(query) }],
         },
         select: artifactSearchSelect,
@@ -175,6 +158,7 @@ async function searchDocuments(
         where: {
           organizationId,
           type: ArtifactType.DOCUMENT,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
           OR: broadClauses,
         },
         select: artifactSearchSelect,
@@ -205,7 +189,6 @@ async function searchDocuments(
         id: r.id,
         title: r.name,
         slug: r.slug ?? "",
-        // FEA-3956: normalize persisted subtype to canonical DocumentType.
         type: normalizeArtifactSubtype(r.subtype),
         status: r.status as DocumentSearchResult["status"],
         priority: r.priority,
@@ -228,6 +211,7 @@ async function searchProjects(
       where: {
         organizationId,
         status: { not: ProjectStatus.Archived },
+        AND: [sourceVisibleProjectWhere(organizationId)],
         OR: [
           { name: ilike(query) },
           { description: ilike(query) },

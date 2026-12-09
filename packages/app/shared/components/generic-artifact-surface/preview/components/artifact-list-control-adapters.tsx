@@ -1,5 +1,6 @@
 "use client";
 
+import { BULK_OWNER_ACTION_LABEL } from "@repo/app/shared/bulk-actions/bulk-selection-copy";
 import { ArtifactStatus as UniversalArtifactStatus } from "@repo/app/shared/components/artifact-status/artifact-status";
 import {
   type TableToolbarCustomFieldCapabilities,
@@ -28,6 +29,7 @@ import {
   TableBulkActionBar,
   TableBulkActionButton,
 } from "@repo/design-system/components/ui/table-bulk-action-bar";
+import type { TableGroupingState } from "@repo/design-system/components/ui/table-toolbar-model";
 import {
   Tooltip,
   TooltipContent,
@@ -58,12 +60,6 @@ import { EDITABLE_OWNERS } from "./artifact-list-owners";
 
 export type ArtifactSavedView = TableToolbarSavedView;
 
-/**
- * ISS-10476 promoted these five menus into
- * `@repo/app/shared/components/table-toolbar-controls` so the portable Projects
- * surface drives the same toolbar. What stays here is this prototype's own
- * vocabulary: which custom-field TYPES it lets a reader sort and group by.
- */
 export const ARTIFACT_CUSTOM_FIELD_CAPABILITIES: TableToolbarCustomFieldCapabilities =
   {
     groupable: isCustomFieldGroupable,
@@ -83,11 +79,11 @@ export function ArtifactSortMenu(props: {
   active: boolean;
   columns: readonly ColumnDefinition[];
   customFields: CustomFieldDefinition[];
-  /** Visible name of the host's leading column. Defaults to "Artifact". */
   leadingLabel?: string;
   onClear: () => void;
   onSort: (column: string, direction: SortDirection) => void;
   sortBy: string;
+  sortDirection: SortDirection;
 }) {
   return (
     <TableToolbarSortMenu
@@ -112,6 +108,7 @@ export function ArtifactGroupMenu(props: {
   setShowEmptyGroups: (show: boolean) => void;
   showEmptySubgroups: boolean;
   setShowEmptySubgroups: (show: boolean) => void;
+  onGroupingChange?: (grouping: TableGroupingState) => void;
 }) {
   return (
     <TableToolbarGroupMenu
@@ -129,6 +126,7 @@ export function ArtifactOptionsMenu(props: {
   metricKeys: Set<string>;
   setColumnIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setMetricKeys: React.Dispatch<React.SetStateAction<Set<string>>>;
+  trailing?: ReactNode;
 }) {
   return <TableToolbarOptionsMenu {...props} />;
 }
@@ -138,7 +136,6 @@ export function ArtifactViewMenu(props: {
   columnIds: Set<string>;
   customFields: CustomFieldDefinition[];
   groupBy: string;
-  /** Visible name of the host's leading column. Defaults to "Artifact". */
   leadingLabel?: string;
   secondaryGroupBy: string;
   metricKeys: Set<string>;
@@ -152,6 +149,7 @@ export function ArtifactViewMenu(props: {
   setMetricKeys: React.Dispatch<React.SetStateAction<Set<string>>>;
   showAddFieldButton: boolean;
   sortBy: string;
+  trailing?: ReactNode;
 }) {
   return (
     <TableToolbarViewMenu
@@ -200,7 +198,6 @@ export function ArtifactBulkActionBar({
   noun: { plural: string; singular: string };
   onAction: (action: ArtifactBulkAction, value?: string) => void;
   onClear: () => void;
-  /** Cross-project move; a moved subtree travels whole (ISS-6560). */
   onProjectMove?: (destinationLabel: string) => void;
   onStatusChange?: (key: string) => void;
   projectMoveDestinations?: readonly { id: string; label: string }[];
@@ -211,63 +208,61 @@ export function ArtifactBulkActionBar({
 }) {
   const label = `${count} ${count === 1 ? noun.singular : noun.plural} selected`;
   return (
-    <div className="contents" data-preserve-artifact-selection="">
-      <TableBulkActionBar
-        actionLabel={label}
-        actions={
-          <>
-            <TableBulkActionButton
-              label="Favorite"
-              onClick={() => onAction("favorite")}
-            >
-              <StarIcon />
-            </TableBulkActionButton>
+    <TableBulkActionBar
+      actionLabel={label}
+      actions={
+        <>
+          <TableBulkActionButton
+            label="Favorite"
+            onClick={() => onAction("favorite")}
+          >
+            <StarIcon />
+          </TableBulkActionButton>
+          <BulkPickerAction
+            label="Add to project"
+            onSelect={(value) => onAction("add-to-project", value)}
+            options={PROJECT_OPTIONS}
+          >
+            <FolderPlusIcon />
+          </BulkPickerAction>
+          <BulkPickerAction
+            label={BULK_OWNER_ACTION_LABEL}
+            onSelect={(value) => onAction("assign-owner", value)}
+            options={EDITABLE_OWNERS.map((owner) => owner.name)}
+          >
+            <UserRoundIcon />
+          </BulkPickerAction>
+          <BulkPickerAction
+            allowCreate
+            label="Add tag"
+            onSelect={(value) => onAction("add-tag", value)}
+            options={currentTags.map((tag) => tag.label)}
+          >
+            <TagIcon />
+          </BulkPickerAction>
+          {onStatusChange && statusOptions?.length ? (
+            <BulkStatusPickerAction
+              onSelect={onStatusChange}
+              options={statusOptions}
+            />
+          ) : null}
+          {onProjectMove && projectMoveDestinations?.length ? (
             <BulkPickerAction
-              label="Add to project"
-              onSelect={(value) => onAction("add-to-project", value)}
-              options={PROJECT_OPTIONS}
+              label="Move to project"
+              onSelect={onProjectMove}
+              options={projectMoveDestinations.map(
+                (destination) => destination.label
+              )}
             >
-              <FolderPlusIcon />
+              <FolderInputIcon />
             </BulkPickerAction>
-            <BulkPickerAction
-              label="Assign owner"
-              onSelect={(value) => onAction("assign-owner", value)}
-              options={EDITABLE_OWNERS.map((owner) => owner.name)}
-            >
-              <UserRoundIcon />
-            </BulkPickerAction>
-            <BulkPickerAction
-              allowCreate
-              label="Add tag"
-              onSelect={(value) => onAction("add-tag", value)}
-              options={currentTags.map((tag) => tag.label)}
-            >
-              <TagIcon />
-            </BulkPickerAction>
-            {onStatusChange && statusOptions?.length ? (
-              <BulkStatusPickerAction
-                onSelect={onStatusChange}
-                options={statusOptions}
-              />
-            ) : null}
-            {onProjectMove && projectMoveDestinations?.length ? (
-              <BulkPickerAction
-                label="Move to project"
-                onSelect={onProjectMove}
-                options={projectMoveDestinations.map(
-                  (destination) => destination.label
-                )}
-              >
-                <FolderInputIcon />
-              </BulkPickerAction>
-            ) : null}
-            <TableBulkActionButton label="Clear selection" onClick={onClear}>
-              <XIcon />
-            </TableBulkActionButton>
-          </>
-        }
-      />
-    </div>
+          ) : null}
+          <TableBulkActionButton label="Clear selection" onClick={onClear}>
+            <XIcon />
+          </TableBulkActionButton>
+        </>
+      }
+    />
   );
 }
 

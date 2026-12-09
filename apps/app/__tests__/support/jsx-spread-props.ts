@@ -1,37 +1,12 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import ts from "typescript6";
 import { resolveModuleFile } from "./resolve-workspace-module";
 
-/**
- * ISS-9223 — the prop names a `{...expr}` on a JSX mount actually contributes.
- *
- * The host↔surface seam could refuse every spread, because no production host
- * had one. The surface→`GridTableV2` seam one layer down cannot: both list
- * surfaces spread, and for opposite reasons — Branches builds one `gridProps`
- * object and mounts twice off it, Sessions picks between two whole named prop
- * shapes per flag so the CLOSED shape is written down rather than implied. A
- * seam that refused both would be unguardable, and a seam that read them as
- * "supplies nothing" would report every capability as dropped.
- *
- * REFUSES RATHER THAN GUESSES, exactly as the differ around it does. Only four
- * shapes resolve — an object literal, an identifier bound to one, a ternary
- * between two, and those wrapped in `as const` or parentheses — and every other
- * expression throws. An under-read prop set is the failure this whole guard
- * exists to stop, so a reader that quietly returned the keys it happened to
- * understand would be the silence one level up.
- *
- * A CONDITIONAL contributes the INTERSECTION of its branches, matching the
- * differ's own rule for a host that mounts on several branches: a prop only one
- * branch carries is a prop the reader does not always get.
- */
 export function spreadPropNames(
   expression: ts.Expression,
   source: ts.SourceFile,
   describeHost: () => string,
-  // Names already followed on this chain. `var a = b; var b = a;` typechecks
-  // (no TDZ on `var`), and without this the walk recurses until the stack
-  // overflows with a RangeError instead of the refusal every other unresolvable
-  // shape here produces.
   seen: ReadonlySet<string> = new Set()
 ): ReadonlySet<string> {
   const inner = unwrap(expression);
@@ -50,10 +25,6 @@ export function spreadPropNames(
         `surface-capability-parity: ${describeHost()} spreads "${inner.text}", whose initializer refers back to itself, so which capabilities it supplies cannot be read. Pass them by name.`
       );
     }
-    // ISS-11472 put a SHARED prop set behind one exported constant, so the band
-    // that spreads it declares nothing locally. Follow the import when the
-    // caller parsed with a real path; the declaring module is then read the same
-    // way this one was, and every refusal below still applies inside it.
     const declaring = importedFrom(inner.text, source, describeHost) ?? {
       initializer: soleInitializerOf(inner.text, source, describeHost),
       source,
@@ -65,9 +36,78 @@ export function spreadPropNames(
       new Set([...seen, inner.text])
     );
   }
+  if (ts.isCallExpression(inner) && ts.isIdentifier(inner.expression)) {
+    return callPropNames(inner.expression.text, describeHost, seen);
+  }
   throw new Error(
     `surface-capability-parity: ${describeHost()} spreads an expression the check cannot resolve to a prop set. Pass the props by name, or spread a named object literal declared in the same module.`
   );
+}
+
+const SHARED_PROP_FACTORIES: ReadonlyMap<string, string> = new Map([
+  [
+    "artifactListColumnProps",
+    path.resolve(
+      import.meta.dirname,
+      "../../../../packages/app/shared/components/generic-artifact-surface/preview/components/artifact-list-column-props.tsx"
+    ),
+  ],
+]);
+
+function callPropNames(
+  callee: string,
+  describeHost: () => string,
+  seen: ReadonlySet<string>
+): ReadonlySet<string> {
+  const chain = `call:${callee}`;
+  const factoryFile = SHARED_PROP_FACTORIES.get(callee);
+  const declaring = factoryFile
+    ? ts.createSourceFile(
+        factoryFile,
+        readFileSync(factoryFile, "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX
+      )
+    : undefined;
+  const declaration = declaring?.statements.find(
+    (statement): statement is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(statement) && statement.name?.text === callee
+  );
+  const returns = declaration?.body ? returnStatementsOf(declaration.body) : [];
+  const [only] = returns;
+  const literal = only?.expression ? unwrap(only.expression) : undefined;
+  if (
+    !declaring ||
+    seen.has(chain) ||
+    returns.length !== 1 ||
+    !literal ||
+    !ts.isObjectLiteralExpression(literal)
+  ) {
+    throw new Error(
+      `surface-capability-parity: ${describeHost()} spreads an expression the check cannot resolve to a prop set. Pass the props by name, or spread a named object literal declared in the same module.`
+    );
+  }
+  return objectLiteralKeys(
+    literal,
+    declaring,
+    describeHost,
+    new Set([...seen, chain])
+  );
+}
+
+function returnStatementsOf(body: ts.Block): ts.ReturnStatement[] {
+  const found: ts.ReturnStatement[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isReturnStatement(node)) {
+      found.push(node);
+    }
+    if (!ts.isFunctionLike(node)) {
+      ts.forEachChild(node, visit);
+    }
+  };
+  ts.forEachChild(body, visit);
+  return found;
 }
 
 function unwrap(expression: ts.Expression): ts.Expression {
@@ -109,13 +149,6 @@ function objectLiteralKeys(
   return names;
 }
 
-/**
- * The ONE `const name = …` initializer in this module, at any scope.
- *
- * Two declarations of the same name is a refusal rather than a pick: one of
- * them shadows the other at the mount and nothing here knows which, so
- * answering with either would be a guess about the supplied set.
- */
 function soleInitializerOf(
   name: string,
   source: ts.SourceFile,
@@ -156,14 +189,6 @@ function intersect(
   return shared;
 }
 
-/**
- * The exported `const <name> = …` in the module `source` imports `name` from, or
- * nothing when the name is local, the specifier does not resolve, or the parse
- * carried no real path.
- *
- * Nothing is guessed: an unresolvable import returns `undefined` and the caller
- * falls back to the same-module lookup, whose refusal message is unchanged.
- */
 function importedFrom(
   name: string,
   source: ts.SourceFile,
@@ -188,7 +213,6 @@ function importedFrom(
   return { initializer, source: declaring };
 }
 
-/** The module specifier `name` is imported from in `source`, if it is. */
 function importSpecifierFor(
   name: string,
   source: ts.SourceFile

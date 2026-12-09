@@ -48,10 +48,6 @@ import { POST as batchMoveV2 } from "@/app/documents/batch-move/v2/route";
 const harness = createReceiptRouteHarness();
 const BATCH_MOVE_V2_ROUTE = "/documents/batch-move/v2";
 
-/**
- * ISS-12552: an API-key batch move records one Move receipt per
- * document it wrote, in the batch's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document batch move receipts",
   () => {

@@ -2,24 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// FEA-3001: per-migration DDL contract guard for the attachment reconcile
-// ledger — the two `file_attachments` columns the DB-row-side orphan sweep uses
-// to require two independent absence observations before deleting a row, plus
-// the index that serves its two queries. This reads only the two migrations'
-// own migration.sql (a declarative artifact, not implementation source).
-//
-// What it pins, and why each one matters:
-//   - both columns are NOT NULL with a safe default, so existing rows read back
-//     as "no absence recorded" and can never be deleted on a backfilled value;
-//   - the DDL is additive (no DROP, no table rewrite, no data mutation);
-//   - the index build is CONCURRENTLY and carries no IF NOT EXISTS, so it does
-//     not block attachment uploads and a retry fails closed on an INVALID
-//     remnant;
-//   - the index columns are exactly the sweep's predicate/order, in order;
-//   - the concurrent build stays in a file of its own, with no transaction
-//     control or dollar-quoted block that would force Prisma's
-//     single-transaction fallback (SQLSTATE 25001).
-
 const COLUMNS_MIGRATION_DIR =
   "20260811120000_fea3001_file_attachment_reconcile_columns";
 const INDEX_MIGRATION_DIR =
@@ -55,7 +37,6 @@ const TRANSACTION_RE = /\b(BEGIN|COMMIT|START\s+TRANSACTION)\b/i;
 const DOLLAR_QUOTE_RE = /\$[A-Za-z_]*\$/;
 const LINE_COMMENT_RE = /--[^\n]*/g;
 
-/** Every assertion here is about DDL, so the header prose is stripped first. */
 function stripComments(sql: string): string {
   return sql.replaceAll(LINE_COMMENT_RE, "");
 }
@@ -111,10 +92,6 @@ describe(`${COLUMNS_MIGRATION_DIR} DDL contract`, () => {
   });
 
   it("adds reconciled_at as a NOT NULL timestamp with a non-volatile default", () => {
-    // The default is what keeps the ADD COLUMN a catalog-only change instead of
-    // a full table rewrite, and it leaves every existing row at the front of the
-    // sweep's queue rather than in a NULL state the ordering would have to
-    // special-case.
     const column = findColumn("reconciled_at");
     expect(column.type).toBe("TIMESTAMP(3)");
     expect(column.qualifiers).toContain("NOT NULL");
@@ -122,8 +99,6 @@ describe(`${COLUMNS_MIGRATION_DIR} DDL contract`, () => {
   });
 
   it("leaves the concurrent index build to its own migration", () => {
-    // Comments stripped first — the sibling migration is named in this file's
-    // header prose, which is not DDL.
     expect(stripComments(COLUMNS_SQL)).not.toContain("CREATE INDEX");
   });
 });
@@ -133,10 +108,7 @@ describe(`${INDEX_MIGRATION_DIR} DDL contract`, () => {
     const match = CREATE_INDEX_RE.exec(INDEX_SQL);
     expect(match?.groups?.name).toBe(INDEX_NAME);
     expect(match?.groups?.table).toBe(TABLE);
-    // CONCURRENTLY: no write-blocking ACCESS EXCLUSIVE lock on the upload path.
     expect(match?.groups?.concurrently).toBeDefined();
-    // No IF NOT EXISTS: a retry must fail closed on an INVALID remnant rather
-    // than mark the migration applied over a broken index.
     expect(match?.groups?.ifNotExists).toBeUndefined();
   });
 
@@ -148,8 +120,6 @@ describe(`${INDEX_MIGRATION_DIR} DDL contract`, () => {
   });
 
   it("keeps the file to bare statements a CONCURRENTLY build can survive", () => {
-    // A BEGIN/COMMIT or a dollar-quoted block pushes the whole file onto
-    // Prisma's single-transaction fallback, where CONCURRENTLY fails 25001.
     const statements = stripComments(INDEX_SQL)
       .split(";")
       .map((statement) => statement.trim())

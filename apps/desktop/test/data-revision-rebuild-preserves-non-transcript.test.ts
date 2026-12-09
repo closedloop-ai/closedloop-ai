@@ -1,29 +1,3 @@
-/**
- * @file data-revision-rebuild-preserves-non-transcript.test.ts
- * @description ISS-4606 — a DATA_REVISION rebuild re-parses a session from its
- * transcript, so it may only tear down what that transcript can re-derive.
- * `rebuildSessionFromParse` used to delete `events`, `session_artifact_links`,
- * `agents`, `pull_requests`, and the `claude_code_*` OTel tables WHOLESALE,
- * destroying rows only a non-transcript producer ever writes:
- *
- *   - hook-stream events (Notification / SessionStart / UserPromptSubmit)
- *   - a `commit_sha_correlation` PR link stored by the removed post-boot
- *     correlation pass — the FEA-4379 guarantee, which covered re-import but not
- *     rebuild
- *   - the live-hook spawner's non-terminal (`working`) subagent `agents` rows
- *   - the PR lifecycle (`closed_at`/`opened_at`) written by
- *     GitHub enrichment
- *
- * None of it survives a transcript re-read, so the rebuild was where it went
- * permanently missing. This drives the REAL `runDataRevisionRebuild` against the
- * production `openSqliteAgentDatabase` (no Electron) and asserts each survives,
- * with negative controls proving the parser-owned teardown still runs.
- *
- * ISS-10644 adds the `agent_id` half of the `events` teardown. Every event this
- * file seeded left `agent_id` NULL, and a NULL never matches an `IN` list, so
- * the id-scoped sweep ISS-5107 added could delete everything or nothing without
- * moving a single assertion here.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -61,19 +35,10 @@ const HOOK_EVENT_TYPES = [
   "SessionStart",
   "UserPromptSubmit",
 ] as const;
-/** A parser-owned event type — the negative control. */
 const PARSER_EVENT_TYPE = "Stop";
-/** The `description` the live-hook spawner turns into the subagent row's name. */
 const HOOK_SUBAGENT_NAME = "hook-spawned subagent";
-/** Lands in the hook row's `metadata`, the column the SubagentStop match reads. */
 const HOOK_NATIVE_SUBAGENT_ID = "agent-iss4606";
-/** A parser-namespace subagent id — matched by the import's own scoped purge. */
 const STALE_PARSER_SUBAGENT_ID = "iss4606-agents-parser-sub-stale";
-/**
- * One subagent per terminal status the parser can write, so the re-parse covers
- * both arms of the `status IN ('completed', 'error')` purge the rebuild now
- * relies on. Dropping either arm leaves the seeded corruption in place.
- */
 const PARSER_SUBAGENTS: NormalizedSubagent[] = [
   {
     id: "parsed-ok",
@@ -99,15 +64,7 @@ const CLAUDE_CODE_OTEL_TABLES = [
   ClaudeCodeOtelTableName.PermissionEvent,
   ClaudeCodeOtelTableName.ApiRequest,
 ] as const;
-/**
- * The type the ISS-10644 fixture keys its agent-scoped events to. It must be one
- * the import's unconditional `event_type IN (...)` purge does NOT name: that
- * DELETE clears its types whatever `agent_id` they carry, so a row of one of
- * them can say nothing about the id-scoped sweep. Derived from
- * {@link HOOK_EVENT_TYPES}, which is exactly that set, so the two cannot drift.
- */
 const AGENT_KEYED_EVENT_TYPE = HOOK_EVENT_TYPES[0];
-/** Chosen to sort dropped < main < retained, the order `ORDER BY id` returns. */
 const DROPPED_AGENT_EVENT_ID = "iss10644-evt-dropped";
 const MAIN_AGENT_EVENT_ID = "iss10644-evt-main";
 const RETAINED_AGENT_EVENT_ID = "iss10644-evt-retained";
@@ -118,9 +75,6 @@ test("ISS-4606: the effectiveDataRevision() rebuild preserves every non-transcri
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4606-rebuild-"));
   const db = await openTestDb(dir);
   try {
-    // The PR must be a real artifact ref so the RE-PARSE re-derives the same
-    // row: `pull_requests.id` is a deterministic hash of
-    // (harness, sessionId, prUrl), and the preserved-field seed is keyed by it.
     const session = makeSession({
       sessionId: SID,
       artifacts: {
@@ -160,7 +114,6 @@ test("ISS-4606: the effectiveDataRevision() rebuild preserves every non-transcri
 
     const after = await snapshot(db);
 
-    // --- preserved: nothing here is re-derivable from the transcript ---
     assert.equal(
       after.correlationLinks,
       1,
@@ -174,7 +127,6 @@ test("ISS-4606: the effectiveDataRevision() rebuild preserves every non-transcri
     assert.equal(after.prClosedAt, CLOSED_AT, "closed_at survives the rebuild");
     assert.equal(after.prOpenedAt, OPENED_AT, "opened_at survives the rebuild");
 
-    // --- negative controls: the parser-owned teardown still runs ---
     assert.equal(
       after.parserMethodLinks,
       0,
@@ -186,10 +138,6 @@ test("ISS-4606: the effectiveDataRevision() rebuild preserves every non-transcri
       "a stale parser-owned event is still purged and re-derived"
     );
 
-    // Relocated from `data-revision-rebuild.test.ts` (grandfathered, shrink-only):
-    // the claude_code_* OTel rows arrive by push and no transcript re-read can
-    // re-derive them, so they must outlive the rebuild — matching the Codex OTel
-    // sibling already pinned as preserved there.
     for (const tableName of CLAUDE_CODE_OTEL_TABLES) {
       const [row] = await db.prisma.client.$queryRawUnsafe<{ cnt: number }[]>(
         `SELECT COUNT(*) AS cnt FROM ${tableName} WHERE session_id = $1`,
@@ -208,11 +156,6 @@ test("ISS-4606: the effectiveDataRevision() rebuild preserves every non-transcri
 });
 
 test("ISS-4606: a compacted session keeps its token_usage baseline ledger across a rebuild", async () => {
-  // `baseline_*` holds the tokens that rolled out of a COMPACTED transcript:
-  // `replace` moves the old totals there when a re-derivation comes back lower,
-  // and every read site folds them back into effective totals. The transcript no
-  // longer contains that history, so a rebuild that dropped the row zeroed them
-  // and permanently undercounted local and synced usage — measured 9999 -> 0.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4606-baseline-"));
   const db = await openTestDb(dir);
   const sessionId = "iss4606-compacted";
@@ -249,8 +192,6 @@ test("ISS-4606: a compacted session keeps its token_usage baseline ledger across
       before,
       "the compaction ledger survives the rebuild intact"
     );
-    // The ledger is restored BEFORE the after-fingerprint is taken, so an
-    // otherwise byte-identical re-derivation stays a true sync no-op.
     assert.deepEqual(
       result.changedSessionIds,
       [],
@@ -263,25 +204,15 @@ test("ISS-4606: a compacted session keeps its token_usage baseline ledger across
 });
 
 test("ISS-4606: the rebuild spares live-hook agent rows and still re-derives the parser's own", async () => {
-  // The rebuild's `agents` teardown was the last unscoped delete on this path.
-  // The parser writes subagent rows ONLY with a terminal status, so
-  // `importPhaseEvents`'s scoped purge already covers everything a re-parse can
-  // re-derive; the extra rows the wholesale delete took were the live-hook
-  // spawner's `status = 'working'` ones, pushed by a hook with no transcript to
-  // re-read them from. The teardown is now the `<id>-main` spine alone.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4606-agents-"));
   const db = await openTestDb(dir);
   const sessionId = "iss4606-agents";
   try {
-    // The fixture carries one subagent per terminal status the parser can write,
-    // so the re-parse genuinely re-derives both arms of `importPhaseEvents`'s
-    // purge predicate — the teardown this change hands sole ownership to.
     const session = makeSession({ sessionId, subagents: PARSER_SUBAGENTS });
     const parserAgentIds = mintParserSubagentAgentIds(session);
     const mainId = mainAgentId(sessionId);
     await db.importer.importSession(session, "claude");
 
-    // The REAL live-hook producer: a `Task` PreToolUse spawns the subagent row.
     await db.processEvent(
       "PreToolUse",
       {
@@ -295,8 +226,6 @@ test("ISS-4606: the rebuild spares live-hook agent rows and still re-derives the
       },
       "claude"
     );
-    // Negative control 1: a parser-namespace TERMINAL subagent row the re-parsed
-    // fixture no longer yields. The import's own purge must still clear it.
     await db.run(
       `INSERT INTO agents (id, session_id, name, type, subagent_type, status, started_at, updated_at, parent_agent_id)
          VALUES ($1, $2, 'stale', 'subagent', NULL, $3, $4, $4, $5)`,
@@ -306,10 +235,6 @@ test("ISS-4606: the rebuild spares live-hook agent rows and still re-derives the
       "2026-01-01T00:01:00.000Z",
       mainId
     );
-    // Negative control 2: corrupt every parser-OWNED row — the `<id>-main` spine
-    // and both re-derivable subagents. A teardown that stops covering any of them
-    // leaves the corruption in place, because both re-inserts below are
-    // ON CONFLICT DO NOTHING and can never refresh a surviving row.
     await db.run(
       "UPDATE agents SET name = 'corrupted', task = 'corrupted', started_at = '1999-01-01T00:00:00.000Z' WHERE id IN ($1, $2, $3)",
       mainId,
@@ -333,13 +258,11 @@ test("ISS-4606: the rebuild spares live-hook agent rows and still re-derives the
     assert.equal(result.rebuilt, 1, "precondition: the session was rebuilt");
 
     const after = await readAgents(db, sessionId);
-    // --- preserved: a hook push is not re-derivable from a transcript ---
     assert.deepEqual(
       after.find((row) => row.id === hookAgent?.id),
       hookAgent,
       "the live-hook subagent row survives the rebuild unchanged"
     );
-    // --- negative controls: the parser-owned teardown still runs ---
     assert.equal(
       after.some((row) => row.id === STALE_PARSER_SUBAGENT_ID),
       false,
@@ -368,11 +291,6 @@ test("ISS-4606: the rebuild spares live-hook agent rows and still re-derives the
       "the re-derived spine carries the re-parsed start, not the corrupted one"
     );
 
-    // FEA-3659 interaction: `agents` is one of the fingerprinted synced child-row
-    // projections, so a preserved row must be preserved IDENTICALLY — a teardown
-    // that churned it would score every later rebuild as changed and re-push a
-    // byte-identical session forever. Rebuild the now-settled session again and
-    // assert the surviving hook row makes it a true sync no-op.
     const second = await rebuildSessionOnce(db, session);
     assert.equal(second.rebuilt, 1, "precondition: the session rebuilt again");
     assert.deepEqual(
@@ -392,10 +310,6 @@ test("ISS-4606: the rebuild spares live-hook agent rows and still re-derives the
 });
 
 test("ISS-10644: the rebuild keeps hook events keyed to the main spine and to a re-minted subagent", async () => {
-  // The sweep's input is the purged subagent set MINUS the ids the reparse
-  // re-mints, so a stable-id subagent is deleted and re-created by the same
-  // phase and its hook-only events must ride through. Sweeping the whole purged
-  // set instead — the shape #7397 replaced — takes them.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss10644-retained-"));
   const db = await openTestDb(dir);
   const sessionId = "iss10644-retained";
@@ -444,10 +358,6 @@ test("ISS-10644: the rebuild keeps hook events keyed to the main spine and to a 
 });
 
 test("ISS-10644: the rebuild sweeps hook events keyed to a subagent the reparse drops", async () => {
-  // The other half of the same `agent_id IN (...)` arm: a terminal parser-
-  // namespace subagent the reparse no longer yields loses its `agents` row, so
-  // its events are left naming nothing. `events.agent_id` has no FK, so nothing
-  // else refuses the strand.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss10644-dropped-"));
   const db = await openTestDb(dir);
   const sessionId = "iss10644-dropped";
@@ -477,12 +387,6 @@ test("ISS-10644: the rebuild sweeps hook events keyed to a subagent the reparse 
   }
 });
 
-/**
- * Every column the live-hook spawner writes, so "survives unchanged" means the
- * whole hook-owned payload — `task` (the delegation prompt) and `metadata` (the
- * native subagent id `resolveNativeSubagentTranscriptPath` reads back) above
- * all — not just the row's continued existence.
- */
 async function readAgents(db: Db, sessionId: string) {
   const rows = await db.prisma.client.$queryRawUnsafe<
     {
@@ -542,12 +446,6 @@ async function readBaselines(db: Db, sessionId: string) {
   }));
 }
 
-/**
- * Store a `commit_sha_correlation` PR link, the shape the removed correlation
- * pass left on disk. A `git_commit` link on a commit artifact rides along as the
- * negative control: the re-parsed fixture yields no artifact refs, so the
- * parser-owned teardown must clear it.
- */
 async function seedCorrelationLink(db: Db): Promise<void> {
   await db.run(
     `INSERT INTO session_artifact_links
@@ -574,10 +472,6 @@ async function seedCorrelationLink(db: Db): Promise<void> {
   );
 }
 
-/**
- * Hook-only event types the importer never re-emits, plus a stale row of a
- * parser-owned type as the negative control.
- */
 async function seedHookEvents(db: Db): Promise<void> {
   let index = 0;
   for (const eventType of HOOK_EVENT_TYPES) {
@@ -599,17 +493,6 @@ async function seedHookEvents(db: Db): Promise<void> {
   );
 }
 
-/**
- * Put the PR row into its post-lifecycle-write shape on the row the import
- * already created.
- *
- * PLN-1535 M5: previously seeded through the desktop enrichment writer, which
- * this milestone deleted along with the rest of the dead local sweep. The
- * subject of these tests is the data-revision rebuild's preservation of
- * non-transcript columns, not who wrote them — so the fixture writes the same
- * columns directly, matching the COALESCE-preserve statement the deleted writer
- * issued, and every assertion below is unchanged.
- */
 async function seedEnrichedPullRequest(db: Db): Promise<void> {
   await db.run(
     `UPDATE pull_requests SET
@@ -625,7 +508,6 @@ async function seedEnrichedPullRequest(db: Db): Promise<void> {
   );
 }
 
-/** OTel-pushed rows — no transcript re-read can produce these. */
 async function seedClaudeCodeOtelRows(db: Db): Promise<void> {
   await db.run(
     `INSERT INTO ${ClaudeCodeOtelTableName.CostEvent} (id, session_id, model, cost_usd, observed_at, data_revision, created_at, updated_at)
@@ -688,7 +570,6 @@ async function snapshot(db: Db) {
   };
 }
 
-/** Leave the session behind `DATA_REVISION` and rebuild it from the same parse. */
 async function rebuildSessionOnce(db: Db, session: NormalizedSession) {
   await db.run(
     "UPDATE sessions SET data_revision = 1, status = 'inactive' WHERE id = $1",
@@ -706,12 +587,6 @@ async function rebuildSessionOnce(db: Db, session: NormalizedSession) {
   });
 }
 
-/**
- * Import a session carrying both subagent classes the ISS-5107 sweep separates —
- * one the reparse re-mints, one it does not — and key one event to each, plus one
- * to the main spine. Three classes, because the sweep's `agent_id IN (...)` list
- * has to include exactly one of them.
- */
 async function seedAgentKeyedEvents(db: Db, sessionId: string) {
   const session = makeSession({ sessionId, subagents: [PARSER_SUBAGENTS[0]] });
   const retainedAgentId = mintParserSubagentAgentIds(session).get(
@@ -723,8 +598,6 @@ async function seedAgentKeyedEvents(db: Db, sessionId: string) {
   const mainId = mainAgentId(sessionId);
   const droppedAgentId = `${sessionId}-parser-sub-dropped`;
   await db.importer.importSession(session, "claude");
-  // A terminal parser-namespace row the re-parsed fixture does not yield, so the
-  // phase purges it and the reparse never re-mints it.
   await db.run(
     `INSERT INTO agents (id, session_id, name, type, subagent_type, status, started_at, updated_at, parent_agent_id)
        VALUES ($1, $2, 'dropped', 'subagent', NULL, $3, $4, $4, $5)`,
@@ -752,11 +625,6 @@ async function seedAgentKeyedEvents(db: Db, sessionId: string) {
   return { session, mainId, retainedAgentId, droppedAgentId };
 }
 
-/**
- * The fixture's own events only. Filtering on the hook-only type keeps the
- * importer's re-derived rows — which carry agent ids of their own — out of the
- * read, so a changed re-derivation cannot move these assertions.
- */
 async function readAgentKeyedEvents(db: Db, sessionId: string) {
   const rows = await db.prisma.client.$queryRawUnsafe<
     { id: string; agent_id: string | null }[]

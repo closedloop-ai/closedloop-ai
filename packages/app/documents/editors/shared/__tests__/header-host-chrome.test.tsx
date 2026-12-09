@@ -9,10 +9,7 @@ function mount(hideHeaderBreadcrumbs = false) {
   const navigation = createMemoryNavigation();
   render(
     <NavigationProvider adapter={navigation.adapter}>
-      <DocumentHostProvider
-        hideHeaderBreadcrumbs={hideHeaderBreadcrumbs}
-        orgSlug="acme"
-      >
+      <DocumentHostProvider hideHeaderBreadcrumbs={hideHeaderBreadcrumbs}>
         <Header
           afterBreadcrumbs={<button type="button">Favorite</button>}
           breadcrumbs={[

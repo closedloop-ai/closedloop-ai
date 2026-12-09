@@ -10,21 +10,11 @@ import {
 } from "@repo/design-system/components/ui/drawer";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * A drawer component for React.
- */
 const meta: Meta<typeof Drawer> = {
   title: "Primitives v1.0/Overlays/Drawer",
   component: Drawer,
   tags: ["deprecated", "autodocs"],
   argTypes: {
-    // Both props are real `boolean`s (vaul's `Drawer.Root`), but this
-    // preview's global `controls.matchers.color` (`.storybook/preview.tsx`)
-    // matches any arg NAME ending in "background" or "color" regardless of
-    // its actual type, so left un-overridden both got auto-assigned a
-    // `color` swatch control — which the addon then rejects outright
-    // ("Control of type color only supports string") since the value is a
-    // boolean. Pinning the real control type here overrides the matcher.
     shouldScaleBackground: { control: "boolean" },
     setBackgroundColorOnScale: { control: "boolean" },
   },
@@ -61,7 +51,4 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the drawer.
- */
 export const Default: Story = { args: {} as never };

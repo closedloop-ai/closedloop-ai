@@ -1,8 +1,7 @@
-/** Launched Desktop proof for the lead-only Sessions pin and header hover paint. */
-
 import { LEADING_COLUMN_DATA_ID } from "@closedloop-ai/design-system/lib/grid-table-v2-rows.ts";
 import { expect, test } from "@playwright/test";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status.ts";
+import { LIST_LEAD_COLUMN_LABEL } from "@repo/app/shared/components/list-lead-column-label.ts";
 import {
   backgroundAlpha,
   hoverCellInPlace,
@@ -20,9 +19,10 @@ import {
 const ROW_NAME = "Pinned Desktop header fixture";
 const COLUMN_ALIGNMENT_TOLERANCE_PX = 1.5;
 const OWNER_RESIZE_HANDLE_NAME = /^Resize Owner column/;
-const LEAD_HEADER = "Session";
-const LEAD_RESIZE_HANDLE_NAME =
-  /^Resize Session column, \d+ pixels wide(, minimum)?, use arrow keys$/;
+const LEAD_HEADER = LIST_LEAD_COLUMN_LABEL;
+const LEAD_RESIZE_HANDLE_NAME = new RegExp(
+  String.raw`^Resize ${LIST_LEAD_COLUMN_LABEL} column, \d+ pixels wide(, minimum)?, use arrow keys$`
+);
 
 test("Desktop Sessions keeps the lead-only header opaque over a scrolling Owner column", async () => {
   test.setTimeout(300_000);
@@ -33,9 +33,7 @@ test("Desktop Sessions keeps the lead-only header opaque over a scrolling Owner 
     await withSeededSessionsV2List(
       dirs,
       {
-        featureFlags: {
-          "grid-table-v2": true,
-        },
+        featureFlags: {},
         readyRowName: ROW_NAME,
         sessions: [
           {
@@ -69,10 +67,6 @@ test("Desktop Sessions keeps the lead-only header opaque over a scrolling Owner 
         const scrollBand = panel.getByTestId(SCROLL_BAND_TEST_ID);
         await expect(ownerResizeHandle).toBeVisible();
 
-        // ISS-11931: the lead header's only control is its resize handle, and
-        // Chromium used to append that handle's name to the header's, so the
-        // exact lookup above found nothing. The header is named "Session" alone
-        // and the handle keeps its own full name.
         await expect(leadHeader).toHaveCount(1);
         await expect(leadHeader).toHaveAccessibleName(LEAD_HEADER);
         await expect(leadHeader).toHaveAttribute(

@@ -24,7 +24,6 @@ import {
 import { onboardingKeys } from "../../onboarding/hooks/use-onboarding";
 import { useApiClient } from "../../shared/api/use-api-client";
 
-// Query keys
 export const organizationKeys = {
   all: ["organizations"] as const,
   lists: () => [...organizationKeys.all, "list"] as const,
@@ -33,19 +32,6 @@ export const organizationKeys = {
   members: () => [...organizationKeys.all, "members"] as const,
   membersSource: () => [...organizationKeys.all, "members-source"] as const,
 };
-
-// Queries
-export function useOrganizations(
-  options?: Omit<UseQueryOptions<Organization[]>, "queryKey" | "queryFn">
-) {
-  const apiClient = useApiClient();
-
-  return useQuery({
-    queryKey: organizationKeys.lists(),
-    queryFn: () => apiClient.get<Organization[]>("/organizations"),
-    ...options,
-  });
-}
 
 export function useOrganization(
   id: string,
@@ -61,7 +47,6 @@ export function useOrganization(
   });
 }
 
-// Mutations
 export function useUpdateOrganization() {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
@@ -80,13 +65,6 @@ export function useUpdateOrganization() {
   });
 }
 
-/**
- * Invite teammates into the caller's current organization ("Invite your team",
- * PRD-532 §5.4). Mints real Clerk org invitations via the BFF route
- * `POST /organizations/invitations`; on accept, the Clerk membership webhook
- * syncs a durable MEMBER into the existing org. Shared by the web onboarding
- * invite step and the desktop sidebar affordance.
- */
 export function useInviteMembers() {
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -97,27 +75,15 @@ export function useInviteMembers() {
         "/organizations/invitations",
         input
       ),
-    // The onboarding checklist's invite row completes off a server-side record
-    // of the send, so the status has to be re-read once one lands — otherwise
-    // the row stays unticked behind a five-minute `staleTime`. Invalidated, not
-    // written: this response carries per-email invite outcomes, not a status.
+
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: onboardingKeys.all });
     },
-    // Both callers (the invite dialog and the onboarding step) run their own
-    // `catch { toast.error(...) }` — the step also captures analytics — so opt
-    // out of the global mutation error toast to avoid double-toasting failures.
+
     meta: { suppressDefaultErrorToast: true },
   });
 }
 
-/**
- * ISS-12135: the caller's whole organization roster (`GET /organizations/members`),
- * with its pages followed to the end so a long roster is never cut at the
- * server's page size. A roster that cannot be read to the end (past the
- * server's offset bound, or an empty page that still claims more) fails rather
- * than returning part of it as the whole.
- */
 export function useOrganizationMembers(
   options?: Omit<
     UseQueryOptions<OrganizationMemberSummary[]>,
@@ -152,13 +118,6 @@ export function useOrganizationMembers(
   });
 }
 
-/**
- * ISS-12135: where the roster comes from, as the API decides it, read from a
- * one-row page (`GET /organizations/members?limit=1`), a request every API
- * version accepts. `null` when the page carries no `source`, as an API from
- * before the field answers. Fixed for the life of a deployment, so it is read
- * once.
- */
 export function useOrganizationMembersSource(
   options?: Omit<
     UseQueryOptions<OrganizationMembersSource | null>,
@@ -180,5 +139,4 @@ export function useOrganizationMembersSource(
   });
 }
 
-/** The smallest page the roster read accepts, which every API version serves. */
 const MEMBERS_SOURCE_PAGE_LIMIT = 1;

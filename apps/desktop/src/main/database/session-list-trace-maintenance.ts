@@ -1,10 +1,3 @@
-/**
- * @file session-list-trace-maintenance.ts
- * @description Bounded, resumable repair of the Desktop Sessions-list trace
- * projection. A page holds only session ids; each missing revision is rebuilt
- * and committed independently before the cursor advances.
- */
-
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import type { DesktopPrisma, DesktopPrismaReader } from "./prisma-client.js";
 import { buildSessionListTraceProjection } from "./session-list-trace-builder.js";
@@ -30,7 +23,6 @@ export type SessionListTraceRepairPage = {
   scanned: number;
 };
 
-/** Repair one keyset page, committing each derived row as its resume marker. */
 export async function repairSessionListTraceProjectionPage(
   prisma: DesktopPrisma,
   afterSessionId: string | null,
@@ -103,7 +95,6 @@ export async function repairSessionListTraceProjectionPage(
   };
 }
 
-/** Drain the corpus in bounded keyset pages without retaining prior ids. */
 export async function backfillSessionListTraceProjections(
   prisma: DesktopPrisma,
   options: {

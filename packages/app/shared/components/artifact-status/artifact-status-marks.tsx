@@ -1,37 +1,46 @@
 "use client";
 
+import { ArtifactStatusVocabulary } from "@repo/api/src/types/artifact-status-contract";
 import type { ArtifactStatusRowProps } from "@repo/app/shared/lib/artifact-status-view-contract";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
 import { Badge } from "@repo/design-system/components/ui/badge";
 import { StatusAppearanceIcon } from "@repo/design-system/components/ui/status-icon-primitives";
-import { ToneLabel } from "@repo/design-system/components/ui/tone-label";
+import {
+  ToneLabel,
+  toneTextClass,
+} from "@repo/design-system/components/ui/tone-label";
+import { cn } from "@repo/design-system/lib/utils";
+import { useContext } from "react";
+import { ArtifactStatusCellTruncation } from "./artifact-status-cell-truncation";
 import type { ArtifactStatusPresentation } from "./artifact-status-presentation";
 import { useArtifactStatusPresentation } from "./artifact-status-presentation";
 
-/**
- * The five variants that depict ONE ARTIFACT's status and only read it.
- *
- * One component for all five rather than five exported components, so the
- * ISS-9560 gate is read once at the swap and the five renderers below are pure
- * functions of an already-resolved {@link ArtifactStatusPresentation}. They
- * cannot answer the same question differently.
- *
- * Every variant states the status WORD (UAS-007, WCAG 1.4.1). Which ELEMENT
- * states it is the whole difference between `icon` and the other four: `icon`
- * has no visible text, so the glyph carries the name; everywhere else the word
- * is visible, so the glyph is `aria-hidden` and the accessibility tree holds
- * exactly one statement rather than two.
- */
 export function ArtifactStatusMark({ variant, view }: ArtifactStatusRowProps) {
-  const presentation = useArtifactStatusPresentation(view);
+  return (
+    <ArtifactStatusPresentationMark
+      presentation={useArtifactStatusPresentation(view)}
+      variant={variant}
+      vocabulary={view.vocabulary}
+    />
+  );
+}
 
+export function ArtifactStatusPresentationMark({
+  presentation,
+  variant,
+  vocabulary,
+}: ArtifactStatusMarkProps &
+  Readonly<{
+    variant: ArtifactStatusRowProps["variant"];
+    vocabulary: ArtifactStatusVocabulary;
+  }>) {
   switch (variant) {
     case ArtifactStatusVariant.Display:
       return <DisplayMark presentation={presentation} />;
     case ArtifactStatusVariant.Icon:
       return <IconMark presentation={presentation} />;
     case ArtifactStatusVariant.Badge:
-      return <BadgeMark presentation={presentation} />;
+      return <BadgeMark presentation={presentation} vocabulary={vocabulary} />;
     case ArtifactStatusVariant.CompactCell:
       return <CompactCellMark presentation={presentation} />;
     case ArtifactStatusVariant.DetailField:
@@ -47,11 +56,16 @@ type ArtifactStatusMarkProps = Readonly<{
   presentation: ArtifactStatusPresentation;
 }>;
 
-/** Glyph beside the word — the general-purpose read-only rendering. */
 function DisplayMark({ presentation }: ArtifactStatusMarkProps) {
   const { description, mark } = presentation;
+  const truncating = useContext(ArtifactStatusCellTruncation);
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5",
+        truncating && "min-w-0 max-w-full"
+      )}
+    >
       <StatusAppearanceIcon
         appearance={mark.appearance}
         aria-hidden="true"
@@ -66,7 +80,6 @@ function DisplayMark({ presentation }: ArtifactStatusMarkProps) {
   );
 }
 
-/** The glyph alone, so its accessible name is the only statement of the value. */
 function IconMark({ presentation }: ArtifactStatusMarkProps) {
   const { accessibleName, mark } = presentation;
   return (
@@ -78,37 +91,40 @@ function IconMark({ presentation }: ArtifactStatusMarkProps) {
   );
 }
 
-/**
- * The filled pill.
- *
- * `Badge` and not `Chip`: `ArtifactStatusTone` IS `Badge`'s variant union
- * (`ToneLabelVariant = NonNullable<BadgeProps["variant"]>`), so a registry tone
- * passes straight through. `Chip`'s union is narrower — it carries no `ai`,
- * which `issue.triage` draws — so routing through it would need a second
- * tone map beside the registry.
- */
-function BadgeMark({ presentation }: ArtifactStatusMarkProps) {
+function BadgeMark({
+  presentation,
+  vocabulary,
+}: ArtifactStatusMarkProps & { vocabulary: ArtifactStatusVocabulary }) {
   const { accessibleName, description, detailLabel, mark, rootLabel } =
     presentation;
+  // ISS-14491 (2026-11-30 ruling): keep the new Session badge text color everywhere.
+  const labelTone =
+    vocabulary === ArtifactStatusVocabulary.Session
+      ? toneTextClass(mark.tone)
+      : undefined;
   return (
-    <Badge aria-label={accessibleName} title={description} variant={mark.tone}>
+    <Badge
+      aria-label={accessibleName}
+      className={labelTone}
+      title={description}
+      variant={mark.tone}
+    >
       {rootLabel}
       {detailLabel ? ` · ${detailLabel}` : null}
     </Badge>
   );
 }
 
-/**
- * The dense grid cell: root mark and word, then optional owned detail.
- *
- * The cell keeps the universal root visible even when a vocabulary supplies a
- * more specific word. Its supported column minimum is owned beside this
- * component so callers cannot restore a width that clips a valid value.
- */
 function CompactCellMark({ presentation }: ArtifactStatusMarkProps) {
   const { description, mark } = presentation;
+  const truncating = useContext(ArtifactStatusCellTruncation);
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 whitespace-nowrap",
+        truncating ? "min-w-0 max-w-full" : "shrink-0"
+      )}
+    >
       <StatusAppearanceIcon
         appearance={mark.appearance}
         aria-hidden="true"
@@ -123,7 +139,6 @@ function CompactCellMark({ presentation }: ArtifactStatusMarkProps) {
   );
 }
 
-/** {@link DisplayMark} at the scale a detail page's field reads at. */
 function DetailFieldMark({ presentation }: ArtifactStatusMarkProps) {
   const { description, mark } = presentation;
   return (
@@ -149,9 +164,16 @@ function ArtifactStatusRowLabels({
   title,
 }: ArtifactStatusMarkProps & Readonly<{ className?: string; title?: string }>) {
   const { detailLabel, mark, rootLabel } = presentation;
+  const truncating = useContext(ArtifactStatusCellTruncation);
+  const labelClassName = cn(truncating && "min-w-0", className);
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-      <ToneLabel className={className} title={title} variant={mark.tone}>
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 whitespace-nowrap",
+        truncating ? "min-w-0" : "shrink-0"
+      )}
+    >
+      <ToneLabel className={labelClassName} title={title} variant={mark.tone}>
         {rootLabel}
       </ToneLabel>
       {detailLabel ? (
@@ -159,7 +181,7 @@ function ArtifactStatusRowLabels({
           <span aria-hidden="true" className="text-muted-foreground text-xs">
             ·
           </span>
-          <ToneLabel className={className} variant={mark.tone}>
+          <ToneLabel className={labelClassName} variant={mark.tone}>
             {detailLabel}
           </ToneLabel>
         </>
@@ -168,7 +190,6 @@ function ArtifactStatusRowLabels({
   );
 }
 
-/** Render the canonical glyph-and-word mark from an already-resolved presentation. */
 export function ArtifactStatusDisplayMark({
   presentation,
 }: ArtifactStatusMarkProps) {

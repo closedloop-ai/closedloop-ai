@@ -15,13 +15,13 @@ import { BranchPushContributionSource } from "@repo/api/src/types/branch-push-co
 import { GitHubActorType } from "@repo/api/src/types/github-actor";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
+import { v7 as uuidv7 } from "uuid";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createCommittedTestOrganizationTracker,
   createTestSessionDetail,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
-import { chunksOf } from "@/lib/chunks-of";
 import { COLLABORATOR_READ_MAX_RESPONSE_BYTES } from "./read-budget";
 import { artifactCollaboratorsService } from "./service";
 
@@ -55,44 +55,47 @@ describe.skipIf(!keys().DATABASE_URL)("collaborator read admission", () => {
         })),
       });
     });
+    // One `INSERT … unnest` per table, not chunked `createMany` (ISS-15049):
+    // with createMany this seed took 13.5 s at 5-min load 14, and the case
+    // passed its 30 s test timeout at 17–19.
     const rows = artifactIds.flatMap((branchArtifactId, branchIndex) =>
       Array.from({ length: 250 }, (_, index) => ({
         branchArtifactId,
-        branchIndex,
-        index,
+        number: branchIndex * 250 + index + 1,
+        sourceEventId: `event-${index}`,
       }))
     );
-    for (const chunk of chunksOf(rows, 1000)) {
-      await withDb((db) =>
-        db.pullRequestDetail.createMany({
-          data: chunk.map(({ branchArtifactId, branchIndex, index }) => ({
-            organizationId,
-            branchArtifactId,
-            repositoryFullName: "acme/app",
-            number: branchIndex * 250 + index + 1,
-            authorProviderUserId: "123",
-            authorActorType: GitHubActorType.User,
-            authorLogin: "reported-author",
-          })),
-        })
-      );
-      await withDb((db) =>
-        db.branchPushContribution.createMany({
-          data: chunk.map(({ branchArtifactId, index }) => ({
-            organizationId,
-            branchArtifactId,
-            repositoryFullName: "acme/app",
-            refName: `budget-${branchArtifactId}`,
-            source: BranchPushContributionSource.GraphqlPush,
-            sourceEventId: `event-${index}`,
-            beforeSha: "a".repeat(40),
-            afterSha: "b".repeat(40),
-            providerUserId: "456",
-            actorType: GitHubActorType.User,
-          })),
-        })
-      );
-    }
+    const branchArtifactIds = rows.map((row) => row.branchArtifactId);
+    await withDb(
+      (db) => db.$executeRaw`
+        INSERT INTO pull_request_detail (
+          organization_id, branch_artifact_id, repository_full_name, number,
+          author_provider_user_id, author_actor_type, author_login
+        )
+        SELECT ${organizationId}::uuid, seed.branch_artifact_id, 'acme/app',
+          seed.number, '123', ${GitHubActorType.User}, 'reported-author'
+        FROM unnest(
+          ${branchArtifactIds}::uuid[],
+          ${rows.map((row) => row.number)}::int[]
+        ) AS seed(branch_artifact_id, number)`
+    );
+    await withDb(
+      (db) => db.$executeRaw`
+        INSERT INTO branch_push_contributions (
+          id, organization_id, branch_artifact_id, repository_full_name,
+          ref_name, source, source_event_id, before_sha, after_sha,
+          provider_user_id, actor_type
+        )
+        SELECT seed.id, ${organizationId}::uuid, seed.branch_artifact_id,
+          'acme/app', 'budget-' || seed.branch_artifact_id,
+          ${BranchPushContributionSource.GraphqlPush}, seed.source_event_id,
+          ${"a".repeat(40)}, ${"b".repeat(40)}, '456', ${GitHubActorType.User}
+        FROM unnest(
+          ${rows.map(() => uuidv7())}::uuid[],
+          ${branchArtifactIds}::uuid[],
+          ${rows.map((row) => row.sourceEventId)}::text[]
+        ) AS seed(id, branch_artifact_id, source_event_id)`
+    );
     const materialize = vi.spyOn(artifactCollaboratorsService, "readBatch");
     await expect(
       artifactCollaboratorsService.readBoundedBatch(organizationId, {
@@ -181,19 +184,26 @@ describe.skipIf(!keys().DATABASE_URL)("collaborator read admission", () => {
         metadataActivityCoverageStartedAt: new Date(),
       });
       artifactIds.push(artifactId);
-      await withDb((db) =>
-        db.artifactActivityEvent.createMany({
-          data: Array.from({ length: 1000 }, () => ({
-            organizationId,
-            artifactId,
-            actorType: ArtifactActivityActorType.User,
-            actorId: user.id,
-            action: ArtifactActivityAction.StatusChange,
-            after: {},
-          })),
-        })
-      );
     }
+    // One `INSERT … unnest`, not 50 `createMany` (ISS-15049): with createMany
+    // this seed took 9.0 s at 5-min load 14, and the case passed its 30 s test
+    // timeout at 17–19.
+    const events = artifactIds.flatMap((artifactId) =>
+      Array.from({ length: 1000 }, () => artifactId)
+    );
+    await withDb(
+      (db) => db.$executeRaw`
+        INSERT INTO artifact_activity_events (
+          id, organization_id, artifact_id, actor_type, actor_id, action, after
+        )
+        SELECT seed.id, ${organizationId}::uuid, seed.artifact_id,
+          ${ArtifactActivityActorType.User}, ${user.id},
+          ${ArtifactActivityAction.StatusChange}, '{}'::jsonb
+        FROM unnest(
+          ${events.map(() => uuidv7())}::uuid[],
+          ${events}::uuid[]
+        ) AS seed(id, artifact_id)`
+    );
     const materialize = vi.spyOn(artifactCollaboratorsService, "readBatch");
     await expect(
       artifactCollaboratorsService.readBoundedBatch(organizationId, {
@@ -228,8 +238,6 @@ describe.skipIf(!keys().DATABASE_URL)("collaborator read admission", () => {
     expect(returnedIds).toEqual(artifactIds);
   });
 
-  // ISS-11589 ruling (2026-10-12): "We want deleted branches, in the list and in
-  // the metrics card. Active branches is the only exception."
   it("serves a soft-deleted Branch and omits missing-detail and foreign ones through the public read", async () => {
     const organizationId = await tracker.create();
     const foreignOrganizationId = await tracker.create();

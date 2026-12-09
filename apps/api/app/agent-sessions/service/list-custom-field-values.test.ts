@@ -18,6 +18,13 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
+});
+
 vi.mock("@repo/observability/telemetry/metrics", async () => {
   const { telemetryModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
@@ -67,13 +74,6 @@ describe("agent session list custom-field projection", () => {
           entityType: CustomFieldEntityType.Session,
           entityId: { in: [FIRST_SESSION_ID, SECOND_SESSION_ID] },
           organizationId: "org-1",
-          // davetho review cid 3884188153. The predicate widened DELIBERATELY:
-          // the read now also requires the DEFINITION to declare Session, so a
-          // Document-only field's stray Session row stays quarantined instead
-          // of appearing the moment an admin attaches that field. Asserted as an
-          // exact `where` rather than a partial match, because a filter this
-          // whole projection's correctness rests on must fail loudly if a later
-          // edit drops it.
           customField: {
             OR: [
               { entityTypes: { has: CustomFieldEntityType.Session } },

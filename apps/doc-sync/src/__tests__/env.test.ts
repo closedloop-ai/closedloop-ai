@@ -36,6 +36,9 @@ const OIDC_PROJECT_ID = "DOC_SYNC_INTERNAL_OIDC_PROJECT_ID";
 const OIDC_ENVIRONMENT = "DOC_SYNC_INTERNAL_OIDC_ENVIRONMENT";
 const ECS_METADATA = "ECS_CONTAINER_METADATA_URI_V4";
 const CALLBACK_URL = "DOC_SYNC_CALLBACK_URL";
+const STS_ROLE_ARNS = "DOC_SYNC_INTERNAL_STS_ROLE_ARNS";
+const API_ECS_ROLE =
+  "arn:aws:iam::123456789012:role/ecs/example-stage-api-ecs-task";
 const OIDC_KEYS = [
   OIDC_ISSUER,
   OIDC_AUDIENCE,
@@ -52,7 +55,6 @@ const PUBLIC_KEYS_JSON = JSON.stringify({
   }),
 });
 
-/** The five internal OIDC keys, every one required whatever the auth mode. */
 const INTERNAL_OIDC: Record<string, string> = {
   [OIDC_ISSUER]: OIDC_CONFIG.issuer,
   [OIDC_AUDIENCE]: OIDC_CONFIG.audience,
@@ -61,7 +63,6 @@ const INTERNAL_OIDC: Record<string, string> = {
   [OIDC_ENVIRONMENT]: OIDC_CONFIG.environment,
 };
 
-/** Every key password auth needs, so a case only states what it changes. */
 const PASSWORD_PG: Record<string, string> = {
   ...INTERNAL_OIDC,
   [PG_AUTH]: DocSyncPgAuth.Password,
@@ -82,11 +83,11 @@ const IAM_PG: Record<string, string> = {
   [TOKEN_KEYS]: PUBLIC_KEYS_JSON,
 };
 
-/** The auth half of a parsed env: keys by kid, and no browser origin allowed. */
 const DEFAULT_AUTH = {
   tokenPublicKeys: expect.any(Map),
   allowedOrigins: [],
   internalOidc: OIDC_CONFIG,
+  spike: { arm: "off" },
 };
 
 const PASSWORD_PG_CONFIG = {
@@ -330,6 +331,89 @@ describe("parseDocSyncEnv", () => {
     expect(
       issueKeys({ ...IAM_PG, [CALLBACK_URL]: "ftp://api.example.com" })
     ).toEqual([CALLBACK_URL]);
+  });
+});
+
+describe("parseDocSyncEnv's STS allow-list (ISS-13108)", () => {
+  it("leaves the STS path off while DOC_SYNC_INTERNAL_STS_ROLE_ARNS is unset or blank", () => {
+    expect(parseDocSyncEnv(IAM_PG).internalSts).toBeUndefined();
+    expect(
+      parseDocSyncEnv({ ...IAM_PG, [STS_ROLE_ARNS]: " " }).internalSts
+    ).toBeUndefined();
+  });
+
+  it("reads the allow-list with AWS_REGION", () => {
+    expect(
+      parseDocSyncEnv({ ...IAM_PG, [STS_ROLE_ARNS]: API_ECS_ROLE }).internalSts
+    ).toEqual({ allowedRoleArns: [API_ECS_ROLE], region: "us-east-1" });
+  });
+
+  it("names the key for an entry that is not a role ARN, and AWS_REGION when it is unset", () => {
+    expect(
+      issueKeys({ ...IAM_PG, [STS_ROLE_ARNS]: `${API_ECS_ROLE},api-ecs` })
+    ).toEqual([STS_ROLE_ARNS]);
+    expect(
+      issueKeys({ ...PASSWORD_PG, [STS_ROLE_ARNS]: API_ECS_ROLE })
+    ).toEqual([REGION]);
+  });
+
+  it("still requires every OIDC key while the allow-list is set", () => {
+    const { [OIDC_AUDIENCE]: _unset, ...withoutAudience } = IAM_PG;
+
+    expect(
+      issueKeys({ ...withoutAudience, [STS_ROLE_ARNS]: API_ECS_ROLE })
+    ).toEqual([OIDC_AUDIENCE]);
+  });
+});
+
+describe("parseDocSyncEnv's internal local keys (PLN-2296 D1)", () => {
+  const LOCAL_KEYS = "DOC_SYNC_INTERNAL_LOCAL_PUBLIC_KEYS";
+  const ON_ECS = { [ECS_METADATA]: "http://169.254.170.2/v4" };
+
+  function issuesOf(source: Record<string, string | undefined>) {
+    try {
+      parseDocSyncEnv(source);
+    } catch (error) {
+      if (error instanceof EnvValidationError) {
+        return error.issues;
+      }
+      throw error;
+    }
+    return [];
+  }
+
+  it("leaves them off while DOC_SYNC_INTERNAL_LOCAL_PUBLIC_KEYS is unset or blank", () => {
+    expect(parseDocSyncEnv(PASSWORD_PG).internalLocalKeys).toBeUndefined();
+    expect(
+      parseDocSyncEnv({ ...PASSWORD_PG, [LOCAL_KEYS]: " " }).internalLocalKeys
+    ).toBeUndefined();
+  });
+
+  it("reads them by kid off ECS", () => {
+    const keys = parseDocSyncEnv({
+      ...PASSWORD_PG,
+      [LOCAL_KEYS]: PUBLIC_KEYS_JSON,
+    }).internalLocalKeys;
+
+    expect([...(keys?.keys() ?? [])]).toEqual([KID]);
+  });
+
+  it("refuses them on ECS, naming the key", () => {
+    expect(
+      issueKeys({ ...IAM_PG, ...ON_ECS, [LOCAL_KEYS]: PUBLIC_KEYS_JSON })
+    ).toEqual([LOCAL_KEYS]);
+    expect(issueKeys({ ...IAM_PG, ...ON_ECS })).toEqual([]);
+  });
+
+  it("refuses a value that is not a public-key map with an issue naming the key", () => {
+    const issues = issuesOf({
+      ...PASSWORD_PG,
+      [LOCAL_KEYS]: JSON.stringify({ [KID]: "not a pem" }),
+    });
+
+    expect(issues.map((issue) => issue.key)).toEqual([LOCAL_KEYS]);
+    expect(issues[0]?.message).toContain(LOCAL_KEYS);
+    expect(issues[0]?.message).not.toContain(TOKEN_KEYS);
   });
 });
 

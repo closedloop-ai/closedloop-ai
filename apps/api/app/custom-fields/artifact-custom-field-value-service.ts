@@ -1,3 +1,4 @@
+import { githubNativeProjectFieldService } from "@/app/integrations/github/issue-sync/project-field-mutation-service";
 import "server-only";
 
 import {
@@ -5,9 +6,9 @@ import {
   ArtifactFieldEditOutcome,
   type ArtifactFieldEditReceiptContext,
 } from "@repo/api/src/types/artifact-field-edit-receipt";
-import type {
+import {
   CustomFieldEntityType,
-  CustomFieldValueDetail,
+  type CustomFieldValueDetail,
 } from "@repo/api/src/types/custom-field";
 import type { Result } from "@repo/api/src/types/result";
 import { type TransactionClient, withDb } from "@repo/database";
@@ -33,14 +34,9 @@ export type ArtifactCustomFieldEntityType = Exclude<
 export type ArtifactCustomFieldWriteContext = {
   actor: ActivityActor;
   receipt?: ArtifactFieldEditReceiptContext;
-  /**
-   * Set when the write joins a caller's transaction: the analytics event is
-   * handed here so the caller emits it only after that transaction commits.
-   */
   deferEffect?: (effect: () => void) => void;
 };
 
-/** A set value, and whether its stored value moved. */
 export type ArtifactCustomFieldSetOutcome = {
   value: CustomFieldValueDetail;
   changed: boolean;
@@ -63,11 +59,9 @@ type ClearArtifactCustomFieldValueParams = {
   context: ArtifactCustomFieldWriteContext;
 };
 
-/** Owns atomic artifact custom-field mutations and their value-safe analytics. */
 export const artifactCustomFieldValueService = {
   async set(
     params: SetArtifactCustomFieldValueParams,
-    /** Runs on the value write's transaction once it stored (ISS-12552). */
     recordWrite?: RecordWriteInTransaction<{ changed: boolean }>
   ): Promise<
     Result<ArtifactCustomFieldSetOutcome, ArtifactCustomFieldValueError>
@@ -76,8 +70,6 @@ export const artifactCustomFieldValueService = {
     try {
       write = await writeArtifactCustomFieldValue(params, recordWrite);
     } catch (error) {
-      // The reference-row FK race is classified only after `withDb.tx` rejects,
-      // so the value upsert has rolled back before the caller receives a 400.
       if (error instanceof InvalidReferenceTargetError) {
         return {
           ok: false,
@@ -105,13 +97,8 @@ export const artifactCustomFieldValueService = {
     };
   },
 
-  /** Clear one artifact custom field and report whether a value was removed. */
   async clear(
     params: ClearArtifactCustomFieldValueParams,
-    /**
-     * Runs on the clear's transaction when the artifact is the caller's
-     * (ISS-12552); clearing on an unknown artifact writes nothing.
-     */
     recordWrite?: RecordWriteInTransaction<{ changed: boolean }>
   ): Promise<{ changed: boolean }> {
     const changed = await withDb.tx(async (tx) => {
@@ -131,6 +118,17 @@ export const artifactCustomFieldValueService = {
         );
       if (found) {
         await recordWrite?.(tx, { changed: deletedCount > 0 });
+        if (
+          deletedCount > 0 &&
+          params.entityType === CustomFieldEntityType.Document
+        ) {
+          await githubNativeProjectFieldService.enqueueValue(
+            params.organizationId,
+            params.context.actor.userId,
+            params.fieldId,
+            params.entityId
+          );
+        }
       }
       return { changed: deletedCount > 0, beforePresent: before !== null };
     });
@@ -168,6 +166,14 @@ function writeArtifactCustomFieldValue(
       customFieldValueFingerprint(before) !==
       customFieldValueFingerprint(after);
     await recordWrite?.(tx, { changed });
+    if (changed && params.entityType === CustomFieldEntityType.Document) {
+      await githubNativeProjectFieldService.enqueueValue(
+        params.organizationId,
+        params.context.actor.userId,
+        params.fieldId,
+        params.entityId
+      );
+    }
     return {
       ok: true as const,
       value: {

@@ -69,7 +69,6 @@ import { githubService } from "@/app/integrations/github/service";
 const ORG_ID = "org-1";
 const MALFORMED = ["org/repo/extra", "badformat", "org/", "/repo"];
 
-/** Seed the one row both read methods look up before they parse its name. */
 function mockRepositoryRow(fullName: string): void {
   mockWithDbCall({
     gitHubInstallationRepository: {
@@ -89,13 +88,6 @@ function mockRepositoryRow(fullName: string): void {
   });
 }
 
-/**
- * Both read methods must reject a name that is not exactly `owner/repo` BEFORE
- * any provider call — truncating `org/repo/extra` to `org/repo` would return a
- * different repository's branches or pull requests under this repository's id.
- * These assertions live beside the helper rather than in `service.test.ts` so
- * that suite stays byte-identical to its base (ISS-7548).
- */
 describe("githubService repository-identity wiring (ISS-7548)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -120,7 +112,7 @@ describe("githubService repository-identity wiring (ISS-7548)", () => {
       mockRepositoryRow(fullName);
 
       await expect(
-        githubService.getPullRequests("repo-1", ORG_ID, null)
+        githubService.getPullRequests("repo-1", ORG_ID)
       ).rejects.toThrow("Invalid repository fullName format");
       expect(mockGetRepositoryPullRequests).not.toHaveBeenCalled();
       expect(mockGetInstallationOctokit).not.toHaveBeenCalled();

@@ -1,37 +1,11 @@
 // @vitest-environment node
 
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import type { ClerkMiddlewareAuth } from "@repo/auth/server";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-4570 — the redirect STATUS each proxy redirect kind emits, driven through
- * the real resolver.
- *
- * FEA-3955 specced the `/features/*` alias as a **permanent** redirect (since
- * ISS-12855 its detail form lands on `/documents/:slug`); the proxy issued 302 for every redirect it resolved. The status is
- * not cosmetic: a permanent redirect is cached by browsers, often indefinitely,
- * so it may only be used on a target that is a pure function of the URL.
- *
- * That is what splits the two kinds tested here, and why the fix could not be a
- * one-character edit at the `NextResponse.redirect` call:
- *
- *  - The `/features` alias on an ALREADY org-scoped path (`/acme/features/X` →
- *    `/acme/documents/X`) resolves identically for every caller. Permanent.
- *  - Everything else the resolver does — injecting the missing `/{orgSlug}`
- *    prefix, the empty-search forward, the retired-route forwards — depends on
- *    who is asking. A cached permanent redirect would pin one user's org prefix
- *    onto a URL every other user shares. Temporary.
- *
- * Unlike `proxy-middleware-order.test.ts`, this suite does NOT mock
- * `@/lib/app-route-redirects`: the whole point is to pin the status the real
- * resolver + real proxy produce together, so neither half can drift alone.
- */
-
-// The proxy's own middleware stages are stubbed so the chain runs without the
-// real Clerk / Nosecone / PostHog runtimes. The redirect decision under test is
-// left entirely to production code.
 vi.mock("@repo/security/proxy", () => ({
   noseconeOptions: {},
   securityMiddleware: () => () => Promise.resolve(new Response(null)),
@@ -51,8 +25,8 @@ vi.mock("@/lib/content-security-policy", () => ({
   shouldEnableContentSecurityPolicy: () => false,
 }));
 
-vi.mock("@/lib/engineer/electron-probe", () => ({
-  getPossibleElectronHostnames: () => [],
+vi.mock("@repo/shared-platform/gateway-probe", () => ({
+  getPossibleGatewayHostnames: () => [],
 }));
 
 vi.mock("@/env", () => ({
@@ -65,7 +39,6 @@ vi.mock("@/env", () => ({
   },
 }));
 
-// Imported after the mocks are registered.
 import { RedirectStatus } from "@/lib/app-route-redirects";
 import proxyMiddleware from "@/proxy";
 
@@ -79,11 +52,6 @@ const runProxy = proxyMiddleware as unknown as ProxyCallback;
 const ORG = "acme";
 const ORIGIN = "http://localhost:3000";
 
-/**
- * Minimal NextRequest stand-in. proxy.ts reads `nextUrl.pathname` /
- * `nextUrl.searchParams` and clones `nextUrl` before reassigning `.pathname`,
- * so `clone()` must yield a real mutable URL.
- */
 function makeRequest(url: string): NextRequest {
   const parsed = new URL(url, ORIGIN);
   return {
@@ -94,7 +62,6 @@ function makeRequest(url: string): NextRequest {
       clone: () => new URL(parsed),
     },
     headers: new Headers({ host: "localhost:3000" }),
-    // The proxy reads the PLN-2118 desktop run cookie; these requests carry none.
     cookies: { get: () => undefined },
   } as unknown as NextRequest;
 }
@@ -128,8 +95,6 @@ describe("ISS-4570 — the /features alias redirects permanently", () => {
     expect(location.pathname).toBe("/acme/documents/ISS-6");
   });
 
-  // 308, not 301: 301 permits a client to rewrite the method to GET, and this
-  // alias fronts a whole route subtree rather than one GET page.
   it("preserves the deep-link query the compat window exists for", async () => {
     const { status, location } = await redirectOf(
       "/acme/features/ISS-6?version=3"
@@ -195,10 +160,6 @@ describe("ISS-12855 — legacy document detail prefixes redirect to /documents",
 });
 
 describe("ISS-4570 — every caller-dependent redirect stays temporary", () => {
-  // The composite case, and the reason the status could not simply be changed
-  // at the `NextResponse.redirect` call: this URL renames AND acquires the
-  // caller's org prefix. `/features/ISS-6` is one URL shared by every user, so a
-  // cached 308 would send the next org's members to `/acme/...`.
   it("emits 302 when the rename also injects the caller's org prefix", async () => {
     const { status, location } = await redirectOf("/features/ISS-6");
 
@@ -206,8 +167,6 @@ describe("ISS-4570 — every caller-dependent redirect stays temporary", () => {
     expect(location.pathname).toBe("/acme/documents/ISS-6");
   });
 
-  // Same URL, no active org: it resolves to a DIFFERENT target than the case
-  // above, which is exactly what makes the pair uncacheable.
   it("emits 302 for that same URL with no active org", async () => {
     const { status, location } = await redirectOf("/features/ISS-6", null);
 
@@ -233,6 +192,37 @@ describe("ISS-4570 — every caller-dependent redirect stays temporary", () => {
     const { status, location } = await redirectOf("/acme/search");
 
     expect(status).toBe(RedirectStatus.Temporary);
-    expect(location.pathname).toBe("/acme/my-tasks");
+    expect(location.pathname).toBe(`/acme${MY_ARTIFACTS_NAV_PATH}`);
+  });
+});
+
+describe("ISS-14869 — /my-tasks forwards to /my-artifacts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("emits a 302 to the org-scoped My Artifacts route", async () => {
+    const { status, location } = await redirectOf("/acme/my-tasks");
+
+    expect(status).toBe(302);
+    expect(location.pathname).toBe(`/acme${MY_ARTIFACTS_NAV_PATH}`);
+  });
+
+  it("adds the org prefix to a bare /my-tasks in the same hop", async () => {
+    const { status, location } = await redirectOf("/my-tasks");
+
+    expect(status).toBe(302);
+    expect(location.pathname).toBe(`/acme${MY_ARTIFACTS_NAV_PATH}`);
+  });
+
+  it("keeps the query string", async () => {
+    const { status, location } = await redirectOf(
+      "/acme/my-tasks?view=board&page=2"
+    );
+
+    expect(status).toBe(302);
+    expect(location.pathname).toBe(`/acme${MY_ARTIFACTS_NAV_PATH}`);
+    expect(location.searchParams.get("view")).toBe("board");
+    expect(location.searchParams.get("page")).toBe("2");
   });
 });

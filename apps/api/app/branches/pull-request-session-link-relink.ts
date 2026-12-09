@@ -14,13 +14,13 @@ import {
 import type { Prisma, TransactionClient } from "@repo/database";
 import { acquireSessionArtifactLinksAdvisoryLock } from "@/app/agent-sessions/service/advisory-locks";
 import {
+  mergeBranchLifecycleEvents,
+  readBranchLifecycleEventsFromMetadata,
+} from "@/app/agent-sessions/service/artifact-links/branch-lifecycle-events";
+import {
   prLinkKind,
   topLevelLinkKind,
 } from "@/app/agent-sessions/service/artifact-links/session-branch-link-writer";
-import {
-  mergeBranchLifecycleEvents,
-  readBranchLifecycleEventsFromMetadata,
-} from "@/app/agent-sessions/service/artifact-links/shared";
 import { parseJsonObject } from "@/lib/json-schema";
 import { acquirePullRequestProviderIdentityLockInTransaction } from "./pull-request-provider-lock";
 
@@ -36,7 +36,6 @@ type RelinkableArtifactLink = {
   metadata: unknown;
 };
 
-/** Move only one PR's contribution between shared Session-to-Branch edges. */
 export async function relinkPullRequestSessionLinksInTransaction(
   tx: SessionLinkRelinkClient,
   input: {
@@ -257,15 +256,6 @@ function mergePrContribution(
       relationTypes.add(relationType);
     }
   }
-  // ISS-5823 (review cid 3839477585 / codex P1): the merged identity carries a
-  // `method` too, and it is the STRONGEST of the refs that fed it. Rebuilding it
-  // without one made every relink look pre-ISS-5823 — i.e. command-derived — so
-  // a prose-only mention was promoted the moment provider reconciliation moved
-  // its PR. Strongest-wins rather than "keep the target's": if any contributing
-  // ref really was command-derived, a command genuinely did reference this PR,
-  // and demoting that to prose would suppress evidence just as wrongly as
-  // promoting prose invents it. Only when EVERY contributor is prose does the
-  // merged ref stay prose.
   const contributingRefs = [
     ...(refsByIdentity.has(identity) ? [refsByIdentity.get(identity)] : []),
     ...matchingSourceRefs,
@@ -342,15 +332,6 @@ function buildSessionPrMetadata(
         sessionPrIdentityKey(right.repositoryFullName, right.prNumber)
       )
     );
-  // ISS-5823 (review cid 3839477585 / codex P1): the tier is DERIVED from the
-  // refs, through the same two helpers the ingest writer uses
-  // (`artifact-links/pr-links.ts`), rather than re-spelled here. This block
-  // previously stamped `SessionPr`/`SessionPrSet` unconditionally, so a
-  // prose-only link was promoted to metric-bearing by a duplicate collapse or a
-  // branch relink — defeating the gate this ticket exists to install. Importing
-  // the derivation rather than copying it is the point: two copies of a tier
-  // rule drift, and the drift is invisible until a prose mention shows up in a
-  // cost number.
   const isProseOnly =
     normalizedRefs.length > 0 &&
     normalizedRefs.every(isProseDerivedSessionPrRef);
@@ -360,10 +341,6 @@ function buildSessionPrMetadata(
   linkKinds.delete(SessionArtifactLinkKind.SessionPrSet);
   linkKinds.delete(SessionArtifactLinkKind.SessionPrProse);
   linkKinds.delete(SessionArtifactLinkKind.SessionBranch);
-  // Branch evidence is kept only when the link independently carries it
-  // (`branchLinked`), or when a genuine multi-PR set earns it. A prose-only set
-  // earns neither, so it can no longer re-enter the Branches corpus through a
-  // `SessionBranch` kind it never established.
   if (metadata.branchLinked === true || (isMultiPr && !isProseOnly)) {
     linkKinds.add(SessionArtifactLinkKind.SessionBranch);
   }
@@ -389,19 +366,6 @@ function buildSessionPrMetadata(
   };
 }
 
-/**
- * ISS-5823 (review cid 3839477585 / codex P1): `method` is PROVENANCE and must
- * survive a relink. Dropping it here silently promoted a prose-only mention to
- * command-derived evidence every time provider reconciliation moved a PR between
- * branch artifacts — the ref came back method-less, which the discriminators
- * read as "pre-ISS-5823 row, therefore command-derived", and the mention bought
- * its way into the metric readers and the GitHub-write authorization probe. A
- * relink moves a link between branches; it is not new evidence about how the
- * reference was found.
- *
- * Spread conditionally so a genuinely method-less legacy ref stays method-less
- * rather than gaining an explicit `undefined` key on the persisted JSON.
- */
 function normalizePrRef(ref: PersistedSessionPrRef): PersistedSessionPrRef {
   return {
     repositoryFullName: normalizeRepoFullName(ref.repositoryFullName),

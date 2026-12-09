@@ -1,4 +1,4 @@
-import type { BranchDetailPageProps } from "@repo/app/branches/components/branch-detail-page";
+import type { BranchShellViewProps } from "@repo/app/branches/components/branch-shell-view-props";
 import { BranchBackLabel } from "@repo/app/branches/lib/branch-back-href";
 import type { ApiAdapter } from "@repo/app/shared/api/api-adapter";
 import { ApiAdapterProvider } from "@repo/app/shared/api/provider";
@@ -13,22 +13,6 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BranchDetailView } from "../branch-detail-view";
 
-/**
- * @description ISS-10980 — the PRODUCTION WIRING of the Branch Activity tab's
- * comment link on the desktop shell: this shell owns the URL, so it is what
- * reads `?comment=` and forwards it to the shared Branch body.
- *
- * The rest of the chain is graded elsewhere: the param codec
- * (`packages/app/shared/lib/__tests__/artifact-comment-href`), the shell
- * handing it to the pane (`packages/app/.../branch-shell-view`), the pane's
- * open-and-select (`packages/app/.../branch-comments-pane`), and the web
- * shell's own read (`apps/app/.../branches/[branchId]/__tests__/page.test.tsx`).
- * All of those stay green if THIS shell stops reading the param or forwards it
- * to the wrong prop, which is the one thing only this file can fail on.
- *
- * The no-address case is load-bearing: a shell that hard-coded an id would
- * pass the first case alone.
- */
 const { bodyMock, useDesktopAuthMock } = vi.hoisted(() => ({
   bodyMock: vi.fn(),
   useDesktopAuthMock: vi.fn(),
@@ -39,12 +23,12 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
 }));
 
 vi.mock(
-  "@repo/app/branches/components/branch-detail-page",
+  "@repo/app/branches/components/branch-shell-view",
   async (original) => ({
     ...(await original<
-      typeof import("@repo/app/branches/components/branch-detail-page")
+      typeof import("@repo/app/branches/components/branch-shell-view")
     >()),
-    BranchDetailPage: (props: BranchDetailPageProps) => {
+    BranchShellView: (props: BranchShellViewProps) => {
       bodyMock(props);
       return <div data-testid="branch-detail-body" />;
     },
@@ -131,7 +115,6 @@ function renderView(initialPath: string) {
   );
 }
 
-/** The local Branches source and the db-change subscription this view mounts. */
 function installDesktopApi(): void {
   Object.defineProperty(window, "desktopApi", {
     configurable: true,

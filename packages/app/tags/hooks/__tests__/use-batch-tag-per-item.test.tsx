@@ -20,9 +20,9 @@ import { AuthAdapterProvider } from "../../../shared/auth/provider";
 import { createStaticAuthAdapter } from "../../../shared/auth/static-auth-adapter";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import type { FixtureRoute } from "../../../shared/storybook/fixture-fetch";
+import { createDeferred } from "../../../shared/test-fixtures/deferred";
 import { createTestQueryClient } from "../../../shared/test-utils";
 import { BulkTagMutation } from "../../lib/bulk-tag-mutation";
-import { createDeferred } from "../../test-fixtures/deferred";
 import { useBatchTagPerItem } from "../use-batch-tag-per-item";
 
 const INPUT = {
@@ -479,6 +479,7 @@ describe("per-item tag transport", () => {
       expect(legacyRequests).toEqual(ending === "same" ? [INPUT] : []);
       if (ending === "same") {
         expect(outcome).toEqual({
+          appliedCount: INPUT.entityIds.length,
           results: INPUT.entityIds.map(batchItemApplied),
         });
       } else {
@@ -695,6 +696,7 @@ describe("per-item tag transport", () => {
       });
       expect(legacyRequests).toEqual([INPUT]);
       expect(receipt).toEqual({
+        appliedCount,
         results: INPUT.entityIds.map(batchItemApplied),
       });
     }

@@ -6,15 +6,9 @@ import {
   projectSelectionValue,
 } from "../project-select-popover";
 
-// Radix Popover uses pointer-capture APIs jsdom omits; the shared setup already
-// shims ResizeObserver + scrollIntoView.
 Element.prototype.hasPointerCapture ??= () => false;
-Element.prototype.setPointerCapture ??= () => {
-  // no-op
-};
-Element.prototype.releasePointerCapture ??= () => {
-  // no-op
-};
+Element.prototype.setPointerCapture ??= () => {};
+Element.prototype.releasePointerCapture ??= () => {};
 
 const PROJECT_TRIGGER_NAME = /^Project:/;
 
@@ -49,8 +43,6 @@ describe("ProjectSelectPopover", () => {
   });
 
   it("lists projects alphabetically regardless of input order", async () => {
-    // The tied pair arrives p5 before p2, so only the id tiebreak (not a stable
-    // sort) puts p2 first; the slugs make the two rows distinguishable.
     const unsorted: ProjectOption[] = [
       { id: "p1", name: "platform" },
       { id: "p5", name: "Growth", slug: "growth-b" },

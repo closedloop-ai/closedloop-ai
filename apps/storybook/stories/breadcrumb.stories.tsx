@@ -9,9 +9,6 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { ArrowRightSquare } from "lucide-react";
 
-/**
- * Displays the path to the current resource using a hierarchy of links.
- */
 const meta = {
   title: "Primitives v1.0/Navigation/Breadcrumb",
   component: Breadcrumb,
@@ -44,14 +41,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * Displays the path of links to the current resource.
- */
 export const Default: Story = {};
 
-/**
- * Displays the path with a custom icon for the separator.
- */
 export const WithCustomSeparator: Story = {
   render: (args) => (
     <Breadcrumb {...args}>

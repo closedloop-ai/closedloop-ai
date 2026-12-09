@@ -1,19 +1,3 @@
-/**
- * Cross-organization authorization guard for `attachmentsService` (ISS-6741).
- *
- * `requireDocument()` is the single org boundary behind all seven entry points
- * that call it: with its `organizationId` predicate removed, any org can list,
- * download, delete and upload against another org's document. The pre-existing
- * suites could not observe that — the route tests mock the whole service away,
- * and the service test drove a `findFirst` mock that returned `null` for every
- * input.
- *
- * So this suite drives a fake artifact/attachment store that actually evaluates
- * the Prisma `where` it is handed. Each case pairs a positive control (the
- * OWNING org reaches the operation's success path against this exact fixture)
- * with the denial (a DIFFERENT org is refused), so a fixture that is simply
- * broken fails the positive half instead of passing the negative one.
- */
 import {
   AttachmentPurpose,
   CreateInlineImageAttachmentErrorCode,
@@ -42,12 +26,20 @@ vi.mock("@repo/database", () => {
   };
 });
 
+vi.mock("@/app/documents/attachment-byte-budget", async () =>
+  (
+    await import(
+      "@/__tests__/support/documents/attachment-byte-budget.test-mocks"
+    )
+  ).admitAllByteBudgetMock()
+);
 vi.mock("@repo/aws", () => ({
   deleteArtifact: vi.fn(),
   getSignedDownloadUrl: vi.fn(),
   getSignedDownloadUrlWithDisposition: vi.fn(),
   getSignedUploadUrl: vi.fn(),
   putAttachmentObject: vi.fn(),
+  resolveS3Credentials: vi.fn(),
 }));
 
 vi.mock("@repo/aws/keys", () => ({
@@ -103,7 +95,6 @@ const mockDeleteArtifact = deleteArtifact as unknown as Mock;
 const mockPutAttachmentObject = putAttachmentObject as unknown as Mock;
 const mockCreateId = createId as unknown as Mock;
 
-/** The organization that does NOT own {@link ARTIFACT_ID}. */
 const OTHER_ORG_ID = "org-not-the-owner";
 const CONTEXT_ATTACHMENT_ID = "attach-context-1";
 const INLINE_ATTACHMENT_ID = "attach-inline-1";
@@ -111,7 +102,6 @@ const CREATED_ATTACHMENT_ID = "attach-created-1";
 const SIGNED_UPLOAD_URL = "https://s3.example.com/presigned-upload";
 const SIGNED_DOWNLOAD_URL = "https://s3.example.com/presigned-download";
 const SIGNED_PREVIEW_URL = "https://s3.example.com/presigned-preview";
-const OWNED_ATTACHMENT_KEY = `attachments/${ORG_ID}/${ARTIFACT_ID}/${MOCK_CUID}`;
 
 type ArtifactRow = { id: string; organizationId: string; type: string };
 type AttachmentRow = ReturnType<typeof makeAttachmentRecord>;
@@ -131,16 +121,10 @@ type FakeDatabase = {
 type AttachmentOperation = {
   name: string;
   invoke: (organizationId: string) => Promise<unknown>;
-  /** Shape the OWNING org's call must resolve to — the positive control. */
   allowed: Record<string, unknown> | Record<string, unknown>[];
-  /** Exact outcome a NON-owning org's call must produce. */
   denied: SettledOutcome;
 };
 
-/**
- * `requireDocument` reports a denial by throwing, which every caller that does
- * not translate it into a `Result` propagates verbatim.
- */
 const DENIED_BY_THROW: SettledOutcome = {
   status: "threw",
   error: new Error(DOCUMENT_NOT_FOUND_ERROR),
@@ -170,22 +154,16 @@ describe("attachmentsService cross-organization access (ISS-6741)", () => {
 
   for (const operation of buildOrgScopedOperations()) {
     it(`denies ${operation.name} against a document owned by another organization`, async () => {
-      // Positive control: this exact fixture is reachable for the owning org,
-      // so the denial below cannot be a broken-fixture false green.
       expect(await operation.invoke(ORG_ID)).toMatchObject(operation.allowed);
 
       seedDatabase();
       vi.clearAllMocks();
-      // Without this a cached signature could satisfy the "never signed"
-      // assertions below without the signer being reached at all.
       attachmentServiceInternalsForTesting.clearSignedDownloadUrlCache();
       mockCreateId.mockReturnValue(MOCK_CUID);
 
       const outcome = await settle(() => operation.invoke(OTHER_ORG_ID));
       expect(outcome).toEqual(operation.denied);
 
-      // The harm ISS-6741 describes: a non-owning org must never be handed
-      // presigned S3 material for, nor mutate, another org's attachments.
       expect(mockGetSignedDownloadUrlWithDisposition).not.toHaveBeenCalled();
       expect(mockGetSignedDownloadUrl).not.toHaveBeenCalled();
       expect(mockGetSignedUploadUrl).not.toHaveBeenCalled();
@@ -208,30 +186,8 @@ describe("attachmentsService cross-organization access (ISS-6741)", () => {
   });
 });
 
-/**
- * Every public entry point that routes through `requireDocument`. Keeping them
- * in one table means a new consumer of that guard is one row, not a new suite.
- */
 function buildOrgScopedOperations(): AttachmentOperation[] {
   return [
-    {
-      name: "requestUpload",
-      invoke: (organizationId) =>
-        attachmentsService.requestUpload(
-          ARTIFACT_ID,
-          organizationId,
-          USER_ID,
-          "report.pdf",
-          "application/pdf",
-          4096
-        ),
-      allowed: {
-        attachmentId: CREATED_ATTACHMENT_ID,
-        key: OWNED_ATTACHMENT_KEY,
-        uploadUrl: SIGNED_UPLOAD_URL,
-      },
-      denied: DENIED_BY_THROW,
-    },
     {
       name: "requestDirectUpload",
       invoke: (organizationId) =>
@@ -315,7 +271,6 @@ function buildOrgScopedOperations(): AttachmentOperation[] {
   ];
 }
 
-/** Denial for the callers that translate the guard into an error `Result`. */
 function deniedWithResultCode(code: string): SettledOutcome {
   return { status: "resolved", value: Result.err({ code }) };
 }
@@ -328,7 +283,6 @@ async function settle(run: () => Promise<unknown>): Promise<SettledOutcome> {
   }
 }
 
-/** True when `value` is a Prisma `{ in: [...] }` list filter. */
 function isListFilter(value: unknown): value is { in: unknown[] } {
   return isRecord(value) && Array.isArray(value.in);
 }
@@ -352,11 +306,6 @@ function matchesWhere(
   });
 }
 
-/**
- * Installs a fake store that evaluates the `where` it is given, so dropping a
- * predicate from a query changes what the service can reach — which is the
- * whole point of this suite. `withDb` and `withDb.tx` share one store.
- */
 function seedDatabase(): void {
   const artifacts: ArtifactRow[] = [
     { id: ARTIFACT_ID, organizationId: ORG_ID, type: ArtifactType.DOCUMENT },

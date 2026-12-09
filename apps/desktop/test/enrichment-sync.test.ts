@@ -1,13 +1,3 @@
-/**
- * @file enrichment-sync.test.ts
- * @description The desktop-local boundary where `artifacts` rows flow through
- * SQLite `loadSyncedSessions()` (via `createSqliteSessionSyncSource`) into the
- * shared `SyncedAgentSession` detail shape.
- *
- * The desktop store holds no commit / branch / PR line counts (ISS-12709), so
- * `gitDiffStats` and `branchDiffStats` are absent whatever links a session has;
- * the flat `metadata.diffStats` scalars are the only LOC that reaches the wire.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -16,23 +6,13 @@ import { PR_INT_MAX } from "@repo/api/src/types/session-artifact-link";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-// The sync source takes an attribution resolver cache; a session cwd of NULL
-// short-circuits resolution, so empty maps suffice for these LOC-only assertions.
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
 
-/**
- * Seed a commit / branch artifact graph into the canonical (post-migration)
- * schema:
- *   - authored: 'created' link → two 'commit's, plus a 'created' link → 'branch'.
- *   - review:   'workspace' link → the same 'branch' and a 'referenced' link →
- *     'commit'.
- */
 async function seedEnrichedGraph(db: {
   run(sql: string, ...params: unknown[]): Promise<void>;
 }): Promise<void> {
@@ -59,7 +39,6 @@ async function seedEnrichedGraph(db: {
       ('art-b1','branch:gitdir:feat/x','branch','feat/x','t1','t1');
   `);
 
-  // authored: created both commits + the branch (pure-join links).
   await q(`
     INSERT INTO session_artifact_links
       (id, session_id, artifact_id, relation, method, evidence, extractor_version, observed_at, created_at)
@@ -69,8 +48,6 @@ async function seedEnrichedGraph(db: {
       ('l-a-b1','authored','art-b1','created','url_match','{}',1,'t1','t2');
   `);
 
-  // review: shares the branch (workspace) and references one commit, but did NOT
-  // 'create' a commit → authored-LOC gate keeps gitDiffStats off.
   await q(`
     INSERT INTO session_artifact_links
       (id, session_id, artifact_id, relation, method, evidence, extractor_version, observed_at, created_at)
@@ -169,10 +146,6 @@ test("FEA-3267: an out-of-int4 metadata.diffStats LOC scalar drops that field (w
       now: () => "2026-06-18T00:00:00.000Z",
     });
     try {
-      // The flat linesAdded/linesRemoved/filesChanged scalars come straight from
-      // harness-supplied session metadata, so they need the same int4 bound the
-      // summed artifact path gets: an overflowed or negative value would fail the
-      // cloud's single batch parse and reject every session in the batch.
       await db.run(
         `INSERT INTO sessions (id, status, metadata) VALUES ('overflow','completed',?), ('inrange','completed',?)`,
         JSON.stringify({

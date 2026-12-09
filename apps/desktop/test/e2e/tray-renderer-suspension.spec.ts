@@ -7,7 +7,7 @@ import {
 } from "./helpers/desktop-app.js";
 
 const DB_HOST_PROCESS_NAME = "closedloop-db-host";
-const APPROVALS_ROUTE_PATTERN = /#\/approvals$/;
+const DIAGNOSTICS_ROUTE_PATTERN = /#\/diagnostics$/;
 const SESSIONS_ROUTE_PATTERN = /#\/sessions$/;
 
 type NativeWindowSnapshot = {
@@ -27,7 +27,7 @@ test("closing to the tray releases and recreates renderer generations", async ()
   }
 
   try {
-    await gotoNavSettled(launched.page, "approvals");
+    await gotoNavSettled(launched.page, "diagnostics");
     const before = await setStableWindowBounds(launched.app);
     const dbHostPid = await waitForNamedProcess(
       launched.app,
@@ -36,7 +36,7 @@ test("closing to the tray releases and recreates renderer generations", async ()
 
     await closeRenderer(launched.app, launched.page, before.rendererPid);
     const restoredPage = await reopenViaActivate(launched.app);
-    await expect(restoredPage).toHaveURL(APPROVALS_ROUTE_PATTERN);
+    await expect(restoredPage).toHaveURL(DIAGNOSTICS_ROUTE_PATTERN);
     expect((await readWindowSnapshot(launched.app)).bounds).toEqual(
       before.bounds
     );

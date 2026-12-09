@@ -1,7 +1,6 @@
 // biome-ignore-all lint/performance/noBarrelFile: The v2 adapter intentionally preserves the approved prototype surface.
 "use client";
 
-// Grid Table v2 promotion candidate, copied from the approved Generic Artifact prototype.
 
 import { TooltipContent as DesignSystemTooltipContent } from "@closedloop-ai/design-system/components/ui/tooltip";
 import { cn } from "@closedloop-ai/design-system/lib/utils";

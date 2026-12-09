@@ -1,18 +1,3 @@
-/**
- * @file collector-live-transcript-seam.test.ts
- * @description ISS-4390 — the collector seam that carries a watcher event's
- * ORIGINAL changed path alongside the root/parent source it was folded onto.
- *
- * The collector folds a child event back to its import source because that
- * answers "which source do I re-parse?". The transcript archive lane asks a
- * different question — "which file's bytes changed?" — and without these
- * origins that identity is destroyed inside the manager, leaving the lane able
- * to flush only the unchanged root while the file that actually grew waits for
- * the 30-min discovery sweep.
- *
- * Kept out of `ingest-orchestrator.test.ts`: these pin one narrow seam, and that
- * suite is already far past the file-size ceiling.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,10 +13,6 @@ import {
 import { fakeCollector } from "./normalized-session-test-utils.js";
 
 test("ISS-4390: the manager forwards the original child path to onLiveTranscriptActivity", async () => {
-  // The helper tests prove `changedPathsBySource` is BUILT and the transcript
-  // service tests prove `changedPaths` is CONSUMED, but nothing pinned the
-  // production seam in between — dropping the fourth argument here would leave
-  // both suites green while restoring the child-only 30-minute lag.
   const dir = mkdtempSync(join(tmpdir(), "collector-manager-live-seam-"));
   try {
     const rootSource = join(dir, "rollout-root.jsonl");
@@ -56,7 +37,6 @@ test("ISS-4390: the manager forwards the original child path to onLiveTranscript
       sessions: [makeSession("rollout-root")],
       watchRoots: [dir],
     });
-    // Mirror the real Codex/Claude fold: a child event maps to the ROOT source.
     collector.sourcePathsForWatchEvent = () => [rootSource];
 
     const manager = new CollectorManager({
@@ -83,8 +63,6 @@ test("ISS-4390: the manager forwards the original child path to onLiveTranscript
     });
 
     manager.start();
-    // Let the boot import settle so the live event is not folded into it — only
-    // a genuine LiveWatcher import arms the transcript lane.
     await waitUntil(() => emitWatcherEvent !== undefined);
     emitWatcherEvent?.("rollout-child.jsonl");
     await sawActivity;
@@ -104,10 +82,6 @@ test("ISS-4390: the manager forwards the original child path to onLiveTranscript
 });
 
 test("ISS-4390: watcher event mapping reports the changed path behind a folded source", () => {
-  // The collector folds a child event onto its parent/root source because that
-  // answers "which source do I re-parse?". The transcript archive lane asks
-  // "which file's bytes changed?" — without the origins map that identity is
-  // destroyed here, and the lane can only ever flush the unchanged root.
   const dir = mkdtempSync(join(tmpdir(), "collector-manager-origins-"));
   try {
     const root = join(dir, "rollout-root.jsonl");
@@ -129,9 +103,6 @@ test("ISS-4390: watcher event mapping reports the changed path behind a folded s
 });
 
 test("ISS-4390: watcher event origins are held to the same admission check as sources", () => {
-  // An origin must never widen what a downstream consumer may open: a changed
-  // path outside the watched root is dropped even when the mapped source is
-  // itself admissible.
   const dir = mkdtempSync(join(tmpdir(), "collector-manager-origin-escape-"));
   const outsideDir = mkdtempSync(
     join(tmpdir(), "collector-manager-origin-escape-outside-")

@@ -1,13 +1,7 @@
 import { createHash } from "node:crypto";
 
-// Collapse runs of whitespace to a single space before trimming/truncating.
 const PROVIDER_TEXT_NORMALIZE_REGEX = /\s+/g;
 
-/**
- * Pure normalization/hashing helpers for GitHub provider fields (status-check
- * rollup projection). Split out of index.ts (PLN-1535) — no GitHub client,
- * purely string/URL/hash shaping, used by the status-check node mappers.
- */
 export function parseProviderTimestamp(value: string | null): number {
   if (!value) {
     return 0;

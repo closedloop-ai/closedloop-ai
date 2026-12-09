@@ -56,9 +56,6 @@ describe("filterByCategory", () => {
 });
 
 describe("buildSortedGroups — SortKey.Updated comparator (FEA-4140)", () => {
-  // The Updated column is exposed as sortable, so SortKey.Updated must resolve
-  // to a real updatedAt comparator instead of leaving rows in API order while
-  // showing an active sort indicator (a UI that lies about its state).
   const older = createMockDocument({
     id: "older",
     title: "Older doc",
@@ -73,7 +70,6 @@ describe("buildSortedGroups — SortKey.Updated comparator (FEA-4140)", () => {
   it("orders ascending by updatedAt (oldest first)", () => {
     const { groups } = buildSortedGroups({
       treeData: null,
-      // API order deliberately newest-first so a no-op comparator would fail.
       documents: [newer, older],
       sortBy: SortKey.Updated,
       sortDir: "asc",
@@ -129,8 +125,6 @@ describe("buildSortedGroups — text filter on tree-sourced artifact rows (PLN-8
   });
 
   it("does not re-check documents against the title-only text predicate", () => {
-    // matchesFilter upstream can match by slug, so a document whose TITLE
-    // does not contain the text must still pass through buildSortedGroups.
     const slugMatched = createMockDocument({
       id: "doc-1",
       slug: "PRD-1",
@@ -162,15 +156,10 @@ describe("buildSortedGroups — text filter on tree-sourced artifact rows (PLN-8
       sortDir: "asc",
     });
     expect(groups).toHaveLength(1);
-    // Matching root preserves its whole subtree (by-design context behavior).
     expect(groups[0].children.map((c) => c.data.id)).toEqual(["br-child"]);
   });
 
   it("keeps a search-matching branch under a non-matching document ancestor", () => {
-    // Regression (PLN-874 Phase 3): the tree is built from the FULL document
-    // set, so a branch whose name matches the search stays reachable even
-    // when its parent document's title/slug does not match. The ancestor is
-    // retained as context and force-expanded.
     const matchingBranch = makeTreeArtifact("br-deploy", ArtifactType.Branch);
     const tree = makeTree([
       {
@@ -249,7 +238,6 @@ describe("treeHasRenderableArtifacts", () => {
         ])
       )
     ).toBe(false);
-    // Deployments are excluded from this table by product decision (Task 0.3).
     expect(
       treeHasRenderableArtifacts(
         makeTree([
@@ -387,10 +375,6 @@ describe("table view pipeline branch behavior", () => {
   });
 
   it("resolves a flat node's parent from `flatParents` (whitlockk, PR #6745)", () => {
-    // A category read returns every match as a root, so this row sits in no
-    // `children` array and carries no `parentId` — the two things the walk
-    // above resolves a parent from. Without reading `flatParents`, its Parent
-    // cell is blank, and a tab where every cell is blank drops the column.
     const promoted = {
       ...makeTreeArtifact("promoted", ArtifactType.Document),
       subtype: ArtifactSubtype.Prd,
@@ -399,8 +383,6 @@ describe("table view pipeline branch behavior", () => {
       ...makeTreeArtifact("parent", ArtifactType.Document),
       subtype: ArtifactSubtype.Prd,
     };
-    // A non-document parent has no route, so the walk records its title with a
-    // null href rather than dropping the row's only parent statement.
     const branchParent = makeTreeArtifact("branch", ArtifactType.Branch);
 
     const map = buildParentMap(

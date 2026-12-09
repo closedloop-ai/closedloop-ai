@@ -1,0 +1,60 @@
+-- ISS-13034 (PLN-2230 T-1.15): the population index for the Documents list.
+--
+-- WHAT ASKS FOR IT. `GET /documents` compiles its population in
+-- `documentListPopulationSql` (apps/api/app/documents/document-list-definition.ts):
+-- `organization_id = $1 AND type = 'DOCUMENT' AND subtype IN (...)`. Its default
+-- order is `created_at DESC, id DESC`. The universal Documents view sends
+-- `types=PRD,IMPLEMENTATION_PLAN,DOC` without `unassignedProject` (ISS-12858), so
+-- the ISS-9776 index (partial on `project_id IS NULL`) cannot serve it. Before
+-- this index, the population was read through
+-- `artifacts_hierarchy_document_category_page_idx` with `subtype` as a post-scan
+-- Filter.
+--
+-- WHY THE PREDICATE NAMES THE THREE DOCUMENT SUBTYPES. The Issues population
+-- (`subtype IN ('FEATURE','ISSUE')`) is the equality set of the ISS-7804
+-- subtype-narrowed reference search (migration 20260913120000's header). An
+-- index the planner could choose for that search would break it, as ISS-9776
+-- did before its `project_id IS NULL` predicate. No reference-search arm can
+-- satisfy `subtype IN ('PRD','IMPLEMENTATION_PLAN','DOC')`, so the planner never
+-- considers this index there. `packages/database/__tests__/integration/
+-- iss7804-artifact-reference-search-indexes.integration.test.ts` passes 7/7 with
+-- it present. Issues gets no new index (PLN-2230 Q-016).
+--
+-- MEASURED on PostgreSQL 16.15, 514,850 artifacts (the ISS-12657 bench size)
+-- across 12 organizations with independent `hashtext` draws per dimension. The
+-- tenant under test holds 9,582 rows in the universal population.
+-- `VACUUM (ANALYZE)` ran after each index change. `EXPLAIN (ANALYZE, BUFFERS)`,
+-- LIMIT 51:
+--
+--   arm                        BEFORE                         AFTER
+--   universal first page       1,518 buffers, 6.7 ms          88 buffers, 1.9 ms
+--                              Index Only Scan on             Index Only Scan on
+--                              ..._document_category_page_idx this index, Index Cond
+--                              + Filter + top-N sort          organization_id + top-N sort
+--   universal count()          1,512 buffers, 6.1 ms          82 buffers, 1.3 ms
+--                                                             Index Only Scan, Heap
+--                                                             Fetches: 0
+--   type=PRD first page        1,518 buffers + top-N sort     4 buffers, ordered Index
+--                                                             Only Scan, no Sort
+--   legacy project-less DOC    4 buffers on the ISS-9776      unchanged: the ISS-9776
+--                              index                          index still serves it
+--
+-- WHAT THAT DOES AND DOES NOT BUY. `subtype` is the second key column and the
+-- universal view asks for three subtypes, so the index cannot return them in
+-- created_at order. The universal first page reads the whole population from the
+-- index, with no heap access, and sorts it. A single-subtype request is served in
+-- index order. Whether to align the key with the universal default sort instead
+-- is left open under Q-016.
+--
+-- SIZE. 2,680 kB on the measured fixture against a 76 MB table. Only the three
+-- document subtypes are indexed.
+--
+-- WHY CONCURRENTLY, AND WITHOUT IF NOT EXISTS. A plain CREATE INDEX locks
+-- `artifacts` for the whole build, and the desktop sync path writes that table
+-- continuously. If a CONCURRENTLY build fails, it leaves an INVALID index with
+-- the same name. `IF NOT EXISTS` would let the retry pass over it, and
+-- `scripts/lint/destructive-migrations/index-ddl.ts` requires the retry to fail
+-- closed instead.
+CREATE INDEX CONCURRENTLY "artifacts_documents_list_population_idx"
+  ON "artifacts" ("organization_id", "subtype", "created_at" DESC, "id" DESC)
+  WHERE "type" = 'DOCUMENT' AND "subtype" IN ('PRD', 'IMPLEMENTATION_PLAN', 'DOC');

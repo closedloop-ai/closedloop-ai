@@ -1,12 +1,3 @@
-/**
- * ISS-10991 — the prototypes build copies `storybook#build`'s output into
- * `public/storybook` rather than building Storybook itself.
- *
- * Each case runs the real script from a throwaway `apps/{prototypes,storybook}`
- * layout, with a stale hosted copy already in place, and reads its exit code
- * and what it left on disk. `TURBO_HASH` is removed from the child's env unless
- * a case sets it: this suite itself usually runs under turbo, which sets it.
- */
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -51,8 +42,6 @@ describe("copy-hosted-storybook", () => {
   });
 
   it("refuses outside turbo, even with a build on disk, and copies nothing", () => {
-    // A bare `pnpm --filter prototypes build` cannot tell a fresh
-    // `storybook-static` from one left weeks ago, so it must not publish either.
     const root = layout({ built: true });
 
     const result = run(root, {});
@@ -77,8 +66,6 @@ describe("copy-hosted-storybook", () => {
 });
 
 function layout({ built }) {
-  // Real path, because the child resolves its own location through symlinks
-  // (macOS `/var` is `/private/var`) and its message names that path.
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "copy-hosted-storybook-"))
   );

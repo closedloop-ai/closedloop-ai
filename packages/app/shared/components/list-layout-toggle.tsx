@@ -8,10 +8,6 @@ import { Columns3Icon, ListIcon } from "lucide-react";
 
 export type ListLayout = "board" | "list";
 
-/**
- * The one List/Board switch. Each page keeps its own accessible group name
- * (`ariaLabel`); the items, icons and words are shared.
- */
 export function ListLayoutToggle({
   ariaLabel,
   className,
@@ -22,7 +18,6 @@ export function ListLayoutToggle({
 }: {
   ariaLabel: string;
   className?: string;
-  /** Applied to both items, for a host that sizes them (the wide toolbar). */
   itemClassName?: string;
   onChange: (layout: ListLayout) => void;
   showLabels: boolean;

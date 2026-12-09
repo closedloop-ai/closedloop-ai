@@ -24,12 +24,6 @@ const DOWNLOAD_HREFS = {
 
 const SAVE_FAILED = "We couldn't save your choice. Please try again.";
 
-/**
- * Driven through the real dialog rather than the step in isolation, so the
- * phase selector's own wiring is exercised: a prop the selector forgets to pass
- * is the failure this suite is meant to catch, and a bare render of the step
- * would sail past it.
- */
 function renderSyncStep(props: Partial<GuidedOnboardingDialogProps> = {}) {
   return render(
     <GuidedOnboardingDialog
@@ -85,8 +79,6 @@ describe("guided onboarding sync step persistence (ISS-8346)", () => {
 
     await userEvent.click(continueButton());
 
-    // The level, not a re-read of the host's own copy: the step is what knows
-    // which control is selected when the host left it uncontrolled.
     expect(onContinueFromSync).toHaveBeenCalledWith(DataSyncLevel.Metadata);
   });
 
@@ -97,8 +89,6 @@ describe("guided onboarding sync step persistence (ISS-8346)", () => {
     expect(continueButton().getAttribute("aria-busy")).toBe("true");
     await userEvent.click(continueButton());
 
-    // A second write while the first is unresolved records the answer twice
-    // and races its two replies.
     expect(onContinueFromSync).not.toHaveBeenCalled();
   });
 
@@ -108,8 +98,6 @@ describe("guided onboarding sync step persistence (ISS-8346)", () => {
 
     expect(screen.getByRole("alert").textContent).toBe(SAVE_FAILED);
 
-    // Dismissing the step on a failed write is what told a user their choice
-    // was recorded when nothing had reached disk.
     await userEvent.click(continueButton());
     expect(onContinueFromSync).toHaveBeenCalledWith(DataSyncLevel.Full);
   });

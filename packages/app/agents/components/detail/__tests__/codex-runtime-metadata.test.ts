@@ -1,12 +1,3 @@
-/**
- * ISS-9171: dedicated behavioral coverage for `codex-runtime-metadata.ts`'s
- * public entry point, `extractCodexRuntimeMetadata`. Exercises the internal
- * helpers (`optionalTokenCount`, `optionalPercent`, `clampPercentValue`,
- * `optionalFiniteNonNegative`, `readCodexTokenCounts`, `latestCodexTokenCounts`,
- * `readCodexRateLimitWindow`) only through the exported function, per the
- * file's own contract: defensive coercion of an untyped, possibly
- * cloud-synced metadata blob into a fully-nullable view model.
- */
 import type { AgentSessionDetail } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
 import { extractCodexRuntimeMetadata } from "../codex-runtime-metadata";
@@ -121,12 +112,6 @@ describe("extractCodexRuntimeMetadata", () => {
       expect(result?.modelContextWindow).toBeNull();
     });
 
-    // TRIPWIRE (ISS-9171): pins current main behavior, which looks odd. This
-    // blob crosses the cloud sync boundary, so a fractional context window is a
-    // corrupt reading, and flooring it renders a credible-looking 128,000-token
-    // window rather than the unavailable state AGENTS.md ("Handling Bad or
-    // Nonsensical Data") calls for. A coverage PR never changes behavior; this
-    // test pins the current answer so a behavior PR breaks here on purpose.
     it("floors a fractional value", () => {
       const result = extractCodexRuntimeMetadata(
         asMetadata({ modelContextWindow: 128_000.9 })
@@ -191,8 +176,8 @@ describe("extractCodexRuntimeMetadata", () => {
       const result = extractCodexRuntimeMetadata(
         asMetadata({
           codexLastTokenUsage: [
-            snapshot({ input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }), // total 10, would be shadowed
-            snapshot({ input: 300, output: 100, cacheRead: 0, cacheWrite: 0 }), // last good: total 400
+            snapshot({ input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }),
+            snapshot({ input: 300, output: 100, cacheRead: 0, cacheWrite: 0 }),
             "garbage-not-an-object",
           ],
         })
@@ -204,7 +189,7 @@ describe("extractCodexRuntimeMetadata", () => {
       const result = extractCodexRuntimeMetadata(
         asMetadata({
           codexLastTokenUsage: [
-            snapshot({ input: 20, output: 5, cacheRead: 0, cacheWrite: 0 }), // last good: total 25
+            snapshot({ input: 20, output: 5, cacheRead: 0, cacheWrite: 0 }),
             snapshot({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
           ],
         })
@@ -226,14 +211,6 @@ describe("extractCodexRuntimeMetadata", () => {
       expect(result?.latestTokenUsage).toBeNull();
     });
 
-    // TRIPWIRE (ISS-9171): pins current main behavior, which looks odd. A
-    // wrong-typed counter in a cloud-synced snapshot becomes 0 and the entry is
-    // still reported as a valid total, so the panel presents a silently
-    // undercounted turn and a credible but wrong utilization percentage.
-    // AGENTS.md ("Handling Bad or Nonsensical Data") would reject the snapshot
-    // and fall back to the last-good/null path instead. A coverage PR never
-    // changes behavior; this test pins the current answer so a behavior PR
-    // breaks here on purpose.
     it("defaults an individual malformed count field to 0 rather than rejecting the whole entry", () => {
       const result = extractCodexRuntimeMetadata(
         asMetadata({
@@ -408,7 +385,6 @@ describe("extractCodexRuntimeMetadata", () => {
           ],
         })
       );
-      // total = 60,000 / 200,000 = 30%
       expect(result?.contextWindowUtilizationPercent).toBeCloseTo(30);
     });
 
@@ -465,13 +441,13 @@ describe("extractCodexRuntimeMetadata", () => {
           branch: "fea-3703",
           modelContextWindow: 400_000,
           codexLastTokenUsage: [
-            snapshot({ input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }), // stale, superseded
+            snapshot({ input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }),
             snapshot({
               input: 80_000,
               output: 20_000,
               cacheRead: 0,
               cacheWrite: 0,
-            }), // last good: total 100,000
+            }),
           ],
           codexRateLimits: {
             primary: {
@@ -497,7 +473,6 @@ describe("extractCodexRuntimeMetadata", () => {
           cacheWrite: 0,
           total: 100_000,
         },
-        // 100,000 / 400,000 = 25%
         contextWindowUtilizationPercent: 25,
         rateLimits: {
           primary: {

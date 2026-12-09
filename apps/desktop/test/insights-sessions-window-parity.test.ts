@@ -26,15 +26,6 @@ import { resolveRange } from "../src/main/database/local-insights-range.js";
 import { buildListCursorFilterClause } from "../src/main/database/session-aggregate-filters.js";
 import { openInsightsDb } from "./local-insights-test-helpers.js";
 
-/**
- * ISS-10583 — the desktop half of the cross-surface window parity pair. Its
- * cloud twin is `apps/api/app/insights/service/period-sessions-window-parity.test.ts`,
- * and both assert the SAME shared table, so a change to one resolver cannot be
- * made green by editing the expectation sitting beside it.
- *
- * This half carries the Sessions helper as well, because it is the shell that
- * can see both: `apps/api` does not depend on `@repo/app`.
- */
 const NOW = new Date(PARITY_NOW_ISO);
 
 const RANGE_BY_DAYS: Record<number, DashboardDateRange> = {
@@ -75,9 +66,6 @@ describe("insights and Sessions resolve one window (ISS-10583)", () => {
   });
 
   it("the Sessions helper declines to bound the all-time range at all", () => {
-    // Deliberately NOT the insights answer, and the difference is not a
-    // divergence: an absent bound and an epoch bound admit the same rows, and
-    // the list surface omits the filter rather than sending a 56-year window.
     expect(
       getStableDateWindowForRange("all", INSIGHTS_DASHBOARD_TIMEZONE_MODE, NOW)
     ).toEqual({});
@@ -104,7 +92,6 @@ describe("insights and Sessions resolve one window (ISS-10583)", () => {
       await seedSession(db, "inside", PARITY_WINDOW_BY_DAYS[7].startDate, 10);
       await seedSession(db, "future", PARITY_FUTURE_LAST_ACTIVITY_ISO, 4);
       const resolved = resolveRange(InsightsPeriod.All, NOW);
-      // Past the bound every other all-time read keeps.
       expect(PARITY_FUTURE_LAST_ACTIVITY_ISO > resolved.endIso).toBe(true);
 
       const listWindow = getStableDateWindowForRange(
@@ -150,8 +137,6 @@ describe("insights and Sessions resolve one window (ISS-10583)", () => {
         )
       ).toBe(2);
       expect(kpiValue(delivery.kpis, "cost")).toBe(14);
-      // Tokens stay on session start, bounded at today's end: the future
-      // session's 20 tokens are not counted.
       expect(kpiValue(agents.kpis, "tokens")).toBe(20);
     } finally {
       await prisma.disconnect();
@@ -161,9 +146,6 @@ describe("insights and Sessions resolve one window (ISS-10583)", () => {
   });
 
   it("the window has only elapsed as far as the real clock", () => {
-    // `endIso` is ahead of `now` by design — a stable bound cannot also be the
-    // clock. The day axis and the prior window read this instead, so a reader
-    // east of UTC gets no trailing empty column and no clock-driven delta.
     const resolved = resolveRange(RANGE_TO_PERIOD["7d"], NOW);
     expect(resolved.elapsedEndIso).toBe(PARITY_ELAPSED_END_ISO);
     expect(resolved.endIso).toBe(PARITY_WINDOW_BY_DAYS[7].endDate);
@@ -198,9 +180,6 @@ describe("insights and Sessions resolve one window (ISS-10583)", () => {
     );
     expect(justAfterMidnight.startIso).toBe(justBeforeMidnight.startIso);
     expect(justAfterMidnight.endIso).toBe(justBeforeMidnight.endIso);
-    // The positive twin of that equality: crossing INTO the next UTC day does
-    // move it, so the assertion above is pinning stability rather than a bound
-    // that ignores `now` altogether.
     const nextUtcDay = resolveRange(
       RANGE_TO_PERIOD["7d"],
       new Date(PARITY_NEXT_UTC_DAY_NOW_ISO)

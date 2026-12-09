@@ -1,0 +1,27 @@
+export const GitHubSyncWorkKind = {
+  PullRequestIssueReferences: "pull_request_issue_references",
+  IssueSnapshot: "issue_snapshot",
+  StatusMapping: "status_mapping",
+  ProjectInventory: "project_inventory",
+  NativeProjectMembership: "native_project_membership",
+  NativeFieldMutation: "native_field_mutation",
+  ProjectFieldResolution: "project_field_resolution",
+  ProjectFields: "project_fields",
+  IssueHierarchy: "issue_hierarchy",
+  PublishIssueMetadata: "publish_issue_metadata",
+  NotifyFailure: "notify_failure",
+  CreateIssue: "create_issue",
+  IssueRelations: "issue_relations",
+  PublishClosingPullRequest: "publish_closing_pull_request",
+  IssueProjectMembership: "issue_project_membership",
+  CommentEvent: "comment_event",
+  CommentInventory: "comment_inventory",
+  Repository: "repository",
+  Issue: "issue",
+  Project: "project",
+  PublishIssue: "publish_issue",
+  PublishProject: "publish_project",
+  PublishComment: "publish_comment",
+} as const;
+export type GitHubSyncWorkKind =
+  (typeof GitHubSyncWorkKind)[keyof typeof GitHubSyncWorkKind];

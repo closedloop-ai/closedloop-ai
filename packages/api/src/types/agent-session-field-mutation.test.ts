@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   AgentSessionFieldMutationErrorCode,
   type AgentSessionStaleName,
-  type AgentSessionStaleOwnerUserId,
   type AgentSessionStaleProjectId,
   staleSessionFieldsConflict,
 } from "./agent-session-field-mutation.ts";
@@ -17,7 +16,6 @@ import { SESSION_STATUS } from "./session-status.ts";
 const NAME_MESSAGE = "One or more sessions changed before the name update";
 const PROJECT_MESSAGE =
   "One or more sessions changed before the project update";
-const OWNER_MESSAGE = "One or more sessions changed before the owner update";
 
 const name: AgentSessionStaleName = {
   documentId: "s1",
@@ -33,11 +31,6 @@ const projectId: AgentSessionStaleProjectId = {
   documentId: "s1",
   currentProjectId: null,
   expectedProjectId: "p1",
-};
-const ownerUserId: AgentSessionStaleOwnerUserId = {
-  documentId: "s1",
-  currentOwnerUserId: "u2",
-  expectedOwnerUserId: null,
 };
 
 describe("staleSessionFieldsConflict", () => {
@@ -73,13 +66,6 @@ describe("staleSessionFieldsConflict", () => {
       PROJECT_MESSAGE,
       { staleProjectIds: [projectId] },
     ],
-    [
-      "ownerUserId",
-      { ownerUserId },
-      AgentSessionFieldMutationErrorCode.StaleOwnerUserId,
-      OWNER_MESSAGE,
-      { staleOwnerUserIds: [ownerUserId] },
-    ],
   ])(
     "builds a 409 carrying only the stale %s",
     (_label, stale, code, message, details) => {
@@ -93,9 +79,7 @@ describe("staleSessionFieldsConflict", () => {
   );
 
   it("names the first stale field in listed order and reports every stale field", () => {
-    expect(
-      staleSessionFieldsConflict({ name, status, projectId, ownerUserId })
-    ).toEqual({
+    expect(staleSessionFieldsConflict({ name, status, projectId })).toEqual({
       status: Status.Conflict,
       code: AgentSessionFieldMutationErrorCode.StaleName,
       message: NAME_MESSAGE,
@@ -103,21 +87,14 @@ describe("staleSessionFieldsConflict", () => {
         staleNames: [name],
         staleStatuses: [status],
         staleProjectIds: [projectId],
-        staleOwnerUserIds: [ownerUserId],
       },
     });
   });
 
   it.each([
-    [
-      { status, projectId, ownerUserId },
-      AgentSessionFieldMutationErrorCode.StaleStatus,
-    ],
-    [
-      { projectId, ownerUserId },
-      AgentSessionFieldMutationErrorCode.StaleProjectId,
-    ],
-  ])("status outranks project, project outranks owner", (stale, code) => {
+    [{ status, projectId }, AgentSessionFieldMutationErrorCode.StaleStatus],
+    [{ projectId }, AgentSessionFieldMutationErrorCode.StaleProjectId],
+  ])("status outranks project", (stale, code) => {
     expect(staleSessionFieldsConflict(stale)?.code).toBe(code);
   });
 });

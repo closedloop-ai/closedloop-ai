@@ -1,12 +1,3 @@
-/**
- * Unit tests for the generic mutation-error handling in the shared query
- * client (FEA-1510): the default handler toasts via the generic
- * `toastMutationError` primitive and honors the `suppressDefaultErrorToast`
- * meta opt-out. Domain-specific behavior (Branch View identity-blocker
- * suppression) is owned by each domain's own mutation `onError` and tested in
- * its slice, not here.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/api-error";
 import { makeQueryClient, toastMutationError } from "../query-client";

@@ -1,10 +1,3 @@
-/**
- * ISS-11212 (PLN-2121 Step 5, acceptance criterion 4): the unified comment
- * routes against a real database, with only the auth wrapper stubbed. Each
- * source policy's allowed and denied actions answer through the route,
- * including the staff-only `parsing_bug` kind and the org session-sync policy,
- * and another org's artifact, thread or comment is `not_found`.
- */
 import { randomUUID } from "node:crypto";
 import { CommentSurface, TraceCommentKind } from "@repo/api/src/types/comment";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
@@ -33,10 +26,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
         request,
         context.params
       ),
-}));
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
 }));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
@@ -378,9 +367,6 @@ describeIfDb("unified comment routes: a deleted Branch", () => {
     await tracker.cleanup();
   });
 
-  // ISS-11589 ruling (2026-10-12): "We want deleted branches, in the list and in
-  // the metrics card. Active branches is the only exception." Operator ruling
-  // 2026-10-14 (ISS-12421 session): comment writes on a deleted Branch are allowed.
   it("serves a write on a deleted Branch, as its read does", async () => {
     const thread = await seededThread(org.author, org.branch.artifactId);
     await withDb((db) =>

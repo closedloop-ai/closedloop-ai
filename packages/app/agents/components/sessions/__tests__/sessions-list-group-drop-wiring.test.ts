@@ -1,20 +1,3 @@
-/**
- * Lock on `applyGroupDropWiring` (ISS-8296, whitlockk review on #6356).
- *
- * `buildGroups` decides droppability from the canonical value alone — the
- * type-capability layer, and all a pure partition can know. Host wiring is the
- * SECOND layer and it is level-specific, which `resolveGroupDropHandler` is not:
- * that one answers "does a handler exist at all", so it admits one when EITHER
- * level is movable and re-checks the destination's own level once a drop has
- * fired. Nothing exercised that composition, so swapping the gates left green
- * with `canMove("owner")` true and `canMove("status")` false rendered every
- * Status subgroup as an accepting target whose drop silently did nothing.
- *
- * The two levels are therefore wired ASYMMETRICALLY in every case below: each
- * asserts one level accepts and the other refuses, so the swap cannot satisfy
- * both halves of a single case.
- */
-
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import type { GridTableV2Group } from "@repo/design-system/components/ui/grid-table-v2";
 import {
@@ -38,8 +21,6 @@ describe("applyGroupDropWiring", () => {
       controller([OWNER_FIELD])
     );
 
-    // Owner is wired and Status is not, so the owner bands accept and their
-    // status subgroups refuse. Swapping the two gates inverts BOTH.
     expect(wired?.[0].droppable).toBe(true);
     expect(wired?.[0].subgroups?.[0].droppable).toBe(false);
   });
@@ -67,8 +48,6 @@ describe("applyGroupDropWiring", () => {
       controller([OWNER_FIELD, STATUS_FIELD])
     );
 
-    // Both fields are wired, so ONLY the capability layer can be refusing here.
-    // Host wiring may take a drop target away and must never grant one.
     expect(wired?.[0].droppable).toBe(false);
     expect(wired?.[0].subgroups?.[0].droppable).toBe(false);
   });
@@ -91,18 +70,11 @@ describe("applyGroupDropWiring", () => {
       controller([OWNER_FIELD, STATUS_FIELD])
     );
 
-    // No secondary field means there is no field to admit, so the nested level
-    // cannot be a target however permissive the controller is.
     expect(wired?.[0].droppable).toBe(true);
     expect(wired?.[0].subgroups?.[0].droppable).toBe(false);
   });
 
   it("never advertises a target the drop handler will not serve", () => {
-    // davetho review: the composition is the contract, not either half.
-    // `applyGroupDropWiring` derives each level's `droppable` from ITS OWN
-    // field, so if `resolveGroupDropHandler` gated its EXISTENCE on the primary
-    // alone, this grouping rendered an enabled Status subgroup and handed
-    // `GridTableV2` no `onGroupDrop` at all — a target that swallows the drop.
     const grouped = grouping(OWNER_FIELD, STATUS_FIELD);
     const host = controller([STATUS_FIELD]);
     const wired = applyGroupDropWiring(
@@ -112,7 +84,6 @@ describe("applyGroupDropWiring", () => {
     );
 
     expect(wired?.[0].subgroups?.[0].droppable).toBe(true);
-    // The half that used to be missing: something must actually receive it.
     expect(resolveGroupDropHandler(host, grouped)).toBeTypeOf("function");
   });
 
@@ -125,8 +96,6 @@ describe("applyGroupDropWiring", () => {
       host
     );
 
-    // Both layers refuse together, which is the same agreement pointed the
-    // other way — widening the gate must not have made it unconditional.
     expect(wired?.[0].droppable).toBe(false);
     expect(wired?.[0].subgroups?.[0].droppable).toBe(false);
     expect(resolveGroupDropHandler(host, grouped)).toBeUndefined();

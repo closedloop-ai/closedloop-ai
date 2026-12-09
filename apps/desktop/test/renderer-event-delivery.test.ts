@@ -8,44 +8,6 @@ import {
 import { DesktopRendererEventChannel } from "../src/shared/desktop-renderer-event-channel.js";
 
 describe("RendererEventDelivery", () => {
-  it("replays snapshots for each generation and keeps the latest value", () => {
-    const delivery = new RendererEventDelivery();
-    delivery.record(DesktopRendererEventChannel.DistributionsOptInAvailable, [
-      ["first"],
-    ]);
-    delivery.record(DesktopRendererEventChannel.DistributionsOptInAvailable, [
-      ["current"],
-    ]);
-
-    expect(delivery.markReady()).toEqual([
-      {
-        channel: DesktopRendererEventChannel.DistributionsOptInAvailable,
-        args: [["current"]],
-      },
-    ]);
-    delivery.startGeneration();
-    expect(delivery.markReady()).toEqual([
-      {
-        channel: DesktopRendererEventChannel.DistributionsOptInAvailable,
-        args: [["current"]],
-      },
-    ]);
-    expect(delivery.markReady()).toBeNull();
-  });
-
-  it("drops a handled snapshot before a replacement renderer can replay it", () => {
-    const delivery = new RendererEventDelivery();
-    delivery.record(DesktopRendererEventChannel.DistributionsOptInAvailable, [
-      ["handled"],
-    ]);
-
-    delivery.clearSnapshot(
-      DesktopRendererEventChannel.DistributionsOptInAvailable
-    );
-
-    expect(delivery.markReady()).toEqual([]);
-  });
-
   it("bounds discrete intents to one latest value and consumes them", () => {
     const delivery = new RendererEventDelivery();
     delivery.record(DesktopRendererEventChannel.NavigateTab, ["approvals"]);
@@ -114,9 +76,7 @@ describe("RendererEventDelivery", () => {
     const delivery = new RendererEventDelivery();
     const delivered: string[] = [];
     let publications = 0;
-    delivery.record(DesktopRendererEventChannel.DistributionsOptInAvailable, [
-      ["current"],
-    ]);
+    delivery.record(DesktopRendererEventChannel.NavigateTab, ["approvals"]);
 
     const markNavigationReady = () => {
       completeRendererNavigationReady(
@@ -130,9 +90,7 @@ describe("RendererEventDelivery", () => {
     markNavigationReady();
     markNavigationReady();
 
-    expect(delivered).toEqual([
-      DesktopRendererEventChannel.DistributionsOptInAvailable,
-    ]);
+    expect(delivered).toEqual([DesktopRendererEventChannel.NavigateTab]);
     expect(publications).toBe(2);
   });
 
@@ -148,7 +106,7 @@ describe("RendererEventDelivery", () => {
       delivery.record(DesktopRendererEventChannel.Realtime, [{ sequence: 1 }])
     ).toBeNull();
     expect(
-      delivery.record(DesktopRendererEventChannel.PackInstallOutput, ["line"])
+      delivery.record(DesktopRendererEventChannel.DbChanged, [{}])
     ).toBeNull();
     expect(delivery.markReady()).toEqual([]);
     expect(

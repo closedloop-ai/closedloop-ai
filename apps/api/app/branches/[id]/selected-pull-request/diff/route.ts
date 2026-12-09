@@ -14,10 +14,8 @@ import {
   parseQueryParams,
 } from "@/lib/route-utils";
 
-/** Match the shared client's long-running ceiling for evidence plus content. */
 export const maxDuration = 300;
 
-/** Read one revision-pinned immutable file diff for a selected Branch PR. */
 export const GET = withAnyAuth<
   BranchSelectedPullRequestDiffResponse,
   "/branches/[id]/selected-pull-request/diff"

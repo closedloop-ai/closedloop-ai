@@ -77,10 +77,6 @@ describe("vercelOidcRoleCredentials", () => {
     ]);
   });
 
-  // Runs the real @vercel/functions provider and the real fromWebToken, and
-  // stops at the STS role assumer, whose options become the STS client's
-  // config (nested-clients defaultStsRoleAssumers: `new STSClient({
-  // ...stsOptions, requestHandler })`).
   it("hands the bounded request handler to the STS client that assumes the role (ISS-11966 review)", async () => {
     vi.stubEnv("VERCEL_OIDC_TOKEN", "header.payload.signature");
     vi.stubEnv("AWS_REGION", "us-east-1");

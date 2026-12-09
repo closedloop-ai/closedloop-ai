@@ -1,18 +1,3 @@
-/**
- * @file collectors-parsers.test.ts
- * @description Validates the first-party harness parsers (FEA-1503) against
- * synthetic transcripts in the documented on-disk formats. Fixtures are carried
- * over from the prior vendor-parser tests so the CommonJS→TypeScript port is
- * proven not to drift.
- *
- * Covers four harnesses — Copilot, OpenCode, Codex, and Cursor. The CLAUDE
- * parser's suites were carved out of this file, into the sibling
- * `test/claude-*.test.ts` files, so its contract is readable from the file tree
- * rather than buried in what was then a five-harness suite. They are siblings,
- * not a subdirectory: `scripts/run-node-tests.mjs` discovers suites with a flat,
- * non-recursive `readdirSync` over `test/`, so a suite in a subdirectory would
- * never run in CI.
- */
 import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
@@ -107,11 +92,6 @@ describe("Copilot parsers", () => {
     assert.equal(parsed.endedAt, "2024-03-09T16:01:00.000Z");
   });
 
-  // See the fresh-shape INVARIANT note above the Cursor test. Copilot's source is
-  // OpenAI-compatible but reports `input` as FRESH with cache as separate additive
-  // fields (confirmed: real fixtures carry cache_read far exceeding input — which
-  // is impossible under an inclusive total). Assert the parser stores input
-  // verbatim, never folding cache into it.
   test("Copilot Chat parser emits the canonical fresh token shape (input excludes cache)", () => {
     const dir = makeTempDir("copilot-fresh-");
     const filePath = path.join(dir, "session.json");
@@ -150,10 +130,6 @@ describe("Copilot parsers", () => {
     });
   });
 
-  // FEA-3728: an OpenAI-backed Copilot payload reports `reasoning_output_tokens`,
-  // which is a SUBSET of `output_tokens` (proven for OpenAI/Codex in FEA-3126 /
-  // FEA-3527) — the output figure already includes it. The parser must NOT fold
-  // it into output again; doing so double-counts reasoning and inflates cost.
   test("Copilot Chat parser does not fold reasoning_output_tokens into output (OpenAI subset)", () => {
     const dir = makeTempDir("copilot-reasoning-subset-");
     const filePath = path.join(dir, "session.json");
@@ -185,14 +161,10 @@ describe("Copilot parsers", () => {
 
     const parsed = parseChatSessionFile(filePath, "/Users/dev/my project");
     assert.ok(parsed, "expected a parsed Copilot chat session");
-    // output stays 220 — reasoning_output_tokens is already inside it, not added.
     assert.equal(parsed.tokensByModel["gpt-5.5"].output, 220);
     assert.notEqual(parsed.tokensByModel["gpt-5.5"].output, 220 + 80);
   });
 
-  // FEA-3728 (contrast): `reasoning_tokens` is reasoning counted SEPARATELY from
-  // output, so it stays additive — only the OpenAI `reasoning_output_tokens`
-  // subset field is excluded from the fold.
   test("Copilot Chat parser still folds additive reasoning_tokens into output", () => {
     const dir = makeTempDir("copilot-reasoning-additive-");
     const filePath = path.join(dir, "session.json");
@@ -224,13 +196,9 @@ describe("Copilot parsers", () => {
 
     const parsed = parseChatSessionFile(filePath, "/Users/dev/my project");
     assert.ok(parsed, "expected a parsed Copilot chat session");
-    // reasoning_tokens is separate reasoning, so it folds into output.
     assert.equal(parsed.tokensByModel["gpt-5.5"].output, 220 + 80);
   });
 
-  // Exercises the Copilot CLI events.jsonl dispatch path: session metadata,
-  // multi-alias user/assistant/tool/usage/error/reasoning events, the tool_result
-  // back-link to the most recent unresolved tool use, and turn-duration pairing.
   test("Copilot CLI parser dispatches events.jsonl into the shared session shape", async () => {
     const dir = makeTempDir("copilot-cli-");
     const filePath = path.join(dir, "events.jsonl");
@@ -303,11 +271,9 @@ describe("Copilot parsers", () => {
     assert.equal(parsed.entrypoint, "copilot");
     assert.equal(parsed.startedAt, "2024-03-09T16:00:00.000Z");
     assert.equal(parsed.endedAt, "2024-03-09T16:00:07.000Z");
-    // tool_result back-links onto the open bash tool use.
     assert.equal(parsed.toolUses.length, 1);
     assert.equal(parsed.toolUses[0].name, "bash");
     assert.equal(parsed.toolUses[0].output, "file.txt");
-    // The open turn spans the user→assistant pair (reasoning does not close it).
     assert.deepEqual(parsed.turnDurations, [
       { durationMs: 4000, timestamp: "2024-03-09T16:00:05.000Z" },
     ]);
@@ -321,7 +287,6 @@ describe("Copilot parsers", () => {
     assert.equal(parsed.tokenSeries[0].model, "gpt-5-cli");
     assert.equal(parsed.apiErrors.length, 1);
     assert.equal(parsed.apiErrors[0].message, "boom");
-    // Message order: human → thinking indicator (null text) → assistant.
     assert.deepEqual(
       parsed.messages.map((m) => ({
         role: m.role,
@@ -530,8 +495,6 @@ describe("Codex parser", () => {
     assert.equal(parsed.thinkingBlockCount, 1);
     assert.equal(parsed.toolUses.length, 1);
     assert.equal(parsed.toolUses[0].name, "shell");
-    // FEA-1459 Fix 3: input now excludes cached tokens for cross-harness
-    // comparability (1200 total - 400 cached = 800 non-cached input).
     assert.deepEqual(parsed.tokensByModel["gpt-5-codex"], {
       input: 800,
       output: 300,
@@ -555,9 +518,6 @@ describe("Codex parser", () => {
   });
 
   test("Codex parser excludes injected-context user messages and captures originator as entrypoint (FEA-2641)", async () => {
-    // Mirrors the real `codex exec` rollout shape: Codex injects the AGENTS.md
-    // blob + <environment_context> as a response_item user message with NO
-    // event_msg/user_message twin; the submitted prompt gets both records.
     const filePath = writeRollout(
       `rollout-2026-07-10T07-00-00-${CODEX_UUID}.jsonl`,
       [
@@ -617,10 +577,7 @@ describe("Codex parser", () => {
 
     const parsed = await parseRolloutFile(filePath);
     assert.ok(parsed, "expected a parsed Codex rollout");
-    // Launch mode is preserved for downstream headless attribution.
     assert.equal(parsed.entrypoint, "codex_exec");
-    // Only the submitted prompt is a human message; the injected context
-    // response_item (no user_message event twin) is dropped.
     const humanMessages = parsed.messages.filter((m) => m.role === "human");
     assert.equal(humanMessages.length, 1);
     assert.equal(humanMessages[0]?.text, "Review the diff.");
@@ -628,9 +585,6 @@ describe("Codex parser", () => {
   });
 
   test("Codex parser keeps response_item user messages when the rollout has no user_message events (FEA-2641)", async () => {
-    // Legacy/aborted rollouts carry no event_msg records at all — the
-    // structural filter must fall back to counting response_item user
-    // messages so old formats never lose genuine turns.
     const filePath = writeRollout(
       `rollout-2026-07-10T08-00-00-${CODEX_UUID}.jsonl`,
       [
@@ -820,9 +774,6 @@ describe("Codex collector", () => {
       }),
       ...compactedPair(parentCompactionTs, "2026-06-24T10:03:00.100Z"),
     ]);
-    // The child records the parent's compaction timestamp (a forked rollout
-    // replays its source's history, `compacted` records included) plus one
-    // compaction of its own.
     const childPath = writeCodexCollectorRollout(
       root,
       CODEX_CHILD_UUID,
@@ -884,11 +835,6 @@ describe("Codex collector", () => {
       "2026-06-24T10-21-00"
     );
 
-    // A poisoned cache: entries match the real files' mtime/size (so the
-    // freshness check would accept them), but the parent's linkage.sourcePath
-    // points at an unrelated path and the child's linkage is malformed. Trusting
-    // either would crash the build (null.rolloutId) or aim descendant graph work
-    // at a path outside the admitted source.
     const parentStat = statSync(parentPath);
     const childStat = statSync(childPath);
     const linkageStore = createMemoryIngestStore({
@@ -922,8 +868,6 @@ describe("Codex collector", () => {
       linkageStore,
     });
 
-    // Must not throw, and must rebuild the graph from disk so the child still
-    // folds into the parent (the poisoned entries are dropped, not trusted).
     const [parent] = await collector.parse(parentPath);
     const directChild = await collector.parse(childPath);
 
@@ -935,8 +879,6 @@ describe("Codex collector", () => {
 
   test("Codex collector prepareSourceBatch yields to the event loop on a cold-cache build", async () => {
     const root = makeTempDir("codex-cold-prep-yield-");
-    // More than the graph-prep yield cadence (256) so a cold build crosses at
-    // least one yield boundary in both the stat and read passes.
     const sources: string[] = [];
     for (let i = 0; i < 300; i++) {
       const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
@@ -953,8 +895,6 @@ describe("Codex collector", () => {
       );
     }
 
-    // No linkageStore: a cold cache, so the build reads every rollout's
-    // session_meta rather than reusing persisted linkage.
     const collector = createCodexCollector({
       sessionsDir: root,
       archivedDir: path.join(root, "archive"),
@@ -967,9 +907,6 @@ describe("Codex collector", () => {
       "prepareSourceBatch must be cooperative (async)"
     );
 
-    // Count event-loop turns that interleave while the build runs. A fully
-    // synchronous build would let none fire before the promise's microtask
-    // continuation resumes this test.
     let loopTurns = 0;
     let prepDone = false;
     const tick = () => {
@@ -1233,15 +1170,6 @@ describe("Cursor parser", () => {
     ]);
   });
 
-  // INVARIANT: every parser MUST emit the canonical fresh shape (see
-  // NormalizedTokenCounts) — `input` is uncached, `cacheRead`/`cacheWrite` are
-  // separate additive components. The cost engine ALWAYS sums these to the
-  // genai-prices grand total, and dashboards treat `input` as cache-exclusive;
-  // an inclusive `input` would mis-price (FEA-2082 compute_error) and double-count
-  // dashboard totals. We assert with `cache_read > input` — a state impossible
-  // under an inclusive total — so a parser that wrongly subtracted/clamped would
-  // fail. Claude/Codex/OpenCode are covered by their assertions above (Codex must
-  // subtract because its source is inclusive); these cover Cursor and Copilot.
   test("Cursor parser emits the canonical fresh token shape (input excludes cache)", async () => {
     const dir = makeTempDir("cursor-fresh-");
     const sessionDir = path.join(dir, "session-fresh");
@@ -1276,13 +1204,6 @@ describe("Cursor parser", () => {
     });
   });
 
-  // FEA-3710 (Parser roadmap 4): the Cursor parser core now lives in the shared,
-  // browser-safe `@repo/lib/harness` module. This pins the contract that both
-  // entrypoints — the desktop file shell (`parseTranscriptFile`, which streams
-  // the file and stamps its mtime and birth time) and the pure core
-  // (`parseCursorTranscript`, which the cloud/browser upload path invokes on
-  // in-memory lines) — produce the SAME canonical NormalizedSession for the same
-  // fixture, modulo those desktop-only stamps. A semantic fork would diverge here.
   test("Cursor: desktop shell and shared core produce the same canonical session", async () => {
     const records = [
       {
@@ -1337,23 +1258,14 @@ describe("Cursor parser", () => {
     const viaShell = await parseTranscriptFile(filePath);
     assert.ok(viaShell, "expected the desktop shell to parse the transcript");
 
-    // Cloud/browser entrypoint: feed the same lines to the pure core with the
-    // same sessionId the desktop path derived.
     const viaCore = await parseCursorTranscript(
       records.map((record) => JSON.stringify(record)),
       { sessionId }
     );
     assert.ok(viaCore, "expected the shared core to parse the transcript");
 
-    // The only permitted divergence is the desktop-only source mtime and birth
-    // time, which the cloud renderer has no file to stamp.
     const { fileModifiedAt: _m, fileCreatedAt: _b, ...shell } = viaShell;
     const { fileModifiedAt: _coreMtime, ...coreCanonical } = viaCore;
     assert.deepEqual(shell, coreCanonical);
   });
 });
-
-// FEA-2907: the Codex rollout parser silently dropped malformed JSONL lines and
-// never emitted a parse-quality signal, so a truncated/corrupt rollout lost a
-// turn's token usage with zero diagnostic. These mirror the Claude parity tests
-// in `test/claude/parse-quality.test.ts` (FEA-2771).

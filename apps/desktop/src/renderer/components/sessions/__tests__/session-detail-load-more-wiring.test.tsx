@@ -1,14 +1,15 @@
 /**
- * @description ISS-9857 — the "Load more events" control on the PRODUCTION
- * desktop path.
+ * @description ISS-9857 / ISS-14591 — the event walk past the prefix on the
+ * PRODUCTION desktop path.
  *
  * The shared panel's own suite (`packages/app/.../session-transcript-load-more.test.tsx`)
- * proves the control against the HTTP source and a fixture route. This one
- * proves the desktop wiring: the real `SessionDetailView`, the real local data
- * source over a stubbed `window.desktopApi`, the real detail query, and a
+ * proves the walk against the HTTP source and a fixture route. This one proves
+ * the desktop wiring: the real `SessionDetailView`, the real local data source
+ * over a stubbed `window.desktopApi`, the real detail query, and a
  * `tokenEventCostPoints`-carrying local detail. It fails if the local source
  * stops offering `eventsPage`, if the first cursor stops being minted from the
- * served prefix, or if a prefix row's cost badge is lost on the click.
+ * served prefix, or if the desktop's cost points stop pricing the turns once
+ * the stream is whole.
  */
 import type {
   AgentSessionDetail,
@@ -22,22 +23,16 @@ import type {
   AgentSessionEventsPage,
   AgentSessionEventsPageRequest,
 } from "@repo/api/src/types/agent-session-events-page";
-import { SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FLAG_KEY } from "@repo/api/src/types/session-transcript-load-more-events-flag";
-import { LOAD_MORE_EVENTS_LABEL } from "@repo/app/agents/components/detail/transcript-load-more-copy";
+import {
+  LOAD_MORE_EVENTS_LABEL,
+  LOADING_MORE_EVENTS_LABEL,
+} from "@repo/app/agents/components/detail/transcript-load-more-copy";
 import { buildTurnItemsFromEventUnion } from "@repo/app/agents/lib/session-event-union-turn-items";
-import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { TRACE_END_OF_READ_NOTE } from "@repo/app/shared/lib/trace-truncation-copy";
 import { formatTraceCostPrecise } from "@repo/lib/sessions/trace-cost-format";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setupContainerWidthStub } from "../../../__tests__/container-width-fixture";
 import { DesktopAppCoreProvider } from "../../../shared-agent-sessions/desktop-app-core-provider";
@@ -53,7 +48,7 @@ vi.mock("@repo/navigation/use-search-params-value", () => ({
 const SESSION_ID = "load-more-wiring-session";
 const BUTTON_NAME = LOAD_MORE_EVENTS_LABEL;
 const PAGE_TOOL = "loaded-page-tool";
-/** The coalesced tools card, before and after the page joins it. */
+
 const PREFIX_TOOLS_SUMMARY = /Ran 2 tools/;
 const UNION_TOOLS_SUMMARY = /Ran 3 tools/;
 const COST_POINT_USD = 2.25;
@@ -66,8 +61,8 @@ const originalDesktopApi = Object.getOwnPropertyDescriptor(
 
 /**
  * A truncated LOCAL detail: no `transcripts` (nothing on disk), the desktop's
- * cost points, and `turnItems` produced by the producer's own projector so the
- * prefix rows carry the badge the union must keep.
+ * cost points, and `turnItems` produced by the producer's own projector, which
+ * prices nothing while the stream is truncated.
  */
 function truncatedLocalDetail(): AgentSessionDetail {
   const base = sessionDetail({
@@ -140,16 +135,17 @@ function pageEvents(fromMs: number): SyncedAgentSessionEvent[] {
   ];
 }
 
-function installDesktopApi(detail: AgentSessionDetail) {
+function installDesktopApi(detail: AgentSessionDetail, gate: Promise<void>) {
   const eventsPage = vi.fn(
-    (
+    async (
       _request: AgentSessionEventsPageRequest
     ): Promise<AgentSessionEventsPage> => {
       const last = detail.events.at(-1);
-      // One final page: no `nextCursor`, so the walk ends on this click.
-      return Promise.resolve({
+      await gate;
+      // One final page: no `nextCursor`, so the walk ends here.
+      return {
         events: pageEvents(Date.parse(last?.createdAt ?? PREFIX_TOOL_AT)),
-      });
+      };
     }
   );
   Object.defineProperty(window, "desktopApi", {
@@ -170,20 +166,14 @@ function installDesktopApi(detail: AgentSessionDetail) {
   return eventsPage;
 }
 
-function renderDesktopShell(enabledFlags: readonly string[]) {
+function renderDesktopShell() {
   return render(
     <DesktopAppCoreProvider>
-      {/* Inside the app-core provider: it mounts its own all-off adapter above
-          `App`, and the production flag provider mounts inside it. */}
-      <FeatureFlagAdapterProvider
-        adapter={createStaticFeatureFlagAdapter({ enabledFlags })}
+      <NavigationProvider
+        adapter={createMemoryNavigation({ initialPath: "/sessions" }).adapter}
       >
-        <NavigationProvider
-          adapter={createMemoryNavigation({ initialPath: "/sessions" }).adapter}
-        >
-          <SessionDetailView backHref="/sessions" sessionId={SESSION_ID} />
-        </NavigationProvider>
-      </FeatureFlagAdapterProvider>
+        <SessionDetailView backHref="/sessions" sessionId={SESSION_ID} />
+      </NavigationProvider>
     </DesktopAppCoreProvider>
   );
 }
@@ -204,32 +194,34 @@ afterEach(() => {
   }
 });
 
-describe("SessionDetailView — load more events wiring (ISS-9857)", () => {
-  it("pages past the local prefix over IPC, keeping the prefix's cost badge", async () => {
+describe("SessionDetailView — event walk wiring (ISS-9857, ISS-14591)", () => {
+  it("walks past the local prefix over IPC and prices the turns once the stream is whole", async () => {
     const detail = truncatedLocalDetail();
-    const eventsPage = installDesktopApi(detail);
-    renderDesktopShell([SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FLAG_KEY]);
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const eventsPage = installDesktopApi(detail, gate);
+    renderDesktopShell();
 
-    const button = await screen.findByRole(
+    // The prefix renders while its first page is still in flight.
+    await screen.findByRole(
       "button",
-      { name: BUTTON_NAME },
+      { name: LOADING_MORE_EVENTS_LABEL },
       { timeout: 10_000 }
     );
     expect(screen.getByText(TRACE_END_OF_READ_NOTE)).toBeDefined();
     const badge = formatTraceCostPrecise(COST_POINT_USD);
-    expect(screen.getAllByText(badge).length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(badge)).toHaveLength(0);
 
-    // The prefix's two tool events coalesce into one card; the page's event
-    // joins that same card once the union is re-projected.
     expect(screen.getByText(PREFIX_TOOLS_SUMMARY)).toBeDefined();
 
-    fireEvent.click(button);
+    release?.();
     await waitFor(
       () => expect(screen.getByText(UNION_TOOLS_SUMMARY)).toBeDefined(),
       { timeout: 10_000 }
     );
-    // The first cursor names the served prefix's last event, decoded on the
-    // main-process side from what crossed the bridge.
+
     expect(eventsPage).toHaveBeenCalledTimes(1);
     const request = eventsPage.mock.calls[0]?.[0];
     expect(request?.id).toBe(SESSION_ID);
@@ -243,24 +235,11 @@ describe("SessionDetailView — load more events wiring (ISS-9857)", () => {
         externalEventId: detail.events.at(-1)?.externalEventId ?? "",
       })
     );
-    // The union re-projection kept the desktop's cost attribution.
+    // The whole stream is on screen, so the desktop's cost points price it.
     expect(screen.getAllByText(badge).length).toBeGreaterThan(0);
-    // That page was the last one, so the rows on screen are the whole stream:
-    // the end-of-read note and the control are gone.
+
     expect(screen.queryByText(TRACE_END_OF_READ_NOTE)).toBeNull();
     expect(screen.queryByRole("button", { name: BUTTON_NAME })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   }, 20_000);
-
-  it("renders the note alone with the flag off", async () => {
-    const detail = truncatedLocalDetail();
-    const eventsPage = installDesktopApi(detail);
-    renderDesktopShell([]);
-
-    await screen.findByText(TRACE_END_OF_READ_NOTE, undefined, {
-      timeout: 10_000,
-    });
-    expect(screen.queryByRole("button", { name: BUTTON_NAME })).toBeNull();
-    expect(eventsPage).not.toHaveBeenCalled();
-  });
 });

@@ -1,22 +1,3 @@
-/**
- * ISS-12120: a fake macOS `security` binary for the Keychain probe.
- *
- * The probe addresses `/usr/bin/security` by absolute path on purpose
- * (`anthropic-keychain.ts`), so a suite reaches the fake by mocking
- * `node:child_process` with {@link redirectSecurityBinary}. The redirect wraps
- * `execFileSync`, `execFile` and `spawn` alike, so one suite runs unchanged
- * whichever child-process call the probe makes. Every other call passes
- * through untouched, and a probe that runs while no fake is installed reaches
- * a stub that answers "absent", never the real Keychain.
- *
- * The fake writes a `started` marker, records its argv, and in `handshake`
- * mode writes an `ack` file only if it sees the test's `release` file while
- * it is still alive. A blocked event loop cannot run the timer that writes
- * `release`, so an ack proves the caller yielded while the child ran.
- *
- * This module imports nothing from `src/`: it is loaded from inside the
- * `node:child_process` mock factory, before any production module.
- */
 import {
   chmodSync,
   existsSync,
@@ -28,10 +9,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * Explicit timeout for a suite whose cases spawn the fake and wait on it, so a
- * hang fails by name instead of at the runner's default.
- */
 export const FAKE_SECURITY_SUITE_TIMEOUT_MS = 10_000;
 
 const tempDirs: string[] = [];
@@ -44,15 +21,10 @@ function makeFakeDir(prefix: string): string {
 
 export const SECURITY_BINARY = "/usr/bin/security";
 
-/** How the fake `security` answers. */
 export const FakeSecurityMode = {
-  /** Exit 0: the item exists. */
   Present: "present",
-  /** Exit 44, what `security` returns for a missing item. */
   Absent: "absent",
-  /** Outlive the probe's 800 ms timeout. */
   Hang: "hang",
-  /** Poll ten times for `release` (well inside the 800 ms timeout), ack it if seen, then exit 0. */
   Handshake: "handshake",
 } as const;
 export type FakeSecurityMode =
@@ -77,7 +49,6 @@ function redirect(file: unknown): unknown {
   return file === SECURITY_BINARY ? (fakeSecurityPath ?? absentStub()) : file;
 }
 
-/** The `vi.mock("node:child_process", …)` factory body. */
 export function redirectSecurityBinary(
   original: ChildProcessModule
 ): ChildProcessModule {
@@ -96,19 +67,13 @@ export function redirectSecurityBinary(
 }
 
 export type FakeSecurity = {
-  /** Whether the fake ran at all. */
   started: () => boolean;
-  /** Whether the fake saw `release` while it was still running. */
   acked: () => boolean;
-  /** The argv the fake was invoked with, one argument per line. */
   args: () => string[];
-  /** Write the release file the handshake fake waits for. */
   release: () => void;
-  /** Whether the `present` fake reached its final line, just before `exit 0`. */
   answered: () => boolean;
 };
 
-/** Install a fake `security` for the next probe; {@link resetFakeSecurity} removes it. */
 export function installFakeSecurity(mode: FakeSecurityMode): FakeSecurity {
   const dir = makeFakeDir("keychain-fake-security-");
   const path = join(dir, "security");
@@ -155,7 +120,6 @@ export function installFakeSecurity(mode: FakeSecurityMode): FakeSecurity {
   };
 }
 
-/** Remove the installed fake and every fake directory this module created. */
 export function resetFakeSecurity(): void {
   fakeSecurityPath = null;
   absentStubPath = null;

@@ -13,12 +13,6 @@ type InactiveMappingWindow = Pick<
   webContents: Pick<BrowserWindow["webContents"], "backgroundThrottling">;
 };
 
-/**
- * Explicit opt-in for genuine UI subjects in the owned Linux CI Xvfb display.
- * CI/DISPLAY identify the existing launch contract, not display ownership proof;
- * the executor must also attest that the display and descendants are contained.
- * Default, Mac, reveal, focus and hidden-window subjects do not opt in.
- */
 export async function mapInactiveLinuxCiWindow<TPage>(
   app: {
     browserWindow(page: TPage): Promise<InactiveMappingHandle>;
@@ -49,7 +43,6 @@ export async function mapInactiveLinuxCiWindow<TPage>(
   }
 }
 
-/** Serializable Electron callback shared with focused behavioral coverage. */
 export function mapInactiveWindow(window: InactiveMappingWindow): void {
   if (
     window.isDestroyed() ||
@@ -77,7 +70,6 @@ export function mapInactiveWindow(window: InactiveMappingWindow): void {
   }
 }
 
-/** Runtime inputs are injectable so guard tests never mutate the host process. */
 export type InactiveLinuxCiContext = Readonly<{
   platform: NodeJS.Platform;
   env: Partial<
@@ -89,10 +81,6 @@ type InactiveMappingHandle = Pick<JSHandle<BrowserWindow>, "dispose"> & {
   evaluate(callback: typeof mapInactiveWindow): Promise<void>;
 };
 
-/**
- * Preserve the caller's opt-in selection; DISPLAY/WAYLAND validation remains in
- * the mapping wrapper, and neither predicate establishes display ownership.
- */
 export function selectInactiveLinuxCiMapping(
   context: InactiveLinuxCiContext,
   requested = false

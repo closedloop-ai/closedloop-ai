@@ -11,7 +11,11 @@ import { AgentInvocationsGrid } from "./agent-invocations-grid";
 
 const component = makeDetail({ slug: "subagent::design-critic" });
 
-function InvocationsFixture() {
+type InvocationsFixtureState = "populated" | "empty" | "error";
+
+function InvocationsFixture(
+  _props: Readonly<{ state: InvocationsFixtureState }>
+) {
   return (
     <>
       <AgentInvocationFrequency slug={component.slug} />
@@ -27,24 +31,28 @@ const meta = {
   title: "Composites/Labs/Agents/Agent Detail/Agent Invocations Grid",
   component: InvocationsFixture,
   tags: ["preview", "autodocs"],
+  args: { state: "populated" },
+  argTypes: {
+    state: {
+      control: "inline-radio",
+      options: ["populated", "empty", "error"],
+    },
+  },
   parameters: {
     layout: "fullscreen",
-    appCore: { apiRoutes: invocationRoutes("populated") },
+    appCoreFromArgs: ({ state }: { state: InvocationsFixtureState }) => ({
+      apiRoutes: invocationRoutes(state),
+    }),
   },
 } satisfies Meta<typeof InvocationsFixture>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
-export const Empty: Story = {
-  parameters: { appCore: { apiRoutes: invocationRoutes("empty") } },
-};
-export const ReadError: Story = {
-  parameters: { appCore: { apiRoutes: invocationRoutes("error") } },
-};
+export const Empty: Story = { args: { state: "empty" } };
+// biome-ignore lint/suspicious/noShadowRestrictedNames: named Error state follows the Storybook state taxonomy.
+export const Error: Story = { args: { state: "error" } };
 
-function invocationRoutes(
-  state: "populated" | "empty" | "error"
-): FixtureRoute[] {
+function invocationRoutes(state: InvocationsFixtureState): FixtureRoute[] {
   return [
     {
       method: "GET",

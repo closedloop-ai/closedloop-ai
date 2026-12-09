@@ -22,10 +22,6 @@ const refreshMocks = vi.hoisted(() => ({
 
 vi.mock("@/app/custom-fields/people-display-refresh", () => refreshMocks);
 
-// Imported after the vi.mock calls so the mocked `@repo/database` factory is the
-// module this value resolves against (a top-level value import of a factory-
-// mocked module trips Vitest 4's hoist guard). `usersService` follows the same
-// after-mock ordering.
 import { USER_CONTRACT_SELECT, usersService } from "./service";
 
 describe("usersService.findByOrganization", () => {
@@ -57,20 +53,11 @@ describe("usersService.findByOrganization", () => {
   });
 });
 
-// ISS-5195: GET /users, GET /me, GET /users/:id, and PUT /users/:id all
-// serialize the row these three methods return straight to the caller. Without
-// an explicit select each returned every column on the Prisma model, handing
-// `claudeApiKeyEncrypted` to any read-scoped API key. These assert the select is
-// actually issued to Prisma — the production decision — rather than trusting the
-// route's `User` return type, which a superset row satisfies structurally and so
-// never caught the leak.
 describe("user reads served to clients select only the public contract", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  // GET /users' list read is covered by the findByOrganization suite above,
-  // whose exact-args assertion already pins `select`.
   it("narrows the findById read behind GET /me and GET /users/:id", async () => {
     const findUnique = vi.fn().mockResolvedValue(null);
     databaseMocks.withDb.mockImplementation((fn) =>
@@ -91,7 +78,6 @@ describe("user reads served to clients select only the public contract", () => {
 
     await usersService.update("user-1", "org-1", { firstName: "Ada" });
 
-    // Org scoping lives in the query, not in a caller-side pre-check.
     expect(update).toHaveBeenCalledWith({
       where: { id: "user-1", organizationId: "org-1" },
       data: { firstName: "Ada" },
@@ -99,12 +85,6 @@ describe("user reads served to clients select only the public contract", () => {
     });
   });
 
-  // The two auth-path producers. Neither is serialized to a client today, but
-  // both feed `findOrCreateUser`, which declares `Promise<User | null>` and
-  // whose result becomes `AuthContext.user` on every Clerk-session route. Left
-  // unselected, that type was false and the three auth paths handed handlers
-  // structurally different `user` objects — one narrowed, one carrying the
-  // Claude-key trio.
   it("narrows the findByClerkIdAndOrg read behind withAuth", async () => {
     const findUnique = vi.fn().mockResolvedValue(null);
     databaseMocks.withDb.mockImplementation((fn) =>
@@ -134,10 +114,6 @@ describe("user reads served to clients select only the public contract", () => {
   });
 });
 
-// ISS-8970: every reachable writer of a user's name re-derives the cached
-// PEOPLE sort keys that name them, on the client it already holds. A deleted
-// call site turns its case red here; the real rewrite is pinned against
-// Postgres in `custom-fields/people-display-refresh.integration.test.ts`.
 describe("user-name writes refresh the cached PEOPLE sort keys", () => {
   const INPUT = {
     clerkId: "clerk-1",
@@ -181,9 +157,6 @@ describe("user-name writes refresh the cached PEOPLE sort keys", () => {
     };
     databaseMocks.withDb.mockImplementation((fn) => fn(db));
 
-    // count 0: the stamp guard refused this delivery's profile write. The
-    // refresh still runs, because a redelivery is how a failed earlier refresh
-    // gets repaired.
     await usersService.upsertByClerkIdAndOrg(INPUT, new Date("2026-01-01"));
 
     expect(refreshMocks.refreshPeopleDisplayValuesForUser).toHaveBeenCalledWith(
@@ -224,10 +197,6 @@ describe("user-name writes refresh the cached PEOPLE sort keys", () => {
     ]);
   });
 
-  // Service-contract coverage, not production wiring: `PUT /users/:id`'s
-  // validator strips `firstName`/`lastName`, so no route body reaches this
-  // branch today. The hook closes the door for the next caller of the public
-  // method.
   it("update refreshes when the input carries a name, and not for an avatar-only input", async () => {
     const db = { user: { update: vi.fn().mockResolvedValue(null) } };
     databaseMocks.withDb.mockImplementation((fn) => fn(db));

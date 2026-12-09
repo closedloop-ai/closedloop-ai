@@ -1,36 +1,3 @@
-/**
- * Desktop optimization-analytics query bodies (extracted from
- * `agent-dashboard-design-system-runtime.ts` for ISS-4403).
- *
- * These three pure read functions back the `desktop:db:get-component-model-trend`,
- * `desktop:db:get-subagent-frequency`, and `desktop:db:is-skill-loaded` IPC
- * handlers. The handlers keep the renderer-facing argument coercion/validation
- * and delegate the actual SQL to the functions here, so the queries can be
- * exercised directly by unit tests against a temp SQLite store without a live
- * `ipcMain` — the real production path, not a re-implemented copy.
- *
- * ISS-4403: every usage read is CONTENT-SCOPED by an optional `fingerprint`.
- * The renderer passes `AgentComponentDetail.analyticsFingerprint` — the
- * canonical `computeDefinitionHash({ frontmatter: "", body: content, kind })`
- * digest that `agent_component_session_usage.component_version_hash` is stamped
- * with at invocation, which the detail reader recomputes from the matched row's
- * captured content. It is deliberately NOT `versionId` and NOT the raw
- * `agent_components.content_hash` the routable slug carries: those are digests
- * of a different value and never agree with `component_version_hash` for the
- * same file, so scoping by one matches no row. When present, the reads narrow to
- * exactly that content version, so two same-name/different-content components no
- * longer share one component's optimization analytics on their distinct
- * content-hash detail pages (FEA-4335). When ABSENT (a legacy name-level route,
- * or a version-skewed renderer that omits it), the reads are byte-identical to
- * the pre-ISS-4403 name-level behavior.
- *
- * All three read local SQLite only (`agent_component_session_usage` +
- * `token_events`/`token_usage` + `claude_code_api_request`) via the clone-safe
- * read-Prisma. Raw SQL is required because `token_events` is `@@ignore`'d (no
- * Prisma delegate) and the joins span tables without Prisma relations. All raw
- * params are bound (`$queryRawUnsafe` placeholders), never string-interpolated.
- */
-
 import type {
   ComponentModelTrendResponse,
   SkillLoadedResponse,
@@ -54,11 +21,6 @@ import {
 const AgentComponentKindSubagent = "subagent";
 const AgentComponentKindSkill = "skill";
 
-/**
- * Per-(component, model) token/cost/latency/compaction time series for one
- * component over `windowDays` trailing LOCAL days. `fingerprint` (optional)
- * content-scopes every usage read to exactly one content version (ISS-4403).
- */
 export async function queryComponentModelTrend(
   prisma: AgentComponentsReadPrisma,
   componentKind: string,
@@ -67,29 +29,12 @@ export async function queryComponentModelTrend(
   windowDays: number,
   fingerprint: string | null = null
 ): Promise<ComponentModelTrendResponse> {
-  // FEA-3006: cutoff as a LOCAL calendar day, matching the localDay() buckets
-  // the queries below GROUP BY (and the rest of desktop Insights).
   const cutoffDay = localCutoffDay(windowDays);
 
-  // Join agent_component_session_usage to token_events on session_id, group by
-  // (model, day). token_events is @@ignore, so raw SQL required.
   const modelFilter_ = modelArg ? "AND te.model = ?" : "";
-  // The latency query joins claude_code_api_request (alias `car`) instead of
-  // token_events (`te`), so its model predicate must reference car.model —
-  // reusing modelFilter_ here would emit `te.model` against a query with no
-  // `te` table (SQLITE_ERROR: no such column: te.model).
   const latencyModelFilter_ = modelArg ? "AND car.model = ?" : "";
   const modelArgs_ = modelArg ? [modelArg] : [];
 
-  // FEA-3264: `componentKey` is the org-identity slug key, which
-  // `encodeComponentSlug` already lowercased+trimmed, but the usage table
-  // stores the RAW key — so a case-sensitive `component_key = ?` never matched
-  // a mixed-case variant (`Bash`, `Read`, `Reviewer`) and this panel read 0
-  // while the detail page above it showed real invocations. Resolve the raw
-  // keys that fold to this identity in JS (the same Unicode codec the
-  // list/detail lanes use) and filter by that concrete list; a SQL
-  // `lower(trim(...)) = ?` predicate would be ASCII-only and reintroduce the
-  // FEA-3205 non-ASCII divergence.
   const rawKeys = await matchingUsageRawKeys(
     prisma,
     componentKind,
@@ -97,11 +42,6 @@ export async function queryComponentModelTrend(
   );
   const keyIn = rawKeyInClause(rawKeys);
   const acsuKeyIn = rawKeyInClause(rawKeys, "acsu.component_key");
-  // ISS-4403: content-scope the usage rows to exactly the requested content
-  // version. The unaliased inner subqueries (`SELECT DISTINCT session_id FROM
-  // agent_component_session_usage`) use the bare column; the compaction query
-  // aliases the usage table `acsu`, so it needs the qualified column. Both are
-  // empty (no predicate) when `fingerprint` is null — name-level, as before.
   const versionScope = versionHashScopeClause(fingerprint);
   const acsuVersionScope = versionHashScopeClause(
     fingerprint,
@@ -151,12 +91,6 @@ export async function queryComponentModelTrend(
     ...modelArgs_
   );
 
-  // Latency: mean and max per (model, day) from claude_code_api_request using
-  // the session ids that touched this component. These are AVG/MAX, NOT true
-  // percentiles — labeled honestly as avg/max so a single slow request cannot
-  // masquerade as a "p90". (SQLite has no percentile_cont; computing true
-  // percentiles would require a window-function pass over every duration row,
-  // which is not warranted for this dashboard.)
   const latencyRows = await prisma.client.$queryRawUnsafe<
     {
       day: string;
@@ -193,15 +127,6 @@ export async function queryComponentModelTrend(
     ...modelArgs_
   );
 
-  // Compaction: count sessions per (model, day) that emitted an actual
-  // context-compaction event. The prior proxy (cache_write_tokens > 0) fired on
-  // nearly every session once prompt caching is on, so it tracked session
-  // count, not truncation. The `events` table records a real 'Compaction' event
-  // per context-window compaction (write-core.ts, from the parser's
-  // session.compactions), which is the authoritative signal. Compaction is
-  // session-level (model-agnostic); we keep the (day, model) grouping by
-  // attributing a compacted session to each model it used that day, joining
-  // events on session_id.
   const compactionRows = await prisma.client.$queryRawUnsafe<
     { day: string; model: string; compaction_count: bigint }[]
   >(
@@ -229,7 +154,6 @@ export async function queryComponentModelTrend(
     ...modelArgs_
   );
 
-  // Index latency + compaction by "day:model" for O(N) merge.
   const latencyByKey = new Map<
     string,
     { avg_ms: number | null; max_ms: number | null }
@@ -270,28 +194,18 @@ export async function queryComponentModelTrend(
   };
 }
 
-/**
- * Day-bucketed sub-agent pull-in frequency over `windowDays` trailing LOCAL
- * days. `fingerprint` (optional) content-scopes the usage read (ISS-4403).
- */
 export async function querySubagentFrequency(
   prisma: AgentComponentsReadPrisma,
   subagentKey: string,
   windowDays: number,
   fingerprint: string | null = null
 ): Promise<SubagentFrequencyResponse> {
-  // FEA-3006: cutoff as a LOCAL calendar day, matching the localDay() buckets
-  // below (and the rest of desktop Insights).
   const cutoffDay = localCutoffDay(windowDays);
 
-  // FEA-3264: `subagentKey` is the already-normalized slug key, so match the
-  // raw stored keys that fold to it in JS rather than with a case-sensitive `=`
-  // (see queryComponentModelTrend above).
   const subagentKeyIn = rawKeyInClause(
     await matchingUsageRawKeys(prisma, AgentComponentKindSubagent, subagentKey),
     "acsu.component_key"
   );
-  // ISS-4403: content-scope to exactly one version (the aliased usage table).
   const acsuVersionScope = versionHashScopeClause(
     fingerprint,
     "acsu.component_version_hash"
@@ -300,12 +214,6 @@ export async function querySubagentFrequency(
   const rows = await prisma.client.$queryRawUnsafe<
     { day: string; session_count: bigint; invocations: bigint }[]
   >(
-    // FEA-2999: bucket by LOCAL day derived from the raw session timestamp
-    // (localDay(s.started_at)), matching local-insights.ts. started_day is a
-    // UTC-day derivation FEA-2430 declared storage-only ("any DISPLAY read must
-    // re-bucket from the raw timestamp with strftime(..., 'localtime')") —
-    // reading it directly landed pull-in activity on the wrong calendar day for
-    // non-UTC users and disagreed with the rest of the dashboard.
     `SELECT
       ${localDay("s.started_at")} AS day,
       COUNT(DISTINCT acsu.session_id) AS session_count,
@@ -335,33 +243,17 @@ export async function querySubagentFrequency(
   };
 }
 
-/**
- * Skill-loaded triage: whether a skill has an inventory row and whether it has
- * usage. `fingerprint` (optional) content-scopes the usage read (ISS-4403); the
- * inventory presence check stays name-level (a skill's inventory row carries the
- * content hash on `content_hash`, but "exists in inventory" is a name-level
- * signal — its usage totals are what the collision affects).
- */
 export async function queryIsSkillLoaded(
   prisma: AgentComponentsReadPrisma,
   skillKey: string,
   fingerprint: string | null = null
 ): Promise<SkillLoadedResponse> {
-  // FEA-3264: `skillKey` is the already-normalized slug key, so neither the
-  // inventory lookup nor the usage aggregate may compare it to the RAW stored
-  // key with a case-sensitive `=`. Fold both sides in JS with the same Unicode
-  // codec the list/detail lanes use.
   const usageKeyIn = rawKeyInClause(
     await matchingUsageRawKeys(prisma, AgentComponentKindSkill, skillKey)
   );
-  // ISS-4403: content-scope the usage aggregate to exactly one version.
   const versionScope = versionHashScopeClause(fingerprint);
 
   const [inventoryRows, usageRow] = await Promise.all([
-    // Match the identity in application code rather than with a raw Prisma
-    // equality, mirroring the inventory lane in shared-agent-components-api.ts:
-    // the slug's key half is `normalizeComponentKey(component_key, name)`, so
-    // fold each candidate the same way instead of trusting the stored casing.
     prisma.client.agentComponent.findMany({
       where: { componentKind: AgentComponentKindSkill },
       select: { componentKey: true, name: true },
@@ -373,17 +265,6 @@ export async function queryIsSkillLoaded(
         last_used_sort: string | null;
       }[]
     >(
-      // ISS-6815: rank on `last_used_sort`, not the raw `last_invoked_at` bytes.
-      // That column is written from `MAX(agent_component_invocations.invoked_at)`
-      // (component-invocations.ts), itself raw parser text outside the FEA-3743
-      // heal, so it carries mixed forms and byte order is only time order at a
-      // FIXED width. `last_used_at` stays the BARE column beside the single
-      // `MAX`, so the fix changes WHICH row wins, not the text form returned.
-      // The window is unpartitioned because this aggregate has no GROUP BY — its
-      // single group IS the filtered set. `canonicalRankingKeySql` rather than
-      // the bare canonicalization: the canonical GLOB is a SHAPE test, so an
-      // impossible instant would otherwise count as canonical and win the fold
-      // on its bytes.
       `SELECT
         COALESCE(SUM(invocations), 0) AS total_invocations,
         last_invoked_at AS last_used_at,

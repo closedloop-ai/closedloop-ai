@@ -17,7 +17,6 @@ type HierarchyPlacementPosition = Exclude<
   typeof ProjectArtifactPlacementPosition.Root
 >;
 
-/** Resolve modifier-arrow hierarchy placement from one visible depth-first row list. */
 export function resolveHierarchyKeyboardPlacement(
   rows: readonly HierarchyPlacementRow[],
   artifactId: string,
@@ -59,7 +58,6 @@ export function resolveHierarchyKeyboardPlacement(
     : null;
 }
 
-/** Reject a placement when any moved descendant would exceed the server's visible depth. */
 export function fitsHierarchyPlacementDepth(
   rows: readonly HierarchyPlacementRow[],
   rowIndexById: ReadonlyMap<string, number>,

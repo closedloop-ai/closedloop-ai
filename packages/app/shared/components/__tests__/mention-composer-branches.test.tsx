@@ -33,7 +33,7 @@ const GRACE = {
 };
 
 function textarea(): HTMLTextAreaElement {
-  const el = screen.getByRole("textbox");
+  const el = globalThis.document.querySelector("textarea");
   if (!(el instanceof HTMLTextAreaElement)) {
     throw new Error("composer textarea not rendered");
   }
@@ -156,10 +156,33 @@ describe("MentionComposer branches", () => {
     await user.keyboard("{Enter}");
 
     expect(textarea().value).toBe("@Ada Lovelace ");
-    // The caret follows the inserted token, ready for the next word.
     expect(textarea().selectionStart).toBe("@Ada Lovelace ".length);
     expect(screen.queryByTestId(SUGGESTIONS_TEST_ID)).toBeNull();
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("moves the highlight to the row under the pointer, so Enter picks that row", async () => {
+    const user = userEvent.setup();
+    render(
+      <MentionComposer
+        members={mockUseOrganizationUsers().data}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    await user.type(textarea(), "@");
+    const grace = await screen.findByRole("option", { name: GRACE_ROW });
+    await user.hover(grace);
+
+    expect(grace).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("option", { name: ADA_ROW })).toHaveAttribute(
+      "aria-selected",
+      "false"
+    );
+
+    await user.keyboard("{Enter}");
+
+    expect(textarea().value).toBe("@Grace Hopper ");
   });
 
   it("closes the picker on Escape and leaves the typed text alone", async () => {
@@ -175,7 +198,6 @@ describe("MentionComposer branches", () => {
     expect(await screen.findByTestId(SUGGESTIONS_TEST_ID)).toHaveTextContent(
       "Grace Hopper"
     );
-    // A bare keydown, so the keyup re-sync does not reopen the picker.
     await user.keyboard("{Escape>}");
 
     expect(screen.queryByTestId(SUGGESTIONS_TEST_ID)).toBeNull();
@@ -198,6 +220,7 @@ describe("MentionComposer branches", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       body: "shortcut note",
       mentions: [],
+      mentionRanges: [],
     });
     expect(textarea().value).toBe("");
   });
@@ -326,6 +349,7 @@ describe("MentionComposer branches", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       body: "@Ada Lovelace please review",
       mentions: ["u-ada"],
+      mentionRanges: [{ userId: "u-ada", start: 0, end: 13 }],
     });
   });
 
@@ -346,6 +370,7 @@ describe("MentionComposer branches", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       body: "@Ada Lovelaces and @Ada Lovelace",
       mentions: ["u-ada"],
+      mentionRanges: [{ userId: "u-ada", start: 19, end: 32 }],
     });
   });
 
@@ -508,7 +533,6 @@ describe("MentionComposer branches", () => {
     field.setSelectionRange(field.value.length, field.value.length);
     await user.click(screen.getByRole("button", { name: "Mention" }));
 
-    // Only a trailing space suppresses the inserted one.
     expect(field.value).toBe("hello world @");
   });
 
@@ -525,7 +549,6 @@ describe("MentionComposer branches", () => {
     const field = textarea();
     field.focus();
     field.setSelectionRange(6, 6);
-    // `type` would click first and send the caret back to the end.
     await user.keyboard("@gr");
 
     expect(await screen.findByTestId(SUGGESTIONS_TEST_ID)).toHaveTextContent(
@@ -567,7 +590,6 @@ describe("MentionComposer branches", () => {
     const field = textarea();
     field.focus();
     field.setSelectionRange(3, 3);
-    // Arrow keys change the caret without firing a change event.
     await user.keyboard("{ArrowLeft}");
 
     expect(await screen.findByTestId(SUGGESTIONS_TEST_ID)).toHaveTextContent(
@@ -613,7 +635,11 @@ describe("MentionComposer branches", () => {
 
     await user.keyboard("{Control>}{Enter}{/Control}");
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith({ body: "note", mentions: [] });
+    expect(onSubmit).toHaveBeenCalledWith({
+      body: "note",
+      mentions: [],
+      mentionRanges: [],
+    });
   });
 
   it("shows each candidate's initials beside their name and email", async () => {
@@ -632,7 +658,6 @@ describe("MentionComposer branches", () => {
       throw new Error("suggestion row not rendered");
     }
 
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(within(adaRow).getByText("A")).toBeInTheDocument();
     expect(within(adaRow).getByText("ada@example.com")).toBeInTheDocument();
   });
@@ -723,8 +748,6 @@ describe("MentionComposer branches", () => {
     fireEvent(globalThis.window, new Event("resize"));
     await waitFor(() => expect(menu.style.top).toBe("124px"));
 
-    // `scroll` does not bubble, so only a capture-phase listener sees an
-    // ancestor scrolling.
     current = rect(40, 140);
     fireEvent.scroll(screen.getByTestId("scroller"));
     await waitFor(() => expect(menu.style.top).toBe("144px"));
@@ -738,3 +761,6 @@ describe("MentionComposer branches", () => {
     await waitFor(() => expect(menu.style.top).toBe("164px"));
   });
 });
+
+const ADA_ROW = /Ada Lovelace/;
+const GRACE_ROW = /Grace Hopper/;

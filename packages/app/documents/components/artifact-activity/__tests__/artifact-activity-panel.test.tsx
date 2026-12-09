@@ -4,6 +4,7 @@ import {
   ActivityFeedItemSource,
   type ArtifactActivityFeedItem,
 } from "@repo/api/src/types/artifact-activity-feed";
+import { DocumentType } from "@repo/api/src/types/document";
 import { render } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,10 +73,6 @@ beforeEach(() => {
   timelineProps.mockClear();
 });
 
-/**
- * PR #8601 review: the Session and Branch tabs share this panel, so the
- * feed-to-timeline state mapping is pinned once here.
- */
 describe("ArtifactActivityPanel", () => {
   it("hands the timeline the host's kind, the mapped rows, and the feed's paging state", () => {
     const feed = feedOf({
@@ -124,6 +121,23 @@ describe("ArtifactActivityPanel", () => {
     expect(timeline.rows).toHaveLength(1);
     banner.onRetry?.();
     expect(feed.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands a document host's subtype to the banner and the timeline", () => {
+    render(
+      <ArtifactActivityPanel
+        artifactKind={ActivityArtifactKind.Document}
+        buildCommentHref={({ threadId }) => `/x?comment=${threadId}`}
+        documentType={DocumentType.Feature}
+        feed={feedOf({ data: [RENAME], isError: true, isRefetchError: true })}
+      />
+    );
+    const calls = timelineProps.mock.calls.map(([props]) => props);
+
+    expect(calls).toHaveLength(2);
+    for (const props of calls) {
+      expect(props.documentType).toBe(DocumentType.Feature);
+    }
   });
 
   it("renders the error state, without a banner, when a failed read has no rows", () => {

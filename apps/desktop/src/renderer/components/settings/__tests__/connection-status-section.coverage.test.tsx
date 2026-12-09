@@ -1,10 +1,3 @@
-// ISS-11284 branch coverage for connection-status-section.tsx:
-// describeCloudConnectionStatus's Online/Disabled(cloudStatus)/Unknown branches
-// and formatConnectionSecurityValue's detail/mode-fallback branches. Each test
-// picks a gatewayHealthy/serverAlive combo that renders "Offline" for the
-// Gateway cell so its label never collides with the Cloud Connection cell's
-// text under assertion.
-
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { CloudSyncBacklog } from "../../../../shared/cloud-read-readiness-contract";
@@ -14,7 +7,6 @@ import type { CloudStatus } from "../../../hooks/use-cloud-status";
 import { CloudStatusKind } from "../../../hooks/use-cloud-status";
 import { ConnectionStatusSection } from "../connection-status-section";
 
-/** Before the burn-down's first sample — a neutral filler, not under test here. */
 const UNKNOWN_BACKLOG: CloudSyncBacklog = resolveCloudSyncBacklog(null);
 
 function cellValue(label: string): string | null {
@@ -32,12 +24,8 @@ function renderSection(props: {
       cloudStatus={props.cloudStatus}
       cloudSyncBacklog={UNKNOWN_BACKLOG}
       cloudSyncProgress={null}
-      // Neither `serverAlive === false` nor `gatewayHealthy === true/false`:
-      // falls through to the default Offline bucket, so "Gateway" never says
-      // the same word as the Cloud Connection cell under test.
       gatewayHealthy={undefined}
       gatewayPort={undefined}
-      remoteCommandsPaused={false}
       security={props.security}
       serverAlive={true}
     />

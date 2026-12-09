@@ -1,11 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-/**
- * ISS-12135: the product's record of the active Clerk org, which is where a
- * seeded `$vibe` preview's org name lives (ISS-12056).
- */
-
 type OrganizationRecord = { clerkId: string; name: string };
 
 const reads = vi.hoisted(() => ({

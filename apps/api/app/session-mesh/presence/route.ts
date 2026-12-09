@@ -31,7 +31,8 @@ export const GET = withSessionMeshAuth(async ({ user }, request) => {
       await sessionMeshService.rosterPage(
         user.organizationId,
         { repository, revision },
-        cursor
+        cursor,
+        user.id
       )
     );
   } catch (error) {

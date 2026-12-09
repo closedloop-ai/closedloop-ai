@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// --- Mocks (must come before imports) ---
-
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   Prisma: { JsonNull: "DbNull" },
@@ -29,22 +27,17 @@ vi.mock("@/app/documents/document-service", () => ({
   },
 }));
 
-vi.mock("@/app/comments/service", () => ({
-  commentsService: {
-    createArtifactLevelDocumentThread: vi.fn(),
-    createDocumentThread: vi.fn(),
-    findThreadsByDocument: vi.fn(),
-  },
+vi.mock("@/app/comments/service/legacy-document-thread-adapter", () => ({
+  documentThreadAdapter: { createThread: vi.fn(), listThreads: vi.fn() },
 }));
-
-// --- Imports (after mocks) ---
 
 import {
   DOCUMENT_THREAD_REQUEST_MAX_BYTES,
   ThreadSource,
   ThreadStatus,
 } from "@repo/api/src/types/comment";
-import { commentsService } from "@/app/comments/service";
+import { Result } from "@repo/api/src/types/result";
+import { documentThreadAdapter } from "@/app/comments/service/legacy-document-thread-adapter";
 import { GET, POST } from "@/app/documents/[id]/threads/route";
 import { documentService } from "@/app/documents/document-service";
 import { resolveDocumentId } from "@/lib/identifier-utils";
@@ -52,10 +45,6 @@ import {
   createMockRequest,
   createMockRouteContext,
 } from "../utils/auth-helpers";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function makeRequest(body: unknown) {
   return createMockRequest({
@@ -69,10 +58,6 @@ function makeParams(id = "PRD-7") {
   return createMockRouteContext({ id });
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe("POST /artifacts/:id/threads", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -81,12 +66,13 @@ describe("POST /artifacts/:id/threads", () => {
   it("creates thread and returns threadId/commentId on valid request", async () => {
     vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
     vi.mocked(documentService.findById).mockResolvedValue({
+      id: "artifact-uuid",
       slug: "PRD-7",
+      latestVersion: 1,
     } as never);
-    vi.mocked(commentsService.createDocumentThread).mockResolvedValue({
-      threadId: "th_123",
-      commentId: "cm_456",
-    });
+    vi.mocked(documentThreadAdapter.createThread).mockResolvedValue(
+      Result.ok({ threadId: "th_123", commentId: "cm_456" })
+    );
 
     const response = await POST(
       makeRequest({ body: "Hello", anchorText: "Summary" }),
@@ -99,18 +85,105 @@ describe("POST /artifacts/:id/threads", () => {
       success: true,
       data: { threadId: "th_123", commentId: "cm_456" },
     });
-
-    expect(commentsService.createDocumentThread).toHaveBeenCalledWith(
-      "org-1",
-      "PRD-7",
-      "user-1",
-      "Hello",
-      "Summary",
-      undefined
-    );
     expect(
-      commentsService.createArtifactLevelDocumentThread
-    ).not.toHaveBeenCalled();
+      vi.mocked(documentThreadAdapter.createThread).mock.calls[0]?.[0]
+    ).toEqual({
+      viewer: { organizationId: "org-1", userId: "user-1" },
+      document: { id: "artifact-uuid", slug: "PRD-7", latestVersion: 1 },
+      body: "Hello",
+      anchorText: "Summary",
+      mentions: undefined,
+    });
+  });
+
+  describe("mentions", () => {
+    const MENTIONED_USER = "11111111-1111-4111-8111-111111111111";
+    const OTHER_USER = "22222222-2222-4222-8222-222222222222";
+
+    beforeEach(() => {
+      vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
+      vi.mocked(documentService.findById).mockResolvedValue({
+        id: "artifact-uuid",
+        slug: "PRD-7",
+        latestVersion: 1,
+      } as never);
+    });
+
+    it("forwards mentions to an org on the unified store", async () => {
+      vi.mocked(documentThreadAdapter.createThread).mockResolvedValue(
+        Result.ok({ threadId: "th_1", commentId: "cm_1" })
+      );
+
+      const response = await POST(
+        makeRequest({
+          body: "Please look, @Saffi and @Cosimo",
+          mentions: [MENTIONED_USER, OTHER_USER],
+        }),
+        makeParams()
+      );
+
+      expect(response.status).toBe(200);
+      expect(
+        vi.mocked(documentThreadAdapter.createThread).mock.calls[0]?.[0]
+      ).toMatchObject({
+        body: "Please look, @Saffi and @Cosimo",
+        mentions: [MENTIONED_USER, OTHER_USER],
+      });
+    });
+
+    it("forwards mentions on an anchored comment", async () => {
+      vi.mocked(documentThreadAdapter.createThread).mockResolvedValue(
+        Result.ok({ threadId: "th_1", commentId: "cm_1" })
+      );
+
+      await POST(
+        makeRequest({
+          body: "Here, @Saffi",
+          anchorText: "Summary",
+          mentions: [MENTIONED_USER],
+        }),
+        makeParams()
+      );
+
+      expect(
+        vi.mocked(documentThreadAdapter.createThread).mock.calls[0]?.[0]
+      ).toMatchObject({ anchorText: "Summary", mentions: [MENTIONED_USER] });
+    });
+
+    it("passes no mentions for a plain-text call", async () => {
+      vi.mocked(documentThreadAdapter.createThread).mockResolvedValue(
+        Result.ok({ threadId: "th_1", commentId: "cm_1" })
+      );
+
+      await POST(makeRequest({ body: "Hello" }), makeParams());
+
+      const input = vi.mocked(documentThreadAdapter.createThread).mock
+        .calls[0]?.[0];
+      expect(input?.mentions).toBeUndefined();
+    });
+
+    it("returns 400 and writes nothing when mentions is not a list of ids", async () => {
+      const response = await POST(
+        makeRequest({ body: "Hello", mentions: "Saffi" }),
+        makeParams()
+      );
+
+      expect(response.status).toBe(400);
+      expect(documentThreadAdapter.createThread).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 and writes nothing when a malformed id sits beside a member's", async () => {
+      const response = await POST(
+        makeRequest({
+          body: "Hello @Saffi",
+          mentions: [MENTIONED_USER, "not-a-uuid"],
+        }),
+        makeParams()
+      );
+
+      expect(response.status).toBe(400);
+      expect(documentThreadAdapter.createThread).not.toHaveBeenCalled();
+    });
   });
 
   it("returns 404 when resolveDocumentId returns null", async () => {
@@ -126,30 +199,12 @@ describe("POST /artifacts/:id/threads", () => {
     expect(json.success).toBe(false);
   });
 
-  it("forwards error status code from service", async () => {
+  it("answers 500 when the create throws", async () => {
     vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
     vi.mocked(documentService.findById).mockResolvedValue({
       slug: "PRD-7",
     } as never);
-    const lbError = Object.assign(new Error("Room not found"), { status: 404 });
-    vi.mocked(commentsService.createDocumentThread).mockRejectedValue(lbError);
-
-    const response = await POST(
-      makeRequest({ body: "Hello", anchorText: "Summary" }),
-      makeParams()
-    );
-    const json = await response.json();
-
-    expect(response.status).toBe(404);
-    expect(json.success).toBe(false);
-  });
-
-  it("defaults to 500 when error has no status code", async () => {
-    vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
-    vi.mocked(documentService.findById).mockResolvedValue({
-      slug: "PRD-7",
-    } as never);
-    vi.mocked(commentsService.createDocumentThread).mockRejectedValue(
+    vi.mocked(documentThreadAdapter.createThread).mockRejectedValue(
       new Error("Unknown error")
     );
 
@@ -166,10 +221,9 @@ describe("POST /artifacts/:id/threads", () => {
     vi.mocked(documentService.findById).mockResolvedValue({
       slug: "PRD-7",
     } as never);
-    vi.mocked(commentsService.createDocumentThread).mockResolvedValue({
-      threadId: "th_123",
-      commentId: "cm_456",
-    });
+    vi.mocked(documentThreadAdapter.createThread).mockResolvedValue(
+      Result.ok({ threadId: "th_123", commentId: "cm_456" })
+    );
 
     await POST(
       makeRequest({
@@ -180,120 +234,9 @@ describe("POST /artifacts/:id/threads", () => {
       makeParams()
     );
 
-    expect(commentsService.createDocumentThread).toHaveBeenCalledWith(
-      "org-1",
-      "PRD-7",
-      "user-1",
-      "Hello",
-      "Summary",
-      undefined
-    );
-  });
-
-  it("creates a Liveblocks artifact-level thread when anchorText is absent", async () => {
-    vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
-    vi.mocked(documentService.findById).mockResolvedValue({
-      slug: "PRD-7",
-    } as never);
-    vi.mocked(
-      commentsService.createArtifactLevelDocumentThread
-    ).mockResolvedValue({
-      threadId: "th_liveblocks",
-      commentId: "cm_liveblocks",
-    });
-
-    const response = await POST(makeRequest({ body: "Hello" }), makeParams());
-    const json = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(json).toEqual({
-      success: true,
-      data: { threadId: "th_liveblocks", commentId: "cm_liveblocks" },
-    });
     expect(
-      commentsService.createArtifactLevelDocumentThread
-    ).toHaveBeenCalledWith("org-1", "PRD-7", "user-1", "Hello", undefined);
-    expect(commentsService.createDocumentThread).not.toHaveBeenCalled();
-  });
-
-  it("returns 400 when service throws anchor-not-found error", async () => {
-    vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
-    vi.mocked(documentService.findById).mockResolvedValue({
-      slug: "PRD-7",
-    } as never);
-    vi.mocked(commentsService.createDocumentThread).mockRejectedValue({
-      message: "Anchor text not found in document",
-      status: 400,
-    });
-
-    const response = await POST(
-      makeRequest({ body: "Hello", anchorText: "nonexistent" }),
-      makeParams()
-    );
-    const json = await response.json();
-
-    expect(response.status).toBe(400);
-    // The structured anchor reason is surfaced (not the opaque generic message).
-    expect(json.error).toBe("Anchor text not found in document");
-  });
-
-  it("keeps unanchored provider 400s on the generic message", async () => {
-    vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
-    vi.mocked(documentService.findById).mockResolvedValue({
-      slug: "PRD-7",
-    } as never);
-    vi.mocked(
-      commentsService.createArtifactLevelDocumentThread
-    ).mockRejectedValue({
-      message: "Liveblocks request rejected with upstream detail",
-      status: 400,
-    });
-
-    const response = await POST(makeRequest({ body: "Hello" }), makeParams());
-    const json = await response.json();
-
-    expect(response.status).toBe(400);
-    expect(json.error).toBe("Failed to create thread");
-  });
-
-  it("keeps anchored non-validation provider 400s on the generic message", async () => {
-    vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
-    vi.mocked(documentService.findById).mockResolvedValue({
-      slug: "PRD-7",
-    } as never);
-    vi.mocked(commentsService.createDocumentThread).mockRejectedValue({
-      message: "Liveblocks bad request upstream detail",
-      status: 400,
-    });
-
-    const response = await POST(
-      makeRequest({ body: "Hello", anchorText: "Summary" }),
-      makeParams()
-    );
-    const json = await response.json();
-
-    expect(response.status).toBe(400);
-    expect(json.error).toBe("Failed to create thread");
-  });
-
-  it("keeps 5xx provider failures on the generic message (no upstream leak)", async () => {
-    vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
-    vi.mocked(documentService.findById).mockResolvedValue({
-      slug: "PRD-7",
-    } as never);
-    vi.mocked(commentsService.createDocumentThread).mockRejectedValue({
-      message: "Liveblocks upstream exploded: secret-ish detail",
-      status: 503,
-    });
-
-    const response = await POST(
-      makeRequest({ body: "Hello", anchorText: "Summary" }),
-      makeParams()
-    );
-    const json = await response.json();
-
-    expect(response.status).toBe(503);
-    expect(json.error).toBe("Failed to create thread");
+      vi.mocked(documentThreadAdapter.createThread).mock.calls[0]?.[0].viewer
+    ).toEqual({ organizationId: "org-1", userId: "user-1" });
   });
 
   it("returns 400 when body field is missing from request", async () => {
@@ -310,10 +253,7 @@ describe("POST /artifacts/:id/threads", () => {
 
     expect(response.status).toBe(400);
     expect(json.success).toBe(false);
-    expect(commentsService.createDocumentThread).not.toHaveBeenCalled();
-    expect(
-      commentsService.createArtifactLevelDocumentThread
-    ).not.toHaveBeenCalled();
+    expect(documentThreadAdapter.createThread).not.toHaveBeenCalled();
   });
 
   it("returns 400 when body is an empty string", async () => {
@@ -327,10 +267,7 @@ describe("POST /artifacts/:id/threads", () => {
 
     expect(response.status).toBe(400);
     expect(json.success).toBe(false);
-    expect(commentsService.createDocumentThread).not.toHaveBeenCalled();
-    expect(
-      commentsService.createArtifactLevelDocumentThread
-    ).not.toHaveBeenCalled();
+    expect(documentThreadAdapter.createThread).not.toHaveBeenCalled();
   });
 
   it("returns 400 when anchorText is an empty string", async () => {
@@ -347,32 +284,7 @@ describe("POST /artifacts/:id/threads", () => {
 
     expect(response.status).toBe(400);
     expect(json.success).toBe(false);
-    expect(commentsService.createDocumentThread).not.toHaveBeenCalled();
-    expect(
-      commentsService.createArtifactLevelDocumentThread
-    ).not.toHaveBeenCalled();
-  });
-
-  it("ignores caller-supplied userId for unanchored request", async () => {
-    vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
-    vi.mocked(documentService.findById).mockResolvedValue({
-      slug: "PRD-7",
-    } as never);
-    vi.mocked(
-      commentsService.createArtifactLevelDocumentThread
-    ).mockResolvedValue({
-      threadId: "th_liveblocks",
-      commentId: "cm_liveblocks",
-    });
-
-    await POST(
-      makeRequest({ body: "Hello", userId: "attacker-id" }),
-      makeParams()
-    );
-
-    expect(
-      commentsService.createArtifactLevelDocumentThread
-    ).toHaveBeenCalledWith("org-1", "PRD-7", "user-1", "Hello", undefined);
+    expect(documentThreadAdapter.createThread).not.toHaveBeenCalled();
   });
 
   it("returns 413 when request body exceeds DOCUMENT_THREAD_REQUEST_MAX_BYTES, calls no service", async () => {
@@ -381,7 +293,6 @@ describe("POST /artifacts/:id/threads", () => {
       slug: "PRD-7",
     } as never);
 
-    // body JSON content that exceeds the 32 768-byte limit
     const oversizedBodyText = "x".repeat(DOCUMENT_THREAD_REQUEST_MAX_BYTES + 1);
     const response = await POST(
       makeRequest({ body: oversizedBodyText }),
@@ -391,10 +302,7 @@ describe("POST /artifacts/:id/threads", () => {
 
     expect(response.status).toBe(413);
     expect(json.success).toBe(false);
-    expect(commentsService.createDocumentThread).not.toHaveBeenCalled();
-    expect(
-      commentsService.createArtifactLevelDocumentThread
-    ).not.toHaveBeenCalled();
+    expect(documentThreadAdapter.createThread).not.toHaveBeenCalled();
   });
 });
 
@@ -408,7 +316,7 @@ describe("GET /artifacts/:id/threads", () => {
     vi.mocked(documentService.findByIdSimple).mockResolvedValue({
       slug: "PRD-7",
     } as never);
-    vi.mocked(commentsService.findThreadsByDocument).mockResolvedValue([
+    vi.mocked(documentThreadAdapter.listThreads).mockResolvedValue([
       {
         id: "thread-1",
         organizationId: "org-1",
@@ -502,19 +410,19 @@ describe("GET /artifacts/:id/threads", () => {
     expect(serializedData).not.toContain("githubInReplyToCommentId");
     expect(serializedData).not.toContain("githubDeletedAt");
     expect(serializedData).not.toContain("lastSyncedAt");
-    expect(commentsService.findThreadsByDocument).toHaveBeenCalledWith(
+    expect(documentThreadAdapter.listThreads).toHaveBeenCalledWith(
       "org-1",
       "artifact-uuid",
       { source: undefined, status: undefined }
     );
   });
 
-  it("passes source and status filters to the comments service", async () => {
+  it("passes source and status filters to the adapter", async () => {
     vi.mocked(resolveDocumentId).mockResolvedValue("artifact-uuid");
     vi.mocked(documentService.findByIdSimple).mockResolvedValue({
       slug: "PRD-7",
     } as never);
-    vi.mocked(commentsService.findThreadsByDocument).mockResolvedValue([]);
+    vi.mocked(documentThreadAdapter.listThreads).mockResolvedValue([]);
 
     const response = await GET(
       createMockRequest({
@@ -525,7 +433,7 @@ describe("GET /artifacts/:id/threads", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(commentsService.findThreadsByDocument).toHaveBeenCalledWith(
+    expect(documentThreadAdapter.listThreads).toHaveBeenCalledWith(
       "org-1",
       "artifact-uuid",
       { source: ThreadSource.Native, status: ThreadStatus.Open }
@@ -551,6 +459,6 @@ describe("GET /artifacts/:id/threads", () => {
       "branch-artifact-uuid",
       "org-1"
     );
-    expect(commentsService.findThreadsByDocument).not.toHaveBeenCalled();
+    expect(documentThreadAdapter.listThreads).not.toHaveBeenCalled();
   });
 });

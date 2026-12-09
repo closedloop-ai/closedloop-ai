@@ -1,21 +1,13 @@
 import { z } from "zod";
 
-/** The resolved single-segment params of the matched App Router route. */
 export type RouteParams = Readonly<Record<string, string>>;
 
-const routeContextSchema = z.object({ params: z.unknown() });
+const routeContextSchema = z.object({ params: z.unknown().optional() });
 const routeParamsSchema = z.record(
   z.string(),
   z.union([z.string(), z.array(z.string())])
 );
 
-/**
- * Read the matched route's params off the route handler's second argument
- * (`{ params: Promise<Record<string, string>> }`). Anything else — no context,
- * a rejected promise, a non-string value — resolves to `undefined`, and
- * `toRouteTemplatePath` then leaves the path as it is. A catch-all value
- * (`string[]`) is dropped so the route's single-segment params still template.
- */
 export async function readRouteParams(
   routeContext: unknown
 ): Promise<RouteParams | undefined> {
@@ -38,23 +30,6 @@ export async function readRouteParams(
   }
 }
 
-/**
- * ISS-12274: the `request_completed` `path` field is the `@path` group-by of
- * the `api.requests.*` log-based metrics, so a concrete path made every record
- * id its own series. Each dynamic segment is put back to its `:name` form
- * (`/branches/<uuid>` → `/branches/:id`, the form the ticket names; Datadog
- * tags keep `:` and `/` but rewrite `[`/`]`). The concrete path stays on the
- * same line as `url.path`.
- *
- * A route handler is not given its route template, so positions come from the
- * params alone. Params with the same value are taken in route order (Next
- * builds `params` in segment order) and paired with that value's segments in
- * path order — but only when the counts are equal. More segments than params
- * means a static segment shares the value (`/branches/activity/activity` with
- * `id: "activity"`), the position is ambiguous, and those segments are left
- * as they are. That can only happen when the value equals a static segment
- * name, so it adds no per-record series.
- */
 export function toRouteTemplatePath(
   pathname: string,
   routeParams: RouteParams | undefined

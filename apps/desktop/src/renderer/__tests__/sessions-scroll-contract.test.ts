@@ -1,15 +1,3 @@
-/**
- * PLN-1950 slice 5: desktop's content-scroll restoration hook
- * (`../navigation/use-content-scroll-restoration.ts`) against the shared
- * sessions-scroll contract (packages/app/shared/lib/sessions-scroll-contract.ts).
- * Net-new coverage -- nothing under apps/desktop named these constants or
- * asserted this behaviour before this slice. `app-shell-sessions.test.tsx`
- * already exercises the restore end-to-end through a full App mount
- * ("returns from a page-two session detail to the same sessions page and
- * scroll position"); this file pins the retry bound and clamp math the
- * mechanism actually runs on, via the real exported functions rather than a
- * source scan.
- */
 import {
   clampScrollRestoreTarget,
   computeMaxScrollTop,

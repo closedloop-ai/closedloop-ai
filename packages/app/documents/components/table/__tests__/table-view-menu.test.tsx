@@ -2,9 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// Render the Popover open inline so its contents are queryable without a
-// click. The real component closes on outside click, which complicates
-// jsdom assertions; the test only cares about the menu's contents.
 vi.mock("@repo/design-system/components/ui/popover", () => ({
   Popover: ({ children }: { children: ReactNode }) => <>{children}</>,
   PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,

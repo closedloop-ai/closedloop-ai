@@ -13,11 +13,8 @@ import {
 import { log } from "@repo/observability/log";
 import { type NextRequest, NextResponse } from "next/server";
 import type { z } from "zod";
-import {
-  forbiddenAttachmentUploadResponse,
-  mapCreateInlineImageAttachmentFailure,
-} from "@/app/documents/attachment-route-responses";
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
+import { mapCreateInlineImageAttachmentFailure } from "@/app/documents/attachment-route-responses";
+import { documentFrozenTemplateService } from "@/app/documents/document-frozen-template-service";
 import { documentService } from "@/app/documents/document-service";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import type {
@@ -44,6 +41,7 @@ import {
   type DocumentVersionListItem,
   documentVersionService,
   type RecordVersionCreated,
+  type VersionWriteOptions,
 } from "../../document-version-service";
 import {
   hasInlineImageInputs,
@@ -63,7 +61,6 @@ export const GET = withAnyAuth<
       return notFoundResponse("Artifact");
     }
 
-    // Verify artifact exists and belongs to org
     const artifact = await documentService.findByIdSimple(
       resolvedId,
       user.organizationId
@@ -87,7 +84,7 @@ export const POST = withAnyAuth<
 });
 
 async function createVersionResponse(
-  { authMethod, clerkUserId, user }: AuthContext,
+  { user }: AuthContext,
   request: NextRequest,
   params: RouteContext<"/documents/[id]/versions">["params"],
   receipts: OperationReceiptRecorder
@@ -96,6 +93,14 @@ async function createVersionResponse(
     const { id } = await params;
     const resolvedId = await resolveDocumentId(id, user.organizationId);
     if (!resolvedId) {
+      return notFoundResponse("Artifact");
+    }
+    if (
+      await documentFrozenTemplateService.isFrozenTemplateTarget(
+        resolvedId,
+        user.organizationId
+      )
+    ) {
       return notFoundResponse("Artifact");
     }
 
@@ -107,19 +112,10 @@ async function createVersionResponse(
 
     const inlineImages = body.inlineImages ?? [];
     const hasInlineImages = inlineImages.length > 0;
-    if (
-      hasInlineImages &&
-      authMethod === "api_key" &&
-      !(await isMcpAttachmentUploadEnabled({
-        clerkUserId,
-        userId: user.id,
-      }))
-    ) {
-      return forbiddenAttachmentUploadResponse();
-    }
 
-    // Undefined when the request records nothing, so the save skips the
-    // previous-version read it only needs for a receipt (flag-off parity).
+    const resetRoom =
+      request.nextUrl.searchParams.get("reset-room") !== "false";
+    const writeOptions = { publishLatest: resetRoom };
     const recordVersion = receipts.whenRecording(versionReceipt(receipts));
     const versionResult = hasInlineImages
       ? await documentVersionService.createNewVersionWithInlineImages(
@@ -128,47 +124,28 @@ async function createVersionResponse(
           user.id,
           body.content,
           inlineImages,
-          recordVersion
+          recordVersion,
+          writeOptions
         )
       : await createContentOnlyVersion(
           resolvedId,
           user.organizationId,
           user.id,
           body.content,
-          recordVersion
+          recordVersion,
+          writeOptions
         );
     if (versionResult.ok === false) {
       return mapCreateDocumentVersionFailure(versionResult.error);
     }
-    const { document: updatedArtifact, versionContent } = versionResult.value;
+    const { document: updatedArtifact } = versionResult.value;
 
-    // Put the new version into the live document on both transports and
-    // signal open editors. `reset-room=false` (Save Version) leaves the live
-    // draft as it is.
-    const resetRoom =
-      request.nextUrl.searchParams.get("reset-room") !== "false";
     if (resetRoom) {
       log.info("[document-room] Resetting room after version create", {
         documentId: resolvedId,
         version: updatedArtifact.latestVersion,
       });
-      // The stored content: an inline-image publish's `versionContent` is
-      // the body before `createVersion` sanitized it.
-      const storedContent =
-        updatedArtifact.latestVersionContent ?? versionContent;
-      await resetDocumentRoom(updatedArtifact, user.id, storedContent).catch(
-        (error) => {
-          log.error(
-            "[document-room] Failed to reset room after version create",
-            {
-              documentId: resolvedId,
-              version: updatedArtifact.latestVersion,
-              error: error instanceof Error ? error.message : String(error),
-            }
-          );
-          scheduleLogFlush();
-        }
-      );
+      await resetDocumentRoom(updatedArtifact);
     }
 
     scheduleLogFlush();
@@ -186,11 +163,6 @@ async function createVersionResponse(
   }
 }
 
-/**
- * ISS-12552: the version save's operation receipt, written inside the save's
- * transaction. An identical save is a no-op: it still creates the version row,
- * but changes no content, so it never qualifies as a revision.
- */
 function versionReceipt(
   receipts: OperationReceiptRecorder
 ): RecordVersionCreated {
@@ -217,14 +189,16 @@ async function createContentOnlyVersion(
   organizationId: string,
   userId: string,
   content: string,
-  recordVersion: RecordVersionCreated | undefined
+  recordVersion: RecordVersionCreated | undefined,
+  writeOptions: VersionWriteOptions
 ): Promise<CreateDocumentVersionRouteResult> {
   const document = await documentVersionService.createNewVersion(
     resolvedId,
     organizationId,
     userId,
     content,
-    recordVersion
+    recordVersion,
+    writeOptions
   );
   if (!document) {
     return {
@@ -379,7 +353,6 @@ type CreateDocumentVersionRouteResult =
 type CreateDocumentVersionResponse = DocumentDetail & {
   versionContent?: string;
   inlineImages?: CreatedDocumentVersionInlineImage[];
-  /** ISS-12552: present on API-key writes only. */
   operationReceipt?: OperationReceipt;
 };
 

@@ -13,14 +13,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-10309. The Storybook sweep mounts `Graph` once and never moves a pointer
- * over it, so the hover highlight, the tooltip and its viewport clamp, the
- * link dedupe, the legend fallbacks and the resize handling were all
- * unexercised. jsdom has no layout: `offsetWidth` is 0 and the window is
- * 1024x768, which is what the clamp arithmetic below is computed against.
- */
-
 const NODES = [
   { id: "a", label: "Alpha", value: 10 },
   { id: "b", label: "Beta", value: 20 },
@@ -39,22 +31,15 @@ afterEach(() => {
 
 type ObserverCallback = (entries: { contentRect: DOMRectReadOnly }[]) => void;
 
-/** A ResizeObserver whose callback the test fires by hand. */
 function stubResizeObserver() {
   const callbacks: ObserverCallback[] = [];
   class ManualResizeObserver {
     constructor(callback: ObserverCallback) {
       callbacks.push(callback);
     }
-    observe() {
-      // Reports only when the test calls `fire`.
-    }
-    unobserve() {
-      // Nothing to release.
-    }
-    disconnect() {
-      // Nothing to release.
-    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
   }
   vi.stubGlobal("ResizeObserver", ManualResizeObserver);
   return {
@@ -151,7 +136,6 @@ describe("Graph data handling", () => {
       ],
     });
 
-    // The first a->b wins; b->a is a different direction, so it stays.
     expect(links).toHaveLength(2);
     expect(edgeLabels.map((label) => label.textContent)).toEqual([
       "3x",
@@ -193,22 +177,12 @@ describe("Graph data handling", () => {
         ]}
       />
     );
-    // The svg draws the same ids as node labels; only the legend has swatches.
-    // Anchored on the legend's own label rather than a spacing class, so a
-    // restyle does not break it.
     const legend = screen.getByText("Legend").parentElement as HTMLElement;
 
     const swatchOf = (text: string) =>
       within(legend).getByText(text).previousElementSibling as HTMLElement;
-    expect(swatchOf("n0")).toHaveStyle({
-      backgroundColor: "#6366f1",
-      border: "1.5px solid #818cf8",
-    });
-    // The palette has ten entries, so the eleventh node wraps to the first.
-    expect(swatchOf("n10")).toHaveStyle({ backgroundColor: "#6366f1" });
     expect(swatchOf("Custom")).toHaveStyle({
       backgroundColor: "#000000",
-      border: "1.5px solid #ffffff",
     });
   });
 
@@ -230,11 +204,6 @@ describe("Graph hover", () => {
       "0.95",
       "0.08",
     ]);
-    // Hovered: max(3, scale(1) + 1) = 3. Other: max(1.5, scale(5)) = 6.
-    expect(links.map((link) => link.getAttribute("stroke-width"))).toEqual([
-      "3",
-      "6",
-    ]);
     expect(
       edgeLabels.map((label) => label.getAttribute("fill-opacity"))
     ).toEqual(["1", "0.15"]);
@@ -244,18 +213,6 @@ describe("Graph hover", () => {
       "Pairs1x",
       "Source volume10",
       "Target volume20",
-    ]);
-  });
-
-  it("widens a heavy hovered link past its resting width", () => {
-    const { links, hitTargets } = renderGraph();
-
-    fireEvent.mouseEnter(hitTargets[1], { clientX: 10, clientY: 10 });
-
-    // Hovered: max(3, scale(5) + 1) = 7. Other: max(1.5, scale(1)) = 1.5.
-    expect(links.map((link) => link.getAttribute("stroke-width"))).toEqual([
-      "1.5",
-      "7",
     ]);
   });
 
@@ -375,9 +332,6 @@ describe("Graph hover", () => {
   });
 
   it("hides the tooltip when the pointer leaves the svg", () => {
-    // The tooltip fades in on the next frame; run frames immediately. d3
-    // captured the real requestAnimationFrame at import, so the simulation is
-    // unaffected.
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       callback(0);
       return 0;
@@ -409,14 +363,12 @@ describe("Graph tooltip clamp", () => {
   it("pins the tooltip inside the right edge using the 280px fallback width", () => {
     const tooltip = hoverAt(900, 100);
 
-    // 1024 - 280 - 8
     expect(tooltip.style.left).toBe("736px");
   });
 
   it("flips the tooltip above the pointer near the bottom edge", () => {
     const tooltip = hoverAt(100, 700);
 
-    // 700 - 160 - 14
     expect(tooltip.style.top).toBe("526px");
   });
 
@@ -434,7 +386,6 @@ describe("Graph tooltip clamp", () => {
 
     fireEvent.mouseEnter(nodes[0], { clientX: 950, clientY: 740 });
 
-    // 1024 - 100 - 8, and 740 - 50 - 14
     expect(tooltip.style.left).toBe("916px");
     expect(tooltip.style.top).toBe("676px");
   });

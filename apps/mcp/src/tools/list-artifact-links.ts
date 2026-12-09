@@ -19,17 +19,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * After the artifact cutover, ArtifactLink endpoints are raw artifact IDs.
- * The tool input accepts `artifactId` (artifact id / slug) and optional
- * `linkType`, `direction`, `mode`, and `maxDepth` filters.
- *
- * Calls `GET /artifact-links/resolved`, whose links carry fully hydrated source
- * and target endpoint objects (`{ id, type, subtype, name, slug, externalUrl }`).
- * That endpoint is paginated as of ISS-10102 and this tool follows its cursor
- * internally — see {@link fetchAllResolvedLinkPages} for why it follows rather
- * than exposes. The tool's own `limit` / `offset` contract is unchanged.
- */
 export function registerListArtifactLinks(
   server: McpServer,
   apiClient: ApiClient
@@ -118,11 +107,6 @@ export function registerListArtifactLinks(
   );
 }
 
-/**
- * Normalize an `ArtifactLinkWithEndpoints` wire record into the MCP response
- * shape. The REST response hydrates both endpoints, so `source` and `target`
- * each carry `{ id, type, subtype, name, slug, externalUrl }`.
- */
 function shapeResolvedLink(value: unknown): {
   id: string | null;
   linkType: string | null;
@@ -132,9 +116,6 @@ function shapeResolvedLink(value: unknown): {
   sessionEvidence?: SessionLinkAttributionEvidence;
 } {
   const row = asRecord(value);
-  // ISS-12552: a SESSION row's evidence, passed through as
-  // the API sent it. Non-strict, so keys a newer API adds survive; absent or
-  // unreadable evidence stays absent rather than becoming a relationship.
   const sessionEvidence = sessionLinkAttributionEvidenceSchema.safeParse(
     row.sessionEvidence
   );
@@ -171,31 +152,6 @@ function shapeEndpoint(value: unknown): ArtifactEndpointShape {
   };
 }
 
-/**
- * Read every page of `GET /artifact-links/resolved` and concatenate them
- * (ISS-10102).
- *
- * WHY FOLLOW RATHER THAN EXPOSE. This tool already HAS a pagination contract —
- * `limit` / `offset` in, `total` / `hasMore` / `nextOffset` out — and it is
- * consumed by clients outside this repo. Surfacing the endpoint's cursor beside
- * that would give one tool two continuation schemes an agent has to reconcile,
- * and stopping early at `offset + limit` would make `total` a count of what this
- * process happened to fetch rather than of what matches — a number that reads
- * like a measurement and is not one. Following every page keeps `total` and
- * `hasMore` meaning exactly what they meant before, so no MCP client sees a
- * contract change at all.
- *
- * KNOWN CEILING: the whole link set is assembled in this process before it is
- * sliced — the same set this tool received in ONE response before ISS-10102, so
- * this is not a regression, but the ceiling moved off the 2,048 MB API function
- * rather than out of existence. If a tenant ever grows a graph this container
- * cannot hold, the answer is to push `limit`/`offset` down into the query, not
- * to cap the walk here and report a `total` that counts only what was read.
- *
- * An api build from before ISS-10102 ignores `paginated` and answers with a bare
- * array; that is normalized to one terminal page, so a skewed deploy degrades to
- * the old single-request behavior rather than throwing.
- */
 async function fetchAllResolvedLinkPages(
   apiClient: ApiClient,
   query: Record<string, string>
@@ -214,8 +170,6 @@ async function fetchAllResolvedLinkPages(
     const page = readResolvedLinkPage(response);
     all.push(...page.items);
 
-    // Absent, never null, on the last page. A cursor that did not advance would
-    // re-read the same page forever, so it terminates the walk too.
     if (page.nextCursor === undefined || page.nextCursor === cursor) {
       return all;
     }
@@ -224,16 +178,6 @@ async function fetchAllResolvedLinkPages(
   }
 }
 
-/**
- * Accept both the `ArtifactLinkPage` envelope and the pre-ISS-10102 bare array.
- *
- * A response that is NEITHER throws. Defaulting a missing `items` to `[]` would
- * end the walk on the first page and report `total: 0` — a successful empty
- * result where the contract actually failed, which is the silent-truncation
- * shape this whole ticket exists to remove (#7368 review, whitlockk). Two link
- * shapes are legal here; a third is a bug worth surfacing, and
- * `withErrorHandling` turns it into an MCP error the caller can see.
- */
 function readResolvedLinkPage(response: unknown): {
   items: unknown[];
   nextCursor?: string;
@@ -256,19 +200,9 @@ function readResolvedLinkPage(response: unknown): {
     : { items, nextCursor, ...(snapshotId ? { snapshotId } : {}) };
 }
 
-/**
- * ISS-10840: a `both` walk crosses every hub artifact, so it already logs
- * `artifact_link_tree_oversize` at depth 3; no `source`/`target` walk has.
- */
 const MAX_TREE_DEPTH = 10;
 const MAX_BOTH_DIRECTION_TREE_DEPTH = 2;
 
-/**
- * ISS-10840 asks for a refusal that names the limit, so an explicit depth past
- * the `both` limit throws instead of clamping. An omitted `both` depth gets that
- * limit, per AGENTS.md Cross-Repo Compatibility (a missing value degrades to a
- * safe default).
- */
 function boundTreeDepth(
   direction: LinkDirection | undefined,
   maxDepth: number | undefined

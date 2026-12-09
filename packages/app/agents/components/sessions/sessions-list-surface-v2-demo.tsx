@@ -59,17 +59,9 @@ export function SessionsListSurfaceV2Preview({
   usage,
   surfaceProps,
 }: {
-  /** Row evidence the Changes and Project facets read beyond the row itself. */
   facetEvidence?: SessionsPreviewFacetEvidence;
   initialFavoriteIds?: readonly string[];
   rows: readonly SessionTableRow[];
-  /**
-   * Starts the preview with {@link SESSIONS_DEMO_CUSTOM_FIELD_SEEDS} already
-   * defined and valued on the first row, so the custom-field columns and their
-   * cells are on screen without anyone opening Add field. Opt-in because the
-   * `apps/prototypes` Sessions page shares this preview and documents the
-   * surface WITHOUT them.
-   */
   seedCustomFields?: boolean;
   totalRows: number;
   usage?: AgentSessionUsageSummary;
@@ -91,9 +83,6 @@ export function SessionsListSurfaceV2Preview({
     sortBy: null,
     sortDir: "asc",
     sorts: [],
-    // A CONTROLLED view owns its own visible set, and the surface only folds in
-    // custom-field columns it sees APPEAR after mount — so a seeded field has to
-    // be listed here or its column never renders.
     visibleColumnIds: new Set([
       ...defaultVisibleColumnIds(new Map()),
       ...(seedCustomFields
@@ -176,8 +165,6 @@ export function SessionsListSurfaceV2Preview({
       ),
     [allRows, facetEvidence, view.facets]
   );
-  // The Sessions card counts what the current filters matched, so it reads the
-  // rows the facets kept rather than the fixture's fixed total.
   const matchedUsage = useMemo(
     () => usage && { ...usage, totalSessions: matchingRows.length },
     [matchingRows.length, usage]

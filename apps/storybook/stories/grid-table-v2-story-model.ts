@@ -1,12 +1,3 @@
-/**
- * Fixture data and the pure sort/group model behind `grid-table-v2.stories.tsx`
- * (ISS-8490).
- *
- * Split out of the story because that file already carries the harness AND five
- * `play` contracts; this is the other responsibility. A `.ts` under this
- * directory is not indexed as a story, so nothing here is collected twice.
- */
-
 import type {
   GridTableV2Column,
   GridTableV2Group,
@@ -14,9 +5,7 @@ import type {
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 
 export type GridStoryRow = {
-  /** A magnitude, right-aligned by its kind so the decimals line up (ISS-9821). */
   cost: string;
-  /** A numeric LABEL — an ordinal, not a quantity, so it reads at the leading edge. */
   runNumber: string;
   id: string;
   owner: string;
@@ -24,9 +13,7 @@ export type GridStoryRow = {
   status: string;
   title: string;
   type: string;
-  /** The rendered date string. */
   updated: string;
-  /** Sortable form of `updated`. */
   updatedAt: string;
 };
 
@@ -52,12 +39,6 @@ export const COLUMNS: readonly GridTableV2Column[] = [
   { id: "updated", label: "Updated", sortable: true },
 ];
 
-/**
- * Four rows, not three, and owners whose alphabetical order interleaves with the
- * fixture order — `PointerRangeFollowsPaintedOrder` needs a span that a
- * fixture-order slice and a painted-order slice disagree about, and with three
- * rows every such span coincides.
- */
 export const ROWS: readonly GridStoryRow[] = [
   {
     cost: "$412.80",
@@ -110,7 +91,6 @@ export const ROWS: readonly GridStoryRow[] = [
 ];
 
 export const FIXTURE_ORDER = ROWS.map(({ id }) => id);
-/** Ottilie Eastwick, Dana Wu, Pascoe Birchall, Sam Chen. */
 export const OWNER_ASCENDING_ORDER = [
   "artifact-2",
   "artifact-4",
@@ -149,11 +129,6 @@ export function buildGroups(
   }));
 }
 
-/**
- * The value a column sorts and groups BY, which is not the string it renders:
- * `updated` shows "Aug 26, 2026" and would `localeCompare` a September date
- * ahead of it, so the row carries a sortable `updatedAt` and this returns that.
- */
 function sortValue(row: GridStoryRow, columnId: string): string {
   if (columnId === "name") {
     return row.title;
@@ -164,14 +139,6 @@ function sortValue(row: GridStoryRow, columnId: string): string {
   return String(row[columnId as keyof GridStoryRow] ?? "");
 }
 
-/**
- * `count` rows for a story that needs a population no reader scrolls to the end
- * of — ISS-12288's windowed body, where four rows would paint whole.
- *
- * Built by cycling {@link ROWS}, with a distinct id and ordinal per row, so
- * every row stays addressable by identity and the painted order is the
- * fixture's.
- */
 export function buildLongRowFixture(count: number): readonly GridStoryRow[] {
   return Array.from({ length: count }, (_, index) => {
     const template = ROWS[index % ROWS.length];

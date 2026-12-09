@@ -7,28 +7,6 @@ import { createAgentSessionListItemFixture } from "../sessions/session-list-fixt
 import { makeComponent } from "./agent-component-fixtures";
 import { DetailSessionsTab } from "./detail-sessions-tab";
 
-/**
- * ISS-4979 (whitlockk review, #4291): canvas for the agent-component detail Sessions
- * tab, which had no story anywhere.
- *
- * The child `SessionsTable` has its own story, but none of the states THIS
- * wrapper owns are reachable from it — and they are exactly the states that are
- * painful to reach in the running app and cheap to regress silently:
- *
- *   - the SPLIT empty states: a true zero (nothing has invoked this component)
- *     vs. details-unavailable (a source reports usage it cannot hydrate into
- *     rows). Collapsing those two into one "no sessions yet" is the lying empty
- *     state whitlockk caught in #3688;
- *   - the `Showing N of M sessions` truncation footer past `AGENTS_PAGE_SIZE`;
- *   - the optional Version column, which only appears when version attribution
- *     resolves;
- *   - the ISS-4979 flag-ON floored-span row, which must render the shared empty
- *     rather than a fabricated "0s".
- *
- * The co-located tests pin the ADAPTER threading; these stories pin what the tab
- * actually renders.
- */
-
 const STARTED_AT = new Date("2026-06-10T10:00:00.000Z");
 
 const component = makeComponent({
@@ -37,7 +15,6 @@ const component = makeComponent({
   name: "My Orchestrator Agent",
 });
 
-/** A component whose metrics claim usage — the details-unavailable precondition. */
 const componentWithUsage = makeComponent({
   id: "uuid-sub-1",
   slug: "subagent::orchestrator",
@@ -45,13 +22,6 @@ const componentWithUsage = makeComponent({
   sessions: 7,
 });
 
-/**
- * ISS-5464: the heavy component from the report — 1218 real sessions behind a
- * payload bounded to 50. This is the fixture the credible-total notice needs;
- * `componentWithUsage` (sessions: 7) is BELOW the delivered row count, so it
- * exercises the floor branch instead and can never show "Showing 50 of 1,218
- * sessions" no matter how many rows it is handed.
- */
 const componentWithHeavyUsage = makeComponent({
   id: "uuid-sub-3",
   slug: "tool::bash",
@@ -59,7 +29,6 @@ const componentWithHeavyUsage = makeComponent({
   sessions: 1218,
 });
 
-/** A component with no usage anywhere — the honest true-zero precondition. */
 const componentWithoutUsage = makeComponent({
   id: "uuid-sub-2",
   slug: "subagent::unused",
@@ -67,11 +36,6 @@ const componentWithoutUsage = makeComponent({
   sessions: 0,
 });
 
-/**
- * ISS-5363: the producer could NOT compute the session count, so the Sessions
- * card above this tab renders a dash. Neither "no sessions yet" nor "recorded
- * usage" is true of this payload.
- */
 const componentWithUnknownUsage = makeComponent({
   id: "uuid-sub-3",
   slug: "subagent::unknown-count",
@@ -97,11 +61,6 @@ const ordinarySessions = [
   }),
 ];
 
-/**
- * The ISS-4979 pair, side by side: a floored calendar span (nothing measured
- * anything) and a genuinely observed zero-length window. They must not render
- * identically.
- */
 const durationRuleSessions = [
   createAgentSessionListItemFixture({
     id: "session-unmeasurable",
@@ -123,7 +82,6 @@ const durationRuleSessions = [
   }),
 ];
 
-/** One more than the page size, so the truncation footer renders. */
 const manySessions = Array.from(
   { length: AGENTS_PAGE_SIZE + 12 },
   (_unused, index) =>
@@ -155,8 +113,6 @@ const versions: AgentComponentDetail["versions"] = [
   },
 ];
 
-// Attribution rows keyed by session id — the current revision for the first
-// bulk page, so the Version column resolves a label rather than an em dash.
 const usageSessions: AgentComponentDetail["usageSessions"] = Array.from(
   { length: AGENTS_PAGE_SIZE },
   (_unused, index) => ({
@@ -170,10 +126,6 @@ function PanelFrame({ children }: Readonly<{ children: ReactNode }>) {
   return <div className="max-w-5xl p-6">{children}</div>;
 }
 
-// ISS-5697: the app-core harness is mounted globally by `.storybook/preview.tsx`
-// (ISS-5665), so this decorator is now only the panel frame. Flags default to
-// disabled — the closed-by-default baseline — and a story that needs one sets
-// `parameters.appCore.enabledFlags`.
 const storyDecorator: Decorator = (Story) => (
   <PanelFrame>
     <Story />
@@ -197,50 +149,20 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** The ordinary case: a handful of sessions, no Version column, no footer. */
 export const Default: Story = {};
 
-/**
- * True zero — nothing has invoked this component, and no metric claims
- * otherwise. "No sessions yet" is honest here.
- */
 export const EmptyTrueZero: Story = {
   args: { component: componentWithoutUsage, sessions: [] },
 };
 
-/**
- * Details unavailable — the component's own metrics report 7 sessions, but this
- * data source cannot project the individual rows (the desktop local reader's
- * case). Saying "no sessions have invoked this component" here would contradict
- * the numbers rendered directly above the tab, which is why the two empties are
- * split rather than shared.
- */
 export const EmptyDetailsUnavailable: Story = {
   args: { component: componentWithUsage, sessions: [] },
 };
 
-/**
- * ISS-5363 — the third empty state. The count was never measured, so the tab
- * must neither deny sessions nor claim usage was recorded. Sits beside
- * `EmptyTrueZero` so the two are legible as different answers, not styling.
- */
 export const EmptyCountUnavailable: Story = {
   args: { component: componentWithUnknownUsage, sessions: [] },
 };
 
-/**
- * Past `AGENTS_PAGE_SIZE`, with version attribution resolved — the truncation
- * footer AND the optional Version column together, since both are off in the
- * default story and neither is reachable from the child table's own story.
- *
- * ISS-5464 (review): this story used `componentWithUsage` (sessions: 7) against
- * 62 delivered rows, so 7 was below the delivered count, the floor branch took
- * over, and the story rendered the total-unavailable state under a name that
- * promised the opposite — the honest "Showing 50 of 1,218 sessions" case from
- * the report had no story anywhere. It now carries the heavy fixture, and the
- * two other notice states are stories of their own directly below, so the trio
- * is legible side by side the way the three empty states already are.
- */
 export const TruncatedWithVersionColumn: Story = {
   args: {
     component: componentWithHeavyUsage,
@@ -250,14 +172,6 @@ export const TruncatedWithVersionColumn: Story = {
   },
 };
 
-/**
- * The floor branch: the producer could not give a total this tab can believe.
- * `componentWithUsage` reports 7 sessions while 62 rows arrived, and a total
- * BELOW the delivered count is not a total — the desktop adapter's placeholder
- * `0` (`shared-agent-components-api.ts`, `resolved?.sessions ?? 0`) lands here
- * too. The notice states what it can defend: at least this many, marked with the
- * house `+` rather than reporting on our own data pipeline.
- */
 export const TruncatedWithUnknownTotal: Story = {
   args: {
     component: componentWithUsage,
@@ -265,14 +179,6 @@ export const TruncatedWithUnknownTotal: Story = {
   },
 };
 
-/**
- * The edge the renderer cannot see for itself: a payload cut by the SERVER
- * arrives at exactly the rendered page size, so `delivered > rendered` is false
- * and silence would imply completeness. Only the producer's
- * `sessionsTabTruncated` distinguishes it from a desktop payload that was simply
- * complete at 50 — which is why the flag travels on the wire instead of being
- * inferred from a constant one producer honours and the other does not.
- */
 export const TruncatedAtTheBoundWithUnknownTotal: Story = {
   args: {
     component: componentWithUsage,
@@ -281,14 +187,6 @@ export const TruncatedAtTheBoundWithUnknownTotal: Story = {
   },
 };
 
-/**
- * ISS-5131: the two Duration cases that are easy to get wrong, side by side. The
- * first row is terminal with no end instant, so its cell is the shared empty —
- * never a fabricated "0s" and never a span against `now()` that would grow on a
- * finished session. The second is the reported `019fb3e3` shape: a completed
- * session whose collector `wallClock` was anchored on a sync timestamp six days
- * past its own end, so the cell must read 31h 4m rather than 170h 30m.
- */
 export const DurationRule: Story = {
   args: { component: componentWithUsage, sessions: durationRuleSessions },
 };

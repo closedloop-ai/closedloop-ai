@@ -8,27 +8,12 @@ import { ArtifactType, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
   linkValidSessionToBranch,
 } from "@/__tests__/utils/db-helpers";
-
-/**
- * ISS-10298 AC1/AC2 — a server page hydrates and projects O(page), not
- * O(corpus).
- *
- * Both spies DELEGATE to the real implementation, so the read under assertion is
- * the production one and the page it returns is real. The corpus is deliberately
- * far larger than the page: an implementation that still reads every eligible
- * branch before slicing shows up as a hydration batch the size of the corpus,
- * which is exactly what this path used to do.
- *
- * `total` is asserted beside the batch size on purpose. Bounding hydration is
- * only correct while the totals and facets still describe the whole corpus —
- * a page-bounded read that also narrowed the counts would pass the batch
- * assertion alone and would be the capability loss the ticket forbids.
- */
 
 const hydrationBatchSizes: number[] = [];
 const projectionBatchSizes: number[] = [];
@@ -44,14 +29,14 @@ vi.mock("@/app/branches/branch-read-service/persisted-row-read", async () => {
         db: Parameters<typeof actual.getBranchRowsById>[0],
         organizationId: string,
         branchIds: string[],
-        candidates: Parameters<typeof actual.getBranchRowsById>[3]
+        evaluationNow: Parameters<typeof actual.getBranchRowsById>[3]
       ) => {
         hydrationBatchSizes.push(branchIds.length);
         return actual.getBranchRowsById(
           db,
           organizationId,
           branchIds,
-          candidates
+          evaluationNow
         );
       }
     ),
@@ -86,7 +71,6 @@ const committedOrganizations = createCommittedTestOrganizationTracker();
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
 const CORPUS_BRANCHES = 60;
-// The smallest size the Branches server-page contract accepts.
 const PAGE_LIMIT = BRANCH_LIST_SERVER_PAGE_SIZE;
 const REPOSITORY_FULL_NAME = "acme/widgets";
 
@@ -157,6 +141,7 @@ describeIfDb("Branch list server page — bounded hydration", () => {
       "@/app/branches/branch-read-service"
     );
 
+    await drainUntilQuiescent();
     const response = await branchReadService.listBranches(organizationId, {
       pageMode: BranchListPageMode.Server,
       limit: PAGE_LIMIT,
@@ -164,10 +149,8 @@ describeIfDb("Branch list server page — bounded hydration", () => {
     } as Parameters<typeof branchReadService.listBranches>[1]);
 
     expect(response.items).toHaveLength(PAGE_LIMIT);
-    // The corpus is still what the totals and facets describe.
     expect(response.total).toBe(CORPUS_BRANCHES);
     expect(response.facets?.names.options).toHaveLength(CORPUS_BRANCHES);
-    // ...and nothing beyond one page was ever hydrated or projected.
     expect(hydrationBatchSizes).not.toHaveLength(0);
     expect(projectionBatchSizes).not.toHaveLength(0);
     expect(Math.max(...hydrationBatchSizes)).toBeLessThanOrEqual(PAGE_LIMIT);

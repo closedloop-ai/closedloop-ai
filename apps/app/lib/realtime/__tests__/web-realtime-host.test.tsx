@@ -197,7 +197,6 @@ const authAdapters = new Map<
   ReturnType<typeof createStaticAuthAdapter>
 >();
 
-/** One adapter per identity, so a rerender with the same identity keeps its snapshot. */
 function authAdapter(userId: string | null, orgId: string) {
   const key = `${userId}:${orgId}`;
   let adapter = authAdapters.get(key);

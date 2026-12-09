@@ -3,17 +3,11 @@ import { Prisma, type PrismaClient } from "@repo/database";
 import type { CloudCostEvidenceEvent } from "./branch-cost-evidence";
 import type { SessionUsageDateWindow } from "./branch-read-service/session-usage-window";
 
-/**
- * Read one bounded cloud evidence population in a single PostgreSQL statement.
- * The statement snapshot sizes and returns the same rows, so concurrent writes
- * cannot swap the population or grow provenance between the cap and payload.
- */
 export async function readBoundedCloudCostEvidence(
   db: BranchCostEvidenceClient,
   organizationId: string,
   sessionIds: string[],
   dateWindow: SessionUsageDateWindow | undefined,
-  remainingRows: number,
   remainingBytes: number
 ): Promise<{
   rows: CloudCostEvidenceEvent[];
@@ -44,8 +38,7 @@ export async function readBoundedCloudCostEvidence(
       SELECT evidence_size.id
       FROM evidence_size
       CROSS JOIN stats
-      WHERE stats."evidenceCount" <= ${Math.max(0, remainingRows)}
-        AND stats."retainedBytes" <= ${Math.max(0, remainingBytes)}
+      WHERE stats."retainedBytes" <= ${Math.max(0, remainingBytes)}
     )
     SELECT
       event.id,
@@ -74,9 +67,7 @@ export async function readBoundedCloudCostEvidence(
   }
   const evidenceCount = Number(stats.evidenceCount);
   const retainedBytes = Number(stats.retainedBytes);
-  const exceeded =
-    evidenceCount > Math.max(0, remainingRows) ||
-    retainedBytes > Math.max(0, remainingBytes);
+  const exceeded = retainedBytes > Math.max(0, remainingBytes);
   if (exceeded) {
     return { rows: [], retainedBytes: 0, exceeded: true };
   }

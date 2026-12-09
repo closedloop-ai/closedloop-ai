@@ -8,21 +8,6 @@ import {
   readWithheldSection,
 } from "../diagnostics-payload-guard";
 
-/**
- * ISS-10004 AC2 — every reader's REFUSAL branch, one shape each.
- *
- * The surface suite drives one malformed field through the rendered page, which
- * proves the ladder. It cannot prove the guard: a reader that refused
- * `linkTotals` and threw on everything else would leave it green. These are the
- * shapes that actually differ, and the three answers they must not confuse —
- * READABLE, ABSENT ("this producer cannot tell you") and MALFORMED.
- *
- * Each malformed fixture is one a section would THROW on: `.map` over a
- * non-array, `.totalLinks` off a non-record, `axis.buckets.map` over an axis
- * that carries none. A guard that only checked the outermost container would
- * pass the element cases and still take the page down.
- */
-
 const WELL_FORMED = {
   backfill: {
     artifactLinks: { lastScannedAt: null, totalScanned: 1 },
@@ -43,7 +28,6 @@ const WELL_FORMED = {
   ],
 } as DiagnosticsPayload;
 
-/** `payload` is typed, but what arrives crossed a process boundary. */
 function malformed(overrides: Record<string, unknown>): DiagnosticsPayload {
   return { ...WELL_FORMED, ...overrides } as unknown as DiagnosticsPayload;
 }
@@ -112,11 +96,6 @@ describe("diagnostics payload guard — a well-formed payload is read, not refus
 });
 
 describe("diagnostics payload guard — ABSENT is not MALFORMED", () => {
-  /**
-   * ISS-5266 / ISS-6758: an absent optional key is the producer saying "I cannot
-   * tell you", and the sections render that as UNKNOWN. Refusing it as malformed
-   * would report a version-skewed producer as a corrupt one.
-   */
   it("passes an absent withheld key through as undefined", () => {
     expect(readWithheldSection(WELL_FORMED)).toStrictEqual({
       scans: undefined,
@@ -183,8 +162,6 @@ describe("diagnostics payload guard — a malformed section is refused", () => {
   it.each([
     ["overall is missing", { axes: [] }],
     ["axes is not an array", { axes: {}, overall: COVERAGE_CELL }],
-    // The element case: `CoverageRows` maps `axis.buckets`, so an axis without
-    // them reaches `undefined.map` exactly as a missing `linkTotals` does.
     [
       "an axis carries no buckets",
       { axes: [{ axis: "harness" }], overall: COVERAGE_CELL },
@@ -207,8 +184,6 @@ describe("diagnostics payload guard — a malformed section is refused", () => {
     expect(readReposSection(notAnObject)).toBeNull();
     expect(readBackfillSection(notAnObject)).toBeNull();
     expect(readLinksSection(notAnObject)).toBeNull();
-    // The two optional readers answer ABSENT rather than MALFORMED: nothing is
-    // present to be corrupt, and that is the claim their sections render.
     expect(readWithheldSection(notAnObject)).toStrictEqual({
       scans: undefined,
       withheld: undefined,
@@ -219,14 +194,6 @@ describe("diagnostics payload guard — a malformed section is refused", () => {
   });
 });
 
-/**
- * davetho review. `isRecordArray` cleared `[{}]`, so a partial row reached
- * `WithheldSection` and `formatTokens(row.withheldTokens)` died on
- * `undefined.toLocaleString()` — the malformed-payload path crashing instead of
- * refusing Withheld alone. These are the fields whose absence the renderer
- * cannot survive: it calls a method on the token counts and does arithmetic
- * with the count.
- */
 describe("diagnostics payload guard — a PARTIAL withheld row is refused", () => {
   it("reads a complete row", () => {
     expect(
@@ -260,7 +227,6 @@ describe("diagnostics payload guard — a PARTIAL withheld row is refused", () =
     ).toBeNull();
   });
 
-  /** `null` is a VALUE on these two, not an absence — it renders as unavailable. */
   it("keeps null token counts, which are a real answer", () => {
     const row = withheldRow({
       withheldCacheTokens: null,

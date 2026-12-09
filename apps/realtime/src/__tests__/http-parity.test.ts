@@ -54,12 +54,6 @@ import {
   startParityServer,
 } from "./http-harness";
 
-/**
- * ISS-12589 (PLN-2204 Request Parity Contract), rows 1-5 and 16: health,
- * readiness, socket.io's path and every unknown path, then the headers the
- * Hono swap changes. Rows 6-15 are `http-parity-internal.test.ts`.
- */
-
 vi.mock("../telemetry/spans", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../telemetry/spans")>()),
   recordInternalRequest: vi.fn(),
@@ -265,8 +259,6 @@ describe("row 16: a request with no Host header", () => {
 });
 
 describe("headers @hono/node-server sets (Q-001)", () => {
-  const TEXT_PLAIN = "text/plain; charset=UTF-8";
-
   function post(path: string, body: string): Promise<Response> {
     return fetch(parity.baseUrl + path, {
       method: "POST",
@@ -275,13 +267,13 @@ describe("headers @hono/node-server sets (Q-001)", () => {
     });
   }
 
-  it("Q-001: row 5's 404 carries text/plain and no-store", async () => {
+  it("Q-001: row 5's 404 carries no-store and no content-type", async () => {
     const response = await send("POST", "/internal/other");
 
     expect(await framing(response, ["content-type", "cache-control"])).toEqual({
       status: 404,
       body: "",
-      headers: { "content-type": TEXT_PLAIN, "cache-control": "no-store" },
+      headers: { "content-type": undefined, "cache-control": "no-store" },
     });
   });
 
@@ -331,7 +323,7 @@ describe("headers @hono/node-server sets (Q-001)", () => {
       },
     ],
   ] as const)(
-    "Q-001: the empty %s answer (%i) carries text/plain",
+    "Q-001: the empty %s answer (%i) carries no content-type",
     async (_row, status, request) => {
       vi.spyOn(log, "warn").mockImplementation(() => undefined);
       vi.spyOn(log, "error").mockImplementation(() => undefined);
@@ -341,7 +333,7 @@ describe("headers @hono/node-server sets (Q-001)", () => {
       expect(await framing(response, ["content-type"])).toEqual({
         status,
         body: "",
-        headers: { "content-type": TEXT_PLAIN },
+        headers: { "content-type": undefined },
       });
     }
   );

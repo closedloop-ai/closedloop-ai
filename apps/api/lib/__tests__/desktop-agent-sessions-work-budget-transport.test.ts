@@ -1,21 +1,3 @@
-/**
- * ISS-8186 path 2: the ingest work bound must be TRANSPORT-NEUTRAL.
- *
- * The byte budgets are not. `readBoundedMaybeGzipJsonBody` /
- * `SYNC_DECOMPRESSED_BYTE_CEILING` bound the HTTP sync route only; the direct
- * Socket.IO event hands its raw payload straight to
- * `handleDesktopAgentSessionsEvent` with nothing but `maxHttpBufferSize` behind
- * it, so an older socket client could drive thousands of sequential
- * transactions from one event (whitlockk, #5990). Bytes were never the right
- * quantity anyway — a reviewer measured ~10,000 minimal sessions at about
- * 31 KiB gzipped, which every ceiling on either transport admits.
- *
- * The fix is that the bound lives in the SERVICE every transport funnels
- * through, so this suite drives `handleDesktopAgentSessionsEvent` against the
- * REAL `upsertSessionsBatch` with no byte ceiling in front of it, and asserts
- * the ack it produces. The direct Socket.IO entry point was retired in
- * ISS-12735; the HTTP sync route is the remaining caller.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -30,6 +12,12 @@ const mocks = vi.hoisted(() => ({
   recordObservedRepositories: vi.fn(),
 }));
 
+vi.mock(
+  "@/app/agent-sessions/service/attribution/project-committed-allocations",
+  () => ({
+    projectCommittedAllocations: vi.fn(),
+  })
+);
 vi.mock("@repo/database", () => ({ withDb: mocks.withDb }));
 vi.mock("@repo/observability/log", () => ({
   log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
@@ -47,11 +35,6 @@ vi.mock("@/app/agent-sessions/service/ingest-sync-stamp", () => ({
   stampIngestSyncWatermark: mocks.stampIngestSyncWatermark,
   stampIngestWatermarkAfterFailedBatch:
     mocks.stampIngestWatermarkAfterFailedBatch,
-}));
-vi.mock("@/app/agent-sessions/service/project-resolution", () => ({
-  resolveProjectResolution: vi.fn().mockResolvedValue({
-    artifactProjectById: new Map(),
-  }),
 }));
 vi.mock("@/app/agent-sessions/service/artifact-links/slug-links", () => ({
   resolveArtifactSlugMap: vi.fn().mockResolvedValue(new Map()),
@@ -76,12 +59,10 @@ import {
 } from "./desktop-agent-sessions-handler-fixtures";
 
 const SESSION_COUNT = 10;
-/** A reading past any plausible budget, so the check after it always trips. */
 const FAR_PAST_BUDGET_MS = 999_999;
 
 const [TEMPLATE_SESSION] = validPayload.sessions;
 
-/** The socket lane's payload: unbounded on the wire, opted into the row-level echo. */
 const SOCKET_PAYLOAD = {
   ...validPayload,
   sessionCount: SESSION_COUNT,
@@ -104,7 +85,6 @@ function scriptedClock(readings: readonly number[]): () => number {
   };
 }
 
-/** The handler's `upsertBatch` seam, wired to the REAL batch under a scripted clock. */
 function boundedUpsertBatch(readings: readonly number[]) {
   const readNowMs = scriptedClock(readings);
   return (
@@ -126,7 +106,9 @@ beforeEach(() => {
       },
     })
   );
-  mocks.withDb.tx.mockImplementation((fn: (tx: unknown) => unknown) => fn({}));
+  mocks.withDb.tx.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn({ $executeRaw: async () => 0 })
+  );
   mocks.upsertSessionSlice.mockImplementation(() => ({
     persisted: true,
     observedRepositoryFullNames: [],
@@ -145,9 +127,6 @@ describe("desktop agent-sessions ingest — transport-neutral work bound", () =>
       }
     );
 
-    // The socket lane has no `readBoundedMaybeGzipJsonBody` in front of it, so
-    // before ISS-8186 all ten sessions ran here. The bound lives in the service
-    // both transports call, so the same truncation applies on this path.
     expect(mocks.upsertSessionSlice).toHaveBeenCalledTimes(3);
     expect(ack).toEqual({
       accepted: true,
@@ -182,8 +161,6 @@ describe("desktop agent-sessions ingest — transport-neutral work bound", () =>
       }
     );
 
-    // No cap was restored: an unbounded payload is still accepted whole when the
-    // request can apply it.
     expect(mocks.upsertSessionSlice).toHaveBeenCalledTimes(SESSION_COUNT);
     expect(ack).toEqual({
       accepted: true,

@@ -1,9 +1,3 @@
-/**
- * ISS-12039 — the Sessions page reads through `pageData`, so its user-initiated
- * reads are the dead-end rate's `page_data` operations. This drives the REAL
- * registrar and the REAL `withDb` and observes the rate record, so dropping the
- * `instrumentIpcPerf` wrap from the channel turns it red.
- */
 import assert from "node:assert/strict";
 import { ReadInitiator } from "@repo/api/src/types/read-initiator";
 import { afterAll, afterEach, beforeAll, beforeEach, it, vi } from "vitest";
@@ -63,7 +57,6 @@ afterEach(() => {
   resetElectronModuleStub();
 });
 
-/** A database whose session store fails every read with a plain error. */
 function failingDatabase(): DbHostAgentDatabase {
   return {
     get syncSource(): never {

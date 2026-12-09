@@ -6,7 +6,13 @@ import {
   type GridTableAfterRowContextValue,
   useGridTableAfterRow,
 } from "@closedloop-ai/design-system/lib/grid-table-v2-after-row";
+import {
+  PINNED_LEAD_AFTER_UTILITY_CELL_CLASS,
+  PINNED_LEAD_CELL_CLASS,
+  PINNED_LEAD_UTILITY_CELL_CLASS,
+} from "@closedloop-ai/design-system/lib/grid-table-pin";
 import { LEAD_CELL_COLUMN_KEY } from "@closedloop-ai/design-system/lib/grid-table-v2-rows";
+import { INLINE_CREATE_ROW_ATTRIBUTE } from "@closedloop-ai/design-system/lib/table-inline-create-row-attribute";
 import { cn } from "@closedloop-ai/design-system/lib/utils";
 import { PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -33,11 +39,12 @@ export function TableInlineCreateRow({
   const inputRef = useRef<HTMLInputElement>(null);
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
-  // Null when this row is not inside a `GridTableV2` body, such as a standalone
-  // story. A `role="row"` with no owning grid is the same orphan in the
-  // accessibility tree that the roles exist to fix, so the roles are published
-  // only where a grid actually owns this node.
   const grid = useGridTableAfterRow();
+  const isOneColumn = grid?.isNarrowList === true;
+  // ISS-14493 IL-29 (the IL-23 add row): the label stays at the left edge as
+  // the table scrolls sideways, pinned exactly as the grid pins its identity
+  // column (Asana precedent, observed 2026-11-19).
+  const pin = isOneColumn ? undefined : grid?.pinnedLead;
 
   useEffect(() => {
     if (active) {
@@ -59,7 +66,6 @@ export function TableInlineCreateRow({
       setDraft("");
       globalThis.requestAnimationFrame(() => inputRef.current?.focus());
     } catch {
-      // The host owns failure feedback. Keep the draft for its retry path.
     } finally {
       pending.current = false;
       setIsPending(false);
@@ -71,19 +77,37 @@ export function TableInlineCreateRow({
       aria-rowindex={grid?.ariaRowIndex}
       className={cn(
         "grid h-11 items-center border-b bg-background",
-        grid?.isNarrowList ? "w-full min-w-0" : "min-w-fit"
+        isOneColumn ? "w-full min-w-0" : "min-w-fit"
       )}
       data-grid-row={grid ? "" : undefined}
       data-grid-row-id={grid?.rowId}
-      data-inline-create-row=""
+      {...{ [INLINE_CREATE_ROW_ATTRIBUTE]: "" }}
       role={grid ? "row" : undefined}
       style={{
         gridTemplateColumns: grid?.gridTemplateColumns ?? gridTemplateColumns,
       }}
     >
-      {grid?.isNarrowList ? null : <div aria-hidden />}
+      {isOneColumn ? null : (
+        <div
+          aria-hidden
+          className={
+            pin?.utilityPinned ? PINNED_LEAD_UTILITY_CELL_CLASS : undefined
+          }
+        />
+      )}
       <div
-        className="flex h-full min-w-0 items-center pr-3 pl-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className={cn(
+          "flex h-full min-w-0 items-center pr-3 pl-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          pin &&
+            (pin.utilityPinned
+              ? PINNED_LEAD_AFTER_UTILITY_CELL_CLASS
+              : PINNED_LEAD_CELL_CLASS)
+        )}
+        style={
+          pin?.utilityPinned && pin.identityLeft !== undefined
+            ? { left: pin.identityLeft }
+            : undefined
+        }
         {...buildContentCellProps(grid)}
       >
         {active ? (
@@ -128,23 +152,8 @@ export function TableInlineCreateRow({
   );
 }
 
-/**
- * `aria-colindex` of the wide affordance. Its empty leading track puts content
- * in the second track; narrow mode removes that spacer and uses the grid's
- * identity column instead.
- */
 const CONTENT_COLUMN_INDEX = FIRST_COLUMN_INDEX + 1;
 
-/**
- * The affordance's cell — the row's ONLY cell. The empty track before it stays
- * the `aria-hidden` presentational div it has always been rather than becoming
- * a second `gridcell`: it holds nothing, so making it navigable would buy a
- * keyboard stop that announces "blank" and offers no way forward. This is what
- * the grid's own section-header row does with the tracks it does not fill.
- *
- * No `aria-colspan` either: the cell paints in one track, and claiming the data
- * columns it does not cover would announce a shape the screen does not have.
- */
 function buildContentCellProps(grid: GridTableAfterRowContextValue | null) {
   if (!grid) {
     return {};

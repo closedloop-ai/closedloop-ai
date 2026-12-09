@@ -12,10 +12,6 @@ import {
 import { useNavigationAdapterOptional } from "@repo/navigation/provider";
 import { useCallback, useMemo, useRef } from "react";
 
-/**
- * Shared bounded, versioned, URL-aware hierarchy expansion owner. A linked set
- * is authoritative until a reader gesture persists the resulting set locally.
- */
 export function useArtifactHierarchyExpansion(
   storageKey: string | null,
   linkedExpansionEnabled = false
@@ -37,10 +33,6 @@ export function useArtifactHierarchyExpansion(
     params,
     navigation.replace
   );
-  // The query to read from is the one this reader last wrote while the router
-  // has not reflected it yet, not the stale snapshot: reading the snapshot would
-  // show the previous set again and make an owner that re-asserts the set
-  // re-commit on every render.
   const linkedKeys = useMemo(
     () =>
       linkedExpansionEnabled
@@ -48,9 +40,6 @@ export function useArtifactHierarchyExpansion(
         : null,
     [linkedExpansionEnabled, search]
   );
-  // A link this reader wrote carries only the newest keys that fit the URL
-  // budget; while it still matches the stored set, the stored set (up to 500)
-  // is what is open. Any other link is authoritative as given.
   const ownLink =
     linkedKeys !== null &&
     sameKeys(linkedKeys, keysWithinUrlBudget(toggledKeys ?? []));
@@ -78,9 +67,6 @@ export function useArtifactHierarchyExpansion(
           next.append(HIERARCHY_EXPANDED_PARAM, key);
         }
       }
-      // The same set already stored and already in the URL: committing again
-      // would only re-render the owner, which re-commits, until the router
-      // reflects the first write.
       if (
         sameKeys(boundedKeys, latest.current.expandedKeys) &&
         next.toString() === readLatest().toString()
@@ -135,7 +121,14 @@ export function useArtifactHierarchyExpansion(
     [commit]
   );
 
-  return { expandedSet, isExpanded, pruneGroups, setExpandedIds, toggleGroup };
+  return {
+    expandedSet,
+    isExpanded,
+    linked: linkedKeys !== null,
+    pruneGroups,
+    setExpandedIds,
+    toggleGroup,
+  };
 }
 
 function readLinkedExpansion(
@@ -161,11 +154,6 @@ function isValidArtifactId(value: string): boolean {
 const MAX_LINKED_EXPANSION_KEYS = 500;
 const MAX_ARTIFACT_ID_LENGTH = 256;
 
-/**
- * The newest keys whose repeated query parameters stay under the URL budget
- * Daveth set on #9143 (8 KB, about 145 artifact IDs); the stored set keeps up
- * to 500. A reloaded or shared link past that budget fails server-side.
- */
 function keysWithinUrlBudget(keys: readonly string[]): string[] {
   const kept: string[] = [];
   let length = 0;

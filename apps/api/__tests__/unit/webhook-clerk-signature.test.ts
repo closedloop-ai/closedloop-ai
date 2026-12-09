@@ -60,10 +60,6 @@ vi.mock("@repo/analytics/server", () => ({
   analytics: { shutdown: mockAnalyticsShutdown },
 }));
 
-// `log.flush` is the flush COUNT this suite asserts on (ISS-9053). Every arm
-// below pins exactly one per delivery — `withRequestCompleted`'s `finally` is
-// the sole terminal flush owner, so a receiver-side `scheduleLogFlush()` added
-// back to `auth/route.ts` would read as two here.
 vi.mock("@repo/observability/log", () => ({
   log: {
     error: mockLogError,
@@ -114,7 +110,6 @@ const MEMBERSHIP_DELETED_EVENT = {
   type: "organizationMembership.deleted",
 };
 
-// A real Clerk event type this route does not handle, for the `default:` arm.
 const SESSION_REVOKED_EVENT = {
   data: { id: "sess_123" },
   type: "session.revoked",
@@ -126,21 +121,11 @@ const UNHANDLED_ERROR_LOG = "[webhook/auth] Unhandled error processing webhook";
 const SHUTDOWN_FAILURE_LOG = "[webhook/auth] analytics shutdown failed";
 const SERVER_ERROR_BODY = { message: "Something went wrong", ok: false };
 
-// USER_CREATED_EVENT as Clerk would put it on the wire, deliberately spaced so
-// that JSON.parse + JSON.stringify yields a different string: that difference
-// is what distinguishes verifying the raw body from verifying a re-serialized
-// copy. Every rejection case sends this same dispatchable payload, so "no
-// handler ran" means the gate held rather than that the payload was inert.
 const RAW_EVENT_BODY = `{
   "data": { "id": "user_123" },
   "type": "user.created"
 }`;
 
-// A NAME, not an email or a token: in production `redactSensitiveText` strips
-// emails and secret-shaped values from every logged string, so an email canary
-// would come back clean whether or not the field was dropped. A name is the
-// class of Clerk PII that survives redaction, which is why dropping the field
-// is the fix (ISS-7972).
 const PII_CANARY = "CanaryFirstName7972";
 
 const RAW_EVENT_BODY_WITH_PII = `{
@@ -232,8 +217,6 @@ describe("POST /webhooks/auth signature gate", () => {
 
     const response = await POST(makeRequest());
 
-    // An unconfigured Clerk integration auto-disables with a 200 rather than a
-    // 400, which providers read as a delivery failure and retry.
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ ok: false });
     expect(dispatchCalls()).toEqual(NOTHING_DISPATCHED);
@@ -301,9 +284,6 @@ describe("POST /webhooks/auth signature gate", () => {
     const response = await POST(request);
 
     expect(response.status).toBe(500);
-    // The wrapper opens before `await headers()`: nothing downstream of it ran,
-    // and an untouched body is the only observable proof (the bounded reader is
-    // not mocked, so there is no spy to count).
     expect(request.bodyUsed).toBe(false);
     expect(dispatchCalls()).toEqual(NOTHING_DISPATCHED);
     expect(mockLogFlush).toHaveBeenCalledTimes(1);
@@ -339,12 +319,6 @@ describe("POST /webhooks/auth signature gate", () => {
   });
 
   it("returns 201 without dispatching for an unsupported event type", async () => {
-    // Pins CURRENT behaviour, not a fix. `webhooks/AGENTS.md` (Rules) asks for a
-    // 200 with `ok: true` and one `outcome: "unsupported_event"` log; this
-    // receiver returns the 201 its response variable was initialised with and
-    // logs nothing. ISS-7972 deliberately deferred that conversion (it is a wire
-    // change against a live provider), so a red here is a behaviour change
-    // someone made, not a regression this test failed to catch.
     mockVerify.mockReturnValue(SESSION_REVOKED_EVENT);
 
     const response = await POST(makeRequest());
@@ -356,8 +330,6 @@ describe("POST /webhooks/auth signature gate", () => {
       webhookConstructions: 1,
     });
     expect(mockLogFlush).toHaveBeenCalledTimes(1);
-    // No handler ran, so nothing captured analytics: the arm returns the 201
-    // ahead of the shutdown instead of joining the shared client's queue.
     expect(mockAnalyticsShutdown).not.toHaveBeenCalled();
   });
 
@@ -389,9 +361,6 @@ describe("POST /webhooks/auth signature gate", () => {
     });
     await yieldToEventLoop();
 
-    // An un-awaited call would already have let POST return: invoking an async
-    // function runs it synchronously only up to its first await, so "called
-    // once" cannot distinguish awaited from fire-and-forget.
     expect(mockAnalyticsShutdown).toHaveBeenCalledTimes(1);
     expect(settled).toBe(false);
 
@@ -422,9 +391,6 @@ describe("POST /webhooks/auth signature gate", () => {
     });
     await yieldToEventLoop();
 
-    // The error path needs its own gate: the success-tail case cannot reach
-    // this call site, so an un-awaited shutdown here would return the 500 while
-    // the analytics flush was still in flight.
     expect(mockAnalyticsShutdown).toHaveBeenCalledTimes(1);
     expect(settled).toBe(false);
 
@@ -476,8 +442,6 @@ describe("POST /webhooks/auth signature gate", () => {
 
       const response = await POST(request());
 
-      // The status is asserted per arm so that an arm which silently took some
-      // other path cannot satisfy "shutdown was not called" for the wrong reason.
       expect(response.status).toBe(status);
       expect(mockAnalyticsShutdown).not.toHaveBeenCalled();
     }

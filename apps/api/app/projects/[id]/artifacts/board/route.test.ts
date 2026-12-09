@@ -1,4 +1,3 @@
-import { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
 import { ProjectArtifactBoardPageError } from "@repo/api/src/types/project-artifact-board-page";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,20 +26,17 @@ vi.mock("@repo/observability/log", () => ({
   log: { error: vi.fn(), flush: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock("@vercel/functions", () => ({ waitUntil: vi.fn() }));
-vi.mock("@/app/artifacts/project-artifact-board-status-evidence", () => ({
-  resolveBoardStatusEvidence: vi.fn(
-    async () =>
-      (await import("@/app/artifacts/project-artifact-board-roots"))
-        .BoardStatusEvidence.Stored
-  ),
-  resolveBoardStatusOrdering: vi.fn(
-    async () =>
-      (await import("@repo/api/src/types/artifact-group-by-mode"))
-        .ArtifactSectionOrdering.Vocabulary
-  ),
-}));
+vi.mock("@/app/artifacts/project-artifact-board-status-evidence", async () => {
+  const { BoardStatusEvidence } = await import(
+    "@/app/artifacts/project-artifact-board-roots"
+  );
+  return {
+    resolveBoardStatusEvidence: vi.fn(() => BoardStatusEvidence.Stored),
+  };
+});
 
 import { ArtifactDateField } from "@repo/api/src/types/artifact-date-filter";
+import { BranchStatus } from "@repo/api/src/types/branch";
 import { Priority } from "@repo/api/src/types/common";
 import { IssueStatus } from "@repo/api/src/types/document";
 import {
@@ -52,6 +48,7 @@ import {
 } from "@repo/api/src/types/project-artifact-board-page";
 import { Result, Status } from "@repo/api/src/types/result";
 import { PRIORITY_UNSET_VALUE } from "@repo/api/src/types/search-query";
+import { log } from "@repo/observability/log";
 import { projectArtifactBoardPageService } from "@/app/artifacts/project-artifact-board-page-service";
 import { BoardStatusEvidence } from "@/app/artifacts/project-artifact-board-roots";
 import { resolveProjectId } from "@/lib/identifier-utils";
@@ -79,6 +76,7 @@ function request(query: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(log.flush).mockResolvedValue(undefined);
   mockAuthContext = createTestAuthContext();
   mockResolveProjectId.mockResolvedValue(PROJECT_ID);
 });
@@ -98,10 +96,46 @@ describe("CT-08 GET /projects/[id]/artifacts/board", () => {
       { filters: {}, groupBy: ProjectArtifactBoardGroup.Status, pageSize: 20 },
       {
         statusEvidence: BoardStatusEvidence.Stored,
-        statusOrdering: ArtifactSectionOrdering.Vocabulary,
         userId: mockAuthContext.user.id,
       }
     );
+  });
+
+  it("returns the service's stored-status Board fallback as a successful page", async () => {
+    mockRead.mockResolvedValue(
+      Result.ok({
+        lanes: [
+          {
+            cards: [],
+            complete: false,
+            count: 1,
+            id: BranchStatus.Open,
+            label: BranchStatus.Open,
+          },
+        ],
+        populationRevision: REVISION,
+        rootIds: [],
+      })
+    );
+    const response = await request(
+      `groupBy=${ProjectArtifactBoardGroup.Status}&pageSize=20`
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { lanes: [{ id: BranchStatus.Open, count: 1 }] },
+    });
+  });
+
+  it("maps a non-retryable Board snapshot failure to 500", async () => {
+    mockRead.mockRejectedValueOnce(
+      Object.assign(new Error("snapshot expired"), { code: "P2028" })
+    );
+    const response = await request(
+      `groupBy=${ProjectArtifactBoardGroup.Status}&pageSize=20`
+    );
+    expect(response.status).toBe(500);
+    expect(mockRead).toHaveBeenCalledTimes(1);
   });
 
   it("ISS-12929 724-F5 carries the table filters, repeated values included, to the service", async () => {
@@ -149,7 +183,6 @@ describe("CT-08 GET /projects/[id]/artifacts/board", () => {
       }),
       {
         statusEvidence: BoardStatusEvidence.Stored,
-        statusOrdering: ArtifactSectionOrdering.Vocabulary,
         userId: mockAuthContext.user.id,
       }
     );
@@ -161,7 +194,7 @@ describe("CT-08 GET /projects/[id]/artifacts/board", () => {
     );
     const tagId = "44444444-4444-7444-8444-444444444444";
     const filters = {
-      anyKindPriorities: [Priority.High],
+      anyKindPriorities: [Priority.High, PRIORITY_UNSET_VALUE],
       anyKindTagIds: [tagId],
       kindStatuses: [
         {
@@ -212,7 +245,7 @@ describe("CT-08 GET /projects/[id]/artifacts/board", () => {
       "kindStatus=Issue:sometimes:TODO",
       "kindStatus=Issue:only:TODO&kindStatus=Issue:except:DONE",
       "kind=Prototype",
-      "anyKindPriority=NONE",
+      "anyKindPriority=URGENTISH",
       "customFieldValue=not-a-field:Beta",
       "customFieldRange=44444444-4444-7444-8444-444444444444:low:",
       "parentId=not-an-id",
@@ -261,6 +294,33 @@ describe("CT-08 GET /projects/[id]/artifacts/board", () => {
     expect(mockRead).not.toHaveBeenCalled();
   });
 
+  it("names the cause of every 400, so a client tells this API from one that predates the codes", async () => {
+    const refusedQuery = await request(
+      `groupBy=${ProjectArtifactBoardGroup.Status}&status=NOT_A_STATUS`
+    );
+    expect(refusedQuery.status).toBe(400);
+    expect(await refusedQuery.json()).toMatchObject({
+      code: ProjectArtifactBoardPageError.InvalidQuery,
+      success: false,
+    });
+
+    mockRead.mockResolvedValue(
+      Result.err({
+        code: ProjectArtifactBoardPageError.InvalidCursor,
+        message: "Invalid project artifact board query",
+        status: Status.BadRequest,
+      })
+    );
+    const refusedCursor = await request(
+      `groupBy=${ProjectArtifactBoardGroup.Status}&cursor=broken`
+    );
+    expect(refusedCursor.status).toBe(400);
+    expect(await refusedCursor.json()).toMatchObject({
+      code: ProjectArtifactBoardPageError.InvalidCursor,
+      success: false,
+    });
+  });
+
   it("maps stale population revisions to 409 without returning lane data", async () => {
     mockRead.mockResolvedValue(
       Result.err({
@@ -278,5 +338,38 @@ describe("CT-08 GET /projects/[id]/artifacts/board", () => {
       code: ProjectArtifactBoardPageError.StaleRevision,
       error: "Project ordering changed since it was read",
     });
+  });
+});
+
+describe("AC-5 board custom-field lanes (ISS-14150)", () => {
+  const FIELD_ID = "22222222-2222-7222-8222-222222222222";
+
+  it("AC-5: passes groupFieldId through to the board service", async () => {
+    mockRead.mockResolvedValue(
+      Result.ok({ lanes: [], populationRevision: REVISION, rootIds: [] })
+    );
+    const response = await request(
+      `groupBy=${ProjectArtifactBoardGroup.Status}&pageSize=20&groupFieldId=${FIELD_ID}`
+    );
+    expect(response.status).toBe(200);
+    expect(mockRead).toHaveBeenCalledWith(
+      PROJECT_ID,
+      mockAuthContext.user.organizationId,
+      {
+        filters: {},
+        groupBy: ProjectArtifactBoardGroup.Status,
+        groupFieldId: FIELD_ID,
+        pageSize: 20,
+      },
+      expect.anything()
+    );
+  });
+
+  it("AC-5: refuses a groupFieldId that is not a uuid", async () => {
+    const response = await request(
+      `groupBy=${ProjectArtifactBoardGroup.Status}&pageSize=20&groupFieldId=not-a-uuid`
+    );
+    expect(response.status).toBe(400);
+    expect(mockRead).not.toHaveBeenCalled();
   });
 });

@@ -1,16 +1,13 @@
-/**
- * @file agent-session-sync-chunk-builders.ts
- * @description How ONE chunk of a split session is shaped: the replicated base
- * every part carries, and the per-stream builders that put a single stream's
- * slice on it. Extracted from `agent-session-sync-payload.ts` (ISS-9859), which
- * owns the decisions — which streams paginate, and what to do when one cannot
- * fit — while this module owns only the shape of the resulting payload.
- */
 import type {
   SessionPR,
   SyncedComponentUsage,
 } from "@repo/api/src/types/agent-session";
-import { CHUNK_MARKER_SIZE_RESERVE } from "./agent-session-sync-chunk-packer.js";
+import type { SessionOperationEvidence } from "@repo/api/src/types/operation-claims";
+import type { SyncedArtifactRef } from "@repo/api/src/types/session-artifact-link";
+import {
+  CHUNK_MARKER_SIZE_RESERVE,
+  EXPANDED_EVIDENCE_CHUNK_MARKER_SIZE_RESERVE,
+} from "./agent-session-sync-chunk-packer.js";
 import type { SyncedAgentSession } from "./agent-session-sync-contract.js";
 import { sessionWithoutPrLists } from "./agent-session-sync-pr-ref-chunking.js";
 import {
@@ -37,6 +34,10 @@ export type SessionChunkBuilders = {
   buildMonitoredActivityChunk: (
     page: MonitoredActivityPageItem[]
   ) => SyncedAgentSession;
+  buildOperationEvidencePageChunk: (
+    page: SessionOperationEvidence
+  ) => SyncedAgentSession;
+  buildArtifactRefChunk: (slice: SyncedArtifactRef[][]) => SyncedAgentSession;
 };
 
 /**
@@ -59,6 +60,11 @@ export type SessionChunkBuilders = {
  *     stays an array: the regular refs are the session's reference set on every
  *     part, and a page puts one page of carriers back on the refs of the
  *     targets it names.
+ *   - `artifactRefs` (ISS-14597) is OMITTED when it pages, and so is `prRefs`:
+ *     the cloud derives prose PR links from a part's refs, so a part carrying
+ *     `prRefs` without its refs would retract them. Each ref page carries the
+ *     whole `prRefs`, or, when the PR lists page too, an empty continuation.
+ *     A monitored page then carries only the refs of the targets it names.
  */
 export function createChunkBuilders(
   session: SyncedAgentSession,
@@ -68,26 +74,38 @@ export function createChunkBuilders(
     components: boolean;
     prLists: boolean;
     monitoredActivity: boolean;
+    artifactRefs: boolean;
+
+    operationEvidencePageZero: SessionOperationEvidence | undefined;
+    expandedEvidence?: boolean;
   }
 ): SessionChunkBuilders {
-  // FEA-3788: reserve the `chunk: { index, total }` marker's serialized bytes
-  // DURING sizing, not after. The packer fills each chunk right up to
-  // `maxBytes`; if the marker were only stamped afterward it could push a full
-  // chunk past the cap and get the whole session dead-lettered. Every built
-  // chunk carries a worst-case-width placeholder, and the final stamp is never
-  // wider than it.
   const withChunkMarkerReserve = (
     chunk: SyncedAgentSession
-  ): SyncedAgentSession => ({ ...chunk, chunk: CHUNK_MARKER_SIZE_RESERVE });
+  ): SyncedAgentSession => ({
+    ...chunk,
+    chunk: paginating.expandedEvidence
+      ? EXPANDED_EVIDENCE_CHUNK_MARKER_SIZE_RESERVE
+      : CHUNK_MARKER_SIZE_RESERVE,
+  });
   const withoutMonitoredActivity = paginating.monitoredActivity
     ? sessionWithoutMonitoredActivity(session)
     : session;
   const withoutComponents = paginating.components
     ? sessionWithoutComponentUsage(withoutMonitoredActivity)
     : withoutMonitoredActivity;
-  const replicatedBase = paginating.prLists
+  const withoutPrLists = paginating.prLists
     ? sessionWithoutPrLists(withoutComponents)
     : withoutComponents;
+  const withoutRefs = paginating.artifactRefs
+    ? sessionWithoutArtifactRefs(withoutPrLists)
+    : withoutPrLists;
+  const replicatedBase = paginating.operationEvidencePageZero
+    ? {
+        ...withoutRefs,
+        operationEvidence: paginating.operationEvidencePageZero,
+      }
+    : withoutRefs;
   const baseFor = (
     overrides: Partial<SyncedAgentSession>
   ): SyncedAgentSession =>
@@ -96,8 +114,7 @@ export function createChunkBuilders(
       ...(paginating.activitySegments ? { activitySegmentRows: [] } : {}),
       ...overrides,
     });
-  // FEA-2730: an event chunk keeps its pre-FEA-2730 shape when the session has
-  // no token events — no empty `tokenEvents` key is shipped.
+
   const buildEventChunk = (
     slice: SyncedAgentSession["events"]
   ): SyncedAgentSession =>
@@ -112,10 +129,7 @@ export function createChunkBuilders(
       baseFor({ events: [], tokenEvents: [], activitySegmentRows: slice }),
     buildComponentUsageChunk: (slice) =>
       baseFor({ events: [], tokenEvents: [], components: slice.flat() }),
-    // ISS-9859: every PR-list part is built `prRefsPaginated: false`, the page-0
-    // value and the wider of the two, so sizing reserves its bytes.
-    // `markPrListContinuations` flips each part after page 0 to `true` (MERGE)
-    // once packing is done, which only shrinks it.
+
     buildPrRefChunk: (slice) =>
       baseFor({
         events: [],
@@ -123,14 +137,7 @@ export function createChunkBuilders(
         prRefs: slice,
         prRefsPaginated: false,
       }),
-    // A `prs` part still states `prRefs` whenever the session did: when it is
-    // page 0 (the session's refs are empty), that `[]` is the REPLACE that
-    // retracts stale links, and on a later marked part it merges nothing.
-    //
-    // `prs: slice` is set even for the empty slice the packer measures, so the
-    // measured base already holds the key's bytes and its additive count stays
-    // exact. The packer never ships an empty slice, so no sent part carries
-    // `prs: []`.
+
     buildPrChunk: (slice) =>
       baseFor({
         events: [],
@@ -139,26 +146,73 @@ export function createChunkBuilders(
         prs: slice,
         prRefsPaginated: false,
       }),
-    // ISS-9860: a page carries the full regular ref set plus one page of
-    // carriers on the refs of the targets it names; see
-    // `monitoredActivityPageRefs` for the shape.
+
     buildMonitoredActivityChunk: (page) =>
       baseFor({
         events: [],
         tokenEvents: [],
-        artifactRefs: monitoredActivityPageRefs(session, page),
+        artifactRefs: monitoredActivityPageRefs(
+          session,
+          page,
+          paginating.artifactRefs
+        ),
+        ...(paginating.artifactRefs ? { artifactRefsPaginated: true } : {}),
       }),
+    // ISS-14597: built `false`, the wider value, so sizing reserves its bytes;
+    // `markArtifactRefContinuations` flips every page after the first.
+    buildArtifactRefChunk: (slice) =>
+      baseFor({
+        events: [],
+        ...(paginating.hasTokenEvents ? { tokenEvents: [] } : {}),
+        artifactRefs: slice.flat(),
+        artifactRefsPaginated: false,
+        ...refPagePrRefs(session, paginating.prLists),
+      }),
+
+    buildOperationEvidencePageChunk: (page) => {
+      const { operationEvidence: _pageZero, ...part } = baseFor({
+        events: [],
+        ...(paginating.hasTokenEvents ? { tokenEvents: [] } : {}),
+        operationEvidenceContinuation: page,
+      });
+      return part;
+    },
   };
 }
 
-/**
- * ISS-6884: a copy of `session` with `components` OMITTED (key absent, not
- * `[]`). Used as the replicated base of a paginated split — an absent
- * `components` is the cloud's "leave the stored usage untouched" no-op.
- */
 function sessionWithoutComponentUsage(
   session: SyncedAgentSession
 ): SyncedAgentSession {
   const { components: _omittedUsage, ...rest } = session;
   return rest;
+}
+
+export function canUseSingleChunk(
+  eventCount: number,
+  paginatedStreams: readonly boolean[],
+  laterEvidencePages: number
+): boolean {
+  return (
+    eventCount === 0 &&
+    !paginatedStreams.some(Boolean) &&
+    laterEvidencePages === 0
+  );
+}
+
+/** `session` with `artifactRefs` and `prRefs` OMITTED; `prs` stays. */
+function sessionWithoutArtifactRefs(
+  session: SyncedAgentSession
+): SyncedAgentSession {
+  const { artifactRefs: _refs, prRefs: _prRefs, ...rest } = session;
+  return rest;
+}
+
+function refPagePrRefs(
+  session: SyncedAgentSession,
+  prListsPaginated: boolean
+): Partial<SyncedAgentSession> {
+  if (prListsPaginated) {
+    return { prRefs: [], prRefsPaginated: true };
+  }
+  return session.prRefs === undefined ? {} : { prRefs: session.prRefs };
 }

@@ -51,9 +51,6 @@ async function handlePost(
       const result =
         await previewSchemaCleanupService.dropSchemaForBranch(branch);
       if (result.error !== null) {
-        // The workflow step prints this body into a GitHub Actions log, which
-        // is far more widely readable than a Vercel log, and `result.error` is
-        // raw Prisma text (ISS-7567). Same protected sink as the seed route.
         const detail = sanitizeOperatorMessageFragment(result.error);
         return errorResponse(
           `Failed to drop schema for branch "${branch}": ${detail}`,
@@ -86,10 +83,6 @@ async function handlePost(
     }
     return NextResponse.json(success(result));
   } catch (error) {
-    // The sweep and dry-run paths can reject (a raw query, a GitHub read), and
-    // this route owns a JSON error envelope. The response is a FIXED string:
-    // an unexpected throw can carry credential-bearing text, and unlike the
-    // service's own typed failure it has not been through the sanitizer.
     log.error(UNEXPECTED_CLEANUP_FAILURE_MESSAGE, {
       error: sanitizeOperatorMessageFragment(parseError(error)),
     });

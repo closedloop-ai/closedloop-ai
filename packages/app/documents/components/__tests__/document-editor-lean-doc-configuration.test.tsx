@@ -13,25 +13,18 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
+import { DiscardDraftConfirmCopy } from "../discard-draft-confirm-dialog";
 import { DocumentEditorScaffold } from "../document-editor-scaffold";
-import { FeedArtifactType } from "../feed-sidebar/types";
 
-/**
- * ISS-8939: the generic-Document editor is a CONFIGURATION of the one shared
- * scaffold, never a second editor. Each case below mounts the SAME
- * `DocumentEditorScaffold` twice — once in the lean DOC configuration
- * `DocumentEditor` composes, once in the rich PRD configuration `PRDEditor`
- * composes — and asserts the same locator in opposite states, so an absence
- * assertion can never be satisfied by a subtree that failed to render.
- *
- * Same leaf stubs as the sibling empty-content suite so the real scaffold
- * mounts in jsdom without Liveblocks or Tiptap; the configuration logic under
- * test runs unmocked.
- */
-vi.mock("@repo/collaboration/client/optional-document-room", () => ({
-  OptionalDocumentRoom: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
+vi.mock("@repo/app/shared/hooks/use-artifact-collaborators", () => ({
+  useArtifactCollaborators: () => ({ isPending: true }),
+}));
+
+vi.mock("@repo/collaboration/client/doc-sync-room", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@repo/collaboration/client/doc-sync-room")
+  >()),
+  DocSyncRoom: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("@repo/collaboration/client/presence", () => ({
   InlinePresence: () => null,
@@ -39,16 +32,15 @@ vi.mock("@repo/collaboration/client/presence", () => ({
 vi.mock("@repo/collaboration/client/scroll-to-anchor", () => ({
   scrollToAnchor: vi.fn(),
 }));
-vi.mock("@repo/rich-text/rich-text-toolbar", () => ({
-  RichTextToolbar: () => null,
+const toolbarProbe = vi.hoisted(() => ({
+  props: undefined as { onPasteMarkdown?: unknown } | undefined,
 }));
-// The body owns three things this suite reads: the scaffold's read-only
-// decision, which has no DOM of its own in jsdom; the `headerContent` slot the
-// real metadata bar renders into; and `onBodyClick`, which is how a reader asks
-// to start editing. The stub forwards that click to a real element so the
-// enter-edit path is EXERCISED rather than snapshotted at mount. Tiptap itself
-// is what the stub replaces.
-const EDITOR_BODY_TESTID = "collaborative-editor-body";
+vi.mock("@repo/rich-text/rich-text-toolbar", () => ({
+  RichTextToolbar: (props: { onPasteMarkdown?: unknown }) => {
+    toolbarProbe.props = props;
+    return null;
+  },
+}));
 const editorBodyProbe = vi.hoisted(() => ({
   readOnly: undefined as boolean | undefined,
 }));
@@ -56,7 +48,7 @@ vi.mock("../collaborative-editor-body", () => ({
   CollaborativeEditorBody: (props: {
     readOnly?: boolean;
     headerContent?: ReactNode;
-    onBodyClick?: () => void;
+    onChange: (value: string) => void;
   }) => {
     const [draft, setDraft] = useState("");
     editorBodyProbe.readOnly = props.readOnly;
@@ -65,13 +57,11 @@ vi.mock("../collaborative-editor-body", () => ({
         {props.headerContent}
         <textarea
           data-testid="editor-draft"
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            props.onChange(event.target.value);
+          }}
           value={draft}
-        />
-        <button
-          data-testid={EDITOR_BODY_TESTID}
-          onClick={props.onBodyClick}
-          type="button"
         />
       </div>
     );
@@ -86,11 +76,8 @@ vi.mock("../document-shell-activity", () => ({
 vi.mock("../move-entity-dialog", () => ({
   MoveEntityDialog: () => null,
 }));
-vi.mock("../editor/document-feed-rail", () => ({
-  DocumentFeedRail: () => null,
-}));
-vi.mock("../editor/document-room-event-listener", () => ({
-  DocumentRoomEventListener: () => null,
+vi.mock("../comments/document-artifact-comments-pane", () => ({
+  DocumentArtifactCommentsPane: () => null,
 }));
 vi.mock("../editor/editable-document-title", () => ({
   EditableDocumentTitle: () => null,
@@ -102,12 +89,6 @@ vi.mock("../../../users/hooks/use-users", () => ({
   useCurrentUser: () => ({ data: null, isLoading: false }),
   useOrganizationUsers: userReads.organizationUsers,
 }));
-
-const PRD_DETAILS_SECTION_TESTID = "prd-details-section";
-// The literal `ArtifactRepositoriesSummary` renders for an artifact whose
-// snapshot lists nothing — the permanent placeholder an org-level Document
-// would always show, and the one ISS-8939 requires be absent for a DOC.
-const NO_REPOSITORIES_PLACEHOLDER = "No repositories";
 
 function createDocumentDetail(options: {
   type: DocumentType;
@@ -154,19 +135,12 @@ function createDocumentDetail(options: {
   };
 }
 
-/**
- * The two production configurations, spelled out as whole shapes. `lean` mirrors
- * `apps/app/.../documents/[slug]/document-editor.tsx`; `rich` mirrors
- * the PRD editor `apps/app/.../documents/[slug]/document-editor.tsx` dispatches
- * to. Both go through the same scaffold.
- */
 type ScaffoldOptions = {
   configuration: "lean" | "rich";
   content: string;
   latestVersion?: number;
   currentVersion?: number;
   navigation?: MemoryNavigation;
-  enabledFlags?: readonly string[];
 };
 
 function scaffoldElement(options: ScaffoldOptions) {
@@ -175,29 +149,20 @@ function scaffoldElement(options: ScaffoldOptions) {
   const currentVersion = options.currentVersion ?? latestVersion;
   return (
     <AppCoreStoryProviders
-      enabledFlags={options.enabledFlags ?? []}
+      enabledFlags={[]}
       navigationAdapter={options.navigation?.adapter}
-      queryData={[[["document-comments", "document-1"], []]]}
     >
       <DocumentEditorScaffold
         currentVersion={currentVersion}
         deleteDialogTitle={lean ? "Document" : "PRD"}
-        detailsSections={() =>
-          lean ? null : <div data-testid={PRD_DETAILS_SECTION_TESTID} />
-        }
         document={createDocumentDetail({
           type: lean ? DocumentType.Doc : DocumentType.Prd,
           content: options.content,
           latestVersion,
           currentVersion,
         })}
-        feedArtifactType={lean ? FeedArtifactType.Doc : FeedArtifactType.Prd}
-        hideMoveAction={lean}
-        hideRepositoriesInMetadataBar={lean}
+        focusBodyWhenEmpty={lean}
         onVersionChange={vi.fn()}
-        redirectPath="/acme/documents"
-        renderHeader={() => null}
-        startInEditModeWhenEmpty={lean}
       />
     </AppCoreStoryProviders>
   );
@@ -210,57 +175,7 @@ function renderScaffold(options: ScaffoldOptions) {
 describe("generic-Document editor configuration (ISS-8939)", () => {
   beforeEach(() => {
     editorBodyProbe.readOnly = undefined;
-  });
-
-  test("a generic Document renders no repository placeholder in its metadata bar", () => {
-    renderScaffold({ configuration: "lean", content: "Some notes." });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Details" }), {
-      button: 0,
-      ctrlKey: false,
-    });
-
-    expect(
-      screen.queryByText(NO_REPOSITORIES_PLACEHOLDER)
-    ).not.toBeInTheDocument();
-  });
-
-  // The sibling that makes the absence above non-vacuous: the SAME locator, in
-  // the SAME scaffold, on the PRD configuration, where it does render.
-  test("a PRD renders that same repository placeholder in Details", () => {
-    renderScaffold({ configuration: "rich", content: "Some notes." });
-
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Details" }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    expect(screen.getByText(NO_REPOSITORIES_PLACEHOLDER)).toBeInTheDocument();
-  });
-
-  // Pins the scaffold's half of the contract only — that a slot returning null
-  // puts nothing in the details region. That the generic Document's slot IS the
-  // one returning null is a production fact, and it is pinned where production
-  // owns it (`apps/app/.../__tests__/document-editor-lean-wiring.test.tsx`),
-  // not here, where the harness supplies the slot.
-  test("the details region renders nothing when the slot returns null", () => {
-    renderScaffold({ configuration: "lean", content: "Some notes." });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Details" }), {
-      button: 0,
-      ctrlKey: false,
-    });
-
-    expect(
-      screen.queryByTestId(PRD_DETAILS_SECTION_TESTID)
-    ).not.toBeInTheDocument();
-  });
-
-  test("a PRD renders its detail sections in that same region", () => {
-    renderScaffold({ configuration: "rich", content: "Some notes." });
-
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Details" }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    expect(screen.getByTestId(PRD_DETAILS_SECTION_TESTID)).toBeInTheDocument();
+    toolbarProbe.props = undefined;
   });
 
   test("a blank latest version opens typable rather than read-only", () => {
@@ -269,12 +184,10 @@ describe("generic-Document editor configuration (ISS-8939)", () => {
     expect(editorBodyProbe.readOnly).toBe(false);
   });
 
-  // Same locator, opposite state: the configuration that does not ask for it
-  // still opens a blank latest version read-only.
-  test("the rich configuration leaves a blank latest version read-only", () => {
+  test("the rich configuration also opens a blank latest version editable", () => {
     renderScaffold({ configuration: "rich", content: "" });
 
-    expect(editorBodyProbe.readOnly).toBe(true);
+    expect(editorBodyProbe.readOnly).toBe(false);
   });
 
   test("a historical version stays read-only even when it is blank", () => {
@@ -288,61 +201,106 @@ describe("generic-Document editor configuration (ISS-8939)", () => {
     expect(editorBodyProbe.readOnly).toBe(true);
   });
 
-  // AC3's real claim: not merely that a historical version OPENS read-only, but
-  // that it cannot be edited in place. Asking to edit it is the only way to
-  // observe that; a mount-time snapshot would pass even if the click flipped it.
-  test("clicking a historical version's body does not start editing it", () => {
-    renderScaffold({
-      configuration: "lean",
-      content: "",
-      latestVersion: 3,
-      currentVersion: 1,
-    });
+  test("a populated latest version opens editable with no click", () => {
+    renderScaffold({ configuration: "lean", content: "Already written." });
 
-    fireEvent.click(screen.getByTestId(EDITOR_BODY_TESTID));
-
-    expect(editorBodyProbe.readOnly).toBe(true);
+    expect(editorBodyProbe.readOnly).toBe(false);
   });
 
-  // The seed is masked on a historical mount — `isViewingHistorical` forces
-  // read-only either way — so mounting historical cannot observe it. Moving to
-  // the latest version is what unmasks it: the edit-mode hook is never
-  // remounted across a version change, so a seed of `true` taken on the blank
-  // historical version drops the reader into edit mode on arrival at a version
-  // they only asked to read.
-  test("arriving at the latest version from a blank historical one does not start editing", () => {
+  test("arriving at the latest version from a historical one opens it editable", () => {
     const options = {
       configuration: "lean",
       content: "",
       latestVersion: 3,
     } as const;
     const { rerender } = renderScaffold({ ...options, currentVersion: 1 });
+    expect(editorBodyProbe.readOnly).toBe(true);
 
     rerender(scaffoldElement({ ...options, currentVersion: 3 }));
-
-    expect(editorBodyProbe.readOnly).toBe(true);
-  });
-
-  // The same click on the latest version DOES start editing, so the assertion
-  // above cannot be satisfied by a click that never reached the scaffold.
-  test("clicking the latest version's body starts editing it", () => {
-    renderScaffold({
-      configuration: "lean",
-      content: "Already written.",
-      latestVersion: 3,
-      currentVersion: 3,
-    });
-    expect(editorBodyProbe.readOnly).toBe(true);
-
-    fireEvent.click(screen.getByTestId(EDITOR_BODY_TESTID));
 
     expect(editorBodyProbe.readOnly).toBe(false);
   });
 
-  test("a populated latest version is not force-edited", () => {
-    renderScaffold({ configuration: "lean", content: "Already written." });
+  test("leaving the latest version for a historical one makes it read-only", () => {
+    const options = {
+      configuration: "lean",
+      content: "Already written.",
+      latestVersion: 3,
+    } as const;
+    const { rerender } = renderScaffold({ ...options, currentVersion: 3 });
+    expect(editorBodyProbe.readOnly).toBe(false);
+
+    rerender(scaffoldElement({ ...options, currentVersion: 1 }));
 
     expect(editorBodyProbe.readOnly).toBe(true);
+  });
+});
+
+describe("Artifact tab capabilities in default edit mode", () => {
+  beforeEach(() => {
+    editorBodyProbe.readOnly = undefined;
+    toolbarProbe.props = undefined;
+  });
+
+  test("the latest version offers the toolbar and version dropdown with no click", () => {
+    renderScaffold({
+      configuration: "rich",
+      content: "Already written.",
+      latestVersion: 3,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Select version" })
+    ).toBeInTheDocument();
+    expect(toolbarProbe.props?.onPasteMarkdown).toBeTypeOf("function");
+  });
+
+  test("Publish stays off until the body changes", () => {
+    renderScaffold({
+      configuration: "rich",
+      content: "Already written.",
+      latestVersion: 3,
+    });
+    const publish = screen.getByRole("button", { name: "Publish" });
+    expect(publish).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("editor-draft"), {
+      target: { value: "Already written. And more." },
+    });
+
+    expect(publish).toBeEnabled();
+  });
+
+  test("Restore Version on the latest asks before discarding the draft", () => {
+    renderScaffold({
+      configuration: "rich",
+      content: "Already written.",
+      latestVersion: 3,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore Version" }));
+
+    expect(
+      screen.getByRole("alertdialog", { name: DiscardDraftConfirmCopy.title })
+    ).toBeInTheDocument();
+  });
+
+  test("a historical version is read-only with Restore and no Publish", () => {
+    renderScaffold({
+      configuration: "rich",
+      content: "Already written.",
+      latestVersion: 3,
+      currentVersion: 1,
+    });
+
+    expect(editorBodyProbe.readOnly).toBe(true);
+    expect(toolbarProbe.props).toBeUndefined();
+    expect(
+      screen.queryByRole("button", { name: "Publish" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Restore Version" })
+    ).toBeEnabled();
   });
 });
 
@@ -372,39 +330,6 @@ describe("Document detail tab shell", () => {
     );
     expect(search.get("tab")).toBe("details");
     expect(search.get("version")).toBe("2");
-  });
-
-  test("preserves an artifact comment draft when Details is hidden", () => {
-    renderScaffold({
-      configuration: "rich",
-      content: "Existing content.",
-      enabledFlags: ["the-one-flag"],
-    });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Details" }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
-    fireEvent.change(screen.getByLabelText("Add a comment"), {
-      target: { value: "Unposted comment draft" },
-    });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Activity" }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    expect(userReads.organizationUsers).toHaveBeenLastCalledWith({
-      enabled: false,
-    });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "Details" }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    expect(userReads.organizationUsers).toHaveBeenLastCalledWith({
-      enabled: true,
-    });
-    expect(screen.getByLabelText("Add a comment")).toHaveValue(
-      "Unposted comment draft"
-    );
   });
 
   test("uses the approved tab order and preserves the editor draft across tabs", () => {

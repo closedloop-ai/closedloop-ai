@@ -1,5 +1,7 @@
+import { ContextMenuItem } from "@closedloop-ai/design-system/components/ui/context-menu";
 import { GridTableV2 } from "@closedloop-ai/design-system/components/ui/grid-table-v2";
-import { act, fireEvent, render, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Row = { id: string; name: string };
@@ -228,3 +230,95 @@ describe("[DT-14] interactive descendant isolation", () => {
     expect(onRowClick).not.toHaveBeenCalled();
   });
 });
+
+it("ISS-14491 AC-6 a long-press on a linked lead opens the row menu and consumes the link's click", () => {
+  vi.useFakeTimers();
+  const onNavigate = vi.fn();
+  const { onToggle } = renderMenuGrid((item) => (
+    <a href={`#artifact-${item.id}`} onClick={onNavigate}>
+      {item.name}
+    </a>
+  ));
+  const link = screen.getByRole("link", { name: "Beta" });
+
+  fireEvent.pointerDown(link, {
+    clientX: 4,
+    clientY: 4,
+    pointerId: 1,
+    pointerType: "touch",
+  });
+  act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+  fireEvent.pointerUp(link, { pointerId: 1, pointerType: "touch" });
+
+  expect(
+    screen.getByRole("menuitem", { name: "Delete Beta" })
+  ).toBeInTheDocument();
+  expect(fireEvent.click(link)).toBe(false);
+  expect(onNavigate).not.toHaveBeenCalled();
+  expect(onToggle).not.toHaveBeenCalled();
+});
+
+it("ISS-14491 AC-6 a long-press on a plain lead opens the row menu and leaves the selection alone", () => {
+  vi.useFakeTimers();
+  const { onToggle } = renderMenuGrid((item) => <span>{item.name}</span>);
+
+  fireEvent.pointerDown(row("2"), {
+    clientX: 4,
+    clientY: 4,
+    pointerId: 1,
+    pointerType: "touch",
+  });
+  act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+
+  expect(
+    screen.getByRole("menuitem", { name: "Delete Beta" })
+  ).toBeInTheDocument();
+  expect(onToggle).not.toHaveBeenCalled();
+});
+
+it("ISS-14491 AC-6 a touch press that moves past the tolerance opens no row menu", () => {
+  vi.useFakeTimers();
+  const { onToggle } = renderMenuGrid((item) => <span>{item.name}</span>);
+  const second = row("2");
+  expect(second).toBeInTheDocument();
+
+  fireEvent.pointerDown(second, {
+    clientX: 4,
+    clientY: 4,
+    pointerId: 1,
+    pointerType: "touch",
+  });
+  fireEvent.pointerMove(second, {
+    clientX: 20,
+    clientY: 4,
+    pointerId: 1,
+    pointerType: "touch",
+  });
+  act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(onToggle).not.toHaveBeenCalled();
+});
+
+/** The touch grid with a row menu, so a long-press opens the menu. */
+function renderMenuGrid(renderLead: (item: Row) => ReactNode) {
+  const onToggle = vi.fn();
+  render(
+    <GridTableV2<Row>
+      columns={[]}
+      getRowId={(item) => item.id}
+      gridTemplateColumns="minmax(12rem, 1fr)"
+      isRowSelected={() => false}
+      items={ROWS}
+      leadingLabel="Artifact"
+      mode="compact"
+      onRowSelectionToggle={onToggle}
+      renderCell={() => null}
+      renderLead={renderLead}
+      renderRowContextMenu={(item) => (
+        <ContextMenuItem>{`Delete ${item.name}`}</ContextMenuItem>
+      )}
+    />
+  );
+  return { onToggle };
+}

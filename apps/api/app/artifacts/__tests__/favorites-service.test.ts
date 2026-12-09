@@ -68,9 +68,6 @@ describe("artifactFavoritesService.addFavorite", () => {
       },
       create: { userId: TEST_USER_ID, artifactId: TEST_ARTIFACT_ID },
       update: {},
-      // ISS-6274: the caller returns a literal `{ favorited: true }` and reads
-      // nothing off the row, so the upsert asks for the primary key alone —
-      // the narrowest `select` Prisma accepts — instead of `RETURNING *`.
       select: { id: true },
     });
   });

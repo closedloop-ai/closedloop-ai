@@ -1,11 +1,3 @@
-/**
- * @file transcript-read-ipc.test.ts
- * @description Behavioral tests for the main-process cloud-transcript read
- * bridge (FEA-3324 Option B2). Verifies trusted-sender rejection, the
- * signed-out short-circuit, that main mints the signed URL itself (read route,
- * with the first-party token — never a renderer-supplied URL) and streams the
- * bytes into the cache, and that it returns an opaque `app://` URL. No Electron.
- */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -40,8 +32,6 @@ const TRUSTED_EVENT = { sender: TRUSTED_SENDER } as IpcMainInvokeEvent;
 const UNTRUSTED_EVENT = { sender: UNTRUSTED_SENDER } as IpcMainInvokeEvent;
 const API_ORIGIN = "https://api.closedloop.test";
 const SESSION_ID = "sess-1";
-// Harness session id — deliberately DIFFERENT from the cloud SESSION_ID so the
-// tests catch a regression that keys the local lookup by the wrong id.
 const EXTERNAL_SESSION_ID = "ext-harness-1";
 const RAW_SHA = "a".repeat(64);
 const SIGNED_S3 = "https://bucket.s3.us-east-1.amazonaws.com/main.jsonl?sig=x";
@@ -58,7 +48,6 @@ type FileDescriptorOverrides = {
   fileKey?: string;
 };
 
-/** The read route's body: `successResponse` wraps the descriptor in the envelope. */
 function descriptorResponse(file: FileDescriptorOverrides = {}) {
   return success({
     sessionId: SESSION_ID,
@@ -84,23 +73,10 @@ type HarnessOptions = {
   identity?: { userId: string; organizationId: string } | null;
   descriptor?: unknown;
   accessStatus?: number;
-  /**
-   * Trusted server-side lookup result for the local `.jsonl` (the sync store's
-   * `sourcePath`), or undefined to omit the local-fallback deps entirely (web
-   * shape — no fallback attempted).
-   */
   localPath?: string | null;
-  /**
-   * Emulate `resolveTrustedClaudeTranscriptPath`: return the vetted real path,
-   * or null to refuse (untrusted / traversal / nonexistent). Defaults to a
-   * pass-through that accepts the resolved path when `localPath` is set.
-   */
   resolveTrustedTranscriptPath?: (candidate: string) => string | null;
-  /** Fail the S3 byte download (descriptor is still readable). */
   downloadStatus?: number;
-  /** Override the eviction age bound (for the post-staging sweep test). */
   maxAgeMs?: number;
-  /** Override the eviction total-byte bound. */
   maxTotalBytes?: number;
 };
 
@@ -137,9 +113,6 @@ function createHarness(options: HarnessOptions = {}) {
   }) as typeof fetch;
 
   const hasLocalDeps = "localPath" in options;
-  // Record every arg the local-path resolver was called with, so tests can
-  // assert the lookup key (must be the harness externalSessionId, not the cloud
-  // sessionId).
   const localLookupArgs: Array<{ externalSessionId: string; fileKey: string }> =
     [];
   const deps: TranscriptReadDeps = {
@@ -188,9 +161,6 @@ function createHarness(options: HarnessOptions = {}) {
   return { handler, cancelHandler, fetchCalls, cacheDir, localLookupArgs };
 }
 
-// Local-fallback requests carry the harness externalSessionId (the desktop
-// renderer forwards `session.externalSessionId`); without it no local fallback
-// is attempted.
 const REQUEST = {
   sessionId: SESSION_ID,
   externalSessionId: EXTERNAL_SESSION_ID,
@@ -199,8 +169,6 @@ const REQUEST = {
 
 test("rejects an untrusted sender", () => {
   const { handler } = createHarness();
-  // The trusted-sender guard throws synchronously (Electron converts it to a
-  // rejected invoke); assert the synchronous throw directly.
   assert.throws(
     () => handler(UNTRUSTED_EVENT, REQUEST),
     UNTRUSTED_SENDER_ERROR
@@ -235,7 +203,6 @@ test("mints the URL via the read route, caches the bytes, and returns an app:// 
     source: "cloud",
   });
 
-  // Read route was called first with the first-party token + org header.
   const accessCall = fetchCalls.find((call) =>
     new URL(call.url).pathname.endsWith("/transcript")
   );
@@ -247,7 +214,6 @@ test("mints the URL via the read route, caches the bytes, and returns an app:// 
   assert.equal(accessCall.headers?.get("authorization"), "Bearer tok-123");
   assert.equal(accessCall.headers?.get(ORG_IDENTITY_HEADER), "org-1");
 
-  // Then the signed S3 URL was fetched and streamed to the content-addressed file.
   assert.ok(fetchCalls.some((call) => call.url === SIGNED_S3));
   assert.equal(
     readFileSync(path.join(cacheDir, `${RAW_SHA}.jsonl`), "utf8"),
@@ -275,7 +241,6 @@ test("errors when the file is not readable (null signed URL)", async () => {
     kind: "error",
     message: "Transcript is not available for reading.",
   });
-  // Never attempted the S3 download.
   assert.equal(
     fetchCalls.some((call) => call.url === SIGNED_S3),
     false
@@ -288,7 +253,6 @@ test("errors when the read route fails", async () => {
   assert.equal(result.kind, "error");
 });
 
-/** Write a real local `.jsonl` and return its absolute path. */
 function writeLocalTranscript(): string {
   counter += 1;
   const dir = mkdtempSync(path.join(testRoot, `local-${counter}-`));
@@ -309,8 +273,6 @@ test("falls back to the local copy when the cloud file is not readable (null URL
     url: buildTranscriptAppUrl(LOCAL_SHA),
     source: "local",
   });
-  // The cloud copy was never downloaded; the local bytes are staged under their
-  // own content address.
   assert.equal(
     fetchCalls.some((call) => call.url === SIGNED_S3),
     false
@@ -330,6 +292,40 @@ test("falls back to the local copy when the read route (descriptor) fails", asyn
     url: buildTranscriptAppUrl(LOCAL_SHA),
     source: "local",
   });
+});
+
+test("restores the selected local bytes after eviction even when the cloud is readable", async () => {
+  const localPath = writeLocalTranscript();
+  const { handler, cacheDir, fetchCalls, localLookupArgs } = createHarness({
+    localPath,
+  });
+  const url = buildTranscriptAppUrl(LOCAL_SHA);
+  const result = await handler(TRUSTED_EVENT, {
+    ...REQUEST,
+    restoreLocalUrl: url,
+    allowOversized: true,
+  });
+  assert.deepEqual(result, { kind: "ready", url, source: "local" });
+  assert.deepEqual(fetchCalls, []);
+  assert.deepEqual(localLookupArgs, [
+    { externalSessionId: EXTERNAL_SESSION_ID, fileKey: "main" },
+  ]);
+  assert.equal(
+    readFileSync(path.join(cacheDir, `${LOCAL_SHA}.jsonl`), "utf8"),
+    LOCAL_BYTES
+  );
+
+  writeFileSync(localPath, "different local bytes");
+  const changed = await handler(TRUSTED_EVENT, {
+    ...REQUEST,
+    restoreLocalUrl: url,
+    allowOversized: true,
+  });
+  assert.deepEqual(changed, {
+    kind: "error",
+    message: "Transcript is not available for reading.",
+  });
+  assert.deepEqual(fetchCalls, []);
 });
 
 test("falls back to the local copy when the S3 byte download fails", async () => {
@@ -370,9 +366,6 @@ test("falls back to the local copy when signed out (no token, no network)", asyn
 });
 
 test("refuses an untrusted local path — no SSRF/traversal regression", async () => {
-  // The trusted-path resolver rejects (as `resolveTrustedClaudeTranscriptPath`
-  // would for a path outside the transcript root); the handler must NOT read it
-  // and must surface the original cloud error instead.
   const { handler } = createHarness({
     descriptor: descriptorResponse({ url: null, rawSha256: null }),
     localPath: "/etc/passwd",
@@ -401,7 +394,6 @@ test("prefers the cloud copy when it is readable (fallback deps present)", async
   const localPath = writeLocalTranscript();
   const { handler } = createHarness({ localPath });
   const result = await handler(TRUSTED_EVENT, REQUEST);
-  // Cloud is preferred: the readable descriptor wins, source is cloud.
   assert.deepEqual(result, {
     kind: "ready",
     url: buildTranscriptAppUrl(RAW_SHA),
@@ -409,7 +401,6 @@ test("prefers the cloud copy when it is readable (fallback deps present)", async
   });
 });
 
-/** Write a real local `.jsonl` of a given byte size and return its path. */
 function writeLargeLocalTranscript(size: number): string {
   counter += 1;
   const dir = mkdtempSync(path.join(testRoot, `local-big-${counter}-`));
@@ -433,7 +424,6 @@ test("gates an oversized local fallback file behind the load cap without staging
     byteSize: 64,
     source: "local",
   });
-  // Nothing was staged — the cache dir has no <sha>.jsonl for the big file.
   assert.throws(() =>
     readFileSync(
       path.join(
@@ -485,9 +475,6 @@ test("serves an under-cap local file directly (no oversize gate)", async () => {
 });
 
 test("keys the local lookup by the harness externalSessionId, not the cloud sessionId", async () => {
-  // The whole fallback silently no-ops if the local store/discovery is queried
-  // with the cloud artifact id instead of the harness id. Assert the resolver
-  // receives externalSessionId.
   const localPath = writeLocalTranscript();
   const { handler, localLookupArgs } = createHarness({
     descriptor: descriptorResponse({ url: null, rawSha256: null }),
@@ -500,14 +487,10 @@ test("keys the local lookup by the harness externalSessionId, not the cloud sess
     externalSessionId: EXTERNAL_SESSION_ID,
     fileKey: "main",
   });
-  // Guard the exact regression: the cloud id must NOT be used as the key.
   assert.notEqual(localLookupArgs[0].externalSessionId, SESSION_ID);
 });
 
 test("does not attempt a local fallback when externalSessionId is absent", async () => {
-  // Older callers / the web transport omit externalSessionId — with no harness
-  // id there is nothing to resolve, so the cloud error stands and the resolver
-  // is never called (no wasted discovery sweep).
   const localPath = writeLocalTranscript();
   const { handler, localLookupArgs } = createHarness({
     descriptor: descriptorResponse({ url: null, rawSha256: null }),
@@ -525,32 +508,24 @@ test("does not attempt a local fallback when externalSessionId is absent", async
 });
 
 test("runs the cache eviction sweep after staging a local fallback", async () => {
-  // A locally-staged copy is a cache entry too; the post-download sweep that
-  // bounds cloud downloads must also run after local staging, else the cache
-  // grows unbounded with local copies when cloud reads keep failing.
   const localPath = writeLocalTranscript();
   const { handler, cacheDir } = createHarness({
     descriptor: descriptorResponse({ url: null, rawSha256: null }),
     localPath,
-    // Any entry older than 1 ms is stale relative to the fixed `now`.
     maxAgeMs: 1,
   });
-  // Seed a stale cache entry with an old mtime so the sweep must evict it.
   mkdirSync(cacheDir, { recursive: true });
   const staleSha = "b".repeat(64);
   const stalePath = path.join(cacheDir, `${staleSha}.jsonl`);
   writeFileSync(stalePath, "stale\n");
-  // mtime well before the harness's fixed `now` (1.7e12 ms ⇒ 1.7e9 s).
   utimesSync(stalePath, 1_600_000_000, 1_600_000_000);
 
   const result = await handler(TRUSTED_EVENT, REQUEST);
   assert.equal(result.kind, "ready");
-  // The freshly-staged local copy is present…
   assert.equal(
     readFileSync(path.join(cacheDir, `${LOCAL_SHA}.jsonl`), "utf8"),
     LOCAL_BYTES
   );
-  // …and the stale entry was swept (eviction ran after local staging).
   assert.throws(() => readFileSync(stalePath));
 });
 
@@ -574,13 +549,6 @@ test("registers on the transcript-prepare and cancel channels", () => {
   assert.ok(channels.includes(TRANSCRIPT_CANCEL_CHANNEL));
 });
 
-/**
- * A controllable S3-download fetch (FEA-3678): the descriptor read resolves
- * immediately, but the byte download hangs until its `AbortSignal` fires — so a
- * test can observe the in-flight download and cancel it mid-stream. Returns the
- * registered prepare/cancel handlers plus a getter for the signal the download
- * received.
- */
 function createHangingDownloadHarness() {
   counter += 1;
   const cacheDir = path.join(testRoot, `cancel-${counter}`);
@@ -592,8 +560,6 @@ function createHangingDownloadHarness() {
         new Response(JSON.stringify(descriptorResponse()), { status: 200 })
       );
     }
-    // The (potentially large) S3 byte download: hang until the combined
-    // timeout+cancel signal aborts, then reject like a torn-down fetch.
     downloadSignal = init?.signal as AbortSignal | undefined;
     return new Promise<Response>((_resolve, reject) => {
       downloadSignal?.addEventListener("abort", () =>
@@ -637,13 +603,6 @@ function createHangingDownloadHarness() {
   };
 }
 
-/**
- * Wait for the byte download to actually start, bounded, instead of assuming a
- * fixed sleep is long enough. The descriptor read has to resolve first, and how
- * long that takes is a property of this host and of whatever the handler's
- * module graph happens to cost — not of the behaviour under test. A fixed 10ms
- * budget made this assertion fail on a change that only added a request header.
- */
 function awaitDownloadSignal(
   getDownloadSignal: () => AbortSignal | undefined
 ): Promise<AbortSignal> {
@@ -658,21 +617,16 @@ test("cancelTranscriptPrepare aborts the in-flight main-process download", async
   const { handler, cancelHandler, getDownloadSignal } =
     createHangingDownloadHarness();
   const requestId = "req-cancel-1";
-  // Prepare with NO local fallback deps — so an aborted cloud download surfaces
-  // the error (rather than silently serving a local copy) and we can assert it.
   const pending = handler(TRUSTED_EVENT, {
     sessionId: SESSION_ID,
     fileKey: "main",
     requestId,
   });
-  // Let the descriptor read resolve and the byte download kick off (and hang).
   const signal = await awaitDownloadSignal(getDownloadSignal);
   assert.ok(signal, "download should have started");
   assert.equal(signal.aborted, false);
 
-  // The user clicks Cancel → renderer invokes the cancel channel with the same id.
   await cancelHandler(TRUSTED_EVENT, { requestId });
-  // The main-process download's signal is aborted mid-stream (egress stops).
   assert.equal(signal.aborted, true);
   const result = (await pending) as TranscriptPrepareResult;
   assert.equal(result.kind, "error");
@@ -697,14 +651,11 @@ test("cancelTranscriptPrepare ignores a malformed request", async () => {
   const { cancelHandler, requestId, signal, finish } = await startLivePrepare();
   await cancelHandler(TRUSTED_EVENT, { requestId: "" });
   await cancelHandler(TRUSTED_EVENT, {});
-  // The live id plus an unknown key: only `.strict()` keeps this from aborting.
   await cancelHandler(TRUSTED_EVENT, { requestId, extra: true });
   assert.equal(signal.aborted, false);
   await finish();
 });
 
-// A live download under a different requestId, so a cancel that should be a
-// no-op has something in flight it could wrongly abort.
 async function startLivePrepare() {
   const { handler, cancelHandler, getDownloadSignal } =
     createHangingDownloadHarness();

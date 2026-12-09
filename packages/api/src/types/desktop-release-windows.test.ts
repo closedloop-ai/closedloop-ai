@@ -29,11 +29,6 @@ import {
   resolveDesktopReleaseWindowsAvailability,
 } from "./desktop-release-windows";
 
-// Every expectation about the WINDOWS contract below is written as a literal,
-// independently of the builders under test. Deleting or renaming a Windows
-// asset-name part has to fail here; re-deriving the expectation from the same
-// helper would make that mutation invisible. Only the unrelated macOS
-// scaffolding is imported, per the shared-contract-constants rule.
 const VERSION = "0.15.115";
 const OTHER_VERSION = "0.15.116";
 const RELEASE_TAG = getDesktopReleaseTag(VERSION);
@@ -86,17 +81,12 @@ describe("Windows release asset names", () => {
   });
 
   it("pins the arch-derived asset suffixes", () => {
-    // Both are built from DesktopReleaseWindowsArch.X64 so the arch token has
-    // one source of truth. Pinned as independent literals: a change to the arch
-    // const silently reshapes every asset name otherwise.
     expect(DesktopReleaseWindowsArch.X64).toBe("x64");
     expect(DesktopReleaseWindowsInstallerAssetSuffix).toBe("-x64.exe");
     expect(DesktopReleaseWindowsBlockmapAssetSuffix).toBe("-x64.exe.blockmap");
   });
 
   it("pins the electron-updater Windows feed basename", () => {
-    // electron-updater requests this exact name on Windows; it is the library's
-    // name, not ours. Renaming it strands every installed Windows client.
     expect(DesktopReleaseWindowsUpdaterMetadataAssetName).toBe("latest.yml");
   });
 
@@ -125,11 +115,7 @@ describe("isDesktopReleaseWindowsInstallerAssetName", () => {
     ["path traversal", `../${WINDOWS_INSTALLER_ASSET}`],
     ["encoded separator", "Closedloop-%2F0.15.115-x64.exe"],
     ["encoded extension", "Closedloop-0.15.115-x64%2Eexe"],
-    // No Windows asset has ever been published, so the FEA-2101 pre-rename
-    // "ClosedLoop-*" alias deliberately has no Windows arm to accept.
     ["pre-rename casing", "ClosedLoop-0.15.115-x64.exe"],
-    // FR14 arm64 is blocked upstream (no libsql win32-arm64 prebuild). Nothing
-    // may resolve an arm64 asset name before the build that produces one ships.
     ["arm64", "Closedloop-0.15.115-arm64.exe"],
     ["non-semver version", "Closedloop-0.15-x64.exe"],
   ])("rejects a %s basename", (_label, assetName) => {
@@ -169,10 +155,6 @@ describe("Windows installer download URL guard", () => {
 });
 
 describe("direct-download versus managed-onboarding boundary", () => {
-  // The macOS guard also gates the managed-onboarding installer script, which
-  // mounts whatever URL it is handed as a disk image. The two guards must stay
-  // mutually exclusive: widening either to accept the other platform's asset
-  // hands an .exe to `hdiutil`, or a DMG to the Windows direct-download path.
   it("refuses a Windows installer URL on the managed-onboarding guard", () => {
     expect(isAllowedDesktopReleaseWindowsDownloadUrl(WINDOWS_MIRROR_URL)).toBe(
       true
@@ -189,9 +171,6 @@ describe("direct-download versus managed-onboarding boundary", () => {
 });
 
 describe("old clients ignore the additive Windows block", () => {
-  // The version-skew guarantee, executed against the SHIPPED schema an
-  // already-installed macOS client compiles in. If that schema ever becomes
-  // strict, or grows a Windows-aware branch, this fails.
   it("parses release metadata carrying Windows assets", () => {
     const parsed = DesktopReleaseMetadataSchema.safeParse(
       macOnlyMetadata(WINDOWS_ASSET_BLOCK)
@@ -263,10 +242,6 @@ describe("resolveDesktopReleaseWindowsAvailability", () => {
   ])(
     "still offers the Windows installer when the release breaks %s",
     (_label, metadata) => {
-      // The platforms fail independently. Each of these makes the shared
-      // DesktopReleaseMetadataSchema reject the release, and none of them says
-      // anything about the Windows block — resolving them as Windows-malformed
-      // would point the on-call at the platform that is fine.
       expect(resolveDesktopReleaseWindowsAvailability(metadata)).toEqual({
         status: DesktopReleaseWindowsAvailabilityStatus.Available,
         version: VERSION,
@@ -338,12 +313,6 @@ describe("resolveDesktopReleaseWindowsAvailability", () => {
   ])(
     "reports an explicit null on %s as malformed, not unpublished",
     (_label, assets) => {
-      // AGENTS.md cross-repo rule: an absent optional field is OMITTED, never
-      // serialized as null, unless the receiving contract declares it nullable
-      // — and none of these three does. So a null is a producer defect, not the
-      // ordinary "no Windows build" case, and must not resolve to
-      // not_published where nobody would look at it. ISS-9643 writes this block
-      // and has not shipped, so no published release contradicts this yet.
       expect(
         resolveDesktopReleaseWindowsAvailability(macOnlyMetadata(assets))
       ).toEqual({
@@ -373,8 +342,6 @@ describe("resolveDesktopReleaseWindowsAvailability", () => {
     ["not published", macOnlyMetadata()],
     ["malformed", macOnlyMetadata({ windowsInstaller: "anything.exe" })],
   ])("carries no download URL on the %s arm", (_label, metadata) => {
-    // The dead-link property: an unavailable result must not hand a surface a
-    // URL it could render, even a well-formed-looking one.
     expect(
       resolveDesktopReleaseWindowsAvailability(metadata)
     ).not.toHaveProperty("downloadUrl");

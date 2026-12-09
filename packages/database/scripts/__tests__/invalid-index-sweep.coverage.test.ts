@@ -58,10 +58,6 @@ describe("resolveSweepSchema", () => {
   });
 
   it("falls back to the schema argument when the DATABASE_URL cannot be parsed", () => {
-    // pins current behavior; looks odd because an unparseable connection
-    // string would already have failed the earlier `new URL()` guards in
-    // evaluateSeedGuards — this resolver treats it as "no schema in the URL"
-    // rather than propagating the parse failure.
     expect(resolveSweepSchema("not a url", "from_argument")).toBe(
       "from_argument"
     );
@@ -207,7 +203,6 @@ describe("sweepInvalidIndexes", () => {
   });
 
   it("clamps the statement timeout against a supplied budget rather than the fixed default", async () => {
-    // Freeze Date.now so the connect spends none of the budget.
     vi.useFakeTimers({ toFake: ["Date"] });
     const queries: unknown[] = [];
     const client = makeClient({
@@ -225,7 +220,6 @@ describe("sweepInvalidIndexes", () => {
     const setStatement = queries.find(
       (text) => typeof text === "string" && text.startsWith("SET")
     );
-    // 5000ms is above the clamp's floor and below the fixed 30_000ms default.
     expect(setStatement).toBe("SET statement_timeout = '5000ms'");
   });
 

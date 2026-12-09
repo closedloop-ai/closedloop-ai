@@ -54,17 +54,12 @@ describe("useGridCellTabStops", () => {
 
   it("releases the suppression when the grid body is unmounted", () => {
     const { unmount } = render(<Probe enabled />);
-    // Held across the unmount: asserting only that unmount does not throw stays
-    // green with `dispose`'s `release(gridBody)` deleted, because nothing then
-    // looks at what the controls were left holding.
     const button = screen.getByTestId("btn");
     expect(button).toHaveAttribute("tabindex", "-1");
     expect(button).toHaveAttribute(GRID_SUPPRESSED_TAB_STOP_ATTRIBUTE);
 
     unmount();
 
-    // The probe's button carried no `tabindex` of its own, so release removes
-    // the attribute outright rather than restoring a value.
     expect(button).not.toHaveAttribute("tabindex");
     expect(button).not.toHaveAttribute(GRID_SUPPRESSED_TAB_STOP_ATTRIBUTE);
   });
@@ -81,7 +76,6 @@ describe("useGridCellTabStops", () => {
     newCell.appendChild(newButton);
     gridBody.appendChild(newCell);
 
-    // The MutationObserver callback runs as a microtask.
     await Promise.resolve();
     await Promise.resolve();
 

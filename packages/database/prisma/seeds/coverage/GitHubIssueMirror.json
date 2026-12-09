@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Provider-owned integration state is created only from an authorized GitHub connection; static seeds must not fabricate provider identities."
+}

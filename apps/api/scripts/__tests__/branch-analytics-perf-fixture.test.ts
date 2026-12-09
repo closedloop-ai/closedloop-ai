@@ -10,6 +10,21 @@ const mocks = vi.hoisted(() => ({
   selectBranchServerRows: vi.fn(),
   toBranchServerPageQuery: vi.fn(),
   apiKeysGenerate: vi.fn(),
+  readBranchAnalytics: vi.fn(),
+  listServerPageBranches: vi.fn(),
+  createBranchListEnrichmentDomain: vi.fn(),
+}));
+
+vi.mock("@/app/branches/branch-analytics-read", () => ({
+  readBranchAnalytics: mocks.readBranchAnalytics,
+}));
+
+vi.mock("@/app/branches/branch-list-enrichment", () => ({
+  createBranchListEnrichmentDomain: mocks.createBranchListEnrichmentDomain,
+}));
+
+vi.mock("@/app/branches/branch-read-service/server-page-list", () => ({
+  listServerPageBranches: mocks.listServerPageBranches,
 }));
 
 vi.mock("@repo/database", async (importOriginal) => {

@@ -17,7 +17,6 @@ export const GET = withAnyAuth<User, "/users/[id]">(
     try {
       const { id } = await params;
 
-      // Users can only fetch users in their organization
       const targetUser = await usersService.findById(id, user.organizationId);
 
       if (!targetUser) {
@@ -50,10 +49,6 @@ export const PUT = withAuth<User, "/users/[id]">(
         return parseError;
       }
 
-      // Closedloop roles are organization-managed. Do not let members change
-      // their own role or another member's role through the general profile
-      // update endpoint. Keep the check server-side and use the authenticated
-      // Clerk organization, not a client supplied organization identifier.
       if (body.role !== undefined) {
         if (existing.id === user.id) {
           return forbiddenResponse();
@@ -77,6 +72,3 @@ export const PUT = withAuth<User, "/users/[id]">(
     }
   }
 );
-
-// Note: DELETE intentionally not implemented - users should be deactivated, not deleted
-// This preserves audit trail and referential integrity

@@ -1,12 +1,5 @@
-/**
- * ISS-12552: attach each session's stored operation evidence
- * to its sync payload. Kept out of `sync-source.ts` (grandfathered,
- * shrink-only). A stored row that does not parse is left off the payload, so
- * the cloud keeps the evidence it already has rather than receiving a guess.
- */
-
 import type { SessionOperationEvidence } from "@repo/api/src/types/operation-claims";
-import { sessionOperationEvidenceSchema } from "@repo/api/src/types/operation-claims-schema";
+import { storedSessionOperationEvidenceSchema } from "@repo/api/src/types/operation-claims-schema";
 import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contract.js";
 import type { DesktopPrismaReadClient } from "./prisma-client.js";
 import { selectRowsByIds } from "./session-detail-mappers.js";
@@ -62,7 +55,7 @@ function parseStoredEvidence(
   } catch {
     return null;
   }
-  const parsed = sessionOperationEvidenceSchema.safeParse(stored);
+  const parsed = storedSessionOperationEvidenceSchema.safeParse(stored);
   if (!parsed.success) {
     return null;
   }

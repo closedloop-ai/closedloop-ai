@@ -1,26 +1,13 @@
-/**
- * Pure return-path validation for the GitHub connect flows — split from
- * `github-utils.ts` (PLN-1742 M3) so the Clerk linking page can import it
- * without dragging in that module's `node:crypto` cookie machinery.
- */
-
 import { GitHubConnectReturnSegment } from "@repo/api/src/types/github-clerk-link";
 
 const ENCODED_SEPARATOR_OR_DOT_PATTERN = /%(?:2e|2f|5c)/i;
 const ENCODED_DOT_OR_BACKSLASH_PATTERN = /%(?:2e|5c)/i;
 const CR_LF_OR_BACKSLASH_PATTERN = /[\r\n\\]/;
 
-/**
- * The org-scoped destinations a GitHub connect may return to, derived from the
- * one cross-process list so this side and the desktop opener cannot drift
- * (ISS-5958). `branches` is in the set but never reached through it — the
- * branches arm below returns first, because it also owns the detail route.
- */
 const SINGLE_SEGMENT_RETURN_PATHS: ReadonlySet<string> = new Set(
   Object.values(GitHubConnectReturnSegment)
 );
 
-/** Validate new OAuth return targets and canonicalize legacy Branch View input. */
 export function getCanonicalBranchViewReturnPath(
   returnTo: string | null,
   options: { orgSlug?: string | null } = {}
@@ -35,7 +22,6 @@ export function getCanonicalBranchViewReturnPath(
     : compatiblePath;
 }
 
-/** Validate current targets while preserving signed legacy `/build` state. */
 export function getCompatibleGitHubReturnPath(
   returnTo: string | null,
   options: { orgSlug?: string | null } = {}

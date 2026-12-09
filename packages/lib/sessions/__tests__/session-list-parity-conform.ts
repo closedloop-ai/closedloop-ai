@@ -1,10 +1,3 @@
-/**
- * ISS-9584 — the Sessions list parity CONFORM scenario: eight sessions both
- * hosts must return in the same order for every query here, plus the queries
- * only the cloud serves, and each host's order for the legacy params it
- * declares (`SessionListLegacyParamBehavior`). Also the last-activity tie
- * narrowing scenario, which both hosts conform to.
- */
 import { Priority } from "@repo/api/src/types/common";
 import {
   ListFilterOperator,
@@ -34,16 +27,6 @@ const CODEX = Harness.Codex;
 const A = SessionListParityOwner.A;
 const B = SessionListParityOwner.B;
 
-/**
- * Eight sessions, two owners. Cost, started, last activity, updated and model
- * are each unique across the rows; updated runs in a different order from last
- * activity, so an unsorted read tells the two host defaults apart. Every
- * stored status agrees with its end instant (active rows have none), so the
- * desktop's ended-row reconciliation never fires here. Names are letters only
- * so no collation reorders them on punctuation. `autonomy` here serves only
- * the cloud's half of the autonomy-sort refusal; the evidence scenario covers
- * the autonomy filter.
- */
 const CONFORM_ROWS: readonly SessionListParityRow[] = [
   row({
     key: "p01",
@@ -201,8 +184,6 @@ const BY_STARTED_DESC = [
 const byLastActivity = [desc(SessionListField.LastActivity)];
 
 const CONFORM_CASES: readonly SessionListParityCase[] = [
-  // Filters. Each carries a sort: with none, the hosts use different default
-  // orders (declared in SessionListLegacyParamBehavior.unsortedOrder).
   conform(
     "status",
     [anyOf(SessionListField.Status, [SESSION_STATUS.ACTIVE])],
@@ -304,7 +285,6 @@ const CONFORM_CASES: readonly SessionListParityCase[] = [
     [desc(SessionListField.Cost)],
     ["p03", "p07", "p01"]
   ),
-  // Sorts over the whole corpus.
   conform(
     "cost asc",
     [],
@@ -360,19 +340,17 @@ const CONFORM_CASES: readonly SessionListParityCase[] = [
     [desc(SessionListField.Model)],
     ["p07", "p08", "p03", "p05", "p06", "p01", "p04", "p02"]
   ),
-  // Sorts on a field that repeats across the corpus, narrowed to rows where
-  // it does not.
   conform(
     "priority desc, one harness",
     [anyOf(SessionListField.Harness, [CLAUDE])],
     [desc(SessionListField.Priority)],
-    ["p03", "p01", "p05", "p08"]
+    ["p08", "p05", "p01", "p03"]
   ),
   conform(
     "status asc, one repository",
     [anyOf(SessionListField.Repo, ["org/charlie"])],
     [asc(SessionListField.Status)],
-    ["p07", "p04"]
+    ["p04", "p07"]
   ),
   conform(
     "harness asc, one priority",
@@ -397,23 +375,17 @@ const CONFORM_CASES: readonly SessionListParityCase[] = [
     page: { limit: 3, offset: 2 },
     expectedTotal: CONFORM_ROWS.length,
   },
-  // What the desktop cannot serve.
   refusal(
-    "two sort rules",
+    "three sort rules",
     [],
-    [asc(SessionListField.Status), desc(SessionListField.Cost)],
-    ["p03", "p07", "p01", "p08", "p04", "p05", "p06", "p02"],
+    [
+      asc(SessionListField.Status),
+      desc(SessionListField.Cost),
+      asc(SessionListField.Repo),
+    ],
+    ["p08", "p04", "p05", "p06", "p02", "p03", "p07", "p01"],
     ListQueryRefusal.TooManySortRules
   ),
-  refusal(
-    "autonomy sort",
-    [],
-    [desc(SessionListField.Autonomy)],
-    ["p05", "p01", "p04", "p08", "p02", "p06", "p03", "p07"],
-    ListQueryRefusal.UnsupportedField
-  ),
-  // No seeded session sits in this project: the cloud serves an empty page;
-  // the desktop has no project facet at all.
   refusal(
     "project filter",
     [anyOf(SessionListField.ProjectIds, [SESSION_LIST_PARITY_PROJECT_ID])],
@@ -421,8 +393,6 @@ const CONFORM_CASES: readonly SessionListParityCase[] = [
     [],
     ListQueryRefusal.UnsupportedField
   ),
-  // ISS-9476 DESKTOP_MODEL: a null model folds to "unknown", so the desktop
-  // cannot promise to drop the null-model rows.
   refusal(
     "model, includeEmpty false",
     [anyOf(SessionListField.Model, ["amber", "fjord"], false)],
@@ -430,8 +400,6 @@ const CONFORM_CASES: readonly SessionListParityCase[] = [
     ["p03", "p02"],
     ListQueryRefusal.UnsupportedOperator
   ),
-  // ISS-9476 DESKTOP_LAST_ACTIVITY: a row with no activity instant is windowed
-  // by its start time on the desktop.
   refusal(
     "last activity, includeEmpty false",
     [
@@ -450,33 +418,19 @@ const CONFORM_CASES: readonly SessionListParityCase[] = [
   ),
 ];
 
-/** The corpus the declared legacy-param behaviors are asserted against. */
 export const SESSION_LIST_PARITY_CONFORM_SCENARIO: SessionListParityScenario = {
   name: "conform",
   rows: CONFORM_ROWS,
   cases: CONFORM_CASES,
 };
 
-/**
- * {@link CONFORM_ROWS} in each host's DEFAULT order — an expression with no
- * sort rule. Cloud: last activity descending. Desktop: `updated_at`
- * descending. Declared, not conformed (`SessionListLegacyParamBehavior`).
- */
 export const SESSION_LIST_PARITY_UNSORTED_KEYS = {
   cloud: BY_LAST_ACTIVITY_DESC,
   desktop: BY_UPDATED_DESC,
 } as const;
 
-/** What the desktop serves for an unrecognized scalar `sortBy`. */
 export const SESSION_LIST_PARITY_STARTED_DESC_KEYS = BY_STARTED_DESC;
 
-/**
- * Three sessions tied on last activity with different starts, keys against
- * the start order. Both hosts narrow the tie by start time descending in
- * either direction (the cloud's `SESSION_DEFAULT_ORDER_BY`; the desktop per
- * the owner ruling on PR #7961, item 4). Closing it by id alone would answer
- * `w-c, w-b, w-a`.
- */
 const NARROWING_ROWS: readonly SessionListParityRow[] = [
   row({ key: "w-a", startedAt: "2026-06-10T09:00:00.000Z" }),
   row({ key: "w-b", startedAt: "2026-06-10T07:00:00.000Z" }),

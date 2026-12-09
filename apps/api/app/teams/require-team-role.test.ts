@@ -3,15 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { teamsService } from "@/app/teams/service";
 import { requireTeamRole } from "./require-team-role";
 
-/**
- * ISS-7533 — the guard's contract, including the ORDERING the ticket is about.
- *
- * The org-predicate guarantees themselves are proven against the real service in
- * `__tests__/service-org-scoping.test.ts`; this suite mocks the service because
- * what it pins is the guard's own decision sequence, which no service-level test
- * can see.
- */
-
 vi.mock("@/app/teams/service", () => ({
   teamsService: {
     existsInOrganization: vi.fn(),
@@ -43,8 +34,6 @@ describe("requireTeamRole", () => {
       userId: "user-1",
       requiredRole: TeamRole.Admin,
     });
-    // The cleared path stays at two round-trips; the deny-path re-probe below
-    // must not leak onto it.
     expect(teamsService.existsInOrganization).toHaveBeenCalledTimes(1);
   });
 
@@ -56,8 +45,6 @@ describe("requireTeamRole", () => {
     expect(response?.status).toBe(404);
     const json = await response?.json();
     expect(json.error).toBe("Team not found");
-    // The whole point of the guard: the org check runs FIRST. Wire a call site
-    // role-gate-first and this assertion is the one that fails.
     expect(teamsService.hasRole).not.toHaveBeenCalled();
   });
 
@@ -70,8 +57,6 @@ describe("requireTeamRole", () => {
     expect(response?.status).toBe(403);
     const json = await response?.json();
     expect(json.error).toBe("Forbidden");
-    // 403 is only correct once the team is confirmed still there — the deny
-    // path re-reads before it accuses the caller of a role failure.
     expect(teamsService.existsInOrganization).toHaveBeenCalledTimes(2);
   });
 
@@ -83,10 +68,6 @@ describe("requireTeamRole", () => {
 
     const response = await requireTeamRole("team-1", USER, TeamRole.Owner);
 
-    // `hasRole` returns a bare false for two different reasons. Here it means
-    // "no membership row because the team is gone", not "role floor unmet", and
-    // 403 would contradict the 404 this guard promises for a team the caller
-    // cannot see. Drop the re-probe and this case is the one that reddens.
     expect(response?.status).toBe(404);
     const json = await response?.json();
     expect(json.error).toBe("Team not found");

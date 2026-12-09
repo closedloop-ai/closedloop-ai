@@ -77,10 +77,6 @@ describe("BranchPullRequestSelector", () => {
     expect(screen.getByText(UNAVAILABLE_DESCRIPTION_RE)).toBeInTheDocument();
   });
 
-  // ISS-8422: the wire item still reports the `OPEN` it read off its column
-  // default, so this control confidently labelled an unobserved PR "Open". The
-  // per-item flag is the only thing that separates the two, and a sibling in the
-  // same dropdown must keep its real label.
   it("labels an unobserved option Unconfirmed, leaving an observed sibling Open", async () => {
     const user = userEvent.setup();
     const value = collection();
@@ -106,11 +102,6 @@ describe("BranchPullRequestSelector", () => {
     ).toBeInTheDocument();
   });
 
-  // ISS-8422 follow-up: keying the sentence off `selectionReason` alone lost it
-  // exactly when a reader had chosen the unobserved pull request themselves.
-  // `selectionReason` says why the CONTRACT picked a default, so a reader's own
-  // pick reads `Explicit` (desktop sets precisely that), and in a multi-PR
-  // collection with an observed default it is never `Unobserved` at all.
   it("explains an unobserved selection the reader chose, whose reason is Explicit", () => {
     const value = collection();
     value.selectionReason = BranchAssociatedPullRequestSelectionReason.Explicit;
@@ -129,9 +120,6 @@ describe("BranchPullRequestSelector", () => {
     expect(screen.getByText(UNCONFIRMED_DESCRIPTION_RE)).toBeInTheDocument();
   });
 
-  // The observed sibling in that same collection is the counterfactual: the
-  // sentence follows the SELECTED item, so selecting the observed one says
-  // nothing even though an unobserved row is still in the list.
   it("stays quiet when the selected item is the observed sibling", () => {
     const value = collection();
     value.selectionReason = BranchAssociatedPullRequestSelectionReason.Explicit;
@@ -162,9 +150,6 @@ describe("BranchPullRequestSelector", () => {
       />
     );
 
-    // Completeness is deliberately Complete for this case (adding a reason
-    // degraded an org-wide KPI), so a description keyed on completeness alone
-    // renders nothing and every card below the control looks merely empty.
     expect(value.completeness.state).toBe(
       BranchAssociatedPullRequestCompletenessState.Complete
     );

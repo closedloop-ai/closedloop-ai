@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { PrDescriptionMarkdown } from "./pr-comment-markdown";
 
-/** GitHub PR-description structure and untrusted-link/image safety matrix. */
 const meta = {
   title: "Composites v1.0/Branches/PR Comment Markdown",
   component: PrDescriptionMarkdown,

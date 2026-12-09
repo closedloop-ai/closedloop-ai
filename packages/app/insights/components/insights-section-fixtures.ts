@@ -1,13 +1,4 @@
 // gardener-support: test and story data, not shipped
-/**
- * Shared Insights `InsightsSectionData` fixtures for the slice's stories.
- *
- * `tile-content.stories.tsx` and `metric-picker.stories.tsx` both need a
- * payload shaped like a real section response, so the builders live here rather
- * than being re-declared per story file (they were previously local to
- * `tile-content.stories.tsx`). Following the slice-local `*-fixtures.ts`
- * convention already used by `agents/components/session-list-fixtures.ts`.
- */
 
 import {
   SPEND_OUTCOME_LABELS_WITH_RUNNING,
@@ -24,30 +15,6 @@ import { InsightsSection, KpiFormat } from "@repo/api/src/types/insights";
 import { InsightsKpiKey } from "@repo/app/insights/lib/kpi-polarity";
 import type { InsightsSectionData } from "./tile-content";
 
-/**
- * ISS-4463 spend split, in the producer's own emission order and wording. Keyed
- * by {@link SpendOutcome} and labelled from the terminality-aware label map, so
- * a fixture can never invent copy the real producers do not emit.
- *
- * ISS-5335: `Unknown` used to be $19.20 of $944 — about 2%. At that share an
- * illegible slice reads as a rounding artifact rather than as a defect, which is
- * precisely why the story rendering this map did not catch `--muted` painting a
- * real bucket at 1.10:1. It is now the second-largest bucket, which is what the
- * producer actually emits for most orgs: per `packages/loops-api/src/insights.ts`
- * the not-recorded bucket absorbs every pre-ISS-4586 row plus every older
- * desktop build that does not sync the flag. The story is a legibility guard, so
- * the fixture has to give it something big enough to fail on.
- *
- * ISS-5335 (review): that reweighting is a REDISTRIBUTION, not a top-up. These
- * buckets and {@link makeAgentsResponse}'s `modelBreakdown` are two groupings of
- * one metric — the catalog gives both `metricKey: "cost"` in Agents, and the
- * picker offers them as alternate `Group by` choices on the same Cost metric —
- * so switching Group by must re-slice the same dollars, never restate the total.
- * A first pass raised `Unknown` to $431.80 without touching the other buckets,
- * which pushed this grouping to $1,356.80 against `modelBreakdown`'s $944.20.
- * Both now total $944.20, pinned by
- * `__tests__/insights-section-fixtures.test.ts`.
- */
 const SPEND_BY_OUTCOME_USD: Record<SpendOutcome, number> = {
   [SpendOutcome.Clean]: 412.4,
   [SpendOutcome.Errored]: 138.1,

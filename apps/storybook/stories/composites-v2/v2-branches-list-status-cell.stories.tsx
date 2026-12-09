@@ -3,12 +3,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 import { BranchCellExamples, branchCellRow } from "./v2-branches-list-cells";
 
-// The Branches list's Status cell (`renderBranchStatus` through the list's cell
-// renderer): the branch's state, read from its pull request and review. Each
-// state is a low-emphasis label except Changes requested, the one a reader acts
-// on, which is a filled chip.
-// The finished list is Surfaces/Artifacts/Branches/Branches List.
-
 const STATES = [
   ["Open", BranchRowStatus.Open],
   ["In review", BranchRowStatus.Review],

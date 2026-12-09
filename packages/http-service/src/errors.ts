@@ -5,7 +5,6 @@ import type { ContentfulStatusCode, StatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { describeCause } from "./describe-cause";
 
-/** The `code` of a refusal body. Each middleware's `code` option defaults to one of these. */
 export const HttpServiceErrorCode = {
   Unauthorized: RealtimeErrorCode.Unauthorized,
   RateLimited: RealtimeErrorCode.RateLimited,
@@ -21,7 +20,6 @@ export const httpServiceErrorBodySchema = z.object({
   code: z.string().min(1),
 });
 
-/** No body, sent with `content-length: 0` rather than chunked, and never cached. */
 export function emptyResponse(c: Context, status: StatusCode): Response {
   return c.body(null, status, {
     "content-length": "0",
@@ -29,7 +27,6 @@ export function emptyResponse(c: Context, status: StatusCode): Response {
   });
 }
 
-/** `{ code }` when `code` is a string; an empty body when it is `null` or absent. */
 export function errorResponse(
   c: Context,
   status: ContentfulStatusCode,
@@ -41,7 +38,6 @@ export function errorResponse(
   return emptyResponse(c, status);
 }
 
-/** For `app.onError`: logs the fault under `event` and answers 500, never Hono's text body. */
 export function serviceErrorHandler(
   event: string,
   {
@@ -59,7 +55,6 @@ export function serviceErrorHandler(
   };
 }
 
-/** For `app.notFound`: an empty 404, never Hono's text body. */
 export const emptyNotFound: NotFoundHandler = (c) =>
   emptyResponse(c, HTTP_NOT_FOUND);
 

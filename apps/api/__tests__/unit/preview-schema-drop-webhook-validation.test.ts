@@ -1,13 +1,3 @@
-/**
- * ISS-7567: `dropSchemaForBranch` validates its own branch argument.
- *
- * The GitHub webhook reaches that function WITHOUT passing any route
- * validator, so a route-local bound left the webhook able to derive a
- * `preview_*` schema name from an unshaped ref. These cases therefore drive
- * the REAL service through `maybeDropPreviewSchemaOnClose` — only the database
- * and Slack layers are mocked — rather than through the HTTP route.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -67,7 +57,6 @@ const SOURCE_REPO = PreviewSchemaSourceRepo.fullName;
 const WELL_SHAPED_BRANCH = "fix/iss-7567-probe";
 const UNSHAPED_BRANCH = "@@@";
 
-/** Settles the background promise the webhook handed to `waitUntil`. */
 function settleWaitUntil(): Promise<unknown> {
   return mockWaitUntil.mock.calls[0]?.[0] ?? Promise.resolve();
 }
@@ -75,8 +64,6 @@ function settleWaitUntil(): Promise<unknown> {
 describe("dropSchemaForBranch branch validation, via the webhook entry point", () => {
   beforeEach(() => {
     mockNotifySlack.mockResolvedValue(undefined);
-    // The existence check answers "no such schema", so a branch that PASSES
-    // validation still stops before the migrator connection issues a DROP.
     mockWithDb.mockImplementation((fn: (db: unknown) => unknown) =>
       fn({ $queryRaw: vi.fn().mockResolvedValue([]) })
     );
@@ -110,8 +97,6 @@ describe("dropSchemaForBranch branch validation, via the webhook entry point", (
 
     expect(mockWithDb).not.toHaveBeenCalled();
     expect(mockWithMigratorClient).not.toHaveBeenCalled();
-    // The rejection is reported, not swallowed — otherwise "no statement ran"
-    // would also be satisfied by the webhook silently doing nothing at all.
     expect(mockNotifySlack).toHaveBeenCalledWith(
       expect.objectContaining({ route: "cleanup-preview-schemas:pr-close" })
     );

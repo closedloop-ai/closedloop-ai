@@ -15,9 +15,6 @@ export function TagsCell({ tags }: { tags: readonly string[] }) {
   const tagEditor = useContext(TagEditorContext);
   return (
     <ResponsiveChipList
-      // ISS-6385: colours come from the canonical tag palette, not a local map.
-      // A tag with no definition yields no colour class and keeps the outline
-      // Chip's own muted default, which is what the deleted `"none"` entry drew.
       classNameForValue={(value) => {
         const color = tagEditor?.definitions.find(
           (definition) => definition.label === value
@@ -33,13 +30,6 @@ export function TagsCell({ tags }: { tags: readonly string[] }) {
 const CHIP_GAP_PX = 4;
 const CHIP_OVERFLOW_WIDTH_PX = 30;
 
-/**
- * How many of `values` fit on one line of the container, measured from the
- * rendered chip widths and re-measured on resize. Leaves room for the `+N`
- * overflow chip whenever a later value would not fit. Shared by
- * {@link ResponsiveChipList} and the reference-list cell in
- * `artifact-list-custom-cells.tsx`.
- */
 export function useResponsiveVisibleCount(values: readonly string[]) {
   const containerRef = useRef<HTMLSpanElement>(null);
   const measurementRefs = useRef<(HTMLSpanElement | null)[]>([]);
@@ -137,11 +127,6 @@ export function ResponsiveChipList({
   );
 }
 
-/**
- * How many chips fit, leaving room for the `+N` chip whenever a later one would
- * not. Never zero while there is a value: a cell does not show only an
- * overflow count, so the first chip stays, truncated (ISS-12938 visual QA).
- */
 export function fitVisibleChipCount(
   widths: readonly number[],
   availableWidth: number

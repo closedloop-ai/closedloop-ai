@@ -1,17 +1,8 @@
-/**
- * @file invocation-sync-fixtures.ts
- * @description Shared fixtures for the invocation-sync suites — the on-disk agent
- * database and the skill-bearing session that materializes exactly one invocation
- * generation.
- *
- * Extracted (ISS-5789) so the materialization suite and the promotion-step suite
- * build their corpus from ONE definition rather than a copy each. Both suites
- * assert on generation identity and outbox rows, so a drifted fixture would make
- * two suites disagree about the same protocol.
- */
+import { createHash } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { computeDefinitionHash } from "@repo/api/src/definition-fingerprint";
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,
   AgentComponentInvocationSyncRejectReason,
@@ -35,7 +26,6 @@ export const SKILL_CONTENT_V2 =
 
 export type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
-/** A temp directory holding one isolated agent database. */
 export function makeInvocationSyncDir(prefix: string): Promise<string> {
   return mkdtemp(path.join(os.tmpdir(), prefix));
 }
@@ -52,11 +42,6 @@ export function openDb(
   });
 }
 
-/**
- * A session whose only components are `review` skill invocations, one per entry in
- * `contents`. Each skill is paired with the `Skill` tool use that carries it, which
- * is what makes the session substantive to the sync boundary.
- */
 export function skillSession(
   sessionId: string,
   contents: readonly string[]
@@ -97,7 +82,6 @@ export function skillSession(
   });
 }
 
-/** The delivery-queue rows for one session under one target, oldest column set. */
 export function deliveryRows(
   db: Db,
   targetSourceKey: string,
@@ -121,15 +105,6 @@ export function deliveryRows(
   );
 }
 
-/**
- * The real service over the real store, answering every send with
- * `session_missing` — the ack that exposes both the corrupt row's unusable age
- * (ISS-6209) and the spent retry horizon of a part whose parent never arrived
- * (ISS-5855).
- *
- * The clock is pinned to {@link NOW}, so a case decides which of those it is
- * driving by aging the row's `created_at`, never by moving the clock.
- */
 export function sessionMissingService(
   db: Db,
   computeTargetId: string
@@ -154,15 +129,6 @@ export function sessionMissingService(
   });
 }
 
-/**
- * The on-disk sync source narrowed to the lane's contract. The store declares these
- * methods optional, so a missing one is turned into a named failure here rather than
- * surfacing as an unrelated `TypeError` deep inside the service, where it would read
- * like a production fault instead of a fixture gap.
- *
- * A plain `throw` rather than an `assert` because this runs outside a `test()` body,
- * where Biome's `noAssertionsInTests` (correctly) refuses one.
- */
 export function realInvocationSyncSource(
   db: Db
 ): AgentComponentInvocationSyncSource {
@@ -187,11 +153,36 @@ export function realInvocationSyncSource(
   };
 }
 
-/** Run the production classifier over a scan result. */
 export function collectInvocationSyncOutboxIssues(
   result: InvocationSyncOutboxIntegrityResult
 ): StoreIntegrityIssue[] {
   const issues: StoreIntegrityIssue[] = [];
   classifyInvocationSyncOutboxIntegrity(result, issues);
   return issues;
+}
+
+export async function seedReviewRevision(
+  db: Db,
+  body: string
+): Promise<string> {
+  const file = `---\nname: review\n---\n${body}`;
+  const contentHash = createHash("sha256").update(file).digest("hex");
+  await db.prisma.write((client) =>
+    client.$executeRawUnsafe(
+      `INSERT INTO agent_component_versions
+         (id, component_kind, component_key, source, content_hash, content,
+          format, first_seen_at, last_seen_at)
+       VALUES ($1, 'skill', 'review', '', $2, $3, 'md', $4, $4)`,
+      `review-${contentHash.slice(0, 16)}`,
+      contentHash,
+      file,
+      NOW
+    )
+  );
+  return file;
+}
+
+export function revisionDigest(file: string): string {
+  return computeDefinitionHash({ frontmatter: "", body: file, kind: "skill" })
+    .definitionHash;
 }

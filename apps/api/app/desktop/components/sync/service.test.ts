@@ -1,4 +1,3 @@
-/** FEA-2923: Unit coverage for desktopComponentsSyncService. */
 import { Status } from "@repo/api/src/types/result";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,7 +57,6 @@ vi.mock("@/app/search/search-index-service", async (importOriginal) => {
 import {
   buildComponent,
   buildInput,
-  CLERK_USER_ID,
   COMPUTE_TARGET_ID,
   installOwnedTarget,
   ORG_ID,
@@ -81,7 +79,7 @@ describe("desktopComponentsSyncService.sync", () => {
   });
 
   it("returns Result.err(Status.Forbidden) when the compute target is not owned (gate before any write)", async () => {
-    mocks.findOwnedById.mockResolvedValue(null);
+    mocks.findOwnedDeviceById.mockResolvedValue(null);
 
     const result = await desktopComponentsSyncService.sync(
       buildInput([buildComponent()])
@@ -89,26 +87,22 @@ describe("desktopComponentsSyncService.sync", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      // Numeric 403 — matches the route's `result.error === Status.Forbidden`
-      // check and the reference agent-sessions sync service.
       expect(result.error).toBe(Status.Forbidden);
     }
-    // No DB access should occur when the ownership gate fails.
     expect(mocks.withDb).not.toHaveBeenCalled();
     expect(mocks.upsert).not.toHaveBeenCalled();
     expect(mocks.relinkActiveForComputeTarget).not.toHaveBeenCalled();
   });
 
-  it("passes the ownership gate args (id, org, user, clerkUser) straight through", async () => {
+  it("passes the ownership gate args (id, org, user) straight through", async () => {
     installOwnedTarget();
 
     await desktopComponentsSyncService.sync(buildInput([buildComponent()]));
 
-    expect(mocks.findOwnedById).toHaveBeenCalledWith(
+    expect(mocks.findOwnedDeviceById).toHaveBeenCalledWith(
       COMPUTE_TARGET_ID,
       ORG_ID,
-      USER_ID,
-      CLERK_USER_ID
+      USER_ID
     );
   });
 
@@ -150,16 +144,12 @@ describe("desktopComponentsSyncService.sync", () => {
     expect(create?.firstSeenAt?.toISOString()).toBe("2026-01-01T00:00:00.000Z");
     expect(create?.lastSeenAt).toBeInstanceOf(Date);
     expect(create?.lastSeenAt?.toISOString()).toBe("2026-01-10T00:00:00.000Z");
-    // Absent/null dates parse to null.
     expect(create?.uninstalledAt).toBeNull();
   });
 
   it("AC-007: create defaults resolvedState to 'unresolved'; update omits it when the desktop does not send one", async () => {
     installOwnedTarget();
 
-    // A label-minted component that carries no resolvedState (stale desktop, or
-    // a brand-new label-only row) → create defaults to unresolved; update is a
-    // no-op (undefined) so a resolved cloud row is never demoted.
     await desktopComponentsSyncService.sync(buildInput([buildComponent()]));
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     const call = mocks.upsert.mock.calls[0]?.[0];
@@ -200,16 +190,12 @@ describe("desktopComponentsSyncService.sync", () => {
     expect(update).toBeDefined();
     expect(update).not.toHaveProperty("organizationId");
     expect(update).not.toHaveProperty("computeTargetId");
-    // But it does refresh mutable fields like lastSeenAt.
     expect(update?.lastSeenAt).toBeInstanceOf(Date);
   });
 
   it("leaves uninstalledAt untouched on the update path when the field is omitted (preserves a tombstone)", async () => {
     installOwnedTarget();
 
-    // An older Desktop omits `uninstalledAt`. The update must be a no-op
-    // (undefined), NOT a clear (null) — clearing would resurrect a removed
-    // component in search on the next re-index. (FEA-4011 review.)
     const { uninstalledAt: _omit, ...withoutUninstalled } = buildComponent();
     await desktopComponentsSyncService.sync(
       buildInput([withoutUninstalled as never])
@@ -273,15 +259,11 @@ describe("desktopComponentsSyncService.sync", () => {
     expect(kinds).toEqual(["skill", "command", "mcp"]);
   });
 
-  // FEA-2923: device rows must remain isolated from cloud sentinel rows by the
-  // ownership-verified computeTargetId in the compound upsert key.
   it("keys every upsert on the ownership-verified device target, isolating it from cloud-sentinel rows", async () => {
     installOwnedTarget();
 
     await desktopComponentsSyncService.sync(
       buildInput([
-        // A subagent whose external id would collide with a backfilled cloud
-        // agent IF they shared a compute target — they must not.
         buildComponent({
           externalId: "cloud:agent:legacy-1",
           componentKind: "subagent",
@@ -293,17 +275,12 @@ describe("desktopComponentsSyncService.sync", () => {
     const key =
       mocks.upsert.mock.calls[0]?.[0]?.where
         ?.computeTargetId_componentKind_externalComponentId;
-    // Device upsert uses the real device target id from the authenticated
-    // request, not any sentinel — so a matching external id lands on a
-    // different row than the cloud-owned one.
     expect(key?.computeTargetId).toBe(COMPUTE_TARGET_ID);
     expect(mocks.upsert.mock.calls[0]?.[0]?.create?.computeTargetId).toBe(
       COMPUTE_TARGET_ID
     );
   });
 
-  // FEA-3321: infer format from installPath so non-Markdown definitions are not
-  // mislabeled by the read path's `format ?? "md"` fallback.
   it("infers the version row's format from installPath (real extension wins)", async () => {
     installOwnedTarget();
 
@@ -338,9 +315,6 @@ describe("desktopComponentsSyncService.sync", () => {
     expect(mocks.versionUpsert.mock.calls[0]?.[0]?.create?.format).toBe("json");
   });
 
-  // The revision identity includes its content hash, so a row's format is fixed
-  // at first observation — the update path only refreshes lastSeenAt, mirroring
-  // the desktop collector's `ON CONFLICT DO UPDATE SET last_seen_at`.
   it("sets format on create only, never on the version update payload", async () => {
     installOwnedTarget();
 
@@ -353,38 +327,25 @@ describe("desktopComponentsSyncService.sync", () => {
       ])
     );
 
-    // ISS-4662: the update payload is now EMPTY entirely — the observation
-    // window is widened monotonically after the upsert so a stale observation
-    // from one desktop cannot move an org-global row's window backward.
     expect(mocks.versionUpsert.mock.calls[0]?.[0]?.update).not.toHaveProperty(
       "format"
     );
     expect(mocks.versionUpsert.mock.calls[0]?.[0]?.update).toEqual({});
   });
 
-  // Keep large-inventory upserts bounded so they cannot drain the pg pool.
   it("bounds concurrent upserts so a large inventory can't exhaust the connection pool", async () => {
-    mocks.findOwnedById.mockResolvedValue({ id: COMPUTE_TARGET_ID });
+    installOwnedTarget();
 
     let inFlight = 0;
     let peakInFlight = 0;
     mocks.upsert.mockImplementation(async () => {
       inFlight += 1;
       peakInFlight = Math.max(peakInFlight, inFlight);
-      // Yield twice so overlapping upserts within a batch are observed as
-      // concurrent before any of them settles.
       await Promise.resolve();
       await Promise.resolve();
       inFlight -= 1;
       return {};
     });
-    mocks.withDb.mockImplementation((callback: (db: unknown) => unknown) =>
-      callback({ agentComponent: { upsert: mocks.upsert } })
-    );
-
-    // Sized off the bound, not hardcoded: the payload must always exceed
-    // DB_FANOUT_MAX_CONCURRENCY or the assertion below would hold against an
-    // unbounded fan-out too.
     const componentCount = DB_FANOUT_MAX_CONCURRENCY * 2 + 2;
     const components = Array.from({ length: componentCount }, (_, i) =>
       buildComponent({ externalId: `skill::c${i}`, componentKey: `c${i}` })
@@ -392,14 +353,9 @@ describe("desktopComponentsSyncService.sync", () => {
 
     await desktopComponentsSyncService.sync(buildInput(components));
 
-    // Every component is still upserted...
     expect(mocks.upsert).toHaveBeenCalledTimes(componentCount);
-    // ...but never more than DB_FANOUT_MAX_CONCURRENCY at once. An unbounded
-    // fan-out would peak at componentCount.
     expect(peakInFlight).toBeLessThanOrEqual(DB_FANOUT_MAX_CONCURRENCY);
   });
-
-  // FEA-3290: exact DefinitionVersion registration and linkage.
 
   it("registers a DefinitionVersion for a content-bearing component and stamps definitionVersionId onto the version row", async () => {
     installOwnedTarget();
@@ -415,25 +371,21 @@ describe("desktopComponentsSyncService.sync", () => {
       ])
     );
 
-    // The registry writer was called with the authenticated org + target, the
-    // whole-file content, and the scan timestamp (never from the payload's org).
     expect(mocks.registerDefinitionVersion).toHaveBeenCalledTimes(1);
     const [tx, regArgs] = mocks.registerDefinitionVersion.mock.calls[0] ?? [];
-    expect(tx).toBeDefined(); // ran inside the withDb tx client
+    expect(tx).toBeDefined();
     expect(regArgs).toMatchObject({
       organizationId: ORG_ID,
       componentKind: "skill",
       content: "# My Skill",
       computeTargetId: COMPUTE_TARGET_ID,
-      editorUserId: USER_ID,
       installPath: ".claude/skills/my-skill/SKILL.md",
       accessState: "accessible",
     });
+    expect(regArgs).not.toHaveProperty("editorUserId");
     expect(regArgs?.observedAt).toBeInstanceOf(Date);
     expect(regArgs?.observedAt?.toISOString()).toBe("2026-01-11T00:00:00.000Z");
 
-    // The returned id is stamped onto the coarse AgentComponentVersion row via
-    // its natural key (org-scoped, "" source sentinel, componentKey fallback).
     expect(mocks.versionUpdate).toHaveBeenCalledTimes(1);
     const updateArgs = mocks.versionUpdate.mock.calls[0]?.[0];
     expect(updateArgs?.where).toEqual({
@@ -450,13 +402,6 @@ describe("desktopComponentsSyncService.sync", () => {
     });
   });
 
-  // ISS-8201 (codex P2 + whitlockk review, PR #7220). `definitionHash` folds the
-  // kind and IS the version identity, so projecting the kind INTO the hash
-  // rekeys every version already registered under a raw over-long kind — a
-  // resync misses the row, duplicates the version, and moves the
-  // `AgentComponentVersion` link — and splits provenance against a producer that
-  // registers the same bytes with no projection at all. Two arguments, not one:
-  // the RAW kind is the fingerprint input, the PROJECTED one is the column.
   it("fingerprints an over-long kind RAW while storing it projected", async () => {
     installOwnedTarget();
     const overLongKind = `skill-${"k".repeat(1024)}`;
@@ -473,17 +418,12 @@ describe("desktopComponentsSyncService.sync", () => {
 
     const regArgs = mocks.registerDefinitionVersion.mock.calls[0]?.[1];
     expect(regArgs?.componentKind).toBe(overLongKind);
-    // The column still takes a bounded spelling — the second btree this string
-    // lands in is what removing the wire cap exposed.
     expect(regArgs?.storedComponentKind).not.toBe(overLongKind);
     expect(
       Buffer.byteLength(regArgs?.storedComponentKind ?? "", "utf8")
     ).toBeLessThanOrEqual(INDEX_KEY_MAX_BYTES);
   });
 
-  // The opposite state on the same subject: a kind inside the budget is NOT
-  // split into two spellings, so the separation above is a projection and not a
-  // second value invented for every component.
   it("passes one spelling for a kind that fits", async () => {
     installOwnedTarget();
 
@@ -498,24 +438,9 @@ describe("desktopComponentsSyncService.sync", () => {
     expect(regArgs?.storedComponentKind).toBe("skill");
   });
 
-  /**
-   * ISS-8285 (review — codex, whitlockk): the F1 stamp must address the row the
-   * version upsert just wrote.
-   *
-   * Once the version upsert adopted a legacy raw component's STORED identity,
-   * the stamp still rebuilt its `where` by re-projecting the payload, so for
-   * such a component the two statements named different tuples. The update then
-   * raised P2025 after the component and version writes had already landed —
-   * a partial sync whose retry replays the same failure forever.
-   *
-   * Asserted as "the stamp equals the upsert's own key" rather than against a
-   * hardcoded string, so the pair cannot drift apart in either direction.
-   */
   it("stamps the F1 link on the tuple the version upsert wrote, for a component stored under a legacy RAW identity", async () => {
     installOwnedTarget();
     const overBudgetKind = "k".repeat(INDEX_KEY_MAX_BYTES + 1);
-    // The legacy row is sitting under its RAW kind, so the identity probe finds
-    // it there and the version upsert is keyed on that value.
     mocks.componentFindUnique.mockImplementation(
       (args: {
         where: {
@@ -553,14 +478,10 @@ describe("desktopComponentsSyncService.sync", () => {
       mocks.versionUpdate.mock.calls[0]?.[0]?.where
         .organizationId_componentKind_componentKey_source_contentHash;
 
-    // Both statements ran at all — an absent call would satisfy a bare equality
-    // of two undefineds.
     expect(mocks.versionUpsert).toHaveBeenCalledTimes(1);
     expect(mocks.versionUpdate).toHaveBeenCalledTimes(1);
     expect(updateWhere).toEqual(upsertWhere);
     expect(updateWhere?.componentKind).toBe(overBudgetKind);
-    // Not vacuous: the projected form the stamp used to rebuild really is a
-    // different string, so an equal pair could not have happened by accident.
     expect(projectIndexKey(overBudgetKind).value).not.toBe(overBudgetKind);
   });
 
@@ -582,9 +503,6 @@ describe("desktopComponentsSyncService.sync", () => {
     });
   });
 
-  // AC-018 / older-client contract: a component without content (older desktop,
-  // or an event-driven label with no definition) must NOT register a version and
-  // must NOT stamp a link — the inventory row stays unresolved (Slice 4).
   it("does NOT register a version or stamp a link for a content-less component (older client stays unresolved)", async () => {
     installOwnedTarget();
 
@@ -594,7 +512,6 @@ describe("desktopComponentsSyncService.sync", () => {
 
     expect(mocks.registerDefinitionVersion).not.toHaveBeenCalled();
     expect(mocks.versionUpdate).not.toHaveBeenCalled();
-    // The component existence row is still upserted (inventory is unaffected).
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
   });
 
@@ -653,8 +570,6 @@ describe("desktopComponentsSyncService.sync", () => {
     );
   });
 
-  // FEA-4011: post-commit, fail-open search projection sync.
-
   it("indexes each installed component into unified search after the upsert commits", async () => {
     installOwnedTarget();
 
@@ -673,8 +588,6 @@ describe("desktopComponentsSyncService.sync", () => {
     );
 
     expect(result.ok).toBe(true);
-    // Asserted AFTER the sync ran, from the test body — one BATCH upsert
-    // carrying the upserted row's id + literal routable content-hash slug.
     expect(mocks.indexManyAfterCommit).toHaveBeenCalledTimes(1);
     expect(mocks.removeManyAfterCommit).toHaveBeenCalledWith([]);
     expect(mocks.indexManyAfterCommit).toHaveBeenCalledWith([
@@ -743,10 +656,6 @@ describe("desktopComponentsSyncService.sync", () => {
       ])
     );
 
-    // One BATCH index carrying the live "older"/"newer" rows and one BATCH
-    // remove carrying the uninstalled "b". The fail-open guarantee of the hook
-    // itself is covered in the index-service test — production swallows its own
-    // errors.
     expect(mocks.indexManyAfterCommit).toHaveBeenCalledTimes(1);
     expect(mocks.removeManyAfterCommit).toHaveBeenCalledTimes(1);
     const indexedBatch = mocks.indexManyAfterCommit.mock.calls[0][0] as Array<{
@@ -755,8 +664,6 @@ describe("desktopComponentsSyncService.sync", () => {
     const removedBatch = mocks.removeManyAfterCommit.mock.calls[0][0] as Array<{
       entityType: string;
     }>;
-    // The two live rows share a slug, so only the later one is indexed; the
-    // uninstalled row is removed independently.
     expect(indexedBatch).toHaveLength(1);
     expect(indexedBatch[0]).toMatchObject({
       entityId: "ac-3",
@@ -766,12 +673,6 @@ describe("desktopComponentsSyncService.sync", () => {
     expect(removedBatch).toHaveLength(1);
     expect(removedBatch[0].entityType).toBe(SearchEntityType.AgentComponent);
   });
-
-  // -------------------------------------------------------------------------
-  // ISS-4778 — skew guard: a stale Desktop still emitting the phantom `command`
-  // component for a slash-invoked SKILL must not re-pollute the inventory after
-  // the one-time backfill migration.
-  // -------------------------------------------------------------------------
 
   it("drops a skewed client's phantom command when a resolved skill sibling is already stored", async () => {
     installOwnedTarget();
@@ -865,31 +766,11 @@ describe("desktopComponentsSyncService.sync", () => {
 });
 
 describe("desktopComponentsSyncService.sync — projected index keys (ISS-8069)", () => {
-  /**
-   * High-entropy so it is a faithful stand-in for the value that trips the
-   * engine: an index tuple can be compressed inline, so a repeated character
-   * past 2704 bytes is accepted by Postgres and would make this a false green.
-   * The DB-backed proof is
-   * `__tests__/integration/index-key-poison-batch.integration.test.ts`; this
-   * case pins the REPORT, which that suite does not assert.
-   */
   const OVER_LIMIT_HASH = Array.from(
     { length: 128 },
     (_, index) => `${index.toString(36)}f3a91c7e5b2d08`
   ).join("");
 
-  // `emitTelemetryMetric` is file-scoped and nothing resets mocks between
-  // describe blocks here, so without this the silence case below would read the
-  // PREVIOUS case's emission and fail — the same trap
-  // `status-fold-telemetry.test.ts` records. `clearAllMocks` also drops the db
-  // fake, so the owned-target install has to be replayed.
-  //
-  // The gate is cleared BY NAME (#7213 review, tamsinb): it is a module-level
-  // latch that `clearAllMocks` cannot reach, and every case here shares one
-  // (ORG_ID, COMPUTE_TARGET_ID), so the second projection below would be
-  // suppressed by the first case's occurrence and fail for a reason that has
-  // nothing to do with the code under test. `vi.resetModules()` would NOT do
-  // it — the top-level import above keeps pointing at the primed instance.
   beforeEach(() => {
     vi.clearAllMocks();
     componentIndexKeyProjectionGate.clear();
@@ -917,13 +798,6 @@ describe("desktopComponentsSyncService.sync — projected index keys (ISS-8069)"
     ]);
   });
 
-  /**
-   * The SECOND projection in this block, and the case the reset above exists
-   * for (#7213 review, tamsinb). It shares (ORG_ID, COMPUTE_TARGET_ID) with
-   * the case before it, so a gate carried over from that case suppresses this
-   * emission — and the failure reads as "the service stopped reporting
-   * projections" when nothing about the service changed.
-   */
   it("reports a later batch's bound keys rather than inheriting the previous case's window", async () => {
     await desktopComponentsSyncService.sync(
       buildInput([

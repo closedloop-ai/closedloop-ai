@@ -1,7 +1,3 @@
-/**
- * ISS-12552: the expectations schema version 3 attribution
- * block is strict, and only version 3 may carry it.
- */
 import assert from "node:assert/strict";
 import {
   AttributionRelationshipKind,

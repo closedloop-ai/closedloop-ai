@@ -14,26 +14,6 @@ import {
 } from "../service/iam-schema-url";
 import { SeedFailureReason } from "./constants";
 
-/**
- * ISS-6804: seeds ONE branch preview schema with the FEA-1715 Seed Sandbox,
- * in-process, from an api-stage runtime function.
- *
- * Why this exists: the migration pipeline already calls `runPreviewSeed` after
- * every preview migrate — but that spawns `pnpm`, which a Vercel function does
- * not have, so a preview created through `/preview-schemas/ensure` (ISS-6802)
- * comes back cloned from stage `public` and never seeded. This route runs the
- * same seed program (`runSeedProgram`, same args, same env) without a
- * subprocess, as its OWN request so it has its own 300s budget rather than
- * competing with migrate + clone inside the ensure's.
- *
- * Preview schemas only, enforced twice: the derived name must be `preview_*`
- * before a URL is minted, and `runPreviewSeedInProcess` re-checks. The host
- * invariant is the ensure route's (`validateHost`, fails closed) — the seed
- * writes rows into a schema on whatever RDS `PGHOST` names, and production is
- * where `STAGE_PGHOST` is not set.
- */
-
-/** Same reasoning as the ensure route's message: nothing about hosts. */
 const HOST_REFUSED_MESSAGE =
   "Refusing to seed a schema: this deployment is not wired to the allowlisted non-production database host";
 
@@ -50,10 +30,6 @@ export type SeedSchemaResult =
       ok: true;
       branch: string;
       schema: string;
-      /**
-       * ISS-12056: the schema is a vibe environment, which this seed never
-       * writes: its own workflow seeds it, or it was asked to stay blank.
-       */
       skipped: typeof SEED_SKIPPED_VIBE_ENVIRONMENT;
     }
   | { ok: false; reason: SeedFailureReason; message: string };
@@ -112,8 +88,6 @@ export async function seedPreviewSchema(
   }
 
   log.info("[preview-schema-seed] Seeding preview schema", { branch, schema });
-  // Schema-scoped admission, so a duplicate dispatch or a replayed token cannot
-  // run a second seed against this schema concurrently (review: davetho).
   const admission = await withPreviewSeedAdmission(
     { databaseUrl: urls.databaseUrl, schema },
     () =>
@@ -131,8 +105,6 @@ export async function seedPreviewSchema(
   const result = admission.result;
 
   if (!result.ran) {
-    // Unreachable after the `isPreviewSchema` check above; kept as the typed
-    // second guard the seed helper itself provides.
     return {
       ok: false,
       reason: SeedFailureReason.NotAPreviewSchema,
@@ -140,9 +112,6 @@ export async function seedPreviewSchema(
     };
   }
   if (!result.ok) {
-    // The seed's own error text can quote the connection it was handed
-    // (guard messages, pg errors), and this body is printed by a GitHub Actions
-    // step: same sanitizer, same reason as the ensure route (ISS-6403).
     const message = sanitizeOperatorMessageFragment(result.error);
     log.error("[preview-schema-seed] Seed failed", {
       branch,
@@ -166,15 +135,6 @@ export async function seedPreviewSchema(
   return { ok: true, branch, schema, organizationId, userId, elapsedMs };
 }
 
-/**
- * Answers a request the admission gate turned away.
- *
- * A contended lock is not a seed failure: the identical work is already in
- * flight, so it answers 409 and says so, rather than reporting a failure that
- * did not happen. A gate that could not be established at all is a real 500 —
- * the two are kept distinct so a duplicate dispatch cannot look like a broken
- * seed, nor a broken database like a duplicate.
- */
 function refuseUnadmittedSeed(
   branch: string,
   schema: string,
@@ -204,18 +164,6 @@ function refuseUnadmittedSeed(
   };
 }
 
-/**
- * The logger the seed program writes through on the HTTP path.
- *
- * `runSeedProgram` and `runPreviewSeedInProcess` default to `console` and emit
- * the RAW failure — a pg error or guard message that can quote the IAM database
- * URL it was handed — before this service sanitizes the copy it RETURNS. In an
- * api-stage function that console is the Vercel log, so the redaction has to
- * happen at the sink too, not only on the response (review: davetho).
- *
- * The CLI is untouched: it passes no logger and still gets plain `console`, so
- * an operator running `pnpm seed` keeps full diagnostics.
- */
 export function createSanitizedSeedLogger(): Pick<
   Console,
   "log" | "warn" | "error"
@@ -232,12 +180,6 @@ export function createSanitizedSeedLogger(): Pick<
   };
 }
 
-/**
- * The seed program calls `logger.error(error)` with an Error instance, not only
- * with strings, so the stack (which carries the message) is what must be
- * sanitized. A non-string, non-Error argument is stringified rather than
- * inspected — no structured value reaches the sink unredacted.
- */
 function sanitizeSeedLogArg(arg: unknown): string {
   if (arg instanceof Error) {
     return sanitizeOperatorMessageFragment(

@@ -3,11 +3,6 @@ import type { GitHubConnectTarget } from "@repo/app/github/lib/github-connect-ta
 import { describe, expect, it, vi } from "vitest";
 import { branchesSummaryConnectAsk } from "../branches-summary-connect-ask";
 
-/**
- * marisolashgrove, ISS-12638: the strip's ask is keyed on the producer's own
- * bundle, never on an availability bucket the local fallback also writes.
- */
-
 const TARGET: GitHubConnectTarget = {
   action: GitHubConnectAction.Connect,
   onConnect: vi.fn(),
@@ -19,19 +14,8 @@ describe("branchesSummaryConnectAsk", () => {
       branchesSummaryConnectAsk({
         connectAction: GitHubConnectAction.Connect,
         connectTarget: TARGET,
-        metricsDerivedLocally: false,
       })
     ).toBe(TARGET);
-  });
-
-  it("withholds it when the local fallback authored the figures", () => {
-    expect(
-      branchesSummaryConnectAsk({
-        connectAction: GitHubConnectAction.Connect,
-        connectTarget: TARGET,
-        metricsDerivedLocally: true,
-      })
-    ).toBeUndefined();
   });
 
   it("withholds it when no action resolved — connected, or a status still in flight", () => {
@@ -39,7 +23,6 @@ describe("branchesSummaryConnectAsk", () => {
       branchesSummaryConnectAsk({
         connectAction: null,
         connectTarget: TARGET,
-        metricsDerivedLocally: false,
       })
     ).toBeUndefined();
   });
@@ -49,7 +32,6 @@ describe("branchesSummaryConnectAsk", () => {
       branchesSummaryConnectAsk({
         connectAction: GitHubConnectAction.Reconnect,
         connectTarget: TARGET,
-        metricsDerivedLocally: false,
       })
     ).toBe(TARGET);
   });

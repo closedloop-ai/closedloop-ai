@@ -4,10 +4,6 @@ import type { VersionedDocumentEditorProps } from "@repo/app/documents/component
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// ISS-12855: one dispatcher picks the detail editor by the loaded document's
-// type for both shells; a Template resolves through the shell's not-found
-// action (PRD-799 "Template UI is absent").
-
 const received = vi.hoisted(() => ({
   props: undefined as VersionedDocumentEditorProps | undefined,
 }));

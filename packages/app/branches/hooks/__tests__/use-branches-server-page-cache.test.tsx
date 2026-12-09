@@ -30,7 +30,6 @@ describe("useBranchesPageData served-ordering cache", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-22T18:00:00.000Z"));
     const source = spyingSource("http-ordering-retry-null");
-    source.supportsSplitPageData = true;
     source.listStatusOrderingSpy
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ statusOrdering: "root_first" });
@@ -51,8 +50,6 @@ describe("useBranchesPageData served-ordering cache", () => {
       await flushAsyncWork();
 
       expect(source.listStatusOrderingSpy).toHaveBeenCalledTimes(2);
-      // The list request itself is unchanged by the ordering read — it never
-      // carried a producer-issued value in the first place (ISS-10350).
       expect(source.listSpy).toHaveBeenCalledWith(SERVER_PAGE_FILTERS);
     } finally {
       rendered.unmount();
@@ -64,7 +61,6 @@ describe("useBranchesPageData served-ordering cache", () => {
     let nowMs = Date.parse("2026-08-22T18:00:00.000Z");
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
     const source = spyingSource("http-ordering-range-return");
-    source.supportsSplitPageData = true;
     source.listSpy.mockImplementation((filters: BranchQueryFilters) =>
       Promise.resolve(
         serverPageList(
@@ -142,7 +138,6 @@ describe("useBranchesPageData served-ordering cache", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-22T18:00:00.000Z"));
     const source = spyingSource("http-ordering-reused-renewal");
-    source.supportsSplitPageData = true;
     source.listSpy.mockResolvedValue(serverPageList("server-page-branch"));
     source.analyticsSpy.mockResolvedValue(ANALYTICS_FIXTURE);
     const firstRender = renderServerPageProbe(source);
@@ -161,7 +156,6 @@ describe("useBranchesPageData served-ordering cache", () => {
       secondRender = renderServerPageProbe(source);
       await flushAsyncWork();
       await flushAsyncWork();
-      // Reuse is anchored to the FIRST read, not to this mount.
       expect(source.listStatusOrderingSpy.mock.calls.length).toBe(
         callsAfterInitialRead
       );

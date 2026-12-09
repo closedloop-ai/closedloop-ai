@@ -49,7 +49,6 @@ describe("Session Mesh runtime bounded queues", () => {
         )
       );
     }
-    // Nothing has been awaited yet, so all 500 are still queued.
     const refused = runtime.handle(
       sessionEvent("PreToolUse", "session-1", { tool_use_id: "tool-500" })
     );
@@ -88,12 +87,9 @@ describe("Session Mesh runtime bounded queues", () => {
     await startSessions(runtime, 0, 500);
     expect(h.logs).toEqual([]);
 
-    // Ending a session re-publishes its existing ready context: no eviction.
     await runtime.handle(sessionEvent("SessionEnd", "session-0"));
     await runtime.whenIdle();
 
-    // A 501st agent fits the live roster again and evicts the oldest ready
-    // context and the oldest remembered roster preview (both session-0).
     await runtime.handle(sessionEvent("SessionStart", "session-500"));
     await runtime.whenIdle();
     const kept = await awaitContextFor(runtime, 1);
@@ -102,10 +98,6 @@ describe("Session Mesh runtime bounded queues", () => {
       "Your canonical Mesh ID: claude:session-1."
     );
     expect(await awaitContextFor(runtime, 500)).not.toBe("pending");
-    // session-0's ready context was the one evicted, so its wait parks until
-    // session-0 re-registers below. The evicted context and the re-published
-    // one carry identical text, so the settle ORDER is what tells a parked
-    // waiter from one served the stale context at once.
     const settleOrder: string[] = [];
     const zeroWaiter = runtime
       .handle(sessionEvent("AwaitContext", "session-0"))
@@ -114,8 +106,6 @@ describe("Session Mesh runtime bounded queues", () => {
         return result;
       });
 
-    // The roster is full again, so one more new agent is refused and only
-    // gets the empty-await fallback.
     await runtime.handle(sessionEvent("SessionStart", "session-501"));
     await runtime.whenIdle();
     expect(h.logs.filter((line) => line.startsWith("Error:"))).toEqual([
@@ -125,8 +115,6 @@ describe("Session Mesh runtime bounded queues", () => {
       awaitContext: false,
     });
 
-    // session-0's roster preview was forgotten, so re-registering it publishes
-    // the identical preview again instead of suppressing it as unchanged.
     await runtime.handle(sessionEvent("SessionEnd", "session-2"));
     await runtime.whenIdle();
     settleOrder.push("session-0-restarted");

@@ -128,7 +128,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders EditablePriorityTableCell for the priority column", async () => {
-    const artifact = cloneArtifact(firstArtifact); // priority: High
+    const artifact = cloneArtifact(firstArtifact);
     const { Story } = renderArtifactCell({ artifact, columnId: "priority" });
     await Story.run();
     const screen = within(document.body);
@@ -138,7 +138,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders a non-empty TableReferenceListCell for the relatedSessions column", async () => {
-    const artifact = cloneArtifact(firstArtifact); // relatedSessions has 3 entries
+    const artifact = cloneArtifact(firstArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "relatedSessions",
@@ -148,7 +148,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders GridEmptyValue for the relatedSessions column when the list is empty", async () => {
-    const artifact = cloneArtifact(thirdArtifact); // relatedSessions: []
+    const artifact = cloneArtifact(thirdArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "relatedSessions",
@@ -202,7 +202,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders TableRepositoryCell with an open action when repository is set", async () => {
-    const artifact = cloneArtifact(firstArtifact); // repository set
+    const artifact = cloneArtifact(firstArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "repository",
@@ -217,7 +217,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders TableRepositoryCell as GridEmptyValue with no action when repository is null", async () => {
-    const artifact = cloneArtifact(thirdArtifact); // repository: null
+    const artifact = cloneArtifact(thirdArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "repository",
@@ -239,7 +239,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders a formatted currency value for the creationCost column when set", async () => {
-    const artifact = cloneArtifact(firstArtifact); // creationCost: 42.18
+    const artifact = cloneArtifact(firstArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "creationCost",
@@ -253,7 +253,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders GridEmptyValue for the creationCost column when null", async () => {
-    const artifact = cloneArtifact(thirdArtifact); // creationCost: null
+    const artifact = cloneArtifact(thirdArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "creationCost",
@@ -265,7 +265,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders TableChangeCell with an additions/deletions label for the lineChanges column when set", async () => {
-    const artifact = cloneArtifact(firstArtifact); // additions: 184, deletions: 42
+    const artifact = cloneArtifact(firstArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "lineChanges",
@@ -280,7 +280,7 @@ describe("ArtifactCell", () => {
   });
 
   it("renders GridEmptyValue for the lineChanges column when both additions and deletions are null", async () => {
-    const artifact = cloneArtifact(thirdArtifact); // additions/deletions: null
+    const artifact = cloneArtifact(thirdArtifact);
     const { Story } = renderArtifactCell({
       artifact,
       columnId: "lineChanges",

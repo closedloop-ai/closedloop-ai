@@ -11,12 +11,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * After the artifact cutover, ArtifactLink endpoints are raw artifact IDs.
- * The MCP tool input accepts only `sourceId`, `targetId`, and `linkType`.
- * The underlying `/artifact-links` REST endpoint resolves UUIDs and document
- * slugs (PRD-*, PLN-*, FEA-*) server-side via `resolveArtifactIdentifier`.
- */
 export function registerCreateArtifactLink(
   server: McpServer,
   apiClient: ApiClient
@@ -46,9 +40,6 @@ export function registerCreateArtifactLink(
           targetId,
           linkType,
         });
-        // A 2xx carrying no link row leaves the write's outcome unknown. Shaping
-        // it would hand back a five-null "success" that tells the caller a link
-        // exists while naming neither it nor its endpoints.
         if (!(link && typeof link === "object")) {
           throw new Error("API response missing the created artifact link");
         }
@@ -65,11 +56,6 @@ export function registerCreateArtifactLink(
   );
 }
 
-/**
- * Shape an ArtifactLink wire record into the MCP tool response shape.
- * The `POST /artifact-links` route returns an `ArtifactLink` row; no joined
- * source/target artifact rows are included, so name is omitted.
- */
 function shapeArtifactLink(link: unknown): {
   id: string | null;
   linkType: string | null;

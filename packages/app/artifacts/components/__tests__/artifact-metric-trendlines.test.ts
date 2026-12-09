@@ -1,4 +1,5 @@
 import { DOCUMENT_METRIC_TREND_DAYS } from "@repo/api/src/types/document-list-summary";
+import { ArtifactCostCardKey } from "@repo/app/artifacts/components/artifact-cost-cards";
 import { describe, expect, it } from "vitest";
 import { artifactMetricTrendlines } from "../artifact-summary";
 
@@ -41,8 +42,7 @@ describe("artifact metric trendlines", () => {
     expect(result.documents).toEqual(counts);
     expect(result["metric-four"]).toEqual(counts);
     expect(result["metric-five"]).toEqual(counts);
-    expect(result["total-cost"]?.[2]).toBeNull();
-    expect(result["median-cost"]?.[2]).toBeNull();
+    expect(result[ArtifactCostCardKey.Total]?.[2]).toBeNull();
   });
   it("leaves a gap on a partial-coverage day rather than plot its measured-subset value (ISS-12599)", () => {
     const subset = counts.map((_, index) => (index === 2 ? 0.25 : null));
@@ -62,10 +62,8 @@ describe("artifact metric trendlines", () => {
         coverage,
       },
     });
-    expect(result["total-cost"]).toEqual(spend);
-    expect(result["median-cost"]).toEqual(spend);
-    expect(result["total-cost"]?.[2]).toBeNull();
-    expect(result["median-cost"]?.[2]).toBeNull();
+    expect(result[ArtifactCostCardKey.Total]).toEqual(spend);
+    expect(result[ArtifactCostCardKey.Total]?.[2]).toBeNull();
   });
   it("omits absent or older-server series", () => {
     expect(
@@ -77,7 +75,7 @@ describe("artifact metric trendlines", () => {
       artifactMetricTrendlines(undefined, {
         artifacts: [],
         totalEstimatedCost: 0,
-      })["total-cost"]
+      })[ArtifactCostCardKey.Total]
     ).toBeUndefined();
   });
 });

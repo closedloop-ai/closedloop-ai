@@ -36,9 +36,6 @@ function seededClient(): QueryClient {
     pages: [],
     pageParams: [],
   });
-  // The team project list carries each project's completionPercentage /
-  // empty-population flag (ISS-4679) with a stale time; seed it so the tests
-  // can assert it is invalidated when an artifact mutation flips the population.
   queryClient.setQueryData(PROJECT_LIST_KEY, []);
   return queryClient;
 }
@@ -65,8 +62,6 @@ describe("invalidateArtifactCaches", () => {
     );
     expect(isInvalidated(queryClient, PROJECT_ONE_BOARD_KEY)).toBe(true);
     expect(isInvalidated(queryClient, PROJECT_TWO_BOARD_KEY)).toBe(false);
-    // Creating the first document in a project flips its completion population
-    // from empty to non-empty (ISS-4679) — the team project list must refresh.
     expect(isInvalidated(queryClient, PROJECT_LIST_KEY)).toBe(true);
   });
 
@@ -100,13 +95,8 @@ describe("invalidateArtifactCaches", () => {
 
     expect(isInvalidated(queryClient, linkKey)).toBe(true);
     expect(isInvalidated(queryClient, unrelatedLinkKey)).toBe(false);
-    // Single-artifact mutations invalidate every project tree: the artifact
-    // can appear in other projects' trees as a cross-project external parent.
     expect(isInvalidated(queryClient, projectTreeKeys.detail("p1"))).toBe(true);
     expect(isInvalidated(queryClient, projectTreeKeys.detail("p2"))).toBe(true);
-    // Deleting the last document flips the population back to empty (ISS-4679) —
-    // the team project list must refresh so the ring stops reading a stale
-    // percentage.
     expect(isInvalidated(queryClient, PROJECT_LIST_KEY)).toBe(true);
   });
 

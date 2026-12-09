@@ -1,11 +1,3 @@
-/**
- * @file ingest-progress-fixture.ts
- * @description The hand-driven clock/scheduler and tracker factory shared by the
- * `IngestProgressTracker` suites. Extracted (ISS-5281) when the producer-owned
- * `drained` signal earned its own focused sibling suite, rather than copying the
- * fixture or growing the console-observability suite past the 500-line smell.
- */
-
 import {
   type IngestProgressClock,
   IngestProgressTracker,
@@ -19,7 +11,6 @@ export type TestIngestProgressClock = IngestProgressClock & {
   isArmed(): boolean;
 };
 
-/** A hand-driven clock + scheduler so the stall sweep needs no real time. */
 export function createTestClock(): TestIngestProgressClock {
   let current = 1_000_000;
   let callback: (() => void) | null = null;
@@ -49,7 +40,6 @@ export function createTestClock(): TestIngestProgressClock {
   };
 }
 
-/** A tracker wired to a hand-driven clock, with its log lines captured. */
 export function createTracker(): {
   tracker: IngestProgressTracker;
   clock: TestIngestProgressClock;

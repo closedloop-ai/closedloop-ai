@@ -1,16 +1,3 @@
-/**
- * @file transcript-lane-pause-scope.test.ts
- * @description ISS-9884: a transcript revived from an `environment_unavailable`
- * pause is uploaded under no compute target but the one whose cloud acknowledged
- * the pause.
- *
- * Scoping the revival alone does not hold that: the ready read, the pass that
- * lists, and the attempt that uploads each read the live target on their own. So
- * every case here switches the target at a different point and reads the target
- * each plan was SENT under off the wire. The store, the executor and the drain
- * are the production ones over a real libSQL database; only the filesystem and
- * the HTTP client are faked, and the client records the request bodies verbatim.
- */
 import assert from "node:assert/strict";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { test } from "vitest";
@@ -46,8 +33,6 @@ test("ISS-9884: a pause revived under ct-1 is not uploaded when the target switc
   await withLane(async (lane) => {
     await seedPaused(lane.store, "sess-paused", CT_1);
     await seedQueued(lane.store, "sess-open");
-    // The switch lands the moment ct-1's revival commits: after the revival and
-    // before the pass's ready read.
     const revive = lane.store.reviveEnvironmentUnavailableDeadLetters;
     lane.store.reviveEnvironmentUnavailableDeadLetters = async (
       now,
@@ -186,8 +171,6 @@ test("ISS-9884: a queued row with no recorded target uploads under whichever tar
 
 test("ISS-9884: more ready rows owed to ct-1 than a batch holds do not starve ct-2's own ready work", async () => {
   await withLane(async (lane) => {
-    // Live and newer than ct-2's row, so an unscoped ready read lists every
-    // batch slot with them first and never reaches it.
     for (let index = 0; index < OVERFULL_BATCH; index += 1) {
       await seedPaused(lane.store, `sess-ct1-${index}`, CT_1, {
         syncClass: TranscriptSyncClass.Live,
@@ -243,8 +226,6 @@ async function withLane(
       getComputeTargetId: () => target.id,
       now: () => NOW,
       ...fs,
-      // After the claim and before the first egress: the window the executor's
-      // own egress guard exists for.
       statFile: () => {
         if (pendingSwitch !== null) {
           target.id = pendingSwitch;
@@ -267,7 +248,6 @@ async function withLane(
   }
 }
 
-/** A transcript whose pause the cloud of `computeTargetId` acknowledged. */
 async function seedPaused(
   store: TranscriptSyncStore,
   externalSessionId: string,
@@ -285,7 +265,6 @@ async function seedPaused(
   });
 }
 
-/** A transcript observed now: queued, due at once, owed to no target. */
 async function seedQueued(
   store: TranscriptSyncStore,
   externalSessionId: string,
@@ -301,7 +280,6 @@ async function seedQueued(
   );
 }
 
-/** `session@target` for every plan request, read off the body that was sent. */
 function planTargets(client: RecordingClient): string[] {
   return client.planRequests.map((request) => {
     const body = request as {
@@ -312,7 +290,6 @@ function planTargets(client: RecordingClient): string[] {
   });
 }
 
-/** The row's status and the target its upload is owed to, off the row itself. */
 async function pauseScope(prisma: DesktopPrisma, externalSessionId: string) {
   const row = await prisma.client.transcriptSyncState.findUnique({
     where: {
@@ -323,5 +300,4 @@ async function pauseScope(prisma: DesktopPrisma, externalSessionId: string) {
   return { status: row?.status, owedTo: row?.terminalSkipComputeTargetId };
 }
 
-/** More rows than one drain batch lists (the drain reads 32). */
 const OVERFULL_BATCH = 40;

@@ -66,7 +66,6 @@ const REJECTION_OUTCOME = {
   [CommentWriteVerdict.Same]: ApplyExternalOutcome.Unchanged,
 } as const satisfies Record<CommentWriteVerdict, ApplyExternalOutcome>;
 
-/** The comments an upsert event carries, under the remote ids they are stored at. */
 export function upsertEventComments(
   event: GitHubUpsertEvent
 ): GitHubExternalComment[] {
@@ -101,12 +100,6 @@ function assertNeverEvent(event: never): never {
   throw new Error(`Unhandled GitHub upsert event: ${JSON.stringify(event)}`);
 }
 
-/**
- * Steps 2 to 5 for one upsert event. Returns the strongest rejection when no
- * comment passes the ordering rules and `Unchanged` when neither a comment nor
- * the thread differs from what is stored; otherwise the event is written and
- * its thread recorded for its signal.
- */
 export async function applyUpsertEvent(
   ctx: ApplyExternalContext,
   incoming: GitHubUpsertEvent,
@@ -189,10 +182,6 @@ function judgeComment(
   };
 }
 
-/**
- * An event that changes nothing still fills a reply's missing parent link once
- * the comment it answers is stored (a reply delivered before its root).
- */
 async function linkRepliesOfUnchangedEvent(
   ctx: ApplyExternalContext,
   accepted: readonly JudgedComment[]
@@ -229,11 +218,6 @@ function reportFutureKeys(
   }
 }
 
-/**
- * Whether the thread-level fields of an event differ from what is stored, so a
- * moved position or a changed resolution is written even when every comment
- * is unchanged. A thread with no stored comment is always new.
- */
 function threadFieldsChanged(
   stored: StoredGitHubThread | undefined,
   event: GitHubUpsertEvent
@@ -358,11 +342,6 @@ function writeUpsert(
   }
 }
 
-/**
- * Step 4: each applied comment's revision moves on once (a new one keeps the
- * revision it was created at) and its GitHub sync state is confirmed at the
- * key that was written. A comment judged the same as stored is left alone.
- */
 async function confirmAppliedComments(
   ctx: ApplyExternalContext,
   accepted: readonly JudgedComment[],
@@ -378,6 +357,9 @@ async function confirmAppliedComments(
     const revision = entry.stored ? entry.stored.revision + 1 : 0;
     if (entry.stored) {
       updatedIds.push(commentId);
+      ctx.editedCommentIds.push(commentId);
+    } else {
+      ctx.notificationCommentIds.push(commentId);
     }
     synced.push({ commentId, key: entry.comment.providerUpdatedAt, revision });
   }
@@ -424,14 +406,6 @@ function isReplyThreadEvent(event: GitHubUpsertEvent): boolean {
   );
 }
 
-/**
- * A list's thread fields have no provider key, so they lose to any local
- * write to the thread after the list was read: a resolve or unresolve webhook,
- * or a root edit that moved the position, committed in between is newer than
- * the list. A review thread's position, URL, review and anchor are then kept
- * as stored, as a reply's are, unless the list's root is newer than the stored
- * root: the position is the root's, so it moves with the root.
- */
 function withoutThreadFieldsOlderThan(
   event: GitHubUpsertEvent,
   storedThread: StoredGitHubThread | undefined,

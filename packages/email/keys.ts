@@ -5,11 +5,13 @@ export const keys = () =>
   createEnv({
     emptyStringAsUndefined: true,
     server: {
-      RESEND_FROM: z.string().email().optional(),
-      RESEND_TOKEN: z.string().startsWith("re_").optional(),
+      CONTACT_EMAIL_AWS_REGION: z.string().min(1).optional(),
+      CONTACT_EMAIL_FROM: z.email().optional(),
+      CONTACT_EMAIL_ROLE_ARN: z.string().startsWith("arn:aws").optional(),
     },
     runtimeEnv: {
-      RESEND_FROM: process.env.RESEND_FROM,
-      RESEND_TOKEN: process.env.RESEND_TOKEN,
+      CONTACT_EMAIL_AWS_REGION: process.env.CONTACT_EMAIL_AWS_REGION,
+      CONTACT_EMAIL_FROM: process.env.CONTACT_EMAIL_FROM,
+      CONTACT_EMAIL_ROLE_ARN: process.env.CONTACT_EMAIL_ROLE_ARN,
     },
   });

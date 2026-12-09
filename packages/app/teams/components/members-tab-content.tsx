@@ -2,8 +2,7 @@
 
 import { TeamRole } from "@repo/api/src/types/teams";
 import type { User } from "@repo/api/src/types/user";
-// Reuse the shipped Retry labels and focus-preserving unavailable treatment.
-import { ONBOARDING_STATUS_UNAVAILABLE_COPY } from "@repo/app/onboarding/components/onboarding-status-unavailable";
+import { ONBOARDING_RETRY_COPY } from "@repo/app/onboarding/components/onboarding-retry-copy";
 import {
   getUserDisplayName,
   getUserInitials,
@@ -166,15 +165,6 @@ type MemberListPlaceholderProps = {
   onRetryCreateOwner: () => void;
 };
 
-// What stands in for the member list before it hydrates. Each mode keeps its
-// failed read apart from its in-flight one rather than letting both render as
-// the same waiting state: in edit mode `isEditMembersUnavailable` is the
-// settled-on-failure members read, and in create mode the two branches are
-// mutually exclusive by construction (`isCreateOwnerPending` is the in-flight
-// `/me`, `isCreateOwnerUnavailable` is the settled-with-no-user one, including
-// while the user's Retry re-reads it). The trailing spinner covers the single
-// create-mode render between `/me` resolving and the seeding effect committing
-// the Owner draft.
 function MemberListPlaceholder({
   isCreateOwnerPending,
   isCreateOwnerRetrying,
@@ -208,9 +198,6 @@ function MemberListPlaceholder({
         <AlertDescription>
           We need it to add you as the team owner, so you can't create a team
           right now.
-          {/* ISS-11068: the approved Retry/Retrying… pair and its
-           * focus-keeping `aria-disabled` shape, reused from the onboarding
-           * status card rather than new copy (operator ruling 2026-09-19). */}
           <Button
             aria-disabled={isCreateOwnerRetrying}
             className="mt-3 aria-disabled:opacity-50"
@@ -222,8 +209,8 @@ function MemberListPlaceholder({
               <LoaderIcon className="animate-spin" />
             ) : null}
             {isCreateOwnerRetrying
-              ? ONBOARDING_STATUS_UNAVAILABLE_COPY.retryingLabel
-              : ONBOARDING_STATUS_UNAVAILABLE_COPY.retryLabel}
+              ? ONBOARDING_RETRY_COPY.retryingLabel
+              : ONBOARDING_RETRY_COPY.retryLabel}
           </Button>
         </AlertDescription>
       </Alert>

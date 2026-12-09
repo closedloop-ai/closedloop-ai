@@ -18,7 +18,6 @@ import {
 import { PackagedUpdateInstallBlockedReason } from "../src/shared/packaged-update-install-blocked-reason.js";
 import { type Deferred, deferred } from "./deferred.js";
 
-// Button indices in the native dialog: 0 = Move & Update, 1 = Later.
 const MOVE_BUTTON_INDEX = 0;
 const LATER_BUTTON_INDEX = 1;
 const APPLICATIONS_STEP_PATTERN = /Applications/;
@@ -32,12 +31,6 @@ type Harness = {
   showMessageBox: Mock;
   showErrorBox: Mock;
   moveToApplicationsFolder: Mock;
-  /**
-   * Resolves when the controller's fire-and-forget dialog flow settles.
-   * Await this (not a fixed number of event-loop turns) before asserting on the
-   * dialog effects, so the assertions can never resume against stale call
-   * counts — the desktop `test:node` determinism rule.
-   */
   dialogFlowSettled: Deferred<void>;
 };
 
@@ -131,9 +124,6 @@ describe("UpdateBlockedController.handleUpdateInstallBlocked", () => {
   test("shows the move-to-Applications dialog at most once per session", async () => {
     const h = buildHarness({ moveResponse: LATER_BUTTON_INDEX });
 
-    // Only the first call opens a dialog; the second is suppressed by the
-    // once-per-session latch and never starts (or settles) a dialog flow, so we
-    // synchronize on the first flow's terminal signal, then fire the second.
     h.controller.handleUpdateInstallBlocked();
     await h.dialogFlowSettled.promise;
     h.controller.handleUpdateInstallBlocked();

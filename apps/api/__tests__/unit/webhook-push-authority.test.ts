@@ -37,9 +37,6 @@ vi.mock("@/app/branches/file-cache-service", () => ({
 vi.mock("@/app/commits/commit-service", () => ({
   commitService: { recordWebhookCommits: vi.fn() },
 }));
-vi.mock("@/app/webhooks/github/handlers/dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: vi.fn(),
-}));
 vi.mock("@/app/integrations/github/service/repository-sync", () => ({
   bulkUpsertInstallationRepositories: mockBulkUpsertInstallationRepositories,
 }));

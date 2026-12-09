@@ -27,12 +27,6 @@ import { GET as sessionCollectionGet } from "../agent-sessions/[id]/trace-commen
 import { GET as branchCollectionGet } from "../branches/[id]/trace-comments/route";
 import { traceCommentsService } from "./service";
 
-/**
- * ISS-11004: an Activity link names one thread, and the collection GET returns
- * it even past the thread cap. Route-level only — the read itself is proven
- * against the service in `service.by-client-id.test.ts`.
- */
-
 const SESSION_ID = "session-1";
 const BRANCH_ID = "branch-1";
 const THREAD_ID = "00000000-0000-7000-8000-0000000000aa";

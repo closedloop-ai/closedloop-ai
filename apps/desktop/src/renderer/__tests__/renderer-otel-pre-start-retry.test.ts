@@ -14,31 +14,17 @@ import {
   PENDING_EXCEPTION_QUEUE_LIMIT,
 } from "../app-otel-runtime";
 
-/**
- * ISS-6329 — one renderer exception raised while the main OTel runtime was
- * still booting used to latch `terminalNoop` and silence the window for its
- * whole life. These cover the un-latching AND its bound: the ladder has to stop
- * on its own when the runtime genuinely never comes up.
- *
- * `delivered` holds only records the fake bridge ACCEPTED, so every assertion
- * below is about telemetry that actually reached the exporter — not about a
- * call that was attempted and rejected.
- */
-
 type ExportTelemetry = (
   payload: RendererOtelBridgePayload
 ) => Promise<RendererOtelExportResult>;
 
 const RENDERER_TEST_TRACER = "renderer-pre-start-test";
 const EXCEPTION_RECORD_NAME = "exception";
-/** 250ms base doubling to a 4s cap over six retries, plus slack. */
 const LADDER_WINDOW_MS = 60_000;
-/** One immediate attempt plus `PENDING_EXCEPTION_MAX_RETRIES` scheduled ones. */
 const MAX_PRE_START_BRIDGE_CALLS = PENDING_EXCEPTION_MAX_RETRIES + 1;
 const MAX_QUEUED_EXCEPTIONS = PENDING_EXCEPTION_QUEUE_LIMIT;
 const OVERFLOWING_EXCEPTION_COUNT = MAX_QUEUED_EXCEPTIONS + 12;
 const POISON_MARKER = "unparseable-record";
-/** Long enough that MAX_QUEUED_EXCEPTIONS of them cannot share one payload. */
 const BULKY_STACK_FRAMES = 700;
 
 beforeEach(() => {
@@ -102,8 +88,6 @@ describe("renderer OTel pre-start retry ladder", () => {
       .find((record) => record.name === EXCEPTION_RECORD_NAME);
     expect(exception).toBeDefined();
     const serialized = JSON.stringify(exception?.attributes);
-    // Anchored on surviving non-PII text so the two absence assertions below
-    // cannot pass by the stacktrace simply not being there.
     expect(serialized).toContain("at load (");
     expect(serialized).not.toContain("owner@example.com");
     expect(serialized).not.toContain("file:///Users/example");
@@ -161,8 +145,6 @@ describe("renderer OTel pre-start retry ladder", () => {
   });
 
   it("delivers every queued exception when one merged batch would exceed the payload cap", async () => {
-    // Drives the REAL main-side parser, so the 64KB whole-payload cap and the
-    // batch-fails-on-one-bad-record rule are production's, not this test's.
     const bridge = createParsingBridge({ mainRuntimeStarted: false });
     const runtime = createRendererOtelRuntime({
       exportTelemetry: bridge.exportTelemetry,
@@ -244,8 +226,6 @@ describe("renderer OTel pre-start retry ladder", () => {
       .deliveredRecords()
       .filter((record) => record.name === EXCEPTION_RECORD_NAME)
       .map(exceptionMessageOf);
-    // Exactly the cap, and specifically the OLDEST ones — the documented
-    // overflow policy. A `<=` assertion here would pass for any cap from 1 to 8.
     expect(messages).toHaveLength(MAX_QUEUED_EXCEPTIONS);
     for (let index = 0; index < MAX_QUEUED_EXCEPTIONS; index += 1) {
       expect(messages[index]).toContain(`overflow ${index}`);
@@ -302,10 +282,6 @@ function createBridge({ mainRuntimeStarted }: { mainRuntimeStarted: boolean }) {
   };
 }
 
-/**
- * Drives the REAL main-side parser, so the 64KB whole-payload cap and the
- * fails-the-whole-batch-on-one-bad-record rule under test are production's.
- */
 function createParsingBridge({
   mainRuntimeStarted,
 }: {
@@ -351,7 +327,6 @@ function bulkyError(index: number): Error {
   return error;
 }
 
-/** The attributes union is not indexable by an exception key without this. */
 function exceptionMessageOf(
   record: RendererOtelBridgeRecord | undefined
 ): string {

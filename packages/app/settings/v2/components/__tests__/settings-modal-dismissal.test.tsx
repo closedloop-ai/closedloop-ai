@@ -20,18 +20,6 @@ import {
 } from "../settings-dismissal";
 import { SettingsShell } from "../settings-shell";
 
-/**
- * ISS-8978 — the modal is operable by keyboard and screen reader, and dismissing
- * it returns the user where they were.
- *
- * Focus trapping, restoration, `Escape`, and the inert underlay are Radix
- * behaviours the shell deliberately does not reimplement, so each case here
- * asserts that the shell is WIRED to get them — a Dialog that had been flattened
- * back into a `div` fails every one of them independently. WCAG 2.1.2 (No
- * Keyboard Trap), 2.4.3 (Focus Order), 2.4.6 (Headings and Labels), 4.1.2
- * (Name, Role, Value).
- */
-
 const registry = createSettingsPanelRegistry([
   fixturePanel("profile"),
   fixturePanel("members"),
@@ -64,12 +52,6 @@ function shell(
   );
 }
 
-/**
- * The underlying surface, with the two kinds of state ISS-8978 names: view state
- * the user typed (a filter) and scroll position. It counts its own mounts so a
- * "restore" that silently remounted the surface — losing everything and
- * rebuilding it from props — cannot pass as a restore.
- */
 let surfaceMounts = 0;
 
 function UnderlyingSurface() {
@@ -92,13 +74,6 @@ function UnderlyingSurface() {
   );
 }
 
-/**
- * The intercepting-route mount shape (operator decision D2), modelled honestly:
- * the surface is a SIBLING of the modal and is never unmounted, and "settings is
- * open" is the host's own state. An overlay dismiss that navigated instead of
- * calling back would leave `open` true and the dialog on screen — which is what
- * makes the state-preservation case below able to fail.
- */
 function InterceptingHost({
   nav,
   initiallyOpen = true,
@@ -129,13 +104,9 @@ describe("settings modal dismissal and accessibility (ISS-8978)", () => {
     const nav = newNav();
     render(<InterceptingHost nav={nav} />);
 
-    // Queried by text, not by role: while the modal is open the surface is out
-    // of the accessibility tree entirely, which the inert case below asserts.
     const outside = screen.getByText(OUTSIDE_BUTTON_LABEL);
     outside.focus();
 
-    // Radix pulls focus back the moment it lands outside the content. Without
-    // the Dialog around the shell, focus simply stays on the outside control.
     await waitFor(() => {
       expect(
         screen.getByTestId("settings-shell").contains(document.activeElement)
@@ -152,8 +123,6 @@ describe("settings modal dismissal and accessibility (ISS-8978)", () => {
     const trigger = screen.getByRole("button", {
       name: TRIGGER_NAME,
     });
-    // Focused first, then activated: that is the state a keyboard user is in
-    // when they open Settings, and it is the element Radix has to hand back.
     trigger.focus();
     fireEvent.click(trigger);
 
@@ -162,8 +131,6 @@ describe("settings modal dismissal and accessibility (ISS-8978)", () => {
 
     await user.click(screen.getByRole("button", { name: CLOSE_SETTINGS_NAME }));
 
-    // Radix restores on a macrotask after the scope tears down, so this is a
-    // real wait rather than a synchronous read.
     await waitFor(
       () => {
         expect(document.activeElement).toBe(trigger);
@@ -192,12 +159,9 @@ describe("settings modal dismissal and accessibility (ISS-8978)", () => {
     const user = userEvent.setup();
     render(<InterceptingHost nav={nav} />);
 
-    // The surface is out of the accessibility tree, not merely covered: a
-    // screen-reader user cannot reach the control behind the scrim at all.
     expect(
       screen.queryByRole("button", { name: OUTSIDE_BUTTON_NAME })
     ).not.toBeInTheDocument();
-    // It is still rendered, so this is inertness rather than an unmount.
     expect(screen.getByText(OUTSIDE_BUTTON_LABEL)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: CLOSE_SETTINGS_NAME }));
@@ -228,8 +192,6 @@ describe("settings modal dismissal and accessibility (ISS-8978)", () => {
       expect(screen.queryByTestId("settings-shell")).not.toBeInTheDocument();
     });
 
-    // The same DOM node, holding the same values — not a rebuilt surface that
-    // happens to look similar.
     expect(screen.getByTestId(SCROLLER_TEST_ID)).toBe(scroller);
     expect(scroller.scrollTop).toBe(480);
     expect(screen.getByLabelText(FILTER_LABEL)).toHaveValue("release");
@@ -260,8 +222,6 @@ describe("settings modal dismissal and accessibility (ISS-8978)", () => {
       </NavigationProvider>
     );
 
-    // Escape and the scrim cannot be anchors, so the cold path still has to
-    // navigate — and it must land on the same target the rail's link advertises.
     expect(
       screen.getByRole("link", { name: CLOSE_SETTINGS_NAME })
     ).toHaveAttribute("href", "/acme/branches");

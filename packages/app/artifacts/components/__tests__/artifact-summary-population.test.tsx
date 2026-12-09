@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-12600 — every Documents card is computed over the full filtered
- * population. The API is faked as a population store that answers the scope the
- * cards SEND, so a card fed a loaded page instead of a scope reads the page's
- * figure and fails. The surface is handed only one page of rows throughout.
- */
 import {
   CustomFieldEntityType,
   CustomFieldType,
@@ -15,17 +9,19 @@ import {
   type CustomFieldFilter,
   CustomFieldFilterOperator,
 } from "@repo/api/src/types/custom-field-list-query";
-import {
-  DocumentType,
-  type DocumentWithProject,
-} from "@repo/api/src/types/document";
+import { DocumentType } from "@repo/api/src/types/document";
 import { median } from "@repo/api/src/utils/math";
-import { documentsPrototypeColumns } from "@repo/app/artifacts/components/artifact-list-model";
+/**
+ * ISS-12600 — every Documents card is computed over the full filtered
+ * population. The API is faked as a population store that answers the scope the
+ * cards SEND, so a card fed a loaded page instead of a scope reads the page's
+ * figure and fails. The surface is handed only one page of rows throughout.
+ */
+import { ArtifactCostCardKey } from "@repo/app/artifacts/components/artifact-cost-cards";
 import { ArtifactSummary } from "@repo/app/artifacts/components/artifact-summary";
 import { artifactSummaryScope } from "@repo/app/artifacts/components/artifact-summary-scope";
+import { extensionColumnFixture } from "@repo/app/artifacts/test-fixtures/extension-column";
 import { documentCustomFieldColumnId } from "@repo/app/documents/components/documents-prototype-custom-fields";
-import { documentKeys } from "@repo/app/documents/hooks/document-keys";
-import { ApiError } from "@repo/app/shared/api/api-error";
 import {
   type ArtifactFilters,
   initialArtifactFilters,
@@ -33,7 +29,6 @@ import {
 } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-model";
 import type { ArtifactListShellController } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
 import { formatCostPreciseOrDash } from "@repo/app/shared/lib/format-utils";
-import { createMockDocument } from "@repo/app/shared/test-fixtures/documents";
 import {
   createTestQueryClient,
   createWrapperWithClient,
@@ -57,7 +52,6 @@ const OPTION_LOW = "00000000-0000-4000-8000-0000000000f3";
 const PAGE_SIZE = 50;
 const TYPES = [DocumentType.Prd, DocumentType.ImplementationPlan];
 
-/** One stored artifact, holding exactly the facts the scope filters read. */
 type StoredDocument = {
   id: string;
   assigneeId: string | null;
@@ -68,7 +62,6 @@ type StoredDocument = {
   produced: boolean;
 };
 
-/** 200 artifacts, so every facet below matches well over one page of rows. */
 const STORE: StoredDocument[] = Array.from({ length: 200 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
   assigneeId: [OWNER_A, OWNER_B, OWNER_C, null][index % 4] ?? null,
@@ -119,12 +112,10 @@ const PRIORITY_FIELD: CustomFieldWithOptions = {
   ],
 };
 
-const FIELD_COLUMN = {
-  ...documentsPrototypeColumns()[0],
-  id: documentCustomFieldColumnId(FIELD_ID),
-};
+const FIELD_COLUMN = extensionColumnFixture(
+  documentCustomFieldColumnId(FIELD_ID)
+);
 
-/** The four facets the ticket names, each matching more rows than a page. */
 const FACETS: {
   name: string;
   filters?: Partial<ArtifactFilters>;
@@ -167,11 +158,11 @@ beforeEach(() => {
 
 describe("Documents cards over the full filtered population", () => {
   it.each(FACETS)(
-    "computes all five cards for $name over every match, not the page",
+    "computes all four cards for $name over every match, not the page",
     async (facet) => {
       const matching = STORE.filter(facet.matches);
       expect(matching.length).toBeGreaterThan(PAGE_SIZE);
-      mount(controller(facet), page(matching));
+      mount(controller(facet));
 
       const costs = matching.map((row) => row.cost);
       const expected = [
@@ -179,7 +170,6 @@ describe("Documents cards over the full filtered population", () => {
         String(matching.filter((row) => row.produced).length),
         String(matching.filter(isRecent).length),
         formatCostPreciseOrDash(sum(costs)),
-        formatCostPreciseOrDash(median(costs) ?? undefined),
       ];
       for (const text of expected) {
         expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
@@ -195,7 +185,7 @@ describe("Documents cards over the full filtered population", () => {
   it("keeps every card value through page, sort, group and layout changes", async () => {
     const facet = FACETS[0];
     const matching = STORE.filter(facet.matches);
-    const host = mount(controller(facet), page(matching));
+    const host = mount(controller(facet));
     await screen.findAllByText(String(matching.length));
     const before = host.container.textContent;
     const reads = [api.get.mock.calls.length, api.post.mock.calls.length];
@@ -210,8 +200,7 @@ describe("Documents cards over the full filtered population", () => {
           sortDir: "desc",
           groupBy: "status",
           layout: "board",
-        }),
-        matching.slice(PAGE_SIZE, PAGE_SIZE * 2).map(toDocument)
+        })
       )
     );
 
@@ -227,9 +216,7 @@ describe("Documents cards over the full filtered population", () => {
       artifactSummaryScope(
         controller(facet, overrides),
         "user-1",
-        "",
         { types: TYPES },
-        undefined,
         undefined,
         [PRIORITY_FIELD]
       );
@@ -262,9 +249,9 @@ describe("Documents cards over the full filtered population", () => {
       filters: { tags: [TAG_BLUE] },
       matches: (row: StoredDocument) => row.tagIds.includes(TAG_BLUE),
     };
-    const host = mount(controller(red), page(STORE.filter(red.matches)));
+    const host = mount(controller(red));
     await waitFor(() => expect(pending.has(TAG_RED)).toBe(true));
-    host.rerender(summary(controller(blue), page(STORE.filter(blue.matches))));
+    host.rerender(summary(controller(blue)));
     await waitFor(() => expect(pending.has(TAG_BLUE)).toBe(true));
 
     await act(async () => {
@@ -282,33 +269,8 @@ describe("Documents cards over the full filtered population", () => {
   });
 });
 
-describe("a refused scope falls back to the complete-cohort read", () => {
-  const facet = FACETS[0];
-  const matching = STORE.filter(facet.matches);
-
-  it.each([
-    ["a refused custom-field facet", 400, "custom_field_filter_too_broad"],
-    [
-      "an older API's strict validator",
-      400,
-      'Invalid query parameters: Unrecognized key: "tagIds"',
-    ],
-    ["an over-long request URI", 414, "URI Too Long"],
-    ["over-large request headers", 431, "Request Header Fields Too Large"],
-  ])("%s", async (_name, status, message) => {
-    refuseScope(status, message);
-    mount(controller(facet), matching.map(toDocument));
-
-    for (const text of readCardTexts(matching)) {
-      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
-    }
-    expect(
-      api.get.mock.calls.some(([url]) => String(url).includes("artifactIds"))
-    ).toBe(true);
-  });
-
-  it("reads the cohort without sending a scope past the query budget", async () => {
-    refuseScope(400, "the scope should never have been sent");
+describe("an oversized scope", () => {
+  it("still travels to the server, with no id list anywhere", async () => {
     const tags = [
       TAG_RED,
       ...Array.from(
@@ -317,83 +279,7 @@ describe("a refused scope falls back to the complete-cohort read", () => {
           `00000000-0000-4000-9000-${String(index).padStart(12, "0")}`
       ),
     ];
-    mount(controller({ filters: { tags } }), matching.map(toDocument));
-
-    for (const text of readCardTexts(matching)) {
-      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
-    }
-    expect(
-      api.get.mock.calls.every(([url]) => String(url).includes("artifactIds"))
-    ).toBe(true);
-    expect(
-      api.post.mock.calls.every(([, body]) => body.scope === undefined)
-    ).toBe(true);
-  });
-});
-
-describe("a remembered refusal", () => {
-  const facet = FACETS[0];
-  const matching = STORE.filter(facet.matches);
-
-  it("keeps the cohort cards through an invalidation and a remount, never re-sending the scope", async () => {
-    refuseScope(400, "custom_field_filter_too_broad");
-    const queryClient = createTestQueryClient();
-    const host = mount(
-      controller(facet),
-      matching.map(toDocument),
-      queryClient
-    );
-    const texts = readCardTexts(matching);
-    for (const text of texts) {
-      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
-    }
-    const refusals = scopeRequestCount();
-
-    await act(async () => {
-      await queryClient.invalidateQueries({
-        queryKey: documentKeys.summaries(),
-      });
-    });
-    for (const text of texts) {
-      expect(screen.getAllByText(text).length).toBeGreaterThan(0);
-    }
-    host.unmount();
-    mount(controller(facet), matching.map(toDocument), queryClient);
-    for (const text of texts) {
-      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
-    }
-    expect(scopeRequestCount()).toBe(refusals);
-  });
-
-  it("falls back for costs alone when only the cost read refuses", async () => {
-    refuseScope(400, "custom_field_filter_too_broad", {
-      summary: false,
-      costs: true,
-    });
-    mount(controller(facet), matching.map(toDocument));
-
-    for (const text of readCardTexts(matching)) {
-      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
-    }
-    expect(
-      api.post.mock.calls.some(([, body]) => body.scope === undefined)
-    ).toBe(true);
-    // The summary keeps its server scope: no cohort summary read is made.
-    expect(
-      api.get.mock.calls.some(([url]) => String(url).includes("artifactIds"))
-    ).toBe(false);
-  });
-
-  it("still sends an oversized scope when no complete cohort exists to fall back to", async () => {
-    const tags = [
-      TAG_RED,
-      ...Array.from(
-        { length: 199 },
-        (_, index) =>
-          `00000000-0000-4000-9000-${String(index).padStart(12, "0")}`
-      ),
-    ];
-    render(summary(controller({ filters: { tags } }), page(matching), false), {
+    render(summary(controller({ filters: { tags } })), {
       wrapper: createWrapperWithClient(createTestQueryClient()),
     });
 
@@ -402,63 +288,11 @@ describe("a remembered refusal", () => {
         api.get.mock.calls.some(([url]) => String(url).includes("tagIds"))
       ).toBe(true)
     );
+    expect(
+      api.get.mock.calls.some(([url]) => String(url).includes("artifactIds"))
+    ).toBe(false);
   });
 });
-
-/** The server refuses the scope; it answers the complete-cohort id reads. */
-function refuseScope(
-  status: number,
-  message: string,
-  refuses: { summary: boolean; costs: boolean } = {
-    summary: true,
-    costs: true,
-  }
-) {
-  api.get.mockImplementation((url: string) => {
-    const ids = new URLSearchParams(url.split("?")[1]).getAll("artifactIds");
-    if (ids.length === 0) {
-      return refuses.summary
-        ? Promise.reject(new ApiError(message, status))
-        : Promise.resolve(summaryFor(scopeOfQuery(url)));
-    }
-    const rows = STORE.filter((row) => ids.includes(row.id));
-    return Promise.resolve({
-      ...summaryOfRows(rows),
-      appliedArtifactIds: ids,
-    });
-  });
-  api.post.mockImplementation(
-    (_url: string, body: { scope?: Scope; artifactIds: string[] }) => {
-      if (body.scope) {
-        return refuses.costs
-          ? Promise.reject(new ApiError(message, status))
-          : Promise.resolve(costsFor(body.scope));
-      }
-      const rows = STORE.filter((row) => body.artifactIds.includes(row.id));
-      return Promise.resolve({
-        ...costsOfRows(rows),
-        artifacts: rows.map((row) => ({
-          artifactId: row.id,
-          totalEstimatedCost: row.cost,
-        })),
-        sessionCosts: rows.map((row) => ({
-          sessionId: row.id,
-          totalEstimatedCost: row.cost,
-        })),
-      });
-    }
-  );
-}
-
-/** The cards only the summary and cost reads can fill, for these rows. */
-function readCardTexts(rows: StoredDocument[]): string[] {
-  const costs = rows.map((row) => row.cost);
-  return [
-    String(rows.filter((row) => row.produced).length),
-    formatCostPreciseOrDash(sum(costs)),
-    formatCostPreciseOrDash(median(costs) ?? undefined),
-  ];
-}
 
 type Scope = {
   tagIds?: string[];
@@ -468,7 +302,6 @@ type Scope = {
   customFieldFilters?: CustomFieldFilter[];
 };
 
-/** The fake API's population read, honoring exactly the scope it is sent. */
 function matchingRows(scope: Scope): StoredDocument[] {
   return STORE.filter(
     (row) =>
@@ -531,20 +364,6 @@ function sum(values: readonly number[]): number {
   return values.reduce((total, value) => total + value, 0);
 }
 
-function toDocument(row: StoredDocument): DocumentWithProject {
-  return createMockDocument({
-    id: row.id,
-    type: DocumentType.Prd,
-    assigneeId: row.assigneeId,
-    updatedAt: new Date(),
-  });
-}
-
-/** The ONE page of rows the list would have loaded. */
-function page(rows: StoredDocument[]): DocumentWithProject[] {
-  return rows.slice(0, PAGE_SIZE).map(toDocument);
-}
-
 function controller(
   facet: Pick<(typeof FACETS)[number], "filters" | "extensionFilters">,
   overrides: Partial<ArtifactListShellController> = {}
@@ -554,11 +373,10 @@ function controller(
     dateDimension: { present: true, range: "all", setRange: vi.fn() },
     customFieldFilters: {},
     extensionFilters: facet.extensionFilters ?? {},
-    extensionColumns: [...documentsPrototypeColumns(), FIELD_COLUMN],
+    extensionColumns: [FIELD_COLUMN],
     visibleMetricKeys: new Set([
       "documents",
-      "total-cost",
-      "median-cost",
+      ArtifactCostCardKey.Total,
       "metric-four",
       "metric-five",
     ]),
@@ -566,19 +384,12 @@ function controller(
   } as ArtifactListShellController;
 }
 
-function summary(
-  shell: ArtifactListShellController,
-  documents: DocumentWithProject[],
-  complete = true
-) {
+function summary(shell: ArtifactListShellController) {
   return (
     <ArtifactSummary
-      complete={complete}
       controller={shell}
       currentUserId="user-1"
       customFields={[PRIORITY_FIELD]}
-      documents={documents}
-      filterText=""
       isUnsettled={false}
       readError={false}
       readLoading={false}
@@ -589,21 +400,11 @@ function summary(
 
 function mount(
   shell: ArtifactListShellController,
-  documents: DocumentWithProject[],
   queryClient = createTestQueryClient()
 ) {
-  return render(summary(shell, documents), {
+  return render(summary(shell), {
     wrapper: createWrapperWithClient(queryClient),
   });
-}
-
-/** Requests that carried the server scope rather than the cohort ids. */
-function scopeRequestCount(): number {
-  return (
-    api.get.mock.calls.filter(([url]) => !String(url).includes("artifactIds"))
-      .length +
-    api.post.mock.calls.filter(([, body]) => body.scope !== undefined).length
-  );
 }
 
 function isRecent(row: StoredDocument): boolean {

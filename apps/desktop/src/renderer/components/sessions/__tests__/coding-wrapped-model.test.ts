@@ -75,7 +75,6 @@ describe("buildWrappedCards", () => {
     const cadence = cards.find((card) => card.id === "wrapped-cadence");
     expect(cadence?.label).toBe("When you code");
     expect(cadence?.value).toBe("most active around 3pm on Tuesday");
-    // No "5%" after-midnight headline that would contradict the daytime label.
     expect(cadence?.value).not.toContain("%");
   });
 
@@ -121,7 +120,6 @@ describe("buildWrappedCards", () => {
         { model: "claude-opus-4", sessions: 2, share: 0.8, tokens: 8 },
       ],
       planModeRatio: 0.5,
-      // cadence absent — the gap is skipped, not rendered blank.
       topPrompts: { avgPromptChars: 10, prompts: [{ count: 4, text: "go" }] },
     });
     expect(cards.map((card) => card.id)).toEqual([

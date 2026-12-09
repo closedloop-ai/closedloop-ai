@@ -1,10 +1,4 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): the project board's related sessions
- * filter keeps a card by the same evidence the Related Sessions cell counts
- * (ISS-12929). With `attribution-evidence-policy` on for an organization both
- * read operation evidence; with it off both read the classified links, as on
- * main. Two organizations hold the same fixture, one on and one off.
- */
+import { randomUUID } from "node:crypto";
 import { ArtifactSubtype, ArtifactType } from "@repo/api/src/types/artifact";
 import {
   AttributionRelationshipKind,
@@ -18,6 +12,7 @@ import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRelatedSessionLink } from "@/__tests__/support/agent-sessions/related-session.test-fixtures";
+import { createDbProducesLink } from "@/__tests__/support/artifacts/artifact-hierarchy.test-db";
 import {
   type BoardFixture,
   readBoardRoots,
@@ -30,7 +25,6 @@ import {
   createTestSessionDetail,
 } from "../utils/db-helpers";
 
-/** The flag is off for every organization not listed here. */
 const flag = vi.hoisted(() => ({ onClerkOrganizationIds: new Set<string>() }));
 vi.mock(
   "@/lib/feature-flags/server-feature-flag-evaluation",
@@ -80,18 +74,58 @@ describe.skipIf(!keys().DATABASE_URL)(
         });
       });
     });
+
+    it("ISS-13822 AC-4 counts a descendant the selected session names, by evidence with the flag on and by links with it off", async () => {
+      await withBoardFixture(organizations, async (on) => {
+        await withBoardFixture(organizations, async (off) => {
+          await turnFlagOn(on.organizationId);
+          const onRoots = await seedRelatedSessionFixture(on);
+          const offRoots = await seedRelatedSessionFixture(off);
+          const onParent = await seedNamedChildTree(on, onRoots.session, {
+            evidence: true,
+            parentStatus: DocumentStatus.Draft,
+            parentSubtype: ArtifactSubtype.Prd,
+          });
+          const offParent = await seedNamedChildTree(off, offRoots.session, {
+            evidence: false,
+            parentStatus: IssueStatus.Todo,
+          });
+
+          const onCounts = await laneCounts(
+            on,
+            onRoots.session,
+            DocumentStatus.Draft
+          );
+          expect(onCounts.length).toBeGreaterThan(0);
+          expect(new Set(onCounts.map((c) => JSON.stringify(c)))).toEqual(
+            new Set([JSON.stringify([1, 3])])
+          );
+          const offCounts = await laneCounts(
+            off,
+            offRoots.session,
+            IssueStatus.Todo
+          );
+          expect(offCounts.length).toBeGreaterThan(0);
+          expect(new Set(offCounts.map((c) => JSON.stringify(c)))).toEqual(
+            new Set([JSON.stringify([1, 3])])
+          );
+          expect(await filteredRoots(on, onRoots.session)).not.toContain(
+            onParent
+          );
+          expect(await filteredRoots(off, offRoots.session)).not.toContain(
+            offParent
+          );
+        });
+      });
+    });
   }
 );
 
 type RelatedSessionFixture = {
   session: string;
-  /** Named by operation evidence only. */
   evidenced: string;
-  /** Named by a slug-lane link only, which evidence treats as a mention. */
   linked: string;
-  /** Named by a branch-lane link both reads count. */
   branchLane: string;
-  /** Named by nothing. */
   unrelated: string;
 };
 
@@ -154,7 +188,6 @@ async function filteredRoots(
   return [...rootIds].sort();
 }
 
-/** The seeded roots whose Related Sessions cell names the session. */
 async function rootsTheCellCounts(
   fixture: BoardFixture,
   roots: RelatedSessionFixture,
@@ -198,6 +231,7 @@ async function writeRevisionEvidence(
         organizationId,
         agentSessionId,
         claimKey: `claude:toolu_${targetArtifactId}`,
+        receiptId: randomUUID(),
         targetArtifactId,
         relationshipKind: AttributionRelationshipKind.Revision,
         outcome: OperationReceiptOutcome.Committed,
@@ -210,4 +244,58 @@ async function writeRevisionEvidence(
       select: { id: true },
     })
   );
+}
+
+async function seedNamedChildTree(
+  fixture: BoardFixture,
+  session: string,
+  input: {
+    evidence: boolean;
+    parentStatus: string;
+    parentSubtype?: ArtifactSubtype;
+  }
+): Promise<string> {
+  const parent = await seedBoardRoot(fixture, {
+    name: "Unnamed parent",
+    sortOrder: 10,
+    status: input.parentStatus,
+    ...(input.parentSubtype ? { subtype: input.parentSubtype } : {}),
+  });
+  const named = await seedBoardRoot(fixture, {
+    name: "Named child",
+    sortOrder: 11,
+    status: IssueStatus.Todo,
+  });
+  const unnamed = await seedBoardRoot(fixture, {
+    name: "Unnamed child",
+    sortOrder: 12,
+    status: IssueStatus.Todo,
+  });
+  await createDbProducesLink(fixture.organizationId, parent, named);
+  await createDbProducesLink(fixture.organizationId, parent, unnamed);
+  if (input.evidence) {
+    await writeRevisionEvidence(fixture.organizationId, session, named);
+  } else {
+    await createRelatedSessionLink({
+      contributedAt: "2026-10-01T00:00:00.000Z",
+      organizationId: fixture.organizationId,
+      sourceId: session,
+      targetId: named,
+    });
+  }
+  return parent;
+}
+
+async function laneCounts(
+  fixture: BoardFixture,
+  session: string,
+  laneId: string
+): Promise<[number | undefined, number | undefined][]> {
+  const { pages } = await readBoardRoots(fixture, {
+    relatedSessionIds: [session],
+  });
+  return pages.map((page) => {
+    const lane = page.lanes.find((entry) => entry.id === laneId);
+    return [lane?.count, lane?.representedCount];
+  });
 }

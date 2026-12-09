@@ -31,7 +31,6 @@ beforeEach(() => {
   batch.queries.mockReturnValue([]);
 });
 
-/** A root whose first child page carried one of its two children. */
 const PARTIAL_PARENT_TREE: ProjectTreeDetailsResponse = {
   ...tree,
   nodes: [
@@ -65,7 +64,6 @@ const PARTIAL_PARENT_TREE: ProjectTreeDetailsResponse = {
 };
 
 function parentRow(): HTMLElement {
-  // The row names its artifact twice (ID and title); either text finds the row.
   const row = screen
     .getAllByText("Parent")[0]
     ?.closest<HTMLElement>("[data-grid-row]");
@@ -81,7 +79,6 @@ describe("ProjectArtifactList child page loading (ISS-12929 726-F5/F6)", () => {
     batch.queries.mockImplementation((_projectId, parentIds: string[]) =>
       parentIds.map(() => ({ isError: true, refetch }))
     );
-    mocks.flagEnabled = true;
     mocks.realView = true;
     const navigation = mount("group=none", PARTIAL_PARENT_TREE);
 
@@ -104,12 +101,13 @@ describe("ProjectArtifactList child page loading (ISS-12929 726-F5/F6)", () => {
     expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it("asks for no child page while every parent is closed", () => {
-    mocks.flagEnabled = true;
+  it("ISS-13631 asks for a closed parent's remaining child pages so project counts cover them", () => {
     mocks.realView = true;
     mount("group=none", PARTIAL_PARENT_TREE);
 
-    expect(batch.queries).not.toHaveBeenCalled();
+    expect(batch.queries).toHaveBeenLastCalledWith(expect.any(String), [
+      firstId,
+    ]);
     expect(
       within(parentRow()).queryByRole("button", {
         name: PROJECT_ARTIFACT_LIST_RETRY_LABEL,

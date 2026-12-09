@@ -44,8 +44,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-/** The three real `size` values — only `default` (this story's own implicit
- * render) was ever shown before; `sm` and `lg` had no story of their own. */
 export const Sizes: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -58,13 +56,6 @@ export const Sizes: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/**
- * `interactive` on its own, as the real "keyboard-reachable trigger" pattern
- * this prop exists for (`resolution-badge.tsx`): a plain `<span>` chip is not
- * focusable by default, so a chip that opens a tooltip pairs `interactive`
- * with `tabIndex={0}` to put it in the tab order and give it a visible focus
- * ring. Tab to it to see the ring; without `interactive` it would not appear.
- */
 export const Interactive: Story = {
   args: {
     interactive: true,

@@ -26,7 +26,6 @@ export const GET = withAnyAuth<
       const detail = await agentComponentsService.getDetailForOrg(
         user.organizationId,
         slug,
-        { userId: user.id, clerkUserId: user.clerkId },
         { invocationCursor: query.cursor }
       );
       if (!detail) {

@@ -25,7 +25,6 @@ import { useCurrentUser } from "@repo/app/users/hooks/use-users";
 
 type OrgPolicyToggleCardProperties = {
   isAdmin: boolean;
-  /** Which optional org policy field this card reads and writes. */
   field: OrgPolicyField;
   title: string;
   description: string;
@@ -38,29 +37,6 @@ type OrganizationQuery = ReturnType<typeof useOrganization>;
 
 type UpdateOrganizationMutation = ReturnType<typeof useUpdateOrganization>;
 
-/**
- * Data container for the org privacy toggles that ride the optional
- * session-sync/search policy contract (ISS-4624, follow-up to #4070).
- *
- * ISS-4668 split this in two: the presentational cards live in
- * `@repo/app/settings/components/org-policy-toggle-card` (prop-driven, with
- * co-located stories for every state), and this wrapper owns the queries,
- * the mutation, and the choice of which card to render.
- *
- * The policy fields are OPTIONAL on the wire because a new app can be live
- * against a previous API that strips them. This container therefore
- * distinguishes three things that are easy to conflate and that the earlier
- * per-card implementations did conflate:
- *
- * 1. loading — the org query hasn't produced data yet;
- * 2. unknown — the query settled but the server sent no value for this field,
- *    so the app genuinely does not know the setting;
- * 3. a real `true`/`false` the server reported.
- *
- * It also refuses to call a save successful on a 200 alone: either the response
- * or the follow-up read has to show the value that was requested, otherwise the
- * write was silently dropped by a previous-generation API and the card says so.
- */
 export function OrgPolicyToggleCard({
   isAdmin,
   field,
@@ -107,9 +83,6 @@ export function OrgPolicyToggleCard({
     );
   }
 
-  // The user settled without an organization, so the org query never runs and
-  // never will. That is a settled unknown, not a load in progress — spinning
-  // forever here would be its own lie.
   if (!currentOrganizationId) {
     return (
       <OrgPolicyUnavailableState
@@ -122,9 +95,6 @@ export function OrgPolicyToggleCard({
 
   const organization = organizationQuery.data;
   if (!organization) {
-    // The org query settled without data (e.g. a paused/offline fetch) but is
-    // still expected to produce some. Hold the loading card rather than
-    // returning null and vanishing the setting off the tab.
     return <OrgPolicyLoadingState title={title} />;
   }
 
@@ -138,11 +108,6 @@ export function OrgPolicyToggleCard({
     updateOrganization,
   });
 
-  // A save can fail into the unavailable state: the toggle rendered from cached
-  // data, the PUT + invalidated GET hit an older API, and the GET now omits the
-  // field. Without carrying the outcome across, the editable card is replaced
-  // before it can show the NotConfirmed alert and the admin never learns the
-  // requested write was dropped. So the unavailable card keeps the alert.
   if (state === OrgPolicyFieldState.Unavailable) {
     return (
       <OrgPolicyUnavailableState
@@ -172,21 +137,6 @@ export function OrgPolicyToggleCard({
   );
 }
 
-/**
- * Resolve everything the card needs to know about the last save for one field,
- * scoped to THIS org, so the editable card and the unavailable card agree.
- *
- * Only trust the mutation observer when its variables belong to this org:
- * TanStack retains the previous org's variables/data/status across an org
- * switch without a remount, so an unscoped read would let one org's save paint
- * the other org's card as pending, disabled, or stale-warning.
- *
- * `isSaving` holds the switch at the requested value (and keeps the control
- * disabled) for the whole window the live org read hasn't caught up — while the
- * PUT is pending OR a refetch is still running and `current` does not yet
- * reflect the request — not just while the PUT is pending, so the switch never
- * snaps back mid-reread after the echo already confirmed.
- */
 function computeOrgPolicySaveState({
   field,
   organization,
@@ -198,11 +148,6 @@ function computeOrgPolicySaveState({
   organizationQuery: OrganizationQuery;
   updateOrganization: UpdateOrganizationMutation;
 }): OrgPolicySaveState {
-  // Reject only a mutation that is provably a DIFFERENT org's (retained across
-  // an org switch without a remount). A mutation with no variables yet — e.g. a
-  // pending write whose variables the observer hasn't surfaced — can't be
-  // disproven as ours, so it still gates the control rather than leaving the
-  // switch live mid-write.
   const mutationOrgId = updateOrganization.variables?.id;
   const isOwnMutation =
     mutationOrgId === undefined || mutationOrgId === organization.id;

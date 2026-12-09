@@ -102,8 +102,6 @@ describe("clerkService.listUserBrowserSessions", () => {
       offset: 0,
     });
 
-    // null is the honest answer: the provider said nothing, which is not the
-    // same as saying the browser is unknown.
     expect(page.sessions[0].activity).toBeNull();
     expect(page.sessions[0].id).toBe("sess_1");
   });
@@ -131,7 +129,6 @@ describe("clerkService.listUserBrowserSessions", () => {
 
     const { activity } = page.sessions[0];
     expect(activity).toEqual({ city: "Toronto", country: "Canada" });
-    // Omission, not null: an older Desktop build parses a missing key.
     expect(Object.hasOwn(activity ?? {}, "browserName")).toBe(false);
     expect(Object.hasOwn(activity ?? {}, "deviceType")).toBe(false);
   });
@@ -141,8 +138,6 @@ describe("clerkService.listUserBrowserSessions", () => {
       data: [
         clerkRow({
           latestActivity: {
-            // GeoIP answers "" when it cannot place the address. Passing that
-            // through renders an empty location beside a real country.
             city: "",
             country: "Canada",
             browserName: "   ",
@@ -162,8 +157,6 @@ describe("clerkService.listUserBrowserSessions", () => {
     const { activity } = page.sessions[0];
     expect(Object.hasOwn(activity ?? {}, "city")).toBe(false);
     expect(Object.hasOwn(activity ?? {}, "browserName")).toBe(false);
-    // `false` is a measured answer, not a blank one — dropping it would report
-    // every desktop browser as an unknown form factor.
     expect(activity).toEqual({ country: "Canada", isMobile: false });
   });
 

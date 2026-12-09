@@ -2,14 +2,6 @@ import { NumeratorProvider } from "@repo/api/src/types/numerator-provider";
 import { describe, expect, it } from "vitest";
 import { resolveSessionsListPerDollar } from "../sessions-list-per-dollar";
 
-/**
- * ISS-11117 — the Sessions listing's per-dollar arm.
- *
- * Label and figure are asserted TOGETHER in every case: drift between them is
- * the failure this resolver exists to prevent, and either assertion alone would
- * stay green while the other went wrong. Expectations are independent literals,
- * never re-derived from the helper the code reads.
- */
 const LOC_COPY = {
   label: "LOC / $",
   detail: "across sessions in range",
@@ -44,8 +36,6 @@ describe("ISS-11117 Sessions listing per-dollar", () => {
   });
 
   it("renders LOC/$ unchanged, WITH its LOC label, when the field is absent", () => {
-    // AC2, asserted positively: a bare `not.toContain("Pts")` would be
-    // satisfied by a card that rendered nothing at all.
     const resolved = resolveSessionsListPerDollar(
       {},
       { locValue: 42.5, locCopy: LOC_COPY }
@@ -60,9 +50,6 @@ describe("ISS-11117 Sessions listing per-dollar", () => {
   });
 
   it("keeps every LOC string on the arm the basis fold resolved", () => {
-    // The unrecognized-basis arm: a newer server's basis coarsens all four
-    // strings, and this resolver must pass them through rather than re-spell
-    // any of them.
     const coarsened = {
       label: "Efficiency ratio",
       detail: "scope not stated",
@@ -81,8 +68,6 @@ describe("ISS-11117 Sessions listing per-dollar", () => {
   });
 
   it("keeps LOC/$ when the producer sent a non-finite points value", () => {
-    // A wire value the type forbids but JSON does not. Rendering it would put
-    // an em dash under a `Pts / $` heading while a real LOC ratio was available.
     const resolved = resolveSessionsListPerDollar(
       { penseroPointsPerDollar: Number.POSITIVE_INFINITY },
       { locValue: 42.5, locCopy: LOC_COPY }

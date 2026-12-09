@@ -25,9 +25,6 @@ describe("desktopIdentityService.get — resolution", () => {
     installDb();
   });
 
-  // ISS-11449 retired the org session-sync policy. Desktops built before it
-  // still run an org-policy store that keeps a cached `false` when these fields
-  // go absent, so the server sends an explicit allow without reading the column.
   it("sends the retired policy fields as an explicit allow, reading no policy column", async () => {
     mocks.findFirst.mockResolvedValue({
       id: "user-1",
@@ -58,11 +55,6 @@ describe("desktopIdentityService.get — resolution", () => {
   });
 });
 
-// ISS-4898 — the desktop renderer holds an `organizationId` but the web app's
-// artifact routes are org-SLUG-scoped, so the slug rides this payload. It is an
-// additive optional wire field: the AGENTS.md cross-repo rule is that an absent
-// optional value is OMITTED, never serialized as `null`, because an old client
-// must be free to treat "key present" as "usable value".
 describe("desktopIdentityService.get — organizationSlug (ISS-4898)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -118,9 +110,6 @@ describe("desktopIdentityService.get — organizationSlug (ISS-4898)", () => {
 
     const identity = await desktopIdentityService.get("user-3", "org-3");
 
-    // Absence, not `null`: one careless `?? null` here would ship a value a
-    // consumer could interpolate into `/<slug>/issues/...` and produce
-    // `/null/issues/...`. Asserting the KEY is what catches that.
     expect(identity).not.toBeNull();
     expect("organizationSlug" in (identity as object)).toBe(false);
   });
@@ -144,17 +133,12 @@ describe("desktopIdentityService.get — organizationSlug (ISS-4898)", () => {
   });
 });
 
-// ISS-11465 — the workspace-menu logo and avatar. The desktop renderer has no
-// Clerk client, so GET /desktop/identity is the only route they reach it by.
 describe("desktopIdentityService.get — workspace menu images (ISS-11465)", () => {
   beforeEach(() => {
     installDb();
     mocks.getOrganization.mockReset();
   });
 
-  // Unconditional, never the last line of a case: a case that throws between
-  // installing fake timers and restoring them leaks a frozen clock into every
-  // later test in this worker.
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -190,8 +174,6 @@ describe("desktopIdentityService.get — workspace menu images (ISS-11465)", () 
   });
 
   it("OMITS both keys rather than sending null when neither exists", async () => {
-    // The wire contract is omission, not `null` — an old client's passthrough
-    // schema is unaffected and no consumer is handed an empty `src`.
     mocks.findFirst.mockResolvedValue({
       id: "user_1",
       organizationId: "org_1",
@@ -219,8 +201,6 @@ describe("desktopIdentityService.get — workspace menu images (ISS-11465)", () 
   });
 
   it("still returns the identity when Clerk throws", async () => {
-    // A Clerk outage must cost the logo, never the whole identity — otherwise
-    // the desktop loses its name, email and org too.
     mocks.findFirst.mockResolvedValue({
       id: "user_1",
       organizationId: "org_1",
@@ -244,9 +224,6 @@ describe("desktopIdentityService.get — workspace menu images (ISS-11465)", () 
   });
 
   it("gives up on a Clerk that never answers rather than holding the whole identity", async () => {
-    // A SLOW Clerk, not a rejecting one — the `catch` above never sees this
-    // case. The desktop client aborts GET /desktop/identity at 10s, so an
-    // optional logo must never be able to hold the whole identity past that.
     vi.useFakeTimers();
     mocks.findFirst.mockResolvedValue({
       id: "user_1",

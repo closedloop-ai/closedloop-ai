@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { importWithRetry } from "../lazy-with-retry";
 
-// A no-op sleep keeps the retry/backoff logic under test without waiting on
-// real timers.
 const noSleep = () => Promise.resolve();
 
 describe("importWithRetry", () => {
@@ -31,7 +29,6 @@ describe("importWithRetry", () => {
     });
 
     expect(result).toEqual({ default: "loaded" });
-    // 2 failures + 1 success = 3 attempts (the default retry budget).
     expect(factory).toHaveBeenCalledTimes(3);
   });
 
@@ -43,7 +40,6 @@ describe("importWithRetry", () => {
     await expect(
       importWithRetry(factory, { retries: 2, sleep: noSleep })
     ).rejects.toThrow("permanently broken");
-    // retries: 2 → 3 total attempts.
     expect(factory).toHaveBeenCalledTimes(3);
   });
 
@@ -64,7 +60,6 @@ describe("importWithRetry", () => {
       importWithRetry(factory, { retries: 2, baseDelayMs: 100, sleep })
     ).rejects.toThrow("nope");
 
-    // Sleeps only between attempts (not after the final failure): 100, 200.
     expect(sleep).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenNthCalledWith(1, 100);
     expect(sleep).toHaveBeenNthCalledWith(2, 200);

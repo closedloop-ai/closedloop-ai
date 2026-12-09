@@ -4,7 +4,10 @@ import {
   BOARD_SORT_PARITY_ROWS,
   type BoardSortParityAssignee,
 } from "@repo/api/src/project-artifact-board-sort-parity.test-fixtures";
-import { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
+import { ArtifactType } from "@repo/api/src/types/artifact";
+import { BranchStatus } from "@repo/api/src/types/branch";
+import { IssueStatus } from "@repo/api/src/types/document";
+import { GitHubPRState } from "@repo/api/src/types/github";
 import {
   ProjectArtifactBoardGroup,
   ProjectArtifactBoardPageError,
@@ -14,6 +17,10 @@ import {
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  seedBoardRoot,
+  withBoardFixture,
+} from "@/__tests__/support/artifacts/project-artifact-board.test-db";
 import { projectArtifactBoardPageService } from "@/app/artifacts/project-artifact-board-page-service";
 import { BoardStatusEvidence } from "@/app/artifacts/project-artifact-board-roots";
 import {
@@ -25,16 +32,8 @@ import {
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-// The board read opens its own RepeatableRead transaction, so its rows must be
-// committed rather than held in an ambient rollback transaction.
 const organizations = createCommittedTestOrganizationTracker();
 
-/**
- * ISS-12929 (724-F5): the database half of the board sort parity. Each case's
- * expected order is the one the project table's own comparators give
- * (`packages/app/projects/lib/__tests__/project-artifact-board-sort-parity.test.ts`).
- * Read in pages of two, so the order also holds across cursor continuation.
- */
 describe.skipIf(!hasDatabase)("Project artifact board sort parity", () => {
   afterEach(() => organizations.cleanup());
 
@@ -55,7 +54,7 @@ describe.skipIf(!hasDatabase)("Project artifact board sort parity", () => {
         );
         expect(
           order.map((id) => keyById.get(id)),
-          `${parityCase.by} ${parityCase.direction} ${parityCase.statusOrdering}`
+          `${parityCase.by} ${parityCase.direction}`
         ).toEqual(parityCase.expected);
       }
 
@@ -64,12 +63,111 @@ describe.skipIf(!hasDatabase)("Project artifact board sort parity", () => {
         {
           by: ProjectArtifactBoardSort.StackRank,
           direction: ProjectArtifactBoardSortDirection.Desc,
-          statusOrdering: ArtifactSectionOrdering.Vocabulary,
         }
       );
       expect(unsorted.map((id) => keyById.get(id))).toEqual(
         BOARD_SORT_PARITY_ROWS.map((row) => row.key)
       );
+    });
+  });
+
+  it("orders observed Branch statuses by visible label across page boundaries", async () => {
+    await withBoardFixture(organizations, async (fixture) => {
+      const branch = (name: string, status: BranchStatus, sortOrder: number) =>
+        seedBoardRoot(fixture, {
+          name,
+          status,
+          sortOrder,
+          type: ArtifactType.Branch,
+        });
+      const draft = await branch("Draft PR", BranchStatus.Open, 5);
+      const open = await branch("Open Branch", BranchStatus.Open, 2);
+      const review = await branch("Stored review", BranchStatus.Review, 3);
+      const blocked = await branch("Stored blocked", BranchStatus.Blocked, 4);
+      const merged = await branch("Merged PR", BranchStatus.Open, 0);
+      const closed = await branch("Closed PR", BranchStatus.Open, 1);
+      const document = await seedBoardRoot(fixture, {
+        name: "Todo issue",
+        status: IssueStatus.Todo,
+        sortOrder: 6,
+      });
+      const observedAt = new Date("2026-11-03T12:00:00.000Z");
+      await withDb(async (db) => {
+        await db.branchDetail.createMany({
+          data: [
+            {
+              artifactId: draft,
+              organizationId: fixture.organizationId,
+              repositoryFullName: "closedloop-ai/closedloop-ai",
+              branchName: "draft-pr",
+            },
+            {
+              artifactId: merged,
+              organizationId: fixture.organizationId,
+              repositoryFullName: "closedloop-ai/closedloop-ai",
+              branchName: "merged-pr",
+            },
+            {
+              artifactId: closed,
+              organizationId: fixture.organizationId,
+              repositoryFullName: "closedloop-ai/closedloop-ai",
+              branchName: "closed-pr",
+            },
+          ],
+        });
+        await db.pullRequestDetail.createMany({
+          data: [
+            {
+              organizationId: fixture.organizationId,
+              branchArtifactId: draft,
+              number: 13_625,
+              repositoryFullName: "closedloop-ai/closedloop-ai",
+              prState: GitHubPRState.Open,
+              isDraft: true,
+              lastVerifiedAt: observedAt,
+            },
+            {
+              organizationId: fixture.organizationId,
+              branchArtifactId: merged,
+              number: 13_626,
+              repositoryFullName: "closedloop-ai/closedloop-ai",
+              prState: GitHubPRState.Merged,
+              mergedAt: observedAt,
+              lastVerifiedAt: observedAt,
+            },
+            {
+              organizationId: fixture.organizationId,
+              branchArtifactId: closed,
+              number: 13_627,
+              repositoryFullName: "closedloop-ai/closedloop-ai",
+              prState: GitHubPRState.Closed,
+              closedAt: observedAt,
+              lastVerifiedAt: observedAt,
+            },
+          ],
+        });
+      });
+      const order = await readOrder(
+        {
+          organizationId: fixture.organizationId,
+          projectId: fixture.projectId,
+          viewerId: fixture.userId,
+        },
+        {
+          by: ProjectArtifactBoardSort.Status,
+          direction: ProjectArtifactBoardSortDirection.Asc,
+        },
+        1
+      );
+      expect(order).toEqual([
+        closed,
+        merged,
+        draft,
+        blocked,
+        open,
+        review,
+        document,
+      ]);
     });
   });
 });
@@ -91,7 +189,6 @@ describe.skipIf(!hasDatabase)("Project artifact board sorted cursor", () => {
       };
       const viewerScope = {
         statusEvidence: BoardStatusEvidence.Stored,
-        statusOrdering: ArtifactSectionOrdering.Vocabulary,
         userId: viewer.id,
       };
       const first = await projectArtifactBoardPageService.read(
@@ -170,8 +267,6 @@ async function seededAssignee(
     db.user.update({
       where: { id: user.id },
       data: {
-        // Unique across runs, so the address is tagged after its local part,
-        // which keeps it sorting where the fixture's address sorts.
         email: assignee.email.replace("@", `+${organizationId}@`),
         firstName: assignee.firstName,
         lastName: assignee.lastName,
@@ -187,8 +282,8 @@ async function readOrder(
   sort: {
     by: ProjectArtifactBoardSort;
     direction: ProjectArtifactBoardSortDirection;
-    statusOrdering: ArtifactSectionOrdering;
-  }
+  },
+  pageSize = 2
 ) {
   const ids: string[] = [];
   let cursor: string | undefined;
@@ -199,13 +294,12 @@ async function readOrder(
       {
         ...(cursor ? { cursor } : {}),
         groupBy: ProjectArtifactBoardGroup.None,
-        pageSize: 2,
+        pageSize,
         sortBy: sort.by,
         sortDir: sort.direction,
       },
       {
         statusEvidence: BoardStatusEvidence.Stored,
-        statusOrdering: sort.statusOrdering,
         userId: scope.viewerId,
       }
     );

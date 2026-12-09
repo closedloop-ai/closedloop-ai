@@ -41,18 +41,8 @@ export type Column<T> = {
   className?: string;
 };
 
-/**
- * Opt-in constant/empty column collapse (FEA-3968). When supplied, the table
- * drops any column whose value is constant or empty across the rows *currently
- * on the visible page* — the same rendered-rows scope the `GridTable` callers
- * use, so paging can't be decided by rows the user can't see. The active sort
- * column is always kept: sorting runs before pagination, so dropping the header
- * that reverses the sort would strand the user with no way back.
- */
 export type DataTableCollapse<T> = {
-  /** Per-cell stable-key extractor; keyed by the column's `key` as a string. */
   getKey: CollapseKeyExtractor<T>;
-  /** Forwarded to the shared helper (e.g. `collapseEmptyColumns: false`). */
   options?: CollapseColumnsOptions;
 };
 
@@ -99,10 +89,6 @@ type DataTableProps<T> = {
   pageSizeOptions?: number[];
   onPageSizeChange?: (pageSize: number) => void;
   emptyMessage?: string;
-  /**
-   * FEA-3968: opt in to constant/empty column collapse over the visible page.
-   * Off by default, so an existing table keeps every column.
-   */
   collapse?: DataTableCollapse<T>;
 };
 
@@ -129,17 +115,14 @@ export function DataTable<T extends { id: string }>({
   const [page, setPage] = React.useState(1);
   const [internalPageSize, setInternalPageSize] =
     React.useState(initialPageSize);
-  // Keep internal state in sync when parent controls the value
   const pageSize = onPageSizeChange ? initialPageSize : internalPageSize;
   const setPageSize = onPageSizeChange
     ? (size: number) => onPageSizeChange(size)
     : setInternalPageSize;
 
-  // Filter data
   const filteredData = React.useMemo(() => {
     let result = [...data];
 
-    // Apply search
     if (search && searchKey) {
       const searchLower = search.toLowerCase();
       result = result.filter((item) => {
@@ -151,7 +134,6 @@ export function DataTable<T extends { id: string }>({
       });
     }
 
-    // Apply filter
     if (filter !== "all" && filterKey) {
       result = result.filter((item) => {
         const value = item[filterKey];
@@ -159,7 +141,6 @@ export function DataTable<T extends { id: string }>({
       });
     }
 
-    // Apply sort
     if (sort) {
       const [sortKey, sortDir] = sort.split(":");
       result.sort((a, b) => {
@@ -189,21 +170,14 @@ export function DataTable<T extends { id: string }>({
     return result;
   }, [data, search, searchKey, filter, filterKey, sort]);
 
-  // Paginate
   const totalPages = Math.ceil(filteredData.length / pageSize);
   const paginatedData = filteredData.slice(
     (page - 1) * pageSize,
     page * pageSize
   );
 
-  // Parse current sort into key and direction
   const [sortKey, sortDir] = sort ? sort.split(":") : [null, null];
 
-  // FEA-3968: opt-in constant/empty column collapse over the VISIBLE page
-  // (`paginatedData`) — the same rendered-rows scope the GridTable callers use,
-  // so a column isn't kept or dropped by rows the user can't see. The active
-  // sort column is always kept so its header (which reverses the sort) can never
-  // vanish. Used for both the header and the body so they stay aligned.
   const visibleColumns = React.useMemo(() => {
     if (!collapse) {
       return columns;
@@ -220,8 +194,6 @@ export function DataTable<T extends { id: string }>({
     );
   }, [collapse, columns, paginatedData, sortKey]);
 
-  // Hide the sortOptions dropdown when any column has sortable headers,
-  // since column-header clicks and the dropdown share the same sort state.
   const hasColumnSort = columns.some((c) => c.sortable);
 
   const handleColumnSort = (columnKey: string) => {
@@ -232,14 +204,12 @@ export function DataTable<T extends { id: string }>({
     }
   };
 
-  // Reset page when filters change
   React.useEffect(() => {
     setPage(1);
   }, [search, filter, sort, pageSize]);
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
       <div className="flex items-center gap-4">
         {searchKey && (
           <div className="relative flex-1 max-w-sm">
@@ -294,7 +264,6 @@ export function DataTable<T extends { id: string }>({
         </div>
       </div>
 
-      {/* Table */}
       <div className="rounded-md border">
         <Table>
           <TableHeader>
@@ -389,7 +358,6 @@ export function DataTable<T extends { id: string }>({
         </Table>
       </div>
 
-      {/* Pagination */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <p className="text-sm text-muted-foreground">

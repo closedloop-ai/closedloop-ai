@@ -193,8 +193,6 @@ describe("emitSinglePrioritySideEffects (ISS-10332, PLN-2086 Milestone 2)", () =
         ],
       }
     );
-    // The write itself still re-projects on both paths. The receipt is no
-    // longer emitted here at all (ISS-10993) — see the describe below.
     expect(mocks.updatePriorityAfterCommit).toHaveBeenCalledTimes(2);
   });
 
@@ -255,11 +253,6 @@ describe("emitSinglePrioritySideEffects (ISS-10332, PLN-2086 Milestone 2)", () =
   });
 });
 
-/**
- * ISS-10993 — the receipt half, at its new owner: it runs inside the priority
- * write's own transaction and REJECTS on failure, so the write rolls back with
- * it rather than committing a change the feed will never show.
- */
 describe("captureSinglePriorityActivity", () => {
   it("records the transition on the caller's transaction, through the bulk shape", async () => {
     await captureSinglePriorityActivity(PRIORITY_TX, {
@@ -382,5 +375,4 @@ describe("emitSinglePriorityRefusalAnalytics", () => {
   });
 });
 
-/** Stands in for the priority write's transaction client. */
 const PRIORITY_TX = { __brand: "priority-tx" } as never;

@@ -5,6 +5,7 @@ import type {
   DesktopPopSigningRequest,
 } from "../src/main/auth/desktop-pop.js";
 import {
+  exchangeDesktopSession,
   refreshDesktopSession,
   revokeDesktopSession,
 } from "../src/main/session/desktop-session-client.js";
@@ -60,10 +61,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-// The transport (`postSignedDesktopSession`) — PoP signing, fetch, status→error
-// mapping, and token parsing — is shared by every `/desktop/session/*` call and
-// the `/desktop/authorize/token` redeem. `refreshDesktopSession` is the live
-// representative used here to exercise that shared behavior.
 test("a desktop session POST fails closed when the PoP signer returns null", async () => {
   const fetcher = fetchStub(jsonResponse(SAMPLE_TOKENS));
   const result = await refreshDesktopSession({
@@ -79,9 +76,6 @@ test("a desktop session POST fails closed when the PoP signer returns null", asy
 });
 
 test("a desktop session POST maps shared contract error statuses", async () => {
-  // `mapErrorResponse` is endpoint-agnostic, so these status→error mappings hold
-  // for refresh, revoke, and the authorize-token redeem alike. (401 / 429 / 5xx
-  // are covered by the dedicated refresh cases below.)
   const cases: Array<{
     status: number;
     body: unknown;
@@ -188,8 +182,6 @@ test("refreshDesktopSession maps a 401 to a non-retryable invalid error", async 
 });
 
 test("refreshDesktopSession maps a 429 with no contract hint to a retryable error", async () => {
-  // Edge infra (rate limiter / WAF) can return 429 even though the desktop
-  // routes never do; it must stay retryable so a valid session is not wiped.
   const pop = popSignerStub();
   const fetcher = fetchStub(jsonResponse({ message: "rate limited" }, 429));
   const result = await refreshDesktopSession({
@@ -204,10 +196,6 @@ test("refreshDesktopSession maps a 429 with no contract hint to a retryable erro
 });
 
 test("refreshDesktopSession maps an unexpected 5xx to a retryable unavailable error, not invalid", async () => {
-  // A 5xx the desktop routes never emit (upstream/edge failure) must NOT be
-  // conflated with a 401-style credential invalidation — otherwise the
-  // authorize-code redeem would surface a transient server error to the user as
-  // an expired code on a flow that is actually retryable.
   const pop = popSignerStub();
   const fetcher = fetchStub(jsonResponse({ message: "bad gateway" }, 502));
   const result = await refreshDesktopSession({
@@ -295,4 +283,43 @@ test("a 200 with a non-JSON body maps to invalid, not a crash", async () => {
   assert.equal(result.ok, false);
   assert.equal(!result.ok && result.error, "invalid");
   assert.equal(!result.ok && result.retryable, false);
+});
+
+test("exchangeDesktopSession signs the exchange path and returns the tokens", async () => {
+  const fetcher = fetchStub(jsonResponse(SAMPLE_TOKENS));
+  const pop = popSignerStub();
+
+  const result = await exchangeDesktopSession({
+    apiOrigin: API_ORIGIN,
+    deviceSessionId: "device-session-1",
+    deviceSessionSecret: "device-secret",
+    popSigner: pop.signer,
+    fetchImpl: fetcher.fetchImpl,
+  });
+
+  assert.deepEqual(result, { ok: true, value: SAMPLE_TOKENS });
+  assert.deepEqual(pop.calls, [
+    { method: "POST", pathname: "/desktop/session/exchange" },
+  ]);
+  assert.equal(fetcher.calls[0]?.url, `${API_ORIGIN}/desktop/session/exchange`);
+  assert.deepEqual(JSON.parse(String(fetcher.calls[0]?.init.body)), {
+    deviceSessionId: "device-session-1",
+    deviceSessionSecret: "device-secret",
+  });
+});
+
+test("exchangeDesktopSession maps an already-consumed approval", async () => {
+  const result = await exchangeDesktopSession({
+    apiOrigin: API_ORIGIN,
+    deviceSessionId: "device-session-1",
+    deviceSessionSecret: "device-secret",
+    popSigner: popSignerStub().signer,
+    fetchImpl: fetchStub(jsonResponse({}, 409)).fetchImpl,
+  });
+
+  assert.deepEqual(result, {
+    ok: false,
+    error: "already_used",
+    retryable: false,
+  });
 });

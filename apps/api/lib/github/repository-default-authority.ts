@@ -15,7 +15,6 @@ import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
 import { log } from "@repo/observability/log";
 import type { GitHubWebhookObservationContext } from "@/lib/github/github-webhook-observation";
 
-/** Inputs shared by bounded REST and webhook repository authority producers. */
 export type GitHubRepositoryDefaultAuthorityInput = {
   providerRepositoryId: string;
   fullName: string;
@@ -30,11 +29,6 @@ export type GitHubRepositoryDefaultAuthorityInput = {
   eventAt?: Date;
 };
 
-/**
- * Validate one GitHub repository payload into the canonical authority group.
- * Missing defaults remain typed unavailable; malformed values are monitored
- * and never persisted as plausible branch names.
- */
 export function mapGitHubRepositoryDefaultAuthority(
   input: GitHubRepositoryDefaultAuthorityInput
 ): RepositoryDefaultAuthority | undefined {
@@ -71,7 +65,6 @@ export function mapGitHubRepositoryDefaultAuthority(
   return parsed.data;
 }
 
-/** Map repository-bearing webhook payloads with delivery-scoped idempotency. */
 export function mapGitHubWebhookRepositoryDefaultAuthority(
   repository: {
     id: number;
@@ -100,7 +93,6 @@ export function mapGitHubWebhookRepositoryDefaultAuthority(
   });
 }
 
-/** Flatten validated authority into the shared cloud repository columns. */
 export function repositoryDefaultAuthorityPersistenceData(
   authority: RepositoryDefaultAuthority
 ): RepositoryDefaultAuthorityPersistenceData;

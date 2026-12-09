@@ -1,6 +1,5 @@
 const DAY_MS = 86_400_000;
 
-/** Retention is ninety days; allow one minute for request transit at the edge. */
 export function isRetainedReportingWindow(from: Date, to: Date, now: Date) {
   return (
     Number.isFinite(from.getTime()) &&

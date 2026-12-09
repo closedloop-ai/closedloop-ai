@@ -1,18 +1,21 @@
 import { TracingDisabledReason } from "@repo/observability/tracing/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-12056: the S3 keyspace a runtime writes to. Only a preview runtime whose
- * schema carries the vibe marker gets a prefix; nothing else reads the
- * database, and a failed read never degrades to "no prefix".
- */
-
 const mocks = vi.hoisted(() => ({
   withDb: vi.fn(),
   setS3KeyspacePrefixResolver: vi.fn(),
   setPoolTelemetrySink: vi.fn(),
   setSchemaBootstrapHook: vi.fn(),
   initTracing: vi.fn(),
+}));
+
+vi.mock(
+  "@/app/agent-sessions/service/attribution/invalidate-session-allocations",
+  () => ({ registerSessionAllocationInvalidationEnqueuer: vi.fn() })
+);
+
+vi.mock("@/app/integrations/github/issue-sync/runtime", () => ({
+  registerGitHubIssueSyncRuntime: vi.fn(),
 }));
 
 vi.mock("@repo/database", () => ({

@@ -1,6 +1,3 @@
-/**
- * ISS-12552: implementation evidence against a real Postgres.
- */
 import { randomInt } from "node:crypto";
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
@@ -50,7 +47,6 @@ import {
 import { deriveImplementationEvidence } from "./derive-implementation-evidence";
 import { persistSessionOperationEvidence } from "./persist-operation-evidence";
 
-/** PRD-800: the flag is on for every organization not listed here. */
 const flag = vi.hoisted(() => ({ offClerkOrganizationIds: new Set<string>() }));
 vi.mock(
   "@/lib/feature-flags/server-feature-flag-evaluation",
@@ -65,7 +61,6 @@ vi.mock(
   })
 );
 
-/** Implementation rows visible to the signal's transaction when it was emitted. */
 const signalled = vi.hoisted(() => ({ rowsAtSignal: [] as number[] }));
 vi.mock("@/app/branches/branch-detail-signal", async (importOriginal) => {
   const actual =
@@ -342,8 +337,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         fixture.organizationId
       );
 
-      // The session still wrote to the branch: its row stays, with
-      // nothing producing the branch to associate.
       expect(await implementationRows(fixture)).toEqual([
         expect.objectContaining({
           agentSessionId: fixture.writer,
@@ -704,10 +697,6 @@ function implementationRows(fixture: Fixture) {
   );
 }
 
-/**
- * An active installation of the fixture's organization holding one
- * repository, and the pull_request delivery fields that name it.
- */
 async function seedInstallationRepository(
   fixture: Fixture,
   index: number
@@ -749,7 +738,6 @@ async function seedInstallationRepository(
   };
 }
 
-/** A branch with the fixture branch's name in another repository, produced by its issue. */
 async function sameNamedBranch(
   fixture: Fixture,
   repositoryFullName: string
@@ -792,7 +780,6 @@ async function sameNamedBranch(
   });
 }
 
-/** The repository the writer session ran in, as its sync recorded it. */
 async function sessionRepository(
   fixture: Fixture,
   repositoryFullName: string | null
@@ -813,13 +800,14 @@ async function requestKeysByBranch(
   return new Map(
     rows.map((row) => [
       row.targetArtifactId,
-      z.object({ requestKeys: z.unknown() }).loose().parse(row.anchors)
-        .requestKeys,
+      z
+        .object({ requestKeys: z.unknown().optional() })
+        .loose()
+        .parse(row.anchors).requestKeys,
     ])
   );
 }
 
-/** The writer session's link to the fixture branch. */
 async function sessionLinkId(fixture: Fixture): Promise<string> {
   const link = await withDb((db) =>
     db.artifactLink.findFirstOrThrow({
@@ -835,7 +823,6 @@ async function sessionLinkId(fixture: Fixture): Promise<string> {
   return link.id;
 }
 
-/** A document of the given kind that produced the fixture branch. */
 async function producingDocument(
   fixture: Fixture,
   subtype: ArtifactSubtype

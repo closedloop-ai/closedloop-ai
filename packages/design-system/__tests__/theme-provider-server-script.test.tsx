@@ -5,11 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const SCRIPT_OPEN_TAG = /<script\b[^>]*>/g;
 
-/**
- * ISS-12135. The server HTML must keep next-themes' script executable: it is
- * what sets the theme class before first paint. Only the client render types
- * it as a data block (theme-provider-script.test.tsx).
- */
 describe("ThemeProvider server render", () => {
   it("emits the theme script without a non-executable type", () => {
     const html = renderToString(

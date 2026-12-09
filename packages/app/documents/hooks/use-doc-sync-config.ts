@@ -19,13 +19,6 @@ import { getConsistentColor } from "@repo/collaboration/shared/user-colors";
 import { DOC_SYNC_TOKEN_PATH } from "@repo/realtime-contract/protocol";
 import { createElement, useMemo } from "react";
 
-/**
- * The host half of a `DocSyncRoom` (PLN-2189 T-3.1): tokens from
- * `POST /doc-sync/token`, and identity from the same org user list the
- * Liveblocks resolvers read (`createResolveUsers`,
- * `createResolveMentionSuggestions`), and the comment composer's suggestion
- * list and cap for the body mention picker (T-2.8).
- */
 export function useDocSyncConfig(): DocSyncConfig {
   const apiClient = useApiClient();
   const { data: currentUser } = useCurrentUser();
@@ -69,7 +62,6 @@ export function useDocSyncConfig(): DocSyncConfig {
 
 const NO_USERS: [] = [];
 
-/** A caret has no width, so the menu keeps its own. */
 function renderMentionSuggestions(props: DocSyncMentionSuggestionsProps) {
   return createElement(MentionSuggestionList, {
     ...props,

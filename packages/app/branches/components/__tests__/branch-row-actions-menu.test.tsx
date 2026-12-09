@@ -2,6 +2,7 @@ import {
   BranchDataState,
   BranchTagAvailability,
 } from "@repo/api/src/types/branch";
+import { useRowContextMenu } from "@repo/design-system/components/ui/row-context-menu";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,7 +10,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import type { BranchRowActionPolicyInput } from "../../lib/branch-action-policy";
 import { type BranchRow, BranchRowStatus } from "../../lib/branch-row";
-import { BranchRowActionsMenu } from "../branch-row-actions-menu";
+import {
+  type BranchRowMenuProps,
+  branchRowMenuContent,
+} from "../branch-row-actions-menu";
 
 const FORBIDDEN_RE = /issues|docs|agents/i;
 const VIEW_SESSIONS_RE = /view linked sessions/i;
@@ -80,7 +84,27 @@ afterAll(() => {
   }
 });
 
-describe("BranchRowActionsMenu", () => {
+describe("Branch row context menu (PRD-729 items, ISS-14491 right-click)", () => {
+  it("ISS-14491 offers Delete last and fires it when the host can delete", async () => {
+    const user = userEvent.setup();
+    const onDelete = vi.fn();
+    renderMenu({ onDelete });
+
+    await openMenu(user);
+    const items = screen.getAllByRole("menuitem");
+    expect(items.at(-1)).toHaveTextContent("Delete");
+    await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(onDelete).toHaveBeenCalledWith(baseItem);
+  });
+
+  it("ISS-14491 offers no Delete where the host passes no delete", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+
+    await openMenu(user);
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  });
+
   it("preserves the shipped action set when enhanced policy is absent", async () => {
     const user = userEvent.setup();
     renderMenu();
@@ -203,6 +227,7 @@ type RenderMenuOptions = {
   item?: BranchRow;
   navigationAdapter?: ReturnType<typeof createMemoryNavigation>["adapter"];
   onOpenDetail?: (item: BranchRow) => void;
+  onDelete?: (item: BranchRow) => void;
 };
 
 function renderMenu({
@@ -210,25 +235,44 @@ function renderMenu({
   getSessionsHref,
   item = baseItem,
   navigationAdapter,
+  onDelete,
   onOpenDetail,
 }: RenderMenuOptions = {}) {
-  const menu = (
-    <BranchRowActionsMenu
-      actionPolicyInput={actionPolicyInput}
-      getSessionsHref={getSessionsHref}
-      item={item}
-      onOpenDetail={onOpenDetail}
-    />
-  );
   return render(
     <AppCoreStoryProviders navigationAdapter={navigationAdapter}>
-      {menu}
+      <BranchRowWithMenu
+        menuProps={{
+          actionPolicyInput,
+          getSessionsHref,
+          item,
+          onDelete,
+          onOpenDetail,
+        }}
+      />
     </AppCoreStoryProviders>
   );
 }
 
+/** A Branch row carrying the production menu content, as the grids mount it. */
+function BranchRowWithMenu({
+  menuProps,
+}: Readonly<{ menuProps: BranchRowMenuProps }>) {
+  const menu = useRowContextMenu(() => branchRowMenuContent(menuProps));
+  return (
+    <>
+      <div data-testid="branch-row" {...menu.rowProps(menuProps.item)}>
+        {menuProps.item.branchName}
+      </div>
+      {menu.menu}
+    </>
+  );
+}
+
 async function openMenu(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Branch actions" }));
+  await user.pointer({
+    keys: "[MouseRight]",
+    target: screen.getByTestId("branch-row"),
+  });
   await screen.findByRole("menu");
 }
 

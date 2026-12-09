@@ -2,6 +2,7 @@
 
 import type { BranchViewFileDiff } from "@repo/api/src/types/branch-view";
 import { BRANCH_FILE_DIFF_CLASS } from "@repo/api/src/types/desktop-session-replay-pilot";
+import { DetailLoadingSkeleton } from "@repo/app/shared/components/detail-state-shell";
 import { ScrollArea } from "@repo/design-system/components/ui/scroll-area";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { useTheme } from "next-themes";
@@ -10,6 +11,7 @@ import ReactDiffViewer, {
   DiffMethod,
   type ReactDiffViewerProps,
 } from "react-diff-viewer-continued";
+import { BRANCH_FILE_DIFF_LOADING_LABEL } from "../../lib/branches-list-loading-labels";
 import { branchDiffViewerStyles } from "./branch-diff-viewer-theme";
 
 export type BranchFileDiffViewerProps = {
@@ -25,11 +27,6 @@ export type BranchFileDiffViewerProps = {
   viewerProps?: Partial<ReactDiffViewerProps>;
 };
 
-/**
- * Shared branch file-diff renderer used by the web branch review surface and
- * the desktop branch detail file list. It owns the common loading, error,
- * binary, and text-diff states so both surfaces render the same diff semantics.
- */
 export function BranchFileDiffViewer({
   binaryFallback,
   className,
@@ -51,10 +48,22 @@ export function BranchFileDiffViewer({
       return loadingFallback;
     }
     return (
-      <div className={className ?? "grid gap-2 p-3 sm:grid-cols-2"}>
-        <Skeleton className="h-28" />
-        <Skeleton className="h-28" />
-      </div>
+      <DetailLoadingSkeleton
+        className={className ?? "grid gap-2 p-3 sm:grid-cols-2"}
+        label={BRANCH_FILE_DIFF_LOADING_LABEL}
+      >
+        {DIFF_SIDE_IDS.map((side) => (
+          <div className="flex flex-col gap-2" key={side}>
+            {DIFF_LINE_WIDTHS.map((width, index) => (
+              <Skeleton
+                className={`h-3 ${width}`}
+                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed placeholder list
+                key={index}
+              />
+            ))}
+          </div>
+        ))}
+      </DetailLoadingSkeleton>
     );
   }
 
@@ -108,11 +117,6 @@ export function BranchFileDiffViewer({
   );
 }
 
-/**
- * Keeps desktop/tablet diffs side-by-side while switching narrow branch-detail
- * previews to a unified diff so code content remains readable without clipped
- * half-width columns.
- */
 function useResponsiveDiffSplitView() {
   const [splitView, setSplitView] = useState(true);
 
@@ -132,3 +136,6 @@ function useResponsiveDiffSplitView() {
 }
 
 const NARROW_DIFF_MEDIA_QUERY = "(max-width: 640px)";
+
+const DIFF_SIDE_IDS = ["before", "after"];
+const DIFF_LINE_WIDTHS = ["w-3/4", "w-1/2", "w-5/6", "w-2/3", "w-1/3"];

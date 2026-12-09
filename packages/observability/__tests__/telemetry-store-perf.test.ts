@@ -1,22 +1,3 @@
-/**
- * @file telemetry-store-perf.test.ts
- * @description ISS-6339 — the `storePerf` and `migrationStep` diagnostics must
- * survive `desktopTelemetryEventSchema`, the wire validator every desktop
- * telemetry event crosses.
- *
- * Two distinct failure shapes are pinned here, and they are not the same bug:
- *
- *  1. The top-level diagnostics object STRIPS unknown keys, so a field the
- *     desktop emits and this schema does not mirror vanishes in silence — the
- *     dashboard is simply empty and nothing errors.
- *  2. A bounded field's `z.enum` REJECTS an unmirrored member, and that failure
- *     is not scoped to the field: the whole event is dropped. A single new
- *     statement family known only to the producer would therefore take every
- *     store-performance sample with it.
- *
- * The producer-side suite stops at the emitter, so without this nothing pins
- * either boundary.
- */
 import { describe, expect, it } from "vitest";
 import { desktopTelemetryEventSchema } from "../telemetry/schema";
 import {
@@ -25,7 +6,6 @@ import {
 } from "../telemetry/store-integrity";
 import { TelemetryCategory } from "../telemetry/telemetry-category";
 
-/** A sample shaped exactly as `reportStorePerfSample` emits it. */
 const VALID_STORE_PERF = {
   windowMs: 1_800_000,
   slowQueryThresholdMs: 100,
@@ -83,8 +63,6 @@ describe("storePerf diagnostics wire schema (ISS-6339)", () => {
     expect(parsed.success && parsed.data.category).toBe(
       TelemetryCategory.StorePerfSample
     );
-    // Deep-equal, not a field spot-check: a stripped key is the failure mode,
-    // and asserting only the fields someone remembered is how it stays hidden.
     expect(parsedStorePerf(VALID_STORE_PERF)).toEqual(VALID_STORE_PERF);
   });
 
@@ -94,7 +72,6 @@ describe("storePerf diagnostics wire schema (ISS-6339)", () => {
     expect(walSizeBytes).toBeGreaterThan(0);
     const parsed = parsedStorePerf(withoutSizes);
     expect(parsed).toEqual(withoutSizes);
-    // OMITTED, never coerced to 0 — a zero here would read as an empty store.
     expect(parsed && "dbSizeBytes" in parsed).toBe(false);
     expect(parsed && "walSizeBytes" in parsed).toBe(false);
   });
@@ -121,20 +98,10 @@ describe("storePerf diagnostics wire schema (ISS-6339)", () => {
         TelemetryCategory.StorePerfSample
       )
     );
-    // Not "the family field was dropped" — the entire event fails to parse.
-    // This is the consequence `no-unmirrored-desktop-telemetry-enum` exists to
-    // stop, asserted rather than described.
     expect(parsed.success).toBe(false);
   });
 
   it("rejects a family row that reports zero statements", () => {
-    // A family that ran nothing is omitted by the producer entirely. A zero row
-    // here means the producer materialized the row before it counted anything,
-    // which would dilute every rate computed over `families`.
-    //
-    // The positive control is load-bearing: `undefined` is also what a REMOVED
-    // `storePerf` field returns, so without it this case would stay green while
-    // the schema knew nothing about the payload at all.
     expect(parsedStorePerf(VALID_STORE_PERF)).toBeDefined();
     expect(
       parsedStorePerf({

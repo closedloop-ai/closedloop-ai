@@ -9,13 +9,6 @@ import { desktopClientAttributionHeaders } from "../util/desktop-client-attribut
 export const ONBOARDING_STATUS_PATH = "/onboarding";
 export const ONBOARDING_WIZARD_PATH = "/onboarding";
 
-/**
- * Wall-clock budget for the status GET, sized to match the sibling desktop API
- * client (`src/main/auth/managed-key-provision.ts`). Without it a wedged cloud API leaves the
- * promise pending forever: the `try`/`catch` below only covers a THROW, never a
- * HANG, so `resolveOnboardingPopupDecision`'s fail-open branch would be
- * unreachable in exactly the situation it was written for.
- */
 const REQUEST_TIMEOUT_MS = 10_000;
 
 const onboardingStatusSchema = z.object({
@@ -39,23 +32,10 @@ export type OnboardingStatusFailureReason =
 export type FetchOnboardingStatusOptions = {
   apiOrigin: string;
   apiKey: string;
-  /**
-   * Overrides {@link REQUEST_TIMEOUT_MS}. Unlike `fetchJsonAndParse`'s
-   * same-named option, omitting it does NOT leave the request unbounded — the
-   * default applies, because a hang here silently swallows the reminder.
-   */
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 };
 
-/**
- * Calls GET /onboarding on the cloud API and returns the desktop-relevant
- * `wizardCompleted` flag. Validates the response shape with Zod.
- *
- * The request is bounded by an `AbortSignal.timeout`, which also aborts the
- * response body read, so every outcome — including a hung API — settles as
- * either `ok` or `failed` rather than leaving the caller awaiting forever.
- */
 export async function fetchOnboardingStatus(
   options: FetchOnboardingStatusOptions
 ): Promise<OnboardingStatusFetchResult> {
@@ -86,10 +66,6 @@ export async function fetchOnboardingStatus(
   try {
     body = await response.json();
   } catch (error) {
-    // The same signal aborts the RESPONSE BODY read, so a server that answers
-    // headers and then stalls rejects here rather than in the fetch `catch`
-    // above. Record it: otherwise a client-side timeout falls through to
-    // `invalid_response` and blames the server for a body it never sent.
     bodyReadTimedOut = isAbortTimeoutError(error);
     body = null;
   }
@@ -130,22 +106,11 @@ export async function fetchOnboardingStatus(
 export type OnboardingPopupDecision = "skip" | "suppress" | "show";
 
 export type ResolveOnboardingPopupDecisionInput = {
-  /** Has the user completed local desktop setup (onboarding + sandbox + API key)? */
   setupComplete: boolean;
-  /** Persisted permanent-dismiss flag from SettingsStore. */
   dismissedPermanent: boolean;
-  /**
-   * Result of fetchOnboardingStatus. Omit when setup is incomplete or the user
-   * has already permanently dismissed — the decision will short-circuit to "skip".
-   */
   statusResult?: OnboardingStatusFetchResult;
 };
 
-/**
- * Pure decision function for what to do with the onboarding reminder popup on
- * launch. Fails open: when the status fetch fails, still show the reminder so
- * the user is nudged.
- */
 export function resolveOnboardingPopupDecision(
   input: ResolveOnboardingPopupDecisionInput
 ): OnboardingPopupDecision {

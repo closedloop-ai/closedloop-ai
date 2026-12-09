@@ -7,7 +7,6 @@ const JSX_SOURCE = /\.[jt]sx$/;
 const DEPENDENCY_DIRECTORY = /node_modules/;
 const TURBOPACK_PATTERNS = ["*.tsx", "*.jsx"];
 
-/** Installs the click-label provenance loader in both Next compilers. */
 export function withTrustedLabels(nextConfig) {
   const previousWebpack = nextConfig.webpack;
   const rules = { ...nextConfig.turbopack?.rules };
@@ -31,9 +30,7 @@ export function withTrustedLabels(nextConfig) {
   };
 }
 
-// Our loader goes first in an existing rule, as `enforce: "pre"` places it in
 // webpack. That rule's own condition is kept, never narrowed: the transform
-// already skips dependency files itself.
 function withLabelLoader(existing, pattern) {
   if (existing === undefined) {
     return { loaders: [LOADER], condition: { not: "foreign" } };

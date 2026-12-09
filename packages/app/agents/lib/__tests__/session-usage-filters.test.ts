@@ -15,9 +15,6 @@ const EMPTY_FACETS = {
 };
 
 describe("buildSessionSummaryUsageFilters", () => {
-  // FEA-4177 dedupe: on the no-facet / all-quality path the summary usage read
-  // must describe the SAME scope as the facet-option read so React Query hashes
-  // them to one key and issues a single request.
   it("normalizes the no-facet all-quality scope to the facet-option scope", () => {
     const summary = buildSessionSummaryUsageFilters({
       endDate: "2026-07-30T23:59:59.999Z",
@@ -27,8 +24,6 @@ describe("buildSessionSummaryUsageFilters", () => {
       ...EMPTY_FACETS,
     });
 
-    // Deep-equals the facet-option read's bounded scope — no empty facet arrays
-    // or default-quality param — so the two share one cache entry.
     expect(summary).toEqual({
       endDate: "2026-07-30T23:59:59.999Z",
       startDate: "2026-07-01T00:00:00.000Z",

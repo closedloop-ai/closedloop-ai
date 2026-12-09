@@ -9,20 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-6384 — the `date` variant. Its whole reason to exist is that it must NOT
- * be an `<input type="date">`, and that a popover cancels through a completely
- * different mechanism than the text branch's `cancelingRef` while owing the
- * reader the same promise. Every case below pins one of those two.
- */
 describe("InlineScalarCell (date)", () => {
-  // The calendar takes `selected` but no `defaultMonth`, so it opens on the
-  // CURRENT month rather than the selected value's. The day cells the cases
-  // below click are therefore only the dates they name while the wall clock
-  // sits in August 2026 — unpinned, this block went red on 2026-09-01 asserting
-  // 2026-08-20 against a September grid, and the toggle-to-clear case clicked
-  // an unselected day and committed instead. Midday UTC keeps the local date on
-  // the 17th in every zone the suite runs in (UTC in CI, Chicago locally).
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-08-17T12:00:00Z"));
@@ -42,14 +29,10 @@ describe("InlineScalarCell (date)", () => {
       />
     );
 
-    // The point of the variant: a browser-native calendar is untokenized and
-    // unreachable by the design system, so there must be no date input at all.
     expect(container.querySelector('input[type="date"]')).toBeNull();
     const trigger = screen.getByRole("button", {
       name: "Due date: Aug 17, 2026",
     });
-    // Radix marks the trigger as a disclosure; a control that opens a calendar
-    // and does not say so is unusable from a screen reader.
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -69,9 +52,6 @@ describe("InlineScalarCell (date)", () => {
     });
     fireEvent.click(trigger);
     await screen.findByRole("dialog");
-    // The popover's cancel path. The text branch needs `cancelingRef` because
-    // Escape blurs THROUGH the commit; here the calendar simply closes, and
-    // nothing may be written on the way out.
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",
     });
@@ -102,8 +82,6 @@ describe("InlineScalarCell (date)", () => {
     fireEvent.click(dayCell(await screen.findByRole("dialog"), "20"));
 
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
-    // `2026-08-20`, not `2026-08-19` — a UTC parse would move a due date a day
-    // west of Greenwich.
     expect(onCommit).toHaveBeenCalledWith("2026-08-20");
   });
 
@@ -121,16 +99,10 @@ describe("InlineScalarCell (date)", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Due date: Aug 17, 2026" })
     );
-    // The picker's single-mode TOGGLE. This is what `DueDateCell` does on this
-    // same popover today, and adopting the shared cell must not quietly
-    // suppress it — a same-value guard here would have, by turning the one way
-    // to clear a date from the calendar into a no-op.
     fireEvent.click(dayCell(await screen.findByRole("dialog"), "17"));
 
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
     expect(onCommit).toHaveBeenCalledWith("");
-    // Cleared means the cell offers to set one again, not that it keeps showing
-    // the date it just dropped.
     expect(
       await screen.findByRole("button", { name: "Set Due date" })
     ).toBeInTheDocument();
@@ -362,24 +334,8 @@ describe("InlineScalarCell (date)", () => {
   });
 });
 
-/**
- * ISS-8296 (davetho review): the month the picker OPENS on, pinned.
- *
- * `DatePickerPopover` passed `selected` and no `defaultMonth`, and
- * react-day-picker resolves the shown month as `month ?? defaultMonth ?? today`
- * — never from `selected`. The cases above could not see it: they select in
- * August and assert an August result, which is satisfied either way for as long
- * as the wall clock also sits in August. That is not a test, it is a
- * coincidence with an expiry date, and it expired on its own at 2026-09-01 UTC
- * with no code change.
- *
- * So this pins a "today" in a DIFFERENT month from the value, which is the only
- * arrangement where the two candidate anchors disagree.
- */
 describe("InlineScalarCell (date) — the month the picker opens on", () => {
   afterEach(() => {
-    // Unconditional, never the last line of the case: an assertion that throws
-    // above would otherwise leak a frozen clock into every later test here.
     vi.useRealTimers();
   });
 
@@ -405,23 +361,12 @@ describe("InlineScalarCell (date) — the month the picker opens on", () => {
     expect(within(dialog).getByText("August 2026")).toBeInTheDocument();
     expect(within(dialog).queryByText("November 2026")).not.toBeInTheDocument();
 
-    // The consequence, not just the heading: anchored on November, "20" is a
-    // November day and this commits `2026-11-20` — a due date moved a quarter.
     fireEvent.click(dayCell(dialog, "20"));
 
     await waitFor(() => expect(onCommit).toHaveBeenCalledWith("2026-08-20"));
   });
 });
 
-/**
- * The day button for a day-of-month, inside an open picker.
- *
- * Deliberately a TEXT query and not `getByRole("gridcell", { name })`: the role
- * query computes an accessible name for all ~42 cells of the month grid, which
- * on this tree takes long enough to blow the runner's default per-test clock
- * before the click ever happens. Scoped to the dialog so a day number cannot
- * match the cell value behind the popover.
- */
 function dayCell(dialog: HTMLElement, dayOfMonth: string): HTMLElement {
   return within(dialog).getByText(dayOfMonth);
 }

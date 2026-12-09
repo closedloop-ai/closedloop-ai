@@ -17,13 +17,6 @@ import {
 import { agentSessionKeys } from "../agent-session-keys";
 import { useSessionTranscript } from "../use-session-transcript";
 
-/**
- * ISS-12276 (PRD-792): the Session detail transcript descriptor was fetched
- * about four times per view (mount, the parse's own re-read, focus), and a
- * never-uploaded transcript re-polled every 4 s for as long as the page stayed
- * open. These drive the production hook end to end through the fixture API.
- */
-
 const SESSION_ID = "session-descriptor-reuse";
 const BYTES_URL_BASE = "https://s3.invalid/session-descriptor-reuse/main.jsonl";
 const TRANSCRIPT_BODY = `${JSON.stringify({
@@ -36,7 +29,6 @@ const TRANSCRIPT_BODY = `${JSON.stringify({
 const ISO_DATE_SEPARATORS = /[-:]/g;
 const ISO_MILLISECONDS = /\.\d{3}/;
 
-/** A SigV4-style presigned URL minted now, valid for five minutes. */
 function presignedUrl(): string {
   const amzDate = new Date()
     .toISOString()
@@ -117,7 +109,6 @@ describe("transcript descriptor reuse (ISS-12276)", () => {
     await waitFor(() => expect(result.current.transcript.session).toBeTruthy());
     await refocus();
 
-    // The focus has been handled, so a refetch would be in flight now.
     expect(
       result.current.client.isFetching({
         queryKey: agentSessionKeys.transcriptAccess(
@@ -127,8 +118,6 @@ describe("transcript descriptor reuse (ISS-12276)", () => {
       })
     ).toBe(0);
     expect(requests).toHaveLength(1);
-    // The production read names the file it is about to read, so the route
-    // presigns only that one.
     expect(requests[0]?.get(TRANSCRIPT_ACCESS_FILE_KEY_PARAM)).toBe(
       MAIN_TRANSCRIPT_FILE_KEY
     );
@@ -158,13 +147,10 @@ describe("transcript descriptor freshness window (ISS-12276 review)", () => {
     await waitFor(() => expect(result.current.transcript.session).toBeTruthy());
     const fetchedAtMs = Date.now();
 
-    // 150 s into a 300 s URL with a 60 s margin: 90 s of reuse left. Measuring
-    // from "now" made it look stale after ~120 s.
     vi.setSystemTime(fetchedAtMs + 150_000);
     await refocus();
     expect(requests).toHaveLength(1);
 
-    // Past expiry minus the margin, the next focus re-reads.
     vi.setSystemTime(fetchedAtMs + 250_000);
     await refocus();
     await waitFor(() => expect(requests).toHaveLength(2));
@@ -220,7 +206,6 @@ describe("transcript retry after a descriptor failure (ISS-12276 review)", () =>
         })
       ).toBe(0)
     );
-    // Let a chained parse, if one were started, issue its descriptor read.
     await act(async () => {
       await Promise.resolve();
     });
@@ -258,11 +243,9 @@ describe("transcript descriptor polling (ISS-12276)", () => {
 
     await advance(10);
     expect(requests.length).toBe(1);
-    // Past the cap plus the longest backoff gap, polling has stopped.
     await advance(TRANSCRIPT_MISSING_REFETCH_CAP_MS * 2);
     const afterCap = requests.length;
     expect(afterCap).toBeGreaterThan(1);
-    // Backoff: fewer polls than a flat 4 s cadence over the capped window.
     expect(afterCap).toBeLessThan(
       TRANSCRIPT_MISSING_REFETCH_CAP_MS / TRANSCRIPT_PENDING_REFETCH_INTERVAL_MS
     );
@@ -295,7 +278,6 @@ async function refocus() {
   await act(async () => {
     focusManager.setFocused(false);
     focusManager.setFocused(true);
-    // The client handles focus after awaiting paused mutations; let it run.
     await Promise.resolve();
   });
 }

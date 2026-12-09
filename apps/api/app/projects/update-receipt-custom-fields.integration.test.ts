@@ -18,7 +18,6 @@ import {
 import { customFieldValuesService } from "@/app/custom-fields/values-service";
 import { CUSTOM_FIELD_CHANGE_PREFIX } from "@/lib/operation-receipts/changed-fields";
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({
@@ -45,10 +44,6 @@ const harness = createReceiptRouteHarness();
 const PROJECT_ROUTE = "/projects/[id]";
 const customFieldIds = new Set<string>();
 
-/**
- * ISS-12552: a project update and the custom fields it sets commit in
- * one transaction, with one receipt naming every column and value that moved.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 project update receipt with custom fields",
   () => {
@@ -119,9 +114,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         world.organizationId,
         CustomFieldType.Enum
       );
-      // A value can turn invalid between the preflight and the write (a
-      // reference target deleted meanwhile); skipping the preflight puts the
-      // refusal on the write path.
       vi.spyOn(
         customFieldValuesService,
         "validateValueForEntity"

@@ -1,25 +1,3 @@
-/**
- * @file tool-call-detail-import.test.ts
- * @description Bug 019f881c ("[Bug] Session trace captures no tool-call
- * details") regression coverage.
- *
- * A tool call collected from a transcript (the IMPORT path, `importSession` →
- * `importToolEventData`) must carry its per-call input AND result through to the
- * Session Trace's expandable tool rows. Before the fix, `importToolEventData`
- * spread the tool input to TOP-LEVEL `data` keys and dropped the output
- * entirely, so the projection's `toolCallDetailFields` — which reads
- * `data.tool_input` / `data.tool_response` — found nothing and every imported
- * tool row rendered "No detail captured for this call".
- *
- * These tests drive the SAME production pipeline the desktop detail page uses:
- *   importSession → events.data → loadSyncedSessions →
- *   projectAgentSessionTurnItemsFromEvents
- * and assert the resulting ToolItem carries non-empty (redacted-form) input +
- * output, at parity with the live-hook path. Redaction stays intact: the parser
- * size-caps the output and the cloud sync sanitizer still strips `data`
- * entirely from the wire (covered by agent-session-sync-sanitization.test.ts),
- * so this detail lives only in the LOCAL DB / local trace.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -53,15 +31,12 @@ async function importAndProjectTools(
       "claude"
     );
 
-    // Read the persisted event data back (the projection's actual input source).
     const eventRows = await db.events.getBySession(sessionId);
     const toolEvent = eventRows.find((row) => row.toolName);
     if (!toolEvent) {
       throw new Error("expected a persisted tool event");
     }
 
-    // Hydrate the SAME SyncedAgentSession the detail page projects from (this
-    // parses the `data` blob, WITHOUT omitEventData).
     const [session] = await db.syncSource.loadSyncedSessions(
       [sessionId],
       emptyAttributionCache()
@@ -70,7 +45,6 @@ async function importAndProjectTools(
       throw new Error("expected the session to hydrate");
     }
 
-    // Same projection the desktop detail page runs (mapDetail).
     const items = projectAgentSessionTurnItemsFromEvents({
       sessionId,
       harness: session.harness ?? "claude",
@@ -106,14 +80,9 @@ test("imported tool call carries non-empty input + result into the trace tool ro
     ]
   );
   try {
-    // The persisted `data` carries the keys the projection reads (parity with
-    // the live-hook shape), not just the old top-level spread.
     const data = JSON.parse(toolEvent.data ?? "{}") as Record<string, unknown>;
     assert.ok(data.tool_input, "persisted data.tool_input is present");
     assert.ok(data.tool_response, "persisted data.tool_response is present");
-    // The raw input is carried ONCE, nested under `tool_input` — it is no longer
-    // ALSO flat-spread to top-level `data` keys (thread PRRT_kwDOQ4gDpM6S0qJP),
-    // so the size-cap actually bounds the persisted row.
     const toolInput = data.tool_input as Record<string, unknown>;
     assert.equal(toolInput.command, "ls -la");
     assert.equal(
@@ -124,8 +93,6 @@ test("imported tool call carries non-empty input + result into the trace tool ro
 
     const [bash] = tools.items;
     assert.equal(bash?.label, "Bash");
-    // The row is NOT the "No detail captured" empty state: it carries both
-    // input and output (redacted form — here plain, but size-capped upstream).
     assert.ok(bash?.input, "tool row carries non-empty input");
     assert.match(bash?.input ?? "", COMMAND_PATTERN);
     assert.ok(bash?.output, "tool row carries non-empty output");
@@ -138,11 +105,6 @@ test("imported tool call carries non-empty input + result into the trace tool ro
 });
 
 test("imported STRING-shaped tool input still reaches the trace tool row (bug 019f881c)", async () => {
-  // The shape that broke: a non-object `toolUse.input` (e.g. codex `bash` calls
-  // whose input is a raw command string, or an array). The prior `asRecord`
-  // gate silently dropped it, so the row rendered "No detail captured". The
-  // fix persists ANY non-undefined input under `tool_input` (thread
-  // PRRT_kwDOQ4gDpM6S0qJ_).
   const { db, dir, toolEvent, tools } = await importAndProjectTools(
     "tool-detail-string-input",
     [
@@ -157,7 +119,6 @@ test("imported STRING-shaped tool input still reaches the trace tool row (bug 01
   );
   try {
     const data = JSON.parse(toolEvent.data ?? "{}") as Record<string, unknown>;
-    // The string input is carried under `tool_input`, not dropped.
     assert.equal(data.tool_input, "ls -la /tmp");
 
     const [bash] = tools.items;

@@ -1069,7 +1069,7 @@ export function countBy<T>(
   return map;
 }
 
-// ── Skills / packs twins (dashboard getSkills / getPacks) ────────────────────
+// ── Skills twin (dashboard getSkills) ────────────────────────────────────────
 
 // Re-check finding: production name resolution TRIMS and rejects
 // whitespace-only strings (nonEmptyString, db-helpers.ts) — the twin must
@@ -1133,33 +1133,6 @@ export function deriveSkills(rows: L3Rows): Map<string, SkillTwin> {
     }
   }
   return grouped;
-}
-
-export type PackTwin = {
-  id: string;
-  skillCount: number;
-  toolCallCount: number;
-};
-
-/** getPacks twin: group the skill twins by packId (skipping standalone). */
-export function derivePacks(
-  skills: Map<string, SkillTwin>
-): Map<string, PackTwin> {
-  const packs = new Map<string, PackTwin>();
-  for (const skill of skills.values()) {
-    if (!skill.packId) {
-      continue;
-    }
-    const pack = packs.get(skill.packId) ?? {
-      id: skill.packId,
-      skillCount: 0,
-      toolCallCount: 0,
-    };
-    pack.skillCount++;
-    pack.toolCallCount += skill.invocationCount;
-    packs.set(skill.packId, pack);
-  }
-  return packs;
 }
 
 // Independent Layer 3 twin of the production display allocator. This must not

@@ -9,28 +9,15 @@ import { clerkClient } from "@repo/auth/server";
 import { BoundedMap } from "@repo/lib/bounded-map";
 import { localTrustedClerkService } from "./local-trusted-clerk-service";
 
-/**
- * Clerk organization data returned from the API
- */
 export type ClerkOrganization = {
   id: string;
   name: string;
   slug: string | null;
-  /**
-   * ISS-11465 — the organization's logo, which Clerk serves from
-   * `https://img.clerk.com`. Clerk returns a GENERATED fallback avatar for an
-   * org that has uploaded nothing, so this is `string | null` only because the
-   * provider types it that way; callers must still treat it as optional.
-   */
   imageUrl: string | null;
 };
 
-/**
- * Clerk user data returned from the API
- */
 export type ClerkUser = {
   id: string;
-  /** Clerk timestamp in milliseconds; absent in local trusted mode. */
   createdAt?: number;
   email: string;
   firstName: string | null;
@@ -39,15 +26,6 @@ export type ClerkUser = {
   phoneNumber: string | null;
 };
 
-/**
- * The states a Clerk organization invitation can be in.
- *
- * Clerk's own set, spelled here because `@clerk/backend` is a transitive
- * dependency of `@clerk/nextjs` rather than a direct one, so importing its
- * `OrganizationInvitationStatus` from this app would be a phantom import. The
- * literals are identical, so a value from this const is assignable to the SDK's
- * parameter and typecheck still catches a typo.
- */
 export const ClerkInvitationStatus = {
   Pending: "pending",
   Accepted: "accepted",
@@ -58,21 +36,9 @@ export const ClerkInvitationStatus = {
 export type ClerkInvitationStatus =
   (typeof ClerkInvitationStatus)[keyof typeof ClerkInvitationStatus];
 
-/**
- * One Clerk organization membership, flattened to plain data.
- *
- * `userId` is nullable because Clerk carries it on `publicUserData`, which the
- * SDK types `| null | undefined`, and a membership has no other field holding
- * it. A placeholder id would be worse than none: it would address a mutation at
- * a user who does not exist.
- *
- * Timestamps stay in Clerk's units (epoch milliseconds). This module is the
- * provider boundary, not a domain owner, so the domain service converts them.
- */
 export type ClerkOrganizationMembership = {
   id: string;
   userId: string | null;
-  /** Clerk's role string, verbatim. Open set — an instance can carry custom roles. */
   role: string;
   identifier: string | null;
   firstName: string | null;
@@ -82,38 +48,27 @@ export type ClerkOrganizationMembership = {
   updatedAt: number;
 };
 
-/** One Clerk organization invitation, flattened to plain data. */
 export type ClerkOrganizationInvitation = {
   id: string;
   emailAddress: string;
-  /** Clerk's role string, verbatim. Open set. */
   role: string;
-  /** Optional on the provider's resource; absent stays absent, never defaulted. */
   status?: string;
   createdAt: number;
   updatedAt: number;
   expiresAt: number;
 };
 
-/** One of a user's organization memberships, seen from the user (ISS-12056). */
 export type ClerkUserOrganizationMembership = {
   organizationId: string;
   organizationName: string;
   role: string;
 };
 
-/**
- * A bounded page of provider rows, plus the provider's count of the WHOLE
- * population — not of this page. The two differ on every page but the last.
- */
 export type ClerkPage<T> = {
   data: T[];
   totalCount: number;
 };
 
-/**
- * Clerk service - handles interactions with the Clerk SDK
- */
 export const clerkService = {
   async createOrganization(params: {
     name: string;
@@ -145,10 +100,6 @@ export const clerkService = {
     return memberships.totalCount > 0;
   },
 
-  /**
-   * Recover the organization created by a bootstrap request after Clerk
-   * committed it but the API failed before local persistence completed.
-   */
   async findUserOrganizationBySlug(
     userId: string,
     slug: string
@@ -174,9 +125,6 @@ export const clerkService = {
       : null;
   },
 
-  /**
-   * Fetch an organization from Clerk by ID
-   */
   async getOrganization(organizationId: string): Promise<ClerkOrganization> {
     if (isLocalTrustedAuthActive()) {
       return await localTrustedClerkService.getOrganization(organizationId);
@@ -215,9 +163,6 @@ export const clerkService = {
     };
   },
 
-  /**
-   * Fetch a user from Clerk by ID
-   */
   async getUser(userId: string): Promise<ClerkUser> {
     if (isLocalTrustedAuthActive()) {
       return await localTrustedClerkService.getUser(userId);
@@ -225,7 +170,6 @@ export const clerkService = {
     const client = await clerkClient();
     const user = await client.users.getUser(userId);
 
-    // Get primary email
     const primaryEmail = user.emailAddresses.find(
       (email: { id: string; emailAddress: string }) =>
         email.id === user.primaryEmailAddressId
@@ -235,7 +179,6 @@ export const clerkService = {
       throw new Error("User has no primary email address");
     }
 
-    // Get primary phone number
     const primaryPhone = user.phoneNumbers.find(
       (phone: { id: string; phoneNumber: string }) =>
         phone.id === user.primaryPhoneNumberId
@@ -252,20 +195,12 @@ export const clerkService = {
     };
   },
 
-  /**
-   * Mint a real Clerk organization invitation for a single email (PRD-532
-   * §5.4). On acceptance, Clerk fires `organizationMembership.created`, which
-   * the auth webhook syncs into a durable MEMBER of the existing org — the
-   * invitee joins the caller's org rather than creating a new org-of-one.
-   *
-   * `inviterUserId` is the inviter's Clerk user id so Clerk attributes the
-   * invitation. Returns the Clerk invitation id.
-   */
   async createOrganizationInvitation(params: {
     organizationId: string;
     emailAddress: string;
     role: string;
     inviterUserId: string;
+    redirectUrl: string;
   }): Promise<{ id: string }> {
     if (isLocalTrustedAuthActive()) {
       return await localTrustedClerkService.createOrganizationInvitation();
@@ -276,25 +211,12 @@ export const clerkService = {
       emailAddress: params.emailAddress,
       role: params.role,
       inviterUserId: params.inviterUserId,
+      redirectUrl: params.redirectUrl,
     });
 
     return { id: invitation.id };
   },
 
-  /**
-   * The OAuth providers linked to a Clerk user, spelled the way Clerk spells
-   * them (`oauth_github`, `oauth_google`, …).
-   *
-   * Raw on purpose: this module is the Clerk boundary, not a domain owner, so
-   * mapping a provider onto a product vocabulary belongs to the caller that has
-   * one. Throws on a Clerk failure rather than returning an empty list — "no
-   * linked provider" and "we could not ask" are different answers, and a caller
-   * that conflated them would report an unmeasured fact. The memo behind this
-   * preserves that: it never stores a rejection.
-   *
-   * Memoized per user for {@link EXTERNAL_ACCOUNT_PROVIDERS_TTL_MS} — see
-   * {@link memoizedExternalAccountProviders}.
-   */
   async getUserExternalAccountProviders(userId: string): Promise<string[]> {
     if (isLocalTrustedAuthActive()) {
       return await localTrustedClerkService.getUserExternalAccountProviders(
@@ -304,10 +226,6 @@ export const clerkService = {
     return await memoizedExternalAccountProviders(userId);
   },
 
-  /**
-   * ISS-12056: the ids of the users whose email address is `email`; at most
-   * two, which is enough for a caller to tell "one" from "ambiguous".
-   */
   async findUserIdsByEmail(email: string): Promise<string[]> {
     if (isLocalTrustedAuthActive()) {
       return await localTrustedClerkService.findUserIdsByEmail(email);
@@ -320,7 +238,6 @@ export const clerkService = {
     return page.data.map((user) => user.id);
   },
 
-  /** Every organization `userId` belongs to, with its name and their role. */
   async listUserOrganizationMemberships(
     userId: string
   ): Promise<ClerkUserOrganizationMembership[]> {
@@ -357,12 +274,6 @@ export const clerkService = {
     }
   },
 
-  /**
-   * ISS-12135: the org the user's Clerk session last had active, read from
-   * the most recently active of their sessions that carries one, ended
-   * sessions included. `undefined` when none does. Throws on a provider
-   * failure, so "no org" and "could not ask" stay apart.
-   */
   async getLastActiveOrganizationId(
     userId: string
   ): Promise<string | undefined> {
@@ -396,9 +307,6 @@ export const clerkService = {
     }
   },
 
-  /**
-   * Fetch a user's organization membership role from Clerk.
-   */
   async getOrganizationMembershipRole(
     organizationId: string,
     userId: string
@@ -426,23 +334,6 @@ export const clerkService = {
     return membership.role;
   },
 
-  /**
-   * A bounded page of an organization's memberships (ISS-9083).
-   *
-   * `organizationId` is always the authenticated context's Clerk org id and
-   * never a request value. That is what forecloses reading another
-   * organization's roster — structurally, rather than by a check that could be
-   * forgotten on the next route.
-   *
-   * `limit` and `offset` are trusted here and clamped by the caller, matching
-   * `listUserBrowserSessions` below and for the same reason: the provider
-   * answers an out-of-range limit with its own default rather than an error, so
-   * an unclamped caller silently gets a short page.
-   *
-   * Throws on a provider failure rather than returning an empty page: "this org
-   * has no members" and "we could not ask" are different answers, and a caller
-   * that conflated them would report an empty roster as a measured fact.
-   */
   async listOrganizationMemberships(params: {
     organizationId: string;
     limit: number;
@@ -464,11 +355,6 @@ export const clerkService = {
     };
   },
 
-  /**
-   * A bounded page of an organization's invitations, narrowed to the given
-   * statuses when any are supplied. Same org-scoping, clamping, and
-   * throw-on-failure contract as {@link listOrganizationMemberships}.
-   */
   async listOrganizationInvitations(params: {
     organizationId: string;
     limit: number;
@@ -492,7 +378,6 @@ export const clerkService = {
     };
   },
 
-  /** One invitation by id, scoped to the organization that owns it. */
   async getOrganizationInvitation(params: {
     organizationId: string;
     invitationId: string;
@@ -509,10 +394,6 @@ export const clerkService = {
     return toClerkOrganizationInvitation(invitation);
   },
 
-  /**
-   * Revoke a pending invitation. `requestingUserId` is the caller's Clerk user
-   * id, so Clerk attributes the revocation to the admin who asked for it.
-   */
   async revokeOrganizationInvitation(params: {
     organizationId: string;
     invitationId: string;
@@ -531,10 +412,6 @@ export const clerkService = {
     return toClerkOrganizationInvitation(invitation);
   },
 
-  /**
-   * Change a member's role. Clerk keys membership mutations on the Clerk USER
-   * id — there is no membership-id route on the provider.
-   */
   async updateOrganizationMembership(params: {
     organizationId: string;
     userId: string;
@@ -553,7 +430,6 @@ export const clerkService = {
     return toClerkOrganizationMembership(membership);
   },
 
-  /** Remove a member. Keyed on the Clerk USER id, as the update above is. */
   async deleteOrganizationMembership(params: {
     organizationId: string;
     userId: string;
@@ -570,34 +446,10 @@ export const clerkService = {
     return toClerkOrganizationMembership(membership);
   },
 
-  /**
-   * A page of the user's ACTIVE browser sessions.
-   *
-   * Order is the provider's documented default (descending by creation date)
-   * and is NOT re-sorted here, because sorting a single page cannot impose an
-   * order across pages. A consumer that depends on ordering should sort what it
-   * renders rather than read a guarantee into this method.
-   *
-   * The only path that carries device and location metadata: the provider
-   * returns `latestActivity` on the list read and omits it entirely from the
-   * single-session read, so populating a row from `getBrowserSessionOwner`
-   * below would render a confident "unavailable" for a session whose data
-   * exists.
-   *
-   * `limit` and `offset` are trusted here and clamped by the caller. That is
-   * deliberate but sharp-edged: the provider answers an out-of-range limit with
-   * 200 and its own 10-row default rather than an error, so an unclamped caller
-   * silently gets a short page. The route owns the clamp.
-   *
-   * Throws on a provider failure rather than returning an empty page, for the
-   * same reason `getUserExternalAccountProviders` does: "no other sessions" and
-   * "we could not ask" are different answers.
-   */
   async listUserBrowserSessions(params: {
     userId: string;
     limit: number;
     offset: number;
-    /** The requesting browser's header; only the local-trusted answer reads it (ISS-12135). */
     userAgent?: string;
   }): Promise<{
     sessions: Omit<BrowserSession, "isCurrentSession">[];
@@ -620,13 +472,6 @@ export const clerkService = {
     };
   },
 
-  /**
-   * Who owns a session, for the revoke ownership check.
-   *
-   * `null` for a session the provider does not know, and a throw for every
-   * other failure, so the caller can keep not-found distinct from unavailable.
-   * Carries no activity metadata by design — see the note above.
-   */
   async getBrowserSessionOwner(
     sessionId: string
   ): Promise<{ userId: string } | null> {
@@ -645,13 +490,6 @@ export const clerkService = {
     }
   },
 
-  /**
-   * Revoke one session by id. Ownership is the caller's to establish first.
-   *
-   * A session the provider has already revoked resolves rather than throwing:
-   * the caller asked for it to be gone and it is gone, so a repeat DELETE is
-   * not an error.
-   */
   async revokeBrowserSession(sessionId: string): Promise<void> {
     if (isLocalTrustedAuthActive()) {
       return await localTrustedClerkService.revokeBrowserSession();
@@ -683,14 +521,6 @@ export const clerkService = {
   },
 };
 
-/**
- * Clerk's HTTP status, when it reports one. Its errors carry `status`; anything
- * else (a transport failure, a thrown non-error) is deliberately NOT a 404 and
- * propagates, so an outage cannot be read as "this session is gone".
- *
- * Exported so the Members surface's error mapper decides not-found from the
- * same predicate this module already uses, rather than a second copy of it.
- */
 export function isClerkNotFound(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -700,18 +530,6 @@ export function isClerkNotFound(error: unknown): boolean {
   );
 }
 
-/**
- * Drop a Clerk activity field that the provider left blank.
- *
- * Omission, never `null`: an already-installed Desktop build parses a missing
- * key, and the repo's cross-repo rule reserves `null` for contracts that
- * declare it.
- *
- * A blank string counts as blank. GeoIP answers `city: ""` when it cannot place
- * an address, and `??` alone would pass that through for the panel to render as
- * an empty location beside a real country. `false` and `0` are real values and
- * survive — only a string that is empty or all whitespace is dropped.
- */
 function activityField<T>(value: T | null | undefined): T | undefined {
   if (value === null || value === undefined) {
     return undefined;
@@ -722,12 +540,6 @@ function activityField<T>(value: T | null | undefined): T | undefined {
   return value;
 }
 
-/**
- * Map one Clerk session onto the shared contract, minus `isCurrentSession` —
- * only the route knows which session is making the request.
- *
- * Shared by the list path and its tests so the two cannot drift.
- */
 function toBrowserSessionRow(session: {
   id: string;
   lastActiveAt: number;
@@ -771,15 +583,6 @@ function toBrowserSessionRow(session: {
   };
 }
 
-/**
- * Flatten a Clerk membership resource, keeping every absent field absent.
- *
- * `publicUserData` carries the whole identity half of a membership, so when the
- * provider withholds it every identity field is null — including the user id,
- * which has nowhere else to come from. The row is still produced: a membership
- * with no public user data is still a member, and dropping it would under-report
- * the organization.
- */
 function toClerkOrganizationMembership(membership: {
   id: string;
   role: string;
@@ -808,14 +611,6 @@ function toClerkOrganizationMembership(membership: {
   };
 }
 
-/**
- * Flatten a Clerk invitation resource.
- *
- * `status` is spread conditionally rather than assigned, so an invitation the
- * provider reported no status for comes back with no `status` key at all. An
- * explicit `undefined` would serialize away anyway, but the omission is what the
- * type promises and what a version-skewed consumer parses.
- */
 function toClerkOrganizationInvitation(invitation: {
   id: string;
   emailAddress: string;
@@ -836,57 +631,24 @@ function toClerkOrganizationInvitation(invitation: {
   };
 }
 
-/**
- * How long a memoized provider list stays servable.
- *
- * The list changes only when the user links or unlinks an OAuth account, so
- * this is a staleness budget, not a correctness boundary — and it is the REAL
- * bound, because `apps/api` runs on serverless instances that hold separate
- * copies of this map and the invalidation below can only reach the one it runs
- * on.
- */
 const EXTERNAL_ACCOUNT_PROVIDERS_TTL_MS = 60_000;
 
-/** Entries are per Clerk user, so the cap bounds concurrent signed-in users. */
 const EXTERNAL_ACCOUNT_PROVIDERS_MAX_USERS = 1000;
 
 type ExternalAccountProvidersEntry = {
-  /** The in-flight or settled fetch, so concurrent misses share one Clerk call. */
   providers: Promise<string[]>;
   expiresAt: number;
 };
 
-/**
- * ISS-10335: the guided-onboarding snapshot the sidebar fetches on EVERY
- * authenticated page load calls `getUserExternalAccountProviders`, which is a
- * Clerk Backend API user read. Clerk's development instance allows 100 requests
- * per 10 seconds shared by every CI run, and four Playwright workers turned
- * that into 429 storms.
- */
 const externalAccountProvidersMemo = new BoundedMap<
   string,
   ExternalAccountProvidersEntry
 >(EXTERNAL_ACCOUNT_PROVIDERS_MAX_USERS);
 
-/**
- * Drop a user's memoized provider list, so the next read asks Clerk again.
- *
- * Best-effort by construction: it clears the instance it runs on and nothing
- * else, which is why the TTL above is what actually bounds staleness.
- */
 export function invalidateUserExternalAccountProviders(userId: string): void {
   externalAccountProvidersMemo.delete(userId);
 }
 
-/**
- * The user's provider list, from the memo when it is live and from Clerk
- * otherwise.
- *
- * The PROMISE is memoized rather than its value, which is what makes concurrent
- * misses for one user share a single Clerk call. A rejection is evicted instead
- * of served, so "we could not ask" keeps propagating to the caller rather than
- * settling into the memo as "no linked provider".
- */
 async function memoizedExternalAccountProviders(
   userId: string
 ): Promise<string[]> {
@@ -902,8 +664,6 @@ async function memoizedExternalAccountProviders(
   };
   externalAccountProvidersMemo.set(userId, entry);
   providers.catch(() => {
-    // Identity-checked so a failing call cannot evict the newer entry a retry
-    // has already installed.
     if (externalAccountProvidersMemo.get(userId) === entry) {
       externalAccountProvidersMemo.delete(userId);
     }
@@ -912,7 +672,6 @@ async function memoizedExternalAccountProviders(
   return await providers;
 }
 
-/** The uncached Clerk read behind {@link memoizedExternalAccountProviders}. */
 async function fetchExternalAccountProviders(
   userId: string
 ): Promise<string[]> {

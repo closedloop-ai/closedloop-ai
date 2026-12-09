@@ -111,9 +111,6 @@ describe("branches web seed target guards", () => {
   });
 
   it("requires a base DATABASE_URL when only --database-name is given", () => {
-    // Whitespace-only, not `undefined` — this is what actually exercises the
-    // `?.trim()` on `baseDatabaseUrl` rather than short-circuiting on a bare
-    // falsy check, which would report the same refusal either way.
     expect(
       resolveBranchesWebSeedDatabaseTarget({
         explicitDatabaseName: "symphony_worker_1",

@@ -1,16 +1,3 @@
-/**
- * ISS-11596 (PLN-2165 S21): the Agent Dashboard's "Startup historical
- * backfill" task, moved verbatim out of `createAgentDashboardDesignSystemRuntime`
- * so the git path it hands the db-host can be observed.
- *
- * Declared behavior change (Daveth Oakhurst, 2026-10-06, ISS-11596 decision 2):
- * the task resolves git through the same configured-path resolver as every
- * other git site, so a git path configured in Settings reaches
- * `runHistoricalBackfill`. Before the change it always used the login-shell
- * git. The no-override, closed and rejection cases hold on both sides of the
- * change; the override, resolver-failure, main-thread and close-during-
- * resolution cases are the red-first evidence for it.
- */
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -22,7 +9,6 @@ import { createStartupHistoricalBackfillTask } from "../src/main/dashboard/start
 import type { DbHostAgentDatabase } from "../src/main/database/sqlite.js";
 import { configureBinaryPathsResolver } from "../src/server/operations/binary-path-overrides.js";
 import { withShellPathEnvForTest } from "../src/server/shell-path.js";
-import { createGitOpTempDirs } from "./helpers/git-gateway-op-harness.js";
 import {
   assertProbesNeverBlocked,
   CacheScope,
@@ -30,11 +16,12 @@ import {
   coldShellProbe,
   withColdShell,
 } from "./helpers/git-path-resolution-fixtures.js";
+import { createRealpathTempDirs } from "./helpers/realpath-temp-dirs.js";
 import { forEachNode, parseTypeScriptFile } from "./helpers/ts-ast.js";
 
 const RUNTIME_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../src/main/dashboard/agent-dashboard-design-system-runtime.ts"
+  "../src/main/dashboard/agent-capture-core.ts"
 );
 const TASK_NAME = "Startup historical backfill";
 const SCHEDULER_CALL = "runAfterInitialBackgroundWorkAllowed";
@@ -42,7 +29,7 @@ const TASK_FACTORY = "createStartupHistoricalBackfillTask";
 const BATCH_SIZE = 50;
 const RESOLVER_ERROR = "binary paths settings unreadable";
 
-const { makeTempDir } = createGitOpTempDirs("iss11596-backfill-");
+const { makeTempDir } = createRealpathTempDirs("iss11596-backfill-");
 
 type BackfillCall = { gitPath: string; batchSize: number };
 
@@ -78,7 +65,6 @@ function recordingLog(scope: string, message: string): void {
   logs.push(`${scope}: ${message}`);
 }
 
-/** A login shell that answers at once with `binDir` on PATH. */
 async function instantLoginShell(binDir: string): Promise<NodeJS.ProcessEnv> {
   const shell = path.join(root, "instant-login-shell");
   await fs.writeFile(
@@ -205,8 +191,6 @@ describe("startup historical backfill task on a cold PATH cache", () => {
   });
 
   test("a shutdown that lands while git is being resolved stops the backfill", async () => {
-    // The runtime reads as closed once the login-shell probe has started, so
-    // it is open at the task's first check and closed by the time git resolves.
     const shutDownDuringResolution = (): boolean =>
       readdirSync(probe.probeDir).some((name) => name.startsWith("started-"));
     const task = createStartupHistoricalBackfillTask({
@@ -223,7 +207,6 @@ describe("startup historical backfill task on a cold PATH cache", () => {
 });
 
 describe("startup historical backfill wiring in the dashboard runtime", () => {
-  /** Every `runAfterInitialBackgroundWorkAllowed("Startup historical backfill", …)` call. */
   function backfillSchedulingCalls(): ts.CallExpression[] {
     const found: ts.CallExpression[] = [];
     forEachNode(parseTypeScriptFile(RUNTIME_PATH), (node) => {

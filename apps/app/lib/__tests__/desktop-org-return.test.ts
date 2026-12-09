@@ -1,3 +1,4 @@
+import { desktopAuthorizePathCases } from "@repo/api/src/types/desktop-authorize-path.test-fixtures";
 import { DESKTOP_AUTHORIZE_PATHNAME } from "@repo/api/src/types/desktop-authorize-url";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,11 +11,6 @@ import {
 
 const APP_ORIGIN = "https://app.closedloop.ai";
 
-/**
- * A representative desktop authorize query: PKCE challenge, opaque state, the
- * loopback `redirect_uri`, and the base64url gateway key. Losing any of it
- * strands the desktop on its loopback listener.
- */
 const AUTHORIZE_SEARCH =
   "?code_challenge=abc123&code_challenge_method=S256&state=xyz789" +
   "&redirect_uri=http%3A%2F%2F127.0.0.1%3A51789%2Fcallback" +
@@ -102,6 +98,21 @@ describe("buildDesktopOrgReturnHref", () => {
     expect(url.pathname).toBe(DESKTOP_ORG_RETURN_PATHNAME);
     expect(url.searchParams.get(DESKTOP_ORG_RETURN_PARAM)).toBe(
       `${DESKTOP_AUTHORIZE_PATHNAME}${AUTHORIZE_SEARCH}`
+    );
+  });
+});
+
+describe("isDesktopAuthorizeRunPathname shared pathname contract", () => {
+  it.each(desktopAuthorizePathCases)("$name", ({ pathname, expected }) => {
+    expect(isDesktopAuthorizeRunPathname(pathname)).toBe(expected);
+  });
+});
+
+describe("return-target pathname contract", () => {
+  it.each(desktopAuthorizePathCases)("$name", ({ pathname, expected }) => {
+    const target = `${pathname}${AUTHORIZE_SEARCH}`;
+    expect(resolveDesktopAuthorizeReturnTarget(target, APP_ORIGIN)).toBe(
+      expected ? target : null
     );
   });
 });

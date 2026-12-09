@@ -1,9 +1,9 @@
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { ARTIFACT_TAGS_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { IssueCanvasRegion } from "../../detail-v2/issue-canvas-sections";
 import {
   ISSUE_DESIGN_ARTIFACT,
   ISSUE_DESIGN_TEXT_COMMENT,
@@ -12,14 +12,9 @@ import {
 } from "../issue-detail-design-fixtures";
 import {
   ISSUE_EDIT_BAR_LABEL,
-  IssueDesignRegion,
   IssueDetailDesignPreview,
 } from "../issue-detail-design-preview";
 
-// The Activity tab's rows resolve people, projects and tags through the org
-// directories; seed them as a settled read with the example rows' records
-// (activity-catalog.fixtures.ts), the way the stories do. Hoisted, so the
-// records are declared here rather than imported.
 const directory = vi.hoisted(() => {
   const settled = <T,>(data: T[]) => ({
     data,
@@ -70,12 +65,7 @@ vi.mock("@repo/app/tags/hooks/use-tags", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useTags: () => directory.tags,
 }));
-// A person's name links to their profile through the app's navigation port,
-// which this harness has no provider for.
-// Comment rows and linked values on the Activity tab are navigation-port
-// links too; a plain anchor keeps their link semantics without a provider.
-// The status strip's data-bound leaves, as document-metadata-bar.test.tsx
-// stubs them: the tag picker and attach button each own their own queries.
+
 vi.mock("@repo/app/tags/components/tag-picker", () => ({
   TagPicker: ({ appliedTags }: { appliedTags: { name: string }[] }) => (
     <div>{appliedTags.map((tag) => tag.name).join(", ")}</div>
@@ -126,9 +116,6 @@ const BODY_RE = /^Fixture: give the Issue Detail page/;
 const BODY_QUOTE_RE = /Fixture: give the Issue Detail page/;
 const TABS = ["Artifact", "Sessions", "Details", "Activity"];
 
-/**
- * The page under the real flag seam, with artifact tags on.
- */
 function renderPreview(
   props: {
     initialEditing?: boolean;
@@ -139,7 +126,7 @@ function renderPreview(
   return render(
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [ARTIFACT_TAGS_FEATURE_FLAG_KEY],
+        enabledFlags: [],
       })}
     >
       <IssueDetailDesignPreview {...props} />
@@ -157,17 +144,17 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     const article = within(canvas).getByRole("article", {
       name: ISSUE_DESIGN_ARTIFACT.title,
     });
-    const [toolbar, ...sections] = Object.values(IssueDesignRegion).map(
+    const [toolbar, ...sections] = Object.values(IssueCanvasRegion).map(
       (name) => within(canvas).getByRole("region", { name })
     );
-    // Top to bottom, in document order.
+
     const all = [...canvas.querySelectorAll("*")];
     const order = [toolbar, article, ...sections].map((node) =>
       all.indexOf(node as Element)
     );
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    // Each block under its own heading.
+
     for (const name of ["Sub-issues", "Branch", "Activity summary"]) {
       expect(
         within(canvas).getByRole("heading", { level: 3, name })
@@ -188,23 +175,19 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("puts the slug and key fields in a toolbar at the top of the canvas, not the page header (Ottilie, 2026-10-21)", () => {
+  it("puts the key fields in a toolbar at the top of the canvas, not the page header (Ottilie, 2026-10-21)", () => {
     renderPreview();
     const toolbar = screen.getByRole("region", {
-      name: IssueDesignRegion.Toolbar,
+      name: IssueCanvasRegion.Toolbar,
     });
     expect(screen.getByRole("tabpanel")).toContainElement(toolbar);
     expect(toolbar).toHaveClass("sticky");
-    // The slug leads; project, milestone and tags are on Details (Nerys,
-    // 2026-10-21), even with the artifact tags flag on.
-    expect(toolbar.textContent?.startsWith("ISS-0005")).toBe(true);
+
+    expect(
+      within(toolbar).queryByText(ISSUE_DESIGN_ARTIFACT.slug)
+    ).not.toBeInTheDocument();
     expect(toolbar).toHaveTextContent("Due date");
-    // The slug carries the issue icon its sub-issue rows carry, and the slug
-    // and due date are bordered like the controls beside them (Nerys,
-    // 2026-10-22).
-    const slugField = within(toolbar).getByText("ISS-0005").parentElement;
-    expect(slugField).toHaveClass("border");
-    expect(slugField?.querySelector("svg")).not.toBeNull();
+
     expect(within(toolbar).getByText("Due date").parentElement).toHaveClass(
       "border"
     );
@@ -212,10 +195,9 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     expect(
       within(toolbar).queryByRole("button", { name: "Add tag" })
     ).not.toBeInTheDocument();
-    // The type badge stays off: the page already is an issue (PRD-799 G-01).
+
     expect(within(toolbar).queryByText("Feature")).not.toBeInTheDocument();
-    // Add comment is in the page header, just before the comments toggle;
-    // the toolbar's right end is kept for Publish (Nerys, 2026-10-22).
+
     expect(
       within(toolbar).queryByRole("button", { name: "Add comment" })
     ).not.toBeInTheDocument();
@@ -242,12 +224,12 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     const editBar = screen.getByRole("toolbar", {
       name: ISSUE_EDIT_BAR_LABEL,
     });
-    // Under the toolbar, inside its sticky region, so both stay on top.
+
     expect(
-      screen.getByRole("region", { name: IssueDesignRegion.Toolbar })
+      screen.getByRole("region", { name: IssueCanvasRegion.Toolbar })
     ).toContainElement(editBar);
     expect(within(editBar).getByRole("button", { name: "Bold" })).toBeEnabled();
-    // Editing stays on for the visit, as the live editor's does.
+
     await user.click(screen.getByRole("heading", { name: "Branch" }));
     expect(
       screen.getByRole("toolbar", { name: ISSUE_EDIT_BAR_LABEL })
@@ -274,7 +256,7 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     try {
       renderPreview();
       expect(
-        screen.getByRole("region", { name: IssueDesignRegion.Toolbar })
+        screen.getByRole("region", { name: IssueCanvasRegion.Toolbar })
       ).toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: "Add comment" })
@@ -290,7 +272,7 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     for (const tab of ["Sessions", "Details", "Activity"]) {
       await user.click(screen.getByRole("tab", { name: tab }));
       expect(
-        screen.queryByRole("region", { name: IssueDesignRegion.Toolbar })
+        screen.queryByRole("region", { name: IssueCanvasRegion.Toolbar })
       ).not.toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: "Add comment" })
@@ -305,16 +287,20 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
       name: ISSUE_DESIGN_ARTIFACT.title,
     });
     const subIssues = within(canvas).getByRole("region", {
-      name: IssueDesignRegion.SubIssues,
+      name: IssueCanvasRegion.SubIssues,
     });
     expect(within(subIssues).getByText("ISS-0006")).toBeInTheDocument();
-    // The heading says how they relate: no Relationship column to fill.
+    // The heading says how they relate: no Relationship column to fill. Each
+    // states its Status and Assignee, as every Details list does (ISS-14863).
     expect(
       within(subIssues).queryByText("Relationship")
     ).not.toBeInTheDocument();
+    expect(within(subIssues).getByText("Status")).toBeInTheDocument();
+    expect(within(subIssues).getByText("Assignee")).toBeInTheDocument();
+    expect(within(subIssues).getByText("Jordan Kim")).toBeInTheDocument();
+    expect(within(subIssues).getByText("Unassigned")).toBeInTheDocument();
     expect(within(canvas).queryByText(SUB_ISSUE_OF_RE)).not.toBeInTheDocument();
-    // Issues have no versions; history, body edits included, is on the
-    // Activity tab (Q2; Ottilie, 2026-10-21).
+
     expect(within(article).queryByText(EDITED_RE)).not.toBeInTheDocument();
     expect(within(canvas).queryByText(VERSION_RE)).not.toBeInTheDocument();
     expect(
@@ -329,7 +315,7 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     ).getByRole("article", { name: ISSUE_DESIGN_ARTIFACT.title });
     const parent = within(article).getByText(SUB_ISSUE_OF_RE);
     const title = within(article).getByRole("heading", { level: 2 });
-    // Siblings, parent first.
+
     expect(parent.compareDocumentPosition(title)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
@@ -339,26 +325,29 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     );
   });
 
-  it.each([
-    [IssueDesignState.ImportedFromGitHub, "Synced with GitHub"],
-    [IssueDesignState.ImportedFromLinear, "Synced with Linear"],
-  ])("says where an imported issue syncs from (%s)", (state, label) => {
-    renderPreview({ state });
+  it("says an imported issue syncs from GitHub", () => {
+    renderPreview({ state: IssueDesignState.ImportedFromGitHub });
     expect(
       within(screen.getByRole("region", { name: ISSUE_CANVAS })).getByText(
-        label
+        "Synced with GitHub"
       )
     ).toBeInTheDocument();
+  });
+
+  it("keeps GitHub comments off an imported issue's rail (ISS-12581)", () => {
+    renderPreview({ state: IssueDesignState.ImportedFromGitHub });
+    const rail = screen.getByRole("complementary", { name: "Comments" });
+    expect(within(rail).queryByText("GitHub")).toBeNull();
   });
 
   it("shows a new issue with no owner, no branch and one event", () => {
     renderPreview({ state: IssueDesignState.New });
     const branch = screen.getByRole("region", {
-      name: IssueDesignRegion.Branch,
+      name: IssueCanvasRegion.Branch,
     });
     expect(within(branch).getByText("No branch yet")).toBeInTheDocument();
     expect(
-      screen.queryByRole("region", { name: IssueDesignRegion.SubIssues })
+      screen.queryByRole("region", { name: IssueCanvasRegion.SubIssues })
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: SHOW_EVENTS_RE })
@@ -368,7 +357,7 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
   it("heads the section Branches when there is more than one", () => {
     renderPreview({ state: IssueDesignState.SeveralBranches });
     const branch = screen.getByRole("region", {
-      name: IssueDesignRegion.Branch,
+      name: IssueCanvasRegion.Branch,
     });
     expect(
       within(branch).getByRole("heading", { level: 3, name: "Branches" })
@@ -396,7 +385,7 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
   it("tells an issue's own history: issue statuses, no document versions", () => {
     renderPreview({ state: IssueDesignState.New });
     const brief = screen.getByRole("region", {
-      name: IssueDesignRegion.ActivitySummary,
+      name: IssueCanvasRegion.ActivitySummary,
     });
     expect(brief).toHaveTextContent("created this issue");
     expect(brief).toHaveTextContent("Triage");
@@ -406,7 +395,7 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
   it("ends the brief on the move to Done, with no version rows", () => {
     renderPreview();
     const brief = screen.getByRole("region", {
-      name: IssueDesignRegion.ActivitySummary,
+      name: IssueCanvasRegion.ActivitySummary,
     });
     expect(brief).not.toHaveTextContent(EDITED_DOCUMENT_RE);
     const lists = within(brief).getAllByRole("list", { name: "Activity" });
@@ -422,7 +411,7 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     (state, label) => {
       renderPreview({ state });
       const brief = screen.getByRole("region", {
-        name: IssueDesignRegion.ActivitySummary,
+        name: IssueCanvasRegion.ActivitySummary,
       });
       const last = within(brief)
         .getAllByRole("list", { name: "Activity" })
@@ -479,7 +468,6 @@ describe("IssueDetailDesignPreview (ISS-12586)", () => {
     await user.click(screen.getByRole("tab", { name: "Details" }));
     await user.click(screen.getByRole("tab", { name: "Artifact" }));
 
-    // The posted thread is still there, and no new draft quotes it again.
     expect(within(rail()).getAllByText(BODY_QUOTE_RE)).toHaveLength(quoted);
     expect(
       within(rail()).getAllByText("Fixture: a quoted comment")

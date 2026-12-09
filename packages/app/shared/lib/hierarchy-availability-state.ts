@@ -4,7 +4,6 @@ import {
 } from "@repo/api/src/types/project-tree";
 import { TableCellValueState } from "@repo/design-system/components/ui/table-cell-value-state";
 
-/** Preserve each server read state in the existing table-cell vocabulary. */
 export function hierarchyAvailabilityState(
   availability: WireHierarchyAvailability | undefined
 ): TableCellValueState | null {

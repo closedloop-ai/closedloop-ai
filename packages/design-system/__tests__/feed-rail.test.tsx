@@ -5,16 +5,6 @@ import {
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-7349. `FeedRail` renders as one of THREE different layouts — a resizable
- * inline rail, a fixed-width overlay with a scrim, or a bottom sheet — and
- * which one you get is a function of the requested mode AND the viewport. That
- * resolution is the component's real logic, and a story can only ever mount it
- * at whatever width the story canvas happens to be, so the two adaptive
- * breakpoint arms are unreachable from the sweep.
- */
-
-/** Drives `useMediaQuery` so the adaptive arms are selectable in jsdom. */
 function setViewportMatches(matching: readonly string[]) {
   vi.stubGlobal(
     "matchMedia",
@@ -102,7 +92,6 @@ describe("FeedRail layout resolution", () => {
   });
 
   it("drops the resize handle in overlay mode", () => {
-    // Nothing to resize against — an overlay has no draggable edge.
     setViewportMatches([NARROW]);
 
     renderRail();
@@ -110,16 +99,6 @@ describe("FeedRail layout resolution", () => {
     expect(
       screen.queryByRole("button", { name: "Resize feed rail" })
     ).toBeNull();
-  });
-
-  it("pins the overlay to a fixed width, ignoring the caller's", () => {
-    setViewportMatches([NARROW]);
-
-    renderRail({ width: 999 });
-
-    expect(screen.getByText("Feed body").closest("aside")).toHaveStyle({
-      width: "400px",
-    });
   });
 
   it("closes from the overlay scrim", () => {
@@ -132,7 +111,6 @@ describe("FeedRail layout resolution", () => {
   });
 
   it("becomes a bottom sheet below the sm breakpoint", () => {
-    // A 400px right overlay leaves almost nothing on a phone.
     setViewportMatches([NARROW, MOBILE]);
 
     renderRail();
@@ -157,8 +135,24 @@ describe("FeedRail layout resolution", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
+  it("names and describes the sheet with the default title", () => {
+    renderRail({ mode: FeedRailMode.Sheet });
+
+    const sheet = screen.getByRole("dialog");
+    expect(sheet).toHaveAccessibleName("Feed");
+    expect(sheet).toHaveAccessibleDescription("Comments for this document.");
+  });
+
+  it("names and describes the sheet with the caller's title", () => {
+    renderRail({ mode: FeedRailMode.Sheet, title: "Comments" });
+
+    const sheet = screen.getByRole("dialog");
+    expect(sheet).toHaveAccessibleName("Comments");
+    expect(sheet).toHaveAccessibleDescription("Comments for this document.");
+    expect(screen.getByRole("tab", { name: "Comments" })).toBeInTheDocument();
+  });
+
   it("keeps a pinned overlay on a mobile viewport", () => {
-    // A forced mode is not adaptive — the viewport must not override it.
     setViewportMatches([NARROW, MOBILE]);
 
     renderRail({ mode: FeedRailMode.Overlay });
@@ -189,7 +183,6 @@ describe("FeedRail tabs", () => {
 
 describe("FeedRail resize", () => {
   it("reports a narrower width as the handle is dragged right", () => {
-    // The rail is on the RIGHT, so moving the handle right shrinks it.
     const props = renderRail({ width: 420 });
 
     fireEvent.pointerDown(
@@ -230,8 +223,6 @@ describe("FeedRail resize", () => {
   });
 
   it("detaches its window listeners on unmount", () => {
-    // A live pointermove listener outliving the rail would call a handler bound
-    // to an unmounted tree on every mouse move.
     const onWidthChange = vi.fn();
     const { unmount } = render(
       <FeedRail

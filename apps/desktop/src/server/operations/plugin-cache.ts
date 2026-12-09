@@ -41,10 +41,6 @@ function entryHasExistingInstallPath(entry: InstalledPluginEntry): boolean {
   return Boolean(entry.installPath && existsSync(entry.installPath));
 }
 
-/**
- * Legacy registry entries that predate `scope` count as user-scoped when their
- * install path still exists.
- */
 function isUserScopedRegistryEntry(entry: InstalledPluginEntry): boolean {
   return (
     entry.scope === "user" ||
@@ -52,11 +48,6 @@ function isUserScopedRegistryEntry(entry: InstalledPluginEntry): boolean {
   );
 }
 
-/**
- * The registry version of the user-scoped `code@closedloop-ai` install, or
- * `undefined` when there is no such install whose path still exists, or the
- * registry marks one of those installs disabled.
- */
 function readInstalledCodePluginVersion(
   registryPath?: string
 ): string | undefined {
@@ -74,7 +65,6 @@ function readInstalledCodePluginVersion(
   return existingUserEntries.at(-1)?.version;
 }
 
-/** Semver pattern that also accepts pre-release / build metadata suffixes (AC-049 sandbox). */
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+([-+][\w.]+)?$/;
 const MAX_VERSION_LENGTH = 64;
 
@@ -96,7 +86,6 @@ function isValidSemver(value: string): boolean {
  */
 export function getCodePluginVersion(cacheRoot?: string): string {
   try {
-    // AC-049 sandbox: allow env-var override for controlled test environments.
     const envVersion = process.env.CL_PLUGIN_VERSION;
     if (envVersion) {
       return isValidSemver(envVersion) ? envVersion : "unknown";

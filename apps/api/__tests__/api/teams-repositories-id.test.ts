@@ -37,8 +37,6 @@ describe("PUT /teams/:teamId/repositories/:teamRepositoryId", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 
@@ -140,8 +138,6 @@ describe("DELETE /teams/:teamId/repositories/:teamRepositoryId", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 

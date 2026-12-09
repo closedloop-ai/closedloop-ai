@@ -2,12 +2,17 @@ import {
   type AgentSessionListResponse,
   AgentSessionViewerScope,
 } from "@repo/api/src/types/agent-session";
+import { LIST_PAGE_CAPABILITY } from "@repo/api/src/types/list-page-contract";
+import { normalizeDisplayedSessionStatus } from "@repo/api/src/types/session-status";
 import {
   Surface,
   type SurfaceAnalyticsCapture,
 } from "@repo/api/src/types/surface-analytics";
+import { SESSIONS_LIST_LOADING_LABEL } from "@repo/app/agents/components/sessions/sessions-list-loading-labels";
+import { inertAgentSessionsDataSource } from "@repo/app/agents/data-source/__tests__/inert-agent-sessions-data-source";
 import type { AgentSessionsDataSource } from "@repo/app/agents/data-source/agent-sessions-data-source";
 import { AgentSessionsDataSourceProvider } from "@repo/app/agents/data-source/provider";
+import type { AgentSessionsKeysetWalk } from "@repo/app/agents/hooks/use-agent-sessions-keyset";
 import { SurfaceAnalyticsProvider } from "@repo/app/shared/observability/surface-analytics-context";
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -22,6 +27,7 @@ import {
   DesktopLocalReadReason,
 } from "../../../../shared-agent-sessions/desktop-app-core-mode";
 import { SessionsView } from "../../SessionsView";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./sessions-remembered-store";
 
 /**
  * ISS-4837: the ONE shared render-test fixture for the desktop `SessionsView`
@@ -115,6 +121,27 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useCancelAgentSessionsPageData:
     sessionsViewHooks.useCancelAgentSessionsPageData,
 }));
+
+// ISS-13034: the rows' keyset walk follows the page-data read's `list` (see
+// {@link keysetWalkFromPageDataRead}), so a suite that states "the list read
+// returned X" keeps meaning it. Reads whichever `useAgentSessionsPageData` the
+// importing suite has in force (this module's, or the suite's own mock).
+vi.mock(
+  "@repo/app/agents/hooks/use-agent-sessions-keyset-groups",
+  async (importOriginal) => {
+    const sessions = await import("@repo/app/agents/hooks/use-agent-sessions");
+    const pageData: unknown = sessions.useAgentSessionsPageData;
+    return {
+      ...(await importOriginal<Record<string, unknown>>()),
+      useAgentSessionsKeysetRead: () =>
+        keysetReadFromPageDataRead(
+          vi.isMockFunction(pageData)
+            ? pageData.mock.results.at(-1)?.value
+            : undefined
+        ),
+    };
+  }
+);
 
 vi.mock("../../use-local-agent-session-usage", () => ({
   useLocalAgentSessionUsage: sessionsViewHooks.useLocalAgentSessionUsage,
@@ -250,6 +277,7 @@ export function applyDefaultSessionsViewHooks(): void {
   });
   sessionsViewHooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
   sessionsViewHooks.useSessionsViewState.mockReturnValue({
+    rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
     isViewReady: true,
     sortKey: null,
     sortDir: "desc",
@@ -453,16 +481,83 @@ export async function actAndFlush(body: () => void): Promise<void> {
 
 function noopSurfaceAnalyticsCapture(): void {}
 
+/** The page-data read shape the suites mock, as far as the walk reads it. */
+type MockedPageDataRead = {
+  data?: { list?: AgentSessionListResponse };
+  isError?: boolean;
+  isFetching?: boolean;
+  isLoading?: boolean;
+  isPlaceholderData?: boolean;
+};
+
+/**
+ * The keyset walk a suite's mocked page-data read implies: the read's `list`
+ * as the one loaded page. `SessionsView` calls the page-data hook before the
+ * walk on every render, so the latest mock result is this render's. A walk
+ * keeps no previous key's pages, so a read holding placeholder rows is a walk
+ * whose active key has not landed yet.
+ */
+export function keysetWalkFromPageDataRead(
+  read: MockedPageDataRead | undefined,
+  { refetch = () => undefined }: { refetch?: () => unknown } = {}
+): AgentSessionsKeysetWalk {
+  const isPlaceholderRead = read?.isPlaceholderData === true;
+  const list = isPlaceholderRead ? undefined : read?.data?.list;
+  const rows = (list?.items ?? []).map((item) => ({
+    ...item,
+    status: normalizeDisplayedSessionStatus(item.status),
+  }));
+  return {
+    rows,
+    total: list ? list.total : null,
+    hasData: list !== undefined,
+    hasMore: false,
+    loadedVersion: list ? 1 : 0,
+    isLoading: (read?.isLoading ?? false) || isPlaceholderRead,
+    isFetching: (read?.isFetching ?? false) || isPlaceholderRead,
+    // One loaded page with no more to read: no continuation is ever in flight.
+    isFetchingNextPage: false,
+    isError: read?.isError ?? false,
+    isStale: false,
+    loadMore: () => undefined,
+    refetch,
+    queryIdentity: [],
+    restoreKey: null,
+    loadingLabel: SESSIONS_LIST_LOADING_LABEL,
+    batchColumns: [],
+    facets: undefined,
+    // A spread keeps the read's source-state marker on the page.
+    firstPage: list
+      ? {
+          ...list,
+          items: rows,
+          hasMore: false,
+          pageInfo: {
+            capability: LIST_PAGE_CAPABILITY,
+            limit: rows.length,
+            now: "2026-11-09T00:00:00.000Z",
+          },
+        }
+      : undefined,
+    isContinuationError: false,
+  };
+}
+
+/** The grouped-or-flat read the desktop list hook takes its walk from. */
+export function keysetReadFromPageDataRead(
+  read: MockedPageDataRead | undefined,
+  options: { refetch?: () => unknown } = {}
+): { walk: AgentSessionsKeysetWalk; sources: null } {
+  return { walk: keysetWalkFromPageDataRead(read, options), sources: null };
+}
+
 function createSessionsViewTestDataSource(
   scope: string,
   emptyList: AgentSessionListResponse
 ): AgentSessionsDataSource {
   return {
-    scope,
+    ...inertAgentSessionsDataSource(scope),
     list: vi.fn(async () => emptyList),
-    detail: vi.fn(() => Promise.reject(new Error(`${scope} detail`))),
-    usage: vi.fn(() => Promise.reject(new Error(`${scope} usage`))),
-    analytics: vi.fn(() => Promise.reject(new Error(`${scope} analytics`))),
     pageData: vi.fn(async () => ({ list: emptyList })),
     updatePriority: vi.fn(async () => undefined),
   };

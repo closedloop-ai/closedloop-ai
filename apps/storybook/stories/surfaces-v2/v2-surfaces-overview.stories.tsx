@@ -1,8 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { V2OverviewPage } from "../v2-overview-page";
 
-// Surfaces: the finished pages, built from one pattern and composites. The rules are in TAXONOMY.md, "The page tree".
-
 const SurfacesOverviewPage = () => (
   <V2OverviewPage
     current="Surfaces"
@@ -43,7 +41,6 @@ const meta = {
   title: "Surfaces/Overview",
   tags: ["stable"],
   component: SurfacesOverviewPage,
-  // No autodocs: this page already IS the documentation.
   parameters: {
     controls: {
       disable: true,

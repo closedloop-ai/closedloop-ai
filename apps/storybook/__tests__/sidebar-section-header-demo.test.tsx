@@ -1,11 +1,3 @@
-/**
- * Behavior test for the Sidebar Section Header demo's disclosure control.
- *
- * The demo starts expanded, so the sweep only ever paints the rotated chevron.
- * Collapsing it is the other arm, and both the accessible state and the glyph
- * are asserted: dropping the class while leaving `aria-expanded` alone (or the
- * reverse) is a real regression that a single-attribute assertion would miss.
- */
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";

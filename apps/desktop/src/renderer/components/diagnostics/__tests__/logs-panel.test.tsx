@@ -13,11 +13,6 @@ import {
 } from "../../../__tests__/ipc-wrapper-error-fixture";
 import { LogsPanel } from "../LogsPanel";
 
-// Behavioral replacement for the old renderer-logs-static source-text guard:
-// mount the real component with a stubbed window.desktopApi and assert it wires
-// the diagnostics IPC (getLogs / getLogFilePath / clearLogs / openLogFile)
-// through the actual render + click paths.
-
 type LogsApi = {
   getLogs: ReturnType<typeof vi.fn>;
   getLogFilePath: ReturnType<typeof vi.fn>;
@@ -123,17 +118,6 @@ describe("LogsPanel diagnostics IPC wiring", () => {
   });
 });
 
-/**
- * ISS-5301: the panel's failure and shape-tolerance behavior.
- *
- * This is the surface a user is sent to when something else is already broken,
- * so its own error handling has to hold: a diagnostics IPC that rejects, an
- * `openLogFile` that comes back `{ ok: false }` (the mismatched-success shape
- * the desktop AGENTS.md calls out — the renderer must consume the FULL response,
- * not a bare truthy value), and log rows whose fields are missing or the wrong
- * type, which is normal for a log stream that spans app versions.
- */
-
 describe("LogsPanel — failure reporting", () => {
   it("surfaces a failed log read as an alert", async () => {
     installLogsApi({
@@ -175,8 +159,6 @@ describe("LogsPanel — failure reporting", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open File" }));
 
-    // The refusal arrives as a resolved `{ ok: false }`, not a rejection: the
-    // panel has to read the whole envelope to notice it failed at all.
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("no handler");
   });
@@ -193,9 +175,6 @@ describe("LogsPanel — failure reporting", () => {
   });
 
   it("clears a previous failure once the file opens", async () => {
-    // Starting from a clean panel would let this pass before `openLogFile` even
-    // settled (there is no alert to begin with). Drive a refusal first, then a
-    // success, so the assertion can only hold if the success path ran.
     installLogsApi({
       openLogFile: vi
         .fn()
@@ -259,11 +238,9 @@ describe("LogsPanel — pausing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     const callsAfterPause = api.getLogs.mock.calls.length;
 
-    // Advance past two poll intervals — the count must not move.
     await vi.advanceTimersByTimeAsync(7000);
     expect(api.getLogs.mock.calls.length).toBe(callsAfterPause);
 
-    // Pausing stops the poll, not the user: Refresh forces a read through.
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     await vi.advanceTimersByTimeAsync(0);
@@ -289,7 +266,6 @@ describe("LogsPanel — pausing", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(screen.getByText("before pause")).toBeTruthy();
 
-    // Start the read the user is waiting on, then stop waiting for it.
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await vi.advanceTimersByTimeAsync(0);
     expect(releaseSecondRead).toBeDefined();
@@ -300,13 +276,9 @@ describe("LogsPanel — pausing", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    // Pause means the log stops moving. Without the guard the in-flight answer
-    // lands anyway and the rows the user paused on are replaced.
     expect(screen.queryByText("arrived after pause")).toBeNull();
     expect(screen.getByText("before pause")).toBeTruthy();
 
-    // ...and the panel is not stranded on the loading text by the read it
-    // dropped: Resume commits normally.
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Resume" }));
       await vi.advanceTimersByTimeAsync(0);
@@ -335,7 +307,6 @@ describe("LogsPanel — tolerating the shape of a log stream", () => {
     render(<LogsPanel />);
 
     expect(await screen.findByText("no level, tag, or timestamp")).toBeTruthy();
-    // The two junk rows are gone; the survivor gets the documented defaults.
     expect(screen.getByText("info")).toBeTruthy();
     expect(screen.getByText("desktop")).toBeTruthy();
   });
@@ -381,12 +352,6 @@ describe("LogsPanel — tolerating the shape of a log stream", () => {
   });
 });
 
-/**
- * ISS-7599: all three of this panel's IPC catches render the caught message, so
- * all three must route it through `cleanIpcError`. An untreated catch puts
- * Electron's `Error invoking remote method '<channel>': ` wrapper — and the
- * private channel name inside it — straight into the alert the user reads.
- */
 describe("LogsPanel — Electron IPC wrapper never reaches the user", () => {
   it("cleans a wrapped getLogs rejection", async () => {
     installLogsApi({

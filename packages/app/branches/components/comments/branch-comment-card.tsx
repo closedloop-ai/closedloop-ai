@@ -1,13 +1,10 @@
 "use client";
 
-import {
-  BranchPrCommentKind,
-  type BranchPrCommentKind as BranchPrCommentKindType,
-} from "@repo/api/src/types/branch";
 import type {
   BranchTraceCommentCollectionQuery,
   TraceCommentTarget,
 } from "@repo/api/src/types/comment";
+import type { LabeledTraceAnchor } from "@repo/app/shared/components/comments/sessions/comments-scope-model";
 import { SyncAbandonedNotice } from "@repo/app/shared/trace-comments/sync-abandoned-notice";
 import { Button } from "@repo/design-system/components/ui/button";
 import { CommentComposer } from "@repo/design-system/components/ui/comment-composer";
@@ -29,7 +26,14 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import {
-  type BranchCommentAnchor,
+  BRANCH_COMMENT_PROVIDER_NAME,
+  PROVIDER_COMMENT_RESOLVED_LABEL,
+  PROVIDER_COMMENT_STALE_LABEL,
+  PROVIDER_COMMENT_UNRESOLVED_LABEL,
+  providerCommentLinkLabel,
+  providerKindLabel,
+} from "./branch-comment-provenance-labels";
+import {
   type BranchCommentAuthor,
   BranchCommentSource,
   type BranchCommentThread,
@@ -51,7 +55,6 @@ export type BranchCommentComposerMode = {
   threadId: string;
 };
 
-/** Renders one provider-view-only or permissioned native comment thread. */
 export function BranchCommentCard({
   canEditRoot,
   canReply: canReplyToRoot,
@@ -85,7 +88,7 @@ export function BranchCommentCard({
     target: TraceCommentTarget,
     collectionQuery?: BranchTraceCommentCollectionQuery
   ) => Promise<void> | void;
-  onJump?: (anchor: BranchCommentAnchor, target: TraceCommentTarget) => void;
+  onJump?: (anchor: LabeledTraceAnchor, target: TraceCommentTarget) => void;
   onOpenComposer: (mode: BranchCommentComposerMode) => void;
   onRetrySync?: (
     threadId: string,
@@ -128,25 +131,9 @@ export function BranchCommentCard({
                   <span className="text-muted-foreground text-xs">
                     {thread.createdAtLabel}
                   </span>
-                  {/*
-                   * ISS-10383: mounted only for a comment that is actually
-                   * dead-lettered, and given the handler only when this row's
-                   * source can re-pend IT — `canRetrySync` is resolved in the
-                   * controller, where the source lives. A badge with no button is
-                   * the honest render for a row nothing can move; a button that
-                   * throws on click is not.
-                   */}
                   {thread.syncAbandoned === true ? (
                     <SyncAbandonedNotice
                       commentId={thread.id}
-                      // ISS-10827: authorship, NOT `canRetrySync` — that one
-                      // also carries the source's capability, so an author on a
-                      // source that cannot re-pend would be handed the reader's
-                      // wording about their own comment. The door below conjoins
-                      // the SAME boolean, so this card cannot render "not yours
-                      // to fix" beside a control offering to fix it: the model
-                      // allows that pair even though the controller never
-                      // produces it.
                       isAuthor={thread.canEditRoot}
                       onRetrySync={
                         onRetrySync &&
@@ -272,7 +259,6 @@ function ProviderDetails({
   const metadata = providerMetadata(provenance);
   const location = providerLocation(provenance);
   const status = providerStatus(provenance);
-  const kindLabel = providerKindLabel(provenance.kind);
   return (
     <div className="space-y-1 text-muted-foreground text-xs">
       <p>{metadata.join(" · ")}</p>
@@ -284,7 +270,10 @@ function ProviderDetails({
       {status.length > 0 ? <p>{status.join(" · ")}</p> : null}
       {provenance.providerUrl ? (
         <a
-          aria-label={`View ${kindLabel.toLocaleLowerCase()} by @${provenance.login} on ${BRANCH_COMMENT_PROVIDER_NAME}`}
+          aria-label={providerCommentLinkLabel(
+            provenance.kind,
+            provenance.login
+          )}
           className="inline-flex items-center gap-1 hover:text-foreground hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           href={provenance.providerUrl}
           rel="noreferrer"
@@ -317,7 +306,11 @@ function providerMetadata(
 ): string[] {
   const metadata = ["GitHub", providerKindLabel(provenance.kind)];
   if (provenance.resolved !== null) {
-    metadata.push(provenance.resolved ? "Resolved" : "Unresolved");
+    metadata.push(
+      provenance.resolved
+        ? PROVIDER_COMMENT_RESOLVED_LABEL
+        : PROVIDER_COMMENT_UNRESOLVED_LABEL
+    );
   }
   return metadata;
 }
@@ -334,7 +327,7 @@ function providerLocation(
 function providerStatus(provenance: BranchProviderCommentProvenance): string[] {
   const status: string[] = [];
   if (provenance.stale) {
-    status.push("Stale");
+    status.push(PROVIDER_COMMENT_STALE_LABEL);
   }
   if (provenance.bodyTruncated) {
     status.push("Body truncated");
@@ -348,7 +341,7 @@ function ThreadAnchor({
   thread,
 }: Readonly<{
   isPlatform: boolean;
-  onJump?: (anchor: BranchCommentAnchor, target: TraceCommentTarget) => void;
+  onJump?: (anchor: LabeledTraceAnchor, target: TraceCommentTarget) => void;
   thread: BranchCommentThread;
 }>) {
   if (!thread.anchor) {
@@ -517,16 +510,3 @@ function initials(name: string): string {
       .join("") || "?"
   );
 }
-
-function providerKindLabel(kind: BranchPrCommentKindType): string {
-  return providerKindLabels[kind] ?? "Provider comment";
-}
-
-const providerKindLabels = {
-  [BranchPrCommentKind.Issue]: "Issue comment",
-  [BranchPrCommentKind.Review]: "Review comment",
-  [BranchPrCommentKind.ReviewReply]: "Review reply",
-} satisfies Record<BranchPrCommentKindType, string>;
-
-/** The provider a synchronized comment's source link opens. */
-export const BRANCH_COMMENT_PROVIDER_NAME = "GitHub";

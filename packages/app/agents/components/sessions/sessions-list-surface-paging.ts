@@ -87,17 +87,6 @@ export function resolveSessionsListSurfacePaging<TRow>({
   showPagination: boolean;
   totalPages: number;
 } {
-  /*
-   * ISS-9555: WHICH page the rows on screen came from is the producer's answer
-   * whenever it gave one. Deriving it from `page` instead is the surface
-   * guessing that its own request is what the producer honoured — correct only
-   * while that holds, and silent when it does not.
-   *
-   * It feeds the clamp rather than bypassing it, so the footer, the body's
-   * awaiting-clamp gate and the surface's report-back all read ONE page index,
-   * and an echo naming a page past the population still resolves to the last
-   * real one instead of stranding the reader there.
-   */
   const rowsPage =
     resolveSessionsServedPage({
       expectedLimit: resolvedPageSize,
@@ -130,12 +119,6 @@ export function resolveSessionsListSurfacePaging<TRow>({
         pageSize: resolvedPageSize,
         rows,
       });
-  // The rows on screen are not from the page about to be displayed. Read off
-  // `rowsPage`, not `page`: with an echo the position is KNOWN, so a request the
-  // producer answered from a different page is settled the moment the rows
-  // arrive, and holding a skeleton over rows we can already place correctly is
-  // the round trip the echo exists to remove. Without one, the derivation moving
-  // the position while the rows still came from the request is the real window.
   const isAwaitingClampedPage =
     hasKnownTotal && isServerDriven && safePage !== rowsPage;
   const footerPagination = resolveSessionsFooterPagination({

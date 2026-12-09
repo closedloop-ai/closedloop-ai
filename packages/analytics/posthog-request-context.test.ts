@@ -1,14 +1,7 @@
 // @vitest-environment node
-/**
- * ISS-11929: a server-side capture made inside `withPostHogRequestContext`
- * carries the browser's `$session_id` only when `X-POSTHOG-SESSION-ID` is a
- * real posthog-js session id. Driven through a REAL posthog-node client, so the
- * assertion is on the event posthog-node builds, not on a mock's arguments.
- */
 import type { PostHog } from "posthog-node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// What posthog-js `uuidv7()` mints for a session.
 const BROWSER_SESSION_ID = "019a0f3e-8c2b-7a4d-9e1f-0123456789ab";
 
 vi.mock("./keys", () => ({

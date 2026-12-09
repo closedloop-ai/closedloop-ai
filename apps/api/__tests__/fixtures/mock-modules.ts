@@ -47,14 +47,6 @@ export function createDatabaseMockModule(
     WorkstreamEventType: {
       GITHUB_PR_CREATED: "GITHUB_PR_CREATED",
     },
-    EvaluationReportType: {
-      PLAN: "PLAN",
-      CODE: "CODE",
-    },
-    PromptType: {
-      AGENT: "AGENT",
-      JUDGE: "JUDGE",
-    },
     Prisma: {
       JsonNull: null,
       TransactionIsolationLevel: {
@@ -79,6 +71,7 @@ export function createDatabaseMockModule(
 export function createLogMockModule(): MockModule {
   return {
     log: {
+      debug: vi.fn(),
       info: vi.fn(),
       warn: vi.fn(),
       error: vi.fn(),

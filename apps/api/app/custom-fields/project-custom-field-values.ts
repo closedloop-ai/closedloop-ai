@@ -8,13 +8,6 @@ import {
 import { CustomFieldsRefusedError } from "./route-helpers";
 import { customFieldValuesService } from "./values-service";
 
-/**
- * ISS-12552: applies a project's custom fields inside the project
- * write's own transaction and returns the supplied field ids whose stored
- * value moved. A refused value throws {@link CustomFieldsRefusedError}, so the
- * project write rolls back with it. The caller holds the project row lock, so
- * a value another request committed first is not counted as this one's.
- */
 export async function applyProjectCustomFieldsInTransaction(
   tx: TransactionClient,
   customFieldsInput: Record<string, string | number | string[] | null>,
@@ -40,7 +33,6 @@ export async function applyProjectCustomFieldsInTransaction(
   return movedFieldIds;
 }
 
-/** Sets one project value; true when its stored value moved. */
 async function setProjectCustomFieldInTransaction(
   tx: TransactionClient,
   target: CustomFieldValueTarget,
@@ -64,7 +56,6 @@ async function setProjectCustomFieldInTransaction(
   );
 }
 
-/** Clears one project value; true when a stored value was removed. */
 async function clearProjectCustomFieldInTransaction(
   tx: TransactionClient,
   target: CustomFieldValueTarget

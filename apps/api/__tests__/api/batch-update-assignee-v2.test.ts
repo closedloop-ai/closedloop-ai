@@ -9,6 +9,7 @@ import {
   batchItemApplied,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
 import {
@@ -135,6 +136,7 @@ describe("POST /documents/batch-update-assignee/v2", () => {
       transactionId: json.data.transactionId,
     });
     expect(mocks.emitBatchDocumentAssigneeSideEffects).toHaveBeenCalledWith({
+      actorKind: NotificationActorKind.User,
       actorUserId: mockAuthContext.user.id,
       organizationId: mockAuthContext.user.organizationId,
       assigneeId: OWNER_ID,

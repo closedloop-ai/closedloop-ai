@@ -3,16 +3,6 @@ import pg from "pg";
 import { type ListenOnlyClient, listenOnly } from "./listen-only-client";
 import { ListenerAuth, type ListenerConnectionConfig } from "./listener-config";
 
-/**
- * The `pg.Client` options for the LISTEN connection. A local host gets no TLS;
- * any other gets TLS that verifies the server certificate
- * (`rejectUnauthorized: true`) against Node's default trust store, into which
- * the image loads the repo's bundled RDS CA through `NODE_EXTRA_CA_CERTS`
- * (apps/realtime/Dockerfile). No `ca` is passed here, because one would
- * replace that store rather than add to it. With IAM auth the password is a
- * function, which pg calls on every connect, so each reconnect presents a
- * freshly minted token.
- */
 export function listenerClientConfig(
   config: ListenerConnectionConfig
 ): pg.ClientConfig {
@@ -30,7 +20,6 @@ export function listenerClientConfig(
   };
 }
 
-/** A new listen-only client per (re)connect. */
 export function listenerClientFactory(
   config: ListenerConnectionConfig
 ): () => ListenOnlyClient {
@@ -44,8 +33,6 @@ function listenerPassword(
   if (config.auth === ListenerAuth.Password) {
     return config.password;
   }
-  // No `credentials`: the signer resolves the task role through the AWS
-  // SDK's default provider chain.
   const signer = new Signer({
     hostname: config.host,
     port: config.port,
@@ -55,7 +42,6 @@ function listenerPassword(
   return () => signer.getAuthToken();
 }
 
-/** Hosts reached without TLS, as the database package's pools treat them. */
 const LOCAL_HOSTS: ReadonlySet<string> = new Set([
   "localhost",
   "127.0.0.1",

@@ -3,16 +3,10 @@ import { parseChannelAddress, utf8ByteLength } from "./channels";
 
 export const REALTIME_SIGNAL_CHANNEL = "realtime_signal";
 
-/** Measured in UTF-8 bytes of the serialized envelope; Postgres NOTIFY's own limit is 8000. */
 export const MAX_SIGNAL_PAYLOAD_BYTES = 1024;
 
 export const SIGNAL_TYPE_PATTERN = /^[a-z][a-z0-9_.-]{0,63}$/;
 
-/**
- * The `pg_notify` envelope. `t` is any string matching the type grammar and
- * `d` is opaque JSON: per-type schemas live in `./signals`, which the
- * kind-opaque service never imports (PLN-2103 v3).
- */
 export const signalEnvelopeSchema = z.object({
   c: z.string().refine((address) => parseChannelAddress(address) !== null),
   t: z.string().regex(SIGNAL_TYPE_PATTERN),
@@ -50,7 +44,6 @@ export function parseSignalEnvelope(raw: string): SignalEnvelopeParseResult {
   return { success: true, envelope: parsed.data };
 }
 
-/** Throws on an invalid envelope or one over `MAX_SIGNAL_PAYLOAD_BYTES`. */
 export function serializeSignalEnvelope(envelope: SignalEnvelope): string {
   const payload = JSON.stringify(signalEnvelopeSchema.parse(envelope));
   const bytes = utf8ByteLength(payload);

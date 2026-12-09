@@ -3,10 +3,11 @@
   "pages": [
     "index",
     "prerequisites",
-    "install-plugins",
-    "install-claude-plugins",
     "install-desktop",
-    "first-launch",
+    "first-run",
+    "connect-github",
+    "invite-your-team",
+    "install-plugins",
     "prepare-your-repo-and-targets"
   ]
 }

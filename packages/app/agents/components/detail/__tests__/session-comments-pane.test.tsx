@@ -1,11 +1,16 @@
 import type { TraceTextAnchor } from "@repo/api/src/types/comment";
 import { traceTextAnchorToCommentAnchor } from "@repo/api/src/types/comment-anchor";
+import { COPY_COMMENT_LINK_LABEL } from "@repo/app/shared/components/comments/comment-control-labels";
 import { CommentsPaneToggle } from "@repo/app/shared/components/comments/comments-pane-toggle";
 import {
   CommentsPaneOpenKey,
   CommentsPaneWidthKey,
 } from "@repo/app/shared/components/comments/use-comments-pane-state";
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
+import {
+  ARTIFACT_COMMENT_PARAM,
+  DEFAULT_TAB_PARAM,
+} from "@repo/app/shared/lib/detail-route-params";
 import {
   act,
   fireEvent,
@@ -18,7 +23,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ARTIFACT_ID,
   fakeCommentsSource,
+  imageAttachment,
   ORG_ID,
+  resolveImagesFor,
+  withImage,
 } from "../../../../shared/comments/__tests__/comments-test-source";
 import {
   FULL_CAPABILITIES,
@@ -31,7 +39,6 @@ import {
   type SessionCommentsPaneProps,
 } from "../session-comments-pane";
 
-/** The pane's heading carries its count, so it is matched by its leading word. */
 const COMMENTS_HEADING = /^Comments/;
 
 const SESSION_ID = "session-a";
@@ -93,6 +100,34 @@ describe("SessionCommentsPaneContent (PLN-2162 M6.1)", () => {
     globalThis.localStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("copies a thread's ?comment= link on the Sessions tab (ISS-15115)", async () => {
+    const user = userEvent.setup();
+    renderPane();
+
+    await user.click(
+      await screen.findByRole("button", { name: COPY_COMMENT_LINK_LABEL })
+    );
+    const copied = new URL(await navigator.clipboard.readText());
+
+    expect(copied.searchParams.get(DEFAULT_TAB_PARAM)).toBe(
+      ArtifactDetailTab.Sessions
+    );
+    expect(copied.searchParams.get(ARTIFACT_COMMENT_PARAM)).toBe("thread-1");
+  });
+
+  it("previews an image attached to a Session comment", async () => {
+    const image = imageAttachment("session-image");
+    const source = fakeCommentsSource([
+      withImage(makeThread({ artifactId: ARTIFACT_ID, id: "thread-1" }), image),
+    ]);
+    resolveImagesFor(source);
+    renderPane({}, source);
+
+    expect(
+      await screen.findByRole("img", { name: image.name })
+    ).toHaveAttribute("src", `https://files.example/${image.id}`);
   });
 
   it("selects the Sessions tab before it jumps to a revealed thread's row", async () => {
@@ -201,7 +236,6 @@ describe("SessionCommentsPaneContent (PLN-2162 M6.1)", () => {
     globalThis.localStorage.setItem(SESSION_OPEN, JSON.stringify(false));
     const { props, source, view } = renderPane();
     await waitFor(() => expect(source.list).toHaveBeenCalled());
-    // Hidden is hidden: no collapsed strip is left behind (ISS-12300 D3).
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.queryByRole("button", { name: LEGACY_STRIP })).toBeNull();
 
@@ -345,11 +379,100 @@ describe("SessionCommentsPaneContent (PLN-2162 M6.1)", () => {
       }
     }
   });
+
+  it("keeps a failed anchored draft and its selection available for retry", async () => {
+    const user = userEvent.setup();
+    const source = fakeCommentsSource([]);
+    source.createThread.mockRejectedValueOnce(new Error("offline"));
+    source.createThread.mockImplementationOnce((artifactId, request) =>
+      Promise.resolve(
+        makeThread({ anchor: request.anchor, artifactId, id: "retried" })
+      )
+    );
+    const { props } = renderPane({ traceSelection: SELECTION }, source);
+    const composer = await screen.findByRole("textbox", {
+      name: "Comment on pnpm",
+    });
+    await waitFor(() => expect(composer).toBeEnabled());
+    await user.type(composer, "Keep this passage");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(composer).toBeEnabled());
+    expect(composer).toHaveValue("Keep this passage");
+    expect(props.onTraceSelectionUsed).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() =>
+      expect(props.onTraceSelectionUsed).toHaveBeenCalledOnce()
+    );
+    expect(source.createThread).toHaveBeenCalledTimes(2);
+    expect(source.createThread).toHaveBeenLastCalledWith(
+      ARTIFACT_ID,
+      expect.objectContaining({
+        anchor: traceTextAnchorToCommentAnchor(SELECTION),
+        body: "Keep this passage",
+      })
+    );
+  });
+
+  it("does not carry comments or a draft into the next Session on a mounted pane", async () => {
+    const user = userEvent.setup();
+    const source = fakeCommentsSource([]);
+    source.list.mockImplementation((id) =>
+      Promise.resolve({
+        artifactId: id,
+        capabilities: FULL_CAPABILITIES,
+        nextCursor: null,
+        threads: [
+          makeThread({
+            artifactId: id,
+            id: `thread-${id}`,
+            anchor: traceAnchor(`Passage ${id}`, { sessionId: id }),
+          }),
+        ],
+      })
+    );
+    const { view, props } = renderPane({ traceSelection: SELECTION }, source);
+    await screen.findByRole("button", {
+      name: `Jump to Passage ${SESSION_ID}`,
+    });
+    const composer = screen.getByRole("textbox", { name: "Comment on pnpm" });
+    await user.type(composer, "First session draft");
+    const showSession = (sessionId: string) =>
+      view.rerender(
+        <AppCoreStoryProviders>
+          <SessionCommentsPaneContent
+            {...props}
+            dataSource={source}
+            organizationId={ORG_ID}
+            sessionId={sessionId}
+            traceSelection={{ ...SELECTION, sessionId }}
+          />
+        </AppCoreStoryProviders>
+      );
+    showSession("session-b");
+    await screen.findByRole("button", { name: "Jump to Passage session-b" });
+    expect(
+      screen.queryByRole("button", { name: `Jump to Passage ${SESSION_ID}` })
+    ).toBeNull();
+    expect(
+      screen.getByRole("textbox", { name: "Comment on pnpm" })
+    ).toHaveValue("");
+    await user.type(
+      screen.getByRole("textbox", { name: "Comment on pnpm" }),
+      "Second session draft"
+    );
+    showSession(SESSION_ID);
+    await screen.findByRole("button", {
+      name: `Jump to Passage ${SESSION_ID}`,
+    });
+    expect(
+      screen.getByRole("textbox", { name: "Comment on pnpm" })
+    ).toHaveValue("");
+    expect(source.list).toHaveBeenCalledWith("session-b", expect.anything());
+  });
 });
 
 const SESSION_OPEN = CommentsPaneOpenKey.Session;
 const SESSION_WIDTH = CommentsPaneWidthKey.Session;
 const SHOW = "Show comments rail";
 const HIDE = "Hide comments rail";
-/** The legacy rail's collapsed strip, which the shell pane no longer has. */
 const LEGACY_STRIP = "Show comments panel";

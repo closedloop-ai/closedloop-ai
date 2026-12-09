@@ -15,9 +15,6 @@ import {
 import { mockInvoiceRows } from "@repo/design-system/storybook/mock-data";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * Powerful table and datagrids built using TanStack Table.
- */
 const meta = {
   title: "Primitives v1.0/Data Display/Tables/Table",
   component: Table,
@@ -60,7 +57,4 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the table.
- */
 export const Default: Story = {};

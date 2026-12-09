@@ -1,12 +1,6 @@
 import { withDb } from "@repo/database";
 import { vi } from "vitest";
 
-/**
- * ISS-12552 flag-off parity: counts the `withDb.tx` calls a request makes
- * from here on, still running each one for real. `opened` counts only the
- * outermost calls (real transactions); `calls` also counts calls that joined
- * an enclosing transaction. Restored by `vi.restoreAllMocks`.
- */
 export function countTransactions(): { opened: number; calls: number } {
   const counts = { opened: 0, calls: 0 };
   const original = withDb.tx;

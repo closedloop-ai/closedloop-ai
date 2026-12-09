@@ -7,11 +7,12 @@ import type { GenericArtifact } from "../../shared/components/generic-artifact-s
 import { useApplyTag, useRemoveTag } from "../../tags/hooks/use-tags";
 import type { ProjectArtifactGroupUpdates } from "../lib/project-artifact-group-updates";
 
-/** Keep flag-off group edits on the existing document and tag writers. */
 export function useProjectArtifactGroupUpdates() {
   const update = useUpdateDocument();
   const applyTag = useApplyTag();
   const removeTag = useRemoveTag();
+  const applyDropTag = useApplyTag(DROP_TAG_WRITE);
+  const removeDropTag = useRemoveTag(DROP_TAG_WRITE);
 
   const applyGroupUpdates = (
     artifactIds: readonly string[],
@@ -39,7 +40,19 @@ export function useProjectArtifactGroupUpdates() {
       }
     }
   };
-  return { update, applyGroupUpdates };
+  const setTags = (
+    artifactId: string,
+    currentTagIds: readonly string[],
+    nextTagIds: readonly string[]
+  ): Promise<void> =>
+    replaceTags(
+      artifactId,
+      currentTagIds,
+      nextTagIds,
+      applyDropTag.mutateAsync,
+      removeDropTag.mutateAsync
+    );
+  return { update, applyGroupUpdates, setTags };
 }
 
 async function replaceTags(
@@ -72,3 +85,5 @@ async function replaceTags(
       )
   );
 }
+
+const DROP_TAG_WRITE = { suppressDefaultErrorToast: true } as const;

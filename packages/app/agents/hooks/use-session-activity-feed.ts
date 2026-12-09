@@ -11,11 +11,6 @@ import { agentSessionKeys } from "./agent-session-keys";
 
 type ActivityCursor = string | null;
 
-/**
- * ISS-11004: one session's Activity feed through the active source. A source
- * without `activityPage` (desktop Local mode) never queries and reports
- * `supported: false`, which the Activity tab renders as its empty state.
- */
 export function useSessionActivityFeed(sessionId: string) {
   const source = useAgentSessionsDataSource();
   const activityPage = source.activityPage;
@@ -41,8 +36,6 @@ export function useSessionActivityFeed(sessionId: string) {
     select: (data) => data.pages.flatMap((page) => page.items),
     enabled: supported && activityPage !== undefined && sessionId.length > 0,
     staleTime: 30_000,
-    // PR #8506 review: edits invalidate only the bare detail row. Revisit the
-    // Activity tab with a fresh read even while its cached pages are fresh.
     refetchOnMount: "always",
   });
   return { ...query, supported };

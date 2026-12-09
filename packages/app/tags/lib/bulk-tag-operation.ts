@@ -1,14 +1,18 @@
 import { BATCH_MUTATION_ENTITY_LIMIT } from "@repo/api/src/types/batch-mutation-limits";
-import type { BatchMutationResponse } from "@repo/api/src/types/batch-mutation-result";
+import { BatchItemAppliedOutcome } from "@repo/api/src/types/batch-mutation-result";
+import type { TagBatchMutationResponse } from "@repo/api/src/types/tag-batch-mutation";
 import { getFriendlyError } from "../../shared/api/api-error";
-import type { BulkTagMutation as BulkTagMutationValue } from "./bulk-tag-mutation";
 import {
+  BulkTagMutation,
+  type BulkTagMutation as BulkTagMutationValue,
+} from "./bulk-tag-mutation";
+import {
+  artifactIdsOf,
   type BulkTagTarget,
   canonicalizeBulkTagArtifactId,
   resolveBulkTagOutcome,
 } from "./bulk-tag-outcome";
 
-/** Runs either tag mutation in shared bounded chunks with per-row outcomes. */
 export async function performBulkTagMutation({
   targets,
   applyBatch,
@@ -16,7 +20,7 @@ export async function performBulkTagMutation({
   operation,
 }: {
   targets: readonly BulkTagTarget[];
-  applyBatch: (artifactIds: string[]) => Promise<BatchMutationResponse>;
+  applyBatch: (artifactIds: string[]) => Promise<TagBatchMutationResponse>;
   isCurrent: () => boolean;
   operation: BulkTagMutationValue;
 }) {
@@ -27,6 +31,8 @@ export async function performBulkTagMutation({
   const removedIds: string[] = [];
   const notPresentIds: string[] = [];
   const messages = new Set<string>();
+  let appliedCount = 0;
+  let changedArtifactIds: string[] | undefined = [];
   for (
     let offset = 0;
     offset < artifactIds.length;
@@ -41,11 +47,17 @@ export async function performBulkTagMutation({
     );
     const chunkTargets = chunk.flatMap((id) => byArtifact.get(id) ?? []);
     try {
-      const result = resolveBulkTagOutcome(
+      const response = await applyBatch(chunk);
+      const result = resolveBulkTagOutcome(chunkTargets, response, operation);
+      appliedCount += response.appliedCount ?? result.succeededIds.length;
+      const changed = chunkChangedArtifactIds(
         chunkTargets,
-        await applyBatch(chunk),
+        result,
+        response,
         operation
       );
+      changedArtifactIds = changedArtifactIds &&
+        changed && [...changedArtifactIds, ...changed];
       succeededIds.push(...result.succeededIds);
       failedIds.push(...result.failedIds);
       removedIds.push(...result.removedIds);
@@ -59,12 +71,44 @@ export async function performBulkTagMutation({
     }
   }
   return {
+    appliedCount,
+    changedArtifactIds,
     failedIds,
     messages: [...messages],
     notPresentIds,
     removedIds,
     succeededIds,
   };
+}
+
+function chunkChangedArtifactIds(
+  chunkTargets: readonly BulkTagTarget[],
+  result: { succeededIds: string[]; removedIds: string[] },
+  response: TagBatchMutationResponse,
+  operation: BulkTagMutationValue
+): string[] | undefined {
+  if (operation === BulkTagMutation.Remove) {
+    return artifactIdsOf(chunkTargets, result.removedIds);
+  }
+  const applied = artifactIdsOf(chunkTargets, result.succeededIds);
+  const outcomes = new Map(
+    response.results.map((item) => [
+      canonicalizeBulkTagArtifactId(item.id),
+      "outcome" in item ? item.outcome : undefined,
+    ])
+  );
+  if (
+    applied.every(
+      (id) =>
+        outcomes.get(id) === BatchItemAppliedOutcome.Added ||
+        outcomes.get(id) === BatchItemAppliedOutcome.AlreadyPresent
+    )
+  ) {
+    return applied.filter(
+      (id) => outcomes.get(id) === BatchItemAppliedOutcome.Added
+    );
+  }
+  return response.appliedCount === applied.length ? applied : undefined;
 }
 
 function groupTagTargets(targets: readonly BulkTagTarget[]) {

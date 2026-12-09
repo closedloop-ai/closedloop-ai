@@ -2,23 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-6452 — the three `LOWER(<repo full name>)` expression indexes that
- * migration 20260815120000 builds for the session-ingest authority read
- * (apps/api/app/agent-sessions/service/artifact-links/shared.ts).
- *
- * All three are UNMANAGED by Prisma: its DSL cannot declare an EXPRESSION key,
- * so the differ ignores them even with `partialIndexes` on (ISS-7476), and they
- * exist only in the migration SQL. Nothing else in the repo would notice if a
- * statement were dropped, renamed, or had its key list or partial predicate
- * quietly changed — their live counterpart is
- * __tests__/integration/psl-inexpressible-partial-indexes.integration.test.ts.
- * Each assertion below is scoped to ONE parsed statement, so a clause satisfied
- * elsewhere in the file cannot stand in for the object under test.
- *
- * Reads declarative migration.sql DDL only — not implementation source.
- */
-
 const MIGRATION_NAME =
   "20260815120000_iss6452_repository_authority_lower_name_indexes";
 const MIGRATION_SQL_PATH = join(
@@ -30,7 +13,6 @@ const MIGRATION_SQL_PATH = join(
   "migration.sql"
 );
 
-/** PostgreSQL truncates identifiers past NAMEDATALEN-1, silently. */
 const MAX_IDENTIFIER_LENGTH = 63;
 
 const LINE_COMMENT_G = /--[^\n]*/g;
@@ -43,13 +25,6 @@ const TRANSACTION_CONTROL_RE =
   /\b(?:BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\b/i;
 const DOLLAR_QUOTE_RE = /\$[A-Za-z_]*\$/;
 const DROP_OR_ALTER_INDEX_RE = /\b(?:DROP|ALTER)\s+INDEX\b/i;
-/**
- * Deliberately looser than CREATE_INDEX_HEAD_G: it matches a CREATE INDEX in ANY
- * spelling (schema-qualified, unquoted, `USING btree`). Counting with it and
- * comparing against the parsed count is what stops a statement the strict head
- * regex cannot parse from vanishing — silently satisfying the "nothing else"
- * assertion while a fourth index ships.
- */
 const ANY_CREATE_INDEX_G = /\bCREATE\s+(?:UNIQUE\s+)?INDEX\b/gi;
 
 type ParsedIndex = {
@@ -65,21 +40,11 @@ type ParsedIndex = {
 type ExpectedIndex = {
   name: string;
   table: string;
-  /** The full key list between the outer parentheses, whitespace-normalized. */
   keys: string;
-  /** The partial predicate, or null when the index is total. */
   where: string | null;
-  /** Why the shape is what it is — read this before changing an expectation. */
   rationale: string;
 };
 
-/**
- * The three arms of `readLockedAuthorityRows`, each paired with the predicate
- * it has to serve. The key lists are asserted for EXACT equality, so reordering
- * the columns (which would stop the org-scoped equality prefix working) or
- * dropping the `lower()` wrapper (which would stop the index matching the
- * function-wrapped predicate at all) fails here.
- */
 const EXPECTED_INDEXES: readonly ExpectedIndex[] = [
   {
     name: "pull_request_detail_org_lower_head_repo_full_name_idx",
@@ -112,9 +77,6 @@ const PARSED_INDEXES = parseCreateIndexStatements(MIGRATION_CODE);
 
 describe(`${MIGRATION_NAME} index DDL`, () => {
   it("creates exactly the three expected indexes and nothing else", () => {
-    // Two assertions, deliberately: the second proves the first is exhaustive.
-    // A statement the strict head regex cannot parse would otherwise be absent
-    // from PARSED_INDEXES and the name-equality check would still pass.
     expect(PARSED_INDEXES.map((index) => index.name)).toEqual(
       EXPECTED_INDEXES.map((expected) => expected.name)
     );
@@ -147,16 +109,8 @@ describe(`${MIGRATION_NAME} index DDL`, () => {
     (expected) => {
       const parsed = requireParsedIndex(expected.name);
 
-      // CONCURRENTLY: all three tables are written continuously, so a plain
-      // build would hold ACCESS EXCLUSIVE for its whole duration.
       expect(parsed.concurrent).toBe(true);
-      // Non-unique: these are plan-only perf indexes. A UNIQUE index would be a
-      // correctness constraint and would also make the migration ineligible for
-      // the preview skip list it is registered in.
       expect(parsed.unique).toBe(false);
-      // No IF NOT EXISTS: a retry must fail closed (SQLSTATE 42P07) against a
-      // same-named INVALID remnant rather than record the migration applied
-      // over a permanently unusable index.
       expect(parsed.ifNotExists).toBe(false);
     }
   );
@@ -164,9 +118,6 @@ describe(`${MIGRATION_NAME} index DDL`, () => {
   it.each(EXPECTED_INDEXES)(
     "$name fits PostgreSQL's identifier limit without silent truncation",
     (expected) => {
-      // Read the length off the PARSED name, not the expectation — asserting a
-      // constant against a constant would only ever fail if someone edited the
-      // expectation, which is not the object at risk of truncation.
       expect(requireParsedIndex(expected.name).name.length).toBeLessThanOrEqual(
         MAX_IDENTIFIER_LENGTH
       );
@@ -174,8 +125,6 @@ describe(`${MIGRATION_NAME} index DDL`, () => {
   );
 
   it("stays bare top-level SQL so Prisma does not wrap it in a transaction", () => {
-    // Any of these pushes `migrate deploy` onto its single-transaction fallback,
-    // where every CONCURRENTLY statement fails with SQLSTATE 25001.
     expect(TRANSACTION_CONTROL_RE.test(MIGRATION_CODE)).toBe(false);
     expect(DOLLAR_QUOTE_RE.test(MIGRATION_CODE)).toBe(false);
     expect(DROP_OR_ALTER_INDEX_RE.test(MIGRATION_CODE)).toBe(false);
@@ -196,11 +145,6 @@ function stripSqlComments(sql: string): string {
   return sql.replace(BLOCK_COMMENT_G, " ").replace(LINE_COMMENT_G, " ");
 }
 
-/**
- * Parse each `CREATE INDEX` statement into its own record. The key list is read
- * by matching parentheses rather than by regex so `lower("col")` inside it does
- * not terminate the capture early.
- */
 function parseCreateIndexStatements(code: string): ParsedIndex[] {
   const statements: ParsedIndex[] = [];
   CREATE_INDEX_HEAD_G.lastIndex = 0;
@@ -221,7 +165,6 @@ function parseCreateIndexStatements(code: string): ParsedIndex[] {
   return statements;
 }
 
-/** Index of the `)` closing the `(` that opened just before `start`. */
 function findMatchingParen(code: string, start: number): number {
   let depth = 1;
   for (let index = start; index < code.length; index += 1) {

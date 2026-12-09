@@ -1,4 +1,3 @@
-/** Expected artifact custom-field write failures exposed to route adapters. */
 export const ArtifactCustomFieldValueErrorKind = {
   EntityNotFound: "entity_not_found",
   FieldNotFound: "field_not_found",

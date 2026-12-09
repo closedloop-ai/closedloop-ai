@@ -1,20 +1,3 @@
-/**
- * @file write-core-import-phases-events-cov-iss11283-arms.test.ts
- * @description ISS-11283: `importPhaseEvents` arms that
- * `write-core-import-phases-events-coverage.test.ts` (ISS-8730) does not reach —
- *   - a parser subagent whose id sanitizes to empty (no row, no events), and a
- *     child whose resolved parent is that unmintable subagent (falls back to
- *     the main agent) and whose own name is empty ("Subagent");
- *   - a delegation with no transcript tool-use id re-pointed to its parser twin
- *     under the array-index discriminator;
- *   - an Agent delegation with no timestamps and no input, whose minted row
- *     takes its span from the session (or the import clock);
- *   - the APIError summary fallback chain and a timestamp-less compaction;
- *   - a session payload missing its derived arrays (the worker-IPC boundary is
- *     not bound by the type), next to a hook row with no `created_at`.
- * Same harness shape as the ISS-8730 suite: spine via the real importer, then
- * the phase against a real transaction.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -28,7 +11,6 @@ import { importPhaseEvents } from "../src/main/database/write-core-import-phases
 import { mainAgentId } from "../src/main/database/write-core-main-agent-spine.js";
 import { effectiveParsePolicy } from "../src/main/parse-policy/effective-parse-policy.js";
 import { openTestDb } from "./agent-db-test-utils.js";
-import { emptyAttributionCache } from "./attribution-test-helpers.js";
 import { makeSession } from "./normalized-session-test-utils.js";
 
 const NOW = "2026-06-07T12:00:00.000Z";
@@ -69,7 +51,6 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/** Write the session spine through the real importer, then run the phase. */
 async function runPhase(
   session: NormalizedSession
 ): Promise<{ inserted: number; eventsChanged: boolean | null }> {
@@ -87,7 +68,6 @@ async function runPhase(
     session,
     Harness.Claude,
     NOW,
-    emptyAttributionCache(),
     effectiveParsePolicy()
   );
   return await db.prisma.write((client) =>
@@ -224,7 +204,6 @@ describe("importPhaseEvents uncovered arms (ISS-11283)", () => {
         created_at: T2,
       },
     ]);
-    // The twin retirement means no `-sub-` fallback row was minted.
     expect((await subagents(sessionId)).map((row) => row.id)).toEqual([
       `${sessionId}-parser-sub-worker`,
     ]);
@@ -239,7 +218,6 @@ describe("importPhaseEvents uncovered arms (ISS-11283)", () => {
         endedAt: ENDED_AT,
         toolUses: [
           { name: "Agent", id: "toolu_a", timestamp: null },
-          // Control: a timed delegation with a result ends at the result.
           {
             name: "Agent",
             id: "toolu_timed",
@@ -276,8 +254,6 @@ describe("importPhaseEvents uncovered arms (ISS-11283)", () => {
       sessionId
     );
     expect(typed.map((row) => row.subagent_type)).toEqual([null, "general"]);
-    // Only the timed delegation writes a spawn event; the untimed one has no
-    // instant to write it at.
     expect(
       (await events(sessionId)).map((row) => [row.agent_id, row.created_at])
     ).toEqual([[`${sessionId}-sub-toolu_timed`, T1]]);
@@ -337,10 +313,6 @@ describe("importPhaseEvents uncovered arms (ISS-11283)", () => {
   it("imports a session payload missing its derived arrays as zero events, leaving a hook row with no created_at in place", async () => {
     const sessionId = "iss11283-missing-arrays";
     const session = makeSession({ sessionId, startedAt: STARTED_AT });
-    // The db-host receives sessions over worker IPC, where a version-skewed
-    // producer can omit fields the type marks required. (`toolUses` is not in
-    // the list: `buildImportSessionContext` dereferences it before this phase
-    // runs, so a payload without it never reaches here.)
     for (const field of [
       "messageTimestamps",
       "turnDurations",
@@ -365,7 +337,6 @@ describe("importPhaseEvents uncovered arms (ISS-11283)", () => {
       session,
       Harness.Claude,
       NOW,
-      emptyAttributionCache(),
       effectiveParsePolicy()
     );
 

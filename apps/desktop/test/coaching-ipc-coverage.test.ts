@@ -1,10 +1,3 @@
-/**
- * @file coaching-ipc-coverage.test.ts
- * @description ISS-10308: behavior pins for the coaching IPC handlers that
- * coaching-ipc-trusted-sender.test.ts does not reach: the Generate/Install
- * result and throw paths, the GetPack/InstallPack/CoachingInstall gates, and
- * the argument validation ahead of each delegate.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
 import { registerCoachingIpcHandlers } from "../src/main/ipc/coaching-ipc.js";
@@ -51,18 +44,10 @@ vi.mock(
 
 const LOG_TAG = "agent-coaching";
 const PACKS_DIR = "/store/coaching-packs";
-const COMPUTE_TARGET_ID = "ct-9";
-const DISTRIBUTION_ID = "dist-7";
 
 const COACHING_PACKS_DISABLED = { message: "Coaching Packs is disabled." };
 const INSTALL_PACK_NEEDS_DIR = {
   message: "install-pack requires a source directory path.",
-};
-const COACHING_INSTALL_NEEDS_ID = {
-  message: "coachingInstall requires a distribution id.",
-};
-const COACHING_INSTALL_NOT_CONNECTED = {
-  message: "Not connected — cannot resolve the distribution.",
 };
 
 const SAMPLE_PACK: CoachingPackInfo = {
@@ -76,7 +61,6 @@ const SAMPLE_PACK: CoachingPackInfo = {
 type Flags = {
   tipsEnabled?: boolean;
   packsEnabled?: boolean;
-  computeTargetId?: string | null;
 };
 
 type Harness = {
@@ -84,7 +68,6 @@ type Harness = {
   deps: {
     getActiveCoachingPackSeeded: ReturnType<typeof vi.fn>;
     coachingPacksDir: ReturnType<typeof vi.fn>;
-    installCoachingDistributionById: ReturnType<typeof vi.fn>;
   };
 };
 
@@ -112,7 +95,6 @@ function register(flags: Flags = {}): Harness {
   const deps = {
     getActiveCoachingPackSeeded: vi.fn(() => SAMPLE_PACK),
     coachingPacksDir: vi.fn(() => PACKS_DIR),
-    installCoachingDistributionById: vi.fn(async () => ({ installed: true })),
   };
   registerCoachingIpcHandlers(ipc.registrar, {
     isTrustedSender: isTrustedSenderDouble,
@@ -120,15 +102,6 @@ function register(flags: Flags = {}): Harness {
     isCoachingPacksEnabled: () => flags.packsEnabled ?? true,
     getActiveCoachingPackSeeded: deps.getActiveCoachingPackSeeded,
     coachingPacksDir: deps.coachingPacksDir,
-    getCloudReadComputeTargetId: () =>
-      flags.computeTargetId === undefined
-        ? COMPUTE_TARGET_ID
-        : flags.computeTargetId,
-    installCoachingDistributionById: deps.installCoachingDistributionById,
-    declineDistributionById: async () => undefined,
-    recordDeclinedDistributionId: () => undefined,
-    assertDistributionAssigned: async () => undefined,
-    acknowledgeOptInHandled: async () => undefined,
   });
   return { ipc, deps };
 }
@@ -324,8 +297,6 @@ describe("GetPack handler", () => {
     );
   });
 
-  // Pins current behavior; looks odd because GetPack is the only handler in
-  // this module that does not assert sender trust.
   test("answers an untrusted sender with the seeded pack", () => {
     const { ipc } = register();
 
@@ -392,82 +363,6 @@ describe("InstallPack handler", () => {
     assert.equal(returned, SAMPLE_PACK);
     assert.deepEqual(packMocks.installCoachingPack.mock.calls, [
       ["/picked/pack", PACKS_DIR],
-    ]);
-  });
-});
-
-describe("CoachingInstall handler", () => {
-  test("rejects an untrusted sender without resolving the distribution", () => {
-    const { ipc, deps } = register();
-
-    assert.throws(
-      () =>
-        ipc.invoke(
-          CoachingIpcChannel.CoachingInstall,
-          UNTRUSTED_EVENT,
-          DISTRIBUTION_ID
-        ),
-      UNTRUSTED_SENDER_ERROR
-    );
-    assert.equal(deps.installCoachingDistributionById.mock.calls.length, 0);
-  });
-
-  test("disabled packs throw before the distribution id is validated", () => {
-    const { ipc } = register({ packsEnabled: false });
-
-    assert.throws(
-      () => ipc.invoke(CoachingIpcChannel.CoachingInstall, TRUSTED_EVENT, ""),
-      COACHING_PACKS_DISABLED
-    );
-  });
-
-  test("a non-string distribution id throws", () => {
-    const { ipc } = register();
-
-    assert.throws(
-      () => ipc.invoke(CoachingIpcChannel.CoachingInstall, TRUSTED_EVENT, 7),
-      COACHING_INSTALL_NEEDS_ID
-    );
-  });
-
-  test("an empty distribution id throws", () => {
-    const { ipc } = register();
-
-    assert.throws(
-      () => ipc.invoke(CoachingIpcChannel.CoachingInstall, TRUSTED_EVENT, ""),
-      COACHING_INSTALL_NEEDS_ID
-    );
-  });
-
-  test("a null or empty compute target id throws as not connected", () => {
-    for (const computeTargetId of [null, ""]) {
-      const { ipc, deps } = register({ computeTargetId });
-
-      assert.throws(
-        () =>
-          ipc.invoke(
-            CoachingIpcChannel.CoachingInstall,
-            TRUSTED_EVENT,
-            DISTRIBUTION_ID
-          ),
-        COACHING_INSTALL_NOT_CONNECTED
-      );
-      assert.equal(deps.installCoachingDistributionById.mock.calls.length, 0);
-    }
-  });
-
-  test("delegates to installCoachingDistributionById when connected", async () => {
-    const { ipc, deps } = register();
-
-    const returned = await ipc.invoke(
-      CoachingIpcChannel.CoachingInstall,
-      TRUSTED_EVENT,
-      DISTRIBUTION_ID
-    );
-
-    assert.deepEqual(returned, { installed: true });
-    assert.deepEqual(deps.installCoachingDistributionById.mock.calls, [
-      [COMPUTE_TARGET_ID, DISTRIBUTION_ID],
     ]);
   });
 });

@@ -1,11 +1,3 @@
-/**
- * @file backfill-queue-feed.test.ts
- * @description ISS-4546 (ISS-4493 Part 2): unit coverage for the dedup-safe,
- * hydration-first in-memory `backfillQueue` feed extracted from the sync service.
- * Asserts the pure dedup discipline (mirrors the `loadPendingOutboxIds` re-enqueue
- * loop) and the hydration-first guard that keeps a live inject from preempting the
- * initial hydration / full-walk.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -56,7 +48,6 @@ test("feedIdsIntoBackfillQueue skips ids already on the incremental queue", () =
 
   assert.equal(enqueued, 1);
   assert.deepEqual(state.backfillQueue, ["new"]);
-  // The incremental id must NOT be double-tracked on the backfill set.
   assert.equal(state.backfillQueuedIds.has("inc"), false);
 });
 
@@ -71,10 +62,6 @@ test("feedIdsIntoBackfillQueue skips ids already dead-lettered", () => {
   assert.deepEqual(state.backfillQueue, ["live"]);
 });
 
-// ---------------------------------------------------------------------------
-// injectIdsIntoLiveQueue: hydration-first + orchestration side effects
-// ---------------------------------------------------------------------------
-
 const HYDRATED_KEY = "source-key-hydrated";
 
 function makeHydratedContext(base = makeState()): {
@@ -87,8 +74,6 @@ function makeHydratedContext(base = makeState()): {
     hydratedSourceKey: HYDRATED_KEY,
     resolveSyncSourceKey: () => HYDRATED_KEY,
     recoverDeadLetteredId: (id) => {
-      // Mirror the service: drop the set-aside marker so the subsequent feed can
-      // queue the id as genuinely-new work.
       base.deadLetteredIds.delete(id);
       calls.recovered.push(id);
     },
@@ -132,24 +117,14 @@ test("injectIdsIntoLiveQueue does NOT feed or nudge when every id is already tra
   const base = makeState({ backfillQueue: ["h1"], backfillQueuedIds: ["h1"] });
   const { ctx, calls } = makeHydratedContext(base);
 
-  injectIdsIntoLiveQueue(ctx, ["h1"], HYDRATED_KEY, () => {
-    // No new work → no log.
-  });
+  injectIdsIntoLiveQueue(ctx, ["h1"], HYDRATED_KEY, () => {});
 
   assert.deepEqual(base.backfillQueue, ["h1"]);
-  // No genuinely-new work, so the loop is not nudged and the revisit guard is
-  // untouched — a full-drain optimization must not fire on a pure re-inject.
   assert.equal(calls.nudge, 0);
   assert.equal(calls.revisitReset, 0);
 });
 
 test("injectIdsIntoLiveQueue RECOVERS a dead-lettered id on inject, then queues it", () => {
-  // Dead-letter recovery edge (PR #4098 review, davetho): an injected id that is
-  // currently set aside as a dead-letter must be RECOVERED (re-pended) and then
-  // queued, not silently skipped by the dedup guard — otherwise the re-derived
-  // session stays parked. Not specific to the retired FEA-3427 wall-clock heal:
-  // the data-revision rebuild re-derives dead-lettered sessions the same way (see
-  // the ISS-5135 note on the module doc).
   const base = makeState({
     deadLetteredIds: [["dead", Number.POSITIVE_INFINITY]],
   });
@@ -160,7 +135,6 @@ test("injectIdsIntoLiveQueue RECOVERS a dead-lettered id on inject, then queues 
     logs.push(m)
   );
 
-  // The dead-lettered id was recovered, then BOTH ids landed on the live queue.
   assert.deepEqual(calls.recovered, ["dead"]);
   assert.deepEqual(base.backfillQueue, ["dead", "live"]);
   assert.equal(base.deadLetteredIds.has("dead"), false);
@@ -173,7 +147,6 @@ test("IDENTITY-MATCH: injecting before hydration (null hydratedSourceKey) is a n
   const calls = { nudge: 0, revisitReset: 0, recovered: 0 };
   const ctx: BackfillQueueFeedContext = {
     ...base,
-    // Identity is resolvable, but hydration has NOT completed for it yet.
     hydratedSourceKey: null,
     resolveSyncSourceKey: () => HYDRATED_KEY,
     recoverDeadLetteredId: () => {
@@ -187,12 +160,8 @@ test("IDENTITY-MATCH: injecting before hydration (null hydratedSourceKey) is a n
     },
   };
 
-  injectIdsIntoLiveQueue(ctx, ["h1"], HYDRATED_KEY, () => {
-    // Must not log — the ids are left for hydration's own re-enqueue loop.
-  });
+  injectIdsIntoLiveQueue(ctx, ["h1"], HYDRATED_KEY, () => {});
 
-  // The ids must NOT be pushed onto the live queue ahead of the pending
-  // hydration / full-walk. They remain durable in the outbox for hydration.
   assert.deepEqual(base.backfillQueue, []);
   assert.equal(calls.nudge, 0);
   assert.equal(calls.revisitReset, 0);
@@ -203,7 +172,6 @@ test("IDENTITY-MATCH: the resolved identity drifted away from the hydrated one i
   const ctx: BackfillQueueFeedContext = {
     ...base,
     hydratedSourceKey: HYDRATED_KEY,
-    // The live identity drifted away from the hydrated one (account switch).
     resolveSyncSourceKey: () => "source-key-other",
     recoverDeadLetteredId: () => undefined,
     resetDeadLetterRevisitGuard: () => undefined,
@@ -216,10 +184,6 @@ test("IDENTITY-MATCH: the resolved identity drifted away from the hydrated one i
 });
 
 test("IDENTITY-MATCH: A-enqueued/B-hydrated — a captured key not matching the live+hydrated key is refused", () => {
-  // The captured source key A no longer matches the live+hydrated identity B
-  // (the compute target flipped during the awaited outbox/marker writes). A's ids
-  // must be refused so they never enter B's lane and clear B's outbox key while A
-  // stays pending.
   const base = makeState();
   let nudged = 0;
   const ctx: BackfillQueueFeedContext = {

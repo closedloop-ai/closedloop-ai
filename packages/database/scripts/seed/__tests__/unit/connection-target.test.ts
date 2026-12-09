@@ -1,20 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveSeedConnectionTarget } from "../../connection-target";
 
-/**
- * Resolution of the schema a seed run writes into.
- *
- * Extracted from `createSeedPrisma` in `scripts/seed.ts` for exactly this
- * reason — inline, it could only be exercised by constructing a real pg Pool
- * and PrismaClient, so its most important branch had no coverage at all.
- *
- * That branch is the empty-schema fall-through. A DSN carrying a blank or
- * all-separator `?schema=` normalizes to `""`, and the resolver uses `||` (not
- * `??`) so that empty result falls through to the environment. Treating `""` as
- * resolved would leave `targetSchema` empty — disabling both the `search_path`
- * and the schema guard, and routing every seed write into `public`.
- */
-
 const DSN = "postgresql://user:pass@localhost:5432/db";
 const url = (suffix = "") => new URL(`${DSN}${suffix}`);
 
@@ -27,9 +13,6 @@ describe("resolveSeedConnectionTarget — DSN schema", () => {
   });
 
   it("normalizes the DSN schema the same way PGSCHEMA is", () => {
-    // A mixed-case or special-character value must not produce a quoted
-    // search_path identifier that mismatches the lowercased schema — that
-    // mismatch is a false-positive abort in the schema guard.
     const result = resolveSeedConnectionTarget(url("?schema=My-Schema"), {});
 
     expect(result.targetSchema).toBe("my_schema");
@@ -40,15 +23,12 @@ describe("resolveSeedConnectionTarget — DSN schema", () => {
     const result = resolveSeedConnectionTarget(url("?schema=9lives"), {});
 
     expect(result.targetSchema).toBe("9lives");
-    // Leading digit — unquoted this is not a legal Postgres identifier.
     expect(result.searchPath).toBe('"9lives"');
   });
 });
 
 describe("resolveSeedConnectionTarget — the empty-schema fall-through", () => {
   it("falls through to PGSCHEMA when the DSN schema normalizes to nothing", () => {
-    // "---" is all separators. `??` here would have returned "" and sent the
-    // seed into `public` with the guard disabled.
     const result = resolveSeedConnectionTarget(url("?schema=---"), {
       pgSchema: "from_env",
     });
@@ -116,8 +96,6 @@ describe("resolveSeedConnectionTarget — sslmode and URL stripping", () => {
   });
 
   it("STRIPS both params from the url it is given", () => {
-    // Both are re-applied through explicit pool config; leaving them on the
-    // connection string conflicts with the driver adapter.
     const target = url("?sslmode=require&schema=my_schema");
 
     resolveSeedConnectionTarget(target, {});
@@ -138,7 +116,6 @@ describe("resolveSeedConnectionTarget — sslmode and URL stripping", () => {
   });
 
   it("reads sslmode BEFORE stripping it", () => {
-    // Order matters: deleting first would always report null.
     const target = url("?sslmode=verify-full");
 
     expect(resolveSeedConnectionTarget(target, {}).sslmode).toBe("verify-full");

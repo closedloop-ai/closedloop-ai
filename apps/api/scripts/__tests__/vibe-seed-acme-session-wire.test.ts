@@ -1,8 +1,3 @@
-/**
- * ISS-12135: the base seed's Acme sessions are sent as a Desktop would send
- * them, so their branch pages carry cost, a trace, a pull request link and a
- * transcript like every corpus branch.
- */
 import {
   ArtifactRefRelation,
   ArtifactRefTargetKind,

@@ -1,36 +1,3 @@
-/**
- * @file component-pack-link-keyset-cursor.test.ts
- * @description ISS-6905 regression coverage: a `pack_id` mutation must RE-ENTER the
- * component-sync keyset lane.
- *
- * `pack_id` is on the component sync wire (`component-sync-source.ts` maps it to
- * `SyncedComponent.packId`), and the lane pages by `(COALESCE(last_seen_at,''), id)`.
- * `backfillChildPackIds` and `clearTombstonedPackLinks` wrote the column without
- * advancing that ordering key, so once the persisted cursor had paged past a row the
- * new link — or the release of a removed pack's link — never reached the cloud, and
- * org inventory went on attributing the child to the wrong pack indefinitely.
- *
- * Every case here drives the REAL cursor query from a position the fixture has
- * deliberately advanced PAST the row, and asserts that drained precondition first. A
- * fixture whose cursor still sits behind the row passes with or without the fix and
- * proves nothing, so the precondition failing loudly is what keeps these honest.
- *
- * THREE cases are RE-SYNC VOLUME measurements ISS-6905 asks for rather than
- * correctness cases: a scan that changes nothing must write nothing and re-enter
- * nothing, which is what makes advancing the key on an ordinary-scan path affordable.
- * They measure three different populations and only the set is the claim — one pack;
- * two packs whose roots OVERLAP; and one pack ID holding both an ACTIVE and a
- * tombstoned install. Each is a way for a scan to settle a row by WRITING it twice:
- * the link ends where it started, so it looks stable, while the row re-enters the lane
- * on every scan forever. None of them fails when the ordering-key advance is removed,
- * because none measures the fix; they measure what it costs.
- *
- * The remaining two cases police the claim's own snapshot discipline: the candidate
- * read runs outside the write task, so the UPDATE must re-assert the `install_path`
- * the owner was resolved from, and the read is keyset-paged so a large local inventory
- * cannot be hydrated in one statement.
- */
-
 import assert from "node:assert/strict";
 import {
   AgentComponentKind,
@@ -46,23 +13,12 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 
 const PACK_ID = "closedloop-ai";
 const OTHER_PACK_ID = "some-other-pack";
-/** Synthetic relative paths — the claim heuristic only compares the string. */
 const PACK_PATH = "plugins/cache/closedloop-ai";
 
-/**
- * The instant every fixture row starts at, and the cursor position each case drains
- * to. Written out here rather than derived from the code under test: an expectation
- * read back from the helper it polices cannot fail when that helper is wrong.
- */
 const SCAN_ONE = "2026-01-01T00:00:00.000Z";
 
 type OpenedPrisma = Awaited<ReturnType<typeof openTestPrisma>>;
 
-/**
- * A seeded child row. Unlike the `plugin-child-kind-parity.test.ts` seeder, this one
- * carries an EXPLICIT `last_seen_at` and an explicit id, because the ordering key and
- * the row's position relative to the cursor are the axis under test here.
- */
 type SeedChild = {
   id: string;
   kind: string;
@@ -77,8 +33,6 @@ async function seedPack(
     packId: string;
     installPath: string;
     uninstalledAt?: string | null;
-    /** `agent_packs` is keyed `(pack_id, harness, install_path)`, so one id can
-     * hold several installs — which is the whole point of the gstack case. */
     harness?: string;
   }
 ): Promise<void> {
@@ -119,11 +73,6 @@ async function seedChildren(
   }
 }
 
-/**
- * Where a fully-drained lane's cursor sits: the `(last_seen_at, id)` pair of the last
- * row in keyset order. `AgentComponentSyncLane` advances onto the last row of each
- * batch, so this is the real post-drain position, not an approximation of one.
- */
 async function drainedCursor(
   prisma: DesktopPrisma
 ): Promise<{ ts: string; id: string }> {
@@ -142,7 +91,6 @@ async function drainedCursor(
   return row;
 }
 
-/** Read one component's `pack_id` by external id. */
 async function readPackId(
   prisma: DesktopPrisma,
   externalId: string
@@ -162,17 +110,6 @@ async function readPackId(
   return row.packId;
 }
 
-/**
- * A `DesktopPrisma` façade that runs `onCandidateRows` immediately after the claim
- * pass's candidate-row read resolves, and before anything is written from it — the
- * exact window in which a concurrent `upsertDefinition` can move a child's
- * `install_path` out from under a resolution that has already been made.
- *
- * The candidate read is identified by its row SHAPE (`id`/`installPath`/`packId`, the
- * only read in the scan that projects exactly those three). `interleaves` is returned
- * so the caller can assert the hook actually fired: a shape probe that silently stops
- * matching would otherwise leave the test passing while exercising nothing.
- */
 function withCandidateReadInterleave(
   prisma: DesktopPrisma,
   onCandidateRows: () => Promise<void>
@@ -224,8 +161,6 @@ test("a pack_id backfill behind the sync cursor re-enters the keyset lane", asyn
     assert.equal(before.lastSeenAt, SCAN_ONE);
     assert.equal(await readPackId(opened.prisma, "linked-child"), null);
 
-    // The adversarial precondition: the lane has already paged past this row.
-    // Without it the row is selected regardless of what the backfill writes.
     assert.deepEqual(
       await idsFromCursor(opened.prisma, SCAN_ONE, before.id),
       [],
@@ -258,8 +193,6 @@ test("a pack_id backfill behind the sync cursor re-enters the keyset lane", asyn
 test("releasing a tombstoned pack's link behind the sync cursor re-enters the keyset lane", async () => {
   const opened = await openTestPrisma();
   try {
-    // The only state in which a stale pack_id is reachable: an earlier ACTIVE scan
-    // stamped the link, and the pack has since been uninstalled.
     await seedPack(opened, {
       packId: PACK_ID,
       installPath: PACK_PATH,
@@ -310,17 +243,6 @@ test("releasing a tombstoned pack's link behind the sync cursor re-enters the ke
 test("overlapping pack roots add ZERO re-sync volume on an unchanged rescan", async () => {
   const opened = await openTestPrisma();
   try {
-    // The population the single-pack measurement below cannot reach: TWO active
-    // packs whose roots overlap, so both prefix-match the same child. The file's
-    // own docs call this out as real (a pack keyed on a whole skills root is an
-    // ancestor of every pack beneath it), and the deepest root is the owner.
-    //
-    // A per-pack claim loop settles this by WRITING it: the shallow pack sees the
-    // deep pack's id and re-claims, the deep pack sees the shallow pack's id and
-    // takes it back. The row ends every scan on the value it started with, so the
-    // link is correct — but it was written twice, and once a write advances the
-    // ordering key those two writes become two lane re-entries on EVERY scan,
-    // forever, for a row nothing about which changed.
     await seedPack(opened, { packId: "outer", installPath: PACK_PATH });
     await seedPack(opened, {
       packId: "inner",
@@ -374,13 +296,7 @@ test("overlapping pack roots add ZERO re-sync volume on an unchanged rescan", as
 test("a claim spanning several write chunks links and re-enters EVERY row", async () => {
   const opened = await openTestPrisma();
   try {
-    // The chunked write reserves a FRESH ordering key per chunk and numbers its id
-    // placeholders past two leading bind params. Both are invisible at the default
-    // chunk width, because no realistic fixture seeds 200 children — so the width is
-    // narrowed here instead. A dropped chunk or a mis-numbered placeholder shows up
-    // as a row that never got its link, or never re-entered the lane.
     await seedPack(opened, { packId: PACK_ID, installPath: PACK_PATH });
-    // Five children at width two: three chunks, the last one partial.
     const childIds = ["c1", "c2", "c3", "c4", "c5"].map((n) => `chunk-${n}-id`);
     await seedChildren(
       opened,
@@ -428,9 +344,6 @@ test("a claim spanning several write chunks links and re-enters EVERY row", asyn
 test("an unchanged rescan adds ZERO re-sync volume — the ISS-6905 cost measurement", async () => {
   const opened = await openTestPrisma();
   try {
-    // One child of every kind the backfill stamps, plus one already correctly
-    // linked and one claimed by a DIFFERENT pack the scan must re-claim — so the
-    // measurement covers the settle pass, not just a table of untouched rows.
     await seedPack(opened, { packId: PACK_ID, installPath: PACK_PATH });
     await seedChildren(opened, [
       ...PLUGIN_CHILD_KINDS.map((kind) => ({
@@ -449,16 +362,12 @@ test("an unchanged rescan adds ZERO re-sync volume — the ISS-6905 cost measure
     ]);
 
     const first = await projectPacksToComponents(opened.prisma);
-    // Independently written: every seeded child plus the mis-claimed one. Derived
-    // from the seed list above, never read back from the scanner's own summary.
     assert.equal(
       first.packIdBackfills,
       PLUGIN_CHILD_KINDS.length + 1,
       "the first scan must stamp every child whose pack_id changes"
     );
 
-    // Drain the lane completely: every row the first scan wrote has now reached the
-    // cloud, which is the steady state an ordinary rescan runs in.
     const cursor = await drainedCursor(opened.prisma);
     assert.deepEqual(
       await idsFromCursor(opened.prisma, cursor.ts, cursor.id),
@@ -468,11 +377,6 @@ test("an unchanged rescan adds ZERO re-sync volume — the ISS-6905 cost measure
 
     const second = await projectPacksToComponents(opened.prisma);
 
-    // THE MEASUREMENT. Both writers are scoped to rows whose pack_id actually
-    // changes, so an unchanged rescan writes nothing — the ordering-key advance
-    // costs one lane entry per genuine link change, never one per scan. If either
-    // predicate ever stopped being change-scoped, the key advance would re-enter
-    // every child on every scan and this is where that shows up.
     assert.equal(
       second.packIdBackfills,
       0,
@@ -496,13 +400,6 @@ test("an unchanged rescan adds ZERO re-sync volume — the ISS-6905 cost measure
 test("an id with one ACTIVE and one tombstoned install adds ZERO re-sync volume", async () => {
   const opened = await openTestPrisma();
   try {
-    // ISS-6905 review (davetho). `agent_packs` is keyed
-    // `(pack_id, harness, install_path)`, so one logical id holds several installs —
-    // `scanGStack` registers `gstack` under BOTH claude and codex. Treating each
-    // tombstoned ROW as a tombstone for the ID released the children the ACTIVE
-    // install still owns, and the claim pass took them straight back. The link ends
-    // every scan on the value it started with, so it looks stable; with the ordering
-    // key advancing it is two lane re-entries per child per scan, forever.
     await seedPack(opened, {
       packId: "gstack",
       harness: Harness.Claude,
@@ -544,9 +441,6 @@ test("an id with one ACTIVE and one tombstoned install adds ZERO re-sync volume"
 
     const second = await projectPacksToComponents(opened.prisma);
 
-    // THE MEASUREMENT, cursor volume first: the release pass must not touch an id
-    // that still has a live install, so the rescan neither unlinks nor re-claims and
-    // the row never re-enters the lane. The counts below name WHICH half broke.
     assert.deepEqual(
       await idsFromCursor(opened.prisma, cursor.ts, cursor.id),
       [],
@@ -575,16 +469,6 @@ test("an id with one ACTIVE and one tombstoned install adds ZERO re-sync volume"
 test("a child whose install_path MOVES after the candidate read is not stamped", async () => {
   const opened = await openTestPrisma();
   try {
-    // ISS-6905 review (davetho + whitlockk, independently, on the same line). The
-    // candidate read runs on a reader connection outside the write task, so the
-    // owner it resolves is a claim about a snapshot. `upsertDefinition` re-inserts a
-    // child under the SAME deterministic id and sets `install_path =
-    // excluded.install_path` on conflict, so a row can move between that read and
-    // this write. A predicate that re-checked only `pack_id != $1` then stamped the
-    // moved row with the pack that owned it where it USED to live — and advanced its
-    // sync ordering key, shipping the wrong owner to the cloud. Nothing walks it
-    // back: the next scan resolves no owner for a row outside every root and skips
-    // it, so the wrong link would be permanent.
     await seedPack(opened, { packId: PACK_ID, installPath: PACK_PATH });
     await seedChildren(opened, [
       {
@@ -604,8 +488,6 @@ test("a child whose install_path MOVES after the candidate read is not stamped",
     const { db, interleaves } = withCandidateReadInterleave(
       opened.prisma,
       async () => {
-        // Deliberately leaves `last_seen_at` alone, so anything that advances it
-        // afterwards can only be the claim under test.
         await opened.prisma.write((client) =>
           client.$executeRawUnsafe(
             "UPDATE agent_components SET install_path = $1 WHERE id = $2",
@@ -650,11 +532,6 @@ test("a child whose install_path MOVES after the candidate read is not stamped",
 test("a candidate population spanning several READ pages claims EVERY row", async () => {
   const opened = await openTestPrisma();
   try {
-    // ISS-6905 review (davetho): the candidate read is keyset-paged so its heap
-    // does not scale with the local inventory. A page-boundary off-by-one leaves the
-    // tail unclaimed (or re-reads the last row forever), and neither is visible at
-    // any fixture size below the real page width — so this seeds past it, with one
-    // bulk INSERT rather than N round-trips.
     const total = PACK_LINK_READ_PAGE + 7;
     await seedPack(opened, { packId: PACK_ID, installPath: PACK_PATH });
     await opened.prisma.write((client) =>

@@ -59,10 +59,6 @@ const harness = createReceiptRouteHarness();
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 const BRANCH_ROUTE = "/branches/[id]";
 
-/**
- * ISS-12552: an API-key branch priority write or branch delete
- * records its receipt in the write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 branch write receipts", () => {
   afterEach(() => harness.cleanup());
 

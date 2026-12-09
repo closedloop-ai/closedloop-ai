@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { transcriptObjectChecksums } from "./transcript-checksums";
 
-/**
- * Expected values are the published CRC-64/NVME and SHA-256 check values for
- * the ASCII string "123456789" (CRC-64/NVME check 0xae8b14860a799888), not
- * values computed by the code under test.
- */
 const CHECK_INPUT = new TextEncoder().encode("123456789");
 const CRC64_NVME_CHECK = "rosUhgp5mIg=";
 const SHA256_CHECK =

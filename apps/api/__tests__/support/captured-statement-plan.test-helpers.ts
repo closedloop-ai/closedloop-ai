@@ -3,37 +3,11 @@ import { requireNonEmptyPlan } from "@repo/database/__tests__/test-helpers/expla
 import type { ObservedStatement } from "@/__tests__/support/db-statement-observer";
 import { withRolledBackFixtureTransaction } from "@/__tests__/utils/fixture-db";
 
-/**
- * EXPLAIN a statement a production read actually issued, and re-plan it with a
- * capability removed, for the planner guards that assert plan SHAPE.
- *
- * Extracted when a third guard needed it (ISS-9478): the Sessions keyset suite
- * (ISS-9627) and the Delivery merged-PR suite (ISS-6825) each carried a private
- * copy, and the two copies disagreed on the one decision that is genuinely
- * per-table — what to do with an index something else depends on — which is why
- * that decision is a required argument here rather than a default.
- */
-
-/** The narrow client slice these helpers need, inside or outside a transaction. */
 type RawClient = {
   $queryRawUnsafe<T>(query: string, ...values: unknown[]): Promise<T>;
   $executeRawUnsafe(query: string, ...values: unknown[]): Promise<number>;
 };
 
-/**
- * What to do with a matched index that another object depends on.
- *
- * `DropForeignKeys` removes the foreign-key constraints whose target is a matched
- * index, then the index — for a table where the capability under test is EVERY
- * index leading with the column (ISS-10170 gave `pull_request_detail` a composite
- * FK onto `artifacts_org_id_key`, and Postgres refuses to drop an index a FK
- * depends on).
- *
- * `KeepDependentIndexes` leaves such an index in place and drops the rest — for a
- * table where removing it would need a CASCADE that takes unrelated schema with
- * it (`pull_request_detail_org_id_key`, 2BP01), and the narrower counterfactual
- * is still decisive.
- */
 export const IndexDependentPolicy = {
   DropForeignKeys: "drop-foreign-keys",
   KeepDependentIndexes: "keep-dependent-indexes",
@@ -42,14 +16,11 @@ export type IndexDependentPolicy =
   (typeof IndexDependentPolicy)[keyof typeof IndexDependentPolicy];
 
 export type LeadingIndexRemoval = {
-  /** Suite-owned table literal; interpolated into DDL. */
   table: string;
-  /** Suite-owned column literal; an index whose key list starts with it is dropped. */
   leadingColumn: string;
   dependents: IndexDependentPolicy;
 };
 
-/** `EXPLAIN (ANALYZE, BUFFERS)` of a captured statement, as its own plan text. */
 export function explainCapturedStatement(
   statement: ObservedStatement,
   description: string
@@ -57,20 +28,6 @@ export function explainCapturedStatement(
   return withDb((db) => explainOn(db, statement, description));
 }
 
-/**
- * The same plans with every index leading on `removal.leadingColumn` gone, inside
- * a transaction that is always rolled back.
- *
- * The indexes are DROPPED rather than the planner talked out of them with
- * `enable_indexscan = off`: that setting disables every index on both sides of a
- * join, so the resulting plan would be evidence about sequential scans in
- * general rather than about the predicate having nothing to seek on.
- *
- * `DROP INDEX` is owner DDL, which ISS-5978 took off the runtime role, and the
- * EXPLAINs must run inside the transaction that dropped the indexes, so this
- * whole arm plans on the FIXTURE connection. {@link explainCapturedStatement},
- * the positive control, still plans on the production one.
- */
 export function explainWithoutLeadingIndexes(
   statements: readonly ObservedStatement[],
   removal: LeadingIndexRemoval,
@@ -160,12 +117,6 @@ async function dropDependentForeignKeys(
   }
 }
 
-/**
- * The same plans with ONE named index gone, inside a transaction that is always
- * rolled back — for a guard whose capability is a specific index rather than
- * every index leading with a column. Dropping an index that does not exist
- * throws, so the arm cannot pass vacuously against a renamed index.
- */
 export function explainWithoutIndex(
   statements: readonly ObservedStatement[],
   indexName: string,

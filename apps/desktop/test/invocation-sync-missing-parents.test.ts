@@ -103,10 +103,6 @@ describe("missing-parent diagnostics", () => {
     });
     await service.syncOnce();
 
-    // The reporter must re-read the lane's gate AFTER its own parent read, not a
-    // predicate the composition rebuilt: readiness here ANDs the session-metadata
-    // consent tier, and a tier change landing during that read has to stop the
-    // per-session diagnostic (`main/sync/AGENTS.md` section 12a).
     expect(gate?.()).toBe(true);
     ready = false;
     expect(gate?.()).toBe(false);
@@ -152,11 +148,6 @@ describe("missing-parent diagnostics", () => {
 
     await expect(service.syncOnce()).rejects.toBe(writeFailure);
 
-    // `session-1` was already collected when the second part's retry write threw.
-    // An earlier part in the same batch can already be dead-lettered for
-    // exhausting its age horizon, so there is no later tick that would report it:
-    // dropping the batch's diagnostic on an unrelated part's failure drops it for
-    // good.
     expect(report).toHaveBeenCalledTimes(1);
     expect(reported[0]?.map((entry) => entry.part.externalSessionId)).toEqual([
       "session-1",
@@ -265,11 +256,6 @@ describe("missing-parent diagnostics", () => {
             externalGenerationId: pending.externalGenerationId,
             partIndex: pending.partIndex,
             partHash: pending.partHash,
-            // Both durable ladders as the row carries them. The former
-            // `attemptCount + 1` claimed a count that is on neither row for the
-            // rejections that advance only `permanent_attempt_count` — which is
-            // every `session_missing` past the retry age horizon, the population
-            // this diagnostic exists for.
             attemptCount: 0,
             permanentAttemptCount: 0,
             createdAt: PART_CREATED_AT,

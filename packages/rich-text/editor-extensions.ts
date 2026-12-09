@@ -7,32 +7,25 @@ import { MermaidExtension } from "./mermaid-extension";
 
 type EditorExtensionsOptions = {
   placeholder?: string;
-  liveblocksExtension?: AnyExtension;
+  collaborationExtension?: AnyExtension;
 };
 
-/**
- * The editor's extensions: the shared document schema with the editor's node
- * views, plus the editor-only extensions. Liveblocks owns undo/redo through Yjs
- * when its extension is present.
- */
 export function createEditorExtensions({
   placeholder,
-  liveblocksExtension,
+  collaborationExtension,
 }: EditorExtensionsOptions) {
   return [
     ...createDocumentExtensions({
       mermaidNode: MermaidExtension,
       inlineImageNode: InlineImageExtension,
-      undoRedo: !liveblocksExtension,
+      undoRedo: !collaborationExtension,
+      commentMarks: collaborationExtension !== undefined,
     }),
     Placeholder.configure({
       placeholder,
-      // Keep the placeholder visible even when the editor is read-only so
-      // empty documents in the read-only-by-default shell still show a
-      // clickable "Add description" affordance.
       showOnlyWhenEditable: false,
     }),
     InlineImageUploadPlaceholderExtension,
-    ...(liveblocksExtension ? [liveblocksExtension] : []),
+    ...(collaborationExtension ? [collaborationExtension] : []),
   ];
 }

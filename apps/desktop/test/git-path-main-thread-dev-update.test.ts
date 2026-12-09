@@ -1,12 +1,3 @@
-/**
- * ISS-11596 red-first: the dev-mode update commands no longer block the event
- * loop while resolving git on a cold login-shell PATH cache (PLN-2165 AC-005,
- * sites S16 and S17). No git override is configured, so every resolution
- * probes the fake login shell; see `git-path-resolution-fixtures.ts` for why an
- * unacknowledged probe means the event loop was blocked. S16's second
- * resolution follows the `fetch` child, which announces itself so the observer
- * resets the cache first.
- */
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, test } from "vitest";
@@ -20,7 +11,6 @@ import {
   registerElectronModuleMock,
 } from "./helpers/electron-module-mock.js";
 import { resetElectronModuleStub } from "./helpers/electron-module-stub.js";
-import { createGitOpTempDirs } from "./helpers/git-gateway-op-harness.js";
 import {
   assertProbesNeverBlocked,
   CacheScope,
@@ -29,8 +19,9 @@ import {
   snapshotEnv,
   withColdShell,
 } from "./helpers/git-path-resolution-fixtures.js";
+import { createRealpathTempDirs } from "./helpers/realpath-temp-dirs.js";
 
-const { makeTempDir } = createGitOpTempDirs("iss11596-mt-devupdate-");
+const { makeTempDir } = createRealpathTempDirs("iss11596-mt-devupdate-");
 const restoreEnv = snapshotEnv(["PATH"]);
 
 let root = "";

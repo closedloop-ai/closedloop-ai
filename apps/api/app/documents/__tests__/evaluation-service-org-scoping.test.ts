@@ -1,26 +1,3 @@
-/**
- * ISS-6745 — two-org isolation for the document rating read/write path.
- *
- * The route suite (`__tests__/api/documents-rating.test.ts`) mocks this whole
- * service away, so every "cross-org" claim it made was satisfied by its own
- * `mockResolvedValue(Result.err(Status.NotFound))` — deleting the org predicate
- * from production left it green. These tests drive the REAL service against a
- * DB fake that models per-org visibility with Prisma's own semantics (an absent
- * `where` key constrains nothing), so removing an org predicate changes the
- * observed outcome and reddens them.
- *
- * All FOUR org predicates in these two methods are covered, each by a test that
- * reddens when that predicate alone is deleted:
- *  - `upsertRating` → `documentDetail.findFirst({ where: { artifact: {
- *    organizationId, type } } })` — the gate that stops an org-A caller writing
- *    a rating row against an org-B document.
- *  - `upsertRating` → its OWN post-write `artifactRating` aggregate/count
- *    `where.organizationId`, returned to the caller as the summary. Textually
- *    identical to `getRating`'s, so proving one does not prove the other.
- *  - `getRating` → the `artifactRating` aggregate/count `where.organizationId`
- *    — the filter that stops another org's ratings leaking into the summary.
- */
-
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -83,11 +60,6 @@ const ARTIFACTS: ArtifactRow[] = [
   },
 ];
 
-/**
- * Prisma semantics, deliberately: a key ABSENT from the `where` constrains
- * nothing. That is what makes these tests causal — drop `organizationId` from
- * the service's `where` and the foreign row starts matching.
- */
 function matchesArtifactPredicate(
   row: ArtifactRow,
   predicate: { organizationId?: string; type?: string } | undefined
@@ -136,9 +108,6 @@ function seedRatings(): RatingRow[] {
       createdAt: new Date("2026-01-01"),
       updatedAt: new Date("2026-01-01"),
     },
-    // Schema-legal: the `artifactId_userId_organizationId` unique key exists
-    // precisely because rating rows for one artifactId can span orgs. Both
-    // aggregate `where`s must exclude this row for an org-A caller.
     {
       id: "rating-foreign-on-a",
       artifactId: DOC_IN_A,
@@ -229,8 +198,6 @@ function buildMockDb() {
             createdAt: new Date("2026-02-01"),
             updatedAt: new Date("2026-02-01"),
             ...args.create,
-            // After the spread: Prisma stores an omitted optional comment as
-            // NULL, and `RatingRow.comment` is `string | null`, never undefined.
             comment: args.create.comment ?? null,
           };
           ratings.push(created);
@@ -303,7 +270,6 @@ describe("documentEvaluationService — two-org isolation (ISS-6745)", () => {
       );
 
       expect(result).toEqual({ ok: false, error: Status.NotFound });
-      // The decisive assertion: no row is written against the foreign document.
       expect(upsertSpy).not.toHaveBeenCalled();
       expect(
         ratings.filter(
@@ -313,8 +279,6 @@ describe("documentEvaluationService — two-org isolation (ISS-6745)", () => {
     });
 
     it("does not leak another org's document version through the rating write", async () => {
-      // DOC_IN_B.latestVersion is 7 and DOC_IN_A's is 3; a missing org
-      // predicate would stamp the foreign version onto the caller's row.
       const result = await documentEvaluationService.upsertRating(
         DOC_IN_B,
         USER_IN_A,
@@ -331,9 +295,6 @@ describe("documentEvaluationService — two-org isolation (ISS-6745)", () => {
     });
 
     it("excludes another org's ratings from the aggregate it returns", async () => {
-      // `upsertRating` runs its OWN aggregate/count after the write. That
-      // `where` is textually identical to `getRating`'s, so it needs its own
-      // causal coverage — proving one does not prove the other.
       const result = await documentEvaluationService.upsertRating(
         DOC_IN_A,
         USER_IN_A,
@@ -345,8 +306,6 @@ describe("documentEvaluationService — two-org isolation (ISS-6745)", () => {
       if (!result.ok) {
         return;
       }
-      // Only the caller's own row. Without the org filter this is 2 rows,
-      // averaging 3 (the seeded org-B score of 1 alongside this 5).
       expect(result.value.count).toBe(1);
       expect(result.value.average).toBe(5);
     });

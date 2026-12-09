@@ -12,32 +12,6 @@ import {
 } from "../session-count-population-reconciliation";
 import { SESSION_COUNT_SITE_DECLARING_MODULES } from "../session-count-render-site";
 
-/**
- * ISS-10585: the contract is only worth what it is attached to.
- *
- * `SESSION_COUNT_SITE` enumerated fourteen render sites and twelve of them were
- * referenced nowhere outside the registry and its own tests — a contract that
- * could not fail for the thing it exists to police. Three "Sessions" counts
- * landed on three different windows with the reconciliation suite green
- * throughout.
- *
- * WHERE AC-1 IS SATISFIED, stated plainly so no reader has to infer it: at the
- * HOST, not inside the component that draws the digits. `SessionsListSurfaceV2`
- * carries only `scopeUserId` and the dashboard's `OverviewKpiCard` renders
- * whatever value it is handed; NEITHER SHARED COMPONENT KNOWS ITS OWN SCOPE, so
- * neither can tell the org spelling of a count from the this-device one. The
- * host that feeds the data is the only place that distinguishes them, so that is
- * where the identifier lives (operator ruling, 2026-09-18). The narrower claim
- * is deliberate: threading a `site` prop through a shared component that never
- * consumes it would be a prop that exists to look wired.
- *
- * THE EXPECTATIONS BELOW ARE INDEPENDENT LITERALS, traced from what each
- * component actually renders and then ASSERTED against
- * `SESSION_COUNT_SITE_POPULATION` rather than read out of it. The duplication is
- * the test: a fixture that derives its answer from the map it guards goes on
- * passing when a row is repointed, which is the precise unfalsifiability this
- * ticket exists to remove.
- */
 const EXPECTED_WIRING = [
   {
     site: "sessionsListFooterOrg",
@@ -63,16 +37,6 @@ const EXPECTED_WIRING = [
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../../..");
 
-/**
- * ISS-10660: the render guard each declaring host carries, keyed by the host
- * module exactly as `SESSION_COUNT_SITE_DECLARING_MODULES` spells it.
- *
- * Per host rather than one shared harness because `apps/app` and `apps/desktop`
- * do not depend on each other, so no single suite can mount both shells. Each
- * guard mounts its host with stub data and asserts the count it draws; this
- * roster is what stops a NEW declaring module shipping with none, and stops a
- * guard being deleted while its host is still declared.
- */
 const SESSION_COUNT_SITE_RENDER_GUARDS: Readonly<Record<string, string>> = {
   "apps/app/components/agent-sessions/sessions-list-v2-host.tsx":
     "apps/app/components/agent-sessions/__tests__/sessions-list-v2-host-session-count-render.test.tsx",
@@ -104,34 +68,6 @@ describe("ISS-10585: every render site is wired to the contract", () => {
     }
   });
 
-  /**
-   * One case per site, carrying BOTH mechanisms on purpose.
-   *
-   * The binding assertion is first and is the load-bearing one: the traced
-   * population above is compared directly to what the registry claims, so
-   * repointing ANY site reddens here — including the case the pair matrix below
-   * cannot see, where a site moves to a population no other site renders and the
-   * equivalence classes are therefore unchanged.
-   *
-   * The AST walk is the SECOND mechanism (operator ruling, 2026-09-18). It
-   * closes a hole the behavioural half cannot see — that the module a binding
-   * names really does reference the member — and it lives in this same case so
-   * that it cannot survive alone: delete the binding assertion and you are
-   * editing the very test the AST walk reports through.
-   *
-   * WHAT NEITHER MECHANISM PROVES on its own: that the reference sits on the
-   * render path. Nothing in THIS file opens a host module looking for the count
-   * it draws — asserting a particular JSX element per site is
-   * source-shape-as-proof, which AC-3 pushes away from and which reddens on
-   * innocent renames (operator ruling, 2026-09-18). That half is held by the
-   * per-host RENDER guards instead (ISS-10660), rostered in
-   * `SESSION_COUNT_SITE_RENDER_GUARDS` below: each one mounts its declaring host
-   * with stub data and observes the count on screen, so deleting a host's
-   * count expression while leaving its `export const` in place reddens there.
-   *
-   * The walk also matches `SESSION_COUNT_SITE.Member` property access
-   * specifically, so a destructure or an index signature would read as absent.
-   */
   it.each(EXPECTED_WIRING)(
     "$site is bound to its traced population and named by its own modules",
     ({ site, population }) => {
@@ -140,10 +76,6 @@ describe("ISS-10585: every render site is wired to the contract", () => {
       );
       const modules =
         SESSION_COUNT_SITE_DECLARING_MODULES[site as SessionCountSite];
-      // At least one, never exactly one: a member maps to N modules by
-      // construction. Asserted here as well as being the
-      // roster's business, because an empty list would otherwise make the walk
-      // below iterate zero times and pass silently.
       expect(modules.length).toBeGreaterThanOrEqual(1);
       expect(new Set(modules).size).toBe(modules.length);
       for (const relative of modules) {
@@ -192,31 +124,10 @@ describe("ISS-10585: every render site is wired to the contract", () => {
     )) {
       const absolute = path.join(REPO_ROOT, guard);
       expect(existsSync(absolute), `${guard} is missing`).toBe(true);
-      // The guard asserts the registry row for its own host, by path, so a
-      // guard cannot be pointed at a host it does not mount without its own
-      // first case going red.
       expect(readFileSync(absolute, "utf8"), guard).toContain(`"${host}"`);
     }
   });
 
-  /**
-   * THE DECISION, EXECUTED. Every ordered pair runs through the production
-   * `reconcileSessionCountSites` and is checked against the verdict the traced
-   * populations imply.
-   *
-   * WHAT THIS IS NOT (review, 2026-09-18): it is not a repoint detector, of any
-   * kind. The per-site case above asserts
-   * `SESSION_COUNT_SITE_POPULATION[site] === population` for EVERY member, so a
-   * repoint reddens there first and no repoint — class-merging, class-splitting
-   * or partition-preserving — ever reaches this case. An earlier version of this
-   * docblock claimed the merge/split half; it was unreachable when written.
-   *
-   * WHAT IT DOES PIN, which is why it stays: `reconcileSessionCountSites`
-   * itself. The verdict is asserted to be DERIVED from population identity
-   * rather than hand-declared per pair, and — because every ordered pair runs,
-   * not just the upper triangle — to be symmetric. Both are properties of the
-   * production function, and neither is observable from the binding assertion.
-   */
   it("answers every site pair the way the traced populations say it must", () => {
     let reconciles = 0;
     let differs = 0;
@@ -238,15 +149,6 @@ describe("ISS-10585: every render site is wired to the contract", () => {
         }
       }
     }
-    // Both directions really occur, so neither a constant yes nor a constant no
-    // would satisfy this. Stated as exact literals rather than
-    // `ALL_SESSION_COUNT_SITES.length` and `> 0`: that pair encoded "every site
-    // has a population to itself", which was true only while the tile had its
-    // own. ISS-10541 pointed the two tile sites at the two list populations, so
-    // four sites now cover two populations — 16 ordered pairs split 8/8, the
-    // four self-pairs plus each tile against the footer it sits above, in both
-    // directions. A literal is what makes a future repoint that changes the
-    // partition red here instead of silently satisfying a derived bound.
     expect(reconciles).toBe(8);
     expect(differs).toBe(8);
   });

@@ -40,9 +40,7 @@ describe("FEA-3572 idle-concepts canonical vocabulary", () => {
 
   it("resolves a concept's user-facing label from the canonical map", () => {
     expect(idleConceptLabel(IdleConcept.PhantomSession)).toBe("Idle session");
-    // #2 keeps the FEA-2275 activity-taxonomy phase label to avoid drift.
     expect(idleConceptLabel(IdleConcept.ActivityGap)).toBe("Idle");
-    // #3 matches the Active-runs stalled phase label.
     expect(idleConceptLabel(IdleConcept.StalledRun)).toBe("Stalled");
     expect(idleConceptLabel(IdleConcept.TraceGap)).toBe("Idle gap");
   });

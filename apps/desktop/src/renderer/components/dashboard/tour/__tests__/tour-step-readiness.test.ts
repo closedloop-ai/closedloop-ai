@@ -3,7 +3,6 @@ import { DashboardTourAnchor } from "@repo/app/insights/components/overview/dash
 import { describe, expect, it } from "vitest";
 import { isDashboardTourStepReady } from "../tour-step-readiness";
 
-/** Every section settled successfully. */
 const SETTLED = {
   [InsightsSection.Delivery]: false,
   [InsightsSection.Utilization]: false,
@@ -73,7 +72,6 @@ describe("isDashboardTourStepReady (ISS-12110)", () => {
   });
 
   it("does not wait on a failed read, which keeps its pre-ruling behaviour", () => {
-    // A failed section reports `!isSuccess`, so it is in `sectionLoading` too.
     const ready = readiness({
       sectionFailed: { ...NONE_FAILED, [InsightsSection.Agents]: true },
       sectionLoading: { ...SETTLED, [InsightsSection.Agents]: true },

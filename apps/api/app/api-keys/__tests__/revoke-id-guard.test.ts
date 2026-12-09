@@ -1,16 +1,3 @@
-/**
- * `apiKeysService.revoke` — behaviour lock plus the ISS-8880 malformed-id guard.
- *
- * `revoke`'s own docstring promises "Returns false if the key was not found or
- * already revoked", but `ApiKey.id` is `@db.Uuid`: a malformed path segment
- * reaches the `updateMany` comparand and Postgres raises, so the route's
- * `notFoundResponse("API key")` one line away was unreachable for exactly the
- * input the docstring describes.
- *
- * The org-scoping and boolean-return cases below pin what a VALID id already
- * does today and must keep doing byte-identically. The malformed-id cases are
- * the guard ISS-8880 adds.
- */
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -126,9 +113,6 @@ describe("apiKeysService.revoke — malformed id (ISS-8880 guard)", () => {
     async (id) => {
       const db = wireDb(1);
 
-      // `1` above is deliberate: if the guard were absent the mock would report
-      // a successful revocation, so a passing assertion here can only come from
-      // the guard and never from the stub.
       await expect(apiKeysService.revoke(id, ORG_ID, USER_ID)).resolves.toBe(
         false
       );

@@ -1,14 +1,3 @@
-/**
- * @file invocation-sync-environment-gate.test.ts
- * @description ISS-7096: the invocation-parts lane's ownership gate. A compute
- * target is assigned per authenticated account+machine, so sessions another
- * identity pair owns — on a multi-environment device, the other environment's
- * sessions — are (a) released from the delivery queue with their per-session
- * cursors cleared, and (b) never materialized into it again. Delivery rows are
- * DERIVED artifacts: clearing the cursor is the ISS-6909 lever that lets
- * promotion re-materialize the session whole if this device ever syncs as its
- * owner.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -95,8 +84,6 @@ describe("ISS-7096 invocation-parts environment gate", () => {
         "session-own",
       ]);
 
-      // A second pass stays quiet: the foreign session must not hold the
-      // revision open and be re-walked forever.
       await prepare(
         target,
         AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY,
@@ -129,7 +116,6 @@ describe("ISS-7096 invocation-parts environment gate", () => {
       const prepare = db.syncSource.prepareInvocationSyncTarget;
       assert.ok(prepare);
 
-      // Materialize both while both are owned (pre-ISS-7096 pollution shape).
       await prepare(
         target,
         AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY,
@@ -141,7 +127,6 @@ describe("ISS-7096 invocation-parts environment gate", () => {
         "session-swept",
       ]);
 
-      // The device now syncs as MINE but the session turns out to be OTHER's.
       await stampOwner(db, "session-swept", OTHER);
       await prepare(
         target,
@@ -163,10 +148,6 @@ describe("ISS-7096 invocation-parts environment gate", () => {
       );
       assert.deepEqual(sweptCursor, [], "the per-session cursor is cleared");
 
-      // The release loses nothing: when the OWNING account syncs, its own
-      // compute target (targets are assigned per authenticated account+machine,
-      // so it is a different delivery key) re-materializes the session whole
-      // from the template — the ISS-6909 re-materialization property.
       const ownerTarget = buildAgentComponentInvocationSyncSourceKey(
         "target-owner-device"
       );
@@ -232,9 +213,6 @@ describe("ISS-7096 invocation-parts environment gate", () => {
       const prepare = db.syncSource.prepareInvocationSyncTarget;
       assert.ok(prepare);
 
-      // sessionLimit 1 → the 10-page cap covers only the first 10 foreign
-      // sessions. The buggy shape stamped the revision complete here, so the
-      // owned session ordered behind the block was never materialized.
       await prepare(
         target,
         AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY,
@@ -243,8 +221,6 @@ describe("ISS-7096 invocation-parts environment gate", () => {
       );
       assert.deepEqual(await pendingDeliverySessionIds(db, target), []);
 
-      // The next pass resumes past the walked block and reaches the owner's
-      // real work instead of early-returning on a falsely-completed revision.
       await prepare(
         target,
         AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY,

@@ -1,26 +1,3 @@
-/**
- * @file owner-facet-session-population.test.ts
- * ISS-4613: the desktop Owner facet (`userSessionCounts` / `byUser`) must count
- * the SAME all-quality population as `totalSessions` and every sibling facet
- * (Harness, Model, Repository), on BOTH desktop read paths — the O(grouped) SQL
- * aggregate and the hydrate fold. ISS-4415 had gated only this facet on
- * `session_analytics` (substantive-only), so `sum(byUser) < totalSessions =
- * sum(byHarness)` whenever an idle (0-turn / 0-token / 0-tool) session existed
- * and the Owner counts under-promised the rows selecting that owner yields.
- * Substantive-vs-idle narrowing is owned by the `quality` segment, which shapes
- * the LIST, not the usage totals.
- *
- * Scope of the reconciliation claim: it is the FACET POPULATION that now matches
- * — `userSessionCounts` (SQL) and the pre-rollup per-session fold (hydrate) count
- * every session `totalSessions` does. The RENDERED `byUser` is that population
- * minus the owners the cloud org directory cannot resolve: `buildByUserRollup` /
- * `buildByUserFromCounts` drop any entry with a null `user_id` or a `userId`
- * absent from the directory snapshot (which is empty until the first successful
- * fetch). That identity-resolution drop is pre-existing and orthogonal to the
- * substantive gate this issue removes; the last test pins it explicitly so the
- * boundary is asserted rather than assumed.
- */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -53,11 +30,6 @@ async function openTempDb(): Promise<{ db: SqliteDb; dir: string }> {
   return { db, dir };
 }
 
-// ISS-5443: `last_activity_at` is what the Sessions date window bounds on, and
-// the write path always maintains it (`recomputeSessionLastActivityAt`) — for an
-// event-less session, to the started-at floor. Seeding it keeps these rows a
-// shape production can produce; a raw INSERT that left the column at its epoch
-// DEFAULT would fall outside every real date window.
 const STARTED_AT = "2026-07-28T08:00:00.000Z";
 
 async function insertSession(
@@ -113,19 +85,6 @@ function sumCounts(entries: readonly { sessionCount: number }[]): number {
   return entries.reduce((sum, entry) => sum + entry.sessionCount, 0);
 }
 
-/**
- * `aggregateUsage` is OPTIONAL on the shared `AgentSessionSyncSource` contract
- * — a source with no SQL rollup omits it and callers fall back to the hydrate
- * fold. The sqlite source under test always implements it, and every SQL-path
- * fact in this file is a claim about that implementation, so assert the
- * capability at the boundary: a sqlite source that quietly stopped offering the
- * rollup would otherwise make these tests silently exercise nothing.
- *
- * Thrown rather than asserted: this runs in a shared helper, outside any
- * `test()` body, which is exactly the shape `noMisplacedAssertion` forbids. A
- * throw fails the calling test just as loudly and narrows the optional member
- * for the call below.
- */
 async function aggregateUsageOf(
   db: SqliteDb,
   filters: AgentSessionUsageAggregateFilters
@@ -306,10 +265,6 @@ test("userSessionCounts carries a null-owner session so the facet population sti
   }
 });
 
-// ---------------------------------------------------------------------------
-// The hydrate twin (`buildUsageSummary`), reached via the search fallback path
-// ---------------------------------------------------------------------------
-
 async function insertTokenUsage(
   db: SqliteDb,
   sessionId: string,
@@ -412,8 +367,6 @@ test("search fallback path folds an idle-only owner into byUser", async () => {
     );
     assert.equal(idleUser.sessionCount, 1);
 
-    // Every owner here resolves in the seeded directory, so the rendered rollup
-    // is the whole facet population and reconciles with the headline count.
     assert.equal(
       sumCounts(usage.byUser),
       usage.totalSessions,
@@ -429,8 +382,6 @@ test("search fallback path folds an idle-only owner into byUser", async () => {
 test("rendered byUser drops owners the org directory cannot resolve", async () => {
   const { db, dir } = await openTempDb();
   try {
-    // No org directory at all — the snapshot is empty until the first successful
-    // fetch, which is the cold/offline state every desktop launch starts in.
     resetOrgDirectoryCacheForTest();
 
     const searchableCwd = "/home/user/unresolved-owner-project";
@@ -447,10 +398,6 @@ test("rendered byUser drops owners the org directory cannot resolve", async () =
       search: "unresolved-owner-project",
     });
 
-    // The session is in the facet population — it is only the IDENTITY rollup
-    // that drops it, and that drop is orthogonal to the substantive gate
-    // ISS-4613 removed. Pinned so the header's scoped claim is asserted, not
-    // assumed, and so a future rollup change surfaces here.
     assert.equal(usage.totalSessions, 1);
     assert.deepEqual(
       usage.byUser,

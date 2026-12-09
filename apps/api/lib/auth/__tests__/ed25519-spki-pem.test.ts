@@ -1,6 +1,3 @@
-/**
- * Unit tests for Ed25519 SPKI PEM validation.
- */
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createEd25519PublicKey } from "../desktop-pop-utils";

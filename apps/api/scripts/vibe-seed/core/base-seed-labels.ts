@@ -1,14 +1,5 @@
 import { DocumentType } from "@repo/api/src/types/document";
 
-/**
- * ISS-12056 (Seed quality): the team-authored names and text that replace the
- * `@repo/database` base seed's generated labels ("Scaled Seed Project 3",
- * "Seed Document (DRAFT)", "Scaled seed comment 12.") in the vibe org. Seeded
- * data, not product copy. The base seed keeps its own names because e2e specs
- * and its non-empty-org guard key on them.
- */
-
-/** Template names follow the product's own default ("Product Requirements Document Template"). */
 export const TEMPLATE_TITLES: Readonly<Record<string, string>> = {
   [DocumentType.Prd]: "Product Requirements Document Template",
   [DocumentType.ImplementationPlan]: "Implementation Plan Template",
@@ -85,7 +76,6 @@ const TEMPLATE_BODY = `## Problem
 ## Open questions
 `;
 
-/** Body text per document subtype, written under the document's own title. */
 export const DOCUMENT_BODIES: Readonly<Record<string, string>> = {
   [DocumentType.Prd]: PRD_BODY,
   [DocumentType.ImplementationPlan]: PLAN_BODY,
@@ -94,7 +84,6 @@ export const DOCUMENT_BODIES: Readonly<Record<string, string>> = {
   [DocumentType.Template]: TEMPLATE_BODY,
 };
 
-/** Review comments by the kind of document they sit on, used in rotation. */
 export const COMMENT_TEXTS_BY_SUBTYPE: Readonly<
   Record<string, readonly string[]>
 > = {
@@ -144,7 +133,6 @@ export const COMMENT_TEXTS_BY_SUBTYPE: Readonly<
   ],
 };
 
-/** Replies from the document's owner to a reviewer's comment. */
 export const REPLY_TEXTS: readonly string[] = [
   "Good catch, updated the doc.",
   "Agreed. I'll update that section today.",
@@ -154,7 +142,6 @@ export const REPLY_TEXTS: readonly string[] = [
   "Added a note on this.",
 ];
 
-/** Comments that ask the signed-in person for something, by first name. */
 export const MENTION_TEXTS: readonly ((name: string) => string)[] = [
   (name) => `@${name} can you sign off on the rollout order?`,
   (name) =>
@@ -164,7 +151,6 @@ export const MENTION_TEXTS: readonly ((name: string) => string)[] = [
   (name) => `@${name} flagging this for the billing review on Thursday.`,
 ];
 
-/** Replies a teammate leaves on the signed-in person's own comments. */
 export const REPLY_TO_ADMIN_TEXTS: readonly string[] = [
   "Makes sense, I'll update it this afternoon.",
   "Agreed, moving it to the next sprint.",

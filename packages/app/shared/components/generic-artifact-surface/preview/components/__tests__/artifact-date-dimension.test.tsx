@@ -1,18 +1,8 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-10479. Hiding the date picker used to leave the shell initializing,
- * applying, persisting and serializing `range`, so a project collection could
- * arrive filtered by a window with no control on screen to see or clear it.
- *
- * Every case below is a PAIR on one mechanism: the surface that declares no
- * date dimension, and the surface that declares one, driven through the same
- * production entry point. Without the second half, "the rows are unfiltered"
- * would be satisfied by a render that never mounted the filter at all.
- */
-
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import { genericArtifacts } from "../../fixtures";
 import {
   artifactDateComparisonLabel,
@@ -22,13 +12,6 @@ import { initialArtifactFilters } from "../artifact-list-model";
 import { buildInitialSavedViews } from "../artifact-saved-views";
 import { GenericArtifactListShell } from "../artifact-shells";
 
-/**
- * Every case that mounts the whole shell renders the full list, toolbar and
- * five summary cards; the date-less half renders MORE rows than the windowed
- * half, so it is the slowest and the first to cross a default budget on a
- * loaded box. An explicit ceiling keeps a red here meaning "the behaviour
- * regressed", never "the machine was busy".
- */
 const SHELL_RENDER_TIMEOUT_MS = 30_000;
 
 const template = genericArtifacts[0]!;
@@ -62,7 +45,8 @@ function renderShell(search: string, hasDateDimension?: boolean) {
       artifacts={ROWS}
       hasDateDimension={hasDateDimension}
       onOpenArtifact={() => undefined}
-    />
+    />,
+    { wrapper: PageUrlNavigation }
   );
   return container.textContent ?? "";
 }
@@ -128,7 +112,8 @@ describe("artifact list date dimension — the presentational alias", () => {
           artifacts={ROWS}
           onOpenArtifact={() => undefined}
           showDateRangeControl={false}
-        />
+        />,
+        { wrapper: PageUrlNavigation }
       );
 
       expect(container.textContent).toContain(STALE_TITLE);
@@ -150,8 +135,6 @@ describe("artifact list date dimension — persist through saved views", () => {
     });
 
   it("seeds no range into any view when the surface has no dimension", () => {
-    // `Needs team review` is the reachable one: it seeds 90d, so restoring it
-    // on a project collection used to narrow the list with nothing on screen.
     expect(seed(false).map((view) => view.state.dateRange)).toEqual([
       undefined,
       undefined,
@@ -178,7 +161,6 @@ describe("artifact list date dimension — derived helpers", () => {
   });
 
   it("names no window in the summary delta when there is no dimension", () => {
-    // A delta is still measured; claiming it spans 30 days would not be.
     expect(artifactDateComparisonLabel({ present: false })).toBe(
       "vs. prior period"
     );
@@ -195,13 +177,6 @@ describe("artifact list date dimension — derived helpers", () => {
   });
 });
 
-/**
- * Decision 5 of the ISS-10479 record, and the one most likely to be undone by
- * a later well-meant tidy: the summary delta is STILL measured and STILL
- * rendered on a surface with no date dimension. Only the window CLAIM beside
- * it is dropped. Suppressing the card, blanking the number, or gating the
- * slot off would delete a value whose operands are all present.
- */
 describe("artifact list date dimension — the delta survives its window", () => {
   it(
     "still renders the delta, captioned without a window, when there is none",

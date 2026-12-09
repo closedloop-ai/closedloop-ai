@@ -27,15 +27,6 @@ import {
 } from "./trace-comment-reply-mapper";
 import type { TraceCommentTargetRecord } from "./trace-comment-target-lookup";
 
-/**
- * Org-scoped aggregate list of trace comments across every session/branch
- * (FEA-3550), so a caller (e.g. the babysit open-comment sweep, a future
- * comment inbox) can page "all open comments" with a single request instead of
- * fanning out one call per session. Org-scoping is enforced at the DB layer via
- * `organizationId`, matching the per-session read, so a caller never sees a
- * thread outside their org. Each row is a full `TraceComment` carrying its
- * parent `target`/`artifactId` for deep-linking.
- */
 export function listAllTraceComments(input: {
   organizationId: string;
   userId: string;
@@ -49,8 +40,6 @@ export function listAllTraceComments(input: {
     input.filters.limit ?? TRACE_COMMENT_LIST_DEFAULT_LIMIT,
     TRACE_COMMENT_LIST_MAX_LIMIT
   );
-  // A `cursor` (opaque next-offset token from a prior page) wins over a raw
-  // `offset` when both are supplied.
   const offset = input.filters.cursor ?? input.filters.offset ?? 0;
   const where = buildAggregateTraceCommentWhere(
     input.organizationId,
@@ -108,12 +97,6 @@ export function listAllTraceComments(input: {
   );
 }
 
-/**
- * Maps aggregate `CommentThread` rows into `TraceComment`s (FEA-3550). Unlike the
- * per-session read, each row carries a different parent artifact, so the target
- * record is reconstructed per row from the thread's metadata (target type +
- * surface) and artifact id. Authors are fetched org-scoped in one batched query.
- */
 async function mapAggregateTraceCommentRows(
   db: Pick<TransactionClient, "user">,
   organizationId: string,

@@ -69,7 +69,6 @@ const FORCE_PUSH_QUERY = `
   }
 `;
 
-/** A PR force-push observation awaiting new-commit verification. */
 export type PullRequestForcePushEvent = {
   eventId: string;
   beforeSha: string;
@@ -85,7 +84,6 @@ export type PullRequestForcePushEvidence = {
   availability: BranchIdentityAvailability;
 };
 
-/** Read exact-ref PR force-push actors through a bounded timeline connection. */
 export async function getPullRequestForcePushEvents(
   octokit: Pick<Octokit, "graphql">,
   input: { owner: string; repo: string; pullNumber: number; branchName: string }

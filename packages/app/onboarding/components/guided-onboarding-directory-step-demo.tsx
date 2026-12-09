@@ -19,16 +19,7 @@ import {
   type GuidedOnboardingDirectoryStepCopy,
 } from "./guided-onboarding-directory-step";
 
-/**
- * The mock host for {@link GuidedOnboardingDirectoryStep}: it holds the list
- * state and frames the step in the guided-onboarding card, which the
- * production-bound prototype route cannot draw itself
- * (`scripts/lint/production-bound-prototype-route.ts`). `pick` stands in for
- * the native folder picker; leave it and `addCopy` unset to show web, where
- * there is no picker. This module originates no words.
- */
 export type GuidedOnboardingDirectoryStepDemoProps = {
-  /** The product name the card shows, as the shell's brand slot draws it. */
   readonly brandName: string;
   readonly copy: GuidedOnboardingDirectoryStepCopy;
   readonly listCopy: DirectoryScopeListCopy;
@@ -63,8 +54,6 @@ export const GuidedOnboardingDirectoryStepDemo = ({
   return (
     <Dialog open>
       <DialogContent
-        // The real shell's card className (`guided-onboarding-dialog.tsx`),
-        // as `guided-onboarding-phases.stories.tsx` copies it.
         className="grid-cols-1 gap-0 overflow-hidden p-0 transition-none focus:outline-hidden"
         showCloseButton={false}
         size="large"

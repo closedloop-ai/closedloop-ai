@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { DESKTOP_DOC_SYNC_ORIGINS } from "@repo/api/src/types/doc-sync-connection";
 import {
   createSocketIoRealtimeClient,
   type RealtimeClient,
@@ -68,7 +69,7 @@ describe("DesktopRealtimeHost (PLN-2162 M4)", () => {
     );
     assert.ok(connectSrc, "the renderer CSP names a connect-src");
     assert.deepEqual(connectSrc.match(SOCKET_SCHEME), [
-      "wss://api.liveblocks.io",
+      ...DESKTOP_DOC_SYNC_ORIGINS,
     ]);
   });
 
@@ -221,8 +222,6 @@ describe("DesktopRealtimeHost with an idle client", () => {
   });
 
   test("closes the client when the last channel goes, and a later join builds another", async () => {
-    // A refused token fetch with no fallback URL: the client retries it on a
-    // backoff for as long as it is open, which an idle host must not do.
     const fetchToken = vi.fn(() => Promise.reject(new Error("503")));
     const createClient = vi.fn(createSocketIoRealtimeClient);
     const host = new DesktopRealtimeHost({

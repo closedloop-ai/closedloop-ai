@@ -1,8 +1,3 @@
-/**
- * A document's textblocks as one string: each block's text in document
- * order, joined by {@link FLAT_TEXT_BLOCK_SEPARATOR}. Comment anchors
- * (`quote`, `position`) and comment-mark ranges are offsets into `text`.
- */
 export type FlatText = {
   text: string;
   blockStarts: number[];

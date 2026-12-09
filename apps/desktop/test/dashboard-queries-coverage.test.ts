@@ -1,10 +1,3 @@
-/**
- * @file dashboard-queries-coverage.test.ts
- * @description ISS-10514 coverage for dashboard-queries.ts against a real
- * migrated SQLite store: the default store clock, the non-finite lookback
- * clamp, and the NULL-column fallbacks in the tool, subagent and plan reads.
- * Pins CURRENT behavior only.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

@@ -13,12 +13,9 @@ import { GitHubActorType } from "@repo/api/src/types/github-actor";
 import {
   GitHubProviderResultStatus,
   GitHubUserTokenProviderResultStatus,
-  getSinglePullRequest,
   getSinglePullRequestWithProviderResult,
 } from "../index";
 
-// The functions are credential-agnostic (PLN-1525 step 4): callers inject the
-// Octokit, so the tests do too — no App env, no auth mocking.
 const mockPullsGet = vi.fn();
 
 const octokit = {
@@ -71,7 +68,7 @@ function makePrData(
   };
 }
 
-describe("getSinglePullRequest", () => {
+describe("getSinglePullRequestWithProviderResult mapping", () => {
   beforeEach(() => {
     mockPullsGet.mockReset();
   });
@@ -81,7 +78,7 @@ describe("getSinglePullRequest", () => {
       data: makePrData({ state: "open" }),
     });
 
-    const result = await getSinglePullRequest(
+    const result = await readMappedPullRequest(
       octokit,
       OWNER,
       REPO,
@@ -118,21 +115,19 @@ describe("getSinglePullRequest", () => {
     );
   });
 
-  // ISS-12344: a Branch refresh re-files a PR only when its read is no older
-  // than the stored row, which it can tell only from GitHub's updated_at.
   it("carries GitHub's updated_at on the mapped read", async () => {
     mockPullsGet.mockResolvedValueOnce({
       data: makePrData({ updated_at: "2026-10-09T21:00:00Z" }),
     });
 
-    const result = await getSinglePullRequest(
+    const result = await readMappedPullRequest(
       octokit,
       OWNER,
       REPO,
       PULL_NUMBER
     );
 
-    expect(result?.updatedAt).toBe("2026-10-09T21:00:00Z");
+    expect(result.updatedAt).toBe("2026-10-09T21:00:00Z");
   });
 
   it("omits PR LOC fields when the REST response does not include them", async () => {
@@ -142,7 +137,7 @@ describe("getSinglePullRequest", () => {
     Reflect.deleteProperty(data, "changed_files");
     mockPullsGet.mockResolvedValueOnce({ data });
 
-    const result = await getSinglePullRequest(
+    const result = await readMappedPullRequest(
       octokit,
       OWNER,
       REPO,
@@ -164,17 +159,17 @@ describe("getSinglePullRequest", () => {
       }),
     });
 
-    const result = await getSinglePullRequest(
+    const result = await readMappedPullRequest(
       octokit,
       OWNER,
       REPO,
       PULL_NUMBER
     );
 
-    expect(result?.state).toBe("MERGED");
-    expect(result?.mergedAt).toBe("2026-03-01T12:00:00Z");
-    expect(result?.closedAt).toBe("2026-03-01T12:00:00Z");
-    expect(result?.mergeCommitSha).toBe("merge-sha-123");
+    expect(result.state).toBe("MERGED");
+    expect(result.mergedAt).toBe("2026-03-01T12:00:00Z");
+    expect(result.closedAt).toBe("2026-03-01T12:00:00Z");
+    expect(result.mergeCommitSha).toBe("merge-sha-123");
   });
 
   it("returns CLOSED state when PR is closed without merge", async () => {
@@ -186,44 +181,16 @@ describe("getSinglePullRequest", () => {
       }),
     });
 
-    const result = await getSinglePullRequest(
+    const result = await readMappedPullRequest(
       octokit,
       OWNER,
       REPO,
       PULL_NUMBER
     );
 
-    expect(result?.state).toBe("CLOSED");
-    expect(result?.mergedAt).toBeNull();
-    expect(result?.closedAt).toBe("2026-03-15T08:00:00Z");
-  });
-
-  it("returns null when the API throws (PR not found or permission denied)", async () => {
-    mockPullsGet.mockRejectedValueOnce(
-      Object.assign(new Error("Not Found"), { status: 404 })
-    );
-
-    const result = await getSinglePullRequest(
-      octokit,
-      OWNER,
-      REPO,
-      PULL_NUMBER
-    );
-
-    expect(result).toBeNull();
-  });
-
-  it("returns null on any unexpected error from the API", async () => {
-    mockPullsGet.mockRejectedValueOnce(new Error("Network timeout"));
-
-    const result = await getSinglePullRequest(
-      octokit,
-      OWNER,
-      REPO,
-      PULL_NUMBER
-    );
-
-    expect(result).toBeNull();
+    expect(result.state).toBe("CLOSED");
+    expect(result.mergedAt).toBeNull();
+    expect(result.closedAt).toBe("2026-03-15T08:00:00Z");
   });
 });
 
@@ -376,3 +343,13 @@ describe("getSinglePullRequestWithProviderResult", () => {
     });
   });
 });
+
+async function readMappedPullRequest(
+  ...args: Parameters<typeof getSinglePullRequestWithProviderResult>
+) {
+  const result = await getSinglePullRequestWithProviderResult(...args);
+  if (result.status !== GitHubProviderResultStatus.Success) {
+    throw new Error("expected provider success");
+  }
+  return result.value;
+}

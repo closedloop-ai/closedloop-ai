@@ -30,7 +30,6 @@ const INVISIBLE_TEXT_SELECTOR =
 
 export type ClickPageContext = {
   pageName: OnboardingAnalyticsPageName;
-  /** Local navigation identity only. Never emitted. */
   entry: string;
 };
 
@@ -39,7 +38,6 @@ export type ButtonClickTracker = {
   dispose: () => void;
 };
 
-/** One listener per surface, including portals; capture precedes handlers that navigate or remove the control. */
 export function installButtonClickTracker(input: {
   document: Document;
   capture: SurfaceAnalyticsCapture;
@@ -57,7 +55,6 @@ export function installButtonClickTracker(input: {
       if (!(node instanceof Element)) {
         continue;
       }
-      // Editable comboboxes are text fields, including cmdk's CommandInput.
       if (node.matches(EDITABLE_SELECTOR)) {
         return undefined;
       }
@@ -100,7 +97,6 @@ export function installButtonClickTracker(input: {
       };
       const syncChoice = control.getAttribute("data-analytics-sync-choice");
       if (syncChoice !== null) {
-        // ISS-12228: empty means no selection; unrecognized values are unknown.
         properties[OnboardingAnalyticsProperty.SyncChoiceSelected] =
           syncChoice === ""
             ? null
@@ -109,13 +105,9 @@ export function installButtonClickTracker(input: {
       const send = () => {
         try {
           input.capture(OnboardingAnalyticsEvent.ButtonClicked, properties);
-        } catch {
-          // Keep an unavailable analytics sink from interrupting the action.
-        }
+        } catch {}
       };
       if (selectionEvent) {
-        // Radix prevents Space only when it activates; typeahead consumes it
-        // without prevention. Preserve the source page/label before handlers.
         globalThis.queueMicrotask(() => {
           if (selectionEvent.defaultPrevented) {
             send();
@@ -124,9 +116,7 @@ export function installButtonClickTracker(input: {
       } else {
         send();
       }
-    } catch {
-      // Analytics is best-effort: a failing sink must not stop the control's action.
-    }
+    } catch {}
   }
 
   const click = (event: MouseEvent) => {
@@ -157,8 +147,6 @@ export function installButtonClickTracker(input: {
   };
   const mouseDown = (event: MouseEvent) => {
     const control = findControl(event);
-    // Radix selects tabs on mousedown, before click (which may never arrive
-    // if the new panel removes the trigger). Other controls use click.
     if (
       event.button === 0 &&
       !event.ctrlKey &&
@@ -278,7 +266,6 @@ function referencedText(element: Element, attribute: string): string {
     .join(" ");
 }
 
-/** ISS-11615: only product-owned copy is emitted verbatim, never arbitrary DOM/customer text. */
 export function buttonName(control: Element): string {
   const override = normalized(control.getAttribute("data-analytics-label"));
   if (override && hasLabelSource(control, "label", override)) {
@@ -375,7 +362,6 @@ const LINK_ACTIONS: ReadonlyMap<string, string> = new Map([
   ["prds", "Open PRD"],
   ["implementation-plans", "Open implementation plan"],
   ["agents", "Open agent"],
-  ["packs", "Open pack"],
   ["users", "Open user"],
 ]);
 

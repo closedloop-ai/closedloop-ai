@@ -8,13 +8,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
-/**
- * ISS-10309. `lib/utils.ts` is a different module from `components/ui/utils.ts`
- * (which `ui-utils.test.ts` owns). Its only branches are in `parseError`, the
- * private helper behind `handleError`: every value a caller catches is turned
- * into the one string a toast shows, so each branch decides what the user reads.
- */
-
 afterEach(() => {
   vi.mocked(toast.error).mockClear();
 });
@@ -23,9 +16,6 @@ describe("handleError", () => {
   it("toasts an Error's message, not its stringified form", () => {
     handleError(new TypeError("boom"));
 
-    // String(new TypeError("boom")) is "TypeError: boom". This pins that the
-    // name prefix never reaches the toast; it does not pin WHICH branch reads
-    // the message, since the generic `message` branch would read it too.
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("boom");
   });
 
@@ -42,8 +32,6 @@ describe("handleError", () => {
   });
 
   it("stringifies an object without a message field", () => {
-    // Pins current behavior; looks odd because the user reads
-    // "[object Object]" rather than anything about the failure.
     handleError({ code: 500 });
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("[object Object]");
@@ -62,7 +50,6 @@ describe("handleError", () => {
   ])(
     "stringifies a falsy %s instead of reading a message off it",
     (_label, value, expected) => {
-      // The `error &&` guard is what keeps `'message' in null` from throwing.
       expect(() => handleError(value)).not.toThrow();
       expect(toast.error).toHaveBeenCalledExactlyOnceWith(expected);
     }

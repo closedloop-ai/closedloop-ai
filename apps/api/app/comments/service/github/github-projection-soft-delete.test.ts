@@ -1,12 +1,3 @@
-/**
- * Branch coverage for the two soft-delete sweep paths: the bulk
- * `softDeleteAbsentGitHubComments` (whole-thread-kind reconciliation) and
- * the single-remote-id `softDeleteGitHubCommentRowsByRemoteId`. Both compute
- * "does this thread still have a live comment" over a set of threads and must
- * skip marking a thread deleted when at least one does, while still marking
- * the ones that don't.
- */
-
 import { GitHubCommentThreadKind } from "@repo/database";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -29,7 +20,6 @@ function absentInput(maxComments = 50) {
   };
 }
 
-/** A transaction whose stale read finds `stale` and whose deletes all land. */
 function absentTx(
   stale: { commentId: string; threadId: string; githubCommentId: string }[],
   threadsWithLiveComments: string[] = []
@@ -149,9 +139,6 @@ describe("softDeleteGitHubCommentRowsByRemoteId", () => {
   it("soft-deletes only the affected thread with no remaining live comment, skipping the one that still has one", async () => {
     const tx = {
       gitHubCommentProjection: {
-        // First call: the scoped lookup by remote comment id, spanning two
-        // threads. Second call: `findThreadIdsWithLiveComments`'s existence
-        // probe over those two threads.
         findMany: vi
           .fn()
           .mockResolvedValueOnce([
@@ -215,8 +202,6 @@ describe("softDeleteGitHubCommentRowsByRemoteId", () => {
 
     expect(result.commentIds).toHaveLength(0);
     expect(result.deletedThreadCount).toBe(0);
-    // Only the initial scoped lookup — `findThreadIdsWithLiveComments` bails
-    // out on an empty thread-id set before issuing its own query.
     expect(tx.gitHubCommentProjection.findMany).toHaveBeenCalledTimes(1);
     expect(tx.gitHubCommentThreadProjection.update).not.toHaveBeenCalled();
   });

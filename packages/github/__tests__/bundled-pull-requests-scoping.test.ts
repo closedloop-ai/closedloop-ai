@@ -4,21 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import { queryBundledPullRequestsWithProviderResult } from "../bundled-pull-requests";
 import { GitHubProviderResultStatus } from "../provider-result";
 
-/**
- * ISS-7892. The window read used to page its whole budget on every tick no
- * matter how little had changed, because the loop had no way to know it had
- * reached already-processed rows. These pin the two things that stop it.
- */
-
 const OWNER = "acme";
 const REPO = "widgets";
 const WATERMARK = "2026-08-20T00:00:00Z";
 
-/**
- * A page whose rows are all MERGED and OLDER than the watermark except the
- * first `freshCount` — the real steady-state shape, where the changed set is a
- * handful of rows sitting on top of a large frozen tail.
- */
 function pageOf(startNumber: number, freshCount: number, hasNextPage: boolean) {
   return {
     rateLimit: { cost: 1, remaining: 4999, resetAt: "2026-08-26T08:00:00Z" },
@@ -68,8 +57,6 @@ describe("bundled pull request read scoping", () => {
     );
 
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
-    // ONE round trip, not eight: page 1 already carries rows we have seen, and
-    // an UPDATED_AT DESC connection cannot hide a newer one behind them.
     expect(graphql).toHaveBeenCalledTimes(1);
     if (result.status === GitHubProviderResultStatus.Success) {
       expect(result.value.stopReason).toBe(
@@ -94,7 +81,6 @@ describe("bundled pull request read scoping", () => {
       { maxPages: 4, maxItems: 200, stopAtUpdatedAt: WATERMARK }
     );
 
-    // A genuine burst past the window must NOT be truncated by the stop.
     expect(graphql).toHaveBeenCalledTimes(4);
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
     if (result.status === GitHubProviderResultStatus.Success) {

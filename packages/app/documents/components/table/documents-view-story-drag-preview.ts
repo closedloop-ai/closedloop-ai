@@ -1,18 +1,17 @@
 import {
+  assertDragChipGripAt,
   createStoryDataTransfer,
   fireStoryDrag,
   storyRowDropRect,
 } from "@repo/app/shared/storybook/story-drag";
-import { expect, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import {
   assertTitleAwareDragAnnouncement,
-  beginPointerDrag,
   DRAG_REORDER_PATTERN,
   layOutPointerRows,
   storyGridRow,
 } from "./documents-view-story-interactions";
 
-/** Proves the sortable Documents path uses the shared compact preview. */
 export async function playDocumentsDragging(
   canvasElement: HTMLElement,
   documentIds: string[]
@@ -24,7 +23,19 @@ export async function playDocumentsDragging(
     return;
   }
   layOutPointerRows(source);
-  await beginPointerDrag(source);
+  const handle = source.getBoundingClientRect();
+  const grab = {
+    x: handle.left + handle.width / 2,
+    y: handle.top + handle.height / 2,
+  };
+  await userEvent.pointer([
+    {
+      keys: "[MouseLeft>]",
+      target: source,
+      coords: { clientX: grab.x, clientY: grab.y },
+    },
+    { coords: { clientX: grab.x, clientY: grab.y + 16 }, target: source },
+  ]);
   const subtree = source.closest<HTMLElement>("[data-dragging='true']");
   await expect(subtree).not.toBeNull();
   await expect(subtree).toHaveClass("bg-accent/40");
@@ -49,15 +60,18 @@ export async function playDocumentsDragging(
   await expect(chip?.querySelector("[data-drag-preview-title]")).toHaveClass(
     "truncate"
   );
-  await expect(chip?.style.left).toBe(
-    `${source.getBoundingClientRect().left}px`
-  );
+  await assertDragChipGripAt(chip, grab);
   await expect(chip?.style.width).toBe("max-content");
   await expect(chip?.style.maxWidth).toContain("var(--container-sm)");
+  const sideways = { x: grab.x + 48, y: grab.y + 16 };
+  await userEvent.pointer({
+    coords: { clientX: sideways.x, clientY: sideways.y },
+    target: source,
+  });
+  await assertDragChipGripAt(chip, sideways);
   await assertTitleAwareDragAnnouncement(canvasElement, documentIds);
 }
 
-/** Proves native hierarchy drag does not displace rows beneath its preview. */
 export async function playDocumentsDragOver(
   canvasElement: HTMLElement,
   sourceName: string,

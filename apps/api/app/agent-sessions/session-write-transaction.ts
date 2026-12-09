@@ -8,14 +8,6 @@ import {
 import { type TransactionClient, withDb } from "@repo/database";
 import { listSessionsByArtifactIds } from "./service/list-by-artifact-ids";
 
-/**
- * A transaction-scoped refusal that must escape the callback to roll back.
- *
- * `withDb.tx` joins an ambient transaction instead of opening a savepoint, so
- * this wrapper must remain the outermost transaction boundary. A caller that
- * needs work on the same transaction must pass that work into the service
- * rather than catch a refusal inside its own transaction.
- */
 export class SessionWriteRefusal extends Error {
   readonly status: StatusCode;
   readonly field: ArtifactFieldEditField | undefined;
@@ -39,7 +31,6 @@ type AssignmentTargets = {
   ownerUserId: string | null;
 };
 
-/** Resolve assignment targets only when they belong to the caller's org. */
 export async function resolveSessionAssignmentTargets(
   tx: TransactionClient,
   input: AssignmentTargetInput
@@ -74,7 +65,6 @@ export async function resolveSessionAssignmentTargets(
   return targets;
 }
 
-/** Run one session write and convert only deliberate refusals to Result errors. */
 export async function runSessionWrite<T>(
   fn: (tx: TransactionClient) => Promise<T>,
   onRefusal?: (refusal: SessionWriteRefusal) => void
@@ -90,7 +80,6 @@ export async function runSessionWrite<T>(
   }
 }
 
-/** Read the canonical list projection returned by session write routes. */
 export async function readSessionWriteListItem(
   organizationId: string,
   artifactId: string

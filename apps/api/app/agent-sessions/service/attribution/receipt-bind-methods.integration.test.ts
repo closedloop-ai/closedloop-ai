@@ -1,9 +1,3 @@
-/**
- * ISS-12552: the fingerprint fallback binds a
- * receipt only when one session's claim matches it, and the comparison report
- * counts fingerprint binds apart from call-id and operation-id binds, against
- * a real Postgres.
- */
 import {
   OperationEvidenceOutcome,
   OperationKind,
@@ -30,7 +24,6 @@ import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-hel
 import { bindAwaitingClaimForReceipt } from "@/lib/operation-receipts/bind-awaiting-claim";
 import { buildAttributionComparisonReport } from "./attribution-comparison";
 
-/** The organization's attribution flag is on. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => true),
@@ -75,7 +68,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       await syncClaims(fixture.sessionId, fixture.organizationId, [
         fingerprintClaim(fixture, "first"),
       ]);
-      // Written without the late bind, as when it raced the first sync.
       const receiptId = await writeReceipt(fixture, {
         requestFingerprint: FINGERPRINT,
       });
@@ -171,7 +163,6 @@ async function seed(): Promise<EvidenceFixture> {
   return fixture;
 }
 
-/** A write whose call id is unknown, so only its fingerprint can join it. */
 function fingerprintClaim(
   fixture: EvidenceFixture,
   label: string

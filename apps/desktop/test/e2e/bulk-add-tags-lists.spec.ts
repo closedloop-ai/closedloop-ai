@@ -5,12 +5,10 @@ import {
   BATCH_ITEM_FAILURE_MESSAGE,
   BatchItemAppliedOutcome,
   BatchItemFailureCode,
-  batchItemApplied,
   batchItemAppliedWithOutcome,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result.ts";
 import { BranchMetricAvailability } from "@repo/api/src/types/branch-metrics.ts";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag.ts";
 import {
   ArtifactTagAvailability,
   type BatchApplyTagInput,
@@ -24,6 +22,7 @@ import {
   makeBranchRow,
   makeListResponse,
 } from "../../../../e2e/helpers/branches-surface-fixtures";
+import { sessionsListResponseBody } from "../../../../e2e/helpers/sessions-keyset-fixtures.ts";
 import {
   sessionListRow,
   sessionsUsageSummary,
@@ -33,7 +32,6 @@ import { BRANCHES_NOUN } from "../../../../packages/app/branches/lib/branches-no
 import { canonicalBranchProjectionFixture } from "../../../../packages/app/branches/test-fixtures/canonical-branch-projection";
 import { selectionSentence } from "../../../../packages/app/shared/components/generic-artifact-surface/bulk-action-bar";
 import { ArtifactFlag } from "../../../../packages/app/shared/lib/artifact-flags";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "../../../../packages/app/shared/lib/feature-flags";
 import {
   BULK_REMOVE_TAG_ACTION_LABEL,
   BULK_TAG_ACTION_LABEL,
@@ -84,6 +82,7 @@ const PROFILE_ID = "bulk-add-tags-e2e";
 for (const entity of ["sessions", "branches"] as const) {
   for (const operation of [
     "addition",
+    "addition-undo",
     "removal",
     "removal-not-present",
     "removal-partial-retry",
@@ -91,9 +90,13 @@ for (const entity of ["sessions", "branches"] as const) {
     test(`Desktop cloud ${entity} sends artifact IDs and refreshes tags after a bulk ${operation} (ISS-10686 AC-009)`, async () => {
       const dirs = makeSeededSessionsDirs(`bulk-tag-${entity}`);
       const writes: BatchApplyTagInput[] = [];
-      const isRemoval = operation !== "addition";
+      const isRemoval =
+        operation !== "addition" && operation !== "addition-undo";
       let initiallyTaggedIds: readonly string[] = isRemoval ? IDS : [];
-      if (operation === "removal-not-present") {
+      if (
+        operation === "removal-not-present" ||
+        operation === "addition-undo"
+      ) {
         initiallyTaggedIds = IDS.slice(0, 1);
       }
       const initiallyTagged = new Set(initiallyTaggedIds);
@@ -165,15 +168,12 @@ for (const entity of ["sessions", "branches"] as const) {
                   name: PROFILE_ID,
                   apiOrigin: cloud.origin,
                   gatewayId: AUTHENTICATED_GATEWAY_ID,
-                  relayOrigin: "http://127.0.0.1:9",
                   webAppOrigin: "http://127.0.0.1:3000",
                 },
               ],
             });
             seedDesktopFeatureFlags(dir, {
               [ArtifactFlag.Branches]: true,
-              [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]: true,
-              [SESSIONS_ARTIFACT_TAGS_FLAG_KEY]: true,
             });
           },
         });
@@ -184,6 +184,14 @@ for (const entity of ["sessions", "branches"] as const) {
               launched.page,
               DesktopDateRangeLabel.AllTime
             );
+            await launched.page
+              .getByRole("button", { name: "Options", exact: true })
+              .click();
+            await launched.page
+              .getByRole("menuitem", { name: "Tags", exact: true })
+              .click();
+            await launched.page.keyboard.press("Escape");
+            await expect(launched.page.getByRole("menu")).toHaveCount(0);
           }
           const list = launched.page.getByTestId(`${entity}-history-list`);
           const rowIds =
@@ -200,8 +208,6 @@ for (const entity of ["sessions", "branches"] as const) {
           ).toHaveCount(0);
           await first.click({ position: { x: 2, y: 2 } });
           await second.click({
-            // Control-click is a context-menu press on macOS; the toggle chord
-            // there is Command, which ControlOrMeta resolves to.
             modifiers: ["ControlOrMeta"],
             position: { x: 2, y: 2 },
           });
@@ -243,15 +249,6 @@ for (const entity of ["sessions", "branches"] as const) {
               )
               .map((request) => request.authorization)
           ).toEqual([`Bearer ${AUTHENTICATED_ACCESS_TOKEN}`]);
-          if (entity === "sessions") {
-            await launched.page
-              .getByRole("button", { name: "Options", exact: true })
-              .click();
-            await launched.page
-              .getByRole("menuitem", { name: "Tags", exact: true })
-              .click();
-            await launched.page.keyboard.press("Escape");
-          }
           if (operation === "removal-partial-retry") {
             await expect(
               first.getByText(TAG.name, { exact: true })
@@ -311,6 +308,23 @@ for (const entity of ["sessions", "branches"] as const) {
             await expect(
               second.getByText(TAG.name, { exact: true })
             ).toBeVisible();
+            if (operation === "addition-undo") {
+              await launched.page
+                .getByRole("button", { name: "Undo", exact: true })
+                .click();
+              await expect.poll(() => writes.length).toBe(2);
+              expect(writes[1]).toEqual({
+                tagId: TAG.id,
+                entityType: TagEntityType.Artifact,
+                entityIds: [IDS[1]],
+              });
+              await expect(
+                first.getByText(TAG.name, { exact: true })
+              ).toBeVisible();
+              await expect(
+                second.getByText(TAG.name, { exact: true })
+              ).toHaveCount(0);
+            }
           }
           await launched.page.context().setOffline(true);
           await expect(
@@ -340,16 +354,48 @@ for (const entity of ["sessions", "branches"] as const) {
         response: ServerResponse
       ): boolean {
         const pathname = new URL(request.url ?? "/", cloud.origin).pathname;
+        if (pathname === "/entity-tags" && request.method === "DELETE") {
+          const url = new URL(request.url ?? "/", cloud.origin);
+          const input = INPUT_SCHEMA.parse({
+            tagId: url.searchParams.get("tagId"),
+            entityType: url.searchParams.get("entityType"),
+            entityIds: [url.searchParams.get("entityId")],
+          });
+          writes.push(input);
+          for (const id of input.entityIds) {
+            initiallyTagged.delete(id);
+          }
+          for (const row of sessions) {
+            row.tags = initiallyTagged.has(row.id) ? [TAG] : [];
+          }
+          for (const row of branches) {
+            if (row.canonicalProjection) {
+              row.canonicalProjection.common.tags.items = initiallyTagged.has(
+                row.canonicalProjection.common.identity.artifactId ?? ""
+              )
+                ? [TAG]
+                : [];
+            }
+          }
+          writeApiResult(response, {});
+          return true;
+        }
         if (pathname === "/tags") {
           writeApiResult(response, [TAG]);
           return true;
         }
         if (pathname === "/agent-sessions") {
-          writeApiResult(response, {
-            items: sessions,
-            total: sessions.length,
-            viewerScope: AgentSessionViewerScope.Organization,
-          });
+          writeApiResult(
+            response,
+            sessionsListResponseBody(
+              new URL(request.url ?? "/", cloud.origin).href,
+              {
+                items: sessions,
+                total: sessions.length,
+                viewerScope: AgentSessionViewerScope.Organization,
+              }
+            )
+          );
           return true;
         }
         if (pathname === "/agent-sessions/usage") {
@@ -417,7 +463,21 @@ for (const entity of ["sessions", "branches"] as const) {
                           : BatchItemAppliedOutcome.NotPresent
                       );
                     })
-                  : input.entityIds.map(batchItemApplied),
+                  : input.entityIds.map((id) =>
+                      batchItemAppliedWithOutcome(
+                        id,
+                        outcomes.get(id)
+                          ? BatchItemAppliedOutcome.AlreadyPresent
+                          : BatchItemAppliedOutcome.Added
+                      )
+                    ),
+                ...(isRemoval
+                  ? {}
+                  : {
+                      appliedCount: input.entityIds.filter(
+                        (id) => !outcomes.get(id)
+                      ).length,
+                    }),
               });
             })
             .catch(() => {

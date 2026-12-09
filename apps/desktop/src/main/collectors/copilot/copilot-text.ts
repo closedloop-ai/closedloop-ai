@@ -1,12 +1,3 @@
-/**
- * @file copilot-text.ts
- * @description Best-effort extraction of displayable text from a Copilot
- * payload, shared by the chat parser and the CLI event handlers. Extracted from
- * `copilot-parser.ts` (ISS-6885) when the CLI half moved to its own module —
- * both formats bury message text under the same set of aliases, so the fallback
- * order lives in one place rather than being duplicated per format.
- */
-/** CR-1: Best-effort extraction of displayable text from a Copilot message payload. */
 export function extractText(payload: unknown): string | null {
   if (payload == null) {
     return null;
@@ -18,7 +9,6 @@ export function extractText(payload: unknown): string | null {
     return null;
   }
   const obj = payload as Record<string, unknown>;
-  // Direct text/content fields
   for (const key of [
     "text",
     "content",
@@ -32,7 +22,6 @@ export function extractText(payload: unknown): string | null {
       return v;
     }
   }
-  // Array of content parts (OpenAI-style)
   if (Array.isArray(obj.content)) {
     const parts = obj.content
       .map((p: unknown) => {

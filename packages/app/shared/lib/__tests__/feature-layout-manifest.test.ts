@@ -19,7 +19,7 @@ describe("feature layout manifest", () => {
     }
   });
 
-  it("gives every web-and-desktop feature a desktop renderer and a desktop main location", () => {
+  it("gives every web-and-desktop feature a desktop renderer location, and a desktop main location unless it is renderer-only like Inbox (ISS-13525)", () => {
     for (const id of FEATURE_IDS) {
       const entry = FEATURE_LAYOUT_MANIFEST[id];
       if (entry.shells !== FeatureShells.WebAndDesktop) {
@@ -28,7 +28,9 @@ describe("feature layout manifest", () => {
       expect(featureLocations(id, FeatureLayer.DesktopRenderer)).not.toEqual(
         []
       );
-      expect(featureLocations(id, FeatureLayer.DesktopMain)).not.toEqual([]);
+      if (id !== FeatureId.Inbox) {
+        expect(featureLocations(id, FeatureLayer.DesktopMain)).not.toEqual([]);
+      }
     }
   });
 
@@ -47,8 +49,8 @@ describe("feature layout manifest", () => {
       FeatureId.Agents,
     ]);
     expect(
-      featuresOwningPath("packages/app/packs/components/pack-detail-view.tsx")
-    ).toEqual([FeatureId.Packs]);
+      featuresOwningPath("apps/desktop/src/main/packs/pack-scanner.ts")
+    ).toEqual([FeatureId.Agents]);
     expect(featuresOwningPath("packages/design-system/button.tsx")).toEqual([]);
   });
 });

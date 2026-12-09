@@ -1,15 +1,3 @@
-/**
- * ISS-9053. `GET /artifact-links/resolved` goes through `withAnyAuth`, whose
- * wrapper emits `request_completed` from its `finally`, so an in-process 5xx on
- * this route is already recorded. The daily 5xx the ticket found missing were
- * invocations at the function's memory ceiling — every one of their platform
- * REPORT lines reads `Max Memory Used: 2048 MB` of 2048 — and a process that
- * dies there never reaches any `finally`.
- *
- * This pins the half an in-process emit can see, through the real wrapper. The
- * route's dispatch suite mocks `withAnyAuth` away, so nothing else would notice
- * this route's error path losing its record.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/auth/server", () => ({ auth: vi.fn() }));
@@ -33,8 +21,6 @@ vi.mock("@/lib/auth/resolve-org-header", () => ({
   resolveOrgHeader: vi.fn(),
 }));
 
-// A request with no bearer token routes to `withAuth`; the other two lanes
-// are never reached, so their dependency graphs need not load.
 vi.mock("@/lib/auth/with-api-key-auth", () => ({ withApiKeyAuth: vi.fn() }));
 vi.mock("@/lib/auth/with-desktop-session-auth", () => ({
   withDesktopSessionAuth: vi.fn(),

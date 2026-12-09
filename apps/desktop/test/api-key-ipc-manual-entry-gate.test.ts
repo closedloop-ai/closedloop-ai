@@ -59,7 +59,7 @@ function register(options: { isManualApiKeyEntryDisabled: () => boolean }): {
       warmTelemetryOrgIdentity: () => {
         sideEffects.warmed += 1;
       },
-      restartCloudSocket: () => {
+      restartCloudRegistration: () => {
         sideEffects.restarted += 1;
       },
       onApiKeyChanged: () => undefined,
@@ -99,7 +99,6 @@ test("flag ON: set-api-key is rejected and never touches the store (paste path r
       ),
     MANUAL_ENTRY_DISABLED_ERROR
   );
-  // Fails closed before any credential mutation or side effect.
   assert.deepEqual(calls.setApiKey, []);
   assert.equal(sideEffects.cancelled, 0);
   assert.equal(sideEffects.warmed, 0);
@@ -115,12 +114,6 @@ test("flag ON: clear-api-key still works (only the paste-set path is retired)", 
   assert.deepEqual(result, NO_KEY_STATUS);
 });
 
-// PRD-532 §5.5 (PR-K / M8): the manual-entry gate is `flag ON AND a
-// DESKTOP_MANAGED key is actually held`. Auto-provisioning treats failure /
-// pop_unavailable as non-fatal, so a flag-ON install whose provisioning has not
-// (yet) produced a managed key must keep the paste path as the fallback —
-// otherwise a transient PoP/API failure locks a keyless install out. These
-// cases mirror the `app.ts` predicate that feeds `isManualApiKeyEntryDisabled`.
 type ApiKeyProvenance = "USER_CREATED" | "DESKTOP_MANAGED";
 function manualEntryDisabled(
   flagOn: boolean,
@@ -130,8 +123,6 @@ function manualEntryDisabled(
 }
 
 test("flag ON but provisioning failed (no managed key): manual entry stays available", () => {
-  // provenance === null models a keyless install after a failed / pop_unavailable
-  // auto-provision — the fallback paste path must remain usable.
   const disabled = manualEntryDisabled(true, null);
   assert.equal(disabled, false);
 

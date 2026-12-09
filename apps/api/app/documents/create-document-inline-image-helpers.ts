@@ -9,27 +9,8 @@ import { withDb } from "@repo/database";
 import { cleanupCreatedInlineImages } from "./document-inline-image-helpers";
 import { sanitizeAndLog } from "./sanitize-content";
 
-/**
- * Create-document inline-image side-effect helpers (ISS-4397 extraction).
- *
- * The seed-content persistence and failure-cleanup steps that
- * `documentService.createWithInlineImages` composes with live here, split out of
- * `document-service.ts` (grandfathered over the 1,000-line ceiling) so that file
- * shrinks as it changes. These are the create-path counterparts to the generic
- * placeholder/attachment helpers in `document-inline-image-helpers.ts`.
- *
- * The document-delete step is injected (`deleteDocument`) rather than imported so
- * this module does not depend on the `documentService` composition root, keeping
- * the import graph acyclic.
- */
-
 const LOG_SCOPE = "[document-service]";
 
-/**
- * Error codes surfaced by the create-with-inline-images placeholder validation.
- * A stable subset of {@link CreateDocumentErrorCode} keyed by the fields
- * `validateInlineImagesBeforeSideEffects` reports.
- */
 export const createDocumentInlineImageErrorCodes = {
   DuplicateInlineImagePlaceholder:
     CreateDocumentErrorCode.DuplicateInlineImagePlaceholder,
@@ -47,13 +28,6 @@ export type InlineImageDocumentCleanupResult = {
   failedAttachmentCount: number;
 };
 
-/**
- * Overwrite the seeded v1 version content (org-scoped) with the placeholder-
- * resolved body. Returns the persisted content on success, or `null` when the
- * document detail is missing or the update did not land — the caller treats null
- * as a failure and triggers cleanup. Fail-closed: any thrown DB error resolves to
- * null rather than propagating.
- */
 export async function updateInitialDocumentVersionContent(
   documentId: string,
   organizationId: string,
@@ -81,12 +55,6 @@ export async function updateInitialDocumentVersionContent(
   }
 }
 
-/**
- * Roll back a partially-created inline-image document: delete the created
- * attachments first, and only when they all clean up delete the document itself.
- * If attachment cleanup fails, the document delete is skipped (leaving a
- * recoverable record) and the partial failure is reported to the caller.
- */
 export async function cleanupFailedInlineImageDocument({
   createdDocument,
   createdImages,
@@ -135,7 +103,6 @@ export async function cleanupFailedInlineImageDocument({
   };
 }
 
-/** Map a persisted version inline image to the create-document response shape. */
 export function toCreatedDocumentInlineImage(
   inlineImage: CreatedDocumentVersionInlineImage
 ): CreatedDocumentInlineImage {

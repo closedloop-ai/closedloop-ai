@@ -9,7 +9,8 @@ vi.mock("@repo/database", () => ({
 }));
 
 const labelReconciliation = vi.hoisted(() => ({
-  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(),
+  // ISS-14759: a promise, as the real one returns, because `waitUntil` takes it.
+  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(() => Promise.resolve()),
   reconcileLinkedPullRequestLabelsForArtifacts: vi.fn(),
 }));
 
@@ -117,9 +118,6 @@ describe("tagService.update catch-block Prisma error handling", () => {
     );
   });
 
-  // Pins current behavior: a name-less update (e.g. color-only) still reaches
-  // the write, and if THAT rejects P2002 the error message falls back to an
-  // empty name because `input.name` was never provided.
   it("falls back to an empty name in DuplicateNameError when a P2002 hits a name-less update", async () => {
     const mockDb = {
       tag: {
@@ -258,7 +256,6 @@ describe("tagService.batchApplyTag missing-artifact validation", () => {
     const mockDb = {
       tag: { findFirst: vi.fn().mockResolvedValue({ id: TAG_ID }) },
       artifact: {
-        // Only art-1 exists; art-2 does not resolve in this org.
         findMany: vi.fn().mockResolvedValue([{ id: "art-1" }]),
       },
     };

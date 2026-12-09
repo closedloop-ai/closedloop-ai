@@ -7,14 +7,6 @@ import type pg from "pg";
 import { formatPeopleSortKey } from "@/app/custom-fields/display-value";
 import { type ClerkUser, clerkService } from "@/lib/auth/clerk-service";
 
-/**
- * ISS-12135 (bug 26, decision 1): the seed's signed-in person, the row keyed
- * by the local-trusted Clerk id, is the person's slot. Finalize hands that row
- * to them, so `findOrCreateUser` finds it on their first request and they
- * inherit its seeded work and team memberships instead of arriving as a new,
- * empty user.
- */
-
 export type PersonProfile = {
   clerkUserId: string;
   email: string;
@@ -26,10 +18,6 @@ export type PersonProfile = {
 
 type Client = Pick<pg.Client, "query">;
 
-/**
- * The person's Clerk profile, read before the restore's transaction opens so
- * no Clerk round trip runs while it holds its locks.
- */
 export async function loadPersonProfile(
   clerkUserId: string,
   getUser: (clerkUserId: string) => Promise<ClerkUser> = (id) =>
@@ -46,14 +34,6 @@ export async function loadPersonProfile(
   };
 }
 
-/**
- * Inside the restore's transaction, after the org is bound to `clerkOrgId`:
- * rewrites the signed-in person's row to the person's Clerk identity and
- * profile (the fields `findOrCreateUser` writes for a new user), then
- * re-derives the cached PEOPLE sort keys naming that row, as the product's own
- * rename path does (`refreshPeopleDisplayValuesForUser`). The row keeps its id,
- * role and every relation. Exactly one row must move, or the load rolls back.
- */
 export async function adoptSeededPerson(
   client: Client,
   schema: string,
@@ -167,11 +147,6 @@ async function refreshPeopleSortKeys(
   }
 }
 
-/**
- * The seed gives the signed-in person's GitHub connection and comment author
- * rows its own portrait; Branches and comments read the picture from those
- * rows, so they take the person's Clerk photo too, beside their name.
- */
 async function adoptGitHubAvatars(
   client: Client,
   s: string,

@@ -40,7 +40,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-// The admin gate reads the caller's Clerk role; it is not under test here.
 vi.mock("@/app/custom-fields/custom-fields-admin-gate", () => ({
   requireCustomFieldsAdmin: async () => null,
 }));
@@ -57,16 +56,11 @@ import { POST as createField } from "@/app/custom-fields/route";
 const harness = createReceiptRouteHarness();
 const organizationIds: string[] = [];
 
-/**
- * ISS-12552: an API-key custom field definition or enum option
- * write records an organization-write receipt in the write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 custom field definition receipts",
   () => {
     afterEach(async () => {
       const orgIds = organizationIds.splice(0);
-      // Custom fields do not cascade from their organization.
       await withDb((db) =>
         db.customField.deleteMany({
           where: { organizationId: { in: orgIds } },
@@ -276,7 +270,6 @@ async function seedWorld() {
   return world;
 }
 
-/** An ENUM field with options Alpha then Beta, written without a receipt. */
 async function seedEnumField(world: {
   organizationId: string;
   userId: string;

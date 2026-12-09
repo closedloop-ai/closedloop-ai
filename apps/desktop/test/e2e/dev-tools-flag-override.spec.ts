@@ -12,13 +12,10 @@ import {
   startNavigationCloudServer,
 } from "./helpers/shell-navigation-cloud";
 
-// Desktop E2E cannot load extension-less @repo subpaths. These are the keys in
-// packages/api/src/types and the shared Dev Tools copy module.
 const FLAGS = {
   "dev-mode": true,
   docsHelp: true,
   labsNav: true,
-  "shell-sidebar-v2": true,
 };
 const OVERRIDES_STORAGE_KEY = "closedloop:feature-flag-overrides";
 

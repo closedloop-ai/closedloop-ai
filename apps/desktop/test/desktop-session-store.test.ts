@@ -23,10 +23,6 @@ afterEach(async () => {
   }
 });
 
-/**
- * Obfuscating safeStorage stub: prefixes + base64 so the encrypted bytes never
- * contain the plaintext, letting the no-plaintext-at-rest test be meaningful.
- */
 function createMockSafeStorage(): SafeStorageLike {
   const prefix = "enc:";
   return {
@@ -99,7 +95,6 @@ test("DesktopSessionStore never writes the refresh token in plaintext", async ()
     !onDisk.includes(record.userId),
     "plaintext user id must not appear on disk"
   );
-  // Sanity: the encrypted blob is present and still decrypts back to the record.
   assert.ok(onDisk.includes("encryptedSession"));
   assert.deepEqual(store.getSession(), record);
 });

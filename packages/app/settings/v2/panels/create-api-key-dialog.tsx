@@ -15,15 +15,6 @@ import { toast } from "@repo/design-system/components/ui/sonner";
 import { Loader2Icon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
-/**
- * Names a new key and asks for it (ISS-8369).
- *
- * The failure toast is a fixed string on purpose: the create response is the one
- * place a plaintext secret exists, so interpolating anything derived from a
- * failed attempt is how a secret would reach a toast, and from there a
- * screenshot or a session replay. The caller owns the success path, because the
- * secret must go straight into the one-time dialog and nowhere else.
- */
 export function CreateApiKeyDialog({
   open,
   isPending,

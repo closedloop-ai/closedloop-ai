@@ -1,15 +1,3 @@
-/**
- * @file transcript-byte-inventory.test.ts
- * @description ISS-8506 — the PURE FOLD half of the byte inventory: given an
- * already-enumerated ref list, it must never state a total it did not measure.
- * These cases pin the reconciliation identity, the classification precedence,
- * the two dedup views, the input cap, and the values it refuses outright.
- *
- * What the sweep actually WALKS — the harness probes,
- * `collectTranscriptByteInventory`, and the walk-skip plumbing — is the sibling
- * `transcript-byte-inventory-enumeration.test.ts`. Shared fixtures live in
- * `transcript-byte-inventory-fixtures.ts`.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { CodexRolloutLinkage } from "../src/main/collectors/codex/codex-subagent-rollouts.js";
@@ -76,7 +64,6 @@ test("each exclusion reason is tallied with its own files and bytes", () => {
     {
       "/link": stat({ size: 11, ino: 1, isSymbolicLink: true }),
       "/dir": stat({ size: 22, ino: 2, isFile: false }),
-      // Written at scanStart or later: whatever size we read is already stale.
       "/growing": stat({ size: 33, ino: 3, mtimeMs: SCAN_START }),
       "/empty": stat({ size: 0, ino: 4 }),
       "/gone": undefined,
@@ -100,8 +87,6 @@ test("each exclusion reason is tallied with its own files and bytes", () => {
     files: 1,
     bytes: 0,
   });
-  // An unreadable entry has an unknowable size, so it credits zero bytes — but
-  // it must still be counted, or a locked corpus looks like an empty one.
   assert.deepEqual(tallies[TranscriptExclusionReason.Unreadable], {
     files: 1,
     bytes: 0,
@@ -124,8 +109,6 @@ test("an unreadable file impairs the measurement rather than reading as zero", (
 });
 
 test("a zero-byte file being written is unstable, never empty", () => {
-  // Precedence matters: a transcript mid-write is momentarily zero bytes, and
-  // calling that "empty" reports a live, growing session as nothing to parse.
   const inventory = build([ref("/growing")], {
     "/growing": stat({ size: 0, mtimeMs: SCAN_START + 1 }),
   });
@@ -163,10 +146,6 @@ test("the same path reaching discovery twice is measured exactly once", () => {
 });
 
 test("a hardlink is one file on disk and two rows in the archive lane", () => {
-  // The two denominators answer different questions and must not be collapsed:
-  // physical bytes say how much of this disk is transcripts; attributable bytes
-  // say how much the archive lane would account for, and a hardlink is two
-  // separate uploads.
   const inventory = build(
     [
       ref("/one", "sess-1", TRANSCRIPT_MAIN_FILE_KEY),
@@ -197,8 +176,6 @@ test("an absent harness is a real zero and keeps the inventory complete", () => 
     },
   ]);
 
-  // Not installed is a fact, not a gap: a machine without Codex genuinely has
-  // zero Codex bytes.
   assert.equal(
     inventory.parseCompleteness,
     TranscriptInventoryCompleteness.Complete
@@ -234,9 +211,6 @@ test("a blocked root leaves the measurement partial, never a confident total", (
 });
 
 test("unavailable is reachable when something blocked us and nothing was measured", () => {
-  // The reachability case. Round 1 of the plan review found `unavailable` could
-  // never be produced, which made a fully locked machine indistinguishable from
-  // an empty one.
   const inventory = build([], {}, [
     {
       harness: TranscriptSourceHarness.Claude,
@@ -276,7 +250,6 @@ test("capListing truncates to the cap and reports what it dropped", () => {
 
   const capped = capListing(items);
 
-  // Truncate-and-report, never discard: a good prefix is still a measurement.
   assert.equal(capped.items.length, MAX_INVENTORY_FILES);
   assert.equal(capped.truncated, 3);
   assert.equal(capped.items[0], 0);
@@ -289,11 +262,6 @@ test("capListing leaves a listing at the cap untouched", () => {
 });
 
 test("an absent optional field is OMITTED, never serialized as null", () => {
-  // AC: "absent values remain absent rather than serializing null unless the
-  // receiving contract is nullable". A version-skewed peer distinguishes a
-  // missing key from an explicit null, and `"path" in impairment` is the only
-  // check that can tell them apart — `impairment.path === undefined` is true
-  // for both.
   const inventory = build([ref("/gone")], { "/gone": undefined });
 
   const impairment = inventory.impairments[0];
@@ -308,10 +276,6 @@ test("an absent optional field is OMITTED, never serialized as null", () => {
 });
 
 test("a file being written impairs the measurement, not just its own row", () => {
-  // The AC names `unstable` beside `unreadable`, and for the same reason: an
-  // unstable file is excluded from eligibleParseBytes but WILL be parsed once it
-  // settles, so a `complete` label hands the parse lane a denominator its own
-  // numerator will overrun.
   const inventory = build([ref("/being-written")], {
     "/being-written": stat({ size: 900, mtimeMs: SCAN_START + 1 }),
   });
@@ -335,8 +299,6 @@ test("a file being written impairs the measurement, not just its own row", () =>
 });
 
 test("a settled file leaves the measurement complete", () => {
-  // The counterfactual for the case above: impairing on every file would pass it
-  // while making `complete` unreachable.
   const inventory = build([ref("/settled")], {
     "/settled": stat({ size: 900 }),
   });
@@ -349,9 +311,6 @@ test("a settled file leaves the measurement complete", () => {
 });
 
 test("every impossible size is refused, not just negative and non-finite", () => {
-  // Each of these renders downstream as a confident number of bytes. The two
-  // that get remembered are the last two; the first three are the ones that
-  // actually reach a total.
   for (const size of [
     1.5,
     Number.MAX_SAFE_INTEGER + 2,
@@ -411,9 +370,6 @@ test("a file with an impossible size credits nothing and impairs", () => {
 });
 
 test("an OpenCode store credits the parse lane and is never an archive row", () => {
-  // What the collector parses is `opencode.db`, not a projection. It has no
-  // `(externalSessionId, fileKey)` identity, so it cannot be an upload row and
-  // must not inflate `attributableRawBytes`.
   const inventory = build(
     [],
     { "/oc/opencode.db": stat({ size: 500, ino: 1 }) },
@@ -435,9 +391,6 @@ test("an OpenCode store credits the parse lane and is never an archive row", () 
 });
 
 test("a materialized OpenCode projection credits the upload lane only", () => {
-  // The projection is a derived COPY of the store. Crediting it to the parse
-  // partition too would count every OpenCode byte twice on a machine that has
-  // consented — the double count the ticket's first AC forbids.
   const inventory = build(
     [
       ref(
@@ -478,10 +431,6 @@ test("a materialized OpenCode projection credits the upload lane only", () => {
 });
 
 test("an unmaterialized projection shortens the upload lane and leaves the parse lane complete", () => {
-  // The ordinary pre-consent machine with OpenCode installed. Before the
-  // 2026-09-02 ruling one impairment made the whole inventory partial and the
-  // onboarding screen got no number at all; the store was measurable the whole
-  // time.
   const inventory = build(
     [ref("/claude/a.jsonl")],
     {
@@ -502,8 +451,6 @@ test("an unmaterialized projection shortens the upload lane and leaves the parse
     TranscriptInventoryCompleteness.Partial,
     "the projection's size is unknowable until the sweeper writes it"
   );
-  // The evidence still says impaired: the harness was not FULLY seen. Which
-  // lane may state a number is the per-lane completeness, not the outcome.
   assert.equal(
     inventory.evidence.find(
       (entry) => entry.harness === TranscriptSourceHarness.OpenCode
@@ -513,8 +460,6 @@ test("an unmaterialized projection shortens the upload lane and leaves the parse
 });
 
 test("an OpenCode-only machine before consent is complete for parse and unavailable for upload", () => {
-  // No harness was measured for the upload lane and something blocked it, so
-  // that lane has NO number — while the parse lane has a real one.
   const inventory = build(
     [],
     { "/oc/opencode.db": stat({ size: 500, ino: 2 }) },
@@ -533,10 +478,6 @@ test("an OpenCode-only machine before consent is complete for parse and unavaila
 });
 
 test("a file-level impairment is scoped to the lane that reads the file", () => {
-  // An unreadable projection shortens only the upload total; an unreadable
-  // store shortens only the parse total; an unreadable Claude transcript
-  // shortens both and carries NO lane key, so an older reader that does not
-  // know the field degrades to the conservative answer.
   const projection = build(
     [
       ref(
@@ -609,9 +550,6 @@ test("a file-level impairment is scoped to the lane that reads the file", () => 
 });
 
 test("an excluded projection leaves a trace on the upload lane's own tally", () => {
-  // A symlinked or empty projection is outside the parse partition, so it must
-  // not enter `exclusionsByReason` — but it must not vanish either, or an
-  // upload total of 0 beside a real OpenCode session reads as complete.
   const inventory = build(
     [
       ref(
@@ -654,10 +592,6 @@ test("an excluded projection leaves a trace on the upload lane's own tally", () 
 });
 
 test("a symlinked store impairs the parse lane instead of reading as a confident zero", () => {
-  // The store is OpenCode's ENTIRE parse-lane input, and SQLite opens it
-  // through the link. Excluding it as a symlink is the ticket's rule and stays;
-  // but without an impairment the result is parse `complete` at 0 bytes on a
-  // machine with a real store — the plausible zero this module exists to refuse.
   const inventory = build(
     [],
     { "/oc/opencode.db": stat({ size: 25, isSymbolicLink: true }) },
@@ -680,8 +614,6 @@ test("a symlinked store impairs the parse lane instead of reading as a confident
       lane: TranscriptByteLane.Parse,
     },
   ]);
-  // The root was read, so this is `partial` like any other file-level gap,
-  // not `unavailable` — but never `complete`.
   assert.equal(
     inventory.parseCompleteness,
     TranscriptInventoryCompleteness.Partial
@@ -692,8 +624,6 @@ test("a symlinked store impairs the parse lane instead of reading as a confident
     "the store is not an upload row, so the upload lane is untouched"
   );
 
-  // The counterfactual: a symlinked TRANSCRIPT is still a plain exclusion. Its
-  // session is one of many, and the collector does not follow it.
   const transcript = build([ref("/claude/link.jsonl")], {
     "/claude/link.jsonl": stat({ size: 25, isSymbolicLink: true }),
   });
@@ -701,8 +631,6 @@ test("a symlinked store impairs the parse lane instead of reading as a confident
 });
 
 test("an upload-lane sum that would leave the exact-integer range says so on that lane", () => {
-  // The parse guard alone would let a projection set past 2^53 render as a
-  // confident total. Two valid projections whose sum is not exact.
   const half = Number.MAX_SAFE_INTEGER - 1;
   const inventory = build(
     [
@@ -763,8 +691,6 @@ test("an upload-lane sum that would leave the exact-integer range says so on tha
 });
 
 test("a corpus that would leave the exact-integer range says so", () => {
-  // Two individually-valid sizes whose SUM is not exact. Beyond 2^53 addition
-  // silently rounds and the total still renders as a plausible figure.
   const half = Number.MAX_SAFE_INTEGER - 1;
   const inventory = build([ref("/a"), ref("/b", "sess-2")], {
     "/a": stat({ size: half, ino: 1 }),

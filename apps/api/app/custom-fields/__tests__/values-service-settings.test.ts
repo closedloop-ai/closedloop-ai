@@ -1,11 +1,3 @@
-/**
- * Unit tests for the customFieldValuesService SETTINGS lane —
- * attachField (including the Project → feature-document cascade), detachField,
- * and listSettings.
- *
- * The value lane is covered in values-service.test.ts; both drive the shared db
- * harness in `@/__tests__/support/custom-fields/values-service.test-fixtures`.
- */
 import {
   afterEach,
   beforeEach,
@@ -63,12 +55,10 @@ import { customFieldValuesService } from "../values-service";
 const mockWithDb = withDb as unknown as Mock;
 const TEST_PROJECT_ID = "project-1";
 
-/** Installs the shared db harness against this file's mocked `withDb`. */
 function install(overrides: Partial<DbMocks> = {}): DbMocks {
   return installDb(mockWithDb, overrides);
 }
 
-/** Builds a persisted CustomFieldSetting row with its customField relation. */
 function buildSettingRow(overrides: Record<string, unknown> = {}) {
   return {
     id: "setting-1",
@@ -85,11 +75,6 @@ function buildSettingRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * Installs a `withDb.tx` double for the attach path and returns the tx mocks.
- * `pages` are the successive artifact pages the paged cascade scan will read;
- * every call past the last page drains to an empty page.
- */
 function installPagedAttachTx(
   created: Record<string, unknown>,
   pages: { id: string }[][]
@@ -118,7 +103,6 @@ function installPagedAttachTx(
   return { create, createMany, artifactFindMany, tx };
 }
 
-/** Single-page shorthand for the common cascade cases. */
 function installAttachTx(
   created: Record<string, unknown>,
   children: { id: string }[]
@@ -126,7 +110,6 @@ function installAttachTx(
   return installPagedAttachTx(created, [children]);
 }
 
-/** Builds `count` distinct artifact rows with zero-padded, ascending ids. */
 function buildChildPage(count: number, prefix: string): { id: string }[] {
   return Array.from({ length: count }, (_unused, index) => ({
     id: `${prefix}-${String(index).padStart(5, "0")}`,
@@ -140,10 +123,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-// ---------------------------------------------------------------------------
-// attachField
-// ---------------------------------------------------------------------------
 
 describe("customFieldValuesService.attachField", () => {
   it("rejects a field from another org before opening the transaction", async () => {
@@ -204,7 +183,6 @@ describe("customFieldValuesService.attachField", () => {
         }),
       })
     );
-    // The cascade is Project-only — a Document attach must not scan for children.
     expect(artifactFindMany).not.toHaveBeenCalled();
   });
 
@@ -228,9 +206,6 @@ describe("customFieldValuesService.attachField", () => {
       { customFieldId: TEST_FIELD_ID }
     );
 
-    // One snapshot across every keyset page, so a child relinked in below the
-    // cursor cannot be skipped by the pages that follow; and a window wide
-    // enough that the serial page loop does not P2028 on a large project.
     expect((withDb as unknown as { tx: Mock }).tx).toHaveBeenCalledWith(
       expect.any(Function),
       {
@@ -260,8 +235,6 @@ describe("customFieldValuesService.attachField", () => {
       { customFieldId: TEST_FIELD_ID }
     );
 
-    // The stub answers with the same children whatever the filter, so the
-    // org scope and the feature-subtype narrowing are only proven here.
     expect(artifactFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -379,7 +352,6 @@ describe("customFieldValuesService.attachField", () => {
         orderBy: { id: "asc" },
       })
     );
-    // The first page is unanchored — a keyset bound here would skip a real row.
     expect(artifactFindMany.mock.calls[0][0].where).not.toHaveProperty("id");
   });
 
@@ -405,8 +377,6 @@ describe("customFieldValuesService.attachField", () => {
       { customFieldId: TEST_FIELD_ID }
     );
 
-    // A full page must be followed by another scan anchored past its last id,
-    // and a short page must end the cascade without a third scan.
     expect(artifactFindMany).toHaveBeenCalledTimes(2);
     expect(artifactFindMany.mock.calls[1][0]).toMatchObject({
       take: CASCADE_CHILD_BATCH_SIZE,
@@ -419,8 +389,6 @@ describe("customFieldValuesService.attachField", () => {
       },
     });
 
-    // Every insert stays bounded — an unchunked createMany would carry all
-    // CASCADE_CHILD_BATCH_SIZE + 3 rows in one statement.
     expect(createMany).toHaveBeenCalledTimes(2);
     const writtenBatches: { entityId: string }[][] = createMany.mock.calls.map(
       ([args]) => args.data
@@ -449,8 +417,6 @@ describe("customFieldValuesService.attachField", () => {
       }),
       [{ id: "doc-feat-1" }]
     );
-    // RepeatableRead promotes the cascade's ON CONFLICT DO NOTHING from a
-    // silent skip to a 40001 abort, so the first attempt rolls back whole.
     const conflict = Object.assign(new Error("write conflict"), {
       code: "P2034",
     });
@@ -471,7 +437,6 @@ describe("customFieldValuesService.attachField", () => {
     );
 
     expect(tx).toHaveBeenCalledTimes(2);
-    // The retry ran the cascade, so the second attempt did the real work.
     expect(createMany).toHaveBeenCalledOnce();
     expect(setting.entityId).toBe(TEST_PROJECT_ID);
   });
@@ -493,7 +458,6 @@ describe("customFieldValuesService.attachField", () => {
     tx.mockReset();
     tx.mockImplementation(() => Promise.reject(conflict));
 
-    // Sustained contention must surface the conflict, not spin forever.
     await expect(
       customFieldValuesService.attachField(
         TEST_FIELD_ID,
@@ -537,10 +501,6 @@ describe("customFieldValuesService.attachField", () => {
     expect(tx).toHaveBeenCalledOnce();
   });
 });
-
-// ---------------------------------------------------------------------------
-// detachField and listSettings
-// ---------------------------------------------------------------------------
 
 describe("customFieldValuesService.detachField", () => {
   it("scopes the delete to field, entity, and organization", async () => {

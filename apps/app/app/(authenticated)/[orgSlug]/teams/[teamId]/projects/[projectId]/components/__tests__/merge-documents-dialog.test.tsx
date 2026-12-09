@@ -8,16 +8,8 @@ const CANCEL_REGEX = /cancel/i;
 const MERGING_REGEX = /merging/i;
 const SWAP_REGEX = /swap/i;
 
-// Mock date-utils so relative time is predictable
 vi.mock("@repo/app/shared/lib/date-utils", () => ({
   formatRelativeTime: () => "2 days ago",
-}));
-
-// Mock DocumentTypeBadge to simplify rendering
-vi.mock("../document-type-badge", () => ({
-  DocumentTypeBadge: ({ type }: { type: string }) => (
-    <span data-testid="artifact-type-badge">{type}</span>
-  ),
 }));
 
 function createDialogArtifact(
@@ -94,7 +86,6 @@ describe("MergeDocumentsDialog", () => {
   test("Swap button swaps primary/secondary card labels", () => {
     renderDialog({});
 
-    // Initially artifact-1 is primary
     const primarySection = screen
       .getByText("Primary (survives)")
       .closest("div");
@@ -105,11 +96,9 @@ describe("MergeDocumentsDialog", () => {
       .closest("div");
     expect(secondarySection).toHaveTextContent("Secondary Artifact");
 
-    // Click Swap
     const swapButton = screen.getByRole("button", { name: SWAP_REGEX });
     fireEvent.click(swapButton);
 
-    // After swap, artifact-2 should be primary
     const newPrimarySection = screen
       .getByText("Primary (survives)")
       .closest("div");
@@ -137,15 +126,12 @@ describe("MergeDocumentsDialog", () => {
       onConfirm,
     });
 
-    // Swap so artifact-2 becomes primary
     const swapButton = screen.getByRole("button", { name: SWAP_REGEX });
     fireEvent.click(swapButton);
 
-    // Click Merge
     const mergeButton = screen.getByRole("button", { name: "Merge" });
     fireEvent.click(mergeButton);
 
-    // After swap, artifact-2 is primary, artifact-1 is secondary
     expect(onConfirm).toHaveBeenCalledWith("artifact-2", "artifact-1");
   });
 
@@ -154,14 +140,12 @@ describe("MergeDocumentsDialog", () => {
 
     expect(screen.getByText("Merging...")).toBeInTheDocument();
 
-    // Both Cancel and Merge/Merging buttons should be disabled
     const cancelButton = screen.getByRole("button", { name: CANCEL_REGEX });
     expect(cancelButton).toBeDisabled();
 
     const mergeButton = screen.getByRole("button", { name: MERGING_REGEX });
     expect(mergeButton).toBeDisabled();
 
-    // Swap button should also be disabled
     const swapButton = screen.getByRole("button", { name: SWAP_REGEX });
     expect(swapButton).toBeDisabled();
   });
@@ -170,15 +154,9 @@ describe("MergeDocumentsDialog", () => {
     const onOpenChange = vi.fn();
     renderDialog({ isPending: true, onOpenChange });
 
-    // The Dialog's onOpenChange is guarded by isPending — simulate what happens
-    // when the dialog would normally close via Cancel button click
-    // The Cancel button calls onOpenChange(false) directly, but we test
-    // the Dialog wrapper's guard (the Dialog onOpenChange prop)
-    // We verify: Cancel button is disabled when isPending=true
     const cancelButton = screen.getByRole("button", { name: CANCEL_REGEX });
     expect(cancelButton).toBeDisabled();
 
-    // Clicking a disabled button should NOT call onOpenChange
     fireEvent.click(cancelButton);
     expect(onOpenChange).not.toHaveBeenCalled();
   });

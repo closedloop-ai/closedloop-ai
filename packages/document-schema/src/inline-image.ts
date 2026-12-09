@@ -14,12 +14,6 @@ import {
 
 export const ATTACHMENT_IMAGE_SRC_REGEX = /^attachment:\/\/([0-9a-fA-F-]{36})$/;
 
-/**
- * DOM attribute the stored `attachment://` ref serializes to. It is deliberately
- * NOT `src`: `renderHTML` feeds ProseMirror's DOM serializer (clipboard, drag,
- * `getHTML`), which builds real elements, and a `src` the browser cannot fetch
- * is a CSP `img-src` violation rather than a picture (ISS-8387).
- */
 const INLINE_IMAGE_REF_ATTRIBUTE = "data-inline-image";
 
 const INLINE_IMAGE_WIDTH_ATTRIBUTE = "data-width";
@@ -52,10 +46,6 @@ declare module "@tiptap/core" {
   }
 }
 
-/**
- * The `inlineImage` node without a node view. The editor adds its React view
- * with `InlineImageNode.extend({ addNodeView })`.
- */
 export const InlineImageNode = Node.create({
   name: "inlineImage",
 
@@ -69,11 +59,6 @@ export const InlineImageNode = Node.create({
     return {
       src: {
         default: null,
-        // Read per-attribute rather than per-rule, so the ref survives whichever
-        // tag rule below matched. The ordering is load-bearing on a legacy
-        // `<img>` that also carries the new attribute: the attribute wins, and
-        // whatever it holds is still only a candidate — `getAttachmentId` is the
-        // gate every consumer passes through.
         parseHTML: (element: HTMLElement) =>
           element.getAttribute(INLINE_IMAGE_REF_ATTRIBUTE) ??
           element.getAttribute("src"),
@@ -113,8 +98,6 @@ export const InlineImageNode = Node.create({
   parseHTML() {
     return [
       { tag: `span[${INLINE_IMAGE_REF_ATTRIBUTE}]` },
-      // Compatibility: every ref serialized before ISS-8387 — including a
-      // clipboard payload cut by an older tab — still arrives as an `<img>`.
       { tag: "img[src^='attachment://']" },
     ];
   },

@@ -1,8 +1,3 @@
-/**
- * ISS-11212 (PLN-2121 `retrySync`): the dead-letter row's writes — the mark,
- * the re-pend, and the edit that settles it — against a real database,
- * including an edit that commits between the retry's read and its write.
- */
 import {
   CommentSyncDirection,
   CommentSyncProvider,
@@ -12,7 +7,6 @@ import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-/** Runs once inside a command's transaction, right after its comment lookup. */
 const lookups = vi.hoisted(() => ({
   afterRead: undefined as (() => Promise<void>) | undefined,
 }));
@@ -33,10 +27,6 @@ vi.mock("./comment-command-lookup", async (importOriginal) => {
     },
   };
 });
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -92,7 +82,6 @@ describeIfDb("comment service: retrySync", () => {
     });
   }
 
-  /** A thread whose DESKTOP / INBOUND row is `state`, or has none. */
   async function seedThread(options: {
     state?: CommentSyncStatus;
   }): Promise<{ threadId: string; rootId: string }> {
@@ -156,7 +145,6 @@ describeIfDb("comment service: retrySync", () => {
     });
   }
 
-  /** The author's edit, committed on its own connection once released. */
   function concurrentEdit(rootId: string) {
     return onOwnConnection(() =>
       commentsService.editComment({
@@ -230,7 +218,6 @@ describeIfDb("comment service: retrySync", () => {
 
     expect(edited?.ok).toBe(true);
     expect(retried.ok).toBe(true);
-    // The edit's own bump is the only one: the retry changed nothing.
     await expect(stored(threadId)).resolves.toEqual({
       revision: 1,
       syncStates: [{ state: CommentSyncStatus.Synced, attempts: 3 }],

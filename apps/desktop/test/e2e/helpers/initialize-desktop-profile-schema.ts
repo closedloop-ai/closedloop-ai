@@ -19,14 +19,12 @@ const receiptSchema = z.object({
   }),
 });
 
-/** Initializes only schema in an existing caller-owned profile; preserves its lifetime. */
 export async function initializeDesktopProfileSchema(userDataDir: string) {
   const { stdout } = await execFileAsync(
     process.execPath,
     ["--import", import.meta.resolve("tsx"), initializerScript, userDataDir],
     {
       timeout: SEED_SCHEMA_TIMEOUT_MS,
-      // Only a bounded migration receipt is expected, never database rows or private values.
       maxBuffer: 1024 * 1024,
     }
   );

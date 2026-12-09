@@ -7,19 +7,10 @@ import {
   resolveVisibleTypeTabCount,
 } from "../agents-type-tab-fit";
 
-// ISS-4803: the fit is only interesting against the labels that actually ship.
-// ISS-6271: they come from the shared literal the production strip is guarded
-// against, not from a restatement here — a restatement kept this arithmetic
-// pointed at the old vocabulary whenever `SCOPED_OUT_KINDS` changed.
 const STRIP_LABELS = EXPECTED_TYPE_TAB_LABELS;
 
-// The reported viewport (ISS-4803 evidence: `a-web-list-mobile.png` at 390px)
-// minus the row's `px-4` padding on both sides, which is the CONTENT width
-// `useContainerWidth` reports.
 const NARROW_ROW_CONTENT_WIDTH_PX = 390 - 32;
 
-// A desktop window's worth of row: the whole strip has to stay expanded here or
-// the fix would hide tabs that fit, which is a regression, not a fix.
 const WIDE_ROW_CONTENT_WIDTH_PX = 1200;
 
 type Tab = { value: string; label: string };
@@ -41,9 +32,6 @@ describe("resolveVisibleTypeTabCount", () => {
       NARROW_ROW_CONTENT_WIDTH_PX
     );
 
-    // The exact count depends on the label widths, but the property the ticket
-    // is about is that the strip stops SHORT of the full set at this width —
-    // and still shows more than the single guaranteed segment.
     expect(visible).toBeLessThan(STRIP_LABELS.length);
     expect(visible).toBeGreaterThan(1);
   });
@@ -53,9 +41,6 @@ describe("resolveVisibleTypeTabCount", () => {
   });
 
   it("returns every tab when the row has not been measured yet", () => {
-    // 0 / NaN / -1 all mean "no measurement": SSR, a detached container, the
-    // frame before the observer reports. Collapsing on a guess would hide tabs
-    // that fit, so the unmeasured fallback is the full strip.
     for (const unmeasured of [0, Number.NaN, -1, Number.POSITIVE_INFINITY]) {
       expect(resolveVisibleTypeTabCount(STRIP_LABELS, unmeasured)).toBe(
         STRIP_LABELS.length
@@ -74,8 +59,6 @@ describe("resolveVisibleTypeTabCount", () => {
   });
 
   it("spends the last segment's reserve on the segment instead of the control", () => {
-    // The final tab has no overflow control to reserve room for, so a row that
-    // fits every tab but not the control still shows every tab.
     const exactly = STRIP_LABELS.reduce(
       (total, label) => total + estimateTypeTabWidthPx(label),
       6
@@ -111,9 +94,6 @@ describe("partitionTypeTabs", () => {
   });
 
   it("pulls an overflowed active tab into the last visible slot", () => {
-    // The selected segment is the only thing telling the user what the catalog
-    // below is filtered to. If it fell into the menu, every visible segment
-    // would render unselected, which reads as "All".
     const all = tabs(...STRIP_LABELS);
     const { visible, overflow } = partitionTypeTabs(
       all,
@@ -122,8 +102,6 @@ describe("partitionTypeTabs", () => {
     );
 
     expect(visible.map((tab) => tab.label)).toEqual(["All", "Agents", "Hooks"]);
-    // The displaced segment goes to the FRONT of the overflow, so the menu
-    // still reads in strip order.
     expect(overflow.map((tab) => tab.label)).toEqual([
       "Commands",
       "Skills",
@@ -145,8 +123,6 @@ describe("partitionTypeTabs", () => {
   });
 
   it("gives the single remaining slot to the active tab, not to All", () => {
-    // The narrowest case the fit can produce. One slot has to say what the
-    // catalog is filtered to, so All is the segment that gives way.
     const all = tabs(...STRIP_LABELS);
     const { visible, overflow } = partitionTypeTabs(
       all,
@@ -183,11 +159,6 @@ describe("partitionTypeTabs", () => {
   });
 });
 
-// The total the strip actually occupies once pinned: group chrome + every
-// visible tab + the overflow control when there is anything to disclose.
-// Recomputed here from the module's OWN per-tab estimator rather than from
-// copied constants, so a change to the tab estimate moves the expectation with
-// it instead of silently drifting from what the strip renders.
 const GROUP_CHROME_PX = 6;
 const OVERFLOW_CONTROL_PX = 68;
 
@@ -201,13 +172,6 @@ function pinnedStripWidthPx(labels: readonly string[], hasOverflow: boolean) {
 
 describe("fitTypeTabs", () => {
   it("keeps the pinned strip inside the row at every width and selection", () => {
-    // The bug this guards (codex, PR #4685): `resolveVisibleTypeTabCount`
-    // measures the LEADING run, then `partitionTypeTabs` may swap a wider
-    // active tab in for the last of them — so the count and the set it was
-    // applied to disagree, and the selected tab is clipped inside the scroll
-    // track while ALSO being absent from the overflow menu. Swept rather than
-    // spot-checked because the failing band is narrow (~13px at its worst) and
-    // depends on which label is selected.
     const all = tabs(...STRIP_LABELS);
     const offenders: string[] = [];
 
@@ -223,8 +187,6 @@ describe("fitTypeTabs", () => {
           visible.map((tab) => tab.label),
           overflow.length > 0
         );
-        // A single tab is the floor: a row too narrow for even one segment
-        // still shows it rather than collapsing the whole control to a button.
         if (visible.length > 1 && neededPx > widthPx) {
           offenders.push(
             `${widthPx}px/${active.label}: needs ${neededPx}px for [${visible
@@ -239,9 +201,6 @@ describe("fitTypeTabs", () => {
   });
 
   it("drops to the selected tab alone rather than clipping it", () => {
-    // The reviewer's exact case. At 230px the leading-run fit admits
-    // All + Agents (228.5px); selecting Commands would replace Agents and need
-    // 241.5px. The refit gives the row the one thing it can hold.
     const all = tabs(...STRIP_LABELS);
     const { visible, overflow } = fitTypeTabs(
       all,
@@ -275,8 +234,6 @@ describe("fitTypeTabs", () => {
   });
 
   it("keeps the whole strip expanded on a desktop row", () => {
-    // The refit must not shrink a row that already fits — that would be the
-    // regression, not the fix.
     const all = tabs(...STRIP_LABELS);
     const { visible, overflow } = fitTypeTabs(
       all,
@@ -290,7 +247,6 @@ describe("fitTypeTabs", () => {
   });
 
   it("renders every tab when the row has not been measured", () => {
-    // Unmeasured (SSR, detached, first paint) must not collapse on a guess.
     const all = tabs(...STRIP_LABELS);
 
     for (const widthPx of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {

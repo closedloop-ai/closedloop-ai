@@ -67,16 +67,6 @@ test("historical parse worker converts malformed parsed output into a small nonf
 });
 
 test("historical parse worker names the offending field in the nonfatal diagnostic", () => {
-  // A well-formed session that clamps cleanly but violates a per-field bound —
-  // the case that produced a bare `<root>:invalid_union` before the diagnostic
-  // was sharpened.
-  //
-  // The fixture is an oversized `cwd` (a SHORT-capped field), not the oversized
-  // `name` it used to be: ISS-5797 taught the producer to truncate every
-  // long-text field, so an oversized `name` is now clamped and the response
-  // legitimately succeeds. Short-capped fields are identifiers and paths rather
-  // than transcript payloads, are deliberately left unclamped, and so remain the
-  // honest way to exercise the diagnostic path.
   const response = createHistoricalParseWorkerParsedResponse(
     "historical-parse-1",
     [
@@ -159,7 +149,6 @@ test("clampSessionsForWorkerResponse leaves a normal session untouched", () => {
 });
 
 test("clampSessionsForWorkerResponse trims an oversized session to a valid response", () => {
-  // Raw, the over-budget session is rejected by the response schema.
   assert.equal(
     historicalParseWorkerResponseSchema.safeParse({
       type: HistoricalParseWorkerResponseType.Parsed,
@@ -169,7 +158,6 @@ test("clampSessionsForWorkerResponse trims an oversized session to a valid respo
     false
   );
 
-  // Clamped, the same session yields a response that validates.
   const clamped = clampSessionsForWorkerResponse([
     makeAggregateHeavySession("aggregate-heavy"),
   ]).sessions;
@@ -180,7 +168,6 @@ test("clampSessionsForWorkerResponse trims an oversized session to a valid respo
   });
 
   assert.equal(result.success, true);
-  // The session is preserved (only its detail arrays are truncated).
   assert.equal(clamped.length, 1);
   assert.equal(clamped[0]?.sessionId, "aggregate-heavy");
   assert.ok(clamped[0] !== undefined && clamped[0].messages.length < 5000);

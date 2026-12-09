@@ -3,12 +3,6 @@ import type { SearchHit } from "@repo/api/src/types/search";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { withDb } from "@repo/database";
 
-/**
- * Gives each comment hit anchored on a document that document's slug, which
- * `searchHitRoute` routes it by. The slug is read per page rather than stored
- * on the comment's projection row, where the exact-slug lane would match the
- * comment as if it were the document. One org-scoped read for the page.
- */
 export async function withCommentAnchorDocumentSlugs(
   organizationId: string,
   hits: SearchHit[]

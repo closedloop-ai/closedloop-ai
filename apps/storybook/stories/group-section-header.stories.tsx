@@ -12,17 +12,7 @@ function GroupSectionHeaderDemo({
   tone,
 }: {
   label: string;
-  /**
-   * Omitted by the `NoCount` story: a caller holding only a PAGE of a larger
-   * set passes no count, and the header then renders label + icon with no
-   * number beside it.
-   */
   count?: number;
-  /**
-   * Set by the `Continued` story: a section too large for one page repeats its
-   * header on the next, and the marker keeps that from reading as a second
-   * section of the same name.
-   */
   isContinued?: boolean;
   defaultOpen: boolean;
   tone: "status" | "priority" | "assignee";
@@ -96,13 +86,6 @@ export const Closed: Story = {
   },
 };
 
-/**
- * #4480 review: `count` is optional. With it omitted the header renders the
- * chevron, the icon and the label, and NO number — the honest presentation when
- * the caller holds only a page of a server-paginated set, where a bare number
- * would read as the whole population. Compare with {@link Default}, which
- * passes a count.
- */
 export const NoCount: Story = {
   args: {
     count: undefined,
@@ -110,24 +93,12 @@ export const NoCount: Story = {
   },
 };
 
-/**
- * ISS-4704: the section is larger than one page, so its header appears again on
- * the following page. The count still states the whole section — 7 here, not
- * the rows this page happens to carry — and the marker says the rows above it
- * are a continuation rather than a second "In Review".
- */
 export const Continued: Story = {
   args: {
     isContinued: true,
   },
 };
 
-/**
- * ISS-4704, and the pair that is actually reachable: a caller can hold a page
- * of a continuing section WITHOUT knowing the section's population (the totals
- * map covers no key for it). The header then says it is continuing and states
- * no number, rather than printing this page's row count as the section size.
- */
 export const ContinuedWithoutCount: Story = {
   args: {
     count: undefined,

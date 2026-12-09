@@ -1,12 +1,3 @@
-/**
- * @file docs-help-nav-tree.test.ts
- * @description Behavioral tests for the FEA-3844 / PRD-555 M2 Help-view nav tree:
- * the pure `buildDocsNavTree` grouper (`src/main/docs-help/docs-nav-tree.ts`) and
- * the `nav()` service op + IPC handler it powers. Proves the `mint.json` group +
- * page order is preserved, ungrouped pages fall under the trailing "More" bucket,
- * the empty bundle yields an empty tree, and the handler rejects untrusted
- * senders — invoking the real registrations, not source-text scans.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -53,7 +44,6 @@ function fixtureBundle(): DocsBundle {
         headings: [],
         body: "Loops.",
       },
-      // An un-navigated page (no `group`) — must fall under the trailing bucket.
       {
         path: "changelog",
         title: "Changelog",

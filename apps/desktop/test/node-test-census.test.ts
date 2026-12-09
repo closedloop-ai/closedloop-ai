@@ -1,12 +1,3 @@
-/**
- * ISS-4933 — the census that decides which runner each desktop test file goes to.
- *
- * The failure this guards is the same shape as the shard partition's, and just
- * as silent: a file that neither lane claims does not go red, it simply stops
- * running while both lanes report success. So the assertions are the partition
- * PROPERTY over the real directory (union == every collectable file, disjoint),
- * plus the classification rules driven on synthetic sources.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,6 +17,7 @@ import {
   parseShardSpec,
   selectShard,
 } from "../scripts/run-node-tests-shard.mjs";
+import distTokenSurfaceConfig from "../vitest.dist-token-surface.config.js";
 import { createTempDirManager } from "./helpers/temp-dir.js";
 
 const desktopDir = dirname(
@@ -34,7 +26,6 @@ const desktopDir = dirname(
 
 const SHARD_COUNTS = [1, 2, 3, 4, 8] as const;
 
-/** ISS-6258 ratchet: lowered whenever a file leaves the legacy lane, never raised. */
 const LEGACY_LANE_FILE_COUNT = 2;
 
 function collectableTestFiles(): string[] {
@@ -51,24 +42,14 @@ function collectableTestFiles(): string[] {
 
 describe("censusTestFiles", () => {
   it("excludes exactly the files another script is known to run", () => {
-    // The partition assertion below subtracts EXCLUDED_TEST_FILES from BOTH
-    // sides, so growing that set would drop a file from every lane AND from the
-    // expectation — a file run by nobody, on a required check, with the test
-    // whose whole job is to catch that still green. Pinning the literal makes
-    // adding one a deliberate edit here, where the reviewer is forced to say
-    // which script picks it up instead.
     assert.deepEqual(
-      [...EXCLUDED_TEST_FILES].sort(),
-      ["no-token-surface-dist.test.ts"],
-      "a newly excluded file must name the script that runs it — `test:dist-token-surface` runs `no-token-surface-dist.test.ts`"
+      [...EXCLUDED_TEST_FILES].map((file) => `test/${file}`).sort(),
+      [...(distTokenSurfaceConfig.test?.include ?? [])].sort(),
+      "the build-output test lane must run each file excluded from the Node census"
     );
   });
 
   it("has no test filename Vitest's include would read as a pattern", () => {
-    // `include` is glob-matched, not opened. `foo[1].test.ts` matches nothing
-    // and is dropped in silence, where the legacy lane's literal argv would
-    // make `tsx --test` error. Renaming the file is the fix; an escaping layer
-    // for a case this tree does not have is not.
     for (const file of collectableTestFiles()) {
       assert.ok(
         !GLOB_METACHARACTERS.test(file),
@@ -94,11 +75,6 @@ describe("censusTestFiles", () => {
   });
 
   it("still has files on the legacy lane, so its exemptions are not yet stale", () => {
-    // This used to be one half of a contract whose other half lived in a
-    // DIFFERENT required check: scripts/lint/node-test-lane-coverage.test.ts kept
-    // five EXEMPT_JOBS entries alive on the strength of this lane existing. That
-    // suite, and the EXEMPT_JOBS register with it, were deleted by ISS-10525, so
-    // this assertion is now the only thing that makes a dead legacy lane loud.
     const { nodeTest, vitest } = censusTestFiles();
     assert.ok(vitest.length > 0, "the Vitest lane must own files");
     assert.ok(
@@ -108,8 +84,6 @@ describe("censusTestFiles", () => {
   });
 
   it("holds the legacy lane at its committed size, which only ever goes down", () => {
-    // ISS-6258. Nothing else notices growth: a new file on node:test's `mock`
-    // is routed to the legacy lane and both lanes stay green.
     const { nodeTest } = censusTestFiles();
     assert.ok(
       nodeTest.length <= LEGACY_LANE_FILE_COUNT,
@@ -120,8 +94,6 @@ describe("censusTestFiles", () => {
       LEGACY_LANE_FILE_COUNT,
       `the legacy node:test lane shrank to ${nodeTest.length} files — lower LEGACY_LANE_FILE_COUNT to ${nodeTest.length} in this change so the room cannot be refilled`
     );
-    // A count survives a swap: unpin one file and add a `mock` file in the
-    // same change and both asserts above still pass.
     const pinned = new Set(
       [...VITEST_INCOMPATIBLE_FILES.keys()].map((name) => `test/${name}`)
     );
@@ -133,19 +105,6 @@ describe("censusTestFiles", () => {
   });
 
   it("routes no file that imports vitest to the legacy lane", () => {
-    // ISS-4934 hit this for real. A file can be converted to `vi` and STILL be
-    // held on the legacy lane by a rule that has nothing to do with node:test's
-    // API — `db-host-unexpected-exit-telemetry.test.ts` imports the loader-hook
-    // electron helper, so the conversion moved its API without moving its lane,
-    // and `tsx --test` then ran a file whose first `vi.useFakeTimers()` throws
-    // "Vitest failed to access its internal state".
-    //
-    // The two ways to reach that state are converting a file the census cannot
-    // take, and adding a disqualifier to a file that is already converted; this
-    // catches both, and it catches them in this fast suite rather than several
-    // minutes into the full runner.
-    // Includes the TRANSITIVE path, which is the one every converted suite
-    // actually uses: they import ./support/node-test-fake-timers.js, not vitest.
     const viaHelper = vitestReachingHelperSpecifiers();
     assert.ok(
       viaHelper.has("./support/node-test-fake-timers.js"),
@@ -196,9 +155,6 @@ describe("isVitestEligible", () => {
   });
 
   it("leaves every spelling of a node:test import on the legacy lane", () => {
-    // ISS-11262 retired the alias shim, so the Vitest lane resolves `node:test`
-    // to the real module: its `test` would register with a runner Vitest never
-    // starts, and the file would go green by running nothing.
     for (const source of [
       'import { test } from "node:test";\ntest("x", () => {});',
       'import test from "node:test";\ntest("x", () => {});',
@@ -230,8 +186,6 @@ describe("installsLoaderHook", () => {
   });
 
   it("does not fire on other node:module exports", () => {
-    // `createRequire` is used by several suites and works fine under Vitest —
-    // it resolves a module, it does not intercept resolution.
     assert.equal(
       installsLoaderHook(
         'import { createRequire } from "node:module";',
@@ -246,8 +200,6 @@ describe("installsLoaderHook", () => {
     const source =
       'import { test } from "vitest";\nimport { registerElectronModuleMock } from "./helpers/electron-module-mock.js";';
     assert.equal(isVitestEligible(source, "sample.test.ts", specifiers), false);
-    // Same file, no such helper in the set: eligible. Without this the case
-    // above would pass even if the specifier check were dropped entirely.
     assert.equal(isVitestEligible(source, "sample.test.ts", new Set()), true);
   });
 });
@@ -297,10 +249,6 @@ describe("the helper closure reaches a fixed point, not one hop", () => {
   }
 
   it("marks a helper that reaches vitest through ANOTHER helper", () => {
-    // The defect this replaced: a one-hop set knows `helper-b` and stops, so a
-    // legacy-routed test importing `helper-a` passes the cross-lane guard and
-    // then throws "Vitest failed to access its internal state" under
-    // `tsx --test` — the exact failure the guard exists to prevent (whitlockk).
     const dir = makeTempDir();
     writeHelper(dir, "helper-b.ts", VITEST_HELPER);
     writeHelper(dir, "helper-a.ts", 'import { spy } from "./helper-b.js";\n');
@@ -315,11 +263,6 @@ describe("the helper closure reaches a fixed point, not one hop", () => {
   });
 
   it("resolves a helper import against the importing helper's own directory", () => {
-    // `golden/golden-layer3.ts` writes `./golden-corpus.js` and
-    // `../agent-db-test-utils.js` for files this set keys as
-    // `./golden/golden-corpus.js` and `./agent-db-test-utils.js`. Concatenating
-    // the walker's prefix instead of resolving would match neither, which is a
-    // closure that reports one hop while looking transitive.
     const dir = makeTempDir();
     writeHelper(dir, "helper-b.ts", VITEST_HELPER);
     writeHelper(
@@ -356,9 +299,6 @@ describe("the helper closure reaches a fixed point, not one hop", () => {
   });
 
   it("catches the two-hop test file the guard is actually written for", () => {
-    // End of the chain: the guard in `censusTestFiles` above calls
-    // `importsVitest(source, file, viaHelper)` with this set, so a set that
-    // stopped at one hop would report this file clean.
     const dir = makeTempDir();
     writeHelper(dir, "helper-b.ts", VITEST_HELPER);
     writeHelper(dir, "helper-a.ts", 'import { spy } from "./helper-b.js";\n');
@@ -375,9 +315,6 @@ describe("the helper closure reaches a fixed point, not one hop", () => {
   });
 
   it("routes a test whose helper chain reaches a disqualifier to the legacy lane", () => {
-    // The same closure, mirrored: a loader hook two helpers away disqualifies
-    // its importer just as surely as one imported directly. One hop sends this
-    // file to Vitest, where the hook is registered and never consulted.
     const dir = makeTempDir();
     writeHelper(dir, "support/hooks.ts", LOADER_HOOK_HELPER);
     writeHelper(dir, "helper-a.ts", 'import "./support/hooks.js";\n');

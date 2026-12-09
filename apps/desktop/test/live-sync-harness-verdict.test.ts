@@ -1,15 +1,3 @@
-/**
- * @file live-sync-harness-verdict.test.ts
- * @description ISS-10512 — subprocess coverage for the verdict phase of
- * `scripts/live-sync-harness.ts`.
- *
- * The script calls `main()` at module scope, so it cannot be imported. Its
- * `--verdict` branch runs before any env read or store open, so it can be
- * spawned offline: write a drain report and a cloud-counts file, run the
- * verdict, and read the exit code and the report it rewrote. The child inherits
- * this process's env minus the API credentials, so the c8 node lane records it
- * and a verdict that reached for the API would fail here.
- */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,7 +11,6 @@ import {
   SyncLaneDrainState,
 } from "../src/shared/sync-burndown-contract.js";
 
-// Hoisted per ultracite's useTopLevelRegex.
 const RE_CLEAN = /drained 2 session\(s\) in 10ms with no rejected batch/;
 const RE_SESSION_SHORTFALL =
   /::error::\[live-sync-harness\] The cloud stored 1 session\(s\); the corpus holds 2\./;
@@ -33,10 +20,6 @@ const RE_UNMEASURED =
 const DESKTOP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT_PATH = join(DESKTOP_DIR, "scripts", "live-sync-harness.ts");
 
-/**
- * `spawnSync` blocks the worker's event loop, so the test runner's timeout
- * cannot interrupt a hung child; the child carries its own deadline.
- */
 const SPAWN_TIMEOUT_MS = 60_000;
 const CASE_TIMEOUT_MS = 90_000;
 
@@ -61,7 +44,6 @@ function drainReport(): Record<string, unknown> {
     })),
     corpus: CORPUS,
     cloud: null,
-    // A field a newer drain wrote; the verdict's schema passes it through.
     newerDrainField: "kept",
   };
 }
@@ -84,7 +66,6 @@ function runVerdict(cloudCountsText: string): VerdictRun {
     const env = { ...process.env };
     Reflect.deleteProperty(env, "CL_AUTH_API_ORIGIN");
     Reflect.deleteProperty(env, "CLOSEDLOOP_API_KEY");
-    Reflect.deleteProperty(env, "CL_RELAY_ORIGIN");
 
     const result = spawnSync(
       process.execPath,

@@ -32,4 +32,23 @@ describe("Session Mesh request budgets", () => {
       )
     ).toBeNull();
   });
+
+  it("counts the batched heartbeat against the heartbeat budget, not the write budget", () => {
+    const budget = new MeshRequestBudget();
+    const batch = new Request("http://localhost/session-mesh/presence/batch", {
+      method: "POST",
+    });
+    for (let i = 0; i < 121; i += 1) {
+      expect(budget.check(batch, "org-a", "user-a")).toBeNull();
+    }
+    expect(
+      budget.check(
+        new Request("http://localhost/session-mesh/messages", {
+          method: "POST",
+        }),
+        "org-a",
+        "user-a"
+      )
+    ).toBeNull();
+  });
 });

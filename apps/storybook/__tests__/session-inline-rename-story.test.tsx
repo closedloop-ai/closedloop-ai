@@ -7,17 +7,6 @@ import inlineRenameMeta, {
   RefusedRenameRetainsDraft as refusedRenameStory,
 } from "../../../packages/app/agents/components/sessions/session-inline-rename.stories";
 
-/**
- * ISS-8718 — the inline-rename stories must actually RENDER and play. A story
- * that throws on mount costs whoever opens Storybook their time and shows up
- * nowhere else: the component suites in `@repo/app` cover the behavior, not the
- * story wiring (the preview harness, the providers, the args the meta requires).
- *
- * `composeStory` per story rather than `composeStories` over a namespace import,
- * which `lint/performance/noNamespaceImport` refuses — the same shape
- * `portable-story-root-unmount.test.tsx` uses.
- */
-
 const OWNED_CONTROL = {
   name: "Edit session name for session/mine-to-rename",
 };

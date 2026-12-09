@@ -1,16 +1,3 @@
-/**
- * @file activity-coverage-read.test.ts
- * @description ISS-6758 (PRD-488 FR-12) tests for the cohort READ over
- * `session_activity_metrics` — the GROUP BY `activity-metrics.ts` has named
- * since FEA-2273 and that nothing implemented, leaving every persisted row
- * write-only.
- *
- * Two layers, deliberately. The pure fold (`foldCohortGroups`) is where the FR-12
- * semantics live — which bucket a row lands in, how cells combine, when a cell is
- * low-sample — so it is table-tested directly without a store. The DB-backed test
- * then pins the one thing the fold cannot: that the SQL selects the columns the
- * fold reads, from real rows the writer produced.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -61,9 +48,6 @@ function group(overrides: Partial<GroupRow>): GroupRow {
   };
 }
 
-// These throw rather than assert: biome's `noMisplacedAssertion` reserves
-// assertions for the test body, and a missing axis/bucket is a lookup failure in
-// the fixture, not the claim under test.
 function axis(
   result: ReturnType<typeof foldCohortGroups>,
   wanted: string
@@ -88,8 +72,6 @@ function bucket(
   }
   return found.cell;
 }
-
-// ── The fold: FR-12 slicing semantics ────────────────────────────────────────
 
 test("ISS-6758: coverage is re-aggregated per axis as SUM(covered)/SUM(total)", () => {
   const result = foldCohortGroups([
@@ -118,7 +100,6 @@ test("ISS-6758: coverage is re-aggregated per axis as SUM(covered)/SUM(total)", 
     }),
   ]);
 
-  // The whole point of the table: coverage that DIFFERS across a cohort axis.
   const cc = bucket(result, CohortAxis.Harness, "claude_code");
   const cx = bucket(result, CohortAxis.Harness, "codex");
   assert.ok(approx(cc.coverage, 5 / 6));
@@ -126,9 +107,6 @@ test("ISS-6758: coverage is re-aggregated per axis as SUM(covered)/SUM(total)", 
   assert.equal(cc.sessionCount, 2);
   assert.equal(cx.sessionCount, 1);
 
-  // Every axis re-partitions the SAME corpus, so each one's cells must still sum
-  // back to `overall` — a fold that dropped or double-counted a group would show
-  // up here and nowhere in a single-axis assertion.
   assert.ok(approx(result.overall.coverage, 5 / 11));
   assert.equal(result.overall.sessionCount, 3);
   for (const oneAxis of result.axes) {
@@ -151,8 +129,6 @@ test("ISS-6758: bucket keys come from the metric module, not from SQL", () => {
     group({ harness: "codex", closedloop_user: 1 }),
   ]);
 
-  // A null harness is the module's `unknown` bucket, and the boolean axis uses
-  // its closedloop/external names — neither is spelled in the SQL.
   assert.ok(
     axis(result, CohortAxis.Harness).buckets.some(
       (b) => b.bucket === UNKNOWN_HARNESS_KEY
@@ -162,7 +138,6 @@ test("ISS-6758: bucket keys come from the metric module, not from SQL", () => {
     axis(result, CohortAxis.ClosedloopUser).buckets.map((b) => b.bucket),
     ["closedloop", "external"]
   );
-  // Buckets are key-ascending so the panel's row order is stable across reads.
   assert.deepEqual(
     axis(result, CohortAxis.Harness).buckets.map((b) => b.bucket),
     ["codex", UNKNOWN_HARNESS_KEY]
@@ -185,9 +160,6 @@ test("ISS-6758: the ordinal axes render in band order, not alphabetically", () =
     }),
   ]);
 
-  // Alphabetically these are agentic/human_steered/mixed and long/medium/short —
-  // the middle band last, and the length axis exactly reversed. A reader
-  // scanning for the trend this tab exists to expose would read it backwards.
   assert.deepEqual(
     axis(result, CohortAxis.AutonomyBand).buckets.map((b) => b.bucket),
     [AutonomyBand.HumanSteered, AutonomyBand.Mixed, AutonomyBand.Agentic]
@@ -229,8 +201,6 @@ test("ISS-6758: a thin cell is flagged low-sample, not hidden or zeroed", () => 
 
   const cursor = bucket(result, CohortAxis.Harness, "cursor");
   assert.equal(cursor.lowSample, true);
-  // Low sample is a caveat on a REAL value: the numbers must still be there, or
-  // the panel could only render it as missing data.
   assert.ok(approx(cursor.coverage, 0.5));
   assert.ok(approx(cursor.totalSpendUsd, 2));
   assert.equal(
@@ -245,8 +215,6 @@ test("ISS-6758: an empty table yields a defined zero, and every axis is present"
   assert.equal(result.overall.coverage, 0);
   assert.equal(result.overall.totalSpendUsd, 0);
   assert.ok(Number.isFinite(result.overall.coverage));
-  // The axes exist with no buckets — "no session rolled up yet", which is a
-  // different claim from the payload being absent entirely.
   assert.deepEqual(
     result.axes.map((a) => a.axis),
     [
@@ -310,16 +278,11 @@ test("ISS-6758: the confidence distribution is summed per cohort too", () => {
   assert.ok(approx(cc.spendLowConfUsd, 4));
   assert.ok(approx(cc.spendMediumConfUsd, 2));
   assert.ok(approx(cc.spendHighConfUsd, 9));
-  // The three tiers bin only SEGMENT-ATTRIBUTED spend, so they fall short of the
-  // total whenever a session had spend in no segment. Pinned so a future change
-  // cannot start presenting them as a partition of the total.
   assert.ok(
     cc.spendLowConfUsd + cc.spendMediumConfUsd + cc.spendHighConfUsd <
       cc.totalSpendUsd
   );
 });
-
-// ── The statement: it reads real persisted rows ──────────────────────────────
 
 test("ISS-6758: getActivityCoverage reads the rows the writer persisted", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "activity-coverage-"));
@@ -332,7 +295,6 @@ test("ISS-6758: getActivityCoverage reads the rows the writer persisted", async 
     await db.whenBootMaintenanceSettled();
     await db.run("DELETE FROM session_activity_metrics");
 
-    // An empty store must read as "nothing rolled up", not as a failure.
     const empty = await getActivityCoverage(activityCoverageRawRead(db.prisma));
     assert.equal(empty.overall.sessionCount, 0);
 
@@ -374,21 +336,16 @@ test("ISS-6758: getActivityCoverage reads the rows the writer persisted", async 
       approx(bucket(result, CohortAxis.Harness, "claude_code").coverage, 5 / 6)
     );
     assert.ok(approx(bucket(result, CohortAxis.Harness, "codex").coverage, 0));
-    // The non-harness axes come from the same read, so a column the SQL forgot
-    // to select would collapse them rather than fail loudly.
     assert.deepEqual(
       axis(result, CohortAxis.ClosedloopUser).buckets.map((b) => b.bucket),
       ["closedloop", "external"]
     );
     assert.deepEqual(
       axis(result, CohortAxis.LengthBand).buckets.map((b) => b.bucket),
-      // Band order, not alphabetical — see the ordinal-axis test above.
       [LengthBand.Short, LengthBand.Long]
     );
     assert.equal(result.staleSessionCount, 0);
 
-    // One row on an older formula: the statement must classify it, so the SQL
-    // CASE and the fold agree about which rows are countable.
     await db.run(
       `INSERT INTO session_activity_metrics
          (session_id, harness, autonomy_band, closedloop_user, length_band,
@@ -405,7 +362,6 @@ test("ISS-6758: getActivityCoverage reads the rows the writer persisted", async 
       activityCoverageRawRead(db.prisma)
     );
     assert.equal(withStale.staleSessionCount, 1);
-    // The $100 off-formula row would have swamped the ratio had it been summed.
     assert.equal(withStale.overall.sessionCount, 3);
     assert.ok(approx(withStale.overall.coverage, 5 / 11));
   } finally {
@@ -413,8 +369,6 @@ test("ISS-6758: getActivityCoverage reads the rows the writer persisted", async 
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ── Formula-version isolation (ISS-6759 hazard) ──────────────────────────────
 
 test("ISS-6758: an off-formula row is excluded from every cell and counted", () => {
   const result = foldCohortGroups([
@@ -424,9 +378,6 @@ test("ISS-6758: an off-formula row is excluded from every cell and counted", () 
       total_spend_usd: 8,
       session_count: 4,
     }),
-    // Same cohort, computed under an older Coverage formula. Summed in, it would
-    // drag the reported claude_code coverage to 8/16 = 50% — a number NEITHER
-    // formula produced.
     group({
       harness: "claude_code",
       formula_offset: -1,
@@ -441,7 +392,6 @@ test("ISS-6758: an off-formula row is excluded from every cell and counted", () 
   );
   assert.equal(result.overall.sessionCount, 4);
   assert.ok(approx(result.overall.coverage, 1));
-  // Excluded, but SAID — a silently narrowed corpus reads as a complete one.
   assert.equal(result.staleSessionCount, 2);
   assert.equal(result.unrecognizedFormulaSessionCount, 0);
 });
@@ -450,9 +400,6 @@ test("ISS-6758: a row AHEAD of this build's formula is counted apart from a stal
   const result = foldCohortGroups([
     group({ session_count: 3, covered_spend_usd: 1, total_spend_usd: 1 }),
     group({ formula_offset: -1, session_count: 2 }),
-    // Written by a NEWER build. The backfill only re-selects rows that are
-    // BEHIND, so this one never converges — telling the user it will be
-    // re-derived on the next start would be a promise that never comes true.
     group({ formula_offset: 1, session_count: 5 }),
   ]);
   assert.equal(result.overall.sessionCount, 3);
@@ -467,8 +414,6 @@ test("ISS-6758: a corpus entirely on the current formula reports no stale sessio
 });
 
 test("ISS-6758: a bigint 0/1 from the driver does not collapse the boolean axis", () => {
-  // The adapter's INTEGER handling is not uniform, and `0n !== 0` is true — a
-  // strict compare here would put every session in the `closedloop` bucket.
   const result = foldCohortGroups([
     group({ closedloop_user: 0n, formula_offset: 0n }),
     group({ closedloop_user: 1n, formula_offset: 0n, harness: "codex" }),
@@ -480,8 +425,6 @@ test("ISS-6758: a bigint 0/1 from the driver does not collapse the boolean axis"
   assert.equal(result.staleSessionCount, 0);
 });
 
-// ── Degradation: UNKNOWN, never a zeroed payload ─────────────────────────────
-
 test("ISS-6758: a failing read degrades to undefined, not to a measured zero", async () => {
   const logged: string[] = [];
   const failing: ActivityCoverageRawRead = () =>
@@ -490,8 +433,6 @@ test("ISS-6758: a failing read degrades to undefined, not to a measured zero", a
     await readActivityCoverageOrUnknown(failing, logged.push.bind(logged)),
     undefined
   );
-  // The panel can only say "unavailable"; the reason has to reach the log or an
-  // operator cannot tell a missing table from an out-of-range aggregate.
   assert.equal(logged.length, 1);
   assert.match(logged[0], MISSING_TABLE_RE);
 });
@@ -502,8 +443,6 @@ test("ISS-6758: a succeeding read is returned unchanged by the degrading wrapper
     _sql: string,
     ...values: unknown[]
   ) => {
-    // The formula version is bound as a parameter, not inlined, so a bump
-    // cannot leave the CASE comparing against a stale literal.
     assert.deepEqual(values, [ATTRIBUTION_METRIC_VERSION]);
     return Promise.resolve(rows as T);
   };

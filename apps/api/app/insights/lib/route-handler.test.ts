@@ -49,9 +49,6 @@ const INVALID_TEAM_ID = "not-a-uuid";
 const OFFSET_TIME_ZONE = "+01:00";
 const CANONICAL_OFFSET_TIME_ZONE = "Etc/GMT-1";
 const MALFORMED_TIME_ZONE = "Not/AZone";
-// Chosen so UTC+1 has already rolled over while UTC has not: a canonicalization
-// that drops, inverts, or mis-signs the offset buckets this instant onto a
-// visibly different day rather than an equivalent one.
 const BUCKETING_INSTANT = new Date("2026-03-15T23:30:00.000Z");
 const OFFSET_LOCAL_DAY = "2026-03-16";
 const UTC_LOCAL_DAY = "2026-03-15";
@@ -144,14 +141,7 @@ describe("createInsightsHandler team scope", () => {
         scope: InsightsScope.Team,
         teamId: TEAM_ID,
         userId: USER.id,
-        // ISS-8148: carried so a server-side flag gate can evaluate the Clerk
-        // distinct-id namespace as well as the internal one.
         clerkUserId: "user_clerk_1",
-        // The exact-object match is deliberate: a new context field must be
-        // stated here rather than slipping through an `objectContaining`.
-        // ISS-10541 removed `sessionDateField` — the windowed reads no longer
-        // take a basis off the context, so a context that still carried one
-        // would be a field nothing consumes.
       },
       InsightsPeriod.Quarter
     );
@@ -271,14 +261,7 @@ describe("createInsightsHandler team scope", () => {
         scope: InsightsScope.Team,
         teamId: TEAM_ID,
         userId: USER.id,
-        // ISS-8148: carried so a server-side flag gate can evaluate the Clerk
-        // distinct-id namespace as well as the internal one.
         clerkUserId: "user_clerk_1",
-        // The exact-object match is deliberate: a new context field must be
-        // stated here rather than slipping through an `objectContaining`.
-        // ISS-10541 removed `sessionDateField` — the windowed reads no longer
-        // take a basis off the context, so a context that still carried one
-        // would be a field nothing consumes.
       },
       InsightsPeriod.Quarter
     );
@@ -349,7 +332,6 @@ describe("createInsightsHandler failure logging", () => {
 
   it("correlates a failure raised by team-scope authorization, before the service call", async () => {
     const error = new Error("team scope authorization exploded");
-    // Non-member falls through to the org-admin check, which is what throws.
     mocks.isMember.mockResolvedValue(false);
     mocks.getOrgAdminStatus.mockRejectedValue(error);
     const fetch = vi.fn().mockResolvedValue({ kpis: [], charts: {} });
@@ -463,13 +445,6 @@ describe("createInsightsHandler unsupported query params (ISS-4505)", () => {
   });
 });
 
-// FEA-2881: `../validators` canonicalizes the caller's timezone at the single
-// seam every downstream consumer reads from — PG's `AT TIME ZONE` bucketing and
-// the JS day-key labeling both take it from `ctx.timeZone`. These cases assert
-// the delivered zone AND the day it buckets onto, rather than the `undefined`
-// representation of the fallback: an absent zone and a malformed one both
-// legitimately produce `undefined`, so the day it buckets onto is the outcome
-// worth stating, and it survives a refactor that returns "UTC" over null.
 describe("createInsightsHandler timezone canonicalization (FEA-2881)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -502,11 +477,7 @@ describe("createInsightsHandler timezone canonicalization (FEA-2881)", () => {
 
     expect(response.status).toBe(200);
     expect(fetch).toHaveBeenCalledTimes(1);
-    // Load-bearing: `Intl` reads a raw `+01:00` correctly, so the day-key oracle
-    // below passes even when the offset survives un-normalized. Only the
-    // canonical NAME proves the value handed to SQL is one PG signs the same way.
     expect(received?.timeZone).toBe(CANONICAL_OFFSET_TIME_ZONE);
-    // ...and the canonical name must still mean the caller's local day.
     expect(dayKey(BUCKETING_INSTANT, received?.timeZone)).toBe(
       dayKey(BUCKETING_INSTANT, OFFSET_TIME_ZONE)
     );
@@ -538,15 +509,8 @@ describe("createInsightsHandler timezone canonicalization (FEA-2881)", () => {
       )
     );
 
-    // 200 is load-bearing twice over: the request was not rejected, and since
-    // the schema is `.strict()`, an accepted `timeZone` key proves the param
-    // reached the validator rather than going green by never existing.
     expect(response.status).toBe(200);
-    // Closes the vacuous path: without a call, `received` stays undefined and
-    // `dayKey` would default it to UTC and pass having observed nothing.
     expect(fetch).toHaveBeenCalledTimes(1);
-    // `dayKey` throws a RangeError on an un-dropped malformed zone, so this also
-    // pins that the garbage never reaches a consumer that formats with it.
     expect(dayKey(BUCKETING_INSTANT, received?.timeZone)).toBe(
       dayKey(BUCKETING_INSTANT, "UTC")
     );
@@ -554,10 +518,6 @@ describe("createInsightsHandler timezone canonicalization (FEA-2881)", () => {
   });
 });
 
-// The two cross-field rules are already known to 400 (above); these pin WHICH
-// field the client is told to blame and WHICH rule fired. `formatZodErrors`
-// prefixes the issue path, so dropping `path: ["teamId"]` from either branch
-// degrades the message while every status-only assertion stays green.
 describe("createInsightsHandler scope/teamId cross-field diagnostics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -610,10 +570,6 @@ describe("createInsightsHandler scope/teamId cross-field diagnostics", () => {
   });
 });
 
-// Every other case in this file sends `period` explicitly, and the ones that
-// omit `scope` either 400 first or go through the preprocessor's forced Team
-// override — so the two bare `.default()` literals in `../validators` reached
-// the service unasserted, and retuning either one changed no status anywhere.
 describe("createInsightsHandler query defaults", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -648,13 +604,10 @@ describe("createInsightsHandler query defaults", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(receivedPeriod).toBe(InsightsPeriod.Quarter);
     expect(received?.scope).toBe(InsightsScope.Me);
-    // A default that widened to a team or org scope would read another
-    // population's data for a caller who asked for none.
     expect(received?.teamId).toBeUndefined();
   });
 });
 
-/** The calendar day an instant lands on in `timeZone`, UTC when none survived. */
 function dayKey(instant: Date, timeZone: string | undefined): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: timeZone ?? "UTC",

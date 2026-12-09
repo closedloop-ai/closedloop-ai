@@ -24,23 +24,12 @@ import {
   gitHubReviewThreadPosition,
 } from "./github-external-comment";
 
-/**
- * Plan Step 5 item 4 bounds each `applyExternal` call to stay inside the 5s
- * interactive-transaction limit. The work is per comment, so the bound is too:
- * 50 single-comment threads applied in 0.8s (insert) and 0.9s (edit) against a
- * local Postgres, while 50 threads of 10 comments took 4.1s, too close to the
- * limit to ship as a per-thread bound (ISS-11212 resolve). A cleanup deletes
- * at most this many comments per call, two updates each, under the same bound.
- */
 export const RECONCILE_COMMENTS_PER_APPLY = 50;
 
-/** One provider list as the reconcile applies it: every row, and whether it is all of them. */
 export type ReconcileList<T> = {
   items: readonly T[];
   complete: boolean;
-  /** Set when the list is incomplete because its pages shifted mid-read. */
   shifted?: true;
-  /** Set when the provider failed the list: empty and incomplete. */
   failed?: true;
 };
 
@@ -48,16 +37,9 @@ export type ReconcileLists = {
   issueComments: ReconcileList<GitHubPullRequestIssueComment>;
   reviewComments: ReconcileList<GitHubPullRequestReviewComment>;
   reviews: ReconcileList<GitHubPullRequestReviewWithAuthor>;
-  /** When the lists were read, taken before the first provider request. */
   listedAt: Date;
 };
 
-/**
- * Every thread the lists describe, one upsert event per thread, each carrying
- * when the lists were read. A complete list revives a comment it still holds
- * that was deleted before the list was read (decision 2); an incomplete one
- * never does.
- */
 export function reconcileUpsertEvents(
   lists: ReconcileLists
 ): GitHubUpsertEvent[] {
@@ -78,11 +60,6 @@ export function reconcileUpsertEvents(
   return events.map((event) => ({ ...event, listedAt: lists.listedAt }));
 }
 
-/**
- * Plan Step 5 item 5: a cleanup for each complete list, deleting every stored
- * comment of its kind the list no longer holds, at most
- * `RECONCILE_COMMENTS_PER_APPLY` per call. An incomplete list gets none.
- */
 export function reconcileCleanupEvents(
   lists: ReconcileLists
 ): GitHubListCleanupEvent[] {
@@ -119,12 +96,6 @@ export function reconcileCleanupEvents(
   return cleanups;
 }
 
-/**
- * Upsert events packed into `applyExternal` calls of at most `budget`
- * comments. A thread with more comments than that is split into consecutive
- * events of the same thread: a thread upsert writes only the comments it
- * carries, so its parts land the same rows as the whole would.
- */
 export function chunkReconcileEvents(
   events: readonly GitHubUpsertEvent[],
   budget: number = RECONCILE_COMMENTS_PER_APPLY
@@ -186,12 +157,6 @@ function issueCommentEvent(
   };
 }
 
-/**
- * One event per review thread, its comments oldest first. The thread's
- * position is its root comment's ({@link reviewThreadRoot}), as the backfill's
- * projection diff counts them; its GraphQL id and resolution come from the
- * root, else from any comment of the thread whose metadata was read.
- */
 function reviewThreadEvents(
   comments: readonly GitHubPullRequestReviewComment[],
   reviveDeletedBefore: Date | undefined
@@ -222,7 +187,6 @@ function reviewThreadEvents(
   });
 }
 
-/** Decision 6: a review with a blank body stores no summary. */
 function reviewSummaryEvents(
   review: GitHubPullRequestReviewWithAuthor,
   reviveDeletedBefore: Date | undefined

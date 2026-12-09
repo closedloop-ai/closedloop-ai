@@ -69,10 +69,6 @@ describe("useBrowserSessions", () => {
     expect(result.current.data?.sessions).toHaveLength(1);
   });
 
-  // The client deliberately does NOT clamp (ISS-8734): the route's
-  // `clampPageLimit`/`clampPageOffset` are the one clamp, and a second copy
-  // here could round differently and make the query key claim a page the
-  // response never was. These cases fail if a client-side clamp comes back.
   it.each([
     [
       { limit: BROWSER_SESSION_PAGE_LIMIT_MAX + 1 },
@@ -120,9 +116,6 @@ describe("useRevokeBrowserSession", () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    // The id is one encoded path segment: the desktop bridge's DELETE
-    // allowlist entry is anchored to exactly one, so an unencoded separator
-    // would be refused before it left the renderer.
     expect(mockApiClient.delete).toHaveBeenCalledWith(
       "/settings/browser-sessions/sess_2f%2F9"
     );
@@ -132,9 +125,6 @@ describe("useRevokeBrowserSession", () => {
   });
 
   it("re-reads the list when the session was already gone", async () => {
-    // The panel's sentence for this code tells the user the list has been
-    // refreshed. Without this the stale row — and its Sign out button, offering
-    // to end something that has ended — stays on screen saying otherwise.
     mockApiClient.delete.mockRejectedValueOnce(
       new ApiError("gone", 404, BrowserSessionErrorCode.SessionNotFound)
     );
@@ -174,8 +164,6 @@ describe("useRevokeBrowserSession", () => {
     ],
     ["an uncoded failure", new ApiError("boom", 500)],
   ])("leaves the list alone for %s", async (_label, error) => {
-    // A 409 is about the row the user is holding and a 503 could not read the
-    // provider at all, so re-reading would change nothing or fail the same way.
     mockApiClient.delete.mockRejectedValueOnce(error);
     const queryClient = createTestQueryClient();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");

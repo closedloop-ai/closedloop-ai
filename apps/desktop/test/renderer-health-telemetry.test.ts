@@ -1,29 +1,3 @@
-/**
- * @file renderer-health-telemetry.test.ts
- * @description ISS-6331 — the three renderer-lifecycle failures must each reach
- * the telemetry transport, distinguishably, without PII, and without flooding.
- *
- * Before this change `apps/desktop/src` registered NO listener for
- * `unresponsive`, `did-fail-load` or `preload-error` anywhere, and the reload
- * breaker's give-up branch answered with one local `gatewayLog.warn` that never
- * leaves the machine. All three are total product failures from the user's seat
- * and all three were invisible.
- *
- * Every leg here drives the SHIPPED production path — the real
- * `createRendererHealthReporter` and its listeners, the real
- * `evaluateRenderProcessGone` / `evaluateFrameRecovery` breaker, and the real
- * `Observability` transport — and asserts on the record that reached the
- * transport, never that a listener was registered.
- *
- * The one link this file cannot drive is `DesktopWindow` itself: `window.ts`
- * statically imports `electron` and its `init()` builds a real `BrowserWindow`
- * and loads content, exactly the constraint `initial-window-reveal-wiring.test.ts`
- * documents for the same file. Its four call sites are revert-proofed by the AST
- * guard at the bottom (the sanctioned `ts.createSourceFile` alternative to a raw
- * text scan), because each is a single statement whose deletion compiles and
- * leaves every runnable test green.
- */
-
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -60,17 +34,11 @@ import {
 import type { EnrichedTelemetryEvent } from "../src/main/telemetry/telemetry-service.js";
 import { fakeWindow } from "./helpers/fake-window.js";
 
-/** A real Chromium net error a broken packaged install actually produces. */
 const NET_ERROR_FILE_NOT_FOUND = -6;
 const NET_ERROR_CONNECTION_REFUSED = -102;
 const FIXED_CLOCK_MS = Date.UTC(2026, 7, 17, 12, 0, 0);
-/** The loopback dev renderer `loadRendererContent` tries first and falls back from. */
 const DEV_RENDERER_URL = "http://127.0.0.1:5173/";
 
-/**
- * A packaged-app renderer URL. This is the ISS-6229 shape: a `file://` install
- * path whose third segment is the OS account name.
- */
 const PACKAGED_RENDERER_URL =
   "file:///Users/alice/Applications/Closedloop.app/Contents/Resources/app/dist/renderer/index.html";
 const OS_ACCOUNT_NAME = "alice";
@@ -78,12 +46,9 @@ const OS_ACCOUNT_NAME = "alice";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WINDOW_SOURCE_PATH = path.join(__dirname, "../src/main/window.ts");
 
-/** The sanitizer's path marker — its presence proves the URL was scrubbed, not dropped. */
 const REDACTED_PATH_MARKER = /\[redacted-path\]/;
-/** Non-PII diagnosis text that must SURVIVE, so a redaction test cannot pass by being empty. */
 const FILE_NOT_FOUND_DIAGNOSIS = /ERR_FILE_NOT_FOUND/;
 const PRELOAD_DIAGNOSIS = /Unable to load preload script/;
-/** Wording only the give-up branch may carry. */
 const GAVE_UP_WORDING = /no further recovery/;
 
 type FailLoadArgs = {
@@ -93,10 +58,6 @@ type FailLoadArgs = {
   isMainFrame?: boolean;
 };
 
-/**
- * A `webContents` stand-in that records the listeners the production installer
- * registers and can deliver each event with the argument list Electron uses.
- */
 function fakeWebContents() {
   const listeners = new Map<string, (...args: never[]) => void>();
   const source: RendererHealthEventSource = {
@@ -108,8 +69,6 @@ function fakeWebContents() {
   function fire(event: string, args: unknown[]): void {
     const listener = listeners.get(event);
     if (!listener) {
-      // A throw, not an assertion: the production installer failing to register
-      // is a setup failure, and it must surface from whichever test drove it.
       throw new Error(`no production listener registered for "${event}"`);
     }
     (listener as (...fired: unknown[]) => void)(...args);
@@ -142,11 +101,6 @@ type ReporterOptions = {
   recoveredLoadUrl?: string | null;
 };
 
-/**
- * Build the REAL reporter over a fake webContents. `tearingDown` is a mutable
- * box rather than a fixed boolean so a test can flip it mid-run, the way
- * `dispose()`/`setQuitting()` do in production.
- */
 function reporterOver(
   webContents: RendererHealthEventSource,
   options: ReporterOptions = {}
@@ -161,7 +115,6 @@ function reporterOver(
   return { reporter, teardown };
 }
 
-/** The common case: install and discard the handle. */
 function installOver(
   webContents: RendererHealthEventSource,
   reloadsInWindow = 0
@@ -195,7 +148,6 @@ describe("ISS-6331 — each signal reaches the transport", () => {
     assert.equal(events[0].category, RENDERER_UNRESPONSIVE_CATEGORY);
     assert.equal(events[0].severity, "error");
     assert.equal(events[0].diagnostics?.rendererHealth?.reloadsInWindow, 2);
-    // A hang is not a load failure: nothing classifies it as one.
     assert.equal(events[0].diagnostics?.rendererHealth?.source, undefined);
   });
 
@@ -235,16 +187,11 @@ describe("ISS-6331 — each signal reaches the transport", () => {
       events[0].diagnostics?.rendererHealth?.source,
       "preload_error"
     );
-    // No Chromium code exists for this listener; the field must be absent
-    // rather than a fabricated 0.
     assert.equal(events[0].diagnostics?.rendererHealth?.errorCode, undefined);
   });
 
   it("reports breaker exhaustion only once the budget is actually spent", () => {
     const events = initCapturing();
-    // The positive control: replay the exact loop `window.ts` runs, so the
-    // breaker genuinely reaches its give-up state through real crash decisions
-    // rather than a hand-set flag.
     const reporter = installOver(fakeWebContents().source);
     let reloadTimestamps: number[] = [];
     const exhaustedAfterCrash: number[] = [];
@@ -278,8 +225,6 @@ describe("ISS-6331 — each signal reaches the transport", () => {
   });
 
   it("does not call a quit during a crash storm a give-up", () => {
-    // Teardown declines to reload too, but the window is going away — reporting
-    // it as exhaustion would page someone for every quit that follows a crash.
     const decision = evaluateRenderProcessGone({
       reason: "crashed",
       disposing: false,
@@ -316,7 +261,6 @@ describe("ISS-6331 — the three signals stay distinguishable", () => {
   it("separates recovery-still-in-play from the budget being spent", () => {
     const events = initCapturing();
     const webContents = fakeWebContents();
-    // Two reloads spent: recovery is still trying.
     const reporter = installOver(webContents.source, 2);
     webContents.failLoad();
     reporter.reportReloadBudgetExhausted(MAX_CRASH_RELOADS);
@@ -332,8 +276,6 @@ describe("ISS-6331 — the three signals stay distinguishable", () => {
       gaveUp.diagnostics?.rendererHealth?.reloadsInWindow,
       MAX_CRASH_RELOADS
     );
-    // The load failure must not read as a give-up, and the give-up must not
-    // read as a load failure — the categories, not a shared field, carry it.
     assert.notEqual(stillRecovering.category, gaveUp.category);
     expect(gaveUp.message).toMatch(GAVE_UP_WORDING);
     expect(stillRecovering.message).not.toMatch(GAVE_UP_WORDING);
@@ -353,7 +295,6 @@ describe("ISS-6331 — no PII escapes on the load-failure payload", () => {
 
     const detail = events[0].diagnostics?.rendererHealth?.detail;
     assert.ok(detail, "the load failure must still report a diagnosis");
-    // Anchored on surviving non-PII text: this cannot pass by being empty.
     assert.match(detail, FILE_NOT_FOUND_DIAGNOSIS);
     assert.match(detail, REDACTED_PATH_MARKER);
     assert.ok(
@@ -407,10 +348,8 @@ describe("ISS-6331 — the emission is bounded", () => {
 
     webContents.unresponsive();
     webContents.unresponsive();
-    // A different condition entirely.
     webContents.failLoad({ errorCode: NET_ERROR_FILE_NOT_FOUND });
     webContents.failLoad({ errorCode: NET_ERROR_FILE_NOT_FOUND });
-    // The same condition, reclassified.
     webContents.failLoad({ errorCode: NET_ERROR_CONNECTION_REFUSED });
 
     assert.deepEqual(categoriesOf(events), [
@@ -444,15 +383,11 @@ describe("ISS-6331 — the emission is bounded", () => {
     const webContents = fakeWebContents();
     installOver(webContents.source);
 
-    // One distinct key per error code, past the cap, all inside the window.
     for (let index = 0; index <= RENDERER_HEALTH_MAX_TRACKED_SIGNALS; index++) {
       webContents.failLoad({ errorCode: -1000 - index });
     }
     const admittedBefore = events.length;
 
-    // The FIRST key must have been evicted by the cap, so re-emitting it inside
-    // the window is admitted again. A map that grew without bound would still
-    // remember it and suppress.
     webContents.failLoad({ errorCode: -1000 });
 
     assert.equal(admittedBefore, RENDERER_HEALTH_MAX_TRACKED_SIGNALS + 1);
@@ -501,10 +436,6 @@ describe("ISS-6331 — noise the listeners must not report", () => {
     const webContents = fakeWebContents();
     reporterOver(webContents.source, { recoveredLoadUrl: DEV_RENDERER_URL });
 
-    // `loadRendererContent` tries the dev URL FIRST and a down Vite server is
-    // explicitly non-fatal — it falls through to the bundled `app://` asset and
-    // the window paints. Reporting this would fire an error-severity "nothing
-    // ever painted" on every dev launch without Vite.
     webContents.failLoad({
       errorCode: NET_ERROR_CONNECTION_REFUSED,
       errorDescription: "ERR_CONNECTION_REFUSED",
@@ -512,8 +443,6 @@ describe("ISS-6331 — noise the listeners must not report", () => {
     });
     assert.deepEqual(events, []);
 
-    // The bundled asset failing is the real thing and must still be reported,
-    // so the filter cannot be a blanket mute.
     webContents.failLoad({
       errorCode: NET_ERROR_FILE_NOT_FOUND,
       validatedUrl: PACKAGED_RENDERER_URL,
@@ -526,15 +455,12 @@ describe("ISS-6331 — noise the listeners must not report", () => {
     const webContents = fakeWebContents();
     const { reporter, teardown } = reporterOver(webContents.source);
 
-    // Quit and dispose make the renderer hang and fail loads BY DESIGN; every
-    // sibling handler in window.ts takes the same guard, or a quit pages someone.
     teardown.active = true;
     webContents.unresponsive();
     webContents.failLoad();
     reporter.reportReloadBudgetExhausted(MAX_CRASH_RELOADS);
     assert.deepEqual(events, []);
 
-    // And the guard must not latch: the same window, still alive, still reports.
     teardown.active = false;
     webContents.unresponsive();
     assert.deepEqual(categoriesOf(events), [RENDERER_UNRESPONSIVE_CATEGORY]);
@@ -542,7 +468,6 @@ describe("ISS-6331 — noise the listeners must not report", () => {
 });
 
 describe("ISS-6331 — the frame-disposal path shares the breaker", () => {
-  /** A live window whose Chromium frame is gone — the sleep/wake shape. */
   const disposedFrameWindow = () => fakeWindow({ frameDestroyed: true });
 
   it("declares exhaustion once the shared budget is spent", () => {
@@ -602,13 +527,6 @@ describe("ISS-6331 — the frame-disposal path shares the breaker", () => {
   });
 });
 
-/**
- * `window.ts` cannot be loaded here (static `electron` import; `init()` builds a
- * real `BrowserWindow`), and both wiring lines are single statements whose
- * deletion compiles and leaves every test above green. This is the same
- * `ts.createSourceFile` guard `initial-window-reveal-wiring.test.ts` uses for
- * the same file and the same reason.
- */
 describe("ISS-6331 — window.ts keeps its call sites", () => {
   it("builds the reporter, installs it, reports exhaustion, and disposes it", () => {
     const source = createSourceFile(
@@ -641,11 +559,6 @@ describe("ISS-6331 — window.ts keeps its call sites", () => {
   });
 });
 
-/**
- * Counts calls to `name` whether it is invoked bare (`f()`) or as a method
- * (`this.rendererHealth.f()`) — the guard must not go quiet because a call site
- * moved onto an object.
- */
 function countCalls(source: SourceFile, name: string): number {
   let count = 0;
   visitCallExpressions(source, (called) => {

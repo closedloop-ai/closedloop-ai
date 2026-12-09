@@ -1,12 +1,3 @@
-/**
- * Behavior test for the Grid Table V2 harness's favorite set.
- *
- * The `FavoriteContract` story's own `play` adds a favorite and stops there, so
- * the removal arm of the harness's set update is never taken. Un-favoriting is
- * driven here, and the whole favorited set is read each time: an update that
- * cleared every row still clears the one under test and would pass a
- * single-row assertion.
- */
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -24,7 +15,6 @@ const FIRST_ROW = "Unified artifact experience";
 const SECOND_ROW = "Canonical table controls";
 const CASE_TIMEOUT_MS = 20_000;
 
-/** Every favorite control as `row title → pressed`. */
 function favoriteStates(): Record<string, string | null> {
   return Object.fromEntries(
     within(document.body)
@@ -58,8 +48,6 @@ describe("grid table v2 favorite set", () => {
   it(
     "removes a row from the favorites without disturbing the others",
     async () => {
-      // The story's play has already favorited the first row by the time `run`
-      // resolves, so the removal below starts from a real selection.
       await FavoriteContract.run();
       const afterPlay = favoriteStates();
       expect(afterPlay[FIRST_ROW]).toBe("true");

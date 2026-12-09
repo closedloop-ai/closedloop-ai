@@ -1,6 +1,3 @@
-// Mock singletons for the project artifact placement service suites. This file
-// must import nothing but vitest: it is dynamically imported inside a vi.mock
-// factory, so any app import here would deadlock the mock registry.
 import { type Mock, vi } from "vitest";
 
 type PlacementMockName =

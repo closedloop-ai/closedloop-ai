@@ -14,20 +14,10 @@ import { LaptopIcon } from "lucide-react";
 import { expect, userEvent, within } from "storybook/test";
 import { V2GlobalNav } from "./v2-global-nav";
 
-// Composites copy of stories/sidebar.stories.tsx (Composites/Navigation/
-// Sidebar, v1.0), so v2.0 can change without touching v1.0. The sidebar is a
-// section of every page, so it sits under Shared/Navigation (TAXONOMY.md, "The
-// page tree").
-//
-// The Global Nav itself is in ./v2-global-nav.tsx, shared with Surfaces.
-
-// The sr-only text inside SidebarTrigger, which is its accessible name.
 const TOGGLE_SIDEBAR_LABEL = "Toggle Sidebar";
 
 function GlobalNavDemo() {
   const pathname = usePath();
-  // The preview's memory adapter starts at "/"; show Sessions as the active
-  // view until an item is clicked so the default canvas matches the app.
   const activePath = pathname === "/" ? "/sessions" : pathname;
 
   return (
@@ -63,12 +53,6 @@ export default meta;
 
 type Story = StoryObj<typeof Sidebar>;
 
-/**
- * `SidebarMenuButton`'s full `variant` (default/outline) × `size`
- * (sm/default/lg) axis — before this story, "outline" and "sm" never
- * rendered anywhere in this file's realistic `GlobalNav` demo, which only
- * ever shows the implicit defaults plus one explicit `size="lg"` row.
- */
 export const MenuButtonSizesAndVariants: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -141,8 +125,6 @@ export const GlobalNav: Story = {
       "expanded"
     );
 
-    // Collapse and expand through the real control rather than the provider,
-    // so the trigger's own wiring is what is under test.
     await userEvent.click(
       canvas.getByRole("button", { name: TOGGLE_SIDEBAR_LABEL })
     );
@@ -159,25 +141,16 @@ export const GlobalNav: Story = {
       "expanded"
     );
 
-    // Nav items are real links, so they are keyboard-reachable by construction
-    // rather than by an onClick on a div — tabbing out of the search field at
-    // the top of Labs lands on the first Labs item.
-    //
-    // Deliberately never clicked: the preview mounts ONE module-level memory
-    // navigation adapter shared by every story in the sweep, so navigating
-    // here would change the path the other stories render against.
     const dashboard = canvas.getByRole("link", { name: "Dashboard" });
     await expect(dashboard).toHaveAttribute("href", "/dashboard");
 
-    const inbox = canvas.getByRole("link", { name: "Inbox" });
+    const firstLabsItem = canvas.getByRole("link", { name: "My Tasks" });
     canvas.getByPlaceholderText("Search").focus();
     await userEvent.tab();
-    await expect(inbox).toHaveFocus();
+    await expect(firstLabsItem).toHaveFocus();
   },
 };
 
-// The Sidebar root is the element carrying collapse state; it has no role or
-// accessible name, so `data-slot` is the only handle for it.
 function sidebarRoot(canvasElement: HTMLElement): Element {
   const root = canvasElement.querySelector('[data-slot="sidebar"]');
   if (root === null) {

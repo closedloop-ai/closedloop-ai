@@ -22,17 +22,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-// A count of one must read "1 linked session"; the pair is how the cell knows.
 const SESSIONS_NOUN = { one: "linked session", other: "linked sessions" };
 
 export const Default: Story = {};
 
-/**
- * The state matrix, and the reason this component exists. The three blanks are
- * deliberately the same glyph and never the same sentence — hover or read them
- * with a screen reader and "No comments", "comments unavailable", and "Loading
- * comments" are three different facts, not one ambiguous dash.
- */
 export const States: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -80,11 +73,6 @@ export const States: Story = {
   ),
 };
 
-/**
- * Non-interactive by default. A count becomes a control only when the caller
- * supplies one, and a zero or unknown count never does — a link into an empty
- * list is a dead end, so it stays the shared empty value.
- */
 export const Interaction: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -103,9 +91,6 @@ export const Interaction: Story = {
         count={4}
         icon={<Users aria-hidden />}
         noun={SESSIONS_NOUN}
-        // Surfaces pass their navigation `Link`; a story has no router. The
-        // accessible name is applied by the cell, so the caller supplies only
-        // the element.
         renderLink={(content) => <a href="#linked-sessions">{content}</a>}
       />
       <span>One</span>
@@ -126,11 +111,6 @@ export const Interaction: Story = {
   ),
 };
 
-/**
- * `compareCountValues` sorts ascending and keeps every unknown after every
- * known value in BOTH directions, so flipping the column never floats "we don't
- * know" to the top.
- */
 export const Sorting: Story = {
   render: () => {
     const values: (number | null)[] = [3, null, 0, 10];
@@ -149,12 +129,6 @@ export const Sorting: Story = {
   },
 };
 
-/**
- * The only place the contract is really legible: a column. `alignEnd` sinks
- * every state to the right edge, so the em-dash sits under the digits it stands
- * in for and the tabular figures line up row to row. The `sm` size is what the
- * denser tables (approved branches) render their count at.
- */
 export const InAColumn: Story = {
   render: () => (
     <div className="w-64 divide-y rounded-md border text-sm">

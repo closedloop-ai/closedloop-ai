@@ -1,16 +1,3 @@
-/**
- * Unit tests for validateCronSecret (PR #1206 review fix #5).
- *
- * Coverage: missing env, wrong-length token, wrong-value-correct-length token,
- * correct token, and headers whose UTF-16 length and UTF-8 byte length
- * disagree (ISS-7546). Exercises the byte-length pre-check that guards
- * timingSafeEqual against the RangeError it throws on unequal-byte-length
- * inputs.
- *
- * The guard's ACCEPTANCE emission (ISS-9824) is covered by the sibling
- * `cron-invocation-accepted.test.ts`; both suites share
- * `@/__tests__/support/auth/cron-secret.test-fixtures`.
- */
 import { log } from "@repo/observability/log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -54,8 +41,6 @@ describe("validateCronSecret", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // Both throttles are process-local singletons; without this a sibling
-    // test's window would decide whether this one emits.
     cronSecretRejectionThrottle.clear();
     cronInvocationAcceptedThrottle.clear();
     process.env.CRON_SECRET = SECRET;
@@ -86,8 +71,6 @@ describe("validateCronSecret", () => {
   });
 
   it("returns 401 when the token has the wrong length (byte-length pre-check, not timingSafeEqual)", () => {
-    // Differing-byte-length input would throw inside timingSafeEqual; the
-    // byte-length pre-check must short-circuit before reaching it.
     const response = validateCronSecret(
       makeRequest("Bearer too-short"),
       LOG_TAG
@@ -107,9 +90,6 @@ describe("validateCronSecret", () => {
   });
 
   it("returns 401 when the header matches in UTF-16 length but not in byte length", () => {
-    // `\u00e9` is one UTF-16 code unit but two UTF-8 bytes, so this header clears a
-    // String.length pre-check while Buffer.from() yields one byte more than
-    // `expected` — the shape that made timingSafeEqual throw a RangeError.
     const expectedHeader = `Bearer ${SECRET}`;
     const sameUnitsMoreBytes = `Bearer ${"X".repeat(SECRET.length - 1)}\u00e9`;
     expect(sameUnitsMoreBytes).toHaveLength(expectedHeader.length);
@@ -126,8 +106,6 @@ describe("validateCronSecret", () => {
   });
 
   it("returns 401 when the header matches in byte length but not in UTF-16 length", () => {
-    // Mirror case: byte lengths agree, so the pre-check hands the header to
-    // timingSafeEqual, which must reject it on contents instead of throwing.
     const expectedHeader = `Bearer ${SECRET}`;
     const fewerUnitsSameBytes = `Bearer ${"X".repeat(SECRET.length - 2)}\u00e9`;
     expect(fewerUnitsSameBytes).toHaveLength(expectedHeader.length - 1);
@@ -152,12 +130,6 @@ describe("validateCronSecret", () => {
   });
 });
 
-/**
- * ISS-9812. The emission IS the contract here, not incidental debug output: a
- * rejected cron used to return 401 with no log, no metric and no flush, so a
- * route Vercel never invoked was indistinguishable from one rejected every
- * night for a week. These assert the record that ends that ambiguity.
- */
 describe("validateCronSecret rejection observability", () => {
   const originalCronSecret = process.env.CRON_SECRET;
 
@@ -215,21 +187,12 @@ describe("validateCronSecret rejection observability", () => {
 
     validateCronSecret(makeRequest(presented), LOG_TAG);
 
-    // Pinned FIRST: a `.includes()` check over an empty call list passes
-    // trivially, so without this the whole test would go green on a regression
-    // that stopped emitting altogether.
     expect(log.warn).toHaveBeenCalledTimes(1);
-    // Compared as booleans so a regression cannot render the secret into the
-    // reporter output that reports it.
     const emitted = JSON.stringify(vi.mocked(log.warn).mock.calls);
     expect(emitted.includes(SECRET)).toBe(false);
     expect(emitted.includes(presented)).toBe(false);
   });
 
-  // ISS-9824 changed what a match emits: it is now the acceptance heartbeat
-  // rather than nothing at all. What still holds — and is what the monitor
-  // depends on — is that a match is never counted as a rejection or a
-  // misconfiguration.
   it("records no rejection or misconfiguration when the secret matches", () => {
     const response = validateCronSecret(
       makeRequest(`Bearer ${SECRET}`),
@@ -261,23 +224,10 @@ describe("validateCronSecret rejection observability", () => {
       `${LOG_TAG} CRON_SECRET is not configured`
     );
     expect(scheduleLogFlush).toHaveBeenCalledTimes(1);
-    // The misconfig branch is not a credential rejection and must not be
-    // counted as one by the monitor.
     expect(log.warn).not.toHaveBeenCalled();
   });
 });
 
-/**
- * ISS-9812 (#6880 review, codex P1). `/cron/*` has no middleware, no auth and
- * no rate limiter in front of it, so an unauthenticated scanner drives the
- * rejection branch at whatever rate it likes across all 27 routes. Emitting a
- * warning plus a `scheduleLogFlush()` — a Datadog intake round trip — per
- * attempt makes observability cost proportional to attacker request rate.
- *
- * These assert BOTH directions, because a cap with no lower-bound test is how
- * you ship silence: the emission is bounded per key per window, AND a genuine
- * rejection is still reported in every window it happens in.
- */
 describe("validateCronSecret rejection emission is bounded", () => {
   const originalCronSecret = process.env.CRON_SECRET;
   const BURST = 50;
@@ -306,7 +256,6 @@ describe("validateCronSecret rejection emission is bounded", () => {
   it("caps emission at one record per route per window no matter how many rejections arrive", () => {
     for (let i = 0; i < BURST; i += 1) {
       const response = validateCronSecret(makeRequest("Bearer nope"), LOG_TAG);
-      // The bound describes the rejection; it must never change it.
       expect(response?.status).toBe(401);
     }
 
@@ -323,13 +272,10 @@ describe("validateCronSecret rejection emission is bounded", () => {
 
   it("keeps the keyspace closed: a burst adds no key beyond (route, header-presence)", () => {
     for (let i = 0; i < BURST; i += 1) {
-      // Vary everything a client controls — the header value and its absence.
       validateCronSecret(makeRequest(`Bearer attacker-${i}`), LOG_TAG);
       validateCronSecret(makeRequest(), LOG_TAG);
     }
 
-    // One route, two header-presence values. Nothing an attacker sends can
-    // mint a third key, so the map cannot grow with request volume.
     expect(cronSecretRejectionThrottle.size).toBe(2);
   });
 
@@ -360,7 +306,6 @@ describe("validateCronSecret rejection emission is bounded", () => {
       event: REJECTED_EVENT,
       route: LOG_TAG,
       authorizationHeaderPresent: true,
-      // The first of the burst emitted; the other 49 were counted, not dropped.
       suppressedSincePreviousEmission: BURST - 1,
     });
   });
@@ -382,9 +327,6 @@ describe("validateCronSecret rejection emission is bounded", () => {
   });
 
   it("does not let scanner volume mask a stale scheduler on the same route", () => {
-    // A bare probe sends no Authorization header; a scheduler holding a stale
-    // secret sends one. A route-only key would let the loud one win the
-    // window's single slot and hide the failure this ticket exists to surface.
     for (let i = 0; i < BURST; i += 1) {
       validateCronSecret(makeRequest(), LOG_TAG);
     }
@@ -400,10 +342,6 @@ describe("validateCronSecret rejection emission is bounded", () => {
   });
 
   it("does not let a spent rejection budget silence the misconfiguration error", () => {
-    // Different branch, different severity, different meaning: `log.error` on
-    // an unset CRON_SECRET is an operator-actionable misconfiguration, and this
-    // bound covers only the credential-rejection record. A spent window on the
-    // route must not swallow it.
     for (let i = 0; i < BURST; i += 1) {
       validateCronSecret(makeRequest("Bearer nope"), LOG_TAG);
     }

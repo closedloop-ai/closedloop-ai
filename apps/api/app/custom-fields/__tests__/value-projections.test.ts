@@ -1,12 +1,3 @@
-/**
- * `toValueDetail` is the PRODUCTION caller of the display-value resolver — every
- * read path funnels through `getValuesForEntity` into it.
- *
- * Covered here rather than only through the resolver's own unit suite because
- * the wiring is the part that can rot: dropping the `peopleValues` argument at
- * the call site would leave `display-value.test.ts` entirely green while every
- * PEOPLE cell in the product went blank.
- */
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
 import type { BasicUser } from "@repo/api/src/types/user";
 import { describe, expect, it, vi } from "vitest";
@@ -74,9 +65,6 @@ describe("toValueDetail — PEOPLE resolves on read (ISS-7215)", () => {
   });
 
   it("orders the display string by the STORED ids, not by map insertion", () => {
-    // The map is built from a `findMany`, whose order Postgres chooses. If the
-    // projection read the map's own order the label could disagree with the
-    // cached sort key for the very same row.
     const detail = toValueDetail(
       peopleRow(["u2", "u1"], ""),
       new Map([
@@ -118,12 +106,6 @@ describe("toValueDetail — PEOPLE resolves on read (ISS-7215)", () => {
   });
 });
 
-/**
- * ISS-8884 — the ingest ceiling is write-only. A row that already holds a
- * year-10000 date must still project on read, with both the raw instant and
- * the cached display string forwarded, or the "ceiling does not touch stored
- * rows" guarantee is false-green.
- */
 describe("toValueDetail — DATE read path keeps a stored out-of-range year (ISS-8884)", () => {
   it("forwards dateValue and displayValue for a year-10000 row", () => {
     const stored = new Date("+010000-01-01T00:00:00.000Z");

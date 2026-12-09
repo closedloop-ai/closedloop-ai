@@ -1,10 +1,3 @@
-/**
- * The read-side half of DISPLAY_VALUE_STRATEGY (ISS-7215), plus the PEOPLE name
- * derivation that moved here from `utils.test.ts` with the function it covers.
- *
- * No `@repo/database` mock, deliberately — `display-value.ts` must stay DB-free,
- * and `display-value-import-contract.test.ts` is the guard that says so.
- */
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import type { CustomFieldReferenceTarget } from "@repo/api/src/types/custom-field";
 import {
@@ -82,8 +75,6 @@ describe("formatPeopleDisplayValue", () => {
   });
 
   it("preserves the caller's order rather than imposing one", () => {
-    // The caller orders by the stored `peopleValueIds`; this function must not
-    // sort, or the cached sort key and the rendered label would diverge.
     expect(formatPeopleDisplayValue([ALAN, ADA])).toBe("Alan T., Ada L.");
   });
 
@@ -100,29 +91,18 @@ describe("formatPeopleDisplayValue", () => {
 
 describe("resolveDisplayValue — PEOPLE (ISS-7215)", () => {
   it("IGNORES the stored string and derives from the live users", () => {
-    // The regression: a renamed user writes no `custom_field_values` row, so the
-    // cached string keeps the old name forever. Asserting the EXACT derived
-    // string is what makes this test load-bearing — `not.toBe("Ada B.")` would
-    // also pass on "", which is what a People arm wired to the reference
-    // formatter would return.
     expect(
       resolveDisplayValue(CustomFieldType.People, "Ada B.", [], [ADA])
     ).toBe("Ada L.");
   });
 
   it("returns an empty string once the named users no longer resolve", () => {
-    // A user deleted or moved out of the org is dropped by `toValueDetail`, so
-    // the value reads as absent rather than as a stale name — the same answer
-    // REFERENCE gives for a deleted target.
     expect(resolveDisplayValue(CustomFieldType.People, "Ada L.", [], [])).toBe(
       ""
     );
   });
 
   it("does not fall through to the reference formatter", () => {
-    // A People row's `referenceValues` is always empty, so a two-way branch on
-    // `resolvesDisplayValueOnRead` would blank every PEOPLE value. Passing a
-    // non-empty reference list proves the dispatch picked the People arm.
     expect(
       resolveDisplayValue(
         CustomFieldType.People,
@@ -182,10 +162,6 @@ describe("resolveDisplayValue — reference types", () => {
 
 describe("resolveDisplayValue — strategy agreement", () => {
   it("returns the stored string for every CachedOnWrite type and derives for every ResolvedOnRead one", () => {
-    // Drives the PUBLIC function for EVERY member of the union rather than
-    // inspecting the dispatch table, and iterates `Object.values` so a newly
-    // added CustomFieldType is covered here the moment it exists rather than
-    // waiting for someone to extend a hand-written list.
     for (const fieldType of Object.values(CustomFieldType)) {
       const resolved = resolveDisplayValue(fieldType, "STORED", [], [ADA]);
       if (
@@ -193,13 +169,6 @@ describe("resolveDisplayValue — strategy agreement", () => {
       ) {
         expect(resolved).toBe("STORED");
       } else {
-        // `typeof` first, because `not.toBe("STORED")` passes on `null` and
-        // `null` is REACHABLE: `DISPLAY_VALUE_RESOLVER` types its entries as
-        // `DisplayValueResolver | null`, so a type declared ResolvedOnRead with
-        // a null resolver entry compiles and falls through here green — the
-        // exact hole this case exists to close (marisolashgrove review, cid
-        // 3911851216). Asserting a string is what forces the two tables to
-        // agree; the union of the two tables is not maintained by anything else.
         expect(typeof resolved).toBe("string");
         expect(resolved).not.toBe("STORED");
       }

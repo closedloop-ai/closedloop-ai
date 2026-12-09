@@ -7,10 +7,6 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 
-/**
- * A set of layered sections of content—known as tab panels—that are displayed
- * one at a time.
- */
 const meta: Meta<typeof Tabs> = {
   title: "Primitives v1.0/Navigation/Tabs",
   component: Tabs,
@@ -54,9 +50,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the tabs.
- */
 export const Default: Story = {};
 
 export const DisabledTrigger: Story = {

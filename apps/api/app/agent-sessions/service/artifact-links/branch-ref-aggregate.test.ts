@@ -33,9 +33,6 @@ describe("mergeBranchRefAggregates PR identities", () => {
     ]);
   });
 
-  // ISS-9859: the merge used to slice the set to the desktop producer's 100.
-  // The set is cumulative across payloads and sorted by ascending prNumber, so
-  // that slice dropped the NEWEST PRs at the write.
   it("keeps every identity when the merged set passes the retired 100 cap", () => {
     const merged = mergeBranchRefAggregates(
       aggregateWith(createdRefs(1, 75)),

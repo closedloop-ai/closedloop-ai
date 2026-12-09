@@ -46,9 +46,6 @@ describe("search-type-tokens (FEA-4134)", () => {
   });
 
   it("removes the equality-operator type= form the parser also marks active", () => {
-    // The canonical parser treats `type=project` as an active type filter, so the
-    // control must be able to deselect it — matching only `type:` would strand
-    // it as un-removable.
     expect(activeTypeKinds("agent type=project")).toEqual([
       SearchEntityType.Project,
     ]);

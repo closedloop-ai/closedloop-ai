@@ -13,10 +13,6 @@ import {
 
 export const SeedGuardFailureReason = {
   HelpRequested: "help_requested",
-  // Backwards-compatible reason emitted on generic parseArgs failures so
-  // operator scripts and CI greps that key off `invalid_cli_args` keep working
-  // after this CLI gained reset and target validation. New target validation
-  // failures use the dedicated `invalid_target_uuid` reason instead.
   InvalidCliArgs: "invalid_cli_args",
   InvalidProfile: "invalid_profile",
   InvalidMultiplier: "invalid_multiplier",
@@ -149,6 +145,8 @@ export function parseSeedCliArgs(argv: readonly string[]): SeedCliParseResult {
     return targetResult;
   }
 
+  const bootstrapUser = parsed.values["bootstrap-user"] === true;
+
   return {
     ok: true,
     options: {
@@ -164,7 +162,7 @@ export function parseSeedCliArgs(argv: readonly string[]): SeedCliParseResult {
         requested: parsed.values.reset === true,
         force: parsed.values.force === true,
       },
-      bootstrapUser: parsed.values["bootstrap-user"] === true,
+      bootstrapUser,
     },
     warnings: multiplierResult.warnings,
   };
@@ -318,11 +316,6 @@ export function evaluateSeedGuards({
     return remoteTargetFailure;
   }
 
-  // A localhost target CANNOT be the shared stage, so the stage-host tripwire
-  // below would only force every local perf operator to know a deployed
-  // database's hostname — a production-secret dependency with zero protective
-  // value for a local run (ISS-5288 ruling). The comparison still guards every
-  // non-localhost perf target.
   if (profile === SeedProfileName.Perf && !isLocalhost) {
     const configuredStageHost = canonicalizeSeedHost(stagePgHost ?? "");
     if (!configuredStageHost) {
@@ -410,15 +403,6 @@ function invalidMultiplier(message: string): {
   };
 }
 
-/**
- * The refusals that turn on "is the target this machine?", in the order they
- * apply. Split out of {@link evaluateSeedGuards} to keep it under the
- * cognitive-complexity ceiling; a localhost target clears both.
- *
- * Each opt-in is separate on purpose: `SEED_ALLOW_REMOTE` admits a remote target
- * for ordinary seeding only, and `--reset` needs `SEED_RESET_ALLOW_REMOTE` on top
- * because `--reset --force` skips the only human confirmation.
- */
 function evaluateRemoteTargetPolicy({
   isLocalhost,
   seedAllowRemote,

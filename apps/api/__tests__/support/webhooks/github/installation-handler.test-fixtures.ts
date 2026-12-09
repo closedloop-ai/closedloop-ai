@@ -1,16 +1,3 @@
-/**
- * Shared fixture builders for GitHub App installation lifecycle webhook
- * payloads (`created`, `deleted`, `suspend`, `unsuspend`) plus the
- * `GitHubInstallation` row the handlers read back.
- *
- * They live here rather than inside one suite because the installation-handler
- * tests are split by concern across `unit/webhook-installation.test.ts`
- * (create/delete plus orchestrator routing) and
- * `unit/webhook-installation-suspension.test.ts` (suspend/unsuspend), and both
- * drive the same payload shapes. Pull request and review payloads live in
- * `__tests__/fixtures/github-webhook-fixtures.ts`.
- */
-
 import type {
   Installation,
   InstallationCreatedEvent,
@@ -97,9 +84,6 @@ function createInstallationPayload(
   };
 }
 
-/**
- * Helper to create minimal installation_created event
- */
 export function createInstallationCreatedEvent(
   installationId: number,
   accountLogin: string,
@@ -114,9 +98,6 @@ export function createInstallationCreatedEvent(
   };
 }
 
-/**
- * Helper to create minimal installation_deleted event
- */
 export function createInstallationDeletedEvent(
   installationId: number,
   accountLogin: string
@@ -129,9 +110,6 @@ export function createInstallationDeletedEvent(
   };
 }
 
-/**
- * Helper to create minimal installation_suspend event
- */
 export function createInstallationSuspendEvent(
   installationId: number,
   accountLogin: string,
@@ -148,9 +126,6 @@ export function createInstallationSuspendEvent(
   };
 }
 
-/**
- * Helper to create minimal installation_unsuspend event
- */
 export function createInstallationUnsuspendEvent(
   installationId: number,
   accountLogin: string
@@ -166,9 +141,6 @@ export function createInstallationUnsuspendEvent(
   };
 }
 
-/**
- * Helper to create mock installation record
- */
 export function createMockInstallation(
   partial: Partial<GitHubInstallation> = {}
 ): GitHubInstallation {

@@ -1,12 +1,27 @@
 #!/usr/bin/env node
-// Native async lifecycle adapter, not a daemon. Older callers retain the short
-// local-cache-only path; only verified async installations pass the async arg.
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const hookType = process.argv[2] || "unknown";
-const harness = process.argv[3] === "codex" ? "codex" : "claude";
+const harness = ["codex", "grok"].includes(process.argv[3])
+  ? process.argv[3]
+  : "claude";
 const isCommand = hookType === "MeshCommand";
+const HOOK_PATHS = {
+  claude: "/api/session-mesh/hook",
+  codex: "/api/session-mesh/codex-hook",
+  grok: "/api/session-mesh/grok-hook",
+};
+const SESSION_VARIABLES = {
+  claude: "CLAUDE_CODE_SESSION_ID",
+  codex: "CODEX_THREAD_ID",
+  grok: "GROK_SESSION_ID",
+};
+const isWatcher = hookType === "AwaitWake";
+const armsWake =
+  hookType === "SessionStart" &&
+  harness === "claude" &&
+  process.argv[5] === "wake";
 const asyncContext =
   process.argv[4] === "async" &&
   ["SessionStart", "UserPromptSubmit", "PreToolUse", "SubagentStart"].includes(
@@ -14,7 +29,9 @@ const asyncContext =
   );
 const port = Number.parseInt(process.env.CLAUDE_DASHBOARD_PORT || "4820", 10);
 function failOpen(reason) {
-  if (isCommand) {
+  if (isWatcher) {
+    process.exit(0);
+  } else if (isCommand) {
     process.stdout.write(JSON.stringify({ ok: false, error: reason }), () =>
       process.exit(1)
     );
@@ -35,6 +52,12 @@ try {
 } catch {
   failOpen("Desktop Mesh is unavailable: no local installation token");
 }
+function shellSessionId() {
+  const id = process.env[SESSION_VARIABLES[harness]];
+  return typeof id === "string" && id.length > 0 && id.length <= 500
+    ? id
+    : undefined;
+}
 function post(event, data, timeout, complete) {
   const payload = JSON.stringify({ harness, hook_type: event, data });
   let settled = false;
@@ -48,10 +71,7 @@ function post(event, data, timeout, complete) {
     {
       hostname: "127.0.0.1",
       port,
-      path:
-        harness === "codex"
-          ? "/api/session-mesh/codex-hook"
-          : "/api/session-mesh/hook",
+      path: HOOK_PATHS[harness],
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -69,8 +89,6 @@ function post(event, data, timeout, complete) {
         }
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         bytes += buffer.length;
-        // Runtime cloud reads are bounded at 512 KiB. Allow their local JSON
-        // envelope without truncating a valid command result mid-document.
         if (bytes > 1024 * 1024) {
           abort("Desktop Mesh response exceeds 1 MiB limit");
           response.destroy();
@@ -102,11 +120,32 @@ function post(event, data, timeout, complete) {
   });
   request.end(payload);
 }
+function watch(data) {
+  if (
+    harness !== "claude" ||
+    typeof data.session_id !== "string" ||
+    !data.session_id ||
+    typeof data.agent_id === "string"
+  ) {
+    process.exit(0);
+  }
+  post("AwaitWake", { session_id: data.session_id }, 4000, (result) => {
+    if (result.ok && typeof result.wake === "string" && result.wake) {
+      process.stderr.write(`${result.wake.slice(0, 2000)}\n`, () =>
+        process.exit(2)
+      );
+      return;
+    }
+    process.exit(0);
+  });
+}
 function deliver(result) {
   if (isCommand) {
     if (!(result.ok && Object.hasOwn(result, "commandResult"))) {
       failOpen(
-        "Desktop could not complete the Mesh command; verify the session is registered and the app is signed in"
+        typeof result.error === "string" && result.error
+          ? result.error.slice(0, 300)
+          : "Desktop could not complete the Mesh command; verify the session is registered and the app is signed in"
       );
       return;
     }
@@ -129,7 +168,6 @@ function deliver(result) {
         process.exit(0);
         return;
       }
-      // Delivery only, never recipient acknowledgement; stdout must flush first.
       post("ContextDelivered", { receipt: result.receipt }, 50, () =>
         process.exit(0)
       );
@@ -157,6 +195,31 @@ process.stdin.on("end", () => {
     failOpen("Invalid hook input");
     return;
   }
+  if (isWatcher) {
+    watch(data);
+    return;
+  }
+  if (!isCommand && isForeignLifecycleEvent()) {
+    failOpen("Not this session's lifecycle event");
+    return;
+  }
+  if (isCommand) {
+    const sessionId = shellSessionId();
+    if (sessionId) {
+      data = {
+        ...data,
+        agentId:
+          typeof data.agentId === "string" && data.agentId
+            ? data.agentId
+            : `${harness}:${sessionId}`,
+        sessionId,
+        cwd: process.cwd(),
+      };
+    }
+  }
+  if (armsWake) {
+    data = { ...data, mesh_wake_armed: true };
+  }
   post(hookType, data, isCommand ? 5000 : 100, (result) => {
     if (
       asyncContext &&
@@ -180,8 +243,11 @@ process.stdin.on("end", () => {
     }
   });
 });
+function isForeignLifecycleEvent() {
+  return harness === "claude" && Boolean(process.env.GROK_HOOK_EVENT);
+}
 const deadline = asyncContext ? 6500 : 150;
 setTimeout(
   () => failOpen("Desktop Mesh hook deadline reached"),
-  isCommand ? 5500 : deadline
+  isCommand || isWatcher ? 5500 : deadline
 ).unref();

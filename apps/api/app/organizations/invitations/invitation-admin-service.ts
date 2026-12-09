@@ -13,18 +13,6 @@ import {
   logClerkTimestampGaps,
 } from "../clerk-timestamp-gap-log";
 
-/**
- * @file invitation-admin-service.ts
- * @description Administration of an organization's existing invitations
- * (ISS-9083) — listing them now, revoking and resending them in M4.
- *
- * A SEPARATE RESPONSIBILITY from the sibling `service.ts`, which owns the
- * onboarding invite batch and writes the onboarding invites-sent marker. That
- * is why the resend in M4 must call the Clerk boundary directly rather than go
- * through `inviteMembers`: routing an administrative resend through the
- * onboarding path would re-stamp a marker that says the org just finished
- * inviting its team.
- */
 export const invitationAdminService = {
   /**
    * One bounded page of the organization's PENDING invitations.

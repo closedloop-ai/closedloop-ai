@@ -15,10 +15,7 @@ import { AuthAdapterProvider } from "../../auth/provider";
 import { createStaticAuthAdapter } from "../../auth/static-auth-adapter";
 import { FeatureFlagAdapterProvider } from "../../feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "../../feature-flags/static-feature-flag-adapter";
-import {
-  GRID_PREFERENCE_SERVER_PERSISTENCE_FEATURE_FLAG_KEY,
-  ORG_SCOPED_TABLE_VIEW_STATE_FEATURE_FLAG_KEY,
-} from "../../lib/feature-flags";
+import { ORG_SCOPED_TABLE_VIEW_STATE_FEATURE_FLAG_KEY } from "../../lib/feature-flags";
 import { GRID_PREFERENCE_PUBLISH_DEBOUNCE_MS } from "../use-grid-preference-remote";
 import { usePersistedTableViewState } from "../use-persisted-table-view-state";
 import {
@@ -52,11 +49,6 @@ function preferenceRow(value: Record<string, unknown>, revision: number) {
   };
 }
 
-/**
- * A transport whose GET serves whatever the test seeded as the account's row and
- * whose POST is scripted per case. The real `useApiClientOptional` runs on top,
- * so the assertions below are about the production request path.
- */
 function createTransport(options: {
   serverValue: Record<string, unknown> | null;
   serverRevision?: number;
@@ -169,18 +161,14 @@ function jsonResponse(status: number, body: unknown) {
   );
 }
 
-function renderSubject(adapter: ApiAdapter, enabled = true) {
+function renderSubject(adapter: ApiAdapter) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ApiAdapterProvider adapter={adapter}>
       <AuthAdapterProvider
         adapter={createStaticAuthAdapter({ isLoaded: true, userId: USER_ID })}
       >
         <FeatureFlagAdapterProvider
-          adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: enabled
-              ? [GRID_PREFERENCE_SERVER_PERSISTENCE_FEATURE_FLAG_KEY]
-              : [],
-          })}
+          adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
         >
           {children}
         </FeatureFlagAdapterProvider>
@@ -205,10 +193,7 @@ function renderOrgScopedSubject(
       >
         <FeatureFlagAdapterProvider
           adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: [
-              GRID_PREFERENCE_SERVER_PERSISTENCE_FEATURE_FLAG_KEY,
-              ORG_SCOPED_TABLE_VIEW_STATE_FEATURE_FLAG_KEY,
-            ],
+            enabledFlags: [ORG_SCOPED_TABLE_VIEW_STATE_FEATURE_FLAG_KEY],
           })}
         >
           {children}
@@ -240,14 +225,6 @@ afterEach(() => {
 });
 
 describe("usePersistedTableViewState ↔ grid preferences", () => {
-  /**
-   * The production-wiring assertion: a reorder/resize/visibility change reaches
-   * the ISS-9448 route carrying the very bytes the hook wrote locally.
-   *
-   * COUNTERFACTUAL: delete the `remote.publish(serialized)` call in the persist
-   * effect and no POST is ever issued, so this fails while every existing
-   * localStorage suite stays green.
-   */
   it("persists a reorder, a resize and a visibility change through the route", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { adapter, calls } = createTransport({ serverValue: null });
@@ -276,16 +253,11 @@ describe("usePersistedTableViewState ↔ grid preferences", () => {
       columnWidths: { a: 240 },
       hiddenColumns: ["b"],
     });
-    // The same bytes are on disk: one record, two copies, no second codec.
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}")).toEqual(
       written.value
     );
   });
 
-  /**
-   * COUNTERFACTUAL: delete the inbound effect and the view keeps the local
-   * layout, so `visibleColumns` still lacks `c` and this fails.
-   */
   it("adopts the account's layout on mount", async () => {
     localStorage.setItem(
       STORAGE_KEY,
@@ -333,15 +305,6 @@ describe("usePersistedTableViewState ↔ grid preferences", () => {
     expect(calls.filter((call) => call.method === "GET")).toHaveLength(2);
   });
 
-  /**
-   * Honest rollback, end to end: the reader's change lands locally, the account
-   * write is refused, and the view visibly returns to the last confirmed layout
-   * — with the axes that write did NOT touch still on that confirmed record.
-   *
-   * COUNTERFACTUAL: make the failure path drop the delivery (return without
-   * calling `deliver`) and the view keeps showing the rejected sort, so the
-   * final assertion fails.
-   */
   it("rolls the view back to the last confirmed layout when the write is refused", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { adapter } = createTransport({
@@ -360,16 +323,9 @@ describe("usePersistedTableViewState ↔ grid preferences", () => {
     });
 
     await vi.waitFor(() => expect(result.current.sortKey).toBe("name"));
-    // The untouched axis survives the rollback rather than reverting to default.
     expect([...result.current.visibleColumns].sort()).toEqual(["b", "c"]);
   });
 
-  /**
-   * A record this build's parser cannot fully name. Every key the test-support
-   * `parse` declares is present and set to what this build would write, so the
-   * ONLY difference between the account's copy and this build's re-serialization
-   * is `futureAxis` — a whole top-level axis added by a newer build.
-   */
   const RECORD_WITH_FUTURE_AXIS = {
     columnOrder: [],
     columnWidths: {},
@@ -382,16 +338,6 @@ describe("usePersistedTableViewState ↔ grid preferences", () => {
     window: "7d",
   };
 
-  /**
-   * Opening an older client against a record with a future axis must not delete
-   * it. The delivery is marked restored, so the persist effect re-serializes
-   * immediately — on a mount where the reader changed nothing.
-   *
-   * COUNTERFACTUAL: drop the `opaqueFields` carry (how it was first written) and
-   * the re-serialization is the STRIPPED record, which differs from what the
-   * account confirmed — so a POST goes out deleting `futureAxis` from the
-   * account, and the local copy loses it too. Both assertions fail.
-   */
   it("carries a future axis through a mount that changes nothing", async () => {
     const { adapter, calls } = createTransport({
       serverValue: RECORD_WITH_FUTURE_AXIS,
@@ -410,10 +356,6 @@ describe("usePersistedTableViewState ↔ grid preferences", () => {
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
   });
 
-  /**
-   * COUNTERFACTUAL: as above — without the carry the edit's own write is the
-   * stripped record, so `futureAxis` is absent from the posted value.
-   */
   it("carries a future axis into the write a later edit makes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { adapter, calls } = createTransport({
@@ -437,21 +379,6 @@ describe("usePersistedTableViewState ↔ grid preferences", () => {
       ...RECORD_WITH_FUTURE_AXIS,
       sortKey: "name",
     });
-  });
-
-  it("touches no route at all while the gate is closed", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { adapter, calls } = createTransport({ serverValue: null });
-    const { result } = renderSubject(adapter, false);
-
-    act(() => result.current.setColumnWidth("a", 300));
-    await act(async () => {
-      vi.advanceTimersByTime(GRID_PREFERENCE_PUBLISH_DEBOUNCE_MS * 3);
-      await Promise.resolve();
-    });
-
-    expect(calls).toHaveLength(0);
-    expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
   });
 });
 

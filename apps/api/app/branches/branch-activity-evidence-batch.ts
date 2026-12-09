@@ -7,7 +7,6 @@ import type { TransactionClient } from "@repo/database";
 import { bindParameterChunkSize } from "@/app/agent-sessions/service/write-chunking";
 import { chunksOf } from "@/lib/chunks-of";
 import { isWithinTrustedFutureBoundary } from "@/lib/trusted-timestamp";
-import { recomputeBranchActivityAggregatesInTransaction } from "./branch-activity-aggregate";
 import {
   BRANCH_ACTIVITY_ATOM_COLUMN_COUNT,
   type BranchActivityPersistResult,
@@ -41,7 +40,6 @@ type BranchActivityBatchClient = Pick<
   "$executeRaw" | "$queryRaw" | "branchActivityAtom" | "branchDetail"
 >;
 
-/** A concurrent writer claimed an atom identity with incompatible evidence. */
 export class BranchActivityBatchConflictError extends Error {
   constructor() {
     super("Branch activity batch conflicted during persistence");
@@ -49,12 +47,6 @@ export class BranchActivityBatchConflictError extends Error {
   }
 }
 
-/**
- * Validate and persist one Session's activity atoms with set-based ownership
- * reads, insertion, replay verification, and aggregate advancement. The record
- * count is whatever the payload carried (ISS-9860); the per-record reads and the
- * insert are chunked by bind budget so width costs statements, not a refusal.
- */
 export async function persistBranchActivityAtomsInTransaction(
   tx: BranchActivityBatchClient,
   input: {
@@ -98,23 +90,25 @@ export async function persistBranchActivityAtomsInTransaction(
   }
 
   const before = await loadPersistedAtoms(tx, input.organizationId, trusted);
-  const conflict = trusted.some((record) => {
-    const stored = before.get(persistedAtomIdentity(record.persisted));
-    return stored && !persistedAtomsReplayCompatible(stored, record.persisted);
-  });
-  if (conflict) {
-    return rejectedBatch(
-      input.records.length,
-      BranchActivityPersistStatus.Conflict
-    );
-  }
+  const conflicting = new Set(
+    trusted.flatMap((record) => {
+      const identity = persistedAtomIdentity(record.persisted);
+      const stored = before.get(identity);
+      return stored && !persistedAtomsReplayCompatible(stored, record.persisted)
+        ? [identity]
+        : [];
+    })
+  );
+  const settled = trusted.filter(
+    (record) => !conflicting.has(persistedAtomIdentity(record.persisted))
+  );
 
-  const missing = trusted.filter(
+  const missing = settled.filter(
     (record) => !before.has(persistedAtomIdentity(record.persisted))
   );
   const inserted = await insertMissingAtoms(tx, missing);
-  const after = await loadPersistedAtoms(tx, input.organizationId, trusted);
-  const accepted = trusted.map((record) =>
+  const after = await loadPersistedAtoms(tx, input.organizationId, settled);
+  const accepted = settled.map((record) =>
     after.get(persistedAtomIdentity(record.persisted))
   );
   if (
@@ -122,24 +116,21 @@ export async function persistBranchActivityAtomsInTransaction(
       (stored, index) =>
         !(
           stored &&
-          persistedAtomsReplayCompatible(stored, trusted[index].persisted)
+          persistedAtomsReplayCompatible(stored, settled[index].persisted)
         )
     )
   ) {
     throw new BranchActivityBatchConflictError();
   }
 
-  await recomputeBranchActivityAggregatesInTransaction(tx, {
-    organizationId: input.organizationId,
-    branchArtifactIds: accepted.flatMap((row) =>
-      row ? [row.branchArtifactId] : []
-    ),
-  });
   const insertedIdentities = new Set(inserted.map(persistedAtomIdentity));
   const trustedIndexSet = new Set(trustedIndexes);
   return parsed.map((record, index) => {
     if (!trustedIndexSet.has(index)) {
       return { status: BranchActivityPersistStatus.FutureTimestamp };
+    }
+    if (conflicting.has(persistedAtomIdentity(record.persisted))) {
+      return { status: BranchActivityPersistStatus.Conflict };
     }
     return {
       status:
@@ -226,10 +217,13 @@ async function validateOwnership(
   return valid ? null : BranchActivityPersistStatus.InvalidAttribution;
 }
 
-async function loadPersistedAtoms(
+export async function loadPersistedAtoms(
   tx: BranchActivityBatchClient,
   organizationId: string,
-  records: readonly ParsedBatchRecord[]
+  records: readonly {
+    branchArtifactId: string;
+    atom: Pick<BranchActivityAtom, "source" | "sourceEventId">;
+  }[]
 ): Promise<Map<string, PersistedBatchAtom>> {
   const byIdentity = new Map<string, PersistedBatchAtom>();
   for (const chunk of chunksOf(records, ATOM_IDENTITY_READ_CHUNK_SIZE)) {
@@ -302,9 +296,7 @@ type InsertedAtomIdentity = {
   sourceEventId: string;
 };
 
-/** `OR` of `{branchArtifactId, source, sourceEventId}` beside the fixed org bind. */
 const ATOM_IDENTITY_READ_CHUNK_SIZE = bindParameterChunkSize(3, 1);
-/** Rows per `createManyAndReturn`: every `BranchActivityAtom` column is bound. */
 const ATOM_INSERT_CHUNK_SIZE = bindParameterChunkSize(
   BRANCH_ACTIVITY_ATOM_COLUMN_COUNT,
   0

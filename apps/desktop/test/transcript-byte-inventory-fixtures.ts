@@ -1,15 +1,3 @@
-/**
- * @file transcript-byte-inventory-fixtures.ts
- * @description ISS-8506 — the shared fixtures for the byte-inventory suites.
- *
- * The suite is split by responsibility: `transcript-byte-inventory.test.ts`
- * covers the pure fold (`buildTranscriptByteInventory`, `capListing`,
- * classification precedence, the reconciliation identity), and
- * `transcript-byte-inventory-enumeration.test.ts` covers what the sweep
- * actually walks (the harness probes, `collectTranscriptByteInventory`, and the
- * walk-skip plumbing). Both need the same synthetic ref and stat, so they live
- * here rather than being copied into each.
- */
 import { buildTranscriptByteInventory } from "../src/main/transcript-sync/transcript-byte-inventory.js";
 import type {
   TranscriptEntryStat,
@@ -27,7 +15,6 @@ import {
   TranscriptSourceHarness,
 } from "../src/main/transcript-sync/transcript-sync-types.js";
 
-/** The instant every fixture sweep starts. A stat older than this is settled. */
 export const SCAN_START = 10_000;
 
 export function ref(
@@ -63,7 +50,6 @@ export function measuredProbes(): TranscriptHarnessProbe[] {
   ];
 }
 
-/** The probe an ordinary OpenCode install reports before consent. */
 export function unmaterializedOpencodeProbe(): TranscriptHarnessProbe {
   return {
     harness: TranscriptSourceHarness.OpenCode,

@@ -1,18 +1,3 @@
-/**
- * @file agent-session-sync-component-diag.test.ts
- * @description Instrumentation coverage for the component-inventory sync lane's
- * transition-based diagnostics in {@link AgentSessionSyncService}
- * (`noteComponentSyncDiag` → `componentSyncDiag.note`). Mirrors the client-side
- * instrumentation tests in `desktop-component-sync-wiring.test.ts`: it asserts
- * each pre-send skip / failure branch names itself, that the transition logger
- * logs a stuck outcome exactly once (no per-tick spam), and that it re-logs
- * after a recovery.
- *
- * The lane is private (`syncComponentsOnce`), so — like the Gap B wiring test —
- * these drive it through the service's public tick: `start()` runs the first
- * tick, and `refresh()` drives each subsequent one. Between ticks we flush
- * microtasks so the async component lane settles before the next tick.
- */
 import assert from "node:assert/strict";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { test } from "vitest";
@@ -60,11 +45,6 @@ const SYNCED_COMPONENT = {
   uninstalledAt: null,
 };
 
-/**
- * Baseline options that fully wire the component lane (all three readers +
- * sender present, so `syncComponentsOnce` is NOT a no-op). Individual tests
- * override the branch they exercise.
- */
 function serviceOptions(
   overrides: Partial<AgentSessionSyncServiceOptions> = {}
 ): AgentSessionSyncServiceOptions {
@@ -80,16 +60,11 @@ function serviceOptions(
   };
 }
 
-/** Flush queued microtasks/immediates so the async component lane settles. */
 async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-/**
- * Run the component lane `ticks` times through the public tick surface:
- * `start()` fires the first tick, then `refresh()` drives each subsequent one.
- */
 async function runLane(
   service: AgentSessionSyncService,
   ticks: number
@@ -217,7 +192,6 @@ test("component diag: recovery re-logs — a stuck skip then a later successful 
     })
   );
 
-  // Tick 1: stuck on "no compute target".
   service.start();
   await flush();
   const stuck = laneLogMessages().filter((m) =>
@@ -225,7 +199,6 @@ test("component diag: recovery re-logs — a stuck skip then a later successful 
   );
   assert.equal(stuck.length, 1, "stuck skip logged once");
 
-  // Recover: compute target appears, next tick sends.
   hasComputeTarget = true;
   service.refresh();
   await flush();

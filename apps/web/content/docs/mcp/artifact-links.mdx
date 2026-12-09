@@ -1,244 +1,185 @@
 ---
 title: Artifact Links
-description: 'Connect PRDs, implementation plans, features, and other artifacts in a typed lineage graph'
+description: 'Read, create, and remove the typed, directional relationships between artifacts'
 ---
 
 ## Overview
 
-Artifact links are typed, directed edges between any two artifacts in Closedloop. They model the lineage between work items — for example, a PRD that produced an implementation plan, or an implementation plan that produced a feature.
+An artifact link is a typed, directional relationship from a **source** artifact to a **target** artifact. Links are how Closedloop records that a PRD produced an issue, that an issue produced the plan written from it, or that one artifact blocks another.
 
-The three core link tools are:
+| Tool | Scope | Purpose |
+|------|-------|---------|
+| `list-artifact-links` | `read` | List an artifact's links, directly or as a tree |
+| `create-artifact-link` | `write` | Create a link |
+| `delete-artifact-link` | `delete` | Remove one link by its id |
 
-| Tool | Purpose | Required scope |
-|------|---------|----------------|
-| `list-artifact-links` | Read the relationships for an artifact (supports tree traversal) | `read` |
-| `create-artifact-link` | Create a new typed relationship | `write` |
-| `delete-artifact-link` | Remove one existing relationship | `delete` |
+Scopes do not imply each other, so a grant needs `delete` itself to be offered `delete-artifact-link`. Branch artifacts have their own tool; see [Branch Artifacts](/docs/mcp/branch-artifacts).
 
-A fourth tool, `create_branch_artifact`, creates or updates a branch artifact tied to a project repository (write scope required).
+Every tool returns its result as JSON text. A failure comes back as a tool result with `isError: true` whose text carries a title, a description, any remediation steps, and the error `code`, `message`, and `timestamp` when the API supplied them.
+
+### Link types
+
+| `linkType` | Meaning |
+|------------|---------|
+| `PRODUCES` | The source produces or derives the target, for example a PRD produces an issue. This is the only type that establishes parent-to-child lineage and drives the project tree. |
+| `BLOCKS` | The source blocks the target: the target cannot proceed until the source is done. Directional, but not lineage. |
+| `RELATES_TO` | A non-hierarchical association between peers. Direction carries no special meaning. |
+
+### Identifiers
+
+Documents can be named by UUID or slug (`PRD-7`, `PLN-4`, `ISS-42`; legacy `FEA-42` still resolves). Other artifacts, such as pull requests and deployments, must be named by UUID.
 
 ---
 
-## Link Types
-
-The `linkType` field on every link is one of the values from the `LinkType` enum. The most common type for document lineage is `PRODUCES` — used when a higher-level artifact generates a lower-level one:
-
-```
-PRD --[PRODUCES]--> Implementation Plan --[PRODUCES]--> Feature
-```
-
-Other link types express different relationships such as references, blockers, or pull-request associations. Use `list-artifact-links` with a `linkType` filter to narrow results.
-
----
-
-## Listing Artifact Links
+## List Artifact Links
 
 **Tool**: `list-artifact-links`
-**Underlying API**: `GET /artifact-links/resolved` (resolves source and target endpoints inline; differs from the raw `GET /artifact-links` endpoint in the REST API reference)
+**Scope**: `read`
+**Underlying API**: `GET /artifact-links/resolved`
 
-```
-list-artifact-links(
-  artifactId: string,                      // UUID or slug (PRD-*, PLN-*, FEA-*)
-  linkType?: string,                       // Filter by link type
-  direction?: "source" | "target" | "both", // Default: both
-  mode?: "direct" | "tree",                // "tree" does BFS traversal
-  maxDepth?: number,                       // 1–10, only for mode="tree"; 1–2 with direction "both"
-  limit?: number,
-  offset?: number
-)
-```
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `artifactId` | string | Yes | The artifact whose links to list: UUID or document slug. |
+| `linkType` | `PRODUCES` \| `BLOCKS` \| `RELATES_TO` | No | Only links of this type. |
+| `direction` | `source` \| `target` \| `both` | No | Names the **other** endpoint's role. `target` returns outgoing links where `artifactId` is the source (its children). `source` returns incoming links where `artifactId` is the target (its producers). `both`, the default, returns all. |
+| `mode` | `direct` \| `tree` | No | `direct` returns immediate links only. `tree` walks the link graph breadth-first. |
+| `maxDepth` | integer | No | Traversal depth for `mode: "tree"`, 1–10. With `direction` `both` (or omitted) the tree is limited to depth 2 and uses 2 when `maxDepth` is omitted. |
+| `limit` | integer | No | Links to return, 1–100. Default 25. |
+| `offset` | integer | No | Starting offset, minimum 0. Default 0. |
 
-Each item in the response includes fully hydrated source and target endpoint objects:
+The tool follows every page of the API's results itself, then applies `limit` and `offset`, so `total` counts every matching link.
+
+### Returns
+
+A paginated envelope. Each link carries both endpoints, hydrated:
 
 ```json
 {
-  "id": "...",
-  "linkType": "PRODUCES",
-  "createdAt": "2025-01-15T10:00:00Z",
-  "source": {
-    "id": "...",
-    "type": "DOCUMENT",
-    "subtype": "PRD",
-    "name": "Mobile Onboarding Revamp",
-    "slug": "PRD-42",
-    "externalUrl": null
-  },
-  "target": {
-    "id": "...",
-    "type": "DOCUMENT",
-    "subtype": "IMPLEMENTATION_PLAN",
-    "name": "Mobile Onboarding — Implementation Plan",
-    "slug": "PLN-17",
-    "externalUrl": null
-  }
+  "total": 1,
+  "offset": 0,
+  "limit": 25,
+  "returned": 1,
+  "hasMore": false,
+  "nextOffset": null,
+  "items": [
+    {
+      "id": "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+      "linkType": "PRODUCES",
+      "createdAt": "2026-10-02T15:04:05.000Z",
+      "source": {
+        "id": "9b2c...",
+        "type": "DOCUMENT",
+        "subtype": "FEATURE",
+        "name": "Saved carts",
+        "slug": "ISS-42",
+        "externalUrl": null
+      },
+      "target": {
+        "id": "c1d4...",
+        "type": "DOCUMENT",
+        "subtype": "IMPLEMENTATION_PLAN",
+        "name": "Saved carts plan",
+        "slug": "PLN-12",
+        "externalUrl": null
+      }
+    }
+  ]
 }
 ```
 
-### Traversal Modes
+A link whose other endpoint is an agent session can also carry a `sessionEvidence` object with the attribution evidence the API reported. It is omitted when the API sent none or it could not be read.
 
-**Direct mode** (`mode: "direct"`, the default): returns only links where the given artifact is a direct source or target.
+### Errors
 
-**Tree mode** (`mode: "tree"`): traverses the full link graph via BFS starting from the artifact, up to `maxDepth` hops. Use this to explore the entire lineage for a PRD or to find all downstream features.
+- `mode: "tree"` with `direction` `both` (or omitted) and a `maxDepth` above 2 is refused with a message naming the limit. Pass `direction: "source"` or `"target"` to walk deeper.
+- An artifact that is not in your organization returns not found.
+
+### Example
 
 ```
-list-artifact-links(
-  artifactId: "PRD-42",
-  direction: "target",
-  mode: "tree",
-  maxDepth: 3,
-  linkType: "PRODUCES"
-)
+list-artifact-links(artifactId: "PRD-7", direction: "target", mode: "tree", maxDepth: 3)
 ```
-
-### The `parentArtifact` Shortcut
-
-`list-documents` and `get-document` include a `parentArtifact` field as a convenience projection — the direct parent artifact from artifact-link lineage. This is useful for grouping or summarizing documents without a separate `list-artifact-links` call. For complete lineage, use `list-artifact-links` directly.
 
 ---
 
-## Creating an Artifact Link
+## Create Artifact Link
 
 **Tool**: `create-artifact-link`
+**Scope**: `write`
 **Underlying API**: `POST /artifact-links`
 
-```
-create-artifact-link(
-  sourceId: string,   // UUID or slug (PRD-*, PLN-*, FEA-*)
-  targetId: string,   // UUID or slug (PRD-*, PLN-*, FEA-*)
-  linkType: string    // e.g. "PRODUCES"
-)
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `sourceId` | string | Yes | The upstream artifact (the parent for `PRODUCES`): UUID or document slug. |
+| `targetId` | string | Yes | The downstream artifact (the child for `PRODUCES`): UUID or document slug. |
+| `linkType` | `PRODUCES` \| `BLOCKS` \| `RELATES_TO` | Yes | The relationship type. |
+
+For example, if you read issue `ISS-42` and wrote plan `PLN-12` from it, link `sourceId: "ISS-42"`, `targetId: "PLN-12"`, `linkType: "PRODUCES"`.
+
+### Returns
+
+```json
+{
+  "id": "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+  "linkType": "PRODUCES",
+  "createdAt": "2026-10-02T15:04:05.000Z",
+  "sourceId": "9b2c...",
+  "targetId": "c1d4..."
+}
 ```
 
-Slugs are supported for documents. Other artifact types (pull requests, deployments) require UUIDs.
+`sourceId` and `targetId` are the resolved artifact UUIDs. Keep `id`: it is what `delete-artifact-link` takes.
 
-**Example — link a PRD to an implementation plan**:
+### Errors
+
+| Status | Cause |
+|--------|-------|
+| `400` | `sourceId` and `targetId` are the same artifact (`An artifact cannot be linked to itself`). |
+| `400` | A `PRODUCES` link that would create a cycle (`Placement would create a cycle`). |
+| `400` | A `PRODUCES` link that would push the project tree past four levels (`Placement exceeds the four-level hierarchy`). |
+| `404` | The source or target artifact was not found in your organization. |
+| `409` | The same link already exists (`This artifact link already exists`). |
+
+The tool also reports an error if the API answered with success but no link record.
+
+### Example
 
 ```
-create-artifact-link(
-  sourceId: "PRD-42",
-  targetId: "PLN-17",
-  linkType: "PRODUCES"
-)
+create-artifact-link(sourceId: "ISS-42", targetId: "PLN-12", linkType: "PRODUCES")
 ```
-
-The response includes the new link's `id`, `linkType`, `createdAt`, `sourceId`, and `targetId`.
 
 ---
 
-## Deleting an Artifact Link
+## Delete Artifact Link
 
 **Tool**: `delete-artifact-link`
-**Underlying API**: `DELETE /artifact-links/{id}`
-**Required scope**: `delete` — a `write`-scoped session cannot remove links.
+**Scope**: `delete`
+**Underlying API**: `DELETE /artifact-links/{linkId}`
 
-```
-delete-artifact-link(
-  linkId: string   // The link's own UUID — not a source/target id or slug
-)
-```
+Removes one relationship, named by the link's own id, not by the artifacts it connects.
 
-`linkId` is the `id` field of a link returned by `list-artifact-links` or `create-artifact-link`. It identifies the relationship itself, not either artifact it connects, so the usual sequence is to list first and delete the specific edge you saw. There is no bulk form: each call removes exactly one link.
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `linkId` | string (UUID) | Yes | The `id` of a link from `list-artifact-links` or `create-artifact-link`. |
 
-**Every link type has a behavioral consequence — none of them is a no-op.**
+<Callout>
+  Removing a `PRODUCES` link changes lineage, so the child stops appearing under its parent in the project tree. To re-parent an artifact, create the new `PRODUCES` link first and delete the old one second, so the child is never left without a parent.
+</Callout>
 
-- **`PRODUCES` changes lineage.** The project tree derives from these edges, so a child detached from its parent stops appearing under it.
-
-Check what a link is doing before removing it — the safe-looking types are the ones whose effects are least visible in the UI.
-
-Deleting a link that has already been removed **succeeds quietly** rather than erroring, so retries and concurrent cleanups are safe. The response is:
+### Returns
 
 ```json
 { "deleted": true }
 ```
 
----
+Deleting a link that is already gone also returns this, so retries are safe.
 
-## Branch Artifacts
+### Errors
 
-`create_branch_artifact` registers a Git branch as an artifact in Closedloop and optionally links it to a project. This is a write-scope operation typically invoked by automated CI/CD tooling rather than end-user agents.
+- A `linkId` that is not a UUID is rejected by the tool schema.
 
-**Tool**: `create_branch_artifact`
-**Underlying API**: `POST /artifact-links/branches`
-
-```
-create_branch_artifact(
-  projectId: string,          // Project UUID
-  branchName: string,         // Exact Git branch name
-  sourceArtifactId?: string,  // Optional same-org source artifact UUID to link
-  defaultBranch?: string,     // Repo default branch (prevents default-branch materialization)
-  baseBranch?: string,        // Known base branch
-  baseBranchSource?: string,  // Base branch provenance
-  headSha?: string,           // Known branch head SHA
-  headShaSource?: string      // Head SHA provenance
-)
-```
-
-<Callout>
-  **Naming exception:** every other Closedloop MCP tool is named in kebab-case (`create-artifact-link`, `list-agent-sessions`, …), but this tool is registered as `create_branch_artifact` with **underscores**. Call it exactly as written — the underscore form is the registered tool name, not a typo. The response contains only the created (or updated) branch artifact's `id`.
-</Callout>
-
----
-
-## Common Workflows
-
-### Trace the full lineage of a feature
+### Example
 
 ```
-1. get-document(documentId: "FEA-1035")
-   → note the parentArtifact field for the direct parent
-
-2. list-artifact-links(
-     artifactId: "FEA-1035",
-     mode: "tree",
-     maxDepth: 2
-   )
-   → shows PRD → PLN → FEA chain and any other connected artifacts
-```
-
-### Link a newly created implementation plan to its PRD
-
-```
-1. create-document(type: "IMPLEMENTATION_PLAN", ...) → { slug: "PLN-20" }
-
-2. create-artifact-link(
-     sourceId: "PRD-42",
-     targetId: "PLN-20",
-     linkType: "PRODUCES"
-   )
-```
-
-### Re-parent an artifact from one PRD to another
-
-There is no single atomic re-parent operation, so do it as create-then-delete. **Order matters**: creating the new link first means the child always has at least one parent, whereas deleting first leaves it orphaned in the tree until the create lands.
-
-```
-1. list-artifact-links(
-     artifactId: "FEA-1035",
-     direction: "source",
-     linkType: "PRODUCES"
-   )
-   → note the id of the stale link from the old PRD
-
-2. create-artifact-link(
-     sourceId: "PRD-613",
-     targetId: "FEA-1035",
-     linkType: "PRODUCES"
-   )
-
-3. delete-artifact-link(linkId: "<the stale link id from step 1>")
-
-4. list-artifact-links(...) again
-   → confirm exactly one PRODUCES parent remains
-```
-
-Between steps 2 and 3 two `PRODUCES` links exist, and `list-artifact-links` reports both. The project tree and the `parentArtifact` projection do not show two parents — each selects a single one, and the projection selects the most recently created link, so it already reads as the new parent during the window. The stale link is still worth deleting: it remains real lineage that `list-artifact-links` and any consumer reading raw links will see. Keep the window short.
-
-### Find all features produced from an implementation plan
-
-```
-list-artifact-links(
-  artifactId: "PLN-17",
-  direction: "source",
-  linkType: "PRODUCES"
-)
+delete-artifact-link(linkId: "3f2504e0-4f89-11d3-9a0c-0305e82c3301")
 ```

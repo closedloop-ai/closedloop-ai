@@ -1,7 +1,6 @@
 "use client";
 
 import { DocumentType } from "@repo/api/src/types/document";
-import { MANUAL_ARTIFACT_ORDERING_FLAG_KEY } from "@repo/api/src/types/manual-artifact-ordering-flag";
 import {
   ProjectStatus,
   type ProjectWithDetails,
@@ -16,30 +15,28 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@repo/design-system/components/ui/dropdown-menu";
+import { FavoriteButton } from "@repo/design-system/components/ui/favorite-button";
+import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { Link } from "@repo/navigation/link";
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { useOrgPath } from "@repo/navigation/use-org-path";
 import { useSearchParamsValue } from "@repo/navigation/use-search-params-value";
-import { Loader2Icon, MoreHorizontalIcon, StarIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { buildProjectActiveSessionsHref } from "../../agents/lib/project-active-sessions";
-import { CreateIssueModal } from "../../issues/components/create-issue-modal";
+import { MoreHorizontalIcon } from "lucide-react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
+import { IssueCreationDialog } from "../../issues/components/issue-creation/issue-creation-dialog";
 import { DeleteConfirmationDialog } from "../../shared/components/delete-confirmation-dialog";
 import {
   HEADER_ICON_ACTION_PROPS,
   HeaderPrimaryAction,
 } from "../../shared/components/header-primary-action";
-import { useFeatureFlagGate } from "../../shared/feature-flags/use-feature-flag-enabled";
-import { useTabParam } from "../../shared/hooks/use-tab-param";
+import { useRememberedTab } from "../../shared/hooks/use-remembered-tab";
 import { useTeam } from "../../teams/hooks/use-teams";
+import { useProjectDetailArtifactRead } from "../hooks/use-project-detail-artifact-read";
+import { ProjectNavOriginProvider } from "../hooks/use-project-nav-origin";
 import {
   projectTeamIdsOf,
   useProjectPermalinkCanonicalization,
 } from "../hooks/use-project-permalink-canonicalization";
-import {
-  useProjectTreeRootPages,
-  useProjectTreeWithDetails,
-} from "../hooks/use-project-tree";
 import {
   useDeleteProject,
   useIsFavorite,
@@ -50,32 +47,26 @@ import {
   useUpdateProjectPriority,
   useUpdateProjectTargetDate,
 } from "../hooks/use-projects";
-import { toProjectTreeCategory } from "../lib/project-artifacts-pagination";
+import {
+  PROJECT_TABS,
+  projectDetailTabPersistKey,
+  projectDetailTabRememberedView,
+} from "../lib/project-detail-tab-remembered-view";
 import { CreateDocumentModal } from "./detail/create-document-modal";
 import { OverviewProperties } from "./detail/overview-properties";
-import { ProjectActiveSessionsStatus } from "./detail/project-active-sessions-status";
 import { ProjectRenameDialog } from "./detail/project-rename-dialog";
 import { EditableProjectDescription } from "./editable-project-description";
 import { EditableProjectTitle } from "./editable-project-title";
 import { ProjectArtifactList } from "./project-artifact-list";
+import "../../shared/components/paged-list-loading.css";
+import { PROJECT_ADD_ISSUE_LABEL } from "../lib/project-artifact-list-copy";
+import { ProjectDetailArtifactsLoading } from "./project-detail-artifacts-loading";
+import {
+  ProjectLoadingAnnouncer,
+  useAnnounceProjectLoading,
+} from "./project-loading-announcement";
 import { ProjectTabsToggle, projectTabLabel } from "./project-tabs-toggle";
 
-const PROJECT_TABS = [
-  "all",
-  "overview",
-  "documents",
-  "issues",
-  "plans",
-  "branches",
-] as const;
-const PROJECT_TREE_FILTER_CATEGORY = {
-  all: "all",
-  overview: "all",
-  documents: "documents",
-  issues: "features",
-  plans: "plans",
-  branches: "branches",
-} as const;
 export type ProjectDetailHeaderInput = {
   project: ProjectWithDetails;
   teamName: string;
@@ -83,20 +74,22 @@ export type ProjectDetailHeaderInput = {
   actions: ReactNode;
 };
 
-/** Project-owned behavior is shared; each shell supplies only its header chrome. */
-export function ProjectDetailPage({
+export function ProjectDetailPage(props: ProjectDetailPageProps) {
+  return (
+    <ProjectLoadingAnnouncer>
+      <ProjectDetailPageBody {...props} />
+    </ProjectLoadingAnnouncer>
+  );
+}
+
+function ProjectDetailPageBody({
   teamId,
   projectId,
   renderHeader,
-}: {
-  teamId: string;
-  projectId: string;
-  renderHeader?: (input: ProjectDetailHeaderInput) => ReactNode;
-}) {
+  loadingHeader = DEFAULT_LOADING_HEADER,
+}: ProjectDetailPageProps) {
   const projectRead = useProject(projectId);
   const teamRead = useTeam(teamId);
-  const { enabled: hierarchyEnabled, isReady: hierarchyReady } =
-    useFeatureFlagGate(MANUAL_ARTIFACT_ORDERING_FLAG_KEY);
   const project = projectRead.data;
   const orgPath = useOrgPath();
   const navigation = useNavigation();
@@ -111,42 +104,20 @@ export function ProjectDetailPage({
     projectHref: (nextTeamId, id) =>
       orgPath(`/teams/${nextTeamId}/projects/${id}`),
   });
-  const { activeTab, setActiveTab } = useTabParam({
-    validTabs: PROJECT_TABS,
-    defaultTab: "all",
-    tabAliases: { features: "issues" },
-  });
-  const treeCategory = toProjectTreeCategory(
-    PROJECT_TREE_FILTER_CATEGORY[activeTab]
+  const tabView = useMemo(
+    () => projectDetailTabRememberedView(teamId, projectId),
+    [teamId, projectId]
   );
-  const useHierarchyTree = hierarchyEnabled && treeCategory === null;
-  const tree = useProjectTreeWithDetails(projectId, {
-    enabled: hierarchyReady && !useHierarchyTree,
-    filters: { includeHierarchyRevision: true },
-  });
-  const hierarchyTree = useProjectTreeRootPages(projectId, {
-    enabled: hierarchyReady && useHierarchyTree,
-  });
-  const artifactTreeData = useHierarchyTree ? hierarchyTree.data : tree.data;
-  const artifactTreeFailed = selectProjectTreeValue(
-    useHierarchyTree,
-    hierarchyTree.isError,
-    tree.isError
+  const {
+    activeTab,
+    setActiveTab,
+    isReady: tabReady,
+  } = useRememberedTab(tabView, projectDetailTabPersistKey(teamId, projectId));
+  const artifactRead = useProjectDetailArtifactRead(
+    projectId,
+    activeTab,
+    tabReady
   );
-  const artifactTreeLoading =
-    !hierarchyReady ||
-    (useHierarchyTree ? hierarchyTree.isLoading : tree.isLoading);
-  const refreshArtifactTree = async () =>
-    useHierarchyTree
-      ? hierarchyTree.refetchMerged()
-      : (await tree.refetch()).data;
-  const retryArtifactTree = () => {
-    if (useHierarchyTree) {
-      hierarchyTree.refetch();
-    } else {
-      tree.refetch();
-    }
-  };
   const [createIssueOpen, setCreateIssueOpen] = useState(false);
   const [documentType, setDocumentType] = useState<DocumentType>(
     DocumentType.Prd
@@ -163,12 +134,22 @@ export function ProjectDetailPage({
   const owner = useUpdateProjectAssignee();
   const priority = useUpdateProjectPriority();
   const dueDate = useUpdateProjectTargetDate();
+  const tabsFocusMemory = useRef(false);
+  const tabs = (
+    <ProjectTabsToggle
+      activeTab={activeTab}
+      focusMemory={tabsFocusMemory}
+      onTabChange={setActiveTab}
+    />
+  );
   if (permalinkRedirect || projectRead.isLoading || teamRead.isLoading) {
     return (
-      <div className="flex h-full items-center justify-center" role="status">
-        <Loader2Icon aria-hidden className="size-6 animate-spin" />
-        <span className="sr-only">Loading project</span>
-      </div>
+      <ProjectDetailLayout
+        header={loadingHeader}
+        tabs={activeTab === "overview" ? tabs : null}
+      >
+        <ProjectDetailLoading overview={activeTab === "overview"} tabs={tabs} />
+      </ProjectDetailLayout>
     );
   }
   if (projectRead.error || !project || !teamRead.data) {
@@ -182,20 +163,16 @@ export function ProjectDetailPage({
   }
   const actions = (
     <>
-      <Button
-        aria-label={favorite ? "Remove from favorites" : "Add to favorites"}
-        disabled={
-          toggleFavorite.isPending || project.status === ProjectStatus.Archived
-        }
-        onClick={() =>
+      <FavoriteButton
+        disabled={project.status === ProjectStatus.Archived}
+        isFavorite={favorite}
+        isPending={toggleFavorite.isPending}
+        onToggle={() =>
           toggleFavorite.mutate({ projectId, isFavorite: favorite })
         }
-        {...HEADER_ICON_ACTION_PROPS}
-      >
-        <StarIcon className={favorite ? "fill-current" : ""} />
-      </Button>
+      />
       <HeaderPrimaryAction
-        label="Add issue"
+        label={PROJECT_ADD_ISSUE_LABEL}
         onClick={() => setCreateIssueOpen(true)}
       />
       <DropdownMenu>
@@ -267,32 +244,30 @@ export function ProjectDetailPage({
     </>
   );
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {renderHeader ? (
-        renderHeader({
-          project,
-          teamName: teamRead.data.name,
-          projectsHref,
-          actions,
-        })
-      ) : (
-        <div className="flex items-center gap-2 border-b px-4 py-3">
-          <Link href={projectsHref}>{teamRead.data.name}</Link>
-          <span className="text-muted-foreground">/</span>
-          <h1 className="truncate font-medium text-sm">{project.name}</h1>
-          <div className="ml-auto flex items-center gap-2">{actions}</div>
-        </div>
-      )}
-      <div className="border-b px-4 py-3">
-        <ProjectTabsToggle activeTab={activeTab} onTabChange={setActiveTab} />
-      </div>
-      <ProjectActiveSessionsStatus
-        orgSlug=""
-        projectId={projectId}
-        sessionsHref={orgPath(
-          buildProjectActiveSessionsHref("", projectId).slice(1)
-        )}
-      />
+    <ProjectDetailLayout
+      header={
+        renderHeader ? (
+          renderHeader({
+            project,
+            teamName: teamRead.data.name,
+            projectsHref,
+            actions,
+          })
+        ) : (
+          <header className="flex shrink-0 items-center gap-2 border-b px-4 py-3">
+            <Link className="min-w-0 truncate" href={projectsHref}>
+              {teamRead.data.name}
+            </Link>
+            <span className="text-muted-foreground">/</span>
+            <h1 className="truncate font-medium text-sm">{project.name}</h1>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {actions}
+            </div>
+          </header>
+        )
+      }
+      tabs={activeTab === "overview" ? tabs : null}
+    >
       {activeTab === "overview" ? (
         <div className="flex-1 overflow-auto">
           <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
@@ -321,30 +296,27 @@ export function ProjectDetailPage({
           </div>
         </div>
       ) : (
-        <ProjectArtifactList
-          category={activeTab}
-          failed={artifactTreeFailed}
-          hasMoreRootPages={
-            useHierarchyTree && hierarchyTree.hasNextPage === true
-          }
-          isLoadingMoreRootPages={
-            useHierarchyTree && hierarchyTree.isFetchingNextPage
-          }
-          loading={artifactTreeLoading}
-          loadMoreRootPages={hierarchyTree.loadMore}
-          onRefresh={refreshArtifactTree}
-          onRequestCreate={() => setCreateIssueOpen(true)}
-          onRetry={retryArtifactTree}
-          project={project}
-          teamId={teamId}
-          tree={artifactTreeData}
-        />
+        <ProjectNavOriginProvider projectId={projectId} teamId={teamId}>
+          <ProjectArtifactList
+            category={activeTab}
+            {...artifactRead}
+            onRequestCreate={() => setCreateIssueOpen(true)}
+            project={project}
+            tabs={tabs}
+            teamId={teamId}
+          />
+        </ProjectNavOriginProvider>
       )}
-      <CreateIssueModal
+      <IssueCreationDialog
+        fixedProject
+        initialDraft={{
+          projectId,
+          projectName: project.name,
+          teamId,
+          teamName: teamRead.data?.name,
+        }}
         onOpenChange={setCreateIssueOpen}
         open={createIssueOpen}
-        projectId={projectId}
-        teamId={teamId}
       />
       <CreateDocumentModal
         documentType={documentType}
@@ -371,14 +343,88 @@ export function ProjectDetailPage({
         open={deleteOpen}
         title="Project"
       />
+    </ProjectDetailLayout>
+  );
+}
+
+function ProjectDetailLayout({
+  header,
+  tabs,
+  children,
+}: {
+  header: ReactNode;
+
+  tabs: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {header}
+      {tabs === null ? null : (
+        <div className="shrink-0 border-b px-4 py-3">{tabs}</div>
+      )}
+      {children}
     </div>
   );
 }
 
-function selectProjectTreeValue<T>(
-  useHierarchyTree: boolean,
-  hierarchyValue: T,
-  flatValue: T
-): T {
-  return useHierarchyTree ? hierarchyValue : flatValue;
+function ProjectDetailLoading({
+  overview,
+  tabs,
+}: {
+  overview: boolean;
+  tabs: ReactNode;
+}) {
+  useAnnounceProjectLoading(true);
+  if (!overview) {
+    return <ProjectDetailArtifactsLoading tabs={tabs} />;
+  }
+  return (
+    <div
+      aria-busy="true"
+      className="min-h-0 flex-1 overflow-auto [&_[data-slot=skeleton]]:bg-muted"
+      data-testid="project-page-loading"
+    >
+      {}
+      <div aria-hidden className="list-loading-shimmer" inert>
+        <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-8 w-2/3" />
+            <Skeleton className="h-6 w-1/2" />
+          </div>
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-7 w-24" />
+            <div className="flex flex-wrap gap-6">
+              {["priority", "assignee", "targetDate", "repositories"].map(
+                (key) => (
+                  <div className="flex w-44 flex-col gap-2" key={key}>
+                    <Skeleton className="h-4 w-20" />
+                    <Skeleton className="h-8 w-40" />
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
+
+const DEFAULT_LOADING_HEADER = (
+  <header
+    aria-hidden
+    className="flex shrink-0 items-center gap-2 border-b px-4 py-3"
+  >
+    <Skeleton className="h-4 w-20 bg-muted" />
+    <Skeleton className="h-4 w-24 bg-muted" />
+    <Skeleton className="ml-auto h-8 w-24 bg-muted" />
+  </header>
+);
+
+type ProjectDetailPageProps = {
+  teamId: string;
+  projectId: string;
+  renderHeader?: (input: ProjectDetailHeaderInput) => ReactNode;
+  loadingHeader?: ReactNode;
+};

@@ -18,34 +18,18 @@ import {
   isSameDesktopAccountAdmission,
 } from "../session/desktop-account-admission.js";
 
-/** One renderer that holds channels; `id` is its `webContents` id. */
 export type DesktopRealtimeHolder = {
   id: number;
   send: (event: DesktopRealtimeEvent) => void;
 };
 
 export type DesktopRealtimeHostOptions = {
-  /** Null while signed out or while sign-out cleanup is pending. */
   getAccountAdmission: () => DesktopAccountAdmission | null;
-  /** `POST /realtime/token` with the signed-in session (PLN-2162 decision 12). */
   fetchToken: () => Promise<IssuedRealtimeToken>;
   clientVersion: string;
-  /** Defaults to the socket.io client. */
   createClient?: (options: SocketIoRealtimeClientOptions) => RealtimeClient;
 };
 
-/**
- * PLN-2162 M4 (decision 10): the one realtime socket on desktop, held in the
- * main process for every renderer. Joins are counted per (renderer, channel),
- * and a channel is joined on the socket once while any renderer holds it.
- *
- * The client is built on the first join and bound to the account admitted
- * then, and closed when the last channel is left or released, so an idle host
- * fetches no tokens. An account change, a sign-out, or `stop()` also closes
- * it; the renderers' holds survive, and the next admitted client rejoins them.
- * A token fetched for a superseded client or account is refused, the way
- * `CloudSocketService` fences its start.
- */
 export class DesktopRealtimeHost {
   private readonly options: DesktopRealtimeHostOptions;
   private readonly channels = new Map<string, ChannelHold>();
@@ -94,7 +78,6 @@ export class DesktopRealtimeHost {
     this.forgetIfIdle(holderId);
   }
 
-  /** Drops every hold a renderer has: it was destroyed, crashed, or navigated. */
   release(holderId: number): void {
     for (const [channel, hold] of [...this.channels]) {
       if (hold.holders.delete(holderId)) {
@@ -104,11 +87,6 @@ export class DesktopRealtimeHost {
     this.holders.delete(holderId);
   }
 
-  /**
-   * Called when an account is admitted. A client bound to another account, or
-   * to none, is closed; the held channels move to a client for the account
-   * admitted now.
-   */
   reconcileAccount(): void {
     if (this.disposed) {
       return;
@@ -123,13 +101,11 @@ export class DesktopRealtimeHost {
     this.reportStatus();
   }
 
-  /** Closes the client; the next join, or account boundary, builds another. */
   stop(): void {
     this.closeClient();
     this.reportStatus();
   }
 
-  /** Shutdown: closes the client and refuses every later join. */
   dispose(): void {
     this.disposed = true;
     this.closeClient();
@@ -141,7 +117,6 @@ export class DesktopRealtimeHost {
     return this.client?.status() ?? RealtimeStatus.Closed;
   }
 
-  /** A new channel for a renderer already at the cap is refused, so it polls. */
   private mayHold(holderId: number, channel: string): boolean {
     if (this.channels.get(channel)?.holders.has(holderId)) {
       return true;
@@ -155,10 +130,6 @@ export class DesktopRealtimeHost {
     return held < MAX_CHANNELS_PER_HOLDER;
   }
 
-  /**
-   * A client the account no longer matches, or one that closed itself (a
-   * refused handshake, an unknown protocol), is replaced rather than reused.
-   */
   private hasClientFor(admission: DesktopAccountAdmission | null): boolean {
     return (
       this.client !== undefined &&
@@ -190,7 +161,6 @@ export class DesktopRealtimeHost {
         return;
       }
       if (status !== RealtimeStatus.Open) {
-        // A rejoin follows every reconnect, and it acknowledges afresh.
         for (const hold of this.channels.values()) {
           hold.acked = false;
         }
@@ -270,7 +240,6 @@ export class DesktopRealtimeHost {
         forward({ event: DesktopRealtimeEventKind.Resync, channel }),
       onError: (code) => {
         forward({ event: DesktopRealtimeEventKind.Error, channel, code });
-        // The client dropped the channel; a later join asks for it afresh.
         if (
           generation === this.generation &&
           this.channels.get(channel) === hold
@@ -281,9 +250,6 @@ export class DesktopRealtimeHost {
           }
         }
       },
-      // The client asks for this only when the service acknowledges the join.
-      // Each renderer applies the resync rule against its own consumers' load
-      // times, so the client is told nothing was loaded before the ack.
       dataLoadedAt: () => {
         if (generation === this.generation) {
           hold.acked = true;
@@ -337,19 +303,11 @@ export class DesktopRealtimeHost {
 }
 
 type ChannelHold = {
-  /** Renderer id to the number of joins it holds. */
   holders: Map<number, number>;
-  /** The client's leave, while the channel is joined on the current client. */
   leave: (() => void) | undefined;
-  /** The service acknowledged the join on the current connection. */
   acked: boolean;
 };
 
-/**
- * Well above the service's own per-connection limit, which refuses the excess
- * with `rate_limited` and retries it; this only bounds what one renderer can
- * make main remember.
- */
 const MAX_CHANNELS_PER_HOLDER = 1000;
 
 const SUPERSEDED_TOKEN_MESSAGE =

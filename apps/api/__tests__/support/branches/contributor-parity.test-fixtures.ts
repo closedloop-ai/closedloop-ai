@@ -7,22 +7,12 @@ import {
 } from "@repo/api/src/types/branch-identity";
 import { BranchPushContributionSource } from "@repo/api/src/types/branch-push-contribution";
 import { GitHubActorType } from "@repo/api/src/types/github-actor";
-import { ExternalCommentProvider, Prisma, withDb } from "@repo/database";
-import {
-  branchCollaboratorIdentityCtesSql,
-  branchCollaboratorIdentityJoinSql,
-} from "@/app/branches/branch-list-sql/branch-list-identity-sql";
+import { ExternalCommentProvider, withDb } from "@repo/database";
 
 export const REPOSITORY = "acme/app";
 export const FIRST_PUSHED_AT = new Date("2026-09-01T00:00:00.000Z");
 export const BEFORE_SHA = "a".repeat(40);
 export const AFTER_SHA = "b".repeat(40);
-
-type IdentityRow = {
-  collaboratorKeys: string[];
-  collaboratorLabels: string[];
-  collaboratorAvailability: string;
-};
 
 export async function seedBranch(
   organizationId: string,
@@ -140,31 +130,6 @@ export async function seedPush(
       select: { id: true },
     })
   );
-}
-
-export async function readSql(
-  organizationId: string,
-  branchId: string
-): Promise<IdentityRow> {
-  const rows = await withDb((db) =>
-    db.$queryRaw<IdentityRow[]>(Prisma.sql`
-      WITH ${branchCollaboratorIdentityCtesSql(Prisma.sql`SELECT ${branchId}::uuid AS id`)}
-      SELECT branch_collaborator_identity.collaborator_keys AS "collaboratorKeys",
-        branch_collaborator_identity.collaborator_labels AS "collaboratorLabels",
-        branch_collaborator_identity.collaborator_availability AS "collaboratorAvailability"
-      FROM artifacts a
-      JOIN branch_detail b ON b.artifact_id = a.id
-      ${branchCollaboratorIdentityJoinSql()}
-      WHERE a.organization_id = ${organizationId}::uuid
-        AND a.id = ${branchId}::uuid
-        AND a.type = ${ArtifactType.Branch}::"ArtifactType"
-    `)
-  );
-  const row = rows[0];
-  if (!row) {
-    throw new Error("Branch identity row was not found");
-  }
-  return row;
 }
 
 export function closedloopKey(userId: string): string {

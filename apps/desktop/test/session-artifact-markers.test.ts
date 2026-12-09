@@ -1,8 +1,3 @@
-/**
- * @file session-artifact-markers.test.ts
- * @description FEA-2060 real-boundary coverage for deriving desktop session
- * timeline markers from canonical local artifact links.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -58,9 +53,6 @@ test("FEA-2060: created commit links produce markers and non-created commit link
       "commit"
     );
     assert.equal(marker.label, "Implement marker helper");
-    // FEA-3329: the AUTHORITATIVE committed_at (10:04) wins over the shared
-    // per-import ingest link observed_at (10:03). The session span is
-    // 10:00 -> ended_at 10:05, so a 10:04 commit sits at x=80%.
     assert.equal(marker.t, "2026-06-22T10:04:00.000Z");
     assert.equal(marker.tl, 1);
     assert.equal(marker.x, 80);
@@ -125,8 +117,6 @@ test("FEA-2060: created and workspace PR links produce markers while referenced 
       byId.get("pr-workspace")?.markers,
       "pr"
     );
-    // FEA-3594: no pr_opened_at → falls back to sessionEndMs (last real
-    // activity, 10:05 from seedTimelineEvents), not artifact_observed_at (10:02).
     assert.equal(workspaceMarker.t, "2026-06-22T10:05:00.000Z");
     assert.equal(workspaceMarker.tl, 2);
     assert.equal(
@@ -266,9 +256,6 @@ test("FEA-2060: timestamp fallbacks and malformed rows follow the marker contrac
       "pr-last-seen",
       "malformed",
     ]);
-    // FEA-3329: committed_at (10:02) now wins over the link observed_at (10:01);
-    // both `commit-link` and `commit-committed` share `fallback-commit`
-    // (committed_at 10:02), so both resolve to the real commit time.
     assert.equal(
       onlyMarkerOfKind(byId.get("commit-link")?.markers, "commit").t,
       "2026-06-22T10:02:00.000Z"
@@ -285,9 +272,6 @@ test("FEA-2060: timestamp fallbacks and malformed rows follow the marker contrac
       onlyMarkerOfKind(byId.get("commit-last-seen")?.markers, "commit").t,
       "2026-06-22T10:06:00.000Z"
     );
-    // FEA-3594: no pr_opened_at → falls back to sessionEndMs (last real
-    // activity, 10:05 from seedTimelineEvents) for both PR cases, regardless
-    // of what artifact_observed_at / artifact_last_seen_at contain.
     assert.equal(
       onlyMarkerOfKind(byId.get("pr-observed")?.markers, "pr").t,
       "2026-06-22T10:05:00.000Z"
@@ -825,22 +809,12 @@ test("FEA-2060: runtime store-op backfill summaries invalidate marker projection
   assert.deepEqual(unchanged.sentMessages, []);
 });
 
-/* FEA-2986: marker `label` is free text (commit/PR titles, tool names, event
-   summaries) with no upstream bound, so the artifact-marker merge and the
-   trace-marker builder both clamp to `SESSION_TRACE_SOURCE_LIMITS.markerLabel`
-   before the payload leaves. ISS-8051 removed the cloud's mirroring `.max()`;
-   review of that change restored a cloud bound in the non-rejecting shape
-   (`truncatedMarkerLabelSchema` truncates to the same limit), so this clamp is
-   what keeps the two sides agreeing rather than the only bound that exists. The
-   cloud `markers` cap still bounds the COUNT only, and `aggregatePayloadBytes`
-   still covers only trace sources. */
 test("FEA-2986: oversized artifact- and trace-marker labels are clamped to the producer cap", async () => {
   await withTestDb(async (db) => {
-    const longTitle = `x${"y".repeat(600)}`; // 601 chars, well past the 300 cap
-    const longSummary = `error: ${"z".repeat(600)}`; // trace fail-marker label
+    const longTitle = `x${"y".repeat(600)}`;
+    const longSummary = `error: ${"z".repeat(600)}`;
 
     await seedSession(db, "oversized-labels");
-    // Timeline event whose summary drives a trace "fail" marker label.
     await db.run(
       `INSERT INTO events (id, session_id, event_type, summary, created_at)
        VALUES ($1, $2, 'ToolError', $3, '2026-06-22T10:02:00.000Z')`,
@@ -848,7 +822,6 @@ test("FEA-2986: oversized artifact- and trace-marker labels are clamped to the p
       "oversized-labels",
       longSummary
     );
-    // Commit artifact whose title drives an artifact "commit" marker label.
     await seedCommitArtifact(db, {
       id: "oversized-commit-artifact",
       sha: "abc123456789",
@@ -899,20 +872,11 @@ test("FEA-2986: oversized artifact- and trace-marker labels are clamped to the p
   });
 });
 
-// FEA-3329: the PR/commit timeline markers must land at their REAL times — the
-// PR from `pull_requests.opened_at` and the commit from `artifacts.committed_at`
-// — NOT the single shared per-import ingest `now` stamped on every artifact
-// link's `observed_at` in one extraction pass. Before this fix every PR marker
-// bunched at one synthetic timestamp and every commit at another (identical to
-// the millisecond), collapsing them all to the end of the Session Timeline.
 test("FEA-3329: PR/commit markers use pull_requests.opened_at + committed_at, not the shared link ingest now", async () => {
   await withTestDb(async (db) => {
     await seedSession(db, "real-times");
     await seedTimelineEvents(db, "real-times");
 
-    // Two PRs opened at genuinely different times; the SHARED ingest `now`
-    // (link observed_at) is identical for both, exactly as the extractor stamps
-    // it. With the bug, both markers would collapse to 10:09:00.000Z.
     const sharedIngestNow = "2026-06-22T10:09:00.000Z";
     await seedPullRequestArtifact(db, {
       id: "pr-early-artifact",
@@ -959,7 +923,6 @@ test("FEA-3329: PR/commit markers use pull_requests.opened_at + committed_at, no
       observedAt: sharedIngestNow,
     });
 
-    // A commit whose committed_at differs from the shared ingest `now`.
     await seedCommitArtifact(db, {
       id: "real-commit-artifact",
       sha: "realtime12345",
@@ -982,13 +945,11 @@ test("FEA-3329: PR/commit markers use pull_requests.opened_at + committed_at, no
     const prMarkers = markers.filter((marker) => marker.kind === "pr");
     const commitMarker = onlyMarkerOfKind(markers, "commit");
 
-    // Both PRs resolve to their real opened_at — NOT the shared ingest now.
     const early = prMarkers.find((marker) => marker.label.includes("#3329"));
     const late = prMarkers.find((marker) => marker.label.includes("#3330"));
     assert.ok(early && late, "both PR markers present");
     assert.equal(early.t, "2026-06-22T10:02:00.000Z");
     assert.equal(late.t, "2026-06-22T10:07:00.000Z");
-    // The two PR markers land at DIFFERENT positions, not bunched together.
     assert.notEqual(early.t, late.t);
     assert.notEqual(early.x, late.x);
     assert.ok(
@@ -996,7 +957,6 @@ test("FEA-3329: PR/commit markers use pull_requests.opened_at + committed_at, no
       "earlier PR sits earlier on the timeline than the later PR"
     );
 
-    // The commit resolves to its real committed_at, not the shared ingest now.
     assert.equal(commitMarker.t, "2026-06-22T10:04:00.000Z");
     for (const marker of [early, late, commitMarker]) {
       assert.notEqual(
@@ -1008,10 +968,6 @@ test("FEA-3329: PR/commit markers use pull_requests.opened_at + committed_at, no
   });
 });
 
-// FEA-3329 + FEA-3594: when opened_at is genuinely absent (PR not yet
-// enriched), the PR marker falls back to sessionEndMs — the corrected
-// activity-end anchor — rather than the import timestamps (link_observed_at,
-// artifact_observed_at) which are meaningless rebuild artifacts.
 test("FEA-3329: an un-enriched PR (null opened_at) falls back to sessionEndMs", async () => {
   await withTestDb(async (db) => {
     await seedSession(db, "unenriched-pr");
@@ -1024,7 +980,6 @@ test("FEA-3329: an un-enriched PR (null opened_at) falls back to sessionEndMs", 
       observedAt: "2026-06-22T10:03:00.000Z",
       lastSeenAt: "2026-06-22T10:08:00.000Z",
     });
-    // pull_requests row exists but opened_at is null (enrichment not yet run).
     await seedPullRequestLifecycle(db, {
       id: "unenriched-pr-lifecycle",
       repoFullName: "closedloop-ai/closedloop-ai",
@@ -1042,9 +997,6 @@ test("FEA-3329: an un-enriched PR (null opened_at) falls back to sessionEndMs", 
 
     const byId = await loadById(db, ["unenriched-pr"]);
     const marker = onlyMarkerOfKind(byId.get("unenriched-pr")?.markers, "pr");
-    // FEA-3594: opened_at null → fall back to sessionEndMs (last real activity
-    // from seedTimelineEvents = "2026-06-22T10:05:00.000Z"), NOT link_observed_at
-    // ("2026-06-22T10:04:00.000Z") which is a meaningless rebuild artifact.
     assert.equal(marker.t, "2026-06-22T10:05:00.000Z");
   });
 });
@@ -1114,7 +1066,6 @@ async function loadById(
 ): Promise<Map<string, SyncedAgentSession>> {
   const sessions = await db.syncSource.loadSyncedSessions(sessionIds, {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   });
   return new Map(
@@ -1136,14 +1087,6 @@ async function seedSession(
     sessionId,
     "2026-06-22T10:00:00.000Z",
     updatedAt,
-    /* ISS-5182: a terminal session's `ended_at` IS `max(event.created_at)`,
-       frozen at the terminal transition (`session-maintenance.ts`, FEA-3580).
-       `seedTimelineEvents` plants its last event at 10:05, so 10:05 is the only
-       contract-valid end here. This previously read 10:10 — an `ended_at` five
-       minutes past the last event, i.e. the sweeper-wall-clock-stamp scenario
-       FEA-3594 was written to defend against. That defect no longer exists, so
-       the fixture must not simulate it; `updated_at` stays at 10:10 to keep
-       proving the re-sync bump is ignored. */
     "2026-06-22T10:05:00.000Z",
     metadata ? JSON.stringify(metadata) : null
   );
@@ -1219,9 +1162,6 @@ async function seedPullRequestArtifact(
   );
 }
 
-// FEA-3329: seed a `pull_requests` row carrying the `opened_at` the PR marker
-// prefers. Distinct from the
-// artifact row (kind='pull_request') seeded by seedPullRequestArtifact.
 async function seedPullRequestLifecycle(
   db: TestDb,
   input: {
@@ -1306,18 +1246,8 @@ async function markerSyncStateKey(
   return rows[0].source_key;
 }
 
-/* FEA-3594: when pr_opened_at is null (PR not yet enriched or no lifecycle row
-   at all), the PR marker falls back to sessionEndMs — the session's own end
-   anchor from resolveTraceEndMs — rather than import timestamps such as
-   link_observed_at, which are meaningless rebuild artifacts that happened to be
-   stamped at ingest time. That fallback is the contract under test here;
-   ISS-5182 only changed which timestamp the anchor resolves to. */
 test("FEA-3594: un-enriched PR (null pr_opened_at) uses sessionEndMs, not link_observed_at", async () => {
   await withTestDb(async (db) => {
-    // Session with real timeline activity: seedTimelineEvents plants 3
-    // AssistantMessage events at 10:01, 10:03, 10:05, and the fixture's
-    // ended_at is that same 10:05. resolveTraceEndMs returns the last real
-    // activity timestamp: "2026-06-22T10:05:00.000Z" (sessionEndMs).
     await seedSession(db, "fea3594-unenriched-pr");
     await seedTimelineEvents(db, "fea3594-unenriched-pr");
     await seedPullRequestArtifact(db, {
@@ -1328,10 +1258,6 @@ test("FEA-3594: un-enriched PR (null pr_opened_at) uses sessionEndMs, not link_o
       observedAt: "2026-06-22T10:03:00.000Z",
       lastSeenAt: "2026-06-22T10:08:00.000Z",
     });
-    // No pull_requests lifecycle row at all: pr_opened_at is null in the
-    // correlated subquery (SELECT MIN(opened_at) ... returns null when no row
-    // matches). The link_observed_at is deliberately stamped at a distinct time
-    // to prove it is NOT used as the fallback.
     await linkArtifact(db, {
       id: "fea3594-pr-link",
       sessionId: "fea3594-unenriched-pr",
@@ -1346,7 +1272,6 @@ test("FEA-3594: un-enriched PR (null pr_opened_at) uses sessionEndMs, not link_o
       byId.get("fea3594-unenriched-pr")?.markers,
       "pr"
     );
-    // sessionEndMs = last real activity = "2026-06-22T10:05:00.000Z"
     assert.equal(
       marker.t,
       "2026-06-22T10:05:00.000Z",

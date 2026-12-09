@@ -1,18 +1,8 @@
-/**
- * ISS-10565 — what the rollup read pays to decide it may serve, and who finds
- * the drift it no longer looks for, against a REAL Postgres.
- *
- * The read's completeness gate used to recount every source event of every
- * requested session. It was correct, it was pinned by suites that asserted its
- * SQL text, and in production it cost 11,269 ms to guard a 32 ms rollup read —
- * no mock could see that, and neither could a fixture of two events. These
- * cases pin the two properties that replaced it: the gate's work is bounded by
- * the SESSION count, and the refresh queue finds what a watermark cannot.
- */
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { Prisma, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import { sourceRowsTouchedBy } from "@/__tests__/support/branches/branch-analytics-rollup.test-explain";
 import {
   BATCH_AT,
   buildEvent,
@@ -51,12 +41,6 @@ import {
 } from "@/app/branches/branch-analytics-rollup-contract";
 import { recordBranchAnalyticsRollupFailure } from "@/app/branches/branch-analytics-rollup-write";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin the completeness gate over malformed and late events, not the per-batch commit boundary or its timeout, which have no committed-fixture coverage anywhere yet"
 );
@@ -64,9 +48,11 @@ const joinAmbientTransaction = autoRollbackTransactionJoining(
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-const SOURCE_EVENTS_RELATION = "agent_session_token_events";
-
 describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
+  afterAll(async () => {
+    await withDb((db) => db.$executeRaw`ANALYZE agent_session_token_events`);
+  });
+
   it("gates a read with one source probe per session, however many events each session holds", async () => {
     await joinAmbientTransaction(async () => {
       const eventsPerSession = 40;
@@ -93,12 +79,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
       const sessionIds = [seed.sessionArtifactId, secondSessionId];
 
       const sourceRowsTouched = await withDb(async (db) => {
-        // At fixture scale every plan costs the same, so the planner's pick
-        // varies run to run and would measure the fixture, not the statement.
-        // With its alternatives priced out, the plan shows what the statement
-        // REQUIRES: answered from the ordered index a watermark probe visits
-        // one event per session, while a recount — or a probe whose index is
-        // gone — still has to visit every one.
         await db.$executeRaw`SET LOCAL enable_seqscan = off`;
         await db.$executeRaw`SET LOCAL enable_bitmapscan = off`;
         await db.$executeRaw`SET LOCAL enable_sort = off`;
@@ -125,8 +105,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         return touched;
       });
 
-      // The gate this replaced would read 80 here. It read 824,685 for one
-      // production request.
       expect(sourceRowsTouched).toBe(sessionIds.length);
     });
   });
@@ -150,11 +128,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         now: BATCH_AT,
       });
 
-      // Occurred BEFORE the materialized watermark and was received after the
-      // first pass, so no watermark moves and the session has not re-synced:
-      // only the refresh queue's count term can see it. 81% of production
-      // events arrive more than six hours after they occurred, so an event
-      // landing below a watermark is ordinary traffic, not a corner.
       await seedTokenEvents(seed.sessionArtifactId, [
         buildEvent({
           suffix: "older-arrives-later",
@@ -172,7 +145,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         sessionLimit: 1,
       });
       expect(secondPass.sessionsRefreshed).toBe(1);
-      // Count drift fills this batch, but is maintenance, not org backfill.
       expect(secondPass.complete).toBe(true);
 
       const served = await readAvailableAggregates(
@@ -231,9 +203,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         )
       ).toHaveLength(2);
 
-      // Below the watermark and outside the in-scope count on both sides, so
-      // neither queue term sees it: only the refresh pass's malformed listing
-      // can take the session's rows back.
       await seedTokenEvents(seed.sessionArtifactId, [
         buildEvent({
           suffix: "negative-tokens-later",
@@ -293,11 +262,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         ],
       });
 
-      // The refresh pass keeps such a session out of its queue, so the writer
-      // is normally never asked. The set-based operation is shared with future
-      // ingest hooks that name sessions directly, and the invariant has to
-      // hold there too: a row that merely excluded the event would serve a
-      // total that silently dropped it.
       const written = await withDb.tx((tx) =>
         refreshBranchAnalyticsSessionRollupsTx(tx, {
           organizationId: seed.organizationId,
@@ -346,10 +310,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         now: BATCH_AT,
       });
 
-      // No in-scope event at all: a gate keyed on the newest IN-SCOPE event
-      // would find nothing, drop the session from its result, and let the
-      // read come back Available with the session simply absent — zero usage,
-      // no malformed signal. Keyed on the newest RECEIVED event it is missing.
       const refused = await readAggregates(
         seed.organizationId,
         [seed.sessionArtifactId, siblingSessionId],
@@ -393,9 +353,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
           linkKind: SessionArtifactLinkKind.SessionPr,
           lastSyncedAt: SEEDED_SYNCED_AT,
         });
-        // Ninety minutes past the newest valid event: a watermark taken over
-        // every event would sit that far ahead of anything the rollup can hold,
-        // six times the lag ceiling.
         await seedTokenEvents(malformedSessionId, [
           buildEvent({
             suffix: "negative-tokens-newest",
@@ -524,7 +481,7 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
   });
 
   it("re-reads only the history of a session that received an event since it was materialized or last confirmed", async () => {
-    await joinAmbientTransaction(async () => {
+    const exerciseRefreshCost = async () => {
       const activeEvents = 40;
       const quietEvents = 200;
       const seed = await seedLinkedBranchSession({
@@ -539,8 +496,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         linkKind: SessionArtifactLinkKind.SessionPr,
         lastSyncedAt: SEEDED_SYNCED_AT,
       });
-      // Inside the overlap before the first pass, so the second pass re-reads
-      // it and finds it unchanged. The third must not read it again.
       await seedTokenEvents(
         quietSessionId,
         manyEvents("quiet", quietEvents, RECEIVED_INSIDE_OVERLAP)
@@ -561,17 +516,12 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
       ]);
 
       const sourceRowsByStatement = await withDb(async (db) => {
-        // Priced out for the same reason as the gate-cost case above. Nested
-        // loops and merge joins too: a read keyed to one session by a JOIN
-        // rather than by the statement itself is then a hash join over the
-        // whole table, every organization's events included, which the
-        // planner also picks unforced when the table's statistics make one
-        // session look like all of it (ISS-10565, merge group 2026-10-07).
         await db.$executeRaw`SET LOCAL enable_seqscan = off`;
         await db.$executeRaw`SET LOCAL enable_bitmapscan = off`;
         await db.$executeRaw`SET LOCAL enable_sort = off`;
         await db.$executeRaw`SET LOCAL enable_nestloop = off`;
         await db.$executeRaw`SET LOCAL enable_mergejoin = off`;
+        await db.$executeRaw`ANALYZE agent_session_token_events`;
         const touched = new Map<string, number>();
         const pass = await refreshBranchAnalyticsRollupBatchTx(
           {
@@ -599,10 +549,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         return touched;
       });
 
-      // The combined refresh read re-reads the active session's history, and never
-      // the quiet one's: before ISS-10565 both read every event of both, and
-      // with the overlap measured from `as_of` alone the quiet session was
-      // re-read on every pass.
       for (const marker of REFRESH_PASS_SOURCE_MARKERS) {
         expect(sourceRowsByStatement.get(marker)).toBeGreaterThanOrEqual(
           activeEvents + 2
@@ -617,7 +563,8 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
       expect(totalsFor(served, seed.sessionArtifactId)).toMatchObject({
         eventCount: activeEvents + 2,
       });
-    });
+    };
+    await joinAmbientTransaction(exerciseRefreshCost, { timeout: 20_000 });
   });
 
   it("re-materializes an event stamped before a pass's cutoff that committed after that pass read the session", async () => {
@@ -631,9 +578,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         now: BATCH_AT,
       });
 
-      // `created_at` is stamped when the ingest transaction writes the row, so
-      // a row stamped inside the first pass's cutoff can still be invisible to
-      // it. It moves no watermark, and it was not received after `as_of`.
       await seedTokenEvents(seed.sessionArtifactId, [
         buildEvent({
           suffix: "stamped-before-cutoff",
@@ -740,8 +684,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         eventCount: 1,
       });
 
-      // A failure must not restamp the clock, or a refresh that never succeeds
-      // again would be served indefinitely.
       const pastStaleness = new Date(
         BATCH_AT.getTime() + BRANCH_ANALYTICS_ROLLUP_MAX_STALENESS_MS + 60_000
       );
@@ -793,8 +735,6 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
         organizationId: seed.organizationId,
         now: BATCH_AT,
       });
-      // Both failures are newer than the last good pass, so `as_of` alone
-      // lets either one write.
       await recordBranchAnalyticsRollupFailure(
         seed.organizationId,
         Object.assign(new Error("Transaction already closed"), {
@@ -816,16 +756,12 @@ describeIfDb("branch analytics rollup completeness (ISS-10565)", () => {
   });
 });
 
-/** Received well before the overlap the refresh pass re-reads, unlike `RECEIVED_BEFORE_CUTOFF`. */
 const RECEIVED_LONG_BEFORE_CUTOFF = new Date("2026-08-01T11:00:00.000Z");
-/** Inside the overlap before `BATCH_AT`, outside the one before `SECOND_BATCH_AT`. */
 const RECEIVED_INSIDE_OVERLAP = new Date("2026-08-01T11:50:00.000Z");
 const RECEIVED_AFTER_SECOND_BATCH = new Date("2026-08-01T12:10:00.000Z");
 const THIRD_BATCH_AT = new Date("2026-08-01T12:12:00.000Z");
-/** Far enough past `RECEIVED_AFTER_CUTOFF` that its overlap no longer reaches it. */
 const PAST_OVERLAP_BATCH_AT = new Date("2026-08-01T12:30:00.000Z");
 const AFTER_BOUNDED_BATCH_AT = new Date("2026-08-01T12:35:00.000Z");
-/** Between `BATCH_AT` and `SECOND_BATCH_AT`. */
 const OLDER_FAILURE_AT = new Date("2026-08-01T12:03:00.000Z");
 
 const REFRESH_PASS_SOURCE_MARKERS = [
@@ -833,7 +769,6 @@ const REFRESH_PASS_SOURCE_MARKERS = [
   REFRESH_QUEUE_MARKER,
 ] as const;
 
-/** Below the session's watermark, so only its count can show it arrived. */
 function lateActiveEvent(suffix: string, createdAt: Date): SeededEvent {
   return buildEvent({
     suffix,
@@ -859,32 +794,6 @@ function manyEvents(
       eventCreatedAt: new Date(Date.UTC(2026, 7, 1, 10, 0, index)),
       createdAt,
     })
-  );
-}
-
-type ExplainPlanNode = {
-  "Relation Name"?: string;
-  "Actual Rows"?: number;
-  "Actual Loops"?: number;
-  "Rows Removed by Filter"?: number;
-  Plans?: ExplainPlanNode[];
-};
-
-/** Source-event rows the executor visited, from `EXPLAIN (ANALYZE, FORMAT JSON)`. */
-function sourceRowsTouchedBy(explainRows: unknown): number {
-  const [row] = explainRows as { "QUERY PLAN": { Plan: ExplainPlanNode }[] }[];
-  return sourceRowsUnder(row["QUERY PLAN"][0].Plan);
-}
-
-function sourceRowsUnder(node: ExplainPlanNode): number {
-  const own =
-    node["Relation Name"] === SOURCE_EVENTS_RELATION
-      ? ((node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0)) *
-        (node["Actual Loops"] ?? 0)
-      : 0;
-  return (node.Plans ?? []).reduce(
-    (sum, child) => sum + sourceRowsUnder(child),
-    own
   );
 }
 

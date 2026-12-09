@@ -1,38 +1,3 @@
-/**
- * A Prisma delegate double that reproduces the SINGLE-ROW WRITE SEMANTICS the
- * ISS-6317..6322 narrowing batches must preserve, rather than the
- * always-resolves `vi.fn()` a plain mock gives you.
- *
- * The batches replace a discarded wide write with a narrowed one, and the whole
- * risk is that the replacement is `updateMany`: `update` THROWS `P2025` when its
- * `where` matches no row, `updateMany` returns `{ count: 0 }` and says nothing.
- * A `vi.fn().mockResolvedValue({})` cannot tell those apart, so a suite built on
- * one stays green through exactly the regression it exists to catch.
- *
- * This double therefore models the row set: `update` resolves its `where`
- * against it and throws a real-shaped `P2025` on a miss, `upsert` resolves its
- * `where` and CREATES when it matches nothing (as Prisma does — there is no
- * missing-row failure mode to cover there), `updateMany` reports a count, and
- * `create` throws `P2002` on a unique collision. Narrowing a write with
- * `select` must not change any of that — which is what the parity suite
- * asserts.
- *
- * THREE suites consume it: `__tests__/unit/artifact-crud-write-parity.test.ts`,
- * `__tests__/unit/api-remainder-write-parity.test.ts`, and
- * `app/catalog/__tests__/list-catalog-items-rows.test.ts`. That reaches the
- * 3-distinct-module bar `apps/api/AGENTS.md` sets for `__tests__/utils/`, and it
- * stays in `support/` anyway on the other half of that rule: `utils/` is for
- * app-wide INFRASTRUCTURE (`db-helpers`, `auth-helpers`, the globally-aliased
- * `server-only-mock`), and this is a single-subject double — Prisma's
- * single-row write semantics — that happens to be reachable from several
- * suites. Revisit if it ever grows a second subject.
- *
- * It sits flat rather than in a mirrored subdirectory because it is scoped to no
- * single `app/` module: the suites it serves span `app/documents`,
- * `app/comments`, `app/tags`, `app/projects`, `app/catalog`, `app/settings`,
- * `app/teams`, `app/users`, `app/compute-targets`, and `apps/api/lib`.
- */
-
 import { vi } from "vitest";
 import { makePrismaKnownRequestError } from "@/__tests__/fixtures/prisma-errors";
 
@@ -48,12 +13,6 @@ export const PrismaWriteErrorCode = {
 export type PrismaWriteErrorCode =
   (typeof PrismaWriteErrorCode)[keyof typeof PrismaWriteErrorCode];
 
-/**
- * Build the error a Prisma write rejects with, through the fixture that already
- * owns that shape (`__tests__/fixtures/prisma-errors`) rather than a second
- * constructor beside it — `getPrismaErrorCode` and the service catch blocks
- * branch on `.code`, and only one module should decide what that value sits on.
- */
 function prismaWriteError(
   code: PrismaWriteErrorCode,
   meta?: Record<string, unknown>
@@ -70,7 +29,7 @@ function prismaWriteError(
 /**
  * Whether a `where` clause selects `row`.
  *
- * Three shapes are modelled, and anything else THROWS rather than silently
+ * Four shapes are modelled, and anything else THROWS rather than silently
  * failing to match. That distinction is the whole point: a predicate the double
  * cannot evaluate must fail loudly, because "matched nothing" is a legitimate
  * outcome that a broken matcher produces identically to a correct one — a test
@@ -82,15 +41,12 @@ function prismaWriteError(
  *  - a compound unique named by its Prisma key
  *    (`{ clerkId_organizationId: { clerkId, organizationId } }`) — recursed into;
  *  - a comparison object (`{ checkedAt: { lte: now } }`) — evaluated;
+ *  - a JSON path filter (`{ capabilities: { path: ["a", "b"], equals: x } }`)
+ *    — walked into the column and evaluated (see `matchesJsonPath`);
  *  - `OR` — a disjunction over sub-`where`s.
  */
 function matches(row: Row, where: Row): boolean {
   return Object.entries(where).every(([key, value]) => {
-    // Prisma treats an `undefined` field as "no constraint", NOT as "equals
-    // undefined". `listCatalogItemsForOrg` relies on exactly that to express
-    // `includeArchived` (`archived: input.includeArchived ? undefined : false`),
-    // so a double that compared strictly would drop every row on the
-    // include-archived branch and make the row assertions vacuously empty.
     if (value === undefined) {
       return true;
     }
@@ -101,15 +57,14 @@ function matches(row: Row, where: Row): boolean {
       return (value as Row[]).every((branch) => matches(row, branch));
     }
     if (key === WHERE_NEGATION_KEY) {
-      // Deliberately unmodelled rather than guessed: Prisma's `NOT` takes either
-      // a single `where` or an array, and its NULL semantics differ from a
-      // plain JS negation. No site in these suites uses it — the day one does,
-      // model it here instead of inheriting a silently wrong answer.
       throw new Error(
         "prisma-write-semantics double: `where.NOT` is not modelled; add it explicitly before relying on it."
       );
     }
     if (isPlainObject(value)) {
+      if (Array.isArray((value as Row).path)) {
+        return matchesJsonPath(key, row[key], value as Row);
+      }
       const keys = Object.keys(value as Row);
       const operators = keys.filter((name) =>
         COMPARISON_OPERATORS.has(name)
@@ -134,7 +89,6 @@ function isPlainObject(value: unknown): boolean {
   );
 }
 
-/** Dates are compared by instant — two equal `Date`s are never `===`. */
 function valuesEqual(left: unknown, right: unknown): boolean {
   if (left instanceof Date && right instanceof Date) {
     return left.getTime() === right.getTime();
@@ -168,7 +122,6 @@ function matchesComparison(actual: unknown, comparison: Row): boolean {
       );
     }
     if (actual === null || actual === undefined) {
-      // Postgres: any ordered comparison against NULL is NULL, i.e. not a match.
       return false;
     }
     const ordering = compareValues(actual, operand);
@@ -207,7 +160,7 @@ export type RecordedWrite = {
     | "updateManyAndReturn"
     | "createMany";
   args: Row;
-  /** The column names the write asked Postgres to RETURN, or `null` for all. */
+
   selected: string[] | null;
 };
 
@@ -234,16 +187,6 @@ function selectedColumns(args: Row): string[] | null {
   return Object.keys(select).sort();
 }
 
-/**
- * Build one model's delegate over `rows`, honouring `uniqueKeys` when deciding
- * whether a `create` collides.
- *
- * `createDefaults` supplies the columns PostgreSQL fills that this double
- * otherwise cannot — a `@default(uuid(7))` primary key above all. Without it a
- * created row comes back with `id: undefined`, and every assertion about the id
- * of a row the test itself created passes vacuously. `data` still wins on any
- * key it sets, exactly as a Prisma default does.
- */
 export function createFakeDelegate(
   rows: Row[] = [],
   uniqueKeys: readonly (readonly string[])[] = [["id"]],
@@ -296,11 +239,7 @@ export function createFakeDelegate(
       rows.push(data);
       return Promise.resolve(project(data, args.select as Row));
     }),
-    // Modelled because it is the batch form the gate offers as a remedy for a
-    // discarded `create`, so a counterfactual that reaches for it must fail on
-    // BEHAVIOUR — a missing mock would throw a TypeError instead and look like
-    // the same red for the wrong reason. `skipDuplicates` swallows the P2002 a
-    // create-then-catch site depends on; without it the collision still throws.
+
     createMany: vi.fn((args: Row) => {
       writes.push({
         method: "createMany",
@@ -339,11 +278,7 @@ export function createFakeDelegate(
       Object.assign(row, args.data as Row);
       return Promise.resolve(project(row, args.select as Row));
     }),
-    // Modelled rather than stubbed so a cleanup-then-write path (the local
-    // gateway JTI registry sweeps expired rows inside the same transaction as
-    // the insert) is exercised against the real row set: a `deleteMany` that
-    // resolves `{}` without removing anything would let a replay test pass for
-    // the wrong reason.
+
     deleteMany: vi.fn((args: Row = {}) => {
       const where = args.where as Row | undefined;
       const doomed = where
@@ -368,8 +303,7 @@ export function createFakeDelegate(
       }
       return Promise.resolve({ count: found.length });
     }),
-    // The batch form that reports the rows it wrote, so a count read from it
-    // reconciles by construction.
+
     updateManyAndReturn: vi.fn((args: Row) => {
       writes.push({
         method: "updateManyAndReturn",
@@ -404,22 +338,12 @@ export function createFakeDelegate(
   return delegate;
 }
 
-/**
- * Every column a narrowed write is allowed to RETURN: the model's primary key.
- * Asserted per site so a `select` naming a non-key column — the shape that
- * broke seven sites in ISS-6319 when `{ id: true }` was applied to a
- * `*Detail`-style model keyed on something else — fails here and not in
- * production.
- */
 export const PrimaryKeyColumn = {
   Artifact: "id",
   ArtifactLink: "id",
   BranchDetail: "artifactId",
-  CatalogItem: "id",
-  CatalogItemVersion: "id",
   Comment: "id",
   ComputeTarget: "id",
-  DesktopCommand: "id",
   DocumentDetail: "artifactId",
   DocumentVersion: "id",
   FavoriteProject: "id",
@@ -427,9 +351,7 @@ export const PrimaryKeyColumn = {
   GitHubCommentProjection: "commentId",
   GitHubCommentThreadProjection: "threadId",
   GoogleIntegration: "id",
-  JudgeHumanScore: "id",
   LinearIntegration: "id",
-  LocalGatewayChallengeJti: "jti",
   OAuthRateLimit: "id",
   Organization: "id",
   Project: "id",
@@ -443,30 +365,14 @@ export const PrimaryKeyColumn = {
 export type PrimaryKeyColumn =
   (typeof PrimaryKeyColumn)[keyof typeof PrimaryKeyColumn];
 
-/**
- * The `where` key Prisma reserves for a disjunction. It holds an ARRAY of
- * sub-`where`s rather than a field constraint, so `matches` branches on it
- * before any field handling.
- */
 const WHERE_DISJUNCTION_KEY = "OR";
 const WHERE_CONJUNCTION_KEY = "AND";
 const WHERE_NEGATION_KEY = "NOT";
 
-/**
- * The canonical `where` predicate, exported so a sibling double that models a
- * delegate method this file does not (`count`) evaluates the SAME semantics
- * rather than writing a second, quietly divergent model of them.
- */
 export function matchesPrismaWhere(row: Row, where: Row): boolean {
   return matches(row, where);
 }
 
-/**
- * The comparison operators the double evaluates. An operator OUTSIDE this set
- * (`contains`, `startsWith`, a nested relation filter, …) makes `matches` throw
- * — see its docstring for why silence would be worse than a crash. Widen this
- * set, with a test, when a write site starts using one.
- */
 const COMPARISON_OPERATORS = new Set([
   "equals",
   "not",
@@ -477,3 +383,57 @@ const COMPARISON_OPERATORS = new Set([
   "gt",
   "gte",
 ]);
+
+const JSON_PATH_OPERATORS = new Set(["equals", "array_contains"]);
+
+/**
+ * A Prisma JSON path filter on `column`, as Prisma 7.10.1 compiles it for
+ * PostgreSQL: `equals` is `column #> path = operand`, and `array_contains` is
+ * `column #> path @> operand AND jsonb_typeof(column #> path) = 'array'`, so
+ * it matches only an array holding every given element (a scalar operand is
+ * one element). Scalar operands only; any other operator or operand throws.
+ */
+function matchesJsonPath(
+  column: string,
+  actual: unknown,
+  filter: Row
+): boolean {
+  const { path, ...operators } = filter;
+  const entries = Object.entries(operators);
+  const unsupported = entries.find(
+    ([operator, operand]) => !isModelledJsonPathFilter(operator, operand)
+  );
+  if (entries.length === 0 || unsupported) {
+    throw new Error(
+      `prisma-write-semantics double: \`where.${column}\` JSON path filter \`${unsupported?.[0] ?? "(none)"}\` is not modelled (operator or operand); add it explicitly before relying on it.`
+    );
+  }
+  const target = (path as string[]).reduce<unknown>(
+    (node, step) => (isPlainObject(node) ? (node as Row)[step] : undefined),
+    actual
+  );
+  return entries.every(([operator, operand]) => {
+    if (operator === "equals") {
+      return target === operand;
+    }
+    return (
+      Array.isArray(target) &&
+      [operand].flat().every((entry) => target.includes(entry))
+    );
+  });
+}
+
+function isModelledJsonPathFilter(operator: string, operand: unknown): boolean {
+  if (operator === "array_contains" && Array.isArray(operand)) {
+    return operand.every(isJsonScalar);
+  }
+  return JSON_PATH_OPERATORS.has(operator) && isJsonScalar(operand);
+}
+
+function isJsonScalar(value: unknown): boolean {
+  return (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
+}

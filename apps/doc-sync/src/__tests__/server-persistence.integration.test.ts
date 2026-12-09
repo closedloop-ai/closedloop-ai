@@ -16,7 +16,7 @@ import {
   pgDocumentStorage,
 } from "../storage/document-storage";
 import { MIGRATIONS_DIR, runMigrations } from "../storage/migrate";
-import { PUBLIC_KEYS } from "./auth/test-tokens";
+import { PUBLIC_KEYS } from "../test-support/test-tokens";
 import { integrationPg } from "./integration/integration-env";
 import {
   createTestSchema,
@@ -27,14 +27,12 @@ import {
 const DOCUMENT = "org-1:PRD-1";
 const TEXT = "content";
 const RECONNECT_DELAY_MS = 100;
-/** The store on the last editor's disconnect, then two retries. */
 const FAILED_STORES = 3;
 
 type Started = {
   server: Server;
   shutdown: () => Promise<void>;
   port: number;
-  /** A hard kill: every TCP socket dies at once, and nothing is destroyed or flushed. */
   kill: () => void;
 };
 
@@ -43,7 +41,6 @@ const servers: Started[] = [];
 const sockets: HocuspocusProviderWebsocket[] = [];
 const providers: HocuspocusProvider[] = [];
 
-/** Token auth has its own suite (auth.integration.test.ts); this one admits every provider. */
 async function startServer(
   storage: DocumentStorage,
   port = 0
@@ -83,7 +80,6 @@ async function startServer(
   return started;
 }
 
-/** A provider that retries quickly, so a reconnect lands within the test's wait. */
 function connect(port: number): HocuspocusProvider {
   const socket = new HocuspocusProviderWebsocket({
     url: `ws://127.0.0.1:${port}`,
@@ -106,16 +102,11 @@ function connect(port: number): HocuspocusProvider {
 
 type FlakyStorage = {
   failing: boolean;
-  /** Set once the server is up, so a store can see which document is loaded. */
   server?: Server;
   loadedAtStore: (Document | undefined)[];
   storage: DocumentStorage;
 };
 
-/**
- * A Postgres storage whose stores fail while `failing` holds, recording which
- * loaded document each store call saw.
- */
 function flakyStorage(pool: pg.Pool): FlakyStorage {
   const real = pgDocumentStorage(pool);
   const flaky: FlakyStorage = {
@@ -137,7 +128,6 @@ function flakyStorage(pool: pg.Pool): FlakyStorage {
   return flaky;
 }
 
-/** Closes the editor's only connection, leaving the document no connections. */
 function disconnect(provider: HocuspocusProvider): void {
   provider.destroy();
   provider.configuration.websocketProvider.destroy();
@@ -151,7 +141,6 @@ function storedText(state: Uint8Array | null): string {
   return doc.getText(TEXT).toString();
 }
 
-/** Edits, then waits until the server has acknowledged the edit. */
 async function editAndSync(
   provider: HocuspocusProvider,
   text: string
@@ -195,7 +184,6 @@ describe.skipIf(!integrationPg)(
       const first = await startServer(pgDocumentStorage(pool));
       const editor = connect(first.port);
       await editAndSync(editor, "saved on shutdown");
-      // Still inside the 2 s debounce: nothing has been stored yet.
       await expect(loadDocumentState(pool, DOCUMENT)).resolves.toBeNull();
 
       await first.shutdown();
@@ -262,7 +250,6 @@ describe.skipIf(!integrationPg)(
       for (const document of flaky.loadedAtStore) {
         expect(document).toBe(loaded);
       }
-      // Lets the shutdown in afterEach store the document and unload it.
       flaky.failing = false;
     });
 
@@ -271,9 +258,6 @@ describe.skipIf(!integrationPg)(
         throw new Error("no schema");
       }
       const pool = schema.connect();
-      // A process killed before its debounced store fired served the edit and
-      // stored nothing. In-process, the unload that follows the dropped sockets
-      // would still store, so this server's store goes nowhere.
       const killed = await startServer({
         ...pgDocumentStorage(pool),
         store: () => Promise.resolve(),

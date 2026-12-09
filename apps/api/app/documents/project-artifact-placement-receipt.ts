@@ -14,9 +14,9 @@ const placementActivityReceiptSchema = z.object({
   requestHash: z.string(),
   affectedProjectIds: z.array(z.uuid()),
   sourceArtifactIds: z.array(z.uuid()),
-  beforeState: z.unknown(),
-  afterState: z.unknown(),
-  response: z.unknown(),
+  beforeState: z.unknown().optional(),
+  afterState: z.unknown().optional(),
+  response: z.unknown().optional(),
 });
 
 const placementActivityAfterSchema = z.object({
@@ -36,7 +36,6 @@ export type PlacementActivityReceipt = {
   response: ProjectArtifactPlacementResponse;
 };
 
-/** Serialize one tenant-scoped idempotency key inside the placement transaction. */
 export async function lockPlacementReceipt(
   tx: TransactionClient,
   organizationId: string,
@@ -49,7 +48,6 @@ export async function lockPlacementReceipt(
   `;
 }
 
-/** Read the durable placement summary stored on the first activity receipt. */
 export async function readPlacementReceipt(
   tx: TransactionClient,
   organizationId: string,

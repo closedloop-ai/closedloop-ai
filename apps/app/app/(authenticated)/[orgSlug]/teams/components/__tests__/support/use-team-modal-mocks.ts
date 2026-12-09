@@ -10,22 +10,13 @@ import {
   type BasicUser,
   type User,
 } from "@repo/api/src/types/user";
+import type { useTeamModal } from "@repo/app/teams/components/use-team-modal";
 import { type Mock, vi } from "vitest";
-import type { useTeamModal } from "../../use-team-modal";
-
-// Shared harness for the useTeamModal suites. The `vi.mock` calls themselves
-// stay in each test file — Vitest hoists those above imports, so they cannot
-// be centralised — but everything downstream of them (the mock instances,
-// mutation stand-ins, fixtures, and the baseline mock returns) lives here so
-// the suites cannot drift apart.
-
-// Hook mocks
 
 export const mockUseCurrentUser: Mock = vi.fn();
 export const mockUseOrganizationUsers: Mock = vi.fn();
 export const mockUseTeamMembers: Mock = vi.fn();
 export const mockUseTeamRepositories: Mock = vi.fn();
-export const mockNavigate: Mock = vi.fn();
 
 type SimpleMutation = { mutate: Mock; isPending: boolean };
 type AsyncMutation = { mutateAsync: Mock; isPending: boolean };
@@ -69,12 +60,6 @@ export const removeRepoMutation: AsyncMutation = {
   isPending: false,
 };
 
-/**
- * Resets every mock hook and mutation stand-in to its baseline state. Mutation
- * `mutate`/`mutateAsync` fields get brand-new `vi.fn()`s (not just cleared) so a
- * `mockRejectedValueOnce`/`mockImplementation` staged by one test can never
- * leak into the next.
- */
 export function resetTeamModalMocks() {
   vi.clearAllMocks();
 
@@ -100,9 +85,6 @@ export function resetTeamModalMocks() {
 
   mockUseCurrentUser.mockReturnValue({ data: undefined, isPending: true });
   mockUseOrganizationUsers.mockReturnValue({ data: [], isLoading: false });
-  // `isLoadingError` is read by useTeamModal's hydration guards, so the baseline
-  // states it rather than leaning on a destructuring default — a harness that
-  // omits a field the hook reads cannot exercise the branch that reads it.
   mockUseTeamMembers.mockReturnValue({
     data: [],
     isLoading: false,
@@ -114,8 +96,6 @@ export function resetTeamModalMocks() {
     isPending: false,
   });
 }
-
-// Fixtures
 
 export function basicUser(
   id: string,

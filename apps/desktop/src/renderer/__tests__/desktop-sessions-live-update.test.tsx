@@ -29,28 +29,12 @@ import {
 import { DesktopAppCoreProvider } from "../shared-agent-sessions/desktop-app-core-provider";
 import type { AgentMonitorUrl } from "../types/desktop-api";
 import { setupContainerWidthStub } from "./container-width-fixture";
+import {
+  type LocalSessionsListPortStub,
+  localSessionsListChannels,
+} from "./local-sessions-list-channels";
 import { setupReturningInstallStorage } from "./local-storage-fixture";
 
-// ISS-8121: the desktop provider applies background refetch polls on the
-// agentSessionKeys.pageDataRoot() (2 s) and agentSessionKeys.details() (5 s)
-// key families.  This file asserts exact call counts driven by the
-// `desktop:db:changed` bridge, so the poll must not contribute calls —
-// otherwise an assertion that pins "called once" can silently become "called
-// twice" when the render crosses the poll interval on a contended runner (false
-// red), and an assertion that pins "called twice" can be supplied by a poll tick
-// instead of the bridge (false green).  Replacing the function with a no-op
-// makes the counts mean what their names claim: bridge-driven only.
-// ISS-10195: the guided-onboarding host is stubbed OUT of this Sessions suite.
-// It is mounted app-wide by the sidebar and calls
-// `useOnboardingSessionDiscovery(true)`, which reads
-// `agentSessionsApi.usage(ALL_LOCAL_SESSIONS)` — an empty-filter read that has
-// nothing to do with the Sessions toolbar. Retiring the workspace-experience
-// gate removed the root resolver's boot-boundary hold, so that read now lands
-// during this suite's assertions and trips the FEA-4177 check below, which is
-// about the TOOLBAR's facet-scoped read staying deduped (and which cannot fire
-// here at all: `localFallbackReadEnabled` requires Cloud mode). Stubbing the
-// unrelated consumer keeps that assertion meaning exactly what it says rather
-// than widening it to tolerate a second caller.
 vi.mock(
   "../components/onboarding/desktop-guided-onboarding-dialog-host",
   () => ({
@@ -76,16 +60,10 @@ type DbChangePayload = { sessionId?: string };
 type ToolDetail = { detail: string; err: boolean; label: string };
 
 const activeNavigations = new Set<DesktopNavigation>();
-// Mutable fixture the IPC mock reads on every call, so a live refetch driven by
-// a `desktop:db:changed` event observes the new rows/totals.
 let fixtureItems: AgentSessionListItem[] = [];
 let fixtureDetails = new Map<string, AgentSessionDetail | null>();
 let listShouldFail = false;
 let agentMonitorUrl: AgentMonitorUrl;
-// The desktop provider mounts MORE than one live bridge on the same
-// `desktop:db:changed` stream (AgentSessionsLiveBridge + InsightsLiveBridge), and
-// production fans every event out to ALL subscribers — so the mock must too,
-// rather than keeping only the last subscriber.
 const dbChangeSubscribers = new Set<(payload: DbChangePayload) => void>();
 const rendererTextTimeoutMs = 10_000;
 const rendererTestTimeoutMs = 15_000;
@@ -100,8 +78,6 @@ setupContainerWidthStub();
 describe("Desktop Sessions live updates (FEA-1834)", {
   concurrent: false,
 }, () => {
-  // This suite asserts the app shell, so it must not launch as a first run:
-  // the guided onboarding modal covers the shell when no first-run key is stored.
   setupReturningInstallStorage();
 
   beforeAll(() => {
@@ -147,13 +123,11 @@ describe("Desktop Sessions live updates (FEA-1834)", {
     async () => {
       renderDesktopApp("#/sessions");
 
-      // Initial load: one session, and the summary reflects one session.
       expect(await findRendererText("Alpha Session")).toBeDefined();
       await waitFor(() => {
         expect(totalSessionsMetricValue()).toBe("1");
       });
 
-      // New data lands in the local DB.
       fixtureItems = [
         agentSessionListItem("alpha", "Alpha Session"),
         agentSessionListItem("beta", "Beta Session"),
@@ -163,11 +137,8 @@ describe("Desktop Sessions live updates (FEA-1834)", {
         emitDbChange({});
       });
 
-      // The last-good row stays rendered through the background refetch — no
-      // skeleton flash and no reset to an empty/loading state.
       expect(screen.getByText("Alpha Session")).toBeDefined();
 
-      // Both the list and the summary cards update live, with no manual refresh.
       expect(await findRendererText("Beta Session")).toBeDefined();
       await waitFor(() => {
         expect(totalSessionsMetricValue()).toBe("2");
@@ -191,8 +162,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
       await waitFor(() => {
         expect(window.desktopApi.getAgentMonitorUrl).toHaveBeenCalled();
       });
-      // FEA-4157: the org view reads list + summary through the combined
-      // `pageData` IPC call, so that is the read gated on source readiness.
       expect(
         window.desktopApi.agentSessionsApi.pageData
       ).not.toHaveBeenCalled();
@@ -225,9 +194,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
 
       renderDesktopApp("#/sessions");
 
-      // FEA-4181: a hydrated, unfiltered, zero-row source is the genuine
-      // "No sessions yet" onboarding zero-state (not the old "No sessions found"
-      // that couldn't tell a filtered-away scope from a genuinely-empty one).
       expect(await findRendererText("No sessions yet")).toBeDefined();
       expect(
         screen.getByText(
@@ -258,8 +224,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
 
       renderDesktopApp("#/sessions");
 
-      // FEA-4181 (review cid 3653690775): a not-yet-hydrated local source is
-      // syncing, not broken — the quiet holding message, no error chrome/Retry.
       expect(
         await findRendererText("Getting your sessions ready")
       ).toBeDefined();
@@ -268,9 +232,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
       ).not.toHaveBeenCalled();
       expect(window.desktopApi.agentSessionsApi.usage).not.toHaveBeenCalled();
       expect(screen.queryByText("No sessions yet")).toBeNull();
-      // FEA-3937: the source-unavailable state renders the shared bar's error
-      // placeholder — every card value is "—", not the desktop's prior
-      // "Unavailable" headline.
       expect(totalSessionsMetricValue()).toBe("—");
       expect(totalTokensMetricValue()).toBe("—");
     },
@@ -291,17 +252,10 @@ describe("Desktop Sessions live updates (FEA-1834)", {
 
       expect(await findRendererText("Alpha Session")).toBeDefined();
       await waitFor(() => {
-        // FEA-4157: the combined list + summary read is `pageData`.
         expect(
           window.desktopApi.agentSessionsApi.pageData
         ).toHaveBeenCalledTimes(1);
       });
-      // FEA-4177: on the no-facet / all-quality default path the standalone
-      // facet-option `usage` read is deduped — its scope equals the combined
-      // read's facet-unfiltered `pageData.usage`, so the toolbar reuses that
-      // half and the separate read stays disabled. It only fires once a facet
-      // goes active or quality narrows the set (covered elsewhere). Assert the
-      // deduped default: `pageData` settles the view, `usage` never fires.
       expect(window.desktopApi.agentSessionsApi.usage).not.toHaveBeenCalled();
     },
     rendererTestTimeoutMs
@@ -351,14 +305,10 @@ describe("Desktop Sessions live updates (FEA-1834)", {
         emitDbChange({});
       });
 
-      // FEA-4181 (review cid 3653690775): terminal-unavailable local source is
-      // syncing (not errored) — the quiet holding message, no cached rows.
       expect(
         await findRendererText("Getting your sessions ready")
       ).toBeDefined();
       expect(screen.queryByText("Alpha Session")).toBeNull();
-      // FEA-3937: terminal-unavailable renders the shared bar's error
-      // placeholder ("—") rather than the desktop's prior "Unavailable" text.
       expect(totalSessionsMetricValue()).toBe("—");
       expect(totalTokensMetricValue()).toBe("—");
     },
@@ -372,9 +322,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
 
       expect(await findRendererText("Alpha Session")).toBeDefined();
 
-      // The live refetch fails transiently (the local source maps it to a
-      // sanitized 500, so there is no retry storm — one attempt). The failing
-      // read is now the combined `pageData` scan.
       listShouldFail = true;
       act(() => {
         emitDbChange({});
@@ -386,9 +333,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
         ).toHaveBeenCalledTimes(2);
       });
 
-      // Graceful degrade (PLN-941 §5): the last-good row stays rendered — no
-      // blank/error wipe, no skeleton. Recovery on the next event is covered by
-      // the bridge-level failure→recovery test.
       expect(screen.getByText("Alpha Session")).toBeDefined();
       expect(screen.queryByRole("alert")).toBeNull();
     },
@@ -450,9 +394,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
           screen.getAllByText("Uploaded Cloud Session Detail")
         ).toHaveLength(2);
       });
-      expect(
-        screen.getAllByText("closedloop-ai/closedloop-ai").length
-      ).toBeGreaterThan(0);
       expect(screen.getAllByText("exec_command")).toHaveLength(2);
       expect(screen.queryByText("pnpm test before")).toBeNull();
     },
@@ -460,9 +401,6 @@ describe("Desktop Sessions live updates (FEA-1834)", {
   );
 });
 
-// Reads the live value rendered in the shared summary bar's "Sessions" metric
-// card (FEA-3937: the hoisted composite renamed the desktop's "Total Sessions"
-// card to the ratified "Sessions" label).
 function totalSessionsMetricValue(): string | null {
   return metricValue(SESSIONS_METRIC_CARD_LABEL);
 }
@@ -471,20 +409,6 @@ function totalTokensMetricValue(): string | null {
   return metricValue(TOTAL_TOKENS_METRIC_CARD_LABEL);
 }
 
-// True while the shared summary bar is in its whole-row loading state.
-//
-// ISS-5366: this used to be "the Sessions card label is absent", which held
-// while the loading strip painted five bare `Skeleton` slabs carrying no labels
-// at all. Those slabs reserved a hardcoded height that did not track the card's
-// real one, so the strip settled when the data landed; the loading slots are now
-// real `MetricCard` shells, which DO render their labels. An absent label
-// therefore no longer means "pending" — it means the strip has not mounted.
-//
-// What still separates pending from settled is the VALUE: `MetricCard loading`
-// renders a Skeleton in the value slot, so the card title carries no text, where
-// a settled card reads "1" and a failed read reads the em-dash. Both of those
-// are non-empty, so this stays a real discriminator rather than a check that
-// passes on any render.
 function summaryCardsAreLoading(): boolean {
   if (findMetricCardLabel(SESSIONS_METRIC_CARD_LABEL) === null) {
     return true;
@@ -492,10 +416,6 @@ function summaryCardsAreLoading(): boolean {
   return (metricValue(SESSIONS_METRIC_CARD_LABEL) ?? "").trim() === "";
 }
 
-// Finds the MetricCard `card-description` element whose text matches the given
-// summary-card label. The "Sessions" and "Total Tokens" strings also appear in
-// the desktop sidebar nav, so match strictly within a metric card header
-// (`[data-slot='card-description']`) rather than anywhere in the document.
 function findMetricCardLabel(labelText: string): Element | null {
   const descriptions = Array.from(
     document.querySelectorAll("[data-slot='card-description']")
@@ -533,6 +453,9 @@ function findRendererText(text: string) {
 }
 
 function installDesktopApi() {
+  const list = vi.fn((request: { limit?: number; offset?: number } = {}) =>
+    listResponseFor(request)
+  );
   Object.defineProperty(window, "desktopApi", {
     configurable: true,
     value: {
@@ -541,14 +464,8 @@ function installDesktopApi() {
         detail: vi.fn((id: string) =>
           Promise.resolve(fixtureDetails.get(id) ?? null)
         ),
-        list: vi.fn((request: { limit?: number; offset?: number } = {}) =>
-          listResponseFor(request)
-        ),
-        // FEA-4157: the org Sessions view reads the list + summary through ONE
-        // combined `pageData` IPC call. Serve it from the same mutable fixture as
-        // `list`, paired with the usage aggregate, so a live refetch reflects new
-        // rows/totals in both the table and the cards. The list-only `list`
-        // method stays for the self page + active-runs panel.
+        list,
+        ...localSessionsListChannels(list),
         pageData: vi.fn((request: { limit?: number; offset?: number } = {}) => {
           if (listShouldFail) {
             return Promise.reject(new Error("transient source failure"));
@@ -561,7 +478,7 @@ function installDesktopApi() {
         usage: vi.fn(() =>
           Promise.resolve(agentSessionUsage(fixtureItems.length))
         ),
-      },
+      } satisfies LocalSessionsListPortStub,
       db: {
         getSubAgents: vi.fn(),
         getTools: vi.fn(),
@@ -620,7 +537,6 @@ function agentSessionListItem(id: string, name: string): AgentSessionListItem {
     project: null,
     repositoryFullName: "closedloop-ai/closedloop-ai",
     slug: null,
-    sourceArtifact: null,
     sourceArtifactId: null,
     sourceLoopId: null,
     startedAt: timestamp,
@@ -716,8 +632,6 @@ function agentSessionAnalytics(): AgentSessionAnalytics {
   };
 }
 
-// The paginated list slice the `list` and `pageData` mocks both serve from the
-// mutable fixture, so a live refetch observes new rows/totals through either.
 function listPageFor(request: {
   limit?: number;
   offset?: number;

@@ -1,21 +1,3 @@
-/**
- * ISS-7125: the Desktop list must hand `resolveBranchCohortNotice` the key of
- * the filter set it actually READ, not some other filter object in scope.
- *
- * `cohortKey` is a required parameter, so DELETING the argument fails
- * typecheck — but computing it wrong (from the toolbar `filters`, from a stale
- * variable, from `{}`) compiles, and every existing suite stays green because
- * none of them mounts the view against a producer cohort: the server fixtures
- * omit `lastActiveCohort` and set `total === items.length`, which makes
- * `completeCorpus` true and short-circuits the comparison entirely.
- *
- * So this mounts the real view over a bounded page (total > items.length) whose
- * producer keys the request it was handed — exactly what both producers do —
- * and reads the model the view composed. A wrong argument keys a different
- * request, the equality gate rejects the cohort, and the notice falls back to
- * the page-scoped undercount this ticket exists to remove.
- */
-
 import type {
   BranchAnalytics,
   BranchListResponse,
@@ -23,7 +5,6 @@ import type {
   BranchUsageSummary,
 } from "@repo/api/src/types/branch";
 import { BranchViewerScope } from "@repo/api/src/types/branch";
-import type { BranchAnalyticsCohortRequest } from "@repo/api/src/types/branch-analytics-cohort";
 import {
   BranchListCohortScope,
   branchListCohortKey,
@@ -74,9 +55,6 @@ vi.mock("../use-desktop-github-connect", async (importOriginal) => {
   };
 });
 
-// The server's own instant for the page, and a visible row that settled before
-// it so the ROW-derived fallback would report a DIFFERENT model than the
-// producer's — otherwise a wrong key could coincide with the right answer.
 const RESPONSE_EVALUATION_NOW = "2026-08-19T12:00:00.000Z";
 const ROW_LAST_ACTIVITY_AT = "2026-08-19T06:00:00.000Z";
 const CORPUS_TOTAL = 3;
@@ -107,7 +85,6 @@ describe("BranchesView producer-cohort wiring (ISS-7125)", () => {
 
     renderView({
       ...baseDataSource,
-      supportsSplitPageData: true,
       analytics: () => Promise.resolve(makeBranchAnalytics()),
       list,
     });
@@ -131,9 +108,6 @@ const baseDataSource: BranchesDataSource = {
   trace: () => Promise.resolve(unavailableBranchTraceResult()),
   usage: () => new Promise<BranchUsageSummary>(() => undefined),
   analytics: () => new Promise<BranchAnalytics>(() => undefined),
-  cohortAnalytics: (_request: BranchAnalyticsCohortRequest) =>
-    Promise.resolve(null),
-  pageData: () => new Promise<never>(() => undefined),
 };
 
 function lastCohortNoticeModel(): BranchCohortNoticeModel {
@@ -146,12 +120,6 @@ function lastCohortNoticeModel(): BranchCohortNoticeModel {
   return props.model;
 }
 
-/**
- * One bounded server page whose cohort is keyed on the request the producer was
- * handed — the same `branchListCohortKey(request)` both the Desktop main and
- * the cloud list stamp. `total` deliberately exceeds the page's row count, so
- * `completeCorpus` is false and the producer comparison actually runs.
- */
 function boundedServerPage(filters: BranchQueryFilters): BranchListResponse {
   const emptyFacet = {
     availability: BranchListFacetAvailability.Complete,

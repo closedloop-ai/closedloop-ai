@@ -1,26 +1,9 @@
-/**
- * @file pr-list-window-ipc.test.ts
- * @description ISS-8143 — the PRODUCTION WIRING of the two pull-request page
- * windows, `desktop:db:get-pr-sessions` and `desktop:db:get-pr-list`.
- *
- * Same defect class as `plans-list-window-ipc.test.ts` on a second and third
- * channel. `listPrSessions` drops the renderer's number into
- * `$queryRawUnsafe(… LIMIT $1 OFFSET $2, limit, offset)` — parameterized, so
- * never an injection, but an unclamped negative, fractional, or 1e9 bound still
- * reached the engine. `listPullRequests` forwards to `findPrArtifacts`, whose
- * `take` is Prisma's.
- *
- * The raw-SQL channel is asserted on the two POSITIONAL BINDS rather than on
- * the store call, because those binds are the values the engine actually sees.
- */
-
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, describe, test } from "vitest";
 import type {
   WithDb,
   WithPrisma,
 } from "../src/main/dashboard/agent-dashboard-ipc-handler-wrappers.js";
-import type { AgentDashboardDesignSystemRuntimeOptions } from "../src/main/dashboard/agent-dashboard-runtime-options.js";
 import {
   MAX_DASHBOARD_PULL_REQUEST_PAGE_LIMIT,
   MAX_SESSION_PAGE_LIMIT,
@@ -42,7 +25,6 @@ let mock: ElectronModuleMock;
 let registerCatalogAndPackIpcHandlers: (deps: {
   withDb: WithDb;
   withPrisma: WithPrisma;
-  options: AgentDashboardDesignSystemRuntimeOptions;
   invokeStoreOp: (name: string, args?: unknown[]) => Promise<unknown>;
 }) => void;
 
@@ -64,7 +46,6 @@ afterEach(() => {
 });
 
 type ArtifactFindManyArgs = { take?: unknown; skip?: unknown };
-/** The `[limit, offset]` bound into one `LIMIT $1 OFFSET $2`. */
 type RawBinds = { limit: unknown; offset: unknown };
 
 function registerWithRecordingPrisma(): {
@@ -77,8 +58,6 @@ function registerWithRecordingPrisma(): {
     client: {
       $queryRawUnsafe: (_sql: string, limit: unknown, offset: unknown) => {
         rawBinds.push({ limit, offset });
-        // No grouped rows, so the per-session fan-out below never runs and the
-        // only `artifact.findMany` a case sees is the one it asked for.
         return Promise.resolve([]);
       },
       artifact: {
@@ -107,21 +86,11 @@ function registerWithRecordingPrisma(): {
   registerCatalogAndPackIpcHandlers({
     withDb,
     withPrisma,
-    options: {} as AgentDashboardDesignSystemRuntimeOptions,
     invokeStoreOp: () => Promise.resolve(undefined),
   });
   return { rawBinds: () => rawBinds, artifactReads: () => artifactReads };
 }
 
-/**
- * One row per window a renderer can send but the preload's types forbid.
- *
- * `ceiling` is passed per channel rather than hardcoded, because the two
- * channels page DIFFERENT UNITS: `get-pr-list` pages pull-request rows, while
- * `get-pr-sessions` `GROUP BY`s on `session_id` and pages SESSIONS. Both
- * constants happen to be 100 today, so a suite that assumed one ceiling for
- * both would stay green through exactly the drift that makes them differ.
- */
 const hostileWindows = (ceiling: number) => [
   {
     name: "a whole-corpus limit is capped at the page ceiling",
@@ -169,9 +138,6 @@ describe("ISS-8143 — get-pr-sessions clamps its raw-SQL binds", () => {
   }
 
   test("an absent window still binds the store's own default page", async () => {
-    // `listPrSessions` destructures `{ limit = 100, offset = 0 }` and the
-    // ceiling is 100, so a caller that sends nothing must see the same page it
-    // saw before the clamp existed.
     const { rawBinds } = registerWithRecordingPrisma();
 
     await registeredInvokeHandler(PR_SESSIONS_CHANNEL)(TRUSTED_EVENT);
@@ -197,8 +163,6 @@ describe("ISS-8143 — get-pr-list clamps the renderer's page window", () => {
 
       assert.equal(artifactReads().length, 1);
       assert.equal(artifactReads()[0].take, limit);
-      // `findPrArtifacts` omits `skip` entirely for a falsy offset, which is
-      // the same page as `skip: 0`.
       assert.equal(artifactReads()[0].skip ?? 0, offset);
     });
   }
@@ -225,9 +189,6 @@ describe("ISS-8143 — get-pr-list clamps the renderer's page window", () => {
       limit: 1e9,
     });
 
-    // The EXACT predicates, not merely that a `where` exists: `buildPrWhere`
-    // always supplies `kind`, so an existence check passes even with both
-    // `repo` and `sessionId` forwarding deleted.
     const where = (artifactReads()[0] as { where?: Record<string, unknown> })
       .where;
     assert.equal(where?.repoFullName, "owner/repo");

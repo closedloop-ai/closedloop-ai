@@ -76,10 +76,6 @@ describe("evaluateSeedGuards — uncovered branches", () => {
   });
 
   it("blocks a production-shaped PGHOST even when DATABASE_URL carries no host to compare it against", () => {
-    // pins current behavior: an empty DATABASE_URL host makes the earlier
-    // canonicalDatabaseHost checks (production-pattern and PGHOST-mismatch)
-    // no-ops, so a production-shaped PGHOST is only caught by the later
-    // canonicalTargetHost check.
     const result = evaluateSeedGuards({
       profile: SeedProfileName.Local,
       allowSharedStage: false,

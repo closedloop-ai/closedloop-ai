@@ -1,7 +1,6 @@
 import type { CustomFieldEntityType } from "@repo/api/src/types/custom-field";
 import type { TransactionClient } from "@repo/database";
 
-/** One entity's stored value for one custom field, located by its keys. */
 export type CustomFieldValueTarget = {
   fieldId: string;
   entityType: CustomFieldEntityType;
@@ -9,10 +8,6 @@ export type CustomFieldValueTarget = {
   organizationId: string;
 };
 
-/**
- * Every stored part of one custom field value, read on the write's own
- * transaction so a write can tell whether it moved the value.
- */
 export function readCustomFieldValueFingerprint(
   tx: TransactionClient,
   target: CustomFieldValueTarget

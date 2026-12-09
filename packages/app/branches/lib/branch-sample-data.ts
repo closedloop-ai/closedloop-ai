@@ -1,5 +1,3 @@
-/** Sample Branches rows for stories and local fixtures only. */
-
 import { type BranchRow, BranchRowStatus } from "./branch-row";
 
 export const BRANCH_SAMPLE_ROWS: BranchRow[] = [

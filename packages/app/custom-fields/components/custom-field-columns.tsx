@@ -23,33 +23,6 @@ import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { MoreHorizontalIcon } from "lucide-react";
 import { ENTITY_TYPE_LABELS, FIELD_TYPE_LABELS } from "./constants";
 
-/**
- * @file custom-field-columns.tsx
- * @description How a custom-field row RENDERS, extracted from
- * `custom-fields-settings-tab.tsx` so the legacy Settings tab and the Settings
- * v2 Custom Fields panel (ISS-8367) present one identical table instead of two
- * that drift.
- *
- * Presentation only: no data hook, no mutation, no authorization. The two
- * callers differ in exactly those three things, which is why the split falls
- * here.
- */
-
-/**
- * How the org-users lookup is going. FOUR author outcomes come out of it and
- * the em-dash belongs to exactly one of them:
- *
- * - no `createdById` — the field genuinely has no author. "—".
- * - author resolved — their name and avatar.
- * - author unresolved, lookup still running — a skeleton. Not "—": a read in
- *   flight is not an answer.
- * - author unresolved, lookup settled — "Unknown" when it succeeded and the
- *   author simply is not in the org any more, "Unavailable" when it failed.
- *
- * The first version of this cell collapsed the middle two into the em-dash and
- * claimed in a comment to keep them apart, which is how a still-loading column
- * and a former colleague both read as "nobody created this" (#6638 review).
- */
 export const CustomFieldAuthorLookup = {
   Ready: "ready",
   Pending: "pending",
@@ -142,11 +115,6 @@ export function CustomFieldActionsMenu({
 }
 
 export type BuildCustomFieldColumnsOptions = {
-  /**
-   * How the org-users read is going. Only the Settings v2 panel passes it; the
-   * legacy tab folds both a pending and an errored read into an empty list and
-   * cannot tell any of the three apart, so it defaults to `Ready`.
-   */
   authorLookup?: CustomFieldAuthorLookup;
 };
 

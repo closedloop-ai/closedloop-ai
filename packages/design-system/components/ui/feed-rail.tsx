@@ -13,21 +13,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs";
 
 const NARROW_VIEWPORT_QUERY = "(max-width: 1024px)";
-// Below the `sm` breakpoint (640px) the rail is a bottom sheet, not a
-// fixed-width right overlay — a 400px overlay leaves almost nothing on a phone.
 const MOBILE_VIEWPORT_QUERY = "(max-width: 639px)";
 const NARROW_OVERLAY_WIDTH = 400;
 const FEED_TAB_VALUE = "feed";
 
-/**
- * Layout mode for the feed rail (FEA-3865).
- * - `inline`: adaptive — a resizable inline rail at `lg+`, a fixed-width right
- *   overlay from `sm`..`lg`, and a bottom sheet below `sm`. This is the
- *   historical behavior (desktop unchanged) plus the new mobile sheet, and is
- *   the default.
- * - `overlay`: always the fixed-width right overlay with a click-to-close scrim.
- * - `sheet`: always the bottom sheet.
- */
 export const FeedRailMode = {
   Inline: "inline",
   Overlay: "overlay",
@@ -42,13 +31,8 @@ type FeedRailProps = {
   width: number;
   onWidthChange: (nextWidth: number) => void;
   feedPanel: ReactNode;
-  /**
-   * FEA-3865: how the rail lays out. Defaults to `inline` (the adaptive
-   * inline→overlay→sheet behavior). Callers rarely override this — it exists so
-   * a surface can pin one layout, and so stories/tests can exercise a single
-   * mode.
-   */
   mode?: FeedRailMode;
+  title?: string;
 };
 
 export function FeedRail({
@@ -58,7 +42,12 @@ export function FeedRail({
   onWidthChange,
   feedPanel,
   mode = FeedRailMode.Inline,
+  title,
 }: Readonly<FeedRailProps>) {
+  const label = title ?? "Feed";
+  const description = title
+    ? `${title} for this document.`
+    : "Comments for this document.";
   const isNarrow = useMediaQuery(NARROW_VIEWPORT_QUERY);
   const isMobile = useMediaQuery(MOBILE_VIEWPORT_QUERY);
 
@@ -100,19 +89,16 @@ export function FeedRail({
     };
   }, []);
 
-  // Resolve the effective layout. `inline` is adaptive (sheet < sm, overlay
-  // sm..lg, inline lg+); the other two modes are forced.
   const resolvedMode = resolveFeedRailMode(mode, isMobile, isNarrow);
 
   if (!visible) {
     return null;
   }
 
-  // The pointer resize handle is inline-only — overlay and sheet have no
-  // draggable edge (nothing to resize against).
   const railBody = (
     <FeedRailBody
       feedPanel={feedPanel}
+      title={label}
       onStartResize={
         resolvedMode === FeedRailMode.Inline ? startResize : undefined
       }
@@ -134,8 +120,8 @@ export function FeedRail({
           side="bottom"
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Feed</SheetTitle>
-            <SheetDescription>Comments for this document.</SheetDescription>
+            <SheetTitle>{label}</SheetTitle>
+            <SheetDescription>{description}</SheetDescription>
           </SheetHeader>
           {railBody}
         </SheetContent>
@@ -169,17 +155,14 @@ export function FeedRail({
   );
 }
 
-/**
- * The tab shell + feed panel, shared by all three layout modes so the inline
- * rail, the overlay, and the bottom sheet render identical content. The resize
- * handle only appears when `onStartResize` is supplied (inline mode).
- */
 function FeedRailBody({
   feedPanel,
   onStartResize,
+  title,
 }: {
   feedPanel: ReactNode;
   onStartResize?: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  title: string;
 }) {
   return (
     <>
@@ -197,7 +180,7 @@ function FeedRailBody({
       >
         <header className="flex h-10 shrink-0 items-center border-b px-3">
           <TabsList aria-label="Feed mode">
-            <TabsTrigger value={FEED_TAB_VALUE}>Feed</TabsTrigger>
+            <TabsTrigger value={FEED_TAB_VALUE}>{title}</TabsTrigger>
           </TabsList>
         </header>
         <TabsContent
@@ -211,12 +194,6 @@ function FeedRailBody({
   );
 }
 
-/**
- * Collapse the requested `mode` + the current viewport into the layout that
- * actually renders. `overlay`/`sheet` are forced; `inline` is adaptive — a
- * bottom sheet below `sm`, the fixed-width overlay from `sm`..`lg`, and the
- * resizable inline rail at `lg+` (the historical behavior).
- */
 function resolveFeedRailMode(
   mode: FeedRailMode,
   isMobile: boolean,

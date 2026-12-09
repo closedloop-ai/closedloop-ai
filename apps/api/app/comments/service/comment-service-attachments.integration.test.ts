@@ -1,10 +1,3 @@
-/**
- * PLN-2187 T-2.3 and T-2.4: comment attachments against a real database, with
- * S3 stubbed. The Attach grant and authorship gate an upload, a confirmed
- * upload shows and bumps the revision, the download route redirects to the
- * file, and deleting a comment removes its rows and our objects.
- */
-
 import {
   type AttachmentDownloadResponse,
   AttachmentUploadError,
@@ -88,10 +81,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       ),
 }));
 
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
-
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/search/search-index-service")>();
@@ -142,11 +131,9 @@ const REQUEST = {
   size: 12,
 } as const;
 const SYNCED_URL = "https://github.com/user-attachments/files/1/notes.txt";
-// Below the 5s interactive-transaction timeout of the delete held open.
 const LOCK_WAIT_DEADLINE_MS = 4000;
 const LOCK_POLL_MS = 25;
 
-/** No shipped Session source grants Attach; this grants it to anyone. */
 const SESSION_ATTACH_POLICIES: CommentSourcePolicies = {
   ...COMMENT_SOURCE_POLICIES,
   [CommentPolicyKey.NativeSession]: {
@@ -207,14 +194,14 @@ describeIfDb("comment service: attachments", () => {
     return `${org.organizationId}:${org.session.artifactId}`;
   }
 
-  /** Resolves once a backend is blocked on the upload's comment lock. */
   async function waitForLockedUpload(): Promise<void> {
     const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
     while (Date.now() < deadline) {
       const [waiting] = await withDb(
         (db) => db.$queryRaw<{ count: bigint }[]>`
           SELECT count(*) AS count FROM pg_stat_activity
-          WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%'`
+          WHERE datname = current_database()
+            AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%'`
       );
       if ((waiting?.count ?? 0n) > 0n) {
         return;

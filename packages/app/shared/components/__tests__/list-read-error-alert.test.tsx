@@ -8,22 +8,6 @@ import {
 } from "../../../branches/components/branches-empty-state";
 import { ListReadErrorAlert } from "../list-read-error-alert";
 
-/**
- * ISS-7521. The Sessions and Branches errored-read treatments were near-verbatim
- * copies of one `Alert` under a comment asserting their parity held — which had
- * already stopped being true.
- *
- * WHAT THE CHROME CASE BELOW ACTUALLY PINS, precisely: that both surfaces
- * RENDER THE SHARED COMPONENT. Because that component hardcodes the variant,
- * icon and description classes with no prop controlling them, the two chrome
- * values are equal by construction and the comparison is green for whatever
- * those classes happen to be — it is NOT a pin on the class values themselves.
- * It regains teeth for exactly one mutation, which is also the ISS-7521
- * regression: re-hand-rolling one of the two. Do not read it as coverage that
- * the chrome is correct, only that it is shared. ISS-11204 retired what used to
- * be the third surface — the Sessions hard-stall card — rather than re-homing
- * its assertion onto something else; the second case below pins that it is gone.
- */
 describe("ListReadErrorAlert (ISS-7521)", () => {
   it("renders error-variant alert chrome with a title, a description and the host's action", () => {
     render(
@@ -88,14 +72,6 @@ describe("Sessions and Branches errored empties share one alert (ISS-7521)", () 
     };
   }
 
-  /*
-   * The CHROME is what these two share and what drifted: alert variant classes,
-   * the description's layout classes, and the single leading icon. Copy and the
-   * ACTION are deliberately each surface's own — Sessions prefers a host recovery
-   * Link and sizes its Retry `sm`, Branches uses the default size. That
-   * difference is real, preserved, and an operator call; this case does NOT pin
-   * it, and must not be read as evidence the two actions agree.
-   */
   it("renders identical alert chrome on both errored empties", () => {
     const sessions = render(
       <SessionsEmptyState
@@ -122,9 +98,6 @@ describe("Sessions and Branches errored empties share one alert (ISS-7521)", () 
   });
 
   it("keeps a stalled load out of the error alert entirely (ISS-11204)", () => {
-    // Elapsed time is not a request failure, so a blocking read that has merely
-    // taken a while stays on the loading treatment and never claims to have
-    // failed. This is the case that stops the retired card coming back.
     const { container } = render(
       <div>
         {renderSessionsListLoading({
@@ -136,8 +109,6 @@ describe("Sessions and Branches errored empties share one alert (ISS-7521)", () 
       </div>
     );
 
-    // Presence first, so the absences below cannot be satisfied by a body that
-    // rendered nothing at all.
     expect(screen.getByRole("status")).toBeInTheDocument();
     expect(screen.getByText("Loading sessions...")).toBeInTheDocument();
 

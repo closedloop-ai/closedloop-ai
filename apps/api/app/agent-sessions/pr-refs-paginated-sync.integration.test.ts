@@ -1,24 +1,5 @@
-/**
- * ISS-9859: one session's PRs paginated across the parts of a chunk sequence,
- * through the real ingest (`parseDesktopAgentSessionsPayload` +
- * `agentSessionsService.upsertSessions`) against Postgres.
- *
- * The parts are the producer's real shape. A part carries EITHER a `prRefs`
- * page or a `prs` page, never both, refs pages first. The first PR-list part
- * is page 0 and carries `prRefsPaginated: false`; the pages after it carry
- * `true`; base parts carry no key.
- *
- * Lane-level suites cannot see what this pins. The blob append needs the
- * stored row the ingest reads under its locks. And every part after the first
- * meets the PR freshness gate at a TIE, because all parts of one sequence carry
- * the session's one `updatedAt`, so page 0's whole-set replace lands only
- * because the tie admits it.
- */
 import { randomUUID } from "node:crypto";
-import {
-  MAX_SESSION_SYNC_CHUNKS,
-  type SessionPR,
-} from "@repo/api/src/types/agent-session";
+import type { SessionPR } from "@repo/api/src/types/agent-session";
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
   ArtifactRefMethod,
@@ -66,7 +47,6 @@ describeIfDb(
         const ctx = await seedSequence("iss9859-sequence");
         const total = 5;
         const parts = [
-          // A base part: neither key, so both PR lanes leave the row alone.
           sequencePart(ctx, 0, total),
           {
             ...sequencePart(ctx, 1, total),
@@ -76,9 +56,7 @@ describeIfDb(
             ...sequencePart(ctx, 2, total),
             ...laterPage({ prRefs: [prRef(3)] }),
           },
-          // The prs pages. `prRefs: []` because the session defined refs; the
-          // link lane must read that as "no page of refs here", never as a
-          // retraction.
+
           {
             ...sequencePart(ctx, 3, total),
             ...laterPage({ prRefs: [], prs: [prEntry(1), prEntry(2)] }),
@@ -94,8 +72,7 @@ describeIfDb(
           parts[1],
           parts[2],
           parts[3],
-          // At-least-once delivery: the same prs page again, before the last
-          // part. The blob must not grow.
+
           parts[3],
           parts[4],
         ]) {
@@ -103,15 +80,12 @@ describeIfDb(
         }
 
         const stored = await readSession(ctx);
-        // The sequence committed, so every part above was applied, not skipped.
+
         expect(stored.dataRevision).toBe(DATA_REVISION);
         expect(stored.pullRequests).toEqual(
           [1, 2, 3, 4].map((prNumber) => prEntry(prNumber))
         );
-        // Both prs pages carried `prRefs: []` and neither cost a link. At this
-        // tie the gate skips the link lane outright for an empty later page;
-        // that the Merge arm itself deletes nothing is pinned in
-        // `artifact-links/pr-links-paginated-association.integration.test.ts`.
+
         expect(await linkedPrNumbers(ctx, stored.artifactId)).toEqual([
           1, 2, 3,
         ]);
@@ -119,10 +93,6 @@ describeIfDb(
     });
 
     it("re-sync: page 0 replaces the blob, so a dropped PR and an old status go", async () => {
-      // The phantom this admission exists for. Page 0 ties the base part of its
-      // own sequence, and before the tie admitted it, its blob CLEAR was skipped
-      // and sync 2's prs page appended onto sync 1's blob:
-      // `[#1 open, #2 open, #1 merged]`, with PR 2 unlinked and still rendered.
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const ctx = await seedSequence("iss9859-resync");
         await firstSync(ctx);
@@ -143,7 +113,6 @@ describeIfDb(
         const ctx = await seedSequence("iss9859-page-zero-clear");
         await firstSync(ctx);
 
-        // No prs pages follow: the session's new `prs` list is empty.
         await syncSequence(ctx, SECOND_SYNC_AT, [
           pageZero({ prRefs: [prRef(1)] }),
         ]);
@@ -167,8 +136,6 @@ describeIfDb(
     });
 
     it("CONTROL: a part with no marker at a tie keeps ISS-4946's preserve", async () => {
-      // Same payload as the case above minus the page-0 marker. The ISS-4946
-      // tie rule still decides it: neither lane has evidence, so neither writes.
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const ctx = await seedSequence("iss9859-no-marker-tie");
         await firstSync(ctx);
@@ -181,14 +148,11 @@ describeIfDb(
       });
     });
 
-    it("replaces rather than merges a marked part past MAX_SESSION_SYNC_CHUNKS", async () => {
-      // Review (davetho): `chunk.total` is client-controlled and the wire schema
-      // bounds it from below only. A marked part of a longer sequence than the
-      // producer can build is handled as a whole set, so it retracts and nothing
-      // accumulates.
+    it("merges a marked part of a sequence longer than 100 parts", async () => {
+      // ISS-14597: a sequence had at most 100 parts, and a longer one replaced.
       await joinAmbientTransactionForSessionSyncWrites(async () => {
-        const ctx = await seedSequence("iss9859-over-ceiling");
-        const total = MAX_SESSION_SYNC_CHUNKS + 1;
+        const ctx = await seedSequence("iss14597-long-sequence");
+        const total = 101;
 
         await ingestChunk(ctx, randomUUID(), {
           ...sequencePart(ctx, 0, total),
@@ -200,14 +164,14 @@ describeIfDb(
         });
 
         const stored = await readSession(ctx);
-        // Replace: PRs 1 and 3 are retracted. Merge would have kept all three.
-        expect(await linkedPrNumbers(ctx, stored.artifactId)).toEqual([2]);
+        expect(await linkedPrNumbers(ctx, stored.artifactId)).toEqual([
+          1, 2, 3,
+        ]);
       });
     });
   }
 );
 
-/** Sync 1: PRs 1 and 2, both open, both linked. */
 async function firstSync(ctx: SequenceContext): Promise<void> {
   await syncSequence(ctx, FIRST_SYNC_AT, [
     pageZero({ prRefs: [prRef(1), prRef(2)] }),
@@ -215,10 +179,6 @@ async function firstSync(ctx: SequenceContext): Promise<void> {
   ]);
 }
 
-/**
- * One whole sequence at `updatedAt`: a base part, then each PR-list part. The
- * base part stores `updatedAt` first, so every PR-list part meets the tie.
- */
 async function syncSequence(
   ctx: SequenceContext,
   updatedAt: string,
@@ -253,8 +213,7 @@ async function seedSequence(label: string): Promise<SequenceContext> {
     owner.id,
     label
   );
-  // The PR detail lane resolves a PR artifact ref only in a repository the org
-  // has authority over, and a PR ref links only through that detail row.
+
   await withDb((db) =>
     db.publicRepository.create({
       data: {
@@ -278,11 +237,6 @@ async function seedSequence(label: string): Promise<SequenceContext> {
   };
 }
 
-/**
- * One part of the sequence, carrying neither PR key. `artifactRefs` ride every
- * part whole, as the desktop sends them, and each PR sits on its own branch so
- * each gets its own link.
- */
 function sequencePart(
   ctx: SequenceContext,
   index: number,
@@ -338,10 +292,6 @@ function readSession(ctx: SequenceContext) {
   );
 }
 
-/**
- * Every PR number this session's PR links declare, read through the production
- * kind predicate so the assertion cannot drift from what the lane writes.
- */
 async function linkedPrNumbers(
   ctx: SequenceContext,
   sessionArtifactId: string

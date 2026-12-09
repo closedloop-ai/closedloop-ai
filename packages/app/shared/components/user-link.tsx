@@ -10,10 +10,6 @@ type UserLinkProps = {
   className?: string;
 };
 
-/**
- * Wraps children in a Next.js Link to the user's profile page.
- * Stops propagation on click to avoid triggering parent row handlers.
- */
 export function UserLink({ userId, children, className }: UserLinkProps) {
   const buildOrgPath = useOrgPath();
   return (

@@ -1,10 +1,3 @@
-/**
- * ISS-11190: `branch_detail.artifact_id` is `@db.Uuid`, and Postgres raises on
- * a non-UUID there rather than matching nothing. A desktop Branch id is an
- * `encodeBranchId` value, never a UUID, so the artifact-id probe must not run
- * for it. A mock that answered `null` to that probe would hide the raise; these
- * cases assert the probe is never issued instead.
- */
 import { encodeBranchId } from "@repo/api/src/types/branch";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

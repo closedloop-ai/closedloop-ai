@@ -1,14 +1,3 @@
-/**
- * @file iss11213-drop-trace-comments-migration.test.ts
- * @description ISS-11213 (PLN-2162 M5.4): the migration that drops the
- * desktop-local `trace_comments` store, run against a database one migration
- * behind it that still holds queued and dead-lettered comments.
- *
- * The rows are dropped, not sent (PLN-2162 decision 13), so the upgrade must
- * leave no table, no index, and no request behind it. The upgrade runs through
- * the production store open (`openSqliteAgentDatabase`, boot maintenance
- * settled), so a flush added anywhere on that path reaches the stubbed `fetch`.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -39,10 +28,6 @@ function migrationOptions(migrations: typeof MIGRATIONS) {
   };
 }
 
-/**
- * A pending root with a pending reply, and a dead-lettered root: the rows an
- * installed build would have sent or offered for retry.
- */
 async function seedUndeliveredComments(db: SqliteClient): Promise<void> {
   const pendingReply = JSON.stringify([
     { id: "reply-pending", body: "reply", syncStatus: "local_pending" },

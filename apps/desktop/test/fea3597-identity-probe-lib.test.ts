@@ -7,10 +7,18 @@ import {
   RULING_AGENT_COUNTS,
   rulingFlag,
 } from "../scripts/fea3597-identity-probe-lib.js";
+import {
+  callArgumentIdentifiers,
+  calledIdentifiers,
+  declaredFunctionNames,
+  namedImportsFrom,
+  parseDesktopScript,
+  variableInitializerCallees,
+} from "./helpers/entrypoint-wiring.js";
 
-// The probe feeds `oldRule` a JSON round-trip of the stored metadata TEXT, so
-// every field arrives as `unknown` and malformed shapes are genuinely
-// reachable — this is a parse boundary, not a typed in-process call.
+const LIB_MODULE = "./fea3597-identity-probe-lib.js";
+const PROBE_ENTRYPOINT = "fea3597-identity-probe.mts";
+
 function metaWith(
   messages: unknown[],
   extra: Record<string, unknown> = {}
@@ -88,8 +96,6 @@ describe("ISS-5303: oldRule reattributes headless sessions to the agent", () => 
   });
 
   test("the entrypoint match is case-insensitive", () => {
-    // The rule lowercases before testing; a stored "SDK-Py" that classified as
-    // interactive would silently move turns into the human row.
     assert.deepEqual(
       oldRule(metaWith([message("human", "t")], { entrypoint: "SDK-Py" })),
       { human: 0, agent: 1 }
@@ -140,8 +146,6 @@ describe("ISS-5303: oldRule tolerates malformed stored metadata", () => {
   });
 
   test("a missing or non-scalar timestamp disqualifies the turn", () => {
-    // The identity being probed is over entries WITH a usable timestamp, so an
-    // undated turn must not inflate either row.
     assert.deepEqual(
       oldRule(
         metaWith([
@@ -177,14 +181,14 @@ describe("ISS-5303: rulingFlag adjudicates against the operator ruling", () => {
   });
 
   test("a matching count renders the confirmation suffix", () => {
-    assert.deepEqual(rulingFlag("6d6d2e80", 82), {
+    assert.deepEqual(rulingFlag("3f03251a", 82), {
       label: "  ✓ ruling 82",
       mismatch: false,
     });
   });
 
   test("a disagreeing count renders FAIL and reports the mismatch", () => {
-    assert.deepEqual(rulingFlag("56f2ab4a", 64), {
+    assert.deepEqual(rulingFlag("8a406ded", 64), {
       label: "  ✗ ruling expected 65 — FAIL",
       mismatch: true,
     });
@@ -198,9 +202,6 @@ describe("ISS-5303: rulingFlag adjudicates against the operator ruling", () => {
   });
 
   test("an inherited Object.prototype key is not an expectation", () => {
-    // Short ids are sliced out of data. A bare index read would resolve
-    // "toString" to a function and report a mismatch against a ruling that was
-    // never made.
     assert.deepEqual(rulingFlag("toString", 82), {
       label: "",
       mismatch: false,
@@ -220,17 +221,14 @@ describe("ISS-5303: rulingFlag adjudicates against the operator ruling", () => {
       label: "  ✗ ruling expected 7 — FAIL",
       mismatch: true,
     });
-    assert.deepEqual(rulingFlag("6d6d2e80", 82, {}), {
+    assert.deepEqual(rulingFlag("3f03251a", 82, {}), {
       label: "",
       mismatch: false,
     });
   });
 
   test("reports the same verdict twice — it holds no state", () => {
-    // The probe used to increment a module-scope counter from inside this
-    // function. It now returns the mismatch as data, so a second call must not
-    // observe the first.
-    assert.deepEqual(rulingFlag("cc6c71e9", 24), rulingFlag("cc6c71e9", 24));
+    assert.deepEqual(rulingFlag("0bad741d", 24), rulingFlag("0bad741d", 24));
   });
 });
 
@@ -314,7 +312,6 @@ describe("ISS-8397: deriveHasTokenEvents mirrors the importer rule", () => {
   });
 
   test("synthesizes from tokensByModel when tokenSeries is absent", () => {
-    // The importer uses startedAt as the timestamp for synthesized records.
     assert.equal(
       deriveHasTokenEvents({
         tokensByModel: {
@@ -327,13 +324,6 @@ describe("ISS-8397: deriveHasTokenEvents mirrors the importer rule", () => {
   });
 
   test("tokensByModel with empty startedAt → true (importer falls back to now)", () => {
-    // The importer synthesizes with `session.startedAt ?? now`. An EMPTY
-    // string is not nullish, so `??` does not fire — but write-core's
-    // skip-on-missing-timestamp rule is `Boolean(r.timestamp)`, and the
-    // parser cannot emit `""` here: `startedAt` is `string | null`
-    // (agent-db-contract.ts:19), so the reachable absent value is `null`,
-    // which DOES take the `now` fallback. Rows are written either way once a
-    // model is present, so the predicate does not read `startedAt` at all.
     assert.equal(
       deriveHasTokenEvents({
         tokensByModel: {
@@ -346,10 +336,6 @@ describe("ISS-8397: deriveHasTokenEvents mirrors the importer rule", () => {
   });
 
   test("tokensByModel with null or missing startedAt → true", () => {
-    // Regression for the arm this helper originally picked wrong: a valid
-    // parsed session with an empty tokenSeries, a populated tokensByModel and
-    // a null startedAt DOES get token_events rows (timestamp = `now`), so the
-    // probe must select the round-trip arm, not the legacy one.
     const tokensByModel = {
       opus: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
     };
@@ -393,7 +379,6 @@ describe("ISS-8397: deriveHasTokenEvents mirrors the importer rule", () => {
   });
 
   test("non-object tokenSeries entries are skipped", () => {
-    // Only objects with truthy timestamps count; primitives and arrays skip.
     assert.equal(
       deriveHasTokenEvents({
         tokenSeries: [null, "string", 42, ["array"]],
@@ -427,10 +412,6 @@ describe("ISS-8397: countAgentOracleEntries follows the ISS-5395 contract", () =
   });
 
   test("counts a folded subagent's round-trip as a qualifying entry", () => {
-    // THE regression. `collectAgentUnits` stopped consulting `subagentId`
-    // (ISS-5395), because a folded child has no `sessions` row of its own, so
-    // excluding its round-trips lost them. An oracle that still subtracts them
-    // reports a false identity failure on every dossier that folds a subagent.
     const counts = countAgentOracleEntries({
       tokenSeries: [
         parent("2026-01-01T00:00:00Z"),
@@ -445,8 +426,6 @@ describe("ISS-8397: countAgentOracleEntries follows the ISS-5395 contract", () =
   });
 
   test("parentOnly preserves the retired Option A quantity the ruling names", () => {
-    // `parentOnly` is not dead weight: RULING_AGENT_COUNTS was recorded under
-    // FEA-3597 Option A, and this is the quantity that ruling was about.
     const counts = countAgentOracleEntries({
       tokenSeries: [
         parent("2026-01-01T00:00:00Z"),
@@ -472,8 +451,6 @@ describe("ISS-8397: countAgentOracleEntries follows the ISS-5395 contract", () =
   });
 
   test("entries without a usable timestamp are skipped on both counters", () => {
-    // Skipped BEFORE the attribution split, so `marked` can never exceed
-    // `qualifying` and the probe's table stays internally consistent.
     const counts = countAgentOracleEntries({
       tokenSeries: [
         parent("not-a-date"),
@@ -490,7 +467,6 @@ describe("ISS-8397: countAgentOracleEntries follows the ISS-5395 contract", () =
   });
 
   test("non-object entries are skipped", () => {
-    // A JSON round-trip of stored metadata TEXT — malformed shapes reachable.
     const counts = countAgentOracleEntries({
       tokenSeries: [
         null,
@@ -509,5 +485,91 @@ describe("ISS-8397: countAgentOracleEntries follows the ISS-5395 contract", () =
       const counts = countAgentOracleEntries({ tokenSeries });
       assert.deepEqual(counts, { qualifying: 0, parentOnly: 0, marked: 0 });
     }
+  });
+});
+
+describe("ISS-5303: fea3597-identity-probe.mts is wired to the lib", () => {
+  test("imports exactly the four helpers the lib exports for it", () => {
+    const entrypoint = parseDesktopScript(PROBE_ENTRYPOINT);
+
+    assert.deepEqual(namedImportsFrom(entrypoint, LIB_MODULE), [
+      "countAgentOracleEntries",
+      "deriveHasTokenEvents",
+      "oldRule",
+      "rulingFlag",
+    ]);
+  });
+
+  test("the imported names are the ones the lib actually exports", () => {
+    const imported = namedImportsFrom(
+      parseDesktopScript(PROBE_ENTRYPOINT),
+      LIB_MODULE
+    );
+    const exported: Record<string, unknown> = {
+      countAgentOracleEntries,
+      deriveHasTokenEvents,
+      oldRule,
+      rulingFlag,
+    };
+
+    for (const name of imported) {
+      assert.notEqual(
+        exported[name],
+        undefined,
+        `${PROBE_ENTRYPOINT} imports ${name}, which the lib does not export`
+      );
+    }
+  });
+
+  test("keeps no local copy of any helper", () => {
+    const declared = declaredFunctionNames(
+      parseDesktopScript(PROBE_ENTRYPOINT)
+    );
+
+    assert.deepEqual(
+      declared.filter(
+        (name) =>
+          name === "countAgentOracleEntries" ||
+          name === "deriveHasTokenEvents" ||
+          name === "oldRule" ||
+          name === "rulingFlag"
+      ),
+      []
+    );
+  });
+
+  test("still calls all four, once per dossier", () => {
+    const called = calledIdentifiers(parseDesktopScript(PROBE_ENTRYPOINT));
+
+    assert.equal(
+      called.filter((name) => name === "countAgentOracleEntries").length,
+      1
+    );
+    assert.equal(
+      called.filter((name) => name === "deriveHasTokenEvents").length,
+      1
+    );
+    assert.equal(called.filter((name) => name === "oldRule").length, 1);
+    assert.equal(called.filter((name) => name === "rulingFlag").length, 1);
+  });
+
+  test("passes the DERIVED selector to deriveSessionTurnBuckets, not a literal", () => {
+    const source = parseDesktopScript(PROBE_ENTRYPOINT);
+    const bucketCalls = callArgumentIdentifiers(
+      source,
+      "deriveSessionTurnBuckets"
+    );
+
+    assert.equal(bucketCalls.length, 1);
+    const selector = bucketCalls[0][2];
+    assert.notEqual(
+      selector,
+      null,
+      "deriveSessionTurnBuckets' third argument is a literal, not the derived selector"
+    );
+    assert.equal(
+      variableInitializerCallees(source)[selector as string],
+      "deriveHasTokenEvents"
+    );
   });
 });

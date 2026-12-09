@@ -12,7 +12,6 @@ import { SessionDetailView } from "./SessionDetailView";
 const STORY_SESSION_ID = "desktop-session-detail-story";
 const STORY_REPO_FULL_NAME = "closedloop-ai/closedloop-ai";
 const STORY_BRANCH_NAME = "fea-1707";
-/** The route id the desktop main process resolves for this branch (ISS-5567). */
 const STORY_BRANCH_ID = encodeBranchId({
   branchName: STORY_BRANCH_NAME,
   repoFullName: STORY_REPO_FULL_NAME,
@@ -49,14 +48,6 @@ export const TraceCommentBoundary = {
   },
 };
 
-/**
- * ISS-5567, pole 1 — the Branch row LINKED. Signed out and online, so Sessions
- * and Branches both read the local SQLite source: the `encodeBranchId` composite
- * the detail read mints is exactly the id `/branches/:id` will decode, and the
- * value becomes an in-app link.
- *
- * Open the Properties disclosure to see the row.
- */
 export const BranchRowLinked = {
   args: {
     backHref: "/sessions",
@@ -76,19 +67,6 @@ export const BranchRowLinked = {
   },
 };
 
-/**
- * ISS-5567, pole 2 — the Branch row WITHHELD, on the identical payload.
- *
- * Authenticated but offline: Sessions still reads the local store (so the id in
- * the payload is a local composite) while `/branches/:id` would be served by the
- * CLOUD source, which does not answer to that id. The link is withheld rather
- * than offered and landing on "not found", so the row renders exactly the plain
- * mono text it did before this feature.
- *
- * The only way to LOOK at this state is to contrive the split, which is what this
- * story is for (stage review on #4650) — the two stories differ ONLY in the
- * auth/connectivity state, so any visual difference between them is the gate.
- */
 export const BranchRowWithheldOffline = {
   args: {
     backHref: "/sessions",
@@ -111,12 +89,6 @@ export const BranchRowWithheldOffline = {
   },
 };
 
-/**
- * Pin `navigator.onLine` for the story about to render. The app-core mode reads
- * it through `useOnlineStatus`, and Storybook shares one window across stories,
- * so each story states its own connectivity rather than inheriting the previous
- * story's. Redefined (not assigned) because `onLine` is a prototype getter.
- */
 function pinConnectivity(isOnline: boolean) {
   Object.defineProperty(navigator, "onLine", {
     configurable: true,
@@ -124,11 +96,6 @@ function pinConnectivity(isOnline: boolean) {
   });
 }
 
-/**
- * Installs the narrow preload API slice that the real Electron SessionDetailView
- * provider reads. Storybook can then render the desktop wrapper boundary without
- * a running Electron process or local SQLite database.
- */
 function installDesktopApiFixture(
   options: { authenticated?: boolean; branchArtifactId?: string } = {}
 ) {
@@ -137,8 +104,6 @@ function installDesktopApiFixture(
     id: STORY_SESSION_ID,
     externalSessionId: STORY_SESSION_ID,
     name: "Desktop trace comment boundary",
-    // ISS-5567: the route token the Branch row links to. Absent → the shared
-    // pane's gate keeps the row plain text no matter what the shell supplies.
     ...(options.branchArtifactId
       ? { branchArtifactId: options.branchArtifactId }
       : {}),
@@ -154,14 +119,6 @@ function installDesktopApiFixture(
         list: async () => agentSessionList(),
         usage: async () => agentSessionUsage(),
       },
-      dispatchGateway: async () => ({
-        body: { error: "Storybook desktop gateway fixture has no routes." },
-        headers: { "content-type": "application/json" },
-        status: 404,
-      }),
-      // The Branches read source keys on a canonical cloud identity, so the
-      // authenticated stub is half of the ISS-5567 split; the other half is
-      // `pinConnectivity(false)`, which keeps Sessions on the local store.
       getDesktopAuthState: async () =>
         options.authenticated
           ? {

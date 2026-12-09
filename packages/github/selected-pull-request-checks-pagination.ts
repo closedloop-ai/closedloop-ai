@@ -19,7 +19,6 @@ import {
   SelectedPullRequestProviderOperation,
 } from "./selected-pull-request-provider-failure";
 
-/** Fully paginate and normalize status-check rollup contexts for one commit. */
 export async function readSelectedPullRequestCheckContexts(
   octokit: SelectedPullRequestChecksOctokit,
   owner: string,
@@ -380,7 +379,6 @@ function stopPage(): PageOutcome {
   return { kind: PageOutcomeKind.Stop };
 }
 
-/** Paginated selected-head rows and the provenance needed by the public contract. */
 export type SelectedPullRequestCheckContextsRead = {
   checks: SelectedPullRequestCheck[];
   pageSize: number;
@@ -502,7 +500,7 @@ const partialGraphqlErrorSchema = z.object({
   response: z.object({ data: z.unknown().optional() }).optional(),
 });
 
-const nestedGraphqlDataSchema = z.object({ data: z.unknown() });
+const nestedGraphqlDataSchema = z.object({ data: z.unknown().optional() });
 
 const partialReasonPriority = {
   [SelectedPullRequestChecksPartialReason.AcquisitionCapped]: 0,

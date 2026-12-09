@@ -18,8 +18,6 @@ vi.mock("@repo/github/installation-auth", () => ({
   getInstallationOctokit: vi.fn(),
 }));
 
-// PLN-1742 M5: Clerk is consulted for every org, so these stored-credential
-// cases wire it to a stated "no linked account" denial (see beforeEach).
 vi.mock("@repo/auth/server", () => ({
   clerkClient: vi.fn(),
 }));
@@ -46,11 +44,6 @@ import {
 const mockWithDb = withDb as unknown as WithDbMock;
 const mockClerkClient = clerkClient as unknown as ReturnType<typeof vi.fn>;
 
-// Lane selection: the manage lane's installation resolution, and the user
-// lane's registry bookkeeping. The user credential itself comes from Clerk
-// (github-client-resolver-clerk.test.ts owns its denials); verdict-cache read
-// semantics live in github-client-resolver-cache.test.ts; probe outcomes in
-// github-client-resolver-probe.test.ts.
 describe("getGitHubClient (user lane)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

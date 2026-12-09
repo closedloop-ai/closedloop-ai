@@ -1,14 +1,3 @@
-/**
- * ISS-11681: the Settings -> Connection Status verdict as the PRODUCTION path
- * computes it, through `DesktopCredentialStoreAdapter`.
- *
- * `connection-security-status.test.ts` pins the pure decision's rung order;
- * this suite pins what the adapter that `runtime-info-ipc` and the PoP
- * readiness read actually returns, so the adapter cannot drift from that
- * decision again. Each case supplies an input that would satisfy a later rung,
- * and the signing store is asserted untouched for the rungs that must not pay
- * for a key load.
- */
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
 import type {
@@ -42,7 +31,6 @@ const UNLOADABLE_KEY: GatewaySigningKeyResult = {
   reason: "decrypt_failed",
 };
 
-/** Returns the adapter's verdict plus the signing store's `load` spy. */
 function verdictFor(
   apiKeyStatus: ApiKeyStatus,
   signingKey: GatewaySigningKeyResult

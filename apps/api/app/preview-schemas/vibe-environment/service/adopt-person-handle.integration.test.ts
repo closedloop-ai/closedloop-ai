@@ -1,11 +1,3 @@
-/**
- * ISS-12135 (bug 64), against real Postgres: after finalize hands the seed's
- * signed-in person to the person, the handle, home directory and machines
- * the seed gave that row name no seeded person, and still attribute the
- * row's pull requests, review replies, branches and sessions to it. Each case
- * runs in its own throwaway database. Skips when DATABASE_URL is unset.
- */
-
 import { randomUUID } from "node:crypto";
 import {
   rewriteVibeCorpusText,
@@ -78,7 +70,6 @@ const STUDIO = "0199a000-0000-7000-8000-000000000032";
 const CORPUS_SESSION = "0199a000-0000-7000-8000-000000000041";
 const BASE_SESSION = "0199a000-0000-7000-8000-000000000042";
 const REVIEWER = VIBE_SEED_TEAMMATES[0];
-/** A corpus session the seed hands to the signed-in person, as it rewrites it. */
 const CORPUS_CWD = rewriteVibeCorpusText(
   "/Users/kerensa.whitlock/conductor/workspaces/closedloop-ai/atlanta"
 );
@@ -92,7 +83,6 @@ const PERSON: PersonProfile = {
   phoneNumber: null,
 };
 
-/** Every seeded person's name, lowercased, as a handle or path would carry it. */
 const SEEDED_NAMES = [
   VIBE_SEED_SIGNED_IN_PERSON,
   VIBE_SEED_OWNER,

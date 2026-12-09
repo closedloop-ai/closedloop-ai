@@ -16,16 +16,6 @@ import {
   DiagnosticsSurfaceV2,
 } from "../diagnostics-surface-v2";
 
-/**
- * ISS-10004 — what `DiagnosticsSurfaceV2` owes a reader.
- *
- * THE TAB STRIP IS PINNED AS A LITERAL. `DIAGNOSTICS_SECTIONS` is the thing
- * under test: a fixture that mapped over it could not fail when a section is
- * dropped, renamed or reordered, because the expectation would move with the
- * defect. The duplication IS the test — it is the executable form of ISS-10004
- * AC1, "existing deep links and anchors preserved", transcribed from the
- * superseded desktop body (`diagnostics-legacy-body.tsx`) before it moved.
- */
 const EXPECTED_TABS_ALL_SECTIONS = [
   "Repos",
   "Backfill",
@@ -35,7 +25,6 @@ const EXPECTED_TABS_ALL_SECTIONS = [
   "Gateway Logs",
 ];
 
-/** The strip a device that offers neither local-collector section shows. */
 const EXPECTED_TABS_BASE = ["Repos", "Backfill", "Links", "Gateway Logs"];
 
 const AXIS_LABELS = { harness: "Harness" } as const;
@@ -123,10 +112,6 @@ describe("DiagnosticsSurfaceV2 — navigation", () => {
 
     await userEvent.click(screen.getByRole("tab", { name: "Gateway Logs" }));
 
-    // The sibling of the absence assertion below. Radix unmounts inactive tab
-    // content, so the marker is absent on every other case in this file —
-    // without this, "the logs node is absent" would pass on a surface that
-    // never placed it at all.
     expect(screen.getByTestId(LOGS_MARKER)).toBeTruthy();
   });
 
@@ -163,13 +148,6 @@ describe("DiagnosticsSurfaceV2 — navigation", () => {
 });
 
 describe("DiagnosticsSurfaceV2 — a malformed payload degrades instead of crashing", () => {
-  /**
-   * ISS-10004 AC2. The pair is the point: the SIBLING below renders the same
-   * section from a WELL-FORMED payload and asserts the real table. Without it,
-   * "the malformed notice is absent" would be satisfied by a loading skeleton, an
-   * empty fixture, or an error boundary that swallowed something unrelated — and
-   * "did not crash" is not observable on its own.
-   */
   it("renders the Links table from a well-formed payload", async () => {
     renderSurface();
 
@@ -182,8 +160,6 @@ describe("DiagnosticsSurfaceV2 — a malformed payload degrades instead of crash
   });
 
   it("refuses one unreadable section and keeps every other one rendering", async () => {
-    // `linkTotals` absent: the superseded body reads `linkTotals.totalLinks`
-    // during render, so this exact payload is what took the page down.
     renderSurface({
       payload: payload({ linkTotals: undefined }) as DiagnosticsPayload,
     });
@@ -192,7 +168,6 @@ describe("DiagnosticsSurfaceV2 — a malformed payload degrades instead of crash
 
     const notice = screen.getByTestId(DIAGNOSTICS_SURFACE_V2_MALFORMED_TEST_ID);
     expect(within(notice).getByText("Links could not be read")).toBeTruthy();
-    // The shell is still standing AND the intact section still answers.
     await userEvent.click(screen.getByRole("tab", { name: "Repos" }));
     expect(screen.getByText("acme/one")).toBeTruthy();
     expect(
@@ -253,8 +228,6 @@ describe("DiagnosticsSurfaceV2 — actions and the optional read", () => {
     expect(
       screen.getByTestId(DIAGNOSTICS_SURFACE_V2_LOADING_TEST_ID)
     ).toBeTruthy();
-    // NOT the section's own "could not read" claim, which would state a
-    // measurement failure about a load still in progress.
     expect(screen.queryByText("Coverage unavailable")).toBeNull();
   });
 
@@ -275,14 +248,6 @@ describe("DiagnosticsSurfaceV2 — actions and the optional read", () => {
     ).toBeNull();
   });
 
-  /**
-   * marisolashgrove review: Withheld was listed as an optional read it is not —
-   * `getDiagnosticsData` fetches it on every call. The desktop host hid that by
-   * seeding `settledSections` with Withheld unconditionally, so the bug was
-   * invisible until a SECOND host built its list from
-   * `DIAGNOSTICS_OPTIONAL_READ_SECTION_IDS` and stranded the section on a
-   * skeleton forever. An empty `settledSections` is that host.
-   */
   it("renders Withheld immediately, with nothing settled", async () => {
     renderSurface({
       availableSections: [DiagnosticsSectionId.Withheld],
@@ -296,7 +261,6 @@ describe("DiagnosticsSurfaceV2 — actions and the optional read", () => {
     ).toBeNull();
   });
 
-  /** Coverage still gates on the same empty list, so the case above is specific. */
   it("still holds Coverage on a skeleton with nothing settled", async () => {
     renderSurface({
       availableSections: [DiagnosticsSectionId.Coverage],
@@ -333,8 +297,6 @@ describe("DiagnosticsSurfaceV2 — the transport states stay apart", () => {
       status: DiagnosticsTransportStatus.Unavailable,
     });
 
-    // Both at once: blanking the page a reader was sent to is the worse of the
-    // two, and a notice with nothing under it is indistinguishable from a crash.
     expect(
       screen.getByTestId(DIAGNOSTICS_SURFACE_V2_UNAVAILABLE_TEST_ID)
     ).toBeTruthy();
@@ -379,22 +341,12 @@ describe("DiagnosticsSurfaceV2 — the transport states stay apart", () => {
 
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
-    // A control that is merely missing looks the same as one that never worked;
-    // the surface still offers the command this host CAN honour.
     expect(
       screen.getByRole("button", { name: REFRESH_BUTTON_NAME })
     ).toBeTruthy();
   });
 });
 
-/**
- * ISS-10006 — a host that can never serve section data, which is the browser.
- *
- * Every assertion here is paired: the absence of the empty/loading/refresh
- * render is only meaningful beside a POSITIVE assertion on the same locator in
- * the servable case, because "nothing is shown" is satisfied by the skeleton, by
- * an empty fixture, by the transport notice and by an error boundary alike.
- */
 const UNSERVABLE_REASON =
   "It is read from the gateway store on the machine that runs your agents.";
 
@@ -431,8 +383,6 @@ describe("DiagnosticsSurfaceV2 — a host that cannot serve the sections", () =>
 
     await userEvent.click(screen.getByRole("tab", { name: "Coverage" }));
 
-    // On the PANEL, not on the document: "no empty body" is the claim, and a
-    // document-wide query would be satisfied by the notice on another tab.
     expect(
       within(screen.getByRole("tabpanel")).getByTestId(
         DIAGNOSTICS_SURFACE_V2_UNSERVABLE_TEST_ID
@@ -448,8 +398,6 @@ describe("DiagnosticsSurfaceV2 — a host that cannot serve the sections", () =>
     ).toBeNull();
     unmount();
 
-    // The paired positive: same Unavailable status, same null payload, and the
-    // ONLY difference is that this host owns a probe worth re-running.
     renderSurface(unservableSource({ unservableReason: null }));
     expect(
       screen.getByRole("button", { name: REFRESH_BUTTON_NAME })
@@ -458,8 +406,6 @@ describe("DiagnosticsSurfaceV2 — a host that cannot serve the sections", () =>
 
   it("still carries the route-level transport notice, and leaves a servable host's sections alone", () => {
     const { unmount } = renderSurface(unservableSource());
-    // Both notices, together: the route one says where diagnostics live, the
-    // section one says this section is not among them.
     expect(
       screen.getByTestId(DIAGNOSTICS_SURFACE_V2_UNAVAILABLE_TEST_ID)
     ).toBeTruthy();
@@ -468,9 +414,6 @@ describe("DiagnosticsSurfaceV2 — a host that cannot serve the sections", () =>
     ).toBeTruthy();
     unmount();
 
-    // A host with a probe keeps its sections: same locator, opposite condition,
-    // which is what makes the presence above a statement about `unservableReason`
-    // and not about the surface always rendering it.
     renderSurface();
     expect(
       screen.queryByTestId(DIAGNOSTICS_SURFACE_V2_UNSERVABLE_TEST_ID)

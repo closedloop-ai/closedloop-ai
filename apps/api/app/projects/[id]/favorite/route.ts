@@ -13,9 +13,6 @@ import {
 import { projectFavoriteReceiptWrite } from "../../project-operation-receipt";
 import { projectsService } from "../../service";
 
-/**
- * POST /projects/:id/favorite - Add a project to the user's favorites
- */
 export const POST = withAnyAuth<FavoriteResponse, "/projects/[id]/favorite">(
   withOperationReceipts(
     OperationKind.SettingsWrite,
@@ -43,9 +40,6 @@ export const POST = withAnyAuth<FavoriteResponse, "/projects/[id]/favorite">(
   )
 );
 
-/**
- * DELETE /projects/:id/favorite - Remove a project from the user's favorites
- */
 export const DELETE = withAnyAuth<FavoriteResponse, "/projects/[id]/favorite">(
   withOperationReceipts(
     OperationKind.SettingsWrite,

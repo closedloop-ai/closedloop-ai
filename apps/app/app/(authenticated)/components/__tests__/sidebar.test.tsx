@@ -1,12 +1,13 @@
+import { INSIGHTS_FEATURE_FLAG_KEY } from "@repo/api/src/types/insights";
 import {
   AGENTS_NAV_FEATURE_FLAG_KEY,
-  ArtifactFlag,
   ENABLE_LABS_NAV_SECTION_FEATURE_FLAG_KEY,
-  LABS_NAV_SECTION_FEATURE_FLAG_KEY,
   LOST_WORK_NAV_FEATURE_FLAG_KEY,
-  SHELL_SIDEBAR_V2_FEATURE_FLAG_KEY,
+  TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY,
   TOKENOPS_WASTE_NAV_FEATURE_FLAG_KEY,
 } from "@repo/app/shared/lib/feature-flags";
+import { MY_ARTIFACTS_NAV_LABEL } from "@repo/app/shared/lib/my-artifacts-nav";
+import { withProjectNavOrigin } from "@repo/app/shared/lib/nav-project-origin";
 import { ShellNavigationRouteId } from "@repo/app/shared/lib/shell-navigation-contract";
 import {
   cleanup,
@@ -18,16 +19,12 @@ import {
 import type React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { WebFeatureFlagProvider } from "@/__tests__/helpers/web-feature-flag-provider";
-import {
-  GlobalSidebar,
-  JUDGES_NAV_TITLE,
-  LABS_MOVED_NAV_SECTION_STORAGE_KEY,
-} from "../sidebar";
+import { useHideShellInset } from "../shell-inset";
+import { GlobalSidebar, LABS_MOVED_NAV_SECTION_STORAGE_KEY } from "../sidebar";
 import { primaryNavTitle } from "./primary-nav-title.test-helpers";
 
 const LABS_SECTION_TITLE = "Labs";
 const INSIGHTS_NAV_TITLE = "Insights";
-const PACKS_NAV_TITLE = "Packs";
 
 const sidebarHarness = vi.hoisted(() => ({
   guidedGettingStartedCard: vi.fn(),
@@ -35,17 +32,11 @@ const sidebarHarness = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
 }));
 
-// Mock dependencies
 const mockQueryClientClear = vi.fn();
-// One stable client identity per test. The org-change clear now hangs its
-// "which org does this cache hold" marker off the QueryClient itself
-// (ISS-7344), so a fresh object per render would hide a missed clear; a fresh
-// object per TEST keeps that marker from leaking across cases.
 let mockQueryClient = { clear: mockQueryClientClear };
 const mockUseOrganization = vi.fn();
 const mockUseParams = vi.fn();
 const AGENT_SESSIONS_DASHBOARD_LINK_RE = /agent sessions dashboard/i;
-/** The web path PRD-797 retired; written out because no constant names it now. */
 const RETIRED_ROUTINES_PATH = "/routines";
 
 const flagResult = (flag: string, enabled: boolean) => ({
@@ -55,27 +46,11 @@ const flagResult = (flag: string, enabled: boolean) => ({
   payload: undefined,
 });
 
-// Defaults to every flag enabled EXCEPT the sidebar rollout key (PLN-2016 M2).
-// `GlobalSidebar` now picks between two whole sidebars on that key, so an
-// all-true fixture would move this entire file onto the v2 tree without a
-// single assertion changing. Every case here is about the legacy tree, which is
-// what the key-off population renders; the v2 tree has its own suite.
-// Individual tests override the implementation to exercise flag-gated
-// visibility.
 const mockUseFeatureFlag = vi.fn((flag: string) => flagResult(flag, true));
 
-// ISS-5037: the Labs section is now behind its own container flag, so a test
-// that asserts a Labs ITEM (Insights, Judges, Packs) has to open the container
-// first. This resolves ONLY the container flag, keeping every per-item flag off
-// — which is what makes an item assertion under it meaningful.
 const onlyLabsContainerEnabled = (flag: string) =>
-  flagResult(
-    flag,
-    flag === LABS_NAV_SECTION_FEATURE_FLAG_KEY ||
-      flag === ENABLE_LABS_NAV_SECTION_FEATURE_FLAG_KEY
-  );
+  flagResult(flag, flag === ENABLE_LABS_NAV_SECTION_FEATURE_FLAG_KEY);
 
-// Mock @repo/auth/client
 vi.mock("@repo/auth/client", () => ({
   CreateOrganization: () => null,
   useClerk: () => ({ signOut: vi.fn() }),
@@ -89,33 +64,16 @@ vi.mock("@repo/auth/client", () => ({
     },
   }),
   useOrganization: () => mockUseOrganization(),
-  // GlobalSidebar renders useOrgSlug, which reads isSignedIn to gate its
-  // dev-only throw; the tests supply an org slug so the throw is never reached.
   useAuth: () => ({ isSignedIn: true }),
 }));
 
-// The rollout key is forced OFF at the MOCK BOUNDARY, above every per-case
-// override (PLN-2016 M2). Several cases below install their own
-// `mockImplementation` — `onlyLabsContainerEnabled` among them — and any that
-// answered `true` for every key would swap this whole file onto the v2 tree,
-// where the first hook reaches a real API client and throws for want of a
-// provider. This file is the legacy tree's suite; the v2 tree has its own.
 vi.mock("@repo/analytics/client", () => ({
-  // The no-PostHog-key shape: the shell's rollout branch waits for an answer
-  // that describes the signed-in user, and this build settles from the first
-  // render, so every case here renders exactly as it did.
   postHogFeatureFlagsEnabled: false,
-  useFeatureFlag: (flag: string) =>
-    flag === SHELL_SIDEBAR_V2_FEATURE_FLAG_KEY
-      ? flagResult(flag, false)
-      : mockUseFeatureFlag(flag),
+  useFeatureFlag: (flag: string) => mockUseFeatureFlag(flag),
   useFeatureFlagsLoaded: () => true,
   usePostHogDistinctId: () => undefined,
 }));
 
-// The shell reads the signed-in identity through this port, so it has to
-// resolve here. Defaults to a signed-in member, so every pre-existing case in
-// this file renders exactly as before.
 const shellAuthSnapshot = {
   getToken: () => Promise.resolve(null),
   isLoaded: true,
@@ -128,7 +86,6 @@ vi.mock("@repo/app/shared/auth/use-auth-snapshot", () => ({
   useOptionalAuthSnapshot: () => shellAuthSnapshot,
 }));
 
-// Mock @tanstack/react-query
 vi.mock("@repo/app/desktop/hooks/use-electron-release", () => ({
   useLatestElectronRelease: () => ({
     data: null,
@@ -137,8 +94,6 @@ vi.mock("@repo/app/desktop/hooks/use-electron-release", () => ({
   }),
 }));
 
-// The menu's own presentation is pinned in packages/app; here it is a marker,
-// so these assertions stay about the shell that mounts it.
 vi.mock(
   "@repo/app/settings/v2/components/workspace-menu/workspace-menu",
   () => ({
@@ -146,11 +101,6 @@ vi.mock(
   })
 );
 
-// The legacy arm never calls this hook, but `sidebar.tsx` imports the v2 mount
-// statically, so its module graph loads either way — and it reaches
-// `shared/query/query-client.ts`, which needs react-query exports this file's
-// narrow mock does not provide. Stubbing the hook keeps that graph out of the
-// legacy arm's suite entirely.
 vi.mock("@repo/app/shell/v2/hooks/use-navigation-view-model", async () => {
   const { PENDING_NAVIGATION_VIEW_MODEL } = await vi.importActual<
     typeof import("@repo/api/src/types/navigation-view-model")
@@ -162,8 +112,6 @@ vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => mockQueryClient,
 }));
 
-// ISS-12135: the workspace menu's org-name read is a query this suite's
-// react-query mock does not serve; `null` keeps the menu on Clerk's name.
 vi.mock(
   "@/lib/workspace-menu-host/use-active-organization-record-name",
   () => ({
@@ -171,7 +119,6 @@ vi.mock(
   })
 );
 
-// Mock sidebar module completely
 vi.mock("@repo/design-system/components/ui/sidebar", () => ({
   Sidebar: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="sidebar">{children}</div>
@@ -194,8 +141,8 @@ vi.mock("@repo/design-system/components/ui/sidebar", () => ({
   SidebarHeader: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="sidebar-header">{children}</div>
   ),
-  SidebarInset: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="sidebar-inset">{children}</div>
+  SidebarInset: (props: React.ComponentProps<"main">) => (
+    <main data-testid="sidebar-inset" {...props} />
   ),
   SidebarMenu: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="sidebar-menu">{children}</div>
@@ -204,16 +151,24 @@ vi.mock("@repo/design-system/components/ui/sidebar", () => ({
     href,
     title,
     icon,
+    isActive,
     trailing,
   }: {
     href?: string;
     title: React.ReactNode;
     icon?: React.ReactNode;
+    isActive?: boolean;
     trailing?: React.ReactNode;
   }) => (
     <div data-testid="sidebar-nav-link-item">
       {icon}
-      {href ? <a href={href}>{title}</a> : <span>{title}</span>}
+      {href ? (
+        <a data-active={isActive} href={href}>
+          {title}
+        </a>
+      ) : (
+        <span>{title}</span>
+      )}
       {trailing}
     </div>
   ),
@@ -223,12 +178,9 @@ vi.mock("@repo/design-system/components/ui/sidebar", () => ({
   SidebarMenuItem: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="sidebar-menu-item">{children}</div>
   ),
-  // ISS-9888: the factory REPLACES the module, so an export the tree reaches
-  // and this list omits fails the render rather than the behaviour under test.
   SidebarSeparator: () => <div data-testid="sidebar-separator" />,
 }));
 
-// Mock next/navigation
 vi.mock("next/navigation", () => ({
   useParams: () => mockUseParams(),
   usePathname: () => sidebarHarness.pathname,
@@ -236,12 +188,10 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => sidebarHarness.searchParams,
 }));
 
-// Mock environment lib - default to local
 vi.mock("@/lib/environment", () => ({
   appEnvironment: "local",
 }));
 
-// Mock other components to simplify testing
 vi.mock("../search", () => ({
   Search: () => <div data-testid="search">Search</div>,
 }));
@@ -258,9 +208,6 @@ vi.mock("../inbox-badge", () => ({
   InboxBadge: () => null,
 }));
 
-// The Agents activity badge reads live session data through the auth/API stack;
-// this suite exercises nav structure/flag gating, not the badge, so stub it out
-// (its own behavior is covered in agents/components/__tests__/agents-nav-badge).
 vi.mock("@repo/app/agents/components/agents-nav-badge", () => ({
   AgentsNavBadge: () => null,
 }));
@@ -272,7 +219,6 @@ vi.mock("@repo/app/onboarding/components/guided-getting-started-card", () => ({
   },
 }));
 
-// Mock organization object matching Clerk's OrganizationResource shape
 const createMockOrganization = (overrides?: Record<string, unknown>) => ({
   id: "org-123",
   name: "Test Organization",
@@ -299,7 +245,6 @@ describe("GlobalSidebar - Cache Invalidation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    // Default organization state
     mockUseOrganization.mockReturnValue({
       organization: createMockOrganization(),
       isLoaded: true,
@@ -335,13 +280,8 @@ describe("GlobalSidebar - Cache Invalidation", () => {
       { wrapper: WebFeatureFlagProvider }
     );
 
-    // Mounting alone must not clear, so the assertion below is attributable to
-    // the org change and not to the second render.
     expect(mockQueryClientClear).not.toHaveBeenCalled();
 
-    // ISS-7344: this is the remount that used to reset the in-component ref,
-    // making the org-b mount look like a first load and skip the clear while
-    // the module-singleton cache still held org A's rows.
     unmount();
     mockUseOrganization.mockReturnValue({
       organization: createMockOrganization({ id: "org-b", slug: "org-b" }),
@@ -366,7 +306,6 @@ describe("GlobalSidebar - Cache Invalidation", () => {
       { wrapper: WebFeatureFlagProvider }
     );
 
-    // Initial render with org-123
     mockUseOrganization.mockReturnValue({
       organization: createMockOrganization({ id: "org-123", name: "Original" }),
       isLoaded: true,
@@ -378,7 +317,6 @@ describe("GlobalSidebar - Cache Invalidation", () => {
       </GlobalSidebar>
     );
 
-    // Update name but keep same ID
     mockUseOrganization.mockReturnValue({
       organization: createMockOrganization({
         id: "org-123",
@@ -393,7 +331,6 @@ describe("GlobalSidebar - Cache Invalidation", () => {
       </GlobalSidebar>
     );
 
-    // Cache should not be cleared (same org ID)
     expect(mockQueryClientClear).not.toHaveBeenCalled();
   });
 });
@@ -405,8 +342,6 @@ describe("GlobalSidebar - Cross-org nav hrefs (ISS-6567)", () => {
   });
 
   test("builds nav hrefs from the active org, not a foreign URL slug", () => {
-    // The gated state: the URL names an org the user is not a member of, while
-    // every id in the sidebar comes from hooks scoped to the active org.
     mockUseParams.mockReturnValue({ orgSlug: "craft-five" });
     mockUseOrganization.mockReturnValue({
       organization: createMockOrganization({ slug: "closedloop-ai" }),
@@ -424,8 +359,6 @@ describe("GlobalSidebar - Cross-org nav hrefs (ISS-6567)", () => {
       anchorEl.getAttribute("href")
     );
 
-    // Positive siblings: without these, "nothing names craft-five" would be
-    // satisfied by a sidebar that rendered no links at all.
     expect(hrefs.length).toBeGreaterThan(0);
     expect(hrefs.some((href) => href?.startsWith("/closedloop-ai/"))).toBe(
       true
@@ -434,10 +367,6 @@ describe("GlobalSidebar - Cross-org nav hrefs (ISS-6567)", () => {
   });
 
   test("renders no nav hrefs at all until the active org resolves", () => {
-    // ISS-7344: the window with no concrete org. Every nav url interpolates the
-    // slug, so an empty one yields `//my-tasks` — protocol-relative, which the
-    // browser reads as the HOST `my-tasks` and navigates off-site. The rows stay
-    // on screen and inert instead of linking anywhere.
     mockUseParams.mockReturnValue({ orgSlug: "craft-five" });
     mockUseOrganization.mockReturnValue({
       organization: null,
@@ -458,8 +387,7 @@ describe("GlobalSidebar - Cross-org nav hrefs (ISS-6567)", () => {
     expect(hrefs).toEqual([]);
     expect(hrefs.filter((href) => href?.startsWith("//"))).toEqual([]);
     expect(hrefs.filter((href) => href?.includes("craft-five"))).toEqual([]);
-    // The rows themselves are still painted — this holds the links, not the nav.
-    expect(screen.getByText("My Tasks")).toBeInTheDocument();
+    expect(screen.getByText(MY_ARTIFACTS_NAV_LABEL)).toBeInTheDocument();
   });
 });
 
@@ -497,13 +425,6 @@ describe("GlobalSidebar - Feature Flag Hydration", () => {
   });
 
   test("persists Labs state under the moved section's own key", async () => {
-    // ISS-10244 retired `nav-labs-move`, so the container being ON now selects
-    // the Labs-MOVED shape outright rather than one of two rollout positions.
-    // That shape deliberately persists under its own key (ISS-8759), so a
-    // collapse recorded against the pre-move section can never be inherited by
-    // a section holding a different set of rows. The key is imported from
-    // `sidebar.tsx` rather than restated here, so a rename cannot leave this
-    // asserting a string nothing writes.
     mockUseFeatureFlag.mockImplementation(onlyLabsContainerEnabled);
 
     render(
@@ -538,8 +459,6 @@ describe("GlobalSidebar - Feature Flag Hydration", () => {
       "href",
       "/test-org/sessions"
     );
-    // FEA-3983/3970: Agent Monitoring was removed (superseded by the Dashboard),
-    // so the sidebar no longer lists it.
     expect(queryByRole("link", { name: "Agent Monitoring" })).toBeNull();
     expect(
       document.querySelector('a[href="/test-org/agent-sessions/dashboard"]')
@@ -560,10 +479,6 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // All other artifact flags off; Agents and its Packs Labs link carry no
-    // per-item flag (FEA-3994) so these assertions isolate the Agents-related
-    // nav items. ISS-5037: the Labs CONTAINER flag is opened so the Packs link
-    // is reachable at all — with it closed there is no Labs section to assert on.
     mockUseFeatureFlag.mockImplementation(onlyLabsContainerEnabled);
   });
 
@@ -584,74 +499,6 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
     expect(queryByRole("link", { name: "Agent Insights" })).toBeNull();
   });
 
-  test("shows the Packs link for a non-admin member", () => {
-    mockUseOrganization.mockReturnValue({
-      organization: createMockOrganization(),
-      membership: { role: "org:member" },
-      isLoaded: true,
-    });
-
-    const { getByRole } = render(
-      <GlobalSidebar>
-        <div>Content</div>
-      </GlobalSidebar>,
-      { wrapper: WebFeatureFlagProvider }
-    );
-
-    expect(getByRole("link", { name: PACKS_NAV_TITLE })).toHaveAttribute(
-      "href",
-      "/test-org/packs"
-    );
-  });
-
-  test("shows the Packs link for an org admin", () => {
-    mockUseOrganization.mockReturnValue({
-      organization: createMockOrganization(),
-      membership: { role: "org:admin" },
-      isLoaded: true,
-    });
-
-    const { getByRole } = render(
-      <GlobalSidebar>
-        <div>Content</div>
-      </GlobalSidebar>,
-      { wrapper: WebFeatureFlagProvider }
-    );
-
-    expect(getByRole("link", { name: PACKS_NAV_TITLE })).toHaveAttribute(
-      "href",
-      "/test-org/packs"
-    );
-  });
-
-  test("shows the Packs link with every per-item flag off (no item flag, FEA-3994)", () => {
-    // ISS-5037: only the Labs container flag is on. Packs still has no per-item
-    // flag of its own, so this remains the always-on assertion FEA-3994 wanted —
-    // it just now runs inside an opened container.
-    mockUseFeatureFlag.mockImplementation(onlyLabsContainerEnabled);
-    mockUseOrganization.mockReturnValue({
-      organization: createMockOrganization(),
-      membership: { role: "org:admin" },
-      isLoaded: true,
-    });
-
-    const { getByRole, queryByRole } = render(
-      <GlobalSidebar>
-        <div>Content</div>
-      </GlobalSidebar>,
-      { wrapper: WebFeatureFlagProvider }
-    );
-
-    expect(getByRole("link", { name: PACKS_NAV_TITLE })).toHaveAttribute(
-      "href",
-      "/test-org/packs"
-    );
-    expect(queryByRole("link", { name: "Agent Insights" })).toBeNull();
-  });
-
-  // ISS-5037 (ISS-4779 closed-by-default): the Labs CONTAINER gate. Driven with
-  // every per-item flag ON, so a pass cannot come from the items being gated —
-  // the container is the only thing that can remove the whole section.
   test("renders no Labs section at all when the Labs container flag is off", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, flag !== ENABLE_LABS_NAV_SECTION_FEATURE_FLAG_KEY)
@@ -669,13 +516,8 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
       { wrapper: WebFeatureFlagProvider }
     );
 
-    // No header, no items, no empty collapsed shell.
     expect(queryByText(LABS_SECTION_TITLE)).toBeNull();
     expect(queryByRole("link", { name: INSIGHTS_NAV_TITLE })).toBeNull();
-    expect(queryByRole("link", { name: JUDGES_NAV_TITLE })).toBeNull();
-    expect(queryByRole("link", { name: PACKS_NAV_TITLE })).toBeNull();
-    // The rest of the sidebar is untouched — the gate removed one section, it
-    // did not break the nav.
     expect(queryByRole("link", { name: "Sessions" })).not.toBeNull();
   });
 
@@ -701,14 +543,8 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
       "href",
       "/test-org/insights"
     );
-    expect(getByRole("link", { name: PACKS_NAV_TITLE })).toHaveAttribute(
-      "href",
-      "/test-org/packs"
-    );
   });
 
-  // Lost work and TokenOps waste each answer to their own key, so opening one
-  // inside an open Labs container must not open the other.
   test.each([
     {
       openKey: LOST_WORK_NAV_FEATURE_FLAG_KEY,
@@ -721,6 +557,12 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
       shown: "TokenOps waste",
       hidden: "Lost work",
       href: "/test-org/insights/tokenops-waste",
+    },
+    {
+      openKey: TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY,
+      shown: "Token capitalization",
+      hidden: "TokenOps waste",
+      href: "/test-org/insights/token-capitalization",
     },
   ])(
     "renders only $shown when only its own key is on inside the Labs container",
@@ -757,25 +599,22 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
       isLoaded: true,
     });
 
-    const { getByRole, queryByRole } = render(
+    const { getByText, queryByRole } = render(
       <GlobalSidebar>
         <div>Content</div>
       </GlobalSidebar>,
       { wrapper: WebFeatureFlagProvider }
     );
 
-    // Packs carries no per-item key, so it proves the container is open.
-    expect(getByRole("link", { name: PACKS_NAV_TITLE })).toBeInTheDocument();
+    expect(getByText(LABS_SECTION_TITLE)).toBeInTheDocument();
     expect(queryByRole("link", { name: "Lost work" })).toBeNull();
+    expect(queryByRole("link", { name: "Token capitalization" })).toBeNull();
     expect(queryByRole("link", { name: "TokenOps waste" })).toBeNull();
   });
 
-  // ISS-5037: the container must COMPOSE with the per-item flags, not shadow
-  // them — an item whose own flag is off stays hidden even inside an open
-  // container, and its persisted value is not touched by the container.
   test("keeps per-item Labs flags authoritative inside an open container", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
-      flagResult(flag, flag !== "the-one-flag")
+      flagResult(flag, flag !== INSIGHTS_FEATURE_FLAG_KEY)
     );
     mockUseOrganization.mockReturnValue({
       organization: createMockOrganization(),
@@ -791,14 +630,11 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
     );
 
     expect(getByText(LABS_SECTION_TITLE)).toBeInTheDocument();
-    expect(getByRole("link", { name: INSIGHTS_NAV_TITLE })).toBeInTheDocument();
-    // Judges' own flag is off, so it stays hidden inside the open container.
-    expect(queryByRole("link", { name: JUDGES_NAV_TITLE })).toBeNull();
+    expect(getByRole("link", { name: "Lost work" })).toBeInTheDocument();
+    expect(queryByRole("link", { name: INSIGHTS_NAV_TITLE })).toBeNull();
   });
 
   test("no longer renders the retired Loops Labs link (ISS-4477)", () => {
-    // Loops is removed from nav & UI: the sidebar must not render a Loops
-    // destination in the Labs section under any flag configuration.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, true)
     );
@@ -822,7 +658,6 @@ describe("GlobalSidebar - Agents nav (insights + admin catalog)", () => {
 describe("GlobalSidebar - Artifacts section flag gating", () => {
   afterEach(() => {
     cleanup();
-    // Restore the default (all flags enabled) so other suites are unaffected.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, true)
     );
@@ -840,9 +675,6 @@ describe("GlobalSidebar - Artifacts section flag gating", () => {
   });
 
   test("keeps the Artifacts section rendered for the always-on items even when every flag is off", () => {
-    // As of FEA-4155 Branches/Sessions are always-on (no flag), so the
-    // Artifacts section never fully empties. Documents, Issues and Agents are
-    // each gated by their own key.
     mockUseFeatureFlag.mockImplementation((flag: string) =>
       flagResult(flag, false)
     );
@@ -859,21 +691,22 @@ describe("GlobalSidebar - Artifacts section flag gating", () => {
     expect(getByText("Sessions")).not.toBeNull();
     expect(
       queryByText(primaryNavTitle(ShellNavigationRouteId.Documents))
-    ).toBeNull();
+    ).not.toBeNull();
     expect(
       queryByText(primaryNavTitle(ShellNavigationRouteId.Issues))
-    ).toBeNull();
+    ).not.toBeNull();
     expect(
       queryByText(primaryNavTitle(ShellNavigationRouteId.Agents))
     ).toBeNull();
   });
 
-  test("renders Agents in the Artifacts section when its flag is ON", () => {
-    // The positive sibling for the `queryByText("Agents")` null above: without
-    // it, that assertion would keep passing if the row were deleted outright
-    // rather than gated.
+  test("renders Agents when its flag is ON", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
-      flagResult(flag, flag === AGENTS_NAV_FEATURE_FLAG_KEY)
+      flagResult(
+        flag,
+        flag === AGENTS_NAV_FEATURE_FLAG_KEY ||
+          flag === ENABLE_LABS_NAV_SECTION_FEATURE_FLAG_KEY
+      )
     );
 
     const { getByText } = render(
@@ -886,25 +719,49 @@ describe("GlobalSidebar - Artifacts section flag gating", () => {
     expect(getByText("Agents")).not.toBeNull();
   });
 
-  test("hides only the still-gated Issues item when its flag is off (FEA-4155)", () => {
+  test("highlights Issues for an issue detail with no flag assignment", () => {
+    sidebarHarness.pathname = "/test-org/documents/ISS-81";
     mockUseFeatureFlag.mockImplementation((flag: string) =>
-      flagResult(flag, flag !== ArtifactFlag.Issues)
+      flagResult(flag, false)
     );
 
-    const { queryByText } = render(
+    render(
       <GlobalSidebar>
         <div>Content</div>
       </GlobalSidebar>,
       { wrapper: WebFeatureFlagProvider }
     );
 
-    expect(queryByText("Artifacts")).not.toBeNull();
-    // FEA-4155: Branches/Sessions are always-on regardless of flag state.
-    expect(queryByText("Branches")).not.toBeNull();
-    expect(queryByText("Sessions")).not.toBeNull();
     expect(
-      queryByText(primaryNavTitle(ShellNavigationRouteId.Issues))
-    ).toBeNull();
+      screen.getByRole("link", {
+        name: primaryNavTitle(ShellNavigationRouteId.Issues),
+      })
+    ).toHaveAttribute("data-active", "true");
+  });
+
+  test("ISS-14520: lights no nav row for an issue opened from a project", () => {
+    const href = withProjectNavOrigin("/test-org/documents/ISS-81", {
+      teamId: "team-1",
+      projectId: "project-1",
+    });
+    sidebarHarness.pathname = "/test-org/documents/ISS-81";
+    sidebarHarness.searchParams = new URLSearchParams(href.split("?")[1]);
+    mockUseFeatureFlag.mockImplementation((flag: string) =>
+      flagResult(flag, false)
+    );
+
+    render(
+      <GlobalSidebar>
+        <div>Content</div>
+      </GlobalSidebar>,
+      { wrapper: WebFeatureFlagProvider }
+    );
+
+    expect(
+      screen.getByRole("link", {
+        name: primaryNavTitle(ShellNavigationRouteId.Issues),
+      })
+    ).toHaveAttribute("data-active", "false");
   });
 
   test("offers no Routines link even with every flag ON (PRD-797 AC-001.1)", () => {
@@ -926,12 +783,12 @@ describe("GlobalSidebar - Artifacts section flag gating", () => {
     ).toEqual([]);
   });
 
-  test("renders the Documents nav item behind its own flag, independent of Issues", () => {
+  test("renders the Documents and Issues nav items without flag assignments", () => {
     mockUseFeatureFlag.mockImplementation((flag: string) =>
-      flagResult(flag, flag === ArtifactFlag.Documents)
+      flagResult(flag, false)
     );
 
-    const { getByRole, queryByText } = render(
+    const { getByRole } = render(
       <GlobalSidebar>
         <div>Content</div>
       </GlobalSidebar>,
@@ -944,7 +801,41 @@ describe("GlobalSidebar - Artifacts section flag gating", () => {
       })
     ).toHaveAttribute("href", "/test-org/documents");
     expect(
-      queryByText(primaryNavTitle(ShellNavigationRouteId.Issues))
-    ).toBeNull();
+      getByRole("link", {
+        name: primaryNavTitle(ShellNavigationRouteId.Issues),
+      })
+    ).toHaveAttribute("href", "/test-org/issues");
+  });
+});
+
+describe("GlobalSidebar - shell inset under a modal (ISS-14573)", () => {
+  afterEach(cleanup);
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUseOrganization.mockReturnValue({
+      organization: createMockOrganization(),
+      isLoaded: true,
+    });
+  });
+
+  test("a page that hides the shell inset takes the main landmark out of the accessibility tree", async () => {
+    function HidingPage() {
+      useHideShellInset(true);
+      return <div>Content</div>;
+    }
+    render(
+      <GlobalSidebar>
+        <HidingPage />
+      </GlobalSidebar>,
+      { wrapper: WebFeatureFlagProvider }
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("main")).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("main", { hidden: true })).toHaveAttribute(
+      "aria-hidden",
+      "true"
+    );
   });
 });

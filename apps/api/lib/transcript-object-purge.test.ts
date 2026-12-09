@@ -1,9 +1,3 @@
-/**
- * This helper runs AFTER the rows carrying the storage keys have been deleted,
- * so a throw would roll a caller back over data that is already gone. Never
- * throwing, and logging the orphaned keys when S3 fails, is the whole contract.
- */
-
 import { deleteTranscriptObjects } from "@repo/aws/transcript-storage";
 import { log } from "@repo/observability/log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -118,10 +112,6 @@ describe("deferred @repo/aws/transcript-storage import", () => {
       return { deleteTranscriptObjects: vi.fn() };
     });
 
-    // An eager top-level import would evaluate `@repo/aws/transcript-storage`
-    // — and with it the `import "server-only"` it begins with — right here,
-    // breaking every non-Next consumer of this helper's importers (the desktop
-    // gateway socket server, the `server:import-smoke` script).
     const isolated = await import("./transcript-object-purge");
     expect(evaluateAwsModule).not.toHaveBeenCalled();
 
@@ -146,19 +136,12 @@ describe("deferred @repo/aws/transcript-storage import", () => {
 
     const { log: isolatedLog } = await import("@repo/observability/log");
     const isolated = await import("./transcript-object-purge");
-    // The hoisted `vi.mock` factory result survives `vi.resetModules()`, so the
-    // call count still carries the preceding describe block's failures.
     vi.mocked(isolatedLog.error).mockReset();
 
     await expect(
       isolated.purgeTranscriptObjectsBestEffort(KEYS, MESSAGE, CONTEXT)
     ).resolves.toBeUndefined();
 
-    // Not throwing is only half the contract. The rows that carried these keys
-    // are already deleted, so if the S3 client never even loads, the keys have
-    // to reach the log or the objects are orphaned with nothing pointing at
-    // them. A failure BEFORE `deleteTranscriptObjects` exists must log the same
-    // payload as a failure inside it.
     expect(isolatedLog.error).toHaveBeenCalledTimes(1);
     expect(isolatedLog.error).toHaveBeenCalledWith(
       MESSAGE,
@@ -166,9 +149,6 @@ describe("deferred @repo/aws/transcript-storage import", () => {
         ...CONTEXT,
         objectCount: KEYS.length,
         objectStorageKeys: KEYS,
-        // Vitest substitutes its own wrapper text for a mock factory's thrown
-        // message, so only this field's presence is pinned — asserting the
-        // string would pin harness internals. The keys above are the contract.
         error: expect.any(String),
       })
     );

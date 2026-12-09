@@ -1,13 +1,3 @@
-/**
- * @file import-session-created-at.test.ts
- * @description ISS-12251 (PLN-2176 T-6.4): the import writes
- * `sessions.created_at = ISO(fileCreatedAt ?? startedAt)` on INSERT. On
- * re-import a birth time fills a NULL or lowers the stored value, the startedAt
- * fallback only fills a NULL, and a `created_at`-only change leaves
- * `updated_at` alone (it is the record-mutation clock); the live-hook and Codex OTel row creators leave it NULL for a later
- * import to fill. Drives the real importer, lifecycle and OTel writer against a
- * migrated store and asserts the persisted row.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import type { NormalizedSession } from "../src/main/collectors/types.js";
@@ -29,11 +19,9 @@ const ENDED_AT = "2026-08-12T11:30:00.000Z";
 const FILE_CREATED_AT = "2026-08-10T09:15:00.000Z";
 const EARLIER_FILE_CREATED_AT = "2026-08-01T08:00:00.000Z";
 const LATER_FILE_CREATED_AT = "2026-08-11T10:00:00.000Z";
-/** A birth time after STARTED_AT, as for a transcript copied mid-session. */
 const COPIED_FILE_CREATED_AT = "2026-08-12T11:45:00.000Z";
 const ORIGINAL_NAME = "Original session";
 const RENAMED_NAME = "Renamed session";
-/** Well before the recent-activity window of NOW, so imports are terminal. */
 const OLD_FILE_MTIME_MS = Date.parse("2026-08-11T00:00:00.000Z");
 
 type CreatedAtRow = { created_at: string | null; updated_at: string | null };
@@ -42,9 +30,7 @@ function importerFor(prisma: OpenTestPrisma["prisma"]) {
   return createSqliteImporter(prisma, createSqliteTokenUsageStore(prisma), {
     detectBillingMode: () => "metered_api",
     now: () => NOW,
-    log: () => {
-      // discarded: no case asserts on import log output
-    },
+    log: () => {},
   });
 }
 
@@ -123,8 +109,6 @@ describe("ISS-12251: import INSERT binds created_at", () => {
     });
   });
 
-  // The importer refuses a session with no startedAt at all, so the reachable
-  // "neither" case is a startedAt that is not an instant.
   test("as NULL when neither a birth time nor a usable startedAt exists", async () => {
     await withStore(async (h) => {
       await importerFor(h.prisma).importSession(

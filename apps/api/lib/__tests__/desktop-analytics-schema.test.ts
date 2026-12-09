@@ -24,7 +24,6 @@ import {
 } from "../desktop-analytics-schema";
 
 describe("parseDesktopAnalyticsPayload", () => {
-  // ISS-10503 (PRD-736 D5, decision #12): the envelope distinct id.
   it("round-trips a well-formed v4 distinct id and preserves omission when absent", () => {
     const distinctId = "22222222-2222-4222-8222-222222222222";
     const withId = parseDesktopAnalyticsPayload({
@@ -45,7 +44,6 @@ describe("parseDesktopAnalyticsPayload", () => {
     });
     expect(withoutId.ok).toBe(true);
     if (withoutId.ok) {
-      // Omission preserved: the key must not exist at all (never null).
       expect("distinctId" in withoutId.payload).toBe(false);
     }
   });
@@ -53,9 +51,7 @@ describe("parseDesktopAnalyticsPayload", () => {
   it("rejects a distinct id that is not a well-formed v4 UUID", () => {
     for (const distinctId of [
       "not-a-uuid",
-      // Well-formed UUID, wrong version nibble — v4 is the injection control.
       "11111111-1111-1111-8111-111111111111",
-      // Wrong variant nibble.
       "11111111-1111-4111-c111-111111111111",
       "",
     ]) {
@@ -112,6 +108,40 @@ describe("parseDesktopAnalyticsPayload", () => {
         occurredAt: "2026-09-01T00:00:00.000Z",
         properties: {
           component: "branch_detail_page",
+          surface: "desktop",
+        },
+      },
+    });
+  });
+
+  // ISS-14491 AC-8: web and Desktop stopped emitting this event when
+  // gridview-adoption retired; installed Desktop builds still send it, so the
+  // server keeps accepting and normalizing it (Compatibility Guardrail).
+  it("ISS-14491 AC-8 still accepts and normalizes the rollout decision an installed Desktop build sends", () => {
+    const result = parseDesktopAnalyticsPayload({
+      event: "gridview_rollout_decision",
+      occurredAt: "2026-11-19T00:00:00.000Z",
+      properties: {
+        component: "branches_list_surface_v2",
+        duration_ms: 42,
+        outcome: "enabled",
+        reason: "render_settled",
+        row_count: 3,
+        surface: "web",
+      },
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      payload: {
+        event: "gridview_rollout_decision",
+        occurredAt: "2026-11-19T00:00:00.000Z",
+        properties: {
+          component: "branches_list_surface_v2",
+          duration_ms: 42,
+          outcome: "enabled",
+          reason: "render_settled",
+          row_count: 3,
           surface: "desktop",
         },
       },
@@ -468,11 +498,6 @@ describe("parseDesktopAnalyticsPayload", () => {
     });
   });
 
-  // ISS-10913. THIS is the side that has to reach prod before the emitter in
-  // #7793 — an API that predates the array declaration runs `account_mode`
-  // through the SCALAR schema, the array fails, and the transform `z.NEVER`s
-  // the WHOLE event, `account_provider` included. Without a case here nothing
-  // tells you when the thing #7793 is waiting on regresses (tamsinb on #7815).
   it("accepts account_mode as an array on the account completion, beside account_provider (ISS-10913)", () => {
     const result = parseDesktopAnalyticsPayload({
       event: OnboardingAnalyticsEvent.StepCompleted,
@@ -509,20 +534,6 @@ describe("parseDesktopAnalyticsPayload", () => {
   });
 
   it("refuses a SCALAR account_mode, and takes the whole event with it (ISS-10913)", () => {
-    // The reverse skew: the array schema is a strict `z.array`, so a scalar is
-    // refused — and the refusal is WHOLE-EVENT, which is what makes the
-    // declaration's ordering load-bearing rather than cosmetic.
-    //
-    // No installed build sends this. Nothing has ever emitted `account_mode`
-    // in any shape, which is exactly why this declaration is safe to land
-    // alone — so the only way a scalar reaches here is a FUTURE emitter bug,
-    // and this is what makes that bug loud instead of silent (tamsinb).
-    //
-    // The reason reads `property_string_too_long`, not an array-shaped one,
-    // because `desktopAnalyticsPropertyValueReason` branches on the VALUE's
-    // type and the value here is a string. Pinned as-is rather than "fixed":
-    // these reason strings are the wire contract, and the label is not what
-    // this case is about — the refusal is.
     expect(
       parseDesktopAnalyticsPayload({
         event: OnboardingAnalyticsEvent.StepCompleted,
@@ -537,7 +548,6 @@ describe("parseDesktopAnalyticsPayload", () => {
   });
 
   it("rejects arrays outside the array keys, non-string elements, and over-cap arrays", () => {
-    // An array on a primitive-valued key is refused, not coerced.
     expect(
       parseDesktopAnalyticsPayload({
         event: OnboardingAnalyticsEvent.StepCompleted,

@@ -1,12 +1,3 @@
-/**
- * ISS-11283: branch coverage for the `AgentComponentSyncLane` drained-cursor
- * path when the compute target switches mid-tick. A superseded run must not
- * charge (or clear) the environmental clock: the dead-letter recovery send that
- * throws or reports a lane failure after the switch leaves the lane NOT
- * deferred, and a drained tick that sees the switch leaves an open run open.
- * Store, cursor, and loader are real (see the lane-local harness); only the
- * transport is faked.
- */
 import { SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentSyncSendResult } from "../src/main/agent-sync/agent-component-sync-dead-letter.js";
@@ -46,10 +37,6 @@ afterEach(async () => {
   await opened.close();
 });
 
-/**
- * A lane whose cursor is drained past a seeded dead letter, so the only send it
- * makes is the recovery re-attempt of `dl-1`.
- */
 async function drainedLaneWithDueDeadLetter(
   send: (switchTarget: () => void) => Promise<ComponentSyncSendResult>
 ): Promise<{ harness: LaneHarness; setTarget: (t: string) => void }> {

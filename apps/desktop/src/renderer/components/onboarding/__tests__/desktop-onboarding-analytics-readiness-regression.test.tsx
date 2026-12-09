@@ -19,6 +19,7 @@
  * composed here so the boundary holds on this path too.
  */
 
+import "@repo/typescript-config/vitest-jsdom-setup";
 import { OnboardingAnalyticsDropReason } from "@closedloop-ai/telemetry-contract/app";
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import {
@@ -138,7 +139,6 @@ const T_GAP_ONE_CLOSED = T_ORG_CREATED + 45_000;
 const T_SYNC_SAVED = T_GAP_ONE_CLOSED + 30_000;
 const T_GAP_TWO_CLOSED = T_SYNC_SAVED + 45_000;
 
-/** The four events the incident flow never delivered, in emission order. */
 const FORMERLY_MISSING = [
   `${Event.StepCompleted}:${Phase.CreateOrganization}`,
   `${Event.StepViewed}:${Phase.SyncPolicy}`,
@@ -156,7 +156,6 @@ let main: MainProcess | null = null;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // Date only: the takeover's own scheduling stays on the real clock.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T_FLOW_START);
   stubLocalStorage();
@@ -183,8 +182,6 @@ describe("ISS-12423: onboarding analytics across both readiness gaps", () => {
     const side = startMainProcess();
     const { flowId } = await startTakeoverAtCreateOrganization(side);
 
-    // Gap 1: the organization exists and the session is authenticated, but
-    // the socket has not resolved the new organization's compute target.
     await createOrganization();
     await waitForAccepted(side, `${Event.StepViewed}:${Phase.SyncPolicy}`);
     side.router.refreshAnalyticsReadiness();
@@ -200,8 +197,6 @@ describe("ISS-12423: onboarding analytics across both readiness gaps", () => {
       expect.arrayContaining(FORMERLY_MISSING.slice(0, 2))
     );
 
-    // Full transcripts while connected: the policy applies and the socket
-    // stays up. Gap 2 opens only AFTER the save, so the save is not its cause.
     vi.setSystemTime(T_SYNC_SAVED);
     side.dropTargetAfterNextConsentSave();
     const beforeGapTwo = delivered(side, flowId).length;
@@ -224,8 +219,6 @@ describe("ISS-12423: onboarding analytics across both readiness gaps", () => {
     const settled = delivered(side, flowId);
     expect(settled).toEqual(funnel(side.accepted, flowId));
 
-    // A remount on the persisted invite_team run and another readiness signal
-    // must neither emit nor send anything more.
     const acceptedBeforeRemount = side.accepted.length;
     cleanup();
     stubDesktopTakeoverBridge(AUTHENTICATED, {
@@ -241,9 +234,6 @@ describe("ISS-12423: onboarding analytics across both readiness gaps", () => {
     expect(side.accepted).toHaveLength(acceptedBeforeRemount);
     expect(delivered(side, flowId)).toEqual(settled);
 
-    // Each formerly missing event arrives exactly once, with the flow_id and
-    // occurrence time of its capture, not of its delivery, in a reconstructable
-    // order. Filtering rather than `find` keeps a duplicate send visible.
     const firsts = settled.filter((event) =>
       FORMERLY_MISSING.includes(keyOf(event))
     );
@@ -294,12 +284,6 @@ describe("ISS-12423: onboarding analytics across both readiness gaps", () => {
   });
 });
 
-/**
- * A first user whose flow began at Welcome, parked on organization creation
- * while main exchanges the new session. Main authenticates the new
- * organization's session and pushes it before the bridge call returns
- * (`DesktopBootstrapSession.createOrganization` → `applyTokens`).
- */
 async function startTakeoverAtCreateOrganization(side: MainProcess) {
   const session = startOnboardingFlowSession(T_FLOW_START);
   seedLocalRunOnCreateOrganization();
@@ -334,12 +318,9 @@ async function createOrganization() {
   });
   fireEvent.click(screen.getByRole("button", { name: "Create organization" }));
   await screen.findByRole("dialog", { name: SYNC_HEADING });
-  // The guest run's server handoff captures at its own acceptance, before it
-  // posts; waiting for the post keeps every gap-1 capture ahead of readiness.
   await waitFor(() => expect(mocks.apiPost).toHaveBeenCalledOnce());
 }
 
-/** Choose Full transcripts over the Metadata level main reports, then continue. */
 async function continueFromSyncPolicy() {
   fireEvent.click(await screen.findByRole("radio", { name: FULL_OPTION }));
   await waitFor(() =>
@@ -355,7 +336,6 @@ async function waitForAccepted(side: MainProcess, key: string) {
   await waitFor(() => expect(keys(side.accepted)).toContain(key));
 }
 
-/** The flow's events that reached the authenticated lane, as sent. */
 function delivered(
   side: MainProcess,
   flowId: string
@@ -370,7 +350,6 @@ function delivered(
   );
 }
 
-/** The flow's own events, in the order `Observability` accepted them. */
 function funnel(
   events: DesktopAnalyticsLaneEvent[],
   flowId: string
@@ -388,16 +367,11 @@ function keyOf(event: DesktopAnalyticsLaneEvent): string {
   return `${event.event}:${String(event.properties?.[Property.Step])}`;
 }
 
-/** The main process for one case, registered for `afterEach` disposal. */
 function startMainProcess(): MainProcess {
   main = composeMainProcess();
   return main;
 }
 
-/**
- * A readiness signal, then a repeat of it. Returns the request count after
- * each, so a case can hold the repeat to sending nothing more.
- */
 async function signalReadinessTwice(side: MainProcess) {
   side.router.refreshAnalyticsReadiness();
   await side.router.flushAnalytics(FLUSH);

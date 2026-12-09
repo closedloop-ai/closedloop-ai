@@ -1,9 +1,3 @@
-/**
- * ISS-12552: a token event's agent owner is correctable
- * evidence, not identity. A later slice that re-attributes a stored token
- * event to another agent must commit, and the operation evidence it carries
- * must persist in that same slice transaction.
- */
 import { Harness } from "@repo/api/src/types/agent-component";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -39,8 +33,6 @@ vi.mock("@repo/observability/telemetry/metrics", async (importOriginal) => ({
   >()),
   emitTelemetryMetric,
 }));
-// ISS-12552: owner correction runs while the sync request read the
-// organization's flag as on; these cases call the batch directly.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({

@@ -156,9 +156,6 @@ describe("resolveFriendlyError technical details", () => {
 });
 
 describe("resolveFriendlyError template variables", () => {
-  // Pins current behavior; looks odd because getTemplateVariables reads
-  // action/branch/exitCode/etc. from details, but no template contains a
-  // {placeholder}, so those values never reach the rendered copy.
   it("renders the same copy whether or not variable details are present", () => {
     const plain = resolveFriendlyError({ code: LoopErrorCode.GitCloneFailed });
     const withVariables = resolveFriendlyError({

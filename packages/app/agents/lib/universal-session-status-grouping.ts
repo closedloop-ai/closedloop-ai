@@ -13,7 +13,6 @@ export type UniversalSessionStatusBand = {
   value?: string;
 };
 
-/** Partitions Session rows by the canonical facet the champion actually renders. */
 export function buildUniversalSessionStatusBands(
   rows: readonly SessionTableRow[]
 ): UniversalSessionStatusBand[] {

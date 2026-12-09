@@ -21,22 +21,6 @@ import {
   seedUser,
 } from "./search-document-migration-fixtures";
 
-/**
- * ISS-9938: what the `search_document.status` sync triggers actually do,
- * against real Postgres, with the migration applied.
- *
- * The sibling `iss9938-search-document-status-sync-migration.test.ts` pins the
- * DDL text. That proves the migration SAYS the right thing; this proves
- * Postgres DOES it — the per-key scoping, the DOCUMENT gate and the
- * transactional rollback are all behaviors a text pin cannot observe.
- *
- * Projection rows are keyed with `SearchEntityType` rather than a literal, so a
- * drift between the trigger's SQL literal and the constant the app writes
- * turns the first case red: the trigger would match no row.
- *
- * Every case runs inside a transaction that is rolled back, so nothing
- * persists.
- */
 const DATABASE_URL = process.env.DATABASE_URL;
 
 describe.skipIf(!DATABASE_URL)(
@@ -78,8 +62,6 @@ describe.skipIf(!DATABASE_URL)(
 
       const after = await readProjection(client, row);
       expect(after.status).toBe(IssueStatus.Done);
-      // Left alone by design (PLN-2065 §8); the migration header names the
-      // reads that costs.
       expect(after.updatedAt).toEqual(before.updatedAt);
     });
 
@@ -109,15 +91,11 @@ describe.skipIf(!DATABASE_URL)(
         entityId: siblingId,
         status: IssueStatus.InProgress,
       });
-      // Same entity id, different entity_type: only the entity_type term
-      // keeps the trigger off it.
       const otherTypeRow = await seedProjectionRow(client, organizationId, {
         entityType: SearchEntityType.Loop,
         entityId: documentId,
         status: IssueStatus.InProgress,
       });
-      // Same entity id and type, different organization: only the
-      // organization term keeps the trigger off it.
       const crossOrgRow = await seedProjectionRow(client, otherOrganizationId, {
         entityType: SearchEntityType.Document,
         entityId: documentId,
@@ -145,8 +123,6 @@ describe.skipIf(!DATABASE_URL)(
     });
 
     it("ignores a SESSION artifact's status write, even with a document row under its id", async () => {
-      // A document-typed row under the session's id is what makes this case
-      // prove the gate rather than the absence of a row to update.
       const organizationId = await seedOrganization(client);
       const sessionId = await seedArtifact(client, organizationId, {
         type: ArtifactType.SESSION,
@@ -204,8 +180,6 @@ describe.skipIf(!DATABASE_URL)(
     });
 
     it("does not rewrite a row that already holds the status", async () => {
-      // `ctid` moves on every UPDATE, including a same-value one, so an
-      // unchanged ctid is what proves no write happened.
       const organizationId = await seedOrganization(client);
       const documentId = await seedArtifact(client, organizationId, {
         type: ArtifactType.DOCUMENT,
@@ -221,7 +195,6 @@ describe.skipIf(!DATABASE_URL)(
       await setArtifactStatus(client, documentId, IssueStatus.InProgress);
       expect((await readProjection(client, row)).ctid).toBe(initial.ctid);
 
-      // The source moves to a value the mirror already holds.
       const aheadDocumentId = await seedArtifact(client, organizationId, {
         type: ArtifactType.DOCUMENT,
         status: IssueStatus.InProgress,
@@ -240,8 +213,6 @@ describe.skipIf(!DATABASE_URL)(
       expect(aheadAfter.ctid).toBe(aheadInitial.ctid);
     });
 
-    // ISS-12435 dropped the loop trigger with the Loops data step; a loop
-    // status write no longer touches its projection row.
     it("leaves a loop's projection row alone when the loop's status changes", async () => {
       const organizationId = await seedOrganization(client);
       const userId = await seedUser(client, organizationId);

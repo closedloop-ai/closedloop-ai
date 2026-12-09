@@ -4,18 +4,30 @@ import {
   BRANCH_LIST_COMPLETE_COHORT_PAGE_SIZE,
 } from "@repo/api/src/types/branch-list-work-budget";
 
-/** Actual request and row work consumed by one complete-cohort read. */
 export type CompleteBranchListWork = {
   peakRequestConcurrency: number;
   requestCount: number;
   rowCount: number;
 };
 
-/** Reads a complete cohort under the declared page-width and concurrency budgets. */
+/**
+ * Reads a complete cohort under the declared page-width and concurrency budgets.
+ * ISS-10386: every continuation echoes the first page's opaque `listSnapshot`,
+ * so the producer stamps every page's cohort envelope with one instant (rows
+ * and ordering stay per-request, ISS-15005); a producer that sends none
+ * leaves each continuation on its own instant, as before.
+ */
 export async function readCompleteBranchListPages(
-  fetchPage: (offset: number) => Promise<BranchListResponse>
+  fetchPage: (
+    offset: number,
+    listSnapshot: string | undefined
+  ) => Promise<BranchListResponse>
 ): Promise<{ pages: BranchListResponse[]; work: CompleteBranchListWork }> {
-  const firstPage = await fetchPage(0);
+  const firstPage = await fetchPage(0, undefined);
+  const listSnapshot =
+    typeof firstPage.listSnapshot === "string"
+      ? firstPage.listSnapshot
+      : undefined;
   const pageCount = remainingPageCount(firstPage);
   const pages = new Map<number, BranchListResponse>([[0, firstPage]]);
   let nextPageIndex = 1;
@@ -35,7 +47,8 @@ export async function readCompleteBranchListPages(
       peakRequestConcurrency = Math.max(peakRequestConcurrency, activeRequests);
       try {
         const page = await fetchPage(
-          pageIndex * BRANCH_LIST_COMPLETE_COHORT_PAGE_SIZE
+          pageIndex * BRANCH_LIST_COMPLETE_COHORT_PAGE_SIZE,
+          listSnapshot
         );
         assertCompleteBranchListPage(page, pageIndex, firstPage.total);
         pages.set(pageIndex, page);

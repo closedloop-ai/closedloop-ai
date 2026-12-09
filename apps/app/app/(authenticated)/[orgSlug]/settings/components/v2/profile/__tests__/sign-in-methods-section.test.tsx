@@ -89,8 +89,6 @@ describe("SignInMethodsSection rows", () => {
       connections: [connection({ status: SignInMethodStatus.Unverified })],
     });
 
-    // The identifier stays on the row: with two half-connected accounts,
-    // "Not finished" alone does not say which one this row is about.
     expect(screen.getByText("· octocat — not finished")).toBeInTheDocument();
     expect(screen.queryByText("· Connected")).not.toBeInTheDocument();
   });
@@ -135,8 +133,6 @@ describe("SignInMethodsSection rows", () => {
   });
 
   it("reports an unreconciled removal instead of an outright failure", () => {
-    // `destroy()` succeeded and only `reload()` failed. Saying "that failed"
-    // here would be wrong in the opposite direction from saying "disconnected".
     renderSection({
       connections: [connection()],
       state: { ...IDLE, unreconciled: true },
@@ -146,9 +142,6 @@ describe("SignInMethodsSection rows", () => {
   });
 
   it("keeps the Clerk reason when the refresh ALSO failed, rather than replacing it", () => {
-    // Retry can fail its re-create and then its refresh. Answering that with
-    // the removal sentence alone tells the user the opposite of the action they
-    // took and discards the only text naming what actually broke.
     renderSection({
       connections: [connection()],
       state: { ...IDLE, error: "network down", unreconciled: true },
@@ -243,10 +236,6 @@ describe("SignInMethodsSection actions", () => {
   });
 
   it("renders a provider named after an Object prototype member as plain text", async () => {
-    // `"constructor" in SIGN_IN_PROVIDER_LABEL` is TRUE, so an `in` guard here
-    // would hand `labelFor` the Object constructor to render. `"gitlab"`
-    // cannot catch that regression — it is absent under either form of the
-    // guard.
     const handlers = renderSection({
       connections: [
         connection({

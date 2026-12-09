@@ -9,31 +9,23 @@
  * append would paint a t=150 tool row below a t=200 prompt and mint a fresh
  * subagent card per page. So the union of prefix + pages goes through the SAME
  * two projectors the producers ran (`@repo/lib/sessions`), once, with the same
- * metadata, agents, token usage and — on the desktop, which attributes cost to
- * the prefix even under truncation — the same cost points
- * (`AgentSessionDetail.tokenEventCostPoints`). The result is what the producer
- * would have served had its read never hit the ceiling.
+ * metadata, agents and token usage. The result is what the producer would
+ * have served had its read never hit the ceiling.
+ *
+ * ISS-14591: cost is attributed only once the walk is exhausted. Until then a
+ * turn whose next item is still unread would price spend that belongs to rows
+ * not yet on screen (ISS-5075), so every turn waits for the whole stream.
  */
 
 import type {
   AgentSessionDetail,
   SyncedAgentSessionEvent,
+  TokenEventCostPoint,
   TurnItem,
 } from "@repo/api/src/types/agent-session";
+import type { TranscriptActorContext } from "@repo/app/shared/lib/session-trace/transcript-turn-items";
 import { projectAgentSessionTurnItemsFromEvents } from "@repo/lib/sessions/agent-session-detail-projection";
-import type { TranscriptActorContext } from "./transcript-turn-items";
 
-/**
- * The actor identity the producer stamped on the prefix rows, so the union's
- * rows coalesce with — not beside — them.
- *
- * `sessionId` differs by producer (the desktop stamps `externalSessionId`, the
- * cloud `artifactId`) and `session-trace-groups.ts` coalesces on it, so it is
- * read off the rows rather than guessed per surface. The human name likewise:
- * the desktop labels a local session's author with its own placeholder, which
- * must not flip to the panel's derivation the moment a page lands. Either
- * falls back to the caller's value when the prefix carries no such row.
- */
 export function resolveProjectedActorIdentity(
   turnItems: readonly TurnItem[] | undefined,
   fallback: { sessionId: string; humanName: string | null }
@@ -60,17 +52,11 @@ export function resolveProjectedActorIdentity(
   };
 }
 
-/**
- * Re-project prefix + pages as one stream.
- *
- * `eventsTruncated` is the caller's claim about the UNION, not the prefix: pass
- * `true` only while the last landed page still offers a `nextCursor`, and omit
- * it once the walk is exhausted, so a subagent's duration stops reading as cut
- * over a stream that is now whole.
- */
 export function buildTurnItemsFromEventUnion(input: {
   session: AgentSessionDetail;
   pageEvents: readonly SyncedAgentSessionEvent[];
+  /** Every landed page's `tokenEventCostBuckets`, in page order. */
+  pageTokenEventCostBuckets?: readonly TokenEventCostPoint[];
   context: TranscriptActorContext;
   eventsTruncated?: true;
 }): TurnItem[] {
@@ -89,9 +75,14 @@ export function buildTurnItemsFromEventUnion(input: {
     events,
     metadata: session.metadata,
     tokenUsageByModel: session.tokenUsageByModel,
-    ...(session.tokenEventCostPoints
-      ? { tokenEvents: session.tokenEventCostPoints }
-      : {}),
-    ...(eventsTruncated ? { eventsTruncated } : {}),
+    ...(eventsTruncated
+      ? { eventsTruncated }
+      : {
+          tokenEvents: [
+            ...(session.tokenEventCostPoints ?? []),
+            ...(session.tokenEventCostBuckets ?? []),
+            ...(input.pageTokenEventCostBuckets ?? []),
+          ],
+        }),
   });
 }

@@ -24,7 +24,6 @@ describe("resolveSetupGate (ISS-12363)", () => {
   });
 
   it("keeps holding a first user after the download until a policy is chosen", () => {
-    // The ticket's headline: downloading Desktop alone is not setup.
     const gate = resolveSetupGate({
       desktopAppDownloaded: true,
       membership: FIRST,
@@ -135,8 +134,6 @@ describe("isSetupGateStepOwed (ISS-12363, PR #8819 review)", () => {
   const SYNC = PendingOnboardingStep.ChooseSessionSync;
 
   it("owes the sync choice to a first user before the download is recorded", () => {
-    // The modal routes on this while the download write is still in flight,
-    // so `nextStep` still reads DownloadDesktop; the sync step is owed anyway.
     const gate = resolveSetupGate({
       desktopAppDownloaded: false,
       membership: FIRST,

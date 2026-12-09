@@ -5,6 +5,7 @@ import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-c
 import { ArtifactStatus as UniversalArtifactStatus } from "@repo/app/shared/components/artifact-status/artifact-status";
 import { artifactStatusReadOnlyReasonCopy } from "@repo/app/shared/components/artifact-status/artifact-status-editor";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
+import { nearEndOfList } from "@repo/app/shared/lib/list-near-end";
 import {
   Avatar,
   AvatarFallback,
@@ -88,6 +89,7 @@ type ArtifactStatusBoardProps = {
     status: ArtifactStatus,
     surface: ArtifactStatusEditSurface
   ) => void;
+  onCellNearEnd?: (cellId: string) => void;
 };
 
 const WHITESPACE_PATTERN = /\s+/;
@@ -281,6 +283,7 @@ export function ArtifactStatusBoard({
   onOpen,
   onOpenHref,
   onStatusChange,
+  onCellNearEnd,
 }: ArtifactStatusBoardProps) {
   const [dragOverCell, setDragOverCell] = useState<string | null>(null);
   const [draggedArtifactId, setDraggedArtifactId] = useState<string | null>(
@@ -404,12 +407,18 @@ export function ArtifactStatusBoard({
               : null}
             {groupBy === "status" ? null : <span>{group.label}</span>}
             <span className="text-muted-foreground text-xs">
-              {group.items.length}
+              {group.count ?? group.items.length}
             </span>
           </div>
         ))}
 
         {rows.flatMap(([subgroupKey, subgroupLabel]) => {
+          const subgroupCount = groups.reduce((count, group) => {
+            const subgroup = group.subgroups?.find(
+              (candidate) => candidate.key === subgroupKey
+            );
+            return count + (subgroup?.count ?? subgroup?.items.length ?? 0);
+          }, 0);
           const rowHeader =
             secondaryGroupBy === "none" ? null : (
               <div
@@ -426,14 +435,7 @@ export function ArtifactStatusBoard({
                 ) : null}
                 <span>{subgroupLabel}</span>
                 <span className="text-muted-foreground text-xs">
-                  {groups.reduce(
-                    (count, group) =>
-                      count +
-                      (group.subgroups?.find(
-                        (subgroup) => subgroup.key === subgroupKey
-                      )?.items.length ?? 0),
-                    0
-                  )}
+                  {subgroupCount}
                 </span>
               </div>
             );
@@ -456,6 +458,7 @@ export function ArtifactStatusBoard({
                     dragOverCell === cellKey &&
                       "bg-primary/10 ring-2 ring-primary/30"
                   )}
+                  data-grid-cell-id={JSON.stringify([group.key, subgroupKey])}
                   data-status-board-cell={cellKey}
                   key={cellKey}
                   onDragEnter={() => {
@@ -512,6 +515,11 @@ export function ArtifactStatusBoard({
                         : secondaryGroupBy,
                       secondaryGroupBy === "none" ? undefined : subgroupKey
                     );
+                  }}
+                  onScrollCapture={(event) => {
+                    if (onCellNearEnd && nearEndOfList(event.currentTarget)) {
+                      onCellNearEnd(JSON.stringify([group.key, subgroupKey]));
+                    }
                   }}
                 >
                   {items.map((artifact) => renderCard(artifact))}

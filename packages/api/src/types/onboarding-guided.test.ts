@@ -1,15 +1,3 @@
-/**
- * The two directions of the guided-onboarding wire contract, and the fact that
- * they disagree on purpose.
- *
- * A browser holding yesterday's bundle reads a server that may already be a
- * deploy ahead, so the snapshot READER tolerates a field it does not know — at
- * the top level and, the half that is easy to lose, inside `state`, which
- * reuses a shape whose write-side parser is `.strict()`. The transition COMMAND
- * keeps refusing the same key, because there the unknown one is a client this
- * build cannot answer for.
- */
-
 import { describe, expect, it } from "vitest";
 import { OnboardingEvent } from "./onboarding-events.ts";
 import {
@@ -31,7 +19,6 @@ import {
 } from "./onboarding-phase.ts";
 import { WorkspaceExperience } from "./workspace-experience.ts";
 
-/** A run parked on the tour, reached the one way the machine allows. */
 const TOUR_STATE = serializeOnboardingState({
   accountProvider: null,
   history: [OnboardingPhase.DashboardAvailable],
@@ -40,7 +27,6 @@ const TOUR_STATE = serializeOnboardingState({
   resuming: false,
 });
 
-/** The key a server one deploy ahead adds; this build has never heard of it. */
 const UNKNOWN_FIELD = "fieldThisBuildDoesNotRead";
 
 function snapshot(): GuidedOnboardingSnapshot {
@@ -63,7 +49,6 @@ function snapshot(): GuidedOnboardingSnapshot {
   };
 }
 
-/** Read the body, or fail the case with the parser's own reason. */
 function read(body: unknown): GuidedOnboardingSnapshot {
   const parsed = guidedOnboardingSnapshotSchema.safeParse(body);
   if (!parsed.success) {
@@ -92,6 +77,28 @@ describe("guidedOnboardingSnapshotSchema", () => {
       "githubDataConnectionStatusMeasured"
     );
   });
+
+  it("preserves downloadSyncHold, and its omission from an older API snapshot", () => {
+    const held = read({
+      ...snapshot(),
+      context: { ...snapshot().context, downloadSyncHold: true },
+    });
+
+    expect(held.context.downloadSyncHold).toBe(true);
+    expect(read(snapshot()).context).not.toHaveProperty("downloadSyncHold");
+  });
+
+  it.each([false, null, "future-status"])(
+    "treats an unrecognized downloadSyncHold value %s as no hold",
+    (value) => {
+      const parsed = read({
+        ...snapshot(),
+        context: { ...snapshot().context, downloadSyncHold: value },
+      });
+
+      expect(parsed.context.downloadSyncHold).toBeUndefined();
+    }
+  );
 
   it("ignores unknown context fields from a newer API snapshot", () => {
     const parsed = read({
@@ -125,9 +132,6 @@ describe("guidedOnboardingSnapshotSchema", () => {
       state: { ...TOUR_STATE, [UNKNOWN_FIELD]: "nested" },
     }).state;
 
-    // The run itself survives: the field is dropped, not the payload carrying
-    // it. A nested `.strict()` here failed the whole snapshot instead, which is
-    // a tour that never arms with nothing on either side saying why.
     expect(state.phase).toBe(OnboardingPhase.DashboardTour);
     expect(state.history).toEqual([OnboardingPhase.DashboardAvailable]);
   });
@@ -138,10 +142,6 @@ describe("guidedOnboardingSnapshotSchema", () => {
       state: { ...TOUR_STATE, [UNKNOWN_FIELD]: "nested" },
     }).state;
 
-    // Stripping is what makes tolerance safe. `restoreOnboardingState` parses
-    // this value STRICTLY again, so a passthrough would trade the failed read
-    // for an `Unreadable` recovery — the reader's run reset to Welcome instead
-    // of a field being ignored.
     expect(state).not.toHaveProperty(UNKNOWN_FIELD);
     expect(restoreOnboardingState(state, OnboardingHost.Web).outcome).toBe(
       OnboardingRestoreOutcome.Restored
@@ -163,8 +163,6 @@ describe("guidedOnboardingTransitionRequestSchema", () => {
     expect(
       guidedOnboardingTransitionRequestSchema.safeParse(command).success
     ).toBe(false);
-    // ...and the same command without it is otherwise accepted, so the refusal
-    // above is the unknown key and not a malformed fixture.
     expect(
       guidedOnboardingTransitionRequestSchema.safeParse({
         ...command,

@@ -59,7 +59,6 @@ describe("foldTimeSeriesToMaxSeries", () => {
     });
     expect(result.foldedCount).toBe(2);
     expect(result.aggregateKey).toBe(CHART_OTHER_SERIES_KEY);
-    // Kept: a (30 total) and b (15 total); folded: c (9) and d (3)
     const keptKeys = result.series
       .filter((s) => s.key !== result.aggregateKey)
       .map((s) => s.key);
@@ -83,7 +82,6 @@ describe("foldTimeSeriesToMaxSeries", () => {
       maxSeries: 2,
     });
     const aggKey = result.aggregateKey!;
-    // c + d: 3+1=4 for day 1, 6+2=8 for day 2
     expect(result.points[0].values[aggKey]).toBe(4);
     expect(result.points[1].values[aggKey]).toBe(8);
   });
@@ -109,7 +107,6 @@ describe("foldTimeSeriesToMaxSeries", () => {
   });
 
   it("preserves original series order for kept series", () => {
-    // b has lower magnitude than a but comes second in the original order
     const result = foldTimeSeriesToMaxSeries({
       series,
       points,
@@ -150,7 +147,6 @@ describe("foldTimeSeriesToMaxSeries", () => {
       points,
       maxSeries: 2.9,
     });
-    // Truncated to 2
     expect(result.foldedCount).toBe(2);
   });
 
@@ -192,7 +188,6 @@ describe("foldTimeSeriesToMaxSeries", () => {
       points: swingPoints,
       maxSeries: 1,
     });
-    // neg has magnitude 40, pos has magnitude 10 — neg should be kept
     const keptKeys = result.series
       .filter((s) => s.key !== result.aggregateKey)
       .map((s) => s.key);
@@ -222,7 +217,6 @@ describe("foldTimeSeriesToMaxSeries", () => {
       maxSeries: 1,
     });
     const aggKey = result.aggregateKey!;
-    // b=5 is finite but c=null makes the total unknown
     expect(result.points[0].values[aggKey]).toBeNull();
   });
 
@@ -242,17 +236,13 @@ describe("foldTimeSeriesToMaxSeries", () => {
 
   it("treats absent keys as known zero in the aggregate", () => {
     const absentSeries = makeSeries("a", "b", "c");
-    const absentPoints = [
-      // b is absent in this bucket — known zero, not unknown
-      makePoint("2026-01-01", { a: 100, c: 3 }),
-    ];
+    const absentPoints = [makePoint("2026-01-01", { a: 100, c: 3 })];
     const result = foldTimeSeriesToMaxSeries({
       series: absentSeries,
       points: absentPoints,
       maxSeries: 1,
     });
     const aggKey = result.aggregateKey!;
-    // b absent (0) + c (3) = 3
     expect(result.points[0].values[aggKey]).toBe(3);
   });
 

@@ -2,11 +2,6 @@
 
 import { useCallback, useMemo, useRef } from "react";
 
-/**
- * Per-tab open/closed memory for the comments rail (Ottilie, kick-off ruling
- * 2026-09-23). A hidden tab (Details) never shows the rail, so leaving it
- * restores whatever the next tab last had.
- */
 export type CommentsTabMemory<Tab extends string> = Partial<
   Record<Tab, boolean>
 >;
@@ -28,7 +23,6 @@ export function commentsOpenForTab<Tab extends string>(
   return !hiddenTabs.includes(tab) && memory[tab] === true;
 }
 
-/** Records the leaving tab's state and answers whether the rail opens on the next one. */
 export function commentsOpenAfterTabChange<Tab extends string>({
   from,
   hiddenTabs,
@@ -46,7 +40,6 @@ export function commentsOpenAfterTabChange<Tab extends string>({
   return { memory: next, open: commentsOpenForTab(next, to, hiddenTabs) };
 }
 
-/** Ref-backed memory for a host whose open state is controlled elsewhere. */
 export function useCommentsTabMemory<Tab extends string>(
   initial: CommentsTabMemory<Tab>,
   hiddenTabs: readonly Tab[]

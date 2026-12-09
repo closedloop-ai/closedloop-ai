@@ -1,20 +1,3 @@
-/**
- * Telemetry vocabulary and metric emitters for repository-artifact relinking.
- *
- * Split out of `service.ts` (grandfathered over the file-size ceiling): the
- * relink result shape, its failure taxonomy, and the two emitters are one
- * cohesive concern that the connect, reconnect, and sync paths all report
- * into, and none of it touches the database or GitHub.
- *
- * A leaf of the composition root, per `apps/api/AGENTS.md`: a single service
- * surface decomposing its internals puts them in `service/<concern>.ts`, and
- * this module imports nothing from `service.ts` in return.
- *
- * The emitters swallow their own failures deliberately. Telemetry must never
- * break a connect or sync flow, so a failed emit degrades to a warn and, for
- * the completed metric, to a `telemetry_emit_failed` failure metric.
- */
-
 import { parseError } from "@repo/observability/error";
 import { log } from "@repo/observability/log";
 import { emitTelemetryMetric } from "@repo/observability/telemetry/metrics";
@@ -54,10 +37,6 @@ export type RepositoryArtifactRelinkResult = {
 
 export const RepositoryArtifactRelinkFailureStage = {
   OAuthClaim: "oauth_claim",
-  // Same-account reconnect (PLN-634). Kept distinct from `OAuthClaim` because
-  // the consequences differ: a claim failure leaves the org connected with
-  // repositories unsynced, while a reconnect failure refuses the reconnect
-  // outright to protect existing artifact references.
   OAuthReconnect: "oauth_reconnect",
   SyncRepositories: "sync_repositories",
   AddRepositories: "add_repositories",

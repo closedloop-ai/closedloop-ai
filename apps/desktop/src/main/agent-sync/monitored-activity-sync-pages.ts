@@ -15,7 +15,7 @@ import type { SyncedAgentSession } from "./agent-session-sync-contract.js";
  * ISS-9860: distinct monitored-activity events one sync request may carry.
  *
  * A PAGE ceiling, not a population cap: the collector persists every event and
- * the chunker ships them across as many parts as the chunk budget allows. It is
+ * the chunker ships them across as many parts as they need. It is
  * counted in DISTINCT `(target, sourceEventId)` events, never in carriers or
  * refs — one carrier is written onto every link row of its target, so counting
  * refs would shrink the real page by refs-per-target and could split one event
@@ -41,19 +41,6 @@ type MonitoredRef = Extract<
   }
 >;
 
-/**
- * Every distinct monitored event the session's refs carry, newest first, then
- * by target key and source event id so a re-prepare pages identically.
- *
- * Two refs of one target carry the same carrier by construction (the collector
- * builds one per target), so an identical copy of an identity is skipped rather
- * than shipped twice. A copy that DIFFERS in an immutable field is kept, and
- * both copies ride the page carrier `monitoredActivityPageRefs` builds for the
- * target: the cloud's shared normalizer
- * (`normalizeSyncedMonitoredSessionActivity`) drops a conflicting identity and
- * stamps that carrier Partial. Paging must hand it the conflict rather than
- * pick a winner and upload it as evidence.
- */
 export function monitoredActivityPageItems(
   session: SyncedAgentSession
 ): MonitoredActivityPageItem[] {
@@ -77,7 +64,6 @@ export function monitoredActivityPageItems(
     .sort(compareMonitoredActivityPageItems);
 }
 
-/** Does the session carry more distinct monitored events than one page? */
 export function exceedsMonitoredActivitySyncPage(
   session: SyncedAgentSession
 ): boolean {
@@ -87,14 +73,6 @@ export function exceedsMonitoredActivitySyncPage(
   );
 }
 
-/**
- * The session with every carrier removed and every activity-only ref dropped —
- * the replicated base of a split whose monitored activity ships in its own
- * pages. `artifactRefs` stays an ARRAY (possibly empty) when it was one: the
- * cloud reads an absent array as "leave links untouched" and an explicit one
- * as the session's whole reference set, and the regular refs kept here are
- * exactly the set the un-paged session would have declared.
- */
 export function sessionWithoutMonitoredActivity(
   session: SyncedAgentSession
 ): SyncedAgentSession {
@@ -124,10 +102,14 @@ export function sessionWithoutMonitoredActivity(
  * A page carrier is `Partial` when any source carrier for that target declared
  * `Partial` — the cloud re-stamps every event of a `Partial` carrier, and paging
  * must not turn a declared-partial target into a confident one.
+ *
+ * `pageTargetsOnly` (ISS-14597) drops every ref whose target the page does not
+ * name, for a split whose regular refs ride their own pages.
  */
 export function monitoredActivityPageRefs(
   session: SyncedAgentSession,
-  page: readonly MonitoredActivityPageItem[]
+  page: readonly MonitoredActivityPageItem[],
+  pageTargetsOnly = false
 ): SyncedArtifactRef[] {
   const eventsByTarget = new Map<
     string,
@@ -148,34 +130,43 @@ export function monitoredActivityPageRefs(
       partialTargets.add(monitoredRefTargetKey(ref));
     }
   }
-  const refs: SyncedArtifactRef[] = [];
-  for (const ref of session.artifactRefs ?? []) {
-    if (!isMonitoredRef(ref)) {
-      refs.push(ref);
-      continue;
-    }
-    const targetKey = monitoredRefTargetKey(ref);
-    const events = eventsByTarget.get(targetKey);
-    if (!events) {
-      if (ref.monitoredActivityOnly !== true) {
-        refs.push(withoutCarrier(ref));
-      }
-      continue;
-    }
-    refs.push({
+  return (session.artifactRefs ?? []).flatMap((ref) =>
+    pageRef(ref, { eventsByTarget, partialTargets, pageTargetsOnly })
+  );
+}
+
+/** What one of the session's refs becomes on a monitored page. */
+function pageRef(
+  ref: SyncedArtifactRef,
+  page: {
+    eventsByTarget: ReadonlyMap<string, SyncedMonitoredSessionActivityEvent[]>;
+    partialTargets: ReadonlySet<string>;
+    pageTargetsOnly: boolean;
+  }
+): SyncedArtifactRef[] {
+  if (!isMonitoredRef(ref)) {
+    return page.pageTargetsOnly ? [] : [ref];
+  }
+  const targetKey = monitoredRefTargetKey(ref);
+  const events = page.eventsByTarget.get(targetKey);
+  if (!events) {
+    return page.pageTargetsOnly || ref.monitoredActivityOnly === true
+      ? []
+      : [withoutCarrier(ref)];
+  }
+  return [
+    {
       ...ref,
       monitoredSessionActivity: {
-        completeness: partialTargets.has(targetKey)
+        completeness: page.partialTargets.has(targetKey)
           ? BranchActivityEvidenceCompleteness.Partial
           : BranchActivityEvidenceCompleteness.Complete,
         events,
       },
-    });
-  }
-  return refs;
+    },
+  ];
 }
 
-/** The two ref kinds that can carry monitored-session activity. */
 function isMonitoredRef(ref: SyncedArtifactRef): ref is MonitoredRef {
   return (
     ref.kind === ArtifactRefTargetKind.Branch ||
@@ -183,7 +174,6 @@ function isMonitoredRef(ref: SyncedArtifactRef): ref is MonitoredRef {
   );
 }
 
-/** The cloud's target identity for a monitored ref, built as `collectCandidates` builds it. */
 function monitoredRefTargetKey(ref: MonitoredRef): string {
   const repositoryFullName = normalizeRepoFullName(ref.repositoryFullName);
   return monitoredActivityTargetKey(
@@ -228,8 +218,8 @@ function compareMonitoredActivityPageItems(
 
 /**
  * ISS-9860: stamp every carrier on the chunks from `from` onward `Partial` — the shape a dropped tail
- * takes on the wire. When the chunk budget leaves part of the monitored stream
- * behind, the pages that DO ship must say so: the cloud re-stamps every event of
+ * takes on the wire. When a page cannot fit and leaves part of the monitored
+ * stream behind, the pages that DO ship must say so: the cloud re-stamps every event of
  * a `Partial` carrier, so the Branch reads it feeds report the evidence as
  * incomplete instead of presenting the shipped prefix as the whole set. Only
  * shrinks a chunk (`partial` is shorter than `complete`), so a measured page
@@ -262,8 +252,8 @@ export function markMonitoredActivityPagesPartial(
  * Pack `items` (already newest-first) into monitored pages of at most
  * {@link MONITORED_ACTIVITY_SYNC_PAGE_EVENTS} distinct events each, appending
  * every page that fits to `chunks`. Degradable: stops — keeping the pages
- * already built — when the chunk budget is exhausted or when even a
- * single-event page does not fit, and returns how many items shipped.
+ * already built — when even a single-event page does not fit, and returns how
+ * many items shipped.
  *
  * Pages are SEALED BY MEASUREMENT, never by additive item math. A page adds a
  * carrier wrapper on every ref of each target it names and whole activity-only
@@ -278,14 +268,10 @@ export function appendMonitoredActivityPages(
   chunks: SyncedAgentSession[],
   items: readonly MonitoredActivityPageItem[],
   buildPage: (page: MonitoredActivityPageItem[]) => SyncedAgentSession,
-  fits: (chunk: SyncedAgentSession) => boolean,
-  maxChunks: number
+  fits: (chunk: SyncedAgentSession) => boolean
 ): number {
   let index = 0;
   while (index < items.length) {
-    if (chunks.length + 1 > maxChunks) {
-      return index;
-    }
     let size = Math.min(
       MONITORED_ACTIVITY_SYNC_PAGE_EVENTS,
       items.length - index

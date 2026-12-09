@@ -2,6 +2,7 @@ import { ArtifactSubtype, ArtifactType } from "@repo/api/src/types/artifact";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { Priority } from "@repo/api/src/types/common";
 import { IssueStatus } from "@repo/api/src/types/document";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import type { TransactionClient } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -17,6 +18,7 @@ const ARTIFACT_ID = "00000000-0000-4000-8000-000000000002";
 const TAG_ID = "00000000-0000-4000-8000-000000000003";
 
 const mocks = vi.hoisted(() => ({
+  ownership: vi.fn(),
   artifactFindMany: vi.fn(),
   artifactUpdateMany: vi.fn(),
   tagCount: vi.fn(),
@@ -24,6 +26,11 @@ const mocks = vi.hoisted(() => ({
   tagDeleteMany: vi.fn(),
   emitBatchStatusSideEffects: vi.fn(),
   emitBatchPrioritySideEffects: vi.fn(),
+}));
+
+vi.mock("@/lib/ownership-notifications", () => ({
+  dispatchOwnershipNotifications: mocks.ownership,
+  notificationActorKindForAuth: () => NotificationActorKind.User,
 }));
 
 vi.mock("../batch-status-side-effects", async () => {
@@ -176,6 +183,44 @@ describe("placement root fields", () => {
     ).toBeNull();
   });
 
+  it("refuses an assignee change on a Session root before writing", async () => {
+    mocks.artifactFindMany.mockImplementation(
+      ({ select }: { select: { subtype?: boolean } }) =>
+        select.subtype
+          ? [{ id: ARTIFACT_ID, type: ArtifactType.Session, subtype: null }]
+          : [
+              {
+                id: ARTIFACT_ID,
+                status: "active",
+                assigneeId: null,
+                priority: null,
+                tagArtifacts: [],
+              },
+            ]
+    );
+    const tx = client();
+    const before = await readPlacementRootFields(
+      tx,
+      ORGANIZATION_ID,
+      [ARTIFACT_ID],
+      true
+    );
+    const after = placementRootFieldsAfter(before, { assigneeId: TAG_ID });
+
+    const refusal = await validatePlacementRootFields(
+      tx,
+      ORGANIZATION_ID,
+      [ARTIFACT_ID],
+      before,
+      after,
+      { canApply: true, canRemove: true },
+      true
+    );
+
+    expect(refusal?.status).toBe(400);
+    expect(mocks.artifactUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("rejects an unavailable tag before a partial field write", async () => {
     mocks.tagCount.mockResolvedValue(0);
     const tx = client();
@@ -257,4 +302,37 @@ describe("placement root fields", () => {
     expect(mocks.emitBatchPrioritySideEffects).not.toHaveBeenCalled();
     expect(mocks.emitBatchStatusSideEffects).not.toHaveBeenCalled();
   });
+});
+
+it("emits ownership only for changed owners after a placement commit", async () => {
+  const before = await readPlacementRootFields(client(), ORGANIZATION_ID, [
+    ARTIFACT_ID,
+  ]);
+  const after = placementRootFieldsAfter(before, { assigneeId: TAG_ID });
+  await emitPlacementRootFieldEffects({
+    before,
+    after,
+    actor: { userId: ARTIFACT_ID, authMethod: "session" },
+    organizationId: ORGANIZATION_ID,
+    transactionId: TAG_ID,
+  });
+  expect(mocks.ownership).toHaveBeenCalledWith(ORGANIZATION_ID, [
+    {
+      organizationId: ORGANIZATION_ID,
+      artifactId: ARTIFACT_ID,
+      previousAssigneeId: before[0].assigneeId,
+      assigneeId: TAG_ID,
+      actorId: ARTIFACT_ID,
+      actorKind: NotificationActorKind.User,
+    },
+  ]);
+  mocks.ownership.mockClear();
+  await emitPlacementRootFieldEffects({
+    before: after,
+    after,
+    actor: { userId: ARTIFACT_ID, authMethod: "session" },
+    organizationId: ORGANIZATION_ID,
+    transactionId: TAG_ID,
+  });
+  expect(mocks.ownership).not.toHaveBeenCalled();
 });

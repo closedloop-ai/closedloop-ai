@@ -1,21 +1,25 @@
-/**
- * ISS-8936 — `GET /documents/summary` at the ROUTE, not at its service.
- *
- * The service suite mocks `withDb` and asserts predicates; nothing in it runs
- * this handler, so the three decisions the handler alone makes were unpinned
- * (review thread on #8000): the project-404 branch, the repeated-`status` fold
- * that `Object.fromEntries` would silently collapse, and the `.strict()` refusal
- * of a paging or custom-field sort key.
- */
+import { ArtifactDateField } from "@repo/api/src/types/artifact-date-filter";
 import {
   CustomFieldFilterOperator,
   CustomFieldQueryRejection,
 } from "@repo/api/src/types/custom-field-list-query";
-import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
+import {
+  DocumentStatus,
+  DocumentType,
+  IssueStatus,
+} from "@repo/api/src/types/document";
+import { DocumentListField } from "@repo/api/src/types/document-list-query-registry";
 import {
   DOCUMENT_SUMMARY_ID_BATCH_SIZE,
   type DocumentListSummary,
 } from "@repo/api/src/types/document-list-summary";
+import {
+  LIST_QUERY_EXPRESSION_PARAM,
+  LIST_QUERY_EXPRESSION_VERSION,
+  ListFilterOperator,
+  type ListQueryExpression,
+  serializeListQueryExpression,
+} from "@repo/api/src/types/list-query-expression";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
 import {
@@ -43,7 +47,7 @@ vi.mock("@/lib/identifier-utils", async (importOriginal) => {
 });
 
 import { resolveProjectId } from "@/lib/identifier-utils";
-import { GET } from "./route";
+import { GET, POST } from "./route";
 
 const UUID_A = "00000000-0000-4000-8000-0000000000a1";
 const UUID_B = "00000000-0000-4000-8000-0000000000b1";
@@ -59,11 +63,20 @@ const SUMMARY: DocumentListSummary = {
 function getSummary(url: string) {
   return GET(createMockRequest({ url }), {
     params: Promise.resolve({}),
-  } as never);
+  });
 }
 
-// Module level so the cases outside the describe get a settled service too:
-// this suite runs with `mockReset`, which clears implementations per test.
+function postSummary(body: unknown) {
+  return POST(
+    createMockRequest({
+      url: "http://localhost:3002/documents/summary",
+      method: "POST",
+      body,
+    }),
+    { params: Promise.resolve({}) }
+  );
+}
+
 beforeEach(() => {
   mockAuthContext = createTestAuthContext();
   mockSummarize.mockResolvedValue({ ok: true, value: SUMMARY });
@@ -75,6 +88,52 @@ describe("GET /documents/summary", () => {
     mockAuthContext = createTestAuthContext();
     mockSummarize.mockResolvedValue({ ok: true, value: SUMMARY });
     vi.mocked(resolveProjectId).mockImplementation(async (id: string) => id);
+  });
+
+  it("ISS-13669 forwards the paged list expression instead of dropping its filters", async () => {
+    const expression: ListQueryExpression = {
+      version: LIST_QUERY_EXPRESSION_VERSION,
+      filters: [
+        {
+          field: DocumentListField.Owner,
+          operator: ListFilterOperator.IsAnyOf,
+          values: [UUID_A],
+        },
+      ],
+    };
+    const query = new URLSearchParams({
+      [LIST_QUERY_EXPRESSION_PARAM]: serializeListQueryExpression(expression),
+    });
+    const response = await getSummary(
+      `http://localhost:3002/documents/summary?${query}`
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockSummarize).toHaveBeenCalledWith(
+      expect.objectContaining({ listQuery: expression }),
+      mockAuthContext.user.id
+    );
+  });
+
+  it("ISS-13669 refuses a malformed list expression before the service", async () => {
+    const response = await getSummary(
+      `http://localhost:3002/documents/summary?${LIST_QUERY_EXPRESSION_PARAM}=%7B`
+    );
+
+    expect(response.status).toBe(400);
+    expect(mockSummarize).not.toHaveBeenCalled();
+  });
+
+  it("ISS-13669 refuses duplicate expressions before the service", async () => {
+    const query = new URLSearchParams();
+    query.append(LIST_QUERY_EXPRESSION_PARAM, "{}");
+    query.append(LIST_QUERY_EXPRESSION_PARAM, "{}");
+    const response = await getSummary(
+      `http://localhost:3002/documents/summary?${query}`
+    );
+
+    expect(response.status).toBe(400);
+    expect(mockSummarize).not.toHaveBeenCalled();
   });
 
   it("forwards every subtype in the combined summary population", async () => {
@@ -115,10 +174,20 @@ describe("GET /documents/summary", () => {
     );
   });
 
+  it("forwards the creator scope", async () => {
+    const createdById = "11111111-1111-4111-8111-111111111111";
+    const response = await getSummary(
+      `http://localhost:3002/documents/summary?createdById=${createdById}`
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockSummarize).toHaveBeenCalledWith(
+      expect.objectContaining({ createdById }),
+      mockAuthContext.user.id
+    );
+  });
+
   it("keeps EVERY status a caller repeated, not just the last", async () => {
-    // `Object.fromEntries(searchParams.entries())` keeps the last occurrence
-    // only, so without the `getAll` fold this summarizes DONE alone — a filter
-    // the caller asked for, dropped without a word.
     await getSummary(
       `http://localhost:3002/documents/summary?status=${IssueStatus.Todo}&status=${IssueStatus.Done}`
     );
@@ -176,7 +245,98 @@ describe("GET /documents/summary", () => {
   );
 });
 
-// ISS-12600: the card scope's owner, tag, favorite and custom-field filters.
+describe("POST /documents/summary for long paged expressions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthContext = createTestAuthContext();
+    mockSummarize.mockResolvedValue({ ok: true, value: SUMMARY });
+    vi.mocked(resolveProjectId).mockImplementation(async (id: string) => id);
+  });
+
+  it("ISS-13669 forwards a validated expression with the authenticated org", async () => {
+    const listQuery: ListQueryExpression = {
+      version: LIST_QUERY_EXPRESSION_VERSION,
+      filters: [
+        {
+          field: DocumentListField.Owner,
+          operator: ListFilterOperator.IsAnyOf,
+          values: [UUID_A],
+        },
+      ],
+    };
+    const query = new URLSearchParams({
+      projectId: UUID_B,
+      type: DocumentType.Prd,
+      unassignedProject: "true",
+      [LIST_QUERY_EXPRESSION_PARAM]: serializeListQueryExpression(listQuery),
+    });
+    query.append("status", DocumentStatus.Draft);
+    query.append("status", DocumentStatus.InReview);
+    const response = await postSummary({ query: query.toString() });
+
+    expect(response.status).toBe(200);
+    expect(resolveProjectId).toHaveBeenCalledWith(
+      UUID_B,
+      mockAuthContext.user.organizationId
+    );
+    expect(mockSummarize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: DocumentType.Prd,
+        unassignedProject: true,
+        listQuery,
+        projectId: UUID_B,
+        status: [DocumentStatus.Draft, DocumentStatus.InReview],
+        organizationId: mockAuthContext.user.organizationId,
+      }),
+      mockAuthContext.user.id
+    );
+  });
+
+  it("ISS-13669 refuses an unknown body expression before the service", async () => {
+    const response = await postSummary({
+      query: `${LIST_QUERY_EXPRESSION_PARAM}=${encodeURIComponent(
+        JSON.stringify({ version: LIST_QUERY_EXPRESSION_VERSION + 1 })
+      )}`,
+    });
+
+    expect(response.status).toBe(400);
+    expect(mockSummarize).not.toHaveBeenCalled();
+  });
+
+  it("ISS-13669 POST and GET resolve the same mixed filter scope", async () => {
+    const query = new URLSearchParams({
+      projectId: UUID_B,
+      type: DocumentType.Prd,
+      unassignedProject: "true",
+    });
+    query.append("status", DocumentStatus.Draft);
+    query.append("status", DocumentStatus.InReview);
+    query.set(
+      LIST_QUERY_EXPRESSION_PARAM,
+      serializeListQueryExpression({ version: LIST_QUERY_EXPRESSION_VERSION })
+    );
+    const getResponse = await getSummary(
+      `http://localhost:3002/documents/summary?${query}`
+    );
+    const getScope = mockSummarize.mock.calls[0]?.[0];
+    mockSummarize.mockClear();
+    const postResponse = await postSummary({ query: query.toString() });
+
+    expect(getResponse.status).toBe(200);
+    expect(postResponse.status).toBe(200);
+    expect(getScope).toMatchObject({
+      projectId: UUID_B,
+      type: DocumentType.Prd,
+      unassignedProject: true,
+      status: [DocumentStatus.Draft, DocumentStatus.InReview],
+    });
+    expect(mockSummarize).toHaveBeenCalledWith(
+      getScope,
+      mockAuthContext.user.id
+    );
+  });
+});
+
 it("forwards repeated owner and tag facets, favorites and custom-field facets with the caller", async () => {
   const facets = [
     {
@@ -207,6 +367,40 @@ it("forwards repeated owner and tag facets, favorites and custom-field facets wi
     }),
     mockAuthContext.user.id
   );
+});
+
+it("summarizes the window as a window, never as its three wire parts", async () => {
+  const query = new URLSearchParams({
+    dateField: ArtifactDateField.CreatedAt,
+    dateFrom: "2026-03-10T00:00:00.000Z",
+    dateTo: "2026-03-20T00:00:00.000Z",
+  });
+
+  const response = await getSummary(
+    `http://localhost:3002/documents/summary?${query}`
+  );
+
+  expect(response.status).toBe(200);
+  const scope = mockSummarize.mock.lastCall?.[0];
+  expect(scope).toMatchObject({
+    dateWindow: {
+      field: ArtifactDateField.CreatedAt,
+      from: new Date("2026-03-10T00:00:00.000Z"),
+      to: new Date("2026-03-20T00:00:00.000Z"),
+    },
+  });
+  for (const part of ["dateField", "dateFrom", "dateTo"]) {
+    expect(scope).not.toHaveProperty(part);
+  }
+});
+
+it("rejects a partial window rather than summarizing the whole population", async () => {
+  const response = await getSummary(
+    "http://localhost:3002/documents/summary?dateTo=2026-03-20T00:00:00.000Z"
+  );
+
+  expect(response.status).toBe(400);
+  expect(mockSummarize).not.toHaveBeenCalled();
 });
 
 it("maps a refused custom-field facet to 400", async () => {

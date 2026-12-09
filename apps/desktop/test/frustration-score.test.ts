@@ -1,20 +1,3 @@
-/**
- * @file frustration-score.test.ts
- * @description FEA-3928 — unit tests for the pure versioned scoring primitive
- * `computeFrustrationRaw` (apps/desktop/src/shared/frustration-score.ts).
- * Locks the contract the schema column (SessionDetail.frustration_raw) and the
- * later sync/Insights slices depend on: a high-frustration transcript scores
- * above a calm one above an empty one; the signal is monotonic in each input
- * (language, nearby errors, and every trace signal); it floors at 0; every
- * contribution and the final sum are non-negative int4-safe integers (fractions
- * floor, and the sum saturates at int4 max so it can never overflow the
- * persisted column); and it is UNBOUNDED-at-100 — a very noisy transcript
- * exceeds 100 raw and is NOT clamped, since the population-relative 0–100
- * normalization is a downstream concern. Also pins that the shared-contract
- * `FRUSTRATION_SCORE_VERSION` (@repo/api) is a positive integer. Deterministic
- * (no timers, no wall clock), per the desktop test:node determinism rule.
- */
-
 import assert from "node:assert/strict";
 import {
   FRUSTRATION_RAW_MAX,
@@ -146,7 +129,6 @@ test("fractional trace counts floor to an integer (never a fractional int4 value
       throttles: 0.99,
     },
   });
-  // 0.5→0, 2.9→2, 1.4→1, 0.99→0 = 3, and it is an exact integer.
   assert.equal(score, 3);
   assert.ok(Number.isInteger(score));
 });
@@ -162,7 +144,6 @@ test("raw signal saturates at int4 max — a giant contribution cannot overflow 
       throttles: 1,
     },
   });
-  // Two int4-max contributions plus more must saturate, not wrap or exceed int4.
   assert.equal(score, FRUSTRATION_RAW_MAX);
   assert.ok(Number.isInteger(score));
 });
@@ -221,18 +202,13 @@ test("is deterministic — identical input yields identical output", () => {
   assert.equal(computeFrustrationRaw(input), computeFrustrationRaw(input));
 });
 
-// FEA-4022: deriveFrustrationInput turns raw session-event rows + trace-signal
-// counts into the computeFrustrationRaw input the desktop sync-source assembly
-// feeds it. Pins that user turns are extracted (by event type + non-empty text
-// from summary, falling back to data), that non-user / empty-text events are
-// skipped, and that the event indices are preserved so nearby-error windows land.
 test("deriveFrustrationInput extracts user turns and preserves event indices", () => {
   const events = [
-    { eventType: "assistant_message", summary: "sure" }, // index 0 — not a user turn
-    { eventType: "UserPromptSubmit", summary: "STOP this is broken??" }, // index 1
-    { eventType: "tool_error", summary: null }, // index 2 — nearby error
-    { eventType: "user_prompt", summary: "", data: "please revert" }, // index 3 — data fallback
-    { eventType: "user_prompt", summary: "   " }, // index 4 — blank → skipped
+    { eventType: "assistant_message", summary: "sure" },
+    { eventType: "UserPromptSubmit", summary: "STOP this is broken??" },
+    { eventType: "tool_error", summary: null },
+    { eventType: "user_prompt", summary: "", data: "please revert" },
+    { eventType: "user_prompt", summary: "   " },
   ];
   const input = deriveFrustrationInput(events);
   assert.equal(input.events, events);
@@ -256,7 +232,6 @@ test("deriveFrustrationInput forwards trace-signal counts to the scorer", () => 
     trace
   );
   assert.equal(input.trace, trace);
-  // A calm session with no user turns still scores its trace-signal counts.
   assert.equal(computeFrustrationRaw(input), 3 + 2 + 1 + 4);
 });
 

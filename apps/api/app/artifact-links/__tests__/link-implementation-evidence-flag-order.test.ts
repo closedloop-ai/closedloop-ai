@@ -1,15 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): a link write answers
- * `attribution-evidence-policy` before it looks for a branch, so with the flag
- * off it adds no branch read to main's statements. The context PRD create and
- * the Google Drive import both reach this through `createLink` with a PRODUCES
- * link onto a document, outside any transaction, and a session caller arrives
- * with the request's answer unread.
- *
- * The organization gate and PostHog are stubbed; the request scope, the memo
- * and the derive function are the real ones. `withDb` hands every read a fake
- * client whose `artifact.findFirst` is the branch lookup's delegate.
- */
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -77,7 +65,6 @@ const SOURCE_DOCUMENT = "source-document";
 const DOCUMENT_PRODUCER = "producer-document";
 const BRANCH = "branch-1";
 
-/** The link the context PRD create and the Drive import both write. */
 const CONTEXT_LINK = {
   linkType: LinkType.Produces,
   sourceId: CONTEXT_PRD,

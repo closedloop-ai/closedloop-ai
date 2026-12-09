@@ -1,50 +1,19 @@
-/**
- * @file agent-session-sync-ack-fold.ts
- * @description FEA-4375: the shared bounded-retry-then-dead-letter fold for the
- * per-session ack-reason classes that share the identical shape
- * (`validation_failed`, `ack_timeout`, `ingestion_failed`). Hoisted out of
- * `agent-session-sync-service.ts` (a shrink-only grandfathered hotspot — root
- * AGENTS.md) so the three near-identical inline folds become one call each and
- * the fold shape cannot drift between reasons.
- *
- * Pure over an injected collaborator (`BoundedFailureFoldDeps`): it owns no
- * state, so the service keeps ownership of its counters/queues/outbox and this
- * module stays trivially testable.
- */
-
 import type { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 
 export type BoundedFailureFoldConfig = {
   ids: string[];
   syncMode: AgentSessionSyncMode;
   payloadBytes: number;
-  /** The per-session consecutive-failure counter for this reason class. */
   counter: Map<string, number>;
   maxConsecutive: number;
   reason: string;
-  /** Whether the dead-letter is live-recoverable (transient) vs terminal. */
   recoverable: boolean;
-  /** Deferred-retry backoff; `null` re-attempts next tick (ack_timeout). */
   backoffMs: number | null;
-  /** Whether a row-attributable deferred retry is durably recorded in the outbox. */
   recordOutboxOnDefer: boolean;
-  /**
-   * Whether a failure counts against the per-session budget. Default `true`.
-   * `false` for `transport_unavailable` (no compute target): defer with backoff
-   * but NEVER increment or dead-letter — a missing target is not a payload
-   * problem, so a run of offline/hello-pending ticks must not burn a good
-   * session's budget. With `false` the counter is never written and no id ever
-   * dead-letters; every id defers.
-   */
   countsToward?: boolean;
-  /** Human label for the deferred-info log when it differs from `reason`. */
   deferLabel?: string;
 };
 
-/**
- * The service methods/state the fold drives. Kept narrow so the fold cannot
- * touch anything beyond dead-lettering, dequeuing, backoff, and outbox recording.
- */
 export type BoundedFailureFoldDeps = {
   nextRetryAfterMs: Map<string, number>;
   clearFailureStateForId: (id: string) => void;
@@ -63,7 +32,6 @@ export type BoundedFailureFoldDeps = {
     reason: string,
     permanentAttemptCount?: number | null
   ) => void;
-  /** Snapshot the queue/dead-letter sizes for the log lines. */
   queueSizes: () => {
     incremental: number;
     backfill: number;
@@ -74,7 +42,6 @@ export type BoundedFailureFoldDeps = {
   formatBytes: (bytes: number) => string;
 };
 
-/** Classify one id as dead-lettered vs deferred, applying its effects. */
 function foldOneId(
   id: string,
   config: BoundedFailureFoldConfig,
@@ -94,8 +61,6 @@ function foldOneId(
     : (counter.get(id) ?? 0);
   if (countsToward && count >= maxConsecutive) {
     deps.clearFailureStateForId(id);
-    // Carry the exhausted retry count only for outbox-recording classes
-    // (ingestion_failed); the others default to 0.
     deps.markDeadLettered(
       id,
       recoverable,
@@ -123,11 +88,6 @@ function foldOneId(
   return "deferred";
 }
 
-/**
- * Increment each id's counter; at the class MAX dead-letter it (clearing every
- * counter so no Map entry is orphaned); otherwise defer it for a bounded retry.
- * Returns nothing — all effects run through `deps`.
- */
 export function applyBoundedFailureFold(
   config: BoundedFailureFoldConfig,
   deps: BoundedFailureFoldDeps
@@ -155,7 +115,6 @@ export function applyBoundedFailureFold(
   }
 }
 
-/** Compose the deferred-info log line for a fold's deferred ids. */
 function buildDeferLog(
   config: BoundedFailureFoldConfig,
   deferred: string[],

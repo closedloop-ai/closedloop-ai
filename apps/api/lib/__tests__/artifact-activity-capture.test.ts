@@ -55,12 +55,6 @@ import {
 } from "../artifact-activity-capture";
 import { ArtifactFieldEditLineage } from "../artifact-field-edit-analytics";
 
-/**
- * The caller's transaction client. Opaque here on purpose: the store is mocked,
- * so nothing calls a method on it — what these tests pin is that the SAME client
- * the caller owns reaches the store, which is what makes the receipt commit with
- * the mutation.
- */
 const TX = { __brand: "tx" } as unknown as TransactionClient;
 
 const ORG = "org-1";
@@ -405,14 +399,11 @@ describe("captureBatchStatusChange", () => {
       actor: { userId: USER, authMethod: "session" },
       changes: [
         { artifactId: "a1", before: "DRAFT", after: "APPROVED" },
-        { artifactId: "a2", before: "APPROVED", after: "APPROVED" }, // no-op
+        { artifactId: "a2", before: "APPROVED", after: "APPROVED" },
         { artifactId: "a3", before: "IN_REVIEW", after: "APPROVED" },
       ],
     });
 
-    // Bounded fan-out: the whole batch goes through one batched insert call, so
-    // a 500-item batch cannot spawn 500 concurrent transactions on the write
-    // path. The per-row `recordActivityEvent` must NOT be used here.
     expect(recordActivityEvent).not.toHaveBeenCalled();
     expect(recordActivityEvents).toHaveBeenCalledTimes(1);
     expect(recordActivityEvents).toHaveBeenCalledWith(
@@ -631,9 +622,6 @@ describe("captureAutomatedUnblock", () => {
       ],
     });
 
-    // `system` with a null actorId is what makes an automated unblock
-    // distinguishable from a human status change in the feed — a status that
-    // moved with no actor and no audit row is indistinguishable from a bug.
     expect(recordActivityEvent).not.toHaveBeenCalled();
     expect(recordActivityEvents).toHaveBeenCalledTimes(1);
     expect(recordActivityEvents).toHaveBeenCalledWith(
@@ -670,7 +658,6 @@ describe("captureAutomatedUnblock", () => {
 });
 
 describe("capture failure reporting", () => {
-  /** A receipt failure reports bounded dimensions before it rejects the write. */
   it("reports a lost single-artifact receipt on the monitored event name", async () => {
     recordActivityEvent.mockRejectedValue(new Error("db down"));
 
@@ -700,8 +687,6 @@ describe("capture failure reporting", () => {
   });
 
   it("reports a lost BATCH receipt with the count of receipts lost", async () => {
-    // The count is the operator's blast radius for a batch: one failed insert
-    // here is N missing ledger entries, not one.
     recordActivityEvents.mockRejectedValue(new Error("db down"));
 
     await expect(
@@ -728,8 +713,6 @@ describe("capture failure reporting", () => {
   });
 
   it("stays silent when capture succeeds", async () => {
-    // Guards the other direction: an event that fires on the healthy path is a
-    // monitor that pages on ordinary traffic.
     await captureArtifactUpdate({
       tx: TX,
       organizationId: ORG,
@@ -742,12 +725,6 @@ describe("capture failure reporting", () => {
     expect(logError).not.toHaveBeenCalled();
   });
 
-  /**
-   * #7225 review, davetho — the batch-PRIORITY reporter is a second, separate
-   * code path with its own stage, and the batch-status case above cannot see
-   * it. Without this, deleting the priority path's report leaves the suite
-   * green and that alert silently stops existing.
-   */
   it("reports a lost batch-PRIORITY receipt under its own stage and count", async () => {
     recordActivityEvents.mockRejectedValue(new Error("db down"));
 
@@ -759,7 +736,7 @@ describe("capture failure reporting", () => {
         changes: [
           { artifactId: "a1", before: "LOW", after: "HIGH" },
           { artifactId: "a2", before: null, after: "URGENT" },
-          { artifactId: "a3", before: "HIGH", after: "HIGH" }, // no-op, not counted
+          { artifactId: "a3", before: "HIGH", after: "HIGH" },
         ],
       })
     ).rejects.toThrow();
@@ -769,17 +746,12 @@ describe("capture failure reporting", () => {
       expect.objectContaining({
         stage: ArtifactActivityCaptureStage.BatchPriority,
         organizationId: ORG,
-        // Two moved, not three: the count is the receipts actually lost.
         field: ArtifactFieldEditField.Priority,
         rolledBackReceiptCount: 2,
       })
     );
   });
 
-  /**
-   * ISS-9158 — the batch-PROJECT reporter is a third separate path with its
-   * own stage; deleting its report would leave the suite green without this.
-   */
   it("reports a lost batch-PROJECT receipt under its own stage and count", async () => {
     recordActivityEvents.mockRejectedValue(new Error("db down"));
 
@@ -791,7 +763,7 @@ describe("capture failure reporting", () => {
         changes: [
           { artifactId: "a1", before: "proj-a", after: "proj-b" },
           { artifactId: "a2", before: null, after: "proj-b" },
-          { artifactId: "a3", before: "proj-b", after: "proj-b" }, // no-op, not counted
+          { artifactId: "a3", before: "proj-b", after: "proj-b" },
         ],
       })
     ).rejects.toThrow();
@@ -807,12 +779,6 @@ describe("capture failure reporting", () => {
     );
   });
 
-  /**
-   * #7225 review, codex — `recordChanges` is shared by the update and creation
-   * paths, so a lost creation receipt used to be reported as `single_update`.
-   * An operator grouping by the documented closed `stage` label then read a
-   * lost feed-opening entry as an ordinary edit failure.
-   */
   it("reports a lost CREATION receipt under the creation stage, not single_update", async () => {
     recordActivityEvent.mockRejectedValue(new Error("db down"));
 
@@ -882,12 +848,6 @@ describe("capture failure emission bound", () => {
     }
   });
 
-  /**
-   * These capture paths hang off authenticated mutation routes, so while
-   * activity persistence is down a caller looping a PUT drives one Datadog
-   * event per request — the amplification vector `apps/api/AGENTS.md`
-   * ("Emission and Abuse Control") names. The bound is per (org, stage).
-   */
   it("emits once per (org, stage) window however many failures arrive", async () => {
     recordActivityEvent.mockRejectedValue(new Error("db down"));
 
@@ -912,8 +872,6 @@ describe("capture failure emission bound", () => {
   });
 
   it("does not let one org's burst mute another org's first failure", async () => {
-    // The key is (org, stage), not a global gate. A throttle that silenced the
-    // whole event during one tenant's outage would hide every other tenant's.
     recordActivityEvent.mockRejectedValue(new Error("db down"));
 
     for (const org of [ORG, ORG, "org-2"]) {
@@ -937,9 +895,6 @@ describe("capture failure emission bound", () => {
   });
 
   it("flushes the suppressed count as a rollup when the window rolls over", async () => {
-    // Suppressed is not discarded: `sum(occurrences)` still carries the volume,
-    // which is what makes the bound safe to apply to an outage alert. Time is
-    // pinned rather than slept — the window is a minute long.
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-14T00:00:00.000Z"));
     recordActivityEvent.mockRejectedValue(new Error("db down"));
@@ -958,12 +913,12 @@ describe("capture failure emission bound", () => {
       await vi.advanceTimersByTimeAsync(0);
     }
 
-    await fail(); // emits
-    await fail(); // suppressed
-    await fail(); // suppressed
+    await fail();
+    await fail();
+    await fail();
 
     vi.setSystemTime(new Date("2026-09-14T00:01:30.000Z"));
-    await fail(); // opens a new window and flushes the two it suppressed
+    await fail();
 
     const rollups = logError.mock.calls.filter(
       (call) => (call[1] as { occurrences: number }).occurrences === 2

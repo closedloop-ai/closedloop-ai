@@ -1,16 +1,3 @@
-/**
- * Behavior tests for the select-all state `HeaderStory`
- * (`stories/table-grid-header-v2.stories.tsx`) owns.
- *
- * `SelectAllStates`' own `play` drives the demo's Some/All buttons, which set
- * the local count directly. So two things it never touches: the round trip
- * through the header's OWN checkbox (`onSelectAll`), and the two arg-seeded
- * initial states that `resolveInitialSelectedCount` maps onto that count.
- *
- * Asserted on `aria-checked` — the tri-state assistive tech actually reports,
- * and the same vocabulary the story's `play` uses, so a state that only ever
- * reached `data-state` cannot satisfy these.
- */
 import { userEvent } from "storybook/test";
 import { describe, expect, it } from "vitest";
 import headerMeta, {
@@ -39,9 +26,6 @@ describe("TableGridHeaderV2 select-all", () => {
       "true"
     );
 
-    // The un-check half: `onSelectAll(false)` has to return the count to zero
-    // rather than leave it at the total, which would strand the control
-    // checked over a selection the user just cleared.
     await userEvent.click(canvas.getByRole("checkbox"));
     expect(canvas.getByRole("checkbox")).toHaveAttribute(
       "aria-checked",

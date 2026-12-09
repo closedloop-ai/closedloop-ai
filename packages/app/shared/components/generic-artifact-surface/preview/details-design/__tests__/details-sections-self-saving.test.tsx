@@ -23,8 +23,6 @@ import {
   VIEWER_REASONS,
 } from "./details-test-support";
 
-/** ISS-12302: custom-field rows that save themselves, and their draw rule. */
-
 const SET_ID = "cf-set";
 const EMPTY_ID = "cf-empty";
 

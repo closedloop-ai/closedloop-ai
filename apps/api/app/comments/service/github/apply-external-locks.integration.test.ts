@@ -1,9 +1,3 @@
-/**
- * ISS-11212 against a real Postgres: writers of one review thread serialize on
- * its root comment's lock, and a unique violation the pg adapter raises is one
- * the comment-write retry recognizes. Locks need separate connections, so this
- * suite commits and cleans up its organizations.
- */
 import { ThreadSource, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";

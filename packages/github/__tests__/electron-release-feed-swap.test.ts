@@ -1,6 +1,3 @@
-// ISS-12173: a publish swaps a channel's feed in by deleting latest-mac.yml and
-// renaming the staged copy over it, so the feed route has to answer from the
-// staged copy for the moment the live feed is gone.
 import {
   DesktopReleaseChannel,
   DesktopReleaseMetadataAssetName,
@@ -59,7 +56,6 @@ describe("selectLatestElectronUpdaterFeed during a feed swap", () => {
     await expect(
       selectLatestElectronUpdaterFeed(channelWith(true, true), load)
     ).rejects.toBe(outage);
-    // ISS-12175 retries a 5xx once; both reads are of the live feed.
     expect(load.mock.calls.map(([asset]) => asset.id)).toEqual([
       LIVE_ID,
       LIVE_ID,
@@ -170,7 +166,6 @@ function channelWith(live: boolean, staged: boolean) {
   return makeDesktopRelease({ tagName: DesktopReleaseChannel, assets });
 }
 
-/** Reads by id, as the route does, optionally failing one id with `error`. */
 function loadFeed(failingId?: number, error?: Error) {
   return vi.fn((asset: DesktopReleaseAsset) => {
     if (asset.id === failingId) {
@@ -180,7 +175,6 @@ function loadFeed(failingId?: number, error?: Error) {
   });
 }
 
-/** The shape Octokit's RequestError carries: an Error with an HTTP status. */
 function httpError(status: number): Error {
   return Object.assign(new Error(`HTTP ${status}`), { status });
 }

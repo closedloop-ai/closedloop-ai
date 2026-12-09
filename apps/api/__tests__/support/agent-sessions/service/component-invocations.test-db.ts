@@ -1,15 +1,3 @@
-/**
- * Shared in-memory Prisma stand-in for the exact invocation-generation ingest
- * lane (`component-invocations.ts`). Extracted from
- * `component-invocations.test.ts` (ISS-4923) so the skill-shadow normalization
- * suite drives the SAME stateful generation/part/invocation store instead of
- * re-deriving one, and so that oversize test file shrinks toward the 1,000-line
- * ceiling rather than growing past it.
- *
- * The `vi.mock("@repo/database")` factory itself cannot be shared — Vitest hoists
- * it per test file — so each suite installs its own mock and hands the hoisted
- * `withDb.tx` spy here to be wired to this store.
- */
 import { createHash } from "node:crypto";
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,
@@ -51,9 +39,7 @@ export type PartRow = {
   partHash: string;
   itemCount: number;
   payloadBytes: number;
-  // ISS-12781: the part's redacted items until its generation is applied.
   stagedItems?: unknown;
-  // ISS-12781: those items' projected ids, read by the cross-part id probe.
   stagedInvocationIds?: unknown;
 };
 
@@ -87,7 +73,6 @@ export function generationId(
 }
 
 export function buildPart(input: {
-  /** ISS-5801: target a second seeded session (defaults to the shared one). */
   externalSessionId?: string;
   allItems: AgentComponentInvocationSyncItem[];
   items?: AgentComponentInvocationSyncItem[];
@@ -145,15 +130,7 @@ export function installStatefulDb(
       id: string;
       componentKind: string;
       componentKey: string | null;
-      // ISS-4923: the skill-shadow inventory read selects it alongside `id`.
       externalComponentId?: string;
-      /**
-       * ISS-4923 (whitlockk review): the inventory read no longer filters COMMAND
-       * rows to `resolved` in SQL — it reads every state and splits them into
-       * `resolvedCommandKeys` / `definedCommandKeys` in code. This mock ignores
-       * `where`, so a fixture must now carry the two columns the split reads or
-       * it presents as an unresolved, definition-less row.
-       */
       resolvedState?: string;
       content?: string | null;
     }>;
@@ -176,9 +153,6 @@ export function installStatefulDb(
   let nextInvocation = 1;
 
   const db = {
-    // ISS-12781: the cross-part id probe reads `staged_invocation_ids`; every
-    // other raw read in the ingest (session lock, parent resolution) answers
-    // empty here.
     $queryRaw: vi
       .fn()
       .mockImplementation((statement: RawStatement) =>
@@ -186,8 +160,10 @@ export function installStatefulDb(
       ),
     $executeRaw: vi
       .fn()
-      .mockImplementation((statement: RawStatement) =>
-        clearStagedItems(statement, parts)
+      .mockImplementation(
+        (statement: RawStatement) =>
+          clearStagedItems(statement, parts) ||
+          resequenceInvocations(statement, invocations)
       ),
     sessionDetail: {
       findFirst: vi
@@ -197,14 +173,9 @@ export function installStatefulDb(
             ? null
             : { artifactId: SESSION_ID, computeTargetId: COMPUTE_TARGET_ID }
         ),
-      // ISS-5801: activation folds the activated generation's row count onto
-      // the parent session; tests assert against this mock's call args.
       update: vi.fn().mockResolvedValue({ artifactId: SESSION_ID }),
     },
     agentComponentInvocationGeneration: {
-      // ISS-8267: the ingest's generation write is a findUnique → create /
-      // update-by-id pair, never a Prisma `upsert` (the native upsert
-      // arbitrates on the partial unique and 42P10s against real Postgres).
       create: vi.fn().mockImplementation(({ data }) => {
         const row: GenerationRow = {
           id: `generation-${nextGeneration++}`,
@@ -229,9 +200,6 @@ export function installStatefulDb(
         cascadeGenerationDelete(deletedIds, parts, invocations);
         return { count: initialLength - generations.length };
       }),
-      // ISS-6883: the ingest loads the incoming generation by its full wire
-      // identity BEFORE charging the in-flight cap, and the generation write
-      // (ISS-8267) re-reads the same compound key to decide create vs update.
       findUnique: vi.fn().mockImplementation(({ where }) => {
         const key =
           where.agentSessionId_externalGenerationId_sourceUpdatedAt_dataRevision_sourceSequence;
@@ -246,10 +214,6 @@ export function installStatefulDb(
           ) ?? null
         );
       }),
-      // ISS-6883: an ABSENT `agentSessionId` means Prisma does not filter on it
-      // at all, so it must widen to every session here too. Treating it as a
-      // mismatch let a count that dropped its session scope read as zero — the
-      // opposite of the cross-session over-count such a drop really causes.
       count: vi
         .fn()
         .mockImplementation(
@@ -262,11 +226,6 @@ export function installStatefulDb(
                 row.completedAt === (where.completedAt ?? null)
             ).length
         ),
-      // ISS-6883: honor the `where` it is handed rather than hard-coding the
-      // active-generation predicate. Pinning `activeAt !== null` here made this
-      // stand-in answer the same row for ANY findFirst, so a lookup that
-      // wrongly widened its identity filter still read as "no match" and the
-      // suite stayed green under the very mutation it was meant to catch.
       findFirst: vi
         .fn()
         .mockImplementation(
@@ -324,7 +283,6 @@ export function installStatefulDb(
         parts.push(row);
         return row;
       }),
-      // A column Postgres holds NULL reads back as `null`, never `undefined`.
       findMany: vi.fn().mockImplementation(({ where }) =>
         parts
           .filter((row) => row.generationId === where.generationId)
@@ -390,8 +348,6 @@ export function installStatefulDb(
         }
         return { count: data.length };
       }),
-      // ISS-12781: activation deletes changed/removed rows by id, or a legacy
-      // staging generation's rows by generation.
       deleteMany: vi.fn().mockImplementation(({ where }) => {
         const before = invocations.length;
         removeWhere(invocations, (row) =>
@@ -429,12 +385,6 @@ export function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-/**
- * The resolution every activated row was written with — the observable
- * contract of a completed resolution pass. ISS-12781: activation writes each
- * row once with its resolution applied, so it is read off the `createMany` the
- * rows were written with rather than a separate resolution UPDATE.
- */
 export function resolutionUpdatesFrom(createMany: Mock) {
   return createMany.mock.calls.flatMap((args) => {
     const input = args[0] as { data: Record<string, unknown>[] };
@@ -442,11 +392,6 @@ export function resolutionUpdatesFrom(createMany: Mock) {
   });
 }
 
-/**
- * The generation-cleanup predicates the service issues, one named helper per
- * `deleteMany` shape. Split out of the mock (ISS-4923) so the store stays under
- * the cognitive-complexity ceiling and each cleanup reads as its own rule.
- */
 type GenerationDeleteWhere = {
   agentSessionId?: string;
   externalGenerationId?: string | { not?: string };
@@ -465,7 +410,6 @@ type GenerationDeleteWhere = {
   }[];
 };
 
-/** `deleteCompletedInactiveGenerations`: drop completed, non-active siblings. */
 function isCompletedInactiveCleanup(
   row: GenerationRow,
   where: GenerationDeleteWhere
@@ -481,7 +425,6 @@ function isCompletedInactiveCleanup(
   );
 }
 
-/** `deleteStaleIncompleteGenerations`: drop TTL-expired partial generations. */
 function isStaleIncompleteCleanup(
   row: GenerationRow,
   where: GenerationDeleteWhere
@@ -495,7 +438,6 @@ function isStaleIncompleteCleanup(
   );
 }
 
-/** `deleteSupersededIncompleteGeneration`: drop the exact-identity partial. */
 function isSupersededCurrentCleanup(
   row: GenerationRow,
   where: GenerationDeleteWhere
@@ -512,7 +454,6 @@ function isSupersededCurrentCleanup(
   );
 }
 
-/** True when `row` is strictly older than the incoming freshness triple. */
 function isOlderThanIncoming(
   row: GenerationRow,
   where: GenerationDeleteWhere
@@ -542,7 +483,6 @@ function isOlderThanIncoming(
   );
 }
 
-/** The same-id-but-older incomplete generation the newer part supersedes. */
 function isOlderSameIdIncomplete(
   row: GenerationRow,
   where: GenerationDeleteWhere
@@ -557,11 +497,6 @@ function isOlderSameIdIncomplete(
   );
 }
 
-/**
- * The subset of `where` shapes the generation `findFirst` reads: an optional
- * session scope, an optional exact `externalGenerationId`, and the `activeAt`
- * predicate. An absent key does not filter, exactly as Prisma treats it.
- */
 function matchesGenerationFind(
   row: GenerationRow,
   where: GenerationDeleteWhere
@@ -599,7 +534,6 @@ function matchesGenerationDelete(
   );
 }
 
-/** Mirror the FK cascade: a deleted generation takes its parts + rows with it. */
 function cascadeGenerationDelete(
   deletedIds: readonly string[],
   parts: PartRow[],
@@ -617,7 +551,6 @@ function cascadeGenerationDelete(
   }
 }
 
-/** The `{ not }` operand of an `externalGenerationId` filter, if it is one. */
 function excludedExternalGenerationId(
   where: GenerationDeleteWhere
 ): string | undefined {
@@ -625,7 +558,6 @@ function excludedExternalGenerationId(
   return typeof filter === "object" ? filter.not : undefined;
 }
 
-/** True for Prisma's `{ not: null }` filter, false for an exact value. */
 function isNotNullFilter(
   value: GenerationDeleteWhere["activeAt"]
 ): value is { not: null } {
@@ -643,7 +575,6 @@ function rawText(statement: RawStatement): string {
   return statement.strings?.join("") ?? "";
 }
 
-/** ISS-12781: answer the cross-part id probe from the parts' staged ids. */
 function stagedIdConflictRows(
   statement: RawStatement,
   parts: readonly PartRow[]
@@ -662,7 +593,6 @@ function stagedIdConflictRows(
   return [{ conflict }];
 }
 
-/** ISS-12781: an applied generation's parts drop their staged items. */
 function clearStagedItems(statement: RawStatement, parts: PartRow[]): number {
   if (
     !rawText(statement).includes(
@@ -683,7 +613,6 @@ function clearStagedItems(statement: RawStatement, parts: PartRow[]): number {
   return count;
 }
 
-/** Prisma returns only the selected columns; a whole row when none are named. */
 function selectedColumns(
   row: Record<string, unknown>,
   select: Record<string, true> | undefined
@@ -703,4 +632,26 @@ function removeWhere<T>(rows: T[], predicate: (row: T) => boolean): void {
       rows.splice(index, 1);
     }
   }
+}
+
+function resequenceInvocations(
+  statement: RawStatement,
+  invocations: Record<string, unknown>[]
+): number {
+  if (!rawText(statement).includes("SET sequence = moved.sequence")) {
+    return 0;
+  }
+  const [updatedAt, ids, sequences] = statement.values ?? [];
+  if (!(Array.isArray(ids) && Array.isArray(sequences))) {
+    return 0;
+  }
+  let count = 0;
+  for (const row of invocations) {
+    const index = ids.indexOf(row.id);
+    if (index !== -1) {
+      Object.assign(row, { sequence: sequences[index], updatedAt });
+      count += 1;
+    }
+  }
+  return count;
 }

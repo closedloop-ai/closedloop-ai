@@ -1,17 +1,3 @@
-/**
- * ISS-9855 (production wiring): the recency map the sessions tab pages by is
- * built from the usage lanes' `lastInvokedAt` and actually REACHES
- * `resolveDetailSessionTabs` from every producer. `detail-sessions-tab-wiring`
- * hands that function a hand-built map, so deleting the sixth argument at the
- * `detail-read.ts` or `detail-read-orphan.ts` call site leaves that suite green
- * while the page silently degrades to artifactId ASC. These cases drive
- * `getDetailForOrg` through the inventory, orphan-only, and plugin arms and
- * assert the map that arrives.
- *
- * The helper cases pin the cross-lane fold itself: a session with rows in more
- * than one lane keeps the MAX `lastInvokedAt`, and a null row never overwrites
- * a Date already recorded.
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { encodeComponentSlug } from "@repo/api/src/types/agent-component-analytics";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,8 +22,6 @@ vi.mock("../../agent-sessions/service", () => ({
   agentSessionsService: { listByArtifactIds: mocks.listByArtifactIds },
 }));
 
-// Only the tab resolver is replaced. The recency helpers stay real: the
-// invocation-count fold imports them from this module and is under test here.
 vi.mock("../service/detail-session-tabs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../service/detail-session-tabs")>()),
   resolveDetailSessionTabs: mocks.resolveDetailSessionTabs,
@@ -51,8 +35,8 @@ const SKILL_KEY = "my-skill";
 const PLUGIN_KEY = "my-pack";
 const CHILD_KIND = AgentComponentKind.Command;
 const CHILD_KEY = "reviewer";
-/** `sessionLastInvoked` is the sixth argument of `resolveDetailSessionTabs`. */
-const SESSION_LAST_INVOKED_ARG = 5;
+const SESSION_LAST_INVOKED_ARG = 4;
+const SESSION_CURSOR_ARG = 5;
 
 const SESSION_CURSOR = {
   t: "2026-03-01T00:00:00.000Z",
@@ -72,7 +56,6 @@ const EMPTY_TABS = {
   nextCursor: null,
 };
 
-/** A detail-lane usage row, as `agentComponentSessionUsage.findMany` returns it. */
 function usageRow(
   sessionId: string,
   kind: string,
@@ -100,17 +83,12 @@ function usageRow(
   };
 }
 
-/**
- * Serves `rows` to the lane read and nothing to the per-session version
- * attribution read, which is the only usage `findMany` keyed by session ids.
- */
 function laneFindMany(rows: readonly ReturnType<typeof usageRow>[]) {
   return vi.fn((args: { where: { agentSessionId?: unknown } }) =>
     Promise.resolve(args.where.agentSessionId ? [] : rows)
   );
 }
 
-/** Totals reads return nothing; no lane here reaches its `take` bound. */
 const EMPTY_AGGREGATE = {
   _sum: { invocationCount: 0 },
   _min: { firstInvokedAt: null },
@@ -126,17 +104,10 @@ function installClient(db: unknown) {
   );
 }
 
-/**
- * The recency map the production read handed to `resolveDetailSessionTabs`.
- * Returned rather than asserted so every expectation lives in its `it`.
- */
 async function recencyMapFor(slug: string): Promise<unknown> {
-  await agentComponentsService.getDetailForOrg(
-    ORGANIZATION_ID,
-    slug,
-    undefined,
-    { sessionCursor: SESSION_CURSOR }
-  );
+  await agentComponentsService.getDetailForOrg(ORGANIZATION_ID, slug, {
+    sessionCursor: SESSION_CURSOR,
+  });
   return mocks.resolveDetailSessionTabs.mock.calls[0]?.[
     SESSION_LAST_INVOKED_ARG
   ];
@@ -150,8 +121,6 @@ beforeEach(() => {
 
 describe("ISS-9855 recency map reaches the sessions tab from every producer", () => {
   it("inventory detail: FK groups' _max and the orphan lane fold into one max per session", async () => {
-    // session-a: FK lane only. session-b: FK lane at T2 AND an orphan row at
-    // T3, so the value that arrives must be the cross-lane max.
     installClient(
       buildServiceDb({
         agentComponent: {
@@ -188,9 +157,9 @@ describe("ISS-9855 recency map reaches the sessions tab from every producer", ()
       encodeComponentSlug(AgentComponentKind.Skill, SKILL_KEY, null)
     );
 
-    expect(mocks.resolveDetailSessionTabs.mock.calls[0]?.[6]).toEqual(
-      SESSION_CURSOR
-    );
+    expect(
+      mocks.resolveDetailSessionTabs.mock.calls[0]?.[SESSION_CURSOR_ARG]
+    ).toEqual(SESSION_CURSOR);
     expect(recency).toEqual(
       new Map([
         ["session-a", T1],
@@ -217,9 +186,9 @@ describe("ISS-9855 recency map reaches the sessions tab from every producer", ()
       encodeComponentSlug(AgentComponentKind.Skill, SKILL_KEY, null)
     );
 
-    expect(mocks.resolveDetailSessionTabs.mock.calls[0]?.[6]).toEqual(
-      SESSION_CURSOR
-    );
+    expect(
+      mocks.resolveDetailSessionTabs.mock.calls[0]?.[SESSION_CURSOR_ARG]
+    ).toEqual(SESSION_CURSOR);
     expect(recency).toEqual(
       new Map([
         ["session-c", T2],
@@ -246,7 +215,6 @@ describe("ISS-9855 recency map reaches the sessions tab from every producer", ()
     installClient(
       buildServiceDb({
         agentComponent: {
-          // The child-inventory join asks by `packId`; the detail asks by identity.
           findMany: vi.fn((args: { where: { packId?: unknown } }) =>
             Promise.resolve(args.where.packId ? [childRow] : [pluginRow])
           ),
@@ -266,9 +234,9 @@ describe("ISS-9855 recency map reaches the sessions tab from every producer", ()
       encodeComponentSlug(AgentComponentKind.Plugin, PLUGIN_KEY, null)
     );
 
-    expect(mocks.resolveDetailSessionTabs.mock.calls[0]?.[6]).toEqual(
-      SESSION_CURSOR
-    );
+    expect(
+      mocks.resolveDetailSessionTabs.mock.calls[0]?.[SESSION_CURSOR_ARG]
+    ).toEqual(SESSION_CURSOR);
     expect(recency).toEqual(
       new Map([
         ["session-e", T1],

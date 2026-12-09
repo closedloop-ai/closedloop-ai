@@ -1,9 +1,3 @@
-/**
- * @file branch-usage-reads.ts
- * @description Branch-linked aggregate and event usage reads extracted from
- * the oversized Branch read facade while preserving its public API.
- */
-
 import type { BillingMode } from "../../shared/billing-mode.js";
 import {
   billingModeAt,
@@ -21,7 +15,6 @@ import {
 } from "./branch-usage-token-counts.js";
 import type { DbHostPrisma } from "./prisma-client.js";
 
-/** Return a token expression as TEXT so libSQL cannot overflow before mapping. */
 function branchTokenColumnTextSql(
   tokenExpr: string,
   baselineExpr?: string
@@ -32,7 +25,6 @@ function branchTokenColumnTextSql(
   return `CAST(${tokenExpr} AS TEXT)`;
 }
 
-/** Raw token-usage row shape shared by both raw SQL reads below. */
 type TokenUsageRawRow = {
   session_id: string;
   model: string;
@@ -52,20 +44,6 @@ type BranchBillingModeRow = {
   harness: string | null;
 };
 
-/**
- * Resolve each branch-joined session row's billing mode the SAME way every
- * Sessions path does (`resolveBillingMode`): a stored, definite mode wins, and a
- * missing/legacy/"unknown" one falls back to live detection.
- *
- * Reading `s.billing_mode` verbatim here is what let the two surfaces disagree
- * (ISS-4869 review): after the Keychain detector landed, a historical row stored
- * as 'unknown' resolved to `subscription_unknown` in Sessions while Branches
- * still bucketed the same spend as unclassified.
- *
- * ISS-12120: only the SQL runs on the db-host; this mapping runs on the Electron
- * main thread, where the synchronous resolver's Keychain probe would freeze
- * every window, so it resolves through the non-blocking resolver.
- */
 function resolveBranchRowBillingModes(
   rows: readonly BranchBillingModeRow[]
 ): Promise<BillingMode[]> {
@@ -91,15 +69,6 @@ function mapTokenUsageRawRow(
   };
 }
 
-/**
- * One token row per `(session, model)` for every session linked to a branch,
- * counted once. Resolves the branch-linked session set AND billing mode via a
- * single raw SQL JOIN — no `IN (…)` clause, so there is no SQLite parameter
- * limit (FEA-2260). The `sessions` JOIN carries `billing_mode` AND `harness` for
- * the usage summary's subscription/API billing split — both are needed because
- * the mode is re-resolved through `resolveBranchRowBillingModes`, never read as
- * the raw column, so Branches and Sessions bucket the same spend identically.
- */
 export function readBranchUsageTokenRows(
   prisma: DbHostPrisma,
   branchLinkedSessionSubquery: string
@@ -138,13 +107,6 @@ export function readBranchUsageTokenRows(
     });
 }
 
-/**
- * Per-`(session, model)` token rows for branch-linked sessions, without billing
- * mode (analytics path). Resolves the session set via a SQL subquery JOIN —
- * no `IN (…)` clause, so there is no SQLite parameter limit (FEA-2260).
- * Billing mode is NOT resolved — the rows carry `billingMode: null`; callers
- * that need the subscription/API split must use `readBranchUsageTokenRows`.
- */
 export function readBranchAnalyticsTokenRows(
   prisma: DbHostPrisma,
   branchLinkedSessionSubquery: string
@@ -171,13 +133,6 @@ export function readBranchAnalyticsTokenRows(
     .then((rows) => rows.map((row) => mapTokenUsageRawRow(row, null)));
 }
 
-/**
- * Read per-event spend and provenance for branch-linked sessions. Event time
- * drives bounded totals; aggregate rows remain the all-time legacy fallback.
- *
- * `bounds` (ISS-4941) pushes the caller's active date window onto `created_at`
- * so only the in-window slice is hydrated; omit it for the all-time read.
- */
 export function readBranchUsageEventRows(
   prisma: DbHostPrisma,
   branchLinkedSessionSubquery: string,
@@ -240,10 +195,6 @@ export function readBranchUsageEventRows(
         billingMode: billingModeAt(modes, index),
         createdAt: row.created_at,
         sessionStartedAt: row.session_started_at ?? null,
-        // FEA-4270: the per-event captured cost, so a windowed spend read that
-        // sums in-window events reconciles with the dashboard. `null` for events
-        // the pricing pipeline never costed (subscription / un-priced models) —
-        // treated as $0 by branch spend, same as the aggregate read.
         costUsdEstimated:
           row.cost_usd_estimated == null
             ? null

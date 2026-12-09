@@ -1,13 +1,3 @@
-/**
- * ISS-10718: `succeeded` at the `.strict()` wire boundary.
- *
- * A `.strict()` object SILENTLY REJECTS THE WHOLE PAYLOAD on an unknown key, and
- * the in-process path skips the schema, so the producer's own tests never see
- * it. These cases drive the real schema — the new shape, the OLD shape without
- * the field, and the round trip — so a boundary that was never taught the key
- * fails here rather than in production, where it re-drops the same part on every
- * retry.
- */
 import { describe, expect, it } from "vitest";
 import { AgentComponentInvocationKind } from "../agent-component-invocation.ts";
 import {
@@ -19,10 +9,6 @@ import {
   agentComponentInvocationSyncPartSchema,
 } from "../agent-component-invocation-schema.ts";
 
-/**
- * `succeeded` may only ride a kind something adjudicates. These cases use a
- * HOOK firing; the tool-result kinds have their own cases below.
- */
 function hookItem(id: string) {
   return { ...item(id), kind: AgentComponentInvocationKind.Hook };
 }
@@ -54,9 +40,6 @@ describe("succeeded at the strict wire boundary", () => {
   it("round-trips a succeeded-bearing part without losing the field", () => {
     const wire = {
       ...part([{ ...hookItem("invocation-1"), succeeded: false }]),
-      // Literal 4, not the constant: the part must declare the version an older
-      // API refuses retryably, and reading it through the constant would keep
-      // this green after a renumber.
       protocolVersion: 4,
     };
     const parsed = agentComponentInvocationSyncPartSchema.safeParse(
@@ -68,7 +51,6 @@ describe("succeeded at the strict wire boundary", () => {
     }
   });
 
-  // ISS-10718 (@whitlockk review): the kind gate, at the boundary that decides it.
   it("accepts a tool result's verdict on every tool-result kind", () => {
     for (const kind of [
       AgentComponentInvocationKind.Tool,
@@ -93,7 +75,6 @@ describe("succeeded at the strict wire boundary", () => {
       kind: AgentComponentInvocationKind.Tool,
       succeeded: false,
     };
-    // Literals, not the constants: an older API's supported set is numbers.
     for (const [protocolVersion, accepted] of [
       [9, false],
       [10, true],
@@ -127,19 +108,7 @@ describe("succeeded at the strict wire boundary", () => {
     }
   });
 
-  /**
-   * ISS-10718 (@whitlockk review): the regression a version ABOVE v3 makes possible.
-   *
-   * `storedSubagentUsage` keeps the counts of a legacy row whose
-   * `usage_measurement` predates the label, and the boundary accepts that shape
-   * on a v2 part. One hook item carrying `succeeded` lifts the SAME part to v4,
-   * and gating the label rule on the declared version would then demand a label
-   * of that legacy row — a verdict `assertPartSatisfiesWireContract` raises on
-   * the device, dead-lettering every row in the generation over a field none of
-   * them carry.
-   */
   it("does not retroactively demand a label of a legacy row", () => {
-    // A usage-bearing kind, unlabelled: the pre-ISS-7795 shape on disk.
     const legacy = {
       ...item("invocation-1"),
       kind: AgentComponentInvocationKind.Subagent,

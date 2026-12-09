@@ -13,12 +13,14 @@ import {
   useUpdateProject,
   useUpdateProjectTargetDate,
 } from "@repo/app/projects/hooks/use-projects";
+import { ApiError } from "@repo/app/shared/api/api-error";
+import { STATUS_UPDATED_TOAST } from "@repo/app/shared/lib/status-updated-toast";
 import {
   createTestQueryClient,
   createWrapperWithClient,
 } from "@repo/app/shared/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   apiClient: {
@@ -38,6 +40,10 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: { error: mocks.toastError, success: mocks.toastSuccess },
 }));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -74,6 +80,66 @@ describe("project query and mutation hooks", () => {
     expect(disabledTeam.result.current.fetchStatus).toBe("idle");
     expect(disabledDetail.result.current.fetchStatus).toBe("idle");
     expect(mocks.apiClient.get).toHaveBeenCalledTimes(3);
+  });
+
+  test("sends a recency window as recencyDays and keys the list by it (ISS-14412)", async () => {
+    const wrapper = createWrapperWithClient(createTestQueryClient());
+    const week = renderHook(
+      () =>
+        useProjectsByTeam("team-1", undefined, {
+          excludeStatus: [ProjectStatus.Archived],
+          recencyDays: 7,
+        }),
+      { wrapper }
+    );
+    const month = renderHook(
+      () =>
+        useProjectsByTeam("team-1", undefined, {
+          excludeStatus: [ProjectStatus.Archived],
+          recencyDays: 30,
+        }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(week.result.current.isSuccess).toBe(true));
+    await waitFor(() => expect(month.result.current.isSuccess).toBe(true));
+    expect(mocks.apiClient.get).toHaveBeenCalledWith(
+      "/projects?teamId=team-1&excludeStatus=ARCHIVED&recencyDays=7"
+    );
+    expect(mocks.apiClient.get).toHaveBeenCalledWith(
+      "/projects?teamId=team-1&excludeStatus=ARCHIVED&recencyDays=30"
+    );
+  });
+
+  test("reads an API that refuses recencyDays again without it, and windows the rows itself", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T12:00:00.000Z"));
+    const recent = makeProject({
+      id: "recent",
+      updatedAt: new Date("2026-11-15T12:00:00.000Z"),
+    });
+    const stale = makeProject({
+      id: "stale",
+      updatedAt: new Date("2026-10-01T12:00:00.000Z"),
+    });
+    mocks.apiClient.get
+      .mockRejectedValueOnce(new ApiError("Unrecognized key: recencyDays", 400))
+      .mockResolvedValueOnce([recent, stale]);
+    const { result } = renderHook(
+      () => useProjectsByTeam("team-1", undefined, { recencyDays: 7 }),
+      { wrapper: createWrapperWithClient(createTestQueryClient()) }
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mocks.apiClient.get).toHaveBeenNthCalledWith(
+      1,
+      "/projects?teamId=team-1&recencyDays=7"
+    );
+    expect(mocks.apiClient.get).toHaveBeenNthCalledWith(
+      2,
+      "/projects?teamId=team-1"
+    );
+    expect(result.current.data).toEqual([recent]);
   });
 
   test("serializes optional create dates and invalidates a returned team", async () => {
@@ -134,11 +200,9 @@ describe("project query and mutation hooks", () => {
         lastIndexedAt: new Date("2026-08-20T00:00:00Z"),
       })
     );
-    // Pins current behavior; looks odd because null becomes undefined and may
-    // be omitted by JSON serialization instead of clearing the server date.
     expect(mocks.apiClient.put).toHaveBeenCalledWith("/projects/project-1", {
       name: "Updated",
-      targetDate: undefined,
+      targetDate: null,
       lastIndexedAt: "2026-08-20T00:00:00.000Z",
     });
     expect(invalidate.mock.calls.map(([options]) => options)).toEqual([
@@ -166,8 +230,31 @@ describe("project query and mutation hooks", () => {
     ]);
   });
 
-  // ISS-11198: a write refused as stale re-reads the project, so the inline
-  // field is handed the value that beat it instead of retrying a stale guard.
+  test("sends a picked date as ISO and a cleared one as null (ISS-14420)", async () => {
+    mocks.apiClient.put.mockResolvedValue(makeProject());
+    const { result } = renderHook(() => useUpdateProject(), {
+      wrapper: createWrapperWithClient(createTestQueryClient()),
+    });
+
+    await act(() =>
+      result.current.mutateAsync({
+        id: "project-1",
+        targetDate: new Date("2026-11-24T00:00:00Z"),
+      })
+    );
+    expect(mocks.apiClient.put).toHaveBeenCalledWith("/projects/project-1", {
+      targetDate: "2026-11-24T00:00:00.000Z",
+    });
+
+    await act(() =>
+      result.current.mutateAsync({ id: "project-1", lastIndexedAt: null })
+    );
+    expect(mocks.apiClient.put).toHaveBeenLastCalledWith(
+      "/projects/project-1",
+      { lastIndexedAt: null }
+    );
+  });
+
   test("re-reads the project when the write is refused", async () => {
     mocks.apiClient.put.mockRejectedValue(new Error("stale_project_name"));
     const queryClient = createTestQueryClient();
@@ -316,6 +403,30 @@ describe("project status handler", () => {
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith("Project unarchived")
     );
+  });
+
+  test("confirms a non-archive status change without the unarchive toast", async () => {
+    mocks.apiClient.put.mockResolvedValue(makeProject());
+    const { result } = renderHook(
+      () => useProjectStatusHandler({ showUndoOnUnarchive: true }),
+      { wrapper: createWrapperWithClient(createTestQueryClient()) }
+    );
+    act(() =>
+      result.current.handleUpdateStatus(
+        "project-1",
+        ProjectStatus.Completed,
+        ProjectStatus.NotStarted
+      )
+    );
+
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith(
+        STATUS_UPDATED_TOAST
+      )
+    );
+    expect(mocks.apiClient.put).toHaveBeenCalledWith("/projects/project-1", {
+      status: ProjectStatus.Completed,
+    });
   });
 });
 

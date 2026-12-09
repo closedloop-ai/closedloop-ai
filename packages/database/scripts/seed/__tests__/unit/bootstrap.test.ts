@@ -31,9 +31,6 @@ function makePrisma() {
   return { prisma, orgUpsert, userUpsert };
 }
 
-// Snapshot and clear the Sandbox identity env so each test starts on the
-// synthetic fallback and nothing leaks between tests (ensureBootstrapUser reads
-// process.env at call time).
 const savedSandboxEnv: Record<string, string | undefined> = {};
 beforeEach(() => {
   for (const key of SANDBOX_ENV_KEYS) {
@@ -61,16 +58,12 @@ describe("ensureBootstrapUser", () => {
       organizationId: BOOTSTRAP_ORG_ID,
       userId: BOOTSTRAP_USER_ID,
     });
-    // Org upsert keys on the unique clerkId (not the id), and the create branch
-    // pins the deterministic id.
     expect(orgUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ clerkId: expect.any(String) }),
         create: expect.objectContaining({ id: BOOTSTRAP_ORG_ID }),
       })
     );
-    // User upsert keys on the (clerkId, organizationId) compound unique and is
-    // scoped to the org returned by the org upsert.
     expect(userUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -170,16 +163,12 @@ describe("resolveBootstrapIdentity", () => {
     expect(identity.source).toBe("sandbox");
     expect(identity.orgClerkId).toBe("org_sandbox123");
     expect(identity.userClerkId).toBe("user_sandbox456");
-    // Sandbox source uses sandbox-distinct DB defaults (NOT the synthetic ones)
-    // so the two identities never collide on the slug/email unique constraints.
     expect(identity.orgSlug).toBe("seed-sandbox");
     expect(identity.orgName).toBe("Seed Sandbox");
     expect(identity.userEmail).toBe("seed-sandbox@example.com");
   });
 
   it("honors optional slug/name/email overrides", () => {
-    // Use values DISTINCT from the SANDBOX_DEFAULT_* fallbacks so the assertions
-    // actually exercise the override branch (not the default).
     const identity = resolveBootstrapIdentity({
       SEED_SANDBOX_CLERK_ORG_ID: "org_sandbox123",
       SEED_SANDBOX_CLERK_USER_ID: "user_sandbox456",
@@ -204,9 +193,6 @@ describe("resolveBootstrapIdentity", () => {
   });
 
   it("defaults the user clerkId to a synthetic anchor when only the org id is set", () => {
-    // The user is optional — nobody authenticates as it (visibility is scoped by
-    // the org). Setting just the org is the common case (e.g. reusing an existing
-    // Clerk org); the bootstrap user falls back to the synthetic anchor.
     const identity = resolveBootstrapIdentity({
       SEED_SANDBOX_CLERK_ORG_ID: "org_only",
     });
@@ -214,7 +200,6 @@ describe("resolveBootstrapIdentity", () => {
     expect(identity.source).toBe("sandbox");
     expect(identity.orgClerkId).toBe("org_only");
     expect(identity.userClerkId).toBe("seed_sandbox_user_synthetic");
-    // Still distinct from the synthetic-fallback user clerkId.
     expect(identity.userClerkId).not.toBe("seed_preview_user_synthetic");
   });
 
@@ -225,8 +210,6 @@ describe("resolveBootstrapIdentity", () => {
   });
 
   it("rejects slug/name/email overrides when the org id is unset", () => {
-    // Guards against a synthetic org silently grabbing the sandbox slug (which
-    // would collide once sandbox is enabled). The overrides are sandbox-only.
     expect(() =>
       resolveBootstrapIdentity({ SEED_SANDBOX_ORG_SLUG: "seed-sandbox" })
     ).toThrow(SANDBOX_OVERRIDE_REQUIRES_ORG_PATTERN);
@@ -253,8 +236,6 @@ describe("ensureBootstrapUser — Sandbox identity binding", () => {
     const orgArgs = orgUpsert.mock.calls[0][0];
     expect(orgArgs.where.clerkId).toBe("org_sandbox123");
     expect(orgArgs.create.clerkId).toBe("org_sandbox123");
-    // Sandbox row id is derived from the clerkId, distinct from the synthetic
-    // BOOTSTRAP_ORG_ID so the two never collide on the primary key.
     expect(orgArgs.create.id).not.toBe(BOOTSTRAP_ORG_ID);
 
     const userArgs = userUpsert.mock.calls[0][0];

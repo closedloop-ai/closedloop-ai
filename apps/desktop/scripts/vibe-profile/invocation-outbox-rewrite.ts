@@ -7,17 +7,6 @@ import { agentComponentInvocationSyncPartSchema } from "@repo/api/src/types/agen
 import { rewriteVibeCorpusText } from "@repo/api/src/vibe-seed-corpus";
 import type { SqliteAgentDatabase } from "../../src/main/database/sqlite.js";
 
-/**
- * ISS-12135: the invocation outbox holds the parts the vibe Desktop posts on
- * launch, as JSON the column rewrite in `corpus-rewrite.ts` does not reach. Its
- * component names are rewritten like the store's inventory, and because a
- * part's generation id hashes its items and its part hash covers them too,
- * both are re-signed (and the session's sync cursor follows the new
- * generation) so the server accepts what the Desktop sends. Item order, which
- * the generation hash depends on, sorts by `externalInvocationId`; that id is
- * left alone, so the order is unchanged.
- */
-
 const ITEM_NAME_FIELDS = ["componentKey", "rawName", "normalizedName"] as const;
 
 type OutboxRow = {
@@ -26,7 +15,6 @@ type OutboxRow = {
   readonly externalSessionId: string;
   readonly externalGenerationId: string;
   readonly partIndex: number;
-  /** Text from a raw read of the store; Prisma hands a JSONB column back parsed. */
   readonly payload: unknown;
 };
 
@@ -78,10 +66,6 @@ export async function rewriteInvocationOutbox(
   return rewritten;
 }
 
-/**
- * The generation's parts with their item names rewritten and re-signed, or
- * null when no name changed (the stored signatures still hold).
- */
 function resignGeneration(generation: readonly OutboxRow[]) {
   let changed = false;
   const parsed = generation.map((row) => {

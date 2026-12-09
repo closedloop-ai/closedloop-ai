@@ -4,8 +4,6 @@ import { isDeepStrictEqual } from "node:util";
 type Row = Record<string, unknown>;
 type Query = { where?: Row; data?: Row; select?: Record<string, boolean> };
 
-// Stateful delegates evaluate the supplied predicates, including absent keys;
-// they never infer tenant scope from the caller or return a canned claim count.
 export function createBootstrapTestDb() {
   const tables: Record<string, Row[]> = {
     desktopBootstrapCode: [],

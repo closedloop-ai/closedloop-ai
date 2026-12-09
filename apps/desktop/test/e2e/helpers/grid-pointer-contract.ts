@@ -1,6 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** Exercises the shared contract on a production host that has no row-move port. */
 export async function expectDesktopRowPointerRefusal({
   destination,
   link,
@@ -55,7 +54,6 @@ export async function expectDesktopRowPointerRefusal({
     element.ownerDocument.addEventListener(
       "dragstart",
       (event) => {
-        // The browser's link drag stays native when this host has no row move.
         if (
           event.target instanceof globalThis.Node &&
           element.contains(event.target)
@@ -80,7 +78,6 @@ export async function expectDesktopRowPointerRefusal({
     if (!box) {
       throw new Error("The production row has no visible lead cell");
     }
-    // The lead cell's padding is inert; this movement is an input, not a policy threshold.
     await page.mouse.move(box.x + 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + 3, box.y + box.height / 2);
@@ -107,8 +104,6 @@ export async function expectDesktopRowPointerRefusal({
         }
         await page.mouse.up();
       }
-      // macOS Control-press stays contextual, so no link drag starts there; on
-      // Linux Control is not a context gesture and the link drag stays native.
       if (modifier !== "Control" || process.platform !== "darwin") {
         expectedDrags.push({
           ctrlKey: modifier === "Control",

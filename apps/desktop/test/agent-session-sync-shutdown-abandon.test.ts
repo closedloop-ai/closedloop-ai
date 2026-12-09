@@ -1,22 +1,3 @@
-/**
- * @file agent-session-sync-shutdown-abandon.test.ts
- * @description ISS-5262 — the agent-session sync lane must not call an
- * intentional shutdown a failure, and the outbox-clear failure must STAY loud.
- *
- * `sync failed: db-host exited (code: 0)` landed immediately after
- * `shutdown sequence end: clean`. The lane did not fail — the user quit while a
- * hydration read was in flight — so the warn line made the shutdown verdict a
- * lie. This pins both halves of that distinction at the real call site:
- *
- *  - a graceful db-host teardown is reported as abandonment, at debug;
- *  - a genuine failure still warns, with its message;
- *  - and the durable outbox-clear failure (`failed to clear N acked outbox
- *    row(s)`) stays a warning even when the cause is a shutdown, because an
- *    acked-but-uncleared row is the corruption risk this whole area exists to
- *    surface. Quieting that one would trade a log that lies for a log that
- *    hides. (Goal stage 2 made the clear awaited and success-reporting — the
- *    ack path aborts on `false` — but the loud warning contract is unchanged.)
- */
 import assert from "node:assert/strict";
 import { afterEach, test } from "vitest";
 import { clearOutboxOnAck } from "../src/main/agent-sync/agent-session-outbox-writers.js";
@@ -40,13 +21,10 @@ afterEach(() => {
   gatewayLog.setVerbose(false);
 });
 
-/** Every log line the sync lane emitted while a tick failed with `error`. */
 async function runSyncTickFailingWith(error: Error): Promise<string[]> {
   const source = new ResettingSyncSource([
     makeSyncedSession("s1", "2026-06-08T12:00:00.000Z"),
   ]);
-  // Hydration is a db-host read; when the host is gone it is where the tick
-  // dies. Throwing from the load seam reproduces that exactly.
   source.onLoad = () => {
     throw error;
   };
@@ -124,10 +102,6 @@ test("an outbox-clear failure still warns, even during a shutdown", async () => 
       ),
   } as unknown as AgentSessionSyncSource;
 
-  // Goal stage 2: the clear is now AWAITED and success-reporting — a failed
-  // write resolves `cleared: false` (the ack path aborts on it) instead of
-  // throwing. ISS-7957 widened the result to carry the row count alongside it;
-  // the failure verdict itself is unchanged.
   const cleared = await clearOutboxOnAck({ sourceKey: "target-1", source }, [
     "a",
     "b",

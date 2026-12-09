@@ -1,13 +1,29 @@
 import type { Server as HttpServer } from "node:http";
+import { InternalAuthKind } from "@repo/http-service/internal-auth";
 import type { InternalOidcVerifier } from "@repo/http-service/internal-oidc";
+import { createInternalStsVerifier } from "@repo/http-service/internal-sts";
+import { StsCallerRefusal } from "@repo/http-service/sts-caller-identity";
 import {
   createOidcFixture,
   OIDC_CONFIG,
   type OidcFixture,
 } from "@repo/http-service/test-support/oidc-fixture";
+import {
+  fakeSts,
+  rememberingStsReplayCache,
+  STS_FIXTURE_CALLER_ARN,
+  STS_FIXTURE_REGION,
+  STS_FIXTURE_ROLE_ARN,
+  stsFixtureSigned,
+} from "@repo/http-service/test-support/sts-fixture";
 import { log } from "@repo/observability/log";
+import { DOC_SYNC_INTERNAL_STS_AUDIENCE } from "@repo/realtime-contract/doc-sync-internal";
 import { RealtimeErrorCode } from "@repo/realtime-contract/error-codes";
-import { BusOp, RealtimeInternalPath } from "@repo/realtime-contract/internal";
+import {
+  BusOp,
+  REALTIME_INTERNAL_STS_AUDIENCE,
+  RealtimeInternalPath,
+} from "@repo/realtime-contract/internal";
 import {
   afterEach,
   beforeAll,
@@ -24,8 +40,8 @@ import {
   BUS_PUBLISH_FAILED_EVENT,
   createInternalOidcVerifier,
   INTERNAL_OIDC_JWKS_UNAVAILABLE_EVENT,
+  INTERNAL_PUBLISH_ACCEPTED_EVENT,
   INTERNAL_REQUEST_BURST,
-  InternalAuth,
   MAX_INTERNAL_BODY_BYTES,
 } from "../http/internal";
 import { createReadiness, Dependency } from "../lifecycle/readiness";
@@ -38,11 +54,9 @@ vi.mock("../telemetry/spans", async (importOriginal) => ({
   recordInternalRequest: vi.fn(),
 }));
 
-/** The header and value apps/api sent before ISS-11966 retired the shared secret. */
 const RETIRED_SECRET_HEADER = {
   "x-realtime-service-secret": "current-service-secret",
 };
-/** A kind and a signal type no code in the service names. */
 const PROBE = `probe:${ORG_A}:x`;
 const PROBE_TYPE = "probe.fired";
 
@@ -51,10 +65,9 @@ let baseUrl: string;
 let publish: Mock<RealtimeBus["publish"]>;
 let now: number;
 let fixture: OidcFixture;
-/** A valid bearer, minted once. */
 let bearer: string;
-/** Swapped per test; the handler calls through to it. */
 let verifyOidc: InternalOidcVerifier;
+let sts: typeof globalThis.fetch;
 
 beforeAll(async () => {
   fixture = await createOidcFixture();
@@ -63,15 +76,25 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   vi.spyOn(log, "warn").mockImplementation(() => undefined);
+  vi.spyOn(log, "info").mockImplementation(() => undefined);
   publish = vi.fn<RealtimeBus["publish"]>(() => Promise.resolve());
   now = 1_000_000;
   verifyOidc = createInternalOidcVerifier(OIDC_CONFIG, {
     fetch: fixture.servingJwks(),
   });
+  sts = fakeSts();
   server = realtimeHttpServer({
     readiness: createReadiness([Dependency.Bus]),
     internal: {
       verifyOidc: (token) => verifyOidc(token),
+      verifySts: createInternalStsVerifier(
+        { allowedRoleArns: [STS_FIXTURE_ROLE_ARN], region: STS_FIXTURE_REGION },
+        {
+          audience: REALTIME_INTERNAL_STS_AUDIENCE,
+          fetch: (input, init) => sts(input, init),
+          replayCache: rememberingStsReplayCache(),
+        }
+      ),
       bus: { publish },
       now: () => now,
     },
@@ -88,7 +111,6 @@ afterEach(async () => {
 function post(
   path: string,
   body: unknown,
-  /** Replaces the valid bearer. */
   credentials: Record<string, string> = { authorization: `Bearer ${bearer}` }
 ): Promise<Response> {
   return fetch(baseUrl + path, {
@@ -109,6 +131,27 @@ describe("POST /internal/publish and /internal/revoke", () => {
       op: BusOp.Publish,
       ...PUBLISH_BODY,
     });
+  });
+
+  it("logs an accepted publish with its path, type, kind and status, and no payload", async () => {
+    await post(RealtimeInternalPath.Publish, PUBLISH_BODY);
+
+    expect(log.info).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+      event: INTERNAL_PUBLISH_ACCEPTED_EVENT,
+      path: RealtimeInternalPath.Publish,
+      status: 202,
+      type: PROBE_TYPE,
+      kind: "probe",
+    });
+  });
+
+  it("logs no accepted-publish line for a rejected publish", async () => {
+    await post(RealtimeInternalPath.Publish, PUBLISH_BODY, {});
+    await post(RealtimeInternalPath.Publish, { channel: PROBE });
+    publish.mockRejectedValueOnce(new Error("redis down"));
+    await post(RealtimeInternalPath.Publish, PUBLISH_BODY);
+
+    expect(log.info).not.toHaveBeenCalled();
   });
 
   it("accepts a revoke and relays its target to the bus", async () => {
@@ -225,6 +268,66 @@ describe("POST /internal/publish and /internal/revoke", () => {
   });
 });
 
+describe("the STS caller-identity presign (ISS-13108)", () => {
+  it("accepts a presign for realtime's audience from an allowed role, and records it", async () => {
+    const response = await post(
+      RealtimeInternalPath.Revoke,
+      { target: { orgId: ORG_A } },
+      await stsFixtureSigned(REALTIME_INTERNAL_STS_AUDIENCE)
+    );
+
+    expect(response.status).toBe(202);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(vi.mocked(recordInternalRequest)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 202, auth: InternalAuthKind.Sts })
+    );
+  });
+
+  it("answers 401 to a presign made for doc-sync, and records why", async () => {
+    const response = await post(
+      RealtimeInternalPath.Publish,
+      PUBLISH_BODY,
+      await stsFixtureSigned(DOC_SYNC_INTERNAL_STS_AUDIENCE)
+    );
+
+    expect(response.status).toBe(401);
+    expect(publish).not.toHaveBeenCalled();
+    expect(vi.mocked(recordInternalRequest)).toHaveBeenLastCalledWith({
+      path: RealtimeInternalPath.Publish,
+      status: 401,
+      stsRejection: StsCallerRefusal.WrongAudience,
+    });
+  });
+
+  it("answers 401 to a session of another role", async () => {
+    sts = fakeSts(
+      STS_FIXTURE_CALLER_ARN.replace("api-ecs-task", "app-ecs-task")
+    );
+
+    const response = await post(
+      RealtimeInternalPath.Publish,
+      PUBLISH_BODY,
+      await stsFixtureSigned(REALTIME_INTERNAL_STS_AUDIENCE)
+    );
+
+    expect(response.status).toBe(401);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with 503 when STS cannot be reached", async () => {
+    sts = () => Promise.reject(new TypeError("fetch failed"));
+
+    const response = await post(
+      RealtimeInternalPath.Publish,
+      PUBLISH_BODY,
+      await stsFixtureSigned(REALTIME_INTERNAL_STS_AUDIENCE)
+    );
+
+    expect(response.status).toBe(503);
+    expect(publish).not.toHaveBeenCalled();
+  });
+});
+
 describe("the Vercel OIDC bearer (ISS-11966)", () => {
   it("accepts a valid bearer, and records it", async () => {
     const response = await post(RealtimeInternalPath.Publish, PUBLISH_BODY);
@@ -232,7 +335,7 @@ describe("the Vercel OIDC bearer (ISS-11966)", () => {
     expect(response.status).toBe(202);
     expect(publish).toHaveBeenCalledOnce();
     expect(vi.mocked(recordInternalRequest)).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: 202, auth: InternalAuth.Oidc })
+      expect.objectContaining({ status: 202, auth: InternalAuthKind.Oidc })
     );
   });
 

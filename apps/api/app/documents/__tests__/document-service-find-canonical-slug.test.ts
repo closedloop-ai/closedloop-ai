@@ -29,7 +29,6 @@ type FindFirstArgs = {
   include?: unknown;
 };
 
-// Prisma semantics: an absent `where` key constrains nothing.
 function matches(row: ArtifactRow, where: FindFirstArgs["where"]): boolean {
   if (
     where.organizationId !== undefined &&

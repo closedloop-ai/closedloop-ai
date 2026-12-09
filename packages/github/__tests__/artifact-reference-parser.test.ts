@@ -111,9 +111,6 @@ describe("parseArtifactReferences", () => {
     });
   });
 
-  // FEA-4137: Feature → Issue. The parser now accepts the canonical ISS- prefix
-  // AND the legacy FEA- alias (above), emitting the MATCHED prefix verbatim so
-  // both resolve to the same numeric identity via the DB alias resolver.
   describe("ISS slug pattern (FEA-4137)", () => {
     it("extracts ISS-{n} from title as a Feature/Issue ref", () => {
       const results = parseArtifactReferences(
@@ -267,7 +264,6 @@ describe("parseArtifactReferences", () => {
     it("does not match URL with wrong base", () => {
       const body = "See https://other.domain.com/implementation-plans/PLN-42";
       const results = parseArtifactReferences("PR", body, appBaseUrl);
-      // Should only match via slug pattern, not URL pattern
       expect(results).toHaveLength(1);
       expect(results[0].matchType).toBe(MatchType.Slug);
     });

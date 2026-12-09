@@ -14,7 +14,6 @@ import {
 import type { DesktopUpdateLifecycleReporter } from "../update/update-lifecycle-telemetry.js";
 import { assertTrustedIpcSender } from "./ipc-trusted-sender.js";
 
-/** The `desktop:check-for-update` result for the unpackaged (git) update path. */
 type UnpackagedUpdateCheckResult = {
   updateAvailable: boolean;
   currentHash: string;
@@ -29,19 +28,10 @@ type IpcMainLike = {
 };
 
 type UpdateIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
   getPackagedUpdateState: () => PackagedUpdateState;
   setPackagedUpdateState: (patch: Partial<PackagedUpdateState>) => void;
   getPackagedUpdateStatusPayload: () => PackagedUpdateStatusPayload;
-  /**
-   * The packaged feed probe. Injected rather than reached for at module scope:
-   * `electron-updater` is CJS inside `node_modules`, so a module-scoped
-   * value import of it survives no module mock, and its macOS `MacUpdater` does
-   * `require("electron").autoUpdater.on("error")` at construction. That is what
-   * left this module unloadable outside a real Electron process, and therefore
-   * its IPC contract untested (ISS-4514).
-   */
   checkForUpdates: () => ReturnType<typeof pkg.autoUpdater.checkForUpdates>;
   guardUpdateDownload: (
     result: Awaited<ReturnType<typeof pkg.autoUpdater.checkForUpdates>>
@@ -50,17 +40,9 @@ type UpdateIpcDeps = {
   notifyPackagedUpdateStatus: () => void;
   setApplyingDownloadedUpdate: (value: boolean) => void;
   applyUpdate: () => Promise<void>;
-  /** ISS-7247 release-health reporter; see `DesktopUpdateWiringDeps`. */
   updateTelemetry: DesktopUpdateLifecycleReporter;
 };
 
-/**
- * Packaged (auto-updater) manual check: probe the feed and report the state its
- * events recorded. electron-updater emits `update-available` or
- * `update-not-available` before `checkForUpdates()` resolves, and the lane's
- * state machine is installed before this handler is registered (ISS-10291), so
- * the state machine is the only writer.
- */
 async function runPackagedUpdateCheck(
   deps: UpdateIpcDeps
 ): Promise<PackagedUpdateStatusPayload> {
@@ -68,12 +50,6 @@ async function runPackagedUpdateCheck(
   return deps.getPackagedUpdateStatusPayload();
 }
 
-/**
- * Surface a check failure: packaged builds record the error state, unless an
- * update is already in flight (ISS-11447, see `isUpdateInFlight`); else report it.
- * A packaged failure's telemetry is the updater `error` listener's, which
- * electron-updater fires before it rejects (AppUpdater.js:271).
- */
 function handleUpdateCheckError(
   deps: UpdateIpcDeps,
   error: unknown
@@ -98,11 +74,6 @@ function handleUpdateCheckError(
   };
 }
 
-/**
- * Packaged apply: verify the update is downloaded, then request a graceful quit
- * (the before-quit handler runs shutdown cleanup, then finishUpdateInstall does
- * the install + relaunch — see FEA-2026). Throws if not ready to install.
- */
 function applyPackagedUpdate(deps: UpdateIpcDeps): void {
   const state = deps.getPackagedUpdateState();
   gatewayLog.info(
@@ -134,11 +105,6 @@ function applyPackagedUpdate(deps: UpdateIpcDeps): void {
     downloaded: true,
     readyToInstall: true,
   });
-  // Trigger a normal quit rather than calling quitAndInstall() inline. The
-  // before-quit handler runs graceful shutdown cleanup first and then hands the
-  // install + relaunch to the updater via finishUpdateInstall(). Calling
-  // quitAndInstall() here while the before-quit handler force-exits the process
-  // was what left the renderer stuck on "Restarting…" (FEA-2026).
   gatewayLog.info(
     "auto-update",
     "apply-update: requesting graceful quit before updater install"
@@ -153,8 +119,6 @@ export function registerUpdateIpcHandlers(
   ipcMainLike.handle(UpdateIpcChannel.CheckForUpdate, async (event) => {
     assertTrustedIpcSender(deps.isTrustedSender, event);
     try {
-      // True for packaged builds and for the FEA-2099 fake-feed e2e seam, so a
-      // launched-app spec can drive a real renderer check (ISS-10291).
       if (isPackagedUpdateFlowActive(app.isPackaged)) {
         return await runPackagedUpdateCheck(deps);
       }
@@ -165,9 +129,6 @@ export function registerUpdateIpcHandlers(
   });
   ipcMainLike.handle(UpdateIpcChannel.ApplyUpdate, async (event) => {
     assertTrustedIpcSender(deps.isTrustedSender, event);
-    // isPackagedUpdateFlowActive() is true for packaged builds and for the
-    // FEA-2099 fake-feed e2e seam, so the e2e can drive the real
-    // apply → quit → before-quit → finishUpdateInstall handoff (FEA-2026).
     if (isPackagedUpdateFlowActive(app.isPackaged)) {
       applyPackagedUpdate(deps);
       return;

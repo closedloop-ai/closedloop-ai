@@ -1,12 +1,3 @@
-/**
- * ISS-7795: per-invocation token attribution for skills and commands.
- *
- * The expected counts here are written as literals chosen when the fixture was
- * written, NOT summed from the fixture by the test — the duplication is the
- * assertion. A test that re-derived them from the same records would agree with
- * any attribution the producer happened to make, including charging one skill
- * for another's turns.
- */
 import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript } from "./parse-claude";
 
@@ -59,12 +50,6 @@ function assistantTurn(options: {
   });
 }
 
-/**
- * A run that enters `alpha`, nests `beta` inside it, returns to `alpha`, and
- * then invokes `alpha` a second time. Every shape the attribution has to get
- * right is present: a nested callee, a caller resuming after it, and a repeat
- * invocation of a component already seen.
- */
 function nestedSkillTranscript(): string[] {
   return [
     assistantTurn({
@@ -115,8 +100,6 @@ describe("ISS-7795 per-invocation usage attribution", () => {
     const alpha = session?.skills.find((skill) => skill.name === "alpha");
     const beta = session?.skills.find((skill) => skill.name === "beta");
 
-    // alpha's own body turn plus the turn where it resumed after beta returned.
-    // The turn that OPENED alpha is not alpha's — no skill was active yet.
     expect(alpha?.usage).toEqual({
       model: "claude-opus-4-8",
       inputTokens: 6,
@@ -124,7 +107,6 @@ describe("ISS-7795 per-invocation usage attribution", () => {
       cacheReadTokens: 10,
       cacheWriteTokens: 12,
     });
-    // beta gets only its own turn, never its caller's.
     expect(beta?.usage).toEqual({
       model: "claude-opus-4-8",
       inputTokens: 100,
@@ -154,20 +136,10 @@ describe("ISS-7795 per-invocation usage attribution", () => {
     );
     const lonely = session?.skills.find((skill) => skill.name === "lonely");
 
-    // The positive sibling above proves a stamped skill DOES get a value, so
-    // this absence is the producer declining to invent one rather than the
-    // producer being inert.
     expect(lonely).toBeDefined();
     expect(lonely?.usage).toBeUndefined();
   });
 
-  /**
-   * The command half. A slash entry's component key keeps its leading `/`
-   * (`normalizeCommandComponentKey`), while the harness stamp never carries one,
-   * so this is the only case that exercises the slash-stripping the join depends
-   * on — every skill name is already slash-free, which makes the skill cases
-   * above blind to it.
-   */
   it("measures a slash command from the turns stamped with its bare name", async () => {
     const session = await parseClaudeTranscript(
       [
@@ -240,8 +212,6 @@ describe("ISS-7795 per-invocation usage attribution", () => {
     );
     const mixed = session?.skills.find((skill) => skill.name === "mixed");
 
-    // Tokens still add — they are additive across models. The model does not,
-    // so it is null rather than whichever one happened to be seen first.
     expect(mixed?.usage).toEqual({
       model: null,
       inputTokens: 22,

@@ -1,24 +1,3 @@
-/**
- * Real-Postgres integration proof for the document-delete audit entry
- * (ISS-10029). The unit route suite
- * (`app/documents/[id]/route.delete-audit.test.ts`) pins the route wiring
- * against a fake Prisma; this suite pins what only a real database decides:
- *
- *   - the delete and its outbox row commit TOGETHER;
- *   - the delete FAILS CLOSED — when the audit enqueue cannot be made, the
- *     transaction aborts and the artifact is still in `artifacts`;
- *   - a `document.deleted` entry drained onto the chain carries the destroyed
- *     artifact's slug/title/subtype/status/project;
- *   - AC4: `auditLedgerService.verifyChain` still verifies a chain that
- *     contains a delete entry linked behind a status-changed entry;
- *   - the OTHER two paths that destroy a document leave the same record: a
- *     batch delete writes one entry per document, and a merge writes one for
- *     the secondary it consumes. Both previously bypassed the outbox entirely.
- *
- * Self-skips when DATABASE_URL is unset, matching the other integration
- * suites. Every row is namespaced under a freshly-created org and cleaned up
- * in afterAll (the org delete cascades to audit_entries and audit_outbox).
- */
 import {
   AuditAction,
   AuditActorType,
@@ -29,7 +8,7 @@ import { ArtifactType, Prisma, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createTestOrganization,
+  createCommittedTestOrganizationTracker,
   createTestProject,
   createTestUser,
 } from "../../__tests__/utils/db-helpers";
@@ -37,8 +16,8 @@ import {
 const failEnqueue = vi.hoisted(() => ({ value: false }));
 
 vi.mock("@/app/documents/room-utils", () => ({
-  createDocumentRoom: vi.fn(),
   deleteDocumentRoom: vi.fn(async () => undefined),
+  resetMergedDocumentRoom: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/app/search/search-index-service", () => ({
@@ -46,12 +25,6 @@ vi.mock("@/app/search/search-index-service", () => ({
   searchIndexService: { removeAfterCommit: vi.fn() },
 }));
 
-/**
- * The merge case exercises the DB half of `documentMergeService.merge` — the
- * transaction that saves the merged version and destroys the secondary. The
- * model call in front of it is stubbed; what this suite decides is whether that
- * transaction leaves an audit record, not what the model wrote.
- */
 vi.mock("@repo/ai/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/ai/server")>();
   return {
@@ -62,12 +35,6 @@ vi.mock("@repo/ai/server", async (importOriginal) => {
   };
 });
 
-/**
- * Fault injection for the fail-closed case: only `enqueueAuditEvent` is
- * wrapped, and only while `failEnqueue.value` is set. Everything else in the
- * module — including the real drain used by the AC4 case — stays real, and
- * real Postgres decides whether the artifact survives the aborted transaction.
- */
 vi.mock("@/app/audit/audit-emit-service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/audit/audit-emit-service")>();
@@ -95,7 +62,7 @@ import { documentMergeService } from "./merge-service";
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-const createdOrgIds: string[] = [];
+const tracker = createCommittedTestOrganizationTracker();
 
 type SeedOverrides = { slug?: string; title?: string };
 
@@ -119,13 +86,6 @@ async function seedDocument(
   return artifact.id;
 }
 
-/**
- * A document complete enough for `documentMergeService.merge` to run against:
- * the artifact plus the `document_detail` row and version-1 body its
- * transaction reads. `seedDocument` deliberately stays bare — the delete paths
- * need nothing more, and every extra row is one more thing a delete case would
- * be silently asserting about.
- */
 async function seedMergeableDocument(
   organizationId: string,
   userId: string,
@@ -176,13 +136,7 @@ function artifactExists(id: string, organizationId: string): Promise<boolean> {
   });
 }
 
-afterAll(async () => {
-  for (const id of createdOrgIds) {
-    await withDb((db) => db.organization.deleteMany({ where: { id } })).catch(
-      () => undefined
-    );
-  }
-});
+afterAll(() => tracker.cleanup());
 
 describe.skipIf(!hasDatabase)(
   "document delete audit entry (real Postgres)",
@@ -192,8 +146,7 @@ describe.skipIf(!hasDatabase)(
 
     beforeEach(async () => {
       failEnqueue.value = false;
-      organizationId = await createTestOrganization();
-      createdOrgIds.push(organizationId);
+      organizationId = await tracker.create();
       const user = await createTestUser(organizationId);
       actorUserId = user.id;
     });
@@ -252,8 +205,6 @@ describe.skipIf(!hasDatabase)(
         )
       ).rejects.toThrow();
 
-      // The load-bearing assertion: the row the delete would have destroyed is
-      // still there, so the delete rolled back with its unwritable audit entry.
       expect(await artifactExists(documentId, organizationId)).toBe(true);
       const rows = await withDb((db) =>
         db.auditOutbox.findMany({
@@ -269,8 +220,6 @@ describe.skipIf(!hasDatabase)(
         slug: "ISS-9081",
       });
 
-      // A pre-existing action, so the delete entry is verified as a LINK in a
-      // chain rather than as a lone genesis row.
       await auditLedgerService.append({
         organizationId,
         action: AuditAction.DocumentStatusChanged,
@@ -318,8 +267,6 @@ describe.skipIf(!hasDatabase)(
       });
       const missing = "00000000-0000-4000-8000-0000000000ff";
 
-      // A literal, not `newBulkTransactionId()`: a fixture built from the
-      // production minter agrees with the production minter's own mistake.
       const transactionId = "6f1f0f2a-0a1e-4a6f-9d2b-8a7c1e4f0d33";
 
       const result = await documentService.batchDelete(
@@ -349,9 +296,6 @@ describe.skipIf(!hasDatabase)(
         })
       );
 
-      // Per document, not one entry for the batch: the ledger has to be able to
-      // answer "who deleted THIS document", and an id the batch never matched
-      // must not produce a record of a delete that did not happen.
       expect(rows).toHaveLength(2);
       expect(rows.map((row) => row.objectId).sort()).toEqual(
         [first, second].sort()
@@ -373,9 +317,6 @@ describe.skipIf(!hasDatabase)(
         title: "Second batched document",
         status: IssueStatus.Todo,
       });
-      // ISS-9465 ruling 6: both entries of ONE batch carry ONE transaction id,
-      // which is what makes them recoverable as a group from an append-only
-      // table that has no other way to say they were one action.
       for (const row of rows) {
         expect(row.detail).toMatchObject({ transactionId });
       }
@@ -404,7 +345,6 @@ describe.skipIf(!hasDatabase)(
       );
 
       expect(merged.ok).toBe(true);
-      // A merge destroys the secondary as hard as a delete does.
       expect(await artifactExists(secondaryId, organizationId)).toBe(false);
       expect(await artifactExists(primaryId, organizationId)).toBe(true);
 
@@ -433,8 +373,6 @@ describe.skipIf(!hasDatabase)(
         subtype: "PRD",
         status: DocumentStatus.Draft,
         projectId,
-        // The one field a plain delete has no use for: without it the entry
-        // says the document vanished and nothing says where its content went.
         mergedIntoId: primaryId,
       });
     });

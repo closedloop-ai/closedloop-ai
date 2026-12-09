@@ -1,10 +1,4 @@
 import { TagColor } from "@repo/api/src/types/tag";
-import { CatalogTargetKind } from "@/app/catalog/validators";
-
-/**
- * ISS-12017: the team-authored text the domain stages write. Seeded data, not
- * product copy: tag names and pack bodies a real team would leave.
- */
 
 export type SeedTag = { readonly name: string; readonly color: TagColor };
 
@@ -18,67 +12,6 @@ export const SEED_TAGS: readonly SeedTag[] = [
   { name: "q4-launch", color: TagColor.Emerald },
 ];
 
-export type SeedPackComponent = {
-  readonly name: string;
-  readonly targetKind:
-    | typeof CatalogTargetKind.Skill
-    | typeof CatalogTargetKind.Command;
-  readonly description: string;
-  readonly content: string;
-  /** A later edit, appended as the component's second version. */
-  readonly revisedContent: string;
-};
-
-export type SeedPack = {
-  readonly name: string;
-  readonly description: string;
-  readonly components: readonly SeedPackComponent[];
-};
-
-export const SEED_PACKS: readonly SeedPack[] = [
-  {
-    name: "Platform Review Kit",
-    description:
-      "Review and release helpers the platform team runs on every pull request.",
-    components: [
-      {
-        name: "pr-review-checklist",
-        targetKind: CatalogTargetKind.Skill,
-        description: "Walks a diff against the platform review checklist.",
-        content:
-          "# PR review checklist\n\nRead the diff, then check:\n\n- Org scoping on every new query\n- Tests for each new branch\n- No new client-side logging\n",
-        revisedContent:
-          "# PR review checklist\n\nRead the diff, then check:\n\n- Org scoping on every new query\n- Tests for each new branch\n- No new client-side logging\n- Cross-version compatibility for any payload change\n",
-      },
-      {
-        name: "release-notes",
-        targetKind: CatalogTargetKind.Command,
-        description: "Drafts release notes from the merged pull requests.",
-        content:
-          "Collect the pull requests merged since the last tag and group them by area. Write one line per change in the imperative mood.\n",
-        revisedContent:
-          "Collect the pull requests merged since the last tag and group them by area. Write one line per change in the imperative mood, and call out anything that needs a migration.\n",
-      },
-    ],
-  },
-  {
-    name: "Incident Response",
-    description: "Runbook helpers for the on-call rotation.",
-    components: [
-      {
-        name: "triage-alert",
-        targetKind: CatalogTargetKind.Skill,
-        description: "Turns a paging alert into a first-pass triage note.",
-        content:
-          "# Triage an alert\n\nFind the monitor, the first bad timestamp and the last deploy before it. Write what changed, what is affected and who owns it.\n",
-        revisedContent:
-          "# Triage an alert\n\nFind the monitor, the first bad timestamp and the last deploy before it. Write what changed, what is affected, who owns it and whether a rollback is safe.\n",
-      },
-    ],
-  },
-];
-
-/** A Pensero person: the org's own user bridges by email, the others do not. */
 export type SeedDeliveryPerson = {
   readonly providerPersonId: number;
   readonly name: string;
@@ -113,7 +46,6 @@ export type SeedOrgDocument = {
   readonly content: string;
 };
 
-/** Evergreen team documents that belong to no single project. */
 export const SEED_ORG_DOCUMENTS: readonly SeedOrgDocument[] = [
   {
     title: "Engineering onboarding guide",
@@ -137,7 +69,6 @@ export const SEED_ORG_DOCUMENTS: readonly SeedOrgDocument[] = [
   },
 ];
 
-/** A finished project the team archived, so the archived view has a row. */
 export const SEED_ARCHIVED_PROJECT = {
   name: "Legacy billing export",
   description:

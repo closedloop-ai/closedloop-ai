@@ -2,7 +2,6 @@ import type { ManagedOnboardingController } from "../onboarding/managed-onboardi
 import type { DesktopSessionManager } from "./desktop-session-manager.js";
 import type { SignOutLoopCleanup } from "./sign-out-loop-cleanup.js";
 
-/** Invalidates auth and starts the one app-owned durable cleanup transaction. */
 export function coordinateDesktopSignOut(
   manager: DesktopSessionManager,
   onboarding: ManagedOnboardingController,

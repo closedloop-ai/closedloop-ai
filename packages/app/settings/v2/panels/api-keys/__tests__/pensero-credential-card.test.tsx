@@ -1,12 +1,3 @@
-/**
- * ISS-8007 — the Pensero credential card.
- *
- * The contract worth pinning here is the SECURITY one: the token field is
- * write-only and never prefilled, and nothing the server sends can end up in an
- * input a client could read back. The flag gate that decides whether this card
- * renders at all lives in `api-keys-credential-cards.test.tsx`.
- */
-
 import { PenseroRouteErrorCode } from "@repo/api/src/types/pensero-integration";
 import {
   fireEvent,
@@ -33,11 +24,6 @@ const DEFAULT_ENDPOINT_NOTICE = /Using the default Pensero API endpoint/i;
 const TEAMS_LABEL = /Pensero teams/i;
 const ALL_TEAMS_NOTICE = /All teams/i;
 
-/**
- * A blank message, built rather than written inline: Biome's `useErrorMessage`
- * rejects an inline whitespace-only literal, and the branch under test is
- * exactly "the failure carried no usable message".
- */
 const BLANK_ERROR_MESSAGE = " ".repeat(3);
 const TOKEN_LAST_FOUR = "4321";
 
@@ -113,11 +99,6 @@ beforeEach(() => {
 });
 
 describe("the token is write-only", () => {
-  /**
-   * The positive sibling for the emptiness assertions below: without it, a card
-   * that rendered no token field at all would satisfy every "field is empty"
-   * test trivially.
-   */
   it("renders an empty password field for an org with no credential", () => {
     render(<PenseroCredentialCard isAdmin />);
 
@@ -152,11 +133,6 @@ describe("the token is write-only", () => {
     expect(screen.getByText(STORED_TITLE)).toBeInTheDocument();
   });
 
-  /**
-   * Booleans rather than `not.toContain(TOKEN)`: a containment matcher renders
-   * its subject into stdout and the HTML report on failure, which would print a
-   * credential on exactly the run where something went wrong.
-   */
   it("clears the typed token from the field after a successful save", async () => {
     const user = userEvent.setup();
     render(<PenseroCredentialCard isAdmin />);
@@ -175,10 +151,6 @@ describe("the token is write-only", () => {
 });
 
 describe("an unreadable status is not reported as no credential", () => {
-  /**
-   * The positive sibling: a SUCCESSFUL read of an org with no credential must
-   * still say so, otherwise "never claims not-stored" would pass trivially.
-   */
   it("says no credential is stored when the read succeeds and finds none", () => {
     mocks.info.mockReturnValue({
       data: NOT_CONNECTED,
@@ -241,8 +213,6 @@ describe("a refused write gets the admin sentence, not a toast", () => {
   });
 
   it("toasts the server message, not the admin alert, for a 403 rollout refusal", async () => {
-    // A rollout refusal reaches real admins, so "needs an organization admin"
-    // would be false there.
     const user = userEvent.setup();
     mocks.setCredential.mockRejectedValue(
       new ApiError(
@@ -336,15 +306,6 @@ describe("admin gating of the form", () => {
 });
 
 describe("the base URL override", () => {
-  /**
-   * NOT tested here: that a whitespace-padded endpoint is trimmed. A
-   * `type="url"` input is whitespace-sanitized by the platform (and by jsdom)
-   * before the component's onChange fires, so no component-level test can
-   * distinguish a trim from its absence — the assertion would be green either
-   * way. That guarantee is enforced and tested at the route instead
-   * (`apps/api/app/settings/pensero/__tests__/route.test.ts`), which is where
-   * it has to hold for every client rather than just this one.
-   */
   it("sends the entered https override", async () => {
     const user = userEvent.setup();
     render(<PenseroCredentialCard isAdmin />);
@@ -442,17 +403,6 @@ describe("failures are surfaced, not swallowed", () => {
   });
 });
 
-/**
- * Save and Disconnect write the SAME row in opposite directions (#6030,
- * tamsinb). Before this, each was disabled only by its own `isPending`, so a
- * slow PUT could still be in flight while the admin confirmed a DELETE; the
- * DELETE could land first and the delayed upsert would then recreate the
- * credential the admin had just revoked.
- *
- * Every case here has a positive sibling in the idle case below, so a card that
- * rendered a permanently disabled button — or no button at all — could not
- * satisfy them.
- */
 describe("a write in flight blocks the opposing write", () => {
   beforeEach(() => {
     mocks.info.mockReturnValue({
@@ -516,11 +466,6 @@ describe("save is not offered without a token", () => {
   });
 });
 
-/**
- * ISS-8761 — the team-identifiers field is gated CLOSED by its own PostHog key,
- * separate from the card's. The card gate is already on for whoever is in the
- * credential rollout, so reusing it would have shipped this field, on, to them.
- */
 describe("team identifiers field (ISS-8761)", () => {
   it("renders no team field, and sends no team list, while the flag is off", async () => {
     mocks.teamIdentifiersFlag = false;
@@ -532,8 +477,6 @@ describe("team identifiers field (ISS-8761)", () => {
     await user.type(tokenField(), TOKEN);
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    // OMITTED, not `[]`: with the input hidden the admin stated no intent, and
-    // an empty array would silently clear a list they cannot currently see.
     expect(mocks.setCredential).toHaveBeenCalledWith({
       token: TOKEN,
       baseUrl: null,
@@ -572,10 +515,6 @@ describe("team identifiers field (ISS-8761)", () => {
   });
 
   it("HYDRATES the field from the stored list rather than starting blank", () => {
-    // whitlockk (#6492). Starting blank meant an admin who opened the card to
-    // rotate a token — never touching this input — submitted `[]` and cleared a
-    // narrowing they had not seen. Asserted before any typing, so the value can
-    // only have come from `info`.
     mocks.teamIdentifiersFlag = true;
     mocks.info.mockReturnValue({
       data: { ...CONNECTED, teamIdentifiers: ["Engineering", "Platform"] },
@@ -590,8 +529,6 @@ describe("team identifiers field (ISS-8761)", () => {
   });
 
   it("round-trips the hydrated list unchanged when the admin edits only the token", async () => {
-    // The teeth on the hydration above: hydrating the INPUT while still sending
-    // the old blank-derived list would look identical on screen.
     mocks.teamIdentifiersFlag = true;
     mocks.info.mockReturnValue({
       data: { ...CONNECTED, teamIdentifiers: ["Engineering", "Platform"] },
@@ -612,8 +549,6 @@ describe("team identifiers field (ISS-8761)", () => {
   });
 
   it("treats an ABSENT list from an older API as not-narrowed", () => {
-    // The skew case the optional response field exists for: no `teamIdentifiers`
-    // key at all must render as All teams, never as a crash or a blank claim.
     mocks.teamIdentifiersFlag = true;
     mocks.info.mockReturnValue({
       data: { ...CONNECTED, teamIdentifiers: undefined },

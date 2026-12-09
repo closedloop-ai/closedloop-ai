@@ -1,17 +1,3 @@
-/**
- * ISS-6822 — `GET /agent-components/page-data` at the HTTP boundary.
- *
- * The sibling `page-data-service.test.ts` drives the service with an already
- * typed params object, so it never sees the query STRING. Everything below only
- * exists on this side of `parseQueryParams`: the org identity the route reads
- * from auth rather than from the caller, the two closed-by-default flag gates
- * arriving as the strings `"true"`/`"false"`, the repeated-param facets, and the
- * refusal to reduce against a half-specified prior window.
- *
- * Every case asserts the PARSED QUERY the service was handed, or the response —
- * never that a mock was reached.
- */
-
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,7 +64,6 @@ function routeContext() {
   return { params: Promise.resolve({}) };
 }
 
-/** The params the route actually handed the service on its last call. */
 function lastParams(): Record<string, unknown> {
   const call = mocks.getPageDataForOrg.mock.calls.at(-1);
   if (!call) {
@@ -104,14 +89,10 @@ describe("GET /agent-components/page-data (ISS-6822)", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.getPageDataForOrg.mock.calls.at(-1)?.[0]).toBe("org-real");
-    // The smuggled ids are not carried through as filters either.
     expect(lastParams()).not.toHaveProperty("organizationId");
   });
 
   it("reads the closed-by-default gates from the literal string 'true' only", async () => {
-    // Query params are strings, so `"false"` is truthy. A coercion that treated
-    // any present value as enabled would open both gates for the very callers
-    // that spelled out their intent to keep them closed.
     await pageDataRoute(
       request("?honestSource=false&dedupePluginRollups=1"),
       routeContext()
@@ -150,10 +131,6 @@ describe("GET /agent-components/page-data (ISS-6822)", () => {
   });
 
   it("rejects a half-specified prior window instead of reducing against an unbounded baseline", async () => {
-    // `prevEnd` alone leaves the baseline unbounded below (every component the
-    // org has ever had); `prevStart` alone overlaps the current window. Either
-    // one would put a real percentage on the delta chip against a population
-    // nobody asked for.
     const onlyEnd = await pageDataRoute(
       request("?prevEnd=2026-06-01"),
       routeContext()

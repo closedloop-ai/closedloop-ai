@@ -1,11 +1,5 @@
 // @vitest-environment node
 
-/**
- * ISS-11210 requirement 11: REALTIME_PUBLIC_URL, the socket URL whose origin
- * joins the web CSP's connect-src. Driven through the real schema, with
- * SKIP_ENV_VALIDATION cleared, because under it `createEnv` validates nothing.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const KEY = "REALTIME_PUBLIC_URL";

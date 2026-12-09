@@ -14,28 +14,10 @@ import {
 import { readBoundedJsonBody, requireComputeTargetId } from "../route-helpers";
 import { desktopTelemetryService } from "./service";
 
-/**
- * Matches the agent-sessions sync cap: telemetry events carry bounded
- * diagnostics (logTail is truncated server-side during sanitization), so a
- * well-formed event never approaches this.
- */
 const DESKTOP_TELEMETRY_REQUEST_MAX_BYTES = 262_144;
 
-/**
- * FEA-3425: explicit function ceiling. The path is one compute-target
- * ownership lookup plus synchronous validation/sanitization/logging — 15s is
- * generous headroom above the desktop client's 10s abort.
- */
 export const maxDuration = 15;
 
-/**
- * FEA-3425 (PLN-1437 Phase 3): sessioned desktop installs deliver diagnostics
- * telemetry over the authenticated HTTP write lane; the relay
- * `desktop.telemetry` socket event it replaced was retired in ISS-12735. The
- * desktop client is fire-and-forget, but every non-2xx branch still carries a machine-readable `code`
- * ({@link DesktopWriteLaneRestErrorCode}) for operators, mirroring the
- * analytics and agent-sessions twins.
- */
 export const POST = withAnyAuth<
   DesktopTelemetryReceiveResponse,
   "/desktop/telemetry"

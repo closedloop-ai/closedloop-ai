@@ -1,21 +1,3 @@
-/**
- * @file userdata-migration.test.ts
- * @description Unit tests for the brand-rename (FEA-2101) userData directory
- * migration, src/main/lifecycle/userdata-migration.ts.
- *
- * Reviewed invariants: (1) on case-sensitive volumes where the legacy
- * `<appData>/ClosedLoop` and new `<appData>/Closedloop` paths are distinct and
- * only the legacy exists, the directory is renamed to the new path so persisted
- * data follows the app; (2) on case-insensitive volumes (default macOS) where
- * the two paths resolve to the SAME directory, nothing is moved — the existing
- * data is already the active userData; (3) a genuine fresh install at the new
- * path is never overwritten; (4) when no legacy dir exists, nothing happens.
- * These four inject the filesystem entirely, so they are platform-independent.
- *
- * (5) ISS-8955: an explicitly-redirected `userData` is never migrated INTO, on
- * any of the three target shapes. That block runs against a real filesystem
- * under `mkdtemp` — see its own comment for why a double cannot make the claim.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -85,8 +67,6 @@ test("renames the legacy dir on case-sensitive volumes when only it exists", () 
 
 test("does not move data on case-insensitive volumes (legacy and new are the same dir)", () => {
   const harness = makeHarness();
-  // Both paths "exist" because they are the same directory entry, and sameFile
-  // confirms it via dev/ino equality.
   const result = harness.run(new Set([LEGACY_USER_DATA, NEW_USER_DATA]), {
     sameFile: true,
   });
@@ -97,7 +77,6 @@ test("does not move data on case-insensitive volumes (legacy and new are the sam
 
 test("never overwrites a distinct new dir that already holds real data", () => {
   const harness = makeHarness();
-  // Distinct dirs (sameFile=false), new dir is NOT empty → must not clobber.
   const result = harness.run(new Set([LEGACY_USER_DATA, NEW_USER_DATA]), {
     sameFile: false,
     emptyDirs: new Set(),
@@ -109,9 +88,6 @@ test("never overwrites a distinct new dir that already holds real data", () => {
 
 test("migrates legacy data into a distinct but EMPTY new dir (partial/fresh shell)", () => {
   const harness = makeHarness();
-  // Case-sensitive volume or a prior failed launch created an empty <appData>/
-  // Closedloop. Remove the empty shell and migrate the legacy data so the user
-  // keeps their state instead of booting fresh.
   const result = harness.run(new Set([LEGACY_USER_DATA, NEW_USER_DATA]), {
     sameFile: false,
     emptyDirs: new Set([NEW_USER_DATA]),
@@ -137,26 +113,7 @@ test("does nothing on a clean install with neither directory present", () => {
   assert.deepEqual(harness.renames, []);
 });
 
-/**
- * ISS-8955 — the guard that stops a chosen profile being treated as a fresh
- * install to migrate INTO.
- *
- * Driven against a REAL filesystem, not the injected doubles above, because the
- * claim under test is about what survives on disk: the acceptance criterion is
- * that the source profile still exists and still holds its data, and a `rename`
- * double that only records its arguments cannot answer that. Everything here
- * lives under one `mkdtemp` root — the legacy directory is synthesized by the
- * test, so no installed profile is named, read, or reachable.
- *
- * The mutation each case kills is the removal of the redirect check: without it
- * the absent-target case renames the source away, the empty-target case rmdirs
- * and then renames it away, and the non-empty case reports the OTHER skip. The
- * last case matters because it is the branch that was already safe by accident
- * — it is what the e2e suite happens to hit, and on its own it proves nothing.
- */
 describe("a redirected userData is never a migration target (ISS-8955)", () => {
-  /** Distinct from "Closedloop" on case-INSENSITIVE volumes too, so the
-   * positive control below grades the guard rather than the volume. */
   const DISTINCT_LEGACY_DIR_NAME = "PriorProfile";
   const roots: string[] = [];
 
@@ -226,8 +183,6 @@ describe("a redirected userData is never a migration target (ISS-8955)", () => {
       appName: DEFAULT_USER_DATA_DIR_NAME,
     });
 
-    // `skipped-target-has-data` here would mean the redirect check is gone and
-    // this launch is safe only because something wrote into the target first.
     assert.equal(result, "skipped-user-data-redirected");
     assert.deepEqual(
       liveProfileState(legacy),

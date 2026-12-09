@@ -35,10 +35,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/**
- * ISS-12048: the web shell pins the browser's flags to a `$vibe` preview's
- * snapshot. Only a Vercel preview render asks; production and stage never do.
- */
 describe("resolvePinnedFeatureFlags", () => {
   it("never asks outside a preview deployment", async () => {
     await expect(resolvePinnedFeatureFlags("production")).resolves.toBeNull();

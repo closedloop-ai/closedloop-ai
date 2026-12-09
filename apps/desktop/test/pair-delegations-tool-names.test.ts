@@ -1,19 +1,3 @@
-/**
- * @file pair-delegations-tool-names.test.ts
- * @description ISS-5099 review guard: `pairDelegationsWithSubagents` must select
- * the delegations it settles from `DELEGATION_TOOL_NAMES` — the SAME set
- * `buildSubagentDedupIndex` indexes on the `agents` write lane.
- *
- * A hand-written `name === "Agent" || name === "Task"` filter in the pre-pass
- * passes today by accident: it happens to spell out the set's current members.
- * The moment a harness adds a third delegation tool name, the dedup index would
- * claim it and the pre-pass would skip it — the invocation lane falls back to
- * the greedy fuzzy tiers and synthesizes a `-sub-<toolUseId>` agent id the write
- * lane never minted, which is exactly the two-lane disagreement this PR closes.
- *
- * The cases below are generated FROM the set, so a name added there without a
- * matching pre-pass change fails here rather than in production.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { DELEGATION_TOOL_NAMES } from "../src/main/database/subagent-dedup.js";

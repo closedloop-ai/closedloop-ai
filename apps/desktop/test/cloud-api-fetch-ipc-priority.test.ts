@@ -5,19 +5,6 @@ import {
   createHarness,
 } from "./cloud-api-fetch-ipc-test-harness.js";
 
-/**
- * ISS-10332 / PLN-2086 Milestone 2: the Cloud-mode Sessions and Branches grids
- * write a priority through `PATCH /agent-sessions/[id]` and `PATCH
- * /branches/[id]`, so the bridge admits exactly those two paths and nothing
- * around them — and, on those paths, a priority body and nothing else, because
- * the session route also admits the grouping writes.
- *
- * ISS-8718 adds the second admitted body: the Sessions list and Session detail
- * rename through the SAME `PATCH /agent-sessions/[id]`, so a rename-only body is
- * admitted there and nowhere else. Until it was, the renderer's rename was
- * refused before any network call and desktop rename silently did nothing.
- */
-
 const SESSION_PATH = "/agent-sessions/55555555-5555-4555-8555-555555555551";
 const BRANCH_PATH = "/branches/66666666-6666-4666-8666-666666666661";
 
@@ -27,12 +14,6 @@ const PRIORITY_BODY = JSON.stringify({
   surface: "inline_cell",
 });
 
-/**
- * Each field `PATCH /agent-sessions/[id]` admits beyond the priority keys, one
- * per body, plus the mixed shape and the non-object shapes. Literal keys on
- * purpose: the truth here is the SERVER's update schema, and a fixture built
- * from the bridge's own key set would agree with the bridge's own mistake.
- */
 const REFUSED_BODIES = [
   JSON.stringify({ priority: "HIGH", name: "renamed" }),
   JSON.stringify({ priority: "HIGH", status: "inactive" }),
@@ -44,9 +25,6 @@ const REFUSED_BODIES = [
     priority: "HIGH",
     ownerUserId: "88888888-8888-4888-8888-888888888881",
   }),
-  // ISS-10332 re-review: `priority` is REQUIRED by the contract, so a body that
-  // names none writes nothing. A keys-are-allowed check alone passed both of
-  // these — `{}` vacuously, and a lone `surface` because it IS an allowed key.
   JSON.stringify({}),
   JSON.stringify({ surface: "sessions_grid" }),
   JSON.stringify([{ priority: "HIGH" }]),
@@ -139,19 +117,13 @@ test("bounds only the priority routes' bodies — a trace-comment PATCH keeps it
 
 test("still refuses every PATCH path around the two priority routes", async () => {
   for (const path of [
-    // The collections themselves.
     "/agent-sessions",
     "/branches",
-    // A nested path under a session or branch that is not a trace comment.
     `${SESSION_PATH}/tags`,
     `${BRANCH_PATH}/refresh`,
-    // A second segment smuggled past the id slot.
     `${BRANCH_PATH}/priority`,
-    // A single-segment NON-id route under the same prefix: the id slot admits
-    // a UUID and nothing else, so the bulk route stays a POST-only entry.
     "/agent-sessions/bulk-assign",
     "/branches/usage",
-    // A sibling collection the grids never write.
     "/documents/77777777-7777-4777-8777-777777777771",
   ]) {
     const { invoke, fetchCalls } = createHarness();
@@ -175,12 +147,6 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-/**
- * ISS-8718. The rename the Sessions lead cell and Session detail commit, with
- * and without the optimistic guard — the shapes `RenameAgentSessionRequest`
- * declares. Before the bridge admitted them, both came back a network error
- * with no fetch, which is a rename control that does nothing on desktop.
- */
 test("admits a rename body on the session path, guarded and unguarded", async () => {
   for (const body of [
     JSON.stringify({ name: "renamed" }),
@@ -197,17 +163,10 @@ test("admits a rename body on the session path, guarded and unguarded", async ()
 
     assert.equal(result.kind, "response", `must admit ${body}`);
     assert.equal(fetchCalls.length, 1, `must fetch for ${body}`);
-    // The body reaches the network byte-identical: the gate admits, it never
-    // reshapes, so the server sees exactly what the renderer sent.
     assert.equal(fetchCalls[0].init.body, body);
   }
 });
 
-/**
- * Rename is a SESSION write. A branch has no name to set through this route, so
- * the branch path keeps its priority-only bound — otherwise widening the gate
- * for one route would have widened it for both.
- */
 test("keeps the branch path priority-only — a rename body is refused there", async () => {
   for (const body of [
     JSON.stringify({ name: "renamed" }),
@@ -227,14 +186,6 @@ test("keeps the branch path priority-only — a rename body is refused there", a
   }
 });
 
-/**
- * The gate's schemas stay mutually exclusive. A mixed body satisfies NONE of
- * them — each is `.strict()` with its own required field — which is also what
- * the server route does: it refuses a body pairing a rename with a priority
- * (PLN-2086 Milestone 1). `REFUSED_BODIES` above covers the mixed shapes; this
- * names the reason so widening one schema to admit another cannot read as a
- * passing simplification.
- */
 test("refuses a body pairing a rename with a priority on the session path", async () => {
   const { invoke, fetchCalls } = createHarness();
 
@@ -249,7 +200,6 @@ test("refuses a body pairing a rename with a priority on the session path", asyn
   assert.equal(fetchCalls.length, 0);
 });
 
-/** A body naming only the guard writes nothing and has no business on the path. */
 test("refuses a rename body that names only the expected name", async () => {
   const { invoke, fetchCalls } = createHarness();
 

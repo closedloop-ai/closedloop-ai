@@ -59,8 +59,6 @@ describe("Branch materialization retry PR-head classification", () => {
       {
         organizationId: "org-1",
         sourceArtifactId: "session-1",
-        // PR 9 is no longer named, so the residual identity is stripped
-        // rather than retained.
         currentPrRefs: [],
       },
       NOW
@@ -102,8 +100,6 @@ describe("Branch materialization retry PR-head classification", () => {
       tx.$executeRaw,
       "DELETE FROM branch_materialization_retries"
     );
-    // A delete aimed at the wrong row, org, or session would still satisfy a
-    // bare `toBeDefined()` — pin the actual bound values.
     expect(deleteQuery?.values).toEqual([
       "00000000-0000-4000-8000-000000000012",
       "org-1",
@@ -126,7 +122,6 @@ function branchOnlyAggregate(
   };
 }
 
-/** A PR-head retry (`pullRequestObserved: true`) with no `prRefs` at all. */
 function prHeadAggregateWithNoRefsField(): BranchRefAggregate {
   return {
     repositoryFullName: "acme/web",
@@ -160,8 +155,6 @@ function pruneTx(
   };
 }
 
-// UPDATE binds `now` first, then four values per rewritten row, then
-// organization and session.
 function rewrittenRows(query: SqlLike | undefined): RewrittenRow[] {
   const rowValues = query?.values.slice(1, -2) ?? [];
   const rows: RewrittenRow[] = [];

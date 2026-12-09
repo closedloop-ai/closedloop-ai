@@ -1,13 +1,3 @@
-/**
- * ISS-11345 — a browser sign-in that confirms its account.
- *
- * The system browser decides which account comes back, so a shared browser can
- * hand Desktop someone else's session. With a confirmation, the redeemed session
- * must stay unadopted — no stored record, no access token, no authenticated
- * status — until the user confirms, and anything else must leave them a guest
- * with the redeemed session revoked.
- */
-
 import assert from "node:assert/strict";
 import { AuthOutcome, AuthReason } from "@closedloop-ai/telemetry-contract/app";
 import type { DesktopIdentity } from "@repo/api/src/types/desktop-identity";
@@ -41,8 +31,6 @@ function setUp(
   const revokedRefreshTokens: string[] = [];
   stub.client.revoke = (input?: { refreshToken: string }) => {
     revokedRefreshTokens.push(input?.refreshToken ?? "");
-    // Answers a macrotask later, as the network does, so a caller that does
-    // not wait for the revoke cannot see the cleanup that follows it.
     return new Promise((resolve) => {
       setImmediate(() => resolve({ ok: true, value: true }));
     });
@@ -67,9 +55,6 @@ function setUp(
   const run = manager.beginBrowserSignIn(undefined, undefined, undefined, {
     onAwaitingConfirmation: () => awaiting.resolve(),
   });
-  // Which happened first: the run holding the account for the user, or the
-  // run settling without asking. Racing them keeps a wrong answer a fast,
-  // named failure instead of a hang on the one that never comes.
   const firstOutcome = Promise.race([
     awaiting.promise.then(() => HELD),
     run.then(() => SETTLED),
@@ -132,10 +117,8 @@ test("cancelling the confirmation leaves the user a guest", async () => {
   assert.equal(await t.manager.getAccessToken(), null);
   assert.equal(t.statuses.includes(DesktopAuthStatus.Authenticated), false);
   assert.deepEqual(t.revokedRefreshTokens, ["redeemed-refresh"]);
-  // Declining is the user's answer, not an auth failure.
   assert.deepEqual(t.authFailures, []);
 
-  // A confirm that lands after the cancel has nothing left to adopt.
   t.manager.confirmPendingSignIn();
   assert.equal(t.manager.getState().status, DesktopAuthStatus.SignedOut);
   assert.equal(t.store.getSession(), null);

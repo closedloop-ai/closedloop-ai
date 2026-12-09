@@ -38,22 +38,9 @@ const TAGS_SUBJECT = "tags";
 
 const SUPPRESS_SHARED_TOAST = { suppressDefaultErrorToast: true } as const;
 
-/**
- * Settings v2 → Labs → **Tags** (ISS-8367).
- *
- * WHAT THIS PANEL FIXES, and it is the whole reason the legacy tab is not just
- * mounted here: that tab reads `const { data: tags = [] } = useTags()`, so a
- * still-loading read, a genuinely empty organization, a refusal and an outage
- * all render as the same empty table. Four different facts, one screen. Here
- * the read is classified and each outcome gets its own screen.
- */
 export function TagsPanel() {
   const tags = useTags();
   const access = useSettingsDomainAccess(SettingsDomainId.Tags);
-  // This panel renders its own sentence for every failed write, so the shared
-  // client's generic toast would be a second, conflicting message on the same
-  // outcome. Suppressing it here obliges the alert to speak for ALL of them,
-  // including a plain failure — silence would be worse than a duplicate.
   const createTag = useCreateTag(SUPPRESS_SHARED_TOAST);
   const updateTag = useUpdateTag(SUPPRESS_SHARED_TOAST);
   const deleteTag = useDeleteTag(SUPPRESS_SHARED_TOAST);
@@ -74,9 +61,6 @@ export function TagsPanel() {
     isPending: tags.isPending,
   });
 
-  // Every role holds `edit` on this domain today — there is no admin gate
-  // anywhere in `apps/api/app/tags`. Reading the grant rather than assuming it
-  // is what makes a future policy change move the UI without a second edit.
   const canManage = access.status === "settled" && access.grants.edit;
 
   const reportWriteError = (error: unknown) => {
@@ -149,10 +133,6 @@ export function TagsPanel() {
     </Button>
   );
 
-  // Handed the editing handlers ONLY when the grant is established. Without
-  // this the inline name editor and the colour picker stayed live while the
-  // panel's own alert said no editing controls were offered — two of the three
-  // write affordances contradicting the sentence above them.
   const columns = buildTagColumns(
     canManage ? { onRecolor: handleRecolor, onRename: handleRename } : undefined
   );
@@ -172,31 +152,8 @@ export function TagsPanel() {
             </AlertDescription>
           </Alert>
         ) : null}
-        {/*
-          No `forbiddenMessage` override, deliberately: the alert's neutral
-          default is the correct sentence here. A 403 on a tag write cannot mean
-          "ask an admin" — there is no admin gate anywhere in
-          `apps/api/app/tags` and `SETTINGS_DOMAIN_ACCESS_POLICY[Tags]` grants
-          `edit` to every role — so naming one would send the user after a
-          permission nobody holds (ISS-8367 review, bha_p0_f3).
-        */}
         <SettingsWriteOutcomeAlert state={writeOutcome} />
 
-        {/*
-          Mounted ABOVE the read branch, not inside its ready arm. An
-          organization with no tags classifies as `Empty`, so a create row that
-          only rendered under `Ready` left the empty state's own "Create tag"
-          action setting a flag nothing acted on — and, because the button
-          disables itself while `isCreating`, a brand-new organization could not
-          create its first tag at all. Hoisting it also stops a background
-          refetch that flips the read out of `Ready` from discarding a
-          half-typed name.
-
-          Still gated on `canManage`, though: an access refetch that fails or
-          loses `edit` while the row is open would otherwise leave a live name
-          field and Create button standing under an alert saying no editing
-          controls are offered.
-        */}
         {canManage && isCreating ? (
           <TagCreateRow
             color={newTagColor}
@@ -234,9 +191,6 @@ export function TagsPanel() {
         ) : (
           <SettingsPanelDataStateView
             empty={{
-              // Suppressed while the create row is open, so the empty screen
-              // does not sit under a greyed-out button whose job the row above
-              // is already doing.
               action: canManage && !isCreating ? createTagButton : undefined,
               description:
                 "Tags group and filter work across sessions, branches, and artifacts.",
@@ -289,10 +243,6 @@ function TagCreateRow({
   onSubmit,
   onCancel,
 }: Readonly<TagCreateRowProps>) {
-  // ONE predicate for both entry points. Enter used to call `onSubmit` with no
-  // guard while the button carried its own `disabled`, so a second press during
-  // an in-flight create fired a duplicate request and the user got a
-  // duplicate-name error for a tag they asked for once.
   const canSubmit = name.trim().length > 0 && !isSaving;
 
   return (

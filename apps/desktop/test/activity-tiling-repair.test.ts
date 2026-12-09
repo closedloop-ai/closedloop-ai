@@ -1,29 +1,3 @@
-/**
- * @file activity-tiling-repair.test.ts
- * @description ISS-7265 AC3 — the strip is a DEFERRAL, not a discard.
- *
- * PR #5456 and the delivery-visibility half of this ticket made a stripped
- * activity tiling legible: a wire flag, a `sync.payload_shaping` value, a count,
- * a persisted cloud column. None of that changed where the data went. A stripped
- * delivery is acked like any other, which clears the durable outbox and dequeues
- * the session, and selection walks `sessions.updated_at` rather than "the
- * delivery was incomplete" — so the tiling never came back. AC3 asked for that
- * judgment to be made rather than inherited; the answer implemented here is
- * strip-and-flag-and-REPAIR, and this suite is what makes the repair half real.
- *
- * Three properties, and each has a sibling that fails independently:
- *
- *   1. A confirmed STRIPPED delivery records a debt; a confirmed INTACT delivery
- *      settles one. An implementation that recorded every delivery satisfies the
- *      first alone, which is why the second is here.
- *   2. The repair CONVERGES. It bumps `sessions.updated_at` once and then stops,
- *      and the case that deletes `requeued_at` proves the stamp is what stops it
- *      rather than some accident of the predicate. A single-run fixture cannot
- *      observe the endless-bump failure, which is the whole hazard.
- *   3. The repair only runs under the capability whose absence forced the strip.
- *      Without that gate the re-delivery strips again and buys nothing but
- *      cursor churn.
- */
 import { describe, expect, it } from "vitest";
 import {
   createOutboxWriters,
@@ -50,12 +24,9 @@ import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 import type { OpenTestPrisma } from "./prisma-test-utils.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
 
-/** The lane fixture needs an identified compute target to reach caught-up. */
 const COMPUTE_TARGET_ID = "compute-target-iss7265-repair";
 
-/** Historical, already behind any realistic sync cursor. */
 const SEEDED_UPDATED_AT = "2026-06-01T00:00:00.000Z";
-/** Later than the pass's own `new Date()` start stamp, so it is out of bounds. */
 const FUTURE_UPDATED_AT = "2099-01-01T00:00:00.000Z";
 const RECORDED_AT = "2026-06-02T00:00:00.000Z";
 
@@ -99,12 +70,6 @@ async function debtRows(
   }));
 }
 
-/**
- * A `DesktopPrisma` that runs `mutate` once, immediately BEFORE the pass's first
- * write lands — the only way to observe the discovery→write window from outside,
- * since the pass exposes no seam of its own. Mirrors the ISS-6998 sibling's
- * helper, which exists for the identical reason.
- */
 function prismaWithMutationBeforeFirstWrite(
   prisma: DesktopPrisma,
   mutate: () => Promise<void>
@@ -136,8 +101,6 @@ describe("the durable tiling-debt ledger", () => {
       const bumped = await updatedAt(store, STRIPPED_SESSION);
       expect(bumped).not.toBe(SEEDED_UPDATED_AT);
       expect(bumped === null ? "" : bumped > SEEDED_UPDATED_AT).toBe(true);
-      // THE SIBLING. A pass that bumped every session would satisfy the lines
-      // above just as well; only a session that owes a tiling may be re-queued.
       expect(await updatedAt(store, INTACT_SESSION)).toBe(SEEDED_UPDATED_AT);
     } finally {
       await close();
@@ -159,9 +122,6 @@ describe("the durable tiling-debt ledger", () => {
       expect(second.requeued).toBe(0);
       expect(await updatedAt(store, STRIPPED_SESSION)).toBe(afterFirst);
 
-      // Now prove the STAMP is the reason, not the predicate: clear it and the
-      // same pass re-queues again. Without this the convergence above could be
-      // satisfied by a pass that simply never selects anything twice.
       await store.query(
         "UPDATE activity_tiling_repair_owed SET requeued_at = NULL WHERE session_id = $1",
         [STRIPPED_SESSION]
@@ -175,9 +135,6 @@ describe("the durable tiling-debt ledger", () => {
   });
 
   it("does NOT re-open an already-asked debt when the same session strips again", async () => {
-    // The endless-bump guard. A re-delivery this pass provoked can itself strip
-    // (the tiling still does not fit unchunked), and an upsert that reset
-    // `requeued_at` would make the next pass ask again, forever.
     const { db: store, prisma, close } = await openTestPrisma();
     try {
       await seedSession(store, STRIPPED_SESSION);
@@ -213,8 +170,6 @@ describe("the durable tiling-debt ledger", () => {
       await settleActivityTilingDebt(prisma, [STRIPPED_SESSION]);
       expect(await debtRows(store)).toEqual([]);
 
-      // Re-armed: the settle deleted the row, so a fresh strip records a fresh
-      // unasked debt rather than being swallowed by the old `requeued_at`.
       await recordActivityTilingDebt(
         prisma,
         [STRIPPED_SESSION],
@@ -232,21 +187,6 @@ describe("the durable tiling-debt ledger", () => {
   });
 
   it("never drags a session BACKWARD past a live writer, and still stops asking", async () => {
-    // ISS-5259 boundary, and it must be entered through the REAL race to be
-    // proved: a row seeded in the future is filtered by discovery and never
-    // reaches the write at all, which leaves both of the write's deliberate
-    // predicates unexercised. So the row is seeded in the PAST — discovery
-    // selects it — and a live writer advances it past the pass start in the
-    // window between that read and the bump.
-    //
-    // Two things must then hold, and they kill different mutations. The bump
-    // RE-ASSERTS the pass-start bound, so the newer stamp survives; without that
-    // clause the row is dragged backwards behind an already-advanced sync cursor
-    // and never syncs. And the marker is stamped for EVERY candidate, not only
-    // for the ids the bump moved — the opposite of the ISS-6998 sibling, because
-    // here a skipped row was skipped precisely BECAUSE it got the re-selection
-    // this pass wanted, and deriving the marker from `RETURNING` would leave it
-    // unasked and re-select it on every pass forever.
     const { db: store, prisma, close } = await openTestPrisma();
     try {
       await seedSession(store, STRIPPED_SESSION);
@@ -290,9 +230,6 @@ describe("processAcceptedAck tiling-debt bookkeeping", () => {
   });
 
   it("does not owe a tiling for a row the server did NOT confirm", async () => {
-    // An omitted row is still queued and will re-send its tiling in full, so
-    // recording a debt for it would ask for a re-delivery of data that never
-    // left. This is the same confirmed-not-sent rule the count already follows.
     const debt = await driveAckDebt({
       ids: [STRIPPED_SESSION, INTACT_SESSION],
       acceptedSessionIds: [INTACT_SESSION],
@@ -303,9 +240,6 @@ describe("processAcceptedAck tiling-debt bookkeeping", () => {
   });
 
   it("writes nothing at all when the caller measured no strip state", async () => {
-    // Absent is NOT "none stripped". Settling off an unmeasured delivery would
-    // clear a real debt on the strength of a payload that never reported — the
-    // same false-completeness the wire flag exists to remove.
     const debt = await driveAckDebt({
       ids: [STRIPPED_SESSION],
       acceptedSessionIds: [STRIPPED_SESSION],
@@ -316,12 +250,6 @@ describe("processAcceptedAck tiling-debt bookkeeping", () => {
   });
 
   it("commits the debt BEFORE the durable outbox clear, and records it even when that clear fails", async () => {
-    // ORDERING, and it is load-bearing in both halves. The server has already
-    // confirmed these rows, so the tiling is owed whatever the local clear does
-    // — and once the clear commits there is no other record anywhere that this
-    // session shipped without its tiling, so a debt write still in flight at
-    // that moment is a debt a kill loses outright. Over-recording costs one
-    // redundant re-queue that the next intact delivery settles.
     const order: string[] = [];
     const debt: { owed: string[]; settled: string[] }[] = [];
     await processAcceptedAck(
@@ -344,8 +272,6 @@ describe("processAcceptedAck tiling-debt bookkeeping", () => {
         },
         recordTilingDebt: (write) => {
           debt.push(write);
-          // Resolve on a later turn, so a caller that fires without awaiting
-          // records AFTER the clear and fails the ordering assertion below.
           return Promise.resolve().then(() => {
             order.push("debt");
           });
@@ -367,7 +293,6 @@ describe("processAcceptedAck tiling-debt bookkeeping", () => {
     });
     expect(nonFinal).toEqual([]);
 
-    // The paired positive, so "never writes" cannot satisfy the case above.
     const final = await driveAckDebt({
       ids: [STRIPPED_SESSION],
       acceptedSessionIds: [STRIPPED_SESSION],
@@ -384,8 +309,6 @@ describe("the repair's capability gate", () => {
 
     writers.repairOwedTilings(false);
 
-    // Without the capability the re-delivery would strip again: the payload
-    // builder's fallback fires precisely when merging is unavailable.
     expect(spy.calls).toBe(0);
   });
 
@@ -396,39 +319,27 @@ describe("the repair's capability gate", () => {
     writers.repairOwedTilings(true);
     writers.repairOwedTilings(true);
 
-    // The paired positive AND the bound: the sweep runs, and a lane that ticks
-    // every few seconds does not re-walk the whole ledger each time.
     expect(spy.calls).toBe(1);
   });
 
   it("re-arms when the capability goes away, so a later debt is still swept", () => {
-    // The capability is re-read LIVE every tick and flaps — a reconnect, a
-    // server-version rollback, an account switch onto a different backend. A
-    // strip can only happen while it is FALSE, so a sweep latched once per lane
-    // would sit inert through exactly the window that creates new debts and
-    // strand them until the next app start.
     const { writers, spy } = writersWithRepairSpy();
 
     writers.repairOwedTilings(true);
     expect(spy.calls).toBe(1);
     writers.repairOwedTilings(false);
     writers.repairOwedTilings(false);
-    // Still 1: the window where debts are CREATED must not itself sweep.
     expect(spy.calls).toBe(1);
 
     writers.repairOwedTilings(true);
     writers.repairOwedTilings(true);
 
-    // Exactly one more — the new window sweeps once, not once per tick.
     expect(spy.calls).toBe(2);
   });
 });
 
 describe("agent-session sync lane tiling-repair wiring", () => {
   it("records the debt for a session the LANE actually delivered stripped", async () => {
-    // The production-path assertion. Every case above drives `processAcceptedAck`
-    // or the store directly, so all of them stay green if the service stops
-    // passing `recordTilingDebt` at all. This one fails.
     const source = new FakeSyncSource([
       makeSessionWithLargeTiling(STRIPPED_SESSION),
     ]);
@@ -440,8 +351,6 @@ describe("agent-session sync lane tiling-repair wiring", () => {
   });
 
   it("settles instead for a session the lane delivered with everything it had", async () => {
-    // THE SIBLING. A service that recorded every delivery as owed passes the
-    // case above and fails here.
     const source = new FakeSyncSource([
       makeSyncedSession(INTACT_SESSION, "2026-06-08T12:00:00.000Z"),
     ]);
@@ -467,7 +376,6 @@ describe("agent-session sync lane tiling-repair wiring", () => {
   });
 });
 
-/** Drive the real sync lane end to end against an always-accepting server. */
 async function runLane(
   source: FakeSyncSource,
   capabilities: { activityChunking?: boolean } = {}
@@ -488,7 +396,6 @@ async function runLane(
   }
 }
 
-/** Drive the real accepted-ack path and capture only the ledger writes. */
 async function driveAckDebt(
   overrides: Partial<AcceptedAckInput>
 ): Promise<{ owed: string[]; settled: string[] }[]> {
@@ -517,10 +424,6 @@ async function driveAckDebt(
   return debt;
 }
 
-/**
- * A writer bound to a source whose repair delegate only counts, so the gate and
- * the once-per-lane bound are observed without a store.
- */
 function writersWithRepairSpy(): {
   writers: ReturnType<typeof createOutboxWriters>;
   spy: { calls: number };
@@ -536,7 +439,6 @@ function writersWithRepairSpy(): {
   return { writers: createOutboxWriters(() => target), spy };
 }
 
-/** Everything the ack path needs and this suite does not assert on. */
 function inertAckDeps(): AcceptedAckDeps {
   return {
     rowState: {
@@ -556,16 +458,10 @@ function inertAckDeps(): AcceptedAckDeps {
       ackOmittedCycleById: new Map(),
       deadLetteredIds: new Map(),
     },
-    // ISS-7957: models a store in which every acked id still HAD a row, which
-    // is what `deleteMany` would report for these fixtures. The absent-row
-    // case — where the count and the ack length diverge — is the subject of
-    // `agent-session-outbox-cleared-rows.test.ts`.
     clearOutboxDurably: (ids) =>
       Promise.resolve({ cleared: true, deletedRowCount: ids.length }),
     sourceStateGeneration: () => 0,
     isStarted: () => true,
-    // ISS-8116: these bags exercise ack folding, not identity; the pass-level
-    // switch has its own suite (agent-session-sync-pass-identity-guards).
     isCurrentSourceIdentity: () => true,
     dequeue: () => undefined,
     clearLaneGiveUp: () => undefined,

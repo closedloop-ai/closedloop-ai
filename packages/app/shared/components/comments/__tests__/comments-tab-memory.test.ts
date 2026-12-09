@@ -29,7 +29,6 @@ function walk(open: boolean, path: readonly Tab[]) {
 
 describe("comments rail per-tab memory", () => {
   it("restores each tab's own open state", () => {
-    // Open on Artifact; Sessions has never been opened.
     expect(walk(true, ["artifact", "sessions", "artifact"])).toEqual([
       false,
       true,

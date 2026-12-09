@@ -19,34 +19,10 @@ vi.mock("@repo/design-system/components/ui/tooltip", async () => {
   return mockTooltipModule();
 });
 
-/**
- * ISS-6245 — the Agents inventory renders EVERY declared track and lets the
- * host scroll sideways, at the widths ISS-5522 filed.
- *
- * This is the counterfactual guard for the width-budget removal. ISS-5813's
- * budget dropped whole data columns to make the row fit; the trade was never
- * wanted, so the column set is now unconditional and overflow is the answer.
- * Re-introducing any collapse-to-fit path fails these cases: the yielded column
- * disappears from the header set, and the rendered track total stops exceeding
- * the container.
- *
- * `renderedTableWidthPx() > containerWidthPx` IS the horizontal-scroll
- * assertion. `GridTable` renders no overflow wrapper — the host owns the scroll
- * container and each row plus the header is `min-w-fit` — so tracks costing
- * more than the container is exactly the state in which a right-edge cell is
- * reachable by scrolling rather than absent.
- */
-
 const APP_CHROME_WIDTH_PX = 272;
 
-/** The widths ISS-5522 filed, plus ISS-5813's third measured width. */
 const VIEWPORT_WIDTHS_PX = [1280, 1440] as const;
 
-/**
- * The retired ISS-5813 Labs/PostHog key, spelled literally because the constant
- * is deleted. Seeded ON below to prove nothing reads it any more — an install
- * carrying a stale `true` must still get the full column set.
- */
 const RETIRED_WIDTH_BUDGET_FLAG_KEY = "grid-table-width-budget";
 
 function makeComponent(overrides: Partial<AgentComponent>): AgentComponent {
@@ -70,7 +46,6 @@ function makeComponent(overrides: Partial<AgentComponent>): AgentComponent {
   };
 }
 
-// The five tool components ISS-5522 named going blank.
 const ITEMS: AgentComponent[] = ["bash", "read", "edit", "grep", "write"].map(
   (name, index) =>
     makeComponent({
@@ -102,9 +77,7 @@ function renderTableAt(
       getComponentHref={(item) => `/agents/${encodeURIComponent(item.id)}`}
       items={ITEMS}
       metricMode={AgentMetricMode.LocPerDollar}
-      onSort={() => {
-        // no-op
-      }}
+      onSort={() => {}}
       sortBy="name"
       sortDir="asc"
     />
@@ -147,9 +120,6 @@ function renderedHeaderLabels(): string[] {
 }
 
 describe("Agents inventory renders every column (ISS-6245)", () => {
-  // `Source` and `Harness` are the two tracks ISS-5813's budget yielded at these
-  // widths. Naming them specifically is the point: a generic "some columns
-  // render" assertion would survive the exact regression this guards.
   it.each(VIEWPORT_WIDTHS_PX)(
     "keeps the columns the budget used to drop at a %spx viewport",
     (viewportWidthPx) => {

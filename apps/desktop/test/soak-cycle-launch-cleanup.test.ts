@@ -37,7 +37,7 @@ for (const initialFailure of [true, false]) {
     const failLaunch = () =>
       launchSoakApp(
         userDataDir,
-        { apiOrigin: "", relayOrigin: "" },
+        { apiOrigin: "" },
         {},
         path.join(root, "stdio.log"),
         { launchElectron: () => Promise.resolve(failedApp) }
@@ -72,7 +72,6 @@ for (const initialFailure of [true, false]) {
           : Promise.resolve({ oomHits: new Set() } as LaunchedSoakApp);
       },
       drain: async (_context, state) => {
-        // runDrainPhase records a relaunch rejection and continues the cycle.
         await assert.rejects(failLaunch(), (error: unknown) => {
           assert.ok(error instanceof Error);
           assert.equal(error.cause, failure);

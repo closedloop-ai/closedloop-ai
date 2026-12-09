@@ -1,22 +1,3 @@
-/**
- * ISS-4933 — the two desktop main-process pools must read one set of knobs.
- *
- * `test:node` runs Vitest for the census's Vitest set and `tsx --test` for the
- * remainder, configured in two different files. Both honour
- * `NODE_TEST_TIMEOUT_MS`, and for a while they honoured it DIFFERENTLY: the
- * config's `Number.parseInt(…) || 120_000` only rejects `NaN` and `0`, so
- * `NODE_TEST_TIMEOUT_MS=-5` reached Vitest as `-5` — which Vitest accepts,
- * failing every test on that lane — while `resolveTestTimeoutMs` clamped the
- * legacy lane back to 120s. One suite, one env var, two rules.
- *
- * The assertion has to be made against a config loaded UNDER that env, because
- * both knobs are resolved at module load. So the config is probed in a child
- * process rather than imported here: importing it in-process would only ever
- * observe the ambient environment, and a test that compares
- * `nodeConfig.test.testTimeout` to `resolveTestTimeoutMs()` with no override set
- * stays green against both derivations — they agree on every input except the
- * invalid ones.
- */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -34,15 +15,8 @@ const desktopDir = dirname(
   fileURLToPath(new URL("../package.json", import.meta.url))
 );
 
-/** Spawning node + tsx and loading the config (which censuses `test/`). */
 const PROBE_TIMEOUT_MS = 120_000;
 
-/**
- * An override both derivations parse to a number but only one accepts.
- *
- * Not `"abc"`: `Number.parseInt("abc", 10)` is `NaN`, which `||` rejects too, so
- * a non-numeric value would agree under either derivation and prove nothing.
- */
 const NEGATIVE_OVERRIDE = "-5";
 
 type ProbedConfig = {
@@ -58,7 +32,6 @@ type ProbedConfig = {
   };
 };
 
-/** Load `vitest.node.config.ts` in a child under `env` and report its knobs. */
 function probeNodeConfig(env: NodeJS.ProcessEnv): ProbedConfig {
   return probeConfigKnobs(
     "./vitest.node.config.ts",
@@ -67,13 +40,6 @@ function probeNodeConfig(env: NodeJS.ProcessEnv): ProbedConfig {
   ) as ProbedConfig;
 }
 
-/**
- * Load one vitest config in a child under `env` and parse the knobs `select`
- * names.
- *
- * The whole `test` object is not printable — `reporters` holds live objects —
- * so each caller names the fields it asks about.
- */
 function probeConfigKnobs(
   configFile: string,
   select: string,
@@ -96,9 +62,6 @@ function probeConfigKnobs(
     }
   );
 
-  // Thrown, not asserted: a probe that failed to launch or died is a broken
-  // harness rather than a failed expectation, and it must surface as that
-  // instead of hanging or being read as the config's answer.
   if (result.error !== undefined) {
     throw new Error(
       `failed to spawn the config probe: ${result.error.message}`
@@ -126,8 +89,6 @@ describe("both main-process pools resolve one set of lane settings", () => {
     const probed = probeNodeConfig(override);
     const legacyLaneTimeoutMs = resolveTestTimeoutMs(override);
 
-    // The legacy lane's `--test-timeout` under this env, and the value the
-    // shared resolver defines as correct for it.
     assert.equal(legacyLaneTimeoutMs, 120_000);
     assert.equal(
       probed.testTimeout,
@@ -147,21 +108,9 @@ describe("both main-process pools resolve one set of lane settings", () => {
   });
 });
 
-/**
- * ISS-7085 — the third knob both pools have to agree on: whether this run
- * collects the Vitest pool's own coverage.
- *
- * The flag is SET by `test:node:coverage` in package.json and READ by
- * `vitest.node.config.ts`, and nothing else connects the two. A rename on
- * either side leaves the lane silently collecting nothing, which is precisely
- * the failure this ticket was filed for — c8 cannot see that pool, so a missing
- * map is not a smaller number, it is 1079 files reported as unreached.
- */
 describe("ISS-7085: the Vitest pool's coverage flag", () => {
   it("is off unless the flag is genuinely set", () => {
     assert.equal(resolveNodeCoverageEnabled({}), false);
-    // An exported-but-empty variable is what a shell that always exports the
-    // name produces; it must not turn the lane on.
     assert.equal(
       resolveNodeCoverageEnabled({ DESKTOP_NODE_COVERAGE: "" }),
       false
@@ -174,11 +123,6 @@ describe("ISS-7085: the Vitest pool's coverage flag", () => {
       resolveNodeCoverageEnabled({ DESKTOP_NODE_COVERAGE: "0" }),
       false
     );
-    // Enumerated rather than left to truthiness: someone turning the lane off
-    // by writing the word must not turn it on. This value feeds
-    // nodeLaneSelectionHash, so a truthy-by-accident setting would change what
-    // the node partitions measure while the identity still claimed the runs
-    // were comparable.
     for (const off of ["false", "FALSE", "off", "no"]) {
       assert.equal(
         resolveNodeCoverageEnabled({ DESKTOP_NODE_COVERAGE: off }),
@@ -220,13 +164,7 @@ describe("ISS-7085: the Vitest pool's coverage flag", () => {
 
     assert.equal(probed.coverage.provider, "v8");
     assert.equal(probed.coverage.reportsDirectory, "coverage/node-vitest");
-    // A measurement lane, not a gate: a failing test must still report what ran.
     assert.equal(probed.coverage.reportOnFailure, true);
-    // THE load-bearing absence. Every partition this lane feeds is
-    // DenominatorKind.Execution; an all-files `include` (which the RENDERER
-    // config sets, because its partition is Source) would silently re-base four
-    // partitions' denominators onto the source tree and make every historical
-    // comparison a different question.
     assert.equal(
       probed.coverage.include,
       undefined,
@@ -239,9 +177,6 @@ describe("ISS-7085: the Vitest pool's coverage flag", () => {
       readFileSync(join(desktopDir, "package.json"), "utf8")
     ).scripts as Record<string, string>;
 
-    // Read the real script string rather than restating the flag: this is the
-    // only thing tying the two halves together, so the test has to fail when
-    // either side is renamed.
     assert.match(scripts["test:node:coverage"], NODE_COVERAGE_FLAG_PATTERN);
     assert.doesNotMatch(
       scripts["test:node"],
@@ -253,29 +188,6 @@ describe("ISS-7085: the Vitest pool's coverage flag", () => {
 
 const NODE_COVERAGE_FLAG_PATTERN = /DESKTOP_NODE_COVERAGE=1/;
 
-/**
- * ISS-9275 — the renderer lane is the resolver's third consumer.
- *
- * It used to declare no width at all, so it took Vitest's default of one worker
- * per core while its main-process sibling capped at four. Every worker there
- * builds a jsdom and mounts the whole desktop shell, and the coverage lane runs
- * on the same 8-core runner, so the 15s `asyncUtilTimeout` the app-shell
- * harness configures bought roughly 2s of progress and `findByRole` gave up on
- * headings that were always going to arrive (ISS-6732; the coverage-main red of
- * 2026-09-05).
- *
- * Asserted against the resolver rather than against a literal, and this one CAN
- * fail for the SSOT reason its main-process neighbour cannot: deleting the
- * config's `maxWorkers` line leaves `undefined` here, which is exactly the
- * unbounded state the lane was in.
- *
- * It pins the WIDTH, not the call. A hardcoded literal that happens to equal
- * the resolver's answer on the running host passes, and would keep passing
- * until the resolver's answer moved. That gap is accepted knowingly: closing it
- * means reading the config's source rather than its resolved value, and the
- * property the 2026-09-05 red was about is the width being bounded and equal to
- * what the other two lanes resolve.
- */
 describe("ISS-9275: the renderer lane bounds its width from the shared resolver", () => {
   it("declares the same maxWorkers the main-process pools resolve", {
     timeout: PROBE_TIMEOUT_MS,

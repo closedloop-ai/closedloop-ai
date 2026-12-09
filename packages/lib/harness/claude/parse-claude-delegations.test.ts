@@ -1,15 +1,3 @@
-/**
- * @file parse-claude-delegations.test.ts
- * @description ISS-4592: the delegation-kickoff join, at the core (browser-safe)
- * layer. Covers the in-line sidechain lane end-to-end through
- * `parseClaudeTranscript`, plus the pure fold/apply helpers the desktop shell
- * composes for the sidecar lane.
- *
- * Deliberately asserted here: that ABSENT kickoff data leaves the keys OFF the
- * record rather than writing `null`. That is the property keeping an unenriched
- * session's parser output byte-identical to pre-ISS-4592, which the frozen
- * golden oracles assert by deep-equality.
- */
 import { describe, expect, it } from "vitest";
 import type { NormalizedSubagent } from "../types";
 import { parseClaudeTranscript } from "./parse-claude";
@@ -26,7 +14,6 @@ import {
   toolResultIdFromEntry,
 } from "./parse-claude-delegations";
 
-/** A trailing high surrogate — what a naive UTF-16 slice would leave behind. */
 const TRAILING_LONE_SURROGATE_RE = /[\uD800-\uDBFF]$/;
 
 const SESSION_ID = "delegation-session";
@@ -109,11 +96,6 @@ function delegationResultLine(options: {
   });
 }
 
-/**
- * A sidechain line carrying a tool_use, which is what makes the core create
- * the child's subagent record inline (`ensureSidechainSubagent` runs on the
- * tool_use branch, so a text-only sidechain line registers no subagent).
- */
 function sidechainLine(agentId: string, toolUseId: string): string {
   return JSON.stringify({
     type: "assistant",
@@ -197,9 +179,6 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
   });
 
   it("gives each of two same-type delegations in one turn its OWN kickoff", async () => {
-    // The join must be by the tool_use/agent id pair, never by order or by the
-    // turn's promptId — two Explore delegations in one turn are otherwise
-    // indistinguishable and would swap prompts.
     const secondAgentId = "b1c2d3e4f5a6b7c8";
     const session = await parseClaudeTranscript(
       [
@@ -258,7 +237,6 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
           prompt: "unjoinable",
         }),
         sidechainLine(CHILD_AGENT_ID, "toolu_child_read"),
-        // No agentId: nothing identifies which child this answered.
         delegationResultLine({ toolUseId: "toolu_orphan" }),
       ],
       { sessionId: SESSION_ID }
@@ -270,8 +248,6 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
   });
 
   it("truncates an oversized prompt at the byte cap, preserving the 500-char prefix", async () => {
-    // The DB layer stores task.slice(0, 500) and the live-hook reconciliation
-    // compares against that prefix, so truncation must never disturb it.
     const hugePrompt = "x".repeat(CLAUDE_DELEGATION_TASK_MAX_BYTES * 2);
     const session = await parseClaudeTranscript(
       [
@@ -312,7 +288,6 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
 
     const bytes = new TextEncoder().encode(delegation?.task ?? "");
     expect(bytes.length).toBeLessThanOrEqual(CLAUDE_DELEGATION_TASK_MAX_BYTES);
-    // A byte-cut multi-byte sequence decodes to U+FFFD, never a lone surrogate.
     expect(delegation?.task).not.toMatch(TRAILING_LONE_SURROGATE_RE);
   });
 
@@ -335,7 +310,6 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
     expect(subagent.type).toBe("already-set");
     expect(subagent.task).toBe("already-set-task");
     expect(subagent.metadata?.spawnedByToolUseId).toBe("toolu_original");
-    // An absent field is still fillable — additive, not all-or-nothing.
     expect(subagent.metadata?.description).toBe("late-description");
   });
 
@@ -353,15 +327,10 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
     };
     applyDelegationToSubagent(subagent, empty);
 
-    // No empty `metadata: {}` may appear — the frozen oracles deep-equal.
     expect(subagent).toEqual({ id: CHILD_SUBAGENT_ID, name: "bare" });
   });
 
   it("recovers the kickoff from a tool_result whose tool_use line is gone", async () => {
-    // A truncated head (or a dropped malformed line) leaves the tool_result
-    // without its tool_use. `toolUseResult` still names the child and its type,
-    // so the delegation must survive rather than being discarded with the
-    // unresolved tool-use lookup.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,
@@ -383,9 +352,6 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
   });
 
   it("omits an over-cap type instead of failing the strict worker boundary", async () => {
-    // `type` is capped at the worker IPC boundary; an over-long value would
-    // reject the WHOLE session payload, so the producer drops just the field.
-    // Omitted rather than truncated: a truncated identifier is a wrong label.
     const oversized = "x".repeat(CLAUDE_DELEGATION_TYPE_MAX_CHARS + 1);
     const session = await parseClaudeTranscript(
       [
@@ -403,7 +369,6 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
 
     const child = subagentById(session?.subagents, CHILD_SUBAGENT_ID);
     expect(child?.type).toBeUndefined();
-    // The rest of the delegation still lands — one bad field, not one lost session.
     expect(child?.task).toBe("Do the thing");
 
     expect(boundedDelegationType(oversized)).toBeNull();
@@ -439,13 +404,8 @@ describe("Claude delegation kickoff (ISS-4592)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-5292 Packet C: branch coverage additions for uncovered paths
-// ---------------------------------------------------------------------------
-
 describe("delegationFromToolUseResult — non-object inputs (Branch 2[0])", () => {
   it("returns null for null input", () => {
-    // Branch 2[0]: !toolUseResult || typeof toolUseResult !== "object" → null.
     expect(delegationFromToolUseResult("toolu_x", null)).toBeNull();
   });
 
@@ -458,7 +418,6 @@ describe("delegationFromToolUseResult — non-object inputs (Branch 2[0])", () =
   });
 
   it("returns null when agentId is absent from the payload", () => {
-    // toolUseResult is an object but has no agentId → null.
     expect(
       delegationFromToolUseResult("toolu_x", { status: "completed" })
     ).toBeNull();
@@ -467,12 +426,10 @@ describe("delegationFromToolUseResult — non-object inputs (Branch 2[0])", () =
 
 describe("delegationsFromEntryToolUses — guard branches", () => {
   it("returns [] when message is absent", () => {
-    // Branch: !message || typeof message !== "object" → [].
     expect(delegationsFromEntryToolUses({})).toEqual([]);
   });
 
   it("returns [] when message.content is not an array", () => {
-    // Branch: !Array.isArray(content) → [].
     expect(
       delegationsFromEntryToolUses({
         message: { role: "user", content: "text" },
@@ -481,7 +438,6 @@ describe("delegationsFromEntryToolUses — guard branches", () => {
   });
 
   it("skips null blocks in content (rawBlock null guard)", () => {
-    // Branch: !rawBlock || typeof rawBlock !== "object" → continue.
     const result = delegationsFromEntryToolUses({
       message: {
         role: "user",
@@ -501,7 +457,6 @@ describe("delegationsFromEntryToolUses — guard branches", () => {
   });
 
   it("skips non-delegation tool_use blocks", () => {
-    // Branch: CLAUDE_DELEGATION_TOOL_NAMES.has(block.name) → false → continue.
     const result = delegationsFromEntryToolUses({
       message: {
         role: "user",
@@ -512,7 +467,6 @@ describe("delegationsFromEntryToolUses — guard branches", () => {
   });
 
   it("uses agent_type as fallback when subagent_type is absent", () => {
-    // Branch: stringValue(input.subagent_type) null → fall to agent_type.
     const result = delegationsFromEntryToolUses({
       message: {
         role: "user",
@@ -534,7 +488,6 @@ describe("delegationsFromEntryToolUses — guard branches", () => {
 
 describe("mergeDelegations — incoming wins when base has null fields", () => {
   it("promotes every null base field with the incoming non-null value", () => {
-    // Branches 19[1], 21[1], 22[1], 23[1]: base.X ?? incoming.X → incoming wins.
     const base: ClaudeDelegation = {
       toolUseId: null,
       agentId: null,
@@ -682,7 +635,6 @@ describe("buildDelegationToolUseIndex (ZERO prior hits)", () => {
 
 describe("applyDelegationToSubagent — true-path assignment branches", () => {
   it("assigns type, task, and toolUseId when the record carries none of them", () => {
-    // Exercises the if-true branches for all three field writes.
     const subagent: NormalizedSubagent = { id: "agent-bare", name: "bare" };
     applyDelegationToSubagent(subagent, {
       toolUseId: "toolu_new",

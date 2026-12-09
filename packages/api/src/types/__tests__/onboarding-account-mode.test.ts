@@ -5,10 +5,6 @@ import {
   onboardingAccountModesForOutcome,
 } from "../onboarding-analytics";
 
-/**
- * ISS-10913. The fold from one evaluated desktop auth outcome to the
- * `account_mode` set PRD-736's catalog defines.
- */
 describe("onboardingAccountModesForOutcome", () => {
   it("reports a created account that returned authenticated as both facts", () => {
     expect(
@@ -37,8 +33,6 @@ describe("onboardingAccountModesForOutcome", () => {
   });
 
   it("folds an ABSENT outcome — the additive field an older gateway never sends — to unknown", () => {
-    // The version-skew case the property exists for: the renderer must report
-    // an explicit unknown rather than omitting `account_mode` entirely.
     expect(onboardingAccountModesForOutcome(undefined)).toEqual([
       OnboardingAccountMode.Unknown,
     ]);
@@ -48,12 +42,6 @@ describe("onboardingAccountModesForOutcome", () => {
   });
 
   it("folds an UNRECOGNIZED runtime outcome to unknown, not to an omission", () => {
-    // The value crosses the desktop gateway -> renderer boundary with no
-    // runtime parse, so the type does not constrain it there: a newer or
-    // malformed producer can send an outcome string this build never heard of.
-    // Indexing the record would yield `undefined` and the emitter would then
-    // OMIT `account_mode` — the exact ambiguity the property exists to remove
-    // (whitlockk on #7793).
     const fromNewerProducer = "created_pending_verification" as never;
 
     expect(onboardingAccountModesForOutcome(fromNewerProducer)).toEqual([

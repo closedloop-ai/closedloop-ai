@@ -16,23 +16,11 @@ import {
 import { SessionPrRelationType } from "@repo/api/src/types/session-pr-link-metadata";
 import type { StoreLink } from "./store-links";
 
-/**
- * ISS-12017: the golden sessions' store links shaped as the sync wire's
- * `artifactRefs` and `prRefs`. Mirrors the ref assembly in Desktop's
- * `sync-source.ts` (not importable across apps). The perf mapping the golden
- * import reuses omits both arrays, so without them no golden session links to a
- * branch.
- */
-
 export type GoldenSessionRefs = {
   readonly artifactRefs: readonly SyncedArtifactRef[];
   readonly prRefs: readonly SyncedSessionPrRef[];
 };
 
-/**
- * The PR facts a Desktop's `gh` enrichment would carry on a pull request ref;
- * the golden store kept none, so the seed derives them from the branch's work.
- */
 export type PullRequestFacts = {
   readonly title: string;
   readonly state: GitHubPRState;
@@ -55,7 +43,6 @@ type MutableRefs = {
   prRefs: SyncedSessionPrRef[];
 };
 
-/** The refs per Desktop session id; sessions without one are absent. */
 export function buildGoldenSessionRefs(
   links: readonly StoreLink[],
   factsFor: PullRequestFactsLookup
@@ -182,13 +169,6 @@ function toSessionPrRelationType(
   return SessionPrRelationType.Referenced;
 }
 
-/**
- * ISS-12135: the lifecycle boundaries a Desktop sync stamps on each ref
- * (`apps/desktop/src/main/database/branch-lifecycle-events.ts`, not
- * importable across apps). Branch phase attribution places a session's
- * priced activity only between these boundaries, so without them every
- * seeded branch's cost breakdown reads as unavailable.
- */
 function branchLinkLifecycleEvents(
   link: StoreLink,
   relation: ArtifactRefRelation

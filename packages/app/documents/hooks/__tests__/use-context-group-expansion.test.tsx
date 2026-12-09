@@ -53,7 +53,6 @@ describe("useContextGroupExpansion", () => {
     act(() => result.current.toggleTreeGroup("context-1"));
 
     expect(result.current.isTreeGroupExpanded("context-1")).toBe(false);
-    // Context toggles must not write to the persisted expansion store.
     expect(toggleGroup).not.toHaveBeenCalled();
   });
 
@@ -85,13 +84,10 @@ describe("useContextGroupExpansion", () => {
 
     rerender({ contextExpandedIds: new Set<string>() });
 
-    // No longer context: persisted state (collapsed by default) applies and
-    // the local override is ignored.
     expect(result.current.isTreeGroupExpanded("context-1")).toBe(false);
 
     rerender({ contextExpandedIds: new Set(["context-1"]) });
 
-    // Context again: the earlier explicit collapse still wins.
     expect(result.current.isTreeGroupExpanded("context-1")).toBe(false);
   });
 });

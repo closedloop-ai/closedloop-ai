@@ -1,10 +1,3 @@
-/**
- * ISS-4499 unit tests for the Layer-1 fact machinery (golden-layer1-facts.ts):
- * new fact builders, the harness-conditional required-facts policy, the strict
- * new-block Zod validation, and seeded-drift fail-closed coverage proving the
- * wiring cannot silently skip a field. Synthetic fixtures only — no corpus
- * reads.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { Harness } from "../src/main/collectors/types.js";
@@ -113,8 +106,6 @@ function baseView(): ParsedSessionView {
     toolUses: [
       { name: "Bash", subagentId: null, output: "ok", isError: false },
       { name: "Bash", subagentId: null, output: "boom", isError: true },
-      // Child tool use — must be excluded by the parent-only filter even
-      // though it has an output and an error flag.
       { name: "Bash", subagentId: "child-1", output: "child", isError: true },
     ],
     toolResultErrors: [{ message: "boom" }],
@@ -159,7 +150,6 @@ test("permission_mode: explicit null oracle asserts against null parser value", 
   exp.session = { ...exp.session, permission_mode: null };
   const view = { ...baseView(), permissionMode: null };
   assert.deepEqual(failuresFor(SESSION_CLASSIFICATION_FACTS, exp, view), []);
-  // Drift: parser reports a mode where the oracle pinned null.
   const drifted = { ...baseView(), permissionMode: "default" };
   const failures = failuresFor(SESSION_CLASSIFICATION_FACTS, exp, drifted);
   assert.equal(failures.length, 1);
@@ -178,7 +168,6 @@ test("seeded drift: flipped failed-run signal fails citing session.ended_on_unre
 });
 
 test("computeEndedOnUnrecoveredError preserves a parser-set flag (full OR-formula)", () => {
-  // Flag set, derivation says false (assistant after the error) — the flag wins.
   assert.equal(
     computeEndedOnUnrecoveredError({
       endedOnUnrecoveredError: true,
@@ -192,7 +181,6 @@ test("computeEndedOnUnrecoveredError preserves a parser-set flag (full OR-formul
 });
 
 test("computeEndedOnUnrecoveredError derives when no flag is set", () => {
-  // Error at/after the last assistant message → unrecovered.
   assert.equal(
     computeEndedOnUnrecoveredError({
       apiErrors: [{ timestamp: "2026-01-01T02:00:00Z" }],
@@ -202,7 +190,6 @@ test("computeEndedOnUnrecoveredError derives when no flag is set", () => {
     }),
     true
   );
-  // Assistant recovered after the error → not a failure.
   assert.equal(
     computeEndedOnUnrecoveredError({
       apiErrors: [{ timestamp: "2026-01-01T00:30:00Z" }],
@@ -212,7 +199,6 @@ test("computeEndedOnUnrecoveredError derives when no flag is set", () => {
     }),
     false
   );
-  // No errors at all → false.
   assert.equal(
     computeEndedOnUnrecoveredError({ apiErrors: [], messages: [] }),
     false
@@ -228,7 +214,7 @@ test("seeded drift: dropped tool output fails citing tool_results.total", () => 
   const exp = baseExpectations();
   const view = baseView();
   view.toolUses = [
-    { name: "Bash", subagentId: null }, // output key gone
+    { name: "Bash", subagentId: null },
     { name: "Bash", subagentId: null, output: "boom", isError: true },
     { name: "Bash", subagentId: "child-1", output: "child", isError: true },
   ];
@@ -263,7 +249,6 @@ test("seeded drift: session_error_records length mismatch fails", () => {
 });
 
 test("parse_quality facts: parser-omitted optional counters read as 0", () => {
-  // View's parseQuality omits unknownRecords/orphaned/ambiguous — absent ≡ 0.
   assert.deepEqual(
     failuresFor(PARSE_QUALITY_FACTS, baseExpectations(), baseView()),
     []
@@ -378,7 +363,6 @@ test("missingRequiredFacts: new-block requirements exempt when normalized is nul
     }),
     []
   );
-  // The SAME dossier with a normalized session must flag every new block.
   const missing = missingRequiredFacts(exp, {
     hasNormalized: true,
     harness: Harness.OpenCode,
@@ -514,7 +498,6 @@ test("validateNewExpectationBlocks: mistyped new session key is rejected, legacy
   };
   const issues = validateNewExpectationBlocks(exp);
   assert.ok(issues.some((i) => i.includes("entrypoint")));
-  // Legacy/unknown keys alone are tolerated (required-facts owns their policy).
   exp.session = { status: "completed", some_legacy_extra: "tolerated" };
   assert.deepEqual(validateNewExpectationBlocks(exp), []);
 });

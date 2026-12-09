@@ -10,7 +10,6 @@ export type TextSelector = {
   position?: CommentAnchorPosition;
 };
 
-/** Where a selector landed; a selector that lands nowhere resolves to `null` (orphaned). */
 export type ResolvedTextSelector = {
   start: number;
   end: number;
@@ -19,13 +18,6 @@ export type ResolvedTextSelector = {
     | typeof CommentAnchorPlacementState.Moved;
 };
 
-/**
- * PLN-2187 T-3.1: the best occurrence of `quote.exact` in `flat.text`.
- * Score = prefix match length + suffix match length
- * - |start - position.start| / 1000; ties go to the lowest start.
- * ANCHORED only when the prefix, the suffix and the position all match
- * exactly, so a selector with no position is at best MOVED.
- */
 export function resolveTextSelector(
   flat: Pick<FlatText, "text">,
   selector: TextSelector
@@ -88,7 +80,6 @@ function scoreCandidate(
   };
 }
 
-/** How many trailing characters of `prefix` equal the text just before `start`. */
 function matchBackward(text: string, start: number, prefix: string): number {
   let matched = 0;
   while (
@@ -101,7 +92,6 @@ function matchBackward(text: string, start: number, prefix: string): number {
   return matched;
 }
 
-/** How many leading characters of `suffix` equal the text from `end` on. */
 function matchForward(text: string, end: number, suffix: string): number {
   let matched = 0;
   while (
@@ -112,4 +102,23 @@ function matchForward(text: string, end: number, suffix: string): number {
     matched++;
   }
   return matched;
+}
+
+export const COMMENT_ANCHOR_CONTEXT_LENGTH = 32;
+
+export function textSelectorAt(
+  text: string,
+  { start, end }: CommentAnchorPosition
+): Required<TextSelector> {
+  return {
+    quote: {
+      exact: text.slice(start, end),
+      prefix: text.slice(
+        Math.max(0, start - COMMENT_ANCHOR_CONTEXT_LENGTH),
+        start
+      ),
+      suffix: text.slice(end, end + COMMENT_ANCHOR_CONTEXT_LENGTH),
+    },
+    position: { start, end },
+  };
 }

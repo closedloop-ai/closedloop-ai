@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boundedRequestHandler, STREAMING_BOUNDS } from "./request-handler";
 
-/**
- * ISS-12017: `AWS_S3_ENDPOINT` points the shared client at a local
- * S3-compatible store. Unset, the client is built from exactly the keys it was
- * built from before the variable existed, so production and stage cannot pick
- * up path-style addressing or a custom endpoint by accident.
- */
-
 type S3ClientConfig = Record<string, unknown>;
 
 const { s3ClientConfigs, env } = vi.hoisted(() => ({

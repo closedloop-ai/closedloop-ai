@@ -3,11 +3,6 @@ import type {
   CustomFieldEnumOption as PrismaCustomFieldEnumOption,
 } from "@repo/database";
 
-/**
- * ISS-12552: the custom field columns `PUT /custom-fields/[id]` can write, for
- * its receipt's `changedFields`. Every entry must be a column, so a renamed one
- * fails `tsc` here instead of silently dropping out of the diff.
- */
 export const CUSTOM_FIELD_UPDATE_FIELDS = [
   "name",
   "description",
@@ -23,7 +18,6 @@ export const CUSTOM_FIELD_UPDATE_FIELDS = [
   "isSortable",
 ] as const satisfies readonly (keyof PrismaCustomField)[];
 
-/** Reads those columns, plus `fieldType`, which the update validates against. */
 export const CUSTOM_FIELD_UPDATE_SELECT = {
   name: true,
   description: true,
@@ -43,7 +37,6 @@ export const CUSTOM_FIELD_UPDATE_SELECT = {
   true
 >;
 
-/** The enum option columns `PUT .../enum-options/[optionId]` can write. */
 export const ENUM_OPTION_UPDATE_FIELDS = [
   "name",
   "color",

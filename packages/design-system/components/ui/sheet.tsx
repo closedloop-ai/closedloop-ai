@@ -53,12 +53,6 @@ function SheetContent({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
-  /**
-   * Suppress the built-in top-right close button. Opt-in for sheets that
-   * already carry their own dismiss affordance so two X's don't stack in the
-   * corner. Dismissal still works via Escape and overlay click. Default
-   * `false` keeps every existing consumer unchanged.
-   */
   hideClose?: boolean
 }) {
   return (

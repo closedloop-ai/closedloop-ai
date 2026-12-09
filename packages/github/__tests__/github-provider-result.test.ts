@@ -11,12 +11,9 @@ import {
 } from "@repo/api/src/types/github-read-model";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockFetchReviewThreadMetadataByCommentId, mockLogWarn } = vi.hoisted(
-  () => ({
-    mockFetchReviewThreadMetadataByCommentId: vi.fn(),
-    mockLogWarn: vi.fn(),
-  })
-);
+const { mockFetchReviewThreadMetadataByCommentId } = vi.hoisted(() => ({
+  mockFetchReviewThreadMetadataByCommentId: vi.fn(),
+}));
 vi.mock("../review-thread-lookup", () => ({
   MAX_PR_METADATA_PAGES: 10,
   fetchReviewThreadMetadataByCommentId:
@@ -26,7 +23,7 @@ vi.mock("@repo/observability/log", () => ({
   log: {
     error: vi.fn(),
     info: vi.fn(),
-    warn: mockLogWarn,
+    warn: vi.fn(),
   },
 }));
 
@@ -34,7 +31,6 @@ import {
   compareBranchFileChangesWithProviderResult,
   GitHubProviderResultStatus,
   getRepositoryPullRequestsWithMetadata,
-  getSinglePullRequest,
   getSinglePullRequestWithProviderResult,
   listPullRequestIssueCommentsWithProviderResult,
   listPullRequestReviewCommentsWithProviderResult,
@@ -73,8 +69,6 @@ const mockOctokit = {
   },
 };
 
-// The read functions are credential-agnostic (PLN-1525 step 4): callers
-// inject the Octokit, so the tests do too — no App env, no auth mocking.
 const octokit = mockOctokit as unknown as Octokit;
 
 const OWNER = "acme";
@@ -112,36 +106,6 @@ function partialRateLimitedStatusRollupError() {
     },
     errors: [{ type: "RATE_LIMITED", message: "GraphQL execution failed" }],
   });
-}
-
-function buildRepositoryPullRequestNode(number: number) {
-  return {
-    id: `PR_${number}`,
-    databaseId: 42_000 + number,
-    number,
-    title: `Pull request ${number}`,
-    url: `https://github.com/acme/repo/pull/${number}`,
-    state: GitHubPRState.Open,
-    isDraft: false,
-    baseRefName: "main",
-    headRefName: `feature/${number}`,
-    headRefOid: `head-sha-${number}`,
-    closedAt: null,
-    mergedAt: null,
-    mergeCommit: null,
-    updatedAt: "2026-07-06T07:00:00Z",
-    author: { login: "octocat" },
-    reviewDecision: null,
-    commits: {
-      nodes: [
-        {
-          commit: {
-            statusCheckRollup: null,
-          },
-        },
-      ],
-    },
-  };
 }
 
 beforeEach(() => {
@@ -222,43 +186,6 @@ describe("getRepositoryPullRequestsWithMetadata", () => {
       }),
     ]);
   });
-
-  it("keeps requested target PRs beyond the normal limited window", async () => {
-    mockOctokit.graphql.mockResolvedValue({
-      rateLimit: {
-        cost: 1,
-        remaining: 100,
-        resetAt: "2026-07-06T08:00:00Z",
-      },
-      repository: {
-        pullRequests: {
-          pageInfo: { hasNextPage: false, endCursor: null },
-          nodes: [
-            ...Array.from({ length: 31 }, (_, index) =>
-              buildRepositoryPullRequestNode(index + 1)
-            ),
-            buildRepositoryPullRequestNode(150),
-          ],
-        },
-      },
-    });
-
-    const result = await getRepositoryPullRequestsWithMetadata(
-      octokit,
-      OWNER,
-      REPO,
-      {
-        state: "all",
-        limit: 30,
-        targetNumbers: [150],
-      }
-    );
-
-    expect(result.pullRequests.map((pr) => pr.number)).toEqual([
-      ...Array.from({ length: 30 }, (_, index) => index + 1),
-      150,
-    ]);
-  });
 });
 
 describe("queryBundledPullRequestsWithProviderResult", () => {
@@ -329,8 +256,6 @@ describe("queryBundledPullRequestsWithProviderResult", () => {
       expect.any(String),
       expect.objectContaining({
         after: "cursor-1",
-        // ISS-7891: the default, not a literal — 100 blew GitHub's ~10s
-        // execution budget and this assertion has to move with the constant.
         pageSize: GITHUB_BUNDLED_PULL_REQUESTS_DEFAULT_PAGE_SIZE,
       })
     );
@@ -444,8 +369,6 @@ describe("queryBundledPullRequestsWithProviderResult", () => {
     );
 
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
-    // One observation per fetched page, in order, each carrying the page's
-    // own cost (the field the read otherwise discards) and item count.
     expect(observed).toEqual([
       { page: 0, itemCount: 1, cost: 3, remaining: 4800 },
       { page: 1, itemCount: 1, cost: 2, remaining: 4798 },
@@ -592,8 +515,6 @@ describe("provider-result wrappers", () => {
         changed_files: 4,
       },
     });
-    // ISS-6127: changed files arrive on the first response only, so the helper
-    // makes one direct call instead of a paginated walk.
     mockOctokit.rest.repos.compareCommitsWithBasehead.mockResolvedValue({
       data: {
         files: [
@@ -791,7 +712,7 @@ describe("provider-result wrappers", () => {
     });
   });
 
-  it("returns provider_unavailable discriminants and maps single-PR failures to null without raw logs", async () => {
+  it("returns provider_unavailable discriminants", async () => {
     const providerError = Object.assign(new Error("token ghp_secret leaked"), {
       status: 500,
     });
@@ -840,16 +761,8 @@ describe("provider-result wrappers", () => {
     ).resolves.toEqual({
       status: GitHubProviderResultStatus.ProviderUnavailable,
     });
-
-    await expect(
-      getSinglePullRequest(octokit, OWNER, REPO, PULL_NUMBER)
-    ).resolves.toBeNull();
-    expect(JSON.stringify(mockLogWarn.mock.calls)).not.toContain("ghp_secret");
   });
 
-  // PLN-2122 Step 1: the last page used to shrink `per_page` to the remaining
-  // limit while `page` kept counting, so GitHub returned rows from the wrong
-  // offset (page 3 of size 1 is row 3, not row 101).
   it("returns the first `limit` review comments with a fixed page size", async () => {
     mockOctokit.pulls.listReviewComments.mockImplementation(
       servePages(makeReviewComments(150))

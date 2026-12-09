@@ -1,12 +1,3 @@
-/**
- * ISS-5301: the Settings → gateway profiles row. It is a pure presentational
- * projection of one saved profile, but it carries the whole per-row state
- * machine — rename in progress, apply in flight, delete confirmation, and the
- * three independent error slots — and each of those decides which controls the
- * user is offered. These assert the rendered affordances and the callbacks they
- * fire, not just that the row mounts.
- */
-
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -20,7 +11,6 @@ const SELECT_BUTTON_LABEL = "Select";
 const PROFILE: GatewayProfileRowData = {
   id: "profile-1",
   name: "Staging",
-  relayOrigin: "wss://relay.stage.example",
   apiOrigin: "https://api.stage.example",
   webAppOrigin: "https://app.stage.example",
 };
@@ -63,7 +53,6 @@ describe("GatewayProfileRow — resting state", () => {
     const handlers = renderRow();
 
     expect(screen.getByText("Staging")).toBeTruthy();
-    expect(screen.getByText("wss://relay.stage.example")).toBeTruthy();
     expect(
       screen.getByText("https://api.stage.example - https://app.stage.example")
     ).toBeTruthy();

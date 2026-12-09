@@ -7,11 +7,9 @@ import type { ApiResult } from "@repo/api/src/types/common";
 import type { NextResponse } from "next/server";
 import { attachmentInlineImageCreateService } from "@/app/documents/attachment-inline-image-create-service";
 import {
-  forbiddenAttachmentUploadResponse,
   inlineImageRequestBodyTooLargeResponse,
   mapCreateInlineImageAttachmentFailure,
 } from "@/app/documents/attachment-route-responses";
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
 import { documentAttachReceiptWrite } from "@/app/documents/document-attach-receipt";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { resolveDocumentId } from "@/lib/identifier-utils";
@@ -36,17 +34,7 @@ export const POST = withAnyAuth<
 >(
   withOperationReceipts(
     OperationKind.Attach,
-    async ({ authMethod, clerkUserId, user }, request, params, receipts) => {
-      if (
-        authMethod === "api_key" &&
-        !(await isMcpAttachmentUploadEnabled({
-          clerkUserId,
-          userId: user.id,
-        }))
-      ) {
-        return forbiddenAttachmentUploadResponse();
-      }
-
+    async ({ user }, request, params, receipts) => {
       const { body, errorResponse: parseError } =
         await parseInlineImageAttachmentBody(request);
       if (parseError) {

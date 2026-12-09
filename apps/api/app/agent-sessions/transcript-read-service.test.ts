@@ -14,8 +14,6 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("@repo/database", () => ({ withDb: mocks.withDb }));
-// The service imports the real minting helper; tests inject a fake via deps, so
-// this mock only prevents the AWS SDK from loading at import time.
 vi.mock("@repo/aws/transcript-storage", () => ({
   getSignedTranscriptDownloadUrl: vi.fn(),
 }));
@@ -65,8 +63,10 @@ function transcriptRow(overrides: Partial<TranscriptRow> = {}): TranscriptRow {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.db.sessionDetail.findFirst.mockResolvedValue({
+    artifactId: SESSION_ID,
     computeTargetId: CT,
     externalSessionId: EXT,
+    artifact: { createdById: null },
   });
   mocks.db.sessionTranscript.findMany.mockResolvedValue([]);
 });
@@ -81,7 +81,6 @@ describe("transcriptReadService.findTranscriptAccess", () => {
     });
 
     expect(result).toBeNull();
-    // No transcript rows are read and no URL is minted for an unauthorized caller.
     expect(mocks.db.sessionTranscript.findMany).not.toHaveBeenCalled();
   });
 
@@ -161,9 +160,6 @@ describe("transcriptReadService.findTranscriptAccess", () => {
       deps: { mintDownloadUrl },
     });
 
-    // Main is always represented — surfaced as missing (no URL) — while the
-    // present subagent row maps and signs normally (regression: the old
-    // rows.length === 0 gate dropped main entirely here).
     expect(result?.files).toEqual([
       {
         fileKey: "main",
@@ -327,12 +323,6 @@ describe("transcriptReadService.findTranscriptAccess", () => {
 });
 
 describe("default signed-URL caching (FEA-2882)", () => {
-  // Exercises the real `defaultMintDownloadUrl` (no injected `deps`) so the
-  // module-level bounded cache is under test. Each case uses a unique
-  // (objectStorageKey, etag) so entries never collide with a sibling case — the
-  // process-wide cache is not reset between tests.
-  // The signed-URL cache and the mint spy both persist across tests; reset each
-  // case so an entry or a queued implementation can't leak into the next.
   beforeEach(() => {
     mintSpy.mockReset();
     transcriptReadServiceInternalsForTesting.clearDownloadUrlCache();
@@ -357,8 +347,6 @@ describe("default signed-URL caching (FEA-2882)", () => {
       storedEtag: "e1",
     });
 
-    // Only one signature is minted; the second poll returns the same URL so the
-    // browser can serve the transcript bytes from its own HTTP cache.
     expect(mintSpy).toHaveBeenCalledTimes(1);
     expect(mintSpy).toHaveBeenCalledWith("k-hit", {
       expiresIn: expect.any(Number),

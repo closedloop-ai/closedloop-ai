@@ -12,7 +12,6 @@ type ExitCapture = {
 };
 const captures = new WeakMap<TestInfo, ExitCapture>();
 
-/** Attach native cleanup proof without replacing an earlier product failure. */
 export const telemetryClockTest = baseTest.extend<{
   telemetryClockReceipt: undefined;
 }>({
@@ -63,7 +62,6 @@ export const telemetryClockTest = baseTest.extend<{
   ],
 });
 
-/** Observe only the selected child's bounded marker; no raw stderr is persisted. */
 export function captureTelemetryClockExit(app: ElectronApplication): void {
   const testInfo = baseTest.info();
   if (captures.has(testInfo)) {

@@ -14,6 +14,7 @@ import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-gu
 import { restoreOnboardingState } from "@repo/api/src/types/onboarding-persistence";
 import {
   AccountProvider,
+  isBackAllowedFrom,
   KnownFlag,
   type OnboardingHost,
   type OnboardingMachineState,
@@ -35,6 +36,10 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  isOrganizationSlugConflict,
+  ORGANIZATION_SLUG_CONFLICT_MESSAGE,
+} from "../../organizations/lib/organization-slug-conflict";
 import { useOptionalAuthSnapshot } from "../../shared/auth/use-auth-snapshot";
 import { useLocalSyncPolicy } from "../../shared/settings-host/use-local-sync-policy";
 import { useDesktopAppRunning } from "../hooks/use-desktop-presence";
@@ -58,7 +63,6 @@ import {
   OnboardingRunStanding,
   resolveAnalysisBannerInputs,
 } from "../lib/onboarding-analysis-banner-inputs";
-import { deriveOnboardingDesktopSkipEligibility } from "../lib/onboarding-desktop-skip";
 import { endOnboardingFlowSession } from "../lib/onboarding-flow-session";
 import type { OnboardingTransitionAnalyticsOutcome } from "../lib/onboarding-funnel-analytics";
 import { deriveGuidedOnboardingGitHubConnection } from "../lib/onboarding-github-connection";
@@ -82,12 +86,19 @@ import {
   type OnboardingAccount,
   type OnboardingJoinableOrganization,
   type OnboardingOrganizationJoin,
+  type OnboardingPendingOrganizationInvitation,
   UNKNOWN_ACCOUNT,
   UNKNOWN_ANALYSIS_PROGRESS,
   UNKNOWN_JOINABLE_ORGANIZATION,
   UNKNOWN_SESSION_DISCOVERY,
 } from "./guided-onboarding-data";
 import { GuidedOnboardingDialog } from "./guided-onboarding-dialog";
+import {
+  holdsDownloadForSyncedSession,
+  resolveDialogRestoring,
+  resolveRunReadPending,
+} from "./guided-onboarding-host-holds";
+import { useSnapshotReadFailure } from "./guided-onboarding-snapshot-read-failure";
 import type {
   GuidedOnboardingDialogProps,
   OrganizationCreationHandler,
@@ -100,25 +111,13 @@ import type { SyncConsentLevel } from "./sync-consent";
 
 export type GuidedOnboardingDialogHostProps = {
   account?: OnboardingAccount;
-  /**
-   * PRD-736 `account_mode` (ISS-10913): the auth facts this host observed for
-   * the return that established the account, already folded to a non-empty
-   * set. Only a host that drives an EXTERNAL auth flow has one — the desktop
-   * shell, from its main-process auth state — so it is absent on web and the
-   * property is then omitted rather than reported as an invented `unknown`.
-   */
+
   accountMode?: OnboardingAccountModes;
-  /** The Account step's in-flight method; see the dialog prop. */
+
   accountPendingMethod?: AuthMethod | null;
-  /** Why the Account step's last sign-in failed; see the dialog prop. */
+
   accountSignInError?: string | null;
-  /**
-   * Whether the host's local analysis reached one of its own terminals.
-   *
-   * Defaults to settled, which is the closed answer: the ambient analysis bar
-   * asserts that analysis is RUNNING, so a host that has not said otherwise
-   * must not have that claim made on its behalf.
-   */
+
   analysisSettled?: boolean;
   analysisStarted: boolean;
   allowStagedOrganizationLogo?: boolean;
@@ -132,98 +131,46 @@ export type GuidedOnboardingDialogHostProps = {
   githubStatus?: GitHubIntegrationStatus | null;
   host: OnboardingHost;
   joinableOrganization?: OnboardingJoinableOrganization;
-  /** Host-owned organization persistence; success gates OrganizationReady. */
+  /**
+   * A pending invitation to another organization, while one is already active.
+   * Keeps the Choose step reachable so the reader can accept it (ISS-15004).
+   */
+  pendingOrganizationInvitation?: OnboardingPendingOrganizationInvitation;
+  /**
+   * The invitation lookup behind `pendingOrganizationInvitation` has not
+   * reported yet. Holds the steps whose forward move decides whether to skip
+   * Choose, so an invitation that arrives late is not skipped past.
+   */
+  organizationInvitationsLoading?: boolean;
+
   onCreateOrganization?: OrganizationCreationHandler;
-  /**
-   * Host-owned rename of the already-active organization; success gates
-   * OrganizationReady from the CHOOSE step (ISS-11253). Supplying it is what
-   * gives a first user the naming capability the unreachable create step
-   * carried. Never a create — see {@link OrganizationRenameHandler}.
-   */
+
   onRenameOrganization?: OrganizationRenameHandler;
-  /**
-   * Host-owned JOIN of an organization the account has not activated; success
-   * gates OrganizationReady exactly as creation does.
-   *
-   * The surface below offers a Join affordance only where this is supplied AND
-   * the joinable organization carries a target, so the button can never report a
-   * join no host performed. A rejected promise keeps the run on this phase and
-   * states the failure; it never advances and never falls back to the empty or
-   * pending arm.
-   */
+
   onJoinOrganization?: (
     join: OnboardingOrganizationJoin
   ) => Promise<void> | void;
-  /**
-   * Host-owned re-read of the membership/invitation lookup, for the step's
-   * `unavailable` arm (ISS-11158). Passed straight through: the host both holds
-   * the read and reports the `joinableOrganization` it resolves to, so nothing
-   * here can know when the retry finished and nothing here pretends to.
-   */
+
   onRetryJoinableOrganizationLookup?: () => void;
   onAccountSelect?: AccountSelectHandler;
   onBackFallback: () => void;
   onConnectGitHub?: () => void;
-  /**
-   * Where the ambient analysis bar reports its rendered height, and the switch
-   * that mounts it at all.
-   *
-   * The bar is `position: fixed`, so it is out of flow and this offset is the
-   * ONLY thing keeping the shell's content clear of it. A host that cannot
-   * reserve that space therefore must not mount the bar, which is why one prop
-   * carries both facts rather than a separate `showAnalysisBanner` that could
-   * be set without an offset to go with it.
-   *
-   * MUST be referentially stable — see the contract on the banner's layout
-   * effect; an identity that changes every render re-arms it every render.
-   */
+
   onAnalysisBannerHeightChange?: (height: number) => void;
-  /**
-   * ISS-10890: Welcome's Start is the reader's agreement to local session
-   * analysis (operator decision, 2026-09-24). Called whenever the live run has
-   * left Welcome through an accepted Start, for a host that holds local reading
-   * until the agreement exists — the desktop shell. Must be idempotent. Absent
-   * on web.
-   */
+
   onAnalysisAgreed?: () => void;
-  /**
-   * A host-measured pass that takes over the ambient bar while it runs.
-   *
-   * ISS-10492: the desktop shell's startup pass drives this same bar, and its
-   * data is a STAGE model, not the onboarding analyzed/found ratio. When the
-   * host reports one as `active` it wins, because a startup stage is what the
-   * reader is actually waiting on; otherwise the bar states the onboarding
-   * analysis as before. Absent on every host that has no such pass.
-   */
+
   analysisBannerOverride?: Omit<
     ComponentProps<typeof OnboardingAnalysisBanner>,
     "onHeightChange"
   >;
   onDashboardAvailable: () => void;
   onDownloadDesktop?: () => void;
-  /**
-   * ISS-10570: reports whether this host's blocking modal is up.
-   *
-   * The dashboard mounts BEHIND this modal on both shells (it is a shell
-   * sibling), and on desktop the first-launch tour's arm is deliberately
-   * phase-blind — `dashboardTourStandingHere` reads `Owed` through the whole
-   * blocking flow — so nothing there could tell that the run it was about to
-   * spend was covered. Published from the one `open` the dialog itself is given,
-   * so a consumer cannot grow a second answer to "is the takeover up?".
-   *
-   * MUST be referentially stable, for the same reason
-   * {@link GuidedOnboardingDialogHostProps.onAnalysisBannerHeightChange} must:
-   * it is an effect dependency.
-   */
+
   onOpenChange?: (open: boolean) => void;
-  /** Surface-owned sign-in for an EXISTING account; see the dialog prop. */
+
   onSignIn?: () => void;
-  /**
-   * Surface-owned sign-out. May return the sign-out promise: the host clears
-   * the onboarding flow session only after it RESOLVES, so the next account on
-   * this tab cannot inherit the prior attempt's flow_id (PRD-736 identity
-   * invariant 2: the attempt rotates at sign-out).
-   */
+
   onSignOut?: () => void | Promise<void>;
   organizationChosen?: boolean;
   organizationCreateFailedMessage?: string;
@@ -231,28 +178,12 @@ export type GuidedOnboardingDialogHostProps = {
   organizationRenameFailedMessage?: string;
   organizationSlug?: string;
   progress?: GuidedOnboardingDialogProps["progress"];
-  /**
-   * Where this run comes from. Omitted, the run is the server's — the path
-   * every signed-in reader on both shells takes, unchanged.
-   *
-   * Supplied, it REPLACES the server read and the server poster for this mount.
-   * The one supplier today is a signed-out desktop guest, whose run the server
-   * cannot answer for at all: `useGuidedOnboardingSnapshot` never fires without
-   * a `userId`, so the host has no snapshot and `open` stays false regardless of
-   * phase. See {@link GuidedOnboardingRun}.
-   */
+
   run?: GuidedOnboardingRun;
   syncConsentRecorded?: KnownFlag;
   syncSaveFailedMessage?: string;
 };
 
-/**
- * Production host for the server-owned guided onboarding run.
- *
- * Surface wrappers adapt Web/Desktop facts into this component; state-machine
- * transitions and Settings-host sync writes stay shared so both mounts advance
- * only after their owning producer has succeeded.
- */
 export function GuidedOnboardingDialogHost({
   account = UNKNOWN_ACCOUNT,
   accountMode,
@@ -271,6 +202,8 @@ export function GuidedOnboardingDialogHost({
   githubStatus,
   host,
   joinableOrganization = UNKNOWN_JOINABLE_ORGANIZATION,
+  pendingOrganizationInvitation,
+  organizationInvitationsLoading,
   onAccountSelect,
   onAnalysisAgreed,
   onAnalysisBannerHeightChange,
@@ -296,10 +229,6 @@ export function GuidedOnboardingDialogHost({
   onJoinOrganization,
   onRetryJoinableOrganizationLookup,
 }: GuidedOnboardingDialogHostProps) {
-  // Narrowed, never widened: the hook's own gate already refuses to fire
-  // without a `userId`, and this states the intent rather than leaning on that
-  // coincidence — a supplied run owns this mount, so the server read is not
-  // merely unanswerable, it is not wanted.
   const snapshotQuery = useGuidedOnboardingSnapshot(host, {
     enabled: run === undefined,
   });
@@ -307,16 +236,12 @@ export function GuidedOnboardingDialogHost({
     analysisStarted,
     experienceVariant: WorkspaceExperience.V2,
     host,
+    pendingOrganizationInvitation: pendingOrganizationInvitation !== undefined,
     syncConsentRecorded,
   });
   const snapshot = run ? run.snapshot : (snapshotQuery.data ?? null);
   const authSnapshot = useOptionalAuthSnapshot();
   const organizationActive = runOrganizationActive(run, authSnapshot);
-  const runReadPending = resolveRunReadPending({
-    authLoaded: authSnapshot.isLoaded,
-    run,
-    serverReadLoading: snapshotQuery.isLoading,
-  });
   const currentState = useMemo(
     () =>
       snapshot
@@ -330,11 +255,28 @@ export function GuidedOnboardingDialogHost({
   const [recoveredRevision, setRecoveredRevision] = useState<number | null>(
     null
   );
+  // Fail closed (ISS-14790, Saffi Hingorani 2026-12-01): an errored read with
+  // nothing cached keeps a signed-in reader with an active organization on
+  // onboarding, in the failed-sync state, rather than silently dropping the
+  // gate. Whether they owe onboarding is deliberately not inferred. The web
+  // shell's suppressed routes never mount this host.
+  const snapshotReadFailure = useSnapshotReadFailure(
+    run,
+    snapshotQuery,
+    authSnapshot
+  );
+  const runReadPending = resolveRunReadPending({
+    authLoaded: authSnapshot.isLoaded,
+    readFailureShown: snapshotReadFailure !== undefined,
+    run,
+    serverReadLoading: snapshotQuery.isLoading,
+  });
   const open = useOnboardingModalOpen(
     snapshot,
     currentState,
     recoveredRevision,
-    onOpenChange
+    onOpenChange,
+    snapshotReadFailure !== undefined
   );
 
   const serverPostTransition = useTransitionPoster(
@@ -348,8 +290,7 @@ export function GuidedOnboardingDialogHost({
       if (!snapshot) {
         return;
       }
-      // Arity preserved: a supplied run's poster is an external contract, and
-      // handing it a third `undefined` is not the same call as handing it two.
+
       if (callbacks === undefined) {
         postTransition(snapshot, event);
       } else {
@@ -361,11 +302,6 @@ export function GuidedOnboardingDialogHost({
   );
   const { captureFlowView } = useOnboardingFunnelAnalytics(host);
 
-  // Cleared only after the surface's sign-out RESOLVES: a failed sign-out
-  // leaves the account and its live flow in place, while a successful one must
-  // not let the next account signing in on this tab inherit the prior
-  // attempt's flow_id, skip history, or resolved first_org_user (PRD-736
-  // identity invariant 2: the attempt rotates at sign-out).
   const handleSignOut = useCallback(() => {
     Promise.resolve(onSignOut?.()).then(
       () => {
@@ -375,19 +311,12 @@ export function GuidedOnboardingDialogHost({
     );
   }, [onSignOut]);
 
-  // PRD-736 (ISS-10500): a fresh run's first Welcome render is the one funnel
-  // moment no transition produces, so the host reports it. The hook itself
-  // refuses everything but that case.
   useEffect(() => {
     if (open && currentState) {
       captureFlowView(currentState);
     }
   }, [captureFlowView, currentState, open]);
 
-  // Recorded once Start has been ACCEPTED, not on the press: a Start the run
-  // never took leaves the reader on Welcome, which promises nothing has been
-  // read. Keyed on the run's own position, so a failed record is retried on the
-  // next mount, and a run restored past Welcome releases the gate too.
   const analysisAgreed =
     currentState !== null && hasLeftWelcomeThroughStart(currentState);
   useEffect(() => {
@@ -397,44 +326,16 @@ export function GuidedOnboardingDialogHost({
   }, [analysisAgreed, onAnalysisAgreed]);
 
   const currentPhase = currentState?.phase;
-  // WEB ONLY, on both shells that mount this host: `DownloadDesktop` is reached
-  // only from `OnboardingHost.Web` (`resolvePostInvitePhase`), so the Electron
-  // renderer never paints the step this unlocks. Read the hook for why a `true`
-  // may only ever ADD an option.
+
   const desktopAppRunning = useDesktopAppRunning(
     open && currentPhase === OnboardingPhase.DownloadDesktop && !desktopMode
   );
-  // ISS-11279: WHY there is no phase, which the phase alone cannot say. An
-  // unread run and an exited wizard both leave `currentPhase` undefined and want
-  // opposite answers from the analysis bar, and on a first launch it is always
-  // the former — so the bar drew itself in over a dashboard whose takeover had
-  // not painted yet.
-  //
-  // `isPending` cannot answer this and `isLoading` alone cannot either, because
-  // the server read is disabled for two opposite reasons. A query the identity
-  // has not resolved for yet WILL fire, so its run is unread; a query gated off
-  // because this reader has no account NEVER will, so their run is absent and
-  // the bar is theirs to see. `isPending` is true for both and would have shut
-  // the bar forever for a returning signed-out guest — the reader ISS-10492
-  // built it for. A read that FAILED is `Absent` too, and deliberately still
-  // shows it — see `onboarding-analysis-banner-inputs.ts`.
+
   const runStanding = resolveRunStanding({
     phase: currentPhase,
     readPending: runReadPending,
   });
-  // Reported on the edge rather than every render, and unmount reports `false`:
-  // a consumer holding "the takeover is up" has no other way to learn that this
-  // host went away, and a stuck `true` is the one direction that is unsafe — it
-  // would hold a first-launch tour unspendable forever.
-  //
-  // LAYOUT-timed, not passive (ISS-10570 review). The consumer that needs this
-  // is a shell SIBLING whose own arming runs in a passive effect, and passive
-  // effects flush in tree order — so a passive publish here would be correct
-  // only because this host happens to be rendered before the shell in
-  // `Sidebar.tsx`, and moving it would silently hand that sibling a stale
-  // `false` on the commit the takeover opens in. Every layout effect in a commit
-  // runs before any passive effect in it, so this ordering is a property of the
-  // phase rather than of the tree.
+
   useLayoutEffect(() => {
     onOpenChange?.(open);
     return () => onOpenChange?.(false);
@@ -475,7 +376,14 @@ export function GuidedOnboardingDialogHost({
   const organizationJoin = useOnboardingOrganizationJoin({
     canPost: snapshot !== null,
     onJoinOrganization,
-    onJoined: () => postCurrentTransition(createOrganizationReadyEvent()),
+    // Joining from beside an active organization switches the session's
+    // organization, so this run's revision belongs to the one being left: the
+    // new organization reads its own run (ISS-15004).
+    onJoined: () => {
+      if (pendingOrganizationInvitation === undefined) {
+        postCurrentTransition(createOrganizationReadyEvent());
+      }
+    },
   });
   const [pendingSync, setPendingSync] = useState<PendingSyncTransition | null>(
     null
@@ -520,10 +428,6 @@ export function GuidedOnboardingDialogHost({
     }
   }, [currentPhase]);
 
-  // Same discipline as the create error above. Without it a save failure
-  // survives a Back/Start round trip and the next Choose visit opens on an old
-  // failure for something the reader has not yet attempted (whitlockk, ISS-11253
-  // review) — the step reporting a state that is not true.
   useEffect(() => {
     if (currentPhase !== OnboardingPhase.ChooseOrganization) {
       setOrganizationRenameError(null);
@@ -595,9 +499,6 @@ export function GuidedOnboardingDialogHost({
     host,
     status: githubStatus,
   });
-  const desktopSkipEligibility = deriveOnboardingDesktopSkipEligibility(
-    snapshot?.context.membership
-  );
   const accountEstablished = readerHasAccount(snapshot, account);
   const accountMethodHandlers = buildAccountMethodHandlers(onAccountSelect);
   const phase =
@@ -607,13 +508,7 @@ export function GuidedOnboardingDialogHost({
 
   return (
     <>
-      {/* ISS-10492: the ambient analysis bar, ADDITIVE to and orthogonal to the
-          wizard beneath it. It is not one of the dialog's screens — it persists
-          across phases and past the wizard's exit, which is the whole point of
-          a bar rather than a step — so it is rendered here, by the component
-          that already owns the run for BOTH the server and the guest path. A
-          second reader of the guest run would get its own `useState` copy and
-          lag one transition behind this one. */}
+      {}
       {onAnalysisBannerHeightChange ? (
         <OnboardingAnalysisBanner
           {...resolveAnalysisBannerInputs({
@@ -640,11 +535,14 @@ export function GuidedOnboardingDialogHost({
           allowStagedOrganizationLogo && Boolean(onCreateOrganization)
         }
         analysisStarted={analysisStarted}
+        awaitingSyncedSession={holdsDownloadForSyncedSession(
+          snapshot,
+          currentState
+        )}
         brand={brand}
         desktopAppDownloaded={snapshot?.context.desktopAppDownloaded ?? false}
         desktopAppRunning={desktopAppRunning}
         desktopMode={desktopMode}
-        desktopSkipEligibility={desktopSkipEligibility}
         discovery={discovery}
         downloadHrefs={downloadHrefs}
         githubConnectError={githubConnectError}
@@ -654,16 +552,9 @@ export function GuidedOnboardingDialogHost({
         inviteOutcome={inviteStep.stepOutcome}
         joinableOrganization={joinableOrganization}
         members={members}
-        onBack={handleBack}
+        onBack={offeredBack(currentState, handleBack)}
         onComplete={handleComplete}
         onConnectGitHub={onConnectGitHub}
-        // Session Discovery's Continue. Without it `selectAnalysisStepProps`
-        // falls back to `onComplete`, which at any phase other than Account just
-        // calls `onDashboardAvailable()` — so the button navigated underneath the
-        // dialog while the run stayed on SessionDiscovery, a blocking phase, and
-        // the modal never closed. Nothing else in the repo produced
-        // `ContinueFromDiscovery`, which is why the machine's own edge out of this
-        // phase had no producer at all.
         onContinue={() =>
           postCurrentTransition(
             { type: OnboardingEvent.ContinueFromDiscovery },
@@ -680,20 +571,12 @@ export function GuidedOnboardingDialogHost({
         onContinueWithEmail={accountMethodHandlers.onContinueWithEmail}
         onContinueWithGitHub={accountMethodHandlers.onContinueWithGitHub}
         onContinueWithGoogle={accountMethodHandlers.onContinueWithGoogle}
-        onContinueWithoutInstalling={handleContinueWithoutInstalling}
         onCreateOrganization={handleOrganizationReady}
         onDownloadApp={handleDownloadContinue}
         onInviteTeam={(emails) => {
           invite.invite(emails).catch(() => undefined);
         }}
         onJoinOrganization={organizationJoin.join}
-        // FIRST USER only, and that is a permission gate as much as a scope one.
-        // `organizationChosen` is true for ANY session with an active
-        // organization — `chooseActiveOrganization` routes a member invited into
-        // someone else's organization to this same step — and such a member is
-        // usually not allowed to rename it. A first user's organization is the
-        // one Clerk's signup task made FOR them, so they are its admin, and they
-        // are the cohort ISS-11253 is about.
         onRenameOrganization={
           offersOrganizationRename(snapshot, onRenameOrganization)
             ? handleOrganizationRenamed
@@ -704,9 +587,6 @@ export function GuidedOnboardingDialogHost({
         onSignOut={onSignOut ? handleSignOut : undefined}
         onSkipAccount={() =>
           postCurrentTransition({ type: OnboardingEvent.SkipAccount })
-        }
-        onSkipDownload={() =>
-          postCurrentTransition({ type: OnboardingEvent.SkipDownload })
         }
         onSkipGitHub={buildGitHubSkipHandler(
           currentState,
@@ -735,9 +615,16 @@ export function GuidedOnboardingDialogHost({
         organizationRenameError={organizationRenameError}
         organizationRenaming={organizationRenaming}
         organizationSlug={organizationSlug}
+        pendingOrganizationInvitation={pendingOrganizationInvitation}
         phase={phase}
         progress={progress}
-        restoring={run ? run.isLoading : snapshotQuery.isLoading}
+        restoring={resolveDialogRestoring({
+          invitationsLoading: organizationInvitationsLoading,
+          phase: currentPhase,
+          run,
+          serverReadLoading: snapshotQuery.isLoading,
+        })}
+        snapshotReadFailure={snapshotReadFailure}
         syncError={syncError ?? syncReadError}
         syncLevel={syncLevel}
         syncSaving={
@@ -748,7 +635,6 @@ export function GuidedOnboardingDialogHost({
   );
 
   function handleBack() {
-    // A way off the invite step is already in flight (ISS-11670).
     if (inviteStep.isLeaving()) {
       return;
     }
@@ -780,22 +666,12 @@ export function GuidedOnboardingDialogHost({
         createAccountEstablishedEventForProvider(
           snapshot.context.accountProvider
         ),
-        // Arity preserved for a run poster that counts arguments (see
-        // `postCurrentTransition`): a host with no observed auth return —
-        // web — posts exactly the two-argument call it always did.
+
         accountMode === undefined ? undefined : { analytics: { accountMode } }
       );
       return;
     }
     onDashboardAvailable();
-  }
-
-  function handleContinueWithoutInstalling() {
-    onDownloadDesktop?.();
-    postCurrentTransition(
-      { type: OnboardingEvent.DownloadDesktopApp },
-      { analytics: { downloadClicked: false } }
-    );
   }
 
   function handleDownloadContinue() {
@@ -826,16 +702,6 @@ export function GuidedOnboardingDialogHost({
       });
   }
 
-  /**
-   * The choose step's Continue when the host can rename: persist the name and
-   * slug on the organization the session is ALREADY in, then post the same
-   * OrganizationReady the confirmation-only path posts (ISS-11253).
-   *
-   * The rename gates the transition exactly as the create does, so a failed
-   * write cannot advance the run with the old name silently kept. It is an
-   * update of the active organization, never a create: creating one here is the
-   * duplicate-organization defect ISS-11090 fixed.
-   */
   function handleOrganizationRenamed(
     organization: { name: string; slug: string },
     event: OnboardingEventInput
@@ -853,9 +719,13 @@ export function GuidedOnboardingDialogHost({
           onSettled: () => setOrganizationRenaming(false),
         });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         setOrganizationRenaming(false);
-        setOrganizationRenameError(organizationRenameFailedMessage);
+        setOrganizationRenameError(
+          isOrganizationSlugConflict(error)
+            ? ORGANIZATION_SLUG_CONFLICT_MESSAGE
+            : organizationRenameFailedMessage
+        );
       });
   }
 
@@ -870,15 +740,6 @@ export function GuidedOnboardingDialogHost({
   }
 }
 
-/**
- * Whether this run may rename its organization: the host can persist one, and
- * the reader is the FIRST USER. That second half is a permission gate as much as
- * a scope one — `organizationChosen` is true for ANY session with an active
- * organization, and `chooseActiveOrganization` routes a member invited into
- * someone else's organization to the same step, where they are usually not
- * allowed to rename it. A first user's organization is the one Clerk's signup
- * task made FOR them, so they are its admin (ISS-11253).
- */
 function offersOrganizationRename(
   snapshot: GuidedOnboardingSnapshot | null,
   onRenameOrganization: OrganizationRenameHandler | undefined
@@ -899,7 +760,6 @@ const ORGANIZATION_CREATE_UNAVAILABLE_MESSAGE =
   "Organization creation isn't available here yet. Create one from the web app, then return to onboarding.";
 
 type PendingSyncTransition = {
-  /** The consent level being written, for `sync_policy_choice` (ISS-10502). */
   level: SyncConsentLevel;
   snapshot: GuidedOnboardingSnapshot;
   writeObserved: boolean;
@@ -911,7 +771,7 @@ type TransitionPoster = ReturnType<
 
 type TransitionCallbacks = {
   onSettled?: () => void;
-  /** PRD-736 step-outcome facts the machine cannot see (invite counts). */
+
   analytics?: OnboardingTransitionAnalyticsOutcome;
 };
 
@@ -1017,14 +877,6 @@ function isWizardPhaseForHost(
   return isWizardPhase(state.phase);
 }
 
-/**
- * Which of the three standings the run is at for {@link
- * resolveAnalysisBannerInputs}.
- *
- * A phase settles it outright — a run with a phase has been read. Without one,
- * the read being in flight is the only thing separating "not yet" from "there is
- * no run", and only the first suppresses the bar.
- */
 function resolveRunStanding({
   phase,
   readPending,
@@ -1040,35 +892,6 @@ function resolveRunStanding({
     : OnboardingRunStanding.Absent;
 }
 
-/**
- * Whether the read that would produce this mount's run is still outstanding.
- *
- * One expression over two sources. A SUPPLIED run answers for itself — the
- * guest handoff reports `isLoading` with `snapshot: null` while its command is
- * in flight, which is a run being read, not an absent one.
- *
- * For the server read, being DISABLED is not one answer. Until the identity
- * resolves the query is gated off and will still fire, so the run is unread;
- * once it resolves signed-out the query is gated off for good, so no server run
- * is coming and the reader is owed the bar. `isLoading` separates them
- * (`isPending && isFetching`) where `isPending` alone reports both as unread.
- */
-function resolveRunReadPending({
-  authLoaded,
-  run,
-  serverReadLoading,
-}: {
-  authLoaded: boolean;
-  run: GuidedOnboardingRun | undefined;
-  serverReadLoading: boolean;
-}): boolean {
-  if (run) {
-    return run.isLoading;
-  }
-  return !authLoaded || serverReadLoading;
-}
-
-/** GitHub authorization is optional during the initial onboarding run. */
 function buildGitHubSkipHandler(
   state: OnboardingMachineState | null,
   post: (event: OnboardingEventInput) => void
@@ -1087,4 +910,14 @@ function runOrganizationActive(
     return KnownFlag.No;
   }
   return organizationActiveFlag(authSnapshot);
+}
+
+function offeredBack(
+  state: OnboardingMachineState | null,
+  handleBack: () => void
+): (() => void) | undefined {
+  if (state === null || isBackAllowedFrom(state)) {
+    return handleBack;
+  }
+  return undefined;
 }

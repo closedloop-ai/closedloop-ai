@@ -1,12 +1,3 @@
-/**
- * Unit coverage for the reference search + batch resolution surface (ISS-7212).
- *
- * The two halves this file can prove without Postgres are the ones the database
- * cannot check for us: how many queries a page costs, and which requests are
- * refused before a query is built. Whether the emitted `where` actually selects
- * the right ROWS is a question only a real database answers, and it is pinned in
- * `reference-search.integration.test.ts`.
- */
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@repo/database", () => ({
@@ -38,6 +29,7 @@ import {
   DisallowedReferenceSourceError,
   ReferenceFieldNotFoundError,
   referenceSearchService,
+  searchArtifactTargets,
 } from "../reference-search-service";
 import { referenceSourceScope } from "../reference-targets";
 
@@ -83,30 +75,19 @@ function artifactRow(index: number) {
   };
 }
 
-/** A distinct well-formed artifact id per index. */
 function uuidForIndex(index: number): string {
   return `${String(index).padStart(8, "0")}-1111-4111-8111-111111111111`;
 }
 
-/**
- * A uuid carrying hex LETTERS in every group, so the uppercase spelling below
- * is genuinely a different string. `uuidForIndex` cannot serve here: it is all
- * decimal digits and uppercases to itself.
- */
 const CANONICAL_HEX_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const UPPERCASE_HEX_ID = CANONICAL_HEX_ID.toUpperCase();
 
-/** The ids a page of `rows` rows x `perRow` targets would ask about. */
 function pageOfTargetIds(rows: number, perRow: number): string[] {
   return Array.from({ length: rows * perRow }, (_, i) => uuidForIndex(i));
 }
 
 type TextClause = { OR: [{ slug: { contains: string } }, unknown] };
 
-/**
- * The free-text disjunction, told apart from the source-scope disjunction that
- * shares the `AND` list and is also spelled with `OR`.
- */
 function textClause(
   and: { OR?: { slug?: unknown }[] }[]
 ): TextClause | undefined {
@@ -130,8 +111,6 @@ describe("resolveTargets query budget", () => {
     await referenceSearchService.resolveTargets(ids, ORG_ID);
 
     expect(db.artifact.findMany).toHaveBeenCalledTimes(1);
-    // One call that asked about only some of the ids would still be "one
-    // query" while silently dropping chips, so pin the predicate too.
     expect(db.artifact.findMany.mock.calls[0][0].where).toEqual({
       id: { in: ids },
       organizationId: ORG_ID,
@@ -147,8 +126,6 @@ describe("resolveTargets query budget", () => {
 
     await referenceSearchService.resolveTargets(ids, ORG_ID);
 
-    // The point of the second size: one call at 100 ids could be a coincidence
-    // of the fixture, one call at 400 ids cannot be a per-id lookup.
     expect(db.artifact.findMany).toHaveBeenCalledTimes(1);
     expect(db.artifact.findMany.mock.calls[0][0].where.id.in).toHaveLength(400);
   });
@@ -196,8 +173,6 @@ describe("resolveTargets unresolvable contract", () => {
       ORG_ID
     );
 
-    // The whole response, deep-compared: a leaked name or status for an
-    // artifact the caller may not read would have to show up here.
     expect(result).toEqual({ targets: [], unresolvable: [missing] });
   });
 
@@ -215,14 +190,6 @@ describe("resolveTargets unresolvable contract", () => {
   });
 
   it("resolves a target asked for in uppercase hex instead of calling it unresolvable", async () => {
-    // The row is spelled the way Postgres renders a uuid — canonical lowercase
-    // — whatever spelling the query asked for. Match the caller's raw id
-    // against that and an EXISTING target is reported as unresolvable: a wrong
-    // answer delivered with the same confidence as a right one.
-    //
-    // The guard below is the fixture's own contract: `uuidForIndex` produces an
-    // all-digit uuid, which uppercases to itself and could not express this bug
-    // at all.
     expect(UPPERCASE_HEX_ID).not.toBe(CANONICAL_HEX_ID);
     const db = installDb(null, [{ ...artifactRow(1), id: CANONICAL_HEX_ID }]);
 
@@ -233,7 +200,6 @@ describe("resolveTargets unresolvable contract", () => {
 
     expect(result.unresolvable).toEqual([]);
     expect(result.targets.map((t) => t.id)).toEqual([CANONICAL_HEX_ID]);
-    // Canonicalized before the query too, so the predicate carries one spelling.
     expect(db.artifact.findMany.mock.calls[0][0].where.id.in).toEqual([
       CANONICAL_HEX_ID,
     ]);
@@ -247,9 +213,6 @@ describe("resolveTargets unresolvable contract", () => {
       ORG_ID
     );
 
-    // Without canonicalization the `Set` keeps both, the predicate names the
-    // same row twice, and the uppercase copy comes back as unresolvable
-    // alongside its own resolved self.
     expect(db.artifact.findMany.mock.calls[0][0].where.id.in).toEqual([
       CANONICAL_HEX_ID,
     ]);
@@ -272,8 +235,6 @@ describe("searchTargets request rejection", () => {
       })
     ).rejects.toBeInstanceOf(DisallowedReferenceSourceError);
 
-    // Silently intersecting would have produced an empty 200 from a real query;
-    // proving no query ran is what separates rejection from filtering.
     expect(db.artifact.findMany).not.toHaveBeenCalled();
   });
 
@@ -294,9 +255,6 @@ describe("searchTargets request rejection", () => {
   it("accepts a narrowing on an ARTIFACT-sourced field", async () => {
     const db = installDb(referenceField([ReferenceTargetSource.Artifact]), []);
 
-    // ARTIFACT is a superset: the write path accepts an issue target on this
-    // field, so literal set membership (`["ARTIFACT"].includes("ISSUE")`) would
-    // refuse to search a population the very next save allows.
     await expect(
       referenceSearchService.searchTargets({
         fieldId: FIELD_ID,
@@ -306,7 +264,6 @@ describe("searchTargets request rejection", () => {
     ).resolves.toEqual({ targets: [], hasMore: false });
 
     expect(db.artifact.findMany).toHaveBeenCalledTimes(1);
-    // ...and it must narrow to issues, not silently widen back to everything.
     expect(db.artifact.findMany.mock.calls[0][0].where.AND).toContainEqual({
       OR: [
         {
@@ -374,8 +331,6 @@ describe("searchTargets request rejection", () => {
       organizationId: ORG_ID,
     });
 
-    // Fails CLOSED: an undeclared field must not fall through to an unfiltered
-    // read of every artifact in the organization.
     expect(result).toEqual({ targets: [], hasMore: false });
     expect(db.artifact.findMany).not.toHaveBeenCalled();
   });
@@ -409,8 +364,6 @@ describe("searchTargets result bounding", () => {
       limit: 2,
     });
 
-    // The sibling of the case above: a full page and an exhausted one must not
-    // both read as "more results exist", or the picker can never say it is done.
     expect(result.targets).toHaveLength(2);
     expect(result.hasMore).toBe(false);
   });
@@ -532,10 +485,30 @@ describe("searchTargets predicate", () => {
   });
 });
 
+describe("searchArtifactTargets", () => {
+  it("adds no type predicate for a null scope and keeps the organization", async () => {
+    const db = installDb(null, []);
+    const exclude = uuidForIndex(3);
+
+    await searchArtifactTargets({
+      organizationId: ORG_ID,
+      scopeWhere: null,
+      query: "plan",
+      limit: 5,
+      excludeEntityId: exclude,
+    });
+
+    const where = db.artifact.findMany.mock.calls[0][0].where;
+    expect(where.organizationId).toBe(ORG_ID);
+    expect(where.AND).toHaveLength(2);
+    expect(textClause(where.AND)).toBeDefined();
+    expect(where.AND).toContainEqual({ id: { not: exclude } });
+    expect(db.customField.findFirst).not.toHaveBeenCalled();
+  });
+});
+
 describe("referenceSourceScope", () => {
   it("projects ISSUE onto both persisted subtype spellings", () => {
-    // Written out rather than derived from the source table: the duplication is
-    // what would catch that table being edited by accident.
     expect(referenceSourceScope([ReferenceTargetSource.Issue])).toEqual({
       kind: "SHAPES",
       where: {
@@ -575,8 +548,6 @@ describe("referenceSourceScope", () => {
   });
 
   it("reaches nothing when no source is declared", () => {
-    // The sibling of the case above, and the reason the two are a union rather
-    // than a nullable `where`: both mean "no clause", for opposite reasons.
     expect(referenceSourceScope([])).toEqual({ kind: "NONE" });
   });
 });

@@ -1,13 +1,3 @@
-/**
- * ISS-8636 / ISS-9218 — the DIFFER, driven against synthetic ledgers.
- *
- * Split out of `sessions-list-v2-host-capability-parity.test.ts` (ISS-9218),
- * which is the executable audit of three real hosts; these are tests of the
- * mechanism that audits them, and they must be able to fail on inputs the repo
- * does not happen to contain today. Keeping them here also keeps the ledger file
- * a ledger.
- */
-
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -64,8 +54,6 @@ describe("the parity check itself", () => {
   const REAL_REASON =
     "This host reads a local store with no cloud record behind it, so there is nothing to wire.";
 
-  // The inert claims need three optional props at once — one the host passes,
-  // one it withholds, and the one making the claim about them.
   const TRIO_COMPONENT = `
     export function Trio({ inert, passed, withheld, rows }: {
       inert?: string;
@@ -104,10 +92,6 @@ describe("the parity check itself", () => {
     ]);
   });
 
-  // A surface big enough to need this guard is a surface whose props get split
-  // out for the 1,000-line ceiling — `SessionsListSurfaceV2Props` was, on main,
-  // while this branch was open. A reader that only understood an inline literal
-  // fails closed on that refactor and stops guarding anything.
   it("reads the props off a named alias in the component's own module", () => {
     const aliased = `
       type SurfaceProps = { alpha?: string; beta?: string; rows: string };
@@ -139,10 +123,6 @@ describe("the parity check itself", () => {
     ]).toStrictEqual(["alpha", "beta"]);
   });
 
-  // The refusal matters more than the resolution: a reader that returned the
-  // props it happened to understand would under-report the declared set, and an
-  // unclassified capability would then read as fully classified — the silence
-  // this whole check exists to close, one level up.
   it("refuses a prop type it cannot resolve to a literal", () => {
     const unresolvable = `
       import type { SurfaceProps } from "@somewhere/else";
@@ -186,8 +166,6 @@ describe("the parity check itself", () => {
     ]);
   });
 
-  // ISS-9218 — the distinction itself, driven against synthetic ledgers so it is
-  // exercised whatever today's real ledgers happen to say.
   it("refuses notSupported on a presentation prop, and says why", () => {
     expect(
       driftFor(
@@ -253,9 +231,6 @@ describe("the parity check itself", () => {
     ).toStrictEqual([]);
   });
 
-  // The claim expires on its own. This is what makes `inertWithout` a check
-  // rather than the old escape hatch under a new key: the moment ISS-9216 wires
-  // desktop's `onPageSizeChange`, the real ledger's entry fails exactly here.
   it("reddens when the companion an inert prop hides behind IS supplied", () => {
     expect(
       trioDrift({
@@ -314,10 +289,6 @@ describe("the parity check itself", () => {
     ]);
   });
 
-  // ISS-9218 review cid 3937680744 — the self-reference check is the one-node
-  // case, and stopping there left the ring open: two withheld props naming each
-  // other satisfy the companion-withheld rule individually, so both pass and the
-  // pair vouches for itself. Reported ONCE, from whichever entry is walked first.
   it("refuses two inert claims that name each other", () => {
     expect(
       trioDrift({
@@ -342,10 +313,6 @@ describe("the parity check itself", () => {
     ]);
   });
 
-  // ISS-9223 narrowed this: the surface→GridTableV2 seam one layer down cannot
-  // refuse every spread, because both list surfaces spread. What is still
-  // refused is a spread whose prop set cannot be PROVEN — a parameter here — so
-  // an unreadable one is never quietly read as supplying none.
   it("refuses a host that spreads an expression it cannot resolve", () => {
     const spread = `
       import { Surface } from "./surface";
@@ -370,8 +337,6 @@ describe("the parity check itself", () => {
     ).toThrow(SPREAD_REFUSAL);
   });
 
-  // `var` has no TDZ, so this typechecks. Without a visited set the reader
-  // recurses between the two names until the stack overflows.
   it("refuses a spread whose initializers refer back to one another", () => {
     const looping = `
       import { Surface } from "./surface";
@@ -395,9 +360,61 @@ describe("the parity check itself", () => {
     ]).toStrictEqual(["alpha", "beta", "gamma"]);
   });
 
-  // The Sessions grid's own shape: a ternary between two named `as const` prop
-  // shapes, one per gate state. Only what BOTH branches carry is supplied —
-  // the same rule the reader already applies across several mounts.
+  it("reads the keys the shared column-prop helper returns, spread directly or through a const", () => {
+    const direct = `
+      import { Surface } from "./surface";
+      export const Host = ({ controller }) => (
+        <Surface {...artifactListColumnProps(controller)} gamma={3} />
+      );
+    `;
+    const bound = `
+      import { Surface } from "./surface";
+      export const Host = ({ controller }) => {
+        const props = artifactListColumnProps(controller);
+        return <Surface {...props} />;
+      };
+    `;
+
+    const directNames = propsPassedToImported(direct, "./surface", "Surface");
+    const boundNames = propsPassedToImported(bound, "./surface", "Surface");
+
+    for (const name of [
+      "resizableColumnIds",
+      "movableColumnIds",
+      "onSort",
+      "sortBy",
+      "sortDir",
+      "headerActions",
+    ]) {
+      expect(directNames.has(name)).toBe(true);
+      expect(boundNames.has(name)).toBe(true);
+    }
+    expect(directNames.has("gamma")).toBe(true);
+  });
+
+  it("still refuses a spread of a call to anything but the shared helper", () => {
+    const unknownCall = `
+      import { Surface } from "./surface";
+      export const Host = ({ controller }) => (
+        <Surface {...somewhereElse(controller)} />
+      );
+    `;
+    const sameModuleFunction = `
+      import { Surface } from "./surface";
+      function localProps() {
+        return { alpha: 1 };
+      }
+      export const Host = () => <Surface {...localProps()} />;
+    `;
+
+    expect(() =>
+      propsPassedToImported(unknownCall, "./surface", "Surface")
+    ).toThrow(SPREAD_REFUSAL);
+    expect(() =>
+      propsPassedToImported(sameModuleFunction, "./surface", "Surface")
+    ).toThrow(SPREAD_REFUSAL);
+  });
+
   it("intersects the branches of a spread ternary", () => {
     const branched = `
       import { Surface } from "./surface";
@@ -420,9 +437,6 @@ describe("the parity check itself", () => {
     );
   });
 
-  // A reader that collected attributes from every JSX element would report a
-  // sibling's prop as this component's, so an unwired capability would read as
-  // supplied — the false-positive direction of the exact silence this guards.
   it("ignores a sibling element carrying the same attribute name", () => {
     const siblings = `
       import { Surface } from "./surface";
@@ -439,10 +453,6 @@ describe("the parity check itself", () => {
     ]).toStrictEqual(["alpha"]);
   });
 
-  // An early `return <Surface rows usage />` on the errored path is the original
-  // outage's own shape. A union across mounts would call the affordances that
-  // branch drops supplied, so the guard would be green while a reader on that
-  // path got none of them.
   it("counts a capability supplied only when every mount passes it", () => {
     const branched = `
       import { Surface } from "./surface";
@@ -457,10 +467,6 @@ describe("the parity check itself", () => {
     ).toStrictEqual([]);
   });
 
-  // The discovery filter, driven against synthetic ledgers rather than only
-  // against today's repo. Two ledgers that happen to share no host path pass
-  // the scoped and the unscoped form identically, so the production run above
-  // cannot tell them apart; these can.
   const SURFACE_IN_PAGE: HostCapabilityLedger = {
     capabilities: {},
     kinds: {},
@@ -490,8 +496,6 @@ describe("the parity check itself", () => {
   });
 
   it("names a mount only a DIFFERENT component's ledger covers", () => {
-    // `apps/page.tsx` is ledgered — for Host, not for Surface. An unscoped set
-    // of every ledger's hostPath swallows this and reports no gap.
     expect(
       unledgeredMounts({
         componentName: "Surface",
@@ -527,7 +531,6 @@ const SPREAD_REFUSAL =
 const NOT_RENDERED_REFUSAL = /never renders/;
 const UNRESOLVABLE_PROP_TYPE_REFUSAL = /cannot resolve to a type literal/;
 
-/** Fixture modules the sibling-import case has to put on disk to be resolved. */
 const temporaryDirs: string[] = [];
 
 afterAll(() => {

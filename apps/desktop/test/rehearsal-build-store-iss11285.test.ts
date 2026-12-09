@@ -1,14 +1,3 @@
-/**
- * @file rehearsal-build-store-iss11285.test.ts
- * @description ISS-11285 — covers `collectFixtureAgentReferences` against a
- * real store, and the CLI entry guard's usage failure (no `--out`, or `--out`
- * with no value). The full `main()` run stages the whole golden corpus and is
- * a rehearsal, not a unit test, so only its argument check is driven here.
- *
- * ISS-11352 adds `injectMissingSourceFixture` against a store with no
- * invocation table, and `runRehearsalBackfills` over a non-empty Claude list
- * whose sessions the store does not hold.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,7 +88,6 @@ describe("collectFixtureAgentReferences", () => {
 
       expect(refs).toEqual([
         { id: sessionId, invocationsWithNullAgent: 2, invocationsWithAgent: 1 },
-        // SUM over zero rows is SQL NULL; the `?? 0` fold reports it as zero.
         {
           id: "iss11285-no-such-session",
           invocationsWithNullAgent: 0,

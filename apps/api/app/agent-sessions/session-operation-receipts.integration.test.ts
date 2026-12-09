@@ -67,10 +67,6 @@ import { POST as createSession } from "@/app/agent-sessions/route";
 const harness = createReceiptRouteHarness();
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: an API-key session write records its receipt in
- * the write's own transaction, one per session for a bulk assignment.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 agent session write receipts",
   () => {

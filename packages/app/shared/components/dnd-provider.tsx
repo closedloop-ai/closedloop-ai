@@ -18,12 +18,6 @@ import {
 } from "@dnd-kit/core";
 import type { ReactNode } from "react";
 
-/**
- * Custom collision detection that prioritises pointer-within checks (so wide
- * draggable rows can reach narrow sidebar droppables) and falls back to
- * closestCenter for within-table reordering where the pointer may land in
- * the gap between rows.
- */
 const collisionDetection: CollisionDetection = (args) => {
   const pointerCollisions = pointerWithin(args);
   if (pointerCollisions.length > 0) {

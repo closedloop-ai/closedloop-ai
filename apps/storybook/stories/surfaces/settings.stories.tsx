@@ -46,22 +46,6 @@ const MEMBERS = [
   { email: "marisol@closedloop.ai", name: "Marisol", role: "Member" },
 ];
 
-// One source for the tab bar and for the control that drives it. The ids and
-// order are `BASE_SETTINGS_TABS` in
-// `apps/app/app/(authenticated)/[orgSlug]/settings/settings-tabs.ts` — every
-// tab a member can reach — minus the two ADMIN-ONLY tabs (`ADMIN_SETTINGS_TABS`:
-// Custom Fields and Compliance), which are role-gated and which this surface
-// has no reason to model.
-//
-// Tags IS in that member list and belongs here (review on PR #7288,
-// davetho). Its rendered trigger sits behind the `artifact-tags` PostHog
-// flag, which is exactly the situation `AppScreenShell` already states its
-// policy on: a flag-gated destination is shown here regardless of flag state,
-// because this is a design reference and the reader wants the full set rather
-// than one org's rollout.
-//
-// Organization is the default because that is the tab every real card below
-// actually renders on.
 const SETTINGS_TABS = [
   { label: "Profile", value: "profile" },
   { label: "Organization", value: "organization" },
@@ -70,8 +54,6 @@ const SETTINGS_TABS = [
   { label: "Tags", value: "tags" },
 ] as const;
 
-// Derived from the same canonical nav the shell renders, so the control can
-// never offer a destination the product does not have.
 const NAV_PATHS = PRIMARY_NAV_DESTINATIONS.map(
   (destination) => destination.path
 );
@@ -81,17 +63,6 @@ const SETTINGS_COPY = {
   description: "Manage your organization, members, and integrations.",
 } as const;
 
-// Real copy for the admin-only privacy toggle, lifted from
-// `TranscriptSearchCard`
-// (apps/app/app/(authenticated)/[orgSlug]/settings/components/). It is a thin
-// wrapper around the `OrgPolicyToggleCard` container that only chooses a field
-// and supplies this copy; the container itself calls `useCurrentUser` and
-// `useOrganization`, so it is not presentational and is not what this surface
-// mounts. Copied here rather than imported for the same reason the container is
-// not imported: there is no alias into `apps/app` from this Storybook.
-//
-// ISS-11449 retired its sibling, `SessionSyncPolicyCard`, along with the org
-// session-sync policy it wrote.
 const TRANSCRIPT_SEARCH_CARD_COPY = {
   description:
     "Control whether unified search can look inside AI session transcript content.",
@@ -102,19 +73,12 @@ const TRANSCRIPT_SEARCH_CARD_COPY = {
   toggleLabel: "Include transcript content in search",
 } as const;
 
-// The card is idle: no save in flight, nothing to report. Matches
-// `org-policy-toggle-card.stories.tsx`'s own `idleSaveState`.
 const IDLE_SAVE_STATE = {
   requested: undefined,
   isSaving: false,
   saveAlert: null,
 };
 
-// Named for what the reader sees, not for the query flags that produce it in
-// the real container (`OrgPolicyToggleCard`): the org query hasn't settled,
-// the read failed outright, the field came back missing (deploy skew), or a
-// real value arrived. Both privacy toggles ride the same organization query
-// in production, so one control governs both cards below.
 const POLICY_READ_STATES = [
   "settled",
   "loading",
@@ -123,10 +87,6 @@ const POLICY_READ_STATES = [
 ] as const;
 type PolicyReadState = (typeof POLICY_READ_STATES)[number];
 
-// The frustration signal is its own query (`useFrustrationSetting`), so it
-// settles independently of the two org-policy cards and gets its own control.
-// It has no "unavailable" reading: the field is not optional on the wire the
-// way the two policy fields are.
 const FRUSTRATION_READ_STATES = ["settled", "loading", "error"] as const;
 type FrustrationReadState = (typeof FRUSTRATION_READ_STATES)[number];
 
@@ -138,7 +98,6 @@ type OrgPolicyCardCopy = {
   toggleLabel: string;
 };
 
-/** Renders the same four states `OrgPolicyToggleCard` chooses between in production, off the `PolicyReadState` this surface exposes instead of a live query. */
 function renderOrgPolicyCard(
   readState: PolicyReadState,
   checked: boolean,
@@ -182,7 +141,6 @@ function renderOrgPolicyCard(
   );
 }
 
-/** Renders the three states `SessionFrustrationCard` chooses between in production, off the `FrustrationReadState` this surface exposes instead of a live query. */
 function renderFrustrationCard(
   readState: FrustrationReadState,
   checked: boolean
@@ -206,29 +164,17 @@ function renderFrustrationCard(
 }
 
 type SettingsScreenProps = {
-  /** Org-relative path the sidebar should mark as current. */
   activePath?: string;
-  /** Page heading. */
   heading?: string;
-  /** Supporting line under the heading. */
   description?: string;
-  /** Show the Organization card. */
   showOrganization?: boolean;
-  /** Show the Members card. */
   showMembers?: boolean;
-  /** Show the org privacy toggle and the frustration-signal toggle. */
   showPrivacySignals?: boolean;
-  /** Which tab reads as selected. */
   activeTab?: (typeof SETTINGS_TABS)[number]["value"];
-  /** How many of the fixture members to list. */
   memberCount?: number;
-  /** What the org query reports for the privacy toggle below. */
   policyReadState?: PolicyReadState;
-  /** The server's reported value for the transcript-search toggle, once settled. */
   transcriptSearchEnabled?: boolean;
-  /** What the frustration-signal query reports, independent of the above. */
   frustrationReadState?: FrustrationReadState;
-  /** The server's reported value for the frustration toggle, once settled. */
   frustrationEnabled?: boolean;
 };
 
@@ -253,12 +199,6 @@ const SettingsSurface = ({
         <p className="text-muted-foreground">{description}</p>
       </div>
 
-      {/* `key` remounts on control change so the new default takes effect,
-          while staying uncontrolled so clicking a tab still works. A bare
-          `value` with no handler would freeze the tab bar. Presentational
-          only, same as before: the cards below always render together rather
-          than one panel per tab, because every real component this surface
-          mounts lives on the Organization tab of the real page. */}
       <Tabs defaultValue={activeTab} key={activeTab}>
         <TabsList>
           {SETTINGS_TABS.map((tab) => (
@@ -269,13 +209,6 @@ const SettingsSurface = ({
         </TabsList>
       </Tabs>
 
-      {/* HAND-BUILT: no drop-in replacement exists. The real Organization tab
-          mounts Clerk's `<OrganizationProfile>` here for org identity, plus
-          an org-slug settings panel — both of which call
-          `useOrganization`/`useSession`/`useCurrentUser` directly rather than
-          taking data as props, so neither is presentational. They would need
-          a live Clerk provider and the app's query client to render, not
-          just args, so this stays an approximation. */}
       {showOrganization ? (
         <Card>
           <CardHeader>
@@ -300,10 +233,6 @@ const SettingsSurface = ({
         </Card>
       ) : null}
 
-      {/* HAND-BUILT: same reason as Organization above. The real page manages
-          membership inside the same Clerk `<OrganizationProfile>` widget
-          rather than through a first-party, prop-driven member list, so there
-          is no composable component to mount here in its place. */}
       {showMembers ? (
         <Card>
           <CardHeader>
@@ -335,14 +264,6 @@ const SettingsSurface = ({
         </Card>
       ) : null}
 
-      {/* REAL: the two privacy-and-signals cards the real Organization tab
-          mounts, in the same order — Transcript Search, Session Frustration.
-          Each is a thin, hook-based container over a
-          presentational component from `@repo/app/settings/components`; this
-          surface mounts those presentational components directly and drives
-          them with the same `PolicyReadState` / `FrustrationReadState` shape
-          the containers resolve internally, rather than re-implementing the
-          cards as markup. */}
       {showPrivacySignals ? (
         <div className="space-y-6">
           {renderOrgPolicyCard(
@@ -357,11 +278,6 @@ const SettingsSurface = ({
   </AppScreenShell>
 );
 
-/**
- * The organization settings screen, showing the overall shape of account and
- * org configuration separate from a single feature's own settings, like data
- * sync.
- */
 const meta = {
   title: "Surfaces v1.0/Settings",
   component: SettingsSurface,
@@ -446,11 +362,6 @@ const meta = {
   },
   parameters: {
     layout: "fullscreen",
-    // A fullscreen Surface, inlined into the Docs page's own prose-width
-    // column, squeezes real components into far less width than they ever
-    // get in the product. `inline: false`
-    // renders the Docs preview in its own full-width iframe instead, the
-    // documented Storybook fix for exactly this mismatch.
     docs: { story: { inline: false, iframeHeight: 900 } },
   },
 } satisfies Meta<typeof SettingsSurface>;
@@ -461,14 +372,11 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-/** A brand new org, before anyone else has been invited. */
 export const NoMembers: Story = {
   name: "No members",
   args: { memberCount: 0 },
 };
 
-/** The privacy toggle opted in, and the org opted into the frustration signal
- * too, so both real cards read as enabled at once. */
 export const PrivacySignalsEnabled: Story = {
   name: "Privacy signals enabled",
   args: {
@@ -477,22 +385,16 @@ export const PrivacySignalsEnabled: Story = {
   },
 };
 
-/** The org query has not settled yet: the policy card shows its loading state
- * while the frustration card, on its own query, still reads settled. */
 export const PolicyLoading: Story = {
   name: "Policy loading",
   args: { policyReadState: "loading" },
 };
 
-/** An older API stripped both optional policy fields off the wire, so each
- * card says "Status unknown" instead of guessing they are off. */
 export const PolicyUnavailable: Story = {
   name: "Policy unavailable",
   args: { policyReadState: "unavailable" },
 };
 
-/** The privacy cards and members table in isolation, with the rest of the
- * screen collapsed. */
 export const PrivacySignalsOnly: Story = {
   name: "Privacy signals only",
   args: {

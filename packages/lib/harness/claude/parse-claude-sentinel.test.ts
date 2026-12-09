@@ -156,11 +156,6 @@ describe("parseClaudeTranscript — autonomous-loop-dynamic sentinel (FEA-3595)"
   });
 
   it("lets a slash-command expansion consume its OWN recorded prompt while a sentinel is also pending", async () => {
-    // FEA-3595 review: the sentinel fallback must run AFTER both exact forms.
-    // With a sentinel AND `/foo bar` pending, the expanded `/foo bar` firing
-    // fails the RAW text match — if the fallback ran first it would eat the
-    // sentinel, leaving the real sentinel firing to be counted as a human turn
-    // and reproducing the very bug this fallback exists to fix.
     const lines = [
       JSON.stringify({
         type: "assistant",
@@ -183,7 +178,6 @@ describe("parseClaudeTranscript — autonomous-loop-dynamic sentinel (FEA-3595)"
           ],
         },
       }),
-      // The slash-command wake-up fires FIRST, as expanded XML.
       JSON.stringify({
         type: "user",
         timestamp: "2024-03-09T16:05:00.000Z",
@@ -193,7 +187,6 @@ describe("parseClaudeTranscript — autonomous-loop-dynamic sentinel (FEA-3595)"
             "<command-name>/foo</command-name>\n<command-args>bar</command-args>",
         },
       }),
-      // Then the sentinel fires, resolved to unrelated text.
       JSON.stringify({
         type: "user",
         timestamp: "2024-03-09T16:10:00.000Z",
@@ -214,9 +207,6 @@ describe("parseClaudeTranscript — autonomous-loop-dynamic sentinel (FEA-3595)"
   });
 
   it("does not suppress a genuine prompt when the ScheduleWakeup call failed", async () => {
-    // FEA-3595 review: the sentinel is registered from the tool USE, not from a
-    // confirmed firing. A call that errored schedules nothing and never
-    // re-injects, so it must not consume the next genuine human prompt.
     const lines = [
       JSON.stringify({
         type: "assistant",
@@ -309,7 +299,6 @@ describe("parseClaudeTranscript — autonomous-loop-dynamic sentinel (FEA-3595)"
           ],
         },
       }),
-      // Exactly ONE firing is expected — the surviving registration covers it.
       JSON.stringify({
         type: "user",
         timestamp: "2024-03-09T16:05:00.000Z",
@@ -318,7 +307,6 @@ describe("parseClaudeTranscript — autonomous-loop-dynamic sentinel (FEA-3595)"
           content: "Resolved loop text for the good call.",
         },
       }),
-      // A second unmatched prompt has no eligible registration left.
       JSON.stringify({
         type: "user",
         timestamp: "2024-03-09T16:06:00.000Z",

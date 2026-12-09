@@ -59,12 +59,6 @@ describe("untag-artifact MCP tool", () => {
     expect(description).toContain("does NOT retract");
   });
 
-  // `tagService.removeTag` deletes the link and THEN reconciles the artifact's
-  // remaining tags additively, so the only GitHub write a removal can make is
-  // an ADD for a different tag. An agent reading "remove" as subtractive would
-  // not expect an external write at all; the description has to say so, and
-  // this case fails if that disclosure is dropped back to the retract-only
-  // sentence it replaced.
   it("discloses that removal reconciles the remaining tags and can add labels", () => {
     const { registerTool } = harness();
     const { description } = registeredToolConfig(registerTool);
@@ -87,7 +81,6 @@ describe("untag-artifact MCP tool", () => {
     const [path] = del.mock.calls[0] as [string];
     const query = new URLSearchParams(path.split("?")[1]);
     expect(path.startsWith("/entity-tags?")).toBe(true);
-    // Pin every key by name AND value — the route reads these three verbatim.
     expect(query.get("tagId")).toBe(TAG_ID);
     expect(query.get("entityType")).toBe(TagEntityType.Artifact);
     expect(query.get("entityId")).toBe(ARTIFACT_ID);
@@ -112,8 +105,6 @@ describe("untag-artifact MCP tool", () => {
     expect(query.get("entityId")).not.toBe(DOCUMENT_SLUG);
   });
 
-  // ISS-7461: an exact-name lookup is a single indexed request, not the
-  // whole catalogue filtered client-side.
   it("looks up the tag by an exact-name query argument", async () => {
     respondWith([existingTag]);
     del.mockResolvedValue({ deleted: true });
@@ -127,8 +118,6 @@ describe("untag-artifact MCP tool", () => {
     });
   });
 
-  // The end state the caller asked for already holds, so this is not an error
-  // — but it must not claim a removal either.
   it("reports removed:false without issuing a delete for an unknown tag name", async () => {
     respondWith([existingTag]);
     const { handler } = harness();
@@ -150,14 +139,9 @@ describe("untag-artifact MCP tool", () => {
       artifactId: ARTIFACT_ID,
       tagName: "nonexistent",
     });
-    // The reason is the whole point of not erroring — pin it, or deleting it
-    // leaves an agent with a bare `removed:false` and no explanation.
     expect(payload.reason).toContain("nonexistent");
   });
 
-  // A legacy or directly-written row can hold a name the create-time regex
-  // rejects. If the input schema enforced that rule, such a tag would be
-  // listed by list-tags and then impossible to remove.
   it("removes a stored tag whose name the create-time rule would reject", async () => {
     const legacyTag = { id: TAG_ID, name: "P0_bug", color: TagColor.Amber };
     respondWith([legacyTag]);
@@ -189,17 +173,10 @@ describe("untag-artifact MCP tool", () => {
 
     expect(result.isError).toBe(true);
     expect(get).toHaveBeenCalledTimes(1);
-    // `get` now always takes a query-params second argument (even an exact
-    // `{name}` lookup), so `not.toHaveBeenCalledWith("/tags")` — a one-arg
-    // call shape — would never match any real call and pass vacuously
-    // regardless of whether "/tags" was actually read. Assert on the path
-    // alone instead.
     expect(get.mock.calls.map(([path]) => path)).not.toContain("/tags");
     expect(del).not.toHaveBeenCalled();
   });
 
-  // Symmetric with tag-artifact: a template UUID resolves as a document, but a
-  // template has no product surface a tag could appear on.
   it("refuses a template without reading tags or deleting", async () => {
     respondWith([existingTag], {
       id: TEMPLATE_ID,
@@ -214,16 +191,10 @@ describe("untag-artifact MCP tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("template");
-    // See the comment on the same assertion above: `get` always takes a
-    // query-params second argument now, so the one-arg
-    // `not.toHaveBeenCalledWith("/tags")` shape would pass whether or not
-    // "/tags" was read.
     expect(get.mock.calls.map(([path]) => path)).not.toContain("/tags");
     expect(del).not.toHaveBeenCalled();
   });
 
-  // Deny-list of one, not an allow-list: evergreen Documents (DOC-*) stay
-  // removable, so a tag applied to one is never stranded.
   it("removes a tag from an evergreen DOC document", async () => {
     respondWith([existingTag], { id: ARTIFACT_ID, type: DocumentType.Doc });
     del.mockResolvedValue({ deleted: true });
@@ -238,7 +209,6 @@ describe("untag-artifact MCP tool", () => {
     expect(parseToolPayload(result as never)).toMatchObject({ removed: true });
   });
 
-  // Version skew: a response without `type` must keep working.
   it("removes a tag from a document whose response omits the subtype", async () => {
     respondWith([existingTag], { id: ARTIFACT_ID });
     del.mockResolvedValue({ deleted: true });

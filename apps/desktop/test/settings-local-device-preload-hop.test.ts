@@ -1,22 +1,3 @@
-/**
- * @file settings-local-device-preload-hop.test.ts
- * @description ISS-8379 (davetho review, `preload-common.ts:843`): nothing
- * exercised `createDesktopApi().getSettingsLocalDevice` through the PRODUCTION
- * preload hop. The suites that existed drove the two ENDS — the main registrar
- * directly (`settings-local-device-ipc.test.ts`) or a stubbed
- * `window.desktopApi` in the renderer
- * (`renderer/settings-host/__tests__/desktop-settings-host-adapter.test.ts`) —
- * so the one link between them, the `createSettingsLocalDeviceDesktopApi`
- * spread that names the channel, was the only part nothing covered. Dropping
- * that spread, or aiming it at a channel main does not register, left every one
- * of those suites green while every shipped build answered `BridgeUnavailable`.
- *
- * So this drives the chain in one pass: `createDesktopApi` → an `ipcRenderer`
- * stand-in wired to the REAL registered `ipcMain` handler → the REAL snapshot
- * builder → the REAL boundary parser the renderer adapter uses. The only test
- * double is the IPC transport edge; every production module between the two
- * ends is the shipped one.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -46,11 +27,6 @@ function makeDeps(
   };
 }
 
-/**
- * Everything between the two process edges, wired the way
- * `desktop-ipc-registration.ts` wires it. The renderer never sees a handler
- * map: it only ever holds what `createDesktopApi` composed.
- */
 function createHop(overrides: Partial<SettingsLocalDeviceIpcDeps> = {}) {
   const handlers = new Map<string, IpcHandler>();
   const invokedChannels: string[] = [];
@@ -65,8 +41,6 @@ function createHop(overrides: Partial<SettingsLocalDeviceIpcDeps> = {}) {
   );
 
   const desktopApi = createDesktopApi({
-    // The transport edge: carry the channel to the registered main handler
-    // exactly as Electron's `ipcRenderer.invoke` would.
     invoke: (channel: string, ...args: unknown[]) => {
       invokedChannels.push(channel);
       const handler = handlers.get(channel);
@@ -97,8 +71,6 @@ describe("settings local-device preload hop (ISS-8379)", () => {
 
     const payload = await desktopApi.getSettingsLocalDevice();
 
-    // Independent literal, not the exported constant: a channel renamed on the
-    // preload side only must fail here rather than pass by construction.
     assert.deepEqual(invokedChannels, ["desktop:get-settings-local-device"]);
     assert.deepEqual(payload, buildSettingsLocalDeviceSnapshot(makeDeps()));
   });

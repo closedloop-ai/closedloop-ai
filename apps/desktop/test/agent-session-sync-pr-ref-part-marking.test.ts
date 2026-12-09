@@ -1,20 +1,3 @@
-/**
- * @file agent-session-sync-pr-ref-part-marking.test.ts
- * @description ISS-9859 — WHICH parts of a paginated split carry the
- * `prRefsPaginated` marker.
- *
- * The marker is the whole contract with the cloud: a part marked `true` MERGES
- * into the session's stored PR links and `prs` blob, and page 0, marked `false`,
- * REPLACES both. Exactly one PR-list part of a sequence is page 0 — it performs
- * retraction for the whole sequence, and that is what lets pagination work with
- * no cross-request ledger and no commit-time sweep. Mark it `true` and nothing
- * ever retracts; omit its marker and the cloud's freshness-tie rule skips the
- * replace; leave two at `false` and the second wipes the first. A payload that
- * paginates nothing carries no marker key at all.
- *
- * Lives beside `agent-session-sync-pr-ref-chunking.test.ts` (which owns the
- * decision to paginate at all) because this file owns only the marking.
- */
 import assert from "node:assert/strict";
 import {
   type SessionPR,
@@ -30,7 +13,6 @@ import {
   estimateSessionPayloadBytes,
 } from "../src/main/agent-sync/agent-session-sync-payload.js";
 
-/** A cap that fits the session's base but not its whole `prRefs` set. */
 function capForcingPrRefPagination(prRefs: SyncedSessionPrRef[]): number {
   return (
     estimateSessionPayloadBytes(buildSession({ prRefs: prRefs.slice(0, 12) })) +
@@ -42,7 +24,6 @@ function prRefParts(chunks: SyncedAgentSession[]): SyncedAgentSession[] {
   return chunks.filter((chunk) => (chunk.prRefs?.length ?? 0) > 0);
 }
 
-/** Split under a server that advertised `agentSessionSyncPrRefChunking`. */
 function chunkWithPrRefChunking(
   session: SyncedAgentSession,
   maxBytes: number
@@ -52,9 +33,9 @@ function chunkWithPrRefChunking(
     maxBytes,
     undefined,
     undefined,
-    /* activityChunkingSupported */ false,
+    false,
     undefined,
-    /* prRefChunkingSupported */ true
+    true
   );
 }
 
@@ -111,11 +92,6 @@ describe("ISS-9859: prRefsPaginated marking across a paginated split", () => {
   });
 
   test("with no prs, parts carrying no ref slice OMIT prRefs entirely rather than sending []", () => {
-    // An absent `prRefs` is the cloud's "this payload makes no claim" and the
-    // link lane early-returns on it. An explicit `[]` is the opposite — a
-    // retraction of every PR — so an unmarked base part sending one would
-    // delete the session's links mid-sequence. The one sanctioned `[]`, on a
-    // `prs` part, is pinned by the production-shape suite below.
     const prRefs = buildPrRefs(150);
     const session = buildSession({ prRefs, events: buildEvents(40) });
 
@@ -136,10 +112,6 @@ describe("ISS-9859: prRefsPaginated marking across a paginated split", () => {
   });
 
   test("with NO events the page-0 part is chunk 0 itself, and is still marked false", () => {
-    // The shape where "the events part comes first" stops being true. Nothing
-    // precedes the slices, so the first prRef part IS index 0 — it must still be
-    // the unmarked one, because the marker is found by scanning rather than by
-    // assuming a position.
     const prRefs = buildPrRefs(150);
     const session = buildSession({ prRefs, events: [] });
 
@@ -163,9 +135,6 @@ describe("ISS-9859: prRefsPaginated marking across a paginated split", () => {
   });
 
   test("a session that FITS keeps prRefs replicated whole and marks nothing", () => {
-    // The counterfactual for every case above: without a cap that forces
-    // pagination, the marker must never appear, or an ordinary session would
-    // start merging instead of replacing.
     const prRefs = buildPrRefs(5);
     const session = buildSession({ prRefs, events: buildEvents(60) });
     const maxBytes =
@@ -190,8 +159,6 @@ describe("ISS-9859: prRefsPaginated marking across a paginated split", () => {
 });
 
 describe("ISS-9859: marking when both PR lists paginate (production shape)", () => {
-  // The producer emits `prs` alongside `prRefs`, both uncapped, so a session
-  // with enough PRs to page its refs pages its `prs` blob as well.
   const prRefs = buildPrRefs(150);
   const prs = buildPrs(150);
   const session = buildSession({ prRefs, prs, events: buildEvents(40) });
@@ -262,7 +229,6 @@ describe("ISS-9859: marking when both PR lists paginate (production shape)", () 
   });
 });
 
-/** The parts carrying either PR list. */
 function prListParts(chunks: SyncedAgentSession[]): SyncedAgentSession[] {
   return chunks.filter(
     (chunk) => Object.hasOwn(chunk, "prRefs") || Object.hasOwn(chunk, "prs")

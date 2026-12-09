@@ -1,18 +1,3 @@
-/**
- * ISS-11412: Desktop Insights pages its bounded session list through the v2
- * `TablePagination`.
- *
- * The v1 pager rendered nothing for a single page; v2 stays mounted with both
- * boundaries locked, as v2 is designed (ISS-11412 Decision 3). So the one-page
- * and empty cases fail on the base, and the two-page case is parity: Next still moves the
- * bounded view's own "<from>-<to> of <total>" chip to the second page.
- *
- * Seeding follows `insights-load-and-verify.spec.ts`: launch once to create the
- * SQLite schema, write the sessions straight into the store with the app down,
- * then launch again and click "Load insights". Every harness home is isolated,
- * so the seeded sessions are the only ones and the chip is deterministic.
- */
-
 import { expect, type Page, test } from "@playwright/test";
 import { gotoNav, launchDesktopApp } from "./helpers/desktop-app";
 import {
@@ -26,14 +11,12 @@ import {
   seededSessionsEnv,
 } from "./helpers/seeded-sessions-list";
 
-/** The bounded view's page size (`desktop-insights-bounded-view.tsx`). */
 const INSIGHTS_PAGE_SIZE = 25;
 
 const PREVIOUS_PAGE_LABEL = "Go to previous page";
 const NEXT_PAGE_LABEL = "Go to next page";
 const MOUNT_TIMEOUT_MS = 30_000;
 const CARD_SELECTOR = '[data-slot="card"]';
-/** `Pagination`'s wrapper (`@closedloop-ai/design-system/components/ui/pagination`). */
 const PAGER_SELECTOR = '[aria-label="pagination"]';
 
 test.describe("Insights pager (ISS-11412)", () => {
@@ -87,8 +70,6 @@ test.describe("Insights pager (ISS-11412)", () => {
           exact: true,
         })
       ).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
-      // The rows moved with the chip: the list now holds exactly the sessions
-      // the first page did not, so a chip that advanced over stale rows fails.
       await expect
         .poll(() => sessionsInList(page, sessions), {
           timeout: MOUNT_TIMEOUT_MS,
@@ -109,11 +90,6 @@ test.describe("Insights pager (ISS-11412)", () => {
   });
 });
 
-/**
- * The seeded session ids the Insights card lists, in seed order. Scoped to the
- * card that holds the pager: other views the shell keeps mounted render the
- * same `#/sessions/<id>` links.
- */
 async function sessionsInList(
   page: Page,
   sessions: SessionListSeed[]
@@ -132,7 +108,6 @@ async function sessionsInList(
   return listed;
 }
 
-/** `count` distinct sessions, minutes apart so their order is stable. */
 function seeds(count: number): SessionListSeed[] {
   const now = Date.now();
   return Array.from({ length: count }, (_unused, index) => ({
@@ -142,15 +117,10 @@ function seeds(count: number): SessionListSeed[] {
   }));
 }
 
-/**
- * The one on-screen match: views the shell keeps mounted while hidden can carry
- * a pager of their own.
- */
 function visible(locator: ReturnType<Page["getByLabel"]>) {
   return locator.locator("visible=true").first();
 }
 
-/** Seed `sessions`, launch, open Insights, load it, and hand over the page. */
 async function withLoadedInsights(
   sessions: SessionListSeed[],
   assert: (page: Page) => Promise<void>

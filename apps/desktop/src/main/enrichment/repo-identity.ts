@@ -34,7 +34,6 @@ export type IdentityCaptureResult = {
   isWorktree: boolean;
 };
 
-/** Map the Prisma-generated `Repo` model row to the snake_case `RepoRow`. */
 function toRepoRow(row: Repo): RepoRow {
   return {
     id: row.id,
@@ -60,8 +59,6 @@ export async function captureRepoIdentity(
     isWorktree: false,
   };
 
-  // ISS-11914: every `git` call below reads `.git` inside `cwd`, which raises a
-  // macOS permission prompt in a TCC-protected folder.
   if (isTccProtectedPath(cwd)) {
     return empty;
   }
@@ -97,9 +94,7 @@ export async function captureRepoIdentity(
   let defaultBranch: string | null = null;
   try {
     defaultBranch = await getDefaultBranch(gitPath, cwd);
-  } catch {
-    // non-critical
-  }
+  } catch {}
 
   const repoId = await upsertRepo(
     prisma,
@@ -119,9 +114,7 @@ export async function captureRepoIdentity(
         { cwd, env: { ...process.env, LC_ALL: "C" }, timeout: 5000 }
       );
       branchName = stdout.trim() || null;
-    } catch {
-      // non-critical
-    }
+    } catch {}
     await upsertWorktree(prisma, repoId, cwd, branchName, now);
   }
 
@@ -136,12 +129,6 @@ async function upsertRepo(
   defaultBranch: string | null,
   now: string
 ): Promise<string> {
-  // RAW (named blocker: COALESCE-preserve upsert + `RETURNING`): the DO UPDATE
-  // sets each metadata column only when currently null (`COALESCE(existing,
-  // excluded)`), and the statement RETURNs the row id (the new uuid on insert,
-  // or the EXISTING row's id on conflict) — neither expressible via Prisma
-  // `upsert`. `$queryRawUnsafe` (not `$executeRawUnsafe`) so RETURNING yields the
-  // row; runs on the one client via `write`.
   const rows = await prisma.write((client) =>
     client.$queryRawUnsafe<{ id: string }[]>(
       `INSERT INTO repos (id, git_dir, remote_url, repo_full_name, default_branch, last_seen_at, created_at)
@@ -170,9 +157,6 @@ async function upsertWorktree(
   branchName: string | null,
   now: string
 ): Promise<void> {
-  // RAW (named blocker: COALESCE-preserve upsert): branch_name is set only when
-  // currently null (`COALESCE(EXCLUDED.branch_name, repo_worktrees.branch_name)`)
-  // — no typed `upsert` update form. Runs on the one client via `write`.
   await prisma.write((client) =>
     client.$executeRawUnsafe(
       `INSERT INTO repo_worktrees (id, repo_id, worktree_path, branch_name, last_seen_at)
@@ -239,20 +223,10 @@ export async function cwdExists(cwd: string): Promise<boolean> {
   }
 }
 
-/**
- * True when `path` is already a registered repo or worktree (matched against
- * `repos.git_dir` / its working-tree root, or `repo_worktrees.worktree_path`).
- * Backfill path heuristics gate on this so a crafted/stale session cwd cannot
- * make Desktop run git against an unrelated local repo it has never tracked.
- */
 export async function isKnownRepoPath(
   prisma: DesktopPrisma,
   path: string
 ): Promise<boolean> {
-  // Typed existence check: the prior `UNION ALL … LIMIT 1` across two tables
-  // becomes two point `count`s (both columns are unique/indexed). The repos arm
-  // matches the path as either the git_dir itself or its working-tree root
-  // (`${path}/.git`); the worktrees arm matches the registered worktree_path.
   const repoCount = await prisma.client.repo.count({
     where: { gitDir: { in: [path, `${path}/.git`] } },
   });

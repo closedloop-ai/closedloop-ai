@@ -1,16 +1,5 @@
-/**
- * ISS-9699 — DB-free unit tests for the `--only=<corpus>` source selection on
- * the `search_document` backfill, and for the targeted refresh it exists to
- * make safe. Shares the in-memory `SearchBackfillClient` fake and record
- * factories with the other corpus suites via the fixtures module.
- */
-
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { describe, expect, it } from "vitest";
-// Deliberately imported from `backfill-search-documents`, NOT from
-// `search-backfill-types` where they are now declared: the file-size split moved
-// these three names, and this import is what fails typecheck if the compat
-// re-export that keeps their original path working is ever dropped (davetho).
 import type {
   ProjectionRow,
   SearchBackfillClient,
@@ -38,33 +27,18 @@ import {
   SearchBackfillSource,
 } from "./search-backfill-sources";
 
-/** Key a projection row the way the fake's store (and the SQL unique key) does. */
 function keyOf(entityType: SearchEntityType, entityId: string): string {
   return `${ORG_A}|${entityType}|${entityId}`;
 }
 
 type CorpusWasRead = Record<SearchBackfillSource, boolean>;
 
-/**
- * Which corpora the sweep actually QUERIED, as a whole-shape record.
- *
- * The store-shaped assertions below only prove the other corpora were not
- * WRITTEN, and the fake's `findMany` is side-effect-free — so a selection check
- * moved after the page read leaves every one of them green while a
- * documents-only production run still queries all six tables inside the
- * transaction (whitlockk, review). Only the delegate tally separates those.
- *
- * Compared as one record rather than per-key so the expectation states BOTH
- * halves at once: the named corpus was read, and no other was. A test that only
- * asserted the zeroes would also pass on a sweep that read nothing at all.
- */
 function corporaRead(readCalls: SourceReadCalls): CorpusWasRead {
   return Object.fromEntries(
     ALL_SEARCH_BACKFILL_SOURCES.map((source) => [source, readCalls[source] > 0])
   ) as CorpusWasRead;
 }
 
-/** The same record shape, built from the corpora a run was asked for. */
 function onlyCorpora(expected: readonly SearchBackfillSource[]): CorpusWasRead {
   const wanted = new Set(expected);
   return Object.fromEntries(
@@ -72,7 +46,6 @@ function onlyCorpora(expected: readonly SearchBackfillSource[]): CorpusWasRead {
   ) as CorpusWasRead;
 }
 
-/** A projection row in whatever shape a prior run left behind. */
 function existingRow(
   over: Partial<ProjectionRow> & {
     entityType: SearchEntityType;
@@ -96,20 +69,6 @@ function existingRow(
   };
 }
 
-/**
- * The two `priority` column states a `search_document` row can be in for an
- * artifact whose column is unset, named for what the search grammar does with
- * each TODAY: `priority:medium` compiles to an equality on the MEDIUM ordinal
- * (so it claims a stale row), and `priority!=MEDIUM` compiles to
- * `IS DISTINCT FROM` that ordinal (so it claims the corrected NULL row and
- * misses the stale one). ISS-9665 adds a `priority:none` arm over the same NULL
- * state, but that predicate is not in the grammar yet, so it is not what these
- * assert.
- *
- * Spelled out with literals rather than imported from the filter builder: this
- * suite polices what the backfill WRITES into the column, so its expectation
- * must not be derived from the code that reads it.
- */
 function idsMatchingPriorityMedium(
   store: Map<string, ProjectionRow>
 ): string[] {
@@ -120,7 +79,6 @@ function idsMatchingPriorityMedium(
 function idsMatchingPriorityNotMedium(
   store: Map<string, ProjectionRow>
 ): string[] {
-  // `IS DISTINCT FROM 'MEDIUM'` — NULL included, which is the whole point.
   return [...store.values()]
     .filter((row) => row.priority !== "MEDIUM")
     .map((row) => row.entityId);
@@ -169,8 +127,6 @@ describe("parseSearchBackfillSources (ISS-9699)", () => {
   });
 
   it("throws on a malformed --only rather than falling through to a full sweep", () => {
-    // `--only documents` (space, no `=`) matches no `--only=` prefix. Returning
-    // undefined here would sweep every corpus — the opposite of what was typed.
     expect(() => parseSearchBackfillSources(["--only", "documents"])).toThrow(
       "--only"
     );
@@ -195,8 +151,6 @@ describe("runSearchDocumentBackfillFromArgv (ISS-9699)", () => {
       ["--only=documents"]
     );
 
-    // If the argv→sources wiring were dropped, this run would sweep every
-    // corpus and these four assertions would all move.
     expect(sources).toEqual([SearchBackfillSource.Documents]);
     expect(counts.documents).toBe(1);
     expect(counts.projects).toBe(0);
@@ -231,20 +185,6 @@ describe("runSearchDocumentBackfillFromArgv (ISS-9699)", () => {
 });
 
 describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
-  /**
-   * Seed a corpus where the DOCUMENT projection is STALE in the pre-ISS-9665
-   * shape: `indexDocumentProjection` built its row from `toDocument()` output,
-   * which folded a NULL artifact priority to `MEDIUM`. A suite seeded only from
-   * the record factories would project a correct row on its first pass and
-   * prove nothing about the corpus already sitting in production, so the store
-   * is pre-loaded with the wrong row and must end right.
-   *
-   * That specific drift is repaired in production by the #6796 data migration,
-   * not by this script. It is used here because it is a realistic, already-
-   * understood way for one corpus to be wrong while the others are fine — the
-   * shape a narrowed reconcile exists for — not because this suite claims the
-   * remedy.
-   */
   function seedStaleCorpus() {
     const fake = makeFakeClient({
       artifacts: [artifact({ id: "a1", name: "Doc", priority: null })],
@@ -264,7 +204,6 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
         priority: "MEDIUM",
       })
     );
-    // A row from a corpus this run will NOT name, to prove the narrowing.
     fake.store.set(
       keyOf(SearchEntityType.Project, "p1"),
       existingRow({
@@ -273,8 +212,6 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
         title: "stale project title",
       })
     );
-    // An agent-component projection whose source component is gone. The full
-    // sweep's anti-join deletes it; a narrowed run must not.
     fake.store.set(
       keyOf(SearchEntityType.AgentComponent, "orphan"),
       existingRow({
@@ -289,8 +226,6 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
   it("corrects a stale MEDIUM row for an unset priority: priority:medium loses it, priority!=MEDIUM gains it", async () => {
     const { client, store } = seedStaleCorpus();
 
-    // The gap itself, asserted rather than assumed — this is the state the
-    // production corpus is in before the refresh.
     expect(idsMatchingPriorityMedium(store)).toContain("a1");
     expect(idsMatchingPriorityNotMedium(store)).not.toContain("a1");
 
@@ -298,8 +233,6 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
       sources: [SearchBackfillSource.Documents],
     });
 
-    // Both directions. `toBeNull` on the row, not a falsy check: an absent row
-    // would mean the refresh dropped the key rather than correcting it.
     expect(
       store.get(keyOf(SearchEntityType.Document, "a1"))?.priority
     ).toBeNull();
@@ -315,23 +248,18 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
       sources: [SearchBackfillSource.Documents],
     });
 
-    // A second row for the same artifact would leave the stale one still
-    // answering `priority:medium`.
     expect(store.size).toBe(before);
   });
 
   it("reads and rewrites only the named corpus", async () => {
     const { client, store, readCalls } = seedStaleCorpus();
 
-    // Annotated with the two types re-exported from `backfill-search-documents`
-    // so this file consumes the compat path described at the import above.
     const backfillClient: SearchBackfillClient = client;
     const counts: SearchBackfillCounts = await runSearchDocumentBackfill(
       backfillClient,
       { sources: [SearchBackfillSource.Documents] }
     );
 
-    // The READ half — the one the counts and the store cannot speak to.
     expect(corporaRead(readCalls)).toEqual(
       onlyCorpora([SearchBackfillSource.Documents])
     );
@@ -344,7 +272,6 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
     expect(counts.agentComponents).toBe(0);
     expect(counts.total).toBe(1);
 
-    // The unnamed corpus keeps the row the earlier run left, untouched.
     expect(store.get(keyOf(SearchEntityType.Project, "p1"))?.title).toBe(
       "stale project title"
     );
@@ -391,8 +318,6 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
         branch({ artifactId: "b-none", priority: null }),
       ],
     });
-    // A row the write hook projected with a priority; a backfill that still
-    // hardcoded `null` for branches would put it back to unset.
     fake.store.set(
       keyOf(SearchEntityType.Branch, "b-high"),
       existingRow({
@@ -429,7 +354,6 @@ describe("runSearchDocumentBackfill — targeted refresh (ISS-9699)", () => {
     expect(counts.branches).toBe(1);
     expect(counts.agentComponents).toBe(1);
     expect(counts.staleAgentComponentsRemoved).toBe(1);
-    // The full sweep re-derives the project row the narrowed run left alone.
     expect(store.get(keyOf(SearchEntityType.Project, "p1"))?.title).toBe(
       "Proj"
     );

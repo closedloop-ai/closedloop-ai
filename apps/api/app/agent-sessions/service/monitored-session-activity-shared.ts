@@ -20,7 +20,6 @@ export type ResolvedActivityTarget = {
   pullRequestDetailId: string | null;
 };
 
-/** Deduplicate and order monitored targets with the same canonical key. */
 export function uniqueMonitoredActivityTargets<
   T extends MonitoredActivityTarget,
 >(targets: readonly T[]): T[] {
@@ -35,7 +34,6 @@ export function uniqueMonitoredActivityTargets<
   );
 }
 
-/** True when a monitored target can safely enter DB-backed identity lookups. */
 export function isValidMonitoredActivityTarget(
   target: MonitoredActivityTarget
 ): boolean {
@@ -45,7 +43,6 @@ export function isValidMonitoredActivityTarget(
   );
 }
 
-/** Hash bounded monitored identities without persisting raw carrier values. */
 export function monitoredActivityDigest(...parts: string[]): string {
   return createHash("sha256").update(parts.join("\u0000")).digest("hex");
 }
@@ -57,11 +54,6 @@ export function monitoredActivitySourceEventId(
   return `${prefix}:${monitoredActivityDigest(...parts)}`;
 }
 
-/**
- * One candidate's identity within a delivery: the target it names plus the
- * source event on it. `collectCandidates` already deduplicates on that pair, so
- * it is unique per candidate and is what every per-candidate ledger keys on.
- */
 export function monitoredActivityCandidateIdentity(
   candidate: MonitoredActivityCandidate
 ): string {

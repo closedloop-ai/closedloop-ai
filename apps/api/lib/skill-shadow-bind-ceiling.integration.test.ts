@@ -1,23 +1,3 @@
-/**
- * ISS-8193: a real-Postgres proof that `loadSkillShadowInventory` survives a
- * name set past the bind-parameter ceiling.
- *
- * The unit suite beside this file asserts the `where` OBJECTS the production
- * code emits. It cannot see the half that actually decides whether a session
- * ingests: what Prisma does when ONE statement's predicate wants more bind
- * parameters than it will emit. Measured on this stack (Prisma 7.8 /
- * `@prisma/adapter-pg` / PostgreSQL 16), that is not a slow query and not a
- * truncated read — Prisma refuses the operation outright with P2029 ("the query
- * parameter limit supported by your database is exceeded"), the surrounding
- * session-upsert transaction rolls back, and the desktop retries the identical
- * permanently-failing payload forever.
- *
- * {@link NAMES_PAST_THE_STATEMENT_CEILING} is the measured refusal, not a
- * round number chosen for comfort: driving this same predicate unsliced, 32,700
- * distinct names still succeeded but cost 537 statements as Prisma split what it
- * could, and 32,762 was already refused with P2029. A fixture below that is
- * green against the unfixed code and proves nothing.
- */
 import { randomUUID } from "node:crypto";
 import {
   AgentComponentKind,
@@ -31,11 +11,6 @@ const ORG_ID = randomUUID();
 const USER_ID = randomUUID();
 const COMPUTE_TARGET_ID = randomUUID();
 
-/**
- * Distinct bare names one payload carries. Two bind parameters each, so the
- * unsliced predicate wanted 66,005 — past what Prisma will emit for one
- * statement and past what it can split its way out of.
- */
 const NAMES_PAST_THE_STATEMENT_CEILING = 33_000;
 
 const SHADOWED_SKILL = "iss8193-shadowed-skill";
@@ -50,8 +25,6 @@ function payloadBareNames(): string[] {
     { length: NAMES_PAST_THE_STATEMENT_CEILING - 3 },
     (_, index) => `iss8193-filler-${index}`
   );
-  // The rows that must survive the slicing sit at the very end, so a loop that
-  // drops its last partial slice loses all three rather than none.
   names.push(SHADOWED_SKILL, GENUINE_COMMAND, DEFINED_COMMAND);
   return names;
 }
@@ -63,9 +36,6 @@ async function seedComponent(
     componentKind: string;
     content?: string;
     id?: string;
-    // The canonical contract rather than a re-declared literal union
-    // (davetho review), so a seed can never drift from the state the
-    // production filter matches while typecheck stays green.
     resolvedState?: ComponentResolvedState;
   }
 ) {
@@ -118,8 +88,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
           },
           select: { id: true },
         });
-        // The same skill key installed at two scopes, so the lowest-`id`
-        // tie-break is exercised against real rows and not only the double.
         await seedComponent(db, {
           componentKey: SHADOWED_SKILL,
           componentKind: AgentComponentKind.Skill,
@@ -173,8 +141,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(inventory.definedCommandKeys.has(`/${DEFINED_COMMAND}`)).toBe(
         true
       );
-      // The evidence the shared phantom predicate actually reads, so a slice
-      // loop that collected the sets but never collapsed them is visible here.
       expect(inventory.evidence.resolvedSkillNames.has(SHADOWED_SKILL)).toBe(
         true
       );

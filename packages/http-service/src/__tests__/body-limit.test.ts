@@ -79,4 +79,19 @@ describe("internalBodyLimit", () => {
     expect(response.status).toBe(400);
     expect(await response.text()).toBe("");
   });
+
+  it("leaves a bodyless request as the original Request object", async () => {
+    const app = new Hono();
+    const request = new Request("http://localhost/b", { method: "GET" });
+    let seen: Request | undefined;
+    app.get("/b", internalBodyLimit({ maxBytes: MAX_BYTES }), (c) => {
+      seen = c.req.raw;
+      return c.body(null, 204);
+    });
+
+    const response = await app.request(request);
+
+    expect(response.status).toBe(204);
+    expect(seen).toBe(request);
+  });
 });

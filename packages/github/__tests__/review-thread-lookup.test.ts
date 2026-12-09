@@ -251,7 +251,6 @@ describe("fetchReviewThreadMetadataByCommentId", () => {
       2
     );
 
-    // One threads call plus a single comments page: page 2 is the last allowed.
     expect(octokit.graphql).toHaveBeenCalledTimes(2);
     expect([...result.keys()]).toEqual([1, 2]);
   });

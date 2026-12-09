@@ -10,11 +10,6 @@ import { collectAggregatedCsvExportRows } from "./csv-export";
 
 const tracker = createCommittedTestOrganizationTracker();
 
-/**
- * ISS-12251 D-4 (PLN-2176 T-3.3): the CSV export's per-user rows — its "User"
- * column and that user's teams — are the session's creator, not the user who
- * recorded it (`compute_targets.user_id`) nor its Owner (the assignee).
- */
 describe.skipIf(!keys().DATABASE_URL)("CSV export person", () => {
   afterEach(() => tracker.cleanup());
 
@@ -51,9 +46,9 @@ describe.skipIf(!keys().DATABASE_URL)("CSV export person", () => {
       }
     });
 
-    const rows = await collectAggregatedCsvExportRows({
-      artifact: { is: { organizationId } },
-    });
+    const rows = await collectAggregatedCsvExportRows(organizationId, [
+      sessionId,
+    ]);
 
     expect(rows.map((row) => [row.user, row.team])).toEqual([
       ["Cy Person", "Creators"],

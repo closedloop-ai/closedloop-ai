@@ -90,8 +90,6 @@ test("scanWorkflowJournal extracts token usage entries", async () => {
   assert.equal(result.totalOutput, 150);
   assert.equal(result.totalCacheRead, 20);
   assert.equal(result.totalCacheWrite, 10);
-  // FEA-2972: parse-quality counts every non-blank line (2 usage + 1 heartbeat);
-  // none are malformed and the final line is valid JSON.
   assert.equal(result.totalLines, 3);
   assert.equal(result.malformedLines, 0);
   assert.equal(result.truncatedFinalLine, false);
@@ -120,8 +118,6 @@ test("scanWorkflowJournal counts a malformed mid-journal line", async () => {
     "utf8"
   );
   const result = await scanWorkflowJournal(fp);
-  // FEA-2972: the corrupt line drops its inner-agent tokens but is surfaced as a
-  // malformed line rather than a silent, clean-looking parse.
   assert.equal(result.entries.length, 2);
   assert.equal(result.totalInput, 300);
   assert.equal(result.totalLines, 3);
@@ -149,7 +145,6 @@ test("scanWorkflowJournal flags a truncated final line", async () => {
   assert.equal(result.entries.length, 1);
   assert.equal(result.totalLines, 2);
   assert.equal(result.malformedLines, 1);
-  // A malformed FINAL line is the benign shape of a live/interrupted write.
   assert.equal(result.truncatedFinalLine, true);
 });
 
@@ -206,8 +201,6 @@ test("scanWorkflowJournal counts a mid-file malformed line (FEA-2979)", async ()
         tokens_input: 100,
         tokens_output: 50,
       }),
-      // Malformed line BEFORE the final line: real corruption, silently drops
-      // that inner-agent turn's token usage.
       '{"type":"usage","model":"gpt-4","tokens_input',
       JSON.stringify({
         type: "usage",
@@ -220,7 +213,6 @@ test("scanWorkflowJournal counts a mid-file malformed line (FEA-2979)", async ()
     "utf8"
   );
   const result = await scanWorkflowJournal(fp);
-  // Two valid token records folded; the malformed line is surfaced, not swallowed.
   assert.equal(result.entries.length, 2);
   assert.equal(result.totalInput, 300);
   assert.equal(result.totalLines, 3);
@@ -240,7 +232,6 @@ test("scanWorkflowJournal flags a truncated final line as benign (FEA-2979)", as
         tokens_input: 100,
         tokens_output: 50,
       }),
-      // Trailing malformed line: the benign shape of a live/interrupted write.
       '{"type":"usage","model":"gpt-4","tokens_input',
     ].join("\n"),
     "utf8"

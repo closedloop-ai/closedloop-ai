@@ -4,11 +4,6 @@ import { SessionUploadState } from "@repo/app/shared/lib/upload-state";
 import { describe, expect, it } from "vitest";
 import { resolveSessionUploadState } from "../session-sync-presentation";
 
-// ISS-12532 (PR #8843 review): the ONE written-down mapping from a session's
-// shipped cloudSyncState to its upload state. The transcript-pending,
-// dead_letter, and abandoned cases follow Marisol's answer on ISS-12532
-// (2026-10-16, thread th_eRu7OSWbU_aZRlpOBd4rQ). Only an absent state stays
-// unmapped (null).
 describe("resolveSessionUploadState (ISS-12532)", () => {
   it("maps synced to shared", () => {
     expect(
@@ -26,8 +21,6 @@ describe("resolveSessionUploadState (ISS-12532)", () => {
     ).toBe(SessionUploadState.Uploading);
   });
 
-  // Paused is not a disposition of its own: ISS-9884 reports it as
-  // failedTransient plus a skip reason, so every verdict is covered here.
   it.each(Object.values(TranscriptDisposition))(
     "maps pending with transcript disposition %s to uploading",
     (transcriptDisposition) => {

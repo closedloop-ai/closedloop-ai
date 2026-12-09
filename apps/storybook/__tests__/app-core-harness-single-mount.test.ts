@@ -1,45 +1,3 @@
-/**
- * ISS-5697 — the app-core harness is mounted exactly once, by the preview.
- *
- * ISS-5665 (#4686) moved `AppCoreStoryProviders` into `.storybook/preview.tsx`
- * and handed it ONE navigation adapter, so every story — design-system and
- * app-core alike — resolves paths through the same port. A story that also
- * wraps itself defeats that: `AppCoreStoryProviders` called without
- * `navigationAdapter` builds its own `createMemoryNavigation({ orgSlug:
- * "org-test" })`, so the inner harness silently swaps the port out from under
- * the preview, and gets a second QueryClient, auth adapter and API adapter with
- * it. That reads as harmless nesting and is not.
- *
- * The failure mode this guards is copy-paste: 48 story files carried that
- * wrapper before ISS-5697 removed them, so the pattern is all over this repo's
- * git history and a new story cloned from an old one reintroduces it silently —
- * nothing else fails, the story just renders against a different port than
- * every other story. Per-story configuration belongs on
- * `parameters.appCore` ({@link https://storybook.js.org/docs/writing-stories/parameters}),
- * which the preview's global decorator reads.
- *
- * Read from the AST rather than regex-scanned: `no-raw-text-source-scan` bans
- * text-scanning implementation source and points at `ts.createSourceFile`,
- * which is also what the sibling `story-glob-parity.test.ts` guard uses. It
- * matters here beyond compliance — a prose mention of the component in a
- * docstring is exactly what a text scan would false-positive on, and two story
- * files legitimately name it in their comments.
- *
- * ## Two ways this guard could narrow silently (whitlockk, #4712 review)
- *
- * 1. Its {@link STORY_ROOTS} list is hand-maintained and, before this revision,
- *    nothing tied it to `.storybook/main.ts`. A fourth indexed root would have
- *    been swept by Storybook and skipped here, with the suite green. The
- *    "covers every root" case below reads `main.ts`'s own `stories` array
- *    through the shared `./helpers/storybook-config-source` reader and fails
- *    until the new root is listed.
- * 2. Its detector matched the literal JSX tag name, so
- *    `import { AppCoreStoryProviders as Providers }` mounted the exact same
- *    second harness and passed. {@link rendersHarness} now resolves the
- *    IMPORTED BINDING — named, aliased, or namespaced — and is itself pinned by
- *    synthetic fixtures in both directions, because a detector that regressed
- *    to always-false would report a clean corpus forever.
- */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript6";
@@ -53,22 +11,12 @@ const HARNESS_COMPONENT = "AppCoreStoryProviders";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const STORY_FILE = /\.stories\.(?:js|jsx|mjs|ts|tsx)$/;
 
-/**
- * The module that exports the harness, extensionless. A story file reaches it
- * either by workspace specifier or by a relative path, and the detector accepts
- * ONLY those — a locally-defined component that happens to share the name is
- * not this one.
- */
 const HARNESS_MODULE_PATH = path.join(
   REPO_ROOT,
   "packages/app/shared/storybook/decorators"
 );
 const HARNESS_MODULE_SPECIFIER = "@repo/app/shared/storybook/decorators";
 
-// The roots Storybook indexes stories from (`.storybook/main.ts`). Walked whole
-// rather than glob-matched, so a story in a new subdirectory under any of them
-// is covered without editing a pattern; the "covers every root" case below is
-// what keeps THIS list tied to `main.ts`.
 const STORY_ROOTS = [
   "apps/storybook/stories",
   "packages/app",
@@ -76,8 +24,6 @@ const STORY_ROOTS = [
 ];
 
 describe("the app-core story harness is mounted once, globally", () => {
-  // Walked once and shared: each root is a deep recursive scan, so the
-  // per-root case below reuses this rather than re-walking the corpus.
   const storiesByRoot = new Map(
     STORY_ROOTS.map((root) => [
       root,
@@ -87,14 +33,10 @@ describe("the app-core story harness is mounted once, globally", () => {
   const storyFiles = [...storiesByRoot.values()].flat().sort();
 
   it("finds the story corpus at all", () => {
-    // Without this the assertion below passes vacuously if the patterns rot.
     expect(storyFiles.length).toBeGreaterThan(100);
   });
 
   it("finds stories under every root, not just one", () => {
-    // The corpus count above is dominated by `packages/app`, so a root that
-    // rotted to a directory holding no stories would not move it. Each root
-    // must contribute, or this guard has quietly stopped covering a surface.
     const empty = [...storiesByRoot.entries()]
       .filter(([, files]) => files.length === 0)
       .map(([root]) => root);
@@ -103,8 +45,6 @@ describe("the app-core story harness is mounted once, globally", () => {
 
   it("covers every story root `.storybook/main.ts` indexes", () => {
     const patterns = storybookStoryPatterns();
-    // Guards the guard: an AST shape change that parsed nothing would make the
-    // containment assertion below pass over an empty list.
     expect(
       patterns.length,
       "no `stories` patterns parsed out of .storybook/main.ts"
@@ -136,24 +76,14 @@ describe("the app-core story harness is mounted once, globally", () => {
   });
 });
 
-/**
- * The detector, pinned in BOTH directions. A guard whose subject has no
- * offenders left cannot demonstrate it still works from the corpus alone — if
- * `rendersHarness` regressed to `return false` every case above would still be
- * green. These are the cases that would go red.
- */
 describe("rendersHarness", () => {
-  /** A path a real app-core story lives at, for relative-specifier resolution. */
   const STORY_PATH = path.join(
     REPO_ROOT,
     "packages/app/agents/components/sessions/example.stories.tsx"
   );
-  /** The specifier that story file would use — and did, before ISS-5697. */
   const RELATIVE_SPECIFIER = "../../../shared/storybook/decorators";
 
   it("resolves against a harness module that actually exists", () => {
-    // If the decorators module moves, every specifier check below stops
-    // matching and the detector silently answers "no offenders" forever.
     const resolved = [".tsx", ".ts"].some((extension) =>
       existsSync(`${HARNESS_MODULE_PATH}${extension}`)
     );
@@ -169,7 +99,6 @@ describe("rendersHarness", () => {
   });
 
   it("detects an ALIASED import mounted under its local name", () => {
-    // The hole whitlockk found: same second harness, different tag name.
     const source = `
       import { ${HARNESS_COMPONENT} as Providers } from "${HARNESS_MODULE_SPECIFIER}";
       export const Story = { render: () => <Providers><div /></Providers> };
@@ -196,8 +125,6 @@ describe("rendersHarness", () => {
   });
 
   it("does NOT fire on a prose-only mention", () => {
-    // Two story files legitimately name the component in their docstrings; a
-    // text scan would fail them both.
     const source = `
       /**
        * ${HARNESS_COMPONENT} is mounted by the preview, not here. Do not wrap
@@ -225,7 +152,6 @@ describe("rendersHarness", () => {
   });
 });
 
-/** Every `*.stories.*` file under `root`, recursively. */
 function collectStoryFiles(
   root: string,
   readdir: ReadDir = (dir) => readdirSync(dir, { withFileTypes: true })
@@ -260,18 +186,12 @@ function collectStoryFiles(
   return found;
 }
 
-/**
- * True when `source` RENDERS the harness, as opposed to merely naming it.
- *
- * Takes the text rather than reading it, so the fixtures above can exercise it
- * without writing files into the story corpus it walks.
- */
 function rendersHarness(source: string, filePath: string): boolean {
   const file = ts.createSourceFile(
     filePath,
     source,
     ts.ScriptTarget.Latest,
-    /* setParentNodes */ false,
+    false,
     ts.ScriptKind.TSX
   );
 
@@ -301,11 +221,6 @@ function rendersHarness(source: string, filePath: string): boolean {
   return found;
 }
 
-/**
- * The LOCAL names the harness is reachable by in this file: bindings of the
- * component itself (`import { X }`, `import { X as Y }`) and namespace bindings
- * it hangs off (`import * as ns` → `<ns.X>`).
- */
 function harnessBindings(
   file: ts.SourceFile,
   filePath: string
@@ -341,7 +256,6 @@ function harnessBindings(
   return { componentBindings, namespaceBindings };
 }
 
-/** Whether an import specifier points at the decorators module. */
 function isHarnessModule(specifier: string, fromFile: string): boolean {
   if (specifier.startsWith(".")) {
     return (
@@ -351,7 +265,6 @@ function isHarnessModule(specifier: string, fromFile: string): boolean {
   return specifier === HARNESS_MODULE_SPECIFIER;
 }
 
-/** Whether a JSX tag resolves to one of the harness bindings. */
 function isHarnessTag(
   tagName: ts.JsxTagNameExpression,
   componentBindings: ReadonlySet<string>,
@@ -387,8 +300,6 @@ describe("collectStoryFiles manual walk", () => {
   const subA = path.join(root, "sub-a");
   const subB = path.join(root, "sub-b");
 
-  // ENOENT is the raced coverage/.tmp dir; ENOTDIR is the same directory
-  // replaced by a file between the readdir and the descent.
   it.each(["ENOENT", "ENOTDIR"])(
     "skips a child that fails with %s and finishes the walk",
     (code) => {

@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 
-import { MANUAL_ARTIFACT_ORDERING_FLAG_KEY } from "@repo/api/src/types/manual-artifact-ordering-flag";
-import { fireEvent, screen } from "@testing-library/react";
+import { ARTIFACT_STATUS_ROOT } from "@repo/api/src/types/artifact-status";
+import { useGenericArtifactListController } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-shell-controller";
+import { GenericArtifactListView } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-shells";
+import { genericArtifacts } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import {
   BOARD_VIEW,
   FIRST_ARTIFACT_TITLE,
@@ -35,23 +39,10 @@ beforeEach(() => {
   enabledFlags.clear();
 });
 
-describe("Issues and Documents board behind manual-artifact-ordering", () => {
+describe("Issues and Documents shared Artifact Board", () => {
   it(
-    "keeps main's status board with the key off",
+    "renders the shared Artifact Board",
     () => {
-      renderShell();
-      openBoard();
-
-      expect(screen.getByText(FIRST_ARTIFACT_TITLE)).toBeTruthy();
-      expect(document.querySelector(ARTIFACT_BOARD_SELECTOR)).toBeNull();
-    },
-    SHELL_FLOW_TIMEOUT_MS
-  );
-
-  it(
-    "renders the shared Artifact Board with the key on",
-    () => {
-      enabledFlags.add(MANUAL_ARTIFACT_ORDERING_FLAG_KEY);
       renderShell();
       openBoard();
 
@@ -60,4 +51,70 @@ describe("Issues and Documents board behind manual-artifact-ordering", () => {
     },
     SHELL_FLOW_TIMEOUT_MS
   );
+
+  it("loads a counted shared-board lane on mount only when the host opts in", () => {
+    const onCellNearEnd = vi.fn();
+    render(
+      <PagedBoard
+        empty
+        loadBoardLanePagesOnMount
+        onCellNearEnd={onCellNearEnd}
+      />,
+      { wrapper: PageUrlNavigation }
+    );
+
+    expect(onCellNearEnd).toHaveBeenCalledWith(
+      JSON.stringify([ARTIFACT_STATUS_ROOT.Todo, "owner-1"])
+    );
+  });
 });
+
+function PagedBoard({
+  empty = false,
+  loadBoardLanePagesOnMount = false,
+  onCellNearEnd,
+}: {
+  empty?: boolean;
+  loadBoardLanePagesOnMount?: boolean;
+  onCellNearEnd: (cellId: string) => void;
+}) {
+  const artifact = {
+    ...genericArtifacts[0]!,
+    id: "paged-document",
+    owner: "Pascoe Birchall",
+    ownerId: "owner-1",
+  };
+  const controller = useGenericArtifactListController({
+    artifacts: empty ? [] : [artifact],
+    defaultGroupBy: "status",
+    onOpenArtifact: vi.fn(),
+  });
+  return (
+    <GenericArtifactListView
+      controller={{
+        ...controller,
+        displayedArtifacts: empty ? [] : [artifact],
+        groupBy: "status",
+        groupedArtifacts: [
+          {
+            count: 3,
+            items: empty ? [] : [artifact],
+            key: ARTIFACT_STATUS_ROOT.Todo,
+            label: "Todo",
+            subgroups: [
+              {
+                count: 3,
+                items: empty ? [] : [artifact],
+                key: "owner-1",
+                label: "Pascoe Birchall",
+              },
+            ],
+          },
+        ],
+        layout: "board",
+        secondaryGroupBy: "owner",
+      }}
+      host={{ loadBoardLanePagesOnMount, onCellNearEnd }}
+    />
+  );
+}

@@ -1,40 +1,27 @@
 "use client";
 
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
-import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { Link } from "@repo/navigation/link";
 import { AlertCircleIcon, ArrowLeftIcon } from "lucide-react";
+import { ArtifactDetailLoading } from "../../shared/components/artifact-detail-shell/artifact-detail-loading";
 import { PageHeading } from "../../shared/components/page-heading";
 import type { BranchBackLabel } from "../lib/branch-back-href";
-
-/**
- * Presentational loading / not-found / provider-error states for
- * {@link BranchDetailPage}, extracted out of it (ISS-5008 review) so each one
- * is mountable on its own — the branch route's heading outline in those three
- * states is exactly what could not be asserted while they were module-private.
- * Mirrors the sibling `agent-session-detail-states` / `agent-detail-states`
- * split.
- */
+import { BRANCH_DETAIL_LOADING_LABEL } from "../lib/branches-list-loading-labels";
+import { BRANCH_ARTIFACT_ROUTE_CONFIG } from "./branch-artifact-routing";
 
 export function BranchDetailLoading() {
   return (
-    <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-        <PageHeading>{BRANCH_PAGE_HEADING}</PageHeading>
-        <Skeleton className="h-[520px] w-full" />
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <PageHeading>{BRANCH_PAGE_HEADING}</PageHeading>
+      <ArtifactDetailLoading
+        header={null}
+        label={BRANCH_DETAIL_LOADING_LABEL}
+        route={BRANCH_ARTIFACT_ROUTE_CONFIG}
+      />
     </div>
   );
 }
 
-/**
- * The route's page heading for every state that is not a loaded branch.
- *
- * The route sets `suppressPageHeading` because the loaded detail owns the
- * page's `<h1>` — but that heading sits below the loading and both error
- * early-returns, so those states shipped none (ISS-5008 review). This is the
- * same string the crumb falls back to when the branch name is not yet known.
- */
 const BRANCH_PAGE_HEADING = "Branch";
 
 export function BranchDetailNotFound({

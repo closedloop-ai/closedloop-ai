@@ -1,4 +1,4 @@
 {
-  "status": "seeded",
-  "stage": "base-seed"
+  "status": "skipped",
+  "reason": "Retired with Judges (PLN-2125); the data step deletes its rows; the table stays for AGENT prompts, which nothing writes since Loops were removed (ISS-12435)."
 }

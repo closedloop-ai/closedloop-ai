@@ -32,11 +32,6 @@ import {
 import { agentSessionKeys } from "../../../hooks/agent-session-keys";
 import { SessionShellActivity } from "../session-shell-activity";
 
-/**
- * The host's link builder, as the production host passes one. A Session has
- * ONE comments rail, in its Sessions panel, so the host ignores the address's
- * surface and names that tab for every thread.
- */
 const commentHref = ({ threadId }: ArtifactCommentAddress) =>
   `/sessions/${SESSION_ID}?tab=${ArtifactDetailTab.Sessions}&comment=${threadId}`;
 
@@ -60,7 +55,6 @@ vi.mock("@repo/app/users/hooks/use-users", () => ({
 vi.mock("@repo/app/projects/hooks/use-projects", () => ({
   useProjects: () => SETTLED_EMPTY_QUERY,
 }));
-// The activity row names a tag through the org-tag directory (ISS-12117).
 vi.mock("@repo/app/tags/hooks/use-tags", () => ({
   useTags: () => SETTLED_EMPTY_QUERY,
 }));
@@ -123,11 +117,6 @@ beforeEach(() => {
 });
 
 describe("SessionShellActivity", () => {
-  /**
-   * ISS-11004: the read API projects comments into this feed, so a comment
-   * item arrives like any other row and renders as the read-only pointer the
-   * V1 design calls for, linking to its thread.
-   */
   it("renders a comment item from the feed as a row linking to its thread", async () => {
     source.current = httpSource(
       vi.fn().mockResolvedValue({
@@ -366,11 +355,6 @@ describe("SessionShellActivity", () => {
   });
 });
 
-/**
- * The comment row's "View comment" link is a `@repo/navigation` Link, which
- * needs a navigation adapter; the activity rows beside it do not, which is why
- * only this case composes one around the suite's query wrapper.
- */
 function withNavigation(
   Wrapper: ({ children }: { children: ReactNode }) => ReactElement
 ) {

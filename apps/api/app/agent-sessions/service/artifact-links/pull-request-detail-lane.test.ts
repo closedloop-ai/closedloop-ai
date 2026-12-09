@@ -1,18 +1,3 @@
-/**
- * FEA-2732 / FEA-3917 — the `pull_request` artifact-ref lane
- * (`pull-request-details.ts`).
- *
- * NOTE ON THE SIBLING FILE: `pull-request-details.test.ts` sits next to the
- * module but never sends a `pull_request` ref — it exercises
- * `agentSessionsService` sync-conflict projection. That naming is why the module
- * measured 6% branch coverage despite appearing to have a co-located suite. This
- * file is the lane's actual coverage.
- *
- * Every case below asserts the OBSERVABLE write (which delegate was called, with
- * what data) rather than that the sync merely ran — the PRD-618 no-coverage-
- * farming rule.
- */
-
 import { LinkType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github";
@@ -27,6 +12,7 @@ import {
 } from "@repo/api/src/types/session-artifact-link";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { repositoryWithAvailableDefault } from "@/__tests__/support/agent-sessions/branch-ingest.test-harness";
+import { prLinkUpserts } from "@/__tests__/support/agent-sessions/pr-link-writes.test-helpers";
 import { buildSyncedSession } from "@/__tests__/support/agent-sessions/service.test-harness";
 import {
   PR_DETAIL_BRANCH_ARTIFACT_ID as BRANCH_ARTIFACT_ID,
@@ -41,8 +27,8 @@ import {
   resolveSessionPrDetailMap,
   sessionPullRequestDetailKey,
 } from "./pull-request-details";
+import { resolveSessionRepositoryIdentity } from "./repository-authority";
 import { SESSION_PR_LINK_SOURCE } from "./session-pr-link-source";
-import { resolveSessionRepositoryIdentity } from "./shared";
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
@@ -81,8 +67,6 @@ describe("pull_request artifact-ref lane", () => {
       additions: 10,
       githubId: null,
     });
-    // Anti-forgery: the URL is built from the trusted repo + number, never
-    // accepted from the producer.
     expect(created.data[0].htmlUrl).toBe("https://github.com/acme/web/pull/42");
   });
 
@@ -100,8 +84,8 @@ describe("pull_request artifact-ref lane", () => {
     });
 
     expect(m.prCreateMany).toHaveBeenCalledTimes(1);
-    expect(m.artifactLinkUpsert).toHaveBeenCalledTimes(1);
-    const upsert = m.artifactLinkUpsert.mock.calls[0]?.[0];
+    expect(prLinkUpserts(m.executeRaw)).toHaveLength(1);
+    const upsert = prLinkUpserts(m.executeRaw)[0];
     expect(upsert.create).toMatchObject({
       organizationId: "org-1",
       sourceId: "persisted-session-1",
@@ -174,8 +158,8 @@ describe("pull_request artifact-ref lane", () => {
     expect(m.prCreateMany).not.toHaveBeenCalled();
     expect(m.prUpdateMany).not.toHaveBeenCalled();
     expect(retryAggregateFromQueryRawCalls(m.queryRaw)).toBeUndefined();
-    expect(m.artifactLinkUpsert).toHaveBeenCalledTimes(1);
-    const upsert = m.artifactLinkUpsert.mock.calls[0]?.[0];
+    expect(prLinkUpserts(m.executeRaw)).toHaveLength(1);
+    const upsert = prLinkUpserts(m.executeRaw)[0];
     expect(upsert.create).toMatchObject({
       targetId: BRANCH_ARTIFACT_ID,
       metadata: {
@@ -210,7 +194,7 @@ describe("pull_request artifact-ref lane", () => {
       lastVerifiedAt: new Date(OBSERVED_AT),
     });
     expect(retryAggregateFromQueryRawCalls(m.queryRaw)).toBeUndefined();
-    expect(m.artifactLinkUpsert).not.toHaveBeenCalled();
+    expect(prLinkUpserts(m.executeRaw)).toHaveLength(0);
     expect(m.branchDetailUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -226,7 +210,7 @@ describe("pull_request artifact-ref lane", () => {
     ]);
 
     expect(m.prCreateMany).not.toHaveBeenCalled();
-    expect(m.artifactLinkUpsert).not.toHaveBeenCalled();
+    expect(prLinkUpserts(m.executeRaw)).toHaveLength(0);
     expect(retryAggregateFromQueryRawCalls(m.queryRaw)).toMatchObject({
       repositoryFullName: "acme/web",
       branchName: "feat/x",
@@ -270,27 +254,15 @@ describe("pull_request artifact-ref lane", () => {
   it("creates a factless ref's row without advancing either freshness clock", async () => {
     const m = installPrDetailIngestDb({});
 
-    // Every optional fact absent — the shape a `gh_pr_create` parse leaves when
-    // it recovered only the repo and number (ISS-8423).
     await syncPrDetailRefs([prRef()]);
 
     expect(m.prCreateMany).toHaveBeenCalledTimes(1);
     const created = m.prCreateMany.mock.calls[0][0].data[0];
-    // The row IS written — the assertion below is about the stamp, not about a
-    // write that never happened.
     expect(created.htmlUrl).toBe("https://github.com/acme/web/pull/42");
     expect(created).not.toHaveProperty("lastVerifiedAt");
-    // Nor the reconciler's retry clock: an ingest that learned nothing must not
-    // push the row out of the reconciler's window.
     expect(created).not.toHaveProperty("lastRefreshAttemptAt");
   });
 
-  // ISS-8423 (whitlockk review): `state` and `isDraft` ARE observations, so they
-  // still earn the verification stamp — but their columns are NOT NULL with
-  // defaults, so the reconciler's stub arm cannot see that they were observed
-  // and keeps selecting the row. A producer that moved that arm's clock would
-  // therefore push the row out of the retry window on every sync and it would
-  // never drain. Both shapes share the factless row's retry-clock treatment.
   it("stamps verification but not the retry clock for a state-only ref", async () => {
     const m = installPrDetailIngestDb({});
 
@@ -311,14 +283,6 @@ describe("pull_request artifact-ref lane", () => {
     expect(created).not.toHaveProperty("lastRefreshAttemptAt");
   });
 
-  // ISS-8175 joining the same gate. A base ref read out of gh's create output IS
-  // an observation, so it earns verification — but it is classified NOT fetchable
-  // (`desktop-pull-request-facts.ts`) even though `base_ref_name` is nullable and
-  // a provider fetch does fill it, because a row holding only a base still has no
-  // title, no LOC and none of the `head_repository_default_branch_*` columns
-  // cloud branch eligibility needs. It is as much a stub as the two above, so the
-  // reconciler must keep selecting it and this lane must not move its clock.
-  // Mapping `baseRefName` to its column instead reverses BOTH assertions here.
   it("stamps verification but not the retry clock for a baseRef-only ref", async () => {
     const m = installPrDetailIngestDb({});
 
@@ -330,9 +294,6 @@ describe("pull_request artifact-ref lane", () => {
     expect(created).not.toHaveProperty("lastRefreshAttemptAt");
   });
 
-  // The other side of the same gate: a fact a fetch could have filled leaves
-  // nothing for the reconciler to do, so it DOES own the retry clock. Rules out
-  // a fix that simply stops stamping.
   it("stamps both clocks when the ref carried a fetchable fact", async () => {
     const m = installPrDetailIngestDb({});
 
@@ -360,16 +321,12 @@ describe("pull_request artifact-ref lane", () => {
 
     await syncPrDetailRefs([prRef()]);
 
-    // The facts update, not the isCurrent demote (whose `where` is keyed on
-    // branchArtifactId + isCurrent).
     const factsUpdate = m.prUpdateMany.mock.calls
       .map((call) => call[0])
       .find((args) => args.where?.id === "pr-desktop-1");
     expect(factsUpdate).toBeDefined();
     expect(factsUpdate.data).not.toHaveProperty("lastVerifiedAt");
     expect(factsUpdate.data).not.toHaveProperty("lastRefreshAttemptAt");
-    // The write still lands — the omissions above are about the two clocks, not
-    // about a write that never happened.
     expect(factsUpdate.data.htmlUrl).toBe(
       "https://github.com/acme/web/pull/42"
     );
@@ -392,7 +349,6 @@ describe("pull_request artifact-ref lane", () => {
         },
       })
     );
-    // The lifecycle advance must never downgrade a MERGED branch.
     expect(m.artifactUpdateMany).toHaveBeenCalled();
     const advance = m.artifactUpdateMany.mock.calls.at(-1)?.[0];
     expect(advance.where).toMatchObject({
@@ -428,15 +384,11 @@ describe("pull_request artifact-ref lane", () => {
     ]);
 
     expect(m.prCreateMany).not.toHaveBeenCalled();
-    // Exactly one write — the gap-fill. No `isCurrent` write, because an
-    // App-owned row means the desktop never takes the pointer.
     expect(m.prUpdateMany).toHaveBeenCalledTimes(1);
     const gap = m.prUpdateMany.mock.calls[0][0].data;
-    // Only the NULL columns are filled; the App-owned title is untouched.
     expect(gap).not.toHaveProperty("title");
     expect(gap).toMatchObject({ additions: 7 });
     expect(gap.htmlUrl).toBe("https://github.com/acme/web/pull/42");
-    // Never lifecycle: an App-owned row means the desktop does not own the row.
     expect(m.branchDetailUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -485,8 +437,6 @@ describe("pull_request artifact-ref lane", () => {
       prRef({ title: "Desktop title", state: GitHubPRState.Open }),
     ]);
 
-    // Found, so no colliding create — and not mutated, despite title being a
-    // fillable gap on a non-App row.
     expect(m.prCreateMany).not.toHaveBeenCalled();
     expect(m.prUpdateMany).not.toHaveBeenCalled();
     expect(m.branchDetailUpdateMany).not.toHaveBeenCalled();
@@ -542,9 +492,6 @@ describe("pull_request artifact-ref lane", () => {
       prRef({ title: "New", state: GitHubPRState.Open }),
     ]);
 
-    // Two distinct writes: the facts apply, then `isCurrent` when the branch
-    // pointer moves to this row. Assert the facts write specifically rather
-    // than a call count that would pass if either write disappeared.
     const factsWrite = m.prUpdateMany.mock.calls.find(
       (c) => c[0]?.where?.id === "pr-own" && "title" in (c[0]?.data ?? {})
     );
@@ -584,8 +531,6 @@ describe("pull_request artifact-ref lane", () => {
       prRef({ prNumber: 42, state: GitHubPRState.Open }),
     ]);
 
-    // The new PR row is created, but the branch pointer stays with the App PR
-    // and no lifecycle advance happens.
     expect(m.prCreateMany).toHaveBeenCalledTimes(1);
     expect(m.branchDetailUpdateMany).not.toHaveBeenCalled();
     expect(m.artifactUpdateMany).not.toHaveBeenCalled();
@@ -600,8 +545,6 @@ describe("pull_request artifact-ref lane", () => {
         branchName: "feat/x",
         title: "First",
       }),
-      // Later observation, but it lost the branch name — identity is stable, so
-      // the winner's facts must be kept AND the branch name carried across.
       prRef({
         observedAt: "2026-05-20T20:00:00.000Z",
         branchName: undefined,
@@ -624,7 +567,6 @@ describe("pull_request artifact-ref lane", () => {
 
     expect(m.prCreateMany).not.toHaveBeenCalled();
     expect(m.prUpdateMany).not.toHaveBeenCalled();
-    // The deferral is recorded on the session detail for a later sync.
     const persisted = m.sessionDetailUpdate.mock.calls
       .map((c) => c[0]?.data?.metadata)
       .filter(Boolean);
@@ -719,8 +661,6 @@ describe("pull_request artifact-ref lane", () => {
           fetchMechanism: GitHubFetchMechanism.DesktopSync,
           isCurrent: true,
         },
-        // A current row on ANOTHER branch: the demote is branch-scoped, so
-        // dropping `branchArtifactId` from its `where` must fail here.
         {
           id: "pr-other-branch-current",
           branchArtifactId: "branch-artifact-OTHER",
@@ -735,8 +675,6 @@ describe("pull_request artifact-ref lane", () => {
 
     await syncPrDetailRefs([prRef({ state: GitHubPRState.Open })]);
 
-    // isCurrent is mutually exclusive per branch artifact: the incoming PR is
-    // current and the superseded one is not. Deleting the demote leaves two.
     const currentOnBranch = m.rows.filter(
       (r) => r.branchArtifactId === BRANCH_ARTIFACT_ID && r.isCurrent === true
     );
@@ -761,15 +699,11 @@ describe("pull_request artifact-ref lane", () => {
     const second = m.rows.find((r) => r.number === 2);
     expect(first?.id).toBeDefined();
     expect(second?.id).toBeDefined();
-    // The second PR's pointer read saw the FIRST PR — the desktop-owned-handover
-    // branch, reachable only because the pointer written moments earlier in this
-    // same sync is visible to the re-read.
     expect(m.prFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: first?.id, organizationId: "org-1" },
       })
     );
-    // Handover: the desktop-owned current PR is demoted and the pointer moves.
     expect(first?.isCurrent).toBe(false);
     expect(second?.isCurrent).toBe(true);
     expect(m.branchPointers.get(BRANCH_ARTIFACT_ID)).toBe(second?.id);
@@ -804,10 +738,6 @@ describe("pull_request artifact-ref lane", () => {
 
     expect(m.prUpdateMany).toHaveBeenCalledTimes(1);
     const gap = m.prUpdateMany.mock.calls[0][0].data;
-    // On an App-owned row a NULL lifecycle timestamp is the authoritative
-    // "not merged, not closed" answer. Adding these two to the gap-fill list
-    // would mark the PR merged at a time GitHub never confirmed — the rail
-    // would show a merged dot while the badge still read Open.
     expect(gap).not.toHaveProperty("mergedAt");
     expect(gap).not.toHaveProperty("closedAt");
     expect(m.rows.find((r) => r.id === "pr-app-lifecycle")).not.toHaveProperty(
@@ -816,11 +746,8 @@ describe("pull_request artifact-ref lane", () => {
     expect(m.rows.find((r) => r.id === "pr-app-lifecycle")).not.toHaveProperty(
       "closedAt"
     );
-    // The columns that ARE gap-fillable still fill — this is an omission of two
-    // specific fields, not a refusal to gap-fill a lifecycle-carrying ref.
     expect(gap).toMatchObject({ title: "Desktop title", additions: 7 });
     expect(gap.htmlUrl).toBe("https://github.com/acme/web/pull/42");
-    // Webhook-wins throughout: no pointer move, no branch lifecycle advance.
     expect(m.branchDetailUpdateMany).not.toHaveBeenCalled();
     expect(m.artifactUpdateMany).not.toHaveBeenCalled();
   });
@@ -920,17 +847,12 @@ describe("resolved PullRequestDetail map (ISS-6450)", () => {
     const resolved = await persistSessionPullRequestDetails(
       tx as never,
       "org-1",
-      null,
       "session-artifact-1",
       [prRef()],
       repositoryAuthority,
       { shouldUpdatePullRequestLinks: true }
     );
 
-    // Leave-attached (FEA-3917 OQ1): the row keeps its own branch. Handing the
-    // monitored-activity lane `BRANCH_ARTIFACT_ID` here would attribute the atom
-    // to a branch that does not own the PR, which `validateOwnership` rejects —
-    // rolling back every retry of the session.
     expect(
       resolved.details.get(sessionPullRequestDetailKey("acme/web", 42))
     ).toStrictEqual({

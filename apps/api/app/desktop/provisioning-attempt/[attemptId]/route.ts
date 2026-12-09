@@ -8,10 +8,6 @@ import {
 } from "@/lib/route-utils";
 import { desktopOnboardingAttemptsService } from "../../onboarding-attempt/service";
 
-/**
- * GET /desktop/provisioning-attempt/:attemptId
- * Returns the authenticated user's installer provisioning status.
- */
 export const GET = withAnyAuth<
   DesktopProvisioningAttemptStatusResponse,
   "/desktop/provisioning-attempt/[attemptId]"

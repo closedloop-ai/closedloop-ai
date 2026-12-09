@@ -58,11 +58,6 @@ function arrangeSignedIn() {
   mocks.resolveSessionUser.mockResolvedValue(signedInSession());
 }
 
-/**
- * ISS-6343. Each row drives ONE rejection branch of the production handler and
- * pins the reason it reports. The reason/stage/cause strings are written here
- * independently of the route so a swapped or dropped constant reddens a row.
- */
 const rejectionBranches = [
   {
     name: "session resolution faults",
@@ -72,8 +67,6 @@ const rejectionBranches = [
     request: () => attemptRequest({ webAppOrigin: TRUSTED_APP_ORIGIN }),
     status: 503,
     retryable: true,
-    // `cause` is what keeps this apart from the persistence failure below: both
-    // must report the same wire code, but they are not the same incident.
     fields: {
       reason: "ONBOARDING_ATTEMPT_PERSIST_FAILED",
       stage: "onboarding_attempt",
@@ -93,8 +86,6 @@ const rejectionBranches = [
   {
     name: "the body is not valid JSON",
     arrange: arrangeSignedIn,
-    // A literal malformed payload, so `request.json()` throws. Without its own
-    // row this branch degrades from a 400 to an unhandled 500 undetected.
     request: () => rawAttemptRequest("{not json"),
     status: 400,
     retryable: false,
@@ -119,7 +110,6 @@ const rejectionBranches = [
   {
     name: "request Origin does not match webAppOrigin",
     arrange: arrangeSignedIn,
-    // Both origins are allowlisted, so this isolates the mismatch branch.
     request: () =>
       attemptRequest({ webAppOrigin: TRUSTED_APP_ORIGIN }, TRUSTED_WEB_ORIGIN),
     status: 403,
@@ -154,8 +144,6 @@ describe("POST /desktop/onboarding-attempt rejection telemetry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     stubTrustedOriginEnv();
-    // Two rows share one throttle key — same stage, reason and org — so
-    // without this the second is suppressed and reports nothing.
     desktopConnectRejectionThrottle.clear();
   });
 
@@ -170,8 +158,6 @@ describe("POST /desktop/onboarding-attempt rejection telemetry", () => {
 
       const response = await POST(request());
 
-      // Pins that the intended branch ran, and that the reason the counter
-      // reports is the same string the caller receives as `code`.
       expect(response.status).toBe(status);
       await expect(response.json()).resolves.toEqual({
         code: fields.reason,

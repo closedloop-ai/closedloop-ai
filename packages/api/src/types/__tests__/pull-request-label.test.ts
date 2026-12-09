@@ -34,8 +34,6 @@ describe("tagToPullRequestLabel", () => {
   });
 
   it("does not leak an Object.prototype member as the label colour", () => {
-    // A plain-object lookup would return `Object` / a function here, typed as
-    // string, and push it into the GitHub label payload.
     for (const inherited of ["constructor", "toString", "__proto__"]) {
       expect(
         tagToPullRequestLabel({ name: "legacy", color: inherited })?.color
@@ -76,9 +74,6 @@ describe("mapTagsToPullRequestLabels", () => {
     expect(mapping.droppedTagNames).toEqual([]);
   });
 
-  // ISS-4762: the batch size used to BE the cap, so an artifact with more tags
-  // than one provider write could carry lost the excess. Everything up to the
-  // ceiling must survive, batching or not.
   it("keeps every tag past the provider batch size", () => {
     const count = PullRequestLabelLimit.ApplyBatchSize + 1;
     const tags = Array.from({ length: count }, (_unused, index) => ({
@@ -90,14 +85,11 @@ describe("mapTagsToPullRequestLabels", () => {
 
     expect(mapping.labels).toHaveLength(count);
     expect(mapping.droppedTagNames).toEqual([]);
-    // The tag that used to be silently discarded is present.
     expect(mapping.labels.at(-1)?.name).toBe(
       `tag-${String(count - 1).padStart(3, "0")}`
     );
   });
 
-  // ISS-4762: past the absolute ceiling the excess must be REPORTED, not
-  // silently truncated into a result the caller reads as complete.
   it("reports the tags the ceiling refuses instead of dropping them silently", () => {
     const overflow = 3;
     const count = PullRequestLabelLimit.MaxLabelsPerPullRequest + overflow;
@@ -112,9 +104,6 @@ describe("mapTagsToPullRequestLabels", () => {
       PullRequestLabelLimit.MaxLabelsPerPullRequest
     );
     expect(mapping.droppedTagNames).toHaveLength(overflow);
-    // Deterministic: the first N of the caller's order win, and the named
-    // remainder is exactly the tail — so the same artifact never yields a
-    // different label set between passes.
     expect(mapping.droppedTagNames).toEqual(
       tags
         .slice(PullRequestLabelLimit.MaxLabelsPerPullRequest)
@@ -122,8 +111,6 @@ describe("mapTagsToPullRequestLabels", () => {
     );
   });
 
-  // ISS-4764: an unusable tag name is skipped rather than failing the pass, but
-  // the skip is COUNTED so it is distinguishable from "there were no tags".
   it("counts the tags whose names were unusable", () => {
     const mapping = mapTagsToPullRequestLabels([
       { name: "infra", color: TagColor.Blue },
@@ -184,9 +171,6 @@ describe("parsePullRequestLabelSpecList", () => {
     ]);
   });
 
-  // ISS-4764: skipping stays fail-open, but a SILENT skip made a payload whose
-  // every element was malformed indistinguishable from one that asked for no
-  // labels at all — so the caller had nothing to route to its monitor.
   it("counts the elements it skipped", () => {
     const mapping = parsePullRequestLabelSpecList([
       { name: "infra", color: TAG_COLOR_LABEL_HEX[TagColor.Blue] },
@@ -206,9 +190,6 @@ describe("parsePullRequestLabelSpecList", () => {
     expect(mapping.rejectedCount).toBe(0);
   });
 
-  // ISS-4762: the previous whole-array `.max()` validator rejected an
-  // over-ceiling payload outright, which turned "too many labels" into "no
-  // labels at all". Clamp and report instead.
   it("clamps an over-ceiling payload instead of rejecting all of it", () => {
     const overflow = 2;
     const payload = Array.from(

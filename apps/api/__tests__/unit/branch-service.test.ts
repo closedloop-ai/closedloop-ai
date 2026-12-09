@@ -17,13 +17,10 @@ import {
 import { branchUpsert } from "@/__tests__/support/branches/branch-upsert-result.test-fixtures";
 import { mockWithDbTx } from "../utils/db-helpers";
 
-// ISS-12552: writing a source link derives implementation evidence, a store
-// this suite does not exercise.
 vi.mock(
   "@/app/agent-sessions/service/attribution/derive-implementation-evidence",
   () => ({ deriveImplementationEvidence: vi.fn() })
 );
-// The generated enums are real; only the database access is replaced.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
@@ -52,7 +49,6 @@ describe("branchService.upsertBranchArtifact", () => {
   });
 
   it("creates an unparented BRANCH artifact when projectId is null (FEA-1749)", async () => {
-    // PRD-510 D2 identity excludes projectId, allowing projectless Desktop Sessions (FR8/FR12).
     const created = {
       id: "branch-artifact-1",
       branch: { artifactId: "branch-artifact-1" },

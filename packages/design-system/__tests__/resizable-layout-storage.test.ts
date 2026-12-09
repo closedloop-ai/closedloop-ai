@@ -6,16 +6,6 @@ import {
 } from "@closedloop-ai/design-system/components/ui/resizable-layout-storage";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * react-resizable-panels@3 → @4. v3 stored a group's layout as a POSITIONAL
- * array of percentages under `react-resizable-panels:<autoSaveId>`; v4 stores a
- * map of panel id to flexGrow. v4's own reader for the old shape recovers panel
- * ids by splitting the stored panel key on ",", which only works when every v3
- * panel carried an explicit `id` — the document editor's did not, so without
- * this migration every saved editor split silently resets on the first load
- * after the upgrade.
- */
-
 const AUTO_SAVE_ID = "document-editor";
 const PANEL_IDS = ["document-editor-body", "document-editor-chat"] as const;
 const LEGACY_KEY = legacyLayoutStorageKey(AUTO_SAVE_ID);

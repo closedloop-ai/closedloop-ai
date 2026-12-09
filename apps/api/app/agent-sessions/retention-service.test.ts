@@ -53,9 +53,6 @@ describe("retentionCutoff", () => {
 });
 
 describe("expiredSessionWhere", () => {
-  // ISS-6463 made `lastActivityAt` NOT NULL, so the disjunction this used to
-  // assert — an activity test OR a `sessionStartedAt` fallback for a null
-  // activity timestamp — is one comparison on the single anchor column.
   it("scopes to DESKTOP_SYNC and expires on lastActivityAt alone", () => {
     const cutoff = new Date("2026-06-01T00:00:00.000Z");
     expect(expiredSessionWhere(cutoff)).toEqual({
@@ -88,9 +85,6 @@ describe("purgeExpiredSessionsBatch", () => {
   it("purges the expiring sessions' transcript rows after the artifacts and returns their storage keys", async () => {
     const db = {
       sessionDetail: {
-        // ISS-10164 (review): the candidate SELECT, then the survivors probe the
-        // guarded delete added. No survivors here — both rows were still expired
-        // at delete time, so both are reclaimed.
         findMany: vi
           .fn()
           .mockResolvedValueOnce([
@@ -108,12 +102,13 @@ describe("purgeExpiredSessionsBatch", () => {
           .mockResolvedValue([]),
       },
       sessionTranscript: {
-        findMany: vi.fn().mockResolvedValue([
-          { objectStorageKey: "transcripts/a1/main" },
-          { objectStorageKey: "transcripts/a2/main" },
-          // Empty keys (never-uploaded rows) are filtered out.
-          { objectStorageKey: "" },
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            { objectStorageKey: "transcripts/a1/main" },
+            { objectStorageKey: "transcripts/a2/main" },
+            { objectStorageKey: "" },
+          ]),
         deleteMany: vi.fn().mockResolvedValue({ count: 3 }),
       },
       artifact: { deleteMany: vi.fn().mockResolvedValue({ count: 2 }) },
@@ -131,20 +126,9 @@ describe("purgeExpiredSessionsBatch", () => {
         computeTargetId: true,
         externalSessionId: true,
       },
-      // ISS-10164: the page is ordered oldest-expired first and terminated by
-      // the primary key, so tied `lastActivityAt` rows cannot be re-served or
-      // skipped between batches.
       orderBy: [{ lastActivityAt: "asc" }, { artifactId: "asc" }],
       take: 10,
     });
-    // Transcripts are matched by session identity (computeTargetId,
-    // externalSessionId), not the nullable sessionDetailId FK, so rows uploaded
-    // before the metadata lane resolved their link are still reclaimed.
-    // ISS-8200: `externalSessionId` here came OUT of `SessionDetail`, so the
-    // transcript match is over every key that identity could be stored under —
-    // a pre-ISS-8125 transcript row still holds the RAW value while its session
-    // was re-keyed by ISS-8069. An id inside the byte budget yields exactly one
-    // candidate, so the predicate is unchanged for ordinary traffic.
     const identityWhere = {
       OR: [
         { computeTargetId: "ct1", externalSessionId: { in: ["s1"] } },
@@ -158,33 +142,17 @@ describe("purgeExpiredSessionsBatch", () => {
     expect(db.sessionTranscript.deleteMany).toHaveBeenCalledWith({
       where: identityWhere,
     });
-    // ISS-10164 (review, whitlockk): the delete REPEATS the expiry predicate, so a
-    // session that refreshed after the SELECT is spared rather than cascaded on
-    // a captured id.
     expect(db.artifact.deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ["a1", "a2"] }, session: expiredSessionWhere(cutoff) },
     });
-    // Transcript rows are removed AFTER the artifacts now, and this inverted
-    // assertion is a deliberate behaviour change, not a relaxed one. The prior
-    // order's stated reason — "while their SetNull FK still points at the
-    // SessionDetail rows" — does not hold: the lookup is the identity tuple
-    // `(computeTargetId, externalSessionId)`, which the cascade never touches,
-    // and `sessionDetailId` is explicitly NOT the key. Deleting first meant a
-    // spared session lost its archive metadata anyway, leaving S3 objects nobody
-    // could name. Reclaiming after the delete is what makes "only the rows that
-    // actually went away" knowable.
     expect(db.artifact.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
       db.sessionTranscript.deleteMany.mock.invocationCallOrder[0]
     );
   });
 
   it("reclaims transcript rows whose sessionDetailId was never linked (matched by identity)", async () => {
-    // A transcript uploaded before metadata resolution keeps sessionDetailId
-    // null; matching by identity still finds and purges it. The mock echoes the
-    // identity where back so we prove the sweep never falls back to the FK.
     const db = {
       sessionDetail: {
-        // Candidate SELECT, then the survivors probe the guarded delete added.
         findMany: vi
           .fn()
           .mockResolvedValueOnce([
@@ -206,11 +174,6 @@ describe("purgeExpiredSessionsBatch", () => {
     };
     const result = await purgeExpiredSessionsBatch(db as never, cutoff, 10);
     expect(result.transcriptKeys).toEqual(["transcripts/a1/main"]);
-    // ISS-8200: `externalSessionId` here came OUT of `SessionDetail`, so the
-    // transcript match is over every key that identity could be stored under —
-    // a pre-ISS-8125 transcript row still holds the RAW value while its session
-    // was re-keyed by ISS-8069. An id inside the byte budget yields exactly one
-    // candidate, so the predicate is unchanged for ordinary traffic.
     const identityWhere = {
       OR: [{ computeTargetId: "ct1", externalSessionId: { in: ["s1"] } }],
     };
@@ -223,11 +186,6 @@ describe("purgeExpiredSessionsBatch", () => {
     });
   });
 
-  // ISS-10164 (review, whitlockk): the race this guard closes. A session that takes
-  // a fresh sync between the SELECT and the DELETE is no longer expired, so the
-  // delete must leave it — and its transcripts, and the S3 archives behind them
-  // — alone. Modelled by the survivors probe returning that row: it still has a
-  // `SessionDetail`, which is exactly what "the cascade did not take it" means.
   it("spares a session that refreshed after the SELECT and keeps its transcripts", async () => {
     const db = {
       sessionDetail: {
@@ -258,20 +216,12 @@ describe("purgeExpiredSessionsBatch", () => {
 
     const result = await purgeExpiredSessionsBatch(db as never, cutoff, 10);
 
-    // The delete repeats the expiry predicate instead of trusting captured ids.
     expect(db.artifact.deleteMany).toHaveBeenCalledWith({
       where: {
         id: { in: ["refreshed", "stale"] },
         session: expiredSessionWhere(cutoff),
       },
     });
-    // Only the row that actually went away is reclaimed. Asserting the returned
-    // key list alone would stay green while the spared session's archive rows
-    // were deleted underneath it, so the WHERE is what this pins.
-    // ISS-8200: `externalSessionId` here came OUT of `SessionDetail`, so the
-    // match offers the stored key plus the key a pre-ISS-8125 raw transcript
-    // row would hold — the same candidate-set shape the sibling cases above
-    // assert, now narrowed to the sessions the guarded delete actually removed.
     const vanishedOnly = {
       OR: [{ computeTargetId: "ct2", externalSessionId: { in: ["s2"] } }],
     };
@@ -349,7 +299,6 @@ describe("sessionRetentionService", () => {
         deleteMany: vi.fn(),
       },
       sessionDetail: {
-        // Candidate SELECT, then the survivors probe the guarded delete added.
         findMany: vi
           .fn()
           .mockResolvedValueOnce([
@@ -397,7 +346,6 @@ describe("sessionRetentionService", () => {
         deleteMany: vi.fn(),
       },
       sessionDetail: {
-        // Candidate SELECT, then the survivors probe the guarded delete added.
         findMany: vi
           .fn()
           .mockResolvedValueOnce([
@@ -426,8 +374,6 @@ describe("sessionRetentionService", () => {
     try {
       const result = await sessionRetentionService.runRetentionSweep(now, 365);
 
-      // Best-effort: the row delete already committed, so the S3 failure is
-      // logged, not surfaced as a sweep error.
       expect(result.exitCode).toBe(0);
       expect(result.deleted).toBe(1);
       expect(mocks.deleteTranscriptObjects).toHaveBeenCalledTimes(1);

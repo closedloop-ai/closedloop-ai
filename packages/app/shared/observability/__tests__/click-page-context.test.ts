@@ -20,13 +20,13 @@ describe("click page attribution", () => {
     ["/loops/monitoring/sessions/private-session", Page.SessionDetail],
     ["/settings?panel=account", Page.Settings],
     ["/insights/lost-work", Page.LostWork],
+    ["/insights/token-capitalization", Page.TokenCapitalization],
   ])("maps %s consistently without including identifiers", (path, expected) => {
     expect(pageNameForProductPath(path)).toBe(expected);
     expect(pageNameForWebPath(`/private-org${path}`)).toBe(expected);
   });
   it.each([
     ["/", Page.Landing],
-    ["/onboarding", Page.Onboarding],
     ["/sign-in/callback", Page.SignIn],
     ["/sign-up", Page.SignUp],
     ["/private-org/not-a-real-page", Page.NotFound],

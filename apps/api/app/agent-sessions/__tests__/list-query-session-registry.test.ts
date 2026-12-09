@@ -1,14 +1,3 @@
-/**
- * ISS-9476 — the Sessions field registry in `@repo/api` against the schema it
- * describes. `packages/api` cannot import `apps/api`, so the registry writes
- * the param names and sort columns out, and this file is where they are held
- * equal to `AgentSessionListQuery` and `AGENT_SESSION_SORT_COLUMNS`.
- *
- * The two literal `Record`s below are the compile-time half: a new sort column
- * or a new list param fails `tsc` for this file until the registry, or the
- * non-field list, accounts for it. The runtime half checks the registry itself
- * claims what these Records say.
- */
 import { resolveListQueryCapability } from "@repo/api/src/types/list-query-capability";
 import {
   LIST_QUERY_EXPRESSION_PARAM,
@@ -45,8 +34,6 @@ type Equal<A, B> =
     ? true
     : false;
 
-// Every non-field param is a real list param, and the registry's legacy param
-// union is exactly the rest of them.
 const nonFieldParamsExist: Equal<
   Extract<SessionListNonFieldParam, AgentSessionListParam>,
   SessionListNonFieldParam
@@ -123,8 +110,6 @@ describe("Sessions list query field registry", () => {
         ...Object.keys(SESSION_LIST_NON_FIELD_PARAMS),
       ].sort()
     ).toEqual(
-      // ISS-9477: the expression's own carrier is neither a field's legacy
-      // param nor a non-field legacy param — it is the expression.
       AGENT_SESSION_LIST_QUERY_PARAM_NAMES.filter(
         (name) => name !== LIST_QUERY_EXPRESSION_PARAM
       ).sort()
@@ -146,7 +131,6 @@ describe("Sessions list query field registry", () => {
   });
 });
 
-/** Includes the nil and max UUIDs and one of each wrong version/variant nibble. */
 const UUID_SAMPLES = [
   "01a07463-31f5-773e-9fa9-bd1dbdac9f1b",
   "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F9",
@@ -159,7 +143,6 @@ const UUID_SAMPLES = [
   "not-a-uuid",
 ] as const;
 
-/** Parsable and unparsable, plus the Postgres floor and the instant below it. */
 const TIMESTAMP_SAMPLES = [
   "2026-09-24",
   "2026-09-24T10:00:00.000Z",
@@ -171,7 +154,6 @@ const TIMESTAMP_SAMPLES = [
   "-004713-12-31T23:59:59.999Z",
 ] as const;
 
-/** Text the free-text facets read, padded text, blanks, and a number. */
 const TEXT_SAMPLES = [
   "closedloop-ai/closedloop-ai",
   " padded ",

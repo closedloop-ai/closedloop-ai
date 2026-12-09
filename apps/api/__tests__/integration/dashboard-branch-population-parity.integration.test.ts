@@ -18,6 +18,7 @@ import { keys } from "@repo/database/keys";
 import { UNCOMPUTED_SESSION_LAST_ACTIVITY_MS } from "@repo/lib/branches/branch-last-active";
 import { afterEach, describe, expect, it } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -25,20 +26,6 @@ import {
 } from "@/__tests__/utils/db-helpers";
 import { branchReadService } from "@/app/branches/branch-read-service";
 import { insightsService } from "@/app/insights/service";
-
-/**
- * ISS-11915 (operator ruling, Marisol Ashgrove 2026-10-08): "the Dashboard for 7
- * days has the same # of branches as the branches listing page for 7 days."
- *
- * One seeded org, read through the production entry points of both surfaces:
- * the Branches list (`branchReadService.listBranches`, legacy and server page
- * modes) over the window the list sends for the range, and the Dashboard
- * (`insightsService.getDelivery`) for the matching period. The corpus holds
- * every case the two used to disagree on: a Last-active tie, a branch with no
- * computed activity, a future Last active, a session-only branch on each side
- * of the window, a branch whose only activity is outside the window, and a
- * branch the list's Product eligibility excludes.
- */
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -52,17 +39,12 @@ const DAY = 24 * HOUR;
 
 type SeedBranch = {
   branchName: string;
-  /** Offset from NOW of the branch's one activity atom; omitted = no atom. */
   atomOffsetMs?: number;
-  /** Linked Session last activity; `null` = the uncomputed epoch default. */
   sessionLastActivityOffsetMs?: number | null;
-  /** No Wrote session link, so the list's Product eligibility excludes it. */
   unlinked?: boolean;
 };
 
 const SEED: SeedBranch[] = [
-  // A tie on the same atom instant. Each also links a session NEWER than the
-  // atom, which the shared definition must ignore while an atom exists.
   { branchName: "tie-a", atomOffsetMs: -DAY, sessionLastActivityOffsetMs: 0 },
   { branchName: "tie-b", atomOffsetMs: -DAY, sessionLastActivityOffsetMs: 0 },
   { branchName: "stale", atomOffsetMs: -20 * DAY },
@@ -73,7 +55,6 @@ const SEED: SeedBranch[] = [
   { branchName: "unlinked", atomOffsetMs: -DAY, unlinked: true },
 ];
 
-/** The list's 7-day population: in-window, tied, unknown and future rows. */
 const WEEK_POPULATION = [
   "future",
   "no-activity",
@@ -81,7 +62,6 @@ const WEEK_POPULATION = [
   "tie-a",
   "tie-b",
 ];
-/** Every Product-eligible branch: `unlinked` never reaches either surface. */
 const ALL_TIME_POPULATION = [
   ...WEEK_POPULATION,
   "session-only-stale",
@@ -113,6 +93,7 @@ describeIfDb(
               : {}),
             ...(window.endDate ? { endDate: new Date(window.endDate) } : {}),
           };
+          await drainUntilQuiescent();
           const legacy = await branchReadService.listBranches(organizationId, {
             limit: 50,
             offset: 0,
@@ -145,6 +126,7 @@ describeIfDb(
         const now = new Date();
         await seedCorpus(organizationId, now);
 
+        await drainUntilQuiescent();
         const list = await branchReadService.listBranches(organizationId, {
           limit: 50,
           offset: 0,
@@ -156,12 +138,10 @@ describeIfDb(
         expect(lastActive.get("session-only")).toBe(
           new Date(now.getTime() - 2 * DAY).toISOString()
         );
-        // The atom wins over a newer linked session, and the tie stays a tie.
         expect(lastActive.get("tie-a")).toBe(
           new Date(now.getTime() - DAY).toISOString()
         );
         expect(lastActive.get("tie-b")).toBe(lastActive.get("tie-a"));
-        // The uncomputed epoch default is no activity at all.
         expect(lastActive.get("no-activity")).toBe("");
       });
     });
@@ -212,8 +192,6 @@ async function seedBranch(
       },
       select: { id: true },
     });
-    // `branch_detail.last_activity_at` stays NULL: the Dashboard used to window
-    // on it (falling back to the artifact's creation time), the list never did.
     await db.branchDetail.create({
       data: {
         artifactId: artifact.id,

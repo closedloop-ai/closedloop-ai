@@ -36,7 +36,6 @@ it("does not send a receipt until the production handler stdout completion callb
         },
       }),
   };
-  // Execute the real script, holding only its stdout completion boundary.
   runInNewContext(
     readFileSync(
       path.resolve("resources/hooks/session-mesh-hook-handler.js"),

@@ -1,42 +1,7 @@
-/**
- * @file rehearsal-verify-checks.ts
- * @description ISS-5104 (widened by ISS-5466 and ISS-9284) — pure decision logic for Phase B
- * of the DATA_REVISION rebuild rehearsal (`rehearsal-verify.ts`): manifest
- * validation and the violation checks over the post-rebuild store state. Kept
- * free of DB/collector imports so `test/rehearsal-verify-checks.test.ts` can
- * cover every branch without a store.
- *
- * The manifest is written by `rehearsal-build-store.ts` running in the
- * merge-base worktree, so the schema is tolerant of what it cannot predict —
- * unknown extra fields pass through, and only the fields the checks consume are
- * validated. It is NOT tolerant of a field going missing: the workflow copies
- * the PR's own builder in before running it, so every field this file requires
- * is written by code that knows about it, and an absent one means the wiring
- * broke rather than that a producer is old.
- *
- * ISS-9284: this module is the READ side of the per-view manifest, and it is
- * where the tie to the canonical {@link ProjectionTarget} lives. The builder
- * cannot import that module (it runs in a merge-base worktree that may predate
- * it), so the guard is here: the count schema is a keys-covered `Record` over
- * every target, and every check iterates the target list rather than naming two
- * hand-picked counters.
- */
 import { z } from "zod";
 import { ProjectionTarget } from "../src/main/database/derived-projection-revision.js";
 import type { SessionIdentity } from "../src/main/database/session-owner-identity.js";
 
-/**
- * ISS-9284: the per-view count shape, built from the canonical
- * {@link ProjectionTarget} under a COMPILE-TIME KEYS-COVERED GUARD.
- *
- * The `Record<ProjectionTarget, …>` annotation is the load-bearing part: a
- * fifth view added to `derived-projection-revision.ts` makes this object an
- * incomplete Record and fails `tsc`, so a view cannot be declared destroyable
- * and then silently go unwatched by the rehearsal — which is the whole ISS-9284
- * defect, one level up. `rehearsal-build-store.ts` re-declares the same value
- * list locally (it is copied into a merge-base worktree and cannot import this
- * module's dependency); this guard is what keeps that copy honest.
- */
 const projectionCountShape: Record<ProjectionTarget, z.ZodNumber> = {
   [ProjectionTarget.Sessions]: z.number(),
   [ProjectionTarget.Branches]: z.number(),
@@ -46,18 +11,9 @@ const projectionCountShape: Record<ProjectionTarget, z.ZodNumber> = {
 
 const rehearsalProjectionCountsSchema = z.object(projectionCountShape);
 
-/**
- * Every view, in a fixed order so a multi-view failure reads the same way twice.
- * `Object.values` over a const object preserves declaration order.
- */
 const PROJECTION_TARGETS: readonly ProjectionTarget[] =
   Object.values(ProjectionTarget);
 
-/**
- * What each view's count is made of, for a message that tells a reader WHICH
- * rows went missing rather than reporting an anonymous number. Same
- * keys-covered guard as the schema above.
- */
 const PROJECTION_ROW_LABEL: Record<ProjectionTarget, string> = {
   [ProjectionTarget.Sessions]: "component-invocation row(s)",
   [ProjectionTarget.Branches]: "branch-attribution link(s)",
@@ -68,31 +24,7 @@ const PROJECTION_ROW_LABEL: Record<ProjectionTarget, string> = {
 const rehearsalSessionStateSchema = z.object({
   id: z.string(),
   dataRevision: z.number(),
-  /**
-   * ISS-9284: REQUIRED, and required to carry every view. The predecessor was a
-   * flat `invocationCount`/`analyticsCount` pair, which could not represent a
-   * record valid for Sessions and broken for Branches — the two views it did
-   * not measure at all. Optionality here would restore exactly that: a Phase A
-   * that stopped snapshotting a view would hand Phase B a manifest it happily
-   * accepted and could never fail on that view. The workflow copies the PR's own
-   * builder into the merge-base worktree, so the field is always written by code
-   * that knows about it.
-   */
   projections: rehearsalProjectionCountsSchema,
-  /**
-   * PR #6728 review (whitlockk): REQUIRED, and the reason is that
-   * `projections.owner` is a COUNT of non-null identity columns and a count
-   * cannot see a SUBSTITUTION. An importer regression that replaced both ids
-   * with a different non-null pair still read as 2, so the rehearsal stayed
-   * green while Owner pointed at someone else — a loss detector staying green
-   * through the loss it exists to catch. Optional here would restore exactly
-   * that: a Phase A that stopped recording the pair would hand Phase B a
-   * manifest it accepted and could never fail a reattribution on.
-   *
-   * Annotated `Record<keyof SessionIdentity, …>` so the canonical identity
-   * shape gaining a third column fails `tsc` here rather than silently leaving
-   * that column unwatched — the same keys-covered guard the count shape uses.
-   */
   ownerIdentity: z.object({
     userId: z.string().nullable(),
     organizationId: z.string().nullable(),
@@ -102,18 +34,6 @@ const rehearsalSessionStateSchema = z.object({
 export const rehearsalManifestSchema = z.object({
   rehearsalManifestVersion: z.number(),
   sessions: z.array(rehearsalSessionStateSchema).min(1),
-  /**
-   * ISS-5466: the missing-source sessions Phase A synthesized. REQUIRED and
-   * non-empty on purpose. The lane's Phase A step always copies the PR's own
-   * `rehearsal-build-store.ts` into the merge-base worktree, so the field is
-   * always written by code that knows about it — and making it optional would
-   * mean a Phase A that silently stopped injecting produced a manifest Phase B
-   * happily accepted, restoring the exact false-completeness this ticket closes.
-   *
-   * The custom message is load-bearing: the only human who can hit this is an
-   * operator pointing `--store` at a directory a pre-ISS-5466 Phase A produced,
-   * and a bare ZodError tells them nothing about how to recover.
-   */
   missingSourceFixtureIds: z
     .array(z.string())
     .min(
@@ -129,31 +49,10 @@ export type RehearsalSessionState = z.infer<typeof rehearsalSessionStateSchema>;
 export type RehearsalRebuildOutcome = {
   errors: number;
   parseErrors: number;
-  /**
-   * Sessions whose SOURCE transcript the rebuild could not find. Every
-   * golden-corpus session's source is present by construction, so the only
-   * sessions that may land here are the ones Phase A synthesized on purpose
-   * (`manifest.missingSourceFixtureIds`) — hence the check is EQUALITY, not a
-   * ceiling: too many means a source-mapping regression silently took the
-   * stored-row fallback and stamped a corpus session anyway, and too few means
-   * the fixture never reached the bridge and the lane proved nothing.
-   */
   missingSource: number;
-  /**
-   * Sources the rebuild parsed but could not match back to a stale session.
-   * Nothing legitimately produces these here, fixtures included: a fixture has
-   * no source at all.
-   */
   unmatchedSource: number;
 };
 
-/**
- * All violations of the rehearsal contract, as human-readable strings citing
- * session ids. Empty array = the boot path over the previous-code store is
- * clean. `currentRevision` / `importPendingSentinel` arrive as parameters so
- * this module stays import-light and the checks stay unit-testable against
- * synthetic revisions.
- */
 export function collectRehearsalViolations(options: {
   manifest: RehearsalManifest;
   postSessions: RehearsalSessionState[];
@@ -198,17 +97,6 @@ export function collectRehearsalViolations(options: {
   return violations;
 }
 
-/**
- * The manifest must prove the pre-state was non-vacuous, PER VIEW: a store where
- * no session has any rows for one view makes THAT view's loss check pass
- * trivially, whatever the other three hold.
- *
- * ISS-9284 made this per-view for the reason the ticket exists. A single
- * whole-manifest vacuity check is satisfied by one populated view, so Branches
- * and Owner could have been empty in every run — and were: measured on the
- * frozen corpus, 0 of 35 sessions carried an owner identity until Phase A began
- * claiming one.
- */
 function manifestSanityViolations(manifest: RehearsalManifest): string[] {
   const violations: string[] = [];
   for (const target of PROJECTION_TARGETS) {
@@ -222,12 +110,6 @@ function manifestSanityViolations(manifest: RehearsalManifest): string[] {
   return violations;
 }
 
-/**
- * Every surviving session must be sealed at the current revision: none left at
- * the import-pending sentinel (an interrupted/evicted import) and none left
- * below current (a swallowed rebuild failure — every golden-corpus source
- * survives, so "still stale" cannot mean "source gone").
- */
 function revisionViolations(
   postSessions: RehearsalSessionState[],
   currentRevision: number,
@@ -255,29 +137,6 @@ function revisionViolations(
   return violations;
 }
 
-/**
- * A session that had rows for a view before the rebuild must still have AT
- * LEAST AS MANY after — a shrunken count is partial loss and fails just like
- * total loss.
- *
- * ISS-9284: CLASSIFIED INDEPENDENTLY PER VIEW. One violation is emitted per
- * view, and each names the views the same session came through intact, so a
- * record valid for Sessions and broken for Branches is reported as exactly
- * that. The predecessor collapsed the whole record into a per-session pair over
- * two of the four views, which made a record broken for Branches or Owner
- * indistinguishable from a wholly valid one — one view fabricating validity for
- * another.
- *
- * A session that vanishes entirely is a violation too, and stays a SINGLE
- * violation rather than one per view: it is not a per-view verdict, it is the
- * absence of a record for all of them at once. Tolerating it would outsource the
- * verdict to `isBurstArtifactSource`, which is part of the code under test: a
- * regression there could delete real sessions carrying projections and still
- * pass. Every golden-corpus session's source survives the rebuild by
- * construction, so the honest expectation is that none disappear — and if a
- * deliberate change ever makes one disappear, this fails loudly and the corpus
- * oracle gets updated on purpose.
- */
 function projectionLossViolations(
   manifest: RehearsalManifest,
   postSessions: RehearsalSessionState[]
@@ -320,31 +179,6 @@ function projectionLossViolations(
   return violations;
 }
 
-/**
- * ISS-5466: the POSITIVE CONTROL for the stored-row invocation bridge.
- *
- * Every other check here is satisfiable by a run that exits before the repair
- * tail — a rebuild that touched nothing leaves no failures, no stale revisions
- * and no lost projections, and reads as green. These assert the stored-row path
- * was actually ENTERED for each Phase A fixture: it starts with zero
- * `agent_component_invocations` rows and no transcript to re-parse, so the only
- * code that can give it rows builds candidates from `storedEventCandidates` and
- * commits them through `insertInvocationRows` — the ISS-5098 path. A run where
- * the FK guard is missing fails that insert and the count stays at zero.
- *
- * Both stored-row entry points are in scope, deliberately. The repair tail's
- * `rebuildComponentInvocationsFromStoredRows` is the one ISS-5466 set out to
- * reach, but the rollup recompute that runs FIRST in the same tail reaches
- * `ensureStoredAgentComponentInvocations`, which builds from the same
- * FK-less `events.agent_id`. When the guard was reverted to prove this check
- * bites, that sibling is where the FK actually fired — so the message names
- * both rather than sending a reader to only one of them.
- *
- * The zero-before assertion is not redundant with the gain: a fixture that
- * arrived already carrying rows would make "has rows after" true without either
- * path doing anything. `agentReferenceViolations` covers the other way this
- * control could decay — see there.
- */
 function storedRowBridgeViolations(
   manifest: RehearsalManifest,
   postSessions: RehearsalSessionState[]
@@ -382,35 +216,12 @@ function storedRowBridgeViolations(
   return violations;
 }
 
-/**
- * ISS-5466: what each fixture's surviving agent references must look like.
- * Shape mirrors `collectFixtureAgentReferences` in `rehearsal-build-store.ts`;
- * declared structurally so this module stays free of that import.
- */
 export type FixtureAgentReferences = {
   id: string;
   invocationsWithNullAgent: number;
   invocationsWithAgent: number;
 };
 
-/**
- * ISS-5466: the check that keeps the positive control from decaying into a
- * tautology.
- *
- * `storedRowBridgeViolations` proves rows landed. It does NOT prove the
- * ISS-5098 guard is what let them land — a future change that stopped copying
- * `events.agent_id` into the invocation candidate would remove the FK hazard
- * altogether, and "the fixture gained rows" would stay true while proving
- * nothing about `nullUnresolvableAgentReferences`. Phase A therefore gives each
- * fixture TWO tool events, one naming an unbacked agent id and one naming a real
- * `agents` row, and both outcomes are required:
- *
- *  - at least one invocation with a NULL `agent_id` — the guard dropped the
- *    unresolvable reference instead of failing the whole insert on the FK;
- *  - at least one invocation WITH an `agent_id` — resolvable references are
- *    still being copied, so the null above is the guard's doing and not a
- *    builder that stopped populating the column.
- */
 export function agentReferenceViolations(
   refs: readonly FixtureAgentReferences[]
 ): string[] {
@@ -430,32 +241,11 @@ export function agentReferenceViolations(
   return violations;
 }
 
-/** The identity columns, so the check and its message cannot name a different set. */
 const OWNER_IDENTITY_FIELDS: readonly (keyof SessionIdentity)[] = [
   "userId",
   "organizationId",
 ];
 
-/**
- * PR #6728 review (whitlockk): the REATTRIBUTION arm of the Owner projection.
- *
- * `projectionLossViolations` compares `projections.owner`, a count of non-null
- * identity columns, so it catches BLANKING (2→1, 2→0) and nothing else. Two
- * WRONG ids count exactly as two right ones, so an importer regression that
- * replaced the pair with a different non-null pair left the rehearsal green
- * while every owner facet pointed at someone else — the same false-green shape
- * as a loss detector that cannot fail for the loss it exists to catch.
- *
- * Only a non-null→DIFFERENT-non-null transition is reported here, deliberately.
- * A blanked column is already one violation from the count arm, and emitting a
- * second for the same fact would make one regression read as two. A null→
- * non-null transition is a gain, not a loss: nothing in the rebuild should
- * invent an owner, but if something does it costs the reader nothing and the
- * count arm is the wrong place to relitigate it either.
- *
- * Per FIELD, not per pair, so a run that reattributed only the organization
- * names the column that moved instead of an anonymous "owner changed".
- */
 function ownerReattributionViolations(
   manifest: RehearsalManifest,
   postSessions: RehearsalSessionState[]
@@ -465,7 +255,6 @@ function ownerReattributionViolations(
   for (const before of manifest.sessions) {
     const after = postById.get(before.id);
     if (!after) {
-      // Already reported, once, by `projectionLossViolations`.
       continue;
     }
     for (const field of OWNER_IDENTITY_FIELDS) {

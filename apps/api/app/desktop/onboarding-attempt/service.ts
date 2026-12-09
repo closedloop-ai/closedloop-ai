@@ -5,12 +5,8 @@ import {
   type DesktopProvisioningReadinessResponse,
   DesktopProvisioningReadinessStatus,
 } from "@repo/api/src/types/electron";
-import { ApiKeySource, withDb } from "@repo/database";
+import { ApiKeySource, Prisma, withDb } from "@repo/database";
 import { usableApiKeyWhere } from "@/lib/auth/usable-api-key-where";
-import {
-  type RecordWriteInTransaction,
-  writeRecorded,
-} from "@/lib/record-write-in-transaction";
 
 export const DESKTOP_ONBOARDING_ATTEMPT_TTL_MS = 60 * 60 * 1000;
 
@@ -26,16 +22,11 @@ export type DesktopOnboardingAttemptRecord = {
   gatewayId?: string | null;
 };
 
-/** Creates and persists a single-use onboarding attempt for desktop bootstrap. */
 type CreateDesktopOnboardingAttemptInput = {
   userId: string;
   organizationId: string;
   webAppOrigin: string;
-  flowType?:
-    | "installer_handoff"
-    | "compute_target_upgrade"
-    | "desktop_first_connect";
-  computeTargetId?: string;
+  flowType?: "installer_handoff" | "desktop_first_connect";
   gatewayId?: string;
 };
 
@@ -48,14 +39,35 @@ function createAttemptId(): string {
   return randomBytes(32).toString("base64url");
 }
 
-/**
- * Finds an online Desktop target whose gateway id is protected by a non-revoked
- * Desktop-managed PoP key owned by the same user and organization.
- */
+/** Record which shared target the attempt's own authenticated gateway reached. */
+export async function recordOnboardingGatewayTarget(input: {
+  organizationId: string;
+  userId: string;
+  gatewayId: string;
+  computeTargetId: string;
+  now: Date;
+  previousSharedTargetId?: string;
+}): Promise<void> {
+  await withDb((db) =>
+    db.desktopOnboardingAttempt.updateMany({
+      where: {
+        organizationId: input.organizationId,
+        userId: input.userId,
+        gatewayId: input.gatewayId,
+        consumedAt: { not: null },
+        expiresAt: { gt: input.now },
+        computeTargetId: input.previousSharedTargetId ?? null,
+      },
+      data: { computeTargetId: input.computeTargetId },
+    })
+  );
+}
+
 function findReadyDesktopTarget(input: {
   organizationId: string;
   userId: string;
   gatewayId?: string;
+  onboardingAttemptId?: string;
 }): Promise<ReadyDesktopTarget | null> {
   return withDb(async (db) => {
     const managedKeys = await db.apiKey.findMany({
@@ -67,9 +79,7 @@ function findReadyDesktopTarget(input: {
           : { gatewayId: { not: null } }),
         source: ApiKeySource.DESKTOP_MANAGED,
         boundPublicKey: { not: null },
-        // ISS-4905: only a key that could actually authenticate counts as
-        // protecting a gateway, so onboarding does not report a target ready
-        // behind a credential the verifier refuses.
+
         ...usableApiKeyWhere(),
       },
       select: { gatewayId: true },
@@ -92,56 +102,68 @@ function findReadyDesktopTarget(input: {
       select: { id: true, gatewayId: true },
     });
 
-    if (!readyTarget?.gatewayId) {
-      return null;
+    if (readyTarget?.gatewayId) {
+      return {
+        computeTargetId: readyTarget.id,
+        gatewayId: readyTarget.gatewayId,
+      };
     }
 
-    return {
-      computeTargetId: readyTarget.id,
-      gatewayId: readyTarget.gatewayId,
-    };
+    const [sharedTarget] = await db.$queryRaw<ReadyDesktopTarget[]>`
+      SELECT target.id AS "computeTargetId", attempt.gateway_id AS "gatewayId"
+      FROM desktop_onboarding_attempts attempt
+      JOIN compute_targets target ON target.id = attempt.compute_target_id
+      WHERE attempt.organization_id = ${input.organizationId}::uuid
+        AND attempt.user_id = ${input.userId}::uuid
+        AND attempt.gateway_id IN (${Prisma.join(protectedGatewayIds)})
+        AND attempt.consumed_at IS NOT NULL
+        AND attempt.expires_at > NOW()
+        ${input.onboardingAttemptId ? Prisma.sql`AND attempt.attempt_id = ${input.onboardingAttemptId}` : Prisma.empty}
+        AND target.organization_id = attempt.organization_id
+        AND target.user_id = attempt.user_id
+        AND target.is_online
+        AND NOT target.is_cloud_sentinel
+        AND NOT EXISTS (
+          SELECT 1
+          FROM compute_targets bound
+          WHERE bound.gateway_id = attempt.gateway_id
+            AND bound.organization_id = attempt.organization_id
+            AND bound.user_id = attempt.user_id
+            AND NOT bound.is_cloud_sentinel
+        )
+      ORDER BY attempt.consumed_at DESC, attempt.attempt_id
+      LIMIT 1
+    `;
+    return sharedTarget ?? null;
   });
 }
 
 export const desktopOnboardingAttemptsService = {
-  /**
-   * Persists a new onboarding attempt with a fixed 60 minute TTL.
-   */
   async create(
-    input: CreateDesktopOnboardingAttemptInput,
-    recordWrite?: RecordWriteInTransaction<{ onboardingAttemptId: string }>
+    input: CreateDesktopOnboardingAttemptInput
   ): Promise<{ onboardingAttemptId: string; expiresAt: Date }> {
     const onboardingAttemptId = createAttemptId();
     const expiresAt = new Date(Date.now() + DESKTOP_ONBOARDING_ATTEMPT_TTL_MS);
 
-    await writeRecorded(
-      recordWrite,
-      () =>
-        withDb((db) =>
-          db.desktopOnboardingAttempt.create({
-            data: {
-              attemptId: onboardingAttemptId,
-              userId: input.userId,
-              organizationId: input.organizationId,
-              webAppOrigin: input.webAppOrigin,
-              expiresAt,
-              consumedAt: null,
-              flowType: input.flowType ?? null,
-              computeTargetId: input.computeTargetId ?? null,
-              gatewayId: input.gatewayId ?? null,
-            },
-            select: { attemptId: true },
-          })
-        ),
-      () => ({ onboardingAttemptId })
+    await withDb((db) =>
+      db.desktopOnboardingAttempt.create({
+        data: {
+          attemptId: onboardingAttemptId,
+          userId: input.userId,
+          organizationId: input.organizationId,
+          webAppOrigin: input.webAppOrigin,
+          expiresAt,
+          consumedAt: null,
+          flowType: input.flowType ?? null,
+          gatewayId: input.gatewayId ?? null,
+        },
+        select: { attemptId: true },
+      })
     );
 
     return { onboardingAttemptId, expiresAt };
   },
 
-  /**
-   * Loads the persisted onboarding attempt so the claim route can validate it.
-   */
   get(
     onboardingAttemptId: string
   ): Promise<DesktopOnboardingAttemptRecord | null> {
@@ -152,9 +174,6 @@ export const desktopOnboardingAttemptsService = {
     );
   },
 
-  /**
-   * Consumes an onboarding attempt exactly once after claim validation succeeds.
-   */
   async consume(
     onboardingAttemptId: string,
     options?: { gatewayId?: string }
@@ -216,17 +235,17 @@ export const desktopOnboardingAttemptsService = {
       organizationId,
       userId,
       gatewayId: attempt.gatewayId,
+      onboardingAttemptId: attempt.attemptId,
     });
 
     if (readyTarget) {
       return {
         ...base,
         status: DesktopProvisioningAttemptStatus.Complete,
-        computeTargetId: attempt.computeTargetId ?? readyTarget.computeTargetId,
+        computeTargetId: readyTarget.computeTargetId,
       };
     }
 
-    // The target-readiness lookup can cross the attempt TTL boundary.
     if (attempt.expiresAt <= new Date()) {
       return { ...base, status: DesktopProvisioningAttemptStatus.Expired };
     }
@@ -234,9 +253,6 @@ export const desktopOnboardingAttemptsService = {
     return { ...base, status: DesktopProvisioningAttemptStatus.Claimed };
   },
 
-  /**
-   * Reports whether this account already has an online protected Desktop target.
-   */
   async getReadiness(
     organizationId: string,
     userId: string
@@ -257,7 +273,6 @@ export const desktopOnboardingAttemptsService = {
   },
 };
 
-/** The columns `getStatus` folds into a provisioning-status response. */
 type AttemptStatusRow = {
   attemptId: string;
   expiresAt: Date;

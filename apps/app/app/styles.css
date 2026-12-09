@@ -1,7 +1,5 @@
 @import "tailwindcss";
 @import "@repo/design-system/styles/globals.css";
-/* Relative path: @repo/app has no package.json `exports` map, and Turbopack's
-   PostCSS resolver rejects bare package CSS subpaths without one. */
 @import "../../../packages/app/styles.css";
 @import "react-grid-layout/css/styles.css";
 @import "react-resizable/css/styles.css";

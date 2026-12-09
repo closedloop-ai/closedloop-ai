@@ -1,21 +1,3 @@
-/**
- * @file sidebar-guided-run-relay.test.tsx
- * @description ISS-11251 — the run the modal is rendering reaches the sidebar's
- * checklist card, at the real mount site.
- *
- * `DesktopGuidedOnboardingDialogHost` and the checklist card sit in different
- * component trees (siblings under `Sidebar`, the card several levels down), so
- * the run is relayed through `guided-onboarding-run-override-store`. Before that
- * relay the card read the SERVER run beside a modal rendering an override: it
- * counted a run the reader was not in, and its press posted a transition that
- * modal never watched, so the CTA did nothing at all — silently, because a failed
- * guided transition is deliberately not toasted.
- *
- * Asserted here rather than only in the shared package's integration suite,
- * because that suite hands both mounts one run directly and so cannot see the
- * relay being dropped.
- */
-
 import { SidebarProvider } from "@closedloop-ai/design-system/components/ui/sidebar";
 import type { GuidedOnboardingRun } from "@repo/app/onboarding/lib/guided-onboarding-run";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
@@ -47,9 +29,7 @@ const hostRunSources = vi.hoisted(() => ({
   handoffRun: undefined as unknown,
 }));
 
-/** Rendered by the card stub only when it was handed a run. */
 const RELAYED_TEST_ID = "guided-card-holds-relayed-run";
-/** Rendered by the card stub when it was handed none — the server-run default. */
 const SERVER_TEST_ID = "guided-card-holds-server-run";
 
 vi.mock(
@@ -75,32 +55,17 @@ vi.mock("../../../shared-agent-sessions/use-desktop-identity", () => ({
 vi.mock("@repo/app/organizations/components/invite-team-dialog", () => ({
   InviteTeamDialog: () => null,
 }));
-/**
- * The stub reports only WHETHER a run arrived, which is the whole contract the
- * relay owes. Reading the run's contents here would pin this suite to the card's
- * internals instead.
- */
 vi.mock("@repo/app/onboarding/components/guided-getting-started-card", () => ({
   GuidedGettingStartedCard: ({ run }: { run?: GuidedOnboardingRun }) => (
     <div data-testid={run ? RELAYED_TEST_ID : SERVER_TEST_ID} />
   ),
 }));
-/**
- * The SHARED modal is stubbed, not the desktop wrapper: the wrapper is the only
- * production writer of the relay, so mocking IT away would leave this suite
- * pinning only the read half — green even with the publish deleted.
- */
 vi.mock(
   "@repo/app/onboarding/components/guided-onboarding-dialog-host",
   () => ({
     GuidedOnboardingDialogHost: () => null,
   })
 );
-/**
- * The two run sources the wrapper folds into the one run it publishes. Mocked
- * because a guest record and a lost-write handoff are not reproducible here; the
- * wrapper's own fold and its publish effect are NOT mocked, which is the point.
- */
 vi.mock("../../onboarding/use-guest-guided-onboarding-run", () => ({
   useGuestGuidedOnboardingRun: () => hostRunSources.guestRun,
 }));
@@ -165,11 +130,6 @@ describe("the sidebar checklist card's run source", () => {
   });
 });
 
-/**
- * The PUBLISH half, which the cases above cannot see because each one writes the
- * store from the test body. Deleting the wrapper's publish effect leaves every
- * one of them green and puts the inert CTA back.
- */
 describe("the desktop modal wrapper's publish into the relay", () => {
   it("hands the card the run the wrapper resolved, with nothing driving the store by hand", () => {
     const run = stubRun();

@@ -20,11 +20,6 @@ import { NUL_CHARACTER, PostgresTextRejection } from "../postgres-text.ts";
 import { TimestampRejection } from "../sync-timestamp.ts";
 import { findIssue } from "../zod-issue.test-helpers.ts";
 
-// ISS-9174. Every value Postgres refuses at the invocation write used to clear
-// this schema, throw inside the ingest transaction, and come back to the desktop
-// as a TRANSIENT `ingestion_failed` that retried forever and blocked the session.
-// The boundary now REJECTS those values — and only rejects, never rewrites, so
-// the bytes the producer hashed are the bytes the server rehashes.
 const LONE_HIGH_SURROGATE = String.fromCharCode(0xd8_3d);
 const AT_FLOOR = new Date(PG_TIMESTAMP_MIN_MS).toISOString();
 const BELOW_FLOOR = new Date(PG_TIMESTAMP_MIN_MS - 1).toISOString();
@@ -61,9 +56,6 @@ describe("invocation sync schema — Postgres text bounds (ISS-9174)", () => {
     }
   );
 
-  // `toContain`, not `toEqual`: whether `invalid_date` ALSO fires on a
-  // NUL-bearing date string is the engine's call (V8 tolerates a trailing NUL
-  // today), and this contract is only that the NUL is named.
   it.each([
     [
       "a NUL-suffixed invokedAt",
@@ -95,8 +87,6 @@ describe("invocation sync schema — Postgres text bounds (ISS-9174)", () => {
   );
 
   it("rejects a NUL in the part-level externalSessionId with contains_nul", () => {
-    // `sourceSessionId` carries the same NUL because the part cross-checks the
-    // two for equality; this case is about the part-level field.
     const nulSessionId = `session${NUL_CHARACTER}1`;
     const issues = issuesFor(
       batch([{ ...item("invocation-1"), sourceSessionId: nulSessionId }], {
@@ -164,8 +154,6 @@ describe("invocation sync schema — Postgres text bounds (ISS-9174)", () => {
   it.each(["sourceModifiedAt", "capturedAt"] as const)(
     "rejects a below-floor %s at the item path",
     (field) => {
-      // Provenance timestamps ride only definition-bearing kinds, so the
-      // fixture is a skill; the kind rules are pinned by the main schema suite.
       const issues = issuesFor(
         batch([{ ...skillItem("invocation-1"), [field]: BELOW_FLOOR }])
       );
@@ -247,9 +235,6 @@ describe("invocation sync schema — Postgres text bounds (ISS-9174)", () => {
   });
 
   it("hands a rejected item back from the canonicalizer untouched, padding included", () => {
-    // The documented reject-path contract: a rejected item comes back RAW so the
-    // producer's contract check names the real failing field, and the repair
-    // sweep classifies the generation `unrepairable` instead of rehashing it.
     const rejected: AgentComponentInvocationSyncItem = {
       ...item("invocation-1"),
       rawName: `code-rev${NUL_CHARACTER}iewer`,
@@ -263,7 +248,6 @@ describe("invocation sync schema — Postgres text bounds (ISS-9174)", () => {
   });
 });
 
-/** A skill-kind item, the shape allowed to carry provenance timestamps. */
 function skillItem(externalInvocationId: string) {
   return {
     ...item(externalInvocationId),
@@ -291,10 +275,6 @@ function issuesFor(payload: unknown) {
   return parsed.error.issues;
 }
 
-/**
- * Every message raised at one exact path, where {@link findIssue} returns only
- * the first — the assertions below turn on WHICH rules fired, and how many.
- */
 function messagesAt(
   issues: { path: PropertyKey[]; message: string }[],
   path: PropertyKey[]

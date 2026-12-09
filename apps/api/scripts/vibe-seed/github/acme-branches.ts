@@ -31,17 +31,6 @@ import {
   type WorkCommit,
 } from "./store-work";
 
-/**
- * ISS-12135: the base seed writes the Acme repository's two branches, their
- * sessions and their pull request as fixtures on a fixed 2026-01-01 clock, with
- * no push for `saved-project-filters` and no head, commits or changes for
- * either, so neither was recent and only one could be listed. This stage
- * dates the two sessions inside the last few days, records the push each
- * session made, and replays each branch's GitHub side (pushes, commits, file
- * changes, checks, the pull request) through the same producers the golden
- * branches go through, so both are open, recent, listed branches.
- */
-
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const seededPeople = [VIBE_SEED_SIGNED_IN_PERSON, ...VIBE_SEED_TEAMMATES];
@@ -49,10 +38,8 @@ const [GIT_PUSH_METHOD] = BRANCH_PUSH_METHOD_VALUES;
 
 export type AcmeSessionPlan = {
   readonly sessionName: string;
-  /** What the session was asked to do: its opening prompt. */
   readonly prompt: string;
   readonly branchName: string;
-  /** How long before the run's `now` the session started. */
   readonly startedHoursAgo: number;
   readonly durationMinutes: number;
   readonly commits: readonly AcmeCommitPlan[];
@@ -64,7 +51,6 @@ export type AcmeSessionPlan = {
 
 type AcmeCommitPlan = {
   readonly message: string;
-  /** Minutes into the session the commit was pushed. */
   readonly pushedAtMinute: number;
   readonly edits: readonly FileEdit[];
 };
@@ -203,11 +189,6 @@ async function redateSession(
   }
 }
 
-/**
- * The session-to-branch link a Desktop sync records for a session that pushed
- * the branch; the base seed records none for `saved-project-filters` and dates
- * the other's push on its fixed clock.
- */
 async function recordSessionPush(
   context: VibeSeedContext,
   branch: SeededBranch,
@@ -250,10 +231,6 @@ async function recordSessionPush(
   });
 }
 
-/**
- * The base seed stamps push evidence on its fixed clock; the earliest push wins
- * in `upsertBranchArtifact`, so the replayed pushes could not move it.
- */
 async function clearFixturePush(
   context: VibeSeedContext,
   branch: SeededBranch
@@ -265,12 +242,6 @@ async function clearFixturePush(
   });
 }
 
-/**
- * When the session was dated: by an earlier run of this stage when its pushes
- * are already recorded, so a rerun replays the same commits at the same
- * instants instead of moving them (the activity writer refuses a known
- * delivery with a new time); otherwise relative to the run's `now`.
- */
 export function acmeSessionStart(
   plan: Pick<AcmeSessionPlan, "startedHoursAgo">,
   now: Date,
@@ -439,10 +410,6 @@ export const ACME_SESSION_PLANS: readonly AcmeSessionPlan[] = [
   },
 ];
 
-/**
- * The base seed dates its one review on a fixed 2024 clock; a review lands
- * after its pull request opens.
- */
 async function redateFixtureReviews(
   context: VibeSeedContext,
   branch: SeededBranch,

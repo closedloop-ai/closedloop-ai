@@ -1,13 +1,9 @@
-// The run point read and writes behind the never-scheduled auto-recovery
-// (ISS-11040). Payloads are literal, trimmed from a real
-// `GET /repos/closedloop-ai/closedloop-ai/actions/runs/35950581835` on
-// 2026-09-24 — GitHub's shape is the truth here, not ours.
-
 import { describe, expect, it } from "vitest";
 import { UNNAMED_WORKFLOW } from "../never-scheduled-runs";
 import {
   cancelWorkflowRun,
   getWorkflowRunState,
+  listRunJobNames,
   listRunsOnHead,
   rerunWorkflowRun,
 } from "../workflow-run-recovery";
@@ -26,6 +22,7 @@ const QUEUED_RUN = {
   head_sha: "1796934b2137c8f95d7f00c624d0865e9d315c76",
   event: "pull_request",
   run_started_at: "2026-09-24T03:13:57Z",
+  updated_at: "2026-09-24T03:14:02Z",
 };
 
 describe("getWorkflowRunState", () => {
@@ -122,8 +119,6 @@ describe("write failure detail", () => {
     await expect(
       cancelWorkflowRun(octokit, OWNER, REPO, RUN_ID)
     ).resolves.toEqual({ ok: false, detail: "plain failure" });
-    // pins current behavior; looks odd because a non-Error object rejection
-    // prints as "[object Object]" instead of its fields.
     await expect(
       cancelWorkflowRun(octokit, OWNER, REPO, RUN_ID)
     ).resolves.toEqual({ ok: false, detail: "HTTP 403: [object Object]" });
@@ -159,6 +154,8 @@ describe("listRunsOnHead", () => {
         workflow: "PR Tests",
         runAttempt: 1,
         conclusion: "cancelled",
+        status: "completed",
+        updatedAtMs: Date.parse(QUEUED_RUN.updated_at),
       },
     ]);
     expect(request).toHaveBeenCalledWith(
@@ -220,6 +217,49 @@ describe("listRunsOnHead", () => {
 
     await expect(
       listRunsOnHead(octokit, OWNER, REPO, QUEUED_RUN.head_sha)
+    ).resolves.toBeNull();
+  });
+});
+
+describe("listRunJobNames", () => {
+  it("reads the job names of a run's latest attempt and whether the page was whole", async () => {
+    const { octokit, request } = createOctokitMock();
+    request.mockResolvedValue({
+      status: 200,
+      data: { total_count: 2, jobs: [{ name: "typecheck" }, { name: "lint" }] },
+    });
+
+    await expect(
+      listRunJobNames(octokit, OWNER, REPO, RUN_ID)
+    ).resolves.toEqual({ names: ["typecheck", "lint"], complete: true });
+    expect(request).toHaveBeenCalledWith(
+      "GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs",
+      { owner: OWNER, repo: REPO, run_id: RUN_ID, per_page: 100 }
+    );
+  });
+
+  it("reports a page shorter than total_count as incomplete", async () => {
+    const { octokit, request } = createOctokitMock();
+    request.mockResolvedValue({
+      status: 200,
+      data: { total_count: 101, jobs: [{ name: "typecheck" }] },
+    });
+
+    await expect(
+      listRunJobNames(octokit, OWNER, REPO, RUN_ID)
+    ).resolves.toEqual({ names: ["typecheck"], complete: false });
+  });
+
+  it("is unreadable on a malformed body or a failed request", async () => {
+    const { octokit, request } = createOctokitMock();
+    request.mockResolvedValueOnce({ status: 200, data: { jobs: [] } });
+    request.mockRejectedValueOnce(new Error("boom"));
+
+    await expect(
+      listRunJobNames(octokit, OWNER, REPO, RUN_ID)
+    ).resolves.toBeNull();
+    await expect(
+      listRunJobNames(octokit, OWNER, REPO, RUN_ID)
     ).resolves.toBeNull();
   });
 });

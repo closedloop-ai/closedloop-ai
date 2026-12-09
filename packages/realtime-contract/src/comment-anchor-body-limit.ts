@@ -1,0 +1,1 @@
+export const COMMENT_ANCHORS_MAX_BODY_BYTES = 256 * 1024;

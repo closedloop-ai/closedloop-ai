@@ -1,7 +1,10 @@
 import "server-only";
 
 import { Buffer } from "node:buffer";
-import type { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
+import {
+  CustomFieldEntityType,
+  CustomFieldType,
+} from "@repo/api/src/types/custom-field";
 import {
   PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID,
   PROJECT_ARTIFACT_BOARD_UNASSIGNED_LANE_ID,
@@ -27,6 +30,10 @@ import {
   withDb,
 } from "@repo/database";
 import { z } from "zod";
+import {
+  customFieldGroupValueSql,
+  customFieldReferenceLabelSql,
+} from "@/app/custom-fields/custom-field-list-group-sql";
 import { buildDocumentStatusMutation } from "@/app/documents/document-status-mutation-capability";
 import { readPlacementState } from "@/app/documents/project-artifact-placement-service-support";
 import { fetchDocumentVersionsByArtifact } from "@/app/documents/project-tree-version-read";
@@ -43,6 +50,12 @@ import {
   readBoardRootAggregate,
   readBoardRootPage,
 } from "./project-artifact-board-roots";
+import { reportBoardStatusFailure } from "./project-artifact-board-status-telemetry";
+import {
+  boardBranchStatusMapSql,
+  boardFiltersReadBranchStatus,
+  boardFiltersReadDescendantStatus,
+} from "./project-artifact-branch-status-sql";
 import { resolveProjectArtifactLanePolicy } from "./project-artifact-lane-policy";
 
 type BoardPageError = {
@@ -56,12 +69,12 @@ type BoardDb = TransactionClient;
 const cursorSchema = z
   .object({
     groupBy: z.enum(ProjectArtifactBoardGroup),
+    groupFieldId: z.uuid().optional(),
     offset: z.number().int().min(0),
     revision: z.string().length(64),
   })
   .strict();
 
-/** Project-scoped lane metadata and deterministic DB-backed root pages. */
 export const projectArtifactBoardPageService = {
   read(
     projectId: string,
@@ -69,10 +82,26 @@ export const projectArtifactBoardPageService = {
     query: ProjectArtifactBoardPageQuery,
     viewer: BoardViewer
   ): Promise<Result<ProjectArtifactBoardPageResponse, BoardPageError>> {
+    const cursor =
+      query.cursor === undefined ? null : decodeBoardCursor(query.cursor);
+    if (query.cursor !== undefined && !cursor) {
+      return Promise.resolve(
+        boardPageError(ProjectArtifactBoardPageError.InvalidCursor)
+      );
+    }
+    if (
+      cursor &&
+      (cursor.groupBy !== query.groupBy ||
+        cursor.groupFieldId !== query.groupFieldId)
+    ) {
+      return Promise.resolve(
+        boardPageError(ProjectArtifactBoardPageError.StaleRevision)
+      );
+    }
     return runWithAttributionEvidenceGate(async () => {
       await readBoardListFilterEvidence(organizationId, query.filters);
       const [projection, lanePolicy] = await Promise.all([
-        readBoardProjection(projectId, organizationId, query, viewer),
+        readBoardProjection(projectId, organizationId, query, viewer, cursor),
         resolveProjectArtifactLanePolicy(projectId, organizationId),
       ]);
       if (!projection.ok) {
@@ -86,39 +115,86 @@ export const projectArtifactBoardPageService = {
   },
 };
 
-function readBoardProjection(
+async function readBoardProjection(
   projectId: string,
   organizationId: string,
   query: ProjectArtifactBoardPageQuery,
-  viewer: BoardViewer
+  viewer: BoardViewer,
+  cursor: BoardCursor | null
 ): Promise<Result<ProjectArtifactBoardPageResponse, BoardPageError>> {
-  return withDb.tx(
-    (db) =>
-      readBoardProjectionSnapshot(db, projectId, organizationId, query, viewer),
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
-  );
+  const optionalFailure: { current: BoardOptionalStatusReadFailure | null } = {
+    current: null,
+  };
+  const readOptionalBranchStatus = boardFiltersReadBranchStatus(query.filters);
+  const readSnapshot = (useStoredStatus: boolean) =>
+    withDb.tx(
+      async (db) => {
+        let branchStatusJson = "{}";
+        if (!useStoredStatus && readOptionalBranchStatus) {
+          try {
+            branchStatusJson = await readBoardBranchStatusJson(
+              db,
+              projectId,
+              organizationId,
+              boardFiltersReadDescendantStatus(query.filters)
+            );
+          } catch (error) {
+            optionalFailure.current = new BoardOptionalStatusReadFailure(error);
+            throw optionalFailure.current;
+          }
+        }
+        return readBoardProjectionSnapshot(
+          db,
+          projectId,
+          organizationId,
+          query,
+          viewer,
+          cursor,
+          branchStatusJson
+        );
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
+    );
+  try {
+    return await readSnapshot(false);
+  } catch (error) {
+    if (!optionalFailure.current) {
+      throw error;
+    }
+    reportBoardStatusFailure(
+      organizationId,
+      projectId,
+      optionalFailure.current.originalError
+    );
+    return readSnapshot(true);
+  }
 }
 
-/**
- * One snapshot carries the page and the PRD-725 placement version, so a move
- * made from this page is fenced against the hierarchy the board rendered.
- */
 async function readBoardProjectionSnapshot(
   db: BoardDb,
   projectId: string,
   organizationId: string,
   query: ProjectArtifactBoardPageQuery,
-  viewer: BoardViewer
+  viewer: BoardViewer,
+  cursor: BoardCursor | null,
+  branchStatusJson: string
 ): Promise<Result<ProjectArtifactBoardPageResponse, BoardPageError>> {
-  const cursor = query.cursor ? decodeBoardCursor(query.cursor) : null;
-  if (query.cursor && !cursor) {
-    return boardPageError(ProjectArtifactBoardPageError.InvalidCursor);
-  }
-  if (cursor && cursor.groupBy !== query.groupBy) {
-    return boardPageError(ProjectArtifactBoardPageError.StaleRevision);
-  }
   const offset = cursor?.offset ?? 0;
+  const customFieldGroup = await readBoardCustomFieldGroup(
+    db,
+    organizationId,
+    query.groupFieldId
+  );
   const scope = {
+    ...(customFieldGroup
+      ? {
+          customFieldGroupSql: customFieldGroup.groupSql,
+          ...(customFieldGroup.labelSql
+            ? { customFieldLabelSql: customFieldGroup.labelSql }
+            : {}),
+        }
+      : {}),
+    branchStatusJson,
     filters: query.filters,
     groupBy: query.groupBy,
     organizationId,
@@ -128,24 +204,25 @@ async function readBoardProjectionSnapshot(
           sort: {
             by: query.sortBy,
             direction: query.sortDir ?? ProjectArtifactBoardSortDirection.Asc,
-            statusOrdering: viewer.statusOrdering,
           },
         }
       : {}),
     statusEvidence: viewer.statusEvidence,
     viewerUserId: viewer.userId,
   };
-  const population = await readBoardRootAggregate(
-    db,
-    scope,
-    offset + query.pageSize
-  );
+  const population = await readBoardRootAggregate(db, scope, {
+    loadedThrough: offset + query.pageSize,
+    offset,
+  });
   if (cursor && cursor.revision !== population.revision) {
     return boardPageError(ProjectArtifactBoardPageError.StaleRevision);
   }
-  const pageIds = await readBoardRootPage(db, scope, offset, query.pageSize);
+  const pageRows = await readBoardRootPage(db, scope, offset, query.pageSize);
+  const pageIds = pageRows.map((row) => row.id);
+  const statusById = new Map(pageRows.map((row) => [row.id, row.status]));
+  const laneById = new Map(pageRows.map((row) => [row.id, row.laneId]));
   const [artifactRows, descendantCounts, placementState] = await Promise.all([
-    readBoardArtifacts(db, organizationId, projectId, pageIds),
+    readBoardArtifacts(db, organizationId, projectId, pageIds, statusById),
     readDescendantCounts(db, organizationId, pageIds),
     readPlacementState(db, organizationId, [projectId]),
   ]);
@@ -158,11 +235,16 @@ async function readBoardProjectionSnapshot(
     (lane) => ({
       cards: pageIds.flatMap((id) => {
         const artifact = artifactById.get(id);
-        return artifact && boardLaneId(artifact, query.groupBy) === lane.id
+        const laneId = customFieldGroup
+          ? laneById.get(id)
+          : artifact && boardLaneId(artifact, query.groupBy);
+        return artifact && laneId === lane.id
           ? [
               {
                 artifact,
                 descendantCount: descendantCounts.get(id) ?? 0,
+                representedDescendantCount:
+                  population.pageDescendantCounts.get(id) ?? 0,
               },
             ]
           : [];
@@ -170,10 +252,14 @@ async function readBoardProjectionSnapshot(
       complete: lane.loadedCount >= lane.count,
       count: lane.count,
       id: lane.id,
-      label: lane.id,
+      label: lane.label ?? lane.id,
+      representedCount: lane.representedCount,
     })
   );
   return Result.ok({
+    ...(query.groupFieldId
+      ? { appliedGroupFieldId: customFieldGroup ? query.groupFieldId : null }
+      : {}),
     lanes,
     populationRevision: population.revision,
     ...(projectVersion ? { projectVersion } : {}),
@@ -182,6 +268,7 @@ async function readBoardProjectionSnapshot(
       ? {
           nextCursor: encodeBoardCursor({
             groupBy: query.groupBy,
+            ...(query.groupFieldId ? { groupFieldId: query.groupFieldId } : {}),
             offset: nextOffset,
             revision: population.revision,
           }),
@@ -232,7 +319,8 @@ async function readBoardArtifacts(
   db: BoardDb,
   organizationId: string,
   projectId: string,
-  artifactIds: readonly string[]
+  artifactIds: readonly string[],
+  statusById: ReadonlyMap<string, string>
 ): Promise<DetailedArtifact[]> {
   if (artifactIds.length === 0) {
     return [];
@@ -246,8 +334,16 @@ async function readBoardArtifacts(
     .map((row) => {
       const { tagArtifacts, ...artifactRow } = row;
       const artifact = normalizeArtifactRowSubtype(artifactRow);
+      const boardStatus =
+        artifact.type === ArtifactType.BRANCH
+          ? statusById.get(artifact.id)
+          : undefined;
+      if (artifact.type === ArtifactType.BRANCH && boardStatus === undefined) {
+        throw new Error("Board Branch page has no derived status");
+      }
       return {
         ...artifact,
+        ...(boardStatus === undefined ? {} : { status: boardStatus }),
         ...(artifact.type === ArtifactType.DOCUMENT
           ? { statusMutation: buildDocumentStatusMutation(artifact.subtype) }
           : {}),
@@ -291,7 +387,12 @@ async function readDescendantCounts(
   return new Map(rows.map((row) => [row.rootId, row.descendantCount]));
 }
 
-function boardPageError(code: ProjectArtifactBoardPageErrorValue) {
+function boardPageError(
+  code: Exclude<
+    ProjectArtifactBoardPageErrorValue,
+    typeof ProjectArtifactBoardPageError.InvalidQuery
+  >
+) {
   return Result.err<ProjectArtifactBoardPageResponse, BoardPageError>({
     code,
     message:
@@ -310,23 +411,11 @@ const BOARD_ARTIFACT_INCLUDE = {
   tagArtifacts: { include: TAG_RELATION_INCLUDE },
 } as const satisfies Prisma.ArtifactInclude;
 
-/**
- * Who reads the board, and how the browser shows them statuses: the evidence
- * a status filter matches and the order a status sort follows.
- */
 export type BoardViewer = {
   statusEvidence: BoardStatusEvidence;
-  statusOrdering: ArtifactSectionOrdering;
   userId: string;
 };
 
-/**
- * ISS-12929 (724-F4): the same optional version enrichment the project tree
- * returns, so a card's Current version reads what the list column reads. Read
- * after the snapshot, never inside it: a failed statement aborts a Postgres
- * transaction, so an enrichment failure there would fail the whole board read
- * instead of omitting the field.
- */
 async function withDocumentVersions(
   organizationId: string,
   page: ProjectArtifactBoardPageResponse
@@ -355,4 +444,68 @@ async function withDocumentVersions(
       }),
     })),
   };
+}
+
+async function readBoardBranchStatusJson(
+  db: BoardDb,
+  projectId: string,
+  organizationId: string,
+  includeDescendants: boolean
+): Promise<string> {
+  const rows = await db.$queryRaw<Array<{ statusJson: string }>>(Prisma.sql`
+    SELECT (${boardBranchStatusMapSql(
+      organizationId,
+      projectId,
+      includeDescendants
+    )})::text AS "statusJson"
+  `);
+  return rows[0]?.statusJson ?? "{}";
+}
+
+class BoardOptionalStatusReadFailure extends Error {
+  readonly originalError: unknown;
+
+  constructor(error: unknown) {
+    super("Optional Board Branch status read failed");
+    this.originalError = error;
+  }
+}
+
+async function readBoardCustomFieldGroup(
+  db: BoardDb,
+  organizationId: string,
+  fieldId: string | undefined
+): Promise<{ groupSql: Prisma.Sql; labelSql?: Prisma.Sql } | undefined> {
+  if (!fieldId) {
+    return undefined;
+  }
+  const field = await db.customField.findFirst({
+    where: {
+      id: fieldId,
+      organizationId,
+      entityTypes: { has: CustomFieldEntityType.Document },
+    },
+    select: { fieldType: true },
+  });
+  if (!field) {
+    return undefined;
+  }
+  const groupSql = customFieldGroupValueSql(
+    field.fieldType,
+    fieldId,
+    CustomFieldEntityType.Document
+  );
+  if (!groupSql) {
+    return undefined;
+  }
+
+  return field.fieldType === CustomFieldType.Reference
+    ? {
+        groupSql,
+        labelSql: customFieldReferenceLabelSql(
+          fieldId,
+          CustomFieldEntityType.Document
+        ),
+      }
+    : { groupSql };
 }

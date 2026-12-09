@@ -6,8 +6,6 @@ import { organizationsService } from "./service";
 export const GET = withAnyAuth<Organization[], "/organizations">(
   async ({ user }) => {
     try {
-      // Users belong to a single organization, so the collection is just the
-      // caller's own org (matching the org-scoping in the [id] route).
       const organization = await organizationsService.findDetailById(
         user.organizationId
       );

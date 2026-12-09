@@ -10,18 +10,6 @@ import {
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * PRD-722: the multi-select gains a search box so a long list (an
- * organization's people) stays usable on the champion. Every word is the
- * caller's; two options with different labels pin that the filter narrows to
- * the one typed rather than to the first.
- *
- * ISS-12938 visual QA: a searchable multi-select opens the same Popover and
- * Command picker as the tag and reference cells, so a People column and a
- * Reference column beside it open the same search box (a combobox in a
- * dialog, over a listbox of options) instead of a bordered input in a menu.
- */
-
 const PEOPLE = [
   { value: "ada", label: "Ada Lovelace" },
   { value: "grace", label: "Grace Hopper" },
@@ -124,7 +112,6 @@ describe("InlineMultiSelectCell search", () => {
     await flushCommitQueue();
 
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(["grace"]);
-    // The picker stays open across picks, so setting three people is one visit.
     expect(
       within(screen.getByRole("dialog")).getByRole("option", {
         name: "Grace Hopper",

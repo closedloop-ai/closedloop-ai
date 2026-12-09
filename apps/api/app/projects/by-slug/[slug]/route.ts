@@ -9,9 +9,6 @@ import {
 import { mergeCustomFieldsIntoResponse } from "../../../custom-fields/route-helpers";
 import { projectsService } from "../../service";
 
-/**
- * GET /projects/by-slug/:slug - Get a single project by slug
- */
 export const GET = withAnyAuth<ProjectWithDetails, "/projects/by-slug/[slug]">(
   async ({ user }, _, params) => {
     try {

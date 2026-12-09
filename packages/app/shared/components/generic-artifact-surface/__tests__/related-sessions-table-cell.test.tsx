@@ -13,23 +13,15 @@ import {
   toRelatedSessionTableReference,
 } from "../related-sessions-table-cell";
 
-/** One initial on every avatar (Nerys, 2026-10-22), and nothing else. */
 const ONLY_A = /^A$/;
 
-/**
- * The label and tooltip are viewer-local by design, so both the wall-clock
- * assertion and the today/earlier boundary only mean something against a
- * pinned zone. Unpinned, this suite is green on a US Central laptop, red under
- * CI's UTC, and red again from UTC+9 where NOW and `occurredAt` fall on
- * different local calendar days.
- */
 const VIEWER_TIME_ZONE = "America/Chicago";
 const ORIGINAL_TIME_ZONE = process.env.TZ;
 const NOW = new Date("2026-08-21T15:00:00.000Z");
 const TIME_OF_DAY = /\d{1,2}:\d{2}\s?(AM|PM)/;
 const MONTH_AND_DAY = /^\d{2}\/\d{2}$/;
 const ACTIVE_SESSION_NAME =
-  /SES-595-3 · Avery Example · Active · Wrote to artifact/;
+  /SES-595-3 · Avery Example · Running · Wrote to artifact/;
 const OVERFLOW_PILL_PATTERN = /^\+\d/;
 const AVATAR_URL = "data:image/svg+xml,%3Csvg/%3E";
 const ITEM: RelatedSessionTableItem = {
@@ -43,12 +35,6 @@ const ITEM: RelatedSessionTableItem = {
   status: DISPLAYED_SESSION_STATUS.ACTIVE,
 };
 
-/**
- * A reference chip links through the navigation PORT rather than a raw anchor
- * (ISS-8972), so every mount of this cell needs an adapter — the same memory
- * adapter the Branches chips suite and the Storybook preview mount. Its
- * `renderHref` is identity, so the rendered `href` is still the path passed in.
- */
 function renderCell(ui: ReactNode) {
   return render(
     <NavigationProvider
@@ -75,7 +61,6 @@ describe("RelatedSessionsTableCell", () => {
       className: "border-success/25 bg-success/10 text-success",
       href: "/artifacts/PRD-595?tab=sessions&traceRow=102",
       id: "session-newest",
-      // One initial on every avatar (Nerys, 2026-10-22).
       initials: "A",
       avatarUrl: AVATAR_URL,
       tooltip:
@@ -123,9 +108,6 @@ describe("RelatedSessionsTableCell", () => {
     expect(failed.className).toBe(
       "border-destructive/25 bg-destructive/10 text-destructive"
     );
-    // ISS-10364 retired `WAITING`/`STALE`/`UNKNOWN` from `DisplayedSessionStatus`
-    // (this cell's `status` field type), so INACTIVE is now the only remaining
-    // non-active, non-error lifecycle value to pin against the muted tone.
     for (const status of [DISPLAYED_SESSION_STATUS.INACTIVE]) {
       expect(
         toRelatedSessionTableReference({ ...ITEM, status }, NOW).className
@@ -143,9 +125,6 @@ describe("RelatedSessionsTableCell", () => {
     ).toHaveAttribute("href", ITEM.href);
   });
 
-  // The directive is the type-level half. The render is the runtime half: the
-  // projection picks the same arm the chip's precedence picks, so an untyped
-  // caller cannot make the two layers disagree about which arm survives.
   it("forbids an item that names both a destination and an action", () => {
     const onSelect = vi.fn();
     // @ts-expect-error - href and onSelect are mutually exclusive

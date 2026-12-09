@@ -1,25 +1,3 @@
-/**
- * ISS-6988 — the resolver's own tenancy contract, proved against a DB fake that
- * models per-org visibility.
- *
- * `resolveDocumentId` used to return a UUID input unverified. Nothing was
- * exploitable, because every consumer re-scoped its own follow-up read — but
- * that put the boundary in the callers, so the first consumer to trust the
- * resolved id would have crossed orgs silently and no test would have moved.
- *
- * So these cases do not assert "the resolver builds the right `where`" (its
- * sibling suite does that). They drive the resolver through
- * {@link consumerThatTrustsTheResolver} — a stand-in for exactly that future
- * caller, which reads by the resolved id with NO organization predicate of its
- * own — and assert that the unscoped read still cannot reach another org's row.
- * Restore the `return id` passthrough and this suite goes red at the consumer,
- * which is the mistake it exists to make impossible.
- *
- * The fake follows Prisma's semantics per `apps/api/AGENTS.md`: an ABSENT
- * `where` key constrains nothing. Filtering on the caller's `organizationId`
- * argument instead of on what the resolver actually put in the `where` would
- * reintroduce the same false green one layer down.
- */
 import { ArtifactType } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -83,7 +61,6 @@ type ArtifactWhere = {
   type?: string;
 };
 
-/** Prisma semantics: every key PRESENT narrows; every key absent constrains nothing. */
 function matches(row: FakeArtifact, where: ArtifactWhere): boolean {
   if (where.id !== undefined && row.id !== where.id) {
     return false;
@@ -104,12 +81,6 @@ const findFirst = vi.fn(({ where }: { where: ArtifactWhere }) =>
   Promise.resolve(ARTIFACTS.find((row) => matches(row, where)) ?? null)
 );
 
-/**
- * The consumer this ticket is about: it trusts `resolveDocumentId` and reads by
- * the resolved id with no organization predicate of its own. Written the way a
- * route would be — resolve, 404 on null, then read — so the assertion below is
- * about reachability, not about how the resolver phrased its query.
- */
 async function consumerThatTrustsTheResolver(
   id: string,
   organizationId: string
@@ -133,8 +104,6 @@ describe("resolveDocumentId — the resolved id is safe to use unscoped (ISS-698
   });
 
   it("lets an unscoped consumer read its OWN org's document", () => {
-    // The positive control. Without it, a resolver that returned null for
-    // everything would satisfy every isolation case below.
     return expect(
       consumerThatTrustsTheResolver(DOC_IN_A, ORG_A)
     ).resolves.toMatchObject({ id: DOC_IN_A, organizationId: ORG_A });
@@ -144,9 +113,6 @@ describe("resolveDocumentId — the resolved id is safe to use unscoped (ISS-698
     const reached = await consumerThatTrustsTheResolver(DOC_IN_B, ORG_A);
 
     expect(reached).toBeNull();
-    // The consumer's own read carries no organization predicate, so the fake
-    // would have handed over org-B's row had the resolver passed the id
-    // through. Pinning that keeps the case honest if the consumer is rewritten.
     expect(
       findFirst.mock.calls.some(([{ where }]) => where.organizationId === ORG_A)
     ).toBe(true);
@@ -159,8 +125,6 @@ describe("resolveDocumentId — the resolved id is safe to use unscoped (ISS-698
   });
 
   it("resolves a non-DOCUMENT artifact UUID only inside the caller's org", async () => {
-    // `/documents/[id]/threads` reaches this resolver with a Branch artifact id,
-    // so the UUID branch must still find one — but only in the caller's own org.
     await expect(resolveDocumentId(BRANCH_IN_B, ORG_B)).resolves.toBe(
       BRANCH_IN_B
     );
@@ -186,15 +150,6 @@ describe("resolveArtifactIdentifier — same tenancy contract (ISS-6988)", () =>
   });
 });
 
-/**
- * ISS-7447 — the same tenancy contract for `resolveProjectId`, whose UUID branch
- * carried the identical unverified passthrough until this change.
- *
- * The fake follows Prisma semantics exactly as the artifact one above does: an
- * ABSENT `where` key constrains nothing. That is what makes
- * {@link projectConsumerThatTrustsTheResolver} decisive — its own read carries
- * no organization predicate, so restoring `return id` hands it org-B's project.
- */
 type FakeProject = { id: string; organizationId: string; slug: string };
 
 const PROJECTS: readonly FakeProject[] = [
@@ -233,10 +188,6 @@ const projectFindFirst = vi.fn(({ where }: { where: ProjectWhere }) =>
 );
 const projectFindUnique = projectFindFirst;
 
-/**
- * The consumer this ticket is about: it trusts `resolveProjectId` and reads by
- * the resolved id with no organization predicate of its own.
- */
 async function projectConsumerThatTrustsTheResolver(
   id: string,
   organizationId: string
@@ -262,8 +213,6 @@ describe("resolveProjectId — the resolved id is safe to use unscoped (ISS-7447
   });
 
   it("lets an unscoped consumer read its OWN org's project", () => {
-    // The positive control: without it, a resolver that returned null for
-    // everything would satisfy both isolation cases below.
     return expect(
       projectConsumerThatTrustsTheResolver(PROJECT_IN_A, ORG_A)
     ).resolves.toMatchObject({ id: PROJECT_IN_A, organizationId: ORG_A });
@@ -276,9 +225,6 @@ describe("resolveProjectId — the resolved id is safe to use unscoped (ISS-7447
     );
 
     expect(reached).toBeNull();
-    // The consumer's own read carries no organization predicate, so the fake
-    // would have handed over org-B's row had the resolver passed the id
-    // through. Pinning that keeps the case honest if the consumer is rewritten.
     expect(
       projectFindFirst.mock.calls.some(
         ([{ where }]) => where.organizationId === ORG_A

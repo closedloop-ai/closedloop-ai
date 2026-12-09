@@ -1,28 +1,3 @@
-/**
- * ISS-8051: none of the SIXTEEN arrays enumerated below rejects for being too
- * long any more.
- *
- * Deliberately NOT a universal claim about the wire. `tokenEvents` is the
- * seventeenth array of exactly this kind and is removed in the sibling
- * `tokenEvents` change, not here — until that lands, a session shipping 10,001
- * token events still 400s the whole batch, and a reader who took a universal
- * claim at face value would miss it. (`agents`, `events` and `tokenUsageByModel`
- * never carried a cardinality bound at all, so they have nothing to assert.)
- *
- * Every case below sends one element MORE than the cardinality bound that used
- * to guard that array, and asserts the payload parses AND the array survives at
- * its full length. Both halves matter: `.ok` alone would pass if the cap were
- * swapped from "reject" to "silently slice", which is the ISS-5029 trap — a
- * truncated set stored as a complete one.
- *
- * The counts are pinned as INDEPENDENT LITERALS, never derived from the
- * constants being removed, so the fixture cannot drift with a constant and each
- * one crosses its retired boundary by exactly one element.
- *
- * DB-free: exercises only `parseDesktopAgentSessionsPayload` and
- * `desktopAgentComponentsPayloadSchema` (the pure ingress contracts), matching
- * its sibling schema suites.
- */
 import {
   AgentSessionSyncMode,
   SessionTraceCorrectionSourceKind,
@@ -43,7 +18,6 @@ const BATCH_ID = "00000000-0000-4000-8000-000000000001";
 const STARTED_AT = "2026-06-10T10:00:00.000Z";
 const UPDATED_AT = "2026-06-10T11:00:00.000Z";
 
-/** Retired bound + 1, per array. Literals on purpose — see the file header. */
 const OVER_ACTIVITY_BUCKETS = 501;
 const OVER_ACTIVITY_SEGMENT_ROWS = 5001;
 const OVER_ARTIFACT_REFS = 501;
@@ -118,9 +92,6 @@ describe("desktop sync schema — the sixteen retired array cardinality bounds (
           string,
           unknown[]
         >;
-        // Length, not just `.ok`: a cap swapped from reject to slice would
-        // still parse, and storing that slice as a complete set is the exact
-        // ISS-5029 bug this ticket exists to prevent.
         expect(session[field]).toHaveLength(count);
       }
     },

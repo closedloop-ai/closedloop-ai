@@ -27,10 +27,6 @@ export type TeamModalProps = {
   onOpenChange?: (open: boolean) => void;
 };
 
-// Outer shell. Owns the open/close state only — all form state lives in
-// TeamModalContent, which is mounted only while the dialog is open. Closing
-// the dialog unmounts the content, so re-opening it always starts from a
-// clean slate without imperative reset effects.
 export function TeamModal({
   trigger,
   onCreated,

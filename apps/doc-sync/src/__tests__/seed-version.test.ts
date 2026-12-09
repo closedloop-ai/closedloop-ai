@@ -29,8 +29,7 @@ import {
 } from "../commands/version-seed";
 import { DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS } from "../env";
 import { createDocSyncServer } from "../server";
-import { createTombstones, type Tombstones } from "../storage/tombstones";
-import { DOCUMENT_NAME, PUBLIC_KEYS } from "./auth/test-tokens";
+import { DOCUMENT_NAME, PUBLIC_KEYS } from "../test-support/test-tokens";
 import { appendParagraph } from "./support/documents";
 import { memoryStorage } from "./support/memory-storage";
 
@@ -56,7 +55,7 @@ type Started = {
   server: Server;
   commands: DocSyncCommands;
   rows: Map<string, Uint8Array>;
-  tombstones: Tombstones;
+  tombstones: Set<string>;
   shutdown: () => Promise<void>;
 };
 
@@ -69,8 +68,7 @@ afterEach(async () => {
 });
 
 async function start(): Promise<Started> {
-  const { storage, rows } = memoryStorage();
-  const tombstones = createTombstones();
+  const { storage, rows, deleted: tombstones } = memoryStorage();
   const server = createDocSyncServer(
     {
       port: 0,
@@ -80,7 +78,7 @@ async function start(): Promise<Started> {
       internalOidc: OIDC_CONFIG,
     },
     storage,
-    { flushLogs: () => Promise.resolve(), tombstones }
+    { flushLogs: () => Promise.resolve() }
   );
   await server.server.listen();
   const result = { ...server, rows, tombstones };
@@ -88,7 +86,6 @@ async function start(): Promise<Started> {
   return result;
 }
 
-/** The stored document, decoded. */
 function storedDoc(rows: Map<string, Uint8Array>): Doc {
   const state = rows.get(DOCUMENT_NAME);
   if (!state) {

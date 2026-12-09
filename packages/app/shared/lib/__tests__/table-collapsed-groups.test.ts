@@ -103,7 +103,6 @@ describe("PERSISTED_COLLAPSED_GROUPS_SCHEMA", () => {
       "repo|": keys,
     });
     expect(Object.keys(parsed)).toHaveLength(MAX_COLLAPSED_GROUP_KEYS_PER_AXIS);
-    // A key repeated at the end is the newest, so the cap must keep it.
     const repeated = PERSISTED_COLLAPSED_GROUPS_SCHEMA.parse({
       "repo|": [...keys, "r0"],
     });
@@ -244,8 +243,6 @@ describe("tableGroupCollapsePort", () => {
   });
 
   it("answers only for the active axis — the `/` collision stays on its own axis", () => {
-    // `alice/acme` is a repository band under `repo|` and alice's `acme`
-    // subgroup under `owner|repo`: one string, two bands.
     const stored: TableCollapsedGroups = { [REPO_AXIS]: ["alice/acme"] };
     const byOwner = tableGroupCollapsePort({
       collapsedGroups: stored,

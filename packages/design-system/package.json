@@ -17,10 +17,9 @@
     "react-resizable-panels": "^4.12.4"
   },
   "devDependencies": {
-    "@liveblocks/react-ui": "^3.18.5",
     "@repo/typescript-config": "workspace:*",
     "@repo/vitest-config": "workspace:*",
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
@@ -36,9 +35,9 @@
     "react-dom": "19.2.9",
     "react-hook-form": "^7.71.1",
     "react-resizable-panels": "^4.12.4",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.2",
+    "vitest": "^5.0.5",
     "tsup": "^8.5.1"
   },
   "dependencies": {
@@ -50,8 +49,8 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "date-fns": "^4.1.0",
-    "d3": "^7.9.0",
+    "date-fns": "^4.4.0",
+    "d3": "^7.9.2",
     "geist": "^1.7.2",
     "lucide-react": "^0.556.0",
     "radix-ui": "^1.4.0",
@@ -78,12 +77,6 @@
       "import": "./dist/components/ui/active-filters-bar.js",
       "require": "./dist/components/ui/active-filters-bar.cjs",
       "default": "./dist/components/ui/active-filters-bar.js"
-    },
-    "./components/ui/active-filters-bar-v2": {
-      "types": "./dist/components/ui/active-filters-bar-v2.d.ts",
-      "import": "./dist/components/ui/active-filters-bar-v2.js",
-      "require": "./dist/components/ui/active-filters-bar-v2.cjs",
-      "default": "./dist/components/ui/active-filters-bar-v2.js"
     },
     "./components/ui/alert": {
       "types": "./dist/components/ui/alert.d.ts",
@@ -325,23 +318,11 @@
       "require": "./dist/components/ui/filter-popover.cjs",
       "default": "./dist/components/ui/filter-popover.js"
     },
-    "./components/ui/filter-popover-v2": {
-      "types": "./dist/components/ui/filter-popover-v2.d.ts",
-      "import": "./dist/components/ui/filter-popover-v2.js",
-      "require": "./dist/components/ui/filter-popover-v2.cjs",
-      "default": "./dist/components/ui/filter-popover-v2.js"
-    },
     "./components/ui/filter-range-submenu": {
       "types": "./dist/components/ui/filter-range-submenu.d.ts",
       "import": "./dist/components/ui/filter-range-submenu.js",
       "require": "./dist/components/ui/filter-range-submenu.cjs",
       "default": "./dist/components/ui/filter-range-submenu.js"
-    },
-    "./components/ui/filter-range-submenu-v2": {
-      "types": "./dist/components/ui/filter-range-submenu-v2.d.ts",
-      "import": "./dist/components/ui/filter-range-submenu-v2.js",
-      "require": "./dist/components/ui/filter-range-submenu-v2.cjs",
-      "default": "./dist/components/ui/filter-range-submenu-v2.js"
     },
     "./components/ui/form": {
       "types": "./dist/components/ui/form.d.ts",
@@ -889,12 +870,6 @@
       "require": "./dist/components/ui/table-filters.cjs",
       "default": "./dist/components/ui/table-filters.js"
     },
-    "./components/ui/table-filters-v2": {
-      "types": "./dist/components/ui/table-filters-v2.d.ts",
-      "import": "./dist/components/ui/table-filters-v2.js",
-      "require": "./dist/components/ui/table-filters-v2.cjs",
-      "default": "./dist/components/ui/table-filters-v2.js"
-    },
     "./components/ui/table-grid-column-menu": {
       "types": "./dist/components/ui/table-grid-column-menu.d.ts",
       "import": "./dist/components/ui/table-grid-column-menu.js",
@@ -954,12 +929,6 @@
       "import": "./dist/components/ui/table-page-size-select.js",
       "require": "./dist/components/ui/table-page-size-select.cjs",
       "default": "./dist/components/ui/table-page-size-select.js"
-    },
-    "./components/ui/table-pagination": {
-      "types": "./dist/components/ui/table-pagination.d.ts",
-      "import": "./dist/components/ui/table-pagination.js",
-      "require": "./dist/components/ui/table-pagination.cjs",
-      "default": "./dist/components/ui/table-pagination.js"
     },
     "./components/ui/table-pagination-footer": {
       "types": "./dist/components/ui/table-pagination-footer.d.ts",
@@ -1499,7 +1468,146 @@
       "import": "./dist/test/inline-scalar-cell-fixtures.js",
       "require": "./dist/test/inline-scalar-cell-fixtures.cjs",
       "default": "./dist/test/inline-scalar-cell-fixtures.js"
-    }
+    },
+    "./components/ui/context-menu": {
+      "types": "./dist/components/ui/context-menu.d.ts",
+      "import": "./dist/components/ui/context-menu.js",
+      "require": "./dist/components/ui/context-menu.cjs",
+      "default": "./dist/components/ui/context-menu.js"
+    },
+    "./components/ui/grid-table-v2-card-list": {
+      "types": "./dist/components/ui/grid-table-v2-card-list.d.ts",
+      "import": "./dist/components/ui/grid-table-v2-card-list.js",
+      "require": "./dist/components/ui/grid-table-v2-card-list.cjs",
+      "default": "./dist/components/ui/grid-table-v2-card-list.js"
+    },
+    "./components/ui/grid-table-v2-compact-label": {
+      "types": "./dist/components/ui/grid-table-v2-compact-label.d.ts",
+      "import": "./dist/components/ui/grid-table-v2-compact-label.js",
+      "require": "./dist/components/ui/grid-table-v2-compact-label.cjs",
+      "default": "./dist/components/ui/grid-table-v2-compact-label.js"
+    },
+    "./components/ui/grid-table-v2-drag-feedback": {
+      "types": "./dist/components/ui/grid-table-v2-drag-feedback.d.ts",
+      "import": "./dist/components/ui/grid-table-v2-drag-feedback.js",
+      "require": "./dist/components/ui/grid-table-v2-drag-feedback.cjs",
+      "default": "./dist/components/ui/grid-table-v2-drag-feedback.js"
+    },
+    "./components/ui/grid-table-v2-leading-rail": {
+      "types": "./dist/components/ui/grid-table-v2-leading-rail.d.ts",
+      "import": "./dist/components/ui/grid-table-v2-leading-rail.js",
+      "require": "./dist/components/ui/grid-table-v2-leading-rail.cjs",
+      "default": "./dist/components/ui/grid-table-v2-leading-rail.js"
+    },
+    "./components/ui/replay-blocked-group": {
+      "types": "./dist/components/ui/replay-blocked-group.d.ts",
+      "import": "./dist/components/ui/replay-blocked-group.js",
+      "require": "./dist/components/ui/replay-blocked-group.cjs",
+      "default": "./dist/components/ui/replay-blocked-group.js"
+    },
+    "./components/ui/row-context-menu": {
+      "types": "./dist/components/ui/row-context-menu.d.ts",
+      "import": "./dist/components/ui/row-context-menu.js",
+      "require": "./dist/components/ui/row-context-menu.cjs",
+      "default": "./dist/components/ui/row-context-menu.js"
+    },
+    "./lib/favorite-star": {
+      "types": "./dist/lib/favorite-star.d.ts",
+      "import": "./dist/lib/favorite-star.js",
+      "require": "./dist/lib/favorite-star.cjs",
+      "default": "./dist/lib/favorite-star.js"
+    },
+    "./lib/table-inline-create-row-attribute": {
+      "types": "./dist/lib/table-inline-create-row-attribute.d.ts",
+      "import": "./dist/lib/table-inline-create-row-attribute.js",
+      "require": "./dist/lib/table-inline-create-row-attribute.cjs",
+      "default": "./dist/lib/table-inline-create-row-attribute.js"
+    },
+    "./lib/vocabulary/session-replay-block": {
+      "types": "./dist/lib/vocabulary/session-replay-block.d.ts",
+      "import": "./dist/lib/vocabulary/session-replay-block.js",
+      "require": "./dist/lib/vocabulary/session-replay-block.cjs",
+      "default": "./dist/lib/vocabulary/session-replay-block.js"
+    },
+    "./components/ui/date-picker-popover.tsx": {
+      "types": "./dist/components/ui/date-picker-popover.d.ts",
+      "import": "./dist/components/ui/date-picker-popover.js",
+      "require": "./dist/components/ui/date-picker-popover.cjs",
+      "default": "./dist/components/ui/date-picker-popover.js"
+    },
+    "./components/ui/primitives/metric-card.tsx": {
+      "types": "./dist/components/ui/primitives/metric-card.d.ts",
+      "import": "./dist/components/ui/primitives/metric-card.js",
+      "require": "./dist/components/ui/primitives/metric-card.cjs",
+      "default": "./dist/components/ui/primitives/metric-card.js"
+    },
+    "./components/ui/table-filters.ts": {
+      "types": "./dist/components/ui/table-filters.d.ts",
+      "import": "./dist/components/ui/table-filters.js",
+      "require": "./dist/components/ui/table-filters.cjs",
+      "default": "./dist/components/ui/table-filters.js"
+    },
+    "./lib/count-noun.ts": {
+      "types": "./dist/lib/count-noun.d.ts",
+      "import": "./dist/lib/count-noun.js",
+      "require": "./dist/lib/count-noun.cjs",
+      "default": "./dist/lib/count-noun.js"
+    },
+    "./lib/grid-table-navigation.ts": {
+      "types": "./dist/lib/grid-table-navigation.d.ts",
+      "import": "./dist/lib/grid-table-navigation.js",
+      "require": "./dist/lib/grid-table-navigation.cjs",
+      "default": "./dist/lib/grid-table-navigation.js"
+    },
+    "./lib/table-inline-create-row-attribute.ts": {
+      "types": "./dist/lib/table-inline-create-row-attribute.d.ts",
+      "import": "./dist/lib/table-inline-create-row-attribute.js",
+      "require": "./dist/lib/table-inline-create-row-attribute.cjs",
+      "default": "./dist/lib/table-inline-create-row-attribute.js"
+    },
+    "./lib/vocabulary/priority-order.ts": {
+      "types": "./dist/lib/vocabulary/priority-order.d.ts",
+      "import": "./dist/lib/vocabulary/priority-order.js",
+      "require": "./dist/lib/vocabulary/priority-order.cjs",
+      "default": "./dist/lib/vocabulary/priority-order.js"
+    },
+    "./hooks/use-grid-table-v2-lead-collapse": {
+      "types": "./dist/hooks/use-grid-table-v2-lead-collapse.d.ts",
+      "import": "./dist/hooks/use-grid-table-v2-lead-collapse.js",
+      "require": "./dist/hooks/use-grid-table-v2-lead-collapse.cjs",
+      "default": "./dist/hooks/use-grid-table-v2-lead-collapse.js"
+    },
+    "./hooks/use-grid-table-v2-row-press": {
+      "types": "./dist/hooks/use-grid-table-v2-row-press.d.ts",
+      "import": "./dist/hooks/use-grid-table-v2-row-press.js",
+      "require": "./dist/hooks/use-grid-table-v2-row-press.cjs",
+      "default": "./dist/hooks/use-grid-table-v2-row-press.js"
+    },
+    "./lib/context-menu-open": {
+      "types": "./dist/lib/context-menu-open.d.ts",
+      "import": "./dist/lib/context-menu-open.js",
+      "require": "./dist/lib/context-menu-open.cjs",
+      "default": "./dist/lib/context-menu-open.js"
+    },
+    "./lib/grid-table-v2-lead-collapse": {
+      "types": "./dist/lib/grid-table-v2-lead-collapse.d.ts",
+      "import": "./dist/lib/grid-table-v2-lead-collapse.js",
+      "require": "./dist/lib/grid-table-v2-lead-collapse.cjs",
+      "default": "./dist/lib/grid-table-v2-lead-collapse.js"
+    },
+    "./lib/grid-table-v2-row-gesture": {
+      "types": "./dist/lib/grid-table-v2-row-gesture.d.ts",
+      "import": "./dist/lib/grid-table-v2-row-gesture.js",
+      "require": "./dist/lib/grid-table-v2-row-gesture.cjs",
+      "default": "./dist/lib/grid-table-v2-row-gesture.js"
+    },
+    "./lib/menu-styles": {
+      "types": "./dist/lib/menu-styles.d.ts",
+      "import": "./dist/lib/menu-styles.js",
+      "require": "./dist/lib/menu-styles.cjs",
+      "default": "./dist/lib/menu-styles.js"
+    },
+    "./styles/grid-table-v2-lead-collapse.css": "./styles/grid-table-v2-lead-collapse.css"
   },
   "files": [
     "dist",

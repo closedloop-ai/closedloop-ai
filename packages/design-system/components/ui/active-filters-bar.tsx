@@ -6,6 +6,7 @@ import {
   DropdownMenuTrigger,
 } from "@closedloop-ai/design-system/components/ui/dropdown-menu";
 import { FilterChip } from "@closedloop-ai/design-system/components/ui/filter-chip";
+import { cn } from "@closedloop-ai/design-system/lib/utils";
 import { PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -36,21 +37,9 @@ type ActiveFiltersBarProps<
 > = {
   controller: TableFiltersController<TStatus, TPriority>;
   viewModel: TableFiltersViewModel<TStatus, TPriority>;
-  /**
-   * Chips a surface owns itself, rendered ahead of the managed facet chips so
-   * the strip reads as one row of filters. For a narrowing that is a server
-   * request parameter rather than a client-side facet — e.g. My Tasks' recency
-   * window — which must still be visible and removable like any other filter.
-   */
   extraChips?: ReactNode;
-  /**
-   * Whether the trailing add/clear controls render. Defaults to `true`, which is
-   * every existing caller (they mount this bar only when a facet filter is
-   * active). Pass `false` when the bar is on screen solely for {@link extraChips}
-   * so a "Clear all" button never sits there with nothing to clear.
-   */
   showFilterControls?: boolean;
-  /** Forwarded to the add-filter menu, as `FilterPopover` takes it. */
+  className?: string;
   renderRangeSubmenu?: (
     group: FilterRangeGroup,
     clearLabel: string
@@ -63,11 +52,6 @@ const DEFAULT_LABELS: Required<Pick<TableFilterLabels, "addFilter" | "clearAll">
     clearAll: "Clear all",
   };
 
-/**
- * Whether the bar below has anything to show: a built-in chip it would render
- * or an active host facet. A host that hides the bar while nothing is filtered
- * asks this rather than re-deriving the answer, so the two cannot disagree.
- */
 export function hasVisibleActiveFilters<
   TStatus extends string = string,
   TPriority extends string = string,
@@ -92,10 +76,6 @@ function visibleActiveChips<TStatus extends string, TPriority extends string>(
   );
 }
 
-// Both facet lists: `facetGroups` REPLACES the built-in controls, so a surface
-// driving filters that way pairs it with a no-op controller and contributes no
-// `activeChips` — reading only `additionalFacetGroups` leaves that half unnamed
-// and unclearable.
 function activeHostFacetGroups<
   TStatus extends string,
   TPriority extends string,
@@ -110,6 +90,7 @@ export function ActiveFiltersBar<
   TStatus extends string = string,
   TPriority extends string = string,
 >({
+  className,
   controller,
   viewModel,
   extraChips,
@@ -125,7 +106,9 @@ export function ActiveFiltersBar<
   const activeHostFacets = activeHostFacetGroups(viewModel);
 
   return (
-    <div className="flex flex-wrap items-center gap-1 px-4 pb-2">
+    <div
+      className={cn("flex flex-wrap items-center gap-1 px-4 pb-2 motion-safe:animate-filter-row-open", className)}
+    >
       {extraChips}
       {visibleChips.map((chip) => (
         <FilterChip
@@ -146,8 +129,6 @@ export function ActiveFiltersBar<
       ))}
       {activeHostFacets.map((group) => (
         <FilterChip
-          // Namespaced: a host facet is free to use an id that matches a
-          // built-in category name ("status"), and these two maps are siblings.
           key={`facet:${group.id}`}
           label={hostFacetLabel(group)}
           onRemove={() => clearHostFacet(group)}
@@ -189,15 +170,12 @@ export function ActiveFiltersBar<
   );
 }
 
-/** "Status: Active, Blocked" / "Cost: 0 – 9" for one active host facet. */
 function hostFacetLabel(group: FilterMenuGroup): string {
   if (group.kind === "range") {
     const value = formatRangeValue(group.min, group.max);
     if (value !== null) {
       return `${group.label}: ${value}`;
     }
-    // Bounded but unrenderable, i.e. non-finite. Name the facet without
-    // asserting a bound, so the chip's remove action still reaches it.
     return group.label;
   }
   const selectedLabels = group.options

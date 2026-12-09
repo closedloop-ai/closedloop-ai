@@ -1,25 +1,11 @@
-// FEA-2952 / PLN-1323 — parity-test scaffold.
-//
-// The whole point of the SSOT is that the cloud (Postgres) and desktop (SQLite)
-// adapters, once wired in the phase-2 PRs, produce IDENTICAL KPI values from
-// equivalent underlying data. `assertKpiParity` is the shared harness those PRs
-// plug into: give it one (or two) NormalizedDeliveryRows fixtures and a golden
-// expected map, and it asserts computeDeliveryKpis matches the golden AND — when
-// a second fixture is supplied — that both fixtures agree with each other.
-//
-// No adapter consumes this yet (foundation-only); it exists so a phase-2 desktop/
-// cloud adapter test is a two-line call rather than a re-implementation.
-
 import { computeDeliveryKpiResult, computeDerived } from "./compute.ts";
 import type { NormalizedDeliveryRows } from "./normalized-rows.ts";
 import { DELIVERY_KPI_REGISTRY, DeliveryKpiKey } from "./registry.ts";
 
-/** The value-only projection of a computed KPI set, for golden comparison. */
 export type ExpectedKpiValues = Partial<Record<DeliveryKpiKey, number | null>>;
 
 export type KpiParityResult = {
   ok: boolean;
-  /** Mismatches keyed by KPI key: what was expected vs what was computed. */
   mismatches: KpiMismatch[];
 };
 
@@ -27,7 +13,6 @@ export type KpiMismatch = {
   key: DeliveryKpiKey;
   expected: number | null;
   actual: number | null;
-  /** Which side produced the mismatch — the golden, or the A↔B cross-check. */
   kind: "golden" | "cross";
 };
 
@@ -66,8 +51,6 @@ function assertKpiParity(
 
   if (rowsB) {
     const resultB = computeDeliveryKpiResult(rowsB);
-    // Compare every computed value (base + internal + derived), not just the
-    // public map, so an internal-KPI divergence is not hidden.
     const allKeys = new Set<DeliveryKpiKey>([
       ...resultA.values.keys(),
       ...resultB.values.keys(),
@@ -130,8 +113,6 @@ function ssotMergeRateFromCounts(
       "MergeRate is not a derived KPI in the registry; ssotMergeRateFromCounts assumes it derives from count operands."
     );
   }
-  // Seed only the raw base COUNT values the derived formula reads — no rows, no
-  // per-PR walk. `count` over `mergedPrs` / `decidedPrs` yields exactly these.
   const rawValues = new Map<DeliveryKpiKey, number | null>([
     [DeliveryKpiKey.MergedCount, mergedCount],
     [DeliveryKpiKey.DecidedCount, mergedCount + closedCount],

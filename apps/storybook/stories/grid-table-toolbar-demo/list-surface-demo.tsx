@@ -1,19 +1,15 @@
 "use client";
 
 /**
- * Composes the Grid Table V2 toolbar family — this is where
- * `active-filters-bar-v2.tsx` and `filter-popover-v2.tsx` get their Storybook
- * coverage. They render here rather than in their own isolated story files:
- * each has a same-named but unrelated sibling in `active-filters-bar.tsx` /
- * `filter-popover.tsx` (the classic document-table system), and those two
- * files' stories carry a comment pointing here.
+ * Composes the Grid Table V2 toolbar family on the shared filter champions
+ * (`active-filters-bar.tsx`, `filter-popover.tsx`).
  */
-import { ActiveFiltersBar } from "@repo/design-system/components/ui/active-filters-bar-v2";
+import { ActiveFiltersBar } from "@repo/design-system/components/ui/active-filters-bar";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@repo/design-system/components/ui/dropdown-menu";
-import { FilterPopover } from "@repo/design-system/components/ui/filter-popover-v2";
+import { FilterPopover } from "@repo/design-system/components/ui/filter-popover";
 import {
   GRID_TABLE_METRIC_CARD_CLASS,
   GridTableListSurface,
@@ -31,7 +27,7 @@ import { TableCompactViewMenu } from "@repo/design-system/components/ui/table-co
 import type {
   TableFiltersController,
   TableFiltersViewModel,
-} from "@repo/design-system/components/ui/table-filters-v2";
+} from "@repo/design-system/components/ui/table-filters";
 import { TableGroupMenu } from "@repo/design-system/components/ui/table-group-menu-v2";
 import { TableOptionsMenu } from "@repo/design-system/components/ui/table-options-menu-v2";
 import { TablePagination } from "@repo/design-system/components/ui/table-pagination-v2";
@@ -61,23 +57,10 @@ import {
   type SessionRow,
 } from "./fixtures";
 
-/** Rows per page, small enough that the paginator has more than one page. */
 const PAGE_SIZE = 4;
-/** Width of the fixed leading identity column. */
+
 const LEAD_COLUMN_WIDTH_PX = 260;
 
-/**
- * The v2 list surface end to end: `GridTableToolbar` driving a real
- * `GridTableV2`, with the metric-card summary row between them and
- * `TablePagination` beneath.
- *
- * Everything is really wired. A story that stubs the callbacks can show that
- * the toolbar RENDERS, but the thing worth reviewing is whether the toolbar's
- * state model actually drives a table — whether choosing a group field produces
- * groups, whether hiding a column drops its grid track, whether a filter
- * narrows the rows the paginator counts. Those are the seams a promotion
- * breaks, so they are what this demonstrates.
- */
 export function ListSurfaceDemo({
   initialGrouping = EMPTY_TABLE_GROUPING,
   initialStatuses = [],
@@ -117,10 +100,6 @@ export function ListSurfaceDemo({
     [filtered, sortBy, sortDir]
   );
 
-  // Grouping and pagination are mutually exclusive: a page boundary that cuts
-  // through a group renders a section header with rows missing from beneath it,
-  // which reads as data loss. The prototype hides the paginator when grouped
-  // and shows every row; this keeps that rule.
   const isGrouped = grouping.primary.fieldId !== null;
   const totalPages = Math.ceil(sorted.length / PAGE_SIZE);
   const pagedRows = isGrouped
@@ -140,8 +119,7 @@ export function ListSurfaceDemo({
     groupable: SESSION_GROUP_OPTIONS.some((option) => option.id === column.key),
     filterable: column.key === "status" || column.key === "owner",
   }));
-  // The caller owns the grid tracks, so hiding a column has to drop its track
-  // too — otherwise the header and body keep a phantom empty column.
+
   const gridTemplateColumns = [
     `${LEAD_COLUMN_WIDTH_PX}px`,
     ...columns.map((column) => `${SESSION_COLUMN_WIDTHS[column.id] ?? 120}px`),
@@ -388,11 +366,6 @@ function sortRows(
   });
 }
 
-/**
- * Build the grid's group tree from the toolbar's grouping state. Two levels
- * deep, matching what `TableGroupMenu` can express and what `GridTableV2`
- * renders (`GridTableV2Group.subgroups`).
- */
 function buildGroups(
   rows: readonly SessionRow[],
   grouping: TableGroupingState
@@ -438,8 +411,6 @@ function partition(
   }
   const entries = [...buckets.entries()];
   if (order === TableGroupOrder.Custom) {
-    // "Custom" is insertion order — the order the rows already arrived in,
-    // which is the caller's own ranking rather than a comparison.
     return entries;
   }
   const sign = order === TableGroupOrder.Ascending ? 1 : -1;
@@ -465,20 +436,6 @@ function toggleSetMember(
   return next;
 }
 
-/**
- * A `TableFiltersController` over the demo's two facets.
- *
- * `activeChips` is deliberately EMPTY, and the chip row still works. The demo
- * drives its filters entirely through `viewModel.facetGroups` — which is how
- * the Sessions and Branches toolbars drive theirs, both of them paired with a
- * no-op controller — and `ActiveFiltersBar` now derives chips from those facet
- * groups directly. An earlier revision of this demo hand-built `activeChips`
- * mirroring each facet, which papered over the fact that the bar could not see
- * `facetGroups` at all; deleting that mirror is what proves the fix.
- *
- * The built-in categories (assignee, priority, date, tags) stay inert here for
- * the same reason they are inert in production: `facetGroups` REPLACES them.
- */
 function buildFilterController({
   onClearAll,
   setOwners,
@@ -522,22 +479,10 @@ function buildFilterController({
   };
 }
 
-/** A demo action with nothing behind it; the stories exist to show the row. */
 function noop() {
   return;
 }
 
-/**
- * Stand-in for a surface's own export row, so both menus render the `trailing`
- * slot they accept.
- *
- * It is here rather than only on the wide menu because the two menus SWAP at
- * `md` — `CompactWidth` is the story where that matters, and a slot exercised at
- * one width only is how a control comes to disappear when the window narrows.
- * The item emits its own leading separator, matching the real
- * `SessionsExportMenuItem`, so the section rhythm the story shows is the one a
- * production surface gets.
- */
 function DemoExportMenuItem() {
   return (
     <>

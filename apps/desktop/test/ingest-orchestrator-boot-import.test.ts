@@ -26,11 +26,6 @@ test("first-party CollectorManager boot-import watchdog surfaces timedOut (NOT c
     const bootTimeout = new Promise<void>((resolve) => {
       resolveBootTimeout = resolve;
     });
-    // Explicit completion signals so the test proves both imports actually ran
-    // before it ticks the watchdog: the codex import must complete, and the
-    // wedged claude parse must have been entered. Waiting on event-loop turns
-    // alone would pass even if neither deferred import ever fired (the watchdog
-    // is armed synchronously in start()).
     const codexImported = deferred<void>();
     const claudeParseStarted = deferred<void>();
     const codexSource = join(dir, "codex.jsonl");
@@ -47,11 +42,7 @@ test("first-party CollectorManager boot-import watchdog surfaces timedOut (NOT c
       getCollectionMode: () => "disabled",
       cooperativeDelay: noopCooperativeDelay,
       catchupPollMs: null,
-      // Small watchdog so the wedged-harness path times out deterministically
-      // under fake timers instead of the 30-minute production default.
       bootImportWatchdogMs: 5000,
-      // FEA-4156: the watchdog must NOT declare completion — completion triggers
-      // post-boot maintenance, which would re-queue onto the wedged host.
       onBootImportComplete: () => {
         bootCompleteCount++;
       },
@@ -79,9 +70,6 @@ test("first-party CollectorManager boot-import watchdog surfaces timedOut (NOT c
           watchRoots: () => [],
           watchMatch: () => true,
           listSources: () => [claudeSource],
-          // The wedged Claude import: its parse promise never settles, so this
-          // harness's first-import promise stays pending forever. Without the
-          // watchdog `Promise.allSettled` never resolves and the splash hangs.
           parse: () => {
             claudeParseStarted.resolve();
             return new Promise<NormalizedSession[]>(() => undefined);
@@ -91,13 +79,9 @@ test("first-party CollectorManager boot-import watchdog surfaces timedOut (NOT c
     });
 
     manager.start();
-    // Await the two completion signals declared above before ticking the timer.
     await Promise.all([codexImported.promise, claudeParseStarted.promise]);
-    // Let the codex import's post-parse write settle so its first-import promise
-    // resolves before we assert the aggregate is still pending on claude.
     await new Promise((resolve) => setImmediate(resolve));
 
-    // The wedged Claude harness keeps boot completion pending on its own.
     assert.equal(bootCompleteCount, 0);
     assert.equal(bootTimeoutCount, 0);
     assert.equal(
@@ -107,9 +91,6 @@ test("first-party CollectorManager boot-import watchdog surfaces timedOut (NOT c
     );
     assert.equal(manager.getIngestProgress().timedOut, false);
 
-    // The bounded watchdog fires and surfaces the degraded timedOut signal so the
-    // splash can resolve — but it does NOT declare completion (which would run
-    // post-boot maintenance against the still-wedged import boundary).
     nodeTestTimers.tick(5000);
     await bootTimeout;
     assert.equal(bootTimeoutCount, 1);
@@ -165,8 +146,6 @@ test("first-party CollectorManager boot-import watchdog re-arms while paused ins
           watchRoots: () => [],
           watchMatch: () => true,
           listSources: () => [claudeSource],
-          // Never settles, so the boot import stays pending — the watchdog would
-          // fire were the import not intentionally paused.
           parse: () => {
             claudeParseStarted.resolve();
             return new Promise<NormalizedSession[]>(() => undefined);
@@ -176,15 +155,9 @@ test("first-party CollectorManager boot-import watchdog re-arms while paused ins
     });
 
     manager.start();
-    // Wait for the wedged parse to actually be entered before pausing, so the
-    // test proves the import is genuinely in-flight (not merely that four
-    // event-loop turns elapsed) when the pause makes the watchdog re-arm.
     await claudeParseStarted.promise;
-    // The user pauses the backfill: an intentional pause, not a wedge.
     manager.pauseImport();
 
-    // The window elapses. Because the import is paused, the watchdog re-arms
-    // rather than declaring a timeout.
     nodeTestTimers.tick(5000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(
@@ -194,7 +167,6 @@ test("first-party CollectorManager boot-import watchdog re-arms while paused ins
     );
     assert.equal(manager.getIngestProgress().timedOut, false);
 
-    // After resume, the re-armed watchdog fires on the still-wedged import.
     manager.resumeImport();
     nodeTestTimers.tick(5000);
     await new Promise((resolve) => setImmediate(resolve));
@@ -229,7 +201,6 @@ test("first-party CollectorManager pauses the historical import loop until resum
       importer: {
         importSession: async () => {
           imported += 1;
-          // Pause after the first source imports, before the loop re-checks.
           if (imported === 1) {
             managerRef.current?.pauseImport();
             firstImported.resolve();
@@ -258,7 +229,6 @@ test("first-party CollectorManager pauses the historical import loop until resum
 
     manager.start();
     await firstImported.promise;
-    // Extra turns to prove the loop does NOT advance past the pause gate.
     await settleAsyncTurns(10);
     assert.equal(imported, 1, "halts at the pause gate after one source");
     assert.equal(manager.isImportPaused(), true);
@@ -267,8 +237,6 @@ test("first-party CollectorManager pauses the historical import loop until resum
       total: 3,
       processed: 1,
       preparing: false,
-      // ISS-5281: parked mid-flight (on the gate, not merely the pause REQUEST
-      // asserted above), so the pass has NOT drained.
       drained: false,
       importParked: true,
       complete: false,
@@ -286,7 +254,7 @@ test("first-party CollectorManager pauses the historical import loop until resum
       total: 3,
       processed: 3,
       preparing: false,
-      drained: true, // ISS-5281: ran to completion, nothing left retryable.
+      drained: true,
       importParked: false,
       complete: true,
       timedOut: false,
@@ -347,7 +315,6 @@ test("first-party CollectorManager stop() unblocks a paused historical import", 
     assert.equal(imported, 1);
     assert.equal(manager.isImportPaused(), true);
 
-    // stop() must resolve the pause gate and end the pass without importing more.
     await manager.stop();
     assert.equal(manager.isImportPaused(), false, "stop() clears the pause");
     await settleAsyncTurns(10);
@@ -380,8 +347,6 @@ test("first-party CollectorManager clears the preparing marker when the scan thr
           allowUnscopedSourceAdmission: true,
           watchRoots: () => [],
           watchMatch: () => true,
-          // The source enumeration throws mid-scan, after the preparing marker
-          // has been set.
           listSources: () => {
             throw new Error("scan boom");
           },
@@ -392,8 +357,6 @@ test("first-party CollectorManager clears the preparing marker when the scan thr
 
     manager.start();
     await bootComplete;
-    // The failed scan must not leave the indeterminate marker stuck on, which
-    // would otherwise show preparing:true alongside complete:true until restart.
     const progress = manager.getIngestProgress();
     assert.equal(
       progress.preparing,
@@ -421,9 +384,6 @@ test("first-party CollectorManager can stagger boot historical imports", {
     const bootComplete = new Promise<void>((resolve) => {
       resolveBootComplete = resolve;
     });
-    // Deterministic signal for "the codex source finished importing", emitted by
-    // the importer itself. Cursor stays gated behind the un-ticked stagger timer,
-    // so awaiting this observes exactly the codex import and nothing more.
     const codexImported = deferred();
     const codexSource = join(dir, "codex.jsonl");
     const cursorSource = join(dir, "cursor.jsonl");
@@ -477,8 +437,6 @@ test("first-party CollectorManager can stagger boot historical imports", {
     await new Promise((resolve) => setImmediate(resolve));
 
     nodeTestTimers.tick(25);
-    // Wait for the codex import to land via the importer's own signal — no turn
-    // budget, so this cannot race the real prewarm+parse work under CI load.
     await codexImported.promise;
     assert.deepEqual(imported, ["codex-session"]);
     assert.equal(bootCompleteCount, 0);
@@ -525,10 +483,6 @@ test("first-party CollectorManager drops a stale generation's ingest progress af
           watchRoots: () => [],
           watchMatch: () => true,
           listSources: () => [source],
-          // Called per source DURING the cooperative collectPendingSources scan.
-          // Stop the manager here so this generation is no longer active by the
-          // time the awaited scan returns and importSources would publish
-          // progress.
           extraMtime: () => {
             extraMtimeCalls++;
             resolveScanReached?.();
@@ -545,8 +499,6 @@ test("first-party CollectorManager drops a stale generation's ingest progress af
     await new Promise((resolve) => setImmediate(resolve));
     nodeTestTimers.tick(25);
     await scanReached;
-    // Let importSources resume past the awaited scan and run its post-scan
-    // active-generation guard.
     for (let turn = 0; turn < 10; turn += 1) {
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -621,7 +573,6 @@ test("first-party CollectorManager pauses between sources for large cold-cache i
   }
 });
 
-/** Yield the event loop `turns` times so pending import microtasks can run. */
 async function settleAsyncTurns(turns: number): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));

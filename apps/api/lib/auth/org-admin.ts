@@ -38,14 +38,6 @@ export async function getOrgAdminStatus(
   }
 }
 
-/**
- * Gate a route on org-admin authority. Returns `null` when the caller is
- * admitted, otherwise the refusal response the caller should return as-is.
- *
- * Prefer this over reading {@link getOrgAdminStatus} directly; reach for the
- * status only where the gate also has to report the reason (denial telemetry)
- * or needs the verdict as a capability rather than a stop.
- */
 export async function requireOrgAdmin(
   clerkOrgId: string,
   clerkUserId: string

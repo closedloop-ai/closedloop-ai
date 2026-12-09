@@ -19,6 +19,6 @@
     "@repo/vitest-config": "workspace:*",
     "typescript": "^7.0.2",
     "typescript6": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

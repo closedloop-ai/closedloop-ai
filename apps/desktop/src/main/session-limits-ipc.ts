@@ -1,13 +1,3 @@
-/**
- * @file session-limits-ipc.ts
- * @description Registers the desktop IPC handlers for the subscription
- * session-limit surface: serving the snapshot to the renderer (PRD-538) by
- * reconciling the snapshots recorded by the `usage_api` / statusline
- * producers (FEA-3493, PRD-538 R5) — and toggling the
- * statusline-capture opt-in that populates one of them (FEA-3492 / PRD-539).
- * Untrusted senders and every fetch failure resolve to null so the renderer
- * simply hides the UI.
- */
 import {
   SessionLimitsIpcChannel,
   type SessionLimitsSnapshot,
@@ -19,12 +9,6 @@ import {
   sessionLimitsSnapshotStore,
 } from "./session-limits/snapshot-store.js";
 
-// The statusline-capture module reaches into `electron` (app paths, electron-store)
-// at import time. It is loaded lazily inside the statusline handlers so that the
-// snapshot `Get` handler — and its Node-only tests — can register without pulling
-// Electron into module scope. Runtime behavior is unchanged: the toggle handlers
-// still resolve the real implementation on first invocation.
-
 type IpcMainLike = {
   handle: (
     channel: SessionLimitsIpcChannel,
@@ -34,15 +18,11 @@ type IpcMainLike = {
 
 export type SessionLimitsIpcDeps = {
   isTrustedSender: (sender: unknown) => boolean;
-  /** Golden mode never mutates the real Claude `statusLine` config. */
   isGoldenMode: () => boolean;
-  /** Snapshot store to reconcile (defaults to the process-wide instance). */
   snapshotStore?: SessionLimitsSnapshotStore;
-  /** Current epoch ms, injectable for tests (defaults to `Date.now`). */
   now?: () => number;
 };
 
-/** Register the session-limit snapshot + statusline-capture toggle handlers. */
 export function registerSessionLimitsIpcHandlers(
   ipcMain: IpcMainLike,
   deps: SessionLimitsIpcDeps
@@ -59,11 +39,6 @@ export function registerSessionLimitsIpcHandlers(
       if (!deps.isTrustedSender(sender)) {
         return Promise.resolve(null);
       }
-      // Serve the reconciled producer snapshot. The `/usage` producer
-      // (PRD-538 R5) keeps the store warm on its own schedule, so this handler
-      // never performs a credential read or a network call itself. Any resolver
-      // failure degrades to null, upholding the "every failure resolves to null
-      // so the renderer hides the UI" contract.
       try {
         return Promise.resolve(snapshotStore.resolve(now()));
       } catch {

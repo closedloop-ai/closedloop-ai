@@ -1,21 +1,9 @@
 import type { DocumentDetail } from "@repo/api/src/types/document";
 import { DocumentType } from "@repo/api/src/types/document";
+import { DocumentDetailErrorBoundary } from "@repo/app/documents/components/document-detail-error-boundary";
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// ISS-12855: the web `/documents/[slug]` editor mounts the editor matching the
-// loaded document's type, and a Template renders not-found (PRD-799 "Template
-// UI is absent"). The shared editors are leaves here; their own suites cover
-// them.
-
-const { notFound } = vi.hoisted(() => ({
-  notFound: vi.fn(() => {
-    throw new Error("NEXT_NOT_FOUND");
-  }),
-}));
-vi.mock("next/navigation", () => ({ notFound }));
-
-vi.mock("@/hooks/use-org-slug", () => ({ useOrgSlug: () => "acme" }));
 vi.mock("@/app/(authenticated)/components/mobile-search-overlay", () => ({
   MobileSearchOverlay: () => null,
 }));
@@ -42,13 +30,19 @@ function documentOf(type: DocumentType): DocumentDetail {
 
 function renderEditor(type: DocumentType) {
   return render(
-    <DocumentEditor
-      currentVersion={1}
-      document={documentOf(type)}
-      onVersionChange={vi.fn()}
-    />
+    <DocumentDetailErrorBoundary reportException={reportException}>
+      <DocumentEditor
+        currentVersion={1}
+        document={documentOf(type)}
+        onVersionChange={vi.fn()}
+      />
+    </DocumentDetailErrorBoundary>
   );
 }
+
+const reportException = vi.fn();
+
+const NOT_FOUND_HEADING = "Page not found";
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -59,11 +53,18 @@ describe("web DocumentEditor (/documents/[slug])", () => {
     renderEditor(DocumentType.Prd);
 
     expect(screen.getByTestId("prd-editor")).toBeInTheDocument();
-    expect(notFound).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("heading", { name: NOT_FOUND_HEADING })
+    ).not.toBeInTheDocument();
   });
 
-  it("renders not-found for a Template", () => {
-    expect(() => renderEditor(DocumentType.Template)).toThrow("NEXT_NOT_FOUND");
-    expect(notFound).toHaveBeenCalled();
+  it("renders not-found for a Template, without reporting a crash", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    renderEditor(DocumentType.Template);
+
+    expect(
+      screen.getByRole("heading", { name: NOT_FOUND_HEADING })
+    ).toBeVisible();
+    expect(reportException).not.toHaveBeenCalled();
   });
 });

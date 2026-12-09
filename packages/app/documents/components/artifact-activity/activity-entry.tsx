@@ -15,21 +15,6 @@ import {
 import { cn } from "@repo/design-system/lib/utils";
 import type { ReactNode } from "react";
 
-/**
- * One entry on the Activity tab's timeline (ISS-12330), read left to right as
- * who, what, when (Nerys, 2026-10-09):
- *
- * avatar on the timeline's line · **Actor** [badge] · phrase · context · time
- *
- * The avatar is the row's anchor: a person's photo or initials, the cog for
- * System, the robot for an agent (`ActivityActorAvatar` with `kindGlyph`).
- * GitHub's pull-request timeline is the inspiration, not the source: every
- * surface, colour and size here is a design-system token.
- *
- * Presentational only. The container (`ActivityCard` with `layout="timeline"`)
- * resolves the actor and words the phrase through the adapter; nothing here
- * fetches or decides copy.
- */
 export function ActivityEntry({
   avatar,
   actor,
@@ -42,29 +27,14 @@ export function ActivityEntry({
   attachments,
   className,
 }: Readonly<{
-  /** The actor's avatar (`ActivityActorAvatar`), drawn on the line. */
   avatar: ReactNode;
-  /** The actor's name (`ActivityActorName`). */
   actor: ReactNode;
-  /** A badge beside the name, e.g. the API-key badge on an agent row. */
   badge?: ReactNode;
-  /** The action phrase (`ActivityParts`). */
   children: ReactNode;
-  /** Muted context after the phrase: "bulk update", "from desktop sync". */
   suffix?: string;
   createdAt: Date;
-  /** The clock relative times are measured against; stories pin it. */
   now?: Date | number;
-  /**
-   * FUTURE SLOT, unused in V1: an expandable body under the line (the V2
-   * "expanded detail" card in `Future (Not For Build)`). Documented so
-   * the extension point is known; no V1 row passes it.
-   */
   detail?: ReactNode;
-  /**
-   * FUTURE SLOT, unused in V1: files or previews attached to the change.
-   * Documented so the extension point is known; no V1 row passes it.
-   */
   attachments?: ReactNode;
   className?: string;
 }>) {
@@ -90,10 +60,6 @@ export function ActivityEntry({
     >
       <p className="text-muted-foreground text-sm leading-6">
         {children}
-        {/*
-         * Each "· x" is one unbreakable unit, so a wrapped row never starts
-         * a line with a bare separator.
-         */}
         {suffix ? (
           <>
             {" "}
@@ -105,25 +71,6 @@ export function ActivityEntry({
   );
 }
 
-/**
- * The timeline's columns, shared by every row kind and the loading skeleton:
- * the avatar on the line, who (a fixed column, so actions start at one edge),
- * what, and when straight after it. Each row is its own grid, so the what
- * column is only as wide as its phrase (up to the room left) and the time
- * follows the action rather than drifting to the far edge of a wide tab.
- * `below` (a comment's card) sits under the action, outside the time's line.
- *
- * Below `sm`: the avatar on the line, then the name with the time at the end
- * of the first line, the action under them, then `below`.
- *
- * DOM order is who, what, when (the reading order); the `{" "}` between cells
- * is for copied text and assistive tech, since a grid never renders
- * whitespace between its items.
- *
- * The row is the `<li>`'s only child; the line is drawn by the avatar column,
- * which spans the row's full height (`group/entry` on the `<li>` hides the
- * part above the first avatar and below the last).
- */
 export function ActivityEntryRow({
   avatar,
   actor,
@@ -136,7 +83,6 @@ export function ActivityEntryRow({
   actor: ReactNode;
   time: ReactNode;
   children: ReactNode;
-  /** Content under the action, e.g. a comment's card. */
   below?: ReactNode;
   className?: string;
 }>) {
@@ -167,16 +113,6 @@ export function ActivityEntryRow({
   );
 }
 
-/**
- * The line and the row's avatar on it (Nerys, 2026-10-09: the avatars took
- * the dots' place). The line is the zinc-100 primitive (Figma Primitives,
- * Tailwind's zinc-100, #f4f4f5; zinc-800 in dark) through the avatar column's
- * centre. The column stretches over the row's padding (`-my-3`) so the line is
- * continuous from row to row; the 24px avatar sits on the first text line
- * (12px padding, 24px line height) above the line, which runs into its top
- * and out of its bottom. The first row draws no line above its avatar and the
- * last none below.
- */
 function ActivityEntryAvatarColumn({
   children,
 }: Readonly<{ children: ReactNode }>) {
@@ -193,13 +129,6 @@ function ActivityEntryAvatarColumn({
   );
 }
 
-/**
- * When it happened, as an exact time (Nerys, 2026-10-08): "Oct 8, 10:32",
- * 24-hour, in the viewer's timezone, so the time column lines up and every
- * row says exactly when. A row from another year than `now` carries its year
- * ("Oct 8, 2025, 10:32"). The full timestamp is in a tooltip that keyboard
- * focus opens too, so it is not hover-only.
- */
 export function ActivityTime({
   createdAt,
   now,
@@ -221,12 +150,6 @@ export function ActivityTime({
   );
 }
 
-/**
- * The date in the foreground's semibold and the time in the row's regular
- * muted text (Nerys, 2026-10-08), so the day reads first when scanning down.
- * Split at the label's last comma: "Oct 8" + "10:32", or "Oct 8, 2025" +
- * "10:32". A fallback label with no time stays as one run of text.
- */
 function ActivityDateTime({ label }: Readonly<{ label: string }>) {
   const split = label.lastIndexOf(", ");
   if (split < 0) {
@@ -242,7 +165,6 @@ function ActivityDateTime({ label }: Readonly<{ label: string }>) {
   );
 }
 
-/** "Oct 8, 10:32"; with the year when it is not `now`'s ("Oct 8, 2025, 10:32"). */
 export function formatActivityTime(
   createdAt: Date,
   now: Date | number = Date.now()

@@ -21,7 +21,6 @@ import {
 } from "./shared-branches-default-eligibility.js";
 import { hasUnsupportedCloudFilter } from "./shared-branches-window.js";
 
-/** Read the standalone Desktop Branches analytics response. */
 export async function getSharedBranchAnalytics(
   source: BranchSyncSource | null | undefined,
   request: SharedBranchesQuery = {}
@@ -44,10 +43,8 @@ export async function getSharedBranchAnalytics(
       ]);
     const eligibilitySnapshot =
       resolveBranchProductEligibilitySnapshot(linkRows);
-    // ISS-9862: the lifecycle bound is per request, so the read takes the same
-    // eligible cohort the activity read takes instead of the whole corpus.
     const branchKeys = eligibleBranchKeys(linkRows, eligibilitySnapshot);
-    const [activityRows, lifecycleEvidence] = await Promise.all([
+    const [activityRows, lifecycleEventRows] = await Promise.all([
       readBranchCanonicalActivityRowsForScope(source, { branchKeys }),
       readBranchAnalyticsLifecycleEventRows(source.prisma, branchKeys),
     ]);
@@ -61,8 +58,7 @@ export async function getSharedBranchAnalytics(
       request,
       metricEventRead,
       metricEventRead.activitySegments,
-      lifecycleEvidence,
-      undefined,
+      lifecycleEventRows,
       eligibilitySnapshot
     );
   } catch (error) {

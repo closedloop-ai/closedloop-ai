@@ -6,14 +6,6 @@ const ATTR_SESSION_MESH = "cl.session_mesh";
 
 const ATTR_HTTP_TARGET = "http.target";
 
-/**
- * Marks every span of a Session Mesh request, children included.
- *
- * Only the root request span ever carries `http.route`, and Next writes it as
- * the request ENDS, after the pg and internal children have already ended. The
- * root's `http.target` is set at creation, so the decision is made in
- * `onStart` and inherited from the in-process parent.
- */
 export class SessionMeshSpanProcessor implements SpanProcessor {
   private readonly meshSpans = new WeakSet<ApiSpan>();
 
@@ -26,9 +18,7 @@ export class SessionMeshSpanProcessor implements SpanProcessor {
     span.setAttribute(ATTR_SESSION_MESH, true);
   }
 
-  onEnd(): void {
-    // Required by `SpanProcessor`; the mark is made at start.
-  }
+  onEnd(): void {}
 
   forceFlush(): Promise<void> {
     return Promise.resolve();

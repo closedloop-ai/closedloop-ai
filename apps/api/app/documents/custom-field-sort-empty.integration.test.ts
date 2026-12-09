@@ -9,23 +9,7 @@ import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestOrganization } from "@/__tests__/utils/db-helpers";
-import { customFieldListService } from "./custom-field-list-service";
-
-/**
- * Where the write path's EMPTY values land in a custom-field sort (ISS-7211
- * review, whitlockk).
- *
- * `NULLS LAST` orders NULLs, and the string columns hold a second spelling of
- * "unset" that is not NULL: `computeDisplayValue` returns `""` for a null raw
- * value, for an empty MULTI_ENUM or PEOPLE array, and for an ENUM whose option
- * was deleted, and a cleared text box round-trips as `""` in `text_value`. So
- * ascending order used to lead with every blank cell — precisely the rows a
- * reader expects at the END — while descending put them last, which made the
- * two directions disagree about what "unset" means.
- *
- * These cases need a real Postgres because the defect is entirely in where the
- * database puts a value: a mocked ordering would just replay the expectation.
- */
+import { documentListRead } from "./document-list-read";
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -34,13 +18,9 @@ type SortFixture = {
   organizationId: string;
   textFieldId: string;
   multiEnumFieldId: string;
-  /** Artifact carrying a real, sortable TEXT value. */
   alphaId: string;
-  /** Artifact carrying a second real TEXT value, later in the collation. */
   zuluId: string;
-  /** Artifact whose value row EXISTS but holds `""` — the bug's subject. */
   emptyStringId: string;
-  /** Artifact with NO value row at all — the case `NULLS LAST` always covered. */
   missingId: string;
 };
 
@@ -106,11 +86,8 @@ async function seedSortFixture(): Promise<SortFixture> {
 
   await setText(alphaId, "alpha");
   await setText(zuluId, "zulu");
-  // The exact shape the write path produces for a cleared field: the row
-  // survives, the value becomes "". NOT null.
   await setText(emptyStringId, "");
 
-  // MULTI_ENUM sorts on `display_value`, and an empty selection caches "" there.
   const setTags = async (entityId: string, ids: string[], display: string) => {
     await withDb((db) =>
       db.customFieldValue.create({
@@ -165,27 +142,20 @@ describeIfDb("custom-field sort and empty values (ISS-7211 review)", () => {
 
   const orderBy = async (
     fieldId: string,
-    fieldType: CustomFieldType,
     direction: (typeof CustomFieldSortDirection)[keyof typeof CustomFieldSortDirection],
     candidateIds: string[]
   ): Promise<string[]> =>
-    await customFieldListService.orderIdsByCustomField(
-      candidateIds,
-      { id: fieldId, fieldType, isSortable: true, isSearchable: true },
-      { fieldId, direction },
-      CustomFieldEntityType.Document,
-      fixture.organizationId,
-      undefined,
-      0
-    );
+    (
+      await documentListRead.findAllDocuments({
+        organizationId: fixture.organizationId,
+        artifactIds: candidateIds,
+        customFieldSort: { fieldId, direction },
+      })
+    ).map((document) => document.id);
 
   it("sorts an empty TEXT value to the END ascending, beside the missing row", async () => {
-    // THE BUG: `''` collates before every non-empty string, so ascending used to
-    // return [empty, missing?, alpha, zulu] — a screen of blanks at the top of a
-    // list the user asked to sort by Owner.
     const ordered = await orderBy(
       fixture.textFieldId,
-      CustomFieldType.Text,
       CustomFieldSortDirection.Asc,
       [
         fixture.zuluId,
@@ -196,19 +166,14 @@ describeIfDb("custom-field sort and empty values (ISS-7211 review)", () => {
     );
 
     expect(ordered.slice(0, 2)).toEqual([fixture.alphaId, fixture.zuluId]);
-    // The empty row and the absent row are now the same kind of "unset" and both
-    // land in the trailing group.
     expect(ordered.slice(2).sort()).toEqual(
       [fixture.emptyStringId, fixture.missingId].sort()
     );
   });
 
   it("keeps the empty TEXT value at the END descending too", async () => {
-    // Both directions must agree about what "unset" means. `NULLS LAST` is
-    // pinned in both directions already; this proves `''` now obeys it.
     const ordered = await orderBy(
       fixture.textFieldId,
-      CustomFieldType.Text,
       CustomFieldSortDirection.Desc,
       [
         fixture.alphaId,
@@ -225,12 +190,8 @@ describeIfDb("custom-field sort and empty values (ISS-7211 review)", () => {
   });
 
   it("sorts an empty MULTI_ENUM selection to the END ascending", async () => {
-    // MULTI_ENUM and PEOPLE have no scalar to order by and sort on the cached
-    // `display_value`, which an empty selection sets to "" — so they carried the
-    // same defect through a different column.
     const ordered = await orderBy(
       fixture.multiEnumFieldId,
-      CustomFieldType.MultiEnum,
       CustomFieldSortDirection.Asc,
       [fixture.zuluId, fixture.emptyStringId, fixture.alphaId]
     );

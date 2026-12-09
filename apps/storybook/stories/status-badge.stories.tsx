@@ -5,16 +5,6 @@ import {
 import type { Tone } from "@repo/design-system/components/ui/types";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * ISS-5036 (whitlockk): every tone `StatusDot` can render, rendered.
- *
- * The dot became design-system API when the Sessions list needed a standalone
- * liveness mark, and it brought its own `dotToneClasses` map with it. Inside a
- * pill the dot always takes the `bg-current` branch, so mounting `ToneBadge`
- * alone — all this file used to do — executed none of those seven classes. A
- * tone with no rendered surface is a tone nobody can review, and the whole point
- * of extracting the mark was to stop a second hand-rolled dot drifting from it.
- */
 const TONES: readonly Tone[] = [
   "default",
   "success",
@@ -37,8 +27,6 @@ const ToneBadgeGallery = () => (
       <ToneBadge label="Muted" tone="muted" />
     </div>
 
-    {/* Standalone dot, static — the `tone` branch of `dotToneClasses`, once per
-        tone, so all seven colors are on screen next to each other. */}
     <div className="flex flex-wrap items-center gap-4">
       {TONES.map((tone) => (
         <span className="flex items-center gap-1.5 text-xs" key={tone}>
@@ -48,35 +36,18 @@ const ToneBadgeGallery = () => (
       ))}
     </div>
 
-    {/* ISS-5279: the pill-level ring pulse — the treatment a Sessions row uses to
-        say its transcript is still uploading without spending a second pill on
-        the fact. A ring, not the pill's opacity: fading the pill would fade the
-        11px status word with it, and that word is what the treatment exists to
-        keep. The ring is the mark on its own: PR review took the dot's opacity
-        pulse OFF the ringed pill, because two animations on one 24px chip read
-        as one busy pill rather than as two facts. First two pills are the ring
-        in two tones; third is the dot `pulse` alone, for the comparison. */}
     <div className="flex flex-wrap items-center gap-2">
       <ToneBadge label="Active" pulseRing tone="success" />
       <ToneBadge label="Running" pulseRing tone="info" />
       <ToneBadge label="Active" pulse tone="success" />
     </div>
 
-    {/* ISS-5282 (whitlockk): the dotless pill. `showDot={false}` is a real visual
-        variant, not internal plumbing — its whole job is to sit on one line with
-        toned state pills and match their height, weight and type scale while
-        carrying a count rather than a state (the Sessions row-qualifier overflow
-        counter). That match is what regresses silently in a refactor, and it is
-        only visible when the two are ADJACENT, so the case is composed as the
-        real row is: toned pills first, counter last. */}
     <div className="flex flex-wrap items-center gap-2">
       <ToneBadge label="Awaiting input" tone="warning" />
       <ToneBadge label="Local only" tone="muted" />
       <ToneBadge label="+2" showDot={false} tone="muted" />
     </div>
 
-    {/* Same seven, pulsing — pins the shared `--animate-status-pulse` token to a
-        rendered surface so it cannot drift from the dot inside a pill. */}
     <div className="flex flex-wrap items-center gap-4">
       {TONES.map((tone) => (
         <span className="flex items-center gap-1.5 text-xs" key={tone}>
@@ -86,9 +57,6 @@ const ToneBadgeGallery = () => (
       ))}
     </div>
 
-    {/* The other half of the split: NO `tone`, so the dot inherits its parent's
-        text color via `bg-current`. This is the branch `ToneBadge` itself uses;
-        without it the inherit path only ever renders inside a pill. */}
     <div className="flex flex-wrap items-center gap-4">
       <span className="flex items-center gap-1.5 text-info text-xs">
         <StatusDot />
@@ -112,16 +80,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A single default-tone badge, the atomic state every other tone builds on. */
 export const Default: Story = {
   render: () => <ToneBadge label="Default" tone="default" />,
 };
 
-/**
- * Every tone, plus the pulse/pulseRing/showDot/bg-current-inherit
- * treatments, composed together for comparison — see the file doc comment
- * for why each group is composed the way it is.
- */
 export const AllTones: Story = {
   tags: ["!manifest"],
   parameters: { controls: { disable: true } },

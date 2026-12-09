@@ -18,13 +18,16 @@ import {
   type ProjectTreeQueryFilters,
   type ProjectTreeResponse,
 } from "@repo/api/src/types/project-tree";
+import {
+  decodeProjectTreeRootOrder,
+  PROJECT_TREE_ROOT_ORDER_PARAM,
+} from "@repo/api/src/types/project-tree-root-order";
 import { Prisma, withDb } from "@repo/database";
 import { z } from "zod";
 import { projectTreeService } from "@/app/artifacts/project-tree-service";
 import { ProjectHierarchyReadErrorCode } from "@/app/artifacts/project-tree-service/hierarchy-projection";
 import { projectHierarchyCompatibilityService } from "@/app/projects/project-hierarchy-compatibility-service";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
-import { isManualArtifactOrderingEnabled } from "@/lib/manual-artifact-ordering-feature";
 import {
   badRequestResponse,
   conflictResponse,
@@ -34,15 +37,6 @@ import {
 } from "@/lib/route-utils";
 import { projectsService } from "../../service";
 
-/**
- * GET /projects/:id/tree - Get project entity tree
- * Returns all artifacts, features, and external links organized hierarchically
- * by entity link chains.
- *
- * With `?include=details`, every artifact node is enriched in place with
- * artifact-level view details (tags, generation status), so the documents
- * table renders from one request (FEA-1763, PLN-874).
- */
 export const GET = withAnyAuth<
   ProjectTreeResponse | ProjectTreeDetailsResponse,
   "/projects/[id]/tree"
@@ -64,11 +58,11 @@ export const GET = withAnyAuth<
       return badRequestResponse(parsedRequest.message);
     }
 
-    const manualOrderingEnabled = await isManualArtifactOrderingEnabled(auth);
     const includeHierarchyRevision =
       request.nextUrl.searchParams.get(
         PROJECT_TREE_HIERARCHY_REVISION_PARAM
       ) === "true";
+    let deferredDetails: ProjectTreeDetailsResponse | undefined;
     const readTree = async () => {
       if (parsedRequest.options.hierarchy) {
         return parsedRequest.includeDetails
@@ -84,27 +78,18 @@ export const GET = withAnyAuth<
             );
       }
       let tree: ProjectTreeResponse | ProjectTreeDetailsResponse;
-      if (manualOrderingEnabled && parsedRequest.includeDetails) {
-        tree =
+      if (parsedRequest.includeDetails) {
+        const detailsTree =
           await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
             project.id,
             user.organizationId,
-            parsedRequest.options
+            parsedRequest.options,
+            { deferBestEffort: includeHierarchyRevision }
           );
-      } else if (manualOrderingEnabled) {
-        tree = await projectTreeService.getManuallyOrderedProjectTree(
-          project.id,
-          user.organizationId,
-          parsedRequest.options
-        );
-      } else if (parsedRequest.includeDetails) {
-        tree = await projectTreeService.getProjectTreeWithDetails(
-          project.id,
-          user.organizationId,
-          parsedRequest.options
-        );
+        deferredDetails = includeHierarchyRevision ? detailsTree : undefined;
+        tree = detailsTree;
       } else {
-        tree = await projectTreeService.getProjectTree(
+        tree = await projectTreeService.getManuallyOrderedProjectTree(
           project.id,
           user.organizationId,
           parsedRequest.options
@@ -160,6 +145,18 @@ export const GET = withAnyAuth<
         }
       }
     }
+    if (deferredDetails) {
+      const { hierarchyRevision } = treeResult.value;
+      return successResponse(
+        await projectTreeService.addBestEffortViewDetails(
+          {
+            ...deferredDetails,
+            ...(hierarchyRevision !== undefined && { hierarchyRevision }),
+          },
+          user.organizationId
+        )
+      );
+    }
     return successResponse(treeResult.value);
   } catch (error) {
     return errorResponse("Failed to fetch project tree", error);
@@ -188,6 +185,13 @@ function parseProjectTreeRequest(request: {
   const childCursor = parseChildCursor(request);
   const childLimit = parseChildLimit(request);
   const rootCursor = parseRootCursor(request);
+  const rawRootOrder = request.nextUrl.searchParams.get(
+    PROJECT_TREE_ROOT_ORDER_PARAM
+  );
+  const rootOrder =
+    rawRootOrder === null
+      ? undefined
+      : decodeProjectTreeRootOrder(rawRootOrder);
   if (contributorUserId === null) {
     return { message: "Invalid contributorUserId", ok: false };
   }
@@ -202,20 +206,25 @@ function parseProjectTreeRequest(request: {
     parentArtifactId === null ||
     childCursor === null ||
     childLimit === null ||
-    rootCursor === null
+    rootCursor === null ||
+    rootOrder === null
   ) {
     return { message: "Invalid hierarchy query", ok: false };
   }
-  const hierarchyError = validateHierarchyQuery({
-    category,
-    childCursor,
-    childLimit,
-    contributorUserId,
-    hierarchy,
-    limit,
-    parentArtifactId,
-    rootCursor,
-  });
+  const hierarchyError = validateHierarchyQuery(
+    {
+      category,
+      childCursor,
+      childLimit,
+      contributorUserId,
+      hierarchy,
+      limit,
+      parentArtifactId,
+      rootCursor,
+      rootOrder,
+    },
+    rawRootOrder !== null
+  );
   if (hierarchyError) {
     return { message: hierarchyError, ok: false };
   }
@@ -234,12 +243,14 @@ function parseProjectTreeRequest(request: {
       limit,
       parentArtifactId,
       rootCursor,
+      ...(rootOrder && { rootOrder }),
     },
   };
 }
 
 function validateHierarchyQuery(
-  options: ProjectTreeQueryFilters
+  options: ProjectTreeQueryFilters,
+  hasRootOrder: boolean
 ): string | undefined {
   const hasChildParameter =
     options.parentArtifactId !== undefined ||
@@ -247,6 +258,9 @@ function validateHierarchyQuery(
     options.childLimit !== undefined;
   if (!options.hierarchy && hasChildParameter) {
     return "Hierarchy parameters require hierarchy=true";
+  }
+  if (hasRootOrder && (!options.hierarchy || hasChildParameter)) {
+    return "Root order requires a hierarchy root read";
   }
   if (!options.hierarchy && options.rootCursor !== undefined) {
     return "Root cursor requires hierarchy=true";
@@ -307,22 +321,6 @@ function parseRootCursor(request: {
   return parsed.success ? parsed.data : null;
 }
 
-/**
- * Parse `?limit=` into a root-node bound (ISS-5307).
- *
- * Three outcomes, deliberately distinct: `undefined` (param absent — the
- * unbounded read every caller got before this existed), a clamped positive
- * integer, or `null` for a value that is present but not a number at all,
- * which the caller turns into a 400. A malformed bound is rejected rather than
- * silently treated as "unbounded": a client that asked to be bounded and was
- * quietly handed the whole project would render a page footer describing a
- * bound the server never applied.
- *
- * A numerically out-of-range value is CLAMPED rather than rejected — the floor
- * of 1 stops a `0`/negative from producing an empty page for a non-empty
- * project, and the ceiling protects the server. Either way the response's
- * `truncation` states what was actually served, so a clamp cannot mislead.
- */
 function parseRootLimit(request: {
   nextUrl: { searchParams: URLSearchParams };
 }): number | undefined | null {
@@ -331,9 +329,6 @@ function parseRootLimit(request: {
     return undefined;
   }
   const raw = value.trim();
-  // `?limit=` with no value is a malformed request, not an unbounded one.
-  // Without this guard `z.coerce.number()` reads "" as 0, which the clamp then
-  // turns into a one-root page — a silently wrong answer to a broken question.
   if (raw === "") {
     return null;
   }
@@ -344,13 +339,6 @@ function parseRootLimit(request: {
   return Math.min(Math.max(1, parsed.data), PROJECT_TREE_MAX_ROOT_LIMIT);
 }
 
-/**
- * Parse `?category=` into a population filter. Same three-outcome shape as
- * `parseRootLimit`: `undefined` (absent — the unfiltered tree), a valid
- * category, or `null` → 400. An unknown value is rejected rather than ignored:
- * a client that asked for one category and silently received the whole project
- * would page and count a population its tab does not render.
- */
 function parseCategory(request: {
   nextUrl: { searchParams: URLSearchParams };
 }): ProjectTreeCategory | undefined | null {

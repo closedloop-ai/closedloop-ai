@@ -1,6 +1,7 @@
 import { CommentAnchorState } from "@repo/api/src/types/comment-anchor";
 import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
-import { describe, expect, it, vi } from "vitest";
+import { Editor, Node } from "@tiptap/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   githubThread,
   makeThread,
@@ -10,10 +11,54 @@ import {
   createArtifactAnchorAdapter,
   createCodeAnchorAdapter,
   createCommentAnchorRegistry,
+  createTextCommentAnchorAdapter,
   createTraceAnchorAdapter,
 } from "../comment-anchor-adapters";
 
+const { mockScrollToAnchor } = vi.hoisted(() => ({
+  mockScrollToAnchor: vi.fn<(threadId: string) => void>(),
+}));
+
+vi.mock("@repo/collaboration/client/scroll-to-anchor", () => ({
+  scrollToAnchor: mockScrollToAnchor,
+}));
+
 const CODE_LOCATION = /comments-pane\.tsx:\d+$/;
+const DOCUMENT_VERSION = 3;
+
+const editors: Editor[] = [];
+
+afterEach(() => {
+  for (const editor of editors.splice(0)) {
+    editor.destroy();
+  }
+  mockScrollToAnchor.mockReset();
+});
+
+function twoParagraphEditor(): Editor {
+  const editor = new Editor({
+    extensions: [
+      Node.create({ name: "doc", topNode: true, content: "block+" }),
+      Node.create({
+        name: "paragraph",
+        group: "block",
+        content: "inline*",
+        parseHTML: () => [{ tag: "p" }],
+        renderHTML: () => ["p", 0],
+      }),
+      Node.create({ name: "text", group: "inline" }),
+    ],
+    content: {
+      type: "doc",
+      content: ["First block", "Second block"].map((text) => ({
+        type: "paragraph",
+        content: [{ type: "text", text }],
+      })),
+    },
+  });
+  editors.push(editor);
+  return editor;
+}
 
 function sessionRegistry() {
   const jumpToRow = vi.fn();
@@ -52,7 +97,6 @@ describe("comment anchor registry (PLN-2162 M2.5)", () => {
     });
 
     expect(registry.reveal(thread)).toBe(true);
-    // The whole anchor rides along for a host that reveals a placement (M6).
     expect(jumpToRow).toHaveBeenCalledWith(40, thread.anchor);
   });
 
@@ -81,5 +125,66 @@ describe("comment anchor registry (PLN-2162 M2.5)", () => {
       linkOut: "https://github.com/o/r/pull/1#c1",
     });
     expect(registry.reveal(thread)).toBe(false);
+  });
+});
+
+describe("createTextCommentAnchorAdapter (PLN-2187 T-6.1)", () => {
+  it("captures the editor's selection as a text anchor at the document version", () => {
+    const editor = twoParagraphEditor();
+    editor.commands.setTextSelection({ from: 7, to: 20 });
+    const adapter = createTextCommentAnchorAdapter({
+      getEditor: () => editor,
+      documentVersion: DOCUMENT_VERSION,
+    });
+
+    expect(adapter.capture()).toEqual({
+      kind: CommentAnchorKind.Text,
+      documentVersion: DOCUMENT_VERSION,
+      quote: { exact: "block\nSecond", prefix: "First ", suffix: " block" },
+      position: { start: 6, end: 18 },
+    });
+  });
+
+  it("captures nothing without an editor or a selection", () => {
+    const editor = twoParagraphEditor();
+    editor.commands.setTextSelection(3);
+
+    expect(
+      createTextCommentAnchorAdapter({
+        getEditor: () => null,
+        documentVersion: DOCUMENT_VERSION,
+      }).capture()
+    ).toBeNull();
+    expect(
+      createTextCommentAnchorAdapter({
+        getEditor: () => editor,
+        documentVersion: DOCUMENT_VERSION,
+      }).capture()
+    ).toBeNull();
+  });
+
+  it("labels a thread with its quote and reveals it by scrolling to its mark", () => {
+    const registry = createCommentAnchorRegistry([
+      createTextCommentAnchorAdapter({
+        getEditor: () => null,
+        documentVersion: DOCUMENT_VERSION,
+      }),
+    ]);
+    const thread = makeThread({
+      id: "th_text",
+      anchor: {
+        kind: CommentAnchorKind.Text,
+        documentVersion: DOCUMENT_VERSION,
+        quote: { exact: "the quoted words", prefix: "", suffix: "" },
+      },
+    });
+
+    expect(registry.revealableAnchorKinds).toEqual([CommentAnchorKind.Text]);
+    expect(registry.resolve(thread)).toEqual({
+      label: "the quoted words",
+      linkOut: null,
+    });
+    expect(registry.reveal(thread)).toBe(true);
+    expect(mockScrollToAnchor).toHaveBeenCalledExactlyOnceWith("th_text");
   });
 });

@@ -4,3 +4,4 @@ CREATE INDEX CONCURRENTLY "artifact_links_project_facet_cover_idx" ON "artifact_
 
 -- CreateIndex
 CREATE INDEX CONCURRENTLY "branch_file_changes_totals_cover_idx" ON "branch_file_changes"("branch_artifact_id", "head_sha", "additions", "deletions");
+

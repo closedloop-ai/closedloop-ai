@@ -4,10 +4,6 @@ import { fragmentPlainText } from "@repo/document-schema/comment-anchor";
 import type { DocSyncChangeSource } from "@repo/realtime-contract/doc-sync-internal";
 import { applyUpdate, Doc } from "yjs";
 
-/**
- * Edits in one transaction through a direct connection, whose disconnect
- * stores the change as any edit is stored.
- */
 export async function withDirectConnection<T>(
   hocuspocus: Pick<Hocuspocus, "openDirectConnection">,
   documentName: string,

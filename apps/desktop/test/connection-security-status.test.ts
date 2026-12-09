@@ -1,13 +1,3 @@
-/**
- * The Settings → Connection Status verdict, now that it is a pure decision
- * rather than four branches inside `DesktopApplication` (ISS-11426 review —
- * `app.ts` is grandfathered shrink-only, and this split is what paid for the
- * relink wiring it gained).
- *
- * The ORDER is the contract: an unconfigured key wins over provenance, and
- * provenance wins over signing availability. Each case below pins one rung and
- * supplies an input that would satisfy a later one, so a reordering cannot pass.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { resolveConnectionSecurityStatus } from "../src/main/settings/connection-security-status.js";
@@ -36,8 +26,6 @@ describe("resolveConnectionSecurityStatus", () => {
   });
 
   it("reports standard when the provenance is absent, not enhanced", () => {
-    // An absent provenance is not a managed key, and reading it as one would
-    // claim request signing on a connection that has none.
     const status = resolveConnectionSecurityStatus(
       { hasApiKey: true, source: "safeStorage" },
       SIGNING_AVAILABLE
@@ -65,8 +53,6 @@ describe("resolveConnectionSecurityStatus", () => {
   });
 
   it("does not load the key pair for a verdict that cannot depend on it", () => {
-    // The thunk touches the gateway key store; the first two rungs must not
-    // pay for it.
     let loads = 0;
     resolveConnectionSecurityStatus(
       { hasApiKey: false, source: "none" },

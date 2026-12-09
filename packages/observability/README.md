@@ -58,7 +58,6 @@ value is reported with `console.error` and treated as unset.
 ```ts
 import { log } from "@repo/observability/log";
 
-log.info("command.completed", { commandId: "cmd_123" });
 log.warn("telemetry.enrichment_failed", { errorClass: "TypeError" });
 log.error("db.query_failed", { errorClass: "PrismaClientKnownRequestError" });
 ```
@@ -124,9 +123,11 @@ So: a non-zero `cumulativeDropped` means telemetry was definitely lost; a
 climbing `cumulativeAbandonedCycles` means telemetry is at risk of being lost
 silently, and on a freezing runtime probably was.
 
-The same figures reach Datadog on the `telemetry.dropped` category, written as a
-structured `console.error` line so it rides the **platform log drain**, not the
-HTTP intake that is failing. Query
+The same figures go out on the `telemetry.dropped` category, written as a
+structured `console.error` line rather than through the HTTP intake that is
+failing. On Vercel that line reached Datadog through the **platform log drain**
+until ISS-12796 deleted the drain on 2026-10-21; since then it stays in the
+runtime's own log. For earlier windows, query
 `service:cl-api env:prod @category:telemetry.dropped`.
 
 **Pick the field that answers your question — they are not interchangeable:**
@@ -182,17 +183,16 @@ required to pick up new values.
 
 ```
 telemetry.origin_fallback
-command.completed
 telemetry.enrichment_failed
 ```
 
-### Metric name (inside `QueueMetric.metric` / `ProtocolMetric.metric`)
+### Metric name (inside `ProtocolMetric.metric` / `DbPoolMetric.metric`)
 
 `snake_case` — no dots.
 
 ```
-queued_command_count
-ack_latency
+heartbeat_freshness
+db_pool_acquire_wait
 origin_fallback
 ```
 
@@ -206,13 +206,13 @@ origin_fallback
 
 ### Metric field semantics (`count:` vs `value:`)
 
-`QueueMetric` and `ProtocolMetric` both expose optional `count` and `value`
+`ProtocolMetric` and `DbPoolMetric` both expose optional `count` and `value`
 fields. Use them consistently:
 
 | Field | Aggregation intent | Use for | Examples |
 |---|---|---|---|
-| `count:` | Additive (sum) | Counters — "this many things happened" | `dropped_expired_work_items`, `command_state_transition`, `connection_churn_rate` |
-| `value:` | Gauge (last/avg) | Snapshots — "this is the current state" | `queued_command_count`, `in_flight_command_count`, `executor_saturation`, `ack_latency`, `heartbeat_freshness` |
+| `count:` | Additive (sum) | Counters — "this many things happened" | `connection_churn_rate`, `db_pool_acquire_timeout` |
+| `value:` | Gauge (last/avg) | Snapshots — "this is the current state" | `heartbeat_freshness`, `db_pool_wait_queue_depth` |
 
 The `count:` / `value:` distinction matters for Datadog
 log-to-metrics rules configured downstream: `count:` metrics should use
@@ -268,15 +268,13 @@ module-scope `ORIGIN`.
 ## Metric-tag allowlist
 
 To prevent cardinality explosion in Datadog, only the following fields may be
-attached to metric emissions (via `emitQueueMetric` / `emitProtocolMetric`):
+attached to metric emissions (via `emitProtocolMetric`):
 
 | Allowed tag | Type |
 |---|---|
 | `computeTargetId` | string |
 | `gatewaySessionId` | string |
 | `errorClass` | string |
-| `fromStatus` | string |
-| `toStatus` | string |
 | `origin` | `Origin` |
 | `state` | string |
 
@@ -293,16 +291,14 @@ strings) to metric emissions.
 `apps/api/instrumentation.ts` registers in `register()`.
 
 **Why injected and not imported:** `@repo/database` must not depend on
-`@repo/observability`. `apps/mcp` consumes `@repo/database` through a narrow
-Docker context that copies an explicit list of workspace packages, so a static
-import there would build green locally and fail at runtime inside the mcp image.
-A consumer that registers no sink emits nothing and warns once
+`@repo/observability`. A consumer that registers no sink emits nothing and warns once
 (`db_pool_telemetry.sink_missing`).
 
 | `metric` | Field | Emitted when |
 |---|---|---|
-| `db_pool_acquire_wait` | `value` (ms) | an acquisition waited ≥10ms — **always** at ≥1s **and always when `saturated`**, otherwise throttled to 1/s |
-| `db_pool_acquire_timeout` | `count: 1` | `timeout exceeded when trying to connect` — raised by pg for a queued caller, **or by the acquisition gate for a permit wait** |
+| `db_pool_acquire_wait` | `value` (ms) | an acquisition waited ≥10ms — **always** at ≥1s **and always when `saturated`**, otherwise throttled to 1/s; never one that failed while the pool was reachable (ISS-14713) |
+| `db_pool_acquire_refused` | `value` (ms) | an acquisition failed with an error other than `timeout exceeded when trying to connect` — **always**, at any wait, never throttled (ISS-14713) |
+| `db_pool_acquire_timeout` | `count: 1` | `timeout exceeded when trying to connect` — raised by pg for a queued caller, **or by the acquisition gate for a permit wait**, while the pool is reachable (an unreachable pool retries both; see `unreachable` below) |
 | `db_pool_checkout_duration` | `value` (ms) | first terminal event (`release` **or** `remove`) for a client |
 | `db_pool_wait_queue_depth` | `value` | sampled at `connect` entry, every 10s |
 | `db_pool_in_use` / `db_pool_idle` / `db_pool_total` | `value` | sampled at `connect` entry, every 10s |
@@ -311,10 +307,11 @@ All use `value:` except `db_pool_acquire_timeout`, which is a true counter and
 uses `count:` — see [Metric field semantics](#metric-field-semantics-count-vs-value).
 
 `origin` is **required** on `DbPoolMetric` and is stamped by the sink adapter in
-`apps/api/instrumentation.ts`, matching `QueueMetric`/`ProtocolMetric`. Do not
+`apps/api/instrumentation.ts`, matching `ProtocolMetric`. Do not
 rely on `buildEntry()` for it: `buildEntry()` enriches only the agentless HTTP
 intake payload, while `writeConsole()` emits `{...meta, message, level, status}` to
-stdout — so on the Vercel Log Drain path `@origin` comes **solely from the
+stdout — so on the console path (carried to Datadog by the Vercel Log Drain
+until ISS-12796 deleted it on 2026-10-21) `@origin` comes **solely from the
 emitted payload**.
 
 **Contention is measured, not sampled.** The failure mode these exist to catch is
@@ -328,13 +325,14 @@ and costs nothing.
 log attributes — never as metric tags** (see the allowlist above). `poolMax` is
 read from `pool.options.max` rather than assumed: the IAM branch sets 20 and the
 DATABASE_URL branch inherits pg's default of 10, so utilization is
-`in_use / poolMax`, never `in_use / 20`.
+`in_use / poolMax`, never a hardcoded ceiling.
 
 ### `saturated` and `permitQueued` — what did this caller wait on? (ISS-10293)
 
 `db_pool_acquire_wait` alone does not say WHICH kind of wait it measured, and
 they have different fixes. Every acquire-wait sample carries two booleans, both
-decided when the caller arrived, and they split it:
+decided when the caller arrived, and they split it (a third, `unreachable`, is
+described below):
 
 | Query | What the wait was | Where to look next |
 |---|---|---|
@@ -386,6 +384,48 @@ arrival. Whether they waited on their own unit of work's budget, a sibling's new
 connection, or the event loop is what `permitQueued` and `@idle` now separate;
 the samples that measured them could not.
 
+### `unreachable` — was this wait a failover? (ISS-10819)
+
+Every acquire-wait sample also carries `unreachable`: the pool could not open
+new connections at some point between the caller's arrival and the settle of
+its acquisition (`pool-reachability.ts` in `@repo/database`). A failed new
+connection sets that state and the next one that opens clears it. While it
+holds, an acquisition retries for up to `DB_POOL_UNREACHABLE_ACQUIRE_BUDGET_MS`
+(90s) instead of failing at `DB_POOL_ACQUIRE_TIMEOUT_MS` (30s), and when the
+budget runs out it fails with the last connection error, not the saturation
+literal. So `@unreachable:true` waits are a failover, not contention, and may run
+past 30s. Unlike the other two labels it is read again at settle, because a
+failover usually begins after the caller arrived. It is a log attribute only:
+no `datadog_logs_metric` rule groups by it.
+
+The pool also writes one `db_pool.unreachable` warning line when it enters that
+state (`unreachable:true`, with the failure's `errorCode` and `errorMessage`)
+and one when a new connection opens again (`unreachable:false`,
+`unreachableMs`). No monitor reads them.
+
+### `db_pool_acquire_refused` — did this acquisition fail? (ISS-14713)
+
+Every acquisition that fails with an error other than the timeout literal
+emits one `db_pool_acquire_refused` sample, at any wait and unthrottled. It
+carries the wait in `value` and the same `saturated`, `permitQueued` and
+`unreachable` labels as a wait, plus `errorCode`, pg's SQLSTATE or Node's
+errno code, when its error has one. A failure while the pool was reachable is
+the server answering with an error, not a wait, so it emits only this sample
+and a burst of fast refusals never lands in `db_pool_acquire_wait`. A failure
+at the end of an unreachable episode (`@unreachable:true`, see above) is a
+failover wait as well, so it also emits its `db_pool_acquire_wait` sample, as
+it did before ISS-14713. `db_pool_acquire_wait` never carries `errorCode`. A
+timeout is counted by `db_pool_acquire_timeout` instead.
+
+`@errorCode:53300` is the server refusing a new connection at its connection
+limit (`too many connections for role ...`): the pool does not retry it or mark
+itself unreachable, so the caller fails at once (Prisma `P2037`, or `P2010` from
+a raw query) and the sample reads `@unreachable:false`. Queueing behind a full
+pool is the other way a caller meets the ceiling, and reads `@saturated:true`
+on `db_pool_acquire_wait` with `db_pool_wait_queue_depth` above 0. `errorCode`
+is a log attribute only, and no `datadog_logs_metric` rule reads
+`db_pool_acquire_refused` yet.
+
 ### Querying these — the name you emit is not the name you query
 
 Three renames sit between the emit site and a dashboard, and getting any of them
@@ -413,6 +453,7 @@ were all arriving, and all three zeros were query defects.
 |---|---|---|
 | `db_pool_acquire_wait` | `api.db.pool.acquire_wait` | `api.db.pool.stage.acquire_wait` |
 | `db_pool_acquire_timeout` | `api.db.pool.acquire_timeout` | `api.db.pool.stage.acquire_timeout` |
+| `db_pool_acquire_refused` | none (no rule yet) | none (no rule yet) |
 | `db_pool_checkout_duration` | `api.db.pool.checkout_duration` | `api.db.pool.stage.checkout_duration` |
 | `db_pool_wait_queue_depth` | `api.db.pool.wait_queue_depth` | `api.db.pool.stage.wait_queue_depth` |
 | `db_pool_in_use` / `db_pool_idle` / `db_pool_total` | `api.db.pool.in_use` / `.idle` / `.total` | `api.db.pool.stage.*` |
@@ -424,8 +465,9 @@ same 24h). A zero with no positive control beside it is not evidence of absence.
 > ⚠️ **Emitting these does not create Datadog metrics.** Each one needs a
 > `datadog_logs_metric` rule in `example-infrastructure/_modules/datadog/pipelines/`,
 > filtered on the **attribute** (`@metric:db_pool_*`) and pinned to a single
-> ingestion path (`source:nodejs`). `service:cl-api @origin:api` alone matches
-> **both** the agentless and Vercel Log Drain copies and would double-count.
+> ingestion path (`source:nodejs`). `service:cl-api @origin:api` alone matched
+> **both** the agentless and Vercel Log Drain copies and double-counts any window
+> before ISS-12796 deleted the drain on 2026-10-21.
 > `saturated` and `permitQueued` are `group_by`s on the two `acquire_wait`
 > rules (`api.db.pool.tf` and its `.stage.tf` twin, ISS-10426), which is what
 > makes them metric tags rather than log attributes only. They change spelling
@@ -456,7 +498,7 @@ Desktop-forwarded telemetry events **must** flow through Path A:
 
 ```
 desktop plugin
-  → WebSocket (direct-connect or relay)
+  → HTTP POST /desktop/telemetry
     → apps/api/lib/desktop-telemetry-handler.ts  handleTelemetryEvent()  ← Path A
       → log.info(..., { origin: Origin.Desktop })
 ```
@@ -466,10 +508,9 @@ desktop plugin
 would leave `origin` set to the server's module-scope `ORIGIN` value (`"api"`
 or `"relay"`), not `"desktop"`.
 
-Path A is used by both:
+Path A is used by:
 
-- `apps/api/app/internal/relay/socket-event/route.ts` (relay-forwarded path)
-- `apps/api/lib/desktop-gateway-socket-server.ts` (direct-connect path)
+- `apps/api/app/desktop/telemetry/service.ts`
 
 ---
 
@@ -576,8 +617,9 @@ own SQL; profile it with the API lane in
 > — one filtered on `@metric:insights.dashboard.section_latency`, one on
 > `@metric:insights.dashboard.section_latency_suppressed` — each pinned to a
 > single ingestion path (`source:nodejs`), because `service:cl-api @origin:api`
-> alone matches both the agentless and Vercel Log Drain copies and would
-> double-count. Land them together: the latency panel without its suppressed
+> alone matched both the agentless and Vercel Log Drain copies and double-counts
+> any window before ISS-12796 deleted the drain on 2026-10-21. Land them
+> together: the latency panel without its suppressed
 > rollup is a sample with no way to tell how much it stands for.
 
 ---
@@ -622,11 +664,11 @@ wrapped in `waitUntil(log.flush())`. If the instance handles a short-lived
 request and is frozen before the 5s flush timer fires, the intake copy is
 silently dropped.
 
-This is not a reliability gap in practice: the **Vercel Log Drain** to
-Datadog already forwards stdout and platform-level logs from every Vercel
-app in this repo, so startup warnings reach Datadog via the drain even when
-the intake copy is dropped. Relay has the same coverage via Fargate
-container-stdout routing.
+This was not a reliability gap while the **Vercel Log Drain** forwarded
+stdout and platform-level logs from every Vercel app in this repo to Datadog.
+ISS-12796 deleted the drain on 2026-10-21, so on Vercel a dropped intake copy
+now leaves the warning only in the runtime's own log, with no Datadog copy.
+Relay's container stdout goes to CloudWatch (`awslogs`), not to Datadog.
 
 In practice these warnings only fire when `DD_SERVICE`, `RELEASE_VERSION`, or
 `VERCEL_GIT_COMMIT_SHA` is misconfigured, so a correctly configured
@@ -663,9 +705,3 @@ Tests in other packages (e.g., `apps/api`) that need a different origin must:
 If you import `@repo/observability` at the top of a test file, the module-scope
 `ORIGIN` is already frozen by the time your test body runs and `vi.stubEnv`
 alone will not change it.
-
----
-
-## See also
-
-- [commandId Correlation Contract](../../apps/api/docs/command-correlation.md) — authoritative reference for `commandId` minting, propagation, and cardinality discipline across the relay pipeline.

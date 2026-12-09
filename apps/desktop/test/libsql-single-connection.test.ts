@@ -1,20 +1,3 @@
-/**
- * @file libsql-single-connection.test.ts
- * @description Regression tests for the exit-code-5 crash-storm RCA: the stock
- * `@libsql/client.transaction()` detaches the client's native connection
- * (leaking it until GC) and silently sheds every per-connection PRAGMA on the
- * lazily recreated replacement. The patched client
- * (patches/@libsql__client@0.17.3.patch) keeps BEGIN/COMMIT on the one
- * persistent connection instead, so:
- *
- *  1. PRAGMAs survive interactive transactions — asserted here via
- *     `busy_timeout` on the writer, `query_only` on a reader (the engine-level
- *     write backstop, a SECURITY property), and the migration handle.
- *  2. Transactions do not leak file descriptors — asserted by fd-count
- *     stability across a burst of `$transaction`s (each leaked native
- *     connection holds ~2 fds, so a burst of N would grow /dev/fd by ~2N
- *     under the stock client).
- */
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -53,9 +36,6 @@ test("writer keeps its connection PRAGMAs across an interactive $transaction", a
       })
     );
 
-    // Under the stock client the $transaction detaches the native connection
-    // and the replacement resets busy_timeout to 0 — the WAL-contention
-    // failure mode the 15 s timeout exists to absorb.
     assert.equal(await readBusyTimeout(), BUSY_TIMEOUT_MS);
   } finally {
     await close();
@@ -63,9 +43,6 @@ test("writer keeps its connection PRAGMAs across an interactive $transaction", a
 });
 
 test("reader keeps query_only=ON across a snapshot $transaction", async () => {
-  // Pool size 1 makes every read hit the same reader connection, so the
-  // post-transaction assertions observe the SAME connection the transaction
-  // ran on.
   const { prisma, close } = await openTestPrisma(undefined, {
     readerPoolSize: 1,
   });
@@ -83,9 +60,6 @@ test("reader keeps query_only=ON across a snapshot $transaction", async () => {
     );
     assert.equal(Number(queryOnly?.query_only), 1);
 
-    // The engine backstop itself: a write smuggled through the reader's raw
-    // read escape hatch must fault (SQLITE_READONLY), even after a
-    // transaction has run on this connection.
     await assert.rejects(
       prisma.read((reader) =>
         reader.$queryRawUnsafe(
@@ -122,8 +96,6 @@ test("a burst of interactive transactions does not leak file descriptors", {
     }
     const after = fdCount();
     assert.ok(after !== null, "fd count readable after run");
-    // Stock client: ~2 leaked fds per transaction → ~160 here. Patched
-    // client: zero growth; the slack absorbs unrelated runtime fds.
     assert.ok(
       (after as number) - before < 20,
       `fd count grew from ${before} to ${after} across 40×2 transactions`
@@ -155,12 +127,6 @@ test("migration handle keeps its PRAGMAs across db.transaction()", async () => {
 });
 
 test("client.executeMultiple inside a caller-owned transaction does not roll it back", async () => {
-  // The patch's `ownedTransaction` guard in Sqlite3Client.executeMultiple: no
-  // production caller runs a script while holding an open transaction() today
-  // (in-transaction scripts route through Sqlite3Transaction.executeMultiple),
-  // but with the shared connection the upstream unconditional finally-ROLLBACK
-  // would silently destroy such a caller's transaction. This exercises the
-  // guard directly so it has real coverage, not just a comment.
   const dir = await mkdtemp(path.join(os.tmpdir(), "libsql-single-conn-"));
   try {
     const client = createClient({
@@ -173,9 +139,6 @@ test("client.executeMultiple inside a caller-owned transaction does not roll it 
       );
       const tx = await client.transaction("deferred");
       await tx.execute("INSERT INTO probe (id, note) VALUES (1, 'in-txn')");
-      // Runs on the SAME connection while the transaction is open; upstream's
-      // unconditional rollback here would abort the transaction and make the
-      // commit below fail with "cannot commit - no transaction is active".
       await client.executeMultiple(
         "CREATE TABLE IF NOT EXISTS side_a (id INTEGER); CREATE TABLE IF NOT EXISTS side_b (id INTEGER);"
       );

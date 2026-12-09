@@ -46,26 +46,14 @@ function projectionEmissions(): { metric?: string }[] {
     .filter((arg) => arg?.metric === INDEX_KEY_PROJECTED_METRIC);
 }
 
-/**
- * ISS-8255: the transcript lane's USE of the shared org/reason choke point.
- *
- * The engine has its own suite; this one exists because that suite would stay
- * green if the gate call were deleted from this lane (AGENTS.md: a new helper
- * needs an assertion that its production caller actually invokes it). Every
- * case below drives `reportTranscriptIndexKeyProjections` itself.
- */
 describe("reportTranscriptIndexKeyProjections emission bound", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Without this reset the first case would spend the window and every later
-    // one would assert against a suppressed emission.
     transcriptIndexKeyProjectionGate.clear();
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW));
   });
 
-  // Unconditional: a case that installs fake timers must not leak a frozen
-  // clock into its siblings when an assertion throws (AGENTS.md).
   afterEach(() => {
     vi.useRealTimers();
     transcriptIndexKeyProjectionGate.clear();
@@ -98,7 +86,6 @@ describe("reportTranscriptIndexKeyProjections emission bound", () => {
     reportTranscriptIndexKeyProjections(ORGANIZATION_ID, projected());
     reportTranscriptIndexKeyProjections(ORGANIZATION_ID, projected());
 
-    // Deleting the gate call from the production path makes this three.
     expect(projectionWarns()).toHaveLength(1);
     expect(projectionEmissions()).toHaveLength(1);
   });
@@ -124,8 +111,6 @@ describe("reportTranscriptIndexKeyProjections emission bound", () => {
     const rollups = projectionWarns().filter(
       (warn) => warn.aggregated === true
     );
-    // A real count of what the closed window actually suppressed, not an
-    // estimate: two replays were eaten, so the rollup carries exactly two.
     expect(rollups).toEqual([
       {
         organizationId: ORGANIZATION_ID,
@@ -136,8 +121,6 @@ describe("reportTranscriptIndexKeyProjections emission bound", () => {
         flushedBy: "window",
       },
     ]);
-    // The rollup raises no metric: `count` there means KEYS BOUND on one
-    // request, and an occurrence total would corrupt that cross-lane tally.
     expect(projectionEmissions()).toHaveLength(2);
   });
 
@@ -147,7 +130,6 @@ describe("reportTranscriptIndexKeyProjections emission bound", () => {
       projectedCount: 0,
     });
 
-    // Emitting on zero would measure traffic rather than the trade-off.
     expect(projectionWarns()).toEqual([]);
     expect(projectionEmissions()).toEqual([]);
   });
@@ -159,8 +141,6 @@ describe("reportTranscriptIndexKeyProjections emission bound", () => {
         throw new Error("throttle exploded");
       });
 
-    // The identity is already projected and the write already decided by the
-    // time this runs, so a reporting failure must not change either.
     expect(() =>
       reportTranscriptIndexKeyProjections(ORGANIZATION_ID, projected())
     ).not.toThrow();

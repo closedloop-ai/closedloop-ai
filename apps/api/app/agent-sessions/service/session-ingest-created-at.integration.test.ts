@@ -1,10 +1,3 @@
-/**
- * ISS-12251 (PLN-2176 T-6.7): the ingest writes the desktop's `createdAt` to
- * the Session artifact's `created_at`. The create arm stores a plausible value
- * in place of the first-sync time; a later delivery may only move it earlier;
- * an implausible or unparseable value is never stored; and an older desktop that
- * omits the field keeps the first-sync time (AC-012) on both arms.
- */
 import { randomUUID } from "node:crypto";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -24,7 +17,6 @@ import {
 import { lowerSessionCreatedAt } from "./session-created-at";
 import { SessionSyncMetric } from "./session-sync-metrics";
 
-/** Only `emitTelemetryMetric` is replaced; the rest of the module is real. */
 const emitTelemetryMetric = vi.hoisted(() => vi.fn());
 vi.mock("@repo/observability/telemetry/metrics", async (importOriginal) => ({
   ...(await importOriginal<typeof TelemetryMetrics>()),
@@ -42,10 +34,8 @@ const LATER_CREATED_AT = "2026-06-05T08:00:00.000Z";
 const LAST_IMPLAUSIBLE_CREATED_AT = "2015-01-01T00:00:00.000Z";
 const NOT_A_TIMESTAMP = "not-a-timestamp";
 const RESYNCED_UPDATED_AT = "2026-06-10T12:00:00.000Z";
-/** The pinned clock: the sync timestamp and the artifact's `now()` default. */
 const SYNC_NOW = "2026-10-01T12:00:00.000Z";
 const FUTURE_CREATED_AT = "2026-10-01T13:00:00.000Z";
-/** A later clock for a resync, so a write of `now()` would show. */
 const RESYNC_NOW = "2026-10-02T12:00:00.000Z";
 const IMPLAUSIBLE_CREATED_ATS = [
   LAST_IMPLAUSIBLE_CREATED_AT,
@@ -141,7 +131,6 @@ describeIfDb("ISS-12251: ingest writes the session's createdAt", () => {
   });
 });
 
-/** The `ImplausibleCreatedAtDropped` batch counts emitted so far. */
 function droppedCreatedAtCounts(): unknown[] {
   return emitTelemetryMetric.mock.calls
     .map(([emission]) => emission as Record<string, unknown>)

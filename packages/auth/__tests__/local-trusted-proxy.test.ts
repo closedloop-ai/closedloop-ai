@@ -1,11 +1,3 @@
-/**
- * ISS-12054: `authMiddleware` decides `AUTH_MODE=local_trusted` BEFORE Clerk.
- *
- * Clerk's middleware is replaced with a recorder, so each case can say whether
- * Clerk was built and whether it saw the request. The handler is a stand-in
- * for `apps/api/proxy.ts`: it stamps a header the way that proxy stamps CORS,
- * so "the handler ran" is observable on the response.
- */
 import { type NextFetchEvent, NextRequest, NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -229,7 +221,6 @@ describe("authMiddleware under AUTH_MODE=local_trusted", () => {
   );
 
   it("leaves every request to Clerk when AUTH_MODE is not local_trusted", async () => {
-    // The non-production signal alone grants nothing.
     Reflect.set(
       process.env,
       E2E_LOCAL_TRUSTED_AUTH_ENV,

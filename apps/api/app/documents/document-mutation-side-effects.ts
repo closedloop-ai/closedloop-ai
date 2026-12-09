@@ -18,7 +18,6 @@ type DocumentAuditState = {
   projectId: string | null;
 };
 
-/** Dispatches post-commit audit events for each requested field that changed. */
 export function dispatchDocumentMutationAudits(params: {
   organizationId: string;
   userId: string;
@@ -74,8 +73,5 @@ function dispatchDocumentStatusAudit(params: {
       objectId: params.artifact.id,
       detail: { from: params.previous.status, to: params.artifact.status },
     });
-  } catch {
-    // A synchronous status-dispatch failure cannot suppress sibling audit facts
-    // for priority or project transitions in the same committed write.
-  }
+  } catch {}
 }

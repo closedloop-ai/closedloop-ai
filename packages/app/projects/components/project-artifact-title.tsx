@@ -3,15 +3,10 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table-card";
 import { Link } from "@repo/navigation/link";
-import { useOrgPath } from "@repo/navigation/use-org-path";
 import type { ReactNode } from "react";
-import {
-  projectArtifactHref,
-  type projectArtifactParents,
-} from "../lib/project-artifact-list-helpers";
-import { projectArtifactRoute } from "../lib/project-artifact-navigation";
+import { useProjectArtifactHref } from "../hooks/use-project-nav-origin";
+import type { projectArtifactParents } from "../lib/project-artifact-list-helpers";
 
-/** Renders the established project title link, with an optional composed hierarchy lead. */
 export function ProjectArtifactTitle({
   title,
   href,
@@ -53,23 +48,20 @@ export function ProjectArtifactParents({
 }: {
   parents: ReturnType<typeof projectArtifactParents>;
 }) {
-  const orgPath = useOrgPath();
+  const artifactHref = useProjectArtifactHref();
   if (parents.length === 0) {
     return <GridEmptyValue />;
   }
   return (
     <span className="flex min-w-0 gap-2">
-      {parents.map((parent) => {
-        const route = projectArtifactRoute(parent);
-        return (
-          <ProjectArtifactTitle
-            external={parent.type === ArtifactType.Deployment}
-            href={projectArtifactHref(parent.type, route, orgPath)}
-            key={parent.id}
-            title={parent.name}
-          />
-        );
-      })}
+      {parents.map((parent) => (
+        <ProjectArtifactTitle
+          external={parent.type === ArtifactType.Deployment}
+          href={artifactHref(parent)}
+          key={parent.id}
+          title={parent.name}
+        />
+      ))}
     </span>
   );
 }

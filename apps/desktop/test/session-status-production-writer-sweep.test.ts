@@ -1,10 +1,3 @@
-/**
- * @file session-status-production-writer-sweep.test.ts
- * @description ISS-9558 runtime sweep for production Desktop writers of
- * `sessions.status`. The source gate catches future literal/column-list drift;
- * this test drives the current bound-parameter writers through real entry
- * points against real SQLite and verifies the analytics copy stays lifecycle-only.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

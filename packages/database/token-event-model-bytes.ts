@@ -1,0 +1,1 @@
+export const TOKEN_EVENT_MODEL_MAX_BYTES = 2668;

@@ -14,14 +14,6 @@ import {
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * Pins current behavior of the donut-slice texture module: which textures are
- * "textured" vs a plain fill, the pattern-id encoding, the CSS background
- * derivation for the legend/tooltip swatch, own-key safety for server-keyed
- * maps, and the `<defs>` render for the SVG arcs. Read-only characterization
- * — never change `donut-slice-textures.tsx` to make one of these pass.
- */
-
 afterEach(cleanup);
 
 describe("isTexturedSlice", () => {

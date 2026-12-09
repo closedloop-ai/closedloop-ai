@@ -20,9 +20,6 @@ vi.mock("@/lib/artifact-field-edit-analytics", () => ({
   captureArtifactFieldEditAnalytics: (...args: unknown[]) =>
     mocks.captureFieldEditAnalytics(...args),
 }));
-vi.mock("@/app/search/search-index-service", () => ({
-  searchIndexService: { updateAssigneeManyAfterCommit: vi.fn() },
-}));
 vi.mock("@/app/documents/blocked-dependent-unblock-service", () => ({
   blockedDependentUnblockService: {
     resolveBlocksForChangedArtifacts: vi.fn(),
@@ -30,7 +27,6 @@ vi.mock("@/app/documents/blocked-dependent-unblock-service", () => ({
 }));
 
 import { emitBulkAssignSideEffects } from "@/app/agent-sessions/bulk-assign-side-effects";
-import { AgentSessionBulkAssignField } from "@/app/agent-sessions/write-contract";
 import { emitBatchPrioritySideEffects } from "@/app/documents/batch-priority-side-effects";
 import { emitBatchStatusSideEffects } from "@/app/documents/batch-status-side-effects";
 import { emitBatchTagSideEffects } from "@/app/tags/batch-tag-side-effects";
@@ -68,8 +64,7 @@ describe("field-edit analytics across bulk adapters", () => {
     emitBulkAssignSideEffects({
       user: USER,
       authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Owner,
-      changes: [{ artifactId: ROW_A, before: null, after: "user-9" }],
+      changes: [{ artifactId: ROW_A, before: "proj-1", after: "proj-2" }],
       transactionId: TXN,
     });
     emitBatchPrioritySideEffects({
@@ -122,7 +117,7 @@ describe("field-edit analytics across bulk adapters", () => {
       ],
       [
         expect.objectContaining({
-          field: ArtifactFieldEditField.AssigneeId,
+          field: ArtifactFieldEditField.ProjectId,
           artifactCount: 1,
           commitGroupId: TXN,
           provenance: {
@@ -178,8 +173,7 @@ describe("field-edit analytics across bulk adapters", () => {
     emitBulkAssignSideEffects({
       user: USER,
       authMethod,
-      field: AgentSessionBulkAssignField.Owner,
-      changes: [{ artifactId: ROW_A, before: null, after: "user-9" }],
+      changes: [{ artifactId: ROW_A, before: "proj-1", after: "proj-2" }],
       transactionId: TXN,
     });
     emitBatchPrioritySideEffects({

@@ -1,11 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): sync ingest reads the attribution flag
- * once per request, for the sync caller's organization, before any slice
- * transaction opens. For an organization the flag is off for, the batch stores
- * what the server stored before PRD-800: no operation evidence, no evidence
- * snapshot and no implementation derivation, a new token event's owner as sent
- * and no owner correction, while the batch is still acknowledged.
- */
 import { Harness } from "@repo/api/src/types/agent-component";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -37,7 +29,6 @@ import { deriveImplementationEvidence } from "./derive-implementation-evidence";
 const flag = vi.hoisted(() => ({
   onClerkOrganizationIds: new Set<string>(),
   reads: 0,
-  openTransactions: 0,
   readInsideTransaction: false,
 }));
 vi.mock(
@@ -47,14 +38,20 @@ vi.mock(
       typeof import("@/lib/feature-flags/server-feature-flag-evaluation")
     >()),
     evaluateServerFeatureFlagForOrganization: vi.fn(
-      (_flag: unknown, clerkOrganizationId: string) => {
+      async (evaluated: { key: string }, clerkOrganizationId: string) => {
+        const { ATTRIBUTION_EVIDENCE_POLICY_SERVER_FLAG } = await import(
+          "@/lib/feature-flags/server-feature-flags"
+        );
+        if (evaluated.key !== ATTRIBUTION_EVIDENCE_POLICY_SERVER_FLAG.key) {
+          return false;
+        }
         flag.reads += 1;
-        if (flag.openTransactions > 0) {
+        // ISS-14995: this read's own call chain, not every transaction open
+        // in the process (a post-commit notification write runs beside it).
+        if (withDb.inTransaction()) {
           flag.readInsideTransaction = true;
         }
-        return Promise.resolve(
-          flag.onClerkOrganizationIds.has(clerkOrganizationId)
-        );
+        return flag.onClerkOrganizationIds.has(clerkOrganizationId);
       }
     ),
   })
@@ -80,21 +77,10 @@ describe.skipIf(!keys().DATABASE_URL)(
       vi.mocked(deriveImplementationEvidence).mockClear();
       flag.onClerkOrganizationIds.clear();
       flag.reads = 0;
-      flag.openTransactions = 0;
       flag.readInsideTransaction = false;
-      const tx = withDb.tx;
-      vi.spyOn(withDb, "tx").mockImplementation(async (fn, options) => {
-        flag.openTransactions += 1;
-        try {
-          return await tx(fn, options);
-        } finally {
-          flag.openTransactions -= 1;
-        }
-      });
     });
 
     afterEach(async () => {
-      vi.restoreAllMocks();
       await tracker.cleanup();
     });
 

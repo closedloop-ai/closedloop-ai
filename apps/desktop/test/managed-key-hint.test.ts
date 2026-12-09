@@ -1,17 +1,3 @@
-/**
- * Unit tests for PLN-740 D5: managed-key revival limitation hint state.
- *
- * Covers:
- *   - shouldShowManagedKeyHint pure function (5 scenarios)
- *   - SettingsStore getter/setter defaults
- *   - DEFAULT_DESKTOP_SETTINGS null defaults for hint fields
- *
- * The dismiss IPC handler's security model (reading provenance from
- * main-process apiKeyStore, not renderer args) is enforced by a code
- * comment in the handler and verified by manual test T-5.3.
- * These unit tests do NOT attempt to test ipcMain.handle callbacks directly.
- */
-
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -32,10 +18,6 @@ afterEach(async () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// shouldShowManagedKeyHint pure function (AC-010)
-// ---------------------------------------------------------------------------
 
 describe("PLN-740 T-3.4: shouldShowManagedKeyHint", () => {
   test("(a) USER_CREATED + never dismissed → true", () => {
@@ -67,8 +49,6 @@ describe("PLN-740 T-3.4: shouldShowManagedKeyHint", () => {
   });
 
   test("(d) USER_CREATED + dismissed while lastSeenProvenance=DESKTOP_MANAGED (regression) → true", () => {
-    // User dismissed while DESKTOP_MANAGED, then key regressed to USER_CREATED.
-    // The hint should re-appear.
     assert.equal(
       shouldShowManagedKeyHint(
         "USER_CREATED",
@@ -81,13 +61,6 @@ describe("PLN-740 T-3.4: shouldShowManagedKeyHint", () => {
   });
 
   test("(e) regression re-show: USER_CREATED → DESKTOP_MANAGED → USER_CREATED → true", () => {
-    // Simulate: dismissed while USER_CREATED (lastSeenProvenance=USER_CREATED),
-    // then switched to DESKTOP_MANAGED, then switched back to USER_CREATED.
-    // Since lastSeenProvenance is USER_CREATED (not DESKTOP_MANAGED), the regression
-    // detection depends on the dismiss handler updating lastSeenProvenance when
-    // the user re-dismisses after the DESKTOP_MANAGED period.
-    // This test covers the case where lastSeenProvenance was updated to DESKTOP_MANAGED
-    // during the pairing phase, then provenance reverted.
     assert.equal(
       shouldShowManagedKeyHint(
         "USER_CREATED",
@@ -114,10 +87,6 @@ describe("PLN-740 T-3.4: shouldShowManagedKeyHint", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// SettingsStore getter/setter defaults (AC-010)
-// ---------------------------------------------------------------------------
 
 describe("PLN-740 T-3.4: SettingsStore managedKeyHint getters/setters", () => {
   test("getManagedKeyHintDismissedAt() returns null by default", () => {
@@ -175,10 +144,6 @@ describe("PLN-740 T-3.4: SettingsStore managedKeyHint getters/setters", () => {
     assert.equal(store.getManagedKeyHintLastSeenProvenance(), "USER_CREATED");
   });
 });
-
-// ---------------------------------------------------------------------------
-// DEFAULT_DESKTOP_SETTINGS null defaults (AC-010)
-// ---------------------------------------------------------------------------
 
 describe("PLN-740 T-3.4: DEFAULT_DESKTOP_SETTINGS null defaults", () => {
   test("managedKeyHintDismissedAt defaults to null", () => {

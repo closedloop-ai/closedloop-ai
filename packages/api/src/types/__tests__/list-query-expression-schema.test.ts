@@ -352,8 +352,6 @@ describe("isBetween bounds", () => {
   it.each([
     ["equal numeric bounds", { min: 3, max: 3 }],
     ["ascending numeric bounds", { min: 1, max: 5 }],
-    // Strings are not ordered here: only the field's compiler knows whether a
-    // string bound is a date, so it owns that check.
     ["descending string bounds", { min: "2026-09-24", max: "2026-09-01" }],
   ])("accepts %s", (_label, bounds) => {
     expect(

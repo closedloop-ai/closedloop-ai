@@ -1,9 +1,5 @@
 const SELECTED_PULL_REQUEST_EVIDENCE_TIMEOUT_MS = 120_000;
 
-/**
- * Bound one selected-PR evidence operation while preserving caller-abort
- * precedence and cleaning the deadline plus caller listener on every outcome.
- */
 export function withSelectedPullRequestDeadline<T>(
   operation: Promise<T>,
   controller: AbortController,

@@ -61,8 +61,6 @@ function fakePrisma(options: {
     { fallbackMockImplementation: failUnconfiguredPrismaMember }
   );
   const queryRawUnsafe = reader.$queryRawUnsafe;
-  // `calledWith` matches the most recently registered stub first, so these are
-  // listed from the fallback up to the statement checked first.
   queryRawUnsafe.calledWith(anyString()).mockResolvedValue(options.rows ?? []);
   queryRawUnsafe
     .calledWith(sqlContaining("COUNT(*)"))
@@ -87,7 +85,6 @@ describe("readSessionInvocationTree", () => {
     await expect(
       readSessionInvocationTree(prisma, { sessionId: SESSION_ID })
     ).resolves.toBeNull();
-    // Fails closed before the invocation read runs at all.
     expect(queryRawUnsafe).toHaveBeenCalledTimes(1);
   });
 
@@ -110,7 +107,6 @@ describe("readSessionInvocationTree", () => {
       )
     );
     expect(String(rowCall?.[0])).toContain("LIMIT $2");
-    // One row past the page, which is what proves there is a next page.
     expect(rowCall?.[2]).toBe(
       AGENT_COMPONENT_INVOCATION_SESSION_TREE_PAGE_ROWS + 1
     );
@@ -125,7 +121,6 @@ describe("getSharedAgentSessionInvocationTree", () => {
     loadSessionInvocationTree?: AgentSessionSyncSource["loadSessionInvocationTree"]
   ): AgentSessionSyncSource {
     return {
-      // The reads the source contract makes mandatory; none is called here.
       listAllSessionCursorRows: () => [],
       listUpdatedSessionCursorRows: () => [],
       loadSyncedSessions: () => [],
@@ -133,11 +128,6 @@ describe("getSharedAgentSessionInvocationTree", () => {
     };
   }
 
-  /**
-   * The request is built through the SHARED wire type on every case below, so
-   * a handler reading a key the renderer never sends fails `tsc` here rather
-   * than answering `null` for every session in production.
-   */
   function request(
     value: AgentComponentInvocationSessionTreeRequest
   ): AgentComponentInvocationSessionTreeRequest {
@@ -212,8 +202,6 @@ describe("getSharedAgentSessionInvocationTree", () => {
       request({ sessionId: SESSION_ID })
     );
 
-    // The renderer sends `sessionId`; a handler reading `id` fails closed on
-    // EVERY session, which the Trace tab shows as "could not be loaded".
     expect(load).toHaveBeenCalledWith({ sessionId: SESSION_ID });
     expect(page?.items).toHaveLength(1);
   });
@@ -227,8 +215,6 @@ describe("getSharedAgentSessionInvocationTree", () => {
         request({ sessionId: SESSION_ID, cursor: "not-a-cursor" })
       )
     ).resolves.toBeNull();
-    // Refused before the read runs, so the walk stops rather than silently
-    // restarting at the head.
     expect(load).not.toHaveBeenCalled();
   });
 });

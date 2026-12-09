@@ -179,7 +179,6 @@ type DeliveryCoverageCountContext = {
   repositoryFullName: string;
 };
 
-/** Emits best-effort PRD-683 delivery-coverage repo-tick telemetry. */
 export async function reportGitHubDeliveryCoverageTick(
   input: GitHubDeliveryCoverageTickInput
 ): Promise<void> {
@@ -571,14 +570,9 @@ function emitGitHubDeliveryCoverageMetric(
 ): void {
   try {
     emitTelemetryMetric<GitHubDeliveryCoverageMetric>(metric);
-  } catch {
-    // Best-effort telemetry only; there is no secondary sink safer than log.
-  }
+  } catch {}
 }
 
-// ISS-12033: a deferral is not a failed sweep. Contention is timing-only
-// (GitHubAccessDenialReason.Contention) and never pages; a budget deferral, like
-// a sweep, pages only while coverage is incomplete.
 function isZeroWriteActionable(
   input: GitHubDeliveryCoverageTickInput,
   counts: GitHubDeliveryCoverageCounts

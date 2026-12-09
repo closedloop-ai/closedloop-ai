@@ -27,14 +27,6 @@ export function defaultTimelineScale(durationMinutes: number): TimelineScale {
   return TimelineScale.TwelveHours;
 }
 
-export function timelineBucketIndex(
-  activeMinutes: number,
-  sessionStartOffsetMinutes: number,
-  scaleMinutes: number
-): number {
-  return Math.floor((sessionStartOffsetMinutes + activeMinutes) / scaleMinutes);
-}
-
 export function timelineWindowStart(
   activeBucket: number,
   currentWindowStart: number,
@@ -70,4 +62,44 @@ export function sortTimelineEventsByMinute<T extends { atMinutes: number }>(
   events: readonly T[]
 ): T[] {
   return [...events].sort((left, right) => left.atMinutes - right.atMinutes);
+}
+
+export type ChartNavigationState = {
+  cursorPercent: number | null;
+  settled: boolean;
+  targetMinutes: number;
+  windowStart: number;
+};
+
+export type ChartNavigationStart = {
+  atMinutes: number;
+  clientX?: number;
+  durationMinutes: number;
+  plotBounds?: { left: number; width: number };
+  windowStart: number;
+};
+
+export function startChartNavigation(
+  apply: (next: ChartNavigationState) => void,
+  start: ChartNavigationStart
+): number {
+  const targetMinutes = Math.max(
+    0,
+    Math.min(start.durationMinutes, start.atMinutes)
+  );
+  const { clientX, plotBounds } = start;
+  const cursorPercent =
+    clientX == null || !plotBounds || plotBounds.width <= 0
+      ? null
+      : Math.max(
+          0,
+          Math.min(100, ((clientX - plotBounds.left) / plotBounds.width) * 100)
+        );
+  apply({
+    cursorPercent,
+    settled: false,
+    targetMinutes,
+    windowStart: start.windowStart,
+  });
+  return targetMinutes;
 }

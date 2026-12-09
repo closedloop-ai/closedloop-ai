@@ -2,16 +2,6 @@ import type { TurnActor, TurnItem } from "@repo/api/src/types/agent-session";
 import type { ToolItem } from "@repo/api/src/types/agent-session-tool-call";
 import type { MergedTraceSessionInput } from "../merged-trace";
 
-/**
- * Shared `buildMergedTrace` inputs for the merged-trace suites.
- *
- * Extracted (ISS-8767) when the corrupt-extent cases needed the same five
- * builders the idle-gap cases already had: a second copy would have been a
- * fixture that drifts from the one it is meant to mirror, and the two suites
- * assert about the SAME walk.
- */
-
-/** A UTC instant `secondsFromEpochBase` after the suites' fixed base date. */
 export const iso = (secondsFromEpochBase: number): string =>
   new Date(Date.UTC(2026, 6, 3, 0, 0, secondsFromEpochBase)).toISOString();
 
@@ -33,11 +23,6 @@ export function session(
   };
 }
 
-/**
- * `endMs` is deliberately an unconstrained `number` rather than a helper that
- * derives it: every corrupt-extent case exists precisely because the wire
- * contract lets a producer put any number here.
- */
 export function toolsTurn(args: {
   atSeconds: number;
   endMs: number;

@@ -14,7 +14,6 @@ import {
   tokenSourceIdentitySchema,
 } from "./token-cost-provenance.ts";
 
-/** Branch-level reasons, ordered separately by {@link branchReasonPrecedence}. */
 export const BranchCostCompletenessReason = {
   ConflictingSourceIdentity: "conflicting_source_identity",
   Malformed: "malformed",
@@ -29,7 +28,6 @@ export const BranchCostCompletenessReason = {
 export type BranchCostCompletenessReason =
   (typeof BranchCostCompletenessReason)[keyof typeof BranchCostCompletenessReason];
 
-/** Completeness states exposed by Branch usage projections. */
 export const BranchCostCompleteness = TokenCostCompleteness;
 export type BranchCostCompleteness = TokenCostCompleteness;
 
@@ -68,7 +66,6 @@ const unavailableBranchCostCompletenessSchema = z
   })
   .strict();
 
-/** Runtime schema for the additive Branch cost-completeness result. */
 export const branchCostCompletenessSchema = z.discriminatedUnion(
   "completeness",
   [
@@ -81,29 +78,17 @@ export type BranchCostCompletenessResult = z.infer<
   typeof branchCostCompletenessSchema
 >;
 
-/** One provider-neutral persisted contribution consumed by a Branch fold. */
 export type BranchCostEvidenceContribution = {
   sourceIdentity?: unknown;
   costSummary?: unknown;
-  /** Separately captured numeric cost retained when structured evidence is absent. */
   fallbackSubtotalUsd?: unknown;
-  /** True when the owning projection proves the event population is incomplete. */
   coverageIncomplete?: boolean;
-  /** Adapter-observed defect that cannot be represented by producer schemas. */
   reason?: BranchCostCompletenessReason;
 };
 
-/** Cross-surface cap for Branch cost-evidence rows retained by one request. */
-export const branchCostEvidenceRowBudget = 10_000;
-/** Cross-surface cap for retained Branch cost-evidence payload bytes. */
 export const branchCostEvidenceByteBudget = 16 * 1024 * 1024;
-/** Conservative allowance for fixed fields alongside each provenance payload. */
 export const branchCostEvidenceFixedRowBytes = 1024;
 
-/**
- * Cross-surface evidence accounting: UTF-8 bytes for every serialized variable
- * evidence payload plus one fixed allowance for scalar fields and row overhead.
- */
 export function branchCostEvidenceRetainedBytes(
   variablePayloadBytes: number
 ): number {
@@ -111,7 +96,6 @@ export function branchCostEvidenceRetainedBytes(
 }
 
 export type BranchUsageActorBucket = {
-  /** NULL = "unattributed". */
   owner: string | null;
   inputTokens: number;
   outputTokens: number;
@@ -121,7 +105,6 @@ export type BranchUsageActorBucket = {
 };
 
 export type BranchUsageHourBucket = {
-  /** ISO truncated to the hour (UTC default; tz-option upstream). */
   hourStart: string;
   byActor: BranchUsageActorBucket[];
 };
@@ -142,25 +125,14 @@ export type BranchUsageSummary = {
   totalCacheReadTokens: number;
   totalCacheWriteTokens: number;
   totalEstimatedCost: number;
-  /** BranchBillingMode.Subscription split (v1-degraded best-effort). */
   subscriptionEstimatedCost: number;
-  /** BranchBillingMode.Api split (v1-degraded best-effort). */
   apiEstimatedCost: number;
-  /** Additive typed provenance; omitted by version-skewed producers. */
   costCompleteness?: BranchCostCompletenessResult;
-  /** per-hour-per-actor (FEA-1834 O(grouped)). */
   hourBuckets: BranchUsageHourBucket[];
-  /** phase-stacked cost/tokens (v1-degraded best-effort). */
   phaseStacks: BranchUsagePhaseStack[];
-  /** rolled-up per-actor totals. */
   byActor: BranchUsageActorBucket[];
 };
 
-/**
- * Fold persisted event evidence once across a complete filtered Branch corpus.
- * Only a validated source identity can prove replay; uncertain rows remain
- * independent, and a conflicting proven identity is excluded conservatively.
- */
 export function aggregateBranchCostCompleteness(
   contributions: readonly BranchCostEvidenceContribution[]
 ): BranchCostCompletenessResult {
@@ -214,7 +186,6 @@ export function aggregateBranchCostCompleteness(
   };
 }
 
-/** Whether persisted evidence contains a validated numeric subtotal, including zero. */
 export function branchCostEvidenceHasSubtotal(
   contribution: BranchCostEvidenceContribution
 ): boolean {
@@ -651,7 +622,6 @@ function assertNeverCostBasis(value: never): never {
   throw new Error(`Unhandled token cost basis: ${String(value)}`);
 }
 
-/** Reconcile two optional Branch cost subtotals with the shared float tolerance. */
 export function branchCostSubtotalsReconcile(
   left: number | null,
   right: number | null

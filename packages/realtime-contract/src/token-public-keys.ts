@@ -5,7 +5,8 @@ import { REALTIME_TOKEN_KID, type RealtimeTokenPublicKeys } from "./token";
 const MIN_RSA_MODULUS_BITS = 2048;
 
 export function parseRealtimeTokenPublicKeys(
-  raw: string | undefined
+  raw: string | undefined,
+  keyName = "REALTIME_TOKEN_PUBLIC_KEYS"
 ): RealtimeTokenPublicKeys | undefined {
   if (raw === undefined || raw.trim() === "") {
     return undefined;
@@ -13,21 +14,21 @@ export function parseRealtimeTokenPublicKeys(
   const pems = publicKeyPemsSchema.safeParse(parseJson(raw));
   if (!pems.success || Object.keys(pems.data).length === 0) {
     throw new Error(
-      "REALTIME_TOKEN_PUBLIC_KEYS must be a JSON object mapping each kid to an SPKI PEM public key"
+      `${keyName} must be a JSON object mapping each kid to an SPKI PEM public key`
     );
   }
   return new Map(
     Object.entries(pems.data).map(([kid, pem]) => [
-      bareKeyId(kid),
-      rsaPublicKey(pem),
+      bareKeyId(kid, keyName),
+      rsaPublicKey(pem, keyName),
     ])
   );
 }
 
-function bareKeyId(kid: string): string {
+function bareKeyId(kid: string, keyName: string): string {
   if (!REALTIME_TOKEN_KID.test(kid)) {
     throw new Error(
-      "REALTIME_TOKEN_PUBLIC_KEYS must be keyed by the bare KMS key ID, which is the token's kid"
+      `${keyName} must be keyed by the bare KMS key ID, which is the token's kid`
     );
   }
   return kid;
@@ -43,26 +44,22 @@ function parseJson(raw: string): unknown {
   }
 }
 
-function rsaPublicKey(pem: string): KeyObject {
-  // createPublicKey derives the public half of a private key; refuse one
-  // rather than hold a signing key in this service's env.
+function rsaPublicKey(pem: string, keyName: string): KeyObject {
   if (pem.includes(PRIVATE_KEY_PEM_LABEL)) {
     throw new Error(
-      "REALTIME_TOKEN_PUBLIC_KEYS has a private key entry; it takes public keys only"
+      `${keyName} has a private key entry; it takes public keys only`
     );
   }
   let key: KeyObject;
   try {
     key = createPublicKey(pem);
   } catch {
-    throw new Error(
-      "REALTIME_TOKEN_PUBLIC_KEYS has an entry that is not a PEM public key"
-    );
+    throw new Error(`${keyName} has an entry that is not a PEM public key`);
   }
   const bits = key.asymmetricKeyDetails?.modulusLength ?? 0;
   if (key.asymmetricKeyType !== "rsa" || bits < MIN_RSA_MODULUS_BITS) {
     throw new Error(
-      `REALTIME_TOKEN_PUBLIC_KEYS entries must be RSA keys of at least ${MIN_RSA_MODULUS_BITS} bits`
+      `${keyName} entries must be RSA keys of at least ${MIN_RSA_MODULUS_BITS} bits`
     );
   }
   return key;

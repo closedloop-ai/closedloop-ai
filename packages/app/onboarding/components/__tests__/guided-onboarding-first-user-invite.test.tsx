@@ -11,10 +11,6 @@ import { UNKNOWN_ORGANIZATION_MEMBERS } from "../guided-onboarding-data";
 import { GuidedOnboardingDialog } from "../guided-onboarding-dialog";
 import type { GuidedOnboardingDialogProps } from "../guided-onboarding-types";
 
-/**
- * Deliberate copies of the step's own words rather than imports of the
- * constants under test: importing them would make either wording pass.
- */
 const FIRST_USER_EYEBROW = "Invite your team";
 const FIRST_USER_PITCH =
   "You're the first in your company to use Closedloop. Invite your team so you can all build and learn from the same playbook.";
@@ -28,11 +24,6 @@ const INVITED_EMAIL = "teammate@example.com";
 const SKIP_LABEL = "Skip for now";
 const CONTINUE_LABEL = "Continue";
 
-/**
- * The roster locators, named once so the first-user absences below are the SAME
- * queries the joining-user case proves can match. A locator that matched
- * nothing would fail that case rather than silently satisfy this one.
- */
 const ROSTER_PILL_NAMES = [
   "Sample User",
   "Example Teammate",
@@ -55,11 +46,6 @@ describe("guided onboarding invite step, first user versus joining user", () => 
     expect(screen.queryByText(ROSTER_REMAINDER)).toBeNull();
   });
 
-  /**
-   * "You're the first" is as much a claim as "50 people are here", so a lookup
-   * that has not reported may make neither. Without this case, dropping the
-   * `status === "known"` guard from the eyebrow rule leaves every test green.
-   */
   it("makes neither claim while the membership lookup is unknown", () => {
     renderInviteStep(UNKNOWN_ORGANIZATION_MEMBERS);
 
@@ -75,13 +61,6 @@ describe("guided onboarding invite step, first user versus joining user", () => 
     expect(screen.queryByText(ROSTER_REMAINDER)).toBeNull();
   });
 
-  /**
-   * The first-user eyebrow is a claim about the org made while the step is
-   * still asking for invitations. Once the send has happened the step reports
-   * the send, so the claim is retired. Without this case, dropping the
-   * sent guard from the eyebrow rule would render "Invite your team"
-   * above a confirmed send and leave every other case green.
-   */
   it("retires the first-user eyebrow once the invitations are sent", () => {
     renderInviteStep(FIXTURE_FIRST_MEMBER, {
       invitedEmails: [INVITED_EMAIL],
@@ -94,11 +73,6 @@ describe("guided onboarding invite step, first user versus joining user", () => 
     expect(screen.queryByText(FIRST_USER_PITCH)).toBeNull();
   });
 
-  /**
-   * ISS-11670: the sent state lists the addresses it claims. A send with no
-   * address behind it used to render "Your invitations were sent." in place of
-   * the composer; it now makes no claim and keeps the composer.
-   */
   it("makes no sent claim and keeps the composer when no address was sent", () => {
     renderInviteStep(FIXTURE_FIRST_MEMBER, {
       invitedEmails: [],

@@ -1,22 +1,3 @@
-/**
- * Branch coverage for the private repository-snapshot, user, and nullable
- * shaping functions inside create-document.ts.  All shaping logic is private,
- * so we drive it through the public `registerCreateDocument` handler using the
- * shared tool-harness fixture.
- *
- * Covered arms:
- *   - readNullableNumberProp null branch (sortOrder = null)
- *   - readNullableUserProp null branch (assignee = null)
- *   - shapeRepositorySnapshot: missing / non-array repositories → undefined
- *   - shapeRepositorySnapshotEntry: null fullName → filtered out
- *   - shapeRepositorySnapshotEntry: empty fullName → filtered out
- *   - readRepositoryRole: unknown → omit key
- *   - readRepositoryRole: Primary → include key
- *   - readRepositoryRole: Additional → include key
- *   - readSnapshotSource: unknown → omit key
- *   - readSnapshotSource: valid → include key
- */
-
 import {
   RepositoryRole,
   SnapshotSource,
@@ -43,7 +24,6 @@ const mockPost = vi.fn();
 const apiClient = { post: mockPost } as unknown as ApiClient;
 const handler = createToolHarness(registerCreateDocument, apiClient);
 
-// The tool harness bypasses Zod validation; pass the minimum required fields.
 const BASE_INPUT = {
   title: "Test Doc",
   type: "PRD",
@@ -55,10 +35,6 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// readNullableNumberProp — null arm
-// ---------------------------------------------------------------------------
-
 it("includes sortOrder as null when the API returns an explicit null", async () => {
   mockPost.mockResolvedValueOnce({ sortOrder: null });
 
@@ -69,10 +45,6 @@ it("includes sortOrder as null when the API returns an explicit null", async () 
 
   expect(output).toHaveProperty("sortOrder", null);
 });
-
-// ---------------------------------------------------------------------------
-// readNullableUserProp — null arm
-// ---------------------------------------------------------------------------
 
 it("includes user-shaped keys as null when the API returns null (e.g. assignee)", async () => {
   mockPost.mockResolvedValueOnce({
@@ -90,10 +62,6 @@ it("includes user-shaped keys as null when the API returns null (e.g. assignee)"
   expect(output).toHaveProperty("approver", null);
   expect(output).toHaveProperty("createdBy", null);
 });
-
-// ---------------------------------------------------------------------------
-// shapeRepositorySnapshot — undefined when field absent or not an object
-// ---------------------------------------------------------------------------
 
 it("omits repositorySnapshot when the API returns no snapshot field", async () => {
   mockPost.mockResolvedValueOnce({});
@@ -118,10 +86,6 @@ it("omits repositorySnapshot when its repositories property is not an array", as
 
   expect(output).not.toHaveProperty("repositorySnapshot");
 });
-
-// ---------------------------------------------------------------------------
-// shapeRepositorySnapshotEntry — null / empty fullName → filter out
-// ---------------------------------------------------------------------------
 
 describe("shapeRepositorySnapshotEntry filtering", () => {
   it("filters out entries whose fullName is null, keeping valid entries", async () => {
@@ -162,10 +126,6 @@ describe("shapeRepositorySnapshotEntry filtering", () => {
     expect(snapshot.repositories[0]?.fullName).toBe("owner/another-repo");
   });
 });
-
-// ---------------------------------------------------------------------------
-// readRepositoryRole — unknown / Primary / Additional
-// ---------------------------------------------------------------------------
 
 describe("readRepositoryRole", () => {
   it("omits the role key when the API value is not a recognised RepositoryRole", async () => {
@@ -229,10 +189,6 @@ describe("readRepositoryRole", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// readSnapshotSource — unknown / valid
-// ---------------------------------------------------------------------------
-
 describe("readSnapshotSource", () => {
   it("omits the source key when the API returns an unrecognised snapshot source", async () => {
     mockPost.mockResolvedValueOnce({
@@ -268,9 +224,6 @@ describe("readSnapshotSource", () => {
     expect(snapshot).toHaveProperty("source", SnapshotSource.LoopSelection);
   });
 
-  // ISS-8164: the literal is deliberate. Spelled as a SnapshotSource member,
-  // this case would keep passing against a parser that only recognises the
-  // members it was hand-written with, which is the drop this guards.
   it("includes a branch-link source rather than dropping the artifact's provenance", async () => {
     mockPost.mockResolvedValueOnce({
       repositorySnapshot: {

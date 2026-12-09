@@ -1,10 +1,3 @@
-/**
- * Tests for the TagsCell in DocumentRow:
- * - Renders TagPicker (with a button trigger) for non-project rows
- * - Renders plain TagChips without a TagPicker for project rows
- * - TagPicker's trigger button calls stopPropagation on click
- */
-
 import type { Artifact } from "@repo/api/src/types/artifact";
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import type { TagSummary } from "@repo/api/src/types/tag";
@@ -21,18 +14,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The overflow indicator's tooltip renders through a Radix portal that never
-// mounts in jsdom, so the capped tag's NAME is unreadable without this.
 vi.mock("@repo/design-system/components/ui/tooltip", () => tooltipMockModule);
 
 const mockUseFeatureFlagEnabled = vi.fn();
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: (flag: string) => mockUseFeatureFlagEnabled(flag),
-  // ProjectNameCell reads the completion-empty-state gate through the optional
-  // hook (ISS-4792). This tags-focused test does not exercise the ring, so keep
-  // the gate OFF to match the production default rather than routing it through
-  // the tag flag mock.
   useFeatureFlagEnabledOptional: () => false,
 }));
 
@@ -41,8 +28,6 @@ vi.mock(
   async () => await import("./__mocks__/use-artifact-favorites")
 );
 
-// TagPicker calls useTags when opened. Mock the hooks module so the picker
-// renders without a QueryClient provider.
 vi.mock("@repo/app/tags/hooks/use-tags", () => ({
   useTags: vi.fn(() => ({ data: [], isLoading: false })),
   useApplyTag: vi.fn(() => ({ mutate: vi.fn() })),
@@ -67,8 +52,6 @@ import {
 } from "@repo/app/shared/test-fixtures/documents";
 import { makeProject } from "@repo/app/shared/test-fixtures/project";
 
-// Fixtures
-
 const ADD_TAG_PATTERN = /add tag/i;
 
 const TAG_BLUE: TagSummary = {
@@ -87,10 +70,6 @@ function renderTagsColumn(item: DocumentRowItem) {
   return render(<DocumentRow item={item} visibleColumns={[Col.Tags]} />);
 }
 
-/**
- * Same mount, but the navigation store is returned so a chip press can be
- * asserted against the href it actually drove.
- */
 function renderTagsColumnWithNav(item: DocumentRowItem) {
   const nav = createMemoryNavigation({ orgSlug: "test-org" });
   rtlRender(
@@ -100,8 +79,6 @@ function renderTagsColumnWithNav(item: DocumentRowItem) {
   );
   return nav;
 }
-
-// Tests
 
 describe("TagsCell", () => {
   afterEach(() => {
@@ -120,8 +97,6 @@ describe("TagsCell", () => {
       };
       const { container } = renderTagsColumn(item);
 
-      // The TagsCell wraps everything in a <button> trigger for the TagPicker.
-      // There should be a button element inside the tags cell.
       const buttons = container.querySelectorAll(
         "button[data-slot='popover-trigger']"
       );
@@ -139,14 +114,6 @@ describe("TagsCell", () => {
       expect(screen.getByText("urgent")).toBeInTheDocument();
     });
 
-    /**
-     * ISS-9215 (davetho review). Documents is the one surface whose chips
-     * NAVIGATE, so they cannot nest inside the picker's trigger button — and
-     * that layout used to be bought by handing the run to `TagPicker`, which
-     * draws every applied tag uncapped. A 3-tag document therefore widened the
-     * cell while Sessions and Branches, sharing the same component, capped at
-     * two. The cap belongs to the cell on every surface.
-     */
     it("caps the chips and names the overflow instead of widening the cell", () => {
       const item: DocumentRowItem = {
         kind: "document",
@@ -161,9 +128,6 @@ describe("TagsCell", () => {
         screen.getByRole("button", { name: TAG_RED.name })
       ).toBeInTheDocument();
       expect(screen.getByText("+1")).toBeInTheDocument();
-      // Past the cap the tag is still NAMED — it moves into the overflow
-      // indicator's tooltip rather than being dropped — but it is no longer its
-      // own chip, which is the whole point of the cap.
       expect(
         screen.queryByRole("button", { name: TAG_GREEN.name })
       ).not.toBeInTheDocument();
@@ -179,8 +143,6 @@ describe("TagsCell", () => {
 
       fireEvent.click(screen.getByRole("button", { name: TAG_BLUE.name }));
 
-      // The cap must not cost the surviving chips their navigation: capping by
-      // rendering plain, unpressable chips would satisfy the case above.
       expect(nav.getCurrentHref()).toBe(
         `/test-org/search?tagId=${TAG_BLUE.id}`
       );
@@ -228,7 +190,6 @@ describe("TagsCell", () => {
       };
       const { container } = renderTagsColumn(item);
 
-      // No popover trigger should exist in the tags cell for a project row
       expect(
         container.querySelector("button[data-slot='popover-trigger']")
       ).not.toBeInTheDocument();
@@ -241,9 +202,6 @@ describe("TagsCell", () => {
       };
       renderTagsColumn(item);
 
-      // Project rows have no tags field on the type — TagsCell reads an empty
-      // array and renders TagChips which returns null for empty input.
-      // The cell should still render without throwing.
       expect(
         screen.queryByRole("button", { name: ADD_TAG_PATTERN })
       ).not.toBeInTheDocument();
@@ -261,35 +219,6 @@ describe("TagsCell", () => {
       expect(
         container.querySelector("button[data-slot='popover-trigger']")
       ).toBeInTheDocument();
-    });
-
-    it("renders read-only tag chips without a TagPicker trigger when artifact-tags is disabled", () => {
-      mockUseFeatureFlagEnabled.mockReturnValue(false);
-      const item: DocumentRowItem = {
-        kind: "document",
-        data: makeArtifact({ tags: [TAG_BLUE] }),
-      };
-      const { container } = renderTagsColumn(item);
-
-      // Tag chips are still rendered
-      expect(screen.getByText("backend")).toBeInTheDocument();
-      // No popover trigger
-      expect(
-        container.querySelector("button[data-slot='popover-trigger']")
-      ).not.toBeInTheDocument();
-    });
-
-    it("renders an empty non-interactive cell when artifact-tags is disabled and no tags exist", () => {
-      mockUseFeatureFlagEnabled.mockReturnValue(false);
-      const item: DocumentRowItem = {
-        kind: "document",
-        data: makeArtifact({ tags: [] }),
-      };
-      const { container } = renderTagsColumn(item);
-
-      expect(
-        container.querySelector("button[data-slot='popover-trigger']")
-      ).not.toBeInTheDocument();
     });
   });
 

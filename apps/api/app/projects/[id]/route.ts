@@ -1,14 +1,9 @@
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import { CustomFieldEntityType } from "@repo/api/src/types/custom-field";
-import {
-  getNotificationEntityPath,
-  NotificationEntityKind,
-} from "@repo/api/src/types/notification-routes";
 import type { ProjectWithDetails } from "@repo/api/src/types/project";
 import { Status } from "@repo/api/src/types/result";
-import { AssignmentEntityType } from "@repo/collaboration/server/inbox-notifications";
 import { userAuditActor } from "@/app/audit/audit-emit-service";
-import { dispatchAssignmentNotification } from "@/lib/assignment-notifications";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { resolveProjectId } from "@/lib/identifier-utils";
 import { statusMutationErrorResponse } from "@/lib/mutation-error-response";
@@ -17,6 +12,10 @@ import {
   withOperationReceipt,
   withOperationReceipts,
 } from "@/lib/operation-receipts/operation-receipt-recorder";
+import {
+  dispatchOwnershipNotification,
+  notificationActorKindForAuth,
+} from "@/lib/ownership-notifications";
 import { writeInShape } from "@/lib/record-write-in-transaction";
 
 import {
@@ -49,9 +48,6 @@ import {
 } from "../team-requirement";
 import { updateProjectValidator } from "../validators";
 
-/**
- * GET /projects/:id - Get a single project by ID
- */
 export const GET = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
   async ({ user }, _, params) => {
     try {
@@ -83,13 +79,10 @@ export const GET = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
   }
 );
 
-/**
- * PUT /projects/:id - Update a project
- */
 export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
   withOperationReceipts(
     OperationKind.ProjectWrite,
-    async ({ user }, request, params, receipts) => {
+    async ({ user, authMethod }, request, params, receipts) => {
       try {
         const { id } = await params;
         const resolvedId = await resolveProjectId(id, user.organizationId);
@@ -124,10 +117,6 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
           return notFoundResponse("Project");
         }
 
-        // Ahead of the project write, so a bad value is refused before the
-        // project row is locked, and because unrecorded (as on main) a
-        // custom-field failure after it would return a 400 for an update that
-        // had already committed.
         const customFieldsPreflight = await customFieldsPreflightResponse(
           customFields,
           resolvedId,
@@ -138,10 +127,6 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
           return customFieldsPreflight;
         }
 
-        // ISS-12552: recorded, the custom fields apply on the project
-        // write's own transaction, so a refused value rolls the whole update
-        // back and the one receipt names every column and value that moved.
-        // Unrecorded, they apply after the commit below, as on main.
         const recordUpdate = projectUpdateRecord(
           receipts,
           customFields,
@@ -152,7 +137,8 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
           resolvedId,
           user.organizationId,
           projectInput,
-          recordUpdate
+          recordUpdate,
+          user.id
         );
         if (!updateResult.ok) {
           return updateResult.error.status === Status.Conflict
@@ -160,23 +146,12 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
             : badRequestResponse(updateResult.error.message);
         }
         const { project: updated, previous } = updateResult.value;
+        scheduleGitHubIssueSync(user.organizationId);
 
-        // No before-image means the locked row was not there to update, which is
-        // the same answer as no project.
         if (!(updated && previous)) {
           return notFoundResponse("Project");
         }
 
-        // ISS-9688: record the status/priority transition on the audit ledger.
-        //
-        // Both halves of the diff come from ONE transaction: `previous` is the
-        // `FOR UPDATE`-locked before-image and `updated` is that same
-        // transaction's written row, so no concurrent PUT can be attributed to
-        // this actor (#7225 review, whitlockk and codex). A field re-saved at the
-        // value it already held emits nothing. Non-blocking and best-effort — the
-        // helper enqueues onto the durable outbox via `waitUntil` and never
-        // throws, so the ledger can neither fail nor delay the update that
-        // already committed.
         dispatchProjectChangeAuditEvents({
           organizationId: user.organizationId,
           projectId: updated.id,
@@ -185,10 +160,6 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
           after: { status: updated.status, priority: updated.priority },
         });
 
-        // Unrecorded: main's place for the custom fields, after the project
-        // committed and its audit was dispatched, so a refusal here answers
-        // 400 for an update that already committed (ISS-12552 flag-off
-        // parity).
         const customFieldsFailure = await writeInShape(recordUpdate, {
           unrecorded: () =>
             applyCustomFieldsOrErrorResponse(
@@ -199,11 +170,13 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
             ),
           recorded: () => Promise.resolve(null),
         });
+        if (customFields) {
+          scheduleGitHubIssueSync(user.organizationId);
+        }
         if (customFieldsFailure) {
           return customFieldsFailure;
         }
 
-        // Fetch updated project with details
         const projectWithDetails = await projectsService.findById(
           resolvedId,
           user.organizationId
@@ -216,24 +189,16 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
           );
         }
 
-        const teamId = projectWithDetails.teams[0]?.id;
-        if (teamId) {
-          dispatchAssignmentNotification({
-            previousAssigneeId: existing.assigneeId,
-            newAssigneeId: projectInput.assigneeId,
-            actorUserId: user.id,
+        if (projectInput.assigneeId !== undefined) {
+          dispatchOwnershipNotification({
             organizationId: user.organizationId,
-            entityType: AssignmentEntityType.Project,
-            entityTitle: projectWithDetails.name,
-            entityUrl: getNotificationEntityPath({
-              kind: NotificationEntityKind.Project,
-              teamId,
-              projectId: projectWithDetails.id,
-            }),
-            subjectId: projectWithDetails.id,
+            projectId: projectWithDetails.id,
+            previousAssigneeId: previous.assigneeId,
+            assigneeId: projectInput.assigneeId,
+            actorId: user.id,
+            actorKind: notificationActorKindForAuth(authMethod),
           });
         }
-
         return successResponse(
           withOperationReceipt(projectWithDetails, receipts)
         );
@@ -245,9 +210,6 @@ export const PUT = withAnyAuth<ProjectWithDetails, "/projects/[id]">(
   { requiredScopes: ["write"] }
 );
 
-/**
- * DELETE /projects/:id - Delete a project
- */
 export const DELETE = withAnyAuth<{ deleted: true }, "/projects/[id]">(
   withOperationReceipts(
     OperationKind.ProjectWrite,
@@ -275,11 +237,6 @@ export const DELETE = withAnyAuth<{ deleted: true }, "/projects/[id]">(
   { requiredScopes: ["delete"] }
 );
 
-/**
- * The project update's record: its custom fields applied on the project
- * write's transaction, then the one receipt naming every column and value that
- * moved. Undefined for a request that gets no receipt.
- */
 function projectUpdateRecord(
   receipts: OperationReceiptRecorder,
   customFields: Record<string, string | number | string[] | null> | undefined,
@@ -304,11 +261,6 @@ function projectUpdateRecord(
   );
 }
 
-/**
- * The PUT's answer to a thrown error: a custom field value refused inside the
- * recorded write's transaction (ISS-12552), a team the caller cannot use, or
- * a 500.
- */
 async function projectUpdateErrorResponse(
   error: unknown,
   organizationId: string

@@ -12,15 +12,6 @@ export const metadata: Metadata = {
   description: "Manage AI agents for your organization",
 };
 
-/**
- * Agents index (ISS-5041 / ISS-7835).
- *
- * Route-level gate, not just a hidden nav item: with the flag off, deep-linking
- * `/agents` lands on the in-shell "Page not found" recovery state via
- * `notFound()`, matching Insights. Gating only the nav would leave
- * the surface reachable by URL, which is what "they gate, not 404-by-accident"
- * rules out.
- */
 export default function AgentsPage() {
   return (
     <FeatureFlagRouteGate

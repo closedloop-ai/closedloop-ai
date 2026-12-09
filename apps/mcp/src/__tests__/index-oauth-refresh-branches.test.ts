@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { ApiKeyAuthorizationStatus } from "@repo/database/api-key-authorization";
+import { ApiKeySource } from "@repo/database/generated/enums";
 import {
   afterAll,
   afterEach,
@@ -20,12 +22,6 @@ import {
   createMockResponse,
   type MockResponse,
 } from "./fixtures/mock-http.js";
-
-// Drives the refresh_token grant through `dispatchHttpRequest` against an
-// in-memory Prisma double. The `txRefreshLookupHook` lets a case change the
-// stored row between the handler's non-transactional pre-check and the
-// transactional re-read inside `rotateRefreshToken`, which is how the
-// concurrent-rotation branches are reached in production.
 
 type RefreshRow = {
   id: string;
@@ -70,8 +66,15 @@ const state = vi.hoisted(() => ({
 }));
 
 const verifyApiKeyDetailedMock = vi.hoisted(() => vi.fn());
-const apiKeyFindFirstMock = vi.hoisted(() => vi.fn());
+const readApiKeyAuthorizationMock = vi.hoisted(() => vi.fn());
 const logInfo = vi.hoisted(() => vi.fn());
+
+vi.mock("@repo/database/api-key-authorization", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@repo/database/api-key-authorization")
+  >()),
+  readApiKeyAuthorization: readApiKeyAuthorizationMock,
+}));
 
 vi.mock("../api-client.js", () => ({
   verifyApiKeyDetailed: verifyApiKeyDetailedMock,
@@ -172,8 +175,6 @@ vi.mock("@repo/database", () => {
             }
             return state.refresh.get(where.tokenFingerprint) ?? null;
           }
-          // Prisma rejects a null/undefined unique selector; mirror that so a
-          // lookup that should have been skipped cannot pass silently.
           if (where.id === undefined || where.id === null) {
             throw new Error("findUnique requires a unique selector");
           }
@@ -226,8 +227,7 @@ vi.mock("@repo/database", () => {
       ),
     },
     apiKey: {
-      findFirst: apiKeyFindFirstMock,
-      update: vi.fn(() => ({})),
+      updateMany: vi.fn(() => ({ count: 1 })),
     },
   };
   const withDb = Object.assign(
@@ -418,8 +418,10 @@ beforeEach(() => {
   state.txRefreshLookupHook = undefined;
   state.casConflict = undefined;
   logInfo.mockClear();
-  apiKeyFindFirstMock.mockReset();
-  apiKeyFindFirstMock.mockResolvedValue(null);
+  readApiKeyAuthorizationMock.mockReset();
+  readApiKeyAuthorizationMock.mockResolvedValue({
+    status: ApiKeyAuthorizationStatus.KeyUnusable,
+  });
   verifyApiKeyDetailedMock.mockReset();
   verifyApiKeyDetailedMock.mockResolvedValue(verifiedAs(["read", "write"]));
 });
@@ -492,15 +494,23 @@ describe("refresh_token grant pre-checks", () => {
   it("falls back to local verification when upstream throws a non-Error value", async () => {
     const token = await obtainRefreshToken();
     verifyApiKeyDetailedMock.mockRejectedValue("upstream-string-failure");
-    apiKeyFindFirstMock.mockResolvedValue({
-      id: "key_1",
-      userId: FULL_CONTEXT.userId,
-      organizationId: FULL_CONTEXT.organizationId,
-      scopes: ["read", "write"],
+    readApiKeyAuthorizationMock.mockResolvedValue({
+      status: ApiKeyAuthorizationStatus.Authorized,
+      key: {
+        id: "key_1",
+        userId: FULL_CONTEXT.userId,
+        organizationId: FULL_CONTEXT.organizationId,
+        scopes: ["read", "write"],
+        source: ApiKeySource.USER_CREATED,
+        gatewayId: null,
+        boundPublicKey: null,
+        clerkUserId: "clerk_user_1",
+        organizationClerkId: "clerk_org_1",
+      },
     });
     const res = await refresh(token);
     expect(res.statusCode).toBe(200);
-    expect(apiKeyFindFirstMock).toHaveBeenCalledTimes(1);
+    expect(readApiKeyAuthorizationMock).toHaveBeenCalledTimes(1);
     const fallbackLog = logInfo.mock.calls
       .map((call) => String(call[0]))
       .find((line) => line.includes("oauth-refresh-api-fallback"));
@@ -636,7 +646,6 @@ describe("refresh_token grant racing rotateRefreshToken", () => {
       refresh_token_expires_in: number;
       scope: string;
     };
-    // The concurrent grant carries the replacement's scopes, not the caller's.
     expect(json.scope).toBe("read");
     expect(json.refresh_token_expires_in).toBe(DEFAULT_REFRESH_TTL_SECONDS);
     expect(state.refresh.has(fingerprint(json.refresh_token))).toBe(true);
@@ -722,9 +731,6 @@ describe("refresh_token grant reusing a rotated token inside the grace window", 
     const { token } = await rotateOnce();
     const res = await refresh(token, { scope: "read" });
     expect(res.statusCode).toBe(200);
-    // pins current behavior; looks odd because issueConcurrentGrant only
-    // validates the requested scope and never narrows the grant to it, while
-    // the normal rotation path returns exactly the requested subset.
     expect((JSON.parse(res.body) as { scope: string }).scope).toBe(
       "read write"
     );

@@ -1,8 +1,10 @@
 import { FavoriteButton } from "@repo/design-system/components/ui/favorite-button";
+import { FAVORITE_STAR_SELECTED_CLASS } from "@repo/design-system/lib/favorite-star";
 import { remountKey } from "@repo/design-system/storybook/remount-key";
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ComponentProps } from "react";
 import { useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 
 function FavoriteButtonStory({
   isFavorite,
@@ -19,9 +21,9 @@ function FavoriteButtonStory({
 }
 
 const meta = {
-  title: "Primitives v1.0/Actions/Favorite Button",
+  title: "Primitives/Actions/Favorite Button",
   component: FavoriteButton,
-  tags: ["deprecated", "autodocs"],
+  tags: ["stable", "autodocs"],
   parameters: {
     layout: "centered",
   },
@@ -29,11 +31,20 @@ const meta = {
     isFavorite: false,
     size: "sm",
     isPending: false,
+    disabled: false,
   },
-  // key remounts the story when the Controls panel changes `isFavorite`,
-  // re-seeding local state — plain React state, not a Storybook preview
-  // hook, so it works in every rendering context (Canvas AND the autodocs
-  // inline Docs page, where `useArgs()` previously threw at runtime).
+  argTypes: {
+    isFavorite: { description: "Selected: a gold, filled star." },
+    isPending: {
+      description: "Disables the button while a toggle is in flight.",
+    },
+    disabled: {
+      description:
+        "Unavailable for another reason, such as an archived project.",
+    },
+    size: { control: "inline-radio", options: ["sm", "default"] },
+    onToggle: { control: false },
+  },
   render: (args) => (
     <FavoriteButtonStory key={remountKey(args.isFavorite)} {...args} />
   ),
@@ -43,11 +54,36 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = {};
+function starOf(canvasElement: HTMLElement, name: string) {
+  const button = within(canvasElement).getByRole("button", { name });
+  const star = button.querySelector("svg");
+  if (!star) {
+    throw new Error("The favorite button renders no star");
+  }
+  return { button, star };
+}
 
-export const Active: Story = {
+export const Unselected: Story = {
+  play: async ({ canvasElement }) => {
+    const { button, star } = starOf(canvasElement, "Add to favorites");
+    for (const cls of FAVORITE_STAR_SELECTED_CLASS.split(" ")) {
+      await expect(star).not.toHaveClass(cls);
+    }
+    await userEvent.click(button);
+    const selected = starOf(canvasElement, "Remove from favorites");
+    await expect(selected.star).toHaveClass(
+      ...FAVORITE_STAR_SELECTED_CLASS.split(" ")
+    );
+  },
+};
+
+export const Selected: Story = {
   args: {
     isFavorite: true,
+  },
+  play: async ({ canvasElement }) => {
+    const { star } = starOf(canvasElement, "Remove from favorites");
+    await expect(star).toHaveClass(...FAVORITE_STAR_SELECTED_CLASS.split(" "));
   },
 };
 
@@ -55,6 +91,16 @@ export const Pending: Story = {
   args: {
     isFavorite: true,
     isPending: true,
+  },
+};
+
+export const Disabled: Story = {
+  args: {
+    disabled: true,
+  },
+  play: async ({ canvasElement }) => {
+    const { button } = starOf(canvasElement, "Add to favorites");
+    await expect(button).toBeDisabled();
   },
 };
 

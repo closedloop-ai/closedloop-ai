@@ -1,28 +1,6 @@
-/**
- * ISS-12636: the root sort's SQL and its TypeScript comparator order the same
- * rows the same way.
- *
- * Runs against a real Postgres for the reason the sibling stack-rank suite
- * states: the property under test is a property of the DATABASE. Three of the
- * five columns are text, and whether `COLLATE "und-x-icu"` ranks `Äpple` where
- * `Intl.Collator("en")` ranks it — or whether `COLLATE "en-u-kn"` puts `ISS-9`
- * before `ISS-10` the way `numeric: true` does — cannot be established from
- * either implementation's control flow. Neither can the Type column's `CASE`,
- * which has to agree with a mapping that lives in TypeScript.
- *
- * It drives the shared `ORDER BY` over a seeded `artifacts` table rather than
- * through the whole paged read, which is the same isolation
- * `assigned-tree-stack-rank-parity` uses: the root DERIVATION is covered by
- * `assigned-tree-root-page`, and mixing the two would mean a failure here could
- * be either.
- *
- * The fixture is adversarial on purpose, and every row deliberately shares one
- * `sort_order` and one `created_at` so the stack-rank tiebreak decides every
- * tie the column leaves — without that, a column comparison that silently
- * returned 0 could still come back in an order the plan happened to produce.
- */
-
 import { normalizeArtifactSubtype } from "@repo/api/src/types/artifact";
+import { artifactStatusLabelRankOrNull } from "@repo/api/src/types/artifact-status-label-order";
+import { toDisplayedArtifactStatus } from "@repo/api/src/types/artifact-status-mapping";
 import {
   ASSIGNED_TREE_SORT_KEYS,
   type AssignedTreeSort,
@@ -31,7 +9,8 @@ import {
   type AssignedTreeSortValues,
   compareAssignedTreeSortValues,
 } from "@repo/api/src/types/assigned-tree-sort";
-import { IssueStatus } from "@repo/api/src/types/document";
+import { Priority } from "@repo/api/src/types/common";
+import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
 import {
   LIST_QUERY_TEXT_COLLATION,
   ListQueryTextOrdering,
@@ -56,41 +35,31 @@ const hasDatabase = !!env.DATABASE_URL;
 
 const organizations = createCommittedTestOrganizationTracker();
 
-/**
- * One rank and one instant for every row, so the column under test is the only
- * thing that can order them and the stack-rank tiebreak settles what it leaves.
- */
 const SHARED_RANK = 1000;
 const SHARED_CREATED_AT = new Date("2026-06-01T12:00:00.000Z");
 
 const EARLIER_UPDATE = new Date("2026-05-01T12:00:00.000Z");
 const LATER_UPDATE = new Date("2026-07-01T12:00:00.000Z");
 
-/**
- * One title in two encodings: `é` as U+00E9, and as `e` plus U+0301. Written as
- * escapes because the distinction is the whole point and an editor that
- * normalizes the file would silently delete the case.
- */
 const NFC_TITLE = "café";
 const NFD_TITLE = "café";
 
-/**
- * Names sweeping the boundaries where ICU collation and byte order part: case
- * folding (`apple`/`Apple`), an accent (`Äpple`), a leading punctuation mark,
- * a digit run against a letter, and one canonically equivalent pair.
- */
 type SeedRow = {
   name: string;
   subtype: ArtifactSubtype;
   slug: string | null;
   updatedAt: Date;
   assignee: "named" | "emailOnly" | "none";
+  status: string;
+  priority: Priority | null;
 };
 
 const SEED_ROWS: readonly SeedRow[] = [
   {
     assignee: "named",
     name: "apple",
+    priority: Priority.High,
+    status: DocumentStatus.Draft,
     slug: "ISS-9",
     subtype: ArtifactSubtype.PRD,
     updatedAt: LATER_UPDATE,
@@ -98,6 +67,8 @@ const SEED_ROWS: readonly SeedRow[] = [
   {
     assignee: "none",
     name: "Apple",
+    priority: Priority.Low,
+    status: IssueStatus.Todo,
     slug: "ISS-10",
     subtype: ArtifactSubtype.FEATURE,
     updatedAt: EARLIER_UPDATE,
@@ -105,6 +76,8 @@ const SEED_ROWS: readonly SeedRow[] = [
   {
     assignee: "emailOnly",
     name: "Äpple",
+    priority: null,
+    status: DocumentStatus.InReview,
     slug: "ISS-100",
     subtype: ArtifactSubtype.IMPLEMENTATION_PLAN,
     updatedAt: SHARED_CREATED_AT,
@@ -112,6 +85,8 @@ const SEED_ROWS: readonly SeedRow[] = [
   {
     assignee: "named",
     name: "_leading",
+    priority: Priority.Urgent,
+    status: DocumentStatus.Approved,
     slug: "PRD-2",
     subtype: ArtifactSubtype.TEMPLATE,
     updatedAt: LATER_UPDATE,
@@ -119,6 +94,8 @@ const SEED_ROWS: readonly SeedRow[] = [
   {
     assignee: "none",
     name: "10th",
+    priority: Priority.Medium,
+    status: DocumentStatus.Executed,
     slug: null,
     subtype: ArtifactSubtype.DOC,
     updatedAt: EARLIER_UPDATE,
@@ -126,29 +103,26 @@ const SEED_ROWS: readonly SeedRow[] = [
   {
     assignee: "emailOnly",
     name: "2nd",
-    // The empty string, which the row adapter writes for a missing slug and
-    // both mirrors must read as absent rather than as the smallest string.
+    priority: null,
+    status: DocumentStatus.Obsolete,
     slug: "",
     subtype: ArtifactSubtype.PRD,
     updatedAt: SHARED_CREATED_AT,
   },
   {
-    // The skewed alias the column accepts and our own writes never produce.
-    // Both mirrors must rank it as the Issue it normalizes to.
     assignee: "named",
     name: "zebra",
+    priority: Priority.High,
+    status: IssueStatus.Done,
     slug: "ISS-3",
     subtype: ArtifactSubtype.ISSUE,
     updatedAt: LATER_UPDATE,
   },
   {
-    // This row and the next carry ONE title in two encodings. ICU and
-    // `localeCompare` call them equal; a deterministic collation parts them by
-    // bytes unless the key folds both to one form. Their subtypes and slugs
-    // stay clear of the rows the Type and slug cases below name, so the pair
-    // adds a title tie and disturbs nothing else.
     assignee: "named",
     name: NFC_TITLE,
+    priority: Priority.Low,
+    status: IssueStatus.InProgress,
     slug: "PRD-3",
     subtype: ArtifactSubtype.PRD,
     updatedAt: LATER_UPDATE,
@@ -156,6 +130,8 @@ const SEED_ROWS: readonly SeedRow[] = [
   {
     assignee: "named",
     name: NFD_TITLE,
+    priority: Priority.Low,
+    status: IssueStatus.InProgress,
     slug: "PRD-4",
     subtype: ArtifactSubtype.TEMPLATE,
     updatedAt: EARLIER_UPDATE,
@@ -169,6 +145,8 @@ type SeededRow = {
   slug: string | null;
   updatedAt: Date;
   assigneeDisplayName: string | null;
+  status: string;
+  priority: Priority | null;
 };
 
 type Seeded = { organizationId: string; rows: SeededRow[] };
@@ -177,9 +155,6 @@ async function seedFixture(): Promise<Seeded> {
   const organizationId = await organizations.create();
   const author = await createTestUser(organizationId);
   const projectId = await createTestProject(organizationId, author.id);
-  // "Zoe Adams" ranks after an email-only assignee's address under either
-  // collation, so the two assignees plus the unassigned row exercise all three
-  // arms of the display-name fold.
   const named = await createTestUser(organizationId, {
     firstName: "Zoe",
     lastName: "Adams",
@@ -213,7 +188,8 @@ async function seedFixture(): Promise<Seeded> {
           projectId,
           slug: row.slug,
           sortOrder: SHARED_RANK,
-          status: IssueStatus.Todo,
+          priority: row.priority,
+          status: row.status,
           subtype: row.subtype,
           type: ArtifactType.DOCUMENT,
           updatedAt: row.updatedAt,
@@ -228,6 +204,8 @@ async function seedFixture(): Promise<Seeded> {
           : displayName(assignee.firstName, assignee.lastName, assignee.email),
       id: created.id,
       name: row.name,
+      priority: row.priority,
+      status: row.status,
       slug: row.slug,
       subtype: row.subtype,
       updatedAt: row.updatedAt,
@@ -236,16 +214,6 @@ async function seedFixture(): Promise<Seeded> {
   return { organizationId, rows };
 }
 
-/**
- * The display-name fold, read from its OWNER rather than reimplemented.
- *
- * A local copy is a third mirror, and a third mirror agrees with whichever of
- * the other two it was written from — here that would have been the SQL, so the
- * suite could not have seen a divergence. `getUserDisplayName` wraps this with
- * a final `|| "Unknown user"` arm the SQL deliberately does not reproduce
- * (`assigneeDisplayNameSql` records why), so this names the part that IS
- * mirrored.
- */
 function displayName(
   firstName: string | null,
   lastName: string | null,
@@ -254,7 +222,6 @@ function displayName(
   return mentionMatchDisplayName({ email, firstName, lastName });
 }
 
-/** The order Postgres produces, through the shared `ORDER BY` itself. */
 function readSqlOrder(
   organizationId: string,
   sort: AssignedTreeSort,
@@ -274,18 +241,10 @@ function readSqlOrder(
   });
 }
 
-/** The comparator's order over the same persisted rows. */
 function comparatorOrder(rows: SeededRow[], sort: AssignedTreeSort): string[] {
-  // Seeded in DESCENDING id, the opposite of what the stack-rank tiebreak must
-  // produce, and `Array.prototype.sort` is stable — so anything the comparators
-  // do NOT decide survives into the result and is visible, rather than being
-  // masked by an input that already happened to be right. The sibling
-  // stack-rank suite measured that exact masking.
   const seeded = [...rows].sort((left, right) =>
     right.id.localeCompare(left.id)
   );
-  // `seeded` is already a fresh array, so sorting it in place mutates nothing
-  // the caller holds.
   return seeded
     .sort((left, right) => {
       const byColumn = compareAssignedTreeSortValues(
@@ -304,15 +263,97 @@ function comparatorOrder(rows: SeededRow[], sort: AssignedTreeSort): string[] {
     .map((row) => row.id);
 }
 
-/** A seeded row as the values the board compares. */
 function sortValuesOf(row: SeededRow): AssignedTreeSortValues {
   return {
     assigneeDisplayName: row.assigneeDisplayName,
+    priority: row.priority,
     slug: row.slug,
+    statusLabelRank: artifactStatusLabelRankOrNull(
+      toDisplayedArtifactStatus(row.subtype, row.status)
+    ),
     title: row.name,
     type: normalizeArtifactSubtype(row.subtype),
     updatedAt: row.updatedAt,
   };
+}
+
+async function seedRankFixture(): Promise<{
+  organizationId: string;
+  byName: Map<string, string>;
+}> {
+  const organizationId = await organizations.create();
+  const author = await createTestUser(organizationId);
+  const projectId = await createTestProject(organizationId, author.id);
+  const rows: ReadonlyArray<{
+    name: string;
+    subtype: ArtifactSubtype;
+    status: string;
+    priority: Priority | null;
+  }> = [
+    {
+      name: "urgent-todo",
+      priority: Priority.Urgent,
+      status: IssueStatus.Todo,
+      subtype: ArtifactSubtype.ISSUE,
+    },
+    {
+      name: "low-done",
+      priority: Priority.Low,
+      status: IssueStatus.Done,
+      subtype: ArtifactSubtype.ISSUE,
+    },
+    {
+      name: "high-draft",
+      priority: Priority.High,
+      status: DocumentStatus.Draft,
+      subtype: ArtifactSubtype.PRD,
+    },
+    {
+      name: "unset-review",
+      priority: null,
+      status: DocumentStatus.InReview,
+      subtype: ArtifactSubtype.PRD,
+    },
+    {
+      name: "off-vocabulary",
+      priority: Priority.Medium,
+      status: "LEGACY_STATE",
+      subtype: ArtifactSubtype.FEATURE,
+    },
+  ];
+  const byName = new Map<string, string>();
+  for (const row of rows) {
+    const created = await withDb((db) =>
+      db.artifact.create({
+        data: {
+          createdById: author.id,
+          name: row.name,
+          organizationId,
+          priority: row.priority,
+          projectId,
+          slug: null,
+          sortOrder: SHARED_RANK,
+          status: row.status,
+          subtype: row.subtype,
+          type: ArtifactType.DOCUMENT,
+        },
+        select: { id: true },
+      })
+    );
+    byName.set(row.name, created.id);
+  }
+  return { byName, organizationId };
+}
+
+async function rankOrder(
+  fixture: { organizationId: string; byName: Map<string, string> },
+  sort: AssignedTreeSort
+): Promise<string[]> {
+  const idToName = new Map(
+    [...fixture.byName].map(([name, id]) => [id, name] as const)
+  );
+  const ids = await readSqlOrder(fixture.organizationId, sort);
+  return ids.map((id) => idToName.get(id) ?? id);
 }
 
 const EVERY_DIRECTION = Object.values(AssignedTreeSortDirection);
@@ -320,17 +361,11 @@ const EVERY_DIRECTION = Object.values(AssignedTreeSortDirection);
 describe.skipIf(!hasDatabase)(
   "assigned-tree root sort: SQL and comparator parity (Postgres)",
   () => {
-    // `createCommittedTestOrganizationTracker` commits its fixtures and does
-    // NOT tear them down for you.
     afterEach(async () => {
       await organizations.cleanup();
     });
 
     it("has the natural collation the slug key names", async () => {
-      // The one object in this change that lives only in migration SQL. Prisma
-      // models no collation, so its differ cannot miss it and cannot catch it
-      // either; without this the slug sort's 42704 would surface as a 500 on a
-      // user-facing board rather than as a red test.
       const rows = await withDb((db) =>
         db.$queryRaw<Array<{ provider: string; deterministic: boolean }>>(
           Prisma.sql`
@@ -345,7 +380,6 @@ describe.skipIf(!hasDatabase)(
       );
 
       expect(rows).toHaveLength(1);
-      // `i` is the ICU provider; the numeric tailoring needs it.
       expect(rows[0]?.provider).toBe("i");
       expect(rows[0]?.deterministic).toBe(true);
     });
@@ -369,10 +403,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("ranks a slug's digit run as a magnitude on BOTH mirrors", async () => {
-      // Asserted on each side rather than inferred from the equality above: two
-      // mirrors that agree with each other can still both be wrong, and
-      // code-unit order — which the shared ruling names for a slug — would put
-      // ISS-10 and ISS-100 ahead of ISS-3 and ISS-9 while agreeing.
       const { organizationId, rows } = await seedFixture();
       const sort: AssignedTreeSort = {
         direction: AssignedTreeSortDirection.Asc,
@@ -400,10 +430,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("sends an absent slug last ASCENDING and first DESCENDING, on both mirrors", async () => {
-      // The direction-flipping null placement is the behaviour the board has:
-      // `buildSortedGroups` negates a `comparator`'s result wholesale, nulls
-      // included. A `NULLS LAST` on both directions would be a quieter column
-      // and a different product.
       const { organizationId, rows } = await seedFixture();
       const absent = new Set(
         rows.filter((row) => !row.slug).map((row) => row.id)
@@ -450,17 +476,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("ranks a cross-org assignee as unassigned, on the grouped and ungrouped joins alike", async () => {
-      // marisolashgrove and tamsinb, PR #9108: the assignee-grouped section read
-      // used to write its own join without the `organization_id` predicate, so
-      // the SAME row ranked by a foreign tenant's name there and as unassigned
-      // on an ungrouped page. Both arms now resolve through one builder, and
-      // `assigneeGrouped` is the one the grouped read passes.
-      //
-      // The foreign name leads under either collation and the same-org name
-      // trails, so a join that matched across orgs puts the cross-org row FIRST
-      // ascending instead of last. Asserted through the production SQL rather
-      // than a fake: which rows a fake returns says nothing about how the
-      // predicate is written.
       const organizationId = await organizations.create();
       const author = await createTestUser(organizationId);
       const projectId = await createTestProject(organizationId, author.id);
@@ -511,11 +526,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("leaves two canonically equivalent titles in stack-rank order, both directions, on both mirrors", async () => {
-      // The pair the all-columns case above also covers, asserted on its own
-      // because that case reports only THAT some column disagreed. Equal keys
-      // mean the stack-rank terms decide, and they rank by id ascending
-      // whichever way the column points — so a byte comparison leaking into the
-      // key shows up as the DESCENDING read reversing this pair.
       const { organizationId, rows } = await seedFixture();
       const pair = rows.filter(
         (row) => row.name === NFC_TITLE || row.name === NFD_TITLE
@@ -549,10 +559,64 @@ describe.skipIf(!hasDatabase)(
       }
     });
 
+    it("ranks priority URGENT-FIRST ascending, which INVERTS this app's own ordinal", async () => {
+      const fixture = await seedRankFixture();
+
+      const ascending = await rankOrder(fixture, {
+        direction: AssignedTreeSortDirection.Asc,
+        key: AssignedTreeSortKey.Priority,
+      });
+
+      expect(ascending).toEqual([
+        "urgent-todo",
+        "high-draft",
+        "off-vocabulary",
+        "low-done",
+        "unset-review",
+      ]);
+    });
+
+    it("parks an unset priority last DESCENDING too, never flipping it to the top", async () => {
+      const fixture = await seedRankFixture();
+
+      const descending = await rankOrder(fixture, {
+        direction: AssignedTreeSortDirection.Desc,
+        key: AssignedTreeSortKey.Priority,
+      });
+
+      expect(descending.at(-1)).toBe("unset-review");
+      expect(descending.at(0)).toBe("low-done");
+    });
+
+    it("ranks status by the visible label, A to Z and Z to A, unknown last both ways", async () => {
+      const fixture = await seedRankFixture();
+
+      const ascending = await rankOrder(fixture, {
+        direction: AssignedTreeSortDirection.Asc,
+        key: AssignedTreeSortKey.Status,
+      });
+      const descending = await rankOrder(fixture, {
+        direction: AssignedTreeSortDirection.Desc,
+        key: AssignedTreeSortKey.Status,
+      });
+
+      expect(ascending).toEqual([
+        "low-done",
+        "high-draft",
+        "unset-review",
+        "urgent-todo",
+        "off-vocabulary",
+      ]);
+      expect(descending).toEqual([
+        "urgent-todo",
+        "unset-review",
+        "high-draft",
+        "low-done",
+        "off-vocabulary",
+      ]);
+    });
+
     it("ranks the ISSUE alias as the document type it normalizes to", async () => {
-      // The row seeded with the skewed subtype must land among the FEATURE
-      // rows, not alone at the end as a row with no Type. A `CASE` with no arm
-      // for the alias ranks it NULL and fails here.
       const { organizationId, rows } = await seedFixture();
       const aliasRow = rows.find(
         (row) => row.subtype === ArtifactSubtype.ISSUE
@@ -569,8 +633,6 @@ describe.skipIf(!hasDatabase)(
       const aliasIndex = sqlOrder.indexOf(aliasRow?.id ?? "");
       const featureIndex = sqlOrder.indexOf(featureRow?.id ?? "");
 
-      // Adjacent, because they carry the same Type and nothing but the
-      // stack-rank tiebreak separates two rows that do.
       expect(Math.abs(aliasIndex - featureIndex)).toBe(1);
     });
   }

@@ -32,9 +32,6 @@ vi.mock("@repo/observability/log", () => ({
   log: { error: logError },
 }));
 
-// Only the two durable writers are replaced. `BranchProjectionMode` and the
-// observation types stay real so the routing under test is never re-declared
-// here, and the real repository-default mapper still runs.
 vi.mock("@/app/branches/github-projection-writer", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/app/branches/github-projection-writer")
@@ -286,7 +283,6 @@ const MALFORMED_AUTHORITY_EVENT =
   "github_repository_default_authority_malformed";
 const MISSING_DELIVERY_ID_OUTCOME = "missing_delivery_id";
 const CANONICAL_HEAD_FULL_NAME = "fork-owner/test-repo";
-/** Non-canonical: no slash, so the identity refinement rejects the authority. */
 const MALFORMED_HEAD_FULL_NAME = "malformed-no-slash";
 const HEAD_DEFAULT_BRANCH = "trunk";
 const HEAD_REPOSITORY_ID = 5826;
@@ -309,10 +305,6 @@ function headlessPullRequest(): PullRequest {
   return createPullRequest({ head: { repo: null } });
 }
 
-/**
- * The discriminators that separate the three no-authority causes. Two of them
- * return the same `undefined`, so the reported outcome is what tells them apart.
- */
 function noAuthorityCause(
   pullRequest: PullRequest,
   observationContext: GitHubWebhookObservationContext | undefined

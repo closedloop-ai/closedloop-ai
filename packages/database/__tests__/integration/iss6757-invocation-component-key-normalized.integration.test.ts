@@ -15,37 +15,6 @@ import {
 } from "../test-helpers/explain-plan";
 import { settleAll } from "../test-helpers/settle-all";
 
-/**
- * ISS-6757 — the persisted `component_key_normalized` projection (migrations
- * 20260820140000 / 220100) and the partial index built on it (20260820140200),
- * which together make `invocationReadWhere`'s fallback arm
- * (apps/api/app/agent-components/service/invocation-read.ts) sargable.
- *
- * This suite runs against a real Postgres that has had `prisma migrate deploy`
- * applied, so the trigger, the backfill statement and the index under test are
- * the ones the migrations actually create. The trigger and the data migration
- * are UNMANAGED by Prisma — its DSL can declare neither — and while the index
- * itself is declared in `schema.prisma` since ISS-7476, every failure mode here
- * is still SILENT rather than loud: the read would return fewer invocations than
- * exist, not an error.
- *
- * Four things are asserted, none of which a mock can judge:
- *
- *  1. the trigger really owns the column, on INSERT and on an UPDATE that
- *     re-points `component_key`;
- *  2. `normalizeAgentComponentInvocationKey` — the READ half of the folding
- *     contract, written in TypeScript — agrees with the WRITE half, written in
- *     SQL as `lower()`, over a key set that includes the shapes real component
- *     keys take;
- *  3. the planner really uses the index for the read's fallback arm instead of
- *     scanning every unattributed invocation in the table;
- *  4. the index is PURELY a plan change — the same predicate returns identical
- *     rows with it present and with it dropped — while the ILIKE it replaces
- *     was NOT purely a plan concern: it treated `_` in a key as a wildcard.
- *
- * Rows are written under throwaway organizations and removed in `afterAll`.
- */
-
 const INVOCATIONS_TABLE = "agent_component_invocations";
 const INDEX_NAME = "idx_aci_kind_key_normalized_unattributed";
 const TRIGGER_NAME = "trg_aci_fold_component_key";
@@ -54,15 +23,6 @@ const BACKFILL_MIGRATION =
 
 const ORG_ID = randomUUID();
 
-/**
- * Eleven decoy organizations alongside the one under test, each holding the
- * same component keys. The count is not decorative. This table carries NO
- * `organization_id` column — the org scope arrives through the
- * generation -> session -> artifact join — so the fallback arm's pre-index scan
- * spans every tenant's rows. A single-org fixture cannot show that, and a plan
- * that dropped the org join would return 12x the rows and fail the equivalence
- * cases outright rather than silently.
- */
 const DECOY_ORG_IDS: readonly string[] = Array.from({ length: 11 }, () =>
   randomUUID()
 );
@@ -71,56 +31,26 @@ const COMPUTE_TARGET_IDS: readonly string[] = ALL_ORG_IDS.map(() =>
   randomUUID()
 );
 
-/** Sessions per organization, and invocations per session's one generation. */
 const SESSIONS_PER_ORG = 12;
 const INVOCATIONS_PER_GENERATION = 250;
 
-/**
- * The subagent key under test, stored in the provider's raw case exactly as the
- * collector records it (`content-hash-identity.ts` documents `Explore` as the
- * real shape). The read requests it through the normalized slug, so the two
- * cases only meet through the folding contract.
- */
 const SUBAGENT_KIND = "subagent";
 const STORED_SUBAGENT_KEY = "Explore";
 const REQUESTED_SUBAGENT_KEY = "explore";
-/** One in this many seeded invocations carries STORED_SUBAGENT_KEY. */
 const SUBAGENT_KEY_EVERY = 25;
 const EXPECTED_MATCHES_PER_ORG =
   INVOCATIONS_PER_GENERATION / SUBAGENT_KEY_EVERY;
 
-/**
- * A folded value that is deliberately NOT `lower(component_key)`, planted so the
- * backfill's `IS NULL` guard has something it can actually be caught skipping.
- */
 const PRESERVED_SENTINEL = "sentinel-not-the-fold";
 
-/** The pre-index plan node this change exists to eliminate. */
 const SEQ_SCAN_RE = /Seq Scan on agent_component_invocations/;
 
-/**
- * An MCP key, stored verbatim. `_` is an ILIKE wildcard, so before this change
- * `component_key ILIKE 'mcp__closedloop__search'` also matched the decoy below
- * — a different component folded into this one's invocation page.
- */
 const MCP_KIND = "mcp";
 const MCP_KEY = "mcp__closedloop__search";
 const MCP_ILIKE_DECOY_KEY = "mcpXXclosedloopXXsearch";
 
-/**
- * Keys whose JS fold and Postgres fold DISAGREE (measured on `en_US.utf8`):
- * `İ` U+0130 folds to `i` in Postgres and `i` + U+0307 in JS, and a word-final
- * `Σ` folds to `σ` in Postgres and `ς` in JS. The requested key is already
- * JS-folded upstream by `normalizeComponentKey`, so the ILIKE predicate this
- * change replaces missed these too — the case below is what proves that, and
- * therefore that the equality is not a regression on them.
- */
 const FOLD_DIVERGENT_KEYS: readonly string[] = ["İstanbul", "ΣΟΦΟΣ"];
 
-/**
- * The folding contract's cases. Each is stored verbatim and must come back
- * folded to exactly what `normalizeAgentComponentInvocationKey` produces.
- */
 const FOLDING_CASES: readonly string[] = [
   "Explore",
   "BASH",
@@ -151,10 +81,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       if (!ctx) {
         return;
       }
-      // `setupEphemeralDb` opens a PrismaClient and a pg.Pool against the
-      // SHARED database, so a failing DELETE must not leak either for the rest
-      // of the run. `settleAll` runs every step and surfaces all failures
-      // instead of replacing the cause with the teardown's error.
       await settleAll(
         [
           () =>
@@ -192,10 +118,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
 
       expect(rows).toHaveLength(1);
       const definition = rows[0].definition;
-      // BEFORE, so the folded value lands in the same tuple. Listing the two
-      // key columns keeps the `relinkActiveForComputeTarget` repair — which
-      // names neither — off the trigger's cost, while still catching a
-      // statement that writes the DERIVED column directly.
       expect(definition).toContain(
         "BEFORE INSERT OR UPDATE OF component_key, component_key_normalized"
       );
@@ -211,21 +133,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
 
       expect(rows).toHaveLength(1);
       const def = rows[0].indexdef;
-      // Column order is load-bearing: component_kind is the arm's
-      // always-present equality and must lead.
       expect(def).toContain("(component_kind, component_key_normalized)");
-      // Partial on the arm's own predicate; dropping it indexes rows this arm
-      // can never return.
       expect(def).toContain("WHERE (agent_component_id IS NULL)");
       expect(def).not.toContain("UNIQUE");
     });
 
     it("folds every stored key to exactly what the read side computes", async () => {
-      // The contract that keeps the SQL write half (`lower()`, in the trigger)
-      // and the TypeScript read half (`normalizeAgentComponentInvocationKey`)
-      // from drifting. A divergence here does not raise — it makes a
-      // component's invocations vanish from its detail page — so it is proved
-      // against a real database rather than reasoned about.
       const stored = await readStoredFolding(ctx);
 
       expect(stored).toEqual(
@@ -237,20 +150,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("was already missing the two keys whose JS and Postgres folds disagree", async () => {
-      // Not a defence of the gap — a proof of its provenance. If the OLD
-      // predicate had matched these, the equality would be a regression and
-      // this case would fail rather than quietly recording a known limitation.
       const matchedByIlike = await ilikeMatchesJsFold(ctx, FOLD_DIVERGENT_KEYS);
 
       expect(matchedByIlike).toEqual([false, false]);
     });
 
     it("re-folds when an UPDATE re-points component_key", async () => {
-      // The ISS-4923 skill-shadowed phantom re-point was a raw-SQL UPDATE of
-      // `component_key` until ISS-12781 wrote it at insert; any such UPDATE
-      // still must re-fold. Without `UPDATE OF component_key` on the trigger the derived
-      // column would keep the pre-repoint value and the row would answer to the
-      // wrong key forever.
       const { before, after } = await repointOneKey(ctx, "Repointed-Key");
 
       expect(before).toBe(normalizeAgentComponentInvocationKey("Original-Key"));
@@ -258,11 +163,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("re-folds when a writer sets component_key_normalized directly", async () => {
-      // Prisma exposes the derived column as writable (whitlockk), so "the trigger
-      // owns the projection" only holds if a statement that names it is folded
-      // too. A persisted bad or NULL value is silent: the equality read simply
-      // stops returning the row. Both corruptions are attempted here and both
-      // must come back as `lower(component_key)`.
       const { corrupted, nulled } = await corruptNormalizedKey(ctx);
 
       expect(corrupted).toBe(normalizeAgentComponentInvocationKey("Owned-Key"));
@@ -270,44 +170,22 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("backfills a row the trigger never saw, and only that row", async () => {
-      // Executes the data migration's own statement, read from its file, so
-      // this proves the shipped SQL rather than a copy of it. The row is
-      // inserted with the trigger disabled to reproduce a pre-migration row.
       const { beforeBackfill, backfilled, preserved } =
         await runBackfillOnLegacyRow(ctx);
 
-      // The fixture is only honest if the row really started unfolded — with
-      // the trigger left on, the backfill would have nothing to prove.
       expect(beforeBackfill).toBeNull();
       expect(backfilled).toBe(
         normalizeAgentComponentInvocationKey("Legacy-Key")
       );
-      // The `WHERE component_key_normalized IS NULL` guard, witnessed: deleting
-      // it turns the migration into a whole-table rewrite on every re-run, and
-      // this sentinel is what goes red when that happens.
       expect(preserved).toBe(PRESERVED_SENTINEL);
     });
 
     it("plans the fallback arm through the index instead of scanning every tenant's unattributed rows", async () => {
       const plan = await explainFallbackArm(ctx);
 
-      // Scoped to the node that reads THIS index, not to the invocation scan:
-      // the planner combines it with `idx_aci_generation_sequence` under a
-      // BitmapAnd here, so `Index Cond:` on the heap scan would be ambiguous
-      // between the two. Read locally rather than through
-      // `requireIndexPredicate`, which selects by RELATION (` on <table>`) and
-      // so would throw on an equally-good `Index Scan using <index> on <table>`
-      // plan — a false red on a correct plan. Absent index, absent node, absent
-      // Index Cond all still throw.
       const indexCond = requireIndexCondForIndex(plan, INDEX_NAME);
-      // BOTH columns must reach the Index Cond. Before this change the arm's
-      // only sargable predicate was `agent_component_id IS NULL`, and the key
-      // match was a post-scan Filter.
       expect(indexCond).toContain("component_kind");
       expect(indexCond).toContain("component_key_normalized");
-      // The regression this replaces, stated directly: the pre-index plan was
-      // `Parallel Seq Scan on agent_component_invocations` discarding the whole
-      // table, so no sequential scan of it may survive.
       expect(requireScanNode(plan, INVOCATIONS_TABLE)).not.toMatch(SEQ_SCAN_RE);
     });
 
@@ -317,8 +195,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(withIndex).toHaveLength(
         SESSIONS_PER_ORG * EXPECTED_MATCHES_PER_ORG
       );
-      // Every row is the requested component, in its stored raw case — the
-      // folding is what bridges them, and it must not have widened the match.
       expect(
         withIndex.every((row) => row.component_key === STORED_SUBAGENT_KEY)
       ).toBe(true);
@@ -326,10 +202,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("stops matching the `_`-wildcard neighbours the ILIKE predicate folded in", async () => {
-      // Not a plan change: a deliberate narrowing. `_` is a single-character
-      // ILIKE wildcard, so the old predicate returned a DIFFERENT component's
-      // invocations on an MCP detail page. The exact key still matches in any
-      // case, so nothing correct is lost.
       const [oldPredicate, newPredicate] = await Promise.all([
         matchesForIlikePredicate(ctx, MCP_KEY),
         matchesForNormalizedPredicate(ctx, MCP_KEY),
@@ -342,12 +214,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
   }
 );
 
-/**
- * The fallback arm exactly as Prisma emits it for the orphan-only detail read
- * (`buildOrphanOnlyDetail` passes an EMPTY `inventoryIds`, so the `OR` collapses
- * to this one arm — detail-read-orphan.ts:145). Captured from the driver rather
- * than paraphrased, so the plan being measured is the plan production gets.
- */
 const FALLBACK_ARM_SQL = `SELECT "public"."agent_component_invocations"."id"::text AS id,
        "public"."agent_component_invocations"."component_key"
   FROM "public"."agent_component_invocations"
@@ -365,10 +231,8 @@ const FALLBACK_ARM_SQL = `SELECT "public"."agent_component_invocations"."id"::te
              AND "public"."agent_component_invocations"."component_kind" = $2
              AND "public"."agent_component_invocations"."component_key_normalized" = $3))`;
 
-/** The same arm ordered, so the with/without-index comparison is a deep equality. */
 const FALLBACK_ARM_SQL_ORDERED = `${FALLBACK_ARM_SQL} ORDER BY id`;
 
-/** The old and new key predicates, isolated from the join for the narrowing case. */
 const KEY_PREDICATE_SQL = `SELECT DISTINCT component_key
   FROM agent_component_invocations
  WHERE agent_component_id IS NULL AND component_kind = $1`;
@@ -405,10 +269,6 @@ async function seedOrgInvocations(
   orgId: string,
   computeTargetId: string
 ): Promise<void> {
-  // One statement per organization rather than per row: the planner's scan
-  // choice depends on the table's absolute size, so the fixture has to be big
-  // enough to be worth an index at all, and a per-row insert loop would make
-  // that prohibitively slow.
   await ctx.prisma.$executeRawUnsafe(
     `WITH sessions AS (
        INSERT INTO artifacts (id, organization_id, "type", name, status, created_at, updated_at)
@@ -558,16 +418,10 @@ async function runBackfillOnLegacyRow(ctx: EphemeralDbContext): Promise<{
 
   return await withRollback(ctx, async (tx) => {
     const anchor = await oneSeededRow(tx);
-    // Reproduce a row written before the trigger existed.
     await tx.$executeRawUnsafe(
       `ALTER TABLE agent_component_invocations DISABLE TRIGGER ${TRIGGER_NAME}`
     );
     const legacy = await insertProbeRow(tx, anchor, "legacy", "Legacy-Key");
-    // A second row already carrying a value, and one that is deliberately NOT
-    // `lower(component_key)`. `lower()` is idempotent, so a row already folded
-    // correctly would read the same whether the `IS NULL` guard ran or not —
-    // it cannot witness the guard. This row can: the guard is the only thing
-    // standing between it and being rewritten.
     await insertProbeRow(tx, anchor, "preserved", "Preserved-Key");
     await tx.$executeRawUnsafe(
       `UPDATE agent_component_invocations SET component_key_normalized = $2
@@ -606,7 +460,6 @@ async function runBackfillOnLegacyRow(ctx: EphemeralDbContext): Promise<{
   });
 }
 
-/** The one probe row's folded value, or an error naming the row that is absent. */
 function requireProbe(
   rows: readonly {
     external_invocation_id: string;
@@ -625,17 +478,6 @@ function requireProbe(
   return row.component_key_normalized;
 }
 
-/**
- * The `Index Cond:` on the one plan node that reads `indexName`.
- *
- * PostgreSQL spells that node two ways depending on the access path it picks —
- * `Bitmap Index Scan on <index>` and `Index Scan using <index> on <table>` —
- * and both are correct outcomes for this query, so the node is selected by the
- * index name appearing in its header rather than by node kind. Fails closed on
- * absent, ambiguous, and Index-Cond-less, for the same reason the shared
- * `explain-plan` readers do: this is an existence claim about a pushed-down
- * predicate, and an unevaluated one must not read as satisfied.
- */
 function requireIndexCondForIndex(plan: string, indexName: string): string {
   const lines = plan.split("\n");
   const headers = lines
@@ -664,10 +506,6 @@ function requireIndexCondForIndex(plan: string, indexName: string): string {
   return conds[0];
 }
 
-/**
- * Whether `<stored key> ILIKE <JS fold of that key>` — the predicate this change
- * replaces, driven with the value the read actually passed it — matched at all.
- */
 async function ilikeMatchesJsFold(
   ctx: EphemeralDbContext,
   keys: readonly string[]
@@ -694,12 +532,6 @@ async function explainFallbackArm(ctx: EphemeralDbContext): Promise<string> {
   );
 }
 
-/**
- * Run the fallback arm twice inside one transaction — once as the migrated
- * database plans it, then again with the index dropped — and roll back so the
- * index survives. `DROP INDEX` is transactional in PostgreSQL, which is what
- * makes a true before/after comparison possible inside a test.
- */
 async function compareWithAndWithoutIndex(
   ctx: EphemeralDbContext
 ): Promise<IndexComparison> {
@@ -713,7 +545,6 @@ async function compareWithAndWithoutIndex(
       FALLBACK_ARM_SQL_ORDERED,
       ...args
     );
-    // Errors here if the migration never built the index, which is the point.
     await tx.$executeRawUnsafe(`DROP INDEX "${INDEX_NAME}"`);
     const withoutIndex = await tx.$queryRawUnsafe<InvocationRow[]>(
       FALLBACK_ARM_SQL_ORDERED,
@@ -753,7 +584,6 @@ type SeededAnchor = {
   component_key_normalized: string;
 };
 
-/** One seeded invocation, used as the FK anchor for the probe rows. */
 async function oneSeededRow(tx: TransactionalClient): Promise<SeededAnchor> {
   const rows = await tx.$queryRawUnsafe<SeededAnchor[]>(
     `SELECT generation_id::text AS generation_id, part_id::text AS part_id,
@@ -797,10 +627,6 @@ async function insertProbeRow(
   return rows[0];
 }
 
-/**
- * Run `body` in a transaction that is always rolled back, so probe rows and
- * schema pokes (a dropped index, a disabled trigger) never outlive the case.
- */
 async function withRollback<T>(
   ctx: EphemeralDbContext,
   body: (tx: TransactionalClient) => Promise<T>
@@ -815,9 +641,6 @@ async function withRollback<T>(
       { timeout: 60_000 }
     );
   } catch (error) {
-    // Anything other than our own sentinel is a real failure — most usefully
-    // the `DROP INDEX` or the trigger poke erroring because the migration never
-    // created the object.
     if (!(error instanceof RollbackSignal)) {
       throw error;
     }
@@ -830,7 +653,6 @@ async function withRollback<T>(
   return (result as { value: T }).value;
 }
 
-/** Sentinel used to roll back the probe transactions. */
 class RollbackSignal extends Error {
   constructor() {
     super("iss6757: intentional rollback");

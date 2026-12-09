@@ -1,11 +1,3 @@
-/**
- * Branch coverage for the comment-level conflict and scope-validation paths:
- * `createOrUpdateProjectedComment`'s failed create, `resolveProjectedParentCommentId`'s
- * same-thread-vs-cross-thread resolution, `findScopedThreadIdForRemoteComments`'s
- * ambiguity guard, and the two externalId scope-collision preflights
- * (`assertCommentExternalIdsAreScoped`, `assertScopedGitHubCommentExternalIdAvailable`).
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
   upsertGitHubIssueCommentThread,
@@ -35,10 +27,6 @@ describe("resolveProjectedParentCommentId thread-identity branching", () => {
   it("reuses the reply's already-resolved parentCommentId without a DB lookup when the recovery thread matches", async () => {
     const tx = makeTx({
       commentFindManyResults: [[], []],
-      // 1st gitHubCommentProjection.findFirst: the root's own
-      // existingScopedComment check (not found -> plain create).
-      // 2nd: the reply's existingScopedComment check -> found, same thread
-      // as the fresh thread the reply is being upserted into.
       projectionFindFirstResults: [
         null,
         { commentId: "existing-reply", threadId: "new-thread" },
@@ -60,9 +48,6 @@ describe("resolveProjectedParentCommentId thread-identity branching", () => {
     });
 
     const rootId = (await tx.comment.create.mock.results[0].value).id;
-    // Exactly two projection findFirst calls: the root's + the reply's own
-    // existingScopedComment checks. A third would mean the same-thread branch
-    // fell through to a DB lookup it should have skipped.
     expect(tx.gitHubCommentProjection.findFirst).toHaveBeenCalledTimes(2);
     expect(tx.comment.update).toHaveBeenCalledWith({
       where: { id: "existing-reply" },
@@ -78,13 +63,8 @@ describe("resolveProjectedParentCommentId thread-identity branching", () => {
     const tx = makeTx({
       commentFindManyResults: [[], []],
       projectionFindFirstResults: [
-        // Root's existingScopedComment check: not found.
         null,
-        // Reply's existingScopedComment check: found, but scoped to a
-        // DIFFERENT thread than the one it's currently being upserted into.
         { commentId: "existing-reply", threadId: "cross-thread" },
-        // The cross-thread parent lookup (`findCommentIdForRemoteId`) itself
-        // finds nothing in that other thread.
         null,
       ],
     });
@@ -174,9 +154,6 @@ describe("assertCommentExternalIdsAreScoped", () => {
               githubProjection: {
                 branchArtifactId: "branch-1",
                 pullRequestDetailId: "pr-1",
-                // Every other scope field matches; only threadKind doesn't --
-                // this is a REVIEW_THREAD upsert colliding with an existing
-                // ISSUE_COMMENT projection of the same remote id.
                 threadKind: "ISSUE_COMMENT",
                 deletedAt: null,
               },
@@ -273,9 +250,6 @@ function makeReviewInput() {
   };
 }
 
-/** See the sibling `github-projection-comment-linking.test.ts` for the same
- * shape of helper; this variant adds create rejection and per-call
- * `findFirst`/`findUnique` sequencing needed for the conflict paths. */
 function makeTx(options: {
   commentFindManyResults: unknown[][];
   projectionFindFirstResults?: (unknown | null)[];

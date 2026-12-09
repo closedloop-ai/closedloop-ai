@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Closedloop API",
-    "description": "REST API for the Closedloop human-governed, AI-centric software delivery platform. Use this API to manage projects, workstreams, documents, artifacts, and comment threads. Requests require a Bearer API key with the prefix `sk_live_` unless an operation declares its own `security`; an operation that names `sessionAuth` accepts a signed-in Closedloop session, either as an alternative to an API key or in place of one. Read each operation's own `security`.",
+    "description": "REST API for the Closedloop human-governed, AI-centric software delivery platform. Use this API to manage projects, documents, artifacts, and comment threads. Requests require a Bearer API key with the prefix `sk_live_` unless an operation declares its own `security`; an operation that names `sessionAuth` accepts a signed-in Closedloop session, either as an alternative to an API key or in place of one. Read each operation's own `security`.",
     "version": "1.0.0",
     "contact": {
       "name": "Closedloop Support",
@@ -232,7 +232,7 @@
       "post": {
         "operationId": "createDocument",
         "summary": "Create a document",
-        "description": "Requires an API key with `write` scope. Creates a new document. The `type` field determines what kind of artifact is created: **PRD** captures product requirements, **IMPLEMENTATION_PLAN** is a detailed plan typically produced from a PRD, **FEATURE** captures a feature specification, **TEMPLATE** is a reusable document template, and **DOC** is an evergreen document. The `type` field also accepts the **ISSUE** alias, which is treated as **FEATURE** (the product's \"Issue\" is a rename of Feature). Whether the document lives inside a project depends on its `type`: the project-bound subtypes (**PRD**, **IMPLEMENTATION_PLAN**, **FEATURE**, and its **ISSUE** alias) **require** a `projectId`, a **DOC** may omit or carry a `projectId`, and a **TEMPLATE** must **omit** it — supplying one for a **TEMPLATE** is rejected with a 400. Provide initial `content` as a string (Markdown or plain text). The document is versioned automatically — each subsequent update creates a new version while preserving history. To link the new document to a parent PRD (for example, creating a plan that was produced by a PRD), pass the parent's ID as `sourceId`; the platform will create a PRODUCES artifact link automatically.",
+        "description": "Requires an API key with `write` scope. Creates a new document. The `type` field determines what kind of artifact is created: **PRD** captures product requirements, **IMPLEMENTATION_PLAN** is a detailed plan typically produced from a PRD, **FEATURE** captures a feature specification, and **DOC** is an evergreen document. The `type` field also accepts the **ISSUE** alias, which is treated as **FEATURE** (the product's \"Issue\" is a rename of Feature). Whether the document lives inside a project depends on its `type`: the project-bound subtypes (**PRD**, **IMPLEMENTATION_PLAN**, **FEATURE**, and its **ISSUE** alias) **require** a `projectId`, and a **DOC** may omit or carry a `projectId`. Provide initial `content` as a string (Markdown or plain text). The document is versioned automatically — each subsequent update creates a new version while preserving history. To link the new document to a parent PRD (for example, creating a plan that was produced by a PRD), pass the parent's ID as `sourceId`; the platform will create a PRODUCES artifact link automatically.",
         "tags": ["Documents"],
         "requestBody": {
           "required": true,
@@ -246,14 +246,14 @@
                     "properties": {
                       "projectId": {
                         "type": "string",
-                        "description": "UUID or slug of the project this document belongs to. Conditionally required by `type`: **required** for the project-bound subtypes (**PRD**, **IMPLEMENTATION_PLAN**, **FEATURE**), optional for **DOC**, and must be **omitted** for **TEMPLATE** — supplying it for a **TEMPLATE** is rejected with a 400."
+                        "description": "UUID or slug of the project this document belongs to. Conditionally required by `type`: **required** for the project-bound subtypes (**PRD**, **IMPLEMENTATION_PLAN**, **FEATURE**), optional for **DOC**."
                       },
                       "sourceId": {
                         "type": "string",
                         "description": "Optional UUID or slug of an existing artifact that produced (generated) this document. Creates a PRODUCES artifact link automatically."
                       },
                       "type": {
-                        "$ref": "#/components/schemas/DocumentTypeInput"
+                        "$ref": "#/components/schemas/CreateDocumentType"
                       },
                       "title": {
                         "type": "string",
@@ -269,7 +269,7 @@
                         "description": "Initial document content (Markdown or plain text)."
                       },
                       "status": {
-                        "description": "Initial lifecycle status. The valid vocabulary depends on `type`: a FEATURE artifact uses the Features vocabulary (`IssueStatus`: TRIAGE, BACKLOG, TODO, ...), while every other type (PRD, IMPLEMENTATION_PLAN, TEMPLATE, DOC) uses the Documents vocabulary (`DocumentStatus`: DRAFT, IN_REVIEW, ...). A status outside the target type's vocabulary is rejected.",
+                        "description": "Initial lifecycle status. The valid vocabulary depends on `type`: a FEATURE artifact uses the Features vocabulary (`IssueStatus`: TRIAGE, BACKLOG, TODO, ...), while every other type (PRD, IMPLEMENTATION_PLAN, DOC) uses the Documents vocabulary (`DocumentStatus`: DRAFT, IN_REVIEW, ...). A status outside the target type's vocabulary is rejected.",
                         "anyOf": [
                           {
                             "$ref": "#/components/schemas/DocumentStatus"
@@ -394,22 +394,6 @@
                             "description": "Organization-level document type. A DOC may omit or carry a `projectId`."
                           }
                         }
-                      },
-                      {
-                        "title": "Organization-level document (TEMPLATE)",
-                        "description": "Create a document at the organization level. A TEMPLATE is org-scoped and must OMIT `projectId`; supplying one is rejected with a 400 (`projectId is not allowed for organization-level document types`).",
-                        "type": "object",
-                        "required": ["type", "title", "content"],
-                        "not": {
-                          "required": ["projectId"]
-                        },
-                        "properties": {
-                          "type": {
-                            "type": "string",
-                            "enum": ["TEMPLATE"],
-                            "description": "Organization-level document type. A TEMPLATE is created at the org level and must omit `projectId`."
-                          }
-                        }
                       }
                     ]
                   }
@@ -513,7 +497,7 @@
             }
           },
           "400": {
-            "description": "Invalid request body or referenced project/workstream not found.",
+            "description": "Invalid request body or referenced project not found.",
             "content": {
               "application/json": {
                 "schema": {
@@ -855,8 +839,8 @@
     "/documents/batch-update-priority/v2": {
       "post": {
         "operationId": "batchUpdateDocumentPriorityV2",
-        "summary": "Batch update document priorities with per-item results",
-        "description": "Accepts an API key with `write` scope, or a signed-in Closedloop session. The per-item sibling of the v1 batch priority write, which refuses the whole batch when any id is missing or any guarded row moved under it. This commits the eligible documents and reports the rest item by item. Returns 200 with one result per DISTINCT requested id, in the order the caller first named it, even when some items fail. Read each item's own `status` and `code`; treat an unrecognized `code` as a generic failure for that item.",
+        "summary": "Batch update document, session or branch priorities with per-item results",
+        "description": "Accepts an API key with `write` scope, or a signed-in Closedloop session. The per-item sibling of the v1 batch priority write, which refuses the whole batch when any id is missing or any guarded row moved under it. This commits the eligible artifacts and reports the rest item by item. Returns 200 with one result per DISTINCT requested id, in the order the caller first named it, even when some items fail. Read each item's own `status` and `code`; treat an unrecognized `code` as a generic failure for that item.",
         "tags": ["Documents"],
         "security": [{ "bearerAuth": [] }, { "sessionAuth": [] }],
         "requestBody": {
@@ -867,11 +851,17 @@
                 "description": "Exactly one of `documentIds` and `selection` names the batch. The two branches are modelled as `oneOf` rather than as optional siblings so a generated client cannot compile a body that sends both, or neither, which every route rejects.",
                 "oneOf": [
                   {
-                    "title": "By document id",
+                    "title": "By artifact id",
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["documentIds", "priority"],
                     "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": ["document", "session", "branch"],
+                        "default": "document",
+                        "description": "The kind of artifact `documentIds` names: `document`, `session` or `branch`."
+                      },
                       "documentIds": {
                         "type": "array",
                         "minItems": 1,
@@ -880,11 +870,11 @@
                           "type": "string",
                           "format": "uuid"
                         },
-                        "description": "Document artifact UUIDs. Duplicates are counted once, and the response carries one result per DISTINCT id."
+                        "description": "Artifact UUIDs of the kind `kind` names: documents unless `kind` is `session` or `branch`. Duplicates are counted once, and the response carries one result per DISTINCT id."
                       },
                       "expectedPriorityById": {
                         "type": "object",
-                        "description": "Optional stale-write guards keyed by document UUID. `null` asserts the artifact currently holds NO priority; an id absent from the map is unguarded. A guard that no longer matches fails THAT item with `stale_priority`, unless the item already holds `priority`. Every key must also appear in `documentIds`, and the map may hold at most 500 keys; either violation rejects the WHOLE body with 400 and writes nothing, so build the map from the ids you are sending rather than a cached superset. Only valid on the id branch: the precondition is keyed to ids the caller enumerated, so it cannot describe a set the caller never saw.",
+                        "description": "Optional stale-write guards keyed by artifact UUID. `null` asserts the artifact currently holds NO priority; an id absent from the map is unguarded. A guard that no longer matches fails THAT item with `stale_priority`, unless the item already holds `priority`. Every key must also appear in `documentIds`, and the map may hold at most 500 keys; either violation rejects the WHOLE body with 400 and writes nothing, so build the map from the ids you are sending rather than a cached superset. Only valid on the id branch: the precondition is keyed to ids the caller enumerated, so it cannot describe a set the caller never saw.",
                         "maxProperties": 500,
                         "propertyNames": {
                           "type": "string",
@@ -917,6 +907,12 @@
                     "additionalProperties": false,
                     "required": ["selection", "priority"],
                     "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": ["document"],
+                        "default": "document",
+                        "description": "A selection names documents only."
+                      },
                       "selection": {
                         "$ref": "#/components/schemas/BatchDocumentSelection"
                       },
@@ -2409,7 +2405,7 @@
       "get": {
         "operationId": "listProjects",
         "summary": "List projects",
-        "description": "Returns all projects belonging to the authenticated organization. Projects are the top-level containers for workstreams, documents, and repositories. By default, ARCHIVED projects are excluded. Use `status` to override — pass `status=ARCHIVED` to see archived projects, or `status=IN_PROGRESS,NOT_STARTED` (comma-delimited) to see multiple statuses. Use `excludeStatus` to exclude specific statuses. Optionally filter by `teamId` to see only projects associated with a particular team.",
+        "description": "Returns all projects belonging to the authenticated organization. Projects are the top-level containers for documents and repositories. By default, ARCHIVED projects are excluded. Use `status` to override — pass `status=ARCHIVED` to see archived projects, or `status=IN_PROGRESS,NOT_STARTED` (comma-delimited) to see multiple statuses. Use `excludeStatus` to exclude specific statuses. Optionally filter by `teamId` to see only projects associated with a particular team.",
         "tags": ["Projects"],
         "parameters": [
           {
@@ -2646,7 +2642,7 @@
       "get": {
         "operationId": "getProject",
         "summary": "Get a project",
-        "description": "Retrieves full details for a single project by UUID or slug. The response includes the project metadata, settings, and any associated teams. Use this to look up a project's current status, assignee, target date, and repository defaults before creating workstreams or documents.",
+        "description": "Retrieves full details for a single project by UUID or slug. The response includes the project metadata, settings, and any associated teams. Use this to look up a project's current status, assignee, target date, and repository defaults before creating documents.",
         "tags": ["Projects"],
         "parameters": [
           {
@@ -4166,6 +4162,92 @@
           },
           {
             "$ref": "#/components/parameters/AgentSessionSorts"
+          },
+          {
+            "name": "pageMode",
+            "in": "query",
+            "required": false,
+            "description": "`keyset` selects the keyset page contract: `data` is an `AgentSessionListPage`, `limit` is required, and the page continues from `cursor` instead of `offset`. With it, only `viewerScope`, `teamId`, `userId`, `projectId`, `componentSlug`, `completedAfter`, `listQuery`, `search`, `limit`, `cursor`, `view`, `groupBy`, `groupKey`, `secondaryGroupBy`, `secondaryGroupKey` and `includeAggregates` are accepted; filters and sorts travel in `listQuery`, and any other filter, sort or paging parameter returns 400. Omitted: the offset page, `AgentSessionListResponse`.",
+            "schema": {
+              "type": "string",
+              "enum": ["keyset"]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "`pageMode=keyset` only: the previous page's `nextCursor`, unchanged. Omitted for the first page. A cursor sent with a different `listQuery`, `search` or scope returns 400 with `code` `list_page_cursor_query_mismatch`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "description": "`pageMode=keyset` only: `groups` returns every group header of the filtered set instead of rows, as `{ groups, total, pageInfo }`; it requires `groupBy` and takes no `cursor`. Omitted or `rows`: a page of rows.",
+            "schema": {
+              "type": "string",
+              "enum": ["rows", "groups"]
+            }
+          },
+          {
+            "name": "groupBy",
+            "in": "query",
+            "required": false,
+            "description": "`pageMode=keyset` only: the field to group by, one of `status`, `user`, `harness`, `model` or `priority`. With `view=groups` the response lists its groups; a rows page with it requires `groupKey`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "groupKey",
+            "in": "query",
+            "required": false,
+            "description": "`pageMode=keyset` only: pages the rows of one `groupBy` group, the `key` its header carried; `__empty__` is the group with no value.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "secondaryGroupBy",
+            "in": "query",
+            "required": false,
+            "description": "`pageMode=keyset` only: a second grouping field nested under `groupBy`, from the same set. With `view=groups` each header carries its `subgroups`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "secondaryGroupKey",
+            "in": "query",
+            "required": false,
+            "description": "`pageMode=keyset` only: with `groupKey`, pages the rows of one nested group; `__empty__` is the group with no value.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "includeAggregates",
+            "in": "query",
+            "required": false,
+            "description": "`pageMode=keyset` group member pages only: `false` omits `total` and `facets` from the first page.",
+            "schema": {
+              "type": "string",
+              "enum": ["false"]
+            }
           }
         ],
         "responses": {
@@ -4182,7 +4264,17 @@
                       "enum": [true]
                     },
                     "data": {
-                      "$ref": "#/components/schemas/AgentSessionListResponse"
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/AgentSessionListResponse"
+                        },
+                        {
+                          "$ref": "#/components/schemas/AgentSessionListPage"
+                        },
+                        {
+                          "$ref": "#/components/schemas/AgentSessionListGroups"
+                        }
+                      ]
                     }
                   }
                 },
@@ -4482,7 +4574,7 @@
       "patch": {
         "operationId": "updateAgentSession",
         "summary": "Update an agent session",
-        "description": "Updates the name, lifecycle status, project, or owner of one session in the caller's organization. `projectId` and `ownerUserId` are tri-state — omit to leave alone, `null` to clear, a UUID to assign. A session in another organization returns `404` rather than `403`. Note that `status` is rewritten by the desktop sync's update arm on the next sync of the same run; `name` is not, because a rename is stored apart from the collector-derived name. Renaming additionally requires that the caller OWN the session or hold an admin role in the organization — any other member gets `403` — and must be sent on its own, since a body pairing `name` with `status`, `projectId`, or `ownerUserId` is rejected with `400` rather than half-applied. Requires the `write` scope.",
+        "description": "Updates the name, lifecycle status, or project of one session in the caller's organization. `projectId` is tri-state — omit to leave alone, `null` to clear, a UUID to assign. A session in another organization returns `404` rather than `403`. Note that `status` is rewritten by the desktop sync's update arm on the next sync of the same run; `name` is not, because a rename is stored apart from the collector-derived name. Renaming additionally requires that the caller OWN the session or hold an admin role in the organization — any other member gets `403` — and must be sent on its own, since a body pairing `name` with `status` or `projectId` is rejected with `400` rather than half-applied. Requires the `write` scope.",
         "tags": ["Agent Sessions"],
         "parameters": [
           {
@@ -4507,7 +4599,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "description": "The user-authored session name. Stored apart from the collector-derived name so a rename survives the next desktop sync, and bounded at 200 characters because the desktop sync payload carries the same field under that ceiling. Authorized to the session's owner or an organization admin, and must be sent WITHOUT `status`, `projectId`, or `ownerUserId`."
+                    "description": "The user-authored session name. Stored apart from the collector-derived name so a rename survives the next desktop sync, and bounded at 200 characters because the desktop sync payload carries the same field under that ceiling. Authorized to the session's owner or an organization admin, and must be sent WITHOUT `status` or `projectId`."
                   },
                   "status": {
                     "type": "string",
@@ -4520,17 +4612,11 @@
                     "nullable": true,
                     "description": "Tri-state: omit the key to leave the stored value alone, send `null` to clear the assignment, or send a UUID to assign it. The UUID is verified against the caller's organization before it is written."
                   },
-                  "ownerUserId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "nullable": true,
-                    "description": "Tri-state: omit the key to leave the stored value alone, send `null` to clear the assignment, or send a UUID to assign it. The UUID is verified against the caller's organization before it is written."
-                  },
                   "priority": {
                     "type": "string",
                     "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"],
                     "nullable": true,
-                    "description": "Tri-state: omit the key to leave the stored value alone, send `null` to clear the priority, or send a value to set it. Must be sent WITHOUT `name`, `status`, `projectId`, or `ownerUserId`."
+                    "description": "Tri-state: omit the key to leave the stored value alone, send `null` to clear the priority, or send a value to set it. Must be sent WITHOUT `name`, `status`, or `projectId`."
                   },
                   "expectedPriority": {
                     "type": "string",
@@ -4553,12 +4639,6 @@
                     "nullable": true,
                     "description": "Optional optimistic guard for `projectId`, and only valid alongside it. The write is refused with `409` and code `stale_project_id` unless the stored project still equals this value, where `null` asserts that the session is in no project. A `projectId` the session already holds is never refused, so a retried write succeeds. Omit the key for last-write-wins."
                   },
-                  "expectedOwnerUserId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "nullable": true,
-                    "description": "Optional optimistic guard for `ownerUserId`, and only valid alongside it. The write is refused with `409` and code `stale_owner_user_id` unless the stored owner still equals this value, where `null` asserts that the session has no owner. An `ownerUserId` the session already holds is never refused, so a retried write succeeds. Omit the key for last-write-wins."
-                  },
                   "surface": {
                     "type": "string",
                     "enum": ["detail", "inline_cell"],
@@ -4568,7 +4648,7 @@
               },
               "example": {
                 "status": "inactive",
-                "ownerUserId": "22222222-2222-4222-8222-222222222222"
+                "projectId": "22222222-2222-4222-8222-222222222222"
               }
             }
           }
@@ -4595,7 +4675,7 @@
             }
           },
           "400": {
-            "description": "Invalid request body, a `projectId` / `ownerUserId` outside the caller's organization, a body that pairs `name` or `priority` with one of the other fields, or an `expected*` guard sent without the field it guards. `unsupported_field`: the body names a session field this operation does not write, such as a collector-measured value or `tags`. `details.unsupportedFields` lists those keys and `details.writableFields` lists the body keys that write a session field; when a refused key is the read name of a writable field (`project`, `assignee`), `details.useFields` maps it to the body key to send (`projectId`, `ownerUserId`). Nothing was written. A key that is not a session field at all is stripped rather than refused, so a newer client's extra field does not fail the request.",
+            "description": "Invalid request body, a `projectId` outside the caller's organization, a body that pairs `name` or `priority` with one of the other fields, or an `expected*` guard sent without the field it guards. `unsupported_field`: the body names a session field this operation does not write, such as a collector-measured value or `tags`. `details.unsupportedFields` lists those keys and `details.writableFields` lists the body keys that write a session field; when a refused key is the read name of a writable field (`project`), `details.useFields` maps it to the body key to send (`projectId`). Nothing was written. A key that is not a session field at all is stripped rather than refused, so a newer client's extra field does not fail the request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4635,7 +4715,7 @@
             }
           },
           "409": {
-            "description": "A guard is stale: `stale_priority`, `stale_name`, `stale_status`, `stale_project_id`, or `stale_owner_user_id`, for the `expected*` field whose stored value equals neither the expected value nor the value being written. `details` lists each stale field. Nothing was written.",
+            "description": "A guard is stale: `stale_priority`, `stale_name`, `stale_status`, or `stale_project_id`, for the `expected*` field whose stored value equals neither the expected value nor the value being written. `details` lists each stale field. Nothing was written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4763,8 +4843,8 @@
     "/agent-sessions/bulk-assign": {
       "post": {
         "operationId": "bulkAssignAgentSessions",
-        "summary": "Bulk-assign a project or owner to agent sessions",
-        "description": "Assigns one field — `project` or `owner` — across a set of sessions. ALL-OR-NOTHING: every ID is authorized individually against the caller's organization and the written row count is compared against the requested ID count inside a transaction, so a set containing an ID that is absent or outside the organization is refused whole with `404` and nothing is written. `assignedCount` therefore always equals the number of distinct IDs sent and can never report a partial application. Requires the `write` scope.",
+        "summary": "Bulk-assign a project to agent sessions",
+        "description": "Assigns a project across a set of sessions. ALL-OR-NOTHING: every ID is authorized individually against the caller's organization and the written row count is compared against the requested ID count inside a transaction, so a set containing an ID that is absent or outside the organization is refused whole with `404` and nothing is written. `assignedCount` therefore always equals the number of distinct IDs sent and can never report a partial application. Requires the `write` scope.",
         "tags": ["Agent Sessions"],
         "requestBody": {
           "required": true,
@@ -4786,14 +4866,14 @@
                   },
                   "field": {
                     "type": "string",
-                    "enum": ["project", "owner"],
+                    "enum": ["project"],
                     "description": "Which assignment this call applies."
                   },
                   "value": {
                     "type": "string",
                     "format": "uuid",
                     "nullable": true,
-                    "description": "The project or user UUID to assign, verified against the caller's organization. `null` unassigns."
+                    "description": "The project UUID to assign, verified against the caller's organization. `null` unassigns."
                   }
                 }
               },
@@ -4827,7 +4907,7 @@
             }
           },
           "400": {
-            "description": "Invalid request body (empty set, over 500 IDs, malformed UUID), or a target project or owner outside the caller's organization.",
+            "description": "Invalid request body (empty set, over 500 IDs, malformed UUID), or a target project outside the caller's organization.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4872,7 +4952,7 @@
     "/agent-sessions/bulk-assign/v2": {
       "post": {
         "operationId": "bulkAssignAgentSessionsV2",
-        "summary": "Bulk-assign a project or owner to agent sessions with per-item results",
+        "summary": "Bulk-assign a project to agent sessions with per-item results",
         "description": "Accepts an API key with `write` scope, or a signed-in Closedloop session. Still ALL-OR-NOTHING, exactly like `POST /agent-sessions/bulk-assign`: a set containing an id that is absent or outside the caller's organization writes NOTHING. What changes is the reporting — instead of a bare 404, the response names the offending ids `artifacts_not_found` (404) and every other id `batch_refused` (424), so a client can say which id cost the batch. Returns 200 with one result per DISTINCT requested id, in the order the caller first named it, even when some items fail. Read each item's own `status` and `code`; treat an unrecognized `code` as a generic failure for that item.",
         "tags": ["Agent Sessions"],
         "security": [{ "bearerAuth": [] }, { "sessionAuth": [] }],
@@ -4896,11 +4976,11 @@
                   },
                   "field": {
                     "type": "string",
-                    "enum": ["project", "owner"],
-                    "description": "Which field to assign. `project` writes the session artifact; `owner` writes its session-detail row."
+                    "enum": ["project"],
+                    "description": "Which field to assign. `project` writes the session artifact."
                   },
                   "value": {
-                    "description": "The project or user id to assign, or `null` to clear the field. A target outside the caller's organization is rejected with 400.",
+                    "description": "The project id to assign, or `null` to clear the field. A target outside the caller's organization is rejected with 400.",
                     "anyOf": [
                       {
                         "type": "string",
@@ -4946,7 +5026,7 @@
             }
           },
           "400": {
-            "description": "Invalid request body (empty set, over 500 ids, malformed UUID), or a target project or owner outside the caller's organization.",
+            "description": "Invalid request body (empty set, over 500 ids, malformed UUID), or a target project outside the caller's organization.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5882,7 +5962,7 @@
         "in": "query",
         "required": false,
         "deprecated": true,
-        "description": "Accepted and then IGNORED. Retained only so already-installed clients that still serialize it are not rejected by validation; there is no server-side search predicate behind it. Sending it does not narrow the result set — do not present it as a filter.",
+        "description": "Without `pageMode=keyset`: accepted and then IGNORED. Retained only so already-installed clients that still serialize it are not rejected by validation; there is no server-side search predicate behind it. Sending it does not narrow the result set — do not present it as a filter. Under `pageMode=keyset` (`GET /agent-sessions` only) it narrows to sessions whose name, external session id, harness, repository or model contains it, case-insensitively; at most 200 characters.",
         "schema": {
           "type": "string"
         }
@@ -6041,6 +6121,10 @@
         "type": "string",
         "enum": ["PRD", "IMPLEMENTATION_PLAN", "TEMPLATE", "FEATURE", "DOC"],
         "description": "The type of document artifact. PRD = Product Requirements Document, IMPLEMENTATION_PLAN = implementation plan, TEMPLATE = reusable template, FEATURE = feature specification, DOC = evergreen document."
+      },
+      "CreateDocumentType": {
+        "type": "string",
+        "enum": ["PRD", "IMPLEMENTATION_PLAN", "FEATURE", "DOC", "ISSUE"]
       },
       "DocumentTypeInput": {
         "type": "string",
@@ -7437,6 +7521,151 @@
           }
         }
       },
+      "AgentSessionListPage": {
+        "type": "object",
+        "description": "One keyset page of agent sessions, returned under `pageMode=keyset`.",
+        "required": ["items", "hasMore", "pageInfo"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionListItem"
+            },
+            "description": "The page of agent sessions."
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "Whether another page follows this one."
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "The `cursor` that reads the next page. Present only when `hasMore` is true."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total number of sessions matching the filters. Present on the first page (no `cursor`) only."
+          },
+          "facets": {
+            "type": "object",
+            "description": "Facet counts keyed by field id, each excluding only its own selection. Present on the first page (no `cursor`) only.",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["availability", "options"],
+              "properties": {
+                "availability": {
+                  "type": "string",
+                  "enum": ["complete", "incomplete", "unavailable"],
+                  "description": "Whether the counts could be established; `unavailable` facets carry no options."
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["value", "count"],
+                    "properties": {
+                      "value": {
+                        "type": ["string", "null"],
+                        "description": "One facet value; `null` is \"no value\"."
+                      },
+                      "count": {
+                        "type": "integer",
+                        "description": "How many sessions hold the value."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "componentScope": {
+            "type": "string",
+            "description": "The `componentSlug` the read was scoped to. Omitted when no `componentSlug` was sent."
+          },
+          "pageInfo": {
+            "type": "object",
+            "required": ["capability", "limit", "now"],
+            "properties": {
+              "capability": {
+                "type": "string",
+                "enum": ["keyset_pagination_v1"],
+                "description": "The paging contract this response was served under."
+              },
+              "limit": {
+                "type": "integer",
+                "description": "The `limit` the server applied."
+              },
+              "now": {
+                "type": "string",
+                "format": "date-time",
+                "description": "The traversal instant: fixed on the first page and carried by the cursor."
+              }
+            }
+          }
+        }
+      },
+      "AgentSessionListGroups": {
+        "type": "object",
+        "description": "Every group header of the filtered set, returned under `pageMode=keyset` with `view=groups`.",
+        "required": ["groups", "total", "pageInfo"],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionListGroupHeader"
+            },
+            "description": "The group headers."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total number of sessions matching the filters."
+          },
+          "pageInfo": {
+            "type": "object",
+            "required": ["capability", "limit", "now"],
+            "properties": {
+              "capability": {
+                "type": "string",
+                "enum": ["keyset_pagination_v1"],
+                "description": "The paging contract this response was served under."
+              },
+              "limit": {
+                "type": "integer",
+                "description": "The `limit` the server applied."
+              },
+              "now": {
+                "type": "string",
+                "format": "date-time",
+                "description": "The traversal instant: fixed on the first page and carried by the cursor."
+              }
+            }
+          }
+        }
+      },
+      "AgentSessionListGroupHeader": {
+        "type": "object",
+        "description": "One group header: the grouped value and how many filtered sessions hold it.",
+        "required": ["key", "count"],
+        "properties": {
+          "key": {
+            "type": ["string", "null"],
+            "description": "The grouped value; `null` is \"no value\"."
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many sessions hold the value."
+          },
+          "label": {
+            "type": "string"
+          },
+          "subgroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionListGroupHeader"
+            },
+            "description": "Present only when the request named a `secondaryGroupBy`; `count` is the sum of these headers' counts."
+          }
+        }
+      },
       "AgentSessionListResponse": {
         "type": "object",
         "required": ["items", "total", "viewerScope"],
@@ -7595,6 +7824,24 @@
           "nextCursor": {
             "type": "string",
             "description": "Opaque continuation; replay it verbatim as the next request's `cursor`. Present only when the store holds an event past this page — ABSENCE is the only encoding of the last page."
+          },
+          "tokenEventCostBuckets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["tMs", "costUsd"],
+              "properties": {
+                "tMs": {
+                  "type": "number",
+                  "description": "Epoch milliseconds of the earliest token event in the sum."
+                },
+                "costUsd": {
+                  "type": "number",
+                  "description": "Estimated cost of the summed token events, in USD."
+                }
+              }
+            },
+            "description": "The session's token-event cost from the request cursor's event up to, but excluding, this page's last event (to the end of the stream on the last page), summed between consecutive trace-item timestamps. Together with the session detail's `tokenEventCostBuckets` and every other page's, it counts each token event exactly once."
           }
         }
       },
@@ -8334,7 +8581,7 @@
         "properties": {
           "field": {
             "type": "string",
-            "enum": ["project", "owner"]
+            "enum": ["project"]
           },
           "assignedCount": {
             "type": "integer",
@@ -8373,8 +8620,19 @@
           },
           "outcome": {
             "type": "string",
-            "enum": ["removed", "not_present"],
+            "enum": [
+              "removed",
+              "not_present",
+              "unchanged",
+              "added",
+              "already_present"
+            ],
             "description": "Optional operation-specific success detail. Batch tag removal returns `removed` when it deleted a membership and `not_present` when the artifact already lacked the tag."
+          },
+          "priorProjectId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The project ID removed by a Sessions bulk project clear. Present only when the clear removed a project."
           }
         }
       },
@@ -8395,7 +8653,7 @@
           },
           "code": {
             "type": "string",
-            "description": "Deliberately an OPEN vocabulary rather than an enum: this API's own response parser accepts a code it has never seen, so a newer server adding one does not invalidate an older client's whole response. Treat an unrecognized value as a generic item failure rather than an error, since the envelope already succeeded. The codes this build emits are `artifacts_not_found`, `invalid_status_for_subtype`, `stale_status`, `stale_priority`, `batch_refused` and `outcome_unknown`."
+            "description": "Deliberately an OPEN vocabulary rather than an enum: this API's own response parser accepts a code it has never seen, so a newer server adding one does not invalidate an older client's whole response. Treat an unrecognized value as a generic item failure rather than an error, since the envelope already succeeded. The codes this build emits are `github_status_mapping_unavailable`, `artifacts_not_found`, `invalid_status_for_subtype`, `stale_status`, `stale_priority`, `batch_refused` and `outcome_unknown`."
           },
           "message": {
             "type": "string",

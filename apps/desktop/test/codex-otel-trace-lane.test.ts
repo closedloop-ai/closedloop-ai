@@ -1,21 +1,10 @@
-/**
- * ISS-10719 — the Codex trace-span persist lane, end to end through the WIRED
- * receiver.
- *
- * Before this lane a Codex export was received, logged, and thrown away, so
- * every Codex tool call stayed a point event and every bar drawn for one was an
- * inferred upper bound forever. Persisting the spans is the half this lane
- * lands; the extent resolution that reads them back ships with the renderer
- * that consumes it.
- */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { OtlpExportKind } from "@repo/shared-platform/otlp/proto-descriptor";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
-import { OtlpExportKind } from "../src/main/otlp/proto-descriptor.js";
 import { OtlpHttpReceiver } from "../src/main/telemetry/otlp-http-receiver.js";
 import { createOtlpExportCallbacks } from "../src/main/telemetry/otlp-receiver-wiring.js";
 import {
@@ -104,16 +93,12 @@ async function startWiredCodexReceiver(
   const dropWaiters: (() => void)[] = [];
   const receiver = new OtlpHttpReceiver({
     port: 0,
-    log: () => {
-      // Diagnostics are not the contract under test.
-    },
+    log: () => {},
     onBindError: (reason) => {
       throw new Error(`OTLP receiver failed to bind: ${reason}`);
     },
     ...createOtlpExportCallbacks({
-      log: () => {
-        // Diagnostics are not the contract under test.
-      },
+      log: () => {},
       isClaudeCaptureEnabled: () => true,
       persistClaudeSignals: () => Promise.resolve({ accepted: 0, rejected: 0 }),
       recordSignalDrop: async (input) => {
@@ -193,8 +178,6 @@ test("ISS-10719: a Codex trace export reaches codex_trace_span", async () => {
     assert.equal(rows[0]?.span_id, SPAN_ID);
     assert.equal(rows[0]?.session_id, SESSION_ID);
     assert.equal(rows[0]?.tool_name, TOOL_NAME);
-    // The extent is the whole point: a start AND an end, which no Codex
-    // transcript records.
     assert.equal(Number(rows[0]?.duration_ms), SPAN_DURATION_MS);
   } finally {
     await cleanup();
@@ -206,8 +189,6 @@ test("ISS-10719: a re-sent export upserts on (trace_id, span_id) rather than dou
   try {
     const { receiver, port, persisted } = await startWiredCodexReceiver(db);
     try {
-      // An OTLP exporter re-sends a batch it did not see ACKed, so the same
-      // span arrives twice in normal operation.
       for (const _ of [0, 1]) {
         const response = await postOtlp(port, "/v1/traces", codexSpanPayload());
         assert.equal(response.status, 200);
@@ -240,8 +221,6 @@ test("ISS-10719: a span with no resolvable session is refused, not given one", a
       await receiver.stop();
     }
 
-    // `session_id` FKs to `sessions.id`; a row written under an invented one
-    // would attach a real measurement to the wrong session.
     assert.deepEqual(await readSpans(db), []);
   } finally {
     await cleanup();
@@ -256,10 +235,6 @@ test("ISS-10722: a Codex write-boundary failure is COUNTED, not swallowed", asyn
       { failPersist: true }
     );
     try {
-      // The Codex writer commits the whole batch in one transaction, and the
-      // export was ACKed long ago, so a failure here is permanent loss the
-      // exporter will never re-send. Reaching only a log line would let the
-      // completeness counter report the machine as clean while spans vanished.
       const response = await postOtlp(port, "/v1/traces", codexSpanPayload());
       assert.equal(response.status, 200);
       await dropsRecorded(1);

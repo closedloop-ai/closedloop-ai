@@ -68,8 +68,6 @@ describe("AppTelemetrySchema", () => {
       });
     }
 
-    // Absent is legal: a version-skewed desktop that predates the outcome ships
-    // the pass record without it, and that must still validate.
     expect(
       AppTelemetrySchema.parse({
         [TelemetryAttribute.ImportEvent]: ImportHealthEvent.Pass,
@@ -101,8 +99,6 @@ describe("AppTelemetrySchema", () => {
       });
     }
 
-    // Absent is legal: a desktop that predates these counters ships neither, and
-    // its pass and group records must still validate.
     expect(AppTelemetrySchema.parse({})).toEqual({});
 
     for (const invalid of ["threw", "", "SOURCE_PARSE_THREW", 0, null]) {
@@ -113,8 +109,6 @@ describe("AppTelemetrySchema", () => {
         String(invalid)
       ).toBe(false);
     }
-    // The count is a nonnegative integer, so a negative or fractional tally
-    // cannot ship and be read as a real number of failures.
     for (const invalid of [-1, 1.5, "2", null]) {
       expect(
         AppTelemetrySchema.safeParse({
@@ -126,10 +120,6 @@ describe("AppTelemetrySchema", () => {
   });
 
   it("pins the import.event value set exactly (ISS-8600)", () => {
-    // An EXACT set, not a superset check: `import.event` is the discriminator
-    // every import-health consumer switches on, so a value added without a
-    // producer (or removed while one still emits it) has to fail here rather
-    // than reach a Datadog query that silently matches nothing.
     expect([...Object.values(ImportHealthEvent)].sort()).toEqual([
       "group_failed",
       "harness_not_advancing",
@@ -143,9 +133,6 @@ describe("AppTelemetrySchema", () => {
   });
 
   it("accepts an explicit zero on the quarantine gauge (ISS-6336)", () => {
-    // Zero is the value the gauge exists to carry: it is what separates "no
-    // poison transcripts" from "this install stopped reporting". A schema that
-    // rejected or stripped it would put that ambiguity straight back.
     expect(
       AppTelemetrySchema.parse({
         [TelemetryAttribute.ImportSourcesQuarantinedParse]: 0,
@@ -177,7 +164,6 @@ describe("AppTelemetrySchema", () => {
         "0190f6a1-5b2c-7d3e-8f40-6a7b8c9d0e1f",
     });
 
-    // Absent in single-player: a payload without the org key parses unchanged.
     expect(
       AppTelemetrySchema.parse({
         [TelemetryAttribute.AppOperatingMode]: "single_player",
@@ -187,10 +173,10 @@ describe("AppTelemetrySchema", () => {
     });
 
     for (const invalid of [
-      "", // empty
-      "a".repeat(TelemetryTextMaxLength.AppOrganizationId + 1), // too long
-      "org\nid", // control character
-      123, // wrong primitive
+      "",
+      "a".repeat(TelemetryTextMaxLength.AppOrganizationId + 1),
+      "org\nid",
+      123,
     ]) {
       expect(
         AppTelemetrySchema.safeParse({
@@ -280,17 +266,12 @@ describe("AppTelemetrySchema auth attributes (ISS-6334)", () => {
   });
 
   it("carries both auth keys in the strict shape", () => {
-    // The `.strict()` boundary only rejects an unknown key if the known ones are
-    // actually declared here — a rename would otherwise make the whole payload
-    // unparseable at runtime with nothing failing at build time.
     const shapeKeys = Object.keys(AppTelemetrySchema.shape);
     expect(shapeKeys).toContain(TelemetryAttribute.AuthOutcome);
     expect(shapeKeys).toContain(TelemetryAttribute.AuthReason);
   });
 
   it("refuses free text, a raw error, and any adjacent auth attribute", () => {
-    // The pipe these ride is unauthenticated, so the closed set is the security
-    // control: anything that is not an enum member must be rejected outright.
     for (const payload of [
       { [TelemetryAttribute.AuthReason]: "Error: ECONNREFUSED 10.0.0.1:443" },
       { [TelemetryAttribute.AuthReason]: "pairing_rejected" },
@@ -310,11 +291,6 @@ describe("AppTelemetrySchema auth attributes (ISS-6334)", () => {
   });
 });
 
-/**
- * ISS-7249. The point of these attributes is that five no-data states stay five
- * things, so the tests are about DISTINCTNESS and about what cannot travel, not
- * about round-tripping a happy payload.
- */
 describe("AppTelemetrySchema dead-end treatment attributes", () => {
   it("keeps the five no-data states five distinct accepted values", () => {
     const parsed = Object.values(DeadEndState).map(
@@ -324,10 +300,6 @@ describe("AppTelemetrySchema dead-end treatment attributes", () => {
         ]
     );
 
-    // Five inputs must survive as five different outputs. A schema that folded
-    // any two of them — `loading` onto `unknown`, `true_zero` onto
-    // `not_applicable` — would shrink this set and fail here, which is the
-    // whole distinction ISS-7249 exists to protect.
     expect(new Set(parsed).size).toBe(5);
     expect(parsed).toEqual([
       "loading",
@@ -347,8 +319,6 @@ describe("AppTelemetrySchema dead-end treatment attributes", () => {
     );
 
     expect(new Set(parsed).size).toBe(Object.values(DeadEndReason).length);
-    // The five the ticket names explicitly, plus the two this producer can
-    // genuinely establish on its own surfaces.
     expect(parsed).toEqual(
       expect.arrayContaining([
         "not_yet_synced",
@@ -385,10 +355,6 @@ describe("AppTelemetrySchema dead-end treatment attributes", () => {
   });
 
   it("refuses free text, identifiers, and paths on every dead-end attribute", () => {
-    // The record is a privacy boundary by CONSTRUCTION: there is no arm of any
-    // of these enums that a session id, a session name, a transcript excerpt, or
-    // a home-directory path could be routed through. Each of these is a value a
-    // careless producer might reach for.
     const smuggled = [
       "ses_01H8XABCDEF",
       "Refactor the billing service",
@@ -453,9 +419,6 @@ describe("AppTelemetrySchema routine/audit attributes (ISS-6313)", () => {
       [TelemetryAttribute.AuditDecision]: AuditDecision.AutoApproved,
     };
 
-    // deepEqual rather than toMatchObject: a schema that silently DROPPED one of
-    // these keys would satisfy a subset match, and a dropped attribute is the
-    // exact failure this group must not have.
     expect(AppTelemetrySchema.parse(record)).toEqual(record);
   });
 
@@ -484,20 +447,6 @@ describe("AppTelemetrySchema routine/audit attributes (ISS-6313)", () => {
   });
 
   it("carries the version-skew safe defaults as real members, not omissions", () => {
-    // A producer on a newer vocabulary must have somewhere to land. If these
-    // stop being accepted values, an unlearned trigger or decision does not
-    // degrade to a dropped ATTRIBUTE — `AppTelemetrySchema` is `.strict()`, so
-    // the parse fails and the WHOLE record is dropped, and re-dropped on every
-    // retry. `audit.decision` shipped without a landing spot and is the
-    // costliest of the set, because the record it loses is a governance record.
-    //
-    // The wire values are spelled as LITERALS, not `Enum.Unknown`, and that is
-    // load-bearing: deleting a member makes `Enum.Unknown` evaluate to
-    // `undefined`, an `.optional()` field accepts `undefined`, and a
-    // reference-built payload therefore stays green through the exact
-    // regression this case exists to catch. Verified — the reference version of
-    // this test passed with `AuditDecision.Unknown` deleted. Same reasoning as
-    // the string literals pinned in `collector-allowlist.test.ts`.
     const skewed = {
       [TelemetryAttribute.RoutineTrigger]: "unknown",
       [TelemetryAttribute.RoutineOutcome]: "unknown",
@@ -510,9 +459,6 @@ describe("AppTelemetrySchema routine/audit attributes (ISS-6313)", () => {
   });
 
   it("publishes the safe default on every non-discriminator routine/audit enum", () => {
-    // The companion to the case above: that one proves the SCHEMA accepts the
-    // value, this proves the exported const still PUBLISHES it, so a producer
-    // reaching for `AuditDecision.Unknown` finds something to reach for.
     const nonDiscriminators = [
       ["RoutineTrigger", RoutineTrigger],
       ["RoutineOutcome", RoutineOutcome],
@@ -525,8 +471,6 @@ describe("AppTelemetrySchema routine/audit attributes (ISS-6313)", () => {
       expect(Object.values(members), name).toContain("unknown");
     }
 
-    // Discriminators deliberately have none: a record that cannot say which
-    // record it is has nothing to contribute, so there is no record to save.
     expect(Object.values(RoutineEvent)).not.toContain("unknown");
     expect(Object.values(AuditEvent)).not.toContain("unknown");
   });
@@ -559,8 +503,6 @@ describe("AppTelemetrySchema routine/audit attributes (ISS-6313)", () => {
       }
     }
 
-    // Positive sibling: the same call shape accepts the legitimate value, so the
-    // rejections above are the enum working and not a typo in the attribute key.
     for (const attribute of closedFields) {
       expect(
         AppTelemetrySchema.safeParse({
@@ -647,9 +589,6 @@ describe("AppTelemetrySchema agent-monitor runtime status (ISS-9082)", () => {
       [TelemetryAttribute.AppAgentMonitorRuntimeStatus]: "degraded",
     });
     expect(parsed.success).toBe(false);
-    // The point of the compile-time coupling on the producer side: a member the
-    // contract has not learned does not drop this ATTRIBUTE, it drops the
-    // liveness record that was the only reason to add it.
     expect(parsed.data).toBeUndefined();
   });
 

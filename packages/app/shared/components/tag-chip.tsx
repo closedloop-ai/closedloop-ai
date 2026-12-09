@@ -9,8 +9,6 @@ import {
 import { cn } from "@repo/design-system/lib/utils";
 import { XIcon } from "lucide-react";
 
-// Re-exported so callers can consume the visual seam and its canonical colour
-// type from one shared module.
 export type { TagColor } from "@repo/api/src/types/tag";
 
 const TAG_COLOR_STYLES: Record<TagColor, { bg: string; text: string }> = {
@@ -50,17 +48,6 @@ const TAG_COLOR_STYLES: Record<TagColor, { bg: string; text: string }> = {
   pink: { bg: "bg-pink-500/15", text: "text-pink-700 dark:text-pink-400" },
 };
 
-/**
- * The ONE expression that turns a {@link TagColor} into chip colour classes
- * (ISS-6385). `TagChip` renders it, and a surface that must colour its own
- * element — a measured-fit chip list, a swatch beside a label — imports it
- * rather than growing a second palette beside {@link TAG_COLOR_STYLES}. Three
- * incompatible tag-colour vocabularies is what this repo actually had.
- *
- * `border-current` is the class form of the `borderColor: currentColor` this
- * component used to set inline: the border tracks the text colour, so a caller
- * pairing this with a bordered chip gets the same edge `TagChip` draws.
- */
 export function tagChipClassName(color: TagColor): string {
   const style = TAG_COLOR_STYLES[color] ?? TAG_COLOR_STYLES.blue;
   return cn(style.bg, style.text, "border-current");
@@ -125,12 +112,6 @@ export function TagChip({
 type TagChipsProps = {
   tags: TagSummary[];
   maxVisible?: number;
-  /**
-   * Routes a chip press somewhere (Documents' tag search). Present so a surface
-   * with navigable chips still reads its run through THIS component and gets the
-   * cap and the overflow indicator with it, rather than rendering its own
-   * uncapped row of `TagChip`s beside the picker.
-   */
   onChipClick?: (tag: TagSummary) => void;
   onRemove?: (tagId: string) => void;
   size?: "sm" | "md";

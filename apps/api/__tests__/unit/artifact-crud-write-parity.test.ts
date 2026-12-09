@@ -1,29 +1,3 @@
-/**
- * ISS-6320 (batch 4 of the ISS-6317..6322 narrowing sweep) — parity for the
- * discarded artifact-CRUD writes in `app/documents`, `app/comments`, `app/tags`
- * and `app/projects`.
- *
- * Those writes throw their returned row away, so narrowing what Postgres
- * RETURNs is invisible to every existing assertion in the suite. What is NOT
- * invisible is swapping `update` for `updateMany` to get the same saving:
- * `update` throws `P2025` on a `where` that matches nothing, `updateMany`
- * reports `{ count: 0 }`. Each site below sits behind a caller that reads the
- * loud failure — a returned count that must reconcile with the rows it claims
- * to have written, or a `catch` that turns a Prisma code into a distinct
- * outcome — so the throw is load-bearing and every conversion in this batch is
- * `select`, never a batch form. The exception is the GitHub list cleanup's
- * projection write (ISS-11212): it must skip a row a webhook changed after the
- * list was read, so it is `updateManyAndReturn`, and the rows it returns are
- * the count.
- *
- * These tests run against `createFakeDelegate`, which models the row set and
- * reproduces those semantics, so a site rewritten to `updateMany` fails here
- * instead of silently under-writing in production. They are paired with
- * narrowing assertions that pin the RETURNING list to the model's real primary
- * key — `GitHubCommentProjection` is keyed on `commentId` and
- * `GitHubCommentThreadProjection` on `threadId`, not `id`.
- */
-
 import { GitHubCommentThreadKind } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -46,7 +20,8 @@ vi.mock("@repo/database", async (importOriginal) => {
 });
 
 const labelReconciliation = vi.hoisted(() => ({
-  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(),
+  // ISS-14759: a promise, as the real one returns, because `waitUntil` takes it.
+  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(() => Promise.resolve()),
   reconcileLinkedPullRequestLabelsForArtifacts: vi.fn(),
 }));
 
@@ -83,14 +58,6 @@ type SoftDeleteTx = {
   comment: FakeDelegate;
 };
 
-/**
- * `softDeleteAbsentGitHubComments` reads its targets with `findMany`, then
- * deletes the projections that still qualify in one write that returns them,
- * and updates each returned comment by primary key. `stalePresent: false`
- * removes the projection row the write will look for while leaving the
- * `findMany` result intact: the row a concurrent writer took between the read
- * and the write, which must not be reported as deleted.
- */
 function makeSoftDeleteTx(options: { stalePresent: boolean }): SoftDeleteTx {
   const projectionRow = {
     commentId: "comment-1",
@@ -98,8 +65,6 @@ function makeSoftDeleteTx(options: { stalePresent: boolean }): SoftDeleteTx {
     githubCommentId: "gh-stale-1",
     githubUpdatedAt: null,
     githubDeletedAt: null,
-    // The comment's local write time. The write's `comment` relation filter
-    // reads it; this double flattens a relation filter onto the row.
     updatedAt: new Date("2026-02-01T00:00:00.000Z"),
   };
 
@@ -107,9 +72,6 @@ function makeSoftDeleteTx(options: { stalePresent: boolean }): SoftDeleteTx {
     options.stalePresent ? [{ ...projectionRow }] : [],
     [["commentId"]]
   );
-  // Both reads are scoped by relation filters the fake does not model, so they
-  // are stubbed directly: the stale-comment read, then the live-comment probe
-  // over the touched threads. The WRITE path is what this suite covers.
   projection.findMany
     .mockResolvedValueOnce([
       {
@@ -256,9 +218,6 @@ describe("ISS-6320 parity: projectsService.clearRepositorySettingsForOrganizatio
     const db = makeProjectDb({ rowPresent: false });
     mockWithDbTx(db);
 
-    // `cleared++` runs unconditionally after the write, so `updateMany` here
-    // would resolve to `1` for a project whose `repositoryOverrides` is still
-    // in the database.
     await expect(
       projectsService.clearRepositorySettingsForOrganization(ORG_ID)
     ).rejects.toMatchObject({ code: PrismaWriteErrorCode.NotFound });
@@ -272,8 +231,6 @@ describe("ISS-6320 parity: projectsService.addFavorite", () => {
 
   it("favorites the project and returns only the favorite's id", async () => {
     const favoriteProject = createFakeDelegate([], [["userId", "projectId"]]);
-    // The org-scope guard reads `{ id, organizationId }`, so a row without the
-    // org short-circuits to `null` and the upsert under test never runs.
     const project = createFakeDelegate([
       { id: "project-1", organizationId: ORG_ID },
     ]);
@@ -300,8 +257,6 @@ describe("ISS-6320 parity: projectsService.addFavorite", () => {
       [{ id: "fav-1", userId: "user-1", projectId: "project-1" }],
       [["userId", "projectId"]]
     );
-    // The org-scope guard reads `{ id, organizationId }`, so a row without the
-    // org short-circuits to `null` and the upsert under test never runs.
     const project = createFakeDelegate([
       { id: "project-1", organizationId: ORG_ID },
     ]);
@@ -332,6 +287,7 @@ describe("ISS-6320 parity: tagService.applyTag", () => {
         { id: "artifact-1", organizationId: ORG_ID },
       ]),
       tagArtifact,
+      gitHubIssueMirror: createFakeDelegate([]),
     };
   }
 
@@ -365,9 +321,6 @@ describe("ISS-6320 parity: tagService.applyTag", () => {
     ]);
     mockWithDbAll(db);
 
-    // The already-tagged branch is reached ONLY through the `create` throwing
-    // P2002. `createMany` with `skipDuplicates` would resolve quietly and skip
-    // the reconciliation this catch block exists to run.
     await tagService.applyTag(
       "tag-1",
       TagEntityType.Artifact,

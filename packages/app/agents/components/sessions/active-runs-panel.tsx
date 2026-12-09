@@ -25,7 +25,6 @@ import {
   deriveActiveRuns,
 } from "../../lib/active-runs";
 
-/** How often the panel re-evaluates stall state and elapsed timers. */
 const TICK_INTERVAL_MS = 10_000;
 
 const PHASE_TONE: Record<ActiveRunPhaseKind, Tone> = {
@@ -38,29 +37,9 @@ export type ActiveRunsPanelProps = {
   items: AgentSessionListItem[];
   isLoading: boolean;
   getSessionHref: (item: ActiveRunView) => string;
-  /**
-   * FREEZES the panel: pins the clock to this instant AND stops the 10s tick, so
-   * elapsed timers and the stall classification hold still (ISS-5286). Named for
-   * the freeze rather than for the value, because the two are inseparable here
-   * and a caller reaching for "just give it a stable baseline" would otherwise
-   * silently kill the liveness that is this panel's entire job.
-   *
-   * For stories and tests. Omit in production — the panel then reads the real
-   * clock and ticks, which is how a stall surfaces without new data arriving.
-   */
   pinnedNowMs?: number;
 };
 
-/**
- * Live "what's running now" panel for the Sessions surface (emergent
- * Feature). Complements the retrospective Session History table and
- * Monitoring analytics by showing currently-running sessions with their current
- * phase (SPEC §7.2), live token burn (§4.1.6), and a stall indicator (§5.3.6).
- *
- * Presentation-only: callers pass the active (`status === "active"`) rows from
- * the session sync stream; the panel derives the view model on a ticking clock
- * so stalls surface and elapsed timers advance without new data.
- */
 export function ActiveRunsPanel({
   items,
   isLoading,
@@ -71,7 +50,6 @@ export function ActiveRunsPanel({
 
   useEffect(() => {
     if (pinnedNowMs !== undefined) {
-      // Pinned clock: starting the interval would overwrite it on the first tick.
       return;
     }
     const interval = setInterval(

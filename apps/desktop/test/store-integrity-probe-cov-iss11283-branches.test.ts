@@ -1,14 +1,3 @@
-/**
- * @file ISS-11283 branch coverage for
- * database/database-integrity/store-integrity-probe.ts paths the existing
- * suite (store-integrity-probe.test.ts) never exercises: firstRowValue's
- * non-object-row guard, classifyIndexPresence/runOnce's defensive
- * Array.isArray checks against a version-skewed reader payload, the WAL
- * probe's ternary false arm (no lastAnomalyReason), an optional check's read
- * rejecting with a non-Error value, runImportSafeChecks' own truncation arm,
- * the poll tick's own catch ternary (Error vs non-Error), start() called
- * twice, and stop() called without a prior start().
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -21,9 +10,6 @@ import { deferred } from "./deferred.js";
 
 const noopEmit = (_: StoreIntegrityDiagnostics): void => {};
 
-/** A scripted reader. This is a copy of the private helper in
- *  store-integrity-probe.test.ts (that suite does not export it), kept
- *  identical in shape and behavior. */
 function scriptedReader(script: {
   quickCheck?: unknown[];
   indexes?: { name: string }[];
@@ -37,8 +23,6 @@ function scriptedReader(script: {
   };
 }
 
-/** Waits for the Nth `onTickSettled` firing (1-indexed) so a test can prove a
- *  tick fully ran without a blind sleep. */
 function tickWaiter(count: number): {
   onTickSettled: () => void;
   ready: Promise<void>;
@@ -58,9 +42,6 @@ function tickWaiter(count: number): {
 
 describe("firstRowValue: non-object row", () => {
   it("classifies a raw non-object quick_check row as healthy (undefined -> null)", async () => {
-    // A version-skewed host can answer `quickRows` entries that are not row
-    // objects at all; the typed contract forbids this in-process, so the cast
-    // below represents exactly what crosses the untyped db-host proxy.
     const reader: StoreIntegrityReader = {
       runStoreIntegrityCheck: () =>
         Promise.resolve({
@@ -151,9 +132,7 @@ describe("runOptionalCheck: catch ternary over a rejected read", () => {
       label: "rejecting read",
       read: () => Promise.reject("read-boom-string"),
       schema: z.unknown(),
-      classify: () => {
-        // Never reached: the read rejects before classify runs.
-      },
+      classify: () => {},
     });
     const probe = createStoreIntegrityProbe(
       scriptedReader({ quickCheck: [{ quick_check: "ok" }] }),
@@ -267,8 +246,6 @@ describe("start()/stop() guard branches", () => {
     });
     probe.start();
     expect(vi.getTimerCount()).toBe(2);
-    // The `if (initialTimer || interval) return;` guard: a second start()
-    // must not arm another one-shot + interval pair.
     probe.start();
     expect(vi.getTimerCount()).toBe(2);
     probe.stop();
@@ -285,13 +262,6 @@ describe("start()/stop() guard branches", () => {
 
 describe("maybeUnref: timer shape guard", () => {
   it("does not call .unref() when the global setTimeout/setInterval return a plain number (browser-style handle)", () => {
-    // maybeUnref's `ReturnType<typeof setTimeout>` type is Node's Timeout
-    // object, which always carries `.unref`, so the only way to reach its
-    // `typeof timer !== "object"` arm through real behavior is a scheduler
-    // whose global setTimeout/setInterval return a bare numeric id (the
-    // browser-style contract some hosts still provide). Faking those two
-    // globals is the process boundary this test is allowed to fake; each
-    // stub records the calls `start()` made to it.
     const originalSetTimeout = globalThis.setTimeout;
     const originalSetInterval = globalThis.setInterval;
     const timeoutCalls: unknown[][] = [];
@@ -305,8 +275,6 @@ describe("maybeUnref: timer shape guard", () => {
       intervalCalls.push(args);
       return 1002;
     }) as typeof globalThis.setInterval;
-    // A number has no `.unref`; if maybeUnref's guard regressed to calling it
-    // unconditionally, accessing `.unref` on `1001`/`1002` would throw here.
     const originalNumberUnref = (Number.prototype as { unref?: unknown }).unref;
     (Number.prototype as { unref?: unknown }).unref = () => {
       unrefCalled = true;

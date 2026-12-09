@@ -6,16 +6,6 @@ import { errorCode } from "./error-code";
 
 export const PG_POOL_ERROR_EVENT = "doc_sync.pg_pool_error";
 
-// lc-debt: duplicates apps/realtime/src/signal/pg-connection.ts auth/TLS selection; extract a shared pg-connect package when a third service needs it
-/**
- * A local host gets no TLS; any other gets TLS that verifies the server
- * certificate against Node's default trust store, into which the image loads
- * the repo's RDS CA bundle through `NODE_EXTRA_CA_CERTS`
- * (apps/doc-sync/Dockerfile). No `ca` is passed, because one would replace
- * that store rather than add to it. With IAM auth the password is a function,
- * which pg calls on every connect, so each new connection presents a freshly
- * minted token.
- */
 export function poolConfig(config: DocSyncPgConfig): pg.PoolConfig {
   return {
     host: config.host,
@@ -35,11 +25,6 @@ export function createPool(config: DocSyncPgConfig): pg.Pool {
   return watchPoolErrors(new pg.Pool(poolConfig(config)));
 }
 
-/**
- * The health probe's pool: one connection, apart from the stores', and a
- * query timeout, on which pg discards the client, so a ping on a stalled
- * connection does not keep it.
- */
 export function createProbePool(config: DocSyncPgConfig): pg.Pool {
   return watchPoolErrors(
     new pg.Pool({
@@ -50,7 +35,6 @@ export function createProbePool(config: DocSyncPgConfig): pg.Pool {
   );
 }
 
-/** An idle client's error is emitted on the pool; unhandled, it would crash the process. */
 export function watchPoolErrors(pool: pg.Pool): pg.Pool {
   pool.on("error", (error) => {
     log.error("Doc sync Postgres pool error", {
@@ -67,8 +51,6 @@ function poolPassword(
   if (config.auth === DocSyncPgAuth.Password) {
     return config.password;
   }
-  // No `credentials`: the signer resolves the task role through the AWS
-  // SDK's default provider chain.
   const signer = new Signer({
     hostname: config.host,
     port: config.port,
@@ -78,7 +60,6 @@ function poolPassword(
   return () => signer.getAuthToken();
 }
 
-/** Hosts reached without TLS, as the database package's pools treat them. */
 const LOCAL_HOSTS: ReadonlySet<string> = new Set([
   "localhost",
   "127.0.0.1",

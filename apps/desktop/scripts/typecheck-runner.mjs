@@ -1,29 +1,5 @@
 // @ts-check
 
-/**
- * ISS-5375 — the mechanics of running the desktop `tsc` projects concurrently.
- *
- * This module is deliberately SEPARATE from the `run-typecheck-passes.mjs`
- * command that the `typecheck` npm script invokes, and it deliberately has no
- * top-level side effects. An earlier revision kept both in one file behind an
- * `import.meta.url === pathToFileURL(process.argv[1]).href` main-module guard so
- * that tests could import the seam without launching five compilers. That guard
- * is a FAIL-OPEN construct and was measured to be one: node realpaths the entry
- * module, so invoking the script through any symlinked path (`/tmp` ->
- * `/private/tmp` on macOS, a symlinked CI workspace, a pnpm store link) makes
- * `argv[1]` and `import.meta.url` disagree, the guard silently declines to run,
- * and the process exits **0** having typechecked nothing. A required gate that
- * reports success when its entry condition misfires is precisely the ISS-5142
- * failure this PR exists to make impossible, so there is no guard: the command
- * file always runs, and the importable code lives here where importing it is
- * inert by construction.
- *
- * Exit code is the aggregate: non-zero if ANY project failed, and non-zero if
- * the inventory is empty. Every project runs to completion even after one fails,
- * so a single broken pass does not hide the others' diagnostics behind it the
- * way the old `&&` chain did.
- */
-
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -33,19 +9,6 @@ const desktopDir = dirname(
   fileURLToPath(new URL("../package.json", import.meta.url))
 );
 
-// Resolve TypeScript's own entrypoint from this module rather than shelling out
-// to `npx tsc`. `npx` costs ~1.9s of bootstrap per invocation (once per
-// project), and when its cwd-relative lookup misses it will silently reach the
-// NETWORK and install the deprecated third-party `tsc` stub — an unacceptable
-// hermeticity hole in a required CI gate. `createRequire` either finds the workspace's
-// TypeScript or throws here, where the message is actionable.
-// Resolve the manifest, not `typescript/lib/tsc.js` directly: TypeScript 7's
-// `exports` map does not list that subpath, so a direct resolve throws
-// ERR_PACKAGE_PATH_NOT_EXPORTED even though the file is right there. Joining
-// from the (exported) package.json keeps the same hermetic, workspace-local
-// lookup and works on both 5.x and 7.x. `lib/tsc.js` is still a Node entry on
-// 7.x — a thin shim that execs the native compiler — so it stays spawnable
-// with `process.execPath` below.
 const require = createRequire(import.meta.url);
 const tscEntrypoint = join(
   dirname(require.resolve("typescript/package.json")),
@@ -124,8 +87,6 @@ function spawnTscProject(entry) {
       });
     });
     child.on("close", (code, signal) => {
-      // A signalled child reports `code === null`; treat it as a failure rather
-      // than letting `?? 0` turn a SIGKILLed (e.g. OOM-killed) pass into a pass.
       const exitCode = code === null ? 1 : code;
       flushProjectOutput(entry.name, captured);
       if (signal) {
@@ -155,11 +116,6 @@ function spawnTscProject(entry) {
  * @returns {Promise<{name: string, code: number, elapsedMs: number}[]>}
  */
 async function runAll(projects, concurrency, spawnProject) {
-  // Indexed rather than pushed, so the summary reports projects in inventory
-  // order regardless of which finished first. `fill(null)` matters: `new Array(n)`
-  // leaves HOLES, and `Array.prototype.filter` skips holes — an unfilled slot
-  // would count as neither pass nor fail, which is fail-OPEN. A null placeholder
-  // is visible to the aggregation below instead.
   /** @type {({name: string, code: number, elapsedMs: number} | null)[]} */
   const results = new Array(projects.length).fill(null);
   let cursor = 0;
@@ -177,8 +133,6 @@ async function runAll(projects, concurrency, spawnProject) {
   );
   return results.map((result, position) => {
     if (result === null) {
-      // Unreachable while every slot is awaited above; treated as a failure so
-      // that a future early-return in the worker loop cannot green the gate.
       return {
         name: projects[position].name,
         code: 1,
@@ -223,9 +177,6 @@ export async function runTypecheckPasses({
 }) {
   const startedAtMs = Date.now();
 
-  // Fail CLOSED on an empty inventory. Zero projects would otherwise spawn zero
-  // workers, collect zero failures and exit 0 — a green gate that checked
-  // nothing, which is the ISS-5142 failure mode with no code left to blame.
   if (projects.length === 0) {
     console.error(
       "[typecheck] TYPECHECK_PROJECTS is empty — refusing to report success without checking anything"

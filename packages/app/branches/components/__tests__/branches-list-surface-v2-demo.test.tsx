@@ -13,7 +13,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "../../../shared/lib/feature-flags";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import { BranchRowStatus, RENDER_UNATTRIBUTED } from "../../lib/branch-row";
 import {
@@ -31,7 +30,6 @@ import {
 const LINKED_SESSIONS_HEADER_PATTERN = /Linked sessions/;
 const PREVIEW_BRANCH_NAME_PATTERN = /agent\/preview-adapter-/;
 const PREVIEW_NOW = new Date("2026-07-29T00:00:00.000Z");
-const BRANCHES_ROLLOUT_FLAGS = [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY] as const;
 
 describe("BranchesListSurfaceV2Preview", () => {
   it("projects mock rows into the canonical Branch row contract", () => {
@@ -81,7 +79,7 @@ describe("BranchesListSurfaceV2Preview", () => {
     const onOpen = vi.fn();
 
     render(
-      <AppCoreStoryProviders enabledFlags={BRANCHES_ROLLOUT_FLAGS}>
+      <AppCoreStoryProviders>
         <BranchesListSurfaceV2Preview
           now={PREVIEW_NOW}
           rows={[row]}
@@ -116,7 +114,7 @@ describe("BranchesListSurfaceV2Preview", () => {
     }));
     const initialState = createDefaultBranchesListSurfaceV2PreviewState();
     render(
-      <AppCoreStoryProviders enabledFlags={BRANCHES_ROLLOUT_FLAGS}>
+      <AppCoreStoryProviders>
         <PreviewRouteHarness initialState={initialState} rows={rows} />
       </AppCoreStoryProviders>
     );

@@ -1,50 +1,52 @@
 "use client";
 
-// Grid Table Toolbar v2 promotion candidate, derived from the approved Generic
-// Artifact prototype's list controls.
 
 import { Button } from "@closedloop-ai/design-system/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@closedloop-ai/design-system/components/ui/dropdown-menu";
+import { Popover } from "@closedloop-ai/design-system/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@closedloop-ai/design-system/components/ui/select";
 import type { SortDirection } from "@closedloop-ai/design-system/components/ui/sortable-column-header";
-import { cn } from "@closedloop-ai/design-system/lib/utils";
-import { SortAscIcon, XIcon } from "lucide-react";
+import {
+  GripVerticalIcon,
+  PlusIcon,
+  SortAscIcon,
+  XIcon,
+} from "lucide-react";
+import { type KeyboardEvent, type Ref, useEffect, useRef, useState } from "react";
 import {
   appendTableSort,
+  moveTableSort,
   removeTableSort,
+  replaceTableSortField,
   resolveFieldLabel,
   setTableSortDirection,
   type TableFieldOption,
   type TableSortRule,
 } from "./table-toolbar-model";
+import {
+  TableToolbarPopoverContent,
+  TableToolbarPopoverTrigger,
+} from "./table-toolbar-popover";
 
-/**
- * The toolbar's Sort control: a button that names the active sort, and a
- * dropdown of the fields a table can sort by.
- *
- * This is the toolbar half of sorting; the column headers
- * (`SortableColumnHeader` / `TableGridHeaderV2`) are the other half, and both
- * drive the same `sortBy`/`sortDir` state. It exists because a header is only
- * reachable for a column that is currently VISIBLE and on screen — a wide table
- * scrolled right, or a column hidden via the options menu, has no header to
- * click, and sorting by it is still a reasonable thing to want.
- *
- * `sortBy === null` is "not sorted": the trigger reads "Sort" and no clear
- * affordance renders. Once sorted the trigger takes the active treatment and
- * grows an attached clear button, so the state and the way out of it are the
- * same control.
- */
+const SORT_ASCENDING: SortDirection = "asc";
+const SORT_DESCENDING: SortDirection = "desc";
+
+const SORT_RULE_DRAG_DATA_TYPE = "text/table-sort-rule";
+
 export function TableSortMenu({
   align = "start",
+  clearable = true,
   maxSortRules,
   onClear,
   onSort,
@@ -55,33 +57,21 @@ export function TableSortMenu({
   sorts,
 }: {
   align?: "start" | "center" | "end";
-  /**
-   * How many ordering rules the CALLER can actually apply. Omitted, the menu
-   * stacks without limit.
-   *
-   * A host whose query resolves only one rule passes `1`: the menu then keeps
-   * every control live — the direction sub-menu and Remove still write through
-   * `onSortsChange` — but choosing another field REPLACES the rule instead of
-   * appending a second one the caller would drop. Offering an ordering the
-   * caller refuses is a control that reports a state the data never takes.
-   */
+  clearable?: boolean;
   maxSortRules?: number;
   onClear: () => void;
   onSort?: (fieldId: string, direction: SortDirection) => void;
   onSortsChange?: (sorts: readonly TableSortRule[]) => void;
-  /**
-   * The fields this table sorts by, already merged by the caller — a Sessions
-   * toolbar passes its sortable columns, the Generic Artifact toolbar passes
-   * its sortable columns plus its sortable custom fields.
-   */
   options: readonly TableFieldOption[];
-  /** Active sort field, or `null` when the table is unsorted. */
   sortBy: string | null;
-  /** Direction a fresh selection applies. Defaults to ascending. */
   sortDirection?: SortDirection;
-  /** Ordered sort clauses. When supplied, the menu supports multiple fields. */
   sorts?: readonly TableSortRule[];
 }) {
+  const [open, setOpen] = useState(false);
+  const firstFieldRef = useRef<HTMLButtonElement>(null);
+  const fieldRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const focusAfterRemove = useRef<number | null>(null);
+  const firstListItemRef = useRef<HTMLButtonElement>(null);
   const activeSorts =
     sorts ??
     (sortBy === null ? [] : [{ direction: sortDirection, fieldId: sortBy }]);
@@ -94,106 +84,201 @@ export function TableSortMenu({
   );
   const atSortCap =
     maxSortRules !== undefined && activeSorts.length >= maxSortRules;
-  const addSort = (fieldId: string) => {
-    if (onSortsChange && !atSortCap) {
+  const canAddSort =
+    onSortsChange !== undefined && !atSortCap && availableOptions.length > 0;
+
+  const wasActive = useRef(isActive);
+  useEffect(() => {
+    const target = focusAfterRemove.current;
+    if (target === null || !isActive) {
+      return;
+    }
+    focusAfterRemove.current = null;
+    fieldRefs.current[Math.min(target, activeSorts.length - 1)]?.focus();
+  });
+  useEffect(() => {
+    if (open && isActive !== wasActive.current) {
+      (isActive ? firstFieldRef : firstListItemRef).current?.focus();
+    }
+    wasActive.current = isActive;
+  }, [isActive, open]);
+
+  const writeSorts = (next: readonly TableSortRule[]) => {
+    const [first] = next;
+    if (!first) {
+      onClear();
+      return;
+    }
+    if (onSortsChange) {
+      onSortsChange(next);
+      return;
+    }
+    onSort?.(first.fieldId, first.direction);
+  };
+  const pickFirstField = (fieldId: string) => {
+    if (onSortsChange) {
       onSortsChange(appendTableSort(activeSorts, fieldId, sortDirection));
       return;
     }
     onSort?.(fieldId, sortDirection);
   };
-  const changeDirection = (fieldId: string, direction: SortDirection) =>
-    onSortsChange?.(
-      setTableSortDirection(activeSorts, fieldId, direction)
-    );
-  const removeSort = (fieldId: string) => {
-    const next = removeTableSort(activeSorts, fieldId);
-    if (next.length === 0) {
-      onClear();
-      return;
-    }
-    onSortsChange?.(next);
-  };
 
   return (
-    <DropdownMenu>
-      <div className="flex items-center">
-        <DropdownMenuTrigger asChild>
-          <Button
-            // Named only while sorted, and then by the FIELD — the visible
-            // "Sorts: 1" says how many, not by what. Unsorted, the label is
-            // omitted so the accessible name falls back to the visible "Sort"
-            // rather than becoming a sentence about the absence of a sort.
-            aria-label={isActive ? `Sorted by ${activeLabel}` : undefined}
-            className={cn(
-              isActive &&
-                "rounded-r-none border-primary/20 bg-primary/10 text-primary hover:bg-primary/15"
-            )}
-            size="sm"
-            variant="outline"
-          >
-            <SortAscIcon />
-            {isActive ? `Sorts: ${activeSorts.length}` : "Sort"}
-          </Button>
-        </DropdownMenuTrigger>
+    <Popover onOpenChange={setOpen} open={open}>
+      <TableToolbarPopoverTrigger
+        active={isActive}
+        aria-label={isActive ? `Sorted by ${activeLabel}` : undefined}
+        clearLabel="Clear sort"
+        count={isActive ? activeSorts.length : 0}
+        icon={<SortAscIcon />}
+        onClear={clearable ? onClear : undefined}
+      >
+        Sort
+      </TableToolbarPopoverTrigger>
+      <TableToolbarPopoverContent
+        align={align}
+        className={isActive ? undefined : "w-64 space-y-0 p-1"}
+        onClear={isActive && clearable ? onClear : undefined}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (isActive ? firstFieldRef : firstListItemRef).current?.focus();
+        }}
+        showHeader={isActive}
+        title={isActive ? "Applied sorts" : "Sort by"}
+      >
         {isActive ? (
-          <button
-            aria-label="Clear sort"
-            className="flex h-8 w-8 items-center justify-center rounded-r-md border border-primary/20 border-l-0 bg-primary/10 text-primary transition-colors hover:bg-primary/20"
-            onClick={onClear}
-            type="button"
-          >
-            <XIcon className="size-4" />
-          </button>
-        ) : null}
-      </div>
-      <DropdownMenuContent align={align} className="w-64">
-        {activeSorts.length > 0 ? (
           <>
-            <DropdownMenuLabel>Applied sorts</DropdownMenuLabel>
-            {activeSorts.map((sort, index) => (
-              <DropdownMenuSub key={sort.fieldId}>
-                <DropdownMenuSubTrigger>
-                  <span className="w-5 text-muted-foreground tabular-nums">
-                    {index + 1}.
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">
-                    {resolveFieldLabel(options, sort.fieldId, sort.fieldId)}
-                  </span>
-                  <span className="text-muted-foreground text-xs">
-                    {sort.direction === "asc" ? "Ascending" : "Descending"}
-                  </span>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-44">
-                  <DropdownMenuItem
-                    onSelect={() => changeDirection(sort.fieldId, "asc")}
-                  >
-                    Ascending
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => changeDirection(sort.fieldId, "desc")}
-                  >
-                    Descending
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => removeSort(sort.fieldId)}>
-                    Remove sort
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            ))}
-            <DropdownMenuSeparator />
+            <div className="space-y-3">
+              {activeSorts.map((sort, index) => (
+                <SortRuleRow
+                  fieldRef={(element) => {
+                    fieldRefs.current[index] = element;
+                    if (index === 0) {
+                      firstFieldRef.current = element;
+                    }
+                  }}
+                  index={index}
+                  key={index}
+                  onDirectionChange={(direction) =>
+                    writeSorts(
+                      setTableSortDirection(activeSorts, sort.fieldId, direction)
+                    )
+                  }
+                  onFieldChange={(fieldId) =>
+                    writeSorts(
+                      replaceTableSortField(
+                        activeSorts,
+                        index,
+                        fieldId,
+                        sortDirection
+                      )
+                    )
+                  }
+                  onMove={(from) =>
+                    writeSorts(moveTableSort(activeSorts, from, index))
+                  }
+                  onRemove={
+                    clearable
+                      ? () => {
+                          focusAfterRemove.current = Math.max(index - 1, 0);
+                          writeSorts(removeTableSort(activeSorts, sort.fieldId));
+                        }
+                      : undefined
+                  }
+                  options={options.filter(
+                    (option) =>
+                      option.id === sort.fieldId ||
+                      !activeSorts.some((other) => other.fieldId === option.id)
+                  )}
+                  reorderable={activeSorts.length > 1}
+                  rule={sort}
+                />
+              ))}
+            </div>
+            {canAddSort ? (
+              <AddSortPicker
+                onSelect={(fieldId) =>
+                  writeSorts(
+                    appendTableSort(activeSorts, fieldId, sortDirection)
+                  )
+                }
+                options={availableOptions}
+              />
+            ) : null}
           </>
-        ) : null}
-        {/* At the cap a pick REPLACES, so the section must not read as an
-            addition — the words are the only thing that tells the reader which
-            of the two this click does. */}
-        <DropdownMenuLabel>
-          {isActive && !atSortCap ? "Add another sort" : "Sort by"}
-        </DropdownMenuLabel>
-        {availableOptions.map((option) => (
+        ) : (
+          <SortFieldList
+            firstItemRef={firstListItemRef}
+            onSelect={pickFirstField}
+            options={options}
+          />
+        )}
+      </TableToolbarPopoverContent>
+    </Popover>
+  );
+}
+
+function SortFieldList({
+  firstItemRef,
+  onSelect,
+  options,
+}: {
+  firstItemRef: Ref<HTMLButtonElement>;
+  onSelect: (fieldId: string) => void;
+  options: readonly TableFieldOption[];
+}) {
+  const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]'
+      )
+    );
+    const current = items.findIndex((item) => item === event.target);
+    const target = nextMenuIndex(event.key, current, items.length);
+    if (target === null) {
+      return;
+    }
+    event.preventDefault();
+    items[target]?.focus();
+  };
+  return (
+    <div aria-label="Sort by" onKeyDown={moveFocus} role="menu">
+      {options.map((option, index) => (
+        <button
+          className="flex w-full cursor-default items-center rounded-sm px-2 py-1.5 text-left text-sm outline-hidden hover:bg-accent focus-visible:bg-accent"
+          key={option.id}
+          onClick={() => onSelect(option.id)}
+          ref={index === 0 ? firstItemRef : undefined}
+          role="menuitem"
+          tabIndex={index === 0 ? 0 : -1}
+          type="button"
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AddSortPicker({
+  onSelect,
+  options,
+}: {
+  onSelect: (fieldId: string) => void;
+  options: readonly TableFieldOption[];
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button className="justify-start" size="sm" variant="ghost">
+          <PlusIcon /> Add sort
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64">
+        {options.map((option) => (
           <DropdownMenuItem
             key={option.id}
-            onSelect={() => addSort(option.id)}
+            onSelect={() => onSelect(option.id)}
           >
             {option.label}
           </DropdownMenuItem>
@@ -201,4 +286,124 @@ export function TableSortMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+function SortRuleRow({
+  fieldRef,
+  index,
+  onDirectionChange,
+  onFieldChange,
+  onMove,
+  onRemove,
+  options,
+  reorderable,
+  rule,
+}: {
+  fieldRef?: Ref<HTMLButtonElement>;
+  index: number;
+  onDirectionChange: (direction: SortDirection) => void;
+  onFieldChange: (fieldId: string) => void;
+  onMove: (from: number) => void;
+  onRemove?: () => void;
+  options: readonly TableFieldOption[];
+  reorderable: boolean;
+  rule: TableSortRule;
+}) {
+  const position = index + 1;
+  return (
+    <div
+      className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"
+      data-sort-rule-index={index}
+      draggable={reorderable}
+      onDragOver={(event) => event.preventDefault()}
+      onDragStart={(event) => {
+        event.dataTransfer.setData(SORT_RULE_DRAG_DATA_TYPE, String(index));
+        event.dataTransfer.effectAllowed = "move";
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        const payload = event.dataTransfer.getData(SORT_RULE_DRAG_DATA_TYPE);
+        if (payload === "") {
+          return;
+        }
+        const from = Number(payload);
+        if (Number.isInteger(from) && from !== index) {
+          onMove(from);
+        }
+      }}
+    >
+      {reorderable ? (
+        <GripVerticalIcon className="size-4 cursor-grab text-muted-foreground" />
+      ) : (
+        <span aria-hidden className="size-4" />
+      )}
+      <Select onValueChange={onFieldChange} value={rule.fieldId}>
+        <SelectTrigger
+          aria-label={`Sort ${position} field`}
+          className="w-full"
+          ref={fieldRef}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.id} value={option.id}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        onValueChange={(next) =>
+          onDirectionChange(next === SORT_DESCENDING ? SORT_DESCENDING : SORT_ASCENDING)
+        }
+        value={rule.direction}
+      >
+        <SelectTrigger
+          aria-label={`Sort ${position} direction`}
+          className="w-full"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={SORT_ASCENDING}>Ascending</SelectItem>
+          <SelectItem value={SORT_DESCENDING}>Descending</SelectItem>
+        </SelectContent>
+      </Select>
+      {onRemove ? (
+        <Button
+          aria-label="Remove sort"
+          onClick={onRemove}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <XIcon />
+        </Button>
+      ) : (
+        <span aria-hidden className="size-8" />
+      )}
+    </div>
+  );
+}
+
+function nextMenuIndex(
+  key: string,
+  current: number,
+  length: number
+): number | null {
+  if (length === 0) {
+    return null;
+  }
+  switch (key) {
+    case "ArrowDown":
+      return current < 0 ? 0 : (current + 1) % length;
+    case "ArrowUp":
+      return current <= 0 ? length - 1 : current - 1;
+    case "Home":
+      return 0;
+    case "End":
+      return length - 1;
+    default:
+      return null;
+  }
 }

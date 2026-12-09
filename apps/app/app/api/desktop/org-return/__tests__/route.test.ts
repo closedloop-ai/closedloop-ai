@@ -4,16 +4,6 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DESKTOP_ORG_RETURN_PARAM } from "@/lib/desktop-org-return";
 
-/**
- * ISS-11272: the SERVER half of the desktop-originated org-creation return.
- *
- * The href the workspace menu hands Clerk is composed in the browser, so this
- * route is the only thing standing between that value and a freshly-created
- * organization's first navigation. Both arms are pinned: a real authorize
- * target is honored, and everything else degrades to the destination org
- * creation used before this route existed.
- */
-
 const mockAuth = vi.fn();
 
 vi.mock("@repo/auth/server", () => ({
@@ -46,15 +36,6 @@ async function rawLocationOf(rawTarget: string | null): Promise<string> {
   return response.headers.get("location") ?? "";
 }
 
-/**
- * The `Location` resolved against the app origin.
- *
- * The header is RELATIVE since ISS-11272's e2e (absolute, built on
- * `request.nextUrl.origin`, sent the browser to the server's bind address and
- * cost the Clerk cookie), so `new URL(header)` alone no longer parses. Resolving
- * against a base is the plumbing change; every expectation below is unchanged,
- * and the relative shape itself is pinned by its own case.
- */
 async function locationOf(rawTarget: string | null): Promise<string> {
   return new URL(await rawLocationOf(rawTarget), APP_ORIGIN).toString();
 }
@@ -85,12 +66,7 @@ describe("GET /api/desktop/org-return", () => {
       `${DESKTOP_AUTHORIZE_PATHNAME}?${AUTHORIZE_SEARCH}`
     );
 
-    // Absolute here is the bug: `request.nextUrl.origin` is the server's bind
-    // address in a route handler, so an absolute header sends the browser
-    // off-origin and the session cookie does not follow.
     expect(header.startsWith("/")).toBe(true);
-    // Not protocol-relative — `//host/path` also starts with a slash and IS
-    // off-origin, so the assertion above alone does not say this.
     expect(header.startsWith("//")).toBe(false);
   });
 

@@ -115,9 +115,6 @@ describe("resolveOrgHeader", () => {
       SESSION_ORG_ROLE
     );
 
-    // ISS-5118: the provider never answered, so nothing about this caller's
-    // membership was decided. Reporting it as `forbidden` would claim a denial
-    // that no one made.
     expect(result).toEqual({ kind: "unverifiable" });
   });
 });

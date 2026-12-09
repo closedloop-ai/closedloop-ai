@@ -34,7 +34,6 @@ export type BranchPullRequestSelectorProps = {
   selectedId: string | null;
 };
 
-/** Persistent repository-qualified selector for every PR-owned detail panel. */
 export function BranchPullRequestSelector({
   collection,
   disabled = false,
@@ -43,7 +42,7 @@ export function BranchPullRequestSelector({
 }: BranchPullRequestSelectorProps) {
   const items = collection?.items ?? [];
   const selected = items.find((item) => item.id === selectedId) ?? null;
-  const description = collectionDescription(collection, selected);
+  const description = pullRequestCollectionDescription(collection, selected);
 
   return (
     <section
@@ -113,9 +112,6 @@ function identityFor(
 }
 
 function lifecycleLabel(pullRequest: BranchAssociatedPullRequest): string {
-  // ISS-8422: an unobserved row still reports the `OPEN` it read off its column
-  // default, so this label would confidently say "Open" about a pull request
-  // nobody has looked at. The flag is the only signal that separates them.
   if (isUnobservedPullRequest(pullRequest)) {
     return BRANCH_PULL_REQUEST_UNCONFIRMED_LABEL;
   }
@@ -131,31 +127,16 @@ function lifecycleLabel(pullRequest: BranchAssociatedPullRequest): string {
   return "Closed";
 }
 
-function collectionDescription(
+export function pullRequestCollectionDescription(
   collection: BranchAssociatedPullRequestCollection | undefined,
   selected: BranchAssociatedPullRequest | null
 ): string | null {
   if (!collection) {
     return BRANCH_PULL_REQUEST_HISTORY_UNAVAILABLE;
   }
-  // ISS-8422 — the SELECTED ITEM's own flag, not the collection's reason, and
-  // BEFORE the Complete early-return. Two things make the reason alone wrong.
-  // `selectionReason` describes why the CONTRACT chose a default, so it answers
-  // `Explicit` the moment a reader picks a pull request themselves
-  // (`branch-detail-selected-pull-request.ts` sets exactly that) — which hides
-  // this sentence precisely when the reader has selected the unobserved one. And
-  // in a multi-PR collection whose default is observed, `Unobserved` is never the
-  // reason at all, so selecting an unobserved sibling said nothing either.
-  // Early, because an unobserved selection adds no completeness reason (adding
-  // one degraded an org-wide KPI through `pullRequestCoverageComplete`), so this
-  // collection reports Complete and would return null with the caveat unsaid.
   if (isUnobservedPullRequest(selected)) {
     return BRANCH_PULL_REQUEST_UNCONFIRMED_SELECTED;
   }
-  // The collection-level reason still answers for a contract that reports an
-  // unobserved default whose item this client cannot resolve — `selectedId`
-  // naming a row absent from `items`, which no producer should emit and none of
-  // them is prevented from emitting.
   if (
     collection.selectionReason ===
     BranchAssociatedPullRequestSelectionReason.Unobserved

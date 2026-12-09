@@ -5,6 +5,7 @@ import {
   POSTHOG_ORGANIZATION_GROUP_TYPE,
   readPinnedFeatureFlags,
 } from "@repo/analytics/feature-flags";
+import { isLocalTrustedAuthActive } from "@repo/auth/auth-mode";
 import {
   currentFeatureFlagRequestScope,
   recordCheckedServerFeatureFlag,
@@ -24,11 +25,10 @@ import {
  *
  * Before this, `isFeatureFlagEnabledForDistinctId` covered fourteen of the
  * sixteen evaluation sites and two went straight to `analytics.isFeatureEnabled`
- * — so a suppression installed at the "choke point" would have missed
- * `branch-pr` and `electron-remote-update` entirely, silently and with no test
- * able to see it. Every site now routes through here, and the parameter type
- * makes that structural rather than a convention: an unclassified,
- * unregistered flag is not assignable to
+ * — so a suppression installed at the "choke point" would have missed both
+ * entirely, silently and with no test able to see it. Every site now routes
+ * through here, and the parameter type makes that structural rather than a
+ * convention: an unclassified, unregistered flag is not assignable to
  * {@link RegisteredServerFeatureFlag}, so it cannot be evaluated at all.
  *
  * A SUPPRESSED grant resolves an explicit `false`, never `null`: withholding is
@@ -70,15 +70,6 @@ export async function evaluateServerFeatureFlagForDistinctId(
   return await isFeatureFlagEnabledForDistinctId(flag.key, distinctId);
 }
 
-/**
- * ISS-12048: a value that must NOT pass through a memo or the cross-instance
- * decision store, or `undefined` when the read is an ordinary live one.
- *
- * Two kinds: a preview environment's pinned snapshot (cheap to re-read, and
- * never a decision another environment should inherit), and the caller's own
- * verified Dev Mode override (one person's choice, which must never reach
- * another viewer through a shared record).
- */
 export async function resolveUnmemoizedFeatureFlagValue(
   flag: RegisteredServerFeatureFlag,
   distinctIds: readonly string[]
@@ -102,15 +93,6 @@ export async function resolveUnmemoizedFeatureFlagValue(
   return undefined;
 }
 
-/**
- * The caller's verified override for this read: `true` to force it on, a
- * suppression to force it off, `undefined` for no override.
- *
- * Only for the request's own distinct id, so a read made on someone else's
- * behalf (a notification to a loop's owner) is never touched. `dev-mode` itself
- * is never overridden here: it is what the API checks to decide whether
- * overrides apply at all.
- */
 async function resolveRequestOverride(
   flag: RegisteredServerFeatureFlag,
   distinctId: string
@@ -147,8 +129,29 @@ export async function evaluateServerFeatureFlagForOrganization(
   clerkOrganizationId: string
 ): Promise<boolean | null> {
   recordCheckedServerFeatureFlag(flag.key);
+  if (isLocallyForcedOn(flag.key)) {
+    return true;
+  }
   return await isFeatureFlagEnabledForGroup(flag.key, {
     type: POSTHOG_ORGANIZATION_GROUP_TYPE,
     key: clerkOrganizationId,
   });
+}
+
+export const LOCAL_TRUSTED_ENABLED_SERVER_FLAGS_ENV =
+  "LOCAL_TRUSTED_ENABLED_SERVER_FLAGS";
+
+function isLocallyForcedOn(key: string): boolean {
+  return localTrustedEnabledFlagKeys().includes(key);
+}
+
+export function localTrustedEnabledFlagKeys(): readonly string[] {
+  const named = process.env[LOCAL_TRUSTED_ENABLED_SERVER_FLAGS_ENV];
+  if (!(named && isLocalTrustedAuthActive())) {
+    return [];
+  }
+  return named
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
 }

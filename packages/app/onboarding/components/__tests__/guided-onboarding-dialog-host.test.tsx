@@ -63,7 +63,6 @@ const mockHostDeps = vi.hoisted(() => ({
   useGuidedOnboardingTransition: vi.fn(),
 }));
 
-// Behind `useDesktopAppRunning`: these suites mount the host with no provider.
 vi.mock("../../../compute/hooks/use-compute-targets", () => ({
   useComputeTargets: () => ({ data: undefined }),
 }));
@@ -232,11 +231,6 @@ describe("GuidedOnboardingDialogHost", () => {
     expect(mockHostDeps.mutate).not.toHaveBeenCalled();
   });
 
-  // ISS-11090 review: a null orgId while auth loads, when signed out, or with no
-  // provider is not "no organization", so a parked create run is not offered
-  // the create step on it.
-  // ISS-11145. The Join button must not be a control that reports work it did not
-  // do: a rejected join states itself and the run STAYS on ChooseOrganization.
   it("does not post the ready transition when the organization join fails", async () => {
     const onJoinOrganization = vi
       .fn()
@@ -351,8 +345,6 @@ describe("GuidedOnboardingDialogHost", () => {
     await waitFor(() =>
       expect(mockHostDeps.mutate).toHaveBeenCalledWith(
         {
-          // ISS-10502: the completion carries the consent level actually
-          // written, mapped to the wire sync_policy_choice vocabulary.
           analytics: {
             syncPolicyChoice: OnboardingSyncPolicyChoice.FullTranscripts,
           },
@@ -419,9 +411,6 @@ describe("GuidedOnboardingDialogHost", () => {
   });
 
   it("omits the harness pair when the measured arm carries no enumeration (tamsinb on #7748)", () => {
-    // The measured arm is reachable with only bytes or an estimate reported:
-    // `sources` empty means nobody enumerated, and a `harnesses_detected_count`
-    // of 0 there is a fabricated zero over a machine nobody counted.
     const runSnapshot = blockingSnapshot(OnboardingPhase.SessionDiscovery);
     const postTransition = vi.fn();
     mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
@@ -453,8 +442,6 @@ describe("GuidedOnboardingDialogHost", () => {
   });
 
   it("reports a measured zero when every enumerated source settled not-detected", () => {
-    // Evidence of absence is the only producer of `not-detected`, so an
-    // all-not-detected list is a genuine zero, not a fabricated one.
     const runSnapshot = blockingSnapshot(OnboardingPhase.SessionDiscovery);
     const postTransition = vi.fn();
     mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
@@ -633,10 +620,6 @@ describe("GuidedOnboardingDialogHost", () => {
     expect(mockHostDeps.mutate).not.toHaveBeenCalled();
   });
 
-  // The host is the ONLY production path that emits `onboarding_flow_started`
-  // and the initial Welcome `step_viewed` (a fresh Welcome is the one view no
-  // transition produces). Driven through the real analytics port and the real
-  // flow-session store, so a regression in the host's effect goes red here.
   it("emits exactly one fresh-flow start and initial Welcome view through the real analytics port", () => {
     resetOnboardingFlowSessionForTests();
     const capture = vi.fn<SurfaceAnalyticsCapture>();
@@ -685,9 +668,6 @@ describe("GuidedOnboardingDialogHost", () => {
     resetOnboardingFlowSessionForTests();
   });
 
-  // Codex review on ISS-10500: a signed-out account's flow session must not
-  // leak into the next account signing in on the same tab. Cleared only after
-  // the surface's sign-out RESOLVES — a failed sign-out keeps the live flow.
   it("clears the flow session after a successful sign-out, and keeps it on failure", async () => {
     resetOnboardingFlowSessionForTests();
     mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
@@ -731,14 +711,6 @@ describe("GuidedOnboardingDialogHost", () => {
     resetOnboardingFlowSessionForTests();
   });
 
-  // ISS-11279 — the ambient bar, and the window in which it must stay shut.
-  //
-  // Drives the SNAPSHOT QUERY rather than the resolver, because the defect was
-  // the host answering "no phase" with the wizard-exited branch: the desktop
-  // startup pass reports `active` 350ms after boot, and with the run still being
-  // read the bar drew itself in from the top over a dashboard whose takeover had
-  // not painted its first screen. `onAnalysisBannerHeightChange` is what mounts
-  // the bar at all (desktop is its only host), so it is supplied here.
   describe("the ambient analysis bar", () => {
     const STARTUP_PASS = {
       active: true,
@@ -756,9 +728,6 @@ describe("GuidedOnboardingDialogHost", () => {
       mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue(snapshotQuery);
       const hostProps = {
         analysisBannerOverride: STARTUP_PASS,
-        // Desktop, because the bar has no other host and because
-        // `restoreOnboardingState` folds the desktop-only phases to Welcome for
-        // a Web run — which would leave every case below on the same screen.
         desktopMode: true,
         host: OnboardingHost.Desktop,
         onAnalysisBannerHeightChange: reportBannerHeight,
@@ -773,10 +742,6 @@ describe("GuidedOnboardingDialogHost", () => {
           </AuthAdapterProvider>
         );
       }
-      // `hidden: true` is load-bearing, not laxity: an open Radix dialog marks
-      // every sibling `aria-hidden`, and the bar IS a sibling — so the default
-      // query answers `null` for a bar that is on screen, and every
-      // "stays shut" case below would pass with the defect still in place.
       return screen.queryByRole("status", { hidden: true });
     }
 
@@ -786,10 +751,6 @@ describe("GuidedOnboardingDialogHost", () => {
       ).toBeNull();
     });
 
-    // ISS-11279 follow-up. A query gated off until the identity resolves WILL
-    // fire, so its run is unread even though nothing is in flight yet — this is
-    // the desktop first launch the ticket was reported from, where the startup
-    // pass goes active 350ms in while the auth bridge is still settling.
     it("stays shut while the identity has not resolved", () => {
       expect(
         renderWithBar(
@@ -800,11 +761,6 @@ describe("GuidedOnboardingDialogHost", () => {
       ).toBeNull();
     });
 
-    // The OTHER disabled query, and the opposite answer. A settled signed-out
-    // guest never fires the snapshot, so `isPending` is true for the life of the
-    // mount — reading that as unread shut the bar forever for exactly the reader
-    // ISS-10492 built it for, which is what `guest-single-progress-surface`
-    // caught. No server run is coming: that is `Absent`, and it shows.
     it("shows the host pass for a signed-out reader whose read can never fire", () => {
       const bar = renderWithBar(
         { data: undefined, isLoading: false, isPending: true },
@@ -815,9 +771,6 @@ describe("GuidedOnboardingDialogHost", () => {
       expect(bar?.textContent).toContain(STARTUP_PASS.label);
     });
 
-    // A SUPPLIED run reads too. The guest handoff reports `isLoading` with no
-    // snapshot while its command is in flight, and a run being handed over is
-    // not a run that does not exist.
     it("stays shut while a supplied run is still being read", () => {
       expect(
         renderWithBar(
@@ -828,9 +781,6 @@ describe("GuidedOnboardingDialogHost", () => {
     });
 
     it("shows the host pass once the run read has settled with no run", () => {
-      // Read FAILED, or no run exists for this reader. ISS-10492 made this bar
-      // the desktop's only startup-progress surface, so suppressing here would
-      // leave an offline reader with no progress surface at all.
       const bar = renderWithBar({
         data: undefined,
         isLoading: false,
@@ -850,9 +800,6 @@ describe("GuidedOnboardingDialogHost", () => {
       ).toBeNull();
     });
 
-    // The positive control for the two shut cases above: a run whose history
-    // carries Discovery is past the screen that owns its own progress, so the
-    // ambient bar is the reader's surface from here on.
     it("shows the host pass once the reader has stepped past discovery", () => {
       const bar = renderWithBar({
         data: blockingSnapshot(OnboardingPhase.SyncPolicy),
@@ -865,10 +812,6 @@ describe("GuidedOnboardingDialogHost", () => {
   });
 });
 
-/**
- * A stable reporter, which the bar's layout effect requires of every host — an
- * identity that changes every render re-arms it every render.
- */
 const reportBannerHeight = () => undefined;
 
 function renderHost(
@@ -877,11 +820,6 @@ function renderHost(
   return render(<HostHarness {...props} />);
 }
 
-/**
- * A loaded, signed-in session with no active organization: the only session the
- * create step is for (ISS-11090). Without an auth provider the answer is
- * unknown, and a run parked on create is shown the choose step instead.
- */
 function renderHostWithNoOrganization(
   props: Partial<ComponentProps<typeof GuidedOnboardingDialogHost>> = {}
 ) {

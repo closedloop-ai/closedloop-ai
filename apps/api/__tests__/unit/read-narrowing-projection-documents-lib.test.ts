@@ -13,6 +13,7 @@ vi.mock("@repo/aws", () => ({
   getSignedDownloadUrlWithDisposition: vi.fn(),
   getSignedUploadUrl: vi.fn(),
   putAttachmentObject: vi.fn(),
+  resolveS3Credentials: vi.fn(),
 }));
 
 vi.mock("@repo/aws/keys", () => ({
@@ -24,7 +25,6 @@ import {
   ActivityFeedActorKind,
   ActivityFeedItemSource,
 } from "@repo/api/src/types/artifact-activity-feed";
-import { DesktopCommandStatus } from "@repo/api/src/types/compute-target";
 import { getSignedDownloadUrlWithDisposition } from "@repo/aws";
 import {
   createModelDouble,
@@ -32,74 +32,14 @@ import {
 } from "@/__tests__/support/read-narrowing-projection.test-db";
 import { artifactActivityFeedService } from "@/app/documents/artifact-activity-feed-service";
 import { attachmentsService } from "@/app/documents/attachments-service";
-import { GET as getDocumentMeta } from "@/app/documents/by-slug/[slug]/meta/route";
 import { documentEvaluationService } from "@/app/documents/evaluation-service";
-import {
-  fingerprintCommand,
-  stripTransientCommandFields,
-} from "@/lib/desktop-command-fingerprint";
-import { desktopCommandStore } from "@/lib/desktop-command-store";
 import { mockWithDbAll } from "../utils/db-helpers";
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
-const TARGET_ID = "22222222-2222-4222-8222-222222222222";
-const COMMAND_ID = "33333333-3333-4333-8333-333333333333";
 const DOC_ID = "44444444-4444-4444-8444-444444444444";
 const ATTACHMENT_ID = "55555555-5555-4555-8555-555555555555";
 
 const mockSignedDownloadUrl = getSignedDownloadUrlWithDisposition as Mock;
-
-/**
- * Every column `desktop_commands` has. The two timeout columns exist only here:
- * nothing in `apps/api` reads them, which is the point of the assertions below.
- */
-function commandRow(overrides: Row = {}): Row {
-  return {
-    id: COMMAND_ID,
-    computeTargetId: TARGET_ID,
-    idempotencyKey: "idem-1",
-    requestFingerprint: "fingerprint-1",
-    operationId: "op-1",
-    requestPayload: {
-      operationId: "op-1",
-      method: "POST",
-      path: "/api/gateway/run",
-      headers: { "x-trace": "abc" },
-      body: { command: "status" },
-      timeoutMs: 5000,
-      streaming: true,
-    },
-    status: DesktopCommandStatus.Running,
-    error: null,
-    lastSequenceAcked: 7,
-    queuedTimeoutMs: 30_000,
-    runningTimeoutMs: 60_000,
-    createdAt: new Date("2026-02-01T00:00:00.000Z"),
-    // ISS-9630: the entry the current delivery was queued on. `acknowledgeCommand`
-    // stamps `ackedAt` with it rather than with wall-clock now, so the read that
-    // feeds that write has to project it.
-    queuedAt: new Date("2026-02-01T00:00:00.000Z"),
-    startedAt: new Date("2026-02-01T00:00:05.000Z"),
-    finishedAt: null,
-    ...overrides,
-  };
-}
-
-const STORED_COMMAND_COLUMNS = [
-  "id",
-  "computeTargetId",
-  "operationId",
-  "status",
-  "requestPayload",
-  "error",
-  "createdAt",
-  "queuedAt",
-  "startedAt",
-  "finishedAt",
-  "lastSequenceAcked",
-  "idempotencyKey",
-  "requestFingerprint",
-];
 
 function rateLimitRow(overrides: Row = {}): Row {
   return {
@@ -114,132 +54,12 @@ function rateLimitRow(overrides: Row = {}): Row {
   };
 }
 
-/** The `requireDocument` guard's row: org-scoped, DOCUMENT-typed. */
 function documentArtifactRow(): Row {
   return { id: DOC_ID, organizationId: ORG_ID, type: "DOCUMENT" };
 }
 
-function organizationRow(overrides: Row = {}): Row {
-  return {
-    id: ORG_ID,
-    clerkId: "org_clerk_1",
-    active: true,
-    name: "Acme",
-    slug: "acme",
-    claudeApiKeyEncrypted: "enc-claude-key",
-    claudeApiKeyLastFour: "9999",
-    claudeApiKeySetAt: new Date("2026-01-01T00:00:00.000Z"),
-    settings: { computeMode: "cloud" },
-    searchIncludeTranscripts: true,
-    createdAt: new Date("2026-01-01T00:00:00.000Z"),
-    updatedAt: new Date("2026-01-01T00:00:00.000Z"),
-    ...overrides,
-  };
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
-});
-
-describe("desktop command reads through the narrowed row", () => {
-  it("still returns the full command summary a gateway client reads", async () => {
-    const desktopCommand = createModelDouble([commandRow()]);
-    mockWithDbAll({ desktopCommand });
-
-    const summary = await desktopCommandStore.getCommand(TARGET_ID, COMMAND_ID);
-
-    // The `desktop_commands` → `DesktopCommandSummary` wire shape, field by
-    // field. Reddens if the select drops any column `toSummary` surfaces.
-    // `requestFingerprint` is deliberately NOT one of them — it drives the
-    // idempotency comparison instead, and has its own test below.
-    expect(summary).toEqual({
-      commandId: COMMAND_ID,
-      computeTargetId: TARGET_ID,
-      operationId: "op-1",
-      status: DesktopCommandStatus.Running,
-      error: undefined,
-      createdAt: "2026-02-01T00:00:00.000Z",
-      startedAt: "2026-02-01T00:00:05.000Z",
-      finishedAt: undefined,
-      lastSequenceAcked: 7,
-      idempotencyKey: "idem-1",
-    });
-  });
-
-  it("reads exactly the thirteen columns a stored command is made of", async () => {
-    const desktopCommand = createModelDouble([commandRow()]);
-    mockWithDbAll({ desktopCommand });
-
-    await desktopCommandStore.getCommand(TARGET_ID, COMMAND_ID);
-
-    // Exact, so it reddens on a dropped column AND on a widened select — the
-    // latter is the failure `tsc` can never catch, because adding a column to
-    // a `select` only ever widens the result type.
-    expect(desktopCommand.returnedColumns).toEqual([STORED_COMMAND_COLUMNS]);
-  });
-
-  it("builds the dispatchable operation from the narrowed row's JSON payload", async () => {
-    const desktopCommand = createModelDouble([
-      commandRow(),
-      commandRow({ id: "done-1", status: DesktopCommandStatus.Done }),
-    ]);
-    mockWithDbAll({ desktopCommand });
-
-    const dispatchable =
-      await desktopCommandStore.listNonTerminalDispatchCommands(TARGET_ID);
-
-    // The relay redispatch payload: the request JSON column survives the
-    // narrowing intact, and the terminal row stays filtered out.
-    expect(dispatchable).toEqual([
-      {
-        commandId: COMMAND_ID,
-        computeTargetId: TARGET_ID,
-        operationId: "op-1",
-        status: DesktopCommandStatus.Running,
-        lastSequenceAcked: 7,
-        method: "POST",
-        path: "/api/gateway/run",
-        headers: { "x-trace": "abc" },
-        query: undefined,
-        body: { command: "status" },
-        timeoutMs: 5000,
-        lockKey: undefined,
-        requiresApproval: undefined,
-        approvalReason: undefined,
-        streaming: true,
-        createdAt: "2026-02-01T00:00:00.000Z",
-      },
-    ]);
-    expect(desktopCommand.returnedColumns).toEqual([STORED_COMMAND_COLUMNS]);
-  });
-});
-
-describe("idempotent retry through the narrowed row", () => {
-  it("dedupes a same-payload retry instead of raising a conflict", async () => {
-    const input = {
-      operationId: "op-1",
-      method: "POST" as const,
-      path: "/api/gateway/run",
-      idempotencyKey: "idem-1",
-    };
-    const fingerprint = fingerprintCommand({
-      ...stripTransientCommandFields(input),
-      idempotencyKey: "idem-1",
-    });
-    const desktopCommand = createModelDouble([
-      commandRow({ requestFingerprint: fingerprint, requestPayload: input }),
-    ]);
-    mockWithDbAll({ desktopCommand });
-
-    const result = await desktopCommandStore.createCommand(TARGET_ID, input);
-
-    // `requestFingerprint` is the ONLY column this path compares, and it never
-    // reaches a wire shape — so dropping it from the select turns
-    // `undefined !== fingerprint` into a permanent true and every legitimate
-    // retry throws IdempotencyConflictError instead of deduping.
-    expect(result.deduped).toBe(true);
-    expect(result.command.commandId).toBe(COMMAND_ID);
-  });
 });
 
 describe("attachment upload limiter read", () => {
@@ -260,9 +80,6 @@ describe("attachment upload limiter read", () => {
       1024
     );
 
-    // 29s of window left, rounded up. Reddens if `windowExpiresAt` leaves the
-    // select: the limiter would read `undefined` and never produce a retry
-    // hint at all.
     expect(result).toEqual({
       ok: false,
       error: { type: "rate_limited", retryAfterSeconds: 29 },
@@ -287,9 +104,6 @@ describe("attachment upload limiter read", () => {
       1024
     );
 
-    // Two reads: the in-transaction lookup, then the re-read after the gated
-    // `updateMany` matched nothing. Both are narrowed, and neither returns
-    // `windowStartedAt`/`updatedAt`, which the limiter only ever writes.
     expect(oAuthRateLimit.returnedColumns).toEqual([
       ["id", "requestCount", "windowExpiresAt"],
       ["id", "requestCount", "windowExpiresAt"],
@@ -328,9 +142,6 @@ describe("attachment download read", () => {
       ATTACHMENT_ID
     );
 
-    // The outbound presign is the observable consumer: each of the three
-    // narrowed columns is a positional argument, so dropping any one of them
-    // signs the wrong object, names the wrong file, or targets no bucket.
     expect(mockSignedDownloadUrl).toHaveBeenCalledWith(
       "orgs/acme/notes.pdf",
       "notes.pdf",
@@ -373,10 +184,6 @@ describe("document rating summary read", () => {
       ORG_ID
     );
 
-    // Every nullable column carries a NON-null fixture value on purpose: with
-    // `comment: null` / `artifactVersion: null` the mapper's `?? undefined` and
-    // `?? 0` fallbacks make an ABSENT column and a null one indistinguishable,
-    // and the behaviour assertion could not redden on a dropped column at all.
     expect(summary).toEqual({
       average: 4,
       count: 1,
@@ -390,7 +197,6 @@ describe("document rating summary read", () => {
         updatedAt: new Date("2026-02-02T00:00:00.000Z"),
       },
     });
-    // The lookup key columns are not part of the summary and stay unread.
     expect(artifactRating.returnedColumns).toEqual([
       [
         "id",
@@ -421,17 +227,20 @@ describe("artifact activity feed event projection", () => {
       },
     ]);
     mockWithDbAll({
+      artifact: createModelDouble([]),
       artifactActivityEvent,
       documentVersion: createModelDouble([]),
       artifactLink: createModelDouble([]),
+      commentThread: createModelDouble([]),
       loop: createModelDouble([]),
-      artifactEvaluation: createModelDouble([]),
     });
 
-    const feed = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG_ID,
-      artifactId: DOC_ID,
-    });
+    const feed = await artifactActivityFeedService.listActivityFeedWithComments(
+      {
+        organizationId: ORG_ID,
+        artifactId: DOC_ID,
+      }
+    );
 
     expect(feed.items).toEqual([
       {
@@ -448,39 +257,5 @@ describe("artifact activity feed event projection", () => {
     expect(artifactActivityEvent.returnedColumns).toEqual([
       ["id", "action", "actorType", "actorId", "before", "after", "createdAt"],
     ]);
-  });
-});
-
-describe("public document-meta org lookup", () => {
-  it("unfurls the document without reading an org credential column", async () => {
-    const organization = createModelDouble([organizationRow()]);
-    mockWithDbAll({
-      organization,
-      artifact: createModelDouble([
-        {
-          organizationId: ORG_ID,
-          slug: "ISS-1",
-          type: "DOCUMENT",
-          name: "Reads audit",
-          subtype: "FEATURE",
-          status: "IN_PROGRESS",
-        },
-      ]),
-    });
-
-    const response = await getDocumentMeta(
-      new Request("https://api.test/documents/by-slug/ISS-1/meta?org=acme"),
-      { params: Promise.resolve({ slug: "ISS-1" }) }
-    );
-
-    expect(await response.json()).toEqual({
-      title: "Reads audit",
-      type: "FEATURE",
-      status: "IN_PROGRESS",
-    });
-    // This endpoint takes no auth. The org row it resolves is a lookup, not a
-    // payload, so `claudeApiKeyEncrypted` and the settings blob must never
-    // enter the process — exact, so re-widening the select reddens here.
-    expect(organization.returnedColumns).toEqual([["id"]]);
   });
 });

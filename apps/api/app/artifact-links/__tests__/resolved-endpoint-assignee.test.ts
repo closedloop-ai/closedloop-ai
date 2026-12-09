@@ -1,15 +1,3 @@
-/**
- * ISS-7732: the resolved-link endpoint projection must hydrate `assignee`.
- *
- * Without the join the endpoint carries `assigneeId` with no user, and every
- * consumer (PRD "Associated Artifacts", the plan's parent-context row) renders
- * that absence as a confident "unassigned" — a missing input presented as a
- * definite value.
- *
- * Both halves matter and fail independently: the include assertion catches
- * deleting the join (a mocked db would happily keep returning a user without
- * it), and the projection assertions catch dropping the field on the way out.
- */
 import {
   ArtifactSubtype,
   ArtifactType,
@@ -19,10 +7,8 @@ import {
 import { IssueStatus } from "@repo/api/src/types/document";
 import type { BasicUser } from "@repo/api/src/types/user";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
 
-// PRODUCES admission reads the organization graph and placement state, which
-// this suite's database fake does not model; its own coverage is the
-// produces-cycle-admission integration suite.
 vi.mock("@/app/artifact-links/produces-link-admission", () => ({
   refuseProducesLinkCycle: vi.fn(async () => null),
   refuseProducesLinkDepth: vi.fn(async () => null),
@@ -36,7 +22,8 @@ const mocks = vi.hoisted(() => ({
   matchingGitHubPullRequestUrl: vi.fn(),
 }));
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: mocks.withDb,
   Prisma: { DbNull: Symbol("DbNull") },
 }));
@@ -103,7 +90,6 @@ function makeLinkRow(targetAssignee: BasicUser | null) {
   };
 }
 
-/** What the traversal's own `select` returns: link columns, no endpoints. */
 function makeBareLinkRow() {
   return {
     id: "link-1",
@@ -181,17 +167,6 @@ describe("findResolvedLinksPage — endpoint assignee hydration (ISS-7732)", () 
   });
 });
 
-/**
- * The reported screen (PRD "Associated Artifacts") queries with `mode=tree`,
- * which routes to `findResolvedLinkTreePage` — a DIFFERENT method with its own
- * hydration read. Covering only the direct path would leave the actual bug
- * surface unpinned if the two includes ever diverge.
- *
- * ISS-10041 moved that hydration off `artifactLink.findMany({ include: {
- * source, target } })` and onto a deduplicated `artifact.findMany({ include:
- * endpointInclude })`, so the join now lives one level up. The ISS-7732
- * contract is unchanged and both halves below still fail independently.
- */
 describe("findResolvedLinkTreePage — endpoint assignee hydration (ISS-7732)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -204,8 +179,6 @@ describe("findResolvedLinkTreePage — endpoint assignee hydration (ISS-7732)", 
     mocks.withDb.mockImplementation((cb: (client: typeof db) => unknown) =>
       cb(db)
     );
-    // One traversal read per depth level. Only the first frontier — the root —
-    // has an edge; the level below it is a leaf.
     mocks.linkFindMany.mockImplementation(
       (args: { where?: { sourceId?: { in?: string[] } } }) =>
         Promise.resolve(
@@ -261,12 +234,11 @@ describe("findResolvedLinkTreePage — endpoint assignee hydration (ISS-7732)", 
       LinkType.Produces
     );
 
-    // The link names two endpoints, so the hydration asks for two ids in one
-    // statement — never one row per edge end.
     expect(mocks.artifactFindMany).toHaveBeenCalledTimes(1);
     expect(mocks.artifactFindMany.mock.calls[0]?.[0].where).toEqual({
       id: { in: [PRD_ID, "iss-7495"] },
       organizationId: ORG,
+      AND: [sourceVisibleArtifactWhere(ORG)],
     });
   });
 });

@@ -1,24 +1,24 @@
 import type { Extension } from "@hocuspocus/server";
+import { createStsCallerIdentitySigner } from "@repo/http-service/sts-caller-identity";
 import { log } from "@repo/observability/log";
+import { DOC_SYNC_CALLBACK_AUDIENCE } from "@repo/realtime-contract/doc-sync-internal";
+import { StsCallerHeader } from "@repo/realtime-contract/sts-caller";
 import type { DocSyncCallbackConfig } from "../env";
-import type { Tombstones } from "../storage/tombstones";
+import type { DocumentStorage } from "../storage/document-storage";
 import { type CallbackSigner, createCallbackSender } from "./callback-sender";
 import { changeCallbackExtension } from "./change-callback-extension";
 import { createChangeCallbackQueue } from "./change-callback-queue";
 import { createChangeLedger } from "./change-ledger";
-import { createStsCallerIdentitySigner } from "./sts-signer";
 
 export const DOC_SYNC_CALLBACKS_NOT_CONFIGURED_EVENT =
   "doc_sync.callbacks_not_configured";
 
-/**
- * The change-callback extension and its queue's flush when `config` is set;
- * otherwise neither, logged once at warn. `sign` defaults to the STS
- * caller-identity signer (Q-001 default A).
- */
 export function changeCallbacksFor(
   config: DocSyncCallbackConfig | undefined,
-  { tombstones, sign }: { tombstones: Tombstones; sign?: CallbackSigner }
+  {
+    isDeleted,
+    sign,
+  }: { isDeleted: DocumentStorage["isDeleted"]; sign?: CallbackSigner }
 ):
   | { extension: Extension; flush: (deadlineMs: number) => Promise<void> }
   | undefined {
@@ -34,15 +34,24 @@ export function changeCallbacksFor(
   const queue = createChangeCallbackQueue({
     send: createCallbackSender({
       url: config.url,
-      sign: sign ?? createStsCallerIdentitySigner({ region: config.region }),
+      sign: sign ?? stsCallbackSigner(config.region),
     }),
   });
   return {
     extension: changeCallbackExtension({
       ledger: createChangeLedger(),
       queue,
-      tombstones,
+      isDeleted,
     }),
     flush: (deadlineMs) => queue.flush(deadlineMs),
   };
+}
+
+export function stsCallbackSigner(region: string): CallbackSigner {
+  const sign = createStsCallerIdentitySigner({ region });
+  return (bodySha256) =>
+    sign({
+      [StsCallerHeader.Audience]: DOC_SYNC_CALLBACK_AUDIENCE,
+      [StsCallerHeader.BodySha256]: bodySha256,
+    });
 }

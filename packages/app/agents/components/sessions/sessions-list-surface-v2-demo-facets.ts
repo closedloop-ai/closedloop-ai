@@ -13,21 +13,11 @@ import type { SessionFacetFilters } from "../../lib/session-filter-adapter";
 import type { SessionTableRow } from "../../lib/session-list-row";
 import { ownerId } from "./sessions-list-group-values";
 
-/**
- * Per-row evidence a mock host holds outside {@link SessionTableRow}. The row
- * carries no diff counts and no project ids, so without it the Changes facet
- * reads every row as unchanged and the Project facet matches none.
- */
 export type SessionsPreviewFacetEvidence = {
   changeCounts?: (row: SessionTableRow) => SessionChangeCounts;
   projectIds?: (row: SessionTableRow) => readonly string[];
 };
 
-/**
- * Whether a preview row survives every facet the server-driven Sessions menu
- * offers, with the server's semantics: OR within a facet, AND across facets,
- * and an empty selection narrows nothing.
- */
 export function matchesSessionsPreviewFacets(
   row: SessionTableRow,
   facets: SessionFacetFilters,
@@ -44,7 +34,6 @@ type FacetMatcher = (
   evidence: SessionsPreviewFacetEvidence
 ) => boolean;
 
-// Keyed by every facet so a new one fails typecheck until the demo applies it.
 const FACET_MATCHERS: Record<keyof SessionFacetFilters, FacetMatcher> = {
   autonomyTiers: (row, { autonomyTiers }) =>
     anySelected(autonomyTiers, (tier) =>
@@ -80,7 +69,6 @@ const FACET_MATCHERS: Record<keyof SessionFacetFilters, FacetMatcher> = {
     anySelected(userIds, (userId) => userId === ownerId(row)),
 };
 
-// The facet options key a missing harness or model under this value.
 const UNKNOWN_VALUE = "unknown";
 
 function anySelected(

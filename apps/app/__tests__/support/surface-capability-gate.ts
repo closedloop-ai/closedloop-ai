@@ -1,24 +1,6 @@
 import ts from "typescript6";
 import { type ComponentMount, mountsIn, parseTsx } from "./jsx-mount-props";
 
-/**
- * ISS-9223 — what a `gatedOn` claim has to survive before the parity differ
- * accepts it.
- *
- * The claim is "this consumer passes the capability on some mounts and not
- * others, and its own named gate is what decides". Every half is read off the
- * consumer's source rather than graded as prose, because the whole lesson of
- * ISS-9218 is that a free-text escape hatch stops being a check the moment
- * nothing reads it:
- *
- * - the JSX must SHOW the split. A prop no mount passes is simply absent, and a
- *   prop every mount passes is supplied — either way the gate is a fiction and
- *   the ledger has to say something else.
- * - the named gate must be the CONDITION that decides the split, not merely an
- *   identifier the module happens to mention. A reference check alone would let
- *   any unrelated constant already imported for another purpose vouch for the
- *   claim, which is the free-text hatch again wearing an identifier's clothes.
- */
 export function gatedClaimProblem({
   gate,
   hostCode,
@@ -56,17 +38,6 @@ export function gatedClaimProblem({
   return undefined;
 }
 
-/**
- * Whether the deciding condition reads `gate`, directly or through the locals it
- * names.
- *
- * The indirection is the normal shape, not an edge case: a surface reads its
- * flag once into a local (`const pinNameColumn =
- * useFeatureFlagEnabledOptional(BRANCHES_PINNED_NAME_COLUMN_FEATURE_FLAG_KEY)`)
- * and branches on THAT. So the condition's own identifiers are followed to
- * their initializers. Bounded by a visited set, and it does not leave the
- * module — a name this file never binds cannot vouch for anything here.
- */
 function conditionReads(
   condition: ts.Node,
   gate: string,
@@ -102,7 +73,6 @@ function identifiersIn(node: ts.Node): ReadonlySet<string> {
   return names;
 }
 
-/** The initializer of the sole `name = …` declaration in this module, if one. */
 function initializerOf(
   source: ts.SourceFile,
   name: string
@@ -123,28 +93,6 @@ function initializerOf(
   return found.length === 1 ? found[0] : undefined;
 }
 
-/**
- * EVERY condition that chooses between a mount passing `prop` and a mount
- * withholding it — the nodes whose tests are the gates.
- *
- * Both `a ? <X p/> : <X/>` and an `if`/`else` over two returns qualify: what
- * matters is that one branch carries a passing mount and the other carries a
- * withholding one, which is the only shape a gated claim may describe.
- *
- * ALL of them, not the first (davetho review). Stopping at the first split
- * this walk happened to reach let a host with a SECOND, independent
- * `GridTableV2` split withhold the same capability behind an entirely different
- * condition while the ledger's `gatedOn` claim stayed green on the first — a
- * gate vouching for a split it does not control, which is the same false green
- * this whole check exists to stop. The caller requires the declared gate to
- * control each one.
- *
- * A matched node is not descended into, so what is collected is the set of
- * OUTERMOST splits. A conditional nested inside a split is part of how that
- * split renders rather than a second independent decision, and grading it
- * separately would redden a host whose inner branch legitimately reads
- * something else.
- */
 function decidingConditions({
   exportName,
   moduleSpecifier,
@@ -194,11 +142,6 @@ function branchesOf(node: ts.Node): Branches | undefined {
   return undefined;
 }
 
-/**
- * Whether these branches genuinely disagree about `prop` — one side mounts the
- * component WITH it and the other mounts it WITHOUT. A conditional where only
- * one side mounts at all is not a split; it is a mount and an absence.
- */
 function splitsOn(
   branches: Branches,
   mounts: readonly ComponentMount[],
@@ -220,7 +163,6 @@ function splitsOn(
   );
 }
 
-/** The mounts whose element node lies inside `container`'s source span. */
 function mountsWithin(
   mounts: readonly ComponentMount[],
   container: ts.Node
@@ -232,19 +174,6 @@ function mountsWithin(
   );
 }
 
-/**
- * Whether `name` is an IDENTIFIER this module really binds or references, read
- * off the AST.
- *
- * Exists so a suite can prove a negative case is not passing merely because the
- * name it named is absent, WITHOUT text-scanning the source: a `toContain` over
- * the file is the raw-text scan `no-raw-text-source-scan` bans, and this seam
- * reaches its host through a dynamic path the gate cannot see, so nothing but
- * this would have stopped it (whitlockk review). It is also the stricter read — a
- * substring matches a prose mention in a docstring or a longer identifier that
- * merely contains the name, and neither is a reference {@link conditionReads}
- * could ever follow.
- */
 export function moduleReferencesIdentifier(
   code: string,
   name: string

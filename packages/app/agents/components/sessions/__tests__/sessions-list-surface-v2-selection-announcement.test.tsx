@@ -1,30 +1,11 @@
-/**
- * ISS-9574 — the Sessions selected-count announcement, and why the bulk rail
- * could not carry it.
- *
- * `TableBulkActionBar` used to be the live region, but the list rail
- * (`ArtifactBulkActionBar`) returns `null` below two selected rows. A live
- * region announces only what changes while it is ALREADY in the document, so
- * the two moments that matter most — the rail arriving, and a filter or page
- * change shrinking the selection back under its threshold — are exactly the two
- * it is absent for. The region moved to an always-mounted
- * `TableSelectionAnnouncer` and the rail gave its `aria-live` up, because two
- * live regions on one sentence announce it twice.
- *
- * Driven through a CONTROLLED selection rather than simulated clicks: what is
- * under test is what the surface states about a selected set, and a test that
- * depended on the grid's pointer wiring would go green the moment that wiring
- * changed while the announcement stayed missing.
- */
-
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { SESSION_STATUS_LABELS } from "@repo/api/src/types/session-status-display";
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { SESSIONS_STATUS_COLUMN_ID } from "@repo/app/agents/lib/sessions-table-columns";
+import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { sessionStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import { DEFAULT_DATE_RANGE } from "@repo/app/shared/lib/format-utils";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import {
@@ -75,25 +56,20 @@ const GROUPED_VIEW: SessionsListViewState = {
   },
 };
 
-/** A host that supplies a bulk operation, so selection is live at all. */
 const FAVORITES = {
   favoriteIds: new Set<string>(),
-  onChange: () => {
-    // not under test
-  },
-  onToggleFavorite: () => {
-    // not under test
-  },
+  onChange: () => {},
+  onToggleFavorite: () => {},
 };
 
 const NOTHING_SELECTED = "No sessions selected";
 const ONE_SELECTED = "1 session selected";
 const TWO_SELECTED = "2 sessions selected";
-/** The rail's own visible sentence, which only ever reads plural. */
 const BULK_RAIL_COPY = /sessions selected/;
-const ACTIVE_GROUP_NAME = new RegExp(
-  SESSION_STATUS_LABELS[SESSION_STATUS.ACTIVE]
+const SESSION_ACTIVE_LABEL = artifactStatusLabel(
+  sessionStatusView("status-label", SESSION_STATUS.ACTIVE)
 );
+const ACTIVE_GROUP_NAME = new RegExp(SESSION_ACTIVE_LABEL);
 
 let restoreContainerWidth: (() => void) | null = null;
 
@@ -108,18 +84,14 @@ function renderSurface(selectedIds: ReadonlySet<string>) {
   render(
     <SessionsListSurfaceV2
       controlledView={{
-        onChange: () => {
-          // not under test
-        },
+        onChange: () => {},
         totalRows: ROWS.length,
         value: VIEW,
       }}
       favorites={FAVORITES}
       rows={ROWS}
       selection={{
-        onChange: () => {
-          // controlled by the test, never moved by it
-        },
+        onChange: () => {},
         selectedIds,
       }}
       usage={undefined}
@@ -127,15 +99,6 @@ function renderSurface(selectedIds: ReadonlySet<string>) {
   );
 }
 
-/**
- * The surface with a LIVE selection, so its active reconciliation owner can
- * write back.
- *
- * `renderSurface` pins what the surface SAYS about a given set. This pins what
- * happens when the set stops matching the rows — the flow a reader actually
- * hits, and the one neither the rule's unit test nor a fixed-selection render
- * crosses (davetho, PR #7320).
- */
 function StatefulSelectionSurface({
   rows,
   initialSelectedIds,
@@ -156,9 +119,7 @@ function StatefulSelectionSurface({
   return (
     <SessionsListSurfaceV2
       controlledView={{
-        onChange: () => {
-          // not under test
-        },
+        onChange: () => {},
         totalRows,
         value: view,
       }}
@@ -177,7 +138,6 @@ function StatefulSelectionSurface({
   );
 }
 
-/** Selection-count regions; list-update announcements have a separate owner. */
 function liveRegions(): HTMLElement[] {
   return Array.from(
     document.querySelectorAll<HTMLElement>("output[aria-live]")
@@ -188,9 +148,6 @@ describe("Sessions selection announcement source precondition (ISS-9460)", () =>
   it("states the count in exactly ONE selection live region", () => {
     renderSurface(new Set(["ses-1", "ses-2"]));
 
-    // The rail IS mounted at two rows and paints the same sentence, which is
-    // what makes the count assertion load-bearing: leave `aria-live` on the rail
-    // and a reader selecting a third row hears the new count twice.
     expect(screen.getByRole("toolbar", { name: TWO_SELECTED })).toBeVisible();
     const regions = liveRegions();
     expect(regions).toHaveLength(1);
@@ -198,9 +155,6 @@ describe("Sessions selection announcement source precondition (ISS-9460)", () =>
   });
 
   it("keeps stating it BELOW the bulk rail's two-row threshold", () => {
-    // The whole reason the rail cannot carry this. At one row the rail is not in
-    // the document, so a selection shrunk to one by a filter would announce
-    // nothing at all.
     renderSurface(new Set(["ses-1"]));
     expect(screen.queryByText(BULK_RAIL_COPY)).toBeNull();
 
@@ -214,18 +168,12 @@ describe("Sessions selection announcement source precondition (ISS-9460)", () =>
   });
 
   it("speaks the singular at one row, not '1 sessions'", () => {
-    // The `CountNoun` the rail, the count cells and this region now share. A
-    // bare plural, or a tuple read by position, says "1 sessions selected" here.
     renderSurface(new Set(["ses-2"]));
 
     expect(liveRegions()[0]?.textContent).toBe(ONE_SELECTED);
   });
 
   it("follows a filter that takes the selected rows away: rail gone, region says so", () => {
-    // The composed flow, end to end in one mount: a narrowing row set, the
-    // surface's own reconcile write-back, the rail's threshold, and the
-    // sentence. Each of those has its own unit; nothing joined them, so the
-    // announcement could have been correct about a set that never updated.
     restoreContainerWidth = stubContainerWidthPx(1440);
     const { rerender } = render(
       <StatefulSelectionSurface
@@ -237,7 +185,6 @@ describe("Sessions selection announcement source precondition (ISS-9460)", () =>
     expect(screen.getByRole("toolbar", { name: TWO_SELECTED })).toBeVisible();
     expect(liveRegions()[0]?.textContent).toBe(TWO_SELECTED);
 
-    // The filter lands: neither selected row survives it.
     rerender(
       <StatefulSelectionSurface
         initialSelectedIds={new Set(["ses-1", "ses-2"])}
@@ -245,13 +192,8 @@ describe("Sessions selection announcement source precondition (ISS-9460)", () =>
       />
     );
 
-    // By ROLE and NAME, not by the rail's copy: the announcer's own empty
-    // sentence contains "sessions selected" too, so a text query here passes
-    // whether the rail went away or not.
     expect(screen.queryByRole("toolbar", { name: TWO_SELECTED })).toBeNull();
     const regions = liveRegions();
-    // Still exactly one, and it is the one that CHANGED — the moment the rail
-    // could never announce, because it had just unmounted.
     expect(regions).toHaveLength(1);
     expect(regions[0]?.textContent).toBe(NOTHING_SELECTED);
   });
@@ -346,7 +288,7 @@ describe("Sessions selection announcement source precondition (ISS-9460)", () =>
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <StatefulSelectionSurface
@@ -385,7 +327,7 @@ describe("Sessions selection announcement source precondition (ISS-9460)", () =>
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <StatefulSelectionSurface

@@ -4,15 +4,6 @@ import { type KeyboardEvent, useId } from "react";
 import type { GatewayProfileFormState } from "./gateway-profile-form";
 import { ProfileSandboxField } from "./gateway-profile-sandbox-field";
 
-/**
- * ISS-4577: the shared gateway-profile connection form (name, token, relay/api/
- * app URIs, and the per-profile sandbox field). Rendered by both the New-profile
- * dialog and the selected-profile editor in `GatewayProfilesCard`.
- *
- * Extracted from SettingsPanel.tsx so that file
- * trends smaller per the repo file-size discipline, following the sibling
- * ProfileSandboxField split (FEA-4005).
- */
 export function ProfileConnectionFields({
   form,
   onChange,
@@ -27,12 +18,7 @@ export function ProfileConnectionFields({
   onEnter?: () => void;
   tokenPlaceholder: string;
   autoFocusName?: boolean;
-  /** FEA-4005: the current global sandbox, shown as the inherit-hint placeholder. */
   globalSandbox: string;
-  /**
-   * ISS-4577 (whitlockk review): bubble the sandbox field's known-invalid state up
-   * so the owning Save button can be disabled for a settled risky/missing path.
-   */
   onSandboxValidityChange?: (invalid: boolean) => void;
 }) {
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -43,7 +29,6 @@ export function ProfileConnectionFields({
   const fieldIdPrefix = useId();
   const profileNameId = `${fieldIdPrefix}-name`;
   const authenticationTokenId = `${fieldIdPrefix}-authentication-token`;
-  const relayUriId = `${fieldIdPrefix}-relay-uri`;
   const apiUriId = `${fieldIdPrefix}-api-uri`;
   const appUriId = `${fieldIdPrefix}-app-uri`;
 
@@ -79,20 +64,6 @@ export function ProfileConnectionFields({
         />
       </div>
       <div className="space-y-1">
-        <Label className="text-xs" htmlFor={relayUriId}>
-          Relay URI
-        </Label>
-        <Input
-          className="font-mono text-xs"
-          id={relayUriId}
-          onChange={(e) => onChange({ relayOrigin: e.target.value })}
-          onKeyDown={handleKeyDown}
-          placeholder="https://relay.closedloop.ai"
-          type="text"
-          value={form.relayOrigin}
-        />
-      </div>
-      <div className="space-y-1">
         <Label className="text-xs" htmlFor={apiUriId}>
           API URI
         </Label>
@@ -106,7 +77,7 @@ export function ProfileConnectionFields({
           value={form.apiOrigin}
         />
       </div>
-      <div className="space-y-1 sm:col-span-2">
+      <div className="space-y-1">
         <Label className="text-xs" htmlFor={appUriId}>
           App URI
         </Label>

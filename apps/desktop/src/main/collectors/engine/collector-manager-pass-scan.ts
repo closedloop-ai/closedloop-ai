@@ -1,25 +1,15 @@
-/**
- * @file collector-manager-pass-scan.ts
- * @description The SCAN phase of one `CollectorManager` import pass, split out
- * of `collector-manager.ts` so the engine file keeps only the import loop.
- *
- * The scan is a self-contained responsibility: flag the renderer "preparing"
- * banner and yield before any synchronous directory walk, enumerate the pass's
- * sources, load the DB's existing session ids, compute the pending set, delete
- * the folded-child rows that set identified, and open the progress pass. It
- * owns the try/finally that guarantees the indeterminate "preparing" marker is
- * cleared however the scan ends, and every generation re-check that keeps a
- * stopped/superseded pass from clobbering the live one's shared state.
- *
- * It writes NO import rows — everything after the returned `pendingSources` is
- * the caller's loop.
- */
-import type { HarnessCollector } from "../types.js";
+import type { OwnerStampedSession } from "../../database/session-owner-identity.js";
+import {
+  type AccountSourceHold,
+  isAccountSourceHeld,
+} from "../../session/account-source-hold.js";
+import type { HarnessCollector, NormalizedSession } from "../types.js";
 import type { CatchupCache } from "./catchup-cache.js";
 import type { IngestProgressTracker } from "./collector-manager-ingest-progress.js";
 import {
   collectPendingSources,
   measurePendingSourceBytes,
+  type PendingSource,
   type WatcherEventSources,
 } from "./collector-pending-sources.js";
 import type { E2eAbandonHistoricalPass } from "./e2e-boot-import-abandon-seam.js";
@@ -38,46 +28,36 @@ type ImportPassScanDeps = {
   isImportActive: (generation: number) => boolean;
   deleteSessionRow?: (sessionId: string) => Promise<boolean>;
   log: (message: string) => void;
-  /**
-   * ISS-8982 (TEST-ONLY, `undefined` in every production run): see
-   * `CollectorManagerOptions.e2eAbandonHistoricalPass`.
-   */
   e2eAbandonHistoricalPass?: E2eAbandonHistoricalPass;
+  accountHold?: AccountSourceHold;
+  listExistingSessionIds?: () => Promise<ReadonlySet<string>>;
 };
 
 type ImportPassScan = {
-  /**
-   * `false` when this generation was stopped or superseded while the scan was
-   * suspended. The caller must abandon the pass (`completed: false`) rather
-   * than import against the fields below, which are then empty placeholders.
-   */
   active: boolean;
   sources: string[];
-  /**
-   * ISS-4390: mapped source → the path(s) that actually changed. Empty for
-   * boot/backfill; populated for watcher batches so the transcript lane can
-   * enqueue the changed CHILD transcript instead of the unchanged root.
-   */
   changedPathsBySource: ReadonlyMap<string, string[]>;
   pendingSources: Awaited<ReturnType<typeof collectPendingSources>>;
-  /**
-   * ISS-8346: each pending source's size, measured once here so the import loop
-   * subtracts the SAME number the pass's byte total was built from. Recomputing
-   * it per source at completion time would let a file that grew mid-pass leave
-   * more bytes than it contributed. Empty when this pass is not the tracked
-   * first fill, which is exactly when nothing reads it.
-   */
   pendingBytesBySource: ReadonlyMap<string, number>;
-  /**
-   * ISS-5028: returned to the caller because the import loop needs it to decide
-   * whether a finished source will be READMITTED by the orphan self-heal (see
-   * `willSourceBeRescanned`) — the difference between a source that is durably
-   * done and one that returns in the next resume's `pending`.
-   */
   existingSessionIds: ReadonlySet<string> | undefined;
-  /** Whether this pass is the tracked first historical fill for the harness. */
   trackProgress: boolean;
+  takeUnheld: (
+    pending: PendingSource,
+    sessions: NormalizedSession[]
+  ) => Promise<TakenSessions>;
 };
+
+type TakenSessions = {
+  sessions: NormalizedSession[];
+  anyHeld: boolean;
+  settleHold: (keptLanded: boolean) => boolean;
+};
+
+const keepAll = (sessions: NormalizedSession[]): TakenSessions => ({
+  sessions,
+  anyHeld: false,
+  settleHold: (keptLanded) => keptLanded,
+});
 
 function abandonedScan(trackProgress: boolean): ImportPassScan {
   return {
@@ -88,6 +68,7 @@ function abandonedScan(trackProgress: boolean): ImportPassScan {
     pendingBytesBySource: new Map(),
     existingSessionIds: undefined,
     trackProgress,
+    takeUnheld: (_pending, sessions) => Promise.resolve(keepAll(sessions)),
   };
 }
 
@@ -123,11 +104,6 @@ async function deleteFoldedChildren({
   }
 }
 
-/**
- * Run the scan phase of one import pass. Resolves to `active: false` whenever
- * the generation was stopped or superseded mid-scan, in which case no shared
- * progress state was written and the caller must abandon the pass.
- */
 export async function scanImportPass(
   deps: ImportPassScanDeps
 ): Promise<ImportPassScan> {
@@ -145,12 +121,9 @@ export async function scanImportPass(
     deleteSessionRow,
     log,
     e2eAbandonHistoricalPass,
+    accountHold,
+    listExistingSessionIds,
   } = deps;
-  // First-pass historical import: flag "preparing" and yield BEFORE any
-  // synchronous source scan blocks the main thread, so the import banner can
-  // render and start its off-main-thread shimmer before the freeze rather than
-  // only appearing once the total is known afterward. Gated on
-  // `!ingest.hasEntry` so re-entries don't repeat.
   if (lowDutyImport && !ingest.hasEntry(collector.key)) {
     ingest.markPreparing(collector.key);
     await waitForRendererBackgroundSlot();
@@ -159,22 +132,13 @@ export async function scanImportPass(
       return abandonedScan(false);
     }
   }
-  // Track first-pass progress for this harness (the big historical fill).
   const trackProgress =
     lowDutyImport && ingest.isFirstPassPending(collector.key);
-  // The scan (source enumeration, existing-id load, pending computation) runs
-  // inside try/finally so the "preparing" marker is ALWAYS cleared once the
-  // total is known or the scan fails — a throw here must not leave the banner
-  // stuck showing "preparing" forever.
   try {
-    // Enumerate sources only AFTER the preparing yield. `listSources()` does a
-    // synchronous recursive directory walk that, for a large local history, is
-    // itself a main-thread freeze; resolving it lazily here (rather than at the
-    // call site) keeps it from running before the banner can paint.
     const { sources, changedPathsBySource } = resolveSources();
     const existingSessionIds = await loadExistingSessionIds();
     const foldedChildSessionIds = new Set<string>();
-    const pendingSources = await collectPendingSources(
+    const collectedSources = await collectPendingSources(
       collector,
       cache,
       sources,
@@ -182,11 +146,11 @@ export async function scanImportPass(
       foldedChildSessionIds,
       quarantine
     );
-    // FEA-2264: collectPendingSources now yields cooperatively, so this
-    // generation may have been stopped or superseded by a restart while the
-    // scan was suspended. Bail before mutating shared state (folded-child
-    // deletes, ingestProgress, the backfill log) so a stale generation cannot
-    // clobber the live one's banner/progress.
+    const pendingSources = accountHold
+      ? collectedSources.filter(
+          (pending) => !isPendingSourceHeld(pending, collector, accountHold)
+        )
+      : collectedSources;
     if (!isImportActive(generation)) {
       return abandonedScan(trackProgress);
     }
@@ -198,23 +162,11 @@ export async function scanImportPass(
       deleteSessionRow,
       log,
     });
-    // The delete loop above awaits `deleteSessionRow` per folded child. The
-    // in-loop guard only re-checks at the TOP of each iteration, so after the
-    // FINAL await we can fall through here on a superseded generation: a
-    // stop()/restart that landed during that last await bumped the generation
-    // (and stop() cleared `ingestProgress`). Re-check before writing shared
-    // progress state below, or this stale continuation repopulates
-    // `ingestProgress` (undoing stop()'s clear) or clobbers the new
-    // generation's live entry with a reset {total, processed: 0}.
     if (!isImportActive(generation)) {
       return abandonedScan(trackProgress);
     }
     let pendingBytesBySource: ReadonlyMap<string, number> = new Map();
     if (trackProgress && pendingSources.length > 0) {
-      // ISS-8346: sizing the pending set awaits (a batch collector's sources
-      // carry no stat and are stat'd here), so re-check the generation before
-      // opening the pass, for the same reason every other await in this scan
-      // does — a stale continuation must not reopen a pass `stop()` just closed.
       const measured = await measurePendingSourceBytes(pendingSources);
       if (!isImportActive(generation)) {
         return abandonedScan(trackProgress);
@@ -225,20 +177,12 @@ export async function scanImportPass(
         pendingSources.length,
         measured.totalBytes
       );
-      // ISS-8982 (TEST-ONLY): throws a recoverable `DbHostExitError` while this
-      // harness's seam budget lasts, so the pass the line above just opened
-      // abandons exactly as it would had the db-host died under it.
-      //
-      // AFTER `beginPass`, and that ordering is load-bearing: a pass that
-      // rejects before it opens takes `abandonPass`'s `!startedAt` early return
-      // and records NO shortfall, so `drained` reads true alongside
-      // `retriesExhausted` (ISS-5808/ISS-5281, and the budget docblock in
-      // `collector-manager-ingest-progress.ts`). Moving this above `beginPass`
-      // would silently flip that, and drive the terminal over a state that
-      // claims the queue emptied. `undefined` outside the E2E launch env, where
-      // this is an optional call on nothing.
       e2eAbandonHistoricalPass?.(collector.key);
     }
+    const listExistingForHold = existingForHold(
+      existingSessionIds,
+      listExistingSessionIds
+    );
     return {
       active: true,
       sources,
@@ -247,11 +191,128 @@ export async function scanImportPass(
       pendingBytesBySource,
       existingSessionIds,
       trackProgress,
+      takeUnheld: (pending, parsedSessions) =>
+        takeUnheldSessions({
+          pending,
+          sessions: parsedSessions,
+          batchSource: collector.batch === true,
+          listExistingSessionIds: listExistingForHold,
+          accountHold,
+        }),
     };
   } finally {
-    // The scan finished (the total is now set above, or there is nothing to
-    // import) or it threw — either way, leave the indeterminate "preparing"
-    // state so it can never stay stuck on.
     ingest.clearPreparing(collector.key);
   }
+}
+
+function isPendingSourceHeld(
+  pending: PendingSource,
+  collector: HarnessCollector,
+  hold: AccountSourceHold
+): boolean {
+  const fingerprint = pendingFingerprint(pending);
+  if (fingerprint !== null && hold.isParsedHold(pending.source, fingerprint)) {
+    return true;
+  }
+  return (
+    !collector.batch &&
+    isAccountSourceHeld(hold, {
+      lastWrittenAtMs: pending.stat?.mtimeMs ?? null,
+      startedAtMs: null,
+    })
+  );
+}
+
+function pendingFingerprint(pending: PendingSource): string | null {
+  const { snapshot, stat } = pending;
+  if (snapshot?.fingerprint) {
+    return snapshot.fingerprint;
+  }
+  return stat ? `${stat.mtimeMs}:${stat.size}` : null;
+}
+
+async function takeUnheldSessions(input: {
+  pending: PendingSource;
+  sessions: NormalizedSession[];
+  batchSource: boolean;
+  listExistingSessionIds?: () => Promise<ReadonlySet<string>>;
+  accountHold?: AccountSourceHold;
+}): Promise<TakenSessions> {
+  const { pending, batchSource, accountHold } = input;
+  if (!accountHold) {
+    return keepAll(input.sessions);
+  }
+  const owner = accountHold.ownerForImport();
+  const mtimeMs = pending.stat?.mtimeMs ?? null;
+  const lastWrittenAtMs = (session: NormalizedSession) =>
+    batchSource ? lastSessionInstantMs(session) : mtimeMs;
+  const held = input.sessions.filter((session) =>
+    isAccountSourceHeld(accountHold, {
+      lastWrittenAtMs: lastWrittenAtMs(session),
+      startedAtMs: instantMs(session.startedAt),
+    })
+  );
+  const startedElsewhere = held.filter(
+    (session) => !accountHold.isHeld(lastWrittenAtMs(session))
+  );
+  const existing =
+    startedElsewhere.length > 0
+      ? await input.listExistingSessionIds?.()
+      : undefined;
+  const kept = input.sessions
+    .filter(
+      (session) =>
+        !held.includes(session) ||
+        (startedElsewhere.includes(session) &&
+          existing?.has(session.sessionId) === true)
+    )
+    .map((session): NormalizedSession & OwnerStampedSession =>
+      owner ? { ...session, importOwner: owner } : session
+    );
+  if (kept.length === input.sessions.length) {
+    return keepAll(kept);
+  }
+  const fingerprint = pendingFingerprint(pending);
+  return {
+    sessions: kept,
+    anyHeld: true,
+    settleHold: (keptLanded) => {
+      if (keptLanded && fingerprint !== null) {
+        accountHold.noteParsedHold(pending.source, fingerprint);
+      }
+      return false;
+    },
+  };
+}
+
+function lastSessionInstantMs(session: NormalizedSession): number | null {
+  return instantMs(session.endedAt ?? session.startedAt);
+}
+
+function instantMs(instant: string | null | undefined): number | null {
+  const parsed = instant ? Date.parse(instant) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function readOncePerPass(
+  read: () => Promise<ReadonlySet<string>>
+): () => Promise<ReadonlySet<string>> {
+  let pending: Promise<ReadonlySet<string>> | null = null;
+  return () => {
+    pending ??= read().catch((error: unknown) => {
+      pending = null;
+      throw error;
+    });
+    return pending;
+  };
+}
+
+function existingForHold(
+  loaded: ReadonlySet<string> | undefined,
+  read: (() => Promise<ReadonlySet<string>>) | undefined
+): (() => Promise<ReadonlySet<string>>) | undefined {
+  if (loaded !== undefined) {
+    return () => Promise.resolve(loaded);
+  }
+  return read ? readOncePerPass(read) : undefined;
 }

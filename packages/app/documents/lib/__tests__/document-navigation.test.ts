@@ -56,9 +56,6 @@ describe("getDocumentRoute", () => {
     expect(getDocumentRoute(doc)).toBeNull();
   });
 
-  // ISS-4382: the DOC (evergreen document) subtype now has a real editor at
-  // /documents/:slug, so it IS internally navigable — getDocumentRoute routes
-  // DOC rows there, making them clickable.
   test("routes Doc documents to the org-relative /documents/:slug", () => {
     const doc = createMockDocument({
       type: DocumentType.Doc,
@@ -78,9 +75,6 @@ describe("isNavigableDocument", () => {
   });
 });
 
-// FEA-3635: the linked-artifact wire shape (SessionLinkedArtifact) carries
-// `documentType` + `slug`, so it resolves via getDocumentTypeRoute rather than
-// the Artifact-keyed getArtifactRoute.
 describe("getDocumentTypeRoute", () => {
   test("routes each navigable document type to /documents/:slug", () => {
     expect(getDocumentTypeRoute(DocumentType.Feature, "FEA-3628")).toBe(
@@ -138,9 +132,6 @@ describe("getArtifactRoute", () => {
   });
 });
 
-// FEA-4292: a branch's linked artifacts carry ONLY a slug (the slug embedded in
-// the branch name — no documentType), so getRouteForSlug derives the type from
-// the slug prefix and delegates to getDocumentTypeRoute.
 describe("getRouteForSlug", () => {
   test("routes each navigable typed-slug prefix to its org-relative route", () => {
     expect(getRouteForSlug("FEA-3595")).toBe(
@@ -158,9 +149,6 @@ describe("getRouteForSlug", () => {
     expect(getRouteForSlug("DOC-1")).toBe(`/${DOCUMENT_ROUTE_PREFIX}/DOC-1`);
   });
 
-  // A lowercase branch-name slug must resolve to the CANONICAL-cased route, not a
-  // lowercase one: the by-slug DB lookup is a case-sensitive exact match against
-  // the stored `FEA-1952`/`ISS-1952` row, so `/documents/fea-1952` would 404 (whitlockk).
   test("normalizes a lowercase prefix to canonical case in the route", () => {
     expect(getRouteForSlug("fea-1952")).toBe(
       `/${DOCUMENT_ROUTE_PREFIX}/FEA-1952`
@@ -173,9 +161,6 @@ describe("getRouteForSlug", () => {
     );
   });
 
-  // The FEA compat alias resolves to the Issue route WITHOUT re-listing FEA here:
-  // the alias entry is derived from SLUG_PREFIX_ALIASES (the single alias SSOT),
-  // so both prefixes for the same identity route identically (whitlockk).
   test("resolves the FEA compat alias to the Issue route via the alias SSOT", () => {
     expect(getRouteForSlug("FEA-592")).toBe(
       `/${DOCUMENT_ROUTE_PREFIX}/FEA-592`
@@ -221,9 +206,6 @@ describe("getDocumentTypeLabel", () => {
   });
 });
 
-// FEA-4292: the branch panel names the artifact KIND per row from the slug
-// alone. getLabelForSlug is the label peer of getRouteForSlug — same prefix →
-// same DocumentType, so a routable slug always carries a kind label too.
 describe("getLabelForSlug", () => {
   test("names each navigable typed-slug prefix", () => {
     expect(getLabelForSlug("FEA-3595")).toBe("Issue");

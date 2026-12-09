@@ -1,20 +1,3 @@
-/**
- * ISS-5414 — the size-coverage caveat reaches a reader on the desktop Delivery
- * dashboard, and quotes THIS surface's population.
- *
- * PLN-1535 M4 shipped `mergedPrsScanned` / `mergedPrsWithoutLoc` on the cloud
- * response, both `internal`, so nothing rendered them and the KLOC and
- * Median-PR-size tiles presented a partial-coverage lower bound as if it were
- * the whole figure. Desktop emitted no such pair at all. These cases pin the
- * fixed behaviour on the local producer: it emits the pair under the
- * `capturedPrs*` keys (this surface's tiles measure CAPTURED PRs, not merged
- * ones), and both tiles' captions state how much of that population it could
- * actually size.
- *
- * Lives beside `local-insights-contract.test.ts` rather than inside it: that
- * file is a grandfathered over-size module the repo's shrink-only rule forbids
- * growing.
- */
 import assert from "node:assert/strict";
 import {
   InsightsPeriod,
@@ -24,9 +7,6 @@ import { test } from "vitest";
 import { computeLocalInsights } from "../src/main/database/local-insights.js";
 import { openTestPrisma, type RawDb } from "./prisma-test-utils.js";
 
-// Mirrors `local-insights-contract.test.ts`: the insights SQL buckets by the
-// process-local timezone, so pin a real negative-offset zone at module eval
-// before any DB is opened or Date is read.
 process.env.TZ = "America/Chicago";
 
 const NOW = new Date("2026-06-22T00:00:00.000Z");
@@ -48,13 +28,6 @@ async function seedCapturedPrs(db: RawDb, prs: readonly CapturedPr[]) {
   }
 }
 
-/**
- * The emitted KPI for `key`, or a placeholder that fails the caller's own
- * assertion. Returning a sentinel rather than asserting here keeps every
- * assertion inside a `test()` body (Biome `noMisplacedAssertion`), and the
- * sentinel's key can never match a real one, so a missing KPI still fails loudly
- * on the caller's `assert.equal`.
- */
 function deliveryKpi(
   kpis: readonly { key: string; value: number | null; sub: string }[],
   key: string
@@ -71,10 +44,6 @@ function deliveryKpi(
 test("ISS-5414 × ISS-5412: an unknown KLOC still carries the clause that says why", async () => {
   const { db, prisma, close } = await openTestPrisma();
   try {
-    // Neither PR carries line counts, so ISS-5412 makes the KLOC value UNKNOWN
-    // (`—`) rather than a measured-looking 0.0. Neither branch produced this
-    // pairing alone: the dash needs the caption to say what is missing, and the
-    // caption must not be dropped just because the value went null.
     await seedCapturedPrs(db, [
       { id: "pr-unsized-a", number: 1 },
       { id: "pr-unsized-b", number: 2 },
@@ -112,8 +81,6 @@ test("ISS-5414: an empty window leaves both captions unqualified", async () => {
       NOW
     );
 
-    // No captured PRs means no population for the figure to be a share of, so
-    // "sized 0 of 0 captured PRs" would be noise rather than a caveat.
     assert.equal(deliveryKpi(delivery.kpis, "capturedPrsScanned").value, 0);
     assert.equal(
       deliveryKpi(delivery.kpis, "kloc").sub,

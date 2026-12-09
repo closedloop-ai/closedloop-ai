@@ -29,17 +29,11 @@ import {
 import { SESSION_STATUS } from "./types/session-status.ts";
 
 describe("matchesCostBucket", () => {
-  // FEA-4293 (Marisol's decision): the upper bound is INCLUSIVE and the lower bound
-  // is EXCLUSIVE (except the first bucket's inclusive 0), so a displayed $N.00
-  // boundary value falls into the bucket whose maxCost is N — a row shown as
-  // exactly $1.00 is "≤ $1", not "$1 to $10".
   it("uses exclusive lower / inclusive upper bounds", () => {
     expect(matchesCostBucket(0, "under_1")).toBe(true);
     expect(matchesCostBucket(0.99, "under_1")).toBe(true);
-    // Exactly $1.00 is IN the first bucket now (≤ $1), not the second.
     expect(matchesCostBucket(1, "under_1")).toBe(true);
     expect(matchesCostBucket(1, "from_1_to_10")).toBe(false);
-    // The next bucket starts just above $1.00.
     expect(matchesCostBucket(1.01, "from_1_to_10")).toBe(true);
     expect(matchesCostBucket(10, "from_1_to_10")).toBe(true);
     expect(matchesCostBucket(10, "from_10_to_50")).toBe(false);
@@ -50,7 +44,6 @@ describe("matchesCostBucket", () => {
   });
 
   it("treats the top bucket as unbounded above", () => {
-    // $50.00 is the inclusive top of "$10 to $50", so "$50+" starts ABOVE it.
     expect(matchesCostBucket(50.01, "from_50")).toBe(true);
     expect(matchesCostBucket(10_000, "from_50")).toBe(true);
     expect(matchesCostBucket(49.99, "from_50")).toBe(false);
@@ -68,9 +61,6 @@ describe("matchesCostBucket", () => {
 
   it("covers the full non-negative cost range with no gaps", () => {
     expect(SESSION_COST_BUCKETS[0].minCost).toBe(0);
-    // Adjacent buckets meet at a shared boundary value; the upper bound is
-    // inclusive there and the next lower bound is exclusive, so the displayed
-    // 2dp grid is partitioned with no gap and no overlap.
     for (let i = 1; i < SESSION_COST_BUCKETS.length; i += 1) {
       expect(SESSION_COST_BUCKETS[i].minCost).toBe(
         SESSION_COST_BUCKETS[i - 1].maxCost
@@ -80,8 +70,6 @@ describe("matchesCostBucket", () => {
   });
 
   it("routes a displayed $N.00 boundary into exactly one bucket (no overlap)", () => {
-    // Each shared boundary $N.00 must match exactly one bucket: the one whose
-    // inclusive maxCost is N.
     for (const value of [1, 10, 50]) {
       const matching = SESSION_COST_BUCKETS.filter((bucket) =>
         matchesCostBucket(value, bucket.id)
@@ -91,50 +79,34 @@ describe("matchesCostBucket", () => {
     }
   });
 
-  // FEA-4293: the bucket boundary must agree with the DISPLAYED (2dp) figure the
-  // Cost cell renders, not the raw sub-cent value.
   it("keeps a sub-dollar cost that DISPLAYS $1.00 inside the ≤ $1 cohort", () => {
-    // 0.996 renders as "$1.00" in the cell; with the inclusive upper bound it
-    // stays in "≤ $1" (Marisol's decision) and is OUT of "$1 to $10".
     expect(matchesCostBucket(0.996, "under_1")).toBe(true);
     expect(matchesCostBucket(0.996, "from_1_to_10")).toBe(false);
-    // Exactly on the display-rounding boundary (0.995 rounds to $1.00).
     expect(matchesCostBucket(0.995, "under_1")).toBe(true);
     expect(matchesCostBucket(0.995, "from_1_to_10")).toBe(false);
   });
 
   it("keeps a cost that DISPLAYS $0.99 inside the ≤ $1 cohort", () => {
-    // 0.994 renders as "$0.99", so it stays in "≤ $1".
     expect(matchesCostBucket(0.994, "under_1")).toBe(true);
     expect(matchesCostBucket(0.994, "from_1_to_10")).toBe(false);
     expect(matchesCostBucket(0.99, "under_1")).toBe(true);
   });
 
   it("moves a cost that DISPLAYS $1.01 up into the $1 to $10 bucket", () => {
-    // 1.006 renders as "$1.01" — above the inclusive $1.00 top of "≤ $1", so it
-    // is the first value that belongs in "$1 to $10".
     expect(matchesCostBucket(1.006, "under_1")).toBe(false);
     expect(matchesCostBucket(1.006, "from_1_to_10")).toBe(true);
   });
 
   it("applies the same inclusive-upper boundary at every bucket edge", () => {
-    // 9.996 -> "$10.00": inclusive top of "$1 to $10", NOT in "$10 to $50".
     expect(matchesCostBucket(9.996, "from_1_to_10")).toBe(true);
     expect(matchesCostBucket(9.996, "from_10_to_50")).toBe(false);
-    // 49.996 -> "$50.00": inclusive top of "$10 to $50", NOT in "$50+".
     expect(matchesCostBucket(49.996, "from_10_to_50")).toBe(true);
     expect(matchesCostBucket(49.996, "from_50")).toBe(false);
   });
 
-  // FEA-4294 codex P2: an EXACT half-cent boundary (`9.995`) — `Math.round(cost *
-  // 100)` drifted here on binary-float error and left this $10.00 session in "$1
-  // to $10". With the display-formatter-based rounding it displays "$10.00", the
-  // inclusive top of "$1 to $10", so it stays there and is NOT in "$10 to $50".
   it("buckets an exact half-cent boundary session by its DISPLAYED value", () => {
-    // 9.995 renders as "$10.00" — the inclusive top of "$1 to $10".
     expect(matchesCostBucket(9.995, "from_1_to_10")).toBe(true);
     expect(matchesCostBucket(9.995, "from_10_to_50")).toBe(false);
-    // 0.995 renders as "$1.00": the inclusive top of "≤ $1".
     expect(matchesCostBucket(0.995, "under_1")).toBe(true);
     expect(matchesCostBucket(0.995, "from_1_to_10")).toBe(false);
   });
@@ -149,11 +121,6 @@ describe("roundDisplayedCost", () => {
     expect(roundDisplayedCost(0)).toBe(0);
   });
 
-  // FEA-4294 codex P2: half-cent boundaries where `Math.round(cost * 100)` drifts
-  // on binary-float error (`9.995 * 100 === 999.4999999999999` → 9.99) but the
-  // `Intl.NumberFormat` display renders half-away-from-zero. The rounded value
-  // must equal what `formatCost` shows, at EVERY such boundary — not just the
-  // ones binary float happens to get right.
   it("matches the display formatter at half-cent boundaries (no float drift)", () => {
     const displayed = (cost: number) =>
       Number(
@@ -166,15 +133,12 @@ describe("roundDisplayedCost", () => {
     for (const cost of [0.995, 9.995, 1.005, 1.255, 49.995, 2.675, 0.125]) {
       expect(roundDisplayedCost(cost)).toBe(displayed(cost));
     }
-    // The concrete case from the P2 report: displays $10.00, not $9.99.
     expect(roundDisplayedCost(9.995)).toBe(10);
   });
 });
 
 describe("costBucketRawBounds", () => {
   it("shifts the first bucket's inclusive-upper raw bound up by half a cent", () => {
-    // under_1 is [0, 1] displayed → inclusive of $1.00, so the raw upper is
-    // maxCost + half a cent (1.005): a raw 1.0 that displays $1.00 is IN.
     const underOne = getSessionCostBucket("under_1");
     if (!underOne) {
       throw new Error("under_1 bucket missing");
@@ -185,8 +149,6 @@ describe("costBucketRawBounds", () => {
   });
 
   it("shifts an interior bucket's exclusive lower up by half a cent", () => {
-    // from_1_to_10 is (1, 10] displayed: lower exclusive of $1.00 → raw 1.005;
-    // upper inclusive of $10.00 → raw 10.005.
     const midBucket = getSessionCostBucket("from_1_to_10");
     if (!midBucket) {
       throw new Error("from_1_to_10 bucket missing");
@@ -203,14 +165,10 @@ describe("costBucketRawBounds", () => {
     }
     const bounds = costBucketRawBounds(top);
     expect(bounds.lt).toBeNull();
-    // (50, ∞) displayed: exclusive lower of $50.00 → raw 50.005.
     expect(bounds.gte).toBeCloseTo(50.005, 10);
   });
 
   it("selects rows by displayed value, matching matchesCostBucket", () => {
-    // A raw value in [gte, lt) on the raw column must be exactly the set
-    // matchesCostBucket accepts for the same bucket — the DB twin of the
-    // in-memory rounding.
     for (const bucketId of [
       "under_1",
       "from_1_to_10",
@@ -240,8 +198,6 @@ describe("sessionCostIsNumeric (FEA-4294 / ISS-4481)", () => {
   });
 
   it("treats an unknown/blank cost (renders — ) as NOT numeric", () => {
-    // estimatedCost 0 with no subscription = the "—" cell; must be excluded from
-    // numeric buckets so it never satisfies "< $1".
     expect(sessionCostIsNumeric({ estimatedCost: 0 })).toBe(false);
     expect(sessionCostIsNumeric({ estimatedCost: 0, billingMode: null })).toBe(
       false
@@ -252,10 +208,6 @@ describe("sessionCostIsNumeric (FEA-4294 / ISS-4481)", () => {
   });
 
   it("treats a WORKED $0 subscription session (shows a $ figure) as numeric", () => {
-    // ISS-4481: a subscription session is only numeric if it did measurable work
-    // — `deriveCostAvailability` renders the $ figure for Subscription, but only
-    // AFTER the measurable-work gate. Any substantive signal (a turn here) proves
-    // work.
     expect(
       sessionCostIsNumeric({
         estimatedCost: 0,
@@ -273,11 +225,6 @@ describe("sessionCostIsNumeric (FEA-4294 / ISS-4481)", () => {
   });
 
   it("treats a NO-WORK $0 subscription session (renders — ) as NOT numeric", () => {
-    // ISS-4418/ISS-4481: a subscription session that never ran (no turns/tokens/
-    // tool-uses, $0) renders "—", not "$0.00" — so it is Unknown, not numeric,
-    // exactly like `deriveCostAvailability`'s no-work branch. This is the case the
-    // codex P2 / stage threads flagged: the old predicate wrongly called it
-    // numeric and hid it from the Unknown facet.
     expect(
       sessionCostIsNumeric({ estimatedCost: 0, billingMode: "max_20x" })
     ).toBe(false);
@@ -342,8 +289,6 @@ describe("matchesUnknownCost (ISS-4481)", () => {
   });
 
   it("MATCHES a NO-WORK $0 subscription session (renders — , codex P2 gap)", () => {
-    // The core ISS-4481 regression: a no-work subscription session renders "—", so
-    // the Unknown facet must include it — the old predicate excluded it.
     expect(
       matchesUnknownCost({ estimatedCost: 0, billingMode: "max_20x" })
     ).toBe(true);
@@ -373,16 +318,13 @@ describe("isExhaustiveCostFilter (ISS-4481 shafty thread)", () => {
 
   it("is true when every numeric bucket AND Unknown are selected", () => {
     expect(isExhaustiveCostFilter(everyId)).toBe(true);
-    // Order-independent and duplicate-tolerant.
     expect(isExhaustiveCostFilter([...everyId, ...everyId, "junk"])).toBe(true);
   });
 
   it("is false when any option is missing", () => {
     expect(isExhaustiveCostFilter(everyId.slice(1))).toBe(false);
     expect(
-      isExhaustiveCostFilter(
-        SESSION_COST_BUCKETS.map((bucket) => bucket.id) // numeric only, no Unknown
-      )
+      isExhaustiveCostFilter(SESSION_COST_BUCKETS.map((bucket) => bucket.id))
     ).toBe(false);
     expect(isExhaustiveCostFilter([SESSION_UNKNOWN_COST_BUCKET_ID])).toBe(
       false
@@ -414,8 +356,6 @@ describe("costFilterIncludesUnknown (ISS-4481)", () => {
 
 describe("SESSION_COST_FILTER_OPTIONS (ISS-4481)", () => {
   it("equals the numeric buckets plus a trailing Unknown option (== displayed cost states)", () => {
-    // The option set must cover every displayed cost state: a $ figure lands in
-    // one numeric bucket, a "—" row is Unknown. No rendered state is unselectable.
     expect(SESSION_COST_FILTER_OPTIONS.map((option) => option.id)).toEqual([
       ...SESSION_COST_BUCKETS.map((bucket) => bucket.id),
       SESSION_UNKNOWN_COST_BUCKET_ID,
@@ -429,8 +369,6 @@ describe("SESSION_COST_FILTER_OPTIONS (ISS-4481)", () => {
   });
 
   it("does NOT leak the Unknown id into the numeric-bucket lookup", () => {
-    // The Unknown id is not a numeric bucket, so getSessionCostBucket ignores it —
-    // matchesCostBucket / costBucketRawBounds never reason about it.
     expect(
       getSessionCostBucket(SESSION_UNKNOWN_COST_BUCKET_ID)
     ).toBeUndefined();
@@ -481,8 +419,6 @@ describe("matchesChangePresence", () => {
   });
 
   it("wires the options list to the canonical ids (SSOT, ISS-4548)", () => {
-    // The options derive from SessionChangePresenceId, so the matcher and the
-    // cloud where-builder move with any id rename instead of drifting a literal.
     expect(SESSION_CHANGE_PRESENCE_OPTIONS.map((o) => o.id)).toEqual([
       SessionChangePresenceId.HasChanges,
       SessionChangePresenceId.NoChanges,
@@ -570,9 +506,6 @@ describe("isSubstantiveSession (FEA-3284)", () => {
   });
 
   it("is substantive on component invocations only (ISS-5801)", () => {
-    // The slash-command/skill/subagent/hook-only shape: no turn, no token, no
-    // toolName-bearing event — but derived invocation records exist, so the
-    // session did real work and must not be withheld from sync.
     expect(isSubstantiveSession({ componentInvocationCount: 1 })).toBe(true);
     expect(
       isSubstantiveSession({
@@ -599,17 +532,11 @@ describe("isSubstantiveSession (FEA-3284)", () => {
   });
 
   it("pins the quality contract vocabulary + defaults", () => {
-    // FEA-4145: the segment added `idle` between `substantive` and `all`.
     expect(SESSION_QUALITY_VALUES).toEqual(["substantive", "idle", "all"]);
-    // FEA-3345 tripwire: the absent-param default MUST stay fail-open (`all`) so
-    // ungated surfaces (dashboards/insights/feeds) show every session. Do NOT
-    // change without revisiting FEA-3345.
     expect(DEFAULT_SESSION_QUALITY).toBe("all");
   });
 
   it("resolveSessionQuality is fail-open: absent resolves to the default, explicit passes through", () => {
-    // The single resolver both web seams share (FEA-3345): absent/nullish ⇒ the
-    // fail-open default; an explicit value is honored verbatim.
     expect(resolveSessionQuality(undefined)).toBe("all");
     expect(resolveSessionQuality(null)).toBe("all");
     expect(resolveSessionQuality("substantive")).toBe("substantive");
@@ -636,13 +563,6 @@ describe("isSessionVisibleForQuality (FEA-4145)", () => {
 });
 
 describe("SESSION_STATUS_FILTER_VALUES (ISS-4586 / ISS-4858)", () => {
-  // ISS-9939 / ISS-10629 (2026-09-17): the operator ruling retired Waiting,
-  // Stale, and Unknown from this contract — they were derived DISPLAY
-  // projections, not stored statuses, and the ruling collapsed the Sessions
-  // status FILTER (and SORT, ISS-10262) to the three PERSISTED SESSION_STATUS
-  // values. ISS-10364 later retired all three from DISPLAY too, so there is no
-  // longer a wider display vocabulary this filter-input contract is narrower
-  // than — both now offer exactly the three lifecycle values.
   it("offers exactly the canonical Active/Inactive/Error vocabulary, in lifecycle order", () => {
     expect(SESSION_STATUS_FILTER_VALUES).toEqual([
       SESSION_STATUS.ACTIVE,
@@ -652,23 +572,12 @@ describe("SESSION_STATUS_FILTER_VALUES (ISS-4586 / ISS-4858)", () => {
   });
 
   it("no longer offers the retired display-only Waiting/Stale/Unknown facet values", () => {
-    // Plain literals: ISS-10364 retired all three `DISPLAYED_SESSION_STATUS`
-    // members this test used to read them from.
     expect(SESSION_STATUS_FILTER_VALUES).not.toContain("waiting");
     expect(SESSION_STATUS_FILTER_VALUES).not.toContain("stale");
     expect(SESSION_STATUS_FILTER_VALUES).not.toContain("unknown");
   });
 
   it("never offers the retired completed/abandoned values", () => {
-    // ISS-4586 collapsed both into `inactive`, so neither is offered here.
-    //
-    // ISS-4985: a surface that still advertises them no longer sends a filter
-    // that falls through to an exact `artifact.status` match reaching only
-    // not-yet-migrated legacy rows (the pre-ISS-4985 behavior, ISS-4858) — such
-    // a value now folds onto the Inactive predicate that absorbed it. Keeping
-    // them out of the advertised set is still the contract: the fold is inbound
-    // TOLERANCE for a version-skewed caller, not permission to offer a retired
-    // word in the facet.
     expect(SESSION_STATUS_FILTER_VALUES).not.toContain("completed");
     expect(SESSION_STATUS_FILTER_VALUES).not.toContain("abandoned");
   });

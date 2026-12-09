@@ -90,7 +90,6 @@ describe("sessionMeshService.recordFeedback", () => {
       },
       select: { id: true },
     });
-    // The message check fails first, so the agent check never runs.
     expect(db.sessionMeshPresence.findFirst).not.toHaveBeenCalled();
     expect(db.sessionMeshMetricEvent.createMany).not.toHaveBeenCalled();
   });
@@ -165,7 +164,6 @@ describe("sessionMeshService.recordFeedback", () => {
         coordinationOverheadMs: 400,
       })
     ).resolves.toEqual({ ok: true, value: event });
-    // Strict: an absent messageId/agentId is omitted, not written as undefined.
     expect(
       db.sessionMeshMetricEvent.createMany.mock.calls[0]?.[0]
     ).toStrictEqual({

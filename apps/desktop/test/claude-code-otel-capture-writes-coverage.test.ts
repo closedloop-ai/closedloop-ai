@@ -1,24 +1,3 @@
-/**
- * ISS-8730 coverage for `claude-code-otel-capture-writes.ts` — the seven
- * UPSERT builders for ISS-7352 capture list C (MCP / auth / plugin
- * lifecycle), G (the approximated counters), and D's GA half (active time).
- *
- * Each case calls an operation directly against a real (temp SQLite) Prisma
- * client via `db.prisma.write`, then reads the row back with raw SQL — no
- * mocked client, so the assertions pin the ACTUAL upsert semantics: what
- * lands on CREATE, what happens to the detail columns on a second call that
- * shares the row's natural key, and how two records that differ only in a
- * derived-key input land as two rows.
- *
- * The wired-receiver suites (`claude-code-otel-counter-capture.test.ts`,
- * `claude-code-otel-active-time-capture.test.ts`) already prove the upstream
- * NORMALIZER sums delta points that share a key before they reach these
- * operations. This file is one layer down: it pins what the operation ITSELF
- * does if invoked twice on one key directly — which, per the file's own doc
- * comment, REPLACES rather than adds. That is current, deliberate behavior;
- * pinned here, not re-justified.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { effectiveDataRevision } from "../src/main/collectors/engine/effective-data-revision.js";
@@ -158,10 +137,6 @@ function toolResultEvent(
   };
 }
 
-// ---------------------------------------------------------------------------
-// createMcpServerConnectionOperation
-// ---------------------------------------------------------------------------
-
 test("createMcpServerConnectionOperation: a minimal event creates a row with an empty connection_key, null detail, and the deterministic id", async () => {
   await withOtelDb(async (db) => {
     const event = mcpEvent();
@@ -256,11 +231,6 @@ test("createMcpServerConnectionOperation: two attempts differing only in transpo
 });
 
 test("createMcpServerConnectionOperation: a second call on the same key REPLACES a non-key detail field, including nulling one it omits", async () => {
-  // duration_ms is NOT part of connection_key (only transport_type,
-  // server_scope, is_plugin, plugin_id_hash and error_code are), so both
-  // calls below share one row. The update spreads the WHOLE detail object
-  // with `?? null` every time, so a field set on the first call and omitted
-  // on the second is nulled out rather than left alone.
   await withOtelDb(async (db) => {
     await db.prisma.write((client) =>
       createMcpServerConnectionOperation(
@@ -286,10 +256,6 @@ test("createMcpServerConnectionOperation: a second call on the same key REPLACES
   });
 });
 
-// ---------------------------------------------------------------------------
-// createAuthEventOperation
-// ---------------------------------------------------------------------------
-
 test("createAuthEventOperation: a minimal event creates a row with an empty occurrence_key, null detail, and the deterministic id", async () => {
   await withOtelDb(async (db) => {
     const event = authEvent();
@@ -311,8 +277,6 @@ test("createAuthEventOperation: a minimal event creates a row with an empty occu
 });
 
 test("createAuthEventOperation: two logins differing only in auth_method land as two rows", async () => {
-  // Every optional field is folded into occurrence_key, so a differing
-  // auth_method is what separates them.
   await withOtelDb(async (db) => {
     await db.prisma.write((client) =>
       createAuthEventOperation(client, authEvent({ authMethod: "oauth" }), NOW)
@@ -331,9 +295,6 @@ test("createAuthEventOperation: two logins differing only in auth_method land as
 });
 
 test("createAuthEventOperation: a genuinely identical repeat upserts to ONE row under the same id", async () => {
-  // Because occurrence_key folds in every optional field, an event equal in
-  // every way it CAN vary produces one key both times — the collision this
-  // table cannot even express is the re-delivered-batch case.
   await withOtelDb(async (db) => {
     const event = authEvent({ authMethod: "oauth", success: true });
     await db.prisma.write((client) =>
@@ -347,10 +308,6 @@ test("createAuthEventOperation: a genuinely identical repeat upserts to ONE row 
     assert.equal(rows.length, 1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// createPluginEventOperation
-// ---------------------------------------------------------------------------
 
 test("createPluginEventOperation: a minimal event creates a row with an empty plugin_key and the deterministic id", async () => {
   await withOtelDb(async (db) => {
@@ -402,8 +359,6 @@ test("createPluginEventOperation: two plugins loaded at one instant land as two 
 });
 
 test("createPluginEventOperation: a second call on the same key REPLACES install_trigger, nulling it when omitted", async () => {
-  // install_trigger is NOT part of plugin_key (only pluginName, pluginVersion
-  // and marketplaceName are), so both calls below share one row.
   await withOtelDb(async (db) => {
     await db.prisma.write((client) =>
       createPluginEventOperation(
@@ -426,14 +381,7 @@ test("createPluginEventOperation: a second call on the same key REPLACES install
   });
 });
 
-// ---------------------------------------------------------------------------
-// createLinesOfCodeOperation
-// ---------------------------------------------------------------------------
-
 test("createLinesOfCodeOperation: a second call on the same key REPLACES line_count rather than summing it", async () => {
-  // The comment on the source function is explicit that summing happens
-  // upstream in the normalizer; the operation itself is a plain upsert.
-  // Expected 40 here, not 160.
   await withOtelDb(async (db) => {
     await db.prisma.write((client) =>
       createLinesOfCodeOperation(client, locEvent({ lineCount: 120 }), NOW)
@@ -465,10 +413,6 @@ test("createLinesOfCodeOperation: added and removed at one instant land as two r
     assert.equal(rows.length, 2);
   });
 });
-
-// ---------------------------------------------------------------------------
-// createSessionStartOperation
-// ---------------------------------------------------------------------------
 
 test("createSessionStartOperation: a second call on the same key REPLACES session_count rather than summing it", async () => {
   await withOtelDb(async (db) => {
@@ -510,10 +454,6 @@ test("createSessionStartOperation: a genuinely identical repeat upserts to ONE r
     assert.equal(firstId, secondId);
   });
 });
-
-// ---------------------------------------------------------------------------
-// createActiveTimeOperation
-// ---------------------------------------------------------------------------
 
 test("createActiveTimeOperation: a sub-second seconds value is stored as its exact fraction", async () => {
   await withOtelDb(async (db) => {
@@ -563,10 +503,6 @@ test("createActiveTimeOperation: the user's time and the CLI's time at one insta
     assert.equal(rows.length, 2);
   });
 });
-
-// ---------------------------------------------------------------------------
-// createToolResultOperation
-// ---------------------------------------------------------------------------
 
 test("createToolResultOperation: a minimal event creates a row with an empty result_key, null detail, and the deterministic id", async () => {
   await withOtelDb(async (db) => {
@@ -651,8 +587,6 @@ test("createToolResultOperation: two results in one millisecond stay separate ro
 });
 
 test("createToolResultOperation: a second call on the same key REPLACES detail, nulling a field the second call omits", async () => {
-  // success/error_type/toolInputSizeBytes are NOT part of result_key (only
-  // tool_use_id is), so both calls below share one row.
   await withOtelDb(async (db) => {
     await db.prisma.write((client) =>
       createToolResultOperation(
@@ -680,10 +614,6 @@ test("createToolResultOperation: a second call on the same key REPLACES detail, 
     const rows = await selectRows(db, ClaudeCodeOtelTableName.ToolResult);
     assert.equal(rows.length, 1);
     const row = rows[0];
-    // `Number(null)` is 0, so the compare below passes on a NULL too. NULL and
-    // false are the distinction the counter-signals contract turns on (a
-    // refused/absent signal versus a recorded failure), so the replace path
-    // needs this guard more than the create path, not less.
     assert.notEqual(row?.success, null);
     assert.equal(Number(row?.success), 0);
     assert.equal(row?.error_type, "Error:ENOENT");

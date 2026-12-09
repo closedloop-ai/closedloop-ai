@@ -6,7 +6,6 @@ import {
 import { z } from "zod";
 import type { DesktopPrisma } from "./prisma-client.js";
 
-/** One bounded snapshot of the parents of this tick's rejected parts. */
 export function loadInvocationSyncParents(
   prisma: DesktopPrisma,
   sessionSourceKey: string,
@@ -51,12 +50,6 @@ export function loadInvocationSyncParents(
   );
 }
 
-/**
- * The stored retry deadline, or the flag that says it was unreadable. A single
- * corrupt `next_attempt_at` must not reject the whole bounded read — that would
- * send all ten parents to `parentReadFailed` and lose the evidence for the nine
- * intact ones. Mirrors the part side's `createdAt` / `createdAtInvalid` pair.
- */
 function readNextAttemptAt(
   stored: string | null | undefined
 ):

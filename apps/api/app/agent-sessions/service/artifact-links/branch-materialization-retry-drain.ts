@@ -1,5 +1,10 @@
 import { type TransactionClient, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
+import type {
+  BranchOwnerAssignment,
+  CollectBranchOwnerAssignments,
+} from "@/app/branches/branch-owner-seed/branch-owner-seed";
+import { dispatchInferredOwnershipNotifications } from "@/lib/ownership-notifications";
 import {
   type BranchMaterializationResult,
   BranchMaterializationStatus,
@@ -25,13 +30,11 @@ import {
 } from "./branch-materialization-retry-monitor";
 import { BranchMaterializationRetryPolicy } from "./branch-materialization-retry-policy";
 import { isPullRequestHeadAggregateMissingPrIdentity } from "./branch-ref-aggregate";
-import { resolveRepositoryAuthorityByNames } from "./shared";
+import { resolveRepositoryAuthorityByNames } from "./repository-authority";
 
 export const BranchMaterializationRetryDrainBudget = {
   RuntimeMs: 300_000,
   SafetyMarginMs: 30_000,
-  // ISS-10332: 7 since a claim carrying a desktop priority seeds it after
-  // materializing, one more round trip.
   WorstCaseDbRoundTripsPerClaim: 7,
   WorstCaseDbRoundTripMs: 1000,
 } as const;
@@ -72,7 +75,6 @@ type BranchMaterializationRetryClaimEvaluation =
       materialization: BranchMaterializationResult;
     };
 
-/** Drain a bounded serial claim batch with no provider work inside the route. */
 export async function drainBranchMaterializationRetries(
   now = new Date(),
   limit = DEFAULT_DRAIN_LIMIT,
@@ -133,9 +135,13 @@ async function processClaim(
     await settleTerminalClaim(claim, claim.validationReason, now, summary);
     return;
   }
+  const assigned: BranchOwnerAssignment[] = [];
   const evaluation = await withDb.tx((tx) =>
-    evaluateCurrentBranchMaterializationRetryClaim(tx, claim)
+    evaluateCurrentBranchMaterializationRetryClaim(tx, claim, (rows) =>
+      assigned.push(...rows)
+    )
   );
+  dispatchInferredOwnershipNotifications(claim.organizationId, assigned);
   if (evaluation.status === "stale_claim") {
     summary.stale++;
     return;
@@ -169,7 +175,8 @@ async function processClaim(
 
 async function evaluateCurrentBranchMaterializationRetryClaim(
   tx: TransactionClient,
-  claim: BranchMaterializationRetryClaim
+  claim: BranchMaterializationRetryClaim,
+  collectAssigned: CollectBranchOwnerAssignments
 ): Promise<BranchMaterializationRetryClaimEvaluation> {
   const writeGuard = await revalidateCurrentBranchMaterializationRetryClaim(
     tx,
@@ -201,8 +208,8 @@ async function evaluateCurrentBranchMaterializationRetryClaim(
     [aggregate.repositoryFullName]
   );
   const materialization = await materializeSessionBranchAggregate(tx, {
+    collectAssigned,
     organizationId: claim.organizationId,
-    projectId: writeGuard.projectId,
     sessionArtifactId: claim.sourceArtifactId,
     aggregate,
     repositoryAuthority: authorityByFullName.get(aggregate.repositoryFullName),
@@ -367,14 +374,6 @@ function emitTerminalEvent(
   }
 }
 
-/**
- * Null means the retry horizon is spent and the caller must dead-letter.
- *
- * `createdAt` is the horizon ANCHOR, not merely an audit stamp: it dates the
- * row's current scheduling lifetime, which is why an enqueue that revives a
- * terminal row restarts it alongside `attempts` (ISS-8229). Anchoring on a
- * stamp that moved every reschedule instead would make the horizon unreachable.
- */
 function nextRetryAt(
   claim: BranchMaterializationRetryClaim,
   now: Date

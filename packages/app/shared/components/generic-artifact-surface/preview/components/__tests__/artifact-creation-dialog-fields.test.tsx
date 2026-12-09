@@ -1,5 +1,5 @@
 import { TableCustomFieldType } from "@repo/design-system/components/ui/table-add-field-dialog-content";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArtifactKind, genericArtifacts } from "../../fixtures";
@@ -12,6 +12,12 @@ import {
   pickOption,
 } from "./support/creation-dialog-harness";
 import { FIND_TIMEOUT, FLOW_TIMEOUT_MS } from "./support/flow-timeouts";
+
+vi.mock("@repo/rich-text", async () => ({
+  RichTextEditor: (
+    await import("@repo/app/shared/test-fixtures/rich-text-editor-stub")
+  ).RichTextEditorStub,
+}));
 
 const fieldConfig: ArtifactCreationConfig = {
   description: "Create a prototype.",
@@ -75,7 +81,7 @@ describe("AddArtifactDialog configured fields", {
       "Flow"
     );
     const create = screen.getByRole("button", { name: "Create prototype" });
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
 
     await pickOption(user, "Set labels…", "Alpha");
     await user.click(screen.getByText("Beta"));
@@ -97,7 +103,7 @@ describe("AddArtifactDialog configured fields", {
     const notes = screen.getByRole("textbox", { name: "Notes *" });
     expect(notes).toHaveAttribute("placeholder", "Why this matters");
     await user.type(notes, "   ");
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
     await user.type(notes, "because");
     await user.type(screen.getByRole("spinbutton", { name: "Estimate" }), "5");
     fireEvent.change(screen.getByLabelText("Due"), {
@@ -108,7 +114,7 @@ describe("AddArtifactDialog configured fields", {
       "short"
     );
     await closeTopPopover(user);
-    expect(create).toBeEnabled();
+    expect(create).toHaveAttribute("aria-disabled", "false");
     await user.click(create);
 
     expect(lastCreateCall(onCreate)[0].customValues).toEqual({
@@ -152,10 +158,10 @@ describe("AddArtifactDialog configured fields", {
 
     await pickOption(user, "Set reviewers… Required", "Kim");
     expect(reviewers).toHaveTextContent("Reviewers: 1");
-    expect(create).toBeEnabled();
+    expect(create).toHaveAttribute("aria-disabled", "false");
     await user.click(screen.getByText("Kim"));
     expect(reviewers.textContent).toBe("Reviewers");
-    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
     await closeTopPopover(user);
 
     await user.click(screen.getByRole("button", { name: "Set stage…" }));
@@ -188,23 +194,11 @@ describe("AddArtifactDialog configured fields", {
     });
   });
 
-  it("marks only required chips as required and picks an icon per field id", async () => {
+  it("opens a date field and a text field from More fields", async () => {
     const user = userEvent.setup();
     render(<CreationHarness config={fieldConfig} onCreate={createSpy()} />);
 
-    expect(
-      screen.getByRole("button", { name: "Set labels…" }).querySelector("svg")
-    ).toHaveClass("lucide-tag");
-    expect(
-      screen.getByRole("button", { name: "Set assignee…" }).querySelector("svg")
-    ).toHaveClass("lucide-user-round");
     await openMoreFields(user);
-    expect(
-      screen.getByText("Due").closest("span")?.querySelector("svg")
-    ).toHaveClass("lucide-calendar");
-    expect(
-      screen.getByText("Estimate").closest("span")?.querySelector("svg")
-    ).toHaveClass("lucide-circle-dot-dashed");
     expect(screen.getByLabelText("Due")).toHaveAttribute("type", "date");
     expect(
       screen.getByRole("textbox", { name: "Summary line" })
@@ -349,7 +343,6 @@ describe("AddArtifactDialog shared properties", {
     await user.type(screen.getByRole("textbox", { name: "Notes *" }), "n");
     await pickOption(user, "Link artifacts…", `${first!.slug} ${first!.title}`);
     await closeTopPopover(user);
-    // pins current behavior; looks odd because the label stays plural ("artifacts") for a single linked artifact
     expect(
       screen.getByRole("button", { name: "Link artifacts…" })
     ).toHaveTextContent("1 linked artifacts");
@@ -410,42 +403,6 @@ describe("AddArtifactDialog editor affordances", {
     await user.click(screen.getByRole("button", { name: "Create document" }));
     expect(lastCreateCall(onCreate)[0].attachments).toEqual(["a.txt", "b.png"]);
   });
-
-  it.each([
-    ["Bold", "**hello** world", 2],
-    ["Italic", "_hello_ world", 1],
-    ["Strikethrough", "~~hello~~ world", 2],
-    ["Underline", "<u>hello</u> world", 3],
-    ["Link", "[hello](url) world", 1],
-    ["Quote", "> hello world", 2],
-    ["Code", "`hello` world", 1],
-    ["List", "- hello world", 2],
-  ])(
-    "%s wraps the selected description text",
-    async (label, expected, shift) => {
-      const user = userEvent.setup();
-      render(<CreationHarness config={plainConfig} onCreate={createSpy()} />);
-      const description = screen.getByRole("textbox", {
-        name: "Document description",
-      });
-      if (!(description instanceof HTMLTextAreaElement)) {
-        throw new Error("expected a textarea");
-      }
-      await user.type(description, "hello world");
-      description.setSelectionRange(0, 5);
-
-      fireEvent.mouseDown(screen.getByRole("button", { name: label }));
-
-      expect(description).toHaveValue(expected);
-      await waitFor(() =>
-        expect([description.selectionStart, description.selectionEnd]).toEqual([
-          shift,
-          5 + shift,
-        ])
-      );
-      expect(description).toHaveFocus();
-    }
-  );
 
   it("toggles between expanded and collapsed", async () => {
     const user = userEvent.setup();

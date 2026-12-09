@@ -1,10 +1,3 @@
-/**
- * FEA-3568: the sync payload assembly attaches the per-session activity-segment
- * tiling as `activitySegmentRows`, mapped to the wire shape and ordered by start,
- * and OMITS it entirely when a session has no segments (so an absent field never
- * clears cloud rows and pre-backfill history degrades to the honest fallback).
- * Drives the real SQLite -> loadSyncedSessions boundary.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -16,7 +9,6 @@ import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -34,7 +26,6 @@ test("FEA-3568: attaches activitySegmentRows (wire shape, ordered by start) for 
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('seg-1','completed')"
       );
-      // Insert out of start order to prove the assembly orders by start_ms.
       await db.run(
         `INSERT INTO session_activity_segments
            (id, session_id, phase, start_ms, end_ms, confidence, evidence_layers, version, work_item_ref, subagent_id, observed_at)
@@ -111,20 +102,6 @@ test("FEA-3568: omits activitySegmentRows for a session with no segments (honest
 });
 
 test("FEA-3568: bounds the segment load PER SESSION so an over-large session cannot starve a co-hydrated session", async () => {
-  // Regression for the sync starvation/lockup: the tiling load must be bounded
-  // per session at the DB, not globally. A single `take` on a multi-id query
-  // (ordered by sessionId) would let the first, large session consume the whole
-  // budget and hand the second session ZERO segments. Here `seg-aaa` sorts
-  // first and is comfortably large; `seg-bbb` must still get all of its
-  // segments back.
-  //
-  // ISS-4541: the sync-source no longer TRUNCATES an over-`MAX_SYNCED_ACTIVITY_SEGMENTS`
-  // tiling — the full tiling is emitted and chunked across sync parts
-  // downstream. The only remaining sync-source bound is the db-host
-  // memory-safety load ceiling (far above any realistic tiling). So a session a
-  // few hundred rows over the wire cap ships its tiling IN FULL and is NOT
-  // flagged partial; the per-session bound only guards against one session
-  // starving another at the DB read.
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea3568-persession-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
   try {
@@ -137,8 +114,6 @@ test("FEA-3568: bounds the segment load PER SESSION so an over-large session can
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('seg-aaa','completed'), ('seg-bbb','completed')"
       );
-      // seg-aaa: comfortably above the wire cap so a global bound would exhaust
-      // on it, but well under the db-host load ceiling — its FULL tiling ships.
       const bigCount = MAX_SYNCED_ACTIVITY_SEGMENTS + 300;
       const BATCH = 200;
       for (let start = 0; start < bigCount; start += BATCH) {
@@ -155,7 +130,6 @@ test("FEA-3568: bounds the segment load PER SESSION so an over-large session can
            VALUES ${values.join(",")}`
         );
       }
-      // seg-bbb: a small, valid tiling that must survive intact.
       await db.run(
         `INSERT INTO session_activity_segments
            (id, session_id, phase, start_ms, end_ms, confidence, evidence_layers, version, work_item_ref, subagent_id, observed_at)
@@ -173,8 +147,6 @@ test("FEA-3568: bounds the segment load PER SESSION so an over-large session can
       const bbb = sessions.find((s) => s.externalSessionId === "seg-bbb");
       assert.ok(aaa, "seg-aaa hydrated");
       assert.ok(bbb, "seg-bbb hydrated");
-      // ISS-4541: the large session ships its FULL tiling (no sync-source
-      // truncation) — the oversized tiling is chunked downstream, not dropped.
       assert.equal(
         aaa.activitySegmentRows?.length,
         bigCount,
@@ -204,12 +176,6 @@ test("FEA-3568: bounds the segment load PER SESSION so an over-large session can
 });
 
 test("ISS-4541: emits an over-wire-cap tiling IN FULL (no sync-source truncation, no partial flag)", async () => {
-  // The pre-ISS-4541 sync-source truncated any tiling past the wire row/byte
-  // caps and flagged it `activitySegmentRowsTruncated`. That truncation is
-  // GONE: the full tiling is emitted here and chunkOversizedSession paginates
-  // it across sync parts (or dead-letters the whole session against an older
-  // cloud). This asserts the new contract — a tiling past the wire row cap
-  // ships every row and is never flagged partial by the sync-source.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4541-full-tiling-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
   try {
@@ -222,11 +188,8 @@ test("ISS-4541: emits an over-wire-cap tiling IN FULL (no sync-source truncation
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('seg-cap','completed')"
       );
-      // Comfortably above the wire row cap (MAX_SYNCED_ACTIVITY_SEGMENTS) so the
-      // pre-diff behavior would have truncated it, but well under the db-host
-      // load ceiling — the full tiling must ship.
       const rowCount = MAX_SYNCED_ACTIVITY_SEGMENTS + 1000;
-      const BATCH = 200; // under SQLite's 500-row VALUES (compound-select) limit
+      const BATCH = 200;
       for (let start = 0; start < rowCount; start += BATCH) {
         const end = Math.min(start + BATCH, rowCount);
         const values: string[] = [];
@@ -249,8 +212,6 @@ test("ISS-4541: emits an over-wire-cap tiling IN FULL (no sync-source truncation
       assert.ok(session, "session hydrated");
       const rows = session.activitySegmentRows;
       assert.ok(rows, "activitySegmentRows emitted");
-      // The FULL tiling ships — every row, past the wire row cap — because
-      // oversized tilings are chunked across sync parts, not truncated here.
       assert.equal(
         rows.length,
         rowCount,
@@ -260,8 +221,6 @@ test("ISS-4541: emits an over-wire-cap tiling IN FULL (no sync-source truncation
         rows.length > MAX_SYNCED_ACTIVITY_SEGMENTS,
         "the emitted tiling is not clamped to the wire row cap (it exceeds it)"
       );
-      // The sync-source no longer produces a partial cloud tiling, so the
-      // partial-tiling signal is never emitted.
       assert.notEqual(session.activitySegmentRowsTruncated, true);
     } finally {
       await db.close();
@@ -272,9 +231,6 @@ test("ISS-4541: emits an over-wire-cap tiling IN FULL (no sync-source truncation
 });
 
 test("ISS-9865: a tiling past the paging threshold is keyset-paged and shipped in full", async () => {
-  // Over-ceiling sessions are now keyset-paged and their complete tiling
-  // passes through to chunkOversizedSession. The absolute ceiling at 500k is
-  // the new hard backstop.
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4578-ceiling-omit-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
   try {
@@ -287,8 +243,6 @@ test("ISS-9865: a tiling past the paging threshold is keyset-paged and shipped i
       await db.run(
         "INSERT INTO sessions (id, status, name) VALUES ('seg-ceiling','completed','ceiling-session')"
       );
-      // One row PAST the ceiling so the loaded prefix (ceiling + 1) proves
-      // overflow. Bulk-insert in 500-row VALUES batches (SQLite compound limit).
       const rowCount = 50_000 + 1;
       const BATCH = 500;
       for (let start = 0; start < rowCount; start += BATCH) {
@@ -321,8 +275,6 @@ test("ISS-9865: a tiling past the paging threshold is keyset-paged and shipped i
         rowCount,
         "the COMPLETE tiling ships via paged reads"
       );
-      // Never flagged partial (the partial signal is gone) and the rest of the
-      // session still synced (name present).
       assert.notEqual(session.activitySegmentRowsTruncated, true);
       assert.equal(session.name, "ceiling-session");
     } finally {

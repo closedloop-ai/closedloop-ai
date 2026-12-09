@@ -35,14 +35,6 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/**
- * Apply mode hands the sweep to `waitUntil` rather than awaiting it (ISS-7408),
- * but the platform still bounds that lane by the function's own ceiling, so the
- * declaration stays load-bearing: without it the background run is killed at
- * the default mid-sweep. What changed is who waits — the response returns in
- * claim latency instead of the 90s-180s the awaited sweep used to cost on a
- * route a customer hits while onboarding.
- */
 export const maxDuration = 300;
 
 const backfillRequestSchema = z
@@ -73,10 +65,6 @@ export const POST = withAnyAuth<
       const mode = body.mode ?? GitHubBackfillMode.DryRun;
       const { organizationId } = user;
 
-      // Dry run stays on the request path. It writes nothing, and the diff it
-      // computes IS its product — a caller handed a 202 would have no way to read
-      // the preview it asked for. It is a manual diagnostic with nobody onboarding
-      // behind it, which is exactly what Apply below is not.
       if (mode !== GitHubBackfillMode.Apply) {
         const summary = await githubBackfillService.runPostConnectBackfill({
           organizationId,
@@ -91,17 +79,8 @@ export const POST = withAnyAuth<
         return backfillRetryDeferredResponse(gate.retryAfterSeconds);
       }
 
-      // The DURABLE claim is awaited here, on the request path, and only the sweep
-      // goes to `waitUntil` (ISS-7408). Handing the claim to the background lane
-      // too would let this 202 outrun the gate write, and a status poll that beat
-      // it would read the previous run's terminal status and stop polling for good
-      // — the exact "still arriving read as settled" failure this route exists to
-      // remove. By the time the response is written, the next read reports running.
       let start: GitHubBackfillStart;
       try {
-        // ISS-12552: the receipt commits with the lease claim, so
-        // it records the request; the sweep's own writes come later and carry
-        // none. A dry run passes no callback and records none.
         start = await githubBackfillService.startPostConnectBackfill(
           {
             organizationId,
@@ -111,18 +90,11 @@ export const POST = withAnyAuth<
           recordOrganizationWrite(receipts)
         );
       } catch (error) {
-        // The in-memory claim above holds a 20-minute lease, and nothing else
-        // releases it on this path: a transient failure in the durable claim would
-        // otherwise leave this warm instance 429-ing the org for the rest of it,
-        // long after the condition cleared (#5689 review).
         releaseBackfillRetry(organizationId);
         return errorResponse("Failed to start GitHub backfill", error);
       }
 
       if (!start.claimed) {
-        // Another instance already holds the durable lease, so a run IS in flight.
-        // The caller asked for a backfill and is getting one; reporting a failure
-        // would be false. Release only this instance's in-memory claim.
         releaseBackfillRetry(organizationId);
         await recordNoOpUnlessRecorded(receipts);
         return acceptedResponse(
@@ -133,9 +105,6 @@ export const POST = withAnyAuth<
       waitUntil(
         start.completion
           .catch((error: unknown) => {
-            // Nothing is left to return this to, so the failure reaches an operator
-            // here or nowhere. Whatever the run wrote before failing stays readable
-            // through the persisted summary the GET below serves.
             log.error("github.backfill.background_run_failed", {
               error,
               organizationId,

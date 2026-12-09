@@ -1,4 +1,14 @@
-import { BranchStatus } from "@repo/api/src/types/branch";
+import {
+  BranchDataState,
+  BranchStatus,
+  BranchTagAvailability,
+} from "@repo/api/src/types/branch";
+import {
+  BranchAssociatedPullRequestCompletenessState,
+  BranchAssociatedPullRequestProvenance,
+  BranchAssociatedPullRequestSelectionReason,
+} from "@repo/api/src/types/branch-associated-pull-request";
+import { ChecksStatus } from "@repo/api/src/types/branch-checks";
 import {
   BranchCollaboratorSource,
   BranchIdentityAvailability,
@@ -12,7 +22,13 @@ import {
   BranchListSortKey,
 } from "@repo/api/src/types/branch-list-contract";
 import { BranchMetricAvailability } from "@repo/api/src/types/branch-metrics";
+import {
+  BranchProjectionEvidenceDelivery,
+  BranchProjectionVersion,
+  type CanonicalBranchProjectionV1,
+} from "@repo/api/src/types/branch-projection";
 import { Priority } from "@repo/api/src/types/common";
+import { ReadSource } from "@repo/api/src/types/read-source";
 import { describe, expect, it } from "vitest";
 import {
   BRANCH_OWNER_UNATTRIBUTED_LABEL,
@@ -30,6 +46,7 @@ import {
   branchServerPageQuery as query,
   branchRow as row,
 } from "./branch-list-page.test-fixtures";
+import { branchSessionCount } from "./branch-session-count";
 
 const NOW = "2026-08-18T18:00:00.000Z";
 const INVALID_NOW = "not-a-timestamp";
@@ -96,8 +113,8 @@ describe("selectBranchServerRows", () => {
       }),
       NOW
     );
-    expect(ids(asc)).toEqual(["open", "merged"]);
-    expect(ids(desc)).toEqual(["merged", "open"]);
+    expect(ids(asc)).toEqual(["merged", "open"]);
+    expect(ids(desc)).toEqual(["open", "merged"]);
   });
 });
 
@@ -129,6 +146,60 @@ describe("Branch list page: sort keys", () => {
       NOW
     );
     expect(ids(result)).toEqual(["three", "one"]);
+  });
+
+  it("sorts sessions on the stored count while it disagrees with the live sessions", () => {
+    const rows = [
+      row({
+        id: "stored-1",
+        sessionIds: ["s1", "s2", "s3"],
+        canonicalProjection: storedSessionCountProjection("stored-1", 1),
+      }),
+      row({
+        id: "stored-2",
+        sessionIds: ["s1"],
+        canonicalProjection: storedSessionCountProjection("stored-2", 2),
+      }),
+      row({
+        id: "stored-3",
+        sessionIds: ["s1", "s2"],
+        canonicalProjection: storedSessionCountProjection("stored-3", 3),
+      }),
+    ];
+    const result = selectBranchServerRows(
+      rows,
+      query({
+        sortKey: BranchListSortKey.Sessions,
+        sortDir: BranchListSortDirection.Desc,
+      }),
+      NOW
+    );
+    expect(ids(result)).toEqual(["stored-3", "stored-2", "stored-1"]);
+    expect(
+      result.map((item) => branchSessionCount(item, item.canonicalProjection))
+    ).toEqual([3, 2, 1]);
+  });
+
+  it("breaks a stored session count tie on the projection artifact id", () => {
+    const rows = [
+      row({
+        id: "row-a",
+        canonicalProjection: storedSessionCountProjection("artifact-2", 2),
+      }),
+      row({
+        id: "row-b",
+        canonicalProjection: storedSessionCountProjection("artifact-1", 2),
+      }),
+    ];
+    const result = selectBranchServerRows(
+      rows,
+      query({
+        sortKey: BranchListSortKey.Sessions,
+        sortDir: BranchListSortDirection.Desc,
+      }),
+      NOW
+    );
+    expect(ids(result)).toEqual(["row-b", "row-a"]);
   });
 
   it("sorts pull requests by repository then number, rows without one last in both directions", () => {
@@ -288,7 +359,7 @@ describe("Branch list page: people facets", () => {
     expect(page.facets.owners.options).toHaveLength(4);
   });
 
-  it("filters by collaborator key and passes an empty selection through", () => {
+  it("emits the retired Collaborators facet without counting collaborators", () => {
     const rows = [
       row({
         id: "with",
@@ -300,18 +371,12 @@ describe("Branch list page: people facets", () => {
       }),
       row({ id: "without" }),
     ];
-    const selected = selectBranchServerRows(
-      rows,
-      query({ collaborators: [`${BranchPersonProvider.GitHub}:gh-9`] }),
-      NOW
-    );
-    expect(ids(selected)).toEqual(["with"]);
-    const empty = selectBranchServerRows(
-      rows,
-      query({ collaborators: [] }),
-      NOW
-    );
-    expect(ids(empty).sort()).toEqual(["with", "without"]);
+    const page = buildBranchServerPage(rows, query(), NOW);
+    expect(page.facets.collaborators).toEqual({
+      availability: BranchListFacetAvailability.Unavailable,
+      options: [],
+    });
+    expect(page.total).toBe(2);
   });
 });
 
@@ -368,3 +433,54 @@ describe("Branch list page: exported helpers", () => {
     expect(branchListRepositoryDisplayLabels(["/"]).get("/")).toBe("/");
   });
 });
+
+function storedSessionCountProjection(
+  artifactId: string,
+  qualifyingSessionCount: number
+): CanonicalBranchProjectionV1 {
+  return {
+    version: BranchProjectionVersion.V1,
+    common: {
+      identity: {
+        artifactId,
+        projectId: null,
+        projectName: null,
+        branchName: "feature/branch",
+        repositoryFullName: "acme/web",
+      },
+      membership: { sessionIds: [], qualifyingSessionCount },
+      people: {},
+      tags: { availability: BranchTagAvailability.Unavailable },
+      pullRequests: {
+        associatedCount: 0,
+        selected: null,
+        selectionReason: BranchAssociatedPullRequestSelectionReason.None,
+        completeness: {
+          state: BranchAssociatedPullRequestCompletenessState.Complete,
+          reasons: [],
+          provenance: BranchAssociatedPullRequestProvenance.PersistedCloud,
+        },
+      },
+      lastActiveAt: { state: BranchMetricAvailability.NoData, value: null },
+      evidence: {
+        comments: { delivery: BranchProjectionEvidenceDelivery.Lazy },
+        checks: { delivery: BranchProjectionEvidenceDelivery.Lazy },
+        files: { delivery: BranchProjectionEvidenceDelivery.Lazy },
+        trace: { delivery: BranchProjectionEvidenceDelivery.Lazy },
+      },
+      provenance: { source: ReadSource.Cloud },
+    },
+    list: {
+      status: BranchStatus.Open,
+      dataState: BranchDataState.NoSessions,
+      selectedPullRequest: {
+        id: null,
+        checksStatus: ChecksStatus.Unknown,
+        checksPassed: null,
+        checksTotal: null,
+      },
+      changes: { additions: null, deletions: null, filesChanged: null },
+      cost: { replicatedUsd: null },
+    },
+  };
+}

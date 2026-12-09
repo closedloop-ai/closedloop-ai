@@ -18,24 +18,12 @@ import {
   FIXTURE_SESSION_DISCOVERY,
   measuredAnalysisProgress,
 } from "../lib/guided-onboarding-fixtures";
-import { OnboardingDesktopSkipEligibility } from "./guided-onboarding-data";
 import { GUIDED_ONBOARDING_PHASES } from "./guided-onboarding-phase-registry";
 import type {
   GuidedOnboardingPhaseSource,
   WizardPhase,
 } from "./guided-onboarding-types";
 
-/**
- * One phase, mounted from its own registry entry with no wizard shell around
- * it. This is the rendered half of ISS-8345's "each phase can be mounted
- * without editing the shell": `GuidedOnboardingDialog` is absent from this
- * file entirely, so a phase that only worked through the shell's dispatch
- * could not appear here.
- *
- * The sibling `guided-onboarding-dialog.stories.tsx` is the opposite view and
- * stays that way — it drives the real wizard through a stateful host, which is
- * where transitions between phases belong.
- */
 function GuidedOnboardingPhaseHost({
   phase,
   syncLevel,
@@ -53,11 +41,6 @@ function GuidedOnboardingPhaseHost({
   return (
     <Dialog open>
       <DialogContent
-        // Kept byte-identical to the real shell's card className
-        // (`guided-onboarding-dialog.tsx`), `focus:outline-hidden` included:
-        // this host hand-copies that string, so the two drift the moment one
-        // side changes and a story then frames its phase in chrome the product
-        // does not use.
         className="grid-cols-1 gap-0 overflow-hidden p-0 transition-none focus:outline-hidden"
         showCloseButton={false}
         size="large"
@@ -68,29 +51,18 @@ function GuidedOnboardingPhaseHost({
   );
 }
 
-// Every measured value below comes from the fixture module, which is also the
-// register of what still needs wiring to real data (ISS-8678). Do not inline a
-// count, size, name, or address here — put it there.
 const meta: Meta<typeof GuidedOnboardingPhaseHost> = {
   args: {
     account: FIXTURE_ACCOUNT,
     accountCreated: false,
     accountMethod: null,
     allowSkipAccount: true,
-    // The catalog shows each phase at a usable state; Session Discovery's
-    // Continue is the one control that would otherwise render dead here.
     analysisStarted: true,
-    // The create-organization step derives `logoUploadAvailable` from this and
-    // `onUploadOrganizationLogo`. With both absent the picker renders "Logo
-    // upload is not available yet." and both controls sit dead — the one state
-    // a user in this phase never reaches, and the last thing the catalog
-    // should show for it. Staging on with no upload handler is the live shape.
     allowStagedOrganizationLogo: true,
     annotations: {},
     brand: <span className="font-semibold">Closedloop.ai</span>,
     desktopAppDownloaded: false,
     desktopMode: true,
-    desktopSkipEligibility: OnboardingDesktopSkipEligibility.Eligible,
     discovery: FIXTURE_SESSION_DISCOVERY,
     downloadHrefs: FIXTURE_DOWNLOAD_HREFS,
     githubConnecting: false,
@@ -110,12 +82,6 @@ const meta: Meta<typeof GuidedOnboardingPhaseHost> = {
   },
   component: GuidedOnboardingPhaseHost,
   parameters: { layout: "fullscreen" },
-  // Inherited by every story below, so each one proves its phase mounted and
-  // named the blocking dialog it was dropped into — the `DialogTitle` every
-  // phase owes. Asserting the exact title text is deliberately NOT done here:
-  // `__tests__/guided-onboarding-phase-registry.test.tsx` owns the
-  // phase-to-copy pairing, and restating those nine strings would be a second
-  // copy to keep in step.
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body);
     await expect(await canvas.findByRole("dialog")).toHaveAccessibleName();
@@ -142,14 +108,6 @@ export const Account: Story = {
 
 export const CreateOrganization: Story = {
   args: { phase: OnboardingPhase.CreateOrganization },
-  // Overrides the meta play, so it restates the dialog assertion. The second
-  // one is why this story has a play at all: the step derives
-  // `logoUploadAvailable` from two meta args, and when it lands false the
-  // picker still RENDERS -- inert, over "Logo upload is not available yet.".
-  // The meta play passes either way, so nothing else here can tell the live
-  // picker from the dead one. Asserted as an ENABLED control rather than the
-  // absence of the refusal copy, because an absence assertion here would pass
-  // just as well against a step that stopped rendering the picker entirely.
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body);
     await expect(await canvas.findByRole("dialog")).toHaveAccessibleName();

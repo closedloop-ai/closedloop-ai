@@ -1,12 +1,3 @@
-/**
- * @file derivation.ts
- * @description Session Trace PRESENTATION derivation: phases and their
- * loopbacks, throttle spans, correction markers, PR lifecycle status, and the
- * marker-label clamp the cloud schema requires. Autonomy scoring lives beside
- * this in `./autonomy.ts` (FEA-3781) — `deriveSessionTracePresentation` composes
- * it, but it is a separate concern with its own consumers and version stamp.
- */
-
 import {
   SessionPrLifecycleStatus as ContractSessionPrLifecycleStatus,
   type SessionPrLifecycleStatus as ContractSessionPrLifecycleStatusType,
@@ -25,10 +16,6 @@ import {
 } from "@repo/api/src/types/agent-session";
 import { PullRequestState } from "@repo/api/src/types/document";
 import { clampPercent } from "@repo/api/src/utils/math";
-// Extensionless on purpose. `@repo/lib` is consumed as SOURCE (no dist), and
-// this module is in `apps/api`'s Turbopack graph via the desktop-sync route —
-// a `./autonomy.js` specifier resolves literally there and fails the Vercel
-// build, even though tsc and vitest both accept it.
 import { deriveAutonomyAndSteering } from "./autonomy";
 
 export const SessionTracePhaseSourceType = ContractSessionTracePhaseSourceType;
@@ -43,67 +30,15 @@ export const SESSION_TRACE_SOURCE_LIMITS = {
   throttleSources: 100,
   correctionSources: 100,
   markers: 500,
-  // Per-marker `label` cap, applied by the PRODUCER at build time (FEA-2986)
-  // and, since ISS-8051 review, mirrored cloud-side as a TRUNCATION rather than
-  // the `.max()` reject ISS-8051 removed. So the desktop is no longer dodging a
-  // rejection, but the cloud does still bound the stored label — drop this
-  // clamp and the desktop simply holds text the cloud stores shorter.
-  // `aggregatePayloadBytes` below does NOT cover markers (it is computed over
-  // `tracePhaseSources` / `throttleSources` / `correctionSources` only), and the
-  // cloud's `markers` array cap bounds the COUNT, not each label.
   markerLabel: 300,
   sourceText: 300,
   aggregatePayloadBytes: 64_000,
 } as const;
 
-/**
- * Clamp a session-marker `label` to {@link SESSION_TRACE_SOURCE_LIMITS}. Marker
- * labels are sourced from free text (tool names, summaries, commit and PR
- * titles) with no upstream bound (FEA-2986). Mirrors `sourceTextFromMetadata`'s
- * slice on trace sources; both are bounded by the same limits object.
- *
- * ISS-8051 removed the cloud's mirroring `.max()`, so an unclamped label no
- * longer fails cloud zod and no longer drops up to 200 sessions. Review of that
- * change then restored a cloud-side bound in the shape that does not reject:
- * `truncatedMarkerLabelSchema` TRUNCATES to this same limit. So the two sides
- * agree again, and this clamp is what keeps them agreeing — send an unclamped
- * label and the desktop would hold text the cloud silently stores shorter.
- *
- * `.trim()` first because the cloud schema still trims before it measures, so
- * slicing raw text could ship 300 leading-whitespace chars the cloud then trims
- * down (or to empty), disagreeing with this clamp.
- */
 export function clampMarkerLabel(label: string): string {
   return label.trim().slice(0, SESSION_TRACE_SOURCE_LIMITS.markerLabel);
 }
 
-/**
- * Resolve the END anchor (epoch ms) for a session/subagent duration from the
- * "genuine activity = latest event" principle (FEA-3427 / FEA-3451).
- *
- * `endedAt` is authoritative whenever it is present. For a subagent that is the
- * framework's genuine completion instant; for a session it is written once, at
- * the terminal-state transition, as the max event timestamp then known — see
- * `session-maintenance.ts` (`ended_at = last_activity_at`, FEA-3580) and the
- * cloud reaper (`stale-session-reaper-service.ts`, ISS-4586). Both derive it
- * from the events themselves, never from a sweep clock.
- *
- * ISS-5182 removed the `preferActivityOverEnded` escape hatch that let observed
- * activity outrank `endedAt`. FEA-3594 added it as defense-in-depth back when
- * the sweeper DID stamp `ended_at` with wall-clock time; FEA-3266/FEA-3580 then
- * fixed the sweepers, leaving the flag guarding a defect that no longer exists
- * — while introducing a worse one. `last_activity_at` keeps being recomputed at
- * ingest after a session goes terminal, so preferring it re-measured a finished
- * session to a timestamp days past its own end (ISS-5131: a 31h session
- * reported as 170h). A terminal session's end is frozen; nothing observed later
- * may move it. A later event that post-dates `endedAt` is a parser or status
- * defect to REPORT, not an anchor to adopt.
- *
- * Activity timestamps still answer for a session with no `endedAt` at all (the
- * still-running case), and `updatedAt` is the last resort when neither exists.
- * Shared SSOT so the desktop `resolveTraceEndMs` and the projection
- * `resolveAgentEndMs` cannot drift.
- */
 export function resolveActivityEndMs(input: {
   endedAt: string | null | undefined;
   updatedAt: string | null | undefined;
@@ -116,19 +51,6 @@ export function resolveActivityEndMs(input: {
       lastActivityMs = ms;
     }
   }
-  // The `endedAt` leg is taken only when the value actually PARSES. A present
-  // but unparseable `ended_at` would otherwise return `NaN` as the anchor, and
-  // `NaN` is not "no end" downstream — it makes `buildTraceDurationFields` skip
-  // `wallClock` and `buildTraceActivityFields` return `{}`, so `wallClock`,
-  // `span`, `activityBuckets`, and `markers` are all OMITTED from the sync
-  // payload. The cloud patch preserves omitted trace fields, so a row that had
-  // already synced the pre-ISS-5182 inflated value would keep it, and no
-  // reimport would ever clear it. Non-canonical stored timestamps are real here
-  // — that is what the FEA-3743/ISS-5330 boot format heal exists for, and that
-  // heal is best-effort and catch-isolated. Falling through to the activity and
-  // `updatedAt` legs yields a finite anchor instead of a silent omission; it is
-  // the same both-operands-must-parse rule `laterParsedEnd`
-  // (`write-core-terminal-end.ts`) already applies to this column.
   const endedAtMs = input.endedAt ? Date.parse(input.endedAt) : Number.NaN;
   if (Number.isFinite(endedAtMs)) {
     return endedAtMs;
@@ -154,31 +76,19 @@ type TracePresentationInput = {
   startedAt: string;
   updatedAt: string;
   endedAt?: string | null;
-  // FEA-3427: corrected wall-clock END anchor (epoch ms). When supplied it wins
-  // over `endedAt ?? updatedAt` for all marker/throttle positioning, so the
-  // correction/throttle `x`/`x0` coordinates land on the same short activity
-  // span the activity buckets render against — not the days-long re-sync-bumped
-  // `updated_at` window. Callers that don't correct the anchor omit it.
   endMs?: number;
   promptTimestamps: readonly string[];
-  /** FEA-3781: agent activity ONLY — see `AutonomyInput` in `./autonomy.ts`. */
   agentActivityTimestamps: readonly string[];
   phaseSources?: readonly SessionTracePhaseSource[] | null;
   throttleSources?: readonly SessionTraceThrottleSource[] | null;
   correctionSources?: readonly SessionTraceCorrectionSource[] | null;
-  // FEA-2870: forwarded to the autonomy deriver so a headless session scores 100.
   headless?: boolean;
-  /** Pre-folded result for callers consuming the same canonical formula as a stream. */
   autonomyResult?: {
     autonomy: number | null;
     steeringEpisodes: number | null;
   };
 };
 
-/**
- * Derive compact Session Trace presentation fields from normalized safe source
- * records. Raw source arrays stay on sync/detail contracts only.
- */
 export function deriveSessionTracePresentation(input: TracePresentationInput): {
   autonomy: number | null;
   steeringEpisodes: number | null;
@@ -194,8 +104,6 @@ export function deriveSessionTracePresentation(input: TracePresentationInput): {
       promptTimestamps: input.promptTimestamps,
       agentActivityTimestamps: input.agentActivityTimestamps,
       headless: input.headless,
-      // FEA-3781: an un-ended session is still in flight, so an unmeasurable score
-      // stays unknown rather than reading as a hard 0 mid-turn.
       sessionEnded: input.endedAt != null,
     });
   const phases = derivePhases(input.phaseSources ?? []);
@@ -209,7 +117,6 @@ export function deriveSessionTracePresentation(input: TracePresentationInput): {
   };
 }
 
-/** Map authoritative PR fields to the Session Trace lifecycle status. */
 export function derivePrLifecycleStatus(input: {
   prState?: string | null;
   closedAt?: string | Date | null;
@@ -293,9 +200,6 @@ function derivePhases(sources: readonly SessionTracePhaseSource[]): {
   return { phases: [...byKey.values()], phaseIterations, phaseLoopbacks };
 }
 
-// FEA-3427: prefer the caller-corrected wall-clock end anchor (last real
-// activity) over the mutable `endedAt ?? updatedAt` so marker/throttle
-// coordinates align with the corrected activity span.
 function resolvePresentationEndMs(input: TracePresentationInput): number {
   if (input.endMs !== undefined && Number.isFinite(input.endMs)) {
     return input.endMs;
@@ -344,12 +248,6 @@ function deriveCorrectionMarkers(
         kind: "frust",
         x: clampPercent(((observedMs - startMs) / durationMs) * 100),
         t: source.observedAt,
-        // Third synced marker-label sink (alongside buildTraceMarkers and
-        // buildCandidate): clamp so a long correction label can't fail the
-        // cloud cap and reject the batch. Today `source.label` is already
-        // bounded to `sourceText` (300) upstream, but routing it through the
-        // shared helper makes the invariant explicit, not coincidental on
-        // `sourceText === markerLabel` (FEA-2986).
         label: clampMarkerLabel(source.label?.trim() || titleize(source.kind)),
         tl: index,
       },

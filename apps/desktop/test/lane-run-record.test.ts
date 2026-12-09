@@ -1,24 +1,3 @@
-/**
- * @file lane-run-record.test.ts
- * @description PLN-2028 (ISS-10053): direct coverage for `LaneRunRecord` — the
- * durable half of a lane's environmental run — and for the clone-safe persists
- * both lanes derive from it.
- *
- * It had none as a stamp. The equality gate, the optimistic-update-then-forget
- * path and `clearIdentity` were reachable only through two lanes that also carry
- * a cursor, a batch and a dead-letter tracker, so a defect in the write
- * discipline surfaced as one of those lanes behaving oddly.
- *
- * Every change-detection case names the write it expects AND the write it expects
- * NOT to happen. Issuing a write only when a column would actually change is this
- * module's whole job, so a suite that asserted only the writes would pass
- * unchanged against a tracker that wrote on every call.
- *
- * The ACKNOWLEDGED-WRITE cases (PLN-2028 D5) are the ones the run origin added.
- * A dropped stamp cost one repeated 24h run; a dropped origin removes the ceiling
- * outright, so the write is re-attempted once, serialized, and a re-attempt a
- * newer record has overtaken is dropped rather than landed.
- */
 import {
   LaneGiveUpSource,
   SyncReason,
@@ -42,18 +21,10 @@ const OPENED_AT = new Date(OPENED_MS).toISOString();
 const GAVE_UP_AT = new Date(GAVE_UP_MS).toISOString();
 const LATER_AT = new Date(LATER_MS).toISOString();
 
-/**
- * Drain the write chain COMPLETELY. One hop to the macrotask queue, because the
- * microtask queue is fully drained before it — including the microtasks each
- * link enqueues, which is what a counted flush cannot know the length of. A
- * fixed count reads a pending re-attempt, or a write still queued behind four
- * others, as a write that never happened.
- */
 async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-/** The whole-record shape a gate-backed lane writes. */
 function gateRun(overrides: Partial<LaneRunState> = {}): LaneRunState {
   return {
     stalledSinceMs: OPENED_MS,
@@ -80,19 +51,8 @@ const CLEARED_RECORD: PersistedLaneRun = {
 
 function makeRecord(
   options: {
-    /**
-     * `false` models a source whose delegate is missing (legacy / db host down).
-     * A PREDICATE models one that VANISHES mid-run, which is the only way to
-     * reach `attempt`'s own re-resolution.
-     */
     available?: boolean | (() => boolean);
-    /** Throw to model a synchronous refusal; reject to model an async one. */
     onWrite?: (key: string, run: PersistedLaneRun) => void | Promise<void>;
-    /**
-     * Model a caller whose own OUTCOME HOOK is broken. The hooks are the
-     * tracker's only reporting channel, and one of them throwing must not end
-     * this tracker's writes for the life of the process.
-     */
     throwFrom?: "succeeded" | "failed";
   } = {}
 ) {
@@ -128,9 +88,6 @@ function makeRecord(
 
 describe("LaneRunRecord change detection", () => {
   it("writes a changed record once and says nothing the second time", async () => {
-    // The gate that makes this affordable: a healthy lane reconciles on every
-    // accepted batch, and without it each one would issue a redundant SQLite
-    // write onto the single-connection queue every other lane serializes behind.
     const { record, writes, counts } = makeRecord();
 
     record.reconcile(KEY, gateRun());
@@ -142,9 +99,6 @@ describe("LaneRunRecord change detection", () => {
   });
 
   it("writes again when ANY of the four columns genuinely changes", async () => {
-    // One case per column, because an equality gate that compared only the stamp
-    // would suppress a changed origin, cause or producer — and the origin is the
-    // one that carries the ceiling across a relaunch.
     const { record, writes } = makeRecord();
 
     record.reconcile(KEY, gateRun());
@@ -158,9 +112,6 @@ describe("LaneRunRecord change detection", () => {
   });
 
   it("never carries one identity's believed record onto another's row", async () => {
-    // Invariant 2. An account or compute-target switch is a DIFFERENT sync_state
-    // row, so the same record must be written again rather than suppressed by a
-    // belief that describes the previous lane.
     const { record, writes } = makeRecord();
 
     record.reconcile(KEY, gateRun());
@@ -171,9 +122,6 @@ describe("LaneRunRecord change detection", () => {
   });
 
   it("adopts a hydrated record without writing it back, and still writes a different one", async () => {
-    // A hydration is the one moment the columns are known to be current. Writing
-    // them back would pay a write per boot for a lane whose state never changed;
-    // NOT recording them would make the very next reconcile do the same.
     const { record, writes } = makeRecord();
 
     record.adopt(KEY, gateRun());
@@ -187,8 +135,6 @@ describe("LaneRunRecord change detection", () => {
   });
 
   it("forgets the identity on clearIdentity, so the next reconcile re-writes", async () => {
-    // Target switch, stop, or a hydration that could not consult the row: after
-    // it, nothing is known about what any column holds.
     const { record, writes } = makeRecord();
 
     record.adopt(KEY, laneGiveUpStampOnly(null));
@@ -203,10 +149,6 @@ describe("LaneRunRecord change detection", () => {
   });
 
   it("writes a non-finite instant as a CLEARED column rather than throwing", async () => {
-    // `new Date(NaN).toISOString()` throws, and the store refuses an unparseable
-    // value outright — so a fabricated instant must never be built here. `null`
-    // is the honest answer, and it keeps a bad in-memory clock from taking down
-    // the tick that reconciled.
     const { record, writes, failures } = makeRecord();
 
     record.reconcile(KEY, gateRun({ stalledSinceMs: Number.NaN }));
@@ -219,9 +161,6 @@ describe("LaneRunRecord change detection", () => {
 
 describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
   it("re-attempts a REJECTED write exactly once, with the identical record", async () => {
-    // The origin IS the bound, so a dropped write does not delay the ceiling, it
-    // removes it. One re-attempt is what the run buys over the stamp — and it is
-    // ONE, not a ladder: the in-memory gate still governs this process.
     const { record, writes, failures, counts } = makeRecord({
       onWrite: () => Promise.reject(new Error("db-host exited")),
     });
@@ -258,10 +197,6 @@ describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
   });
 
   it("DROPS a re-attempt a newer record has overtaken, so a clear is not undone", async () => {
-    // The defect this guard exists for: the give-up write is rejected, the lane
-    // then ANSWERS and clears all four columns, and the stale retry lands after
-    // it — resurrecting a run the lane has already ended, durably, until the next
-    // genuine state change.
     let rejectNext = true;
     const { record, writes } = makeRecord({
       onWrite: () => {
@@ -281,14 +216,10 @@ describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
       { key: KEY, run: GATE_RECORD },
       { key: KEY, run: CLEARED_RECORD },
     ]);
-    // The column the lane is left holding is the CLEAR, not a resurrected run.
     expect(writes.at(-1)?.run).toEqual(CLEARED_RECORD);
   });
 
   it("forgets the believed record after the re-attempt fails, so the next reconcile re-issues", async () => {
-    // Optimistic-then-forget. The believed value is updated before the write is
-    // known to have landed, so the forget is what stops the equality gate
-    // suppressing a re-issue of a record that never reached the columns.
     const { record, writes } = makeRecord({
       onWrite: () => Promise.reject(new Error("db-host exited")),
     });
@@ -303,9 +234,6 @@ describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
   });
 
   it("treats a synchronously THROWN write the same way, without taking down the tick", async () => {
-    // The store REFUSES a value outside its column domain by throwing
-    // (`assertWritableLaneRunColumns`). That refusal has to reach the lane's
-    // write-failure hook, not the caller's stack.
     const { record, writes, failures } = makeRecord({
       onWrite: () => {
         throw new Error(
@@ -324,10 +252,6 @@ describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
   });
 
   it("names a lane with no durable write available and records no belief", () => {
-    // A source with no delegate, or a db host that is down. The gate still
-    // terminates this process's lane; the columns simply do not learn about it,
-    // so the next reconcile must try again rather than compare against values
-    // nothing ever wrote.
     const { record, counts } = makeRecord({ available: false });
 
     record.reconcile(KEY, gateRun());
@@ -337,11 +261,6 @@ describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
   });
 
   it("names a delegate that VANISHED after the check, not a failed write", async () => {
-    // `reconcile` resolves the persist and `attempt` resolves it AGAIN, so the db
-    // host can go down between them — and every write after a tracker's first is
-    // deferred by a microtask, which is that window. The two hooks exist to keep
-    // "there is no writer" distinguishable from "the writer refused", so this must
-    // not reach the operator under the write-FAILED outcome.
     let available = true;
     const { record, writes, failures, counts } = makeRecord({
       available: () => available,
@@ -359,8 +278,6 @@ describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
     expect(failures).toEqual([]);
     expect(counts.unavailable).toBe(1);
 
-    // And the belief was forgotten, so the re-issue is not suppressed by a record
-    // that never reached the columns.
     available = true;
     record.reconcile(KEY, gateRun({ gaveUpAtMs: LATER_MS }));
     await settle();
@@ -371,12 +288,6 @@ describe("LaneRunRecord acknowledged writes (PLN-2028 D5)", () => {
 
 describe("LaneRunRecord: a broken outcome hook cannot end the write chain", () => {
   it("keeps writing after the SUCCESS hook throws, and does not re-issue the write that landed", async () => {
-    // Writes are serialized on one promise chain, so a hook that throws rejects
-    // the link every later write is chained onto: without a terminal catch the
-    // second reconcile below never reaches the store at all, and the lane stops
-    // persisting for the rest of the process. And the success hook is reported
-    // OUTSIDE the write's own catch, or a throw from it reads as a rejected
-    // write and re-issues a persist that already landed (tamsinb review).
     const { record, writes, failures } = makeRecord({ throwFrom: "succeeded" });
 
     record.reconcile(KEY, gateRun());
@@ -403,8 +314,6 @@ describe("LaneRunRecord: a broken outcome hook cannot end the write chain", () =
 
     record.reconcile(KEY, gateRun());
     await settle();
-    // The write and its one re-attempt (D5), after which the failure is named —
-    // through the hook that throws.
     expect(writes).toHaveLength(2);
 
     refuseWrite = false;
@@ -417,10 +326,6 @@ describe("LaneRunRecord: a broken outcome hook cannot end the write chain", () =
 
 describe("LaneRunRecord.anchorGiveUp", () => {
   it("holds the give-up already on record instead of re-anchoring to the new instant", async () => {
-    // The session lane's defect. Its ceiling is crossed per ROW, so a prolonged
-    // outage folds a dead-letter every time another row's staggered clock runs
-    // out, and each fold knows only `Date.now()`. An unanchored write slides the
-    // column forward for the whole outage.
     const { record, writes } = makeRecord();
 
     record.anchorGiveUp(KEY, GAVE_UP_MS);
@@ -444,8 +349,6 @@ describe("LaneRunRecord.anchorGiveUp", () => {
   });
 
   it("carries the rest of the believed record through, so a stamp cannot erase an origin", async () => {
-    // A stamp-only producer anchoring onto a row a gate-backed writer owns must
-    // not spread three nulls over the origin, cause and producer beside it.
     const { record, writes } = makeRecord();
 
     record.adopt(KEY, gateRun({ gaveUpAtMs: null }));
@@ -458,9 +361,6 @@ describe("LaneRunRecord.anchorGiveUp", () => {
   });
 
   it("writes the new instant when nothing is on record to hold", async () => {
-    // Three ways to have nothing: never hydrated, cleared by an answer, or
-    // forgotten by a failed write. Anchoring to a value that never landed would
-    // anchor to a fiction, so each of these writes.
     const fresh = makeRecord();
     fresh.record.anchorGiveUp(KEY, LATER_MS);
     await settle();
@@ -494,10 +394,6 @@ describe("lane-run persist derivations", () => {
   });
 
   it("calls THROUGH the source rather than capturing its method (ISS-4620)", () => {
-    // The clone-safe contract, asserted behaviourally: the DB-host source is a
-    // proxy that resolves every property it does not know to an op PATH, so a
-    // `.bind` posts the non-cloneable proxy and crashes the write. A bound
-    // reference would still call the FIRST implementation here.
     const calls: string[] = [];
     const source = {
       recordLaneRun: () => {
@@ -515,9 +411,6 @@ describe("lane-run persist derivations", () => {
   });
 
   it("sends the stamp ALONE through the compatibility alias", () => {
-    // The session lane has not been moved onto the whole record yet, so its
-    // writes must keep touching `lane_gave_up_at` and nothing else. Passing the
-    // whole record here would clear three columns it does not compute.
     const stampWrites: Array<string | null> = [];
     const persist = sourceLaneGiveUpStampPersist(() => ({
       recordLaneGiveUp: (_key: string, gaveUpAt: string | null) => {

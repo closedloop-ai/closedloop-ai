@@ -1,7 +1,6 @@
 const GRID_INTERACTION_CONTRACT_SELECTOR =
   '[data-grid-interaction-contract="pointer-hover"]';
 
-/** Transient states that the pointer and hover contract renders consistently. */
 export const GridInteractionState = {
   Dragging: "dragging",
   DragOver: "drag-over",
@@ -12,7 +11,6 @@ export const GridInteractionState = {
 export type GridInteractionState =
   (typeof GridInteractionState)[keyof typeof GridInteractionState];
 
-/** Sets one transient interaction state without React render latency. */
 export function setGridInteractionState(
   element: HTMLElement,
   state: GridInteractionState
@@ -20,7 +18,6 @@ export function setGridInteractionState(
   element.dataset.interactionState = state;
 }
 
-/** Clears one transient state only when it still owns the element. */
 export function clearGridInteractionState(
   element: HTMLElement,
   state: GridInteractionState
@@ -30,7 +27,6 @@ export function clearGridInteractionState(
   }
 }
 
-/** Clears every drag-over destination inside the nearest mastered contract. */
 export function clearGridDragOverStates(row: HTMLElement): void {
   const contract = row.closest<HTMLElement>(GRID_INTERACTION_CONTRACT_SELECTOR);
   contract
@@ -42,12 +38,10 @@ export function clearGridDragOverStates(row: HTMLElement): void {
     );
 }
 
-/** Reports whether an element is inside the mastered interaction contract. */
 export function hasGridInteractionContract(element: HTMLElement): boolean {
   return element.closest(GRID_INTERACTION_CONTRACT_SELECTOR) !== null;
 }
 
-/** Makes one nested group the only painted drag-over destination. */
 export function setExclusiveGridDragOverState(element: HTMLElement): void {
   const contract = element.closest<HTMLElement>(
     GRID_INTERACTION_CONTRACT_SELECTOR

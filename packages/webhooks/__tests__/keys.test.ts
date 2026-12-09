@@ -35,9 +35,6 @@ describe("packages/webhooks keys", () => {
     }
   );
 
-  // A token with the wrong prefix is the reachable failure: an operator pasting
-  // a key from a different service would otherwise be handed to the Svix client
-  // and fail at request time instead of at boot.
   it.each(["whsec_abc123", "sk-abc123", "abc123"])(
     "rejects the %s token shape",
     (token) => {
@@ -61,18 +58,8 @@ describe("packages/webhooks keys", () => {
   });
 });
 
-// `SKIP_ENV_VALIDATION` is cleared alongside the token: inherited from the shell
-// or a CI lane it short-circuits `createEnv`, and every rejection case above
-// would stop exercising the schema.
 const MANAGED_VARS = ["SVIX_TOKEN", "SKIP_ENV_VALIDATION"] as const;
 
-/**
- * t3-env's default handler prints the per-field issues and then throws a generic
- * `Invalid environment variables`, so the console call is the only signal that
- * the schema — rather than something ambient — rejected the value.
- */
 function spyOnValidationReport() {
-  return vi.spyOn(console, "error").mockImplementation(() => {
-    // silence the expected validation report
-  });
+  return vi.spyOn(console, "error").mockImplementation(() => {});
 }

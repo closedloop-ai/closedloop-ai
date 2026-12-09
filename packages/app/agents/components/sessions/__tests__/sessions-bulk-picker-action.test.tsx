@@ -16,12 +16,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
-/**
- * ISS-8942 — a host batch command as a picker descriptor. The create seam is
- * the host's, not the factory's: a command that cannot create one must not grow
- * a "Create …" row that resolves to nothing (BHA review).
- */
-
 const ROWS = [
   createSessionTableRowFixture({ id: "session-1", name: "session/one" }),
   createSessionTableRowFixture({ id: "session-2", name: "session/two" }),
@@ -88,12 +82,6 @@ describe("the Sessions picker bulk action", () => {
     expect(screen.getByText("No matches")).toBeVisible();
   });
 
-  /**
-   * The descriptor declares `TableBulkActionUndo.Supported`, so the applied
-   * toast owes the reader the Undo that declaration promises. This pins the
-   * toast carrying the action at all; the guarantee that a command can never
-   * withhold the callback behind it is the type's, not this test's.
-   */
   it("offers the Undo its descriptor advertises on the applied toast", async () => {
     const user = userEvent.setup();
     renderRail();
@@ -140,5 +128,34 @@ describe("the Sessions picker bulk action", () => {
       { action: { label: "Undo", onClick: expect.any(Function) } }
     );
     expect(toast.error).toHaveBeenCalledWith("Couldn't add to project");
+  });
+
+  it("names the picked option with the command's failure label when the write rejects", async () => {
+    const option = { id: "platform", label: "Platform" };
+    const failureLabel = vi.fn(() => "Platform project");
+    const descriptor = sessionsBulkPickerAction({
+      command: {
+        failureLabel,
+        onApply: () => Promise.reject(new Error("Write refused")),
+        options: [option],
+      },
+      icon: null,
+      id: "projects",
+      label: "Move to Project",
+    });
+    if (descriptor.kind !== "picker") {
+      throw new Error("Expected picker command");
+    }
+    vi.mocked(toast.error).mockClear();
+
+    const applied = await descriptor.onSelect([ROWS[0]!.id], option, {
+      clear: vi.fn(),
+      retain: vi.fn(),
+    });
+
+    expect(applied).toBe(false);
+    expect(failureLabel).toHaveBeenCalledWith(option);
+    expect(toast.error).toHaveBeenCalledWith("Couldn't platform project");
+    expect(toast.error).not.toHaveBeenCalledWith("Couldn't move to project");
   });
 });

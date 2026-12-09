@@ -14,7 +14,7 @@ import { z } from "zod";
 const retainedSnapshotFields = {
   url: z.string().optional(),
   eventKind: z.enum(MonitoredSessionActivityEventKind),
-  occurredAt: z.iso.datetime(),
+  occurredAt: z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })]),
   completeness: z.union([
     z.literal(BranchActivityEvidenceCompleteness.Complete),
     z.literal(BranchActivityEvidenceCompleteness.Partial),
@@ -23,22 +23,6 @@ const retainedSnapshotFields = {
   holdExpiryCause: z.enum(MonitoredHoldExpiryCause).optional(),
 };
 
-/**
- * The `after` of a stored `monitored_activity_retained` row, as
- * `retainedMonitoredActivitySnapshot` writes it. Every reader of that row
- * parses it here, so a row one reader accepts the other accepts too.
- *
- * Bounded by what the writer guarantees and no tighter. `repositoryFullName`
- * is the ingest wire value after `normalizeRepoFullName`, which can empty it
- * (`"/"`), so it has no minimum. `branchName` is the wire's non-empty value
- * verbatim, `prNumber` passed `isValidMonitoredActivityTarget`, and the event
- * fields are the wire event schema's.
- *
- * Mirrored in SQL, as a subset, by `CERTIFIED_RETAINED_SNAPSHOT_SQL`
- * (`session-untracked-repositories-rows.ts`) and the partial index built from
- * it: tightening this schema without that predicate lets the untracked read
- * miss an unreadable row.
- */
 export const MONITORED_ACTIVITY_RETAINED_SNAPSHOT_SCHEMA = z.discriminatedUnion(
   "kind",
   [

@@ -1,13 +1,3 @@
-/**
- * Shared seeding for the delivery cross-surface integration suites (ISS-8151,
- * ISS-8265).
- *
- * Extracted so the ISS-8265 reused-branch scenarios live in their own sibling
- * spec instead of pushing the invariant suite past the file-size ceiling. One
- * copy of the seeders is also what keeps the two suites describing the SAME
- * corpus: a second, drifting `seedBranch` would let one spec's "reused branch"
- * mean something the other's does not.
- */
 import { randomUUID } from "node:crypto";
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import { BranchStatus } from "@repo/api/src/types/branch";
@@ -23,14 +13,9 @@ import {
   withDb,
 } from "@repo/database";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { linkValidSessionToBranch } from "@/__tests__/utils/db-helpers";
 
-/**
- * The selected reporting range every seeded branch is stamped inside, so the
- * branch-population window resolves off pinned instants (the linked session's
- * last activity, the shared Last-active fallback since ISS-11915) — no part of
- * these suites reads the real clock.
- */
 export const WINDOW_START = new Date("2026-07-01T00:00:00.000Z");
 export const WINDOW_END = new Date("2026-07-31T23:59:59.999Z");
 export const LAST_ACTIVITY_AT = new Date("2026-07-15T09:00:00.000Z");
@@ -44,35 +29,16 @@ export const DEFAULT_BRANCH = "main";
 
 export type SeedBranchInput = {
   organizationId: string;
-  /** Author of the branch artifact — the profile headline counts on this. */
   userId: string;
   repositoryId: string;
   githubRepoId: string;
   branchName: string;
-  /** Distinct per branch so the PRs keep separate projected identities. */
   prNumber: number;
-  /** Omit for a branch with no pull request at all. */
   pr?: SeedPrInput;
-  /** Superseded same-branch PR row; admitted only by exact PR metadata. */
   historicalPr?: SeedPrInput & { prNumber: number };
-  /** Exact PR numbers written into session→PR metadata. */
   linkedPrNumbers?: readonly number[];
-  /**
-   * Verbatim session-link metadata, for the reused-branch identity fixtures
-   * whose whole subject is a metadata SHAPE {@link sessionPrLinkMetadata}
-   * cannot express — a legacy scalar identity, a malformed `prRefs` element, a
-   * prose-derived ref. Wins over `linkedPrNumbers` when both are supplied.
-   */
   linkMetadata?: Prisma.InputJsonObject;
-  /**
-   * ISS-8153: seed the PR row WITHOUT installing it as the branch pointer —
-   * the tier-2 heal-window shape the canonical fallback exists for.
-   */
   withoutPointer?: boolean;
-  /**
-   * ISS-8153: skip the session link — the retired-genesis shape. Together
-   * with `unverified`, this row must fall out of the org-merged population.
-   */
   unlinked?: boolean;
 };
 
@@ -81,36 +47,12 @@ export type SeedPrInput = {
   mergedAt: Date | null;
   additions: number | null;
   deletions: number | null;
-  /**
-   * Normalized `owner/name` written on the PR ROW. `projectedPrIdentity` keys on
-   * it ahead of the installation-repo surrogate, so two rows carrying the same
-   * value and the same `number` are two projections of ONE pull request.
-   */
   repositoryFullName?: string;
-  /** GitHub node id; only the App/webhook path writes one. */
   githubId?: string;
-  /**
-   * ISS-8153: leave `lastVerifiedAt` NULL — the retired-genesis shape. A row
-   * no producer verified is outside the org-merged population's session arm.
-   */
   unverified?: boolean;
-  /**
-   * Omit the installation-repo link, as a repo-less (non-App) projection has.
-   * Also what keeps the twin legal: `@@unique([repositoryId, number])` would
-   * reject a second row on the same repo and number, and a NULL repo does not
-   * collide.
-   */
   repoless?: boolean;
 };
 
-/**
- * Seeds one branch artifact, its detail row, its optional current pull request,
- * and a valid session→PR link.
- *
- * Deliberately writes NO `fileChanges` cache: an un-enriched branch is what
- * forces the branch card's displayed LOC to resolve through the merged-PR
- * backfill, which is the reader half the invariant is about.
- */
 export async function seedBranch(input: SeedBranchInput): Promise<string> {
   const { organizationId, branchName } = input;
   const branchArtifactId = await withDb(async (db) => {
@@ -131,8 +73,6 @@ export async function seedBranch(input: SeedBranchInput): Promise<string> {
         repositoryId: input.repositoryId,
         repositoryFullName: REPO_FULL_NAME,
         branchName,
-        // Push evidence, so corpus membership never depends on the PR pointer
-        // the surfaces under test disagree about.
         firstPushedAt: LAST_ACTIVITY_AT,
         pushSource: BranchPushSource.Session,
         lastActivityAt: LAST_ACTIVITY_AT,
@@ -150,7 +90,6 @@ export async function seedBranch(input: SeedBranchInput): Promise<string> {
           mergedAt: input.historicalPr.mergedAt,
           additions: input.historicalPr.additions,
           deletions: input.historicalPr.deletions,
-          // Superseded: never current, never the branch's pointer.
           isCurrent: false,
           lastVerifiedAt: VERIFIED_AT,
           headRefName: branchName,
@@ -202,16 +141,10 @@ export async function seedBranch(input: SeedBranchInput): Promise<string> {
       metadata: input.linkMetadata ?? sessionPrLinkMetadata(input),
     });
   }
+  await drainUntilQuiescent();
   return branchArtifactId;
 }
 
-/**
- * One App-installed repository carrying complete default-branch authority.
- *
- * Every seeded branch lives on it: the Product corpus gate requires a single
- * consistent repository authority per branch, so a per-branch repo would make
- * the branch list empty and quietly void the LOC half of the invariant.
- */
 export async function seedRepository(
   organizationId: string
 ): Promise<{ repositoryId: string; githubRepoId: string }> {
@@ -284,16 +217,6 @@ function seededPrNumbers(input: SeedBranchInput): number[] {
   ];
 }
 
-/**
- * The provider-authoritative head-repository snapshot a current PR must carry.
- *
- * The Product corpus gate folds the current PR's head-repository columns into
- * the SAME repository-authority set as the installation row and then requires
- * EVERY member to be complete and to agree. A PR carrying a partial group
- * therefore makes its branch ineligible — the fixture would silently assert
- * against an empty branch list — so this mirrors
- * {@link persistedGitHubRepositoryAuthority} field for field.
- */
 function prHeadRepositoryAuthority(githubRepoId: string) {
   const authority = persistedGitHubRepositoryAuthority({
     githubRepoId,

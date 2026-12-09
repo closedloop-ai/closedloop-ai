@@ -24,6 +24,45 @@
       "events": [],
       "tokenUsageByModel": [],
       "dataRevision": 101,
+      "metadata": null,
+      "artifactRefs": [
+        {
+          "kind": "branch",
+          "repositoryFullName": "closedloop-ai/closedloop-ai",
+          "branchName": "feat/contract-replay-iss9860",
+          "method": "git_command",
+          "relation": "referenced",
+          "observedAt": "2026-09-01T11:00:00.000Z"
+        },
+        {
+          "kind": "branch",
+          "repositoryFullName": "closedloop-ai/closedloop-ai",
+          "branchName": "feat/contract-replay-iss9860-second",
+          "method": "git_command",
+          "relation": "referenced",
+          "observedAt": "2026-09-01T11:00:00.000Z"
+        }
+      ],
+      "artifactRefsPaginated": false,
+      "chunk": {
+        "index": 0,
+        "total": 3
+      }
+    },
+    {
+      "externalSessionId": "contract-replay-iss9860-paged-activity",
+      "name": "contract replay session",
+      "status": "active",
+      "harness": "claude",
+      "cwd": "/tmp/contract-replay",
+      "startedAt": "2026-09-01T10:00:00.000Z",
+      "updatedAt": "2026-09-01T11:00:00.000Z",
+      "agents": [],
+      "events": [],
+      "tokenUsageByModel": [],
+      "dataRevision": 101,
+      "metadata": null,
+      "tokenEvents": [],
       "artifactRefs": [
         {
           "kind": "branch",
@@ -6037,21 +6076,12 @@
               }
             ]
           }
-        },
-        {
-          "kind": "branch",
-          "repositoryFullName": "closedloop-ai/closedloop-ai",
-          "branchName": "feat/contract-replay-iss9860-second",
-          "method": "git_command",
-          "relation": "referenced",
-          "observedAt": "2026-09-01T11:00:00.000Z"
         }
       ],
-      "metadata": null,
-      "tokenEvents": [],
+      "artifactRefsPaginated": true,
       "chunk": {
-        "index": 0,
-        "total": 2
+        "index": 1,
+        "total": 3
       }
     },
     {
@@ -6066,6 +6096,8 @@
       "events": [],
       "tokenUsageByModel": [],
       "dataRevision": 101,
+      "metadata": null,
+      "tokenEvents": [],
       "artifactRefs": [
         {
           "kind": "branch",
@@ -7654,11 +7686,10 @@
           }
         }
       ],
-      "metadata": null,
-      "tokenEvents": [],
+      "artifactRefsPaginated": true,
       "chunk": {
-        "index": 1,
-        "total": 2
+        "index": 2,
+        "total": 3
       }
     }
   ]

@@ -11,9 +11,6 @@
     Menlo, Consolas, monospace;
 }
 
-/* Frameless-window drag regions (macOS hidden title bar). Elements marked
-   `app-region-drag` let the user move the window; interactive children inside a
-   drag region must opt back out with `app-region-no-drag` to stay clickable. */
 .app-region-drag {
   -webkit-app-region: drag;
 }
@@ -22,34 +19,17 @@
   -webkit-app-region: no-drag;
 }
 
-/* Desktop window chrome overrides for the shared inset Sidebar. Unlayered, so
-   they win over the design-system's Tailwind utilities (which live in
-   @layer utilities) without !important.
-   1. Snap the sidebar open/closed instead of running the shared 200ms slide.
-   2. App-wide inset is 4px on all sides (the main content card); the sidebar
-      panel gets an extra 4px (the shared 8px inset) so it sits at 8px total.
-      The content card's left margin is 8px so the gap on the sidebar's right
-      matches the 8px around its other three sides. */
 [data-slot="sidebar-gap"],
 [data-slot="sidebar-container"] {
   transition-duration: 0s;
 }
 
-/* Gated to md+ to mirror the design-system's `md:peer-data-[variant=inset]:m-2`.
-   Below 768px the sidebar becomes a mobile Sheet overlay (no inline panel), so
-   the content card must stay full-bleed — applying the inset there leaves a
-   doubled/asymmetric left gap with nothing beside it, and the collapse override
-   below can't correct it (the Sheet doesn't render a sibling
-   [data-slot="sidebar"]). */
 @media (width >= 48rem) {
   [data-slot="sidebar-inset"] {
     margin: 4px;
     margin-left: 8px;
   }
 
-  /* When the sidebar is collapsed (offcanvas) there is no panel to the content
-     card's left, so the 8px sidebar gap would read as a doubled left inset.
-     Drop it back to the app-wide 4px. */
   [data-slot="sidebar"][data-state="collapsed"] ~ [data-slot="sidebar-inset"] {
     margin-left: 4px;
   }
@@ -84,8 +64,6 @@
   opacity: 1;
 }
 
-/* Animations ported from the sidecar Tailwind config — candidates for
-   upstream contribution to @closedloop-ai/design-system. */
 @theme inline {
   --animate-fade-in: fadeIn 0.3s ease-out;
   --animate-slide-up: slideUp 0.3s ease-out;
@@ -111,16 +89,6 @@
   }
 }
 
-/* A soft `ob-pulse` (the live scan dot / indeterminate progress bar / tour-hint
-   ring). This is a second declaration: FEA-3179 promoted the same keyframe to
-   `packages/app/branches/branch-timeline.css` for a shared consumer and left
-   this copy behind.
-
-   ISS-8351: its sibling `ob-rise` (cards rising in as the scan reaches them,
-   and the tour callout's entrance) is no longer declared here. The shared
-   dashboard tour sets it and now mounts on web too, so it moved to
-   `packages/app/onboarding/onboarding.css` — pulled in by this file's first
-   `@import` — and is declared exactly once. */
 @keyframes ob-pulse {
   0%,
   100% {
@@ -130,15 +98,8 @@
     opacity: 0.45;
   }
 }
-/* ISS-5115: `ob-shimmer` is gone. Its only consumer was the hand-rolled import
-   rail, which is now the shared `Progress` with `sweep`, so the sheen and its
-   keyframes live in packages/design-system/styles/globals.css
-   (`--animate-progress-indeterminate`) as one definition instead of two that
-   had already drifted apart. */
 
 @media (prefers-reduced-motion: reduce) {
-  /* The reveal/tour gate their own auto-start on this query in JS; this is the
-     belt-and-suspenders for any element that still sets an ob-* animation. */
   [data-ob-motion] {
     animation: none !important;
   }

@@ -7,15 +7,6 @@ import { createStaticFeatureFlagAdapter } from "../../../../shared/feature-flags
 import { TOKEN_TREND_WINDOW_DISCLOSURE_FEATURE_FLAG_KEY } from "../../../../shared/lib/feature-flags";
 import { TokenTrendChart } from "../token-trend-chart";
 
-/**
- * ISS-9622 — the WIRING, not the sentence. `token-trend-window-readout.test.ts`
- * proves the sentence; nothing there notices if the chart stops reading
- * `appliedWindow` / `truncated` at all, which is precisely the state ISS-6887
- * left the repo in: the producer stated its bound and no client rendered it.
- * This drives the real component through the real flag port, so deleting the
- * call site turns this red instead of leaving the suite green with the lie back.
- */
-
 const mockUseTokenTrend = vi.fn();
 vi.mock("../../../hooks/use-agent-component-token-trend", () => ({
   useAgentComponentTokenTrend: (slug: string) => mockUseTokenTrend(slug),
@@ -24,8 +15,6 @@ vi.mock("../../../hooks/use-agent-component-token-trend", () => ({
 const RE_WINDOW = /last 90 days/i;
 const RE_TRUNCATED = /most recent sessions only/i;
 
-// A population LARGER THAN ONE READ: the producer hit its raw-row ceiling, so
-// these points are a prefix of the window, and the surface must say so.
 const truncatedResponse: TokenTrendResponse = {
   slug: "skill::rtk",
   models: ["claude-opus-4-5"],
@@ -115,8 +104,6 @@ describe("TokenTrendChart window disclosure wiring (ISS-9622)", () => {
     expect(screen.queryByText(RE_TRUNCATED)).not.toBeInTheDocument();
   });
 
-  // Version skew: a producer predating ISS-6887 sends neither field. The gate
-  // being open must not invent a bound it never stated.
   it("stays silent for a producer that discloses no window", () => {
     mockUseTokenTrend.mockReturnValue({
       data: legacyResponse,

@@ -1,10 +1,3 @@
-/**
- * @file live-hook-coverage-3.test.ts
- * @description ISS-10514 survivor pass: the live-hook cases that pin the
- * branches the first two coverage suites reached but did not distinguish — the
- * fresh-start summary, the PostToolUse tool clear, text caps, non-string tool
- * ids, reactivation on a non-stop hook, and SubagentStop's task matching.
- */
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { afterEach, describe, expect, it } from "vitest";
 import type { HookData } from "../src/main/dashboard/agent-dashboard-db-types.js";
@@ -123,8 +116,6 @@ describe("hook dispatch", () => {
 
   it("does not use a non-string tool_use_id to keep same-instant events apart", async () => {
     const h = await open();
-    // Hook bodies are JSON from the local listener, so a numeric id is
-    // reachable at runtime even though it is not a string.
     const withNumericId = (id: number): HookData =>
       JSON.parse(
         JSON.stringify({
@@ -177,7 +168,7 @@ describe("subagent naming and task matching", () => {
     ]);
   });
 
-  it("matches a stop's prompt against the task stored truncated to 500 characters", async () => {
+  it("stores a task past 500 characters whole and matches a stop's prompt against it", async () => {
     const h = await open();
     await h.send("UserPromptSubmit", { session_id: SESSION_ID });
     const longPrompt = "p".repeat(700);
@@ -187,6 +178,10 @@ describe("subagent naming and task matching", () => {
     await spawn(h, T2, {
       tool_input: { description: "newer", prompt: "short" },
     });
+    const stored = (await readAgents(h, SESSION_ID)).find(
+      (agent) => agent.name === "long"
+    );
+    expect(stored?.task).toBe(longPrompt);
 
     h.setNow(T3);
     await h.send("SubagentStop", {
@@ -201,11 +196,37 @@ describe("subagent naming and task matching", () => {
     });
   });
 
+  it("matches a stop's full prompt against a task a pre-ISS-14597 build stored cut at 500 characters", async () => {
+    const h = await open();
+    await h.send("UserPromptSubmit", { session_id: SESSION_ID });
+    const longPrompt = "q".repeat(700);
+    await spawn(h, T1, {
+      tool_input: { description: "legacy", prompt: longPrompt },
+    });
+    await spawn(h, T2, {
+      tool_input: { description: "newer", prompt: "short" },
+    });
+    await h.store.query("UPDATE agents SET task = $1 WHERE task = $2", [
+      longPrompt.slice(0, 500),
+      longPrompt,
+    ]);
+
+    h.setNow(T3);
+    await h.send("SubagentStop", {
+      session_id: SESSION_ID,
+      agent_type: "nobody",
+      prompt: longPrompt,
+    });
+
+    expect(await statusByName(h)).toEqual({
+      legacy: DESKTOP_AGENT_STATUS.COMPLETED,
+      newer: DESKTOP_AGENT_STATUS.WORKING,
+    });
+  });
+
   it("does not match by task when the stop carries no prompt", async () => {
     const h = await open();
     await h.send("UserPromptSubmit", { session_id: SESSION_ID });
-    // A task whose text is literally "undefined" is what a stop without a
-    // prompt would match if the absent prompt were stringified.
     await spawn(h, T1, {
       tool_input: { description: "older", prompt: "undefined" },
     });

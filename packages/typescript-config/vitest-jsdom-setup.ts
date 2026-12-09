@@ -12,14 +12,11 @@
  * adding a third hand-maintained copy. Behavior is `packages/app`'s version
  * verbatim, which was the more complete of the two that existed.
  *
- * NOT yet consumed by `apps/app`, which still hand-rolls its own `scrollIntoView`
- * and `matchMedia` shims and has never had the pointer-capture or ResizeObserver
- * ones. That copy was left in place deliberately rather than overlooked:
- * introducing a ResizeObserver shim to a suite that has run without one can
- * change existing outcomes (a virtualizer that measured a 0-height viewport and
- * rendered nothing starts rendering rows), and validating that is a bigger job
- * than the extraction it would ride along with. So this module is two of three
- * consumers, not all of them — migrating `apps/app` remains open.
+ * Selected onboarding suites in `apps/app` and Desktop also import this setup
+ * for the shared ScrollArea's ResizeObserver dependency (ISS-14740). The web
+ * app's global setup still keeps its own scrollIntoView and matchMedia shims.
+ * A suite-wide migration remains separate: adding ResizeObserver can change
+ * virtualizer measurements and rendered rows in tests that ran without it.
  */
 
 import {
@@ -27,11 +24,6 @@ import {
   DEFAULT_STUB_CONTAINER_WIDTH_PX,
 } from "./vitest-container-width-stub";
 
-// jsdom does not implement matchMedia, which `useMediaQuery` reads. Components
-// behind the responsive-modal hook (the shared confirmation / delete / rename
-// dialogs) mount it, so provide a global non-matching stub rather than per test.
-// No-match keeps the desktop Dialog path (matching the hook's SSR snapshot); a
-// test needing the mobile Sheet path overrides this in its own setup.
 if (globalThis.window !== undefined && !globalThis.window.matchMedia) {
   Object.defineProperty(globalThis.window, "matchMedia", {
     configurable: true,
@@ -49,34 +41,14 @@ if (globalThis.window !== undefined && !globalThis.window.matchMedia) {
   });
 }
 
-// Mock scrollIntoView which jsdom does not implement, plus the pointer-capture
-// APIs Radix's dismissable layers call and jsdom omits (Popover/Tooltip/Dialog
 // would throw otherwise). Guarded for `@vitest-environment node` files where
-// Element is undefined.
 if (typeof Element !== "undefined") {
   Element.prototype.scrollIntoView = () => {};
   Element.prototype.hasPointerCapture ??= () => false;
-  Element.prototype.setPointerCapture ??= () => {
-    // no-op
-  };
-  Element.prototype.releasePointerCapture ??= () => {
-    // no-op
-  };
+  Element.prototype.setPointerCapture ??= () => {};
+  Element.prototype.releasePointerCapture ??= () => {};
 }
 
-// jsdom has neither ResizeObserver nor layout, so any component that uses a
-// virtualizer/observer (e.g. the virtualized session trace) would throw on mount
-// and then measure a 0-height viewport (rendering nothing). Provide a shim that
-// reports a fixed non-zero size once, so the virtualizer measures a usable
-// viewport and renders the short fixtures these tests use. Test infrastructure
-// only — production windowing is unconditional.
-//
-// ISS-7432: the observer itself is no longer declared here. It is the same class
-// the parameterized helpers install, taken from the sibling module with no
-// registry — so this process-wide install reports once at `observe` and records
-// nothing, exactly as the copy it replaces did, while a suite that needs to VARY
-// the width calls `stubContainerWidthPx`/`stubResizableContainerWidthPx` and
-// gets one implementation rather than a second shim to keep in step.
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = createContainerWidthObserverShim(
     () => DEFAULT_STUB_CONTAINER_WIDTH_PX

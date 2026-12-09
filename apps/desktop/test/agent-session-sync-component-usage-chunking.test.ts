@@ -1,24 +1,3 @@
-/**
- * @file agent-session-sync-component-usage-chunking.test.ts
- * @description ISS-6884 — a session's component-usage set is PAGINATED across
- * sync parts, never truncated to a permanent subset. `MAX_SYNCED_COMPONENT_USAGE`
- * is the cloud's PER-PAYLOAD wire bound; before this ticket the desktop reader
- * applied it as a population bound, and because the read is deterministic and the
- * local table carries no sync cursor, the same subset was re-sent on every resend
- * and the remainder never reached the cloud at all.
- *
- * These tests pin:
- *   - full fidelity: an over-cap set ships in full across parts, every
- *     `(componentKind, componentKey, gitBranch)` row present EXACTLY once;
- *   - whole-group parts: a `(kind,key)` group is never split across two parts —
- *     the cloud prune treats a present group's branch set as authoritative and
- *     deletes the buckets that part omits, so a split group loses branches;
- *   - every part honors the per-payload cap the cloud wire schema enforces;
- *   - one-part fusion for the `command`/`skill` rows the cloud RE-KEYS before it
- *     prunes, whose payload-local merges cannot see across parts;
- *   - a paginated pass never delivers fewer rows than the prefix it replaced;
- *   - the at-or-below-cap set still ships whole in one payload, unpaginated.
- */
 import assert from "node:assert/strict";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import {
@@ -33,17 +12,13 @@ import {
   prepareAgentSessionPayload,
 } from "../src/main/agent-sync/agent-session-sync-payload.js";
 
-// Far above anything these fixtures serialize to, so the BYTE cap can never be
-// what forces chunking: only the component-usage row cap may. A fixture that
-// chunked on bytes would pass with or without the fix.
 const ROOMY_MAX_BYTES = 8 * 1024 * 1024;
 
 const COMMAND_KIND = AgentComponentKind.Command;
 const SKILL_KIND = AgentComponentKind.Skill;
 
-// One event fills a chunk on its own at this cap, so an event COUNT is a chunk
-// count and the shared MAX_SESSION_SYNC_CHUNKS budget is reachable without a
-// multi-hundred-megabyte fixture.
+// count, and a session past the old 100-part ceiling needs no
+
 const BUDGET_FILLING_CHUNK_BYTES = 140_000;
 const BUDGET_FILLING_EVENT_BYTES = 70_000;
 
@@ -97,19 +72,12 @@ function buildUsage(
   };
 }
 
-/** One single-branch group per key. */
 function buildSingleBranchGroups(count: number): SyncedComponentUsage[] {
   return Array.from({ length: count }, (_, i) =>
     buildUsage(`tool-${String(i).padStart(4, "0")}`)
   );
 }
 
-/**
- * `groupCount` groups of `branchesPerGroup` branch rows each. Multi-branch on
- * purpose: with one branch per group a chunk's GROUP count equals its ROW count,
- * so a pagination unit that budgeted groups instead of rows would satisfy the
- * per-payload row cap by accident. These fixtures separate the two.
- */
 function buildMultiBranchGroups(
   groupCount: number,
   branchesPerGroup: number
@@ -187,9 +155,6 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
   });
 
   test("keeps every part within the per-payload wire cap, counting ROWS not groups", () => {
-    // Multi-branch groups so group count and row count diverge: 400 groups of 3
-    // branches is 1200 rows. A pagination unit that budgeted GROUPS would pack
-    // all 400 into one part and blow the row cap the cloud schema enforces.
     const groupCount = 400;
     const branchesPerGroup = 3;
     const components = buildMultiBranchGroups(groupCount, branchesPerGroup);
@@ -217,8 +182,6 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
   });
 
   test("never splits a componentKind/componentKey group across two parts", () => {
-    // Multi-branch groups sized so the cap boundary lands INSIDE a group under
-    // any naive row-count slice: 170 groups of 3 branches = 510 rows > the cap.
     const groupCount = 170;
     const branchesPerGroup = 3;
     const components = buildMultiBranchGroups(groupCount, branchesPerGroup);
@@ -261,14 +224,6 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
   });
 
   test("keeps a command/skill fold family in one part, because the cloud re-keys it", () => {
-    // The receiver does not prune on the identity shipped here. It normalizes a
-    // command key and SUMS the rows that collapse onto one identity (`//clear`
-    // and `/clear`), then folds a slash-invoked `command|/x` onto `skill|x` and
-    // sums it into that bucket, and only then computes the branch-bucket prune.
-    // Both merges are payload-local. Split across parts, the later part's prune
-    // deletes the branches the earlier one wrote and its upsert REPLACES the
-    // summed count — a silent undercount that could not happen while the whole
-    // set rode one payload.
     const foldFamilies = {
       clear: [
         { ...buildUsage("//clear", "feat/one"), componentKind: COMMAND_KIND },
@@ -280,10 +235,7 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
         { ...buildUsage("review", "feat/one"), componentKind: SKILL_KIND },
       ],
     };
-    // Each family's members are separated by MORE than a part's worth of rows.
-    // Keyed on the WIRE identity they would be distinct units far apart in the
-    // pack order and land in different parts, so this fixture fails unless the
-    // grouping actually uses the receiver's identity.
+
     const filler = buildSingleBranchGroups(MAX_SYNCED_COMPONENT_USAGE * 2);
     const components = [
       foldFamilies.review[0],
@@ -323,65 +275,9 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
     );
   });
 
-  test("falls back to the bounded prefix when pagination would deliver fewer rows", () => {
-    // Two packers, two behaviours: the bounded prefix SKIPS a unit that does not
-    // fit and keeps scanning, while the chunk packer SEALS there. With the chunk
-    // budget nearly spent, sealing early can deliver strictly less than the
-    // truncation this ticket removes — the same permanent prefix, just narrower.
-    // "Some parts were appended" is therefore not evidence of parity.
-    const components = [
-      ...Array.from({ length: 300 }, (_, i) =>
-        buildUsage("tool-a", `feat/a-${i}`)
-      ),
-      ...Array.from({ length: 400 }, (_, i) =>
-        buildUsage("tool-b", `feat/b-${i}`)
-      ),
-      ...Array.from({ length: 150 }, (_, i) =>
-        buildUsage("tool-c", `feat/c-${i}`)
-      ),
-    ];
-    // Sized so ONE event fills a chunk AND the bounded prefix still leaves room
-    // for one beside it — otherwise the retry cannot fit and the guard correctly
-    // keeps the paginated parts, which is a different branch.
-    const delivered = collectUsage(
-      allChunks(
-        prepareAgentSessionPayload(
-          {
-            ...buildSession(components),
-            events: buildBudgetFillingEvents(98, 130_000),
-          },
-          255_000
-        )
-      )
-    );
-
-    // 300 + 150: the prefix packs `tool-a`, SKIPS the 400-row `tool-b` that no
-    // longer fits, and still takes `tool-c`. Sealing at `tool-b` delivers 300.
-    assert.equal(
-      new Set(delivered.map(usageGroupKey)).size,
-      2,
-      "the fallback must deliver the prefix's two groups, not the single group the seal reached"
-    );
-    assert.equal(
-      new Set(delivered.map(usageRowKey)).size,
-      450,
-      "and every row of them — a paginated pass that delivers less than the prefix is the old defect, narrowed"
-    );
-  });
-
-  test("still delivers usage when the chunk budget leaves the stream no part", () => {
-    // The component stream shares one bounded chunk budget with the REQUIRED
-    // events stream, which paginates first. Once events have consumed all but
-    // one of it, the component stream cannot append even its first part — while
-    // every chunk events built has already had `components` stripped to []. That
-    // combination ships a session declaring NO usage at all, which is strictly
-    // less than the truncation this ticket removes, so the split falls back to
-    // the pre-ISS-6884 bounded prefix on the base instead.
-    //
-    // Each event is sized to fill a chunk on its own, so the event count IS the
-    // chunk count and the budget boundary is reachable without a huge fixture.
-    // One small group plus one that cannot join it under the per-payload cap,
-    // so the bounded prefix is the small group alone.
+  // ISS-14597: a session stopped at 100 parts, so events that filled them left
+  // usage behind.
+  test("ships every usage row when events alone fill 100 parts", () => {
     const components = [
       ...buildMultiBranchGroups(1, 4),
       ...Array.from({ length: MAX_SYNCED_COMPONENT_USAGE - 3 }, (_, i) =>
@@ -392,57 +288,25 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
       components.length > MAX_SYNCED_COMPONENT_USAGE,
       "fixture must cross the cap or it proves nothing"
     );
-    const buildFatSession = (eventCount: number): SyncedAgentSession => ({
-      ...buildSession(components),
-      events: buildBudgetFillingEvents(eventCount),
-    });
 
-    // Control: one event below the boundary the stream still gets its parts and
-    // the WHOLE set ships. This is what pins the starved case below to the
-    // budget rather than to some unrelated rejection.
-    const unstarved = collectUsage(
-      allChunks(
-        prepareAgentSessionPayload(
-          buildFatSession(98),
-          BUDGET_FILLING_CHUNK_BYTES
-        )
-      )
-    );
-    assert.equal(
-      unstarved.length,
-      components.length,
-      "with budget to spare the complete set still ships across parts"
-    );
-
-    const starvedChunks = allChunks(
+    const chunks = allChunks(
       prepareAgentSessionPayload(
-        buildFatSession(99),
+        {
+          ...buildSession(components),
+          events: buildBudgetFillingEvents(100),
+        },
         BUDGET_FILLING_CHUNK_BYTES
       )
     );
-    const starved = collectUsage(starvedChunks);
-    assert.ok(
-      starved.length > 0,
-      "a starved component stream must not ship a session that declares no usage at all"
-    );
-    assert.deepEqual(
-      [...new Set(starved.map(usageGroupKey))],
-      ["tool|tool-0000"],
-      "the fallback is the whole-group prefix one payload can carry, never a partial group"
-    );
-    for (const chunk of starvedChunks) {
-      assert.ok(
-        (chunk.components?.length ?? 0) <= MAX_SYNCED_COMPONENT_USAGE,
-        "and the fallback still honors the per-payload wire cap"
-      );
-    }
+
+    assert.ok(chunks.length > 100);
+    assert.equal(collectUsage(chunks).length, components.length);
   });
 
   test("omits components entirely when the starved fallback can carry no group", () => {
-    // Same starvation as above, but every remaining group is itself too wide for
-    // one payload, so the bounded fallback has nothing to put on the base. It
-    // must OMIT the key: an absent `components` is the cloud's documented no-op,
-    // while `components: []` ships a useless key on every chunk.
+    // Every group is too wide for one payload, so the bounded fallback has
+    // nothing to put on the base. It must OMIT the key: an absent `components` is the cloud's documented no-op,
+
     const components = Array.from(
       { length: MAX_SYNCED_COMPONENT_USAGE + 1 },
       (_, i) => buildUsage("tool-only", `feat/wide-${i}`)
@@ -468,16 +332,6 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
   });
 
   test("a genuine command beside a same-named skill still delivers its group", () => {
-    // ISS-6884 (codex review). `componentUsageMergeKey` fuses EVERY slash command
-    // with the same-named skill, because the desktop cannot know whether the
-    // cloud will fold them — the receiver folds only when its inventory proves
-    // the command is a phantom (`isSkillShadowedPhantom`), and a genuine
-    // `/deploy` beside a `deploy` skill is never folded. Over-grouping is safe
-    // while the fused unit fits a part. It is NOT safe when the fusion pushes the
-    // unit past what any part can carry: the unit is then unsendable and BOTH
-    // groups are dropped, where the pre-ISS-6884 population cap shipped one of
-    // them whole. Removing a truncation must never deliver less than the
-    // truncation did.
     const branchRows = 300;
     const components = [
       ...Array.from({ length: branchRows }, (_, i) => ({
@@ -521,11 +375,6 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
   });
 
   test("a byte-oversized group never starves the groups ordered after it", () => {
-    // The reader bounds a group by ROWS; nothing bounds its BYTES. A group whose
-    // own serialized size exceeds one chunk can therefore reach the chunker, and
-    // the shared packer ABORTS its scan on an item that cannot fit alone — so
-    // leaving it in the list would permanently strand every later group, the
-    // exact starvation this ticket exists to remove.
     const perChunkBytes = 120_000;
     const fatKey = `tool-fat-${"k".repeat(2000)}`;
     const components = [
@@ -559,11 +408,6 @@ describe("ISS-6884: component usage is paginated, never truncated", () => {
   });
 
   test("honors the row cap on the gzip sizing path too", () => {
-    // The gzip sizer packs by a different budget in a different function, and it
-    // is the path production takes once the server negotiates decompression. The
-    // group-weighted row ceiling has to reach it as well, or a compressed part
-    // fits the wire cap while declaring more rows than the cloud schema accepts —
-    // which rejects the WHOLE batch and re-prepares identically forever.
     const groupCount = 400;
     const branchesPerGroup = 3;
     const components = buildMultiBranchGroups(groupCount, branchesPerGroup);

@@ -3,23 +3,23 @@
 import { DocumentsBulkActions } from "@repo/app/documents/components/table/documents-bulk-actions";
 import { DocumentsBulkRail } from "@repo/app/documents/components/table/documents-bulk-rail";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
+import {
+  MOVE_TO_PROJECT_BULK_ACTION_LABEL,
+  MoveToProjectBulkActionIcon,
+} from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import { ArtifactSelectionAnnouncer } from "@repo/app/shared/components/generic-artifact-surface/bulk-action-bar";
 import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { Button } from "@repo/design-system/components/ui/button";
+import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
 import { cn } from "@repo/design-system/lib/utils";
-import { Layers2Icon, MergeIcon, TrashIcon } from "lucide-react";
+import { MergeIcon, TrashIcon } from "lucide-react";
 
 type DocumentsSelectionBarProps = {
   canBulkDelete: boolean;
-  /**
-   * False inside the Artifact List shell, which owns the selection announcer
-   * (ISS-12640: one polite selection status per surface).
-   */
   announcesSelection?: boolean;
   canBulkMove: boolean;
-  /** A newly offered move stays behind the existing rail gate. */
   canBulkMoveOnRail?: boolean;
   canUseDocumentActions: boolean;
   canMerge: boolean;
@@ -34,7 +34,6 @@ type DocumentsSelectionBarProps = {
   users?: readonly User[];
 };
 
-/** Floating action bar for the current Documents selection. */
 export function DocumentsSelectionBar({
   canBulkDelete,
   announcesSelection = true,
@@ -52,9 +51,6 @@ export function DocumentsSelectionBar({
   selectedRows,
   users,
 }: Readonly<DocumentsSelectionBarProps>) {
-  // ISS-9329's ONE read site. It picks between two whole bar shapes rather than
-  // handing a boolean to each control, so the rollout can never leave half the
-  // selection bar on the rail and half on the chrome below.
   const railEnabled = useFeatureFlagEnabledOptional(
     ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY
   );
@@ -79,10 +75,6 @@ export function DocumentsSelectionBar({
     );
   }
   if (railEnabled) {
-    // The announcer sits ABOVE the selection guard, not inside the rail: a live
-    // region only announces what changes while it is ALREADY mounted, so a
-    // region that arrives with the first selection and leaves with the clear
-    // misses both moments it exists for (ISS-9574).
     return (
       <>
         {announcesSelection ? (
@@ -93,6 +85,11 @@ export function DocumentsSelectionBar({
             canBulkDelete={canBulkDelete}
             canBulkMove={canBulkMove || canBulkMoveOnRail}
             canMerge={canMerge}
+            moveUndo={
+              manualPlacementEnabled
+                ? TableBulkActionUndo.NotImplemented
+                : TableBulkActionUndo.Supported
+            }
             onBulkDelete={onBulkDelete}
             onBulkMove={onBulkMove}
             onClear={onClear}
@@ -110,30 +107,18 @@ export function DocumentsSelectionBar({
     return null;
   }
   return (
-    <div
-      className={cn(
-        "pointer-events-none sticky bottom-3 z-50 mt-4 flex justify-center",
-        manualPlacementEnabled && "min-w-0"
-      )}
-    >
+    <div className="pointer-events-none sticky bottom-3 z-50 mt-4 flex min-w-0 justify-center px-3">
       <div
         className={cn(
-          "pointer-events-auto flex items-center rounded-2xl border bg-background px-[18px] py-3 shadow-md",
-          manualPlacementEnabled
-            ? "max-w-full flex-wrap justify-center gap-2"
-            : "gap-4"
+          "pointer-events-auto flex max-w-full flex-wrap items-center justify-center rounded-2xl border bg-background px-[18px] py-3 shadow-md",
+          manualPlacementEnabled ? "gap-2" : "gap-x-4 gap-y-2"
         )}
       >
         <span className="shrink-0 font-medium text-muted-foreground text-xs">
           {selectedIds.length} {selectedIds.length === 1 ? "item" : "items"}{" "}
           selected
         </span>
-        <div
-          className={cn(
-            "flex items-center gap-2",
-            manualPlacementEnabled && "min-w-0 flex-wrap justify-center"
-          )}
-        >
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-2">
           <Button
             className="h-8 text-xs"
             onClick={onClear}
@@ -160,8 +145,8 @@ export function DocumentsSelectionBar({
               size="sm"
               variant="outline"
             >
-              <Layers2Icon className="h-4 w-4" />
-              Move to Project
+              <MoveToProjectBulkActionIcon />
+              {MOVE_TO_PROJECT_BULK_ACTION_LABEL}
             </Button>
           )}
           <DocumentsBulkActions

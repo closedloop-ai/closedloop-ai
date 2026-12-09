@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import { ArtifactKind, ArtifactStatus, genericArtifacts } from "../../fixtures";
 import { GenericArtifactListShell } from "../artifact-shells";
 
@@ -35,7 +36,8 @@ describe("artifact list group-drop receipts", () => {
         onOpenArtifact={vi.fn()}
         showSummaryCards={false}
         variant="embedded"
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
     const row = screen
       .getByText(issue.title)

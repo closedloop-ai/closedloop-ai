@@ -9,7 +9,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/** Register exact, byte-bounded document content retrieval. */
 export function registerGetDocumentContent(
   server: McpServer,
   apiClient: ApiClient

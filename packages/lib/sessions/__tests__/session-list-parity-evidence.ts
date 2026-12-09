@@ -1,7 +1,3 @@
-/**
- * ISS-9584 — the Sessions list parity EVIDENCE scenario: the facets the desktop
- * derives from evidence rows rather than a column.
- */
 import {
   SESSION_UNKNOWN_COST_BUCKET_ID,
   SessionChangePresenceId,
@@ -76,12 +72,6 @@ const UNDER_ONE = "under_1" satisfies SessionCostBucketId;
 const ONE_TO_TEN = "from_1_to_10" satisfies SessionCostBucketId;
 const HIGH_AUTONOMY = "high" satisfies AutonomyTier;
 
-/**
- * The facets whose value the desktop derives from evidence rather than a
- * column: quality from turns and tokens, cost from `token_usage`, autonomy
- * from events, changes from diff stats, pull requests from artifact links.
- * e2 is idle; the rest are substantive.
- */
 export const SESSION_LIST_PARITY_EVIDENCE_SCENARIO: SessionListParityScenario =
   {
     name: "evidence facets",
@@ -146,6 +136,18 @@ export const SESSION_LIST_PARITY_EVIDENCE_SCENARIO: SessionListParityScenario =
         [anyOf(SessionListField.Autonomy, [HIGH_AUTONOMY], true)],
         byLastActivity,
         ["e1", "e2", "e3", "e4"]
+      ),
+      conform(
+        "autonomy sort",
+        [
+          anyOf(
+            SessionListField.PrAssociation,
+            [SessionPrAssociationId.NoPr],
+            false
+          ),
+        ],
+        [desc(SessionListField.Autonomy)],
+        ["e4", "e2"]
       ),
       conform(
         "has changes",

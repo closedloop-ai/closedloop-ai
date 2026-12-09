@@ -8,13 +8,11 @@ import {
   NumberFormat,
 } from "@repo/api/src/types/custom-field";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { SESSIONS_STATUS_COLUMN_ID } from "@repo/app/agents/lib/sessions-table-columns";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { DEFAULT_DATE_RANGE } from "@repo/app/shared/lib/format-utils";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import { pinSessionFixtureClock } from "@repo/app/test/mocks/session-fixture-clock";
@@ -54,7 +52,7 @@ const ROW = createSessionTableRowFixture({
   id: "session-contract",
   model: "claude-opus-5",
   repo: "closedloop-ai/closedloop-ai",
-  status: "Active",
+  status: "Running",
   updatedLabel: "4m ago",
 });
 
@@ -74,8 +72,6 @@ const VISIBLE_COLUMN_IDS = new Set([
 ]);
 const FIELD_TITLE_PATTERN = /Field title/;
 const CARD_ONE_FAVORITE_PATTERN = /Card 1.*favorites/;
-// ISS-8068 (#5993) put the column's current width inside the v2 resize handle's
-// accessible name, so match the shape rather than a width this test does not own.
 const RE_MODEL_RESIZE_HANDLE =
   /^Resize Model column, \d+ pixels wide(, minimum)?, use arrow keys$/;
 
@@ -138,27 +134,18 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
         showEmptyGroups: false,
       },
     };
-    const renderGrouped = (enabledFlags: readonly string[]) =>
-      render(
-        <FeatureFlagAdapterProvider
-          adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: [...enabledFlags],
-          })}
-        >
-          <SessionsListSurfaceV2
-            initialGrouping={grouping}
-            mode="compact"
-            rows={[groupedRow]}
-            usage={undefined}
-          />
-        </FeatureFlagAdapterProvider>
-      );
-
-    const closed = renderGrouped([]);
-    expect(screen.getAllByText("Active")).toHaveLength(2);
-    closed.unmount();
-
-    renderGrouped([UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY]);
+    render(
+      <FeatureFlagAdapterProvider
+        adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
+      >
+        <SessionsListSurfaceV2
+          initialGrouping={grouping}
+          mode="compact"
+          rows={[groupedRow]}
+          usage={undefined}
+        />
+      </FeatureFlagAdapterProvider>
+    );
     expect(screen.getAllByText("Running")).toHaveLength(1);
   });
 
@@ -203,7 +190,7 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
       screen.getByTestId("cell-owner").querySelector('[data-slot="avatar"]')
     ).toBeNull();
     expect(screen.getByTestId("cell-harness")).toHaveTextContent("Claude");
-    expect(screen.getByTestId("cell-status")).toHaveTextContent("Active");
+    expect(screen.getByTestId("cell-status")).toHaveTextContent("Running");
     expect(screen.getByTestId("cell-cost").firstElementChild).toHaveClass(
       "tabular-nums"
     );
@@ -291,8 +278,6 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
     expect(
       screen.getByRole("combobox", { name: "Rows per page" })
     ).toHaveTextContent("25 / page");
-    // The footer readout, not the surface's live-update `<output>`, which is
-    // also an implicit `status` region (it stays empty without a live update).
     const footerStatuses = screen
       .getAllByRole("status")
       .filter(
@@ -326,9 +311,6 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
     ).not.toBeNull();
     expect(screen.getAllByText("Grid ready")).toHaveLength(2);
 
-    // DATA rows only. ISS-10245 made `navigableHeaderCells` unconditional, so
-    // the chrome header row carries `data-grid-row-id` too — as `renderedRows[0]`
-    // it swallowed the click and selected nothing.
     const renderedRows = Array.from(
       container.querySelectorAll<HTMLElement>("[data-grid-row-id]")
     ).filter((row) => !isGridChromeRowId(row.dataset.gridRowId ?? ""));
@@ -389,7 +371,14 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
     );
     expect(favoriteChange).toHaveBeenCalledWith(rows[0], false);
 
-    await userEvent.click(screen.getByRole("button", { name: "Add field" }));
+    // ISS-13007: the toolbar offers Add field too; this contract is the grid's.
+    const gridAddField = screen
+      .getAllByRole("button", { name: "Add field" })
+      .find((button) => button.closest('[role="columnheader"]'));
+    if (!gridAddField) {
+      throw new Error("Missing the grid header's Add field");
+    }
+    await userEvent.click(gridAddField);
     const addFieldDialog = screen.getByRole("dialog");
     expect(
       within(addFieldDialog).getByRole("heading", { name: "Add field" })
@@ -417,8 +406,6 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Grid ready" })
     );
-    // DATA rows only — the chrome header row carries `data-grid-row-id` too
-    // since ISS-10245 made `navigableHeaderCells` unconditional.
     await waitFor(() =>
       expect(
         [
@@ -439,13 +426,14 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
     const { container } = render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <InteractiveContractHarness
           createField={createField}
           favoriteChange={favoriteChange}
           mode="compact"
+          nameOnly
           rows={rows}
         />
       </FeatureFlagAdapterProvider>
@@ -475,7 +463,6 @@ describe("SessionsListSurfaceV2 grid-table contract", () => {
       expect(row).toHaveAttribute("aria-selected", "true");
     }
     await userEvent.click(screen.getByRole("button", { name: "View" }));
-    // ISS-13007: the folded View menu offers Add field as Documents' does.
     expect(screen.getByRole("menuitem", { name: "Add field" })).toBeTruthy();
   }, 20_000);
 });
@@ -484,11 +471,13 @@ function InteractiveContractHarness({
   createField,
   favoriteChange,
   mode = "expanded",
+  nameOnly = false,
   rows,
 }: {
   createField?: () => CustomFieldWithOptions;
   favoriteChange: (row: SessionTableRow, favorited: boolean) => void;
   mode?: "compact" | "expanded";
+  nameOnly?: boolean;
   rows: SessionTableRow[];
 }) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
@@ -499,6 +488,23 @@ function InteractiveContractHarness({
   );
   return (
     <SessionsListSurfaceV2
+      controlledView={
+        nameOnly
+          ? {
+              onChange: vi.fn(),
+              value: {
+                dateRange: DEFAULT_DATE_RANGE,
+                facets: DEFAULT_SESSION_FACET_FILTERS,
+                grouping: EMPTY_TABLE_GROUPING,
+                page: 0,
+                scopeUserId: null,
+                sortBy: null,
+                sortDir: "asc",
+                visibleColumnIds: new Set(),
+              },
+            }
+          : undefined
+      }
       customFields={{
         fields: [TEST_CUSTOM_FIELD, TEST_FILTER_FIELD],
         onCreateField: createField,

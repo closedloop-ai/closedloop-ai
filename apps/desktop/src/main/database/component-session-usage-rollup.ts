@@ -1,13 +1,3 @@
-/**
- * @file component-session-usage-rollup.ts
- * @description The `agent_component_session_usage` rollup — the legacy per
- * session/component aggregate rebuilt from the durable invocation rows.
- *
- * Extracted whole from component-invocations.ts (ISS-7449), a grandfathered
- * over-size file, because the rollup's `invoked_at` bounds needed the two-mode
- * canonical fold and the write must not grow that file.
- */
-
 import type { Prisma } from "./generated/client.js";
 import {
   canonicalizeHealableTimestampSql,
@@ -17,11 +7,6 @@ import {
 const CANONICAL_INVOKED_AT_SQL =
   canonicalizeHealableTimestampSql("i.invoked_at");
 
-/**
- * Rebuild the legacy aggregate from durable invocations, preserving its
- * pre-FEA-3294 per-event branch fallback without weakening exact invocation
- * attribution stored on the invocation rows themselves.
- */
 export async function rebuildAgentComponentSessionUsageFromInvocations(
   tx: Prisma.TransactionClient,
   sessionIds: string[]
@@ -34,15 +19,6 @@ export async function rebuildAgentComponentSessionUsageFromInvocations(
     `DELETE FROM agent_component_session_usage WHERE session_id IN (${placeholders})`,
     ...sessionIds
   );
-  /* ISS-8180: the CAST on provider_event_branch's json_extract is load-bearing for
-     PERFORMANCE, not for the value it produces. A bare json_extract carries no type
-     affinity, so SQLite will not accept it as an equality constraint: the automatic
-     covering index it builds for the LEFT JOIN below then degrades to session_id
-     alone, which is constant within one session's import, so every probe returns the
-     entire CTE. That is O(invocations x events) - 33s for a 20k-tool-use session,
-     against 168ms with the cast. The SELECT and the GROUP BY must carry it together;
-     casting one and not the other silently restores the quadratic while still
-     producing byte-identical rows, so no correctness test can catch it. */
   await tx.$executeRawUnsafe(
     `WITH timestamp_event_branch AS (
        SELECT
@@ -151,29 +127,6 @@ export async function rebuildAgentComponentSessionUsageFromInvocations(
   );
 }
 
-/**
- * ISS-7449: the `first_invoked_at` / `last_invoked_at` bound for one usage
- * group, ranked by INSTANT rather than by bytes.
- *
- * `invoked_at` is TEXT, so a bare `MIN`/`MAX` is a byte compare, and byte order
- * is time order only within one fixed-width form: `…:00Z` sorts ABOVE
- * `…:00.500Z` (`Z` 0x5A after `.` 0x2E) while being the EARLIER instant. The
- * winner is PERSISTED and synced, so folding the readers instead would mask a
- * bad row rather than stop it being written.
- *
- * All-or-nothing, never a per-value `COALESCE`: canonicalization LOWERS a value
- * whenever it applies a positive offset (ISS-5497), so one canonical operand
- * beside one raw operand lets an un-canonicalizable sibling out-sort the true
- * winner. `COUNT` skips NULLs, so the guard compares how many rows canonicalize
- * against how many hold a value AT ALL — `COUNT(*)` would drop a group holding
- * a NULL `invoked_at` to legacy mode.
- *
- * Canonical mode emits the fixed-width canonical form, NOT the winning row's
- * own spelling: `usageWindowClause` compares this column per-row against a
- * canonical ISO bound, so a raw `…T09:00:00-05:30` would drop a 14:30Z winner
- * out of a window its instant is inside. The cross-row `MAX` readers are not
- * folded yet and stay mixed-mode; ISS-7449 hands those sites back.
- */
 function invokedAtBoundSql(aggregate: "MIN" | "MAX"): string {
   return `CASE
          WHEN COUNT(${CANONICAL_INVOKED_AT_SQL}) = COUNT(i.invoked_at)

@@ -252,6 +252,7 @@ describe("artifact list toolbar range filters", {
     });
 
     openRadixMenu(screen.getByRole("button", { name: "Filters" }));
+    openRadixMenu(await screen.findByRole("button", { name: "Add filter" }));
     fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Spend" }), {
       key: "ArrowRight",
     });

@@ -13,10 +13,6 @@ import { batchDeleteReceiptRecorder } from "../document-delete-receipt";
 import { documentService } from "../document-service";
 import { batchDeleteValidator } from "../validators";
 
-/**
- * POST /documents/batch-delete
- * Delete multiple documents and clean up their Liveblocks rooms.
- */
 export const POST = withAnyAuth<
   { deletedIds: string[]; failedIds: string[] },
   typeof BatchMutationRoute.DocumentsDelete
@@ -33,12 +29,10 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        // The only batch family that does NOT take the ISS-9579 selection lock.
-        // `batchDelete` refuses nothing — it reports a row it could not find as a
-        // `failedId` — so a row a concurrent commit removed cannot turn a
-        // select-all into a refusal, and its Liveblocks room cleanup runs after
-        // the delete's transaction commits and must not be pulled inside one.
-        const plan = await resolveBatchSelection(body, user.organizationId);
+        const plan = await resolveBatchSelection(body, {
+          organizationId: user.organizationId,
+          viewerUserId: user.id,
+        });
         if (!plan.ok) {
           return batchSelectionErrorResponse(plan.error);
         }

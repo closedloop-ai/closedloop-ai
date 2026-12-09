@@ -27,9 +27,6 @@ const FUTURE = new Date(NOW.getTime() + 5 * 60_000);
 const PAST = new Date(NOW.getTime() - 60_000);
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
-// Tracks whether the code under test is currently inside a withDb.tx scope, so
-// tests can assert that one-time consumption happens inside the issuance
-// transaction (and would therefore roll back on failure).
 let txDepth = 0;
 
 function installDb(db: Record<string, unknown>) {
@@ -80,7 +77,6 @@ function sessionWithUser(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** A user row matching an active, in-org account for the exchange re-check. */
 function activeAccountFindFirst() {
   return vi.fn().mockResolvedValue({ id: "user-1" });
 }
@@ -154,7 +150,6 @@ describe("desktopSessionService.exchange", () => {
       consumedAtTxDepth = txDepth;
       return Promise.resolve(true);
     });
-    // Simulate issuance throwing (e.g. unconfigured signing secret) after consume.
     mocks.issueDesktopAccessToken.mockRejectedValue(
       new Error("DESKTOP_SESSION_JWT_SECRET is not configured")
     );
@@ -167,8 +162,6 @@ describe("desktopSessionService.exchange", () => {
       desktopRefreshToken: { create: vi.fn() },
     });
 
-    // The failure must propagate (route maps it to a retryable 503), NOT a
-    // terminal 409 already_used — the attempt is rolled back with the tx.
     await expect(
       desktopSessionService.exchange({
         deviceSessionId: "device-1",
@@ -318,7 +311,6 @@ describe("desktopSessionService.exchange", () => {
       desktopOnboardingDeviceSession: {
         findFirst: vi.fn().mockResolvedValue(approvedDeviceSession()),
       },
-      // No active user/org row matches the active-account re-check.
       user: { findFirst: vi.fn().mockResolvedValue(null) },
       desktopSession: { create },
       desktopRefreshToken: { create },
@@ -332,7 +324,6 @@ describe("desktopSessionService.exchange", () => {
         now: NOW,
       })
     ).resolves.toEqual({ ok: false, error: "invalid" });
-    // Must reject before consuming the attempt or creating a session.
     expect(mocks.consume).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
   });
@@ -369,17 +360,11 @@ describe("desktopSessionService.refresh", () => {
       where: { id: "rt-1", revokedAt: null },
       data: { revokedAt: NOW, lastUsedAt: NOW },
     });
-    // ISS-6274: rotation reads nothing back off these rows, so each write asks
-    // for its primary key alone — the narrowest `select` Prisma accepts — not
-    // the whole row.
     expect(update).toHaveBeenCalledWith({
       where: { id: "rt-1" },
       data: { replacedByTokenId: "rt-2" },
       select: { id: true },
     });
-    // ISS-9195: the create was the one write in this rotation still returning
-    // the whole row, which on this model means the stored refresh-token hash.
-    // Its `id` is the only field read — the back-link asserted just above.
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -389,7 +374,6 @@ describe("desktopSessionService.refresh", () => {
         select: { id: true },
       })
     );
-    // Sliding-window expiry extension is a security property — assert it ran.
     expect(sessionUpdate).toHaveBeenCalledWith({
       where: { id: "sess-1" },
       data: { expiresAt: expect.any(Date), lastUsedAt: NOW },

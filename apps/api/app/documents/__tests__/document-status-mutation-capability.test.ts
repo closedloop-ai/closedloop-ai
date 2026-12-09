@@ -1,16 +1,3 @@
-/**
- * ISS-9559: the permission half of the status-mutation capability.
- *
- * ISS-9433 shipped the subtype half — which statuses an artifact's subtype
- * accepts. It answered from the subtype alone, so a read-scoped `sk_live_*` key
- * was handed a list of statuses it "may" set by two routes that would 403 it.
- * These pin the caller's own grant, and the omission a producer that cannot
- * resolve one must preserve.
- *
- * Scope literals here are written out by hand rather than read back from
- * `DOCUMENT_STATUS_MUTATION_REQUIRED_SCOPES`: a test that sources its
- * expectation from the table it polices stays green when the table changes.
- */
 import { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
 import { DocumentStatusMutationOperation } from "@repo/api/src/types/document-status-mutation";

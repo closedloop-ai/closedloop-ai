@@ -30,24 +30,6 @@ import {
 import { renderTableSkeletonRows } from "@/lib/analytics/table-skeleton-rows";
 import { WidgetUnavailable } from "@/lib/analytics/unavailable";
 
-/**
- * The coaching table, and the reason this screen exists.
- *
- * The systemic/behavioral split is expressed STRUCTURALLY, not with a color or
- * a caption: the coachable columns and the not-your-fault columns sit under two
- * separate spanning group headers, divided by a rule, and the second group is
- * rendered at lower emphasis. There is no combined total anywhere in the row,
- * so no reading of this table can add an org-wide rate limit onto a person's
- * record.
- *
- * Every rate carries its denominator in the same cell. "15%" alone is useless
- * for coaching; "15%, 9 of 62 sessions" is a conversation.
- *
- * The anomaly signal is each person against their OWN earlier baseline, not
- * against the team, because ranking people against each other just surfaces
- * whoever ran the most sessions.
- */
-
 export const PEOPLE_UNAVAILABLE_REASON =
   "The per-engineer rollup did not load for this range, so no one is shown rather than everyone showing zero.";
 
@@ -70,7 +52,6 @@ const GROUP_DIVIDER_CLASS = "border-border border-l";
 
 type LossByPersonProps = {
   readonly loading: boolean;
-  /** `null` when the per-engineer rollup settled without a value. */
   readonly people: readonly LostWorkPersonRow[] | null;
 };
 
@@ -170,10 +151,6 @@ function PersonTableRow({ row }: { readonly row: LostWorkPersonRow }) {
     <TableRow>
       <TableCell>
         <div className="font-medium text-sm">{row.engineer}</div>
-        {/* The dominant cause is named WITH its class. The engineer cell spans
-            both column groups, so an unqualified "Usage limit" sitting under a
-            name would read as something that person did, which is the exact
-            misattribution this table is built to prevent. */}
         <div className="text-muted-foreground text-xs">
           {row.dominantCause
             ? `${row.dominantCause}, ${LOSS_CLASS_LABELS[row.dominantCauseClass].toLowerCase()}`
@@ -187,8 +164,6 @@ function PersonTableRow({ row }: { readonly row: LostWorkPersonRow }) {
       </TableCell>
       <TableCell className={NUMERIC_CELL_CLASS}>
         <div>{formatPercent(row.actionableRatePct)}</div>
-        {/* The denominator rides with every rate. A percentage on its own can
-            not start a coaching conversation. */}
         <div className="text-muted-foreground text-xs">
           {formatCount(row.actionableSessions)} of{" "}
           {formatSessions(row.sessionCount)}
@@ -197,9 +172,6 @@ function PersonTableRow({ row }: { readonly row: LostWorkPersonRow }) {
       <TableCell className={NUMERIC_CELL_CLASS}>
         <BaselineDelta deltaPts={row.baselineDeltaPts} />
       </TableCell>
-      {/* Lower emphasis, behind a rule. Same numbers, different class of fact.
-          There is deliberately no row total: the rule is what stops the eye
-          adding across it. */}
       <TableCell
         className={`${NUMERIC_CELL_CLASS} ${GROUP_DIVIDER_CLASS} text-muted-foreground`}
       >
@@ -216,18 +188,6 @@ function PersonTableRow({ row }: { readonly row: LostWorkPersonRow }) {
   );
 }
 
-/**
- * The anomaly cell. A verdict word always accompanies the color, so the
- * good/bad reading never depends on hue alone (WCAG 2.2 SC 1.4.1).
- *
- * `baselineDeltaPts` is nullable on the wire for exactly one reason, and the
- * two answers render differently:
- *   null -> a dash carrying the reason, because a thin earlier half proves nothing
- *   0    -> a real "0 pts", because holding steady is a finding, not a blank
- *
- * The reason is a real sr-only sentence rather than a bare `title`, which is
- * not reliably exposed to assistive tech and is unreachable by keyboard.
- */
 function BaselineDelta({ deltaPts }: { readonly deltaPts: number | null }) {
   if (deltaPts === null) {
     return (
@@ -249,12 +209,6 @@ function BaselineDelta({ deltaPts }: { readonly deltaPts: number | null }) {
   );
 }
 
-/**
- * An empty people list is a real ANSWER — a Me-scoped window, or a young org —
- * not a failure and not a loading state. Without a row for it the two-tier
- * group header renders with nothing underneath, which reads as broken rather
- * than as "no loss recorded". Matches the model table's muted colSpan row.
- */
 function renderPersonRows(
   loading: boolean,
   rows: readonly LostWorkPersonRow[]
@@ -277,11 +231,6 @@ function renderPersonRows(
   return rows.map((row) => <PersonTableRow key={row.userId} row={row} />);
 }
 
-/**
- * Sorts on the underlying numeric field, never the rendered string, so "9.5 h"
- * does not sort before "10.0 h". A row whose baseline is unset sorts to the end
- * in both directions rather than being graded as a zero.
- */
 function sortRows(
   rows: readonly LostWorkPersonRow[],
   sortBy: SortColumn,

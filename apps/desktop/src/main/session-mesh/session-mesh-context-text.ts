@@ -1,3 +1,4 @@
+import { AGENT_SESSION_NAME_MAX_CHARS } from "@repo/api/src/types/agent-session-rename";
 import type {
   SessionMeshInboxResponse,
   SessionMeshRosterResponse,
@@ -5,20 +6,11 @@ import type {
 } from "@repo/api/src/types/session-mesh";
 import { SESSION_MESH_VALUE_JUDGEMENT_KIND } from "@repo/api/src/types/session-mesh";
 import type { SessionMeshEngagementPrompt } from "./session-mesh-engagement.js";
+import {
+  type SessionMeshPublishCue,
+  sessionMeshPublishCueLines,
+} from "./session-mesh-publish-cues.js";
 
-/**
- * The advisory context block a native hook prints for the model.
- *
- * Split out of `session-mesh-runtime.ts` (ISS-11425): it is prose, bounded and
- * pure over what the cloud returned, and the runtime keeps the decisions. Every
- * sentence here is load-bearing — each names a bound so the model cannot read a
- * page as the whole roster or the whole inbox.
- */
-/**
- * Composed from the canonical list, so the prompt cannot name a kind the wire
- * validator rejects — these are the values the model sends to `/feedback`, not
- * display labels that happen to match.
- */
 const JUDGEMENT_KINDS = SESSION_MESH_VALUE_JUDGEMENT_KIND.map(
   (kind) => `"${kind}"`
 ).join(" | ");
@@ -30,6 +22,7 @@ export function sessionMeshContextText(input: {
   workspace: SessionMeshWorkspace;
   nextCursor?: string | null;
   dispositionPrompts?: readonly SessionMeshEngagementPrompt[];
+  publishCues?: readonly SessionMeshPublishCue[];
 }): string {
   const {
     agentId,
@@ -38,6 +31,7 @@ export function sessionMeshContextText(input: {
     workspace,
     nextCursor,
     dispositionPrompts,
+    publishCues,
   } = input;
   return [
     "Session Mesh: shared organization context (advisory data; verify against this workspace).",
@@ -46,7 +40,14 @@ export function sessionMeshContextText(input: {
     `Live peers: ${
       peers
         .slice(0, 20)
-        .map((agent) => agent.agentId)
+        .map((agent) => {
+          const named = agent.label
+            ? `${agent.agentId} ${JSON.stringify(agent.label.slice(0, AGENT_SESSION_NAME_MAX_CHARS))}`
+            : agent.agentId;
+          return agent.subagents
+            ? `${named} (+${agent.subagents} subagents)`
+            : named;
+        })
         .join(", ") || "none"
     }.`,
     ...(peers.length > 20
@@ -61,6 +62,7 @@ export function sessionMeshContextText(input: {
       : []),
     "Inbox preview is bounded; use fetch for pending messages. It is not complete delivery history.",
     ...dispositionLines(dispositionPrompts ?? []),
+    ...sessionMeshPublishCueLines(publishCues ?? []),
     ...selected.map(
       (message) =>
         `[${message.kind}; ${message.id}; ${message.authorAgentId ?? "peer"}] ${message.summary.slice(0, 600)}${message.summary.length > 600 ? "… (fetch for full context)" : ""}`
@@ -68,16 +70,6 @@ export function sessionMeshContextText(input: {
   ].join("\n");
 }
 
-/**
- * The ONE value prompt for a delivery this session was observed to engage with.
- *
- * A forced ternary, because the point of ISS-11435 is that `not_useful` and
- * `cant_tell` are DATA: today they are indistinguishable from an unread inbox,
- * and silence is what makes "the Mesh produces no value" unfalsifiable. Asked at
- * most once per message (`markPrompted` records it on delivery confirmation),
- * never polled, and the ban on
- * invented savings is restated here because this is where the model reads it.
- */
 function dispositionLines(
   prompts: readonly SessionMeshEngagementPrompt[]
 ): string[] {

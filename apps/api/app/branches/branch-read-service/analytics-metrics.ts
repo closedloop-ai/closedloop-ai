@@ -7,7 +7,6 @@ import {
 } from "../branch-associated-pull-request-projection";
 import { analyticsPullRequestSize, currentFileTotals } from "../branch-loc";
 
-/** Project the legacy Branch analytics input from one hydrated cloud row. */
 export function toBranchAnalyticsMetrics(
   row: BranchAnalyticsArtifactRow
 ): BranchAnalyticsMetrics {
@@ -26,8 +25,6 @@ export function toBranchAnalyticsMetrics(
     id: row.id,
     status,
     multiPrWarning: associatedPullRequests.collection.items.length > 1,
-    // ISS-8422: an unobserved PR contributes no lifecycle to the KPI buckets,
-    // so `derivePrLifecycle` returns null for it and it is counted in none.
     prState: observedPrStateForSelectedCloudPullRequest(selected),
     mergedAt: pr?.mergedAt ?? null,
     additions: fileTotals.additions,

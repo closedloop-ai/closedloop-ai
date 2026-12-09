@@ -1,18 +1,3 @@
-/**
- * @file collector-watcher-teardown.test.ts
- * @description ISS-5154 — pins the `HarnessWatcher` teardown contract: `stop()`
- * must close EVERY handle it attached.
- *
- * `AttachedDirectoryWatcher.close(): void` is satisfied by a no-op, so before
- * this suite the teardown loop was entirely unasserted: a regression that
- * stopped closing attached roots would leave stale `fs.watch` handles firing
- * `scheduleImport` into a torn-down importer, and every collector suite would
- * stay green. The seam is where the contract is written down, so this is where
- * it is pinned.
- *
- * Kept out of `ingest-orchestrator.test.ts`: that suite is already far past the
- * file-size ceiling and this pins one narrow seam.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,8 +55,6 @@ test("ISS-5154: stop() closes every attached watch handle", async () => {
 });
 
 test("ISS-5154: a root that appears after stop() is not left attached", async () => {
-  // The teardown loop also clears `attached`, so a restart re-attaches rather
-  // than silently reusing a closed handle.
   const base = mkdtempSync(join(tmpdir(), "harness-watcher-restart-"));
   try {
     const root = join(base, "only");

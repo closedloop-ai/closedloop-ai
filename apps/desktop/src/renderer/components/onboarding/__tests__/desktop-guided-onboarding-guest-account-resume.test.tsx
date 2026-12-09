@@ -1,15 +1,3 @@
-/**
- * ISS-11480 (PLN-2126 Step 7): a settled guest's "Create account" reopens the
- * guided onboarding at its Account step — the prototype's `openAccountSetup` —
- * rather than the retired standalone offer.
- *
- * Mounts the REAL chain: the desktop host, its local guest run, the shared
- * `GuidedOnboardingDialogHost`, the dialog and the Account step, with the
- * request made through `useRequestGuestAccount`, the hook every entry point
- * presses. Only the server snapshot, the auth state and the leaf reads the host
- * composes are fixtures.
- */
-
 import { OnboardingPhase } from "@repo/api/src/types/onboarding-phase";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -50,8 +38,6 @@ vi.mock("@repo/navigation/use-navigation", () => ({
   useNavigation: () => ({ navigate: fixtures.navigate }),
 }));
 
-// Off the Dashboard, as the Branches and workspace-menu entry points are, so
-// the host's own `dashboard_entered` does not move the run before the request.
 vi.mock("@repo/navigation/use-path", () => ({ usePath: () => "/sessions" }));
 
 vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", () => ({
@@ -103,7 +89,6 @@ beforeEach(() => {
   fixtures.beginSignIn.mockResolvedValue({ ok: true });
   fixtures.request = undefined;
   stubLocalStorage();
-  // A returning guest: past first launch, parked on the Dashboard.
   writeFlag(dashboardOnboardedStorageKey);
   seedDashboardRecord();
 });
@@ -115,7 +100,6 @@ afterEach(() => {
 describe("guest Create account → onboarding Account step (ISS-11480)", () => {
   it("opens the Account step with GitHub, Google and email in the onboarding dialog", async () => {
     renderHost();
-    // Parked on the Dashboard, the modal is closed until something asks.
     expect(screen.queryByRole("dialog")).toBeNull();
 
     requestAccount();
@@ -130,10 +114,7 @@ describe("guest Create account → onboarding Account step (ISS-11480)", () => {
     expect(
       within(dialog).getByRole("textbox", { name: "Email address" })
     ).toBeDefined();
-    // The old offer was a dialog of its own; the Account step is the ONLY
-    // dialog on screen, so its decline control cannot be sitting in front.
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    // Persisted as a resumed step, so a relaunch restores it.
     expect(readGuestGuidedOnboardingRecord()?.state).toMatchObject({
       history: [OnboardingPhase.DashboardAvailable],
       phase: OnboardingPhase.Account,

@@ -34,11 +34,6 @@ type SettingsPanelStatusViewProps = {
   onRetryCapabilities?: () => void;
 };
 
-// Names the panel the outcome is actually about. A plain visit whose default
-// panel is denied has no `requestedPanel` to quote, and saying "that panel"
-// there tells the user nothing about what was denied.
-// A deep link can carry an arbitrarily long value, and the empty state's header
-// is width-capped; echoing it whole would push the sentence off the card.
 const MAX_ECHOED_PANEL_CHARS = 40;
 
 function echoRequestedPanel(requestedPanel: string): string {
@@ -70,34 +65,16 @@ function RecoveryAction({
   );
 }
 
-/**
- * The non-ready outcomes, each rendered as its OWN screen (ISS-8362 AC1). One
- * shared "not found" for an unrecognised link and a denied one is the defect
- * this component exists to prevent: they have different causes, different
- * remedies, and a user told the wrong one acts on the wrong thing.
- *
- * Every screen carries the recovery link when one exists, so a bad deep link
- * leaves a way forward rather than a dead end. Returns null for `ready` — the
- * shell mounts the panel body instead.
- */
 export function SettingsPanelStatusView(
   props: Readonly<SettingsPanelStatusViewProps>
 ) {
   return SETTINGS_PANEL_STATUS_SCREEN[props.resolution.status](props);
 }
 
-/**
- * One screen per status, keyed EXHAUSTIVELY by the union. A `Record` rather than
- * an if-chain with a trailing fallback: the fallback rendered every unmatched
- * status as `capability-error`, so a seventh status would have shipped wearing
- * the wrong cause and the wrong remedy without failing anything. Adding a status
- * now fails `tsc` here until it has been given its own screen.
- */
 const SETTINGS_PANEL_STATUS_SCREEN: Record<
   SettingsPanelResolutionStatus,
   (props: Readonly<SettingsPanelStatusViewProps>) => ReactNode
 > = {
-  // The shell mounts the panel body instead.
   [SettingsPanelResolutionStatus.Ready]: () => null,
 
   [SettingsPanelResolutionStatus.Pending]: () => <SettingsPanelLoading />,

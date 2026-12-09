@@ -4,27 +4,18 @@ import {
   isMaterializedTranscriptHarness,
   TranscriptAvailability,
   TranscriptForbiddenCode,
+  TranscriptUploadStatus,
   transcriptAccessResponseSchema,
   transcriptAvailabilitySummarySchema,
   transcriptCompleteRequestSchema,
   transcriptSkipRequestSchema,
+  transcriptSkipResponseSchema,
 } from "./desktop-transcripts";
 import {
   isRecoverableTranscriptSkipReason,
   TranscriptSkipReason,
   toKnownTranscriptSkipReason,
 } from "./transcript-skip-reason-constants.ts";
-
-/**
- * ISS-4621 review: version-skew tolerance on the transcript READ contracts.
- * Skip reasons are grow-only (`retries_exhausted` shipped after
- * `too_large`/`source_gone`), so a client with an older bundled schema can meet
- * a reason its enum does not know. The read schemas must degrade that value to
- * `null` — never reject the descriptor, which would fail the whole `files`
- * array and break the transcript panel for the session. The WRITE schema stays
- * a closed enum on purpose (the server must not persist labels it cannot serve
- * back), which the skip route's 400 test already pins.
- */
 
 const KNOWN_FILE = {
   fileKey: "main",
@@ -46,8 +37,6 @@ describe("transcript read schemas vs unknown skip reasons (ISS-4621)", () => {
         KNOWN_FILE,
       ],
     });
-    // The whole files array survives: one unknown label must not blank the
-    // panel for every file of the session.
     expect(parsed.success).toBe(true);
     if (parsed.success) {
       expect(parsed.data.files[0]?.permanentFailureReason).toBeNull();
@@ -105,10 +94,6 @@ describe("transcript read schemas vs unknown skip reasons (ISS-4621)", () => {
     expect(parsed.success).toBe(false);
   });
 
-  // ISS-4695 item 3 (Option A): the new `materialized_source_unavailable` reason
-  // is grow-only and server-leads the deploy — the closed WRITE enum must ACCEPT
-  // it BEFORE the desktop starts emitting it, and an OLDER client reading it back
-  // must still degrade an unknown reason to null (server-ready, skew-safe).
   it("the WRITE schema ACCEPTS materialized_source_unavailable (server-ready before desktop emits it)", () => {
     const parsed = transcriptSkipRequestSchema.safeParse({
       computeTargetId: "11111111-1111-7111-8111-111111111111",
@@ -126,21 +111,16 @@ describe("transcript read schemas vs unknown skip reasons (ISS-4621)", () => {
   });
 
   it("this build's reader narrows materialized_source_unavailable to itself, and an OLD client degrades the same wire value to null", () => {
-    // On the current build the reason is KNOWN — narrowed to itself.
     expect(
       toKnownTranscriptSkipReason(
         TranscriptSkipReason.MaterializedSourceUnavailable
       )
     ).toBe(TranscriptSkipReason.MaterializedSourceUnavailable);
-    // An OLD client (whose bundled enum predates this reason) meets the SAME wire
-    // string as unknown and degrades it to null instead of rejecting the whole
-    // descriptor. Modeled here by the raw literal an older enum would not contain.
     const olderClientView = transcriptAccessResponseSchema.safeParse({
       sessionId: "session-1",
       files: [
         {
           ...KNOWN_FILE,
-          // Simulate a value an OLD client's grow-only Set does not include.
           permanentFailureReason: "materialized_source_unavailable_future_only",
         },
       ],
@@ -152,10 +132,6 @@ describe("transcript read schemas vs unknown skip reasons (ISS-4621)", () => {
   });
 });
 
-/**
- * ISS-4820 — the reason/harness pairing and the recoverable-vs-hard split are
- * now WIRE-contract concerns, not two private opinions on either side.
- */
 describe("ISS-4820: skip reason classification + reason/harness pairing", () => {
   const IDENTITY = {
     computeTargetId: "11111111-1111-7111-8111-111111111111",
@@ -164,10 +140,6 @@ describe("ISS-4820: skip reason classification + reason/harness pairing", () => 
   };
 
   it("classifies the two regenerable/resumable reasons as recoverable; every other is hard", () => {
-    // ISS-9884 added the second recoverable member. The two are recoverable for
-    // different reasons — one's SOURCE can come back, the other's TRANSPORT can
-    // — and this predicate deliberately does not distinguish them; the verdict
-    // they map to does (`TERMINAL_SKIP_DISPOSITIONS`).
     for (const reason of [
       TranscriptSkipReason.MaterializedSourceUnavailable,
       TranscriptSkipReason.EnvironmentUnavailable,
@@ -187,14 +159,10 @@ describe("ISS-4820: skip reason classification + reason/harness pairing", () => 
     expect(isMaterializedTranscriptHarness("opencode")).toBe(true);
     expect(isMaterializedTranscriptHarness("claude")).toBe(false);
     expect(isMaterializedTranscriptHarness("codex")).toBe(false);
-    // Conservative: a harness this build has never heard of cannot claim a
-    // recoverable disposition.
     expect(isMaterializedTranscriptHarness("some_future_harness")).toBe(false);
   });
 
   it("REJECTS materialized_source_unavailable paired with a raw (non-materialized) harness", () => {
-    // Without this the reason-only cloud branch reports `Syncing` forever for a
-    // source that can never regenerate.
     for (const sourceHarness of ["claude", "codex", "some_future_harness"]) {
       const parsed = transcriptSkipRequestSchema.safeParse({
         ...IDENTITY,
@@ -206,12 +174,6 @@ describe("ISS-4820: skip reason classification + reason/harness pairing", () => 
   });
 
   it("ACCEPTS environment_unavailable on a RAW harness — the pairing rule is one reason wide, not all recoverable ones", () => {
-    // ISS-9884. An environmental give-up says nothing about the shape of the
-    // source, so raw Claude/Codex rows are the whole population it exists for.
-    // This is the case that goes red if anyone generalizes the `.refine` from
-    // the `materialized_source_unavailable` literal to
-    // `isRecoverableTranscriptSkipReason` — a tidy-up that reads correct and
-    // would silently reject the new reason for every non-materialized harness.
     for (const sourceHarness of [
       "claude",
       "codex",
@@ -228,8 +190,6 @@ describe("ISS-4820: skip reason classification + reason/harness pairing", () => 
   });
 
   it("still ACCEPTS every OLD payload shape (hard reason + raw harness)", () => {
-    // Version skew both ways: the added pairing rule must not reject anything a
-    // previously-shipping desktop legitimately sends.
     for (const reason of [
       TranscriptSkipReason.TooLarge,
       TranscriptSkipReason.SourceGone,
@@ -313,4 +273,46 @@ describe("asTranscriptForbiddenCode", () => {
       expect(asTranscriptForbiddenCode(value)).toBeUndefined();
     }
   );
+});
+
+describe("ISS-14763 transcriptSkipResponseSchema carries where an uploaded archive ends", () => {
+  it("PLN-2317 AC-3 parses the offset an uploaded answer carries", () => {
+    const parsed = transcriptSkipResponseSchema.parse({
+      status: TranscriptUploadStatus.Uploaded,
+      permanentFailureReason: null,
+      sessionDetailId: "art-1",
+      syncedByteOffset: 4096,
+    });
+    expect(parsed.syncedByteOffset).toBe(4096);
+  });
+
+  it("PLN-2317 AC-6 parses an answer from a server that predates the offset, leaving it absent", () => {
+    const parsed = transcriptSkipResponseSchema.parse({
+      status: TranscriptUploadStatus.Uploaded,
+      permanentFailureReason: null,
+      sessionDetailId: "art-1",
+    });
+    expect(parsed).not.toHaveProperty("syncedByteOffset");
+  });
+
+  it("PLN-2317 AC-3 parses the archive sha256 an uploaded answer carries", () => {
+    const parsed = transcriptSkipResponseSchema.parse({
+      status: TranscriptUploadStatus.Uploaded,
+      permanentFailureReason: null,
+      sessionDetailId: "art-1",
+      syncedByteOffset: 4096,
+      rawSha256: "b".repeat(64),
+    });
+    expect(parsed.rawSha256).toBe("b".repeat(64));
+  });
+
+  it("PLN-2317 AC-6 parses an answer from a server that predates the archive sha256, leaving it absent", () => {
+    const parsed = transcriptSkipResponseSchema.parse({
+      status: TranscriptUploadStatus.Uploaded,
+      permanentFailureReason: null,
+      sessionDetailId: "art-1",
+      syncedByteOffset: 4096,
+    });
+    expect(parsed).not.toHaveProperty("rawSha256");
+  });
 });

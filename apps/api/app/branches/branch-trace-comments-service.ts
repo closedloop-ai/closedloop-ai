@@ -19,9 +19,8 @@ import { TRACE_COMMENT_TARGET_THREAD_LIMIT } from "@/app/comments/service/trace-
 import { withBranchProductReadSnapshot } from "./branch-product-read-snapshot";
 import { sessionLinkWhere } from "./branch-read-service/session-usage-link-read";
 import { branchParticipationForLink } from "./branch-read-service/session-usage-window";
-import { branchHasCloudEligibility } from "./cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "./branch-stored-gate-sql";
 
-/** ISS-12282: one batch read for the Branch timeline and its Session comments. */
 export const branchTraceCommentsService = {
   list(input: {
     organizationId: string;
@@ -52,7 +51,6 @@ export const branchTraceCommentsService = {
         surface: CommentSurface.BranchTimeline,
         take: TRACE_COMMENT_TARGET_THREAD_LIMIT,
       });
-      // A nested take retains the legacy PER-SESSION limit, never a shared cap.
       const rows = await db.artifact.findMany({
         where: {
           organizationId: input.organizationId,

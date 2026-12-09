@@ -17,13 +17,13 @@ import {
 import type { BranchListOperationQuery } from "./branch-list-query";
 import { loadGlobalDivisorCandidates } from "./branch-read-service/canonical-metric-populations";
 import { projectCanonicalCloudBranchRow } from "./branch-read-service/canonical-projection";
+import { distinctSessionCostMap } from "./branch-read-service/distinct-session-usage";
 import {
   type BranchListIdentityData,
   resolveBranchListIdentityData,
 } from "./branch-read-service/identity-attribution";
 import type { BranchArtifactRow } from "./branch-read-service/persisted-row-read";
 import {
-  distinctSessionCostMap,
   type SessionUsage,
   sessionUsageDateWindow,
 } from "./branch-read-service/session-usage-window";
@@ -55,19 +55,14 @@ type BranchListSessionMetadata = Pick<
 
 type ProjectBranchListRowsOptions = {
   includeAttributedCost?: boolean;
-  /** Successful lifetime evidence from the canonical superset in this org/snapshot. */
+
   preloadedIdentityData?: BranchListIdentityData;
-  /** Unavailable reads are never offered for reuse. */
+
   onIdentityData?: (data: BranchListIdentityData) => void;
-  /**
-   * The caller's failure domain for the optional reads. Defaulted so a caller
-   * outside the `/branches` list read (the analytics cohort, the perf fixture)
-   * still gets the best-effort behavior on its own fresh domain.
-   */
+
   enrichment?: BranchListEnrichmentDomain;
 };
 
-/** Project canonical wire rows and page-scoped Session metadata in one pass. */
 export async function projectBranchListRows(
   db: BranchListProjectionClient,
   organizationId: string,
@@ -114,12 +109,7 @@ export async function projectBranchListRows(
         tagPermissions,
         windowed.get(row.id),
         identityByBranch.get(row.id),
-        // `includeAttributedCost: false` means the server-page caller resolves
-        // the share LATER, against the visible page only
-        // (`attachBranchListPageCostMetadata`). Not-yet-computed is not the
-        // same claim as "no attributable cost", so leave the field absent here
-        // rather than stamping a `null` the page step would have no reason to
-        // overwrite.
+
         options.includeAttributedCost === false
           ? undefined
           : attributedCostForRow(evenSplitCost, row.id, enrichment)
@@ -134,7 +124,6 @@ export async function projectBranchListRows(
   };
 }
 
-/** Restrict Session maps to identities referenced by the returned page. */
 export function sliceBranchListMetadata(
   projected: ProjectedBranchList,
   items: readonly BranchRow[]
@@ -178,7 +167,6 @@ function optionalProjectedRecord<
     : {};
 }
 
-/** Attach global even-split cost metadata only for the visible response page. */
 export async function attachBranchListPageCostMetadata(
   db: BranchListProjectionClient,
   organizationId: string,
@@ -267,19 +255,6 @@ function attachAttributedCost(
   };
 }
 
-/**
- * ISS-10297 (incident ISS-10295) — the Session-link scan behind windowed and
- * lifetime usage is OPTIONAL analytics on a REQUIRED path. When it fails,
- * return the branch rows with the analytics fields simply absent:
- * `projectCanonicalCloudBranchRow` already defaults usage to `emptyUsage()` and
- * identity to `undefined`. Matches the desktop page-data producer
- * (`apps/desktop/src/main/branch/shared-branches-api.ts`) and the directory
- * contract: never let a Value-per-$ column reject the branch list.
- *
- * The empty maps are UNKNOWN, not "no sessions" — `branch-list-enrichment.ts`
- * records the read on the domain's `unavailable` set so a caller cannot
- * mistake them for a measured empty result.
- */
 export function resolveBranchListIdentityDataBestEffort(
   db: Parameters<typeof resolveBranchListIdentityData>[0],
   organizationId: string,
@@ -308,12 +283,6 @@ export function resolveBranchListIdentityDataBestEffort(
   });
 }
 
-/**
- * The even-split DIVISOR read, in the same best-effort domain. An empty map
- * makes `evenSplitBranchCostByBranch` yield no share — see
- * {@link attributedCostForRow} for why that is published as an ABSENT field
- * rather than a `null` or a fabricated `$0`.
- */
 function getSessionBranchCountsBestEffort(
   db: BranchListProjectionClient,
   organizationId: string,
@@ -335,7 +304,7 @@ function getSessionBranchCountsBestEffort(
  * The legacy (non-`pageMode=server`) arm's divisor PAIR, in the shared
  * best-effort domain (#7312 review, whitlockk: "cover the no-pageMode path too").
  *
- * Both reads are optional analytics — the bounded authority snapshot and the
+ * Both reads are optional analytics — the global authority snapshot and the
  * divisor built from it — and either one rejecting used to take the whole list
  * with it. That arm is live exposure, not dead surface: `pageData` calls the
  * complete-list adapter directly, and `getBranchListWithServerFallback` falls
@@ -353,7 +322,7 @@ export async function resolveGlobalSessionBranchCountsBestEffort(params: {
   if (params.sessionIds.length === 0) {
     return new Map();
   }
-  const candidates = await runBranchListEnrichmentRead({
+  const candidateIds = await runBranchListEnrichmentRead({
     read: BranchListEnrichmentRead.GlobalDivisorCandidates,
     domain: params.enrichment,
     context: {
@@ -369,7 +338,7 @@ export async function resolveGlobalSessionBranchCountsBestEffort(params: {
       ),
     unavailable: () => null,
   });
-  if (!candidates?.coverageComplete) {
+  if (!candidateIds) {
     return new Map();
   }
   return getSessionBranchCountsBestEffort(
@@ -377,25 +346,10 @@ export async function resolveGlobalSessionBranchCountsBestEffort(params: {
     params.organizationId,
     params.sessionIds,
     params.enrichment,
-    candidates.ids
+    candidateIds
   );
 }
 
-/**
- * `null` on `attributedCostUsd` is a MEASURED answer — "this branch has no
- * attributable cost" — while the wire field is optional, so ABSENCE is how an
- * unavailable read is spelled (#7312 review: davetho and whitlockk;
- * `packages/app/branches/data-source/branch-server-page-response.ts:43`).
- *
- * Reusing `null` for both collapses the distinction, and every detail consumer
- * that reads `null` as unavailable (`packages/app/branches/lib/
- * branch-session-cost.ts:87`) would report a branch whose cost merely failed to
- * load as one that genuinely has none.
- *
- * ANY unavailable read poisons the share, not just the divisor: with no usage
- * there is no numerator either, so an empty `evenSplitCost` says nothing about
- * what the branch actually cost.
- */
 export function attributedCostForRow(
   evenSplitCost: ReadonlyMap<string, number | null>,
   branchId: string,

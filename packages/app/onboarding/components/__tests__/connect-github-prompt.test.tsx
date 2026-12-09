@@ -3,8 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { GitHubConnectAction } from "../../../github/lib/github-connect-action";
 import { ConnectGitHubPrompt } from "../connect-github-prompt";
 
-// The button is the same for both variants on purpose: it names the browser
-// handoff, not the action. What must differ is the heading above it.
 const RECONNECT_BUTTON = /continue with github/i;
 const RECONNECT_HEADING =
   /reconnect github to restore your pr and repo activity/i;
@@ -13,24 +11,8 @@ const CONNECT_BUTTON = /continue with github/i;
 const HEADING = /connect github to finish setup/i;
 const GRANT_LABEL = /you'll grant access to/i;
 const CUSTOM_GRANT = /only the api repo/i;
-// Unique to the grants list. "you can already reach" also appears in the body
-// copy, so it matches twice and cannot identify the list.
 const DEFAULT_GRANT_SAMPLE = /read your organizations/i;
 
-/**
- * Two claims this component has made and must never make again, because the
- * wired flow supports neither. Both are asserted against RENDERED output, so
- * reintroducing either anywhere in the component fails here.
- *
- * 1. "more secure than a broad token" — inverts the credential model this repo
- *    deploys (PLN-1525), where the broad OAuth scope carried by Clerk's GitHub
- *    sign-in is the PRIMARY credential.
- * 2. The install framing — needing org admin rights, and picking repositories.
- *    Both consumers wire this to `useDesktopGitHubConnect`, which since
- *    ISS-5958 can only send a no-install connect to `/connect/github/link`
- *    (PLN-1742 M5): a per-user Clerk grant with no admin requirement and no
- *    repository picker.
- */
 const FORBIDDEN_CLAIMS = [
   /more secure than a broad token/i,
   /needs github admin rights/i,
@@ -47,9 +29,6 @@ describe("ConnectGitHubPrompt reconnect variant (ISS-5958 D2)", () => {
       />
     );
 
-    // The two controls must not collapse: a user whose grant was revoked is
-    // repairing access, and telling them to "finish setup" reads as the app
-    // having lost the setup they already did.
     expect(
       screen.getByRole("heading", { name: RECONNECT_HEADING })
     ).toBeInTheDocument();
@@ -112,10 +91,6 @@ describe("ConnectGitHubPrompt", () => {
     expect(screen.getByText(DEFAULT_GRANT_SAMPLE)).toBeInTheDocument();
   });
 
-  // ISS-10990: a host-reported failure must reach the reader, announced, with
-  // the CTA still standing as the retry. The absent case is asserted beside a
-  // present CTA so "no alert" cannot be satisfied by a prompt that rendered
-  // nothing.
   it("announces a host-reported connect failure beside the retry", () => {
     render(
       <ConnectGitHubPrompt
@@ -141,7 +116,6 @@ describe("ConnectGitHubPrompt", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  // PRD-562 rule 1: a CTA promises exactly what its grant enables, no more.
   it.each(FORBIDDEN_CLAIMS)(
     "never renders the unsupported claim %s",
     (claim) => {

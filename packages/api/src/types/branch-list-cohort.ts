@@ -6,16 +6,6 @@ import {
 } from "./branch-metrics.ts";
 import { listQueryWindowBoundMs } from "./list-query-ordering-semantics.ts";
 
-/**
- * Which filters the producer applied before computing the full cohort counts.
- *
- * `RequestFilters` is what every producer emits today: counts over the whole
- * corpus the request's own filters select, before pagination — the population a
- * list's `total` reports, and the only scope a list consumer may read as its
- * own. `AllActiveFacets` describes a corpus taken across active facets rather
- * than the request's, so its counts belong to a different population and no
- * producer emits it yet.
- */
 export const BranchListCohortScope = {
   RequestFilters: "request_filters",
   AllActiveFacets: "all_active_facets",
@@ -23,7 +13,6 @@ export const BranchListCohortScope = {
 export type BranchListCohortScope =
   (typeof BranchListCohortScope)[keyof typeof BranchListCohortScope];
 
-/** Stable classification shared by cloud, Desktop, and list consumers. */
 export const BranchLastActiveClassification = {
   KnownInWindow: "known_in_window",
   KnownOutOfWindow: "known_out_of_window",
@@ -88,7 +77,6 @@ const canonicalTimestampSchema = z.discriminatedUnion("state", [
   }),
 ]);
 
-/** Additive metadata on the existing Branch list pagination envelope. */
 export const branchLastActiveCohortSchema = z
   .object({
     scope: z.enum(BranchListCohortScope),
@@ -118,24 +106,12 @@ export type BranchLastActiveCohort = z.infer<
   typeof branchLastActiveCohortSchema
 >;
 
-/**
- * Normalize the applied filter set, excluding pagination-only inputs.
- *
- * Producer and consumer must reduce the SAME request to the same string, and
- * they do not see the same bytes: the Desktop IPC boundary parses through
- * `branchServerPageQuerySchema`, whose `z.string().trim()` is a TRANSFORM, so
- * main keys a trimmed facet value while the renderer keys whatever the URL
- * carried. Whitespace is folded here so both sides canonicalize by
- * construction; a second normalization on either side would only add one more
- * thing that has to agree.
- */
 export function branchListCohortKey(
   filters: Readonly<Record<string, unknown>>
 ): string {
   return JSON.stringify(normalizeFilterObject(filters));
 }
 
-/** Build a complete full-cohort result while enforcing the count equation. */
 export function completeBranchLastActiveCohort(input: {
   scope: BranchListCohortScope;
   cohortKey: string;
@@ -163,10 +139,6 @@ export function completeBranchLastActiveCohort(input: {
   };
 }
 
-/**
- * Classify one selected Last-active value against one captured response clock.
- * Future or untrusted evidence becomes unavailable before date bounds apply.
- */
 export function classifyBranchLastActive(
   evidence: BranchLastActiveEvidence,
   window: BranchLastActiveWindow
@@ -229,15 +201,6 @@ function normalizeFilterValue(value: unknown): unknown {
   return value;
 }
 
-/**
- * Order two normalized values by their serialized form, by CODE UNIT.
- *
- * `cohortKey` is compared across runtimes — a Node producer builds it, a browser
- * consumer rebuilds it — so the order must not depend on either one's locale.
- * `localeCompare` does: the same two repository names order differently under
- * `en-US` and `sv-SE`, which would rewrite the key and make a cohort look like
- * it answered a different request.
- */
 function compareNormalizedValues(left: unknown, right: unknown): number {
   const leftJson = JSON.stringify(left);
   const rightJson = JSON.stringify(right);
@@ -254,17 +217,6 @@ function clampCount(value: number, total: number): number {
   return value;
 }
 
-/**
- * A WINDOW BOUND as epoch ms — the only role `instantMs` is not enough for.
- *
- * A bound arrives from the request, so it can be written without a zone, and
- * then `Date.parse` reads it against whichever host classified the row: the
- * same saved query would select a different population on the API server than
- * on a desktop in Chicago. Anchoring is per ISS-9585 and only rewrites the
- * zone-less form, so a `Date`, a number, and an already-zoned string are read
- * exactly as before. Row timestamps keep plain {@link instantMs} — they are
- * stored absolute, and are not what the ruling anchors.
- */
 function optionalInstantMs(
   value: Date | number | string | undefined
 ): number | null {
@@ -308,38 +260,26 @@ function selectedTimestamp(
   return null;
 }
 
-/** What one request key does when a request is reduced to its cohort key. */
 const BranchCohortKeyRole = {
-  /** Selects the page or names the response clock; never part of the cohort. */
   Pagination: "pagination",
-  /** A facet that may arrive as one value or many; keyed as a list either way. */
   Repeated: "repeated",
-  /** A single-valued filter, keyed as it arrives. */
   Scalar: "scalar",
 } as const;
 type BranchCohortKeyRole =
   (typeof BranchCohortKeyRole)[keyof typeof BranchCohortKeyRole];
 
-/**
- * Every `BranchQueryFilters` key with the role that decides how it folds.
- *
- * The `satisfies` clause is the load-bearing part: the two sets below are
- * DERIVED from this map, so a filter added to the query type fails `tsc` here
- * rather than falling silently into the scalar default. That default rewrites
- * the key on one side of an equality gate that decides whether a producer's
- * cohort counts may be read at all, so a missing key is a silent undercount.
- */
 const BRANCH_QUERY_FILTER_KEY_ROLES = {
-  collaborators: BranchCohortKeyRole.Repeated,
   contributorUserId: BranchCohortKeyRole.Scalar,
   endDate: BranchCohortKeyRole.Scalar,
   evaluationNow: BranchCohortKeyRole.Pagination,
   lastActiveRanges: BranchCohortKeyRole.Repeated,
   limit: BranchCohortKeyRole.Pagination,
+  listSnapshot: BranchCohortKeyRole.Pagination,
   locMax: BranchCohortKeyRole.Scalar,
   locMin: BranchCohortKeyRole.Scalar,
   names: BranchCohortKeyRole.Repeated,
   offset: BranchCohortKeyRole.Pagination,
+  offsetCursor: BranchCohortKeyRole.Pagination,
   owner: BranchCohortKeyRole.Scalar,
   owners: BranchCohortKeyRole.Repeated,
   pageMode: BranchCohortKeyRole.Pagination,
@@ -360,11 +300,6 @@ const BRANCH_QUERY_FILTER_KEY_ROLES = {
   userId: BranchCohortKeyRole.Scalar,
 } satisfies Record<keyof BranchQueryFilters, BranchCohortKeyRole>;
 
-/**
- * Keys a producer attaches to the request object it keys that are NOT part of
- * `BranchQueryFilters`: the Desktop list request's own fields, and the legacy
- * singular REST spellings older clients still send.
- */
 const EXTRA_REQUEST_KEY_ROLES = {
   forceRefresh: BranchCohortKeyRole.Pagination,
   ids: BranchCohortKeyRole.Repeated,

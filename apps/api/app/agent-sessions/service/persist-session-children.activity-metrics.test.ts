@@ -28,15 +28,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   return telemetryModuleMock();
 });
 
-/**
- * ISS-10721: the ingest WIRING, not the writer.
- *
- * `activity-metrics-persistence.test.ts` proves the writer maps a rollup
- * correctly against a mock transaction; nothing there would notice if the call
- * were removed from `persistSessionChildren`. This drives the real route entry
- * point so deleting that line turns a suite red instead of silently dropping
- * every rollup on the floor.
- */
 describe("session ingest wiring: activity-metrics rollup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -143,8 +134,6 @@ describe("session ingest wiring: activity-metrics rollup", () => {
       }
     );
 
-    // A desktop build that predates the field, or a later chunk of a paginated
-    // session: the stored rollup must be left exactly as it is.
     expect(activityMetricsUpsert).not.toHaveBeenCalled();
     expect(activityMetricsUpdateMany).not.toHaveBeenCalled();
   });

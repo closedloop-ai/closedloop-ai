@@ -11,12 +11,6 @@ type DocumentDetailEditorProps = VersionedDocumentEditorProps & {
   onNotFound: () => never;
 };
 
-/**
- * The one detail editor both shells mount for every document at
- * `/documents/:slug` (ISS-12855, PRD-799 G-01). A Template has no detail page
- * (PRD-799 "Template UI is absent"), so it resolves through the shell's
- * not-found action.
- */
 export function DocumentDetailEditor({
   onNotFound,
   ...props

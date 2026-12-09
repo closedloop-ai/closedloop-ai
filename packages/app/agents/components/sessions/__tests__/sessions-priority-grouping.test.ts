@@ -16,13 +16,6 @@ import { SESSIONS_PRIORITY_COLUMN_ID } from "../../../lib/sessions-table-columns
 import { createSessionTableRowFixture } from "../session-list-fixtures";
 import { buildGroups } from "../sessions-list-surface-rows";
 
-/**
- * ISS-10332 (visual QA, 2026-09-22): the v2 surface bands Priority the way the
- * v1 table does — by RANK, never by the band's word — and names an omitted value
- * with the same word. A string sort put Ascending at High, Low, Medium, No
- * priority, Urgent, which reads as a ranking and is not one.
- */
-
 const ROWS = [
   createSessionTableRowFixture({ id: "omitted" }),
   createSessionTableRowFixture({ id: "low", priority: Priority.Low }),
@@ -90,8 +83,6 @@ describe("SessionsListSurfaceV2 groups by Priority (ISS-10332)", () => {
       (band) => band.label === SESSION_GROUP_UNSPECIFIED
     );
     expect(omitted?.items.map((item) => item.id)).toEqual(["omitted"]);
-    // The dimension is the same value on both tables, so the band is named the
-    // same everywhere — and the Priority group is the one that names it here.
     expect(SessionGroupBy.Priority).toBe(SESSIONS_PRIORITY_COLUMN_ID);
   });
 });

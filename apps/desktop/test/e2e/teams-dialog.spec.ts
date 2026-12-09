@@ -1,8 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { expect, test } from "@playwright/test";
-import { PROJECTS_PORTABLE_SURFACE_FLAG_KEY } from "@repo/api/src/types/projects-portable-surface-flag.ts";
-import { SHELL_SIDEBAR_V2_FLAG_KEY } from "@repo/api/src/types/shell-sidebar-v2-flag.ts";
 import { TeamRole } from "@repo/api/src/types/teams.ts";
+import { YOUR_TEAMS_NAV_FLAG_KEY } from "@repo/api/src/types/your-teams-nav-flag.ts";
 import { z } from "zod";
 import { launchAuthenticatedDesktopApp } from "./helpers/authenticated-desktop-app";
 import {
@@ -23,66 +22,63 @@ import {
   startAuthenticatedSessionDetailCloudServer,
 } from "./helpers/session-detail-authenticated-cloud";
 
-for (const shellSidebarV2 of [false, true]) {
-  test(`Teams shared dialog creates a team in the ${shellSidebarV2 ? "v2" : "legacy"} Desktop sidebar`, async () => {
-    test.setTimeout(180_000);
-    const fixture = teamsCloudRoutes();
-    const server = await startAuthenticatedSessionDetailCloudServer({
-      extraRoutes: fixture.route,
-    });
-    const dirs = makeSeededSessionsDirs("teams-dialog");
-    try {
-      const { page, cleanup } = await launchAuthenticatedDesktopApp({
-        sameProcessSessionSeed: createAuthenticatedDesktopSessionRecord(),
-        cloudReadReadiness: drainedCloudReadReadiness(),
-        beforeLaunch: (profile) =>
-          seedCloudSessionDetailProfile(profile, server.origin, {
-            labsNav: true,
-            [PROJECTS_PORTABLE_SURFACE_FLAG_KEY]: true,
-            [SHELL_SIDEBAR_V2_FLAG_KEY]: shellSidebarV2,
-          }),
-        userDataDir: dirs.userDataDir,
-        harnessHomesRoot: dirs.harnessHomesRoot,
-        env: {
-          CLAUDE_HOME: dirs.claudeHome,
-          CODEX_HOME: dirs.codexHome,
-          CL_AUTH_API_ORIGIN: server.origin,
-        },
-      });
-      try {
-        const labs = page.getByRole("button", { name: "Labs", exact: true });
-        await expect(labs).toBeVisible({ timeout: 30_000 });
-        if ((await labs.getAttribute("aria-expanded")) === "false") {
-          await labs.click();
-        }
-        await page
-          .getByRole("button", { name: "Add Team", exact: true })
-          .click();
-        const dialog = page.getByRole("dialog", { name: "Create Team" });
-        await expect(dialog.getByText("Ada Lovelace")).toBeVisible();
-        await dialog.getByLabel("Team Name").fill("Platform");
-        await dialog
-          .getByRole("button", { name: "Create Team", exact: true })
-          .click();
-        await expect.poll(() => fixture.writes).toEqual([{ name: "Platform" }]);
-        await expect(dialog).not.toBeVisible();
-        await expect(page).toHaveURL(createdTeamUrl);
-        await expect(
-          page.getByRole("link", { name: "Platform", exact: true })
-        ).toBeVisible();
-        expect(fixture.unauthorizedCount()).toBe(0);
-        await page.screenshot({
-          path: test.info().outputPath("teams-created.png"),
-        });
-      } finally {
-        await cleanup();
-      }
-    } finally {
-      await server.close();
-      cleanupSeededSessionsDirs(dirs);
-    }
+test("Teams shared dialog creates a team in the Desktop sidebar", async () => {
+  test.setTimeout(180_000);
+  const fixture = teamsCloudRoutes();
+  const server = await startAuthenticatedSessionDetailCloudServer({
+    extraRoutes: fixture.route,
   });
-}
+  const dirs = makeSeededSessionsDirs("teams-dialog");
+  try {
+    const { page, cleanup } = await launchAuthenticatedDesktopApp({
+      sameProcessSessionSeed: createAuthenticatedDesktopSessionRecord(),
+      cloudReadReadiness: drainedCloudReadReadiness(),
+      beforeLaunch: (profile) =>
+        seedCloudSessionDetailProfile(profile, server.origin, {
+          [YOUR_TEAMS_NAV_FLAG_KEY]: true,
+        }),
+      userDataDir: dirs.userDataDir,
+      harnessHomesRoot: dirs.harnessHomesRoot,
+      env: {
+        CLAUDE_HOME: dirs.claudeHome,
+        CODEX_HOME: dirs.codexHome,
+        CL_AUTH_API_ORIGIN: server.origin,
+      },
+    });
+    try {
+      const addTeam = page.getByRole("button", {
+        name: "Add Team",
+        exact: true,
+      });
+      await expect(addTeam).toBeVisible({ timeout: 30_000 });
+      await expect(
+        page.getByRole("button", { name: "Labs", exact: true })
+      ).toHaveCount(0);
+      await addTeam.click();
+      const dialog = page.getByRole("dialog", { name: "Create Team" });
+      await expect(dialog.getByText("Ada Lovelace")).toBeVisible();
+      await dialog.getByLabel("Team Name").fill("Platform");
+      await dialog
+        .getByRole("button", { name: "Create Team", exact: true })
+        .click();
+      await expect.poll(() => fixture.writes).toEqual([{ name: "Platform" }]);
+      await expect(dialog).not.toBeVisible();
+      await expect(page).toHaveURL(createdTeamUrl);
+      await expect(
+        page.getByRole("link", { name: "Platform", exact: true })
+      ).toBeVisible();
+      expect(fixture.unauthorizedCount()).toBe(0);
+      await page.screenshot({
+        path: test.info().outputPath("teams-created.png"),
+      });
+    } finally {
+      await cleanup();
+    }
+  } finally {
+    await server.close();
+    cleanupSeededSessionsDirs(dirs);
+  }
+});
 
 test("Teams cold offline roster and reconnected edit preserve membership on a name-only save", async () => {
   test.setTimeout(180_000);
@@ -100,9 +96,7 @@ test("Teams cold offline roster and reconnected edit preserve membership on a na
       cloudReadReadiness: drainedCloudReadReadiness(),
       beforeLaunch: (profile) =>
         seedCloudSessionDetailProfile(profile, server.origin, {
-          labsNav: true,
-          [PROJECTS_PORTABLE_SURFACE_FLAG_KEY]: true,
-          [SHELL_SIDEBAR_V2_FLAG_KEY]: true,
+          [YOUR_TEAMS_NAV_FLAG_KEY]: true,
         }),
       userDataDir: dirs.userDataDir,
       harnessHomesRoot: dirs.harnessHomesRoot,
@@ -113,19 +107,12 @@ test("Teams cold offline roster and reconnected edit preserve membership on a na
       },
     });
     try {
-      const labs = page.getByRole("button", { name: "Labs", exact: true });
-      await expect(labs).toBeVisible({ timeout: 30_000 });
-      if ((await labs.getAttribute("aria-expanded")) === "false") {
-        await labs.click();
-      }
       await expect(
         page.getByRole("link", { name: "Platform", exact: true })
-      ).toBeVisible();
+      ).toBeVisible({ timeout: 30_000 });
       expect(fixture.memberReads()).toBe(0);
       await page.context().setOffline(true);
       expect(await page.evaluate(() => navigator.onLine)).toBe(false);
-      // Electron network emulation does not consistently dispatch browser events.
-      // Drive the same event the real query client subscribes to, without replacing it.
       await page.evaluate(() => globalThis.dispatchEvent(new Event("offline")));
       await page
         .getByRole("button", { name: "Team options", exact: true })
@@ -135,8 +122,6 @@ test("Teams cold offline roster and reconnected edit preserve membership on a na
         .click();
       const dialog = page.getByRole("dialog", { name: "Edit Team" });
       await expect(dialog).toBeVisible();
-      // Local-mode IPC stays available offline. Hold its first uncached roster
-      // response so offline/reconnect cannot hydrate an empty membership baseline.
       await expect(
         dialog.getByText("No members yet. Add members above.")
       ).toHaveCount(0);
@@ -147,8 +132,6 @@ test("Teams cold offline roster and reconnected edit preserve membership on a na
       await page.context().setOffline(false);
       await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
       fixture.releaseRoster();
-      // Reconnect replaces the local core with the cloud core and remounts its
-      // sidebar. Reopen the existing team through that real host transition.
       await expect(dialog).not.toBeVisible();
       await page
         .getByRole("button", { name: "Team options", exact: true })

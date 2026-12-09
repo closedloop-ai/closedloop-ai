@@ -1,6 +1,9 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { useScrollRestore } from "../use-scroll-restore";
+import {
+  type ScrollRestoreContinuation,
+  useScrollRestore,
+} from "../use-scroll-restore";
 
 function createMockContainer(scrollTop = 0) {
   const container = document.createElement("div");
@@ -31,9 +34,6 @@ describe("useScrollRestore", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    // Each case that spies on requestAnimationFrame restores it on its last
-    // line, which a FAILING assertion skips — leaking the spy into the next
-    // case and reporting a second, invented failure that hides the real one.
     vi.restoreAllMocks();
   });
 
@@ -147,7 +147,6 @@ describe("useScrollRestore", () => {
 
     unmount();
 
-    // The cleanup saves the last position immediately, so the timer never fires
     vi.advanceTimersByTime(300);
 
     const stored = localStorage.getItem("scroll-key");
@@ -157,11 +156,6 @@ describe("useScrollRestore", () => {
   });
 
   test("restores into a replacement container after the first one is unmounted", () => {
-    // The Documents index swaps its scroll container out for a no-results empty
-    // state and back when the search is cleared (davetho review, cid
-    // 3955792554). The hook itself never unmounts across that, so a
-    // restore-once-ever flag would spend its single restore on the FIRST
-    // container and leave the reader at the top of the list on their way back.
     localStorage.setItem(
       "scroll-key",
       JSON.stringify({ savedAt: Date.now(), data: 400 })
@@ -184,10 +178,8 @@ describe("useScrollRestore", () => {
     }
     expect(first.scrollTop).toBe(400);
 
-    // The empty state renders: the container is gone entirely for a while.
     rerender({ container: null });
 
-    // Search cleared — the table, and a BRAND NEW container element, are back.
     const replacement = createMockContainer(0);
     rerender({ container: replacement });
     for (const cb of rafCallbacks.splice(0)) {
@@ -200,13 +192,6 @@ describe("useScrollRestore", () => {
   });
 
   test("re-arms the restore when the key changes under a container that never unmounts", () => {
-    // ISS-9726 (codex 3966394770). The container is only half the identity of a
-    // restore. The KEY moves under a mounted container on two real paths: the
-    // org-scoped flag resolving lifts a surface off its held `null` onto the
-    // real key, and switching organizations renames every namespaced key. Armed
-    // on the element alone, the one allowed restore was already spent by the
-    // previous key and the new key's stored offset was never applied — the
-    // reader stayed wherever the OLD organization's offset had put them.
     const container = createMockContainer(0);
     localStorage.setItem(
       "scroll-key-org-a",
@@ -232,7 +217,6 @@ describe("useScrollRestore", () => {
     }
     expect(container.scrollTop).toBe(400);
 
-    // Same element throughout — only the key moves.
     rerender({ key: "scroll-key-org-b" });
     for (const cb of rafCallbacks.splice(0)) {
       cb(0);
@@ -246,7 +230,6 @@ describe("useScrollRestore", () => {
   test("cleans up requestAnimationFrame on unmount", () => {
     const container = createMockContainer(0);
 
-    // Store a position that triggers the restore effect
     localStorage.setItem(
       "scroll-key",
       JSON.stringify({ savedAt: Date.now(), data: 400 })
@@ -265,18 +248,241 @@ describe("useScrollRestore", () => {
       useScrollRestore("scroll-key", container)
     );
 
-    // The restore effect schedules exactly one frame on mount.
     expect(globalThis.requestAnimationFrame).toHaveBeenCalledTimes(1);
     expect(rafCalls).toHaveLength(1);
     const scheduledFrameId = vi.mocked(globalThis.requestAnimationFrame).mock
       .results[0].value;
 
-    // Unmount before any RAF fires — the cleanup must cancel the pending frame.
     unmount();
 
     expect(cancelSpy).toHaveBeenCalledWith(scheduledFrameId);
 
     vi.mocked(globalThis.requestAnimationFrame).mockRestore();
     cancelSpy.mockRestore();
+  });
+
+  describe("a list that loads as it scrolls (ISS-13993)", () => {
+    const continuation: ScrollRestoreContinuation = {
+      hasMore: false,
+      isFetching: false,
+      isReady: true,
+      loadedVersion: 1,
+      loadMore: vi.fn(),
+    };
+
+    function captureFrames(): FrameRequestCallback[] {
+      const frames: FrameRequestCallback[] = [];
+      vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+        frames.push(cb);
+        return frames.length;
+      });
+      return frames;
+    }
+
+    function runFrames(frames: FrameRequestCallback[]) {
+      for (const cb of frames.splice(0)) {
+        cb(0);
+      }
+    }
+
+    test.each([
+      { label: "an unkeyed source", key: null },
+      { label: "a keyed list with nothing saved yet", key: "scroll-key" },
+    ])(
+      "does not write this visit's save back over the reader on $label",
+      ({ key }) => {
+        const frames = captureFrames();
+        const container = createMockContainer(0);
+        renderHook(() => useScrollRestore(key, container, continuation));
+        runFrames(frames);
+
+        container.scrollTop = 300;
+        container.dispatchEvent(new Event("scroll"));
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+        container.scrollTop = 0;
+        runFrames(frames);
+
+        expect(container.scrollTop).toBe(0);
+      }
+    );
+
+    test("restores a position saved before this visit once its key resolves", () => {
+      localStorage.setItem(
+        "scroll-key",
+        JSON.stringify({ savedAt: Date.now() - 60_000, data: 400 })
+      );
+      const frames = captureFrames();
+      const container = createMockContainer(0);
+      const { rerender } = renderHook(
+        ({ key }: { key: string | null }) =>
+          useScrollRestore(key, container, continuation),
+        { initialProps: { key: null as string | null } }
+      );
+      runFrames(frames);
+      expect(container.scrollTop).toBe(0);
+
+      rerender({ key: "scroll-key" });
+      runFrames(frames);
+
+      expect(container.scrollTop).toBe(400);
+    });
+
+    test("restores a pre-visit position under a resolved key even when it equals an own save made under the held key", () => {
+      localStorage.setItem(
+        "scroll-key",
+        JSON.stringify({ savedAt: Date.now() - 60_000, data: 300 })
+      );
+      const frames = captureFrames();
+      const container = createMockContainer(0);
+      const { rerender } = renderHook(
+        ({ key }: { key: string | null }) =>
+          useScrollRestore(key, container, continuation),
+        { initialProps: { key: null as string | null } }
+      );
+      runFrames(frames);
+      container.scrollTop = 300;
+      container.dispatchEvent(new Event("scroll"));
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      runFrames(frames);
+      container.scrollTop = 0;
+
+      rerender({ key: "scroll-key" });
+      runFrames(frames);
+
+      expect(container.scrollTop).toBe(300);
+    });
+
+    test("restores a position saved before this visit that is read after mount", () => {
+      const frames = captureFrames();
+      const container = createMockContainer(0);
+      renderHook(() => useScrollRestore("scroll-key", container, continuation));
+      runFrames(frames);
+      expect(container.scrollTop).toBe(0);
+
+      act(() => {
+        localStorage.setItem(
+          "scroll-key",
+          JSON.stringify({ savedAt: Date.now() - 60_000, data: 400 })
+        );
+        globalThis.dispatchEvent(
+          new StorageEvent("storage", { key: "scroll-key" })
+        );
+      });
+      runFrames(frames);
+
+      expect(container.scrollTop).toBe(400);
+    });
+
+    test("still restores a pending pre-visit position equal to a later own save", () => {
+      const fetching: ScrollRestoreContinuation = {
+        ...continuation,
+        isFetching: true,
+      };
+      const frames = captureFrames();
+      const container = createMockContainer(0);
+      const { rerender } = renderHook(
+        ({ walk }: { walk: ScrollRestoreContinuation }) =>
+          useScrollRestore("scroll-key", container, walk),
+        { initialProps: { walk: fetching } }
+      );
+      act(() => {
+        localStorage.setItem(
+          "scroll-key",
+          JSON.stringify({ savedAt: Date.now() - 60_000, data: 300 })
+        );
+        globalThis.dispatchEvent(
+          new StorageEvent("storage", { key: "scroll-key" })
+        );
+      });
+      runFrames(frames);
+
+      container.scrollTop = 300;
+      container.dispatchEvent(new Event("scroll"));
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      container.scrollTop = 0;
+      rerender({ walk: continuation });
+      runFrames(frames);
+
+      expect(container.scrollTop).toBe(300);
+    });
+
+    test("restores this visit's last save when the list is returned to", () => {
+      const frames = captureFrames();
+      const first = createMockContainer(0);
+      const { unmount } = renderHook(() =>
+        useScrollRestore("scroll-key", first, continuation)
+      );
+      runFrames(frames);
+      first.scrollTop = 300;
+      first.dispatchEvent(new Event("scroll"));
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      unmount();
+
+      const returned = createMockContainer(0);
+      renderHook(() => useScrollRestore("scroll-key", returned, continuation));
+      runFrames(frames);
+
+      expect(returned.scrollTop).toBe(300);
+    });
+
+    test("restores this visit's save into a replacement container", () => {
+      const frames = captureFrames();
+      const first = createMockContainer(0);
+      const { rerender } = renderHook(
+        ({ container }: { container: HTMLElement | null }) =>
+          useScrollRestore("scroll-key", container, continuation),
+        { initialProps: { container: first as HTMLElement | null } }
+      );
+      runFrames(frames);
+      first.scrollTop = 300;
+      first.dispatchEvent(new Event("scroll"));
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      rerender({ container: null });
+      const replacement = createMockContainer(0);
+      rerender({ container: replacement });
+      runFrames(frames);
+
+      expect(replacement.scrollTop).toBe(300);
+    });
+  });
+
+  describe("history-entry storage", () => {
+    afterEach(() => {
+      globalThis.history.replaceState(null, "", globalThis.location.href);
+    });
+
+    test("clearPosition drops the pending write and the entry's position", () => {
+      const container = createMockContainer(250);
+      const { result } = renderHook(() =>
+        useScrollRestore("scroll-key", container, undefined, {
+          historyStateKey: "__scrollSlot",
+        })
+      );
+
+      container.dispatchEvent(new Event("scroll"));
+      expect(globalThis.history.state).toMatchObject({
+        __scrollSlot: { "scroll-key": 250 },
+      });
+
+      container.scrollTop = 400;
+      container.dispatchEvent(new Event("scroll"));
+      result.current.clearPosition();
+      vi.advanceTimersByTime(300);
+
+      expect(globalThis.history.state).toMatchObject({
+        __scrollSlot: { "scroll-key": 0 },
+      });
+    });
   });
 });

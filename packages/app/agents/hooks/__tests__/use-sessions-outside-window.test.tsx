@@ -18,14 +18,6 @@ import { AgentSessionsDataSourceProvider } from "../../data-source/provider";
 import { agentSessionKeys } from "../agent-session-keys";
 import { useSessionsOutsideWindow } from "../use-sessions-outside-window";
 
-/**
- * ISS-11913 — the unwindowed probe behind the Sessions date-range empty state.
- *
- * Two contracts: it is only ever asked of a list the window alone has emptied
- * (a populated or facet-filtered list never pays for it), and its answer is the
- * all-time population, not the window's.
- */
-
 const WINDOW_ONLY = {
   customWindowActive: false,
   dateRange: DEFAULT_DATE_RANGE,
@@ -46,8 +38,6 @@ describe("useSessionsOutsideWindow (ISS-11913)", () => {
       { wrapper: withProbeSource(source) }
     );
 
-    // Positive control on the same source: the window-only shape DOES ask, so
-    // the zero call count above is the gate, not a source that never answers.
     const control = renderHook(() => useSessionsOutsideWindow(WINDOW_ONLY), {
       wrapper: withProbeSource(source),
     });
@@ -108,8 +98,6 @@ describe("useSessionsOutsideWindow (ISS-11913)", () => {
   it("keeps its last answer when a later refetch fails", async () => {
     const source = createSource(3);
     const client = createTestQueryClient();
-    // A second observer of the probe's own cache entry, read in the SAME render
-    // as the hook, so the assertion below runs on the frame that saw the error.
     const { result } = renderHook(
       () => ({
         probe: useSessionsOutsideWindow(WINDOW_ONLY),
@@ -159,6 +147,8 @@ function createSource(total: number): AgentSessionsDataSource {
   };
   return {
     scope: "http",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: vi.fn().mockResolvedValue(list),
     detail: vi.fn().mockRejectedValue(new Error("detail unused")),
     usage: vi.fn().mockRejectedValue(new Error("usage unused")),

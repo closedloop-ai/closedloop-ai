@@ -5,7 +5,7 @@ import {
 import { ChecksStatus } from "@repo/api/src/types/branch-checks";
 import { StatusCheckRollupFailureReason } from "@repo/api/src/types/github";
 import { describe, expect, it } from "vitest";
-import { BRANCH_SELECTED_PULL_REQUEST_CHECK_ROW_LIMIT } from "../branch-read-selects";
+import { BRANCH_SELECTED_PULL_REQUEST_CHECK_ROW_LIMIT } from "../branch-stored-checks-select";
 import {
   type BranchStoredChecksProjectionInput,
   projectSelectedPullRequestChecks,
@@ -31,8 +31,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
   });
 
   it("withholds the branch's rollup once it belongs to another revision", () => {
-    // The exact defect ISS-8241 names: the branch moved on, so the rollup it
-    // stores is some other commit's and is NOT this pull request's answer.
     const projected = projectSelectedPullRequestChecks(
       storedChecks({ checksDetailHeadSha: OTHER_HEAD }),
       PR_HEAD
@@ -75,9 +73,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
   });
 
   it("keeps a FAILED provider read from carrying a rollup no producer wrote for this head", () => {
-    // `checks_status` is untouched on the failure path, so it still describes
-    // whatever the previous head concluded. The read is reported; the rollup is
-    // not, because presenting it would date-stamp a stale answer to this head.
     const projected = projectSelectedPullRequestChecks(
       storedChecks({
         checksDetailHeadSha: PR_HEAD,
@@ -98,9 +93,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
     expect(projected.checks?.unavailableReason).toBe(
       StatusCheckRollupFailureReason.RateLimited
     );
-    // The counts inside the projection are withheld too. `checksDetailTotalCount`
-    // is still the last SUCCESSFUL read's, so a consumer reading `checks` rather
-    // than the scalar must not be handed that population as this head's.
     expect(projected.checks?.totalCount).toBe(0);
     expect(projected.checks?.truncated).toBe(false);
   });
@@ -120,16 +112,11 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
       BranchViewChecksProviderState.NoChecks
     );
     expect(projected.checksTotal).toBe(0);
-    // Served beside that total, a zero numerator is `0/0 passing` on the screen,
-    // which is the word this population's own verdict reports replaced by a
-    // tally claiming everything in it passed.
     expect(projected.checksStatus).toBe(ChecksStatus.Unknown);
     expect(projected.checksPassed).toBeNull();
   });
 
   it("does not count a stale-head row toward the cap or report a truncation it did not cause", () => {
-    // The bounded read is not head-scoped, so a leftover row can arrive inside
-    // the window. Counted before the head filter it fakes a truncation.
     const projected = projectSelectedPullRequestChecks(
       storedChecks({
         checksDetailHeadSha: PR_HEAD,
@@ -172,11 +159,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
   });
 
   it("reports a stale-head-crowded window as truncated rather than as a short complete list", () => {
-    // The read is bounded but NOT head-scoped, and both heads' rows carry the
-    // same `position` range, so a stale head can spend the cap and leave this
-    // head's rows short WITHOUT the surviving set ever reaching the limit. The
-    // cap alone cannot see that, and calling it complete states a population
-    // this pull request does not have.
     const crowded = [
       ...Array.from({ length: 160 }, (_, index) =>
         statusCheckRow(index, OTHER_HEAD)
@@ -199,9 +181,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
   });
 
   it("does not call an unsaturated window truncated just because the producer stored fewer rows than it counted", () => {
-    // The other side of the same predicate: nothing was crowded out, so the
-    // short set is the producer's own truncation and is reported by
-    // `checksDetailTruncated`, not invented here.
     const projected = projectSelectedPullRequestChecks(
       storedChecks({
         checksDetailHeadSha: PR_HEAD,
@@ -242,9 +221,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
   });
 
   it("carries the producer's own truncation through even when nothing overflowed here", () => {
-    // `checksDetailTruncated || overflowed`: the producer capped the population
-    // upstream, and this projection saw a window that never reached its limit.
-    // Reporting only its OWN overflow would call the short list complete.
     const projected = projectSelectedPullRequestChecks(
       storedChecks({
         checksDetailTruncated: true,
@@ -258,11 +234,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
   });
 
   describe("the rollup is counted from the rows, never read from checks_status", () => {
-    // `checks_status` is NOT protected by the head-sha gate: a `synchronize`
-    // redelivery stamps it PENDING at an unchanged head and the backfill lane
-    // sets it from the PR-list rollup, neither touching `checks_detail_head_sha`.
-    // The input type no longer carries the column at all, so these pin what the
-    // rows alone are allowed to say.
     it("calls a complete, all-passing population passing", () => {
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
@@ -303,8 +274,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
     });
 
     it("refuses to call a TRUNCATED all-passing population passing", () => {
-      // The rows in hand all passed; the ones the cap dropped are unknown, and a
-      // green headline over them would be a claim about checks nobody fetched.
       const rows = Array.from(
         { length: BRANCH_SELECTED_PULL_REQUEST_CHECK_ROW_LIMIT + 1 },
         (_, index) => passingRow(index)
@@ -323,13 +292,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
     });
 
     it("refuses to call a PRODUCER-truncated population passing even with every counted row in hand", () => {
-      // Isolates the `!truncated` conjunct. The sibling case above builds 201
-      // rows against a `totalCount` of 201, so after the slice the
-      // `items.length === totalCount` clause ALONE already forces UNKNOWN and
-      // the truncation flag is never consulted — a test named for truncation
-      // satisfied by a different clause. Here the counts agree exactly, so the
-      // flag is the only thing standing between this and a green headline over
-      // a population the producer already told us was incomplete.
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
           checksDetailTruncated: true,
@@ -345,10 +307,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
       expect(projected.checksStatus).toBe(ChecksStatus.Unknown);
     });
 
-    // ISS-8629: the Branch detail render withholds its passing TONE on this same
-    // one-of-nine population, through the same `isWholeMeasuredPopulation` call —
-    // pinned in packages/app/branches/components/detail/__tests__/branch-pr-measured-checks.test.tsx.
-    // The two layers once disagreed here: UNKNOWN on the wire, green on screen.
     it("refuses to call a population passing when it stores fewer rows than it counted", () => {
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
@@ -363,8 +321,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
     });
 
     it("refuses to bucket an outcome word it does not recognize", () => {
-      // The whole point of the unknown-word rule: a provider word this product
-      // cannot read must not be counted as a pass on the way to a green headline.
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
           checksDetailTotalCount: 2,
@@ -409,9 +365,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
 
   describe("the passed count is counted from the same classified rows", () => {
     it("counts a row that ran and reached no verdict of its own", () => {
-      // Operator ruling 2026-10-12 (ISS-12203). The verdict beside this count
-      // already calls the population passing, so a numerator short of the total
-      // would have the screen contradict itself over one skipped row.
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
           checksDetailTotalCount: 2,
@@ -458,9 +411,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
     });
 
     it("does not count an outcome word it cannot read", () => {
-      // The unknown-word rule reaches the count as well as the verdict: a word
-      // this product cannot read is not evidence of a pass, so it is not a unit
-      // of one either.
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
           checksDetailTotalCount: 2,
@@ -495,10 +445,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
     });
 
     it("withholds the count on a PRODUCER-truncated population with every counted row in hand", () => {
-      // Isolates the `!truncated` conjunct for the count, as its rollup sibling
-      // does for the verdict: the counts agree exactly, so only the flag stands
-      // between this and a tally over a population the producer already called
-      // incomplete.
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
           checksDetailTruncated: true,
@@ -527,9 +473,6 @@ describe("projectSelectedPullRequestChecks (ISS-8241 Half A)", () => {
     });
 
     it("withholds the count over rows that all SKIPPED", () => {
-      // The abstain rule counts a skipped row toward a pass the verdict already
-      // reports. With nothing else in the population there is no such verdict,
-      // so `N/N passing` would stand in for the `Unknown` this fold returns.
       const projected = projectSelectedPullRequestChecks(
         storedChecks({
           checksDetailTotalCount: 2,

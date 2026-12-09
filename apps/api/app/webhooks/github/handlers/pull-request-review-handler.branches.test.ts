@@ -1,16 +1,5 @@
-/**
- * Branch-arm coverage for `handlePullRequestReview` (ISS-11280): the review
- * states and payload shapes the sibling `webhook-pull-request-review.test.ts`
- * never sends — an unhandled action, an unrecognized review state, a review
- * with no user, and the absent `body` / `submitted_at` / `avatar_url` payload
- * fields on both the submitted and dismissed paths.
- */
 import { CommentSyncProvider } from "@repo/api/src/types/comment-thread-dto";
 import { ReviewDecision } from "@repo/api/src/types/document";
-import {
-  GitHubDirtyScopeKind,
-  GitHubDirtyTrigger,
-} from "@repo/api/src/types/github-dirty-scope";
 import {
   GitHubFetchCredentialType,
   GitHubFetchMechanism,
@@ -24,7 +13,6 @@ const mocks = vi.hoisted(() => ({
   persistLatestGitHubPRReview: vi.fn(),
   recomputeAndUpdateAggregate: vi.fn(),
   persistActivity: vi.fn(),
-  publishDirtyScopes: vi.fn(),
   nextHeaders: vi.fn(),
 }));
 
@@ -56,10 +44,6 @@ vi.mock("@/lib/review-decision-utils", () => ({
 vi.mock("./branch-activity-producer", () => ({
   GitHubBranchActivityEventName: { PullRequestReview: "pull_request_review" },
   persistGitHubBranchActivity: mocks.persistActivity,
-}));
-
-vi.mock("./dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: mocks.publishDirtyScopes,
 }));
 
 import {
@@ -100,11 +84,6 @@ function buildEvent(action: "submitted" | "edited") {
     : createPullRequestReviewEditedEvent(review, pullRequest, envelope);
 }
 
-/**
- * A delivery the Octokit review types forbid — an unhandled action, an
- * unrecognized review state, no review user, an omitted body — which reaches
- * the handler only as the route's raw body.
- */
 function buildOffContractEvent(
   action: string,
   reviewOverrides: Record<string, unknown>
@@ -127,7 +106,6 @@ function deliver(payload: unknown, deliveryId?: string) {
   });
 }
 
-/** Answers the PR-detail lookup only for this repository's PR number. */
 function stubPrDetail(row: unknown) {
   tx.pullRequestDetail.findUnique.mockImplementation(
     (args: {
@@ -187,7 +165,6 @@ describe("handlePullRequestReview branch arms", () => {
     mocks.persistLatestGitHubPRReview.mockResolvedValue(undefined);
     mocks.recomputeAndUpdateAggregate.mockResolvedValue(null);
     mocks.persistActivity.mockResolvedValue(undefined);
-    mocks.publishDirtyScopes.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -267,16 +244,13 @@ describe("handlePullRequestReview branch arms", () => {
     expect(summaryAfterCommit).toBe(true);
   });
 
-  it("drops a submitted review with an unrecognized state but still records activity and publishes the review scope", async () => {
+  it("drops a submitted review with an unrecognized state but still records activity", async () => {
     const event = buildOffContractEvent("submitted", { state: "pending" });
 
     const response = await deliver(event, "delivery-pending");
 
     expect(mocks.persistLatestGitHubPRReview).not.toHaveBeenCalled();
     expect(mocks.recomputeAndUpdateAggregate).not.toHaveBeenCalled();
-    // pins current behavior; looks odd because the review itself is dropped
-    // as unrecognized, yet the delivery still records branch activity and
-    // publishes a Review dirty scope for it.
     expect(mocks.persistActivity).toHaveBeenCalledWith({
       eventName: "pull_request_review",
       deliveryId: "delivery-pending",
@@ -286,22 +260,6 @@ describe("handlePullRequestReview branch arms", () => {
         branchArtifactId: BRANCH_ARTIFACT_ID,
         pullRequestDetailId: PR_DETAIL_ID,
       },
-    });
-    expect(mocks.publishDirtyScopes).toHaveBeenCalledWith({
-      organizationId: ORG_ID,
-      repositoryId: REPO_ID,
-      repositoryFullName: "owner/test-repo",
-      scopes: [
-        {
-          kind: GitHubDirtyScopeKind.Review,
-          repositoryId: REPO_ID,
-          repositoryFullName: "owner/test-repo",
-          branchName: "feature-branch",
-          pullRequestNumber: PR_NUMBER,
-          reviewId: "77",
-        },
-      ],
-      triggers: [GitHubDirtyTrigger.Review],
     });
     expect(response.status).toBe(200);
   });
@@ -318,8 +276,6 @@ describe("handlePullRequestReview branch arms", () => {
     await deliver(
       buildOffContractEvent("submitted", {
         state: "commented",
-        // An omitted key, not null: `undefined ?? null` is the only input
-        // that tells `?? null` apart from `&& null`.
         body: undefined,
         submitted_at: null,
       })
@@ -378,10 +334,6 @@ describe("handlePullRequestReview branch arms", () => {
   });
 
   it("keys a review on a row that also carries a legacy PR artifact by the PR detail id and attributes activity to its branch artifact", async () => {
-    // `PullRequestDetail.branchArtifactId` is required in the schema, so a
-    // legacy row still has its branch artifact. The linked document only
-    // shapes `existingPr.documentId` / `document`, which neither review path
-    // reads; the observable contract here is the detail-id key.
     stubPrDetail({
       id: PR_DETAIL_ID,
       artifactId: "legacy-pr-artifact",

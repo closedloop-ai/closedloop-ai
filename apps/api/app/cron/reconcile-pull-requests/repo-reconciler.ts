@@ -69,21 +69,6 @@ import {
 import { selectCoverageGapPullRequestTargets } from "./session-linked-targets";
 import { selectUnverifiedPullRequestTargets } from "./unverified-pull-request-targets";
 
-/**
- * Bounded per-tick fetch — throughput comes from cron frequency, not depth.
- *
- * ISS-7891 moved these from 3×100 to 8×25 when the page size dropped: the page
- * count absorbs the smaller page so a tick still covers 200 PRs rather than
- * collapsing to 75. Both halves are load-bearing — raising pages without
- * shrinking the page would re-cross GitHub's execution budget, and shrinking
- * the page without raising pages would quarter the backlog drain.
- *
- * ISS-7892 made this a CEILING rather than a per-tick bill: the read now carries
- * the stored watermark as a paging stop, so a steady-state tick stops at the
- * first page that reaches already-processed PRs — one round trip when nothing
- * changed, more only as the changed set grows past a page. The full budget is
- * spent only while genuinely draining a backlog.
- */
 export const RECONCILE_MAX_PAGES = 8;
 export const RECONCILE_MAX_ITEMS = 200;
 
@@ -91,10 +76,8 @@ const RECONCILE_LOG_PREFIX = "[reconcile-pull-requests]";
 
 export type ReconcileRepoInput = {
   organizationId: string;
-  /** Normalized owner/name. */
   repositoryFullName: string;
   watermark: Date | null;
-  /** Continuation cursor for an in-progress backlog drain; null between sweeps. */
   cursor: string | null;
   consecutiveFailureCount: number;
 };
@@ -102,42 +85,11 @@ export type ReconcileRepoInput = {
 export type ReconcileRepoOutcome = {
   repositoryFullName: string;
   status: ReconcileRepoStatusType;
-  /**
-   * The tier resolved from the credential actually drawn. Present on Swept and on
-   * a Failed-after-fetch (a credential was drawn, so the tier is observed, not
-   * fabricated); absent when no credential was drawn — a pre-draw Deferred or a
-   * denial-Failed — where persistState leaves the DB row's tier untouched.
-   */
   tier?: GitHubRepoSyncTier;
   writtenCount: number;
   deferredReason: GitHubRepoSyncDeferralReason | null;
 };
 
-/**
- * PLN-1535 M2: reconcile one repo's PR projection. Draws a credential from the
- * tier-aware sync-read pool (installation → tier 1; else the org's budget-aware
- * user-token pool → tier 2), feeds the observed rate-limit budget back into the
- * pool, writes the refreshed projection onto existing rows, and advances the
- * repo's sync-state. Never throws — every failure resolves to a persisted state
- * transition so the cron sweep is durable.
- *
- * TWO READS, and the split is the part worth knowing (ISS-7892):
- *
- * 1. The WINDOW read — `queryBundledPullRequestsWithProviderResult` with NO
- *    target numbers, watermark-ordered, resuming a backlog drain from the stored
- *    cursor. This is the only read that may advance the watermark.
- * 2. The SELF-HEAL read — `queryPullRequestsByNumberWithProviderResult` over the
- *    terminal-but-missing-LOC targets the window did not already return. It is
- *    watermark-INDEPENDENT and never advances the watermark, because a
- *    by-number row can sit arbitrarily far from the window's position and
- *    claiming the span between them would assert coverage nothing read.
- *
- * A target the window already returned is settled by the window's write and
- * dropped from read 2, so it is neither refetched nor counted twice. Read 2 is
- * skipped entirely when the window stopped short on purpose (BudgetLow or
- * ProviderRateLimit), leaving those targets unstamped for the next tick rather
- * than spending a credential the budget just protected.
- */
 export async function reconcileRepo(
   input: ReconcileRepoInput,
   options: GetGitHubSyncClientOptions = {}
@@ -145,8 +97,6 @@ export async function reconcileRepo(
   const now = options.now ?? new Date();
   const identity = parseRepositoryFullName(input.repositoryFullName);
   if (!identity) {
-    // A malformed identity cannot be swept or classified; drop it to
-    // unsyncable so it stops being selected, and surface the corruption.
     log.warn(`${RECONCILE_LOG_PREFIX} malformed repositoryFullName`, {
       organizationId: input.organizationId,
       repositoryFullName: input.repositoryFullName,
@@ -235,11 +185,6 @@ export async function reconcileRepo(
     input.repositoryFullName,
     now
   );
-  // ISS-12034: the installed tier's second by-number arm. `selectSelfHealTargets`
-  // above cannot reach a row the delivery-coverage numerator is missing — it
-  // requires `is_current`, which that numerator already counts as covered — so
-  // without this the two populations are disjoint and an uncovered row is
-  // unreachable from here. The selector documents the whole argument.
   const coverageGapNumbers = (
     await selectCoverageGapPullRequestTargets({
       organizationId: input.organizationId,
@@ -248,16 +193,12 @@ export async function reconcileRepo(
       now,
     })
   ).map((target) => target.number);
-  // ISS-12272: the third by-number arm, for OPEN rows no GitHub read has ever
-  // reached. The selector documents why neither arm above nor the window can.
   const unverifiedNumbers = await selectUnverifiedPullRequestTargets({
     organizationId: input.organizationId,
     repositoryId,
     repositoryFullName: input.repositoryFullName,
     now,
   });
-  // One by-number read serves every arm, so they are deduped into one list
-  // before it: a row two arms select must be fetched, written and stamped once.
   const refreshNumbers = [
     ...new Set([
       ...selfHealNumbers,
@@ -271,17 +212,10 @@ export async function reconcileRepo(
     repo,
     [],
     {
-      // Resume an in-progress backlog drain from the stored cursor; null starts
-      // from the newest PR (steady state / a fresh sweep).
       after: input.cursor,
       maxItems: RECONCILE_MAX_ITEMS,
       maxPages: RECONCILE_MAX_PAGES,
-      // This lane never persists check state (`writeReconciledPullRequest` is
-      // detail-only and `buildPullRequestDetailUpdate` has no checks field), so
-      // the query's most expensive selection is pure cost here.
       includeStatusCheckRollup: false,
-      // Only in steady state. A drain deliberately reads pages OLDER than the
-      // watermark, so carrying it there would stop the drain on its first page.
       ...(input.cursor === null && input.watermark
         ? { stopAtUpdatedAt: input.watermark.toISOString() }
         : {}),
@@ -298,8 +232,6 @@ export async function reconcileRepo(
 
   if (fetchResult.status !== GitHubProviderResultStatus.Success) {
     let targetFetchFailureWriteCount = 0;
-    // Settle each side effect independently so a transactional throw in the
-    // PR-failure writer cannot block the access verdict or the failure stamp.
     try {
       targetFetchFailureWriteCount = await writeReconciledPullRequestFailures({
         organizationId: input.organizationId,
@@ -316,17 +248,11 @@ export async function reconcileRepo(
         error: parseError(error),
       });
     }
-    // ISS-5093: a repo-level denial is a property of this (credential, repo)
-    // pair, not a transient outage, so teach the pool to stop re-drawing this
-    // credential for this repo. Rate limits and provider outages fall through
-    // untouched — they say nothing about reach.
     await recordSyncClientNoAccessIfRepoDenied(client, fetchResult.status, {
       logPrefix: RECONCILE_LOG_PREFIX,
       organizationId: input.organizationId,
       repositoryFullName: input.repositoryFullName,
     });
-    // Transient/provider error (401/429 already handled inside the pool's
-    // client hook). Back off; the cursor/watermark are preserved.
     await persistFailure(input, now, fetchResult.status);
     await reportGitHubDeliveryCoverageTick({
       ...input,
@@ -346,30 +272,17 @@ export async function reconcileRepo(
     });
   }
 
-  // The read reached the repo with this credential — record positive access so
-  // the pool ranks a known-good token first next time (lazy discovery).
   await client.recordRepoAccess(GitHubSyncRepoAccessOutcome.Ok);
 
-  // Draining a backlog (cursor was set) means these pages are OLDER than the
-  // watermark on purpose — refresh every fetched row, not just fresh ones, so a
-  // large first sweep of a tier-2 repo (the only refresh path — no webhooks)
-  // fully catches up over successive ticks instead of stranding older PRs.
   const draining = input.cursor !== null;
   const writeContext = {
     organizationId: input.organizationId,
     repositoryId,
     repositoryFullName: input.repositoryFullName,
     credentialKind: client.kind,
-    // Which user's token fetched this (tier-2) — null on the installation lane.
     credentialOwnerId: client.credentialOwnerId,
     now,
   };
-  // A by-number target the window ALREADY RETURNED is settled by this write.
-  // Passing it here makes that write watermark-independent (the whole point of
-  // every by-number arm), and dropping it from the by-number read below stops the same row
-  // being fetched, rewritten, and counted a second time — the monotonic guard
-  // admits an equal `githubUpdatedAt`, so the duplicate was silent (whitlockk
-  // review).
   const windowNumbers = new Set(
     fetchResult.value.pullRequests.map((pullRequest) => pullRequest.number)
   );
@@ -388,8 +301,6 @@ export async function reconcileRepo(
     writeContext
   );
 
-  // Stamp the ones the window resolved, so the debounce reflects every target
-  // actually attempted this tick and not just the by-number half.
   await stampRefreshAttempts(
     input.organizationId,
     repositoryId,
@@ -398,12 +309,6 @@ export async function reconcileRepo(
     now
   );
 
-  // A Success carrying BudgetLow or ProviderRateLimit means the window stopped
-  // ON PURPOSE, short of its own limits. Starting a second read on the same
-  // Octokit would spend a credential the budget just protected, or immediately
-  // retry the request the provider rate-limited. Skip it and leave the targets
-  // UNSTAMPED so the next tick retries them rather than debouncing an attempt
-  // that never happened (whitlockk review).
   const stoppedShort =
     fetchResult.value.stopReason ===
       GitHubBundledPullRequestsStopReason.BudgetLow ||
@@ -436,15 +341,6 @@ export async function reconcileRepo(
     );
   }
 
-  // Continue the backlog drain only while there is more to drain AND we have not
-  // reached already-processed territory. During a drain (cursor was set) the
-  // pages are older-than-watermark on purpose, so keep going while truncated. In
-  // steady state (cursor was null) a truncated top page just means the repo has
-  // more than one page of PRs — NOT that there is fresh backlog — so only
-  // continue if EVERY fetched PR is newer than the watermark (a genuine
-  // >window burst of fresh activity). Without this guard a repo with more than
-  // RECONCILE_MAX_ITEMS PRs re-drains its whole history on every steady-state
-  // tick, because the truncate never stops at the watermark.
   const moreToDrain =
     fetchResult.value.truncated === true &&
     (draining ||
@@ -454,9 +350,6 @@ export async function reconcileRepo(
     : null;
   await persistState(input, {
     tier,
-    // Window read ONLY. A by-number self-heal row can be arbitrarily far from
-    // the window's position, so advancing the recency boundary from it would
-    // claim coverage of PRs between the two that nothing has read.
     watermark: maxDate(input.watermark, written.newestUpdatedAt),
     cursor: nextCursor,
     deferredReason: null,
@@ -468,11 +361,6 @@ export async function reconcileRepo(
     repositoryId,
     status: ReconcileRepoStatus.Swept,
     tier,
-    // ISS-12034: the by-number writes count too. This reported the window's
-    // writes alone while the outcome below returned both, so a tick that wrote
-    // only through `refreshTargetsByNumber` told the monitor `writtenCount: 0`
-    // and could raise `actionableZeroWriteWithSessionLinkedTargets` on a tick
-    // that had in fact written.
     writtenCount: written.writtenCount + refreshedByNumber,
     deferredReason: null,
     fetchFailureCount: 0,
@@ -555,9 +443,6 @@ async function handleTargetedReconciliation(
   if (targeted.providerRead) {
     await context.client.recordRepoAccess(GitHubSyncRepoAccessOutcome.Ok);
   }
-  // Targeted reads are not repository-history sweeps; leave the watermark alone.
-  // The old tier-2 backlog drain cursor is obsolete once targeted refresh owns
-  // user-token repos, so a successful targeted pass clears any stale cursor.
   await persistState(input, {
     tier: context.tier,
     cursor: null,
@@ -579,8 +464,6 @@ async function handleDenial(
   reason: GitHubAccessDenialReason,
   ctx: { owner: string; repo: string; repositoryId: string | null; now: Date }
 ): Promise<ReconcileRepoOutcome> {
-  // Floored/backed-off pool → recover on its own. Preserve watermark + cursor,
-  // mark the coverage stat, do NOT touch tier or the failure counter.
   if (reason === GitHubAccessDenialReason.BudgetDeferred) {
     await persistState(input, {
       deferredReason: GitHubRepoSyncDeferralReason.Budget,
@@ -603,11 +486,6 @@ async function handleDenial(
       deferredReason: GitHubRepoSyncDeferralReason.Budget,
     });
   }
-  // A concurrent sweep holds every pool connection (ISS-8270). The credential
-  // is healthy by construction — a peer just drew it — so this defers exactly
-  // like a budget floor: watermark, cursor, tier and the failure counter all
-  // stand, and the next tick draws normally. Reclassifying here re-tiered every
-  // repo but the one winner, on every tick, in any org with one connection.
   if (reason === GitHubAccessDenialReason.Contention) {
     await persistState(input, {
       deferredReason: GitHubRepoSyncDeferralReason.Contention,
@@ -630,7 +508,6 @@ async function handleDenial(
       deferredReason: GitHubRepoSyncDeferralReason.Contention,
     });
   }
-  // Transient provider outage → back off without reclassifying.
   if (
     reason === GitHubAccessDenialReason.RateLimited ||
     reason === GitHubAccessDenialReason.Unavailable
@@ -650,16 +527,10 @@ async function handleDenial(
     });
     return outcome(input, ReconcileRepoStatus.Failed, {});
   }
-  // NotConnected / NoInstallation / InsufficientScope / Revoked / OrgRestricted
-  // are all "no usable credential for this repo right now" — the ladder may have
-  // changed under us. Re-classify (often to unsyncable) so the coverage stat is
-  // honest and the repo stops being swept until a credential returns.
   const tier = await classifyRepoSyncTier({
     organizationId: input.organizationId,
     owner: ctx.owner,
     repo: ctx.repo,
-    // Verdict expiry is evaluated against the tick's clock, not the wall clock,
-    // so a reclassify decision is reproducible under a pinned clock.
     now: ctx.now,
   });
   await persistState(input, {
@@ -699,19 +570,12 @@ async function applyFetchedPullRequests(
       ? new Date(pullRequest.updatedAt)
       : null;
     newestUpdatedAt = maxDate(newestUpdatedAt, updatedAt);
-    // Write when draining a backlog (every fetched row), when the PR changed
-    // since our watermark (the recency sweep), or when it is a by-number refresh
-    // target — self-heal, ISS-12034 coverage gap or ISS-12272 unverified — which
-    // is watermark-independent by design.
     const isFresh = !watermark || (updatedAt !== null && updatedAt > watermark);
     const isForced = forcedNumbers.has(pullRequest.number);
     if (draining || isFresh || isForced) {
       selected.push(pullRequest);
     }
   }
-  // ISS-8919: resolve the page's identities in one read. Selection above touches
-  // no database, so hoisting it changes only how many round trips the writes
-  // below cost — a draining tick selects the whole RECONCILE_MAX_ITEMS page.
   const detailTargets = await resolveReconcileTargets(
     selected.map((pullRequest) => pullRequest.number),
     context
@@ -733,15 +597,6 @@ async function applyFetchedPullRequests(
   return { writtenCount, newestUpdatedAt };
 }
 
-/**
- * Terminal (merged/closed) current rows missing any LOC field — the FEA-3373
- * one-shot self-heal, ported server-side. `lastRefreshAttemptAt` debounces so a
- * PR whose LOC the provider never returns does not re-sweep every tick.
- *
- * ISS-7892: these numbers now drive a by-number read rather than a paging stop
- * condition on the window read, so a target's depth in the repository's history
- * no longer decides whether it can be refreshed at all.
- */
 async function selectSelfHealTargets(
   organizationId: string,
   repositoryId: string | null,
@@ -770,8 +625,6 @@ async function selectSelfHealTargets(
               { changedFiles: null },
             ],
           },
-          // Debounce: skip rows attempted within the window so a never-fillable
-          // PR cannot re-occupy the batch every tick.
           {
             OR: [
               { lastRefreshAttemptAt: null },
@@ -781,11 +634,6 @@ async function selectSelfHealTargets(
         ],
       },
       select: { number: true },
-      // `nulls: last` so brand-new-column NULL-watermark rows (old terminal PRs
-      // deep in the provider's updated-at-desc list, which the bounded fetch never
-      // returns and the debounce therefore never stamps) cannot monopolize the
-      // batch every tick and starve the fetchable, watermarked missing-LOC rows.
-      // The backlog drain fills the NULL rows over successive ticks.
       orderBy: { githubUpdatedAt: { sort: "desc", nulls: "last" } },
       take: RECONCILE_SELF_HEAL_BATCH,
     })
@@ -793,12 +641,6 @@ async function selectSelfHealTargets(
   return rows.map((row) => row.number);
 }
 
-/**
- * Stamps the reconciler-owned attempt clock for every number a tick attempted
- * by name, which is what paces every by-number arm: the self-heal debounce
- * (`RECONCILE_SELF_HEAL_DEBOUNCE_MS`), and the ISS-12034 coverage-gap and
- * ISS-12272 unverified arms' own reads of the same column.
- */
 async function stampRefreshAttempts(
   organizationId: string,
   repositoryId: string | null,
@@ -836,8 +678,6 @@ async function persistState(
   input: ReconcileRepoInput,
   update: PersistStateUpdate
 ): Promise<void> {
-  // Prisma skips `undefined` fields, so an omitted watermark/tier preserves the
-  // stored value (the reconciler owns those; a denial must not clobber them).
   await withDb((db) =>
     db.gitHubRepoSyncState.updateMany({
       where: {
@@ -850,8 +690,6 @@ async function persistState(
         tier: update.tier,
         lastTierEvaluatedAt: update.tier === undefined ? undefined : update.now,
         watermark: update.watermark,
-        // Undefined preserves an in-progress drain cursor (a denial must not
-        // discard it); the swept path sets it to the continuation or null.
         cursor: update.cursor,
         consecutiveFailureCount: update.resetFailures ? 0 : undefined,
         nextRetryAt: update.resetFailures ? null : undefined,
@@ -860,21 +698,12 @@ async function persistState(
   );
 }
 
-/** The row identity plus the failure count a settlement is computed against. */
 export type FailureSettlementTarget = {
   organizationId: string;
   repositoryFullName: string;
   consecutiveFailureCount: number;
 };
 
-/**
- * The reason a sweep failed, as the lane that failed already spells it — the
- * provider result status for a failed read, the denial reason for a transient
- * refusal, and {@link RECONCILE_UNEXPECTED_FAILURE_REASON} for the cron's
- * throw lane. Deliberately NOT a fourth vocabulary: a reason re-spelled here
- * would drift from the classifier that produced it, and the value in the log
- * has to be greppable against the code that emitted it.
- */
 export type GitHubRepoSyncFailureReason =
   | Exclude<
       GitHubProviderResultStatus,
@@ -883,41 +712,8 @@ export type GitHubRepoSyncFailureReason =
   | GitHubAccessDenialReason
   | typeof RECONCILE_UNEXPECTED_FAILURE_REASON;
 
-/**
- * The reason for a settlement whose cause escaped classification — the cron's
- * unexpected-throw lane, which logs the stack separately.
- */
 export const RECONCILE_UNEXPECTED_FAILURE_REASON = "unexpected_error";
 
-/**
- * The single owner of "this repo failed": bump consecutiveFailureCount, push
- * nextRetryAt out exponentially (ISS-5092) so the selector's backoff window
- * excludes the row until it is due again, and say why (ISS-7875).
- *
- * The log line is the only record a handled failure leaves. `reposFailed` in
- * the sweep summary is per-tick, so once a repo backs off past the selection
- * window it stops being counted and nothing anywhere states the cause — a repo
- * sat at eight failures on stage with no recoverable reason, and the diagnosis
- * had to proceed by elimination against the DB row. Bounded by construction:
- * the selector takes RECONCILE_REPO_BATCH rows, so a total outage costs one
- * line per selected repo, not per PR.
- *
- * `atBackoffCeiling` is derived from BACKOFF_MAX_MS rather than a hand-picked
- * failure count, so a monitor gets "this repo is as stuck as it can get"
- * without a magic number that silently stops meaning that when the backoff
- * curve changes.
- *
- * `stampSwept` is the only thing that varies. Handled failures inside
- * reconcileRepo stamp lastSweptAt because the repo genuinely had its turn; the
- * cron's unexpected-throw path (ISS-6589) deliberately does not, so a fault
- * cannot silently reorder the oldest-swept-first queue. Both share this write
- * so the two lanes cannot drift apart on the next change to what settling means.
- *
- * The count in the where clause is a compare-and-set against the value this
- * caller read, so a concurrent tick that has already moved the row past it is
- * not overwritten. It cannot distinguish "untouched" from "reset to the same
- * value by a concurrent success" — accepted, and unchanged from before ISS-6589.
- */
 export async function persistFailureSettlement(
   target: FailureSettlementTarget,
   now: Date,
@@ -956,12 +752,6 @@ async function persistFailure(
 ): Promise<void> {
   await persistFailureSettlement(input, now, { stampSwept: true, reason });
 }
-/**
- * True when every fetched PR is strictly newer than the watermark (or there is
- * no watermark yet) — i.e. the page has not reached already-processed PRs, so a
- * truncated steady-state read may still have fresh PRs past the window. A PR
- * with no updatedAt counts as not-newer, conservatively stopping the drain.
- */
 function pageEntirelyNewerThan(
   pullRequests: GitHubReadModelPullRequest[],
   watermark: Date | null
@@ -1022,28 +812,6 @@ type ByNumberRefreshInput = {
   now: Date;
 };
 
-/**
- * ISS-7892: refresh the by-number batch in one round trip, instead of scanning
- * the updated-at window until the targets appear.
- *
- * ISS-12034 and ISS-12272 widened what rides here. The batch is now the union
- * of three arms — the terminal-but-missing-LOC self-heal, the session-linked
- * rows the delivery-coverage numerator does not count, and the OPEN rows no
- * GitHub read has reached — deduped by the caller. All want the same thing
- * from this function (a watermark-independent read of a specific number), so
- * none is distinguished below.
- *
- * Best-effort on purpose. The recency read — the sweep's actual job — has
- * already succeeded by the time this runs, so a failure here records its
- * observation onto the targets and leaves the repo swept rather than backing
- * the whole repo off for a backfill the next tick retries anyway.
- *
- * Every requested number is stamped on success, including one the provider
- * returned nothing for. That is now an honest record of an attempt: a
- * by-number request reaches a target wherever it sits, so an empty answer means
- * the PR is gone or invisible, not that the read never got far enough — which
- * is what let an unfillable row refill the batch on every tick.
- */
 async function refreshTargetsByNumber(
   client: GitHubSyncClient,
   target: ByNumberRefreshInput

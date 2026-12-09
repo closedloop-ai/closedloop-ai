@@ -17,21 +17,8 @@ import {
 } from "./dev-tools-copy";
 import type { DevToolsControl, DevToolsSection } from "./dev-tools-registry";
 
-// Above the section below, which reads it while this module initializes.
 const FLAG_KEY_EXPORT_NAME = /_FEATURE_FLAG_KEY$/;
 
-/**
- * ISS-12048: the first Dev Tools section. One On/Off control per flag key in
- * the canonical client registry (`shared/lib/feature-flags.ts`, plus the
- * `ArtifactFlag` keys it re-exports), labelled with the key itself. Its
- * settings are the overrides `@repo/analytics/feature-flag-overrides` applies
- * over PostHog while Dev Mode is on.
- *
- * The flags the current page checked (browser and server) come first. Each
- * flag shows its production value until overridden, and choosing that value
- * clears the override. A restriction flag never gets a control: it can never
- * be overridden.
- */
 export const FEATURE_FLAGS_DEV_TOOLS_SECTION: DevToolsSection = {
   id: "feature-flags",
   title: DEV_TOOLS_FEATURE_FLAGS_TITLE,
@@ -45,11 +32,6 @@ export const FEATURE_FLAGS_DEV_TOOLS_SECTION: DevToolsSection = {
   useDefaultValue: useFeatureFlagProductionValue,
 };
 
-/**
- * Every flag key exported by `moduleExports` (each `*_FEATURE_FLAG_KEY` string
- * export) plus the `ArtifactFlag` keys, de-duplicated (several exports alias
- * one key) and sorted by key.
- */
 export function collectFeatureFlagKeys(
   moduleExports: Readonly<Record<string, unknown>>
 ): string[] {
@@ -64,7 +46,6 @@ export function collectFeatureFlagKeys(
     .sort((a, b) => a.localeCompare(b));
 }
 
-/** The page's checked keys as controls, overridable only, sorted by key. */
 function useCheckedFeatureFlagControls(): readonly DevToolsControl[] {
   const checked = useCheckedFeatureFlags();
   return useMemo(

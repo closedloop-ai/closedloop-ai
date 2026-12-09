@@ -1,6 +1,5 @@
 import { Prisma, type TransactionClient } from "@repo/database";
 
-/** The identity of one variant version row plus the usage digest it carries. */
 export type VariantUsageScopeHashRow = {
   organizationId: string;
   componentKind: string;
@@ -10,16 +9,6 @@ export type VariantUsageScopeHashRow = {
   usageScopeHash: string | null;
 };
 
-/**
- * ISS-4965 (whitlockk review, #8391): write each sent usage digest onto a variant
- * row that already exists, in one statement for the whole batch.
- *
- * `createMany({ skipDuplicates })` leaves an existing row untouched, so a row
- * stored while the digest was dropped (a newer Desktop syncing to an API that
- * predates the column) would keep NULL on every resync. The primary row gets
- * the same write from its upsert's `update` arm. Rows already holding the digest
- * are not rewritten.
- */
 export async function persistVariantUsageScopeHashes(
   db: TransactionClient,
   rows: readonly VariantUsageScopeHashRow[]

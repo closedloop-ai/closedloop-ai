@@ -97,17 +97,6 @@ export type ReviewThreadResolutionResult =
       message?: string;
     };
 
-/**
- * Confirms the current GitHub provider state for one PR review thread by node
- * id with the caller's client. Client acquisition AND the GraphQL read are
- * bounded together by a deadline below the webhook route timeout, so transient
- * provider delay becomes a retryable delivery instead of a blown route budget.
- *
- * Callers pass the client itself when they already hold one, or the unawaited
- * promise from their own credential resolution when they do not — the promise
- * is awaited inside the raced operation, which is what keeps a slow token
- * exchange under the same deadline as the read.
- */
 export async function fetchReviewThreadResolutionByNodeId(
   octokit: GraphqlClient | Promise<GraphqlClient>,
   reviewThreadNodeId: string
@@ -222,10 +211,6 @@ function githubErrorStatus(error: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
-/**
- * Looks up GitHub review-thread ids and resolved state for REST review-comment
- * database ids so Branch View can reconcile local state to GitHub thread truth.
- */
 export async function fetchReviewThreadMetadataByCommentId(
   octokit: GraphqlClient,
   owner: string,
@@ -310,10 +295,6 @@ function recordThreadCommentIds(
   }
 }
 
-/**
- * `fetchReviewThreadMetadataByCommentId` plus whether the read reached the last
- * thread page and every thread's last comment page within `bounds`.
- */
 export async function readReviewThreadMetadata(
   octokit: GraphqlClient,
   owner: string,
@@ -405,10 +386,6 @@ export type ReviewThreadMetadataRead = {
   complete: boolean;
 };
 
-/**
- * `maxPagesPerConnection` caps the thread pages and, separately, each thread's
- * comment pages; `maxRequests` caps every GraphQL request of the read.
- */
 export type ReviewThreadReadBounds = {
   maxPagesPerConnection: number;
   maxRequests: number;

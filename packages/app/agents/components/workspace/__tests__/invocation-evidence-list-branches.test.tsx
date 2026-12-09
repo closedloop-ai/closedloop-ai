@@ -55,7 +55,6 @@ describe("InvocationEvidenceList lead and context fallbacks", () => {
   it("marks a missing branch and a missing invocation time as not captured", () => {
     renderList([row({ branchName: undefined, invokedAt: null })]);
 
-    // Lead time and branch line both fall back to the same phrase.
     expect(
       screen.getByText((_content, element) =>
         Boolean(
@@ -172,7 +171,6 @@ describe("InvocationEvidenceList session deep link", () => {
       sessionHref
     );
 
-    // The main transcript is addressed by the bare href, with no file param.
     expect(linkParams().get(TRANSCRIPT_FILE_PARAM)).toBeNull();
   });
 
@@ -273,7 +271,6 @@ describe("InvocationEvidenceList session deep link", () => {
       sessionHref
     );
 
-    // Whole anchor, so the row's agent id cannot leak into an event anchor.
     expect(
       JSON.parse(linkParams().get(TRANSCRIPT_INVOCATION_ANCHOR_PARAM) ?? "{}")
     ).toEqual({
@@ -335,8 +332,6 @@ describe("InvocationEvidenceList genuine evidence source", () => {
       name: "collector snapshot with a source path",
       overrides: {
         evidenceClass: AgentComponentInvocationEvidenceClass.CollectorSnapshot,
-        // A pack id on the row must not claim a collector snapshot as pack
-        // evidence: the evidence class decides which source is genuine.
         packId: "pack-must-not-render",
         sourcePath: "collected/path.md",
       },
@@ -344,8 +339,6 @@ describe("InvocationEvidenceList genuine evidence source", () => {
   ])("renders the $name with a copy action", ({ expected, overrides }) => {
     renderList([row(overrides)]);
 
-    // Exact attribute, not a normalized text match: a dropped empty-part filter
-    // would leave the gaps in this string and still pass a normalized compare.
     expect(screen.getByTitle(expected)).toHaveAttribute("title", expected);
     expect(
       screen.getByRole("button", { name: "Copy source" })

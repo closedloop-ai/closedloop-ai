@@ -1,17 +1,3 @@
-/**
- * ISS-12552: exports the receipts a collected session's
- * operations produced, and each written document's version before and after,
- * keyed by operation id, for a golden dossier's `server/receipts.json` and
- * `server/state.json`. Purely reads.
- *
- * Usage:
- *   tsx scripts/export-operation-receipts.ts --org <organization id> \
- *     --ids <file of harness call ids and clop_ operation ids, one per line> \
- *     --out <directory>
- *
- * Principal and API key ids are not exported: a dossier needs the operation,
- * not who held the key.
- */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -68,7 +54,6 @@ export type OperationReceiptExport = {
   >;
 };
 
-/** Receipts keyed by operation id, and each versioned write's before and after. */
 export function buildOperationReceiptExport(
   receipts: readonly ReceiptRow[],
   versions: readonly VersionRow[]
@@ -118,7 +103,6 @@ function versionState(row: VersionRow | undefined): VersionState | null {
     : null;
 }
 
-/** Splits a dossier's id list into harness call ids and receipt ids. */
 export function parseIdList(text: string): {
   callIds: string[];
   receiptIds: string[];

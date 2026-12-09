@@ -10,7 +10,6 @@ import type {
   AnalyticsData,
   DashboardCoreFeatures,
   DashboardListWindow,
-  DashboardPackSummary,
   DashboardPlanSummary,
   DashboardPullRequestSummary,
   DashboardSkillSummary,
@@ -42,10 +41,8 @@ import {
   compareIsoDesc,
   compareLastUsedThenName,
   localDay,
-  maxIso,
   nonEmptyString,
   packIdFromSkillName,
-  titleFromId,
   titleFromPlan,
   tokenCountValue,
   toolInvocationPredicate,
@@ -58,53 +55,11 @@ import {
 import type { DesktopPrisma } from "./prisma-client.js";
 import { ISO_DATE_PREFIX_GLOB_SQL } from "./session-timestamp-form.js";
 
-// Every dashboard read runs on the single `DesktopPrisma` client — typed
-// delegates where there is a clean form, raw `$queryRawUnsafe` for the
-// aggregation/CTE SQL that has none. `getInsights` delegates to
-// `computeLocalInsights(prisma, …)`.
-//
-// ISS-5938: every RAW read (`$queryRawUnsafe`) dispatches through `prisma.read`
-// onto the READER pool — the heavy aggregation/CTE/json scans no longer
-// serialize behind (or stall) the writer connection that owns sync durability,
-// and they run concurrently over the WAL snapshot (no read-your-writes
-// requirement here). TYPED delegate calls (`.count()`, `.aggregate()`,
-// `.groupBy()`, the take-10 `findMany`) deliberately STAY on `prisma.client`:
-// FEA-2211 (see session-count.ts) documents a libSQL community-adapter quirk
-// where the aggregate delegate returns 0 on the `query_only` reader
-// connections in PACKAGED builds while behaving correctly in the clean test
-// env — so a typed aggregate moved to the pool would pass every test and zero
-// the dashboard in production. Raw SQL on the pool is the proven-safe shape
-// (the list total has always counted through it).
-
-// Single success-rate FORMULA for the orchestration dashboard, shared by the
-// headline `stats.successRate` and every per-type `effectiveness[].successRate`:
-// completed over finished (completed + errors), excluding in-flight agents from
-// the denominator, defaulting to 100 when nothing has finished yet. Previously
-// the per-type rate divided by the full agent count (including running/pending
-// agents), so a type with in-flight work reported an artificially low rate that
-// contradicted the headline.
-//
-// ISS-4857: what the two share is the FORMULA, not the POPULATION — this
-// comment previously said they "agree", which overclaimed. The headline is an
-// all-agent KPI (root agents included, sitting alongside `stats.totalAgents`
-// and the session-scoped `avgDurationSec` in the same mixed `stats` block),
-// while `effectiveness[]`, the per-type breakdown, and `totalSubagents` count
-// subagents only (`parent_agent_id IS NOT NULL OR type = 'subagent'`). So the
-// two rates are computed identically but are NOT expected to be equal: a
-// session whose root agent succeeded and whose subagents failed reads higher in
-// the headline than in the breakdown beneath it. The all-agent scope is the one
-// the signed corpus oracle records (`workflow.completed_agents` / `error_agents`
-// / `success_rate` in packages/golden-sessions/corpus-expectations.yaml), so
-// re-scoping the headline to subagents is an oracle amendment under
-// packages/golden-sessions/AGENTS.md, not a local edit here.
 function agentSuccessRate(completed: number, errors: number): number {
   const finished = completed + errors;
   return finished > 0 ? (completed / finished) * 100 : 100;
 }
 
-// FEA-3722: clamp a caller-supplied finite lookback to a sane whole number of
-// days so an untrusted IPC value can't produce a negative/NaN/fractional SQL
-// window. All-time (`null`) is handled before this by the caller.
 const MAX_LOOKBACK_DAYS = 3650;
 function normalizeLookbackDays(days: number): number {
   if (!Number.isFinite(days)) {
@@ -113,32 +68,16 @@ function normalizeLookbackDays(days: number): number {
   return Math.min(Math.max(1, Math.round(days)), MAX_LOOKBACK_DAYS);
 }
 
-// Build a Prisma `status` filter from the shared status vocabulary so agent
-// counts classify success/failure identically to the in-memory regexes.
 function agentStatusContainsFilter(
   terms: readonly string[]
 ): { status: { contains: string } }[] {
   return terms.map((term) => ({ status: { contains: term } }));
 }
 
-// Build a case-insensitive SQLite predicate over `status` from the same shared
-// vocabulary, for the raw aggregation that has no typed equivalent. Terms are
-// static constants, so inlining them is injection-safe.
 function agentStatusLikePredicate(terms: readonly string[]): string {
   return terms.map((term) => `lower(status) LIKE '%${term}%'`).join(" OR ");
 }
 
-/**
- * ISS-9279: `nowFn` is the STORE's clock — the same `openSqliteAgentDatabase({
- * now })` seam the write, boot-maintenance and scheduler paths already run on.
- * Before this it stopped at the writes: a store opened on a pinned clock wrote
- * fixtures at that instant and then read them back through `new Date()`, so a
- * date-windowed read silently disagreed with its own writer and every such
- * assertion aged out the moment wall-clock time drifted past the window
- * (`sqlite-agent-dashboard-database.test.ts` went red repo-wide at fixture+90d).
- * Production passes the real clock, so nothing here changes for it; an explicit
- * per-call `now` still wins over both.
- */
 export function createSqliteDashboardQueries(
   prisma: DesktopPrisma,
   nowFn: () => string = () => new Date().toISOString()
@@ -155,22 +94,16 @@ export function createSqliteDashboardQueries(
         tokenTotals,
         recentSessions,
       ] = await Promise.all([
-        // Typed delegates stay on the writer client — FEA-2211 (module note).
         prisma.client.session.count(),
         prisma.client.session.count({
           where: { status: { notIn: Array.from(TERMINAL_STATUS_SET) } },
         }),
         prisma.client.agent.count(),
         prisma.client.event.count(),
-        // COUNT(DISTINCT event_type): event_type is NOT NULL, so one group per
-        // distinct value means the group count equals the distinct count.
         prisma.client.event.groupBy({
           by: ["eventType"],
           _count: { _all: true },
         }),
-        // SUM(input_tokens + output_tokens): the two model sums are validated
-        // and added (the BigInt columns surface via the raw aggregate, coerced
-        // to JS numbers at the token() boundary).
         prisma.client.tokenUsage.aggregate({
           _sum: { inputTokens: true, outputTokens: true },
         }),
@@ -210,17 +143,6 @@ export function createSqliteDashboardQueries(
       now?: Date,
       lookbackDays?: number | null
     ): Promise<TokenAnalytics> {
-      // FEA-2345: all three facets (totals, byModel, byDay) source from
-      // token_events over one shared window. token_events is @@ignore'd (no
-      // Prisma delegate) — all queries stay $queryRawUnsafe.
-      // FEA-2430: the window spans calendar days in the user's LOCAL timezone
-      // (was UTC), matching the localtime byDay buckets below — edges are local
-      // midnight / local end-of-today expressed as UTC instants, so the ISO
-      // string comparison against UTC-stored created_at stays valid.
-      // FEA-3722: the window honors the caller's selected date range. `undefined`
-      // keeps the historical 30-day default (dashboard callers); a positive
-      // number sets that rolling window; `null` means all-time (unbounded lower
-      // bound), so the Coding Wrap can mirror the top 7d/30d/90d/All selector.
       const DEFAULT_WINDOW_DAYS = 30;
       const isAllTime = lookbackDays === null;
       const windowDays = isAllTime
@@ -230,8 +152,6 @@ export function createSqliteDashboardQueries(
       const upper = new Date(ref);
       upper.setHours(23, 59, 59, 999);
       const upperIso = upper.toISOString();
-      // All-time uses the epoch as an inclusive lower bound so the WINDOW
-      // predicate stays a single, parameterized shape for every branch.
       let cutoffIso = new Date(0).toISOString();
       if (windowDays !== null) {
         const cutoff = new Date(ref);
@@ -241,18 +161,6 @@ export function createSqliteDashboardQueries(
       }
       const WINDOW_PREDICATE = `created_at GLOB ${ISO_DATE_PREFIX_GLOB_SQL} AND created_at >= ? AND created_at <= ?`;
 
-      /* All three facets run inside ONE read-scoped `$transaction` so they see a
-         single committed snapshot — the exact case
-         {@link DesktopPrismaReadClient} documents as the reason that API exists.
-         Dispatched as three separate `prisma.read` calls they land on
-         INDEPENDENT round-robin reader connections, each taking its own snapshot:
-         a `token_events` commit landing between them (the live hook writer is
-         always running) is then included by some facets and not others, and the
-         headline totals stop reconciling with the byModel and byDay breakdowns
-         rendered from the same response — a card that cannot be made to add up.
-         Sequential `await`s, not `Promise.all`: an interactive transaction is
-         pinned to one connection, so parallel dispatch would only queue on that
-         connection's mutex. */
       const { totals, byModel, byDay } = await prisma.read((reader) =>
         reader.$transaction(async (tx) => {
           const totalRows = await tx.$queryRawUnsafe<
@@ -336,9 +244,6 @@ export function createSqliteDashboardQueries(
           t?.cache_write_tokens,
           "analytics.cache_write"
         ),
-        // FEA-3722: report the finite window actually queried; all-time reports
-        // 0, the agreed "unbounded" sentinel (the renderer labels the Wrap from
-        // the selected date range, so 0 is only a fallback, never shown raw).
         windowDays: windowDays ?? 0,
         byModel: byModel.map((r) => ({
           model: r.model,
@@ -370,14 +275,7 @@ export function createSqliteDashboardQueries(
       now?: Date,
       lookbackDays?: number | null
     ): Promise<AnalyticsData> {
-      // FEA-2430: anchor the dailyEvents window to the caller's `now` (like
-      // getTokenAnalytics already does) instead of SQLite's literal 'now', so
-      // tests that pass a fixed reference date stay deterministic forever.
       const refIso = (now ?? storeNow()).toISOString();
-      // FEA-3722: the token facet + tool-usage window honor the caller's
-      // selected date range (undefined → 30-day default, `null` → all-time), so
-      // the Coding Wrap mirrors the top 7d/30d/90d/All selector. `toolWindow` is
-      // the strftime modifier used by the tool-usage query below.
       const toolWindow =
         lookbackDays === null
           ? "-100 years"
@@ -395,28 +293,16 @@ export function createSqliteDashboardQueries(
         totalEvents,
       ] = await Promise.all([
         this.getTokenAnalytics(now, lookbackDays),
-        // event_type is NOT NULL, so the typed groupBy's `_count._all`
-        // reproduces COUNT(*); the SQL's ORDER BY count DESC is a JS sort.
-        // Typed delegates stay on the writer client — FEA-2211 (module note).
         prisma.client.event.groupBy({
           by: ["eventType"],
           _count: { _all: true },
         }),
-        // strftime relative-date windows have no typed-delegate form — raw.
-        // FEA-2430/FEA-2649: anchored to the caller's `now` (refIso), not
-        // SQLite's wall clock, so golden tests can pin the window.
-        // FEA-3722: the window is the caller's selected range (`toolWindow`),
-        // was a hardcoded -30 days.
         prisma.read((reader) =>
           reader.$queryRawUnsafe<{ tool_name: string; count: bigint }[]>(
             `SELECT tool_name, COUNT(*) as count FROM events WHERE created_at > strftime('%Y-%m-%dT%H:%M:%fZ', $1, '${toolWindow}') AND ${toolInvocationPredicate("tool_name")} GROUP BY tool_name ORDER BY count DESC LIMIT 20`,
             refIso
           )
         ),
-        // FEA-2430: bucket daily events by the user's LOCAL day (was UTC per
-        // FEA-1459 Fix 6) — every display-facing day bucket converts via
-        // 'localtime'; the rolling -365d window filter stays an instant,
-        // anchored to the caller's `now`.
         prisma.read((reader) =>
           reader.$queryRawUnsafe<{ date: string; count: bigint }[]>(
             `SELECT ${localDay("created_at")} as date, COUNT(*) as count FROM events WHERE created_at > strftime('%Y-%m-%dT%H:%M:%fZ', $1, '-365 days') GROUP BY ${localDay("created_at")} ORDER BY date ASC`,
@@ -463,8 +349,6 @@ export function createSqliteDashboardQueries(
           status: r.status,
           count: r._count._all,
         })),
-        // COALESCE(type, 'unknown') folds the NULL-type group to 'unknown'; the
-        // SQL's ORDER BY count DESC is a JS sort.
         agentsByType: [...agentsByType]
           .sort((a, b) => b._count._all - a._count._all)
           .map((r) => ({
@@ -477,29 +361,17 @@ export function createSqliteDashboardQueries(
       };
     },
     async getWorkflowData(): Promise<WorkflowQueryData> {
-      // Typed delegates stay on the writer client — FEA-2211 (module note).
       const totalSessions = await prisma.client.session.count();
       const totalAgents = await prisma.client.agent.count();
       const totalSubagents = await prisma.client.agent.count({
         where: { OR: [{ type: "subagent" }, { parentAgentId: { not: null } }] },
       });
-      // Classify by the shared status vocabulary (AGENT_*_STATUS_TERMS) so these
-      // counts and the per-type aggregate below classify identically to the
-      // sessions view: statuses like "success"/"complete"/"done" count as
-      // completed and "fail"/"error" as errors, instead of only the exact
-      // strings "completed"/"failed".
-      // ISS-4857: deliberately NOT filtered to `totalSubagents`' subagent
-      // population above — the headline is an all-agent KPI, so it does not
-      // reconcile with the subagent-scoped breakdown. See `agentSuccessRate`.
       const completedAgents = await prisma.client.agent.count({
         where: { OR: agentStatusContainsFilter(AGENT_SUCCESS_STATUS_TERMS) },
       });
       const errorAgents = await prisma.client.agent.count({
         where: { OR: agentStatusContainsFilter(AGENT_FAILED_STATUS_TERMS) },
       });
-      // parent_agent_id IS NULL AND (type IS NULL OR type != 'subagent'): the
-      // explicit OR branch covers the NULL type regardless of how Prisma's `not`
-      // treats nulls, so the union equals the original predicate exactly.
       const mainCount = await prisma.client.agent.count({
         where: {
           parentAgentId: null,
@@ -510,12 +382,8 @@ export function createSqliteDashboardQueries(
         by: ["status"],
         _count: { _all: true },
       });
-      // ISS-5938/ISS-6501: the heavy raw aggregation/CTE reads run on
-      // the reader pool, off the writer, and are dispatched as ONE concurrent
-      // batch so the pool actually has more than one statement in flight.
       const { depthRow, durationRow, subagentTypes } =
         await readWorkflowRawRows(prisma);
-      // AVG over an empty set is NULL — no sessions with agents means 0 depth.
       const avgDepth = Number(depthRow[0]?.avg ?? 0);
       const successRate = agentSuccessRate(completedAgents, errorAgents);
       const mappedSubagentTypes = subagentTypes.map((row) => ({
@@ -559,23 +427,6 @@ export function createSqliteDashboardQueries(
       };
     },
     async getCoreFeatures(): Promise<DashboardCoreFeatures> {
-      // ISS-5630: ONE skills read serves both `skills` and the packs fold.
-      // This used to call `getPacks()` (which itself calls `getSkills()`) and
-      // `getSkills()` concurrently, so the same Skill-event corpus was
-      // materialized twice in the same heap on every dashboard load.
-      //
-      // ISS-5631 / ISS-6451: `plans` and `pullRequests` are this bundle's bounded
-      // facets — each read's own default window (the newest
-      // MAX_DASHBOARD_PLAN_PAGE_LIMIT plans, the newest
-      // MAX_DASHBOARD_PULL_REQUEST_PAGE_LIMIT PRs). That is deliberate: both are
-      // whole-corpus ROW reads, so leaving either caller uncapped would just move
-      // the whole-corpus IPC response onto `desktop:db:get-core-features`. The
-      // bundle has no window of its own, so a caller that needs page 2 reads
-      // `desktop:db:get-plans` / `desktop:db:get-pull-requests` directly. NOTE for
-      // a corpus intake: golden-layer3's `agg.core.plans_count` and
-      // `agg.core.pull_requests_count` compare these against the FULL derived
-      // counts, so they go red (loudly, by design) the first time a corpus
-      // carries more of either than its cap.
       const [skills, tools, subagents, plans, pullRequests] = await Promise.all(
         [
           this.getSkills(),
@@ -586,7 +437,6 @@ export function createSqliteDashboardQueries(
         ]
       );
       return {
-        packs: buildPacksFromSkills(skills),
         skills,
         tools,
         subagents,
@@ -594,15 +444,7 @@ export function createSqliteDashboardQueries(
         pullRequests,
       };
     },
-    async getPacks(): Promise<DashboardPackSummary[]> {
-      return buildPacksFromSkills(await this.getSkills());
-    },
     async getSkills(): Promise<DashboardSkillSummary[]> {
-      // ISS-4854 / ISS-5629: `SKILL_SUMMARY_SQL` extracts the skill fields AND
-      // folds them to ONE row per (harness, skill name) in SQL, so this read
-      // never hydrates the Skill-event corpus into the heap-capped db-host —
-      // see `dashboard-skill-sql.ts` for how each JS classification step maps
-      // onto the query. Runs on the reader pool (ISS-5938), never the writer.
       const rows = await prisma.read((reader) =>
         reader.$queryRawUnsafe<SqliteSkillRow[]>(SKILL_SUMMARY_SQL)
       );
@@ -634,10 +476,6 @@ export function createSqliteDashboardQueries(
       }));
     },
     async getSubAgents(): Promise<DashboardSubAgentSummary[]> {
-      // GROUP BY over COALESCE(subagent_type, MAX(type)) with conditional SUMs
-      // and COUNT(DISTINCT session_id) — no typed groupBy form; raw on the one
-      // client. The status predicates are derived from the same shared
-      // vocabulary as getWorkflowData so success/failure classify identically.
       const completedStatusPredicate = agentStatusLikePredicate(
         AGENT_SUCCESS_STATUS_TERMS
       );
@@ -679,56 +517,10 @@ export function createSqliteDashboardQueries(
     async getPlans(
       opts?: DashboardListWindow
     ): Promise<DashboardPlanSummary[]> {
-      // ISS-5631: the read is WINDOWED — `limit`/`offset` mirror the paginated
-      // sibling `listPlans` (`desktop:db:get-plans-list`), clamped by
-      // `coerceDashboardListWindow` so no caller can widen it back to the corpus.
-      //
-      // What this bounds is the RETURNED ARRAY, and so the IPC response: a plan
-      // carries its full markdown `content`, and this read used to hand back
-      // every plan in the store on one call. It does NOT bound what the db-host
-      // transiently materializes — the SQL below still extracts every plan's
-      // content before the fold, so this is not a fix for the FEA-2038 OOM shape
-      // the ISS-4855 note beneath describes. Bounding that too needs a two-phase
-      // read (page the skinny ordering columns, then fetch content for the page),
-      // which is why it is not done here: the ORDER cannot be reproduced in SQL.
-      // The window is applied to the FOLDED, SORTED result rather than as a SQL
-      // `LIMIT` for exactly that reason — the SQL `ORDER BY` below only seeds the
-      // stable JS sort, and the order actually returned is `compareIsoDesc` over
-      // each plan's OWN `timestamp`: free-text metadata (`nullableShortTextSchema`,
-      // not a normalized column) compared with `Date.parse`, which SQLite can only
-      // sort LEXICALLY. A SQL `LIMIT` would therefore page by a DIFFERENT order
-      // than it returns and drop plans that belong on the page; windowing
-      // post-sort keeps every page identical to the prefix the uncapped read
-      // returned.
       const { limit, offset } = coerceDashboardListWindow(
         opts,
         MAX_DASHBOARD_PLAN_PAGE_LIMIT
       );
-      // ISS-4855: explode `metadata.plans` in SQL via `json_each`
-      // instead of materializing EVERY session's metadata blob into JS to find
-      // the handful of rows that carry plans (on a large real corpus that read
-      // hydrated hundreds of MB of metadata text per call — the FEA-2038
-      // db-host OOM shape). The read returns O(plans) skinny rows: session
-      // identity columns plus the three extracted plan fields. Guards mirror
-      // the former JS classification exactly: an invalid/non-object metadata or
-      // a non-array `plans` contributes nothing (`parseJsonObjectText` +
-      // `Array.isArray` → the CASE yields '[]'), a non-object array entry or a
-      // non-string field extracts NULL (`asRecord` / `nonEmptyString` on a
-      // non-string → skipped), and `p.key` preserves the ORIGINAL array index
-      // so plan ids are unchanged even when earlier entries are skipped. The
-      // JS fold below (trim/empty classification, title derivation, timestamp
-      // fallback, final sort) is unchanged. Runs on the reader pool (ISS-5938).
-      // The inner subquery parses each metadata blob a bounded number of times
-      // (`json_valid` guard, the `json_type` array gate, one `json_extract`)
-      // and hands `json_each` only the extracted (small) plans array.
-      // `json_extract('$.plans')` on a valid non-object root yields NULL
-      // (matching `parseJsonObjectText`'s object requirement). The array gate
-      // is checked with `json_type(metadata, '$.plans')` against the PARENT
-      // document — never by re-validating the extracted text: `json_extract`
-      // returns a STRING field dequoted, so a `plans` field that is a JSON
-      // string whose contents happen to spell an array would pass a
-      // post-extraction `json_valid`/`json_type` check and fabricate plan rows
-      // the former `Array.isArray` correctly rejected (db-review finding).
       const result = await prisma.read((reader) =>
         reader.$queryRawUnsafe<SqlitePlanRow[]>(`
         SELECT
@@ -791,35 +583,11 @@ export function createSqliteDashboardQueries(
     async getPullRequests(
       opts?: DashboardListWindow
     ): Promise<DashboardPullRequestSummary[]> {
-      // ISS-6451: the read is WINDOWED — `limit`/`offset` mirror `getPlans`,
-      // clamped by `coerceDashboardListWindow` so no caller can widen it back to
-      // the whole corpus. This was the last unwindowed full-corpus row read in
-      // this module: it returned every `kind='pull_request'` artifact, sorted the
-      // wide rows in JS, and shipped the array across the db-host IPC boundary,
-      // through either of the two entry points that reach it — the
-      // `getCoreFeatures` fan-out and the standalone
-      // `desktop:db:get-pull-requests` channel.
-      //
-      // Unlike `getPlans` — whose order is `Date.parse` over a free-text metadata
-      // field SQLite cannot reproduce, so its window has to be applied post-sort
-      // in JS — `observed_at` is a real column, so the ordering lives in the
-      // query's `ORDER BY` and this is a true SQL `LIMIT`/`OFFSET`. What that
-      // buys is the IPC RESPONSE and the JS fold below, both now O(page): it does
-      // NOT bound what the db-host transiently materializes, same caveat as
-      // `getPlans`. The `ROW_NUMBER()` window still ranks every linked PR
-      // artifact, and `artifacts` carries no index on `observed_at`, so SQLite
-      // still sorts the whole ranked set in a temp b-tree before `LIMIT` takes
-      // its slice.
       const { limit, offset } = coerceDashboardListWindow(
         opts,
         MAX_DASHBOARD_PULL_REQUEST_PAGE_LIMIT
       );
-      // pr_number is INTEGER and the raw path can surface it as BigInt, so it is
-      // Number()-coerced below.
       const result = await prisma.read(async (reader) => {
-        // ISS-5936: resolve the delivery-population gate inside the SAME pooled
-        // reader dispatch as the statement that consumes it, so both run on one
-        // connection instead of taking two round-robin slots.
         const nonDeliveryOnlyIds =
           await resolveNonDeliveryOnlyArtifactIds(reader);
         return reader.$queryRawUnsafe<SqlitePullRequestRow[]>(
@@ -857,89 +625,7 @@ export function createSqliteDashboardQueries(
   };
 }
 
-/**
- * ISS-5630: fold a skills list into the pack rollup. Extracted from `getPacks`
- * so `getCoreFeatures` can derive packs from the ONE skills read it already
- * performs instead of issuing a second concurrent Skill-event read.
- */
-function buildPacksFromSkills(
-  skills: readonly DashboardSkillSummary[]
-): DashboardPackSummary[] {
-  const packs = new Map<string, DashboardPackSummary>();
-  for (const skill of skills) {
-    if (!skill.packId) {
-      continue;
-    }
-    const existing = packs.get(skill.packId);
-    if (existing) {
-      existing.skillCount++;
-      existing.toolCallCount += skill.invocationCount;
-      existing.lastUsedAt = maxIso(existing.lastUsedAt, skill.lastUsedAt);
-      continue;
-    }
-    packs.set(skill.packId, {
-      id: skill.packId,
-      name: titleFromId(skill.packId),
-      harness: skill.harness,
-      installPath: null,
-      sourceUrl: null,
-      version: null,
-      skillCount: 1,
-      toolCallCount: skill.invocationCount,
-      lastUsedAt: skill.lastUsedAt,
-    });
-  }
-  return [...packs.values()].sort(compareLastUsedThenName);
-}
-
-/**
- * ISS-5938: the `getWorkflowData` RAW aggregation/CTE reads, extracted onto
- * the reader pool instead of the writer. Same queries, same shapes — only the
- * connection moved. The method's TYPED delegate counts/groupBy stay on
- * `prisma.client` per the FEA-2211 note at the top of this module.
- *
- * ISS-6501: none of the three consumes another's result, so they are issued as
- * ONE concurrent batch. That OVERLAPS their latency — it does not collapse them
- * into fewer queries. A serial `await` chain round-robined its dispatches
- * across the pool but only ever had one statement in flight, so the pool's
- * parallelism was never used.
- *
- * Three is a fixed handful rather than a data-driven fan-out, so a plain
- * `Promise.all` is pool-safe and needs no limiter. It is NOT free, and the
- * costs are the `computeDelivery` ones (`local-insights-delivery.ts`) at a
- * smaller width:
- *
- * - Three statements land on the two-slot pool (`DEFAULT_READER_POOL_SIZE`),
- *   which dispatches strict round-robin with no availability check, so a pooled
- *   read from another surface can queue behind two of them — including the
- *   recursive `agent_depth` CTE — where the serial chain left it behind at
- *   most one. Bounded rather than open-ended: `dashboard.getWorkflowData` is a
- *   `BOUNDED_READ_OPS` member (`db-host/db-host-op-lanes.ts`) at a ceiling of
- *   2, so at most two of these batches overlap. Both slots also stay non-idle
- *   for the batch's duration, so a `recycleIdleReaders` tick that lands inside
- *   it skips the whole pool where the serial chain always left one slot
- *   recyclable, and a concurrent reader `$transaction` that lands on a busy
- *   slot spends its `TRANSACTION_MAX_WAIT_MS` behind two statements instead of
- *   one.
- * - Peak heap is NOT what changes: the serial chain held all three result sets
- *   live in its own locals until the same return, so the SUM was always the
- *   peak. What the batch adds is SQLite's per-statement working memory at two
- *   concurrent statements rather than one — bounded by the pool, not by three.
- *   That is affordable only because every result set is small: two single-row
- *   AVGs and a GROUP BY over the distinct subagent types. Do not add an
- *   unbounded read to this array.
- * - No short-circuit: a failing aggregate used to skip the ones after it, and
- *   now all three run to completion — and the batch DRAINS them before it
- *   unwinds, so the op cannot release its lane permit while sibling reads are
- *   still on the pool (see the `allSettled` note at the call site). Accepted —
- *   these are local reads whose failure means the store itself is unusable.
- *
- * The snapshot guarantee is unchanged: these were independent implicit
- * transactions before and still are, so intra-batch skew was always possible.
- */
 async function readWorkflowRawRows(prisma: DesktopPrisma) {
-  // The subagent status predicates are derived from the same shared
-  // vocabulary as the typed counts above.
   const completedStatusPredicate = agentStatusLikePredicate(
     AGENT_SUCCESS_STATUS_TERMS
   );
@@ -947,10 +633,6 @@ async function readWorkflowRawRows(prisma: DesktopPrisma) {
     AGENT_FAILED_STATUS_TERMS
   );
   const reads = [
-    // Recursive depth CTE — no typed form; raw. The per-session max depths only
-    // ever fed one scalar, so AVG them in SQL: returning O(sessions) rows to
-    // average in JS would hydrate the whole per-session set into the heap-capped
-    // db-host worker.
     prisma.read((reader) =>
       reader.$queryRawUnsafe<{ avg: number | null }[]>(`
     WITH RECURSIVE agent_depth(id, session_id, depth) AS (
@@ -964,7 +646,6 @@ async function readWorkflowRawRows(prisma: DesktopPrisma) {
     ) session_depth
   `)
     ),
-    // AVG(unixepoch(...)) date arithmetic — raw.
     prisma.read((reader) =>
       reader.$queryRawUnsafe<{ avg: number | null }[]>(`
     SELECT AVG(unixepoch(COALESCE(ended_at, updated_at), 'subsec') - unixepoch(started_at, 'subsec')) as avg
@@ -972,8 +653,6 @@ async function readWorkflowRawRows(prisma: DesktopPrisma) {
       AND unixepoch(COALESCE(ended_at, updated_at), 'subsec') >= unixepoch(started_at, 'subsec')
   `)
     ),
-    // GROUP BY over COALESCE(subagent_type, MAX(name)) plus conditional SUMs —
-    // no typed groupBy form; raw.
     prisma.read((reader) =>
       reader.$queryRawUnsafe<
         {
@@ -992,19 +671,11 @@ async function readWorkflowRawRows(prisma: DesktopPrisma) {
   `)
     ),
   ] as const;
-  // ISS-6501 (whitlockk review): DRAIN, then unwind. `Promise.all` alone rejects the
-  // instant one read fails while the other two are still queued on the reader
-  // pool, so `getWorkflowData` returns — releasing its `BOUNDED_READ_OPS` permit
-  // — with sibling work still in flight, and a retry can stack that detached
-  // work past the lane ceiling. `allSettled` holds the op open until all three
-  // settle. The `Promise.all` below then sees only settled promises, so it
-  // rethrows the first rejection in array order and keeps the tuple typing.
   await Promise.allSettled(reads);
   const [depthRow, durationRow, subagentTypes] = await Promise.all(reads);
   return { depthRow, durationRow, subagentTypes };
 }
 
-/** ISS-4855: one extracted plan row — session identity plus the plan fields. */
 type SqlitePlanRow = {
   session_id: string;
   cwd: string | null;

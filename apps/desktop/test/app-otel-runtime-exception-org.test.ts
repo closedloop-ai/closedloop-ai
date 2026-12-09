@@ -1,15 +1,3 @@
-/**
- * ISS-11099 — main-process `exception` spans carry `app.organization.id`, so
- * the Agent Monitor boot-failure monitor can be partitioned by org the way its
- * sibling desktop monitors are.
- *
- * Driven through the real process-exception bridge into a real runtime: the
- * bridge is what `startup.ts` routes uncaught exceptions into. Post-start
- * exceptions only. The pre-init drain runs inside
- * `startDesktopOtelRuntimeForBoot`, before `app.ts boot()` warms the org
- * provider, so a drained `pre_init` span ships without the org; monitor
- * 319264706 filters `@app.exception.origin:main` and never selects one.
- */
 import assert from "node:assert/strict";
 import { AppExceptionOrigin } from "@closedloop-ai/telemetry-contract/app-exception-origin";
 import { afterEach, test } from "vitest";
@@ -81,10 +69,7 @@ test("a post-start exception span omits the org before sign-in resolves one and 
   await runtime.start();
   bridge.markRuntimeStarted();
 
-  // Multiplayer, but no org resolved yet (no key, or `GET /me` pending).
   bridge.emitMainException(errorWithStack("unresolved"));
-  // Single-player with a resolver that HAS an org, so the omission is proved
-  // by the operating-mode gate rather than by an empty resolver.
   operatingMode = DesktopAppOperatingMode.SinglePlayer;
   organizationId = ORGANIZATION_ID;
   bridge.emitMainException(errorWithStack("single player"));
@@ -95,7 +80,6 @@ test("a post-start exception span omits the org before sign-in resolves one and 
     .filter((record) => record.name === "exception")
     .map((record) => record.attributes);
 
-  // Whole-bag equality: an org serialized as `null` or `""` fails here too.
   assert.deepEqual(exceptions, [
     exceptionBag("unresolved", AppExceptionOrigin.Main),
     exceptionBag("single player", AppExceptionOrigin.Main),

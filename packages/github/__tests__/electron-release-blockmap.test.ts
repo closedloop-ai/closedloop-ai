@@ -1,12 +1,3 @@
-// ISS-10424. The release selector serves an updater ZIP's blockmap from
-// wherever it serves that ZIP: the channel for the current version, the
-// persistent `desktop-v<version>` release for an older one. electron-updater
-// needs BOTH — the new version's blockmap and the installed version's — and the
-// installed version has already left the rolling channel by the time it asks.
-//
-// Asset names are literals, and every release carries distinct asset ids whose
-// redirect names the id, so a resolver that returned the ZIP for a blockmap
-// request (or one version's blockmap for another's) fails here.
 import {
   DesktopReleaseChannel,
   DesktopReleaseUpdaterMetadataAssetName,
@@ -37,8 +28,6 @@ const CHANNEL_RELEASE: DesktopRelease = {
     makeAsset(1, DesktopReleaseUpdaterMetadataAssetName),
     makeAsset(11, "Closedloop-0.17.21-universal-mac.zip"),
     makeAsset(12, "Closedloop-0.17.21-universal-mac.zip.blockmap"),
-    // Present on purpose: a name the updater never requests must stay
-    // unservable even when a file by that name exists.
     makeAsset(13, "Closedloop-0.17.21-universal.dmg.blockmap"),
   ],
 };
@@ -53,7 +42,6 @@ const VERSIONED_RELEASES: Record<string, DesktopRelease> = {
       makeAsset(22, "Closedloop-0.17.20-universal-mac.zip.blockmap"),
     ],
   },
-  // Published before ISS-10424, so it carries no blockmap.
   "desktop-v0.17.19": {
     tagName: "desktop-v0.17.19",
     body: "",

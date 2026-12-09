@@ -28,25 +28,19 @@
  * that could repeat an id is a write that committed without stamping.
  *
  * OBSERVATION counters (`staleTotal`, `skippedActive`, `wedgedActiveAdmitted`,
- * `raceSkipped`,
+ * `owedLiveCapture`, `nextLiveCaptureAdmissionAtMs`, `raceSkipped`,
  * `missingSource`, `unmatchedSource`, `parseErrors`, `errors`) describe a
  * population the next attempt re-observes, so summing them would double-count.
  * They are taken from the LAST attempt — the final view of what is still stale —
- * and are diagnostic only: every attempt already logged its own line through
- * `logRebuildSummary`, and no consumer branches on these merged values.
+ * Every attempt already logged its own line through `logRebuildSummary`. The
+ * one consumer that branches on a merged value is the ISS-14772 owed
+ * live-capture recheck, which wants exactly that final view.
  */
 import {
   createEmptyDataRevisionRebuildSummary,
   type DataRevisionRebuildSummary,
 } from "./data-revision-rebuild-summary.js";
 
-/**
- * Fold every attempt of one re-driven rebuild into a single summary.
- *
- * An empty list yields a zero summary, which is the correct reading of "the pass
- * never got far enough to report anything" — it commits the caller to no
- * invalidation and no enqueue, exactly as a genuinely empty pass would.
- */
 export function mergeDataRevisionRebuildSummaries(
   attempts: readonly DataRevisionRebuildSummary[]
 ): DataRevisionRebuildSummary {
@@ -67,7 +61,6 @@ export function mergeDataRevisionRebuildSummaries(
   return merged;
 }
 
-/** Overwrite the diagnostic counters with this attempt's view (see header). */
 function applyLatestObservationCounters(
   merged: DataRevisionRebuildSummary,
   attempt: DataRevisionRebuildSummary
@@ -75,6 +68,8 @@ function applyLatestObservationCounters(
   merged.staleTotal = attempt.staleTotal;
   merged.skippedActive = attempt.skippedActive;
   merged.wedgedActiveAdmitted = attempt.wedgedActiveAdmitted;
+  merged.owedLiveCapture = attempt.owedLiveCapture;
+  merged.nextLiveCaptureAdmissionAtMs = attempt.nextLiveCaptureAdmissionAtMs;
   merged.raceSkipped = attempt.raceSkipped;
   merged.missingSource = attempt.missingSource;
   merged.unmatchedSource = attempt.unmatchedSource;

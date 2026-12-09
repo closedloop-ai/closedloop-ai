@@ -1,12 +1,12 @@
 import {
   TABLE_COLLAPSED_GROUP_PARAM,
+  type TableCollapsedGroups,
   tableGroupingAxisKey,
 } from "@repo/app/shared/lib/table-collapsed-groups";
 import {
-  readTableGroupViewParams,
   TABLE_GROUP_EMPTY_PARAM,
+  TABLE_GROUP_LEVEL_LINK,
   TABLE_GROUP_PARAM,
-  writeTableGroupViewParams,
 } from "@repo/app/shared/lib/table-group-view-params";
 import {
   EMPTY_TABLE_GROUPING,
@@ -45,15 +45,28 @@ function grouping(
   };
 }
 
-function read(query: string, includeEmptyGroups = false) {
-  return readTableGroupViewParams(
+function read(query: string) {
+  return TABLE_GROUP_LEVEL_LINK.read(
     new URLSearchParams(query),
     isGroupable,
-    includeEmptyGroups
+    EMPTY_TABLE_GROUPING
   );
 }
 
-describe("readTableGroupViewParams / writeTableGroupViewParams", () => {
+function write(
+  params: URLSearchParams,
+  view: TableGroupingState,
+  collapsedGroups: Readonly<TableCollapsedGroups>
+): void {
+  TABLE_GROUP_LEVEL_LINK.write(
+    params,
+    view,
+    collapsedGroups,
+    EMPTY_TABLE_GROUPING
+  );
+}
+
+describe("TABLE_GROUP_LEVEL_LINK", () => {
   it("round-trips a two-level axis and its collapsed bands", () => {
     const view = grouping(
       "status",
@@ -64,7 +77,7 @@ describe("readTableGroupViewParams / writeTableGroupViewParams", () => {
     const axis = tableGroupingAxisKey(view) ?? "";
     const params = new URLSearchParams();
 
-    writeTableGroupViewParams(params, view, { [axis]: ["Draft/Alex"] });
+    write(params, view, { [axis]: ["Draft/Alex"] });
 
     expect(read(params.toString())).toEqual({
       grouping: view,
@@ -92,7 +105,7 @@ describe("readTableGroupViewParams / writeTableGroupViewParams", () => {
     );
     const params = new URLSearchParams();
 
-    writeTableGroupViewParams(params, view, {});
+    write(params, view, {});
 
     expect(params.getAll(TABLE_GROUP_PARAM)).toEqual([
       `${encodeURIComponent(COLON_FIELD)}:${TableGroupOrder.Ascending}`,
@@ -123,7 +136,7 @@ describe("readTableGroupViewParams / writeTableGroupViewParams", () => {
     expect(read(query)).toBeNull();
   });
 
-  it("reads and writes groupEmpty only when the surface opts in", () => {
+  it("writes groupEmpty per level only when a level shows empty groups", () => {
     const view: TableGroupingState = {
       primary: {
         fieldId: "status",
@@ -136,28 +149,21 @@ describe("readTableGroupViewParams / writeTableGroupViewParams", () => {
         showEmptyGroups: false,
       },
     };
-    const optedIn = new URLSearchParams();
-    const optedOut = new URLSearchParams(`${TABLE_GROUP_EMPTY_PARAM}=keep`);
+    const showing = new URLSearchParams();
+    const hiding = new URLSearchParams(`${TABLE_GROUP_EMPTY_PARAM}=true`);
 
-    writeTableGroupViewParams(optedIn, view, {}, true);
-    writeTableGroupViewParams(optedOut, view, {});
+    write(showing, view, {});
+    write(hiding, grouping("status", TableGroupOrder.Ascending), {});
 
-    expect(optedIn.getAll(TABLE_GROUP_EMPTY_PARAM)).toEqual(["true", "false"]);
-    expect(read(optedIn.toString(), true)?.grouping).toEqual(view);
-    expect(read(optedIn.toString())?.grouping.primary.showEmptyGroups).toBe(
-      false
-    );
-    expect(optedOut.getAll(TABLE_GROUP_EMPTY_PARAM)).toEqual(["keep"]);
+    expect(showing.getAll(TABLE_GROUP_EMPTY_PARAM)).toEqual(["true", "false"]);
+    expect(read(showing.toString())?.grouping).toEqual(view);
+    expect(hiding.has(TABLE_GROUP_EMPTY_PARAM)).toBe(false);
   });
 
   it("preserves unrelated parameters", () => {
     const params = new URLSearchParams("sort=name&page=3");
 
-    writeTableGroupViewParams(
-      params,
-      grouping("status", TableGroupOrder.Ascending),
-      {}
-    );
+    write(params, grouping("status", TableGroupOrder.Ascending), {});
 
     expect(params.get("sort")).toBe("name");
     expect(params.get("page")).toBe("3");
@@ -169,7 +175,7 @@ describe("readTableGroupViewParams / writeTableGroupViewParams", () => {
       `${TABLE_GROUP_PARAM}=status:asc&${TABLE_COLLAPSED_GROUP_PARAM}=Draft&sort=name`
     );
 
-    writeTableGroupViewParams(params, EMPTY_TABLE_GROUPING, {
+    write(params, EMPTY_TABLE_GROUPING, {
       "status|": ["Draft"],
     });
 

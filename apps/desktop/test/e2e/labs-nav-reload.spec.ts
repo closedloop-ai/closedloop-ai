@@ -1,13 +1,3 @@
-/**
- * E2E regression for FEA-1901 follow-up: expanding the desktop Labs nav section
- * must survive the same full renderer reload primitive users trigger with
- * Cmd+R/Ctrl+R.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import { expect, test } from "@playwright/test";
 import { DESKTOP_LABS_NAV_SECTION_STORAGE_KEY } from "../../src/renderer/components/layout/sidebar-persistence";
 import { launchDesktopApp } from "./helpers/desktop-app";

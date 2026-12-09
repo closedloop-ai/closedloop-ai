@@ -1,21 +1,3 @@
-/**
- * @file agent-session-sync-sentinel-revision-hold.test.ts
- * @description ISS-8271 (PLN-1839 Step 3): the session-lane sentinel-revision
- * guard — no outbound session payload may ever carry `dataRevision < 1`
- * (`main/sync/AGENTS.md` invariant 11, the session-lane twin of the invocation
- * lane's ISS-4572 `DATA_REVISION` pin).
- *
- * A sentinel-carrying session is DEFERRED on the outbox-pending path: it keeps
- * its queue slot behind a retry deadline, its outbox row stays `pending`, and it
- * is neither dequeued, dead-lettered, nor durably withheld — so it re-sends once
- * the reseal stamps a real revision, including across a process restart (the
- * reseal deliberately does not bump `updated_at`, so the pending row is the only
- * signal).
- *
- * Drives the real `AgentSessionSyncService` over the shared `FakeSyncSource` for
- * the wire-level guard, plus the disposition unit matrix.
- */
-
 import assert from "node:assert/strict";
 import type { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { test } from "vitest";
@@ -34,7 +16,6 @@ import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 
 const COMPUTE_TARGET = "sentinel-revision-target";
 const SOURCE_KEY = buildAgentSessionSyncSourceKey(COMPUTE_TARGET);
-/** Bound on {@link pumpUntil} — generous, so exhausting it means a real wedge. */
 const MAX_PUMP_TURNS = 200;
 
 function makeSessionWithRevision(
@@ -68,7 +49,6 @@ function sentIds(sentBatches: CapturedBatch[]): string[] {
   );
 }
 
-/** THE guard: every revision that crossed the wire, across every batch sent. */
 function sentRevisions(sentBatches: CapturedBatch[]): (number | null)[] {
   return sentBatches.flatMap((batch) =>
     batch.sessions.map(
@@ -90,11 +70,6 @@ async function pumpUntil(
   throw new Error(`never observed within ${MAX_PUMP_TURNS} turns: ${label}`);
 }
 
-/**
- * A `SessionDispositionDeps` that records what the defer touched and no-ops the
- * rest — enough to assert WHICH disposition a candidate got, and that the defer
- * is exactly a retry deadline: no dequeue, no dead-letter, no durable withhold.
- */
 function recordingDeps(): SessionDispositionDeps & {
   deadLettered: string[];
   dequeued: string[];
@@ -108,6 +83,7 @@ function recordingDeps(): SessionDispositionDeps & {
     dequeued,
     withheld,
     nextRetryAfterMs: new Map<string, number>(),
+    noteSentinelDeferred: () => undefined,
     clearFailureStateForId: () => undefined,
     markDeadLettered: (id: string) => {
       deadLettered.push(id);
@@ -151,7 +127,6 @@ test("ISS-8271: the disposition defers exactly the sentinel revisions (< 1), tou
     updatedAt,
     effectiveDataRevision()
   );
-  // A minimal/legacy shape with no revision at all is NOT a sentinel.
   const legacy = makeSyncedSession("legacy", updatedAt);
 
   const retained = deferSentinelRevisionCandidates(
@@ -196,9 +171,6 @@ test("ISS-8271: no outbound payload ever carries a sentinel dataRevision; the he
 
   const service = makeService(source, sentBatches);
   service.start();
-  // `settleSelfContinuedDrain` waits for caught-up, which a deferred candidate
-  // deliberately never reaches (it keeps its queue slot) — wait for the
-  // observable effect instead.
   await pumpUntil(
     () => sentIds(sentBatches).includes("healthy"),
     "the healthy sibling uploads"
@@ -224,9 +196,6 @@ test("ISS-8271: no outbound payload ever carries a sentinel dataRevision; the he
   );
   service.stop();
 
-  // The seal lands (import completes): only data_revision moves, no updated_at
-  // bump — the pending outbox row is the whole re-send signal. A restart (new
-  // service, fresh in-memory state) must pick it up and ship it.
   source.upsert(
     makeSessionWithRevision("mid-import", updatedAt, effectiveDataRevision())
   );

@@ -7,10 +7,6 @@ import { authorizeAgentSessionTeamScope } from "../route-helpers";
 import { agentSessionsService } from "../service";
 import { baseAgentSessionQuerySchema } from "../validators";
 
-// FEA-4155: no `monitoringEnabled` flag gate (see the sibling list route). The
-// Sessions surface is always-on now, so this analytics read must not 403 as the
-// winding-down `DESKTOP_AGENT_SESSION_SYNC` flag resolves false. Org/team RBAC
-// stays via `authorizeAgentSessionTeamScope`.
 export const GET = withAnyAuth<
   AgentSessionAnalytics,
   "/agent-sessions/analytics"
@@ -40,7 +36,6 @@ export const GET = withAnyAuth<
 
   const analytics = await agentSessionsService.getAnalytics({
     organizationId: user.organizationId,
-    // FEA-3534: enforce `viewerScope=self` for Me-scoped analytics reads.
     viewerId: user.id,
     filters: params,
   });

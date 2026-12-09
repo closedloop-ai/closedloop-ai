@@ -66,18 +66,6 @@ describe("listVerifiedObservedRepositoryNames", () => {
 
 describe("selectOrgIdsWithDueObservedRepositories", () => {
   it("asks for due rows from CONNECTED orgs in one bounded read, least-recently-attempted first", async () => {
-    // Two contracts in one assertion, and they have to hold together.
-    //
-    // The due-ness predicate is SHARED, not a copy: a second hand-written rule is
-    // how this selector starts handing the verifier orgs whose rows it will not
-    // pick up, spending a whole tick to learn nothing.
-    //
-    // The connection predicate lives in the SAME `where` as `take`. A
-    // disconnected org's rows are never handed to the verifier, so nothing ever
-    // advances their `lastVerificationAttemptAt` and they hold the head of the
-    // nulls-first ordering permanently — capping distinct orgs first and
-    // filtering afterwards let `limit` of them own the page and starve every
-    // connected org behind them, forever (#5551).
     const db = makeDb();
     wire(db);
 
@@ -128,9 +116,6 @@ describe("selectOrgIdsWithDueObservedRepositories", () => {
     const ids = await selectOrgIdsWithDueObservedRepositories(2, NOW);
 
     expect(ids).toEqual(["org-1", "org-2"]);
-    // No second query to cap against. The connection narrowing happens in the
-    // bounded read itself, so there is no longer a stage at which an org the
-    // verifier cannot serve could hold one of the `limit` slots.
     expect(db.organization.findMany).not.toHaveBeenCalled();
   });
 
@@ -170,8 +155,6 @@ describe("dueObservedRepositoryWhere", () => {
     const where = dueObservedRepositoryWhere(NOW);
     const deniedArm = where.OR as Record<string, unknown>[];
 
-    // `{ lte }` cannot match NULL in SQL, so the terminal denial is excluded by
-    // the comparison itself rather than by a second predicate that could drift.
     expect(deniedArm[1]?.nextVerificationAt).toEqual({ lte: NOW });
     expect(deniedArm[1]).not.toHaveProperty("OR");
   });

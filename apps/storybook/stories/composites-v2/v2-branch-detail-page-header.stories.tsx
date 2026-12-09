@@ -7,14 +7,6 @@ import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 import { BranchDetailPageHeader } from "./v2-artifact-detail-page-header";
 
-// The Branch Detail page's header row (PRD-751): the route header with the
-// Branches breadcrumb and the comments toggle at its end on the tabs the
-// comments rail sits beside (Artifact and Sessions). The finished page is
-// Surfaces/Artifacts/Branches/Branch Detail; the empty layout is
-// Patterns/Artifacts/Branches/Branch Detail.
-//
-// Controls are disabled: each story is one state of the row.
-
 const COMMENTS_TOGGLE_RE = /comments rail$/;
 
 function PageHeaderDemo({ withToggle }: { withToggle: boolean }) {
@@ -49,7 +41,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** On Artifact and Sessions: the comments toggle sits at the end of the row. */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -66,7 +57,6 @@ export const Default: Story = {
   },
 };
 
-/** On Details and Activity: no comments rail, so no toggle. */
 export const WithoutCommentsToggle: Story = {
   render: () => <PageHeaderDemo withToggle={false} />,
   play: async ({ canvasElement }) => {

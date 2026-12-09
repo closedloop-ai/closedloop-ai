@@ -2,36 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 
-// Axis the fade tracks. `showTopFade`/`showBottomFade` map to the start/end of
-// the axis: for "vertical" they are literally top/bottom; for "horizontal" they
-// are the left (start) and right (end) edges of a horizontally scrolling track.
 type ScrollFadeAxis = "vertical" | "horizontal";
 
 type ScrollFade = {
   ref: React.RefObject<HTMLDivElement | null>;
   showTopFade: boolean;
   showBottomFade: boolean;
-  /**
-   * Whether the element can actually scroll on this axis right now — content
-   * genuinely overflows AND the computed overflow allows scrolling. Distinct
-   * from `showTopFade || showBottomFade` (which is also false at rest before the
-   * first measurement), and stable while scrolling, so callers can hang
-   * scroll-only affordances — a tab stop, an end inset — on it without those
-   * flickering as the user scrolls to either end.
-   */
   isScrollable: boolean;
 };
 
-// Tolerance (px) so sub-pixel scroll offsets don't flicker the fades.
 const SCROLL_EPSILON = 1;
 
-/**
- * Tracks scroll position of a scrollable element on the given axis and reports
- * whether content is clipped before (showTopFade) or after (showBottomFade) the
- * viewport. For a "horizontal" axis those map to the left/right edges.
- * Recomputes on scroll, on element resize, and when children mount or unmount
- * (e.g. async-loaded nav sections, or a variable-width toggle row).
- */
 export function useScrollFade(axis: ScrollFadeAxis = "vertical"): ScrollFade {
   const ref = useRef<HTMLDivElement | null>(null);
   const [showTopFade, setShowTopFade] = useState(false);
@@ -54,9 +35,6 @@ export function useScrollFade(axis: ScrollFadeAxis = "vertical"): ScrollFade {
         ? element.clientWidth
         : element.clientHeight;
       const maxScroll = scrollSize - clientSize;
-      // When the container can't actually scroll (no overflow, or overflow
-      // clipped — e.g. the sidebar collapsed to icon mode sets overflow:hidden
-      // while scrollHeight still exceeds clientHeight), show neither fade.
       if (maxScroll <= SCROLL_EPSILON || !isScrollable(element, axis)) {
         setCanScroll(false);
         setShowTopFade(false);
@@ -68,11 +46,6 @@ export function useScrollFade(axis: ScrollFadeAxis = "vertical"): ScrollFade {
       setShowBottomFade(scrollStart < maxScroll - SCROLL_EPSILON);
     };
 
-    // ResizeObserver/MutationObserver exist in every browser and the Electron
-    // renderer, but a bare jsdom test environment may not polyfill them. Treat
-    // them as progressive enhancement: the scroll listener still keeps the
-    // fades accurate on user scroll, so a missing observer degrades gracefully
-    // instead of throwing during mount.
     const resizeObserver =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     if (resizeObserver) {
@@ -82,10 +55,6 @@ export function useScrollFade(axis: ScrollFadeAxis = "vertical"): ScrollFade {
       }
     }
 
-    // Re-observe children when sections mount/unmount so content-size changes
-    // keep the fades accurate. Removed children don't need an explicit
-    // unobserve — ResizeObserver drops references to GC'd elements on its own,
-    // so re-observing the current survivors is sufficient and leak-free.
     const mutationObserver =
       typeof MutationObserver === "undefined"
         ? null

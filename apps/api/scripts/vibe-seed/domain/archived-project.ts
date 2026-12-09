@@ -4,12 +4,6 @@ import { resolveHomeTeamId } from "../core/org-setup";
 import type { VibeSeedContext } from "../stage";
 import { SEED_ARCHIVED_PROJECT } from "./content";
 
-/**
- * ISS-12043: one archived project on the home team, so the team's archived
- * projects view has a row (the base seed archives nothing). Written through
- * `projectsService.create`, the POST /projects path, and skipped by name when
- * already present.
- */
 export async function seedArchivedProject(
   context: VibeSeedContext
 ): Promise<void> {
@@ -34,7 +28,6 @@ export async function seedArchivedProject(
       `creating the archived project failed: ${JSON.stringify(result.error)}`
     );
   }
-  // ISS-12135: archived long before the current work; the create path takes no time.
   await prisma.project.update({
     where: { id: result.value.id },
     data: {

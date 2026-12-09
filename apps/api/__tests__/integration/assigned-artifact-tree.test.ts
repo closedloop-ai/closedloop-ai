@@ -14,17 +14,6 @@ import {
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-/**
- * Real-database coverage for `GET /artifacts/assigned-tree` (FEA-1651).
- *
- * The unit suite (`app/artifacts/assigned-artifact-tree-service.test.ts`) proves
- * the service SHAPES its `where` clauses correctly against a mocked Prisma. It
- * cannot prove those clauses behave correctly against Postgres — an accidental
- * join or relation `include` could still surface a row a JS-object fake never
- * models. Since the parent-chain walk is precisely the path a cross-tenant row
- * could ride in on, org isolation gets asserted here against a real database
- * too, mirroring `project-tree.test.ts`.
- */
 describe.skipIf(!hasDatabase)(
   "Assigned Artifact Tree Service Integration",
   () => {
@@ -34,7 +23,7 @@ describe.skipIf(!hasDatabase)(
         const user = await createTestUser(orgId);
 
         const result =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             user.id,
             orgId,
             user.id
@@ -62,7 +51,7 @@ describe.skipIf(!hasDatabase)(
         await createProducesLink(orgId, middle.id, assigned.id);
 
         const result =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             user.id,
             orgId,
             user.id
@@ -103,13 +92,10 @@ describe.skipIf(!hasDatabase)(
           "Assigned Feature",
           user.id
         );
-        // The link row lives in the CALLER's organization while its source
-        // artifact does not — the exact shape that would leak a cross-tenant row
-        // if the ancestor hop were not org-scoped.
         await createProducesLink(orgId, foreignParent.id, assigned.id);
 
         const result =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             user.id,
             orgId,
             user.id
@@ -144,7 +130,7 @@ describe.skipIf(!hasDatabase)(
         );
 
         const result =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             user.id,
             orgId,
             user.id
@@ -182,7 +168,7 @@ describe.skipIf(!hasDatabase)(
         await createProducesLink(orgId, parent.id, assigned.id);
 
         const result =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             user.id,
             orgId,
             user.id
@@ -198,8 +184,6 @@ describe.skipIf(!hasDatabase)(
       });
     });
 
-    // ISS-12251 D-5: an assigned session stays off My Tasks, against the real
-    // predicate.
     it("keeps an assigned session out", async () => {
       await autoRollbackTransaction(async () => {
         const orgId = await createTestOrganization();
@@ -220,7 +204,7 @@ describe.skipIf(!hasDatabase)(
         );
 
         const result =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             user.id,
             orgId,
             user.id
@@ -232,9 +216,6 @@ describe.skipIf(!hasDatabase)(
       });
     });
 
-    // ISS-12463: branches are not tasks. The branch is reachable both ways an
-    // anchor query once admitted one — assigned to the user and written by
-    // them — and is still not an anchor.
     it("keeps a branch the user is assigned to and wrote out", async () => {
       await autoRollbackTransaction(async () => {
         const orgId = await createTestOrganization();
@@ -261,7 +242,7 @@ describe.skipIf(!hasDatabase)(
         });
 
         const result =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             user.id,
             orgId,
             user.id
@@ -293,8 +274,6 @@ function createArtifact(
         assigneeId,
         type,
         name,
-        // `Artifact.status` is a freeform column carrying several disjoint
-        // vocabularies (PRD-495); the assigned tree never reads it.
         status: "DRAFT",
       },
     })

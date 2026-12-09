@@ -1,10 +1,3 @@
-/**
- * Hazard suite for the delivery-feed parsers. Every case below is named for the
- * hazard in `fixtures/pensero-delivery-hazards.fixture.json` it pins, and the
- * strings follow the shape of a Pensero response; names, titles and scores
- * are invented.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   PenseroDeliveryItemType,
@@ -35,8 +28,6 @@ describe("parseInteractionUrl (H2: url is the intra-feed join key)", () => {
   });
 
   it("parses a ticketing path as a ticket, not a pull request", () => {
-    // H10: a ticket row carries real points and has no pull request. Folding
-    // its url into the pull-request kind would send it to the PR matcher.
     expect(parseInteractionUrl("/ticketing/ticket/2608131")).toEqual({
       kind: PenseroInteractionKind.Ticket,
       id: "2608131",
@@ -102,8 +93,6 @@ describe("parseReviewPullRequestRef", () => {
   });
 
   it("H17: does not read a Slack channel as a pull-request number", () => {
-    // `#team-ci-alerts` has no digits and, decisively, no `pull_request:`
-    // anchor in front of it.
     expect(
       parseReviewPullRequestRef(
         "ISS-5023: route the widget alerts to #team-ci-alerts"
@@ -118,8 +107,6 @@ describe("parseReviewPullRequestRef", () => {
   });
 
   it("H10: a messaging row's owner/repo#number reference is not a delivery on that PR", () => {
-    // The reference is real, but it is a Slack message ABOUT a pull request.
-    // Only the `pull_request: ` anchor marks delivery on one.
     expect(
       parseReviewPullRequestRef(
         "Slack Message related to: closedloop-ai/closedloop-ai#4159: PLN-1525 step 4: widget read signatures."
@@ -140,8 +127,6 @@ describe("parseReviewPullRequestRef", () => {
 
 describe("samePullRequestRef", () => {
   it("distinguishes the same number in different repositories", () => {
-    // H4 again, from the other side: 148 in example-infrastructure is not 148 in
-    // closedloop-ai, and treating them as one is how points cross repos.
     expect(
       samePullRequestRef(
         { owner: "closedloop-ai", repo: "closedloop-ai", number: 148 },
@@ -226,9 +211,6 @@ describe("isStorablePoints (the DECIMAL(12,4) domain)", () => {
   });
 
   it("rejects a fifth decimal place rather than letting it round to a false zero", () => {
-    // 0.00001 is a real, positive measurement that DECIMAL(12,4) would store as
-    // 0 — a fabricated measured zero, which is the one value this feature must
-    // never invent.
     expect(isMeasurablePoints(0.000_01)).toBe(true);
     expect(isStorablePoints(0.000_01)).toBe(false);
     expect(isStorablePoints(1.234_56)).toBe(false);

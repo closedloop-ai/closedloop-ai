@@ -113,8 +113,6 @@ export function GenericArtifactTableDemo({
   const [columnOrder, setColumnOrder] = useState(() =>
     artifactColumnDefinitions.map((definition) => definition.id)
   );
-  // OVERRIDES only, not the widths themselves: every column's own width comes
-  // from its declaration, and this holds just the ones a reader has dragged.
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [leadingColumnWidth, setLeadingColumnWidth] = useState(
     ARTIFACT_IDENTITY_COLUMN_WIDTH_PX
@@ -132,15 +130,10 @@ export function GenericArtifactTableDemo({
       ...customFields.map((field) => ({
         filterable: true,
         id: field.id,
-        // A field the reader invented at runtime: the registry cannot police
-        // what its cell holds, and this demo's field vocabulary is not the
-        // registry's kind set.
         kind: ColumnFieldKind.Custom,
         label: field.label,
         sortable: true,
         tooltip: `${field.type} field: ${field.label}`,
-        // The field's own declared width when it has one; a field a reader
-        // invented at runtime has none and takes the default.
         width: {
           default: field.defaultWidthPx ?? DEFAULT_CUSTOM_COLUMN_WIDTH_PX,
         },
@@ -148,23 +141,10 @@ export function GenericArtifactTableDemo({
     ],
     [customFields]
   );
-  // ISS-9095 contract items 1 and 2: one declaration set in, one layout out. The
-  // visible columns, the track string, the order and the widths all come from
-  // `resolveColumnLayout`, so a column and its track cannot come apart the way
-  // they could while this file derived each of the four beside the others.
-  //
-  // Memoized rather than built in the render body. `createColumnRegistry`
-  // validates and FREEZES the whole set and emits fresh `GridTableV2Column`
-  // objects, so constructing it per render hands `GridTableV2` a new column
-  // identity on every pass — and the grid's own cell-entry, collapsed-group and
-  // roving-focus state is keyed off those columns.
   const registry = useMemo(
     () => createColumnRegistry(columnDefinitions),
     [columnDefinitions]
   );
-  // Taken as a function of the order so a move can resolve the layout for the
-  // order it is actually moving against, rather than the one the last render
-  // closed over.
   const resolveLayoutForOrder = useCallback(
     (order: readonly string[]) =>
       resolveColumnLayout(
@@ -224,15 +204,6 @@ export function GenericArtifactTableDemo({
     }
   };
 
-  /**
-   * Pointer click AND keyboard navigation both land here, and both hand the
-   * decision to the shared `resolveGridRowSelection` contract, so a Shift-click
-   * and a `Shift+ArrowDown` cannot drift into two meanings (ISS-9461). `renderedRows`
-   * is the grid's own painted order; `visibleArtifacts` cannot stand in for it,
-   * because grouping reorders rows and the collapsed-group set is `GridTableV2`'s
-   * internal state, so slicing this file's list selects rows the user never
-   * traversed and, under a collapsed group, cannot see.
-   */
   const handleArtifactSelection = (
     artifact: ArtifactRow,
     event: GridSelectionModifiers,
@@ -247,25 +218,12 @@ export function GenericArtifactTableDemo({
       )
     );
 
-  /** `Space` on a focused row — the same toggle the Ctrl/Cmd chord resolves to. */
   const toggleArtifactSelection = (artifact: ArtifactRow) =>
     setSelection((current) => toggleGridRowSelection(current, artifact.id));
 
-  /**
-   * `Ctrl/Cmd+A`. The grid hands back the rows it RENDERED, so "visible" here is
-   * the filtered, sorted list minus anything inside a collapsed group — never
-   * the whole dataset, and never a row the user cannot see.
-   */
   const selectAllVisibleArtifacts = (rows: readonly ArtifactRow[]) =>
     setSelection(selectAllGridRows(rows.map((row) => row.id)));
 
-  /**
-   * Clearing UNMOUNTS the bar holding the button the user just pressed, and the
-   * browser drops focus on `<body>` when the focused node is removed — the same
-   * stranding the grid's own cell-entry guard exists to undo. Focus is handed
-   * back BEFORE the re-render that removes the bar, to the grid's roving tab
-   * stop: the one cell carrying `tabindex="0"`, which is where the user was.
-   */
   const clearSelection = () => {
     setSelection(EMPTY_GRID_ROW_SELECTION);
     surfaceRef.current
@@ -273,12 +231,6 @@ export function GenericArtifactTableDemo({
       ?.focus();
   };
 
-  /**
-   * The rail's partial-failure contract: narrow the selection to the rows a
-   * command did NOT change. `reconcileGridRowSelection` is the same rule the
-   * rendered-item callback below uses, so a retained selection and a filtered
-   * one settle identically instead of through two intersections.
-   */
   const retainSelection = (rowIds: readonly string[]) =>
     setSelection((current) => reconcileGridRowSelection(current, [...rowIds]));
 
@@ -296,9 +248,6 @@ export function GenericArtifactTableDemo({
     toast.success(`Owner updated to ${owner.name}`);
   };
 
-  // Moves are expressed against the RENDERED order and merged back through
-  // `toPersistedColumnOrder`, the same round trip the header's drag takes, so a
-  // move can never drop a column the layout is not currently painting.
   const moveColumn = (columnId: string, placement: ColumnMovePlacement) =>
     setColumnOrder((current) => {
       const previousLayout = resolveLayoutForOrder(current);
@@ -454,14 +403,6 @@ export function GenericArtifactTableDemo({
         open={addFieldOpen}
         referenceSources={GRID_TABLE_REFERENCE_SOURCES}
       />
-      {/* After the grid in DOM order, so every bulk action sits in the
-        sequential tab order and AC5's "reachable without a pointer" holds. It
-        is NOT one Tab away: a cell's CONTENT is supplied by this file's render
-        props and those controls are ordinarily tabbable, so Tab walks them
-        first — 30 presses from a first-row cell across three fixture rows.
-        Taking them out of the sequence is the roving-tabindex half of the
-        shared cell-entry model and belongs to `GridTableV2`, which owns the tab
-        order; a host cannot do it from out here. */}
       <ArtifactSelectionAnnouncer count={selectedIds.size} />
       {selectedIds.size > 0 ? (
         <ArtifactBulkActionBar
@@ -549,9 +490,4 @@ function canApplyGroupChange(
   return groupBy === "priority" && isPriorityValue(group.key);
 }
 
-/**
- * The grid's single roving tab stop. `GridTableV2` puts `tabindex="0"` on
- * exactly one `[data-grid-cell]` — the cell that last held focus — so this
- * resolves to where the keyboard user was without this file tracking it.
- */
 const ROVING_TAB_STOP_SELECTOR = '[data-grid-cell][tabindex="0"]';

@@ -19,15 +19,6 @@ import {
   seedOwner,
 } from "./zero-cost-audit.test-helpers";
 
-/**
- * ISS-10833 — the zero-cost audit leaves out a metered session that recorded no
- * token usage and ended on a recorded provider error, and keeps paging on every
- * other zero-cost metered session.
- *
- * The audit counts the whole table, so each case reads the count before and
- * after seeding inside one rolled-back transaction and asserts the delta.
- */
-
 const hasDatabase = !!keys().DATABASE_URL;
 
 const PRICED_COST_USD = 0.68;

@@ -1,7 +1,9 @@
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import {
   SessionSortDir,
   SessionSortKey,
 } from "@repo/app/agents/lib/session-sort-group";
+import { userScopedViewStateKey } from "@repo/app/shared/lib/org-scoped-view-state-key";
 import { render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -11,12 +13,11 @@ import {
 import SessionsPage from "../page";
 import { SessionsPageTestProviders } from "./sessions-page-test-providers";
 
-// The signed-out saved-view key `useSessionsViewState("sessions:web")` resolves
-// to (these page tests mount without an auth provider); redeclared because both
-// halves are module-local to their owning hooks.
-const SESSIONS_WEB_SAVED_VIEW_KEY = "sessions:saved-view:sessions:web";
+const SESSIONS_WEB_SAVED_VIEW_KEY = userScopedViewStateKey(
+  "sessions:saved-view:sessions:web",
+  "user_test"
+);
 
-/** Every distinct list scope the page opened its list read for. */
 function enabledListScopes(): string[] {
   const scopes = new Set<string>();
   for (const [filters, options] of useAgentSessionsMock.mock.calls) {
@@ -27,10 +28,6 @@ function enabledListScopes(): string[] {
   return [...scopes];
 }
 
-/**
- * ISS-12286 done-when: a restored saved view issues exactly one list read on
- * mount, under the restored scope, never a default-view read first.
- */
 describe("sessions page restored view (ISS-12286)", () => {
   beforeEach(() => {
     resetSessionsPageTestState("organization");
@@ -57,6 +54,27 @@ describe("sessions page restored view (ISS-12286)", () => {
     expect(JSON.parse(scope ?? "{}")).toMatchObject({
       sortBy: SessionSortKey.Cost,
       sortDir: SessionSortDir.Asc,
+    });
+  });
+
+  it("opens the list read under the remembered filters and owner scope on a bare URL", async () => {
+    localStorage.setItem(
+      SESSIONS_WEB_SAVED_VIEW_KEY,
+      JSON.stringify({
+        sortDir: SessionSortDir.Desc,
+        sortKey: null,
+        facetFilters: { statuses: [SESSION_STATUS.ERROR] },
+        selectedUserId: "user-ada",
+      })
+    );
+
+    render(<SessionsPage />, { wrapper: SessionsPageTestProviders });
+
+    await waitFor(() => expect(enabledListScopes()).toHaveLength(1));
+    const [scope] = enabledListScopes();
+    expect(JSON.parse(scope ?? "{}")).toMatchObject({
+      statuses: [SESSION_STATUS.ERROR],
+      userId: "user-ada",
     });
   });
 });

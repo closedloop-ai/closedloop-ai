@@ -29,7 +29,6 @@ describe("matchesFilter", () => {
   });
 
   test("cross-field boundary false-positive: query spanning two fields returns false", () => {
-    // "endfoo" ends title, "barstart" starts snippet — query "foo bar" must NOT match
     const artifact = createMockDocument({
       title: "endfoo",
     });

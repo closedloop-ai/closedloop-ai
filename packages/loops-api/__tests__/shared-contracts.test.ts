@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { PrCommentAuthorKind } from "../src/branch-view";
 import { Priority } from "../src/common";
 import {
-  DesktopSecurityStatus,
-  PluginUpdateOutcome,
-} from "../src/compute-target";
-import {
   artifactRepositorySnapshotSchema,
   DocumentStatus,
   DocumentType,
@@ -27,16 +23,12 @@ describe("shared contract exports", () => {
   });
 
   it("exposes the full Feature status vocabulary incl. TRIAGE (PRD-495)", () => {
-    // TRIAGE is a normal, human-selectable status; it is only excluded as the
-    // human-create *default* (handled in the create paths), not as an option.
     expect(ISSUE_STATUS_OPTIONS).toContain(IssueStatus.Triage);
     expect(ISSUE_STATUS_OPTIONS).toContain(IssueStatus.Backlog);
   });
 
-  it("exposes compute-target and comment enums used by design-system", () => {
+  it("exposes priority and comment enums used by design-system", () => {
     expect(Priority.High).toBe("HIGH");
-    expect(PluginUpdateOutcome.Success).toBe("success");
-    expect(DesktopSecurityStatus.Protected).toBe("protected");
     expect(PrCommentAuthorKind.Bot).toBe("bot");
   });
 
@@ -57,15 +49,6 @@ describe("shared contract exports", () => {
     );
   });
 
-  // ISS-8164. Spelled as literals, not as SnapshotSource members: a fixture
-  // built from the const it polices still passes when a member is renamed or
-  // dropped, which is exactly the drift these rows exist to catch.
-  //
-  // The columns differ on `parent_artifact` and `legacy` on purpose. Both read
-  // unobserved but neither is correctable: an inherited snapshot may be a human
-  // selection copied from the parent, and a legacy row is the backfill of this
-  // artifact's own caller-supplied `target_repo`/`target_branch` — pinned
-  // branches and all. `project_defaults` is the only guess nobody chose.
   it.each([
     ["project_defaults", false, true],
     ["parent_artifact", false, false],
@@ -117,9 +100,6 @@ describe("shared contract exports", () => {
   });
 
   it("degrades an unrecognized error code to the generic failure, never a throw", () => {
-    // Cross-repo skew: a desktop build newer than this client can emit a code
-    // this build has never heard of, so resolution must fall back rather than
-    // crash.
     const result = resolveFriendlyError({
       code: "SOME_FUTURE_DESKTOP_CODE",
       message: "produced no widget.json",

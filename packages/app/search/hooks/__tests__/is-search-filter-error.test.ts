@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../../../shared/api/api-error";
 import { isSearchFilterError } from "../use-search";
 
-// The search route 400s only for a malformed query/filter (`badRequestResponse`
-// in apps/api/app/search/route.ts). Every other 4xx is auth/not-found/rate-limit
-// and must NOT be surfaced verbatim as the inline filter banner, or a 401/403
-// would leak an auth message into the results area and mask the generic failure.
 describe("isSearchFilterError", () => {
   it("classifies a 400 as a filter error (message is safe to show inline)", () => {
     const error = new ApiError("Unknown priority value: huge", 400);

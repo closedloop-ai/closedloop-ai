@@ -1,9 +1,3 @@
-/**
- * ISS-12663: the TableAddFieldDialog wire adapter every list that offers Add
- * field submits through (the draft → create-input mapping, reference sources and
- * existing-field options). Moved here from the Sessions list, which built it
- * first, so the shared controls do not depend on one of their consumers.
- */
 import type {
   CreateCustomFieldInput,
   CustomFieldWithOptions,

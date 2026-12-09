@@ -2,7 +2,6 @@ import type { BranchPhaseAttributionResult } from "@repo/api/src/types/branch-ph
 import { usdToMicroCents } from "./activity-attribution";
 import type { BranchMetricCostContribution } from "./branch-list-metrics";
 
-/** Normalize phase-attribution event evidence for the shared metric kernel. */
 export function branchMetricCostContributions(
   phaseByBranch: ReadonlyMap<string, BranchPhaseAttributionResult>
 ): BranchMetricCostContribution[] {
@@ -20,7 +19,6 @@ export function branchMetricCostContributions(
   );
 }
 
-/** Prove identified event cost exactly reconciles with allocated phase cost. */
 export function hasCompleteBranchMetricEventCost(
   attribution: BranchPhaseAttributionResult
 ): boolean {

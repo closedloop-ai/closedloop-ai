@@ -1,3 +1,4 @@
+import { isIssueLifecycleSubtype } from "@closedloop-ai/loops-api/document";
 import { UNKNOWN_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
 import {
   type ArtifactStatusCapability,
@@ -7,19 +8,20 @@ import type {
   ArtifactStatus,
   DocumentType,
 } from "@repo/api/src/types/document";
-import { statusOptionsForSubtype } from "@repo/api/src/types/document";
+import {
+  IssueStatus,
+  statusOptionsForSubtype,
+} from "@repo/api/src/types/document";
 import type {
   DocumentStatusMutationCapability,
   DocumentStatusMutationOperation,
 } from "@repo/api/src/types/document-status-mutation";
 import { documentStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
+import {
+  type DocumentRowData,
+  documentRowStatusEvidence,
+} from "./artifact-row-adapter";
 
-/**
- * Resolves a Document/Issue row's editor capability without inferring authority
- * from handler presence. Explicit permission denial and unrecognized current
- * evidence always refuse; capability-omitting list/tree rows retain the
- * existing same-vocabulary fallback while the write route re-authorizes.
- */
 export function documentArtifactStatusCapability({
   documentType,
   operation,
@@ -49,4 +51,23 @@ export function documentArtifactStatusCapability({
   const allowedTargets =
     statusMutation?.allowedStatuses ?? statusOptionsForSubtype(documentType);
   return { editable: true, allowedTargets: allowedTargets as ArtifactStatus[] };
+}
+
+/** ISS-14491: completion follows the Issue lifecycle and the current write capability. */
+export function canMarkIssueComplete(
+  row: DocumentRowData,
+  operation: DocumentStatusMutationOperation
+): boolean {
+  if (!isIssueLifecycleSubtype(row.type) || row.status === IssueStatus.Done) {
+    return false;
+  }
+  const capability = documentArtifactStatusCapability({
+    documentType: row.type,
+    operation,
+    rawStatus: documentRowStatusEvidence(row),
+    statusMutation: row.statusMutation,
+  });
+  return (
+    capability.editable && capability.allowedTargets.includes(IssueStatus.Done)
+  );
 }

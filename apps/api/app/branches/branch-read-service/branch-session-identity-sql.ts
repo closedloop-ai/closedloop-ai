@@ -11,33 +11,6 @@ import {
 import { Prisma } from "@repo/database";
 import { branchListTextCollationSql } from "../branch-list-sql/branch-list-filter-sql";
 
-/**
- * The Postgres half of `resolveBranchIdentities`
- * (`branch-read-service/identity-attribution.ts`), so the Branches list can
- * compute its Collaborator facet in SQL instead of folding the whole corpus in
- * JavaScript. The branch Owner is the branch's assignee (ISS-12463) and is not
- * read here; the observed-push rung below also opens the chain the assignee is
- * seeded from (`branch-owner-seed/branch-owner-seed-sql.ts`).
- *
- * Both fragments are LATERAL join bodies for a query whose FROM already binds
- * `a` (the BRANCH `artifacts` row) and `b` (its `branch_detail` row); every
- * predicate is correlated on `a.id` / `a.organization_id` / `b.first_pushed_at`.
- */
-
-/**
- * The observed-push rung: `observed_owner_key text`, `observed_owner_label
- * text`, `observed_owner_availability text`.
- *
- * `earliest_count = count(*)` and `resolved_count = count(<person key>)` are
- * spelled inline rather than aliased because a SELECT list cannot reference its
- * own output names, and pushing them one level down would move the correlated
- * `a`/`b` references with them.
- *
- * ISS-11737: `b.first_pushed_at` is a TIEBREAK input, not a precondition. The
- * rung used to return NULL whenever it was unset, which is the defect
- * `projectOwner` was fixed for — a branch whose push evidence never reached the
- * column named nobody while branch detail named the person.
- */
 export function branchOwnerIdentityLateralSql(): Prisma.Sql {
   return Prisma.sql`
     LEFT JOIN LATERAL (
@@ -50,12 +23,10 @@ export function branchOwnerIdentityLateralSql(): Prisma.Sql {
   `;
 }
 
-/** `stablePersonKey` (`branch-identity.ts:131`) — every person here has a `userId`. */
 export function closedloopPersonKeySql(userIdColumn: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(${BranchPersonProvider.ClosedLoop}::text || ':' || ${userIdColumn}::text)`;
 }
 
-/** `displayUserName` (`apps/api/lib/user-display-name.ts`) over a `users` join, `u` by default. */
 export function displayUserNameSql(
   user: Prisma.Sql = Prisma.sql`u`
 ): Prisma.Sql {
@@ -68,7 +39,6 @@ function branchPushMethodSql(): Prisma.Sql {
   ])})`;
 }
 
-/** Shared Branch evidence join; callers bind the Branch artifact as `a`. */
 export function sessionEvidenceLinkJoinSql(): Prisma.Sql {
   return Prisma.sql`
     FROM artifact_links al
@@ -79,7 +49,6 @@ export function sessionEvidenceLinkJoinSql(): Prisma.Sql {
   `;
 }
 
-/** Same org, artifact kinds and supported link metadata for Owner and linked comments. */
 export function sessionEvidenceLinkPredicateSql(): Prisma.Sql {
   return Prisma.sql`(
     al.organization_id = a.organization_id
@@ -100,30 +69,6 @@ export function sessionEvidenceLinkPredicateSql(): Prisma.Sql {
   )`;
 }
 
-/**
- * `authoritativeOwnerLinks` — a SOLE dated push link is authoritative whatever
- * it observed, so the earliest-instant equality applies only once a second one
- * exists. ISS-11737: with no `first_pushed_at` stamp the pin is the links' own
- * earliest observed instant, matching `earliestObservedPush`.
- */
-function authoritativeOwnerLinkSql(): Prisma.Sql {
-  return Prisma.sql`(
-    ${datedPushLinkCountSql()} <= 1
-    OR al.branch_participation_observed_at = COALESCE(
-      b.first_pushed_at,
-      ${earliestObservedPushSql()}
-    )
-  )`;
-}
-
-/**
- * `ownerPersonForLink` (identity-attribution.ts:734) resolves to nobody unless one of the two rows exists.
- *
- * The person behind a push is the pushing session's creator,
- * `session_artifact.created_by_id`, never its assignee: reassigning the session
- * must not move the Branch Owner (ISS-12251, operator ruling 2026-10-13). The
- * JS twin reads the same column through `readPushSessionCreators`.
- */
 function ownerPersonKeySql(): Prisma.Sql {
   return Prisma.sql`(
     CASE
@@ -137,36 +82,35 @@ function ownerPersonLabelSql(): Prisma.Sql {
   return Prisma.sql`COALESCE(${displayUserNameSql()}, gc.login)`;
 }
 
-/**
- * `projectOwner`'s availability, arm for arm: a branch with no push evidence on
- * either input has a COMPLETE corpus that names nobody, and every other branch
- * is complete only once every authoritative link resolved AND the earliest push
- * is identifiable at all.
- */
-function ownerAvailabilitySql(): Prisma.Sql {
-  return Prisma.sql`(
-    CASE
-      WHEN b.first_pushed_at IS NULL AND ${branchPushLinkCountSql()} = 0
-        THEN ${BranchIdentityAvailability.Complete}::text
-      WHEN count(${ownerPersonKeySql()}) > 0
-        AND count(${ownerPersonKeySql()}) = count(*)
-        AND ${earliestPushIdentifiedSql()}
-        THEN ${BranchIdentityAvailability.Complete}::text
-      ELSE ${BranchIdentityAvailability.Incomplete}::text
-    END
-  )`;
-}
-
-/**
- * Rung 1 of the Owner chain: the pushing session's creator at the earliest
- * OBSERVED push. Aggregate with no GROUP BY, so it yields exactly one row per
- * branch even when the branch has no push evidence at all — which is what lets
- * the seed's inferred rungs hang off it as a LEFT JOIN rather than a second
- * UNION arm.
- */
 export function observedPushOwnerSql(): Prisma.Sql {
   return Prisma.sql`
+    WITH push_owner_links AS MATERIALIZED (
+      SELECT session_artifact.created_by_id, al.branch_participation_observed_at
+      ${branchKeyedSessionEvidenceLinkJoinSql()}
+      WHERE ${sessionEvidenceLinkPredicateSql()}
+        AND ${branchPushMethodSql()}
+    ),
+    push_owner_stats AS (
+      SELECT count(*) AS total_count,
+        count(branch_participation_observed_at) AS dated_count,
+        min(branch_participation_observed_at) AS earliest_at
+      FROM push_owner_links
+    )
     SELECT
+      owner.owner_key,
+      owner.owner_label,
+      CASE
+        WHEN b.first_pushed_at IS NULL AND stats.total_count = 0
+          THEN ${BranchIdentityAvailability.Complete}::text
+        WHEN owner.resolved_count > 0
+          AND owner.resolved_count = owner.earliest_count
+          AND (b.first_pushed_at IS NOT NULL OR stats.total_count = stats.dated_count)
+          THEN ${BranchIdentityAvailability.Complete}::text
+        ELSE ${BranchIdentityAvailability.Incomplete}::text
+      END AS owner_availability
+    FROM push_owner_stats stats
+    CROSS JOIN LATERAL (
+      SELECT
       (
         array_agg(${ownerPersonKeySql()} ORDER BY ${ownerPersonKeySql()} ${branchListTextCollationSql()})
           FILTER (WHERE ${ownerPersonKeySql()} IS NOT NULL)
@@ -175,75 +119,26 @@ export function observedPushOwnerSql(): Prisma.Sql {
         array_agg(${ownerPersonLabelSql()} ORDER BY ${ownerPersonKeySql()} ${branchListTextCollationSql()})
           FILTER (WHERE ${ownerPersonKeySql()} IS NOT NULL)
       )[1] AS owner_label,
-      ${ownerAvailabilitySql()} AS owner_availability
-    ${branchKeyedSessionEvidenceLinkJoinSql()}
+      count(${ownerPersonKeySql()}) AS resolved_count,
+      count(*) AS earliest_count
+    FROM push_owner_links session_artifact
     LEFT JOIN github_user_connections gc
       ON gc.organization_id = a.organization_id
       AND gc.user_id = session_artifact.created_by_id
     LEFT JOIN users u
       ON u.organization_id = a.organization_id
       AND u.id = session_artifact.created_by_id
-    WHERE ${sessionEvidenceLinkPredicateSql()}
-      AND ${branchPushMethodSql()}
-      AND al.branch_participation_observed_at IS NOT NULL
-      AND ${authoritativeOwnerLinkSql()}
+    WHERE session_artifact.branch_participation_observed_at IS NOT NULL
+      AND (
+        stats.dated_count <= 1
+        OR session_artifact.branch_participation_observed_at = COALESCE(
+          b.first_pushed_at, stats.earliest_at
+        )
+      )
+    ) owner
   `;
 }
 
-/**
- * `earliestPushIdentified` (identity-attribution.ts) — an UNDATED push link is
- * dropped before the earliest-push decision, so with no `first_pushed_at` to pin
- * against, a branch carrying both a dated and an undated push cannot prove the
- * dated one was first.
- */
-function earliestPushIdentifiedSql(): Prisma.Sql {
-  return Prisma.sql`(
-    b.first_pushed_at IS NOT NULL
-    OR ${branchPushLinkCountSql()} = ${datedPushLinkCountSql()}
-  )`;
-}
-
-/** `branchPushLinks` — every push-method evidence link, dated or not. */
-function branchPushLinkCountSql(): Prisma.Sql {
-  return Prisma.sql`(
-    SELECT count(*)
-    ${branchKeyedSessionEvidenceLinkJoinSql()}
-    WHERE ${sessionEvidenceLinkPredicateSql()}
-      AND ${branchPushMethodSql()}
-  )`;
-}
-
-/** `pushLinks` — the push-method evidence links that carry their instant. */
-function datedPushLinkCountSql(): Prisma.Sql {
-  return Prisma.sql`(
-    SELECT count(*)
-    ${branchKeyedSessionEvidenceLinkJoinSql()}
-    WHERE ${sessionEvidenceLinkPredicateSql()}
-      AND ${branchPushMethodSql()}
-      AND al.branch_participation_observed_at IS NOT NULL
-  )`;
-}
-
-/** `earliestObservedPush` — the pin when `first_pushed_at` was never stamped. */
-function earliestObservedPushSql(): Prisma.Sql {
-  return Prisma.sql`(
-    SELECT min(al.branch_participation_observed_at)
-    ${branchKeyedSessionEvidenceLinkJoinSql()}
-    WHERE ${sessionEvidenceLinkPredicateSql()}
-      AND ${branchPushMethodSql()}
-      AND al.branch_participation_observed_at IS NOT NULL
-  )`;
-}
-
-/**
- * `sessionEvidenceLinkJoinSql` for the observed-push rung, which runs once per
- * branch: each linked session is reached from the branch's own links by its
- * primary key. The `OFFSET 0` fence keeps the planner from driving the join
- * from the organization's SESSION artifacts instead, which stale statistics
- * that put a large organization at one row made it do once per branch, scanning
- * every session the organization has (ISS-12463 C6). The organization and type
- * checks in `sessionEvidenceLinkPredicateSql` still apply, on top.
- */
 function branchKeyedSessionEvidenceLinkJoinSql(): Prisma.Sql {
   return Prisma.sql`
     FROM artifact_links al

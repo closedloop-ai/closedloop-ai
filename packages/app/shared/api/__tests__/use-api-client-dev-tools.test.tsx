@@ -3,6 +3,7 @@ import {
   FEATURE_FLAG_OVERRIDES_STORAGE_KEY,
   FEATURE_FLAGS_CHECKED_HEADER,
 } from "@repo/api/src/types/feature-flag-overrides";
+import { WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_FLAG_KEY } from "@repo/api/src/types/web-guided-onboarding-required-phases-flag";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +25,7 @@ const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
 
 const GRANT_FLAG = "session-trace-tab";
-const RESTRICTION_FLAG = "compute-target-signing";
+const RESTRICTION_FLAG = WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_FLAG_KEY;
 
 afterEach(() => {
   fetchMock.mockReset();
@@ -70,11 +71,6 @@ function sentHeaders(): Headers {
   return new Headers((init as RequestInit).headers);
 }
 
-/**
- * ISS-12048. The browser half of the server-side overrides: the shared API
- * client sends the stored overrides only while Dev Mode is on, never a
- * restriction key, and records the flags the API says it checked.
- */
 describe("useApiClient under Dev Mode", () => {
   it("sends the stored overrides, minus restriction keys, and records the checked flags", async () => {
     localStorage.setItem(

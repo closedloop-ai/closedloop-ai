@@ -3,7 +3,8 @@
  * @description Desktop-main (ESM) shared foundation for the vendor billing
  * "admin" clients used by nightly cost reconciliation (FEA-1435/1436). It holds
  * the normalized billed-entry shape, an injectable fetch surface, the
- * network-allowlist guard, and a small JSON request helper. The vendor-specific
+ * network-allowlist guard, a small JSON request helper, and the cursor page
+ * walk every client paginates through. The vendor-specific
  * URL building and response parsing live in anthropic-admin-client.ts /
  * openai-admin-client.ts.
  *
@@ -29,26 +30,18 @@ import {
   usdToMicroCents,
 } from "./cost-math.js";
 
-/** A single vendor-billed line, normalized to the reconciliation grain. */
 export type VendorBilledEntry = {
-  /** UTC calendar day, ISO `YYYY-MM-DD`, derived from the time bucket start. */
   day: string;
-  /** Vendor-reported model id, or null when the vendor does not break out per model. */
+
   model: string | null;
-  /** Billed amount for this entry, in integer micro-cents (see cost-math.ts). */
+
   amountMicroCents: number;
-  /** Vendor cost descriptor for diagnostics (Anthropic cost_type / OpenAI line_item). */
+
   label: string | null;
 };
 
-/** One parsed page of a paginated billing response. */
-export type ParsedBillingPage = {
-  entries: VendorBilledEntry[];
-  hasMore: boolean;
-  nextPage: string | null;
-};
+export type ParsedBillingPage = AdminPage<VendorBilledEntry>;
 
-/** Minimal Response surface the clients depend on (a structural subset of fetch's Response). */
 export type AdminFetchResponse = {
   readonly ok: boolean;
   readonly status: number;
@@ -56,26 +49,18 @@ export type AdminFetchResponse = {
   text(): Promise<string>;
 };
 
-/** Injectable fetch so tests can mock the network without touching it. */
 export type AdminFetchLike = (
   url: string,
-  init: { method: "GET"; headers: Record<string, string> }
+  init: { method: "GET"; headers: Record<string, string>; signal?: AbortSignal }
 ) => Promise<AdminFetchResponse>;
 
-/** Default fetch implementation (Electron main / Node global fetch). */
 export const DEFAULT_ADMIN_FETCH: AdminFetchLike = async (url, init) => {
   return fetch(url, init);
 };
 
-/** Hosts the admin clients are permitted to contact. */
 export const ANTHROPIC_API_HOST = "api.anthropic.com";
 export const OPENAI_API_HOST = "api.openai.com";
 
-/**
- * Throw unless `url` is https and its host exactly matches `allowedHost`. This
- * is the network allowlist: it guarantees the Admin key can only ever leave the
- * machine toward the intended vendor host.
- */
 export function assertAllowedAdminHost(url: string, allowedHost: string): void {
   const parsed = requireHttps(url, "Admin API URL");
   if (parsed.host !== allowedHost) {
@@ -85,46 +70,21 @@ export function assertAllowedAdminHost(url: string, allowedHost: string): void {
   }
 }
 
-/**
- * Redact anything that looks like an API key from a string before it is placed
- * in a thrown error or a log line. We send the Admin key only in request headers,
- * but a vendor's error *response* is outside our control and can echo a copy of
- * the key it received — e.g. OpenAI's 401 body: "Incorrect API key provided:
- * sk-admin-…". The token class matches the characters a real key is made of
- * (alphanumerics, `-`, `_`) plus `*` to also catch the asterisk-masked forms
- * vendors print; it deliberately excludes `.` so a trailing sentence period is
- * left intact. The full (unmasked) key is the only true secret and is always a
- * contiguous run of these characters, so it is always fully scrubbed. Over-
- * redaction is the intended posture: a secret leak is far worse than a slightly
- * noisier diagnostic.
- */
 export function redactKeyLikeTokens(text: string): string {
   return text.replace(/sk-[A-Za-z0-9*_-]{4,}/g, "sk-[redacted]");
 }
 
-/**
- * GET `url` with `headers`, returning the parsed JSON body. Throws on a non-2xx
- * with the status and a truncated, key-scrubbed copy of the vendor's error body.
- * The Admin key is only ever in the request headers; redactKeyLikeTokens scrubs
- * any key-shaped token the vendor may echo back, so the key never lands in the
- * thrown error.
- */
 export async function requestAdminJson(
   url: string,
   headers: Record<string, string>,
   fetchImpl: AdminFetchLike,
-  vendorLabel: string
+  vendorLabel: string,
+  signal?: AbortSignal
 ): Promise<unknown> {
   let response: AdminFetchResponse;
   try {
-    response = await fetchImpl(url, { method: "GET", headers });
+    response = await fetchImpl(url, { method: "GET", headers, signal });
   } catch (err) {
-    // The fetch call can throw BEFORE any response — most notably for an
-    // invalid header value, whose message echoes the raw header (the Admin key).
-    // Scrub any key-shaped token before the message can reach a thrown error,
-    // an IPC reply, or the log file. (setKey already rejects non-header-safe
-    // keys; this is defense in depth for a key stored before that guard, and
-    // for any other transport error that might surface key-shaped text.)
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(
       `${vendorLabel} admin API request failed: ${redactKeyLikeTokens(message)}`
@@ -134,8 +94,7 @@ export async function requestAdminJson(
     let bodyHint = "";
     try {
       const body = await response.text();
-      // Redact before truncating so a key straddling the 200-char cut can't
-      // survive in a half-scrubbed form.
+
       bodyHint = body ? `: ${redactKeyLikeTokens(body).slice(0, 200)}` : "";
     } catch {
       bodyHint = "";
@@ -144,17 +103,23 @@ export async function requestAdminJson(
       `${vendorLabel} admin API HTTP ${response.status}${bodyHint}`
     );
   }
-  return response.json();
+  // The walk's abort signal also covers the body read.
+  try {
+    return await response.json();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `${vendorLabel} admin API request failed: ${redactKeyLikeTokens(message)}`
+    );
+  }
 }
 
-/** Narrow an unknown to a plain object, else null. */
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)
     : null;
 }
 
-/** UTC `YYYY-MM-DD` from an RFC 3339 timestamp string; throws if unparseable. */
 export function utcDayFromRfc3339(value: unknown, vendorLabel: string): string {
   if (typeof value !== "string") {
     throw new Error(`${vendorLabel} billing: time bucket start is missing`);
@@ -166,7 +131,6 @@ export function utcDayFromRfc3339(value: unknown, vendorLabel: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** UTC `YYYY-MM-DD` from a Unix-seconds timestamp; throws if non-finite. */
 export function utcDayFromUnixSeconds(
   value: unknown,
   vendorLabel: string
@@ -177,6 +141,83 @@ export function utcDayFromUnixSeconds(
   return new Date(value * 1000).toISOString().slice(0, 10);
 }
 
-// Re-export the unit converters the vendor parsers use, so the clients import
-// money math from one place.
+/**
+ * How long one fetch may keep paging before it fails. PRD-850 rules out page-count
+ * ceilings and leaves time bounds out of its scope; Cosimo Corrigan chose 10 minutes
+ * on 2026-12-04 (ISS-14594).
+ */
+export const ADMIN_PAGE_WALK_DEADLINE_MS = 10 * 60 * 1000;
+
+/** One page of a cursor-paginated admin report, parsed by its vendor client. */
+export type AdminPage<T> = {
+  items: T[];
+  hasMore: boolean;
+  nextPage: string | null;
+};
+
+/** How a walk names itself in its errors. */
+export type AdminPageWalkLabels = {
+  subject: string;
+  partialResult: string;
+};
+
+/** The epoch-ms moment a fetch starting now must finish by. */
+export function adminPageWalkDeadline(): number {
+  return Date.now() + ADMIN_PAGE_WALK_DEADLINE_MS;
+}
+
+/**
+ * Follow a vendor's page cursor until it reports no more pages. Every way the
+ * walk can stop early throws instead of returning the pages fetched so far,
+ * because callers would read a partial result as the whole of the spend. A
+ * caller making several walks for one request passes one shared `deadline`.
+ */
+export async function walkAdminPages<T>(
+  labels: AdminPageWalkLabels,
+  fetchPage: (
+    cursor: string | undefined,
+    signal: AbortSignal
+  ) => Promise<AdminPage<T>>,
+  deadline: number = adminPageWalkDeadline()
+): Promise<T[]> {
+  const items: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (;;) {
+    // The abort signal only ends a request in flight; this check keeps a walk
+    // from sending one once the deadline has passed.
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error(
+        `${labels.subject} was still paging ${ADMIN_PAGE_WALK_DEADLINE_MS / 60_000} minutes after the request started; aborting to avoid ${labels.partialResult}`
+      );
+    }
+    const page = await fetchPage(cursor, AbortSignal.timeout(remainingMs));
+    items.push(...page.items);
+    if (!page.hasMore) {
+      return items;
+    }
+    cursor = nextWalkCursor(page.nextPage, seenCursors, labels);
+  }
+}
+
+function nextWalkCursor(
+  nextPage: string | null,
+  seenCursors: Set<string>,
+  { subject, partialResult }: AdminPageWalkLabels
+): string {
+  if (!nextPage) {
+    throw new Error(
+      `${subject} claimed more pages (has_more) but returned no page cursor; aborting to avoid ${partialResult}`
+    );
+  }
+  if (seenCursors.has(nextPage)) {
+    throw new Error(
+      `${subject} returned a page cursor it already sent; aborting to avoid an endless page loop`
+    );
+  }
+  seenCursors.add(nextPage);
+  return nextPage;
+}
+
 export { centsToMicroCents, parseDecimalCentsToMicroCents, usdToMicroCents };

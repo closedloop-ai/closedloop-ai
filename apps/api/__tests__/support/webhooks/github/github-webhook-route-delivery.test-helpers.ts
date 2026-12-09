@@ -1,15 +1,3 @@
-/**
- * Delivers a payload through the production `/webhooks/github` route: a real
- * signed request, read by the real `validateRequest` and verified by the real
- * `verifyWebhookSignature`. The route takes the raw body, so this is how a test
- * sends a payload the handler's Octokit type forbids (an action GitHub sends
- * that the handler does not handle, a field GitHub leaves null or out) without
- * casting it into that type.
- *
- * The calling suite mocks `next/headers` with the `headers` mock it passes in,
- * since there is no Next request scope under Vitest.
- */
-
 import { createHmac } from "node:crypto";
 import type { Mock } from "vitest";
 import { POST } from "@/app/webhooks/github/route";
@@ -56,7 +44,6 @@ export async function deliverGitHubWebhook(
 
 const ROUTE_URL = "https://api.closedloop.test/webhooks/github";
 const WEBHOOK_SECRET = "github-webhook-route-delivery-secret";
-/** The three keys `isGitHubConfigured` requires before the route reads a body. */
 const GITHUB_APP_ENV = {
   GITHUB_APP_ID: "123",
   GITHUB_APP_PRIVATE_KEY: "test-private-key",

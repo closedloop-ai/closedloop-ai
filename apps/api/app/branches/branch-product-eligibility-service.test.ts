@@ -7,7 +7,7 @@ vi.mock("@repo/database", async () => {
   return createDatabaseMockModule();
 });
 
-vi.mock("./cloud-branch-eligibility", async () => {
+vi.mock("./branch-stored-gate-sql", async () => {
   const { Prisma } = await import("@repo/database");
   return { cloudBranchProductEligibilitySql: () => Prisma.sql`TRUE` };
 });

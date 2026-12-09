@@ -4,35 +4,22 @@ import type {
   TurnItem,
 } from "@repo/api/src/types/agent-session";
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
-import { render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRACE_FLASH_CLASS } from "../../../lib/trace-scroll-target";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
+import { AgentSessionShellView } from "../agent-session-shell-view";
 import {
   makeDbPromptRow,
   makeDbSayRow,
 } from "./session-timeline-scroll-harness";
 
-/**
- * ISS-12276 (PRD-792): Session detail windows its trace, as Branch detail does,
- * so a long session no longer builds every turn into the DOM. Operator ruling
- * (Marisol Ashgrove, 2026-10-08): web find-in-page then only finds turns near the
- * viewport. A deep link to a turn outside the mounted window must still reach
- * and mark it.
- */
-
 const SESSION_ID = "session-virtualized-trace";
 const TURN_COUNT = 2000;
 const TARGET_ROW = 1500;
 const START_MS = Date.parse("2026-07-09T11:00:00.000Z");
-/** Well under the 2,000 turns; the window is the viewport plus overscan. */
 const MAX_MOUNTED_ANCHORS = 100;
 
-/**
- * Alternate prompts and replies so every turn renders as its own group (two
- * consecutive turns on one side would coalesce into one anchor).
- */
 function turnItems(): TurnItem[] {
   return Array.from({ length: TURN_COUNT }, (_, row) => {
     const t = new Date(START_MS + row * 1000).toISOString();
@@ -58,15 +45,11 @@ function longSession(): AgentSessionDetail {
   });
 }
 
-/**
- * jsdom has no layout: it stores `scrollTop` but never fires `scroll` (a browser
- * does, before the next frame), and reports `scrollHeight` 0, which clamps
- * every scroll target to the top. Emulate both for the scroller.
- */
 const LAID_OUT_SCROLL_HEIGHT_PX = 10_000_000;
 let restoreScrollTop: (() => void) | null = null;
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const proto = HTMLElement.prototype;
   const positions = new WeakMap<HTMLElement, number>();
   Object.defineProperty(proto, "scrollTop", {
@@ -79,8 +62,6 @@ beforeEach(() => {
       setTimeout(() => this.dispatchEvent(new Event("scroll")), 0);
     },
   });
-  // The virtualizer's `scrollToIndex` (ISS-12276 reveal) scrolls through
-  // `scrollTo`, which jsdom leaves unimplemented on elements.
   Object.defineProperty(proto, "scrollTo", {
     configurable: true,
     value(this: HTMLElement, options?: ScrollToOptions) {
@@ -93,8 +74,6 @@ beforeEach(() => {
     configurable: true,
     get: () => LAID_OUT_SCROLL_HEIGHT_PX,
   });
-  // The shadows live on `HTMLElement.prototype`; deleting them re-exposes
-  // jsdom's own `Element.prototype` accessors.
   restoreScrollTop = () => {
     Reflect.deleteProperty(proto, "scrollTop");
     Reflect.deleteProperty(proto, "scrollHeight");
@@ -103,15 +82,26 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  restoreScrollTop?.();
-  restoreScrollTop = null;
+  try {
+    cleanup();
+    vi.runOnlyPendingTimers();
+    if (vi.getTimerCount() !== 0) {
+      throw new Error(
+        `${vi.getTimerCount()} fake timer(s) still pending after cleanup`
+      );
+    }
+  } finally {
+    vi.useRealTimers();
+    restoreScrollTop?.();
+    restoreScrollTop = null;
+  }
 });
 
 describe("Session detail virtualized trace (ISS-12276)", () => {
   it("mounts a bounded number of turn rows for a 2,000-turn session", async () => {
     render(
       <AppCoreStoryProviders>
-        <AgentSessionDetailView
+        <AgentSessionShellView
           backHref="/sessions"
           isLoading={false}
           session={longSession()}
@@ -129,7 +119,7 @@ describe("Session detail virtualized trace (ISS-12276)", () => {
   it("scrolls a deep link to a turn outside the mounted window and marks it", async () => {
     render(
       <AppCoreStoryProviders>
-        <AgentSessionDetailView
+        <AgentSessionShellView
           backHref="/sessions"
           invocationAnchor={{
             kind: AgentComponentInvocationAnchorKind.UserTurn,

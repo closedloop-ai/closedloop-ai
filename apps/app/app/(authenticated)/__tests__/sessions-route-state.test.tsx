@@ -1,62 +1,19 @@
+import { hasWebStoredScrollPosition } from "@repo/app/shared/lib/history-entry-scroll-position";
 import {
   clampScrollRestoreTarget,
   computeMaxScrollTop,
   hasStoredScrollPosition,
   runSessionsScrollContractConformance,
+  SESSIONS_SCROLL_RESTORE_MAX_ATTEMPTS,
 } from "@repo/app/shared/lib/sessions-scroll-contract";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  hasWebStoredScrollPosition,
-  MAX_SCROLL_RESTORE_ATTEMPTS,
-  readSessionsPageIndex,
   useSessionsHistoryScroll,
   useSessionsPageReset,
-  useSessionsUrlPageIndex,
 } from "../sessions-route-state";
 
 describe("sessions route page state", () => {
-  it("falls back to the browser page query when the navigation snapshot is empty", () => {
-    globalThis.history.replaceState(null, "", "/sessions?page=4");
-
-    expect(readSessionsPageIndex(new URLSearchParams(), "/sessions")).toBe(3);
-  });
-
-  // ISS-8187: Branches names its page param `page` too, so an unscoped browser
-  // read seeded the Sessions list's FIRST request from the Branches page index
-  // left in the address bar mid-transition. Sibling of the case above: same
-  // empty snapshot, same populated address bar, different route.
-  it("ignores a browser page query that belongs to another surface", () => {
-    globalThis.history.replaceState(null, "", "/acme/branches?page=5");
-
-    expect(readSessionsPageIndex(new URLSearchParams(), "/acme/sessions")).toBe(
-      0
-    );
-  });
-
-  // FEA-3664: an absent `page` param means page 1. Post-mount the reactive
-  // snapshot is authoritative, so the browser URL must NOT be consulted —
-  // otherwise returning to page 1 sticks on the previous page.
-  it("resolves an absent page param to page 1 when the browser fallback is off, ignoring a stale browser URL", () => {
-    globalThis.history.replaceState(null, "", "/sessions?page=4");
-
-    expect(
-      readSessionsPageIndex(new URLSearchParams(), "/sessions", {
-        allowBrowserFallback: false,
-      })
-    ).toBe(0);
-  });
-
-  it("useSessionsUrlPageIndex resolves an absent page param to page 1 after mount, ignoring a stale browser URL (FEA-3664)", () => {
-    globalThis.history.replaceState(null, "", "/sessions?page=4");
-
-    const { result } = renderHook(() =>
-      useSessionsUrlPageIndex(new URLSearchParams(), "/sessions")
-    );
-
-    expect(result.current).toBe(0);
-  });
-
   it("forces effective page 1 while reset search params are reconciling", () => {
     const { result, rerender } = renderHook(
       ({ urlPageIndex }) => useSessionsPageReset({ urlPageIndex }),
@@ -99,11 +56,6 @@ describe("sessions route page state", () => {
     expect(result.current.pendingReset).toBe(false);
   });
 
-  // FEA-3655: the Owner-filter pagination bug. A stale-page clamp seeds an
-  // override, then the user clicks Next/a page before the clamp's URL round-trip
-  // settles — the URL lands on a value OTHER than the pending target. The
-  // override must be dropped so the effective page follows the new navigation;
-  // previously it stayed pinned and every subsequent click was a no-op.
   it("drops a page override when a newer navigation supersedes it", () => {
     const { result, rerender } = renderHook(
       ({ urlPageIndex }) => useSessionsPageReset({ urlPageIndex }),
@@ -115,7 +67,6 @@ describe("sessions route page state", () => {
     });
     expect(result.current.effectivePageIndex).toBe(1);
 
-    // User navigates to page index 3 before the URL reaches the clamp target (1).
     rerender({ urlPageIndex: 3 });
     expect(result.current.effectivePageIndex).toBe(3);
     expect(result.current.pendingReset).toBe(false);
@@ -132,7 +83,6 @@ describe("sessions route page state", () => {
     });
     expect(result.current.effectivePageIndex).toBe(0);
 
-    // User clicks to page index 2 before the URL reaches the reset target (0).
     rerender({ urlPageIndex: 2 });
     expect(result.current.effectivePageIndex).toBe(2);
     expect(result.current.pendingReset).toBe(false);
@@ -213,8 +163,6 @@ describe("sessions history scroll state", () => {
       container.dispatchEvent(new Event("scroll"));
     });
 
-    // Leading edge captures a position immediately, so navigating away right
-    // after a single scroll still restores.
     expect(replaceStateSpy).toHaveBeenCalledTimes(1);
     expect(globalThis.history.state).toMatchObject({
       __symphonySessionsScroll: {
@@ -226,7 +174,6 @@ describe("sessions history scroll state", () => {
       vi.advanceTimersByTime(250);
     });
 
-    // The rest of the burst settles into exactly one trailing write.
     expect(replaceStateSpy).toHaveBeenCalledTimes(2);
     expect(globalThis.history.state).toMatchObject({
       __symphonySessionsScroll: {
@@ -249,9 +196,6 @@ describe("sessions history scroll state", () => {
       })
     );
 
-    // Ten seconds of continuous scrolling at ~60fps. The previous
-    // per-animation-frame save wrote once per tick (600 calls), which is what
-    // tripped the browser cap and produced the production error.
     act(() => {
       for (let tick = 0; tick < 600; tick++) {
         container.scrollTop = tick;
@@ -261,7 +205,6 @@ describe("sessions history scroll state", () => {
     });
 
     expect(replaceStateSpy.mock.calls.length).toBeLessThan(100);
-    // The final position is still persisted, so restoration is unaffected.
     act(() => {
       vi.advanceTimersByTime(250);
     });
@@ -360,6 +303,50 @@ describe("sessions history scroll state", () => {
     expect(container.scrollTop).toBe(160);
   });
 
+  it("loads a grouped list's bands until the saved position fits instead of clamping short", () => {
+    globalThis.history.replaceState(
+      { __symphonySessionsScroll: { "org:acme:sessions": 500 } },
+      "",
+      "/sessions"
+    );
+    const container = createScrollableElement({
+      clientHeight: 100,
+      scrollHeight: 260,
+      scrollTop: 0,
+    });
+    const loadMore = vi.fn();
+    const continuation = (loadedVersion: number) => ({
+      hasMore: true,
+      isFetching: false,
+      isReady: true,
+      loadedVersion,
+      loadMore,
+    });
+
+    const { rerender } = renderHook(
+      ({ loadedVersion }) =>
+        useSessionsHistoryScroll({
+          scrollKey: "org:acme:sessions",
+          container,
+          restoreWhen: true,
+          continuation: continuation(loadedVersion),
+        }),
+      { initialProps: { loadedVersion: 1 } }
+    );
+
+    expect(container.scrollTop).toBe(0);
+    expect(loadMore).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(container, "scrollHeight", {
+      configurable: true,
+      value: 700,
+    });
+    rerender({ loadedVersion: 2 });
+
+    expect(container.scrollTop).toBe(500);
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores saved scroll when content stays non-scrollable after bounded retries", () => {
     globalThis.history.replaceState(
       {
@@ -415,6 +402,118 @@ describe("sessions history scroll state", () => {
     expect(container.scrollTop).toBe(7);
   });
 
+  it("restores once per scroll key: not into a replacement container or on a readiness flip, again on a new key", () => {
+    globalThis.history.replaceState(
+      {
+        __symphonySessionsScroll: {
+          "org:a:sessions": 80,
+          "org:b:sessions": 40,
+        },
+      },
+      "",
+      "/sessions"
+    );
+    const first = createScrollableElement();
+    const { rerender } = renderHook(
+      ({ scrollKey, container, restoreWhen }) =>
+        useSessionsHistoryScroll({ scrollKey, container, restoreWhen }),
+      {
+        initialProps: {
+          scrollKey: "org:a:sessions",
+          container: first,
+          restoreWhen: true,
+        },
+      }
+    );
+    expect(first.scrollTop).toBe(80);
+
+    first.scrollTop = 5;
+    rerender({
+      scrollKey: "org:a:sessions",
+      container: first,
+      restoreWhen: false,
+    });
+    rerender({
+      scrollKey: "org:a:sessions",
+      container: first,
+      restoreWhen: true,
+    });
+    expect(first.scrollTop).toBe(5);
+
+    const replacement = createScrollableElement();
+    rerender({
+      scrollKey: "org:a:sessions",
+      container: replacement,
+      restoreWhen: true,
+    });
+    expect(replacement.scrollTop).toBe(0);
+
+    rerender({
+      scrollKey: "org:b:sessions",
+      container: replacement,
+      restoreWhen: true,
+    });
+    expect(replacement.scrollTop).toBe(40);
+  });
+
+  it("settles a key whose first pass finds nothing stored or nothing to scroll", () => {
+    const empty = createScrollableElement();
+    const { rerender } = renderHook(
+      ({ scrollKey, container, restoreWhen }) =>
+        useSessionsHistoryScroll({ scrollKey, container, restoreWhen }),
+      {
+        initialProps: {
+          scrollKey: "sessions:page:1",
+          container: empty,
+          restoreWhen: true,
+        },
+      }
+    );
+    globalThis.history.replaceState(
+      {
+        __symphonySessionsScroll: {
+          "sessions:page:1": 60,
+          "sessions:page:2": 70,
+        },
+      },
+      "",
+      "/sessions"
+    );
+    rerender({
+      scrollKey: "sessions:page:1",
+      container: empty,
+      restoreWhen: false,
+    });
+    rerender({
+      scrollKey: "sessions:page:1",
+      container: empty,
+      restoreWhen: true,
+    });
+    expect(empty.scrollTop).toBe(0);
+
+    const flat = createScrollableElement({ scrollHeight: 100 });
+    rerender({
+      scrollKey: "sessions:page:2",
+      container: flat,
+      restoreWhen: true,
+    });
+    Object.defineProperty(flat, "scrollHeight", {
+      configurable: true,
+      value: 300,
+    });
+    rerender({
+      scrollKey: "sessions:page:2",
+      container: flat,
+      restoreWhen: false,
+    });
+    rerender({
+      scrollKey: "sessions:page:2",
+      container: flat,
+      restoreWhen: true,
+    });
+    expect(flat.scrollTop).toBe(0);
+  });
+
   it("removes listeners and cancels pending frames on cleanup", () => {
     const frameCallback = vi.fn();
     const requestAnimationFrameMock = vi.fn(() => 9);
@@ -450,39 +549,17 @@ describe("sessions history scroll state", () => {
   });
 });
 
-// PLN-1950 slice 5: pins web's own bindings against the shared contract --
-// MAX_SCROLL_RESTORE_ATTEMPTS and hasWebStoredScrollPosition are this host's
-// real exports from `sessions-route-state.ts` (not hand-copied duplicates).
-// The shared factory only exercises undefined/null/120, so this pins that
-// web's gate rejects an absent value exactly like the shared contract does --
-// it does NOT exercise web's extra `> 0` narrowing (a remembered 0 also
-// counts as nothing to restore on web, unlike the shared gate, which accepts
-// 0); that clause is pinned separately by the hook-driven "does not restore a
-// remembered position of exactly 0" case above. computeMaxScrollTop and
-// clampScrollRestoreTarget are the shared module's own exports, forwarded
-// here unwrapped exactly as web's retry loop calls them -- this only checks
-// that the shared clamp math is internally consistent, not that web's retry
-// loop actually calls it; that wiring is covered by the other hook-driven
-// cases earlier in this file, which drive useSessionsHistoryScroll end to
-// end and assert container.scrollTop.
 describe("sessions scroll contract conformance (PLN-1950 slice 5)", () => {
   it("passes the shared gate, retry-bound and clamp contract", () => {
     runSessionsScrollContractConformance({
       hostLabel: "web sessions history scroll",
-      maxRestoreAttempts: MAX_SCROLL_RESTORE_ATTEMPTS,
+      maxRestoreAttempts: SESSIONS_SCROLL_RESTORE_MAX_ATTEMPTS,
       computeMaxScrollTop,
       clampScrollRestoreTarget,
       hasStoredScrollPosition: hasWebStoredScrollPosition,
     });
   });
 
-  // Nothing else pins that web's gate is a strict REFINEMENT of the shared
-  // one, not an independent, possibly-incompatible check: the shared gate
-  // accepts a remembered 0 (desktop restores it); web's own gate rejects it
-  // (see hasWebStoredScrollPosition's docstring in sessions-route-state.ts
-  // and the shared module's header for why). Pin the divergence itself so a
-  // change to either boundary is caught here rather than only surfacing as a
-  // behavior mismatch between hosts.
   it("pins that web's gate rejects a remembered 0 where the shared gate accepts it", () => {
     expect(hasStoredScrollPosition(0)).toBe(true);
     expect(hasWebStoredScrollPosition(0)).toBe(false);

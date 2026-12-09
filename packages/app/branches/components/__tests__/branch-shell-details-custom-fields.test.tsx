@@ -14,7 +14,7 @@ import {
   DetailsTabGroupId,
   detailsTabGroupSelector,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model";
-import { CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/custom-field-feature-flags";
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import {
@@ -26,8 +26,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BranchShellDetails } from "../branch-shell-details";
 import { populatedDetail } from "../branch-story-metric-fixtures";
-
-/** ISS-12302 / PLN-2173 M4: custom fields on the Branch Details tab. */
 
 vi.mock("../../hooks/use-branch-shell-collaborators", () => ({
   useBranchShellCollaborators: () => ({

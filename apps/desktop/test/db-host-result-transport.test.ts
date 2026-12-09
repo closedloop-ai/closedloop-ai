@@ -1,14 +1,3 @@
-/**
- * @file db-host-result-transport.test.ts
- * @description ISS-12022 — a db-host result is serialized once on the store
- * thread, transferred to the dispatcher, forwarded to main as bytes (paged past
- * one page, only as main pulls), and decoded once in main.
- *
- * The production modules run end to end here: `postEncodedStoreResult` posts
- * through a real `MessageChannel`, `createDbStoreClient` settles the inner
- * reply, `createDbHostResultDelivery` serves main, and `settleDbHostResult` is
- * main's handler. Only the two process boundaries are stand-ins.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -136,8 +125,6 @@ describe("ISS-12022: a db-host result crosses the dispatcher as bytes", () => {
   });
 
   it("can deliver one encoded result to several callers", async () => {
-    // The insights cache single-flights one computed value to every requester,
-    // so delivering it must not consume the bytes.
     for (const value of [largeResult(), { total: 3 }]) {
       const result = new EncodedDbHostResult(encodeDbHostResult(value));
       const main = mainSide();
@@ -207,9 +194,6 @@ describe("ISS-12022: a db-host result crosses the dispatcher as bytes", () => {
 
 describe("ISS-12022: main's DbHostClient assembles a paged result", () => {
   it("pulls every page through the real guards and resolves the invoke", async () => {
-    // Every message crosses `structuredClone`, as the utilityProcess boundary
-    // would, and each side applies its real guard: `isDbHostRequest` here as the
-    // dispatcher's listener does, `isDbHostResponse` inside the client.
     const value = largeResult();
     const result = new EncodedDbHostResult(encodeDbHostResult(value));
     const posted: DbHostRequest[] = [];
@@ -274,7 +258,6 @@ describe("ISS-12022: the two un-importable threads are wired to the transport", 
     const file = path.join(DB_HOST_DIR, "db-store-worker.ts");
     const source = parseModuleSource(readFileSync(file, "utf8"), file);
     assert.equal(callSitesOf("postEncodedStoreResult", source).length, 1);
-    // The transfer list reaches the port, or the "transfer" is a full copy.
     const posts = callSitesOf("postMessage", source);
     assert.equal(posts.length, 1);
     assert.equal(posts[0].arguments.length, 2);

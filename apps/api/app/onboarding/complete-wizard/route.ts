@@ -15,9 +15,6 @@ const completeWizardValidator = z.object({
   createdProjectId: z.string().optional(),
 });
 
-/**
- * PUT /onboarding/complete-wizard - Mark the onboarding wizard as completed
- */
 export const PUT = withAnyAuth<OnboardingStatus, "/onboarding/complete-wizard">(
   withOperationReceipts(
     OperationKind.SettingsWrite,

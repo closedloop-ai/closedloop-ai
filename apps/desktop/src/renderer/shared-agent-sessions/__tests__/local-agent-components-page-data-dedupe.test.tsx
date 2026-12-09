@@ -20,13 +20,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { DesktopApi } from "../../types/desktop-api";
 import { createLocalAgentComponentsDataSource } from "../local-agent-components-data-source";
 
-/**
- * ISS-11170 on the desktop LOCAL source. The IPC page-data read cannot be
- * cancelled, so the shared hook must not hand it a signal: navigating off the
- * Agents page mid-read and back has to join the read still running in the main
- * process rather than start a second one behind it.
- */
-
 const REQUEST: AgentComponentPageDataRequest = {
   filters: DEFAULT_AGENT_COMPONENT_FILTERS,
   sortBy: AgentComponentSortKey.Name,

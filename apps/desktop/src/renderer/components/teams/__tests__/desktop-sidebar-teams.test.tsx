@@ -2,9 +2,6 @@ import { SidebarProvider } from "@closedloop-ai/design-system/components/ui/side
 import { projectKeys } from "@repo/app/projects/hooks/project-keys";
 import { AuthAdapterProvider } from "@repo/app/shared/auth/provider";
 import { createStaticAuthAdapter } from "@repo/app/shared/auth/static-auth-adapter";
-import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import { teamKeys } from "@repo/app/teams/hooks/use-teams";
 import {
@@ -36,11 +33,9 @@ const user = {
 };
 
 function mount({
-  enabled = true,
   orgId = "org_test",
   userId = "user_test",
 }: {
-  enabled?: boolean;
   orgId?: string | null;
   userId?: string | null;
 } = {}) {
@@ -74,17 +69,9 @@ function mount({
       ]}
     >
       <AuthAdapterProvider adapter={createStaticAuthAdapter({ orgId, userId })}>
-        <FeatureFlagAdapterProvider
-          adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: enabled
-              ? [PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY]
-              : [],
-          })}
-        >
-          <SidebarProvider>
-            <DesktopSidebarTeams />
-          </SidebarProvider>
-        </FeatureFlagAdapterProvider>
+        <SidebarProvider>
+          <DesktopSidebarTeams />
+        </SidebarProvider>
       </AuthAdapterProvider>
     </AppCoreStoryProviders>
   );
@@ -92,10 +79,7 @@ function mount({
 }
 
 describe("Desktop Teams host", () => {
-  it("keeps missing/off rollout assignments and signed-out identities dark", () => {
-    const first = mount({ enabled: false });
-    expect(screen.queryByText("Your Teams")).toBeNull();
-    first.unmount();
+  it("keeps signed-out identities dark", () => {
     mount({ userId: null, orgId: null });
     expect(screen.queryByText("Your Teams")).toBeNull();
   });

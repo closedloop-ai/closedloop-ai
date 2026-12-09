@@ -6,7 +6,6 @@ import {
   useHasConnectedAgent,
 } from "../use-has-connected-agent";
 
-// Mock useApiClient — the hook calls it directly (no data-source).
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),
@@ -32,8 +31,6 @@ describe("hasConnectedAgentKeys", () => {
 });
 
 describe("useHasConnectedAgent", () => {
-  // PRD-536 §5: the org-wide probe route returns { hasConnectedAgent }, NOT the
-  // user-scoped /compute-targets listing (the bug the review caught).
   it("hits the org-wide has-connected-agent endpoint and unwraps true", async () => {
     mockApiClient.get.mockResolvedValueOnce({ hasConnectedAgent: true });
 

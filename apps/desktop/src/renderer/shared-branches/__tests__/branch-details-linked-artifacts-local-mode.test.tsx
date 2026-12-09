@@ -8,6 +8,7 @@ import { BranchShellDetails } from "@repo/app/branches/components/branch-shell-d
 import { populatedDetail } from "@repo/app/branches/components/branch-story-metric-fixtures";
 import { createHttpBranchesDataSource } from "@repo/app/branches/data-source/branches-data-source";
 import { BranchesDataSourceProvider } from "@repo/app/branches/data-source/provider";
+import { LINKED_ARTIFACT_ADD_LABEL } from "@repo/app/documents/components/linked-artifacts/linked-artifact-labels";
 import { useApiClient } from "@repo/app/shared/api/use-api-client";
 import {
   linkEndpoint,
@@ -34,8 +35,8 @@ vi.mock("@repo/app/branches/hooks/use-branch-shell-collaborators", () => ({
 }));
 
 const BRANCH_ARTIFACT_ID = "branch-artifact-1";
+const MORE_ACTIONS = "More actions";
 
-/** `/artifact-links/resolved`, answering one session linked to the branch. */
 function linksRoute() {
   const requests: string[] = [];
   const branch = linkEndpoint({
@@ -58,7 +59,6 @@ function linksRoute() {
   return { requests, route };
 }
 
-/** The Local source `DesktopBranchesSource` selects when signed out. */
 function LocalSource({ children }: { children: ReactNode }) {
   const source = useMemo(() => createLocalBranchesDataSource({} as never), []);
   return (
@@ -68,7 +68,6 @@ function LocalSource({ children }: { children: ReactNode }) {
   );
 }
 
-/** The HTTP source `DesktopBranchesSource` selects for a complete identity. */
 function CloudSource({ children }: { children: ReactNode }) {
   const apiClient = useApiClient();
   const source = useMemo(
@@ -100,18 +99,11 @@ function renderUnder(
   return api.requests;
 }
 
-/**
- * PLN-2175 M3/M4: Branch Details reads its linked artifacts only from the
- * cloud. Desktop Local mode draws no table and reads nothing, even for a
- * branch with an artifact id and an API port that would answer (Kerensa Whitlock
- * 2026-10-09).
- */
 describe("Branch Details linked artifacts by desktop read source", () => {
-  it("draws no table and requests no links under the real Local source", async () => {
+  it("draws no table, no add control and no row menu, and requests no links under the real Local source", async () => {
     const requests = renderUnder(LocalSource);
 
     expect(await screen.findByText("Repository")).toBeTruthy();
-    // The Details tab drew (so the absence below is not an empty screen).
     expect(
       document.querySelector(
         detailsTabGroupSelector(DetailsTabGroupId.ArtifactDetails)
@@ -122,6 +114,10 @@ describe("Branch Details linked artifacts by desktop read source", () => {
         detailsTabGroupSelector(DetailsTabGroupId.Associated)
       )
     ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: LINKED_ARTIFACT_ADD_LABEL })
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: MORE_ACTIONS })).toBeNull();
     expect(requests).toEqual([]);
   });
 
@@ -133,6 +129,10 @@ describe("Branch Details linked artifacts by desktop read source", () => {
         name: LINKED_ARTIFACT_GROUP_HEADINGS[ArtifactType.Session],
       })
     ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: LINKED_ARTIFACT_ADD_LABEL })
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: MORE_ACTIONS })).toBeTruthy();
     expect(requests).toEqual([BRANCH_ARTIFACT_ID]);
   });
 });

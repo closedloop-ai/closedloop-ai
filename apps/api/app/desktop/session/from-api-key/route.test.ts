@@ -18,9 +18,6 @@ describe("POST /desktop/session/from-api-key (removed)", () => {
   });
 
   it("never mints a session for a valid-looking key + PoP", async () => {
-    // The exact request an already-installed Desktop build still sends. It must
-    // get the tombstone, not tokens — a body carrying accessToken/refreshToken
-    // would re-authenticate a user who signed out.
     const response = await POST(
       new Request(FROM_API_KEY_URL, {
         method: "POST",

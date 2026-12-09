@@ -188,9 +188,6 @@ describe("useApiClient (port)", () => {
     expect(failure).toMatchObject({ message: "connection refused", status: 0 });
   });
 
-  // FEA-4217: the Sessions CSV export. `getRaw` cannot serve it — that reader
-  // calls `response.json()` first and folds a parse failure to `null`, so a
-  // perfectly good CSV would resolve as an empty success.
   it("returns a non-JSON body verbatim from getText", async () => {
     const csv = "Date,User\n2026-08-01,ada\n";
     fetchMock.mockResolvedValueOnce(
@@ -267,10 +264,6 @@ describe("useApiClient (port)", () => {
     });
   });
 
-  // ISS-5013 (split from ISS-5002). Before the deadline existed, a request that
-  // never settled never rejected: the caller's promise stayed pending forever,
-  // TanStack Query stayed `isLoading`, and no error state was reachable at all.
-  // These drive a fetch that NEVER resolves and assert the client gives up.
   it("rejects a never-settling request once the deadline elapses", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation((_url: string, init: RequestInit) =>
@@ -283,16 +276,11 @@ describe("useApiClient (port)", () => {
     const pending = result.current
       .get("/hangs")
       .catch((error: unknown) => error);
-    // Let the auth handshake settle so the request is actually in flight before
-    // the clock moves — otherwise the deadline is armed after the advance
-    // window has already passed and nothing fires.
     await flushUntilRequested();
     await vi.advanceTimersByTimeAsync(DEFAULT_API_TIMEOUT_MS + 1);
 
     const failure = await pending;
     expect(failure).toBeInstanceOf(ApiError);
-    // Distinct from a server error: the server never answered, so this must not
-    // claim an HTTP status the server never sent.
     expect((failure as ApiError).isTimeout()).toBe(true);
     expect((failure as ApiError).isServerError()).toBe(false);
     expect((failure as ApiError).isClientError()).toBe(false);
@@ -333,7 +321,6 @@ describe("useApiClient (port)", () => {
       .catch((error: unknown) => error);
     await flushUntilRequested();
 
-    // Well past the DEFAULT deadline, the override keeps the request alive.
     await vi.advanceTimersByTimeAsync(DEFAULT_API_TIMEOUT_MS + 1);
     expect(lastFetchSignal()?.aborted).toBe(false);
 
@@ -360,8 +347,6 @@ describe("useApiClient (port)", () => {
     controller.abort();
 
     const failure = await pending;
-    // A user/React-Query cancellation must stay a real AbortError so it is
-    // treated as a cancellation rather than rendered as a failure state.
     expect(failure).not.toBeInstanceOf(ApiError);
     expect((failure as Error).name).toBe("AbortError");
   });
@@ -375,7 +360,6 @@ describe("useApiClient (port)", () => {
 
     await result.current.get("/things");
 
-    // No pending deadline is left behind to fire against a settled request.
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -437,14 +421,6 @@ describe("useApiClient (port)", () => {
   });
 
   it("hands the resolved deadline to the transport, not the caller's raw value", async () => {
-    // ISS-5082: the desktop transport cannot observe `signal` across its IPC
-    // bridge, so the NUMBER on the init is the only way a per-call override can
-    // reach it. It must be the deadline actually in effect (defaulted and
-    // clamped here), never whatever the caller happened to pass. Fake timers
-    // pin the clock so the stamped value — the REMAINING budget — equals the
-    // resolved deadline exactly (no time is consumed before the transport).
-    // A fresh Response per call: each request reads the body, and a shared one
-    // would be unusable on the second read.
     vi.useFakeTimers();
     fetchMock.mockImplementation(() =>
       Promise.resolve(jsonResponse({ success: true, data: null }))
@@ -463,24 +439,14 @@ describe("useApiClient (port)", () => {
     );
     expect(lastFetchTimeoutMs()).toBe(LONG_RUNNING_API_TIMEOUT_MS);
 
-    // A non-positive override is clamped to the same positive floor the timer
-    // uses, so a transport reading this number cannot arm a shorter deadline
-    // than the client itself did.
     await result.current.get("/things", { timeoutMs: 0 });
     expect(lastFetchTimeoutMs()).toBe(1);
 
-    // An explicit opt-out stays distinguishable from "no override given".
     await result.current.get("/things", { timeoutMs: null });
     expect(lastFetchTimeoutMs()).toBeNull();
   });
 
   it("hands the transport the REMAINING budget after auth consumed part of it", async () => {
-    // Review finding on ISS-5082: the deadline is armed before the auth waits,
-    // but the transport (desktop main) arms a FRESH timer from the number it
-    // receives. Forwarding the original duration would let a request whose
-    // auth wait had nearly spent the budget run for almost a full extra
-    // deadline. The token retry loop below deterministically consumes 200ms
-    // (two 100ms retry delays) before the request reaches the transport.
     vi.useFakeTimers();
     fetchMock.mockResolvedValue(jsonResponse({ success: true, data: null }));
     const getToken = vi
@@ -567,11 +533,6 @@ function createControlledAuthAdapter(
   };
 }
 
-/**
- * A fetch that never settles on its own and rejects with an `AbortError` when
- * its signal aborts — i.e. exactly how a real `fetch` behaves against a server
- * that never answers. This is the production hang the deadline exists for.
- */
 function hangsUntilAborted(
   signal: AbortSignal | null | undefined
 ): Promise<Response> {
@@ -594,10 +555,6 @@ function lastFetchTimeoutMs(): number | null | undefined {
   return (init as ApiRequestOptions | undefined)?.timeoutMs;
 }
 
-/**
- * Drain the auth-handshake microtasks so the request has reached `fetch` (and
- * therefore armed its deadline) before a test advances the fake clock.
- */
 async function flushUntilRequested(): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (fetchMock.mock.calls.length > 0) {

@@ -1,11 +1,3 @@
-/**
- * DB-backed coverage for the version-read queries. The route suites mock this
- * service, so the `where` and `select` clauses below are only actually executed
- * here: without this file, dropping `documentId` from `getByVersionId`'s filter
- * (a cross-artifact content read), dropping its `organizationId` predicate (a
- * cross-TENANT content read), or adding `content` back to the `listVersions`
- * select (an unbounded bulk body fetch) leaves every other suite green.
- */
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { ArtifactSubtype, ArtifactType, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -42,8 +34,6 @@ describe.skipIf(!hasDatabase)("documentVersionService version reads", () => {
       );
       expect(foreign).toBeNull();
 
-      // Paired positive: the same locator resolves against its own artifact,
-      // so the null above is the scope filter and not a broken fixture.
       const own = await documentVersionService.getByVersionId(
         artifactB.artifactId,
         organizationId,
@@ -61,9 +51,6 @@ describe.skipIf(!hasDatabase)("documentVersionService version reads", () => {
         "Owner org body",
       ]);
 
-      // The version's own ids are correct; only the ORG differs. Decidable only
-      // against a real DB — the route suites mock this service, so the org
-      // predicate below is executed nowhere else.
       const crossOrg = await documentVersionService.getByVersionId(
         artifact.artifactId,
         intruder.organizationId,
@@ -71,8 +58,6 @@ describe.skipIf(!hasDatabase)("documentVersionService version reads", () => {
       );
       expect(crossOrg).toBeNull();
 
-      // Paired positive: same locator, owning org, so the null above is the org
-      // filter rather than a fixture that never resolved in the first place.
       const sameOrg = await documentVersionService.getByVersionId(
         artifact.artifactId,
         owner.organizationId,
@@ -95,10 +80,6 @@ describe.skipIf(!hasDatabase)("documentVersionService version reads", () => {
       );
 
       expect(rows.map((row) => row.version)).toEqual([3, 2, 1]);
-      // The rows exist and carry real bodies in the table, so an added
-      // `content: true` in the select would surface them here. `not.toHaveProperty`
-      // rather than `=== undefined`: ABSENT is the property that bounds the
-      // response, and an undefined-valued key would not be absent.
       for (const row of rows) {
         expect(row).not.toHaveProperty("content");
       }

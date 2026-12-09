@@ -18,23 +18,13 @@ export type BuildInfoWriteResult = {
   message: string;
 };
 
-/**
- * Render the generated `build-info.ts` source.
- */
 export declare function renderBuildInfoSource(fields: {
   commitHash: string;
   appVersion: string;
 }): string;
 
-/**
- * Pull the app version out of a parsed `package.json`, degrading a missing or
- * non-string `version` to `""`.
- */
 export declare function resolveAppVersion(packageJson: unknown): string;
 
-/**
- * Write the generated source only when its bytes would change.
- */
 export declare function writeBuildInfoIfChanged(io: {
   outFile: string;
   contents: string;

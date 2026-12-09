@@ -25,26 +25,11 @@ import {
 } from "./validators";
 
 const SLUG_UNAVAILABLE_MESSAGE = "Slug is unavailable";
-// ISS-8804: `organizations_slug_key` is the index Postgres actually reports —
-// the model is `@@map("organizations")`, so the previous `Organization_slug_key`
-// literal (the UN-MAPPED model name) could never match a real violation and is
-// deleted rather than kept beside its replacement. The tuple stays: it is the
-// field-array shape an adapter that reports columns rather than an index name
-// would send.
 const slugConflictTargetSchema = z.union([
   z.literal("organizations_slug_key"),
   z.tuple([z.literal("slug")]),
 ]);
 
-/**
- * `clerkOrgId` is the authenticated caller's own Clerk org, taken from the auth
- * context — not from the organization row `id` resolves to. It is the single
- * answer to both "whose admin role is being checked" and "which Clerk org does
- * this request mutate", on every branch below. Sourcing the decision from the
- * row instead would ask "is the caller an admin of the org the caller named",
- * which is the question no authorization check may answer; sourcing only some
- * of the writes from it would let one request straddle two Clerk orgs.
- */
 export async function updateOrganizationForRoute({
   body,
   clerkOrgId,
@@ -56,8 +41,6 @@ export async function updateOrganizationForRoute({
   clerkUserId: string;
   id: string;
 }) {
-  // Enforce here before any persistence branch so no admin-only field can be
-  // set through the non-slug local-update path a member can otherwise reach.
   const adminOnlyFieldDenial = await enforceAdminOnlyFieldGate({
     body,
     clerkOrgId,
@@ -72,8 +55,6 @@ export async function updateOrganizationForRoute({
     return updateOrganizationLocally({ body, clerkOrgId, clerkUserId, id });
   }
 
-  // The unchanged-slug branch below echoes this object back as the response
-  // body, so this call site needs the payload read, not the identity one.
   const currentOrganization = await organizationsService.findDetailById(id);
 
   if (!currentOrganization) {
@@ -160,8 +141,6 @@ export async function updateOrganizationForRoute({
   return successResponse(organization);
 }
 
-// Takes the same `clerkOrgId` the forward write used, so the rollback can never
-// target a different Clerk org than the one it is undoing.
 function rollbackClerk(
   clerkOrgId: string,
   currentOrganization: Organization,
@@ -321,24 +300,11 @@ async function enforceAdminOnlyFieldGate({
   return null;
 }
 
-/**
- * Single denial exit for both gates, so they cannot drift into reporting
- * different shapes. Emission is bounded in {@link reportOrgAdminDenial}; the
- * 403 is not, so a throttled emission can never change who is refused.
- *
- * NO FLUSH HERE — #5485 review (whitlockk). `withAuth` calls `logRequestCompleted`
- * in its `finally`, which calls `scheduleLogFlush` once this handler returns,
- * so a flush on this line was a second `log.flush` and, with tracing on, a
- * second span-flush callback on every denial. `[id]/admin-denial-flush.test.ts`
- * pins the single terminal flush through the REAL wrapper.
- */
 function denyNonAdmin(context: OrgAdminDenialContext) {
   reportOrgAdminDenial(context);
   return orgAdminDenialResponse(context.reason);
 }
 
-// Iterated, not tested one-by-one, so the gate's trigger and the signal's
-// `fields` cannot describe different sets.
 const ADMIN_ONLY_ORGANIZATION_FIELDS = [
   "searchIncludeTranscripts",
   "settings",

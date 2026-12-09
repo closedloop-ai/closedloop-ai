@@ -1,6 +1,5 @@
 "use strict";
 
-// Held experiment: only the already-qualified telemetry registration is virtual.
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -39,7 +38,6 @@ const privateFacade = {
   setInterval: native.setInterval,
   clearInterval: native.clearInterval,
 };
-// createClock does not install globals; real Date and all external progress stay real.
 const clock = FakeTimers.withGlobal(privateFacade).createClock(0);
 let owner = null;
 let advances = 0;
@@ -92,8 +90,6 @@ function routeRegistration(target, thisArg, args) {
     .createHash("sha256")
     .update(Function.prototype.toString.call(args[0]))
     .digest("hex");
-  // The private clock owns the unchanged arrow callback. The real Timeout owns
-  // exactly the production-used ref/unref/cancel/liveness contract until stop().
   const nativeHandle = Reflect.apply(target, thisArg, [
     nativeLifecycleOnly,
     CADENCE_MS,
@@ -109,7 +105,6 @@ function routeRegistration(target, thisArg, args) {
         );
       }
       completionPending = true;
-      // Consumption is test-owned: production Node still ignores this same return.
       lastCompletion = completion.then(
         () => {
           completionPending = false;
@@ -208,8 +203,6 @@ Object.defineProperty(globalThis, "__closedloopTelemetryTestClock", {
       }
       const priorCompletion = lastCompletion;
       const ordinal = ++advances;
-      // Return immediately so the ORIGINAL HTTP observer's30s deadline starts.
-      // A hung predecessor schedules no second period and that observer still fails.
       advanceQueue = advanceQueue
         .then(() => priorCompletion)
         .then((outcome) => {
@@ -229,13 +222,10 @@ Object.defineProperty(globalThis, "__closedloopTelemetryTestClock", {
 
 process.once("exit", () => {
   const receipt = snapshot();
-  // The canonical test launcher captures this bounded exit receipt before
-  // cleanup resolves; no local file or manually prepared CI receipt is required.
   fs.writeSync(
     2,
     `CLOSEDLOOP_TELEMETRY_TEST_CLOCK ${JSON.stringify(receipt)}\n`
   );
-  // Do not mask missing production cancellation by clearing the timer here.
   if (globalThis.setInterval === setIntervalProxy) {
     globalThis.setInterval = native.setInterval;
   }

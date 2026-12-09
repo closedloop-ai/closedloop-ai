@@ -2,7 +2,6 @@ import type { BranchMetricCostWindowFacts } from "./branch-cost-facts";
 
 export type CostMetricWindow = {
   key: string;
-  /** `null` is unbounded below. */
   startAt: string | null;
   endAt: string;
 };
@@ -15,15 +14,11 @@ export type CostSliceRow = {
 };
 
 export type CostSliceBoundaries = {
-  /** Every window edge, ascending: the elementary time slices are cut here. */
   boundaries: string[];
-  /** A window with no start reads events from before the first edge. */
   unboundedBelow: boolean;
 };
 
-/** Slice -1 carries whether the cohort holds any cost events, not a time slice. */
 export const HOLDS_EVENTS_SLICE = -1;
-/** Events whose instant cannot be placed in time are unusable in every window. */
 export const UNPLACEABLE_SLICE = -2;
 
 export function planCostSliceBoundaries(
@@ -44,11 +39,6 @@ export function planCostSliceBoundaries(
   };
 }
 
-/**
- * Slice `i` holds events in `[boundaries[i - 1], boundaries[i])`; slice 0 is
- * everything before the first edge and the last slice everything from the last
- * edge on. A window is the run of slices between its own two edges.
- */
 export function foldCostWindow(
   window: CostMetricWindow,
   boundaries: readonly string[],

@@ -9,10 +9,6 @@ import { z } from "zod";
 import type { ApiClient } from "../api-client.js";
 import { asRecord, readString, withErrorHandling } from "./tool-utils.js";
 
-/**
- * Register the write-only branch artifact creation tool. The MCP server hides
- * this registration unless the verified key has write scope.
- */
 export function registerCreateBranchArtifact(
   server: McpServer,
   apiClient: ApiClient

@@ -1,8 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// createMcpServer builds an ApiClient and resolves the org slug from the DB;
-// neither is needed to observe which tools get gated by write scope.
 vi.mock("../api-client.js", () => ({
   verifyApiKey: vi.fn(),
   checkApiReachable: vi.fn(),
@@ -31,13 +29,6 @@ const CONTEXT = {
 };
 const TOOL_NAME = "move-artifact";
 
-/**
- * Run the real createMcpServer gating loop and capture every tool name it
- * registers, by spying on the SDK's registerTool. This exercises the
- * production write-scope filter rather than scanning source text, so a gate
- * inversion or a renamed `requiresWrite` flag fails the test. index.js reads
- * required env at module load, so set it before the dynamic import.
- */
 async function registeredToolNames(grantedScopes: string[]): Promise<string[]> {
   process.env.INTERNAL_API_SECRET = "test-internal-secret";
   const { __testables } = await import("../index.js");
@@ -74,8 +65,6 @@ describe("move-artifact tool registration gating", () => {
   it("withholds move-artifact from read-only sessions", async () => {
     const readOnly = await registeredToolNames(["read"]);
     expect(readOnly).not.toContain(TOOL_NAME);
-    // Sanity check: read-scoped tools are still registered, so absence is the
-    // write gate at work and not an empty/failed registration pass.
     expect(readOnly).toContain("list-documents");
   });
 });

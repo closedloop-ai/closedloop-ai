@@ -19,7 +19,6 @@ import type {
   DetailsRowValue,
 } from "./details-design-model";
 
-/** Read-only values sit where the prototype's value buttons put their text. */
 function Plain({
   children,
   className,
@@ -44,21 +43,15 @@ function PeopleValue({
   value: Extract<DetailsFieldValue, { kind: "people" }>;
 }) {
   if (value.people.length > 0) {
-    // ISS-12273: the one shared widget, and no partial-list note beside it
-    // (operator ruling, 2026-10-08).
     return (
       <Plain className="gap-2">
         <Collaborators people={value.people} />
       </Plain>
     );
   }
-  // A list the producer read in full and found empty is not drawn at all
-  // (`isDetailsValueEmpty`), so an empty list here is one the producer could
-  // not read in full: unknown, which production draws as its unknown glyph.
   return <Muted>{DETAILS_EMPTY_VALUE}</Muted>;
 }
 
-/** The read-only cell for every value kind. */
 export function FieldValue({ value }: { value: DetailsRowValue }) {
   switch (value.kind) {
     case "text":
@@ -142,5 +135,4 @@ export function FieldValue({ value }: { value: DetailsRowValue }) {
   }
 }
 
-/** Production's unknown-value glyph (`GridEmptyValue`). */
 export const DETAILS_EMPTY_VALUE = "—";

@@ -28,13 +28,6 @@ import {
   useAgentSessionsPageData,
 } from "../use-agent-sessions";
 
-/**
- * ISS-12039 (Perrin Upcott ruling, 2026-10-05): a read is USER-initiated on its
- * key's first fetch or on an explicit refresh, and BACKGROUND on any refetch of
- * a key that already settled — a poll, a window-focus refetch, a live-bridge
- * invalidation. Each case reads the initiator the data source was handed.
- */
-
 const PAGE_DATA = {
   list: { items: [], total: 0, viewerScope: "self" },
   usage: {} as AgentSessionUsageSummary,
@@ -47,6 +40,8 @@ afterEach(() => {
 function createSource(): AgentSessionsDataSource {
   return {
     scope: "source",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: vi.fn().mockResolvedValue({} as AgentSessionListResponse),
     detail: vi.fn().mockResolvedValue({ id: "s-1" }),
     usage: vi.fn().mockResolvedValue({} as AgentSessionUsageSummary),
@@ -74,7 +69,6 @@ function wrapperFor(client: QueryClient, source: AgentSessionsDataSource) {
   );
 }
 
-/** The initiator handed to each pageData read, in call order. */
 function pageDataInitiators(source: AgentSessionsDataSource) {
   return vi
     .mocked(source.pageData)
@@ -113,7 +107,6 @@ describe("read initiator (ISS-12039)", () => {
     const { result } = renderPageData(source);
     await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
 
-    // What a refetchInterval tick does: refetch the same, settled key.
     await act(() => result.current.query.refetch());
 
     expect(pageDataInitiators(source)).toEqual([

@@ -2,7 +2,6 @@ import { ARTIFACT_ACTIVITY_FEED_MAX_LIMIT } from "@repo/api/src/types/artifact-a
 import { z } from "zod";
 import { isValidStoredEventCursor } from "./artifact-activity-feed-service";
 
-/** Query contract shared by the Session and Branch V1 stored-edit routes. */
 export const storedEventActivityQuerySchema = z
   .object({
     cursor: z.string().refine(isValidStoredEventCursor).optional(),

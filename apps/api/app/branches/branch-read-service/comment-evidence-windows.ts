@@ -14,7 +14,6 @@ export type BranchCommentWindows = {
   github: Map<string, GitHubCommentRow[]> | null;
 };
 
-/** A saturated flat page cannot preserve per-Branch admission; window only the saturated sources. */
 export async function readBranchCommentWindows(
   db: Pick<PrismaClient, "$queryRaw">,
   input: {

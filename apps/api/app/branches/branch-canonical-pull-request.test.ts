@@ -23,9 +23,6 @@ vi.mock("@repo/observability/log", () => ({
 
 type Detail = BranchCanonicalPullRequestDetail;
 
-// A LIVE, FACT-CARRYING, provider-authoritative row. Every case below states
-// only the terms it varies, so a default that drifts cannot quietly satisfy an
-// assertion the case never meant to make.
 function detail(overrides: Partial<Detail> = {}): Detail {
   return {
     id: "pr-1",
@@ -45,7 +42,6 @@ function detail(overrides: Partial<Detail> = {}): Detail {
   };
 }
 
-/** Live, carries real synced facts, NOT provider-authoritative (desktop-written). */
 function desktopLiveDetail(overrides: Partial<Detail> = {}): Detail {
   return detail({
     id: "desktop-live",
@@ -55,7 +51,6 @@ function desktopLiveDetail(overrides: Partial<Detail> = {}): Detail {
   });
 }
 
-/** Provider-authoritative, but MERGED — obsolete while a live candidate exists. */
 function providerMergedDetail(overrides: Partial<Detail> = {}): Detail {
   return detail({
     id: "provider-merged",
@@ -65,7 +60,6 @@ function providerMergedDetail(overrides: Partial<Detail> = {}): Detail {
   });
 }
 
-/** Provider-authoritative by githubId, but carrying no observed fact at all. */
 function providerFactlessStub(overrides: Partial<Detail> = {}): Detail {
   return detail({
     id: "provider-stub",
@@ -95,9 +89,6 @@ const STUB = detail({
 
 beforeEach(() => {
   logWarn.mockClear();
-  // ISS-8902: the emission budget is module-level state. Clearing only the log
-  // spy would leave a key primed by the previous case, so a suppression case
-  // would pass in file order and fail run alone (and vice versa).
   resetBranchCanonicalDivergenceThrottle();
 });
 
@@ -152,8 +143,6 @@ describe("resolveBranchCanonicalPullRequestId", () => {
     expect(resolved.source).toBe(BranchCanonicalPullRequestSource.OwnedSet);
   });
 
-  // The operator ruling of 2026-09-01, case by case. Each expectation is pinned
-  // to a literal row id, never re-derived from the arbitration under test.
   it("keeps a live fact-carrying pointer over an older terminal provider row", () => {
     const resolved = resolveBranchCanonicalPullRequestId({
       currentPullRequestDetailId: "desktop-live",
@@ -177,9 +166,6 @@ describe("resolveBranchCanonicalPullRequestId", () => {
     expect(resolved.ambiguous).toBe(false);
   });
 
-  // The ruling's own sentence, in the direction authority would otherwise win:
-  // "a live, fact-carrying PR outranks a FACTLESS PROVIDER STUB". Authority on
-  // the losing side is what makes this the case the ruling had to settle.
   it("drops a factless provider-authoritative pointer for a live fact-carrying row", () => {
     const resolved = resolveBranchCanonicalPullRequestId({
       currentPullRequestDetailId: "provider-stub",
@@ -334,13 +320,6 @@ describe("reportBranchCanonicalPullRequestAmbiguity", () => {
 });
 
 describe("branchCandidatePullRequests (ISS-8521)", () => {
-  // Expectations are written as literals rather than rebuilt from the input
-  // arrays: an expectation derived from the thing under test cannot fail when
-  // the thing under test is wrong. Where WHICH ARM a row came from is the point,
-  // the assertion is `toBe` on the element — `toEqual` is structural, so it
-  // would pass an implementation that returned clones, and it stops telling the
-  // arms apart entirely once two fixtures share a shape (a pointer and an owned
-  // row for the same PR is the realistic case).
   const pointerRow = { number: 10 };
   const ownedA = { number: 20 };
   const ownedB = { number: 21 };
@@ -361,10 +340,6 @@ describe("branchCandidatePullRequests (ISS-8521)", () => {
   });
 
   it("yields every owned row, in order, behind the pointer", () => {
-    // The many case is the whole reason a branch needs a candidate SET: one
-    // branch can carry several PRs, and a reader that stopped at the pointer
-    // would report only the newest. Three rows, so an implementation that kept
-    // "the first" or "the last" fails rather than coinciding with a pair.
     expect(
       branchCandidatePullRequests({ currentPullRequestDetail: pointerRow }, [
         ownedA,
@@ -383,10 +358,6 @@ describe("branchCandidatePullRequests (ISS-8521)", () => {
     ).toEqual([ownedA, ownedB]);
   });
 
-  // The two states the pointer arm exists to tell apart. Both fixtures use the
-  // SAME pointer object so only owned-set membership differs between them, and
-  // both assert by identity, because "which arm produced element 0" is exactly
-  // what a structural compare cannot see.
   it("repeats a pointer row the owned set also carries", () => {
     const result = branchCandidatePullRequests(
       { currentPullRequestDetail: ownedA },
@@ -400,12 +371,6 @@ describe("branchCandidatePullRequests (ISS-8521)", () => {
   });
 
   it("keeps a pointer row the owned set does not carry", () => {
-    // The sibling state, and the reason the arm cannot simply be dropped: nine
-    // modules assign `currentPullRequestDetailId` directly (relink moves rows
-    // between branch artifacts), so a pointer can name a row absent from the
-    // owned set hydrated beside it. `pointerRow` is deliberately NOT in the
-    // owned array here — reading the owned set alone would lose it, and this
-    // case is what goes red if a future edit does.
     const result = branchCandidatePullRequests(
       { currentPullRequestDetail: pointerRow },
       [ownedA, ownedB]
@@ -437,11 +402,6 @@ describe("branchCandidatePullRequests (ISS-8521)", () => {
   });
 });
 
-/*
- * ISS-8902. Both signals fire once per branch-detail READ for as long as the
- * divergence persists, so a client polling one branch drove one or two warns per
- * poll with nothing bounding them. ONE throttle covers both.
- */
 describe("canonical divergence emission bound (ISS-8902)", () => {
   const signal = {
     organizationId: "org-1",
@@ -451,9 +411,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
   };
 
   function detailEvents(): string[] {
-    // `logWarn` is module-wide: a future warn from this module carrying no
-    // `event` key would otherwise dereference `undefined` and turn every case in
-    // this block into a TypeError instead of a clean assertion failure.
     return logWarn.mock.calls
       .map(([, payload]) => payload?.event)
       .filter(
@@ -467,8 +424,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
       reportBranchCanonicalPointerDivergence(signal);
     }
 
-    // Without the bound this is 5 — one per poll, for as long as the divergence
-    // persists. The condition itself is unchanged; only the emission is bounded.
     expect(detailEvents()).toEqual([
       BranchCanonicalDivergenceEvent.PointerDivergence,
     ]);
@@ -480,8 +435,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
     reportBranchCanonicalPointerDivergence(signal);
     reportBranchCanonicalPullRequestAmbiguity(signal);
 
-    // The event name is part of the key: the nested ambiguity signal still gets
-    // its own detail record rather than being swallowed by the divergence budget.
     expect(detailEvents()).toEqual([
       BranchCanonicalDivergenceEvent.PointerDivergence,
       BranchCanonicalDivergenceEvent.PullRequestAmbiguity,
@@ -498,11 +451,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
     expect(detailEvents()).toHaveLength(2);
   });
 
-  /*
-   * #7204 review: the per-branch key bounds repeat polls of ONE branch, not the
-   * number of branches, so a caller reading many diverging branches still drove
-   * an unbounded stream — every fresh `branchArtifactId` opened its own budget.
-   */
   it("bounds the detail stream per organization, not only per branch", () => {
     for (let branch = 0; branch < 25; branch++) {
       reportBranchCanonicalPointerDivergence({
@@ -511,8 +459,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
       });
     }
 
-    // Without the org ceiling this is 25 — one detail record per distinct
-    // branch, with nothing bounding how many branches a caller may read.
     expect(detailEvents()).toHaveLength(20);
   });
 
@@ -524,8 +470,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
       });
     }
 
-    // A DIFFERENT org, and a different signal in the exhausted org, must both
-    // still report: the ceiling is a per-(org, signal) budget, not a global one.
     reportBranchCanonicalPointerDivergence({
       ...signal,
       organizationId: "org-2",
@@ -540,15 +484,9 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
   });
 
   it("spends the org ceiling on distinct branches, never on one branch's poll loop", () => {
-    // The ordering the two throttles compose in. The per-branch correlation key
-    // runs FIRST, so these 50 repeats of one branch cost the org exactly one
-    // unit; org-first would let this loop exhaust the ceiling and silence every
-    // other diverging branch in the org.
     for (let poll = 0; poll < 50; poll++) {
       reportBranchCanonicalPointerDivergence(signal);
     }
-    // A namespace the polled `branch-1` cannot collide with, so these really are
-    // 19 further DISTINCT branches.
     for (let branch = 0; branch < 19; branch++) {
       reportBranchCanonicalPointerDivergence({
         ...signal,
@@ -556,7 +494,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
       });
     }
 
-    // 1 for the polled branch + 19 others, all inside the ceiling.
     expect(detailEvents()).toHaveLength(20);
   });
 
@@ -574,9 +511,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
       ([event]) =>
         event === "branch_canonical_pointer_divergence_org_budget_suppressed"
     );
-    // The three branches past the ceiling are counted, not lost. No
-    // `branchArtifactId`: they were never individually reported, so naming one
-    // would imply the other two were that same branch.
     expect(rollup?.[1]).toMatchObject({
       organizationId: "org-1",
       suppressed: 3,
@@ -589,9 +523,6 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
       reportBranchCanonicalPointerDivergence(signal);
     }
 
-    // The expiry drain is the terminal path `reportDetailPointerDivergence` runs
-    // on EVERY branch-detail read, so a burst followed by quiet still reaches the
-    // aggregate. `count(detail) + sum(suppressed)` recovers the true count.
     drainBranchCanonicalDivergenceEmissions(Date.now() + 120_000);
 
     const rollup = logWarn.mock.calls.find(
@@ -605,16 +536,8 @@ describe("canonical divergence emission bound (ISS-8902)", () => {
   });
 });
 
-// ISS-8901. The predicate's consumer, the tombstoned-refresh lane, had no
-// direct coverage of it (a second consumer, `lib/pr-read-repair.ts`, was deleted
-// by ISS-11588); the rekeying off the per-installation surrogate id was visible
-// only through the lane's mocked where-clauses. The probe is ORDERED — provider id, then name — so
-// each arm is pinned on its own, and so is the case that decides between them.
 describe("branchOwnsPullRequestDetail", () => {
   it("accepts a reinstall split: one repository, two installation rows", () => {
-    // The defect shape. One repository, two installation rows: the surrogate
-    // ids disagree (that is what ISS-8901 stopped reading) but GitHub's own
-    // `githubRepoId` is the same on both, which is what makes them one repo.
     expect(
       branchOwnsPullRequestDetail(
         {
@@ -630,11 +553,6 @@ describe("branchOwnsPullRequestDetail", () => {
   });
 
   it("rejects two same-named repositories with different provider ids", () => {
-    // whitlockk, PR #7209: the conflict a name-only compare ACCEPTS. Two `acme/web`
-    // rows that are genuinely different repositories carry different provider
-    // ids; accepting the pair stamps retry/provenance on the wrong PR before
-    // the downstream `githubId` check bails out. This is the case that fails if
-    // the probe is reordered to consult the name first.
     expect(
       branchOwnsPullRequestDetail(
         {
@@ -650,8 +568,6 @@ describe("branchOwnsPullRequestDetail", () => {
   });
 
   it("follows the provider id across a rename", () => {
-    // The mirror of the case above: same repository, renamed between the two
-    // installation rows. The provider id is the identity; the name moved.
     expect(
       branchOwnsPullRequestDetail(
         {
@@ -667,9 +583,6 @@ describe("branchOwnsPullRequestDetail", () => {
   });
 
   it("falls back to the name only when a side has no provider id", () => {
-    // A repo-less row (PLN-1775 M7) has no installation relation at all, so the
-    // name arm is the only identity it has. Pinned in both directions so the
-    // fallback cannot quietly become "absent id matches anything".
     expect(
       branchOwnsPullRequestDetail(
         {
@@ -700,7 +613,6 @@ describe("branchOwnsPullRequestDetail", () => {
   });
 
   it("prefers the installation relation over the denormalized column", () => {
-    // A stale column must not decide ownership while the relation disagrees.
     expect(
       branchOwnsPullRequestDetail(
         {
@@ -713,9 +625,6 @@ describe("branchOwnsPullRequestDetail", () => {
   });
 
   it("still rejects a different repository", () => {
-    // The term the tombstoned-refresh lane depends on, and the one the
-    // rekeying must not widen: a cross-repo accept would let that lane settle a
-    // stranger's PR onto this branch.
     expect(
       branchOwnsPullRequestDetail(
         {
@@ -728,8 +637,6 @@ describe("branchOwnsPullRequestDetail", () => {
   });
 
   it("rejects a row that names no repository at all", () => {
-    // Fail closed: an absent name is not a match with anything, including
-    // another absent name.
     expect(
       branchOwnsPullRequestDetail(
         { repositoryFullName: null, repository: null },

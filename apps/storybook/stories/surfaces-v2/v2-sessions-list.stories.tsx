@@ -1,28 +1,28 @@
-import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
 import {
   BATCH_ITEM_FAILURE_MESSAGE,
   BatchItemFailureCode,
 } from "@repo/api/src/types/batch-mutation-result";
+import { SessionListField } from "@repo/api/src/types/list-query-fields";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { SESSION_STATUS_LABELS } from "@repo/api/src/types/session-status-display";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import { TagEntityType } from "@repo/api/src/types/tag";
 import { SESSIONS_NOUN } from "@repo/app/agents/lib/sessions-noun";
-import { artifactStatusFullLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
+import {
+  SESSIONS_HARNESS_COLUMN_ID,
+  SESSIONS_PROJECTS_COLUMN_LABEL,
+  SESSIONS_STATUS_COLUMN_ID,
+} from "@repo/app/agents/lib/sessions-table-columns";
+import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import { selectionSentence } from "@repo/app/shared/components/generic-artifact-surface/bulk-action-bar";
+import { pagedListUiCellIdFromKeys } from "@repo/app/shared/hooks/use-paged-list-cells";
 import { sessionStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import {
   BULK_REMOVE_TAG_ACTION_LABEL,
   BULK_TAG_ACTION_LABEL,
 } from "@repo/app/tags/lib/bulk-tag-labels";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
-import {
-  GRID_TABLE_PAGINATION_BAND_TEST_ID,
-  GRID_TABLE_SCROLL_BAND_TEST_ID,
-} from "@repo/design-system/components/ui/grid-table-list-surface";
-import { GRID_TABLE_V2_NARROW_LEADING_LABEL } from "@repo/design-system/components/ui/grid-table-v2";
+import { GRID_TABLE_SCROLL_BAND_TEST_ID } from "@repo/design-system/components/ui/grid-table-list-surface";
 import type { Meta, StoryObj } from "@storybook/react";
 import { act } from "react";
 import {
@@ -33,7 +33,9 @@ import {
   waitFor,
   within,
 } from "storybook/test";
+import { MINIMAL_VIEWPORTS } from "storybook/viewport";
 import SessionsPage from "@/app/(authenticated)/[orgSlug]/sessions/page";
+import { rightClickRow } from "../support/row-context-menu-pointer";
 import {
   addFixtureTag,
   bulkTagFixtureTag,
@@ -42,6 +44,8 @@ import {
   bulkTagWrites,
   deselectListRow,
   expectListRowTagMembership,
+  findListCard,
+  listRendersCards,
   removeFixtureTag,
   resetBulkTagFixture,
   retryFixtureTag,
@@ -49,6 +53,34 @@ import {
   withBulkTagState,
 } from "./fixtures/bulk-tag-fixtures";
 import { sessionListResponse } from "./fixtures/live-app-fixtures";
+import { projectsFixture } from "./fixtures/projects-fixtures";
+import {
+  filedSessionProject,
+  filedSessionRows,
+  listedSessionProject,
+  SELECTED_SESSION_IDS,
+  sessionGridPreferenceRoutes,
+  sessionListRoute,
+  sessionProjectClearFixture,
+  sessionProjectsRoute,
+} from "./fixtures/session-project-fixtures";
+import {
+  expectSessionProjects,
+  openSessionProjectPicker,
+  REMOVE_PROJECT_OPTION,
+  removeSessionProjectsAndUndo,
+  sessionRow,
+  showSessionColumn,
+} from "./fixtures/session-project-plays";
+import {
+  expectLoadingOnlyUnder,
+  groupedPath,
+  heldNextPageList,
+} from "./fixtures/sessions-held-page-fixtures";
+import {
+  keysetReadFiltersOn,
+  sessionsListFixtureBody,
+} from "./fixtures/sessions-keyset-fixtures";
 import {
   sessionsListApiRoutes,
   sessionsListRowsFixture,
@@ -61,17 +93,10 @@ import {
   narrowStoryViewport,
   withLiveRoute,
 } from "./live-route";
-
-// ISS-11361 Target sidebar, entry 2 of 62: Sessions List (Artifact list).
-// The live route's own page (`apps/app/.../sessions/page.tsx`, which mounts
-// `SessionsV2Page` → `SessionsListV2Host`) in the app frame, so the header,
-// date-range toolbar, filters, summary strip, table and footer are the live
-// ones. Each story is one state the live page reaches from its two reads
-// (`/agent-sessions`, `/agent-sessions/usage`) or from its URL.
+import { headerTemplateTracks } from "./narrow-pinned-name";
 
 const SESSIONS_PATH = `/${LIVE_ORG_SLUG}/sessions`;
 
-/** `sessionsListApiRoutes` with some reads answered differently. */
 function withRoutes(overrides: FixtureRoute[]): FixtureRoute[] {
   return [...overrides, ...sessionsListApiRoutes];
 }
@@ -85,14 +110,7 @@ function pending(path: string): FixtureRoute {
 }
 
 function listOf(rows: typeof sessionsListRowsFixture): FixtureRoute {
-  return {
-    method: "GET",
-    path: "/agent-sessions",
-    respond: () => ({
-      ...sessionListResponse(rows),
-      viewerScope: AgentSessionViewerScope.Organization,
-    }),
-  };
+  return sessionListRoute(() => rows);
 }
 
 const emptyUsage: FixtureRoute = {
@@ -109,26 +127,19 @@ function connectedAgent(hasConnectedAgent: boolean): FixtureRoute {
   };
 }
 
-/** The first two sessions on the page: the selection the Add Tag stories make. */
-const SELECTED_SESSION_IDS = sessionsListRowsFixture
-  .slice(0, 2)
-  .map((item) => item.id);
 const ACTIVE_STATUS_PATTERN = new RegExp(
-  SESSION_STATUS_LABELS[SESSION_STATUS.ACTIVE]
+  artifactStatusLabel(sessionStatusView("status-label", SESSION_STATUS.ACTIVE))
 );
 const NO_SELECTION = "No sessions selected";
 const ONE_SESSION_SELECTED = selectionSentence(1, SESSIONS_NOUN);
 const TWO_SESSIONS_SELECTED = selectionSentence(2, SESSIONS_NOUN);
-const NEXT_PAGE = "Go to next page";
-const PREVIOUS_PAGE = "Go to previous page";
 const FAVORITE_SESSIONS = "Favorite sessions";
 const PARTIAL_FAVORITE_RECEIPT =
   "Added to favorites for 1 of 2 sessions. 1 failed.";
-const FIRST_PAGE_NAME = sessionsListRowsFixture[0]?.name;
-const SECOND_PAGE_NAME = sessionsListRowsFixture[2]?.name;
-const SECOND_PAGE_SESSION_ID = sessionsListRowsFixture[2]?.id;
-if (!(FIRST_PAGE_NAME && SECOND_PAGE_NAME && SECOND_PAGE_SESSION_ID)) {
-  throw new Error("Expected named Sessions pagination fixtures");
+
+const OTHER_SESSION_ID = sessionsListRowsFixture[2]?.id;
+if (!OTHER_SESSION_ID) {
+  throw new Error("Expected a third Sessions fixture row");
 }
 
 type DeferredFavoriteWrite = {
@@ -139,7 +150,6 @@ type DeferredFavoriteWrite = {
 
 let favoriteWrites: DeferredFavoriteWrite[] = [];
 
-/** Every session can take a tag, and the list reflects the tags written. */
 const ADD_TAG_PARAMETERS = {
   appCore: {
     apiRoutes: withRoutes([
@@ -147,19 +157,22 @@ const ADD_TAG_PARAMETERS = {
       {
         method: "GET",
         path: "/agent-sessions",
-        respond: () =>
-          sessionListResponse(
-            sessionsListRowsFixture.map((item) =>
-              withBulkTagState(item, item.id)
+        respond: ({ searchParams }) =>
+          sessionsListFixtureBody(
+            searchParams,
+            sessionListResponse(
+              sessionsListRowsFixture.map((item) =>
+                withBulkTagState(item, item.id)
+              )
             )
           ),
       },
     ]),
-    enabledFlags: [SESSIONS_ARTIFACT_TAGS_FLAG_KEY],
+    enabledFlags: [],
   },
 };
 
-// Surface controls stay disabled because each state is a fixture-driven live page.
+// No controls: each state is a fixture-driven live page.
 const GROUP_COLLAPSE_PARAMETERS = {
   appCore: {
     apiRoutes: withRoutes([
@@ -170,9 +183,21 @@ const GROUP_COLLAPSE_PARAMETERS = {
           .map((item) => withBulkTagState(item, item.id))
       ),
     ]),
-    enabledFlags: [SESSIONS_ARTIFACT_TAGS_FLAG_KEY],
+    enabledFlags: [],
   },
 };
+
+const ONE_PROJECT_REMOVED = sessionProjectClearFixture(
+  SELECTED_SESSION_IDS.slice(0, 1)
+);
+const NO_PROJECT_REMOVED = sessionProjectClearFixture([]);
+const PARTIAL_PROJECT_UNDO = sessionProjectClearFixture(
+  SELECTED_SESSION_IDS,
+  SELECTED_SESSION_IDS[0]
+);
+
+const CLAUDE_CODE_HARNESS = "claude-code";
+const CODEX_HARNESS = "codex";
 
 const meta = {
   title: "Surfaces/Artifacts/Sessions/Sessions List",
@@ -213,23 +238,22 @@ export const Default: Story = {
       canvas.getByRole("link", { name: firstRow?.name })
     ).toBeVisible();
     await expectActiveNavItem(canvasElement, "Sessions");
-    const scrollBand = canvas.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID);
-    const footer = canvas.getByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID);
-    scrollBand.scrollTop = scrollBand.scrollHeight;
-    fireEvent.scroll(scrollBand);
-    await expect(scrollBand).toHaveClass("flex-1", "overflow-auto");
-    await expect(footer.parentElement).toBe(scrollBand.parentElement);
-    if (scrollBand.parentElement?.getBoundingClientRect().height) {
-      await waitFor(() => {
-        const bounds = footer.getBoundingClientRect();
-        expect(bounds.height).toBeGreaterThan(0);
-        expect(bounds.bottom).toBeLessThanOrEqual(globalThis.innerHeight);
-      });
-    }
+    await expect(
+      canvas.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID)
+    ).toHaveClass("flex-1", "overflow-auto");
+    // ISS-14491 Q-006: a right-click opens the row's own menu.
+    await rightClickRow(sessionRow(canvasElement, firstRow.id));
+    const items = await screen.findAllByRole("menuitem");
+    await expect(items.map((item) => item.textContent)).toEqual([
+      "Open detail",
+      "Open in new tab",
+      "Copy link",
+    ]);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   },
 };
 
-/** Both reads are still in flight. */
 export const Loading: Story = {
   parameters: {
     appCore: {
@@ -241,14 +265,51 @@ export const Loading: Story = {
   },
 };
 
-/** The rows are in; the summary strip's usage read is still in flight. */
 export const LoadingSummary: Story = {
   parameters: {
     appCore: { apiRoutes: withRoutes([pending("/agent-sessions/usage")]) },
   },
 };
 
-/** An agent is connected, but no session has synced yet. */
+export const LoadingUnderBand: Story = {
+  parameters: {
+    liveRoute: {
+      path: groupedPath(SESSIONS_PATH, [SESSIONS_STATUS_COLUMN_ID]),
+    },
+    appCore: {
+      apiRoutes: withRoutes([heldNextPageList(SESSION_STATUS.INACTIVE)]),
+    },
+  },
+  play: ({ canvasElement }) =>
+    expectLoadingOnlyUnder(
+      canvasElement,
+      pagedListUiCellIdFromKeys(SESSION_STATUS.INACTIVE),
+      pagedListUiCellIdFromKeys(SESSION_STATUS.ACTIVE)
+    ),
+};
+
+export const LoadingUnderSubgroup: Story = {
+  parameters: {
+    liveRoute: {
+      path: groupedPath(SESSIONS_PATH, [
+        SESSIONS_STATUS_COLUMN_ID,
+        SESSIONS_HARNESS_COLUMN_ID,
+      ]),
+    },
+    appCore: {
+      apiRoutes: withRoutes([
+        heldNextPageList(SESSION_STATUS.INACTIVE, CLAUDE_CODE_HARNESS),
+      ]),
+    },
+  },
+  play: ({ canvasElement }) =>
+    expectLoadingOnlyUnder(
+      canvasElement,
+      pagedListUiCellIdFromKeys(SESSION_STATUS.INACTIVE, CLAUDE_CODE_HARNESS),
+      pagedListUiCellIdFromKeys(SESSION_STATUS.INACTIVE, CODEX_HARNESS)
+    ),
+};
+
 export const Empty: Story = {
   parameters: {
     appCore: {
@@ -257,7 +318,6 @@ export const Empty: Story = {
   },
 };
 
-/** A status filter from the URL that matches no session. */
 export const NoMatches: Story = {
   parameters: {
     liveRoute: { path: `${SESSIONS_PATH}?status=${SESSION_STATUS.ERROR}` },
@@ -267,7 +327,6 @@ export const NoMatches: Story = {
   },
 };
 
-/** The session list read failed; the summary strip still loaded. */
 export const ErrorState: Story = {
   name: "Error",
   parameters: {
@@ -275,7 +334,6 @@ export const ErrorState: Story = {
   },
 };
 
-/** No session has ever synced and no agent has connected to the workspace. */
 export const NotConnected: Story = {
   parameters: {
     appCore: {
@@ -284,7 +342,6 @@ export const NotConnected: Story = {
   },
 };
 
-/** Nothing in the last 7 days, but the workspace has older sessions. */
 export const NothingInRange: Story = {
   parameters: {
     appCore: {
@@ -294,9 +351,13 @@ export const NothingInRange: Story = {
           method: "GET",
           path: "/agent-sessions",
           respond: ({ searchParams }) =>
-            searchParams.has("startDate")
-              ? sessionListResponse([])
-              : sessionListResponse(sessionsListRowsFixture),
+            sessionsListFixtureBody(
+              searchParams,
+              searchParams.has("startDate") ||
+                keysetReadFiltersOn(searchParams, SessionListField.LastActivity)
+                ? sessionListResponse([])
+                : sessionListResponse(sessionsListRowsFixture)
+            ),
         },
         connectedAgent(true),
       ]),
@@ -304,21 +365,16 @@ export const NothingInRange: Story = {
   },
 };
 
-/** The summary strip's usage read failed; the rows still loaded. */
 export const SummaryUnavailable: Story = {
   parameters: {
     appCore: { apiRoutes: withRoutes([failing("/agent-sessions/usage")]) },
   },
 };
 
-/**
- * The selection's write partly failed (ISS-12305): the picker shows the error
- * and every selected session stays selected. The existing Add retry contract
- * requires narrowing the selection to the failed sessions before retrying.
- */
 export const AddTagPartialFailure: Story = {
   beforeEach: () => resetBulkTagFixture(SELECTED_SESSION_IDS.slice(1)),
-  parameters: ADD_TAG_PARAMETERS,
+
+  parameters: { ...ADD_TAG_PARAMETERS, storySweep: { coverageMs: 8000 } },
   play: async ({ canvasElement }) => {
     await selectListRows(canvasElement, SELECTED_SESSION_IDS);
     await addFixtureTag();
@@ -335,7 +391,6 @@ export const AddTagPartialFailure: Story = {
   },
 };
 
-/** The URL carries a status filter; the list and strip show its matches. */
 export const WithActiveFilters: Story = {
   parameters: {
     liveRoute: { path: `${SESSIONS_PATH}?status=${SESSION_STATUS.INACTIVE}` },
@@ -351,7 +406,6 @@ export const WithActiveFilters: Story = {
   },
 };
 
-/** Opened from a teammate's profile: `?userId=` scopes the list to them. */
 export const OwnerScope: Story = {
   parameters: {
     liveRoute: { path: `${SESSIONS_PATH}?userId=user-priya` },
@@ -367,7 +421,6 @@ export const OwnerScope: Story = {
   },
 };
 
-/** Two sessions are selected, so the rail offers both tag mutations. */
 export const RowsSelected: Story = {
   beforeEach: () => resetBulkTagFixture(),
   parameters: ADD_TAG_PARAMETERS,
@@ -382,19 +435,27 @@ export const RowsSelected: Story = {
     await expect(
       within(rail).getByRole("button", { name: BULK_REMOVE_TAG_ACTION_LABEL })
     ).toBeInTheDocument();
+    // ISS-14491 Q-006: a right-click on a selected row acts on the selection.
+    await rightClickRow(
+      sessionRow(canvasElement, SELECTED_SESSION_IDS[0] ?? "")
+    );
+    await expect(
+      await screen.findByRole("menuitem", { name: "Copy links" })
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   },
 };
 
-/** One tag is added to every selected session in a single write. */
 export const AddTag: Story = {
   beforeEach: () => resetBulkTagFixture(),
-  parameters: ADD_TAG_PARAMETERS,
+
+  parameters: { ...ADD_TAG_PARAMETERS, storySweep: { coverageMs: 8000 } },
   play: async ({ canvasElement }) => {
     await selectListRows(canvasElement, SELECTED_SESSION_IDS);
     await addFixtureTag();
     await waitFor(() => expect(bulkTagWrites()).toHaveLength(1));
-    // Operator ruling on the ISS-12305 review (Asana precedent): the write
-    // keeps the selection.
+
     await expect(
       within(canvasElement).getByRole("toolbar", {
         name: TWO_SESSIONS_SELECTED,
@@ -410,10 +471,10 @@ export const AddTag: Story = {
   },
 };
 
-/** The selected sessions both lose their existing fixture tag. */
 export const RemoveTag: Story = {
   beforeEach: () => resetBulkTagFixture([], SELECTED_SESSION_IDS),
-  parameters: ADD_TAG_PARAMETERS,
+
+  parameters: { ...ADD_TAG_PARAMETERS, storySweep: { coverageMs: 8000 } },
   play: async ({ canvasElement }) => {
     await selectListRows(canvasElement, SELECTED_SESSION_IDS);
     await removeFixtureTag();
@@ -424,10 +485,10 @@ export const RemoveTag: Story = {
   },
 };
 
-/** One selected session loses the tag; the other is a successful no-op. */
 export const RemoveTagNotPresent: Story = {
   beforeEach: () => resetBulkTagFixture([], SELECTED_SESSION_IDS.slice(0, 1)),
-  parameters: ADD_TAG_PARAMETERS,
+
+  parameters: { ...ADD_TAG_PARAMETERS, storySweep: { coverageMs: 8000 } },
   play: async ({ canvasElement }) => {
     await selectListRows(canvasElement, SELECTED_SESSION_IDS);
     await removeFixtureTag();
@@ -438,16 +499,13 @@ export const RemoveTagNotPresent: Story = {
   },
 };
 
-/** One removal fails and remains available for the existing retry flow. */
 export const RemoveTagPartialFailure: Story = {
   beforeEach: () =>
     resetBulkTagFixture(SELECTED_SESSION_IDS.slice(1), SELECTED_SESSION_IDS),
-  // No hang: a deliberate ~15-step remove, partial-failure and retry play
-  // (#8956, ISS-10686) that took 5280ms (Sessions) and 5309ms (Branches) in CI.
-  // 10s is about 2x that; every other story keeps the sweep's 5s default.
-  parameters: { ...ADD_TAG_PARAMETERS, storySweep: { timeoutMs: 10_000 } },
+
+  parameters: { ...ADD_TAG_PARAMETERS, storySweep: { coverageMs: 15_000 } },
   play: async ({ canvasElement }) => {
-    await showSessionTagsColumn(canvasElement);
+    await showSessionColumn(canvasElement, "Tags");
     for (const id of SELECTED_SESSION_IDS) {
       await expectListRowTagMembership(canvasElement, id, true);
     }
@@ -505,21 +563,150 @@ export const RemoveTagPartialFailure: Story = {
   },
 };
 
-async function showSessionTagsColumn(canvasElement: HTMLElement) {
-  const canvas = within(canvasElement);
-  await userEvent.click(canvas.getByRole("button", { name: "Options" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "Tags" }));
-  await userEvent.keyboard("{Escape}");
-  await waitFor(() =>
-    expect(canvas.getByRole("columnheader", { name: "Tags" })).toBeVisible()
-  );
-}
+export const MoveToProjectPicker: Story = {
+  parameters: {
+    appCore: {
+      apiRoutes: withRoutes([sessionProjectsRoute, listOf(filedSessionRows)]),
+      enabledFlags: [ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const remove = await openSessionProjectPicker(canvasElement);
+    const list = remove.parentElement;
+    if (!list) {
+      throw new Error("Expected the Move to Project options");
+    }
+    await expect(
+      Array.from(list.children).map((option) => option.textContent?.trim())
+    ).toEqual([
+      ...projectsFixture.map((project) => project.name),
+      REMOVE_PROJECT_OPTION,
+    ]);
+
+    const label = remove.querySelector("span");
+    if (!label) {
+      throw new Error("Expected the Remove project label span");
+    }
+
+    if (!globalThis.navigator.userAgent.includes("jsdom")) {
+      await expect(label.getBoundingClientRect().width).toBeGreaterThan(0);
+      const resting = getComputedStyle(label).color;
+      const reference = label.ownerDocument.createElement("span");
+      reference.style.color = "var(--foreground)";
+      label.append(reference);
+      const foreground = getComputedStyle(reference).color;
+      reference.remove();
+      await expect(foreground).not.toBe(resting);
+      remove.focus();
+      await waitFor(() =>
+        expect(getComputedStyle(label).color).toBe(foreground)
+      );
+    }
+  },
+};
+
+export const RemoveProjectOneRemoved: Story = {
+  beforeEach: ONE_PROJECT_REMOVED.reset,
+  parameters: {
+    appCore: {
+      apiRoutes: withRoutes(ONE_PROJECT_REMOVED.routes),
+      enabledFlags: [ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await removeSessionProjectsAndUndo(
+      canvasElement,
+      "Project removed from 1 session"
+    );
+    await expectSessionProjects(canvasElement, [
+      filedSessionProject.name,
+      null,
+    ]);
+  },
+};
+
+export const RemoveProjectAlreadyClear: Story = {
+  beforeEach: NO_PROJECT_REMOVED.reset,
+  parameters: {
+    appCore: {
+      apiRoutes: withRoutes(NO_PROJECT_REMOVED.routes),
+      enabledFlags: [ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await openSessionProjectPicker(canvasElement));
+    await expect(
+      await screen.findByText("Couldn't remove project")
+    ).toBeVisible();
+    await expect(
+      screen.queryByRole("button", { name: "Undo" })
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const RemoveProjectUndoPartialFailure: Story = {
+  beforeEach: PARTIAL_PROJECT_UNDO.reset,
+  parameters: {
+    appCore: {
+      apiRoutes: withRoutes(PARTIAL_PROJECT_UNDO.routes),
+      enabledFlags: [ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await removeSessionProjectsAndUndo(
+      canvasElement,
+      "Project removed from 2 sessions"
+    );
+    await expectSessionProjects(canvasElement, [
+      null,
+      listedSessionProject.name,
+    ]);
+    await waitFor(() =>
+      expect(screen.getByText("Couldn't undo remove project")).toBeVisible()
+    );
+  },
+};
+
+export const OwningProjectFiled: Story = {
+  parameters: {
+    appCore: {
+      apiRoutes: withRoutes([
+        sessionProjectsRoute,
+        ...sessionGridPreferenceRoutes,
+        listOf(filedSessionRows),
+      ]),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await showSessionColumn(canvasElement, SESSIONS_PROJECTS_COLUMN_LABEL);
+    const cards = await listRendersCards(canvasElement);
+    for (const id of SELECTED_SESSION_IDS) {
+      const item = cards
+        ? await findListCard(canvasElement, id)
+        : sessionRow(canvasElement, id);
+      await expect(
+        await within(item).findByText(filedSessionProject.name)
+      ).toBeVisible();
+    }
+
+    const focused = globalThis.document.activeElement;
+    if (focused instanceof HTMLElement) {
+      focused.blur();
+    }
+  },
+};
 
 export const GroupCollapseReconcilesSelection: Story = {
   beforeEach: () => resetBulkTagFixture(),
-  parameters: GROUP_COLLAPSE_PARAMETERS,
+
+  parameters: {
+    ...GROUP_COLLAPSE_PARAMETERS,
+    storySweep: { coverageMs: 6000 },
+  },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+
+    await waitFor(() => sessionRow(canvasElement, SELECTED_SESSION_IDS[0]!));
     await userEvent.click(
       await canvas.findByRole("button", { name: "Status column options" })
     );
@@ -543,14 +730,13 @@ export const GroupCollapseReconcilesSelection: Story = {
   },
 };
 
-export const PendingFavoriteAfterPageChange: Story = {
+export const PendingFavoriteAfterSelectionChange: Story = {
   beforeEach: () => {
     favoriteWrites = [];
   },
   parameters: {
     appCore: {
       apiRoutes: withRoutes([
-        pagedSessionsRoute(),
         {
           method: "POST",
           path: "/artifacts/*",
@@ -562,6 +748,8 @@ export const PendingFavoriteAfterPageChange: Story = {
         },
       ]),
     },
+
+    storySweep: { coverageMs: 6000 },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -571,9 +759,7 @@ export const PendingFavoriteAfterPageChange: Story = {
     );
     await waitFor(() => expect(favoriteWrites).toHaveLength(2));
 
-    await userEvent.click(canvas.getByLabelText(NEXT_PAGE));
-    await expect(await canvas.findByText(SECOND_PAGE_NAME)).toBeVisible();
-    await fireEvent.click(sessionRow(canvasElement, SECOND_PAGE_SESSION_ID));
+    await fireEvent.click(sessionRow(canvasElement, OTHER_SESSION_ID));
     await expect(selectionStatus(canvasElement)).toHaveTextContent(
       ONE_SESSION_SELECTED
     );
@@ -585,9 +771,10 @@ export const PendingFavoriteAfterPageChange: Story = {
     await expect(
       await screen.findByText(PARTIAL_FAVORITE_RECEIPT)
     ).toBeInTheDocument();
-    await expect(
-      sessionRow(canvasElement, SECOND_PAGE_SESSION_ID)
-    ).toHaveAttribute("aria-selected", "true");
+    await expect(sessionRow(canvasElement, OTHER_SESSION_ID)).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
     await expect(selectionStatus(canvasElement)).toHaveTextContent(
       ONE_SESSION_SELECTED
     );
@@ -595,9 +782,6 @@ export const PendingFavoriteAfterPageChange: Story = {
     await expect(
       canvas.queryByRole("button", { name: FAVORITE_SESSIONS })
     ).not.toBeInTheDocument();
-
-    await userEvent.click(canvas.getByLabelText(PREVIOUS_PAGE));
-    await expect(await canvas.findByText(FIRST_PAGE_NAME)).toBeVisible();
     await expect(
       sessionRow(canvasElement, SELECTED_SESSION_IDS[0]!)
     ).toHaveAttribute("aria-selected", "false");
@@ -611,15 +795,13 @@ export const PendingFavoriteAfterPageChange: Story = {
   },
 };
 
-/** Pointer and keyboard interaction keep the session lead cell reachable. */
 export const HoverAndKeyboardFocus: Story = {
   beforeEach: () =>
     import.meta.env.MODE === "test" ? stubContainerWidthPx(1280) : undefined,
   parameters: {
-    appCore: {
-      apiRoutes: sessionsListApiRoutes,
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-    },
+    appCore: { apiRoutes: sessionsListApiRoutes },
+
+    storySweep: { coverageMs: 6000 },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -648,7 +830,6 @@ export const HoverAndKeyboardFocus: Story = {
   },
 };
 
-/** The production page in the dark theme. */
 export const Dark: Story = {
   globals: { theme: "dark" },
   play: async ({ canvasElement }) => {
@@ -664,14 +845,15 @@ export const Dark: Story = {
   },
 };
 
-/** The flag-on phone projection keeps the canonical status and row identity. */
 export const Narrow: Story = {
   beforeEach: narrowStoryViewport,
-  globals: { viewport: { value: "mobile1" } },
+  globals: { viewport: { value: "320-568" } },
   parameters: {
-    appCore: {
-      apiRoutes: sessionsListApiRoutes,
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+    appCore: { apiRoutes: sessionsListApiRoutes },
+    // The built-in Small mobile size under a width-height id, so the jsdom
+    // sweep measures the list at 320px and flushes this story's cleanup.
+    viewport: {
+      options: { ...MINIMAL_VIEWPORTS, "320-568": MINIMAL_VIEWPORTS.mobile1 },
     },
   },
   play: async ({ canvasElement }) => {
@@ -691,66 +873,16 @@ export const Narrow: Story = {
     if (!firstGridRow) {
       throw new Error("The narrow Sessions row must own its session name");
     }
-    await expect(canvas.getAllByRole("columnheader")).toHaveLength(1);
-    await expect(canvas.getByRole("columnheader")).toHaveTextContent(
-      GRID_TABLE_V2_NARROW_LEADING_LABEL
-    );
-    await expect(
-      within(firstGridRow).getByRole("img", {
-        name: artifactStatusFullLabel(
-          sessionStatusView(firstRow.id, firstRow.status, firstRow.rawStatus)
-        ),
-      })
-    ).toBeVisible();
-  },
-};
-
-/** The production page falls back to cards without wide-grid chrome. */
-export const NarrowCardFallback: Story = {
-  globals: { viewport: { value: "390-844" } },
-  beforeEach: () =>
-    import.meta.env.MODE === "test" ? stubContainerWidthPx(390) : undefined,
-  play: async ({ canvasElement }) => {
+    await expect(canvas.getAllByRole("columnheader").length).toBeGreaterThan(1);
+    await expect(canvas.getByRole("grid")).toHaveClass("min-w-fit");
+    // ISS-14200: every checked-visible column stays reachable below 768px;
+    // IL-20 (ISS-14493) caps the pinned Name to keep a data strip in view.
     await waitFor(() => {
-      expect(
-        canvasElement.querySelectorAll("[data-grid-card-id]").length
-      ).toBeGreaterThan(0);
+      expect(headerTemplateTracks(canvasElement)[1]).toBe("172px");
     });
-    await expect(within(canvasElement).queryByRole("grid")).toBeNull();
-    await expect(
-      canvasElement.querySelector('[data-grid-row-id="__grid-chrome__header"]')
-    ).toBeNull();
+    await expect(firstGridRow).toBeVisible();
   },
 };
-
-function pagedSessionsRoute(): FixtureRoute {
-  return {
-    method: "GET",
-    path: "/agent-sessions",
-    respond: ({ searchParams }) => {
-      const offset = Number(searchParams.get("offset") ?? 0);
-      const items =
-        offset === 0
-          ? sessionsListRowsFixture.slice(0, 2)
-          : sessionsListRowsFixture.slice(2, 4);
-      return {
-        ...sessionListResponse(items),
-        total: 26,
-        viewerScope: AgentSessionViewerScope.Organization,
-      };
-    },
-  };
-}
-
-function sessionRow(canvasElement: HTMLElement, id: string): HTMLElement {
-  const row = canvasElement.querySelector<HTMLElement>(
-    `[data-grid-row-id="${id}"]`
-  );
-  if (!row) {
-    throw new Error(`Expected session row ${id}`);
-  }
-  return row;
-}
 
 async function selectStoryRows(
   canvasElement: HTMLElement,

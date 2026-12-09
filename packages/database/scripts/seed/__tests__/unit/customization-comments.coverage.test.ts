@@ -115,7 +115,6 @@ describe("seedComments — fixed-RNG scaled threads (one comment per thread)", (
   it("cycles through every ThreadSource and reflects it in the scaled thread state", async () => {
     const { prisma, p } = buildReadyMock();
     const coreResult = buildCoreSeedResult();
-    // existingCommentCount (5) fixed anchors + 3 scaled comments/threads.
     const plan = buildFixedPlan(8);
 
     await seedComments(prisma, baselineContext, coreResult, plan);
@@ -159,8 +158,6 @@ describe("seedComments — fixed-RNG scaled threads (one comment per thread)", (
     const scaledThreadCreate =
       p.commentThread.upsert.mock.calls.at(-1)?.[0].create;
 
-    // existingCommentCount is 5, so the sole scaled thread's commentIndex is 6;
-    // pickRequired wraps that via `index % artifactIds.length` (5 artifacts).
     expect(scaledThreadCreate?.artifactId).toBe(coreResult.artifactIds[1]);
   });
 });
@@ -169,16 +166,10 @@ describe("seedComments — perf-RNG scaled threads (long-tail comment counts)", 
   it("skips a zero-sized thread and gives a multi-comment thread chained parentCommentIds", async () => {
     const { prisma, p } = buildReadyMock();
     const coreResult = buildCoreSeedResult();
-    // remainingCommentCount = 8 - 5 = 3, artifactIds.length = 5 → buckets = 2,
-    // so distributeLongTail(3, 2) allocates [3, 0]: one thread with 3
-    // comments and one thread with none.
     const plan = buildPerfPlan(8);
 
     await seedComments(prisma, baselineContext, coreResult, plan);
 
-    // 3 fixed anchor threads + 1 scaled thread. Without the
-    // `commentsInThread === 0` early return the empty bucket would upsert a
-    // 5th thread.
     expect(p.commentThread.upsert).toHaveBeenCalledTimes(4);
 
     const scaledCommentCreates = p.comment.upsert.mock.calls
@@ -186,8 +177,6 @@ describe("seedComments — perf-RNG scaled threads (long-tail comment counts)", 
       .filter((create) =>
         String(create.plainText).startsWith("Scaled seed comment")
       );
-    // Only the 3-comment thread produced scaled comments; the 0-comment
-    // thread's `commentsInThread === 0` branch returned early with no writes.
     expect(scaledCommentCreates).toHaveLength(3);
 
     const parentIds = scaledCommentCreates.map((c) => c.parentCommentId);
@@ -200,18 +189,13 @@ describe("seedComments — perf-RNG scaled threads (long-tail comment counts)", 
   it("uses the seeded RNG (not the comment-index cycle) to pick source and artifact", async () => {
     const { prisma, p } = buildReadyMock();
     const coreResult = buildCoreSeedResult();
-    // This seed picks values the comment-index cycle would not: the cycle
-    // gives sourceCycle[6 % 3] = NATIVE and artifactIds[6 % 5] = artifactIds[1].
     const plan = buildPerfPlan(8, "perf-comments-a");
 
     await seedComments(prisma, baselineContext, coreResult, plan);
 
-    // The only scaled thread is the last upsert; the three before it are the
-    // fixed anchors.
     const scaledThreadCreate =
       p.commentThread.upsert.mock.calls.at(-1)?.[0].create;
 
-    // Deterministic for a fixed rngSeed — pins current RNG-driven placement.
     expect(scaledThreadCreate?.source).toBe(ThreadSource.GITHUB);
     expect(scaledThreadCreate?.artifactId).toBe(coreResult.artifactIds[4]);
   });

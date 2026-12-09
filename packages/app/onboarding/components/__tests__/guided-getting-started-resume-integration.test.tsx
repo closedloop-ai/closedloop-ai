@@ -1,17 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * The sidebar checklist CTA and the blocking modal, mounted TOGETHER over one
- * QueryClient and one fake API (ISS-11249, ISS-11251).
- *
- * Neither half proves the product on its own: the card's own suite stubs the
- * transition hook, so it can only say a mutation was requested, and the host's
- * suites hand themselves a snapshot already parked on the phase under test. The
- * defect both tickets describe lives exactly in the seam between them — a press
- * that posts a transition the modal then does not render — so the press and the
- * screen it is supposed to produce have to be observed in one tree.
- */
-
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import {
   OnboardingRestoreOutcome,
@@ -55,9 +43,7 @@ const INVITE_ACTION_NAME =
   GETTING_STARTED_STEP_CONTENT[PendingOnboardingStep.InviteTeam].label;
 const SYNC_ACTION_NAME =
   GETTING_STARTED_STEP_CONTENT[PendingOnboardingStep.ChooseSessionSync].label;
-/** Copy only the opened invite step emits. */
 const INVITE_STEP_TITLE = "Invite people you build with";
-/** Copy only the opened sync step emits. */
 const SYNC_STEP_TITLE = "Choose what to sync";
 
 beforeEach(() => {
@@ -87,16 +73,6 @@ describe("resuming a checklist step from the sidebar card", () => {
     );
   });
 
-  /**
-   * ISS-11251. The state the operator's inert press was in: a run override owns
-   * the mount, so before the fix the card drew the SERVER run and posted a server
-   * transition this modal was not watching — the press did nothing at all, with no
-   * toast, because a failed guided transition is deliberately silent.
-   *
-   * The run here is a REAL run, not a stub: its `postTransition` runs the same
-   * machine the server path pre-flights and publishes the next snapshot, so a card
-   * that posts through it moves the very mount the reader is looking at.
-   */
   it("opens the invite step when a run override owns the mount", async () => {
     mountShell({
       syncConsentRecorded: KnownFlag.No,
@@ -112,18 +88,6 @@ describe("resuming a checklist step from the sidebar card", () => {
     );
   });
 
-  /**
-   * ISS-11249 review (@tamsinb): on the RUN path the card's own `disabled` gate
-   * never closed. `transition.isPending` belongs to the mutation the card only
-   * fires when no run is supplied, so with a run in play it is false forever — a
-   * double press posted `ResumePendingStep` twice against the same revision, the
-   * server answered 409 on the second, and the handoff run treats a determinate
-   * answer as the server ruling on the position and releases its hold.
-   *
-   * The poster here deliberately does NOT settle and does NOT move the snapshot:
-   * that is the in-flight window the gate exists to cover, and the only window in
-   * which a second press is reachable at all.
-   */
   it("posts one resume for a double press while the run's post is in flight", async () => {
     const posted: string[] = [];
     mountShell({
@@ -161,7 +125,6 @@ function mountShell({
   teamInvited,
   useRunOverride = false,
 }: {
-  /** When given, the run's poster records into it and never settles. */
   pendingPost?: string[];
   syncConsentRecorded: KnownFlag;
   teamInvited: boolean;
@@ -204,13 +167,6 @@ function mountShell({
   );
 }
 
-/**
- * The desktop shape under test: the modal host and the sidebar card as SIBLINGS,
- * handed the same run. `apps/desktop` relays that run between its two trees
- * through `guided-onboarding-run-override-store`; here they share one parent, so
- * the contract the relay exists to satisfy — one run, both mounts — is what is
- * pinned rather than the relay's plumbing.
- */
 function Shell({
   initialSnapshot,
   pendingPost,
@@ -257,12 +213,6 @@ function Shell({
   );
 }
 
-/**
- * A local run source in the shape `useGuestGuidedOnboardingRun` and
- * `useGuestGuidedOnboardingHandoff` produce: real machine, real snapshot
- * publication, no server. A stubbed `postTransition` would go green on a card
- * that posted nowhere.
- */
 function useLocalRun(
   initialSnapshot: GuidedOnboardingSnapshot,
   syncConsentRecorded: KnownFlag
@@ -330,7 +280,6 @@ function readySnapshot({
   };
 }
 
-/** A run for the mount, or the server path. Extracted to keep `Shell` flat. */
 function resolveRun({
   localRun,
   pendingPost,

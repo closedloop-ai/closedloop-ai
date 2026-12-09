@@ -13,7 +13,8 @@
  *   - the ISS-7997 metadata degrade measures its budget without the carriers,
  *     so an oversized-metadata session with a large carrier chunks instead of
  *     dead-lettering (B2);
- *   - budget exhaustion degrades newest-first rather than dead-lettering;
+ *   - an event no page can carry degrades newest-first rather than
+ *     dead-lettering;
  *   - a session over the page ceiling is chunked even when its bytes fit.
  */
 import assert from "node:assert/strict";
@@ -78,7 +79,6 @@ function buildSession(
   };
 }
 
-/** `count` distinct events, one second apart, newest LAST so sorting is observable. */
 function buildEvents(
   count: number,
   prefix: string
@@ -151,7 +151,6 @@ function baseChunks(chunks: SyncedAgentSession[]): SyncedAgentSession[] {
   return chunks.filter((chunk) => carriedEventIds(chunk).size === 0);
 }
 
-/** The ISS-7997 fixture: every compaction dimension admits it, 1 MiB raw. */
 function oversizedMetadata(buckets = 8): JsonObject {
   const metadata: JsonObject = {};
   for (let key = 0; key < buckets; key++) {
@@ -166,7 +165,6 @@ function oversizedMetadata(buckets = 8): JsonObject {
   return metadata;
 }
 
-/** Index and size of the first chunk over `maxBytes`, or null when all fit. */
 function firstOversizedChunk(
   chunks: SyncedAgentSession[],
   maxBytes: number,
@@ -218,8 +216,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
     });
     const chunks = chunksOf(prepareAgentSessionPayload(session, LARGE_CAP));
     const pages = pageChunks(chunks);
-    // COUNTERFACTUAL: a producer that ships only the newest 50/100 (the removed
-    // caps) or that replicates the carrier into every chunk fails one of these.
+
     assert.equal(
       pages.length,
       Math.ceil(total / MONITORED_ACTIVITY_SYNC_PAGE_EVENTS)
@@ -234,16 +231,20 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
     }
     assert.equal(seen.size, total);
     assert.ok([...seen.values()].every((count) => count === 1));
-    // The base carries the regular ref with its carrier stripped, and the
-    // events stream stays where it was.
-    const bases = baseChunks(chunks);
-    assert.ok(bases.length >= 1);
-    for (const base of bases) {
-      assert.equal(base.artifactRefs?.length, 1);
-      assert.equal(
-        "monitoredSessionActivity" in (base.artifactRefs?.[0] ?? {}),
-        false
-      );
+    // ISS-14597: the regular ref rides one ref page, carrier stripped, and
+    // every monitored page adds to it.
+    const refPages = baseChunks(chunks).filter(
+      (chunk) => chunk.artifactRefs !== undefined
+    );
+    assert.equal(refPages.length, 1);
+    assert.equal(refPages[0]?.artifactRefsPaginated, false);
+    assert.equal(refPages[0]?.artifactRefs?.length, 1);
+    assert.equal(
+      "monitoredSessionActivity" in (refPages[0]?.artifactRefs?.[0] ?? {}),
+      false
+    );
+    for (const page of pages) {
+      assert.equal(page.artifactRefsPaginated, true);
     }
     assert.equal(chunks.flatMap((chunk) => chunk.events).length, 1);
     for (const page of pages) {
@@ -272,8 +273,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
       chunksOf(prepareAgentSessionPayload(session, LARGE_CAP))
     );
     assert.equal(pages.length, 2);
-    // COUNTERFACTUAL: keying items by ref makes 3,600 items, four pages, and
-    // splits one event across two pages.
+
     assert.equal(
       carriedEventIds(pages[0]).size,
       MONITORED_ACTIVITY_SYNC_PAGE_EVENTS
@@ -295,7 +295,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
       assert.deepEqual(perRef[0], perRef[1]);
       assert.deepEqual(perRef[1], perRef[2]);
     }
-    // Newest first: the first page holds the newest 1,000.
+
     const firstPageIds = carriedEventIds(pages[0]);
     const newest = events.slice(-MONITORED_ACTIVITY_SYNC_PAGE_EVENTS);
     for (const event of newest) {
@@ -329,16 +329,13 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
           ref.branchName === OTHER_BRANCH
       )
     );
-    // The transport-only events are the OLDEST (their timestamps start at
-    // BASE_MS like the regular ones, so they interleave into the first page by
-    // time); wherever they land, the activity-only ref appears on exactly the
-    // pages that carry its events and nowhere else.
+
     for (const page of pages) {
       const carriesOther = [...carriedEventIds(page)].some((id) =>
         id.startsWith(`${OTHER_BRANCH}\u0000`)
       );
       assert.equal(pagesNamingOther.includes(page), carriesOther);
-      // The regular ref is on every page, carrier or not.
+
       assert.ok(
         (page.artifactRefs ?? []).some(
           (ref) =>
@@ -408,8 +405,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
         );
       }
       const session = buildSession({ artifactRefs });
-      // A cap the ref set fits but the carriers do not, so pages must split
-      // below the event ceiling on bytes alone.
+
       const stripped = estimateSessionPayloadBytes(
         { ...session, artifactRefs: artifactRefs.slice(0, 100) },
         sizer
@@ -417,9 +413,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
       const maxBytes = Math.max(stripped + 12_000, 32 * 1024);
       const prepared = prepareAgentSessionPayload(session, maxBytes, sizer);
       const chunks = chunksOf(prepared);
-      // COUNTERFACTUAL: sizing a page by summing item JSON under-counts the
-      // per-ref carrier wrappers and the activity-only envelopes, and a page
-      // then lands over the cap and dead-letters on every re-prepare.
+
       assert.equal(firstOversizedChunk(chunks, maxBytes, sizer), null);
       const shipped = new Set(
         pageChunks(chunks).flatMap((page) => [...carriedEventIds(page)])
@@ -437,9 +431,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
       session,
       SESSION_PAYLOAD_BYTE_CAP
     );
-    // COUNTERFACTUAL: measuring the degrade budget against the full carriers
-    // drives it below zero, `chunkWithBoundedMetadata` returns null, and the
-    // session is prepared `dead-letter`.
+
     const chunks = chunksOf(prepared);
     assert.equal(
       firstOversizedChunk(
@@ -455,93 +447,9 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
     assert.equal(shipped.size, 5000);
   });
 
-  test("budget exhaustion degrades newest-first, keeps the session shipping, and stamps the shipped pages Partial", () => {
-    const events = buildEvents(3000, "degrade");
-    // 396 padded events at four per chunk consume 99 of the 100 chunks, so the
-    // three pages the carrier needs get exactly one.
-    const padding = "x".repeat(20_000);
-    const session = buildSession({
-      events: Array.from({ length: 396 }, (_, index) => ({
-        externalEventId: `ev-${index}`,
-        eventType: "ToolUse",
-        toolName: padding,
-        createdAt: "2026-09-01T10:00:00.000Z",
-      })),
-      artifactRefs: [branchRef(BRANCH, events)],
-    });
-    const emptyBase = estimateSessionPayloadBytes(
-      chunkOversizedSession(
-        { ...session, events: [], artifactRefs: [] },
-        LARGE_CAP
-      )[0]
-    );
-    const oneEvent = Buffer.byteLength(JSON.stringify(session.events[0]));
-    const maxBytes = emptyBase + 4 * (oneEvent + 1) + 2048;
-    const chunks = chunkOversizedSession(session, maxBytes);
-    // COUNTERFACTUAL: propagating the page packer's exhaustion as `[]` (the
-    // required-stream rule) dead-letters a session whose events shipped fine.
-    assert.equal(chunks.length, 100);
-    assert.equal(chunks.flatMap((chunk) => chunk.events).length, 396);
-    const shipped = new Set(
-      pageChunks(chunks).flatMap((page) => [...carriedEventIds(page)])
-    );
-    assert.ok(shipped.size < events.length, "a tail must have been dropped");
-    assert.ok(shipped.size > 0, "some pages must have shipped");
-    // What shipped is the newest prefix, not an arbitrary slice.
-    const newest = events.slice(events.length - shipped.size);
-    for (const event of newest) {
-      assert.ok(shipped.has(`${BRANCH}\u0000${event.sourceEventId}`));
-    }
-    // COUNTERFACTUAL: leaving the shipped carriers `Complete` presents the
-    // prefix as the whole set — the declared-truncation honesty the removed
-    // caps had, lost.
-    for (const page of pageChunks(chunks)) {
-      for (const ref of page.artifactRefs ?? []) {
-        if (ref.kind === ArtifactRefTargetKind.Branch) {
-          assert.equal(
-            ref.monitoredSessionActivity?.completeness,
-            BranchActivityEvidenceCompleteness.Partial
-          );
-        }
-      }
-    }
-    // Every page stayed within the cap after the stamp.
-    assert.equal(
-      firstOversizedChunk(chunks, maxBytes, identitySyncPayloadSizer),
-      null
-    );
-  });
-
-  test("when no page fits and nothing else built a chunk, the split fails instead of acking a stripped base", () => {
-    const session = buildSession({
-      artifactRefs: [branchRef(BRANCH, buildEvents(1200, "nothing-fits"))],
-    });
-    // A cap the carrier-stripped base fits with no room for even one event.
-    const strippedBase = estimateSessionPayloadBytes(
-      chunkOversizedSession(
-        sessionWithoutMonitoredActivity(session),
-        LARGE_CAP
-      )[0]
-    );
-    const maxBytes = strippedBase + 40;
-    // The base itself fits at this cap — the failure below is the guard's.
-    assert.equal(
-      chunkOversizedSession(sessionWithoutMonitoredActivity(session), maxBytes)
-        .length,
-      1
-    );
-    // COUNTERFACTUAL: `committed = chunks.length > 0 ? chunks : [baseSession]`
-    // without the monitored fallback ships the carrier-less base and drops all
-    // 1,200 events with nothing marking the loss. The fallback re-splits with
-    // the carriers replicated; at this cap that base overflows too, so the
-    // split fails and the caller degrades or dead-letters.
-    assert.deepEqual(chunkOversizedSession(session, maxBytes), []);
-  });
-
-  test("when the required streams spend the whole chunk budget, the carriers ride every part instead of being dropped", () => {
-    const events = buildEvents(5, "replicated");
-    // 400 padded events at four per chunk fill all 100 chunks, so no page can
-    // be appended at all; the carrier is small enough to ride each base.
+  // ISS-14597: a session stopped at 100 parts, which cut the oldest pages.
+  test("pages behind events that fill 100 parts all ship, Complete", () => {
+    const events = buildEvents(3000, "long");
     const padding = "x".repeat(20_000);
     const session = buildSession({
       events: Array.from({ length: 400 }, (_, index) => ({
@@ -560,16 +468,20 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
     );
     const oneEvent = Buffer.byteLength(JSON.stringify(session.events[0]));
     const maxBytes = emptyBase + 4 * (oneEvent + 1) + 2048;
+
     const chunks = chunkOversizedSession(session, maxBytes);
-    // COUNTERFACTUAL: treating "no page shipped" like a dropped tail leaves
-    // 100 event chunks with no carrier anywhere — every monitored event gone,
-    // nothing stamped Partial. The pre-paging shape delivered them.
-    assert.equal(chunks.length, 100);
-    assert.equal(chunks.flatMap((chunk) => chunk.events).length, 400);
+
+    assert.ok(chunks.length > 100);
     for (const chunk of chunks) {
-      const ids = carriedEventIds(chunk);
-      assert.equal(ids.size, events.length);
-      for (const ref of chunk.artifactRefs ?? []) {
+      assert.equal(chunk.chunk?.operationEvidencePages, undefined);
+      assert.ok(estimateSessionPayloadBytes(chunk) <= maxBytes);
+    }
+    const shipped = new Set(
+      pageChunks(chunks).flatMap((page) => [...carriedEventIds(page)])
+    );
+    assert.equal(shipped.size, events.length);
+    for (const page of pageChunks(chunks)) {
+      for (const ref of page.artifactRefs ?? []) {
         if (ref.kind === ArtifactRefTargetKind.Branch) {
           assert.equal(
             ref.monitoredSessionActivity?.completeness,
@@ -578,10 +490,69 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
         }
       }
     }
+  });
+
+  test("an event no page can carry drops it and what is older, keeps the session shipping, and stamps the shipped pages Partial", () => {
+    const events = buildEvents(3000, "degrade");
+    // The oldest event alone overflows any page.
+    events[0] = {
+      ...events[0],
+      sourceEventId: `${events[0].sourceEventId}-${"x".repeat(SESSION_PAYLOAD_BYTE_CAP)}`,
+    };
+    const session = buildSession({ artifactRefs: [branchRef(BRANCH, events)] });
+
+    const chunks = chunkOversizedSession(session, SESSION_PAYLOAD_BYTE_CAP);
+
+    const shipped = new Set(
+      pageChunks(chunks).flatMap((page) => [...carriedEventIds(page)])
+    );
+    // What shipped is the newest prefix: everything but the oversized oldest.
+    assert.equal(shipped.size, events.length - 1);
+    for (const event of events.slice(1)) {
+      assert.ok(shipped.has(`${BRANCH}\u0000${event.sourceEventId}`));
+    }
+
+    // prefix as the whole set.
+    for (const page of pageChunks(chunks)) {
+      for (const ref of page.artifactRefs ?? []) {
+        if (ref.kind === ArtifactRefTargetKind.Branch) {
+          assert.equal(
+            ref.monitoredSessionActivity?.completeness,
+            BranchActivityEvidenceCompleteness.Partial
+          );
+        }
+      }
+    }
     assert.equal(
-      firstOversizedChunk(chunks, maxBytes, identitySyncPayloadSizer),
+      firstOversizedChunk(
+        chunks,
+        SESSION_PAYLOAD_BYTE_CAP,
+        identitySyncPayloadSizer
+      ),
       null
     );
+  });
+
+  test("when no page fits and nothing else built a chunk, the split fails instead of acking a stripped base", () => {
+    const session = buildSession({
+      artifactRefs: [branchRef(BRANCH, buildEvents(1200, "nothing-fits"))],
+    });
+
+    const strippedBase = estimateSessionPayloadBytes(
+      chunkOversizedSession(
+        sessionWithoutMonitoredActivity(session),
+        LARGE_CAP
+      )[0]
+    );
+    const maxBytes = strippedBase + 40;
+
+    assert.equal(
+      chunkOversizedSession(sessionWithoutMonitoredActivity(session), maxBytes)
+        .length,
+      1
+    );
+
+    assert.deepEqual(chunkOversizedSession(session, maxBytes), []);
   });
 
   test("a conflicting copy of an event identity rides the page and the cloud normalizer drops it as Partial; an identical copy is deduped", () => {
@@ -600,7 +571,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
       ],
     });
     const items = monitoredActivityPageItems(session);
-    // 3 distinct identities, one of them carried twice with differing kinds.
+
     assert.equal(items.length, 4);
     assert.equal(
       items.filter(
@@ -608,9 +579,7 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
       ).length,
       2
     );
-    // Both copies land in the one page carrier the target gets, so the cloud's
-    // shared normalizer — not `collectCandidates` — is what meets the conflict:
-    // it drops that identity and stamps the target Partial. No copy wins.
+
     const pageRefs = monitoredActivityPageRefs(session, items);
     const carriers = pageRefs.flatMap((ref) =>
       ref.kind === ArtifactRefTargetKind.Branch &&
@@ -640,7 +609,8 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
     }
   });
 
-  test("a session without carriers keeps its pre-ISS-9860 chunk shape", () => {
+  // ISS-14597: a split session's refs rode every part.
+  test("a split session without carriers sends its refs once, on a ref page", () => {
     const session = buildSession({
       events: Array.from({ length: 50 }, (_, index) => ({
         externalEventId: `ev-${index}`,
@@ -662,8 +632,9 @@ describe("ISS-9860: monitored-session activity is paged, never capped", () => {
       estimateSessionPayloadBytes({ ...session, events: [] }) + 400;
     const chunks = chunkOversizedSession(session, maxBytes);
     assert.ok(chunks.length > 1);
-    for (const chunk of chunks) {
-      assert.deepEqual(chunk.artifactRefs, session.artifactRefs);
-    }
+    const refPages = chunks.filter((chunk) => chunk.artifactRefs !== undefined);
+    assert.equal(refPages.length, 1);
+    assert.deepEqual(refPages[0]?.artifactRefs, session.artifactRefs);
+    assert.equal(refPages[0]?.artifactRefsPaginated, false);
   });
 });

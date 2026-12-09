@@ -1,30 +1,3 @@
-/**
- * ISS-6322 (batch 6/6) — parity + narrowing for the discarded Prisma writes in
- * `apps/api/app/{settings,users,teams,catalog,compute-targets}`,
- * `apps/api/lib`, `apps/api/scripts` and `apps/mcp`.
- *
- * Each site swaps a write that RETURNed every column for one that returns the
- * model's primary key. Two things must be proven, and the second is why this
- * file exists at all:
- *
- *  1. NARROWING — the write asks Postgres for exactly the primary key. Fails
- *     before the change, passes after. `PrimaryKeyColumn` names it per model so
- *     a `{ id: true }` applied to a model keyed on something else (`BranchDetail`
- *     on `artifactId`, `LocalGatewayChallengeJti` on `jti`) fails here rather
- *     than in production.
- *
- *  2. PARITY — nothing else moved. In particular `update` must still REJECT
- *     with `P2025` when its `where` matches no row: the tempting conversion is
- *     `updateMany`, which reports `{ count: 0 }` and turns a loud failure into a
- *     silent no-op. A `vi.fn().mockResolvedValue({})` cannot tell those two
- *     apart, so the existing suites for these modules are structurally blind to
- *     that regression — which is the point of driving them through
- *     `createFakeDelegate`, a double that models the row set.
- *
- * The absent-row case is asserted BEFORE and AFTER the narrowing in the same
- * suite, so a later edit that reaches for `updateMany` to shave the last
- * allocation cannot land green.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -82,7 +55,6 @@ const ORG_ID = "org-1";
 const USER_ID = "user-1";
 const NOW = new Date("2026-02-01T00:00:00.000Z");
 
-/** Route `withDb(cb)` and `withDb.tx(cb)` at the same client stub. */
 function installDb(client: Record<string, unknown>) {
   mocks.withDb.mockImplementation(
     (callback: (db: Record<string, unknown>) => unknown) => callback(client)
@@ -92,13 +64,6 @@ function installDb(client: Record<string, unknown>) {
   );
 }
 
-/**
- * The columns the last `method` write asked Postgres to RETURN.
- *
- * `null` is the un-narrowed `RETURNING *` this batch removes; `undefined` means
- * no such write ran at all, which must also fail the caller's `toEqual([pk])` —
- * a site whose write never executed is not a narrowed site.
- */
 function returnedColumns(
   delegate: FakeDelegate,
   method: "create" | "update" | "upsert"
@@ -123,8 +88,6 @@ describe("users deactivateByClerkIdAndOrg narrowing (ISS-6322)", () => {
   });
 
   it("still rejects with P2025 when no user matches, which the caller relies on", async () => {
-    // `auth-hooks` discards the return value, so the THROW is the only signal a
-    // membership-deleted webhook has that it deactivated nothing.
     const user = createFakeDelegate([]);
     installDb({ user });
 
@@ -146,8 +109,6 @@ describe("teams createWithOwner narrowing (ISS-6322)", () => {
       name: "Platform",
     });
 
-    // The TEAM create is deliberately NOT narrowed — its row is the value the
-    // service reports. Only the membership write is discarded.
     expect(created).toMatchObject({
       ok: true,
       value: { organizationId: ORG_ID, name: "Platform" },
@@ -204,9 +165,6 @@ describe("branch status-check invalidation narrowing (ISS-6322)", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("resets the detail and returns only artifactId, NOT id", async () => {
-    // `BranchDetail` is a class-table-inheritance model with NO `id` column, so
-    // `select: { id: true }` here would be a runtime Prisma error, not a subtler
-    // regression. This is the trap that broke seven sites in ISS-6319.
     const branchDetail = createFakeDelegate(
       [{ artifactId: "artifact-1", checksDetailTotalCount: 7 }],
       [["artifactId"]]
@@ -268,11 +226,6 @@ describe("github capability store narrowing (ISS-6322)", () => {
   });
 
   it("refreshes a stale row through the guarded update, never reaching the create", async () => {
-    // The guard's TRUE branch. Without this the suite only ever exercised the
-    // freshness gate failing, so an inverted `checkedAt: { lte }` comparison
-    // would have looked identical: no row updated, create runs, P2002. Here the
-    // stored verdict is OLDER than the incoming one, so the update must win and
-    // the create must never be attempted.
     const gitHubAccessCapability = createFakeDelegate([
       {
         id: "cap-1",
@@ -305,10 +258,6 @@ describe("github capability store narrowing (ISS-6322)", () => {
   });
 
   it("still routes a lost create race through the P2002 catch, not a throw", async () => {
-    // The guarded `updateMany` matches nothing (its `checkedAt <=` freshness
-    // gate fails against the seeded row), so the `create` runs and collides.
-    // The narrowed write must keep raising P2002 so the catch can re-run the
-    // guarded update — swallowing it would drop the verdict silently.
     const gitHubAccessCapability = createFakeDelegate(
       [
         {
@@ -341,7 +290,6 @@ describe("github capability store narrowing (ISS-6322)", () => {
       (write) => write.method === "create"
     );
     expect(creates).toHaveLength(1);
-    // Two guarded updates: the pre-check and the post-collision retry.
     expect(
       gitHubAccessCapability.writes.filter(
         (write) => write.method === "updateMany"

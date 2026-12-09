@@ -19,7 +19,6 @@ const syncConsentRecordSchema: z.ZodType<SyncConsentRecord> = z.object({
   tier: syncObservabilityTierSchema.nullable().default(null),
 });
 
-/** Parse a consent record that crossed the desktop preload bridge. */
 export function parseSyncConsentRecord(raw: unknown): SyncConsentRecord | null {
   const parsed = syncConsentRecordSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;

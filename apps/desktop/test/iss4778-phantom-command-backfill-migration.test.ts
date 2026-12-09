@@ -1,15 +1,3 @@
-/**
- * @file iss4778-phantom-command-backfill-migration.test.ts
- * @description ISS-4778 (Part 2 of ISS-4775): behavioural coverage for desktop
- * migration `0045_iss4778_phantom_command_backfill`.
- *
- * Applies the committed migration chain up to (but excluding) 0044, seeds a
- * resolved `skill` + its phantom `/skill` command + a GENUINE command with no
- * skill sibling, then applies 0044 and asserts the exact effect: the phantom
- * inventory row is gone, its invocations survive re-pointed at the skill, the
- * genuine command is untouched, and only the affected sessions are marked stale
- * for the boot rebuild.
- */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -138,7 +126,6 @@ type SqliteDb = Awaited<ReturnType<typeof openMigrationDatabase>>["db"];
 const APP_DIR = path.join(import.meta.dirname, "..");
 const MIGRATIONS_DIR = path.join(APP_DIR, "prisma", "migrations");
 const BACKFILL_MIGRATION_DIR = "0045_iss4778_phantom_command_backfill";
-/** Any non-zero revision; the migration must only reset the affected sessions. */
 const SEEDED_REVISION = 63;
 const SEED_TIMESTAMP = "2026-08-01T12:00:00.000Z";
 const tempDirs: string[] = [];
@@ -154,7 +141,6 @@ async function openTestDatabase(label: string): Promise<{ db: SqliteDb }> {
   return { db };
 }
 
-/** Everything that sorts strictly BEFORE 0044, so 0044's effect is isolated. */
 async function applyPredecessors(db: SqliteDb): Promise<void> {
   const sql = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
     .filter(
@@ -178,10 +164,6 @@ function readBackfillMigrationSql(): string {
   );
 }
 
-/**
- * Two sessions: one that fired the slash-invoked skill `/review` (phantom) and
- * one that fired a GENUINE `/deploy` command with no skill of that name.
- */
 async function seedFixture(db: SqliteDb): Promise<void> {
   await db.query(
     `INSERT INTO sessions (id, status, last_activity_at, data_revision)

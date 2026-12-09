@@ -1,14 +1,3 @@
-/**
- * Cache-retention contract for the shared query client (FEA-4104, whitlockk review
- * on PR #3714). The raised inactive-query retention is scoped to *listing*
- * families only: a list you navigate away from stays resident far past the stock
- * window so back/repeat navigation renders from cache instantly instead of
- * refetching and flashing a skeleton. Detail/large queries (document version
- * content, branch diffs, parsed transcripts) stay on the stock window so their
- * large payloads are not pinned in cache six times longer. A per-query gcTime
- * override still wins so any surface can opt out.
- */
-
 import { onlineManager, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectKeys } from "../../../projects/hooks/project-keys";
@@ -20,20 +9,13 @@ import {
   makeQueryClient,
 } from "../query-client";
 
-// React Query's stock inactive-query retention. The base default stays pinned to
-// this; only listing families are scoped up past it (FEA-4104).
 const REACT_QUERY_STOCK_GC_TIME_MS = 5 * 60 * 1000;
 
-// A real listing-family key and a real detail key from a shipped key factory, so
-// the scoping test exercises the exact key shapes production emits rather than
-// synthetic ones.
 const LIST_KEY = projectKeys.list({ teamId: "team-1" });
 const DETAIL_KEY = projectKeys.detail("project-1");
 
 describe("makeQueryClient gcTime constants", () => {
   it("keeps the base default on React Query's stock 5-minute window", () => {
-    // Pin the literal so this fails if the base default ever drifts. FEA-4104
-    // must NOT raise the blanket default — only listings are scoped up.
     expect(DEFAULT_QUERY_GC_TIME_MS).toBe(300_000);
     expect(DEFAULT_QUERY_GC_TIME_MS).toBe(REACT_QUERY_STOCK_GC_TIME_MS);
 
@@ -51,9 +33,6 @@ describe("makeQueryClient gcTime constants", () => {
     const staleTime = Number(
       client.getDefaultOptions().queries?.staleTime ?? 0
     );
-    // staleTime governs revalidation of a mounted query; the listing gcTime
-    // governs how long an unmounted (navigated-away) list survives. Retention
-    // must outlast staleness by a wide margin or back-nav would refetch empty.
     expect(LIST_QUERY_GC_TIME_MS).toBeGreaterThan(staleTime);
   });
 });
@@ -75,9 +54,6 @@ describe("isListQueryKey", () => {
 
 describe("makeQueryClient per-surface overrides", () => {
   it("defaults reconnect refetch on and honors a narrow opt-out", () => {
-    // ISS-5976 inverted this: the stock React Query value is the default, and a
-    // surface with a push stream (desktop local) or a mode rebuild (desktop
-    // cloud) opts OUT at its own construction site.
     expect(
       makeQueryClient().getDefaultOptions().queries?.refetchOnReconnect
     ).toBe(true);
@@ -117,8 +93,6 @@ describe("makeQueryClient per-surface overrides", () => {
   it("lets an explicit gcTime override win for a listing query (per-surface opt-out)", () => {
     const client = makeQueryClient();
     const fetchListing = vi.fn(() => Promise.resolve(["a"]));
-    // A listing query that sets its own gcTime: 0 must NOT be scoped up to the
-    // 30-minute listing window — the explicit per-query value wins.
     const resolved = client.defaultQueryOptions({
       queryKey: LIST_KEY,
       queryFn: fetchListing,
@@ -146,9 +120,6 @@ describe("makeQueryClient per-surface overrides", () => {
   });
 
   it("disables the listing scope-up when a base gcTime override is supplied (SSR path)", () => {
-    // The SSR client passes gcTime: Infinity. That must apply to *every* query,
-    // including listings, so no finite listing timer is ever scheduled on the
-    // server (codex P1). The list-scoping subclass is not used in that case.
     const client = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
     const resolved = client.defaultQueryOptions({
       queryKey: LIST_KEY,
@@ -158,8 +129,6 @@ describe("makeQueryClient per-surface overrides", () => {
   });
 
   it("keeps the desktop infinite-staleTime client on stock base gcTime for detail queries", () => {
-    // The desktop local client passes staleTime: Infinity but no gcTime, so it
-    // still gets the list-scoped client: detail queries stay on the stock window.
     const client = makeQueryClient({ staleTime: Number.POSITIVE_INFINITY });
     const resolved = client.defaultQueryOptions({
       queryKey: DETAIL_KEY,
@@ -185,40 +154,26 @@ describe("makeQueryClient retention (remount behavior)", () => {
     const client = makeQueryClient();
     const fetchListing = vi.fn(() => Promise.resolve(["a", "b", "c"]));
 
-    // Mount a listing query (an active observer) and let it settle.
     const observer = new QueryObserver(client, {
       queryKey: LIST_KEY,
       queryFn: fetchListing,
     });
-    const unsubscribe = observer.subscribe(() => {
-      // no-op: we assert against the cache/observer state below
-    });
+    const unsubscribe = observer.subscribe(() => {});
     await vi.waitFor(() =>
       expect(client.getQueryData(LIST_KEY)).toEqual(["a", "b", "c"])
     );
     expect(fetchListing).toHaveBeenCalledTimes(1);
 
-    // Navigate away: the observer unmounts, so the query goes inactive and its
-    // gcTime countdown begins.
     unsubscribe();
 
-    // Advance past React Query's stock 5-minute retention. A non-listing query
-    // would already be gone; the raised listing window must keep it resident.
     await vi.advanceTimersByTimeAsync(REACT_QUERY_STOCK_GC_TIME_MS + 60_000);
     expect(client.getQueryData(LIST_KEY)).toEqual(["a", "b", "c"]);
 
-    // Back-navigation remounts the same query: it renders synchronously from the
-    // still-resident cache — no `pending` status, no skeleton flash — which is
-    // the perceived-perf win. (A stale entry then background-revalidates; that
-    // refetch is expected and not what the fix removes, so we assert the instant
-    // cache read, not the fetch count.)
     const remount = new QueryObserver(client, {
       queryKey: LIST_KEY,
       queryFn: fetchListing,
     });
-    const remountUnsubscribe = remount.subscribe(() => {
-      // no-op
-    });
+    const remountUnsubscribe = remount.subscribe(() => {});
     const remountResult = remount.getCurrentResult();
     expect(remountResult.data).toEqual(["a", "b", "c"]);
     expect(remountResult.status).toBe("success");
@@ -234,24 +189,17 @@ describe("makeQueryClient retention (remount behavior)", () => {
       queryKey: LIST_KEY,
       queryFn: fetchListing,
     });
-    const unsubscribe = observer.subscribe(() => {
-      // no-op
-    });
+    const unsubscribe = observer.subscribe(() => {});
     await vi.waitFor(() =>
       expect(client.getQueryData(LIST_KEY)).toEqual(["x"])
     );
     unsubscribe();
 
-    // Past the raised listing window with margin: the inactive entry is
-    // garbage-collected.
     await vi.advanceTimersByTimeAsync(LIST_QUERY_GC_TIME_MS + 60_000);
     expect(client.getQueryData(LIST_KEY)).toBeUndefined();
   });
 
   it("evicts an inactive DETAIL query on the stock 5-minute window, NOT the listing window", async () => {
-    // The core whitlockk fix: a large detail query must not inherit the 30-minute
-    // listing retention. It is gone shortly after the stock window, long before
-    // the listing window would have elapsed.
     const client = makeQueryClient();
     const fetchDetail = vi.fn(() => Promise.resolve({ big: "payload" }));
 
@@ -259,36 +207,28 @@ describe("makeQueryClient retention (remount behavior)", () => {
       queryKey: DETAIL_KEY,
       queryFn: fetchDetail,
     });
-    const unsubscribe = observer.subscribe(() => {
-      // no-op
-    });
+    const unsubscribe = observer.subscribe(() => {});
     await vi.waitFor(() =>
       expect(client.getQueryData(DETAIL_KEY)).toEqual({ big: "payload" })
     );
     unsubscribe();
 
-    // Just past the stock 5-minute window the detail entry is already evicted…
     await vi.advanceTimersByTimeAsync(REACT_QUERY_STOCK_GC_TIME_MS + 60_000);
     expect(client.getQueryData(DETAIL_KEY)).toBeUndefined();
   });
 
   it("still retains a detail query through the stock window before that boundary", async () => {
-    // Guard the other side of the boundary so the eviction test above proves the
-    // 5-minute schedule, not merely that detail data is dropped immediately.
     const client = makeQueryClient();
     const observer = new QueryObserver(client, {
       queryKey: DETAIL_KEY,
       queryFn: () => Promise.resolve({ big: "payload" }),
     });
-    const unsubscribe = observer.subscribe(() => {
-      // no-op
-    });
+    const unsubscribe = observer.subscribe(() => {});
     await vi.waitFor(() =>
       expect(client.getQueryData(DETAIL_KEY)).toEqual({ big: "payload" })
     );
     unsubscribe();
 
-    // Comfortably inside the stock window: still resident.
     await vi.advanceTimersByTimeAsync(REACT_QUERY_STOCK_GC_TIME_MS - 60_000);
     expect(client.getQueryData(DETAIL_KEY)).toEqual({ big: "payload" });
   });

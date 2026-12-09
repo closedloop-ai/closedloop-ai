@@ -1,7 +1,6 @@
 import { API_KEY_SCOPES } from "@repo/api/src/types/api-key";
 import { z } from "zod";
 
-// TODO: Remove the scopes field and superRefine block once the deprecation window closes. Tracked in FEA-563.
 const createApiKeyScopesValidator = z
   .array(z.enum(API_KEY_SCOPES))
   .nonempty("At least one scope is required")

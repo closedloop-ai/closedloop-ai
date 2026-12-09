@@ -1,12 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/migration-order.mjs`.
- *
- * Drives `findMigrationDirNameViolations` through every naming and ordering
- * rule, and the sort helpers through their legacy-key and tie-break paths.
- * The calls run in a plain Node child, because the node lane's c8 only credits
- * code that runs outside a Vite-transformed worker. The child pins `Date.now`
- * so the future-prefix bound is deterministic.
- */
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -26,7 +17,6 @@ const TIMESTAMP_RULE_PREFIX = "must be named <YYYYMMDDHHMMSS>_<snake_case>";
 const SESSION_SEGMENTS = "0011_session_activity_segments";
 const GENAI_PRICES = "20260619220000_add_genai_prices_pricing_source";
 
-/** Run `body` in a child whose clock reads {@link NOW_MS}. */
 function runInChild<T>(body: string): T {
   return runModuleInChild<T>({
     body,
@@ -62,9 +52,6 @@ describe("migrationSortKey", () => {
   it(
     "keeps the LAST of the two duplicate session-segments entries",
     () => {
-      // pins current behavior; looks odd because the Map literal lists this
-      // key twice and the first entry (an identity mapping) is silently
-      // overwritten.
       expect(
         runInChild(
           `out([m.legacyMigrationSortKeys.get(${JSON.stringify(SESSION_SEGMENTS)}), m.legacyMigrationSortKeys.size]);`

@@ -1,14 +1,3 @@
-/**
- * @description ISS-7249, review cids 3821326374 / 3821326660: the dead-end
- * retry telemetry for the treatment users actually hit, asserted against the
- * REAL rendered tree.
- *
- * This file renders the real v2 list surface, the real `SessionsEmptyState`,
- * the real `SessionsRecoveryAction` Link and a real navigation adapter, finds
- * the affordance BY ITS ACCESSIBLE NAME, and clicks it. If the precedence ever
- * flips, or the Link is re-wired to the untracked handler, the click stops
- * producing telemetry and this goes red.
- */
 import { SESSIONS_RETRY_LABEL } from "@repo/app/agents/components/sessions/sessions-empty-state";
 import { DEFAULT_DATE_RANGE } from "@repo/app/shared/lib/format-utils";
 import { NavigationProvider } from "@repo/navigation/provider";
@@ -33,6 +22,7 @@ import {
 } from "../../../navigation/desktop-adapter";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
 import { SessionsView } from "../SessionsView";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import { SessionsViewTestProviders } from "./fixtures/sessions-view-render-fixture";
 
 const hooks = vi.hoisted(() => ({
@@ -51,8 +41,6 @@ const setDateRange = vi.hoisted(() => vi.fn());
 
 let desktopApiDescriptor: PropertyDescriptor | undefined;
 
-// Deliberately NOT mocked here, unlike the sibling suite: the real list content,
-// empty state and recovery Link ARE the subject.
 vi.mock("@repo/app/agents/components/sessions/sessions-summary-cards", () => ({
   SessionsSummaryCards: () => <div data-testid="sessions-summary-cards" />,
 }));
@@ -61,7 +49,6 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessionAnalytics: hooks.useAgentSessionAnalytics,
   useAgentSessionsPageData: hooks.useAgentSessionsPageData,
   useAgentSessionUsage: hooks.useAgentSessionUsage,
-  // ISS-7249: Retry cancels the exact list read before refetching it.
   useCancelAgentSessionsPageData: () => () => undefined,
 }));
 
@@ -88,18 +75,10 @@ vi.mock("@repo/app/agents/hooks/use-sessions-view-state", () => ({
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
   useFeatureFlagEnabledOptional: () => false,
-  // FEA-4201: the readiness-carrying read. `isReady` is settled-ness, not
-  // enabled-ness, and the real desktop port settles ASYNCHRONOUSLY — the
-  // signed-in account's PostHog assignment arrives over the IPC bridge. This
-  // mock pins it settled so the suites exercise the resolved state; `enabled`
-  // mirrors this suite's own set.
   useFeatureFlagGate: () => ({
     enabled: false,
     isReady: true,
   }),
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port, so this exhaustive module mock owes it an entry
-  // too. Same answer as the required gate above.
   useFeatureFlagGateOptional: () => ({
     enabled: false,
     isReady: true,
@@ -151,8 +130,6 @@ const EMPTY_USAGE = {
 
 const RECOVERY_LABEL = /clear filters and reload/i;
 
-// Minimal in-memory hash host so the desktop navigation adapter mounts without
-// a real `window.location.hash` (mirrors the desktop-adapter unit test).
 function createFakeHashHost(initialHash = ""): DesktopHashHost {
   let hash = initialHash;
   const listeners = new Set<() => void>();
@@ -182,8 +159,6 @@ function renderSessionsOnDesktop() {
     <NavigationProvider adapter={desktopNavigation.adapter}>
       <SessionsView />
     </NavigationProvider>,
-    // ISS-7869: the strip's connect wiring needs the auth/API adapters and an
-    // ambient QueryClient, which production supplies and this suite did not.
     { wrapper: SessionsViewTestProviders }
   );
 }
@@ -205,12 +180,7 @@ describe("Sessions list dead-end recovery telemetry, real tree (ISS-7249)", () =
     });
     hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
     hooks.useSessionsViewState.mockReturnValue({
-      // ISS-6382: the ISS-4655 restore gate now holds this view's read closed
-      // until the persisted view has settled, and the body renders a spinner for
-      // that window. This suite's subject is the SETTLED errored read, so it
-      // seeds a ready view — the state every mount reaches within
-      // `VIEW_RESTORE_AUTH_DEADLINE_MS` (the latch fails OPEN), and the one the
-      // other nine desktop sessions suites already seed.
+      rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
       isViewReady: true,
       sortKey: null,
       sortDir: "desc",
@@ -221,21 +191,12 @@ describe("Sessions list dead-end recovery telemetry, real tree (ISS-7249)", () =
       toggleColumn: vi.fn(),
       resetView: vi.fn(),
     });
-    // The treatment under test: a settled FAILED read with no rows —
-    // sessions_list_unavailable / fetch_failed, the branch that reports
-    // `retryOffered: true`.
     hooks.useAgentSessionsPageData.mockReturnValue({
       data: undefined,
       isFetching: false,
       isPlaceholderData: false,
       isLoading: false,
       isError: true,
-      // ISS-7528: an INITIAL rejection sets BOTH flags on the real observer
-      // (`isLoadingError = isError && no data was ever loaded`), so this
-      // hand-set fixture states both. They diverge only on a refetch failure
-      // over held data — the case a hand-set fixture cannot represent at all,
-      // and which `sessions-view-read-failure-states.test.tsx` drives through a
-      // real query instead.
       isLoadingError: true,
       refetch,
     });
@@ -277,12 +238,8 @@ describe("Sessions list dead-end recovery telemetry, real tree (ISS-7249)", () =
   it("renders the recovery Link and no Retry button for the unavailable treatment", async () => {
     renderSessionsOnDesktop();
 
-    // Positive control for the absence assertion below: the errored card really
-    // did render, and this query really can find a control in it.
     const recovery = await screen.findByRole("link", { name: RECOVERY_LABEL });
     expect(recovery).toBeTruthy();
-    // The precedence the stubbed sibling suite could not see. `onRetry` is
-    // wired, and is still unreachable, because `errorRecoveryAction` wins.
     expect(
       screen.queryByRole("button", { name: isRetryButtonName })
     ).toBeNull();
@@ -310,8 +267,6 @@ describe("Sessions list dead-end recovery telemetry, real tree (ISS-7249)", () =
 
     fireEvent.click(await screen.findByRole("link", { name: RECOVERY_LABEL }));
 
-    // The claim `retryOffered: true` makes is now observable end to end: the one
-    // affordance on screen produces the attempt record.
     await waitFor(() =>
       expect(
         recordDeadEndTelemetry.mock.calls.some(
@@ -327,8 +282,6 @@ describe("Sessions list dead-end recovery telemetry, real tree (ISS-7249)", () =
       DeadEndFlowTreatment.SessionsListUnavailable
     );
 
-    // Telemetry must not replace the behavior it observes: the real reset still
-    // ran, clearing the date window back to the default.
     expect(setDateRange).toHaveBeenCalledWith(DEFAULT_DATE_RANGE);
   });
 
@@ -337,8 +290,6 @@ describe("Sessions list dead-end recovery telemetry, real tree (ISS-7249)", () =
     await waitFor(() => expect(recordDeadEndTelemetry).toHaveBeenCalled());
     recordDeadEndTelemetry.mockClear();
 
-    // A Cmd-click opens the clean list in a new tab and deliberately leaves this
-    // tab's scope alone, so nothing was retried here and nothing may be counted.
     fireEvent.click(await screen.findByRole("link", { name: RECOVERY_LABEL }), {
       metaKey: true,
     });
@@ -352,7 +303,6 @@ describe("Sessions list dead-end recovery telemetry, real tree (ISS-7249)", () =
   });
 });
 
-/** Anchored: the fallback control is named exactly its Retry label and nothing else. */
 function isRetryButtonName(name: string): boolean {
   return name.toLowerCase() === SESSIONS_RETRY_LABEL.toLowerCase();
 }

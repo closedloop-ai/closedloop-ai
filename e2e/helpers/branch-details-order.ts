@@ -1,14 +1,15 @@
 import { expect, type Locator } from "@playwright/test";
+import {
+  LOC_METRIC_DEFINITION,
+  LocMetricDefinitionId,
+} from "@repo/api/src/types/loc-metric-definitions";
 import { DETAILS_TAB_FIELD_GROUPS_SELECTOR } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model";
 import { PRIORITY_COLUMN_LABEL } from "@repo/app/shared/lib/priority-constants";
 
-/**
- * ISS-12197's Branch Details rows in the Details tab's sections (ISS-12412),
- * typed here on purpose: the web and desktop shell specs police the shipped
- * order against the tickets, not against the host that draws it. A row the
- * fixture leaves empty is not drawn (the empty-row rule), so each section
- * shows a subsequence of its list.
- */
+const LOC_PER_DOLLAR_ROW =
+  LOC_METRIC_DEFINITION[LocMetricDefinitionId.BranchDetailPublicationLoc]
+    .canonicalLabel;
+
 const BRANCH_DETAILS_SECTIONS = [
   {
     title: "Artifact details",
@@ -37,12 +38,11 @@ const BRANCH_DETAILS_SECTIONS = [
       "Pull Request",
       "Checks status",
       "Estimated cost",
-      "LOC / $",
+      LOC_PER_DOLLAR_ROW,
     ],
   },
 ] as const;
 
-/** Served by the comprehensive Branch fixture on both hosts, so drawn. */
 const DRAWN_ROWS = [
   "Name",
   "Status",
@@ -53,18 +53,9 @@ const DRAWN_ROWS = [
   "Changes",
   "Commit count",
   "Estimated cost",
-  "LOC / $",
+  LOC_PER_DOLLAR_ROW,
 ];
 
-/**
- * The fixture serves no slug, assignee, creator, lifecycle timestamps or
- * parent, so those rows are left out under the empty-row rule.
- * Priority is explicitly null in the complete fixture, so its editable row
- * is drawn. An omitted priority still stays hidden under ISS-10995. The
- * sessions that worked the branch are on the Sessions tab, not a row
- * (ISS-12412); the last three rows are unlisted. Project is NOT here: it is per
- * host, and {@link BranchDetailsProjectRow} says why.
- */
 const ABSENT_ROWS = [
   "Slug",
   "Owner",
@@ -79,16 +70,6 @@ const ABSENT_ROWS = [
   "Checks",
 ];
 
-/**
- * Whether the host's producer carries a project at all. This is the one row
- * web and desktop DISAGREE on, so each call site states its own.
- *
- * Not the empty-row rule: `branchProjectRow` omits the row only for
- * `projectId === undefined` and otherwise reports `empty: false`, because an
- * unfiled branch is what the control exists to file (ISS-10995). The cloud read
- * always serves the key; desktop single-user mode (`shared-branches-api.ts`)
- * carries no project field at all.
- */
 export const BranchDetailsProjectRow = {
   Drawn: "drawn",
   AbsentFromProducer: "absent-from-producer",
@@ -96,12 +77,6 @@ export const BranchDetailsProjectRow = {
 export type BranchDetailsProjectRow =
   (typeof BranchDetailsProjectRow)[keyof typeof BranchDetailsProjectRow];
 
-/**
- * `details` (the shell's Details tab panel) has exactly two field sections,
- * Artifact details then Branch details (a row no section names would add a
- * third, "More"), each a subsequence of its order, with the fixture's rows
- * drawn and the empty and unlisted ones absent.
- */
 export async function expectBranchDetailsOrder(
   details: Locator,
   projectRow: BranchDetailsProjectRow

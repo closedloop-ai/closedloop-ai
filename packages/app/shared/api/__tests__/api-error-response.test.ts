@@ -98,11 +98,6 @@ describe("raw API error parsing", () => {
   });
 });
 
-/**
- * ISS-11741: the Google import toast shows the server's own message and no
- * description when there is none, so the message is read from failures the
- * real API client throws, not from `ApiError`s built by hand.
- */
 describe("serverErrorMessage", () => {
   async function rejectionFor(response: Response): Promise<unknown> {
     const client = createApiClient({

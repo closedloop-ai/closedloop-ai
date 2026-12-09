@@ -1,27 +1,3 @@
-/**
- * FEA-3982 — org-level fingerprint identity + version-keyed usage attribution.
- *
- * These exercise `mergeComponentRows` (the org dedup), `foldFkUsageIntoMerged`
- * (the FK-linked usage fold), and `foldOrphanUsageIntoMerged` (the null-FK usage
- * fold) directly, and assert the bucketing BEHAVIOR the version-by-fingerprint
- * identity change is responsible for:
- *  - two same-named components with DIFFERENT `contentHash` produce TWO distinct
- *    merged rows carrying distinct fingerprints (they do NOT collide);
- *  - two rows with the SAME name + SAME `contentHash` (e.g. the same version
- *    observed on two devices) dedupe to ONE row that folds both compute targets;
- *  - a hash-less legacy/event-minted row still renders exactly ONCE under the
- *    name-only identity (version-skew safe), with no fingerprint to badge;
- *  - (whitlockk decision) usage — FK-linked OR orphaned — carrying a
- *    `componentVersionHash` attributes to the MATCHING version bucket, NOT to the
- *    inventory row that currently holds the FK and NOT to a catch-all unversioned
- *    bucket. A device that moved hash A→B keeps its historical A sessions on A;
- *  - usage that carries NO resolvable version hash stays on the name-level bucket
- *    (skew-safe);
- *  - the linked `definitionHash` is preferred over the coarse `componentVersionHash`
- *    so usage and inventory bucket on the same exact fingerprint once linked;
- *  - the derived Source label + short fingerprint helpers behave.
- */
-
 import {
   AgentComponentKind,
   SourceType,
@@ -54,16 +30,12 @@ const HASH_A =
   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HASH_B =
   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-// An exact provenance-free fingerprint (definitionHash) HASH_A links to.
 const DEF_A =
   "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
 function usageGroup(overrides: Partial<UsageGroupRow>): UsageGroupRow {
   return {
     agentComponentId: overrides.agentComponentId ?? "row-1",
-    // ISS-4630: the usage row's own identity. Defaults to null so cases that
-    // don't set it exercise the FK'd-inventory-row slug fallback (`slugById`);
-    // cases that set it exercise the own-`(kind, key)` attribution.
     componentKind: overrides.componentKind ?? null,
     componentKey: overrides.componentKey ?? null,
     agentSessionId: overrides.agentSessionId ?? "session-1",
@@ -101,15 +73,12 @@ describe("resolveVersionFingerprint", () => {
 
 describe("usageVersionIdentityKey", () => {
   it("keys usage on the linked definitionHash, else the coarse hash, else name-only", () => {
-    // Linked → exact fingerprint bucket.
     expect(usageVersionIdentityKey(SLUG, HASH_A, DEF_A)).toBe(
       fingerprintIdentityKey(SLUG, DEF_A)
     );
-    // Unlinked → coarse componentVersionHash bucket.
     expect(usageVersionIdentityKey(SLUG, HASH_A, null)).toBe(
       fingerprintIdentityKey(SLUG, HASH_A)
     );
-    // Neither → name-level bucket (skew-safe).
     expect(usageVersionIdentityKey(SLUG, null, null)).toBe(SLUG);
   });
 });
@@ -139,12 +108,8 @@ describe("mergeComponentRows — fingerprint identity", () => {
     const entryB = merged.get(fingerprintIdentityKey(SLUG, HASH_B));
     expect(entryA?.versionFingerprint).toBe(HASH_A);
     expect(entryB?.versionFingerprint).toBe(HASH_B);
-    // Same name/slug, distinct fingerprints — the surface can tell them apart.
     expect(entryA?.slug).toBe(entryB?.slug);
     expect(entryA?.versionFingerprint).not.toBe(entryB?.versionFingerprint);
-    // FEA-4335: the routable detail key is content-hash-based, so two
-    // same-named-different-bytes components get DISTINCT detail URIs even though
-    // they share the name-level `slug`.
     expect(entryA?.routableKey).toBe(`skill::${HASH_A}`);
     expect(entryB?.routableKey).toBe(`skill::${HASH_B}`);
     expect(entryA?.routableKey).not.toBe(entryB?.routableKey);
@@ -156,7 +121,6 @@ describe("mergeComponentRows — fingerprint identity", () => {
     ]);
     const [entry] = [...merged.values()];
     expect(entry.versionFingerprint).toBeNull();
-    // No content fingerprint → name-level slug so legacy links still resolve.
     expect(entry.routableKey).toBe(SLUG);
   });
 
@@ -168,7 +132,6 @@ describe("mergeComponentRows — fingerprint identity", () => {
     const merged = mergeComponentRows(rows);
 
     expect(merged.size).toBe(1);
-    // Bucketed on the exact fingerprint, not the coarse contentHash.
     expect(merged.get(fingerprintIdentityKey(SLUG, DEF_A))).toBeDefined();
     expect(merged.get(fingerprintIdentityKey(SLUG, HASH_A))).toBeUndefined();
     const [entry] = [...merged.values()];
@@ -187,43 +150,6 @@ describe("mergeComponentRows — fingerprint identity", () => {
     const [entry] = [...merged.values()];
     expect(entry.versionFingerprint).toBe(HASH_A);
     expect([...entry.computeTargetIds].sort()).toEqual(["t1", "t2"]);
-  });
-
-  it("FEA-4247: tracks the observing user id for a normal row (owner-fallback source)", () => {
-    const rows = [
-      inventoryRow({
-        id: "row-a",
-        contentHash: null,
-        computeTarget: { id: "t1", userId: "user-42" },
-      }),
-    ];
-
-    const merged = mergeComponentRows(rows);
-
-    const [entry] = [...merged.values()];
-    expect(entry.computeTargetUserIds).toEqual(["user-42"]);
-  });
-
-  it("FEA-4247: excludes a cloud-authored (sentinel-owned) row's user from the owner fallback", () => {
-    // The sentinel's userId is the org's earliest active user, NOT the creator,
-    // so a cloud-authored row must not seed the owner fallback with it.
-    const rows = [
-      inventoryRow({
-        id: "row-cloud",
-        contentHash: null,
-        computeTargetId: "sentinel-org-1",
-        metadata: { cloudAuthored: true, source: "org_custom" },
-        computeTarget: { id: "sentinel-org-1", userId: "sentinel-owner" },
-      }),
-    ];
-
-    const merged = mergeComponentRows(rows);
-
-    const [entry] = [...merged.values()];
-    // No fallback user tracked — the row surfaces an honest-empty author set.
-    expect(entry.computeTargetUserIds).toEqual([]);
-    // The device provenance is still recorded (unchanged behavior).
-    expect(entry.computeTargetIds).toEqual(["sentinel-org-1"]);
   });
 
   it("renders a hash-less legacy row exactly once under the name-only identity (skew-safe), with no fingerprint", () => {
@@ -248,7 +174,6 @@ describe("mergeComponentRows — fingerprint identity", () => {
 
     const merged = mergeComponentRows(rows);
 
-    // One name-only bucket + one fingerprinted bucket = two rows.
     expect(merged.size).toBe(2);
   });
 });
@@ -266,8 +191,6 @@ describe("buildInventorySlugById", () => {
 
 describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", () => {
   it("attributes FK usage by its OWN carried hash, not the inventory row currently holding the FK", () => {
-    // One shared inventory row that now reads HASH_B, but historical usage on it
-    // carried HASH_A. The A usage must land on the A bucket, not B.
     const rows = [
       inventoryRow({ id: "row-a", contentHash: HASH_A }),
       inventoryRow({
@@ -279,8 +202,6 @@ describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", (
     const merged = mergeComponentRows(rows);
     const slugById = buildInventorySlugById(rows);
 
-    // The device moved to HASH_B (row-b holds the current FK), but the session
-    // that ran BEFORE the move carried HASH_A.
     const usageByComponentId = new Map<string, UsageGroupRow[]>([
       [
         "row-b",
@@ -297,7 +218,6 @@ describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", (
 
     foldFkUsageIntoMerged(merged, slugById, usageByComponentId);
 
-    // The A bucket got the historical A session; the current B bucket did NOT.
     expect(
       merged.get(fingerprintIdentityKey(SLUG, HASH_A))?.totalInvocations
     ).toBe(5);
@@ -329,7 +249,6 @@ describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", (
 
     foldFkUsageIntoMerged(merged, slugById, usageByComponentId);
 
-    // Both seeded on DEF_A → the usage folds into the single seeded bucket.
     expect(merged.size).toBe(1);
     expect(
       merged.get(fingerprintIdentityKey(SLUG, DEF_A))?.totalInvocations
@@ -361,10 +280,6 @@ describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", (
   });
 
   it("ISS-4630: attributes FK usage by its OWN (kind, key), not the FK'd inventory row's slug", () => {
-    // The usage is FK-linked to `row-a` (a `code-review` skill), but the usage
-    // row's OWN identity is a DIFFERENT skill (`other-skill`) — the divergence the
-    // detail read never got wrong (it attributes by the usage row's own key). The
-    // fold must credit `other-skill`, not `code-review`.
     const rows = [inventoryRow({ id: "row-a", contentHash: null })];
     const merged = mergeComponentRows(rows);
     const slugById = buildInventorySlugById(rows);
@@ -391,18 +306,11 @@ describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", (
 
     foldFkUsageIntoMerged(merged, slugById, usageByComponentId);
 
-    // The usage landed on its OWN identity, NOT the FK'd inventory row's slug.
     expect(merged.get(otherSlug)?.totalInvocations).toBe(6);
-    // `code-review` (the FK'd inventory row) was NOT credited the mismatched usage.
     expect(merged.get(SLUG)?.totalInvocations ?? 0).toBe(0);
   });
 
   it("ISS-4630: attributes FK usage whose inventory row is OUTSIDE the working set (no slugById entry) by its own (kind, key)", () => {
-    // The usage's FK'd inventory row (`row-uninstalled`) is not in the merged/
-    // slugById working set (uninstalled or dropped tail). Before the fix this
-    // usage was skipped (no slug) and the list under-counted to 0 while detail —
-    // reading by the usage row's own (kind, key) — still counted it. Now the fold
-    // recovers it via the usage row's own identity.
     const rows = [inventoryRow({ id: "row-a", contentHash: null })];
     const merged = mergeComponentRows(rows);
     const slugById = buildInventorySlugById(rows);
@@ -424,14 +332,10 @@ describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", (
 
     foldFkUsageIntoMerged(merged, slugById, usageByComponentId);
 
-    // Recovered onto the `code-review` family even though its FK'd inventory row
-    // was outside the working set.
     expect(merged.get(SLUG)?.totalInvocations).toBe(3);
   });
 
   it("ISS-4630: falls back to the FK'd inventory row's slug when the usage group carries no own (kind, key)", () => {
-    // A legacy group shape with no own identity (componentKind/componentKey null).
-    // The fold must still credit it via the FK'd inventory row's slug (`slugById`).
     const rows = [inventoryRow({ id: "row-a", contentHash: null })];
     const merged = mergeComponentRows(rows);
     const slugById = buildInventorySlugById(rows);
@@ -459,8 +363,6 @@ describe("foldFkUsageIntoMerged — version-keyed FK attribution (whitlockk)", (
 
 describe("foldOrphanUsageIntoMerged — version-keyed orphan attribution (whitlockk)", () => {
   it("folds orphan usage carrying a hash into the MATCHING version bucket, not an arbitrary or unversioned one", () => {
-    // A name owns two fingerprinted inventory rows. Orphan (null-FK) usage that
-    // carried HASH_A must land ON the HASH_A bucket — the version it ran against.
     const merged = mergeComponentRows([
       inventoryRow({ id: "row-a", contentHash: HASH_A }),
       inventoryRow({
@@ -475,12 +377,10 @@ describe("foldOrphanUsageIntoMerged — version-keyed orphan attribution (whitlo
       orphanUsage({ invocationCount: 3, componentVersionHash: HASH_A }),
     ]);
 
-    // No new bucket — it folded into the existing HASH_A version bucket.
     expect(merged.size).toBe(2);
     expect(
       merged.get(fingerprintIdentityKey(SLUG, HASH_A))?.totalInvocations
     ).toBe(3);
-    // HASH_B's counts did NOT move.
     expect(
       merged.get(fingerprintIdentityKey(SLUG, HASH_B))?.totalInvocations
     ).toBe(0);
@@ -506,8 +406,6 @@ describe("foldOrphanUsageIntoMerged — version-keyed orphan attribution (whitlo
   });
 
   it("keeps hash-less orphan usage on the name-level bucket (skew-safe), deterministic regardless of inventory ordering", () => {
-    // Same inputs, opposite inventory order. A version-agnostic (hash-less) orphan
-    // always lands in the same name-level bucket — never drifts between versions.
     const forward = mergeComponentRows([
       inventoryRow({ id: "row-a", contentHash: HASH_A }),
       inventoryRow({ id: "row-b", contentHash: HASH_B, computeTargetId: "t2" }),
@@ -523,7 +421,6 @@ describe("foldOrphanUsageIntoMerged — version-keyed orphan attribution (whitlo
       orphanUsage({ invocationCount: 3, componentVersionHash: null }),
     ]);
 
-    // Neither versioned bucket moved; the name-level bucket carries the usage.
     expect(forward.get(SLUG)?.totalInvocations).toBe(3);
     expect(reverse.get(SLUG)?.totalInvocations).toBe(3);
     expect(
@@ -535,8 +432,6 @@ describe("foldOrphanUsageIntoMerged — version-keyed orphan attribution (whitlo
   });
 
   it("synthesizes a versioned usage-only entry when no inventory bucket exists for the carried hash", () => {
-    // No inventory at all — the orphan's carried hash seeds a synthetic entry
-    // badged with that version.
     const merged = mergeComponentRows([]);
     foldOrphanUsageIntoMerged(merged, [
       orphanUsage({
@@ -550,7 +445,6 @@ describe("foldOrphanUsageIntoMerged — version-keyed orphan attribution (whitlo
         componentVersionHash: HASH_A,
       }),
     ]);
-    // Both orphan rows for the same name+hash collapse into ONE synthetic entry.
     expect(merged.size).toBe(1);
     const entry = merged.get(fingerprintIdentityKey(SLUG, HASH_A));
     expect(entry?.versionFingerprint).toBe(HASH_A);
@@ -584,15 +478,8 @@ describe("foldOrphanUsageIntoMerged — version-keyed orphan attribution (whitlo
 
 describe("version-identity keys-covered guard", () => {
   it("names every UsageGroupRow + OrphanUsageRow field so a new version field is a compile error, not a silent drop", () => {
-    // FEA-3982 (whitlockk): the version fold routes on `componentVersionHash` +
-    // `definitionHash`. If a new version-identity field is added to either usage
-    // type but not to the fold, this typed keys map fails `tsc` (a missing key is
-    // a type error) — surfacing it at compile time rather than as silently
-    // mis-bucketed usage in production.
     const usageGroupKeys: Record<keyof UsageGroupRow, true> = {
       agentComponentId: true,
-      // ISS-4630: the usage row's own (kind, key) identity the FK fold attributes
-      // by (mirroring the detail read); a new identity field is a compile error.
       componentKind: true,
       componentKey: true,
       agentSessionId: true,
@@ -615,7 +502,6 @@ describe("version-identity keys-covered guard", () => {
       componentVersionHash: true,
       definitionHash: true,
     };
-    // Both version-identity fields are present on both usage contracts.
     expect(usageGroupKeys.componentVersionHash).toBe(true);
     expect(usageGroupKeys.definitionHash).toBe(true);
     expect(orphanKeys.componentVersionHash).toBe(true);
@@ -639,13 +525,6 @@ describe("displaySource", () => {
   });
 });
 
-/**
- * FEA-4374: the cloud detail read hardcoded `sourceType: SourceType.Repo`, so a
- * pack-sourced component's detail always reported Repo and the web Install
- * action (gated on `isLocallyInstallable`, which needs Pack) never rendered.
- * These pin the derivation that fixed it, keeping it in parity with the
- * desktop-local reader's `toSourceType`.
- */
 describe("resolveDetailSourceType", () => {
   const baseRow = {
     componentKind: AgentComponentKind.Skill,
@@ -709,14 +588,6 @@ describe("resolveMergedSourceType", () => {
   });
 });
 
-/**
- * FEA-4374: `source` must be derived from the SAME selected pack id as
- * `sourceType`, mirroring the desktop-local reader's `pack_id`-first
- * `displaySource`. When the row is Pack-typed the web/desktop Install action
- * resolves the pack from `component.source` via `normalizePackId`, so a
- * Pack-typed row whose `source` is the repository URL (what the plain
- * `displaySource` prefers) would resolve the WRONG pack — these pin the fix.
- */
 describe("resolveDetailSourceProjection", () => {
   const baseRow = {
     componentKind: AgentComponentKind.Skill,
@@ -736,7 +607,6 @@ describe("resolveDetailSourceProjection", () => {
   });
 
   it("unions the pack id across version rows (canonical row lost provenance)", () => {
-    // canonical (first) row is pack-less; an older sibling carries the pack id
     const { sourceType, source } = resolveDetailSourceProjection(
       [
         { ...baseRow, packId: null, sourceUrl: "github.com/acme/repo" },
@@ -789,12 +659,6 @@ describe("resolveMergedSource", () => {
   });
 });
 
-/**
- * FEA-4374: an orphan-only identity (usage rows, no inventory row —
- * `buildOrphanOnlyDetail`) previously hardcoded Repo, so an orphan MCP tool read
- * Server in the list but Repo in detail. `resolveOrphanSourceType` closes that
- * gap: MCP -> Server (parity with the list), everything else keeps Repo.
- */
 describe("resolveOrphanSourceType", () => {
   it("resolves Server for an orphan MCP tool (list/detail taxonomy parity)", () => {
     expect(resolveOrphanSourceType(AgentComponentKind.Mcp)).toBe(

@@ -64,9 +64,6 @@ vi.mock("@repo/github", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/github")>()),
   deleteInstallation: async () => ({ success: true }),
 }));
-vi.mock("@/lib/public-github-repos-feature", () => ({
-  isPublicGithubReposEnabled: async () => true,
-}));
 vi.mock("@/lib/github/github-client-resolver", () => ({
   getGitHubClient: async () => ({
     ok: false,
@@ -99,10 +96,6 @@ const harness = createReceiptRouteHarness();
 const PUBLIC_REPOSITORIES = "/integrations/github/public-repositories";
 const installationIds: string[] = [];
 
-/**
- * ISS-12552: an API-key integration write records its receipt
- * in the write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 integration receipts", () => {
   beforeEach(() => {
     drive.docs = [{ id: `doc-${randomUUID()}`, name: "Receipt doc" }];
@@ -340,11 +333,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 integration receipts", () => {
   });
 });
 
-/**
- * ISS-12552: flag-off behavior equals main for integration writes. With
- * `attribution-evidence-policy` off, or for a session caller, each write runs
- * as it does on main, with no transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 integration writes match main with attribution evidence off",
   () => {

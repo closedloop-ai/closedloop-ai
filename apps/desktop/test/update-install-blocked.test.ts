@@ -145,8 +145,6 @@ test("guardUpdateDownloadPromise: a rejected download logs instead of escaping a
     { downloadPromise: Promise.reject(new Error(SQUIRREL_READONLY_MESSAGE)) },
     (message) => logged.push(message)
   );
-  // Let the rejection settle. If the guard failed to attach a handler, the
-  // node:test runner itself would fail this test with an unhandled rejection.
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(logged.length, 1);
   assert.match(logged[0], NON_FATAL_LOG_PATTERN);

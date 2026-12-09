@@ -12,19 +12,19 @@ import {
   dispatchAuditEvents,
   userAuditActor,
 } from "@/app/audit/audit-emit-service";
+import { searchIndexService } from "@/app/search/search-index-service";
 import {
   type ActivityActor,
   captureBatchPriorityChange,
 } from "@/lib/artifact-activity-capture";
 import { createArtifactFieldEditAnalyticsContext } from "@/lib/artifact-field-edit-analytics-context";
 import { captureArtifactPriorityChangeAnalytics } from "@/lib/artifact-priority-analytics";
+import {
+  SEARCH_ENTITY_TYPE_BY_ARTIFACT_TYPE,
+  type SinglePriorityArtifactType,
+} from "./single-priority-side-effects";
 import type { batchUpdatePriorityValidator } from "./validators";
 
-/**
- * The surfaces the bulk priority body accepts, taken from its own validator so
- * the two cannot drift. Surface reaches this helper at all because the priority
- * analytics event attributes by it.
- */
 type BatchPriorityEditSurface = z.infer<
   typeof batchUpdatePriorityValidator
 >["surface"];
@@ -32,24 +32,15 @@ type BatchPriorityEditSurface = z.infer<
 export type BatchPrioritySideEffectInput = {
   user: { id: string; organizationId: string };
   authMethod: ActivityActor["authMethod"];
-  priority: Priority;
+  priority: Priority | null;
   surface: BatchPriorityEditSurface;
   changedIds: string[];
   beforePriorities: ReadonlyMap<string, Priority | null>;
-  /** {@link newBulkTransactionId} — one id for every receipt of this commit. */
   transactionId: string;
-  /** False when v2 produced refusals rather than a successful no-op. */
   reportNoChange?: boolean;
+  artifactType?: SinglePriorityArtifactType;
 };
 
-/**
- * The activity receipt for a bulk priority write, recorded INSIDE that write's
- * transaction (ISS-10993). Keyed off `changedIds` so a no-op re-apply is never
- * recorded as a change. Every changed id has a `beforePriorities` key, so no
- * membership filter is needed; the value may legitimately be null, because an
- * artifact whose priority was unset records unset -> chosen as a real
- * transition.
- */
 export function captureBatchPriorityActivity(
   tx: TransactionClient,
   input: BatchPrioritySideEffectInput
@@ -69,14 +60,6 @@ export function captureBatchPriorityActivity(
   });
 }
 
-/**
- * Everything the bulk priority write emits AFTER it commits (ISS-9464).
- *
- * Both `/documents/batch-update-priority` and its `/v2` sibling call this, so
- * the audit entry (ISS-9465), the receipt and the ISS-9443 analytics guard
- * exist once. Driven off `changedIds`, never the requested ids, so a v2 batch
- * that refused some items emits nothing for them.
- */
 export function emitBatchPrioritySideEffects(
   input: BatchPrioritySideEffectInput
 ): void {
@@ -90,18 +73,7 @@ export function emitBatchPrioritySideEffects(
     user,
   } = input;
 
-  // ISS-9465 ruling 6: a bulk priority change goes on the tamper-evident
-  // ledger, reversing ISS-9688's decision to withhold the member from
-  // artifacts. Keyed off `changedIds` — the same real-transition set the
-  // receipt below uses — so a no-op re-apply never forges an entry for a
-  // change that did not happen. One bulk outbox insert off the response path,
-  // never one per document (`apps/api/AGENTS.md` — Bounded fan-out).
   const actor = userAuditActor(user.id);
-  // Guarded, and separately from the analytics emission below: a `waitUntil`
-  // throw here would 500 a batch that already committed, and one shared `try`
-  // would let either emission's failure silently cost the other. The activity
-  // receipt is NOT here — it commits with the write, in
-  // {@link captureBatchPriorityActivity}.
   try {
     dispatchAuditEvents(
       buildBulkArtifactMutationAuditEvents({
@@ -116,13 +88,12 @@ export function emitBatchPrioritySideEffects(
         transactionId,
       })
     );
-  } catch {
-    // Swallowed by design: a receipt must never fail the write.
-  }
+  } catch {}
 
-  // ISS-9443: the shipped `artifact_priority_changed` event, one per commit,
-  // kept beside `artifact_field_edit_result` because #8967 removed it without
-  // a ruling (PRD-722 AC6). An API-key write is unattributed by contract.
+  try {
+    refreshBatchPrioritySearchProjection(input);
+  } catch {}
+
   if (
     surface !== undefined &&
     authMethod !== "api_key" &&
@@ -134,14 +105,10 @@ export function emitBatchPrioritySideEffects(
         userId: user.id,
         surface,
         result: ArtifactPriorityCommitResult.Committed,
-        // `from` is OMITTED: a bulk commit has as many priors as rows, and
-        // `null` already means "the artifact held none".
         to: priority,
         artifactCount: changedIds.length,
       });
-    } catch {
-      // Swallowed by design: telemetry must never fail the write.
-    }
+    } catch {}
   }
 
   if (changedIds.length === 0 && input.reportNoChange === false) {
@@ -166,4 +133,20 @@ function batchPriorityAnalyticsContext(input: BatchPrioritySideEffectInput) {
     surface: input.surface,
     commitGroupId: input.transactionId,
   });
+}
+
+function refreshBatchPrioritySearchProjection(
+  input: BatchPrioritySideEffectInput
+): void {
+  if (input.artifactType === undefined) {
+    return;
+  }
+  searchIndexService.updatePriorityManyAfterCommit(
+    {
+      organizationId: input.user.organizationId,
+      entityType: SEARCH_ENTITY_TYPE_BY_ARTIFACT_TYPE[input.artifactType],
+    },
+    input.changedIds,
+    input.priority
+  );
 }

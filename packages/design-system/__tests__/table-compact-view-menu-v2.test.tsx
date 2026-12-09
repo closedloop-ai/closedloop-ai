@@ -16,21 +16,6 @@ const ADD_SECOND_GROUP_PATTERN = /Add second group/;
 const STATUS_PATTERN = /Status/;
 const EXPORT_LABEL = "Export CSV";
 
-/**
- * ISS-7349. The compact View menu is the narrow-layout stand-in for four
- * separate wide-layout controls, so it is the one place a phone user can read
- * and change the table's arrangement. Two things it must get right and no
- * story can check, because both live behind an opened menu:
- *
- *  - the "Then group by" row is PRESENT BUT DISABLED when nothing is grouped —
- *    a row that appears only once something else is set reads as the menu
- *    changing shape under the user;
- *  - choosing a secondary field that the primary level already uses must not be
- *    offered, and choosing the primary's field for the primary level must drop
- *    the secondary, or the table groups twice by one column and paints one row
- *    per group.
- */
-
 const GROUP_OPTIONS = [
   { id: "status", label: "Status" },
   { id: "owner", label: "Owner" },
@@ -84,11 +69,6 @@ const openSubmenu = (name: string | RegExp) =>
     key: "ArrowRight",
   });
 
-/**
- * The switch inside a `TableOptionsSwitchRow` is decorative — the menu item owns
- * the hit area and the accessible name — so a row is addressed by its label and
- * its state read off the nested switch.
- */
 const switchRow = (label: string) =>
   screen.getByRole("menuitem", { name: label });
 
@@ -123,8 +103,6 @@ describe("TableCompactViewMenu sort section", () => {
   });
 
   it("raises a CLEAR intent rather than sorting by a field named 'none'", () => {
-    // The radio group needs a string for the empty state; it must not reach the
-    // sort handler as a field id.
     const props = renderMenu({ sortBy: "name" });
 
     fireEvent.click(screen.getByRole("menuitemradio", { name: "None" }));
@@ -147,6 +125,29 @@ describe("TableCompactViewMenu sort section", () => {
       { fieldId: "name", direction: "asc" },
       { fieldId: "updated", direction: "asc" },
     ]);
+  });
+});
+
+describe("TableCompactViewMenu sort clearable", () => {
+  it("offers Remove sort on an applied rule by default", () => {
+    renderMenu(APPLIED_NAME_SORT);
+
+    openSubmenu(APPLIED_NAME_RULE);
+    expect(
+      screen.getByRole("menuitem", { name: COMPACT_REMOVE_SORT })
+    ).toBeInTheDocument();
+  });
+
+  it("withholds Remove sort when the host's clear would change nothing", () => {
+    renderMenu({ ...APPLIED_NAME_SORT, sortClearable: false });
+
+    openSubmenu(APPLIED_NAME_RULE);
+    expect(
+      screen.getByRole("menuitem", { name: COMPACT_DESCENDING })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: COMPACT_REMOVE_SORT })).toBe(
+      null
+    );
   });
 });
 
@@ -179,8 +180,6 @@ describe("TableCompactViewMenu grouping section", () => {
   });
 
   it("shows a disabled second-group row when nothing is grouped", () => {
-    // Present but disabled: a row that only appears later reads as the menu
-    // changing shape.
     renderMenu();
 
     const addSecond = screen.getByRole("menuitem", {
@@ -200,6 +199,20 @@ describe("TableCompactViewMenu grouping section", () => {
     expect(
       screen.getByRole("menuitem", { name: THEN_GROUP_BY_PATTERN })
     ).toBeInTheDocument();
+  });
+
+  it("offers no second group to a one-level surface", () => {
+    renderMenu({ grouping: GROUPED_BY_STATUS, maxGroupLevels: 1 });
+
+    expect(
+      screen.getByRole("menuitem", { name: GROUP_BY_PATTERN })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: THEN_GROUP_BY_PATTERN })
+    ).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: ADD_SECOND_GROUP_PATTERN })
+    ).toBeNull();
   });
 
   it("reads 'Add group' on the second-level trigger while it is unset", () => {
@@ -225,8 +238,6 @@ describe("TableCompactViewMenu grouping section", () => {
     const props = renderMenu({ grouping: GROUPED_BY_STATUS });
     openSubmenu(GROUP_BY_PATTERN);
 
-    // Two "None" radios are mounted at once — the sort group's and the
-    // grouping submenu's. The last one is the submenu that just opened.
     const noneItems = screen.getAllByRole("menuitemradio", { name: "None" });
     fireEvent.click(noneItems.at(-1) as HTMLElement);
 
@@ -234,7 +245,6 @@ describe("TableCompactViewMenu grouping section", () => {
   });
 
   it("omits the primary's field from the secondary options", () => {
-    // Grouping twice by one column paints one row per group.
     renderMenu({ grouping: GROUPED_BY_STATUS });
     openSubmenu(THEN_GROUP_BY_PATTERN);
 
@@ -259,20 +269,6 @@ describe("TableCompactViewMenu grouping section", () => {
   });
 });
 
-/**
- * ISS-7120 review follow-up. `DropdownMenuSubContent` ignores a focus-outside
- * that lands on a `role=menu` container, because Radix only ever puts focus
- * there by bouncing it off an item — never because a person aimed at it. Radix
- * bounces it for two different reasons, and the guard cannot tell them apart:
- * the menu sliding out from under a stationary cursor (the bug), and the pointer
- * genuinely arriving on a DISABLED item, whose `onPointerMove` calls the same
- * `onItemLeave`. This menu is where the second one is reachable — "Add second
- * group" is disabled exactly while the "Group by" submenu above it is openable —
- * so the behaviour change is pinned here rather than left to be discovered.
- *
- * Hovering a dead control no longer dismisses the submenu the person is aiming
- * at. Every other dismissal is untouched, and the two below say so.
- */
 describe("TableCompactViewMenu submenu dismissal", () => {
   it("keeps the group-by submenu open when the pointer reaches the disabled second-group row", () => {
     renderMenu();
@@ -287,9 +283,6 @@ describe("TableCompactViewMenu submenu dismissal", () => {
     expect(submenuRow.isConnected).toBe(true);
   });
 
-  // The other half, so the guard above cannot widen into "a submenu never
-  // closes": an ENABLED row takes focus itself, which is a menu item and not the
-  // container, and still closes the submenu that was open.
   it("still closes the group-by submenu when the pointer reaches an enabled row", () => {
     renderMenu();
     openSubmenu(GROUP_BY_PATTERN);
@@ -388,13 +381,6 @@ describe("TableCompactViewMenu column and metric rows", () => {
   });
 });
 
-/**
- * ISS-5316. This menu REPLACES `TableOptionsMenu` below `md` rather than sitting
- * beside it, so an action a surface appends to that menu's `trailing` slot — the
- * CSV export row — is unreachable on a phone unless this menu takes the same
- * slot (codex review). The omitted branch is the sibling: a surface with nothing
- * to append must not grow an empty region.
- */
 describe("TableCompactViewMenu trailing slot", () => {
   it("renders the appended items a surface supplies", () => {
     renderMenu({
@@ -425,3 +411,12 @@ describe("TableCompactViewMenu viewport bounds", () => {
     expect(menu.className).toContain("overflow-y-auto");
   });
 });
+
+const APPLIED_NAME_SORT = {
+  onSortsChange: vi.fn(),
+  sortBy: "name",
+  sorts: [{ direction: "asc" as const, fieldId: "name" }],
+};
+const APPLIED_NAME_RULE = /^1\./;
+const COMPACT_REMOVE_SORT = /Remove sort$/;
+const COMPACT_DESCENDING = /Descending$/;

@@ -1,11 +1,9 @@
 import type { VibeSeedContext } from "../stage";
 
-/** A branch of the vibe org as the GitHub stages need it. */
 export type SeededBranch = {
   readonly artifactId: string;
   readonly projectId: string | null;
   readonly repositoryId: string | null;
-  /** The installation repository's GitHub id, when the branch has one. */
   readonly repositoryGitHubId: number | null;
   readonly repositoryFullName: string;
   readonly branchName: string;
@@ -13,7 +11,6 @@ export type SeededBranch = {
   readonly pullRequestIdsByNumber: ReadonlyMap<number, string>;
 };
 
-/** Every live branch of the org, with the pull requests filed under it. */
 export async function readSeededBranches(
   context: VibeSeedContext
 ): Promise<SeededBranch[]> {

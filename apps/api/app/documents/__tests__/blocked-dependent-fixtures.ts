@@ -3,17 +3,6 @@ import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
 import { type ArtifactSubtype, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 
-/**
- * Shared seed/read helpers for the ISS-9632 DB-backed suites.
- *
- * Five files now drive the same graph shape — a `BLOCKED` dependent, one or more
- * inbound `BLOCKS` edges, and the statuses on either end — against a real
- * Postgres. Keeping the fixture in one place is what stops them from drifting
- * into subtly different notions of "a blocked artifact", which is the one thing
- * that would make their agreement meaningless.
- */
-
-/** The DB-backed tiers self-skip when no database is configured. */
 export const hasDatabase = Boolean(keys().DATABASE_URL);
 
 export async function seedArtifact(params: {
@@ -66,7 +55,6 @@ export function readStatus(id: string): Promise<string> {
   });
 }
 
-/** Move a blocker to a terminal status the way a real write path would. */
 export async function terminalize(params: {
   organizationId: string;
   id: string;
@@ -80,19 +68,6 @@ export async function terminalize(params: {
   );
 }
 
-/**
- * Seed `count` BLOCKED dependents all blocked by one artifact, in TWO bulk
- * statements rather than 2N round-trips — this fixture is only worth having if
- * it can exceed the chunk bound without dominating the suite's runtime.
- *
- * `createManyAndReturn` rather than `createMany` then a read-back: the insert
- * already knows the ids it generated, so re-reading them cost a third
- * round-trip AND an org-wide `status = BLOCKED` scan, inside the ambient
- * auto-rollback transaction whose 5s budget spans the whole case. The read-back
- * was also wider than its caller: it selected every BLOCKED row in the org
- * rather than the rows just inserted, so it silently depended on the case
- * seeding no other blocked artifact.
- */
 export async function seedBlockedFanOut(params: {
   organizationId: string;
   blockerId: string;

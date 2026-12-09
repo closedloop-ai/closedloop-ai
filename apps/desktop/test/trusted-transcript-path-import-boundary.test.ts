@@ -1,13 +1,3 @@
-/**
- * @file trusted-transcript-path-import-boundary.test.ts
- * @description FEA-3932: structural guard that `trusted-transcript-path.ts`
- * stays a LEAF module. It is on the desktop boot static-import graph (the
- * transcript hook anchor), so it must NOT statically import the collector graph
- * (`collectors/**`) or the materializer (which itself pulls the collector graph)
- * — that would defeat the agent-dashboard boundary the lazy `import()` of
- * discovery/materialization was designed to preserve. AST-based (import
- * specifiers only), so it is resilient to formatting and immune to comments.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -65,6 +55,5 @@ test("trusted-transcript-path.ts does not statically import the collector graph 
     [],
     `trusted-transcript-path.ts must not statically import the collector graph; found: ${offenders.join(", ")}`
   );
-  // Sanity: the guard actually parsed imports (not a no-op on an empty parse).
   assert.ok(specifiers.length > 0, "expected some import specifiers");
 });

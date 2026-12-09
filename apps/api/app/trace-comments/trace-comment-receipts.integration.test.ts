@@ -41,9 +41,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/search/search-index-service")>();
@@ -76,11 +73,6 @@ const SESSION_COMMENTS_ROUTE = "/agent-sessions/[id]/trace-comments";
 const SESSION_REPLIES_ROUTE =
   "/agent-sessions/[id]/trace-comments/[commentId]/replies";
 
-/**
- * ISS-12552: an API-key trace comment, reply, edit or delete on
- * a Session or Branch records its receipt in the comment command's own
- * transaction, so a receipt that cannot be stored rolls the comment back.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 trace comment receipts",
   () => {
@@ -264,7 +256,6 @@ function draft() {
   };
 }
 
-/** A root comment the world's caller left on the session, with no receipt. */
 async function seedTraceComment(
   world: { organizationId: string; userId: string },
   sessionId: string

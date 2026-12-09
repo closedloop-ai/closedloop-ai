@@ -2,7 +2,7 @@ import {
   DETAILS_DESIGN_HOST,
   DetailsPriorityEditorHost,
 } from "@repo/app/documents/components/details-design/details-design-preview-host";
-import { ArtifactCanvasPanel } from "@repo/app/shared/components/artifact-detail-shell/artifact-canvas-panel";
+import { ArtifactPlainPanel } from "@repo/app/shared/components/artifact-detail-shell/artifact-plain-panel";
 import {
   branchDetailsTabConfig,
   documentDetailsTabConfig,
@@ -10,29 +10,23 @@ import {
   sessionDetailsTabConfig,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-fixtures";
 import type {
-  DetailsTabArtifactType,
   DetailsTabConfig,
+  DetailsTabMockedArtifactType,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model";
 import { DetailsTabSections } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-sections";
 import { TooltipProvider } from "@repo/design-system/components/ui/tooltip";
 
-// ISS-12252, ISS-12403: the Details tab, framed for its Composites
-// stories. The Session, Branch, Document and Issue Detail pages render the
-// same tab.
-
-/** The Details tab body, on the canvas card the page gives every tab. */
 export function DetailsTabPanel({ config }: { config: DetailsTabConfig }) {
   return (
-    <ArtifactCanvasPanel label="Details">
+    <ArtifactPlainPanel label="Details">
       <DetailsTabSections
         config={config}
         priorityEditor={DetailsPriorityEditorHost}
       />
-    </ArtifactCanvasPanel>
+    </ArtifactPlainPanel>
   );
 }
 
-/** A page-height frame, so the body scrolls as it does on the page. */
 export function DetailsTabFrame({ config }: { config: DetailsTabConfig }) {
   return (
     <TooltipProvider>
@@ -43,9 +37,8 @@ export function DetailsTabFrame({ config }: { config: DetailsTabConfig }) {
   );
 }
 
-/** Each type's fixture config, as its Details tab reads it. */
 export function detailsTabFixtureConfig(
-  type: DetailsTabArtifactType
+  type: DetailsTabMockedArtifactType
 ): DetailsTabConfig {
   switch (type) {
     case "session":

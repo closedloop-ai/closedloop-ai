@@ -7,28 +7,6 @@ import {
   loadRepoSources,
 } from "./date-revival-discovery";
 
-/**
- * Keys-covered guard for the API client's date revival (ISS-5771).
- *
- * `DATE_REVIVAL_KEYS` decides, at the web/desktop parse boundary, which fields
- * become a `Date`. It is therefore load-bearing in BOTH directions:
- *
- * - a key in the list that no RESPONSE contract declares as a `Date` revives a
- *   field the contract says is a `string` — the original defect, which took the
- *   component detail page into its error boundary;
- * - a `Date`-typed response field whose key is MISSING from the list arrives as
- *   a `string` while `tsc` says `Date` — the same defect inverted.
- *
- * So this re-derives the truth from source and asserts set equality. What
- * counts as a response contract, and how a `Date` is recognized in each of the
- * two ways a contract spells one, lives in `date-revival-discovery.ts`.
- */
-
-/**
- * Floors for the "guard the guard" assertions. Deliberately far below today's
- * real numbers: they exist to catch a scan that collapsed to nothing (a broken
- * path, a renamed wrapper), not to pin a count that legitimately moves.
- */
 const MIN_ROUTE_PAYLOADS = 100;
 const MIN_REACHED_DECLARATIONS = 200;
 const MIN_DATE_KEYS = 20;
@@ -37,8 +15,6 @@ describe("DATE_REVIVAL_KEYS covers the response contract (ISS-5771)", () => {
   const discovered = discoverResponseContractDateKeys(loadRepoSources());
 
   it("reaches a non-trivial response surface", () => {
-    // Guards the guard: a broken path resolution or a renamed route wrapper
-    // would otherwise make every assertion below pass vacuously.
     expect(discovered.routePayloadCount).toBeGreaterThan(MIN_ROUTE_PAYLOADS);
     expect(discovered.reachedDeclarationCount).toBeGreaterThan(
       MIN_REACHED_DECLARATIONS
@@ -69,22 +45,10 @@ describe("DATE_REVIVAL_KEYS covers the response contract (ISS-5771)", () => {
   });
 
   it("has no array-of-Date response field, which the reviver cannot key", () => {
-    // `JSON.parse` calls its reviver with the array INDEX for elements, so a
-    // `Date[]` field would not revive through `reviveWithDates`. None exists
-    // today; this fails if one is introduced so the gap cannot appear silently.
     expect(discovered.arrayKeys).toEqual([]);
   });
 });
 
-/**
- * The discovery contract, proved against synthetic sources.
- *
- * Every fixture key is minted for this suite and appears nowhere in the repo, so
- * a case cannot pass because some unrelated real contract happens to share the
- * name — which is exactly how the missing Zod support hid: `expiresAt` is also
- * declared explicitly on `ApiKey`, so the one inferred date in the tree was
- * covered by accident.
- */
 describe("response-contract discovery (ISS-5771)", () => {
   it("reads an explicit `Date` property signature", () => {
     const keys = discoverFixtureKeys(
@@ -128,8 +92,6 @@ describe("response-contract discovery (ISS-5771)", () => {
   });
 
   it("ignores a schema no route payload reaches", () => {
-    // The whole point of the seed: a `Date` that never crosses the wire must not
-    // widen the allowlist, however it is spelled.
     const keys = discoverFixtureKeys(
       `export const StrandedSchema = z.object({ strandedFixtureAt: z.coerce.date() });
        export type StrandedPayload = z.infer<typeof StrandedSchema>;
@@ -157,10 +119,6 @@ describe("response-contract discovery (ISS-5771)", () => {
   });
 
   it("carries the owning key through a `string` type alias", () => {
-    // The walk reaches `FixtureStampAlias` only after the property name is
-    // gone, so before ISS-6208 neither side collected the key at all — and a
-    // derived table that omits it agrees with a checked-in table that omits it
-    // too, which is a guard that cannot fail.
     const discovered = discoverFixtureSources(
       `type FixtureStampAlias = string;
        type FixturePayload = { aliasedStringFixtureAt: FixtureStampAlias };`
@@ -211,10 +169,6 @@ describe("response-contract discovery (ISS-5771)", () => {
   });
 
   it("does not attribute an object's inner scalar to the property holding it", () => {
-    // The other direction of the same fix, and what stops it from turning into
-    // blanket suppression: `nestedFixtureHolder` is an object, not a timestamp,
-    // and classifying it `string` would suppress revival on a key no endpoint
-    // ever served as a scalar. Only the inner property is a `string` key.
     const discovered = discoverFixtureSources(
       `type FixtureNested = { innerStringFixtureAt: string };
        type FixturePayload = { nestedFixtureHolder: FixtureNested };`

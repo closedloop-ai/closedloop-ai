@@ -4,7 +4,7 @@ import {
   type InternalOidcVerifier,
 } from "@repo/http-service/internal-oidc";
 import {
-  DOC_SYNC_INTERNAL_DOCUMENTS_PATH,
+  DOC_SYNC_OWNERS_PATH,
   DocSyncDocumentCommand,
   docSyncDocumentPath,
 } from "@repo/realtime-contract/doc-sync-internal";
@@ -20,25 +20,21 @@ import {
   INTERNAL_REQUEST_BURST,
 } from "../http/app";
 import { HealthPath } from "../http/health";
-import type { HealthVerdict } from "../http/health-probe";
-import { createTombstones } from "../storage/tombstones";
 import { memoryStorage } from "./support/memory-storage";
 
 const verifyOidc = vi.fn<InternalOidcVerifier>(() =>
   Promise.resolve({ verdict: InternalOidcVerdict.Verified })
 );
 
-function appWithHealth(verdict: HealthVerdict) {
+function docSyncApp() {
   const hocuspocus = new Hocuspocus();
   return createDocSyncHttpApp({
     verifyOidc,
     commands: createDocumentCommands({
       hocuspocus,
       storage: memoryStorage().storage,
-      tombstones: createTombstones(),
       neverStored: createNeverStoredTracker(),
     }).commands,
-    health: { check: () => Promise.resolve(verdict) },
     connections: createConnectionControl({
       hocuspocus,
       revocations: createRevocations(),
@@ -46,7 +42,7 @@ function appWithHealth(verdict: HealthVerdict) {
   });
 }
 
-const app = appWithHealth({ ok: true });
+const app = docSyncApp();
 
 describe("createDocSyncHttpApp", () => {
   it("answers GET /health with a query string 200, as uncached JSON", async () => {
@@ -56,17 +52,6 @@ describe("createDocSyncHttpApp", () => {
     expect(response.headers.get("content-type")).toBe("application/json");
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.text()).toBe(JSON.stringify({ ok: true }));
-  });
-
-  it("answers GET /health 503 while the probe reports the database down", async () => {
-    const response = await appWithHealth({ ok: false }).request(
-      HealthPath.Health
-    );
-
-    expect(response.status).toBe(503);
-    expect(response.headers.get("content-type")).toBe("application/json");
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.text()).toBe(JSON.stringify({ ok: false }));
   });
 
   it.each(["POST", "HEAD"])(
@@ -102,19 +87,19 @@ describe("the /internal rate limits", () => {
     {
       spent: "the first-open seed's",
       drained: FIRST_OPEN_SEED_PROBE,
-      other: DOC_SYNC_INTERNAL_DOCUMENTS_PATH,
+      other: DOC_SYNC_OWNERS_PATH,
       burst: FIRST_OPEN_SEED_REQUEST_BURST,
     },
     {
       spent: "every other command's",
-      drained: DOC_SYNC_INTERNAL_DOCUMENTS_PATH,
+      drained: DOC_SYNC_OWNERS_PATH,
       other: FIRST_OPEN_SEED_PROBE,
       burst: INTERNAL_REQUEST_BURST,
     },
   ])(
     "spending $spent bucket answers it 429 and still serves the other",
     async ({ drained, other, burst }) => {
-      const app = appWithHealth({ ok: true });
+      const app = docSyncApp();
       for (let sent = 0; sent < burst; sent += 1) {
         expect((await app.request(drained, AUTHORIZED)).status).toBe(200);
       }

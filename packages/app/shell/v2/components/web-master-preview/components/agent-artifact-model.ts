@@ -1,10 +1,3 @@
-/**
- * Agentic-component fixture data for the Web Master prototype.
- *
- * Split from `agent-artifact-specialization.tsx` so the record set and its
- * lookups stay readable apart from the interactive canvas that renders them.
- */
-
 import {
   ArtifactKind,
   ArtifactStatus,

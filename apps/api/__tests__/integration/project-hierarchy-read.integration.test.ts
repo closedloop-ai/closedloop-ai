@@ -261,8 +261,6 @@ describe.skipIf(!hasDatabase)("project hierarchy bounded database read", () => {
       ).rejects.toBeInstanceOf(ProjectHierarchyStaleCursorError);
 
       const afterRank = await readFirstPage(fixture);
-      // ISS-12929 (725-F4): every kind is placeable, so a Session reorder
-      // moves the placement fence too.
       expect(afterRank.window.mutationVersion).not.toBe(
         firstPage.window.mutationVersion
       );
@@ -618,7 +616,6 @@ async function createOrderedLinks(
   return links;
 }
 
-/** The version the placement GET reports, which the tree read must match. */
 async function placementVersion(
   fixture: Awaited<ReturnType<typeof createFixture>>
 ): Promise<string | undefined> {

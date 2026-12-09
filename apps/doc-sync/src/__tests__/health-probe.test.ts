@@ -5,10 +5,11 @@ import {
   DOC_SYNC_DEPENDENCY_LOST_EVENT,
   DOC_SYNC_DEPENDENCY_RESTORED_EVENT,
   DocSyncDependency,
+  startHealthProbe,
 } from "../http/health-probe";
 
 const TIMEOUT_MS = 2000;
-const CACHE_MS = 1000;
+const INTERVAL_MS = 15_000;
 
 let error: ReturnType<typeof spyError>;
 let info: ReturnType<typeof spyInfo>;
@@ -33,7 +34,7 @@ afterEach(() => {
 });
 
 function probe(ping: () => Promise<void>) {
-  return createHealthProbe({ ping, timeoutMs: TIMEOUT_MS, cacheMs: CACHE_MS });
+  return createHealthProbe({ ping, timeoutMs: TIMEOUT_MS });
 }
 
 function refused(): Promise<void> {
@@ -58,13 +59,35 @@ function restoredLogs() {
 }
 
 describe("createHealthProbe", () => {
-  it("reports ok when the ping resolves, and logs nothing", async () => {
+  it("reports ok when the ping resolves, logging a restore on the first success only", async () => {
+    const health = probe(() => Promise.resolve());
+
+    await expect(health.check()).resolves.toEqual({ ok: true });
+    await health.check();
+
+    expect(error).not.toHaveBeenCalled();
+    expect(restoredLogs()).toEqual([
+      [
+        "Doc sync dependency restored",
+        {
+          event: DOC_SYNC_DEPENDENCY_RESTORED_EVENT,
+          dependency: DocSyncDependency.Database,
+        },
+      ],
+    ]);
+  });
+
+  it("clears a loss logged by a task replaced mid-outage on its replacement's first healthy check", async () => {
+    await probe(refused).check();
+    expect(lostLogs()).toHaveLength(1);
+    expect(restoredLogs()).toHaveLength(0);
+
     await expect(probe(() => Promise.resolve()).check()).resolves.toEqual({
       ok: true,
     });
 
-    expect(error).not.toHaveBeenCalled();
-    expect(info).not.toHaveBeenCalled();
+    expect(restoredLogs()).toHaveLength(1);
+    expect(lostLogs()).toHaveLength(1);
   });
 
   it("reports not ok when the ping rejects, logging the loss once with its code", async () => {
@@ -110,14 +133,13 @@ describe("createHealthProbe", () => {
     const first = health.check();
     await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
     await expect(first).resolves.toEqual({ ok: false });
-    await vi.advanceTimersByTimeAsync(CACHE_MS);
     const second = health.check();
     await vi.advanceTimersByTimeAsync(TIMEOUT_MS);
     await expect(second).resolves.toEqual({ ok: false });
     expect(ping).toHaveBeenCalledTimes(1);
 
     settle?.();
-    await vi.advanceTimersByTimeAsync(CACHE_MS);
+    await vi.advanceTimersByTimeAsync(0);
     const third = health.check();
     await vi.advanceTimersByTimeAsync(0);
     expect(ping).toHaveBeenCalledTimes(2);
@@ -135,34 +157,17 @@ describe("createHealthProbe", () => {
     expect(ping).toHaveBeenCalledTimes(1);
   });
 
-  it("reuses a verdict younger than cacheMs, and pings again after it", async () => {
-    const ping = vi.fn(() => Promise.resolve());
-    const health = probe(ping);
-
-    await health.check();
-    await vi.advanceTimersByTimeAsync(CACHE_MS - 1);
-    await health.check();
-    expect(ping).toHaveBeenCalledTimes(1);
-
-    await vi.advanceTimersByTimeAsync(1);
-    await health.check();
-    expect(ping).toHaveBeenCalledTimes(2);
-  });
-
   it("logs a loss once across repeated failures, and a restore once on recovery", async () => {
     let up = false;
     const health = probe(() => (up ? Promise.resolve() : refused()));
 
     await health.check();
-    await vi.advanceTimersByTimeAsync(CACHE_MS);
     await health.check();
     expect(lostLogs()).toHaveLength(1);
     expect(restoredLogs()).toHaveLength(0);
 
     up = true;
-    await vi.advanceTimersByTimeAsync(CACHE_MS);
     await expect(health.check()).resolves.toEqual({ ok: true });
-    await vi.advanceTimersByTimeAsync(CACHE_MS);
     await health.check();
 
     expect(restoredLogs()).toEqual([
@@ -175,5 +180,46 @@ describe("createHealthProbe", () => {
       ],
     ]);
     expect(lostLogs()).toHaveLength(1);
+  });
+});
+
+describe("startHealthProbe", () => {
+  it("checks at once and then every interval, logging the loss and then the restore", async () => {
+    let up = false;
+    const stop = startHealthProbe({
+      ping: () => (up ? Promise.resolve() : refused()),
+      intervalMs: INTERVAL_MS,
+      timeoutMs: TIMEOUT_MS,
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lostLogs()).toHaveLength(1);
+    expect(restoredLogs()).toHaveLength(0);
+
+    up = true;
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS - 1);
+    expect(restoredLogs()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(restoredLogs()).toHaveLength(1);
+    expect(lostLogs()).toHaveLength(1);
+
+    stop();
+  });
+
+  it("checks no more, and leaves no timer, once stopped", async () => {
+    const ping = vi.fn(() => Promise.resolve());
+    const stop = startHealthProbe({
+      ping,
+      intervalMs: INTERVAL_MS,
+      timeoutMs: TIMEOUT_MS,
+    });
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+    expect(ping).toHaveBeenCalledTimes(2);
+
+    stop();
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS * 3);
+
+    expect(ping).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

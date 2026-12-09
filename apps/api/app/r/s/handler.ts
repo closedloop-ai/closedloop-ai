@@ -26,10 +26,6 @@ export const DESKTOP_REPLAY_SNAPSHOT_MEASURED_EVENT =
 export const DESKTOP_REPLAY_SNAPSHOT_REJECTED_EVENT =
   "desktop_replay_snapshot_rejected";
 
-/**
- * The deployments that serve the replay ingress: the deployment, not the
- * caller, decides. Stage carried the ISS-11944 pilot; prod is ISS-11946.
- */
 export const DESKTOP_REPLAY_INGRESS_DD_ENVS: ReadonlySet<string> = new Set([
   "stage",
   "prod",
@@ -83,8 +79,6 @@ export async function handleDesktopReplaySnapshot(
   }
   log.info(DESKTOP_REPLAY_SNAPSHOT_MEASURED_EVENT, result.measurement);
 
-  // ISS-12222: identity is resolved after the budget, which stays keyed on
-  // the install's `node_uuid` whether or not the install is signed in.
   const forwarded = await desktopReplaySnapshotService.forward(
     result.batch,
     await desktopReplaySnapshotService.resolveSignedInDistinctId(
@@ -145,20 +139,11 @@ function readDeclaredBytes(request: Request): number | null {
   return Number(header);
 }
 
-/**
- * The renderer posts cross-origin from `app://`. Without this header posthog-js
- * reads every response, a 4xx included, as a network failure and retries it.
- */
 function withReplayCors(response: NextResponse): NextResponse {
   response.headers.set("Access-Control-Allow-Origin", "*");
   return response;
 }
 
-/**
- * posthog-js 1.372.6 retries status 0 and 5xx, never 4xx (retry-queue.js), so a
- * batch PostHog refuses with a 4xx answers 400: a retry would be refused again,
- * charging the install's budget and forwarding once more each time.
- */
 function forwardFailureStatus(failure: {
   reason: DesktopReplayForwardFailure;
   upstreamStatus?: number;

@@ -19,8 +19,6 @@ import {
   type StatusCheckRollupResult,
 } from "../index";
 
-// The function is credential-agnostic (PLN-1525 step 4): callers inject the
-// Octokit, so the tests do too — no App env, no auth mocking.
 const mockGraphql = vi.fn();
 
 const octokit = { graphql: mockGraphql } as unknown as Octokit;
@@ -240,8 +238,6 @@ describe("queryStatusCheckRollupWithProviderResult", () => {
     });
   });
 
-  // ISS-10489: a nested `response.data.data` payload keeps its errors at
-  // `response.data.errors`, so counting `error.errors` logged 0 for it.
   it("logs the error count of the envelope it recovered", async () => {
     vi.mocked(log.warn).mockClear();
     mockGraphql.mockRejectedValueOnce(
@@ -509,12 +505,6 @@ describe("queryStatusCheckRollupWithProviderResult rollup mapping", () => {
     mockGraphql.mockReset();
   });
 
-  // Pins current behavior; looks odd because the same missing repository
-  // resolves to Success with GraphqlError when GitHub returns it without
-  // throwing ("wraps graphql_error in a Success result when the repository is
-  // missing" above). Octokit rejects with partial data when the repository
-  // does not resolve, so this is the production path, and it lands on the
-  // retryable ProviderUnavailable status instead.
   it("returns ProviderUnavailable when partial GraphQL data carries a null repository", async () => {
     mockGraphql.mockRejectedValueOnce(
       Object.assign(new Error("Request failed due to response errors"), {

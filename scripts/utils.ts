@@ -2,13 +2,17 @@ import { type ExecSyncOptions, exec as execRaw } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { GIT_MAX_BUFFER_BYTES } from "./exec-git.ts";
 
-export const url = "https://github.com/vercel/next-forge";
+export const url = "https://github.com/vercel/closedloop-ai";
 
 export const cleanFileName = (file: string) =>
   file.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\\/g, "/");
 
-export const execSyncOpts: ExecSyncOptions = { stdio: "ignore" };
+export const execSyncOpts: ExecSyncOptions = {
+  stdio: "ignore",
+  maxBuffer: GIT_MAX_BUFFER_BYTES,
+};
 
 export const internalContentDirs = [join(".github", "workflows"), "docs"];
 
@@ -28,7 +32,7 @@ export const allInternalContent = [
 
 export const semver = /^\d+\.\d+\.\d+$/;
 
-export const tempDirName = "next-forge-update";
+export const tempDirName = "closedloop-ai-update";
 
 export const exec = promisify(execRaw);
 

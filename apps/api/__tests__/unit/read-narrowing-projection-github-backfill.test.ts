@@ -1,29 +1,3 @@
-/**
- * ISS-9190: the `integrations/github` backfill and `branches` reads asked
- * Postgres for every column of `BranchDetail` (~50), `PullRequestDetail` (~60,
- * `body` a `@db.Text`), `GitHubInstallationRepository` (~30),
- * `GitHubPRReview` (17) and `OAuthRateLimit` (7) and then used a handful.
- *
- * These assertions run against `createModelDouble`, which projects the stored
- * row through the `select` the way Postgres does. That is the point: a
- * characterization suite over a plain `vi.fn()` returns the superset no matter
- * what the query asked for, so it passes with the whole narrowing reverted
- * (`review-soul` on PR #5216). Here a wrong-or-absent `select` is an observable
- * change in the object the consumer receives.
- *
- * THREE PAIRS OF PATHS MEANT TO BE EQUIVALENT are the reason this file exists
- * rather than one assertion per read. Each pair gets an assertion that the two
- * members agree, not just that each is narrow:
- *
- *  1. `branchDetail` singular vs batched — one `BackfillBranch` type, two
- *     statements; a column on one only is a field a caller sees or not
- *     depending on which read served it.
- *  2. `pullRequestDetail` App vs repo-less — TWO ARMS INSIDE ONE FUNCTION,
- *     returning through one signature, so the caller cannot tell which ran.
- *  3. `pullRequestDetail` dry-run batch vs write-path lookup — the dry run
- *     previews the write, and the two feed the same comparison helpers.
- */
-
 import { BranchBaseBranchSource } from "@repo/api/src/types/artifact";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import type { GitHubReadModelPullRequest } from "@repo/api/src/types/github-read-model";
@@ -84,7 +58,6 @@ const REPO_FULL_NAME = "acme/iss9190";
 const BRANCH_NAME = "feat/iss9190";
 const AT = new Date("2026-01-01T00:00:00.000Z");
 
-/** Independently written, NOT re-derived from the constants under test. */
 const CANDIDATE_COLUMNS = ["id", "fullName", "owner", "name"];
 const BACKFILL_BRANCH_COLUMNS = [
   "artifactId",
@@ -99,6 +72,7 @@ const BACKFILL_BRANCH_COLUMNS = [
 const BACKFILL_PULL_REQUEST_COLUMNS = [
   "id",
   "number",
+  "repositoryId",
   "branchArtifactId",
   "githubId",
   "title",
@@ -125,12 +99,6 @@ const CONVERGENCE_REVIEW_COLUMNS = [
   "submittedAt",
 ];
 
-/**
- * Every column the table carries, with a DISTINCT non-null value in each one a
- * narrowed read must not return. A `null` placeholder would serialize the same
- * whether the column was omitted or selected-and-empty, which is precisely how
- * a widened select survives a suite that looks green.
- */
 function installationRepositoryRow(overrides: Row = {}): Row {
   return {
     id: REPO_ID,
@@ -156,7 +124,6 @@ function installationRepositoryRow(overrides: Row = {}): Row {
   };
 }
 
-/** `artifact` is the joined row the read's org-scope filter matches against. */
 function branchDetailRow(overrides: Row = {}): Row {
   return {
     artifactId: BRANCH_ARTIFACT_ID,
@@ -244,7 +211,6 @@ function rateLimitRow(overrides: Row = {}): Row {
   };
 }
 
-/** `pullRequestDetail` is the joined row the read's org-scope filter matches. */
 function reviewRow(overrides: Row = {}): Row {
   return {
     id: "review-1",
@@ -299,7 +265,6 @@ function providerPullRequest(
   };
 }
 
-/** The doubles are the `db` argument these helpers already take. */
 function asClient(models: Record<string, ModelDouble>): TransactionClient {
   return models as unknown as TransactionClient;
 }
@@ -341,9 +306,6 @@ describe("post-connect backfill candidate read", () => {
   });
 
   it("drops a tombstoned repository without widening the surviving read", async () => {
-    // The live row is what makes this falsifiable: with only the tombstoned
-    // one, the read returns nothing, `returnedColumns` is `[]` whatever the
-    // query selected, and the column assertion could not fail.
     const gitHubInstallationRepository = createModelDouble([
       installationRepositoryRow({ id: "removed-repo", removedAt: AT }),
       installationRepositoryRow(),
@@ -375,8 +337,6 @@ describe("backfill branch reads — singular and batched", () => {
       providerPullRequest(),
     ]);
 
-    // The row itself, not the recorded argument: `lastSyncErrorMessage` and the
-    // fetch-provenance columns are absent from what the consumer receives.
     expect(singular).toEqual({
       artifactId: BRANCH_ARTIFACT_ID,
       branchName: BRANCH_NAME,
@@ -387,8 +347,6 @@ describe("backfill branch reads — singular and batched", () => {
       headSha: "sha-branch",
       lastActivityAt: AT,
     });
-    // The pair agreement, stated as an assertion rather than as a claim: if one
-    // read narrowed and the other did not, these two objects would differ.
     expect(batched.get(BRANCH_NAME)).toEqual(singular);
     expect(branchDetail.returnedColumns).toEqual([
       BACKFILL_BRANCH_COLUMNS,
@@ -432,12 +390,8 @@ describe("backfill pull-request identity read — both arms of one signature", (
 
     expect(app.findUnique).toHaveBeenCalledTimes(1);
     expect(repoLess.findFirst).toHaveBeenCalledTimes(1);
-    // `body` is the one that matters most: a `@db.Text` column dragged behind
-    // every pull request of a 500-item payload, inside the 30 s transaction.
     expect(viaUnique).not.toHaveProperty("body");
     expect(viaFirst).not.toHaveProperty("body");
-    // Both arms return through ONE signature, so a caller cannot tell which ran
-    // — which is exactly why they must not be able to differ.
     expect(Object.keys(viaFirst ?? {})).toEqual(Object.keys(viaUnique ?? {}));
     expect(app.returnedColumns).toEqual([BACKFILL_PULL_REQUEST_COLUMNS]);
     expect(repoLess.returnedColumns).toEqual([BACKFILL_PULL_REQUEST_COLUMNS]);
@@ -457,8 +411,6 @@ describe("backfill dry run", () => {
       pullRequests: [providerPullRequest()],
     });
 
-    // The projection matched, so the dry run reached every comparison that
-    // consumes these columns rather than skipping past them.
     expect(diff.skippedBranchCount).toBe(0);
     expect(pullRequestDetail.returnedColumns).toEqual([
       BACKFILL_PULL_REQUEST_COLUMNS,
@@ -486,9 +438,6 @@ describe("branch refresh budget", () => {
     );
 
     expect(result).toEqual({ ok: true });
-    // `requestCount` is compared inside the conditional `updateMany` predicate,
-    // never against a snapshot a concurrent consumer could stale, so the read
-    // has no reason to carry it.
     expect(oAuthRateLimit.returnedColumns).toEqual([
       RATE_LIMIT_COLUMNS,
       RATE_LIMIT_COLUMNS,
@@ -531,10 +480,6 @@ describe("pull-request provider-identity review convergence", () => {
       }
     );
 
-    // Two reads, one column set. These author logins do NOT match, so this
-    // case takes the move branch and never reaches `sameReview` — all it
-    // establishes is that both sides were read over the same columns. The
-    // comparison itself is the next test.
     expect(gitHubPRReview.returnedColumns).toEqual([
       CONVERGENCE_REVIEW_COLUMNS,
       CONVERGENCE_REVIEW_COLUMNS,
@@ -542,9 +487,6 @@ describe("pull-request provider-identity review convergence", () => {
   });
 
   it("runs the field-for-field comparison over the narrowed columns", async () => {
-    // Same author on both PRs — reachable, because the uniqueness constraint
-    // on a review is `(pullRequestId, authorLogin)`, so one reviewer can hold
-    // a review on each. That match is what routes the row into `sameReview`.
     const gitHubPRReview = createModelDouble([
       reviewRow(),
       reviewRow({
@@ -576,11 +518,6 @@ describe("pull-request provider-identity review convergence", () => {
           number: 7,
         }
       )
-      // Only `sameReview` raises this, and only after comparing all six of its
-      // fields on rows the narrowed select produced. So the conflict IS the
-      // evidence the comparison ran against the projected columns rather than
-      // against whole rows: were a compared column missing from one side, the
-      // two sides would read `undefined` on it and agree by accident.
     ).rejects.toThrow("pull request review convergence conflict");
 
     expect(gitHubPRReview.returnedColumns).toEqual([

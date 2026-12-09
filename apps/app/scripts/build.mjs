@@ -28,9 +28,6 @@ child.on("exit", (code, signal) => {
     return;
   }
 
-  // ISS-7766: only after a successful build. It can fail the build, but only
-  // for ISS-8925's one reason — a source map in the tree about to be served.
-  // Every telemetry failure inside it still returns quietly.
   if (code === 0) {
     finalizeBrowserSourceMaps();
   }

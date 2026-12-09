@@ -55,6 +55,10 @@ const { POST } = await import("./route");
 
 const DOCUMENT = { id: "doc-1", organizationId: "org-1", slug: "PRD-9" };
 
+function rejected(status: number) {
+  return { ok: false, failure: InternalCallFailure.Rejected, status };
+}
+
 function reset() {
   return POST(
     createMockRequest({
@@ -112,6 +116,48 @@ describe("POST /documents/:id/live-draft/reset", () => {
 
     expect(response.status).toBe(404);
     expect(mockPublishVersionToLiveDocument).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "unreachable",
+      first: { ok: false, failure: InternalCallFailure.Unreachable },
+    },
+    { name: "a 429", first: rejected(429) },
+    { name: "a 503", first: rejected(503) },
+  ])("retries the seed once after $name", async ({ first }) => {
+    mockPublishVersionToLiveDocument.mockResolvedValueOnce(first);
+
+    const response = await reset();
+
+    expect(response.status).toBe(200);
+    expect(mockPublishVersionToLiveDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes at most two seed attempts", async () => {
+    mockPublishVersionToLiveDocument
+      .mockResolvedValueOnce(rejected(503))
+      .mockResolvedValueOnce(rejected(502));
+
+    const response = await reset();
+
+    expect(response.status).toBe(503);
+    expect(mockPublishVersionToLiveDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { name: "a 410", result: rejected(410) },
+    {
+      name: "not configured",
+      result: { ok: false, failure: InternalCallFailure.NotConfigured },
+    },
+  ])("does not retry $name", async ({ result }) => {
+    mockPublishVersionToLiveDocument.mockResolvedValue(result);
+
+    const response = await reset();
+
+    expect(response.status).toBe(503);
+    expect(mockPublishVersionToLiveDocument).toHaveBeenCalledTimes(1);
   });
 
   it("answers 503 when the seed fails", async () => {

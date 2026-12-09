@@ -21,6 +21,7 @@ import {
   BranchListSortKey,
   type BranchServerPageQuery,
   BranchListFacetAvailability as FacetAvailability,
+  retiredBranchListCollaboratorsFacet,
 } from "@repo/api/src/types/branch-list-contract";
 import {
   BRANCH_LIST_DATE_WINDOW_VALUE_SEMANTICS,
@@ -47,6 +48,7 @@ import {
 import { matchesPriorityFilter } from "@repo/api/src/types/priority-filter";
 import { priorityOrdinal } from "@repo/api/src/types/search-query";
 import { repairOffset } from "@repo/api/src/utils/math";
+import { branchSessionCount } from "./branch-session-count";
 
 export type BranchServerPageResult = {
   items: BranchRow[];
@@ -60,7 +62,6 @@ export type BranchServerPageSnapshot = {
   page: BranchServerPageResult;
 };
 
-/** Build one exact page and compact facets from an already eligible corpus. */
 export function buildBranchServerPage(
   rows: readonly BranchRow[],
   query: BranchServerPageQuery,
@@ -70,20 +71,6 @@ export function buildBranchServerPage(
   return buildBranchServerPageSnapshot(rows, query, nowIso, ordering).page;
 }
 
-/**
- * Build a page and expose its exact pre-pagination cohort to producer metrics.
- *
- * ISS-9437: `ordering` is the ONE resolved status ordering this page is built
- * with, and it decides BOTH the Status sort rank and the Status facet's option
- * order. Those are two derivations today that agree only because
- * `branchStatusRank`'s ranks and the facet's inline `Object.values(BranchStatus)`
- * happen to coincide; reading one value is what makes the invariant ISS-9666
- * rests on — the order you sort by is the order the filter menu lists —
- * structural rather than coincidental.
- *
- * Omitted means today's ordering exactly, so a caller that has not resolved the
- * flag keeps the current page byte for byte.
- */
 export function buildBranchServerPageSnapshot(
   rows: readonly BranchRow[],
   query: BranchServerPageQuery,
@@ -121,7 +108,6 @@ export function buildBranchServerPageSnapshot(
   };
 }
 
-/** Return the exact filtered/sorted pre-pagination cohort for producer metrics. */
 export function selectBranchServerRows(
   rows: readonly BranchRow[],
   query: BranchServerPageQuery,
@@ -142,7 +128,6 @@ export function selectBranchServerRows(
   );
 }
 
-/** Count final-cohort rows retained without a trustworthy Last-active instant. */
 export function countRetainedUnavailableBranchRows(
   rows: readonly BranchRow[],
   nowIso: string
@@ -156,28 +141,6 @@ export function countRetainedUnavailableBranchRows(
   ).length;
 }
 
-/**
- * Count final-cohort rows whose Last-active instant was PRESENT and impossible
- * — unparseable, out of `Date` range, or after the pinned evaluation clock.
- *
- * ISS-9482 (PRD-706 R10-S07): the window RETAINS such a row, which is the right
- * result and the one that stays, but it retains it under the same shape as a row
- * that simply has no instant. Collapsing the two silently would make corrupt
- * stored activity indistinguishable from a branch nobody has touched, so the
- * anomaly is counted here and each NODE-side producer routes a non-zero count to
- * its runtime's existing diagnostic sink — the same split `spend-kpi.ts`'s
- * `isAnomalousSpendTotal` uses, and for the same reason: this package is inside
- * the browser-reachable closure and may not import a logger.
- *
- * - web server — `apps/api/app/branches/branch-last-active-cohort.ts` reports it
- *   on `branch_last_active_cohort_invalid`, the Datadog-exported `log.warn`
- *   event that already watches this cohort's producer.
- * - desktop main — `apps/desktop/src/main/branch/shared-branches-list-result.ts`
- *   emits `writePersistentLog("warn", …)`, the main-process diagnostic log.
- *
- * `0` is the ordinary answer and says nothing is wrong; it is not a coverage
- * claim about rows this cohort never loaded.
- */
 export function countImpossibleBranchLastActiveInstants(
   rows: readonly BranchRow[],
   nowIso: string
@@ -210,7 +173,6 @@ function matchesFilters(
 ): boolean {
   const projection = projectionFor(row);
   const owner = ownerFor(row, projection);
-  const collaborators = collaboratorsFor(row, projection);
   const repository = repositoryFor(row, projection);
   const tags = tagsFor(row, projection);
   return (
@@ -218,11 +180,6 @@ function matchesFilters(
       emptyOrIncludes(query.names, row.branchName)) &&
     (omittedFacet === BranchListFilterFacet.Owner ||
       emptyOrIncludes(query.owners, owner.key)) &&
-    (omittedFacet === BranchListFilterFacet.Collaborators ||
-      emptyOrOverlaps(
-        query.collaborators,
-        collaborators.people.map(branchPersonKey)
-      )) &&
     (omittedFacet === BranchListFilterFacet.Status ||
       emptyOrIncludes(query.statuses, row.status)) &&
     (omittedFacet === BranchListFilterFacet.PullRequest ||
@@ -276,24 +233,9 @@ function buildFacets(
         rows.map((row) => ownerFor(row, projectionFor(row)).availability)
       )
     ),
-    collaborators: dynamicFacet(
-      rows,
-      filterRows(rows, query, now, BranchListFilterFacet.Collaborators),
-      (row) =>
-        collaboratorsFor(row, projectionFor(row)).people.map((person) => [
-          branchPersonKey(person),
-          personLabel(person),
-        ]),
-      identityFacetAvailability(
-        rows.map(
-          (row) => collaboratorsFor(row, projectionFor(row)).availability
-        )
-      )
-    ),
+    collaborators: retiredBranchListCollaboratorsFacet(),
     statuses: fixedFacet(
       filterRows(rows, query, now, BranchListFilterFacet.Status),
-      // ISS-9437: the resolved ordering, not a second `Object.values(BranchStatus)`
-      // — this menu and the Status sort rank below are now one decision.
       ordering.order.map((status) => [status, branchStatusLabel(status)]),
       (row) => row.status
     ),
@@ -417,18 +359,10 @@ function sortValue(
     case BranchListSortKey.Owner:
       return ownerFor(row, projection).label;
     case BranchListSortKey.Sessions:
-      return row.sessionIds.length;
+      return branchSessionCount(row, projection);
     case BranchListSortKey.Changes:
       return rowLocChange(row);
     case BranchListSortKey.Status:
-      // ISS-9666: the semantic rank, never the display label — the same rank the
-      // client comparator uses, so a row cannot order one way on the server page
-      // and another after a client re-sort.
-      //
-      // ISS-9437: `rank` may report `null` for a status the resolved ordering
-      // does not name. That falls into the `compareAvailable`/`compareMissing`
-      // pair below, which resolve an unavailable value BEFORE the direction sign
-      // is applied — so an unranked row lands last ascending AND descending.
       return ordering.rank(row.status);
     case BranchListSortKey.PullRequest:
       return row.prNumber === null
@@ -441,9 +375,6 @@ function sortValue(
     case BranchListSortKey.Repo:
       return repositoryFor(row, projection);
     case BranchListSortKey.Priority:
-      // ISS-10332: the wire ordinal, never the string. A row with no priority —
-      // or one only a newer peer knows — is unavailable, so it lands last in
-      // both directions like every other missing sort value.
       return row.priority == null
         ? null
         : (priorityOrdinal(row.priority) ?? null);
@@ -492,11 +423,6 @@ function compareMissing(
   return 0;
 }
 
-/**
- * The window and the free-text term: the scope the facets are counted over.
- * Branch name and repository, the two fields Desktop carries (it has no pull
- * request title); the cloud mirror is `branchListSearchSql`.
- */
 function matchesScope(
   row: BranchRow,
   query: Pick<BranchServerPageQuery, "endDate" | "search" | "startDate">,
@@ -527,9 +453,6 @@ function matchesDateWindow(
   }
   const resolved = resolveLastActive(row, projectionFor(row), now);
   if (resolved.instant === undefined) {
-    // Both columns are read, and by the case the ROW is actually in: a window
-    // whose two declarations differ selects different rows, which is what makes
-    // each of them load-bearing here rather than only the one.
     return listQueryRetainsUnjudgeableRow(
       BRANCH_LIST_DATE_WINDOW_VALUE_SEMANTICS[resolved.rowValueCase]
     );
@@ -579,10 +502,6 @@ function matchesLocRange(
   }
   const loc = rowLocChange(row);
   if (loc === null) {
-    // `rowLocChange` carries no availability state, so this predicate genuinely
-    // cannot tell a change count that is absent from one that failed to load —
-    // hence the folded read, which refuses a Changes declaration naming two
-    // different answers instead of honouring `.missing` and ignoring the other.
     return listQueryRetainsUnjudgeableRow(
       listQueryFoldedRowDisposition(
         BRANCH_LIST_FILTER_VALUE_SEMANTICS[BranchListFilterFacet.Changes]
@@ -632,20 +551,6 @@ function ownerFor(
   };
 }
 
-function collaboratorsFor(
-  row: BranchRow,
-  projection: ReturnType<typeof projectionFor>
-) {
-  return (
-    projection?.common.people.collaborators ??
-    row.collaborators ?? {
-      availability: BranchIdentityAvailability.Unavailable,
-      people: [],
-      sources: {},
-    }
-  );
-}
-
 function tagsFor(row: BranchRow, projection: ReturnType<typeof projectionFor>) {
   return {
     items: projection?.common.tags.items ?? row.tags ?? [],
@@ -656,27 +561,17 @@ function tagsFor(row: BranchRow, projection: ReturnType<typeof projectionFor>) {
   };
 }
 
-function hasPullRequest(
+export function hasPullRequest(
   row: BranchRow,
   projection: ReturnType<typeof projectionFor>
 ): boolean {
   return (
     (projection?.common.pullRequests.associatedCount ?? 0) > 0 ||
-    row.prNumber !== null
+    row.prNumber !== null ||
+    row.multiPrWarning
   );
 }
 
-/**
- * Which of the row-value cases a row's Last-active instant falls into, resolved
- * ONCE so the window and the cohort counters cannot disagree about a row.
- *
- * `impossibleValue` is set only for the third outcome, which the two declared
- * cases do not name: a value that is PRESENT and cannot be true. It takes the
- * `unavailable` column because that is what the case is — a value this read
- * could not resolve into an instant — but unlike a metric that simply did not
- * load it is a DEFECT in the stored data, so the Node-side producers report it
- * (ISS-9482; `countImpossibleBranchLastActiveInstants`).
- */
 type BranchLastActiveResolution =
   | {
       readonly instant: string;
@@ -707,13 +602,6 @@ function resolveLastActive(
   return resolveTimestamp(result.value, now);
 }
 
-/**
- * `Number.isNaN` covers the whole impossible set for this domain, not just the
- * unparseable half: `Date.parse` also yields `NaN` past the ±8.64e15 ms range a
- * `Date` can represent. A blank or absent value is MISSING rather than
- * impossible, and an instant after the pinned evaluation clock cannot have
- * happened yet.
- */
 function resolveTimestamp(
   value: string | undefined,
   now: number
@@ -826,24 +714,6 @@ function emptyOrOverlaps(
   );
 }
 
-/**
- * Ranks the options of one facet menu, for BOTH Branch list mirrors — the SQL
- * page read imports this rather than keeping a second comparator, because two
- * facet menus over the same corpus that disagree on order are a divergence a
- * reader sees directly.
- *
- * The two arguments take different classes on purpose (ISS-9585): the LABEL is
- * prose a reader expects alphabetized, while the ID is a person key, a
- * repository full name or a tag id — a value the menu never shows, so it takes
- * the class this ruling gives machine identifiers. Both classes DO separate a
- * pair differing only by case; they disagree on WHICH way, because the root
- * collation ranks lowercase first and code units rank uppercase first. The id
- * class is therefore not chosen to break a tie the collation could not — it is
- * chosen because an id is a machine identifier, which is the class this ruling
- * gives one. No `ORDER BY` names a collation for it: the SQL page read imports
- * THIS comparator (`branch-server-page-read.ts`) and ranks facet options in TS,
- * so both mirrors reach the tie-break by running the same code.
- */
 export function compareFacetOptions(
   left: BranchListFacetOption,
   right: BranchListFacetOption
@@ -861,11 +731,6 @@ function unsupportedSortKey(value: never): null {
   return value;
 }
 
-/**
- * The Owner facet id and label for a branch whose owner identity resolved to
- * nobody. Exported because the Branch list's SQL page read derives the same
- * facet in the database and must emit this exact value, not a second spelling.
- */
 export const BRANCH_OWNER_UNATTRIBUTED_LABEL = "unattributed";
 
 const BRANCH_STATUS_LABELS: Record<BranchStatus, string> = {
@@ -884,44 +749,21 @@ export const BRANCH_LIST_LAST_ACTIVE_OPTIONS = [
   [BranchListLastActiveRange.OneDayOrMore, "1 day or more"],
 ] as const;
 
-/**
- * The display label for a status the resolved ordering names.
- *
- * A guarded lookup rather than a cast: `BranchStatusOrdering.order` is typed
- * `readonly string[]` because an ordering is free to be derived, and a label map
- * indexed by an unnarrowed string would otherwise need one. Both shipped
- * orderings are permutations of `BranchStatus`, so the fallback is unreachable
- * today; it exists so a future ordering carrying an unlabelled member renders
- * the raw value instead of `undefined`.
- */
 function branchStatusLabel(status: string): string {
   return Object.hasOwn(BRANCH_STATUS_LABELS, status)
     ? BRANCH_STATUS_LABELS[status as BranchStatus]
     : status;
 }
 
-/**
- * The Pull-request facet's fixed options. Exported beside the Last-active list
- * because the Branch list's SQL page read builds the same facets from counts
- * the database returns and must render this exact copy rather than a second
- * spelling of it.
- */
 export const BRANCH_LIST_PULL_REQUEST_OPTIONS = [
   [BranchListPullRequestPresence.Linked, "Linked pull request"],
   [BranchListPullRequestPresence.None, "No pull request"],
 ] as const;
 
-/** The display label for a status the resolved ordering names. */
 export function branchListStatusLabel(status: string): string {
   return branchStatusLabel(status);
 }
 
-/**
- * `identityFacetAvailability` and `tagFacetAvailability` expressed over the
- * three tallies a SQL aggregate can return: an all-unavailable population is
- * Unavailable, any non-complete member makes it Incomplete, and an empty
- * population is Complete.
- */
 export function branchListFacetAvailabilityFromCounts(
   rows: number,
   nonComplete: number,
@@ -935,19 +777,8 @@ export function branchListFacetAvailabilityFromCounts(
     : FacetAvailability.Complete;
 }
 
-/**
- * The Repository facet id for a branch whose repository identity is unknown.
- * Exported because the Branch list's SQL page read derives the same column in
- * the database and must emit this exact value, not a second spelling.
- */
 export const BRANCH_REPOSITORY_UNKNOWN_LABEL = "\u2014";
 
-/**
- * A repository shows its short name unless two distinct identities share it, in
- * which case both show the full name. Takes the repository values rather than
- * the rows so the SQL page read — which has the distinct values and no rows —
- * calls the same implementation.
- */
 export function branchListRepositoryDisplayLabels(
   repositories: readonly string[]
 ): Map<string, string> {

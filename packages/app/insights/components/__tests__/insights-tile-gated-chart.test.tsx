@@ -9,11 +9,6 @@ import {
 } from "../../lib/tile-catalog";
 import { InsightsTile } from "../insights-tile";
 
-/**
- * ISS-12638: a gated chart tile on the dashboard wears the same message as the
- * gated cards beside it, not the Insights grid's centred wording.
- */
-
 const CONNECT_COPY = GITHUB_CONNECT_COPY[GitHubConnectAction.Connect];
 const CONNECT_CTA = CONNECT_COPY.cardCtaLabel ?? CONNECT_COPY.ctaLabel;
 

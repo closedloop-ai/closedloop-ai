@@ -7,11 +7,6 @@ import { scheduleLogFlush } from "@/lib/route-utils";
 
 const LOG_PREFIX = "[cleanup-repository-default-observation-receipts]";
 
-/**
- * ISS-12780: daily retention sweep for `repository_default_observation_receipts`,
- * which nothing else deletes from. Authenticated by the cron secret. A failed
- * sweep answers 500 so Vercel's cron failure alerting fires.
- */
 export const GET = withRequestCompleted(
   async (request: Request): Promise<Response> => {
     const denied = validateCronSecret(request, LOG_PREFIX);

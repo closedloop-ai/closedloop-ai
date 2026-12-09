@@ -64,15 +64,6 @@ describe("DesktopTray open action", () => {
     template[0]?.click?.({} as never, {} as never, {} as never);
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
-
-  it("keeps the ClosedLoop label when pending approvals are shown", () => {
-    const tray = new DesktopTray();
-    tray.init();
-
-    tray.setPendingApprovals(3);
-
-    expect(latestMenuTemplate()[0]?.label).toBe("Open ClosedLoop (3 pending)");
-  });
 });
 
 function latestMenuTemplate(): readonly MenuItemConstructorOptions[] {

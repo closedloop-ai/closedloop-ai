@@ -2,6 +2,10 @@
 
 import type { BranchAnalytics } from "@repo/api/src/types/branch";
 import {
+  BranchLastActiveClassification,
+  classifyBranchLastActive,
+} from "@repo/api/src/types/branch-list-cohort";
+import {
   EMPTY_TABLE_COLLAPSED_GROUPS,
   type TableCollapsedGroups,
 } from "@repo/app/shared/lib/table-collapsed-groups";
@@ -30,7 +34,6 @@ import {
 } from "../hooks/use-branch-view-state";
 import { BranchCohortNoticeKind } from "../lib/branch-cohort-transparency";
 import { branchFiltersAreActive } from "../lib/branch-list-state";
-import { resolveBranchDisplayRows } from "../lib/branch-page-state";
 import {
   type BranchFilters,
   type BranchRow,
@@ -41,6 +44,7 @@ import {
   type BranchSortDir,
   BranchSortDir as BranchSortDirection,
   BranchSortKey,
+  sortBranchRows,
 } from "../lib/branch-sort-group";
 import { BranchesListSurfaceV2 } from "./branches-list-surface-v2";
 import {
@@ -50,7 +54,6 @@ import {
   PreviewPullRequestState,
 } from "./branches-list-surface-v2-demo-row";
 import {
-  createPreviewBranchAnalytics,
   type PreviewSummaryState,
   previewSummaryPresentation,
   PreviewSummaryState as SummaryState,
@@ -65,7 +68,6 @@ export type BranchesListSurfaceV2PreviewRowInput = PreviewBranchRowInput;
 export const DateRange = DateRangeValue;
 export type DateRange = FormatDateRange;
 
-/** Route-owned view state retained across preview list/detail replacement. */
 export type BranchesListSurfaceV2PreviewState = {
   collapsedGroups: TableCollapsedGroups;
   columnOrder: string[];
@@ -98,7 +100,6 @@ export type BranchesListSurfaceV2PreviewProps = {
   surfaceProps?: PreviewSurfaceProps;
 };
 
-/** In-memory preview adapter for the production Branches list surface. */
 export function BranchesListSurfaceV2Preview({
   rows: seedRows,
   now,
@@ -146,14 +147,8 @@ export function BranchesListSurfaceV2Preview({
     [dateScopedRows, nowMs, state.filters]
   );
   const visibleRows = useMemo(
-    () =>
-      resolveBranchDisplayRows(filteredRows, {
-        evaluationNow: now,
-        serverPageActive: false,
-        sortDir: state.sortDir,
-        sortKey: state.sortBy,
-      }).sortedRows,
-    [filteredRows, now, state.sortBy, state.sortDir]
+    () => sortBranchRows(filteredRows, state.sortBy, state.sortDir, true),
+    [filteredRows, state.sortBy, state.sortDir]
   );
   const totalPages = Math.ceil(visibleRows.length / state.pageSize);
   const resolvedPage = Math.min(state.page, Math.max(0, totalPages - 1));
@@ -224,7 +219,6 @@ export function BranchesListSurfaceV2Preview({
       collapsedGroups={state.collapsedGroups}
       columnOrder={state.columnOrder}
       columnWidths={state.columnWidths}
-      comparisonSuppressedByFilter={hasActiveFilters}
       grouping={state.grouping}
       hasActiveFilters={hasActiveFilters}
       hasCompletePopulation
@@ -313,38 +307,32 @@ export function BranchesListSurfaceV2Preview({
   );
 }
 
-/** Project mock-friendly row values into the canonical Branch row contract. */
 export function createBranchesListSurfaceV2PreviewRow(
   input: BranchesListSurfaceV2PreviewRowInput
 ): BranchRow {
   return createPreviewBranchRow(input);
 }
 
-/** Wrap canonical list metrics in the analytics envelope consumed by the surface. */
-export function createBranchesListSurfaceV2PreviewAnalytics(
-  canonicalMetrics: Parameters<typeof createPreviewBranchAnalytics>[0]
-): BranchAnalytics {
-  return createPreviewBranchAnalytics(canonicalMetrics);
-}
-
-/** Resolves the population used by both preview facets and row filtering. */
 export function resolvePreviewDateScopedRows(
   rows: readonly BranchRow[],
   state: BranchesListSurfaceV2PreviewState,
   now: Date
 ): BranchRow[] {
   const { startDate, endDate } = getDateWindowForRange(state.dateRange, now);
-  return resolveBranchDisplayRows([...rows], {
-    endDate,
-    evaluationNow: now,
-    serverPageActive: false,
-    sortDir: state.sortDir,
-    sortKey: state.sortBy,
-    startDate,
-  }).sortedRows;
+
+  const windowed =
+    startDate || endDate
+      ? rows.filter(
+          (row) =>
+            classifyBranchLastActive(
+              { legacy: row.lastActivityAt },
+              { evaluationNow: now, startDate, endDate }
+            ) !== BranchLastActiveClassification.KnownOutOfWindow
+        )
+      : [...rows];
+  return sortBranchRows(windowed, state.sortBy, state.sortDir, true);
 }
 
-/** Create the complete in-memory view state owned by a preview route. */
 export function createDefaultBranchesListSurfaceV2PreviewState(
   requestedPageSize = DEFAULT_PREVIEW_PAGE_SIZE
 ): BranchesListSurfaceV2PreviewState {
@@ -378,7 +366,6 @@ export type BranchesListSurfaceV2PreviewAdapterProps<SourceRow> = Omit<
   rows: readonly SourceRow[];
 };
 
-/** Bind source fixtures to the shared preview while preserving source-row callbacks. */
 export function BranchesListSurfaceV2PreviewAdapter<SourceRow>({
   onOpenDetail,
   projectRow,

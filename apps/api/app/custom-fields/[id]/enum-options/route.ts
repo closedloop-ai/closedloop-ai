@@ -1,5 +1,7 @@
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import type { CustomFieldEnumOption } from "@repo/api/src/types/custom-field";
+import { githubNativeProjectFieldService } from "@/app/integrations/github/issue-sync/project-field-mutation-service";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { machineWriteReceipt } from "@/lib/machine-write-receipt";
 import {
@@ -17,9 +19,6 @@ import { enumOptionsService } from "../../enum-options-service";
 import { createEnumOptionValidator } from "../../enum-options-validators";
 import { customFieldsService } from "../../service";
 
-/**
- * GET /custom-fields/:id/enum-options - List enum options for a custom field
- */
 export const GET = withAnyAuth<
   CustomFieldEnumOption[],
   "/custom-fields/[id]/enum-options"
@@ -38,11 +37,11 @@ export const GET = withAnyAuth<
   }
 });
 
-export const POST = withAnyAuth(
-  withOperationReceipts<
-    CustomFieldEnumOption,
-    "/custom-fields/[id]/enum-options"
-  >(
+export const POST = withAnyAuth<
+  CustomFieldEnumOption,
+  "/custom-fields/[id]/enum-options"
+>(
+  withOperationReceipts(
     OperationKind.OrganizationWrite,
     async ({ user, clerkOrgId, clerkUserId }, request, params, receipts) => {
       const denial = await requireCustomFieldsAdmin(clerkOrgId, clerkUserId);
@@ -65,13 +64,19 @@ export const POST = withAnyAuth(
           id,
           user.organizationId,
           body,
-          receipts.whenRecording((tx) =>
-            receipts.record(
-              tx,
-              machineWriteReceipt(OperationKind.OrganizationWrite, true)
+          await githubNativeProjectFieldService.recordDefinitionWrite(
+            user.organizationId,
+            user.id,
+            id,
+            receipts.whenRecording((tx) =>
+              receipts.record(
+                tx,
+                machineWriteReceipt(OperationKind.OrganizationWrite, true)
+              )
             )
           )
         );
+        scheduleGitHubIssueSync(user.organizationId);
         return successResponse(withOperationReceipt(option, receipts));
       } catch (error) {
         return errorResponse("Failed to create enum option", error);

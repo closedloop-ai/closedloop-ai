@@ -4,10 +4,6 @@ import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The loading branch under test (documents-view.tsx `isLoading && !hasAnyItems`)
-// depends only on `documents`/`treeData` and `isLoading`. Everything below the
-// selection is mocked to markers so this test asserts the branch decision, not
-// the row/table internals — which have their own coverage.
 const mocks = vi.hoisted(() => ({
   useProjectTree: vi.fn(),
   useFeatureFlagEnabled: vi.fn(),
@@ -25,8 +21,6 @@ vi.mock("@repo/app/projects/hooks/use-project-tree", () => ({
 vi.mock(
   "@repo/app/shared/feature-flags/use-feature-flag-enabled",
   async (orig) => ({
-    // Partial: this module gained exports (ISS-9726) the surface under test now
-    // reaches through, and a total mock silently drops them.
     ...(await orig<Record<string, unknown>>()),
     useFeatureFlagEnabled: mocks.useFeatureFlagEnabled,
   })
@@ -35,9 +29,6 @@ vi.mock("@repo/app/shared/hooks/use-sort-params", () => ({
   useSortParams: mocks.useSortParams,
 }));
 vi.mock("@repo/app/shared/hooks/use-group-expansion", async (orig) => ({
-  // Partial, not total: the surface under test reaches through MORE of this
-  // module than the keys overridden below (ISS-9726), and a total factory drops
-  // every export it does not name.
   ...(await orig<Record<string, unknown>>()),
   useGroupExpansion: mocks.useGroupExpansion,
 }));
@@ -53,8 +44,10 @@ vi.mock("@repo/app/documents/hooks/use-context-group-expansion", () => ({
 vi.mock("@repo/navigation/use-org-path", () => ({
   useOrgPath: () => (path: string) => `/acme${path}`,
 }));
+vi.mock("@repo/navigation/use-route-params", () => ({
+  useRouteParams: () => ({}),
+}));
 
-// Leaf render surfaces → markers so the test needs no navigation/DnD providers.
 vi.mock("@repo/app/documents/components/table/document-table-skeleton", () => ({
   DocumentTableSkeleton: () => <div data-testid="skeleton" />,
 }));
@@ -64,9 +57,6 @@ vi.mock("@repo/app/documents/components/table/documents-empty-state", () => ({
 vi.mock("@repo/app/documents/components/table/table-header", () => ({
   DocumentTableHeader: () => <div data-testid="table-header" />,
 }));
-// ISS-4761: spread the REAL module so `getDocumentTableColumnCount` keeps the
-// production arithmetic rather than a hand-copied stub that could silently
-// diverge from it.
 vi.mock(
   "@repo/app/documents/components/table/document-row",
   async (importOriginal) => ({
@@ -183,8 +173,6 @@ describe("DocumentsView loading branch (FEA-3938)", () => {
       />
     );
 
-    // A branch-only user has zero documents but a non-empty tree: the loading
-    // branch must not win, so the header/table renders instead of the skeleton.
     expect(screen.queryByTestId("skeleton")).toBeNull();
     expect(screen.getByTestId("table-header")).toBeTruthy();
   });

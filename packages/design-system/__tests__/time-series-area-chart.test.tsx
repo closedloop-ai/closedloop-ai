@@ -7,16 +7,6 @@ import { TimeSeriesAreaChart } from "@closedloop-ai/design-system/components/ui/
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * Recharts does not compute laid-out SVG geometry under jsdom, but it does
- * render legend labels, axis ticks and reference lines — so the populated
- * cases assert the output each prop actually adds (the comparison label, a
- * marker's reference line and label, the folded "Other (n)" band) rather than
- * that the shell mounted. Every case here pairs the prop with its absence,
- * because the chart mounts identically either way and a mount-only assertion
- * stays green with the wiring deleted.
- */
-
 afterEach(cleanup);
 
 const SERIES: TimeSeriesSeriesDef[] = [{ key: "tokens", label: "Tokens" }];
@@ -85,8 +75,6 @@ describe("TimeSeriesAreaChart — populated branch", () => {
       />
     );
 
-    // The comparison legend entry is what the prop actually adds; the chart
-    // mounts identically without it.
     expect(screen.getByText("Comparison")).toBeInTheDocument();
   });
 
@@ -141,8 +129,6 @@ describe("TimeSeriesAreaChart — populated branch", () => {
       />
     );
 
-    // The lowest-ranked series is folded away and named by count, so the fold
-    // is visible in the legend rather than only inside the helper.
     expect(screen.getByText("Other (1)")).toBeInTheDocument();
     expect(screen.queryByText("Runs")).not.toBeInTheDocument();
     expect(screen.getByText("Tokens")).toBeInTheDocument();

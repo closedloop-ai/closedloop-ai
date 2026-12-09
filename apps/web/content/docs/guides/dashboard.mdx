@@ -1,0 +1,68 @@
+---
+title: Dashboard
+description: Read your AI coding activity at a glance in the web app or the Desktop app, and narrow it by date range and scope.
+---
+
+The **Dashboard** is the first screen you see in both the web app and the Desktop app. It summarizes your agent sessions: how many ran, what they cost, what they shipped, and how they changed over time.
+
+## Open the Dashboard
+
+- **Web app:** click **Dashboard** in the sidebar. Opening your organization's address also lands you here.
+- **Desktop app:** click **Dashboard** in the sidebar. The Desktop app opens on it.
+
+## Pick a date range
+
+Use the date range control above the cards. Choose **7d**, **30d**, **90d**, or **All**. The Dashboard starts on **7d**, and each app remembers your last choice.
+
+Every card follows the range except the recent sessions card in the web app, which always covers the last 7 days.
+
+## Switch between your work and your organization's
+
+When the **Scope** control is shown, choose **Me** to see your own sessions or **Organization** to see everyone's. The Dashboard starts on **Me**.
+
+In the Desktop app, **Scope** appears only when you are signed in and online.
+
+## Read the cards
+
+The top row has five numbers. Each one shows how it changed since the previous period: **WoW** for 7 days, **MoM** for 30 days, and **QoQ** for 90 days.
+
+| Card | What it counts |
+| --- | --- |
+| **Sessions** | Agent sessions in the range. |
+| **Total estimated cost** | Estimated cost of those sessions. |
+| **Merged PRs** | Pull requests merged in the range. |
+| **Median PR size** | The median merged pull request, in lines. |
+| **Merged LOC** | Lines of code merged in the range. |
+
+Below the top row:
+
+- **AI Impact** compares cost with what shipped: **Cost per merged PR**, **Tokens per LOC**, **Top model by cost**, and **Top repo by output**.
+- **Event Activity** is a heatmap of turns by day and hour. Choose **Both**, **Agent**, or **Human** to filter the turns. For **All**, it shows the last 90 days.
+- **Model cost over time** charts daily cost by model. Switch between **Cost** and **Tokens**, and between **By model** and **By provider**.
+- **Autonomy Over Time** charts median session autonomy, from 0 (manual) to 100 (agentic).
+- **Frustration Over Time** charts mean session frustration, from 0 (calm) to 100 (the population peak).
+- **PR throughput** charts merged pull requests over time.
+- **Cost by model** and **Merged PRs by repository** show how cost and merged pull requests are distributed.
+
+**Event Activity**, **Autonomy Over Time**, and **Frustration Over Time** appear only when there is data for them.
+
+To see a card at full size, use its expand button.
+
+## Open a recent session
+
+The recent sessions card lists your latest sessions. Click a row to open that session. See [Sessions](/docs/guides/sessions).
+
+The card differs by app:
+
+| App | Card | What it lists |
+| --- | --- | --- |
+| Web app | **Recent Synced Sessions** | The latest synced sessions from the last 7 days. |
+| Desktop app, not signed in | **Sessions on This Device** | All sessions found on this device. |
+| Desktop app, signed in | **All-Time Synced Sessions** | The latest synced sessions, all time. |
+
+## When the Dashboard is empty
+
+- **Web app:** **No agent sessions yet** means no sessions have synced yet. Click **Download desktop app**, install it, and finish [Your first run](/docs/getting-started/first-run).
+- **Both apps:** **No matching sessions** means nothing ran in the range you picked. Click **Show all time** to widen it.
+
+If a card says it is temporarily unavailable, click **Retry**.

@@ -1,11 +1,3 @@
-/**
- * @file agent-session-owed-queues.test.ts
- * @description ISS-10429 — the two helpers the session lane's owed queues are
- * read and pruned through. The stamp eviction is the load-bearing half: a
- * removal that left a stamp behind would hold the ISS-8041 prefix boundary at a
- * row nothing owes any more, so the burn-down would report a cursor waiting on
- * a delivered session for as long as the lane ran.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {

@@ -1,5 +1,6 @@
 import {
   GRID_TABLE_PAGINATION_BAND_TEST_ID,
+  GRID_TABLE_SCROLL_BAND_TEST_ID,
   GridTableListSurface,
   type GridTableListSurfaceMode,
 } from "@closedloop-ai/design-system/components/ui/grid-table-list-surface";
@@ -128,6 +129,22 @@ describe("GridTableListSurface viewport mode", () => {
     expect(screen.getByText("Static toolbar")).toBeInTheDocument();
     expect(screen.getByText("Static rows")).toBeInTheDocument();
   });
+
+  it("AC-4: exposes full-width append content inside the table scroll band", () => {
+    render(
+      <GridTableListSurface
+        appendContent={<span>More rows loading</span>}
+        table={<span>Retained rows</span>}
+        toolbar={<span>Toolbar</span>}
+      />
+    );
+    const scrollBand = screen.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID);
+    const append = screen.getByText("More rows loading");
+    expect(scrollBand).toContainElement(screen.getByText("Retained rows"));
+    expect(scrollBand).toContainElement(append);
+    expect(append.parentElement).toHaveClass("w-full");
+    expect(screen.queryByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID)).toBeNull();
+  });
 });
 
 describe("GridTableListSurface selection rail layout", () => {
@@ -162,8 +179,6 @@ describe("GridTableListSurface selection rail layout", () => {
     const rail = screen.getByRole("toolbar", { name: "2 artifacts selected" });
     const footer = screen.getByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID);
     const railBand = rail.parentElement;
-    // Operator ruling on the ISS-12305 iPhone retest: below `md` the compact
-    // rail floats, so the band is `contents` there and a band only from `md`.
     expect(rail).toHaveClass("fixed", "bottom-16", "md:relative");
     expect(railBand).toHaveClass("contents", "md:flex", "md:px-4", "md:py-3");
     expect(railBand?.nextElementSibling).toBe(footer);

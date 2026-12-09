@@ -21,12 +21,6 @@ export const RendererOtelExportFailureReason = {
   Disabled: "disabled",
   ExportFailed: "export_failed",
   InvalidPayload: "invalid_payload",
-  /**
-   * ISS-6329 — the main runtime has not finished booting yet. Split out of
-   * `Unavailable`, which now means only the states a retry can never clear
-   * (`Failed`, `Shutdown`). This one is a startup race: the same export
-   * succeeds moments later, so it must never latch the renderer off.
-   */
   NotStarted: "not_started",
   RateLimited: "rate_limited",
   Unavailable: "unavailable",
@@ -149,8 +143,4 @@ export const RENDERER_OTEL_MAX_BATCH_BYTES = 64 * 1024;
 export const RENDERER_OTEL_RATE_LIMIT_WINDOW_MS = 1000;
 export const RENDERER_OTEL_RATE_LIMIT_MAX_BATCHES = 8;
 
-// FEA-1998: fraction of render commits sampled into wide events. `mount` commits
-// always bypass this (rare + most diagnostic); `update`/`nested-update` commits
-// are head-sampled here, in the renderer, before a record is ever built — so
-// the sanitizer rate limit (8 batches/s) is never the throttle in practice.
 export const RENDERER_RENDER_COMMIT_SAMPLE_RATE = 0.1;

@@ -1,11 +1,3 @@
-/**
- * Pure string/formatting helpers for the session-detail activity timeline's
- * throttle and limit dots (FEA-3642). Extracted from `agent-session-detail-view`
- * so the label-formatting responsibility lives in its own cohesive module and
- * the view file stays smaller. No React — the label/guard primitives plus the
- * domain-aware limit-label resolvers the limit-dot builders compose.
- */
-
 import type {
   SessionTraceThrottleSource,
   SyncedAgentSessionEvent,
@@ -15,15 +7,8 @@ import { isRecord } from "@repo/lib/harness/type-guards";
 
 const LIMIT_LABEL_SPLIT_REGEX = /[-_.\s]+/;
 
-// FEA-3642: only STRUCTURED limit signals count. This matches a machine limit
-// classification, never free prose that merely mentions limits.
 const LIMIT_SIGNAL_TEXT_REGEX =
   /(?:session[-_.\s]?limit|usage[-_.\s]?limit|rate[-_.\s]?limit|rate limited|throttl|\b429\b)/i;
-// FEA-3642: only genuinely structured classification fields the harness sets on
-// `data` — NOT free-prose fields (`message`/`reason`/`error`), which would
-// re-introduce the false positives this fix removes. Aligned with the desktop
-// producer's `extractThrottleSources`, which reads `limitKind`/`type`/
-// `errorCode`/`code`/`statusCode`.
 const LIMIT_DATA_TEXT_KEYS = [
   "type",
   "limitKind",
@@ -33,11 +18,6 @@ const LIMIT_DATA_TEXT_KEYS = [
   "statusCode",
 ] as const;
 
-/**
- * A throttle's paused duration in minutes as a short human label, or `null` when
- * the value is absent/non-positive. Sub-minute pauses render "<1m"; otherwise the
- * value is rounded to the nearest whole minute ("3m").
- */
 export function formatThrottleDuration(value: number): string | null {
   if (!(Number.isFinite(value) && value > 0)) {
     return null;
@@ -48,10 +28,6 @@ export function formatThrottleDuration(value: number): string | null {
   return `${Math.round(value)}m`;
 }
 
-/**
- * Title-case a machine limit label (`usage_limit` → "Usage Limit"), splitting on
- * `-`/`_`/`.`/whitespace. Returns `null` for an empty/absent value.
- */
 export function formatLimitLabelText(
   value: string | null | undefined
 ): string | null {
@@ -66,7 +42,6 @@ export function formatLimitLabelText(
     .join(" ");
 }
 
-/** `"HTTP 429"` for a finite status code, else `null`. */
 export function formatStatusCodeLabel(
   value: number | null | undefined
 ): string | null {
@@ -76,12 +51,10 @@ export function formatStatusCodeLabel(
   return `HTTP ${value}`;
 }
 
-/** True when `value` is a string with non-whitespace content. */
 export function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-/** A synced throttle-source's human limit label (title + provider/status). */
 export function formatThrottleSourceLimitLabel(
   source: SessionTraceThrottleSource
 ): string {
@@ -100,15 +73,6 @@ export function formatThrottleSourceLimitLabel(
   return title;
 }
 
-// FEA-3642: a synced event's `eventType` is the harness's structured
-// classification of the event (e.g. `usage_limit`, `provider.rate_limit`,
-// `session_trace.throttle`), produced by the same desktop pipeline that feeds
-// `throttleSources` (`apps/desktop/.../session-trace.ts:extractThrottleSources`).
-// It is the authoritative "this event IS a limit" signal — unlike the free-text
-// `summary`/`title`/`text`/`toolName`, which merely *mention* limits (a tool's
-// output, a GitHub "secondary rate limit" message, or the agent discussing 429s)
-// and produced false-positive limit dots. We match ONLY structured signals
-// (`eventType` + structured `data` fields), never conversational prose.
 export function getSessionEventLimitLabel(
   event: SyncedAgentSessionEvent
 ): string | null {
@@ -117,8 +81,6 @@ export function getSessionEventLimitLabel(
   if (!matched) {
     return null;
   }
-  // Label preference stays structured: the harness event type first, then the
-  // structured `data` text — never the free-text `summary`.
   return preferLimitLabel(
     formatLimitLabelText(event.eventType) ?? dataText,
     matched
@@ -129,11 +91,6 @@ export function getTurnEventLimitLabel(item: TurnItem): string | null {
   if (item.type !== "event") {
     return null;
   }
-  // FEA-3642: `dot: "r"` marks a red-dot turn item, which covers failures as
-  // well as limits, so it alone is not a limit signal. Only the structured `tag`
-  // (the harness event-type label) may classify a turn item as a limit; the
-  // free-text `text` summary is ignored so ordinary prose that mentions rate
-  // limits never produces a dot.
   const matched = item.dot === "r" ? firstLimitText([item.tag]) : null;
   if (!matched) {
     return null;
@@ -141,7 +98,6 @@ export function getTurnEventLimitLabel(item: TurnItem): string | null {
   return preferLimitLabel(item.tag, matched);
 }
 
-/** The turn item's ISO timestamp when it carries one. */
 export function getTurnItemTimestamp(item: TurnItem): string | null {
   if ("t" in item && typeof item.t === "string") {
     return item.t;

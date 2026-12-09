@@ -9,21 +9,8 @@ import {
   sliceDeliveryFeed,
 } from "./delivery-feed";
 
-/**
- * ISS-12017: Pensero delivery points, written by the scheduled backfill's own
- * pipeline (`runPenseroDeliveryBackfill`: extract, interaction join, match
- * against our pull requests, `persistDeliveryPoints`). Only the HTTP fetch is
- * replaced, through the backfill's `fetchSegment` seam, by a response built
- * from the org's pull requests and parsed with the live extractor. The store
- * upserts on the provider's row id, so a re-run restates the same rows.
- *
- * Runs whether or not the Pensero credential was written: the backfill reads no
- * credential once the fetch is supplied, and the points never reference it.
- */
-
 const WINDOW_DAYS = 28;
 const FEED_PULL_REQUEST_LIMIT = 8;
-/** First party in the feed's id space; the teammates' ids sit beside it. */
 const OWNER_PROVIDER_PERSON_ID = 4100;
 
 export async function seedDeliveryPoints(
@@ -72,7 +59,6 @@ export async function seedDeliveryPoints(
   );
 }
 
-/** The org's pull requests a provider could name: those with a known repository. */
 async function readFeedPullRequests(
   context: VibeSeedContext
 ): Promise<DeliveryFeedPullRequest[]> {

@@ -5,7 +5,6 @@ import {
   seedBranchOwnersForLogin,
 } from "./branch-owner-seed";
 
-// ISS-12463 C6: without these the seed went quadratic under stale per-org row estimates (8-30 s per statement at ~500 branches, past the 5 s transaction timeout), which CI's fresh statistics never show.
 describe("branch owner seed plan fences (ISS-12463)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -40,11 +39,6 @@ describe("branch owner seed plan fences (ISS-12463)", () => {
   });
 });
 
-/**
- * The `OFFSET 0` fences of `branchOwnerSeedOwnerLateralSql` (the lateral and
- * its users lookup) and of every pushing-session lookup the observed-push rung
- * makes (`branchKeyedSessionEvidenceLinkJoinSql`).
- */
 function ownerLateralFences(statement: string) {
   const sessionLookups = occurrences(statement, SESSION_LOOKUP);
   return {
@@ -64,7 +58,6 @@ function occurrences(text: string, fragment: string): number {
   return text.split(fragment).length - 1;
 }
 
-/** A transaction whose raw statements are recorded, whitespace-collapsed, and answer nothing. */
 function capturingTransaction(): {
   tx: TransactionClient;
   statements: string[];

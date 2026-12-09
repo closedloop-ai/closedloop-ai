@@ -14,16 +14,6 @@ import {
   updateBannerMessage,
 } from "./update-banner-state";
 
-/**
- * Self-contained auto-update banner shown directly below the page header.
- * Subscribes to the IPC-bridged `desktop:update-status` /
- * `desktop:update-available` window events (re-emitted by the preload bridge).
- * Once an update is downloaded and ready, the strip states that and offers a
- * Relaunch button that calls applyUpdate() (quit + install + restart).
- * Read-only install blocks render a warning with a Move & Update action, while
- * other pre-ready states render as informational/error strips. All gating is
- * delegated to the pure helpers in update-banner-state.ts.
- */
 export function UpdateBanner() {
   const [state, setState] = useState<UpdateBannerState>(
     INITIAL_UPDATE_BANNER_STATE
@@ -51,8 +41,6 @@ export function UpdateBanner() {
     try {
       await window.desktopApi.applyUpdate();
     } catch {
-      // The main process rejects an apply before the update is downloaded;
-      // re-enable the action so the user can retry once ready.
       setApplying(false);
     }
   }, []);
@@ -100,25 +88,6 @@ export function UpdateBanner() {
   }
 
   if (isUpdateApplyEnabled(state)) {
-    // ISS-5367: the same 10-12% tint + hairline `border-b` every other state
-    // in this file uses (the read-only block above, the error/info strip
-    // below) and every sibling banner in the desktop stack. This was the one
-    // variant painted at full `bg-[var(--primary)]`, so on a build with an
-    // update pending it landed a full-bleed saturated slab across the top of
-    // the window — a rule loud enough to out-shout the content, and, stacked
-    // above the collapsed import splash, one of two heavy bands with a pale
-    // row trapped between them. The foreground moves with the background:
-    // `--primary-foreground` is chosen to sit on solid primary and would be
-    // near-invisible on a 10% wash, so this takes `--foreground`, exactly as
-    // the informational state below already does.
-    //
-    // ISS-5367 review: dropping the saturation also dropped the only thing
-    // saying the bar was clickable, and a whole-strip button washed at 10%
-    // over a hairline is pixel-for-pixel the passive `role="status"` strip
-    // twenty lines down. So the action is a real Button on a centered line
-    // rather than the strip itself — the shape the read-only block above and
-    // `opt-in-distributions-banner` already use for a tinted strip that DOES
-    // something, and the shape that lets the sentence and the verb separate.
     return (
       <div
         className="flex shrink-0 items-center justify-center gap-3 border-b bg-[var(--primary)]/10 px-4 py-2 text-[var(--foreground)] text-sm"

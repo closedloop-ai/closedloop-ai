@@ -19,7 +19,7 @@ import {
 } from "@repo/api/src/types/attribution-evidence";
 import { OPERATION_EVIDENCE_EXTRACTOR_VERSION } from "@repo/api/src/types/operation-claims";
 import { computeTokenCost } from "@repo/cost/genai-cost";
-import { UnprovenUsageReason } from "@repo/lib/attribution/associate-usage";
+import { UnprovenUsageReason } from "@repo/lib/allocation/allocation-contract";
 import { ATTRIBUTION_POLICY_VERSION } from "@repo/lib/attribution/classify-operation";
 import { Harness, type NormalizedSession } from "@repo/lib/harness/types";
 import { z } from "zod";
@@ -547,9 +547,9 @@ function summarize(scores: readonly DossierScore[], withInterval: boolean) {
 export const HELD_OUT_SELECTION_STATEMENT =
   "The implementer chose the held-out set (packages/golden-sessions/attribution-holdout.csv).";
 
-/** PRD-800 "Unpriced usage": why uniform-rate usage is not counted here. */
-export const UNIFORM_RATE_STATEMENT =
-  "Golden token events carry no stored cost, so usage priced at a per-model uniform rate (a stored cost on a model the pricing engine cannot price) is not measured here; the attribution comparison report counts it.";
+/** PRD-800 "Unpriced usage": why cost accuracy is not measured here. */
+export const UNPRICED_USAGE_STATEMENT =
+  "Golden token events carry no stored cost, so this report measures token attribution only; the attribution comparison report measures allocated cost, over real sessions.";
 
 export function buildAccuracyReport(scores: readonly DossierScore[]) {
   const ordered = [...scores].sort((a, b) =>
@@ -557,7 +557,7 @@ export function buildAccuracyReport(scores: readonly DossierScore[]) {
   );
   return {
     corpusVersion: CORPUS_VERSION,
-    uniformRate: UNIFORM_RATE_STATEMENT,
+    unpricedUsage: UNPRICED_USAGE_STATEMENT,
     regression: summarize(
       ordered.filter((s) => !s.heldOut),
       false

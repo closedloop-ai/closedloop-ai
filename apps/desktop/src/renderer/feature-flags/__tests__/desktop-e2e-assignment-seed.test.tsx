@@ -8,37 +8,7 @@ import {
   useDesktopFeatureFlagsResolved,
 } from "../desktop-feature-flag-provider";
 
-/**
- * ISS-8753 — the Electron E2E flag-assignment seam, from the renderer's side.
- *
- * WHAT IS BEING PROVEN. Desktop flag resolution is the SIGNED-IN user's PostHog
- * assignment, and the Electron E2E harness launches with no account — a terminal
- * CLOSED answer for every key. The seam gives those launches an assignment to
- * read, so every spec that calls `seedDesktopFeatureFlags` (including
- * the two "(flag on)" cases the required `desktop` job runs in
- * `settings-labs-gateway-health.spec.ts`) still exercise an open gate.
- *
- * Every case here mounts SIGNED OUT, because that is the state the harness is
- * actually in and the state in which the seam is the only thing that can open a
- * gate outside the ISS-11945 anonymous keys. Deleting the seam turns the first case red and leaves the rest green,
- * which is the split those cases are for.
- *
- * The probed keys are deliberately ones the LOCAL registry cannot answer: the
- * registry snapshot below declares neither, so an "enabled" render can only have
- * come from the assignment. That is what stops this suite passing on the very
- * mechanism ISS-8753 removes.
- *
- * The gating that makes the seam a test seam rather than a product back door is
- * NOT here — it is `readE2eFeatureFlagAssignment` in the main process, covered
- * by `test/e2e-feature-flag-assignment.test.ts`. The renderer holds no gate of
- * its own on purpose: the only one available to it would be `isPackaged`, which
- * describes a dev build and not a test harness.
- */
-
-/** Written as a literal for the reason the cutover suite states: a fixture built
- * from the module it polices survives that module being renamed. */
 const CUTOVER_FLAG_KEY = "desktopPosthogFlags";
-/** A key no desktop registry entry declares, so only an assignment can open it. */
 const SEEDED_FLAG_KEY = "harnessSeededGateNoRegistryEntryDeclares";
 const HARNESS_SUBJECT = "e2e-harness";
 
@@ -76,8 +46,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 E2E assignment seam", () => {
       expect(screen.getByTestId("seeded").textContent).toBe("enabled")
     );
     expect(screen.getByTestId("resolved").textContent).toBe("resolved");
-    // Signed out, so the account-scoped read is never issued: the verdict came
-    // from the seam and from nowhere else.
     expect(bridge.getDesktopFeatureFlags).not.toHaveBeenCalled();
   });
 
@@ -86,8 +54,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 E2E assignment seam", () => {
 
     renderProbes();
 
-    // SETTLED closed, not stranded pending: an absent seed must fall through to
-    // the production path, which settles a signed-out session CLOSED.
     await waitFor(() =>
       expect(screen.getByTestId("resolved").textContent).toBe("resolved")
     );
@@ -154,9 +120,6 @@ describe("DesktopFeatureFlagProvider — ISS-8753 E2E assignment seam", () => {
 
     renderProbes();
 
-    // The frame this pins: settling closed first and correcting on arrival would
-    // publish a resolved-closed verdict a one-way gate can act on before the
-    // seeded one exists. `resolved` is settled-ness, not enabled-ness.
     await waitFor(() =>
       expect(screen.getByTestId("seeded").textContent).toBe("disabled")
     );
@@ -190,14 +153,6 @@ function ResolvedProbe() {
   return <div data-testid="resolved">{resolved ? "resolved" : "pending"}</div>;
 }
 
-/**
- * A signed-out launch with the PostHog path mounted.
- *
- * The registry snapshot carries the cutover gate and NOTHING else, so this suite
- * reads the same on either side of ISS-8753: before it, the gate selects the
- * PostHog adapter; after it, the provider consults no registry at all and the
- * snapshot is simply unread.
- */
 function installDesktopApi({
   seed,
   exposeSeam = true,
@@ -215,9 +170,7 @@ function installDesktopApi({
       Promise.resolve({ flags: [{ key: CUTOVER_FLAG_KEY, value: true }] })
     ),
     getRuntimeStatus: vi.fn(() => Promise.resolve({ isPackaged: false })),
-    onFlagsChanged: vi.fn(() => () => {
-      // No-op unsubscribe: these cases never push a flag change.
-    }),
+    onFlagsChanged: vi.fn(() => () => {}),
     getDesktopAuthState: vi.fn(() =>
       Promise.resolve({
         status: "signed_out",
@@ -225,9 +178,7 @@ function installDesktopApi({
         organizationId: null,
       })
     ),
-    onDesktopAuthStateChanged: vi.fn(() => () => {
-      // No-op unsubscribe: these cases never change account.
-    }),
+    onDesktopAuthStateChanged: vi.fn(() => () => {}),
     getDesktopFeatureFlags: vi.fn(() => Promise.resolve(null)),
   };
   if (exposeSeam) {

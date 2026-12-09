@@ -3,7 +3,6 @@ import {
   BranchCostCompleteness,
   BranchCostCompletenessReason,
   branchCostEvidenceByteBudget,
-  branchCostEvidenceRowBudget,
 } from "@repo/api/src/types/branch-usage";
 import {
   TokenCostCompleteness,
@@ -12,7 +11,6 @@ import {
 import {
   BRANCH_COST_COMPLETENESS_PARITY_CASES,
   type BranchCostParityCase,
-  BranchCostParityState,
 } from "@repo/lib/branches/__tests__/cost-completeness-parity-fixture";
 import { describe, expect, it, vi } from "vitest";
 import { COMPLETENESS_GATE_MARKER } from "@/__tests__/support/branches/branch-analytics-rollup.test-markers";
@@ -38,14 +36,6 @@ describe("Cloud Branch cost-completeness parity and resource bounds", () => {
   );
 
   it("emits no fallback subtotal when the incomplete population is entirely unpriced", async () => {
-    // ISS-7813. `lifetimeSessionSubtotal` used to reduce to a bare 0, and
-    // `coverageIncompleteContribution` accepts a finite non-negative subtotal —
-    // so a branch where NOTHING was priced published a `fallbackSubtotalUsd` of
-    // 0 that a reader takes as a measured $0.00. That is the conflation this
-    // ticket removes, on the sibling path to `applyCloudLifetimeCoverage`.
-    //
-    // Reachable only once a null cost can be stored, which is what this PR's
-    // migration enables — so this guards the expand step rather than a live bug.
     const { db } = makeLargeOrganizationClient({ evidenceExceeded: true });
 
     const { contributions } = await resolveSessionEventEvidence(
@@ -64,10 +54,6 @@ describe("Cloud Branch cost-completeness parity and resource bounds", () => {
   });
 
   it("still emits a fallback subtotal when any session in that population is priced", async () => {
-    // The contrast case, so the assertion above cannot pass by the fallback
-    // simply never being populated. An unpriced sibling still contributes 0 to
-    // that sum — whether a partly-priced branch may report a total at all is the
-    // pre-existing `hasPricedCost` question, deliberately untouched here.
     const { db } = makeLargeOrganizationClient({ evidenceExceeded: true });
 
     const { contributions } = await resolveSessionEventEvidence(
@@ -206,15 +192,6 @@ describe("Cloud Branch cost-completeness parity and resource bounds", () => {
     });
   });
 
-  /**
-   * ISS-9831 inverted which query answers this. The assertion it replaces — that
-   * a windowed read stays on the live token-event aggregate — encoded the
-   * rollup's old session-LIFETIME grain, under which no window was answerable.
-   * The writer now emits one bucket per UTC day, so a day-aligned window is
-   * served from the buckets it covers. The SPEND assertion is deliberately
-   * unchanged: the point is that the fast path returns the same number the live
-   * query did, not a different one.
-   */
   it("serves a day-aligned windowed aggregate-only read from the rollup", async () => {
     const event = cloudEvent(0, 10, 3);
     const {
@@ -266,8 +243,6 @@ describe("Cloud Branch cost-completeness parity and resource bounds", () => {
       "org-1",
       [linkedSession("session-1", 3, 10)],
       {
-        // Half of one day: no whole bucket sits inside it, so answering from the
-        // rollup would be the fallback wearing the fast path's name.
         startDate: new Date("2026-06-01T06:00:00.000Z"),
         endDate: new Date("2026-06-01T18:00:00.000Z"),
       },
@@ -360,16 +335,7 @@ async function resolveParityCase(scenario: BranchCostParityCase) {
   const { db } = makeBranchCostEvidenceClient({
     aggregateRows: aggregateRows(events),
     evidenceRows: scenario.evidenceExceeded
-      ? [
-          metadataRow(
-            scenario.state === BranchCostParityState.RowCap
-              ? branchCostEvidenceRowBudget + 1
-              : 1,
-            scenario.state === BranchCostParityState.ByteCap
-              ? branchCostEvidenceByteBudget + 1
-              : 0
-          ),
-        ]
+      ? [metadataRow(1, branchCostEvidenceByteBudget + 1)]
       : evidenceRows(events),
   });
   const result = await resolveSessionEventEvidence(
@@ -395,10 +361,9 @@ function makeLargeOrganizationClient(
   return makeBranchCostEvidenceClient({
     aggregateRows: [],
     evidenceRows: [
-      metadataRow(
-        options.evidenceExceeded ? branchCostEvidenceRowBudget + 1 : 0,
-        0
-      ),
+      options.evidenceExceeded
+        ? metadataRow(1, branchCostEvidenceByteBudget + 1)
+        : metadataRow(0, 0),
     ],
   });
 }
@@ -496,7 +461,6 @@ function makeBranchCostEvidenceClient({
 
 function linkedSession(
   artifactId: string,
-  // ISS-7813: `null` is the never-priced session, a distinct case from 0.
   estimatedCost: number | null,
   inputTokens: number
 ): LinkedSession {
@@ -626,7 +590,6 @@ function sessionIdsFromSql(statement: unknown): string[] {
   );
 }
 
-/** A rollup state healthy enough for a windowed read to reach the buckets. */
 function freshWindowedRollupState(
   eventCreatedAt: Date | null
 ): MockMaterializedState {

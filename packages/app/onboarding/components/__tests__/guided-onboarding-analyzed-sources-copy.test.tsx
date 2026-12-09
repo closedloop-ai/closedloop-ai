@@ -3,12 +3,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { GuidedOnboardingWelcomeStep } from "../guided-onboarding-welcome-step";
 
-/**
- * ISS-11346: the Welcome step's "What we do" line reads the one canonical
- * source list. Spelled as a literal so a return to hand-kept names fails here;
- * the Privacy line and the registry half are pinned by the desktop
- * `welcome-consent-sources.test.tsx`.
- */
 const WHAT_WE_DO =
   "Closedloop analyzes your Claude Code, Codex, Cursor, Copilot, and OpenCode sessions to show how agents are helping you build.";
 

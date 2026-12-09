@@ -19,7 +19,6 @@ import {
 type ReadPrisma = Pick<DesktopPrisma, "client">;
 export type LocalComponentUsageScope = { clause: string; params: string[] };
 
-/** Uses the existing local detail identity resolver and SQL admission rules, without loading session histories. */
 export async function resolveLocalComponentUsageScope(
   prisma: ReadPrisma,
   slug: string

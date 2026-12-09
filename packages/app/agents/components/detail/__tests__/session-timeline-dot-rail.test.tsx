@@ -1,9 +1,9 @@
 import type { ActivityBucket } from "@repo/api/src/types/agent-session";
+import type { DotColor } from "@repo/app/shared/components/session-trace/activity-dot-rendering";
+import type { ActivityMarker } from "@repo/app/shared/components/session-trace/timeline-axis";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { DotColor } from "../activity-dot-rendering";
-import type { ActivityMarker } from "../session-timeline-axis";
 import { SessionTimelineDotRail } from "../session-timeline-dot-rail";
 import {
   type HoverDot,
@@ -56,18 +56,6 @@ describe("SessionTimelineDotRail", () => {
     expect(onJump).toHaveBeenCalledWith(null, true, "unresolvable");
   });
 
-  /*
-   * ISS-7632 (#5810 review, whitlockk): the dot going `aria-disabled` is only half
-   * the promise. The hover card is the other half, and it used to close with
-   * "click the dot to jump" unconditionally — so a withdrawn dot still invited
-   * the click its own accessible name had just stopped offering.
-   *
-   * Driven through the REAL hover path rather than by handing the card a
-   * hand-built prop: the rail's own `onHoverDot` payload selects the lane, and
-   * the card is fed from the SAME `cells` the rail drew from, which is the only
-   * way this asserts that the two agree rather than that both were told the
-   * same thing twice.
-   */
   it.each([
     {
       lane: [dotEvent("fail", "CI failed", 5)],
@@ -104,7 +92,6 @@ describe("SessionTimelineDotRail", () => {
         </>
       );
 
-      // The card is up either way — the lane's events are still described.
       expect(screen.getByText("CI failed")).toBeInTheDocument();
       expect(screen.queryByText(CLICK_TO_JUMP_RE)).toStrictEqual(
         offersJump ? expect.anything() : null

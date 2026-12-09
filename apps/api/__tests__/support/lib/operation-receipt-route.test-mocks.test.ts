@@ -17,12 +17,6 @@ import {
 
 const ORGANIZATION_ID = "00000000-0000-0000-0000-0000000000aa";
 
-/**
- * ISS-12552: the flag mock the receipt route suites share replaces only the
- * organization's evaluation. The answer it gives still goes through the real
- * request scope, so a writer inside a transaction that reads the memo alone
- * sees the answer the request read before its transaction opened.
- */
 describe("receiptRouteFlagMock", () => {
   afterEach(() => {
     receiptRouteState.attributionFlagOn = true;

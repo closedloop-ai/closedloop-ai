@@ -19,6 +19,7 @@ import {
   type McpUrlBuilder,
   PARENT_ARTIFACT_METADATA_HELP,
   type ParentArtifactProjectionInput,
+  readCreatorId,
   readNumber,
   readString,
   readTagSummaries,
@@ -89,10 +90,6 @@ type GetDocumentToolInput = {
   includeImages?: boolean;
 };
 
-/**
- * Shape an API document detail payload for the `get-document` MCP response.
- * Parent metadata is top-level MCP output derived from artifact-link lineage.
- */
 export function shapeGetDocumentPayload(
   response: DocumentDetailResponse,
   options: {
@@ -134,11 +131,14 @@ export function shapeGetDocumentPayload(
     assignee: row.assignee ?? null,
     approverId: readString(row.approverId),
     approver: row.approver ?? null,
+    // ISS-14842: the document's creator, which `version.createdById` (the
+    // latest version's author) is not. Omitted when an older API omits it.
+    ...("createdById" in row
+      ? { createdById: readCreatorId(row.createdById) }
+      : {}),
+    ...("createdBy" in row ? { createdBy: row.createdBy ?? null } : {}),
     tags: readTagSummaries(row.tags),
-    // Server-owned per-document repository record (PLN-602).
     repositorySnapshot: row.repositorySnapshot ?? null,
-    // Stack-rank position within the project (PRD-421); lower sorts first,
-    // null when unranked. Lets agents read order before calling move-artifact.
     sortOrder: readNumber(row.sortOrder),
     latestVersion: readNumber(row.latestVersion),
     updatedAt: readString(row.updatedAt),
@@ -284,8 +284,6 @@ async function resolveInlineImagesForMcp(
   return { manifest, resolvedById };
 }
 
-// Presigned inline-image URLs carry a signature in the query string; strip it
-// before logging so image-fetch diagnostics never leak the signed credential.
 function describeInlineImageUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
@@ -295,10 +293,6 @@ function describeInlineImageUrl(rawUrl: string): string {
   }
 }
 
-// A fetch/URL-parse failure echoes the raw URL in its message (e.g. Node's
-// "Failed to parse URL from <rawUrl>"), which bypasses describeInlineImageUrl
-// and would leak X-Amz-Signature into logs. Redact the raw URL (and any residual
-// signature param) from the error detail before it is written.
 function sanitizeInlineImageErrorDetail(
   detail: string,
   rawUrl: string
@@ -499,10 +493,6 @@ async function buildGetDocumentToolResult(
   return { content: contentBlocks };
 }
 
-/**
- * Register the get-document tool on the given MCP server.
- * Calls GET /documents/:documentId to retrieve a single document.
- */
 export function registerGetDocument(
   server: McpServer,
   apiClient: ApiClient,

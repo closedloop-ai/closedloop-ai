@@ -27,18 +27,6 @@ import type {
   RouteContext,
 } from "./with-auth";
 
-/**
- * Higher-order function that wraps route handlers with desktop-session auth.
- *
- * Only reached after `withAnyAuth` preclassifies the bearer token as a desktop
- * access token by its non-secret `typ` header. Mirrors `withApiKeyAuth`: it
- * resolves the same internal `userId`/`organizationId` shape, but with
- * `authMethod: "desktop_session"` and no scopes.
- *
- * On ANY verification or identity failure this returns 401 and NEVER falls
- * through to Clerk session auth — that no-fall-through guarantee is the core of
- * the FEA-2217 routing contract.
- */
 export function withDesktopSessionAuth<
   TResponse,
   TRoute extends string = string,
@@ -52,18 +40,10 @@ export function withDesktopSessionAuth<
     request: NextRequest,
     routeContext: RouteContext<TRoute>
   ): Promise<AuthenticatedJsonResponse<TResponse>> =>
-    // ISS-7217/ISS-7221: scope wraps the whole closure, including the `finally`
-    // that emits the span. See `with-api-key-auth.ts` for the full note. This
-    // is the lane the desktop sync client rides, so it is the one whose spans
-    // the 4,453-500s investigation actually reads.
     runWithRequestSpanAttribution(async () => {
       const startMs = globalThis.performance.now();
       let response: AuthenticatedJsonResponse<TResponse> | undefined;
       try {
-        // ISS-8749 / ISS-11431: the caller's own account of which Desktop
-        // install and build this is, recorded before any auth decision so a
-        // 401 burst names the installs it rejected. Attested, never trusted: it
-        // reaches the span and nothing else.
         recordRequestClientAttribution(request.headers);
         const token = getBearerToken(request);
         if (!token) {
@@ -77,8 +57,6 @@ export function withDesktopSessionAuth<
           return response;
         }
 
-        // Recorded only after the token verified and the user/org resolved.
-        // Every 401 above leaves the org and user absent.
         recordRequestAuthenticatedIdentity({
           organizationId: resolved.organizationId,
           userId: resolved.user.id,
@@ -94,7 +72,6 @@ export function withDesktopSessionAuth<
           apiKeyScopes: undefined,
         };
 
-        // ISS-12048: same Dev Mode overrides scope as the browser session.
         response = await runWithFeatureFlagOverrides(
           request,
           { clerkUserId: resolved.user.clerkId, email: resolved.user.email },

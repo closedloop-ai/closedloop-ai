@@ -3,11 +3,6 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-12938 (PRD-722 E3): a formatted number rests on the host's display text
- * and edits from the bare value, and a refused write comes back to that text.
- */
-
 const INVALID = "Enter a number";
 const FORMATTED = "$1,234.50";
 
@@ -91,7 +86,6 @@ describe("InlineScalarCell restingValue", () => {
       />
     );
     const setButton = screen.getByRole("button", { name: "Set Budget" });
-    // The user moves on; nothing in the cell holds focus any more.
     act(() => setButton.blur());
     fireEvent.blur(setButton);
 

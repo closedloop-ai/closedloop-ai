@@ -1,11 +1,3 @@
-/**
- * ISS-12901: every story renders through the preview's ONE memory navigation,
- * so a query one story writes would reach the next story unless the preview's
- * `beforeEach` resets it. FourLevelHierarchy's `hierarchyExpanded` set once
- * overrode PointerPlacement's seeded expansion in the all-stories sweep this
- * way. Two stories run in order here: the first writes a search param, and the
- * second must not see it.
- */
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { useSearchParamsValue } from "@repo/navigation/use-search-params-value";
 import { composeStory } from "@storybook/react";

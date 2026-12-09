@@ -1,9 +1,3 @@
-/**
- * ISS-11782/ISS-11783: the read behind `/preview-schemas/applied-migrations`.
- * `withDb` is mocked; the assertions read the statement and the row mapping,
- * which decide whether a failed migration reads as applied.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockWithDb } = vi.hoisted(() => ({ mockWithDb: vi.fn() }));

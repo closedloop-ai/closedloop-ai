@@ -83,7 +83,6 @@ describe("mergeBranchRefAggregatesReplacingPullRequestRefs", () => {
         },
       ],
     });
-    // The incoming PR-head snapshot no longer names #9 at all — only #5.
     const incoming = aggregate({
       pullRequestObserved: true,
       branchRefObserved: false,
@@ -122,11 +121,6 @@ describe("mergePersistedSessionPrRefs method precedence", () => {
     };
   }
 
-  // pins current behavior; looks odd because a later ref's method
-  // unconditionally overwrites an already-set method, regardless of which
-  // source is "stronger" — the neighboring source comment claims command
-  // evidence is "never weakened by prose," but a later group carrying a prose
-  // method still wins here.
   it("lets a later ref's method overwrite an already-set method from an earlier ref", () => {
     const merged = mergePersistedSessionPrRefs(
       [ref(ArtifactRefMethod.GitCommand, SessionPrRelationType.Created)],
@@ -146,8 +140,6 @@ describe("mergePersistedSessionPrRefs method precedence", () => {
     ]);
   });
 
-  // Intended per branch-ref-aggregate.ts: a ref with no method is
-  // command-derived, and command evidence is never weakened by prose.
   it("never restores a method once the first-seen ref for an identity carried none", () => {
     const merged = mergePersistedSessionPrRefs([
       {

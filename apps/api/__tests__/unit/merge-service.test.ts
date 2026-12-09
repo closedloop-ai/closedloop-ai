@@ -1,20 +1,3 @@
-/**
- * Unit tests for `documentMergeService`.
- *
- * Covers:
- *  - `merge` — the full merge flow:
- *      • Returns NotFound when primary or secondary document is missing.
- *      • Throws when documents are in different projects.
- *      • Throws when either document is a TEMPLATE.
- *      • Calls LLM with correct prompts (with and without template content).
- *      • Throws when LLM returns empty content.
- *      • Throws without writing when the LLM stops at the output limit.
- *      • Saves a new version on the primary and deletes the secondary artifact.
- *      • Calls deleteDocumentRoom for the secondary slug.
- *      • Returns NotFound when the primary detail row is missing during tx.
- *      • Returns the updated primary document on success.
- */
-
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@repo/database", () => {
@@ -25,7 +8,6 @@ vi.mock("@repo/database", () => {
 vi.mock("@repo/ai/server", () => ({
   generateText: vi.fn(),
   models: { sonnet: "claude-sonnet" },
-  // Use the real implementation so the XML-escaping assertions stay meaningful.
   escapeXmlClosingTags: (content: string) => content.replaceAll("</", "&lt;/"),
 }));
 
@@ -49,6 +31,11 @@ vi.mock("@/app/templates/service", () => ({
 
 vi.mock("@/app/documents/room-utils", () => ({
   deleteDocumentRoom: vi.fn(),
+  resetMergedDocumentRoom: vi.fn(),
+}));
+
+vi.mock("@/app/doc-sync/internal/publish-latest-queue", () => ({
+  enqueuePublishLatestTx: vi.fn(),
 }));
 
 vi.mock("@/app/documents/sanitize-content", () => ({
@@ -75,15 +62,6 @@ const mockDeleteDocumentRoom = deleteDocumentRoom as Mock;
 const mockSanitizeAndLog = sanitizeAndLog as Mock;
 const mockGenerateText = generateText as Mock;
 
-/**
- * The columns `tx.artifact.delete` returns to the merge transaction. Since
- * ISS-10029 the merge builds its `document.deleted` audit detail from that
- * return value, so a `delete` double resolving `undefined` is no longer a
- * stand-in for one that ran — it is a row that never existed. Whether the entry
- * actually reaches the outbox is decided against real Postgres by
- * `app/documents/document-delete-audit.integration.test.ts`; `withDb` is a bare
- * double here and never runs its callback.
- */
 const DELETED_SECONDARY_ROW = {
   slug: "secondary-slug",
   name: "Secondary Document",
@@ -170,7 +148,6 @@ function setupHappyPath(overrides?: {
   mockGetLatest
     .mockResolvedValueOnce({ content: primaryContent })
     .mockResolvedValueOnce({ content: secondaryContent });
-  mockFindOrgTemplate.mockResolvedValueOnce(null);
   mockGenerateText.mockResolvedValueOnce({
     text: mergedText,
     finishReason: "stop",
@@ -183,7 +160,6 @@ function setupHappyPath(overrides?: {
     documentVersion: { create: vi.fn() },
     artifact: { delete: txArtifactDeleteMock() },
   });
-  mockDeleteDocumentRoom.mockResolvedValueOnce(undefined);
 }
 
 describe("documentMergeService.merge", () => {
@@ -273,7 +249,6 @@ describe("documentMergeService.merge", () => {
     mockGetLatest
       .mockResolvedValueOnce({ content: "some content" })
       .mockResolvedValueOnce({ content: "some content" });
-    mockFindOrgTemplate.mockResolvedValue(null);
     mockGenerateText.mockResolvedValue({ text: "   " });
 
     await expect(documentMergeService.merge(...MERGE_ARGS)).rejects.toThrow(
@@ -288,7 +263,6 @@ describe("documentMergeService.merge", () => {
     mockGetLatest
       .mockResolvedValueOnce({ content: "some content" })
       .mockResolvedValueOnce({ content: "some content" });
-    mockFindOrgTemplate.mockResolvedValue(null);
     mockGenerateText.mockResolvedValue({
       text: "merged content cut off mid-sent",
       finishReason: "length",
@@ -308,7 +282,6 @@ describe("documentMergeService.merge", () => {
     mockGetLatest
       .mockResolvedValueOnce({ content: "some content" })
       .mockResolvedValueOnce({ content: "some content" });
-    mockFindOrgTemplate.mockResolvedValue(null);
     mockGenerateText.mockResolvedValue({
       text: "merged content up to the refus",
       finishReason: "content-filter",
@@ -322,8 +295,6 @@ describe("documentMergeService.merge", () => {
   });
 
   it("rejects input between the old and new token budgets", async () => {
-    // 2 x 360k ASCII chars ~ 180k estimated tokens: under the 187,712 budget a
-    // 4096-token output reserve allowed, over the 171,808 a 20k reserve allows.
     const content = "a".repeat(360_000);
     mockFindByIdSimple
       .mockResolvedValueOnce(PRIMARY_DOC)
@@ -331,7 +302,6 @@ describe("documentMergeService.merge", () => {
     mockGetLatest
       .mockResolvedValueOnce({ content })
       .mockResolvedValueOnce({ content });
-    mockFindOrgTemplate.mockResolvedValue(null);
 
     await expect(documentMergeService.merge(...MERGE_ARGS)).rejects.toThrow(
       "Documents too large to merge"
@@ -340,8 +310,6 @@ describe("documentMergeService.merge", () => {
   });
 
   it("throws before calling the LLM when combined content exceeds the token budget", async () => {
-    // ~200k estimated tokens (>4 chars/token heuristic) overflows the input
-    // budget, which must fail loudly rather than let the provider truncate.
     const oversizedContent = "a".repeat(800_000);
     mockFindByIdSimple
       .mockResolvedValueOnce(PRIMARY_DOC)
@@ -349,7 +317,6 @@ describe("documentMergeService.merge", () => {
     mockGetLatest
       .mockResolvedValueOnce({ content: oversizedContent })
       .mockResolvedValueOnce({ content: oversizedContent });
-    mockFindOrgTemplate.mockResolvedValue(null);
 
     await expect(documentMergeService.merge(...MERGE_ARGS)).rejects.toThrow(
       "Documents too large to merge"
@@ -375,8 +342,6 @@ describe("documentMergeService.merge", () => {
           }),
         ],
         maxOutputTokens: 20_000,
-        // Pinned to 0 so the faithfulness-critical merge is deterministic
-        // rather than running at the provider default (~1.0).
         temperature: 0,
       })
     );
@@ -391,7 +356,7 @@ describe("documentMergeService.merge", () => {
     );
   });
 
-  it("fetches a template when the two documents have different types", async () => {
+  it("reads no template into the merge prompt even when the two documents have different types", async () => {
     const primaryImpPlan = makeDocument({
       id: "doc-primary",
       type: DocumentType.ImplementationPlan,
@@ -400,7 +365,6 @@ describe("documentMergeService.merge", () => {
       id: "doc-secondary",
       type: DocumentType.Prd,
     });
-    const templateDoc = makeDocument({ id: "doc-template" });
 
     mockFindByIdSimple
       .mockResolvedValueOnce(primaryImpPlan)
@@ -408,9 +372,7 @@ describe("documentMergeService.merge", () => {
       .mockResolvedValueOnce(primaryImpPlan);
     mockGetLatest
       .mockResolvedValueOnce({ content: "primary content" })
-      .mockResolvedValueOnce({ content: "secondary content" })
-      .mockResolvedValueOnce({ content: "template content" });
-    mockFindOrgTemplate.mockResolvedValue(templateDoc);
+      .mockResolvedValueOnce({ content: "secondary content" });
     mockGenerateText.mockResolvedValue({
       text: "merged content",
       finishReason: "stop",
@@ -423,19 +385,34 @@ describe("documentMergeService.merge", () => {
       documentVersion: { create: vi.fn() },
       artifact: { delete: txArtifactDeleteMock() },
     });
-    mockDeleteDocumentRoom.mockResolvedValue(undefined);
 
     await documentMergeService.merge(...MERGE_ARGS);
 
-    expect(mockFindOrgTemplate).toHaveBeenCalledWith(
-      "org-1",
-      DocumentType.ImplementationPlan
+    expect(mockFindOrgTemplate).not.toHaveBeenCalled();
+    expect(mockGetLatest).toHaveBeenCalledTimes(2);
+    expect(mockGenerateText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          expect.objectContaining({
+            content: expect.stringContaining("primary content"),
+          }),
+        ],
+      })
     );
     expect(mockGenerateText).toHaveBeenCalledWith(
       expect.objectContaining({
         messages: [
           expect.objectContaining({
-            content: expect.stringContaining("template content"),
+            content: expect.stringContaining("secondary content"),
+          }),
+        ],
+      })
+    );
+    expect(mockGenerateText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          expect.objectContaining({
+            content: expect.not.stringContaining("champion_template"),
           }),
         ],
       })
@@ -457,7 +434,6 @@ describe("documentMergeService.merge", () => {
     mockGetLatest
       .mockResolvedValueOnce({ content: "primary content" })
       .mockResolvedValueOnce({ content: "secondary content" });
-    mockFindOrgTemplate.mockResolvedValue(null);
     mockGenerateText.mockResolvedValue({
       text: "merged content",
       finishReason: "stop",
@@ -486,7 +462,6 @@ describe("documentMergeService.merge", () => {
     const txArtifactDelete = txArtifactDeleteMock();
 
     setupHappyPath({ latestVersion: 3 });
-    // Override the tx with named mocks for assertion
     mockTx({
       documentDetail: {
         findUnique: txDocumentDetailFindUnique,
@@ -586,7 +561,6 @@ describe("documentMergeService.merge", () => {
         ],
       })
     );
-    // Original unescaped sequences must not appear in the prompt
     expect(mockGenerateText).not.toHaveBeenCalledWith(
       expect.objectContaining({
         messages: [
@@ -617,7 +591,6 @@ describe("documentMergeService.merge", () => {
     mockGetLatest
       .mockResolvedValueOnce({ content: "primary content" })
       .mockResolvedValueOnce({ content: "secondary content" });
-    mockFindOrgTemplate.mockResolvedValue(null);
     mockGenerateText.mockResolvedValue({
       text: "<script>alert(1)</script>merged",
       finishReason: "stop",
@@ -631,7 +604,6 @@ describe("documentMergeService.merge", () => {
       documentVersion: { create: txDocumentVersionCreate },
       artifact: { delete: txArtifactDeleteMock() },
     });
-    mockDeleteDocumentRoom.mockResolvedValue(undefined);
 
     await documentMergeService.merge(...MERGE_ARGS);
 

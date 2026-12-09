@@ -1,18 +1,3 @@
-/**
- * ISS-12552: `branchLaneParticipationKind` (provenance-eligibility.ts) as SQL
- * over an `artifact_links` row aliased `al`, so the flag-on Related Sessions
- * batch read can rank and count per target in the statement instead of
- * loading every link. It yields the link's `BranchParticipationKind`, or NULL
- * where the TypeScript classifier yields none.
- *
- * Each predicate mirrors one persisted-read schema in `@repo/api`
- * (`sessionPrIdentityMetadataSchema`, `sessionPrLinkMetadataSchema`, the
- * `linkKinds` parse) because a failed parse there takes the whole row's
- * participation with it. One divergence is inherent: a lifecycle event's
- * `observedAt` is checked with Postgres' timestamp parser, not `Date.parse`.
- * `link-participation-sql.integration.test.ts` holds the two to each
- * other shape by shape.
- */
 import {
   BranchLifecycleBoundaryKind,
   BranchParticipationKind,
@@ -25,7 +10,6 @@ import {
 } from "@repo/api/src/types/session-artifact-link";
 import { Prisma } from "@repo/database";
 
-/** The participation `al` states on the branch or pull request lane. */
 export function branchLaneParticipationSql(): Prisma.Sql {
   const metadata = Prisma.sql`al.metadata`;
   const stated = Prisma.sql`al.branch_participation IN (${BranchParticipationKind.Wrote}, ${BranchParticipationKind.Reviewed})`;
@@ -54,7 +38,6 @@ export function branchLaneParticipationSql(): Prisma.Sql {
   END`;
 }
 
-/** `hasSessionPrLinkKind`: a valid legacy PR row or a canonical PR set. */
 function hasSessionPrLinkKindSql(metadata: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(${sessionPrIdentityValidSql(metadata)} AND (
     ${metadata} ? 'prRefs'
@@ -66,7 +49,6 @@ function hasSessionPrLinkKindSql(metadata: Prisma.Sql): Prisma.Sql {
   ))`;
 }
 
-/** The `linkKinds` parse in `branchLaneParticipationKind`, naming the branch lane. */
 function hasBranchLinkKindSql(metadata: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`COALESCE(
     jsonb_typeof(${metadata}) = 'object'
@@ -90,7 +72,6 @@ function hasBranchLinkKindSql(metadata: Prisma.Sql): Prisma.Sql {
   )`;
 }
 
-/** `sessionPrIdentityMetadataSchema` parses. */
 function sessionPrIdentityValidSql(metadata: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`COALESCE(
     jsonb_typeof(${metadata}) = 'object'
@@ -120,7 +101,6 @@ function sessionPrIdentityValidSql(metadata: Prisma.Sql): Prisma.Sql {
   )`;
 }
 
-/** `sessionPrLinkMetadataSchema` parses. */
 function sessionPrLinkMetadataValidSql(metadata: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(${sessionPrIdentityValidSql(metadata)} AND COALESCE(
     (
@@ -146,7 +126,6 @@ function sessionPrLinkMetadataValidSql(metadata: Prisma.Sql): Prisma.Sql {
   ))`;
 }
 
-/** `persistedSessionPrRefSchema` parses. */
 function prRefValidSql(ref: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`COALESCE(
     jsonb_typeof(${ref}) = 'object'
@@ -158,7 +137,6 @@ function prRefValidSql(ref: Prisma.Sql): Prisma.Sql {
   )`;
 }
 
-/** `syncedBranchLifecycleEventSchema` parses; its `kind` falls back rather than fails. */
 function lifecycleEventValidSql(event: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`COALESCE(
     jsonb_typeof(${event}) = 'object'
@@ -179,7 +157,6 @@ function nonEmptyStringSql(value: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(jsonb_typeof(${value}) = 'string' AND ${value}#>>'{}' <> '')`;
 }
 
-/** `z.number().int().positive()`, which admits only safe integers. */
 function positiveSafeIntegerSql(value: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`CASE
     WHEN jsonb_typeof(${value}) = 'number'
@@ -190,7 +167,6 @@ function positiveSafeIntegerSql(value: Prisma.Sql): Prisma.Sql {
   END`;
 }
 
-/** The array, or an empty one, so `jsonb_array_elements` never sees a scalar. */
 function arrayOrEmptySql(value: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`CASE WHEN jsonb_typeof(${value}) = 'array' THEN ${value} ELSE '[]'::jsonb END`;
 }

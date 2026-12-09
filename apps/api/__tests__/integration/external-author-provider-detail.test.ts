@@ -2,13 +2,15 @@ import { BranchPushSource } from "@repo/api/src/types/artifact";
 import { GitHubActorType } from "@repo/api/src/types/github-actor";
 import { GitHubLegacyCommentState, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { branchCommentsService } from "@/app/branches/branch-comments-service";
 import { stampBranchFirstPush } from "@/app/branches/branch-push-state";
 import { resolveExternalGitHubAuthor } from "@/app/comments/external-authors";
 import { upsertGitHubIssueCommentThread } from "@/app/comments/service/github/github-projection";
 import {
   autoRollbackTransaction,
+  createCommittedTestOrganizationTracker,
   createTestOrganization,
   linkValidSessionToBranch,
 } from "../utils/db-helpers";
@@ -16,8 +18,10 @@ import { seedBranchWithCurrentPr } from "./branch-artifact-flow-helpers";
 import { seedBranchTestContext } from "./branch-artifact-test-helpers";
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
+const committedOrganizations = createCommittedTestOrganizationTracker();
 
-// The read's first-view reconcile is not under test: it serves stored rows.
+afterEach(() => committedOrganizations.cleanup());
+
 vi.mock(
   "@/app/comments/service/github/github-comment-on-demand-reconcile",
   () => ({ reconcilePullRequestCommentsOnView: async () => null })
@@ -81,8 +85,10 @@ describe.skipIf(!hasDatabase)("external author actor type persistence", () => {
   });
 
   it("projects persisted actor type through the Branch comments service", async () => {
-    await autoRollbackTransaction(async () => {
-      const context = await seedBranchTestContext();
+    await committedOrganizations.run(async () => {
+      const context = await seedBranchTestContext(({ organizationId }) =>
+        committedOrganizations.track(organizationId)
+      );
       const branch = await seedBranchWithCurrentPr(context, {
         branchName: "feature/actor-type-projection",
         prNumber: 4981,
@@ -146,6 +152,7 @@ describe.skipIf(!hasDatabase)("external author actor type persistence", () => {
         })
       );
 
+      await drainUntilQuiescent();
       const response = await branchCommentsService.getBranchComments(
         context.organizationId,
         branch.artifactId

@@ -1,17 +1,3 @@
-/**
- * Inline-image behavior across the two modules that own it —
- * `attachmentInlineImageCreateService.createInlineImageAttachment` (decode,
- * validate, rate-limit and persist a pasted data URI) and
- * `attachmentsService.resolveInlineImages` (turn stored inline refs back into
- * signed URLs).
- *
- * Split out of `attachments-service.test.ts`, which owns upload, plain
- * listing, delete and download, so that grandfathered file shrinks rather than
- * grows (AGENTS.md → "File Size and Organization"). Row builders and
- * identifiers are shared through
- * `__tests__/support/documents/attachments-service.test-fixtures`, matching
- * `attachments-service-signed-urls.test.ts`.
- */
 import {
   afterEach,
   beforeEach,
@@ -35,6 +21,13 @@ vi.mock("@repo/database", () => {
   };
 });
 
+vi.mock("@/app/documents/attachment-byte-budget", async () =>
+  (
+    await import(
+      "@/__tests__/support/documents/attachment-byte-budget.test-mocks"
+    )
+  ).admitAllByteBudgetMock()
+);
 vi.mock("@repo/aws", () => ({
   deleteArtifact: vi.fn(),
   getSignedDownloadUrl: vi.fn(),
@@ -137,10 +130,6 @@ function setupInlineImageDocumentAndLimiter({
     })
   );
 }
-
-// ---------------------------------------------------------------------------
-// createInlineImageAttachment
-// ---------------------------------------------------------------------------
 
 describe("attachmentInlineImageCreateService.createInlineImageAttachment", () => {
   beforeEach(() => {
@@ -574,8 +563,6 @@ describe("attachmentInlineImageCreateService.createInlineImageAttachment", () =>
         bucket: "test-bucket",
         key: expectedKey,
       },
-      // ISS-6325: the RETURNING is now the mapper's own column set. The
-      // predicate is unchanged.
       select: {
         id: true,
         artifactId: true,
@@ -755,10 +742,6 @@ describe("attachmentInlineImageCreateService.createInlineImageAttachment", () =>
   });
 });
 
-// ---------------------------------------------------------------------------
-// resolveInlineImages
-// ---------------------------------------------------------------------------
-
 describe("attachmentsService.resolveInlineImages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -917,8 +900,6 @@ describe("attachmentsService.resolveInlineImages", () => {
         ["inline-image"]
       );
 
-      // Reuse the cached signature 10 minutes later — still inside the reuse
-      // window (beyond the 5-minute safety margin), so no re-sign happens.
       vi.setSystemTime(new Date("2026-01-01T00:10:00.000Z"));
       const second = await attachmentsService.resolveInlineImages(
         ARTIFACT_ID,
@@ -928,9 +909,6 @@ describe("attachmentsService.resolveInlineImages", () => {
 
       expect(mockGetSignedDownloadUrl).toHaveBeenCalledTimes(1);
       expect(second.images[0]?.url).toBe(first.images[0]?.url);
-      // The reused URL expires one hour after it was FIRST signed, not one hour
-      // after the second call. Reporting the latter would let a consumer treat
-      // an already-expired URL as still valid.
       expect(second.images[0]?.expiresAt).toBe(first.images[0]?.expiresAt);
       expect(second.images[0]?.expiresAt).toBe("2026-01-01T01:00:00.000Z");
     } finally {

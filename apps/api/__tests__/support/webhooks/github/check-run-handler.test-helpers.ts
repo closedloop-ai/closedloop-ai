@@ -1,16 +1,7 @@
-/**
- * Shared fixtures for the `check_run` webhook handler suites. The handler's
- * tests are split by responsibility (`webhook-check-run-guards.test.ts` covers
- * the early-return guards and provider-failure paths, `webhook-check-run.test.ts`
- * the persistence flows), and both drive the handler with the same event shape
- * and the same Prisma double.
- */
-
 import { type Mock, vi } from "vitest";
 import { makePrDetailRow } from "@/__tests__/utils/pr-detail-helpers";
 import type { handleCheckRun } from "@/app/webhooks/github/handlers/check-run-handler";
 
-/** A `branchDetail` row with its current pull-request relation. */
 export function makeBranchDetailRow(
   partial: Parameters<typeof makePrDetailRow>[0] & {
     branchName?: string;
@@ -37,7 +28,6 @@ export function makeBranchDetailRow(
   };
 }
 
-/** A minimal `check_run` webhook event. */
 export function createCheckRunEvent(partial?: {
   action?: string;
   headSha?: string;
@@ -73,11 +63,6 @@ export function createCheckRunEvent(partial?: {
   } as Parameters<typeof handleCheckRun>[0];
 }
 
-/**
- * The pooled-client and transaction doubles the handler reads. `tx.branchDetail
- * .findFirst` re-reads through `findUnique` so a suite can express the TOCTOU
- * guard by changing what `findUnique` returns between the two reads.
- */
 export function createCheckRunDbDoubles(): CheckRunDbDoubles {
   const mockDb = {
     gitHubInstallationRepository: { findFirst: vi.fn() },
@@ -129,7 +114,6 @@ export function createCheckRunDbDoubles(): CheckRunDbDoubles {
   return { mockDb, mockTx };
 }
 
-/** The Prisma surface the `check_run` handler touches, as bare mocks. */
 export type CheckRunDbDoubles = {
   mockDb: {
     gitHubInstallationRepository: { findFirst: Mock };
@@ -154,12 +138,6 @@ export const CHECK_RUN_TERMINAL_MESSAGE =
 
 type LogDouble = (message: string, ...args: unknown[]) => void;
 
-/**
- * Every terminal `check_run` line the handler emitted, with the level it was
- * emitted at (ISS-8450). Reading both levels in one list is what lets a case
- * pin "exactly one terminal line, at this level" rather than only "info was
- * called", which a line logged twice would also satisfy.
- */
 export function checkRunTerminalLogs(logDouble: {
   debug: LogDouble;
   info: LogDouble;

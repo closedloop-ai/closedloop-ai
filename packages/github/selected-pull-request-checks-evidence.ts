@@ -34,7 +34,6 @@ import {
   SelectedPullRequestProviderOperation,
 } from "./selected-pull-request-provider-failure";
 
-/** Acquire fully paginated latest-per-source checks for one selected PR head. */
 export async function getSelectedPullRequestChecksEvidence(
   octokit: SelectedPullRequestChecksOctokit,
   owner: string,

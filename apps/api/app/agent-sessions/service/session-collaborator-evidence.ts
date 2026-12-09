@@ -9,7 +9,6 @@ import { Prisma, type PrismaClient } from "@repo/database";
 
 const MAX_EDITOR_IDS_PER_SESSION = 1000;
 
-/** Known account IDs; absent history, unresolved actors and caps leave edits incomplete. */
 export type SessionCollaboratorEvidence = {
   ownerId: string | null;
   editorIds: string[];
@@ -22,11 +21,6 @@ type EditorRow = {
   rowRank: number;
 };
 
-/**
- * Read org-owned Session people; a missing creation marker leaves historical
- * editor coverage incomplete even when no retained edit receipt exists.
- * API/MCP activity qualifies when its actor ID resolves to an org user.
- */
 export async function readSessionCollaboratorEvidence(
   db: Pick<PrismaClient, "artifact" | "$queryRaw">,
   organizationId: string,
@@ -53,8 +47,6 @@ export async function readSessionCollaboratorEvidence(
     sessions.map((session) => [
       session.id,
       {
-        // ISS-12251 D-4: the `owner` collaborator source's person is the
-        // session's creator.
         ownerId: session.createdById,
         editorIds: [],
         editorAvailability: session.session?.metadataActivityCoverageStartedAt

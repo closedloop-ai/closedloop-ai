@@ -39,13 +39,6 @@ async function renderHarness(period: RumViewRange | null) {
 }
 
 describe("useRumViewRange", () => {
-  /**
-   * ISS-7250 AC2. The whole point of the ticket is the CHANGE path: an
-   * attribute written once on mount would leave every post-change page load
-   * attributed to the range the user started on. Asserting the full call list
-   * (rather than "a setter ran") also pins the key name and proves no second
-   * write sneaks in.
-   */
   it("rewrites the attribute when the selected range changes", async () => {
     const { setPeriod } = await renderHarness("7");
 
@@ -57,12 +50,6 @@ describe("useRumViewRange", () => {
     ]);
   });
 
-  /**
-   * ISS-7250 AC4. The negative ("no PII") is trivially satisfied by writing
-   * nothing at all, so the positive assertion — the range IS reported — shares
-   * this test. The argument count is the negative half: a literal date, org,
-   * user id, or slug could only ride along as extra arguments or extra calls.
-   */
   it("reports the range bucket and carries nothing else", async () => {
     await renderHarness("90");
 
@@ -71,12 +58,6 @@ describe("useRumViewRange", () => {
     expect(setViewContextProperty.mock.calls[0]).toHaveLength(2);
   });
 
-  /**
-   * The attribute's value set is closed to these four bucket labels, which is
-   * what makes AC4 hold by construction. Literals are hand-written on both
-   * sides on purpose: deriving them from the map under test would stay green if
-   * a member were deleted or repointed at a user-supplied window.
-   */
   it("is closed to the four bucket labels", () => {
     expect([
       RANGE_TO_PERIOD["7d"],
@@ -86,13 +67,6 @@ describe("useRumViewRange", () => {
     ]).toEqual(["7", "30", "90", "all"]);
   });
 
-  /**
-   * ISS-12660 (tamsinb review on #8938). The two inputs the old
-   * `InsightsPeriod | null` signature collapsed: NOT READY leaves the view
-   * alone, an unnameable range CLEARS it. Switching away from 7d and asserting
-   * the full call list is the only way to catch the stale tag — a test that
-   * only mounted at 60d would pass with no write at all.
-   */
   it("clears the attribute when the range leaves the taggable set", async () => {
     const { setPeriod } = await renderHarness(RANGE_TO_PERIOD["7d"]);
 

@@ -88,10 +88,6 @@ describe("authorizeAgentSessionTeamScope", () => {
     ).resolves.toBe(TeamScopeAuthorization.Allowed);
   });
 
-  // FEA-4155 (whitlockk review #3789): team-scope authorization no longer consults
-  // the winding-down `DESKTOP_AGENT_SESSION_SYNC` monitoring flag, so an in-team
-  // request goes straight to team membership + org-admin RBAC. It must not fail
-  // closed on that flag as it winds down.
   it("authorizes an in-team request on membership alone, no monitoring gate (FEA-4155)", async () => {
     mocks.existsInOrganization.mockResolvedValueOnce(true);
     mocks.isMember.mockResolvedValueOnce(true);

@@ -8,13 +8,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * `FilterGroupContent` is the adapter a column header menu reaches for when the
- * grid already owns the submenu shell. It has exactly one job — delegate to the
- * options or range controls for the group it is handed — so both kinds are
- * driven through the export itself and the host's own callbacks are asserted to
- * receive the interaction.
- */
 function renderInMenu(children: ReactNode) {
   return render(
     <DropdownMenu open>

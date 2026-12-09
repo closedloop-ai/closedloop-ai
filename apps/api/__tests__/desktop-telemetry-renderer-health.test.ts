@@ -1,13 +1,3 @@
-/**
- * @file desktop-telemetry-renderer-health.test.ts
- * @description ISS-6331 — the wire boundary for the renderer-health signals.
- *
- * `desktopTelemetryEventSchema` STRIPS unknown `diagnostics` keys and rejects an
- * unknown enum value by dropping the WHOLE event as `telemetry.validation_failed`.
- * Either failure is silent from the desktop side, whose own tests pass through
- * the in-process path and never see this schema — so the producer's payload gets
- * asserted here, at the boundary it actually has to survive.
- */
 import { log } from "@repo/observability/log";
 import { RendererLoadFailureSource } from "@repo/observability/telemetry/renderer-load-failure-source";
 import { TelemetryCategory } from "@repo/observability/telemetry/telemetry-category";
@@ -75,7 +65,6 @@ describe("handleTelemetryEvent — renderer health (ISS-6331)", () => {
     expect(result.ok).toBe(true);
     const logged = loggedFrom(infoSpy);
     expect(logged.category).toBe("desktop.renderer.load_failed");
-    // The whole point: none of these may be stripped on the way through.
     expect(logged.diagnostics?.rendererHealth).toEqual({
       reloadsInWindow: 2,
       source: "did_fail_load",
@@ -128,8 +117,6 @@ describe("handleTelemetryEvent — renderer health (ISS-6331)", () => {
   it("rejects a source value the wire enum does not know", () => {
     const infoSpy = vi.spyOn(log, "info").mockImplementation(() => {});
 
-    // A producer-only enum value does not lose one field — it drops the whole
-    // event. This is the failure mode the mirrored const object prevents.
     const result = handleTelemetryEvent(
       rendererHealthEvent(TelemetryCategory.RendererLoadFailed, {
         reloadsInWindow: 0,

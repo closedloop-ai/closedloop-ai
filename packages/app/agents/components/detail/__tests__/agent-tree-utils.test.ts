@@ -75,9 +75,7 @@ describe("agent detail tree utilities", () => {
       populatedAgentSessionDetailFixture.events
     );
     const main = displayAgents[0];
-    // The main agent is the session itself, not a reusable component → non-link.
     expect(main?.componentSlug).toBeNull();
-    // Subagents carry the org-level `subagent::<key>` identity from subagentType.
     const review = main?.children?.find((a) => a.id === "agent-review");
     const ui = main?.children?.find((a) => a.id === "agent-ui");
     expect(review?.componentSlug).toBe("subagent::review");
@@ -112,7 +110,6 @@ describe("agent detail tree utilities", () => {
       [
         {
           ...mainAgent!,
-          // endedAt precedes startedAt (clock skew / out-of-order sync).
           startedAt: "2026-06-10T12:20:00.000Z",
           endedAt: "2026-06-10T12:00:00.000Z",
         },

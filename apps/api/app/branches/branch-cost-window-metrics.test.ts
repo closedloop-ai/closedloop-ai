@@ -17,13 +17,6 @@ vi.mock("@repo/database", async (importOriginal) => {
 
 import { readCostMetricFacts } from "./branch-cost-window-metrics";
 
-/**
- * ISS-12346 B4: the rollup freshness gate and the aggregation that trusts it
- * must observe one MVCC snapshot. A refresh pass committing between them can
- * purge a session's rollup rows after the gate passed, and the fold would then
- * publish an undercount as Complete.
- */
-
 const ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111";
 const ELIGIBLE = Prisma.sql`SELECT NULL::uuid AS id`;
 const WINDOWS = [
@@ -32,7 +25,6 @@ const WINDOWS = [
 
 describe("readCostMetricFacts", () => {
   it("runs the gate and the aggregation in one RepeatableRead transaction", async () => {
-    // One session, so the slice statement runs and the gate is consulted.
     mocks.queryRaw.mockImplementation((statement: Prisma.Sql) =>
       Promise.resolve(
         statement.strings.join("").includes("divisor_branches")
@@ -54,8 +46,6 @@ describe("readCostMetricFacts", () => {
         isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
       })
     );
-    // The shares read, the gate's state read, and the slice statement that
-    // trusts it: all three on that one client.
     expect(mocks.queryRaw.mock.calls.length).toBe(3);
   });
 });

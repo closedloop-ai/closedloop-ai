@@ -41,9 +41,6 @@ describe("buildAgentComponentListQuery", () => {
     });
   });
 
-  // ISS-4942: FEA-4098 renamed the route filter `owner` → `collaborator`, and
-  // the route's query schema is not `.strict()`, so a stale `owner=` param was
-  // silently dropped and the filter returned the full unfiltered inventory.
   it("maps the deprecated owner input onto the collaborator query param", () => {
     expect(buildAgentComponentListQuery({ owner: "Ada Lovelace" })).toEqual({
       collaborator: "Ada Lovelace",
@@ -96,8 +93,6 @@ describe("buildAgentComponentListQuery", () => {
   });
 
   it("forwards the opencode harness filter (ISS-4386)", () => {
-    // OpenCode is a first-class harness value now; the tool must forward it to
-    // the API query, not silently drop it (davetho).
     expect(buildAgentComponentListQuery({ harness: Harness.Opencode })).toEqual(
       { harness: "opencode" }
     );
@@ -144,7 +139,6 @@ describe("shapeAgentComponentListItem", () => {
       lastSeenAt: "2026-07-14T00:00:00.000Z",
       lastInvokedAt: "2026-07-13T00:00:00.000Z",
     });
-    // The sparkline is a table-surface concern; it is deliberately not echoed.
     expect(shaped).not.toHaveProperty("trend");
   });
 
@@ -166,11 +160,25 @@ describe("shapeAgentComponentListItem", () => {
       sessions: null,
       locPerDollar: null,
       owner: null,
-      // Absent on the row entirely (never invoked) — null, not undefined.
       lastInvokedAt: null,
       collaborators: [],
       computeTargetIds: [],
     });
+  });
+
+  it("ISS-14341: carries a valid ran-in harness list and omits a missing or malformed one", () => {
+    const base = { slug: "skill::x", harness: Harness.Both };
+    expect(
+      shapeAgentComponentListItem({
+        ...base,
+        harnesses: [Harness.Claude, Harness.Codex],
+      })
+    ).toHaveProperty("harnesses", [Harness.Claude, Harness.Codex]);
+    for (const harnesses of [undefined, [], [null, 3], "codex"]) {
+      expect(
+        shapeAgentComponentListItem({ ...base, harnesses })
+      ).not.toHaveProperty("harnesses");
+    }
   });
 });
 
@@ -229,8 +237,6 @@ describe("shapeAgentComponentDetail", () => {
         contentLength: "older revision body".length,
       },
     ]);
-    // The API caps the detail at 20 revisions x 256 KiB; echoing the bodies
-    // would put ~5 MB of definition text in one MCP response.
     expect(JSON.stringify(shaped)).not.toContain("revision body");
   });
 
@@ -242,7 +248,6 @@ describe("shapeAgentComponentDetail", () => {
     expect(shaped.properties).toEqual(DETAIL.properties);
     expect(shaped.provenance).toEqual(DETAIL.provenance);
     expect(shaped.usageSessions).toEqual(DETAIL.usageSessions);
-    // The list projection is reused verbatim.
     expect(shaped.slug).toBe("skill::code-review");
   });
 
@@ -271,8 +276,6 @@ describe("shapeAgentComponentDetail", () => {
     });
 
     expect(shaped.prompt).toBe("current...[truncated]");
-    // promptLength reports the true size, not the truncated one, so a caller
-    // can tell it got a partial read.
     expect(shaped.promptLength).toBe("current revision body".length);
   });
 
@@ -297,9 +300,6 @@ describe("shapeAgentComponentDetail", () => {
     expect(shaped.promptLength).toBe(0);
   });
 
-  // ISS-5029 (whitlockk): this projection rebuilds the detail field-by-field, so it
-  // dropped the truncation discriminator and returned a capped revision history
-  // as if it were the complete one.
   it("forwards versionsTruncated when the API marks the history partial", () => {
     const shaped = shapeAgentComponentDetail({
       ...DETAIL,
@@ -310,8 +310,6 @@ describe("shapeAgentComponentDetail", () => {
   });
 
   it("omits versionsTruncated entirely when the API did not send it", () => {
-    // True-only contract: absent means "complete", and a `false` would be a new
-    // key an unaware caller never saw before.
     const shaped = shapeAgentComponentDetail(DETAIL);
 
     expect(Object.hasOwn(shaped, "versionsTruncated")).toBe(false);
@@ -327,17 +325,8 @@ describe("shapeAgentComponentDetail", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Branch coverage: shapeAgentComponentDetail absent/null versions (L311) and
-// null content (L351) are not exercised by the unit tests above because DETAIL
-// always has a well-formed versions array with non-null content.
-// ---------------------------------------------------------------------------
-
 describe("shapeAgentComponentDetail — absent or null versions", () => {
   it("treats versions as an empty array when the API response has no versions field", () => {
-    // Covers the false arm of Array.isArray(row.versions) (L311).
-    // Use prompt: null too so promptLength is predictably 0 (avoids fallback to
-    // the top-level prompt string in DETAIL).
     const shaped = shapeAgentComponentDetail({
       ...DETAIL,
       versions: null,
@@ -349,7 +338,6 @@ describe("shapeAgentComponentDetail — absent or null versions", () => {
   });
 
   it("reports contentLength 0 for a version whose content is null", () => {
-    // Covers the right arm of readString(entry.content)?.length ?? 0 (L351).
     const shaped = shapeAgentComponentDetail({
       ...DETAIL,
       versions: [
@@ -368,14 +356,6 @@ describe("shapeAgentComponentDetail — absent or null versions", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-4942 (whitlockk): the `buildAgentComponentListQuery` unit tests above never
-// cross the REGISTERED tool boundary, so `collaborator` could vanish from the
-// declared input schema — or the handler could stop routing input through the
-// mapper — with every one of them still green. These drive the real
-// `registerListAgentComponents` registration and assert the ApiClient call.
-// ---------------------------------------------------------------------------
-
 const registerTool = vi.fn();
 const apiClient = { get: vi.fn() };
 
@@ -392,10 +372,6 @@ describe("list-agent-components registered tool", () => {
     registerListAgentComponents({ registerTool } as never, apiClient as never);
   });
 
-  // ISS-8734: the tool's own bound, not just the server's. Without `.max()`
-  // here the agent-facing schema accepts an offset the API answers with a 400,
-  // and the agent has no way to learn the ceiling from the tool description
-  // either — the parity `list-tags` and `list-agent-sessions` already have.
   it("rejects an offset above the shared ceiling and accepts one at it", () => {
     const offsetSchema = registeredOffsetSchema();
 
@@ -457,7 +433,6 @@ describe("list-agent-components registered tool", () => {
   });
 
   it("falls back to an empty items array when the API response has no items field", async () => {
-    // Covers the false arm of Array.isArray(record.items) (L255).
     apiClient.get.mockResolvedValue({ total: 0, hasMore: false });
 
     const result = await registeredListHandler()({});
@@ -470,7 +445,6 @@ describe("list-agent-components registered tool", () => {
   });
 
   it("falls back to items.length for total when the API response total is not a number", async () => {
-    // Covers the right arm of readNumber(record.total) ?? items.length (L259).
     apiClient.get.mockResolvedValue({
       items: [{ id: "c-1", slug: "skill::code-review", kind: "skill" }],
       hasMore: false,
@@ -484,12 +458,6 @@ describe("list-agent-components registered tool", () => {
     expect(payload.total).toBe(1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// ISS-5029 (whitlockk): the truncation discriminator has to survive all the way to
-// the JSON text the MCP client actually reads, so these drive the registered
-// `get-agent-component` handler and parse its emitted payload.
-// ---------------------------------------------------------------------------
 
 type ToolTextResult = { content: { type: string; text: string }[] };
 
@@ -527,7 +495,6 @@ describe("get-agent-component registered tool", () => {
   });
 });
 
-/** The `offset` field of the registered tool's input schema; throws when nothing was registered. */
 function registeredOffsetSchema(): z.ZodType {
   const registration = registerTool.mock.calls[0];
   if (!registration) {

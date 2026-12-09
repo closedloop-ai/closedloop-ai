@@ -2,11 +2,6 @@ import type { Priority } from "@repo/api/src/types/common";
 import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link";
 import type { SyncedAgentSession } from "./agent-session-sync-contract.js";
 
-/**
- * ISS-10332: the priorities one sent session carried — its own and its branch
- * refs' — read off the payload that went on the wire, so the ack settles
- * exactly the values the cloud was shown (`priority-upload-marker.ts`).
- */
 export type PriorityUploadClaim = {
   sessionId: string;
   priority?: Priority;
@@ -19,7 +14,6 @@ export type PriorityUploadBranchClaim = {
   priority: Priority;
 };
 
-/** The claims these wire sessions make; a session that makes none is absent. */
 export function priorityUploadClaims(
   sessions: readonly SyncedAgentSession[]
 ): PriorityUploadClaim[] {

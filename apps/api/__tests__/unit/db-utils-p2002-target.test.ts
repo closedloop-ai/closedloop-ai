@@ -1,11 +1,3 @@
-/**
- * ISS-7536. Prisma reports the violated unique constraint in one of two
- * mutually exclusive places, and which one depends on the driver. These tests
- * pin both, and pin the gap between them: on `@prisma/adapter-pg` 7.8 —
- * the adapter this app runs on — `meta.target` is absent entirely, so a caller
- * that consults only `getPrismaP2002Target` silently stops recognizing its own
- * constraint and re-throws a conflict it was supposed to map.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ logWarn: vi.fn() }));
@@ -23,18 +15,6 @@ import {
 const UNIQUE_INDEX_NAME = "artifact_links_source_id_target_id_link_type_key";
 const CONSTRAINT_COLUMNS = ["source_id", "target_id", "link_type"];
 
-/**
- * A real duplicate insert captured from
- * `__tests__/integration/artifact-links.test.ts` against local Postgres — the
- * COLUMN-LIST form of the adapter's constraint payload.
- *
- * ISS-8804: note which form this is. The realdb pin on the currently installed
- * Prisma (`__tests__/integration/p2002-adapter-payload-realdb.test.ts`) captures
- * the INDEX-NAME form (`constraint: { index: "organizations_slug_key" }`).
- * Both are accepted by `getPrismaP2002ConstraintTarget` and both are exercised
- * here on purpose, but only the index-name form is currently pinned against a
- * live database, so do not read this fixture as evidence of what 7.10 emits.
- */
 function realAdapterP2002(): Error {
   return Object.assign(new Error("Unique constraint failed"), {
     code: "P2002",
@@ -101,12 +81,10 @@ describe("getPrismaP2002Target — the gap this pair closes", () => {
   });
 
   it("finds nothing on a real pg-adapter P2002, which carries no meta.target", () => {
-    // Not a defect in the extractor — it is why callers must consult both.
     expect(getPrismaP2002Target(realAdapterP2002())).toBeUndefined();
   });
 });
 
-/** The other shape: an adapter that reports an index NAME, not a column list. */
 function adapterP2002WithIndexName(indexName: string): Error {
   return Object.assign(new Error("Unique constraint failed"), {
     code: "P2002",
@@ -123,7 +101,6 @@ function adapterP2002WithIndexName(indexName: string): Error {
   });
 }
 
-/** The legacy shape: `meta.target`, which adapter-pg never populates. */
 function legacyP2002(target: unknown): Error {
   return Object.assign(new Error("Unique constraint failed"), {
     code: "P2002",
@@ -142,8 +119,6 @@ describe("matchesPrismaP2002Target", () => {
   });
 
   it("matches through driverAdapterError when meta.target is unset", () => {
-    // This is the case every caller was getting wrong: on adapter-pg only this
-    // shape arrives, so a caller reading the other extractor alone never fires.
     const matched = matchesPrismaP2002Target(
       adapterP2002WithIndexName("organizations_slug_key"),
       (target) => target === "organizations_slug_key"
@@ -168,8 +143,6 @@ describe("matchesPrismaP2002Target", () => {
   });
 
   it("never calls the matcher with the absent shape", () => {
-    // A matcher written as a negation would otherwise return true for every
-    // real adapter-pg P2002 and swallow unrelated unique violations as its own.
     const seen: unknown[] = [];
 
     matchesPrismaP2002Target(
@@ -190,10 +163,6 @@ describe("matchesPrismaP2002Target", () => {
     });
 
     it("warns when a P2002 carries neither shape", () => {
-      // The silence this replaces is how the branches died: a matcher that is
-      // never called and a matcher that returns false look identical from the
-      // outside, so every previous envelope move (ISS-7536, ISS-8556, ISS-8804)
-      // killed N branches with the suite still green.
       const neitherShape = Object.assign(
         new Error("Unique constraint failed"),
         {
@@ -207,8 +176,6 @@ describe("matchesPrismaP2002Target", () => {
     });
 
     it("logs meta KEYS only, never a constraint name or column list", () => {
-      // A constraint name or column list in a log line is a schema detail in an
-      // aggregator. The shape is copied from loops/service.ts for that reason.
       const neitherShape = Object.assign(
         new Error("Unique constraint failed"),
         {

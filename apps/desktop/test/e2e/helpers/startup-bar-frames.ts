@@ -1,24 +1,13 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
-/** One state the startup bar showed. */
 export type StartupBarFrame = {
   counter: string | null;
   exiting: boolean;
   label: string | null;
 };
 
-/** The renderer global the recorder appends frames to. */
 const FRAMES_KEY = "__clStartupBarFrames";
 
-/**
- * Record every distinct state the startup bar shows from now on: its label, its
- * counter, and whether it is sliding out.
- *
- * A MutationObserver rather than polling, so a frame shorter than a poll (the
- * banner's 300 ms exit, or a first frame replaced a moment later) is still
- * recorded. The bar is found as the progress element's nearest
- * `position: fixed` ancestor, the banner's own surface.
- */
 export async function recordStartupBarFrames(page: Page): Promise<void> {
   await page.evaluate((key) => {
     const frames: {
@@ -60,10 +49,26 @@ export async function recordStartupBarFrames(page: Page): Promise<void> {
   }, FRAMES_KEY);
 }
 
-/** The frames recorded so far, oldest first. */
 export function readStartupBarFrames(page: Page): Promise<StartupBarFrame[]> {
   return page.evaluate(
     (key): StartupBarFrame[] => Reflect.get(window, key) ?? [],
     FRAMES_KEY
+  );
+}
+
+/**
+ * The startup bar's attention-stage headline (`getHeadline` for
+ * `NeedsAttention`), with and without a saved-session count.
+ */
+export const STARTUP_BAR_ATTENTION_HEADLINE =
+  /^(?:Session library needs attention|[\d,]+ saved sessions? still available)$/;
+
+/**
+ * The bar's own surface around one of its progress elements: the nearest
+ * ancestor carrying the banner's `fixed` class.
+ */
+export function startupBarSurface(progressbar: Locator): Locator {
+  return progressbar.locator(
+    "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' fixed ')][1]"
   );
 }

@@ -36,6 +36,37 @@ describe("artifact interaction evidence cells", () => {
       screen.getByRole("img", { name: "Avery Example" })
     ).toBeInTheDocument();
   });
+  it("leaves the document's Owner out of Collaborators (ISS-14607)", () => {
+    render(
+      <TooltipProvider>
+        <ArtifactListCell
+          collaborators={{
+            availability: BranchIdentityAvailability.Complete,
+            people: [
+              {
+                provider: BranchPersonProvider.ClosedLoop,
+                id: "owner-1",
+                userId: "owner-1",
+                displayName: "Olive Owner",
+              },
+              {
+                provider: BranchPersonProvider.ClosedLoop,
+                id: "user-1",
+                displayName: "Avery Example",
+              },
+            ],
+            sources: {},
+          }}
+          columnId="collaborators"
+          document={{ ...document, assigneeId: "owner-1" }}
+          editHandlers={{}}
+        />
+      </TooltipProvider>
+    );
+    expect(
+      screen.getByRole("img", { name: "Avery Example" })
+    ).toBeInTheDocument();
+  });
   it("keeps unavailable collaborator evidence distinct from computed empty", () => {
     const view = render(
       <ArtifactListCell

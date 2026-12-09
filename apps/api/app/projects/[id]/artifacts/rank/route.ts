@@ -23,19 +23,6 @@ import {
 } from "@/lib/route-utils";
 import { projectsService } from "../../../service";
 
-/**
- * GET /projects/:id/artifacts/rank
- *
- * The project's current root stack rank: the ordered root artifact ids and the
- * `rankEpoch` they were read at. Both halves come from one snapshot, so the
- * epoch a caller sends back to POST describes exactly the order it saw
- * (ISS-8999).
- *
- * Status mapping:
- *  - 200 — rank state
- *  - 404 — project not in caller's org
- *  - 500 — uncaught service error
- */
 export const GET = withAnyAuth<
   ProjectRankStateResponse,
   "/projects/[id]/artifacts/rank"
@@ -63,25 +50,6 @@ export const GET = withAnyAuth<
   }
 });
 
-/**
- * POST /projects/:id/artifacts/rank
- *
- * Apply the COMPLETE desired order of a project's root DOCUMENT artifacts in
- * one transaction (ISS-8999). Either every rank moves or none does; there is no
- * partial-order window and no per-root round trip.
- *
- * Auth: `withAnyAuth`, matching the single-move route, so the offline stack
- * ranker can apply an order with an `sk_live_*` key.
- *
- * Status mapping (per apps/api/AGENTS.md "Errors as values"):
- *  - 200 — order committed, or replayed for an already-used idempotency key
- *  - 400 — Zod validation failure (unknown key, duplicate id, over the cap)
- *  - 404 — project not in caller's org
- *  - 409 — the root population or the epoch moved since the caller read it; the
- *          body carries the added / removed / reparented ids so the caller can
- *          re-read and retry rather than guess
- *  - 500 — uncaught service error
- */
 export const POST = withAnyAuth<
   BulkRankArtifactsResponse,
   "/projects/[id]/artifacts/rank"
@@ -107,8 +75,6 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        // ISS-12552: one receipt per ranked root, so the batch response
-        // carries none of its own.
         const result = await artifactBulkRankService.bulkRankArtifacts(
           projectId,
           user.organizationId,
@@ -127,9 +93,6 @@ export const POST = withAnyAuth<
           if (!detail) {
             return conflictResponse(result.error.message);
           }
-          // The typed 409 body carries `data` alongside the failure envelope,
-          // so the caller reads the breakdown instead of parsing the message
-          // string.
           return NextResponse.json(conflictBody(result.error.message, detail), {
             status: Status.Conflict,
           }) as NextResponse<ApiResult<never>>;
@@ -142,12 +105,6 @@ export const POST = withAnyAuth<
   )
 );
 
-/**
- * Resolve a project slug or UUID to an id that is proven to belong to
- * `organizationId`. Returns null when either step fails, so both handlers give
- * the same 404 for a project in another organization as for one that does not
- * exist.
- */
 async function resolveOrgProjectId(
   projectIdentifier: string,
   organizationId: string

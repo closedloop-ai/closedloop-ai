@@ -1,31 +1,3 @@
-// ---------------------------------------------------------------------------
-// Request-scoped span attribution for the `request_completed` emitter
-// (ISS-7217 / ISS-7221 / ISS-7224).
-//
-// The span is emitted from a `finally` in the auth wrappers (or, for a route
-// that authenticates itself, `withRequestCompleted`), which is the one
-// place in the request that knows the status code and the duration — and the
-// one place that knows nothing about WHY a 5xx happened, WHICH tenant made the
-// call, or WHAT artifact the handler touched. Those three facts are known
-// deeper in, by ~200 route catch blocks and by the routes themselves.
-//
-// AsyncLocalStorage rather than a threaded parameter, because the highest-value
-// recorder is `errorResponse(message, error)` in `route-utils.ts`: it already
-// receives the real error at every route catch, and it has no access to the
-// `Request`. Instrumenting it in place attributes every one of those failures
-// at once; threading would have meant editing every call site and every
-// signature between them.
-//
-// The AsyncLocalStorage instance lives on a `Symbol.for` slot, NOT a
-// module-local binding. ISS-5857 established in this repo that a module-local
-// binding does not survive bundling: Turbopack merges a shared module into each
-// importer's chunk group, so `route-utils` and a route handler can end up
-// holding two different copies. Two copies here would mean the route's write
-// landing in a store the emitter never reads — a silent, total loss with no
-// error anywhere, which is exactly the failure mode `setTraceContextProvider`
-// hit before it moved onto the same kind of slot.
-// ---------------------------------------------------------------------------
-
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SpanErrorSource } from "@closedloop-ai/telemetry-contract/span";
 import { parseDesktopClientAttributionHeaders } from "@repo/api/src/types/desktop-client-attribution";
@@ -51,6 +23,12 @@ const REQUEST_SPAN_ATTRIBUTION_STORAGE = Symbol.for(
 type RequestSpanAttributionState = RequestCompletedSpanAttribution & {
   listQuery?: ListQueryObservation;
   invalidListQueryCountFields?: Set<RequestListQueryCountField>;
+
+  phaseDurationsMs?: Partial<Record<RequestPhase, number | null>>;
+
+  sqlAttemptCount?: number;
+  /** When the scope opened, on the monotonic clock: the auth phase's start. */
+  requestStartMs?: number;
 };
 
 type RequestSpanAttributionStorage =
@@ -60,33 +38,13 @@ type RequestSpanAttributionGlobal = typeof globalThis & {
   [REQUEST_SPAN_ATTRIBUTION_STORAGE]?: RequestSpanAttributionStorage;
 };
 
-/**
- * Run `handler` with a fresh attribution store bound to the current request.
- *
- * Called by each auth wrapper, and by `withRequestCompleted`, around its whole
- * body — including its own `catch` and `finally` — so a failure the wrapper
- * itself produces is still inside the scope that the emitter reads.
- */
 export function runWithRequestSpanAttribution<T>(handler: () => Promise<T>) {
-  return requestSpanAttributionStorage().run({}, handler);
+  return requestSpanAttributionStorage().run(
+    { requestStartMs: globalThis.performance.now() },
+    handler
+  );
 }
 
-/**
- * Record the authenticated identity: the organization, which desktop telemetry
- * already carries as `app.organization.id` (ISS-7221), and the internal
- * database user, as the canonical `user.id` (ISS-8748).
- *
- * One recorder for both rather than two, so the two facts cannot be recorded at
- * different points in a wrapper. Every caller stands at the same
- * post-authentication boundary — auth has resolved a live user against a live
- * org — and an unauthenticated, rejected, or unverifiable-org request records
- * neither. A fabricated tenant or actor is worse than a missing one: it would
- * make "which org is failing" and "who was affected" answerable and wrong.
- *
- * `userId` is the internal database UUID only. Nothing derived from the request
- * and no personal field — email, display name, Clerk id — is accepted here; the
- * span schema's UUID constraint is the second half of that guarantee.
- */
 export function recordRequestAuthenticatedIdentity(identity: {
   organizationId: string;
   userId: string;
@@ -103,23 +61,6 @@ export function recordRequestAuthenticatedIdentity(identity: {
   }
 }
 
-/**
- * Record the Desktop install and build the caller ATTESTED to (ISS-8749).
- *
- * A separate recorder from {@link recordRequestAuthenticatedIdentity} because
- * the two have different standing, and collapsing them would hide that: the
- * identity is what the server established, this is what the client said about
- * itself. Nothing downstream may authenticate, authorize, scope a tenant, or
- * route on these values — the API reads them once, here, into a telemetry store
- * and nowhere else.
- *
- * Called before the auth decision, so a rejected request carries it too
- * (ISS-11431): the attestation is the only way a 401 burst names the installs
- * it rejected, and the absent server identity keeps it from being read as one.
- * Parsing is total and per-field: absent headers (every Desktop build older than this change), a
- * malformed value, and a hostile value all resolve to an absent attribute, and
- * one bad header never costs the other.
- */
 export function recordRequestClientAttribution(headers: Headers): void {
   const store = requestSpanAttributionStorage().getStore();
   if (!store) {
@@ -134,16 +75,6 @@ export function recordRequestClientAttribution(headers: Headers): void {
   }
 }
 
-/**
- * Record the artifact a request touched, read from the PERSISTED row rather
- * than the path or the request body (ISS-7224). `/documents/{id}` carries no
- * type, and a body-derived type would describe what the caller ASKED for, not
- * what the row is.
- *
- * Typed against the canonical `DocumentType` / `ArtifactStatus` — the same
- * consts the rest of the codebase uses, never a telemetry-local re-spelling —
- * so a path segment, a slug, or a title cannot be passed here at all.
- */
 export function recordRequestArtifact(artifact: {
   type: DocumentType;
   status: ArtifactStatus;
@@ -156,22 +87,6 @@ export function recordRequestArtifact(artifact: {
   store.artifactStatus = artifact.status;
 }
 
-/**
- * Record the sync batch this request carried (ISS-7227).
- *
- * The desktop already mints `AgentSessionSyncBatch.batchId` per attempt and
- * records it on its own failure diagnostic, so recording the SAME value here —
- * rather than minting a server-side id the client could never name — is what
- * makes the two halves of a failed sync one query. Same reasoning ISS-7221 used
- * to give the cl-api emitter `app.organization.id` rather than a second
- * spelling.
- *
- * Called only with an id already validated as a UUID — by the ingest schema on
- * the parsed body, or, ahead of the rate limiter, by the fixed-size batch-id
- * read that shares that schema's shape — and the span schema re-checks it
- * independently, so a version-skewed producer costs itself the attribute and
- * nothing else on the line.
- */
 export function recordRequestSyncBatch(batch: { batchId: string }): void {
   const store = requestSpanAttributionStorage().getStore();
   if (!store) {
@@ -180,21 +95,18 @@ export function recordRequestSyncBatch(batch: { batchId: string }): void {
   store.syncBatchId = batch.batchId;
 }
 
-/** Record the request's bounded, value-free list-query source. */
 export function recordRequestListQuerySource(
   source: ListQuerySourceValue
 ): void {
   updateListQueryObservation({ source });
 }
 
-/** Record which production list-query execution path served the request. */
 export function recordRequestListQueryExecution(
   execution: ListQueryExecutionValue
 ): void {
   updateListQueryObservation({ execution });
 }
 
-/** Record a typed canonical-query refusal without its filter values. */
 export function recordRequestListQueryRefusal(refusal: ListQueryRefusal): void {
   updateListQueryObservation({
     source: ListQuerySource.Canonical,
@@ -203,13 +115,6 @@ export function recordRequestListQueryRefusal(refusal: ListQueryRefusal): void {
   });
 }
 
-/**
- * Record honest population counts after a list read completes.
- *
- * Impossible counts are omitted independently so one corrupt field cannot
- * erase a valid sibling or fabricate a plausible value. Their bounded field
- * names ride the existing monitored `request_completed` structured event.
- */
 export function recordRequestListQueryCounts(counts: {
   matchedCount: number;
   resultCount: number;
@@ -229,17 +134,6 @@ export function recordRequestListQueryCounts(counts: {
   updateListQueryObservation({ matchedCount, resultCount });
 }
 
-/** Record the rows an in-memory fallback actually inspected. */
-export function recordRequestListQueryScannedCount(scannedCount: number): void {
-  updateListQueryObservation({
-    scannedCount: validatedRequestListQueryCount(
-      scannedCount,
-      RequestListQueryCountField.Scanned
-    ),
-  });
-}
-
-/** Bounded fields added to the existing monitored `request_completed` event. */
 export function getRequestListQueryLogFields(): Record<
   string,
   string | number
@@ -265,9 +159,6 @@ export function getRequestListQueryLogFields(): Record<
     ...(observation?.resultCount === undefined
       ? {}
       : { list_query_result_count: observation.resultCount }),
-    ...(observation?.scannedCount === undefined
-      ? {}
-      : { list_query_scanned_count: observation.scannedCount }),
     ...(store?.invalidListQueryCountFields?.size
       ? {
           list_query_invalid_count_fields: [
@@ -280,16 +171,6 @@ export function getRequestListQueryLogFields(): Record<
   };
 }
 
-/**
- * Record the cause of a server error (ISS-7217).
- *
- * The cause is reduced to a class name plus, where present, a stable machine
- * code — never a message. `resolveSpanErrorType` owns that reduction and its
- * sanitizer reuse; this function owns only which LAYER is claiming the failure.
- *
- * Last write wins: the recorder that ran last is the one whose response the
- * client actually received.
- */
 export function recordRequestErrorCause(
   error: unknown,
   errorSource: SpanErrorSource
@@ -302,13 +183,6 @@ export function recordRequestErrorCause(
   store.errorType = resolveSpanErrorType(error);
 }
 
-/**
- * Read the attribution accumulated for the current request.
- *
- * Returns a copy so the emitter cannot mutate the live store, and `undefined`
- * outside a request scope (module init, a cron drain, a unit test that did not
- * open one) — where the emitter simply emits the span it always emitted.
- */
 export function getRequestSpanAttribution():
   | RequestCompletedSpanAttribution
   | undefined {
@@ -319,6 +193,9 @@ export function getRequestSpanAttribution():
   const {
     invalidListQueryCountFields: _invalidListQueryCountFields,
     listQuery: _listQuery,
+    phaseDurationsMs: _phaseDurationsMs,
+    requestStartMs: _requestStartMs,
+    sqlAttemptCount: _sqlAttemptCount,
     ...attribution
   } = store;
   return attribution;
@@ -350,7 +227,6 @@ function isTelemetryCount(value: number): boolean {
 const RequestListQueryCountField = {
   Matched: "matched",
   Result: "result",
-  Scanned: "scanned",
 } as const;
 
 type RequestListQueryCountField =
@@ -369,4 +245,106 @@ function validatedRequestListQueryCount(
     store.invalidListQueryCountFields.add(field);
   }
   return undefined;
+}
+
+export async function timeRequestPhase<T>(
+  phase: RequestPhase,
+  run: () => Promise<T>
+): Promise<T> {
+  const startMs = globalThis.performance.now();
+  try {
+    return await run();
+  } finally {
+    recordRequestPhaseDuration(phase, globalThis.performance.now() - startMs);
+  }
+}
+
+export function getRequestPhaseDurationLogFields(): Record<
+  string,
+  string | number
+> {
+  const store = requestSpanAttributionStorage().getStore();
+  const durations = store?.phaseDurationsMs;
+  if (!(store && durations)) {
+    return {};
+  }
+  const fields: Record<string, string | number> = {};
+  const invalid: RequestPhase[] = [];
+  for (const phase of Object.values(RequestPhase)) {
+    const total = durations[phase];
+    if (total === null) {
+      invalid.push(phase);
+    } else if (total !== undefined) {
+      // Floored, not rounded like `duration_ms`, so phases that run one after
+      // another can never sum past the request's own rounded duration.
+      fields[REQUEST_PHASE_DURATION_FIELD[phase]] = Math.floor(total);
+    }
+  }
+  if (invalid.length > 0) {
+    fields.invalid_duration_fields = invalid.join(",");
+  }
+  if (store.sqlAttemptCount !== undefined) {
+    fields.sql_attempt_count = store.sqlAttemptCount;
+  }
+  return fields;
+}
+
+export const RequestPhase = {
+  Sql: "sql",
+  Hydration: "hydration",
+  Auth: "auth",
+  Snapshot: "snapshot",
+  MetricFacts: "metricFacts",
+  AttributedSessionCost: "attributedSessionCost",
+  Pensero: "pensero",
+  Projection: "projection",
+  Serialization: "serialization",
+} as const;
+
+export type RequestPhase = (typeof RequestPhase)[keyof typeof RequestPhase];
+
+const REQUEST_PHASE_DURATION_FIELD = {
+  [RequestPhase.Sql]: "sql_duration_ms",
+  [RequestPhase.Hydration]: "hydration_duration_ms",
+  [RequestPhase.Auth]: "auth_duration_ms",
+  [RequestPhase.Snapshot]: "snapshot_duration_ms",
+  [RequestPhase.MetricFacts]: "metric_facts_duration_ms",
+  [RequestPhase.AttributedSessionCost]: "attributed_session_cost_duration_ms",
+  [RequestPhase.Pensero]: "pensero_duration_ms",
+  [RequestPhase.Projection]: "projection_duration_ms",
+  [RequestPhase.Serialization]: "serialization_duration_ms",
+} as const satisfies Record<RequestPhase, string>;
+
+function recordRequestPhaseDuration(
+  phase: RequestPhase,
+  durationMs: number
+): void {
+  const store = requestSpanAttributionStorage().getStore();
+  if (!store) {
+    return;
+  }
+  const total = store.phaseDurationsMs?.[phase];
+  const known =
+    total !== null && Number.isFinite(durationMs) && durationMs >= 0;
+  store.phaseDurationsMs = {
+    ...store.phaseDurationsMs,
+    [phase]: known ? (total ?? 0) + durationMs : null,
+  };
+  if (phase === RequestPhase.Sql) {
+    store.sqlAttemptCount = (store.sqlAttemptCount ?? 0) + 1;
+  }
+}
+
+/**
+ * Record the auth phase: the wrapper's time from opening the request scope to
+ * calling the handler (ISS-13945). A handler calls this first; a route that
+ * does not carries no `auth_duration_ms`.
+ */
+export function recordRequestAuthPhase(): void {
+  const startMs =
+    requestSpanAttributionStorage().getStore()?.requestStartMs ?? Number.NaN;
+  recordRequestPhaseDuration(
+    RequestPhase.Auth,
+    globalThis.performance.now() - startMs
+  );
 }

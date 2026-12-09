@@ -1,16 +1,3 @@
-/**
- * @file lane-stall-clock.test.ts
- * @description ISS-8615 (PRD-699 §7.3): the shared lane-stall clock SHAPE.
- *
- * Every expectation is an independently-written literal. The ladder rungs are
- * spelled in minutes-as-milliseconds rather than recomputed with the rung
- * formula, because a test that re-derives the formula stays green for every
- * value the formula gets wrong.
- *
- * No fake timers: `nowMs` is an argument on every function here, so each case
- * pins its own instant. The clock only becomes real at the production wiring,
- * which `lane-environmental-defer.test.ts` covers.
- */
 import { describe, expect, it } from "vitest";
 import { SESSION_LANE_STALL_CEILING_MS } from "../src/main/agent-sync/agent-session-sync-backoff-policy.js";
 import { TRANSCRIPT_LANE_STALL_CEILING_MS } from "../src/main/transcript-sync/transcript-sync-types.js";
@@ -36,10 +23,6 @@ describe("the shared constants", () => {
   });
 
   it("gives both durable lanes the SAME ceiling, by construction", () => {
-    // `main/sync/AGENTS.md`: two lanes measuring the same outage must not
-    // disagree about when to give up. Each is asserted against the literal
-    // rather than against the other, so a change to one is a red line here even
-    // if someone changes both.
     expect(SESSION_LANE_STALL_CEILING_MS).toBe(86_400_000);
     expect(TRANSCRIPT_LANE_STALL_CEILING_MS).toBe(86_400_000);
   });
@@ -71,8 +54,6 @@ describe("laneStallRetryMs — the staged ladder off the run clock", () => {
   });
 
   it("reads an unusable age as a FRESH stall and gives it the floor", () => {
-    // A clock we cannot subtract is not evidence that anything should wait
-    // longer. The positive sibling above is what proves the ladder does move.
     for (const unusable of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(laneStallRetryMs(unusable)).toBe(5 * MINUTE_MS);
     }
@@ -134,8 +115,6 @@ describe("laneStallWindow — start, clear, and ceiling", () => {
     });
     expect(window.startedAtMs).toBe(NOW_MS);
     expect(window.elapsedMs).toBe(0);
-    // `opened` stays false: the row HAD a run on record, it was just unusable,
-    // so a caller can still tell "no clock" from "a clock I had to repair".
     expect(window.opened).toBe(false);
   });
 });
@@ -152,7 +131,6 @@ describe("laneStallDelayMs — scheduling one attempt", () => {
 
   it("honors Retry-After as a MINIMUM, never as a replacement", () => {
     const stalledSinceMs = NOW_MS - 20 * MINUTE_MS;
-    // Longer than the rung: the server wins.
     expect(
       laneStallDelayMs({
         stalledSinceMs,
@@ -160,8 +138,6 @@ describe("laneStallDelayMs — scheduling one attempt", () => {
         retryAfterMs: 45 * MINUTE_MS,
       })
     ).toBe(45 * MINUTE_MS);
-    // Shorter than the rung: the ladder wins. A `min` here would let a
-    // transient 60s hint pin the schedule to its opening rung forever.
     expect(
       laneStallDelayMs({
         stalledSinceMs,
@@ -172,7 +148,6 @@ describe("laneStallDelayMs — scheduling one attempt", () => {
   });
 
   it("caps the next attempt by what is LEFT of the run, while budget remains", () => {
-    // 10 minutes left of the day; the rung would have asked for an hour.
     expect(
       laneStallDelayMs({
         stalledSinceMs: NOW_MS - DAY_MS + 10 * MINUTE_MS,
@@ -182,8 +157,6 @@ describe("laneStallDelayMs — scheduling one attempt", () => {
   });
 
   it("stops capping once the budget is SPENT, instead of retrying every tick", () => {
-    // Past the ceiling the terminal is ack-gated, so a zero here would be a hot
-    // loop in exactly the outage where the ack is least likely to land.
     expect(
       laneStallDelayMs({
         stalledSinceMs: NOW_MS - DAY_MS - MINUTE_MS,

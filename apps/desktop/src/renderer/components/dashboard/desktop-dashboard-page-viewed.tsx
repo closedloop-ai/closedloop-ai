@@ -23,10 +23,8 @@ import { useDesktopAuth } from "../../shared-agent-sessions/desktop-auth-provide
 import { useBlockingOnboardingModalOpen } from "../onboarding/blocking-onboarding-modal-store";
 import { useLocalSessionSourceStatus } from "../sessions/sessions-view-source-status";
 
-// A stalled local probe or cloud read must not hold the activation event forever.
 const VOLUME_READ_DEADLINE_MS = 2000;
 
-/** Emit one fully shaped dashboard event per visible activation. */
 export function DesktopDashboardPageViewed({
   isActive,
 }: {
@@ -39,8 +37,6 @@ export function DesktopDashboardPageViewed({
   const { status: localStatus } = useLocalSessionSourceStatus();
   const takeoverOpen = useBlockingOnboardingModalOpen();
   const active = isActive && !takeoverOpen;
-  // Keep-alive navigation does not remount this component. Each return needs
-  // new query keys so cached successes cannot become the next view's buckets.
   const [activation, setActivation] = useState({ active, id: 0 });
   if (activation.active !== active) {
     setActivation({ active, id: activation.id + (active ? 1 : 0) });
@@ -64,8 +60,6 @@ export function DesktopDashboardPageViewed({
     enabled: active && signedIn && localReady,
     retry: false,
   });
-  // An all-time org read makes a measured zero meaningful. A range-scoped zero
-  // would only mean no sessions in that window, not no analyzed sessions.
   const orgInsights = useQuery({
     queryKey: ["dashboard-page-viewed-org-count", auth.userId, activation.id],
     queryFn: () =>

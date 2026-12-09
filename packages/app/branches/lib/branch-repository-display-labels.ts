@@ -1,6 +1,5 @@
 import { type BranchRow, shortRepoName } from "./branch-row";
 
-/** Full identity is always the key; compact labels are used only if unique. */
 export function repositoryDisplayLabels(
   rows: readonly BranchRow[]
 ): ReadonlyMap<string, string> {

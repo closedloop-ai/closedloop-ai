@@ -1,14 +1,42 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { YOUR_TEAMS_NAV_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { gotoAuthenticatedApp } from "./app-bootstrap";
+import {
+  installMockedFeatureFlags,
+  installSettledOnboardingFixture,
+} from "./shell-fixtures";
+import { authenticateToApp } from "./sign-in";
 
-const RE_ADD_TEAM = /add team/i;
+export const RE_ADD_TEAM = /add team/i;
+export const RE_CREATE_TEAM_DIALOG = /create team/i;
+export const RE_CREATE_TEAM_SUBMIT = /^create team$/i;
 const RE_ADD_PROJECT = /add project/i;
-const RE_CREATE_TEAM_DIALOG = /create team/i;
 const RE_CREATE_PROJECT_DIALOG = /create project/i;
-const RE_CREATE_NEW_FEATURE_DIALOG = /create new feature/i;
-const RE_CREATE_FEATURE_MENU = /create feature/i;
-const RE_CREATE_TEAM_SUBMIT = /^create team$/i;
 const RE_CREATE_PROJECT_SUBMIT = /^create project$/i;
-const RE_CREATE_FEATURE_SUBMIT = /^create feature$/i;
+const SUBMIT_ENABLED_TIMEOUT_MS = 15_000;
+const LABS_SECTION_NAME = "Labs";
+const ARIA_EXPANDED = "aria-expanded";
+const YOUR_TEAMS_FLAGS_ON: Record<string, boolean> = {
+  [YOUR_TEAMS_NAV_FEATURE_FLAG_KEY]: true,
+};
+const LABS_CONTAINER_ABSENT =
+  "This affordance is inside the Labs container (ISS-11248), but no Labs disclosure rendered. Pin `enable-labs-nav-section` (the menu mount) with installMockedFeatureFlags before navigating — and note the fixture cannot pin a flag on a DEPLOYED target (e2e/AGENTS.md, ISS-9244), so on the stage lane this means PostHog has that key closed for the e2e persona.";
+
+export async function revealSidebarLabs(page: Page): Promise<void> {
+  const labsTrigger = page.getByRole("button", { name: LABS_SECTION_NAME });
+  await expect(labsTrigger, LABS_CONTAINER_ABSENT).toBeVisible();
+  if ((await labsTrigger.getAttribute(ARIA_EXPANDED)) === "false") {
+    await labsTrigger.click();
+  }
+  await expect(labsTrigger).toHaveAttribute(ARIA_EXPANDED, "true");
+}
+
+export async function authenticateWithYourTeams(page: Page): Promise<void> {
+  await authenticateToApp(page, { fresh: true });
+  await installMockedFeatureFlags(page, YOUR_TEAMS_FLAGS_ON);
+  await installSettledOnboardingFixture(page);
+  await gotoAuthenticatedApp(page);
+}
 
 export async function openDialog(
   page: Page,
@@ -58,7 +86,9 @@ async function clickSubmitAndWaitForClose(
 
   try {
     await expect(submitButton).toBeVisible();
-    await expect(submitButton).toBeEnabled();
+    await expect(submitButton).toBeEnabled({
+      timeout: SUBMIT_ENABLED_TIMEOUT_MS,
+    });
     await submitButton.scrollIntoViewIfNeeded();
     await installDialogSubmitDiagnostics(dialog, submitButton);
     await submitButton.click();
@@ -281,29 +311,5 @@ export async function createProjectViaDialog(
     submitButtonName: RE_CREATE_PROJECT_SUBMIT,
     value: projectName,
   });
-  return dialog;
-}
-
-export async function createFeatureViaActions(
-  page: Page,
-  featureTitle: string
-): Promise<Locator> {
-  const actionsButton = page.getByRole("button", { name: "Actions" }).first();
-  await expect(actionsButton).toBeVisible({ timeout: 15_000 });
-  await actionsButton.click();
-
-  await page.getByRole("menuitem", { name: RE_CREATE_FEATURE_MENU }).click();
-
-  const dialog = page.getByRole("dialog", {
-    name: RE_CREATE_NEW_FEATURE_DIALOG,
-  });
-  await expect(dialog).toBeVisible();
-
-  await fillControlledField(dialog, "#feature-title", featureTitle);
-  const submitButton = dialog.getByRole("button", {
-    name: RE_CREATE_FEATURE_SUBMIT,
-  });
-  await clickSubmitAndWaitForClose(page, dialog, submitButton, "/documents");
-
   return dialog;
 }

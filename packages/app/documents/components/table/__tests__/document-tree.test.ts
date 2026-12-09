@@ -25,7 +25,6 @@ function makeItem(
   };
 }
 
-/** Predicate mirroring how the view derives matches from assignee filters. */
 function assignedTo(target: string): (item: DocumentRowItem) => boolean {
   return (item) => item.data.assigneeId === target;
 }
@@ -49,7 +48,6 @@ describe("filterDisplayGroups", () => {
     );
 
     expect(result).toHaveLength(1);
-    // Matching root retains all children regardless of their assignee.
     expect(result[0].children.map((c) => c.data.id)).toEqual([
       "fea-kerensa",
       "fea-bob",
@@ -57,8 +55,6 @@ describe("filterDisplayGroups", () => {
   });
 
   it("surfaces a matching child whose parent is assigned to someone else", () => {
-    // PRD-430 (Kerensa) -> FEA-1515 (daveth) + FEA-1516 (bob). Filtering for daveth
-    // must still reveal FEA-1515, with PRD-430 kept as context.
     const groups: DisplayGroup[] = [
       {
         groupKey: "prd-430",
@@ -74,9 +70,7 @@ describe("filterDisplayGroups", () => {
 
     expect(result).toHaveLength(1);
     expect(result[0].groupKey).toBe("prd-430");
-    // The non-matching sibling is pruned; only the matching child remains.
     expect(result[0].children.map((c) => c.data.id)).toEqual(["fea-1515"]);
-    // The context root is force-expanded so the match is visible.
     expect(contextExpandedIds.has("prd-430")).toBe(true);
   });
 
@@ -122,7 +116,6 @@ describe("filterDisplayGroups", () => {
     expect(result[0].children[0].children?.map((c) => c.data.id)).toEqual([
       "task-deep",
     ]);
-    // Both the root and the intermediate node must be expanded to reach the match.
     expect(contextExpandedIds.has("prd-430")).toBe(true);
     expect(contextExpandedIds.has("fea-mid")).toBe(true);
   });
@@ -166,8 +159,6 @@ describe("groupByProjectTree — SESSION artifacts (FEA-1699)", () => {
             },
           ],
         },
-        // An unlinked session attributed to the project surfaces as its own
-        // root group rather than being filtered out of the tree.
         { root: sessionRoot, children: [] },
       ],
       [doc]
@@ -229,9 +220,6 @@ describe("groupByProjectTree — DEPLOYMENT artifacts (FEA-1763)", () => {
 
 describe("groupByProjectTree — multi-parent lineage (ISS-5732)", () => {
   it("renders each true root with only its own descendants", () => {
-    // Two roots must stay two groups on the way to the table: this is the
-    // surface the ticket's "expanding either PRD shows only valid descendants"
-    // criterion is actually read on.
     const prdA = createMockDocument({
       id: "prd-a",
       slug: "PRD-513",
@@ -318,7 +306,6 @@ describe("collectArtifactRowItems (FEA-1763 Phase 2)", () => {
           ],
         },
         { root: branchRoot, children: [] },
-        // The same branch can be reachable under two parents — collected once.
         {
           root: makeArtifact("doc-2", ArtifactType.Document),
           children: [

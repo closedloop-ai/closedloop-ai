@@ -69,23 +69,6 @@ import {
   cursor,
 } from "./shared-agent-sessions-test-helpers.js";
 
-/**
- * @file desktop-read-cancellation.test.ts
- * @description ISS-9802 — a desktop read can now be CANCELLED, not merely
- * un-awaited.
- *
- * THE DECISIVE ASSERTION IS THAT THE WORK STOPS. A test that watches the
- * renderer's promise reject proves nothing new: `readHonoringSignal` has
- * rejected on abort since ISS-7852 while the scan ran to completion behind it.
- * So every assertion below counts STATEMENTS EXECUTED on the store side after
- * the cancellation, which is the fact that changed.
- *
- * Nothing here measures time. Cancellation is driven at a chosen point in the
- * fake op's own body — the same call the store worker's `CancelRead` arm makes —
- * so the interleaving is decided by the test rather than raced for
- * (`no-timing-assertions`).
- */
-
 const YIELDS_PER_OP = 5;
 const CANCEL_AFTER_STATEMENT = 2;
 
@@ -98,8 +81,6 @@ describe("ISS-9802: a cancelled store read stops running", () => {
       for (let index = 0; index < YIELDS_PER_OP; index += 1) {
         statements += 1;
         if (statements === CANCEL_AFTER_STATEMENT) {
-          // Exactly what the store worker does when a CancelRead message lands
-          // while this op is between statements.
           markStoreReadCancelled(token);
         }
         await yieldDbHostLoop();
@@ -111,8 +92,6 @@ describe("ISS-9802: a cancelled store read stops running", () => {
       assert.equal(error.name, READ_CANCELLED_ERROR_NAME);
       return true;
     });
-    // The statement that was already running finishes; nothing after it does.
-    // That is the whole claim — statement-boundary granularity, not finer.
     assert.equal(statements, CANCEL_AFTER_STATEMENT);
   });
 
@@ -135,8 +114,6 @@ describe("ISS-9802: a cancelled store read stops running", () => {
 
   it("cannot cancel an op that carries no token — every write and backfill", async () => {
     let statements = 0;
-    // No token, so no scope is entered. This is the shape of every op that
-    // predates ISS-9802: a cancel naming anything at all must not reach it.
     const value = await runStoreReadUnderCancellation(undefined, async () => {
       for (let index = 0; index < YIELDS_PER_OP; index += 1) {
         statements += 1;
@@ -185,10 +162,6 @@ describe("ISS-9802: the token registry cannot grow", () => {
   it("registers no in-flight entry for a token naming no read", () => {
     const before = activeStoreReadCount();
 
-    // It reached nothing, and it adds no in-flight entry. It IS remembered in
-    // the bounded pre-cancel ring (covered below), because the op it names may
-    // still be in transit — but that ring is capped, and this map is not the
-    // thing an outside caller could grow.
     assert.equal(markStoreReadCancelled("never-registered"), false);
     assert.equal(activeStoreReadCount(), before);
   });
@@ -198,8 +171,6 @@ describe("ISS-9802: the token registry cannot grow", () => {
       markStoreReadCancelled(`flood-${index}`);
     }
 
-    // The one map here keyed by input a caller controls without limit. 64 is the
-    // cap; the assertion is that SOME finite cap holds under 500 arrivals.
     assert.ok(
       preCancelledTokenCount() <= 64,
       `pre-cancel ring grew to ${preCancelledTokenCount()}`
@@ -220,7 +191,6 @@ describe("ISS-9802: the token registry cannot grow", () => {
       )
     );
     assert.equal(activeStoreReadCount(), before);
-    // And a cancel arriving after the op released its entry finds nothing.
     assert.equal(markStoreReadCancelled("renderer-b-1"), false);
   });
 
@@ -244,8 +214,6 @@ describe("ISS-9802: the token crosses every hop, and is omitted when absent", ()
 
     assert.deepEqual(seen, [
       { op: "syncSource.aggregateAnalytics", token: "renderer-c-1" },
-      // Absent, not `undefined`-as-a-value: an uncancellable op is dispatched
-      // exactly as it was before this change.
       { op: "syncSource.aggregateAnalytics", token: undefined },
     ]);
   });
@@ -284,8 +252,6 @@ describe("ISS-9802: the token crosses every hop, and is omitted when absent", ()
 
 describe("ISS-9802: a version-skewed peer is unaffected", () => {
   it("accepts the new kinds and still accepts the old shapes", () => {
-    // Both guards must admit the new kind, or the message is dropped before any
-    // handler sees it — the cancel would silently do nothing.
     assert.ok(
       isDbHostRequest({
         kind: DbHostRequestKind.CancelRead,
@@ -298,8 +264,6 @@ describe("ISS-9802: a version-skewed peer is unaffected", () => {
         token: "renderer-d-1",
       })
     );
-    // An older peer's Invoke/Execute — no token field at all — is still a valid
-    // request, which is what makes the field additive rather than required.
     assert.ok(
       isDbHostRequest({
         kind: DbHostRequestKind.Invoke,
@@ -319,9 +283,6 @@ describe("ISS-9802: a version-skewed peer is unaffected", () => {
   });
 
   it("ignores a cancellation kind it has never heard of", () => {
-    // The shape an OLDER child receives from a newer main: its guard refuses the
-    // unknown kind, so the message is dropped and the read simply runs to
-    // completion — today's behaviour, never a crash.
     assert.equal(
       isDbHostRequest({ kind: "cancel-read-v2", token: "x" }),
       false
@@ -335,11 +296,6 @@ describe("ISS-9802: a version-skewed peer is unaffected", () => {
 
 describe("ISS-9802: the store worker is wired to the registry", () => {
   it("binds each execute to its token and honours CancelRead", () => {
-    // `db-store-worker.ts` registers a `parentPort` listener at module load, so
-    // no test can import it and drive `handleRequest`. This is the same narrow
-    // WIRING guard `db-host-invoke-dispatch.test.ts` keeps for the same module,
-    // over the AST rather than the source text: the behaviour itself is executed
-    // by every test above, against the real registry this file names.
     const called = calledFunctionNames(
       path.join(
         path.dirname(fileURLToPath(import.meta.url)),
@@ -360,11 +316,6 @@ describe("ISS-9802: the store worker is wired to the registry", () => {
 
 describe("ISS-9802: one token can name several in-flight ops", () => {
   it("cancels BOTH halves of a page-data read, not just the last to start", async () => {
-    // The production shape: `getSharedAgentSessionsPageData` fans ONE renderer
-    // read out into `Promise.allSettled([list, usage])`, so two Executes arrive
-    // over here under the same token. A registry keyed one-state-per-token would
-    // let the second REPLACE the first, and the survivor would run its whole
-    // scan while the source advertises that it cancels.
     const token = "renderer-page-data-1";
     let listStatements = 0;
     let usageStatements = 0;
@@ -398,11 +349,6 @@ describe("ISS-9802: one token can name several in-flight ops", () => {
 
 describe("ISS-9802: cancellation abandons reads, never writes", () => {
   it("completes a write the cancelled read enqueued", async () => {
-    // The real queue, because the defect is in how IT starts a task: `pump`
-    // selects the next one from inside the previous task's settle continuation,
-    // so `AsyncLocalStorage` carries the enqueuing read's scope into work that
-    // belongs to somebody else. Losing a local write is worse than paying for a
-    // scan, so this is the assertion that matters most in the file.
     const queue = createWriteQueue();
     const token = "renderer-write-safety-1";
     let write: Promise<string> | null = null;
@@ -426,9 +372,6 @@ describe("ISS-9802: cancellation abandons reads, never writes", () => {
 
 describe("ISS-9802: an abort that outruns its own read", () => {
   it("honours a cancel that arrived before the op registered", async () => {
-    // TanStack Query aborts on unmount, which routinely lands while the read is
-    // still crossing renderer -> main -> child -> store thread. Dropping that
-    // abort would leave the commonest case paying for the whole scan.
     const token = "renderer-early-abort-1";
     let statements = 0;
     markStoreReadCancelled(token);
@@ -451,17 +394,11 @@ describe("ISS-9802: an abort that outruns its own read", () => {
 
 describe("ISS-9802: a cancelled read answers 'unknown', never a zero", () => {
   it("survives the clone boundary and rejects rather than resolving data", () => {
-    // The sentinel crosses a structured clone, so recognition must be structural
-    // — a referential check would pass in-process and fail in production.
     const cloned: unknown = structuredClone(DESKTOP_READ_CANCELLED_RESULT);
 
     assert.ok(isDesktopReadCancelledResult(cloned));
     assert.throws(() => rejectIfReadCancelled(cloned));
-    // It carries NO payload field, so it can never be read as an answer: an
-    // empty aggregate is indistinguishable from a real one, and a `0` cost is
-    // the plausible-but-wrong number this shape exists to avoid.
     assert.deepEqual(Object.keys(DESKTOP_READ_CANCELLED_RESULT), ["status"]);
-    // A real payload passes through untouched.
     assert.deepEqual(rejectIfReadCancelled({ totalSessions: 3 }), {
       totalSessions: 3,
     });
@@ -470,14 +407,6 @@ describe("ISS-9802: a cancelled read answers 'unknown', never a zero", () => {
 
 describe("ISS-9802: a cancelled analytics read never answers zero", () => {
   it("rejects from the REAL aggregate instead of degrading to an empty one", async () => {
-    // The production path, against a real SQLite file — because the defect this
-    // pins is invisible to a synthetic op. `aggregateAnalytics` wraps the scan in
-    // a catch (since ISS-10606 it rejects every failure, sanitized), and a catch
-    // that swallowed the cancellation would make the read RESOLVE with an empty
-    // aggregate, indistinguishable from a real one, so the Sessions surface
-    // would render a confident "0 sessions / $0.00" for a window the user merely
-    // navigated away from. Every earlier test in this file uses a synthetic op
-    // body and cannot see that.
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss-9802-cancel-"));
     try {
       const db = await openSqliteAgentDatabase({
@@ -485,14 +414,9 @@ describe("ISS-9802: a cancelled analytics read never answers zero", () => {
         detectBillingMode: () => "api",
       });
       const source = createSqliteSessionSyncSource(db.prisma);
-      // Captured before the closure: `aggregateAnalytics` is OPTIONAL on the
-      // source type, and narrowing it by assertion does not survive into a
-      // nested arrow.
       const aggregateAnalytics = source.aggregateAnalytics;
       assert.ok(aggregateAnalytics, "the sqlite source must aggregate");
       const token = "renderer-real-aggregate-1";
-      // Cancelled before it starts, so the FIRST checkpoint inside the scan
-      // throws — no clock, no race, no sleep.
       markStoreReadCancelled(token);
 
       await assert.rejects(
@@ -525,9 +449,7 @@ function invokeDepsDouble(
       throw new Error("not used");
     },
     getInsights: (_args, compute) => compute(() => undefined),
-    deliver: () => {
-      // The delivered value is not what this test reads; the token is.
-    },
+    deliver: () => {},
   };
 }
 
@@ -559,22 +481,12 @@ function storeClientHarness(): {
     onTelemetry: () => undefined,
     onDeath: () => undefined,
     createWorker: () => worker,
-    // Never fires: every assertion here reads the posted message synchronously.
     setTimeoutFn: (() => 0) as unknown as typeof setTimeout,
     clearTimeoutFn: (() => undefined) as unknown as typeof clearTimeout,
   });
   return { worker, client };
 }
 
-/**
- * Every function name called anywhere in a module, read off its AST.
- *
- * Property-access calls count: the store worker reaches the registry through a
- * DYNAMIC import (its header forbids a static one), so both calls it makes are
- * `cancellation.<name>(…)` rather than bare identifiers. A walk that saw only
- * identifiers would report this wiring as absent — and, worse, would report it
- * as absent no matter how the worker was written.
- */
 function calledFunctionNames(filePath: string): ReadonlySet<string> {
   const source = createSourceFile(
     filePath,
@@ -601,24 +513,16 @@ function calledFunctionNames(filePath: string): ReadonlySet<string> {
 
 describe("ISS-9802: the token bound is on BYTES, not only on entries", () => {
   it("refuses an over-long token at the shared validator", () => {
-    // whitlockk review: a COUNT cap bounds entries, not memory. The pre-cancel ring
-    // retains the token STRING, so 64 megabyte-long tokens sit inside a 64-entry
-    // cap and still pin unbounded memory on the store thread. The length bound
-    // is what makes that cap a real one.
     const real = `${Date.now().toString(36)}-abcdefgh-1`;
     assert.equal(isReadCancellationToken(real), true);
     assert.equal(readCancellationTokenOf({ cancellationToken: real }), real);
 
     const oversized = "x".repeat(READ_CANCELLATION_TOKEN_MAX_LENGTH + 1);
     assert.equal(isReadCancellationToken(oversized), false);
-    // Treated as ABSENT, never as an error: a malformed cancellation costs the
-    // caller its cancellation, never its answer. So the read still runs — it is
-    // simply uncancellable, exactly as it was before this ticket.
     assert.equal(
       readCancellationTokenOf({ cancellationToken: oversized }),
       undefined
     );
-    // The bound is INCLUSIVE, so a token exactly at the cap is still a token.
     assert.equal(
       isReadCancellationToken("x".repeat(READ_CANCELLATION_TOKEN_MAX_LENGTH)),
       true
@@ -628,11 +532,6 @@ describe("ISS-9802: the token bound is on BYTES, not only on entries", () => {
 
 describe("ISS-9802: a cancelled token binds the siblings that start LATER", () => {
   it("cancels a sibling admitted after the abort, not only what was in flight", async () => {
-    // whitlockk/codex review: `pageData` fans up to four `aggregateUsage` invokes
-    // through a lane that admits TWO at a time, so an abort routinely lands
-    // while only the first pair is registered. Keeping the verdict solely on
-    // those states let the queued siblings register fresh and run their scans in
-    // full — the source advertising a cancellation that stopped nothing.
     const token = "renderer-lane-queued-1";
     let activeStatements = 0;
     let queuedStatements = 0;
@@ -643,12 +542,9 @@ describe("ISS-9802: a cancelled token binds the siblings that start LATER", () =
         await yieldDbHostLoop();
       }
     });
-    // The abort arrives while ONLY the first op is registered — it reaches a
-    // live state, which is the branch that used to record nothing.
     assert.equal(markStoreReadCancelled(token), true);
     await assert.rejects(active);
 
-    // The permit frees and the queued sibling starts, under the SAME token.
     const queued = runStoreReadUnderCancellation(token, async () => {
       for (let index = 0; index < YIELDS_PER_OP; index += 1) {
         queuedStatements += 1;
@@ -673,11 +569,6 @@ describe("ISS-9802: a cancelled token binds the siblings that start LATER", () =
 
 describe("ISS-9802: a cancelled usage read never pays for the whole scan", () => {
   it("rejects from the REAL usage aggregate at its first checkpoint", async () => {
-    // whitlockk review: this read was handed a token and given no checkpoint to
-    // observe it, so a CancelRead sat unread until all six statements had
-    // finished — and `pageData` waits on this half. Driven against a real SQLite
-    // file for the same reason the analytics case is: a synthetic op body cannot
-    // see whether the PRODUCTION aggregate yields.
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss-9802-usage-"));
     try {
       const db = await openSqliteAgentDatabase({
@@ -685,13 +576,9 @@ describe("ISS-9802: a cancelled usage read never pays for the whole scan", () =>
         detectBillingMode: () => "api",
       });
       const source = createSqliteSessionSyncSource(db.prisma);
-      // Captured before the closure: `aggregateUsage` is OPTIONAL on the source
-      // type, and narrowing it by assertion does not survive into a nested arrow.
       const aggregateUsage = source.aggregateUsage;
       assert.ok(aggregateUsage, "the sqlite source must aggregate usage");
       const token = "renderer-real-usage-1";
-      // Cancelled before it starts, so the FIRST checkpoint inside the scan
-      // throws — no clock, no race, no sleep.
       markStoreReadCancelled(token);
 
       await assert.rejects(
@@ -709,11 +596,6 @@ describe("ISS-9802: a cancelled usage read never pays for the whole scan", () =>
 
 describe("ISS-9802: an abort that lands while there is no child", () => {
   it("refuses the deferred invoke instead of re-running it on the replacement", async () => {
-    // whitlockk/codex review: a signalled read parked on `DbHostClient.ready` during
-    // the crash-ladder backoff still holds its token, but `cancelRead` had no
-    // child to post to and DROPPED the abort. The ISS-5808 redrive then issued
-    // the same read to the replacement, which had never heard of the cancel, so
-    // it re-ran the expensive scan the user had already abandoned.
     const posted: DbHostRequest[] = [];
     let messageListener: DbHostChildMessageListener | undefined;
     const child = {
@@ -727,9 +609,7 @@ describe("ISS-9802: an abort that lands while there is no child", () => {
       postMessage(message: DbHostRequest) {
         posted.push(message);
       },
-      kill() {
-        // no-op for the fake
-      },
+      kill() {},
     };
     const client = new DbHostClient({
       onEmit: () => undefined,
@@ -738,8 +618,6 @@ describe("ISS-9802: an abort that lands while there is no child", () => {
     });
 
     const token = "renderer-restart-gap-1";
-    // The abort lands while the client has NO child: nothing can be posted, so
-    // the verdict has to be retained on this side.
     client.cancelRead(token);
     assert.equal(
       posted.some((message) => message.kind === DbHostRequestKind.CancelRead),
@@ -747,7 +625,6 @@ describe("ISS-9802: an abort that lands while there is no child", () => {
       "there is no child to post a CancelRead to in this window"
     );
 
-    // The replacement child comes up and `ready` settles.
     const started = client.start({ dataDir: "/tmp/agent-dashboard" });
     messageListener?.({
       kind: DbHostResponseKind.Ready,
@@ -765,24 +642,15 @@ describe("ISS-9802: an abort that lands while there is no child", () => {
         return true;
       }
     );
-    // THE decisive assertion: the abandoned scan never reached the replacement.
-    // A test that only watched the promise reject would pass while the child ran
-    // the read to completion behind it.
     assert.equal(
       posted.length,
       postedAfterStart,
       "a cancelled read must not be issued to the replacement child"
     );
 
-    // Positive control on the SAME selector: an uncancelled token still posts
-    // its Invoke, so the assertion above is about the cancellation and not about
-    // a client that stopped posting anything.
     const live = runWithReadCancellationToken("renderer-restart-gap-2", () =>
       client.invoke("sessions.aggregateUsage", [])
     );
-    // `invoke` posts from its `ready.then(…)` continuation, so the Invoke is not
-    // on the wire until the microtask queue drains. Yielding the turn is not a
-    // timing assertion — nothing here waits for a DURATION.
     await new Promise((resolve) => {
       setImmediate(resolve);
     });
@@ -801,15 +669,6 @@ describe("ISS-9802: an abort that lands while there is no child", () => {
 
 describe("ISS-9802: a cancelled usage half is not a usage FAILURE", () => {
   it("re-throws the cancellation instead of degrading it to usageError", async () => {
-    // whitlockk review, second half. Now that `aggregateSqliteUsage` yields, the
-    // usage half CAN reject with a cancellation — and `getSharedAgentSessionsPageData`
-    // degrades a rejected usage half to `usageError: true`. Degrading a
-    // cancellation would put the summary cards into an error state for a read
-    // the CALLER superseded. The list half already re-throws; so does this one.
-    //
-    // Lives here rather than beside the `usageError` tests in
-    // shared-agent-sessions-api.test.ts because that file is grandfathered
-    // shrink-only; this is the ISS-9802 suite and the contract is ISS-9802's.
     const cancelledSource = createFakeSource({
       cursorRows: [cursor("session-a"), cursor("session-b")],
       aggregateUsage: () => {
@@ -825,9 +684,6 @@ describe("ISS-9802: a cancelled usage half is not a usage FAILURE", () => {
       }
     );
 
-    // Positive control on the SAME selector: an ordinary usage failure still
-    // degrades, so the re-throw above is about cancellation and not about this
-    // read having stopped tolerating a failing usage half.
     const failingSource = createFakeSource({
       cursorRows: [cursor("session-a"), cursor("session-b")],
       aggregateUsage: () => {

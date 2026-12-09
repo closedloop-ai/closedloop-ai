@@ -1,16 +1,3 @@
-/**
- * Shared seeding/fixture harness for the branch-artifact integration suites.
- *
- * Extracted so `branch-artifact-flows.test.ts` (a shrink-only grandfathered
- * file under `noExcessiveLinesPerFile`) and its push-lifecycle sibling can share
- * one owner for the org/installation/repo/project seed, the push-event builder,
- * and the branch lookup — instead of drifting apart or growing the big file.
- *
- * `vi.hoisted` mock handles cannot cross module boundaries, so the per-file mock
- * wiring (authState, parseArtifactReferences) stays in each test file and is
- * applied through the `onSeeded` hook below.
- */
-
 import type { PushEvent } from "@octokit/webhooks-types";
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import {
@@ -25,7 +12,9 @@ import {
   withDb,
 } from "@repo/database";
 import { GitHubAppInstallationLookupStatus } from "@repo/github/app-installation";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { stampBranchFirstPush } from "@/app/branches/branch-push-state";
+import { branchReadService } from "@/app/branches/branch-read-service";
 import { persistedGitHubRepositoryAuthority } from "../fixtures/repository-default-authority";
 import {
   createCommittedTestOrganizationTracker,
@@ -101,11 +90,6 @@ export async function seedBranchTestContext(
 
   const projectId = await createTestProject(organizationId, user.id);
 
-  // Single-team inheritance is the supported way a project resolves its
-  // primary repository (FEA-1058 removed the legacy project-settings repo
-  // pointer). Curate the seeded repo as the team's primary and attach the
-  // project to that team so `loadProjectRepoDefaults` /
-  // `loadProjectPrLinkRepositories` resolve it.
   await withDb((db) =>
     db.team.create({
       data: {
@@ -135,10 +119,6 @@ export async function seedBranchTestContext(
         subtype: ArtifactSubtype.FEATURE,
         name: "FEA-1116 integration fixture",
         slug: "FEA-1116",
-        // This artifact is a FEATURE subtype, so its status comes from the
-        // IssueStatus vocabulary — `Artifact.status` is one freeform column
-        // carrying several disjoint vocabularies (PRD-495), which is how the
-        // document-side "APPROVED" ended up here before extraction.
         status: IssueStatus.Done,
         assigneeId: user.id,
         createdById: user.id,
@@ -184,7 +164,6 @@ export async function seedBranchTestContext(
   return context;
 }
 
-/** Run a Branch fixture outside an ambient transaction and clean its graph. */
 export function createCommittedBranchTestRunner(
   setup: () => Promise<TestContext>,
   settle: () => Promise<void>
@@ -202,7 +181,6 @@ export function createCommittedBranchTestRunner(
   };
 }
 
-/** Seed same-time verified Session-push evidence for Branch fixtures. */
 export async function stampBranchSessionPushes(
   branchArtifactIds: readonly string[],
   pushedAt: Date
@@ -283,12 +261,6 @@ export async function findBranchArtifact(
   return branch;
 }
 
-/**
- * Claim deps faking a found installation plus the cr-66737 access proof: a
- * Clerk-linked caller holding an active membership in the installation's
- * org, so an integration case can drive `githubService.claimGitHubInstallation`
- * without Clerk or GitHub network calls.
- */
 export function makeGrantedClaimDeps(installationId: string | number) {
   return {
     getInstallation: () =>
@@ -320,3 +292,18 @@ export function makeGrantedClaimDeps(installationId: string | number) {
       }),
   };
 }
+
+export const settledBranchReads = {
+  async listBranches(
+    ...args: Parameters<typeof branchReadService.listBranches>
+  ) {
+    await drainUntilQuiescent();
+    return await branchReadService.listBranches(...args);
+  },
+  async getBranchDetail(
+    ...args: Parameters<typeof branchReadService.getBranchDetail>
+  ) {
+    await drainUntilQuiescent();
+    return await branchReadService.getBranchDetail(...args);
+  },
+};

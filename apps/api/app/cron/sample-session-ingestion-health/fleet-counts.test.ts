@@ -1,10 +1,3 @@
-/**
- * ISS-12050: the `session.fleet.*` dashboard gauges, driven through the
- * production service against a DB fake holding two active orgs (one with zero
- * sessions) and one deactivated org that has sessions. Both gauges are pinned to
- * ACTIVE orgs: 2 orgs (not the 1 with sessions, not all 3 rows) and 2 sessions
- * (not the 3 that include the deactivated org's).
- */
 import { FilterToken } from "@repo/observability/telemetry/filter-tokens";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -47,11 +40,6 @@ type SessionCountArgs = {
   };
 };
 
-/**
- * Sessions: an absent `where` constrains nothing; the one predicate modelled is
- * the org relation filter, evaluated against the joined org row. Any other key
- * is outside the contract, so the fake refuses it rather than guessing.
- */
 function countSessions(args?: SessionCountArgs) {
   const where = args?.where ?? {};
   const unexpected = Object.keys(where).filter((key) => key !== "artifact");
@@ -74,10 +62,6 @@ function countSessions(args?: SessionCountArgs) {
   );
 }
 
-/**
- * Organizations: Prisma equality semantics over scalar `where` keys — an absent
- * key constrains nothing, so dropping the active predicate counts all 3 rows.
- */
 function countMatching<Row extends Record<string, unknown>>(rows: Row[]) {
   return (args?: { where?: Record<string, unknown> }) => {
     const where = args?.where ?? {};

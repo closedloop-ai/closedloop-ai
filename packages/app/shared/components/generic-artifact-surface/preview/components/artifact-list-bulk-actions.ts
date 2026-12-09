@@ -22,7 +22,6 @@ type ArtifactListBulkActionOptions = Readonly<{
   tagDefinitions: readonly TagDefinition[];
 }>;
 
-/** Owns mock bulk mutations, compatible status options, receipts, and Undo. */
 export function useArtifactListBulkActions({
   artifacts,
   favoriteArtifactIds,
@@ -121,7 +120,6 @@ export function useArtifactListBulkActions({
   return { applyBulkAction, applyBulkStatus, bulkStatusOptions };
 }
 
-/** Resolve the whole bulk selection before committing any row. */
 export function resolveArtifactBulkStatusUpdates(
   artifacts: readonly GenericArtifact[],
   key: string

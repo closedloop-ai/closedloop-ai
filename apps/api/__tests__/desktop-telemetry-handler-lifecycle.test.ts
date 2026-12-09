@@ -23,10 +23,6 @@ import {
 } from "./utils/desktop-telemetry-fixtures";
 import { stubLogExporterEnv } from "./utils/telemetry-env";
 
-// ---------------------------------------------------------------------------
-// (h1) handleTelemetryEvent — desktop update/shutdown telemetry
-// ---------------------------------------------------------------------------
-
 describe("handleTelemetryEvent — desktop update and shutdown telemetry", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -187,10 +183,6 @@ describe("handleTelemetryEvent — desktop update and shutdown telemetry", () =>
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// (h2) handleTelemetryEvent — outbound network diagnostics reach Datadog
-// ---------------------------------------------------------------------------
 
 describe("handleTelemetryEvent — outbound network telemetry", () => {
   afterEach(() => {

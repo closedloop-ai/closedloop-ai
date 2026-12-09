@@ -60,11 +60,6 @@ describe("useTableFilters — custom date ranges", () => {
     });
 
     expect(result.current.isCustomRangeValid).toBe(false);
-    // Pins current behavior; it looks odd because an invalid visible range is
-    // retained as an active chip while its predicate deliberately passes rows.
-    // Both halves are asserted on purpose: the chip is the user-visible half,
-    // and without its assertion the chip could stop rendering with this test
-    // still green on the predicate alone.
     expect(result.current.applyFilters([item])).toEqual([item]);
     expect(result.current.activeChips).toContainEqual({
       category: "date",
@@ -74,11 +69,6 @@ describe("useTableFilters — custom date ranges", () => {
 });
 
 describe("useTableFilters — date presets", () => {
-  // Preset windows are computed from the wall clock, so the clock is pinned:
-  // an unpinned run cannot place a fixture on a window edge. Pinning the
-  // instant is not on its own enough for a case that names an exact edge —
-  // `getDateRangeForPreset` walks the LOCAL calendar, so the zone decides
-  // where that edge lands. Cases that assert one pin the zone too.
   const NOW = new Date("2026-05-15T12:00:00.000Z");
   const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -132,13 +122,6 @@ describe("useTableFilters — date presets", () => {
     });
   });
 
-  // These fixtures place the edge in fixed milliseconds, which equals the
-  // production code's local-calendar step only in a zone with no offset change
-  // inside the window — so the zone is pinned to UTC, the one zone where
-  // `setDate(-N)` is always exactly N×24h. Africa/Cairo is the counterexample:
-  // its spring transition falls inside the 30-day window ending mid-May, which
-  // moves the start an hour and drops `atStart` out of the range. What DST does
-  // to these windows is a separate question, pinned by the Last24h cases below.
   describe("window edges (UTC)", () => {
     pinZone("UTC");
 
@@ -168,12 +151,6 @@ describe("useTableFilters — date presets", () => {
     );
   });
 
-  // `setMonth(getMonth() - 3)` overflows whenever today's day-of-month does not
-  // exist three months back: 2026-05-31 becomes 2026-02-31, which normalizes to
-  // 2026-03-03, making the window 89 days rather than the 90+ its label implies.
-  // Those are LOCAL date fields, so this case pins the zone as well as the
-  // clock — at UTC+14 the same instant is already the 1st and no overflow
-  // happens at all.
   describe("Last3m month-end overflow", () => {
     pinZone("UTC");
 
@@ -181,9 +158,6 @@ describe("useTableFilters — date presets", () => {
       vi.setSystemTime(new Date("2026-05-31T12:00:00.000Z"));
     });
 
-    // `excluded` is the row that tells an 89-day window from a flat 90-day one:
-    // inside the latter, outside the former. Both fixtures sit 12h clear of the
-    // real edge so neither rides on the boundary itself.
     test("ends the window at the overflowed date, not 90 days back", () => {
       const included = makeFilterItem("inside-89-day-window", {
         createdAt: new Date("2026-03-04T00:00:00.000Z"),
@@ -199,17 +173,10 @@ describe("useTableFilters — date presets", () => {
     });
   });
 
-  // `setHours(getHours() - 24)` is local-calendar arithmetic, so on a DST
-  // transition day the "Last 24 hours" window is 23 or 25 real hours. These two
-  // cases pin that as it stands rather than assert it is right: whether the
-  // preset should count elapsed time instead is an open product question, not
-  // something this suite decides.
   describe("Last24h across a DST transition (America/Chicago)", () => {
     pinZone("America/Chicago");
 
     test("spans 23 real hours on the spring-forward day", () => {
-      // 2026-03-08 02:00 local jumps to 03:00, so a window ending at noon CDT
-      // starts at noon CST the previous day — 23 hours of real time earlier.
       vi.setSystemTime(new Date("2026-03-08T17:00:00.000Z"));
       const atEdge = makeFilterItem("23h-old-window-edge", {
         createdAt: new Date("2026-03-07T18:00:00.000Z"),
@@ -221,12 +188,10 @@ describe("useTableFilters — date presets", () => {
 
       const result = renderWithDatePreset(items, DatePreset.Last24h);
 
-      // A row exactly 24 real hours old sits OUTSIDE "Last 24 hours" here.
       expect(result.current.applyFilters(items)).toEqual([atEdge]);
     });
 
     test("spans 25 real hours on the fall-back day", () => {
-      // 2026-11-01 01:00 local repeats, stretching the same window to 25 hours.
       vi.setSystemTime(new Date("2026-11-01T18:00:00.000Z"));
       const atEdge = makeFilterItem("25h-old-window-edge", {
         createdAt: new Date("2026-10-31T17:00:00.000Z"),
@@ -238,7 +203,6 @@ describe("useTableFilters — date presets", () => {
 
       const result = renderWithDatePreset(items, DatePreset.Last24h);
 
-      // A row 25 real hours old is still INSIDE "Last 24 hours" here.
       expect(result.current.applyFilters(items)).toEqual([atEdge]);
     });
   });
@@ -256,11 +220,6 @@ function renderWithDatePreset(items: DocumentRowItem[], preset: DatePreset) {
   return result;
 }
 
-/**
- * Pins the process time zone for a suite. Local-calendar date arithmetic in
- * `getDateRangeForPreset` reads whatever zone the runner happens to be in, so a
- * case whose expectation depends on the local calendar has to fix it.
- */
 function pinZone(timeZone: string) {
   const originalTz = process.env.TZ;
 

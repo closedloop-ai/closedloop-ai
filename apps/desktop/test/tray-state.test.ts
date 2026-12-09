@@ -16,13 +16,12 @@ describe("desktop tray state projection", () => {
       }
     );
     assert.deepEqual(
-      project({ agentMonitorFailed: true, cloudCommandsPaused: true }),
+      project({
+        agentMonitorFailed: true,
+        cloudStatus: { state: "online", targetId: "target-1" },
+      }),
       { state: "degraded", details: "agent monitor failed" }
     );
-    assert.deepEqual(project({ cloudCommandsPaused: true }), {
-      state: "degraded",
-      details: "Serving on localhost:3210 | cloud commands paused",
-    });
   });
 
   test("projects each cloud state after higher-severity signals clear", () => {
@@ -85,7 +84,6 @@ function project(
       getActivePort: () => 3210,
       agentMonitorFailed: false,
       agentMonitorFailureReason: "agent monitor failed",
-      cloudCommandsPaused: false,
       cloudStatus: { state: "idle" },
       ...overrides,
     },

@@ -1,36 +1,12 @@
 // @ts-check
 
-/**
- * ISS-5303 — the decision-carrying half of
- * `measure-agent-dashboard-storage.mjs`.
- *
- * The entrypoint is a resolve-print-exit shell with nothing assertable in it:
- * it runs its whole body at module scope, so importing it from a test would
- * simply measure the developer's real machine and print to the runner's stdout.
- * Everything that actually decides something — argument parsing, the recursive
- * walk, the absent-directory branch — lives here instead, so a test can drive
- * the real functions against fixtures it controls.
- *
- * The measurement is READ-ONLY by construction. `existsSync`, `statSync` and
- * `readdirSync` never create anything, which is the property the script exists
- * for: asking "how big is the Agent Dashboard store" must not bring a store
- * into existence on a machine that has never launched the app.
- */
-
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-/** The CLI flag that overrides the platform-default userData directory. */
 export const USER_DATA_FLAG = "--user-data";
 
-/** The Agent Dashboard store, as a child of Electron's userData directory. */
 export const AGENT_DASHBOARD_STORAGE_DIRNAME = "agent-dashboard.pgdata";
 
-/**
- * The `mode` label carried on every emitted measurement. Preserved verbatim
- * from before the ISS-5303 extraction so the JSON this tool prints — which
- * operators paste into tickets — is byte-identical to what it printed before.
- */
 export const AGENT_DASHBOARD_STORAGE_MODE = "sqlite";
 
 /**

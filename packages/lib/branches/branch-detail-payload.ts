@@ -1,7 +1,6 @@
 import type { BranchPageDetail } from "@repo/api/src/types/branch";
 import type { BranchPhaseAttributionResult } from "@repo/api/src/types/branch-phase-attribution";
 
-/** ISS-12280: call after attribution and canonical metrics consume event evidence. */
 export function compactBranchDetailPayload<
   T extends Pick<
     BranchPageDetail,

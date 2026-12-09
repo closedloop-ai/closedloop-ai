@@ -5,17 +5,6 @@ export type SessionTiming = {
   waitingUserMs: number;
 };
 
-/**
- * Optional wall-clock window `[startMs, endMs]` the timing sum is clamped to.
- * FEA-3582: every inter-event gap is intersected with this span before it is
- * added to a bucket, so `activeAgentMs + waitingUserMs <= endMs - startMs`
- * (the session's wall time) is a HARD invariant. Without it, timeline events
- * that fall outside the resolved session span — a `metadata.messages` entry
- * timestamped before the declared `startedAt`, or a folded concurrent-subagent
- * event whose timestamp runs past the parent's last-activity end anchor — widen
- * the summed span past wall, producing the impossible "active time exceeds wall
- * time" (2h 57m active on a 2h 51m wall session, session 019f7d4c).
- */
 export type SessionTimingBounds = { startMs: number; endMs: number };
 
 export type SessionTimingAccumulator = {
@@ -23,7 +12,6 @@ export type SessionTimingAccumulator = {
   finish(): SessionTiming;
 };
 
-/** Incremental form of {@link computeSessionTiming} for ordered event streams. */
 export function createSessionTimingAccumulator(
   bounds?: SessionTimingBounds
 ): SessionTimingAccumulator {

@@ -88,9 +88,6 @@ describe("Settings route page — initial tab resolution", () => {
   });
 
   it("falls back to Profile when a stale ?tab=admin deep link is requested (FEA-3975)", async () => {
-    // The Admin tab was removed, so its old id is no longer allowlisted even
-    // for an admin. A bookmarked ?tab=admin must degrade to the default tab
-    // rather than open a tab that no longer renders.
     render(await renderPage({ tab: "admin" }, true));
 
     expect(settingsRouteRootMock).toHaveBeenCalledWith(
@@ -124,10 +121,6 @@ describe("Settings route page — initial tab resolution", () => {
     );
   });
 
-  // The gate asks Clerk about one role at a time, and every other case here
-  // hands it BOTH privileged roles at once. An owner who is not also an admin
-  // is therefore the only caller a gate that checked `org:admin` alone would
-  // silently demote to member.
   it("keeps the admin-only custom-fields tab reachable for an org owner", async () => {
     authMock.mockResolvedValue({
       has: ({ role }: { role: string }) => role === OrgAdminRole.Owner,
@@ -147,22 +140,6 @@ describe("Settings route page — initial tab resolution", () => {
 
   it("hides the admin-only custom-fields deep link from members", async () => {
     render(await renderPage({ tab: SettingsTab.CustomFields }, false));
-    expect(screen.getByTestId("settings-page")).toHaveAttribute(
-      "data-initial-tab",
-      SettingsTab.Profile
-    );
-  });
-
-  it("keeps the admin-only compliance tab reachable for admins (FEA-4029)", async () => {
-    render(await renderPage({ tab: SettingsTab.Compliance }, true));
-    expect(screen.getByTestId("settings-page")).toHaveAttribute(
-      "data-initial-tab",
-      SettingsTab.Compliance
-    );
-  });
-
-  it("hides the admin-only compliance deep link from members (FEA-4029)", async () => {
-    render(await renderPage({ tab: SettingsTab.Compliance }, false));
     expect(screen.getByTestId("settings-page")).toHaveAttribute(
       "data-initial-tab",
       SettingsTab.Profile
@@ -190,16 +167,6 @@ describe("Settings route page — initial tab resolution", () => {
   });
 });
 
-/**
- * closedloop-ai-stage, PR #4501: a retired route's successor query is only half
- * a contract — this page is free to IGNORE the tab it is sent, dropping any tab
- * outside the caller's allowlist and falling back to Profile with nothing on
- * screen saying why. That coupling is executed here rather than left to review:
- * the ISS-5011 `/organization` forward's REAL query is driven through the REAL
- * destination page, so the day the Organization tab goes admin-only or behind a
- * flag, this fails instead of the forward silently recreating the broken promise
- * it exists to keep.
- */
 describe("Settings route page — ISS-5011 /organization forward lands on its tab", () => {
   beforeEach(() => {
     authMock.mockReset();
@@ -222,9 +189,6 @@ describe("Settings route page — ISS-5011 /organization forward lands on its ta
     );
   });
 
-  // whitlockk, PR #4501: this is the state the proxy now prevents by stripping the
-  // callback keys off the forward. Pinned from the destination's side so the
-  // precedence that made stripping necessary cannot change unnoticed.
   it("still lets a real integration callback outrank an explicit ?tab", async () => {
     const overlay = resolveRedirectSearchParams("/acme/organization", "acme");
 
@@ -242,19 +206,10 @@ describe("Settings route page — ISS-5011 /organization forward lands on its ta
       "data-initial-tab",
       SettingsTab.Integrations
     );
-    // ...which is exactly why the forward must clear those keys.
     expect(overlay?.remove).toContain(SettingsIntegrationCallbackParam.GitHub);
   });
 });
 
-/**
- * ISS-8380 AC2 (rollback): the additive `?panel=` alias, executed through the
- * real page rather than through the adapter alone, so deleting the call site
- * fails a test instead of leaving the adapter green with no caller.
- *
- * The alias is the LOWEST-precedence input and is allowlisted like any other
- * tab, which is what keeps it from widening what a member can open.
- */
 describe("Settings route page — ISS-8380 v2 ?panel= rollback alias", () => {
   beforeEach(() => {
     authMock.mockReset();
@@ -304,7 +259,7 @@ describe("Settings route page — ISS-8380 v2 ?panel= rollback alias", () => {
   });
 
   it("does not let the alias open an admin tab for a member", async () => {
-    render(await renderPage({ panel: SettingsPanelId.Compliance }, false));
+    render(await renderPage({ panel: SettingsPanelId.CustomFields }, false));
 
     expect(screen.getByTestId("settings-page")).toHaveAttribute(
       "data-initial-tab",
@@ -313,11 +268,11 @@ describe("Settings route page — ISS-8380 v2 ?panel= rollback alias", () => {
   });
 
   it("opens that same admin tab for an admin", async () => {
-    render(await renderPage({ panel: SettingsPanelId.Compliance }, true));
+    render(await renderPage({ panel: SettingsPanelId.CustomFields }, true));
 
     expect(screen.getByTestId("settings-page")).toHaveAttribute(
       "data-initial-tab",
-      SettingsTab.Compliance
+      SettingsTab.CustomFields
     );
   });
 
@@ -331,10 +286,6 @@ describe("Settings route page — ISS-8380 v2 ?panel= rollback alias", () => {
   });
 
   it("reads a repeated ?panel= at position 0, as this page reads its own ?tab=", async () => {
-    // `?panel=&panel=tags`. The alias reader used to skip the blank and open
-    // Tags, while this page's own `getRequestedTab` and the v2
-    // `parseSettingsRouteParams` both take `[0]` and answer the default — so
-    // one URL opened two different screens depending on which reader saw it.
     render(await renderPage({ panel: ["", SettingsPanelId.Tags] }, true));
 
     expect(screen.getByTestId("settings-page")).toHaveAttribute(

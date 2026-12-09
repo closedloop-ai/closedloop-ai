@@ -127,12 +127,6 @@ describeIfDb("session PR-link replacement (ISS-5269, real Postgres)", () => {
   });
 
   it("downgrades links on DIFFERENT branches, each keeping its own branch identity", async () => {
-    // ISS-8145 (whitlockk + codex review): the downgrade is one `unnest` UPDATE
-    // carrying a payload per id. Only a real round trip can show that the
-    // statement parses, that the `::jsonb` cast lands, and that each row got ITS
-    // OWN metadata rather than a neighbour's — `branchOnlyMetadata` preserves
-    // `branchName`, so these two links downgrade to DIFFERENT values and a
-    // single shared payload would silently give one branch the other's name.
     await autoRollbackTransaction(async () => {
       const fixture = await seedBranchLinksOnTwoBranches();
 
@@ -154,14 +148,12 @@ describeIfDb("session PR-link replacement (ISS-5269, real Postgres)", () => {
           branchLinked: true,
           branchName: link.branchName,
         });
-        // The PR evidence is what the downgrade retracts.
         expect(metadata).not.toHaveProperty("prRefs");
       }
     });
   });
 });
 
-/** A session holding `branchLinked` PR evidence on two DIFFERENT branches. */
 async function seedBranchLinksOnTwoBranches() {
   const organizationId = await createTestOrganization();
   return withDb(async (db) => {

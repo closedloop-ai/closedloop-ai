@@ -18,9 +18,8 @@ import {
 } from "./branch-detail-query-policy";
 import type { BranchesQueryIdentity } from "./branch-query-keys";
 import { useBranchDetailRefreshFollowUp } from "./use-branch-detail-refresh-follow-up";
-import { branchesKeys, pollIntervalFor } from "./use-branches";
+import { pollIntervalFor, selectedPullRequestDetailKey } from "./use-branches";
 
-/** Keep the branch snapshot shared while loading only the selected PR projection. */
 export function useBranchSelectedPullRequestDetail(
   branchId: string,
   branch: BranchPageDetail,
@@ -29,13 +28,12 @@ export function useBranchSelectedPullRequestDetail(
 ) {
   const source = useBranchesDataSource();
   const context = useBranchesQueryContext(identity);
-  const queryKey = [
-    ...branchesKeys
-      .detail(source.scope, branchId, context.queryIdentity)
-      .slice(0, -1),
-    "selected-pull-request",
-    selection,
-  ] as const;
+  const queryKey = selectedPullRequestDetailKey(
+    source.scope,
+    branchId,
+    context.queryIdentity,
+    selection
+  );
   const query = useQuery(
     {
       ...context.queryPolicy,
@@ -77,7 +75,6 @@ function resolveSelectedDetail(
   if (!response) {
     return undefined;
   }
-  // Older/local producers already fetched a full snapshot; keep its evidence together.
   if ("sessions" in response) {
     return response;
   }

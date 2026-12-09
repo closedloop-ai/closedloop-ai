@@ -4,13 +4,6 @@ import {
 } from "@closedloop-ai/design-system/components/ui/inline-edit-failure-behavior";
 import { describe, expect, it } from "vitest";
 
-/**
- * PRD-722: retaining a refused draft is an opt-in that must always come with
- * the host's message beside it. `string` cannot exclude a blank, so the guard
- * refuses one at runtime; the compatibility policy (no opt-in) needs no message
- * and must never throw.
- */
-
 const MESSAGE = "Sample save failure.";
 
 describe("assertInlineEditFailureBehavior", () => {

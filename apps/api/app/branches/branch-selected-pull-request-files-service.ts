@@ -27,7 +27,7 @@ import { getSelectedPullRequestFileContentEvidence } from "@repo/github/selected
 import { getSelectedPullRequestEvidence } from "@repo/github/selected-pull-request-evidence";
 import { runBranchViewRead } from "@/lib/github/github-branch-view-read-client";
 import { finalizeCloudBranchProductResponse } from "./branch-product-response-eligibility";
-import { branchHasCloudEligibility } from "./cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "./branch-stored-gate-sql";
 import { selectedPullRequestEvidenceAcquisitionBudget } from "./selected-pull-request-evidence-acquisition-budget";
 import { selectedPullRequestRepositoryFullName } from "./selected-pull-request-repository-identity";
 
@@ -75,7 +75,6 @@ type SelectedPullRequestApplicationContext = {
   repo: string;
 };
 
-/** Thin Branch application reads over the landed selected-PR provider contract. */
 export const branchSelectedPullRequestFilesService = {
   getFiles: async (
     organizationId: string,
@@ -348,7 +347,6 @@ type CapturedBranchViewRead<T> =
   | { ok: true; value: T }
   | { ok: false; error: unknown };
 
-/** Keep unexpected application failures outside the access-denial taxonomy. */
 async function captureBranchViewRead<T>(
   read: () => Promise<T>
 ): Promise<CapturedBranchViewRead<T>> {

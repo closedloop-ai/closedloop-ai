@@ -1,12 +1,3 @@
-/**
- * ISS-5112 — the preload bridge is the one seam between the renderer's pick and
- * the main process that validates it, and it is a bare pass-through with no
- * logic of its own. That is exactly why it needs a test: every OTHER stage of
- * the provider hint is asserted (the click site, the IPC parse, the URL
- * builder), so deleting the argument HERE is invisible to all of them while
- * every desktop sign-in silently loses the provider the user picked.
- */
-
 import assert from "node:assert/strict";
 import {
   DesktopSignInFraming,
@@ -20,8 +11,6 @@ const BEGIN_SIGN_IN_CHANNEL = "desktop:begin-desktop-sign-in";
 
 type Listener = (...args: never[]) => void;
 
-// Same shape as the other preload-bridge stubs in this directory: the event
-// members are part of what `createDesktopApi` accepts, not optional extras.
 function createIpcStub() {
   const calls: { channel: string; args: unknown[] }[] = [];
   return {
@@ -53,9 +42,6 @@ test("beginDesktopSignIn forwards the picked provider over IPC", async () => {
   ]);
 });
 
-// ISS-5954 M2/M5 — the email pick is an explicit wire value now, not the
-// absent hint (absent means GitHub on the web side), and the typed address
-// rides along for the prefill.
 test("beginDesktopSignIn forwards the email method and hint over IPC", async () => {
   const { ipc, calls } = createIpcStub();
 
@@ -76,8 +62,6 @@ test("beginDesktopSignIn forwards the email method and hint over IPC", async () 
 });
 
 test("beginDesktopSignIn sends no provider when the caller names none", async () => {
-  // An older caller that names nothing lands here. `undefined` has to reach
-  // main as an absent hint rather than being substituted for something.
   const { ipc, calls } = createIpcStub();
 
   await createDesktopApi(ipc).beginDesktopSignIn();
@@ -87,8 +71,6 @@ test("beginDesktopSignIn sends no provider when the caller names none", async ()
   assert.deepEqual(call.args, [undefined, undefined, undefined, undefined]);
 });
 
-// ISS-11345 — the fourth argument is what holds a gated card's sign-in for the
-// account confirmation; dropped here, main adopts the browser's account unseen.
 test("beginDesktopSignIn forwards the sign-in options over IPC", async () => {
   const { ipc, calls } = createIpcStub();
 

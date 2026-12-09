@@ -2,10 +2,10 @@ import type {
   AgentSessionListItem,
   AgentSessionListResponse,
 } from "@repo/api/src/types/agent-session";
+import type { AgentSessionKeysetListPage } from "@repo/api/src/types/agent-session-list-contract";
 import { ReadSource } from "@repo/api/src/types/read-source";
 import { isRecord } from "@repo/lib/harness/type-guards";
 
-/** The stores represented by one Desktop Sessions list result. */
 export const DesktopSessionsListSource = {
   CachedCloud: "cached-cloud",
   Cloud: "cloud",
@@ -16,7 +16,6 @@ export const DesktopSessionsListSource = {
 export type DesktopSessionsListSource =
   (typeof DesktopSessionsListSource)[keyof typeof DesktopSessionsListSource];
 
-/** Whether the rows came from a read that just completed or retained evidence. */
 export const DesktopSessionsListFreshness = {
   Fresh: "fresh",
   Stale: "stale",
@@ -24,7 +23,6 @@ export const DesktopSessionsListFreshness = {
 export type DesktopSessionsListFreshness =
   (typeof DesktopSessionsListFreshness)[keyof typeof DesktopSessionsListFreshness];
 
-/** Whether a result establishes the whole population for its requested scope. */
 export const DesktopSessionsListCompleteness = {
   Complete: "complete",
   Partial: "partial",
@@ -32,7 +30,6 @@ export const DesktopSessionsListCompleteness = {
 export type DesktopSessionsListCompleteness =
   (typeof DesktopSessionsListCompleteness)[keyof typeof DesktopSessionsListCompleteness];
 
-/** Desktop-only provenance carried beside a list without widening the wire type. */
 export type DesktopSessionsListSourceState = {
   completeness: DesktopSessionsListCompleteness;
   freshness: DesktopSessionsListFreshness;
@@ -102,24 +99,22 @@ type DesktopSessionsListSourceStateMarker =
   (typeof DesktopSessionsListSourceStateMarker)[keyof typeof DesktopSessionsListSourceStateMarker];
 
 const sourceStateByResponse = new WeakMap<
-  AgentSessionListResponse,
+  AgentSessionListResponse | AgentSessionKeysetListPage,
   DesktopSessionsListSourceState
 >();
 
-/** A producer returned rows that cannot be reconciled without lying. */
 export class DesktopSessionsStableIdentityError extends Error {}
 
-/** A safely renderable page plus any quarantined-row finding. */
+type DesktopSessionsIdentityRow = Pick<
+  AgentSessionListItem,
+  "computeTarget" | "externalSessionId"
+>;
+
 export type DesktopSessionsListValidation = {
   issue: DesktopSessionsStableIdentityError | undefined;
   response: AgentSessionListResponse;
 };
 
-/**
- * Validates trimmed tuple identity and rejects ambiguity inside one producer.
- * Repeating an external id across compute targets is valid; repeating the full
- * tuple is not safe to cache, reconcile, or route.
- */
 export function validateDesktopSessionsList(
   response: AgentSessionListResponse
 ): AgentSessionListResponse {
@@ -130,19 +125,26 @@ export function validateDesktopSessionsList(
   return response;
 }
 
-/**
- * Removes blank and ambiguous tuple identities while retaining valid siblings.
- * All rows in a duplicate tuple are quarantined because neither is safe to
- * cache or route. The caller reports the returned issue at its monitored
- * boundary and rejects a non-empty page only when no safe row remains.
- */
 export function quarantineInvalidDesktopSessionsRows(
   response: AgentSessionListResponse
 ): DesktopSessionsListValidation {
+  const { issue, items } = quarantineInvalidDesktopSessionsItems(
+    response.items
+  );
+  return issue
+    ? { issue, response: { ...response, items } }
+    : { issue: undefined, response };
+}
+
+export function quarantineInvalidDesktopSessionsItems<
+  Item extends DesktopSessionsIdentityRow,
+>(
+  items: readonly Item[]
+): { issue: DesktopSessionsStableIdentityError | undefined; items: Item[] } {
   const invalidIndexes = new Set<number>();
   const indexesByIdentity = new Map<string, number[]>();
 
-  for (const [index, item] of response.items.entries()) {
+  for (const [index, item] of items.entries()) {
     try {
       const key = reconciliationIdentity(item);
       const indexes = indexesByIdentity.get(key);
@@ -168,27 +170,37 @@ export function quarantineInvalidDesktopSessionsRows(
   }
 
   if (invalidIndexes.size === 0) {
-    return { issue: undefined, response };
+    return { issue: undefined, items: [...items] };
   }
 
   return {
     issue: new DesktopSessionsStableIdentityError(
       `Sessions source returned ${invalidIndexes.size} row(s) without a unique stable identity.`
     ),
-    response: {
-      ...response,
-      items: response.items.filter(
-        (_item, index) => !invalidIndexes.has(index)
-      ),
-    },
+    items: items.filter((_item, index) => !invalidIndexes.has(index)),
   };
 }
 
-/** Records renderer-only provenance so React Query structural sharing retains it. */
-export function markDesktopSessionsListSourceState(
-  response: AgentSessionListResponse,
-  state: DesktopSessionsListSourceState
-): AgentSessionListResponse {
+export function acceptDesktopSessionsItems<
+  Item extends DesktopSessionsIdentityRow,
+>(
+  items: readonly Item[],
+  reportFailure: ((error: Error) => void) | undefined
+): { issue: DesktopSessionsStableIdentityError | undefined; items: Item[] } {
+  const validation = quarantineInvalidDesktopSessionsItems(items);
+  if (!validation.issue) {
+    return validation;
+  }
+  if (items.length > 0 && validation.items.length === 0) {
+    throw validation.issue;
+  }
+  reportFailure?.(validation.issue);
+  return validation;
+}
+
+export function markDesktopSessionsListSourceState<
+  Response extends AgentSessionListResponse | AgentSessionKeysetListPage,
+>(response: Response, state: DesktopSessionsListSourceState): Response {
   sourceStateByResponse.set(response, state);
   Reflect.defineProperty(response, DESKTOP_SESSIONS_SOURCE_STATE_PROPERTY, {
     configurable: true,
@@ -198,12 +210,8 @@ export function markDesktopSessionsListSourceState(
   return response;
 }
 
-/**
- * Reads Desktop provenance, conservatively deriving older responses from their
- * existing `readSource` discriminator when no renderer metadata is available.
- */
 export function getDesktopSessionsListSourceState(
-  response: AgentSessionListResponse | undefined
+  response: AgentSessionListResponse | AgentSessionKeysetListPage | undefined
 ): DesktopSessionsListSourceState | undefined {
   if (!response) {
     return undefined;
@@ -218,16 +226,16 @@ export function getDesktopSessionsListSourceState(
   if (durableState) {
     return durableState;
   }
-  if (response.readSource === ReadSource.Cloud) {
+  const readSource = "readSource" in response ? response.readSource : undefined;
+  if (readSource === ReadSource.Cloud) {
     return CLOUD_FRESH_SESSIONS_SOURCE_STATE;
   }
-  if (response.readSource === ReadSource.Local) {
+  if (readSource === ReadSource.Local) {
     return LOCAL_FALLBACK_SESSIONS_SOURCE_STATE;
   }
   return UNKNOWN_SESSIONS_SOURCE_STATE;
 }
 
-/** Builds a partial local result while retaining every operand the row supplies. */
 export function toDesktopLocalFallbackList(
   response: AgentSessionListResponse
 ): AgentSessionListResponse {
@@ -245,7 +253,6 @@ export function toDesktopLocalFallbackList(
   );
 }
 
-/** Builds a stale partial result from the last fully valid cloud response. */
 export function toDesktopCachedCloudFallbackList(
   response: AgentSessionListResponse
 ): AgentSessionListResponse {
@@ -263,10 +270,6 @@ export function toDesktopCachedCloudFallbackList(
   );
 }
 
-/**
- * Reconciles fresh local evidence into a cached cloud page. Cloud order remains
- * stable, the fresher row replaces overlaps, and local-only rows fill free page slots.
- */
 export function reconcileDesktopSessionsFallback({
   cachedCloud,
   limit,
@@ -280,10 +283,15 @@ export function reconcileDesktopSessionsFallback({
   validateDesktopSessionsList(local);
   const cachedByIdentity = indexByReconciliationIdentity(cachedCloud.items);
   const localByIdentity = indexByReconciliationIdentity(local.items);
+  const localIdentityByCopyKey = indexLocalIdentityByCopyKey(local.items);
   const reconciled: AgentSessionListItem[] = [];
 
   for (const cloudItem of cachedCloud.items) {
-    const key = reconciliationIdentity(cloudItem);
+    const key = matchingLocalIdentity(
+      cloudItem,
+      localByIdentity,
+      localIdentityByCopyKey
+    );
     const localItem = localByIdentity.get(key);
     reconciled.push(selectFresherRow(cloudItem, localItem));
     localByIdentity.delete(key);
@@ -334,7 +342,7 @@ function indexByReconciliationIdentity(
   return indexed;
 }
 
-function reconciliationIdentity(item: AgentSessionListItem): string {
+function reconciliationIdentity(item: DesktopSessionsIdentityRow): string {
   return JSON.stringify([
     stableComputeTargetId(item),
     stableExternalSessionId(item),
@@ -355,7 +363,7 @@ function selectFresherRow(
   return localUpdatedAt > cloudUpdatedAt ? localItem : cloudItem;
 }
 
-function stableExternalSessionId(item: AgentSessionListItem): string {
+function stableExternalSessionId(item: DesktopSessionsIdentityRow): string {
   const candidate: unknown = item.externalSessionId;
   if (typeof candidate !== "string" || candidate.trim().length === 0) {
     throw new DesktopSessionsStableIdentityError(
@@ -365,7 +373,7 @@ function stableExternalSessionId(item: AgentSessionListItem): string {
   return candidate.trim();
 }
 
-function stableComputeTargetId(item: AgentSessionListItem): string {
+function stableComputeTargetId(item: DesktopSessionsIdentityRow): string {
   const computeTarget: unknown = item.computeTarget;
   if (!isRecord(computeTarget)) {
     throw new DesktopSessionsStableIdentityError(
@@ -424,4 +432,42 @@ function sourceStateFromMarker(
     return MIXED_SESSIONS_SOURCE_STATE;
   }
   return undefined;
+}
+
+function matchingLocalIdentity(
+  cloudItem: AgentSessionListItem,
+  localByIdentity: ReadonlyMap<string, AgentSessionListItem>,
+  localIdentityByCopyKey: ReadonlyMap<string, string>
+): string {
+  const key = reconciliationIdentity(cloudItem);
+  if (localByIdentity.has(key)) {
+    return key;
+  }
+  const copyKey = sessionCopyKey(cloudItem);
+  const localKey =
+    copyKey === null ? undefined : localIdentityByCopyKey.get(copyKey);
+  return localKey !== undefined && localByIdentity.has(localKey)
+    ? localKey
+    : key;
+}
+
+function indexLocalIdentityByCopyKey(
+  items: readonly AgentSessionListItem[]
+): Map<string, string> {
+  const indexed = new Map<string, string>();
+  for (const item of items) {
+    const copyKey = sessionCopyKey(item);
+    if (copyKey !== null && !indexed.has(copyKey)) {
+      indexed.set(copyKey, reconciliationIdentity(item));
+    }
+  }
+  return indexed;
+}
+
+function sessionCopyKey(item: AgentSessionListItem): string | null {
+  const ownerId = item.createdBy?.id;
+  if (!(ownerId && item.harness)) {
+    return null;
+  }
+  return JSON.stringify([ownerId, item.harness, stableExternalSessionId(item)]);
 }

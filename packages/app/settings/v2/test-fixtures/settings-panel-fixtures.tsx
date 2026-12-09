@@ -11,10 +11,6 @@ import {
   type SettingsPanelDescriptor,
 } from "../lib/settings-panel-registry";
 
-/**
- * A panel authored exactly as a panel package (ISS-8363..8369) would author it:
- * one `defineSettingsPanel` call, no shared file touched.
- */
 export function fixturePanel(
   id: SettingsPanelId,
   overrides: Partial<Omit<SettingsPanelDescriptor, "id">> = {}

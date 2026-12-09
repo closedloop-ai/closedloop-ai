@@ -8,10 +8,6 @@ import {
   resolveDeletionRequestStatus,
 } from "../deletion-request-tracker";
 
-/**
- * ISS-12538. Every string here is a test fixture, not product copy: the
- * tracker takes all its text from the host.
- */
 const COPY: DeletionRequestTrackerCopy = {
   pendingLabel: "fixture-pending",
   completedLabel: "fixture-completed",
@@ -131,12 +127,9 @@ describe("DeletionRequestTracker (ISS-12538)", () => {
       />
     );
 
-    // The same live region, still mounted, so the change is announced.
     const regions = screen.getAllByRole("status");
     expect(regions).toHaveLength(1);
     expect(regions[0]).toBe(region);
-    // Its content, which is what a screen reader reads, carries the label
-    // and the reason; the retry control is outside it.
     expect(region).toHaveTextContent("fixture-failed");
     expect(region).toHaveTextContent("fixture-reason");
     expect(region).not.toContainElement(
@@ -147,8 +140,6 @@ describe("DeletionRequestTracker (ISS-12538)", () => {
   });
 
   describe("completed is shown only on a verified backend signal (AC-003)", () => {
-    // A payload that crossed an untyped boundary: it claims completion but
-    // carries no verification.
     const unverified = [
       {
         status: DELETION_REQUEST_STATUS.COMPLETED,

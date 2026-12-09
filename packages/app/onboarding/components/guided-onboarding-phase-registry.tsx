@@ -43,28 +43,10 @@ import {
   selectWelcomeStepProps,
 } from "./guided-onboarding-welcome-step";
 
-/**
- * One phase's whole contribution to the wizard, reduced to the only thing the
- * shell needs from it. The component and its selector are erased behind
- * `render` so the registry can be a homogeneous `Record<WizardPhase, _>` while
- * each phase keeps its own props type — {@link definePhase} still typechecks the
- * pairing, because a selector's return type must BE that component's props.
- */
 export type GuidedOnboardingPhaseEntry = {
   render: (source: GuidedOnboardingPhaseSource) => ReactElement;
 };
 
-/**
- * The wizard's extension interface: every phase-to-component pairing, stated
- * once. Adding a phase is a component file, a selector beside it, and one line
- * here — the shell is not edited (ISS-8345).
- *
- * Exhaustive over {@link WizardPhase} by construction, so a phase added to the
- * wizard fails `tsc` here rather than falling through to a plausible screen. A
- * phase the modal has already exited on does not belong in it: it belongs in
- * `WIZARD_RENDERS_PHASE` as `false`, which is what keeps this record and that
- * one from disagreeing.
- */
 export const GUIDED_ONBOARDING_PHASES = {
   [OnboardingPhase.Welcome]: definePhase(
     GuidedOnboardingWelcomeStep,

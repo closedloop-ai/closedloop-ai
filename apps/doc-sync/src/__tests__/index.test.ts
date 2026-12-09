@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   createProbePool: vi.fn(),
   runMigrationsOrExit: vi.fn(),
   pgDocumentStorage: vi.fn(),
+  pgRevocationLog: vi.fn(),
+  loadRevocationsOrExit: vi.fn(),
   createDocSyncServer: vi.fn(),
   info: vi.fn(),
   error: vi.fn(),
@@ -28,15 +30,21 @@ vi.mock("../storage/migrate", () => ({
 vi.mock("../storage/document-storage", () => ({
   pgDocumentStorage: mocks.pgDocumentStorage,
 }));
+vi.mock("../storage/revocation-log", () => ({
+  pgRevocationLog: mocks.pgRevocationLog,
+  loadRevocationsOrExit: mocks.loadRevocationsOrExit,
+}));
 vi.mock("../server", () => ({
   HTTP_SERVER_ERROR_EVENT: "doc_sync.http_server_error",
   createDocSyncServer: mocks.createDocSyncServer,
 }));
 
-const ENV = { port: 3050 };
+const ENV = { port: 3050, spike: { arm: "off" } };
 const POOL = { kind: "pool" };
 const PROBE_POOL = { kind: "probe-pool" };
 const STORAGE = { kind: "storage" };
+const REVOCATION_LOG = { kind: "revocation-log" };
+const BOOT_REVOCATIONS = [{ target: { userId: "user-a" }, at: 1000 }];
 
 type Handler = (...args: unknown[]) => void;
 
@@ -58,6 +66,8 @@ beforeEach(() => {
   mocks.createPool.mockReturnValue(POOL);
   mocks.createProbePool.mockReturnValue(PROBE_POOL);
   mocks.pgDocumentStorage.mockReturnValue(STORAGE);
+  mocks.pgRevocationLog.mockReturnValue(REVOCATION_LOG);
+  mocks.loadRevocationsOrExit.mockResolvedValue(BOOT_REVOCATIONS);
 });
 
 afterEach(() => {
@@ -67,7 +77,6 @@ afterEach(() => {
   }
 });
 
-/** A server double whose `listen` settles as `listen` says. */
 function serverDouble(listen: () => Promise<void> = () => Promise.resolve()) {
   const httpHandlers = new Map<string, Handler>();
   let finishShutdown: () => void = () => undefined;
@@ -115,12 +124,43 @@ describe("doc-sync entrypoint", () => {
 
     expect(mocks.createPool).toHaveBeenCalledWith({ db: 1 });
     expect(mocks.runMigrationsOrExit).toHaveBeenCalledWith(POOL, "/migrations");
+    expect(mocks.loadRevocationsOrExit).not.toHaveBeenCalled();
     expect(mocks.createProbePool).not.toHaveBeenCalled();
     expect(mocks.createDocSyncServer).not.toHaveBeenCalled();
     expect(signalHandlers.size).toBe(0);
   });
 
-  it("listens on pg storage, pinging through its own probe pool, once migrated, and SIGTERM and SIGINT exit 0 after shutdown", async () => {
+  it("starts no server when the revocation log does not load", async () => {
+    mocks.loadDocSyncEnvOrExit.mockResolvedValue({ ...ENV, pg: { db: 1 } });
+    mocks.runMigrationsOrExit.mockResolvedValue(true);
+    mocks.loadRevocationsOrExit.mockResolvedValue(undefined);
+
+    await boot();
+
+    expect(mocks.pgRevocationLog).toHaveBeenCalledWith(POOL);
+    expect(mocks.loadRevocationsOrExit).toHaveBeenCalledWith(REVOCATION_LOG);
+    expect(mocks.createProbePool).not.toHaveBeenCalled();
+    expect(mocks.createDocSyncServer).not.toHaveBeenCalled();
+    expect(signalHandlers.size).toBe(0);
+  });
+
+  it("boots on an empty revocation log", async () => {
+    const env = { ...ENV, pg: { db: 1 } };
+    mocks.loadDocSyncEnvOrExit.mockResolvedValue(env);
+    mocks.runMigrationsOrExit.mockResolvedValue(true);
+    mocks.loadRevocationsOrExit.mockResolvedValue([]);
+    const { server } = serverDouble();
+
+    await boot();
+
+    expect(mocks.createDocSyncServer).toHaveBeenCalledWith(env, STORAGE, {
+      bootRevocations: [],
+      revocationLog: REVOCATION_LOG,
+    });
+    expect(server.listen).toHaveBeenCalledTimes(1);
+  });
+
+  it("listens on pg storage, pinging through its own probe pool, once migrated and the revocation log is read, and SIGTERM and SIGINT exit 0 after shutdown", async () => {
     const env = { ...ENV, pg: { db: 1 } };
     mocks.loadDocSyncEnvOrExit.mockResolvedValue(env);
     mocks.runMigrationsOrExit.mockResolvedValue(true);
@@ -130,7 +170,14 @@ describe("doc-sync entrypoint", () => {
 
     expect(mocks.createProbePool).toHaveBeenCalledWith(env.pg);
     expect(mocks.pgDocumentStorage).toHaveBeenCalledWith(POOL, PROBE_POOL);
-    expect(mocks.createDocSyncServer).toHaveBeenCalledWith(env, STORAGE);
+    expect(mocks.loadRevocationsOrExit).toHaveBeenCalledWith(REVOCATION_LOG);
+    expect(mocks.runMigrationsOrExit.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.loadRevocationsOrExit.mock.invocationCallOrder[0] ?? 0
+    );
+    expect(mocks.createDocSyncServer).toHaveBeenCalledWith(env, STORAGE, {
+      bootRevocations: BOOT_REVOCATIONS,
+      revocationLog: REVOCATION_LOG,
+    });
     expect(server.listen).toHaveBeenCalledTimes(1);
     await vi.waitFor(() =>
       expect(mocks.info).toHaveBeenCalledWith("Doc sync service listening", {
@@ -212,5 +259,43 @@ describe("doc-sync entrypoint", () => {
       "Doc sync service listening",
       expect.anything()
     );
+  });
+
+  it("claims an owner slot only once the server listens, when the spike builds slots", async () => {
+    const slots = { kind: "owner-slots" };
+    const ownerSlotsFor = vi.fn(() => slots);
+    const claimOwnerSlot = vi.fn();
+    vi.doMock("../spike/owner-routing", () => ({
+      ownerSlotsFor,
+      claimOwnerSlot,
+    }));
+    const env = { ...ENV, pg: { db: 1 } };
+    mocks.loadDocSyncEnvOrExit.mockResolvedValue(env);
+    mocks.runMigrationsOrExit.mockResolvedValue(true);
+    let listening: () => void = () => undefined;
+    serverDouble(
+      () =>
+        new Promise<void>((resolve) => {
+          listening = resolve;
+        })
+    );
+
+    try {
+      await boot();
+
+      expect(ownerSlotsFor).toHaveBeenCalledWith(env.spike, POOL, env.port);
+      expect(mocks.createDocSyncServer).toHaveBeenCalledWith(env, STORAGE, {
+        bootRevocations: BOOT_REVOCATIONS,
+        revocationLog: REVOCATION_LOG,
+        ownerSlots: slots,
+      });
+      expect(claimOwnerSlot).not.toHaveBeenCalled();
+
+      listening();
+      await vi.waitFor(() => expect(claimOwnerSlot).toHaveBeenCalledTimes(1));
+      expect(claimOwnerSlot).toHaveBeenCalledWith(slots);
+    } finally {
+      vi.doUnmock("../spike/owner-routing");
+    }
   });
 });

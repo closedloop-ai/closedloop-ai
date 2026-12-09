@@ -2,11 +2,6 @@ import { CustomFieldValueRejection } from "@repo/lib/custom-fields/custom-field-
 import { describe, expect, it } from "vitest";
 import { customFieldValueRejectionMessage } from "../value-rejection-message";
 
-/**
- * ISS-9590. The strings are written out rather than imported from the constants
- * the map reads: a fixture built from those constants agrees with a reworded or
- * deleted one, which is exactly the drift this map exists to stop.
- */
 describe("customFieldValueRejectionMessage", () => {
   it("refuses a number and a date in the words each editor already shipped", () => {
     expect(

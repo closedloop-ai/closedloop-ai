@@ -10,13 +10,6 @@ import { describeCause } from "./describe-cause";
 
 export type NodeBindings = HttpBindings;
 
-/**
- * Hono's `getPath` for a service: the request-target exactly as sent, up to
- * the first `?`, with no decoding or normalization, so `..` segments,
- * percent-encoding and absolute-form targets match no route instead of being
- * normalized into one. Without a Node binding (an in-process `app.request()`),
- * the URL's pathname.
- */
 export function rawRequestPath(
   request: Request,
   options?: { env?: NodeBindings }
@@ -29,14 +22,6 @@ export function rawRequestPath(
   return query === -1 ? target : target.slice(0, query);
 }
 
-/**
- * Serves `app` on an existing `node:http` server. The global `Request` and
- * `Response` are left alone (Hocuspocus builds its own), a request with no
- * Host header is read as `hostname`, and the returned promise never rejects:
- * a fault is logged under `faultEvent` and answered 500 with an empty body. A
- * request Node could not turn into a `Request` (an invalid Host) answers an
- * empty 400, as `@hono/node-server` does by default.
- */
 export function createNodeRequestListener<E extends { Bindings: NodeBindings }>(
   app: Hono<E>,
   { faultEvent, hostname }: { faultEvent: string; hostname?: string }

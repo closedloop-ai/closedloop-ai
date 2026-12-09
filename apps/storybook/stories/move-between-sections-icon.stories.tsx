@@ -1,7 +1,6 @@
 import { MoveBetweenSectionsIcon } from "@repo/design-system/components/ui/move-between-sections-icon";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/** Opposing arrows used to move a row between grouped table sections. */
 const meta = {
   title: "Primitives v1.0/Data Display/Move Between Sections Icon",
   component: MoveBetweenSectionsIcon,

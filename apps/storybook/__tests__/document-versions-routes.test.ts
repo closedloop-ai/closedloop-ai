@@ -1,8 +1,3 @@
-/**
- * The Issue Detail and PRD Detail stories' `POST /documents/:id/versions`
- * fixtures echo a saved version back. No story saves without content, so each
- * route's body handling is driven here by calling its `respond` directly.
- */
 import type { DocumentDetail } from "@repo/api/src/types/document";
 import type {
   FixtureRequestContext,

@@ -1,8 +1,3 @@
-/**
- * ISS-8352: the onboarding GitHub connection derivation and the completion
- * signal it hands the ISS-8349 engine. Pure data — no React.
- */
-
 import type { GitHubIntegrationStatus } from "@repo/api/src/types/github";
 import {
   GitHubDataConnectionSource,
@@ -46,15 +41,11 @@ describe("parseAccountProvider", () => {
   });
 
   it("returns null for a provider this build does not know", () => {
-    // The version-skew case: a peer on a newer build names a provider that did
-    // not exist when this bundle shipped. It must not become a known one.
     expect(parseAccountProvider("gitlab")).toBeNull();
     expect(parseAccountProvider("GitHub")).toBeNull();
   });
 
   it("returns null for a prototype key rather than the prototype object", () => {
-    // A bare index into an object literal answers `__proto__` with
-    // `Object.prototype`, which is truthy and would escape a `?? null`.
     expect(parseAccountProvider("__proto__")).toBeNull();
     expect(parseAccountProvider("constructor")).toBeNull();
     expect(parseAccountProvider("toString")).toBeNull();
@@ -173,9 +164,6 @@ describe("deriveOnboardingGitHubConnection", () => {
   });
 
   it("treats a GitHub sign-in as satisfying the step while the status is unread", () => {
-    // The acceptance criterion: a GitHub-auth user must never be shown a
-    // Connect prompt they have already satisfied, including in the window
-    // before the integration status resolves.
     expect(
       deriveOnboardingGitHubConnection({
         accountProvider: "github",
@@ -189,8 +177,6 @@ describe("deriveOnboardingGitHubConnection", () => {
   });
 
   it("lets a measured disconnection outrank the GitHub sign-in inference", () => {
-    // A revoked grant is evidence; the provider is only an inference. Reporting
-    // connected here would hide a repair the user actually needs.
     expect(
       deriveOnboardingGitHubConnection({
         accountProvider: "github",
@@ -224,8 +210,6 @@ describe("deriveOnboardingGitHubConnection", () => {
   });
 
   it("stays unknown while the session is still settling", () => {
-    // An unsettled session means any status in hand predates the account we are
-    // about to have, so neither branch may be claimed.
     expect(
       deriveOnboardingGitHubConnection({
         accountProvider: "google",
@@ -237,9 +221,6 @@ describe("deriveOnboardingGitHubConnection", () => {
   });
 
   it("stays unknown while settling even when the provider reads github", () => {
-    // Mid handoff the provider string still names the account being left
-    // behind, so it may not stand in for the gate the way a settled UNKNOWN
-    // lets it (whitlockk, ISS-8352 review).
     expect(
       deriveOnboardingGitHubConnection({
         accountProvider: "github",
@@ -262,10 +243,6 @@ describe("deriveOnboardingGitHubConnection", () => {
   });
 
   it("keeps a GitHub sign-in connected under a legacy-only payload", () => {
-    // `connected` predates the data-connection predicate and reports only the
-    // org's App installation, so its `false` cannot contradict the sign-in. A
-    // version-skewed client must not re-prompt a GitHub-auth user (davetho,
-    // ISS-8352 review).
     expect(
       deriveOnboardingGitHubConnection({
         accountProvider: "github",
@@ -289,8 +266,6 @@ describe("deriveOnboardingGitHubConnection", () => {
   });
 
   it("still prompts a non-GitHub sign-in under a legacy-only payload", () => {
-    // The legacy `false` is a real absence of any connection for a user whose
-    // sign-in carries no grant of its own.
     expect(
       deriveOnboardingGitHubConnection({
         accountProvider: "google",
@@ -317,8 +292,6 @@ describe("deriveOnboardingGitHubConnection", () => {
   });
 
   it("still prompts a signed-out visitor under a legacy-only payload", () => {
-    // There is no sign-in to trust yet, so a stale provider string may not
-    // stand in for one.
     expect(
       deriveOnboardingGitHubConnection({
         accountProvider: "github",
@@ -377,8 +350,6 @@ describe("resolveOnboardingGitHubContext", () => {
   });
 
   it("folds an unknown connection to INCOMPLETE, never complete", () => {
-    // The acceptance criterion for old and unknown payloads. `githubConnected`
-    // false is what keeps the completion card counting the step as outstanding.
     expect(
       resolveOnboardingGitHubContext({
         accountProvider: "gitlab",
@@ -415,7 +386,6 @@ describe("resolveOnboardingGitHubContext", () => {
   });
 });
 
-/** A status carrying a live user OAuth grant, the modern payload shape. */
 function grantConnectedStatus(): GitHubIntegrationStatus {
   return {
     connected: false,
@@ -427,7 +397,6 @@ function grantConnectedStatus(): GitHubIntegrationStatus {
   };
 }
 
-/** A status whose user grant was revoked — the repair case. */
 function revokedStatus(): GitHubIntegrationStatus {
   return {
     connected: false,

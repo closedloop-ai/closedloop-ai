@@ -29,8 +29,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   return telemetryModuleMock();
 });
 
-// Branch-total vs per-session LOC persistence lives here (split out of
-// persist-session-children.test.ts to keep that file under the size ceiling).
 describe("agentSessionsService branch/LOC persistence", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -105,8 +103,6 @@ describe("agentSessionsService branch/LOC persistence", () => {
       }
     );
 
-    // Branch LOC lands in its own columns, never colliding with the gitDiffStats
-    // scalars (which stay null here because the payload carried no git stats).
     expect(sessionUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({
@@ -164,14 +160,9 @@ describe("agentSessionsService branch/LOC persistence", () => {
         sessionCount: 1,
         sessions: [
           buildSyncedSession({
-            // Transcript-derived per-session scalars — the truer own-diff signal.
             linesAdded: 5,
             linesRemoved: 1,
             filesChanged: 2,
-            // A whole-branch/PR fallback total shared across every authoring
-            // session on the branch. It must NOT win over the transcript scalars
-            // (FEA-3922), and gh's spurious files_changed=0 must NOT surface
-            // (FEA-3923).
             gitDiffStats: {
               linesAdded: 900,
               linesRemoved: 400,
@@ -185,8 +176,6 @@ describe("agentSessionsService branch/LOC persistence", () => {
 
     const createData = sessionUpsert.mock.calls[0]?.[0].create;
     const updateData = sessionUpsert.mock.calls[0]?.[0].update;
-    // Both branches persist the transcript values, not the branch-total git LOC,
-    // and clear loc_source (the columns are transcript-derived, never git-tagged).
     for (const data of [createData, updateData]) {
       expect(data).toMatchObject({
         linesAdded: 5,

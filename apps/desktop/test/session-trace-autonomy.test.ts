@@ -6,19 +6,6 @@ import {
   traceTokenEvent,
 } from "./session-trace-test-utils.js";
 
-// FEA-3781: the desktop half of the autonomy fix. `buildSessionTraceSyncFields`
-// is the only production caller of the deriver, and it is where the defect
-// actually lived: it built ONE combined activity stream that still contained the
-// human's own prompts, so a trailing prompt became the session's last activity
-// and every agent-working span collapsed. The deriver could not tell "the agent
-// worked last" from "the human spoke last" because the desktop never told it.
-//
-// These tests pin the SPLIT at this boundary — that human prompts reach
-// `promptTimestamps` and only agent rows plus token events reach the agent
-// stream — by asserting the score the deriver returns for shapes that can only
-// come out right if the split is right. A fixture that fed the deriver a
-// combined stream would be testing an input production never produces.
-
 const promptRow = (createdAt: string) => ({
   eventType: "UserMessage",
   toolName: null,
@@ -33,7 +20,6 @@ const agentRow = (createdAt: string) => ({
   label: "opus",
 });
 
-/** The hook-captured twin of a human prompt (FEA-3671). */
 const hookPromptRow = (createdAt: string) => ({
   eventType: "UserPromptSubmit",
   toolName: null,
@@ -42,10 +28,6 @@ const hookPromptRow = (createdAt: string) => ({
 });
 
 test("human prompts are excluded from the agent activity stream", () => {
-  // Prompt, 5 min of agent work, prompt again. If prompts leaked into the agent
-  // stream the trailing prompt would be the last "agent" activity and the score
-  // would collapse; with the streams split it is a clean 50/50 split of 5 min
-  // worked against 5 min attended.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
@@ -71,11 +53,6 @@ test("human prompts are excluded from the agent activity stream", () => {
 });
 
 test("FEA-3671: a UserPromptSubmit hook twin is not counted as agent work", () => {
-  // buildTraceTimelineRows deliberately carries the hook event BESIDE the
-  // transcript UserMessage. Both describe the same human turn, so sending the
-  // twin down the agent stream made the trailing prompt look like agent work —
-  // this exact 50/50 session scored 100. With a transcript present, UserMessage
-  // is the authoritative prompt and the twin belongs to neither stream.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
@@ -103,17 +80,11 @@ test("FEA-3671: a UserPromptSubmit hook twin is not counted as agent work", () =
 });
 
 test("FEA-3671: a hook-only session (no transcript) is scored, not left Unknown", () => {
-  // A transcript-less live session has no UserMessage rows at all — only the
-  // UserPromptSubmit hook events. Keying prompts strictly on UserMessage left
-  // these with zero prompts, so they scored Unknown forever. The transcript-less
-  // regime falls back to the broad user/prompt event-name match, exactly as the
-  // human-turn rollup does.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
       updatedAt: "2026-06-07T12:10:00.000Z",
       endedAt: "2026-06-07T12:10:00.000Z",
-      // No `messages` key → no parsed transcript.
       metadata: {},
       timelineRows: [
         hookPromptRow("2026-06-07T12:00:00.000Z"),
@@ -129,8 +100,6 @@ test("FEA-3671: a hook-only session (no transcript) is scored, not left Unknown"
 });
 
 test("token events count as agent activity", () => {
-  // A session whose only agent evidence is token usage must still score: token
-  // events are part of the agent stream, not a separate concern.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
@@ -154,8 +123,6 @@ test("token events count as agent activity", () => {
 });
 
 test("a session ending on a human turn is scored, not blanked", () => {
-  // The originally-reported defect: real interaction, blank score. The desktop
-  // used to hand the deriver a stream whose last entry was this trailing prompt.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
@@ -230,13 +197,6 @@ test("an sdk-launched entrypoint is treated as headless and scores fully agentic
 });
 
 test("FEA-3594: /exit row excluded from promptTimestamps — does not inflate steeringEpisodes", () => {
-  // A session with one real kickoff prompt, two agent responses, then an /exit
-  // command. buildTraceTimelineRows labels the exit row "/exit" (matching
-  // slashCommands), so buildSessionAutonomyInput's isSessionTerminatingLabel
-  // guard fires and excludes it from promptTimestamps.
-  //
-  // Without the fix /exit would be a second prompt → steeringEpisodes=1.
-  // With the fix the session has only the kickoff prompt → steeringEpisodes=0.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-07-18T19:09:00.000Z",
@@ -261,9 +221,6 @@ test("FEA-3594: /exit row excluded from promptTimestamps — does not inflate st
           { name: "/exit", timestamp: "2026-07-20T15:05:00.000Z" },
         ],
       },
-      // Rows as buildTraceTimelineRows would produce them: the second human
-      // message receives label "/exit" because its timestamp matches a
-      // terminating slashCommands entry.
       timelineRows: [
         {
           eventType: "UserMessage",
@@ -301,11 +258,6 @@ test("FEA-3594: /exit row excluded from promptTimestamps — does not inflate st
 });
 
 test("FEA-3781: bypassPermissions alone no longer asserts a session is autonomous", () => {
-  // Identical input to the case above minus the sdk entrypoint. Interactive
-  // operators routinely run with permissions skipped, so `permissionMode` on its
-  // own must not override the measurement — it used to short-circuit this to
-  // 100/0. `isHeadlessSession` itself is unchanged and still consults it for the
-  // human-turn classification; only autonomy stops trusting it.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",

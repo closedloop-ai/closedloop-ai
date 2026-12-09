@@ -1,32 +1,3 @@
-/**
- * @file sentinel-human-turn-rollup.test.ts
- * @description FEA-3595 — the `<<autonomous-loop-dynamic>>` sentinel exclusion,
- * proven through the PERSISTED consumer path rather than at the parser boundary.
- *
- * The parser-level cases live in
- * `packages/lib/harness/claude/parse-claude-sentinel.test.ts`. Those assert
- * `NormalizedSession.messages` only — they cannot prove that the exclusion
- * actually reaches `session_analytics`, which is the row every "human vs agent"
- * metric reads and the row the bug was reported against (a wg-review worker
- * stored with `is_human = 1`). This test runs the real transcript through
- * `parseClaudeTranscript` → `importSession` → the analytics rollup and asserts
- * the stored `human_turns` / `is_human`.
- *
- * The rollup derives human turns transcript-first (FEA-2641), so a sentinel
- * firing the parser failed to exclude would surface here as `human_turns >= 1`.
- * Against the pre-FEA-3595 parser these assertions fail: the resolved sentinel
- * text was counted as a genuine human turn.
- *
- * ISS-8659 changed WHICH field that derivation reads first — the parser's own
- * `$.userMessages` scalar, with the `role:"human"` count over `$.messages` kept
- * as the fallback for blobs predating it. The sentinel exclusion suppresses
- * both (no count, no message), so this suite proves the same thing through
- * either arm; `transcriptHumanTurnsSql` is where the precedence lives.
- *
- * Runs against an ephemeral on-disk SQLite store created by the production
- * migration runner (via openTestDb). Run: `node --import tsx --test <file>`.
- */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -38,11 +9,6 @@ import { openTestDb } from "./agent-db-test-utils.js";
 
 const SESSION_ID = "fea-3595-sentinel-rollup";
 
-/**
- * A scripted wg-review-shaped session: no typed human prompt anywhere. Two
- * `/loop` sentinel wake-ups are scheduled and both fire, each resolving to
- * different text than the recorded `<<autonomous-loop-dynamic>>` prompt.
- */
 function sentinelTranscriptLines(sessionId: string): string[] {
   return [
     JSON.stringify({
@@ -119,7 +85,6 @@ test("FEA-3595: a fully scripted sentinel session persists human_turns=0 and is_
     );
     assert.ok(session, "transcript must parse");
 
-    // Parser boundary: both sentinel firings excluded from human messages.
     assert.equal(
       session.userMessages,
       0,
@@ -152,8 +117,6 @@ test("FEA-3595: a fully scripted sentinel session persists human_turns=0 and is_
 });
 
 test("FEA-3595: a real typed prompt in the same session still persists as a human turn", async () => {
-  // Guards the inverse: the exclusion must be scoped to the sentinel firings,
-  // not a blanket suppression that would under-count real human sessions.
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea3595-sentinel-mixed-"));
   const db = await openTestDb(dir);
   const sessionId = `${SESSION_ID}-mixed`;

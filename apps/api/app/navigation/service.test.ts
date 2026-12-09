@@ -30,10 +30,6 @@ function input(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * The status of every requested destination, so a case asserts the whole set in
- * its own body rather than hiding an `expect` in a helper.
- */
 function statuses(
   model: Awaited<ReturnType<typeof buildNavigationViewModel>>
 ): (NavigationDestinationStatus | undefined)[] {
@@ -80,10 +76,6 @@ describe("buildNavigationViewModel", () => {
   });
 
   it("does NOT grant a destination to an actor with no membership in the org", async () => {
-    // Clerk answers an empty membership list with null — a revoked user, or one
-    // caught mid-propagation. The admin gate would file this under the same
-    // `not_admin` as an ordinary member, which is exactly how it would become a
-    // grant of every org-scoped destination.
     getOrganizationMembershipRole.mockResolvedValue(null);
 
     const model = await buildNavigationViewModel(input());
@@ -100,8 +92,6 @@ describe("buildNavigationViewModel", () => {
 
     const model = await buildNavigationViewModel(input());
 
-    // A provider outage must not read as a permission change: silently
-    // downgrading an admin to a member would hide destinations they still have.
     expect(model.projectionStatus).toBe(NavigationProjectionStatus.Error);
     expect(model.standing).toBe(NavigationActorStanding.Unknown);
     expect(model.standing).not.toBe(NavigationActorStanding.Member);
@@ -115,8 +105,6 @@ describe("buildNavigationViewModel", () => {
 
     expect(model.standing).toBe(NavigationActorStanding.NoOrganization);
     expect(model.organizationId).toBeNull();
-    // A settled answer, not a failed read: the destinations are org-scoped and
-    // genuinely unusable, so this is not something the user should retry.
     expect(model.projectionStatus).toBe(NavigationProjectionStatus.Ready);
     expect(statuses(model)).toEqual(
       allOf(NavigationDestinationStatus.Forbidden)

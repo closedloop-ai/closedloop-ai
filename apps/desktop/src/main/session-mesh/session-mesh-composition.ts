@@ -1,7 +1,6 @@
 import path from "node:path";
 import type { DesktopSessionManager } from "../session/desktop-session-manager.js";
 import type { SessionMeshHookEvent } from "./session-mesh-hook-contract.js";
-import { startSessionMeshHookInstallation } from "./session-mesh-hook-installer.js";
 import { sessionMeshLocalToken } from "./session-mesh-local-auth.js";
 import {
   SessionMeshRuntime,
@@ -9,7 +8,7 @@ import {
 } from "./session-mesh-runtime.js";
 import { resolveSessionMeshWorkspace } from "./session-mesh-workspace.js";
 
-export function createDesktopSessionMeshController(options: {
+export function createAccountSessionMeshController(options: {
   userDataPath: () => string;
   isEnabled: () => boolean;
   sessionManager: () => Pick<
@@ -19,6 +18,7 @@ export function createDesktopSessionMeshController(options: {
   computeTargetId: () => string | null;
   getApiOrigin: () => string;
   log: (message: string) => void;
+  installHooks?: () => void;
 }) {
   return createSessionMeshController({
     ...options,
@@ -42,6 +42,7 @@ export function createSessionMeshController(
   > & {
     userDataPath: () => string;
     isEnabled: () => boolean;
+    installHooks?: () => void;
   }
 ) {
   let runtime: SessionMeshRuntime | null = null;
@@ -68,7 +69,7 @@ export function createSessionMeshController(
   return {
     start() {
       if (!runtime && ensureRuntime()) {
-        startSessionMeshHookInstallation(true);
+        options.installHooks?.();
       }
     },
     handle(event: SessionMeshHookEvent) {

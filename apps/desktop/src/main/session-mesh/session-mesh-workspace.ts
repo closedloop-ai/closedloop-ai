@@ -2,7 +2,10 @@ import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { SessionMeshWorkspace } from "@repo/api/src/types/session-mesh";
+import {
+  SESSION_MESH_NO_REPOSITORY,
+  type SessionMeshWorkspace,
+} from "@repo/api/src/types/session-mesh";
 import { getShellPath } from "../../server/shell-path.js";
 import { isTccProtectedPath } from "../../shared/sandbox-policy.js";
 import { extractSessionMeshTicketSlugs } from "./session-mesh-send-message-relevance.js";
@@ -11,25 +14,19 @@ const run = promisify(execFile);
 const SSH_ORIGIN_PATTERN = /^git@([^:]+):/;
 const HTTP_ORIGIN_PATTERN = /^https?:\/\/(?:[^@/]+@)?/;
 const GIT_SUFFIX_PATTERN = /\.git$/;
+const ORIGIN_REF_PREFIX = "origin/";
+const NOT_A_REPOSITORY_EXIT_CODES: readonly number[] = [2, 128];
 export type ResolvedSessionMeshWorkspace = SessionMeshWorkspace & {
   branch?: string;
-  /**
-   * The git toplevel every path in {@link SessionMeshWorkspace.paths} was made
-   * relative to. Reported so a path discovered LATER — one a `SendMessage` body
-   * named rather than one a tool edited — is relativized against the SAME root,
-   * instead of against a cwd that is only sometimes the same directory.
-   */
+  defaultBranch?: string;
   root?: string;
 };
 
-/** Resolve repository identity from git, never from a provider's display alias. */
 export async function resolveSessionMeshWorkspace(
   cwd: string,
   file?: string,
   files?: string[]
 ): Promise<ResolvedSessionMeshWorkspace> {
-  // ISS-11914: `git` reads `.git` inside `cwd`, which raises a macOS permission
-  // prompt in a TCC-protected folder. Fail the way a non-repository cwd does.
   if (isTccProtectedPath(cwd)) {
     throw new Error("Session Mesh does not resolve a TCC-protected cwd");
   }
@@ -44,15 +41,24 @@ export async function resolveSessionMeshWorkspace(
         maxBuffer: 2 * 1024 * 1024,
       })
     ).stdout.trim();
-  const [root, origin, revision, branch] = await Promise.all([
-    git(["rev-parse", "--show-toplevel"]),
-    git(["remote", "get-url", "origin"]),
-    git(["rev-parse", "HEAD"]),
-    // Detached HEAD is normal; optional branch discovery must never prevent
-    // repository resolution when this lookup fails.
-    git(["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => undefined),
-  ]);
-  // Match SSH and HTTPS clones without leaking embedded URL credentials.
+  let identity: Awaited<ReturnType<typeof readGitIdentity>>;
+  try {
+    identity = await readGitIdentity(git);
+  } catch (error) {
+    if (isNotARepositoryWithOrigin(error)) {
+      return {
+        repository: SESSION_MESH_NO_REPOSITORY,
+        revision: SESSION_MESH_NO_REPOSITORY,
+        paths: [],
+        symbols: [],
+      };
+    }
+    throw error;
+  }
+  const { root, origin, revision, branch, originHead } = identity;
+  const defaultBranch = originHead?.startsWith(ORIGIN_REF_PREFIX)
+    ? originHead.slice(ORIGIN_REF_PREFIX.length)
+    : undefined;
   const repository = origin
     .replace(SSH_ORIGIN_PATTERN, "$1/")
     .replace(HTTP_ORIGIN_PATTERN, "")
@@ -61,8 +67,6 @@ export async function resolveSessionMeshWorkspace(
   const paths = candidates
     .map((candidate) => {
       const absolute = path.resolve(cwd, candidate);
-      // macOS aliases /var to /private/var. Git reports the canonical root;
-      // preserve interests passed through a symlinked working directory.
       const canonical = absolute.startsWith(`${root}${path.sep}`)
         ? absolute
         : path.resolve(canonicalCwd, path.relative(inputCwd, absolute));
@@ -75,14 +79,32 @@ export async function resolveSessionMeshWorkspace(
     repository,
     revision,
     paths: [...new Set(paths)].slice(0, 200),
-    // The ticket slug the session's own branch names — the only symbol the main
-    // process can observe rather than infer. `relevanceFor` matches a message's
-    // symbols against a peer's presence symbols EXACTLY, so the slug is
-    // uppercased and bare. A branch naming no slug yields an empty list: a symbol
-    // that does not reflect what the session is working on routes the message to
-    // a stranger, which is worse than no symbol.
     symbols: branch ? extractSessionMeshTicketSlugs(branch) : [],
     ...(branch ? { branch } : {}),
+    ...(defaultBranch ? { defaultBranch } : {}),
     root,
   };
+}
+
+async function readGitIdentity(git: (args: string[]) => Promise<string>) {
+  const [root, origin, revision, branch, originHead] = await Promise.all([
+    git(["rev-parse", "--show-toplevel"]),
+    git(["remote", "get-url", "origin"]),
+    git(["rev-parse", "HEAD"]),
+    git(["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => undefined),
+    git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]).catch(
+      () => undefined
+    ),
+  ]);
+  return { root, origin, revision, branch, originHead };
+}
+
+function isNotARepositoryWithOrigin(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "number" &&
+    NOT_A_REPOSITORY_EXIT_CODES.includes(error.code)
+  );
 }

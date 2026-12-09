@@ -20,19 +20,6 @@ import { SessionsListReadState } from "../../lib/sessions-list-read-state";
 import type { SessionsHostViewState } from "../../lib/sessions-list-view-adapter";
 import { useSessionsHostControlledView } from "../use-sessions-host-controlled-view";
 
-/**
- * ISS-12455 — the host-local half of the Sessions view state, shared by every
- * shell that mounts `SessionsListSurfaceV2`.
- *
- * The reconcilers themselves are covered in
- * `lib/__tests__/sessions-list-view-adapter.test.ts`. What is pinned here is the
- * COMPOSITION a host used to hand-write and the desktop host got wrong: that the
- * controlled `value` the surface renders from carries the custom-field columns
- * the host's persisted vocabulary cannot represent, and that a View-menu toggle
- * removing one is remembered rather than erased by `toSessionsHostViewState` on
- * the very next render.
- */
-
 const FIELD: CustomFieldWithOptions = {
   id: "field-1",
   organizationId: "org-1",
@@ -92,7 +79,6 @@ function renderControlledView(
   return { onHostViewChange, rendered };
 }
 
-/** The surface's own report after a reader unticks `columnId` in the View menu. */
 function viewWithColumnHidden(
   value: SessionsListViewState,
   columnId: string
@@ -132,14 +118,9 @@ describe("useSessionsHostControlledView", () => {
       );
     });
 
-    // The toggle is only honoured if the NEXT value still omits the id. Before
-    // this store existed the host rebuilt `value` from `toSessionsListViewState`
-    // alone, so the column came straight back on the following render.
     expect([
       ...rendered.result.current.controlledView.value.visibleColumnIds,
     ]).not.toContain(FIELD_COLUMN_ID);
-    // FEA-4222: and the id must NOT reach the host, whose `toggleColumn` would
-    // persist an unrepresentable id into the saved view's hidden set forever.
     const reported: SessionsHostViewState = onHostViewChange.mock.calls[0][0];
     expect([...reported.visibleColumns]).not.toContain(FIELD_COLUMN_ID);
   });
@@ -173,9 +154,6 @@ describe("useSessionsHostControlledView", () => {
       controlledView.onChange({ ...controlledView.value, customFieldFilters });
     });
 
-    // ISS-8216: a `custom-field:*` id has no slot in the host's closed facet
-    // vocabulary, so a facet the store did not hold would tick and un-tick on
-    // the next render.
     expect(
       rendered.result.current.controlledView.value.customFieldFilters?.get(
         FIELD_COLUMN_ID
@@ -208,9 +186,6 @@ describe("useSessionsHostControlledView", () => {
       controlledView.onChange(controlledView.value);
     });
 
-    // A fresh object here re-renders the surface, which reports again during a
-    // render-driven repair and loops until React aborts ("Maximum update depth
-    // exceeded" in sessions-view-empty-states.test.tsx).
     expect(rendered.result.current.controlledView).toBe(controlledView);
   });
 });

@@ -1,10 +1,3 @@
-/**
- * Branch coverage for CreateCustomFieldDialog (ISS-10515): create vs edit
- * titles and submit labels, pending state, name validation, the number/enum
- * sub-sections, the create/update payload builders per number format, the
- * reset-on-reopen path, and the entity-type uncheck path.
- */
-
 import type {
   CustomFieldEnumOption,
   CustomFieldWithOptions,
@@ -141,7 +134,6 @@ describe("CreateCustomFieldDialog create submit", () => {
     fireEvent.change(screen.getByPlaceholderText(DESCRIPTION_PLACEHOLDER_RE), {
       target: { value: "Free text" },
     });
-    // Number and enum sections stay unmounted for a text field.
     expect(screen.queryByText(NUMBER_FORMAT_LEGEND_RE)).toBeNull();
     expect(screen.queryByText(OPTIONS_LABEL_RE)).toBeNull();
 
@@ -237,7 +229,6 @@ describe("CreateCustomFieldDialog create submit", () => {
           sortOrder: undefined,
         },
       ]);
-      // No API-backed option write in create mode.
       expect(mockCreateOptionMutate).not.toHaveBeenCalled();
     }
   );

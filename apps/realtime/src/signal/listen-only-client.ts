@@ -3,7 +3,6 @@ import type pg from "pg";
 
 export const LISTEN_STATEMENT = `LISTEN ${REALTIME_SIGNAL_CHANNEL}`;
 
-/** The only surface the listener has; `query` accepts one statement. */
 export type ListenOnlyClient = Pick<pg.Client, "connect" | "end" | "on"> & {
   query(statement: typeof LISTEN_STATEMENT): Promise<unknown>;
 };
@@ -15,14 +14,6 @@ export class ListenOnlyViolation extends Error {
   }
 }
 
-/**
- * PLN-2105 decision 2: the listener's connection can issue nothing but
- * `LISTEN realtime_signal`, so it can never sit in a transaction and stall the
- * notification queue that every notifying API transaction commits into. Any
- * other statement, and any client member outside the listener's surface,
- * throws. Liveness comes from TCP keepalive and the `error` and `end` events,
- * never from a probe query.
- */
 export function listenOnly(client: pg.Client): ListenOnlyClient {
   return new Proxy(client, {
     get(target, property) {
@@ -37,7 +28,6 @@ export function listenOnly(client: pg.Client): ListenOnlyClient {
       if (typeof property === "symbol") {
         return Reflect.get(target, property, target);
       }
-      // Read when the client is awaited or returned from an async function.
       if (property === "then") {
         return undefined;
       }

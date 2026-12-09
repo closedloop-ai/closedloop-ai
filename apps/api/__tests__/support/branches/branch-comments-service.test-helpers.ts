@@ -12,7 +12,6 @@ export const BRANCH_ID = "11111111-1111-4111-8111-111111111111";
 
 export const RECONCILED_AT = new Date("2026-07-03T11:00:00.000Z");
 
-/** A pull request a complete reconcile covered, with no failed attempt since. */
 export function reconcileMarker(
   overrides: Partial<PullRequestCommentsReconcileMarker> = {}
 ): PullRequestCommentsReconcileMarker {
@@ -24,7 +23,6 @@ export function reconcileMarker(
   };
 }
 
-/** A pull request no complete reconcile has covered. */
 export function unsyncedMarker(
   overrides: Partial<PullRequestCommentsReconcileMarker> = {}
 ): PullRequestCommentsReconcileMarker {

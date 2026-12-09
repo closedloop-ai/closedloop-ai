@@ -48,13 +48,6 @@ const describeIfDb = hasDatabase ? describe : describe.skip;
 describeIfDb(
   "POST /desktop/agent-sessions/sync numeric fidelity (FEA-2728)",
   () => {
-    // Token counts above the old int4 ceiling (2,147,483,647) and a cost above the
-    // old Decimal(10,6) $9,999.999999 cap must round-trip byte-exact through
-    // parse -> handler -> service -> Postgres. Tokens travel the wire as JSON
-    // numbers (deliberately kept within the 2^53 safe-integer envelope, not
-    // stringified) and land in BigInt (int8) columns; cost lands in Decimal(14,6).
-    // This guards against any Number()/parseInt narrowing hop the widened columns
-    // alone would not catch.
     it("carries >2^31 token counts and >$10k cost without truncation", async () => {
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const organizationId = await createTestOrganization();
@@ -95,12 +88,9 @@ describeIfDb(
           session.externalSessionId
         );
         expect(detail).not.toBeNull();
-        // Session-level totals (summed across models) land in BigInt columns
-        // exactly — no int4 truncation at 3e9 / 4e9.
         expect(detail?.inputTokens).toBe(2_500_000_000n);
         expect(detail?.cacheReadTokens).toBe(3_000_000_000n);
         expect(detail?.cacheWriteTokens).toBe(4_000_000_000n);
-        // Decimal(14,6) preserves a cost above the old $9,999.999999 cap.
         expect(Number(detail?.estimatedCost)).toBe(12_345.678_901);
 
         const usage = await readTokenUsageRow(
@@ -135,11 +125,6 @@ describeIfDb(
         const session = buildSyncedSession({
           externalSessionId: "route-legacy-issue-fields-session",
         });
-        // Simulate a pre-FEA-2728 Desktop build still emitting the removed wire
-        // fields. Built as an untyped literal (not DesktopAgentSessionsPayload)
-        // so it mirrors an old client without an unsafe cast; the route parses
-        // raw JSON and the ingest Zod schema strips these unknown keys. FEA-2728
-        // requires this to succeed, never reject with validation_failed.
         const legacyBody = {
           schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
           batchId: "d4b6b0a2-6a3e-4f9c-8b1d-2c3e4f5a6b7d",
@@ -171,8 +156,6 @@ describeIfDb(
           data: { synced: true },
         });
 
-        // The session lands; the stripped legacy fields simply aren't persisted
-        // (their columns are gone), while other attribution still applies.
         const detail = await readSessionRepository(
           computeTarget.id,
           session.externalSessionId
@@ -188,9 +171,6 @@ describeIfDb(
   () => {
     it("rejects a sync that targets another org's compute target and never cross-writes", async () => {
       await joinAmbientTransactionForSessionSyncWrites(async () => {
-        // Org A is the authenticated caller. Its session-sync policy is ON so
-        // the positive-control sync to its OWN target succeeds; the FEA-4169
-        // org-policy gate keys off the authenticated org id (orgA).
         const orgA = await createTestOrganization();
         const userA = await createTestUser(orgA, {
           clerkId: mocks.auth.clerkUserId,
@@ -198,7 +178,6 @@ describeIfDb(
         mocks.auth.user = { id: userA.id, organizationId: orgA };
         const targetA = await createComputeTarget(orgA, userA.id);
 
-        // Org B is a different tenant with its own compute target.
         const orgB = await createTestOrganization();
         const userB = await createTestUser(orgB);
         const targetB = await createComputeTarget(orgB, userB.id);
@@ -207,24 +186,17 @@ describeIfDb(
           externalSessionId: "fr11-cross-write-session",
         });
 
-        // Authenticated as org A but pointing at org B's compute target. Org is
-        // derived from the API key (orgA), never the payload/query, so the
-        // service resolves the target via findOwnedById(targetB, orgA) → not
-        // owned → Forbidden. A forged foreign target cannot cross-write.
         const forgedResponse = await POST(
           batchRequest(buildBatchPayload(session), targetB.id),
           routeContext()
         );
         expect(forgedResponse.status).toBe(403);
 
-        // Nothing was written under org B's target, and org B has zero sessions.
         await expect(
           findSessionArtifact(targetB.id, session.externalSessionId)
         ).resolves.toBeNull();
         await expect(countOrgSessions(orgB)).resolves.toBe(0);
 
-        // Positive control: the identical payload against org A's OWN target
-        // succeeds and the resulting session is owned by org A (the auth org).
         const okResponse = await POST(
           batchRequest(buildBatchPayload(session), targetA.id),
           routeContext()
@@ -280,10 +252,6 @@ describeIfDb(
         );
         expect(first.status).toBe(200);
 
-        // Same (repo, number) under a DIFFERENT head branch → a different branch
-        // artifact. Before FEA-3917 the desktop PR upsert's branchArtifactId-keyed
-        // lookup missed the existing row and the create collided (P2002), 500ing
-        // the whole batch. A fresh batchId avoids any batch-level idempotency skip.
         const second = await POST(
           new NextRequest(
             `https://api.example.test/desktop/agent-sessions/sync?computeTargetId=${computeTarget.id}`,
@@ -316,7 +284,6 @@ describeIfDb(
           data: { synced: true },
         });
 
-        // Exactly one PR-detail row survives (no duplicate, no collision).
         const rowCount = await withDb((db) =>
           db.pullRequestDetail.count({
             where: {
@@ -335,11 +302,6 @@ describeIfDb(
 describeIfDb(
   "POST /desktop/agent-sessions/sync authoritative cost (ISS-7229)",
   () => {
-    // davetho on #6406: every other suite for this field stops short of the
-    // handoff. The desktop side ends at `loadSyncedSessions`, the API side at a
-    // mocked `sessionDetail.upsert` — so a route, schema, or Prisma-mapping
-    // regression could leave the whole desktop -> cloud path green while nothing
-    // reached the column. These drive the REAL route and read the REAL row.
     it("persists a desktop-reported cost onto SessionDetail", async () => {
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const organizationId = await createTestOrganization();
@@ -367,14 +329,11 @@ describeIfDb(
           computeTarget.id,
           session.externalSessionId
         );
-        // Decimal(14,6) to the last stored digit, not a rounded approximation.
         expect(Number(detail?.authoritativeCostUsd)).toBe(12.345_678);
       });
     });
 
     it("persists a reported ZERO, which is a measurement and not an absence", async () => {
-      // `0` is falsy and the column is nullable, so any truthiness check on this
-      // path turns "Claude charged nothing" into "nothing was reported".
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const organizationId = await createTestOrganization();
         const user = await createTestUser(organizationId, {
@@ -400,10 +359,6 @@ describeIfDb(
           computeTarget.id,
           session.externalSessionId
         );
-        // The row FIRST: `detail?.authoritativeCostUsd` is `undefined` when the
-        // row itself is missing, and `undefined` is `not.toBeNull()` — so
-        // without this the "a zero is stored, not absent" claim passes for a
-        // session that was never written at all.
         expect(detail).not.toBeNull();
         expect(detail?.authoritativeCostUsd).not.toBeNull();
         expect(Number(detail?.authoritativeCostUsd)).toBe(0);
@@ -411,21 +366,6 @@ describeIfDb(
     });
 
     it("leaves a stored figure standing when a later sync omits the field", async () => {
-      // The data-loss case the wire contract exists for, proven end to end: an
-      // OTel-less build re-syncing the same session must not clear a cost an
-      // earlier sync recorded.
-      //
-      // WHAT THIS CASE CAN AND CANNOT CATCH, because the obvious reading is
-      // wrong. It does NOT distinguish the conditional patch from one that
-      // always spreads the key: Prisma reads an `undefined` value as "do not
-      // update this column", so at the database both shapes leave the row
-      // alone, and the mutation is green here. `service.authoritative-cost-
-      // absence.test.ts` is what pins that, by asserting on the upsert ARGS
-      // where the difference is still visible.
-      //
-      // What this case does catch is the shape that actually loses the data: a
-      // patch turning an absent figure into an explicit `null`. Verified by
-      // mutation — it is the one case that goes red for it.
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const organizationId = await createTestOrganization();
         const user = await createTestUser(organizationId, {
@@ -451,7 +391,6 @@ describeIfDb(
           routeContext()
         );
 
-        // Same session, a build that captured nothing: the key is absent, not null.
         const SECOND_SYNC_UPDATED_AT = "2026-06-10T12:00:00.000Z";
         const second = await POST(
           batchRequest(
@@ -470,11 +409,6 @@ describeIfDb(
           computeTarget.id,
           externalSessionId
         );
-        // THE POSITIVE CONTROL. Without these two, "the omission was honoured"
-        // and "the second slice never wrote this session" are the same
-        // observation — a 4xx, or a gate that skipped the session entirely,
-        // leaves the stored figure standing just as surely as the contract does,
-        // and this is the file's only end-to-end proof of that data-loss guard.
         expect(second.status).toBe(200);
         expect(detail?.sessionUpdatedAt?.toISOString()).toBe(
           SECOND_SYNC_UPDATED_AT
@@ -484,9 +418,6 @@ describeIfDb(
     });
 
     it("lands the other sessions in a batch beside one whose cost cannot be stored", async () => {
-      // The batch-blast-radius case at the layer that actually returns the 400.
-      // The wire suite proves the payload parses; this proves the request
-      // succeeds AND both rows persist, with only the unstorable figure dropped.
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const organizationId = await createTestOrganization();
         const user = await createTestUser(organizationId, {
@@ -500,7 +431,6 @@ describeIfDb(
 
         const oversized = buildSyncedSession({
           externalSessionId: "route-authoritative-oversized-session",
-          // Past what Decimal(14,6) can hold.
           authoritativeCostUsd: 1e9,
         });
         const healthy = buildSyncedSession({
@@ -530,8 +460,6 @@ describeIfDb(
         );
         expect(Number(healthyRow?.authoritativeCostUsd)).toBe(3.25);
 
-        // The offender still SYNCS — it simply carries no cost. Dropping the
-        // session, rather than the field, would be the other way to fail here.
         const oversizedRow = await readAuthoritativeCost(
           computeTarget.id,
           oversized.externalSessionId
@@ -542,22 +470,6 @@ describeIfDb(
     });
 
     it("stores a figure at the column's rounding edge, exactly as the guard admitted it", async () => {
-      // THE GAP BETWEEN THE GUARD AND THE COLUMN, against a real
-      // `numeric(14, 6)`.
-      //
-      // `canStoreAuthoritativeCostUsd` decides by rounding in JS (`toFixed(6)` →
-      // `99999999.999999`, admitted), while the raw double rounds half-up to
-      // `100000000.000000` — nine integer digits, which the column refuses with
-      // 22003. Measured separately: that raise fires when the value reaches
-      // Postgres as text or as `float8`, and does not fire through Prisma's
-      // typed Decimal path, which rounds to the declared scale first.
-      //
-      // So what this asserts end to end is the OUTCOME the slice now guarantees
-      // on its own — the request succeeds and the column holds the figure the
-      // guard checked — rather than a 500 the client currently prevents by
-      // accident. Distinct from the case above, which covers a figure the GUARD
-      // rejects; this one the guard ACCEPTS, and a round number here would pass
-      // whatever the write does with it.
       await joinAmbientTransactionForSessionSyncWrites(async () => {
         const organizationId = await createTestOrganization();
         const user = await createTestUser(organizationId, {
@@ -584,7 +496,6 @@ describeIfDb(
           computeTarget.id,
           session.externalSessionId
         );
-        // Stored, and stored as the figure the guard actually admitted.
         expect(detail?.authoritativeCostUsd?.toString()).toBe(
           "99999999.999999"
         );
@@ -759,10 +670,6 @@ function readAuthoritativeCost(
           externalSessionId,
         },
       },
-      // `sessionUpdatedAt` rides along as the POSITIVE CONTROL for the omission
-      // case: it is a column the desktop sends on every sync and the slice
-      // always writes, so it distinguishes "the second slice ran and honoured
-      // the omission" from "the second slice never wrote this session at all".
       select: { authoritativeCostUsd: true, sessionUpdatedAt: true },
     })
   );

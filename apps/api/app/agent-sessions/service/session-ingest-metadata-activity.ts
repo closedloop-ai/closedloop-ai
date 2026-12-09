@@ -1,28 +1,20 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
-import { SessionMetadataActivityField } from "@repo/api/src/types/artifact-activity";
 import type { SessionStatus } from "@repo/api/src/types/session-status";
 import { Prisma, type TransactionClient } from "@repo/database";
-import {
-  captureSystemSessionMetadataChange,
-  captureSystemSessionStatusChange,
-} from "@/lib/artifact-activity-recording";
+import { captureSystemSessionStatusChange } from "@/lib/artifact-activity-recording";
 
 export type SessionMetadataWriteSnapshot = {
   artifactId: string;
   status: string;
-  projectId: string | null;
   afterStatus: string | null;
-  afterProjectId: string | null;
 };
 
-/** Lock and write grouping fields together so receipts observe the actual transition. */
 export async function writeSessionArtifactMetadata(
   tx: TransactionClient,
   input: {
     organizationId: string;
     artifactId: string | null;
     status: SessionStatus;
-    projectId: string | null;
     name: string | null;
   }
 ): Promise<SessionMetadataWriteSnapshot | null> {
@@ -31,7 +23,7 @@ export async function writeSessionArtifactMetadata(
   }
   const [row] = await tx.$queryRaw<SessionMetadataWriteSnapshot[]>(Prisma.sql`
     WITH prior AS MATERIALIZED (
-      SELECT id, status, project_id
+      SELECT id, status
       FROM artifacts
       WHERE id = ${input.artifactId}::uuid
         AND organization_id = ${input.organizationId}::uuid
@@ -40,19 +32,13 @@ export async function writeSessionArtifactMetadata(
     ), written AS (
       UPDATE artifacts a
       SET status = ${input.status}, name = ${input.name},
-          -- ISS-10995 (operator ruling 2026-10-12): FILL-ONLY. The sync files a
-          -- session the first time it resolves a project and never re-files it,
-          -- so a project set on the Details row survives every later sync. The
-          -- operand order IS the behaviour: reversed, lineage wins.
-          project_id = COALESCE(a.project_id, ${input.projectId}::uuid),
           updated_at = ${new Date()}
       FROM prior
       WHERE a.id = prior.id
-      RETURNING a.id, a.status, a.project_id
+      RETURNING a.id, a.status
     )
     SELECT prior.id AS "artifactId", prior.status,
-      prior.project_id AS "projectId", written.status AS "afterStatus",
-      written.project_id AS "afterProjectId"
+      written.status AS "afterStatus"
     FROM prior LEFT JOIN written ON written.id = prior.id
   `);
   if (row && row.afterStatus === null) {
@@ -61,7 +47,6 @@ export async function writeSessionArtifactMetadata(
   return row ?? null;
 }
 
-/** Record the locked write's net System transitions on the same transaction. */
 export async function captureCommittedSessionMetadata(
   tx: TransactionClient,
   organizationId: string,
@@ -80,13 +65,5 @@ export async function captureCommittedSessionMetadata(
     artifactId,
     before: snapshot.status,
     after: snapshot.afterStatus,
-  });
-  await captureSystemSessionMetadataChange({
-    tx,
-    organizationId,
-    artifactId,
-    field: SessionMetadataActivityField.ProjectId,
-    before: snapshot.projectId,
-    after: snapshot.afterProjectId,
   });
 }

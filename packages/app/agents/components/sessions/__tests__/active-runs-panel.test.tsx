@@ -5,19 +5,8 @@ import { ACTIVE_RUN_STALL_TIMEOUT_MS } from "../../../lib/active-runs";
 import { ActiveRunsPanel } from "../active-runs-panel";
 import { createAgentSessionListItemFixture } from "../session-list-fixtures";
 
-/**
- * ISS-5286 — the panel's clock seam.
- *
- * The panel derives the stall classification and elapsed timers from a clock it
- * reads itself, so a story could not be made deterministic by pinning its
- * fixtures alone. `pinnedNowMs` pins that clock. These tests assert the prop actually
- * drives the derivation and suppresses the tick, and that omitting it leaves the
- * ticking default intact — a test that only pinned the clock would pass just as
- * well against a panel that accepted `pinnedNowMs` and ignored it.
- */
 const NOW = new Date(2025, 5, 11, 12, 0, 0);
 const NOW_MS = NOW.getTime();
-/** Long enough to cross the stall window from `nearlyStalled`, and >1 tick. */
 const PAST_STALL_MS = 60_000;
 const STALLED_LABEL = "Stalled";
 
@@ -27,8 +16,6 @@ afterEach(() => {
 
 describe("ActiveRunsPanel clock", () => {
   it("classifies from the pinned clock rather than the real one", () => {
-    // Same fixture, two pinned instants: not yet stalled, then past the window.
-    // If `pinnedNowMs` were accepted and dropped, both renders would agree.
     const { unmount } = render(
       <ActiveRunsPanel
         getSessionHref={hrefFor}
@@ -69,8 +56,6 @@ describe("ActiveRunsPanel clock", () => {
       vi.advanceTimersByTime(PAST_STALL_MS);
     });
 
-    // Real time crossed the stall window; the pinned clock did not move, so the
-    // run must still read as working.
     expect(screen.queryByText(STALLED_LABEL)).toBeNull();
   });
 
@@ -99,7 +84,6 @@ function hrefFor(run: { id: string }): string {
   return `/sessions/${run.id}`;
 }
 
-/** Active, working, and 30s short of the stall window at {@link NOW}. */
 function nearlyStalled() {
   return createAgentSessionListItemFixture({
     id: "ses-nearly-stalled",

@@ -5,7 +5,6 @@ import {
   apiKeysService,
   DesktopManagedKeyRotationConflictError,
 } from "@/app/api-keys/service";
-import { computeTargetsService } from "@/app/compute-targets/service";
 import { uuidValidator } from "@/app/compute-targets/validators";
 import {
   type BootstrapClaimResponse,
@@ -19,7 +18,6 @@ import {
 } from "@/app/desktop/route-helpers";
 import { usersService } from "@/app/users/service";
 import { canonicalizeTrustedOrigin } from "@/lib/auth/canonical-trusted-origin";
-import { isDesktopManagedPopEnforcementEnabled } from "@/lib/auth/desktop-managed-pop";
 import { normalizeEd25519SpkiPublicKeyPem } from "@/lib/auth/ed25519-spki-pem";
 
 const bootstrapClaimRequestValidator = z
@@ -28,7 +26,6 @@ const bootstrapClaimRequestValidator = z
     webAppOrigin: z.string().min(1).max(2048),
     gatewayId: uuidValidator,
     gatewayPublicKeyPem: z.string().trim().min(1).max(16_384).optional(),
-    // Keep the legacy field name as a compatibility alias during staggered rollouts.
     gatewayPublicKey: z.string().trim().min(1).max(16_384).optional(),
   })
   .strict();
@@ -68,8 +65,6 @@ function normalizeGatewayPublicKey(
   }
 
   if (body.gatewayPublicKey) {
-    // Only the preferred v10 field is strict-validating; unusable legacy aliases
-    // degrade to a null-bound DESKTOP_MANAGED key for version-skew safety.
     return normalizeEd25519SpkiPublicKeyPem(body.gatewayPublicKey) ?? null;
   }
 
@@ -90,11 +85,11 @@ async function loadBootstrapClaimAttempt(
   }
 }
 
-async function validateBoundClaimAttempt(
+function validateBoundClaimAttempt(
   attempt: NonNullable<BootstrapClaimAttempt>,
   body: BootstrapClaimRequest,
   webAppOrigin: string
-): Promise<Response | null> {
+): Response | null {
   const now = new Date();
   if (attempt.consumedAt || attempt.expiresAt <= now) {
     return desktopContractError(
@@ -120,31 +115,9 @@ async function validateBoundClaimAttempt(
     );
   }
 
-  if (!attempt.computeTargetId) {
-    return null;
-  }
-
-  try {
-    const target = await computeTargetsService.findOwnedById(
-      attempt.computeTargetId,
-      attempt.organizationId,
-      attempt.userId
-    );
-    return target && target.gatewayId === body.gatewayId
-      ? null
-      : desktopContractError(403, "ONBOARDING_ATTEMPT_GATEWAY_MISMATCH", false);
-  } catch {
-    return desktopContractError(
-      503,
-      "DESKTOP_MANAGED_KEY_ISSUANCE_FAILED",
-      true
-    );
-  }
+  return null;
 }
 
-/**
- * Exchanges a validated onboarding attempt for a desktop-managed API key.
- */
 export async function handleBootstrapClaim(request: Request) {
   const body = await readBootstrapClaimRequest(request);
   if (body instanceof Response) {
@@ -184,15 +157,7 @@ export async function handleBootstrapClaim(request: Request) {
       true
     );
   }
-  if (
-    !(
-      attemptUser?.active &&
-      (await isDesktopManagedPopEnforcementEnabled({
-        userId: attempt.userId,
-        clerkUserId: attemptUser.clerkId,
-      }))
-    )
-  ) {
+  if (!attemptUser?.active) {
     return desktopContractError(
       403,
       "DESKTOP_SECURITY_UPGRADE_DISABLED",
@@ -200,7 +165,7 @@ export async function handleBootstrapClaim(request: Request) {
     );
   }
 
-  const validationError = await validateBoundClaimAttempt(
+  const validationError = validateBoundClaimAttempt(
     attempt,
     body,
     webAppOrigin
@@ -243,8 +208,6 @@ export async function handleBootstrapClaim(request: Request) {
       gatewayId: body.gatewayId,
     });
   } catch (error) {
-    // The attempt is already consumed once rotation starts, so callers must
-    // restart onboarding rather than blindly retrying the same claim.
     if (error instanceof DesktopManagedKeyRotationConflictError) {
       return desktopContractError(
         409,

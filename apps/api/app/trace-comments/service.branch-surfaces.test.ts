@@ -18,10 +18,6 @@ vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: { findOwnedById: vi.fn() },
 }));
 
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
-
 import { TRACE_COMMENT_TARGET_THREAD_LIMIT } from "@/app/comments/service/trace-comment-thread-limit";
 import { mockWithDbAll, mockWithDbTx } from "../../__tests__/utils/db-helpers";
 import { traceCommentsService } from "./service";

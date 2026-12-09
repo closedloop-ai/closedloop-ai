@@ -6,20 +6,14 @@ import {
 } from "./desktop-account-admission.js";
 import type { DesktopSessionStore } from "./desktop-session-store.js";
 
-/** Main-process owners required for replay-safe sign-out cleanup. */
 export type SignOutLoopCleanupDeps = {
   settingsStore: SettingsStore;
   apiKeyStore: ApiKeyStore;
   desktopSessionStore: DesktopSessionStore;
-  /**
-   * ISS-11843: mint a new unsaved-profile gateway identity. Saved profiles get
-   * theirs from `clearAllConfigManagedMetadata`; this covers installs with none.
-   */
   rotateLegacyGatewayIdentity: () => void;
   log: (message: string) => void;
 };
 
-/** Restart-safe owner of exhaustive local key deletion at sign-out. */
 export class SignOutLoopCleanup {
   private readonly deps: SignOutLoopCleanupDeps;
   private inFlight: Promise<void> | null = null;
@@ -28,19 +22,16 @@ export class SignOutLoopCleanup {
     this.deps = deps;
   }
 
-  /** Starts one singleflight cleanup pass and durably records unfinished work. */
   run(): Promise<void> {
     return this.start(true);
   }
 
-  /** Replays a pending crash journal before auth or cloud work may resume. */
   resumeIfPending(): Promise<void> {
     return this.deps.settingsStore.getSignOutCleanupState().isPending()
       ? this.start(false)
       : Promise.resolve();
   }
 
-  /** Commit fence for a remote managed-key result captured under one account. */
   mayCommitManagedKey(
     captured: DesktopAccountAdmission,
     current: DesktopAccountAdmission | null
@@ -57,9 +48,6 @@ export class SignOutLoopCleanup {
     if (this.inFlight) {
       return this.inFlight;
     }
-    // The pass is synchronous; running it inside the executor keeps the
-    // pending marker written before `start` returns and turns a throw into a
-    // rejection.
     const task = new Promise<void>((resolve) => {
       this.execute(markPending);
       resolve();

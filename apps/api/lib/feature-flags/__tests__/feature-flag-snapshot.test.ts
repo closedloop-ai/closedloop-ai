@@ -39,10 +39,6 @@ function asPreview() {
   vi.stubEnv("VERCEL_GIT_COMMIT_REF", "feat/iss-12048-vibe");
 }
 
-/**
- * ISS-12048: the snapshot pins flags only on a preview schema. Production and
- * stage resolve no schema (`public`), so they must never even read the table.
- */
 describe("readActiveFeatureFlagSnapshot", () => {
   it("never reads the table outside a preview schema", async () => {
     vi.stubEnv("VERCEL_ENV", "production");

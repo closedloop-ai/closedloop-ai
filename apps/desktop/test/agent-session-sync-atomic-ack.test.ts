@@ -1,14 +1,3 @@
-/**
- * @file agent-session-sync-atomic-ack.test.ts
- * @description Goal stage 2 — the atomic row-level clear-on-ack contract,
- * split out of the (grandfathered, shrink-only) main sync-service suite.
- *
- * The two decisive fixtures:
- *  - a kill mid-batch after PARTIAL acks re-uploads only the un-acked rows
- *    (the durable clear is keyed on the server's `acceptedSessionIds` echo);
- *  - a FAILED durable clear aborts ack processing with budgets intact, so the
- *    ledger can never say `pending` while the in-memory lane says acked.
- */
 import assert from "node:assert/strict";
 import { SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import { test } from "vitest";
@@ -33,14 +22,6 @@ import {
 import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 
 test("FEA-3473 AC-1: a kill mid-batch after PARTIAL acks re-uploads only the un-acked rows on restart", async () => {
-  // Goal stage 2 (atomic row-level ack): with byte-budgeted batching the whole
-  // six-session corpus ships as ONE envelope, so the durability boundary moved
-  // INSIDE the batch. The server's `acceptedSessionIds` echo confirms a prefix
-  // (s6/s5/s4) and omits the rest; the atomic clear must delete EXACTLY the
-  // echoed rows' outbox entries before any in-memory advance, so a kill right
-  // after ack processing leaves s3/s2/s1 — and only them — durably `pending`.
-  // A restart (new service, same durable source) re-uploads ONLY those:
-  // row-level durability, even inside a single batch.
   const TARGET = "target-ac1";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const source = new FakeSyncSource([
@@ -59,11 +40,8 @@ test("FEA-3473 AC-1: a kill mid-batch after PARTIAL acks re-uploads only the un-
       (batch) => {
         firstRunSent.push(batch.sessions.map((s) => s.externalSessionId));
         if (firstRunSent.length > 1) {
-          // The kill: no follow-up send ever gets a server answer.
           return Promise.reject(new Error("killed after the partial ack"));
         }
-        // The server persisted only the first three rows of the batch and says
-        // exactly which ones.
         return Promise.resolve({
           accepted: true as const,
           acceptedSessionIds: ["s6", "s5", "s4"],
@@ -89,8 +67,6 @@ test("FEA-3473 AC-1: a kill mid-batch after PARTIAL acks re-uploads only the un-
       "echoed ids are cleared atomically; ONLY the un-echoed rows survive as pending"
     );
 
-    // Restart after the ack-omitted backoff window (the omitted rows recorded a
-    // durable deferred retry; a restart inside the window correctly defers them).
     advance(ACK_OMITTED_BACKOFF_MS + 1);
     const restartSent: string[][] = [];
     source.loadSyncedSessionIds.length = 0;
@@ -110,15 +86,12 @@ test("FEA-3473 AC-1: a kill mid-batch after PARTIAL acks re-uploads only the un-
     restarted.stop();
 
     const allRestartUploaded = new Set(restartSent.flat());
-    // Every un-acked id reached the cloud (durability — the core AC-1 guarantee).
     for (const id of ["s1", "s2", "s3"]) {
       assert.ok(
         allRestartUploaded.has(id),
         `restart must re-upload un-acked session ${id}`
       );
     }
-    // And no acked id was re-uploaded (the row-level property: the clear was
-    // keyed on the server echo, so the acked prefix never re-sends).
     for (const id of ["s4", "s5", "s6"]) {
       assert.ok(
         !allRestartUploaded.has(id),
@@ -129,13 +102,6 @@ test("FEA-3473 AC-1: a kill mid-batch after PARTIAL acks re-uploads only the un-
 });
 
 test("goal stage 2: a failed durable ack-clear aborts ack processing — the row stays queued (budgets intact), re-sends, and clears on the re-ack", async () => {
-  // The observed disease: "failed to clear N acked outbox row(s): db-host
-  // exited" — the ack was processed in memory while the durable clear silently
-  // failed, so acked work re-sent on every launch. Now the clear IS the ack
-  // processing: when it cannot commit, NOTHING advances — the row stays queued
-  // in memory AND `pending` in the outbox, no failure budget is burned (the
-  // clear failure is lane-wide local-DB trouble, not a payload verdict), and
-  // the next pass re-sends (the server dedupes) and re-attempts the clear.
   const TARGET = "target-clear-fail";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   class ClearFailingSyncSource extends FakeSyncSource {
@@ -185,8 +151,6 @@ test("goal stage 2: a failed durable ack-clear aborts ack processing — the row
     1,
     "ack processing aborted — the row is still queued"
   );
-  // The window in which acked cloud work gets re-sent must be MEASURED, not
-  // silent — that is the whole point of the reason existing.
   assert.deepEqual(
     telemetry.sync
       .filter((event) => event.reason === SyncReason.AckClearFailed)
@@ -201,9 +165,6 @@ test("goal stage 2: a failed durable ack-clear aborts ack processing — the row
     "a batch whose clear never committed must NOT report a Success outcome"
   );
 
-  // The DB comes back: the very next tick re-sends with budgets intact (no
-  // backoff was armed — the failure was lane-wide, not row-attributable), the
-  // re-ack's clear commits, and the lane advances.
   source.failClears = false;
   service.refresh();
   await service.whenSessionSyncSettled();
@@ -225,11 +186,6 @@ test("goal stage 2: a failed durable ack-clear aborts ack processing — the row
 });
 
 test("goal stage 2: a stop() racing the durable clear leaves the committed delete alone and reports NO success", async () => {
-  // The clear is awaited, so a lifecycle change can land between the ack and
-  // the in-memory advance. The delete (if it committed) is still correct — those
-  // rows WERE acked — but the in-memory state now belongs to a dead lifecycle,
-  // so ack processing must abandon it to the reset/re-hydration machinery rather
-  // than advance queues and claim a sync that this lifecycle never finished.
   const TARGET = "target-stop-race";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   class StopDuringClearSource extends FakeSyncSource {
@@ -238,7 +194,6 @@ test("goal stage 2: a stop() racing the durable clear leaves the committed delet
       sourceKey: string,
       ids: string[]
     ): OutboxClearResult | undefined | Promise<OutboxClearResult | undefined> {
-      // Fires INSIDE the awaited clear, i.e. exactly in the race window.
       this.stopOnClear?.();
       return super.clearOutboxEntries(sourceKey, ids);
     }
@@ -276,9 +231,6 @@ test("goal stage 2: a stop() racing the durable clear leaves the committed delet
 });
 
 test("goal stage 2: a row the echo keeps omitting burns a BOUNDED ack_omitted budget, then dead-letters recoverably", async () => {
-  // Dormant only against an all-or-nothing server. The real server skips a
-  // foreign chunk without throwing, so a row CAN be omitted from an accepted
-  // batch repeatedly — it must not retry forever, and it must not be lost.
   const TARGET = "target-ack-omitted";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const source = new FakeSyncSource([
@@ -295,7 +247,6 @@ test("goal stage 2: a row the echo keeps omitting burns a BOUNDED ack_omitted bu
         sentBatches.push(batch.sessions.map((s) => s.externalSessionId));
         return Promise.resolve({
           accepted: true as const,
-          // The server persists everything EXCEPT s1, every single time.
           acceptedSessionIds: batch.sessions
             .map((s) => s.externalSessionId)
             .filter((id) => id !== "s1"),
@@ -315,15 +266,11 @@ test("goal stage 2: a row the echo keeps omitting burns a BOUNDED ack_omitted bu
       advance(ACK_OMITTED_BACKOFF_MS + 1);
       service.refresh();
     }
-    // Read BEFORE stop() — stop() clears source-derived state, dead-letters
-    // included, so a post-stop read would report 0 whatever happened.
     assert.equal(
       service.getSyncProgress().deadLetteredSessions,
       1,
       "the persistently omitted row dead-letters instead of retrying forever"
     );
-    // Bounded, not merely eventual: the row is re-sent exactly
-    // MAX_CONSECUTIVE_ACK_OMITTED times before the budget is spent.
     assert.deepEqual(
       sentBatches,
       [["s2", "s1"], ["s1"], ["s1"], ["s1"], ["s1"]],
@@ -355,19 +302,6 @@ test("goal stage 2: a row the echo keeps omitting burns a BOUNDED ack_omitted bu
 });
 
 test("goal stage 2: a permanently omitted row's re-drive is BOUNDED by MAX_ACK_OMITTED_DEAD_LETTERS", () => {
-  // The second-order bound (ISS-5090's, applied to `ack_omitted`). Recovery
-  // clears `ackOmittedCountById`, so a row the server never confirms would
-  // otherwise start a fresh MAX_CONSECUTIVE_ACK_OMITTED cycle every retry
-  // window for the life of the process — unbounded retry, and unbounded
-  // dead-letter telemetry with it (sync/AGENTS.md invariant 5). The surviving
-  // `ackOmittedCycleById` count makes the class terminal instead.
-  //
-  // Shaped like the sibling ISS-5090 fixture: every step skips past the
-  // progressive ladder's 24h cap, so an unbounded re-drive would send on nearly
-  // every one of the MAX_DRIVE_STEPS steps. Asserting a CEILING (not an exact
-  // count) keeps the once-per-idle-cycle dead-letter promotion — which revisits
-  // terminal rows too, and always has — from making this brittle, while still
-  // failing loudly on a regression to unbounded retry.
   const MAX_DRIVE_STEPS = 40;
   const TARGET = "target-ack-omitted-terminal";
   const source = new FakeSyncSource([
@@ -384,8 +318,6 @@ test("goal stage 2: a permanently omitted row's re-drive is BOUNDED by MAX_ACK_O
             s1Sends++;
           }
         }
-        // The batch is ACCEPTED and the server persists nothing — a foreign
-        // chunk whose assembly mismatch never resolves.
         return Promise.resolve({
           accepted: true as const,
           acceptedSessionIds: [],
@@ -416,18 +348,6 @@ test("goal stage 2: a permanently omitted row's re-drive is BOUNDED by MAX_ACK_O
 });
 
 test("PR #4862 (codex-connector P1): EVERY chunk of a drained tail requests the acceptedSessionIds echo", async () => {
-  // The stage-2 echo is REQUEST-GATED server-side: `desktop-agent-sessions-handler.ts`
-  // returns `acceptedSessionIds` only when the batch set `wantsAcceptedSessionIds`.
-  // The fresh-drain `buildBatch` set it, but `resolvePendingChunkTransition` built
-  // the TAIL batches without it — so every chunk after the first got a legacy
-  // `{ synced: true }`, which the client reads as the whole-batch ack and uses to
-  // durably clear the outbox row. That is the accept-without-persist hole stage 2
-  // exists to close, left open on the one path where the server's `persisted:false`
-  // skip is actually reachable (`isForeignChunk` is a chunked-payload condition).
-  //
-  // COUNTERFACTUAL: with the flag removed from `resolvePendingChunkTransition`,
-  // every tail chunk (index >= 1) reports `wantsAcceptedSessionIds === undefined`
-  // and this assertion fails.
   const source = new FakeSyncSource([makeOversizedSession("oversized")]);
   const sent: AgentSessionSyncTransportPayload[] = [];
   const service = makeService(source, (batch) => {
@@ -460,24 +380,6 @@ test("PR #4862 (codex-connector P1): EVERY chunk of a drained tail requests the 
 });
 
 test("PR #4862 (codex-connector P1): a NON-final chunk accepted but omitted from the echo discards the tail instead of draining over the hole", async () => {
-  // A non-final chunk the server ACCEPTED but did not PERSIST (the `isForeignChunk`
-  // skip) leaves a hole the rest of the tail can never fill: the server advances
-  // `pendingChunkReceived` only for a contiguous in-sequence chunk, so the final
-  // chunk arrives against a short count and never commits the revision. Worse, a
-  // later in-sequence chunk landing over that gap is NOT foreign, so it reports
-  // `persisted: true` and the echo acks it — clearing the outbox row for a session
-  // the server never committed. The drain must abandon the tail on the omission so
-  // the still-queued session re-prepares from chunk 0 and re-stages the sequence.
-  //
-  // COUNTERFACTUAL: without the fix (`splitAckedIds` short-circuiting on
-  // `hasMoreChunks`, so a non-final omission is invisible) the drain continues and
-  // the NEXT send after the rejected chunk is a mid-tail resume at index 2 rather
-  // than a fresh chunk 0 — the assertion below fails with `2 !== 0`.
-  // Big enough to split into 3+ chunks so index 1 is genuinely INTERIOR — the
-  // only shape that exercises this path. `makeOversizedSession` splits into two,
-  // where index 1 is the FINAL chunk and the (already covered) final-chunk
-  // omission fold handles it instead. Same construction as the ISS-4578 tail
-  // regression in the sibling suite, for the same reason.
   const bigEvents = Array.from({ length: 12_000 }, (_, index) => ({
     externalEventId: `oversized-event-${index}`,
     eventType: "ToolUse",
@@ -487,7 +389,6 @@ test("PR #4862 (codex-connector P1): a NON-final chunk accepted but omitted from
   const source = new FakeSyncSource([
     makeSyncedSession("oversized", "2026-06-08T12:00:00.000Z", bigEvents),
   ]);
-  // Each send attempt's chunk index, so the recovery step can be pinned exactly.
   const attempts: number[] = [];
   let rejectedOnce = false;
 
@@ -495,8 +396,6 @@ test("PR #4862 (codex-connector P1): a NON-final chunk accepted but omitted from
     const service = makeService(source, (batch) => {
       const chunkIndex = batch.sessions[0]?.chunk?.index ?? 0;
       attempts.push(chunkIndex);
-      // Reject exactly once, on the first INTERIOR (non-final) chunk: accepted at
-      // the batch level, but the row is absent from the echo.
       if (!rejectedOnce && chunkIndex === 1) {
         rejectedOnce = true;
         return Promise.resolve({
@@ -513,8 +412,6 @@ test("PR #4862 (codex-connector P1): a NON-final chunk accepted but omitted from
     service.start();
     for (let tick = 0; tick < 10; tick++) {
       await flushAgentSessionSync();
-      // The omission burns the bounded `ack_omitted` budget, which defers the row
-      // with backoff — step past it so the re-prepare is observable.
       advance(ACK_OMITTED_BACKOFF_MS + 1);
       service.refresh();
     }
@@ -536,12 +433,6 @@ test("PR #4862 (codex-connector P1): a NON-final chunk accepted but omitted from
 });
 
 test("ISS-6202: an accepted ack that confirms ZERO rows emits no Success and advances no accepted work", async () => {
-  // The server ACCEPTS the envelope and echoes an empty `acceptedSessionIds` —
-  // it persisted nothing (the live `isForeignChunk` skip reaches exactly this
-  // shape). Before the guard, the same batch emitted the `ack_omitted` Failure
-  // AND an unconditional batch-level Success, so a batch that persisted nothing
-  // was reported as both a failure and forward progress, and the Success
-  // advanced accepted sync burn-down for work no row acked.
   const TARGET = "target-iss-6202-empty-echo";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const source = new FakeSyncSource([
@@ -556,9 +447,6 @@ test("ISS-6202: an accepted ack that confirms ZERO rows emits no Success and adv
   );
 
   service.start();
-  // The REAL pass-completion signal, not one event-loop turn: ack processing
-  // spans several async hops (the awaited durable clear among them), so a
-  // fixed-turn flush leaves these assertions racing the pass (whitlockk review).
   await service.whenSessionSyncSettled();
   service.stop();
 
@@ -568,8 +456,6 @@ test("ISS-6202: an accepted ack that confirms ZERO rows emits no Success and adv
     ),
     "a batch the server confirmed nothing for must NOT report a Success outcome"
   );
-  // The failure side is unchanged: the omission is still measured, so removing
-  // the Success cannot make a zero-persistence batch silent.
   assert.deepEqual(
     telemetry.sync
       .filter((event) => event.reason === SyncReason.AckOmitted)
@@ -577,11 +463,6 @@ test("ISS-6202: an accepted ack that confirms ZERO rows emits no Success and adv
     [DesktopSyncBatchOutcome.Failure],
     "the omitted row still emits exactly one ack_omitted Failure event"
   );
-  // ...and it is still measured AS A POST. Gating Success removed the only event
-  // that carried this batch's bytes and round-trip time, so a run of zero-row
-  // echoes would have burned wire and shown up free — hiding the resend
-  // amplification `ack_omitted` exists to expose (whitlockk review). The omission
-  // event is now the terminal event for the POST and carries its cost.
   const omittedEvent = telemetry.sync.find(
     (event) => event.reason === SyncReason.AckOmitted
   );
@@ -607,9 +488,6 @@ test("ISS-6202: an accepted ack that confirms ZERO rows emits no Success and adv
 });
 
 test("ISS-6202 control: a fully-confirmed ack still reports Success", async () => {
-  // The counterfactual guard on the test above. Without this, the ISS-6202 fix
-  // could pass by suppressing the Success event on every accepted batch, which
-  // would stop accepted burn-down advancing at all.
   const TARGET = "target-iss-6202-full-echo";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const source = new FakeSyncSource([
@@ -650,15 +528,6 @@ test("ISS-6202 control: a fully-confirmed ack still reports Success", async () =
 });
 
 test("ISS-6202 (whitlockk review): a PARTIAL echo carries the POST's bytes and latency EXACTLY once — on the Success, never on the omission too", async () => {
-  // The double-count direction of "exactly once". The acked row's Success is the
-  // terminal event for this POST, so it carries the cost and the `ack_omitted`
-  // event stays a pure per-row signal (`payloadBytes: 0`, no latency sample).
-  //
-  // COUNTERFACTUAL: make `foldOmittedRows` carry `input.payloadBytes` /
-  // `input.latencyMs` unconditionally — the obvious way to "fix" the dropped
-  // cost — and this batch's bytes are counted twice in burn-down while one round
-  // trip enters the latency distribution as two samples. Both assertions below
-  // fail.
   const TARGET = "target-iss-6202-partial-echo";
   const key = buildAgentSessionSyncSourceKey(TARGET);
   const source = new FakeSyncSource([
@@ -671,7 +540,6 @@ test("ISS-6202 (whitlockk review): a PARTIAL echo carries the POST's bytes and l
     (batch) =>
       Promise.resolve({
         accepted: true as const,
-        // s2 persisted, s1 omitted — one batch, both dispositions.
         acceptedSessionIds: batch.sessions
           .map((s) => s.externalSessionId)
           .filter((id) => id !== "s1"),
@@ -713,12 +581,6 @@ test("ISS-6202 (whitlockk review): a PARTIAL echo carries the POST's bytes and l
   );
 });
 
-/**
- * How many emitted events carried the POST's bytes, and how many carried its
- * round-trip latency. Compared against `{ bytes: 1, latency: 1 }` it fails in
- * BOTH directions — 0 when the fix drops the cost, 2 when a second event
- * re-reports it.
- */
 function batchCostCarrierCounts(events: SessionSyncBatchEvent[]): {
   bytes: number;
   latency: number;

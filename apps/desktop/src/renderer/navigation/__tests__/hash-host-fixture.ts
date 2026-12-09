@@ -1,7 +1,6 @@
 import type { DesktopHashHost } from "../desktop-adapter";
 
 export type FakeHashHost = DesktopHashHost & {
-  /** Simulate an external hash change (user-typed, main-process, legacy). */
   externallySetHash: (rawHash: string) => void;
   getWrites: () => readonly string[];
 };

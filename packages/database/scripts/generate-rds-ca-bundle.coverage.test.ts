@@ -6,11 +6,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Self-signed test certificate (CN=Not RDS Test), generated locally with
-// `openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=Not RDS Test/O=ExampleCorp"`
-// purely as fixture data for X509Certificate parsing — never fetched, never a
-// real CA. Appended to the genuine embedded bundle so the combined PEM still
-// clears MIN_EXPECTED_CERTS before the per-certificate RDS-subject check runs.
 const NON_RDS_CERT = `-----BEGIN CERTIFICATE-----
 MIIDOjCCAiKgAwIBAgITfmy9uVnGqDjqfAkfrY4xeN5FRzANBgkqhkiG9w0BAQsF
 ADAtMRUwEwYDVQQDDAxOb3QgUkRTIFRlc3QxFDASBgNVBAoMC0V4YW1wbGVDb3Jw

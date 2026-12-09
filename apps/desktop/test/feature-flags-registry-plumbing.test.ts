@@ -1,20 +1,3 @@
-/**
- * @file feature-flags-registry-plumbing.test.ts
- * @description ISS-6544 — the closed-by-default plumbing contract, DERIVED FROM
- * THE REGISTRY rather than from a hand-written list of flags.
- *
- * `feature-flags-shared-ui.test.ts` enforces the same contract per flag, but it
- * iterates a hand-maintained array: a flag nobody remembered to add was never
- * checked, and nothing failed. That is how eleven registered Labs flags reached
- * `main` with no `DesktopSettings` member and no `DEFAULT_DESKTOP_SETTINGS`
- * entry — `getAll()` reported `undefined` for each of them on a fresh profile,
- * which is not closed-by-default, it is unspecified.
- *
- * Every assertion below enumerates `FEATURE_FLAGS`, so adding a flag without its
- * field or default fails here with NO list to edit. Its sibling keeps the
- * per-flag claims a registry walk cannot make — that a desktop key is
- * byte-identical to the `@repo/api` constant its web PostHog twin also aliases.
- */
 import assert from "node:assert/strict";
 import { RECOMMENDED_DATA_SYNC_LEVEL } from "@repo/api/src/types/data-sync-level";
 import { afterEach, test } from "vitest";
@@ -25,6 +8,7 @@ import {
   DESKTOP_COLLECT_CLAUDE_ENABLED_FEATURE_FLAG_KEY,
   DESKTOP_COLLECT_COPILOT_ENABLED_FEATURE_FLAG_KEY,
   DESKTOP_COLLECT_CURSOR_ENABLED_FEATURE_FLAG_KEY,
+  DESKTOP_COLLECT_GROK_ENABLED_FEATURE_FLAG_KEY,
 } from "../src/shared/feature-flags-collection.js";
 import {
   cleanupFeatureFlagStores,
@@ -36,16 +20,6 @@ import {
 afterEach(cleanupFeatureFlagStores);
 
 test("ISS-6544: the enumeration every gate below walks is non-vacuous", () => {
-  // Each test in this file states its claim as "no flag violates X", which an
-  // empty or collapsed enumeration satisfies trivially — a registry-derived
-  // suite's one structural failure mode. `FEATURE_FLAGS` is a static `as const`
-  // array with no filter or lazy population, so today it cannot arrive empty;
-  // this pins that rather than assuming it survives the next refactor.
-  //
-  // Losing individual entries (rather than all of them) is caught by the ledger
-  // reconciliation in `labs-setting-key-ledger.test.ts`: `LABS_SETTING_KEY_LEDGER`
-  // is append-only, so a key that leaves the registry without a sweep entry is
-  // stranded there and reported. That check is not repeated here.
   assert.ok(
     FEATURE_FLAGS.length > 0,
     "FEATURE_FLAGS is empty — every per-flag assertion in this file passes vacuously"
@@ -87,36 +61,11 @@ test("ISS-6544: every registered flag carries a DEFAULT_DESKTOP_SETTINGS default
   );
 });
 
-/**
- * The individual keys that may legitimately ship ON, so that every OTHER key —
- * including one added later to an already-exempt category — is covered.
- *
- * Per-KEY, not per-category (whitlockk, PR #5117). A category exemption grants
- * itself to flags that do not exist yet: `Cloud` was exempted for the one
- * operational connection switch below, and that exemption would have silently
- * covered every future Cloud flag, so a new user-facing Cloud toggle shipping
- * `default: true` would have passed a gate whose entire subject is
- * closed-by-default. Naming the keys makes each `true` an explicit, reviewed
- * decision: a new one is RED until a human adds it here.
- *
- * Nor is the reverse framing available — `category === "Labs"` would be far too
- * narrow. The Labs settings panel groups by category and renders every
- * non-hidden registry flag, so "flag toggle" in ISS-4779's sense spans
- * `Experimental` ("Unfinished work. Expect rough edges."), `Diagnostics` and
- * `Security` as well.
- *
- * The three collectors are ON because collection is the product and turning one
- * off is the user's lever (FEA-3741); `cloudConnectionEnabled` is the relay
- * connection switch that the Relay/Gateway tab owns. All four are operational
- * controls with a dedicated surface, none is a dark-launched UI treatment, and
- * every one is `hiddenFromLabs`.
- */
 const FlagKeyAllowedToShipOpen = {
   CollectClaude: DESKTOP_COLLECT_CLAUDE_ENABLED_FEATURE_FLAG_KEY,
   CollectCursor: DESKTOP_COLLECT_CURSOR_ENABLED_FEATURE_FLAG_KEY,
   CollectCopilot: DESKTOP_COLLECT_COPILOT_ENABLED_FEATURE_FLAG_KEY,
-  // The registry declares this one inline (`key: "cloudConnectionEnabled"`),
-  // so there is no exported constant to import the way the collectors have.
+  CollectGrok: DESKTOP_COLLECT_GROK_ENABLED_FEATURE_FLAG_KEY,
   CloudConnection: "cloudConnectionEnabled",
 } as const;
 type FlagKeyAllowedToShipOpen =
@@ -139,8 +88,6 @@ test("ISS-6544 / ISS-4779: every flag outside the named exemptions is closed by 
   );
 
   // An exemption for a key that is no longer registered is a live licence for
-  // whoever next reuses the name, and it rots invisibly because nothing else
-  // reads this list.
   const registeredKeys = new Set(FEATURE_FLAGS.map((def) => def.key));
   const stale = Object.values(FlagKeyAllowedToShipOpen).filter(
     (key) => !registeredKeys.has(key)
@@ -152,23 +99,7 @@ test("ISS-6544 / ISS-4779: every flag outside the named exemptions is closed by 
   );
 });
 
-// Deliberately its own test rather than a third assertion in the one above: a
-// key can lose `hiddenFromLabs` while every default is still correct, and
-// node:test would otherwise report only the first failing assertion in a shared
-// body — the ordering that already lets a default-open violation mask the
-// staleness check.
 test("ISS-6544 / ISS-4779: every key exempted from closed-by-default is hidden from Labs", () => {
-  // The exemption's own premise, asserted instead of asserted-about. The
-  // docstring on `FlagKeyAllowedToShipOpen` justifies each `default: true` on
-  // three properties; this is the machine-checkable one. `hiddenFromLabs` is
-  // optional on the definition, so dropping it typechecks, and `LAB_FLAGS` in
-  // a future generic flag surface would read `FEATURE_FLAGS.filter((flag) => !flag.hiddenFromLabs)` —
-  // an exempt key that loses the property renders an ON-by-default toggle in
-  // a future generic flag surface while the exemption keeps suppressing the gate that would
-  // have caught the default. Three of the four are pinned in
-  // `feature-flags.test.ts` as collectors; that leaves the fourth to whoever
-  // remembers, which is what this closes. The walk is over the registry, so an
-  // exempted key that is not registered at all is the staleness check's, above.
   const exposed = FEATURE_FLAGS.filter(
     (def) =>
       KEYS_ALLOWED_TO_SHIP_OPEN.has(def.key as FlagKeyAllowedToShipOpen) &&
@@ -183,12 +114,6 @@ test("ISS-6544 / ISS-4779: every key exempted from closed-by-default is hidden f
 });
 
 test("ISS-6544: getAll() reports a boolean for every registered flag on a fresh profile", () => {
-  // The contract `getFlag` cannot check. `getFlag` resolves through a `FlagKey`
-  // cast to the REGISTRY default, so it answers `false` even for a key that
-  // never landed on `DesktopSettings`. `getAll()` spreads
-  // `DEFAULT_DESKTOP_SETTINGS` over the raw store, so a missing field surfaces
-  // there and only there — as `undefined`, which every consumer that forwards
-  // the settings object then reads as "not set" rather than "off".
   const store = makeFeatureFlagStore();
   const all = store.getAll() as Record<string, unknown>;
   const unspecified = FEATURE_FLAGS.filter(
@@ -202,20 +127,10 @@ test("ISS-6544: getAll() reports a boolean for every registered flag on a fresh 
   );
 });
 
-/**
- * ISS-10554: the first-launch seed PERSISTS the connectivity/transcript flags the
- * recommended data sync level derives, so on a fresh store those three resolve to
- * the seeded value rather than to their registry default. Every other flag still
- * resolves its registry default, and the setFlag round-trip below is unchanged
- * for all of them.
- */
 const FIRST_LAUNCH_SEEDED_FLAGS: Record<string, unknown> =
   dataSyncLevelToBooleans(RECOMMENDED_DATA_SYNC_LEVEL);
 
 test("ISS-6544: every registered flag round-trips through getFlag/setFlag", () => {
-  // One store for the whole sweep: the boot migrations run at CONSTRUCTION, so
-  // within a single session `getFlag`/`setFlag` on distinct keys cannot interact.
-  // (Its sibling below re-runs those migrations, and there the isolation matters.)
   const store = makeFeatureFlagStore();
   const broken: string[] = [];
 
@@ -226,9 +141,6 @@ test("ISS-6544: every registered flag round-trips through getFlag/setFlag", () =
       broken.push(`${def.key}: getFlag did not resolve its fresh-store value`);
       continue;
     }
-    // Flip away from the value actually on a fresh store, not from the registry
-    // default: for a flag the first-launch seed persists they differ, and
-    // flipping from the default would "set" it to the value it already has.
     store.setFlag(def.key as FlagKey, !expected);
     if (store.getFlag(def.key as FlagKey) !== !expected) {
       broken.push(`${def.key}: setFlag did not round-trip`);
@@ -239,27 +151,11 @@ test("ISS-6544: every registered flag round-trips through getFlag/setFlag", () =
 });
 
 test("ISS-6544: a user's opt-in to any registered flag survives a relaunch", () => {
-  // A key that is BOTH registered and swept by `removeRetiredKeys` is deleted on
-  // every boot, so the flag toggle silently reverts to OFF after each restart.
-  // That is how `cloud-read-cutover-gate` behaved: retired by #4633, then
-  // resurrected into the registry by a stale branch while its sweep entry
-  // stayed. Written against the STORE, not the sweep list, so any future cause
-  // of a non-durable opt-in fails here too.
-  //
-  // One isolated store PER FLAG, unlike the sibling above, and deliberately so:
-  // this reopens the profile, which re-runs the boot migrations. `migrateDataSyncLevel`
-  // derives `cloudConnectionEnabled`/`transcriptSyncEnabled`/`cloudCommandsPaused`
-  // from whichever legacy flags a profile carries, so a profile holding every
-  // flag at once would have those three rewritten by each other and the test
-  // would stop measuring per-flag durability.
   const nonDurable: string[] = [];
 
   for (const def of FEATURE_FLAGS) {
     const dir = makeFeatureFlagStoreDir();
     const first = openFeatureFlagStore(dir);
-    // Same reason as the sweep above: opt IN away from the value a fresh store
-    // actually holds, which the first-launch seed makes differ from the registry
-    // default for the flags that seed writes.
     const seededValue = FIRST_LAUNCH_SEEDED_FLAGS[def.key];
     const optIn = !(typeof seededValue === "boolean"
       ? seededValue

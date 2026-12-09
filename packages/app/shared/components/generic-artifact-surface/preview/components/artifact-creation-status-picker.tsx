@@ -36,7 +36,6 @@ import type {
   ArtifactStatus as PreviewStatus,
 } from "../fixtures";
 
-/** Creation has no artifact ID, so it reuses the champion's status facets and target grouping without inventing an editor commit. */
 export function ArtifactCreationStatusPicker({
   kind,
   onChange,

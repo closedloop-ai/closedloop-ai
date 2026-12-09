@@ -1,9 +1,3 @@
-/**
- * The Delivery view's Merged PRs, prior window, closed-unmerged count and median
- * read the Branches card's fold (ISS-12408). These cases drive the real reader
- * against a fake `$queryRaw` and pin what it asks for and how it maps the answer.
- */
-
 import { InsightsScope } from "@repo/api/src/types/insights";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -93,6 +87,7 @@ describe("readDeliveryPullRequestFacts", () => {
       closedUnmerged: 3,
       medianSize: 240,
       priorMerged: 8,
+      prior: { merged: 8, closedUnmerged: 0, medianSize: null },
     });
   });
 
@@ -138,6 +133,25 @@ describe("readDeliveryPullRequestFacts", () => {
       closedUnmerged: 0,
       medianSize: null,
       priorMerged: 0,
+      prior: null,
+    });
+  });
+
+  it("ISS-14528 maps the prior window's closed-unmerged count and median", async () => {
+    mockFold(
+      [],
+      [
+        foldRow("current", { merged: 6, closed_unmerged: 2, median_size: 90 }),
+        foldRow("prior", { merged: 4, closed_unmerged: 4, median_size: 60 }),
+      ]
+    );
+
+    const facts = await readDeliveryPullRequestFacts(CTX, RANGE);
+
+    expect(facts.prior).toEqual({
+      merged: 4,
+      closedUnmerged: 4,
+      medianSize: 60,
     });
   });
 });

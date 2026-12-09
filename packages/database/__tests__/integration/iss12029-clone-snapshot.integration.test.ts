@@ -1,17 +1,3 @@
-/**
- * ISS-12029 replay, against real Postgres: a parent and child committed to
- * `public` by another connection between two of the clone's table copies, the
- * way stage `integration-tests` writes teams → projects → artifacts while a
- * preview clones. Each table copy must read the same snapshot, or the child
- * lands without its parent and the FK drain fails with 23503.
- *
- * A table rewrite committed after that snapshot reads as empty to it, so a
- * concurrent `ALTER COLUMN TYPE` on a table not yet copied must not leave the
- * preview with that table empty.
- *
- * Skips when DATABASE_URL is unset.
- */
-
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

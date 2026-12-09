@@ -35,9 +35,9 @@ describe("ISS-12929 724-F5 project board filters", () => {
     vi.useRealTimers();
   });
 
-  it("narrows nothing when no filter or search is set", () => {
-    expect(projectBoardFilters(undefined, "  ", NOW)).toBeUndefined();
-    expect(projectBoardFilters(NONE, "", NOW)).toBeUndefined();
+  it("narrows nothing when no filter is set", () => {
+    expect(projectBoardFilters(undefined, NOW)).toBeUndefined();
+    expect(projectBoardFilters(NONE, NOW)).toBeUndefined();
   });
 
   it("resolves a date preset to absolute bounds and drops a half-entered range", () => {
@@ -51,7 +51,6 @@ describe("ISS-12929 724-F5 project board filters", () => {
           },
           statuses: [IssueStatus.Todo],
         },
-        "",
         NOW
       )
     ).toEqual({
@@ -72,7 +71,6 @@ describe("ISS-12929 724-F5 project board filters", () => {
             startDate: NOW,
           },
         },
-        "",
         NOW
       )
     ).toBeUndefined();
@@ -86,14 +84,16 @@ describe("ISS-12929 724-F5 project board filters", () => {
       date: { field: ArtifactDateField.UpdatedAt, preset: DatePreset.Last24h },
     };
     const rendered = renderHook(
-      ({ text }) => useProjectBoardFilters(filters, text),
-      { initialProps: { text: "" } }
+      ({ selection }) => useProjectBoardFilters(selection),
+      { initialProps: { selection: filters } }
     );
     const first = rendered.result.current;
     vi.setSystemTime(new Date(NOW.getTime() + 60_000));
-    rendered.rerender({ text: "" });
+    rendered.rerender({ selection: { ...filters } });
     expect(rendered.result.current).toBe(first);
-    rendered.rerender({ text: "apollo" });
+    rendered.rerender({
+      selection: { ...filters, statuses: [IssueStatus.Todo] },
+    });
     expect(rendered.result.current?.dateWindow?.to).toEqual(
       new Date(NOW.getTime() + 60_000)
     );

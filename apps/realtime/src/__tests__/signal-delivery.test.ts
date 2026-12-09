@@ -59,7 +59,6 @@ import {
 } from "./edge-harness";
 import { fakeClientFactory } from "./fake-listener-client";
 
-/** A kind and a signal type no code in the service names. */
 const PROBE = `probe:${ORG_A}:x`;
 const PROBE_TYPE = "probe.fired";
 const DOC_1 = `comments:${ORG_A}:doc-1`;
@@ -130,7 +129,6 @@ function envelope(fields: Record<string, unknown>): string {
   });
 }
 
-/** Every event a client received, in order. */
 function record(client: ClientSocket): [string, unknown][] {
   const received: [string, unknown][] = [];
   client.onAny((event: string, payload: unknown) => {
@@ -175,7 +173,6 @@ describe("signal fan-out", () => {
     const probeReceived = nextEvent(inProbe, RealtimeEvent.Signal);
     fanOut(envelope({ c: PROBE, t: PROBE_TYPE }));
     await probeReceived;
-    // Same socket, same order: the sentinel arrives after anything sent before it.
     const sentinel = nextEvent(inDoc, RealtimeEvent.Signal);
     fanOut(envelope({ t: "sentinel" }));
     await sentinel;
@@ -347,7 +344,6 @@ describe("resync", () => {
 
     expect(resyncAll(edge.io)).toBe(1);
     await nextEvent<ResyncPayload>(twoRooms, RealtimeEvent.Resync);
-    // An acked round trip: any resync sent to this socket arrives before it.
     await emitWithAck(noRooms, RealtimeEvent.Leave, { channel: DOC_1 });
 
     expect(twoRoomsEvents).toEqual([[RealtimeEvent.Resync, {}]]);

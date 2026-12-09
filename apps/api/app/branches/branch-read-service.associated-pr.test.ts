@@ -147,9 +147,6 @@ describe("branchReadService associated PR selection", () => {
     mockDb.artifact.findMany.mockResolvedValue([
       makeBranchRow({
         pullRequestDetails: [
-          // The real desktop stub: server-derived identity and not one
-          // measured fact. A row carrying a title or LOC was fetched from the
-          // provider and is NOT this case.
           makeCurrentPullRequestDetail({
             number: 7,
             prState: GitHubPRState.Open,
@@ -168,9 +165,6 @@ describe("branchReadService associated PR selection", () => {
       offset: 0,
     });
 
-    // `pr_state` is NOT NULL with a `@default(OPEN)`, so a row nobody observed
-    // reads Open. The row reports null instead of restating that default — and
-    // keeps the number and URL, because the PR does exist.
     expect(response.items[0]).toMatchObject({
       prNumber: 7,
       prState: null,

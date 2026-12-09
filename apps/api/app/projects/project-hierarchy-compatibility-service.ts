@@ -25,7 +25,6 @@ import {
 } from "@/app/documents/project-artifact-placement-service";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 
-/** Keep the flag-off hierarchy wire contract on the consolidated placement writer. */
 export const projectHierarchyCompatibilityService = {
   async getRevision(
     projectId: string,

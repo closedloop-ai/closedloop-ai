@@ -1,12 +1,3 @@
-/**
- * ISS-11280: `ensureBranchArtifactRow` (singular) and
- * `materializeSessionBranchAggregate` are only ever called by the branch
- * materialization retry drain (a different lane's file), so none of the
- * sibling `branch-links*.test.ts` suites — which all drive the batch entry
- * point `persistSessionBranchArtifactLinks` — exercise them. These tests
- * call both functions directly against a small transaction double.
- */
-
 import { ArtifactType, BranchPushSource } from "@repo/api/src/types/artifact";
 import { Priority } from "@repo/api/src/types/common";
 import {
@@ -119,12 +110,10 @@ describe("ensureBranchArtifactRow (singular)", () => {
       branchLifecycleEvents: [],
       pullRequestObserved: true,
       branchRefObserved: false,
-      // no prRefs -> missing PR identity
     };
 
     const result = await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
       repositoryAuthority: authorityFor(REPO),
@@ -134,8 +123,6 @@ describe("ensureBranchArtifactRow (singular)", () => {
       status: BranchMaterializationStatus.NotMaterialized,
       cause: CloudBranchNonMaterializationKind.IdentityMismatch,
     });
-    // Rejected before any row lookup — proves the early return, not a lookup
-    // that happened to come back empty.
     expect(d.branchDetailFindFirst).not.toHaveBeenCalled();
   });
 
@@ -152,10 +139,8 @@ describe("ensureBranchArtifactRow (singular)", () => {
 
     const result = await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
-      // No authority resolved for this repo -> ensureBranchArtifactRow rejects.
       repositoryAuthority: undefined,
     });
 
@@ -181,7 +166,6 @@ describe("ensureBranchArtifactRow (singular)", () => {
 
     const result = await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
       repositoryAuthority: authorityFor(REPO),
@@ -209,7 +193,6 @@ describe("ensureBranchArtifactRow (singular)", () => {
 
     const result = await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
       repositoryAuthority: authorityFor(REPO),
@@ -244,7 +227,6 @@ describe("ensureBranchArtifactRow (singular)", () => {
 
     await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
       repositoryAuthority: authorityFor(REPO),
@@ -275,14 +257,11 @@ describe("ensureBranchArtifactRow (singular)", () => {
       method: "git_push",
       relation: ArtifactRefRelation.Created,
       branchLifecycleEvents: [],
-      // Real push, but no observed timestamp (older Desktop build) and no
-      // PR-head evidence — only `pushObserved` decides this branch.
       pushObserved: true,
     };
 
     await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
       repositoryAuthority: authorityFor(REPO),
@@ -324,7 +303,6 @@ describe("ensureBranchArtifactRow (singular)", () => {
 
     await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
       repositoryAuthority: authorityFor(REPO),
@@ -337,8 +315,6 @@ describe("ensureBranchArtifactRow (singular)", () => {
       sourceId: SESSION_ARTIFACT_ID,
       targetId: NEW_ARTIFACT_ID,
     });
-    // PullRequestHead evidence never claims `branchLinked` — that marker is
-    // reserved for INDEPENDENT branch evidence (SessionBranchLinkEvidenceSource).
     expect(writeData.create.metadata.branchLinked).toBeUndefined();
     expect(writeData.create.metadata.prRefs).toContainEqual(
       expect.objectContaining({ prNumber: 41 })
@@ -346,10 +322,6 @@ describe("ensureBranchArtifactRow (singular)", () => {
   });
 
   it("does not stamp firstPushedAt when the aggregate carries no push evidence at all", async () => {
-    // An existing branch artifact bypasses the createWhenAbsent gate, so the
-    // aggregate reaches persistMaterializedSessionBranchAggregate even though
-    // it carries no push evidence of its own (createWhenAbsent would be
-    // false for it and a fresh row would never materialize).
     const d = makeMaterializeTx(EXISTING_ARTIFACT_ID);
     const aggregate: BranchRefAggregate = {
       repositoryFullName: REPO,
@@ -357,13 +329,10 @@ describe("ensureBranchArtifactRow (singular)", () => {
       method: "git_commit",
       relation: ArtifactRefRelation.Created,
       branchLifecycleEvents: [],
-      // No pushedAt, no PR-head push evidence, and pushObserved absent — none
-      // of the three push-evidence branches should fire.
     };
 
     await materializeSessionBranchAggregate(d.tx, {
       organizationId: ORG,
-      projectId: null,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       aggregate,
       repositoryAuthority: authorityFor(REPO),

@@ -43,6 +43,24 @@ describe("scrollToAnchor", () => {
     expect(mark.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
   });
 
+  it("scrolls to the first piece of a split mark and highlights every piece", () => {
+    const first = addMark("th_1");
+    const other = addMark("th_other");
+    const second = addMark("th_1");
+
+    scrollToAnchor("th_1");
+
+    expect(first.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(second.scrollIntoView).not.toHaveBeenCalled();
+    expect(first.getAttribute(HIGHLIGHT_ATTR)).toBe("true");
+    expect(second.getAttribute(HIGHLIGHT_ATTR)).toBe("true");
+    expect(other.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
+
+    vi.advanceTimersByTime(1600);
+    expect(first.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
+    expect(second.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
+  });
+
   it("escapes the thread id so selector metacharacters match literally", () => {
     const threadId = 'th"] , .x[a="';
     const mark = addMark(threadId);
@@ -71,9 +89,6 @@ describe("scrollToAnchor", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  // Pins current behavior; looks odd because the first call's removal timer is
-  // never cancelled, so it clears the repeat call's highlight after 600ms
-  // instead of the full 1600ms.
   it("lets the first call's timer clear a repeat highlight on the same mark early", () => {
     const mark = addMark("th_1");
 

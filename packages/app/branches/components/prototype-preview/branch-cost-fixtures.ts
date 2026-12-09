@@ -34,11 +34,6 @@ type BranchCostProjection = {
 
 const SHARED_SESSION_ID = "session:shared-embeddings-seed";
 
-/**
- * Produces canonical List evidence from raw Session costs and global Branch
- * memberships. Filtering later may remove a Branch, but never shrinks the
- * divisor recorded here.
- */
 export function buildCanonicalCostEvidence(rows: readonly BranchRow[]): {
   completeBranchIds: string[];
   contributions: CostContribution[];
@@ -82,7 +77,6 @@ export function buildCanonicalCostEvidence(rows: readonly BranchRow[]): {
             distinctQualifyingBranchIds(spec).length,
           qualifyingBranchCount: branchIds.length,
         } satisfies CostContribution;
-        // One deliberate duplicate link proves stable identity reconciliation.
         return branchId === "br_1284" &&
           spec.sourceSessionId === SHARED_SESSION_ID
           ? [contribution, contribution]
@@ -97,7 +91,6 @@ export function buildCanonicalCostEvidence(rows: readonly BranchRow[]): {
   return { completeBranchIds, contributions, incompleteContributions };
 }
 
-/** Applies one lifetime projection to Detail, phase, and Session surfaces. */
 export function applyCanonicalBranchCosts(
   detail: BranchDetail,
   row: BranchRow

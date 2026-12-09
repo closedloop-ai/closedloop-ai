@@ -23,47 +23,20 @@ import {
   BRANCH_PRODUCT_READ_SNAPSHOT_MAX_WAIT_MS,
 } from "./branch-product-read-snapshot";
 
-/** ISS-12346: AI spend per window, computed in SQL with no caps (rulings C1-C6). */
-
 type ShareRow = { session_id: string; share: number };
 
 export type SlicePlan = CostSliceBoundaries & {
-  /** UTC days an edge falls inside, which no whole daily bucket can answer. */
   splitDays: string[];
 };
 
 const DAY_MS = 86_400_000;
 
-/**
- * The gate and the aggregation it licenses share one MVCC snapshot, on the
- * branch read's own full-corpus budget — this read spans the org's whole linked
- * session set, so `withDb.tx`'s 5s default would expire before the statements do.
- */
 const COST_FACTS_SNAPSHOT = {
   isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
   maxWait: BRANCH_PRODUCT_READ_SNAPSHOT_MAX_WAIT_MS,
   timeout: BRANCH_PRODUCT_READ_SNAPSHOT_FULL_CORPUS_TIMEOUT_MS,
 } as const;
 
-/**
- * Per-window spend for the branches in `cohortIds`. Every event is split evenly
- * across the distinct branches its session wrote to among the branches
- * `eligible` selects as `id` (the cohort is always counted in the divisor), and
- * a cohort branch takes its share.
- *
- * Whole days come from the daily rollup when it is fresh and complete for the
- * cohort's sessions, and only the days an edge falls inside are read from the
- * source events. Anything the rollup cannot vouch for is read from the events.
- *
- * ONE RepeatableRead snapshot carries the whole read (B4, tamsinb review on
- * #8791). The freshness gate and the aggregation that trusts it are separate
- * statements: on pooled connections a refresh pass purging a session's rollup
- * rows between them dropped that session's whole-day spend while its edge-day
- * events still counted and `unusable` stayed 0 — an undercount the card would
- * publish as Complete. The pre-ISS-12346 callers got this from the branch read
- * snapshot they ran inside; these reads take their own connection, so they open
- * their own, on that snapshot's budget rather than `withDb.tx`'s 5s default.
- */
 export function readCostMetricFacts(
   organizationId: string,
   cohortIds: readonly string[],
@@ -136,10 +109,6 @@ export function planSlices(windows: readonly CostMetricWindow[]): SlicePlan {
   };
 }
 
-/**
- * Each session that wrote to a cohort branch, with the cohort's fraction of the
- * branches it wrote to among the eligible set (the cohort always counted).
- */
 export function costSharesSql(
   organizationId: string,
   cohortIds: readonly string[],
@@ -180,7 +149,6 @@ export function costSharesSql(
     HAVING COUNT(*) FILTER (WHERE branch_id = ANY(${cohort}::uuid[])) > 0`;
 }
 
-/** The exact read: every event of every session, each cut into its slice. */
 export function costSlicesFromEventsSql(
   sessions: CostSessions,
   plan: SlicePlan
@@ -202,10 +170,16 @@ export function costSlicesFromEventsSql(
         COUNT(*) FILTER (WHERE usable.ok) AS included,
         COUNT(*) FILTER (WHERE NOT usable.ok) AS unusable
       FROM session_shares
-      INNER JOIN agent_session_token_events event
-        ON event.agent_session_id = session_shares.session_id
-        AND ${lowerBound}
-        AND event.event_created_at < ${edges.at(-1) ?? "infinity"}::timestamp
+      CROSS JOIN LATERAL (
+        SELECT event.estimated_cost, event.event_created_at
+        FROM agent_session_token_events event
+        WHERE event.agent_session_id = session_shares.session_id
+          AND ${lowerBound}
+          AND event.event_created_at < ${edges.at(-1) ?? "infinity"}::timestamp
+        -- ISS-13649: without the fence prod plans a parallel seq scan of the
+        -- whole table into a merge join (5,100 sessions, 2026-11-03).
+        OFFSET 0
+      ) event
       CROSS JOIN LATERAL (
         SELECT COALESCE(event.estimated_cost >= 0, FALSE) AS ok,
         width_bucket(event.event_created_at, ${edges}::timestamp[]) AS slice
@@ -225,11 +199,6 @@ export function costSlicesFromEventsSql(
       ))::int, 0`;
 }
 
-/**
- * Whole days from the daily rollup; the days an edge falls inside, from the
- * source events as of the rollup's own instant. The caller has established the
- * rollup is fresh and complete for these sessions.
- */
 export function costSlicesFromRollupSql(
   organizationId: string,
   sessions: CostSessions,

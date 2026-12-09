@@ -1,10 +1,3 @@
-/**
- * @file ISS-11283 branch coverage for the pure attribute-sanitizing helpers in
- * otel/codex-otel-writer.ts. Calls the exported `sanitizeCodexOtelAttributes`
- * directly (no DB) to reach the private `hasNonEmptySensitiveValue` and
- * `toStorableAttributeValue` branches that the existing suites never exercise
- * because every fixture attribute value there is a plain non-empty string.
- */
 import { describe, expect, it } from "vitest";
 import {
   CODEX_OTEL_MAX_ATTRIBUTE_COUNT,
@@ -31,12 +24,6 @@ describe("sanitizeCodexOtelAttributes: attribute key length gate", () => {
   });
 
   it("passes a key exactly at the max length through to the sensitivity check (boundary: > not >=)", () => {
-    // 120 filler chars + "." + "prompt" (6) + 1 leading char = 128 exactly.
-    // The "." boundary before "prompt" is required by SENSITIVE_ATTRIBUTE_RE
-    // (it only matches at a `._-`/start/end boundary), and being at the
-    // string's end satisfies the trailing boundary too. At exactly the max
-    // length the key must NOT be dropped by the length gate — only a key
-    // that exceeds it.
     const boundaryKey = `p${"x".repeat(120)}.prompt`;
     expect(boundaryKey.length).toBe(CODEX_OTEL_MAX_ATTRIBUTE_KEY_LENGTH);
     const result = sanitizeCodexOtelAttributes({
@@ -47,11 +34,6 @@ describe("sanitizeCodexOtelAttributes: attribute key length gate", () => {
   });
 
   it("drops an over-length key before it ever reaches the sensitivity check", () => {
-    // Exceeds the max length AND contains ".token." (with boundary dots on
-    // both sides, so it would match SENSITIVE_ATTRIBUTE_RE), so if the length
-    // gate's `continue` were skipped the key would fall through into the
-    // sensitive branch and get redacted. It must not: the length gate runs
-    // first.
     const overLengthSensitiveKey = `${"x".repeat(119)}.token.${"x".repeat(10)}`;
     expect(overLengthSensitiveKey.length).toBeGreaterThan(
       CODEX_OTEL_MAX_ATTRIBUTE_KEY_LENGTH
@@ -72,8 +54,6 @@ describe("sanitizeCodexOtelAttributes: attribute count gate", () => {
         "unused",
       ])
     );
-    // Inserted AFTER exactly CODEX_OTEL_MAX_ATTRIBUTE_COUNT filler entries, so
-    // it sits past the slice cap and must never be considered.
     const result = sanitizeCodexOtelAttributes({
       ...filler,
       "session.id": "should-be-capped-out",
@@ -214,10 +194,6 @@ describe("sanitizeCodexOtelAttributes: toStorableAttributeValue over allowlisted
       "gen_ai.system": { nested: true },
     });
 
-    // Not merely `undefined` when read — genuinely ABSENT. A mutant that
-    // widens the `&&` guard to `||` would set `sanitized[key] = undefined`
-    // explicitly, which also reads as `undefined` but is a different key
-    // presence than never having been set at all.
     expect(Object.hasOwn(result, "gen_ai.system")).toBe(false);
   });
 

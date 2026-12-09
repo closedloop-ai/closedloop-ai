@@ -1,9 +1,5 @@
 import { organizationId } from "./branch-read-service.test-helpers";
 
-/**
- * A branch row's `assignee` relation, which is the branch Owner (ISS-12463).
- * Pass it to `makeBranchRow({ assignee })`.
- */
 export function makeBranchAssignee(
   userId: string,
   overrides: {

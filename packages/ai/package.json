@@ -9,12 +9,12 @@
     "test:coverage": "vitest run --coverage --coverage.reporter=json --coverage.reporter=json-summary --coverage.reportOnFailure '--coverage.include=*.{ts,tsx}' '--coverage.include=lib/**/*.{ts,tsx}'"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.75",
-    "@ai-sdk/openai": "^3.0.62",
-    "@ai-sdk/provider": "^3.0.10",
-    "@ai-sdk/react": "^3.0.177",
+    "@ai-sdk/anthropic": "^3.0.89",
+    "@ai-sdk/openai": "^3.0.77",
+    "@ai-sdk/provider": "^3.0.19",
+    "@ai-sdk/react": "^3.0.216",
     "@t3-oss/env-nextjs": "^0.13.11",
-    "ai": "^6.0.175",
+    "ai": "^6.0.214",
     "react": "19.2.9",
     "streamdown": "^2.3.0",
     "tailwind-merge": "^3.6.0",
@@ -27,6 +27,6 @@
     "@types/react": "^19.2.17",
     "@types/react-dom": "19.2.3",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

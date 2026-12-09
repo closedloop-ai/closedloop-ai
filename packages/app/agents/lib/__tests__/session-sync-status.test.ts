@@ -33,8 +33,6 @@ describe("getTranscriptDispositionLabel", () => {
   });
 
   it("returns null for an unrecognized (version-skewed) disposition", () => {
-    // A newer producer can send a disposition this client does not know yet;
-    // the label must degrade to null rather than a runtime `undefined`.
     expect(
       getTranscriptDispositionLabel(
         "someFutureDisposition" as TranscriptDisposition
@@ -88,7 +86,6 @@ describe("getSessionSyncStatus", () => {
     expect(status.freshnessLabel).toBe("Last synced 11 min ago");
     expect(status.valueLabel).toBe("Synced · Last synced 11 min ago");
     expect(status.tone).toBe("success");
-    // Synced is a nominal steady state — no attention treatment.
     expect(status.attention).toBe(false);
   });
 
@@ -170,16 +167,12 @@ describe("getSessionSyncStatus", () => {
 
     expect(status.dispositionLabel).toBeNull();
     expect(status.freshnessLabel).toBe("Last synced 11 min ago");
-    // No leading `undefined · ` — only the freshness half renders.
     expect(status.valueLabel).toBe("Last synced 11 min ago");
   });
 });
 
 describe("ISS-9884: the failedTransient pair that means paused, not retrying", () => {
   it("renders Upload paused in warning tone for environment_unavailable", () => {
-    // The whole point of the reason reaching the list. Before it did, this row
-    // read "Sync failed, retrying" in danger red while the detail panel said
-    // "Transcript upload paused" about the same transcript.
     const status = getSessionSyncStatus(
       {
         transcriptDisposition: TranscriptDisposition.FailedTransient,
@@ -195,9 +188,6 @@ describe("ISS-9884: the failedTransient pair that means paused, not retrying", (
   });
 
   it("leaves the re-queued producer of the SAME disposition unchanged", () => {
-    // The control. `failedTransient` with no reason is the ordinary
-    // retryable upload failure the desktop re-queues with backoff, and
-    // "It retries automatically" is true of it.
     const status = getSessionSyncStatus(
       { transcriptDisposition: TranscriptDisposition.FailedTransient },
       { now: NOW }
@@ -208,8 +198,6 @@ describe("ISS-9884: the failedTransient pair that means paused, not retrying", (
   });
 
   it("needs BOTH halves: the reason alone does not pause another disposition", () => {
-    // A version-skewed producer can carry a reason on a row whose verdict it
-    // did not produce. Only the pair names the paused state.
     const status = getSessionSyncStatus(
       {
         transcriptDisposition: TranscriptDisposition.FailedPermanent,

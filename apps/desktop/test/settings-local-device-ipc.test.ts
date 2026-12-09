@@ -10,10 +10,6 @@ import {
   SETTINGS_LOCAL_DEVICE_CHANNEL,
 } from "../src/shared/settings-local-device-contract.js";
 
-// ISS-8379 (PRD-691): the producer half of the Settings local-device contract.
-// The renderer half (skew, malformed payloads) is covered by
-// `src/renderer/settings-host/__tests__/desktop-settings-host-adapter.test.ts`.
-
 type IpcHandler = (event: unknown, payload?: unknown) => unknown;
 
 const UNTRUSTED_EVENT = { sender: {} };
@@ -45,8 +41,6 @@ function registerHandler(deps: SettingsLocalDeviceIpcDeps): IpcHandler {
     },
     deps
   );
-  // Independent literal, not the exported constant: renaming the channel on one
-  // side only must fail here rather than pass by construction.
   const handler = handlers.get("desktop:get-settings-local-device");
   if (!handler) {
     throw new Error(
@@ -75,9 +69,6 @@ describe("settings local-device IPC (ISS-8379)", () => {
       })
     );
 
-    // Without the gate the handler would build the payload — which is how the
-    // machine name and the cloud compute-target id would reach an untrusted
-    // window — instead of throwing.
     assert.throws(() => handler(UNTRUSTED_EVENT), UNTRUSTED_SENDER_ERROR);
     assert.equal(getMachineName.mock.calls.length, 0);
     assert.equal(getComputeTargetId.mock.calls.length, 0);
@@ -101,10 +92,6 @@ describe("settings local-device IPC (ISS-8379)", () => {
       makeDeps({ getComputeTargetId: () => null })
     );
 
-    // `in`, not a value comparison: a `null` here would satisfy a
-    // `computeTargetId == null` assertion while still shipping the key to an
-    // older renderer that reads presence, which is the skew failure this
-    // contract exists to prevent.
     assert.equal("computeTargetId" in snapshot, false);
     assert.equal(snapshot.gatewayReachable, true);
   });
@@ -145,8 +132,6 @@ describe("settings local-device IPC (ISS-8379)", () => {
       appVersion: "1.2.3",
       gatewayPort: 41_234,
       gatewayReachable: true,
-      // A field this build has never heard of. A `.strict()` object here would
-      // reject the whole payload and blank the panel on every future field.
       harnessPosture: "unknown-to-this-build",
     });
 

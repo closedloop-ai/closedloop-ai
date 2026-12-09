@@ -1,18 +1,8 @@
-// Prototype-local session detail fixtures. Presentational only.
-// Mirrors the in-product `AgentSessionDetail` transcript-first layout: title,
-// properties, a cost-bar session timeline with event dots, the Session Trace
-// conversation, and a persistent comments rail.
-//
-// Everything here is DERIVED from the clicked row (duration, cost, harness,
-// provenance, status, name, repo) so the detail view reflects the session the
-// reader actually opened — a 4-minute 28-cent Copilot bump renders a short
-// two-turn trace, a 2-hour agent run renders a long one (review: the detail is
-// the handoff spec; it must not contradict the row).
-
-import { formatCost } from "@repo/app/shared/lib/format-utils";
+import { formatMinutesOfDayClock } from "@repo/app/shared/lib/date-utils";
+import { formatCost, formatElapsedMs } from "@repo/app/shared/lib/format-utils";
+import { buildCostEvents } from "./build-cost-events";
 import {
   formatAgo,
-  formatDuration,
   HARNESS_CONFIG,
   type Harness,
   Provenance,
@@ -22,8 +12,6 @@ import {
   type SessionStatus as SessionStatusType,
   shortRepoName,
 } from "./mock";
-
-// --- Session trace (the agents `SessionTrace` transcript) ------------------
 
 export type TraceInline = string | { code: string } | { pr: number };
 
@@ -41,13 +29,10 @@ export type TraceTurn = {
   row?: number;
   kind?: "idle";
   side: "human" | "agent";
-  /** Human source whose session produced this turn. */
   actorId?: string;
   actorName?: string;
   actorInitials?: string;
-  /** Elapsed offset within the session (e.g. "0:02"). */
   timeLabel: string;
-  /** Wall-clock time the message was sent (e.g. "9:16 AM"). */
   sentLabel?: string;
   durationLabel?: string;
   costLabel?: string;
@@ -55,11 +40,8 @@ export type TraceTurn = {
   blocks: TraceBlock[];
 };
 
-// --- Session timeline (timestamped costs + trace markers) ------------------
-
 export type TimelineCostEvent = {
   atMinutes: number;
-  /** Human source whose session produced this cost. */
   actorId?: string;
   actorName?: string;
   actorInitials?: string;
@@ -86,8 +68,6 @@ export type TimelineMarker = {
   traceRow: number;
 };
 
-// --- Linked artifacts + comments -------------------------------------------
-
 export type LinkedArtifact = { slug: string; name: string; kind: string };
 
 export type SessionComment = {
@@ -98,8 +78,6 @@ export type SessionComment = {
   body: string;
   traceRow: number;
 };
-
-// --- Detail shape ----------------------------------------------------------
 
 export type SessionDetail = {
   id: string;
@@ -137,100 +115,12 @@ export type SessionDetail = {
   comments: SessionComment[];
 };
 
-// Timestamped, model-priced events are aggregated into the selected clock
-// scale by the timeline. Gaps in this profile therefore become genuine
-// zero-token / zero-cost idle intervals instead of decorative "idle" bars.
 function formatTokens(cost: number): string {
-  // A plausible tokens-per-dollar factor so the figure tracks the cost.
   const tokens = cost * 165_000;
   if (tokens >= 1_000_000) {
     return `${(tokens / 1_000_000).toFixed(1)}M tokens`;
   }
   return `${Math.round(tokens / 1000)}k tokens`;
-}
-
-const COST_EVENT_PROFILE = [
-  { at: 0.01, weight: 0.05, model: 0, phase: "Planning" },
-  { at: 0.04, weight: 0.08, model: 0, phase: "Research" },
-  { at: 0.28, weight: 0.09, model: 0, phase: "Research" },
-  { at: 0.32, weight: 0.12, model: 0, phase: "Implementation" },
-  { at: 0.36, weight: 0.1, model: 1, phase: "Implementation" },
-  { at: 0.42, weight: 0.11, model: 0, phase: "Implementation" },
-  { at: 0.47, weight: 0.09, model: 1, phase: "Verification" },
-  { at: 0.53, weight: 0.08, model: 0, phase: "Implementation" },
-  { at: 0.72, weight: 0.08, model: 0, phase: "Verification" },
-  { at: 0.78, weight: 0.07, model: 1, phase: "Implementation" },
-  { at: 0.86, weight: 0.06, model: 0, phase: "Verification" },
-  { at: 0.94, weight: 0.07, model: 0, phase: "Verification" },
-] as const;
-
-function buildCostEvents(
-  totalCost: number,
-  durationMinutes: number,
-  primaryModel: string,
-  traceRows: number,
-  markers: readonly TimelineMarker[]
-): TimelineCostEvent[] {
-  if (totalCost <= 0) {
-    return [];
-  }
-  if (durationMinutes <= 0) {
-    return [
-      {
-        atMinutes: 0,
-        model: primaryModel,
-        phase: "Planning",
-        cIn: totalCost * 0.08,
-        cOut: totalCost * 0.23,
-        cCache: totalCost * 0.69,
-        traceRow: 0,
-      },
-    ];
-  }
-  const secondaryModel =
-    primaryModel.includes("opus") || primaryModel.includes("sonnet")
-      ? "claude-haiku-4-5"
-      : primaryModel;
-
-  // Event dots are never placed over an idle interval. A prompt, delivery
-  // event, failure, limit, or correction practically implies token-bearing
-  // agent activity in that same interval. Add a small cost sample at every
-  // distinct marker timestamp, then normalize all samples so their sum still
-  // reconciles exactly to the session's displayed total.
-  const markerSamples = [
-    ...new Set(markers.map((marker) => marker.atMinutes)),
-  ].map((atMinutes) => ({
-    atMinutes,
-    weight: 0.015,
-    model: primaryModel,
-    phase: "Verification" as const,
-  }));
-  const samples = [
-    ...COST_EVENT_PROFILE.map((event) => ({
-      atMinutes: durationMinutes * event.at,
-      weight: event.weight,
-      model: event.model === 0 ? primaryModel : secondaryModel,
-      phase: event.phase,
-    })),
-    ...markerSamples,
-  ];
-  const totalWeight = samples.reduce((sum, event) => sum + event.weight, 0);
-
-  return samples.map((event) => {
-    const eventCost = totalCost * (event.weight / totalWeight);
-    return {
-      atMinutes: event.atMinutes,
-      model: event.model,
-      phase: event.phase,
-      cIn: eventCost * 0.08,
-      cOut: eventCost * 0.23,
-      cCache: eventCost * 0.69,
-      traceRow: Math.min(
-        Math.max(0, traceRows - 1),
-        Math.floor((event.atMinutes / durationMinutes) * traceRows)
-      ),
-    };
-  });
 }
 
 function buildTimelineMarkers(
@@ -303,7 +193,6 @@ function durationLabelAt(durationMinutes: number, fraction: number): string {
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
-/** Turn count scales with duration; a bot bump is a single automated turn. */
 function turnCountFor(row: SessionRow): number {
   if (row.provenance === Provenance.Bot) {
     return 1;
@@ -324,7 +213,7 @@ function buildBotTrace(row: SessionRow, model: string): TraceTurn[] {
       id: "t1",
       side: "agent",
       timeLabel: "0:00",
-      durationLabel: formatDuration(row.durationMs),
+      durationLabel: formatElapsedMs(row.durationMs),
       costLabel: formatCost(row.cost),
       model,
       blocks: [
@@ -383,7 +272,7 @@ function buildAgentTrace(row: SessionRow, model: string): TraceTurn[] {
       id: "t2",
       side: "agent",
       timeLabel: "0:02",
-      durationLabel: formatDuration(row.durationMs * 0.35),
+      durationLabel: formatElapsedMs(row.durationMs * 0.35),
       costLabel: formatCost(row.cost * 0.32),
       model,
       blocks: [
@@ -411,7 +300,7 @@ function buildAgentTrace(row: SessionRow, model: string): TraceTurn[] {
       id: "t3",
       side: "agent",
       timeLabel: durationLabelAt(row.durationMs / 60_000, 0.5),
-      durationLabel: formatDuration(row.durationMs * 0.4),
+      durationLabel: formatElapsedMs(row.durationMs * 0.4),
       costLabel: formatCost(row.cost * 0.42),
       model,
       blocks: [
@@ -457,7 +346,7 @@ function buildAgentTrace(row: SessionRow, model: string): TraceTurn[] {
         id: "t5",
         side: "agent",
         timeLabel: durationLabelAt(row.durationMs / 60_000, 0.78),
-        durationLabel: formatDuration(row.durationMs * 0.22),
+        durationLabel: formatElapsedMs(row.durationMs * 0.22),
         costLabel: formatCost(row.cost * 0.24),
         model,
         blocks: [
@@ -555,12 +444,6 @@ function buildAgentTrace(row: SessionRow, model: string): TraceTurn[] {
   return turns;
 }
 
-/**
- * A long-form trace based on the real 8h 52m production session
- * “Find Perrin's assigned tickets from Marisol” (305 events). The transcript keeps
- * every visible conversational turn from the main thread while tool activity
- * is summarized in the same expandable groups used elsewhere in this mock.
- */
 function _buildLongProductionTrace(model: string): TraceTurn[] {
   const messages: Array<{
     side: TraceTurn["side"];
@@ -832,7 +715,6 @@ const COMMENTS: SessionComment[] = [
 ];
 
 function linkedArtifactsFor(row: SessionRow): LinkedArtifact[] {
-  // A bot bump references nothing; agent/human sessions cite the work items.
   if (row.provenance === Provenance.Bot) {
     return [];
   }
@@ -842,29 +724,17 @@ function linkedArtifactsFor(row: SessionRow): LinkedArtifact[] {
   ];
 }
 
-// Deterministic wall-clock anchor for a session's first message (mock only).
-const SESSION_START_MINUTES = 9 * 60 + 14; // 9:14 AM
+const SESSION_START_MINUTES = 9 * 60 + 14;
 
 function elapsedMinutesFromLabel(label: string): number {
   const [hours, minutes] = label.split(":");
   return Number(hours) * 60 + Number(minutes);
 }
 
-function clockLabel(minutesOfDay: number): string {
-  const wrapped = ((minutesOfDay % 1440) + 1440) % 1440;
-  const hours24 = Math.floor(wrapped / 60);
-  const minutes = wrapped % 60;
-  const period = hours24 < 12 ? "AM" : "PM";
-  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
-  return `${hours12}:${String(minutes).padStart(2, "0")} ${period}`;
-}
-
-// Stamp each turn with a wall-clock "sent" time derived from the session start
-// anchor plus the turn's elapsed offset (its `timeLabel`).
 function withSentLabels(turns: TraceTurn[]): TraceTurn[] {
   return turns.map((turn) => ({
     ...turn,
-    sentLabel: clockLabel(
+    sentLabel: formatMinutesOfDayClock(
       SESSION_START_MINUTES + elapsedMinutesFromLabel(turn.timeLabel)
     ),
   }));
@@ -907,7 +777,7 @@ export function buildSessionDetail(row: SessionRow): SessionDetail {
     prTitle: row.prTitle,
     prUrl: row.prUrl,
     prStateLabel,
-    durationLabel: formatDuration(row.durationMs),
+    durationLabel: formatElapsedMs(row.durationMs),
     durationMinutes,
     timelineStartMinutes: SESSION_START_MINUTES,
     costLabel: formatCost(row.cost),
@@ -918,7 +788,7 @@ export function buildSessionDetail(row: SessionRow): SessionDetail {
     toolCount,
     linkedArtifacts: linkedArtifactsFor(row),
     timelineStartLabel: "0:00",
-    timelineEndLabel: formatDuration(row.durationMs),
+    timelineEndLabel: formatElapsedMs(row.durationMs),
     costEvents: buildCostEvents(
       row.cost,
       durationMinutes,

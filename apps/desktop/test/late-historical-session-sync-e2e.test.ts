@@ -1,19 +1,3 @@
-/**
- * @file late-historical-session-sync-e2e.test.ts
- * @description ISS-5086 delivery coverage: a substantive historical session
- * imported AFTER the durable sync cursor has advanced past its activity time
- * must still reach the cloud — durably outboxed, uploaded, acked, and cleared —
- * and a restart must not force a full re-walk.
- *
- * This closes the seam the existing ISS-5086 suites leave open. They cover the
- * two halves separately: `historical-import-sync-watermark.test.ts` asserts the
- * `sessions.updated_at` stamp against the real store but never runs the sync
- * service, and `agent-session-sync-service.test.ts` runs the real service but
- * against `FakeSyncSource`, whose in-memory list has no cursor/keyset scan to
- * skip a row. Neither can fail if discovery drops a below-watermark session, so
- * this drives the REAL sqlite source through the REAL service and asserts on
- * delivery rather than on the timestamp.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -32,16 +16,9 @@ import { makePopulatedSession } from "./normalized-session-test-utils.js";
 const COMPUTE_TARGET = "compute-target-iss5086";
 const SOURCE_KEY = buildAgentSessionSyncSourceKey(COMPUTE_TARGET);
 
-/** Wall clock when the RECENT session is imported — this advances the cursor. */
 const IMPORT_RECENT_AT = "2026-08-04T00:20:00.000Z";
-/** Wall clock when the HISTORICAL transcript is discovered — strictly later. */
 const IMPORT_HISTORICAL_AT = "2026-08-04T00:43:06.000Z";
 
-/**
- * The reported production row (`e639495e-…`): activity entirely BELOW the
- * watermark the recent session set. Its `ended_at` predates the recent
- * session's import, so a scan keyed on activity time can never reach it.
- */
 const HISTORICAL_STARTED_AT = "2026-08-03T22:09:18.626Z";
 const HISTORICAL_ENDED_AT = "2026-08-03T23:08:37.780Z";
 const RECENT_STARTED_AT = "2026-08-04T00:10:00.000Z";
@@ -52,34 +29,12 @@ const HISTORICAL_ID = "late-historical-below-cursor";
 
 type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
-/** Ids the transport was asked to upload, flattened across batches. */
 function uploadedIds(batches: AgentSessionSyncTransportPayload[]): string[] {
   return batches.flatMap((batch) =>
     batch.sessions.map((session) => session.externalSessionId)
   );
 }
 
-/**
- * Drive the real service until its session lane reports caught-up, then wait on
- * the durable write queue so every acked outbox delete has actually committed.
- *
- * Both waits are REAL completion signals, never an event-loop-turn budget
- * (FEA-2399 determinism / ISS-4807 / PR #4392 review, whitlockk):
- *
- * - `settleSelfContinuedDrain` pumps the TIMERS phase the self-continue
- *   reschedule actually lives in (`SyncPollTimers.scheduleDrain` →
- *   `setTimeout(…, 0)`) and gates on `getSyncProgress().caughtUp`, THROWING if
- *   the lane never settles. A fixed count of `flushAgentSessionSync` yields only
- *   the check phase, so on a loaded runner it can return before the pass has
- *   uploaded anything and leave the assertions reading a pre-upload snapshot.
- * - Goal stage 2 made `clearOutboxOnAck` awaited inside ack processing, so a
- *   settled lane now implies the ack delete committed — but `writeQueue.drain()`
- *   is kept as the explicit barrier before reading durable outbox state, both
- *   as belt-and-braces and because the OTHER outbox writers (enqueue,
- *   dead-letter, retry) remain fire-and-forget.
- *
- * `stop()` runs in `finally` so a thrown assertion cannot strand the poll timer.
- */
 async function drainSync(
   db: Db,
   sent: AgentSessionSyncTransportPayload[]
@@ -122,8 +77,6 @@ test("ISS-5086: a late historical session below the cursor is uploaded, acked, a
   });
 
   try {
-    // 1. A recent session is imported and synced, advancing the durable cursor
-    //    past the historical session's activity window.
     const recent = await db.importer.importSession(
       makePopulatedSession({
         sessionId: RECENT_ID,
@@ -146,9 +99,6 @@ test("ISS-5086: a late historical session below the cursor is uploaded, acked, a
       "an accepted ack must clear the recent session's outbox row"
     );
 
-    // 2. NOW the historical transcript is discovered — later wall clock, older
-    //    activity. Pre-fix this row was stamped with its old ended_at and fell
-    //    below the cursor forever.
     clock = IMPORT_HISTORICAL_AT;
     const historical = await db.importer.importSession(
       makePopulatedSession({
@@ -160,11 +110,9 @@ test("ISS-5086: a late historical session below the cursor is uploaded, acked, a
     );
     assert.notEqual(historical.failed, true, "historical session must import");
 
-    // 3. Drive the SAME store's sync again with no cursor reset and no restart.
     const secondPass: AgentSessionSyncTransportPayload[] = [];
     await drainSync(db, secondPass);
 
-    // 4. Delivery, not just visibility.
     assert.ok(
       uploadedIds(secondPass).includes(HISTORICAL_ID),
       `the late historical session must be uploaded; got ${JSON.stringify(uploadedIds(secondPass))}`
@@ -219,8 +167,6 @@ test("ISS-5086: a restart after the repair re-walks nothing", async () => {
       await first.close();
     }
 
-    // Reopen the SAME store — the durable cursor carries the current integrity
-    // version, so the one-time repair walk must not repeat.
     const second = await openSqliteAgentDatabase({
       dataDir,
       detectBillingMode: () => "metered_api",

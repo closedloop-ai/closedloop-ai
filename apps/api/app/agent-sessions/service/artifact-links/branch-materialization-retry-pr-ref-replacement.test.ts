@@ -165,5 +165,4 @@ type SqlLike = {
   values: unknown[];
 };
 
-/** Past the retired 100-ref cap (ISS-9859), so a reinstated cap would fail. */
 const SNAPSHOT_PR_REF_COUNT = 150;

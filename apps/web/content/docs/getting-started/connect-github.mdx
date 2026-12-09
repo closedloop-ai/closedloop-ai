@@ -1,0 +1,39 @@
+---
+title: Connect GitHub
+description: 'Connect GitHub so pull requests and branches show up next to your sessions'
+---
+
+Guided onboarding asks you to connect GitHub as its last step. If you skipped it,
+choose **Connect GitHub** in the **Getting started** card in the sidebar, or:
+
+1. In the web app, open **Settings → Profile → Sign-in methods** and choose
+   **Connect GitHub**. In the Desktop app, choose **Connect GitHub** on the
+   **Branches** screen.
+2. Authorize the Closedloop GitHub App and choose which repositories to grant
+   access to.
+
+## Status
+
+```bash
+curl https://api.closedloop.ai/integrations/github \
+  -H "Authorization: Bearer sk_live_YOUR_KEY"
+```
+
+Once connected you can list the accessible repositories and their branches and
+pull requests. The MCP server exposes `get-github-status`.
+
+## Disconnect your GitHub account
+
+In the web app, open **Settings → Profile → Sign-in methods**, open the menu on
+the **GitHub** row and choose **Disconnect GitHub**. This removes GitHub from your
+own sign-in methods. The organization's GitHub App installation stays connected.
+
+## Remove the organization's GitHub App installation
+
+This disconnects GitHub for everyone in the organization, not just you. It needs
+an API key with the `delete` scope:
+
+```bash
+curl -X DELETE https://api.closedloop.ai/integrations/github \
+  -H "Authorization: Bearer sk_live_YOUR_KEY"
+```

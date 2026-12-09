@@ -21,16 +21,8 @@ import {
   parseBridgeResponse,
 } from "../src/shared/desktop-browser-bridge-schema.mjs";
 
-/**
- * Attach the development-only Desktop browser bridge to the renderer's Vite
- * server. The broker never invokes Electron IPC itself. It only relays between
- * the one trusted Electron renderer host and authenticated browser clients.
- */
 export function startDesktopBrowserBridgeServer(options) {
   const { allowedOrigin, clientToken, hostToken, httpServer } = options;
-  // Injected rather than faked: engine.io's ping/timeout machinery runs on the
-  // same timers a fake clock would freeze, so a test that moved the global clock
-  // would stop the transport it is driving.
   const now = options.now ?? (() => Date.now());
   if (!isLoopbackOrigin(allowedOrigin)) {
     throw new Error("Desktop browser bridge requires a loopback Vite origin");
@@ -41,9 +33,6 @@ export function startDesktopBrowserBridgeServer(options) {
   if (hostToken === clientToken) {
     throw new Error("Desktop browser bridge roles need distinct tokens");
   }
-  // Per ROLE, so the two capabilities cannot be swapped: the host token admits
-  // only the single relay host, and reading any data requires the client token,
-  // which never reaches the served bundle.
   const roleTokens = Object.freeze({
     [desktopBrowserBridgeRole.Client]: clientToken,
     [desktopBrowserBridgeRole.Host]: hostToken,
@@ -53,11 +42,6 @@ export function startDesktopBrowserBridgeServer(options) {
     allowRequest: (request, callback) => {
       callback(null, request.headers.origin === allowedOrigin);
     },
-    // The transport cap has to sit ABOVE the bridge's own, or engine.io closes
-    // the host connection on an over-limit response and the refusal can never
-    // be correlated back to the request that caused it (ISS-8249). Both are
-    // BYTES: `payloadBytes` is measured in the unit this option counts, so the
-    // headroom below is real rather than an artefact of two different units.
     maxHttpBufferSize: desktopBrowserBridgeLimits.payloadBytes * 2,
     path: desktopBrowserBridgePath,
     serveClient: false,
@@ -66,21 +50,6 @@ export function startDesktopBrowserBridgeServer(options) {
 
   let hostSocketId = null;
   let manifest = null;
-  /**
-   * ISS-8412: the deadline the host token stops admitting a host at. Armed when
-   * the token is MINTED and replaced on every host disconnect, so it bounds
-   * every stretch where the slot is unheld and a captured token is the only
-   * thing that could take it — the mint-to-first-handshake stretch as much as
-   * each disconnect-to-rejoin one. While a host IS connected the single-host
-   * rule already refuses a second. Arming only on disconnect left the first
-   * stretch unbounded: an Electron that never completed a handshake kept its
-   * mint admissible for the life of the Vite server, and the environment this
-   * token now rides is still readable by a same-user debugger or a crash dump.
-   *
-   * The initial window has to outlast the launcher's post-server build steps
-   * (`prebuild`, `db:generate`, `build:main:dev`), which run between this call
-   * and the Electron spawn that connects.
-   */
   let hostRejoinDeadline = now() + desktopBrowserBridgeHostRejoinWindowMs;
 
   io.use((socket, next) => {
@@ -135,11 +104,6 @@ export function startDesktopBrowserBridgeServer(options) {
 
   function registerHostSocket(socket) {
     socket.on(desktopBrowserBridgeEvent.manifest, (candidate) => {
-      // The PARSED value, never `candidate`. Zod strips unknown keys, so
-      // validating and then relaying the raw envelope validates one object and
-      // forwards a different one — every field the schema rejected still
-      // crosses, and here it would also be cached in `manifest` and replayed to
-      // every client that joins later.
       const parsed = parseBridgeManifest(candidate);
       if (parsed === null) {
         return;
@@ -153,16 +117,6 @@ export function startDesktopBrowserBridgeServer(options) {
       if (response === null) {
         return;
       }
-      // ISS-8249: a valid response the size cap refuses used to be dropped here
-      // with no emit, so the caller learned about it only when its own 30s
-      // window elapsed and reported a timeout — a different fact entirely. The
-      // cap stays; the refusal is now correlated back to the request.
-      //
-      // The HOST refuses first, before it emits (`handleHostRequest`), because a
-      // frame that reaches this handler has already crossed the transport and an
-      // over-cap one never would. This arm is the second line: it still answers
-      // a peer host that does not check, and it is what the broker's own
-      // contract test drives.
       if (!isWithinBridgePayloadLimit(response)) {
         io.to(response.clientId).emit(desktopBrowserBridgeEvent.response, {
           clientId: response.clientId,
@@ -210,11 +164,6 @@ export function startDesktopBrowserBridgeServer(options) {
 
     socket.on(desktopBrowserBridgeEvent.request, (payload) => {
       const classified = classifyBridgeRequest(payload);
-      // ISS-8413, ISS-8249's defect one direction over. A request the size cap
-      // or the schema refused used to `return` here with no emit, so the caller
-      // learned nothing until its own 30s window elapsed and reported a
-      // timeout — the one thing that had NOT happened, and the reading that
-      // makes the obvious next move (retry) exactly wrong.
       if (classified.outcome !== desktopBrowserBridgeRequestOutcome.Accepted) {
         refuseClientRequest(socket, payload, classified.outcome);
         return;
@@ -231,10 +180,6 @@ export function startDesktopBrowserBridgeServer(options) {
         });
         return;
       }
-      // Spread the PARSED request, not `payload`. The schema bounds `args`, but
-      // Zod strips rather than rejects unknown keys, so relaying the raw
-      // envelope let a token holder hang arbitrary unvalidated fields off it and
-      // have the broker forward them to the host under the transport cap.
       io.to(hostSocketId).emit(desktopBrowserBridgeEvent.request, {
         ...request,
         clientId: socket.id,
@@ -277,24 +222,6 @@ function isRecord(value) {
 
 const CLIENT_ROOM = "desktop-browser-bridge:clients";
 
-/**
- * Answer a refused client request on the id it arrived with.
- *
- * The id comes off the RAW envelope because a refusal is precisely the case
- * where no parsed request exists to read it from. A payload carrying no usable
- * id has nothing to correlate to, so it is still dropped — the caller it came
- * from cannot be identified, and inventing an id would settle some other
- * in-flight request with this one's failure.
- *
- * The id is echoed off an envelope that did NOT validate, and the broker does
- * not track which ids a client holds in flight, so a client that reuses one of
- * its own live ids on a refused frame settles that request early and sees the
- * real answer dropped as unknown. The blast radius is the sending socket alone
- * — this is `socket.emit`, never a broadcast — and the renderer mints a
- * `crypto.randomUUID()` per request, so it cannot collide in practice. Tracking
- * ids here would mean an unbounded map keyed on external input, which is the
- * worse trade.
- */
 function refuseClientRequest(socket, payload, outcome) {
   const requestId = readRefusableRequestId(payload);
   if (requestId === null) {

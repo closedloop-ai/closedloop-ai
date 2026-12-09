@@ -1,15 +1,3 @@
-/**
- * ISS-11298 — coverage-recovery unit tests for the definition-version backfill.
- *
- * These target branches the existing `backfill-definition-versions.test.ts`
- * suite does not exercise: multi-page cursors in both scan phases, the
- * within-scan content-group dedup skip, the defensive `hash == null` guard in
- * Phase 2, and the default `log` sink. `toBackfillClient` is not exported by
- * the source, so its delegate-binding wiring is out of reach for a unit test
- * (tested through the public API only, per repo convention) and stays
- * uncovered here. Pins current behavior exactly; no source changes.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
   type BackfillClient,
@@ -29,11 +17,6 @@ type UsageRecord = {
   definitionVersionId: string | null;
 };
 
-/**
- * A minimal faithful in-memory `BackfillClient`, matching the pagination
- * semantics of the existing suite's fake (cursor/skip/take over an id-sorted
- * array) so a small `pageSize` genuinely forces multiple pages.
- */
 function makeFakeClient(seed: { coarse: CoarseRow[]; usage: UsageRecord[] }): {
   client: BackfillClient;
   coarse: CoarseRow[];
@@ -149,12 +132,6 @@ function makeFakeClient(seed: { coarse: CoarseRow[]; usage: UsageRecord[] }): {
     agentComponentSessionUsage: {
       findMany: (args) => {
         const where = (args.where ?? {}) as Record<string, unknown>;
-        // Mirror real cursor-pagination semantics: the cursor anchors a
-        // position in the FULL id-ordered set (a PK lookup, independent of
-        // WHERE), and the WHERE filter is applied to what comes after it — not
-        // to the set the cursor is located within. A filter-then-locate
-        // fake would lose its anchor the moment this run's own mutation
-        // (linking the cursor row) makes that row no longer match the WHERE.
         const sortedAll = [...usage].sort((a, b) => (a.id < b.id ? -1 : 1));
         let start = 0;
         if (args.cursor) {
@@ -248,10 +225,6 @@ describe("runBackfill — coverage recovery", () => {
   });
 
   it("pages both scans across multiple full pages and dedupes a repeated content group within one scan", async () => {
-    // Two coarse rows share identical org+content (a within-scan dedup, not the
-    // cross-org isolation the existing suite already covers); a third row is a
-    // distinct content group. pageSize=1 forces every page but the terminal one
-    // to be exactly full, so the loop must consult its cursor to keep going.
     const sharedContent = "shared body";
     const { client, versions } = makeFakeClient({
       coarse: [
@@ -275,22 +248,15 @@ describe("runBackfill — coverage recovery", () => {
 
     const counts = await runBackfill(client, { pageSize: 1, log: () => {} });
 
-    // cv-1 and cv-2 land in the SAME content group, so only one version is
-    // minted for them; cv-3 is a second, distinct group.
     expect(versions).toHaveLength(2);
     expect(counts.contentGroupsScanned).toBe(2);
     expect(counts.versionsUpserted).toBe(2);
-    // All three coarse rows are stamped, including the two that shared a mint.
     expect(counts.coarseRowsLinked).toBe(3);
     expect(counts.usageRowsLinked).toBe(2);
     expect(counts.usageRowsUnresolved).toBe(0);
   });
 
   it("leaves a usage row unresolved when its componentVersionHash is null", async () => {
-    // Production's own WHERE clause (`componentVersionHash: { not: null }`)
-    // already excludes this row; this test bypasses that filter to prove the
-    // defensive `hash == null` branch inside the loop body still resolves to
-    // "unresolved" rather than throwing or silently dropping the row.
     const nullHashUsage: UsageRow = {
       id: "u-null-hash",
       componentKind: "agent",
@@ -328,9 +294,7 @@ describe("runBackfill — coverage recovery", () => {
   });
 
   it("defaults to console.info when no log sink is provided", async () => {
-    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {
-      // silence real console output
-    });
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
     try {
       const { client } = makeFakeClient({ coarse: [], usage: [] });
 

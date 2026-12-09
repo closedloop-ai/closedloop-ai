@@ -1,8 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock setup — hoisted so vi.mock factories can reference them
-
 const {
   mockSetActive,
   mockUseAuth,
@@ -19,9 +17,6 @@ const {
   mockUseUser: vi.fn(),
 }));
 
-// `useUser` is consumed transitively via StaffParsingBugFlagProvider, which
-// OrgIdentityProvider mounts on its render-children path (FEA-4347). These tests
-// only assert org routing, so a loaded non-staff user keeps that provider inert.
 vi.mock("@repo/auth/client", () => ({
   useAuth: mockUseAuth,
   useClerk: mockUseClerk,
@@ -43,8 +38,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/test",
   useSearchParams: () => new URLSearchParams(),
 }));
-
-// Component under test — imported after mocks are registered
 
 import OrgIdentityProvider from "../org-identity-provider";
 
@@ -76,9 +69,6 @@ describe("OrgIdentityProvider", () => {
   });
 
   it("renders children for the active org without a matching membership-list entry", () => {
-    // Regression: the membership list can omit the active org (large/paginated
-    // lists, or slugs that don't surface there). The JWT org slug is the source
-    // of truth, so the page must still render rather than 404.
     mockUseAuth.mockReturnValue({ orgSlug: "my-org", isLoaded: true });
     mockUseOrganizationList.mockReturnValue({
       userMemberships: { data: [], isLoading: false },
@@ -116,7 +106,6 @@ describe("OrgIdentityProvider", () => {
       </OrgIdentityProvider>
     );
 
-    // While switching, shows loading spinner
     expect(screen.queryByText("child content")).not.toBeInTheDocument();
     expect(document.querySelector(".animate-spin")).toBeInTheDocument();
 
@@ -124,7 +113,6 @@ describe("OrgIdentityProvider", () => {
       organization: "org_456",
     });
 
-    // After setActive resolves, the JWT org slug now matches the URL.
     mockUseAuth.mockReturnValue({ orgSlug: "target-org", isLoaded: true });
 
     await waitFor(() => {
@@ -193,11 +181,6 @@ describe("OrgIdentityProvider", () => {
   });
 
   it("renders children immediately when the server says to bypass the client org gate", () => {
-    // ISS-4406: under AUTH_MODE=local_trusted the server holds a synthetic
-    // session but the browser has no Clerk session at all, so activeOrgSlug can
-    // never match and this component would spin forever. Mocks are set to the
-    // never-matching state on purpose — without the bypass this case renders a
-    // spinner, so the assertion cannot pass for the wrong reason.
     mockUseAuth.mockReturnValue({ orgSlug: null, isLoaded: true });
     mockUseOrganizationList.mockReturnValue({
       userMemberships: { data: [], isLoading: false },
@@ -212,17 +195,11 @@ describe("OrgIdentityProvider", () => {
 
     expect(screen.getByText("child content")).toBeInTheDocument();
     expect(document.querySelector(".animate-spin")).not.toBeInTheDocument();
-    // The bypass short-circuits the gate only; it must not fire an org switch
-    // or a 404 against the synthetic session.
     expect(mockSetActive).not.toHaveBeenCalled();
     expect(mockNotFound).not.toHaveBeenCalled();
   });
 
   it("still gates on the client org when the bypass prop is omitted", () => {
-    // Same mock state as the bypass case above, with the prop left off: it
-    // defaults to false, so the client gate still runs and this non-member slug
-    // 404s. This is the paired negative — it proves the previous test passes
-    // because of the bypass, not because the mocks happened to be permissive.
     mockUseAuth.mockReturnValue({ orgSlug: null, isLoaded: true });
     mockUseOrganizationList.mockReturnValue({
       userMemberships: { data: [], isLoading: false },
@@ -241,9 +218,6 @@ describe("OrgIdentityProvider", () => {
   });
 
   it("does not switch while the active org is still loading", () => {
-    // Cross-org target found in memberships, but Clerk has not yet reported the
-    // active org (isLoaded:false). The provider must wait rather than treat the
-    // undefined active org as a mismatch and fire a spurious setActive.
     mockUseAuth.mockReturnValue({ orgSlug: "other-org", isLoaded: true });
     mockUseOrganization.mockReturnValue({
       organization: undefined,

@@ -9,18 +9,6 @@ import {
 import type { AuthContext } from "@/lib/auth/with-auth";
 import { artifactLinksService } from "../service";
 
-/**
- * ISS-9632 — production wiring for the DELETE half of "a blocker is resolved"
- * (whitlockk, ISS-9632 review).
- *
- * The resolver already treats an ABSENT `BLOCKS` edge as resolved, but nothing
- * woke it when an edge was DELETED, so a dependent whose remaining blockers were
- * already terminal stayed `BLOCKED` with nothing live holding it. What is proved
- * here is that the route hands the removed edge's target to the resolver, and
- * that it names no dependent for a link that never blocked anything. Delete the
- * call site and both of these fail.
- */
-
 let mockAuthContext: AuthContext;
 const mockResolveRemovedEdges = vi.hoisted(() => vi.fn());
 
@@ -103,8 +91,6 @@ describe("DELETE /artifact-links/[id] blocker-resolution wiring", () => {
   });
 
   it("answers a route params failure with main's 500 envelope", async () => {
-    // ISS-12552: the params read sits inside the handler's try, as on main,
-    // so it answers the route's own error envelope instead of escaping it.
     const response = await DELETE(
       createMockRequest({
         url: `http://localhost:3002/api/artifact-links/${randomUUID()}`,

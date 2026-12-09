@@ -12,9 +12,6 @@ import { requireTeamRole } from "../../../require-team-role";
 import { teamsService } from "../../../service";
 import { updateMemberValidator } from "../../../validators";
 
-/**
- * PUT /teams/:teamId/members/:userId - Update a member's role
- */
 export const PUT = withAuth<TeamMember, "/teams/[teamId]/members/[userId]">(
   async ({ user }, request, params) => {
     try {
@@ -25,7 +22,6 @@ export const PUT = withAuth<TeamMember, "/teams/[teamId]/members/[userId]">(
         return authError;
       }
 
-      // Check target member exists
       const targetMember = await teamsService.getMember(teamId, targetUserId);
       if (!targetMember) {
         return notFoundResponse("Team member");
@@ -52,9 +48,6 @@ export const PUT = withAuth<TeamMember, "/teams/[teamId]/members/[userId]">(
   }
 );
 
-/**
- * DELETE /teams/:teamId/members/:userId - Remove a member from a team
- */
 export const DELETE = withAuth<
   { deleted: true },
   "/teams/[teamId]/members/[userId]"
@@ -67,13 +60,11 @@ export const DELETE = withAuth<
       return authError;
     }
 
-    // Check target member exists
     const targetMember = await teamsService.getMember(teamId, targetUserId);
     if (!targetMember) {
       return notFoundResponse("Team member");
     }
 
-    // Prevent removing the last owner
     if (targetMember.role === TeamRole.Owner) {
       const members = await teamsService.getMembers(teamId);
       const ownerCount = members.filter(

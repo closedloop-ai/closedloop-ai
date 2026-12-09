@@ -6,17 +6,6 @@ import {
 } from "@repo/app/documents/components/table/cells/shared-cell-styles";
 import { createContext, useContext } from "react";
 
-/**
- * Who draws a column cell's frame: its column divider, its fixed track width
- * and its padding.
- *
- * The ungrouped document row lays its cells out itself, so each cell draws
- * its own box (`Own`). Inside `GridTableV2` the grid's cell IS that box: it
- * draws the divider and the padding over the track the header measured. A cell
- * that drew its own box there painted a second divider and pushed its value a
- * padding's width right of its header (manual QA, PR #8885), so a grid host
- * provides `Host` and the cell fills the grid's box instead.
- */
 export const DocumentCellFrame = {
   Own: "own",
   Host: "host",
@@ -28,17 +17,11 @@ export const DocumentCellFrameContext = createContext<DocumentCellFrame>(
   DocumentCellFrame.Own
 );
 
-/** The class strings a cell composes, for the frame its host provides. */
 export type DocumentCellClasses = {
-  /** A centred, padded value box. */
   box: string;
-  /** A box whose inner control brings its own padding (links, pickers). */
   bareBox: string;
-  /** A padded box that sizes to its content rather than the column track. */
   contentBox: string;
-  /** An undrawn wrapper holding the track for a control drawn inside it. */
   trackBox: string;
-  /** The drawn control inside a `trackBox`. */
   trackControl: string;
 };
 
@@ -56,11 +39,6 @@ const OWN_CELL_CLASSES: DocumentCellClasses = {
   trackControl: CELL_CLASSES,
 };
 
-/**
- * Inside a grid cell: no divider and no fixed width, and the box spans the
- * grid cell's padding (`-mx-3`) so a hover fill still reaches the divider and
- * the value keeps the same inset the header label has.
- */
 const HOSTED_FILL = "-mx-3 h-full min-h-11 min-w-0 flex-1 self-stretch";
 
 const HOSTED_CELL_CLASSES: DocumentCellClasses = {

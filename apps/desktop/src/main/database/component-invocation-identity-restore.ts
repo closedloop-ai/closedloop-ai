@@ -1,14 +1,7 @@
-/**
- * ISS-6571: stable invocation identity across a re-derivation, extracted from
- * `component-invocations.ts` (grandfathered, shrink-only) so the delegation
- * single-claim invariant below lives in a cohesive module rather than growing
- * that file — see root AGENTS.md on touched grandfathered files.
- */
-
 import { NORMALIZER_CONTRACT_VERSION } from "@repo/api/src/definition-fingerprint";
-import type {
+import {
   AgentComponentInvocationEvidenceClass,
-  AgentComponentInvocationKind,
+  type AgentComponentInvocationKind,
 } from "@repo/api/src/types/agent-component-invocation";
 import { invocationDurationFields } from "@repo/api/src/types/agent-component-invocation-duration";
 import {
@@ -48,9 +41,6 @@ export type PriorInvocationEvidenceRow = {
   normalizer_contract_version: number | null;
   definition_content: string | null;
   local_component_version_id: string | null;
-  // ISS-7795: telemetry is measurable ONLY at parse time, from the transcript's
-  // per-turn attribution stamp. It is read back here so a rebuild that cannot
-  // measure carries the prior measurement forward instead of erasing it.
   model: string | null;
   input_tokens: bigint | null;
   output_tokens: bigint | null;
@@ -58,24 +48,12 @@ export type PriorInvocationEvidenceRow = {
   cache_write_tokens: bigint | null;
   estimated_cost: number | null;
   usage_measurement: string | null;
-  // ISS-10725: the funnel is attributed from the code-review runs on disk, which
-  // the stored-row rebuild lane cannot reach, so it is read back for the same
-  // reason the telemetry above is — a rebuild must not replace a measured funnel
-  // with the NULL that means "nothing ever measured this".
   findings_emitted: bigint | null;
   findings_invalidated: bigint | null;
   created_at: string;
   updated_at: string;
 };
 
-/**
- * Carry a prior row's external invocation id onto the candidate that re-derives
- * the same anchored invocation, so a re-import or a stored-row rebuild REPLACES
- * a row instead of minting a second identity for it. This is what makes the
- * transcript-less bridge's `subagent:<agentId>` key and the live path's
- * `subagent:<rawSubagentId>` key converge whenever the session already has a
- * row at that anchor.
- */
 export function restoreStableInvocationIdentities(
   candidates: AgentComponentInvocationCandidate[],
   priorRows: PriorInvocationEvidenceRow[]
@@ -153,19 +131,6 @@ function matchingPriorRow(
   );
 }
 
-/**
- * The delegations this re-derivation already resolved an owning row for, keyed
- * WITH the component kind.
- *
- * One delegating tool use legitimately produces two rows of different kinds —
- * the `Orchestration` row for the `Agent`/`Task` call itself and the `Subagent`
- * row for what it delegated to — and both carry the same
- * `delegationClaimKey`. On the live corpus every one of the 1,027 shared claims
- * is exactly that pair, and no two rows of the SAME kind ever share one. So the
- * single-owner rule is per kind: keying it on the claim alone would let the
- * orchestration row's claim block a subagent row from inheriting its own, and
- * leave the delegation with no subagent owner at all.
- */
 function claimedDelegationKeys(
   candidates: readonly AgentComponentInvocationCandidate[]
 ): Set<string> {
@@ -187,24 +152,6 @@ function delegationOwnerKey(
   return `${componentKind}\u0000${providerToolUseId}`;
 }
 
-/**
- * The FRESH derivation wins (ISS-5099, whitlockk review). This restores stable
- * IDENTITY, not stale pairing: when a candidate already resolved which
- * delegation it belongs to — from the transcript, or from the durable spawn
- * events via `applyStoredSpawnClaimKeys` — copying the stored value over it
- * would re-impose exactly the mispair the rebuild exists to correct, and the
- * bridge would then seal that. The prior value is still the fallback for a
- * candidate that resolved none.
- *
- * ISS-6571: but only while that delegation is still UNOWNED by a row of the
- * same kind — it is spoken for by exactly one row per component kind. When the
- * re-derivation MOVED a claim onto a different row — precisely what the ISS-5105 contested-claim
- * correction does, handing the delegation from a contested child to the
- * fallback `agents` row the spawn event anchors to — the losing row's prior
- * still carries the old claim, and inheriting it left BOTH rows speaking for
- * one delegation. The transcript-less bridge then sealed that duplicate at the
- * new revision, so nothing re-selected the session to notice.
- */
 function inheritDelegationClaim(
   candidate: AgentComponentInvocationCandidate,
   prior: PriorInvocationEvidenceRow,
@@ -222,11 +169,6 @@ function inheritDelegationClaim(
   claimedDelegations.add(ownerKey);
 }
 
-/**
- * ISS-10720: moved here from `component-invocations.ts` (grandfathered,
- * shrink-only) with no behaviour change. It restores a PRIOR row's evidence
- * onto a freshly derived candidate, which is this module's own subject.
- */
 export function preserveStrongerEvidence(
   candidate: AgentComponentInvocationCandidate,
   previous: PriorInvocationEvidenceRow | undefined
@@ -235,8 +177,6 @@ export function preserveStrongerEvidence(
     return;
   }
   candidate.createdAt = previous.created_at;
-  // whitlockk on #8910: a delegation repair can keep the stable id while moving its
-  // claim to another spawning call, whose timing the prior row does not hold.
   if (
     candidate.durationMs === undefined &&
     !candidate.durationRefusedInvalidEvidence &&
@@ -263,33 +203,27 @@ export function preserveStrongerEvidence(
   ) {
     return;
   }
-  if (previous.definition_hash) {
+  if (
+    previous.evidence_class ===
+      AgentComponentInvocationEvidenceClass.TranscriptSnapshot &&
+    candidate.definitionHash
+  ) {
+    return;
+  }
+  if (
+    previous.definition_hash ||
+    (previousPointer?.embeddedBodyHash && !candidate.definitionHash)
+  ) {
     candidate.attributionStatus = previous.attribution_status;
-    // ISS-10720: this restores DEFINITION classes only, and it does so because
-    // of the gate it sits inside rather than a test of its own. `otelCounter`
-    // is the one class the producer can never write a `definition_hash` beside
-    // — the stamp promotes it only from `none`, which only comes from an absent
-    // evidence bundle, the same bundle that supplies the hash — so a prior OTel
-    // attribution cannot reach this assignment and cannot stick across a
-    // re-derivation. `stampOtelInvocationAttribution` re-applies it from the
-    // live `claude_code_cost_event` rows immediately afterwards if the join
-    // still matches. An explicit `otelCounter` guard here was unreachable and
-    // untestable (tamsinb on #7731), so it is the invariant above that carries
-    // the withdrawal, and `component-invocations-otel-attribution-wiring` pins
-    // it.
     candidate.evidenceClass = previous.evidence_class;
     candidate.evidencePointer = parseEvidencePointer(previous.evidence_pointer);
     candidate.definitionHash = previous.definition_hash;
-    candidate.normalizerContractVersion =
-      previous.normalizer_contract_version == null
-        ? NORMALIZER_CONTRACT_VERSION
-        : Number(previous.normalizer_contract_version);
+    candidate.normalizerContractVersion = restoredContractVersion(previous);
     candidate.definitionContent = previous.definition_content;
     candidate.localComponentVersionId = previous.local_component_version_id;
   }
 }
 
-/** Timing and its start travel together across transcript-less rebuilds. */
 export function readPriorEvidence(
   tx: Prisma.TransactionClient,
   sessionId: string
@@ -310,8 +244,6 @@ export function readPriorEvidence(
   );
 }
 
-/** The event store may retain just one of contradictory same-start results.
- * Keep that loss of certainty durable until fresh transcript evidence resolves it. */
 export function restoreStoredTimingAmbiguity(
   candidates: AgentComponentInvocationCandidate[],
   priorRows: PriorInvocationEvidenceRow[]
@@ -326,4 +258,15 @@ export function restoreStoredTimingAmbiguity(
       candidate.durationMs = null;
     }
   }
+}
+
+function restoredContractVersion(
+  previous: PriorInvocationEvidenceRow
+): number | null {
+  if (!previous.definition_hash) {
+    return null;
+  }
+  return previous.normalizer_contract_version == null
+    ? NORMALIZER_CONTRACT_VERSION
+    : Number(previous.normalizer_contract_version);
 }

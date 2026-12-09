@@ -1,12 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// FEA-1626 (whitlockk review): `Artifact.updatedAt` is what the recency window
-// filters on, and the primary save-version path writes DocumentDetail and
-// DocumentVersion — both children of the artifact. Without an explicit touch on
-// the parent, a two-year-old document edited this morning keeps a two-year-old
-// `updatedAt` and ages out of the window while someone is actively working it.
-// These tests drive the real service against a mocked transaction client.
-
 const mockWithDbTx = vi.hoisted(() => vi.fn());
 const mockArtifactUpdate = vi.hoisted(() => vi.fn());
 const mockDetailFindFirst = vi.hoisted(() => vi.fn());
@@ -30,17 +23,16 @@ import { documentVersionService } from "../document-version-service";
 const DOCUMENT_ID = "doc-1";
 const ORGANIZATION_ID = "org-1";
 const USER_ID = "user-1";
-/** The instant the save happens, pinned so the touch can be asserted exactly. */
 const SAVED_AT = new Date("2026-03-04T05:06:07.000Z");
 
 const tx = {
+  $executeRaw: vi.fn(() => Promise.resolve(0)),
   documentDetail: { findFirst: mockDetailFindFirst, update: mockDetailUpdate },
   documentVersion: { create: mockVersionCreate },
   artifact: { update: mockArtifactUpdate },
 };
 
 afterEach(() => {
-  // Only one case pins the clock; restore so a later case cannot inherit it.
   vi.useRealTimers();
 });
 
@@ -61,10 +53,6 @@ beforeEach(() => {
 
 describe("documentVersionService.createVersion parent touch (FEA-1626)", () => {
   it("moves the parent artifact's updatedAt on a content save", async () => {
-    // Pinned rather than bounded against the wall clock: the property under
-    // test is that the service writes *the save's own* timestamp, and an exact
-    // equality states that where a `>= before` bound would also pass on a
-    // timestamp the service never set (AGENTS.md → Testing).
     vi.useFakeTimers();
     vi.setSystemTime(SAVED_AT);
 
@@ -79,8 +67,6 @@ describe("documentVersionService.createVersion parent touch (FEA-1626)", () => {
     expect(mockArtifactUpdate).toHaveBeenCalledTimes(1);
     const args = mockArtifactUpdate.mock.calls[0]?.[0];
     expect(args?.where).toEqual({ id: DOCUMENT_ID });
-    // Explicitly set, not left to Prisma's `@updatedAt` — which needs a real
-    // field change to fire and would leave an empty-data update a no-op.
     expect(args?.data?.updatedAt).toBeInstanceOf(Date);
     expect(args.data.updatedAt.getTime()).toBe(SAVED_AT.getTime());
   });
@@ -93,8 +79,6 @@ describe("documentVersionService.createVersion parent touch (FEA-1626)", () => {
       "body"
     );
 
-    // One transaction, both writes through its client — the timestamp and the
-    // version it describes can never be committed apart.
     expect(mockWithDbTx).toHaveBeenCalledTimes(1);
     expect(mockVersionCreate).toHaveBeenCalledTimes(1);
   });

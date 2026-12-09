@@ -1,0 +1,26 @@
+diff --git a/lib/common/index.js b/lib/common/index.js
+index 4ee4a243ea3665c42491155b4519ca91ca2bb308..352a12c4675984e8a04cf317fa951905f223270f 100644
+--- a/lib/common/index.js
++++ b/lib/common/index.js
+@@ -1259,7 +1259,7 @@ function registerESMLoader() {
+   if (process.env.PW_DISABLE_TS_ESM)
+     return;
+   const nodeModule = require("node:module");
+-  if (nodeModule.registerHooks && !process.env.PLAYWRIGHT_FORCE_ASYNC_LOADER) {
++  if (nodeModule.registerHooks && !(process.env.PLAYWRIGHT_FORCE_ASYNC_LOADER || "1")) {
+     nodeModule.registerHooks({ resolve, load });
+     return;
+   }
+diff --git a/lib/transform/esmLoader.js b/lib/transform/esmLoader.js
+index aef15f164f72dde33eeaf94a9f554c92431a6f8c..8ae81274c63012f9ded0df9094c33094a43d7ab7 100644
+--- a/lib/transform/esmLoader.js
++++ b/lib/transform/esmLoader.js
+@@ -8145,7 +8145,7 @@ function registerESMLoader() {
+   if (process.env.PW_DISABLE_TS_ESM)
+     return;
+   const nodeModule = require("node:module");
+-  if (nodeModule.registerHooks && !process.env.PLAYWRIGHT_FORCE_ASYNC_LOADER) {
++  if (nodeModule.registerHooks && !(process.env.PLAYWRIGHT_FORCE_ASYNC_LOADER || "1")) {
+     nodeModule.registerHooks({ resolve, load });
+     return;
+   }

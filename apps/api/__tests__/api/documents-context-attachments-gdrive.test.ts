@@ -16,18 +16,7 @@ import {
   createTestAuthContext,
 } from "../utils/auth-helpers";
 
-// ---------------------------------------------------------------------------
-// The gdrive context-attachment route is the sibling of
-// `googleService.importDocs`: same `getDocName` / `exportDocAsMarkdown` /
-// context-document create failure modes, but its per-doc failure text goes
-// into the RESPONSE BODY rather than the log drain. googleapis quotes the
-// offending credential bare in its error text, so returning `error.message`
-// verbatim ships a live `ya29.` access token to the browser.
-//
-// These tests drive the real route with a failing googleapis call and assert
-// the token never reaches the response. They go RED if the catch block returns
-// `error.message` instead of routing through `sanitizeErrorForClient`.
-// ---------------------------------------------------------------------------
+// into the RESPONSE BODY rather than the log. googleapis quotes the
 
 const LIVE_ACCESS_TOKEN = "ya29.a0AfB_bZlFAKEtokenVALUE1234567890abcdefXYZ";
 const PROJECT_ID = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
@@ -63,8 +52,6 @@ vi.mock("@/app/documents/context-document-service", async (importOriginal) => ({
   contextDocumentService: { createWithContent: vi.fn() },
 }));
 
-// Keep the REAL `sanitizeErrorForClient` — it is the unit under test here.
-// Only the integration/token lookups are stubbed.
 vi.mock("@/app/integrations/google/service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/integrations/google/service")>();
@@ -81,7 +68,7 @@ const { ensureValidAccessToken, googleService, MAX_CONTENT_BYTES } =
 type GdriveImportOutcome = {
   status: number;
   json: Record<string, unknown>;
-  /** The serialized response body, for "must not contain" credential checks. */
+
   body: string;
 };
 
@@ -118,7 +105,6 @@ describe("POST /documents/:id/context-attachments/gdrive — client error saniti
   });
 
   it("never returns the raw googleapis message when it quotes a live ya29. token", async () => {
-    // googleapis echoes the credential it was called with into the error text.
     vi.mocked(getDocName).mockRejectedValue(
       new Error(
         `Request failed with status code 403: invalid authentication credential Authorization: ${LIVE_ACCESS_TOKEN}`
@@ -134,7 +120,7 @@ describe("POST /documents/:id/context-attachments/gdrive — client error saniti
     expect(body).not.toContain(LIVE_ACCESS_TOKEN);
     expect(body).not.toContain("ya29.");
     expect(body).not.toContain("invalid authentication credential");
-    // 403 maps to the canned permission message, not the raw text.
+
     expect(json.data).toEqual({
       results: [
         {
@@ -177,9 +163,6 @@ describe("POST /documents/:id/context-attachments/gdrive — client error saniti
     });
   });
 
-  // ISS-7536 / ISS-12552: a refused link rolls back the document's own
-  // transaction, so nothing is left to clean up; the document still reports
-  // the generic failure.
   it("reports the generic failure when the link is refused as a Result", async () => {
     vi.mocked(getDocName).mockResolvedValue("Quarterly Plan" as never);
     vi.mocked(exportDocAsMarkdown).mockResolvedValue("# body" as never);
@@ -199,9 +182,7 @@ describe("POST /documents/:id/context-attachments/gdrive — client error saniti
   });
 
   it("logs the raw failure server-side while the response stays sanitized", async () => {
-    const logError = vi.spyOn(log, "error").mockImplementation(() => {
-      // Swallow the write; the assertion below reads the recorded call.
-    });
+    const logError = vi.spyOn(log, "error").mockImplementation(() => {});
     vi.mocked(getDocName).mockResolvedValue("Quarterly Plan" as never);
     vi.mocked(exportDocAsMarkdown).mockRejectedValue(
       new Error("socket hang up after 3 retries")
@@ -209,7 +190,6 @@ describe("POST /documents/:id/context-attachments/gdrive — client error saniti
 
     const { json } = await postGdriveImport();
 
-    // The operator gets the real cause; the browser still gets the canned text.
     expect(logError).toHaveBeenCalledWith(
       "[gdrive-context] Failed to import doc",
       expect.objectContaining({
@@ -225,19 +205,9 @@ describe("POST /documents/:id/context-attachments/gdrive — client error saniti
 });
 
 describe("POST /documents/:id/context-attachments/gdrive — content byte cap", () => {
-  // The cap comes from the service the route imports it from — the assertions
-  // below track it rather than restating the literal. `truncate-utf8`'s own
-  // unit tests cover the helper; this drives a real multibyte document THROUGH
-  // THE ROUTE, so a route that reverts to `.length`/`.slice` cannot stay green.
-  //
-  // Two thirds of the cap in CJK code units: ~2x the cap in UTF-8 bytes at 3
-  // bytes per character, but well under it by `String#length`, so a `.length`
-  // cap would not truncate this document at all. Sized off the cap, so the
-  // fixture still straddles it if the cap moves.
   const MULTIBYTE_CHARACTER_COUNT = Math.ceil(MAX_CONTENT_BYTES / 3) * 2;
   const MULTIBYTE_DOC = "あ".repeat(MULTIBYTE_CHARACTER_COUNT);
-  // The cap over 3 bytes per character, floored: the last WHOLE character that
-  // fits, never a split one.
+
   const EXPECTED_CHARACTERS = Math.floor(MAX_CONTENT_BYTES / 3);
 
   beforeEach(() => {
@@ -273,14 +243,12 @@ describe("POST /documents/:id/context-attachments/gdrive — content byte cap", 
     expect(Buffer.byteLength(content, "utf8")).toBeLessThanOrEqual(
       MAX_CONTENT_BYTES
     );
-    // Whole characters only — no lone surrogate or split codepoint at the edge.
+
     expect(content).toBe(MULTIBYTE_DOC.slice(0, EXPECTED_CHARACTERS));
   });
 
   it("names the byte cap in structured meta rather than only in the message", async () => {
-    const logWarn = vi.spyOn(log, "warn").mockImplementation(() => {
-      // Swallow the write; the assertion below reads the recorded call.
-    });
+    const logWarn = vi.spyOn(log, "warn").mockImplementation(() => {});
     vi.mocked(getDocName).mockResolvedValue("Quarterly Plan" as never);
     vi.mocked(exportDocAsMarkdown).mockResolvedValue(MULTIBYTE_DOC as never);
     vi.mocked(contextDocumentService.createWithContent).mockResolvedValue(
@@ -289,11 +257,6 @@ describe("POST /documents/:id/context-attachments/gdrive — content byte cap", 
 
     await postGdriveImport();
 
-    // `buildEntry` in @repo/observability/log puts this first argument in the
-    // Datadog `message` attribute, which is what a log monitor matches on — so
-    // the text is pinned verbatim rather than reworded. The cap travels in
-    // `maxBytes`, sourced from the exported constant, so the value cannot drift
-    // from what the route actually enforces.
     expect(logWarn).toHaveBeenCalledWith(
       "[gdrive-context] Truncated doc to 1MB",
       expect.objectContaining({
@@ -305,8 +268,6 @@ describe("POST /documents/:id/context-attachments/gdrive — content byte cap", 
 });
 
 describe("POST /documents/:id/context-attachments/gdrive — bounding concurrent work", () => {
-  // The route's own payload cap, which is where an unbounded fan-out would
-  // peak: 100 concurrent pooled writes against a 10-connection pool.
   const MAX_DOC_IDS = 100;
 
   beforeEach(() => {
@@ -335,9 +296,7 @@ describe("POST /documents/:id/context-attachments/gdrive — bounding concurrent
     vi.mocked(exportDocAsMarkdown).mockImplementation((async () => {
       inFlight++;
       peakInFlight = Math.max(peakInFlight, inFlight);
-      // Yield without resolving, so every task the limiter has admitted is
-      // genuinely overlapping before any of them completes. Without this the
-      // tasks would serialize and any ceiling would hold trivially.
+
       await new Promise((resolve) => setImmediate(resolve));
       inFlight--;
       return "# hello";
@@ -350,14 +309,9 @@ describe("POST /documents/:id/context-attachments/gdrive — bounding concurrent
     const { status } = await postGdriveImport(docIds);
 
     expect(status).toBe(200);
-    // Each import is a DB-backed create. Dropping the limiter turns a full
-    // 100-docId request into 100 concurrent pooled operations, which is the
-    // fan-out the API guardrail exists to prevent.
+
     expect(peakInFlight).toBeLessThanOrEqual(DB_FANOUT_MAX_CONCURRENCY);
-    // Pinned to the exact bound, not just "at most the bound": an assertion
-    // that only checks the ceiling also passes when the imports never overlap
-    // at all, so it would stay green against a limiter of 1 — or against a
-    // broken harness that serialized the work and proved nothing about it.
+
     expect(peakInFlight).toBe(DB_FANOUT_MAX_CONCURRENCY);
     expect(contextDocumentService.createWithContent).toHaveBeenCalledTimes(
       MAX_DOC_IDS

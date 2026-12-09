@@ -6,48 +6,17 @@ import {
   formatLocPerDollar,
   formatPenseroPointsPerDollar,
 } from "@repo/app/shared/lib/format-utils";
+import { LOC_PER_DOLLAR_CARD_DETAIL } from "./sessions-summary-card-details";
 
-/**
- * ISS-11117 — the Sessions LISTING's per-dollar card, number and words chosen
- * ONCE.
- *
- * The Sessions summary already resolves FOUR basis-dependent strings — label,
- * caption, `what`, `how` — through one fold, precisely so they cannot land on
- * different arms. This adds the numerator to that set instead of beside it: a
- * caller cannot take {@link SessionsListPerDollar.value} without the label that
- * names what it counts, because they arrive in one object.
- *
- * ## The selection is keyed on the PRODUCER, never on the reader
- *
- * `penseroPointsPerDollar` is published only for a principal who passes the
- * SERVER half of `pensero-points-per-dollar`, so the reader question is already
- * answered by the time a payload reaches here. That is the whole gate, one key,
- * and it removes a class of desktop/web divergence: a client-side flag delivery
- * that fails cannot shut a gate nothing reads here.
- *
- * ## The LOC arm is the shipped card
- *
- * Its label, caption and both sentences stay with the basis fold that owns them
- * (`merged-loc-per-dollar-basis.ts`) — the caller resolves them and hands them
- * in, so the ISS-9978/ISS-10667 vocabulary rules keep their single owner and
- * this module does not become a second place that spells the LOC ratio.
- */
 export type SessionsListPerDollar = {
-  /** Which numerator the figure counts. The card branches on nothing else. */
   readonly providerId: NumeratorProvider;
-  /** The ratio, or `null` when there is none to render. */
   readonly value: number | null;
-  /** The card's heading. */
   readonly label: string;
-  /** The population phrase under the value. */
   readonly detail: string;
-  /** How the number renders. Travels with the label. */
   readonly format: (value: number | null | undefined) => string;
-  /** The info popover; its `how` must describe the numerator in play. */
   readonly info: { readonly what: string; readonly how: string };
 };
 
-/** The LOC arm's four basis-dependent strings, resolved by the caller. */
 export type SessionsLocPerDollarCopy = {
   readonly label: string;
   readonly detail: string;
@@ -55,15 +24,6 @@ export type SessionsLocPerDollarCopy = {
   readonly how: string;
 };
 
-/**
- * Choose the Sessions-listing per-dollar metric and the words describing it.
- *
- * The Pensero arm is selected only when the producer sent a NUMBER. `undefined`
- * is the absent field — no numerator for this reader, this population, or this
- * delivery read — and is the AC2 state: the LOC card renders unchanged. A
- * present `0` is a measured zero and IS selected, which is why this tests for a
- * finite number rather than truthiness.
- */
 export function resolveSessionsListPerDollar(
   usage:
     | {
@@ -81,7 +41,7 @@ export function resolveSessionsListPerDollar(
       providerId: NumeratorProvider.Pensero,
       value: points,
       label: perDollarShortLabelFor(NumeratorProvider.Pensero),
-      detail: "across sessions in range",
+      detail: LOC_PER_DOLLAR_CARD_DETAIL,
       format: formatPenseroPointsPerDollar,
       info: {
         what: "Pensero delivery points per dollar, output efficiency. Higher is better.",

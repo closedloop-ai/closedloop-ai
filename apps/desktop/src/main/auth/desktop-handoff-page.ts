@@ -1,7 +1,6 @@
 import { DESKTOP_DEEP_LINK_URL } from "@repo/api/src/types/desktop-deep-link";
 import { AUTH_HANDOFF_ASSETS } from "../../shared/auth-handoff-assets.generated.js";
 
-/** No callback parameters or credentials are ever interpolated into this page. */
 export const DESKTOP_HANDOFF_HTML = `<!doctype html>
 <html lang="en">
 <head>

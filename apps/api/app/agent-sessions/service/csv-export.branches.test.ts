@@ -1,13 +1,3 @@
-/**
- * Branch-coverage top-up for `csv-export.ts` (ISS-11280): the "Unattributed"
- * fallbacks on `toCsvExportRows`, the non-empty `tokenUsageByModel` arm, the
- * aggregation key's user fallback, and `sortCsvExportRows`'s ordering.
- *
- * `csv-export.test.ts` (sibling file) already covers the happy-path row shape
- * and the keyset-pagination loop through `agentSessionsService.findExportRows`
- * — this file drives `toCsvExportRows` and `collectAggregatedCsvExportRows`
- * directly so it doesn't need that harness's full DB mock surface.
- */
 import { describe, expect, it, vi } from "vitest";
 import type { AgentSessionExportRecord } from "./records";
 
@@ -24,10 +14,6 @@ vi.mock("@repo/database", async (importOriginal) => {
 
 import { collectAggregatedCsvExportRows, toCsvExportRows } from "./csv-export";
 
-/**
- * `user` is the row's person, which the export reads off the artifact's
- * creator (ISS-12251 D-4); it is placed there so each case states only it.
- */
 function exportRecord({
   user = null,
   artifact = { project: null },
@@ -102,21 +88,21 @@ describe("toCsvExportRows — Unattributed fallbacks", () => {
 const ORG = "org-1";
 
 describe("collectAggregatedCsvExportRows — aggregation and ordering", () => {
-  it("merges two userless sessions into one aggregated row under the same fallback key, threading the caller's where through unchanged", async () => {
+  it("merges two userless sessions into one aggregated row under the same fallback key, reading the given ids inside the organization", async () => {
     findManyMock.mockResolvedValueOnce([
       exportRecord({ user: null, model: "shared-model" }),
       exportRecord({ user: null, model: "shared-model" }),
     ]);
-    const where = { artifact: { is: { organizationId: ORG } } };
 
-    const rows = await collectAggregatedCsvExportRows(where);
+    const rows = await collectAggregatedCsvExportRows(ORG, ["s-1", "s-2"]);
 
-    // collectAggregatedCsvExportRows passes its caller's `where` straight to
-    // the query with no transformation of its own — org-scoping is the
-    // caller's contract, not this function's, so the only thing to pin here
-    // is that the argument actually reaches `findMany` unchanged.
     expect(findManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where })
+      expect.objectContaining({
+        where: {
+          artifactId: { in: ["s-1", "s-2"] },
+          artifact: { is: { organizationId: ORG } },
+        },
+      })
     );
     expect(rows).toEqual([
       expect.objectContaining({ user: "Unattributed", sessionCount: 2 }),
@@ -142,7 +128,7 @@ describe("collectAggregatedCsvExportRows — aggregation and ordering", () => {
       }),
     ]);
 
-    const rows = await collectAggregatedCsvExportRows({});
+    const rows = await collectAggregatedCsvExportRows(ORG, ["s-1"]);
 
     expect(rows.map((row) => [row.date, row.user])).toEqual([
       ["2026-05-20", "Ada"],
@@ -165,7 +151,7 @@ describe("collectAggregatedCsvExportRows — aggregation and ordering", () => {
       }),
     ]);
 
-    const rows = await collectAggregatedCsvExportRows({});
+    const rows = await collectAggregatedCsvExportRows(ORG, ["s-1"]);
 
     expect(rows.map((row) => row.model)).toEqual(["alpha-model", "zeta-model"]);
   });

@@ -16,17 +16,14 @@ test("isUsableDesktopServiceVersion accepts a supported release semver", () => {
 test("isUsableDesktopServiceVersion rejects the Electron 0.0 sentinel", () => {
   assert.equal(isUsableDesktopServiceVersion("0.0"), false);
   assert.equal(isUsableDesktopServiceVersion(""), false);
-  // Pre-release / build suffixes are not supported release versions.
   assert.equal(isUsableDesktopServiceVersion("0.16.109-rc.1"), false);
 });
 
 test("isUsableDesktopServiceVersion rejects the Electron-version bleed", () => {
-  // Valid semver, but equal to the running Electron version → unpackaged bleed.
   assert.equal(
     isUsableDesktopServiceVersion("39.8.10", { electronVersion: "39.8.10" }),
     false
   );
-  // A real app version that merely differs from Electron's is still usable.
   assert.equal(
     isUsableDesktopServiceVersion("0.16.109", { electronVersion: "39.8.10" }),
     true
@@ -70,7 +67,6 @@ test("resolveDesktopServiceVersion sentinels when no source is usable, with a wa
 
 test("the unresolved sentinel is never the polluting 0.0 value", () => {
   assert.notEqual(UNRESOLVED_DESKTOP_SERVICE_VERSION, "0.0");
-  // And it is itself a non-release value, so it can never masquerade as a build.
   assert.equal(
     isUsableDesktopServiceVersion(UNRESOLVED_DESKTOP_SERVICE_VERSION),
     false

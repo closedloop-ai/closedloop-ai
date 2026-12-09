@@ -16,16 +16,22 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useCallback } from "react";
+import { ApiError } from "../../shared/api/api-error";
 import { useApiClient } from "../../shared/api/use-api-client";
-import { toastMutationError } from "../../shared/query/query-client";
+import { STATUS_UPDATED_TOAST } from "../../shared/lib/status-updated-toast";
+import {
+  type MutationToastOptions,
+  mutationToastMeta,
+  toastMutationError,
+} from "../../shared/query/query-client";
 import { projectKeys } from "./project-keys";
 
 export type ProjectListFilters = {
   status?: ProjectStatus[];
   excludeStatus?: ProjectStatus[];
+  recencyDays?: number;
 };
 
-// Queries
 export function useProjects(
   teamId?: string,
   options?: Omit<UseQueryOptions<ProjectWithDetails[]>, "queryKey" | "queryFn">,
@@ -54,10 +60,7 @@ export function useProjectsByTeam(
 
   return useQuery({
     queryKey: projectKeys.list({ teamId, ...normalizedFilters }),
-    queryFn: () => {
-      const query = buildProjectListQuery(teamId, normalizedFilters);
-      return apiClient.get<ProjectWithDetails[]>(`/projects${query}`);
-    },
+    queryFn: () => readProjectList(apiClient, teamId, normalizedFilters),
     enabled: !!teamId,
     ...options,
   });
@@ -77,7 +80,6 @@ export function useProject(
   });
 }
 
-// Mutations
 export function useCreateProject() {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
@@ -110,29 +112,27 @@ export function useUpdateProject() {
         targetDate,
         lastIndexedAt,
         recoverableErrorOwner: _recoverableErrorOwner,
+        suppressErrorToast: _suppressErrorToast,
         ...data
       } = input;
       return apiClient.put<ProjectWithDetails>(`/projects/${id}`, {
         ...data,
         ...(targetDate !== undefined && {
-          targetDate: targetDate?.toISOString(),
+          targetDate: wireNullableDate(targetDate),
         }),
         ...(lastIndexedAt !== undefined && {
-          lastIndexedAt: lastIndexedAt?.toISOString(),
+          lastIndexedAt: wireNullableDate(lastIndexedAt),
         }),
       });
     },
-    // A hook-level `onError` replaces the shared QueryClient default, so this
-    // toasts exactly as that default does, unless the field that sent this
-    // attempt still renders its own adjacent feedback for it (PRD-722).
     onError: (error, input) => {
-      if (input.recoverableErrorOwner?.() !== true) {
+      if (
+        input.suppressErrorToast !== true &&
+        input.recoverableErrorOwner?.() !== true
+      ) {
         toastMutationError(error);
       }
     },
-    // `onSettled`, as `useUpdateDocument` does (ISS-9667): a refused write
-    // (ISS-11198's stale guard) re-reads, so the field is handed the value
-    // that beat it.
     onSettled: (result, _error, input) => {
       queryClient.invalidateQueries({ queryKey: projectKeys.lists() });
       queryClient.invalidateQueries({
@@ -165,17 +165,25 @@ export function useDeleteProject() {
   });
 }
 
-export function useUpdateProjectAssignee() {
+export function useUpdateProjectAssignee(
+  options?: Readonly<MutationToastOptions>
+) {
   const updateProject = useUpdateProject();
 
   return useMutation({
+    meta: mutationToastMeta(options),
     mutationFn: ({
       projectId,
       assigneeId,
     }: {
       projectId: string;
       assigneeId: string | null;
-    }) => updateProject.mutateAsync({ id: projectId, assigneeId }),
+    }) =>
+      updateProject.mutateAsync({
+        id: projectId,
+        assigneeId,
+        ...silencedUpdate(options),
+      }),
   });
 }
 
@@ -183,8 +191,6 @@ export function useUpdateProjectTargetDate() {
   const updateProject = useUpdateProject();
 
   return useMutation({
-    // The inner update owns the one toast-or-field decision for a refusal, so
-    // this wrapper never toasts the same rejection a second time.
     meta: { suppressDefaultErrorToast: true },
     mutationFn: ({
       projectId,
@@ -199,40 +205,53 @@ export function useUpdateProjectTargetDate() {
   });
 }
 
-export function useUpdateProjectPriority() {
+export function useUpdateProjectPriority(
+  options?: Readonly<MutationToastOptions>
+) {
   const updateProject = useUpdateProject();
 
   return useMutation({
-    /** `null` clears the priority; PUT /projects/[id] reads it as the clear (ISS-9441). */
+    meta: mutationToastMeta(options),
     mutationFn: ({
       projectId,
       priority,
     }: {
       projectId: string;
       priority: Priority | null;
-    }) => updateProject.mutateAsync({ id: projectId, priority }),
+    }) =>
+      updateProject.mutateAsync({
+        id: projectId,
+        priority,
+        ...silencedUpdate(options),
+      }),
   });
 }
 
-export function useUpdateProjectStatus() {
+export function useUpdateProjectStatus(
+  options?: Readonly<MutationToastOptions>
+) {
   const queryClient = useQueryClient();
   const updateProject = useUpdateProject();
 
   return useMutation({
+    meta: mutationToastMeta(options),
     mutationFn: ({
       projectId,
       status,
     }: {
       projectId: string;
       status: ProjectStatus;
-    }) => updateProject.mutateAsync({ id: projectId, status }),
+    }) =>
+      updateProject.mutateAsync({
+        id: projectId,
+        status,
+        ...silencedUpdate(options),
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: projectKeys.favorites() });
     },
   });
 }
-
-// Favorites
 
 export function useFavoriteProjects(
   options?: Omit<UseQueryOptions<ProjectWithDetails[]>, "queryKey" | "queryFn">
@@ -251,11 +270,12 @@ export function useIsFavorite(projectId: string): boolean {
   return favorites?.some((f) => f.id === projectId) ?? false;
 }
 
-export function useFavoriteProject() {
+export function useFavoriteProject(options?: Readonly<MutationToastOptions>) {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
 
   return useMutation({
+    meta: mutationToastMeta(options),
     mutationFn: (projectId: string) =>
       apiClient.post<FavoriteResponse>(`/projects/${projectId}/favorite`, {}),
     onSuccess: () => {
@@ -264,11 +284,12 @@ export function useFavoriteProject() {
   });
 }
 
-export function useUnfavoriteProject() {
+export function useUnfavoriteProject(options?: Readonly<MutationToastOptions>) {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
 
   return useMutation({
+    meta: mutationToastMeta(options),
     mutationFn: (projectId: string) =>
       apiClient.delete<FavoriteResponse>(`/projects/${projectId}/favorite`),
     onSuccess: () => {
@@ -307,20 +328,17 @@ function normalizeProjectListFilters(
     ...(filters?.excludeStatus
       ? { excludeStatus: normalizeProjectStatuses(filters.excludeStatus) }
       : {}),
+    ...(filters?.recencyDays === undefined
+      ? {}
+      : { recencyDays: filters.recencyDays }),
   };
 }
 
 type ProjectStatusHandlerOptions = {
-  /** Called after a successful archive (e.g. to redirect). */
   onArchived?: (projectId: string) => void;
-  /** Show an Undo toast action when unarchiving. Defaults to false. */
   showUndoOnUnarchive?: boolean;
 };
 
-/**
- * Shared handler for archive/unarchive project status mutations with
- * consistent toast + undo behaviour across pages.
- */
 export function useProjectStatusHandler(
   options: ProjectStatusHandlerOptions = {}
 ) {
@@ -349,6 +367,11 @@ export function useProjectStatusHandler(
                 },
               });
               options.onArchived?.(projectId);
+              return;
+            }
+
+            if (previousStatus !== ProjectStatus.Archived) {
+              toast.success(STATUS_UPDATED_TOAST);
               return;
             }
 
@@ -392,6 +415,9 @@ function buildProjectListQuery(teamId?: string, filters?: ProjectListFilters) {
   if (filters?.excludeStatus?.length) {
     searchParams.set("excludeStatus", filters.excludeStatus.join(","));
   }
+  if (filters?.recencyDays !== undefined) {
+    searchParams.set("recencyDays", String(filters.recencyDays));
+  }
 
   const query = searchParams.toString();
   return query ? `?${query}` : "";
@@ -400,11 +426,51 @@ function buildProjectListQuery(teamId?: string, filters?: ProjectListFilters) {
 type UpdateProjectTargetDateInput = {
   projectId: string;
   targetDate: Date | null;
-  /** Whether the adjacent cell error can still render for this attempt. */
   recoverableErrorOwner?: () => boolean;
 };
 
 type UpdateProjectMutationInput = UpdateProjectInput & {
-  /** Whether the adjacent inline error can still render for this attempt. */
   recoverableErrorOwner?: () => boolean;
+  suppressErrorToast?: boolean;
 };
+
+function silencedUpdate(
+  options: Readonly<MutationToastOptions> | undefined
+): Pick<UpdateProjectMutationInput, "suppressErrorToast"> {
+  return options?.suppressDefaultErrorToast ? { suppressErrorToast: true } : {};
+}
+
+async function readProjectList(
+  apiClient: Pick<ReturnType<typeof useApiClient>, "get">,
+  teamId: string,
+  filters: ProjectListFilters
+): Promise<ProjectWithDetails[]> {
+  const { recencyDays, ...unwindowed } = filters;
+  try {
+    return await apiClient.get<ProjectWithDetails[]>(
+      `/projects${buildProjectListQuery(teamId, filters)}`
+    );
+  } catch (error) {
+    if (
+      recencyDays === undefined ||
+      !(error instanceof ApiError) ||
+      error.status !== HTTP_BAD_REQUEST
+    ) {
+      throw error;
+    }
+    const projects = await apiClient.get<ProjectWithDetails[]>(
+      `/projects${buildProjectListQuery(teamId, unwindowed)}`
+    );
+    const since = Date.now() - recencyDays * MILLISECONDS_PER_DAY;
+    return projects.filter(
+      (project) => new Date(project.updatedAt).getTime() >= since
+    );
+  }
+}
+
+const HTTP_BAD_REQUEST = 400;
+const MILLISECONDS_PER_DAY = 86_400_000;
+
+function wireNullableDate(date: Date | null): string | null {
+  return date === null ? null : date.toISOString();
+}

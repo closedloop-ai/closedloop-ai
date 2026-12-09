@@ -35,14 +35,6 @@ function toResponse(
   };
 }
 
-/**
- * GET /settings/pensero
- * Presence + fingerprint of this org's Pensero credential. Never the token.
- *
- * Readable by any member of the org, matching the Claude-key info endpoint: it
- * discloses nothing secret, and a non-admin needs it to see WHY the delivery
- * metrics on their dashboard are or are not configured.
- */
 export const GET = withAnyAuth<
   PenseroCredentialInfoResponse,
   "/settings/pensero"
@@ -57,19 +49,6 @@ export const GET = withAnyAuth<
   }
 });
 
-/**
- * PUT /settings/pensero
- * Create or replace this organization's Pensero credential. Admin only.
- *
- * The response echoes the same fingerprint shape as GET, NOT the submitted
- * token — a write confirms what is now stored without handing the secret back
- * across the boundary it just crossed.
- *
- * GATED ON THE ROLLOUT FLAG, unlike GET and DELETE — see
- * `pensero-rollout-feature.ts`. This is the only verb that CREATES state, and
- * an org row wins over the env token once layer 3 reads it, so a credential
- * written while the rollout is off is state outside the rollout.
- */
 export const PUT = withAuth<PenseroCredentialInfoResponse, "/settings/pensero">(
   async ({ user, clerkOrgId, clerkUserId }, request) => {
     try {
@@ -83,9 +62,6 @@ export const PUT = withAuth<PenseroCredentialInfoResponse, "/settings/pensero">(
         return denial;
       }
 
-      // AFTER the admin gate, deliberately: authorization is the boundary and
-      // the flag is a rollout control, so the 403 a non-admin gets must not
-      // depend on PostHog being reachable.
       if (
         !(await isPenseroIntegrationRolloutEnabled({
           clerkUserId,
@@ -105,10 +81,6 @@ export const PUT = withAuth<PenseroCredentialInfoResponse, "/settings/pensero">(
         return parseFailure;
       }
 
-      // Annotated with the SHARED request contract, not left to inference: the
-      // schema decides what this route accepts and the type is what the client
-      // sends, and nothing else makes the two agree. A field added to one alone
-      // fails `tsc` here instead of arriving as `undefined` at runtime.
       const credential: SetPenseroCredentialRequest = {
         token: body.token,
         baseUrl: body.baseUrl,
@@ -127,10 +99,6 @@ export const PUT = withAuth<PenseroCredentialInfoResponse, "/settings/pensero">(
   }
 );
 
-/**
- * DELETE /settings/pensero
- * Remove this organization's Pensero credential. Admin only.
- */
 export const DELETE = withAuth<
   RemovePenseroCredentialResponse,
   "/settings/pensero"

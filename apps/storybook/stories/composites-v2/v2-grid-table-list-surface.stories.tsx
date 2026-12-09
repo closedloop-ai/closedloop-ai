@@ -1,41 +1,11 @@
-// Composites copy of stories/grid-table-list-surface.stories.tsx (Primitives
-// v1.0/Data Display/Tables/Grid Table List Surface), so the current Storybook
-// can change without touching v1.0. Sessions, Branches and Documents lists all
-// render it, so it sits under Shared/Artifact List (TAXONOMY.md, "The page
-// tree"). Selection Rail and Compact Selection Rail are new here (ISS-12305).
-
-/**
- * The band layout every v2 list surface shares — ISS-9296.
- *
- * It exists because that band structure was the part that got copy-pasted — the
- * Generic Artifact prototype, the Sessions listing and the Branches listing each
- * had their own, which is how they drifted apart.
- *
- * WHAT THIS COMPONENT ACTUALLY OWNS: the bands, scroll container, and one
- * measured responsive mode passed to opt-in toolbar and table slots. It does
- * not own loading, empty or error. Static `table` nodes remain opaque, so the
- * host decides what a load or a failure looks like. PRD-713 assigns those states to "the shared
- * surface"; the shipped component has no such branch, and that gap is reported
- * on the ticket rather than papered over here.
- *
- * So the three state stories below assert only the surface's own contribution in
- * each state — which bands it composes around the host's node, and that the
- * toolbar stays outside the scroller and operable. An earlier draft asserted the
- * state nodes themselves, which was vacuous: the story rendered those branches
- * in its own harness and then asserted its own harness had rendered them.
- *
- * Applicable states: default, partial (metrics absent), narrow (the metric
- * strip's snapping carousel), and the three host-supplied states as band
- * compositions. Overflow is visual only here — the scroll band's ownership is
- * asserted structurally in `Default`, but the scrolling itself is not, because
- * jsdom lays nothing out. Not applicable: hover,
- * focus-visible, selected, editing, dragging, drag-over, disabled, read-only and
- * permission — this component owns no control and no row.
- */
-
 import { selectionSentence } from "@repo/app/shared/components/generic-artifact-surface/bulk-action-bar";
 import { GridInteractionArtifactListSurface } from "@repo/app/shared/components/generic-artifact-surface/preview/components/grid-interaction-artifact-list-surface";
 import { genericArtifacts } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
+import { PagedListLoading } from "@repo/app/shared/components/paged-list-loading";
+import {
+  TagPlusIcon,
+  TagXIcon,
+} from "@repo/app/tags/components/tag-action-icons";
 import {
   BULK_REMOVE_TAG_ACTION_LABEL,
   BULK_TAG_ACTION_LABEL,
@@ -47,8 +17,6 @@ import {
 } from "@repo/design-system/components/ui/alert";
 import { Button } from "@repo/design-system/components/ui/button";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
-import { GridInteractionContract } from "@repo/design-system/components/ui/grid-interaction-contract";
-import { GridRowDragHandle } from "@repo/design-system/components/ui/grid-row-drag-handle";
 import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table-card";
 import {
   GRID_TABLE_METRIC_BAND_TEST_ID,
@@ -56,14 +24,16 @@ import {
   GRID_TABLE_PAGINATION_BAND_TEST_ID,
   GRID_TABLE_SCROLL_BAND_TEST_ID,
   GridTableListSurface,
+  GridTableListSurfaceBandChrome,
+  GridTableListSurfaceBulkFlow,
+  GridTableListSurfaceBulkPlacement,
+  GridTableListSurfaceMetricsPlacement,
+  GridTableListSurfaceRootChrome,
+  GridTableListSurfaceScrollChrome,
   GridTableMetricStrip,
 } from "@repo/design-system/components/ui/grid-table-list-surface";
 import { GridTableToolbar } from "@repo/design-system/components/ui/grid-table-toolbar";
-import {
-  GridTableV2,
-  type GridTableV2Column,
-  type GridTableV2Group,
-} from "@repo/design-system/components/ui/grid-table-v2";
+import { GridTableV2 } from "@repo/design-system/components/ui/grid-table-v2";
 import { GridTableV2Card } from "@repo/design-system/components/ui/grid-table-v2-card";
 import { Input } from "@repo/design-system/components/ui/input";
 import { MetricCard } from "@repo/design-system/components/ui/primitives/metric-card";
@@ -75,12 +45,58 @@ import {
 import { TablePagination } from "@repo/design-system/components/ui/table-pagination-v2";
 import { CARD_FALLBACK_BREAKPOINT } from "@repo/design-system/lib/column-order";
 import { GridInteractionState } from "@repo/design-system/lib/grid-interaction-contract";
-import { GridTableV2Mode } from "@repo/design-system/lib/grid-table-v2-types";
 import type { Meta, StoryObj } from "@storybook/react";
-import { AlertCircleIcon, InboxIcon, TagIcon, TagsIcon } from "lucide-react";
+import { AlertCircleIcon, InboxIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { expect, fireEvent, userEvent, within } from "storybook/test";
+import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
+import {
+  Band,
+  CanonicalArtifactListContractStory,
+  EMPTY_TITLE,
+  ERROR_TITLE,
+  hasBrowserLayout,
+  LAYOUT_ARG_TYPES,
+  ListSurfaceStory,
+  LOADING_LABEL,
+  MEASURED_ROWS,
+  METRIC_LABELS,
+  MeasuredListSurfaceStory,
+  NarrowSelectionTable,
+  RESULTS_MARKER,
+  RETRY_LABEL,
+  ROW_LABELS,
+  Rows,
+  rootOf,
+  SELECTED_COUNT,
+  SelectionRailStory,
+  STORY_TABLE_COLUMN_IDS,
+  STORY_TABLE_TRACKS,
+  StoryMetrics,
+  StoryPagination,
+  StoryTable,
+  StoryToolbar,
+  SurfaceState,
+  TOOLBAR_LABEL,
+} from "../support/grid-table-list-surface-story-fixtures";
+import {
+  BULK_MENU_ARG_TYPES,
+  BULK_MENU_OPTIONS,
+  type BulkActionMenuArgs,
+  BulkActionMenuDemo,
+} from "../support/grid-table-v2-bulk-action-menu-demo";
+import {
+  createPointerContractDataTransfer,
+  PointerContractGridStory,
+  pointerContractEvent,
+} from "../support/grid-table-v2-pointer-contract-story";
+import {
+  ROW_CONTEXT_MENU_ARG_TYPES,
+  ROW_MENU_DEMO_CHOSEN_TEST_ID,
+  RowContextMenuDemo,
+  type RowContextMenuDemoArgs,
+} from "../support/grid-table-v2-row-context-menu-demo";
+import { rightClickRow } from "../support/row-context-menu-pointer";
 
 const meta = {
   title: "Composites/Shared/Artifact List/Grid Table List Surface",
@@ -89,25 +105,10 @@ const meta = {
   parameters: { layout: "fullscreen" },
 } satisfies Meta<typeof GridTableListSurface>;
 
-// No controls: each story fixes a complete band and row fixture, while callbacks and slots are parent-driven.
-
 export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-const TOOLBAR_LABEL = "Filter artifacts";
-const METRIC_LABELS = ["Artifacts", "Token spend", "Creation cost"];
-const ROW_LABELS = ["Alpha", "Bravo", "Charlie"];
-const SELECTED_COUNT = 2;
-
-/**
- * All four bands. The assertion that matters is the scroll ownership: the TABLE
- * band is the surface's only scroll container, and the toolbar, metric and
- * pagination bands sit OUTSIDE it so they stay put while the columns move.
- *
- * A surface that nested the toolbar inside the scroller would look identical at
- * rest and slide its own filters off-screen on the first horizontal scroll.
- */
 export const Default: Story = {
   args: { table: null, toolbar: null },
   render: () => <ListSurfaceStory />,
@@ -115,12 +116,10 @@ export const Default: Story = {
     const canvas = within(canvasElement);
     const scrollBand = canvas.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID);
 
-    // The rows are inside the scroller...
     for (const label of ROW_LABELS) {
       await expect(scrollBand).toHaveTextContent(label);
     }
 
-    // ...and the three bands that must not move are outside it.
     await expect(
       scrollBand.contains(
         canvas.getByRole("searchbox", { name: TOOLBAR_LABEL })
@@ -137,15 +136,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * A read in flight, composed into the shell by the host.
- *
- * The surface's own contribution here is that it keeps the TOOLBAR band — a
- * surface that swapped its whole frame for a spinner would throw away the
- * filters the user just typed and make every refetch feel like a navigation.
- * The skeleton itself is the host's; the story asserts where the shell puts it,
- * not that the host rendered it.
- */
 export const Loading: Story = {
   args: { table: null, toolbar: null },
   render: () => <ListSurfaceStory state="loading" />,
@@ -153,27 +143,16 @@ export const Loading: Story = {
     const canvas = within(canvasElement);
     const scrollBand = canvas.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID);
 
-    // The host's node goes in the SCROLL band, not loose in the frame.
     await expect(
       scrollBand.contains(canvas.getByLabelText(LOADING_LABEL))
     ).toBe(true);
 
-    // The toolbar survives the load, and survives it OUTSIDE the scroller.
     const search = canvas.getByRole("searchbox", { name: TOOLBAR_LABEL });
     await expect(search).toBeEnabled();
     await expect(scrollBand.contains(search)).toBe(false);
   },
 };
 
-/**
- * A read that completed and found nothing.
- *
- * The surface's contribution is dropping the pagination BAND: a page control
- * over zero rows invites the reader to look for rows on page two. Asserted on
- * the band's own anchor rather than on the `navigation` role inside it, because
- * the control is the host's — querying the role cannot tell "no band" apart from
- * "an empty bordered band", and the second is the FEA-4217 defect.
- */
 export const Empty: Story = {
   args: { table: null, toolbar: null },
   render: () => <ListSurfaceStory state="empty" />,
@@ -184,8 +163,6 @@ export const Empty: Story = {
       canvas.queryByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID)
     ).toBeNull();
 
-    // The host's empty node still lands in the scroll band, so an empty list
-    // occupies the same region a full one does rather than collapsing the frame.
     await expect(
       canvas
         .getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID)
@@ -194,11 +171,6 @@ export const Empty: Story = {
   },
 };
 
-/**
- * A read that failed. Same band composition as `Empty` — no pagination over a
- * result set that does not exist — but the host's node says so rather than
- * claiming there is nothing here, which is a question that was never answered.
- */
 export const LoadFailed: Story = {
   args: { table: null, toolbar: null },
   render: () => <ListSurfaceStory state="error" />,
@@ -211,18 +183,12 @@ export const LoadFailed: Story = {
     ).toBeNull();
     await expect(scrollBand.contains(canvas.getByRole("alert"))).toBe(true);
 
-    // The toolbar is still outside the scroller, so the user can change the
-    // query instead of only retrying the failed one.
     await expect(
       scrollBand.contains(
         canvas.getByRole("searchbox", { name: TOOLBAR_LABEL })
       )
     ).toBe(false);
 
-    // The retry is a real transition, not an enabled control with no action:
-    // clicking it succeeds the read, and the surface RECOMPOSES around the
-    // host's new node — the alert goes and the pagination band the failure
-    // suppressed comes back. A button wired to nothing leaves both unchanged.
     await userEvent.click(canvas.getByRole("button", { name: RETRY_LABEL }));
     await expect(
       await canvas.findByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID)
@@ -231,15 +197,42 @@ export const LoadFailed: Story = {
   },
 };
 
-/**
- * A surface whose metrics are all hidden drops the BAND, rather than keeping
- * its padding around a strip rendering nothing (FEA-4217) — otherwise the
- * unexplained empty space the reader asked to remove just moves up one level.
- *
- * The negative sibling of `Default`'s metric-band assertion: same locator,
- * opposite expectation. A surface that always rendered the band would pass
- * `Default` and fail only here.
- */
+export const Appending: Story = {
+  args: { table: null, toolbar: null },
+  render: () => <ListSurfaceStory state="appending" />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scrollBand = canvas.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID);
+    for (const label of ROW_LABELS) {
+      await expect(scrollBand).toHaveTextContent(label);
+    }
+    await expect(scrollBand.contains(canvas.getByText(LOADING_LABEL))).toBe(
+      true
+    );
+    const loadingRows = scrollBand.querySelectorAll(
+      "[data-paged-list-loading-row]"
+    );
+    await expect(loadingRows).toHaveLength(6);
+    const retainedRow = scrollBand.querySelector("[data-story-table-row]");
+    if (!(retainedRow instanceof globalThis.HTMLElement)) {
+      throw new Error("Appending story did not render a retained table row");
+    }
+    const retainedTracks =
+      globalThis.getComputedStyle(retainedRow).gridTemplateColumns;
+    for (const row of loadingRows) {
+      await expect(globalThis.getComputedStyle(row).gridTemplateColumns).toBe(
+        retainedTracks
+      );
+      await expect(row.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(
+        4
+      );
+    }
+    await expect(
+      canvas.queryByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID)
+    ).toBeNull();
+  },
+};
+
 export const WithoutMetrics: Story = {
   args: { table: null, toolbar: null },
   render: () => <ListSurfaceStory metrics={null} />,
@@ -250,8 +243,6 @@ export const WithoutMetrics: Story = {
       canvas.queryByTestId(GRID_TABLE_METRIC_BAND_TEST_ID)
     ).toBeNull();
 
-    // The other three bands are untouched, so dropping metrics is not a way to
-    // lose the toolbar as well.
     await expect(
       canvas.getByRole("searchbox", { name: TOOLBAR_LABEL })
     ).toBeInTheDocument();
@@ -261,14 +252,6 @@ export const WithoutMetrics: Story = {
   },
 };
 
-/**
- * A grouped surface renders NO pagination band: a page boundary cutting through
- * a group paints a section header with rows missing beneath it, which reads as
- * data loss rather than as pagination.
- *
- * The negative sibling of `Default`'s pagination-band assertion — same anchor,
- * opposite expectation.
- */
 export const GroupedWithoutPagination: Story = {
   args: { table: null, toolbar: null },
   render: () => <ListSurfaceStory pagination={null} />,
@@ -284,7 +267,6 @@ export const GroupedWithoutPagination: Story = {
   },
 };
 
-/** One measured compact answer drives both toolbar and canonical narrow rows. */
 export const MeasuredCompact: Story = {
   args: { table: null, toolbar: null },
   render: () => (
@@ -313,7 +295,6 @@ export const MeasuredCompact: Story = {
   },
 };
 
-/** At the exact boundary the expanded toolbar and full grid mount together. */
 export const MeasuredExpanded: Story = {
   args: { table: null, toolbar: null },
   render: () => (
@@ -337,7 +318,6 @@ export const MeasuredExpanded: Story = {
   },
 };
 
-/** A focused narrow-row action keeps focus after expanding the same grid. */
 export const MeasuredFocusHandoff: Story = {
   args: { table: null, toolbar: null },
   render: () => (
@@ -386,11 +366,6 @@ export const SelectionRail: Story = {
   },
 };
 
-/**
- * A selected narrow list on a phone: the rail floats above the list rather than
- * taking a band from it (operator ruling, ISS-12305 iPhone retest), and the
- * next-page control stays reachable.
- */
 export const CompactSelectionRail: Story = {
   args: { table: null, toolbar: null },
   globals: { viewport: { value: "mobile1" } },
@@ -421,282 +396,8 @@ export const CompactSelectionRail: Story = {
   },
 };
 
-const LOADING_LABEL = "Loading artifacts";
-const EMPTY_TITLE = "No artifacts yet";
-const ERROR_TITLE = "Could not load artifacts";
-const RETRY_LABEL = "Try again";
-
-type SurfaceState = "loaded" | "loading" | "empty" | "error";
-
-function ListSurfaceStory({
-  bulkActions,
-  metrics = <StoryMetrics />,
-  pagination = <StoryPagination />,
-  state = "loaded",
-  table,
-}: {
-  bulkActions?: ReactNode;
-  metrics?: ReactNode;
-  pagination?: ReactNode;
-  state?: SurfaceState;
-  table?: ReactNode;
-}) {
-  // Held as state so the error node's retry is a REAL transition. A control the
-  // host renders enabled but wires to nothing is a UI lying about what it can
-  // do, and a story asserting only that it is enabled asserts nothing.
-  const [surfaceState, setSurfaceState] = useState<SurfaceState>(state);
-  const isLoaded = surfaceState === "loaded";
-
-  return (
-    <main className="flex h-screen flex-col bg-background">
-      <GridTableListSurface
-        bulkActions={bulkActions}
-        className="flex-1 rounded-md border"
-        metrics={metrics}
-        pagination={isLoaded ? pagination : null}
-        table={
-          table ?? (
-            <StoryTable
-              onRetry={() => setSurfaceState("loaded")}
-              state={surfaceState}
-            />
-          )
-        }
-        toolbar={<StoryToolbar />}
-      />
-    </main>
-  );
-}
-
-function SelectionRailStory({ table }: { table?: ReactNode }) {
-  const [pending, setPending] = useState(false);
-  return (
-    <ListSurfaceStory
-      bulkActions={
-        <TableBulkActionBar
-          actionLabel={selectionSentence(SELECTED_COUNT)}
-          actions={
-            <>
-              <TableBulkActionButton
-                disabled={pending}
-                label={BULK_TAG_ACTION_LABEL}
-                onClick={() => setPending(true)}
-              >
-                <TagIcon />
-              </TableBulkActionButton>
-              <TableBulkActionButton
-                disabled={pending}
-                label={BULK_REMOVE_TAG_ACTION_LABEL}
-                onClick={() => setPending(true)}
-              >
-                <TagsIcon />
-              </TableBulkActionButton>
-            </>
-          }
-        />
-      }
-      table={table}
-    />
-  );
-}
-
-function NarrowSelectionTable() {
-  return (
-    <GridTableV2
-      columns={[{ id: "owner", label: "Owner" }]}
-      getRowId={(row) => row.id}
-      gridTemplateColumns="minmax(12rem,1fr) minmax(8rem,1fr)"
-      isRowSelected={() => true}
-      items={MEASURED_ROWS}
-      leadingLabel="Artifact"
-      mode="compact"
-      renderCell={(_columnId, row) => row.owner}
-      renderLead={(row) => row.name}
-    />
-  );
-}
-
-function StoryToolbar() {
-  const [query, setQuery] = useState("");
-
-  return (
-    <div className="flex items-center gap-2">
-      <Input
-        aria-label={TOOLBAR_LABEL}
-        className="max-w-xs"
-        onChange={(event) => setQuery(event.target.value)}
-        type="search"
-        value={query}
-      />
-    </div>
-  );
-}
-
-/**
- * `value={null}` is the metric's own no-data rendering (FEA-4236), not a
- * placeholder this story draws: the strip's job here is layout, and inventing a
- * number would make the frame story assert a figure nothing computed.
- */
-function StoryMetrics() {
-  return (
-    <GridTableMetricStrip>
-      {METRIC_LABELS.map((label) => (
-        <MetricCard
-          className={GRID_TABLE_METRIC_CARD_CLASS}
-          key={label}
-          label={label}
-          value={null}
-        />
-      ))}
-    </GridTableMetricStrip>
-  );
-}
-
-function StoryPagination() {
-  const [page, setPage] = useState(0);
-
-  return <TablePagination onPageChange={setPage} page={page} totalPages={4} />;
-}
-
-function StoryTable({
-  onRetry,
-  state,
-}: {
-  onRetry: () => void;
-  state: SurfaceState;
-}) {
-  if (state === "loading") {
-    return (
-      <output aria-label={LOADING_LABEL} className="flex flex-col gap-2 p-3">
-        {ROW_LABELS.map((label) => (
-          <Skeleton className="h-9 w-full" key={label} />
-        ))}
-      </output>
-    );
-  }
-
-  if (state === "empty") {
-    return (
-      <EmptyState
-        description="Artifacts created in this project will appear here."
-        icon={InboxIcon}
-        title={EMPTY_TITLE}
-      />
-    );
-  }
-
-  if (state === "error") {
-    return (
-      <div className="p-4">
-        <Alert variant="error">
-          <AlertCircleIcon />
-          <AlertTitle>{ERROR_TITLE}</AlertTitle>
-          <AlertDescription>
-            <p>
-              The request did not complete, so this list is not showing your
-              artifacts.
-            </p>
-            <Button onClick={onRetry} size="sm" variant="outline">
-              {RETRY_LABEL}
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
-
-  // An identity track plus one per metric label. Wide enough to read as a grid;
-  // no story asserts the horizontal scroll itself, because jsdom lays nothing
-  // out and a `scrollWidth > clientWidth` check would pass on zeroes.
-  return (
-    <div className="min-w-fit">
-      {ROW_LABELS.map((label) => (
-        <div className="flex border-b last:border-b-0" key={label}>
-          <div className="flex h-9 w-64 shrink-0 items-center px-3 text-sm">
-            {label}
-          </div>
-          {METRIC_LABELS.map((column) => (
-            <div
-              className="flex h-9 w-48 shrink-0 items-center border-l px-3 text-sm"
-              key={column}
-            >
-              <GridEmptyValue />
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function MeasuredListSurfaceStory({
-  initialMode,
-  initialWidth,
-}: {
-  initialMode: "compact" | "expanded";
-  initialWidth: number;
-}) {
-  const [mode, setMode] = useState(initialMode);
-
-  return (
-    <div
-      className="max-w-full"
-      data-testid="grid-table-measured-width-host"
-      style={{ width: initialWidth }}
-    >
-      <GridTableListSurface
-        mode={mode}
-        table={(mode) => (
-          <GridTableV2
-            columns={[{ id: "owner", label: "Owner" }]}
-            getRowId={(row) => row.id}
-            gridTemplateColumns="minmax(12rem,1fr) minmax(8rem,1fr)"
-            items={MEASURED_ROWS}
-            leadingLabel="Name"
-            mode={mode}
-            renderCell={(_columnId, row) => row.owner}
-            renderLead={(row) => (
-              <Button
-                className="justify-start self-start"
-                onClick={() =>
-                  setMode((current) =>
-                    current === "compact" ? "expanded" : "compact"
-                  )
-                }
-                type="button"
-                variant="ghost"
-              >
-                {row.name}
-              </Button>
-            )}
-          />
-        )}
-        tableScrollAttributes={{
-          "aria-label": "Rows",
-          role: "region",
-          tabIndex: 0,
-        }}
-        toolbar={(mode) => (
-          <GridTableToolbar
-            compact={<Button variant="outline">View</Button>}
-            expanded={<Button variant="outline">Options</Button>}
-            mode={mode}
-          />
-        )}
-      />
-    </div>
-  );
-}
-
-const MEASURED_ROWS = [{ id: "alpha", name: "Alpha", owner: "Ada Lovelace" }];
-
-function hasBrowserLayout(host: HTMLElement): boolean {
-  return host.getBoundingClientRect().width > 0;
-}
-
 export const ComposedGrid: Story = {
   args: { table: null, toolbar: null },
-  tags: ["!stable", "preview"],
   render: () => <PointerContractGridStory />,
   play: async ({ canvasElement }) => {
     const row = canvasElement.querySelector<HTMLElement>(
@@ -736,7 +437,6 @@ export const ComposedGrid: Story = {
 
 export const CanonicalArtifactListContract: Story = {
   args: { table: null, toolbar: null },
-  tags: ["!stable", "preview"],
   render: () => <CanonicalArtifactListContractStory />,
   play: async ({ canvasElement }) => {
     const contract = canvasElement.querySelector(
@@ -747,95 +447,316 @@ export const CanonicalArtifactListContract: Story = {
   },
 };
 
-function CanonicalArtifactListContractStory() {
-  const [openedArtifactId, setOpenedArtifactId] = useState<string | null>(null);
-  return (
-    <main>
-      <output className="sr-only" data-testid="opened-artifact-id">
-        {openedArtifactId}
-      </output>
-      <GridInteractionArtifactListSurface
-        artifacts={genericArtifacts.slice(0, 3)}
-        onOpenArtifact={(artifact) => setOpenedArtifactId(artifact.id)}
-        showDateRangeControl={false}
-        showSummaryCards={false}
-      />
-    </main>
-  );
-}
-
 export const NativeDrag: Story = {
   args: { table: null, toolbar: null },
-  tags: ["!stable", "preview"],
   render: () => <PointerContractGridStory />,
 };
 
-type PointerContractRow = { id: string; name: string };
-
-const POINTER_CONTRACT_COLUMNS: readonly GridTableV2Column[] = [
-  { id: "name", label: "Name" },
-];
-const POINTER_ALPHA: PointerContractRow = {
-  id: "pointer-alpha",
-  name: "Alpha",
+export const BulkActionMenu: StoryObj<BulkActionMenuArgs> = {
+  args: {
+    disabled: false,
+    icon: "status",
+    label: "Status",
+    options: BULK_MENU_OPTIONS,
+  },
+  argTypes: BULK_MENU_ARG_TYPES,
+  render: (args) => <BulkActionMenuDemo {...args} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const trigger = canvas.getByRole("button", { name: "Status" });
+    await userEvent.click(trigger);
+    const items = await within(document.body).findAllByRole("menuitem");
+    await expect(items.map((item) => item.textContent)).toEqual([
+      "Backlog",
+      "In progress",
+      "Done",
+    ]);
+    await userEvent.click(items[1] as HTMLElement);
+    await expect(canvas.getByLabelText("Chosen option")).toHaveTextContent(
+      "in-progress"
+    );
+    trigger.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(
+      await within(document.body).findAllByRole("menuitem")
+    ).toHaveLength(3);
+  },
 };
-const POINTER_BETA: PointerContractRow = {
-  id: "pointer-beta",
-  name: "Beta",
+
+export const BulkActionMenuDisabled: StoryObj<BulkActionMenuArgs> = {
+  args: {
+    disabled: true,
+    icon: "priority",
+    label: "Priority",
+    options: BULK_MENU_OPTIONS,
+  },
+  argTypes: BULK_MENU_ARG_TYPES,
+  render: (args) => <BulkActionMenuDemo {...args} />,
+  play: async ({ canvasElement }) => {
+    const trigger = within(canvasElement).getByRole("button", {
+      name: "Priority",
+    });
+    await expect(trigger).toBeDisabled();
+  },
 };
-const POINTER_CONTRACT_GROUPS: readonly GridTableV2Group<PointerContractRow>[] =
-  [
-    { items: [POINTER_ALPHA], key: "active", label: "Active" },
-    { items: [POINTER_BETA], key: "done", label: "Done" },
-  ];
 
-function PointerContractGridStory() {
-  const [moves, setMoves] = useState(0);
-  return (
-    <GridInteractionContract>
-      <div>
-        <span className="sr-only" data-testid="pointer-contract-moves">
-          {moves}
-        </span>
-        <GridTableV2<PointerContractRow>
-          columns={POINTER_CONTRACT_COLUMNS}
-          getRowId={(row) => row.id}
-          gridTemplateColumns="minmax(200px, 1fr) 160px"
-          groups={[...POINTER_CONTRACT_GROUPS]}
-          items={[]}
-          leadingLabel="Name"
-          mode={GridTableV2Mode.Expanded}
-          onGroupDrop={() => setMoves((count) => count + 1)}
-          renderCell={(_columnId, row) => (
-            <input aria-label={`Edit ${row.name}`} defaultValue={row.name} />
-          )}
-          renderLead={(row) => (
-            <div className="flex items-center gap-2">
-              <GridRowDragHandle aria-label={`Drag to reorder ${row.name}`} />
-              <button type="button">{row.name}</button>
-            </div>
-          )}
-        />
-      </div>
-    </GridInteractionContract>
-  );
-}
+/**
+ * The row's context menu (ISS-14491): a right-click opens the clicked row's
+ * own items, Delete last and destructive; a row that offers nothing keeps the
+ * browser's menu. Both layouts, on the Layout control.
+ */
+export const RowContextMenu: StoryObj<RowContextMenuDemoArgs> = {
+  args: { layout: "column" },
+  argTypes: ROW_CONTEXT_MENU_ARG_TYPES,
+  render: (args) => <RowContextMenuDemo {...args} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const rowOf = (name: string) => {
+      const row = canvas
+        .getByText(name)
+        .closest<HTMLElement>("[data-grid-row]");
+      if (!row) {
+        throw new Error(`Missing the ${name} row`);
+      }
+      return row;
+    };
+    await rightClickRow(rowOf("Alpha"));
+    const items = await within(document.body).findAllByRole("menuitem");
+    await expect(items.map((item) => item.textContent)).toEqual([
+      "Open detail",
+      "Copy link",
+      "Move to Project",
+      "Delete",
+    ]);
+    const deleteItem = within(document.body).getByRole("menuitem", {
+      name: "Delete",
+    });
+    await expect(deleteItem).toHaveAttribute("data-variant", "destructive");
+    await userEvent.click(deleteItem);
+    await expect(
+      canvas.getByTestId(ROW_MENU_DEMO_CHOSEN_TEST_ID)
+    ).toHaveTextContent("Delete Alpha");
+    await expect(fireEvent.contextMenu(rowOf("Charlie"))).toBe(true);
+    await expect(within(document.body).queryByRole("menu")).toBeNull();
+    await userEvent.click(rowOf("Alpha"));
+    fireEvent.click(rowOf("Bravo"), { ctrlKey: true });
+    await expect(rowOf("Bravo")).toHaveAttribute("aria-selected", "true");
+    const body = within(canvasElement.ownerDocument.body);
+    await rightClickRow(rowOf("Alpha"));
+    await expect(
+      await body.findByRole("menuitem", { name: "Copy links" })
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(body.queryByRole("menu")).toBeNull());
 
-function createPointerContractDataTransfer() {
-  const data = new Map<string, string>();
-  return {
-    dropEffect: "none",
-    effectAllowed: "none",
-    getData: (type: string) => data.get(type) ?? "",
-    setData: (type: string, value: string) => data.set(type, value),
-    types: [] as string[],
-  };
-}
+    const touch = {
+      clientX: 20,
+      clientY: 20,
+      pointerId: 7,
+      pointerType: "touch",
+    };
+    fireEvent.pointerDown(rowOf("Delta"), touch);
+    try {
+      await expect(
+        await body.findByRole("menuitem", { name: "Copy link" })
+      ).toBeVisible();
+      await expect(rowOf("Alpha")).toHaveAttribute("aria-selected", "true");
+      await expect(rowOf("Bravo")).toHaveAttribute("aria-selected", "true");
+    } finally {
+      fireEvent.pointerUp(rowOf("Delta"), touch);
+    }
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(body.queryByRole("menu")).toBeNull());
+    await rightClickRow(rowOf("Delta"));
+    await expect(
+      await body.findByRole("menuitem", { name: "Copy link" })
+    ).toBeVisible();
+    await expect(rowOf("Alpha")).toHaveAttribute("aria-selected", "false");
+    await expect(rowOf("Bravo")).toHaveAttribute("aria-selected", "false");
+  },
+};
 
-function pointerContractEvent(
-  pointerId: number,
-  clientX: number,
-  clientY: number
-) {
-  return { button: 0, clientX, clientY, pointerId, pointerType: "mouse" };
-}
+export const ArtifactShellLayout: Story = {
+  args: { table: null, toolbar: null },
+  render: () => (
+    <div className="flex h-[480px] flex-col">
+      <GridTableListSurface
+        beforeTable={<span className="sr-only">0 selected</span>}
+        bulkActions={<div data-layout-band="bulk">Bulk actions</div>}
+        bulkFlow={GridTableListSurfaceBulkFlow.Floating}
+        bulkPlacement={GridTableListSurfaceBulkPlacement.AfterPagination}
+        className="overflow-hidden max-md:pb-14"
+        metrics={<div data-layout-band="summary">Summary cards</div>}
+        metricsPlacement={GridTableListSurfaceMetricsPlacement.Scroller}
+        pagination={<Band name="pagination">Rows per page</Band>}
+        paginationChrome={GridTableListSurfaceBandChrome.Bare}
+        rootChrome={GridTableListSurfaceRootChrome.Plain}
+        scrollChrome={GridTableListSurfaceScrollChrome.Contained}
+        table={<Rows />}
+        tableScrollMarker={RESULTS_MARKER}
+        tableScrollTestId={null}
+        toolbar={<Band name="toolbar">Toolbar</Band>}
+        toolbarChrome={GridTableListSurfaceBandChrome.Bare}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const scroller = canvasElement.querySelector(`[${RESULTS_MARKER}]`);
+    await expect(scroller).not.toBeNull();
+    await expect(
+      scroller?.querySelector('[data-layout-band="summary"]')
+    ).not.toBeNull();
+    await expect(
+      canvas.queryByTestId(GRID_TABLE_METRIC_BAND_TEST_ID)
+    ).toBeNull();
+    await expect(
+      canvas.queryByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID)
+    ).toBeNull();
+    await expect(
+      canvas.queryByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID)
+    ).toBeNull();
+    const order = [...rootOf(canvasElement).children].map(
+      (child) => child.getAttribute("data-layout-band") ?? child.tagName
+    );
+    await expect(order.indexOf("pagination")).toBeLessThan(
+      order.indexOf("bulk")
+    );
+  },
+};
+
+export const ProjectListLayout: Story = {
+  args: { table: null, toolbar: null },
+  render: () => (
+    <div className="flex h-[480px] flex-col">
+      <GridTableListSurface
+        bulkActions={<div data-layout-band="bulk">Bulk actions</div>}
+        bulkFlow={GridTableListSurfaceBulkFlow.Floating}
+        bulkPlacement={GridTableListSurfaceBulkPlacement.BeforeTable}
+        rootChrome={GridTableListSurfaceRootChrome.Plain}
+        scrollChrome={GridTableListSurfaceScrollChrome.Plain}
+        table={<Rows />}
+        tableScrollTestId={null}
+        toolbar={<Band name="toolbar">Toolbar</Band>}
+        toolbarChrome={GridTableListSurfaceBandChrome.Bare}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const order = [...rootOf(canvasElement).children].map((child) =>
+      child.getAttribute("data-layout-band")
+    );
+    await expect(order.slice(0, 2)).toEqual(["toolbar", "bulk"]);
+    await expect(
+      within(canvasElement).queryByTestId(GRID_TABLE_METRIC_BAND_TEST_ID)
+    ).toBeNull();
+  },
+};
+
+export const ContentsScroll: Story = {
+  args: { table: null, toolbar: null },
+  render: () => (
+    <div className="flex h-[480px] flex-col">
+      <GridTableListSurface
+        rootChrome={GridTableListSurfaceRootChrome.Plain}
+        scrollChrome={GridTableListSurfaceScrollChrome.Contents}
+        table={<Rows />}
+        tableScrollTestId={null}
+        toolbar={<Band name="toolbar">Toolbar</Band>}
+        toolbarChrome={GridTableListSurfaceBandChrome.Bare}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const rows = canvasElement.querySelector('[data-layout-band="rows"]');
+    await expect(rows?.parentElement?.className).toBe("contents");
+  },
+};
+
+export const LayoutOptions: Story = {
+  args: {
+    table: null,
+    toolbar: null,
+    rootChrome: GridTableListSurfaceRootChrome.Frame,
+    toolbarChrome: GridTableListSurfaceBandChrome.Band,
+    paginationChrome: GridTableListSurfaceBandChrome.Band,
+    scrollChrome: GridTableListSurfaceScrollChrome.Overlay,
+    metricsPlacement: GridTableListSurfaceMetricsPlacement.Band,
+    bulkFlow: GridTableListSurfaceBulkFlow.CompactInFlow,
+    bulkPlacement: GridTableListSurfaceBulkPlacement.BeforePagination,
+  },
+  argTypes: LAYOUT_ARG_TYPES,
+  render: (args) => (
+    <div className="flex h-[480px] flex-col">
+      <GridTableListSurface
+        bulkActions={<div data-layout-band="bulk">Bulk actions</div>}
+        bulkFlow={args.bulkFlow}
+        bulkPlacement={args.bulkPlacement}
+        metrics={<div data-layout-band="summary">Summary cards</div>}
+        metricsPlacement={args.metricsPlacement}
+        pagination={<div data-layout-band="pagination">Rows per page</div>}
+        paginationChrome={args.paginationChrome}
+        rootChrome={args.rootChrome}
+        scrollChrome={args.scrollChrome}
+        table={<Rows />}
+        toolbar={<div data-layout-band="toolbar">Toolbar</div>}
+        toolbarChrome={args.toolbarChrome}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID)
+    ).toBeVisible();
+    await expect(
+      canvas.getByTestId(GRID_TABLE_METRIC_BAND_TEST_ID)
+    ).toBeVisible();
+    await expect(
+      canvas.getByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID)
+    ).toBeVisible();
+  },
+};
+
+export const VisibleScroll: Story = {
+  args: { table: null, toolbar: null },
+  render: () => (
+    <GridTableListSurface
+      rootChrome={GridTableListSurfaceRootChrome.Plain}
+      scrollChrome={GridTableListSurfaceScrollChrome.Visible}
+      table={<Rows />}
+      tableScrollMarker={RESULTS_MARKER}
+      tableScrollTestId={null}
+      toolbar={<Band name="toolbar">Toolbar</Band>}
+      toolbarChrome={GridTableListSurfaceBandChrome.Bare}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const band = canvasElement.querySelector(`[${RESULTS_MARKER}]`);
+    await expect(band).not.toBeNull();
+    await expect(band?.className).not.toContain("overflow-auto");
+  },
+};
+
+export const EmbeddedShellLayout: Story = {
+  args: { table: null, toolbar: null },
+  render: () => (
+    <div className="flex h-[480px] flex-col">
+      <GridTableListSurface
+        className="overflow-visible"
+        rootChrome={GridTableListSurfaceRootChrome.Plain}
+        scrollChrome={GridTableListSurfaceScrollChrome.Visible}
+        table={<Rows />}
+        tableScrollTestId={null}
+        toolbar={<Band name="toolbar">Toolbar</Band>}
+        toolbarChrome={GridTableListSurfaceBandChrome.Bare}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(rootOf(canvasElement).className).toContain("overflow-visible");
+    await expect(rootOf(canvasElement).className).not.toContain(
+      "overflow-hidden"
+    );
+  },
+};

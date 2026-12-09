@@ -1,6 +1,5 @@
 import { ArtifactType, withDb } from "@repo/database";
 
-/** Admit a Session feed only when its detail exists in the caller's org. */
 export const sessionActivityAdmissionService = {
   async findVisibleArtifactId(
     organizationId: string,

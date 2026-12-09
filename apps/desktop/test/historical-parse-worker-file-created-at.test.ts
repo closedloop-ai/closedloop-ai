@@ -1,10 +1,3 @@
-/**
- * @file historical-parse-worker-file-created-at.test.ts
- * @description ISS-12251 (PLN-2176 T-6.1): `fileCreatedAt` crosses the
- * historical-parse worker's `.strict()` response boundary with its value, and a
- * payload without it (an older or newer worker) still parses with the key
- * absent rather than `null`.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {

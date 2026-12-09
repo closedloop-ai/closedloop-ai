@@ -11,8 +11,6 @@ import { expectIssue, UUID_REJECTION } from "./fixtures/zod-issues.js";
 
 const VALID_UUID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
-// createToolHarnessWithMock calls registerUpdateProject synchronously, so the
-// registered call is captured before any `it` block runs.
 const { registerTool } = createToolHarnessWithMock(registerUpdateProject, {
   put: vi.fn(),
 } as unknown as ApiClient);
@@ -21,11 +19,6 @@ const registeredName = registeredToolName(registerTool);
 const registeredDescription = registeredToolConfig(registerTool).description;
 const inputSchema = registeredToolConfig(registerTool).inputSchema;
 
-// The handler tests in project-tools.test.ts drive the registered CALLBACK, which
-// never applies `inputSchema` — the MCP SDK does that, stripping unknown keys
-// before the handler sees them. So deleting the whole `teamIds` field left every
-// one of those cases green while a real client silently lost the argument. These
-// assertions are the half that fails on that mutation.
 describe("update-project tool registration", () => {
   it("registers the tool as update-project", () => {
     expect(registeredName).toBe("update-project");
@@ -51,9 +44,6 @@ describe("update-project tool registration", () => {
   it("rejects a non-UUID team id with a message naming list-teams", () => {
     const result = inputSchema.teamIds.safeParse(["platform"]);
     expectIssue(result, [0], UUID_REJECTION);
-    // list-teams rows carry a `slug`, so a slug is the wrong value an agent will
-    // actually reach for; the error has to name the discovery tool or there is
-    // no recovery move (same contract as `projectId`, ISS-7080).
     expect(JSON.stringify(result.error?.issues)).toContain("list-teams");
   });
 
@@ -76,12 +66,6 @@ describe("update-project tool registration", () => {
     );
   });
 
-  // `update-project` is registered `requiresWrite`, so a write-only grant is
-  // offered it while `list-teams` — read-scoped — is withheld. The tool cannot
-  // resolve that by demanding read as well (that would withhold a call the grant
-  // CAN make, which is what `requiredScopes: [READ, WRITE]` is reserved for), so
-  // the description has to name the recovery the write-only session does have:
-  // an unresolvable id comes back as a 400 carrying the org's team roster.
   it("description names the 400 fallback a write-only grant has instead of list-teams", () => {
     expect(registeredDescription).toContain("list-teams");
     expect(registeredDescription).toContain("write-only");

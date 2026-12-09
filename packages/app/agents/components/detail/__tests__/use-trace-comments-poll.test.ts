@@ -66,8 +66,6 @@ describe("trace comments live updates (ISS-12275)", () => {
   );
 
   beforeEach(() => {
-    // `focusManager` is a module-level singleton with a DOM-backed default
-    // subscriber; pin it so an incidental jsdom event cannot refetch mid-test.
     focusManager.setFocused(true);
   });
 
@@ -98,7 +96,6 @@ describe("trace comments live updates (ISS-12275)", () => {
     expect(list.mock.calls.length - 1).toBeLessThanOrEqual(
       FALLBACK_POLLS_IN_FIVE_MINUTES
     );
-    // The fallback is still a live poll, not just an absence of reads.
     expect(list.mock.calls.length - 1).toBe(FALLBACK_POLLS_IN_FIVE_MINUTES);
   });
 
@@ -420,7 +417,6 @@ describe("trace comments live updates (ISS-12275)", () => {
         }),
       { wrapper: createTraceCommentsWrapper(dataSource) }
     );
-    // The fallback interval starts in the mount commit.
     const firstTickAt = Date.now() + TRACE_COMMENTS_FALLBACK_POLL_INTERVAL_MS;
 
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
@@ -434,7 +430,6 @@ describe("trace comments live updates (ISS-12275)", () => {
     });
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 
-    // No faster cadence after focus: nothing until the original 30s tick.
     await vi.advanceTimersByTimeAsync(firstTickAt - Date.now() - 1);
     expect(list).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);

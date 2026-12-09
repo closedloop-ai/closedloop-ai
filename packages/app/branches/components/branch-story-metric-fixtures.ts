@@ -41,7 +41,6 @@ const SELECTED_PULL_REQUEST_HEAD_SHA = "b".repeat(40);
 const OUTCOME_START_MS = Date.parse("2026-06-17T10:00:00.000Z");
 const HALF_HOUR_MS = 30 * 60 * 1000;
 
-/** Complete selected-cycle metric fixture shared by isolated Branch stories. */
 export function completeMetrics(): BranchDetailMetricBundle {
   return {
     locPerDollar: { state: BranchMetricAvailability.Complete, value: 42.5 },
@@ -75,7 +74,6 @@ export function completeMetrics(): BranchDetailMetricBundle {
   };
 }
 
-/** Complete selected-cycle phase evidence matching {@link completeMetrics}. */
 export function completePhaseAttribution(): BranchPhaseAttributionResult {
   const segments = [
     phaseSegment(
@@ -117,7 +115,6 @@ export function completePhaseAttribution(): BranchPhaseAttributionResult {
   };
 }
 
-/** Merged selected PR whose timestamps define the complete story outcome. */
 export function completeSelectedPullRequest(): BranchSelectedPullRequestDetail {
   return {
     id: SELECTED_PULL_REQUEST_ID,
@@ -142,10 +139,6 @@ export function completeSelectedPullRequest(): BranchSelectedPullRequestDetail {
   };
 }
 
-/**
- * Complete selected-head checks evidence for the populated Branch story. The
- * pull request is overridable so a multi-PR fixture gives each PR its own.
- */
 export function completeSelectedPullRequestChecks(
   pullRequest: { headSha: string; number: number; url: string } = {
     headSha: SELECTED_PULL_REQUEST_HEAD_SHA,
@@ -196,11 +189,6 @@ export function completeSelectedPullRequestChecks(
   });
 }
 
-/**
- * The populated Branch Detail fixture, shared by `branch-detail-page.stories.tsx`
- * and ISS-10963's design harness. A plain module so a non-Storybook consumer
- * does not compile CSF `Meta`/`StoryObj` types (that import hit TS2883).
- */
 export function populatedDetail(): BranchPageDetail {
   const selectedPullRequest = completeSelectedPullRequest();
   return {
@@ -215,10 +203,6 @@ export function populatedDetail(): BranchPageDetail {
     prState: GitHubPRState.Merged,
     prUrl: "https://github.com/owner/repo/pull/1270",
     multiPrWarning: false,
-    // ISS-8241: the Branch detail's checks scalars are the SELECTED PR's own
-    // measured rollup, not a fold of the live evidence beside them -- and the
-    // rollup and the projection below are written together by one helper, so a
-    // fixture carrying one without the other is a state the API cannot produce.
     checksStatus: ChecksStatus.Passing,
     checksPassed: null,
     checksTotal: 3,
@@ -306,8 +290,6 @@ export function populatedDetail(): BranchPageDetail {
     selectedPullRequestChecks: completeSelectedPullRequestChecks(),
     phaseAttribution: completePhaseAttribution(),
     canonicalMetrics: completeMetrics(),
-    // ISS-12197: the Artifact row's generic fields the cloud read serves, so
-    // the Details tab's generic block renders in the Populated story.
     slug: "BR-1",
     assignee: {
       avatarUrl: null,

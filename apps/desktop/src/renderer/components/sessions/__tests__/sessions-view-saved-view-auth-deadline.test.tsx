@@ -9,37 +9,8 @@ import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
 import { SessionsView } from "../SessionsView";
 
-/**
- * ISS-8262 (whitlockk review, PR #6123): the desktop Sessions surface's FIRST
- * `pageData` request must carry the SAVED sort when auth never resolves.
- *
- * The sibling launched-Electron spec
- * (`apps/desktop/test/e2e/sessions-saved-view-restore-gate.spec.ts`) cannot
- * discriminate this: its profile's auth bridge settles as signed out well inside
- * `VIEW_RESTORE_AUTH_DEADLINE_MS`, so `storageKey` resolves to the legacy key on
- * its own and the read carries the saved sort with or without the deadline
- * fallback. This suite is the coverage that DOES discriminate it, at the layer
- * where auth can be held unresolved deterministically — no timing race, and no
- * dependency on whether the main process's startup auth push lands before the
- * renderer attaches its listener.
- *
- * The REAL `useSessionsViewState` runs (it is deliberately not mocked, unlike
- * every sibling `sessions-view-*` suite), so this exercises the shipped wiring
- * end to end: the persisted-view hook's key resolution, `isViewReady`, and
- * `SessionsView`'s own `pageDataFilters` / `enabled` derivation. A unit test on
- * the hook alone cannot prove that `sortKey` reaches the request.
- *
- * Local mode with a `ready` local source, matching the surface this ticket is
- * about: every desktop profile today is signed out.
- */
-
 const SAVED_VIEW_STORAGE_KEY = "sessions:saved-view:sessions:desktop";
 
-/**
- * `started` / `desc` deliberately — the default view is `lastActivity` / `desc`
- * (`useSessionsViewState`), so a request issued on the DEFAULTS is
- * distinguishable on the sort key rather than only on its absence.
- */
 const SAVED_VIEW = {
   columnOrder: [],
   hiddenColumns: [],
@@ -122,9 +93,6 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
   }),
 }));
 
-// Partial: only the local-source probe is pinned, so the read gate's OTHER
-// conjunct is satisfied deterministically. `useSessionsReadGate` itself — the
-// thing that consumes it — stays real.
 vi.mock("../sessions-view-source-status", async (original) => {
   const actual =
     await original<typeof import("../sessions-view-source-status")>();
@@ -137,16 +105,7 @@ vi.mock("../sessions-view-source-status", async (original) => {
   };
 });
 
-/**
- * Mount with the shared auth port held UNRESOLVED — the state a Clerk mount that
- * never hydrates, or a desktop auth bridge whose pull never answers, stays in
- * forever. Innermost provider wins, so this overrides the settled adapter the
- * harness supplies.
- */
 function renderWithUnresolvedAuth() {
-  // `act` around the mount so the post-mount restore effect and the summary
-  // band's own follow-up commit are flushed inside it — the tree settles under
-  // fake timers with no pending-update warning.
   act(() => {
     render(
       <SessionsToolbarMountHarness>
@@ -213,14 +172,10 @@ describe("ISS-8262 — desktop Sessions reads the saved view past the auth deadl
     try {
       renderWithUnresolvedAuth();
 
-      // Before the deadline the gate is shut: auth may yet name a per-user key.
       expect(reads.calls.some((call) => call.enabled)).toBe(false);
 
       act(() => vi.advanceTimersByTime(VIEW_RESTORE_AUTH_DEADLINE_MS));
 
-      // Every request the surface actually issued — a single one carrying the
-      // default sort is the wasted first pagination this ticket is about, and
-      // `enabled: false` calls are not requests at all.
       const issued = reads.calls.filter((call) => call.enabled);
       expect(issued.length).toBeGreaterThan(0);
       for (const call of issued) {
@@ -238,10 +193,6 @@ describe("ISS-8262 — desktop Sessions reads the saved view past the auth deadl
       renderWithUnresolvedAuth();
       act(() => vi.advanceTimersByTime(VIEW_RESTORE_AUTH_DEADLINE_MS));
 
-      // The positive sibling for the assertion above: the deadline must remain a
-      // way to LOAD, so a profile with nothing saved still reads — on the
-      // defaults, which is correct there. Without this, a regression that simply
-      // never opened the gate would leave the first test vacuously green.
       const issued = reads.calls.filter((call) => call.enabled);
       expect(issued.length).toBeGreaterThan(0);
       expect(issued.every((call) => call.sortBy !== SAVED_VIEW.sortKey)).toBe(

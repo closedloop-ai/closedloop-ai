@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Error codes the comment API returns; clients map them to approved copy. */
 export const CommentErrorCode = {
   CapabilityDenied: "capability_denied",
   StaleRevision: "stale_revision",
@@ -9,6 +8,7 @@ export const CommentErrorCode = {
   AnchorKindNotAllowed: "anchor_kind_not_allowed",
   ArtifactTypeNotSupported: "artifact_type_not_supported",
   NotFound: "not_found",
+  AttachmentNotBindable: "attachment_not_bindable",
 } as const;
 export type CommentErrorCode =
   (typeof CommentErrorCode)[keyof typeof CommentErrorCode];

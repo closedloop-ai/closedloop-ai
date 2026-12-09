@@ -20,21 +20,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9667 — a refused status write must not leave the new value on screen.
- *
- * `useDocumentMetadata` renders the picked status immediately, and
- * `useUpdateDocument` used to invalidate only `onSuccess`. A rejected write
- * therefore changed nothing: no cache entry was re-read, the artifact's cached
- * status stayed put, and the effect that re-syncs local state from it never
- * re-ran — so the panel kept showing a status the server had rejected, for as
- * long as the page stayed open.
- *
- * These run against the PRODUCTION query client (`makeQueryClient`), not the
- * isolated test client, because the failure message comes from that client's
- * default `mutations.onError`. An isolated client has no such default, so a
- * test built on one would report a surfaced error the shipped app never shows.
- */
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),
@@ -160,12 +145,9 @@ describe("useUpdateDocument: a refused write rolls the cache back", () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    // Rollback: the detail entry is re-read, so the surface returns to server
-    // state instead of keeping the refused value.
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: documentKeys.detail("artifact-123"),
     });
-    // Surfaced, not swallowed — through the existing path, not a new one.
     expect(result.current.error).toBe(rejection);
     expect(toastError).toHaveBeenCalled();
   });
@@ -204,8 +186,6 @@ describe("useUpdateDocument: a refused write rolls the cache back", () => {
     expect(toastError).toHaveBeenCalledOnce();
   });
 
-  // ISS-11198: every document detail page reads its document by slug, so a
-  // refused write must re-read that entry or a stale guard is re-sent forever.
   it("re-reads every by-slug entry when the write is refused", async () => {
     const queryClient = makeQueryClient();
     queryClient.setQueryData(documentKeys.bySlug("PRD-1"), draftArtifact());
@@ -223,7 +203,6 @@ describe("useUpdateDocument: a refused write rolls the cache back", () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true));
 
-    // The entry a detail page reads, matched by prefix, not the call's key.
     expect(
       queryClient.getQueryState(documentKeys.bySlug("PRD-1"))?.isInvalidated
     ).toBe(true);
@@ -471,9 +450,6 @@ describe("useBatchUpdateStatus: stale-write guards", () => {
 
 describe("useDocumentMetadata: a refused status write reverts the picker", () => {
   it("shows the picked status while the write is still in flight", () => {
-    // A write that never settles: this pins the OPTIMISTIC half, which is the
-    // reason a rollback is owed at all. Without it the rollback test could pass
-    // on a hook that never showed the new value in the first place.
     mockApiClient.put.mockImplementationOnce(
       () => new Promise(() => undefined)
     );
@@ -502,18 +478,11 @@ describe("useDocumentMetadata: a refused status write reverts the picker", () =>
       result.current.handleStatusChange(DocumentStatus.Approved);
     });
 
-    // Pinned to a literal, not to `artifact.status`, so a rollback that read
-    // the wrong field still fails.
     await waitFor(() => expect(result.current.status).toBe("DRAFT"));
     expect(toastError).toHaveBeenCalled();
   });
 
   it("rolls back ONLY the field it wrote, leaving a sibling edit alone", async () => {
-    // The rollback restores from `artifact` — server state — which lags a
-    // sibling write that has already succeeded but not yet refetched. Rolling
-    // back all three fields on any failure therefore reverted the sibling to a
-    // value the server no longer holds: the same lie the rollback exists to
-    // prevent, just on a different field.
     mockApiClient.put
       .mockImplementationOnce(() => new Promise(() => undefined))
       .mockRejectedValueOnce(new Error("server refused"));
@@ -530,23 +499,11 @@ describe("useDocumentMetadata: a refused status write reverts the picker", () =>
       result.current.handleStatusChange(DocumentStatus.Approved);
     });
 
-    // Wait for the status rollback to actually land — asserting priority before
-    // the rejection settles would pass without the fix.
     await waitFor(() => expect(result.current.status).toBe("DRAFT"));
-    // The status write is the one that failed; the priority edit must survive.
     expect(result.current.priority).toBe("HIGH");
   });
 
   it("keeps a status the server ACCEPTED when a later priority write is refused", async () => {
-    // The reviewer's case, and the one the sibling test above cannot make: there
-    // the surviving field was still in flight, so a rollback could be excused as
-    // racing an unsettled write. Here A genuinely SUCCEEDED — the server holds
-    // APPROVED — and only then does B fail. A rollback keyed on the whole
-    // artifact restores `artifact.status`, which is last-FETCHED state and still
-    // reads DRAFT because A's refetch has not landed, so an unrelated priority
-    // failure silently un-does a status change the server accepted. The reader
-    // sees their successful edit revert with no explanation, which is the UI
-    // lying about data the server holds.
     mockApiClient.put
       .mockResolvedValueOnce({ id: "artifact-123", slug: "PRD-1" })
       .mockRejectedValueOnce(new Error("server refused"));
@@ -559,8 +516,6 @@ describe("useDocumentMetadata: a refused status write reverts the picker", () =>
     act(() => {
       result.current.handleStatusChange(DocumentStatus.Approved);
     });
-    // The positive case FIRST: A has to actually land, or the assertion below
-    // would hold on a hook that never applied the status at all.
     await waitFor(() => expect(result.current.isUpdating).toBe(false));
     expect(result.current.status).toBe("APPROVED");
 
@@ -568,10 +523,7 @@ describe("useDocumentMetadata: a refused status write reverts the picker", () =>
       result.current.handlePriorityChange(Priority.High);
     });
 
-    // B is refused, so B's OWN field returns to server state...
     await waitFor(() => expect(result.current.priority).toBe("MEDIUM"));
-    // ...and the accepted status is still on screen. Pinned to a literal rather
-    // than `artifact.status` so a rollback that reverted this field still fails.
     expect(result.current.status).toBe("APPROVED");
     expect(toastError).toHaveBeenCalled();
   });

@@ -1,16 +1,6 @@
-/**
- * ISS-9859: the `pullRequests` blob for the parts of a paginated PR sequence,
- * plus the per-lane write flags and the freshness gate those parts go through.
- *
- * The whole-set rules (ISS-4768 / ISS-4946) are pinned in
- * `persist-pull-requests-blob.test.ts`. This file pins what changes when a part
- * carries one page. Every case drives `toTraceDetailPatch`, the function the
- * ingest calls, rather than the resolver behind it.
- */
-import {
-  MAX_SESSION_SYNC_CHUNKS,
-  type SessionPR,
-  type SyncedAgentSession,
+import type {
+  SessionPR,
+  SyncedAgentSession,
 } from "@repo/api/src/types/agent-session";
 import {
   SessionPrRelationType,
@@ -35,6 +25,20 @@ const CONTINUATION_CHUNK = { index: 1, total: 3 };
 describe("continuation part: appends its page to the stored blob", () => {
   it("keeps the stored entries in stored order and adds the page after them", () => {
     const patch = blobPatch(continuation({ prs: [PR_C] }), [PR_A, PR_B]);
+
+    expect(patch.pullRequests).toEqual([PR_A, PR_B, PR_C]);
+  });
+
+  // ISS-14597: a sequence had at most 100 parts, and a longer one replaced.
+  it("appends on a part of a sequence longer than 100 parts", () => {
+    const patch = blobPatch(
+      part({
+        prRefsPaginated: true,
+        chunk: { index: 1, total: 101 },
+        prs: [PR_C],
+      }),
+      [PR_A, PR_B]
+    );
 
     expect(patch.pullRequests).toEqual([PR_A, PR_B, PR_C]);
   });
@@ -93,9 +97,6 @@ describe("continuation part: appends its page to the stored blob", () => {
 });
 
 describe("continuation part: never clears the blob", () => {
-  // The whole-set rule reads `prRefs` with no `prs` as "recalculated to empty"
-  // and CLEARS. A continuation part whose page held only links is the same
-  // shape and must not wipe the pages before it.
   it("preserves the blob when prs is omitted and prRefs is present", () => {
     const patch = blobPatch(continuation({ prRefs: [prRef(2)] }), [PR_A]);
 
@@ -118,8 +119,6 @@ describe("continuation part: never clears the blob", () => {
   });
 
   it("preserves the blob when the caller did not read the stored blob", () => {
-    // Fails toward keeping the earlier pages: writing the page alone would
-    // drop every one of them.
     const patch = toTraceDetailPatch(continuation({ prs: [PR_B] }), {
       includePullRequests: true,
     });
@@ -146,11 +145,6 @@ describe("a part that is not a continuation keeps whole-set semantics", () => {
       chunk: { index: 0, total: 3 },
     },
     { label: "a marked unchunked payload", prRefsPaginated: true, chunk: null },
-    {
-      label: "a marked part past the chunk ceiling",
-      prRefsPaginated: true,
-      chunk: { index: 1, total: MAX_SESSION_SYNC_CHUNKS + 1 },
-    },
     {
       label: "a marked part whose index is not below its total",
       prRefsPaginated: true,
@@ -220,11 +214,6 @@ describe("per-lane write flags on a continuation part", () => {
   });
 });
 
-/**
- * Every part of one sequence carries the session's one `updatedAt`, and the
- * first part to land stores it, so each later part meets the PR gate at a TIE.
- * There only a lane with evidence of its own may write.
- */
 describe("the PR freshness gate at a sequence's shared updatedAt", () => {
   it("admits a continuation part's prs page on the terms its prRefs page gets", () => {
     const gates = gatesAtTie(continuation({ prs: [PR_B], prRefs: [prRef(2)] }));
@@ -249,18 +238,12 @@ describe("the PR freshness gate at a sequence's shared updatedAt", () => {
   });
 
   it("still reports the loss for a whole-set payload with nothing in it", () => {
-    // Control: the ISS-4946 counter is unchanged for the shape it was built for.
     const gates = gatesAtTie(part({ prRefs: [] }));
 
     expect(gates.didPreservePullRequestsOnTie).toBe(true);
   });
 });
 
-/**
- * Page 0 (`prRefsPaginated: false`) ties the base parts of its own sequence,
- * so its whole-set replace lands only because the tie admits it. Every other
- * tie stays under the ISS-4946 rule.
- */
 describe("page 0 of a paginated PR list at the tie", () => {
   it("admits the blob CLEAR with no blob evidence, and reports no loss", () => {
     const session = pageZero({ prRefs: [prRef(1)] });
@@ -302,13 +285,6 @@ describe("page 0 of a paginated PR list at the tie", () => {
       label: "carries the marker with no chunk",
       marker: { prRefsPaginated: false, chunk: null },
     },
-    {
-      label: "carries the marker past the chunk ceiling",
-      marker: {
-        prRefsPaginated: false,
-        chunk: { index: 1, total: MAX_SESSION_SYNC_CHUNKS + 1 },
-      },
-    },
   ])("keeps the ISS-4946 preserve for a part that $label", ({ marker }) => {
     const gates = gatesAtTie(part({ ...marker, prRefs: [] }));
 
@@ -320,9 +296,6 @@ describe("page 0 of a paginated PR list at the tie", () => {
 
 describe("the create arm of the ingest upsert", () => {
   it("writes a continuation part's page alone, because the new row has no blob", () => {
-    // The create arm runs when the stored row was swept between the ingest's
-    // read and its upsert. Appending to that row's blob would carry a deleted
-    // row's list onto a brand-new artifact.
     const detail = resolveCreateArmDetail({
       incomingRevision: 7,
       incomingStatus: SESSION_STATUS.ACTIVE,
@@ -378,7 +351,6 @@ function blobPatch(
   });
 }
 
-/** Page 0 of a paginated PR list, mid-sequence behind a base part. */
 function pageZero(
   extras: Partial<SyncedAgentSession> = {}
 ): SyncedAgentSession {
@@ -393,7 +365,6 @@ function gatesAtTie(session: SyncedAgentSession) {
   return gatesAgainstStored(session, new Date(session.updatedAt));
 }
 
-/** Mirrors the ingest's gate call: the evidence feeds the gate whole. */
 function gatesAgainstStored(
   session: SyncedAgentSession,
   storedUpdatedAt: Date

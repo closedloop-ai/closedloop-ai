@@ -1,32 +1,15 @@
 import { AgentSessionComparisonMode } from "@repo/api/src/types/agent-session-usage-comparison";
+import { NO_COMPARISON_CHIP_LABEL } from "@repo/app/insights/components/kpi-delta-placeholder";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthStatus } from "../../../../shared/contracts";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
 import { SessionsView } from "../SessionsView";
-import { SessionsViewTestProviders } from "./fixtures/sessions-view-render-fixture";
-
-/**
- * ISS-6041 — the desktop Sessions cards' period-over-period chips.
- *
- * ISS-5809 moved the comparison to the producer behind a `comparison=prior`
- * opt-in, and the web page adopted it. Desktop could not: the combined `pageData`
- * port took the base filter shape, so this view had no field to ask through —
- * even in Cloud mode, where it reads the SAME `createHttpAgentSessionsDataSource`
- * the web page uses. One shared card component therefore chipped its deltas on
- * one surface and showed nothing on the other.
- *
- * These assertions pin the states that distinction produces, because the
- * decision is the DESKTOP ADAPTER's and cannot be covered by a shared-component
- * test: the mode picks the producer, and the producer is the whole decision.
- *
- * ISS-8909 retired the second axis. The chips used to ride the shared Grid
- * Parity gate (`grid-table-v2`) as well, so a cloud-mode reader with that flag
- * off got no comparison; retiring the v1 desktop stack settled that rollout and
- * `isSessionComparisonEnabled` now reads the mode alone. The case that pinned
- * the flag-off arm went with it — cloud mode is covered by the first case here
- * and the negative by the Local-mode case.
- */
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
+import {
+  keysetReadFromPageDataRead,
+  SessionsViewTestProviders,
+} from "./fixtures/sessions-view-render-fixture";
 
 const hooks = vi.hoisted(() => ({
   useAgentSessionAnalytics: vi.fn(),
@@ -45,7 +28,7 @@ const surface = vi.hoisted(() => ({
 }));
 
 const DELTA_CHIP = "metric-delta-chip";
-const NO_PRIOR_PERIOD = "No prior period";
+const NO_COMPARISON = NO_COMPARISON_CHIP_LABEL;
 
 let desktopApiDescriptor: PropertyDescriptor | undefined;
 
@@ -53,9 +36,19 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessionAnalytics: hooks.useAgentSessionAnalytics,
   useAgentSessionsPageData: hooks.useAgentSessionsPageData,
   useAgentSessionUsage: hooks.useAgentSessionUsage,
-  // ISS-7249: Retry cancels the exact list read before refetching it.
   useCancelAgentSessionsPageData: () => () => undefined,
 }));
+
+vi.mock(
+  "@repo/app/agents/hooks/use-agent-sessions-keyset-groups",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    useAgentSessionsKeysetRead: () =>
+      keysetReadFromPageDataRead(
+        hooks.useAgentSessionsPageData.mock.results.at(-1)?.value
+      ),
+  })
+);
 
 vi.mock("../use-local-agent-session-usage", () => ({
   useLocalAgentSessionUsage: hooks.useLocalAgentSessionUsage,
@@ -77,24 +70,13 @@ vi.mock("@repo/app/agents/hooks/use-sessions-view-state", () => ({
   useSessionsViewState: hooks.useSessionsViewState,
 }));
 
-// Resolves each key against a set this suite holds empty: the comparison no
-// longer rides a flag (ISS-8909), so every gate this view reads answers from its
-// closed-by-default state while the MODE is what varies per case.
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: (key: string) => surface.enabledFlags.has(key),
   useFeatureFlagEnabledOptional: (key: string) => surface.enabledFlags.has(key),
-  // FEA-4201: the readiness-carrying read. `isReady` is settled-ness, not
-  // enabled-ness, and the real desktop port settles ASYNCHRONOUSLY — the
-  // signed-in account's PostHog assignment arrives over the IPC bridge. This
-  // mock pins it settled so the suites exercise the resolved state; `enabled`
-  // mirrors this suite's own set.
   useFeatureFlagGate: (key: string) => ({
     enabled: surface.enabledFlags.has(key),
     isReady: true,
   }),
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port, so this exhaustive module mock owes it an entry
-  // too. Same answer as the required gate above.
   useFeatureFlagGateOptional: (key: string) => ({
     enabled: surface.enabledFlags.has(key),
     isReady: true,
@@ -150,6 +132,7 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
     });
     hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
     hooks.useSessionsViewState.mockReturnValue({
+      rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
       isViewReady: true,
       sortKey: null,
       sortDir: "desc",
@@ -214,17 +197,11 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
       }),
       expect.anything()
     );
-    // The producer emitted one comparable percent, so exactly one card grades it
-    // and the rest fall to the placeholder — never a fabricated 0%.
     expect(screen.getAllByTestId(DELTA_CHIP).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(NO_PRIOR_PERIOD).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(NO_COMPARISON).length).toBeGreaterThan(0);
   });
 
-  // Local mode is the case the original deferral actually covered, and since
-  // ISS-8909 it is the ONLY thing that withholds the comparison: the local
-  // SQLite producer has no prior-window read, so asking for one would earn a
-  // permanent "No prior period" under figures that are never going to be graded.
-  it("requests no comparison in Local mode", async () => {
+  it("requests the comparison in Local mode", async () => {
     surface.mode = DesktopAppCoreMode.Local;
 
     render(<SessionsView />, {
@@ -234,15 +211,11 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
     await waitFor(() =>
       expect(window.desktopApi.getAgentMonitorUrl).toHaveBeenCalled()
     );
-    expect(
-      hooks.useAgentSessionsPageData.mock.lastCall?.[0]
-    ).not.toHaveProperty("comparison");
-    expect(screen.queryByTestId(DELTA_CHIP)).toBeNull();
-    expect(screen.queryByText(NO_PRIOR_PERIOD)).toBeNull();
+    expect(hooks.useAgentSessionsPageData.mock.lastCall?.[0]).toMatchObject({
+      comparison: AgentSessionComparisonMode.Prior,
+    });
   });
 
-  // A FIRST load has no settled snapshot at all, so there is nothing honest to
-  // grade — the cards show the placeholder until the read lands.
   it("suppresses the chips while the first combined read is still loading", async () => {
     hooks.useAgentSessionsPageData.mockReturnValue({
       ...settledPageDataWithComparison(),
@@ -261,11 +234,6 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
     expect(screen.queryByTestId(DELTA_CHIP)).toBeNull();
   });
 
-  // Desktop's combined query key carries `limit`/`offset`/`sortBy`, so a page
-  // turn re-keys it and `keepPreviousData` hands back the previous response —
-  // whose figures AND comparison are one coherent snapshot of the SAME summary
-  // scope. Replacing the chips with "No prior period" there would claim the
-  // prior period does not exist while the comparison for it is on screen.
   it("keeps the chips across a page turn", async () => {
     const { rerender } = render(<SessionsView />, {
       wrapper: SessionsViewTestProviders,
@@ -275,7 +243,6 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
     );
     expect(screen.getAllByTestId(DELTA_CHIP).length).toBeGreaterThan(0);
 
-    // Page 2 in flight: same facets and window, new page — placeholder data.
     hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams("page=2"));
     hooks.useAgentSessionsPageData.mockReturnValue({
       ...settledPageDataWithComparison(),
@@ -287,8 +254,6 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
     expect(screen.getAllByTestId(DELTA_CHIP).length).toBeGreaterThan(0);
   });
 
-  // A genuine scope change IS different in kind: the figures still on screen
-  // describe the OLD window, so nothing may be graded until the new read lands.
   it("suppresses the chips across a time-window change", async () => {
     const { rerender } = render(<SessionsView />, {
       wrapper: SessionsViewTestProviders,
@@ -298,8 +263,6 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
     );
     expect(screen.getAllByTestId(DELTA_CHIP).length).toBeGreaterThan(0);
 
-    // 30d → 7d moves `startDate`, so the usage aggregate and its prior window
-    // both describe a different population than the one on screen.
     hooks.useSharedDateRange.mockReturnValue({
       dateRange: "7d",
       setDateRange: vi.fn(),
@@ -315,12 +278,6 @@ describe("SessionsView summary deltas (ISS-6041)", () => {
   });
 });
 
-/**
- * A settled combined read whose usage half carries the producer's comparison —
- * exactly what the HTTP source returns for `comparison=prior`. Only `sessions`
- * is graded, so any chip found in the strip is unambiguously that card's and the
- * remaining cards exercise the absent-entry placeholder in the same render.
- */
 function settledPageDataWithComparison() {
   return {
     data: {

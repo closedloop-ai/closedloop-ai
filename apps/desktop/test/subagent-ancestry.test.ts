@@ -1,16 +1,3 @@
-/**
- * @file subagent-ancestry.test.ts
- * @description ISS-10714: pins the reconstruction of the real spawn tree from
- * the delegation evidence the parsers already record.
- *
- * Every case drives `buildSubagentAncestryIndex` over a session shaped like the
- * ones the Claude parser emits, and asserts the DEPTHS and CHAINS it produces —
- * not that a walk ran. A fixture where every subagent hangs off the main agent
- * cannot tell a real walk from the constant it replaced, so the fixtures here
- * are a three-deep chain with a sibling branch, plus the corrupt shapes
- * transcript-derived ancestry can actually take.
- */
-
 import { describe, expect, it } from "vitest";
 import type {
   NormalizedSession,
@@ -99,9 +86,6 @@ function indexFor(
 
 describe("buildSubagentAncestryIndex", () => {
   it("walks a three-deep chain and a sibling branch to real depths", () => {
-    // main -> a -> b -> c, and main -> a -> sibling. `a` spawns two children, so
-    // a resolver that picked the wrong owner would show up as a wrong parent on
-    // exactly one of them.
     const c = subagent("c", { spawnedByToolUseId: "tu-c" });
     const sibling = subagent("sibling", { spawnedByToolUseId: "tu-sibling" });
     const b = subagent("b", {
@@ -140,8 +124,6 @@ describe("buildSubagentAncestryIndex", () => {
   });
 
   it("attributes a main-transcript delegation carrying subagentId to that agent", () => {
-    // The nested delegation lives on `session.toolUses` but names its owner, the
-    // other shape the parser emits.
     const child = subagent("child", { spawnedByToolUseId: "tu-child" });
     const parent = subagent("parent", { spawnedByToolUseId: "tu-parent" });
     const index = indexFor(
@@ -207,8 +189,6 @@ describe("buildSubagentAncestryIndex", () => {
   });
 
   it("refuses a two-node cycle rather than walking forever", () => {
-    // `left` is spawned by a call inside `right`, and `right` by a call inside
-    // `left`. Nothing terminates, so neither gets a depth.
     const left = subagent("left", {
       spawnedByToolUseId: "tu-left",
       toolUses: [agentToolUse("tu-right", null)],
@@ -245,10 +225,6 @@ describe("buildSubagentAncestryIndex", () => {
   });
 
   it("keeps a known parent whose own ancestor is unreconstructable, but no depth", () => {
-    // `orphanParent` records no spawn evidence, so the chain above `child`
-    // never reaches the main agent. The parent edge is still evidence and is
-    // published; the DISTANCE from the root is not, and is withheld rather
-    // than reported as the 1 a truncated chain would give.
     const orphanParent = subagent("orphan-parent");
     const child = subagent("child", { parentId: "orphan-parent" });
     const index = indexFor([orphanParent, child], []);

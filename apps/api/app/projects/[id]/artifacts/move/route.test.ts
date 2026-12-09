@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// --- Mocks (must come before imports) ---
-
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
@@ -61,8 +59,6 @@ vi.mock("@vercel/functions", () => ({
   waitUntil: vi.fn(),
 }));
 
-// --- Imports (after mocks) ---
-
 import {
   MOVE_ARTIFACT_CONFLICT,
   MOVE_ARTIFACT_EXPECTED_ORDER_LIMIT,
@@ -93,8 +89,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockAuthContext = createTestAuthContext();
   resolveProjectIdMock.mockResolvedValue(PROJECT_ID);
-  // Identity by default: UUIDs resolve to themselves, so existing
-  // UUID-bodied cases assert against the same id they sent.
   resolveDocumentIdMock.mockImplementation((id) => Promise.resolve(id));
   findById.mockResolvedValue({ id: PROJECT_ID });
 });
@@ -142,7 +136,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
       PROJECT_SLUG,
       mockAuthContext.user.organizationId
     );
-    // findById receives the resolved UUID, never the raw slug.
     expect(findById).toHaveBeenCalledWith(
       PROJECT_ID,
       mockAuthContext.user.organizationId
@@ -221,7 +214,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
       "FEA-42",
       mockAuthContext.user.organizationId
     );
-    // The service receives resolved UUIDs, never the raw slugs.
     expect(moveArtifact).toHaveBeenCalledWith(
       PROJECT_ID,
       mockAuthContext.user.organizationId,
@@ -235,7 +227,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
   });
 
   it("returns 404 when the artifact identifier does not resolve", async () => {
-    // Valid slug format (passes the validator) but no such document.
     resolveDocumentIdMock.mockResolvedValue(null);
 
     const response = await POST(
@@ -288,7 +279,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
   });
 
   it("rejects an unknown position value", async () => {
-    // Intentionally invalid: "sideways" is not in the MovePosition union.
     const response = await POST(
       moveRequest({ artifactId: ARTIFACT_ID, position: "sideways" }),
       createMockRouteContext({ id: PROJECT_ID })
@@ -355,7 +345,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
     expect(response.status).toBe(500);
   });
 
-  // ISS-8728 — the optional expected-order precondition.
   it("forwards an expectedOrder precondition to the service unchanged", async () => {
     moveArtifact.mockResolvedValue(Result.ok({ newSortOrder: 0 }));
     const expectedOrder = [ARTIFACT_ID, REFERENCE_ID];
@@ -370,10 +359,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
     );
 
     expect(response.status).toBe(200);
-    // The service decides the precondition inside its transaction, so the
-    // route's whole job is to carry it there intact — a dropped field would
-    // silently restore last-write-wins while the caller believed it was
-    // protected, and the 200 above would look identical.
     expect(moveArtifact).toHaveBeenCalledWith(
       PROJECT_ID,
       mockAuthContext.user.organizationId,
@@ -401,8 +386,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
     );
 
     expect(response.status).toBe(200);
-    // The reference branch rebuilds the body rather than mutating it, so it is
-    // the one that can drop the field while the Top branch keeps it.
     expect(moveArtifact).toHaveBeenCalledWith(
       PROJECT_ID,
       mockAuthContext.user.organizationId,
@@ -424,11 +407,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
       createMockRouteContext({ id: PROJECT_ID })
     );
 
-    // OMITTED, not `undefined`: the service reads `input.expectedOrder ===
-    // undefined` as "no precondition", and both spellings satisfy that today —
-    // but this is a cross-process payload shape, and the repo's compatibility
-    // rule is that an absent optional field stays absent rather than being
-    // serialized as a null-ish placeholder.
     const [, , body] = moveArtifact.mock.calls.at(-1) as [
       string,
       string,
@@ -455,9 +433,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
     );
     const json = await response.json();
 
-    // 409, not the 400 every non-404 service error used to collapse into: a
-    // caller retrying a conflict is doing something different from a caller
-    // fixing a malformed request, and only the status tells them apart.
     expect(response.status).toBe(409);
     expect(json.error).toContain(MOVE_ARTIFACT_CONFLICT);
   });
@@ -472,7 +447,6 @@ describe("POST /projects/[id]/artifacts/move", () => {
       createMockRouteContext({ id: PROJECT_ID })
     );
 
-    // Slugs are deliberately not accepted here — see the validator's docstring.
     expect(response.status).toBe(400);
     expect(moveArtifact).not.toHaveBeenCalled();
   });

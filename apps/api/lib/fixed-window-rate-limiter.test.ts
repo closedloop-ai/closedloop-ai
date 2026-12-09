@@ -89,8 +89,6 @@ function rateLimiterEntries(
 
 describe("fixedWindowRetryAfterSeconds", () => {
   it("ISS-10014: rounds a non-second-aligned window UP to a whole delta-seconds value", () => {
-    // RFC 9110 delta-seconds is an integer; `1.5` is unparseable to the desktop
-    // and would be dropped, and `1` would name a wait shorter than the window.
     expect(fixedWindowRetryAfterSeconds(1500)).toBe(2);
     expect(fixedWindowRetryAfterSeconds(60_000)).toBe(60);
   });

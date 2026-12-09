@@ -1,7 +1,5 @@
 "use client";
 
-// Grid Table Toolbar v2 promotion candidate, derived from the approved Generic
-// Artifact prototype's list shell.
 
 import {
   ToggleGroup,
@@ -13,34 +11,18 @@ import {
   TooltipTrigger,
 } from "./grid-table-v2-tooltip";
 
-/** The toolbar's date-range presets. `All` is unbounded, not a window. */
 export type TableDateRangeOption = {
   value: string;
   label: string;
-  /** Text on the segment itself. Defaults to `value` (e.g. "7d", "30d"). */
   shortLabel?: string;
 };
 
-/**
- * The date-range segmented control that opens every v2 list toolbar.
- *
- * The segments are terse ("7d", "30d") because the control lives at the far
- * left of a row that has to fit filters, sort, grouping and options — so each
- * segment carries a full `aria-label` and the group carries a tooltip, and the
- * short text never becomes the only description of what the segment does.
- *
- * `ToggleGroup` in single mode reports `""` when the active segment is clicked
- * again; that is swallowed rather than forwarded, because a list with NO date
- * range selected is not a state this control can render — "everything" is the
- * `all` preset, which is a segment.
- */
 export function TableDateRangeToggle({
-  label = "Filter by date range",
+  label = TABLE_DATE_RANGE_TOGGLE_DEFAULT_LABEL,
   onValueChange,
   options,
   value,
 }: {
-  /** Names the group for screen readers and fills the tooltip. */
   label?: string;
   onValueChange: (value: string) => void;
   options: readonly TableDateRangeOption[];
@@ -76,3 +58,5 @@ export function TableDateRangeToggle({
     </Tooltip>
   );
 }
+
+export const TABLE_DATE_RANGE_TOGGLE_DEFAULT_LABEL = "Filter by date range" as const;

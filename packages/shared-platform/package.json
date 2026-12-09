@@ -9,24 +9,6 @@
       "require": "./dist/detection-store.cjs",
       "default": "./dist/detection-store.js"
     },
-    "./gateway-constants": {
-      "types": "./dist/gateway-constants.d.ts",
-      "import": "./dist/gateway-constants.js",
-      "require": "./dist/gateway-constants.cjs",
-      "default": "./dist/gateway-constants.js"
-    },
-    "./gateway-dispatch": {
-      "types": "./dist/gateway-dispatch.d.ts",
-      "import": "./dist/gateway-dispatch.js",
-      "require": "./dist/gateway-dispatch.cjs",
-      "default": "./dist/gateway-dispatch.js"
-    },
-    "./gateway-fetch-shim": {
-      "types": "./dist/gateway-fetch-shim.d.ts",
-      "import": "./dist/gateway-fetch-shim.js",
-      "require": "./dist/gateway-fetch-shim.cjs",
-      "default": "./dist/gateway-fetch-shim.js"
-    },
     "./gateway-probe": {
       "types": "./dist/gateway-probe.d.ts",
       "import": "./dist/gateway-probe.js",
@@ -45,29 +27,35 @@
       "require": "./dist/parse-env-ms.cjs",
       "default": "./dist/parse-env-ms.js"
     },
-    "./relay-request-model": {
-      "types": "./dist/relay-request-model.d.ts",
-      "import": "./dist/relay-request-model.js",
-      "require": "./dist/relay-request-model.cjs",
-      "default": "./dist/relay-request-model.js"
-    },
-    "./routing-store": {
-      "types": "./dist/routing-store.d.ts",
-      "import": "./dist/routing-store.js",
-      "require": "./dist/routing-store.cjs",
-      "default": "./dist/routing-store.js"
-    },
-    "./storage": {
-      "types": "./dist/storage.d.ts",
-      "import": "./dist/storage.js",
-      "require": "./dist/storage.cjs",
-      "default": "./dist/storage.js"
-    },
     "./types": {
       "types": "./dist/types.d.ts",
       "import": "./dist/types.js",
       "require": "./dist/types.cjs",
       "default": "./dist/types.js"
+    },
+    "./otlp/decode-utilities": {
+      "types": "./dist/otlp/decode-utilities.d.ts",
+      "import": "./dist/otlp/decode-utilities.js",
+      "require": "./dist/otlp/decode-utilities.cjs",
+      "default": "./dist/otlp/decode-utilities.js"
+    },
+    "./otlp/posthog-product-signals": {
+      "types": "./dist/otlp/posthog-product-signals.d.ts",
+      "import": "./dist/otlp/posthog-product-signals.js",
+      "require": "./dist/otlp/posthog-product-signals.cjs",
+      "default": "./dist/otlp/posthog-product-signals.js"
+    },
+    "./otlp/proto-descriptor": {
+      "types": "./dist/otlp/proto-descriptor.d.ts",
+      "import": "./dist/otlp/proto-descriptor.js",
+      "require": "./dist/otlp/proto-descriptor.cjs",
+      "default": "./dist/otlp/proto-descriptor.js"
+    },
+    "./otlp/trace-export-codec": {
+      "types": "./dist/otlp/trace-export-codec.d.ts",
+      "import": "./dist/otlp/trace-export-codec.js",
+      "require": "./dist/otlp/trace-export-codec.cjs",
+      "default": "./dist/otlp/trace-export-codec.js"
     }
   },
   "scripts": {
@@ -87,11 +75,13 @@
     "@types/react": "^19.2.17",
     "react": "19.2.9",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.2",
+    "vitest": "^5.0.5",
     "tsup": "^8.5.1"
   },
   "dependencies": {
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@closedloop-ai/telemetry-contract": "workspace:*",
+    "protobufjs": "^7.5.8"
   },
   "files": [
     "dist"

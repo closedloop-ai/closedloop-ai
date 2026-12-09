@@ -1,10 +1,3 @@
-/**
- * @file subagent-scanner-accumulator.test.ts
- * @description ISS-11281: pins the file-scoped native-id accumulator behind
- * `scanSubagentTranscriptStream` — how a repeated `tool_use.id` merges or turns
- * into a conflict, how results pair with a single top-level `toolUseResult`
- * error flag, and which lines the stream reader skips.
- */
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -98,8 +91,6 @@ describe("flat tool entries", () => {
     );
   });
 
-  // ISS-10713 (tamsinb on #8910): one flat line holds call and result, so it
-  // observed no separate result instant; copying the line stamp read as 0ms.
   it("keeps a flat result's boolean is_error and reports no result timestamp", () => {
     const [toolUse] = extractToolUses(
       {
@@ -133,8 +124,6 @@ describe("tool_result pairing", () => {
         { toolUseResult: { is_error: true } }
       ),
     ]);
-    // The top-level flag describes one block; with three result blocks it is
-    // ambiguous, keyed or not (subagent-scanner.ts unambiguousTopLevelError).
     assert.equal(toolUses[0].isError, null);
     assert.equal(toolUses[0].output, '"exit 1"');
 
@@ -222,7 +211,6 @@ describe("repeated native ids", () => {
     ]);
     assert.equal(toolUses.length, 1);
     assert.equal(toolUses[0].output, '"files"');
-    // The flat repeat carries no separate result instant (ISS-10713).
     assert.equal(toolUses[0].resultTimestamp, null);
     assert.equal(toolUses[0].isError, false);
 

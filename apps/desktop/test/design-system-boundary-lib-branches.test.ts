@@ -1,9 +1,3 @@
-/**
- * ISS-11105 — the design-system boundary gate's decision helpers on the inputs
- * `design-system-boundary-gate.test.ts` never feeds them: a transpiler probe
- * with no resolved version, violations whose parsed JSON omits `severity` or
- * `via`, and a cruise that finds only non-blocking violations.
- */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -111,8 +105,6 @@ describe("the gate entrypoint with only warn-severity violations", () => {
         {
           encoding: "utf8",
           maxBuffer: 32 * 1024 * 1024,
-          // spawnSync blocks the worker, so only a deadline on the child can
-          // end a wedged cruise.
           timeout: GATE_CHILD_TIMEOUT_MS,
           killSignal: "SIGKILL",
         }
@@ -129,11 +121,6 @@ describe("the gate entrypoint with only warn-severity violations", () => {
   });
 });
 
-/**
- * A two-module tree plus a config holding one direct-edge (non-`reachable`)
- * rule at `warn`, so the cruise reports a violation that carries no `via` and
- * must not block.
- */
 function writeWarnFixture(): string {
   const fixture = mkdtempSync(path.join(tmpdir(), "ds-boundary-warn-"));
   const write = (relativePath: string, contents: string): void => {

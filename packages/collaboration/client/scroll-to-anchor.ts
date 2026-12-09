@@ -1,3 +1,5 @@
+import { COMMENT_MARK_THREAD_ID_ATTRIBUTE } from "@repo/document-schema/liveblocks";
+
 const SCROLL_HIGHLIGHT_DURATION_MS = 1600;
 const THREAD_MARK_SELECTOR = ".lb-tiptap-thread-mark";
 const SCROLL_HIGHLIGHT_ATTR = "data-scroll-highlight";
@@ -7,7 +9,7 @@ const SCROLL_HIGHLIGHT_ATTR = "data-scroll-highlight";
  * and applies a brief highlight. Imperative — call from a click handler.
  *
  * Resolves the anchor by querying the `.lb-tiptap-thread-mark` decoration
- * painted by `@liveblocks/react-tiptap`. The CSS in
+ * the shared comment mark renders (`@repo/document-schema/liveblocks`). The CSS in
  * `packages/collaboration/comments.css` defines the highlight animation
  * triggered by `data-scroll-highlight="true"`.
  *
@@ -26,16 +28,22 @@ const SCROLL_HIGHLIGHT_ATTR = "data-scroll-highlight";
  * `HTMLDetailsElement` before the `scrollIntoView` call.
  */
 export function scrollToAnchor(threadId: string): void {
-  const selector = `${THREAD_MARK_SELECTOR}[data-lb-thread-id="${CSS.escape(threadId)}"]`;
-  const element = globalThis.document.querySelector<HTMLElement>(selector);
-
-  if (element === null) {
+  const selector = `${THREAD_MARK_SELECTOR}[${COMMENT_MARK_THREAD_ID_ATTRIBUTE}="${CSS.escape(threadId)}"]`;
+  const elements = [
+    ...globalThis.document.querySelectorAll<HTMLElement>(selector),
+  ];
+  const [first] = elements;
+  if (first === undefined) {
     return;
   }
 
-  element.scrollIntoView({ block: "center", behavior: "smooth" });
-  element.setAttribute(SCROLL_HIGHLIGHT_ATTR, "true");
+  first.scrollIntoView({ block: "center", behavior: "smooth" });
+  for (const element of elements) {
+    element.setAttribute(SCROLL_HIGHLIGHT_ATTR, "true");
+  }
   globalThis.setTimeout(() => {
-    element.removeAttribute(SCROLL_HIGHLIGHT_ATTR);
+    for (const element of elements) {
+      element.removeAttribute(SCROLL_HIGHLIGHT_ATTR);
+    }
   }, SCROLL_HIGHLIGHT_DURATION_MS);
 }

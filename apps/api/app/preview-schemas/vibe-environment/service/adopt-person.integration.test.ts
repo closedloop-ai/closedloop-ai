@@ -1,10 +1,3 @@
-/**
- * ISS-12135 (bug 26), against real Postgres: finalize hands the seed's
- * signed-in person to the person and re-derives the PEOPLE sort keys naming
- * them, touching nothing else. Each case runs in its own throwaway database.
- * Skips when DATABASE_URL is unset.
- */
-
 import { randomUUID } from "node:crypto";
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
 import { LOCAL_TRUSTED_USER_ID } from "@repo/auth/auth-mode";
@@ -239,7 +232,6 @@ describe.skipIf(!DATABASE_URL)(
         github_username: "mayaokafor",
       });
       expect(users.get(TEAMMATE)?.clerk_id).toBe("user_vibe_seed_priya_raman");
-      // The same stand-in id in an org not bound to the person stays put.
       expect(users.get(OTHER_STAND_IN)?.clerk_id).toBe(LOCAL_TRUSTED_USER_ID);
     });
 

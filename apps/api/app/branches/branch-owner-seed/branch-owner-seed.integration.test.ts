@@ -21,14 +21,43 @@ import {
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
 import { GITHUB_SHADOW_CLERK_PREFIX } from "@/app/comments/github-shadow-identity";
-import { seedBranchOwners } from "./branch-owner-seed";
+import {
+  type BranchOwnerAssignment,
+  seedBranchOwners,
+} from "./branch-owner-seed";
 import { branchOwnerChainLateralSql } from "./branch-owner-seed-sql";
 
-/**
- * ISS-12463 / PLN-2192 T-3.1: the branch assignee is seeded once from the
- * inferred Owner chain, set-if-NULL, to a non-shadow user of the branch's org.
- */
 describe.skipIf(!HAS_DATABASE)("seedBranchOwners (ISS-12463)", () => {
+  it("returns only newly inferred owner transitions for postcommit notifications", async () => {
+    await autoRollbackTransaction(async () => {
+      const organizationId = await createTestOrganization();
+      const pusher = await createTestUser(organizationId);
+      const branchId = await seedBranch(organizationId, "notification-seed", {
+        firstPushedAt: FIRST_PUSHED_AT,
+      });
+      await pushLink(organizationId, branchId, pusher.id, "notification-seed");
+      const changes: BranchOwnerAssignment[] = [];
+      const count = await withDb.tx((tx) =>
+        seedBranchOwners(tx, organizationId, [branchId], (rows) =>
+          changes.push(...rows)
+        )
+      );
+      expect(count).toBe(1);
+      expect(changes).toEqual([
+        { artifactId: branchId, assigneeId: pusher.id },
+      ]);
+      const replay: BranchOwnerAssignment[] = [];
+      expect(
+        await withDb.tx((tx) =>
+          seedBranchOwners(tx, organizationId, [branchId], (rows) =>
+            replay.push(...rows)
+          )
+        )
+      ).toBe(0);
+      expect(replay).toEqual([]);
+    });
+  });
+
   it("seeds the pusher, the earliest commit author and the PR creator, one rung per branch", async () => {
     await autoRollbackTransaction(async () => {
       const organizationId = await createTestOrganization();
@@ -127,7 +156,6 @@ describe.skipIf(!HAS_DATABASE)("seedBranchOwners (ISS-12463)", () => {
       expect(await readAssignee(branchId)).toBe(prAuthor.id);
 
       await pushLink(organizationId, branchId, pusher.id, "frozen");
-      // The chain now names the pusher; the stamp does not follow it.
       expect(await readOwnerKey(organizationId, branchId)).toBe(
         closedloopKey(pusher.id)
       );
@@ -193,8 +221,6 @@ describe.skipIf(!HAS_DATABASE)("seedBranchOwners (ISS-12463)", () => {
   it("does not seed a commit author with no connection in this organization", async () => {
     await autoRollbackTransaction(async () => {
       const organizationId = await createTestOrganization();
-      // A connection for a different login, so only the exact-login match
-      // keeps the author unresolved.
       const bystander = await createTestUser(organizationId);
       await seedGitHubConnection({
         organizationId,
@@ -284,11 +310,6 @@ describe.skipIf(!HAS_DATABASE)("seedBranchOwners (ISS-12463)", () => {
   });
 });
 
-/**
- * Two real transactions, so the fixture must be committed. The seed runs under a
- * lock_timeout shorter than Prisma's interactive-transaction timeout: a seed
- * that waits on the held row fails with a lock timeout instead of hanging.
- */
 describe.skipIf(!HAS_DATABASE)("seedBranchOwners row locks (ISS-12463)", () => {
   const organizations = createCommittedTestOrganizationTracker();
 

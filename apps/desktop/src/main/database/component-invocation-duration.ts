@@ -9,9 +9,6 @@ import type {
 } from "@repo/lib/harness/types";
 import type { AgentComponentInvocationCandidate } from "./component-invocation-row-writer.js";
 
-/** Operator timing scope / ISS-10713: only matched call/result evidence is measured.
- * Skill dispatch completion is not skill execution time; commands and hooks have
- * no bracket here. Missing or ambiguous call identities remain inferred. */
 export function stampInvocationDurations(
   session: NormalizedSession,
   candidates: AgentComponentInvocationCandidate[]
@@ -42,15 +39,11 @@ export function stampInvocationDurations(
   }
 }
 
-/** A refused bracket is unknown timing for that one call, never a failed set. */
 export type InvocationTimingEvidence =
   AgentComponentInvocationDurationFields & {
     durationRefusedInvalidEvidence?: true;
   };
 
-/** A missing result is normal for point-event harnesses and stays unknown.
- * Invalid source evidence drops only this call's duration; the row writer
- * reports the refused count (tamsinb review on #8910). */
 export function measuredInvocationTiming(
   start: unknown,
   end: unknown
@@ -93,8 +86,6 @@ export function measuredToolInvocationTiming(
   return measuredInvocationTiming(start, end);
 }
 
-/** Contradictory durable witnesses cannot become a first-wins measurement.
- * Explicit null also prevents a prior measurement from being restored. */
 export function omitAmbiguousInvocationTimings(
   candidates: AgentComponentInvocationCandidate[]
 ): AgentComponentInvocationCandidate[] {
@@ -126,7 +117,6 @@ export function omitAmbiguousInvocationTimings(
   return candidates;
 }
 
-/** Null marks a call identity whose witnesses disagree on start or result. */
 function toolsByCallIdentity(
   session: NormalizedSession
 ): Map<string, NormalizedToolUse | null> {

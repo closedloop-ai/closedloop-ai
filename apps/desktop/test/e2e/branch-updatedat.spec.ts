@@ -1,5 +1,3 @@
-/** ISS-11915: Session last activity is the fallback when branch evidence is absent. */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -69,9 +67,6 @@ test.describe("Branch Last active canonical evidence", () => {
       });
       try {
         await gotoNav(page, "branches");
-        // The full-width Branches view shows its title only in the Topbar
-        // breadcrumb (no in-body <h1>); assert that to confirm the route mounted.
-        // Scoped to <header> so it can't match the sidebar nav button.
         await expect(
           page.locator("header").getByText("Branches", { exact: true })
         ).toBeVisible({ timeout: 30_000 });

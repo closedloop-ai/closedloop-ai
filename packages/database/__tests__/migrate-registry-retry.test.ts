@@ -15,9 +15,6 @@ import {
 } from "../scripts/migrate-retry";
 import { makeDeployError } from "./test-helpers/deploy-error";
 
-// Positional convenience over the shared makeDeployError builder: most
-// connectivity/classification tests here only vary the stderr text, and they
-// want the production-accurate message migrate.ts's runMigrateDeploy throws.
 function deployError(stderr: string, stdout = ""): Error {
   return makeDeployError({
     stderr,
@@ -29,19 +26,11 @@ function deployError(stderr: string, stdout = ""): Error {
 const P1001_STDERR =
   "Error: P1001: Can't reach database server at `db.example.com:5432`\n\nPlease make sure your database server is running at `db.example.com:5432`.";
 
-// Verbatim shape of the FEA-3062 production failure: P1002 emitted WITH the
-// advisory-lock acquire-timeout context (from the api-stage deploy build logs).
 const ADVISORY_LOCK_STDERR =
   "Error: P1002\n\nThe database server was reached but timed out.\n\nPlease try again.\n\nContext: Timed out trying to acquire a postgres advisory lock (SELECT pg_advisory_lock(72707369)). Timeout: 10000ms. See https://pris.ly/d/migrate-advisory-locking for details.";
 
-// A genuine reached-but-timed-out P1002 with NO advisory-lock context — must
-// stay non-transient so a real outage is not masked by minutes of retries.
 const BARE_P1002_STDERR =
   "Error: P1002\n\nThe database server was reached but timed out.\n\nPlease make sure your database server is running at the configured address.";
-
-// ---------------------------------------------------------------------------
-// isTransientConnectionError
-// ---------------------------------------------------------------------------
 
 describe("isTransientConnectionError", () => {
   it("(a) plain Error with no .code and transient message → transient", () => {
@@ -130,10 +119,6 @@ describe("isTransientConnectionError", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// TRANSIENT_ERROR_CODES
-// ---------------------------------------------------------------------------
-
 describe("TRANSIENT_ERROR_CODES", () => {
   it("is a Set", () => {
     expect(TRANSIENT_ERROR_CODES).toBeInstanceOf(Set);
@@ -160,10 +145,6 @@ describe("TRANSIENT_ERROR_CODES", () => {
     expect(TRANSIENT_ERROR_CODES.has("EAGAIN")).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// withRetry
-// ---------------------------------------------------------------------------
 
 describe("withRetry", () => {
   const noopSleep = () => Promise.resolve();
@@ -343,14 +324,10 @@ describe("withRetry", () => {
     });
 
     expect(sleepFn).toHaveBeenCalledTimes(2);
-    expect(sleepFn.mock.calls[0][0]).toBe(100); // backoffMs(1, 100) = 100
-    expect(sleepFn.mock.calls[1][0]).toBe(200); // backoffMs(2, 100) = 200
+    expect(sleepFn.mock.calls[0][0]).toBe(100);
+    expect(sleepFn.mock.calls[1][0]).toBe(200);
   });
 });
-
-// ---------------------------------------------------------------------------
-// backoffMs (exponential backoff, capped)
-// ---------------------------------------------------------------------------
 
 describe("backoffMs", () => {
   it("returns base on attempt 1", () => {
@@ -366,9 +343,9 @@ describe("backoffMs", () => {
   });
 
   it("caps at 2000ms regardless of base or attempt", () => {
-    expect(backoffMs(6, 100)).toBe(2000); // 100 * 32 = 3200 → capped to 2000
+    expect(backoffMs(6, 100)).toBe(2000);
     expect(backoffMs(10, 100)).toBe(2000);
-    expect(backoffMs(3, 1000)).toBe(2000); // 1000 * 4 = 4000 → capped
+    expect(backoffMs(3, 1000)).toBe(2000);
   });
 
   it("uses 100ms default when base is omitted", () => {
@@ -376,10 +353,6 @@ describe("backoffMs", () => {
     expect(backoffMs(2)).toBe(200);
   });
 });
-
-// ---------------------------------------------------------------------------
-// formatRetryAttemptLine / formatRetryExhaustedLine (pure formatters)
-// ---------------------------------------------------------------------------
 
 describe("formatRetryAttemptLine", () => {
   it("includes [CODE] when err.code is a string", () => {
@@ -448,10 +421,6 @@ describe("formatRetryExhaustedLine", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// operation label (default preserved, overridable)
-// ---------------------------------------------------------------------------
-
 describe("retry log operation label", () => {
   it("formatRetryAttemptLine defaults to 'Registry upsert'", () => {
     const line = formatRetryAttemptLine({
@@ -492,10 +461,6 @@ describe("retry log operation label", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// subprocessErrorOutput
-// ---------------------------------------------------------------------------
-
 describe("subprocessErrorOutput", () => {
   it("joins stderr, stdout, and message for a spawnSync-style Error", () => {
     const err = deployError("the stderr", "the stdout");
@@ -526,10 +491,6 @@ describe("subprocessErrorOutput", () => {
     expect(subprocessErrorOutput(null)).toBe("");
   });
 });
-
-// ---------------------------------------------------------------------------
-// isPrismaUnreachableError (Prisma CLI P1001 connectivity)
-// ---------------------------------------------------------------------------
 
 describe("isPrismaUnreachableError", () => {
   it("P1001 on stderr → true", () => {
@@ -579,10 +540,6 @@ describe("isPrismaUnreachableError", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// isTransientMigrateDeployError (combined predicate for the deploy step)
-// ---------------------------------------------------------------------------
-
 describe("isTransientMigrateDeployError", () => {
   it("Prisma P1001 → transient", () => {
     expect(isTransientMigrateDeployError(deployError(P1001_STDERR))).toBe(true);
@@ -617,10 +574,6 @@ describe("isTransientMigrateDeployError", () => {
     expect(isTransientMigrateDeployError(err)).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// withRetry wiring for the migrate-deploy step (production seam)
-// ---------------------------------------------------------------------------
 
 describe("withRetry + isTransientMigrateDeployError (build-time deploy)", () => {
   const noopSleep = () => Promise.resolve();
@@ -681,10 +634,6 @@ describe("withRetry + isTransientMigrateDeployError (build-time deploy)", () => 
   });
 });
 
-// ---------------------------------------------------------------------------
-// isPrismaAdvisoryLockError (FEA-3062 — migration advisory-lock contention)
-// ---------------------------------------------------------------------------
-
 describe("isPrismaAdvisoryLockError", () => {
   it("advisory-lock P1002 (production shape) → true", () => {
     expect(isPrismaAdvisoryLockError(deployError(ADVISORY_LOCK_STDERR))).toBe(
@@ -713,10 +662,6 @@ describe("isPrismaAdvisoryLockError", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// isTransientMigrateDeployError — advisory-lock additions (FEA-3062)
-// ---------------------------------------------------------------------------
-
 describe("isTransientMigrateDeployError (advisory lock)", () => {
   it("advisory-lock P1002 → transient (retried)", () => {
     expect(
@@ -731,17 +676,12 @@ describe("isTransientMigrateDeployError (advisory lock)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// applyJitter (equal-jitter, deterministic under injected random)
-// ---------------------------------------------------------------------------
-
 describe("applyJitter", () => {
   it("random()=0 → exactly half the delay (lower bound)", () => {
     expect(applyJitter(1000, () => 0)).toBe(500);
   });
 
   it("random()→1 → approaches the full delay (upper bound)", () => {
-    // half + 1*half = full; floor keeps it an integer.
     expect(applyJitter(1000, () => 0.999_999)).toBe(999);
   });
 
@@ -759,25 +699,16 @@ describe("applyJitter", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// backoffMs — per-call cap override (FEA-3062 uses a larger cap)
-// ---------------------------------------------------------------------------
-
 describe("backoffMs (maxMs override)", () => {
   it("honors a larger cap so the deploy path can wait longer than 2s", () => {
-    // 500 * 2^5 = 16000, capped to the 15000 override (not the 2000 default).
     expect(backoffMs(6, 500, 15_000)).toBe(15_000);
-    expect(backoffMs(4, 500, 15_000)).toBe(4000); // 500*8, under the cap
+    expect(backoffMs(4, 500, 15_000)).toBe(4000);
   });
 
   it("still defaults to the 2000ms cap when maxMs is omitted", () => {
     expect(backoffMs(6, 100)).toBe(2000);
   });
 });
-
-// ---------------------------------------------------------------------------
-// withRetry — jitter wiring (FEA-3062)
-// ---------------------------------------------------------------------------
 
 describe("withRetry (jitter)", () => {
   it("applies equal-jitter to the backoff via the injected random", async () => {
@@ -801,7 +732,6 @@ describe("withRetry (jitter)", () => {
       random: () => 0.5,
     });
 
-    // backoffMs(1, 1000, 15000) = 1000 → applyJitter(1000, 0.5) = 750.
     expect(sleepFn).toHaveBeenCalledTimes(1);
     expect(sleepFn.mock.calls[0][0]).toBe(750);
   });
@@ -828,10 +758,6 @@ describe("withRetry (jitter)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// MIGRATE_DEPLOY_RETRY — production tuning + end-to-end deploy seam (FEA-3062)
-// ---------------------------------------------------------------------------
-
 describe("MIGRATE_DEPLOY_RETRY", () => {
   const noopSleep = () => Promise.resolve();
 
@@ -841,10 +767,6 @@ describe("MIGRATE_DEPLOY_RETRY", () => {
   });
 
   it("the actual worst-case backoff driven through withRetry stays under the IAM-token window", async () => {
-    // Behaviour test (not constant arithmetic): exhaust every attempt against a
-    // persistent advisory-lock failure and sum the real delays withRetry passes
-    // to sleep(). random()→~1 makes equal-jitter pick the full (worst-case)
-    // delay each time, so this exercises the true backoffMs+cap+jitter path.
     const observedDelays: number[] = [];
     const recordingSleep = (ms: number) => {
       observedDelays.push(ms);
@@ -861,12 +783,8 @@ describe("MIGRATE_DEPLOY_RETRY", () => {
       })
     ).rejects.toBe(orig);
 
-    // withRetry sleeps between attempts only → attempts - 1 delays.
     expect(observedDelays).toHaveLength(MIGRATE_DEPLOY_RETRY.attempts - 1);
     const actualSleepMs = observedDelays.reduce((sum, ms) => sum + ms, 0);
-    // Each attempt itself can block up to Prisma's fixed 10s advisory-lock
-    // acquire timeout; total must stay well under the 15-minute (900s) RDS
-    // IAM-token validity window (retries reuse the same IAM-signed URL).
     const lockWaitMs = MIGRATE_DEPLOY_RETRY.attempts * 10_000;
     expect(actualSleepMs + lockWaitMs).toBeLessThan(15 * 60 * 1000);
   });

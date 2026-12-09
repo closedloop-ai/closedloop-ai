@@ -3,8 +3,11 @@ import {
   IdleConcept,
   idleConceptLabel,
 } from "@repo/api/src/types/idle-concepts";
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
+import { artifactStatusFullLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
+import { sessionStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import { tooltipMockModule } from "@repo/app/test/mocks/tooltip";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   SESSIONS_BRANCHES_COLUMN_ID,
@@ -45,9 +48,6 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
 
     expect(screen.getByText("Named Session")).toBeInTheDocument();
     expect(screen.getByText("external-name-fallback")).toBeInTheDocument();
-    // The repository column shows the repo name, never the raw absolute path.
-    // FEA-3644: the repo chip now also carries a truncation tooltip, so the
-    // value renders in both the chip label and the (mocked) tooltip content.
     expect(
       screen.getAllByText("closedloop-ai/repo-fallback").length
     ).toBeGreaterThan(0);
@@ -57,21 +57,13 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
     expect(
       screen.queryByText("/workspace/closedloop-ai")
     ).not.toBeInTheDocument();
-    // ISS-10364 (operator ruling, 2026-09-23/24) retired the Waiting word this
-    // assertion used to pin: the fixture's awaiting-input row now badges the
-    // same "Active" every other non-terminal row does, with no distinct chip.
-    expect(screen.getAllByText("Active").length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByLabelText(SESSION_ACTIVE_STATUS_NAME).length
+    ).toBeGreaterThan(0);
     expect(
       screen.getByText(sessionsColumnLabel(SESSIONS_BRANCHES_COLUMN_ID))
     ).toBeInTheDocument();
     expect(screen.getAllByText("fea-2036")).not.toHaveLength(0);
-    // FEA-4274: an unresolved repository never fabricates a cwd folder name — a
-    // numbered worktree dir must not surface "3" or the raw path as a repo.
-    // ISS-4996 (ungated by ISS-5366) then took the last step: an absent
-    // repository renders the SAME shared empty sentinel every other optional
-    // column uses, rather than this column's own bespoke word "Unknown". The
-    // absent-vs-malformed distinction is pinned in
-    // `synced-sessions-table-honest-unknown.test.tsx`.
     expect(
       getRepoCellForSessionName("Unknown location row").textContent?.trim()
     ).toMatch(GRID_EMPTY_VALUE_TEXT_REGEX);
@@ -84,8 +76,6 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
     expect(
       screen.queryByText("/Users/cosimo.corrigan/Code/3")
     ).not.toBeInTheDocument();
-    // Other missing optional columns (e.g. model) still render the shared
-    // em-dash placeholder.
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
     expect(
       getBranchCellForSessionName("external-name-fallback")
@@ -208,17 +198,11 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
       />
     );
 
-    // The Owner column id is `owner`, but the header click must round-trip the
-    // server sort key `user` (the API rejects `owner`) — this is the mapping that
-    // makes FEA-4300 reachable from the table.
     fireEvent.click(
       screen.getByRole("button", { name: OWNER_HEADER_NAME_REGEX })
     );
     expect(onSort).toHaveBeenCalledWith("user", "desc");
 
-    // The inverse: an active `user` sort must be recognized on the OWNER header
-    // (not a phantom `user` column). With `user`/asc active on Owner, a click
-    // TOGGLES to desc — proving the mapping lights the Owner header as active.
     onSort.mockClear();
     rerender(
       <SyncedSessionsTable
@@ -232,8 +216,6 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
     fireEvent.click(
       screen.getByRole("button", { name: OWNER_HEADER_NAME_REGEX })
     );
-    // Active (asc) → toggles to desc; if the Owner header were treated as
-    // inactive this would be `asc` (the default first-click direction).
     expect(onSort).toHaveBeenCalledWith("user", "desc");
   });
 
@@ -255,20 +237,19 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
       />
     );
 
-    // FEA-4006: Owner is a shown-by-default column (matching the agent-detail
-    // mock), so a table with no `visibleColumns` renders it.
     expect(
       screen.getByText(sessionsColumnLabel(SESSIONS_OWNER_COLUMN_ID))
     ).toBeInTheDocument();
-    expect(screen.getByText("Daveth Oakhurst")).toBeInTheDocument();
-    // Owner-less session (its user outlived deletion, FEA-1699) shows the shared
-    // em-dash placeholder rather than leaking a raw missing value.
+    expect(
+      within(getOwnerCellForSessionName("Owned session")).getByText(
+        "Daveth Oakhurst",
+        { ignore: '[role="tooltip"]' }
+      )
+    ).toBeInTheDocument();
     expect(getOwnerCellForSessionName("Ownerless session")).toHaveTextContent(
       GRID_EMPTY_VALUE_TEXT_REGEX
     );
 
-    // Hideable via the View menu: a `visibleColumns` set that omits owner drops
-    // the column and its cells.
     rerender(
       <SyncedSessionsTable
         getSessionHref={(item) => `/sessions/${item.id}`}
@@ -438,8 +419,6 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
       "Long repo session",
       "Repository"
     );
-    // The visible chip label truncates (ellipsis), so the container never
-    // overflows; the full value is carried by the styled tooltip on hover.
     expect(repoCell.querySelector(".truncate")).toHaveTextContent(longRepo);
     expect(
       repoCell.querySelector('[data-testid="tooltip-content"]')
@@ -495,8 +474,6 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
     const emptyBranchCell = getBranchCellForSessionName("Empty branch session");
     expect(nullBranchCell).toHaveTextContent(GRID_EMPTY_VALUE_TEXT_REGEX);
     expect(emptyBranchCell).toHaveTextContent(GRID_EMPTY_VALUE_TEXT_REGEX);
-    // Empty branch cells render the em-dash placeholder with no branch tooltip
-    // (the repo/model chips carry their own tooltips elsewhere in the row).
     expect(
       nullBranchCell.querySelector('[data-testid="tooltip-content"]')
     ).toBeNull();
@@ -541,19 +518,13 @@ describe("SyncedSessionsTable — rendering, columns, and chips", () => {
       />
     );
 
-    // ISS-5770 removed the `Signals` column this chip had moved into, so the
-    // phantom marker renders NOWHERE on the Sessions list. That is a deliberate
-    // loss and the weakest of the qualifiers — a phantom row's remaining tell is
-    // its empty Cost cell — but it is asserted rather than assumed, so the chip
-    // reappearing anywhere on this surface is a test failure and not a surprise.
-    //
-    // The label is still read from the canonical IDLE_CONCEPTS map rather than
-    // hardcoded, so this keeps failing correctly if that copy changes.
     const idleLabel = idleConceptLabel(IdleConcept.PhantomSession);
     expect(screen.queryAllByText(idleLabel)).toHaveLength(0);
-    // And the one contract that must survive the removal: the lead cell is the
-    // session name and nothing else — never a relocated chip (ISS-5666).
     const idleRowName = screen.getByText("Phantom Row");
     expect(idleRowName.parentElement?.textContent).not.toContain(idleLabel);
   });
 });
+
+const SESSION_ACTIVE_STATUS_NAME = artifactStatusFullLabel(
+  sessionStatusView("status-label", SESSION_STATUS.ACTIVE)
+);

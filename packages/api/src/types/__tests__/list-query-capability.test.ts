@@ -25,8 +25,6 @@ const SYNTHETIC: ListQueryCapability = {
       sortable: false,
       includeEmpty: { [ListFilterOperator.IsAnyOf]: [false] },
     },
-    // A range whose host always KEEPS empty rows, like the Branches date
-    // window (branch-list-filter-sql.ts:45-48).
     size: {
       operators: [ListFilterOperator.IsBetween],
       sortable: true,

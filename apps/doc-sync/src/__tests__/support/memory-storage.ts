@@ -1,29 +1,15 @@
 import { vi } from "vitest";
 import type { DocumentStorage } from "../../storage/document-storage";
+import { inMemoryDocumentStorage } from "../../test-support/memory-storage";
 
-/** An in-memory `DocumentStorage` whose rows the test can seed and read; `store` is a spy. */
 export function memoryStorage(seed: Iterable<[string, Uint8Array]> = []): {
   storage: DocumentStorage;
   rows: Map<string, Uint8Array>;
+  deleted: Set<string>;
 } {
-  const rows = new Map(seed);
-  const storage: DocumentStorage = {
-    fetch: (name) => Promise.resolve(rows.get(name) ?? null),
-    store: vi.fn((name: string, state: Uint8Array) => {
-      rows.set(name, state);
-      return Promise.resolve();
-    }),
-    exists: (name) => Promise.resolve(rows.has(name)),
-    delete: (name) => Promise.resolve(rows.delete(name)),
-    listNames: (after, limit) =>
-      Promise.resolve(
-        [...rows.keys()]
-          .sort()
-          .filter((name) => after === undefined || name > after)
-          .slice(0, limit)
-      ),
-    close: () => Promise.resolve(),
-    ping: () => Promise.resolve(),
+  const memory = inMemoryDocumentStorage(seed);
+  return {
+    ...memory,
+    storage: { ...memory.storage, store: vi.fn(memory.storage.store) },
   };
-  return { storage, rows };
 }

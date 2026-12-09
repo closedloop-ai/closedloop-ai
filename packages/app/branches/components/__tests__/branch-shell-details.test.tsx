@@ -17,6 +17,10 @@ import {
 } from "@repo/api/src/types/branch-metrics";
 import { Priority } from "@repo/api/src/types/common";
 import { GitHubPRState } from "@repo/api/src/types/github";
+import {
+  LOC_METRIC_DEFINITION,
+  LocMetricDefinitionId,
+} from "@repo/api/src/types/loc-metric-definitions";
 import { ArtifactTagAvailability, TagColor } from "@repo/api/src/types/tag";
 import { ArtifactPriorityEditor } from "@repo/app/documents/components/artifact-priority/artifact-priority-editor";
 import {
@@ -56,11 +60,6 @@ const unavailable = unavailableArtifactCollaborators(
   CollaboratorArtifactType.Branch
 );
 
-/**
- * ISS-12197's Branch rows, in the ticket's order and wording, re-typed here
- * so a relabelled or moved row fails (the same policing
- * `details-sections.test.tsx` does for the fixture).
- */
 const ARTIFACT_DETAILS_LABELS = [
   "Name",
   "Slug",
@@ -77,7 +76,11 @@ const ARTIFACT_DETAILS_LABELS = [
   "Tags",
 ] as const;
 
-/** The sessions that worked the branch are on the Sessions tab, not a row. */
+const LOC_PER_DOLLAR_LABEL =
+  LOC_METRIC_DEFINITION[LocMetricDefinitionId.BranchDetailPublicationLoc]
+    .canonicalLabel;
+const LOC_PER_DOLLAR_INFO = `About ${LOC_PER_DOLLAR_LABEL}`;
+
 const BRANCH_DETAILS_LABELS = [
   "Repository",
   "Changes",
@@ -85,10 +88,9 @@ const BRANCH_DETAILS_LABELS = [
   "Pull Request",
   "Checks status",
   "Estimated cost",
-  "LOC / $",
+  LOC_PER_DOLLAR_LABEL,
 ] as const;
 
-/** The cloud read: every Artifact-row field served, so every row has a value. */
 function cloudDetail(): BranchPageDetail {
   return {
     ...populatedDetail(),
@@ -110,8 +112,6 @@ function cloudDetail(): BranchPageDetail {
     },
     updatedAt: "2026-06-17T12:19:00.000Z",
     dueDate: "2026-06-20T00:00:00.000Z",
-    // The cloud read joins both off one row (`canonical-projection.ts`), and
-    // ISS-10995's Project row keys its write on the id.
     projectId: "project-desktop-mlp",
     projectName: "Desktop MLP",
     parent: {
@@ -121,9 +121,6 @@ function cloudDetail(): BranchPageDetail {
       slug: "ISS-4473",
       type: ArtifactType.Document,
     },
-    // ISS-10995: Priority and Tags draw only where the producer served them,
-    // so the fixture for the full cloud row set carries both. The cloud read
-    // always does (`projectBranchTags` emits an availability either way).
     priority: Priority.Medium,
     tagAvailability: ArtifactTagAvailability.Available,
     tags: [{ color: TagColor.Red, id: "tag-1", name: "platform" }],
@@ -142,10 +139,6 @@ function cloudDetail(): BranchPageDetail {
   };
 }
 
-/**
- * The desktop local read (`shared-branches-api.ts`), which serves none of the
- * Artifact row's generic fields.
- */
 function desktopDetail(): BranchPageDetail {
   const {
     assignee: _assignee,
@@ -181,7 +174,6 @@ function renderDetails(
   );
 }
 
-/** Every field row's label, section after section, in drawn order. */
 function coreLabels(): string[] {
   return Array.from(
     document.querySelectorAll(
@@ -190,7 +182,6 @@ function coreLabels(): string[] {
   ).map((row) => (row.firstElementChild?.textContent ?? "").trim());
 }
 
-/** The value half of a drawn row (its first child is the label). */
 function cellOf(id: DetailsFieldId): HTMLElement {
   const cell = document.querySelector<HTMLElement>(
     `[data-details-field="${id}"]`
@@ -201,14 +192,12 @@ function cellOf(id: DetailsFieldId): HTMLElement {
   return cell;
 }
 
-/** The Pull Request row's state chip(s), in order. */
 function pullRequestChips(): string[] {
   return Array.from(
     cellOf(DetailsFieldId.PullRequests).querySelectorAll('[data-slot="chip"]')
   ).map((chip) => chip.textContent ?? "");
 }
 
-/** Each drawn section's title and its rows' labels, in drawn order. */
 function sections(): [string, string[]][] {
   return Array.from(document.querySelectorAll("[data-details-group]")).map(
     (group) => [
@@ -225,6 +214,29 @@ describe("Branch shared Details mapping", () => {
     restoreTimeZone(ORIGINAL_TIME_ZONE);
   });
 
+  it("keeps full long Branch and repository values accessible with Review status and no flags", () => {
+    const branchName =
+      "feature/iss-4473-comprehensive-branch-details-with-selected-pull-request-history";
+    const repoFullName =
+      "closedloop-ai/customer-platform-with-an-intentionally-long-repository-name";
+    renderDetails({
+      ...cloudDetail(),
+      branchName,
+      repoFullName,
+      status: BranchStatus.Review,
+    });
+
+    expect(
+      within(cellOf(DetailsFieldId.Name)).getByText(branchName)
+    ).toHaveAttribute("title", branchName);
+    expect(
+      within(cellOf(DetailsFieldId.Repository)).getByText(repoFullName)
+    ).toHaveAttribute("title", repoFullName);
+    expect(
+      within(cellOf(DetailsFieldId.Status)).getByText("Review")
+    ).toBeVisible();
+  });
+
   it("draws the Details tab's sections: Artifact details, then Branch details, with no Sessions row (ISS-12412)", () => {
     renderDetails();
     expect(sections()).toEqual([
@@ -235,18 +247,11 @@ describe("Branch shared Details mapping", () => {
       { detail: cloudDetail() },
       unavailable
     );
-    // The Branch config has none, so the renderer omits the whole block.
     expect(config.customFields).toEqual([]);
-    // The linked groups come only from `BranchLinkedArtifactGroupsScope`.
     expect(config.linked).toEqual([]);
   });
 
   it("ships exactly the editable set writable, and nothing else (ISS-10995)", () => {
-    // The counterfactual for the spec this replaced, which pinned every row
-    // read-only "until ISS-10995 adds the write paths". On Branches the
-    // editable set is priority, project, tags and custom fields (operator
-    // rulings 2026-10-09 and 2026-10-12, the latter making Project editable
-    // here and on Sessions); this Branch config carries no custom field.
     const config = branchShellDetailsConfig(
       { detail: cloudDetail() },
       unavailable
@@ -262,10 +267,6 @@ describe("Branch shared Details mapping", () => {
   });
 
   it("leaves out every Artifact-row field a desktop local read omits, the editable ones included (ISS-10995)", () => {
-    // The counterfactual for ISS-10995 (operator ruling 2026-10-09): Priority
-    // and Tags used to stay drawn here, on the reasoning that production writes
-    // them. The single-user read serves neither, so a drawn row could only be a
-    // dash reading as "this branch has none" — it draws no row instead.
     renderDetails(desktopDetail());
     const labels = coreLabels();
     for (const absent of [
@@ -294,7 +295,6 @@ describe("Branch shared Details mapping", () => {
     );
     const editOf = (id: DetailsFieldId) =>
       config.core.find((field) => field.id === id)?.edit;
-    // ISS-10995: all three left the read-only set for their own cells' writes.
     for (const id of [
       DetailsFieldId.Priority,
       DetailsFieldId.Project,
@@ -342,8 +342,6 @@ describe("Branch shared Details mapping", () => {
   });
 
   it("renders the generic artifact rows from the Artifact row's fields", () => {
-    // The due date reads viewer-local; pinned so the fixture's midnight UTC
-    // instant is the 20th wherever the suite runs.
     process.env.TZ = "UTC";
     renderDetails();
     expect(cellOf(DetailsFieldId.Slug)).toHaveTextContent("BR-1");
@@ -358,6 +356,12 @@ describe("Branch shared Details mapping", () => {
     expect(cellOf(DetailsFieldId.Updated)).toHaveTextContent("2026");
     expect(cellOf(DetailsFieldId.Project)).toHaveTextContent("Desktop MLP");
     expect(cellOf(DetailsFieldId.Tags)).toHaveTextContent("platform");
+  });
+
+  it("shows a UTC-midnight due date as its own calendar day in Chicago (ISS-15214)", () => {
+    process.env.TZ = "America/Chicago";
+    renderDetails({ ...cloudDetail(), dueDate: "2026-12-10T00:00:00.000Z" });
+    expect(cellOf(DetailsFieldId.DueDate)).toHaveTextContent("2026-12-10");
   });
 
   it("links Parent to the artifact that PRODUCES the branch", () => {
@@ -382,15 +386,14 @@ describe("Branch shared Details mapping", () => {
       formatLocPerDollar(42.5)
     );
     expect(cellOf(DetailsFieldId.LocPerDollar)).not.toHaveTextContent("*");
-    // A Complete figure has no footnote, so no popover to open one from.
     expect(
       within(cellOf(DetailsFieldId.LocPerDollar)).queryByRole("button", {
-        name: "About LOC / $",
+        name: LOC_PER_DOLLAR_INFO,
       })
     ).not.toBeInTheDocument();
   });
 
-  it("marks a Partial LOC / $ the way the headline card marks the same figure, with the disclosure in the info popover", async () => {
+  it("marks a Partial LOC per $ the way the headline card marks the same figure, with the disclosure in the info popover", async () => {
     renderDetails({
       ...cloudDetail(),
       canonicalMetrics: {
@@ -404,13 +407,13 @@ describe("Branch shared Details mapping", () => {
     });
     const cell = cellOf(DetailsFieldId.LocPerDollar);
     expect(cell).toHaveTextContent(`${formatLocPerDollar(1.67)}*`);
-    // ISS-10540: the sentence is not on the row face; it opens from the `(i)`
-    // named after the row, as `MetricCard` names the card's.
     expect(cell).not.toHaveTextContent(BranchMetricDisclosure.LocIncomplete);
     fireEvent.click(
-      within(cell).getByRole("button", { name: "About LOC / $" })
+      within(cell).getByRole("button", { name: LOC_PER_DOLLAR_INFO })
     );
-    const dialog = await screen.findByRole("dialog", { name: "About LOC / $" });
+    const dialog = await screen.findByRole("dialog", {
+      name: LOC_PER_DOLLAR_INFO,
+    });
     expect(dialog.textContent).toContain(BranchMetricDisclosure.LocIncomplete);
   });
 
@@ -444,8 +447,6 @@ describe("Branch shared Details mapping", () => {
       };
     };
     const cases: [BranchPageDetail, string[]][] = [
-      // The branch reads Draft (ISS-9664), but the pull request was closed:
-      // both facts stay on screen, as the old "Closed · Draft" text row had.
       [
         pullRequestIn(GitHubPRState.Closed, true, BranchStatus.Draft),
         ["Closed", "Draft"],
@@ -488,7 +489,6 @@ describe("Branch shared Details mapping", () => {
     expect(pullRequestChips()).toEqual(["Merged"]);
     view.unmount();
 
-    // The ISS-8422 unobserved case reads the same with or without a selection.
     renderDetails({
       ...cloudDetail(),
       prState: null,
@@ -504,7 +504,6 @@ describe("Branch shared Details mapping", () => {
     if (!selected) {
       throw new Error("Expected the fixture's selected pull request");
     }
-    // The branch's columns name #12 (open); the selection is #15 (merged).
     const columns = {
       prNumber: 12,
       prState: GitHubPRState.Open,
@@ -534,7 +533,6 @@ describe("Branch shared Details mapping", () => {
     expect(pullRequestChips()).toEqual(["Merged"]);
     view.unmount();
 
-    // A selection missing its title and link does not borrow #12's.
     renderDetails({
       ...detail,
       ...columns,
@@ -607,9 +605,6 @@ describe("Branch shared Details mapping", () => {
 
   it("states Checks status in words while the passed count is withheld, and as the tally once both halves are present", () => {
     const detail = cloudDetail();
-    // ISS-8241: the detail's rollup is the selected PR's own measurement.
-    // ISS-12203 counts `checksPassed` from those rows, but withholds it while
-    // any is missing — and a present total alone is not a count.
     expect(detail.checksPassed).toBeNull();
     expect(detail.checksTotal).toBe(3);
     const wordOnly = renderDetails(detail);
@@ -643,7 +638,7 @@ describe("Branch shared Details mapping", () => {
     expect(cost).not.toHaveTextContent("$4.00");
   });
 
-  it("leaves Estimated cost and LOC / $ out when nobody could price them", () => {
+  it("leaves Estimated cost and LOC per $ out when nobody could price them", () => {
     renderDetails({
       ...cloudDetail(),
       attributedCostUsd: null,
@@ -657,14 +652,9 @@ describe("Branch shared Details mapping", () => {
     });
     const labels = coreLabels();
     expect(labels).not.toContain("Estimated cost");
-    expect(labels).not.toContain("LOC / $");
+    expect(labels).not.toContain(LOC_PER_DOLLAR_LABEL);
   });
 
-  // Was "leaves Changes out": dropping the row gave a null-LOC branch a
-  // different answer on each side of `artifact-detail-shell` — the flag-off
-  // `BranchPropertiesPanel` renders the approved word. davetho on PR #8898
-  // ruled the shell must match it, so the row stays drawn and the absence
-  // expectation is obsolete; `cellOf` throws when a row is not drawn.
   it("shows the unavailable word for Changes when the page resolved no LOC, never +0 -0", () => {
     renderDetails(cloudDetail(), unavailable, {
       loc: { additions: null, churn: null, deletions: null },
@@ -693,16 +683,6 @@ describe("Branch shared Details mapping", () => {
     });
   });
 
-  /*
-   * ISS-12273 removed the partial-list note from this row (operator ruling,
-   * 2026-10-08). The two cases that lived here asserted the note existed and
-   * policed its exact word; both are obsolete with it.
-   *
-   * This is their counterfactual, and it deliberately names the removed words:
-   * it is the only thing that fails if a note comes back. `availability` still
-   * travels — an empty list the producer could not read in full draws the
-   * unknown glyph, which `isDetailsValueEmpty` decides from it.
-   */
   it("states a partial list with no note beside it (ISS-12273)", () => {
     const config = branchShellDetailsConfig(
       { detail: populatedDetail() },
@@ -736,7 +716,6 @@ describe("Branch shared Details mapping", () => {
       people: [],
       sources: unavailable.sources,
     } as BranchCollaborators);
-    // Offline and no-permission are genuinely absent reads, not partial ones.
     expect(config.viewerReasons).toMatchObject({
       "desktop-offline": unavailableLabel,
       "no-permission": unavailableLabel,

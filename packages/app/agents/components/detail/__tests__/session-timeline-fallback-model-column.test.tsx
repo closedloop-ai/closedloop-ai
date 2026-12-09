@@ -20,32 +20,7 @@ import {
 } from "../activity-bucket-synthesis";
 import { ActivityBucketTooltip } from "../activity-bucket-tooltip";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
-
-/**
- * ISS-5634: the fallback strip's model column must not print a name the session
- * does not have.
- *
- * This is the RENDERED half of the fix — the synthesis half is pinned by
- * `activity-bucket-synthesis-model-attribution.test.ts`. It drives the real
- * `ActivityBucketTooltip` over buckets the real `buildActivityBuckets` produced,
- * because the `byModel` key reaches the reader through two different shapes and
- * both are live:
- *
- *   - WITHOUT a "Group by" cut (no source window resolves, so the strip has no
- *     controls) the card prints `Object.entries(bucket.byModel)` verbatim under
- *     a `<th>model</th>` header; and
- *   - WITH the Model cut, `buildModelStack` uses the same keys as segment
- *     LABELS, in the card and as the bar's own colours.
- *
- * Both are asserted. The Radix select is deliberately not driven — per the
- * precedent in `session-timeline-controls.test.tsx`, that tests Radix; feeding
- * the card the stack a grouping change actually produces tests our wiring.
- *
- * `costUnmeasured` is false throughout, which is the shipped default: the
- * ISS-5566 disclosure withdraws this table entirely, so asserting with it on
- * would pass whatever key the synthesizer chose.
- */
+import { AgentSessionShellView } from "../agent-session-shell-view";
 
 const STARTED_AT = "2026-06-10T12:00:00.000Z";
 const ENDED_AT = "2026-06-10T12:20:00.000Z";
@@ -62,11 +37,8 @@ const ACTOR = {
   sessionId: "session-iss-5634",
 };
 
-/** jsdom lays nothing out, so the card is anchored at the viewport origin. */
 const ANCHOR = { bottom: 0, height: 0, left: 0, right: 0, top: 0, width: 0 };
-/** The header the offending cell sat under. */
 const MODEL_COLUMN_HEADER = "model";
-/** A strip bar's accessible name, so a bucket can be hovered by role. */
 const ANY_BUCKET_NAME_RE = /activity bucket/i;
 
 function toolsRow(row: number, at: string): TurnItem {
@@ -86,10 +58,6 @@ function toolsRow(row: number, at: string): TurnItem {
   };
 }
 
-/**
- * The ISS-5572 errored-turn-one shape: a run that produced turns but never
- * resolved a model, so nothing on the record can name one.
- */
 function unresolvedModelSession(): AgentSessionDetail {
   return createAgentSessionDetailFixture({
     activityBuckets: [],
@@ -114,7 +82,6 @@ function fallbackStrip(): ActivityBucketStrip {
   return buildActivityBuckets(unresolvedModelSession(), [], WINDOW);
 }
 
-/** The first bucket the strip actually priced — an idle one draws no table. */
 function firstPricedIndex(strip: ActivityBucketStrip): number {
   const index = strip.buckets.findIndex(
     (bucket) => bucket.cIn + bucket.cOut + bucket.cCache > 0
@@ -125,7 +92,6 @@ function firstPricedIndex(strip: ActivityBucketStrip): number {
   return index;
 }
 
-/** The Model cut, exactly as the "Group by" control would resolve it. */
 function modelStacks(strip: ActivityBucketStrip): TimelineStackSegment[][] {
   return buildTimelineStacks({
     buckets: strip.buckets,
@@ -135,20 +101,6 @@ function modelStacks(strip: ActivityBucketStrip): TimelineStackSegment[][] {
   });
 }
 
-/**
- * The same unresolved-model session on the ORDINAL synthesis path.
- *
- * `idle`/`end`/`sessionstart` are the `TurnItem` variants that carry no
- * `_row`+`t` pair, so `hasTimedTraceRow` rejects every one and
- * `buildEvenActivityBuckets` runs. That matters for the mounted case below:
- * those bins are ordinal and deliberately state no `binStartMs`/`binEndMs`, so
- * no clock projection resolves, `useSessionTimelineScale` returns no controls,
- * and the hover card falls to the UNGROUPED body — the one that prints
- * `byModel`'s keys verbatim under a `model` header. It is the one mounted state
- * that puts this fix's output in front of a reader without driving the Radix
- * "Group by" listbox, which the precedent in `session-timeline-controls.test.tsx`
- * declines to do because it tests Radix rather than our wiring.
- */
 function unresolvedModelOrdinalSession(): AgentSessionDetail {
   return createAgentSessionDetailFixture({
     activityBuckets: [],
@@ -171,27 +123,11 @@ function unresolvedModelOrdinalSession(): AgentSessionDetail {
 }
 
 describe("fallback strip model column, through the mounted session detail view", () => {
-  /*
-   * ISS-5634 review (whitlockk): every case below this block drives
-   * `ActivityBucketTooltip` directly, so none of them proves the key survives
-   * the view that actually mounts it — a strip that stopped passing its
-   * synthesized buckets to the card would leave them all green. This case
-   * mounts `AgentSessionDetailView`, the production entry point, and hovers a
-   * real bar.
-   *
-   * The rendered-state regression on the two SHELLS (web and launched Electron)
-   * is tracked separately as ISS-6808; this is the in-process half, and it is
-   * the half that pins the wiring between the synthesizer and the card.
-   *
-   * No feature flags: the ISS-5566 disclosure withdraws this table entirely
-   * when it is on, so asserting with it enabled would pass whatever key the
-   * synthesizer chose. Off is also the shipped default.
-   */
   it("prints the unknown label in the hover card's model cell", async () => {
     const user = userEvent.setup();
     render(
       <AppCoreStoryProviders enabledFlags={[]}>
-        <AgentSessionDetailView
+        <AgentSessionShellView
           backHref="/sessions"
           isLoading={false}
           session={unresolvedModelOrdinalSession()}
@@ -212,15 +148,12 @@ describe("fallback strip model column, through the mounted session detail view",
     ).toBeVisible();
     const modelCell = within(table).getAllByRole("cell")[0];
     expect(modelCell).toHaveTextContent(UNKNOWN_MODEL_LABEL);
-    // The pre-fix render: the literal placeholder under a header saying `model`.
     expect(modelCell.textContent?.trim()).not.toBe(MODEL_COLUMN_HEADER);
   });
 });
 
 describe("fallback strip hover card, model column (ISS-5634)", () => {
   it("renders the fallback strip these cases are about", () => {
-    // Guards both cases below: a session carrying persisted `activityBuckets`
-    // would key `byModel` off the measured producer and prove nothing here.
     expect(fallbackStrip().synthesized).toBe(true);
   });
 
@@ -236,16 +169,12 @@ describe("fallback strip hover card, model column (ISS-5634)", () => {
     );
 
     const table = screen.getByRole("table");
-    // Pins that this IS the per-model table — if the header stops rendering,
-    // the cell assertion below stops meaning what it says.
     expect(
       within(table).getByRole("columnheader", { name: MODEL_COLUMN_HEADER })
     ).toBeVisible();
 
     const modelCell = within(table).getAllByRole("cell")[0];
     expect(modelCell).toHaveTextContent(UNKNOWN_MODEL_LABEL);
-    // The pre-fix render: the literal placeholder, indistinguishable from a
-    // real model name sitting under a header that says `model`.
     expect(modelCell.textContent?.trim()).not.toBe(MODEL_COLUMN_HEADER);
   });
 
@@ -254,8 +183,6 @@ describe("fallback strip hover card, model column (ISS-5634)", () => {
     const index = firstPricedIndex(strip);
     const segments = modelStacks(strip)[index];
 
-    // Not empty: an absent segment leaves the bar's interior unpainted under
-    // this cut, which reads as a rendering failure rather than as "unknown".
     expect(segments).toHaveLength(1);
     expect(segments[0].label).toBe(UNKNOWN_MODEL_LABEL);
 

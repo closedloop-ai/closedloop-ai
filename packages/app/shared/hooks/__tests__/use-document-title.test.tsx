@@ -37,15 +37,9 @@ describe("ISS-5574: useDocumentTitle", () => {
     expect(document.title).toBe(`Branches | ${DOCUMENT_TITLE_SUFFIX}`);
     page.unmount();
 
-    // A titled page must not leave its name behind on whatever renders next.
     expect(document.title).toBe(ROOT_LAYOUT_TITLE);
   });
 
-  // Review (closedloop-ai-stage on #4661): `previous` captures whatever the last
-  // writer left in `document.title`, not the root layout's default — so a writer
-  // that never restores would have its name handed BACK by this hook's cleanup,
-  // one navigation later. This case pins the mechanic the argument turns on: the restore is faithful to
-  // whatever was there, so every writer must restore for the chain to hold.
   it("restores exactly what it found, including a title set outside React", () => {
     document.title = "Set by something that is not this hook";
 
@@ -59,11 +53,9 @@ describe("ISS-5574: useDocumentTitle", () => {
   it("retitles when the record's name arrives", () => {
     document.title = ROOT_LAYOUT_TITLE;
 
-    // The honest generic while the read is in flight...
     const page = render(<TitledPage title="Session" />);
     expect(document.title).toBe(`Session | ${DOCUMENT_TITLE_SUFFIX}`);
 
-    // ...then the record itself, once it resolves.
     page.rerender(<TitledPage title="closedloop-ai-iss-5273" />);
     expect(document.title).toBe(
       `closedloop-ai-iss-5273 | ${DOCUMENT_TITLE_SUFFIX}`

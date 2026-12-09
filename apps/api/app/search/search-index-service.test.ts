@@ -22,16 +22,11 @@ vi.mock("@vercel/functions", () => ({
 
 vi.mock("@repo/database", () => ({
   withDb: vi.fn(),
-  // Prisma.sql/empty are only used to build raw fragments; a passthrough tag is
-  // enough for these behavior tests (no real SQL is executed).
   Prisma: {
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
       strings,
       values,
     }),
-    // `join` builds a separator-joined fragment. The separator is recorded with
-    // real `Prisma.join`'s default so a flattened statement reads as the SQL
-    // Postgres would receive (no real SQL is executed).
     join: (parts: unknown[], separator = ",") => ({ join: parts, separator }),
   },
 }));
@@ -52,11 +47,6 @@ import {
 
 const mockWithDb = withDb as unknown as Mock;
 
-/**
- * Await the promise the service handed to `waitUntil` so a test can assert the
- * background upsert/remove settled (success or logged failure) deterministically
- * — no timers, no sleeps.
- */
 async function drainWaitUntil() {
   for (const call of waitUntilMock.mock.calls) {
     await call[0];
@@ -91,7 +81,6 @@ describe("searchIndexService mappers", () => {
       updatedAt: new Date("2026-01-01"),
       slug: "my-prd",
       entitySubtype: "PRD",
-      // Documents route by type+slug, not by team.
       teamId: null,
       anchorEntityId: null,
     });
@@ -117,10 +106,8 @@ describe("searchIndexService mappers", () => {
     expect(row.body).toBe("the acme project");
     expect(row.slug).toBe("acme");
     expect(row.teamId).toBe("team-1");
-    // The project's status/priority ride into the projection for `:status`/`:priority`.
     expect(row.status).toBe("IN_PROGRESS");
     expect(row.priority).toBe("MEDIUM");
-    // Projects have no document subtype.
     expect(row.entitySubtype).toBeNull();
   });
 
@@ -175,9 +162,6 @@ describe("searchIndexService mappers", () => {
     expect(row.priority).toBeNull();
   });
 
-  // ISS-10332 / PLN-2086 Milestone 2: sessions and branches are priority-bearing
-  // now, so their projections carry the artifact's value through exactly as the
-  // document and project projections do — a member, or `null` for "holds none".
   it.each([
     {
       build: (priority: string | null) =>
@@ -214,8 +198,6 @@ describe("searchIndexService mappers", () => {
       expect(prioritized.priority).toBe("HIGH");
 
       expect(build(null).priority).toBeNull();
-      // Both kinds are in the set `:priority=NONE` scopes to, so the null
-      // above is a real "unset" the filter can find rather than "not applicable".
       expect(PRIORITY_BEARING_ENTITY_TYPES).toContain(expectedType);
     }
   );
@@ -234,10 +216,8 @@ describe("searchIndexService mappers", () => {
     expect(row.entityType).toBe(SearchEntityType.Comment);
     expect(row.entityId).toBe("comment-1");
     expect(row.body).toBe("this needs a fix");
-    // Visibility follows the comment author; a comment is not project-scoped.
     expect(row.assigneeId).toBe("author-3");
     expect(row.projectId).toBeNull();
-    // Anchor artifact TYPE rides in entitySubtype; anchor id in anchorEntityId.
     expect(row.entitySubtype).toBe(ArtifactType.Session);
     expect(row.anchorEntityId).toBe("session-artifact-1");
   });
@@ -310,7 +290,6 @@ describe("searchIndexService mappers", () => {
       status: null,
       priority: null,
       updatedAt: new Date("2026-01-07"),
-      // slug is the org-identity handle from the shared SSOT codec.
       slug: encodeComponentSlug("skill", "design-review", "Design Review"),
       entitySubtype: "skill",
       teamId: null,
@@ -342,8 +321,6 @@ describe("searchIndexService mappers", () => {
       updatedAt: new Date("2026-01-08"),
     });
     expect(byExt.title).toBe("ext-3");
-    // An identity-less component (no key, no name) has NO routable slug — an
-    // empty `${kind}::` handle cannot resolve to a detail row (FEA-4011 review).
     expect(byExt.slug).toBeNull();
   });
 
@@ -352,7 +329,6 @@ describe("searchIndexService mappers", () => {
       id: "ac-empty",
       organizationId: "org-1",
       componentKind: "tool",
-      // Both key and name blank → normalized identity is "".
       name: "   ",
       componentKey: null,
       externalComponentId: "ext-empty",
@@ -360,7 +336,6 @@ describe("searchIndexService mappers", () => {
       updatedAt: new Date("2026-01-08"),
     });
     expect(noIdentity.slug).toBeNull();
-    // Title still falls back to the external id so the row stays searchable.
     expect(noIdentity.title).toBe("   ");
   });
 });
@@ -399,7 +374,6 @@ describe("searchIndexService batch write paths (pool-safe, FEA-4011)", () => {
       }),
     ]);
 
-    // One connection, one statement — not one per row (FEA-3299).
     expect(executeRaw).toHaveBeenCalledTimes(1);
     expect(readRawStatement(executeRaw.mock.calls[0])).toEqual({
       sql: searchDocumentUpsertSql([
@@ -461,16 +435,11 @@ describe("searchIndexService batch write paths (pool-safe, FEA-4011)", () => {
         entityType: SearchEntityType.AgentComponent,
         entityId: "ac-2",
       },
-      // The discriminating row: a DIFFERENT org's key in the same batch. Its id
-      // must never appear in org-1's statement, and it must carry its own org
-      // in its own WHERE.
       {
         organizationId: "org-2",
         entityType: SearchEntityType.AgentComponent,
         entityId: "ac-3",
       },
-      // A second entity type under org-1 — pins that the grouping key is
-      // (org, entityType), not org alone.
       {
         organizationId: "org-1",
         entityType: SearchEntityType.Document,
@@ -492,8 +461,6 @@ describe("searchIndexService batch write paths (pool-safe, FEA-4011)", () => {
         values: ["org-1", SearchEntityType.Document, "doc-1"],
       },
     ]);
-    // FEA-3299 pool safety: one pooled connection for the whole batch, not one
-    // per group — `withDb` must stay OUTSIDE the per-group loop.
     expect(mockWithDb).toHaveBeenCalledTimes(1);
   });
 
@@ -515,13 +482,6 @@ describe("searchIndexService batch write paths (pool-safe, FEA-4011)", () => {
   });
 });
 
-/**
- * ISS-10332: the single session and branch priority writers re-project one
- * row's priority in place. Asserted on the reconstructed statement for the
- * reason the sibling write paths above are — the org scope lives in the SQL
- * text, and a decode of the bound values alone is green when `AND` becomes
- * `OR` (ISS-6746).
- */
 describe("searchIndexService.updatePriority (ISS-10332)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -565,9 +525,6 @@ describe("searchIndexService.updatePriority (ISS-10332)", () => {
     ]);
   });
 
-  // Pins the fail-open wiring only: `withDb` rejects here, so no statement is
-  // ever built and there is nothing to reconstruct. The two cases above own the
-  // SQL text.
   it("updatePriorityAfterCommit defers to waitUntil and swallows a failed re-projection", async () => {
     mockWithDb.mockRejectedValue(new Error("update failed"));
 
@@ -580,7 +537,80 @@ describe("searchIndexService.updatePriority (ISS-10332)", () => {
   });
 });
 
-describe("searchIndexService.updateAssignee (ISS-12251)", () => {
+describe("searchIndexService.updatePriorityMany (ISS-14342)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const SCOPE = {
+    organizationId: "org-1",
+    entityType: SearchEntityType.AgentSession,
+  };
+
+  it("issues ONE UPDATE over the set, scoped by organization and entity type", async () => {
+    const executeRaw = vi.fn().mockResolvedValue(2);
+    mockWithDb.mockImplementation((cb: (db: unknown) => unknown) =>
+      cb({ $executeRaw: executeRaw })
+    );
+
+    await searchIndexService.updatePriorityMany(
+      SCOPE,
+      ["ses-1", "ses-2"],
+      "HIGH"
+    );
+
+    expect(executeRaw.mock.calls.map(readRawStatement)).toEqual([
+      {
+        sql: `UPDATE "search_document" SET "priority" = ? WHERE "organization_id" = ?::uuid AND "entity_type" = ? AND "entity_id" IN (?::uuid,?::uuid)`,
+        values: [
+          "HIGH",
+          "org-1",
+          SearchEntityType.AgentSession,
+          "ses-1",
+          "ses-2",
+        ],
+      },
+    ]);
+    expect(mockWithDb).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds a cleared priority as null rather than dropping the SET", async () => {
+    const executeRaw = vi.fn().mockResolvedValue(1);
+    mockWithDb.mockImplementation((cb: (db: unknown) => unknown) =>
+      cb({ $executeRaw: executeRaw })
+    );
+
+    await searchIndexService.updatePriorityMany(SCOPE, ["ses-1"], null);
+
+    expect(readRawStatement(executeRaw.mock.calls[0]).values).toEqual([
+      null,
+      "org-1",
+      SearchEntityType.AgentSession,
+      "ses-1",
+    ]);
+  });
+
+  it("an empty set touches neither the database nor waitUntil", async () => {
+    await searchIndexService.updatePriorityMany(SCOPE, [], "HIGH");
+    searchIndexService.updatePriorityManyAfterCommit(SCOPE, [], "HIGH");
+
+    expect(mockWithDb).not.toHaveBeenCalled();
+    expect(waitUntilMock).not.toHaveBeenCalled();
+  });
+
+  it("updatePriorityManyAfterCommit defers to waitUntil and swallows a failed re-projection", async () => {
+    mockWithDb.mockRejectedValue(new Error("update failed"));
+
+    expect(() => {
+      searchIndexService.updatePriorityManyAfterCommit(SCOPE, ["ses-1"], "LOW");
+    }).not.toThrow();
+    expect(waitUntilMock).toHaveBeenCalledTimes(1);
+    await expect(drainWaitUntil()).resolves.toBeUndefined();
+    expect(mockWithDb).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("searchIndexService.updateAssigneeMany (ISS-12251)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -622,22 +652,6 @@ describe("searchIndexService.updateAssignee (ISS-12251)", () => {
     expect(mockWithDb).toHaveBeenCalledTimes(1);
   });
 
-  it("updateAssignee re-projects the key's one row and binds a cleared assignee as null", async () => {
-    const executeRaw = captureStatements();
-
-    await searchIndexService.updateAssignee(
-      { ...SCOPE, entityId: "ses-1" },
-      null
-    );
-
-    expect(executeRaw.mock.calls.map(readRawStatement)).toEqual([
-      {
-        sql: `UPDATE "search_document" SET "assignee_id" = ?::uuid WHERE "organization_id" = ?::uuid AND "entity_type" = ? AND "entity_id" IN (?::uuid)`,
-        values: [null, "org-1", SearchEntityType.AgentSession, "ses-1"],
-      },
-    ]);
-  });
-
   it("an empty set touches neither the database nor waitUntil", async () => {
     await searchIndexService.updateAssigneeMany(SCOPE, [], "user-9");
     searchIndexService.updateAssigneeManyAfterCommit(SCOPE, [], "user-9");
@@ -646,23 +660,19 @@ describe("searchIndexService.updateAssignee (ISS-12251)", () => {
     expect(waitUntilMock).not.toHaveBeenCalled();
   });
 
-  it("both AfterCommit variants defer to waitUntil and swallow a failed re-projection", async () => {
+  it("updateAssigneeManyAfterCommit defers to waitUntil and swallows a failed re-projection", async () => {
     mockWithDb.mockRejectedValue(new Error("update failed"));
 
     expect(() => {
-      searchIndexService.updateAssigneeAfterCommit(
-        { ...SCOPE, entityId: "ses-1" },
-        "user-9"
-      );
       searchIndexService.updateAssigneeManyAfterCommit(
         SCOPE,
         ["ses-1"],
         "user-9"
       );
     }).not.toThrow();
-    expect(waitUntilMock).toHaveBeenCalledTimes(2);
+    expect(waitUntilMock).toHaveBeenCalledTimes(1);
     await expect(drainWaitUntil()).resolves.toBeUndefined();
-    expect(mockWithDb).toHaveBeenCalledTimes(2);
+    expect(mockWithDb).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -699,8 +709,6 @@ describe("searchIndexService.indexAfterCommit (fail-open, non-blocking)", () => 
 
     expect(waitUntilMock).toHaveBeenCalledTimes(1);
     await drainWaitUntil();
-    // The primary write path never awaited this; the projection ran in the
-    // background and reached the DB.
     expect(executeRaw).toHaveBeenCalledTimes(1);
     expect(readRawStatement(executeRaw.mock.calls[0])).toEqual({
       sql: searchDocumentUpsertSql([DOCUMENT_VALUES_ROW]),
@@ -710,8 +718,6 @@ describe("searchIndexService.indexAfterCommit (fail-open, non-blocking)", () => 
         "doc-1",
         "Findable Doc",
         "searchable content",
-        // The inserted status is the source row's, read in this statement;
-        // the captured value is only the fallback (ISS-9938).
         "doc-1",
         "org-1",
         "DRAFT",
@@ -727,8 +733,6 @@ describe("searchIndexService.indexAfterCommit (fail-open, non-blocking)", () => 
   it("swallows a projection-write failure — never throws to the caller", async () => {
     mockWithDb.mockRejectedValue(new Error("projection db down"));
 
-    // The hook returns void synchronously and must not throw even though the
-    // underlying write will reject.
     expect(() =>
       searchIndexService.indexAfterCommit(
         projectProjection({
@@ -746,8 +750,6 @@ describe("searchIndexService.indexAfterCommit (fail-open, non-blocking)", () => 
       )
     ).not.toThrow();
 
-    // Draining the scheduled work must also not reject — the error is caught and
-    // logged inside the best-effort wrapper (fail-open).
     await expect(drainWaitUntil()).resolves.toBeUndefined();
   });
 
@@ -768,33 +770,15 @@ describe("searchIndexService.indexAfterCommit (fail-open, non-blocking)", () => 
 
 const WHITESPACE_RUN = /\s+/g;
 
-/** A fragment built by the mocked `Prisma.sql` / `Prisma.join` above. */
 type SqlNode =
   | { strings: readonly string[]; values: readonly unknown[] }
   | { join: readonly unknown[]; separator: string }
   | unknown;
 
-/**
- * Reconstruct the statement a `$executeRaw` call would send: the composed SQL
- * with every bound value replaced by `?`, plus the flat parameter list.
- *
- * The whole statement is the assertion target because the org scope lives in
- * the statement's SHAPE, not only in its parameters. A decode that reads the
- * three bound values but not the text between them is green when `AND` becomes
- * `OR` — same values, same group count, and a `DELETE` that reaches every org
- * (ISS-6746). Reading the text also survives a pure refactor: hoisting the
- * predicate into a `Prisma.sql` fragment flattens to the same string.
- *
- * Mirrors `flattenSql` in `search-fts-filters.test.ts`, adapted to this file's
- * own `@repo/database` mock.
- */
 function readRawStatement(call: readonly unknown[]): {
   sql: string;
   values: unknown[];
 } {
-  // `mock.calls` entries are `any[]`, so the tagged-template shape is asserted
-  // by `isTemplateFragment` below rather than by a cast: a call that is not one
-  // flattens to a bare `?` and fails the assertion instead of passing quietly.
   const [strings, ...values] = call;
   const flat = flattenSql({ strings, values });
   return {
@@ -814,7 +798,6 @@ function flattenSql(node: SqlNode): { sql: string; values: unknown[] } {
       values: parts.flatMap((part) => part.values),
     };
   }
-  // A leaf bound value — every non-fragment reaches the driver as a parameter.
   return { sql: "?", values: [node] };
 }
 
@@ -856,26 +839,12 @@ function isJoinFragment(
   );
 }
 
-/**
- * One projection row as the driver receives it. All four nullable id columns
- * are inlined as literal `NULL`s by `projectionValuesRow`, so they bind nothing.
- */
 const SEARCH_DOCUMENT_VALUES_ROW =
   "( gen_random_uuid(), ?::uuid, ?, ?::uuid, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL )";
 
-/**
- * A document row: its `status` is the source artifact's, read inside the
- * statement, with the captured value as the fallback (ISS-9938).
- */
 const DOCUMENT_VALUES_ROW =
   '( gen_random_uuid(), ?::uuid, ?, ?::uuid, ?, ?, NULL, NULL, COALESCE((SELECT a."status" FROM "artifacts" AS a WHERE a."id" = ?::uuid AND a."organization_id" = ?::uuid), ?), ?, ?, ?, ?, NULL, NULL )';
 
-/**
- * The whole upsert statement, conflict target spelled out, because that target
- * IS the row identity: drop `"organization_id"` from it and two orgs projecting
- * the same entity id overwrite each other — same bound values, same call count,
- * same group shape, so nothing but the statement text can see it.
- */
 function searchDocumentUpsertSql(valuesRows: readonly string[]): string {
   const rows = valuesRows.join(",");
   return `INSERT INTO "search_document" ( "id", "organization_id", "entity_type", "entity_id", "title", "body", "project_id", "assignee_id", "status", "priority", "updated_at", "slug", "entity_subtype", "team_id", "anchor_entity_id" ) VALUES ${rows} ON CONFLICT ("organization_id", "entity_type", "entity_id") DO UPDATE SET "title" = EXCLUDED."title", "body" = EXCLUDED."body", "project_id" = EXCLUDED."project_id", "assignee_id" = EXCLUDED."assignee_id", "status" = CASE WHEN "search_document"."entity_type" IN (${STATUS_TRIGGER_OWNED_ENTITY_TYPES.map(() => "?").join(",")}) THEN "search_document"."status" ELSE EXCLUDED."status" END, "priority" = EXCLUDED."priority", "updated_at" = EXCLUDED."updated_at", "slug" = EXCLUDED."slug", "entity_subtype" = EXCLUDED."entity_subtype", "team_id" = EXCLUDED."team_id", "anchor_entity_id" = EXCLUDED."anchor_entity_id"`;

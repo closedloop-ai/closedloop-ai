@@ -1,9 +1,3 @@
-/**
- * ISS-5574: the session detail route's browser tab title. Asserts the REAL
- * `document.title` after rendering the page, per record state — a loaded name, a
- * nameless record falling back to its external id, an unresolved read, and the
- * flag-off default.
- */
 import { createAgentSessionDetailFixture } from "@repo/app/agents/components/detail/agent-session-detail-fixtures";
 import { SESSIONS_BRANCHES_TAB_TITLES_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { render } from "@testing-library/react";
@@ -15,20 +9,27 @@ const {
   headerMock,
   routeParamsMock,
   searchParamsMock,
-  sharedDetailViewMock,
+  sharedShellViewMock,
   useAgentSessionDetailMock,
 } = vi.hoisted(() => ({
   featureFlagEnabledMock: vi.fn(),
   headerMock: vi.fn(),
   routeParamsMock: vi.fn(),
   searchParamsMock: vi.fn(),
-  sharedDetailViewMock: vi.fn(),
+  sharedShellViewMock: vi.fn(),
   useAgentSessionDetailMock: vi.fn(),
 }));
 
-vi.mock("@repo/app/agents/components/detail/agent-session-detail-view", () => ({
-  AgentSessionDetailView: sharedDetailViewMock,
+vi.mock("@repo/app/agents/components/detail/agent-session-shell-view", () => ({
+  AgentSessionShellView: sharedShellViewMock,
 }));
+
+vi.mock(
+  "@repo/app/agents/components/detail/session-comments-pane-toggle",
+  () => ({
+    SessionCommentsPaneToggle: () => null,
+  })
+);
 
 vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessionDetail: useAgentSessionDetailMock,
@@ -51,16 +52,10 @@ vi.mock("@/app/(authenticated)/components/header", () => ({
   Header: headerMock,
 }));
 
-vi.mock("@/components/agent-sessions/session-detail-header-controls", () => ({
-  SessionDetailActions: () => null,
-  SessionDetailOverflowMenu: () => null,
-}));
-
 vi.mock("@/hooks/use-org-slug", () => ({
   useOrgSlug: () => "acme",
 }));
 
-/** The root layout's default (`apps/app/app/layout.tsx`) — the pre-ISS-5574 title. */
 const ROOT_LAYOUT_TITLE = "Closedloop.ai";
 const SESSION_ID = "ses-1";
 
@@ -69,8 +64,8 @@ describe("ISS-5574: session detail tab title", () => {
     document.title = ROOT_LAYOUT_TITLE;
     headerMock.mockReset();
     headerMock.mockImplementation(() => null);
-    sharedDetailViewMock.mockReset();
-    sharedDetailViewMock.mockImplementation(() => null);
+    sharedShellViewMock.mockReset();
+    sharedShellViewMock.mockImplementation(() => null);
     routeParamsMock.mockReset();
     routeParamsMock.mockReturnValue({ id: SESSION_ID });
     searchParamsMock.mockReset();
@@ -118,8 +113,6 @@ describe("ISS-5574: session detail tab title", () => {
   });
 
   it("says only the honest kind while the record is unresolved", () => {
-    // Loading — no name is known, so the tab names the KIND of page rather than
-    // holding a placeholder that would read as the session's name.
     useAgentSessionDetailMock.mockReturnValue({
       data: undefined,
       isError: false,

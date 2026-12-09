@@ -1,22 +1,3 @@
-/**
- * ISS-6579 real-Postgres proof for the bulk repo sync-tier upsert.
- *
- * `reconcileOrgRepoSyncStates` replaced a per-repo Prisma `upsert` fanned out at
- * concurrency 5 with one chunked set-based `INSERT ... ON CONFLICT`, so a
- * large org stays a bounded number of round trips on a path that runs from
- * `waitUntil` (GitHub connect, installation_repositories webhook) and from the
- * bootstrap cron's 240s deadline.
- *
- * The mocked unit suite proves the statement was BUILT — it stubs `Prisma.sql`,
- * so a renamed column or a wrong conflict target would keep it green while
- * production raised `42703`/`42P10` into the best-effort catch that hides it.
- * This drives the real statement against a REAL Postgres and asserts the STORED
- * row: the insert defaults, the conflict update, and above all the "touch only
- * tier + lastTierEvaluatedAt" contract — the watermark, cursor, sweep time,
- * failure count, retry time, and deferral the reconciler owns must survive.
- *
- * Skipped without a DATABASE_URL; runs in CI's api-integration-tests tier.
- */
 import { randomUUID } from "node:crypto";
 import { GitHubInstallationStatus, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -30,23 +11,13 @@ import {
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-// Unique per run so parallel/leftover data can never collide.
 const ORG_ID = randomUUID();
 const INSTALLATION_ID = randomUUID();
 const OWNER = `iss6579-${randomUUID().slice(0, 8)}`;
 const COVERED_REPO = `${OWNER}/covered`;
 const STALE_REPO = `${OWNER}/stale`;
-/**
- * A branch artifact + PR projection for `STALE_REPO` (whitlockk). Without it,
- * tombstoning the installation repo also removes it from the CANDIDATE set, so
- * the pass writes no row for it at all and the "conflict arm" assertions below
- * would only be proving that nothing happened. The projection keeps it a
- * candidate while its tier-1 coverage disappears, which is the demotion the
- * `ON CONFLICT DO UPDATE` arm exists to apply.
- */
 const BRANCH_ARTIFACT_ID = randomUUID();
 
-/** Reconciler-owned state that the tier write must not disturb. */
 const SWEEP_STATE = {
   watermark: new Date("2026-08-01T00:00:00.000Z"),
   cursor: "cursor-page-2",
@@ -119,9 +90,6 @@ describe.skipIf(!hasDatabase)(
       });
     });
 
-    // Each test drives the reconciler from the SAME starting state, so neither
-    // depends on the other having run (nor on the order Vitest picks): no tier
-    // rows, and both installation repos live.
     beforeEach(async () => {
       await withDb(async (db) => {
         await db.gitHubRepoSyncState.deleteMany({
@@ -162,8 +130,6 @@ describe.skipIf(!hasDatabase)(
       );
 
     it("inserts new tier rows and, on re-run, updates only tier + lastTierEvaluatedAt", async () => {
-      // 1. INSERT: both installation repos materialize through the set-based
-      //    statement, at tier-1 because an ACTIVE installation covers them.
       const inserted = await reconcileOrgRepoSyncStates(ORG_ID, { now: NOW });
       expect(inserted).toEqual({
         repoCount: 2,
@@ -179,21 +145,12 @@ describe.skipIf(!hasDatabase)(
       for (const row of afterInsert) {
         expect(row.tier).toBe(GitHubRepoSyncTier.Installed);
         expect(row.lastTierEvaluatedAt).toEqual(NOW);
-        // Columns the statement omits must fall to their DB defaults rather
-        // than to NULL — `created_at` and `consecutive_failure_count` have
-        // defaults, `updated_at` does not and is supplied as a BOUND `now`.
         expect(row.consecutiveFailureCount).toBe(0);
         expect(row.createdAt).toBeInstanceOf(Date);
         expect(row.updatedAt).toEqual(NOW);
         expect(row.watermark).toBeNull();
       }
 
-      // 2. The reconciler advances its own state on one repo, and the
-      //    installation stops covering it (tombstoned). Its PR projection keeps
-      //    it a CANDIDATE, so the next pass must run the conflict arm on it —
-      //    demoting the tier while leaving every sweep field intact. Without
-      //    the projection it would simply drop out of the candidate set and the
-      //    assertions below would prove nothing about the conflict arm.
       await withDb(async (db) => {
         await db.gitHubRepoSyncState.update({
           where: {
@@ -214,13 +171,10 @@ describe.skipIf(!hasDatabase)(
         (row) => row.repositoryFullName === STALE_REPO
       );
 
-      // 3. CONFLICT UPDATE.
       const later = new Date(NOW.getTime() + 60_000);
       const reconciled = await reconcileOrgRepoSyncStates(ORG_ID, {
         now: later,
       });
-      // Both repos are still candidates: the covered one through its live
-      // installation row, the tombstoned one through its PR projection.
       expect(reconciled).toEqual({
         repoCount: 2,
         failedRepoCount: 0,
@@ -237,15 +191,10 @@ describe.skipIf(!hasDatabase)(
       expect(covered?.tier).toBe(GitHubRepoSyncTier.Installed);
       expect(covered?.lastTierEvaluatedAt).toEqual(later);
 
-      // The uncovered repo is UPDATED IN PLACE through the conflict arm: same
-      // row, demoted tier, refreshed evaluation stamp. Asserting the tier MOVED
-      // is the point — an arm that wrote `EXCLUDED` for the wrong column, or
-      // that was never reached, both leave `Installed` behind.
       expect(stale?.id).toBe(staleBefore?.id);
       expect(stale?.tier).toBe(GitHubRepoSyncTier.Unsyncable);
       expect(staleBefore?.tier).toBe(GitHubRepoSyncTier.Installed);
       expect(stale?.lastTierEvaluatedAt).toEqual(later);
-      // …and every reconciler-owned column the arm does not name survives it.
       expect(stale?.watermark).toEqual(SWEEP_STATE.watermark);
       expect(stale?.cursor).toBe(SWEEP_STATE.cursor);
       expect(stale?.lastSweptAt).toEqual(SWEEP_STATE.lastSweptAt);
@@ -257,9 +206,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("preserves reconciler-owned sweep state through a conflict update of an evaluated repo", async () => {
-      // The covered repo is the one reconcile keeps writing, so park the sweep
-      // state THERE and prove the ON CONFLICT arm — not merely the absence of a
-      // write — leaves it untouched.
       await reconcileOrgRepoSyncStates(ORG_ID, { now: NOW });
       await withDb((db) =>
         db.gitHubRepoSyncState.update({
@@ -295,9 +241,6 @@ describe.skipIf(!hasDatabase)(
       );
       expect(after?.nextRetryAt).toEqual(SWEEP_STATE.nextRetryAt);
       expect(after?.deferredReason).toBe(SWEEP_STATE.deferredReason);
-      // `updated_at` is supplied as a BOUND `now`, not `NOW()` — so assert the
-      // exact value rather than a monotonic bound, which would stay green if
-      // the conflict arm stopped writing the column at all.
       expect(after?.updatedAt).toEqual(later);
       expect(after?.updatedAt).not.toEqual(before?.updatedAt);
     });

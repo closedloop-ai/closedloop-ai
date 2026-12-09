@@ -1,15 +1,3 @@
-/**
- * @file transcript-sync-store-fixtures.ts
- * @description Shared fixtures for the FEA-2715 transcript-sync STORE suites:
- * the canonical observe input, the fixed clock string, and the
- * open-store-then-close harness that runs each case against a real libSQL
- * database (the production migration runner).
- *
- * ISS-4815: extracted when `transcript-sync-store.test.ts` was split into the
- * store-behavior suite plus `transcript-sync-store-recovery.test.ts` (the
- * re-arm / revive / redrive cluster), so both own one copy of the harness
- * instead of redeclaring it — mirroring the #4195 executor-fixtures split.
- */
 import type { TranscriptObserveInput } from "../../src/main/database/transcript-sync-store.js";
 import {
   createTranscriptSyncStore,

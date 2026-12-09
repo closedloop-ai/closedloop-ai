@@ -1,11 +1,3 @@
-/**
- * ISS-11212 against a real Postgres: a list cleanup reads a stale comment, and
- * a webhook edit of that comment commits before the cleanup's write. The
- * write must re-check the list bound on the committed row and keep the comment.
- * The webhook is held open mid-transaction so the cleanup's write queues on
- * its row; an ambient rollback transaction would put both on one connection
- * and prove nothing, so this suite commits and cleans up its organizations.
- */
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { GitHubProviderResultStatus } from "@repo/github/provider-result";

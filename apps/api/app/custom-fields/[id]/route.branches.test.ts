@@ -1,12 +1,3 @@
-/**
- * ISS-11280 branch coverage for GET/PUT/DELETE /custom-fields/[id].
- *
- * The admin-gate denial arms and the PUT/DELETE happy paths are already
- * pinned by `__tests__/api/settings-command-gate-routes.test.ts`; this file
- * targets what that shared suite doesn't reach: GET's found/not-found fork,
- * PUT's body-validation and not-found guards, and the four-way error-type
- * dispatch in PUT's catch block (each type, plus the unmatched fallthrough).
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createMockRequest,
@@ -27,6 +18,20 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 vi.mock("../custom-fields-admin-gate", () => ({
   requireCustomFieldsAdmin: vi.fn(),
 }));
+
+vi.mock(
+  "@/app/integrations/github/issue-sync/project-field-mutation-service",
+  () => ({
+    githubNativeProjectFieldService: {
+      recordDefinitionWrite: async (
+        _organizationId: string,
+        _actorId: string,
+        _customFieldId: string,
+        record?: unknown
+      ) => record,
+    },
+  })
+);
 
 vi.mock("../service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../service")>();

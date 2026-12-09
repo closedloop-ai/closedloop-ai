@@ -1,64 +1,5 @@
 "use client";
 
-/**
- * Mermaid diagram viewer with pan, zoom, fullscreen, export, and a navigation
- * minimap. Consumed by the Tiptap mermaid node view.
- *
- * ARCHITECTURE
- * ------------
- *   <MermaidViewer>      Public component. Owns the fullscreen wrapper ref.
- *       │
- *       └─ <ViewerCore>  Pan/zoom state and gesture handling; renders the
- *                        canvas + toolbar + minimap.
- *              │
- *              ├─ <ViewerToolbar>  Zoom %, fit, fullscreen, download, edit.
- *              └─ <Minimap>        Thumbnail + viewport rectangle.
- *
- * Pure math and SVG normalization live in `./mermaid-viewer-utils`. DOM-side
- * effects (ResizeObserver, MutationObserver, CTM inversion, Fullscreen API)
- * live in `./mermaid-viewer-hooks`.
- *
- * COORDINATE SYSTEMS
- * ------------------
- *   1. SVG user space (viewBox coords).
- *   2. Container-local (CSS pixels, origin at the container's top-left).
- *   3. Screen / viewport (CSS pixels).
- *
- * The content <div> has `position: absolute; top: 0; left: 0` inside the
- * container and `transform: translate(tx, ty) scale(s)` with
- * `transform-origin: top-left`. An SVG point (sx, sy) lands at container-
- * local (tx + sx * s, ty + sy * s). For the inverse (screen → SVG) we use
- * the browser's `svg.getScreenCTM().inverse()` rather than reconstructing it
- * ourselves; that picks up viewBox offsets, ancestor transforms, and any
- * internal <g> transforms mermaid might add.
- *
- * KNOWN GOTCHAS / NOTABLE FIXES
- * -----------------------------
- * - Mermaid flowcharts use `foreignObject` for node labels. Those have two
- *   consequences this viewer handles:
- *     a) `fitNodeLabels` shrinks the font when the wrapped HTML overflows the
- *        foreignObject height — mermaid's text measurement assumes no wrap.
- *     b) PNG export via blob URL + <img> + canvas produces a tainted canvas
- *        when the SVG contains foreignObject. We encode to a base64 data URL
- *        instead (same-origin, no taint). See `exportPng` in utils.
- * - The minimap <img> can inherit large vertical margins from the editor's
- *   typography/prose CSS. A className like `m-0` isn't specific enough — we
- *   set `margin: 0` inline.
- * - Mermaid re-renders the SVG on theme mount and under React strict mode's
- *   double-invoke; a `MutationObserver` on the content div runs
- *   `fitNodeLabels` + measurement after every replacement.
- *
- * FILE LAYOUT
- * -----------
- *   1. MermaidViewer — the public entry point
- *   2. ViewerCore    — the main component with all the pan/zoom logic
- *   3. ToolbarButton / ViewerToolbar — presentational helpers
- *   4. Minimap       — thumbnail + viewport rectangle
- *
- * TypeScript function declarations are hoisted, so forward references among
- * these components are fine.
- */
-
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -120,8 +61,6 @@ export function MermaidViewer({ svg, onEdit }: Readonly<MermaidViewerProps>) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const { isFullscreen, toggle: toggleFullscreen } = useFullscreen(wrapperRef);
 
-  // Apply a background only in fullscreen so the page chrome doesn't bleed
-  // through. Inline mode inherits the enclosing card's background.
   return (
     <div className={isFullscreen ? "bg-background" : ""} ref={wrapperRef}>
       <ViewerCore
@@ -134,11 +73,6 @@ export function MermaidViewer({ svg, onEdit }: Readonly<MermaidViewerProps>) {
   );
 }
 
-/**
- * Core viewer: manages pan/zoom state, DOM measurement, and renders the
- * canvas + toolbar + minimap. Does NOT own fullscreen state — that lives in
- * the outer `MermaidViewer`.
- */
 function ViewerCore({
   svg,
   isFullscreen,
@@ -157,21 +91,14 @@ function ViewerCore({
     x: 0,
     y: 0,
   });
-  // Scale produced by the most recent fit-to-view. Used to decide when to
-  // show the minimap (only once the user has zoomed >20% past fit).
   const [initialScale, setInitialScale] = useState(1);
   const [cursorGrabbing, setCursorGrabbing] = useState(false);
 
-  // Latest-value refs read by imperative handlers (wheel, pointer, zoom
-  // callbacks) so they don't have to depend on reactive state.
   const transformRef = useLatestRef(transform);
   const scaleRef = useLatestRef(transform.scale);
 
-  // Non-reactive state for the pan gesture. Tracking this in state would
-  // trigger a re-render on every pointer-move, which we explicitly don't want.
   const isPanningRef = useRef(false);
   const panStartRef = useRef({ x: 0, y: 0 });
-  // Guards "apply the initial fit-to-view exactly once".
   const hasInitialFitRef = useRef(false);
 
   const containerSize = useContainerSize(containerRef);
@@ -180,9 +107,6 @@ function ViewerCore({
     [svg]
   );
   const { naturalSize, contentBBox } = useSvgMeasurements(contentRef, scaleRef);
-  // The `trigger` value only needs to change when a remeasurement is needed.
-  // We memo it so effects running inside the hook don't re-fire for unrelated
-  // renders.
   const visibleRegionTrigger = useMemo(
     () => ({ transform, containerSize, naturalSize }),
     [transform, containerSize, naturalSize]
@@ -204,16 +128,11 @@ function ViewerCore({
     [minimapSvgString]
   );
 
-  // Initial fit-to-view. Runs on mount and on fullscreen toggle, but only
-  // *applies* the fit on the first run (`hasInitialFitRef` guard). Later
-  // runs just update `initialScale` (the minimap-visibility threshold).
   // biome-ignore lint/correctness/useExhaustiveDependencies: isFullscreen triggers re-fit when switching between inline and fullscreen
   useEffect(() => {
     if (!(svgDimensions && containerRef.current)) {
       return;
     }
-    // rAF waits for layout — especially important right after fullscreen
-    // toggles, when clientWidth/Height haven't yet reflected the new size.
     requestAnimationFrame(() => {
       const container = containerRef.current;
       if (!container) {
@@ -274,10 +193,6 @@ function ViewerCore({
     setInitialScale(fit.scale);
   }, [svgDimensions]);
 
-  // Wheel handler. Trackpad pinch (wheel + ctrlKey) still zooms; plain wheel
-  // events pan the diagram by their delta. Attached via `addEventListener`
-  // (not React's `onWheel`) for `{ passive: false }` so we can call
-  // `preventDefault` and stop the page from scrolling underneath.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) {
@@ -311,21 +226,16 @@ function ViewerCore({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
-      // Left button only — right-click should open the browser context menu.
       if (e.button !== 0) {
         return;
       }
       e.preventDefault();
       isPanningRef.current = true;
       setCursorGrabbing(true);
-      // Pre-compute "where was the pointer relative to the content's current
-      // position", so each subsequent move can recompute the translation as
-      // `clientPos - start` — no accumulation, no drift.
       panStartRef.current = {
         x: e.clientX - transformRef.current.x,
         y: e.clientY - transformRef.current.y,
       };
-      // Capture so the drag continues even if the cursor exits the container.
       e.currentTarget.setPointerCapture(e.pointerId);
     },
     [transformRef]
@@ -349,8 +259,6 @@ function ViewerCore({
 
   const handleDoubleClick = useCallback(() => fitToView(), [fitToView]);
 
-  // Minimap click → center the main viewport on the clicked SVG coordinate
-  // (preserving the current zoom level).
   const handleMinimapNavigate = useCallback(
     (svgX: number, svgY: number) => {
       const container = containerRef.current;
@@ -386,15 +294,10 @@ function ViewerCore({
         "mermaid-diagram.png"
       );
     } catch {
-      // exportPng can reject (foreignObject taint, canvas 2D context missing,
-      // etc.). Tell the user rather than leaving the export silently doing
-      // nothing — a console line only ever reached their devtools.
       toast.error("Couldn't export the diagram as a PNG.");
     }
   }, [processedSvg, svgDimensions]);
 
-  // Hide the minimap at or near fit-to-view — there's nothing to navigate to.
-  // The 1.2x threshold means "the user has zoomed in at least 20% past fit".
   const showMinimap = svgDimensions && transform.scale > initialScale * 1.2;
   const containerHeight = isFullscreen ? "100%" : `${INLINE_HEIGHT}px`;
 
@@ -408,27 +311,19 @@ function ViewerCore({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       ref={containerRef}
-      // `touchAction: none` disables browser default gestures so our pointer
-      // handlers own everything.
       style={{ height: containerHeight, touchAction: "none" }}
     >
       <div
-        // `absolute top-0 left-0 origin-top-left` — anchor at the container's
-        // top-left and declare scale-from-top-left. Makes the pan/zoom math
-        // linear and easy to reason about.
         className="absolute top-0 left-0 origin-top-left"
         // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG is DOMPurify-sanitized via prepareSvg before rendering
         dangerouslySetInnerHTML={{ __html: processedSvg }}
         ref={contentRef}
         style={{
           transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
-          // Hint the compositor — smoother pan/zoom on large diagrams.
           willChange: "transform",
         }}
       />
 
-      {/* Decorative "mermaid" badge. Stops pointer events so it doesn't
-          initiate a pan. */}
       <div
         className="absolute top-3 left-3 z-20 select-none rounded-md bg-muted/50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground backdrop-blur-sm"
         onPointerDown={(e) => e.stopPropagation()}
@@ -448,10 +343,6 @@ function ViewerCore({
         scale={transform.scale}
       />
 
-      {/* The minimap depends on three independent measurements: the parsed
-          viewBox dims, the container's rendered size, and the live visible
-          region. Falls back to viewBox dims when the DOM-measured values
-          aren't available yet. */}
       {svgDimensions && containerSize.width > 0 && visibleRegion && (
         <Minimap
           contentNaturalHeight={
@@ -475,10 +366,6 @@ function ViewerCore({
   );
 }
 
-/**
- * A single icon button in the floating toolbar with a Radix tooltip. Purely
- * presentational.
- */
 function ToolbarButton({
   label,
   onClick,
@@ -507,14 +394,6 @@ function ToolbarButton({
   );
 }
 
-/**
- * Floating toolbar in the top-right corner of the viewport: zoom %, zoom
- * in/out, fit-to-view, fullscreen, download menu, and (optionally) an edit-
- * source button.
- *
- * The root `onPointerDown` is stopped so that clicks on toolbar buttons don't
- * also initiate a pan gesture on the underlying canvas.
- */
 function ViewerToolbar({
   scale,
   isFullscreen,
@@ -541,12 +420,8 @@ function ViewerToolbar({
   return (
     <div
       className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-lg border border-border/40 bg-background/80 px-1.5 py-1 shadow-md backdrop-blur-sm"
-      // Prevent the pan gesture from starting when a toolbar button is clicked.
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {/* No outer <TooltipProvider>: the design-system <Tooltip> already wraps
-          its children in its own provider, so a wrapping TooltipProvider would
-          be shadowed by the inner one and have no effect. */}
       <ToolbarButton label="Zoom out" onClick={onZoomOut}>
         <Minus className="size-3.5" />
       </ToolbarButton>
@@ -615,24 +490,9 @@ function ViewerToolbar({
   );
 }
 
-/** Minimap footprint in CSS pixels — tuned so clusters stay distinguishable. */
 const MINIMAP_MAX_WIDTH = 300;
 const MINIMAP_MAX_HEIGHT = 200;
 
-/**
- * Bottom-right minimap: a scaled-down thumbnail of the diagram with a
- * rectangle showing the currently-visible region. Clicking navigates the main
- * viewport to center on that point.
- *
- * `originX`/`originY` are the viewBox origin of the thumbnail's (possibly
- * cropped) SVG. We subtract them when positioning the viewport rectangle so
- * thumbnail coords and rectangle coords share an origin.
- *
- * IMPORTANT: the `<img>` has `style={{ margin: 0 }}` to defeat the editor's
- * typography/prose CSS that would otherwise push the img down ~32px inside
- * the button. Inline styles override the `.prose img { margin: X }`
- * selector's specificity.
- */
 function Minimap({
   svgDataUri,
   contentNaturalWidth,
@@ -658,7 +518,6 @@ function Minimap({
   visible: boolean;
   onNavigate: (svgX: number, svgY: number) => void;
 }>) {
-  // Single uniform scale factor — preserves aspect ratio.
   const minimapScale = Math.min(
     MINIMAP_MAX_WIDTH / contentNaturalWidth,
     MINIMAP_MAX_HEIGHT / contentNaturalHeight
@@ -666,23 +525,15 @@ function Minimap({
   const contentW = contentNaturalWidth * minimapScale;
   const contentH = contentNaturalHeight * minimapScale;
 
-  // Viewport rectangle in minimap-local CSS pixels. The `- origin*` terms
-  // translate from uncropped SVG coords into the cropped thumbnail's own
-  // coords (where (originX, originY) maps to (0, 0)).
   const vpLeft = (visibleLeftSvg - originX) * minimapScale;
   const vpTop = (visibleTopSvg - originY) * minimapScale;
   const vpWidth = visibleWidthSvg * minimapScale;
   const vpHeight = visibleHeightSvg * minimapScale;
 
   function handleClick(e: React.MouseEvent) {
-    // Keyboard activation (Enter/Space) synthesizes a click with detail=0 and
-    // no meaningful pointer coordinates. Without this guard we'd navigate the
-    // viewport to SVG (0, 0) — an unhelpful jump. Ignoring keyboard clicks is
-    // the right behavior here since the minimap's value is spatial.
     if (e.detail === 0) {
       return;
     }
-    // Reverse of the viewport math: click point in minimap pixels → SVG coords.
     const rect = e.currentTarget.getBoundingClientRect();
     const svgX = originX + (e.clientX - rect.left) / minimapScale;
     const svgY = originY + (e.clientY - rect.top) / minimapScale;
@@ -704,9 +555,6 @@ function Minimap({
         className="block opacity-60"
         draggable={false}
         src={svgDataUri}
-        // `margin: 0` is required — the editor's `.prose img` rule otherwise
-        // pushes this img ~32px down inside its button, making the viewport
-        // rectangle appear to float above the thumbnail content.
         style={{ width: contentW, height: contentH, margin: 0 }}
       />
       <div

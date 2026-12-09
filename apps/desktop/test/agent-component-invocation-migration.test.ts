@@ -431,10 +431,6 @@ async function createDatabasePath(label: string): Promise<string> {
 }
 
 function readPredecessorMigrationSql(): string {
-  // Everything that sorts strictly BEFORE 0034 — this test applies that chain
-  // then 0034 in isolation to assert 0034's exact effect. Later migrations
-  // (e.g. 0035, which ALTERs agent_component_invocations) must be excluded, not
-  // just 0034 itself: 0035 depends on the table 0034 creates.
   return readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
     .filter(
       (entry) =>

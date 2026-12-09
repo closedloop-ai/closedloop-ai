@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { LinkType } from "@repo/api/src/types/artifact";
 import { withDb } from "@repo/database";
@@ -8,12 +9,16 @@ import { createReceiptRouteHarness } from "@/__tests__/support/lib/operation-rec
 import { seedBranch } from "@/__tests__/utils/branch-identity-sql-fixture";
 
 /**
- * Every PostHog organization evaluation of the flag, with whether a
- * `withDb.tx` was open when it ran. The open count is tracked by wrapping
- * `withDb.tx` itself, not by the code under test.
+ * Every PostHog organization evaluation of the flag, with whether a `withDb.tx`
+ * opened by the call under test was open when it ran. The count comes from
+ * wrapping `withDb.tx`, not from `withDb.inTransaction()`, which the code under
+ * test branches on, so an evaluation that lost the transaction's
+ * AsyncLocalStorage store still counts. A transaction another call opened,
+ * such as an earlier case's post-commit notification write, does not
+ * (ISS-14995).
  */
 const flag = vi.hoisted(() => ({
-  openTransactions: 0,
+  call: { openTransactions: 0 },
   evaluations: [] as { duringTransaction: boolean }[],
 }));
 vi.mock(
@@ -23,7 +28,9 @@ vi.mock(
       typeof import("@/lib/feature-flags/server-feature-flag-evaluation")
     >()),
     evaluateServerFeatureFlagForOrganization: vi.fn(() => {
-      flag.evaluations.push({ duringTransaction: flag.openTransactions > 0 });
+      flag.evaluations.push({
+        duringTransaction: flag.call.openTransactions > 0,
+      });
       return Promise.resolve(true);
     }),
   })
@@ -46,10 +53,6 @@ vi.mock("@vercel/functions", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteWaitUntilMock()
 );
-vi.mock("@/lib/liveblocks", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/liveblocks")>()),
-  createLiveblocksRoom: () => Promise.resolve({ success: true }),
-}));
 
 import { deriveImplementationEvidence } from "@/app/agent-sessions/service/attribution/derive-implementation-evidence";
 import { LINK_WRITE_FLAG_UNREAD_IN_TRANSACTION } from "@/app/artifact-links/link-implementation-evidence";
@@ -63,28 +66,25 @@ import {
 const harness = createReceiptRouteHarness();
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: a link write never
- * evaluates `attribution-evidence-policy` while a transaction is open. A
- * caller whose link joins its own transaction, with the request's answer
- * unread, derives nothing and logs it; outside a transaction the memoized
- * organization gate still answers.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 link writes never evaluate the attribution flag inside a transaction",
   () => {
     beforeEach(() => {
       clearAttributionEvidenceGateMemo();
-      flag.openTransactions = 0;
+      flag.call = { openTransactions: 0 };
       flag.evaluations = [];
       vi.mocked(deriveImplementationEvidence).mockClear();
       const realTx = withDb.tx;
       vi.spyOn(withDb, "tx").mockImplementation(async (run, options) => {
-        flag.openTransactions += 1;
+        const call = callUnderTest.getStore();
+        if (call === undefined) {
+          return await realTx(run, options);
+        }
+        call.openTransactions += 1;
         try {
           return await realTx(run, options);
         } finally {
-          flag.openTransactions -= 1;
+          call.openTransactions -= 1;
         }
       });
     });
@@ -100,17 +100,19 @@ describe.skipIf(!keys().DATABASE_URL)(
       const branchId = await seedWorldBranch(world);
       const warn = vi.spyOn(log, "warn");
 
-      const created = await contextDocumentService.createWithContent(
-        {
-          organizationId: world.organizationId,
-          userId: world.userId,
-          sourceDocumentId: branchId,
-          projectId: world.projectId,
-          title: "Context for a branch",
-          content: "context",
-          fileName: "context.md",
-        },
-        () => Promise.resolve()
+      const created = await underTest(() =>
+        contextDocumentService.createWithContent(
+          {
+            organizationId: world.organizationId,
+            userId: world.userId,
+            sourceDocumentId: branchId,
+            projectId: world.projectId,
+            title: "Context for a branch",
+            content: "context",
+            fileName: "context.md",
+          },
+          () => Promise.resolve()
+        )
       );
 
       expect(created.ok).toBe(true);
@@ -135,7 +137,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       const first = await harness.seedDocument(world, "Producer one");
       const second = await harness.seedDocument(world, "Producer two");
 
-      const links = [
+      const links = await underTest(async () => [
         await artifactLinksService.createLink(world.organizationId, {
           sourceId: first,
           targetId: branchId,
@@ -146,7 +148,7 @@ describe.skipIf(!keys().DATABASE_URL)(
           targetId: branchId,
           linkType: LinkType.Produces,
         }),
-      ];
+      ]);
 
       expect(links.map((link) => link.ok)).toEqual([true, true]);
       expect(flag.evaluations).toEqual([{ duringTransaction: false }]);
@@ -162,3 +164,11 @@ function seedWorldBranch(world: World): Promise<string> {
     { firstPushedAt: null }
   );
 }
+
+/** Runs `write` as the call under test, counting the transactions it opens. */
+function underTest<T>(write: () => Promise<T>): Promise<T> {
+  flag.call = { openTransactions: 0 };
+  return callUnderTest.run(flag.call, write);
+}
+
+const callUnderTest = new AsyncLocalStorage<{ openTransactions: number }>();

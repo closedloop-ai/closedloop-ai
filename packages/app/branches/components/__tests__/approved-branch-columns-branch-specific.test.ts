@@ -2,13 +2,6 @@ import { artifactColumnDefinitions } from "@repo/app/shared/components/generic-a
 import { describe, expect, it } from "vitest";
 import { APPROVED_BRANCH_COLUMN_SPECS } from "../approved-branches-grid-adapter";
 
-/**
- * ISS-12117 §2 (from ISS-11364): the Branches list shows branch-specific
- * columns, distinct from the generic artifact columns
- * (`artifactColumnDefinitions`, the template the other artifact lists build
- * from). The Surfaces Branches List Default story checks the same split on
- * the rendered headers.
- */
 const branchColumnIds = APPROVED_BRANCH_COLUMN_SPECS.map((spec) => spec.id);
 const branchLabels = APPROVED_BRANCH_COLUMN_SPECS.map((spec) => spec.label);
 const genericColumnIds = artifactColumnDefinitions.map((column) => column.id);
@@ -36,22 +29,14 @@ describe("the Branches list columns", () => {
   });
 
   it("leave out generic columns a branch has no value for", () => {
-    // A branch is not versioned, not produced by one model and has no creation
-    // cost; its comments live on its pull request; "Last active" replaces the
-    // generic "Updated".
-    const genericOnly = [
-      "comments",
-      "updated",
-      "currentVersion",
-      "model",
-      "creationCost",
-    ];
+    // cost; "Last active" replaces the
+
+    const genericOnly = ["updated", "currentVersion", "model", "creationCost"];
     for (const id of genericOnly) {
       expect(genericColumnIds).toContain(id);
       expect(branchColumnIds as readonly string[]).not.toContain(id);
     }
     for (const label of [
-      "Comments",
       "Updated",
       "Current version",
       "Model",
@@ -59,5 +44,10 @@ describe("the Branches list columns", () => {
     ]) {
       expect(branchLabels).not.toContain(label);
     }
+  });
+
+  it("offers native artifact comment counts as a shared field (ISS-12661)", () => {
+    expect(branchColumnIds).toContain("comments");
+    expect(branchLabels).toContain("Comments");
   });
 });

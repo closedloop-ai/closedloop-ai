@@ -10,7 +10,6 @@ import {
   createArtifactBulkActionRegistry,
 } from "./registry";
 
-/** React adapter for the shared action registry in web and Desktop hosts. */
 export function useArtifactBulkActions(input: {
   rows: readonly ArtifactBulkRow[];
   host?: Omit<ArtifactBulkHost, "post">;

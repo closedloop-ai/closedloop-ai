@@ -10,14 +10,6 @@ import {
 } from "../documents-grid-groups";
 import { GroupByMode } from "../group-by";
 
-/**
- * ISS-9335 — the board's sections as shared-grid bands.
- *
- * The two facts worth pinning are the ones a reader of the rendered board would
- * be misled by if they broke: which BAND a nested artifact belongs to (its
- * root's, never its own), and what a band's count is allowed to claim.
- */
-
 const ROOT = makeArtifact({ id: "root-a", status: DocumentStatus.InReview });
 const CHILD = makeArtifact({ id: "child-a", status: DocumentStatus.Draft });
 
@@ -31,9 +23,7 @@ describe("resolveSectionPopulation", () => {
   });
 
   it("answers 'no number' — not the page's own length — for a section it does not cover", () => {
-    // `null` and `undefined` are different answers here and the difference is
     // the whole point: `undefined` would license the caller to publish the rows
-    // it happens to hold as the section's population.
     expect(
       resolveSectionPopulation(new Map([["draft", 9]]), "review")
     ).toBeNull();
@@ -53,8 +43,6 @@ describe("buildDocumentGridGroups", () => {
   };
 
   it("keeps a descendant under its root rather than in its own status band", () => {
-    // The child is DRAFT and the band is IN REVIEW. Root-only grouping means
-    // the child has no band membership of its own — it rides its root.
     const bands = buildDocumentGridGroups(input);
 
     expect(bands).toHaveLength(1);
